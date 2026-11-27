@@ -37,6 +37,7 @@ prefix4=$4
 dns1=$5
 dns2=$6
 peerdns=$7
+dns6_extra=${11:-}
 urclog=${MU300_URC_LOG:-${10:-${MU300_SIM_URC:-/run/mu300-at/urc/stty_nr0.log}}}
 sim_slot=${9:-${MU300_SIM_SLOT:-0}}
 case "$sim_slot" in 0|1) ;; *) exit 1 ;; esac
@@ -82,7 +83,7 @@ v6_snapshot() {
 }
 
 report() {
-	local v6 route cidr addr prefix preferred valid gw
+	local v6 route cidr addr prefix preferred valid gw dns
 	v6=$(current_v6)
 	route=$(current_v6_route)
 	# The kernel owns SLAAC/RA lifetimes, and this monitor owns bearer IPv4.
@@ -112,6 +113,7 @@ report() {
 	if [ "${peerdns:-1}" != 0 ]; then
 		[ -n "$dns1" ] && proto_add_dns_server "$dns1"
 		[ -n "$dns2" ] && proto_add_dns_server "$dns2"
+		for dns in ${dns6_extra-}; do proto_add_dns_server "$dns"; done
 	fi
 	proto_send_update "$config"
 }
@@ -126,6 +128,7 @@ read_bearer() {
 		if pdp_address_parse "$out" 1; then
 			BEARER_IP4=$PDP_IP4; BEARER_PREFIX4=$PDP_PREFIX4
 			BEARER_DNS1=$PDP_DNS1; BEARER_DNS2=$PDP_DNS2
+			BEARER_DNS6_EXTRA=$PDP_DNS6_EXTRA
 			return 0
 		fi
 	done
@@ -150,10 +153,10 @@ context_active() {
 }
 
 refresh_bearer() {
-	local reason=$1 old old_ip4 old_prefix4 old_dns1 old_dns2 state try kernel_addresses
-	old="$ip4/$prefix4 $dns1 $dns2"
+	local reason=$1 old old_ip4 old_prefix4 old_dns1 old_dns2 old_dns6_extra state try kernel_addresses
+	old="$ip4/$prefix4 $dns1 $dns2 ${dns6_extra-}"
 	old_ip4=$ip4; old_prefix4=$prefix4
-	old_dns1=$dns1; old_dns2=$dns2
+	old_dns1=$dns1; old_dns2=$dns2; old_dns6_extra=${dns6_extra-}
 	context_active
 	state=$?
 	try=0
@@ -174,9 +177,9 @@ refresh_bearer() {
 		return 1
 	fi
 	ip4=$BEARER_IP4; prefix4=$BEARER_PREFIX4
-	dns1=$BEARER_DNS1; dns2=$BEARER_DNS2
+	dns1=$BEARER_DNS1; dns2=$BEARER_DNS2; dns6_extra=$BEARER_DNS6_EXTRA
 	kernel_addresses=$(ip -4 -o addr show dev "$ifname" scope global 2>/dev/null | awk '{print $4}')
-	if [ "$old" != "$ip4/$prefix4 $dns1 $dns2" ] ||
+	if [ "$old" != "$ip4/$prefix4 $dns1 $dns2 $dns6_extra" ] ||
 		{ [ -n "$ip4" ] && ! printf '%s\n' "$kernel_addresses" | grep -Fxq "$ip4/$prefix4"; } ||
 		{ [ -z "$ip4" ] && [ -n "$kernel_addresses" ]; }; then
 		# Add the replacement before deleting the old address. There is no
@@ -189,7 +192,7 @@ refresh_bearer() {
 		fi
 		if [ "$applied" != 1 ]; then
 			ip4=$old_ip4; prefix4=$old_prefix4
-			dns1=$old_dns1; dns2=$old_dns2
+			dns1=$old_dns1; dns2=$old_dns2; dns6_extra=$old_dns6_extra
 			logger -t "$logtag" "$reason: update failed; keeping previous snapshot for retry"
 			return 1
 		fi

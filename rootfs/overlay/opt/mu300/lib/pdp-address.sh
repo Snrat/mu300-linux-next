@@ -39,8 +39,9 @@ pdp_address_parse() {
         if(s=="" || s~/^[0.:]+$/) return
         d=address(s)
         if(d=="") { if(s!~/^[0.]+$/) bad=1; return }
-        if(d==d1 || d==d2) return
+        if(d~/^ff[0-9a-f][0-9a-f]:/ || d==d1 || d==d2 || d==d3 || d==d4) return
         if(d1=="") d1=d; else if(d2=="") d2=d
+        else if(index(d,":")) { if(d3=="") d3=d; else if(d4=="") d4=d }
     }
     /^\+CGCONTRDP:/ {
         for(i=1;i<=NF;i++) gsub(/["\r[:space:]]/,"",$i)
@@ -68,9 +69,10 @@ pdp_address_parse() {
     }
     END {
         if(bad || (ip4=="" && ip6=="")) exit 1
-        print ip4 "|" prefix "|" ip6 "|" d1 "|" d2
+        # Dual-stack replies may report IPv6 DNS after two IPv4 servers.
+        print ip4 "|" prefix "|" ip6 "|" d1 "|" d2 "|" d3 (d4==""?"":" " d4)
     }') || return 1
-    IFS='|' read -r PDP_IP4 PDP_PREFIX4 PDP_IP6 PDP_DNS1 PDP_DNS2 <<-EOF
+    IFS='|' read -r PDP_IP4 PDP_PREFIX4 PDP_IP6 PDP_DNS1 PDP_DNS2 PDP_DNS6_EXTRA <<-EOF
 	$parsed
 	EOF
 }

@@ -150,6 +150,20 @@ echo "$ip4/$prefix4"
             self.assertIn('dns=1.1.1.1,', output)
             self.assertNotIn('proto dns 0.0.0.0', calls)
 
+    def test_dual_stack_reports_both_families_of_peer_dns(self):
+        self.reply.write_text(
+            '+CGCONTRDP: 1,6,internet,10.0.0.2.255.0.0.0,,1.1.1.1,8.8.8.8\n'
+            '+CGCONTRDP: 1,6,internet,2001:db8::42,,32.1.13.184.0.0.0.0.0.0.0.0.0.0.0.53,ff02::1\n'
+            '+CGCONTRDP: 1,6,internet,2001:db8::42,,2001:db8::54,2001:db8:0:0:0:0:0:35\n'
+            '+CGCONTRDP: 2,6,other,2001:db8::42,,2001:db8::55,\n')
+        for shell in self.each_shell():
+            _, calls = self.refresh(shell)
+            self.assertEqual([line for line in calls.splitlines() if line.startswith('proto dns ')], [
+                'proto dns 1.1.1.1', 'proto dns 8.8.8.8',
+                'proto dns 2001:db8:0:0:0:0:0:35', 'proto dns 2001:db8::54'])
+            _, calls = self.refresh(shell, extra='peerdns=0\n')
+            self.assertNotIn('proto dns ', calls)
+
     def test_cgev_burst_coalesces_but_hint_during_refresh_is_retained(self):
         start = SOURCE.index('\t\tcase $line in')
         case = SOURCE[start:SOURCE.index('\n\t\tesac', start) + len('\n\t\tesac')]
@@ -189,7 +203,7 @@ printf '%s\\n' '{"mu300.modem.urc":{"channel":"stty_nr0","line":"+CGEV: NW PDN D
         setup = setup.replace('/opt/mu300/bin/mobile-data', str(self.stubs / 'mobile-data'))
         setup = setup.replace('/opt/mu300/bin/mu300-sim-env', str(self.tmp / 'sim-env'))
         (self.tmp / 'sim-env').write_text('mu300_sim_env() { MU300_SIM_SLOT=0; MU300_SIM_DEVICE=mob_sipa; }\n')
-        self.stub('mobile-data', "printf '%s\\n' 'IP=10.0.0.2' 'IFACE=mob_sipa' 'PREFIX=8' 'DNS1=1.1.1.1' 'DNS2=8.8.8.8'")
+        self.stub('mobile-data', "printf '%s\\n' 'IP=10.0.0.2' 'IFACE=mob_sipa' 'PREFIX=8' 'DNS1=1.1.1.1' 'DNS2=8.8.8.8' 'DNS6_EXTRA=2001:db8::53'")
         for shell in self.each_shell():
             for family in ('IP', 'IPV4V6'):
                 self.calls.unlink(missing_ok=True)
@@ -200,9 +214,11 @@ proto_mu300cell_setup wan
 '''
                 r = self.sh(shell, code, TEST_PDP_TYPE=family)
                 self.assertEqual(r.returncode, 0, r.stderr)
-                commands = [line for line in self.calls.read_text().splitlines() if line.startswith('run ')]
+                calls = self.calls.read_text()
+                commands = [line for line in calls.splitlines() if line.startswith('run ')]
                 self.assertEqual(len(commands), 1)
-                self.assertIn('mu300cell-v6.sh wan mob_sipa 10.0.0.2 8 1.1.1.1 8.8.8.8 1  0', commands[0])
+                self.assertIn('mu300cell-v6.sh wan mob_sipa 10.0.0.2 8 1.1.1.1 8.8.8.8 1  0  2001:db8::53', commands[0])
+                self.assertIn('proto dns 2001:db8::53\n', calls)
 
 
     def test_ipv6_only_grant_removes_only_old_ipv4_after_reporting(self):

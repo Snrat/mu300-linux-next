@@ -35,7 +35,7 @@ proto_mu300cell_init_config() {
 
 proto_mu300cell_setup() {
 	local config="$1"
-	local apn pdptype peerdns out ifname ip prefix dns1 dns2 iid zone slot rc auth username password roaming attach
+	local apn pdptype peerdns out ifname ip prefix dns1 dns2 dns6_extra dns iid zone slot rc auth username password roaming attach
 	rm -f "/run/mu300cell-$config.registration-wait"
 	json_get_vars apn pdptype peerdns auth username password roaming attach
 	. /opt/mu300/bin/mu300-sim-env
@@ -93,6 +93,7 @@ proto_mu300cell_setup() {
 	prefix=$(echo "$out" | sed -n 's/^PREFIX=//p')
 	dns1=$(echo "$out" | sed -n 's/^DNS1=//p')
 	dns2=$(echo "$out" | sed -n 's/^DNS2=//p')
+	dns6_extra=$(echo "$out" | sed -n 's/^DNS6_EXTRA=//p')
 	iid=$(echo "$out" | sed -n 's/^IID6=//p')
 
 	ip link set "$ifname" up
@@ -142,6 +143,7 @@ proto_mu300cell_setup() {
 	if [ "${peerdns:-1}" != 0 ]; then
 		[ -n "$dns1" ] && proto_add_dns_server "$dns1"
 		[ -n "$dns2" ] && proto_add_dns_server "$dns2"
+		for dns in $dns6_extra; do proto_add_dns_server "$dns"; done
 	fi
 	proto_send_update "$config"
 	printf '{"phase":"connected"}\n' > "/run/unisoc-apn-dial-$slot.json"
@@ -151,7 +153,7 @@ proto_mu300cell_setup() {
 	# same event owner for both PDP families; IPv6 monitoring blocks while idle.
 	proto_run_command "$config" \
 		/lib/netifd/proto/mu300cell-v6.sh "$config" "$ifname" "$ip" \
-		"${prefix:-32}" "$dns1" "$dns2" "${peerdns:-1}" "" "$slot" "$MU300_SIM_URC"
+		"${prefix:-32}" "$dns1" "$dns2" "${peerdns:-1}" "" "$slot" "" "$dns6_extra" "$MU300_SIM_URC"
 	[ "${pdptype:-IP}" = IP ] && [ -w "/proc/sys/net/ipv6/conf/$ifname/disable_ipv6" ] &&
 		echo 1 > "/proc/sys/net/ipv6/conf/$ifname/disable_ipv6"
 	logger -t mu300cell "connected: $ip/${prefix:-32} on $ifname"

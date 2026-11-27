@@ -4,7 +4,7 @@
 
 | 来源 PR | 原始 HEAD | 处理 | 范围及限制 |
 |---|---|---|---|
-| [dikeckaan/mu300-linux#509](https://github.com/dikeckaan/mu300-linux/pull/509) | `bcfc90fe28` | 上游树已合入 | 供应商 IPv6 DNS 经 netifd 及可选 DHCPv6 发布。维护版继续使用现有 DNS 控制，跨平台直接下发仍需适配。 |
+| [dikeckaan/mu300-linux#509](https://github.com/dikeckaan/mu300-linux/pull/509) | `bcfc90fe28` | 上游树已合入，默认构建已移植 WAN 部分 | MU300 和 Pro 在拨号及上下文更新时将额外的运营商 IPv6 DNS 报给 netifd，遵循 `peerdns`。上游的可选 DHCPv6 直接下发仍待适配和实机验证。 |
 | [dikeckaan/mu300-linux#504](https://github.com/dikeckaan/mu300-linux/pull/504) | `498cf5cb9e` | 上游树已合入 | 保持在上游内核构建线。维护版 MU300 使用已有 QogirN6Pro 驱动，避免两套模块匹配同一设备。 |
 | [dikeckaan/mu300-linux#503](https://github.com/dikeckaan/mu300-linux/pull/503) | `a9252028ea` | 上游树已合入 | 并存两项 BLE 补丁与 M3 测试文档。仍需 F50 真机；Pro 的原生蓝牙不套用。 |
 | [dikeckaan/mu300-linux#494](https://github.com/dikeckaan/mu300-linux/pull/494) | `cb1f97c519` | 上游树已合入 | 保留充电启动修复，维护版不恢复旧 pending 回滚通路。 |

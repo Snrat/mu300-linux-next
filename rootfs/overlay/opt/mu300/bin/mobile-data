@@ -734,7 +734,7 @@ up_locked() {
     mark dial-addr-ok
     pdp_address_parse "$rdp" "$CID" || return 1
     ip4=$PDP_IP4; prefix=$PDP_PREFIX4
-    dns1=$PDP_DNS1; dns2=$PDP_DNS2
+    dns1=$PDP_DNS1; dns2=$PDP_DNS2; dns6_extra=$PDP_DNS6_EXTRA
     # The network can grant only IPv6 even for an IPV4V6 request. Keep the
     # configured preference, but report the granted family to netifd.
     [ -n "$ip4" ] || MU300_PDP_TYPE=IPV6
@@ -775,7 +775,7 @@ up_locked() {
     fi
     if [ "${MU300_NETIFD:-0}" = 1 ]; then
         # OpenWrt: netifd (proto mu300cell) configures the address, routes, DNS and firewall itself
-        printf 'IFACE=%s\nIP=%s\nPREFIX=%s\nDNS1=%s\nDNS2=%s\nIID6=%s\nPDP_TYPE=%s\n' "$IFACE" "$ip4" "$prefix" "$dns1" "$dns2" "$iid" "${MU300_PDP_TYPE:-IP}"
+        printf 'IFACE=%s\nIP=%s\nPREFIX=%s\nDNS1=%s\nDNS2=%s\nDNS6_EXTRA=%s\nIID6=%s\nPDP_TYPE=%s\n' "$IFACE" "$ip4" "$prefix" "$dns1" "$dns2" "$dns6_extra" "$iid" "${MU300_PDP_TYPE:-IP}"
         return 0
     fi
     ip link set "$IFACE" up
