@@ -218,16 +218,16 @@ return view.extend({
 		this.root.querySelectorAll('input,select').forEach(function(input) { if (!input.closest('#mud-tr-csv') && !input.closest('#mud-tr-controls')) input.addEventListener('input', function() { self._dirty = true; }); });
 		this.q('refresh').onclick = function() { self.refresh(); };
 		this.q('export').onclick = function() {
-			if (self._mutating || self._confirming) return;
+			if (self._csv.busy || self._mutating || self._confirming) return;
 			var slot = self._slot || trafficSlot();
 			if (slot !== trafficSlot()) { self.refresh(); return; }
-			self.mutate(self.q('export'), function() { return M.callTrafficExport(slot); }, 'export', slot);
+			self.mutate(self.q('export'), function() { return M.callTrafficBackupExport(slot); }, 'export', slot);
 		};
 		this.q('import').onclick = function() {
-			if (!self._mutating && !self._confirming) self.q('backup-file').click();
+			if (!self._csv.busy && !self._mutating && !self._confirming) self.q('backup-file').click();
 		};
 		this.q('backup-file').onchange = function() {
-			if (self._confirming || self._mutating) { this.value = ''; return; }
+			if (self._csv.busy || self._confirming || self._mutating) { this.value = ''; return; }
 			var file = this.files && this.files[0], slot = self._slot || trafficSlot(); this.value = '';
 			if (!file) return;
 			if (slot !== trafficSlot()) { self.refresh(); return; }
@@ -251,8 +251,10 @@ return view.extend({
 					'将替换目标 ' + targetName + ' 的套餐设置、用量历史和本周期校准值。此操作不可撤销。' :
 					'备份来自 ' + sourceName + '，将替换目标 ' + targetName + ' 的套餐设置、用量历史和本周期校准值。此操作不可撤销。';
 				M.confirmBox('确认导入流量池备份？', explanation, {danger:true, okText:'导入'}).then(function(yes) {
-					if (yes && !self._disposed) return self.mutate(self.q('import'), function() {
-						return M.callTrafficImport(payload, true, slot);
+					if (!yes || self._disposed) return;
+					if (slot !== trafficSlot()) { self.refresh(); return; }
+					return self.mutate(self.q('import'), function() {
+						return M.callTrafficBackupImport(payload, true, slot);
 					}, 'import', slot);
 				}).finally(function() { self._confirming = false; });
 			};

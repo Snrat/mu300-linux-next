@@ -205,8 +205,8 @@ function callTrafficSet(payload, slot) { return trafficSetRpc(payload, slot == n
 function callTrafficClear(confirm, slot) { return trafficClearRpc(confirm, slot == null ? selectedSlot() : String(slot)); }
 var trafficExportRpc = rpc.declare({object:'mu300dash',method:'traffic_backup_export',params:['slot'],expect:{'':{}},nobatch:true});
 var trafficImportRpc = rpc.declare({object:'mu300dash',method:'traffic_backup_import',params:['payload','confirm','slot'],expect:{'':{}},nobatch:true});
-function callTrafficExport(slot) { return trafficExportRpc(slot == null ? selectedSlot() : String(slot)); }
-function callTrafficImport(payload, confirm, slot) { return trafficImportRpc(payload, confirm, slot == null ? selectedSlot() : String(slot)); }
+function callTrafficBackupExport(slot) { return trafficExportRpc(slot == null ? selectedSlot() : String(slot)); }
+function callTrafficBackupImport(payload, confirm, slot) { return trafficImportRpc(payload, confirm, slot == null ? selectedSlot() : String(slot)); }
 var callTtlGet = rpc.declare({ object: 'mu300dash', method: 'ttl_get', expect: { '': {} } });
 var callTtlSet = rpc.declare({ object: 'mu300dash', method: 'ttl_set', params: [ 'value' ], expect: { '': {} }, nobatch: true });
 var callUsbGet = rpc.declare({ object: 'mu300dash', method: 'usb_get', expect: { '': {} } });
@@ -2358,8 +2358,8 @@ return baseclass.extend({
 	callForwardSet: callForwardSet, callForwardTest: callForwardTest, callForwardClear: callForwardClear,
 	callTrafficExport: callTrafficExport, callTrafficImport: callTrafficImport,
 	callTrafficGet: callTrafficGet, callTrafficSet: callTrafficSet,
-	callTrafficClear: callTrafficClear, callTrafficExport: callTrafficExport,
-	callTrafficImport: callTrafficImport,
+	callTrafficClear: callTrafficClear, callTrafficBackupExport: callTrafficBackupExport,
+	callTrafficBackupImport: callTrafficBackupImport,
 	callTtlGet: callTtlGet, callTtlSet: callTtlSet, callUsbGet: callUsbGet, callUsbSet: callUsbSet,
 	callUsbNetList: callUsbNetList, callUsbNetAdd: callUsbNetAdd,
 	carrierName: carrierName, qLabel: qLabel, qCol: qCol, qScore: qScore,

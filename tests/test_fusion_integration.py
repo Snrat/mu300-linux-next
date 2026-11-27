@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import runpy
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -117,3 +118,22 @@ class FusionOTA(unittest.TestCase):
                                             capture_output=True, text=True, timeout=5)
                     self.assertEqual(result.returncode, int(verb != 'check'))
                     self.assertIn('MU300 Fusion', result.stdout + result.stderr)
+
+
+class TrafficBackup(unittest.TestCase):
+    @unittest.skipUnless(shutil.which('node'), 'requires Node.js')
+    def test_csv_and_json_call_distinct_endpoints_with_original_arguments(self):
+        script = ROOT / 'openwrt/luci-app-mu300/htdocs/luci-static/resources/mu300/common.js'
+        js = '''
+const assert = require('node:assert/strict');
+const src = require('fs').readFileSync(process.argv[1], 'utf8');
+const rpc = {declare: ({method}) => (...args) => ({method, args})};
+const M = (new Function('rpc', 'baseclass', '_', src))(rpc, {extend: x => x}, x => x);
+assert.deepEqual(M.callTrafficExport('1', true), {method: 'traffic_export', args: ['1', true]});
+assert.deepEqual(M.callTrafficImport('0', 'csv', 'replace', true),
+                 {method: 'traffic_import', args: ['0', 'csv', 'replace', true]});
+assert.deepEqual(M.callTrafficBackupExport('1'), {method: 'traffic_backup_export', args: ['1']});
+assert.deepEqual(M.callTrafficBackupImport('json', true, '0'),
+                 {method: 'traffic_backup_import', args: ['json', true, '0']});
+'''
+        subprocess.run(['node', '-e', js, str(script)], check=True, timeout=5)
