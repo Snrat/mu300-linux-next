@@ -65,7 +65,7 @@ class Layouts(UpdateBase):
             android[index], android[other] = 0x1e, 0x9f
             struct.pack_into('<I', android, 28, zlib.crc32(android[:28]))
             (run / 'mu300/misc-bc-android.bin').write_bytes(android)
-            for saved, expected in ((None, 7), ('invalid', 7), ('3', 4)):
+            for saved, expected in ((None, 6), ('invalid', 6), ('3', 4), ('6', 7)):
                 limit = state / 'boot-attempts'
                 if saved is None:
                     limit.unlink(missing_ok=True)

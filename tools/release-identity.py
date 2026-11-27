@@ -38,7 +38,13 @@ def identify(repo,profile,kernel,openwrt='25.12.5',epoch=None,version=None):
     epoch=int(time.time() if epoch is None else epoch)
     stamp=datetime.fromtimestamp(epoch,timezone.utc)
     source=fingerprint.hexdigest()
-    private=version or f'r{stamp:%Y%m%d.%H%M%S}-g{commit[:8]}-s{source[:8]}'
+    generated = f'r{stamp:%Y%m%d.%H%M%S}-g{commit[:8]}-s{source[:8]}'
+    if version is None and (repo / 'release-version').is_file():
+        edition = (repo / 'release-version').read_text(encoding='utf-8').strip()
+        if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9.\-]{0,63}', edition):
+            raise ValueError('Invalid release-version')
+        generated = f'{edition}-{generated}'
+    private = generated if version is None else version
     for label,value in (('profile',profile),('kernel',kernel),('version',private),('OpenWrt',openwrt)):
         if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._+\-]{0,150}',value):
             raise ValueError('Invalid release '+label)
