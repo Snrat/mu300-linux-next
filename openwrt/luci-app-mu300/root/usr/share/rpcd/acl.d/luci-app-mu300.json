@@ -23,6 +23,7 @@
           "traffic_get",
           "traffic_policy_get",
           "traffic_export",
+          "traffic_backup_export",
           "usb_get",
           "usb_net_list",
           "cpu_get",
