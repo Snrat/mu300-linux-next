@@ -1,3 +1,14 @@
+# MU300 Fusion
+
+独立发行版，包含 MU300、U30 Pro 和 dikeckaan 上游源码。使用统一构建入口，按机型生成对应的安装包。
+
+- [Fusion 构建与源码布局](docs/FUSION-INTEGRATED.zh-CN.md)
+- [开放 PR 集成结果](docs/FUSION-PR-STATUS.md)
+
+下文保留 MU300 平台原项目文档。
+
+---
+
 # Linux on the ZTE F50 / MU300 and U30 Air
 
 > 安装器已独立到 [openwrt-tools](https://github.com/kanoqwq/openwrt-tools)，本仓库通过 `installer/` 子模块固定引用。已有检出请执行 `git submodule update --init --recursive`；新检出使用 `git clone --recurse-submodules`。

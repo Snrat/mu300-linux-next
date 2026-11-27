@@ -1,0 +1,119 @@
+"""Check model routing and LAN alias ownership on private fixtures."""
+import contextlib
+import io
+import json
+import os
+from pathlib import Path
+import runpy
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+BUILD = runpy.run_path(str(ROOT / 'tools/fusion-build.py'))
+
+
+class FusionBuild(unittest.TestCase):
+    def test_group_models_with_same_firmware(self):
+        out = io.StringIO()
+        with patch.object(sys, 'argv', ['fusion-build', 'plan', '--model', 'U30 Air',
+                                       '--model', 'MU5352', '--model', 'MU3356']), contextlib.redirect_stdout(out):
+            self.assertEqual(BUILD['main'](), 0)
+        plan = json.loads(out.getvalue())
+        self.assertEqual([(p['profile'], p['source']) for p in plan],
+                         [('mu300-6.18', '.'), ('f50pro-6.12', 'platforms/u30pro')])
+        with self.assertRaises(ValueError):
+            BUILD['resolve'](['unverified model'])
+
+    def test_preflight_failure_prevents_every_package(self):
+        argv = ['fusion-build', 'package']
+        with patch.object(sys, 'argv', argv), patch.dict(BUILD['main'].__globals__) as env:
+            calls = []
+            def execute(step, action):
+                calls.append((step['target'], action))
+                return int(step['target'] == 'u30pro')
+            env['execute'] = execute
+            self.assertEqual(BUILD['main'](), 1)
+        self.assertEqual(calls, [('mu300', 'check'), ('u30pro', 'check'), ('f50pro', 'check')])
+
+
+class RelayAddress(unittest.TestCase):
+    def test_failed_add_preserves_owned_address_and_exit_preserves_existing(self):
+        base = 'openwrt/overlay/opt/mu300/bin/ndp-learn'
+        for target in ('', 'platforms/u30pro'):
+            with self.subTest(target=target):
+                source = (ROOT / target / base).read_text()
+                prefix = source.split('prefix_hosts() {', 1)[1].split('\n\ndrop_old_prefix', 1)[0]
+                addresses = source.split('owned_address=', 1)[1].split('\nlast_prefixes=', 1)[0]
+                shell = '''
+set -eu
+IFACE=sipa_eth8
+prefixes=2001:db8:0:0::/64
+candidate=2001:db8::10
+mode=relay
+seen=
+prior=
+gone=
+reject=
+uci() { printf '%s\\n' "$mode"; }
+ip() {
+    case "$*" in
+        '-6 route get '*) printf 'via fe80::1 dev %s src %s metric 10\\n' "$IFACE" "$candidate" ;;
+        '-6 -o addr show dev br-lan')
+            [ -z "$prior" ] || printf '1: br-lan inet6 %s/128 scope global\\n' "$prior"
+            [ -z "$seen" ] || printf '1: br-lan inet6 %s/128 scope global\\n' "$seen" ;;
+        '-6 addr add '*)
+            [ -z "$reject" ] || return 1
+            prior=$seen; seen=${4%/128} ;;
+        '-6 addr del '*)
+            gone=${4%/128}
+            if [ "$gone" = "$seen" ]; then seen=; fi
+            if [ "$gone" = "$prior" ]; then prior=; fi ;;
+        *) return 5 ;;
+    esac
+}
+'''
+                shell += '\nprefix_hosts() {' + prefix + '\nowned_address=' + addresses + '''
+publish_address
+[ "$owned_address" = 2001:db8::10 ]
+candidate=2001:db8::20
+reject=yes
+if publish_address; then exit 20; fi
+[ "$seen" = 2001:db8::10 ] && [ -z "$gone" ]
+reject=
+publish_address
+[ "$seen" = 2001:db8::20 ] && [ "$gone" = 2001:db8::10 ]
+withdraw_address
+[ -z "$seen" ] && [ "$gone" = 2001:db8::20 ]
+seen=2001:db8::20
+gone=
+publish_address
+withdraw_address
+[ "$seen" = 2001:db8::20 ] && [ -z "$gone" ]
+'''
+                result = subprocess.run(['sh', '-c', shell], env={**os.environ, 'LC_ALL': 'C'},
+                                        capture_output=True, text=True, timeout=5)
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+
+class FusionOTA(unittest.TestCase):
+    def test_published_upstream_paths_are_blocked_before_any_runtime_action(self):
+        updater = 'rootfs/overlay/opt/mu300/bin/mu300-update'
+        with tempfile.TemporaryDirectory() as folder:
+            temp = Path(folder)
+            (temp / 'image-version').write_text('mu300-fusion-0.1.0-preview.2-test\n')
+            check_uid = temp / 'id'
+            check_uid.write_text('#!/bin/sh\necho 0\n')
+            check_uid.chmod(0o755)
+            env = dict(os.environ, PATH=str(temp) + ':' + os.environ['PATH'])
+            for path in (ROOT / updater, ROOT / 'platforms/u30pro' / updater):
+                script = temp / 'updater'
+                script.write_text(path.read_text().replace('CONF=/etc/mu300', f'CONF="{temp}"'))
+                for verb in ('check', 'apply', 'boot', 'kernel'):
+                    args = [verb, '7.2'] if verb == 'kernel' else [verb]
+                    result = subprocess.run(['sh', str(script), *args], env=env,
+                                            capture_output=True, text=True, timeout=5)
+                    self.assertEqual(result.returncode, int(verb != 'check'))
+                    self.assertIn('MU300 Fusion', result.stdout + result.stderr)

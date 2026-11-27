@@ -1085,6 +1085,17 @@ lock_drop() {
 [ -z "${MU300_LIB:-}" ] || return 0
 
 [ "$(id -u)" = 0 ] || { echo "run as root" >&2; exit 1; }
+# Fusion is assembled from model-specific local packages. The inherited
+# updater must never offer another project's kernel to an installed Fusion image.
+case "$(installed_version)" in
+    mu300-fusion-*|u30pro-fusion-*|f50pro-fusion-*)
+        case ${1:-check} in
+            check) echo 'MU300 Fusion updates use the matching local OTA package.'; exit 0 ;;
+            apply|boot) die 'Use a matching MU300 Fusion OTA package' ;;
+            kernel) [ "$#" -eq 1 ] || die 'Use a matching MU300 Fusion OTA package' ;;
+        esac
+        ;;
+esac
 case ${1:-check} in
     apply|boot|kernel|rollback|rollback-boot|clean|accounts)
         lock_take; trap 'keepalive_stop; resume_data; lock_drop' EXIT; trap 'exit 130' INT TERM HUP ;;

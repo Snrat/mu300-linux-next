@@ -1,3 +1,6 @@
 [submodule "installer"]
 	path = installer
 	url = https://github.com/kanoqwq/openwrt-tools.git
+[submodule "u30pro-installer"]
+	path = platforms/u30pro/installer
+	url = https://github.com/kanoqwq/openwrt-tools.git
