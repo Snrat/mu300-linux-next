@@ -649,11 +649,26 @@ msgstr "دائم"
 msgid "Enable selected protocol"
 msgstr "تفعيل البروتوكول المحدد"
 
+msgid "Name on a Linux computer"
+msgstr "الاسم على حاسوب Linux"
+
+msgid "usb0 (the default)"
+msgstr "usb0 (الافتراضي)"
+
+msgid "eth0, as with Android"
+msgstr "eth0، كما في Android"
+
 msgid "Save; apply after reboot"
 msgstr "حفظ؛ التطبيق بعد إعادة التشغيل"
 
 msgid "NCM is the default. Windows does not natively support ECM; RNDIS changes enumeration. With Enable selected protocol off, only your choice is saved. Next reboot only applies once, then returns to NCM."
 msgstr "NCM هو الافتراضي. لا يدعم Windows بروتوكول ECM أصلاً؛ ويغيّر RNDIS طريقة التعداد. عند إيقاف «تفعيل البروتوكول المحدد» يُحفظ اختيارك فقط. خيار «إعادة التشغيل التالية فقط» يُطبَّق مرة واحدة ثم يعود إلى NCM."
+
+msgid "NCM + RNDIS: one cable that works on old and new Windows, macOS and Linux. Newer Windows and Linux show two network adapters. A kernel without RNDIS makes NCM alone."
+msgstr "NCM + RNDIS: كابل واحد يعمل مع Windows القديم والجديد وmacOS وLinux. يعرض Windows الأحدث وLinux محوّلَي شبكة. النواة التي لا تدعم RNDIS تنشئ NCM وحده."
+
+msgid "eth0: the computer gets an address from the maker's range, as Android gives it, and Linux names the link eth0 rather than usb0. Windows and macOS are not affected."
+msgstr "eth0: يحصل الحاسوب على عنوان من نطاق الشركة المصنّعة كما يعطيه Android، ويسمّي Linux الاتصال eth0 بدلًا من usb0. لا يتأثر Windows وmacOS."
 
 msgid "USB adapters"
 msgstr "محوّلات USB"
@@ -1360,6 +1375,9 @@ msgstr "قيد الاستخدام"
 msgid "Uptime %s"
 msgstr "مدة التشغيل %s"
 
+msgid "No SIM card"
+msgstr "لا توجد شريحة SIM"
+
 msgid "Radio off"
 msgstr "الراديو متوقف"
 
@@ -1413,6 +1431,12 @@ msgstr "مسموح"
 
 msgid "Off"
 msgstr "متوقف"
+
+msgid "Roaming now"
+msgstr "تجوال الآن"
+
+msgid "Home network"
+msgstr "الشبكة المحلية"
 
 msgid "LTE anchor"
 msgstr "ارتكاز LTE"
@@ -2061,6 +2085,15 @@ msgstr "atinout + المنفذ التسلسلي"
 
 msgid "Custom adapter"
 msgstr "محوّل مخصص"
+
+msgid "SIM2 NR locks at startup"
+msgstr "SIM2 NR locks at startup"
+
+msgid "Model default"
+msgstr "Model default"
+
+msgid "Enabled by default on U30 Air/M3; disabled by default on other models. F50/V50 are experimental and simulation-tested only. Save and reboot to apply. Unlock before disabling; this switch does not clear modem settings. LTE is not enabled."
+msgstr "Enabled by default on U30 Air/M3; disabled by default on other models. F50/V50 are experimental and simulation-tested only. Save and reboot to apply. Unlock before disabling; this switch does not clear modem settings. LTE is not enabled."
 
 msgid "AT serial port"
 msgstr "منفذ AT التسلسلي"
@@ -3597,6 +3630,9 @@ msgstr "فشل جلب معلومات اللوحة"
 msgid "The modem is restarting (network locks or a SIM switch): no live signal right now"
 msgstr "The modem is restarting (network locks or a SIM switch): no live signal right now"
 
+msgid "The modem channels are busy with other readings; the live signal follows shortly"
+msgstr "قنوات المودم مشغولة بقراءات أخرى؛ ستصل الإشارة المباشرة قريبًا"
+
 msgid "Live signal read failed"
 msgstr "فشلت قراءة الإشارة الحية"
 
@@ -3661,6 +3697,9 @@ msgstr "نوع قفل غير معروف"
 msgid "Invalid value for this lock kind"
 msgstr "قيمة غير صالحة لنوع القفل هذا"
 
+msgid "SIM2 reset-all is not validated; clear NR bands and NR cell locks separately"
+msgstr "لم يتم التحقق من إعادة ضبط SIM2 بالكامل؛ أزل قيود نطاقات NR وخلايا NR كلًّا على حدة"
+
 msgid "Band, mode and cell locks are not supported for SIM2 yet"
 msgstr "أقفال النطاق والوضع والخلية غير مدعومة لبطاقة SIM2 بعد"
 
@@ -3723,6 +3762,9 @@ msgstr "وضع شبكة USB غير صالح"
 
 msgid "Invalid USB network scope"
 msgstr "مدى تطبيق شبكة USB غير صالح"
+
+msgid "Invalid USB network name"
+msgstr "اسم شبكة USB غير صالح"
 
 msgid "Unknown USB setting"
 msgstr "إعداد USB غير معروف"
@@ -4390,33 +4432,3 @@ msgstr "هذا الملف أقدم من المثبت: هذا يحتاج إلى �
 
 msgid "The release source was not changed"
 msgstr "لم يتم تغيير مصدر الإصدار"
-
-msgid "No SIM card"
-msgstr "لا توجد شريحة SIM"
-
-msgid "Roaming now"
-msgstr "تجوال الآن"
-
-msgid "Home network"
-msgstr "الشبكة المحلية"
-
-msgid "The modem channels are busy with other readings; the live signal follows shortly"
-msgstr "قنوات المودم مشغولة بقراءات أخرى؛ ستصل الإشارة المباشرة قريبًا"
-
-msgid "Name on a Linux computer"
-msgstr "الاسم على حاسوب Linux"
-
-msgid "usb0 (the default)"
-msgstr "usb0 (الافتراضي)"
-
-msgid "eth0, as with Android"
-msgstr "eth0، كما في Android"
-
-msgid "NCM + RNDIS: one cable that works on old and new Windows, macOS and Linux. Newer Windows and Linux show two network adapters. A kernel without RNDIS makes NCM alone."
-msgstr "NCM + RNDIS: كابل واحد يعمل مع Windows القديم والجديد وmacOS وLinux. يعرض Windows الأحدث وLinux محوّلَي شبكة. النواة التي لا تدعم RNDIS تنشئ NCM وحده."
-
-msgid "eth0: the computer gets an address from the maker's range, as Android gives it, and Linux names the link eth0 rather than usb0. Windows and macOS are not affected."
-msgstr "eth0: يحصل الحاسوب على عنوان من نطاق الشركة المصنّعة كما يعطيه Android، ويسمّي Linux الاتصال eth0 بدلًا من usb0. لا يتأثر Windows وmacOS."
-
-msgid "Invalid USB network name"
-msgstr "اسم شبكة USB غير صالح"

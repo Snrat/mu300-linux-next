@@ -649,11 +649,26 @@ msgstr "Постоянно"
 msgid "Enable selected protocol"
 msgstr "Включить выбранный протокол"
 
+msgid "Name on a Linux computer"
+msgstr "Имя на компьютере с Linux"
+
+msgid "usb0 (the default)"
+msgstr "usb0 (по умолчанию)"
+
+msgid "eth0, as with Android"
+msgstr "eth0, как в Android"
+
 msgid "Save; apply after reboot"
 msgstr "Сохранить; применить после перезагрузки"
 
 msgid "NCM is the default. Windows does not natively support ECM; RNDIS changes enumeration. With Enable selected protocol off, only your choice is saved. Next reboot only applies once, then returns to NCM."
 msgstr "По умолчанию используется NCM. Windows не поддерживает ECM штатно; RNDIS меняет перечисление устройства. Если «Включить выбранный протокол» выключено, сохраняется только ваш выбор. «Только до следующей перезагрузки» применяется один раз, затем снова используется NCM."
+
+msgid "NCM + RNDIS: one cable that works on old and new Windows, macOS and Linux. Newer Windows and Linux show two network adapters. A kernel without RNDIS makes NCM alone."
+msgstr "NCM + RNDIS: один кабель для старых и новых Windows, macOS и Linux. Новые Windows и Linux показывают два сетевых адаптера. Ядро без RNDIS создаёт только NCM."
+
+msgid "eth0: the computer gets an address from the maker's range, as Android gives it, and Linux names the link eth0 rather than usb0. Windows and macOS are not affected."
+msgstr "eth0: компьютер получает адрес из диапазона производителя, как его даёт Android, и Linux называет соединение eth0 вместо usb0. Windows и macOS это не затрагивает."
 
 msgid "USB adapters"
 msgstr "USB-адаптеры"
@@ -1360,6 +1375,9 @@ msgstr "используется"
 msgid "Uptime %s"
 msgstr "Время работы %s"
 
+msgid "No SIM card"
+msgstr "Нет SIM-карты"
+
 msgid "Radio off"
 msgstr "Радио выключено"
 
@@ -1413,6 +1431,12 @@ msgstr "Разрешён"
 
 msgid "Off"
 msgstr "Выкл."
+
+msgid "Roaming now"
+msgstr "Сейчас в роуминге"
+
+msgid "Home network"
+msgstr "Домашняя сеть"
 
 msgid "LTE anchor"
 msgstr "Опорная сота LTE"
@@ -2061,6 +2085,15 @@ msgstr "atinout + последовательный порт"
 
 msgid "Custom adapter"
 msgstr "Пользовательский адаптер"
+
+msgid "SIM2 NR locks at startup"
+msgstr "SIM2 NR locks at startup"
+
+msgid "Model default"
+msgstr "Model default"
+
+msgid "Enabled by default on U30 Air/M3; disabled by default on other models. F50/V50 are experimental and simulation-tested only. Save and reboot to apply. Unlock before disabling; this switch does not clear modem settings. LTE is not enabled."
+msgstr "Enabled by default on U30 Air/M3; disabled by default on other models. F50/V50 are experimental and simulation-tested only. Save and reboot to apply. Unlock before disabling; this switch does not clear modem settings. LTE is not enabled."
 
 msgid "AT serial port"
 msgstr "Последовательный порт AT"
@@ -3597,6 +3630,9 @@ msgstr "Ошибка получения данных панели"
 msgid "The modem is restarting (network locks or a SIM switch): no live signal right now"
 msgstr "The modem is restarting (network locks or a SIM switch): no live signal right now"
 
+msgid "The modem channels are busy with other readings; the live signal follows shortly"
+msgstr "Каналы модема заняты другими чтениями; живой сигнал появится вскоре"
+
 msgid "Live signal read failed"
 msgstr "Ошибка чтения текущего сигнала"
 
@@ -3661,6 +3697,9 @@ msgstr "Неизвестный тип фиксации"
 msgid "Invalid value for this lock kind"
 msgstr "Недопустимое значение для этого типа фиксации"
 
+msgid "SIM2 reset-all is not validated; clear NR bands and NR cell locks separately"
+msgstr "Полный сброс SIM2 не проверен; снимите блокировки диапазонов NR и ячеек NR по отдельности"
+
 msgid "Band, mode and cell locks are not supported for SIM2 yet"
 msgstr "Блокировка диапазонов, режима и соты пока не поддерживается для SIM2"
 
@@ -3723,6 +3762,9 @@ msgstr "Недопустимый режим USB-сети"
 
 msgid "Invalid USB network scope"
 msgstr "Недопустимая область действия USB-сети"
+
+msgid "Invalid USB network name"
+msgstr "Недопустимое имя USB-сети"
 
 msgid "Unknown USB setting"
 msgstr "Неизвестная настройка USB"
@@ -4390,33 +4432,3 @@ msgstr "Этот файл старее установленного: требу�
 
 msgid "The release source was not changed"
 msgstr "Источник выпуска не изменён"
-
-msgid "No SIM card"
-msgstr "Нет SIM-карты"
-
-msgid "Roaming now"
-msgstr "Сейчас в роуминге"
-
-msgid "Home network"
-msgstr "Домашняя сеть"
-
-msgid "The modem channels are busy with other readings; the live signal follows shortly"
-msgstr "Каналы модема заняты другими чтениями; живой сигнал появится вскоре"
-
-msgid "Name on a Linux computer"
-msgstr "Имя на компьютере с Linux"
-
-msgid "usb0 (the default)"
-msgstr "usb0 (по умолчанию)"
-
-msgid "eth0, as with Android"
-msgstr "eth0, как в Android"
-
-msgid "NCM + RNDIS: one cable that works on old and new Windows, macOS and Linux. Newer Windows and Linux show two network adapters. A kernel without RNDIS makes NCM alone."
-msgstr "NCM + RNDIS: один кабель для старых и новых Windows, macOS и Linux. Новые Windows и Linux показывают два сетевых адаптера. Ядро без RNDIS создаёт только NCM."
-
-msgid "eth0: the computer gets an address from the maker's range, as Android gives it, and Linux names the link eth0 rather than usb0. Windows and macOS are not affected."
-msgstr "eth0: компьютер получает адрес из диапазона производителя, как его даёт Android, и Linux называет соединение eth0 вместо usb0. Windows и macOS это не затрагивает."
-
-msgid "Invalid USB network name"
-msgstr "Недопустимое имя USB-сети"

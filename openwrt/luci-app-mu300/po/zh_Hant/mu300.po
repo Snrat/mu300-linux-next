@@ -649,11 +649,26 @@ msgstr "永久"
 msgid "Enable selected protocol"
 msgstr "啟用所選協定"
 
+msgid "Name on a Linux computer"
+msgstr "在 Linux 電腦上的名稱"
+
+msgid "usb0 (the default)"
+msgstr "usb0（預設）"
+
+msgid "eth0, as with Android"
+msgstr "eth0，與 Android 相同"
+
 msgid "Save; apply after reboot"
 msgstr "儲存，重新開機後套用"
 
 msgid "NCM is the default. Windows does not natively support ECM; RNDIS changes enumeration. With Enable selected protocol off, only your choice is saved. Next reboot only applies once, then returns to NCM."
 msgstr "預設為 NCM。Windows 未原生支援 ECM；RNDIS 會改變列舉方式。關閉「啟用所選協定」時只會儲存選擇；「僅限下次重新開機」只套用一次，之後恢復為 NCM。"
+
+msgid "NCM + RNDIS: one cable that works on old and new Windows, macOS and Linux. Newer Windows and Linux show two network adapters. A kernel without RNDIS makes NCM alone."
+msgstr "NCM + RNDIS：一條傳輸線即可用於新舊 Windows、macOS 與 Linux。較新的 Windows 與 Linux 會顯示兩個網路介面卡。沒有 RNDIS 的核心只建立 NCM。"
+
+msgid "eth0: the computer gets an address from the maker's range, as Android gives it, and Linux names the link eth0 rather than usb0. Windows and macOS are not affected."
+msgstr "eth0：電腦取得廠商位址範圍內的位址（與 Android 相同），Linux 會將連線命名為 eth0 而非 usb0。Windows 與 macOS 不受影響。"
 
 msgid "USB adapters"
 msgstr "USB 網路卡"
@@ -1360,6 +1375,9 @@ msgstr "使用中"
 msgid "Uptime %s"
 msgstr "已運作 %s"
 
+msgid "No SIM card"
+msgstr "未插卡"
+
 msgid "Radio off"
 msgstr "射頻已關閉"
 
@@ -1413,6 +1431,12 @@ msgstr "允許"
 
 msgid "Off"
 msgstr "關"
+
+msgid "Roaming now"
+msgstr "目前漫遊"
+
+msgid "Home network"
+msgstr "本地網路"
 
 msgid "LTE anchor"
 msgstr "LTE 錨點"
@@ -2061,6 +2085,15 @@ msgstr "atinout + 序列埠"
 
 msgid "Custom adapter"
 msgstr "自訂轉接器"
+
+msgid "SIM2 NR locks at startup"
+msgstr "啟動時啟用 SIM2 NR 鎖定"
+
+msgid "Model default"
+msgstr "機型預設值"
+
+msgid "Enabled by default on U30 Air/M3; disabled by default on other models. F50/V50 are experimental and simulation-tested only. Save and reboot to apply. Unlock before disabling; this switch does not clear modem settings. LTE is not enabled."
+msgstr "U30 Air/M3 預設開啟，其他機型預設關閉。F50/V50 為實驗支援，僅通過模擬測試。儲存並重新啟動後生效。關閉前請先解除鎖定；此開關不會清除基頻設定，未開放 LTE。"
 
 msgid "AT serial port"
 msgstr "AT 序列埠"
@@ -3591,6 +3624,9 @@ msgstr "取得儀表板資訊失敗"
 msgid "The modem is restarting (network locks or a SIM switch): no live signal right now"
 msgstr "數據機正在重新啟動（網路鎖定或 SIM 切換）：暫時沒有即時訊號"
 
+msgid "The modem channels are busy with other readings; the live signal follows shortly"
+msgstr "模組通道正被其他讀取佔用，即時訊號稍後更新"
+
 msgid "Live signal read failed"
 msgstr "讀取即時訊號失敗"
 
@@ -3654,6 +3690,9 @@ msgstr "未知的鎖定類型"
 msgid "Invalid value for this lock kind"
 msgstr "此鎖定類型的值無效"
 
+msgid "SIM2 reset-all is not validated; clear NR bands and NR cell locks separately"
+msgstr "SIM2 的全部重設功能尚未驗證；請分別解除 NR 頻段和 NR 小區鎖定"
+
 msgid "Band, mode and cell locks are not supported for SIM2 yet"
 msgstr "SIM2 暫不支援頻段、模式和基地台鎖定"
 
@@ -3716,6 +3755,9 @@ msgstr "USB 網路模式無效"
 
 msgid "Invalid USB network scope"
 msgstr "USB 網路生效範圍無效"
+
+msgid "Invalid USB network name"
+msgstr "無效的 USB 網路名稱"
 
 msgid "Unknown USB setting"
 msgstr "未知的 USB 設定"
@@ -4383,33 +4425,3 @@ msgstr "此檔案比已安裝的版本舊：需要確認"
 
 msgid "The release source was not changed"
 msgstr "發行來源未變更"
-
-msgid "No SIM card"
-msgstr "未插卡"
-
-msgid "Roaming now"
-msgstr "目前漫遊"
-
-msgid "Home network"
-msgstr "本地網路"
-
-msgid "The modem channels are busy with other readings; the live signal follows shortly"
-msgstr "模組通道正被其他讀取佔用，即時訊號稍後更新"
-
-msgid "Name on a Linux computer"
-msgstr "在 Linux 電腦上的名稱"
-
-msgid "usb0 (the default)"
-msgstr "usb0（預設）"
-
-msgid "eth0, as with Android"
-msgstr "eth0，與 Android 相同"
-
-msgid "NCM + RNDIS: one cable that works on old and new Windows, macOS and Linux. Newer Windows and Linux show two network adapters. A kernel without RNDIS makes NCM alone."
-msgstr "NCM + RNDIS：一條傳輸線即可用於新舊 Windows、macOS 與 Linux。較新的 Windows 與 Linux 會顯示兩個網路介面卡。沒有 RNDIS 的核心只建立 NCM。"
-
-msgid "eth0: the computer gets an address from the maker's range, as Android gives it, and Linux names the link eth0 rather than usb0. Windows and macOS are not affected."
-msgstr "eth0：電腦取得廠商位址範圍內的位址（與 Android 相同），Linux 會將連線命名為 eth0 而非 usb0。Windows 與 macOS 不受影響。"
-
-msgid "Invalid USB network name"
-msgstr "無效的 USB 網路名稱"
