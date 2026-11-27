@@ -128,6 +128,7 @@ drop_old_prefix() {
 # fixed-width /proc forms, so a zero hextet in the prefix cannot break the match.
 PROBE=${MU300_NDP_PROBE_ADDR:-2000::1}
 own_addr() {
+    _own=
     _out=$(ip -6 route get "$PROBE" 2>/dev/null) || return 0
     case $_out in
         *" dev $IFACE "*) ;;
@@ -153,9 +154,11 @@ own_publish() {
     if [ -n "$_own" ]; then
         ip -6 addr replace "$_own/128" dev br-lan nodad 2>/dev/null ||
             { ip -6 addr add "$_own/128" dev br-lan nodad 2>/dev/null ||
-              ip -6 addr add "$_own/128" dev br-lan 2>/dev/null; }
+              ip -6 addr add "$_own/128" dev br-lan 2>/dev/null; } || return 1
     fi
-    [ -n "$last_own" ] && ip -6 addr del "$last_own/128" dev br-lan 2>/dev/null
+    if [ -n "$last_own" ]; then
+        ip -6 addr del "$last_own/128" dev br-lan 2>/dev/null || return 1
+    fi
     last_own=$_own
 }
 
