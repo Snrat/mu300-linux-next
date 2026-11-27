@@ -22,6 +22,29 @@ python3 tools/fusion-build.py package --model all --workspace /path/to/openwrt-b
 
 源码中的 5.4、7.2 和 7.3 入口保留用于对照。上游发布树的旧发布脚本及其更新来源只用于原版对照；默认组包矩阵只包含上述两个适配平台。
 
+## 固件来源
+
+| 内容 | MU300（U30 Air／M3、F50、V50） | Pro（U30 Pro、F50 Pro） |
+|---|---|---|
+| 基础系统 | 官方 OpenWrt 25.12.5 `armsr/armv8` 根文件系统，加本项目的包和配置 | 同一官方根文件系统，加 Pro 板级工具和配置 |
+| Linux 内核 | kernel.org 的 6.18.54 源码，加 UMS9620 设备树、板级补丁及 SC2355 驱动 | kernel.org 的 6.12.94 源码，加 UMS9632 补丁和 AIC8800 SDIO 驱动。硬件适配有 `33333s/U30pro-openwrt` 的逐文件来源记录 |
+| 芯片固件与启动输入 | 构建输入和安装过程可使用受支持设备的原厂 Android 文件，例如从 `/odm/firmware`、`/vendor/firmware` 取适配需要的文件 | 构建使用仓库中锁定哈希的启动模板、AIC 固件和基带 XML；安装时用目标设备的原厂模板生成机型对应的启动容器 |
+
+对应入口见 [MU300 根文件系统](../openwrt/build-rootfs.sh)、[MU300 内核](../upstream/build.sh)、[MU300 原厂文件提取脚本](../tools/mu300-vendor-from-device.sh)、[Pro 构建输入](../platforms/u30pro/docs/BUILD.zh-CN.md)和 [Pro 硬件来源](../platforms/u30pro/docs/U30PRO-PORT.zh-CN.md)。
+
+## 通用安装 ZIP
+
+把同一干净源码提交生成的三个原生安装 ZIP 一起校验并归档：
+
+```sh
+python3 tools/fusion-build.py bundle \
+  --mu300-zip /path/to/mu300.zip \
+  --u30pro-zip /path/to/u30pro.zip \
+  --f50pro-zip /path/to/f50pro.zip
+```
+
+默认在 `release/` 输出通用 ZIP 和 SHA-256 校验文件。通用 ZIP 保留原有的三份原生载荷，体积约为三份 ZIP 之和。用户解压后按 `START-HERE.md` 启动同一个入口，该入口读取已授权的 Android ADB 设备身份，只解包匹配的安装器；连接多台时可传入 `--serial`。用 `--extract-only` 可以只校验和解包。此入口需要 Python 3.11+，Linux 需要本机 ADB。安装器继续按机型检查和确认实际写入。已安装设备的本地 OTA 使用对应机型的内层固件。
+
 ## 提交与 PR
 
 [逐条集成清单](FUSION-PR-STATUS.md)记录所有 30 个开放 PR 的原始 SHA 和处理结果。完整原始代码随 `mu300-fusion-pr/*` 来源标签保留，直接合入的提交也是本分支祖先。按平台改写的部分单列提交并保留作者署名。合并结果还需要完整组包以及不同机型的实机验收。

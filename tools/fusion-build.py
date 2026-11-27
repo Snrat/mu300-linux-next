@@ -2,6 +2,7 @@
 """Select the native build profile for each MU300 Fusion product."""
 import argparse
 import json
+import runpy
 from pathlib import Path
 import subprocess
 import sys
@@ -69,7 +70,10 @@ def execute(step, action):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    if sys.argv[1:2] == ['bundle']:
+        return runpy.run_path(str(ROOT / 'tools/fusion-bundle.py'))['main'](sys.argv[2:])
+    parser = argparse.ArgumentParser(description=__doc__,
+        epilog='Use fusion-build.py bundle --help to combine validated native installer ZIPs.')
     parser.add_argument('action', choices=('plan', 'check', 'package'))
     parser.add_argument('--model', dest='models', action='append', default=None,
                         help='model or all; repeat for several models (default: all)')

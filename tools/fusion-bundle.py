@@ -1,0 +1,136 @@
+#!/usr/bin/env python3
+"""Combine verified native releases into one downloadable Fusion ZIP."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+import tempfile
+from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED, ZIP_STORED, BadZipFile
+
+ROOT = Path(__file__).resolve().parents[1]
+INSTALL = ROOT / 'tools/fusion-install.py'
+SHARED = ROOT / 'installer'
+API = runpy.run_path(str(INSTALL))
+TARGETS = tuple(API['PROFILES'])
+ADB_FILES = tuple(name for group in API['HOST_ADB'].values() for name in group)
+GUIDE = """# MU300 Fusion 通用安装包
+
+先解压本 ZIP。连接 Android 设备并在设备上授权 ADB，再运行：
+
+- Windows：双击 Start-Fusion.cmd（需要 Python 3.11+）。
+- macOS：在此目录运行 python3 Fusion-Install.py（需要 Python 3.11+）。
+- Linux：安装 ADB，在此目录运行 python3 Fusion-Install.py。
+
+入口先读取设备型号、板型和 SoC，再校验并解压匹配的内层安装包。
+Windows 和 Apple Silicon Mac 打开原生安装器，Linux 和 Intel Mac 打开命令行安装器。
+实际写入、备份、分区及修复仍由原安装器确认和执行。
+
+只准备选中的内层安装包可加 --extract-only。连了多台设备时使用
+--serial 指定一台；无线 ADB 已连接的设备也可从同一列表选择。
+
+如果已经在 Fusion-机型-installer 目录准备好安装包，直接打开该目录的
+安装器。重新准备到另一目录可用 --output。
+"""
+
+
+def add_bytes(archive, name, data, executable=False):
+    member = ZipInfo(name)
+    member.create_system = 3
+    member.external_attr = (0o100755 if executable else 0o100644) << 16
+    archive.writestr(member, data, compress_type=ZIP_DEFLATED)
+
+
+def assemble(inputs, destination, version, verify):
+    if set(inputs) != set(TARGETS):
+        raise ValueError('All three native profiles are required for a universal bundle')
+    if not re.fullmatch(r'fusion-[A-Za-z0-9.-]+', version):
+        raise ValueError('Invalid Fusion version')
+    records = {}
+    commit = None
+    for target in TARGETS:
+        path = inputs[target]
+        verify(target, path)
+        with ZipFile(path) as archive:
+            list(API['safe_members'](archive))
+            profile, release = API['payload_identity'](archive)
+        source = release['source_commit']
+        if (profile != target or release['source_dirty'] is not False
+                or not release['private_version'].startswith(version + '-r')
+                or not re.fullmatch(r'[0-9a-f]{40}', source)
+                or (commit is not None and source != commit)):
+            raise ValueError(f'Wrong profile, version or source revision in {path}')
+        commit = source
+        records[target] = {'bytes': path.stat().st_size, 'sha256': API['digest'](path),
+                           'kernel_release': release['kernel_release'],
+                           'image_version': release['image_version']}
+    destination = Path(destination).absolute()
+    checksum = destination.with_name(destination.name + '.sha256')
+    if destination.exists() or destination.is_symlink() or checksum.exists() or checksum.is_symlink():
+        raise ValueError('An existing release will not be overwritten')
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='.fusion-build-', dir=destination.parent) as temp:
+        pending = Path(temp) / 'bundle.zip'
+        with ZipFile(pending, 'x') as archive:
+            add_bytes(archive, 'START-HERE.md', GUIDE.encode())
+            add_bytes(archive, 'Fusion-Install.py', INSTALL.read_bytes())
+            add_bytes(archive, 'fusion_model_compat.py', (SHARED / 'backend/model_compat.py').read_bytes())
+            add_bytes(archive, 'LICENSE-OpenWrt-Tools', (SHARED / 'LICENSE').read_bytes())
+            add_bytes(archive, 'Start-Fusion.cmd',
+                      b'@echo off\r\npy -3 "%~dp0Fusion-Install.py" %*\r\nif errorlevel 1 pause\r\n')
+            adb = {}
+            with ZipFile(inputs['mu300']) as native:
+                expected = json.loads(native.read('desktop/manifest.json'))['desktop']
+                for name in ADB_FILES:
+                    data = native.read(name)
+                    adb[name] = hashlib.sha256(data).hexdigest()
+                    if adb[name] != expected[name]:
+                        raise ValueError(f'Bundled ADB file differs from the native manifest: {name}')
+                    add_bytes(archive, name, data, executable=name == 'tools/macos/adb')
+            add_bytes(archive, 'fusion-bundle.json', json.dumps(
+                {'format': 1, 'version': version, 'source_commit': commit,
+                 'payloads': records, 'adb': adb}, indent=2).encode() + b'\n')
+            for target, path in inputs.items():
+                archive.write(path, f'payloads/{target}.zip', compress_type=ZIP_STORED)
+        with ZipFile(pending) as archive:
+            for target, record in records.items():
+                with archive.open(f'payloads/{target}.zip') as member:
+                    if hashlib.file_digest(member, 'sha256').hexdigest() != record['sha256']:
+                        raise ValueError(f'{target} bundle copy differs from its verified input')
+        pending_hash = API['digest'](pending)
+        # Hard-link from the same filesystem so a concurrent release cannot be overwritten.
+        os.link(pending, destination)
+        try:
+            with checksum.open('x', encoding='ascii') as stream:
+                stream.write(f'{pending_hash}  {destination.name}\n')
+        except OSError:
+            destination.unlink()
+            raise
+    return destination
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    for target in TARGETS:
+        parser.add_argument(f'--{target}-zip', type=Path, required=True)
+    parser.add_argument('--output', type=Path)
+    opts = parser.parse_args(argv)
+    version = (ROOT / 'release-version').read_text(encoding='utf-8').strip()
+    output = opts.output or ROOT / 'release' / f'MU300-{version}-universal.zip'
+
+    def verify(target, path):
+        source = ROOT if target == 'mu300' else ROOT / 'platforms/u30pro'
+        checker = runpy.run_path(str(source / 'tools/build-release.py'))['verify_archive']
+        checker(path, require_diff=True, require_android=True)
+
+    try:
+        print(assemble({t: getattr(opts, f'{t}_zip') for t in TARGETS}, output, version, verify))
+    except (KeyError, ValueError, OSError, BadZipFile) as error:
+        parser.exit(1, f'Fusion bundle: {error}\n')
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

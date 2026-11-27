@@ -1,0 +1,123 @@
+"""Exercise the universal install envelope with synthetic native archives."""
+import hashlib
+import json
+from pathlib import Path
+import runpy
+import subprocess
+import sys
+import tempfile
+import unittest
+from zipfile import ZipFile
+
+ROOT = Path(__file__).resolve().parents[1]
+BUNDLE = runpy.run_path(str(ROOT / 'tools/fusion-bundle.py'))
+INSTALL = BUNDLE['API']
+MATCH = runpy.run_path(str(ROOT / 'installer/backend/model_compat.py'))['mu300_android']
+VERSION = 'fusion-0.1.0-fixture'
+COMMIT = 'a' * 40
+
+
+def identity(model, board, platform):
+    return dict(zip(INSTALL['PROPERTIES'], (model, board, platform)))
+
+
+class SharedSelection(unittest.TestCase):
+    def test_identifies_models_and_refuses_platform_mismatch(self):
+        for props, expected in [
+            (identity('MU5352', 'MU5352', 'ums9620'), 'mu300'),
+            (identity('ZTE U30 Air', 'U30Air', 'ums9620'), 'mu300'),
+            (identity('F50', 'F50', 'ums9620'), 'mu300'),
+            (identity('MU3351', 'V50', 'ums9620'), 'mu300'),
+            (identity('MU5358D', 'MU5358', 'ums9632'), 'u30pro'),
+            (identity('F50 Pro', 'MU3356', 'ums9632'), 'f50pro'),
+        ]:
+            self.assertEqual(INSTALL['variant'](props, MATCH), expected)
+        for props in [identity('MU5352', 'MU5352', 'ums9632'),
+                      identity('F50 Pro', 'MU3356', 'ums9620'),
+                      identity('MU5358', 'MU3356', 'ums9632'),
+                      identity('M3', 'M3', 'ums9620'), identity('Unknown', 'Unknown', 'ums9620')]:
+            with self.assertRaises(ValueError):
+                INSTALL['variant'](props, MATCH)
+
+
+class UniversalBundle(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix='test-fusion-bundle-')
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+
+    def fixture(self, profile, commit=COMMIT, extra=None, label=None):
+        path = self.root / f'{label or profile}.zip'
+        adb = {name: f'ADB {name}'.encode() for name in BUNDLE['ADB_FILES']}
+        meta = {'desktop': {name: hashlib.sha256(data).hexdigest() for name, data in adb.items()}}
+        if profile != 'mu300':
+            meta.update(platform='u30pro', product=profile)
+        release = {'source_commit': commit, 'source_dirty': False, 'profile': profile,
+                   'private_version': VERSION + '-r20261128.fixture',
+                   'image_version': f'{profile}-{VERSION}-r20261128.fixture',
+                   'kernel_release': '6.18.54' if profile == 'mu300' else '6.12.94'}
+        with ZipFile(path, 'w') as archive:
+            archive.writestr('desktop/manifest.json', json.dumps(meta))
+            archive.writestr('desktop/release.json', json.dumps(release))
+            archive.writestr('payload.txt', profile)
+            for name, data in adb.items():
+                archive.writestr(name, data)
+            if extra:
+                archive.writestr(extra, 'bad')
+        return path
+
+    def build(self):
+        inputs = {target: self.fixture(target) for target in BUNDLE['TARGETS']}
+        checked = []
+        archive = BUNDLE['assemble'](inputs, self.root / 'Universal.zip', VERSION,
+                                     lambda target, path: checked.append((target, path)))
+        self.assertEqual(dict(checked), inputs)
+        directory = self.root / 'bundle'
+        with ZipFile(archive) as zip_file:
+            zip_file.extractall(directory)
+        return archive, directory
+
+    def test_one_archive_prepares_only_the_profile_detected_by_adb(self):
+        path, directory = self.build()
+        self.assertTrue(path.with_name(path.name + '.sha256').is_file())
+        adb = self.root / 'fake-adb'
+        adb.write_text("""#!/bin/sh
+case "$*" in
+  devices) printf 'List of devices attached\nfixture\tdevice\n';;
+  '-s fixture shell getprop ro.product.model') echo 'F50 Pro';;
+  '-s fixture shell getprop ro.product.device') echo MU3356;;
+  '-s fixture shell getprop ro.board.platform') echo ums9632;;
+  *) exit 5;;
+esac
+""")
+        adb.chmod(0o755)
+        result = subprocess.run([sys.executable, str(directory / 'Fusion-Install.py'),
+                                 '--adb', str(adb), '--extract-only'],
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        selected = directory / 'Fusion-f50pro-installer'
+        self.assertEqual((selected / 'payload.txt').read_text(), 'f50pro')
+        self.assertFalse((directory / 'Fusion-u30pro-installer').exists())
+        self.assertFalse((directory / 'Fusion-mu300-installer').exists())
+        (directory / 'payloads/u30pro.zip').write_bytes(b'changed')
+        with self.assertRaisesRegex(ValueError, 'integrity'):
+            INSTALL['find_payload'](directory, 'u30pro')
+
+    def test_rejects_mixed_builds_swapped_products_and_traversal(self):
+        outputs = self.root / 'release.zip'
+        inputs = {target: self.fixture(target) for target in BUNDLE['TARGETS']}
+        cases = [
+            (inputs['f50pro'], 'Wrong profile'),
+            (self.fixture('u30pro', commit='b' * 40, label='mixed'), 'Wrong profile'),
+            (self.fixture('u30pro', extra='../escaped', label='traversal'), 'Unsafe'),
+            (self.fixture('u30pro', extra='dir/NUL.txt', label='reserved'), 'Unsafe'),
+        ]
+        for path, error in cases:
+            with self.subTest(path=path.name):
+                with self.assertRaisesRegex(ValueError, error):
+                    BUNDLE['assemble']({**inputs, 'u30pro': path}, outputs, VERSION, lambda *_: None)
+                self.assertFalse(outputs.exists())
+        with self.assertRaisesRegex(ValueError, 'Unsafe'):
+            INSTALL['prepare'](cases[2][0], self.root / 'unsafe-dir')
+        self.assertFalse((self.root / 'unsafe-dir').exists())
+        self.assertFalse((self.root / 'escaped').exists())
