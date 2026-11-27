@@ -1,0 +1,4 @@
+/etc/unisoc-modem/cpu.json
+/etc/unisoc-modem/cpu-voltage.json
+# Preserve pending/confirmed/paused voltage validation across upgrades.
+/etc/unisoc-modem/cpu-voltage-armed.json

@@ -1,0 +1,3 @@
+#!/bin/sh
+[ "$(cat "${MU300_SYSROOT:-}/etc/mu300/model" 2>/dev/null)" = f50pro ] || exit 2
+exec "${MU300_DASH_BIN:-/usr/libexec/unisoc-modem}/buttons" run function "$1"

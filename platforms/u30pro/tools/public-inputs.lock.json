@@ -1,0 +1,64 @@
+{
+  "format": 1,
+  "openwrt": "25.12.5",
+  "kernel": "6.12.94",
+  "installer_commit": "e59c3f3bc4341fbbe45cf1529031d35c0a5e3c25",
+  "assets": {
+    "kernel": {
+      "url": "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.12.94.tar.xz",
+      "sha256": "e998a232b9418db3301cb58468e291a4f41d6ab8306029b30d991f56251dc8d2"
+    },
+    "rootfs": {
+      "url": "https://downloads.openwrt.org/releases/25.12.5/targets/armsr/armv8/openwrt-25.12.5-armsr-armv8-rootfs.tar.gz",
+      "sha256": "493336e176fdc1d6a377763e87a58c5854c24f51e83e586b209783e4bb648d42"
+    },
+    "toolchain": {
+      "url": "https://downloads.openwrt.org/releases/25.12.5/targets/armsr/armv8/openwrt-toolchain-25.12.5-armsr-armv8_gcc-14.3.0_musl.Linux-x86_64.tar.zst",
+      "sha256": "65975c8d7f700aa0610ac65ea6c878be3446980b8fa6b7d6147023a0b3eb6c79"
+    },
+    "native": {
+      "path": "devices/u30pro/build-inputs/u30pro-native-inputs-20261107.tar.xz",
+      "sha256": "5178559fe39829f5265f6d0d12bc31c96697bb3f6a4f8c44b5c488d1ecce1ced"
+    },
+    "native_manifest": {
+      "path": "devices/u30pro/build-inputs/MANIFEST.sha256",
+      "sha256": "76a581faaedf3d38ae1d586229660669ed910e17a8243d50ea2ab526239a5d90"
+    },
+    "busybox": {
+      "url": "https://busybox.net/downloads/busybox-1.37.0.tar.bz2",
+      "sha256": "3311dff32e746499f4df0d5df04d7eb396382d7e108bb9250e7b519b837043a4"
+    },
+    "json-c": {
+      "url": "https://sources.openwrt.org/json-c-0.18-nodoc.tar.gz",
+      "sha256": "602cdefc1d2aab8318fc0814b7ce7d59e72514d4276ca3eff92f35f86cf1c160"
+    },
+    "libubox": {
+      "url": "https://sources.openwrt.org/libubox-2026.06.19~7dd12784.tar.zst",
+      "sha256": "82f1a83069c0636722fc1c57d567a21f8b14d14904c8bf10059d2a467edd2a10"
+    },
+    "ubus": {
+      "url": "https://sources.openwrt.org/ubus-2026.06.28~24864e78.tar.zst",
+      "sha256": "33072c12e6d9a1fd59e3774f029575df61393b5a465486726609ff59314b8a84"
+    },
+    "uci": {
+      "url": "https://sources.openwrt.org/uci-2025.12.02~66127cd7.tar.zst",
+      "sha256": "ff23a9825aeac8da14a7142e985d598043c0287a463279f24863c580622bf18d"
+    },
+    "installer_windows": {
+      "url": "https://github.com/kanoqwq/openwrt-tools/releases/download/build-tools-e59c3f3/installer-windows-x64-e59c3f3.tar.gz",
+      "sha256": "93bce66c4fdc2ae063ea3fca551d1b22701de650a57d5f6d0b78db05383acada"
+    },
+    "installer_macos": {
+      "url": "https://github.com/kanoqwq/openwrt-tools/releases/download/build-tools-e59c3f3/installer-macos-arm64-e59c3f3.tar.gz",
+      "sha256": "d6a2935970778e768da36ead68b6486806fda4b6fd2ea971b318ca6ba28c29ff"
+    },
+    "installer_android": {
+      "url": "https://github.com/kanoqwq/openwrt-tools/releases/download/build-tools-e59c3f3/installer-android-aarch64-e59c3f3.tar.gz",
+      "sha256": "d0016ca48225fc23dafb620da8e1c10f33d0847bc47764d5a2868e17107d1b85"
+    },
+    "theme": {
+      "url": "https://github.com/eamonxg/luci-theme-aurora/releases/download/v1.4.0/luci-theme-aurora-1.4.0-r20260920.apk",
+      "sha256": "05f9015e0a4e2859f6a153f69e472f2984481490d4ce6db19b8a41bba7264f1e"
+    }
+  }
+}

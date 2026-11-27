@@ -1,0 +1,3 @@
+#!/bin/sh
+# Compatibility name; use the shared manual data-card transaction.
+exec /opt/mu300/bin/mu300-data-sim "$@"

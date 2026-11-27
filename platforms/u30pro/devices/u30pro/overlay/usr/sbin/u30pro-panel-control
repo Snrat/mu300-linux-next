@@ -1,0 +1,63 @@
+#!/bin/sh
+# Screen actions enter the same MU300 policy owners as the dashboard.
+set -eu
+charge_action() {
+    action=$1; token=${2:-}
+    case $token in *[!0-9]*) exit 2 ;; esac
+    reply=$(/usr/libexec/unisoc-modem/charge "$action") || reply='{"ok":false,"error":"charge_failed"}'
+    ok=$(printf '%s' "$reply" | jsonfilter -e '@.ok' 2>/dev/null || true)
+    case $ok in true|false) ;; *) reply='{"ok":false,"error":"charge_failed"}'; ok=false ;; esac
+    if [ -n "$token" ]; then
+        ubus call u30pro.panel charge_result "{\"token\":\"$token\",\"result\":$reply}" >/dev/null || true
+    fi
+    printf '%s\n' "$reply"
+    [ "$ok" = true ]
+}
+case ${1:-} in
+    key-power-short|key-power-double) exec /usr/libexec/unisoc-modem/buttons run power "${1#key-power-}" ;;
+    key-refresh) exec ubus send u30pro.panel.request '{"request":"kick"}' ;;
+    key-short|key-long|key-double)
+        press=${1#key-}
+        exec /usr/libexec/unisoc-modem/buttons run function "$press" ;;
+    wifi-on|wifi-off)
+        # Apply the user's requested state, rather than toggling a second time
+        # from a different snapshot while STA/AP interfaces are being reloaded.
+        exec /usr/libexec/unisoc-modem/hotspot "${1#wifi-}" ;;
+    wifi-toggle)
+        # The installer creates ap0; users may rename the AP section. Resolve
+        # exactly the same selected AP as the dashboard, never a fixed section.
+        fields=$(/usr/libexec/unisoc-modem/hotspot fields)
+        available=$(printf '%s\n' "$fields" | awk '$0 == "available" { getline; print; exit }')
+        up=$(printf '%s\n' "$fields" | awk '$0 == "up" { getline; print; exit }')
+        [ "$available" = 1 ] || { echo 'No selected hotspot is available' >&2; exit 1; }
+        action=on; [ "$up" != 1 ] || action=off
+        exec /usr/libexec/unisoc-modem/hotspot "$action" ;;
+    relay-on) exec /opt/mu300/bin/wifi-client up ;;
+    relay-off) exec /opt/mu300/bin/wifi-client disconnect ;;
+    charge-pause) charge_action pause "${2:-}" ;;
+    charge-resume) charge_action resume "${2:-}" ;;
+    data-sim)
+        target=${2:-}; token=${3:-}
+        case $target in 0|1|2|3) ;; *) exit 2;; esac
+        case $token in ''|*[!0-9]*) exit 2;; esac
+        [ ${#token} -le 10 ] || exit 2
+        # The same validated transaction as the dashboard job, in this action's
+        # async child. Existing card-source/radio/eUICC locks stay authoritative.
+        output=$(mktemp /run/u30pro-data-sim.XXXXXX)
+        trap 'rm -f "$output"' EXIT
+        ok=false; error=switch_failed
+        if /usr/libexec/unisoc-modem/data-sim apply data "u30pro-card-$target" >"$output" 2>&1; then
+            ok=true; error=
+        else
+            case $(head -n 1 "$output") in
+                modem_busy|operation_busy|sim_not_ready) error=$(head -n 1 "$output");;
+            esac
+        fi
+        ubus call u30pro.panel data_sim_result "{\"token\":\"$token\",\"result\":{\"ok\":$ok,\"target\":$target,\"error\":\"$error\"}}" >/dev/null || true
+        ubus send u30pro.panel.request '{"request":"kick"}' || true
+        [ "$ok" = true ] ;;
+    reconnect) exec /usr/sbin/u30pro-celld --ctl reconnect ;;
+    reboot) exec reboot ;;
+    poweroff) exec poweroff ;;
+    *) exit 2 ;;
+esac

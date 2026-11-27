@@ -1,0 +1,1098 @@
+#!/bin/bash
+# Mobile data on the MU300 modem without Android RIL: AT commands on /dev/stty_nr1, data over sipa_eth<cid-1>.
+# usage: mobile-data up [APN] | radio-on | down | status | signal | at "CMD" | sim-reset | watch
+# MU300_NETIFD=1 mobile-data up [APN]: only attach and print IFACE/IP/PREFIX/DNS1/DNS2 (OpenWrt netifd protocol)
+# OpenWrt: od/timeout come from the static busybox in /opt/mu300/busybox-bin
+export PATH="$PATH:/opt/mu300/busybox-bin"
+set -euo pipefail
+DEV=${MU300_AT_DEV:-/dev/stty_nr1}
+CID=1
+. "${MU300_PDP_ADDRESS_LIB:-/opt/mu300/lib/pdp-address.sh}"
+IFACE=sipa_eth$((CID - 1))
+. /opt/mu300/bin/mu300-sim-env
+mu300_sim_env "${MU300_SIM_SLOT:-}" || { echo 'Invalid SIM configuration' >&2; exit 2; }
+IFACE=$MU300_SIM_DEVICE
+DEVICE=$(/opt/mu300/bin/mu300-device 2>/dev/null || echo f50)
+REGISTRATION_LIB=${MU300_REGISTRATION_LIB:-/opt/mu300/lib/registration.sh}
+[ ! -r "$REGISTRATION_LIB" ] || . "$REGISTRATION_LIB"
+
+
+# The blue LED only reports whether data is up. The PMIC rejects a brightness write now and then (seen as
+# "write error: Invalid argument"), and under `set -e` that killed up() one line before it could report the
+# connection it had just established - so the call was live while the caller saw a failure. Cosmetic writes
+# must never decide that.
+# led on|5g|off|error: see mu300-led (which LED that is depends on the device)
+led() { /opt/mu300/bin/mu300-led data "$1" 2>/dev/null || true; }
+# data is up: the LED tells 4G from 5G as ZTE's firmware does (the U30 Air: blue on 4G, white on 5G). The access
+# technology changes under a live connection, so the watchdog asks again on every round.
+led_up() {
+    if [ "$DEVICE" = u30air ]; then
+        . "${MU300_NETWORK_LED_LIB:-/opt/mu300/lib/network-led.sh}"
+        local snapshot state
+        snapshot=$(at 'AT+CEREG?;+C5GREG?' 4 2>/dev/null) || true
+        state=$(printf '%s\n' "$snapshot" | mu300_network_led_state) || return 0
+        led-status "$state" 2>/dev/null || true
+        return 0
+    fi
+    # CEREG is a short local-status read; COPS can take about two seconds on
+    # weak service and used to hold an AT channel on every watchdog round.
+    # F50's legacy mu300-led maps both 4G and 5G to blue, so only led-status
+    # may drive its RGB lamp. U30 Air keeps its separate legacy network LEDs.
+    act=$(at 'AT+CEREG?' 4 2>/dev/null | grep '+CEREG:' | head -1 | awk -F, '{print $NF}' | tr -d '" ')
+    case "$act" in
+        11|12|13|15)
+            led-status online-5g 2>/dev/null || true
+            [ "$DEVICE" = u30air ] && led 5g
+            ;;
+        *)
+            led-status online-4g 2>/dev/null || true
+            [ "$DEVICE" = u30air ] && led on
+            ;;
+    esac
+}
+
+# radio.log：radio_on 的每一步决策都留一行，重启后可以逐行对账（V50 开机提速研究，docs/FINDINGS.md §43）。
+radio_say() { printf 't=%-9s %s\n' "$(cut -d' ' -f1 /proc/uptime)" "$*" >>/etc/mu300/radio.log 2>/dev/null || true; }
+# 开机时间线打点：bootmark 把 /proc/uptime 追加到 /etc/mu300/boot-timeline.txt
+mark() { [ -x /opt/mu300/bin/bootmark ] && /opt/mu300/bin/bootmark "$@" || true; }
+
+ATLOCK=/run/mu300-at/owner
+
+# Is that pid a live process that holds the AT channel? mu300-atd and the direct path below both write their
+# pid into $ATLOCK/pid, and a bare pid says nothing once the number has been reused.
+at_owner_alive() {
+    [ -n "${1:-}" ] && [ -d "/proc/$1" ] &&
+        tr '\0' ' ' < "/proc/$1/cmdline" 2>/dev/null | grep -qE 'mu300-atd|mobile-data'
+}
+
+at() {  # at CMD [timeout] -> response lines up to the final result code
+    local cmd=$1 t=${2:-5} line owner
+    cmd="AT+SPACTCARD=$MU300_SIM_SLOT;${cmd#AT}"
+    # mobile-data gets its own AT channel (nr2, same slot-0 group as nr1): AT+CGDATA
+    # blocks its channel for 10-20 s, and having it on the shared nr1 made every other
+    # AT user (toolkit signal checks, SMS) wait behind it. The nr2 daemon serves only
+    # this script, so the dial-up sequence never contends with anything.
+    if [ -p "$MU300_SIM_DIAL/cmd" ]; then
+        MU300_AT_DIR=$MU300_SIM_DIAL /opt/mu300/bin/mu300-at -t "$t" "$cmd"
+        return
+    fi
+    # fall through to the shared nr1 daemon when the nr2 one is not running yet
+    if [ -p "$MU300_SIM_SHARED/cmd" ]; then
+        MU300_AT_DIR=$MU300_SIM_SHARED /opt/mu300/bin/mu300-at -t "$t" "$cmd"
+        return
+    fi
+    case $DEVICE in u30air|u30pro) return 1 ;; esac # never reopen a native SIPC owner
+    # No direct tty fallback for SIM 2; in particular never open slot 0.
+    [ "$MU300_SIM_SLOT" = 0 ] || return 1
+    [ -c "$DEV" ] || return 1   # never let the redirection create a regular file in /dev
+    # No command fifo, but the daemon can still be there with the channel open - that is what /run/mu300-at
+    # being removed under a running mu300-atd leaves behind. Opening the device here would make a second reader
+    # on a channel that hands each line to exactly one of them, so every command from then on reads somebody
+    # else's answer or nothing at all. Hold the daemon's own lock for the length of this command instead.
+    owner=$(cat "$ATLOCK/pid" 2>/dev/null || true)
+    if at_owner_alive "$owner" && [ "$owner" != $$ ]; then
+        echo "pid $owner holds $DEV and its command fifo is gone; restart mu300-atd" >&2
+        return 1
+    fi
+    mkdir -p "${ATLOCK%/*}" 2>/dev/null || true
+    mkdir "$ATLOCK" 2>/dev/null || { rm -rf "$ATLOCK"; mkdir "$ATLOCK" 2>/dev/null || return 1; }
+    echo $$ > "$ATLOCK/pid"
+    exec 3<>"$DEV"
+    # drop late responses/URCs left over from earlier commands
+    while IFS= read -r -t 0.2 line <&3; do :; done
+    printf '%s\r' "$cmd" >&3
+    local end=$((SECONDS + t))
+    while [ $SECONDS -lt $end ]; do
+        IFS= read -r -t 1 line <&3 || continue
+        line=${line%$'\r'}
+        [ -z "$line" ] && continue
+        case "$line" in
+            +CSQ:*|+CESQ:*|+SPPCI:*|+ECIND:*|+SIND:*|+CREG:*|+CGREG:*|+SPNRINDICATE:*|+CTZV:*|^CONN:*|+SPERRLOG:*)
+                [ "${cmd#AT+CSQ}" != "$cmd" ] && [ "${line#+CSQ:}" != "$line" ] && echo "$line"
+                continue ;;
+        esac
+        echo "$line"
+        case "$line" in OK|ERROR|+CME\ ERROR*|+CMS\ ERROR*|CONNECT*|NO\ CARRIER) break ;; esac
+    done
+    exec 3>&-
+    rm -rf "$ATLOCK"
+}
+
+# Interface identifier (the low 64 bits, as a:b:c:d) of the IPv6 address the network assigned to the context, or
+# nothing when it gave IPv4 only. This, not MU300_PDP_TYPE, decides whether there is IPv6: a context that was
+# never redefined is whatever the modem kept (IPV4V6 on this one), and a carrier may answer IPV4V6 with IPv4 alone.
+# +CGPADDR: <cid>,<addr>[,<addr>]; with +CGPIAF 0 an IPv6 address is 16 dotted bytes, otherwise it is hex.
+v6_iid() {
+    at "AT+CGPADDR=$CID" 4 | awk -F'[ ,"]+' '/^\+CGPADDR:/ {
+        for (i = 3; i <= NF; i++) {
+            if (split($i, b, ".") == 16) {
+                printf "%x:%x:%x:%x\n", b[9] * 256 + b[10], b[11] * 256 + b[12], b[13] * 256 + b[14], b[15] * 256 + b[16]
+                exit
+            }
+            if ($i ~ /:/) {
+                s = $i
+                if (s ~ /::/) {   # expand "::" to the zero groups it stands for
+                    h = s; sub(/::.*/, "", h); t = s; sub(/.*::/, "", t)
+                    nh = (h == "") ? 0 : split(h, x, ":"); nt = (t == "") ? 0 : split(t, y, ":")
+                    s = h; for (j = 0; j < 8 - nh - nt; j++) s = s (s == "" ? "" : ":") "0"
+                    if (t != "") s = s ":" t
+                }
+                if (split(s, g, ":") == 8) { print g[5] ":" g[6] ":" g[7] ":" g[8]; exit }
+            }
+        }
+    }' | grep -v '^[0:]*$' || true
+}
+
+LAN6=/run/mu300-mobile-data-lan6   # the prefix address we put on br-lan, so down() removes only that one
+
+# IPv6 on the systemd path. The bearer is point-to-point: the network routes the whole /64 of its router
+# advertisement to us and never asks neighbour discovery for it. So the /64 is learnt from the RA on sipa_eth0 and
+# then moved to br-lan, where dnsmasq (lan-start, constructor:br-lan) advertises it to USB and Wi-Fi clients.
+# Keeping it on sipa_eth0 as well would give the kernel two routes to the same /64.
+v6_up() {  # v6_up IID
+    local c=/proc/sys/net/ipv6/conf/$IFACE prefix= n
+    [ -w "$c/disable_ipv6" ] || return 0
+    echo 1 > "$c/disable_ipv6"          # start clean: no address or route left from an earlier session
+    echo 2 > "$c/accept_ra"             # forwarding is on, and a router ignores RAs with the usual 1
+    echo 0 > "$c/accept_ra_defrtr"      # the default route is set below, as for IPv4
+    echo 1 > "$c/accept_ra_pinfo"
+    # 3GPP has the UE build its link-local address from the identifier the network assigned (Android does the
+    # same); the kernel's own EUI-64 one would come from sipa_eth0's made-up MAC
+    echo 1 > "$c/addr_gen_mode"
+    echo 0 > "$c/disable_ipv6"
+    ip -6 addr add "fe80::$1/64" dev "$IFACE" 2>/dev/null || true
+    for n in $(seq 1 20); do
+        prefix=$(ip -6 -o addr show dev "$IFACE" scope global | awk '{ print $4; exit }')
+        [ -n "$prefix" ] && break
+        sleep 1
+    done
+    ip -6 route replace default dev "$IFACE" metric 100
+    if [ -z "$prefix" ]; then
+        echo "the network assigned IPv6 but sent no router advertisement; IPv6 is not shared with the LAN" >&2
+        return 0
+    fi
+    prefix=$(prefix64 "${prefix%/*}")
+    sysctl -qw net.ipv6.conf.all.forwarding=1
+    if ip link show br-lan >/dev/null 2>&1; then
+        echo 0 > "$c/accept_ra_pinfo"   # or the next RA puts the address back
+        ip -6 addr flush dev "$IFACE" scope global
+        ip -6 route del "${prefix}/64" dev "$IFACE" 2>/dev/null || true
+        # br-lan hears dnsmasq's own advertisements; seen on the device, it took two more SLAAC addresses of
+        # the prefix from them while forwarding was still off
+        echo 0 > /proc/sys/net/ipv6/conf/br-lan/accept_ra
+        v6_lan_down
+        ip -6 addr add "${prefix}1/64" dev br-lan
+        echo "${prefix}1/64" > "$LAN6"
+    fi
+    nft -f - <<NFT
+table ip6 mu300_v6
+delete table ip6 mu300_v6
+table ip6 mu300_v6 {
+    chain forward {
+        type filter hook forward priority filter; policy accept;
+        tcp flags syn tcp option maxseg size set rt mtu
+    }
+}
+NFT
+    echo "IPv6 up on $IFACE, ${prefix}/64 shared on br-lan"
+}
+
+# "2001:db8:1:2:a:b:c:d" -> "2001:db8:1:2::" (the first four groups, for a /64 advertised by the network)
+prefix64() {
+    echo "$1" | awk -F: '{
+        s = $0
+        if (s ~ /::/) { h = s; sub(/::.*/, "", h); t = s; sub(/.*::/, "", t)
+            nh = (h == "") ? 0 : split(h, x, ":"); nt = (t == "") ? 0 : split(t, y, ":")
+            s = h; for (j = 0; j < 8 - nh - nt; j++) s = s (s == "" ? "" : ":") "0"
+            if (t != "") s = s ":" t }
+        split(s, g, ":"); print g[1] ":" g[2] ":" g[3] ":" g[4] "::"
+    }'
+}
+
+v6_lan_down() {
+    [ -f "$LAN6" ] && ip -6 addr del "$(cat "$LAN6")" dev br-lan 2>/dev/null || true
+    rm -f "$LAN6"
+}
+
+v6_off() {
+    v6_lan_down
+    nft delete table ip6 mu300_v6 2>/dev/null || true
+    ip -6 route del default dev "$IFACE" 2>/dev/null || true
+    [ -w "/proc/sys/net/ipv6/conf/$IFACE/disable_ipv6" ] && echo 1 > "/proc/sys/net/ipv6/conf/$IFACE/disable_ipv6"
+    return 0
+}
+
+# Make sure the radio is on (CFUN=1). SFUN=4 alone is enough from any state; the off/on cycle is the last resort,
+# because an interrupted cycle used to leave the radio switched off with nothing to turn it back on.
+# 开机这一段踩过两个坑（V50 开机提速研究的实测，docs/FINDINGS.md §43），顺序是按实测重排的：
+#   1) modem_control 把 CP 放出来之后，SIPC 的 AT 口要十几秒才通，实测第一次回话是
+#      "+CFUN: 0" —— 射频关着。所以在拿到回话之前一个小命令都不要发：发出去没人接，
+#      只会把自己和后面排队的命令一起拖住（mu300-at 的全局锁）。
+#   2) 旧代码是「AT+SFUN=4 之后立刻问一次 CFUN?，问不到就跳到 SFUN=2 + SFUN=4 的断电重启」。
+#      实测那一步会把刚起来的 CP 又清一次，白等一整轮 CP 启动（12 s 起）。SFUN=4 之后要等
+#      射频真正上来，而不是问一次就走。
+radio_on_locked() {
+    local i=0 out silent=0 answered=0 urclog=${MU300_SIM_URC:-/run/mu300-at/urc/stty_nr0.log} handshake='AT+SMMSWAP=0'
+    local ready_deadline=$((SECONDS + ${MU300_CFUN_WAIT:-30}))
+    mark radio-on-enter
+
+    # CP readiness is announced on nr0. Wait on that event source before taking
+    # the command-channel lock; repeatedly sending CFUN? while CP is still
+    # booting only queues timeouts and starves the other AT clients.
+    while [ "$DEVICE" != u30pro ] && [ "$SECONDS" -lt "$ready_deadline" ]; do
+        [ -s "$urclog" ] && break
+        sleep 0.2 2>/dev/null || sleep 1
+    done
+
+    # Android's slot-0 RIL opens nr0/nr1/nr2 and makes SMMSWAP=0 the first
+    # command on nr1. Do the same once per boot, before CFUN or any dial-up
+    # command. Reuse the existing readiness budget: failure ends this round
+    # immediately instead of adding another wait or sending recovery commands
+    # into a channel that has not completed its RIL handshake.
+    if [ ! -e /run/mu300-ril-handshake ]; then
+        # MU5358's native RIL command channel is nr2; it starts with AT, not
+        # the older nr1 SMMSWAP handshake. Keep MU300's serialization/retry.
+        [ "$DEVICE" != u30pro ] || handshake=AT
+        # A dashboard/watch probe can own the client mutex for a fraction of a
+        # second as nr1 becomes ready. Give that collision one second instead
+        # of abandoning this boot attempt and waiting for netifd's next retry.
+        out=$(MU300_AT_LOCK_WAIT=1 MU300_AT_DIR=/run/mu300-at \
+            /opt/mu300/bin/mu300-at -t 4 "$handshake" 2>&1 || true)
+        case "$out" in
+            *OK*)
+                : > /run/mu300-ril-handshake
+                radio_say "slot0 RIL 握手完成（$handshake）"
+                mark ril-handshake-done
+                ;;
+            *)
+                radio_say "slot0 RIL 握手无有效回应，本轮立即结束：$(echo "${out:-无回答}" | tr -s '\n' ' ')"
+                return 1
+                ;;
+        esac
+    fi
+    if [ "$DEVICE" = v50 ] && [ -n "$(uci -q get unisoc_modem.main.v50_card 2>/dev/null || true)" ]; then
+        /opt/mu300/bin/mu300-v50-sim boot || return 1
+    fi
+    if [ "$DEVICE" = u30pro ]; then
+        /opt/mu300/bin/mu300-u30pro-sim boot || return 1
+    fi
+    if [ "$(uci -q get unisoc_modem.main.sim_slots 2>/dev/null || true)" = 2 ]; then
+        /opt/mu300/bin/mu300-dual-radio
+        local dual_rc=$?
+        [ "$dual_rc" = 0 ] || return "$dual_rc"
+        "${MU300_RADIO_ALLOWED:-/opt/mu300/bin/mu300-radio-allowed}" "$MU300_SIM_SLOT" || return 7
+        return 0
+    fi
+    "${MU300_RADIO_ALLOWED:-/opt/mu300/bin/mu300-radio-allowed}" "$MU300_SIM_SLOT" || return 7
+    out=$(at 'AT+CFUN?' 4 2>&1 || true)
+    case "$out" in
+        *"+CFUN: 1"*) return 0 ;;
+        *"+CFUN: 0"*|*"+CFUN: 2"*|*"+CFUN: 4"*) ;;
+        *)
+            radio_say "AT 通道没有回应，停止本轮，不向死通道发送 SFUN：$(echo "${out:-无回答}" | tr -s '\n' ' ')"
+            return 1 ;;
+    esac
+    # The optional standalone LuCI plugin may have saved mode/band/cell locks.
+    # This is the one safe early window: nr1 has completed SMMSWAP, the CP
+    # answers, and RF is still off. A failed readback leaves the plugin's late
+    # worker armed; never make radio startup depend on the plugin.
+    if [ -x /usr/libexec/unisoc-modem/lock ]; then
+        (
+            if [ -r /usr/libexec/unisoc-modem/sim-scope.sh ]; then
+                . /usr/libexec/unisoc-modem/sim-scope.sh
+                sim_scope "$MU300_SIM_SLOT" || exit 1
+            elif [ "$MU300_SIM_SLOT" != 0 ]; then exit 1; fi
+            [ ! -e "${UNISOC_REPLAY_MARKER:-/run/unisoc-modem-lock-replay-done}" ] || exit 0
+            /usr/libexec/unisoc-modem/lock replay early
+        ) ||
+            radio_say "early lock replay unverified; late fallback remains armed"
+    fi
+    radio_say "AT 通道已就绪，射频为 0；发送 SFUN=4"
+    at 'AT+SFUN=4' "${MU300_SFUN_TIMEOUT:-20}" >/dev/null || true
+    i=0
+    while [ "$i" -lt "${MU300_CFUN_UP_WAIT:-30}" ]; do
+        out=$(at 'AT+CFUN?' 4 2>&1 || true)
+        case "$out" in
+            *"+CFUN: 1"*) radio_say "AT+SFUN=4 之后 ${i}s 射频到 1"; return 0 ;;
+            *"+CFUN:"*) answered=1; silent=0 ;;
+            *) silent=$((silent + 1)) ;;
+        esac
+        # A vanished command channel cannot execute the recovery commands. Stop
+        # promptly and let the outer watcher retry instead of burning minutes.
+        [ "$silent" -ge 2 ] && { radio_say "SFUN=4 后 AT 通道沉默，快速结束本轮"; return 1; }
+        sleep 2; i=$((i + 2))
+    done
+    [ "$answered" = 1 ] || return 1
+    radio_say "AT+SFUN=4 之后 ${i}s 射频仍然不是 1，走最后的断电重启（SFUN=2 -> SFUN=4）"
+    at 'AT+SFUN=2' 5 >/dev/null || true
+    at 'AT+SFUN=4' 20 >/dev/null || true
+    at 'AT+CFUN?' 4 | grep -q '+CFUN: 1'
+}
+
+# Best-effort data-centric preferences; never a precondition for dialing.
+# Keep this in the platform path, not the optional LuCI lock replay: clearing
+# locks or disabling replay must not disable the boot policy. No persistent
+# "done" flag: a CP restart or data-SIM change must apply it again.
+data_priority() {
+    local cmd reply attempt accepted failed=0 owner lock=/run/mu300-data-priority-$MU300_SIM_SLOT.lock
+    # Warm-up and dial may schedule us together. Coalesce concurrent workers
+    # without waiting; the runtime lock disappears at reboot and is not a
+    # persistent "configured" flag.
+    if ! mkdir "$lock" 2>/dev/null; then
+        owner=$(cat "$lock/pid" 2>/dev/null || true)
+        [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null || return 0
+        rm -f "$lock/pid"
+        rmdir "$lock" 2>/dev/null && mkdir "$lock" 2>/dev/null || return 0
+    fi
+    echo $$ > "$lock/pid"
+    trap 'rm -f "$lock/pid"; rmdir "$lock" 2>/dev/null || true' EXIT
+    trap 'exit 0' INT TERM
+    for cmd in 'AT+CEUS=1' 'AT+CEMODE=2'; do
+        accepted=0
+        # Initial attempt plus at most THREE retries, separately per command.
+        # This worker is detached: even exhausting both budgets never gates PDP.
+        for attempt in 1 2 3 4; do
+            # nr1/nr4 are shared lanes, NOT the nr2/nr5 dial lanes.
+            # Never open a tty directly if its daemon is absent or restarting.
+            if reply=$(MU300_AT_LOCK_WAIT=1 MU300_AT_DAEMON_ONLY=1 MU300_AT_DIR=$MU300_SIM_SHARED \
+                /opt/mu300/bin/mu300-at -t 3 "AT+SPACTCARD=$MU300_SIM_SLOT;${cmd#AT}" 2>&1) &&
+               printf '%s\n' "$reply" | awk '
+                   { sub(/\r$/, "") }
+                   /^(ERROR|\+CME ERROR|\+CMS ERROR)(:|$)/ { bad=1 }
+                   NF { last=$0 }
+                   END { exit (bad || last != "OK") }
+               '; then
+                accepted=1
+                radio_say "SIM $MU300_SIM_SLOT data priority confirmed: $cmd (attempt $attempt/4)"
+                break
+            fi
+            radio_say "SIM $MU300_SIM_SLOT data priority unconfirmed: $cmd (attempt $attempt/4); dial unaffected"
+        done
+        if [ "$accepted" != 1 ]; then
+            radio_say "SIM $MU300_SIM_SLOT data priority exhausted: $cmd (3 retries); dial unaffected"
+            failed=$((failed + 1))
+        fi
+    done
+    if [ "$failed" = 0 ]; then radio_say "SIM $MU300_SIM_SLOT data priority accepted: CEUS=1 CEMODE=2"; fi
+    # Release while 'lock' is still in scope; don't leave an EXIT trap using a
+    # function-local variable after this function has returned under set -u.
+    rm -f "$lock/pid"
+    rmdir "$lock" 2>/dev/null || true
+    trap - EXIT INT TERM
+    return 0
+}
+
+queue_data_priority() {
+    # A separate session with all standard descriptors detached: neither
+    # netifd's $(mobile-data up) nor an already-connected bearer waits for AT.
+    setsid "$0" data-priority </dev/null >/dev/null 2>&1 &
+    return 0
+}
+
+# Shared RF mutex: atomic ownership and serialized stale-owner recovery on every board.
+RADIOLOCK=/run/mu300-radio-on.owner
+lock_owner_alive() {
+    [ -n "${1:-}" ] && kill -0 "$1" 2>/dev/null || return 1
+    # the number may have been reused by something else
+    [ -r "/proc/$1/cmdline" ] || return 0
+    { tr '\0' ' ' < "/proc/$1/cmdline"; } 2>/dev/null | grep mobile-data >/dev/null
+}
+# lock_reap LINK DEADPID ME: remove LINK if it still names the dead process DEADPID. Only one process at a time may
+# do that for one (LINK, DEADPID): the one that makes the marker LINK.dead.DEADPID (made in one step, naming ME), and
+# it looks again under the marker. Nothing else removes a link that names a dead process, so the link cannot change
+# between that look and the rm: two waiters that both saw the same dead owner can no longer remove, the second one,
+# the lock the first had just taken. A marker whose maker died is reaped the same way, one level down.
+lock_reap() {
+    local m="$1.dead.$2" t
+    until ln -sn "$3" "$m" 2>/dev/null; do
+        t=$(readlink "$m" 2>/dev/null || true)
+        [ -n "$t" ] || return 1                     # its maker has just finished: the caller looks again
+        lock_owner_alive "$t" && return 1           # another waiter is taking over; leave it to that one
+        lock_reap "$m" "$t" "$3" || return 1
+    done
+    if [ "$(readlink "$1" 2>/dev/null || true)" = "$2" ] && ! lock_owner_alive "$2"; then rm -f "$1"; fi
+    rm -f "$m"
+}
+# lock_take LINK SECONDS: take LINK for this process, waiting up to SECONDS (real seconds, not polls) for its holder;
+# a dead holder is taken over. Returns 1 when the wait is over, with the holder's pid in LOCK_HOLDER.
+# lock_drop LINK: release it, if it is still this process's.
+# The owner is this process's own pid (see at()): two callers in subshells of one script are two owners.
+lock_take() {
+    local owner me end=$((SECONDS + $2))
+    me=${BASHPID:-$(exec sh -c 'echo $PPID')}
+    until ln -sn "$me" "$1" 2>/dev/null; do
+        owner=$(readlink "$1" 2>/dev/null || true)
+        # empty: released in between, and the next try comes after the pause below
+        if [ -n "$owner" ] && ! lock_owner_alive "$owner"; then
+            lock_reap "$1" "$owner" "$me" && continue
+        fi
+        if [ "$SECONDS" -ge "$end" ]; then
+            LOCK_HOLDER=$owner
+            return 1
+        fi
+        /opt/mu300/bin/busybox sleep 0.2 2>/dev/null || sleep 1
+    done
+}
+lock_drop() {
+    if [ "$(readlink "$1" 2>/dev/null || true)" = "${BASHPID:-$(exec sh -c 'echo $PPID')}" ]; then rm -f "$1"; fi
+}
+radio_locked() {
+    local rc=0
+    lock_take "$RADIOLOCK" "${MU300_RADIO_LOCK_WAIT:-30}" || return 75
+    trap 'lock_drop "$RADIOLOCK"' EXIT
+    trap 'exit 143' TERM INT
+    "$@" || rc=$?
+    lock_drop "$RADIOLOCK"
+    trap - EXIT TERM INT
+    return "$rc"
+}
+
+# Warm-up, netifd and recovery share one atomic RF owner on every board.
+# Preserve the previous eight-second normal wait and all AT command ordering.
+radio_on() {
+    local rc=0
+    if ! lock_take "$RADIOLOCK" "${MU300_RADIO_LOCK_WAIT:-8}"; then return 1; fi
+    radio_on_locked || rc=$?
+    lock_drop "$RADIOLOCK"
+    if [ "$rc" = 0 ]; then queue_data_priority || true; fi
+    [ "$rc" = 0 ] && rm -f /run/unisoc-modem-early-hook-pending
+    return "$rc"
+}
+
+# 取 PDP 地址。AT+CGACT? 回答 1,1 并不等于地址已经下发：实测在 NR 上有过「CGACT 通了之后
+# 40 s 还不给地址」的情况（开机那次第一次拨号就是这么失败的）。所以这里可以反复问，失败时由
+# 调用方决定怎么办。
+# 成功时把 +CGCONTRDP 那一行留在全局 rdp 里（后面的解析继续用它）。
+# 预算是真实秒。按轮数算的话「8」会变成 4 轮 —— 每轮是一条 AT 往返（实测约 2 s）加 sleep 2，
+# 也就是 17 s 才放弃。这里的每一秒都算在开机时间里，所以到点就走。
+fetch_addr() {   # $1 = 预算秒（真实秒，不是轮数）
+    local lim=${1:-8} end line
+    rdp=
+    end=$((SECONDS + lim))
+    while [ "$SECONDS" -lt "$end" ]; do
+        [ ! -e /run/mu300-mobile-data-down ] || return 1
+        line=$(at "AT+CGCONTRDP=$CID" 4 2>&1 || true)
+        if pdp_address_parse "$line" "$CID"; then
+            rdp=$line
+            return 0
+        fi
+        sleep 2
+    done
+    return 1
+}
+
+is_registered() {
+    # Query <n>,<stat> and URC <stat> are distinct grammars. In particular,
+    # query "1,8" is NOT registered. Only the newest record may decide state.
+    awk -F, -v query="${1:-query}" '
+        /^\+(CEREG|C5GREG):/ {
+            domain=$1; sub(/:.*/, "", domain)
+            sub(/^\+(CEREG|C5GREG):[[:space:]]*/, "", $1)
+            stat = query == "query" ? $2 : $1
+            gsub(/[[:space:]]/, "", stat)
+            states[domain]=stat
+        }
+        END { for(d in states) if(states[d]=="1" || states[d]=="5" || states[d]=="9" || states[d]=="10") exit 0; exit 1 }'
+}
+
+wait_registered() {
+    local urclog=${MU300_SIM_URC:-/run/mu300-at/urc/stty_nr0.log} out start size
+    local deadline=$((SECONDS + ${MU300_REGISTER_WAIT:-60}))
+    local next_query=$SECONDS
+
+    # NR0 reports changes for both cards. Use each new batch as a hint for
+    # a scoped query, never as proof that this SIM registered. Watch bytes
+    # after this point so an old registered URC cannot be mistaken for the
+    # current state. A low-rate query is the fallback for a carrier that emits
+    # no URC; this replaces the old 0.3 s AT+CEREG? flood.
+    size=$(wc -c < "$urclog" 2>/dev/null || echo 0)
+    start=$((size + 1))
+    while [ "$SECONDS" -lt "$deadline" ]; do
+        [ ! -e /run/mu300-mobile-data-down ] || return 1
+        if command -v mu300_sim_absent >/dev/null 2>&1 && mu300_sim_absent "$MU300_SIM_SLOT"; then return 6; fi
+        size=$(wc -c < "$urclog" 2>/dev/null || echo 0)
+        # start points ONE byte beyond the previous end, so size == start-1
+        # is an unchanged log, not truncation (which would replay old URCs).
+        [ "$((size + 1))" -lt "$start" ] && start=1
+        if [ -f "$urclog" ] && tail -c +"$start" "$urclog" 2>/dev/null | is_registered urc; then
+            next_query=$SECONDS
+        fi
+        start=$((size + 1))
+        if [ "$SECONDS" -ge "$next_query" ]; then
+            out=$(at 'AT+CEREG?;+C5GREG?' 3 2>&1 || true)
+            # Some CP builds reject a combined read. Use the same queries
+            # individually for missing fields, as the native collector does.
+            local domain reply
+            for domain in CEREG C5GREG; do
+                if ! printf '%s\n' "$out" | grep -q "^+$domain:"; then
+                    reply=$(at "AT+$domain?" 3 2>&1 || true)
+                    out="$out"$'\n'"$reply"
+                fi
+            done
+            ! command -v mu300_registration_reply >/dev/null 2>&1 ||
+                mu300_registration_reply "${MU300_SIM_SLOT:-0}" "$out"
+            echo "$out" | is_registered && return 0
+            next_query=$((SECONDS + 5))
+        fi
+        sleep 0.2 2>/dev/null || sleep 1
+    done
+    return 1
+}
+
+# The modem needs the vendor modem loader/SIPC drivers (5.4 kernel); a kernel without them (mainline) has no modem.
+modem_stack() { [ -e /dev/modem ] || [ -e /dev/pmsys ] || [ -c "$DEV" ]; }
+
+# "stty -F" opens and closes the tty, which desynchronises the SIPC channel (docs/FINDINGS.md 13b). When
+# mu300-atd owns the device it has already set the flags on its own descriptor, so leave the tty alone.
+tty_setup() {
+    [ "$DEVICE" != u30air ] || return 0  # persistent owners configure their own descriptors
+    [ "$MU300_SIM_SLOT" = 0 ] || return 0
+    [ -p /run/mu300-at/cmd ] && return 0
+    # same for a daemon whose fifo has gone missing: its descriptor is still the one the modem talks to
+    at_owner_alive "$(cat "$ATLOCK/pid" 2>/dev/null || true)" && return 0
+    stty -F "$DEV" raw -echo 2>/dev/null || true
+}
+
+# Only one bring-up at a time: the watchdog and the service can both decide to reconnect, and two of them race for
+# every AT command (each losing the channel lock in turn, so neither finishes).
+UPLOCK=/run/mu300-mobile-data-up.owner
+up() {
+    # Wait for a bring-up that is already running instead of returning: the netifd protocol handler reads the
+    # address out of our output, so an early return reads as "attach failed" and netifd tears the interface
+    # down and tries again every 20 s, which piles up half-finished bring-ups and teardowns.
+    if ! lock_take "$UPLOCK" "${MU300_UP_LOCK_WAIT:-150}"; then
+        echo "another bring-up has been running for over two minutes (pid ${LOCK_HOLDER:-?})" >&2
+        return 1
+    fi
+    release_up_lock() { lock_drop "$UPLOCK"; }
+    trap release_up_lock EXIT
+    trap 'exit 143' TERM
+    trap 'exit 130' INT
+    up_locked "$@"
+    local rc=$?
+    release_up_lock
+    return $rc
+}
+
+configure_pdp_context() {
+    # An explicitly empty netifd APN means SIM default, not "keep the old APN".
+    # Unmanaged/systemd callers without an argument retain their old behavior.
+    local apn="${1-${MU300_APN:-}}" pdptype="${MU300_PDP_TYPE:-IP}" result
+    [ -n "$apn" ] || [ "${MU300_NETIFD:-0}" = 1 ] || return 0
+    case "$pdptype" in IP|IPV6|IPV4V6) ;; *) echo 'Invalid PDP type' >&2; return 1;; esac
+    if [ "${#apn}" -gt 100 ] || { [ -n "$apn" ] && ! [[ "$apn" =~ ^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*$ ]]; }; then
+        echo 'Invalid APN' >&2; return 1
+    fi
+    result=$(at "AT+CGDCONT=$CID,\"$pdptype\",\"$apn\"" 5) || return 1
+    printf '%s\n' "$result" | tr -d '\r' | grep -qx OK || {
+        echo 'PDP configuration rejected or unverified' >&2; return 1;
+    }
+    if [ "${MU300_NETIFD:-0}" = 1 ] || [ -n "${MU300_AUTH:-}${MU300_USERNAME:-}${MU300_PASSWORD:-}" ]; then
+        apn_credentials_valid || return 1
+        # B09 RIL's ordinary M-ETHER bearer uses CGPCO, including auth=0
+        # to clear a previous account. No credentials are printed to stderr.
+        result=$(at "AT+CGPCO=0,\"${MU300_USERNAME:-}\",\"${MU300_PASSWORD:-}\",$CID,$APN_AUTH_NUMBER" 5 2>/dev/null) || {
+            echo 'APN authentication configuration failed' >&2; return 1;
+        }
+        printf '%s\n' "$result" | tr -d '\r' | grep -qx OK || {
+            echo 'APN authentication rejected or unverified' >&2; return 1;
+        }
+    fi
+}
+
+apn_credentials_valid() {
+    local user="${MU300_USERNAME:-}" password="${MU300_PASSWORD:-}" text="${MU300_USERNAME:-}${MU300_PASSWORD:-}"
+    case "${MU300_AUTH:-none}" in none) APN_AUTH_NUMBER=0;; pap) APN_AUTH_NUMBER=1;; chap) APN_AUTH_NUMBER=2;; papchap) APN_AUTH_NUMBER=3;; *) echo 'Invalid APN authentication' >&2; return 1;; esac
+    [ "${#user}" -le 64 ] && [ "${#password}" -le 64 ] || return 1
+    [[ "$text" != *\"* && "$text" != *\\* && "$text" != *[!\ -\~]* ]] || { echo 'Invalid APN credentials' >&2; return 1; }
+}
+
+resolve_apn_selection() {
+    local helper=/usr/libexec/unisoc-modem/apn identity iccid imsi= data needed
+    [ -x "$helper" ] || return 0
+    needed=$("$helper" needs-identity 2>/dev/null) || { echo 'APN profile configuration unavailable' >&2; return 1; }
+    case "$needed" in 0|1) ;; *) echo 'Invalid APN profile configuration' >&2; return 1 ;; esac
+    identity='{}'
+    if [ "$needed" = 1 ]; then
+        identity=$(at 'AT+CCID' 3 2>/dev/null) || { echo 'SIM identity unavailable for APN selection' >&2; return 1; }
+        iccid=$(printf '%s\n' "$identity" | tr -d '\r' | sed -n 's/^+CCID:[[:space:]]*"\{0,1\}\([A-Za-z0-9]*\)"\{0,1\}[[:space:]]*$/\1/p' | head -n1)
+        [[ "$iccid" =~ ^[A-Za-z0-9]{18,22}$ ]] || { echo 'SIM identity unavailable for APN selection' >&2; return 1; }
+        identity=$(printf '{"iccid":"%s"}' "$iccid")
+    fi
+    # Query IMSI only when this card actually has automatic selection enabled.
+    # Resolve global settings too: an already-running netifd may still have
+    # the old protocol schema after a no-restart hot deployment.
+    data=$(printf '%s' "$identity" | "$helper" resolve) || return 1
+    if [ "$(printf '%s' "$data" | jsonfilter -e '@.source')" = default ]; then
+        imsi=$(at 'AT+CIMI' 3 2>/dev/null | tr -d '\r' | grep -E '^[0-9]{14,16}$' | head -n1) || true
+        [[ "$imsi" =~ ^[0-9]{14,16}$ ]] || { imsi=; echo 'SIM operator unavailable; using SIM default APN' >&2; }
+        data=$(printf '{"iccid":"%s","imsi":"%s"}' "$iccid" "$imsi" | "$helper" resolve) || return 1
+    fi
+    [ "$(printf '%s' "$data" | jsonfilter -e '@.ok')" = 1 ] || { echo 'Remembered APN profile unavailable' >&2; return 1; }
+    if [ "$needed" = 1 ]; then
+        umask 077
+        printf '{"iccid":"%s","imsi":"%s"}\n' "$iccid" "$imsi" > "/run/unisoc-apn-sim$MU300_SIM_SLOT.json.new.$$"
+        mv "/run/unisoc-apn-sim$MU300_SIM_SLOT.json.new.$$" "/run/unisoc-apn-sim$MU300_SIM_SLOT.json"
+    fi
+    RESOLVED_APN=$(printf '%s' "$data" | jsonfilter -e '@.settings.apn')
+    MU300_PDP_TYPE=$(printf '%s' "$data" | jsonfilter -e '@.settings.pdptype')
+    MU300_AUTH=$(printf '%s' "$data" | jsonfilter -e '@.settings.auth')
+    MU300_USERNAME=$(printf '%s' "$data" | jsonfilter -e '@.settings.username')
+    MU300_PASSWORD=$(printf '%s' "$data" | jsonfilter -e '@.settings.password')
+    MU300_ROAMING_PDP_TYPE=$(printf '%s' "$data" | jsonfilter -e '@.settings.roaming')
+    MU300_INITIAL_ATTACH=$(printf '%s' "$data" | jsonfilter -e '@.settings.attach')
+    APN_RESOLVED=1
+}
+
+configure_initial_apn() {
+    [ "${MU300_INITIAL_ATTACH:-0}" = 1 ] || return 0
+    local apn="${1:-}" protocol="${MU300_PDP_TYPE:-IP}" roaming="${MU300_ROAMING_PDP_TYPE:-${MU300_PDP_TYPE:-IP}}" result command
+    case "$protocol" in IP|IPV6|IPV4V6) ;; *) return 1;; esac
+    case "$roaming" in IP|IPV6|IPV4V6) ;; *) return 1;; esac
+    [[ "$apn" =~ ^[A-Za-z0-9.-]*$ ]] || return 1
+    apn_credentials_valid || return 1
+    command="AT+SPCGAPNCFG=1,\"$apn\",\"$protocol\",\"$roaming\",0,\"${MU300_USERNAME:-}\",\"${MU300_PASSWORD:-}\",$APN_AUTH_NUMBER"
+    [ -n "$apn" ] || command='AT+SPCGAPNCFG=1,""'
+    [ "${#command}" -le 240 ] || return 1
+    result=$(at "$command" 5 2>/dev/null) || { echo 'Initial APN configuration failed' >&2; return 1; }
+    printf '%s\n' "$result" | tr -d '\r' | grep -qx OK || { echo 'Initial APN configuration rejected' >&2; return 1; }
+}
+
+up_locked() {
+    modem_stack || { echo "no modem stack in this kernel ($(uname -r))" >&2; exit 3; }
+    rm -f /run/mu300-mobile-data-down /run/mu300-mobile-data-manual-down
+    tty_setup
+    if command -v mu300_sim_absent >/dev/null 2>&1 && mu300_sim_absent "$MU300_SIM_SLOT"; then
+        echo 'SIM absent; waiting for card state event' >&2; return 6
+    fi
+    radio_on || return $?
+    if [ "$(uci -q get unisoc_modem.main.sim_slots 2>/dev/null || true)" = 2 ]; then
+        # Select the data card once, before activation; never use SMMSWAP to
+        # implement viewing or data selection. Confirm even an omitted OK.
+        current=$(at 'AT+SPSWDATA?' 3 | sed -n 's/^+SPSWDATA: *\([01]\).*/\1/p' | head -n1)
+        if [ "$current" != "$MU300_SIM_SLOT" ]; then
+            at 'AT+SPSWDATA' 5 >/dev/null || true
+            current=$(at 'AT+SPSWDATA?' 3 | sed -n 's/^+SPSWDATA: *\([01]\).*/\1/p' | head -n1)
+            [ "$current" = "$MU300_SIM_SLOT" ] || { echo 'Data SIM readback mismatch' >&2; return 1; }
+        fi
+    fi
+    mark dial-radio-on-done
+    if [ "${MU300_NETIFD:-0}" = 1 ]; then
+        resolve_apn_selection || return 1
+        [ "${APN_RESOLVED:-0}" != 1 ] || set -- "$RESOLVED_APN"
+        configure_initial_apn "${1-${MU300_APN:-}}" || return 1
+    fi
+    # Android's RIL enables the IMS bearer used by SMS. This is idempotent;
+    # keep it on the normal radio bring-up path and do not wait for IMS here.
+    at 'AT+CAVIMS=1' 5 >/dev/null || true
+    local registration_rc=0
+    wait_registered || registration_rc=$?
+    if [ "$registration_rc" != 0 ]; then
+        [ "$registration_rc" != 6 ] || { echo 'SIM absent; waiting for card state event' >&2; return 6; }
+        echo "not registered on the network" >&2; exit 5
+    fi
+    mark dial-registered
+    radio_say "注册完成"
+    # Data roaming is host policy, as on Android. Keep RF, IMS and the
+    # registered SIM running; netifd waits for the existing state event.
+    local roaming_rc=0
+    /usr/libexec/unisoc-modem/roaming check "$MU300_SIM_SLOT" >/dev/null || roaming_rc=$?
+    [ "$roaming_rc" = 0 ] || return "$roaming_rc"
+
+    # sipa_dele must probe after the CP packet domain exists but before the PDP
+    # resource graph becomes active. Loading it later raced CGACT and produced
+    # a reproducible CFI panic in sipa_delegate. extra-modules deliberately
+    # leaves this step to us on OpenWrt so the order is deterministic.
+    _m=/lib/modules/$(uname -r)
+    if [ -f "$_m/sipa-dele.ko" ] || [ -f "$_m/extra/sipa-dele.ko" ]; then
+        MU300_DELE_WAIT=20 /opt/mu300/bin/sipa-dele-start >/tmp/mu300-sipa-dele.log 2>&1 || {
+            echo "sipa delegate did not become ready; refusing unsafe PDP activation" >&2
+            exit 1
+        }
+        grep -q '^sipa_dele ' /proc/modules || {
+            echo "sipa delegate load returned without a module" >&2
+            exit 1
+        }
+    fi
+    configure_pdp_context "$@" || return 1
+    # 不再先问一次 AT+CGACT?：开机时上下文一定是关的，问那一趟是一条整 AT 往返（实测约 2 s），
+    # 而 CGACT=1 对已经激活的上下文是幂等的（重拨、watch 重连就是这种情况），所以问不问结果一样。
+    local activated
+    activated=$(at "AT+CGACT=1,$CID" 20) || return 1
+    printf '%s\n' "$activated" | tr -d '\r' | grep -qx OK || {
+        echo 'PDP activation rejected or unverified' >&2; return 1;
+    }
+    mark dial-pdp-active
+    # 激活成功不等于地址已经下发。Do not cycle CGACT=0/1 here: two measured
+    # boots showed that tearing down the just-created context made the AT
+    # channel silent and held WAN pending for minutes. Reasserting CGACT=1 is
+    # idempotent and nudges the existing context without resetting the CP. Keep
+    # both phases bounded; this path is at most 16 s instead of the old 57 s.
+    if ! fetch_addr "${MU300_ADDR_WAIT_FIRST:-8}"; then
+        radio_say "CGACT 已激活但暂未下发地址；幂等重发一次，不切断 PDP"
+        at "AT+CGACT=1,$CID" 8 >/dev/null || true
+        fetch_addr "${MU300_ADDR_WAIT_RETRY:-8}" || {
+            echo "no PDP address from AT+CGCONTRDP after bounded CGACT reassert" >&2; exit 1; }
+    fi
+    mark dial-addr-ok
+    pdp_address_parse "$rdp" "$CID" || return 1
+    ip4=$PDP_IP4; prefix=$PDP_PREFIX4
+    dns1=$PDP_DNS1; dns2=$PDP_DNS2
+    # The network can grant only IPv6 even for an IPV4V6 request. Keep the
+    # configured preference, but report the granted family to netifd.
+    [ -n "$ip4" ] || MU300_PDP_TYPE=IPV6
+    # AT+CGDATA takes its time on this modem: measured, it answers "^ORIG: <cid>,<n>" and then CONNECT about
+    # ten to twenty seconds later. With the old eight-second budget the reply arrived after we had given up, so
+    # the next command read it instead of its own and the whole channel looked dead for a while.
+    at "AT+CGDATA=\"M-ETHER\",$CID" 45 | grep -q CONNECT || echo "AT+CGDATA did not answer CONNECT" >&2
+    iid=$(v6_iid)
+    # Without an IPv6 address from the network, switch IPv6 off on this interface, as Android does: otherwise it
+    # carries a link-local address and sends router solicitations and multicast into a bearer that is IPv4 only
+    # (FINDINGS 13f). With one, v6_up below (systemd) or the proto handler (OpenWrt) sets it up.
+    # On OpenWrt this is undone a moment later - netifd turns IPv6 back on while it configures the interface -
+    # so the proto handler repeats it after proto_send_update. Here it is for the systemd path, which configures
+    # the interface itself and where it sticks.
+    if [ "${MU300_PDP_TYPE:-IP}" = IP ] && [ -w "/proc/sys/net/ipv6/conf/$IFACE/disable_ipv6" ]; then
+        echo 1 > "/proc/sys/net/ipv6/conf/$IFACE/disable_ipv6"
+    fi
+    # IPV4V6: the carrier's RA is the only way this bearer ever gets its IPv6 address - measured on
+    # China Telecom IoT (ctiot): CGCONTRDP/CGPADDR keep a ::1-style placeholder forever even with the
+    # context active AND CGDATA connected, but with accept_ra enabled the kernel solicits and the
+    # GGSN answers with a real 240e::/20 prefix (SLAAC, default route included). 2, not 1: this is a
+    # router (forwarding on), and netifd leaves the knob at 0 for a v4-only proto.
+    if [ "${MU300_PDP_TYPE:-IP}" != IP ]; then
+        [ -w "/proc/sys/net/ipv6/conf/$IFACE/disable_ipv6" ] && echo 0 > "/proc/sys/net/ipv6/conf/$IFACE/disable_ipv6"
+        [ -w "/proc/sys/net/ipv6/conf/$IFACE/accept_ra" ] && echo 2 > "/proc/sys/net/ipv6/conf/$IFACE/accept_ra"
+    fi
+    # Select the steady network colour before returning to netifd. Previously
+    # this lived after the return, so every OpenWrt connection stayed forever
+    # in the earlier "modem" blink state.
+    if [ "$DEVICE" = u30air ]; then
+        led_up
+    else
+        act=$(at 'AT+CEREG?' 2>/dev/null | grep '+CEREG:' | head -1 | awk -F',' '{print $NF}' | tr -d '" ')
+        case "$act" in
+            11|12|13|15) led-status online-5g 2>/dev/null || true ;;
+            *)           led-status online-4g 2>/dev/null || true ;;
+        esac
+    fi
+    if [ "${MU300_NETIFD:-0}" = 1 ]; then
+        # OpenWrt: netifd (proto mu300cell) configures the address, routes, DNS and firewall itself
+        printf 'IFACE=%s\nIP=%s\nPREFIX=%s\nDNS1=%s\nDNS2=%s\nIID6=%s\nPDP_TYPE=%s\n' "$IFACE" "$ip4" "$prefix" "$dns1" "$dns2" "$iid" "${MU300_PDP_TYPE:-IP}"
+        return 0
+    fi
+    ip link set "$IFACE" up
+    # the sipa driver hands up wrong hardware checksums ("hw csum failure" warnings): verify them in software
+    ethtool -K "$IFACE" rx off 2>/dev/null || true
+    ip addr flush dev "$IFACE"
+    if [ -n "$ip4" ]; then
+        ip addr add "$ip4/$prefix" dev "$IFACE"
+        ip route replace default dev "$IFACE" metric 100
+    fi
+    if command -v resolvectl >/dev/null; then
+        resolvectl dns "$IFACE" $dns1 $dns2 || true
+        resolvectl domain "$IFACE" '~.' || true
+    fi
+    # share the connection with USB/Wi-Fi clients (dnsmasq on usb0 already hands out this device as router/DNS)
+    sysctl -qw net.ipv4.ip_forward=1
+    nft -f - <<NFT
+table ip mu300_nat
+delete table ip mu300_nat
+table ip mu300_nat {
+    chain postrouting {
+        type nat hook postrouting priority srcnat; policy accept;
+        oifname "$IFACE" masquerade
+    }
+    chain forward {
+        type filter hook forward priority filter; policy accept;
+        tcp flags syn tcp option maxseg size set rt mtu
+    }
+}
+NFT
+    # 运营商名字是一条 AT 往返（实测约 2 s），不影响能不能上网：成功回话在关键路径上打印，
+    # 运营商那半句挪到后台的 radio.log（V50 开机提速研究的「收尾 AT 后台化」）。
+    echo "mobile data up on $IFACE ($ip4/$prefix)"
+    ( radio_say "运营商 $(at 'AT+COPS?' 4 2>&1 | tr -s '\n' ' ' || true)" ) >/dev/null 2>&1 &
+}
+
+down() {
+    # A direct user disconnect must not be undone by a registration event.
+    # netifd teardown has a separate autostart intent and may be automatic.
+    [ "${MU300_NETIFD:-0}" = 1 ] || touch /run/mu300-mobile-data-manual-down
+    touch /run/mu300-mobile-data-down   # tells watch not to reconnect
+    led-status offline 2>/dev/null
+    nft delete table ip mu300_nat 2>/dev/null || true
+    v6_off
+    ip route del default dev "$IFACE" 2>/dev/null || true
+    ip addr flush dev "$IFACE" 2>/dev/null || true
+    ip link set "$IFACE" down 2>/dev/null || true
+    # Deactivating the context is a courtesy to the network, not a requirement: the modem is restarted on the
+    # next boot anyway. During a shutdown mu300-atd is going away at the same time, so asking it anything only
+    # delays the reboot - skip it there, and keep the wait short everywhere else.
+    if [ "$(systemctl is-system-running 2>/dev/null)" = stopping ]; then
+        return 0
+    fi
+    # A bring-up in progress owns the AT channel; asking it to deactivate the context now only makes both wait
+    local upp=$(cat "$UPLOCK/pid" 2>/dev/null || true)
+    if [ -n "$upp" ] && kill -0 "$upp" 2>/dev/null; then
+        return 0
+    fi
+    tty_setup
+    export MU300_AT_LOCK_WAIT=5
+    at "AT+CGACT=0,$CID" 5 >/dev/null || true
+}
+
+sim_reset() {
+    "${MU300_RADIO_ALLOWED:-/opt/mu300/bin/mu300-radio-allowed}" "$MU300_SIM_SLOT" || { echo 'This SIM radio is disabled by the user' >&2; return 1; }
+    tty_setup
+    # A failed reply may follow an already executed stop. Complete the existing
+    # power-up sequence once through the same owner, preserving the first error.
+    local reset_rc=0 command_rc
+    at 'AT+SFUN=5' 20 || reset_rc=$?
+    at 'AT+SFUN=3' 10 || { command_rc=$?; [ "$reset_rc" -ne 0 ] || reset_rc=$command_rc; }
+    sleep 2
+    at 'AT+SFUN=2' 10 || { command_rc=$?; [ "$reset_rc" -ne 0 ] || reset_rc=$command_rc; }
+    at 'AT+SFUN=4' 30 || { command_rc=$?; [ "$reset_rc" -ne 0 ] || reset_rc=$command_rc; }
+    [ "$reset_rc" -eq 0 ] || return "$reset_rc"
+    for _ in $(seq 1 30); do at 'AT+CPIN?' | grep -q READY && break; sleep 2; done
+    at 'AT+CPIN?' || return $?
+    # SFUN=2 resets volatile preferences too. Reuse the detached platform
+    # worker now, including when data is off and no redial will follow.
+    queue_data_priority || true
+}
+
+# The modem firmware occasionally resets itself (modem_control reloads it); it comes back with the radio off and
+# no PDP context, which Android's RIL repairs silently. Check the context every 30 s and reconnect when it is gone.
+watch_context_state() {
+    local response
+    response=$(at 'AT+CGACT?' 4) || return 3
+    printf '%s\n' "$response" | tr -d '\r' |
+        grep -Eq "\\+CGACT:[[:space:]]*$CID,1([^0-9]|$)" && return 0
+    printf '%s\n' "$response" | tr -d '\r' |
+        grep -Eq "\\+CGACT:[[:space:]]*$CID,0([^0-9]|$)" && return 1
+    return 2
+}
+
+watch_radio_if_off() {
+    local response
+    response=$(at 'AT+CFUN?' 4 2>/dev/null || true)
+    if printf '%s\n' "$response" | grep -Eq '\+CFUN:[[:space:]]*0([^0-9]|$)'; then
+        echo "radio was off, switching it on" >&2
+        radio_on || true
+    fi
+}
+
+# Called only after CGACT confirmed this CID active. An unavailable query is
+# not evidence of lost data. An IPv6-only grant stays live while RA is pending.
+watch_address_state() {
+    local reply have
+    reply=$(at "AT+CGCONTRDP=$CID" 4 2>/dev/null) || return 2
+    pdp_address_parse "$reply" "$CID" || return 2
+    [ -n "$PDP_IP4" ] || return 0
+    have=$(ip -4 -o addr show "$IFACE" 2>/dev/null | awk '{ split($4, a, "/"); print a[1]; exit }' || true)
+    [ "$have" = "$PDP_IP4" ]
+}
+
+watch() {
+    local fails=0 context_state address_state
+    # OpenWrt uses ubus events; Ubuntu retains its existing watchdog wait.
+    watch_events_stop() { :; }
+    watch_next() { sleep "${MU300_WATCH_INTERVAL:-30}"; }
+    if [ "${MU300_NETIFD:-0}" = 1 ]; then
+        . "${MU300_DATA_EVENTS_LIB:-/opt/mu300/lib/data-events.sh}" || return 1
+    fi
+    # one watchdog is enough: procd and systemd have both been seen starting a second one
+    local wlock=/run/mu300-mobile-data-watch.lock wp=
+    while ! mkdir "$wlock" 2>/dev/null; do
+        wp=$(cat "$wlock/pid" 2>/dev/null || true)
+        # a live pid is not enough: the number gets reused, and taking the lock from a watchdog that is still
+        # running puts two of them on the AT channel
+        if at_owner_alive "$wp"; then
+            echo "another watchdog is already running (pid $wp)" >&2
+            exit 0
+        fi
+        rm -rf "$wlock"
+    done
+    echo $$ > "$wlock/pid"
+    # Bash may unwind function locals before EXIT on errexit. Keep cleanup
+    # state at process scope, and never remove a lock another owner replaced.
+    watch_state_lock=$wlock
+    watch_cleanup() {
+        local owner=
+        watch_events_stop
+        [ -n "${watch_state_lock:-}" ] || return 0
+        [ -r "$watch_state_lock/pid" ] || return 0
+        IFS= read -r owner < "$watch_state_lock/pid" 2>/dev/null || return 0
+        [ "$owner" = "$$" ] || return 0
+        rm -f "$watch_state_lock/pid"
+        rmdir "$watch_state_lock" 2>/dev/null || true
+    }
+    trap watch_cleanup EXIT
+    trap 'exit 143' TERM
+    trap 'exit 130' INT
+    modem_stack || { echo "no modem stack in this kernel ($(uname -r)), not watching" >&2; exit 0; }
+    if [ "${MU300_NETIFD:-0}" = 1 ]; then watch_events_start || return 1; fi
+    while :; do
+        watch_next
+        [ ! -e /run/mu300/sim-switching ] && [ ! -e /run/mu300/sim-active-unknown ] || continue
+        [ ! -d /run/unisoc-data-sim-switch ] || continue
+        [ -e /run/mu300-mobile-data-down ] && continue
+        # A daemon started with SIM 1 must not keep polling/reconnecting SIM 1
+        # after the user selects SIM 2. Never compete with a pending attach.
+        if [ "${MU300_NETIFD:-0}" = 1 ]; then
+            mu300_sim_env "" || continue
+            IFACE=$MU300_SIM_DEVICE
+            [ "$(ubus call "network.interface.${MU300_WAN:-wan}" status 2>/dev/null | jsonfilter -e '@.pending')" != true ] || continue
+        fi
+        [ -c "$DEV" ] || continue
+        tty_setup
+        context_state=0
+        watch_context_state || context_state=$?
+        # Busy AT ownership, no response or an unrecognised response does not
+        # prove a detach. Keep the established interface and its retry budget.
+        if [ "$context_state" = 3 ]; then
+            fails=0
+            continue
+        fi
+        if [ "$context_state" = 2 ]; then
+            # A firmware reset can erase all contexts and leave CFUN=0.
+            # Preserve that repair only when CFUN explicitly confirms it;
+            # an empty or failed query must never switch the radio.
+            watch_radio_if_off
+            fails=0
+            continue
+        fi
+        if [ "$context_state" = 0 ]; then
+            address_state=0
+            watch_address_state || address_state=$?
+            if [ "$address_state" = 0 ]; then
+                fails=0
+                led_up
+                continue
+            fi
+            if [ "$address_state" = 2 ]; then fails=0; continue; fi
+            if [ "${MU300_NETIFD:-0}" = 1 ]; then
+                echo "active PDP address differs on $IFACE, requesting in-place renewal" >&2
+                ubus call "network.interface.${MU300_WAN:-wan}" renew >/dev/null 2>&1 || true
+                fails=0
+                continue
+            fi
+            echo "the network gave the context a new address on $IFACE, reconnecting" >&2
+            fails=1   # no second look needed: the next step reconnects
+        fi
+        # a switched-off radio never comes back on its own
+        watch_radio_if_off
+        fails=$((fails + 1))
+        [ "$fails" -lt 2 ] && continue
+        echo "mobile data lost (modem reset or detached), reconnecting" >&2
+        led-status offline 2>/dev/null || true
+        [ "$DEVICE" = u30air ] && led off
+        if [ "${MU300_NETIFD:-0}" = 1 ]; then
+            ifup "${MU300_WAN:-wan}"   # OpenWrt: let netifd run the mu300cell protocol again
+        else
+            ( up ) || echo "reconnect failed, retrying" >&2
+        fi
+        fails=0
+    done
+}
+
+# Radio quality in human terms. The AT channel belongs to whoever asks first, so the watchdog is paused by the
+# caller (mu300-toolkit does this); reading these values never disturbs an established data connection.
+signal() {
+    tty_setup
+    local cops cereg cesq csq rsrp rsrq act mcc oper tac cell rat q
+    cops=$(at 'AT+COPS?' 4 | grep '^+COPS:' || true)
+    cereg=$(at 'AT+CEREG?' 4 | grep '^+CEREG:' || true)
+    cesq=$(at 'AT+CESQ' 4 | grep '^+CESQ:' || true)
+    csq=$(at 'AT+CSQ' 4 | grep '^+CSQ:' || true)
+    oper=$(echo "$cops" | sed -n 's/.*"\([^"]*\)".*/\1/p')
+    act=$(echo "$cops" | awk -F, '{gsub(/ /, "", $4); print $4}')
+    tac=$(echo "$cereg" | awk -F'"' '{print $2}')
+    cell=$(echo "$cereg" | awk -F'"' '{print $4}')
+    # +CESQ: rxlev,ber,rscp,ecno,rsrq,rsrp[,ssrsrq,ssrsrp,sssinr]
+    rsrq=$(echo "$cesq" | awk -F'[,:]' '{gsub(/ /, "", $6); print $6}')
+    rsrp=$(echo "$cesq" | awk -F'[,:]' '{gsub(/ /, "", $7); print $7}')
+    case $act in
+        7) rat="LTE" ;;
+        13) rat="5G NSA (LTE + NR)" ;;
+        11|12) rat="5G" ;;
+        2|4|5|6) rat="3G" ;;
+        0|1|3) rat="2G" ;;
+        *) rat="unknown (AcT $act)" ;;
+    esac
+    printf 'operator     %s (%s)\n' "${oper:-unknown}" "$rat"
+    if [ -n "$rsrp" ] && [ "$rsrp" != 255 ] 2>/dev/null; then
+        # 3GPP mapping: RSRP index 0..97 = -140..-44 dBm, RSRQ index 0..34 = -19.5..-3 dB
+        local rsrp_dbm rsrq_db
+        rsrp_dbm=$((rsrp - 140))
+        rsrq_db=$(awk -v i="$rsrq" 'BEGIN { printf "%.1f", -19.5 + i * 0.5 }')
+        if [ "$rsrp_dbm" -ge -85 ]; then q="excellent"
+        elif [ "$rsrp_dbm" -ge -95 ]; then q="good"
+        elif [ "$rsrp_dbm" -ge -105 ]; then q="fair"
+        elif [ "$rsrp_dbm" -ge -115 ]; then q="weak"
+        else q="very weak"; fi
+        printf 'signal       RSRP %s dBm (%s), RSRQ %s dB\n' "$rsrp_dbm" "$q" "$rsrq_db"
+    else
+        printf 'signal       %s\n' "${csq:-no reading}"
+    fi
+    [ -n "$cell" ] && printf 'cell         %s  (tracking area %s)\n' "$cell" "$tac"
+    ip -4 -br addr show "$IFACE" 2>/dev/null | awk '{printf "interface    %s %s\n", $1, $3}'
+}
+
+status() {
+    tty_setup
+    at 'AT+COPS?'; at 'AT+CSQ'; at 'AT+CEREG?'; at 'AT+CGACT?'
+    ip -br addr show "$IFACE"
+}
+
+
+case "${1:-status}" in
+    radio-dsds)
+        case "$DEVICE" in
+            f50|u30air|u30pro) ;;
+            *) exit 2;;
+        esac
+        case ${2:-} in 0|1) ;; *) exit 2;; esac
+        radio_locked /opt/mu300/bin/mu300-sim-radio --dsds-locked "$2"
+        ;;
+    radio-policy)
+        case ${2:-}:${3:-} in 0:0|0:1|1:0|1:1) ;; *) exit 2;; esac
+        radio_locked /opt/mu300/bin/mu300-sim-radio --locked "$2" "$3"
+        ;;
+    radio-locked)
+        shift
+        case "$DEVICE" in v50|u30pro)
+            case "$*" in
+                "/opt/mu300/bin/mu300-$DEVICE-sim --route "[0-3]) radio_locked "$@" ;;
+                '/opt/mu300/bin/mu300-u30pro-sim --route 4')
+                    [ "$DEVICE" = u30pro ] && [ "$(cat /etc/mu300/model 2>/dev/null)" = f50pro ] || exit 2
+                    radio_locked "$@" ;;
+                '/opt/mu300/bin/mu300-u30pro-sim --pair-route '[0-4])
+                    [ "$DEVICE" = u30pro ] || exit 2
+                    case $(cat /etc/mu300/model 2>/dev/null) in u30pro|f50pro) ;; *) exit 2;; esac
+                    radio_locked "$@" ;;
+                *) exit 2;;
+            esac
+            exit $?
+            ;;
+        esac
+        exit 2 ;;
+    up) up "${2:-}" ;;
+    data-priority) data_priority ;;
+    radio-on)
+        modem_stack || exit 3
+        tty_setup
+        mark radio-warmup-enter
+        radio_on || exit $?
+        at 'AT+CAVIMS=1' 5 >/dev/null || true
+        mark radio-warmup-done
+        ;;
+    signal) signal ;;
+    at) [ -n "${2:-}" ] || { echo "usage: $0 at \"AT+COMMAND\"" >&2; exit 2; }
+        tty_setup; at "$2" "${3:-6}" ;;
+    down) down ;;
+    status) status ;;
+    sim-reset) sim_reset ;;
+    watch) watch ;;
+    *) echo "usage: $0 up [APN] | radio-on | down | status | signal | at \"CMD\" | sim-reset | watch" >&2; exit 2 ;;
+esac

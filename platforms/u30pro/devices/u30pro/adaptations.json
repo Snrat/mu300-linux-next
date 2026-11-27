@@ -1,0 +1,317 @@
+{
+  "kernel/ums9632/minimal.config": {
+    "source_sha256": "22042bca5f7507d931f0c93f6dad17447547aec337e4e67e6517c3a1fd85073b",
+    "sha256": "c7fd3b469dea11b7624fba005c80b7096d736e98a4e44039106df4829a986bce",
+    "reason": "Enable NETFILTER_NETLINK_QUEUE and NFT_QUEUE in the shared UMS9632 kernel configuration so nfqueue users such as sing-box auto_redirect are supported."
+  },
+  "kernel/ums9632/apply_overlay.py": {
+    "source_sha256": "23eaf32671720ae4774749bef34d30bbfe2c226ab5ae621e9a43a8886c6f1602",
+    "sha256": "e9ecf55c439a159da1b7eac41f3ff9073909c8f00d1a07a37b379b45a482d62d",
+    "reason": "Use explicitly registered existing source/object directories in the shared workspace; no author-home fallback or new kernel tree."
+  },
+  "kernel/ums9632/build_linux.py": {
+    "source_sha256": "cbef9e90afb42e0999f4166b1a58b1dc5eb1e08853ae7a975cd604bec1ca7216",
+    "sha256": "17eab8c1a66a95ab49658f17857e07516358c665461336fb3c19bfae74c28423",
+    "reason": "Use the registered existing source/object cache. Carry U30 Pro hardware bring-up flags in compiled CMDLINE_EXTEND while retaining the MU300 boot header and installer/storage ABI; do not inherit the upstream RAM-root write guard."
+  },
+  "kernel/ums9632/overlay/drivers/unisoc_platform/usb/musb/musb_trace.h": {
+    "source_sha256": "910b376b7ed3b209f6074530029074420c9e302babc1ca8e638d8487ac215674",
+    "sha256": "044a848b89f3816bba57edfde4e8e457f0946e3c0398725e763382bed9e115a5",
+    "reason": "Linux 6.12 trace events use one-argument __assign_str; keep the field source in __string and adapt the vendor 6.6 MUSB trace API. Record the committed LF bytes required by .gitattributes; the previous receipt described the same source with CRLF."
+  },
+  "tools/u30pro_ui.c": {
+    "source_sha256": "509f50da062d843c0f59d4d2c62ea856925ae103524e14c0b5ba1a2ac3d188a6",
+    "sha256": "4a34049c9264d4f1cfac6018441715899f29e5b7551f03306b1d0f6ae300b27a",
+    "reason": "Keep native UI/plugin contracts, persistent wallpaper and MU300 action owners. Present the first boot frame before status reads; add a PIN-preserving power menu with explicit confirmation and isolated touch handling, preserving short power and Wi-Fi key actions. Complete an in-flight page destination before the next swipe/key; rebuild destination hit boxes for a new touch and discard an older drag superseded by a page key. Keep the normal animation duration and native input APIs. Wake the still-locked screen on validated kernel power_supply ONLINE edges through a nonblocking netlink FD; startup baseline and repeated/full/limit status changes do not wake or extend idle time. No new polling or timer. Manual direct supply follows the shared charge policy paused field, separately from automatic charge limits; acknowledge real charge actions and failures without optimistic switch state. Backport scene-selectable live wallpaper from 33333s/U30pro-openwrt c0d52d26d71509868c6bd3c3802475cc54f50cb9; preserve legacy wp_live, native plugin/RPC, local theme/i18n/transient notifications and MU300 paths. Web scene masks, backend persistence and native pause/preset behavior stay in sync. Backport 33333s/U30pro-openwrt 3c2759ea98ab9292f8849136cc637fe8d067bd6f and 302d1d120e9a34de440000d22b579a6041e3b957: lossless U3LW v2 tile deltas, tracked background regrounding and pipelined presentation. Preserve v1 JPEG clips, web theme protocol, local i18n, power/charge actions and gesture behavior. Validate malformed streams and allocation retry; regression tests compare actual decoded frames and rendered pixels. Backport optional high refresh from 33333s/U30pro-openwrt 791ca4e20c45b5c5d4e66f18be1b10d580cd74d2: default-off adaptive 96 MHz/TE window, asynchronous double-buffered writes, 50 fps export and 60 fps decode. Retain local MU300 integration, zh/en/tr themed controls and browser window.Response fix. Wait for DMA ownership before reuse/teardown, finish first frame before backlight; drop fast clock on sleep/exit. Center date and optional unread icon as one group; use stable SMS IDs and explicit SIM scope for backend-confirmed mark-read, preserve opened message identity across list reordering, and return from detail to its SMS list before closing the sheet. Event-driven full-screen incoming call presentation with scoped hangup and ignore-by-lifetime; preserve PIN, existing page, and modem AT ownership. Preserve a pending rejection when a separate call arrives behind the currently visible popup. Add board-derived screen data-SIM selection using the existing MU300 card/radio transaction, asynchronous token-scoped completion and no optimistic success or new AT owner. Schedule visible charging-ring animation at the same 16 ms cadence as swipes, allowing the existing opt-in high-refresh clock to engage without requiring a held touch; hidden rings and sleeping/static screens do not request fast frames. Add configurable function short/long and power short actions through the existing event owner and shared button dispatcher; retain power hold, PIN and popup behavior. Recognize single/double press using one pending 500 ms deadline in the existing input loop; keep held power outside configurable actions. Restore fixed immediate single-key actions without the double-click delay; retain configured doubles and protected power holds. Normalize Wi-Fi band labels. Only recognize configured double presses, using a 250 ms window; unmapped rapid singles must all navigate. Send explicit screen hotspot on/off requests so a second runtime snapshot cannot invert user intent during AP/STA reload.; isolated charge-only renderer, no radio/menu/ubus access and explicit normal-display handoff Add the user-provided high-speed rail SVG as a compiled 18px alpha mask inside the home RAT pill; whole-device feed flag, unchanged inactive layout and host-simulator preview controls. Live Pro-only NR0 events now feed the same field through the existing ubus owner; reset on owner/transport loss, no persisted rail state."
+  },
+  "tools/u30pro_nvsyncd.c": {
+    "source_sha256": "3ef7fd800ccffe874b3a491da450bb67388f2585aec2cc04ed600d6ac5a6a9c5",
+    "sha256": "b65f4d5898c018f4c33ff212083b624c369bd2d13b0671e4f7051d82c1c3fa0d",
+    "reason": "Use this device named runtime-NV GPT extents, bound for this process lifetime; retain NV container validation and write/readback. Honor the explicit normal-write kernel policy used by the MU300 persistent container, rather than requiring reference-unit fixed-LBA RAM-root windows."
+  },
+  "ui/native-control/overlay/usr/sbin/u30pro-usb": {
+    "source_sha256": "8a014aa8efe14e03b46b81b73ebc9a6a377b12a628c99bc3620adfad8c0984d5",
+    "sha256": "d13e11b2dfa3bb88b525aa1857f2a2c99382610ac8e4579fea64f052a3237074",
+    "reason": "Keep the configfs hardware helper usable in initramfs without UCI/httpd; native MU300 rootfs owns HTTP policy. Avoid EXIT cleanup unbinding a successfully created rescue gadget when UCI is unavailable."
+  },
+  "tools/ui/wall.h": {
+    "source_sha256": "8f508c9dffd87358076ddc4400ae0a105ba51596df5d111bca5c01bc74e7c1bb",
+    "sha256": "93034934cecc5c5aa07d1997423622d8495f9cc725fb3128ea00c64087bbd20b",
+    "reason": "Keep upstream screen/plugin RPC and UCI contracts; route key actions to MU300 policy owners and store wallpaper in the persistent MU300 root rather than the reference /mnt/data layout. Record the committed LF bytes required by .gitattributes; the previous receipt described the same source with CRLF. Backport scene-selectable live wallpaper from 33333s/U30pro-openwrt c0d52d26d71509868c6bd3c3802475cc54f50cb9; preserve legacy wp_live, native plugin/RPC, local theme/i18n/transient notifications and MU300 paths. Web scene masks, backend persistence and native pause/preset behavior stay in sync. Backport 33333s/U30pro-openwrt 3c2759ea98ab9292f8849136cc637fe8d067bd6f and 302d1d120e9a34de440000d22b579a6041e3b957: lossless U3LW v2 tile deltas, tracked background regrounding and pipelined presentation. Preserve v1 JPEG clips, web theme protocol, local i18n, power/charge actions and gesture behavior. Validate malformed streams and allocation retry; regression tests compare actual decoded frames and rendered pixels. Backport optional high refresh from 33333s/U30pro-openwrt 791ca4e20c45b5c5d4e66f18be1b10d580cd74d2: default-off adaptive 96 MHz/TE window, asynchronous double-buffered writes, 50 fps export and 60 fps decode. Retain local MU300 integration, zh/en/tr themed controls and browser window.Response fix. Wait for DMA ownership before reuse/teardown, finish first frame before backlight; drop fast clock on sleep/exit. Backport 33333s/U30pro-openwrt fe9582a21645e2e5e9345e937b13984788876bf1 and c78f22bd62d20a92e81365cda89f4993daab0ec4: preserve darkened pixel chroma, relax luma limits above transparency 50, lower bright wallpaper exposure before highlight compression and smooth exposure across live frames. Preserve U3LW v1/v2, scene masks and local rendering/interaction contracts."
+  },
+  "ui/native-control/overlay/usr/share/u30pro/wallpaper.uc": {
+    "source_sha256": "6c91885b7fa813829fac86ac9d0d1f64b36098788a88263f9ffbbcdfe65963a7",
+    "sha256": "28a35f0017a49804f2874272986a7d83a646bcb811be6e929003d6118be36c2a",
+    "reason": "Retain native wallpaper RPC and file format, persistent MU300 root path; use shared LuCI theme tokens, responsive controls, zh/en/tr translations and themed confirmation. Guard concurrent operations and release browser video resources. Backport scene-selectable live wallpaper from 33333s/U30pro-openwrt c0d52d26d71509868c6bd3c3802475cc54f50cb9; preserve legacy wp_live, native plugin/RPC, local theme/i18n/transient notifications and MU300 paths. Web scene masks, backend persistence and native pause/preset behavior stay in sync. Backport 33333s/U30pro-openwrt 3c2759ea98ab9292f8849136cc637fe8d067bd6f and 302d1d120e9a34de440000d22b579a6041e3b957: lossless U3LW v2 tile deltas, tracked background regrounding and pipelined presentation. Preserve v1 JPEG clips, web theme protocol, local i18n, power/charge actions and gesture behavior. Validate malformed streams and allocation retry; regression tests compare actual decoded frames and rendered pixels. Backport optional high refresh from 33333s/U30pro-openwrt 791ca4e20c45b5c5d4e66f18be1b10d580cd74d2: default-off adaptive 96 MHz/TE window, asynchronous double-buffered writes, 50 fps export and 60 fps decode. Retain local MU300 integration, zh/en/tr themed controls and browser window.Response fix. Wait for DMA ownership before reuse/teardown, finish first frame before backlight; drop fast clock on sleep/exit."
+  },
+  "ui/native-control/overlay/usr/share/rpcd/acl.d/u30pro-wallpaper.json": {
+    "source_sha256": "150f57004aefc80a5f77056d85ba747d43055b38272503427bfff701567456c4",
+    "sha256": "45844b947b4be25d64adf5b34272fa511b903353157e7cb1988d05221b3a7306",
+    "reason": "Keep upstream screen/plugin RPC and UCI contracts; route key actions to MU300 policy owners and store wallpaper in the persistent MU300 root rather than the reference /mnt/data layout. Record the committed LF bytes required by .gitattributes; the previous receipt described the same source with CRLF."
+  },
+  "ui/native-control/overlay/www/luci-static/resources/view/system/u30pro-wallpaper.js": {
+    "source_sha256": "04341b79cf71b57dbe96c8828ecbe5458506b6cafd75618241cec8f0994b2037",
+    "sha256": "654d2d7191611ace10c5930243b829616c67a66e7935fb9c4a907a506fb88baa",
+    "reason": "Retain native wallpaper RPC and file format, persistent MU300 root path; use shared LuCI theme tokens, responsive controls, zh/en/tr translations and themed confirmation. Guard concurrent operations and release browser video resources. Reuse one themed transient toast for save/upload errors and success, restarting its expiry instead of accumulating persistent LuCI notifications. Backport only the wallpaper resampling fix from 33333s/U30pro-openwrt d88a20295c03af93fa198e64cb827cf8ed78e0e0: halve image/video crops before the final 480/240 pixel conversion; preserve the local theme, translations, RPC and file formats. Backport scene-selectable live wallpaper from 33333s/U30pro-openwrt c0d52d26d71509868c6bd3c3802475cc54f50cb9; preserve legacy wp_live, native plugin/RPC, local theme/i18n/transient notifications and MU300 paths. Web scene masks, backend persistence and native pause/preset behavior stay in sync. Backport 33333s/U30pro-openwrt 3c2759ea98ab9292f8849136cc637fe8d067bd6f and 302d1d120e9a34de440000d22b579a6041e3b957: lossless U3LW v2 tile deltas, tracked background regrounding and pipelined presentation. Preserve v1 JPEG clips, web theme protocol, local i18n, power/charge actions and gesture behavior. Validate malformed streams and allocation retry; regression tests compare actual decoded frames and rendered pixels. Explicitly use the browser window.Response for CompressionStream output; LuCI evaluates modules in a closure with an unrelated XHR Response constructor. Verify compression under that actual LuCI closure. Backport optional high refresh from 33333s/U30pro-openwrt 791ca4e20c45b5c5d4e66f18be1b10d580cd74d2: default-off adaptive 96 MHz/TE window, asynchronous double-buffered writes, 50 fps export and 60 fps decode. Retain local MU300 integration, zh/en/tr themed controls and browser window.Response fix. Wait for DMA ownership before reuse/teardown, finish first frame before backlight; drop fast clock on sleep/exit."
+  },
+  "modem-native-re/src/main.c": {
+    "source_sha256": "12aa835da93bf58638286f363190f82c71107cabe4b059b068eda8634f079f75",
+    "sha256": "2ef8aa1f95119ade456c1785d45738893f2c1381287fed3aa096ca610dc48838",
+    "reason": "Charger boot may start PM SYS alone. Check PM, CH and NR control transport readiness before treating shutdown modem firmware as already booted; never read AT or consume monitor events during this probe."
+  },
+  "kernel/ums9632/overlay/drivers/unisoc_platform/cpufreq/sprd-cpufreq-v2.c": {
+    "source_sha256": "ac6011078a7c0b6c99293d3f8d955f7ff9fdea7a9a7009e0caca26f9120df079",
+    "sha256": "18c2b3c48d593ecc7b77cc608fc5610ad59bb6b4f71e99240740f4a2d9eaa823",
+    "reason": "Expose the existing stock UMS9632 two-domain DVFS_INIT offset ABI through MU300 boot-only profiles, readonly voltage sysfs and early persistent-root module loading. Preserve ASE/SCU/thermal logic and available frequencies. No live voltage setter, unload or repeated DVFS_INIT."
+  },
+  "kernel/ums9632/overlay/drivers/unisoc_platform/cpufreq/Kconfig": {
+    "source_sha256": "2e9220a1f9a918149b723d3c1560612de849a5eedff1f2dc22c8cd49bf14a290",
+    "sha256": "f783099755ba275c3535d561a1aa167d8b962c0a8a78f3cbf938d1eedafc3d79",
+    "reason": "Expose the existing stock UMS9632 two-domain DVFS_INIT offset ABI through MU300 boot-only profiles, readonly voltage sysfs and early persistent-root module loading. Preserve ASE/SCU/thermal logic and available frequencies. No live voltage setter, unload or repeated DVFS_INIT."
+  },
+  "kernel/ums9632/overlay/drivers/unisoc_platform/scufreq/Kconfig": {
+    "source_sha256": "d84206a59690a9e67db607fe5ef26b8ff1329e7e1fd9cfec2a78257445ae7929",
+    "sha256": "07dfe8b9742c979b1ca75180dc50bad8d4f05d6cf0d2f10a134cea8d52f3f52d",
+    "reason": "Expose the existing stock UMS9632 two-domain DVFS_INIT offset ABI through MU300 boot-only profiles, readonly voltage sysfs and early persistent-root module loading. Preserve ASE/SCU/thermal logic and available frequencies. No live voltage setter, unload or repeated DVFS_INIT."
+  },
+  "kernel/ums9632/overlay/drivers/unisoc_platform/scufreq/u30pro-sprd-scufreq.c": {
+    "source_sha256": "3ede10b9c8098e90965e9d690c51783f71809d9bca439b003694da4f6e458f16",
+    "sha256": "3025a6acce1f9d31cab0db9390f911d53bf0809e3f1a13693dfcca072d989920",
+    "reason": "Expose the existing stock UMS9632 two-domain DVFS_INIT offset ABI through MU300 boot-only profiles, readonly voltage sysfs and early persistent-root module loading. Preserve ASE/SCU/thermal logic and available frequencies. No live voltage setter, unload or repeated DVFS_INIT."
+  },
+  "kernel/ums9632/native-cpufreq.config": {
+    "source_sha256": "b2c78399564759721e8b30ef1a990a1bec077c30e765b3c44daa748821567ab2",
+    "sha256": "d744809d0f39dcbb538ea2e3255b5d9c9838fb9ab1f193f4db37c5ce2b51de7f",
+    "reason": "Expose the existing stock UMS9632 two-domain DVFS_INIT offset ABI through MU300 boot-only profiles, readonly voltage sysfs and early persistent-root module loading. Preserve ASE/SCU/thermal logic and available frequencies. No live voltage setter, unload or repeated DVFS_INIT."
+  },
+  "kernel/ums9632/overlay/drivers/unisoc_platform/display/u30pro-nv3002c.c": {
+    "source_sha256": "85846b8055597791c01cc4f78734148e1dfa6e4fee20f5bc53158b0b091451b0",
+    "sha256": "e182ae8266e7016a984ea5d2582e2d9c4f58b7ad78d609cf5974d229a4e03e7e",
+    "reason": "Preserve firmware panel GPIO state across probe/defer and omit the competing automatic black fbdev modeset. Native KMS takes output GPIO ownership only with its first frame; retain stock reset/init and normal DPMS sleep/wake. Backport optional high refresh from 33333s/U30pro-openwrt 791ca4e20c45b5c5d4e66f18be1b10d580cd74d2: default-off adaptive 96 MHz/TE window, asynchronous double-buffered writes, 50 fps export and 60 fps decode. Retain local MU300 integration, zh/en/tr themed controls and browser window.Response fix. Wait for DMA ownership before reuse/teardown, finish first frame before backlight; drop fast clock on sleep/exit. Backport 33333s/U30pro-openwrt fe9582a21645e2e5e9345e937b13984788876bf1: command, parameter and wake/init SPI transfers use the device-tree panel clock; only asynchronous frame pixels follow the optional high-refresh clock. Preserve local DMA ownership/wait and boot-logo handoff fixes. The upstream whitening explanation remains a hypothesis, not a local hardware validation."
+  },
+  "tools/ui/platform.h": {
+    "source_sha256": "b520e88bce29572a20f84a8b4b2095d2c63246469bcf371ef965f2e740cb9ab6",
+    "sha256": "67ba8490bb69efe1da4f693f6801ff9ea5505d771129589c655aaae35a0b6ecd",
+    "reason": "Native KMS/DPMS owns display wake. Recognize a held power key once at 1500 ms while still held, suppress its release action and clear state on lost input events; keep all other native input behavior. Backport optional high refresh from 33333s/U30pro-openwrt 791ca4e20c45b5c5d4e66f18be1b10d580cd74d2: default-off adaptive 96 MHz/TE window, asynchronous double-buffered writes, 50 fps export and 60 fps decode. Retain local MU300 integration, zh/en/tr themed controls and browser window.Response fix. Wait for DMA ownership before reuse/teardown, finish first frame before backlight; drop fast clock on sleep/exit. Recognize single/double press using one pending 500 ms deadline in the existing input loop; keep held power outside configurable actions."
+  },
+  "tools/ui/common.h": {
+    "source_sha256": "da701c3e88bec7dd0174ae5405052ccd0dbd647227237787d60edb6ec3f66272",
+    "sha256": "d6b567dbbbb0e373927cbffc2b9f5d05d769be67dce854d95ef5aaea8409dedc",
+    "reason": "Add a native LTE component-bandwidth text field to preserve MU300 parsed carrier aggregation widths; retain legacy bw_idx and all upstream plugin fields. Manual direct supply follows the shared charge policy paused field, separately from automatic charge limits; acknowledge real charge actions and failures without optimistic switch state. Center date and optional unread icon as one group; use stable SMS IDs and explicit SIM scope for backend-confirmed mark-read, preserve opened message identity across list reordering, and return from detail to its SMS list before closing the sheet. Add board-derived screen data-SIM selection using the existing MU300 card/radio transaction, asynchronous token-scoped completion and no optimistic success or new AT owner. Add the user-provided high-speed rail SVG as a compiled 18px alpha mask inside the home RAT pill; whole-device feed flag, unchanged inactive layout and host-simulator preview controls. Live Pro-only NR0 events now feed the same field through the existing ubus owner; reset on owner/transport loss, no persisted rail state."
+  },
+  "tools/ui/data.h": {
+    "source_sha256": "866a396e8bb8e07c4f66d2c2060bbd70c165517868d84c63783f545968fc8ef8",
+    "sha256": "5f72f88dd5d0e93b804da15939b3af54d816c44d1f27913dd9681888035d31ec",
+    "reason": "Accept LTE component-bandwidth text from the MU300 screen feeder, keeping native feed keys and other measurements unchanged. Manual direct supply follows the shared charge policy paused field, separately from automatic charge limits; acknowledge real charge actions and failures without optimistic switch state. Center date and optional unread icon as one group; use stable SMS IDs and explicit SIM scope for backend-confirmed mark-read, preserve opened message identity across list reordering, and return from detail to its SMS list before closing the sheet. Add board-derived screen data-SIM selection using the existing MU300 card/radio transaction, asynchronous token-scoped completion and no optimistic success or new AT owner. Add the user-provided high-speed rail SVG as a compiled 18px alpha mask inside the home RAT pill; whole-device feed flag, unchanged inactive layout and host-simulator preview controls. Live Pro-only NR0 events now feed the same field through the existing ubus owner; reset on owner/transport loss, no persisted rail state."
+  },
+  "tools/ui/bus.h": {
+    "source_sha256": "44b1cfa20e3680593217c47f6c17e755188349b2a1e02d31c0d1d70202acfc7e",
+    "sha256": "dcbbd3cf2cde54409a0fdd485481f5654ffcaceaf0381d829ed8788f40597f3c",
+    "reason": "Keep native screen/plugin APIs. Clear absent LTE/NR bandwidth on each feed snapshot and expose additive power-menu status fields for UI verification. Expose additive power-event listener and external-power state for read-only deployment verification. Manual direct supply follows the shared charge policy paused field, separately from automatic charge limits; acknowledge real charge actions and failures without optimistic switch state. Backport scene-selectable live wallpaper from 33333s/U30pro-openwrt c0d52d26d71509868c6bd3c3802475cc54f50cb9; preserve legacy wp_live, native plugin/RPC, local theme/i18n/transient notifications and MU300 paths. Web scene masks, backend persistence and native pause/preset behavior stay in sync. Backport optional high refresh from 33333s/U30pro-openwrt 791ca4e20c45b5c5d4e66f18be1b10d580cd74d2: default-off adaptive 96 MHz/TE window, asynchronous double-buffered writes, 50 fps export and 60 fps decode. Retain local MU300 integration, zh/en/tr themed controls and browser window.Response fix. Wait for DMA ownership before reuse/teardown, finish first frame before backlight; drop fast clock on sleep/exit. Center date and optional unread icon as one group; use stable SMS IDs and explicit SIM scope for backend-confirmed mark-read, preserve opened message identity across list reordering, and return from detail to its SMS list before closing the sheet. Event-driven full-screen incoming call presentation with scoped hangup and ignore-by-lifetime; preserve PIN, existing page, and modem AT ownership. Add board-derived screen data-SIM selection using the existing MU300 card/radio transaction, asynchronous token-scoped completion and no optimistic success or new AT owner. Add configurable function short/long and power short actions through the existing event owner and shared button dispatcher; retain power hold, PIN and popup behavior. Recognize single/double press using one pending 500 ms deadline in the existing input loop; keep held power outside configurable actions. Restore fixed immediate single-key actions without the double-click delay; retain configured doubles and protected power holds. Normalize Wi-Fi band labels. Add an explicit partial feed flag for live high-rail events; retain default full-feed clearing and preserve SMS, clients and signal fields during a partial event."
+  },
+  "tools/ui/pages.h": {
+    "source_sha256": "7400d3e1955815170014f86748ea75ab2fc9b6d7f202fe910d050dec9081cb4f",
+    "sha256": "1797275862650d96c4ccc7fe465f32ef8691acfd3dcec4b25915b07e74474723",
+    "reason": "Render LTE CA bandwidth text on the existing serving-cell row with the native index ABI retained. Add rounded themed power choices/confirmation within the round panel; align refresh arrowhead with the actual clockwise arc tangent. Distinguish confirmed no-SIM, unknown SIM, locked SIM, disabled data, RF off and unavailable modem in the native screen; use the shared AT owner state via the U30 Pro feeder. Manual direct supply follows the shared charge policy paused field, separately from automatic charge limits; acknowledge real charge actions and failures without optimistic switch state. Backport 33333s/U30pro-openwrt 3c2759ea98ab9292f8849136cc637fe8d067bd6f and 302d1d120e9a34de440000d22b579a6041e3b957: lossless U3LW v2 tile deltas, tracked background regrounding and pipelined presentation. Preserve v1 JPEG clips, web theme protocol, local i18n, power/charge actions and gesture behavior. Validate malformed streams and allocation retry; regression tests compare actual decoded frames and rendered pixels. Center date and optional unread icon as one group; use stable SMS IDs and explicit SIM scope for backend-confirmed mark-read, preserve opened message identity across list reordering, and return from detail to its SMS list before closing the sheet. Backport 33333s/U30pro-openwrt fe9582a21645e2e5e9345e937b13984788876bf1: neutral scrim colour avoids a blue wallpaper cast; retain local SMS navigation, power menu, bandwidth, charge and gesture behavior. Event-driven full-screen incoming call presentation with scoped hangup and ignore-by-lifetime; preserve PIN, existing page, and modem AT ownership. Draw the incoming handset as one closed cubic-Bezier silhouette with cached 4x4 native pixel coverage; remove separate earpieces and ringing strokes. Add board-derived screen data-SIM selection using the existing MU300 card/radio transaction, asynchronous token-scoped completion and no optimistic success or new AT owner. Add configurable function short/long and power short actions through the existing event owner and shared button dispatcher; retain power hold, PIN and popup behavior. Recognize single/double press using one pending 500 ms deadline in the existing input loop; keep held power outside configurable actions. Restore fixed immediate single-key actions without the double-click delay; retain configured doubles and protected power holds. Normalize Wi-Fi band labels.; isolated charge-only renderer, no radio/menu/ubus access and explicit normal-display handoff Add the user-provided high-speed rail SVG as a compiled 18px alpha mask inside the home RAT pill; whole-device feed flag, unchanged inactive layout and host-simulator preview controls. Live Pro-only NR0 events now feed the same field through the existing ubus owner; reset on owner/transport loss, no persisted rail state."
+  },
+  "tools/ui/menu.h": {
+    "source_sha256": "682fc834c362e9353ef4a0015e8c790798270e51635e28b77aed3fef3a10141e",
+    "sha256": "c883906b65ea08e04c773416b1ea2c830b1c0b03ce4f1ed4fb51a7cae58f5fbb",
+    "reason": "Open the same themed power menu from the native control centre power tile; no immediate reboot or redundant hold gesture. Backport scene-selectable live wallpaper from 33333s/U30pro-openwrt c0d52d26d71509868c6bd3c3802475cc54f50cb9; preserve legacy wp_live, native plugin/RPC, local theme/i18n/transient notifications and MU300 paths. Web scene masks, backend persistence and native pause/preset behavior stay in sync. Add board-derived screen data-SIM selection using the existing MU300 card/radio transaction, asynchronous token-scoped completion and no optimistic success or new AT owner."
+  },
+  "kernel/ums9632/overlay/drivers/power/supply/u30pro-sgm41513.c": {
+    "source_sha256": "604a09d3c82ecc46610dc401ca871045b23b90b905063e86ca56c367b6726d31",
+    "sha256": "ec68370382a92da1038b2a5a428566957743924dc6f0603c6d509671eae633b8",
+    "reason": "Use the stock USB2 PHY/PMIC BC1.2 result, not SGM41513 PN0 PSEL bits, to select the existing stock SDP/DCP/CDP tables and report USB type. Atomic notifications queue process-context policy, probe defers for its provider and cleanup unregisters before cancelling workers. Preserve PD negotiation, user limits, JEITA, bypass, CV and OTG guards. 2026-11-05: explicit MU3356 product profile keeps U30 Pro defaults; F50 Pro has no physical battery or screen, and uses separate stock SIM routing. 2026-11-08: share stock bat.id resistor/profile selection between charger and FGU; obtain normal CV from the selected battery rather than an inherited warm register. Preserve 4.35 V special encoding and each JEITA recovery boundary; retain source limits, user pause, PD, OTG and no-battery exclusion. Evidence and validation boundaries: docs/U30PRO-CHARGE-PROFILE-20261108.zh-CN.md.; battery-backed native SGM PD 9 V/PPS admission, stock OVP/current policy, dedicated-adapter role isolation and contract notifications (2026-11-11) Use measured VBUS for verified 5 V OVP restoration, stock-selected fast-charge currents/JEITA, three 500 ms admission checks and stock taper thresholds; bound PD/PPS to advertised 9 V after charger preparation, retain role handling and no-battery exclusion. Evidence: docs/U30PRO-PD9-20261111.zh-CN.md. 2026-11-21: actual MU5358 LTY B04 slave-off A/B/A trial removes +38 mA by isolating the unused parallel charger input. Own its verified 0x1a client from the original role-slave DT node, retain stock CHG/watchdog/HIZ/GPIO-or-UMP9651 SLAVE_CHG_PD stop sequence, replay through existing source work/watchdog and propagate pause disable errors. Master supply, charging tables, PD/OTG and F50 Pro no-battery behavior remain independent. Evidence: docs/U30PRO-PAUSED-SOC-20261121.zh-CN.md."
+  },
+  "kernel/ums9632/overlay/drivers/power/supply/Kconfig.u30pro": {
+    "source_sha256": "32fbd94b6b7b90b08f53ead42fae22fb05eac04515dcb0c2e959fd0674ed39b1",
+    "sha256": "2dae02583f68ff0884e1a4b22de5553be939336963a0e6a8e2e7e5490db3a3f8",
+    "reason": "Declare the USB_PHY provider dependency for the native SGM BC1.2 policy consumer; no generic board or other family changes."
+  },
+  "kernel/ums9632/overlay/drivers/unisoc_platform/usb/typec/sc27xx_typec.c": {
+    "source_sha256": "6f61cc2cbabb4aed634bb5f444eeb77b2cfa506102f218d89758434a4744d972",
+    "sha256": "62abe228092b082be6a01f41eab36a268a8a4cd0c94e26b5787d023b50b4586f",
+    "reason": "Honor stock sprd,mode=DRP and try-power-role=sink instead of silently programming sink-only. Native CC attachment events and TCPM own source/boost transitions. Incorporate ly-fv PR #2 UMP9651 A001 Type-C base correction, preserve DT on unknown/unreadable silicon IDs, retain existing UMP9360 handling. Evidence: docs/U30PRO-PD9-20261111.zh-CN.md."
+  },
+  "kernel/ums9632/overlay/drivers/unisoc_platform/sprd_charger/power_delivery/sprd_tcpm.c": {
+    "source_sha256": "316ff012e0498ab6d7712af0c008c9ae5243e87237d8b43e10f82534ccd5fe9e",
+    "sha256": "dd7c309a2982980e5c244fdaa9141f5a3ce8e3c9fc523f1a70b48477875502a5",
+    "reason": "Remove the reference sink-only override and retain the stock dual-role Type-C capability/preferred sink policy; class port_type controls explicit user choices. Keep PD negotiation and VBUS safety.; battery-backed native SGM PD 9 V/PPS admission, stock OVP/current policy, dedicated-adapter role isolation and contract notifications (2026-11-11) Use measured VBUS for verified 5 V OVP restoration, stock-selected fast-charge currents/JEITA, three 500 ms admission checks and stock taper thresholds; bound PD/PPS to advertised 9 V after charger preparation, retain role handling and no-battery exclusion. Evidence: docs/U30PRO-PD9-20261111.zh-CN.md."
+  },
+  "kernel/ums9632/overlay/drivers/unisoc_platform/usb/musb/musb_sprd.c": {
+    "source_sha256": "d567b3277c25ddc7da728b22028bf3aab39bc3ddf0d254530f80a93c3b3986a6",
+    "sha256": "35890f0ce3d00d4ca2b9beed878e25bb465ace14bdbb91eedae3628522ca8bd1",
+    "reason": "Add explicit MU3356 external-power-only data-host policy, preserving the actual VBUS event and existing MUSB state machine. Never request boost/charger power in this mode; U30 Pro default is unchanged. Share explicit MU3356 external-power-only boot policy across MUSB and PD. Keep incoming VBUS detection/data host, never enable internal boost; original U30 Pro path stays default."
+  },
+  "kernel/ums9632/overlay/drivers/unisoc_platform/usb/musb/musb_virthub.c": {
+    "source_sha256": "e75ebe204a3f53880386cf3431ed7d476a8922cc715ff3495724709a2ec71678",
+    "sha256": "6e212fe3e8f71ec05dd7eef168ce9541432acbc17f1bdc591e8f1dca7433b012",
+    "reason": "Use Linux 6.12 linux/unaligned.h for the previously uncompiled virtual host root hub."
+  },
+  "kernel/ums9632/overlay/drivers/unisoc_platform/usb/musb/musb_host.c": {
+    "source_sha256": "bd99950c7d59505841823fe75cfb3b3ce3b39b70df2946a1d42e5d68b260d11d",
+    "sha256": "0f0e07fe4cc95dc75e7ca3d94adaa36646e4ea0b3b8ac5f1361c5fd355a1e1a3",
+    "reason": "Only include the optional vendor USB audio offload API when that existing optional configuration is enabled. The native release disables offload and uses the already supplied host stubs; ordinary host transfers stay enabled."
+  },
+  "kernel/ums9632/overlay/drivers/unisoc_platform/modem/Kconfig": {
+    "source_sha256": "a53ae047185b27bb918c60c105d10164e7b976da823742a0958cf3c0c55773ab",
+    "sha256": "f51d6a1c598a94c015708b03d5bcd0a1aa72ef5cebcca1dfe31b9b8c0dd3c859",
+    "reason": "Enable the native U30 Pro SIM GPIO mux from its stock DT mapping; all AT/RF/data switching remains under the maintained MU300 owners."
+  },
+  "kernel/ums9632/overlay/drivers/unisoc_platform/modem/Makefile": {
+    "source_sha256": "33f29a2c54a49953e1f4e89581dd31c4d43ef36940f89a0c2860555d659ac833",
+    "sha256": "d153e202a6b30b48912588811af7b385be78d75d64155d97671816714826fe92",
+    "reason": "Enable the native U30 Pro SIM GPIO mux from its stock DT mapping; all AT/RF/data switching remains under the maintained MU300 owners."
+  },
+  "tools/u30pro_nfc.c": {
+    "source_sha256": "81fa9e7dcc7c74fef631812ee3061dd02a6edd5fae69947fcd7b32f016a619b4",
+    "sha256": "9b610f41310182768da1dfd6bbde1db19268353f2b71c798f906e69f8b2651ac",
+    "reason": "Preserve original U30 Pro tag path. For MU3356 only, acquire the stock low-for-I2C/high-at-rest reset line through a DT-derived kernel owner, restore on exit/signals and add a capability-only read probe. No AT or modem NV writes.; accept bounded shared ucode-encoded NDEF via stdin, validating TLV before GPIO/I2C access for current Wi-Fi personal security modes"
+  },
+  "ui/native-control/overlay/usr/share/u30pro/battery-log.uc": {
+    "source_sha256": "f1a7dbfebeacfa68954f6e6712c26e1b4b9dd7b7c10ab3e17aad3c875faf1ead",
+    "sha256": "35e59dd0e0f51606b93ce9ffef74a95a70bc61c3083b13e8fa4683e0dce04e76",
+    "reason": "Connect native battery history to the MU300 persistent root and shared dashboard. Preserve screen file/RPC contracts; detect actual battery presence, expose live readings and estimate only from continuous discharge, with bounded retention and offline validation."
+  },
+  "ui/native-control/overlay/usr/sbin/u30pro-battlog": {
+    "source_sha256": "e1caaf788baa6e53845f0af6de5005aa470715811bec8632f16e70223868115f",
+    "sha256": "60c5a70656c4ae04c470b343c8875c11af1e3037bd16f8c1e462f11b3b2b8405",
+    "reason": "Connect native battery history to the MU300 persistent root and shared dashboard. Preserve screen file/RPC contracts; detect actual battery presence, expose live readings and estimate only from continuous discharge, with bounded retention and offline validation."
+  },
+  "ui/native-control/overlay/etc/init.d/u30pro-battlog": {
+    "source_sha256": "ac1a5c2aae8f37b2b87d8b1ab15e4e094193155f276bfc14c17d1d68e73a02be",
+    "sha256": "91bf8f50a3c0a08b04f8f80d8f462019ac15947cb50b7b341355440852be284a",
+    "reason": "Connect native battery history to the MU300 persistent root and shared dashboard. Preserve screen file/RPC contracts; detect actual battery presence, expose live readings and estimate only from continuous discharge, with bounded retention and offline validation. 2026-11-05: explicit MU3356 product profile keeps U30 Pro defaults; F50 Pro has no physical battery or screen, and uses separate stock SIM routing."
+  },
+  "tests/test_battery_log.uc": {
+    "source_sha256": "8c7ff359958bc64fdf1e60722b398fd415d20ef77a8ae87432396c0ed1cf4115",
+    "sha256": "fbf24ce387bf945503daf86290bb245454b7c549a3569eb90ec687e741d2ce10",
+    "reason": "Connect native battery history to the MU300 persistent root and shared dashboard. Preserve screen file/RPC contracts; detect actual battery presence, expose live readings and estimate only from continuous discharge, with bounded retention and offline validation."
+  },
+  "kernel/ums9632/overlay/drivers/power/supply/u30pro-ump965x-fgu.c": {
+    "source_sha256": "c30e0967b9b05a0c503bd6ff5b20a4665008afd013b9b4c9288dca87bd5b72d2",
+    "reason": "2026-11-05: explicit MU3356 product profile keeps U30 Pro defaults; F50 Pro has no physical battery or screen, and uses separate stock SIM routing. 2026-11-08: share stock bat.id resistor/profile selection between charger and FGU; obtain normal CV from the selected battery rather than an inherited warm register. Preserve 4.35 V special encoding and each JEITA recovery boundary; retain source limits, user pause, PD, OTG and no-battery exclusion. Evidence and validation boundaries: docs/U30PRO-CHARGE-PROFILE-20261108.zh-CN.md.; stock FGU input-voltage measurement and native PD fast-charge protection (2026-11-11) Use measured VBUS for verified 5 V OVP restoration, stock-selected fast-charge currents/JEITA, three 500 ms admission checks and stock taper thresholds; bound PD/PPS to advertised 9 V after charger preparation, retain role handling and no-battery exclusion. Evidence: docs/U30PRO-PD9-20261111.zh-CN.md. Treat nonnegative IIO processed reads as success and normalize the power-supply callback to zero; preserve measured VBUS and range/error guards. 2026-11-21: account SOC from retained 36-bit hardware coulomb deltas using the UMP965x BSP scaling, preserve fractional uAh and rollover, remove repeated terminal-voltage relaxation rewriting, and qualify full correction with actual unpaused charger completion outside the FGU lock. No counter, ADC offset, USER or NV reset. Evidence: docs/U30PRO-PAUSED-SOC-20261121.zh-CN.md.",
+    "sha256": "ccb0a83f74ee94874a39c4f6cda02e48e8f937f13c9109fb7490c8485dbc23f4"
+  },
+  "kernel/ums9632/overlay/drivers/unisoc_platform/Kconfig": {
+    "source_sha256": "be2eeea729c778ef8009779f8b378325f3f0ded2bb5796bad8a4c823a13007ff",
+    "sha256": "bf134bd2ff9ac2a3f24e662d46f08ddd6a92c8c3d51eb87df1b4492dafe01dd3",
+    "reason": "Enable opt-in F50 Pro PMIC white LEDs and DT-derived NFC reset ownership as modules; other product autoload remains disabled."
+  },
+  "kernel/ums9632/overlay/drivers/unisoc_platform/Makefile": {
+    "source_sha256": "32bbe6fc27f198862235d1db5f06e0ca71557fa7dde8e4f2421aaa9f93bba4e5",
+    "sha256": "34c55553c839825a0278450cd9cd986c47d272ad296533e867390c1dfeaf2e1c",
+    "reason": "Wire opt-in F50 Pro LED and NFC reset modules into the shared native build. Share explicit MU3356 external-power-only boot policy across MUSB and PD. Keep incoming VBUS detection/data host, never enable internal boost; original U30 Pro path stays default."
+  },
+  "kernel/ums9632/overlay/drivers/unisoc_platform/sprd_charger/power_delivery/sc27xx_pd.c": {
+    "source_sha256": "12c53116980b96cea02a3fcfc670a254eb1df8e2cf5be7ad58bfa4e6dd11e9a1",
+    "sha256": "6fff36162838d631d10a45127f61126199a1b3b1549cf93744e01c655e83f1d7",
+    "reason": " Share explicit MU3356 external-power-only boot policy across MUSB and PD. Keep incoming VBUS detection/data host, never enable internal boost; original U30 Pro path stays default."
+  },
+  "ui/native-control/overlay/usr/libexec/rpcd/u30pro-wallpaper": {
+    "source_sha256": "8d6816b6ae85ac5b8d25907616a866feb28e940bf42e0fa2fce230a38a0c3162",
+    "reason": " Backport scene-selectable live wallpaper from 33333s/U30pro-openwrt c0d52d26d71509868c6bd3c3802475cc54f50cb9; preserve legacy wp_live, native plugin/RPC, local theme/i18n/transient notifications and MU300 paths. Web scene masks, backend persistence and native pause/preset behavior stay in sync. Backport optional high refresh from 33333s/U30pro-openwrt 791ca4e20c45b5c5d4e66f18be1b10d580cd74d2: default-off adaptive 96 MHz/TE window, asynchronous double-buffered writes, 50 fps export and 60 fps decode. Retain local MU300 integration, zh/en/tr themed controls and browser window.Response fix. Wait for DMA ownership before reuse/teardown, finish first frame before backlight; drop fast clock on sleep/exit.",
+    "sha256": "c1b65ae3d39ae1ebaaae5f860b8612249f8d70ddc9b1ad56ccf3cf0a1d97cb9a"
+  },
+  "tools/ui/gfx.h": {
+    "source_sha256": "2b0db437e8e1667092a8e96973c260a5ed6cd5183f746a2b053cea6ec2acc7e1",
+    "reason": "Backport 33333s/U30pro-openwrt 3c2759ea98ab9292f8849136cc637fe8d067bd6f and 302d1d120e9a34de440000d22b579a6041e3b957: lossless U3LW v2 tile deltas, tracked background regrounding and pipelined presentation. Preserve v1 JPEG clips, web theme protocol, local i18n, power/charge actions and gesture behavior. Validate malformed streams and allocation retry; regression tests compare actual decoded frames and rendered pixels.",
+    "sha256": "cd571973aff9ccb2e2904e77745984d4927722292cc8d4ee9482a50443186886"
+  },
+  "kernel/ums9632/overlay/drivers/mmc/host/sdhci-sprd.c": {
+    "source_sha256": "ca9e22b338868767b91785064e9e0003c41b0d15537564a865f2c807a983ead6",
+    "sha256": "2e95a2916ea749e7870c6fc0e194ad9b3206e16833bf9d5d95bcfb541ebe2536",
+    "reason": "Select the existing UMS9632 v4nrpll-409m6 parent only for the R11P3 no-SD/no-MMC Wi-Fi host before caching base_rate and card/DLL tuning; leave eMMC/SD and the shared PLL frequency unchanged. Request a 204.8 MHz bus, retain explicit lower user caps and old 208 MHz requests through the board cap, propagate provider deferral/errors and report the actual bus clock instead of the requested ios value. CPU governor unchanged. Offline tests/build are not hardware acceptance. Backport 08bda84b05889068490655f8e93d6aa649aba95e with per-host activity-triggered tuning, no idle timer, synchronized suspend/remove, bounded scan and complete DLL/DMA rollback. Retune after successful card timing setup; retry only non-destructive credit reads with restored core CRC policy, abort CRC-failed FIFO transfers without replaying partial data. Keep 204.8 MHz, local TX pipeline and dynamic storage/boot contracts."
+  },
+  "kernel/ums9632/overlay/drivers/spi/spi-sprd-adi.c": {
+    "source_sha256": "5874f7acf95f7b8d074907389f9f97f37258a31f53baaa1e116be4942263d8ee",
+    "sha256": "6ee3b43cf1e7e6caad877f9bae5c4eb8b8b167e5a7fd3eef51d6e0cdb65ebcd9",
+    "reason": "Restore the actual MU5358 and MU3356 stock ADI restart preparation: priority 130 before PSCI 129, UMP9650 POR reset reason at 0x21d4, normal restart 0x40, preserve secure reasons 2/4 and upper byte. Gate on UMS9632 and stock sprd,psci-reboot=1. Continue to PSCI without arming a watchdog or altering poweroff."
+  },
+  "kernel/ums9632/overlay/drivers/unisoc_platform/aic8800/aic8800_fdrv/aicwf_sdio.c": {
+    "source_sha256": "e8fdab7cc2c01bf61ec5ebd81780503758b6c95c74087f38f259a2b8b49dfb25",
+    "sha256": "d54f70b5007b3ca922cbb82a0a87b6f72af1bc0fb1092f342e57ee79905f25f0",
+    "reason": "Adapt the AIC aggregate-writer idea from 33333s/U30pro-openwrt ff4f4906e755b7e9286c2963d9f27e11b2dadccb to per-device bounded queues, byte-accurate pool protection, ordered command/credit barriers and cancellable lifecycle. Reuse the reserved pool with two extra buffers, block sleep while writes are pending and join owners before freeing. Add atomic SDIO timing/error counters. Preserve existing 204.8 MHz clocks, CPU policy, thermal control, firmware and modem ownership; no QoS boost, affinity pinning or new recovery resets. Backport 08bda84b05889068490655f8e93d6aa649aba95e with per-host activity-triggered tuning, no idle timer, synchronized suspend/remove, bounded scan and complete DLL/DMA rollback. Retune after successful card timing setup; retry only non-destructive credit reads with restored core CRC policy, abort CRC-failed FIFO transfers without replaying partial data. Keep 204.8 MHz, local TX pipeline and dynamic storage/boot contracts."
+  },
+  "kernel/ums9632/overlay/drivers/unisoc_platform/aic8800/aic8800_fdrv/aicwf_sdio.h": {
+    "source_sha256": "da33be0244d3accb9868a13c3c3f07e0ed4767587f1d087e73db77f4fde8bc3b",
+    "sha256": "05294259497b7bdecaa28cc72603556c34d08567a027fc9c95cd635f570e323f",
+    "reason": "Adapt the AIC aggregate-writer idea from 33333s/U30pro-openwrt ff4f4906e755b7e9286c2963d9f27e11b2dadccb to per-device bounded queues, byte-accurate pool protection, ordered command/credit barriers and cancellable lifecycle. Reuse the reserved pool with two extra buffers, block sleep while writes are pending and join owners before freeing. Add atomic SDIO timing/error counters. Preserve existing 204.8 MHz clocks, CPU policy, thermal control, firmware and modem ownership; no QoS boost, affinity pinning or new recovery resets. Backport 08bda84b05889068490655f8e93d6aa649aba95e with per-host activity-triggered tuning, no idle timer, synchronized suspend/remove, bounded scan and complete DLL/DMA rollback. Retune after successful card timing setup; retry only non-destructive credit reads with restored core CRC policy, abort CRC-failed FIFO transfers without replaying partial data. Keep 204.8 MHz, local TX pipeline and dynamic storage/boot contracts."
+  },
+  "kernel/ums9632/overlay/drivers/unisoc_platform/aic8800/aic8800_fdrv/aicwf_txrxif.h": {
+    "source_sha256": "6db30fd80a036e435975869fe6de2ed0fdfbdc9e11111aebed34eef830a2a52c",
+    "sha256": "4980a167bd221d146c4ceb7c601a5d19d40ba8d0a02de2150c673777d2939996",
+    "reason": "Adapt the AIC aggregate-writer idea from 33333s/U30pro-openwrt ff4f4906e755b7e9286c2963d9f27e11b2dadccb to per-device bounded queues, byte-accurate pool protection, ordered command/credit barriers and cancellable lifecycle. Reuse the reserved pool with two extra buffers, block sleep while writes are pending and join owners before freeing. Add atomic SDIO timing/error counters. Preserve existing 204.8 MHz clocks, CPU policy, thermal control, firmware and modem ownership; no QoS boost, affinity pinning or new recovery resets."
+  },
+  "kernel/ums9632/overlay/drivers/unisoc_platform/aic8800/aic8800_fdrv/aicwf_txrxif.c": {
+    "source_sha256": "ad7f7ef34daa5ecfeca4cc438a362976b165660df75a3ccdc0b5e34ecf0db1e5",
+    "sha256": "4770884edb6a6a1450ba96b380365f229ad93ef4679dc1fe1af5f09650089ed0",
+    "reason": "Quiesce and join AIC SDIO TX/RX/IRQ workers before releasing rwnx_hw and the command buffer, so the aggregate writer lifecycle cannot outlive its transport/platform owners. RX buffer cleanup remains in its existing owner. Preserve data/firmware protocols and normal startup. Check every worker start immediately and propagate its error; clear the released SDIO platform pointer so nested failure cleanup cannot free it twice."
+  },
+  "kernel/ums9632/overlay/drivers/unisoc_platform/aic8800/aic8800_bsp/aicsdio.c": {
+    "source_sha256": "656a5b34ca03de7826836ff1a4e69f3bd7bd65b4cbd84f5dea88d5196adee6d7",
+    "sha256": "d66b29979489adc07a4bb46e94a673c16b29eabaac20f0a336d7d1afa6dfc19f",
+    "reason": " Backport 08bda84b05889068490655f8e93d6aa649aba95e with per-host activity-triggered tuning, no idle timer, synchronized suspend/remove, bounded scan and complete DLL/DMA rollback. Retune after successful card timing setup; retry only non-destructive credit reads with restored core CRC policy, abort CRC-failed FIFO transfers without replaying partial data. Keep 204.8 MHz, local TX pipeline and dynamic storage/boot contracts."
+  },
+  "kernel/ums9632/overlay/drivers/unisoc_platform/net/sipa_v3/sipa_priv.h": {
+    "source_sha256": "170e0e051abc46288fd2825d334e3c75f7872576f469675d46677d1276f6c48b",
+    "sha256": "403c5b7c507d4d246cfcb72bfded578a9bb16243d700d185af2e9cc46329e8fd",
+    "reason": "Serialize per-NIC flow snapshots and netdev callbacks; revalidate live RM/FIFO causes after reordered hints, preserve grants completed before request_resource returns, gate close, and keep IRQ save flags local. Fix observed stopped TX queue with released resources; no polling, radio reset or forced power-on."
+  },
+  "kernel/ums9632/overlay/drivers/unisoc_platform/net/sipa_v3/sipa_skb_send.c": {
+    "source_sha256": "07ea3ab9f900c76c9dd3b60afe01904b965b5e5a65c93acdb5c8d26a30f0e57c",
+    "sha256": "c2f9bb0d24768c48a93846cbfa6b6ffeb467a8ed5adb635aaab56e8dc41e4995",
+    "reason": "Serialize per-NIC flow snapshots and netdev callbacks; revalidate live RM/FIFO causes after reordered hints, preserve grants completed before request_resource returns, gate close, and keep IRQ save flags local. Fix observed stopped TX queue with released resources; no polling, radio reset or forced power-on. 2026-11-25: review against 33333s/U30pro-openwrt 2d4c266deebd5e34e3c7ee772ec8c40bc2ab1b29. Re-sync completion DMA outside send_lock, process later valid entries, advance only inspected descriptors, return credits only for owned skb, detach before unlocked requeue. Unknown descriptors never release unrelated mappings or fabricate credits; retain existing flow-control serialization."
+  },
+  "kernel/ums9632/overlay/drivers/unisoc_platform/net/sipa_v3/sipa_nic.c": {
+    "source_sha256": "4800a5aafc668858d402c15714819eebab78d787cc2b019160c3152ac037ecff",
+    "sha256": "84c6e923accb92bbcb204f0f82faab3e6b9a8db6b3dcab33eeb1ec82b1ca025d",
+    "reason": "Serialize per-NIC flow snapshots and netdev callbacks; revalidate live RM/FIFO causes after reordered hints, preserve grants completed before request_resource returns, gate close, and keep IRQ save flags local. Fix observed stopped TX queue with released resources; no polling, radio reset or forced power-on."
+  },
+  "kernel/ums9632/overlay/drivers/unisoc_platform/net/sipa_v3/sipa_eth.c": {
+    "source_sha256": "7649c43991af5944d499bd70513e67147e9b2297d25a3908d23e5ee8c9aafe45",
+    "sha256": "58c854f4a02cb110774a26aaff98571ce1af8d5f9266538581abd14c3769baf6",
+    "reason": "Serialize per-NIC flow snapshots and netdev callbacks; revalidate live RM/FIFO causes after reordered hints, preserve grants completed before request_resource returns, gate close, and keep IRQ save flags local. Fix observed stopped TX queue with released resources; no polling, radio reset or forced power-on. 2026-11-25: adapt the skb ownership/headroom fixes from 33333s/U30pro-openwrt 2d4c266deebd5e34e3c7ee772ec8c40bc2ab1b29. Track dummy-header push explicitly, COW writable headroom, retain skb only for resource BUSY, consume permanent failures; preserve existing flow-control serialization."
+  },
+  "kernel/ums9632/overlay/drivers/unisoc_platform/net/sipa_v3/sipa_usb.c": {
+    "source_sha256": "68c00c89e9e323b351aa3d4d53caa29e04e3f57b3645f087ad68643f208115f5",
+    "sha256": "0fca04995d00954ec0cf174a86de8895b533dcbe1dc29231c3ce8607b98b1cd4",
+    "reason": "Serialize per-NIC flow snapshots and netdev callbacks; revalidate live RM/FIFO causes after reordered hints, preserve grants completed before request_resource returns, gate close, and keep IRQ save flags local. Fix observed stopped TX queue with released resources; no polling, radio reset or forced power-on."
+  },
+  "kernel/ums9632/overlay/drivers/unisoc_platform/thermal_sensor/u30pro_sprd_shell_thm.c": {
+    "source_sha256": "68c7482bd49864a495a2c5c1b95528cf3ae3216a66d9ac635e371d6bb39769a9",
+    "sha256": "64c90ee71466857542fa0b1067aea272391fd51e624263b4df7ed351e9529a36",
+    "reason": "Quiet only WCN thermal read errors at the shell estimator debug level. Retain abnormal-temperature warnings, other sensor warnings, stock retry count, history and board-temperature fallback; do not change thermal protection."
+  },
+  "kernel/ums9632/overlay/include/linux/usb/sprd_tcpm.h": {
+    "source_sha256": "2af08e768a2f152e9cd672dac207393ececeb9f98ed2d338dc08385e749091b2",
+    "reason": "Native U30 Pro platform adaptation; battery-backed native SGM PD 9 V/PPS admission, stock OVP/current policy, dedicated-adapter role isolation and contract notifications (2026-11-11) Use measured VBUS for verified 5 V OVP restoration, stock-selected fast-charge currents/JEITA, three 500 ms admission checks and stock taper thresholds; bound PD/PPS to advertised 9 V after charger preparation, retain role handling and no-battery exclusion. Evidence: docs/U30PRO-PD9-20261111.zh-CN.md.",
+    "sha256": "04fe30ab16de818d29a9bf0b06f4b961c1d60c0a2af3fcb7e0ebabc9a8c6d2b7"
+  },
+  "kernel/ums9632/overlay/drivers/unisoc_platform/net/sipa_v3/sipa_skb_recv.c": {
+    "source_sha256": "f59eadd3eae9ccf0db2d5e2ddb3b6c891aac497e0e3f179ed3f22a5d5c8c35af",
+    "sha256": "b2c9b0cae39250fd1a8148b440ff4f6cbd44dbfde6a8e453a6b3ef0ad898a586",
+    "reason": "Balance skb/DMA ownership on failed receive replenishment and publish DMA buffers only after successful software-ring admission; retain the existing page-allocation guards, FIFO geometry and stock power policy. 2026-11-25: pooled RX pages include CPU-written skb_shared_info; use bidirectional page mappings and explicit CPU/device handoff on initial fill, page reuse and receive/error paths. Preserve single-use FROM_DEVICE mapping policy and existing publication failure handling; initial fill also tracks real buffer offsets and checks software-ring admission. Do not copy the mismatched DMA_TO_DEVICE sync from external 2d4c266."
+  },
+  "kernel/ums9632/overlay/drivers/unisoc_platform/aic8800/Kconfig": {
+    "source_sha256": "6c1c6e0f9b30d20141e7c8346715aa096bf966280ecec4f3075c28b36bc58121",
+    "sha256": "adfbdf96a0472fb096d72fca7e9635121266f1274dd77d3b50de48deb6bc80c6",
+    "reason": "Add a separately loadable Bluetooth rfkill owner using the stock MU3356 Android 15 aicbsp_set_subsys power bitmap; leave Wi-Fi GPIO, firmware loading and cfg80211 behavior unchanged."
+  },
+  "kernel/ums9632/overlay/drivers/unisoc_platform/aic8800/Makefile": {
+    "source_sha256": "3049f3a001613805eeccc3083edd0993dd5fe9ea9342e2a95addf327de9aa206",
+    "sha256": "bc0eb160850dc43a3619ac3ca3bfb10d423d57d6094bc002fdf6ad7acbf00a10",
+    "reason": "Add a separately loadable Bluetooth rfkill owner using the stock MU3356 Android 15 aicbsp_set_subsys power bitmap; leave Wi-Fi GPIO, firmware loading and cfg80211 behavior unchanged."
+  },
+  "kernel/ums9632/overlay/drivers/unisoc_platform/aic8800/aic8800_fdrv/rwnx_msg_tx.c": {
+    "source_sha256": "030b20b74960e5b38fa8ddb9e0ba16c65e4b820b9a4278d8ad7b669404155e0b",
+    "sha256": "b8c64b2a43eecef1612dcc626699a094bb90a1556427a32a98137d54629dff4e",
+    "reason": "Preserve the peer VHT Operating Mode Notification byte in ME_STA_ADD_REQ. The old code passed opmode_notif_used (boolean), coercing any supplied mode to 0x01 (40 MHz, one RX spatial stream). Keep the existing presence flag and all actual peer limits. Shared by U30 Pro and F50 Pro; no device or firmware-version gates."
+  },
+  "kernel/ums9632/overlay/drivers/unisoc_platform/net/sipa_v3/sipa_dummy.c": {
+    "source_sha256": "83c80370117d33dd3340bfbdaa7f5aaf5aa1ce8442b09aebf772f69651b6e6f2",
+    "sha256": "3a0ce08a742f892da244c8c15d68483ee4df0c4920e669c99c22847cc6002f69",
+    "reason": "2026-11-25: adapt 33333s/U30pro-openwrt 2d4c266deebd5e34e3c7ee772ec8c40bc2ab1b29 USB bypass isolation. Only the enabled legacy SIPA USB path may change IPA mode for exact usb0; native configfs NCM must not acquire that power reference."
+  }
+}
