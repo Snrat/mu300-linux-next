@@ -3,6 +3,7 @@ import json
 import os
 import signal
 import subprocess
+import tempfile
 import time
 import unittest
 from pathlib import Path
@@ -41,6 +42,9 @@ class SmsEventBus(Base):
         self.stubdir=self.tmp/'stubs';self.stubdir.mkdir()
         stub=self.stubdir/'ubus'
         stub.write_text('#!/bin/sh\nexec '+UBUS+' -s "$MU300_UBUS_SOCKET" "$@"\n');stub.chmod(0o755)
+        # Timed FIFO reads use the host filesystem. Modem ownership remains
+        # covered by the mapped-UID fixture and its private ext4 workdir.
+        self.fifo_dir=Path(self.enterContext(tempfile.TemporaryDirectory(prefix='mu300-sms-fifo-',dir='/tmp')))
         self.result=self.tmp/'result';self.started=self.tmp/'started'
 
     def tearDown(self):
@@ -48,7 +52,7 @@ class SmsEventBus(Base):
         self.busd.terminate();self.busd.wait(5)
 
     def receiver(self,slot=0,seconds=60):
-        lock=self.tmp/'sms-lock';lock.mkdir()
+        lock=self.fifo_dir/'sms-lock';lock.mkdir()
         code='. '+str(LIB)+\
             '\ntrap sms_events_stop EXIT\n'+\
             'sms_events_start || exit 9\n'+\
@@ -71,7 +75,7 @@ class SmsEventBus(Base):
         self.assertEqual(self.result.read_text(),want)
 
     def daemon(self, initial_spool=False, fail_import=False, sync_interval=300, poll=60, events=True):
-        lock=self.tmp/'receiver-lock'
+        lock=self.fifo_dir/'receiver-lock'
         atdir=self.tmp/'receiver-at';atdir.mkdir();os.mkfifo(atdir/'cmd')
         pool=self.tmp/'sms-pool';(pool/'incoming').mkdir(parents=True)
         self.frame=pool/'incoming'/'.cmt.fixture.ready'
