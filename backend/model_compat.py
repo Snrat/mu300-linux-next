@@ -66,6 +66,23 @@ def mu300_runtime(actual, expected='mu300-family'):
             'expected_board':None,'actual_model':actual.upper(),'actual_board':None}
 
 
+def fusion_profile(properties):
+    model, board, platform = (properties.get(key, '').strip() for key in
+                              ('ro.product.model', 'ro.product.device', 'ro.board.platform'))
+    if not model or not board or not platform:
+        raise ValueError('Android did not report the model, board and SoC')
+    if platform == 'ums9632':
+        matches = {profile for name in (model, board) for profile in ('u30pro', 'f50pro')
+                   if mu300_android(name, '', platform, profile)[1] is None}
+        if len(matches) == 1:
+            return matches.pop()
+    elif platform == 'ums9620':
+        profile, warning = mu300_android(model, board, platform)
+        if warning is None and profile in ('u30air', 'f50', 'v50'):
+            return 'mu300'
+    raise ValueError('Device does not uniquely match a Fusion profile / 无法唯一识别融合版机型')
+
+
 def fingerprint(package, device, method):
     value = {'package': {k: package.get(k) for k in
                          ('adapter', 'profile', 'kernel', 'layout', 'payloads')},

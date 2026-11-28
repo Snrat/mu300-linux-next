@@ -3,7 +3,7 @@ import { listen } from '@tauri-apps/api/event';
 export interface Device {serial: string; model?: string; label?: string; state?: string; wireless?: boolean; system?: string; slot?: string; root?: boolean; readiness?: string; encrypted?: boolean; existing?: boolean; tf?: string; profile?: string; free_bytes?: number; userdata_bytes?: number; space?:SpaceInfo}
 export interface AdbConnection {endpoint: string; state?: string; devices: Device[]}
 export interface SpaceInfo {disk_bytes:number; userdata_bytes:number; unallocated_bytes:number; recoverable_bytes:number; gaps:{start_bytes:number; bytes:number; recoverable_bytes:number; reason:string}[]}
-export interface Package {path: string; name: string; adapter: string; profile: string; kernel: string; release_version?: string}
+export interface Package {path: string; name: string; adapter: string; profile: string; kernel: string; release_version?: string; selection_serial?:string; boot_payload?:{format:number;path:string}}
 export interface ResetPrompt {confirmation_required: 'format_android'; operation?:'expand'; reason: string; reset_token: string; model: string; serial_hint: string; model_token?:string}
 export interface ModelPrompt {confirmation_required: 'model_mismatch'; model_token: string; serial_hint: string;
   warning: {expected_profile:string; expected_models:string[]; expected_board?:string|null; actual_model:string; actual_board?:string|null}}

@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 
 from .state import sha
+from .boot_payload import boot_member
 
 
 def safe_file(root, name):
@@ -74,8 +75,15 @@ def inspect_package(directory):
                     raise ValueError('Native boot adapter is not covered by package checksums / 原生启动适配文件未纳入安装包校验')
                 safe_file(root, item)
         mapping = manifest.get('magisk_layout', {})
-        names = [mapping.get(n, n) for n in ('boot-linux.img', 'mu300-openwrt.tar.gz', 'busybox',
-                                             'rootfs-critical.sha256', 'rootfs.requirements')]
+        names = [boot_member(manifest)]
+        if manifest.get('format') == 3:
+            for item in ('desktop/boot-payload.py', 'desktop/model-compat.py',
+                         'desktop/device-payload.py', 'desktop/boot-runtime.py'):
+                if item not in checks:
+                    raise ValueError('Generic installer helper lacks checksums: ' + item)
+                names.append(item)
+        names += [mapping.get(n, n) for n in ('mu300-openwrt.tar.gz', 'busybox',
+                                              'rootfs-critical.sha256', 'rootfs.requirements')]
         names += [n for n in checks if n.startswith('desktop/files/boot/repair/')]
         if manifest.get('platform') == 'u30pro':
             names += ['desktop/native_u30pro.py', 'desktop/boot-runtime.py']
@@ -95,6 +103,8 @@ def inspect_package(directory):
         raise ValueError('Missing compatible Python entry / 缺少兼容安装入口')
     package = {'protocol': 1, 'adapter': adapter, 'profile': profile, 'layout': layout, 'kernel': kernel,
                'payloads': payloads, 'path': str(root), 'name': root.name}
+    if mu.is_file() and manifest.get('format') == 3:
+        package['boot_payload'] = manifest['boot_payload']
     release_file = root/('desktop/release.json' if adapter == 'mu300' else 'files/RELEASE.json')
     if release_file.is_file():
         release_data = json.loads(release_file.read_text(encoding='utf-8'))

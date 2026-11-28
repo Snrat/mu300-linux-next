@@ -12,6 +12,9 @@ import zipfile
 def locate(root,kind):
     if kind=='package':
         from backend.package import locate_package
+        from backend.universal import is_bundle
+        if is_bundle(root):
+            return root
         return locate_package(root)
     candidates=[root] if (root/'transaction.json').is_file() else [p for p in root.iterdir() if p.is_dir() and (p/'transaction.json').is_file()]
     if len(candidates)!=1:raise ValueError('Select one complete recovery ZIP / 请选择一份完整恢复备份')

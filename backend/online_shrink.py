@@ -222,6 +222,8 @@ class OnlineShrink:
         target = allocation(actual,self.r['plan']['openwrt_bytes'])
         if any(target.get(k) != self.r['plan'].get(k) for k in ('new_sectors','target_blocks','gap_start','android_bytes')):
             raise RecoveryRequired('Online resize target changed; review a new plan / 在线缩容目标发生变化，请重新生成计划')
+        if self.r.get('package', {}).get('boot_payload'):
+            self.a.check_generic_storage()
         self.a.backup(d)
         self.ctx.boundary()
         self.directory.mkdir(parents=True,exist_ok=True)

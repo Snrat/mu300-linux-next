@@ -39,6 +39,11 @@ async fn backend_request(state: State<'_, Arc<Bridge>>, command: String, params:
 
 #[tauri::command]
 async fn pick_package() -> Option<String> {
+    tauri::async_runtime::spawn_blocking(|| rfd::FileDialog::new().add_filter("Fusion ZIP", &["zip"]).pick_file().map(|p|p.to_string_lossy().to_string())).await.ok().flatten()
+}
+
+#[tauri::command]
+async fn pick_package_directory() -> Option<String> {
     tauri::async_runtime::spawn_blocking(|| rfd::FileDialog::new().set_title("OpenWrt package / 安装包目录").pick_folder().map(|p|p.to_string_lossy().to_string())).await.ok().flatten()
 }
 #[tauri::command]
@@ -196,7 +201,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let bridge = Arc::new(Bridge {input:Mutex::new(None),pending:Mutex::new(HashMap::new()),sequence:AtomicU64::new(1),busy:AtomicBool::new(false),directory,export_log:Mutex::new(None)});
     let setup_state = bridge.clone();
     let app = tauri::Builder::default().manage(bridge.clone())
-        .invoke_handler(tauri::generate_handler![backend_request,pick_package,pick_ota_input,save_ota,save_index,open_index_data,pick_recovery,save_backup,save_log,write_log,open_data,open_repository])
+        .invoke_handler(tauri::generate_handler![backend_request,pick_package,pick_package_directory,pick_ota_input,save_ota,save_index,open_index_data,pick_recovery,save_backup,save_log,write_log,open_data,open_repository])
         .setup(move |app| {
             #[cfg(target_os = "macos")]
             let backend = "tools/macos/backend/openwrt-backend";

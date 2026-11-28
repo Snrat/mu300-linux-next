@@ -238,7 +238,10 @@ class Runtime:
         return False
 
     def import_package(self,path):
+        from backend.universal import is_bundle
         from .files import extract_package
+        if is_bundle(path):
+            return self.retain_input(path)
         return str(extract_package(Path(str(path)),self.directory/'packages',self.emit))
 
     def import_recovery(self,path):

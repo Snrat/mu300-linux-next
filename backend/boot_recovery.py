@@ -176,6 +176,8 @@ def prepare(adapter, device, *, force=False):
         info.update(native_before=native_before, targets=['boot_'+other,'vendor_boot_'+other,'init_boot_'+other,'dtbo_'+other])
     image = None
     if reason:
+        if getattr(adapter, 'package', {}).get('boot_payload'):
+            raise RecoveryRequired('Use Reinstall to rebuild boot from the target device / 请使用重装按本机原厂文件重建启动镜像')
         base = base_boot(adapter)
         kernel_bytes = struct.unpack_from('<I',base,8)[0]
         match = re.search(rb'Linux version ([^\s\0]+)', base[4096:4096+kernel_bytes])

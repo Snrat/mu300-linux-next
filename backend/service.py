@@ -274,8 +274,16 @@ class Service:
         if self.worker and self.worker.is_alive() and command not in ('export',):
             raise ValueError('An operation is active / 任务正在执行')
         if command == 'package':
+            from .universal import is_bundle, select, unpack_single
             self.package = None
-            self.package = inspect_package(p.get('path') or self.package_root)
+            candidate = Path(p.get('path') or self.package_root)
+            if is_bundle(candidate):
+                self.package = select(candidate, self.store.base/'fusion-packages',
+                                      lambda serial: Adb(self.package_root, serial), p.get('serial'))
+            elif candidate.is_file() and candidate.suffix.lower() == '.zip':
+                self.package = unpack_single(candidate, self.store.base/'release-packages')
+            else:
+                self.package = inspect_package(candidate)
             self.package_root = self.package['path']
             return self.package
         if command == 'devices':
@@ -285,6 +293,8 @@ class Service:
                 raise ValueError('Verify a package first / 请先校验安装包')
             if not isinstance(p.get('serial'), str) or not p['serial']:
                 raise ValueError('Select a device / 请选择设备')
+            if self.package.get('selection_serial', p['serial']) != p['serial']:
+                raise ValueError('Select the Fusion bundle again for this Android device')
             return self.adapter().probe(p['serial'], p.get('method', 'part'))
         if command == 'probe_update':
             return self.probe_update(p)
@@ -308,6 +318,11 @@ class Service:
             if not self.package:
                 raise ValueError('Verify package first')
             choices = p['choices']
+            if self.package.get('boot_payload') and choices.get('method') == 'update':
+                raise ValueError('Use Reinstall with this Fusion release / 此融合版请使用重装入口')
+            if (self.package.get('selection_serial') and choices.get('method') != 'update'
+                    and self.package['selection_serial'] != p.get('serial')):
+                raise ValueError('Select the Fusion bundle again for this Android device')
             boot_info = boot_image = None
             if choices.get('method') == 'update':
                 device = self.probe_update(p)
@@ -638,7 +653,9 @@ class Service:
                                    'host_runtime_unavailable' if isinstance(error, HostRuntimeError) else
                                    'capacity_mismatch' if isinstance(error, FilesystemCapacityError) else 'operation_failed'),
                           'message': message,
-                          'retryable': not r['unsafe'] or bool(r.get('legacy')) or r.get('online_shrink',{}).get('state') in ('prepared','started','gpt-committed') or r['choices']['method'] in ('uninstall','expand')}
+                          'retryable': not r['unsafe'] or bool(r.get('legacy')) or r.get('online_shrink',{}).get('state') in ('prepared','started','gpt-committed') or r['choices']['method'] in ('uninstall','expand') or
+                          (r['choices']['method'] == 'reinstall' and bool(r.get('generic_device'))
+                           and r['effects'].get('root-part-write', {}).get('state') == 'done')}
             context.stage(r['stage'], 'failed')
 
     def wait_android(self, context, adapter, *, require_new_boot=True):

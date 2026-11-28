@@ -19,6 +19,7 @@ fn has_entry(root: &Path) -> bool {
             || root.join("files/device-profile.json").is_file()))
         || root.join("OpenWrt-Diff-Studio.py").is_file()
         || root.join("update.ota").is_file()
+        || root.join("fusion-bundle.json").is_file()
 }
 
 pub fn check_root(root: &Path, backend: &str) -> Result<PathBuf, String> {
@@ -107,6 +108,16 @@ mod tests {
     }
     impl Drop for Fixture {
         fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
+    }
+
+    #[test]
+    fn native_entry_opens_a_fusion_catalog_and_requires_its_backend() {
+        let f = Fixture::new();
+        let root = f.0.join("Fusion");
+        Fixture::file(&root, "fusion-bundle.json");
+        assert!(check_root(&root, BACKEND).unwrap_err().contains("backend is missing"));
+        Fixture::file(&root, BACKEND);
+        assert_eq!(check_root(&root, BACKEND).unwrap(), root.canonicalize().unwrap());
     }
 
     #[test]

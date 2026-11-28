@@ -488,6 +488,24 @@ class Adapter:
         self.ctx.record['completed'].append('backup')
         self.ctx.store.save(self.ctx.record)
 
+    def check_generic_storage(self):
+        """Preflight before the coordinator can start its independent resize worker."""
+        record = self.ctx.record
+        args = args_for(record, self.ctx.directory)
+        self.bind(record['device']['serial'])
+        args.adb = self.adb.exe
+        target = self.legacy.Android(args)
+        storage = target.storage()
+        if (storage['CID'] != record['device']['cid']
+                or '_'+target.slot != record['device']['slot']):
+            raise RecoveryRequired('Android storage changed before generic payload preparation')
+        manifest = json.loads((self.root/'desktop/manifest.json').read_text(encoding='utf-8'))
+        self.legacy.prepare_generic(self.root, manifest, target, self.legacy.module(self.root))
+        if self.package['profile'] in ('u30pro', 'f50pro'):
+            self.legacy.preflight_native(self.root, target)
+        record['generic_device'] = target.vendor_identity
+        self.ctx.store.save(record)
+
     def execute(self):
         record = self.ctx.record
         choices = record['choices']
@@ -553,7 +571,11 @@ class Adapter:
                 return self.legacy.boot_openwrt(a, repair=repair)
             # A whole initial run must never be replayed after a write started.
             # Explicit prepared records are the only entry into destructive resume.
-            if any(not name.startswith('backup') for name in record['effects']) and not (self.kind == 'e5' and method == 'tf'):
+            root_done = record['effects'].get('root-part-write', {}).get('state') == 'done'
+            resume_reinstall = (method == 'reinstall' and bool(self.package.get('boot_payload'))
+                                and bool(record.get('generic_device')) and root_done)
+            if (any(not name.startswith('backup') for name in record['effects'])
+                    and not (self.kind == 'e5' and method == 'tf') and not resume_reinstall):
                 raise RecoveryRequired('Interrupted installation has no verified resume marker; export backups for recovery / 写入中断且无可验证续装标记，请导出备份进行恢复')
             self.backup(record['device'])
             self.stage('prepare')

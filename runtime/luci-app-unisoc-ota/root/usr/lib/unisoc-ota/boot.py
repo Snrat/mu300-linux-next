@@ -13,6 +13,8 @@ import struct
 import zlib
 
 MAGIC = bytes.fromhex('02214c18')
+GENERIC_MAGIC = b'MU3BOOT\x01'
+GENERIC_HEADER = struct.Struct('<8sII')
 _CPIO_NONZERO = re.compile(rb'[^\x00]')
 HOOK = '''
 # unisoc-ota-recovery-v2
@@ -168,6 +170,40 @@ def overlay(files):
         block.extend(chunk)
         compressed.extend(struct.pack('<I', len(block))+block)
     return bytes(compressed)
+
+
+def generic_payload(kernel, ramdisk):
+    """Encode only a kernel and its device-independent LZ4 ramdisk."""
+    if not kernel or not ramdisk.startswith(MAGIC) or len(kernel)+len(ramdisk) >= 48 << 20:
+        raise ValueError('Invalid generic boot components')
+    return GENERIC_HEADER.pack(GENERIC_MAGIC, len(kernel), len(ramdisk)) + kernel + ramdisk
+
+
+def generic_parts(payload):
+    if len(payload) < GENERIC_HEADER.size or len(payload) >= 48 << 20:
+        raise ValueError('Invalid generic boot size')
+    magic, kernel_size, ramdisk_size = GENERIC_HEADER.unpack_from(payload)
+    split = GENERIC_HEADER.size + kernel_size
+    if (magic != GENERIC_MAGIC or not kernel_size or len(payload) != split+ramdisk_size
+            or payload[split:split+4] != MAGIC):
+        raise ValueError('Invalid generic boot header')
+    return bytes(payload[GENERIC_HEADER.size:split]), bytes(payload[split:])
+
+
+def generic_image(template, payload, extra=b''):
+    """Materialize boot v4 using the verified device's header and AVB extent."""
+    if (len(template) != 64 << 20 or template[:8] != b'ANDROID!'
+            or struct.unpack_from('<I', template, 40)[0] != 4):
+        raise ValueError('Generic boot requires this device\'s 64 MiB boot v4 template')
+    kernel, ramdisk = generic_parts(payload)
+    header = bytearray(template[:4096])
+    struct.pack_into('<II', header, 8, len(kernel), len(ramdisk)+len(extra))
+    struct.pack_into('<I', header, 1580, 0)
+    header[44:1580] = b'loglevel=5\0'.ljust(1536, b'\0')
+    avb, _ = native_footer(template)
+    if len(header)+((len(kernel)+4095)&~4095)+len(ramdisk)+len(extra)+len(avb)+4095 >= 48 << 20:
+        raise ValueError('Generic boot exceeds the space before persistent diagnostics')
+    return native_retain(template, bytes(header)+kernel+bytes(-len(kernel)%4096)+ramdisk+extra)
 
 
 def _layout(header, footer, length, family):

@@ -28,7 +28,7 @@ function App() {
     return saved === 'light' || saved === 'dark' ? saved : 'system';
   });
   const t = strings[lang];
-  const packageLabel=android?(lang==='zh'?'选择完整 ZIP':'Select release ZIP'):t.choosePackage;
+  const packageLabel=lang==='zh'?'选择完整 ZIP':'Select release ZIP';
   const help = helpStrings[lang];
   const [helpOpen, setHelpOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
@@ -225,8 +225,8 @@ function App() {
   }, []);
   const verify = async (folder = path) => {
     setPkg(undefined); setDevice(undefined);
-    const p = await task(() => request<Package>('package', {path: folder}), t.verified);
-    if (p) {setPkg(p); setPath(p.path); setHost(p.adapter === 'e5' ? '192.168.9.1' : '192.168.77.1'); append(t.verified);}
+    const p = await task(() => request<Package>('package', {path: folder, serial: serial || undefined}), t.verified);
+    if (p) {setPkg(p); if(p.selection_serial)setSerial(p.selection_serial); setPath(folder); if(p.boot_payload && view === 'update'){setView('install');setMethod('reinstall');} setHost(p.adapter === 'e5' ? '192.168.9.1' : '192.168.77.1'); append(t.verified);}
   };
   const refresh = async () => {
     setDevice(undefined);
@@ -287,7 +287,7 @@ function App() {
   };
   const start = async (command: string, record = tx, nvConfirmation = '') => {
     if (!record) return;
-    const value = await task(() => request<Transaction>(command, {transaction: record.id, confirmed: command === 'start', nv_confirmation:nvConfirmation, nv_nonce:record.nv_recovery?.nonce, password, serial: command !== 'start' && ['uninstall','expand'].includes(record.choices.method) ? reconnectSerial || undefined : undefined, path: pkg?.path || path}));
+    const value = await task(() => request<Transaction>(command, {transaction: record.id, confirmed: command === 'start', nv_confirmation:nvConfirmation, nv_nonce:record.nv_recovery?.nonce, password, serial: command !== 'start' && ['uninstall','expand'].includes(record.choices.method) ? reconnectSerial || undefined : undefined, path: pkg?.path || record.package.path || path}));
     if (value) {acceptTransaction(value); setView('progress'); setLogOpen(true); setSince(Date.now()); setTransfer(undefined);}
   };
   const continueRecord = async (record: Transaction) => {
@@ -431,7 +431,7 @@ function App() {
       {['install','update','boot','advanced'].includes(view) && <><h1 tabIndex={-1}>{purposes.find(p => p.id === view)?.title}</h1><p className="intro">{purposes.find(p => p.id === view)?.description}</p>
         {view === 'update' && <div className="alert" role="note"><CircleAlert size={20}/><div><strong>{t.updateCompatibilityTitle}</strong><p>{t.updateCompatibilityWarning}</p></div></div>}
         <div className="page-scroll scroll-area"><section><div className="section-title"><h2>{t.package}</h2>{pkg && <span className="badge"><Check size={13}/>{t.verified}</span>}</div>
-          <div className="package-row"><div className="file-path" title={path}>{pkg?.release_version || pkg?.name || path || t.choosePackage}</div><Button variant="outline" disabled={busy} onClick={() => void choosePackage()}><FolderOpen size={16}/>{packageLabel}</Button><>{android && <Button variant="outline" disabled={busy} onClick={() => void choosePackage(true)}>{lang === 'zh' ? '选择已解压目录' : 'Extracted folder'}</Button>}</><Button disabled={busy || !path} onClick={() => verify()}>{t.verify}</Button></div></section>
+          <div className="package-row"><div className="file-path" title={path}>{pkg?.release_version || pkg?.name || path || t.choosePackage}</div><Button variant="outline" disabled={busy} onClick={() => void choosePackage()}><FolderOpen size={16}/>{packageLabel}</Button><><Button variant="outline" disabled={busy} onClick={() => void choosePackage(true)}>{lang === 'zh' ? '选择已解压目录' : 'Extracted folder'}</Button></><Button disabled={busy || !path} onClick={() => verify()}>{t.verify}</Button></div></section>
         {view === 'update' ? <section><h2>{t.device}</h2><div className="form-grid"><label>{t.host}<input disabled={busy} value={host} onChange={e => setHost(e.target.value)} autoComplete="off"/></label><label>{t.password}<input disabled={busy} type="password" value={password} onChange={e => setPassword(e.target.value)} autoComplete="off"/></label></div><p className="device-hint">{t.existingLogin}</p><Button variant="outline" disabled={busy || !pkg} onClick={async () => {setDevice(undefined); const d = await task(() => request<Device>('probe_update', {host, password}), t.inspected); if (d) setDevice(d);}}>{t.checkUpdate}</Button></section> : <section><div className="section-title"><h2>{t.device}</h2><Button variant="ghost" disabled={busy} onClick={refresh}><RefreshCw size={15}/>{t.refresh}</Button></div><div className="device-select"><Smartphone size={18}/><select disabled={busy} aria-label={t.select} value={serial} onChange={e => {setSerial(e.target.value); setDevice(undefined);}}><option value="">{devicesLoaded && !devices.length ? t.noDevicesShort : t.select}</option>{devices.map(d => <option key={d.serial} value={d.serial}>{d.label} · {d.wireless ? d.serial : '••••'+d.serial.slice(-4)} · {t.deviceStates[d.state as keyof typeof t.deviceStates] || d.state}</option>)}</select><Button variant="outline" disabled={!serial || !pkg || busy} onClick={inspect}>{t.inspect}</Button></div>{devicesLoaded && !devices.length && <p className="device-hint" role="status">{t.noDevices}</p>}{!pkg && <p className="device-hint">{t.inspectNeedsPackage}</p>}{wirelessControls()}</section>}
         {view === 'boot' && <section><label className="checkbox-label"><input disabled={busy} type="checkbox" checked={repairBoot} onChange={e => setRepairBoot(e.target.checked)}/><div>{t.bootRepairOption}<small>{t.bootRepairOptionHelp}</small></div></label><h2>{t.visit}</h2><div className="form-grid"><label>{t.host}<input disabled={busy} value={host} onChange={e => setHost(e.target.value)} autoComplete="off"/></label><label>{t.password}<input disabled={busy} type="password" value={password} onChange={e => setPassword(e.target.value)} autoComplete="off"/></label></div><p className="device-hint">{t.existingLogin}</p></section>}
         {view === 'advanced' && method === 'expand' && <SpaceOverview info={device?.space} language={lang} busy={busy || !serial || !pkg} onInspect={()=>void inspect()}/>}
