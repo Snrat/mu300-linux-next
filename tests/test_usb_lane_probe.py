@@ -1,6 +1,7 @@
 """Exercise the real hotplug recovery and cached USB BOS parser."""
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import time
 import unittest
@@ -31,7 +32,8 @@ class BOSParser(ShellTest):
 class LaneProbe(ShellTest):
     def setUp(self):
         super().setUp()
-        if not ucode():
+        interpreter = ucode()
+        if not interpreter:
             self.skipTest('native ucode or MU300_TEST_UCODE required')
         self.role = self.tmp/'role'
         self.param = self.tmp/'lane-param'
@@ -67,7 +69,7 @@ get:*) exit 1 ;;
 *) echo "$*" >> "$STUBLOG/uci-writes" ;;
 esac
 ''')
-        self.stub('ucode', 'exec $MU300_TEST_UCODE "$@"')
+        self.stub('ucode', 'exec ' + shlex.join(interpreter) + ' "$@"')
         self.stub('logger', 'printf "%s\\n" "$*" >> "$STUBLOG/logger"')
         self.stub('sleep', '''
 choice=$(cat "$MU300_USB_LANE_PARAM")

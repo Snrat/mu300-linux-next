@@ -174,11 +174,12 @@ class WirelessReadiness(unittest.TestCase):
             script=s.module/'wifi-ready';script.write_text(source)
             def run(*args):
                 (s.root/'rpc.json').write_text(json.dumps(s.responses))
-                return subprocess.run(cmd+[str(script),*args],env=dict(os.environ,MU300_DASH_CONFIG=str(s.config),DASH_FIXTURE=td),capture_output=True,text=True,timeout=5)
+                return subprocess.run(cmd+['--',str(script),*args],env=dict(os.environ,MU300_DASH_CONFIG=str(s.config),DASH_FIXTURE=td),capture_output=True,text=True,timeout=5)
             result=run();self.assertEqual(result.returncode,0,result.stderr)
             radio=s.responses['network.wireless.status']['radio0']
             radio['config']={'ssid':'private-ssid','key':'private-wifi-key'}
             diagnostic=run('--state')
+            self.assertEqual(diagnostic.returncode,0,diagnostic.stderr)
             self.assertEqual(json.loads(diagnostic.stdout)['result'],0)
             self.assertNotIn('private-ssid',diagnostic.stdout)
             self.assertNotIn('private-wifi-key',diagnostic.stdout)

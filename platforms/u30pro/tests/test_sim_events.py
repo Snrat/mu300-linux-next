@@ -122,18 +122,24 @@ mu300_sim_absent() { return 0; }
     def test_sms_known_absence_does_not_probe_or_initialize(self):
         text = (TOP/'rootfs/overlay/opt/mu300/bin/mu300-smsd').read_text()
         readiness = text[text.index('# A starting/busy SIM'):text.index('at_ok() {')]
-        gating = text[text.index('    if sim_absent; then', text.index('while :; do\n    sms_event=')):
-                      text.index('    if process_spool; then')]
+        start = text.index('    if sim_absent; then', text.index('while :; do\n    sms_event='))
+        end = text.index('    if [ "$sim_configured" = 0 ]; then', start)
+        gating = text[start:end]
         for shell in self.each_shell():
             code = '''sim_absent() { return 0; }
 sms_at() { echo unexpected-query; exit 90; }
 sleep() { echo unexpected-sleep; exit 91; }
+sms_clock() { SMS_NOW=100; }
 ''' + readiness + '''
 setup_sms() { echo unexpected-setup; }
 sim_ready() { return 1; }
 sim_configured=1
+SYNC_INTERVAL=60
 for turn in 1 2 3; do
-''' + gating + '\necho unexpected-poll\ndone\n[ "$sim_configured" = 0 ]\n'
-            result = self.sh(shell, code, DIRECT_FLAG=self.tmp/'flag')
+''' + gating + '\necho unexpected-poll\ndone\n[ "$sim_configured" = 0 ] && [ "$sync_due" = 160 ]\n'
+            flag = self.tmp/'flag'
+            flag.touch()
+            result = self.sh(shell, code, DIRECT_FLAG=flag)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout, '')
+            self.assertFalse(flag.exists())

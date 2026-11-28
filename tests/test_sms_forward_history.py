@@ -1,6 +1,8 @@
 """History imports are not live SMS events, including on legacy adapters."""
 from datetime import datetime
+import shutil
 import subprocess
+import unittest
 
 from helpers import ShellTest, TOP
 
@@ -8,6 +10,7 @@ from helpers import ShellTest, TOP
 FORWARD = TOP / 'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/sms-forward'
 SMS = TOP / 'rootfs/overlay/opt/mu300/bin/mu300-sms'
 PDU = TOP / 'rootfs/overlay/opt/mu300/lib/sms-pdu.awk'
+FILTER = FORWARD.with_name('forward-filter.uc')
 
 
 def epoch(iso):
@@ -43,7 +46,7 @@ class ForwardHistory(ShellTest):
                 state.write_text(f'0|{self.barrier}|-1|none\n')
                 env = dict(BASE=base, POOL=pool, STATE=state, RESULT=base / 'result',
                            DELIVERIES=base / 'sent', enabled=1, power_last_result='idle',
-                           blacklist_phone='', blacklist_keywords='')
+                           number_filter_mode='off', text_filter_mode='off')
                 run = self.code + '\ndeliver() { printf "%s" "$3" > "$DELIVERIES"; DELIVER_RESULT=sent; }\nload_state\nprocess_sms'
                 result = self.sh(shell, run, **env)
                 self.assertEqual(result.returncode, 0, result.stderr)
@@ -99,6 +102,7 @@ class ForwardHistory(ShellTest):
                                  LIVE=live_source, RECEIVED=self.barrier - 1, since=self.barrier)
                 self.assertNotEqual(result.returncode, 0)
 
+    @unittest.skipUnless(shutil.which('ucode'), 'real SMS filter requires ucode')
     def test_mixed_batch_downtime_restart_blacklist_and_no_replay(self):
         for index, shell in enumerate(self.each_shell()):
             base = self.tmp / str(index)
@@ -126,8 +130,18 @@ class ForwardHistory(ShellTest):
             state.write_text(f'0|{self.barrier}|-1|none\n')
             env = dict(BASE=base, POOL=pool, STATE=state, RESULT=base / 'result',
                        DELIVERIES=base / 'sent', enabled=1, power_last_result='idle',
-                       blacklist_phone='', blacklist_keywords='BLOCKME')
-            run = self.code + '\nload_state\nfor pass in 1 2 3 4 5 6 7 8 9 10; do process_sms; done'
+                       FILTER=FILTER, number_filter_mode='off', text_filter_mode='blacklist',
+                       text_filter_regex='^BLOCKME$')
+            run = self.code + '''
+sms_filter_input() {
+    python3 -c 'import json, sys
+mode, expression, number, text = sys.argv[1:]
+print(json.dumps(dict(text_filter_mode=mode, text_filter_regex=expression, number=number, text=text)))' \
+        "$text_filter_mode" "$text_filter_regex" "$1" "$2"
+}
+load_state
+for pass in 1 2 3 4 5 6 7 8 9 10; do process_sms; done
+'''
             for _ in range(2):  # restart: use saved cursor, not an in-memory flag
                 result = self.sh(shell, run, **env)
                 self.assertEqual(result.returncode, 0, result.stderr)

@@ -941,6 +941,7 @@ class Usb(ShellTest):
         return int((self.tmp / f'reg-{r}').read_text(), 16)
 
     def usb(self, shell, *args):
+        shell = [shutil.which(shell[0]), *shell[1:]]
         return self.script(shell, self.entry, *args, MU300_SYSROOT=self.root,
                            PATH=f'{self.stubs}:{BIN}:/usr/bin:/bin')
 

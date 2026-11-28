@@ -39,7 +39,7 @@ exit 0
 
     def round(self,temp,expected):
         self.zone(temp)
-        p=subprocess.run(['ucode',str(SYSD),'--round'],env=self.env,capture_output=True,text=True,timeout=5)
+        p=subprocess.run(['ucode','--',str(SYSD),'--round'],env=self.env,capture_output=True,text=True,timeout=5)
         self.assertEqual(p.returncode,0,p.stderr)
         self.assertIn(f'next look in {expected} s',p.stderr)
 
@@ -50,7 +50,7 @@ exit 0
         (self.root/'sys/module/mu300_thermal').mkdir(parents=True)
         self.round(45000,10)  # No native binding: guard remains the policy owner.
         p=self.root/'sys/class/thermal/thermal_zone0/temp';p.write_text('unavailable')
-        bad=subprocess.run(['ucode',str(SYSD),'--round'],env=self.env,capture_output=True,text=True,timeout=5)
+        bad=subprocess.run(['ucode','--',str(SYSD),'--round'],env=self.env,capture_output=True,text=True,timeout=5)
         self.assertNotEqual(bad.returncode,0)
 
     def test_led_deadline_does_not_fork_every_five_seconds(self):

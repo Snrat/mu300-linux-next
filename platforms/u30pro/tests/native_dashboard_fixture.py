@@ -16,6 +16,7 @@ class Snapshot:
         self.config=self.root/'config';self.config.mkdir(exist_ok=True)
         self.responses={};self.stations=[];self.addresses=[]
         for name,source in {
+            'luci':"export function statvfs(path) {return {frsize:4096, blocks:1024, bfree:512, bavail:384};};",
             'loop':"export function process(exe,args,env,cb) {writefile(getenv('DASH_FIXTURE')+'/spawn.json',sprintf('%J',{exe,args,env}));return {pid:999};};",
             'bus':"let live=0,opened=0,closed=0; export function counts(){return {live,opened,closed};}; export function connect(path,timeout) {live++;opened++;let active=true;return {disconnect:()=>{if(active){live--;closed++;active=false;}},call:(o,m,a)=>{if(!active)die('fixture connection already closed');let p=json(readfile(getenv('DASH_FIXTURE')+'/rpc.json'));writefile(getenv('DASH_FIXTURE')+'/last-call.json',sprintf('%J',{o,m,a,timeout}));if(p['fixture.throw'])die('fixture RPC failure');return p[o+'.'+m] ?? null;}};};",
             'nl':"export const constants={NL80211_CMD_GET_STATION:19,NLM_F_DUMP:768}; export function request(c,f,a) {return json(readfile(getenv('DASH_FIXTURE')+'/stations.json'));};",
@@ -23,7 +24,7 @@ class Snapshot:
         }.items():
             (self.module/(name+'.uc')).write_text("import {readfile,writefile} from 'fs';\n"+source)
         source=DASH.read_text().replace('nl.const.','nl.constants.').replace('rt.const.','rt.constants.')
-        for old,new in [('ubus','bus'),('nl80211','nl'),('rtnl','rt'),('uloop','loop')]:
+        for old,new in [('ubus','bus'),('nl80211','nl'),('rtnl','rt'),('uloop','loop'),('luci.core','luci')]:
             source=source.replace("from '"+old+"'","from './"+new+".uc'")
         for name in ['hotspot','apn']:
             source=source.replace("'/usr/libexec/unisoc-modem/"+name+".uc'",json.dumps(str(APP/'usr/libexec/unisoc-modem'/(name+'.uc'))))

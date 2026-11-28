@@ -183,7 +183,7 @@ esac
         snap=self.snapshot_fixture();good=snap.run()
         (snap.config/'network').write_text("config interface 'wan'\n option proto 'unsupported'\n")
         bad=snap.run();self.assertEqual(good['wan']['apn'],'CMIOT5G');self.assertIsNone(bad['wan']['apn'])
-        for field in ('cpu','mem','temps','power','wifi','lan','net','boot','traffic','vpn','conns'):
+        for field in ('cpu','mem','storage','temps','power','wifi','lan','net','boot','traffic','conns'):
             self.assertEqual(good[field],bad[field],field)
         self.assertEqual(good['cpu']['total'],100);self.assertEqual(good['mem']['avail_kb'],512)
 

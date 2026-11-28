@@ -21,7 +21,7 @@ class NativeService:
             env['MU300_SYSROOT']=root
             env['MU300_RUN']=self.tmp/'run'
             env['MU300_SYSD_PARTS']='keys led';env['MU300_SYSD_ONCE']='1'
-        cmd=ucode()+ucode_paths()[2:]+[str(BIN/'mu300-sysd')]+(['--round'] if thermal else [])
+        cmd=ucode()+ucode_paths()[2:]+['--',str(BIN/'mu300-sysd')]+(['--round'] if thermal else [])
         result=subprocess.run(cmd,env=self.env(**env),capture_output=True,text=True,timeout=20)
         return result
 

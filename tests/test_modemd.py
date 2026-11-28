@@ -237,7 +237,7 @@ class Base(unittest.TestCase):
             e['MU300_UBUS_SOCKET'] = str(self.ubus_sock)
         args = list(brokers) or [f'name=atd,dev=/dev/stty_nr1,dir={self.run_root}/mu300-at,urc=0']
         # the tree's modules, the interpreter's own ubus/uloop/socket (no stand-ins: the daemon publishes on ubus)
-        p = subprocess.Popen(ucode() + ucode_paths()[2:] + [str(MODEMD), '-s', str(self.tmp / 'io.sock')] + args,
+        p = subprocess.Popen(ucode() + ucode_paths()[2:] + ['--', str(MODEMD), '-s', str(self.tmp / 'io.sock')] + args,
                              env=e, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         self.procs.append(p)
         return p
