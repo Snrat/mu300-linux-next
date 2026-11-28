@@ -7,6 +7,27 @@ from pathlib import Path
 import shutil
 
 HERE = Path(__file__).resolve().parent
+WINDOWS = ('OpenWrt-Installer.exe', 'tools/adb.exe', 'tools/AdbWinApi.dll',
+           'tools/AdbWinUsbApi.dll', 'tools/backend/openwrt-backend.exe')
+
+
+def windows_only():
+    selection = os.environ.get('OPENWRT_INSTALLER_SET', 'all')
+    if selection not in ('all', 'windows'):
+        raise ValueError('OPENWRT_INSTALLER_SET must be all or windows')
+    return selection == 'windows'
+
+
+def verify_windows_members(names):
+    missing = set(WINDOWS) - set(names)
+    if missing:
+        raise ValueError('Windows installer files missing: ' + ', '.join(sorted(missing)))
+    disabled = ('OpenWrt-Installer-macOS.command', 'OpenWrt-Diff-Studio-macOS.command',
+                'docs/GUI-BUILD-macos.json', 'OpenWrt-Tools.apk',
+                'docs/GUI-BUILD-android.json', 'docs/ANDROID-INSTALLER.md')
+    if any(name in disabled or name.startswith(('tools/macos/', 'OpenWrt-Installer.app/',
+                                                'OpenWrt-Diff-Studio.app/')) for name in names):
+        raise ValueError('Windows release contains excluded native installer files')
 
 
 def digest(path):
@@ -49,8 +70,7 @@ def validate_artifact(artifact, platform, source):
     if build.get('source') != source:
         raise ValueError('Portable GUI build is stale: '+platform+'; rebuild installer/build.py')
     files = build.get('files', {})
-    required = {'OpenWrt-Installer.exe','tools/adb.exe','tools/AdbWinApi.dll',
-                'tools/AdbWinUsbApi.dll','tools/backend/openwrt-backend.exe'} if platform == 'windows-x64' else {
+    required = set(WINDOWS) if platform == 'windows-x64' else {
                 'OpenWrt-Installer.app/Contents/MacOS/openwrt-installer',
                 'OpenWrt-Installer.app/Contents/Info.plist','OpenWrt-Installer.app/Contents/Resources/icon.icns',
                 'tools/macos/adb','tools/macos/backend/openwrt-backend','OpenWrt-Installer-macOS.command'}
@@ -88,15 +108,13 @@ def attach(package, artifact=None, required=True):
         return False
     source = sources()
     validate_artifact(artifact, 'windows-x64', source)
-    mac = os.environ.get('OPENWRT_GUI_MACOS_ARTIFACT')
-    default_mac = HERE/'artifacts/macos-arm64'
-    if not mac and (default_mac/'build.json').is_file():
-        mac = default_mac
-    if not mac:
-        raise ValueError('Apple Silicon GUI build missing; build/download installer/artifacts/macos-arm64 or set OPENWRT_GUI_MACOS_ARTIFACT. Release packages require both Windows and macOS installers.')
-    mac = Path(mac)
-    # Validate both platforms before changing the destination package.
-    mac_metadata = validate_artifact(mac, 'macos-arm64', source) if mac else None
+    mac = mac_metadata = None
+    windows = windows_only()
+    if not windows:
+        mac = Path(os.environ.get('OPENWRT_GUI_MACOS_ARTIFACT') or HERE/'artifacts/macos-arm64')
+        if not (mac/'build.json').is_file():
+            raise ValueError('Apple Silicon GUI build missing; build/download installer/artifacts/macos-arm64 or set OPENWRT_GUI_MACOS_ARTIFACT.')
+        mac_metadata = validate_artifact(mac, 'macos-arm64', source)
     shutil.copy2(artifact/'OpenWrt-Installer.exe', package/'OpenWrt-Installer.exe')
     (package/'tools').mkdir(exist_ok=True)
     for path in (artifact/'tools').iterdir():
@@ -117,7 +135,12 @@ def attach(package, artifact=None, required=True):
     shutil.copy2(HERE/'VERIFICATION.md', docs/'GUI-VERIFICATION.md')
     if (HERE/'screenshots').is_dir():
         shutil.copytree(HERE/'screenshots', docs/'screenshots', dirs_exist_ok=True)
-    (package/'START-HERE.md').write_text((HERE/'GUIDE.md').read_text(encoding='utf-8'),encoding='utf-8',newline='\n')
+    guide = (HERE/'GUIDE.md').read_text(encoding='utf-8')
+    if windows:
+        guide = ('本包提供 Windows x64 安装器与 Linux Python 命令行入口。\n'
+                 'Windows x64: open OpenWrt-Installer.exe. Linux: run OpenWrt-Installer.py.\n'
+                 '安装与设备操作说明请参阅 [GUI-GUIDE.md](docs/GUI-GUIDE.md)。\n')
+    (package/'START-HERE.md').write_text(guide,encoding='utf-8',newline='\n')
     shutil.copy2(metadata, docs/'GUI-BUILD.json')
     if mac_metadata:
         shutil.copy2(mac_metadata, docs/'GUI-BUILD-macos.json')

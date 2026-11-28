@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import runpy
+import shutil
 import sys
 import subprocess
 import tempfile
@@ -90,6 +91,18 @@ class DiffPackaging(unittest.TestCase):
         (self.root/'tools/backend/openwrt-backend.exe').write_bytes(self.native['tools/backend/openwrt-backend.exe'])
         tool['attach'](self.root)
         with self.assertRaisesRegex(ValueError,'already exists'):tool['attach'](self.root)
+
+    def test_windows_diff_studio_does_not_load_other_native_artifacts(self):
+        (self.root/'docs/GUI-BUILD-macos.json').unlink()
+        for target in (self.root/'OpenWrt-Installer.app', self.root/'tools/macos'):
+            shutil.rmtree(target)
+        with patch.dict(os.environ, OPENWRT_INSTALLER_SET='windows'), \
+                patch('package_android.attach', side_effect=AssertionError('Android artifact requested')):
+            manifest = tool['attach'](self.root)
+        self.assertEqual(manifest['platform'], 'windows-x64')
+        self.assertTrue(tool['required_files'](True).issubset(manifest['files']))
+        self.assertFalse((self.root/'OpenWrt-Diff-Studio.app').exists())
+        self.assertNotIn('OpenWrt-Tools.apk', (self.root/'START-HERE.md').read_text())
 
     def test_standalone_export_contains_complete_tool_without_firmware(self):
         manifest=tool['attach'](self.root)

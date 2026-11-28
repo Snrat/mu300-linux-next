@@ -74,6 +74,16 @@ class MacIntegrationTest(unittest.TestCase):
             for name in ('OpenWrt-Installer.app/Contents/MacOS/openwrt-installer', 'tools/macos/adb', 'tools/macos/backend/openwrt-backend'):
                 self.assertTrue(os.access(self.package/name, os.X_OK))
 
+    def test_windows_edition_attaches_native_files_without_a_mac_artifact(self):
+        windows = self.artifact('windows-x64')
+        with patch.object(package_gui, 'HERE', self.installer), \
+                patch.object(package_gui, 'sources', return_value=self.source), \
+                patch.dict(os.environ, {'OPENWRT_INSTALLER_SET': 'windows'}, clear=True):
+            self.assertTrue(package_gui.attach(self.package, windows))
+        self.assertTrue((self.package/'OpenWrt-Installer.exe').is_file())
+        self.assertFalse((self.package/'OpenWrt-Installer.app').exists())
+        self.assertFalse((self.package/'docs/GUI-BUILD-macos.json').exists())
+
     def test_invalid_mac_rejected_before_windows_copy(self):
         windows, mac = self.artifact('windows-x64'), self.artifact('macos-arm64')
         for field, value, expected in [('source', {}, 'stale'), ('platform', 'macos-x64', 'platform/protocol'), ('protocol', 2, 'platform/protocol')]:

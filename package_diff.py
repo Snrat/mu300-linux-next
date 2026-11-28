@@ -22,6 +22,14 @@ SUPPORT=('__init__.py','resources.py','host.py','ssh_runtime.py','mu300_update.p
          *(n for n in ASSETS if n not in ('storage-e5.sh','storage-mu300.sh','release-index.py')))
 
 
+def required_files(windows):
+    files = {'OpenWrt-Diff-Studio.exe', 'OpenWrt-Diff-Studio.py', 'tools/backend/openwrt-backend.exe'}
+    if not windows:
+        files.update(('OpenWrt-Diff-Studio.app/Contents/MacOS/openwrt-installer',
+                      'tools/macos/backend/openwrt-backend'))
+    return files
+
+
 def digest(path):
     h=hashlib.sha256()
     with path.open('rb') as stream:
@@ -39,9 +47,7 @@ def export_standalone(release, output):
             raise ValueError('Duplicate archive entries')
         manifest=json.loads(source.read('diff-tool.json'))
         files=manifest.get('files',{})
-        required={'OpenWrt-Diff-Studio.exe','OpenWrt-Diff-Studio.py',
-                  'OpenWrt-Diff-Studio.app/Contents/MacOS/openwrt-installer',
-                  'tools/backend/openwrt-backend.exe','tools/macos/backend/openwrt-backend'}
+        required=required_files(manifest.get('platform') == 'windows-x64')
         if manifest.get('protocol')!=1 or not required.issubset(files):
             raise ValueError('Release does not contain a complete Diff Studio')
         for name,wanted in files.items():
@@ -75,9 +81,13 @@ def export_standalone(release, output):
 def attach(package):
     package=Path(package)
     sys.path.insert(0,str(TOP))
-    from package_gui import sources
+    from package_gui import sources, windows_only
     current=sources();native={};owned=set()
-    for platform,label in (('windows-x64','GUI-BUILD.json'),('macos-arm64','GUI-BUILD-macos.json')):
+    windows=windows_only()
+    platforms=[('windows-x64','GUI-BUILD.json','tools/backend/')]
+    if not windows:
+        platforms.append(('macos-arm64','GUI-BUILD-macos.json','tools/macos/backend/'))
+    for platform,label,_ in platforms:
         build=json.loads((package/'docs'/label).read_text())
         if build.get('protocol')!=1 or build.get('platform')!=platform or build.get('source')!=current:
             raise ValueError('Diff Studio requires current native installer: '+platform)
@@ -90,10 +100,11 @@ def attach(package):
     if any((package/n).exists() or (package/n).is_symlink() for n in destinations):
         raise ValueError('Diff Studio staging already exists; do not overwrite it')
     shutil.copy2(package/'OpenWrt-Installer.exe',package/'OpenWrt-Diff-Studio.exe')
-    shutil.copytree(package/'OpenWrt-Installer.app',package/'OpenWrt-Diff-Studio.app')
-    owned.add(mac_launcher(package, 'OpenWrt-Diff-Studio.app'))
     owned.add('OpenWrt-Diff-Studio.exe')
-    owned.update(p.relative_to(package).as_posix() for p in (package/'OpenWrt-Diff-Studio.app').rglob('*') if p.is_file())
+    if not windows:
+        shutil.copytree(package/'OpenWrt-Installer.app',package/'OpenWrt-Diff-Studio.app')
+        owned.add(mac_launcher(package, 'OpenWrt-Diff-Studio.app'))
+        owned.update(p.relative_to(package).as_posix() for p in (package/'OpenWrt-Diff-Studio.app').rglob('*') if p.is_file())
     shutil.copy2(TOP/'ota-tool.py',package/'OpenWrt-Diff-Studio.py')
     owned.add('OpenWrt-Diff-Studio.py');(package/'backend').mkdir()
     for name in SUPPORT:
@@ -102,22 +113,24 @@ def attach(package):
         shutil.copy2(source,target);owned.add('backend/'+name)
     # Both platforms use the already installed tools/ backend. Do not copy it
     # into a second tool directory, nor include unrelated ADB binaries.
-    for platform,prefix in (('windows-x64','tools/backend/'),('macos-arm64','tools/macos/backend/')):
+    for platform,_,prefix in platforms:
         owned.update(n for n in native[platform]['files'] if n.startswith(prefix))
-    manifest={'protocol':1,'platform':'windows-x64+macos-arm64','source':current,
+    manifest={'protocol':1,'platform':'+'.join(native),'source':current,
               'files':{n:digest(package/n) for n in sorted(owned)}}
     (package/'diff-tool.json').write_text(json.dumps(manifest,indent=2)+'\n',encoding='utf-8',newline='\n')
     guide=(TOP/'docs/DIFF-STUDIO.zh-CN.md').read_text(encoding='utf-8')
     (package/'docs/DIFF-STUDIO.md').write_text(guide,encoding='utf-8',newline='\n')
-    from package_android import attach as attach_android
-    attach_android(package)
+    if not windows:
+        from package_android import attach as attach_android
+        attach_android(package)
     start=package/'START-HERE.md'
     with start.open('a',encoding='utf-8',newline='\n') as stream:
-        stream.write('\n## Diff Studio / 差异更新工具\n\n'
-                     'Windows: **OpenWrt-Diff-Studio.exe**. Apple Silicon: **OpenWrt-Diff-Studio.app**.\n\n'
-                     'Android: **OpenWrt-Tools.apk**（本目录直接安装 / install directly from this directory）. '
-                     '[Android 使用说明 / guide](docs/ANDROID-INSTALLER.md).\n\n'
-                     '完整解压后打开对应程序；与安装器共用 tools 目录，请勿单独移动 EXE 或 APP。'
+        stream.write('\n## Diff Studio / 差异更新工具\n\nWindows: **OpenWrt-Diff-Studio.exe**.\n\n')
+        if not windows:
+            stream.write('Apple Silicon: **OpenWrt-Diff-Studio.app**.\n\n'
+                         'Android: **OpenWrt-Tools.apk**（本目录直接安装 / install directly from this directory）. '
+                         '[Android 使用说明 / guide](docs/ANDROID-INSTALLER.md).\n\n')
+        stream.write('完整解压后打开对应程序；与安装器共用 tools 目录。'
                      '选择旧、新完整包生成更新补丁；操作说明见 [DIFF-STUDIO.md](docs/DIFF-STUDIO.md)。\n')
     return manifest
 
