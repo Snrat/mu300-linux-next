@@ -23,6 +23,14 @@ sudo update-binfmts --enable qemu-aarch64
 
 三种安装器需要使用当前 Git 子模块源码重新生成。Windows x64 和 Apple Silicon Mac 在各自宿主运行 `python build.py`。Android 入口为 `python build-android.py`，需要 Python 3.13、Android SDK/NDK、JDK 和单独保管的正式签名配置。三个产物目录分别是 `windows`、`macos-arm64` 和 `android`，集中登记在 `<workspace>/artifacts/openwrt-tools/<子模块提交前7位>/`。也可设置 `OPENWRT_GUI_ARTIFACT`、`OPENWRT_GUI_MACOS_ARTIFACT` 和 `OPENWRT_GUI_ANDROID_ARTIFACT` 并用 `sudo --preserve-env` 传入这三个变量。平台依赖及 Android 完整签名命令见 [共享安装器构建说明](../installer/docs/BUILD.zh-CN.md)。
 
+如果安装器提交还在本机，可用 Git bundle 把同一提交带到各原生宿主。先在 Fusion 仓库创建 bundle，再在各宿主从收到的文件检出。`git rev-parse HEAD` 应与 Fusion 的 `git submodule status` 一致。
+
+```sh
+mkdir -p out
+git -C installer bundle create "$PWD/out/fusion-installer.bundle" codex/fusion-install-v3
+git clone --branch codex/fusion-install-v3 fusion-installer.bundle fusion-installer
+```
+
 在源码根目录运行。两平台入口按同一份源码提交出包，最终 ZIP 和 SHA-256 位于 `release/`。
 
 ```sh
