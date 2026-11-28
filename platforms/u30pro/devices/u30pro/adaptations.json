@@ -435,7 +435,7 @@
     "reason": "Use the Linux 6.18 driver API."
   },
   "kernel/ums9632/native-kmods.config": {
-    "sha256": "bd54e563cb3849dd065a5c159fc11e2da057db68ef07965f1cda1db05f915320",
+    "sha256": "731d3b419ca45f63cc4eb49360a5a14362a9f018de46d9718f46d56750ddb992",
     "source_sha256": "d93a188deb727be938244a5bc016db8c07a307979bfa410bc2ba95b8b048dc17",
     "reason": "Keep the previously shipped legacy IPv4 and IPv6 iptables modules alongside nftables."
   },
