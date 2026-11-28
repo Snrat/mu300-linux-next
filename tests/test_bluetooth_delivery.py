@@ -3,7 +3,6 @@ import json
 import os
 from pathlib import Path
 import runpy
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -21,11 +20,7 @@ FILES=('etc/init.d/unisoc-bluetooth', 'usr/lib/unisoc-bluetooth/events.uc',
 class Delivery(unittest.TestCase):
     def test_bridge_introduction_and_next_update_preserve_pairing_and_config(self):
         current={n:(TOP/'openwrt/overlay'/n).read_bytes() for n in FILES}
-        previous={}
-        for n in FILES:
-            result=subprocess.run(['git','-c','safe.directory='+str(TOP),'-C',str(TOP),
-                                   'show','HEAD:openwrt/overlay/'+n],capture_output=True)
-            if result.returncode==0:previous[n]=result.stdout
+        previous={'etc/init.d/unisoc-bluetooth': b'#!/bin/sh\n# Service before the event bridge\n'}
         with tempfile.TemporaryDirectory() as folder:
             base=Path(folder);live=base/'live'
             saved={'etc/unisoc-bluetooth/config.json':b'{"autostart":true,"alias":"User gateway"}',

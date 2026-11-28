@@ -119,7 +119,7 @@ class Task:
         if not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,60}', label):
             raise ValueError('Invalid task label')
         self.workspace = workspace
-        stamp = datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')
+        stamp = datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S%f')
         self.id = stamp + '-' + label + '-' + str(os.getpid())
         self.logs = TOP / 'out/build-logs' / self.id
         self.logs.mkdir(parents=True)
