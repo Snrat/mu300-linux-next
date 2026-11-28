@@ -2,6 +2,7 @@
 # Build mainline for the MU300 inside mu300-mainline-build: Image + DTB. /work = this directory, /src = kernel tree volume
 set -eo pipefail
 KV=${KV:-6.18.54}
+jobs=${MU300_JOBS:-$(nproc)}
 [ "$(uname -m)" = aarch64 ] || export CROSS_COMPILE=${CROSS_COMPILE:-aarch64-linux-gnu-}
 # where Image, DTB and modules.builtin go: /work/out for 6.18, OUTDIR=out-7.2 keeps another kernel next to it
 # WSL builds need a case-sensitive output for xt_RATEEST/xt_rateest modules.
@@ -52,7 +53,7 @@ done < /work/mu300-mainline.config
 [ -z "$bad" ] || { printf "config options not taken:$bad\n" >&2; exit 1; }
 # on failure show the compiler's own messages: a plain grep for "error" also matches object names like
 # fdt_strerror.o and used to fill the report with those
-make O=$O ARCH=arm64 -j"$(nproc)" Image > $O/build.log 2>&1 || {
+make O=$O ARCH=arm64 -j"$jobs" Image > $O/build.log 2>&1 || {
     grep -n -E ": (fatal )?error: |-Werror|treated as errors|undefined reference|No such file|Killed|internal compiler error|\*\*\*" -A3 $O/build.log | head -80 || true
     echo "--- end of build.log:"; tail -25 $O/build.log || true
     exit 1

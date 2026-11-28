@@ -29,20 +29,24 @@ def check(folder):
         raise ValueError('Bluetooth decoder corresponding source archive is missing or changed')
     return record
 
-def build(folder):
+def build(folder, cross_compile='aarch64-linux-gnu-'):
     folder=Path(folder);folder.mkdir(parents=True,exist_ok=True)
     try:
         check(folder);print('Bluetooth decoder: verified source receipt');return
     except (OSError,ValueError):pass
-    compiler=shutil.which('aarch64-linux-gnu-g++')
-    if not compiler:raise ValueError('Install the ARM64 C++ cross compiler (aarch64-linux-gnu-g++)')
+    compiler=shutil.which(cross_compile+'g++')
+    strip=shutil.which(cross_compile+'strip')
+    if not compiler or not strip:
+        raise ValueError('Missing ARM64 C++ compiler or strip for '+cross_compile)
     output=folder/'unisoc-ble-decode';temporary=folder/'unisoc-ble-decode.new'
     vendor=SOURCE/'vendor/theengs/src'
     subprocess.run([compiler,'-std=c++11','-Os','-static','-fno-rtti','-fno-exceptions',
         '-ffunction-sections','-fdata-sections','-Wl,--gc-sections',
         '-I'+str(vendor),'-I'+str(vendor/'arduino_json/src'),str(SOURCE/'main.cpp'),str(vendor/'decoder.cpp'),
+        # OpenWrt GCC's static specs include libgcc but omit its unwind archive.
+        '-Wl,--start-group','-lstdc++','-lgcc','-lgcc_eh','-Wl,--end-group',
         '-o',str(temporary)],check=True)
-    subprocess.run(['aarch64-linux-gnu-strip',str(temporary)],check=True)
+    subprocess.run([strip,str(temporary)],check=True)
     temporary.replace(output)
     with tarfile.open(folder/'SOURCE.tar.gz','w:gz') as archive:
         for p in sorted(SOURCE.rglob('*')):
@@ -58,4 +62,5 @@ def build(folder):
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser();parser.add_argument('--output',required=True,type=Path);parser.add_argument('--check',action='store_true')
-    args=parser.parse_args();check(args.output) if args.check else build(args.output)
+    parser.add_argument('--cross-compile', default='aarch64-linux-gnu-')
+    args=parser.parse_args();check(args.output) if args.check else build(args.output,args.cross_compile)

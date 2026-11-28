@@ -66,17 +66,18 @@ class FusionBuild(unittest.TestCase):
                     self.assertEqual([path.name for path in args[2::2]], [
                         'mu300-openwrt-new.zip', 'u30pro-openwrt-new.zip', 'f50pro-openwrt-new.zip'])
 
-            def build_mu300(work, env):
+            def build_mu300(work, env, jobs):
                 self.assertEqual(work, root / 'work')
                 self.assertEqual(env, native)
+                self.assertEqual(jobs, 3)
                 events.append('mu300')
 
             with patch.dict(source['main'].__globals__, ROOT=root, PRO=pro, call=build_step,
                             build_mu300=build_mu300, native_env=lambda work, windows: native,
-                            require_linux_builder=lambda: None), \
+                            require_linux_builder=lambda: None, rootfs_helper_env=lambda _: {}), \
                     patch('shutil.which', return_value='/mock/docker'), \
                     patch('subprocess.check_output', return_value=''):
-                self.assertEqual(source['main'](['--workspace', str(root / 'work')]), 0)
+                self.assertEqual(source['main'](['--workspace', str(root / 'work'), '--jobs', '3']), 0)
             self.assertEqual(events, ['build', 'mu300', 'package', 'bundle'])
 
     def test_compile_continues_without_installers_and_binds_package_to_revision(self):
@@ -98,7 +99,7 @@ class FusionBuild(unittest.TestCase):
             with patch.dict(source['main'].__globals__, clean_source_revision=lambda: revision,
                             call=run, build_mu300=lambda *args: events.append('mu300'),
                             native_env=native_env, outputs=lambda *args: work/'verified.zip',
-                            require_linux_builder=lambda: None), \
+                            require_linux_builder=lambda: None, rootfs_helper_env=lambda _: {}), \
                     patch('shutil.which', side_effect=lambda engine: '/mock/'+engine):
                 args = ['--workspace', str(work)]
                 self.assertEqual(source['main']([*args, '--compile-only']), 0)

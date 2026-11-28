@@ -60,7 +60,11 @@ def main():
     required = ('docker', 'git', 'make', 'gcc', 'cmake', 'clang', 'ld.lld',
                 'llvm-ar', 'llvm-nm', 'llvm-objcopy', 'llvm-objdump', 'llvm-readelf',
                 'llvm-size', 'llvm-strip', 'zstd', 'xz', 'lz4', 'patch', 'cpio',
-                'openssl', 'depmod', 'readelf', 'aarch64-linux-gnu-g++', 'aarch64-linux-gnu-strip')
+                'openssl', 'depmod', 'readelf')
+    compiler = load('u30pro-compiler.py')
+    external_compiler = layout['compiler']['kind'] == 'docker-volume'
+    if external_compiler:
+        required += ('aarch64-linux-gnu-g++', 'aarch64-linux-gnu-strip')
     missing = [name for name in required if shutil.which(name) is None]
     if missing:
         raise ValueError('Install the documented Linux build dependencies: '+', '.join(missing))
@@ -73,7 +77,10 @@ def main():
     root_image(work, layout)
     call('sh', TOP/'openwrt/build-lpac.sh', layout['lpac_apks'])
     call('sh', TOP/'openwrt/build-hostapd.sh', layout['wifi_apks'])
-    call(sys.executable, TOP/'tools/ble-decoder/build.py', '--output', layout['bluetooth_decoder'])
+    decoder = [sys.executable, TOP/'tools/ble-decoder/build.py', '--output', layout['bluetooth_decoder']]
+    if not external_compiler:
+        decoder += ['--cross-compile', compiler['prefix'](layout)]
+    call(*decoder)
     package = load('u30pro-package.py')
     if not package['STAGE'].exists():
         package['bootstrap']()
@@ -83,8 +90,8 @@ def main():
         raise ValueError('Prepared root belongs to a different OpenWrt base')
     if state['step'] == 'base-extracted':
         package['dependencies']()
-    load('u30pro-compiler.py')['static_tools'](layout, work, args.jobs)
-    load('u30pro-compiler.py')['development_libraries'](layout, work, args.jobs)
+    compiler['static_tools'](layout, work, args.jobs)
+    compiler['development_libraries'](layout, work, args.jobs)
     if not args.compile_only:
         sys.path.insert(0, str(TOP/'installer'))
         gui = runpy.run_path(str(TOP/'installer/package_gui.py'))

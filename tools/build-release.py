@@ -280,7 +280,8 @@ def package(task, common, rows):
     parent = TOP / 'release'
     pending = parent / ('.building-' + task.id)
     pending.mkdir(parents=True)
-    task.save(pending_output=str(pending))
+    installer_set = 'windows' if windows else 'all'
+    task.save(pending_output=str(pending), installer_set=installer_set)
     assets = []
     for model, row in rows.items():
         stage = stage_path(task.workspace, model)
@@ -334,6 +335,10 @@ def publish_completed(task, common, rows, source):
             Path(status.get('pending_output', '')).resolve() != source or
             Path(status.get('workspace', '')).resolve() != task.workspace):
         raise ValueError('Pending release ownership/state differs')
+    windows = input_check(common, rows)
+    installer_set = 'windows' if windows else 'all'
+    if status.get('installer_set', installer_set) != installer_set:
+        raise ValueError('Use the original installer set to publish the pending release')
     complete = {s['stage'] for s in status['steps'] if s.get('state') == 'complete'}
     assets, identity = [], None
     for path in sorted(source.glob('*.zip')):
@@ -368,7 +373,7 @@ def publish_completed(task, common, rows, source):
         wanted = path.with_name(path.name+'.sha256').read_text().split()
         checksum = digest(path)
         if wanted != [checksum, path.name]: raise ValueError('Pending archive checksum differs')
-        verify_archive(path, require_diff=True, require_android=True)
+        verify_archive(path, require_diff=True, require_android=not windows, windows_only=windows)
         assets.append({'profile':profile,'file':path.name,'bytes':path.stat().st_size,'sha256':checksum})
         source_record = record
     if {a['profile'] for a in assets} != set(rows):
@@ -376,13 +381,14 @@ def publish_completed(task, common, rows, source):
     allowed = {a['file'] for a in assets} | {a['file']+'.sha256' for a in assets}
     if {p.name for p in source.iterdir()} != allowed:
         raise ValueError('Pending directory contains unverified extra files')
-    input_check(common, rows)
     destination = parent / task.id
     if destination.exists(): raise ValueError('Publication destination already exists')
     write_json(source/'BUILD-RUN.json', {**task.data,'state':'verified','source':source_record,
+               'installer_set':installer_set,
                'resumed_from':old_id,'selected_profiles':list(rows),'assets':assets})
     source.rename(destination)
-    task.save(state='complete', output=str(destination), resumed_from=old_id, assets=assets)
+    task.save(state='complete', output=str(destination), resumed_from=old_id, assets=assets,
+              installer_set=installer_set)
     print('Verified release: '+str(destination))
 
 

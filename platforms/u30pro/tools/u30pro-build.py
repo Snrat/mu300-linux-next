@@ -112,21 +112,23 @@ def installer_paths(paths):
             for name, variable in selected.items()}
 
 
-def check_inputs(paths, *, include_installers=True):
-    required = [path for key,path in paths.items() if key != 'installer_artifacts']
-    if include_installers:
-        required += list(installer_paths(paths).values())
-    missing = [str(path) for path in required if not path.exists()]
-    if missing:
-        raise ValueError('Missing registered inputs (nothing downloaded/copied):\n' + '\n'.join(missing))
-    source = paths['kernel_source']
-    runpy.run_path(str(TOP/'openwrt/lpac-state.py'))['inspect'](paths['lpac_apks'])
-    runpy.run_path(str(TOP/'openwrt/wifi-sae-state.py'))['inspect'](paths['wifi_apks'])
-    runpy.run_path(str(TOP/'tools/ble-decoder/build.py'))['check'](paths['bluetooth_decoder'])
+def check_kernel_source(source):
     makefile = (source / 'Makefile').read_text(encoding='utf-8')
     version = [re.search(r'^' + key + r'\s*=\s*(\d+)\s*$', makefile, re.M) for key in ('VERSION', 'PATCHLEVEL', 'SUBLEVEL')]
     if not all(version) or '.'.join(m[1] for m in version) != '6.12.94':
         raise ValueError('Registered source is not U30 Pro Linux 6.12.94')
+
+
+def check_inputs(paths):
+    required = [path for key,path in paths.items() if key != 'installer_artifacts']
+    required += list(installer_paths(paths).values())
+    missing = [str(path) for path in required if not path.exists()]
+    if missing:
+        raise ValueError('Missing registered inputs (nothing downloaded/copied):\n' + '\n'.join(missing))
+    runpy.run_path(str(TOP/'openwrt/lpac-state.py'))['inspect'](paths['lpac_apks'])
+    runpy.run_path(str(TOP/'openwrt/wifi-sae-state.py'))['inspect'](paths['wifi_apks'])
+    runpy.run_path(str(TOP/'tools/ble-decoder/build.py'))['check'](paths['bluetooth_decoder'])
+    check_kernel_source(paths['kernel_source'])
     # Presence checks here are not an artifact-reuse receipt: changed kernel
     # sources still require Image plus complete matching modules to be rebuilt.
     # Availability is not a reuse receipt; package() still validates Image,
@@ -228,12 +230,12 @@ def main():
             parser.error('--sources-only applies to check')
         print(json.dumps(sources, indent=2))
         return
-    inputs = check_inputs(paths, include_installers=args.action == 'check')
     if args.action == 'check':
-        print(json.dumps({**sources, **inputs}, indent=2))
+        print(json.dumps({**sources, **check_inputs(paths)}, indent=2))
         return
     if not os.environ.get('U30PRO_BUILD_LOCKED'):
         raise ValueError('Run compilation through tools/build-release.py run for locking and logs')
+    check_kernel_source(paths['kernel_source'])
     env = dict(os.environ, U30PRO_WORKSPACE=str(workspace),
                U30PRO_KERNEL_SOURCE=str(paths['kernel_source']),
                U30PRO_KERNEL_OBJECTS=str(paths['kernel_objects']))

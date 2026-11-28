@@ -130,13 +130,22 @@ class Archives(unittest.TestCase):
                     self.assertEqual(hashlib.sha256(z.read(k)).hexdigest(),h)
                 self.assertEqual(json.loads(z.read('desktop/TOOLS-REVISION.json'))['kind'],'installer-entry-repair')
 
-    def fixture(self, path, *, corrupt=False, extra=None):
+    def fixture(self, path, *, corrupt=False, extra=None, windows=False, release=None):
         files = {'payload/boot-linux.img': b'boot', 'payload/mu300-openwrt.tar.gz': b'root', 'OpenWrt-Installer.py': b'cli'}
         runtime={'OpenWrt-Diff-Studio.exe':b'diff GUI','OpenWrt-Diff-Studio.py':b'diff CLI',
                  'OpenWrt-Diff-Studio.app/Contents/MacOS/openwrt-installer':b'mac GUI',
                  'tools/backend/openwrt-backend.exe':b'windows backend','tools/macos/backend/openwrt-backend':b'mac backend'}
+        if windows:
+            runtime = {name: data for name, data in runtime.items()
+                       if '.app/' not in name and not name.startswith('tools/macos/')}
+            files.update({'OpenWrt-Installer.exe': b'installer', 'tools/adb.exe': b'adb',
+                          'tools/AdbWinApi.dll': b'api', 'tools/AdbWinUsbApi.dll': b'usb'})
         files.update(runtime)
-        files['diff-tool.json']=json.dumps({'protocol':1,'files':{n:hashlib.sha256(v).hexdigest() for n,v in runtime.items()}}).encode()
+        files['diff-tool.json']=json.dumps({'protocol':1,
+            'platform':'windows-x64' if windows else 'windows-x64+macos-arm64',
+            'files':{n:hashlib.sha256(v).hexdigest() for n,v in runtime.items()}}).encode()
+        if release:
+            files['desktop/release.json'] = json.dumps(release).encode()
         if extra:files[extra] = b'duplicate root'
         manifest = {'magisk_layout': {'boot-linux.img':'payload/boot-linux.img', 'mu300-openwrt.tar.gz':'payload/mu300-openwrt.tar.gz'},
                     'magisk': {k:hashlib.sha256(v).hexdigest() for k,v in files.items() if k.startswith('payload/')},
@@ -213,6 +222,39 @@ class TaskState(unittest.TestCase):
                         build.package(task, self.package_inputs(), {'mu300-7.2': {'kernel':Path('/kernel')}})
                 self.assertFalse((Path(folder) / 'release' / task.id).exists())
                 self.assertTrue((Path(folder) / 'release' / ('.building-' + task.id)).exists())
+
+    def test_publish_completed_keeps_the_original_windows_installer_set(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root/'installer/backend').mkdir(parents=True)
+            for helper in ('package_gui.py', 'backend/boot_payload.py'):
+                (root/'installer'/helper).write_bytes((TOP/'installer'/helper).read_bytes())
+            workspace = root/'work'
+            pending = root/'release/.building-old'
+            pending.mkdir(parents=True)
+            status = root/'out/build-logs/old/status.json'
+            status.parent.mkdir(parents=True)
+            status.write_text(json.dumps({'state': 'failed', 'task': 'old',
+                'pending_output': str(pending), 'workspace': str(workspace), 'installer_set': 'windows',
+                'steps': [{'stage': 'mu300-6.18-package', 'state': 'complete'}]}))
+            tree = b'current git tree\n'
+            record = {'kernel_release': '6.18.54', 'package_name': 'mu300-test', 'source_commit': 'a'*40,
+                      'private_version': 'fixture', 'source_fingerprint': hashlib.sha256(tree).hexdigest()}
+            archive = pending/'mu300-test.zip'
+            Archives().fixture(archive, windows=True, release=record)
+            (pending/(archive.name+'.sha256')).write_text(build.digest(archive)+'  '+archive.name+'\n')
+            with patch.object(build, 'TOP', root), patch.object(build.subprocess, 'check_output', return_value=tree):
+                task = build.Task(workspace, 'fixture')
+                args = (task, self.package_inputs(), {'mu300-6.18': {}}, pending)
+                with patch.object(build, 'input_check', return_value=False), \
+                        self.assertRaisesRegex(ValueError, 'original installer set'):
+                    build.publish_completed(*args)
+                self.assertTrue(archive.is_file())
+                with patch.object(build, 'input_check', return_value=True):
+                    build.publish_completed(*args)
+                published = root/'release'/task.id
+                self.assertTrue((published/archive.name).is_file())
+                self.assertEqual(json.loads((published/'BUILD-RUN.json').read_text())['installer_set'], 'windows')
 
     def test_real_child_logs_and_failure_status(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(build, 'TOP', Path(folder)):

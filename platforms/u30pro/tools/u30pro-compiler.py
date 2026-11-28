@@ -119,6 +119,8 @@ def development_libraries(layout, work, jobs):
             '-DDISABLE_EXTRA_LIBS=TRUE']
         if name in versions:
             command.append('-DABIVERSION='+versions[name])
+        if name == 'json-c':
+            command.append('-DBUILD_APPS=OFF')
         execute(command, layout, work, env)
         execute(['cmake', '--build', build, '--parallel', str(jobs)], layout, work, env)
         execute(['cmake', '--install', build], layout, work, env)

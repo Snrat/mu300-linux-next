@@ -25,7 +25,7 @@ def call(root, *args, env=None):
     subprocess.run(list(map(str, args)), cwd=root, env=env, check=True)
 
 
-def build_mu300(work, env):
+def build_mu300(work, env, jobs):
     tools = work/'artifacts/mu300-tools'
     output = work/'kernels'/('mu300-'+KERNEL)
     for path in (tools, output, work/'artifacts/mu300-apks'):
@@ -38,6 +38,7 @@ def build_mu300(work, env):
     logged('fusion-mainline-image', 'docker', 'build', '-t', IMAGE, 'upstream')
     logged('fusion-mainline-workspace', 'docker', 'volume', 'create', VOLUME)
     common = ['docker', 'run', '--rm', '-e', 'KV='+KERNEL, '-e', 'MU300_OUT_DIR=/out',
+              '-e', 'MU300_JOBS='+str(jobs),
               '-v', VOLUME+':/src', '-v', str(ROOT/'upstream')+':/work', '-v', str(output)+':/out', IMAGE]
     for script in ('build.sh','build-modules.sh'):
         logged('fusion-'+script.removesuffix('.sh'), *common, 'bash', '/work/'+script)
@@ -86,6 +87,14 @@ def native_env(work, windows):
         env.setdefault(key, str(folder/'android'))
         runpy.run_path(str(ROOT/'installer/package_android.py'))['artifact'](env[key])
     return env
+
+
+def rootfs_helper_env(work):
+    settings = runpy.run_path(str(PRO/'tools/build-settings.py'))['settings']
+    _, _, layout = settings(workspace=work)
+    prefix = runpy.run_path(str(PRO/'tools/u30pro-compiler.py'))['prefix'](layout)
+    return {'STAGING_DIR': str(Path(prefix).parent.parent.parent),
+            'SML_VOLTAGE_CC': prefix+'gcc', 'MODEM_LOADER_CC': prefix+'gcc'}
 
 
 def clean_source_revision():
@@ -155,19 +164,21 @@ def main(argv=None):
             env.update(container_env)
             prior = {p for tree in (ROOT,PRO) for p in (tree/'release').rglob('*.zip')}
             if args.package_only:
+                env.update(rootfs_helper_env(work))
                 call(ROOT, PYTHON, 'tools/fusion-build.py', 'package', '--workspace', work, env=env)
             else:
                 prepared.unlink(missing_ok=True)
                 action = 'compile' if args.compile_only else 'build'
                 call(PRO, PYTHON, 'tools/build-release.py', action, '--workspace', work,
                      '--profiles', 'all', '--jobs', args.jobs, '--label', 'fusion-pro-'+action, env=env)
-                build_mu300(work, env)
+                build_mu300(work, env, args.jobs)
                 if args.compile_only:
                     if clean_source_revision() != revision:
                         raise ValueError('Sources changed during firmware compilation')
                     release['write_json'](prepared, build_identity)
                     print('Firmware inputs ready; use --package-only after building the installers')
                     return 0
+                env.update(rootfs_helper_env(work))
                 call(ROOT, PYTHON, 'tools/build-release.py', 'package', '--workspace', work,
                      '--profiles', MU300, '--label', 'fusion-mu300-release', env=env)
             if clean_source_revision() != revision:

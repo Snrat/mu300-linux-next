@@ -3,6 +3,7 @@ import json
 import os
 import signal
 import subprocess
+import tempfile
 import time
 import unittest
 from pathlib import Path
@@ -39,7 +40,11 @@ class DataEventBus(Base):
         self.assertTrue(wait_for(lambda:self.bus_call('list','mu300.modem').returncode==0))
         stubs=self.tmp/'stubs';stubs.mkdir()
         stub=stubs/'ubus';stub.write_text('#!/bin/sh\nexec '+UBUS+' -s "$MU300_UBUS_SOCKET" "$@"\n');stub.chmod(0o755)
-        self.event_env=dict(self.env,PATH=str(stubs)+':'+os.environ['PATH'],MU300_UBUS_SOCKET=str(self.sock))
+        # Keep Bash's timed FIFO reads off the fuse2fs test mount.
+        # The modem fixture still uses its isolated filesystem.
+        fifo_dir=self.enterContext(tempfile.TemporaryDirectory(prefix='mu300-fifo-',dir='/tmp'))
+        self.event_env=dict(self.env,PATH=str(stubs)+':'+os.environ['PATH'],
+                            MU300_UBUS_SOCKET=str(self.sock),TMPDIR=fifo_dir)
         self.result=self.tmp/'result';self.started=self.tmp/'started'
 
     def tearDown(self):
@@ -49,8 +54,7 @@ class DataEventBus(Base):
         return subprocess.run([UBUS,'-s',str(self.sock),*args],capture_output=True,text=True,timeout=5)
 
     def receiver(self,interval=30,fails=0):
-        # Bash is required by mobile-data. OpenWrt's receiver helper is portable
-        # too, so this test uses its actual ash with the same errexit/nounset.
+        # Match the shell used by the stock mobile-data watchdog.
         code='set -eu\n. '+str(LIB)+'''\ntrap watch_events_stop EXIT
 trap 'exit 0' TERM INT
 watch_events_start || exit 9
@@ -61,7 +65,7 @@ printf '%s' "$WATCH_NOW" > "$RESULT.end"
 printf '%s|%s' "$watch_event" "$watch_events" > "$RESULT"
 '''
         env=dict(self.event_env,MU300_WATCH_INTERVAL=str(interval),fails=str(fails),STARTED=str(self.started),RESULT=str(self.result))
-        p=subprocess.Popen(['/bin/sh','-c',code],env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True);self.procs.append(p)
+        p=subprocess.Popen(['/bin/bash','-c',code],env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True);self.procs.append(p)
         self.assertTrue(wait_for(self.started.exists));time.sleep(.1)
         return p
 

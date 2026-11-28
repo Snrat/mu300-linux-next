@@ -27,8 +27,16 @@ Fedora 上用已有的 Podman 时传入 `--container-engine podman`。Fusion 在
 sudo apt-get install -y git python3 python3-venv build-essential clang llvm lld cmake ninja-build \
   pkg-config bc bison flex libelf-dev libssl-dev libncurses-dev libasan8 libubsan1 busybox \
   rsync cpio xz-utils zstd lz4 patch curl ca-certificates openssl file kmod \
-  docker.io qemu-user-static binfmt-support g++-aarch64-linux-gnu binutils-aarch64-linux-gnu
+  docker.io qemu-user-static binfmt-support
 sudo update-binfmts --enable qemu-aarch64
+```
+
+Fedora 的宿主编译依赖可通过以下软件包准备。工作区缓存中的 OpenWrt 工具链负责目标程序和目标库的 C/C++ 编译，宿主 Clang/LLD 负责 Pro 内核。
+
+```sh
+sudo dnf install git python3 gcc make cmake clang llvm lld bison flex m4 \
+  elfutils-libelf-devel openssl-devel pkgconf-pkg-config binutils bc \
+  cpio patch xz zstd lz4 kmod curl ca-certificates
 ```
 
 默认发行只要求用当前 Git 子模块源码在 Windows x64 运行 `python build.py`，产物登记到 `<workspace>/artifacts/openwrt-tools/<子模块提交前7位>/windows`。也可通过 `OPENWRT_GUI_ARTIFACT` 显式登记，使用 `sudo --preserve-env=OPENWRT_GUI_ARTIFACT` 传入。
@@ -53,6 +61,14 @@ sudo python3 tools/fusion-build.py build --workspace "$fusion_workspace" --conta
 ```
 
 已登记所需安装器时，可以省略两个阶段选项，一次完成编译和组包。已有三款同一源码提交的内层安装 ZIP 时，可用 `bundle` 组装外层包，Windows 版使用 `bundle --windows-only`。见 [整合说明](FUSION-INTEGRATED.zh-CN.md)。
+
+默认工作区中的 OpenWrt SDK 提供 ARM64 C/C++ 工具链。Fusion 用它编译 BLE 解码器和 MU300 根文件系统的静态辅助程序。已有 Linux 6.12.94 源码缓存在工作区时，可在 Pro 子树运行内核构建，独立核对 Image 和模块。
+
+```sh
+cd platforms/u30pro
+python3 tools/build-release.py run --workspace "$fusion_workspace" --profiles u30pro-6.12 \
+  --label fusion-pro-kernel -- python3 tools/u30pro-build.py kernel --jobs 4
+```
 
 ## 离线验证
 
