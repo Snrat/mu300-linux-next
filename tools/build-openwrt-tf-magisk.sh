@@ -32,7 +32,8 @@ DESKTOP=${MU300_DESKTOP_INSTALLER:-1}
 DESKTOP_TOOLS=${MU300_DESKTOP_TOOLS:-$TOP/work/desktop-tools}
 # Desktop releases require both native platforms. Resolve the default Mac
 # artifact here; package_gui rejects missing/stale artifacts before attachment.
-if [ -z "${OPENWRT_GUI_MACOS_ARTIFACT:-}" ] && [ -f "$TOP/installer/artifacts/macos-arm64/build.json" ]; then
+if [ "${OPENWRT_INSTALLER_SET:-all}" != windows ] && [ -z "${OPENWRT_GUI_MACOS_ARTIFACT:-}" ] &&
+   [ -f "$TOP/installer/artifacts/macos-arm64/build.json" ]; then
     export OPENWRT_GUI_MACOS_ARTIFACT="$TOP/installer/artifacts/macos-arm64"
 fi
 if [ "$DESKTOP" = 1 ]; then

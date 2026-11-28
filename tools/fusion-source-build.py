@@ -12,6 +12,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 PRO = ROOT/'platforms/u30pro'
+RELEASE = ROOT/'tools/build-release.py'
 PYTHON = sys.executable
 MU300 = 'mu300-6.18'
 KERNEL = '6.18.54'
@@ -55,8 +56,6 @@ def build_mu300(work, env):
                         ('build-hostapd.sh','wifi-sae'), ('build-iwinfo-ap-scan.sh','iwinfo-ap-scan')):
         logged('fusion-'+script.removesuffix('.sh'), 'sh', ROOT/'openwrt'/script,
                work/'artifacts/mu300-apks'/out)
-    call(ROOT, PYTHON, 'tools/build-release.py', 'package', '--workspace', work,
-         '--profiles', MU300, '--label', 'fusion-mu300-release', env=env)
 
 
 def outputs(before, location, profile):
@@ -67,20 +66,33 @@ def outputs(before, location, profile):
     return paths[0]
 
 
-def native_env(work):
+def native_env(work, windows):
     revision = subprocess.check_output(['git','-C',str(ROOT/'installer'),'rev-parse','HEAD'], text=True).strip()
     folder = work/'artifacts/openwrt-tools'/revision[:7]
     env = os.environ.copy()
-    for name, directory in (('OPENWRT_GUI_ARTIFACT','windows'), ('OPENWRT_GUI_MACOS_ARTIFACT','macos-arm64'),
-                            ('OPENWRT_GUI_ANDROID_ARTIFACT','android')):
+    env['OPENWRT_INSTALLER_SET'] = 'windows' if windows else 'all'
+    desktop = [('OPENWRT_GUI_ARTIFACT', 'windows', 'windows-x64')]
+    if not windows:
+        desktop.append(('OPENWRT_GUI_MACOS_ARTIFACT', 'macos-arm64', 'macos-arm64'))
+    for name, directory, _ in desktop:
         env.setdefault(name, str(folder/directory))
     sys.path.insert(0, str(ROOT/'installer'))
     gui = runpy.run_path(str(ROOT/'installer/package_gui.py'))
     source = gui['sources']()
-    for key, platform in (('OPENWRT_GUI_ARTIFACT','windows-x64'), ('OPENWRT_GUI_MACOS_ARTIFACT','macos-arm64')):
+    for key, _, platform in desktop:
         gui['validate_artifact'](env[key], platform, source)
-    runpy.run_path(str(ROOT/'installer/package_android.py'))['artifact'](env['OPENWRT_GUI_ANDROID_ARTIFACT'])
+    if not windows:
+        key = 'OPENWRT_GUI_ANDROID_ARTIFACT'
+        env.setdefault(key, str(folder/'android'))
+        runpy.run_path(str(ROOT/'installer/package_android.py'))['artifact'](env[key])
     return env
+
+
+def clean_source_revision():
+    if subprocess.check_output(['git', 'status', '--porcelain', '--ignore-submodules=none'],
+                               cwd=ROOT, text=True).strip():
+        raise ValueError('Build from committed firmware and installer sources')
+    return subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
 
 
 def main(argv=None):
@@ -88,26 +100,58 @@ def main(argv=None):
     parser.add_argument('--workspace', type=Path, required=True)
     parser.add_argument('--jobs', type=int, default=4)
     parser.add_argument('--output', type=Path)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--compile-only', action='store_true',
+                      help='Build firmware inputs on Linux without native installer binaries')
+    mode.add_argument('--package-only', action='store_true',
+                      help='Package firmware inputs prepared by --compile-only for this revision')
+    parser.add_argument('--all-installers', action='store_true',
+                        help='Include Windows, Apple Silicon and Android installers (default: Windows)')
     args = parser.parse_args(argv)
     work = args.workspace.expanduser().resolve()
     if not 1 <= args.jobs <= 256:
         parser.error('--jobs must be between 1 and 256')
+    if args.compile_only and args.output:
+        parser.error('--compile-only does not create a release ZIP')
+    if work in (Path('/'), Path.home()):
+        parser.error('Choose a dedicated build workspace')
     try:
-        if not shutil.which('docker') or os.geteuid() != 0:
-            raise ValueError('Source release needs a Linux build host with Docker, ARM64 binfmt and rootfs assembly permissions')
-        if subprocess.check_output(['git','status','--porcelain'],cwd=ROOT,text=True).strip():
-            raise ValueError('Build the release from committed firmware and installer sources')
-        env = native_env(work)
-        prior = {p for tree in (ROOT,PRO) for p in (tree/'release').rglob('*.zip')}
-        call(PRO, PYTHON, 'tools/build-release.py', 'build', '--workspace', work,
-             '--profiles', 'all', '--jobs', args.jobs, '--label', 'fusion-pro-release', env=env)
-        build_mu300(work, env)
-        command = []
-        for name, tree in (('mu300',ROOT), ('u30pro',PRO), ('f50pro',PRO)):
-            command.extend(['--'+name+'-zip', outputs(prior, tree, name)])
-        if args.output:
-            command.extend(['--output', args.output.resolve()])
-        call(ROOT, PYTHON, 'tools/fusion-build.py', 'bundle', *command, env=env)
+        if sys.platform != 'linux' or not shutil.which('docker') or os.geteuid() != 0:
+            raise ValueError('Use Linux with docker, ARM64 binfmt and rootfs assembly permissions')
+        release = runpy.run_path(str(RELEASE))
+        with release['workspace_lock'](work/'fusion-build'):
+            revision = clean_source_revision()
+            prepared = work/'fusion-build/prepared-source.json'
+            if args.package_only and (not prepared.is_file() or
+                                      json.loads(prepared.read_text()) != {'source_commit': revision}):
+                raise ValueError('Run --compile-only in this workspace at the current source revision first')
+            windows = not args.all_installers
+            env = os.environ.copy() if args.compile_only else native_env(work, windows)
+            prior = {p for tree in (ROOT,PRO) for p in (tree/'release').rglob('*.zip')}
+            if args.package_only:
+                call(ROOT, PYTHON, 'tools/fusion-build.py', 'package', '--workspace', work, env=env)
+            else:
+                prepared.unlink(missing_ok=True)
+                action = 'compile' if args.compile_only else 'build'
+                call(PRO, PYTHON, 'tools/build-release.py', action, '--workspace', work,
+                     '--profiles', 'all', '--jobs', args.jobs, '--label', 'fusion-pro-'+action, env=env)
+                build_mu300(work, env)
+                if args.compile_only:
+                    if clean_source_revision() != revision:
+                        raise ValueError('Sources changed during firmware compilation')
+                    release['write_json'](prepared, {'source_commit': revision})
+                    print('Firmware inputs ready; use --package-only after building the installers')
+                    return 0
+                call(ROOT, PYTHON, 'tools/build-release.py', 'package', '--workspace', work,
+                     '--profiles', MU300, '--label', 'fusion-mu300-release', env=env)
+            if clean_source_revision() != revision:
+                raise ValueError('Sources changed during release packaging')
+            command = ['--windows-only'] if windows else []
+            for name, tree in (('mu300',ROOT), ('u30pro',PRO), ('f50pro',PRO)):
+                command.extend(['--'+name+'-zip', outputs(prior, tree, name)])
+            if args.output:
+                command.extend(['--output', args.output.resolve()])
+            call(ROOT, PYTHON, 'tools/fusion-build.py', 'bundle', *command, env=env)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         parser.exit(1, 'Fusion source build stopped: '+str(error)+'\n')
     return 0

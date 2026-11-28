@@ -104,16 +104,18 @@ def load_layout(config, workspace=None, product=None):
 
 def installer_paths(paths):
     """Use the same explicit native inputs as release assembly, without copies."""
-    selected = {'windows': 'OPENWRT_GUI_ARTIFACT',
-                'macos-arm64': 'OPENWRT_GUI_MACOS_ARTIFACT',
-                'android': 'OPENWRT_GUI_ANDROID_ARTIFACT'}
+    selected = {'windows': 'OPENWRT_GUI_ARTIFACT'}
+    if not runpy.run_path(str(TOP/'installer/package_gui.py'))['windows_only']():
+        selected.update({'macos-arm64': 'OPENWRT_GUI_MACOS_ARTIFACT',
+                         'android': 'OPENWRT_GUI_ANDROID_ARTIFACT'})
     return {name: Path(os.environ.get(variable, str(Path(paths['installer_artifacts'])/name)))
             for name, variable in selected.items()}
 
 
-def check_inputs(paths):
+def check_inputs(paths, *, include_installers=True):
     required = [path for key,path in paths.items() if key != 'installer_artifacts']
-    required += list(installer_paths(paths).values())
+    if include_installers:
+        required += list(installer_paths(paths).values())
     missing = [str(path) for path in required if not path.exists()]
     if missing:
         raise ValueError('Missing registered inputs (nothing downloaded/copied):\n' + '\n'.join(missing))
@@ -173,13 +175,15 @@ def dispatch_release(args, command, workspace, profiles, *, workspace_lock, task
     if args.action == 'check':
         print(json.dumps({**sources, **check_inputs(paths)}, indent=2))
         return
-    if args.action in ('bootstrap', 'build'):
+    if args.action in ('bootstrap', 'compile', 'build'):
         if not 1 <= args.jobs <= 256:
             raise ValueError('Build jobs must be between 1 and 256')
         command = [sys.executable, str(TOP/'tools/u30pro-build-all.py'),
                    '--jobs', str(args.jobs)]
         if args.action == 'bootstrap':
             command.append('--prepare-only')
+        if args.action == 'compile':
+            command.append('--compile-only')
     elif args.action == 'package':
         check_inputs(paths)
         command=[sys.executable,str(TOP/'tools/u30pro-package.py'),'package']
@@ -224,7 +228,7 @@ def main():
             parser.error('--sources-only applies to check')
         print(json.dumps(sources, indent=2))
         return
-    inputs = check_inputs(paths)
+    inputs = check_inputs(paths, include_installers=args.action == 'check')
     if args.action == 'check':
         print(json.dumps({**sources, **inputs}, indent=2))
         return

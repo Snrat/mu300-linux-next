@@ -537,29 +537,37 @@ def root_archive_member(member):
 
 def package():
     owned()
-    if json.loads((STAGE/'state.json').read_text())['step'] != 'root-ready':
+    state = json.loads((STAGE/'state.json').read_text())
+    if state.get('base') != BASE_SHA or state['step'] not in ('root-ready', 'packaged'):
         raise ValueError('Root is not finalized')
+    report = verified_kernel()
+    release = runpy.run_path(str(TOP/'tools/release-identity.py'))['identify'](TOP,MODEL['id'],report['version'])
+    if state['step'] == 'packaged' and state.get('source_fingerprint') != release['source_fingerprint']:
+        raise ValueError('Prepared root belongs to different sources; compile this profile first')
     package_root = STAGE/'package'
     if package_root.exists():
         raise ValueError('Package staging already exists; inspect it before clean-staging')
     # Validate source-pinned shared installers before assembling anything.
     sys.path.insert(0,str(TOP/'installer'))
     gui = runpy.run_path(str(TOP/'installer/package_gui.py'))
+    windows = gui['windows_only']()
     artifacts = Path(LAYOUT['installer_artifacts'])
     # Select explicit native inputs exactly as the shared E5/MU300 packagers do.
     # Validate before assembly; a stale artifact never selects another cache.
-    selected = {key:Path(os.environ.get(key,str(artifacts/name))) for key,name in (
-        ('OPENWRT_GUI_ARTIFACT','windows'),('OPENWRT_GUI_MACOS_ARTIFACT','macos-arm64'),
-        ('OPENWRT_GUI_ANDROID_ARTIFACT','android'))}
-    for platform,key in (('windows-x64','OPENWRT_GUI_ARTIFACT'),('macos-arm64','OPENWRT_GUI_MACOS_ARTIFACT')):
+    platforms = [('windows-x64', 'OPENWRT_GUI_ARTIFACT', 'windows')]
+    if not windows:
+        platforms.append(('macos-arm64', 'OPENWRT_GUI_MACOS_ARTIFACT', 'macos-arm64'))
+    selected = {key:Path(os.environ.get(key,str(artifacts/name))) for _,key,name in platforms}
+    for platform,key,_ in platforms:
         gui['validate_artifact'](selected[key],platform,gui['sources']())
+    if not windows:
+        key = 'OPENWRT_GUI_ANDROID_ARTIFACT'
+        selected[key] = Path(os.environ.get(key, str(artifacts/'android')))
+        runpy.run_path(str(TOP/'installer/package_android.py'))['artifact'](selected[key])
     os.environ.update({key:str(path) for key,path in selected.items()})
-    runpy.run_path(str(TOP/'installer/package_android.py'))['artifact'](selected['OPENWRT_GUI_ANDROID_ARTIFACT'])
     canonical_boot()
-    report = json.loads((KERNEL/'u30pro-build.json').read_text())
     if (ROOT/'etc/mu300/model').read_text().strip()!=MODEL['id']:
         raise ValueError('Prepared root product differs from requested release')
-    release = runpy.run_path(str(TOP/'tools/release-identity.py'))['identify'](TOP,MODEL['id'],report['version'])
     release['android_models']=MODEL['android_models']
     release['distribution'] = 'full-installer'
     release['storage_layout'] = 'mu300root-container'
@@ -629,11 +637,12 @@ def package():
                 normalize_zip_timestamp(path)
                 write_member(archive,path,path.relative_to(package_root).as_posix())
     runpy.run_path(str(TOP/'tools/build-release.py'))['verify_archive'](
-        candidate,require_diff=True,require_android=True)
+        candidate, require_diff=True, require_android=not windows, windows_only=windows)
     candidate.rename(output)
     sha=digest(output)
     Path(str(output)+'.sha256').write_text(sha+'  '+output.name+'\n')
-    (STAGE/'state.json').write_text(json.dumps({'base':BASE_SHA,'step':'packaged','release':str(output),'sha256':sha}))
+    (STAGE/'state.json').write_text(json.dumps({'base':BASE_SHA, 'step':'packaged', 'release':str(output),
+        'sha256':sha, 'source_fingerprint':release['source_fingerprint']}))
     if package_root.is_symlink() or package_root.resolve().parent != STAGE.resolve():
         raise ValueError('Package staging cleanup escaped its owner')
     shutil.rmtree(package_root)

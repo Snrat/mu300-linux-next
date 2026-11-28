@@ -45,7 +45,9 @@ def root_image(work, layout):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--jobs', type=int, default=2)
-    p.add_argument('--prepare-only', action='store_true')
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument('--prepare-only', action='store_true')
+    mode.add_argument('--compile-only', action='store_true')
     args = p.parse_args()
     if not 1 <= args.jobs <= 256:
         p.error('--jobs must be between 1 and 256')
@@ -83,14 +85,17 @@ def main():
         package['dependencies']()
     load('u30pro-compiler.py')['static_tools'](layout, work, args.jobs)
     load('u30pro-compiler.py')['development_libraries'](layout, work, args.jobs)
-    # Validate all source-pinned installers now, before a kernel compilation.
-    sys.path.insert(0, str(TOP/'installer'))
-    gui = runpy.run_path(str(TOP/'installer/package_gui.py'))
-    selected = load('u30pro-build.py')['installer_paths'](layout)
-    for name, platform in (('windows','windows-x64'), ('macos-arm64','macos-arm64')):
-        gui['validate_artifact'](selected[name], platform, gui['sources']())
-    runpy.run_path(str(TOP/'installer/package_android.py'))['artifact'](selected['android'])
-    call(sys.executable, TOP/'tools/u30pro-build.py', 'check')
+    if not args.compile_only:
+        sys.path.insert(0, str(TOP/'installer'))
+        gui = runpy.run_path(str(TOP/'installer/package_gui.py'))
+        selected = load('u30pro-build.py')['installer_paths'](layout)
+        source = gui['sources']()
+        for name, platform in (('windows','windows-x64'), ('macos-arm64','macos-arm64')):
+            if name in selected:
+                gui['validate_artifact'](selected[name], platform, source)
+        if 'android' in selected:
+            runpy.run_path(str(TOP/'installer/package_android.py'))['artifact'](selected['android'])
+        call(sys.executable, TOP/'tools/u30pro-build.py', 'check')
     if args.prepare_only:
         print('Public dependencies and static tools ready; no kernel/firmware package built', flush=True)
         return
@@ -106,6 +111,9 @@ def main():
         proof = json.loads(wrapped.with_suffix('.manifest.json').read_text())
         if proof['input_sha256'] != package['digest'](package['KERNEL']/'arch/arm64/boot/Image'):
             package['clean_staging']()
+    if args.compile_only:
+        print('Firmware ready for packaging; native installer binaries were not used', flush=True)
+        return
     package['package']()
 
 

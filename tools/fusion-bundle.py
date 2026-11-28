@@ -27,12 +27,10 @@ GUIDE = """# MU300 Fusion 通用安装包
 先解压本 ZIP。连接 Android 设备并在设备上授权 ADB，再运行：
 
 - Windows：打开 OpenWrt-Installer.exe，校验当前安装包。
-- Apple Silicon Mac：打开 OpenWrt-Installer-macOS.command，校验当前安装包。
-- Android：打开随包的 OpenWrt-Tools.apk，在应用内选择完整通用 ZIP。
-- Linux：安装 ADB，在此目录运行 python3 Fusion-Install.py。
+{extra_installers}- Linux：安装 ADB，在此目录运行 python3 Fusion-Install.py。
 
 入口先读取设备型号、板型和 SoC，再校验并解压匹配的内层安装包。
-Windows 和 Apple Silicon Mac 打开原生安装器，Linux 和 Intel Mac 打开命令行安装器。
+{entry_points}
 实际写入、备份、分区及修复仍由原安装器确认和执行。
 
 已有独立 OpenWrt 分区时，在安装器选择“重装”，核对目标分区和容量后再确认。
@@ -54,12 +52,14 @@ def add_bytes(archive, name, data, executable=False):
     archive.writestr(member, data, compress_type=ZIP_DEFLATED)
 
 
-def add_native(archive, original, hashes):
-    missing = set(NATIVE_FILES) - hashes.keys()
+def add_native(archive, original, hashes, windows_only):
+    files = ('OpenWrt-Installer.exe', 'tools/backend/openwrt-backend.exe') if windows_only else NATIVE_FILES
+    trees = ('tools/backend/',) if windows_only else NATIVE_TREES
+    missing = set(files) - hashes.keys()
     if missing:
         raise ValueError('Missing native Fusion entry: ' + ', '.join(sorted(missing)))
     for name, wanted in sorted(hashes.items()):
-        if name not in NATIVE_FILES and not name.startswith(NATIVE_TREES):
+        if name not in files and not name.startswith(trees):
             continue
         member = original.getinfo(name)
         copy = ZipInfo(name)
@@ -73,17 +73,29 @@ def add_native(archive, original, hashes):
             shutil.copyfileobj(source, dest, 1 << 20)
 
 
-def assemble(inputs, destination, version, verify):
+def assemble(inputs, destination, version, verify, *, windows_only=False):
     if set(inputs) != set(TARGETS):
         raise ValueError('All three native profiles are required for a universal bundle')
     if not re.fullmatch(r'fusion-[A-Za-z0-9.-]+', version):
         raise ValueError('Invalid Fusion version')
     records = {}
     commit = None
+    extra_installers = ('- Apple Silicon Mac：打开 OpenWrt-Installer-macOS.command，校验当前安装包。\n'
+                        '- Android：打开随包的 OpenWrt-Tools.apk，在应用内选择完整通用 ZIP。\n')
+    entry_points = 'Windows 和 Apple Silicon Mac 打开原生安装器，Linux 和 Intel Mac 打开命令行安装器。'
+    adb_files = ADB_FILES
+    if windows_only:
+        extra_installers = ''
+        entry_points = 'Windows 打开原生安装器，Linux 打开命令行安装器。'
+        adb_files = API['HOST_ADB']['win32']
+        verify_windows = runpy.run_path(str(SHARED/'package_gui.py'))['verify_windows_members']
+    guide = GUIDE.format(extra_installers=extra_installers, entry_points=entry_points)
     for target in TARGETS:
         path = inputs[target]
         verify(target, path)
         with ZipFile(path) as archive:
+            if windows_only:
+                verify_windows(archive.namelist())
             list(API['safe_members'](archive))
             profile, release = API['payload_identity'](archive)
         source = release['source_commit']
@@ -104,7 +116,7 @@ def assemble(inputs, destination, version, verify):
     with tempfile.TemporaryDirectory(prefix='.fusion-build-', dir=destination.parent) as temp:
         pending = Path(temp) / 'bundle.zip'
         with ZipFile(pending, 'x') as archive:
-            add_bytes(archive, 'START-HERE.md', GUIDE.encode())
+            add_bytes(archive, 'START-HERE.md', guide.encode())
             add_bytes(archive, 'Fusion-Install.py', INSTALL.read_bytes())
             add_bytes(archive, 'fusion_model_compat.py', (SHARED / 'backend/model_compat.py').read_bytes())
             add_bytes(archive, 'LICENSE-OpenWrt-Tools', (SHARED / 'LICENSE').read_bytes())
@@ -113,8 +125,8 @@ def assemble(inputs, destination, version, verify):
             adb = {}
             with ZipFile(inputs['mu300']) as native:
                 expected = json.loads(native.read('desktop/manifest.json'))['desktop']
-                add_native(archive, native, expected)
-                for name in ADB_FILES:
+                add_native(archive, native, expected, windows_only)
+                for name in adb_files:
                     data = native.read(name)
                     adb[name] = hashlib.sha256(data).hexdigest()
                     if adb[name] != expected[name]:
@@ -122,6 +134,7 @@ def assemble(inputs, destination, version, verify):
                     add_bytes(archive, name, data, executable=name == 'tools/macos/adb')
             add_bytes(archive, 'fusion-bundle.json', json.dumps(
                 {'format': 1, 'version': version, 'source_commit': commit,
+                 'installer_set': 'windows' if windows_only else 'all',
                  'payloads': records, 'adb': adb}, indent=2).encode() + b'\n')
             for target, path in inputs.items():
                 archive.write(path, f'payloads/{target}.zip', compress_type=ZIP_STORED)
@@ -147,17 +160,21 @@ def main(argv=None):
     for target in TARGETS:
         parser.add_argument(f'--{target}-zip', type=Path, required=True)
     parser.add_argument('--output', type=Path)
+    parser.add_argument('--windows-only', action='store_true', help='Bundle Windows edition payloads')
     opts = parser.parse_args(argv)
     version = (ROOT / 'release-version').read_text(encoding='utf-8').strip()
-    output = opts.output or ROOT / 'release' / f'MU300-{version}-universal.zip'
+    edition = '-windows' if opts.windows_only else ''
+    output = opts.output or ROOT / 'release' / f'MU300-{version}-universal{edition}.zip'
 
     def verify(target, path):
         source = ROOT if target == 'mu300' else ROOT / 'platforms/u30pro'
         checker = runpy.run_path(str(source / 'tools/build-release.py'))['verify_archive']
-        checker(path, require_diff=True, require_android=True)
+        checker(path, require_diff=True, require_android=not opts.windows_only,
+                windows_only=opts.windows_only)
 
     try:
-        print(assemble({t: getattr(opts, f'{t}_zip') for t in TARGETS}, output, version, verify))
+        print(assemble({t: getattr(opts, f'{t}_zip') for t in TARGETS}, output, version, verify,
+                       windows_only=opts.windows_only))
     except (KeyError, ValueError, OSError, BadZipFile) as error:
         parser.exit(1, f'Fusion bundle: {error}\n')
     return 0

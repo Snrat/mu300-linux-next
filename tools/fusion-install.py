@@ -155,7 +155,11 @@ def adb_program(explicit):
         return str(Path(adb).resolve())
     files = HOST_ADB.get(sys.platform)
     if files:
-        declared = json.loads((HERE / 'fusion-bundle.json').read_text(encoding='utf-8'))['adb']
+        bundle = json.loads((HERE / 'fusion-bundle.json').read_text(encoding='utf-8'))
+        if sys.platform == 'darwin' and bundle.get('installer_set') == 'windows':
+            files = None
+    if files:
+        declared = bundle['adb']
         for name in files:
             path = HERE / name
             if path.is_symlink() or not path.resolve().is_relative_to(HERE) or digest(path) != declared[name]:
@@ -170,7 +174,8 @@ def adb_program(explicit):
 def launch(output, adb, serial):
     if sys.platform == 'win32':
         command = [str(output / 'OpenWrt-Installer.exe')]
-    elif sys.platform == 'darwin' and platform.machine() == 'arm64':
+    elif (sys.platform == 'darwin' and platform.machine() == 'arm64'
+          and (output / 'OpenWrt-Installer.app').is_dir()):
         command = ['/usr/bin/open', str(output / 'OpenWrt-Installer.app')]
     else:
         command = [sys.executable, str(output / 'OpenWrt-Installer.py'), '--adb', adb, '--serial', serial]

@@ -183,7 +183,7 @@ class TaskState(unittest.TestCase):
 
     def test_serial_success_cleans_only_staging_and_publishes_at_end(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(build, 'TOP', Path(folder)), \
-             patch.object(build.os, 'geteuid', return_value=0), patch.object(build, 'input_check'), \
+             patch.object(build.os, 'geteuid', return_value=0), patch.object(build, 'input_check', return_value=False), \
              patch.object(build, 'verify_archive'), patch.object(build.runpy, 'run_path', return_value={
                 'identify': lambda *a: {'private_version':'r-test','source_fingerprint':'same'},
                 'verify_archive': lambda archive: None}):
@@ -200,7 +200,7 @@ class TaskState(unittest.TestCase):
 
     def test_changed_sources_block_publication_after_assembly(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(build, 'TOP', Path(folder)), \
-             patch.object(build.os, 'geteuid', return_value=0), patch.object(build, 'input_check'), \
+             patch.object(build.os, 'geteuid', return_value=0), patch.object(build, 'input_check', return_value=False), \
              patch.object(build, 'verify_archive'):
             identify = unittest.mock.Mock(side_effect=[
                 {'private_version':'r-test','source_fingerprint':'before'},
@@ -233,7 +233,7 @@ class TaskState(unittest.TestCase):
             root = Path(folder); workspace = root / 'native'
             with patch.object(build.runpy, 'run_path', return_value={
                 'identify': lambda *a: {'private_version':'r-test','source_fingerprint':'same'}}), \
-                 patch.object(build, 'input_check'), patch.object(build.os, 'geteuid', return_value=0):
+                 patch.object(build, 'input_check', return_value=False), patch.object(build.os, 'geteuid', return_value=0):
                 task = build.Task(workspace, 'fixture')
                 def fail(*args, **kwargs):raise RuntimeError('assembler failed')
                 with patch.object(task, 'run', side_effect=fail):

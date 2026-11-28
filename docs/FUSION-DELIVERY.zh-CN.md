@@ -4,7 +4,7 @@
 
 ## 模块
 
-- 共享安装器负责原生入口、设备识别、包校验、写入前预检和恢复记录。Windows、Apple Silicon Mac 和 Android 共用同一份后端源码。
+- 共享安装器负责设备识别、包校验、写入前预检和恢复记录。默认发行包包含 Windows x64 安装器和 Linux 命令行入口。Apple Silicon macOS 和 Android 原生安装器由完整发行选项启用，三端共用后端源码。
 - MU300 构建通过 Linux 6.18.54 生成通用启动载荷。安装器从目标机收集原厂 Android 的启动镜像、启动控制块、SC2355 配置和基带运行文件。TF 和内置分区使用同一份经过核验的私有暂存文件。
 - U30 Pro 和 F50 Pro 使用 Linux 6.12.94。两款共用已编译内核和只读依赖缓存，分别准备根文件系统。设备的三个启动容器、DTB、基带 XML 和 AIC8800 固件在安装期验证。F50 Pro 的卡位映射及初始化仍走原生适配器。
 - 本版提供全新安装、指定已有 OpenWrt 独立分区重装、可验证的断点续装。重装按确认的范围替换 OpenWrt 文件系统及其配置。升级与 OTA 留到建立这一版可刷基线后处理。
@@ -21,7 +21,9 @@ sudo apt-get install -y git python3 python3-venv build-essential clang llvm lld 
 sudo update-binfmts --enable qemu-aarch64
 ```
 
-三种安装器需要使用当前 Git 子模块源码重新生成。Windows x64 和 Apple Silicon Mac 在各自宿主运行 `python build.py`。Android 入口为 `python build-android.py`，需要 Python 3.13、Android SDK/NDK、JDK 和单独保管的正式签名配置。三个产物目录分别是 `windows`、`macos-arm64` 和 `android`，集中登记在 `<workspace>/artifacts/openwrt-tools/<子模块提交前7位>/`。也可设置 `OPENWRT_GUI_ARTIFACT`、`OPENWRT_GUI_MACOS_ARTIFACT` 和 `OPENWRT_GUI_ANDROID_ARTIFACT` 并用 `sudo --preserve-env` 传入这三个变量。平台依赖及 Android 完整签名命令见 [共享安装器构建说明](../installer/docs/BUILD.zh-CN.md)。
+默认发行只要求用当前 Git 子模块源码在 Windows x64 运行 `python build.py`，产物登记到 `<workspace>/artifacts/openwrt-tools/<子模块提交前7位>/windows`。也可通过 `OPENWRT_GUI_ARTIFACT` 显式登记，使用 `sudo --preserve-env=OPENWRT_GUI_ARTIFACT` 传入。
+
+使用 `--all-installers` 恢复三端组包。Apple Silicon macOS 在对应构建机运行 `python build.py`。Android 入口为 `python build-android.py`，需要 Python 3.13、Android SDK/NDK、JDK 和发布签名。对应产物登记到同一子模块版本下的 `macos-arm64` 和 `android`，或显式设置 `OPENWRT_GUI_MACOS_ARTIFACT` 和 `OPENWRT_GUI_ANDROID_ARTIFACT`。平台依赖见 [共享安装器构建说明](../installer/docs/BUILD.zh-CN.md)。
 
 如果安装器提交还在本机，可用 Git bundle 把同一提交带到各原生宿主。先在 Fusion 仓库创建 bundle，再在各宿主从收到的文件检出。`git rev-parse HEAD` 应与 Fusion 的 `git submodule status` 一致。
 
@@ -31,15 +33,16 @@ git -C installer bundle create "$PWD/out/fusion-installer.bundle" codex/fusion-i
 git clone --branch codex/fusion-install-v3 fusion-installer.bundle fusion-installer
 ```
 
-在源码根目录运行。两平台入口按同一份源码提交出包，最终 ZIP 和 SHA-256 位于 `release/`。
+在 Linux x86_64 源码根目录执行。可以在 Windows 安装器准备好之前先编译，准备完成后使用相同源码提交和工作区组包。最终 ZIP 和 SHA-256 位于 `release/`。
 
 ```sh
 git submodule update --init --recursive
 fusion_workspace="$PWD/out/fusion-build-workspace"
-sudo python3 tools/fusion-build.py build --workspace "$fusion_workspace" --jobs 4
+sudo python3 tools/fusion-build.py build --workspace "$fusion_workspace" --jobs 4 --compile-only
+sudo python3 tools/fusion-build.py build --workspace "$fusion_workspace" --package-only
 ```
 
-已有三个同一源码提交的、通过原生校验的完整 ZIP 时，可按 [整合说明](FUSION-INTEGRATED.zh-CN.md) 中的 `bundle` 命令重新组装外层发布包。
+已登记所需安装器时，可以省略两个阶段选项，一次完成编译和组包。已有三款同一源码提交的内层安装 ZIP 时，可用 `bundle` 组装外层包，Windows 版使用 `bundle --windows-only`。见 [整合说明](FUSION-INTEGRATED.zh-CN.md)。
 
 ## 离线验证
 
@@ -68,7 +71,7 @@ rm -f "$test_binary"
 ## 统一上机验收
 
 1. 在原厂 Android 留存当前槽、设备型号、分区布局和起始容量。备份需要保留的 OpenWrt 配置与插件数据。每台设备选择自己的文件，保存设备指纹和备份校验。
-2. 从 Windows、macOS 或 Android 原生安装入口打开通用 ZIP。校验型号、目标磁盘和容量。分别验证单设备、两台在线设备、无线 ADB 及未授权 ADB 的处理。
+2. 从 Windows 原生安装入口打开通用 ZIP，或从 Linux 运行 `python3 Fusion-Install.py`。使用完整发行选项出包时也验收 macOS 和 Android 原生入口。校验型号、目标磁盘和容量。分别验证单设备、两台在线设备、无线 ADB 及未授权 ADB 的处理。
 3. 首先用可替换的 TF 卡验证对应产品。先用缺失或不可读取的原厂输入验证安装中止，比较 GPT、boot 和 misc 的前后读数。恢复正常输入后再运行实际写入，在安装日志中核对写入和回读。
 4. 在独立的 OpenWrt 分区测试首次安装及重装。重装前导出所需配置，核对确认页只指向已有 OpenWrt 区域。观察 OpenWrt 首次启动、Wi‑Fi、USB 网络、卡位和持久配置。核对 Android 数据及原槽可启动。
 5. 用可恢复的测试方法中断各个阶段。校验错机、错槽、变更 Android 构建、改包及改变分区边界会中止。验证已回读确认的 OpenWrt 根写入可从原事务继续，尚未确认的写入需要人工检查恢复记录。

@@ -47,9 +47,12 @@ class UniversalBundle(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
 
-    def fixture(self, profile, commit=COMMIT, extra=None, label=None):
+    def fixture(self, profile, commit=COMMIT, extra=None, label=None, *, windows=False):
         path = self.root / f'{label or profile}.zip'
-        adb = {name: f'ADB {name}'.encode() for name in BUNDLE['ADB_FILES'] + BUNDLE['NATIVE_FILES']}
+        names = BUNDLE['ADB_FILES'] + BUNDLE['NATIVE_FILES']
+        if windows:
+            names = INSTALL['HOST_ADB']['win32'] + ('OpenWrt-Installer.exe', 'tools/backend/openwrt-backend.exe')
+        adb = {name: f'ADB {name}'.encode() for name in names}
         meta = {'desktop': {name: hashlib.sha256(data).hexdigest() for name, data in adb.items()}}
         if profile != 'mu300':
             meta.update(platform='u30pro', product=profile)
@@ -123,6 +126,22 @@ esac
         self.assertEqual(retained.read_bytes(), path.read_bytes())
         self.assertFalse(transfer.exists())
         self.assertFalse((directory / 'packages').exists())
+
+    def test_windows_bundle_omits_native_mac_and_android_from_every_layer(self):
+        inputs = {target: self.fixture(target, windows=True) for target in BUNDLE['TARGETS']}
+        output = self.root/'windows.zip'
+        BUNDLE['assemble'](inputs, output, VERSION, lambda *_: None, windows_only=True)
+        with ZipFile(output) as archive:
+            catalog = json.loads(archive.read('fusion-bundle.json'))
+            self.assertEqual(catalog['installer_set'], 'windows')
+            self.assertEqual(set(catalog['adb']), set(INSTALL['HOST_ADB']['win32']))
+            self.assertIn('OpenWrt-Installer.exe', archive.namelist())
+            for name in ('OpenWrt-Tools.apk', 'OpenWrt-Installer-macOS.command'):
+                self.assertNotIn(name, archive.namelist())
+                self.assertNotIn(name.encode(), archive.read('START-HERE.md'))
+        inputs['f50pro'] = self.fixture('f50pro', label='mixed-edition')
+        with self.assertRaisesRegex(ValueError, 'excluded native installer'):
+            BUNDLE['assemble'](inputs, self.root/'invalid.zip', VERSION, lambda *_: None, windows_only=True)
 
     def test_rejects_mixed_builds_swapped_products_and_traversal(self):
         outputs = self.root / 'release.zip'

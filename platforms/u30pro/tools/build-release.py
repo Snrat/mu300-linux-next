@@ -22,13 +22,15 @@ TOP = Path(__file__).resolve().parents[1]
 sys.dont_write_bytecode = True
 
 
-def verify_archive(path, require_diff=False, require_android=False):
+def verify_archive(path, require_diff=False, require_android=False, *, windows_only=False):
     with zipfile.ZipFile(path) as archive:
         if require_android:
             runpy.run_path(str(TOP/'installer/package_android.py'))['verify_archive'](archive)
         names = archive.namelist()
         if len(names) != len(set(names)) or archive.testzip():
             raise ValueError('ZIP duplicate entries or CRC failure: ' + str(path))
+        if windows_only:
+            runpy.run_path(str(TOP/'installer/package_gui.py'))['verify_windows_members'](names)
         manifest = json.loads(archive.read('desktop/manifest.json'))
         shared_root = manifest['magisk_layout']['mu300-openwrt.tar.gz']
         boot_spec = runpy.run_path(str(TOP/'installer/backend/boot_payload.py'))
@@ -63,9 +65,12 @@ def verify_archive(path, require_diff=False, require_android=False):
                 raise ValueError('ZIP checksum mismatch: ' + name)
         if require_diff:
             tool=json.loads(archive.read('diff-tool.json'))
-            required={'OpenWrt-Diff-Studio.exe','OpenWrt-Diff-Studio.py',
-                      'OpenWrt-Diff-Studio.app/Contents/MacOS/openwrt-installer',
-                      'tools/backend/openwrt-backend.exe','tools/macos/backend/openwrt-backend'}
+            required={'OpenWrt-Diff-Studio.exe','OpenWrt-Diff-Studio.py','tools/backend/openwrt-backend.exe'}
+            if not windows_only:
+                required.update(('OpenWrt-Diff-Studio.app/Contents/MacOS/openwrt-installer',
+                                 'tools/macos/backend/openwrt-backend'))
+            elif tool.get('platform') != 'windows-x64':
+                raise ValueError('Wrong Diff Studio platform for Windows edition')
             if tool.get('protocol')!=1 or not required.issubset(tool.get('files',{})):
                 raise ValueError('Diff Studio entries/runtime missing')
             for name,wanted in tool['files'].items():
@@ -150,7 +155,7 @@ class Task:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('plan', 'check', 'bootstrap', 'build', 'run', 'status', 'package'))
+    parser.add_argument('action', choices=('plan', 'check', 'bootstrap', 'compile', 'build', 'run', 'status', 'package'))
     parser.add_argument('--profiles', nargs='+', choices=('all', 'u30pro-6.12', 'f50pro-6.12'), default=['u30pro-6.12'])
     parser.add_argument('--workspace', type=Path)
     parser.add_argument('--config', type=Path, default=Path(os.environ.get('U30PRO_BUILD_CONFIG', str(TOP/'tools/build-layout.json'))))

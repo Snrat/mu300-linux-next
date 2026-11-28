@@ -152,15 +152,17 @@ def input_check(common, rows):
     if Path(str(block) + '.sha256').read_text().split()[0] != digest(block):
         raise ValueError('block-mount input checksum mismatch')
     sys.path.insert(0, str(TOP / 'installer'))
-    from package_gui import sources, validate_artifact
+    from package_gui import sources, validate_artifact, windows_only
     source = sources()
-    for platform in ('windows-x64', 'macos-arm64'):
+    windows = windows_only()
+    for platform in (('windows-x64',) if windows else ('windows-x64', 'macos-arm64')):
         validate_artifact(installer_artifact(platform), platform, source)
     check = runpy.run_path(str(TOP / 'upstream/check-container-support.py'))['check']
     for model, row in rows.items():
         release = check(row['kernel'])
         if not release.startswith(model.removeprefix('mu300-') + '.'):
             raise ValueError('Wrong kernel model: ' + model + ': ' + release)
+    return windows
 
 
 def digest(path):
@@ -171,13 +173,15 @@ def digest(path):
     return h.hexdigest()
 
 
-def verify_archive(path, require_diff=False, require_android=False):
+def verify_archive(path, require_diff=False, require_android=False, *, windows_only=False):
     with zipfile.ZipFile(path) as archive:
         if require_android:
             runpy.run_path(str(TOP/'installer/package_android.py'))['verify_archive'](archive)
         names = archive.namelist()
         if len(names) != len(set(names)) or archive.testzip():
             raise ValueError('ZIP duplicate entries or CRC failure: ' + str(path))
+        if windows_only:
+            runpy.run_path(str(TOP/'installer/package_gui.py'))['verify_windows_members'](names)
         manifest = json.loads(archive.read('desktop/manifest.json'))
         shared_root = manifest['magisk_layout']['mu300-openwrt.tar.gz']
         boot_spec = runpy.run_path(str(TOP/'installer/backend/boot_payload.py'))
@@ -212,9 +216,12 @@ def verify_archive(path, require_diff=False, require_android=False):
                 raise ValueError('ZIP checksum mismatch: ' + name)
         if require_diff:
             tool=json.loads(archive.read('diff-tool.json'))
-            required={'OpenWrt-Diff-Studio.exe','OpenWrt-Diff-Studio.py',
-                      'OpenWrt-Diff-Studio.app/Contents/MacOS/openwrt-installer',
-                      'tools/backend/openwrt-backend.exe','tools/macos/backend/openwrt-backend'}
+            required={'OpenWrt-Diff-Studio.exe','OpenWrt-Diff-Studio.py','tools/backend/openwrt-backend.exe'}
+            if not windows_only:
+                required.update(('OpenWrt-Diff-Studio.app/Contents/MacOS/openwrt-installer',
+                                 'tools/macos/backend/openwrt-backend'))
+            elif tool.get('platform') != 'windows-x64':
+                raise ValueError('Wrong Diff Studio platform for Windows edition')
             if tool.get('protocol')!=1 or not required.issubset(tool.get('files',{})):
                 raise ValueError('Diff Studio entries/runtime missing')
             for name,wanted in tool['files'].items():
@@ -263,7 +270,7 @@ class Task:
 
 
 def package(task, common, rows):
-    input_check(common, rows)  # All models and both GUI platforms before copying rootfs.
+    windows = input_check(common, rows)
     for model in rows:
         if stage_path(task.workspace, model).exists():
             raise ValueError('Prior staging retained; inspect it then run clean-staging: ' + model)
@@ -291,7 +298,7 @@ def package(task, common, rows):
                'UNISOC_WIFI_APKS': str(common['wifi_apks']),
                'UNISOC_BLOCK_APK': str(common['block_apk'])}
         task.run(model + '-package', ['sh', TOP / 'tools/build-openwrt-tf-magisk.sh', archive], extra_env=env)
-        verify_archive(archive, require_diff=True,require_android=True)
+        verify_archive(archive, require_diff=True, require_android=not windows, windows_only=windows)
         release = json.loads((assembly / ('release-' + env['MU300_KERNEL'] + '.json')).read_text())
         target = pending / (release['package_name'] + '.zip')
         shutil.copyfile(archive, target)

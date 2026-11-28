@@ -2,7 +2,7 @@
   "format": 1,
   "openwrt": "25.12.5",
   "kernel": "6.12.94",
-  "installer_commit": "0979fc272d153c1b8e13347e803d4373b12471e3",
+  "installer_commit": "8ba2fbe58dbf24ff59cbd11f07593ef618f2a7f6",
   "assets": {
     "kernel": {
       "url": "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.12.94.tar.xz",

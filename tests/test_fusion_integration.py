@@ -57,23 +57,59 @@ class FusionBuild(unittest.TestCase):
                     self.assertEqual((tree, script), (pro, 'tools/build-release.py'))
                     (tree / 'release/u30pro-openwrt-new.zip').touch()
                     (tree / 'release/f50pro-openwrt-new.zip').touch()
+                elif action == 'package':
+                    self.assertEqual((tree, script), (root, 'tools/build-release.py'))
+                    (root / 'release/mu300-openwrt-new.zip').touch()
                 else:
                     self.assertEqual((tree, script), (root, 'tools/fusion-build.py'))
-                    self.assertEqual([path.name for path in args[1::2]], [
+                    self.assertEqual(args[0], '--windows-only')
+                    self.assertEqual([path.name for path in args[2::2]], [
                         'mu300-openwrt-new.zip', 'u30pro-openwrt-new.zip', 'f50pro-openwrt-new.zip'])
 
             def build_mu300(work, env):
                 self.assertEqual(work, root / 'work')
                 self.assertEqual(env, native)
                 events.append('mu300')
-                (root / 'release/mu300-openwrt-new.zip').touch()
 
             with patch.dict(source['main'].__globals__, ROOT=root, PRO=pro, call=build_step,
-                            build_mu300=build_mu300, native_env=lambda _: native), \
+                            build_mu300=build_mu300, native_env=lambda work, windows: native), \
                     patch('shutil.which', return_value='/mock/docker'), patch('os.geteuid', return_value=0), \
                     patch('subprocess.check_output', return_value=''):
                 self.assertEqual(source['main'](['--workspace', str(root / 'work')]), 0)
-            self.assertEqual(events, ['build', 'mu300', 'bundle'])
+            self.assertEqual(events, ['build', 'mu300', 'package', 'bundle'])
+
+    def test_compile_continues_without_installers_and_binds_package_to_revision(self):
+        source = runpy.run_path(str(ROOT/'tools/fusion-source-build.py'))
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            revision = 'a' * 40
+            events = []
+
+            def run(tree, python, script, action, *args, env):
+                events.append(action)
+
+            def native_env(workspace, windows):
+                self.assertEqual(events, ['compile', 'mu300'])
+                self.assertEqual(workspace, work)
+                self.assertFalse(windows)
+                return {'OPENWRT_INSTALLER_SET': 'all'}
+
+            with patch.dict(source['main'].__globals__, clean_source_revision=lambda: revision,
+                            call=run, build_mu300=lambda *args: events.append('mu300'),
+                            native_env=native_env, outputs=lambda *args: work/'verified.zip'), \
+                    patch('shutil.which', return_value='/mock/docker'), patch('os.geteuid', return_value=0):
+                args = ['--workspace', str(work)]
+                self.assertEqual(source['main']([*args, '--compile-only']), 0)
+                self.assertEqual(events, ['compile', 'mu300'])
+                self.assertEqual(json.loads((work/'fusion-build/prepared-source.json').read_text()),
+                                 {'source_commit': revision})
+                self.assertEqual(source['main']([*args, '--package-only', '--all-installers']), 0)
+                self.assertEqual(events, ['compile', 'mu300', 'package', 'bundle'])
+                revision = 'b' * 40
+                errors = io.StringIO()
+                with contextlib.redirect_stderr(errors), self.assertRaises(SystemExit):
+                    source['main']([*args, '--package-only'])
+                self.assertIn('current source revision', errors.getvalue())
 
 
 class RelayAddress(unittest.TestCase):

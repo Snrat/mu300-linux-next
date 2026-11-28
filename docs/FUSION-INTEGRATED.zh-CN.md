@@ -43,7 +43,7 @@ python3 tools/fusion-build.py bundle \
   --f50pro-zip /path/to/f50pro.zip
 ```
 
-默认在 `release/` 输出通用 ZIP 和 SHA-256 校验文件。通用 ZIP 保留原有的三份原生载荷，体积约为三份 ZIP 之和。用户解压后按 `START-HERE.md` 启动同一个入口，该入口读取已授权的 Android ADB 设备身份，只解包匹配的安装器；连接多台时可传入 `--serial`。用 `--extract-only` 可以只校验和解包。Windows、Apple Silicon Mac 和 Android 可从原生应用选包。Linux 命令行入口需要 Python 3.11+ 和本机 ADB。安装器继续按机型检查及确认实际写入。
+默认在 `release/` 输出通用 ZIP 和 SHA-256 校验文件。通用 ZIP 保留三份机型载荷，体积约为三份 ZIP 之和。Windows 版用 `bundle --windows-only` 组包，附带 Windows 原生入口和 Linux Python 入口。完整组包附加 Apple Silicon Mac 和 Android 原生入口。用户解压后按 `START-HERE.md` 启动，入口读取已授权的 Android ADB 设备身份，只解包匹配的载荷。连接多台时可传入 `--serial`，用 `--extract-only` 可只校验和解包。Linux 命令行入口需要 Python 3.11+ 和本机 ADB。安装器继续按机型检查并确认实际写入。
 
 ## 提交与 PR
 
