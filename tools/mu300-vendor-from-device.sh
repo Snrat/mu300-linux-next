@@ -3,6 +3,21 @@
 set -eu
 R=${1:?rootfs destination required}
 OS=${2:-openwrt}
+# A generic install has already collected this device's payload before any
+# storage write. Refuse a changed/missing stage instead of reading another copy.
+have_stage=0
+if [ -n "${MU300_VENDOR_STAGE:-}" ]; then
+    [ "$OS" = openwrt ] || exit 2
+    [ -d "$MU300_VENDOR_STAGE" ]
+    manifest=$MU300_VENDOR_STAGE.sha256
+    [ "$(sha256sum "$manifest" | cut -d ' ' -f1)" = "${MU300_VENDOR_SHA:?}" ]
+    (cd "$MU300_VENDOR_STAGE" && sha256sum -c "$manifest" >/dev/null)
+    mkdir -p "$R"
+    cp -a "$MU300_VENDOR_STAGE/." "$R/"
+    (cd "$R" && sha256sum -c "$manifest" >/dev/null)
+    have_stage=1
+fi
+[ "$have_stage" = 0 ] || exit 0
 case $OS in openwrt) F=$R/lib/firmware ;; ubuntu) F=$R/usr/lib/firmware ;; *) exit 2 ;; esac
 mkdir -p "$F"
 for f in wcnmodem.bin gnssmodem.bin wifi_board_config.ini wifi_board_config_ab.ini \

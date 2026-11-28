@@ -43,13 +43,18 @@ class PublicInputs(unittest.TestCase):
             def load(path,*args,**kwargs):
                 if Path(path)==TOP/'openwrt/lpac-state.py':
                     return {'inspect':inspect}
+                if Path(path)==TOP/'openwrt/wifi-sae-state.py':
+                    return {'inspect':mock.Mock()}
+                if Path(path)==TOP/'tools/ble-decoder/build.py':
+                    return {'check':mock.Mock()}
                 return original(path,*args,**kwargs)
 
             # The unused default must not reject otherwise selected inputs.
             with mock.patch.object(runpy,'run_path',side_effect=load), \
                     self.assertRaisesRegex(FileNotFoundError,'Makefile'):
                 build['check_inputs']({'installer_artifacts':self.root/'unused',
-                                      'kernel_source':self.root,'lpac_apks':lpac})
+                                      'kernel_source':self.root,'lpac_apks':lpac,
+                                      'wifi_apks':self.root,'bluetooth_decoder':self.root})
             inspect.assert_called_once_with(lpac)
 
     def test_missing_explicit_native_input_cannot_use_an_available_default(self):
@@ -170,7 +175,7 @@ class PublicInputs(unittest.TestCase):
         for value in ('/mnt/d/', '/home/kano', 'd:/git', 'e5-linux', 'e5-openwrt-src', 'stock_capture', 'partition_reference'):
             self.assertNotIn(value, text)
         self.assertEqual(config['compiler']['kind'], 'toolchain')
-        self.assertEqual(config['installer_artifacts_kind'], 'published')
+        self.assertEqual(config['installer_artifacts_kind'], 'registered')
 
     def test_installer_cache_path_is_derived_from_the_single_version_pin(self):
         settings = runpy.run_path(str(TOP/'tools/build-settings.py'))['settings']
@@ -179,10 +184,7 @@ class PublicInputs(unittest.TestCase):
         self.assertEqual(Path(layout['installer_artifacts']).name, pin[:7])
         actual = subprocess.check_output(['git', '-C', str(TOP/'installer'), 'rev-parse', 'HEAD'], text=True).strip()
         self.assertEqual(pin, actual)
-        for platform, asset in (('windows-x64', 'installer_windows'), ('macos-arm64', 'installer_macos'), ('android-aarch64', 'installer_android')):
-            url = bootstrap.LOCK['assets'][asset]['url']
-            self.assertIn('/build-tools-'+pin[:7]+'/', url)
-            self.assertTrue(url.endswith('/installer-'+platform+'-'+pin[:7]+'.tar.gz'))
+        self.assertEqual(layout['installer_artifacts_kind'], 'registered')
 
     def test_public_lock_has_only_repository_files_or_anonymous_https_and_sha256(self):
         for name, entry in bootstrap.LOCK['assets'].items():
@@ -195,15 +197,14 @@ class PublicInputs(unittest.TestCase):
                     self.assertTrue(entry['url'].startswith('https://'))
                     self.assertNotIn('@', entry['url'])
 
-    def test_native_inputs_are_in_the_checkout_not_a_private_download(self):
+    def test_reference_samples_are_test_inputs_only(self):
         for name in ('native', 'native_manifest'):
             record = bootstrap.LOCK['assets'][name]
             with mock.patch.object(bootstrap.urllib.request, 'urlopen', side_effect=AssertionError('network access')):
                 source = bootstrap.repository_input(record)
             self.assertTrue(source.is_relative_to(TOP))
         config = json.loads((TOP/'tools/build-layout.json').read_text())
-        for key, name in (('input_archive', 'native'), ('input_manifest', 'native_manifest')):
-            self.assertEqual(config[key], '{repo}/'+bootstrap.LOCK['assets'][name]['path'])
+        self.assertTrue({'input_archive','input_manifest','boot_templates','board_bundle'}.isdisjoint(config))
 
     def test_repository_input_rejects_escape_corruption_and_stale_override(self):
         with mock.patch.object(bootstrap, 'TOP', self.root):

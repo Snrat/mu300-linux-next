@@ -35,6 +35,6 @@
 | [kanoqwq/u30pro_openwrt#5](https://github.com/kanoqwq/u30pro_openwrt/pull/5) | `d73775bf20` | 使用已有实现 | Pro 主线 9a58a0b8 已有首页入口、共享启动控制和管理页。 |
 | [kanoqwq/u30pro_openwrt#1](https://github.com/kanoqwq/u30pro_openwrt/pull/1) | `c7f56d3415` | 按平台保留 | Pro 默认沿用基础 APK 元数据和原生 Image／模块校验。 |
 
-共享安装器仍固定到 e59c3f3b。它的 Android 局域网权限处理已有对应实现，未引入 [openwrt-tools #7](https://github.com/kanoqwq/openwrt-tools/pull/7) 的重复初始化。
+整合基线使用共享安装器 e59c3f3b。它的 Android 局域网权限处理已有对应实现，未引入 [openwrt-tools #7](https://github.com/kanoqwq/openwrt-tools/pull/7) 的重复初始化。后续 Fusion 通用安装包由两处子模块一起固定到同一安装器源码提交，见 [交付说明](FUSION-DELIVERY.zh-CN.md)。
 
 这些状态描述源码集成。硬件相关的合入仍需在对应机型做完整组包、安装和回退验收。

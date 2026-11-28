@@ -33,7 +33,7 @@ class Layout(unittest.TestCase):
             common, rows = build.layout(TOP / 'tools/build-layout.json', workspace, build.PROFILES)
             self.assertEqual(set(rows), set(build.PROFILES))
             self.assertEqual(rows['mu300-7.2']['kernel'], workspace / 'kernels/mu300-7.2.8')
-            self.assertEqual(common['inputs'], TOP.parent / 'mu300-linux/work')
+            self.assertEqual(common['inputs'], workspace / 'artifacts/mu300-tools')
             self.assertFalse(workspace.exists())
 
     def test_missing_inputs_stop_before_any_copy(self):
@@ -168,7 +168,8 @@ class TaskState(unittest.TestCase):
     def package_inputs():
         return {'inputs': Path('/input'), 'desktop_tools': Path('/tools'),
                 'lpac_apks': Path('/lpac'), 'iwinfo_apks': Path('/iwinfo'),
-                'bluetooth_decoder':Path('/bluetooth-decoder')}
+                'bluetooth_decoder':Path('/bluetooth-decoder'),
+                'wifi_apks':Path('/wifi'), 'block_apk':Path('/block.apk')}
 
     def fake_assembly(self, task, model, args, extra_env=None):
         current = model.removesuffix('-package')
@@ -183,7 +184,7 @@ class TaskState(unittest.TestCase):
     def test_serial_success_cleans_only_staging_and_publishes_at_end(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(build, 'TOP', Path(folder)), \
              patch.object(build.os, 'geteuid', return_value=0), patch.object(build, 'input_check'), \
-             patch.object(build.runpy, 'run_path', return_value={
+             patch.object(build, 'verify_archive'), patch.object(build.runpy, 'run_path', return_value={
                 'identify': lambda *a: {'private_version':'r-test','source_fingerprint':'same'},
                 'verify_archive': lambda archive: None}):
             task = build.Task(Path(folder) / 'native', 'fixture')
@@ -199,7 +200,8 @@ class TaskState(unittest.TestCase):
 
     def test_changed_sources_block_publication_after_assembly(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(build, 'TOP', Path(folder)), \
-             patch.object(build.os, 'geteuid', return_value=0), patch.object(build, 'input_check'):
+             patch.object(build.os, 'geteuid', return_value=0), patch.object(build, 'input_check'), \
+             patch.object(build, 'verify_archive'):
             identify = unittest.mock.Mock(side_effect=[
                 {'private_version':'r-test','source_fingerprint':'before'},
                 {'private_version':'r-test','source_fingerprint':'after'}])

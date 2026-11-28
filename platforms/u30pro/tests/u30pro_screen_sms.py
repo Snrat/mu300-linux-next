@@ -1,13 +1,16 @@
 """Real native SMS navigation/layout plus the production feeder's scoped reads."""
 import os
 from pathlib import Path
+import runpy
+import shutil
 import subprocess
 import tempfile
 import unittest
 
 TOP=Path(__file__).resolve().parents[1]
 NATIVE=TOP/'devices/u30pro/native/tools'
-ROOT=Path('/home/kano/openwrt-build/package-work/u30pro-release/root')
+LAYOUT=runpy.run_path(str(TOP/'tools/build-settings.py'))['settings']()[2]
+ROOT=Path(LAYOUT['maintenance'])
 
 
 @unittest.skipUnless(os.name=='posix','native screen simulator')
@@ -101,7 +104,8 @@ int main(int argc,char **argv) {
                 self.assertEqual(r.returncode,0,r.stdout+r.stderr)
 
 
-@unittest.skipUnless(os.name=='posix' and ROOT.exists(),'prepared ARM64 target')
+@unittest.skipUnless(os.name=='posix' and ROOT.exists() and shutil.which('docker'),
+                     'Docker and prepared ARM64 target')
 class Feeder(unittest.TestCase):
     def test_real_feeder_marks_only_opened_card_and_counts_after_ack(self):
         src=(TOP/'devices/u30pro/overlay/usr/sbin/u30pro-ui-feed').read_text()
@@ -157,7 +161,7 @@ print('PASS real feeder: scoped read, backend-confirmed counts, full body, failu
         with tempfile.TemporaryDirectory(prefix='screen-sms-',dir=ROOT/'tmp') as directory:
             base=Path(directory);(base/'test.uc').write_text(program)
             r=subprocess.run(['docker','run','--rm','--platform','linux/arm64','-v',str(ROOT)+':/target',
-                '--entrypoint','/bin/sh','u30pro-rootfs:25.12.5','-ec',
+                '--entrypoint','/bin/sh',LAYOUT['rootfs_image'],'-ec',
                 'chroot /target /usr/bin/ucode /tmp/'+base.name+'/test.uc'],capture_output=True,text=True,timeout=30)
             self.assertEqual(r.returncode,0,r.stdout+r.stderr)
             self.assertIn('PASS real feeder',r.stdout)

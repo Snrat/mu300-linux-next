@@ -25,7 +25,7 @@ class BlockProbe(unittest.TestCase):
     def test_rootfs_requires_patched_package(self):
         source=(TOP/'openwrt/build-rootfs.sh').read_text()
         self.assertIn('sh "$TOP/openwrt/build-block-mount.sh"',source)
-        self.assertIn('apk add --allow-untrusted /in/block-mount-mu300.apk',source)
+        self.assertIn('apk_retry add --allow-untrusted /in/block-mount-mu300.apk',source)
         for name in ('build-openwrt-tf-magisk.sh','make-release.sh'):
             source=(TOP/'tools'/name).read_text()
             self.assertIn('./etc/mu300/block-mount.build-id ',source)

@@ -1,4 +1,4 @@
-# MU300 Fusion 0.1.0-preview.2
+# MU300 Fusion 0.1.0-preview.3
 
 一条源码集成分支，包含三个项目各自的源码和 Git 历史。
 
@@ -8,14 +8,14 @@
 | `platforms/u30pro/` | kanoqwq Pro 平台，U30 Pro／F50 Pro |
 | `upstream/dikeckaan/` | dikeckaan 的完整源码与待合并 PR 的集成结果，保留原构建入口，供单独对照 |
 
-根目录与 Pro 目录固定到同一个共享安装器提交。运行 `git submodule update --init --recursive` 取回两个入口引用的工具。各平台继续核验自己的镜像、驱动、启动容器和安装器。两边默认尝试 OpenWrt 5 次，保留现有显式设置。融合版升级使用对应的本地 OTA 包。
+根目录与 Pro 目录固定到同一个共享安装器提交。运行 `git submodule update --init --recursive` 取回两个入口引用的工具。各平台继续核验自己的镜像、驱动、启动容器和安装器。两边默认尝试 OpenWrt 5 次，保留现有显式设置。本版安装和重装使用格式 3 通用载荷。详见 [交付与验收](FUSION-DELIVERY.zh-CN.md)。
 
 ## 统一构建入口
 
 ```sh
 python3 tools/fusion-build.py plan
 python3 tools/fusion-build.py check --model 'U30 Air' --workspace /path/to/openwrt-build
-python3 tools/fusion-build.py package --model all --workspace /path/to/openwrt-build
+sudo python3 tools/fusion-build.py build --workspace /path/to/openwrt-build --jobs 4
 ```
 
 省略型号时处理所有目标。使用多个 `--model` 可选出一组目标；U30 Air 和 M3 会合并到同一次 MU300 打包。机型型号如 MU5352、MU5358 和 MU3356 可以直接传入。按 UMS9620 的 6.18 与 UMS9632 的 6.12 调用现有构建器。工作区输入与默认路径不同的，传入 `--mu300-config` 和／或 `--pro-config`。每个目标先通过原生检查，才开始依次组包。该入口使用已经登记的内核、驱动、软件包与安装器产物。准备这些输入时，请使用各平台原有的编译命令和校验流程。
@@ -28,7 +28,7 @@ python3 tools/fusion-build.py package --model all --workspace /path/to/openwrt-b
 |---|---|---|
 | 基础系统 | 官方 OpenWrt 25.12.5 `armsr/armv8` 根文件系统，加本项目的包和配置 | 同一官方根文件系统，加 Pro 板级工具和配置 |
 | Linux 内核 | kernel.org 的 6.18.54 源码，加 UMS9620 设备树、板级补丁及 SC2355 驱动 | kernel.org 的 6.12.94 源码，加 UMS9632 补丁和 AIC8800 SDIO 驱动。硬件适配有 `33333s/U30pro-openwrt` 的逐文件来源记录 |
-| 芯片固件与启动输入 | 构建输入和安装过程可使用受支持设备的原厂 Android 文件，例如从 `/odm/firmware`、`/vendor/firmware` 取适配需要的文件 | 构建使用仓库中锁定哈希的启动模板、AIC 固件和基带 XML；安装时用目标设备的原厂模板生成机型对应的启动容器 |
+| 芯片固件与启动输入 | 安装时从目标设备的当前 Android 槽读取原厂启动容器、基带和无线运行文件 | 安装时从目标设备核验 AIC 固件、基带 XML 和启动容器，并生成机型对应的 Linux 启动镜像 |
 
 对应入口见 [MU300 根文件系统](../openwrt/build-rootfs.sh)、[MU300 内核](../upstream/build.sh)、[MU300 原厂文件提取脚本](../tools/mu300-vendor-from-device.sh)、[Pro 构建输入](../platforms/u30pro/docs/BUILD.zh-CN.md)和 [Pro 硬件来源](../platforms/u30pro/docs/U30PRO-PORT.zh-CN.md)。
 
@@ -43,7 +43,7 @@ python3 tools/fusion-build.py bundle \
   --f50pro-zip /path/to/f50pro.zip
 ```
 
-默认在 `release/` 输出通用 ZIP 和 SHA-256 校验文件。通用 ZIP 保留原有的三份原生载荷，体积约为三份 ZIP 之和。用户解压后按 `START-HERE.md` 启动同一个入口，该入口读取已授权的 Android ADB 设备身份，只解包匹配的安装器；连接多台时可传入 `--serial`。用 `--extract-only` 可以只校验和解包。此入口需要 Python 3.11+，Linux 需要本机 ADB。安装器继续按机型检查和确认实际写入。已安装设备的本地 OTA 使用对应机型的内层固件。
+默认在 `release/` 输出通用 ZIP 和 SHA-256 校验文件。通用 ZIP 保留原有的三份原生载荷，体积约为三份 ZIP 之和。用户解压后按 `START-HERE.md` 启动同一个入口，该入口读取已授权的 Android ADB 设备身份，只解包匹配的安装器；连接多台时可传入 `--serial`。用 `--extract-only` 可以只校验和解包。Windows、Apple Silicon Mac 和 Android 可从原生应用选包。Linux 命令行入口需要 Python 3.11+ 和本机 ADB。安装器继续按机型检查及确认实际写入。
 
 ## 提交与 PR
 

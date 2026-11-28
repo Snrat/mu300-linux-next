@@ -219,6 +219,7 @@ class NativeBoot(unittest.TestCase):
         for name,data in android.original.items():self.assertEqual((android.parts/name).read_bytes(),data,name)
 
     @unittest.skipUnless(os.name=='posix','POSIX native write receipt')
+    @unittest.skipUnless(os.name=='posix' and shutil.which('busybox'),'POSIX regular-file flash fixture')
     def test_native_receipt_recovers_atomic_publication_gap_but_rejects_changed_plan(self):
         import sys
         from types import SimpleNamespace

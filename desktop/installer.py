@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import runpy
 import secrets
 import shlex
 import shutil
@@ -90,7 +91,8 @@ def public_rootfs(source,target):
 @contextmanager
 def payload_rootfs(root,tf=False):
     source=payload_file(root,'mu300-openwrt.tar.gz')
-    if tf:
+    marker = root/'desktop/manifest.json'
+    if tf or (marker.is_file() and json.loads(marker.read_text()).get('format') == 3):
         yield source
         return
     print('Preparing shared rootfs / 准备共享系统包，剔除构建机固件…',flush=True)
@@ -306,6 +308,9 @@ class Android:
             GUI.stage('transfer_install')
             return GUI.action(effect,lambda:self.run(body))
         script='#!/system/bin/sh\nset -eu\nP='+self.p+'\nT='+self.t+'\nBB='+self.bb+'\nexport MU300_PAYLOAD_DIR=$P MU300_INSTALL_TMP=$T MU300_BUSYBOX=$BB MU300_KEEP_PAYLOAD=1\nmkdir -p "$T/bin"\n"$BB" --install -s "$T/bin"\nexport PATH="$T/bin:$PATH"\n'+body+'\n'
+        if getattr(self, 'vendor_checksum', None):
+            # The rootfs/TF helper consumes the same verified private staging tree.
+            script=script.replace('mkdir -p "$T/bin"', 'export MU300_VENDOR_STAGE="$P/vendor" MU300_VENDOR_SHA='+self.vendor_checksum+'\nmkdir -p "$T/bin"', 1)
         p=self.put(script,'run.sh')
         result=self.shell(self.bb+' nsenter -t 1 -m '+self.bb+' sh '+p)
         print(result,end='');return result
@@ -437,7 +442,8 @@ def resume_payload_id(manifest):
     # Bind the transaction to actual system/boot content and filesystem tools.
     layout=manifest.get('magisk_layout',{})
     files={}
-    for name in ('boot-linux.img','mu300-openwrt.tar.gz','rootfs-critical.sha256','rootfs.requirements','busybox'):
+    boot_name = 'boot-components.bin' if manifest.get('format') == 3 else 'boot-linux.img'
+    for name in (boot_name,'mu300-openwrt.tar.gz','rootfs-critical.sha256','rootfs.requirements','busybox'):
         h=manifest['magisk'].get(layout.get(name,name),'')
         if not re.fullmatch('[a-f0-9]{64}',h):raise ValueError('Incomplete resume payload metadata: '+name)
         files[name]=h
@@ -490,19 +496,57 @@ def load_resume(args,root,manifest,a,s):
     validate_resume_package(root,manifest,r,record)
     return record,r,geometry
 
-def boot(root,m,mode,live,slot,**kwargs):
-    return m.build(payload_file(root,'boot-linux.img').read_bytes(),root/'desktop/files/boot',mode,live,slot,**kwargs)
+def boot(root,m,mode,live,slot,android=None,**kwargs):
+    if android is not None and hasattr(android, 'generic_base'):
+        base = android.generic_base
+    else:
+        base = payload_file(root,'boot-linux.img').read_bytes()
+    return m.build(base,root/'desktop/files/boot',mode,live,slot,**kwargs)
+
+def prepare_generic(root, manifest, a, m, *, saved=None):
+    if manifest.get('format') != 3:
+        return
+    loader = runpy.run_path(str(root/'desktop/device-payload.py'))
+    live = loader['prepare'](root, a, manifest, payload_file)
+    if saved is not None:
+        loader['verify_identity'](saved.get('vendor_identity'), a.vendor_identity)
+    approved = GUI.ctx.record.get('generic_device') if GUI else None
+    if approved is not None:
+        loader['verify_identity'](approved, a.vendor_identity)
+    if a.shell('blockdev --getsize64 /dev/block/by-name/boot_'+a.linux).strip() != str(len(a.generic_base)):
+        raise ValueError('Linux boot partition size differs from the verified stock template')
+    boot(root, m, 'part', live, a.slot, android=a)
+    if GUI and approved is None:
+        GUI.ctx.record['generic_device'] = a.vendor_identity
+        GUI.ctx.store.save(GUI.ctx.record)
+
 
 def check_boot(root):
     # Exercise the real packaged repacker, including in a frozen Windows EXE.
     # Synthetic A/B data stays entirely on the computer; no ADB/SSH is used.
-    m=module(root);source=payload_file(root,'boot-linux.img').read_bytes()
+    m=module(root)
+    manifest = json.loads((root/'desktop/manifest.json').read_text())
+    generic = manifest.get('format') == 3
+    if generic:
+        codec = runpy.run_path(str(root/'desktop/boot-runtime.py'))
+        payload = payload_file(root,'boot-components.bin').read_bytes()
+        template = bytearray(64 << 20)
+        template[:8] = b'ANDROID!'
+        struct.pack_into('<I', template, 40, 4)
+        template[-64:-60] = b'AVBf'
+        struct.pack_into('>QQQ', template, len(template)-52, 4096, 4096, 64)
+        source = codec['generic_image'](bytes(template),payload)
+    else:
+        source = payload_file(root,'boot-linux.img').read_bytes()
     kernel_size=struct.unpack_from('<I',source,8)[0]
     for slot,mode in (('a','sd'),('b','install-part')):
         bc=bytearray(32);bc[:4]=('_'+slot).encode()+b'\0\0';bc[4:8]=b'BCAB';bc[8]=1;bc[9]=2
         bc[12],bc[14]=(0x9f,0x1e) if slot=='a' else (0x1e,0x9f)
         bc[28:]=struct.pack('<I',zlib.crc32(bc[:28]))
-        image=boot(root,m,mode,bytes(bc),slot)
+        if generic:
+            image=m.build(source,root/'desktop/files/boot',mode,bytes(bc),slot)
+        else:
+            image=boot(root,m,mode,bytes(bc),slot)
         if image[4096:4096+kernel_size]!=source[4096:4096+kernel_size] or image[44:55]!=b'loglevel=5\0':
             raise ValueError('Desktop boot changed kernel or Linux sentinel')
         print('Desktop boot build verified:',mode,'Android slot',slot,'(no device writes)')
@@ -515,6 +559,8 @@ def install(args,root,manifest):
         control=importlib.util.module_from_spec(helper);helper.loader.exec_module(control)
         return control.boot_installed_mu300(globals(),a,root)
     s=a.storage()
+    if not args.resume:
+        prepare_generic(root, manifest, a, m)
     if args.tf:
         sd=a.shell('if [ -b /dev/block/mmcblk1p1 ]; then echo /dev/block/mmcblk1p1; elif [ -b /dev/block/mmcblk1 ]; then echo /dev/block/mmcblk1; fi').strip()
         if not sd:raise ValueError('No TF card found; choose an internal-storage method instead')
@@ -533,7 +579,7 @@ def install(args,root,manifest):
         private=original.replace(needle,hook+needle)
         a.put(private,'android-install.sh')
         live=a.live()
-        private_boot=boot(root,m,'sd',live,a.slot)
+        private_boot=boot(root,m,'sd',live,a.slot,android=a)
         a.put(private_boot,'boot-linux.img')
         a.put(hashlib.sha256(private_boot).hexdigest()+'\n','boot-linux.sha256')
         replacements={'android-install.sh':hashlib.sha256(private.encode()).hexdigest(),
@@ -541,6 +587,8 @@ def install(args,root,manifest):
                       'android-bootchain.sh':digest(root/'desktop/android-bootchain.sh'),
                       'bootchain.sh':digest(root/'desktop/bootchain.sh')}
         payload=payload_file(root,'payload.sha256').read_text()
+        if manifest.get('format') == 3:
+            payload=re.sub(r'^(.*?)  boot-components\.bin$',r'\1  boot-linux.img',payload,flags=re.M)
         for name,checksum in replacements.items():
             payload=re.sub(r'^[a-f0-9]{64}(\s+\*?'+re.escape(name)+r')$',lambda match:checksum+match[1],payload,flags=re.M)
         a.put(payload,'payload.sha256')
@@ -552,6 +600,7 @@ def install(args,root,manifest):
     base=Path(args.backup_dir).expanduser()
     if args.resume:
         record,r,geom=load_resume(args,root,manifest,a,s)
+        prepare_generic(root,manifest,a,m,saved=r)
         confirm('Resume installation into the prepared OpenWrt partition / 继续安装到已准备的 OpenWrt 分区。')
         bind_resume_package(root,manifest,r,record)
         a.prepare_payload(root)
@@ -562,6 +611,9 @@ def install(args,root,manifest):
         capacity=int(a.shell('cat /sys/class/block/'+node+'/size').strip())
         if GUI:GUI.validate_plan(node,capacity=capacity*512)
         confirm('Reinstall erases only the existing OpenWrt partition, including its settings / 会清空原 OpenWrt 分区及设置。')
+        if not GUI and not getattr(a,'native_backup',None):
+            directory=base/(time.strftime('%Y%m%d-%H%M%S')+'-'+s['CID'][-8:])
+            a.backup(directory,s)
         a.prepare_payload(root)
         return direct_write(a,root,m,manifest,s,capacity)
     # A new partition in a GPT gap never needs to access the encrypted raw
@@ -600,7 +652,7 @@ def install(args,root,manifest):
         a.prepare_payload(root)
         a.put(settings(args,size,'data-image',manifest['kernel']),'desktop-settings.env')
         a.run('"$BB" sh "$P/android-image.sh"',**({'effect':'root-image-write'} if GUI else {}))
-        live=a.live();a.flash(boot(root,m,'data-image',live,a.slot),m.boot_control(live,a.slot))
+        live=a.live();a.flash(boot(root,m,'data-image',live,a.slot,android=a),m.boot_control(live,a.slot))
         return Outcome('success','Userdata image and boot verified / userdata 镜像和启动镜像已安装并校验。','Reboot the device manually / 请手动重启设备。')
     if s['START']%2048:raise ValueError('userdata starts at an unsupported unaligned sector')
     target,need=allocation(s['SIZE'],size)
@@ -618,9 +670,11 @@ def install(args,root,manifest):
         aa=bytearray(live);aa[:4]=('_'+a.slot).encode()+b'\0\0';aa[12],aa[14]=(0x9f,0x1e) if a.slot=='a' else (0x1e,0x9f);aa[28:]=struct.pack('<I',zlib.crc32(aa[:28]))
         request=':'.join(map(str,(token,s['CID'],s['NODE'],s['START'],s['SIZE'],target,need,bytes(aa).hex())))
         r={'format':1,'state':'prepared-request','serial':a.serial,'android_slot':a.slot,'storage':s,'target':target,'need':need,'token':token,'package':digest(root/'desktop/manifest.json')}
+        if manifest.get('format') == 3:
+            r['vendor_identity'] = a.vendor_identity
         bind_resume_package(root,manifest,r,backup/'transaction.json')
         a.prepare_payload(root,with_rootfs=False)
-        a.flash(boot(root,m,'prepare',live,a.slot,prepare=request),m.boot_control(live,a.slot))
+        a.flash(boot(root,m,'prepare',live,a.slot,android=a,prepare=request),m.boot_control(live,a.slot))
         print('Saved resume transaction / 续装记录:',backup/'transaction.json')
         print('Rebooting to offline partition preparation and stock recovery. Complete Android setup, USB debugging and su; then run resume-internal-install / 重置后重新启用 USB 调试和 root，运行续装入口。')
         print('First boot resizes offline and can take several minutes. Keep power connected; it reboots after resizing. / 首次开机离线缩容通常需数分钟，请勿断电；缩容完成后自动重启，原厂恢复出厂可能另有重启。')
@@ -633,7 +687,7 @@ def install(args,root,manifest):
     a.run('"$BB" sh "$P/android-image.sh"')
     a.run('printf "PART_MIB='+str(size)+'\\nDATA_MIB='+str(target//2048)+'\\nGROW_FS='+str(int(getattr(args,'grow_fs',True)))+'\\nFORMAT_DATA=0\\n" > /data/mu300linux/part-install.conf\nsync')
     identity=':'.join(map(str,(s['CID'],s['NODE'],s['START'],s['SIZE'],target)))
-    a.flash(boot(root,m,'install-part',live,a.slot,identity=identity),m.boot_control(live,a.slot))
+    a.flash(boot(root,m,'install-part',live,a.slot,android=a,identity=identity),m.boot_control(live,a.slot))
     print('Offline shrink/install starts after reboot; progress at http://192.168.77.1:8089/progress.txt. / 重启后开始离线安装。')
     print('First boot may take several minutes or longer; do not interrupt power. After installation it reboots once into OpenWrt. / 首次开机缩容安装通常需数分钟，数据多或闪存慢时更久；完成后自动重启一次进入 OpenWrt，请勿中断。')
     a.reboot()
@@ -648,7 +702,7 @@ def direct_write(a,root,m,manifest,s,sectors,record=None,r=None):
         a.run('"$BB" sh "$P/android-image.sh"')
         checksum=a.shell('sha256sum '+a.t+'/openwrt.ext4.new').split()[0]
         a.run('"$BB" sh "$P/android-write-part.sh" /dev/block/'+node+' '+s['CID']+' '+str(sectors)+' '+checksum,**({'effect':'root-part-write'} if GUI else {}))
-    live=a.live();a.flash(boot(root,m,'part',live,a.slot),m.boot_control(live,a.slot))
+    live=a.live();a.flash(boot(root,m,'part',live,a.slot,android=a),m.boot_control(live,a.slot))
     if record:r['state']='installed';transaction(record,r)
     return Outcome('success',f'Independent partition installed and verified: {sectors/2097152:.2f} GiB / 独立分区已安装、扩容并校验。',
                    'Reboot the device manually / 请手动重启设备。')
@@ -670,7 +724,7 @@ def free_write(a,root,m,manifest,s,space,offset,sectors):
     if a.read(f'dd if={disk} bs=512 count={space["front"]} 2>/dev/null')!=first or a.read(
             f'dd if={disk} bs=512 skip={space["tail"]} count={s["DISK_SIZE"]-space["tail"]} 2>/dev/null')!=last:
         raise ValueError('GPT readback failed; boot selection was not changed')
-    live=a.live();a.flash(boot(root,m,'part',live,a.slot),m.boot_control(live,a.slot))
+    live=a.live();a.flash(boot(root,m,'part',live,a.slot,android=a),m.boot_control(live,a.slot))
     return Outcome('success',f'Installed in unallocated internal storage: {sectors/2097152:.2f} GiB; Android preserved / 未分配空间安装完成，Android 数据保留。',
                    'Reboot the device manually; the new partition appears after reboot / 手动重启后新分区生效。')
 
@@ -788,7 +842,9 @@ def main(argv=None):
         selected=input('Choose / 选择 [1]: ').strip() or '1'
         if selected not in tuple(map(str,range(1,8))):raise ValueError('Invalid menu choice')
         setattr(args,choices[int(selected)-1],True)
-    if args.update:return update(args,root)
+    if args.update:
+        if manifest.get('format') == 3:raise ValueError('Use the Reinstall entry for this Fusion release')
+        return update(args,root)
     return install(args,root,manifest)
 
 if __name__=='__main__':

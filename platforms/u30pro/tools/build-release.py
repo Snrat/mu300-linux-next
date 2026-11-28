@@ -31,9 +31,19 @@ def verify_archive(path, require_diff=False, require_android=False):
             raise ValueError('ZIP duplicate entries or CRC failure: ' + str(path))
         manifest = json.loads(archive.read('desktop/manifest.json'))
         shared_root = manifest['magisk_layout']['mu300-openwrt.tar.gz']
-        shared_boot = manifest['magisk_layout']['boot-linux.img']
+        boot_spec = runpy.run_path(str(TOP/'installer/backend/boot_payload.py'))
+        shared_boot = boot_spec['boot_member'](manifest)
+        if manifest.get('format') == 3:
+            if any(n.endswith('boot-linux.img') for n in names):
+                raise ValueError('Generic release contains a pre-bound Android boot image')
+            codec = runpy.run_path(str(TOP/'installer/runtime/luci-app-unisoc-ota/root/usr/lib/unisoc-ota/boot.py'))
+            if archive.getinfo(shared_boot).file_size >= 48 << 20:
+                raise ValueError('Generic boot payload is oversized')
+            codec['generic_parts'](archive.read(shared_boot))
+            with archive.open(shared_root) as stream:
+                boot_spec['audit_public_rootfs'](stream)
         if (names.count(shared_root) != 1 or names.count(shared_boot) != 1
-                or sum(n.endswith('boot-linux.img') for n in names) != 1
+                or sum(n.endswith(('boot-linux.img', 'boot-components.bin')) for n in names) != 1
                 or sum(n.endswith(('openwrt.ext4.gz', 'rootfs.tar.gz', 'mu300-openwrt.tar.gz'))
                        for n in names) != 1):
             raise ValueError('Expected one boot and one system image')

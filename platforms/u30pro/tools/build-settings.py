@@ -6,7 +6,7 @@ from pathlib import Path
 TOP = Path(__file__).resolve().parents[1]
 
 
-def settings(config=None, workspace=None):
+def settings(config=None, workspace=None, product=None):
     config = Path(config or os.environ.get('U30PRO_BUILD_CONFIG') or TOP/'tools/build-layout.json').resolve()
     data = json.loads(config.read_text())
     if 'extends' in data:
@@ -26,7 +26,10 @@ def settings(config=None, workspace=None):
     installer = lock['installer_commit']
     if len(installer) != 40 or any(c not in '0123456789abcdef' for c in installer):
         raise ValueError('Expected a full pinned installer commit')
-    values = {'repo': str(TOP), 'workspace': str(work),
+    product = product or os.environ.get('UMS9632_MODEL', 'u30pro')
+    if product not in ('u30pro','f50pro'):
+        raise ValueError('Unknown Pro product')
+    values = {'product': product, 'repo': str(TOP), 'workspace': str(work),
               'installer_commit': installer, 'installer_revision': installer[:7]}
     def expand(value):
         if isinstance(value, str):

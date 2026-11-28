@@ -83,12 +83,11 @@ def check_sources(profile=PROFILE):
             'local_adaptations': sorted(adaptations), 'hardware_verified': False}
 
 
-def load_layout(config, workspace=None):
+def load_layout(config, workspace=None, product=None):
     import runpy
-    _, workspace, data = runpy.run_path(str(TOP/'tools/build-settings.py'))['settings'](config, workspace)
+    _, workspace, data = runpy.run_path(str(TOP/'tools/build-settings.py'))['settings'](config, workspace, product)
     paths = {}
-    for key in ('kernel_source', 'kernel_objects', 'input_archive', 'input_manifest',
-                'boot_templates', 'busybox', 'at_transport',
+    for key in ('kernel_source', 'kernel_objects', 'busybox', 'at_transport',
                 'maintenance', 'theme', 'installer_artifacts', 'lpac_apks','wifi_apks','bluetooth_decoder'):
         path = Path(data[key]).expanduser()
         if not path.is_absolute():
@@ -126,24 +125,6 @@ def check_inputs(paths):
     version = [re.search(r'^' + key + r'\s*=\s*(\d+)\s*$', makefile, re.M) for key in ('VERSION', 'PATCHLEVEL', 'SUBLEVEL')]
     if not all(version) or '.'.join(m[1] for m in version) != '6.12.94':
         raise ValueError('Registered source is not U30 Pro Linux 6.12.94')
-    for name in ('boot.img', 'vendor_boot.img', 'init_boot.img', 'templates.json'):
-        if not (paths['boot_templates'] / name).is_file():
-            raise ValueError('Missing model-specific stock input: ' + name)
-    stock = read_json(paths['boot_templates'] / 'templates.json')
-    lock = read_json(TOP/'tools/public-inputs.lock.json')['assets']
-    if (stock.get('profile') != 'u30pro' or stock.get('device_bound') is not False or
-            stock.get('origin') != {'archive_sha256': lock['native']['sha256'],
-                                   'manifest_sha256': lock['native_manifest']['sha256']} or
-            sha(paths['input_manifest']) != lock['native_manifest']['sha256']):
-        raise ValueError('Boot templates differ from the pinned public input')
-    public_files = dict((line.split(None, 1)[1].lstrip('*'), line.split(None, 1)[0])
-                        for line in paths['input_manifest'].read_text().splitlines())
-    for name in ('boot', 'vendor_boot', 'init_boot'):
-        path = paths['boot_templates'] / (name + '.img')
-        record = stock.get('files', {}).get(path.name, {})
-        if (record.get('size') != path.stat().st_size or record.get('sha256') != sha(path) or
-                public_files.get(record.get('source')) != record.get('sha256')):
-            raise ValueError('Published boot template source/hash differs: ' + name)
     # Presence checks here are not an artifact-reuse receipt: changed kernel
     # sources still require Image plus complete matching modules to be rebuilt.
     # Availability is not a reuse receipt; package() still validates Image,
@@ -178,7 +159,7 @@ def dispatch_release(args, command, workspace, profiles, *, workspace_lock, task
         for profile in profiles:
             dispatch_release(args,command,workspace,[profile],workspace_lock=workspace_lock,task_type=task_type)
         return
-    _, paths = load_layout(args.config, workspace)
+    _, paths = load_layout(args.config, workspace, profiles[0].removesuffix('-6.12'))
     if args.action == 'status':
         status = TOP / 'out/build-state/latest.json'
         print(status.read_text(encoding='utf-8') if status.exists() else 'No U30 Pro build task has run')
@@ -209,7 +190,7 @@ def dispatch_release(args, command, workspace, profiles, *, workspace_lock, task
     with workspace_lock(workspace):
         task = task_type(workspace, args.label)
         try:
-            _, _, layout = runpy.run_path(str(TOP/'tools/build-settings.py'))['settings'](args.config, workspace)
+            _, _, layout = runpy.run_path(str(TOP/'tools/build-settings.py'))['settings'](args.config, workspace, profiles[0].removesuffix('-6.12'))
             task.run('command', command, {'U30PRO_BUILD_LOCKED': '1',
                 'U30PRO_BUILD_CONFIG': str(args.config.resolve()), 'U30PRO_WORKSPACE': str(workspace),
                 'UMS9632_MODEL': profiles[0].removesuffix('-6.12'),

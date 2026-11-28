@@ -87,9 +87,9 @@ URL=$BASEURL/$VER/targets/armsr/armv8
 
 # Stock block-mount probes /dev/sd* (including Unisoc diagnostic channels).
 # Build/install the patched APK before exposing LuCI's Mount Points page.
-BLOCK_APK=$TOP/work/block-mount-mu300.apk
+BLOCK_APK=${UNISOC_BLOCK_APK:-$TOP/work/block-mount-mu300.apk}
 sh "$TOP/openwrt/build-block-mount.sh" "$BLOCK_APK"
-WIFI_APKS="$TOP/work/wifi-sae"
+WIFI_APKS="${UNISOC_WIFI_APKS:-$TOP/work/wifi-sae}"
 UNISOC_WRT_VER="$VER" sh "$TOP/openwrt/build-hostapd.sh" "$WIFI_APKS"
 IWINFO_APKS=${UNISOC_IWINFO_APKS:-$TOP/work/iwinfo-ap-scan}
 sh "$TOP/openwrt/build-iwinfo-ap-scan.sh" "$IWINFO_APKS"
@@ -119,11 +119,12 @@ docker run --rm --platform linux/arm64 -v "$REGDB":/o ubuntu:26.04 sh -c \
   "apt-get update -qq >/dev/null && apt-get install -y -qq wireless-regdb >/dev/null && cp /usr/lib/firmware/regulatory.db /usr/lib/firmware/regulatory.db.p7s /o/"
 
 opt() { [ -e "$IN/$1" ] && echo "-v $IN/$1:/in/$2:ro" || true; }
+private_opt() { [ "${MU300_PUBLIC_PAYLOAD:-0}" = 1 ] || opt "$@"; }
 mainline_opt() { [ -e "$MAINLINE/$1" ] && echo "-v $MAINLINE/$1:/in/$2:ro" || true; }
 plugin_opt() { [ -n "$PLUGIN" ] && echo "-v $PLUGIN:/in/luci-plugin:ro" || true; }
 
 # The required input first, with a readable message: without it docker fails somewhere inside the build.
-ls "$IN/out/modules"/*.ko >/dev/null 2>&1 || {
+[ "${MU300_PUBLIC_PAYLOAD:-0}" = 1 ] || ls "$IN/out/modules"/*.ko >/dev/null 2>&1 || {
     echo "no kernel modules in $IN/out/modules - build them first (kernel/build-linux.sh), or point" >&2
     echo "MU300_INPUTS at the directory that has out/modules, firmware/ and android-subset/." >&2
     exit 1
@@ -148,10 +149,10 @@ docker run --rm --platform linux/arm64 \
   -v "$TOP/tools/ble-decoder":/in/ble-decoder-source:ro \
   -v "$BT_DECODER":/in/ble-decoder-artifacts:ro \
   -v "$TOP/openwrt/patches/wifi-scripts-no-dfs.patch":/in/wifi-scripts-no-dfs.patch:ro \
-  -v "$TOP/boot/module-order.txt":/in/module-order.txt:ro -v "$IN/out/modules":/in/modules:ro \
-  $(opt out/modules.builtin modules.builtin) $(opt out/modules.builtin.modinfo modules.builtin.modinfo) \
-  $(opt firmware firmware) $(opt android-subset android-subset) $(opt android-gpu-subset android-gpu-subset) \
-  $(opt tools/logdw/logdw logdw) $(opt tools/bt-init/mu300-bt-init bt-init) $(opt tools/keys/mu300-keys keys) $(opt tools/atd-io/mu300-atd-io atd-io) $(opt tools/gpu/cltest cltest) \
+  -v "$TOP/boot/module-order.txt":/in/module-order.txt:ro $(private_opt out/modules modules) \
+  $(private_opt out/modules.builtin modules.builtin) $(private_opt out/modules.builtin.modinfo modules.builtin.modinfo) \
+  $(private_opt firmware firmware) $(private_opt android-subset android-subset) $(private_opt android-gpu-subset android-gpu-subset) \
+  $(opt tools/logdw/logdw logdw) $(opt tools/bt-init/mu300-bt-init bt-init) $(opt tools/keys/mu300-keys keys) $(opt tools/atd-io/mu300-atd-io atd-io) $(private_opt tools/gpu/cltest cltest) \
   $(opt busybox busybox) $(mainline_opt modules mainline-modules) $(plugin_opt) -v "$ROOTFS_DIR":/out -v "$REGDB":/in/regdb:ro \
   $(mainline_opt modules.builtin mainline-modules.builtin) $(mainline_opt modules.builtin.modinfo mainline-modules.builtin.modinfo) \
   -v "$THEME_APK":/in/luci-theme-aurora.apk:ro \
@@ -187,8 +188,8 @@ apk_retry add dnsmasq-full iwinfo wireless-regdb iw-full bash ip-full coreutils-
     rpcd-mod-ucode ucode ucode-mod-fs ucode-mod-ubus ucode-mod-uci ucode-mod-uloop ucode-mod-nl80211 ucode-mod-rtnl ucode-mod-socket \
     i2c-tools gpiod-tools flock ttyd luci-app-ttyd luci-i18n-ttyd-zh-cn luci-i18n-ttyd-tr python3 python3-openssl \
     r8152-firmware bluez-daemon bluez-utils bluez-utils-extra dbus python3-cryptography python3-zeroconf >/dev/null
-grep -qx 'P:dnsmasq-full' /lib/apk/db/installed
-! grep -qx 'P:dnsmasq' /lib/apk/db/installed
+grep -qx "P:dnsmasq-full" /lib/apk/db/installed
+! grep -qx "P:dnsmasq" /lib/apk/db/installed
 apk_retry add --allow-untrusted /in/block-mount-mu300.apk >/dev/null
 apk_retry add --allow-untrusted /in/lpac/lpac-2.3.0-r1001.apk >/dev/null
 apk_retry add --allow-untrusted /in/luci-theme-aurora.apk >/dev/null
@@ -307,13 +308,16 @@ if [ -d /in/luci-plugin ]; then
     uci -c $R/etc/config commit luci
 fi
 mv $R/sbin/sysupgrade $R/sbin/sysupgrade.openwrt && mv $R/usr/libexec/mu300-sysupgrade $R/sbin/sysupgrade
-M=$R/lib/modules/$KREL; mkdir -p $M
-cp /in/modules/*.ko $M/          # ubox kmodloader expects the modules flat in /lib/modules/<release>/
-for f in modules.builtin modules.builtin.modinfo; do [ -e /in/$f ] && cp /in/$f $M/; done
+if [ -d /in/modules ]; then
+    M=$R/lib/modules/$KREL; mkdir -p $M
+    cp /in/modules/*.ko $M/
+    for f in modules.builtin modules.builtin.modinfo; do [ ! -e /in/$f ] || cp /in/$f $M/; done
+fi
 [ -d /in/firmware ] && { mkdir -p $R/lib/firmware; cp -a /in/firmware/. $R/lib/firmware/; }
 # tools shared with the Ubuntu image look under /usr/lib/firmware (mu300-bt-init, for one); OpenWrt keeps
 # firmware in /lib/firmware
 mkdir -p $R/usr/lib && ln -sfn ../../lib/firmware $R/usr/lib/firmware
+mkdir -p $R/lib/firmware
 cp /in/regdb/regulatory.db /in/regdb/regulatory.db.p7s $R/lib/firmware/
 if [ -d /in/android-subset ]; then
     mkdir -p $R/opt/mu300/android && cp -a /in/android-subset/. $R/opt/mu300/android/

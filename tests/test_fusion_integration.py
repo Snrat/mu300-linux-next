@@ -39,6 +39,42 @@ class FusionBuild(unittest.TestCase):
             self.assertEqual(BUILD['main'](), 1)
         self.assertEqual(calls, [('mu300', 'check'), ('u30pro', 'check'), ('f50pro', 'check')])
 
+    def test_source_build_assembles_only_new_releases_for_all_three_profiles(self):
+        source = runpy.run_path(str(ROOT / 'tools/fusion-source-build.py'))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            pro = root / 'platforms/u30pro'
+            for tree in (root, pro):
+                (tree / 'release').mkdir(parents=True)
+            (pro / 'release/u30pro-openwrt-old.zip').touch()
+            events = []
+            native = {'OPENWRT_GUI_ARTIFACT': '/fixture/native'}
+
+            def build_step(tree, python, script, action, *args, env):
+                self.assertEqual(env, native)
+                events.append(action)
+                if action == 'build':
+                    self.assertEqual((tree, script), (pro, 'tools/build-release.py'))
+                    (tree / 'release/u30pro-openwrt-new.zip').touch()
+                    (tree / 'release/f50pro-openwrt-new.zip').touch()
+                else:
+                    self.assertEqual((tree, script), (root, 'tools/fusion-build.py'))
+                    self.assertEqual([path.name for path in args[1::2]], [
+                        'mu300-openwrt-new.zip', 'u30pro-openwrt-new.zip', 'f50pro-openwrt-new.zip'])
+
+            def build_mu300(work, env):
+                self.assertEqual(work, root / 'work')
+                self.assertEqual(env, native)
+                events.append('mu300')
+                (root / 'release/mu300-openwrt-new.zip').touch()
+
+            with patch.dict(source['main'].__globals__, ROOT=root, PRO=pro, call=build_step,
+                            build_mu300=build_mu300, native_env=lambda _: native), \
+                    patch('shutil.which', return_value='/mock/docker'), patch('os.geteuid', return_value=0), \
+                    patch('subprocess.check_output', return_value=''):
+                self.assertEqual(source['main'](['--workspace', str(root / 'work')]), 0)
+            self.assertEqual(events, ['build', 'mu300', 'bundle'])
+
 
 class RelayAddress(unittest.TestCase):
     def test_failed_add_preserves_owned_address_and_exit_preserves_existing(self):

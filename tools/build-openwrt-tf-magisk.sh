@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build a Magisk-installable OpenWrt-on-TF package with Linux 6.18 or 7.2.
+# Build a generic MU300 installer payload with Linux 6.18 or 7.2.
 # Usage: MU300_KERNEL=6.18|7.2 MU300_INPUTS=work tools/build-openwrt-tf-magisk.sh [OUT.zip]
 # The TF image includes the standalone LuCI package from openwrt/luci-app-mu300.
 umask 022
@@ -22,7 +22,7 @@ mkdir -p "$PACKAGE_WORK" "$ROOTFS_DIR"
 PACKAGE_WORK=$(cd "$PACKAGE_WORK" && pwd)
 ROOTFS_DIR=$(cd "$ROOTFS_DIR" && pwd)
 ROOTFS=$ROOTFS_DIR/mu300-openwrt-tf-$KERNEL-rootfs.tar.gz
-BOOT=$PACKAGE_WORK/boot-linux-tf-$KERNEL.img
+BOOT=$PACKAGE_WORK/boot-components.bin
 GENERIC=$PACKAGE_WORK/ramdisk-$KERNEL-tf.lz4
 WRAPPED=$PACKAGE_WORK/Image-$KERNEL.lk
 
@@ -41,11 +41,8 @@ if [ "$DESKTOP" = 1 ]; then
     }
 fi
 
-for f in dumps/boot_a.img dumps/misc-head.bin busybox tools/logdw/logdw; do
-    [ -s "$IN/$f" ] || { echo "missing $IN/$f" >&2; exit 1; }
-done
-for f in firmware android-subset tools/bt-init/mu300-bt-init tools/keys/mu300-keys tools/atd-io/mu300-atd-io; do
-    [ -e "$IN/$f" ] || { echo "required device input missing: $IN/$f" >&2; exit 1; }
+for f in busybox tools/logdw/logdw tools/bt-init/mu300-bt-init tools/keys/mu300-keys tools/atd-io/mu300-atd-io; do
+    [ -s "$IN/$f" ] || { echo "missing public build helper $IN/$f" >&2; exit 1; }
 done
 python3 "$TOP/tools/atd-io/artifact.py" check "$IN/tools/atd-io/mu300-atd-io"
 python3 "$TOP/tools/atd-io/artifact.py" check "$IN/tools/keys/mu300-keys" "$TOP/tools/keys/mu300-keys.c"
@@ -55,9 +52,6 @@ file "$IN/tools/keys/mu300-keys" | grep -q 'ELF 64-bit.*ARM aarch64' || {
 grep -aq 'bq256xx-charger/online' "$IN/tools/keys/mu300-keys" || {
     echo 'mu300-keys is stale: rebuild tools/keys/mu300-keys.c with charger-event support' >&2; exit 1;
 }
-for f in wcn_bsp.ko sprd_wlan_combo.ko sprdbt_tty.ko mali_kbase.ko; do
-    [ -s "$IN/out/modules/$f" ] || { echo "missing $IN/out/modules/$f" >&2; exit 1; }
-done
 [ -s "$UO/Image" ] || { echo "missing Linux $KERNEL Image in $UO" >&2; exit 1; }
 python3 "$TOP/upstream/check-container-support.py" "$UO"
 grep -qx 'CONFIG_LEDS_AW9523B=y' "$UO/kernel.config" || {
@@ -106,7 +100,7 @@ for wireless_driver in sprd_wlan_combo wcn_bsp mu300_thermal; do
 done
 
 echo "==> OpenWrt rootfs ($rel modules included)"
-MU300_GPU=0 MU300_INPUTS="$IN" MU300_MAINLINE_OUT="$UO" MU300_LUCI_PLUGIN_SRC="$PLUGIN" \
+MU300_PUBLIC_PAYLOAD=1 MU300_GPU=0 MU300_INPUTS="$IN" MU300_MAINLINE_OUT="$UO" MU300_LUCI_PLUGIN_SRC="$PLUGIN" \
   MU300_VERSION="$VERSION" MU300_RELEASE_JSON="$RELEASE_JSON" MU300_ROOTFS_OUT_DIR="$ROOTFS_DIR" \
   sh "$TOP/openwrt/build-rootfs.sh" "$(basename "$ROOTFS")"
 # List once: re-reading the same compressed image per file costs minutes.
@@ -195,18 +189,19 @@ grep -Fxq "./lib/modules/$rel/sprd_wlan_combo.ko" "$ROOTFS_LIST" || {
     echo "built rootfs missing $rel Wi-Fi module" >&2; exit 1;
 }
 
-echo "==> Linux $KERNEL boot image (installer selects the opposite slot)"
+echo "==> Device-independent Linux $KERNEL boot components"
 python3 "$TOP/upstream/wrap-image.py" "$UO/Image" "$WRAPPED"
 python3 "$TOP/boot/build-boot-image.py" --generic-ramdisk --modules "$UO/modules" \
   --module-order "$TOP/upstream/module-order.txt" --busybox "$IN/busybox" \
   --logdw "$IN/tools/logdw/logdw" --ueventd-perms "$TOP/android-vendor/ueventd-perms.sh" \
   --out "$GENERIC" >/dev/null
-python3 "$TOP/boot/build-boot-image.py" \
-  --stock-boot "$IN/dumps/boot_a.img" --misc-head "$IN/dumps/misc-head.bin" \
-  --kernel "$WRAPPED" --append-ramdisk "$GENERIC" --modules "$IN/out/modules" \
-  --init "$TOP/boot/init" --busybox "$IN/busybox" --logdw "$IN/tools/logdw/logdw" \
-  --ueventd-perms "$TOP/android-vendor/ueventd-perms.sh" \
-  --android-subset "$IN/android-subset" --root-target sd --out "$BOOT" >/dev/null
+python3 - "$TOP" "$WRAPPED" "$GENERIC" "$BOOT" <<'PY_BOOT'
+from pathlib import Path
+import runpy, sys
+repo, kernel, ramdisk, output = map(Path, sys.argv[1:])
+codec = runpy.run_path(str(repo/'installer/runtime/luci-app-unisoc-ota/root/usr/lib/unisoc-ota/boot.py'))
+output.write_bytes(codec['generic_payload'](kernel.read_bytes(), ramdisk.read_bytes()))
+PY_BOOT
 
 STAGE=$(mktemp -d "$PACKAGE_WORK/tf-magisk-stage.XXXXXX")
 trap 'rm -rf "$STAGE"' EXIT
@@ -222,10 +217,11 @@ VERSION_CODE=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["
 sed -i "s/7\.2/$KERNEL/g; s/^version=.*/version=$VERSION/; s/^versionCode=.*/versionCode=$VERSION_CODE/" "$STAGE/module.prop"
 cp "$IN/busybox" "$STAGE/busybox"
 cp "$ROOTFS" "$STAGE/mu300-openwrt.tar.gz"
-cp "$BOOT" "$STAGE/boot-linux.img"
+cp "$BOOT" "$STAGE/boot-components.bin"
+# This ZIP uses the desktop/Android app boot constructor and private device preflight.
+printf '%s\n' '#!/system/bin/sh' 'abort "Open this Fusion ZIP in OpenWrt Installer; choose TF for a card install."' > "$STAGE/customize.sh"
 mkdir -p "$STAGE/kernel-evidence"
 cp "$UO/kernel.config" "$UO/modules.in-tree" "$UO/kernel.sha256" "$UO/modules.sha256" "$STAGE/kernel-evidence/"
-(cd "$STAGE" && sha256sum boot-linux.img | cut -d' ' -f1 > boot-linux.sha256)
 python3 "$TOP/tools/tf-payload-manifest.py" "$STAGE"
 chmod 755 "$STAGE"/*.sh "$STAGE/busybox"
 if [ "$DESKTOP" = 1 ]; then

@@ -466,6 +466,10 @@ for os in $OSES; do
     if [ -f $P/mu300-vendor-$os.tar.gz ]; then
         tar -xzpf $P/mu300-vendor-$os.tar.gz -C $M/$os.new
         [ "${MU300_KEEP_PAYLOAD:-0}" = 1 ] || rm -f $P/mu300-vendor-$os.tar.gz
+    elif [ -n "${MU300_VENDOR_STAGE:-}" ] && [ "${MU300_PLATFORM:-}" = u30pro ]; then
+        # Invoke the staged importer against the new Pro root, so MU3356's
+        # model-specific SIM initialization sees the actual product files.
+        sh "$P/mu300-vendor-from-device.sh" "$M/$os.new" "$os"
     elif [ -n "${MU300_PREPARED_VENDOR:-}" ]; then
         # Do not merge stale property snapshots/libraries from the build device
         # with this device's vendor tree.

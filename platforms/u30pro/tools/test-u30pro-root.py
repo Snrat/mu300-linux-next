@@ -11,7 +11,7 @@ import runpy
 
 TOP=Path(__file__).resolve().parents[1]
 _, WORK, LAYOUT=runpy.run_path(str(TOP/'tools/build-settings.py'))['settings']()
-ROOT=WORK/'package-work/u30pro-release/root'
+ROOT=Path(LAYOUT['maintenance'])
 MODEL=runpy.run_path(str(TOP/'tools/ums9632-profile.py'))['selected']()
 
 

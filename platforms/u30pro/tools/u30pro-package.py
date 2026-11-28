@@ -26,12 +26,11 @@ TOP = Path(__file__).resolve().parents[1]
 NATIVE = TOP / 'devices/u30pro/native'
 MODEL = runpy.run_path(str(TOP/'tools/ums9632-profile.py'))['selected']()
 _, WORK, LAYOUT = runpy.run_path(str(TOP/'tools/build-settings.py'))['settings']()
-STAGE = WORK / 'package-work/u30pro-release'
-ROOT = STAGE / 'root'
+ROOT = Path(LAYOUT['maintenance'])
+STAGE = ROOT.parent
 OWNER = 'u30pro-mu300-release-v1'
 BASE = WORK / 'cache/u30pro-root/openwrt-25.12.5-armsr-armv8-rootfs.tar.gz'
 BASE_SHA = '493336e176fdc1d6a377763e87a58c5854c24f51e83e586b209783e4bb648d42'
-BOARD = Path(LAYOUT['board_bundle'])
 RUNTIME = WORK / 'artifacts/u30pro-runtime'
 KERNEL = Path(LAYOUT['kernel_objects'])
 ROOT_IMAGE = LAYOUT['rootfs_image']
@@ -282,19 +281,6 @@ def sources(refresh=False):
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(path, destination)
         destination.chmod(0o755)
-    board = json.loads((BOARD / 'board-inputs.json').read_text())
-    for name, row in board['files'].items():
-        if not name.startswith(('etc/u30pro/modem/', 'odm/firmware/aic8800/')):
-            continue
-        path = BOARD / name
-        if digest(path) != row['sha256']:
-            raise ValueError('Hardware input changed: ' + name)
-        relative = ('opt/mu300/vendor/u30pro/modem/'+name.removeprefix('etc/u30pro/modem/')
-                    if name.startswith('etc/u30pro/modem/') else
-                    'opt/mu300/vendor/u30pro/firmware/aic8800/'+name.removeprefix('odm/firmware/aic8800/'))
-        destination = ROOT / relative
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(path, destination)
     usb = NATIVE / 'ui/native-control/overlay/usr/sbin/u30pro-usb'
     shutil.copyfile(usb, ROOT / 'usr/sbin/u30pro-usb')
     (ROOT / 'usr/sbin/u30pro-usb').chmod(0o755)
@@ -344,10 +330,12 @@ def sources(refresh=False):
     # hardware driver's original firmware path through a relative link only.
     link=ROOT/'odm/firmware/aic8800'
     link.parent.mkdir(parents=True, exist_ok=True)
+    if link.is_symlink() and os.readlink(link) != '../../opt/mu300/vendor/u30pro/firmware/aic8800':
+        raise ValueError('Prepared Pro root has unexpected AIC8800 link')
     if link.is_dir() and not link.is_symlink():
-        if any(p.name not in {Path(n).name for n in board['files'] if n.startswith('odm/firmware/aic8800/')} for p in link.iterdir()):
-            raise ValueError('Unowned files in old firmware staging')
-        shutil.rmtree(link)
+        raise ValueError('Prepared root contains an old device firmware stage; rebuild the owned root')
+    if (ROOT/'opt/mu300/vendor/u30pro').exists():
+        raise ValueError('Prepared root contains an old vendor stage; rebuild the owned root')
     if not link.is_symlink():link.symlink_to('../../opt/mu300/vendor/u30pro/firmware/aic8800')
     old=ROOT/'etc/u30pro/modem'
     if old.is_dir() and not old.is_symlink():shutil.rmtree(old)
@@ -522,7 +510,7 @@ def canonical_boot():
     else:
         subprocess.run([sys.executable,str(NATIVE/'kernel/ums9632/wrap_image.py'),
                         '--image',str(image),'--out',str(wrapped)],check=True)
-    fw = runpy.run_path(str(NATIVE/'tools/firmware.py'))
+    codec = runpy.run_path(str(TOP/'installer/runtime/luci-app-unisoc-ota/root/usr/lib/unisoc-ota/boot.py'))
     builder = runpy.run_path(str(TOP/'boot/build-boot-image.py'))
     files = {}
     for name, path in {
@@ -534,84 +522,8 @@ def canonical_boot():
         files[name] = (path.read_bytes().replace(b'\r\n',b'\n') if name != 'bin/busybox' and path.read_bytes().startswith(b'#!') else path.read_bytes(), stat.S_IFREG|0o755)
     files['etc/mu300-model'] = ((MODEL['id']+'\n').encode(),stat.S_IFREG|0o644)
     ram = builder['lz4_legacy'](builder['cpio_archive']({'dev','proc','sys','run','tmp','disk','newroot'},files))
-    stock = (paths['boot_templates']/'boot.img').read_bytes()
-    header = bytearray(stock[:4096]); kernel = wrapped.read_bytes()
-    struct.pack_into('<II',header,8,len(kernel),len(ram))
-    struct.pack_into('<I',header,1580,0)
-    header[44:1580] = b'loglevel=5\0'.ljust(1536,b'\0')
-    result = fw['retain_avb_container'](stock,bytes(header)+kernel+bytes(-len(kernel)%4096)+ram)
-    if len(result) != 64<<20 or 4096+len(kernel)+len(ram)>48<<20:
-        raise ValueError('Canonical boot does not fit the MU300 boot ABI')
-    (STAGE/'boot-linux.img').write_bytes(result)
-    print('Canonical MU300 boot built with wrapped U30 Pro Image; device/slot binding is deferred to installation')
-
-
-def boot_smoke(package_root):
-    import zlib
-    def load(name,path):
-        spec=importlib.util.spec_from_file_location(name,path)
-        module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module);return module
-    builder=load('native_package_repacker',package_root/'desktop/boot_image.py')
-    native=load('native_package_containers',package_root/'desktop/native_u30pro.py')
-    parser=load('native_package_metadata',TOP/'installer/runtime/luci-app-unisoc-ota/root/usr/lib/unisoc-ota/boot.py')
-    base=(package_root/'payload/boot-linux.img').read_bytes()
-    assert base[44:55]==b'loglevel=5\0'
-    # Maintenance starts from the canonical payload, not the installation-bound
-    # boot. Prove its early init dependencies are present before releasing it.
-    from backend.uninstall_boot import build as uninstall_boot
-    for slot in ('a','b'):
-        request=uninstall_boot(base,'mu300',{},android_slot=slot)
-        early=parser.metadata(request,'mu300',lambda n:n in (
-            'init','etc/mu300-storage.sh','etc/u30pro-boot-wait.sh','etc/mu300-desktop-root-mode'))
-        assert early['etc/mu300-storage.sh'][0] == (TOP/'rootfs/overlay/opt/mu300/lib/storage.sh').read_bytes().replace(b'\r\n',b'\n')
-        assert b'. /etc/mu300-storage.sh' in early['init'][0]
-        assert b'. /etc/mu300-desktop-storage.sh' not in early['init'][0]
-        assert b'exec /bin/busybox sh /openwrt-uninstall/worker.sh' in early['init'][0]
-        assert early['etc/mu300-desktop-root-mode'][0] == b'prepare\n'
-    print('Canonical uninstall init dependencies: both slots verified',flush=True)
-    stock=Path(LAYOUT['boot_templates'])
-    templates={name:(stock/(name+'.img')).read_bytes() for name in ('boot','vendor_boot','init_boot')}
-    proof=[]
-    for slot,mode in (('a','part'),('b','part'),('a','prepare'),('b','install-part')):
-        live=bytearray(32);live[:4]=('_'+slot).encode()+b'\0\0';live[4:8]=b'BCAB';live[8]=1;live[9]=2
-        live[12]=0x8f;live[14]=0x8e
-        if slot=='b':live[12],live[14]=live[14],live[12]
-        struct.pack_into('<I',live,28,zlib.crc32(live[:28]))
-        image=builder.build(base,package_root/'desktop/files/boot',mode,bytes(live),slot,
-            prepare='CID:mmcblk0p99:1:2:3' if mode=='prepare' else None,
-            identity='CID:mmcblk0p99:1:2:3' if mode=='install-part' else None)
-        metadata=parser.metadata(image,'mu300',lambda n:n in ('init','etc/mu300-android-slot','etc/mu300-desktop-root-mode','etc/u30pro-boot-wait.sh'))
-        assert metadata['etc/mu300-android-slot'][0]==(slot+'\n').encode()
-        assert metadata['etc/mu300-desktop-root-mode'][0]==(mode+'\n').encode()
-        assert b'U30PRO-MU300 storage bootstrap' in metadata['init'][0]
-        assert metadata['etc/u30pro-boot-wait.sh'][0] == (TOP/'devices/u30pro/boot-wait.sh').read_bytes().replace(b'\r\n', b'\n')
-        outputs=native.images(package_root,image,templates)
-        assert outputs['boot'][44:1580]==base[44:1580], 'Native binding lost product kernel parameters'
-        if mode == 'part':
-            # Test the actual release -> installed -> OTA path, not only the
-            # fresh installer. A consistent three-image set can still fail
-            # before root mount if OTA loses the installed storage adapter.
-            installed = parser.metadata(outputs['boot'], 'mu300', parser._native_storage)
-            rebound = parser.bind(base, outputs['boot'], 'mu300')
-            kept = parser.metadata(rebound, 'mu300', parser._native_storage)
-            assert installed and kept == installed, 'OTA lost installed native storage/repair dependencies'
-            for required in ('etc/mu300-desktop-storage.sh', 'etc/mu300-internal-ext4.sh',
-                             'repair/usr/sbin/e2fsck', 'repair/lib/ld-musl-aarch64.so.1'):
-                assert required in kept, 'OTA boot is missing '+required
-            updated = parser.native_images(rebound, outputs)
-            assert parser.native_boot_parts(updated['boot'])[1] == parser.native_vendor_parts(updated['vendor_boot'])[0]
-            assert parser.native_vendor_parts(updated['vendor_boot'])[1:3] == parser.native_vendor_parts(outputs['vendor_boot'])[1:3]
-        args=outputs['vendor_boot'][28:2076].split(b'\0',1)[0]
-        if MODEL['id']=='f50pro':
-            assert b'u30pro_sim_mux.layout=mu3356' in args
-            assert b'u30pro_ump965x_fgu.battery_present=0' in args
-            assert b'f50pro_external_power_only=1' in args
-        else:
-            assert b'layout=mu3356' not in args
-        proof.append({'android_slot':slot,'linux_slot':'b' if slot=='a' else 'a','mode':mode,
-            'images':{name:hashlib.sha256(data).hexdigest() for name,data in outputs.items()}})
-        print('Packaged boot/stock-DTB/slot smoke: '+slot+' -> '+mode,flush=True)
-    (package_root/'docs/BOOT-SMOKE.json').write_text(json.dumps({'device_writes':False,'cases':proof},indent=2)+'\n')
+    (STAGE/'boot-components.bin').write_bytes(codec['generic_payload'](wrapped.read_bytes(), ram))
+    print('Generic Pro boot components ready; the installer supplies target containers')
 
 
 def root_archive_member(member):
@@ -660,7 +572,7 @@ def package():
     # Only one root archive and one canonical boot in the distribution.
     with tarfile.open(package_root/'mu300-openwrt.tar.gz','w:gz',compresslevel=3,dereference=False) as archive:
         for path in sorted(ROOT.iterdir()): archive.add(path,arcname=path.name,filter=root_archive_member)
-    shutil.copyfile(STAGE/'boot-linux.img',package_root/'boot-linux.img')
+    shutil.copyfile(STAGE/'boot-components.bin',package_root/'boot-components.bin')
     shutil.copyfile(LAYOUT['busybox'],package_root/'busybox')
     files = {
         'module.prop':TOP/'android/magisk/mu300-openwrt-tf/module.prop',
@@ -671,7 +583,7 @@ def package():
                  'tf-storage.sh','tf-stage.sh','tf-install-worker.sh'):
         files[name]=TOP/'tools'/name
     for name,path in files.items(): shutil.copyfile(path,package_root/name)
-    shutil.copyfile(ROOT/'opt/mu300/vendor/u30pro/modem/map.tsv',package_root/'u30pro-map.tsv')
+    shutil.copyfile(TOP/'devices/u30pro/modem-map.tsv',package_root/'u30pro-map.tsv')
     (package_root/'module.prop').write_text('id='+MODEL['id']+'_openwrt\nname='+MODEL['label']+' OpenWrt (desktop installer)\nversion='+release['image_version']+'\nversionCode='+str(release['build_epoch'])+'\nauthor=minikano\ndescription=Extract and use OpenWrt Installer; native boot containers generated per device\n')
     # A Magisk shell cannot construct U30 Pro's three boot containers. Do not
     # let the legacy MU300 single-boot worker flash an incomplete chain.
@@ -694,7 +606,6 @@ def package():
     shutil.copyfile(STAGE/'Image.manifest.json',package_root/'docs/KERNEL-WRAPPER.json')
     shutil.copyfile(KERNEL/'u30pro-build.json',package_root/'docs/KERNEL-BUILD.json')
     shutil.copyfile(RUNTIME/'runtime.json',package_root/'docs/HARDWARE-RUNTIME.json')
-    boot_smoke(package_root)
     manifest_path=package_root/'desktop/manifest.json'
     manifest=json.loads(manifest_path.read_text())
     manifest['product']=MODEL['id']
@@ -735,7 +646,7 @@ def clean_staging():
     if path.is_symlink() or path.resolve().parent!=STAGE.resolve():
         raise ValueError('Refusing unowned package staging')
     if path.exists():shutil.rmtree(path)
-    for name in ('Image.wrapped','Image.manifest.json','boot-linux.img'):
+    for name in ('Image.wrapped','Image.manifest.json','boot-components.bin'):
         (STAGE/name).unlink(missing_ok=True)
     print('Removed owned package assembly staging only; prepared root, inputs and releases retained')
 

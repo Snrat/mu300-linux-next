@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import runpy
+import shutil
 import tempfile
 from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED, ZIP_STORED, BadZipFile
 
@@ -16,12 +17,18 @@ SHARED = ROOT / 'installer'
 API = runpy.run_path(str(INSTALL))
 TARGETS = tuple(API['PROFILES'])
 ADB_FILES = tuple(name for group in API['HOST_ADB'].values() for name in group)
+NATIVE_FILES = ('OpenWrt-Installer.exe', 'OpenWrt-Installer-macOS.command',
+                'OpenWrt-Installer.app/Contents/MacOS/openwrt-installer',
+                'OpenWrt-Tools.apk', 'tools/backend/openwrt-backend.exe',
+                'tools/macos/backend/openwrt-backend')
+NATIVE_TREES = ('OpenWrt-Installer.app/', 'tools/backend/', 'tools/macos/backend/')
 GUIDE = """# MU300 Fusion 通用安装包
 
 先解压本 ZIP。连接 Android 设备并在设备上授权 ADB，再运行：
 
-- Windows：双击 Start-Fusion.cmd（需要 Python 3.11+）。
-- macOS：在此目录运行 python3 Fusion-Install.py（需要 Python 3.11+）。
+- Windows：打开 OpenWrt-Installer.exe，校验当前安装包。
+- Apple Silicon Mac：打开 OpenWrt-Installer-macOS.command，校验当前安装包。
+- Android：打开随包的 OpenWrt-Tools.apk，在应用内选择完整通用 ZIP。
 - Linux：安装 ADB，在此目录运行 python3 Fusion-Install.py。
 
 入口先读取设备型号、板型和 SoC，再校验并解压匹配的内层安装包。
@@ -41,6 +48,25 @@ def add_bytes(archive, name, data, executable=False):
     member.create_system = 3
     member.external_attr = (0o100755 if executable else 0o100644) << 16
     archive.writestr(member, data, compress_type=ZIP_DEFLATED)
+
+
+def add_native(archive, original, hashes):
+    missing = set(NATIVE_FILES) - hashes.keys()
+    if missing:
+        raise ValueError('Missing native Fusion entry: ' + ', '.join(sorted(missing)))
+    for name, wanted in sorted(hashes.items()):
+        if name not in NATIVE_FILES and not name.startswith(NATIVE_TREES):
+            continue
+        member = original.getinfo(name)
+        copy = ZipInfo(name)
+        copy.create_system = member.create_system
+        copy.external_attr = member.external_attr
+        copy.compress_type = ZIP_DEFLATED
+        with original.open(member) as source:
+            if hashlib.file_digest(source, 'sha256').hexdigest() != wanted:
+                raise ValueError('Native Fusion entry checksum mismatch: ' + name)
+        with original.open(member) as source, archive.open(copy, 'w') as dest:
+            shutil.copyfileobj(source, dest, 1 << 20)
 
 
 def assemble(inputs, destination, version, verify):
@@ -83,6 +109,7 @@ def assemble(inputs, destination, version, verify):
             adb = {}
             with ZipFile(inputs['mu300']) as native:
                 expected = json.loads(native.read('desktop/manifest.json'))['desktop']
+                add_native(archive, native, expected)
                 for name in ADB_FILES:
                     data = native.read(name)
                     adb[name] = hashlib.sha256(data).hexdigest()

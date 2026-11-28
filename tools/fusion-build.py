@@ -72,6 +72,8 @@ def execute(step, action):
 def main():
     if sys.argv[1:2] == ['bundle']:
         return runpy.run_path(str(ROOT / 'tools/fusion-bundle.py'))['main'](sys.argv[2:])
+    if sys.argv[1:2] == ['build']:
+        return runpy.run_path(str(ROOT / 'tools/fusion-source-build.py'))['main'](sys.argv[2:])
     parser = argparse.ArgumentParser(description=__doc__,
         epilog='Use fusion-build.py bundle --help to combine validated native installer ZIPs.')
     parser.add_argument('action', choices=('plan', 'check', 'package'))

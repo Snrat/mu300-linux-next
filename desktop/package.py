@@ -24,7 +24,9 @@ def assemble(stage, repair, kernel, exe=None):
     stage = Path(stage)
     if (stage/'desktop').exists(): raise ValueError('desktop already exists; use a clean Magisk staging tree')
     before = original_files(stage)
-    for required in ('busybox', 'boot-linux.img', 'mu300-openwrt.tar.gz', 'payload.sha256'):
+    generic = 'boot-components.bin' in before
+    boot_name = 'boot-components.bin' if generic else 'boot-linux.img'
+    for required in ('busybox', boot_name, 'mu300-openwrt.tar.gz', 'payload.sha256'):
         if required not in before: raise ValueError('missing original Magisk member: '+required)
     layout={}
     for name in before:
@@ -48,6 +50,11 @@ unset MU300_DEPLOY_ROOT
     for n in ('installer.py', 'binary_io.py', 'boot_control.py', 'update_control.py', 'boot_image.py', 'android-image.sh', 'android-write-part.sh', 'android-write-free.sh', 'android-loop.sh', 'local-update.sh', 'configure.sh', 'PORT-SOURCES.json'):
         shared={'binary_io.py':'binary_io.py','boot_control.py':'boot_image.py','update_control.py':'mu300_update.py'}
         shutil.copyfile(TOP/'installer/backend'/shared[n] if n in shared else TOP/'desktop'/n, dest/n)
+    if generic:
+        for name, target in [('boot_payload.py', 'boot-payload.py'), ('model_compat.py', 'model-compat.py'),
+                             ('device_payload.py', 'device-payload.py')]:
+            shutil.copyfile(TOP/'installer/backend'/name, dest/target)
+        shutil.copyfile(TOP/'installer/runtime/luci-app-unisoc-ota/root/usr/lib/unisoc-ota/boot.py', dest/'boot-runtime.py')
     # Desktop fixes must apply even when augmenting an older Magisk archive;
     # its original scripts stay byte-for-byte unchanged.
     shutil.copyfile(TOP/'tools/android-bootchain.sh', dest/'android-bootchain.sh')
@@ -112,6 +119,8 @@ unset MU300_DEPLOY_ROOT
     manifest={'format':2,'kernel':kernel,'magisk':relocated,'magisk_layout':layout,
               'desktop':{p.relative_to(stage).as_posix():sha(p) for p in stage.rglob('*') if p.is_file() and p.relative_to(stage).as_posix() not in relocated},
               'source':{n:sha(TOP/'desktop'/n) for n in ('installer.py','boot_image.py')}}
+    if generic:
+        manifest.update(format=3, boot_payload={'format': 1, 'path': 'payload/boot-components.bin'})
     (dest/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
     return manifest
 

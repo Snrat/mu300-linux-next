@@ -53,6 +53,8 @@ class RetainedRoot(unittest.TestCase):
             result = run_path(path, *args, **kwargs)
             if Path(path) == TOP/'openwrt/stage-lpac.py':
                 result['install'] = self.lpac_install
+            elif Path(path) == TOP/'openwrt/stage-wifi.py':
+                result['install'] = mock.Mock()
             return result
 
         patcher = mock.patch.object(package.runpy, 'run_path', side_effect=load)
@@ -203,7 +205,7 @@ class RetainedRoot(unittest.TestCase):
 
         def inspect_inputs(paths):
             self.assertEqual(paths['kernel_objects'], self.work/'selected-objects')
-            self.assertEqual(paths['boot_templates'], self.work/'selected-templates')
+            self.assertNotIn('boot_templates', paths)
             raise SourceCopyReached
 
         def load(path, *args, **kwargs):

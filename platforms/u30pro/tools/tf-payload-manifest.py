@@ -42,7 +42,8 @@ def manifest(stage):
     # explicit at format time, so a small card need not be limited to 1 inode/MiB.
     (stage / 'rootfs.requirements').write_text(
         f'{kib + max(kib // 4, 262144)} {len(members) + 16384}\n', encoding='ascii', newline='\n')
-    names = ['mu300-openwrt.tar.gz', 'boot-linux.img', 'rootfs.requirements', 'rootfs-critical.sha256',
+    boot = 'boot-components.bin' if (stage/'boot-components.bin').is_file() else 'boot-linux.img'
+    names = ['mu300-openwrt.tar.gz', boot, 'rootfs.requirements', 'rootfs-critical.sha256',
              'android-bootchain.sh', 'bootchain.sh']
     if (stage/'u30pro-map.tsv').is_file():names.append('u30pro-map.tsv')
     with (stage / 'payload.sha256').open('w', newline='\n') as checks:

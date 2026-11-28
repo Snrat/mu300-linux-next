@@ -2,7 +2,7 @@
   "format": 1,
   "openwrt": "25.12.5",
   "kernel": "6.12.94",
-  "installer_commit": "e59c3f3bc4341fbbe45cf1529031d35c0a5e3c25",
+  "installer_commit": "22305cbd76623026457a16cddec991e4b93177f1",
   "assets": {
     "kernel": {
       "url": "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.12.94.tar.xz",
@@ -43,18 +43,6 @@
     "uci": {
       "url": "https://sources.openwrt.org/uci-2025.12.02~66127cd7.tar.zst",
       "sha256": "ff23a9825aeac8da14a7142e985d598043c0287a463279f24863c580622bf18d"
-    },
-    "installer_windows": {
-      "url": "https://github.com/kanoqwq/openwrt-tools/releases/download/build-tools-e59c3f3/installer-windows-x64-e59c3f3.tar.gz",
-      "sha256": "93bce66c4fdc2ae063ea3fca551d1b22701de650a57d5f6d0b78db05383acada"
-    },
-    "installer_macos": {
-      "url": "https://github.com/kanoqwq/openwrt-tools/releases/download/build-tools-e59c3f3/installer-macos-arm64-e59c3f3.tar.gz",
-      "sha256": "d6a2935970778e768da36ead68b6486806fda4b6fd2ea971b318ca6ba28c29ff"
-    },
-    "installer_android": {
-      "url": "https://github.com/kanoqwq/openwrt-tools/releases/download/build-tools-e59c3f3/installer-android-aarch64-e59c3f3.tar.gz",
-      "sha256": "d0016ca48225fc23dafb620da8e1c10f33d0847bc47764d5a2868e17107d1b85"
     },
     "theme": {
       "url": "https://github.com/eamonxg/luci-theme-aurora/releases/download/v1.4.0/luci-theme-aurora-1.4.0-r20260920.apk",

@@ -2,13 +2,17 @@
   "format": 1,
   "lpac_apks": "{workspace}/artifacts/lpac",
   "bluetooth_decoder": "{workspace}/artifacts/bluetooth-decoder",
-  "inputs": "{repo}/../mu300-linux/work",
-  "desktop_tools": "{repo}/work/v50-20261014/installer-final/desktop/files/boot/repair",
-  "block_apk": "{repo}/work/block-mount-mu300.apk",
-  "wifi_apks": "{repo}/work/wifi-sae",
-  "iwinfo_apks": "{repo}/work/iwinfo-ap-scan",
+  "inputs": "{workspace}/artifacts/mu300-tools",
+  "desktop_tools": "{workspace}/package-work/u30pro-release/root",
+  "block_apk": "{workspace}/artifacts/mu300-apks/block-mount-mu300.apk",
+  "wifi_apks": "{workspace}/artifacts/mu300-apks/wifi-sae",
+  "iwinfo_apks": "{workspace}/artifacts/mu300-apks/iwinfo-ap-scan",
   "profiles": {
-    "mu300-7.2": {"kernel": "{workspace}/kernels/mu300-7.2.8"},
-    "mu300-6.18": {"kernel": "{workspace}/kernels/mu300-6.18.54"}
+    "mu300-7.2": {
+      "kernel": "{workspace}/kernels/mu300-7.2.8"
+    },
+    "mu300-6.18": {
+      "kernel": "{workspace}/kernels/mu300-6.18.54"
+    }
   }
 }

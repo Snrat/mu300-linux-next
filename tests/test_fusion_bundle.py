@@ -48,7 +48,7 @@ class UniversalBundle(unittest.TestCase):
 
     def fixture(self, profile, commit=COMMIT, extra=None, label=None):
         path = self.root / f'{label or profile}.zip'
-        adb = {name: f'ADB {name}'.encode() for name in BUNDLE['ADB_FILES']}
+        adb = {name: f'ADB {name}'.encode() for name in BUNDLE['ADB_FILES'] + BUNDLE['NATIVE_FILES']}
         meta = {'desktop': {name: hashlib.sha256(data).hexdigest() for name, data in adb.items()}}
         if profile != 'mu300':
             meta.update(platform='u30pro', product=profile)

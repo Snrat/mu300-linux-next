@@ -221,9 +221,6 @@ def provision(layout, work):
             return repository_input(record, target)
         cache = work/'cache/openwrt-tools-downloads' if name.startswith('installer_') else downloads
         return fetch(record, target or cache/record['url'].rsplit('/', 1)[1])
-    native = get('native', Path(layout['input_archive']))
-    manifest = get('native_manifest', Path(layout['input_manifest']))
-    public_native(native, manifest, layout)
     get('rootfs', work/'cache/u30pro-root/openwrt-25.12.5-armsr-armv8-rootfs.tar.gz')
     get('theme', Path(layout['theme']))
     source = Path(layout['kernel_source'])

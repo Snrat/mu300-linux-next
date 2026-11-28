@@ -130,9 +130,8 @@ def input_check(common, rows):
     missing += [str(p) for row in rows.values() for p in row.values() if not p.exists()]
     if missing:
         raise ValueError('Missing registered inputs (nothing was built/copied):\n' + '\n'.join(missing))
-    required = ['dumps/boot_a.img', 'dumps/misc-head.bin', 'busybox', 'tools/logdw/logdw',
-                'firmware', 'android-subset', 'tools/bt-init/mu300-bt-init', 'tools/keys/mu300-keys', 'tools/atd-io/mu300-atd-io']
-    required += ['out/modules/' + n for n in ('wcn_bsp.ko', 'sprd_wlan_combo.ko', 'sprdbt_tty.ko', 'mali_kbase.ko')]
+    required = ['busybox', 'tools/logdw/logdw', 'tools/bt-init/mu300-bt-init',
+                'tools/keys/mu300-keys', 'tools/atd-io/mu300-atd-io']
     missing = [str(common['inputs'] / n) for n in required if not (common['inputs'] / n).exists()]
     if not (common['desktop_tools'] / 'lib/ld-musl-aarch64.so.1').is_file():
         missing.append(str(common['desktop_tools'] / 'lib/ld-musl-aarch64.so.1'))
@@ -181,9 +180,19 @@ def verify_archive(path, require_diff=False, require_android=False):
             raise ValueError('ZIP duplicate entries or CRC failure: ' + str(path))
         manifest = json.loads(archive.read('desktop/manifest.json'))
         shared_root = manifest['magisk_layout']['mu300-openwrt.tar.gz']
-        shared_boot = manifest['magisk_layout']['boot-linux.img']
+        boot_spec = runpy.run_path(str(TOP/'installer/backend/boot_payload.py'))
+        shared_boot = boot_spec['boot_member'](manifest)
+        if manifest.get('format') == 3:
+            if any(n.endswith('boot-linux.img') for n in names):
+                raise ValueError('Generic release contains a pre-bound Android boot image')
+            codec = runpy.run_path(str(TOP/'installer/runtime/luci-app-unisoc-ota/root/usr/lib/unisoc-ota/boot.py'))
+            if archive.getinfo(shared_boot).file_size >= 48 << 20:
+                raise ValueError('Generic boot payload is oversized')
+            codec['generic_parts'](archive.read(shared_boot))
+            with archive.open(shared_root) as stream:
+                boot_spec['audit_public_rootfs'](stream)
         if (names.count(shared_root) != 1 or names.count(shared_boot) != 1
-                or sum(n.endswith('boot-linux.img') for n in names) != 1
+                or sum(n.endswith(('boot-linux.img', 'boot-components.bin')) for n in names) != 1
                 or sum(n.endswith(('openwrt.ext4.gz', 'rootfs.tar.gz', 'mu300-openwrt.tar.gz'))
                        for n in names) != 1):
             raise ValueError('Expected one boot and one system image')
@@ -278,7 +287,9 @@ def package(task, common, rows):
                'MU300_VERSION': version, 'MU300_DESKTOP_INSTALLER': '1', 'OPENWRT_GUI_OPTIONAL': '0',
                'UNISOC_LPAC_APKS': str(common['lpac_apks']),
                'UNISOC_BLUETOOTH_DECODER':str(common['bluetooth_decoder']),
-               'UNISOC_IWINFO_APKS': str(common['iwinfo_apks'])}
+               'UNISOC_IWINFO_APKS': str(common['iwinfo_apks']),
+               'UNISOC_WIFI_APKS': str(common['wifi_apks']),
+               'UNISOC_BLOCK_APK': str(common['block_apk'])}
         task.run(model + '-package', ['sh', TOP / 'tools/build-openwrt-tf-magisk.sh', archive], extra_env=env)
         verify_archive(archive, require_diff=True,require_android=True)
         release = json.loads((assembly / ('release-' + env['MU300_KERNEL'] + '.json')).read_text())

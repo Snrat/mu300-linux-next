@@ -24,7 +24,9 @@ def assemble(stage, repair, kernel, exe=None):
     stage = Path(stage)
     if (stage/'desktop').exists(): raise ValueError('desktop already exists; use a clean Magisk staging tree')
     before = original_files(stage)
-    for required in ('busybox', 'boot-linux.img', 'mu300-openwrt.tar.gz', 'payload.sha256'):
+    generic = 'boot-components.bin' in before
+    boot_name = 'boot-components.bin' if generic else 'boot-linux.img'
+    for required in ('busybox', boot_name, 'mu300-openwrt.tar.gz', 'payload.sha256'):
         if required not in before: raise ValueError('missing original Magisk member: '+required)
     layout={}
     for name in before:
@@ -51,6 +53,11 @@ unset MU300_DEPLOY_ROOT
     if (TOP/'devices/u30pro/profile.json').is_file():
         shutil.copyfile(TOP/'desktop/native_u30pro.py',dest/'native_u30pro.py')
         shutil.copyfile(TOP/'installer/runtime/luci-app-unisoc-ota/root/usr/lib/unisoc-ota/boot.py',dest/'boot-runtime.py')
+    if generic:
+        for name, target in [('boot_payload.py', 'boot-payload.py'), ('model_compat.py', 'model-compat.py'),
+                             ('device_payload.py', 'device-payload.py')]:
+            shutil.copyfile(TOP/'installer/backend'/name, dest/target)
+        shutil.copyfile(TOP/'installer/runtime/luci-app-unisoc-ota/root/usr/lib/unisoc-ota/boot.py', dest/'boot-runtime.py')
     # Desktop fixes must apply even when augmenting an older Magisk archive;
     # its original scripts stay byte-for-byte unchanged.
     shutil.copyfile(TOP/'tools/android-bootchain.sh', dest/'android-bootchain.sh')
@@ -119,6 +126,8 @@ unset MU300_DEPLOY_ROOT
               'source':{n:sha(TOP/'desktop'/n) for n in ('installer.py','boot_image.py')}}
     if (TOP/'devices/u30pro/profile.json').is_file():
         manifest['platform']='u30pro'
+    if generic:
+        manifest.update(format=3, boot_payload={'format': 1, 'path': 'payload/boot-components.bin'})
     (dest/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
     return manifest
 

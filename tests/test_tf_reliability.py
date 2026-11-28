@@ -239,7 +239,7 @@ class InitBounds(unittest.TestCase):
             (root / 'size').write_text('61079552')
             (p / 'start').write_text('2048')
             (p / 'size').write_text(str(61075456 - 2048))
-            functions = functions.replace('/sys/block/mmcblk0', str(root))
+            functions = 'internal_disk=mmcblk0\n' + functions.replace('/sys/block/mmcblk0', str(root))
             for offset, good in [(31272730624, False), (27762098176, False), (61075456 * 512, True), (-1, False)]:
                 r = run_shell(functions + '\nroot_region_valid "$1"', offset)
                 self.assertEqual(r.returncode == 0, good, r.stdout + r.stderr)

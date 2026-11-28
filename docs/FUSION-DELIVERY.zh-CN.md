@@ -1,0 +1,59 @@
+# Fusion 通用安装版交付与验收
+
+[通用载荷规范](FUSION-PAYLOAD.md)
+
+## 模块
+
+- 共享安装器负责原生入口、设备识别、包校验、写入前预检和恢复记录。Windows、Apple Silicon Mac 和 Android 共用同一份后端源码。
+- MU300 构建通过 Linux 6.18.54 生成通用启动载荷。安装器从目标机收集原厂 Android 的启动镜像、启动控制块、SC2355 配置和基带运行文件。TF 和内置分区使用同一份经过核验的私有暂存文件。
+- U30 Pro 和 F50 Pro 使用 Linux 6.12.94。两款共用已编译内核和只读依赖缓存，分别准备根文件系统。设备的三个启动容器、DTB、基带 XML 和 AIC8800 固件在安装期验证。F50 Pro 的卡位映射及初始化仍走原生适配器。
+- 本版提供全新安装、指定已有 OpenWrt 独立分区重装、可验证的断点续装。重装按确认的范围替换 OpenWrt 文件系统及其配置。升级与 OTA 留到建立这一版可刷基线后处理。
+
+## 准备构建环境
+
+完整构建需要 Linux x86-64 或已启用 Linux 集成的 WSL2、Python 3.11 以上、Docker、能执行 ARM64 容器的 QEMU/binfmt 和保留根文件系统所有者所需的权限。Ubuntu 24.04 构建机可按下列命令准备。
+
+```sh
+sudo apt-get install -y git python3 python3-venv build-essential clang llvm lld cmake ninja-build \
+  pkg-config bc bison flex libelf-dev libssl-dev libncurses-dev libasan8 libubsan1 busybox \
+  rsync cpio xz-utils zstd lz4 patch curl ca-certificates openssl file kmod \
+  docker.io qemu-user-static binfmt-support g++-aarch64-linux-gnu binutils-aarch64-linux-gnu
+sudo update-binfmts --enable qemu-aarch64
+```
+
+三种安装器需要使用当前 Git 子模块源码重新生成。Windows x64 和 Apple Silicon Mac 在各自宿主运行 `python build.py`。Android 入口为 `python build-android.py`，需要 Python 3.13、Android SDK/NDK、JDK 和单独保管的正式签名配置。三个产物目录分别是 `windows`、`macos-arm64` 和 `android`，集中登记在 `<workspace>/artifacts/openwrt-tools/<子模块提交前7位>/`。也可设置 `OPENWRT_GUI_ARTIFACT`、`OPENWRT_GUI_MACOS_ARTIFACT` 和 `OPENWRT_GUI_ANDROID_ARTIFACT` 并用 `sudo --preserve-env` 传入这三个变量。平台依赖及 Android 完整签名命令见 [共享安装器构建说明](../installer/docs/BUILD.zh-CN.md)。
+
+在源码根目录运行。两平台入口按同一份源码提交出包，最终 ZIP 和 SHA-256 位于 `release/`。
+
+```sh
+git submodule update --init --recursive
+fusion_workspace="$PWD/out/fusion-build-workspace"
+sudo python3 tools/fusion-build.py build --workspace "$fusion_workspace" --jobs 4
+```
+
+已有三个同一源码提交的、通过原生校验的完整 ZIP 时，可按 [整合说明](FUSION-INTEGRATED.zh-CN.md) 中的 `bundle` 命令重新组装外层发布包。
+
+## 离线验证
+
+在源码根目录运行下列测试。它们使用模拟 ADB、临时目录或普通文件作为分区。Pro 启动回退夹具使用宿主机 BusyBox 和 LZ4。Windows、macOS 与 Android 的完整原生构建及 UI 烟测依赖对应工具链。
+
+```sh
+PYTHONPATH=tests python3 -m unittest test_fusion_integration test_fusion_bundle \
+  test_generic_device_payload test_tf_reliability test_build_release
+OPENWRT_MU300_SOURCE="$PWD" python3 -m unittest discover -s installer/tests -p test_fusion_native.py
+python3 platforms/u30pro/tests/u30pro_boot_adapter.py
+test_binary=$(mktemp)
+rustc --edition=2021 --test installer/ui/src-tauri/src/distribution.rs -o "$test_binary"
+"$test_binary"
+rm -f "$test_binary"
+```
+
+## 统一上机验收
+
+1. 在原厂 Android 留存当前槽、设备型号、分区布局和起始容量。备份需要保留的 OpenWrt 配置与插件数据。每台设备选择自己的文件，保存设备指纹和备份校验。
+2. 从 Windows、macOS 或 Android 原生安装入口打开通用 ZIP。校验型号、目标磁盘和容量。分别验证单设备、两台在线设备、无线 ADB 及未授权 ADB 的处理。
+3. 首先用可替换的 TF 卡验证对应产品。先用缺失或不可读取的原厂输入验证安装中止，比较 GPT、boot 和 misc 的前后读数。恢复正常输入后再运行实际写入，在安装日志中核对写入和回读。
+4. 在独立的 OpenWrt 分区测试首次安装及重装。重装前导出所需配置，核对确认页只指向已有 OpenWrt 区域。观察 OpenWrt 首次启动、Wi‑Fi、USB 网络、卡位和持久配置。核对 Android 数据及原槽可启动。
+5. 用可恢复的测试方法中断各个阶段。校验错机、错槽、变更 Android 构建、改包及改变分区边界会中止。验证已回读确认的 OpenWrt 根写入可从原事务继续，尚未确认的写入需要人工检查恢复记录。
+6. 单独验收正常切回 Android，以及 Linux 多次启动失败后的自动回退。恢复时以安装器导出的原设备记录和读回结果为依据。独立分区重装替换的是 OpenWrt 内容，旧 OpenWrt 设置和文件从事先导出的备份恢复。
+7. 按 U30 Air、M3、F50/V50、U30 Pro、F50 Pro 分别记录版本、机型、安装方式、失败和恢复结果。通过当前实机范围后再标记可刷发行版。

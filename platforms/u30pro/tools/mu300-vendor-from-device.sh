@@ -3,6 +3,20 @@
 set -eu
 R=${1:?rootfs destination required}
 OS=${2:-openwrt}
+# A generic install has already collected this device's payload before any
+# storage write. Refuse a changed/missing stage instead of reading another copy.
+have_stage=0
+if [ -n "${MU300_VENDOR_STAGE:-}" ]; then
+    [ "$OS" = openwrt ] || exit 2
+    [ -d "$MU300_VENDOR_STAGE" ]
+    manifest=$MU300_VENDOR_STAGE.sha256
+    [ "$(sha256sum "$manifest" | cut -d ' ' -f1)" = "${MU300_VENDOR_SHA:?}" ]
+    (cd "$MU300_VENDOR_STAGE" && sha256sum -c "$manifest" >/dev/null)
+    mkdir -p "$R"
+    cp -a "$MU300_VENDOR_STAGE/." "$R/"
+    (cd "$R" && sha256sum -c "$manifest" >/dev/null)
+    have_stage=1
+fi
 if [ "${MU300_PLATFORM:-$(cat "$R/etc/mu300/platform" 2>/dev/null)}" = u30pro ]; then
     # Hardware inputs only. U30 Pro uses the native CP loader, never the F50
     # Bionic chroot, property snapshot, WCN files or partition-number map.
@@ -10,23 +24,25 @@ if [ "${MU300_PLATFORM:-$(cat "$R/etc/mu300/platform" 2>/dev/null)}" = u30pro ];
     V=$R/opt/mu300/vendor/u30pro
     mkdir -p "$V/modem" "$V/firmware/aic8800" "$R/etc/mu300"
     echo u30pro > "$R/etc/mu300/platform"
-    for name in modem_cp_info.xml modem_sp_info.xml modem_ch_info.xml; do
-        [ -s "/vendor/etc/$name" ] || { echo "Missing U30 Pro modem XML: $name" >&2; exit 1; }
-        cp -p "/vendor/etc/$name" "$V/modem/$name"
-    done
-    map=$V/modem/map.tsv
-    [ -s "$map" ] || cp "${MU300_PAYLOAD_DIR:?}/u30pro-map.tsv" "$map"
-    [ -s "$map" ] || { echo 'Missing U30 Pro logical partition map' >&2; exit 1; }
-    awk '{print $1, "/dev/block/by-name/" $1}' "$map" > "$map.new"
-    mv "$map.new" "$map"
-    found=0
-    for path in /odm/firmware/aic8800 /vendor/firmware/aic8800; do
-        [ -d "$path" ] || continue
-        cp -p "$path/"* "$V/firmware/aic8800/"
-        found=1
-        break
-    done
-    [ "$found" = 1 ] || { echo 'Missing this device AIC8800 firmware' >&2; exit 1; }
+    if [ "$have_stage" = 0 ]; then
+        for name in modem_cp_info.xml modem_sp_info.xml modem_ch_info.xml; do
+            [ -s "/vendor/etc/$name" ] || { echo "Missing U30 Pro modem XML: $name" >&2; exit 1; }
+            cp -L -p "/vendor/etc/$name" "$V/modem/$name"
+        done
+        awk 'NF >= 1 { print $1 "\t/dev/block/by-name/" $1 }' "${MU300_PAYLOAD_DIR:?}/u30pro-map.tsv" > "$V/modem/map.tsv"
+        [ -s "$V/modem/map.tsv" ]
+        for name in aic_powerlimit_8800d80x2.txt aic_userconfig_8800d80x2.txt fmacfw_8800d80x2.bin \
+                    fw_adid_8800d80x2_u05.bin fw_patch_8800d80x2_u05.bin fw_patch_table_8800d80x2_u05.bin lmacfw_rf_8800d80x2.bin; do
+            found=
+            for directory in /odm/firmware/aic8800 /vendor/firmware/aic8800; do
+                [ -s "$directory/$name" ] || continue
+                cp -L -p "$directory/$name" "$V/firmware/aic8800/$name"
+                found=1
+                break
+            done
+            [ -n "$found" ] || { echo "Missing target AIC8800 file: $name" >&2; exit 1; }
+        done
+    fi
     # MU3356's stock physical-card selection is distinct from its logical SIM
     # index. Import once into the NEW root, never send AT or touch Android NV.
     # Later upgrades keep an explicit OpenWrt choice instead of reimporting it.
@@ -57,6 +73,7 @@ if [ "${MU300_PLATFORM:-$(cat "$R/etc/mu300/platform" 2>/dev/null)}" = u30pro ];
     fi
     exit 0
 fi
+[ "$have_stage" = 0 ] || exit 0
 case $OS in openwrt) F=$R/lib/firmware ;; ubuntu) F=$R/usr/lib/firmware ;; *) exit 2 ;; esac
 mkdir -p "$F"
 for f in wcnmodem.bin gnssmodem.bin wifi_board_config.ini wifi_board_config_ab.ini \
