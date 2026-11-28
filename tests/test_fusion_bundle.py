@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -102,6 +103,26 @@ esac
         (directory / 'payloads/u30pro.zip').write_bytes(b'changed')
         with self.assertRaisesRegex(ValueError, 'integrity'):
             INSTALL['find_payload'](directory, 'u30pro')
+
+    def test_android_import_retains_the_raw_bundle_for_device_selection(self):
+        path, _ = self.build()
+        directory = self.root / 'android'
+        imports = directory / 'imports'
+        transfer = imports / 'picked-document'
+        transfer.mkdir(parents=True)
+        downloaded = transfer / path.name
+        downloaded.write_bytes(path.read_bytes())
+        installer = ROOT / 'installer'
+        paths = [str(installer), str(installer/'mobile/python'), *sys.path]
+        with patch.object(sys, 'path', paths):
+            from android_host.runtime import Runtime
+            runtime = Runtime.__new__(Runtime)
+            runtime.directory = directory
+            retained = Path(runtime.import_package(downloaded))
+        self.assertEqual(retained.parent, imports / INSTALL['digest'](path))
+        self.assertEqual(retained.read_bytes(), path.read_bytes())
+        self.assertFalse(transfer.exists())
+        self.assertFalse((directory / 'packages').exists())
 
     def test_rejects_mixed_builds_swapped_products_and_traversal(self):
         outputs = self.root / 'release.zip'
