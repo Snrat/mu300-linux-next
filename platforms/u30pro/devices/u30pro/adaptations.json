@@ -443,5 +443,10 @@
     "source_sha256": "32fb8a646432ce4d8469d90490df4377383658473dc609d84b48423ed17e63c1",
     "sha256": "92ffc6323d7a0b96e35d91dcaf55e4d7d52e58d6bfee363f7383ec39ce622e2a",
     "reason": "Select the Linux 6.18 DRM client menu to keep the panel’s existing fbdev compatibility."
+  },
+  "kernel/ums9632/wrap_image.py": {
+    "source_sha256": "eab7eb08c8ef2ed09dd2955e42196e47cdf475e8ed33e02e3d01cd0ad348d3c6",
+    "sha256": "3577362309eac12ac57c9930b29094a2840398365d084c935e57ce3ac08674d7",
+    "reason": "Pin the raw alignment wrapper linker image base to zero on LLVM 23 and earlier linkers."
   }
 }

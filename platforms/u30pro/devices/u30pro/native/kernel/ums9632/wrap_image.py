@@ -24,7 +24,9 @@ with tempfile.TemporaryDirectory(prefix='u30pro-align-') as t:
  args=['clang','--target=aarch64-none-elf','-c','-x','assembler-with-cpp',str(source),'-o',str(t/'wrapper.o'),'-DOUTER_TEXT_OFFSET='+str(a.text_offset),'-DARENA_SIZE='+str(arena),'-DIMAGE_FLAGS='+str(flags),'-DPAYLOAD_MEMORY_SIZE='+str(mem),'-DPAYLOAD_FILE_SIZE='+str(len(b))]
  if a.journal_test:args+=['-DU30PRO_JOURNAL_FDT=0x48600000','-DU30PRO_JOURNAL_SLOT=0x46ff8000','-DU30PRO_JOURNAL_ADDR=0x46fff000','-DU30PRO_JOURNAL_SIG=0']
  subprocess.run(args,cwd=t,check=True)
- subprocess.run(['ld.lld','-Ttext=0','-e','_start','--oformat=binary',str(t/'wrapper.o'),'-o',str(t/'wrapped.bin')],check=True)
+ # Keep the raw wrapper at address zero with linkers that default to a nonzero image base.
+ subprocess.run(['ld.lld','--image-base=0','-Ttext=0','-e','_start','--oformat=binary',
+                 str(t/'wrapper.o'),'-o',str(t/'wrapped.bin')],check=True)
  wrapped=(t/'wrapped.bin').read_bytes();assert len(wrapped)==4096+len(b) and wrapped[4096:]==b
  assert wrapped[56:60]==b'ARMd' and struct.unpack_from('<QQQ',wrapped,8)==(a.text_offset,arena,flags)
  a.out.write_bytes(wrapped)
