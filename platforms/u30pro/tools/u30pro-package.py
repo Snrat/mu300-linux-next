@@ -535,6 +535,26 @@ def root_archive_member(member):
     return member
 
 
+def publish_archive(candidate, output, *, windows):
+    runpy.run_path(str(TOP/'tools/build-release.py'))['verify_archive'](
+        candidate, require_diff=True, require_android=not windows, windows_only=windows)
+    sha = digest(candidate)
+    os.link(candidate, output)
+    checksum = Path(str(output)+'.sha256')
+    created = False
+    try:
+        with checksum.open('x', encoding='ascii') as stream:
+            created = True
+            stream.write(sha+'  '+output.name+'\n')
+    except OSError:
+        if created:
+            checksum.unlink(missing_ok=True)
+        output.unlink()
+        raise
+    candidate.unlink()
+    return sha
+
+
 def package():
     owned()
     state = json.loads((STAGE/'state.json').read_text())
@@ -636,11 +656,7 @@ def package():
             if path.is_file():
                 normalize_zip_timestamp(path)
                 write_member(archive,path,path.relative_to(package_root).as_posix())
-    runpy.run_path(str(TOP/'tools/build-release.py'))['verify_archive'](
-        candidate, require_diff=True, require_android=not windows, windows_only=windows)
-    candidate.rename(output)
-    sha=digest(output)
-    Path(str(output)+'.sha256').write_text(sha+'  '+output.name+'\n')
+    sha = publish_archive(candidate, output, windows=windows)
     (STAGE/'state.json').write_text(json.dumps({'base':BASE_SHA, 'step':'packaged', 'release':str(output),
         'sha256':sha, 'source_fingerprint':release['source_fingerprint']}))
     if package_root.is_symlink() or package_root.resolve().parent != STAGE.resolve():

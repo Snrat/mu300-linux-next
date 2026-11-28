@@ -43,7 +43,7 @@ function run(argv) {
         }
     }
     let code=1;
-    child=uloop.process('/bin/sh',['-c','exec '+join(' ',map(argv,quote))],null,result=>{
+    child=uloop.process('/bin/sh',['-c','exec '+join(' ',map(argv,quote))],getenv(),result=>{
         code=result;child=null;uloop.end();
     });
     if(!child)return false;

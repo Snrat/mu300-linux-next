@@ -31,7 +31,11 @@ class StockCardImport(unittest.TestCase):
         (self.android/'proc/cmdline').write_text('zteboot.zte_boardid=4\n')
         for name in ('modem_cp_info.xml', 'modem_sp_info.xml', 'modem_ch_info.xml'):
             (self.android/'vendor/etc'/name).write_text('<fixture/>\n')
-        (self.android/'odm/firmware/aic8800/fw.bin').write_bytes(b'fixture firmware')
+        for name in ('aic_powerlimit_8800d80x2.txt', 'aic_userconfig_8800d80x2.txt',
+                     'fmacfw_8800d80x2.bin', 'fw_adid_8800d80x2_u05.bin',
+                     'fw_patch_8800d80x2_u05.bin', 'fw_patch_table_8800d80x2_u05.bin',
+                     'lmacfw_rf_8800d80x2.bin'):
+            (self.android/'odm/firmware/aic8800'/name).write_bytes(b'fixture firmware')
         (self.payload/'u30pro-map.tsv').write_text('modem /dev/block/by-name/modem\n')
         self.stub('getprop', 'echo MU3356\n')
         self.stub('uci', 'exit 1\n')
@@ -107,9 +111,12 @@ class StockCardImport(unittest.TestCase):
             self.assertNotIn('f50pro_route0=', script)
 
     def test_missing_required_firmware_remains_fatal(self):
-        (self.android/'odm/firmware/aic8800/fw.bin').unlink()
+        name = 'fmacfw_8800d80x2.bin'
+        (self.android/'odm/firmware/aic8800'/name).unlink()
         for shell in shells():
-            self.assertNotEqual(self.invoke(shell).returncode, 0)
+            result = self.invoke(shell)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(name, result.stderr)
 
     def test_missing_required_modem_xml_remains_fatal(self):
         (self.android/'vendor/etc/modem_cp_info.xml').unlink()

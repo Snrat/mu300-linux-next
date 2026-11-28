@@ -1,68 +1,55 @@
-"""Interrupted batches publish completed archives without rebuilding firmware."""
+"""Validate publication and recovery of a single native Pro package."""
 import hashlib
-import importlib.util
-import json
 from pathlib import Path
+import runpy
 import tempfile
 import unittest
-from unittest.mock import patch
 import zipfile
 
-TOP=Path(__file__).resolve().parents[1]
-spec=importlib.util.spec_from_file_location('publish_build',TOP/'tools/build-release.py')
-build=importlib.util.module_from_spec(spec);spec.loader.exec_module(build)
+import test_build_release as fixtures
+
+
+publish = runpy.run_path(str(fixtures.TOP/'tools/u30pro-package.py'))['publish_archive']
 
 
 class Publish(unittest.TestCase):
-    def fixture(self, root):
-        workspace=root/'workspace';workspace.mkdir()
-        pending=root/'release/.building-old';pending.mkdir(parents=True)
-        tree=b'a'*40+b'\n'
-        record={'profile':'mu300','kernel_release':'7.2.8','package_name':'mu300-fixture',
-                'source_commit':'b'*40,'source_fingerprint':hashlib.sha256(tree).hexdigest(),
-                'private_version':'fixture','source_dirty':False}
-        archive=pending/'mu300-fixture.zip'
-        with zipfile.ZipFile(archive,'w') as z:z.writestr('desktop/release.json',json.dumps(record))
-        checksum=build.digest(archive)
-        (pending/(archive.name+'.sha256')).write_text(checksum+'  '+archive.name+'\n')
-        state={'task':'old','state':'failed','pending_output':str(pending),'workspace':str(workspace),
-               'steps':[{'stage':'mu300-7.2-package','state':'complete'},
-                        {'stage':'mu300-6.18-package','state':'failed'}]}
-        path=root/'out/build-logs/old/status.json';path.parent.mkdir(parents=True)
-        path.write_text(json.dumps(state))
-        return workspace,pending,archive,state,path,tree
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.candidate = self.root/'u30pro.zip.pending'
+        self.output = self.root/'u30pro.zip'
+        self.checksum = self.root/'u30pro.zip.sha256'
+        fixtures.Archives().fixture(self.candidate, windows=True)
 
-    def run_fixture(self, fault=None):
-        with tempfile.TemporaryDirectory() as directory:
-            root=Path(directory);workspace,pending,archive,state,path,tree=self.fixture(root)
-            if fault=='step':state['steps'][0]['state']='failed';path.write_text(json.dumps(state))
-            if fault=='checksum':(pending/(archive.name+'.sha256')).write_text('bad  '+archive.name)
-            if fault=='extra':(pending/'unverified').write_text('keep')
-            with patch.object(build,'TOP',root),patch.object(build,'input_check') as check, \
-                    patch.object(build,'verify_archive') as verify, \
-                    patch.object(build.subprocess,'check_output',return_value=tree):
-                task=build.Task(workspace,'publish')
-                if fault:
-                    with self.assertRaises(ValueError):
-                        build.publish_completed(task,{}, {'mu300-7.2':{}},pending)
-                    self.assertTrue(archive.exists())
-                    self.assertEqual(state['state'],'failed')
-                else:
-                    build.publish_completed(task,{}, {'mu300-7.2':{}},pending)
-                    published=root/'release'/task.id
-                    result=json.loads((published/'BUILD-RUN.json').read_text())
-                    self.assertEqual(result['state'],'verified')
-                    self.assertEqual(result['selected_profiles'],['mu300-7.2'])
-                    self.assertEqual(result['source']['source_commit'],'b'*40)
-                    self.assertEqual(result['assets'][0]['file'],archive.name)
-                    self.assertFalse(pending.exists())
-                    check.assert_called_once();verify.assert_called_once()
-                    self.assertEqual(json.loads(path.read_text())['state'],'failed')
+    def test_publishes_verified_archive_with_matching_checksum(self):
+        before = self.candidate.read_bytes()
+        wanted = hashlib.sha256(before).hexdigest()
+        self.assertEqual(publish(self.candidate, self.output, windows=True), wanted)
+        self.assertEqual(self.output.read_bytes(), before)
+        self.assertEqual(self.checksum.read_text(), wanted+'  u30pro.zip\n')
+        self.assertFalse(self.candidate.exists())
 
-    def test_publish_success_keeps_original_source_and_failed_batch_log(self):self.run_fixture()
-    def test_failed_step_not_published(self):self.run_fixture('step')
-    def test_corrupt_archive_not_published(self):self.run_fixture('checksum')
-    def test_unknown_files_not_published(self):self.run_fixture('extra')
+    def test_corrupt_candidate_is_kept_for_diagnosis(self):
+        fixtures.Archives().fixture(self.candidate, windows=True, corrupt=True)
+        with self.assertRaisesRegex(ValueError, 'checksum mismatch'):
+            publish(self.candidate, self.output, windows=True)
+        self.assertTrue(self.candidate.exists())
+        self.assertFalse(self.output.exists())
+
+    def test_unknown_files_are_rejected_before_publication(self):
+        with zipfile.ZipFile(self.candidate, 'a') as archive:
+            archive.writestr('unrecorded.txt', b'extra')
+        with self.assertRaisesRegex(ValueError, 'Incomplete ZIP checksums'):
+            publish(self.candidate, self.output, windows=True)
+        self.assertFalse(self.output.exists())
+
+    def test_existing_checksum_is_preserved_and_candidate_remains_pending(self):
+        self.checksum.write_text('existing\n')
+        with self.assertRaises(FileExistsError):
+            publish(self.candidate, self.output, windows=True)
+        self.assertEqual(self.checksum.read_text(), 'existing\n')
+        self.assertTrue(self.candidate.exists())
+        self.assertFalse(self.output.exists())
 
 
-if __name__=='__main__':unittest.main()
+if __name__ == '__main__':
+    unittest.main()
