@@ -43,7 +43,8 @@ int main(void){assert(!sprd_ipc_init());assert(probes==4&&wake==1&&notifier==1);
 for(int i=0;i<4;i++)assert(debug[i]==1);
 sprd_ipc_exit();assert(!wake&&!notifier);for(int i=0;i<4;i++)assert(!debug[i]);
 register_error=-5;assert(sprd_ipc_init()==-5);assert(!wake&&!notifier);
-for(int i=0;i<4;i++)assert(!debug[i]);return 0;}
+for(int i=0;i<4;i++) { assert(!debug[i]); }
+return 0;}
 '''
         with tempfile.TemporaryDirectory() as directory:
             p=Path(directory);(p/'test.c').write_text(before+function('sprd_ipc_init')+function('sprd_ipc_exit')+after)

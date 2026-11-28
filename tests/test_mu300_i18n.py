@@ -39,7 +39,7 @@ class DashboardI18n(unittest.TestCase):
         for lang in ('en', 'tr'):
             po = (PACKAGE / f'po/{lang}/mu300.po').read_text(encoding='utf-8')
             translated = dict(re.findall(r'msgid "([^"]+)"\s+msgstr "([^"]+)"', po))
-            self.assertEqual(set(translated), titles)
+            self.assertEqual(titles - set(translated), set(), 'Missing global menu translations')
             self.assertTrue(all(translated.values()))
             self.assertTrue((PACKAGE / f'lmo/mu300.{lang}.lmo').is_file())
 

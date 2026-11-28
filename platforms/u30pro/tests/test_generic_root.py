@@ -13,11 +13,18 @@ class GenericRoot(ShellTest):
         (self.etc/'mu300-internal-ext4.sh').write_bytes((TOP/'boot/internal-ext4.sh').read_bytes())
         (self.sys/'block/mmcblk0/device').mkdir(parents=True)
         (self.sys/'block/mmcblk0/device/type').write_text('MMC\n')
+        (self.sys/'class/block').mkdir(parents=True)
+        (self.sys/'class/block/mmcblk0').symlink_to(self.sys/'block/mmcblk0')
+        self.part('mmcblk0p75','userdata','unused')
         self.part('mmcblk0p76','mu300root','mu300root')
 
     def part(self,name,partname,label):
         disk=name.split('p')[0]
         p=self.sys/'block'/disk/name;p.mkdir(parents=True,exist_ok=True)
+        (p/'partition').write_text(name.split('p')[1]+'\n')
+        node=self.sys/'class/block'/name
+        if not node.is_symlink():
+            node.symlink_to(p)
         (p/'uevent').write_text('PARTNAME='+partname+'\n')
         raw=bytearray(4096);raw[1080:1082]=bytes.fromhex('53ef');raw[1144:1144+len(label)]=label.encode()
         (self.dev/name).write_bytes(raw)
@@ -27,6 +34,7 @@ class GenericRoot(ShellTest):
 
     def test_only_unique_internal_partition_with_exact_ext4_label_is_selected(self):
         start=INIT.index('find_gpt_root() {');function=self.local(INIT[start:INIT.index('\n}',start)+2])
+        storage=TOP/'installer/runtime/storage-mu300.sh'
         for shell in self.each_shell():
             for case,want in [('good',True),('prefix',False),('duplicate',False),('not-mmc',False)]:
                 self.part('mmcblk0p76','mu300root','mu300rootX' if case=='prefix' else 'mu300root')
@@ -35,7 +43,8 @@ class GenericRoot(ShellTest):
                 extra=self.sys/'block/mmcblk0/mmcblk0p77/uevent'
                 extra.unlink(missing_ok=True)
                 if case=='duplicate':self.part('mmcblk0p77','mu300root','mu300root')
-                r=self.sh(shell,function+'\nfind_gpt_root')
+                r=self.sh(shell,'. "$STORAGE"\ninternal_disk=$(mu300_storage_disk)\n'+function+'\nfind_gpt_root',
+                          STORAGE=storage,MU300_STORAGE_SYS=self.sys/'class/block')
                 self.assertEqual(r.returncode,0 if want else 1,r.stderr)
                 self.assertEqual(r.stdout.strip(),str(self.dev/'mmcblk0p76') if want else '')
 

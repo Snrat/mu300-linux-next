@@ -93,7 +93,7 @@ class UfsGeometry(unittest.TestCase):
             self.assertEqual(storage.part_node(disk,number),node)
         for bad in ('sda','sda0','sda75/../sdb','mmcblk0','dm-39','sda75;reboot'):
             with self.assertRaises(ValueError):storage.disk_node(bad)
-        raw='NODE=sda75\nDISK=sda\nSTORAGE_KIND=ufs\nCID='+('a'*32)+'\nSECTOR_SIZE=4096\nSTART=4096\nSIZE=16773120\nDISK_SIZE=1999372288\nFREE=1000\n'
+        raw='NODE=sda75\nDISK=sda\nSTORAGE_KIND=ufs\nFAMILY=mu300\nIDENTITY_KIND=ufs-sysfs-v1\nCID='+('a'*32)+'\nSECTOR_SIZE=4096\nSTART=4096\nSIZE=16773120\nDISK_SIZE=1999372288\nFREE=1000\n'
         self.assertEqual(storage.parse_inventory(raw)['SECTOR_SIZE'],4096)
         for old,new in (('STORAGE_KIND=ufs','STORAGE_KIND=emmc'),('START=4096','START=4097'),('DISK=sda','DISK=sdb'),
                         ('SIZE=16773120','SIZE=0'),('SIZE=16773120','SIZE=1999372288')):

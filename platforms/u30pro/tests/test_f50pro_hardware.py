@@ -24,6 +24,7 @@ class Hardware(ShellTest):
         self.stub('uci', '''case "$2" in get) cat "$STUBLOG/${3##*.}" 2>/dev/null;; set) n=${3%%=*}; printf '%s' "${3#*=}" > "$STUBLOG/${n##*.}";; commit|revert) :;; esac''')
         self.stub('jsonfilter', '''exec python3 -c 'import json,sys,re; d=json.load(sys.stdin); k=sys.argv[-1][2:]; m=re.fullmatch(r"(\\w+)\\[(\\d+)\\]",k); print(d[m[1]][int(m[2])] if m else d[k])' "$@"''')
         self.stub('mu300-physical-sim', "echo '{\"logical_cards\":[0,4]}'")
+        self.stub('ucode', 'echo "${1##*/} $2" >> "$STUBLOG/actions"')
         for name in ('mu300-u30pro-sim','mu300-wifi-band','mu300-at'):
             self.stub(name,'echo "$0 $*" >> "$STUBLOG/actions"')
     def env(self,**extra):
@@ -31,23 +32,23 @@ class Hardware(ShellTest):
     def test_default_button_does_nothing_for_short_and_long(self):
         for shell in self.each_shell():
             for kind in ('short','long'):
-                r=self.script(shell,KEY,kind);self.assertEqual(r.returncode,0,r.stderr)
+                r=self.script(shell,KEY,kind);self.assertEqual(r.returncode,3 if kind=='short' else 0,r.stderr)
         self.assertFalse((self.tmp/'actions').exists())
-    def test_configured_data_key_uses_current_source_of_other_logical_stack(self):
+    def test_configured_data_key_dispatches_to_native_card_policy(self):
         for shell in self.each_shell():
-            (self.tmp/'f50pro_button_short').write_text('data-switch')
+            (self.tmp/'f50pro_button_long').write_text('data-switch')
             (self.tmp/'actions').unlink(missing_ok=True)
-            r=self.script(shell,KEY,'short');self.assertEqual(r.returncode,0,r.stderr)
+            r=self.script(shell,KEY,'long');self.assertEqual(r.returncode,0,r.stderr)
             end=time.monotonic()+3
             while not (self.tmp/'actions').exists() and time.monotonic()<end:time.sleep(.02)
-            self.assertIn('mu300-u30pro-sim apply 0',(self.tmp/'actions').read_text())
+            self.assertIn('f50pro-sim-key.uc pair',(self.tmp/'actions').read_text())
             self.assertNotIn('mu300-at',(self.tmp/'actions').read_text())
     def test_settings_allowlist_and_non_f50_isolation(self):
         for shell in self.each_shell():
             r=self.script(shell,SETTINGS,'get');self.assertEqual(json.loads(r.stdout)['short'],'none')
-            (self.tmp/'f50pro_button_short').write_text('poweroff;echo unsafe')
-            r=self.script(shell,KEY,'short');self.assertNotEqual(r.returncode,0)
-            (self.tmp/'f50pro_button_short').unlink()
+            (self.tmp/'f50pro_button_long').write_text('poweroff;echo unsafe')
+            r=self.script(shell,KEY,'long');self.assertNotEqual(r.returncode,0)
+            (self.tmp/'f50pro_button_long').unlink()
             (self.root/'etc/mu300/model').write_text('u30pro\n')
             self.assertEqual(json.loads(self.script(shell,SETTINGS,'get').stdout)['model'],'u30pro')
             self.assertNotEqual(self.script(shell,KEY,'short').returncode,0)
