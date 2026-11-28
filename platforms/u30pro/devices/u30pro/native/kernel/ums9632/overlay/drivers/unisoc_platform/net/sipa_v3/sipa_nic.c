@@ -269,7 +269,7 @@ static int sipa_nic_deregister_rm(struct sipa_nic *nic, enum sipa_nic_id nic_id)
 	return sipa_rm_deregister(s_sipa_nic_statics[nic_id].cons, &r_param);
 }
 
-static enum alarmtimer_restart sipa_nic_alarm_to_release(struct alarm *alarm,
+static void sipa_nic_alarm_to_release(struct alarm *alarm,
 							 ktime_t time)
 {
 	struct sipa_nic_cons_res *res = container_of(alarm,
@@ -293,14 +293,16 @@ static enum alarmtimer_restart sipa_nic_alarm_to_release(struct alarm *alarm,
 	if (res->reschedule_work || !res->chk_func(res->chk_priv)) {
 		pr_debug("setting delayed work\n");
 		res->reschedule_work = false;
-		alarm_forward(&res->delay_timer, now, add);
+		alarm_forward(alarm, now, add);
+		alarm_restart(alarm);
 		spin_unlock_irqrestore(&res->lock, flags);
-		return ALARMTIMER_RESTART;
+		return;
 	} else if (res->resource_requested) {
 		pr_debug("not calling release\n");
-		alarm_forward(&res->delay_timer, now, add);
+		alarm_forward(alarm, now, add);
+		alarm_restart(alarm);
 		spin_unlock_irqrestore(&res->lock, flags);
-		return ALARMTIMER_RESTART;
+		return;
 	}
 
 	pr_info("calling release_resource on resource %d!\n",
@@ -319,8 +321,6 @@ static enum alarmtimer_restart sipa_nic_alarm_to_release(struct alarm *alarm,
 			pr_info("ul nic to pm relax\n");
 		}
 	}
-
-	return ALARMTIMER_NORESTART;
 }
 
 static int sipa_nic_rm_init(struct sipa_nic_cons_res *res,

@@ -26,7 +26,7 @@ config UNISOC_USB_MUSB_HDRC
 if UNISOC_USB_MUSB_HDRC
 
 choice
-	bool "MUSB Mode Selection"
+	prompt "MUSB Mode Selection"
 	default UNISOC_USB_MUSB_DUAL_ROLE if (USB && USB_GADGET)
 	default UNISOC_USB_MUSB_HOST if (USB && !USB_GADGET)
 	default UNISOC_USB_MUSB_GADGET if (!USB && USB_GADGET)

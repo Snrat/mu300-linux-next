@@ -6,8 +6,8 @@
   "family": "u30pro",
   "workspace": "~/openwrt-build",
   "kernel_source_kind": "downloaded",
-  "kernel_source": "{workspace}/sources/u30pro-linux-6.12.94",
-  "kernel_objects": "{workspace}/objects/u30pro/release",
+  "kernel_source": "{workspace}/sources/u30pro-linux-{kernel}",
+  "kernel_objects": "{workspace}/objects/u30pro/release-{kernel}",
   "busybox": "{workspace}/artifacts/u30pro-tools/busybox",
   "at_transport": "{workspace}/artifacts/u30pro-tools/mu300-atd-io",
   "maintenance": "{workspace}/package-work/{product}-release/root",
@@ -15,9 +15,9 @@
   "installer_artifacts": "{workspace}/artifacts/openwrt-tools/{installer_revision}",
   "installer_artifacts_kind": "registered",
   "headers": "{workspace}/artifacts/u30pro-dev/include",
-  "rootfs_image": "u30pro-rootfs:25.12.5",
+  "rootfs_image": "u30pro-rootfs:{openwrt}",
   "compiler": {
     "kind": "toolchain",
-    "directory": "{workspace}/toolchains/openwrt-25.12.5"
+    "directory": "{workspace}/toolchains/openwrt-{openwrt}"
   }
 }

@@ -29,8 +29,9 @@ _, WORK, LAYOUT = runpy.run_path(str(TOP/'tools/build-settings.py'))['settings']
 ROOT = Path(LAYOUT['maintenance'])
 STAGE = ROOT.parent
 OWNER = 'u30pro-mu300-release-v1'
-BASE = WORK / 'cache/u30pro-root/openwrt-25.12.5-armsr-armv8-rootfs.tar.gz'
-BASE_SHA = '493336e176fdc1d6a377763e87a58c5854c24f51e83e586b209783e4bb648d42'
+INPUTS = json.loads((TOP/'tools/public-inputs.lock.json').read_text())
+BASE = WORK / 'cache/u30pro-root' / INPUTS['assets']['rootfs']['url'].rsplit('/', 1)[1]
+BASE_SHA = INPUTS['assets']['rootfs']['sha256']
 RUNTIME = WORK / 'artifacts/u30pro-runtime'
 KERNEL = Path(LAYOUT['kernel_objects'])
 ROOT_IMAGE = LAYOUT['rootfs_image']
@@ -66,7 +67,8 @@ def verified_kernel():
     report = json.loads((KERNEL/'u30pro-build.json').read_text())
     overlay = NATIVE/'kernel/ums9632/overlay'
     current = {str(p.relative_to(overlay)): digest(p) for p in overlay.rglob('*') if p.is_file()}
-    if (digest(KERNEL/'arch/arm64/boot/Image') != report['image_sha256'] or
+    if (report.get('version') != INPUTS['kernel'] + '-u30pro-p1' or
+            digest(KERNEL/'arch/arm64/boot/Image') != report['image_sha256'] or
             digest(KERNEL/'.config') != report['config_sha256'] or
             current != report.get('source_overlay')):
         raise ValueError('Kernel/Image/config/source receipt mismatch; rebuild current native drivers')
@@ -271,10 +273,14 @@ def sources(refresh=False):
     shutil.copyfile(transport, ROOT / 'opt/mu300/bin/mu300-atd-io')
     (ROOT / 'opt/mu300/bin/mu300-atd-io').chmod(0o755)
     runtime = json.loads((RUNTIME / 'runtime.json').read_text())
-    if set(runtime.get('files', {})) != set(runpy.run_path(str(TOP/'tools/u30pro-runtime.py'))['SOURCES']):
+    runtime_builder = runpy.run_path(str(TOP/'tools/u30pro-runtime.py'))
+    if set(runtime.get('files', {})) != set(runtime_builder['SOURCES']):
         raise ValueError('Hardware runtime helpers incomplete; run tools/u30pro-runtime.py')
+    report = verified_kernel()
     for name, row in runtime['files'].items():
         path = RUNTIME / name
+        if name in runtime_builder['KERNEL_LINKED_HELPERS'] and row['inputs'].get('kernel_release') != report['version']:
+            raise ValueError('Boot helper kernel release mismatch; rebuild: ' + name)
         if digest(path) != row['sha256']:
             raise ValueError('Hardware runtime changed: ' + name)
         destination = ROOT / ('opt/u30pro/bin' if name == 'u30pro-panel' else 'opt/mu300/bin' if name == 'sml-voltage-check' else 'usr/sbin') / name
@@ -285,7 +291,6 @@ def sources(refresh=False):
     shutil.copyfile(usb, ROOT / 'usr/sbin/u30pro-usb')
     (ROOT / 'usr/sbin/u30pro-usb').chmod(0o755)
     # Install exactly the modules selected by this kernel's modules.order.
-    report = verified_kernel()
     # Generic external-module ABI metadata only; no DSP/audio startup in firmware.
     abi = runpy.run_path(str(TOP/'tools/kernel-abi.py'))['receipt'](Path(LAYOUT['kernel_source']), KERNEL)
     (ROOT/'usr/share/mu300').mkdir(parents=True,exist_ok=True)
@@ -561,7 +566,7 @@ def package():
     if state.get('base') != BASE_SHA or state['step'] not in ('root-ready', 'packaged'):
         raise ValueError('Root is not finalized')
     report = verified_kernel()
-    release = runpy.run_path(str(TOP/'tools/release-identity.py'))['identify'](TOP,MODEL['id'],report['version'])
+    release = runpy.run_path(str(TOP/'tools/release-identity.py'))['identify'](TOP,MODEL['id'],report['version'],openwrt=INPUTS['openwrt'])
     if state['step'] == 'packaged' and state.get('source_fingerprint') != release['source_fingerprint']:
         raise ValueError('Prepared root belongs to different sources; compile this profile first')
     package_root = STAGE/'package'

@@ -2104,8 +2104,7 @@ static int sipa_plat_drv_probe(struct platform_device *pdev_p)
 	mutex_init(&ipa->resume_lock);
 	INIT_DELAYED_WORK(&ipa->power_work, sipa_power_work);
 
-	hrtimer_init(&ipa->daemon_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
-	ipa->daemon_timer.function = sipa_daemon_timer_handler;
+	hrtimer_setup(&ipa->daemon_timer, sipa_daemon_timer_handler, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
 
 	init_waitqueue_head(&ipa->set_rps_waitq);
 	ipa->set_rps_thread = kthread_create(sipa_set_rps_thread, ipa,

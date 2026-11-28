@@ -3,7 +3,7 @@
 
 No ADB, flashing, GPT, NV or installation. Caller supplies this device's backed
 up templates, a fresh 32-byte control block and read-only stock selection.
-Invoke through build-release.py run --profiles f50pro-6.12.
+Invoke through build-release.py run --profiles f50pro-6.18.
 """
 import argparse
 import hashlib

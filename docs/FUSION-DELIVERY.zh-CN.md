@@ -6,7 +6,9 @@
 
 - 共享安装器负责设备识别、包校验、写入前预检和恢复记录。默认发行包包含 Windows x64 安装器和 Linux 命令行入口。Apple Silicon macOS 和 Android 原生安装器由完整发行选项启用，三端共用后端源码。
 - MU300 构建通过 Linux 6.18.54 生成通用启动载荷。安装器从目标机收集原厂 Android 的启动镜像、启动控制块、SC2355 配置和基带运行文件。TF 和内置分区使用同一份经过核验的私有暂存文件。
-- U30 Pro 和 F50 Pro 使用 Linux 6.12.94。两款共用已编译内核和只读依赖缓存，分别准备根文件系统。设备的三个启动容器、DTB、基带 XML 和 AIC8800 固件在安装期验证。F50 Pro 的卡位映射及初始化仍走原生适配器。
+- U30 Pro 和 F50 Pro 使用 Linux 6.18.54。两款共用已编译内核和只读依赖缓存，分别准备根文件系统。设备的三个启动容器、DTB、基带 XML 和 AIC8800 固件在安装期验证。F50 Pro 的卡位映射及初始化仍走原生适配器。
+- 两条内核线使用同一版本的 Linux 源码归档，分别应用 UMS9620 和 UMS9632 的板级适配。用户空间基于 OpenWrt 25.12.6 `armsr/armv8`。软件源中的官方 `kmod` 依赖保持该发行版的记录，设备实际加载同次构建生成的原生模块。
+- Pro 的 `u30pro-nodes` 和 `u30pro-watchdog-keeper` 由同次编译的 `kernel.release` 决定，组包会核对辅助程序的内核版本。
 - 本版提供全新安装、指定已有 OpenWrt 独立分区重装、可验证的断点续装。重装按确认的范围替换 OpenWrt 文件系统及其配置。升级与 OTA 留到建立这一版可刷基线后处理。
 
 ## 准备构建环境
@@ -62,11 +64,11 @@ sudo python3 tools/fusion-build.py build --workspace "$fusion_workspace" --conta
 
 已登记所需安装器时，可以省略两个阶段选项，一次完成编译和组包。已有三款同一源码提交的内层安装 ZIP 时，可用 `bundle` 组装外层包，Windows 版使用 `bundle --windows-only`。见 [整合说明](FUSION-INTEGRATED.zh-CN.md)。
 
-默认工作区中的 OpenWrt SDK 提供 ARM64 C/C++ 工具链。Fusion 用它编译 BLE 解码器和 MU300 根文件系统的静态辅助程序。已有 Linux 6.12.94 源码缓存在工作区时，可在 Pro 子树运行内核构建，独立核对 Image 和模块。
+默认工作区中的 OpenWrt SDK 提供 ARM64 C/C++ 工具链。Fusion 用它编译 BLE 解码器和 MU300 根文件系统的静态辅助程序。已有 Linux 6.18.54 源码缓存在工作区时，可在 Pro 子树运行内核构建，独立核对 Image 和模块。
 
 ```sh
 cd platforms/u30pro
-python3 tools/build-release.py run --workspace "$fusion_workspace" --profiles u30pro-6.12 \
+python3 tools/build-release.py run --workspace "$fusion_workspace" --profiles u30pro-6.18 \
   --label fusion-pro-kernel -- python3 tools/u30pro-build.py kernel --jobs 4
 ```
 

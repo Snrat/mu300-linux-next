@@ -3,6 +3,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import runpy
 from pathlib import Path
 import shutil
 import stat
@@ -120,7 +121,8 @@ class NativeBoot(unittest.TestCase):
     @unittest.skipUnless(os.name=='posix','explicit Linux kernel workspace fixture')
     def test_kernel_trial_uses_selected_workspace_and_preserves_working_ramdisk(self):
         workspace=self.root/'workspace'
-        objects=workspace/'objects/u30pro/release'
+        settings = runpy.run_path(str(TOP/'tools/build-settings.py'))['settings']
+        objects = Path(settings(workspace=workspace)[2]['kernel_objects'])
         image=objects/'arch/arm64/boot/Image'
         image.parent.mkdir(parents=True)
         image.write_bytes(b'RAW-NEW-KERNEL')

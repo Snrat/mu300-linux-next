@@ -13,6 +13,7 @@ NATIVE = TOP / 'devices/u30pro/native'
 _, WORKSPACE, LAYOUT = runpy.run_path(str(TOP/'tools/build-settings.py'))['settings']()
 OUT = WORKSPACE / 'artifacts/u30pro-runtime'
 COMPILER = runpy.run_path(str(TOP/'tools/u30pro-compiler.py'))
+KERNEL_LINKED_HELPERS = ('u30pro-nodes', 'u30pro-watchdog-keeper')
 HEADERS = Path(LAYOUT['headers'])
 ROOT = WORKSPACE/'package-work/u30pro-release/root'
 LINK_LIBS = WORKSPACE/'artifacts/u30pro-dev/lib'
@@ -53,6 +54,11 @@ def verify_elf(path, dynamic=False):
 def build():
     if os.environ.get('U30PRO_BUILD_LOCKED') != '1':
         raise ValueError('Use tools/build-release.py run')
+    kernel = Path(LAYOUT['kernel_objects'])
+    release = (kernel/'include/config/kernel.release').read_text().strip()
+    expected = json.loads((TOP/'tools/public-inputs.lock.json').read_text())['kernel'] + '-u30pro-p1'
+    if release != expected or json.loads((kernel/'u30pro-build.json').read_text())['version'] != release:
+        raise ValueError('Build the registered UMS9632 kernel before building its boot helpers')
     OUT.mkdir(parents=True, exist_ok=True)
     metadata = OUT / 'runtime.json'
     previous = json.loads(metadata.read_text()) if metadata.exists() else {}
@@ -75,6 +81,8 @@ def build():
                     'headers': {str(p.relative_to(HEADERS)): digest(p) for p in HEADERS.rglob('*.h')} if dynamic else {},
                     'libraries': {p.name: digest(p) for p in libraries},
                     'builder': digest(Path(__file__))}
+        if name in KERNEL_LINKED_HELPERS:
+            identity['kernel_release'] = release
         old = previous.get('files', {}).get(name, {})
         target = OUT / name
         if old.get('inputs') == identity and target.is_file() and digest(target) == old.get('sha256'):
@@ -91,6 +99,8 @@ def build():
                   '-Wl,-rpath-link,'+str(LINK_LIBS)] if dynamic else ['-static']
         if name == 'u30-modemd':
             flags += ['-pthread', '-Wno-unused-parameter']
+        if name in KERNEL_LINKED_HELPERS:
+            flags += ['-DU30PRO_NATIVE_RELEASE="' + release + '"']
         command = [COMPILER['prefix'](LAYOUT)+'gcc', *flags,
                    *([SHARED_SOURCES[name]] if name in SHARED_SOURCES else [NATIVE/p for p in sources]),
                    '-o', pending, *(['-l:'+p.name for p in libraries]+['-lm'] if dynamic else [])]

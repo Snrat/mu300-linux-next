@@ -15,7 +15,7 @@
   "hardware": {
     "soc": "ums9632",
     "android_model": "MU5358",
-    "kernel": "6.12.94-u30pro-p1",
+    "kernel": "6.18.54-u30pro-p1",
     "wifi": "aic8800-sdio",
     "charger": "sgm41513",
     "display": "nv3002c-240x240",

@@ -18,7 +18,7 @@ python3 tools/fusion-build.py check --model 'U30 Air' --workspace /path/to/openw
 sudo python3 tools/fusion-build.py build --workspace /path/to/openwrt-build --jobs 4
 ```
 
-省略型号时处理所有目标。使用多个 `--model` 可选出一组目标；U30 Air 和 M3 会合并到同一次 MU300 打包。机型型号如 MU5352、MU5358 和 MU3356 可以直接传入。按 UMS9620 的 6.18 与 UMS9632 的 6.12 调用现有构建器。工作区输入与默认路径不同的，传入 `--mu300-config` 和／或 `--pro-config`。每个目标先通过原生检查，才开始依次组包。该入口使用已经登记的内核、驱动、软件包与安装器产物。准备这些输入时，请使用各平台原有的编译命令和校验流程。
+省略型号时处理所有目标。使用多个 `--model` 可选出一组目标；U30 Air 和 M3 会合并到同一次 MU300 打包。机型型号如 MU5352、MU5358 和 MU3356 可以直接传入。按 UMS9620 的 6.18 与 UMS9632 的 6.18 调用现有构建器。工作区输入与默认路径不同的，传入 `--mu300-config` 和／或 `--pro-config`。每个目标先通过原生检查，才开始依次组包。该入口使用已经登记的内核、驱动、软件包与安装器产物。准备这些输入时，请使用各平台原有的编译命令和校验流程。
 
 源码中的 5.4、7.2 和 7.3 入口保留用于对照。上游发布树的旧发布脚本及其更新来源只用于原版对照；默认组包矩阵只包含上述两个适配平台。
 
@@ -26,8 +26,8 @@ sudo python3 tools/fusion-build.py build --workspace /path/to/openwrt-build --jo
 
 | 内容 | MU300（U30 Air／M3、F50、V50） | Pro（U30 Pro、F50 Pro） |
 |---|---|---|
-| 基础系统 | 官方 OpenWrt 25.12.5 `armsr/armv8` 根文件系统，加本项目的包和配置 | 同一官方根文件系统，加 Pro 板级工具和配置 |
-| Linux 内核 | kernel.org 的 6.18.54 源码，加 UMS9620 设备树、板级补丁及 SC2355 驱动 | kernel.org 的 6.12.94 源码，加 UMS9632 补丁和 AIC8800 SDIO 驱动。硬件适配有 `33333s/U30pro-openwrt` 的逐文件来源记录 |
+| 基础系统 | 官方 OpenWrt 25.12.6 `armsr/armv8` 根文件系统，加本项目的包和配置 | 同一官方根文件系统，加 Pro 板级工具和配置 |
+| Linux 内核 | kernel.org 的 6.18.54 源码，加 UMS9620 设备树、板级补丁及 SC2355 驱动 | kernel.org 的 6.18.54 源码，加 UMS9632 补丁和 AIC8800 SDIO 驱动。硬件适配有 `33333s/U30pro-openwrt` 的逐文件来源记录 |
 | 芯片固件与启动输入 | 安装时从目标设备的当前 Android 槽读取原厂启动容器、基带和无线运行文件 | 安装时从目标设备核验 AIC 固件、基带 XML 和启动容器，并生成机型对应的 Linux 启动镜像 |
 
 对应入口见 [MU300 根文件系统](../openwrt/build-rootfs.sh)、[MU300 内核](../upstream/build.sh)、[MU300 原厂文件提取脚本](../tools/mu300-vendor-from-device.sh)、[Pro 构建输入](../platforms/u30pro/docs/BUILD.zh-CN.md)和 [Pro 硬件来源](../platforms/u30pro/docs/U30PRO-PORT.zh-CN.md)。

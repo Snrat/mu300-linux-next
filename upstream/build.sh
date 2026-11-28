@@ -3,28 +3,36 @@
 set -eo pipefail
 KV=${KV:-6.18.54}
 jobs=${MU300_JOBS:-$(nproc)}
+SRC=${MU300_KERNEL_WORKSPACE:-/src}
+PORT=${MU300_KERNEL_PORT:-/work}
 [ "$(uname -m)" = aarch64 ] || export CROSS_COMPILE=${CROSS_COMPILE:-aarch64-linux-gnu-}
 # where Image, DTB and modules.builtin go: /work/out for 6.18, OUTDIR=out-7.2 keeps another kernel next to it
 # WSL builds need a case-sensitive output for xt_RATEEST/xt_rateest modules.
 # MU300_OUT_DIR may point at a Linux-native bind mount instead of /work on NTFS.
-OUT=${MU300_OUT_DIR:-/work/${OUTDIR:-out}}
+OUT=${MU300_OUT_DIR:-$PORT/${OUTDIR:-out}}
 # the kernel source, fetched once into the volume and checked against kernel.org's checksum list
-if [ ! -d /src/linux-$KV ]; then
+if [ ! -d "$SRC/linux-$KV" ]; then
     base=https://cdn.kernel.org/pub/linux/kernel/v${KV%%.*}.x
-    cd /src
-    curl -fsSLO "$base/linux-$KV.tar.xz"
-    curl -fsSL "$base/sha256sums.asc" | grep " linux-$KV.tar.xz\$" | sha256sum -c - || { rm -f linux-$KV.tar.xz; exit 1; }
-    tar -xJf linux-$KV.tar.xz && rm linux-$KV.tar.xz
+    cd "$SRC"
+    if [ -n "${MU300_KERNEL_ARCHIVE:-}" ]; then
+        # Use the caller's exact, pinned input without writing into its cache.
+        printf '%s  %s\n' "${MU300_KERNEL_SHA256:?Missing kernel archive SHA-256}" "$MU300_KERNEL_ARCHIVE" | sha256sum -c -
+        tar -xJf "$MU300_KERNEL_ARCHIVE"
+    else
+        curl -fsSLO "$base/linux-$KV.tar.xz"
+        curl -fsSL "$base/sha256sums.asc" | grep " linux-$KV.tar.xz\$" | sha256sum -c - || { rm -f linux-$KV.tar.xz; exit 1; }
+        tar -xJf linux-$KV.tar.xz && rm linux-$KV.tar.xz
+    fi
 fi
-cd /src/linux-$KV
+cd "$SRC/linux-$KV"
 # MU300 patches (idempotent); MU300_PROBE_STAGE=N adds the boot-stage reset probe (debug)
-python3 /work/port/install.py .
-[ -n "${MU300_PROBE_STAGE:-}" ] && python3 /work/debug/install-probe.py . "$MU300_PROBE_STAGE"
+python3 "$PORT/port/install.py" .
+[ -n "${MU300_PROBE_STAGE:-}" ] && python3 "$PORT/debug/install-probe.py" . "$MU300_PROBE_STAGE"
 # a patch either applies or is applied already; anything else stops the build (it used to be skipped silently).
 # patches/<major.minor>/ holds what only one kernel needs (what a newer one has upstream already)
 # .mu300-patches lists the ones applied to this tree (by checksum): a patch that a later one builds on (0009 under
 # 0012) can neither be applied again nor reversed alone, so a second run would stop at it
-for p in /work/patches/*.patch /work/patches/"$(echo "$KV" | cut -d. -f1,2)"/*.patch; do
+for p in "$PORT"/patches/*.patch "$PORT"/patches/"$(echo "$KV" | cut -d. -f1,2)"/*.patch; do
     [ -e "$p" ] || continue
     s=$(sha256sum < "$p" | cut -d' ' -f1)
     grep -qx "$s" .mu300-patches 2>/dev/null && continue
@@ -33,10 +41,10 @@ for p in /work/patches/*.patch /work/patches/"$(echo "$KV" | cut -d. -f1,2)"/*.p
     else echo "patch does not apply to $KV: $p" >&2; exit 1; fi
     echo "$s" >> .mu300-patches
 done
-O=/src/out-$KV
+O=$SRC/out-$KV
 mkdir -p $O
 make O=$O ARCH=arm64 allnoconfig >/dev/null
-./scripts/kconfig/merge_config.sh -m -O $O $O/.config /work/mu300-mainline.config >/dev/null
+./scripts/kconfig/merge_config.sh -m -O $O $O/.config "$PORT/mu300-mainline.config" >/dev/null
 # PR #228: NFSv4.1 is a separate prerequisite only on kernels exposing it.
 if grep -q '^config NFS_V4_1$' fs/nfs/Kconfig; then
     scripts/config --file "$O/.config" --enable NFS_V4_1
@@ -48,8 +56,8 @@ bad=
 while IFS= read -r l; do
   case "$l" in CONFIG_*=*) k=${l%%=*}; v=${l#*=}; g=$(grep -E "^$k=" $O/.config | cut -d= -f2- || true);
     [ "$v" = n ] && { grep -q "^$k=y" $O/.config && bad="$bad\nNOT DISABLED: $k" || true; continue; }
-    [ "$g" = "$v" ] || grep -qx "$k" /work/config-ignored.txt 2>/dev/null || bad="$bad\nNOT SET: $k want $v got ${g:-unset}";; esac
-done < /work/mu300-mainline.config
+    [ "$g" = "$v" ] || grep -qx "$k" "$PORT/config-ignored.txt" 2>/dev/null || bad="$bad\nNOT SET: $k want $v got ${g:-unset}";; esac
+done < "$PORT/mu300-mainline.config"
 [ -z "$bad" ] || { printf "config options not taken:$bad\n" >&2; exit 1; }
 # on failure show the compiler's own messages: a plain grep for "error" also matches object names like
 # fdt_strerror.o and used to fill the report with those
@@ -65,7 +73,7 @@ if grep -qx 'CONFIG_DEBUG_INFO_BTF=y' "$O/.config"; then
     }
 fi
 cpp -nostdinc -undef -D__DTS__ -x assembler-with-cpp -I include -I scripts/dtc/include-prefixes \
-  /work/dts/ums9620-mu300.dts | dtc -I dts -O dtb -o $O/ums9620-mu300.dtb -
+  "$PORT/dts/ums9620-mu300.dts" | dtc -I dts -O dtb -o $O/ums9620-mu300.dtb -
 mkdir -p $OUT
 cp $O/arch/arm64/boot/Image $O/ums9620-mu300.dtb $OUT/
 # for depmod on the device: modprobe of a built-in driver fails without them

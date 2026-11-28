@@ -33,7 +33,7 @@ sudo python3 tools/build-release.py build --workspace "$HOME/openwrt-build" --jo
 ```
 
 默认构建 U30 Pro。F50 Pro（MU3356）使用同一仓库的独立机型配置，命令增加
-`--profiles f50pro-6.12`；两款顺序构建使用 `--profiles all`。
+`--profiles f50pro-6.18`；两款顺序构建使用 `--profiles all`。
 F50 Pro 的实机验收状态见 [F50PRO-PORTING.zh-CN.md](F50PRO-PORTING.zh-CN.md)，
 源码／构建入口接入不代表全部硬件已经验收。
 
@@ -64,8 +64,8 @@ python3 tools/build-release.py status
 
 | 输入 | 公开来源 |
 | --- | --- |
-| Linux 6.12.94 | kernel.org 官方源码归档 |
-| OpenWrt 根文件系统、ARM64 musl 工具链 | OpenWrt 25.12.5 官方下载站 |
+| Linux 6.18.54 | kernel.org 官方源码归档 |
+| OpenWrt 根文件系统、ARM64 musl 工具链 | OpenWrt 25.12.6 官方下载站 |
 | json-c / libubox / ubus / UCI 开发库与头文件 | 从 OpenWrt 对应版本的公开源码归档编译，供链接使用；不替换系统运行库 |
 | BusyBox | busybox.net 官方源码，本仓库编译为静态 ARM64 程序 |
 | AT 传输和硬件服务、屏幕程序 | 本仓库和已固定的原生源码，现场编译 |

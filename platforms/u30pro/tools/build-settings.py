@@ -30,7 +30,8 @@ def settings(config=None, workspace=None, product=None):
     if product not in ('u30pro','f50pro'):
         raise ValueError('Unknown Pro product')
     values = {'product': product, 'repo': str(TOP), 'workspace': str(work),
-              'installer_commit': installer, 'installer_revision': installer[:7]}
+              'installer_commit': installer, 'installer_revision': installer[:7],
+              'kernel': lock['kernel'], 'openwrt': lock['openwrt']}
     def expand(value):
         if isinstance(value, str):
             return value.format(**values)

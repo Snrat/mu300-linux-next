@@ -483,14 +483,14 @@ static void sprd_ase_work_callback(struct work_struct *work)
 
 }
 
-static enum alarmtimer_restart sprd_ase_alarm_callback(struct alarm *alarm, ktime_t now)
+static void sprd_ase_alarm_callback(struct alarm *alarm, ktime_t now)
 {
 	struct ase_sys_info *info;
 	int i;
 
 	if (!parchdev) {
 		pr_err("no ase device found\n");
-		return ALARMTIMER_NORESTART;
+		return;
 	}
 
 	for (i = 0; i < parchdev->sys_num; i++) {
@@ -520,7 +520,7 @@ static enum alarmtimer_restart sprd_ase_alarm_callback(struct alarm *alarm, ktim
 
 	alarm_forward(alarm, now, ms_to_ktime(parchdev->cycle_time_ms));
 
-	return ALARMTIMER_RESTART;
+	alarm_restart(alarm);
 }
 
 static int sprd_ase_sys_info_init(struct ase_sys_info *info)

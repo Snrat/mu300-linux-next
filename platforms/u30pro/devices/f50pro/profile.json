@@ -8,7 +8,7 @@
   "sim_layout": "mu3356",
   "screen": false,
   "battery": false,
-  "kernel_profile": "u30pro-6.12",
+  "kernel_profile": "u30pro-6.18",
   "boot_images": ["boot", "vendor_boot", "init_boot"],
   "storage_layout": "mu300root-container",
   "release_ready": false

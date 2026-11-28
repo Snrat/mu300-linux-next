@@ -585,7 +585,7 @@ static void sprd_scufreq_freq_limit_notif_register(void)
 	}
 }
 
-static int sprd_scufreq_suspend(void)
+static int sprd_scufreq_suspend(void *data)
 {
 	int ret;
 
@@ -606,8 +606,12 @@ static int sprd_scufreq_suspend(void)
 	return ret;
 }
 
-static struct syscore_ops scufreq_syscore_ops = {
+static const struct syscore_ops scufreq_syscore_ops = {
 	.suspend = sprd_scufreq_suspend,
+};
+
+static struct syscore scufreq_syscore = {
+	.ops = &scufreq_syscore_ops,
 };
 
 static int sprd_scufreq_clst_probe(struct platform_device *pdev)
@@ -718,7 +722,7 @@ static int sprd_scufreq_probe(struct platform_device *pdev)
 		}
 	}
 
-	register_syscore_ops(&scufreq_syscore_ops);
+	register_syscore(&scufreq_syscore);
 	sprd_scufreq_freq_limit_notif_register();
 
 	ret = sprd_pmu_sample_notify_register(&pmu_sample_nb);

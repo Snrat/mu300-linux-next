@@ -10,8 +10,8 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 TARGETS = {
     'mu300': ('.', 'mu300-6.18', 'UMS9620', '6.18'),
-    'u30pro': ('platforms/u30pro', 'u30pro-6.12', 'UMS9632', '6.12'),
-    'f50pro': ('platforms/u30pro', 'f50pro-6.12', 'UMS9632', '6.12'),
+    'u30pro': ('platforms/u30pro', 'u30pro-6.18', 'UMS9632', '6.18'),
+    'f50pro': ('platforms/u30pro', 'f50pro-6.18', 'UMS9632', '6.18'),
 }
 ALIASES = {
     'mu300': 'mu300', 'u30air': 'mu300', 'm3': 'mu300', 'mu5352': 'mu300',

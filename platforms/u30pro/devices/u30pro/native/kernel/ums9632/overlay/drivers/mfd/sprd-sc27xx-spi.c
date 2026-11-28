@@ -239,7 +239,11 @@ populate:
 		return ret;
 	}
 
-	device_init_wakeup(&spi->dev, pdata->num_irqs != 0);
+	if (pdata->num_irqs) {
+		ret = devm_device_init_wakeup(&spi->dev);
+		if (ret)
+			return dev_err_probe(&spi->dev, ret, "Failed to init wakeup\n");
+	}
 	return 0;
 }
 

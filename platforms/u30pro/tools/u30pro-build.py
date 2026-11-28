@@ -17,12 +17,15 @@ import runpy
 TOP = Path(__file__).resolve().parents[1]
 PROFILE = TOP / 'devices/u30pro'
 NATIVE = PROFILE / 'native'
+KERNEL = json.loads((TOP/'tools/public-inputs.lock.json').read_text())['kernel']
 PIN = 'df3b44fce648105aa785204571f8ad6317a95959'
 FRAGMENTS = ('native-wifi', 'native-display', 'native-thermal', 'native-router',
              'native-idle', 'native-cpufreq', 'native-router2', 'native-kmods',
              'native-containers', 'native-bluetooth')
 REQUIRED = (
     'CONFIG_UNISOC_AIC8800=m', 'CONFIG_UNISOC_NV3002C_PANEL=y',
+    'CONFIG_DRM_FBDEV_EMULATION=y', 'CONFIG_IP_NF_IPTABLES_LEGACY=m',
+    'CONFIG_IP6_NF_IPTABLES_LEGACY=m',
     'CONFIG_UNISOC_TLSC_TOUCH=y', 'CONFIG_U30PRO_SPRD_CPUFREQ_V2=m',
     'CONFIG_CPU_FREQ=y', 'CONFIG_U30PRO_SPRD_ASE=y',
     'CONFIG_U30PRO_SPRD_SCUFREQ=m', 'CONFIG_CPU_IDLE=y',
@@ -115,8 +118,8 @@ def installer_paths(paths):
 def check_kernel_source(source):
     makefile = (source / 'Makefile').read_text(encoding='utf-8')
     version = [re.search(r'^' + key + r'\s*=\s*(\d+)\s*$', makefile, re.M) for key in ('VERSION', 'PATCHLEVEL', 'SUBLEVEL')]
-    if not all(version) or '.'.join(m[1] for m in version) != '6.12.94':
-        raise ValueError('Registered source is not U30 Pro Linux 6.12.94')
+    if not all(version) or '.'.join(m[1] for m in version) != KERNEL:
+        raise ValueError(f'Registered source is not UMS9632 Linux {KERNEL}')
 
 
 def check_inputs(paths):
@@ -133,7 +136,7 @@ def check_inputs(paths):
     # sources still require Image plus complete matching modules to be rebuilt.
     # Availability is not a reuse receipt; package() still validates Image,
     # config, all selected modules, runtime and portable-installer identities.
-    return {'registered_inputs_present': True, 'kernel_source_version': '6.12.94',
+    return {'registered_inputs_present': True, 'kernel_source_version': KERNEL,
             'kernel_artifacts_reusable': False, 'preview_assembler_available': True,
             'hardware_verified': False}
 
@@ -155,7 +158,7 @@ def kernel_command(paths, jobs, configure_only=False):
 
 
 def dispatch_release(args, command, workspace, profiles, *, workspace_lock, task_type):
-    if not profiles or any(p not in ('u30pro-6.12','f50pro-6.12') for p in profiles):
+    if not profiles or any(p not in ('u30pro-6.18','f50pro-6.18') for p in profiles):
         raise ValueError('Select an explicitly supported UMS9632 product profile')
     if len(profiles)>1:
         if args.action=='run':
@@ -163,7 +166,7 @@ def dispatch_release(args, command, workspace, profiles, *, workspace_lock, task
         for profile in profiles:
             dispatch_release(args,command,workspace,[profile],workspace_lock=workspace_lock,task_type=task_type)
         return
-    _, paths = load_layout(args.config, workspace, profiles[0].removesuffix('-6.12'))
+    _, paths = load_layout(args.config, workspace, profiles[0].removesuffix('-6.18'))
     if args.action == 'status':
         status = TOP / 'out/build-state/latest.json'
         print(status.read_text(encoding='utf-8') if status.exists() else 'No U30 Pro build task has run')
@@ -196,10 +199,10 @@ def dispatch_release(args, command, workspace, profiles, *, workspace_lock, task
     with workspace_lock(workspace):
         task = task_type(workspace, args.label)
         try:
-            _, _, layout = runpy.run_path(str(TOP/'tools/build-settings.py'))['settings'](args.config, workspace, profiles[0].removesuffix('-6.12'))
+            _, _, layout = runpy.run_path(str(TOP/'tools/build-settings.py'))['settings'](args.config, workspace, profiles[0].removesuffix('-6.18'))
             task.run('command', command, {'U30PRO_BUILD_LOCKED': '1',
                 'U30PRO_BUILD_CONFIG': str(args.config.resolve()), 'U30PRO_WORKSPACE': str(workspace),
-                'UMS9632_MODEL': profiles[0].removesuffix('-6.12'),
+                'UMS9632_MODEL': profiles[0].removesuffix('-6.18'),
                 'U30PRO_ROOTFS_IMAGE': layout['rootfs_image']})
             task.save(state='complete', profile=profiles[0])
         except BaseException as error:
@@ -219,7 +222,7 @@ def main():
     workspace, paths = load_layout(args.config, args.workspace)
     sources = check_sources()
     if args.action == 'plan':
-        print(json.dumps({'profile': 'u30pro-6.12', 'sources': sources,
+        print(json.dumps({'profile': 'u30pro-6.18', 'sources': sources,
                          'workspace': workspace, 'inputs': paths,
                          'output': TOP / 'release',
                          'kernel_command': kernel_command(paths, args.jobs, args.configure_only),

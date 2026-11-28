@@ -857,7 +857,7 @@ static void zte_switch_host_mode(struct sprd_glue *glue, bool switch_mode)
 		spin_unlock_irqrestore(&glue->lock, flags);
 	} else {
 		spin_unlock_irqrestore(&glue->lock, flags);
-		del_timer_sync(&glue->relax_wakelock_timer);
+		timer_delete_sync(&glue->relax_wakelock_timer);
 		mod_timer(&glue->relax_wakelock_timer, jiffies + RELAX_WAKE_LOCK_DELAY);
 	}
 
@@ -935,7 +935,7 @@ static int musb_sprd_vbus_notifier(struct notifier_block *nb,
 		spin_unlock_irqrestore(&glue->lock, flags);
 	} else {
 		spin_unlock_irqrestore(&glue->lock, flags);
-		del_timer_sync(&glue->relax_wakelock_timer);
+		timer_delete_sync(&glue->relax_wakelock_timer);
 		mod_timer(&glue->relax_wakelock_timer, jiffies + CHG_RELAX_WAKE_LOCK_DELAY);
 	}
 
@@ -1030,7 +1030,7 @@ static int musb_sprd_id_notifier(struct notifier_block *nb,
 		spin_unlock_irqrestore(&glue->lock, flags);
 	} else {
 		spin_unlock_irqrestore(&glue->lock, flags);
-		del_timer_sync(&glue->relax_wakelock_timer);
+		timer_delete_sync(&glue->relax_wakelock_timer);
 		mod_timer(&glue->relax_wakelock_timer, jiffies + RELAX_WAKE_LOCK_DELAY);
 	}
 
@@ -1071,7 +1071,7 @@ static int musb_sprd_audio_notifier(struct notifier_block *nb,
 		spin_unlock_irqrestore(&glue->lock, flags);
 	} else {
 		spin_unlock_irqrestore(&glue->lock, flags);
-		del_timer_sync(&glue->relax_wakelock_timer);
+		timer_delete_sync(&glue->relax_wakelock_timer);
 		mod_timer(&glue->relax_wakelock_timer, jiffies + RELAX_WAKE_LOCK_DELAY);
 	}
 
@@ -3073,8 +3073,7 @@ static int musb_sprd_probe(struct platform_device *pdev)
 	}
 
 	glue->use_pdhub_c2c = of_property_read_bool(node, "use_pdhub_c2c");
-	glue->wake_lock = wakeup_source_create("musb-sprd");
-	wakeup_source_add(glue->wake_lock);
+	glue->wake_lock = wakeup_source_register(glue->dev, "musb-sprd");
 
 	timer_setup(&glue->relax_wakelock_timer, sprd_relax_wakelock_timer, 0);
 	glue->wake_lock_relaxed = true;
@@ -3139,8 +3138,10 @@ static void musb_sprd_remove(struct platform_device *pdev)
 	usb_role_switch_unregister(glue->role_sw);
 	platform_device_unregister(glue->musb_pdev);
 
+	timer_shutdown_sync(&glue->relax_wakelock_timer);
 	destroy_workqueue(glue->musb_wq);
 	destroy_workqueue(glue->sm_usb_wq);
+	wakeup_source_unregister(glue->wake_lock);
 }
 
 static void musb_sprd_disable_all_interrupts(struct musb *musb)

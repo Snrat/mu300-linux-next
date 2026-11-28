@@ -2,8 +2,8 @@
 # Build all three matching APKs: wpad, hostapd-common and wifi-scripts.
 set -eu
 TOP=$(cd "$(dirname "$0")/.." && pwd)
-VER=${UNISOC_WRT_VER:-25.12.5}
-[ "$VER" = 25.12.5 ] || {
+VER=${UNISOC_WRT_VER:-25.12.6}
+[ "$VER" = 25.12.6 ] || {
     echo 'Unisoc WPA3: update the pinned source/build checks for this OpenWrt version' >&2
     exit 1
 }
@@ -25,7 +25,7 @@ case "$(uname -m)" in x86_64) PLAT=linux/amd64;; aarch64|arm64) PLAT=linux/arm64
 docker build --platform "$PLAT" -t unisoc-hostapd-build \
     -f "$TOP/openwrt/hostapd.Dockerfile" "$TOP/openwrt"
 docker run --rm --platform "$PLAT" \
-    -v "${UNISOC_WRT_CACHE:-e5-openwrt-src}:/build" \
+    -v "${UNISOC_WRT_CACHE:-e5-openwrt-src-$VER}:/build" \
     -v "$TOP/openwrt:/src:ro" -v "$OUT:/out" \
     -e "VER=$VER" -e "BUILD_ID=$stamp" -e "JOBS=${UNISOC_JOBS:-4}" \
     unisoc-hostapd-build sh /src/build-hostapd-inner.sh

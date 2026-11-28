@@ -61,8 +61,8 @@
   },
   "kernel/ums9632/overlay/drivers/unisoc_platform/cpufreq/sprd-cpufreq-v2.c": {
     "source_sha256": "ac6011078a7c0b6c99293d3f8d955f7ff9fdea7a9a7009e0caca26f9120df079",
-    "sha256": "18c2b3c48d593ecc7b77cc608fc5610ad59bb6b4f71e99240740f4a2d9eaa823",
-    "reason": "Expose the existing stock UMS9632 two-domain DVFS_INIT offset ABI through MU300 boot-only profiles, readonly voltage sysfs and early persistent-root module loading. Preserve ASE/SCU/thermal logic and available frequencies. No live voltage setter, unload or repeated DVFS_INIT."
+    "sha256": "0d934a87834f7aee967bc7177456b97585029bbe55f75a6212c7086548f55881",
+    "reason": "Expose the existing stock UMS9632 two-domain DVFS_INIT offset ABI through MU300 boot-only profiles, readonly voltage sysfs and early persistent-root module loading. Preserve ASE/SCU/thermal logic and available frequencies. No live voltage setter, unload or repeated DVFS_INIT. Linux 6.18 cpufreq core publishes the available-frequency attribute for frequency tables."
   },
   "kernel/ums9632/overlay/drivers/unisoc_platform/cpufreq/Kconfig": {
     "source_sha256": "2e9220a1f9a918149b723d3c1560612de849a5eedff1f2dc22c8cd49bf14a290",
@@ -76,8 +76,8 @@
   },
   "kernel/ums9632/overlay/drivers/unisoc_platform/scufreq/u30pro-sprd-scufreq.c": {
     "source_sha256": "3ede10b9c8098e90965e9d690c51783f71809d9bca439b003694da4f6e458f16",
-    "sha256": "3025a6acce1f9d31cab0db9390f911d53bf0809e3f1a13693dfcca072d989920",
-    "reason": "Expose the existing stock UMS9632 two-domain DVFS_INIT offset ABI through MU300 boot-only profiles, readonly voltage sysfs and early persistent-root module loading. Preserve ASE/SCU/thermal logic and available frequencies. No live voltage setter, unload or repeated DVFS_INIT."
+    "sha256": "d5ea33a25f9b73ee6a7eb2adb7b480bc8d870b9a70a9be6823971dfaffa20b75",
+    "reason": "Expose the existing stock UMS9632 two-domain DVFS_INIT offset ABI through MU300 boot-only profiles, readonly voltage sysfs and early persistent-root module loading. Preserve ASE/SCU/thermal logic and available frequencies. No live voltage setter, unload or repeated DVFS_INIT. Use the Linux 6.18 driver API."
   },
   "kernel/ums9632/native-cpufreq.config": {
     "source_sha256": "b2c78399564759721e8b30ef1a990a1bec077c30e765b3c44daa748821567ab2",
@@ -86,8 +86,8 @@
   },
   "kernel/ums9632/overlay/drivers/unisoc_platform/display/u30pro-nv3002c.c": {
     "source_sha256": "85846b8055597791c01cc4f78734148e1dfa6e4fee20f5bc53158b0b091451b0",
-    "sha256": "e182ae8266e7016a984ea5d2582e2d9c4f58b7ad78d609cf5974d229a4e03e7e",
-    "reason": "Preserve firmware panel GPIO state across probe/defer and omit the competing automatic black fbdev modeset. Native KMS takes output GPIO ownership only with its first frame; retain stock reset/init and normal DPMS sleep/wake. Backport optional high refresh from 33333s/U30pro-openwrt 791ca4e20c45b5c5d4e66f18be1b10d580cd74d2: default-off adaptive 96 MHz/TE window, asynchronous double-buffered writes, 50 fps export and 60 fps decode. Retain local MU300 integration, zh/en/tr themed controls and browser window.Response fix. Wait for DMA ownership before reuse/teardown, finish first frame before backlight; drop fast clock on sleep/exit. Backport 33333s/U30pro-openwrt fe9582a21645e2e5e9345e937b13984788876bf1: command, parameter and wake/init SPI transfers use the device-tree panel clock; only asynchronous frame pixels follow the optional high-refresh clock. Preserve local DMA ownership/wait and boot-logo handoff fixes. The upstream whitening explanation remains a hypothesis, not a local hardware validation."
+    "sha256": "42ecde86de2c0ae8d64b02cdac0fc87b6222427c5144f9b86dcd6f6b2ba38701",
+    "reason": "Preserve firmware panel GPIO state across probe/defer and omit the competing automatic black fbdev modeset. Native KMS takes output GPIO ownership only with its first frame; retain stock reset/init and normal DPMS sleep/wake. Backport optional high refresh from 33333s/U30pro-openwrt 791ca4e20c45b5c5d4e66f18be1b10d580cd74d2: default-off adaptive 96 MHz/TE window, asynchronous double-buffered writes, 50 fps export and 60 fps decode. Retain local MU300 integration, zh/en/tr themed controls and browser window.Response fix. Wait for DMA ownership before reuse/teardown, finish first frame before backlight; drop fast clock on sleep/exit. Backport 33333s/U30pro-openwrt fe9582a21645e2e5e9345e937b13984788876bf1: command, parameter and wake/init SPI transfers use the device-tree panel clock; only asynchronous frame pixels follow the optional high-refresh clock. Preserve local DMA ownership/wait and boot-logo handoff fixes. The upstream whitening explanation remains a hypothesis, not a local hardware validation. Use the Linux 6.18 driver API."
   },
   "tools/ui/platform.h": {
     "source_sha256": "b520e88bce29572a20f84a8b4b2095d2c63246469bcf371ef965f2e740cb9ab6",
@@ -121,8 +121,8 @@
   },
   "kernel/ums9632/overlay/drivers/power/supply/u30pro-sgm41513.c": {
     "source_sha256": "604a09d3c82ecc46610dc401ca871045b23b90b905063e86ca56c367b6726d31",
-    "sha256": "ec68370382a92da1038b2a5a428566957743924dc6f0603c6d509671eae633b8",
-    "reason": "Use the stock USB2 PHY/PMIC BC1.2 result, not SGM41513 PN0 PSEL bits, to select the existing stock SDP/DCP/CDP tables and report USB type. Atomic notifications queue process-context policy, probe defers for its provider and cleanup unregisters before cancelling workers. Preserve PD negotiation, user limits, JEITA, bypass, CV and OTG guards. 2026-11-05: explicit MU3356 product profile keeps U30 Pro defaults; F50 Pro has no physical battery or screen, and uses separate stock SIM routing. 2026-11-08: share stock bat.id resistor/profile selection between charger and FGU; obtain normal CV from the selected battery rather than an inherited warm register. Preserve 4.35 V special encoding and each JEITA recovery boundary; retain source limits, user pause, PD, OTG and no-battery exclusion. Evidence and validation boundaries: docs/U30PRO-CHARGE-PROFILE-20261108.zh-CN.md.; battery-backed native SGM PD 9 V/PPS admission, stock OVP/current policy, dedicated-adapter role isolation and contract notifications (2026-11-11) Use measured VBUS for verified 5 V OVP restoration, stock-selected fast-charge currents/JEITA, three 500 ms admission checks and stock taper thresholds; bound PD/PPS to advertised 9 V after charger preparation, retain role handling and no-battery exclusion. Evidence: docs/U30PRO-PD9-20261111.zh-CN.md. 2026-11-21: actual MU5358 LTY B04 slave-off A/B/A trial removes +38 mA by isolating the unused parallel charger input. Own its verified 0x1a client from the original role-slave DT node, retain stock CHG/watchdog/HIZ/GPIO-or-UMP9651 SLAVE_CHG_PD stop sequence, replay through existing source work/watchdog and propagate pause disable errors. Master supply, charging tables, PD/OTG and F50 Pro no-battery behavior remain independent. Evidence: docs/U30PRO-PAUSED-SOC-20261121.zh-CN.md."
+    "sha256": "63e938c2df4983f9b2e903fe9d5c4f6c4f551c6a83006fa54a393659996f0567",
+    "reason": "Use the stock USB2 PHY/PMIC BC1.2 result, not SGM41513 PN0 PSEL bits, to select the existing stock SDP/DCP/CDP tables and report USB type. Atomic notifications queue process-context policy, probe defers for its provider and cleanup unregisters before cancelling workers. Preserve PD negotiation, user limits, JEITA, bypass, CV and OTG guards. 2026-11-05: explicit MU3356 product profile keeps U30 Pro defaults; F50 Pro has no physical battery or screen, and uses separate stock SIM routing. 2026-11-08: share stock bat.id resistor/profile selection between charger and FGU; obtain normal CV from the selected battery rather than an inherited warm register. Preserve 4.35 V special encoding and each JEITA recovery boundary; retain source limits, user pause, PD, OTG and no-battery exclusion. Evidence and validation boundaries: docs/U30PRO-CHARGE-PROFILE-20261108.zh-CN.md.; battery-backed native SGM PD 9 V/PPS admission, stock OVP/current policy, dedicated-adapter role isolation and contract notifications (2026-11-11) Use measured VBUS for verified 5 V OVP restoration, stock-selected fast-charge currents/JEITA, three 500 ms admission checks and stock taper thresholds; bound PD/PPS to advertised 9 V after charger preparation, retain role handling and no-battery exclusion. Evidence: docs/U30PRO-PD9-20261111.zh-CN.md. 2026-11-21: actual MU5358 LTY B04 slave-off A/B/A trial removes +38 mA by isolating the unused parallel charger input. Own its verified 0x1a client from the original role-slave DT node, retain stock CHG/watchdog/HIZ/GPIO-or-UMP9651 SLAVE_CHG_PD stop sequence, replay through existing source work/watchdog and propagate pause disable errors. Master supply, charging tables, PD/OTG and F50 Pro no-battery behavior remain independent. Evidence: docs/U30PRO-PAUSED-SOC-20261121.zh-CN.md. Use the Linux 6.18 driver API."
   },
   "kernel/ums9632/overlay/drivers/power/supply/Kconfig.u30pro": {
     "source_sha256": "32fbd94b6b7b90b08f53ead42fae22fb05eac04515dcb0c2e959fd0674ed39b1",
@@ -136,13 +136,13 @@
   },
   "kernel/ums9632/overlay/drivers/unisoc_platform/sprd_charger/power_delivery/sprd_tcpm.c": {
     "source_sha256": "316ff012e0498ab6d7712af0c008c9ae5243e87237d8b43e10f82534ccd5fe9e",
-    "sha256": "dd7c309a2982980e5c244fdaa9141f5a3ce8e3c9fc523f1a70b48477875502a5",
-    "reason": "Remove the reference sink-only override and retain the stock dual-role Type-C capability/preferred sink policy; class port_type controls explicit user choices. Keep PD negotiation and VBUS safety.; battery-backed native SGM PD 9 V/PPS admission, stock OVP/current policy, dedicated-adapter role isolation and contract notifications (2026-11-11) Use measured VBUS for verified 5 V OVP restoration, stock-selected fast-charge currents/JEITA, three 500 ms admission checks and stock taper thresholds; bound PD/PPS to advertised 9 V after charger preparation, retain role handling and no-battery exclusion. Evidence: docs/U30PRO-PD9-20261111.zh-CN.md."
+    "sha256": "23571b18a7e488e0495ccaa5483759a223d8eea06f501aadf96180c31f6f25d8",
+    "reason": "Remove the reference sink-only override and retain the stock dual-role Type-C capability/preferred sink policy; class port_type controls explicit user choices. Keep PD negotiation and VBUS safety.; battery-backed native SGM PD 9 V/PPS admission, stock OVP/current policy, dedicated-adapter role isolation and contract notifications (2026-11-11) Use measured VBUS for verified 5 V OVP restoration, stock-selected fast-charge currents/JEITA, three 500 ms admission checks and stock taper thresholds; bound PD/PPS to advertised 9 V after charger preparation, retain role handling and no-battery exclusion. Evidence: docs/U30PRO-PD9-20261111.zh-CN.md. Use the Linux 6.18 driver API."
   },
   "kernel/ums9632/overlay/drivers/unisoc_platform/usb/musb/musb_sprd.c": {
     "source_sha256": "d567b3277c25ddc7da728b22028bf3aab39bc3ddf0d254530f80a93c3b3986a6",
-    "sha256": "35890f0ce3d00d4ca2b9beed878e25bb465ace14bdbb91eedae3628522ca8bd1",
-    "reason": "Add explicit MU3356 external-power-only data-host policy, preserving the actual VBUS event and existing MUSB state machine. Never request boost/charger power in this mode; U30 Pro default is unchanged. Share explicit MU3356 external-power-only boot policy across MUSB and PD. Keep incoming VBUS detection/data host, never enable internal boost; original U30 Pro path stays default."
+    "sha256": "8cf470073877d6861d940c6e7031e08630f84901028d2e905222b8167fd9ae64",
+    "reason": "Add explicit MU3356 external-power-only data-host policy, preserving the actual VBUS event and existing MUSB state machine. Never request boost/charger power in this mode; U30 Pro default is unchanged. Share explicit MU3356 external-power-only boot policy across MUSB and PD. Keep incoming VBUS detection/data host, never enable internal boost; original U30 Pro path stays default. Use the Linux 6.18 driver API."
   },
   "kernel/ums9632/overlay/drivers/unisoc_platform/usb/musb/musb_virthub.c": {
     "source_sha256": "e75ebe204a3f53880386cf3431ed7d476a8922cc715ff3495724709a2ec71678",
@@ -191,8 +191,8 @@
   },
   "kernel/ums9632/overlay/drivers/power/supply/u30pro-ump965x-fgu.c": {
     "source_sha256": "c30e0967b9b05a0c503bd6ff5b20a4665008afd013b9b4c9288dca87bd5b72d2",
-    "reason": "2026-11-05: explicit MU3356 product profile keeps U30 Pro defaults; F50 Pro has no physical battery or screen, and uses separate stock SIM routing. 2026-11-08: share stock bat.id resistor/profile selection between charger and FGU; obtain normal CV from the selected battery rather than an inherited warm register. Preserve 4.35 V special encoding and each JEITA recovery boundary; retain source limits, user pause, PD, OTG and no-battery exclusion. Evidence and validation boundaries: docs/U30PRO-CHARGE-PROFILE-20261108.zh-CN.md.; stock FGU input-voltage measurement and native PD fast-charge protection (2026-11-11) Use measured VBUS for verified 5 V OVP restoration, stock-selected fast-charge currents/JEITA, three 500 ms admission checks and stock taper thresholds; bound PD/PPS to advertised 9 V after charger preparation, retain role handling and no-battery exclusion. Evidence: docs/U30PRO-PD9-20261111.zh-CN.md. Treat nonnegative IIO processed reads as success and normalize the power-supply callback to zero; preserve measured VBUS and range/error guards. 2026-11-21: account SOC from retained 36-bit hardware coulomb deltas using the UMP965x BSP scaling, preserve fractional uAh and rollover, remove repeated terminal-voltage relaxation rewriting, and qualify full correction with actual unpaused charger completion outside the FGU lock. No counter, ADC offset, USER or NV reset. Evidence: docs/U30PRO-PAUSED-SOC-20261121.zh-CN.md.",
-    "sha256": "ccb0a83f74ee94874a39c4f6cda02e48e8f937f13c9109fb7490c8485dbc23f4"
+    "sha256": "2b64a804c58d852d5b1c28a54881b9e3d182ac9226a6add8b24b735253d8d12d",
+    "reason": "2026-11-05: explicit MU3356 product profile keeps U30 Pro defaults; F50 Pro has no physical battery or screen, and uses separate stock SIM routing. 2026-11-08: share stock bat.id resistor/profile selection between charger and FGU; obtain normal CV from the selected battery rather than an inherited warm register. Preserve 4.35 V special encoding and each JEITA recovery boundary; retain source limits, user pause, PD, OTG and no-battery exclusion. Evidence and validation boundaries: docs/U30PRO-CHARGE-PROFILE-20261108.zh-CN.md.; stock FGU input-voltage measurement and native PD fast-charge protection (2026-11-11) Use measured VBUS for verified 5 V OVP restoration, stock-selected fast-charge currents/JEITA, three 500 ms admission checks and stock taper thresholds; bound PD/PPS to advertised 9 V after charger preparation, retain role handling and no-battery exclusion. Evidence: docs/U30PRO-PD9-20261111.zh-CN.md. Treat nonnegative IIO processed reads as success and normalize the power-supply callback to zero; preserve measured VBUS and range/error guards. 2026-11-21: account SOC from retained 36-bit hardware coulomb deltas using the UMP965x BSP scaling, preserve fractional uAh and rollover, remove repeated terminal-voltage relaxation rewriting, and qualify full correction with actual unpaused charger completion outside the FGU lock. No counter, ADC offset, USER or NV reset. Evidence: docs/U30PRO-PAUSED-SOC-20261121.zh-CN.md. Use the Linux 6.18 driver API."
   },
   "kernel/ums9632/overlay/drivers/unisoc_platform/Kconfig": {
     "source_sha256": "be2eeea729c778ef8009779f8b378325f3f0ded2bb5796bad8a4c823a13007ff",
@@ -221,18 +221,18 @@
   },
   "kernel/ums9632/overlay/drivers/mmc/host/sdhci-sprd.c": {
     "source_sha256": "ca9e22b338868767b91785064e9e0003c41b0d15537564a865f2c807a983ead6",
-    "sha256": "2e95a2916ea749e7870c6fc0e194ad9b3206e16833bf9d5d95bcfb541ebe2536",
-    "reason": "Select the existing UMS9632 v4nrpll-409m6 parent only for the R11P3 no-SD/no-MMC Wi-Fi host before caching base_rate and card/DLL tuning; leave eMMC/SD and the shared PLL frequency unchanged. Request a 204.8 MHz bus, retain explicit lower user caps and old 208 MHz requests through the board cap, propagate provider deferral/errors and report the actual bus clock instead of the requested ios value. CPU governor unchanged. Offline tests/build are not hardware acceptance. Backport 08bda84b05889068490655f8e93d6aa649aba95e with per-host activity-triggered tuning, no idle timer, synchronized suspend/remove, bounded scan and complete DLL/DMA rollback. Retune after successful card timing setup; retry only non-destructive credit reads with restored core CRC policy, abort CRC-failed FIFO transfers without replaying partial data. Keep 204.8 MHz, local TX pipeline and dynamic storage/boot contracts."
+    "sha256": "1b509ad48faf78781c6863ad71a02cbdd94fa30f331c454aaab40a86270f82ae",
+    "reason": "Select the existing UMS9632 v4nrpll-409m6 parent only for the R11P3 no-SD/no-MMC Wi-Fi host before caching base_rate and card/DLL tuning; leave eMMC/SD and the shared PLL frequency unchanged. Request a 204.8 MHz bus, retain explicit lower user caps and old 208 MHz requests through the board cap, propagate provider deferral/errors and report the actual bus clock instead of the requested ios value. CPU governor unchanged. Offline tests/build are not hardware acceptance. Backport 08bda84b05889068490655f8e93d6aa649aba95e with per-host activity-triggered tuning, no idle timer, synchronized suspend/remove, bounded scan and complete DLL/DMA rollback. Retune after successful card timing setup; retry only non-destructive credit reads with restored core CRC policy, abort CRC-failed FIFO transfers without replaying partial data. Keep 204.8 MHz, local TX pipeline and dynamic storage/boot contracts. Use the Linux 6.18 platform remove callback, preserving the existing void teardown. Rebase the UMS9632 behavior on the Linux 6.18.54 upstream file. 6.18 devm_sdhci_pltfm_init handles host release on this early probe error."
   },
   "kernel/ums9632/overlay/drivers/spi/spi-sprd-adi.c": {
     "source_sha256": "5874f7acf95f7b8d074907389f9f97f37258a31f53baaa1e116be4942263d8ee",
-    "sha256": "6ee3b43cf1e7e6caad877f9bae5c4eb8b8b167e5a7fd3eef51d6e0cdb65ebcd9",
-    "reason": "Restore the actual MU5358 and MU3356 stock ADI restart preparation: priority 130 before PSCI 129, UMP9650 POR reset reason at 0x21d4, normal restart 0x40, preserve secure reasons 2/4 and upper byte. Gate on UMS9632 and stock sprd,psci-reboot=1. Continue to PSCI without arming a watchdog or altering poweroff."
+    "sha256": "cb3744387e6e4ccd6488a1ecdf90fe4bedf0c5a1121a9066a31a631846886b00",
+    "reason": "Restore the actual MU5358 and MU3356 stock ADI restart preparation: priority 130 before PSCI 129, UMP9650 POR reset reason at 0x21d4, normal restart 0x40, preserve secure reasons 2/4 and upper byte. Gate on UMS9632 and stock sprd,psci-reboot=1. Continue to PSCI without arming a watchdog or altering poweroff. Rebase the UMS9632 behavior on the Linux 6.18.54 upstream file."
   },
   "kernel/ums9632/overlay/drivers/unisoc_platform/aic8800/aic8800_fdrv/aicwf_sdio.c": {
     "source_sha256": "e8fdab7cc2c01bf61ec5ebd81780503758b6c95c74087f38f259a2b8b49dfb25",
-    "sha256": "d54f70b5007b3ca922cbb82a0a87b6f72af1bc0fb1092f342e57ee79905f25f0",
-    "reason": "Adapt the AIC aggregate-writer idea from 33333s/U30pro-openwrt ff4f4906e755b7e9286c2963d9f27e11b2dadccb to per-device bounded queues, byte-accurate pool protection, ordered command/credit barriers and cancellable lifecycle. Reuse the reserved pool with two extra buffers, block sleep while writes are pending and join owners before freeing. Add atomic SDIO timing/error counters. Preserve existing 204.8 MHz clocks, CPU policy, thermal control, firmware and modem ownership; no QoS boost, affinity pinning or new recovery resets. Backport 08bda84b05889068490655f8e93d6aa649aba95e with per-host activity-triggered tuning, no idle timer, synchronized suspend/remove, bounded scan and complete DLL/DMA rollback. Retune after successful card timing setup; retry only non-destructive credit reads with restored core CRC policy, abort CRC-failed FIFO transfers without replaying partial data. Keep 204.8 MHz, local TX pipeline and dynamic storage/boot contracts."
+    "sha256": "0a1051d36f4caf75ff6350b85d58256af7d859da9ae3be65c693e171f32ba7bf",
+    "reason": "Adapt the AIC aggregate-writer idea from 33333s/U30pro-openwrt ff4f4906e755b7e9286c2963d9f27e11b2dadccb to per-device bounded queues, byte-accurate pool protection, ordered command/credit barriers and cancellable lifecycle. Reuse the reserved pool with two extra buffers, block sleep while writes are pending and join owners before freeing. Add atomic SDIO timing/error counters. Preserve existing 204.8 MHz clocks, CPU policy, thermal control, firmware and modem ownership; no QoS boost, affinity pinning or new recovery resets. Backport 08bda84b05889068490655f8e93d6aa649aba95e with per-host activity-triggered tuning, no idle timer, synchronized suspend/remove, bounded scan and complete DLL/DMA rollback. Retune after successful card timing setup; retry only non-destructive credit reads with restored core CRC policy, abort CRC-failed FIFO transfers without replaying partial data. Keep 204.8 MHz, local TX pipeline and dynamic storage/boot contracts. Use the Linux 6.18 timer APIs with the existing synchronization."
   },
   "kernel/ums9632/overlay/drivers/unisoc_platform/aic8800/aic8800_fdrv/aicwf_sdio.h": {
     "source_sha256": "da33be0244d3accb9868a13c3c3f07e0ed4767587f1d087e73db77f4fde8bc3b",
@@ -251,8 +251,8 @@
   },
   "kernel/ums9632/overlay/drivers/unisoc_platform/aic8800/aic8800_bsp/aicsdio.c": {
     "source_sha256": "656a5b34ca03de7826836ff1a4e69f3bd7bd65b4cbd84f5dea88d5196adee6d7",
-    "sha256": "d66b29979489adc07a4bb46e94a673c16b29eabaac20f0a336d7d1afa6dfc19f",
-    "reason": " Backport 08bda84b05889068490655f8e93d6aa649aba95e with per-host activity-triggered tuning, no idle timer, synchronized suspend/remove, bounded scan and complete DLL/DMA rollback. Retune after successful card timing setup; retry only non-destructive credit reads with restored core CRC policy, abort CRC-failed FIFO transfers without replaying partial data. Keep 204.8 MHz, local TX pipeline and dynamic storage/boot contracts."
+    "sha256": "350c338f74f3725c4cf9bf93c212d3050e114a9021bc90e22a4c0dc4bb4c0190",
+    "reason": " Backport 08bda84b05889068490655f8e93d6aa649aba95e with per-host activity-triggered tuning, no idle timer, synchronized suspend/remove, bounded scan and complete DLL/DMA rollback. Retune after successful card timing setup; retry only non-destructive credit reads with restored core CRC policy, abort CRC-failed FIFO transfers without replaying partial data. Keep 204.8 MHz, local TX pipeline and dynamic storage/boot contracts. Use the Linux 6.18 timer APIs with the existing synchronization."
   },
   "kernel/ums9632/overlay/drivers/unisoc_platform/net/sipa_v3/sipa_priv.h": {
     "source_sha256": "170e0e051abc46288fd2825d334e3c75f7872576f469675d46677d1276f6c48b",
@@ -266,8 +266,8 @@
   },
   "kernel/ums9632/overlay/drivers/unisoc_platform/net/sipa_v3/sipa_nic.c": {
     "source_sha256": "4800a5aafc668858d402c15714819eebab78d787cc2b019160c3152ac037ecff",
-    "sha256": "84c6e923accb92bbcb204f0f82faab3e6b9a8db6b3dcab33eeb1ec82b1ca025d",
-    "reason": "Serialize per-NIC flow snapshots and netdev callbacks; revalidate live RM/FIFO causes after reordered hints, preserve grants completed before request_resource returns, gate close, and keep IRQ save flags local. Fix observed stopped TX queue with released resources; no polling, radio reset or forced power-on."
+    "sha256": "968682a459df5c649102ef433b0c9212703f274ef2ae4cd3874fae95ea7ff63c",
+    "reason": "Serialize per-NIC flow snapshots and netdev callbacks; revalidate live RM/FIFO causes after reordered hints, preserve grants completed before request_resource returns, gate close, and keep IRQ save flags local. Fix observed stopped TX queue with released resources; no polling, radio reset or forced power-on. Preserve the inactivity interval with the Linux 6.18 alarmtimer callback."
   },
   "kernel/ums9632/overlay/drivers/unisoc_platform/net/sipa_v3/sipa_eth.c": {
     "source_sha256": "7649c43991af5944d499bd70513e67147e9b2297d25a3908d23e5ee8c9aafe45",
@@ -313,5 +313,135 @@
     "source_sha256": "83c80370117d33dd3340bfbdaa7f5aaf5aa1ce8442b09aebf772f69651b6e6f2",
     "sha256": "3a0ce08a742f892da244c8c15d68483ee4df0c4920e669c99c22847cc6002f69",
     "reason": "2026-11-25: adapt 33333s/U30pro-openwrt 2d4c266deebd5e34e3c7ee772ec8c40bc2ab1b29 USB bypass isolation. Only the enabled legacy SIPA USB path may change IPA mode for exact usb0; native configfs NCM must not acquire that power reference."
+  },
+  "kernel/ums9632/overlay/drivers/unisoc_platform/usb/musb/Kconfig": {
+    "source_sha256": "3a354f960af93e81cd964310c6731b17cd2fd34b8b4700cf81d65cefedd34c83",
+    "sha256": "1d640f23c74702cc752576d60a2353bfaf890a846c87e15f4b8b5ad7043d5b57",
+    "reason": "Linux 6.18 Kconfig choices use prompt directly; keep the existing USB host/gadget defaults."
+  },
+  "kernel/ums9632/overlay/drivers/pwm/pwm-sprd.c": {
+    "source_sha256": "a5fcec55bf8e01b0789ae1ec0a229b7445bd6ae85a417d59b28da94bb1a122db",
+    "sha256": "8c582fe186b49b8377ae1b68f17577226e30847cf7662681768d6921c82a77f0",
+    "reason": "Use the Linux 6.18 platform remove callback, preserving the existing void teardown."
+  },
+  "kernel/ums9632/overlay/drivers/spi/spi-sprd.c": {
+    "source_sha256": "05d1394f3869f34f04c232895fd31bd0f963d80ca16b6d1ba4a63bc5a12f777d",
+    "sha256": "97a0d4812a1c8341f5fbe793f1cd94385c144c0cd333b781be19ded9a8372d95",
+    "reason": "Use the Linux 6.18 platform remove callback, preserving the existing void teardown. Use spi_alloc_host for the controller allocation."
+  },
+  "kernel/ums9632/overlay/drivers/i2c/busses/i2c-sprd.c": {
+    "source_sha256": "26e9b9ad47e411ffebb304dd9c127f80d700a80c6fca184d0cb55678815f3da2",
+    "sha256": "4306e62ad67373e2d21a85623ee03390b4756b4e7aee85e860a2ddddde335f83",
+    "reason": "Use the Linux 6.18 platform remove callback, preserving the existing void teardown."
+  },
+  "kernel/ums9632/overlay/drivers/mfd/sprd-sc27xx-spi.c": {
+    "source_sha256": "f4d25ec938015cfcf42524e665b419fb406d3df7440c1145996865011ffe5442",
+    "sha256": "56133a582dcf7cd2cb4aa624368c96c192e82eddf73648708fc5921ca3a06aed",
+    "reason": "Rebase the UMS9632 behavior on the Linux 6.18.54 upstream file."
+  },
+  "kernel/ums9632/overlay/drivers/nvmem/sprd-efuse.c": {
+    "source_sha256": "10d56a26948b6f78b7cc9aacc1734bd9036579123416f2b42e9d6daf83b26b87",
+    "sha256": "10d56a26948b6f78b7cc9aacc1734bd9036579123416f2b42e9d6daf83b26b87",
+    "reason": "Rebase the UMS9632 behavior on the Linux 6.18.54 upstream file."
+  },
+  "kernel/ums9632/overlay/drivers/watchdog/sprd_wdt.c": {
+    "source_sha256": "c5a6dbe2f715bb610bbb9f41cf2d1c352a1d044e26a70dc9594381a216b4e41c",
+    "sha256": "51e2e130301c2e5ff9c9fae5c94e2bc17c01e5671f8968560cfe7fee4aabfb1e",
+    "reason": "Rebase the UMS9632 behavior on the Linux 6.18.54 upstream file."
+  },
+  "kernel/ums9632/overlay/include/linux/regmap.h": {
+    "source_sha256": "a083ef2254094b9e479838074b67d77b660c3165268413978b1bc49c66716f5d",
+    "sha256": "13ca7e91962ae79268c11eaf41102cddc1eb5a2d0f6f45652675a3b082531142",
+    "reason": "Rebase the UMS9632 behavior on the Linux 6.18.54 upstream file."
+  },
+  "kernel/ums9632/overlay/drivers/base/regmap/regmap-mmio.c": {
+    "source_sha256": "d297dd70fcded88f3fb845fc5919e96e7d8e716a125e6f745dd45ac6e7fc6e2f",
+    "sha256": "853240873dbadf8d458efb0f81c3106fdaa14ce35461b1df17c40fb13d35b59e",
+    "reason": "Rebase the UMS9632 behavior on the Linux 6.18.54 upstream file."
+  },
+  "kernel/ums9632/overlay/drivers/mfd/syscon.c": {
+    "source_sha256": "f1483d1a7013c929982438bd669716071416ed179acc8aeb57cce27bd0ae409a",
+    "sha256": "ab46cf87992ee7b98db407d8eedb79be5a0821cbe84bc73794368b8569d82274",
+    "reason": "Rebase the UMS9632 behavior on the Linux 6.18.54 upstream file."
+  },
+  "kernel/ums9632/overlay/drivers/mmc/core/sdio.c": {
+    "source_sha256": "cb0aa6a92e81db41de1d6895e884d284ec4fb80e5fc50e705303cb46e858e874",
+    "sha256": "5fd3ac5a6dfd089a0cb88eb8c37d2eae0daf78e891b05d74d0ee7db82686d5bd",
+    "reason": "Rebase the UMS9632 behavior on the Linux 6.18.54 upstream file."
+  },
+  "kernel/ums9632/upstream-adaptations.json": {
+    "source_sha256": "686c197d99c44407c3ad3d5371d31431da7682c8d8116c575527176ada0d885d",
+    "sha256": "4d8cfee19c3696b6d339d5252a74d5a51bb0c9f6096d2df9f65456fa0f7153f2",
+    "reason": "Record the Linux 6.18.54 upstream source digests after rebasing the UMS9632 adaptations."
+  },
+  "kernel/ums9632/overlay/drivers/unisoc_platform/pmu/u30pro-sprd-pmu-sample.c": {
+    "source_sha256": "84e1215cf599217981fd6f2389630be85da103667bbe446177a56f46c360efbd",
+    "sha256": "d429c73f946ef07dcf23eb5201ede773fbcab1bc304ad9ead2ab2d4015d354c1",
+    "reason": "Use the Linux 6.18 timer APIs with the existing synchronization."
+  },
+  "kernel/ums9632/overlay/drivers/unisoc_platform/usb/musb/musb_core.c": {
+    "source_sha256": "76a387f8ec5ee6ee5c5e0bad1579f676987a84bd1d2f7f376ba0e541ad3061af",
+    "sha256": "022a9b1488fa02f6aaf275e20c11dbcad794614d48382d4377c24ca2d9da1abc",
+    "reason": "Use the Linux 6.18 timer APIs with the existing synchronization."
+  },
+  "kernel/ums9632/overlay/drivers/unisoc_platform/modem/power_manager/sprd_power_manager.c": {
+    "source_sha256": "8ff645c3cc33527723216ac1f4267a8e413ce9261b7beaa71c8a7132a4aa555d",
+    "sha256": "954d72f49623aa13b4e02a83c16774302c63ab65644e1483a44c89c9c3507fe7",
+    "reason": "Use the Linux 6.18 driver API."
+  },
+  "kernel/ums9632/overlay/drivers/unisoc_platform/aic8800/aic8800_fdrv/aicwf_tcp_ack.c": {
+    "source_sha256": "039b0c639e1c1eb579044a4598fafafd0e2ea84b8326372010d7803fd176f6e5",
+    "sha256": "bf3aa8eb08a8d30a9b7819ad180738b154ccb1931136c16c2c9f392e1bd6d3ca",
+    "reason": "Use the Linux 6.18 timer APIs with the existing synchronization."
+  },
+  "kernel/ums9632/overlay/drivers/unisoc_platform/aic8800/aic8800_fdrv/rwnx_main.c": {
+    "source_sha256": "d1627dded9bad9ac35a69489c628d1c978aaad1d8151ac2d7d213cc6f0780b24",
+    "sha256": "f27b6ee3a7f7db94abea5aa5826f694617422c0235e1d0ea7a8e47e9cb933078",
+    "reason": "Use Linux 6.18 cfg80211 callbacks while preserving the single-radio driver and timer behavior."
+  },
+  "kernel/ums9632/overlay/drivers/unisoc_platform/aic8800/aic8800_fdrv/rwnx_rx.c": {
+    "source_sha256": "d94b43e1a5ab14cbe1f8728857ba99184e1b71d75c3ae51e7dc9bdafb5be0139",
+    "sha256": "46775155fd1aec144a05629563137d742fcf9c6812218300fa8d3a7a8316cc2a",
+    "reason": "Report frames without an MLO link using the Linux 6.18 notifications and migrate the timer APIs."
+  },
+  "kernel/ums9632/overlay/drivers/unisoc_platform/net/sipa_v3/sipa_core.c": {
+    "source_sha256": "1fc0c09d19a799344d8ed6aaab49640ceab72185c5f3fd2a4531671bba9b832a",
+    "sha256": "ce93092a215239d5da2fe305ade00d92884119b12a72130b1d19c384ca7908a9",
+    "reason": "Use Linux 6.18 hrtimer initialization."
+  },
+  "kernel/ums9632/overlay/drivers/unisoc_platform/trusty/trusty-pm.c": {
+    "source_sha256": "6fe0248e8efe42b5c1a3adb3d147d7b112910774ab1c4bcb71eff247f2e801d2",
+    "sha256": "2e247bf829c65deddc6657016a15ed11f3e14cd5d72c8fa245fb91116e05c76b",
+    "reason": "Use the Linux 6.18 driver API."
+  },
+  "kernel/ums9632/overlay/drivers/unisoc_platform/ase/u30pro-sprd-ase.c": {
+    "source_sha256": "eb195dfcce21ca8d0e382a836f4dd11defeab88ac8b36e3f3b4bfef2b2f58c3f",
+    "sha256": "d25d7172b128e21476a1cd2e1e1c0d5775d3a2f26196343d90cb9c1a30143708",
+    "reason": "Explicitly rearm the recurring voltage monitor alarm on Linux 6.18."
+  },
+  "kernel/ums9632/overlay/drivers/unisoc_platform/aic8800/aic8800_fdrv/rwnx_wakelock.c": {
+    "source_sha256": "44183b479451910974bb9b91289de03279c3eac7056e23f7fd60e1f52633bd31",
+    "sha256": "2e4680a2bc3dbd7c869ae1fbd050768eed752042a237b1fc89c002c93fd1b6c5",
+    "reason": "Use the Linux 6.18 driver API."
+  },
+  "kernel/ums9632/overlay/drivers/unisoc_platform/aic8800/aic8800_fdrv/rwnx_platform.c": {
+    "source_sha256": "377ba55c92c1394733a05ef20dcc7252df3e9c8a62b44d63d539f4efcf46ede7",
+    "sha256": "b7f1167d4e44b71b393bdb506cb9fdf5dd806151cc397d12915a89dfbd7e924e",
+    "reason": "Use the Linux 6.18 driver API."
+  },
+  "kernel/ums9632/overlay/drivers/unisoc_platform/aic8800/aic8800_bsp/aic_bsp_driver.c": {
+    "source_sha256": "429d0c6455887632a9ff709354c97cb61a0e9819cbea8b9d383631ad9d066a49",
+    "sha256": "8f3d6769253f29f3a226d0ed9dedd2323d786589ddb663e58993488db8b774c3",
+    "reason": "Use the Linux 6.18 driver API."
+  },
+  "kernel/ums9632/native-kmods.config": {
+    "sha256": "bd54e563cb3849dd065a5c159fc11e2da057db68ef07965f1cda1db05f915320",
+    "source_sha256": "d93a188deb727be938244a5bc016db8c07a307979bfa410bc2ba95b8b048dc17",
+    "reason": "Keep the previously shipped legacy IPv4 and IPv6 iptables modules alongside nftables."
+  },
+  "kernel/ums9632/overlay/drivers/unisoc_platform/display/Kconfig": {
+    "source_sha256": "32fb8a646432ce4d8469d90490df4377383658473dc609d84b48423ed17e63c1",
+    "sha256": "92ffc6323d7a0b96e35d91dcaf55e4d7d52e58d6bfee363f7383ec39ce622e2a",
+    "reason": "Select the Linux 6.18 DRM client menu to keep the panel’s existing fbdev compatibility."
   }
 }

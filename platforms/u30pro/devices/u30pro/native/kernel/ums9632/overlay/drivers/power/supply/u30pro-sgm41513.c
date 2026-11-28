@@ -1045,7 +1045,7 @@ static int sgm_probe(struct i2c_client *client)
    of_node_put(node);
   }
  }
- psy_cfg.drv_data = s;psy_cfg.of_node = dev->of_node;
+ psy_cfg.drv_data = s;psy_cfg.fwnode = of_fwnode_handle(dev->of_node);
  s->psy = devm_power_supply_register(dev, &s->psy_desc, &psy_cfg);
  if (IS_ERR(s->psy)) return dev_err_probe(dev, PTR_ERR(s->psy), "power_supply registration failed\n");
 

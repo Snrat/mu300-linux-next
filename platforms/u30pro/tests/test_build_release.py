@@ -21,7 +21,7 @@ build = importlib.util.module_from_spec(spec); spec.loader.exec_module(build)
 
 native = runpy.run_path(str(TOP/'tools/u30pro-build.py'))
 CONFIG = TOP/'tools/build-layout.json'
-PROFILES = ('u30pro-6.12', 'f50pro-6.12')
+PROFILES = ('u30pro-6.18', 'f50pro-6.18')
 
 
 class Layout(unittest.TestCase):
@@ -159,7 +159,7 @@ class TaskState(unittest.TestCase):
                                            workspace_lock=build.workspace_lock, task_type=build.Task)
             self.assertEqual(calls, ['u30pro', 'f50pro'])
             state = json.loads((Path(folder)/'out/build-state/latest.json').read_text())
-            self.assertEqual((state['state'], state['profile']), ('complete', 'f50pro-6.12'))
+            self.assertEqual((state['state'], state['profile']), ('complete', 'f50pro-6.18'))
             self.assertFalse((Path(folder)/'release').exists())
 
     def test_package_with_invalid_inputs_does_not_create_staging(self):
@@ -167,7 +167,7 @@ class TaskState(unittest.TestCase):
             workspace = Path(folder)/'native'
             args = Namespace(action='package', config=CONFIG, jobs=4, label='fixture')
             with self.assertRaisesRegex(ValueError, 'Missing registered inputs'):
-                native['dispatch_release'](args, [], workspace, ['u30pro-6.12'],
+                native['dispatch_release'](args, [], workspace, ['u30pro-6.18'],
                                            workspace_lock=build.workspace_lock, task_type=build.Task)
             self.assertFalse(workspace.exists())
 

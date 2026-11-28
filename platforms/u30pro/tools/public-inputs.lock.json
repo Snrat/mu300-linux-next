@@ -1,20 +1,20 @@
 {
   "format": 1,
-  "openwrt": "25.12.5",
-  "kernel": "6.12.94",
+  "openwrt": "25.12.6",
+  "kernel": "6.18.54",
   "installer_commit": "8ba2fbe58dbf24ff59cbd11f07593ef618f2a7f6",
   "assets": {
     "kernel": {
-      "url": "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.12.94.tar.xz",
-      "sha256": "e998a232b9418db3301cb58468e291a4f41d6ab8306029b30d991f56251dc8d2"
+      "url": "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.18.54.tar.xz",
+      "sha256": "9df30b02dd8102bbd0be52556288ef6889ddbe7f1ddb96fbf847d0becf3eacac"
     },
     "rootfs": {
-      "url": "https://downloads.openwrt.org/releases/25.12.5/targets/armsr/armv8/openwrt-25.12.5-armsr-armv8-rootfs.tar.gz",
-      "sha256": "493336e176fdc1d6a377763e87a58c5854c24f51e83e586b209783e4bb648d42"
+      "url": "https://downloads.openwrt.org/releases/25.12.6/targets/armsr/armv8/openwrt-25.12.6-armsr-armv8-rootfs.tar.gz",
+      "sha256": "8fcb00eb886d9add37e111a4ec43d47d57aa74742281c6a8f348a7a7ec37edb7"
     },
     "toolchain": {
-      "url": "https://downloads.openwrt.org/releases/25.12.5/targets/armsr/armv8/openwrt-toolchain-25.12.5-armsr-armv8_gcc-14.3.0_musl.Linux-x86_64.tar.zst",
-      "sha256": "65975c8d7f700aa0610ac65ea6c878be3446980b8fa6b7d6147023a0b3eb6c79"
+      "url": "https://downloads.openwrt.org/releases/25.12.6/targets/armsr/armv8/openwrt-toolchain-25.12.6-armsr-armv8_gcc-14.3.0_musl.Linux-x86_64.tar.zst",
+      "sha256": "3daaf41e6d7416183dfaa7ddb35c5c6743c5101200046e3fc26af8a89dab1148"
     },
     "native": {
       "path": "devices/u30pro/build-inputs/u30pro-native-inputs-20261107.tar.xz",

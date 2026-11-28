@@ -5,8 +5,8 @@
 
 - 本地路径 `D:/Git/u30pro_openwrt`，独立仓库 `kanoqwq/u30pro_openwrt`，维护分支 `main`。
 - 基底为用户的 `minikano-openwrt-feats`，不得改用 MU300 main。
-- 内核为 U30 Pro 原生 6.12.94，不是 MU300 的 7.2/6.18。
-- F50 Pro / MU3356 已有独立产品配置：`--profiles f50pro-6.12`。
+- Pro 与 MU300 锁定 Linux 6.18.54。两条构建各自应用板级补丁，并分别验证 Image 与模块。
+- F50 Pro / MU3356 已有独立产品配置：`--profiles f50pro-6.18`。
   平台 ABI 仍为 u30pro，产品标记为 f50pro；不要把它当作旧 F50 的安装布局，
   不要复制另一套内核或 rootfs。两款共享内核对象，产品构建按顺序使用固定 staging。
 - `tools/build-layout.json` 从仓库 `devices/u30pro/build-inputs/` 读取已收录的 13 个必要原生输入，其他依赖固定公开下载；首次运行 `build` 会自动准备并校验。不要再访问原作者的私有 `build-inputs-20261025` Release。

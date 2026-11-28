@@ -699,7 +699,7 @@ static int ump_probe(struct platform_device *pdev)
 	if (ret)
 		return dev_err_probe(dev, ret, "current ADC zero calibration failed\n");
 	config.drv_data = f;
-	config.of_node = dev->of_node;
+	config.fwnode = of_fwnode_handle(dev->of_node);
 	f->psy = devm_power_supply_register(dev, &ump_psy_desc, &config);
 	if (IS_ERR(f->psy))
 		return dev_err_probe(dev, PTR_ERR(f->psy), "power supply registration failed\n");

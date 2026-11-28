@@ -33,16 +33,16 @@ def refresh():
     building.mkdir(parents=True, exist_ok=False)
     native = Path(os.environ.get('TMPDIR', workspace / 'tmp')) / 'native-installer-refresh'
     source_archives = {}
-    expected = {'u30pro': 'u30pro-openwrt-25.12.5-*.zip',
-                'f50pro': 'f50pro-openwrt-25.12.5-*.zip'}
-    for product, pattern in expected.items():
+    inputs = json.loads((TOP/'tools/public-inputs.lock.json').read_text(encoding='utf-8'))
+    for product in ('u30pro', 'f50pro'):
+        pattern = f"{product}-openwrt-{inputs['openwrt']}-*.zip"
         candidates = []
         for path in output_root.rglob(pattern):
-            if not path.is_file() or '.building-' in path.parts:
+            if not path.is_file() or any(part.startswith('.building-') for part in path.parts):
                 continue
             with zipfile.ZipFile(path) as archive:
                 manifest = json.loads(archive.read('desktop/manifest.json'))
-            if manifest.get('product') == product and manifest.get('kernel') == '6.12.94-u30pro-p1':
+            if manifest.get('product') == product and manifest.get('kernel') == inputs['kernel'] + '-u30pro-p1':
                 candidates.append(path)
         if not candidates:
             raise ValueError('No prior verified release archive found for ' + product)
@@ -58,10 +58,10 @@ def refresh():
 
     identify = runpy.run_path(str(TOP / 'tools/release-identity.py'))['identify']
     repack = runpy.run_path(str(TOP / 'tools/repack-with-diff.py'))['repack']
-    revision = identify(TOP, 'u30pro', '6.12.94')
+    revision = identify(TOP, 'u30pro', inputs['kernel'], openwrt=inputs['openwrt'])
     assets = []
     for product, source in source_archives.items():
-        target = building / (source.stem + '-installer-328c62d.zip')
+        target = building / (source.stem + '-installer-' + inputs['installer_commit'][:7] + '.zip')
         payload = repack(source, target, native, revision, refresh_native=True)
         verify(target, require_diff=True, require_android=True)
         checksum = sha(target)
@@ -73,8 +73,7 @@ def refresh():
                        'firmware_payloads_unchanged': payload})
 
     record = {'format': 1, 'state': 'verified', 'build_type': 'native-installer-refresh',
-              'source': revision, 'installer_commit': json.loads(
-                  (TOP / 'tools/public-inputs.lock.json').read_text(encoding='utf-8'))['installer_commit'],
+              'source': revision, 'installer_commit': inputs['installer_commit'],
               'assets': assets}
     (building / 'BUILD-RUN.json').write_text(json.dumps(record, indent=2) + '\n', encoding='utf-8')
     building.rename(final)

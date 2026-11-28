@@ -24,7 +24,7 @@ class FusionBuild(unittest.TestCase):
             self.assertEqual(BUILD['main'](), 0)
         plan = json.loads(out.getvalue())
         self.assertEqual([(p['profile'], p['source']) for p in plan],
-                         [('mu300-6.18', '.'), ('f50pro-6.12', 'platforms/u30pro')])
+                         [('mu300-6.18', '.'), ('f50pro-6.18', 'platforms/u30pro')])
         with self.assertRaises(ValueError):
             BUILD['resolve'](['unverified model'])
 

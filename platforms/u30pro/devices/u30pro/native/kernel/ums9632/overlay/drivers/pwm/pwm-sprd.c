@@ -375,7 +375,7 @@ static struct platform_driver sprd_pwm_driver = {
 		.of_match_table = sprd_pwm_of_match,
 	},
 	.probe = sprd_pwm_probe,
-	.remove_new = sprd_pwm_remove,
+	.remove = sprd_pwm_remove,
 };
 
 module_platform_driver(sprd_pwm_driver);

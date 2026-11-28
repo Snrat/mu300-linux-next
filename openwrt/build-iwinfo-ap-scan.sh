@@ -11,7 +11,7 @@ if [ -s "$OUT/build-id" ] && python3 "$TOP/openwrt/iwinfo-ap-scan-state.py" "$OU
 fi
 # Reuse the existing hostapd/OpenWrt buildroot and cross toolchain.
 docker build -t unisoc-hostapd-build -f "$TOP/openwrt/hostapd.Dockerfile" "$TOP/openwrt"
-docker run --rm -v "${UNISOC_WRT_CACHE:-e5-openwrt-src}:/build" \
+docker run --rm -v "${UNISOC_WRT_CACHE:-e5-openwrt-src-25.12.6}:/build" \
     -v "$TOP/openwrt:/src:ro" -v "$OUT:/out" \
     -e "BUILD_ID=$BUILD_ID" -e "JOBS=${UNISOC_JOBS:-4}" \
     --entrypoint /bin/sh unisoc-hostapd-build /src/build-iwinfo-ap-scan-inner.sh

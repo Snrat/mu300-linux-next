@@ -1123,7 +1123,6 @@ static ssize_t show_scaling_voltage_domain(struct cpufreq_policy *policy, char *
 }
 cpufreq_freq_attr_ro(scaling_voltage_domain);
 static struct freq_attr *sprd_cpufreq_attr[] = {
-    &cpufreq_freq_attr_scaling_available_freqs,
     &scaling_voltage_table, &scaling_voltage_offset, &scaling_voltage_domain, NULL,
 };
 

@@ -649,7 +649,6 @@ static const struct drm_driver u30_driver = {
 	.debugfs_init		= u30_debugfs_init,
 	.name			= "u30pro-nv3002c",
 	.desc			= "ZTE U30 Pro NV3002C SPI panel",
-	.date			= "20261018",
 	.major			= 1,
 	.minor			= 0,
 };

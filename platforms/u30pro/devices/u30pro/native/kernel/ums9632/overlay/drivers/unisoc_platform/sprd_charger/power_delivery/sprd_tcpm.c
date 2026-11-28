@@ -6999,12 +6999,9 @@ struct sprd_tcpm_port *sprd_tcpm_register_port(struct device *dev, struct tcpc_d
 	kthread_init_work(&port->event_work, sprd_tcpm_pd_event_handler);
 	kthread_init_work(&port->chunk_msg_work, sprd_tcpm_chunk_msg_work);
 	kthread_init_work(&port->rp_state_work, sprd_tcpm_rp_state_work);
-	hrtimer_init(&port->state_machine_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
-	port->state_machine_timer.function = sprd_tcpm_state_machine_timer_handler;
-	hrtimer_init(&port->vdm_state_machine_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
-	port->vdm_state_machine_timer.function = sprd_tcpm_vdm_state_machine_timer_handler;
-	hrtimer_init(&port->rp_state_change_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
-	port->rp_state_change_timer.function = sprd_tcpm_rp_state_change_timer_handler;
+	hrtimer_setup(&port->state_machine_timer, sprd_tcpm_state_machine_timer_handler, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+	hrtimer_setup(&port->vdm_state_machine_timer, sprd_tcpm_vdm_state_machine_timer_handler, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+	hrtimer_setup(&port->rp_state_change_timer, sprd_tcpm_rp_state_change_timer_handler, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
 
 	spin_lock_init(&port->pd_event_lock);
 
@@ -7014,8 +7011,11 @@ struct sprd_tcpm_port *sprd_tcpm_register_port(struct device *dev, struct tcpc_d
 	init_completion(&port->pps_complete);
 	sprd_tcpm_debugfs_init(port);
 
-	port->pd_source_ws = wakeup_source_create("pd_source_wakelock");
-	wakeup_source_add(port->pd_source_ws);
+	port->pd_source_ws = wakeup_source_register(dev, "pd_source_wakelock");
+	if (!port->pd_source_ws) {
+		err = -ENOMEM;
+		goto out_destroy_wq;
+	}
 
 	port->fixed_pd_voltage = 0;
 	if (sprd_tcpm_parse_dt(port, tcpc->fwnode))
@@ -7114,7 +7114,7 @@ out_destroy_wq:
 	kthread_stop(port->tcpm_event_task);
 	kthread_flush_worker(&port->log_kworker);
 	kthread_stop(port->log_task);
-	wakeup_source_remove(port->pd_source_ws);
+	wakeup_source_unregister(port->pd_source_ws);
 	return ERR_PTR(err);
 }
 EXPORT_SYMBOL_GPL(sprd_tcpm_register_port);
@@ -7139,7 +7139,7 @@ void sprd_tcpm_unregister_port(struct sprd_tcpm_port *port)
 	sprd_tcpm_debugfs_exit(port);
 	kthread_flush_worker(&port->log_kworker);
 	kthread_stop(port->log_task);
-	wakeup_source_remove(port->pd_source_ws);
+	wakeup_source_unregister(port->pd_source_ws);
 }
 EXPORT_SYMBOL_GPL(sprd_tcpm_unregister_port);
 

@@ -221,7 +221,8 @@ def provision(layout, work):
             return repository_input(record, target)
         cache = work/'cache/openwrt-tools-downloads' if name.startswith('installer_') else downloads
         return fetch(record, target or cache/record['url'].rsplit('/', 1)[1])
-    get('rootfs', work/'cache/u30pro-root/openwrt-25.12.5-armsr-armv8-rootfs.tar.gz')
+    rootfs_archive = LOCK['assets']['rootfs']['url'].rsplit('/', 1)[1]
+    get('rootfs', work/'cache/u30pro-root'/rootfs_archive)
     get('theme', Path(layout['theme']))
     source = Path(layout['kernel_source'])
     if layout.get('kernel_source_kind') == 'prepared':

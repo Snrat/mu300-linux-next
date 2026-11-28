@@ -61,13 +61,17 @@ static int trusty_sync_boot_time(void)
 	return ret;
 }
 
-static void trusty_pm_resume(void)
+static void trusty_pm_resume(void *data)
 {
 	trusty_sync_boot_time();
 }
 
-static struct syscore_ops trusty_pm_ops = {
+static const struct syscore_ops trusty_pm_ops = {
 	.resume = trusty_pm_resume,
+};
+
+static struct syscore trusty_pm = {
+	.ops = &trusty_pm_ops,
 };
 
 /*
@@ -91,7 +95,7 @@ static int __init trusty_pm_init(void)
 	/* Fist time sync on boot up */
 	trusty_sync_boot_time();
 
-	register_syscore_ops(&trusty_pm_ops);
+	register_syscore(&trusty_pm);
 
 	u30pro_psci_tos_resident_on = trusty_resident_on_cpu;
 	u30pro_psci_cpu_suspend_deny = trusty_check_cpu_suspend;

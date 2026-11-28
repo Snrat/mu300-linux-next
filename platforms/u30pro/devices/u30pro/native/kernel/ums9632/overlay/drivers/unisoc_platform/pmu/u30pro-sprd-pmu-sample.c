@@ -121,7 +121,7 @@ static void sample_read_local(struct cpu_samp *cs)
 
 static void sample_timer_fn(struct timer_list *t)
 {
-	struct cpu_samp *cs = from_timer(cs, t, timer);
+	struct cpu_samp *cs = timer_container_of(cs, t, timer);
 	s64 now_ns, last;
 
 	if (!READ_ONCE(cs->active))
