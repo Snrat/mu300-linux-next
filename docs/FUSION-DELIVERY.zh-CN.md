@@ -35,6 +35,14 @@ sudo python3 tools/fusion-build.py build --workspace "$fusion_workspace" --jobs 
 
 ## 离线验证
 
+本次验证通过三种载荷的原厂文件提取、启动镜像组装、TF 安装及内置分区重装模拟。
+缺少原厂文件、校验失败、换设备或更换载荷都会中止。普通文件模拟还覆盖了 Pro
+的两种槽位方向、写入中断后的恢复，以及重装续接时跳过已完成的写入。
+
+全量套件仍会报告宿主机相关错误，例如缺少 OpenWrt `ucode`、Clang 和 GCC
+sanitizer 运行库，沙箱禁止绑定本地套接字，以及旧 OTA 用例中的文件系统和
+Python 3.15 依赖问题。源码构建、三端原生产物和真机验收仍待实际环境完成。
+
 在源码根目录运行下列测试。它们使用模拟 ADB、临时目录或普通文件作为分区。Pro 启动回退夹具使用宿主机 BusyBox 和 LZ4。Windows、macOS 与 Android 的完整原生构建及 UI 烟测依赖对应工具链。
 
 ```sh
