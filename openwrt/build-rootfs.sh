@@ -115,7 +115,10 @@ if [ "$base_digest" != "$want" ]; then
 fi
 # OpenWrt ships an unsigned regulatory.db; this kernel requires the signed database (wens key), so take Debian/Ubuntu's
 REGDB=$(mktemp -d)
-docker run --rm --platform linux/arm64 -v "$REGDB":/o ubuntu:26.04 sh -c \
+# The signed regulatory database is identical on the host and target architectures.
+HOST_ARCH=$(uname -m)
+case "$HOST_ARCH" in x86_64) HOST_ARCH=amd64;; aarch64) HOST_ARCH=arm64;; esac
+docker run --rm --platform "linux/$HOST_ARCH" -v "$REGDB":/o docker.io/library/ubuntu:26.04 sh -c \
   "apt-get update -qq >/dev/null && apt-get install -y -qq wireless-regdb >/dev/null && cp /usr/lib/firmware/regulatory.db /usr/lib/firmware/regulatory.db.p7s /o/"
 
 opt() { [ -e "$IN/$1" ] && echo "-v $IN/$1:/in/$2:ro" || true; }

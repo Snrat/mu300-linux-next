@@ -11,7 +11,17 @@
 
 ## 准备构建环境
 
-完整构建需要 Linux x86-64 或已启用 Linux 集成的 WSL2、Python 3.11 以上、Docker、能执行 ARM64 容器的 QEMU/binfmt 和保留根文件系统所有者所需的权限。Ubuntu 24.04 构建机可按下列命令准备。
+完整构建需要 Linux x86_64 或具备 Linux 容器支持的 WSL2、Python 3.11 以上、Podman 或 Docker，以及保留目标根文件系统属主所需的权限。Linux x86_64 原生运行内核交叉编译器、OpenWrt SDK 和获取无线监管数据库的容器。
+
+MU300 和 Pro 的根文件系统组装在 ARM64 OpenWrt 容器内调用目标版 `apk`、`uci`、`ucode` 和 BusyBox。x86_64 宿主用 QEMU 用户态和 `binfmt_misc` 执行这些程序。Fedora 上可只装 ARM64 用户态包并确认注册。
+
+```sh
+sudo dnf install qemu-user-static-aarch64
+sudo systemctl restart systemd-binfmt
+ls /proc/sys/fs/binfmt_misc/*aarch64*
+```
+
+Fedora 上用已有的 Podman 时传入 `--container-engine podman`。Fusion 在当前构建进程内适配镜像导入和缓存卷重复创建，并让绑定挂载保留现有 SELinux 标签。编译和组包阶段需使用同一容器引擎。Ubuntu 24.04 构建机也可使用下列 Docker 配置。
 
 ```sh
 sudo apt-get install -y git python3 python3-venv build-essential clang llvm lld cmake ninja-build \
@@ -38,8 +48,8 @@ git clone --branch codex/fusion-install-v3 fusion-installer.bundle fusion-instal
 ```sh
 git submodule update --init --recursive
 fusion_workspace="$PWD/out/fusion-build-workspace"
-sudo python3 tools/fusion-build.py build --workspace "$fusion_workspace" --jobs 4 --compile-only
-sudo python3 tools/fusion-build.py build --workspace "$fusion_workspace" --package-only
+sudo python3 tools/fusion-build.py build --workspace "$fusion_workspace" --container-engine podman --jobs 4 --compile-only
+sudo python3 tools/fusion-build.py build --workspace "$fusion_workspace" --container-engine podman --package-only
 ```
 
 已登记所需安装器时，可以省略两个阶段选项，一次完成编译和组包。已有三款同一源码提交的内层安装 ZIP 时，可用 `bundle` 组装外层包，Windows 版使用 `bundle --windows-only`。见 [整合说明](FUSION-INTEGRATED.zh-CN.md)。

@@ -95,11 +95,34 @@ def clean_source_revision():
     return subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
 
 
+def container_environment(preference):
+    engines = ('docker', 'podman') if preference == 'auto' else (preference,)
+    for engine in engines:
+        executable = shutil.which(engine)
+        if executable:
+            break
+    else:
+        raise ValueError('Container engine not found: ' + ' or '.join(engines))
+    if engine == 'docker':
+        return engine, {}
+    return engine, {
+        'FUSION_PODMAN': str(Path(executable).absolute()),
+        'PATH': str(ROOT/'tools/fusion-podman') + os.pathsep + os.environ.get('PATH', os.defpath),
+    }
+
+
+def require_linux_builder():
+    if sys.platform != 'linux' or os.geteuid() != 0:
+        raise ValueError('Run the Linux build with root permissions to preserve target filesystem ownership')
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--workspace', type=Path, required=True)
     parser.add_argument('--jobs', type=int, default=4)
     parser.add_argument('--output', type=Path)
+    parser.add_argument('--container-engine', choices=('auto', 'podman', 'docker'), default='auto',
+                        help='Container CLI for firmware builds (auto uses Docker if available, otherwise Podman)')
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--compile-only', action='store_true',
                       help='Build firmware inputs on Linux without native installer binaries')
@@ -116,17 +139,20 @@ def main(argv=None):
     if work in (Path('/'), Path.home()):
         parser.error('Choose a dedicated build workspace')
     try:
-        if sys.platform != 'linux' or not shutil.which('docker') or os.geteuid() != 0:
-            raise ValueError('Use Linux with docker, ARM64 binfmt and rootfs assembly permissions')
+        require_linux_builder()
+        engine, container_env = container_environment(args.container_engine)
         release = runpy.run_path(str(RELEASE))
         with release['workspace_lock'](work/'fusion-build'):
             revision = clean_source_revision()
             prepared = work/'fusion-build/prepared-source.json'
+            build_identity = {'source_commit': revision, 'container_engine': engine}
             if args.package_only and (not prepared.is_file() or
-                                      json.loads(prepared.read_text()) != {'source_commit': revision}):
-                raise ValueError('Run --compile-only in this workspace at the current source revision first')
+                                      json.loads(prepared.read_text()) != build_identity):
+                raise ValueError('Run --compile-only in this workspace at the current source revision '
+                                 'with the same container engine first')
             windows = not args.all_installers
             env = os.environ.copy() if args.compile_only else native_env(work, windows)
+            env.update(container_env)
             prior = {p for tree in (ROOT,PRO) for p in (tree/'release').rglob('*.zip')}
             if args.package_only:
                 call(ROOT, PYTHON, 'tools/fusion-build.py', 'package', '--workspace', work, env=env)
@@ -139,7 +165,7 @@ def main(argv=None):
                 if args.compile_only:
                     if clean_source_revision() != revision:
                         raise ValueError('Sources changed during firmware compilation')
-                    release['write_json'](prepared, {'source_commit': revision})
+                    release['write_json'](prepared, build_identity)
                     print('Firmware inputs ready; use --package-only after building the installers')
                     return 0
                 call(ROOT, PYTHON, 'tools/build-release.py', 'package', '--workspace', work,

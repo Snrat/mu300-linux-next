@@ -1,4 +1,4 @@
-FROM debian:trixie
+FROM docker.io/library/debian:trixie
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     build-essential ca-certificates clang curl file flex bison gawk gettext git \
     libncurses-dev libssl-dev patch pkg-config python3 python3-setuptools rsync \

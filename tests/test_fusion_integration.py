@@ -72,8 +72,9 @@ class FusionBuild(unittest.TestCase):
                 events.append('mu300')
 
             with patch.dict(source['main'].__globals__, ROOT=root, PRO=pro, call=build_step,
-                            build_mu300=build_mu300, native_env=lambda work, windows: native), \
-                    patch('shutil.which', return_value='/mock/docker'), patch('os.geteuid', return_value=0), \
+                            build_mu300=build_mu300, native_env=lambda work, windows: native,
+                            require_linux_builder=lambda: None), \
+                    patch('shutil.which', return_value='/mock/docker'), \
                     patch('subprocess.check_output', return_value=''):
                 self.assertEqual(source['main'](['--workspace', str(root / 'work')]), 0)
             self.assertEqual(events, ['build', 'mu300', 'package', 'bundle'])
@@ -96,20 +97,49 @@ class FusionBuild(unittest.TestCase):
 
             with patch.dict(source['main'].__globals__, clean_source_revision=lambda: revision,
                             call=run, build_mu300=lambda *args: events.append('mu300'),
-                            native_env=native_env, outputs=lambda *args: work/'verified.zip'), \
-                    patch('shutil.which', return_value='/mock/docker'), patch('os.geteuid', return_value=0):
+                            native_env=native_env, outputs=lambda *args: work/'verified.zip',
+                            require_linux_builder=lambda: None), \
+                    patch('shutil.which', side_effect=lambda engine: '/mock/'+engine):
                 args = ['--workspace', str(work)]
                 self.assertEqual(source['main']([*args, '--compile-only']), 0)
                 self.assertEqual(events, ['compile', 'mu300'])
                 self.assertEqual(json.loads((work/'fusion-build/prepared-source.json').read_text()),
-                                 {'source_commit': revision})
+                                 {'source_commit': revision, 'container_engine': 'docker'})
                 self.assertEqual(source['main']([*args, '--package-only', '--all-installers']), 0)
                 self.assertEqual(events, ['compile', 'mu300', 'package', 'bundle'])
+                errors = io.StringIO()
+                with contextlib.redirect_stderr(errors), self.assertRaises(SystemExit):
+                    source['main']([*args, '--package-only', '--container-engine', 'podman'])
+                self.assertIn('same container engine', errors.getvalue())
                 revision = 'b' * 40
                 errors = io.StringIO()
                 with contextlib.redirect_stderr(errors), self.assertRaises(SystemExit):
                     source['main']([*args, '--package-only'])
                 self.assertIn('current source revision', errors.getvalue())
+
+    def test_podman_selection_and_cli_translation(self):
+        source = runpy.run_path(str(ROOT/'tools/fusion-source-build.py'))
+        with tempfile.TemporaryDirectory() as directory:
+            podman = Path(directory)/'podman'
+            podman.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+            podman.chmod(0o755)
+            with patch('shutil.which', side_effect={'docker': None, 'podman': str(podman)}.get):
+                engine, env = source['container_environment']('auto')
+            self.assertEqual(engine, 'podman')
+            self.assertEqual(env['FUSION_PODMAN'], str(podman))
+            self.assertEqual(Path(env['PATH'].split(os.pathsep)[0]), ROOT/'tools/fusion-podman')
+            for args, expected in (
+                    (['import', '--platform', 'linux/arm64', 'rootfs.tar.gz', 'openwrt'],
+                     ['import', '--os', 'linux', '--arch', 'arm64', 'rootfs.tar.gz', 'openwrt']),
+                    (['volume', 'create', 'kernel-cache'],
+                     ['volume', 'create', '--ignore', 'kernel-cache']),
+                    (['run', '--rm', '-v', '/tmp/build root:/target', 'openwrt'],
+                     ['run', '--security-opt', 'label=disable', '--rm', '-v', '/tmp/build root:/target', 'openwrt']),
+                    (['run', '--rm', 'openwrt'], ['run', '--rm', 'openwrt']),
+                    (['image', 'inspect', 'openwrt'], ['image', 'inspect', 'openwrt'])):
+                with self.subTest(args=args):
+                    output = subprocess.check_output(['docker', *args], env={**os.environ, **env}, text=True)
+                    self.assertEqual(output.splitlines(), expected)
 
 
 class RelayAddress(unittest.TestCase):

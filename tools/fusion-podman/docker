@@ -1,0 +1,32 @@
+#!/bin/sh
+# Expose the build recipes' Docker CLI calls to the selected Podman binary.
+set -eu
+: "${FUSION_PODMAN:?Select Podman through fusion-build.py}"
+
+case "${1:-}" in
+    import)
+        if [ "${2:-}" = --platform ] && [ "${3:-}" = linux/arm64 ]; then
+            shift 3
+            exec "$FUSION_PODMAN" import --os linux --arch arm64 "$@"
+        fi
+        ;;
+    volume)
+        if [ "${2:-}" = create ]; then
+            shift 2
+            exec "$FUSION_PODMAN" volume create --ignore "$@"
+        fi
+        ;;
+    run)
+        shift
+        # Fedora bind mounts need to retain their existing SELinux labels.
+        for option do
+            case "$option" in
+                -v|--volume|--volume=*|--mount|--mount=*)
+                    exec "$FUSION_PODMAN" run --security-opt label=disable "$@"
+                    ;;
+            esac
+        done
+        exec "$FUSION_PODMAN" run "$@"
+        ;;
+esac
+exec "$FUSION_PODMAN" "$@"
