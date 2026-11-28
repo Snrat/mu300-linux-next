@@ -255,9 +255,17 @@ class Led(ShellTest):
 
     def test_alarm_siren(self):
         # too hot: red and blue take turns on the PMIC's LED until the alarm is off, then the LEDs are as before
+        frames = self.tmp / 'siren-frames'
+        self.stub('sleep', '''
+leds="$MU300_SYSROOT/sys/class/leds"
+printf '%s %s %s\n' "$(cat "$leds/sc27xx:red/brightness")" \
+    "$(cat "$leds/sc27xx:green/brightness")" "$(cat "$leds/sc27xx:blue/brightness")" >> "$STUBLOG/siren-frames"
+exec /bin/sleep "$@"
+''')
         for shell in self.each_shell():
             for device in ('u30air', 'f50'):
                 self.reset()
+                frames.unlink(missing_ok=True)
                 self.conf.write_text('LED_TIMEOUT=0\n')
                 self.led(shell, device, 'power', 'on')
                 self.led(shell, device, 'data', 'on')
@@ -265,19 +273,19 @@ class Led(ShellTest):
                 try:
                     self.assertEqual(self.led(shell, device, 'alarm', 'on').returncode, 0)
                     self.assertTrue(pid.exists())
-                    self.led(shell, device, 'alarm', 'on')        # a second one starts no second siren
-                    # one colour at a time: white (the U30 Air's green channel) never mixed in
+                    owner = pid.read_text()
+                    self.led(shell, device, 'alarm', 'on')
+                    self.assertEqual(pid.read_text(), owner)
+                    # Sample at the worker's sleep, after all RGB writes for the frame.
                     want = ({('255', '0', '0'), ('0', '255', '0'), ('0', '0', '255')} if device == 'u30air'
                             else {('255', '0', '0'), ('0', '0', '255')})
                     seen = set()
-                    deadline = time.time() + 4
-                    while time.time() < deadline and not want <= seen:
-                        s = self.state()
-                        seen.add((s['sc27xx:red'], s['sc27xx:green'], s['sc27xx:blue']))
+                    deadline = time.monotonic() + 4
+                    while time.monotonic() < deadline and not want <= seen:
+                        if frames.is_file():
+                            seen = {tuple(frame.split()) for frame in frames.read_text().splitlines()}
                         time.sleep(0.03)
-                    self.assertLessEqual(want, seen, device)
-                    if device == 'f50':
-                        self.assertEqual({g for _, g, _ in seen}, {'0'})    # the F50's green is green
+                    self.assertEqual(want, seen, device)
                 finally:
                     self.led(shell, device, 'alarm', 'off')
                 self.assertFalse(pid.exists())
