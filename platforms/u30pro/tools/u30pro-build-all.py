@@ -78,9 +78,12 @@ def main():
     call('sh', TOP/'openwrt/build-lpac.sh', layout['lpac_apks'])
     call('sh', TOP/'openwrt/build-hostapd.sh', layout['wifi_apks'])
     decoder = [sys.executable, TOP/'tools/ble-decoder/build.py', '--output', layout['bluetooth_decoder']]
-    if not external_compiler:
-        decoder += ['--cross-compile', compiler['prefix'](layout)]
-    call(*decoder)
+    if external_compiler:
+        call(*decoder)
+    else:
+        # The OpenWrt wrapper adds --sysroot only when STAGING_DIR is set. Without it GCC also
+        # searches the build host's /usr/include and mixes glibc headers into the musl C++ build.
+        compiler['execute'](decoder + ['--cross-compile', compiler['prefix'](layout)], layout, work)
     package = load('u30pro-package.py')
     if not package['STAGE'].exists():
         package['bootstrap']()
