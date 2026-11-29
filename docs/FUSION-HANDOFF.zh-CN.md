@@ -69,4 +69,6 @@ sudo python3 tools/fusion-build.py build --workspace "$fusion_workspace" --conta
 6. 验证 Android 原槽能启动和数据仍可访问。在当前机型支持的范围内分别验证手动切回 Android、Linux 冷启动和连续启动失败的回退。USB 两个插头方向、5 GHz/DFS、Wi‑Fi 加密和双卡掉网恢复分别记录结果。
 7. 每台设备记录源码提交、ZIP 校验和、机型与 SoC、Android 槽位、安装类型、结果和是否顺利回退。删除公开报告中的设备序列号、账号及网络详情。
 
+首次启动的网络默认值（离线测试覆盖脚本逻辑，真机上仍需逐项核对）：所有机型 LAN 为 `192.168.77.1/24`；主机名等于机型名（F50、V50、U30Air、M3、U30Pro、F50Pro、M3Pro）；热点默认导入 Android 的名称和密码，读不到时为 `机型名-wlan0 MAC 末四位（大写）` 加 12 位随机密码，安装器结束时显示该密码，不存在固定密码。每台设备请记录首次启动后的 SSID 与 `hostname`，M3 还需确认 `/etc/mu300/device-model` 为 `m3`。M3 Pro（MU5358E）目前与 U30 Pro 不作区分，设备端尚无写入者。
+
 相关资料还有[整合结构](FUSION-INTEGRATED.zh-CN.md)、[离线测试和构建依赖](FUSION-DELIVERY.zh-CN.md)及[源码集成记录](FUSION-PR-STATUS.md)。

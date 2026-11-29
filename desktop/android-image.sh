@@ -45,16 +45,24 @@ echo openwrt > "$M/.mu300/boot-os"; echo 5 > "$M/.mu300/boot-attempts"; echo 0 >
 echo "$KERNEL" > "$M/boot/kernel"; echo "$KERNEL" > "$M/boot/installed.kernel"
 echo linux > "$R/etc/mu300/default-boot"
 echo "$DESKTOP_MODE" > "$R/etc/mu300/desktop-mode"
-if [ -z "${SSID:-}" ]; then
+# SSID and WIFI_KEY both empty: the host found a usable Android hotspot (or the user chose nothing) and the device imports it
+if [ -z "${SSID:-}" ] && [ -z "${WIFI_KEY:-}" ]; then
     X=/data/misc/apexdata/com.android.wifi/WifiConfigStoreSoftAp.xml
     SSID=$(sed -n 's/.*<string name="WifiSsid">&quot;\(.*\)&quot;<\/string>.*/\1/p; s/.*<string name="WifiSsid">\([^&<]*\)<\/string>.*/\1/p' "$X" 2>/dev/null | head -1)
     WIFI_KEY=$(sed -n 's/.*<string name="Passphrase">\(.*\)<\/string>.*/\1/p' "$X" 2>/dev/null | head -1 | sed "s/&amp;/\&/g; s/&lt;/</g; s/&gt;/>/g; s/&quot;/\"/g; s/&apos;/'/g")
-    [ "${#WIFI_KEY}" -ge 8 ] || SSID=
+    [ "${#WIFI_KEY}" -ge 8 ] || { SSID=; WIFI_KEY=; }
 fi
-if [ -n "${SSID:-}" ]; then
-    printf 'SSID=%s\nPSK=%s\nBAND=5\nCHANNEL=auto\nCOUNTRY=CN\n' "$SSID" "$WIFI_KEY" > "$R/etc/mu300/hotspot.conf"
+# a name and a password; or only a password the host generated (the first boot then names the hotspot after the model and
+# the wlan0 MAC); or nothing, and the first boot generates both
+if [ -n "${SSID:-}" ] || [ -n "${WIFI_KEY:-}" ]; then
+    {
+        [ -z "${SSID:-}" ] || printf 'SSID=%s\n' "$SSID"
+        printf 'PSK=%s\nBAND=5\nCHANNEL=auto\nCOUNTRY=CN\n' "$WIFI_KEY"
+    } > "$R/etc/mu300/hotspot.conf"
     chmod 600 "$R/etc/mu300/hotspot.conf"
 fi
+# the model marker lib/model-name.sh reads (M3 is a U30 Air board)
+[ -z "${DEVICE_MODEL:-}" ] || printf '%s\n' "$DEVICE_MODEL" > "$R/etc/mu300/device-model"
 if [ -n "${APN:-}" ]; then
     # First-boot defaults are UCI, shared by LuCI, netifd and APN selection.
     mkdir -p "$R/etc/uci-defaults"

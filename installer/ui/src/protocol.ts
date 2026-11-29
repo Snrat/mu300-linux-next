@@ -17,7 +17,7 @@ export interface Transaction {
   uninstall_armed?: boolean; completed: string[]; unsafe: boolean; updated: number; revision?: number;
   stage_started_at?: number; stage_finished_at?: number;
   details?: {host?: string; tool?: string; reboot_manually?: boolean; boot_confirmed?: boolean; verification_error?: string; connection_state?: string}; error?: {message: string; retryable: boolean; code: string};
-  result?: {prior_data_identity_changed?:boolean;expanded?:boolean;data_preserved?:boolean;reset_verified?:boolean;filesystem_bytes: number; url: string; backup_directory: string; temporary: boolean; uninstalled?: boolean; android_bytes?: number; reclaimed_bytes?: number; released_bytes?: number};
+  result?: {prior_data_identity_changed?:boolean;expanded?:boolean;data_preserved?:boolean;reset_verified?:boolean;filesystem_bytes: number; url: string; backup_directory: string; temporary: boolean; uninstalled?: boolean; android_bytes?: number; reclaimed_bytes?: number; released_bytes?: number; hotspot?: {source:'android'|'user'|'generated'; ssid:string; ssid_pattern?:string; model?:string; password?:string}};
 }
 export interface Transfer {name: string; bytes: number; total: number; bytes_per_second: number}
 export interface BackendEvent {type: string; data: unknown}

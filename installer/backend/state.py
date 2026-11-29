@@ -196,6 +196,11 @@ class Context:
         out.pop('legacy', None)
         out.pop('effects', None)
         out.pop('secrets', None)
+        hotspot = (out.get('result') or {}).get('hotspot')
+        if isinstance(hotspot, dict) and hotspot.get('source') == 'generated':
+            # The one secret the user is meant to see: the password this installation generated for the hotspot.
+            # It is added to this outgoing copy only; the stored result holds the name and the source.
+            hotspot['password'] = self.record.get('secrets', {}).get('wifi_key', '')
         self.emit('transaction', out)
         return out
 
