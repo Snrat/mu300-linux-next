@@ -54,6 +54,17 @@ setbits() {  # setbits REG MASK VALUE
     i2c set "$BUS" $ADDR "$1" $(( (v & ~$2) | $3 )) || die "cannot write the charger"
 }
 
+# U30 Pro: a native PD controller owns the boost and negotiates data-role
+# changes. Do not force I2C bits behind it: USB host may legitimately remain a
+# sink. The policy itself lives in u30pro-usb-role.
+if [ "$(mu300-device)" = u30pro ]; then
+    case ${1:-status} in
+        boot) exit 0 ;; # device-usb applies the saved Type-C policy later
+        auto|host|device|status) exec /usr/sbin/u30pro-usb-role "${1:-status}" ;;
+        *) die 'usage: mu300-usb auto|host|device|status' ;;
+    esac
+fi
+
 # The native controller owns both the automatic role and its explicit override.
 # TCPM keeps owning power; forcing USB host may legitimately remain a sink.
 if [ "$(mu300-device)" = u30air ]; then

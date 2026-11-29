@@ -13,6 +13,9 @@ class USBManagement(ShellTest):
         extra.setdefault('MU300_USB_ROLE_STATE', self.tmp / 'role-result')
         extra.setdefault('MU300_USB_GADGET_DIR', self.tmp / 'gadgets')
         extra.setdefault('MU300_USB_NET_LOCK', self.tmp / 'net.lock')
+        extra.setdefault('MU300_USB_ROLE_LOCK', self.tmp / 'role.lock')
+        extra.setdefault('MU300_USB_LANE_STATE', self.tmp / 'lane-state')
+        extra.setdefault('MU300_USB_LANE_PARAM', self.tmp / 'lane-param')
         return super().env(**extra)
 
     def setUp(self):
@@ -426,6 +429,54 @@ esac
             self.assertEqual(resultfile.read_text(),before)
             self.call_usb(shell,'set-role','device','0')
             self.assertEqual(json.loads(self.call_usb(shell,'get').stdout)['role_error'],0)
+
+    def test_native_override_waits_for_data_readback_and_cancellation_replaces_policy(self):
+        root=self.tmp/'native-root';port=root/'sys/class/typec/port0';port.mkdir(parents=True)
+        (port/'data_role').write_text('host [device]\n')
+        (port/'port_type').write_text('[dual] source sink\n')
+        (port/'power_operation_mode').write_text('default\n')
+        control=root/'sys/bus/platform/drivers/ump9620-tcpm/controller/usb_role_override'
+        control.parent.mkdir(parents=True);control.write_text('auto\n')
+        self.stub('mu300-device','echo u30air');self.stub('id','echo 0')
+        self.helper.write_text('#!/bin/sh\nexec "'+str(TOP/'rootfs/overlay/opt/mu300/bin/mu300-usb')+'" "$@"\n')
+        for shell in self.each_shell():
+            self.role.write_text('device\n')
+            result=self.script(shell,USB,'set-role','host','0',MU300_SYSROOT=root,
+                MU300_USB_ROLE_COMMAND=self.helper,MU300_USB_ROLE_FILE=self.role,
+                MU300_USB_BOOT_FILE=self.boot_file,MU300_USB_NET_CLASS=self.net_class,
+                MU300_USB_BUS=self.usb_bus,MU300_USB_DEVICE='u30air')
+            self.assertEqual(json.loads(result.stdout),{'ok':1,'pending':1})
+            for _ in range(100):
+                if control.read_text()=='host\n':break
+                time.sleep(.02)
+            self.assertEqual(control.read_text(),'host\n')
+            self.assertEqual((port/'port_type').read_text(),'dual\n')
+            state=json.loads(self.call_usb(shell,'get').stdout)
+            self.assertEqual((state['role_pending'],state['role_error']),(1,0))
+            # DWC3 can still report device while its role work is pending.
+            # Cancelling must replace the kernel policy, not just read data.
+            result=json.loads(self.script(shell,USB,'set-role','device','0',MU300_SYSROOT=root,
+                MU300_USB_ROLE_COMMAND=self.helper,MU300_USB_ROLE_FILE=self.role,
+                MU300_USB_BOOT_FILE=self.boot_file,MU300_USB_NET_CLASS=self.net_class,
+                MU300_USB_BUS=self.usb_bus,MU300_USB_DEVICE='u30air').stdout)
+            self.assertEqual(result,{'ok':1,'pending':1})
+            for _ in range(100):
+                if control.read_text()=='device\n':break
+                time.sleep(.02)
+            self.assertEqual(control.read_text(),'device\n')
+            self.assertEqual(json.loads(self.call_usb(shell,'get').stdout)['role_error'],0)
+            self.script(shell,USB,'set-role','host','0',MU300_SYSROOT=root,
+                MU300_USB_ROLE_COMMAND=self.helper,MU300_USB_ROLE_FILE=self.role,
+                MU300_USB_BOOT_FILE=self.boot_file,MU300_USB_NET_CLASS=self.net_class,
+                MU300_USB_BUS=self.usb_bus,MU300_USB_DEVICE='u30air')
+            for _ in range(100):
+                if control.read_text()=='host\n':break
+                time.sleep(.02)
+            self.assertEqual(control.read_text(),'host\n')
+            # The kernel's attach event, not a user-space timer, completes it.
+            self.role.write_text('host\n')
+            state=json.loads(self.call_usb(shell,'get').stdout)
+            self.assertEqual((state['role'],state['role_pending'],state['role_error']),('host',0,0))
 
 
 class USBIntegration(unittest.TestCase):

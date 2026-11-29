@@ -24,12 +24,43 @@ LANE_STATE=${MU300_USB_LANE_STATE:-/run/unisoc-usb-lane-probe}
 LANE_BOS_TOOL=${MU300_USB_LANE_BOS_TOOL:-/usr/libexec/unisoc-modem/usb-superspeed-capable}
 LANE_WAIT=${MU300_USB_LANE_WAIT:-sleep}
 ROLE_DRIVER=${MU300_USB_ROLE_DRIVER:-/sys/bus/platform/drivers/ump9620-tcpm}
+NATIVE_ROLE=${MU300_USB_NATIVE_ROLE_COMMAND:-/usr/sbin/u30pro-usb-role}
 get() { uci -q get "$CFG.$1" 2>/dev/null || true; }
 put() { uci -q set "$CFG.$1=$2"; }
 error() { printf '{"ok":0,"error":"%s"}\n' "$1"; exit 1; }
 role_now() {
+    if [ "$(device_name)" = u30pro ] && [ -x "$NATIVE_ROLE" ]; then
+        current=$("$NATIVE_ROLE" status 2>/dev/null)
+        case $current in host|device) echo "$current"; return 0 ;; esac
+    fi
     current=$(cat "$ROLE_FILE" 2>/dev/null)
-    case $current in host|device) printf '%s\n' "$current" ;; *) echo unavailable ;; esac
+    case $current in host|device) printf '%s\n' "$current" ;;
+        *)
+            # A pre-dual-role U30 Pro kernel may still expose a live gadget.
+            # That alone does not grant host capability.
+            if [ "$(device_name)" = u30pro ]; then
+                for gadget in "$GADGET_DIR"/*; do
+                    [ -n "$(cat "$gadget/UDC" 2>/dev/null)" ] || continue
+                    echo device; return 0
+                done
+            fi
+            echo unavailable ;;
+    esac
+}
+role_available() {
+    if [ "$(device_name)" = u30pro ]; then
+        [ -x "$NATIVE_ROLE" ] && "$NATIVE_ROLE" capable
+    else
+        [ -e "$ROLE_FILE" ]
+    fi
+}
+role_policy() {
+    if [ "$(device_name)" = u30pro ]; then "$NATIVE_ROLE" policy 2>/dev/null
+    else role_now; fi
+}
+role_matches() {
+    if [ "$(device_name)" = u30pro ]; then [ "$(role_policy)" = "$1" ]
+    else [ "$(role_now)" = "$1" ]; fi
 }
 override_file() {
     [ "$(device_name)" = u30air ] || return 1
@@ -47,16 +78,26 @@ override_now() {
     cat "$override_control"
 }
 role_reached() {
-    if [ "$1" = auto ]; then [ "$(override_now)" = auto ]
-    elif override_control=$(override_file); then
-        [ "$(cat "$override_control")" = "$1" ] && [ "$(role_now)" = "$1" ]
-    else [ "$(role_now)" = "$1" ]; fi
+    # U30 Pro compares the native Type-C policy; the other platforms compare
+    # the DWC3 data role (and the U30 Air override).
+    case $(device_name) in
+        u30pro) role_matches "$1" ;;
+        *)
+            if [ "$1" = auto ]; then [ "$(override_now)" = auto ]
+            elif override_control=$(override_file); then
+                [ "$(cat "$override_control")" = "$1" ] && [ "$(role_now)" = "$1" ]
+            else [ "$(role_now)" = "$1" ]; fi ;;
+    esac
 }
 role_apply_needed() {
-    # An unattached Type-C port can still report DWC3's old data role. U30 Air
-    # must apply its explicit data-role policy even if the current data role
-    # already matches: AUTO and FORCE are different policies for the next event.
-    [ "$(role_now)" != "$1" ] || [ "$(device_name)" = u30air ]
+    case $(device_name) in
+        u30pro) ! role_matches "$1" ;;
+        *)
+            # An unattached Type-C port can still report DWC3's old data role. U30 Air
+            # must apply its explicit data-role policy even if the current data role
+            # already matches: AUTO and FORCE are different policies for the next event.
+            [ "$(role_now)" != "$1" ] || [ "$(device_name)" = u30air ] ;;
+    esac
 }
 role_result() {
     # Only the latest request may publish its asynchronous result.
@@ -105,6 +146,8 @@ role_command() {
     if [ -n "$cmd" ]; then
         [ -x "$cmd" ] || error 'USB role adapter is not executable'
         "$cmd" "$1" || error 'USB role adapter failed'
+    elif [ "$(device_name)" = u30pro ]; then
+        "$NATIVE_ROLE" "$1" || error 'Native Type-C role request failed'
     elif [ "$(device_name)" = f50 ] || [ "$(device_name)" = v50 ]; then
         [ -w "$ROLE_FILE" ] || error 'USB role switch is unavailable'
         printf '%s\n' "$1" > "$ROLE_FILE" || error 'USB role switch failed'
@@ -478,13 +521,22 @@ case ${1:-} in
         [ "$role" != host ] || net_auto=0
         available=1
         if [ "$role" = host ] || [ "$role_auto" = 1 ]; then available=0; fi
-        host_supported=1
-        [ -e "$ROLE_FILE" ] || host_supported=0
+        host_supported=0; role_available && host_supported=1
         force_supported=0; role_override=
-        if override_control=$(override_file); then
-            force_supported=1; role_override=$(cat "$override_control")
-            case $role_override in auto|host|device) ;; *) role_override= ;; esac
-        fi
+        role_native=0; role_policy_now=; role_persist=0; role_saved=; external_power_only=0
+        case $(device_name) in
+            u30pro)
+                [ "$(cat "${MU300_USB_PRODUCT_FILE:-/etc/mu300/model}" 2>/dev/null)" != f50pro ] || external_power_only=1
+                role_native=1; role_policy_now=$(role_policy)
+                case $role_policy_now in auto|host|device) ;; *) role_policy_now=unavailable ;; esac
+                role_persist=$(get native_role_persist); case $role_persist in 1) ;; *) role_persist=0 ;; esac
+                role_saved=$(get native_role_policy); case $role_saved in auto|host|device) ;; *) role_saved=auto ;; esac ;;
+            *)
+                if override_control=$(override_file); then
+                    force_supported=1; role_override=$(cat "$override_control")
+                    case $role_override in auto|host|device) ;; *) role_override= ;; esac
+                fi ;;
+        esac
         network_status
         role_target=$(sed -n '2p' "$ROLE_STATE" 2>/dev/null)
         case $role_target in host|device|auto) ;; *) role_target= ;; esac
@@ -495,20 +547,38 @@ case ${1:-} in
         link=$("${MU300_USB_UCODE:-ucode}" "${MU300_USB_LINK_HELPER:-/usr/libexec/unisoc-modem/usb-link.uc}" \
             "$role" "$ROLE_FILE" "$GADGET_DIR" "$USB_BUS" \
             "${MU300_USB_UDC_CLASS:-/sys/class/udc}" "${MU300_USB_ROLE_CLASS:-/sys/class/usb_role}" 2>/dev/null) || link='{"state":"unavailable","links":[]}'
-        printf '{"ok":1,"role":"%s","role_auto":%s,"host_supported":%s,"force_role_supported":%s,"role_override":"%s","role_target":"%s","role_pending":%s,"role_error":%s,"net_mode":"%s","net_scope":"%s","net_auto":%s,"net_available":%s,"net_current":"%s","net_next":"%s","net_policy_error":%s,"lan_auto":%s,"usb_link":%s}\n' \
-            "$role" "$role_auto" "$host_supported" "$force_supported" "$role_override" "$role_target" "$role_pending" "$role_error" "$mode" "$scope" "$net_auto" "$available" "$net_current" "$net_next" "$net_policy_error" "$lan_auto" "$link"
+        printf '{"ok":1,"role":"%s","role_auto":%s,"host_supported":%s,"force_role_supported":%s,"role_override":"%s","role_target":"%s","role_pending":%s,"role_error":%s,"net_mode":"%s","net_scope":"%s","net_auto":%s,"net_available":%s,"net_current":"%s","net_next":"%s","net_policy_error":%s,"lan_auto":%s,"role_native":%s,"role_policy":"%s","role_persist":%s,"role_saved":"%s","external_power_only":%s,"usb_link":%s}\n' \
+            "$role" "$role_auto" "$host_supported" "$force_supported" "$role_override" "$role_target" "$role_pending" "$role_error" "$mode" "$scope" "$net_auto" "$available" "$net_current" "$net_next" "$net_policy_error" "$lan_auto" "$role_native" "$role_policy_now" "$role_persist" "$role_saved" "$external_power_only" "$link"
         ;;
     set-role)
         role=${2:-}; auto=${3:-}
-        case $role in host|device) ;; auto) override_file >/dev/null || error 'Automatic USB data role is unavailable on this platform' ;; *) error 'Invalid USB role' ;; esac
+        case $role in
+            host|device) ;;
+            auto)
+                case $(device_name) in
+                    u30pro) ;;
+                    *) override_file >/dev/null || error 'Automatic USB data role is unavailable on this platform' ;;
+                esac ;;
+            *) error 'Invalid USB role' ;;
+        esac
         case $auto in 0|1) ;; *) error 'Invalid boot-auto value' ;; esac
-        [ "$role" = host ] || [ "$auto" = 0 ] || error 'Device is the boot default; host auto-apply is the only persistent role'
-        [ -e "$ROLE_FILE" ] || error 'USB role switch is unavailable'
+        case $(device_name) in
+            u30pro) ;;
+            *) [ "$role" = host ] || [ "$auto" = 0 ] || error 'Device is the boot default; host auto-apply is the only persistent role' ;;
+        esac
+        role_available || error 'USB role switch is unavailable'
         # Persist and acknowledge before dropping the USB management link.
         # A synchronous role write can tear down the very RPC carrying its
         # response, leading the browser to report failure after success.
         ensure_section
-        put role_auto "$auto" || error 'Cannot save USB role policy'
+        case $(device_name) in
+            u30pro)
+                saved=auto; [ "$auto" = 0 ] || saved=$role
+                put native_role_policy "$saved" && put native_role_persist "$auto" || error 'Cannot save native USB role policy'
+                host_auto=0; [ "$role:$auto" != host:1 ] || host_auto=1
+                put role_auto "$host_auto" || error 'Cannot save USB role policy' ;;
+            *) put role_auto "$auto" || error 'Cannot save USB role policy' ;;
+        esac
         if [ "$role" = host ] && [ "$auto" = 1 ]; then
             put net_auto 0 || error 'Cannot disable USB network boot policy'
             rm -f "$BOOT_FILE"
@@ -530,8 +600,31 @@ case ${1:-} in
     apply-role)
         role=${2:-}
         request=${3:-}
-        case $role in host|device) ;; auto) override_file >/dev/null || exit 2 ;; *) exit 2 ;; esac
+        case $role in
+            host|device) ;;
+            auto)
+                case $(device_name) in
+                    u30pro) ;;
+                    *) override_file >/dev/null || exit 2 ;;
+                esac ;;
+            *) exit 2 ;;
+        esac
         [ -z "$request" ] || [ "$request" = "$(sed -n '1p' "$ROLE_STATE" 2>/dev/null)" ] || exit 0
+        if [ "$(device_name)" = u30pro ]; then
+            role_matches "$role" || ( role_command "$role" ) || {
+                role_result "$role" error '' "$request"
+                logger -t unisoc-usb "role switch to $role failed"
+                exit 1
+            }
+            ! role_matches "$role" || role_result "$role" done '' "$request"
+            if [ "$role" = host ]; then
+                start_host_rescan
+                "$0" net-sync >/dev/null 2>&1 || true
+            else
+                rmdir "$RESCAN_MARKER" 2>/dev/null || true
+            fi
+            exit 0
+        fi
         role_lock || exit 1
         [ -z "$request" ] || [ "$request" = "$(sed -n '1p' "$ROLE_STATE" 2>/dev/null)" ] || exit 0
         [ "$role" = host ] || lane_release || exit 1
@@ -583,7 +676,13 @@ case ${1:-} in
             put net_auto 0 && uci commit unisoc_modem
             rm -f "$BOOT_FILE"
         fi
-        if [ "$(get role_auto)" = 1 ]; then
+        if [ "$(device_name)" = u30pro ]; then
+            policy=$(get native_role_policy)
+            case $policy in auto|host|device) ;; *) policy=auto; [ "$(get role_auto)" != 1 ] || policy=host ;; esac
+            role_available || error 'Native dual-role kernel is unavailable'
+            role_matches "$policy" || role_command "$policy"
+            [ "$policy" != host ] || start_host_rescan
+        elif [ "$(get role_auto)" = 1 ]; then
             ! role_apply_needed host || role_command host
             start_host_rescan
         fi
