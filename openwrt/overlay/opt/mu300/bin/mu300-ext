@@ -1,0 +1,1002 @@
+#!/usr/bin/ucode
+// mu300-ext: the extension packages (*.fusion-ext.zip) of this OpenWrt system (docs/EXTENSIONS.zh-CN.md).
+//   mu300-ext install FILE      check FILE, simulate, install it in one apk transaction, write its record
+//   mu300-ext check FILE        the same checks and the simulation only: nothing changes
+//   mu300-ext list [--json]     the installed extensions (their records in /etc/mu300/extensions/)
+//   mu300-ext remove ID         uninstall the packages that extension installed, and its record
+//   mu300-ext install-pending   install every file in /etc/mu300/extensions/pending/ (init.d/mu300-extensions)
+//
+// The checks are those of installer/backend/extension.py: the format, every listed file present with its SHA-256 and
+// size, nothing else in the archive (no extra, duplicate, unsafe or special entries), the OpenWrt version
+// (/etc/openwrt_release), the package architecture (/etc/apk/arch), the platform (/etc/mu300/platform u30pro:
+// ums9632; no marker: the MU300 image, ums9620) and the mutually exclusive group against the installed records.
+// The archive's central directory is read here; the files come out of it with the unzip applet of the full
+// busybox every image carries (/opt/mu300/bin/busybox), one member at a time to stdout, so nothing in the
+// archive decides a path on this system. The manifest carries no signature yet: integrity is checked, not origin.
+//
+// apk only ever sees the package's own APKs (no network, no configured repositories): a simulation first, which
+// must install new packages only (never upgrade, downgrade, replace or remove one), then one `apk add` of the
+// manifest's world with those files. A failed or interrupted transaction is rolled back (the state before it is kept
+// in /etc/mu300/extensions/.transaction.json until the record is written). Records: /etc/mu300/extensions/<id>.json.
+'use strict';
+
+import * as fs from 'fs';
+
+const DIR = '/etc/mu300/extensions';
+const PENDING = DIR + '/pending';
+const FAILED = PENDING + '/failed';
+const LAST = DIR + '/last-install.json';
+const TXN = DIR + '/.transaction.json';
+const TXN_FAILED = DIR + '/.transaction-failed.json';
+const CLAIM = '.installing-';
+const LOCK_DIR = '/var/lock';
+const LOCK = LOCK_DIR + '/mu300-ext.lock';
+const BUSYBOX = '/opt/mu300/bin/busybox';
+const RELEASE = '/etc/openwrt_release';
+const APK_ARCH = '/etc/apk/arch';
+const PLATFORM = '/etc/mu300/platform';
+const WORLD = '/etc/apk/world';
+const INSTALLED = '/lib/apk/db/installed';
+const IMAGE_PACKAGES = '/etc/mu300/image-packages';
+const APK = ['apk', '--no-interactive', '--no-progress', '--no-network', '--repositories-file', '/dev/null',
+	'--wait', '120'];
+
+const FORMAT = 1;
+const MANIFEST = 'extension.json';
+const APK_DIR = 'apk/';
+const LICENSE_DIR = 'LICENSES/';
+const MAX_MANIFEST_BYTES = 1 << 20;
+const MAX_PACKAGES = 512;
+const MAX_APK_BYTES = 512 << 20;
+const MAX_TOTAL_BYTES = 1 << 30;
+const MAX_LICENSE_BYTES = 8 << 20;
+const MAX_MEMBERS = 4096;
+const RESERVED = ['last-install'];
+
+const RE_ID = /^[a-z][a-z0-9_-]{0,31}$/;
+const RE_SHA256 = /^[0-9a-f]{64}$/;
+const RE_TOKEN = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
+const RE_APK_NAME = /^[A-Za-z0-9][A-Za-z0-9._+~-]{0,200}\.apk$/;
+const RE_PKG_NAME = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$/;
+const RE_APK_ACTION = /^\([ ]*[0-9]+\/[0-9]+\)[ ]+([A-Za-z]+)[ ]+([^ ]+)[ ]+\((.*)\)$/;
+
+let failure = null;
+let temps = [];
+let lockfile = null;
+
+// ---------------------------------------------------------------- small helpers
+
+function fail(code, en, zh) {
+	failure = { code: code, message: en + ' / ' + zh };
+	die(failure.message);
+}
+
+function cat(a, b) {
+	let out = [];
+	for (let x in a) push(out, x);
+	for (let x in b) push(out, x);
+	return out;
+}
+
+function full(value, re) {
+	if (type(value) != 'string')
+		return false;
+	let m = match(value, re);
+	return m != null && m[0] == value;
+}
+
+function quote(s) {
+	return "'" + replace(s, "'", "'\\''") + "'";
+}
+
+function capture(argv) {
+	let p = fs.popen(join(' ', map(argv, quote)) + ' 2>&1', 'r');
+	if (!p)
+		fail('system', 'Cannot run ' + argv[0], '无法运行 ' + argv[0]);
+	let out = p.read('all') ?? '';
+	let rc = p.close();
+	return { rc: rc, out: out };
+}
+
+// apk prints straight to the terminal or the log: what this program printed before must come first
+function run(argv) {
+	fs.stdout.flush();
+	return system(argv);
+}
+
+function warn_line(text) {
+	fs.stdout.flush();
+	warn(text + '\n');
+}
+
+function tail(text, lines) {
+	let rows = filter(split(trim(text), '\n'), l => l != '');
+	return join('\n', slice(rows, max(0, length(rows) - lines)));
+}
+
+function log(msg) {
+	system(['logger', '-t', 'mu300-ext', msg]);
+}
+
+function mkdirp(path) {
+	let st = fs.stat(path);
+	if (st && st.type == 'directory')
+		return;
+	let parent = fs.dirname(path);
+	if (parent != path && parent != '' && parent != '/')
+		mkdirp(parent);
+	if (!fs.mkdir(path, 493) &&!(fs.stat(path)?.type == 'directory'))
+		fail('system', 'Cannot create ' + path + ': ' + fs.error(), '无法创建 ' + path + ': ' + fs.error());
+}
+
+function read_json(path) {
+	let text = fs.readfile(path);
+	if (text == null)
+		return null;
+	try {
+		return json(text);
+	}
+	catch (e) {
+		return { unreadable: true };
+	}
+}
+
+function write_json(path, value) {
+	let part = path + '.part';
+	let f = fs.open(part, 'w', 420);
+	if (!f || f.write(sprintf('%.2J\n', value)) == null || !f.close() || !fs.rename(part, path))
+		fail('system', 'Cannot write ' + path + ': ' + fs.error(), '无法写入 ' + path + ': ' + fs.error());
+}
+
+function sync() {
+	system(['sync']);
+}
+
+function mib(bytes) {
+	return sprintf('%.1f MiB', bytes / 1048576.0);
+}
+
+function lock() {
+	mkdirp(LOCK_DIR);
+	lockfile = fs.open(LOCK, 'w');
+	if (!lockfile || !lockfile.lock('xn'))
+		fail('busy', 'Another mu300-ext is running; try again when it has finished',
+			'另一个 mu300-ext 正在运行，请等它结束后再试');
+}
+
+function utf8_chars(s) {
+	let n = 0;
+	for (let i = 0; i < length(s); i++)
+		if ((ord(s, i) & 0xc0) != 0x80)
+			n++;
+	return n;
+}
+
+function valid_utf8(s) {
+	let i = 0, len = length(s);
+	while (i < len) {
+		let c = ord(s, i), need, low;
+		if (c < 0x80) { i++; continue; }
+		else if (c >= 0xc2 && c <= 0xdf) { need = 1; low = 0x80; }
+		else if (c >= 0xe0 && c <= 0xef) { need = 2; low = c == 0xe0 ? 0x800 : 0x1000; }
+		else if (c >= 0xf0 && c <= 0xf4) { need = 3; low = 0x10000; }
+		else return false;
+		if (i + need >= len)
+			return false;
+		let cp = c & (need == 1 ? 0x1f : need == 2 ? 0x0f : 0x07);
+		for (let k = 1; k <= need; k++) {
+			let b = ord(s, i + k);
+			if (b == null || (b & 0xc0) != 0x80)
+				return false;
+			cp = (cp << 6) | (b & 0x3f);
+		}
+		if (cp < low || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff))
+			return false;
+		i += need + 1;
+	}
+	return true;
+}
+
+// ---------------------------------------------------------------- this system
+
+function target() {
+	let release = fs.readfile(RELEASE);
+	let m = release ? match(release, /DISTRIB_RELEASE='([^']*)'/) : null;
+	if (!m || m[1] == '')
+		fail('system', 'Cannot read the OpenWrt version from ' + RELEASE, '无法从 ' + RELEASE + ' 读取 OpenWrt 版本');
+	let arch = trim(split(fs.readfile(APK_ARCH) ?? '', '\n')[0]);
+	if (arch == '')
+		fail('system', 'Cannot read the package architecture from ' + APK_ARCH, '无法从 ' + APK_ARCH + ' 读取软件包架构');
+	let platform;
+	if (!fs.lstat(PLATFORM))
+		platform = 'ums9620';
+	else {
+		let marker = trim(fs.readfile(PLATFORM) ?? '');
+		if (marker != 'u30pro')
+			fail('system', 'Unknown platform marker in ' + PLATFORM + ': ' + marker,
+				PLATFORM + ' 中的平台标记无法识别: ' + marker);
+		platform = 'ums9632';
+	}
+	return { openwrt: m[1], arch: arch, platform: platform };
+}
+
+function installed_map() {
+	let text = fs.readfile(INSTALLED);
+	if (text == null)
+		fail('system', 'Cannot read the package database ' + INSTALLED, '无法读取软件包数据库 ' + INSTALLED);
+	let found = {}, name = null;
+	for (let line in split(text, '\n')) {
+		if (substr(line, 0, 2) == 'P:')
+			name = substr(line, 2);
+		else if (substr(line, 0, 2) == 'V:' && name != null) {
+			found[name] = substr(line, 2);
+			name = null;
+		}
+		else if (line == '')
+			name = null;
+	}
+	return found;
+}
+
+function world_entries(text) {
+	return filter(split(replace(text ?? '', /[ \t\r]+/g, '\n'), '\n'), e => e != '');
+}
+
+function entry_name(entry) {
+	return match(entry, /^[^<>=~@]+/)?.[0] ?? entry;
+}
+
+function image_packages() {
+	let names = {};
+	for (let n in split(fs.readfile(IMAGE_PACKAGES) ?? '', '\n'))
+		if (trim(n) != '')
+			names[trim(n)] = true;
+	return names;
+}
+
+// ---------------------------------------------------------------- the archive
+
+function u16(s, o) {
+	return ord(s, o) | (ord(s, o + 1) << 8);
+}
+
+function u32(s, o) {
+	return u16(s, o) | (u16(s, o + 2) << 16);
+}
+
+function read_at(f, offset, size) {
+	if (!f.seek(offset, 0))
+		return null;
+	let data = size > 0 ? f.read(size) : '';
+	return (data != null && length(data) == size) ? data : null;
+}
+
+function unreadable(detail) {
+	fail('format', 'Not a readable extension package (' + detail + ')', '不是可读取的扩展包 (' + detail + ')');
+}
+
+function safe_member(name) {
+	if (name == '' || index(name, chr(0)) >= 0 || index(name, '\\') >= 0 || substr(name, 0, 1) == '/' ||
+	    match(name, /^[A-Za-z]:/))
+		return false;
+	for (let i = 0; i < length(name); i++) {
+		let c = ord(name, i);
+		if (c < 32 || c == 127)
+			return false;
+	}
+	for (let part in split(rtrim(name, '/'), '/'))
+		if (part == '' || part == '.' || part == '..')
+			return false;
+	return true;
+}
+
+function starts(s, prefix) {
+	return substr(s, 0, length(prefix)) == prefix;
+}
+
+// The members of a ZIP file, read from its central directory and checked against the local headers. Returns
+// { order: [names of files], files: { name: entry } }; directories are checked, then left out.
+function zip_members(path) {
+	let st = fs.stat(path);
+	if (!st || st.type != 'file')
+		unreadable('not a regular file');
+	let f = fs.open(path, 'r');
+	if (!f)
+		unreadable(fs.error());
+	let size = st.size;
+	if (size < 22) {
+		f.close();
+		unreadable('File is not a zip file');
+	}
+	let tail_len = min(size, 22 + 65535);
+	let end = read_at(f, size - tail_len, tail_len);
+	let pos = -1;
+	for (let p = tail_len - 22; end != null && p >= 0; p--)
+		if (ord(end, p) == 0x50 && ord(end, p + 1) == 0x4b && ord(end, p + 2) == 5 && ord(end, p + 3) == 6 &&
+		    p + 22 + u16(end, p + 20) == tail_len) {
+			pos = p;
+			break;
+		}
+	if (pos < 0) {
+		f.close();
+		unreadable('File is not a zip file');
+	}
+	let eocd = size - tail_len + pos;
+	let count = u16(end, pos + 10), cd_size = u32(end, pos + 12), cd_offset = u32(end, pos + 16);
+	if (u16(end, pos + 4) != 0 || u16(end, pos + 6) != 0 || u16(end, pos + 8) != count) {
+		f.close();
+		unreadable('multi-disk archives are not supported');
+	}
+	let locator = eocd >= 20 ? read_at(f, eocd - 20, 4) : null;
+	if (count == 0xffff || cd_size == 0xffffffff || cd_offset == 0xffffffff || locator == 'PK\x06\x07') {
+		f.close();
+		unreadable('ZIP64 is not supported');
+	}
+	if (count > MAX_MEMBERS) {
+		f.close();
+		fail('format', 'Too many files in the package', '扩展包内的文件过多');
+	}
+	let cd = cd_offset + cd_size == eocd ? read_at(f, cd_offset, cd_size) : null;
+	if (cd == null) {
+		f.close();
+		unreadable('the central directory is not where the archive says');
+	}
+	let entries = [], seen = {}, q = 0;
+	for (let n = 0; n < count; n++) {
+		if (q + 46 > cd_size || u32(cd, q) != 0x02014b50) {
+			f.close();
+			unreadable('bad central directory');
+		}
+		let e = {
+			flags: u16(cd, q + 8), method: u16(cd, q + 10), csize: u32(cd, q + 20), usize: u32(cd, q + 24),
+			mode: (u32(cd, q + 38) >> 16) & 0xffff, offset: u32(cd, q + 42)
+		};
+		let nlen = u16(cd, q + 28), xlen = u16(cd, q + 30), clen = u16(cd, q + 32);
+		if (q + 46 + nlen + xlen + clen > cd_size) {
+			f.close();
+			unreadable('bad central directory');
+		}
+		e.name = substr(cd, q + 46, nlen);
+		q += 46 + nlen + xlen + clen;
+		let name = e.name;
+		if (!safe_member(name))
+			fail('format', 'Unsafe path in the package: ' + sprintf('%J', name),
+				'扩展包内含不安全的路径: ' + sprintf('%J', name));
+		let key = rtrim(name, '/');
+		if (seen[lc(key)])
+			fail('format', 'Duplicate entry in the package: ' + name, '扩展包内有重复条目: ' + name);
+		seen[lc(key)] = true;
+		if (e.flags & 1)
+			fail('format', 'Encrypted entry in the package: ' + name, '扩展包内有加密条目: ' + name);
+		let kind = e.mode & 0xf000;
+		if (e.mode && (kind == 0xa000 || kind == 0x2000 || kind == 0x6000 || kind == 0x1000 || kind == 0xc000))
+			fail('format', 'Special file in the package: ' + name, '扩展包内有符号链接或设备文件: ' + name);
+		if (e.method != 0 && e.method != 8)
+			fail('format', 'Unsupported compression in the package: ' + name, '扩展包内的压缩方式不受支持: ' + name);
+		e.dir = substr(name, -1) == '/';
+		if (e.dir && !(key == rtrim(LICENSE_DIR, '/') || starts(key, LICENSE_DIR)))
+			fail('format', 'Unexpected directory in the package: ' + name, '扩展包内有不允许的目录: ' + name);
+		let local = read_at(f, e.offset, 30);
+		let lname = local != null && u32(local, 0) == 0x04034b50 ? read_at(f, e.offset + 30, u16(local, 26)) : null;
+		if (lname != name || (e.method == 0 && e.csize != e.usize)) {
+			f.close();
+			fail('format', 'Inconsistent entry in the package: ' + name, '扩展包内的条目不一致: ' + name);
+		}
+		e.start = e.offset + 30 + u16(local, 26) + u16(local, 28);
+		e.end = e.start + e.csize;
+		push(entries, e);
+	}
+	f.close();
+	if (q != cd_size)
+		unreadable('bad central directory');
+	let by_offset = sort(slice(entries), (a, b) => a.offset - b.offset);
+	let limit = 0;
+	for (let e in by_offset) {
+		if (e.offset < limit || e.end > cd_offset)
+			fail('format', 'Inconsistent entry in the package: ' + e.name, '扩展包内的条目不一致: ' + e.name);
+		limit = e.end;
+	}
+	let order = [], files = {};
+	for (let e in entries)
+		if (!e.dir) {
+			push(order, e.name);
+			files[e.name] = e;
+		}
+	return { order: order, files: files };
+}
+
+// One member to `out`, written by the shell's redirection: the archive names no path here.
+function unpack(archive, member, out) {
+	let rc = system(['sh', '-c', 'exec "$0" unzip -p "$1" "$2" > "$3"', BUSYBOX, archive, member, out]);
+	if (rc != 0)
+		fail('format', 'Cannot unpack ' + member + ' from the package (unzip exit ' + rc + ')',
+			'无法从扩展包解出 ' + member + ' (unzip 退出码 ' + rc + ')');
+	return fs.stat(out)?.size ?? -1;
+}
+
+function sha256(paths) {
+	let r = capture(cat(['sha256sum'], paths));
+	let sums = {};
+	for (let line in split(r.out, '\n')) {
+		let m = match(line, /^([0-9a-f]{64})[ ][ *](.+)$/);
+		if (m)
+			sums[m[2]] = m[1];
+	}
+	if (r.rc != 0 || length(keys(sums)) != length(uniq(paths)))
+		fail('system', 'sha256sum failed: ' + tail(r.out, 3), 'sha256sum 失败: ' + tail(r.out, 3));
+	return sums;
+}
+
+// ---------------------------------------------------------------- the manifest (installer/backend/extension.py)
+
+function field_error(key) {
+	fail('format', 'Manifest field "' + key + '" is missing or invalid', '清单字段 "' + key + '" 缺失或无效');
+}
+
+function string_field(obj, key, re, limit, optional) {
+	let value = obj[key];
+	if (value == null && optional)
+		return null;
+	if (type(value) != 'string' || trim(value) == '' || utf8_chars(value) > limit || index(value, chr(0)) >= 0)
+		field_error(key);
+	if (re != null && !full(value, re))
+		fail('format', 'Manifest field "' + key + '" has an unacceptable value', '清单字段 "' + key + '" 的值不符合要求');
+	return value;
+}
+
+function string_list(obj, key, re, minimum, maximum) {
+	let value = obj[key];
+	let ok = type(value) == 'array' && length(value) >= minimum && length(value) <= maximum &&
+		length(uniq(value)) == length(value);
+	for (let v in (ok ? value : []))
+		if (!full(v, re))
+			ok = false;
+	if (!ok)
+		fail('format', 'Manifest field "' + key + '" must be a list of unique valid names',
+			'清单字段 "' + key + '" 必须是互不重复的有效名称列表');
+	return value;
+}
+
+function parse_manifest(m, manifest_sha256) {
+	if (type(m) != 'object')
+		fail('format', 'The manifest must be a JSON object', '清单必须是 JSON 对象');
+	let fmt = m.format;
+	if (type(fmt) != 'int' || fmt != FORMAT)
+		fail('format', sprintf('Unsupported package format %J (this installer reads format %d)', fmt, FORMAT),
+			sprintf('不支持的扩展包格式 %J (本安装器只读取格式 %d)', fmt, FORMAT));
+	let ident = string_field(m, 'id', RE_ID, 32);
+	let group = string_field(m, 'group', RE_ID, 32, true);
+	let packages = m.packages;
+	if (type(packages) != 'array' || length(packages) < 1 || length(packages) > MAX_PACKAGES)
+		fail('format', 'Manifest field "packages" must list the APK files', '清单字段 "packages" 必须列出 APK 文件');
+	let rows = [], names = {}, total = 0;
+	for (let entry in packages) {
+		if (type(entry) != 'object')
+			fail('format', 'Manifest "packages" entries must be objects', '清单 "packages" 的条目必须是对象');
+		let name = entry.file;
+		if (type(name) != 'string' || !starts(name, APK_DIR) || !full(substr(name, length(APK_DIR)), RE_APK_NAME) ||
+		    !safe_member(name))
+			fail('format', sprintf('Package file %J must be an .apk directly under apk/', name),
+				sprintf('软件包文件 %J 必须是 apk/ 目录下的 .apk', name));
+		let digest = entry.sha256, size = entry.bytes;
+		if (!full(digest, RE_SHA256))
+			fail('format', 'Package ' + name + ' has an invalid sha256', '软件包 ' + name + ' 的 sha256 无效');
+		if (type(size) != 'int' || size <= 0 || size > MAX_APK_BYTES)
+			fail('format', 'Package ' + name + ' has an invalid size', '软件包 ' + name + ' 的大小无效');
+		if (names[lc(name)])
+			fail('format', 'Package ' + name + ' is listed twice', '软件包 ' + name + ' 重复列出');
+		names[lc(name)] = true;
+		total += size;
+		push(rows, { file: name, sha256: digest, bytes: size });
+	}
+	if (total > MAX_TOTAL_BYTES)
+		fail('format', 'The packages are too large', '软件包总量过大');
+	let sources = m.sources;
+	if (type(sources) != 'array' || !length(sources))
+		fail('format', 'Manifest field "sources" must record where each component came from',
+			'清单字段 "sources" 必须记录每个组件的来源');
+	for (let entry in sources) {
+		if (type(entry) != 'object')
+			fail('format', 'Manifest "sources" entries must be objects', '清单 "sources" 的条目必须是对象');
+		for (let k in ['name', 'url', 'commit', 'license'])
+			string_field(entry, k, null, 1024, k == 'commit');
+	}
+	let platforms = string_list(m, 'platforms', RE_TOKEN, 1, 32);
+	let world = string_list(m, 'world', RE_PKG_NAME, 1, 64);
+	return {
+		manifest_sha256: manifest_sha256, id: ident,
+		name: string_field(m, 'name', null, 64), version: string_field(m, 'version', RE_TOKEN, 64),
+		description: string_field(m, 'description', null, 1024), group: group,
+		openwrt: string_field(m, 'openwrt', RE_TOKEN, 32), arch: string_field(m, 'arch', RE_TOKEN, 64),
+		platforms: platforms, packages: rows, world: world, total: total
+	};
+}
+
+// Check `archive` completely; its manifest and APKs end up in `work` (apk/<name>.apk), every one verified.
+function load(archive, work) {
+	let zip = zip_members(archive);
+	let info = zip.files[MANIFEST];
+	if (!info)
+		fail('format', 'The package has no ' + MANIFEST, '扩展包缺少 ' + MANIFEST);
+	if (info.usize > MAX_MANIFEST_BYTES)
+		fail('format', 'Archive member is too large: ' + MANIFEST, '压缩包内的文件过大: ' + MANIFEST);
+	let mpath = work + '/' + MANIFEST;
+	if (unpack(archive, MANIFEST, mpath) != info.usize)
+		fail('format', 'Cannot unpack ' + MANIFEST + ' from the package', '无法从扩展包解出 ' + MANIFEST);
+	let raw = fs.readfile(mpath);
+	let manifest = null, problem = null;
+	if (raw == null || !valid_utf8(raw))
+		problem = 'not UTF-8';
+	else
+		try {
+			manifest = json(raw);
+		}
+		catch (e) {
+			problem = e.message;
+		}
+	if (problem != null)
+		fail('format', 'The manifest is not valid JSON (' + problem + ')', '清单不是有效的 JSON (' + problem + ')');
+	let ext = parse_manifest(manifest, sha256([mpath])[mpath]);
+	let listed = {};
+	for (let p in ext.packages)
+		listed[p.file] = p;
+	for (let name in zip.order) {
+		if (name == MANIFEST || listed[name])
+			continue;
+		if (starts(name, LICENSE_DIR)) {
+			if (zip.files[name].usize > MAX_LICENSE_BYTES)
+				fail('format', 'License file is too large: ' + name, '许可证文件过大: ' + name);
+			continue;
+		}
+		fail('integrity', 'Unlisted file in the package: ' + name, '扩展包内有清单未列出的文件: ' + name);
+	}
+	for (let p in ext.packages) {
+		let e = zip.files[p.file];
+		if (!e)
+			fail('integrity', 'Listed package is missing: ' + p.file, '清单列出的软件包不存在: ' + p.file);
+		if (e.usize != p.bytes)
+			fail('integrity', 'Size of ' + p.file + ' differs from the manifest', p.file + ' 的大小与清单不一致');
+	}
+	mkdirp(work + '/apk');
+	let paths = [];
+	for (let p in ext.packages) {
+		p.path = work + '/' + p.file;
+		if (unpack(archive, p.file, p.path) != p.bytes)
+			fail('integrity', 'SHA-256 of ' + p.file + ' differs from the manifest', p.file + ' 的 SHA-256 与清单不一致');
+		push(paths, p.path);
+	}
+	let sums = sha256(paths);
+	for (let p in ext.packages)
+		if (sums[p.path] != p.sha256)
+			fail('integrity', 'SHA-256 of ' + p.file + ' differs from the manifest', p.file + ' 的 SHA-256 与清单不一致');
+	return ext;
+}
+
+function check_compatibility(ext, t) {
+	let label = ext.name;
+	if (ext.openwrt != t.openwrt)
+		fail('incompatible', sprintf('%s is built for OpenWrt %s, but this system is OpenWrt %s', label, ext.openwrt, t.openwrt),
+			sprintf('%s 面向 OpenWrt %s, 而本系统是 OpenWrt %s', label, ext.openwrt, t.openwrt));
+	if (ext.arch != t.arch)
+		fail('incompatible', sprintf('%s is built for %s, but this system uses %s', label, ext.arch, t.arch),
+			sprintf('%s 面向 %s 架构, 而本系统是 %s', label, ext.arch, t.arch));
+	if (index(ext.platforms, t.platform) < 0)
+		fail('incompatible', sprintf('%s supports %s, not this platform (%s)', label, join(', ', ext.platforms), t.platform),
+			sprintf('%s 只支持 %s, 不支持当前平台 (%s)', label, join(', ', ext.platforms), t.platform));
+}
+
+// ---------------------------------------------------------------- records
+
+function record_path(id) {
+	return DIR + '/' + id + '.json';
+}
+
+// The installed records by id. strict: an unreadable record stops (the group check cannot be trusted without it).
+function records(strict) {
+	let found = {};
+	for (let n in sort(fs.lsdir(DIR) ?? [])) {
+		let m = match(n, /^([a-z][a-z0-9_-]{0,31})\.json$/);
+		if (!m || index(RESERVED, m[1]) >= 0)
+			continue;
+		let r = read_json(DIR + '/' + n);
+		if (type(r) != 'object' || r.unreadable || r.id != m[1] || type(r.packages) != 'array') {
+			if (strict)
+				fail('system', 'Unreadable extension record ' + DIR + '/' + n + '; repair or remove it first',
+					'扩展记录 ' + DIR + '/' + n + ' 无法读取，请先修复或删除');
+			warn('mu300-ext: unreadable record / 记录无法读取: ' + DIR + '/' + n + '\n');
+			continue;
+		}
+		found[r.id] = r;
+	}
+	return found;
+}
+
+// ---------------------------------------------------------------- apk
+
+function apk_rows(out) {
+	let rows = [];
+	for (let line in split(out, '\n')) {
+		let m = match(trim(line), RE_APK_ACTION);
+		if (m)
+			push(rows, { action: m[1], name: m[2], version: m[3] });
+	}
+	return rows;
+}
+
+function describe(rows) {
+	return join(', ', map(rows, r => r.action + ' ' + r.name + ' (' + r.version + ')'));
+}
+
+// The packages a simulated `apk add` of the world with these files installs; anything else refuses.
+function simulate(ext, files) {
+	let r = capture(cat(cat(APK, ['--allow-untrusted', '--simulate', 'add']), cat(ext.world, files)));
+	if (r.rc != 0) {
+		warn_line(tail(r.out, 12));
+		fail('apk', ext.name + ' cannot be installed with only its own packages (apk output above)',
+			ext.name + ' 仅凭包内的软件包无法安装（见上方 apk 输出）');
+	}
+	let rows = apk_rows(r.out);
+	let changes = filter(rows, x => x.action != 'Installing');
+	if (length(changes))
+		fail('conflict', ext.name + ' would change packages already on this system: ' + describe(changes),
+			ext.name + ' 会改动系统中已有的软件包: ' + describe(changes));
+	let by_file = {};
+	for (let p in ext.packages)
+		by_file[substr(p.file, length(APK_DIR))] = p.path;
+	let plan = [];
+	for (let x in rows) {
+		let path = by_file[x.name + '-' + x.version + '.apk'];
+		if (!path)
+			fail('apk', 'apk chose ' + x.name + ' ' + x.version + ', which is not in the package',
+				'apk 选择了扩展包里没有的 ' + x.name + ' ' + x.version);
+		push(plan, { name: x.name, version: x.version, path: path });
+	}
+	return plan;
+}
+
+function same_plan(a, b) {
+	let key = p => p.name + '=' + p.version;
+	return join(' ', sort(map(a, key))) == join(' ', sort(map(b, key)));
+}
+
+// Undo an `apk add` whose state before is `txn`: remove what it added to the world or installed. Returns what is
+// still different afterwards ([] when the system is as it was).
+function rollback(txn) {
+	let before = txn.installed ?? {}, world_before = {};
+	for (let e in world_entries(txn.world))
+		world_before[e] = true;
+	let now = installed_map(), in_world = {}, dels = {};
+	for (let e in world_entries(fs.readfile(WORLD))) {
+		in_world[entry_name(e)] = true;
+		if (!world_before[e])
+			dels[entry_name(e)] = true;
+	}
+	for (let n in keys(now))
+		if (before[n] == null)
+			dels[n] = true;
+	let names = filter(sort(keys(dels)), n => now[n] != null || in_world[n]);
+	if (length(names)) {
+		print('Rolling back / 正在回滚: ' + join(' ', names) + '\n');
+		run(cat(cat(APK, ['del']), names));
+	}
+	now = installed_map();
+	let left = [];
+	for (let n in sort(keys(now)))
+		if (before[n] == null)
+			push(left, n + ' ' + now[n]);
+	for (let n in sort(keys(before)))
+		if (now[n] != before[n])
+			push(left, n + ' ' + before[n] + ' -> ' + (now[n] ?? 'removed'));
+	if (join(' ', sort(world_entries(fs.readfile(WORLD)))) != join(' ', sort(world_entries(txn.world))))
+		push(left, WORLD);
+	return left;
+}
+
+function rollback_or_report(txn) {
+	let left = rollback(txn);
+	if (length(left)) {
+		fs.rename(TXN, TXN_FAILED);
+		log('rollback of ' + txn.id + ' incomplete: ' + join(', ', left));
+		return 'Rollback incomplete, still changed: ' + join(', ', left) + ' (' + TXN_FAILED + ')' +
+			' / 回滚未完成，仍有改动: ' + join(', ', left);
+	}
+	fs.unlink(TXN);
+	sync();
+	return null;
+}
+
+// An installation interrupted before its record was written (power loss, a killed process): roll it back.
+function recover() {
+	let txn = read_json(TXN);
+	if (txn == null)
+		return;
+	if (txn.unreadable || type(txn.installed) != 'object' || type(txn.world) != 'string') {
+		fs.rename(TXN, TXN_FAILED);
+		warn('mu300-ext: unreadable ' + TXN + ', kept as ' + TXN_FAILED + ' / 无法读取，已另存\n');
+		return;
+	}
+	let rec = read_json(record_path(txn.id));
+	if (type(rec) == 'object' && rec.manifest_sha256 == txn.manifest_sha256) {
+		fs.unlink(TXN);
+		return;
+	}
+	print('An interrupted installation of ' + txn.id + ' is rolled back / 回滚中断的安装: ' + txn.id + '\n');
+	log('rolling back the interrupted installation of ' + txn.id);
+	let problem = rollback_or_report(txn);
+	if (problem)
+		warn_line('mu300-ext: ' + problem);
+}
+
+// ---------------------------------------------------------------- commands
+
+// Install (or with dry: only check) one package. Returns { status: installed|present|checked, ext }.
+function install_one(archive, label, dry) {
+	let path = fs.realpath(archive);
+	if (!path)
+		fail('format', 'Not a readable extension package (' + fs.error() + ')', '不是可读取的扩展包 (' + fs.error() + ')');
+	print('Checking / 正在校验: ' + label + '\n');
+	let work = fs.mkdtemp('/tmp/mu300-ext-XXXXXX');
+	if (!work)
+		fail('system', 'Cannot create a work directory: ' + fs.error(), '无法创建工作目录: ' + fs.error());
+	push(temps, work);
+	let ext = load(path, work);
+	check_compatibility(ext, target());
+	print(sprintf('  %s %s: %d packages, %s / %d 个软件包\n', ext.name, ext.version, length(ext.packages),
+		mib(ext.total), length(ext.packages)));
+	print('  Not signed: integrity was checked, the origin was not / 未签名：只校验了完整性，未校验来源\n');
+	if (index(RESERVED, ext.id) >= 0)
+		fail('format', 'The extension id "' + ext.id + '" is reserved', '扩展 id "' + ext.id + '" 是保留名称');
+	let recs = records(true), now = installed_map(), previous = [];
+	for (let id in sort(keys(recs))) {
+		let r = recs[id];
+		if (id == ext.id) {
+			if (r.manifest_sha256 != ext.manifest_sha256)
+				fail('conflict', sprintf('Another version of %s (%s) is installed; remove it first: mu300-ext remove %s',
+						ext.name, r.version, id),
+					sprintf('已安装 %s 的另一个版本 (%s)，请先卸载: mu300-ext remove %s', ext.name, r.version, id));
+			if (length(filter(r.packages, n => now[n] == null)) == 0) {
+				print('Already installed / 已安装: ' + ext.name + ' ' + ext.version + '\n');
+				return { status: 'present', ext: ext };
+			}
+			// the same package with some of its packages gone (removed by hand): install those again
+			previous = filter(r.packages, n => now[n] != null);
+		}
+		else if (ext.group != null && r.group == ext.group)
+			fail('conflict', sprintf('%s cannot be installed together with %s (group "%s"); remove it first: mu300-ext remove %s',
+					ext.name, r.name ?? id, ext.group, id),
+				sprintf('%s 与已安装的 %s 同属互斥组 "%s"，请先卸载: mu300-ext remove %s', ext.name, r.name ?? id, ext.group, id));
+	}
+	let all = map(ext.packages, p => p.path);
+	let plan = simulate(ext, all);
+	let files = map(plan, p => p.path);
+	if (length(files) != length(all) && length(files) && !same_plan(simulate(ext, files), plan))
+		fail('apk', 'The apk resolution of ' + ext.name + ' is not stable', ext.name + ' 的 apk 依赖解析结果不一致');
+	print(sprintf('  apk: %d new packages, no change to installed ones / %d 个新软件包，不改动已有软件包\n',
+		length(plan), length(plan)));
+	if (dry)
+		return { status: 'checked', ext: ext };
+	mkdirp(DIR);
+	let before = installed_map(), world = fs.readfile(WORLD) ?? '';
+	write_json(TXN, { format: 1, id: ext.id, manifest_sha256: ext.manifest_sha256, file: path, world: world,
+		installed: before, time: time() });
+	sync();
+	print(sprintf('Installing / 正在安装: %s %s (%d packages / %d 个软件包)\n', ext.name, ext.version, length(plan), length(plan)));
+	let rc = length(plan) ? run(cat(cat(APK, ['--allow-untrusted', 'add']), cat(ext.world, files))) : 0;
+	let after = installed_map(), wrong = [];
+	let planned = {};
+	for (let p in plan) {
+		planned[p.name] = p.version;
+		if (after[p.name] != p.version)
+			push(wrong, p.name + ' ' + p.version + ' missing');
+	}
+	for (let n in keys(after))
+		if (before[n] == null ? planned[n] == null : after[n] != before[n])
+			push(wrong, n + ' ' + after[n]);
+	for (let n in keys(before))
+		if (after[n] == null)
+			push(wrong, n + ' removed');
+	if (rc != 0 || length(wrong)) {
+		let txn = read_json(TXN);
+		let problem = rollback_or_report(txn);
+		fail('apk', sprintf('apk could not install %s (exit %d%s); %s', ext.name, rc,
+				length(wrong) ? ': ' + join(', ', wrong) : '', problem ? problem : 'nothing of it was left installed'),
+			sprintf('apk 未能安装 %s (退出码 %d)；%s', ext.name, rc, problem ? '回滚未完成' : '已整体回滚，未留下任何部分'));
+	}
+	write_json(record_path(ext.id), {
+		format: 1, id: ext.id, name: ext.name, version: ext.version, group: ext.group,
+		manifest_sha256: ext.manifest_sha256, packages: sort(uniq(cat(previous, map(plan, p => p.name)))),
+		world: ext.world, time: time()
+	});
+	sync();
+	fs.unlink(TXN);
+	sync();
+	log('installed ' + ext.id + ' ' + ext.version + ' (' + length(plan) + ' packages)');
+	print('Installed / 已安装: ' + ext.name + ' ' + ext.version + '\n');
+	return { status: 'installed', ext: ext };
+}
+
+function cmd_install(archive, dry) {
+	if (!dry) {
+		lock();
+		recover();
+	}
+	install_one(archive, archive, dry);
+	return 0;
+}
+
+function cmd_list(as_json) {
+	let recs = records(false), now = installed_map(), rows = [];
+	for (let id in sort(keys(recs))) {
+		let r = recs[id];
+		r.present = length(filter(r.packages, n => now[n] != null));
+		push(rows, r);
+	}
+	if (as_json) {
+		print(sprintf('%.2J\n', rows));
+		return 0;
+	}
+	if (!length(rows))
+		print('No extensions installed / 未安装扩展包\n');
+	for (let r in rows)
+		print(sprintf('%s\t%s\t%s\tgroup %s\t%d/%d packages installed / 个软件包在系统中\n', r.id, r.version, r.name,
+			r.group ?? '-', r.present, length(r.packages), r.present, length(r.packages)));
+	return 0;
+}
+
+function cmd_remove(id) {
+	if (!full(id, RE_ID) || index(RESERVED, id) >= 0)
+		fail('usage', 'Not an extension id: ' + id, '不是扩展 id: ' + id);
+	lock();
+	recover();
+	let r = records(false)[id];
+	if (!r)
+		fail('missing', id + ' is not installed', '未安装扩展 ' + id);
+	let image = image_packages(), now = installed_map(), in_world = {};
+	for (let e in world_entries(fs.readfile(WORLD)))
+		in_world[entry_name(e)] = true;
+	let kept = filter(r.packages, n => image[n]);
+	let targets = filter(r.packages, n => !image[n] && (now[n] != null || in_world[n]));
+	if (length(kept))
+		print('Part of the default image, kept / 属于默认镜像，保留: ' + join(' ', kept) + '\n');
+	let label = r.name ?? id;
+	if (length(targets)) {
+		let sim = capture(cat(cat(APK, ['--simulate', 'del']), targets));
+		if (sim.rc != 0) {
+			warn_line(tail(sim.out, 12));
+			fail('apk', 'apk cannot remove ' + label + ' (apk output above)', 'apk 无法卸载 ' + label + '（见上方 apk 输出）');
+		}
+		let bad = filter(apk_rows(sim.out), x => !((x.action == 'Purging' || x.action == 'Removing') &&
+			index(targets, x.name) >= 0));
+		if (length(bad))
+			fail('conflict', 'Removing ' + label + ' would also change: ' + describe(bad),
+				'卸载 ' + label + ' 还会改动: ' + describe(bad));
+		print('Removing / 正在卸载: ' + label + ' ' + r.version + '\n');
+		let rc = run(cat(cat(APK, ['del']), targets));
+		if (rc != 0)
+			fail('apk', sprintf('apk could not remove %s (exit %d); its record is kept', label, rc),
+				sprintf('apk 未能卸载 %s (退出码 %d)，记录保留', label, rc));
+		now = installed_map();
+		let staying = filter(targets, n => now[n] != null);
+		if (length(staying))
+			print('Still needed by other packages, kept / 其他软件包仍需要，保留: ' + join(' ', staying) + '\n');
+	}
+	fs.unlink(record_path(id));
+	sync();
+	log('removed ' + id + ' ' + r.version);
+	print('Removed / 已卸载: ' + label + ' ' + r.version + '\n');
+	return 0;
+}
+
+function unique_target(dir, name) {
+	let path = dir + '/' + name;
+	for (let n = 1; fs.lstat(path); n++)
+		path = dir + '/' + name + '.' + n;
+	return path;
+}
+
+function set_aside(path, name) {
+	mkdirp(FAILED);
+	let to = unique_target(FAILED, name);
+	if (!fs.rename(path, to)) {
+		fs.unlink(path);
+		return null;
+	}
+	return to;
+}
+
+function cmd_pending() {
+	lock();
+	recover();
+	if (!fs.stat(PENDING))
+		return 0;
+	let results = [], failed = 0;
+	let note = (file, status, ext, message) => {
+		let row = { file: file, status: status };
+		if (ext) {
+			row.id = ext.id;
+			row.name = ext.name;
+			row.version = ext.version;
+		}
+		if (message)
+			row.message = message;
+		push(results, row);
+		log(file + ': ' + status + (message ? ': ' + message : ''));
+	};
+	for (let n in sort(fs.lsdir(PENDING) ?? []))
+		if (starts(n, CLAIM)) {
+			let name = substr(n, length(CLAIM));
+			set_aside(PENDING + '/' + n, name);
+			note(name, 'interrupted', null, 'A previous attempt was interrupted; not tried again / 上次安装被中断，不再重试');
+			failed++;
+		}
+	for (let n in sort(fs.lsdir(PENDING) ?? [])) {
+		let path = PENDING + '/' + n;
+		let st = fs.lstat(path);
+		if (n == 'failed' || substr(n, 0, 1) == '.' || !st)
+			continue;
+		if (st.type != 'file') {
+			set_aside(path, n);
+			note(n, 'failed', null, 'Not a regular file / 不是普通文件');
+			failed++;
+			continue;
+		}
+		let claim = PENDING + '/' + CLAIM + n;
+		if (!fs.rename(path, claim)) {
+			note(n, 'failed', null, 'Cannot claim the file: ' + fs.error() + ' / 无法处理该文件');
+			failed++;
+			continue;
+		}
+		try {
+			let r = install_one(claim, n, false);
+			fs.unlink(claim);
+			note(n, r.status, r.ext, null);
+		}
+		catch (e) {
+			let message = failure ? failure.message : 'internal error / 内部错误: ' + e.message;
+			failure = null;
+			for (let d in temps)
+				system(['rm', '-rf', d]);
+			temps = [];
+			warn_line('mu300-ext: ' + message);
+			set_aside(claim, n);
+			note(n, 'failed', null, message);
+			failed++;
+		}
+	}
+	if (length(results)) {
+		mkdirp(DIR);
+		write_json(LAST, { format: 1, time: time(), results: results });
+		sync();
+	}
+	return failed ? 1 : 0;
+}
+
+function usage() {
+	warn('usage / 用法:\n' +
+		'  mu300-ext install FILE.fusion-ext.zip\n' +
+		'  mu300-ext check FILE.fusion-ext.zip\n' +
+		'  mu300-ext list [--json]\n' +
+		'  mu300-ext remove ID\n' +
+		'  mu300-ext install-pending\n');
+}
+
+let cmd = ARGV[0], n = length(ARGV), rc = 2;
+try {
+	if ((cmd == 'install' || cmd == 'check') && n == 2)
+		rc = cmd_install(ARGV[1], cmd == 'check');
+	else if (cmd == 'list' && (n == 1 || (n == 2 && ARGV[1] == '--json')))
+		rc = cmd_list(n == 2);
+	else if (cmd == 'remove' && n == 2)
+		rc = cmd_remove(ARGV[1]);
+	else if (cmd == 'install-pending' && n == 1)
+		rc = cmd_pending();
+	else
+		usage();
+}
+catch (e) {
+	warn_line('mu300-ext: ' + (failure ? failure.message : 'internal error / 内部错误: ' + e.message));
+	rc = failure?.code == 'usage' ? 2 : 1;
+}
+for (let d in temps)
+	system(['rm', '-rf', d]);
+exit(rc);
