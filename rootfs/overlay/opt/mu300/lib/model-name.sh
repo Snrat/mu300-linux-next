@@ -81,4 +81,5 @@ mu300_default_ssid() {
 }
 
 # a fresh hotspot password: 12 characters without the easily confused I O l 0 1
-mu300_random_psk() { { tr -dc 'A-HJ-NP-Za-km-z2-9' </dev/urandom | head -c 12; } 2>/dev/null || true; }
+# C locale: tr reads raw bytes (BusyBox does anyway; macOS tr refuses them in a UTF-8 locale and prints nothing)
+mu300_random_psk() { { LC_ALL=C tr -dc 'A-HJ-NP-Za-km-z2-9' </dev/urandom | head -c 12; } 2>/dev/null || true; }
