@@ -588,7 +588,7 @@ def install(args,root,manifest):
     # A pending outcome is not an installation yet (the device finishes it offline); boot-openwrt installs nothing.
     a=Android(args)
     outcome=install_system(args,root,manifest,a)
-    if outcome.state=='success' and not getattr(args,'boot_openwrt',False):install_linux_switch(a,root)
+    if getattr(outcome,'state',None)=='success' and not getattr(args,'boot_openwrt',False):install_linux_switch(a,root)
     return outcome
 
 def install_system(args,root,manifest,a):
