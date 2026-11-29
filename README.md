@@ -1,437 +1,179 @@
 # MU300 Fusion
 
-独立发行版，包含 MU300、U30 Pro 和 dikeckaan 上游源码。使用统一构建入口，按机型生成对应的安装包。
+把中兴（ZTE）基于紫光展锐 UMS9620、UMS9632 的随身 5G 路由器变成一台运行 OpenWrt 的小型 Linux 设备。5G/LTE 上网、Wi‑Fi 热点、USB 网络和 SSH 都可以用，Android 保留在设备上，随时可以切回去。
 
-- [Fusion 构建与源码布局](docs/FUSION-INTEGRATED.zh-CN.md)
-- [开放 PR 集成结果](docs/FUSION-PR-STATUS.md)
-- [当前交付状态、构建、安装和回退交接](docs/FUSION-HANDOFF.zh-CN.md)
+Fusion 把三个原本分开维护的项目合到一起：dikeckaan 的 MU300 原项目、kanoqwq 的 MU300 维护版和 U30 Pro 移植。它们共用一套构建入口和一个通用安装包，安装时按机型自动选用对应的载荷。
 
-这个私有仓库的 `main` 保存固件源码，`installer-source` 保存固定版本的共享安装器源码及其提交历史。
+> **当前状态：预览版 `fusion-0.1.0-preview.4`，还没有经过任何实机验收。**
+> 第一个通用安装包已经从源码完整构建出来，并通过了离线校验；U30 Air / M3 的实机验收正在准备中。在此之前，请不要用在需要稳定工作的设备上。
+> 代码正在按[重构路线图](#路线图)整理，详细进度见 [docs/FUSION-HANDOFF.zh-CN.md](docs/FUSION-HANDOFF.zh-CN.md)。
 
-下文保留 MU300 平台原项目文档。
+## 目录
 
----
+- [支持的设备](#支持的设备)
+- [功能](#功能)
+- [使用前须知](#使用前须知)
+- [安装](#安装)
+- [日常使用](#日常使用)
+- [从源码构建](#从源码构建)
+- [项目结构](#项目结构)
+- [代码来源](#代码来源)
+- [路线图](#路线图)
+- [文档](#文档)
+- [贡献者](#贡献者)
+- [许可](#许可)
 
-# Linux on the ZTE F50 / MU300 and U30 Air
+## 支持的设备
 
-> 安装器已独立到 [openwrt-tools](https://github.com/kanoqwq/openwrt-tools)，本仓库通过 `installer/` 子模块固定引用。已有检出请执行 `git submodule update --init --recursive`；新检出使用 `git clone --recurse-submodules`。
+| 处理器 | 机型 | Android 型号 | 安装载荷 | 实机验证 |
+|---|---|---|---|---|
+| UMS9620（紫光展锐 T760） | ZTE F50 | MU300 | `mu300` | 来源项目在旧内核上验证较完整；Fusion 尚未验证 |
+| | ZTE U30 Air | MU5352 | `mu300` | 来源项目在 5.4、6.18、7.2 上验证过；Fusion 验收进行中 |
+| | ZTE M3（U30 Air 的变体，无 NFC） | MU5352 | `mu300` | Fusion 验收进行中 |
+| | ZTE V50 | MU3351 | `mu300` | 部分验证 |
+| UMS9632 | ZTE U30 Pro | MU5358 / MU5358D | `u30pro` | 多数改动只做过离线验证 |
+| | ZTE M3 Pro（U30 Pro 的变体，无触摸屏） | MU5358E | `u30pro` | 未验证，独立的机型配置尚待加入 |
+| | ZTE F50 Pro | MU3356 | `f50pro` | 只做过首轮试启动 |
 
+两个平台都使用 **Linux 6.18.54** 和 **OpenWrt 25.12.6**。安装器读取 Android 上报的型号、板型和 SoC 来选择载荷，不需要手动指定机型。
 
-Local builds and packaging: [workspace and release workflow](docs/LOCAL-BUILD.zh-CN.md).
+## 功能
 
-Maintainer notes: [stock behavior and new-device adaptation checklist](docs/NEW-DEVICE-STOCK-ADAPTATION.zh-CN.md),
-[U30 Air charge/power/recovery evidence](docs/U30AIR-STOCK-CHARGE-20261016.zh-CN.md).
+- **真正的 Linux 系统**：OpenWrt 25.12.6，带 LuCI 网页界面和本项目的设备面板。
+- **5G/LTE 上网**：通过设备自带的基带，网络共享给所有连接的设备；支持双 SIM 卡和 eSIM（lpac）。
+- **Wi‑Fi 热点**（2.4 GHz / 5 GHz）和 **USB 网络**：插到电脑上会显示为一块网卡。
+- **SSH 和串口控制台**：管理地址默认 `192.168.77.1`。
+- **短信、蓝牙**，以及电池、充电、指示灯、按键、NFC 等硬件功能（视机型而定）。
+- **可选的 VPN 模块**：默认引擎是 Xray 加 hev-socks5-tunnel。
+- **Android 不受影响**：Linux 装在独立分区或 TF 卡上，启动失败时引导程序会自动回到 Android。
 
-Windows desktop installer: extract the complete release package and run root `OpenWrt-Installer.exe`. Device selection, persistent recovery and the two-stage Android reset flow share the existing backend. Python/CLI entries remain available (the ZIP can no longer be flashed from Magisk). See the bilingual [user guide](installer/GUIDE.md), [build instructions](installer/README.md), and [verification/screenshots](installer/VERIFICATION.md). Multiple ADB devices can be selected in the GUI or interactive CLI, or explicitly bound with `--serial SERIAL`.
+## 使用前须知
 
+- **Android 和 Linux 共用设备**，同一时间只能运行其中一个，重启后切换。
+- **没有屏幕输出**：通过 USB‑C 输出 HDMI 不可用，这是一台通过 SSH 或网页管理的无头设备。
+- **安装会写入启动分区和 misc 分区**。严重出错时，可能需要用 SPD/BROM 工具救砖。
+- **32 GB 版本没有空闲空间**：安装器会提出缩小 userdata 来腾出空间，这会改写分区表，并可能清空 Android 数据，执行前会明确询问。走这条路之前，请先做完整备份。
+- 本项目与中兴、紫光展锐都没有关系，使用风险自负。
 
-U30 Air mainline updates now include both charger variants, corrected fuel-gauge persistence,
-Type-C current detection, OTG boost control and native dual-SIM boot/live switching.
-See the [U30 Air port and verification record](docs/U30AIR-UPSTREAM-20261015.zh-CN.md).
+## 安装
 
-V50/MU3351 desktop-installer support and the new LED driver are documented in
-[the V50 adaptation record](docs/V50-MU3351-20261014.zh-CN.md), including what has
-been checked on hardware and what remains unverified.
+### 需要准备
 
-[![Latest Release](https://img.shields.io/github/v/release/dikeckaan/mu300-linux?logo=github)](https://github.com/dikeckaan/mu300-linux/releases/latest)
-[![Total Downloads](https://img.shields.io/github/downloads/dikeckaan/mu300-linux/total?color=blue&logo=github)](https://github.com/dikeckaan/mu300-linux/releases)
-[![Stars](https://img.shields.io/github/stars/dikeckaan/mu300-linux?logo=github)](https://github.com/dikeckaan/mu300-linux/stargazers)
-[![Forks](https://img.shields.io/github/forks/dikeckaan/mu300-linux?logo=github)](https://github.com/dikeckaan/mu300-linux/network/members)
-[![Issues](https://img.shields.io/github/issues/dikeckaan/mu300-linux?logo=github)](https://github.com/dikeckaan/mu300-linux/issues)
-[![License](https://img.shields.io/badge/license-MIT%20%2F%20GPL--2.0-blue)](LICENSE)
+- 一台电脑：Windows、macOS 或 Linux，装有 **Python 3.11 或更新版本**和 Android **platform-tools（ADB）**。
+- 设备运行原厂 Android，已经 **root**（Magisk、KernelSU 或 APatch 均可），并且开启了 USB 调试、授权了这台电脑。
 
-The ZTE F50 is a pocket 5G router. This project turns it into a small Linux computer: **Ubuntu 24.04 LTS** or
-**OpenWrt**, with SSH, Wi-Fi, Bluetooth and its 5G modem working. Android stays on the device, and you can go back
-to it at any time.
+### 步骤
 
-Think of it as a Raspberry Pi that already has a 5G modem, a Wi-Fi access point and 32 GB of storage inside.
+1. 下载通用安装包 `MU300-fusion-<版本>-universal-portable.zip` 和同名的 `.sha256` 文件，先核对校验值。
+2. 完整解压，用 USB 连接设备。
+3. 运行安装入口：
+   - Windows：双击 `Start-Fusion.cmd`，或运行 `python Fusion-Install.py`；
+   - macOS / Linux：运行 `python3 Fusion-Install.py`。
+4. 入口程序会读取设备身份，校验并解压匹配的载荷，然后打开安装器。安装器在分区、格式化或任何写入之前，都会先显示计划并要求确认。
 
-OpenWrt TF ZIPs can also be extracted and used with the [desktop installer](desktop/README.md):
-TF deployment, userdata images, independent internal partitions and SSH updates.
-The Magisk TF installation was retired; use the TF method of the desktop installer.
-Desktop independent-partition installation checks GPT free ranges first. If the
-chosen size fits, it adds `mu300root` there and preserves Android userdata,
-including encrypted userdata. Only insufficient contiguous space requires a
-userdata shrink/reset. This desktop path writes a new GPT entry; the legacy
-raw-region installation described below leaves GPT unchanged on 64 GB devices.
+常用参数：
 
-The **ZTE U30 Air** is supported too: the same board and chip with a battery. The installer recognises which one it
-is talking to; see [Supported devices](#supported-devices).
+| 参数 | 作用 |
+|---|---|
+| `--serial SERIAL` | 连接了多台设备时，指定要操作的那一台 |
+| `--extract-only` | 只校验并解压匹配的载荷，不打开安装器 |
+| `--adb PATH` | 指定要使用的 ADB 可执行文件 |
+| `--output DIR` | 指定载荷解压到哪个目录 |
 
-> **Türkçe:** ZTE F50 / MU300'ü küçük bir Linux bilgisayarına çevirir: Ubuntu 24.04 veya OpenWrt; SSH, Wi-Fi,
-> Bluetooth ve 5G modem çalışır. Android cihazda kalır, istediğiniz an geri dönersiniz. Kurulum: önce
-> `./install.sh --check` ile cihazınıza bakın, sonra `./install.sh` ile kurun; `./uninstall.sh` ile kaldırın.
-> ZTE U30 Air de desteklenir (aynı kart, pilli); kurulum programı cihazı kendisi tanır.
+首次安装的默认账号和密码都是 `root`，更新时会保留原有密码。
 
----
+**重装和续装**：已经有 OpenWrt 独立分区时，可以在安装器里选择「重装」，它会替换该分区里的 OpenWrt 和全部设置，开始前请先导出要保留的配置。安装中途被打断时，请用原设备、原安装包和原事务记录继续，安装器会显示对应的 `--resume --transaction` 命令。
 
-## Supported devices
+## 日常使用
 
-| | ZTE F50 / MU300 | ZTE U30 Air |
+- **管理**：浏览器打开 `http://192.168.77.1`，或者执行 `ssh root@192.168.77.1`。
+- **从 OpenWrt 切回 Android**：在设备面板里选择，或执行 `mu300-next-boot android`。
+- **从 Android 进入 OpenWrt**：每次安装成功后，设备上会留下 root 命令 `/data/adb/mu300/mu300-linux`，在 Magisk、KernelSU 或 APatch 下执行 `su -c /data/adb/mu300/mu300-linux` 即可（`status` 查看两个槽，`--dry-run` 只演示不写入）。也可以在安装时选择「默认启动 OpenWrt」，或使用电脑端安装器的「临时启动已安装的 OpenWrt」、UFI-TOOLS 面板插件（安装包里的 `extras/openwrt-system-switch-plugin.js`）。四种方式的说明见 [docs/ANDROID-LINUX-SWITCH.zh-CN.md](docs/ANDROID-LINUX-SWITCH.zh-CN.md)。
+- **启动失败时的回退**：连续启动失败达到设定次数（默认 5 次）后，设备会自动回到 Android。可以用 `mu300-next-boot attempts` 查看或修改这个次数。
+
+## 从源码构建
+
+构建需要 Linux x86_64，或者 Windows 上的 WSL2，并且要有 root 权限，这样才能保留目标根文件系统里的文件属主。需要准备：
+
+- 容器引擎 **Podman**（推荐）或 Docker。构建脚本按 Docker 的命令行接口编写，使用 Podman 时由 `tools/fusion-podman/docker` 转接；
+- 用 QEMU 用户态和 `binfmt_misc` 来运行 ARM64 程序；
+- Python 3.11 或更新版本、Clang/LLVM/LLD、GCC、cmake、dtc、lz4 等，完整清单见 [docs/FUSION-DELIVERY.zh-CN.md](docs/FUSION-DELIVERY.zh-CN.md)。
+
+```sh
+git clone https://github.com/Snrat/mu300-linux-next.git
+cd mu300-linux-next
+ws=/srv/fusion/ws   # 专用工作区，放在 Linux 文件系统上
+python3 tools/fusion-build.py plan --workspace "$ws"
+sudo python3 tools/fusion-build.py build --workspace "$ws" --container-engine podman --jobs 24 --compile-only
+sudo python3 tools/fusion-build.py build --workspace "$ws" --container-engine podman --package-only --portable
+```
+
+所有下载的输入都锁定了来源地址和 SHA-256，见 [`platforms/u30pro/tools/public-inputs.lock.json`](platforms/u30pro/tools/public-inputs.lock.json)。构建只接受已经提交、工作区干净的源码。最终的通用 ZIP 和 `.sha256` 放在 `release/` 下，各阶段的日志在 `out/build-logs/`。
+
+## 项目结构
+
+| 路径 | 内容 |
+|---|---|
+| 仓库根目录 | UMS9620 平台（F50、V50、U30 Air、M3）：OpenWrt 覆盖层、设备端脚本、构建与打包工具、测试 |
+| `upstream/` | UMS9620 主线内核移植：设备树、驱动、补丁 |
+| `platforms/u30pro/` | UMS9632 平台（U30 Pro、F50 Pro）；重构中会合并进共享目录 |
+| `installer/` | 安装器：Python 后端、Tauri 界面、OTA 和 Diff Studio（已并入本仓库，不再是子模块） |
+| `desktop/` | 安装包里的电脑端部署脚本 |
+| `openwrt/`、`rootfs/` | LuCI 设备面板、系统覆盖层和根文件系统构建 |
+| `tools/` | 统一构建入口 `fusion-build.py`，以及设备端安装脚本 |
+| `upstream/dikeckaan/` | dikeckaan 上游源码的快照，只用于对照；重构中会移出主树 |
+| `docs/` | 设计、交接、审查和实测记录 |
+
+## 代码来源
+
+Fusion 的代码主要继承自下面这些项目，各部分沿用原项目的许可。完整的来源清单，包括内核、驱动和用户空间组件，见 [CONTRIBUTORS.md](CONTRIBUTORS.md#来源项目)。
+
+| 来源 | 继承的内容 |
+|---|---|
+| [dikeckaan/mu300-linux](https://github.com/dikeckaan/mu300-linux) | 原项目：主线内核移植、OpenWrt 和 Ubuntu 系统、原版安装器。是整个项目的起点 |
+| [kanoqwq/mu300-linux](https://github.com/kanoqwq/mu300-linux) | MU300 维护版：U30 Air、M3、V50 适配，设备面板，桌面安装器。也就是现在的仓库根目录 |
+| [kanoqwq/u30pro_openwrt](https://github.com/kanoqwq/u30pro_openwrt) | UMS9632 移植：U30 Pro、F50 Pro 的内核、AIC8800 驱动、屏幕和卡位适配 |
+| [kanoqwq/openwrt-tools](https://github.com/kanoqwq/openwrt-tools) | 共享安装器、OTA 和 Diff Studio。最初在 E5 项目中开发 |
+| [sprd-linux-devs/e5-linux](https://github.com/sprd-linux-devs/e5-linux)（Enceka） | E5 项目：MU300 的 5.4 音频修复和通话音频流程都移植自这里 |
+| 33333s/U30pro-openwrt | U30 Pro 硬件适配的原始来源（原仓库已无法访问） |
+| Linux 6.18.54、OpenWrt 25.12.6、ZTE/realme 原厂内核源码 | 内核基线、用户空间，以及 Unisoc 厂商驱动的参考 |
+
+三个主要来源的 Git 历史在提交 `d344fe53` 合并，原作者和原始提交都保留在历史中。
+
+## 路线图
+
+| 阶段 | 内容 | 状态 |
 |---|---|---|
-| Board, chip | `ums9620_2h10_feimao`, Unisoc T760 (UMS9620) | the same |
-| Power | USB only | battery (4050 mAh), charger and fuel gauge |
-| LEDs used by Linux | the blue LED: mobile data | as in ZTE's firmware: battery (white: Linux is up), network (blue: 4G, white: 5G, red: no service), Wi-Fi (white: 2.4 GHz, blue: 5 GHz) |
-| Heat alarm | the LED flashes red and blue | the battery LED flashes red, white, blue in turn: the SoC at 85 °C or the battery at 50 °C, until they cool down (`thermal-guard`) |
-| USB network | `192.168.77.1` | `192.168.78.1` (so both can be plugged into one computer) |
-| Tested | everything below | 5.4, 6.18 and 7.2: USB, Wi-Fi hotspot, Bluetooth, mobile data, VPN, LEDs |
-| Battery | - | level, voltage, current, temperature and charging state in `mu300-toolkit` and `/sys/class/power_supply` on every kernel (mainline: `sc27xx-fgu`) |
-| USB host (OTG) | - (its USB port is its power supply) | `sudo mu300-usb host` with an OTG adapter: flash drives (FAT, exFAT), keyboards and mice, USB modems and Ethernet adapters, with 5 V from the battery; `sudo mu300-usb device` back to the computer (the default at every boot). Mainline kernels; HDMI through USB-C adapters does not work |
-| Buttons | power: held 3 s shuts down | power: a short press wakes the LEDs (they go dark after 60 s), held 3 s shuts down; double-press the Wi-Fi key within 500 ms to switch 2.4 / 5 GHz (a single press only wakes the LEDs), held 3 s turns it off or on |
-| NFC | - | a phone held to the device joins the hotspot, as with ZTE's firmware: `sudo mu300-nfc` shows the tag, `wifi` writes the hotspot's name and password (again at every hotspot start), `url https://...` or `text ...` anything else, `clear` empties it, `on`/`off` is the NFC switch of ZTE's web interface (kept in the tag) |
+| R0 | 用未重构的代码做基线：完整构建、离线测试、U30 Air 实机验收 | 构建完成，实机验收准备中 |
+| A | 安装器并入主仓库，不再使用子模块 | 已完成 |
+| B | 合并两棵平台树，消除重复代码 | 进行中 |
+| C | 统一构建入口，并固定构建环境 | 计划中 |
+| D | 组件化安装包：共享的根文件系统只放一份，按机型选择组件 | 计划中 |
+| E | 第一个完整发行版 R1，作为 OTA 的起点 | 计划中 |
+| F | 组件级 OTA | 计划中 |
+| G | 用 Rust 重写安装器：单一引擎，跨平台原生 | 设计中 |
 
-Both run the same kernel, the same systems and the same releases; what differs is a handful of drivers for the U30
-Air's charger and LEDs, which its boot image loads in place of the F50's ([`kernel/u30air.fragment`](kernel/u30air.fragment)).
-Nothing about the device has to be chosen by hand: the installer reads it from Android, and the boot image, the
-LEDs and the default address follow. The U30 **Pro** is a different chip (UMS9632) and is not supported.
+已经确定的范围：只支持 OpenWrt，不再支持 Ubuntu 和双系统；Magisk 的 TF 部署和切换模块已经退役，改用不依赖 Magisk 的 root 切换命令。
 
-## What you get
+## 文档
 
-* **A real Linux system**, not an app or a container: Ubuntu 24.04 LTS with systemd and `apt`, or OpenWrt with its
-  LuCI web interface.
-* **Internet over 5G/LTE**, shared with everything connected to the device.
-* **A Wi-Fi hotspot** (5 GHz or 2.4 GHz) and **USB networking**: plug it into a computer and it shows up as a network adapter.
-* **SSH access** at `192.168.77.1` (U30 Air: `192.168.78.1`), plus a USB serial console.
-* **Bluetooth** and the **Mali GPU** (OpenCL; no screen output).
-* **`mu300-toolkit`**, a menu like `raspi-config`: temperatures, CPU and RAM use, network speeds, performance
-  profiles, stress tests, VPN and services.
-* **Android stays installed.** One command switches back.
+- [交接与当前状态](docs/FUSION-HANDOFF.zh-CN.md)、[交付与验收](docs/FUSION-DELIVERY.zh-CN.md)、[源码布局](docs/FUSION-INTEGRATED.zh-CN.md)
+- 重构：[差异归类](docs/REFACTOR-RECONCILE.zh-CN.md)、[需人工判断文件的合并方案](docs/REFACTOR-F-DECISIONS.zh-CN.md)
+- 安装器：[重构设计](docs/INSTALLER-REFACTOR.zh-CN.md)、[五条安装路径的功能测绘](docs/INSTALLER-FEATURE-MAP.zh-CN.md)
+- 审查：[PR 集成结果](docs/FUSION-PR-STATUS.md)、[未合入 PR 复审](docs/FUSION-PR-REVIEW.zh-CN.md)、[上游 Issue 分诊](docs/UPSTREAM-ISSUES.zh-CN.md)
 
-## What it costs you
+## 贡献者
 
-* **Android and Linux share the device.** Only one runs at a time; a reboot switches between them.
-* **No screen output.** HDMI over USB-C does not work (the power-delivery chip never answers), so this is a headless
-  machine you use over SSH or the web interface.
-* **No sound.** The speaker and microphone path does not work yet.
-* **1.4 GB of RAM.** The modem firmware permanently reserves the rest.
+感谢所有为这些项目写过代码、提交过 PR、报告过问题的人。四个来源仓库全部 PR 的作者，都已以原始提交的形式记入历史。完整名单和各自的贡献见 [CONTRIBUTORS.md](CONTRIBUTORS.md)。
 
-## Before you start
+**作者与维护者**：[@dikeckaan](https://github.com/dikeckaan)（原项目作者）、[@kanoqwq](https://github.com/kanoqwq)（MU300 维护版、U30 Pro 平台、安装器）、[@Snrat](https://github.com/Snrat)（Fusion 集成）、[@Enceka](https://github.com/Enceka)（E5 项目）、33333s（U30 Pro 硬件适配来源）
 
-Your device must already be **rooted and unlocked** (it must already boot a modified Android boot image), and you
-need `adb` on your computer. Getting to that point is not part of this project.
+**代码贡献者**：[@MichaelJiangg](https://github.com/MichaelJiangg)、[@liuwang97](https://github.com/liuwang97)、[@Sheldontao](https://github.com/Sheldontao)、[@f5x-safe](https://github.com/f5x-safe)、[@hanxi-p](https://github.com/hanxi-p)、[@Ximingyue200](https://github.com/Ximingyue200)、[@woyin](https://github.com/woyin)、[@Gardelll](https://github.com/Gardelll)、[@karllee830](https://github.com/karllee830)、[@LingJingMaster](https://github.com/LingJingMaster)、[@lioisme](https://github.com/lioisme)、[@oswaldxdd](https://github.com/oswaldxdd)、[@tx1ee](https://github.com/tx1ee)、[@InsulateJustf](https://github.com/InsulateJustf)、[@gonav8](https://github.com/gonav8)、[@ckls](https://github.com/ckls)、[@shangjie1998](https://github.com/shangjie1998)、[@tinyc-z](https://github.com/tinyc-z)、[@AgentFan0315](https://github.com/AgentFan0315)、[@XiaoMengXinX](https://github.com/XiaoMengXinX)、[@alal167](https://github.com/alal167)、[@dynamicfire](https://github.com/dynamicfire)、[@jizni](https://github.com/jizni)、[@lylus](https://github.com/lylus)、[@tri-dev3](https://github.com/tri-dev3)、[@ly-fv](https://github.com/ly-fv)、[@MakeBlackSheepGreat](https://github.com/MakeBlackSheepGreat)
 
-> **Warning.** Installing writes to the `boot_b` and `misc` partitions. If something goes badly wrong you may need a
-> recovery tool (SPD/BROM) to revive the device. On the usual 64 GB device Android, its data and the partition table
-> are never modified. The **32 GB variant** is the exception: it has no free space at all, and the installer offers to
-> make some by shrinking `userdata` — that rewrites the partition table and erases everything in Android, it is
-> experimental, and it asks first. Take a full backup with `tools/backup-device.sh` before going that way.
-> There is always some risk. Nothing here is endorsed by ZTE or Unisoc.
+**问题报告与致谢**：[@cyjx007](https://github.com/cyjx007)、[@Xiaol1n173](https://github.com/Xiaol1n173)、[@eamonxg](https://github.com/eamonxg)
 
-**What protects you:**
-* Linux is installed into empty, unused space on the internal storage; Android's partitions are not touched (except on the 32 GB variant, where you can choose to shrink `userdata` to create that space).
-* Linux starts as a "trial boot". If it fails to start, the bootloader returns to Android by itself.
-* `./uninstall.sh` puts everything back.
+部分提交由 Claude、Codex、ZCode (GLM) 和 github-actions[bot] 署名或共同署名。
 
-**You need:**
-* A ZTE F50 / MU300 or U30 Air, rooted, connected by USB, with USB debugging enabled.
-* A computer with `adb`:
-  * **macOS or Linux:** also Python 3, `lz4` and `curl` (usually already installed).
-  * **Windows 10/11:** PowerShell. The installer installs Python 3 (for your user, with winget or from
-    python.org) and its `lz4` module itself when they are missing. Use `install.ps1` / `uninstall.ps1` below,
-    or `install.cmd` / `uninstall.cmd` from cmd.exe (no execution-policy change needed).
-* About 15 minutes.
+## 许可
 
-## Install
-
-**Step 0 — back up what cannot be replaced (recommended).**
-
-```sh
-tools/backup-device.sh          # macOS / Linux, device in rooted Android
-```
-
-This copies your unit's own data — `prodnv`, the modem calibration and IMEI partitions, the bootloader chain — to
-your computer and verifies every dump against the device. Installing never touches these, but if they are ever lost
-no firmware download can bring them back, and the modem stays broken. Keep the folder somewhere safe and out of any
-repository: it contains your IMEI.
-
-**Step 1 — check your device.** This only reads; it writes nothing.
-
-```sh
-./install.sh --check          # macOS / Linux
-.\install.ps1 -Check          # Windows (PowerShell)
-install.cmd -Check            # Windows (cmd)
-```
-
-It reports the storage size, where Android's partitions end and how much free space follows them. On the 64 GB
-device that is about 32 GiB.
-
-If it reports none at all, you have the **32 GB variant**, where `userdata` fills the disk. The installer can make
-room by shrinking it — that erases everything in Android and rewrites the partition table, so it is experimental
-and it asks first. Back the device up with `tools/backup-device.sh` before saying yes. If the numbers look like
-neither case, stop and open an issue with what `--check` printed; they identify the variant.
-
-**Step 2 — install.**
-
-```sh
-./install.sh                  # macOS / Linux
-.\install.ps1                 # Windows (PowerShell)
-install.cmd                   # Windows (cmd)
-```
-
-![The installer: language, checks, systems and Ubuntu release](docs/images/installer/installer-1-start.png)
-
-It asks a few questions (Ubuntu, OpenWrt or both; which one boots; a password), downloads the ready-made images,
-copies the Wi-Fi and modem files from your own device, shows exactly what it is about to write, and waits for you to
-type `INSTALL`. Then it reboots into Linux.
-
-The installer speaks **English, Türkçe and 中文**: it asks at the start (English is the default; `MU300_LANG=tr`
-or `.\install.ps1 -Lang zh` skips the question). Adding a language is one file: see `i18n/README.md`. Before anything else it brings your copy of the project up to date
-with GitHub - a `git clone` is fast-forwarded, a downloaded zip gets the files that changed - and restarts itself if
-there was anything new; without GitHub it simply continues (`MU300_NO_SELF_UPDATE=1` / `-NoSelfUpdate` skips it).
-
-With Ubuntu it asks for the release: **24.04 LTS** (the default, the longest tested) or **26.04 LTS (beta)** - the
-newest, with systemd 259; tested on the device for a shorter time. An installed Ubuntu moves
-to the other release with `sudo MU300_UBUNTU=26.04 mu300-update apply` (or `24.04`), keeping settings and data.
-
-It also asks for the **kernel**:
-
-| choice | kernel | |
-|---|---|---|
-| 1 | 5.4 | Unisoc's vendor kernel (Android 12 base): the longest tested, everything this project supports |
-| 2 | 6.18 | mainline Linux, the current long-term (LTS) release: newer drivers and security fixes, the same functions (hotspot, mobile data, SMS, Bluetooth, VPN, GPU); no USB-C video output yet |
-| 3 | latest stable (7.2 for now) | the newest mainline release: the newest drivers, the same functions as 6.18; tested less than 6.18 |
-
-It can be changed later on the device with `sudo mu300-update kernel 5.4`, `... kernel 6.18` or `... kernel 7.2`.
-
-![The kernel question, in Turkish](docs/images/installer/installer-2-kernel-tr.png)
-
-Before it writes anything it shows what it is about to do and waits for `INSTALL`:
-
-![The summary before installing, and the end of the install](docs/images/installer/installer-3-summary.png)
-
-If Linux is already installed it asks whether to **update** or **wipe**:
-
-* **update** — reinstalls the systems but keeps your settings and data: `/etc/mu300` (hotspot, VPN, toolkit), user
-  accounts and home directories, `/usr/local`, SSH host keys, OpenWrt's UCI config, and the services you enabled
-  yourself.
-* **wipe** — erases the Linux filesystem and installs from scratch.
-
-If the device is running Linux rather than Android when you start, the installer notices and offers to reboot it
-into Android for you over SSH.
-
-**Step 3 — log in.** Wait about a minute, then on the computer it is plugged into:
-
-```sh
-ssh ubuntu@192.168.77.1        # the password you chose during the install
-```
-
-For OpenWrt use `ssh root@192.168.77.1`, or open `http://192.168.77.1` in a browser for LuCI. On a U30 Air the
-address is `192.168.78.1` instead.
-
-The Wi-Fi network the device broadcasts is its hotspot; unless you chose otherwise it uses the name and password
-copied from Android.
-
-## Everyday use
-
-`sudo mu300-toolkit` opens a menu for everything below. The direct commands:
-
-| I want to… | Command |
-|---|---|
-| Watch temperatures, CPU, RAM, network speed | `mu300-toolkit top` |
-| Make it faster, or cooler and quieter | `sudo mu300-toolkit profile performance` (also `eco`, `balanced`) |
-| Test stability under load | `sudo mu300-toolkit stress all 10` |
-| Check the mobile connection | `sudo mobile-data status` |
-| Set the APN | Ubuntu: `/etc/mu300/mobile-data.conf` (`MU300_APN`, `MU300_PDP_TYPE`). OpenWrt: LuCI → Network → Interfaces → wan, or `uci set network.wan.apn='…'; uci commit network; ifup wan`. Leave it empty to keep the context the SIM defines, which is what most carriers expect |
-| Change the Wi-Fi name or password | edit `/etc/mu300/hotspot.conf`, then `sudo systemctl restart mu300-hotspot` |
-| Connect the device to someone else's Wi-Fi | `sudo mu300-toolkit` → Network → Wi-Fi → "Join a network", or `sudo wifi-client scan` then `sudo wifi-client connect "NAME" "PASSWORD"` |
-| Update to the newest release | `sudo mu300-update check` then `sudo mu300-update apply` |
-| Fixed TTL for mobile data (so the operator cannot tell hotspot traffic from the device's own) | `sudo mu300-ttl set 64` (`sudo mu300-ttl off` goes back to the default), or `mu300-toolkit` -> Network -> TTL |
-| Switch between OpenWrt and Ubuntu | `sudo mu300-os openwrt` / `sudo mu300-os ubuntu` |
-| Failed boots in a row before it falls back to Android (1-6, default 5) | `sudo mu300-next-boot attempts N` |
-| Go back to Android | `sudo mu300-next-boot android`, then `sudo reboot` |
-| Return to Linux from Android | `su -c /data/adb/mu300/mu300-linux` on the device (see below), or `boot/android-boot-linux.sh boot-linux-slotb.img` from a computer |
-| Send all traffic through a VPN | see below |
-
-### Starting Linux from Android without a computer
-
-After an installation, the installer leaves a root command on the device: `su -c /data/adb/mu300/mu300-linux`
-reboots the device into Linux (`su -c '/data/adb/mu300/mu300-linux status'` just shows which system is on which
-slot, `--dry-run` writes nothing). It is a plain script, not a Magisk module, so Magisk, KernelSU and APatch can all
-run it. It writes only the same 32 bytes of `misc` that the installer does; its source is
-`tools/android-linux-switch.sh`. The UFI-TOOLS panel plugin `android/ufi-tools/mu300-system-switch.js` does the same
-from a web page. See [docs/ANDROID-LINUX-SWITCH.zh-CN.md](docs/ANDROID-LINUX-SWITCH.zh-CN.md).
-
-### VPN
-
-The device can send its own traffic **and** everything from connected clients through a VLESS server. The default
-engine is [Xray](https://github.com/XTLS/Xray-core) behind [hev-socks5-tunnel](https://github.com/heiher/hev-socks5-tunnel)
-on a kernel TUN; `ENGINE=sing-box` in the config switches back to sing-box. Links that ask for `allowInsecure`
-work: Xray 26 dropped that option, so the server's certificate is fetched once, pinned, and re-fetched by itself
-when the server renews it. The kill switch (`KILL_SWITCH=1`) only works with `ENGINE=sing-box` for now; an
-existing configuration that has it on stays on sing-box after an update.
-
-```sh
-sudo cp /etc/mu300/vpn.conf.example /etc/mu300/vpn.conf
-sudo nano /etc/mu300/vpn.conf         # paste your vless:// link into VLESS_URI, set ENABLE=1
-sudo systemctl enable --now mu300-vpn
-mu300-vpn status
-```
-
-### Updating
-
-The device can update itself from a published release, without a computer:
-
-```sh
-sudo mu300-update check           # installed version vs newest release
-sudo mu300-update apply           # system, kernel and boot image: download, unpack, switch; then reboot
-sudo mu300-update rollback        # back to the previous system
-sudo mu300-update rollback-boot   # back to the previous kernel and boot image
-```
-
-`mu300-toolkit` offers the same under System -> Software update. Your settings, users, `/usr/local` and the vendor
-files (Wi-Fi firmware, Android modem userspace) are carried over, and the previous version is kept as `<os>.old` for
-a rollback until you run `mu300-update clean`. The new filesystem is unpacked beside the old one and only swapped in
-at the end, so an interrupted download cannot leave a half-updated system.
-
-The kernel and the boot image are updated too. The boot image keeps your device's own part (its Android files and
-the stock header) as it is and gets the release's kernel and the generic part of its ramdisk, so no computer and
-nothing from Android are needed. The previous image is kept for `rollback-boot`, and a kernel that does not start
-sends the device back to Android on its own after the usual number of failed boots.
-
-`mu300-update apply` downloads and checks every file first and changes nothing before all of them are there; from
-v2026.09.28 on it also switches to the updater of the release it installs before it starts.
-
-**Updating from v2026.09.27 or older?** Fetch the new updater first, then update; do both right after a reboot
-(older boot images can lose mobile data after a few quiet minutes, see docs/FINDINGS.md 32):
-
-```sh
-sudo curl -fL https://github.com/dikeckaan/mu300-linux/releases/latest/download/mu300-update -o /opt/mu300/bin/mu300-update
-sudo mu300-update apply
-```
-
-On OpenWrt, as root: `wget -O /opt/mu300/bin/mu300-update https://github.com/dikeckaan/mu300-linux/releases/latest/download/mu300-update`
-and then `mu300-update apply`. Reboot afterwards to start the new system and kernel.
-
-**Back in Android after an update?** With the older boot images a single crash or reset of Linux (the update could
-cause one, see above) makes the device fall back to Android and stay there. Start Linux again with
-`su -c /data/adb/mu300/mu300-linux` (or the UFI-TOOLS plugin), then update as above. If Linux does not start any more, the boot image
-did not survive: run the installer again from a computer and choose `update` - it writes a fresh boot image and
-keeps your settings and data.
-
-## Uninstall
-
-With the device back in Android:
-
-```sh
-./uninstall.sh                # macOS / Linux
-.\uninstall.ps1               # Windows (PowerShell)
-uninstall.cmd                 # Windows (cmd)
-```
-
-It makes Android the boot system again, restores the second boot partition and erases the Linux filesystem. Your
-Android data is left alone, unless you ask it to give the space back (see below). You choose how thorough the erase is:
-
-* **secure** (default) — overwrites the whole Linux region and then verifies it is empty, so your files are really
-  gone. Takes a few minutes.
-* **quick** — only erases the filesystem headers; the files stay readable on the flash until the space is reused.
-* **keep** — leaves the Linux filesystem alone; it simply never boots again.
-
-If you shrank `userdata` to make room on the 32 GB variant, it then offers to grow it back over the freed space.
-That is off by default and asks twice, because on the 64 GB device the same answer would hand Android the free
-area it has always had — and like the shrink, it erases Android's data again.
-
-Like the installer, it offers to reboot the device from Linux into Android first.
-
-## What works and what does not
-
-| | |
-|---|---|
-| Ubuntu 24.04 LTS / OpenWrt 25.12 | ✅ boots, no failed services |
-| Mobile data (5G NSA / LTE) | ✅ shared with Wi-Fi and USB clients; reconnects by itself after modem resets |
-| Wi-Fi access point | ✅ 5 GHz (802.11ac) or 2.4 GHz, one at a time |
-| USB network + serial console | ✅ `192.168.77.1` (U30 Air `192.168.78.1`), `screen /dev/cu.usbmodem* 115200` |
-| SSH, telnet | ✅ |
-| Bluetooth | ✅ BlueZ, scanning works |
-| GPU (Mali-G57) | ✅ OpenCL 3.0, headless |
-| Storage | ✅ about 32 GB in the unused area of the internal eMMC on the 64 GB device; on the 32 GB one you choose the split with Android |
-| RAM | ✅ 1.4 GB usable (the modem firmware keeps the rest) |
-| Temperature control, status LEDs, SIM tray | ✅ |
-| Back to Android, automatic rollback | ✅ |
-| Screen output (HDMI over USB-C) | ✗ the USB-C power chip never answers, so no display |
-| Sound | No built-in speaker or microphone; USB audio support remains available. |
-| Mainline kernel (6.18) | 🚧 experimental, see [`upstream/`](upstream/) |
-
-## How it works, in short
-
-The device has two Android boot slots, A and B. Android lives on slot A and is left alone. The installer puts a
-custom Linux kernel into slot B and marks it as a one-time trial. At boot, a small startup program loads the
-device's drivers, finds the Linux filesystem in the unused part of the internal storage and starts Ubuntu or OpenWrt
-from it. If Linux ever fails to start, the bootloader falls back to Android by itself. Three small Android programs
-keep running inside Linux in a sandbox, because the modem needs them.
-
-The kernel is built from ZTE's published (GPL) source. The reasoning behind each step is in
-[`docs/FINDINGS.md`](docs/FINDINGS.md), and the full build is in [`docs/BUILD.md`](docs/BUILD.md).
-
-## Common problems
-
-**The device does not come back after installing.** Wait two minutes. If there is still nothing, unplug and replug
-it: the bootloader will have returned to Android on its own. Collect logs with `tools/collect-logs.sh`.
-
-**The computer sees the device but gets no address (macOS).** macOS does not set up a network interface it has
-never seen while the screen is locked. Each device has its own USB MAC address, so the first time one is plugged in
-(or after an update that brought these addresses) unlock the Mac, and the interface appears. With both an F50 and a
-U30 Air plugged in, they are `192.168.77.1` and `192.168.78.1`; two of the same kind need `/etc/mu300/lan.conf` to
-tell them apart.
-
-**No internet.** Check that the SIM has a data plan, then run `sudo mobile-data status`. A missing plan looks like a
-connection that keeps dropping.
-
-**Websites think you are in another country.** The device has no GPS, so sites guess from the IP address; mobile
-operators and VPN servers often look like a different city.
-
-**I forgot the password, and Linux boots by default.** You do not need to log in to get out:
-
-1. **Back to Android:** unplug the device about ten seconds after it powers on, then plug it in again. The
-   bootloader sees an unfinished boot and falls back to Android by itself (`mu300-boot-ok` only confirms a boot
-   ~30 s after the system is up, so an interrupted boot never counts as successful).
-2. **Set a new password** from your computer, without booting Linux:
-   ```sh
-   tools/reset-password.sh            # ubuntu, openwrt or both
-   ```
-   It mounts the Linux filesystem from Android and rewrites the password hash, keeping all your data.
-3. Start Linux again with `boot/android-boot-linux.sh work/boot-linux-slotb.img`, or reboot if Linux is the default.
-
-Re-running `./install.sh` and choosing **update** also sets a new password and keeps your data.
-
-**Downloads are slow.** GitHub's release CDN throttles single connections in some regions (0.2 MB/s on a
-180 Mbit/s line here). The installer already downloads in 8 parallel chunks, which measured 8x faster; set
-`MU300_FETCH_JOBS` to change that, or point `MU300_RELEASE_URL` at your own mirror.
-
-**Never use OpenWrt's `sysupgrade` or flash OpenWrt firmware images here.** They are written for ordinary computers
-and would overwrite the device's storage. A normal `apk upgrade` is fine, except `kernel` and `kmod-*` packages.
-
-## For developers
-
-* [`docs/BUILD.md`](docs/BUILD.md) — build the kernel and images yourself (`kernel/build-all.sh` does it in one step).
-* [`docs/FINDINGS.md`](docs/FINDINGS.md) — everything learned about this hardware and why each workaround exists.
-* [`docs/DISTROS.md`](docs/DISTROS.md) — running other distributions (ImmortalWrt, Arch Linux ARM, Debian, Kali)
-  and what the 5.4 kernel rules out.
-* [`upstream/`](upstream/) — the mainline 6.18 kernel port.
-* [Releases](https://github.com/dikeckaan/mu300-linux/releases) — prebuilt images. They contain **no proprietary
-  files**; the installer takes those from your own device.
-
-| Path | Contents |
-|---|---|
-| `install.sh`, `uninstall.sh` | installer and remover for macOS/Linux |
-| `install.ps1`, `uninstall.ps1` | the same for Windows (PowerShell); `install.cmd`, `uninstall.cmd` launch them from cmd.exe |
-| `kernel/` | kernel build environment, config, patches |
-| `boot/` | initramfs `init`, boot image builder, slot handling |
-| `rootfs/` | Ubuntu image: `Dockerfile`, `assemble.sh`, services and scripts in `overlay/` |
-| `openwrt/` | OpenWrt and ImmortalWrt image build |
-| `arch/` | Arch Linux ARM image build |
-| `android-vendor/` | scripts that copy the needed Android files from *your* device |
-| `tools/` | helper programs, release tooling, backup, SSH/serial/log helpers |
-
-The kernel source used here is mirrored at
-[`dikeckaan/zte-ums9620-kernel-5.4.254`](https://github.com/dikeckaan/zte-ums9620-kernel-5.4.254).
-
-## Credits and licenses
-
-* Kernel source: ZTE's GPL release for the U30 Air (mirrored by Enceka) and the Unisoc drivers in it — GPL-2.0.
-* Wi-Fi, Bluetooth and GPU drivers: realme C51/C53 AndroidT kernel release — GPL-2.0; the patches in
-  `kernel/patches` are GPL-2.0.
-* Scripts, tools and documentation in this repository: MIT (see `LICENSE`).
-* Stock firmware, Android vendor components and bootloaders belong to their owners and are not distributed here,
-  with one exception: [`stock/`](stock/) holds the stock `trustos` (TEE) image for firmware `ZYV1.0.0B09`, as a
-  last-resort repair for devices whose own TEE is damaged; all rights to it remain with ZTE/Unisoc. Read
-  [`stock/README.md`](stock/README.md) before touching it — it can make a non-booting device worse.
+仓库根目录的代码使用 [MIT 许可](LICENSE)（Copyright © 2026 dikeckaan）；内核补丁修改的是 GPL-2.0 的内核代码，按 GPL-2.0 发布。合并进来的各部分沿用原项目的许可，许可文件保留在对应目录中，例如 Theengs Decoder 为 GPL-3.0-or-later，U30 Pro 原生适配为 MIT（Copyright © 2026 33333s）。
