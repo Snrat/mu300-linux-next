@@ -160,6 +160,13 @@ esac
             self.assertNotIn('OpenWrt-Installer.exe', archive.namelist())
             self.assertNotIn('OpenWrt-Tools.apk', archive.namelist())
             self.assertIn('Start-Fusion.cmd', archive.namelist())
+            launcher = archive.read('Start-Fusion.cmd')
+            # The py launcher is optional on Windows: fall back to python, both checked for 3.11+.
+            self.assertLess(launcher.index(b'py -3 -c'), launcher.index(b'python -c'))
+            self.assertEqual(launcher.count(b'sys.version_info < (3, 11)'), 2)
+            self.assertIn(b'exit /b 1', launcher)
+            self.assertTrue(launcher.isascii())
+            self.assertNotIn(b'\n', launcher.replace(b'\r\n', b''))
         selected = INSTALL['prepare'](inputs['f50pro'], self.root/'selected')
         for platform in ('win32', 'darwin', 'linux'):
             with self.subTest(platform=platform), patch.object(sys, 'platform', platform), \

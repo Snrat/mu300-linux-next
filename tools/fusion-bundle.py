@@ -23,6 +23,23 @@ NATIVE_FILES = ('OpenWrt-Installer.exe', 'OpenWrt-Installer-macOS.command',
                 'tools/macos/backend/openwrt-backend')
 NATIVE_TREES = ('OpenWrt-Installer.app/', 'tools/backend/', 'tools/macos/backend/')
 PORTABLE_ENTRIES = {'OpenWrt-Installer.py', 'desktop/installer.py', 'desktop/release.json'}
+# Windows entry: the py launcher is missing on many Python installs (python.org without the launcher,
+# Microsoft Store, embedded), so try it first and then python itself, both required to be 3.11+.
+# ASCII only: cmd.exe reads the file in the console code page.
+START_FUSION_CMD = b'\r\n'.join([
+    b'@echo off',
+    b'setlocal',
+    b'set "FUSION_PY="',
+    b'py -3 -c "import sys; sys.exit(sys.version_info < (3, 11))" >nul 2>&1 && set "FUSION_PY=py -3"',
+    b'if not defined FUSION_PY python -c "import sys; sys.exit(sys.version_info < (3, 11))" >nul 2>&1 && set "FUSION_PY=python"',
+    b'if not defined FUSION_PY (',
+    b'    echo Python 3.11 or newer was not found. Install it from https://www.python.org/ and run this again.',
+    b'    pause',
+    b'    exit /b 1',
+    b')',
+    b'%FUSION_PY% "%~dp0Fusion-Install.py" %*',
+    b'if errorlevel 1 pause',
+    b''])
 GUIDE = """# MU300 Fusion 通用安装包
 
 先解压本 ZIP。连接 Android 设备并在设备上授权 ADB，再运行：
@@ -139,8 +156,7 @@ def assemble(inputs, destination, version, verify, *, windows_only=False, portab
             add_bytes(archive, 'Fusion-Install.py', INSTALL.read_bytes())
             add_bytes(archive, 'fusion_model_compat.py', (SHARED / 'backend/model_compat.py').read_bytes())
             add_bytes(archive, 'LICENSE-OpenWrt-Tools', (SHARED / 'LICENSE').read_bytes())
-            add_bytes(archive, 'Start-Fusion.cmd',
-                      b'@echo off\r\npy -3 "%~dp0Fusion-Install.py" %*\r\nif errorlevel 1 pause\r\n')
+            add_bytes(archive, 'Start-Fusion.cmd', START_FUSION_CMD)
             adb = {}
             if not portable:
                 with ZipFile(inputs['mu300']) as native:
