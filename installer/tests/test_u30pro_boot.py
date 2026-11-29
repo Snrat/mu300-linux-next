@@ -1,0 +1,405 @@
+"""Native boot transactions on ordinary files; no connected device access."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import stat
+import struct
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch as mock
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+
+from backend.ota_engine import Engine, Patch, descriptor, canonical
+from backend.native_boot import codec
+from backend.model_compat import mu300_android, mu300_runtime
+from test_ota import file, manifest, package
+
+boot = codec()
+
+
+def framed(payload, size=1 << 20):
+    payload += bytes(-len(payload) % 4096)
+    metadata = b'AVB0'+bytes(252)
+    footer = struct.pack('>4sIIQQQ28s',b'AVBf',1,0,len(payload),len(payload),len(metadata),bytes(28))
+    return payload+metadata+bytes(size-len(payload)-len(metadata)-64)+footer
+
+
+def image(kernel=b'KERNEL',ram=b'RAM',size=1 << 20):
+    header=bytearray(4096);header[:8]=b'ANDROID!'
+    struct.pack_into('<II',header,8,len(kernel),len(ram))
+    struct.pack_into('<I',header,20,1584);struct.pack_into('<I',header,40,4)
+    header[44:55]=b'loglevel=5\0'
+    return framed(bytes(header)+kernel+bytes(-len(kernel)%4096)+ram,size)
+
+
+def vendor(ram=b'OLD',dtb=b'THIS-UNIT-DTB',config=b'actual-bootconfig'):
+    header=bytearray(4096);header[:8]=b'VNDRBOOT'
+    struct.pack_into('<II',header,8,4,4096);struct.pack_into('<I',header,24,len(ram))
+    struct.pack_into('<I',header,2100,len(dtb));struct.pack_into('<4I',header,2112,108,1,108,len(config))
+    table=struct.pack('<III',len(ram),0,1)+bytes(96)
+    return framed(bytes(header)+ram+bytes(-len(ram)%4096)+dtb+bytes(-len(dtb)%4096)+table+bytes(-len(table)%4096)+config)
+
+
+def native_init(android='b',text=b''):
+    content=(b'#!/bin/sh\n# U30PRO-MU300 storage bootstrap\n'+text+
+             b"\nlog 'stage=switch-root platform=u30pro'\nexec switch_root /newroot /sbin/init\n")
+    return boot.overlay({'init':(content,stat.S_IFREG|0o755),
+        'etc/mu300-android-slot':((android+'\n').encode(),stat.S_IFREG|0o644),
+        'etc/mu300-desktop-root-mode':(b'part\n',stat.S_IFREG|0o644)})
+
+
+class NativeCodec(unittest.TestCase):
+    def test_ota_keeps_installed_storage_adapter_tools_and_aliases_not_old_modules(self):
+        required = b'. /etc/mu300-desktop-storage.sh\n'
+        helper = (b'. /etc/mu300-storage.sh\n. /etc/mu300-internal-ext4.sh\n'
+                  b'desktop_mount_root() { echo installed-layout; }\n')
+        files = {name: (b'# installed '+name.encode()+b'\n', stat.S_IFREG|0o644)
+                 for name in boot.NATIVE_STORAGE}
+        files['etc/mu300-desktop-storage.sh'] = (helper, stat.S_IFREG|0o644)
+        files.update({
+            'repair/usr/sbin/e2fsck': (b'OFFLINE-FSCK', stat.S_IFREG|0o755),
+            'repair/lib/ld-musl-aarch64.so.1': (b'REPAIR-LIBC', stat.S_IFREG|0o755),
+            'repair/lib/libc.so': (b'ld-musl-aarch64.so.1', stat.S_IFLNK|0o777),
+            'usr/sbin/e2fsck': (b'OFFLINE-FSCK', stat.S_IFREG|0o755),
+            'lib/ld-musl-aarch64.so.1': (b'REPAIR-LIBC', stat.S_IFREG|0o755),
+            'lib/libc.so': (b'ld-musl-aarch64.so.1', stat.S_IFLNK|0o777),
+            'lib/modules/old/wifi.ko': (b'OLD-MODULE', stat.S_IFREG|0o644),
+            'usr/lib/unrelated.so': (b'UNRELATED', stat.S_IFREG|0o644),
+        })
+        for slot, mode in (('a', b'part\n'), ('b', b'data-image\n'), ('b', b'sd\n')):
+            with self.subTest(slot=slot, mode=mode):
+                current = image(b'OLD', native_init(slot, required) + boot.overlay(files) +
+                                boot.overlay({'etc/mu300-desktop-root-mode': (mode, stat.S_IFREG|0o644)}), 64 << 20)
+                incoming = image(b'NEW', native_init('a', required + b'# new init') + boot.overlay({
+                    'etc/mu300-storage.sh': (b'# current storage discovery\n', stat.S_IFREG|0o644),
+                    'lib/modules/new/wifi.ko': (b'NEW-MODULE', stat.S_IFREG|0o644),
+                }), 64 << 20)
+                sizes = []
+                for _ in range(3):
+                    current = boot.bind(incoming, current, 'mu300')
+                    members = boot.metadata(current, 'mu300', lambda _: True)
+                    self.assertEqual(boot.native_boot_parts(current)[0], b'NEW')
+                    self.assertIn(b'# new init', members['init'][0])
+                    self.assertEqual(members['etc/mu300-android-slot'][0], (slot+'\n').encode())
+                    self.assertEqual(members['etc/mu300-desktop-root-mode'][0], mode)
+                    for name, value in files.items():
+                        if name.startswith('lib/modules/') or name == 'usr/lib/unrelated.so':
+                            self.assertNotIn(name, members)
+                        else:
+                            self.assertEqual(members[name], value)
+                    self.assertEqual(members['etc/mu300-storage.sh'][0], b'# current storage discovery\n')
+                    self.assertEqual(members['lib/modules/new/wifi.ko'][0], b'NEW-MODULE')
+                    sizes.append(len(boot.native_boot_parts(current)[1]))
+                self.assertEqual(len(set(sizes)), 1, 'repeated OTA must not grow storage tools')
+
+    def test_native_missing_installed_adapter_fails_before_boot_writes(self):
+        required = b'. /etc/mu300-desktop-storage.sh\n'
+        current = image(b'OLD', native_init('b', required), 64 << 20)
+        with self.assertRaisesRegex(ValueError, 'storage adapter is incomplete'):
+            boot.bind(image(b'NEW', native_init('a', required), 64 << 20), current, 'mu300')
+
+    def test_file_only_native_guard_does_not_duplicate_repair_tool_bundle(self):
+        tools = b'UNIQUE-OFFLINE-TOOL-' * 5000
+        current = image(b'OLD', native_init('b', b'. /etc/mu300-desktop-storage.sh\n') + boot.overlay({
+            'etc/mu300-desktop-storage.sh': (b'# adapter\n', stat.S_IFREG|0o644),
+            'etc/mu300-internal-ext4.sh': (b'# fsck\n', stat.S_IFREG|0o644),
+            'repair/usr/sbin/e2fsck': (tools, stat.S_IFREG|0o755),
+        }), 64 << 20)
+        guarded = boot.bind(current, current, 'mu300')
+        ram = boot.native_boot_parts(guarded)[1]
+        copies = sum(name == 'repair/usr/sbin/e2fsck'
+                     for archive in boot.archives(ram) for name, _, _ in boot.entries(archive))
+        self.assertEqual(copies, 1)
+        self.assertIn('unisoc-ota-recovery-v2', boot.metadata(guarded, 'mu300', lambda n:n == 'init')['init'][0].decode())
+
+    def test_f50pro_model_binding_preserves_magic_stock_dtb_and_is_idempotent(self):
+        ram=native_init()+boot.overlay({'etc/mu300-model':(b'f50pro\n',stat.S_IFREG|0o644)})
+        canonical=image(b'NEW',ram)
+        templates={'boot':image(),'vendor_boot':vendor(),'init_boot':image(b'',b'ANDROID')}
+        for _ in range(3):
+            outputs=boot.native_images(canonical,templates)
+            self.assertEqual(outputs['boot'][44:55],b'loglevel=5\0')
+            args=outputs['vendor_boot'][28:2076].split(b'\0',1)[0].split()
+            self.assertEqual(args.count(b'u30pro_sim_mux.layout=mu3356'),1)
+            self.assertEqual(args.count(b'u30pro_ump965x_fgu.battery_present=0'),1)
+            self.assertEqual(args.count(b'u30pro_sgm41513.battery_present=0'),1)
+            self.assertEqual(args.count(b'f50pro_external_power_only=1'),1)
+            self.assertEqual(boot.native_vendor_parts(outputs['vendor_boot'])[1:3],
+                             (b'THIS-UNIT-DTB',b'actual-bootconfig'))
+            templates=outputs
+        # An explicitly selected U30 Pro product restores only owned parameters.
+        u30=image(b'NEW',native_init()+boot.overlay({'etc/mu300-model':(b'u30pro\n',stat.S_IFREG|0o644)}))
+        restored=boot.native_images(u30,templates)
+        self.assertNotIn(b'battery_present=0',restored['vendor_boot'][28:2076])
+        self.assertNotIn(b'layout=mu3356',restored['vendor_boot'][28:2076])
+        self.assertNotIn(b'f50pro_external_power_only=',restored['vendor_boot'][28:2076])
+
+    def test_native_product_marker_is_not_an_arbitrary_parameter_injection(self):
+        bad=native_init()+boot.overlay({'etc/mu300-model':(b'f50pro unsafe=1\n',stat.S_IFREG|0o644)})
+        with self.assertRaisesRegex(ValueError,'product marker'):
+            boot.native_images(image(b'NEW',bad),{'boot':image(),'vendor_boot':vendor(),'init_boot':image(b'',b'ANDROID')})
+
+    def test_shared_codec_preserves_device_dtb_config_and_empties_android_init(self):
+        templates={'boot':image(),'vendor_boot':vendor(),'init_boot':image(b'',b'ANDROID')}
+        actual=boot.native_images(image(b'NEW',b'NEW-RAM'),templates)
+        self.assertEqual(boot.native_boot_parts(actual['boot']),(b'NEW',b'NEW-RAM'))
+        self.assertEqual(boot.native_vendor_parts(actual['vendor_boot'])[1:3],(b'THIS-UNIT-DTB',b'actual-bootconfig'))
+        self.assertEqual(boot.native_vendor_parts(actual['vendor_boot'])[0],b'NEW-RAM')
+        self.assertEqual(list(boot.entries(next(boot.archives(boot.native_boot_parts(actual['init_boot'])[1])))),[])
+
+    def test_u30pro_model_identity_is_package_specific_and_unknown_still_warns(self):
+        self.assertEqual(mu300_android('MU5358','MU5358','ums9632','u30pro'),('u30pro',None))
+        self.assertIsNotNone(mu300_android('MU5358','MU5358','ums9632')[1])
+        self.assertIsNotNone(mu300_android('unknown','variant','ums9632','u30pro')[1])
+        self.assertIsNone(mu300_runtime('u30pro','u30pro'))
+        self.assertIsNotNone(mu300_runtime('u30pro'))
+        self.assertIsNone(mu300_runtime('f50'))
+
+    def test_binder_preserves_native_slot_and_places_recovery_before_switch_root(self):
+        current=image(b'CURRENT',native_init('b'),64 << 20)
+        incoming=image(b'NEW',native_init('a',b'# new init'),64 << 20)
+        bound=boot.bind(incoming,current,'mu300')
+        fields=boot.metadata(bound,'mu300',lambda n:n in ('init','etc/mu300-android-slot'))
+        self.assertEqual(fields['etc/mu300-android-slot'][0],b'b\n')
+        init=fields['init'][0].decode()
+        self.assertLess(init.index('# unisoc-ota-recovery-v2'),init.index("log 'stage=switch-root platform=u30pro'"))
+        self.assertIn('mount --bind /dev "$ota_ram/target/dev"',init)
+
+    def test_malformed_footer_fragment_table_and_overflow_are_rejected(self):
+        templates={'boot':image(),'vendor_boot':vendor(),'init_boot':image(b'',b'ANDROID')}
+        for problem in ('footer','table','extent'):
+            bad=bytearray(templates['vendor_boot'])
+            if problem=='footer':bad[-64:-60]=b'BAD!'
+            elif problem=='table':struct.pack_into('<I',bad,2116,2)
+            else:struct.pack_into('<I',bad,24,1 << 30)
+            with self.subTest(problem=problem),self.assertRaises(ValueError):
+                boot.native_images(image(),dict(templates,vendor_boot=bad))
+
+
+class NativeInstaller(unittest.TestCase):
+    def test_full_native_kernel_release_uses_the_actual_series(self):
+        from backend.mu300_update import kernel_series
+        for value,wanted in (('7.2','7.2.'),('6.18','6.18.'),('6.12.94-u30pro-p1','6.12.'),('6.12.94+native','6.12.')):
+            self.assertEqual(kernel_series(value),wanted)
+        with self.assertRaises(ValueError):kernel_series('7.2; command')
+
+    def test_read_only_route_proves_matching_ramdisks_and_rejects_mixed_cohorts(self):
+        import re
+        canonical=image(b'NEW',native_init())
+        parts=boot.native_images(canonical,{'boot':image(),'vendor_boot':vendor(),'init_boot':image(b'',b'ANDROID')})
+        def region(command):
+            name=re.search(r'by-name/(boot|vendor_boot|init_boot)_[ab]',command)[1]
+            first=int(re.search(r'skip=(\d+)',command)[1]);count=int(re.search(r'count=(\d+)',command)[1])
+            return parts[name][first*4096:(first+count)*4096]
+        def shell(command):
+            name=re.search(r'by-name/(boot|vendor_boot|init_boot)_[ab]',command)[1]
+            if command.startswith('blockdev'):return str(len(parts[name]))
+            length=int(re.search(r'head -c (\d+)',command)[1])
+            return hashlib.sha256(region(command)[:length]).hexdigest()+'  -'
+        for slot in ('a','b'):
+            self.assertEqual(boot.native_inspect_route(region,shell,slot)['slot'],slot)
+        bad=bytearray(parts['vendor_boot']);bad[4096]^=1;parts['vendor_boot']=bad
+        with self.assertRaisesRegex(ValueError,'inconsistent'):boot.native_inspect_route(region,shell,'b')
+
+    def test_ssh_preparation_is_binary_checked_and_preserves_actual_dtb(self):
+        from backend.native_boot import prepare_ssh
+        with tempfile.TemporaryDirectory() as temp:
+            folder=Path(temp);canonical=folder/'boot.img';canonical.write_bytes(image(b'NEW',native_init()))
+            originals={'vendor_boot':vendor(),'init_boot':image(b'',b'ANDROID')}
+            def info(client,command):
+                name='vendor_boot' if 'vendor_boot' in command else 'init_boot'
+                return str(len(originals[name])//512)+'\n'+hashlib.sha256(originals[name]).hexdigest()+'  partition'
+            def read(client,command,count):
+                self.assertNotIn('of=',command)
+                name='vendor_boot' if 'vendor_boot' in command else 'init_boot'
+                self.assertEqual(count,len(originals[name]));return originals[name]
+            outputs,manifest=prepare_ssh(None,info,read,canonical,'a',folder)
+            self.assertEqual(manifest.read_text().splitlines()[0],'U30PRO-BOOT-V1 a')
+            self.assertEqual(boot.native_vendor_parts(outputs['vendor_boot'].read_bytes())[1],b'THIS-UNIT-DTB')
+            self.assertNotIn('boot',outputs)
+            with self.assertRaisesRegex(ValueError,'readback'):
+                prepare_ssh(None,info,lambda *args:b'corrupt',canonical,'b',folder)
+
+    def test_native_uninstall_uses_storage_before_root_and_keeps_maintenance_flag(self):
+        from backend.uninstall_boot import build,archives,entries
+        init=b"#!/bin/sh\n# U30PRO-MU300 storage bootstrap\nlog 'stage=wait-storage'\nlog 'stage=storage-ready'\nDO_NOT_MOUNT_ROOT\n"
+        ram=boot.overlay({'init':(init,stat.S_IFREG|0o755)})
+        source=image(b'KERNEL',ram,64 << 20)
+        for slot in ('a','b'):
+            updated=build(source,'mu300',{},android_slot=slot)
+            members={name:data for archive in archives(boot.native_boot_parts(updated)[1]) for name,data,mode in entries(archive)}
+            self.assertNotIn(b'DO_NOT_MOUNT_ROOT',members['init'])
+            self.assertIn(b'openwrt-uninstall/worker.sh',members['init'])
+            self.assertEqual(members['etc/mu300-android-slot'],(slot+'\n').encode())
+            self.assertEqual(members['etc/mu300-desktop-root-mode'],b'prepare\n')
+            templates={'boot':image(),'vendor_boot':vendor(),'init_boot':image(b'',b'ANDROID')}
+            result=boot.native_images(updated,templates)
+            self.assertIn(b'openwrt.uninstall=1',result['boot'][44:1580])
+            self.assertEqual(boot.native_boot_parts(result['boot'])[1],boot.native_vendor_parts(result['vendor_boot'])[0])
+
+    def test_uninstall_overrides_a_bound_root_mode_for_post_removal_retries(self):
+        from backend.uninstall_boot import build,archives,entries
+        init=b"#!/bin/sh\n# U30PRO-MU300 storage bootstrap\nlog 'stage=storage-ready'\nDO_NOT_MOUNT_ROOT\n"
+        for previous in (b'part\n',b'sd\n'):
+            ram=boot.overlay({'init':(init,stat.S_IFREG|0o755),
+                'etc/mu300-desktop-root-mode':(previous,stat.S_IFREG|0o644)})
+            updated=build(image(b'KERNEL',ram,64 << 20),'mu300',{},android_slot='b')
+            members={name:data for archive in archives(boot.native_boot_parts(updated)[1]) for name,data,mode in entries(archive)}
+            self.assertEqual(members['etc/mu300-desktop-root-mode'],b'prepare\n')
+            self.assertNotIn(b'DO_NOT_MOUNT_ROOT',members['init'])
+
+
+@unittest.skipUnless(os.name=='posix','POSIX durable transaction engine')
+class NativeOTA(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
+        self.root=Path(self.temp.name)
+        for folder in ('dev/block/by-name','etc/mu300','usr/lib','run/mu300'):(self.root/folder).mkdir(parents=True,exist_ok=True)
+        (self.root/'etc/mu300/platform').write_text('u30pro\n')
+        (self.root/'run/mu300/linux-slot').write_text('a\n')
+        (self.root/'run/mu300/android-slot').write_text('b\n')
+        (self.root/'etc/mu300/release.json').write_text(json.dumps(dict(profile='u30pro',image_version='u30pro-r1',kernel_release='6.12.94-u30pro-p1')))
+        self.parts=self.root/'dev/block/by-name'
+        current=image(b'OLD',native_init('b'),64 << 20)
+        native=boot.native_images(current,{'boot':current,'vendor_boot':vendor(),'init_boot':image(b'',b'ANDROID')})
+        for name,raw in native.items():
+            (self.parts/(name+'_a')).write_bytes(raw)
+            (self.parts/(name+'_b')).write_bytes(b'ANDROID-'+name.encode())
+        self.before={p.name:boot.native_hash(p) for p in self.parts.iterdir()}
+        (self.root/'usr/lib/test').write_bytes(b'old')
+        (self.root/'usr/lib/user-plugin').write_bytes(b'keep')
+        self.new=image(b'NEW',native_init('a',b'# latest init'),64 << 20)
+        m=manifest();m.update(family='mu300',profile='u30pro',base_version='u30pro-r1',target_version='u30pro-r2',kernel_release='6.12.94-u30pro-p1')
+        m['operations'][0]['before']=descriptor(self.root/'usr/lib/test')
+        m['operations'][0]['after'].update(uid=os.getuid(),gid=os.getgid())
+        h=hashlib.sha256(self.new).hexdigest();m['boot']={'sha256':h,'size':len(self.new)}
+        self.patch=package(self.root/'update.ota',m,{h:self.new,hashlib.sha256(b'new').hexdigest():b'new'})
+        self.engine=Engine(self.root)
+        self.ram=self.root/'runtime';self.ram.mkdir()
+
+    def apply(self):
+        with mock.dict(os.environ,UNISOC_OTA_LIVE='1',UNISOC_OTA_RAM=str(self.ram)),Patch(self.patch) as patch:
+            return self.engine.apply(patch)
+
+    def storage_update_and_undo(self, profile, android_slot):
+        linux = 'b' if android_slot == 'a' else 'a'
+        required = b'. /etc/mu300-desktop-storage.sh\n'
+        helpers = {
+            'etc/mu300-desktop-storage.sh': (b'. /etc/mu300-internal-ext4.sh\n', stat.S_IFREG|0o644),
+            'etc/mu300-internal-ext4.sh': (b'# installed fsck adapter\n', stat.S_IFREG|0o644),
+            'repair/usr/sbin/e2fsck': (b'INSTALLED-FSCK', stat.S_IFREG|0o755),
+            'etc/mu300-model': ((profile+'\n').encode(), stat.S_IFREG|0o644),
+        }
+        old = image(b'OLD', native_init(android_slot, required)+boot.overlay(helpers), 64 << 20)
+        native = boot.native_images(old, {'boot': old, 'vendor_boot': vendor(), 'init_boot': image(b'', b'ANDROID')})
+        for name, raw in native.items():
+            (self.parts/(name+'_'+linux)).write_bytes(raw)
+            (self.parts/(name+'_'+android_slot)).write_bytes(b'ANDROID-'+name.encode())
+        before = {p.name: boot.native_hash(p) for p in self.parts.iterdir()}
+        (self.root/'run/mu300/linux-slot').write_text(linux+'\n')
+        (self.root/'run/mu300/android-slot').write_text(android_slot+'\n')
+        release = self.root/'etc/mu300/release.json'
+        release.write_text(json.dumps(dict(profile=profile, image_version=profile+'-r1', kernel_release='6.12.94-u30pro-p1')))
+        incoming = image(b'NEW', native_init('a', required+b'# latest init') +
+                         boot.overlay({'etc/mu300-model': ((profile+'\n').encode(), stat.S_IFREG|0o644)}), 64 << 20)
+        with Patch(self.patch) as previous:
+            m = dict(previous.manifest)
+        h = hashlib.sha256(incoming).hexdigest()
+        m.update(profile=profile, base_version=profile+'-r1', target_version=profile+'-r2', boot=dict(sha256=h, size=len(incoming)))
+        self.patch = package(self.patch, m, {h: incoming, hashlib.sha256(b'new').hexdigest(): b'new'})
+        self.assertEqual(self.apply()['status'], 'complete')
+        updated = (self.parts/('boot_'+linux)).read_bytes()
+        members = boot.metadata(updated, 'mu300', lambda _: True)
+        self.assertEqual(boot.native_boot_parts(updated)[0], b'NEW')
+        self.assertEqual(boot.native_vendor_parts((self.parts/('vendor_boot_'+linux)).read_bytes())[0],
+                         boot.native_boot_parts(updated)[1])
+        self.assertEqual(list(boot.entries(next(boot.archives(boot.native_boot_parts(
+            (self.parts/('init_boot_'+linux)).read_bytes())[1])))), [])
+        for name, value in helpers.items(): self.assertEqual(members[name], value)
+        self.assertEqual(members['etc/mu300-android-slot'][0], (android_slot+'\n').encode())
+        for name in boot.NATIVE_IMAGES:
+            self.assertEqual(boot.native_hash(self.parts/(name+'_'+android_slot)), before[name+'_'+android_slot])
+        self.assertEqual((self.root/'usr/lib/user-plugin').read_bytes(), b'keep')
+        self.assertTrue(self.engine.rollback_check()['available'])
+        journal = self.engine.state/'journal.json'
+        value = json.loads(journal.read_text()); value['status'] = 'rolling_back'; journal.write_bytes(canonical(value))
+        self.engine.recover()
+        self.assertEqual({p.name: boot.native_hash(p) for p in self.parts.iterdir()}, before)
+
+    def test_u30pro_real_storage_dependencies_survive_update_and_undo(self):
+        self.storage_update_and_undo('u30pro', 'b')
+
+    def test_f50pro_reverse_slot_storage_dependencies_survive_update_and_undo(self):
+        self.storage_update_and_undo('f50pro', 'a')
+
+    def test_update_then_undo_restores_all_three_and_preserves_plugins_android(self):
+        self.assertEqual(self.apply()['status'],'complete')
+        applied=(self.parts/'boot_a').read_bytes();ram=boot.native_boot_parts(applied)[1]
+        self.assertEqual(boot.native_vendor_parts((self.parts/'vendor_boot_a').read_bytes())[0],ram)
+        self.assertEqual(boot.native_boot_parts(applied)[0],b'NEW')
+        self.assertEqual(boot.metadata(applied,'mu300',lambda n:n=='etc/mu300-android-slot')['etc/mu300-android-slot'][0],b'b\n')
+        self.assertTrue(self.engine.rollback_check()['available'])
+        journal=self.engine.state/'journal.json';value=json.loads(journal.read_text());value['status']='rolling_back';journal.write_bytes(canonical(value))
+        self.engine.recover()
+        self.assertEqual({p.name:boot.native_hash(p) for p in self.parts.iterdir()},self.before)
+        self.assertEqual((self.root/'usr/lib/test').read_bytes(),b'old')
+        self.assertEqual((self.root/'usr/lib/user-plugin').read_bytes(),b'keep')
+
+    def test_partial_companion_write_restores_bootset_and_root(self):
+        original=boot.native_write_file;failed=False
+        def fault(device,image,expected):
+            nonlocal failed
+            if not failed and device.name=='vendor_boot_a':
+                failed=True
+                with device.open('r+b') as stream:stream.write(b'PARTIAL')
+                raise OSError('injected write interruption')
+            return original(device,image,expected)
+        # Engine imports the deployed boot module; the desktop codec is the
+        # same source under a private import name for host resource resolution.
+        import boot as live
+        with mock.object(live,'native_write_file',fault),self.assertRaises(OSError):self.apply()
+        self.assertEqual({p.name:boot.native_hash(p) for p in self.parts.iterdir()},self.before)
+        self.assertEqual((self.root/'usr/lib/test').read_bytes(),b'old')
+
+    def test_editing_a_companion_after_update_blocks_undo(self):
+        self.apply()
+        with (self.parts/'vendor_boot_a').open('r+b') as stream:stream.write(b'user changed this')
+        result=self.engine.rollback_check()
+        self.assertFalse(result['available'])
+        self.assertTrue(any('vendor_boot_a' in row['path'] for row in result['conflicts']))
+
+    def test_reverse_android_a_linux_b_uses_the_same_transaction(self):
+        android={name:(self.parts/(name+'_b')).read_bytes() for name in boot.NATIVE_IMAGES}
+        current=image(b'OLD',native_init('a'),64 << 20)
+        native=boot.native_images(current,{'boot':current,'vendor_boot':vendor(),'init_boot':image(b'',b'ANDROID')})
+        for name,raw in native.items():
+            (self.parts/(name+'_a')).write_bytes(android[name])
+            (self.parts/(name+'_b')).write_bytes(raw)
+        (self.root/'run/mu300/linux-slot').write_text('b\n')
+        (self.root/'run/mu300/android-slot').write_text('a\n')
+        self.assertEqual(self.apply()['status'],'complete')
+        for name,raw in android.items():self.assertEqual((self.parts/(name+'_a')).read_bytes(),raw)
+        updated=(self.parts/'boot_b').read_bytes()
+        self.assertEqual(boot.metadata(updated,'mu300',lambda n:n=='etc/mu300-android-slot')['etc/mu300-android-slot'][0],b'a\n')
+        self.assertEqual(boot.native_boot_parts(updated)[1],boot.native_vendor_parts((self.parts/'vendor_boot_b').read_bytes())[0])
+
+    def test_space_inspection_never_memory_maps_block_templates(self):
+        with mock('mmap.mmap',side_effect=AssertionError('Block devices must not be mapped by st_size')):
+            self.assertEqual(boot.native_scratch_bytes(self.root,'mu300',True),6 << 20)
+
+    def test_file_only_guard_reuses_companion_files_and_matches_space_budget(self):
+        backup=self.root/'scratch';backup.mkdir()
+        guard=self.root/'guard.img';guard.write_bytes(self.new)
+        rows=boot.native_prepare(self.root,'mu300',backup,guard,guard)
+        self.assertFalse((backup/'native-final').exists())
+        for row in rows:
+            self.assertEqual(row['guard'],row['final'])
+            boot.native_row_paths(self.root,backup,row,'final')
+        self.assertEqual(sum(p.stat().st_size for p in backup.rglob('*') if p.is_file()),
+                         boot.native_scratch_bytes(self.root,'mu300',False))
+
+
+if __name__=='__main__':unittest.main(verbosity=2)
