@@ -15,9 +15,9 @@ PRO = ROOT/'platforms/u30pro'
 RELEASE = ROOT/'tools/build-release.py'
 PYTHON = sys.executable
 MU300 = 'mu300-6.18'
-KERNEL = json.loads((PRO/'tools/public-inputs.lock.json').read_text())['kernel']
+PUBLIC_INPUTS = json.loads((PRO/'tools/public-inputs.lock.json').read_text())
+KERNEL = PUBLIC_INPUTS['kernel']
 IMAGE = 'mu300-mainline-build'
-VOLUME = 'mu300-mainline'
 HELPERS = ('logdw/logdw', 'keys/mu300-keys', 'bt-init/mu300-bt-init', 'atd-io/mu300-atd-io')
 
 
@@ -28,7 +28,11 @@ def call(root, *args, env=None):
 def build_mu300(work, env, jobs):
     tools = work/'artifacts/mu300-tools'
     output = work/'kernels'/('mu300-'+KERNEL)
-    for path in (tools, output, work/'artifacts/mu300-apks'):
+    sources = work/'sources/mu300-mainline'
+    archive = work/'cache/u30pro-downloads'/f'linux-{KERNEL}.tar.xz'
+    if not archive.is_file():
+        raise ValueError('The pinned Linux source archive has not been provisioned: '+str(archive))
+    for path in (tools, output, sources, work/'artifacts/mu300-apks'):
         path.mkdir(parents=True, exist_ok=True)
 
     def logged(label, *command):
@@ -36,10 +40,12 @@ def build_mu300(work, env, jobs):
              '--profiles', MU300, '--label', label, '--', *command, env=env)
 
     logged('fusion-mainline-image', 'docker', 'build', '-t', IMAGE, 'upstream')
-    logged('fusion-mainline-workspace', 'docker', 'volume', 'create', VOLUME)
     common = ['docker', 'run', '--rm', '-e', 'KV='+KERNEL, '-e', 'MU300_OUT_DIR=/out',
               '-e', 'MU300_JOBS='+str(jobs),
-              '-v', VOLUME+':/src', '-v', str(ROOT/'upstream')+':/work', '-v', str(output)+':/out', IMAGE]
+              '-e', 'MU300_KERNEL_ARCHIVE=/kernel-source.tar.xz',
+              '-e', 'MU300_KERNEL_SHA256='+PUBLIC_INPUTS['assets']['kernel']['sha256'],
+              '-v', str(sources)+':/src', '-v', str(archive)+':/kernel-source.tar.xz:ro',
+              '-v', str(ROOT/'upstream')+':/work', '-v', str(output)+':/out', IMAGE]
     for script in ('build.sh','build-modules.sh'):
         logged('fusion-'+script.removesuffix('.sh'), *common, 'bash', '/work/'+script)
 
