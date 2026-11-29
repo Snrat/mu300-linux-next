@@ -12,7 +12,7 @@ GitHub 的 Contributors 侧栏只统计默认分支上的提交作者，而且�
 
 | 项目 | 在本仓库中的位置或用途 |
 |---|---|
-| [dikeckaan/mu300-linux](https://github.com/dikeckaan/mu300-linux) | 原项目：内核移植、Ubuntu 和 OpenWrt 系统、原版安装器；`upstream/dikeckaan/` 是它的快照（MIT，内核补丁为 GPL-2.0） |
+| [dikeckaan/mu300-linux](https://github.com/dikeckaan/mu300-linux) | 原项目：内核移植、Ubuntu 和 OpenWrt 系统、原版安装器；它的快照曾在 `upstream/dikeckaan/`，现保存在标签 `reference/dikeckaan-snapshot`（MIT，内核补丁为 GPL-2.0） |
 | [kanoqwq/mu300-linux](https://github.com/kanoqwq/mu300-linux) | 根目录的 MU300 维护版（U30 Air/M3、F50、V50，UMS9620） |
 | [kanoqwq/u30pro_openwrt](https://github.com/kanoqwq/u30pro_openwrt) | `platforms/u30pro/`：U30 Pro、F50 Pro（UMS9632） |
 | [kanoqwq/openwrt-tools](https://github.com/kanoqwq/openwrt-tools) | `installer/`：共享安装器、Diff Studio、OTA 工具 |

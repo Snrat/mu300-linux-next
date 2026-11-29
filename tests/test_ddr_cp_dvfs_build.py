@@ -6,6 +6,7 @@ DDR stayed at one frequency. dikeckaan's port of the vendor drivers
 (upstream/modules/sprd_dvfs, from the dikeckaan snapshot) is now built after
 the modem stack whose SIPC exports and headers it uses.
 """
+import hashlib
 import re
 import unittest
 from pathlib import Path
@@ -35,11 +36,21 @@ class DdrCpDvfsBuild(unittest.TestCase):
         self.assertIn('smsg_ch_open(SIPC_ID_PM_SYS, SMSG_CH_PM_CTRL, msecs_to_jiffies(1000))', work)
 
     def test_same_source_as_the_reviewed_snapshot(self):
-        snapshot = TOP / 'upstream/dikeckaan/upstream/modules/sprd_dvfs'
-        if not snapshot.is_dir():
-            self.skipTest('dikeckaan snapshot no longer in the tree')
-        for path in sorted(snapshot.iterdir()):
-            self.assertEqual((DVFS / path.name).read_bytes(), path.read_bytes(), path.name)
+        # The snapshot left the main tree; tag reference/dikeckaan-snapshot keeps it
+        # (upstream/dikeckaan/upstream/modules/sprd_dvfs). These are its files' hashes.
+        snapshot = {
+            'Makefile': '2610117e7d5e1b6248dc00f626f13971e3d6a367a732c4f7f7a1a836aaf9ffa8',
+            'sprd_cp_dvfs.c': 'cd32c40fd7bc640c853665b26c623627ae67ef0bb585b8d36326fcf1dc0cce88',
+            'sprd_cp_dvfs.h': 'ad26291a843530f2bf98151378ab8eb9aee842ffb8082edcddd28ef9b36f60be',
+            'sprd_ddr_dvfs.h': '85154d717f186b071b4084cd69530f24e051ce7155efabe8cdcf1304b38b6b7e',
+            'sprd_ddr_dvfs_core.c': 'd3fc6bbf2ec42cd28d293de0fc7401f68808eeb9705b105cd21ca278a2a4aa87',
+            'sprd_ddr_dvfs_sp.c': '470cd5d68c9e592b6dc76d08f750434a250b3ba5fb7eb5201a3a450e2f91defc',
+            'sprd_governor_vote.c': '44fbccc01741ed17f0667a86a60f6e96bad238ab0385a786001b31e49a2ab88d',
+        }
+        self.assertEqual(sorted(p.name for p in DVFS.iterdir()), sorted(snapshot))
+        for name, sha in snapshot.items():
+            with self.subTest(name):
+                self.assertEqual(hashlib.sha256((DVFS / name).read_bytes()).hexdigest(), sha)
 
 
 if __name__ == '__main__':

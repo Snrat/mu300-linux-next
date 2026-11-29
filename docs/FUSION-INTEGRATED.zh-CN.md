@@ -6,7 +6,7 @@
 |---|---|
 | 仓库根目录 | kanoqwq MU300 平台，U30 Air／M3、F50、V50 |
 | `platforms/u30pro/` | kanoqwq Pro 平台，U30 Pro／F50 Pro |
-| `upstream/dikeckaan/` | dikeckaan 的完整源码与待合并 PR 的集成结果，保留原构建入口，供单独对照 |
+| `upstream/dikeckaan/`（已移出主树） | dikeckaan 的完整源码与待合并 PR 的集成结果，保留原构建入口，供单独对照；保存在标签 `reference/dikeckaan-snapshot` |
 
 根目录与 Pro 目录共用仓库内的 `installer/`，它的历史由 openwrt-tools 合并而来。Pro 侧通过 `platforms/u30pro/installer` 这个符号链接访问它，平台树合并后去掉。各平台继续核验自己的镜像、驱动、启动容器和安装器。两边默认尝试 OpenWrt 5 次，保留现有显式设置。本版安装和重装使用格式 3 通用载荷。详见 [交付与验收](FUSION-DELIVERY.zh-CN.md)。
 

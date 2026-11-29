@@ -19,7 +19,7 @@
 | `installer/` | 安装器源码，历史由原 `installer-source` 分支（openwrt-tools）合并而来；Pro 侧经 `platforms/u30pro/installer` 符号链接访问 |
 | 根目录与 `upstream/` | UMS9620 板级驱动、根文件系统、TF 和独立分区安装 |
 | `platforms/u30pro/` | UMS9632 的内核、两款 Pro 板型、显示和卡位适配 |
-| `upstream/dikeckaan/` | dikeckaan 上游源码快照与原版安装入口，包括 Python/Tk 界面和各平台脚本 |
+| `upstream/dikeckaan/`（已移出主树） | dikeckaan 上游源码快照与原版安装入口，包括 Python/Tk 界面和各平台脚本；保存在标签 `reference/dikeckaan-snapshot` |
 | `tools/fusion-build.py` | 统一构建、组包入口与型号计划 |
 | `tools/fusion-bundle.py`、`tools/fusion-install.py` | 外层通用 ZIP 生成、验证、设备识别和启动所选安装器 |
 

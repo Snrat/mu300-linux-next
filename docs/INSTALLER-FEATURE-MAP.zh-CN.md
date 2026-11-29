@@ -10,7 +10,7 @@
 
 | 代号 | 路径 | 缩写 |
 |---|---|---|
-| ① | dikeckaan 原版 | `U/` = `upstream/dikeckaan/`（`install.sh`、`install.ps1`、`uninstall.sh`、`uninstall.ps1`、`gui/mu300gui/`、`tools/answers.sh`、`docs/INSTALLER-AUTOMATION.md`） |
+| ① | dikeckaan 原版 | `U/` = 标签 `reference/dikeckaan-snapshot`中的 `upstream/dikeckaan/`（`install.sh`、`install.ps1`、`uninstall.sh`、`uninstall.ps1`、`gui/mu300gui/`、`tools/answers.sh`、`docs/INSTALLER-AUTOMATION.md`） |
 | ② | 根目录精简脚本 | `install.sh`、`install.ps1`、`uninstall.sh`、`uninstall.ps1`（根目录），共用根目录 `tools/`（缩写 `T/`） |
 | ③ | 根目录桌面部署 | `D/` = `desktop/`（`installer.py`、`android-*.sh`、`boot/`、`boot_control.py`、`update_control.py`、`boot_image.py`、`package.py`） |
 | ④ | openwrt-tools 安装器 | `I/` = `installer/`（`backend/`、`ui/src-tauri/src/main.rs`、`ui/src/protocol.ts`、`mobile/`、`device/`、`runtime/`、`ota-native/`） |

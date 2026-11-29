@@ -123,7 +123,7 @@ sudo python3 tools/fusion-build.py build --workspace "$ws" --container-engine po
 | `desktop/` | 安装包里的电脑端部署脚本 |
 | `openwrt/`、`rootfs/` | LuCI 设备面板、系统覆盖层和根文件系统构建 |
 | `tools/` | 统一构建入口 `fusion-build.py`，以及设备端安装脚本 |
-| `upstream/dikeckaan/` | dikeckaan 上游源码的快照，只用于对照；重构中会移出主树 |
+| `upstream/dikeckaan/` | dikeckaan 上游源码的快照，只用于对照；已移出主树，保存在标签 `reference/dikeckaan-snapshot` |
 | `docs/` | 设计、交接、审查和实测记录 |
 
 ## 代码来源

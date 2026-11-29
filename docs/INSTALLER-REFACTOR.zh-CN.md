@@ -16,7 +16,7 @@
 
 ## 保留哪些长处
 
-**来自 dikeckaan 原版**（[`INSTALLER-AUTOMATION.md`](../upstream/dikeckaan/docs/INSTALLER-AUTOMATION.md)）：
+**来自 dikeckaan 原版**（标签 `reference/dikeckaan-snapshot`中的 `upstream/dikeckaan/docs/INSTALLER-AUTOMATION.md`）：
 - 每个问题对应一个具名变量。没给答案就停下并报出变量名，不悄悄套用默认值。
 - 默认答案永远不是破坏性的，`INSTALL`、`ERASE`、`overwrite` 这类词必须明确写出。同一个问题重复出现即报错，防止答案死循环。
 - `@stdin` 可以在运行中途交互作答。进度以一行一条 JSON 输出。图形界面只负责驱动引擎，不复制安装逻辑。
