@@ -81,7 +81,7 @@ at() {  # at CMD [timeout] -> response lines up to the final result code
         MU300_AT_DIR=$MU300_SIM_SHARED /opt/mu300/bin/mu300-at -t "$t" "$cmd"
         return
     fi
-    [ "$DEVICE" != u30air ] || return 1   # never reopen a failed native SIPC owner
+    case $DEVICE in u30air|u30pro) return 1 ;; esac # never reopen a native SIPC owner
     # No direct tty fallback for SIM 2; in particular never open slot 0.
     [ "$MU300_SIM_SLOT" = 0 ] || return 1
     [ -c "$DEV" ] || return 1   # never let the redirection create a regular file in /dev
@@ -232,14 +232,14 @@ v6_off() {
 #      实测那一步会把刚起来的 CP 又清一次，白等一整轮 CP 启动（12 s 起）。SFUN=4 之后要等
 #      射频真正上来，而不是问一次就走。
 radio_on_locked() {
-    local i=0 out silent=0 answered=0 urclog=/run/mu300-at/urc/stty_nr0.log
+    local i=0 out silent=0 answered=0 urclog=${MU300_SIM_URC:-/run/mu300-at/urc/stty_nr0.log} handshake='AT+SMMSWAP=0'
     local ready_deadline=$((SECONDS + ${MU300_CFUN_WAIT:-30}))
     mark radio-on-enter
 
     # CP readiness is announced on nr0. Wait on that event source before taking
     # the command-channel lock; repeatedly sending CFUN? while CP is still
     # booting only queues timeouts and starves the other AT clients.
-    while [ "$SECONDS" -lt "$ready_deadline" ]; do
+    while [ "$DEVICE" != u30pro ] && [ "$SECONDS" -lt "$ready_deadline" ]; do
         [ -s "$urclog" ] && break
         sleep 0.2 2>/dev/null || sleep 1
     done
@@ -250,15 +250,18 @@ radio_on_locked() {
     # immediately instead of adding another wait or sending recovery commands
     # into a channel that has not completed its RIL handshake.
     if [ ! -e /run/mu300-ril-handshake ]; then
+        # MU5358's native RIL command channel is nr2; it starts with AT, not
+        # the older nr1 SMMSWAP handshake. Keep MU300's serialization/retry.
+        [ "$DEVICE" != u30pro ] || handshake=AT
         # A dashboard/watch probe can own the client mutex for a fraction of a
         # second as nr1 becomes ready. Give that collision one second instead
         # of abandoning this boot attempt and waiting for netifd's next retry.
         out=$(MU300_AT_LOCK_WAIT=1 MU300_AT_DIR=/run/mu300-at \
-            /opt/mu300/bin/mu300-at -t 4 'AT+SMMSWAP=0' 2>&1 || true)
+            /opt/mu300/bin/mu300-at -t 4 "$handshake" 2>&1 || true)
         case "$out" in
             *OK*)
                 : > /run/mu300-ril-handshake
-                radio_say "slot0 RIL 握手完成（AT+SMMSWAP=0）"
+                radio_say "slot0 RIL 握手完成（$handshake）"
                 mark ril-handshake-done
                 ;;
             *)
@@ -273,6 +276,9 @@ radio_on_locked() {
         [ -n "$(uci -q get unisoc_modem.main.v50_route1 2>/dev/null || true)" ];
     }; then
         /opt/mu300/bin/mu300-v50-sim boot || return 1
+    fi
+    if [ "$DEVICE" = u30pro ]; then
+        /opt/mu300/bin/mu300-u30pro-sim boot || return 1
     fi
     if [ "$(uci -q get unisoc_modem.main.sim_slots 2>/dev/null || true)" = 2 ]; then
         /opt/mu300/bin/mu300-dual-radio
@@ -518,7 +524,8 @@ wait_registered() {
         start=$((size + 1))
         if [ "$SECONDS" -ge "$next_query" ]; then
             out=$(at 'AT+CEREG?;+C5GREG?' 3 2>&1 || true)
-            # Same reads individually if this CP rejects combined queries.
+            # Some CP builds reject a combined read. Use the same queries
+            # individually for missing fields, as the native collector does.
             local domain reply
             for domain in CEREG C5GREG; do
                 if ! printf '%s\n' "$out" | grep -q "^+$domain:"; then
@@ -1045,7 +1052,10 @@ status() {
 
 case "${1:-status}" in
     radio-dsds)
-        case "$DEVICE" in f50|u30air) ;; *) exit 2;; esac
+        case "$DEVICE" in
+            f50|u30air|u30pro) ;;
+            *) exit 2;;
+        esac
         case ${2:-} in 0|1) ;; *) exit 2;; esac
         radio_locked /opt/mu300/bin/mu300-sim-radio --dsds-locked "$2"
         ;;
@@ -1055,14 +1065,24 @@ case "${1:-status}" in
         ;;
     radio-locked)
         shift
-        if [ "$DEVICE" = v50 ]; then
+        case "$DEVICE" in v50|u30pro)
             case "$*" in
-                '/opt/mu300/bin/mu300-v50-sim --route '[0-3]) radio_locked "$@" ;;
-                '/opt/mu300/bin/mu300-v50-sim --pair-route '[0-3]) radio_locked "$@" ;;
+                "/opt/mu300/bin/mu300-$DEVICE-sim --route "[0-3]) radio_locked "$@" ;;
+                '/opt/mu300/bin/mu300-v50-sim --pair-route '[0-3])
+                    [ "$DEVICE" = v50 ] || exit 2
+                    radio_locked "$@" ;;
+                '/opt/mu300/bin/mu300-u30pro-sim --route 4')
+                    [ "$DEVICE" = u30pro ] && [ "$(cat /etc/mu300/model 2>/dev/null)" = f50pro ] || exit 2
+                    radio_locked "$@" ;;
+                '/opt/mu300/bin/mu300-u30pro-sim --pair-route '[0-4])
+                    [ "$DEVICE" = u30pro ] || exit 2
+                    case $(cat /etc/mu300/model 2>/dev/null) in u30pro|f50pro) ;; *) exit 2;; esac
+                    radio_locked "$@" ;;
                 *) exit 2;;
             esac
             exit $?
-        fi
+            ;;
+        esac
         exit 2 ;;
     up) up "${2:-}" ;;
     data-priority) data_priority ;;

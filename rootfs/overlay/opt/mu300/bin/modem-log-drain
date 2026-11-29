@@ -16,7 +16,12 @@
 # The driver registers the channels as char devices (see /proc/devices, "spool-<dst>-<channel>") but creates no
 # nodes, so make them and read them into the bit bucket.
 #
-#   modem-log-drain                 both channels below (what the service runs)
+# The default set depends on the model (mu300-device), chosen explicitly:
+#   u30pro (UMS9632: U30 Pro, F50 Pro)   spool-5-5 only. Nothing shows that spool-7-5 exists there or that leaving
+#                                        it unread silences the modem, so its behaviour is unchanged.
+#   every other model (f50, v50, u30air) both channels. Measured on f50 only; u30air/v50 are not measured.
+#
+#   modem-log-drain                 the model's channels (what the service runs)
 #   modem-log-drain NAME NODE       just that one, as before
 set -u
 export PATH="$PATH:/opt/mu300/busybox-bin"
@@ -41,10 +46,23 @@ drain() {  # drain NAME NODE: keep that channel empty for ever
 
 if [ $# -ge 1 ]; then
     drain "${1:-spool-5-5}" "${2:-/dev/slog_nr}"
-else
-    # one process tree for both: the service respawns the script as a whole, and a channel that closes is picked up
-    # again by its own loop without leaving the other unread
-    drain spool-5-5 /dev/slog_nr &
-    drain spool-7-5 /dev/slog_phy &
-    wait
+    exit 0
 fi
+
+# MU300_DEVICE_CMD is a test seam; the service never sets it
+model=$("${MU300_DEVICE_CMD:-/opt/mu300/bin/mu300-device}" 2>/dev/null) || {
+    echo "modem-log-drain: mu300-device failed; draining the non-u30pro channel set" >&2
+    model=
+}
+case $model in
+    u30pro)
+        drain spool-5-5 /dev/slog_nr
+        ;;
+    *)
+        # one process tree for both: the service respawns the script as a whole, and a channel that closes is picked
+        # up again by its own loop without leaving the other unread
+        drain spool-5-5 /dev/slog_nr &
+        drain spool-7-5 /dev/slog_phy &
+        wait
+        ;;
+esac
