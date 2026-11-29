@@ -64,6 +64,19 @@
 
 `mu300-ext list` 列出已安装扩展，`mu300-ext remove ID` 按记录卸载该扩展自己安装的软件包（`apk del`，同样先模拟，不删除默认镜像原有的软件包）。
 
+### 实现细节（2026-11-29）
+
+上面没定的细节，实现时这样定：
+
+- **工具位置**：`/opt/mu300/bin/mu300-ext`，源码在 `openwrt/overlay/opt/mu300/bin/mu300-ext`（两套树各一份，内容相同）。MU300 镜像由 `openwrt/build-rootfs.sh` 放入并在 `/usr/bin/mu300-ext` 建链接；U30 Pro / F50 Pro 镜像由 `tools/u30pro-package.py` 放入，命令行靠 `/etc/profile.d/mu300.sh` 的 PATH 找到它。另有 `mu300-ext check FILE`：只做校验和模拟，什么都不改。
+- **解包工具**：用镜像里已有的完整 busybox（`/opt/mu300/bin/busybox`，发行构建的必需输入，NTP 启动也依赖它）的 `unzip` 小程序，没有往默认镜像加任何软件包。ZIP 的中央目录由 `mu300-ext` 自己读，并与每个本地文件头核对；文件用 `unzip -p` 逐个输出到工作目录里由程序决定的文件名，压缩包里的路径不会落到设备上。busybox 缺 `unzip` 时，两套镜像的构建都直接失败。所以扩展包里的文件只能用存储或 deflate 压缩（`tools/build-extension.py` 就是这样写的），安装器导入时也按这一点拒绝。
+- **平台**：`/etc/mu300/platform` 内容为 `u30pro` 时是 `ums9632`；没有这个文件是 MU300 镜像，即 `ums9620`；其他内容一律拒绝。安装器读安装包里 OpenWrt 载荷的同一组文件（`etc/openwrt_release`、`etc/apk/arch`、`etc/mu300/platform`）。
+- **apk 的用法**：所有 apk 调用都带 `--no-network --repositories-file /dev/null`，不读设备上配置的软件源。模拟和安装都是 `apk add --allow-untrusted <world> <包内 APK 文件>`；设备上已装着同一版本的包不再传给 apk，也不记作这个扩展的包。apk 把按文件安装的包以哈希固定在 world 里，卸载时按名字 `apk del`，仍被别的包依赖的会留下并说明。
+- **事务和回滚**：真正安装前，把当时的 world 和已安装软件包列表写进 `/etc/mu300/extensions/.transaction.json`，扩展记录写好后才删除它。apk 失败、结果与模拟不符，或上次在安装中途断电，都按这份记录 `apk del` 掉多出来的包；回滚仍有残留时记录改名为 `.transaction-failed.json` 并报告。同时只能运行一个 `mu300-ext`（`/var/lock/mu300-ext.lock`）。
+- **扩展记录**：`/etc/mu300/extensions/<id>.json` 写 id、名称、版本、互斥组、清单 SHA-256、这个扩展装上的软件包、`world` 和时间。记录读不出来时拒绝再安装扩展（否则互斥组检查不可靠），`list` 照常显示其余记录。`last-install` 不能用作扩展 id。
+- **启动脚本**：procd 服务 `/etc/init.d/mu300-extensions`，`START=99`，在其余服务之后、在后台启动一次 `mu300-ext install-pending`，没有待装文件也没有未完成的事务时什么都不做。正在处理的文件先改名为 `pending/.installing-<文件名>`；成功后删除，失败移到 `pending/failed/`，上次被中断的也移过去，都不会自动再试。手动重试：`mu300-ext install /etc/mu300/extensions/pending/failed/<文件>`。
+- **安装器**：桌面安装器（两套树的 `desktop/installer.py`，以及打包后经 `openwrt-backend --cli` 调用的同一入口）接受 `--extension FILE`，可给多次；只用于新装和重装，与 `--update`、`--boot-openwrt`、各项检查一起给出时报错。只有一个可选时问「是 / 否」，同组两个时问「0 不安装 / 1 / 2」，直接回车都是不安装。选中的文件原样上传，在镜像里命名为 `<id>-<版本>.fusion-ext.zip`，由 `android-image.sh`（TF 卡为 `configure.sh`）复制进 `pending/` 并逐个核对 SHA-256。选择记在 `transaction.json`（需要重置再续装的方式，续装时沿用）或这次安装的备份目录里的 `extensions.json`；TF 卡和 userdata 镜像方式没有记录目录，只在输出里列出。图形界面的「导入扩展包…」按钮还没有做。
+
 ## WireGuard
 
 - 默认镜像加入 `wireguard-tools` 和 `luci-proto-wireguard`。两套内核都已内置 `CONFIG_WIREGUARD=y`。
@@ -86,7 +99,7 @@ python3 tools/build-extension.py openclash --workspace WS --output release/exten
 - 输出：`release/extensions/<id>-<版本>.fusion-ext.zip`。构建中间文件、下载和 apk 索引缓存在 `WS/extensions/`；首次之后加 `--offline` 可只用缓存。
 - 构建依次：按提交取源码 → 在 SDK 里编译 → 对默认镜像 + 官方 25.12.6 源 + 新编译的 APK 模拟 `apk add <world>`（任何对默认镜像已有软件包的升级、降级、替换、删除，以及缺依赖，都使构建失败）→ 收集闭包 → 写 `extension.json` 和 `LICENSES/` → 只用包内 APK 再模拟一次（不联网、不连软件源）→ 用 `installer/backend/extension.py` 校验。
 - 官方源的 APK 由 apk 按已签名索引校验下载；这些单个 APK 本身不带签名，所以构建只记录下载时的 SHA-256，复用缓存时核对。自己编译的 APK 未签名，安装时需要 `--allow-untrusted`（清单签名方案见上文，尚未定）。
-- 离线测试：`python3 tools/tests/test-extension-build.py`、`python3 installer/tests/test_extension.py`。
+- 离线测试：`python3 tools/tests/test-extension-build.py`、`python3 installer/tests/test_extension.py`、`python3 -m unittest tests.test_desktop_extensions tests.test_mu300_ext`。`test_mu300_ext` 在目标 rootfs 容器里运行真实的 `mu300-ext` 和 busybox `unzip`，apk 换成 `tests/fixtures/fake-apk`；需要 `MU300_TEST_RUNTIME_IMAGE=localhost/u30pro-rootfs:25.12.6` 和 `MU300_TEST_BUSYBOX`（发行输入里的完整 busybox）。再给 `MU300_TEST_EXTENSIONS`（构建好的扩展包目录）和 `MU300_TEST_DEFAULT_ROOTFS`（默认镜像的 `mu300-openwrt.tar.gz`）时，还会用真实 apk 对默认镜像的软件包数据库模拟每个扩展包。
 
 | 扩展 | 版本 | 上游（锁定提交） | 许可 |
 | --- | --- | --- | --- |
