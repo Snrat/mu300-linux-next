@@ -84,15 +84,22 @@ enum typec_role {TYPEC_SINK,TYPEC_SOURCE};
 enum typec_data_role {TYPEC_DEVICE,TYPEC_HOST};
 enum tcpm_transmit_status {TCPC_TX_SUCCESS,TCPC_TX_FAILED};
 struct tcpc_dev {void *pd;};
-struct sc27xx_pd {void *role_sw,*dev,*port;bool attached,tx_pending,pd_capable;enum typec_role power_role;};
+struct sc27xx_pd {void *role_sw,*dev,*port;bool attached,tx_pending,tx_sop,pd_capable,stopping;enum typec_role power_role;enum usb_role negotiated_role,data_override;int role_lock;};
+#define READ_ONCE(x) (x)
+static void mutex_lock(int *m){assert(!*m);*m=1;}
+static void mutex_unlock(int *m){assert(*m);*m=0;}
 #define SC27XX_PD_CFG0 16
 #define SC27XX_PD_SRC_SINK_MODE 512
+#define SC27XX_TYPEC_PD_CFG 8
+#define SC27XX_TYPEC_PD_CONSTRACT 64
+#define dev_warn_ratelimited(...) ((void)0)
 #define dev_info(...) ((void)0)
-static int writes,usb_calls,power_value,usb_value,write_error,usb_error,tx_completions;
+static int writes,usb_calls,power_value,usb_value,write_error,usb_error,tx_completions,contract_writes,last_status;
+static int cc_update(struct sc27xx_pd *pd,int reg,int mask,int val){(void)pd;assert(reg==8&&mask==64&&val==64);contract_writes++;return write_error;}
 static struct sc27xx_pd *to_pd(struct tcpc_dev *dev){return dev->pd;}
 static int pd_update(struct sc27xx_pd *pd,int reg,int mask,int val){(void)pd;assert(reg==16&&mask==512);writes++;power_value=val;return write_error;}
 static int usb_role_switch_set_role(void *sw,enum usb_role role){(void)sw;usb_calls++;usb_value=role;return usb_error;}
-static void tcpm_pd_transmit_complete(void *port,enum tcpm_transmit_status status){(void)port;(void)status;tx_completions++;}
+static void tcpm_pd_transmit_complete(void *port,enum tcpm_transmit_status status){(void)port;last_status=status;tx_completions++;}
 '''
         after=r'''
 int main(void){
@@ -109,14 +116,22 @@ int main(void){
  assert(sc27xx_set_roles(&tcpc,true,TYPEC_SOURCE,TYPEC_HOST)==-EIO&&usb_calls==calls&&!pd.attached);
  write_error=0;usb_error=-EIO;
  assert(sc27xx_set_roles(&tcpc,true,TYPEC_SOURCE,TYPEC_HOST)==-EIO&&!pd.attached);
- pd.tx_pending=true;sc27xx_complete_tx(&pd,TCPC_TX_SUCCESS);sc27xx_complete_tx(&pd,TCPC_TX_SUCCESS);
- assert(tx_completions==1&&!pd.tx_pending);
+ usb_error=0;
+ pd.tx_sop=true;pd.tx_pending=true;sc27xx_complete_tx(&pd,TCPC_TX_SUCCESS);sc27xx_complete_tx(&pd,TCPC_TX_SUCCESS);
+ assert(tx_completions==1&&!pd.tx_pending&&contract_writes==1&&last_status==TCPC_TX_SUCCESS);
+ pd.tx_sop=false;pd.tx_pending=true;sc27xx_complete_tx(&pd,TCPC_TX_SUCCESS);
+ assert(tx_completions==2&&contract_writes==1);
+ pd.tx_sop=true;pd.tx_pending=true;sc27xx_complete_tx(&pd,TCPC_TX_FAILED);
+ assert(tx_completions==3&&contract_writes==1);
+ write_error=-EIO;pd.tx_pending=true;sc27xx_complete_tx(&pd,TCPC_TX_SUCCESS);
+ assert(tx_completions==4&&contract_writes==2&&last_status==TCPC_TX_FAILED);
  return 0;
 }
 '''
         with tempfile.TemporaryDirectory() as d:
             source=Path(d)/'roles.c';binary=Path(d)/'roles'
-            source.write_text(before+function(text,'sc27xx_set_roles')+function(text,'sc27xx_complete_tx')+after)
+            helpers=(DRIVER.parent/'sc27xx-ump9620-role.h').read_text()
+            source.write_text(before+function(helpers,'sc27xx_apply_data_role')+function(text,'sc27xx_set_roles')+function(text,'sc27xx_complete_tx')+after)
             result=subprocess.run(['cc','-Wall','-Wextra','-Werror',str(source),'-o',str(binary)],capture_output=True,text=True)
             self.assertEqual(result.returncode,0,result.stderr)
             subprocess.run([str(binary)],check=True)
@@ -152,9 +167,9 @@ typedef uint32_t u32;typedef uint16_t u16;typedef int irqreturn_t;
         model=r"""
 enum tcpm_transmit_status {TCPC_TX_SUCCESS,TCPC_TX_FAILED};
 struct pd_message {u16 header;u32 payload[7];};
-struct sc27xx_pd {void *regmap,*port,*dev;u32 base,typec_base;int lock;bool tx_pending,pd_capable;};
+struct sc27xx_pd {void *regmap,*port,*dev;u32 base,typec_base;int lock;bool tx_pending,tx_sop,pd_capable,rx_enabled;};
 static u32 fifo[24],flags;static int at,held,flushes,messages,completions,hard_resets,read_error;
-static int empty_reads,stay_empty,status_reads,fail_at=-1,warnings;static struct pd_message received;
+static int empty_reads,stay_empty,status_reads,fail_at=-1,warnings,contract_notifications;static struct pd_message received;
 static void mutex_lock(int *p){(void)p;assert(!held);held=1;}
 static void mutex_unlock(int *p){(void)p;assert(held);held=0;}
 static int regmap_read(void *map,u32 reg,u32 *value){
@@ -173,17 +188,18 @@ static int regmap_read(void *map,u32 reg,u32 *value){
  if(++attempt>40){result=-ETIMEDOUT;break;}}while(1);result;})
 static int regmap_write(void *map,u32 reg,u32 value){(void)map;(void)value;assert(held&&reg==SC27XX_INT_CLR);return 0;}
 static int regmap_write_bits(void *map,u32 reg,u32 mask,u32 value){(void)map;assert(held&&reg==SC27XX_PD_CTRL);if(mask&SC27XX_PD_RX_FLASH){assert(value&SC27XX_PD_RX_FLASH);flushes++;}return 0;}
-static int cc_update(struct sc27xx_pd *pd,u32 reg,u32 mask,u32 value){(void)pd;(void)reg;(void)mask;(void)value;return 0;}
+static int pd_update(struct sc27xx_pd *pd,u32 reg,u32 mask,u32 value){(void)pd;assert(held&&reg==SC27XX_PD_MESG_ID_CFG&&mask==SC27XX_PD_MESS_ID_MASK&&!value);return 0;}
+static int cc_update(struct sc27xx_pd *pd,u32 reg,u32 mask,u32 value){(void)pd;assert(held&&reg==SC27XX_TYPEC_PD_CFG&&mask==SC27XX_TYPEC_PD_CONSTRACT&&value==mask);contract_notifications++;return 0;}
 static void tcpm_pd_receive(void *port,const struct pd_message *msg,int sop){(void)port;assert(sop==TCPC_TX_SOP);received=*msg;messages++;}
 static void tcpm_pd_transmit_complete(void *port,enum tcpm_transmit_status status){(void)port;(void)status;completions++;}
 static void tcpm_pd_hard_reset(void *port){(void)port;hard_resets++;}
 """
         after=r"""
 int main(void){
- struct sc27xx_pd pd={0};
+ struct sc27xx_pd pd={.rx_enabled=true};
  empty_reads=2;flags=SC27XX_PD_PKG_RV_FLAG;fifo[0]=0x1161;fifo[1]=0x90c8;fifo[2]=0x2601;fifo[3]=0xc0d8;fifo[4]=0xb104;
  sc27xx_pd_irq(1,&pd);assert(messages==1&&at==3&&flushes==1&&received.header==0x1161&&received.payload[0]==0x260190c8&&!held&&status_reads==4);
- at=0;fifo[0]=PD_CTRL_GOOD_CRC;flags|=SC27XX_PD_TX_OK_FLAG;pd.tx_pending=true;
+ at=0;fifo[0]=PD_CTRL_GOOD_CRC;flags|=SC27XX_PD_TX_OK_FLAG;pd.tx_pending=true;pd.tx_sop=true;
  sc27xx_pd_irq(1,&pd);assert(messages==1&&completions==1&&!pd.tx_pending&&at==1&&flushes==2&&!held);
  read_error=1;flags=SC27XX_PD_PKG_RV_FLAG;sc27xx_pd_irq(1,&pd);assert(messages==1&&completions==1&&flushes==3&&!held);
  flags=SC27XX_PD_HARD_RST_FLAG;sc27xx_pd_irq(1,&pd);assert(hard_resets==1&&!held);
@@ -202,13 +218,26 @@ int main(void){
  /* Report, but do not rewrite/discard, the observed malformed SourceCaps. */
  at=0;fifo[1]=0x8f7d;fifo[2]=0x3800;int old_warnings=warnings;
  sc27xx_pd_irq(1,&pd);assert(messages==3&&at==9&&flushes==8&&warnings==old_warnings+1);
+ /* Automatic GoodCRC may produce TX_OK without any RX FIFO frame. */
+ int old_completions=completions,old_contracts=contract_notifications;
+ pd.tx_pending=true;pd.tx_sop=true;flags=SC27XX_PD_TX_OK_FLAG;
+ sc27xx_pd_irq(1,&pd);
+ assert(completions==old_completions+1&&contract_notifications==old_contracts+1&&!pd.tx_pending&&!held);
+ sc27xx_pd_irq(1,&pd);
+ assert(completions==old_completions+1&&contract_notifications==old_contracts+1);
+ /* RX-disabled and hard-reset trailer IRQs cannot reach TCPM as frames. */
+ pd.rx_enabled=false;at=0;flags=SC27XX_PD_PKG_RV_FLAG;
+ int old_messages=messages,old_flushes=flushes;
+ sc27xx_pd_irq(1,&pd);assert(!at&&messages==old_messages&&flushes==old_flushes+1);
+ pd.rx_enabled=true;flags|=SC27XX_PD_HARD_RST_FLAG;
+ sc27xx_pd_irq(1,&pd);assert(!at&&messages==old_messages&&hard_resets==2);
 
  return 0;
 }
 """
         with tempfile.TemporaryDirectory() as d:
             source=Path(d)/'receive.c';binary=Path(d)/'receive'
-            source.write_text(before+regs+model+function(text,'sc27xx_complete_tx')+function(text,'sc27xx_receive')+function(text,'sc27xx_pd_irq')+after)
+            source.write_text(before+regs+model+function(text,'sc27xx_reset_fifos')+function(text,'sc27xx_complete_tx')+function(text,'sc27xx_receive')+function(text,'sc27xx_pd_irq')+after)
             result=subprocess.run(['cc','-Wall','-Wextra','-Werror','-Wno-unused-parameter',str(source),'-o',str(binary)],capture_output=True,text=True)
             self.assertEqual(result.returncode,0,result.stderr)
             subprocess.run([str(binary)],check=True)
@@ -221,13 +250,53 @@ class NativeRoleHelper(ShellTest):
         port.mkdir(parents=True)
         (port/'data_role').write_text('device\n')
         (port/'power_role').write_text('sink\n')
+        (port/'power_operation_mode').write_text('usb_power_delivery\n')
+        (port/'port_type').write_text('dual\n')
+        control=root/'sys/bus/platform/drivers/ump9620-tcpm/controller/usb_role_override'
+        control.parent.mkdir(parents=True);control.write_text('auto\n')
         self.stub('mu300-device','echo u30air')
         self.stub('id','echo 0')
         self.stub('i2cget','echo unexpected >> "$STUBLOG/i2c"; exit 1')
         self.stub('i2cset','echo unexpected >> "$STUBLOG/i2c"; exit 1')
         for shell in self.each_shell():
-            for mode in ('boot','host','device','status'):
+            for mode in ('boot','host','device','auto','status'):
                 result=self.script(shell,BIN/'mu300-usb',mode,MU300_SYSROOT=root)
                 self.assertEqual(result.returncode,0,result.stderr)
+                if mode!='status':self.assertEqual(control.read_text().strip(),'auto' if mode=='boot' else mode)
             self.assertEqual((port/'power_role').read_text(),'sink\n')
+            self.assertEqual((port/'data_role').read_text(),'device\n')
             self.assertFalse((self.tmp/'i2c').exists())
+
+    def test_non_pd_and_unattached_force_only_data_with_automatic_power(self):
+        root=self.tmp/'native-root';port=root/'sys/class/typec/port0';port.mkdir(parents=True)
+        (port/'data_role').write_text('host [device]\n')
+        (port/'power_role').write_text('source [sink]\n')
+        (port/'port_type').write_text('[dual] source sink\n')
+        control=root/'sys/bus/platform/drivers/ump9620-tcpm/controller/usb_role_override'
+        control.parent.mkdir(parents=True);control.write_text('auto\n')
+        self.stub('mu300-device','echo u30air');self.stub('id','echo 0')
+        self.stub('i2cget','echo unexpected >> "$STUBLOG/i2c"; exit 1')
+        self.stub('i2cset','echo unexpected >> "$STUBLOG/i2c"; exit 1')
+        for shell in self.each_shell():
+            for mode in ('default','1.5A','3.0A',''):
+                (port/'power_operation_mode').write_text(mode+'\n')
+                for role in ('host','device','auto','boot'):
+                    result=self.script(shell,BIN/'mu300-usb',role,MU300_SYSROOT=root)
+                    self.assertEqual(result.returncode,0,result.stderr)
+                    self.assertEqual((port/'port_type').read_text(),'dual\n')
+                    self.assertEqual(control.read_text().strip(),'auto' if role=='boot' else role)
+                    self.assertEqual((port/'data_role').read_text(),'host [device]\n')
+                    self.assertEqual((port/'power_role').read_text(),'source [sink]\n')
+            self.assertFalse((self.tmp/'i2c').exists())
+
+    def test_missing_override_interface_fails_without_changing_power_policy(self):
+        root=self.tmp/'pd-root';port=root/'sys/class/typec/port0';port.mkdir(parents=True)
+        (port/'data_role').write_text('[host] device\n')
+        (port/'port_type').write_text('sink\n')
+        (port/'power_operation_mode').write_text('usb_power_delivery\n')
+        self.stub('mu300-device','echo u30air');self.stub('id','echo 0')
+        for shell in self.each_shell():
+            result=self.script(shell,BIN/'mu300-usb','host',MU300_SYSROOT=root)
+            self.assertNotEqual(result.returncode,0)
+            self.assertIn('matching native Type-C kernel interface',result.stderr)
+            self.assertEqual((port/'port_type').read_text(),'sink\n')
