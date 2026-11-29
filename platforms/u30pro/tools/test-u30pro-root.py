@@ -337,6 +337,9 @@ def main(include_modem=True):
     print('Current hotfix sources/native adapters/catalogs match prepared root: '+str(len(inputs)))
     assert not (ROOT/'etc/apk/repositories.d/u30pro.list').exists(), 'Retired Pro feed was still packaged'
     assert not (ROOT/'etc/apk/keys/u30pro-feed.pem').exists(), 'Retired Pro feed key was still packaged'
+    # First boot writes the Wi-Fi from the imported or generated hotspot (openwrt-wifi-config skips a non-empty
+    # file). A retained root kept the retired overlay's file, with its fixed name and key, into R0.5 and B1.
+    assert not (ROOT/'etc/config/wireless').exists(), 'Prepared root ships /etc/config/wireless; rebuild-root'
     scripts=['/opt/mu300/bin/mu300-modemd','/usr/sbin/u30pro-ui-feed','/opt/mu300/bin/mu300-sysd',
         '/usr/sbin/f50pro-leds',
         '/usr/libexec/unisoc-modem/roaming','/opt/mu300/bin/mu300-network-recovery',

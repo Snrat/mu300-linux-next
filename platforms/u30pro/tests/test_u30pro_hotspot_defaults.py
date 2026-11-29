@@ -15,6 +15,11 @@ class ProDefaults(unittest.TestCase):
         self.assertFalse((TOP / 'devices/u30pro/overlay/etc/config/wireless').exists())
         self.assertTrue((TOP / 'devices/u30pro/overlay/etc/config/network').is_file())
 
+    def test_the_root_checks_refuse_a_shipped_wireless_config(self):
+        # The overlay file was gone from the tree, but a retained prepared root still carried it into R0.5 and B1.
+        text = (TOP / 'tools/test-u30pro-root.py').read_text(encoding='utf-8')
+        self.assertIn("assert not (ROOT/'etc/config/wireless').exists()", text)
+
     def test_no_fixed_password_is_left_in_the_platform_tree(self):
         found = []
         for top in SCAN:

@@ -204,9 +204,26 @@ B1 是阶段 A（安装器并入）、阶段 B（两棵平台树合并）和扩�
 
 ### B1 发现的问题
 
-1. 已确认的构建缺陷：U30 Pro、F50 Pro 镜像没有 WireGuard。`platforms/u30pro/tools/u30pro-package.py` 的软件包清单从 `44ba4868` 起含 `wireguard-tools`、`luci-proto-wireguard`，但 Pro 的预备根目录（工作区 `package-work/u30pro-release/root`）在加入前建立，R0.5 和 B1 都沿用了它，`dependencies` 没有重跑。其状态文件只记录基础 rootfs 的 SHA-256，不记录软件包清单；Pro 发布检查也不核对已装软件包。
+1. 已确认的构建缺陷：U30 Pro、F50 Pro 镜像没有 WireGuard。`platforms/u30pro/tools/u30pro-package.py` 的软件包清单从 `44ba4868` 起含 `wireguard-tools`、`luci-proto-wireguard`，但 Pro 的预备根目录（工作区里每个产品一份：`package-work/u30pro-release/root`、`package-work/f50pro-release/root`）在加入前建立，R0.5 和 B1 都沿用了它们，`dependencies` 没有重跑。其状态文件只记录基础 rootfs 的 SHA-256，不记录软件包清单；Pro 发布检查也不核对已装软件包。
 2. 已确认的兼容缺口：扩展包按 U30 Air 镜像收集闭包，配方却声明 ums9620 和 ums9632。PassWall2 build 2 对 B1 的 u30pro rootfs 模拟失败，缺 `coreutils`（Pro 不装 `coreutils-stty`）和 `resolveip`（问题 1）。拒绝发生在模拟阶段，系统不变。
 3. 未实测：仅充电开机（合并后 `mu300-keys -L` 的路径）、拔电功耗、默认 Linux 模式连续 5 次失败的回退，以及全部 Pro 硬件。
 4. 待办（用户决定，2026-11-30）：Pro 的 `stty` 暂不统一。问题 2 只给 Pro 的软件包清单补了空的 `coreutils` 基础包；mu300 镜像另有 `coreutils-stty`，它以 alternatives 优先级 300 接管 `/bin/stty`，Pro 装上后 AT 通道设置（`mu300-at`、`mu300-atd`、`mobile-data` 的 `stty raw -echo`）会从 BusyBox 版换成 GNU 版。等有 U30 Pro 或 F50 Pro 实机时，再把 `coreutils-stty` 加入 Pro 清单并实测 AT 通道。
+
+### B2：Pro 镜像修复（离线验证）
+
+B2 只修 B1 的问题 1、2，没有上机；U30 Air 部分与 B1 相同，Pro 部分只有离线检查。
+
+| 项 | 结果 |
+| --- | --- |
+| 包 | `refactor/b-extensions` 的 `457f411f`，外层 ZIP SHA-256 `7b3bc6ec642ece14ced8b6dd766544ed4d949b994d930e6dae830384eb57165e`。B1 的外层 ZIP 不覆盖，B2 在 `release/b2-457f411f/` |
+| 问题 1 | `e0616c90`：`dependencies` 在预备根目录旁写 `dependencies.json`（基础 rootfs、执行 apk 的镜像、`PACKAGES`）；构建在编译内核前、`sources`、`package` 中核对，记录缺失或不同即停止并要求显式 `rebuild-root`；发布检查要求 `PACKAGES` 全部安装并在 world 中。在构建机上先后拦下两个旧根目录（无记录；`packages added: coreutils`），根目录未被改动；u30pro、f50pro 分别显式重建 |
+| 问题 2 | `457f411f`：Pro 清单补空的 `coreutils` 基础包（见待办 4）；`tools/build-extension.py` 按 `etc/mu300/release.json` 的 profile 把每个镜像显式对应到平台，配方声明的平台都要有镜像（`--check-rootfs`），否则在取源码前停止；包在每个镜像上都只用自带 APK 模拟安装 |
+| Pro 镜像 | U30 Pro、F50 Pro 各 256 个软件包，含 `wireguard-tools`、`luci-proto-wireguard`、`resolveip`、`coreutils`，有 `/usr/bin/wg`；没有 `coreutils-stty`，`/bin/stty` 仍指向 BusyBox。Pro 内核配置的 `WIREGUARD`、`NFT_TPROXY`、`NFT_SOCKET`、`TUN` 为内置 |
+| 扩展包 | 以 B2 的 mu300 镜像决定闭包、u30pro 和 f50pro 镜像检查，重建出的 PassWall2 26.11.23-2、OpenClash 0.48.002-1 与现有包逐字节相同；真实 apk 模拟在三个镜像上都通过 |
+| 与 B1 的差异 | mu300：版本标识、`model-name.sh`（C locale 修正，B1 之后合入）和重新链接的内核版本串。Pro：新增 24 个 WireGuard 相关文件和 `resolveip`，删除 `etc/config/wireless`（见问题 5），`model-name.sh` 同上 |
+| 测试 | Pro 套件 1605 个用例，失败集合与改动前相同（26 个环境相关）；扩展构建、安装器扩展、桌面和 `mu300-ext` 套件通过 |
+
+5. 已确认的缺陷（B2 对比时发现）：R0.2、R0.5、B1 的 U30 Pro、F50 Pro 镜像都带 `/etc/config/wireless`，热点名称和密码是最初 Pro 移植写死的固定值。R0.2 构建时源码仍会写这个文件；`84cbf81b` 删除后，沿用的预备根目录仍保留它，构建中的 uci-defaults 只改了其中几个选项。`openwrt-wifi-config` 遇到非空的该文件就不再生成热点，所以这些 Pro 镜像首次开机会用固定密码，而不是导入的 Android 热点或随机密码。这些 Pro 镜像都没有装到实机上。B2 的根目录重新建立，不含该文件；Pro 发布检查现在拒绝带 `etc/config/wireless` 的根目录。
+6. 未解决的设计问题：沿用的预备根目录会保留旧源码写入、现已不再生成的文件。依赖记录只覆盖软件包清单，问题 5 只为这一个文件加了检查；是否改为每次发布都从官方基础 rootfs 重建，留到阶段 C 的统一构建入口决定。
 
 相关资料还有[整合结构](FUSION-INTEGRATED.zh-CN.md)、[离线测试和构建依赖](FUSION-DELIVERY.zh-CN.md)及[源码集成记录](FUSION-PR-STATUS.md)。

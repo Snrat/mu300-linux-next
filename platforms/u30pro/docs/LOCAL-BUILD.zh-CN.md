@@ -140,6 +140,8 @@ runner 中显式执行 `tools/u30pro-package.py rebuild-root`，再执行
 执行 apk 的目标镜像和 `PACKAGES` 清单。之后每次构建在编译内核前、`sources` 和
 `package` 中核对这份记录：记录缺失、无法读取或与当前输入不同（增删软件包、换镜像、
 换基底、清单顺序变化）时停止，并列出差异，要求按上一段显式 `rebuild-root` 后重新构建。
+准备根按产品各有一份（`package-work/u30pro-release/`、`package-work/f50pro-release/`），
+需分别在 `--profiles u30pro-6.18`、`--profiles f50pro-6.18` 的 runner 中执行。
 发布前的根目录检查另外核对 `PACKAGES` 中的每个软件包都已安装并在 world 中。
 起因：`44ba4868` 把 WireGuard 加入清单，此前建立的准备根被后续构建沿用，
 U30 Pro 和 F50 Pro 镜像一直没有 WireGuard（B1 对比时发现）。
