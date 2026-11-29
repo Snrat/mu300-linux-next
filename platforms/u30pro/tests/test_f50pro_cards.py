@@ -1,4 +1,5 @@
 """MU3356 physical wiring and shared broker transactions, with no real modem."""
+from contextlib import chdir
 import json
 from pathlib import Path
 from helpers import TOP
@@ -74,7 +75,8 @@ class F50ProCards(fixtures.PhysicalCardsFixture):
         (self.hw/'psim_select').write_text('1\n')
         directory=self.run/'mu300-modem';directory.mkdir()
         with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as bridge:
-            bridge.bind(str(directory/'io.sock'))
+            with chdir(directory):
+                bridge.bind('io.sock')
             before=(self.hw/'psim_select').read_bytes()
             for shell in self.each_shell():
                 r=self.preinit(shell)

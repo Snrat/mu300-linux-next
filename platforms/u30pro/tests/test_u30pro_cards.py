@@ -1,4 +1,5 @@
 """U30 Pro stock SKU routing over the shared, broker-owned card transaction."""
+from contextlib import chdir
 import json
 from pathlib import Path
 from helpers import TOP, ShellTest
@@ -88,7 +89,9 @@ class U30ProCards(fixtures.PhysicalCardsFixture):
         for guard in ('marker','bridge'):
             bridge=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
             if guard=='marker':(self.run/'u30pro-cp-started').touch()
-            else:bridge.bind(str(directory/'io.sock'))
+            else:
+                with chdir(directory):
+                    bridge.bind('io.sock')
             try:
                 for shell in self.each_shell():
                     r=self.preinit(shell)
