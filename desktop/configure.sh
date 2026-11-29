@@ -15,5 +15,14 @@ desktop_configure() {
         printf '#!/bin/sh\nuci set network.wan.apn=%s\nuci commit network\n' "$APN" > "$1/etc/uci-defaults/99-desktop-apn"
         chmod 755 "$1/etc/uci-defaults/99-desktop-apn"
     fi
+    if [ -s "$P/extensions.sha256" ]; then
+        # the extension packages the user selected, unchanged: OpenWrt's mu300-ext installs them at first boot
+        mkdir -p "$1/etc/mu300/extensions/pending" || return 1
+        (cd "$P/extensions" && sha256sum -c "$P/extensions.sha256" >/dev/null) || return 1
+        while read -r sum name; do
+            cp "$P/extensions/$name" "$1/etc/mu300/extensions/pending/$name" || return 1
+        done < "$P/extensions.sha256"
+        (cd "$1/etc/mu300/extensions/pending" && sha256sum -c "$P/extensions.sha256" >/dev/null) || return 1
+    fi
     echo sd > "$1/etc/mu300/desktop-mode"
 }

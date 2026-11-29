@@ -163,6 +163,106 @@ _storage_path = _gpt_path.with_name('storage.py')
 _spec=importlib.util.spec_from_file_location('mu300_storage',_storage_path)
 _storage=importlib.util.module_from_spec(_spec);_spec.loader.exec_module(_storage)
 
+# Extension packages (docs/EXTENSIONS.zh-CN.md), only with --extension FILE: checked here with installer/backend's
+# extension.py, offered per mutually exclusive group (default: none), and the selected files are placed unchanged in
+# the image's /etc/mu300/extensions/pending/. OpenWrt's own mu300-ext installs them at first boot; nothing of them is
+# unpacked or run on Android. Without --extension nothing here runs or prints.
+EXTENSION_PENDING='etc/mu300/extensions/pending'
+
+def extension_library():
+    spec=importlib.util.spec_from_file_location('mu300_extension',_gpt_path.with_name('extension.py'))
+    m=importlib.util.module_from_spec(spec);sys.modules[spec.name]=m;spec.loader.exec_module(m);return m
+
+def payload_target(root):
+    """(OpenWrt version, apk architecture, platform) of the package's OpenWrt payload, read as mu300-ext reads them
+    on the device: etc/openwrt_release, etc/apk/arch, etc/mu300/platform (u30pro: ums9632; none: MU300, ums9620)."""
+    found={}
+    with tarfile.open(payload_file(root,'mu300-openwrt.tar.gz'),'r:gz') as tar:
+        for member in tar:
+            name=member.name.removeprefix('./')
+            if name in ('etc/openwrt_release','etc/apk/arch','etc/mu300/platform') and member.isfile() and member.size<65536:
+                found[name]=tar.extractfile(member).read().decode('utf-8','replace')
+    release=re.search(r"^DISTRIB_RELEASE='([^']*)'",found.get('etc/openwrt_release',''),re.M)
+    arch=(found.get('etc/apk/arch','').splitlines() or [''])[0].strip()
+    if not release or not release[1] or not arch:
+        raise ValueError('The OpenWrt payload has no version or package architecture / OpenWrt 载荷缺少版本或软件包架构')
+    marker=found.get('etc/mu300/platform')
+    if marker is not None and marker.strip()!='u30pro':
+        raise ValueError('Unknown platform marker in the OpenWrt payload / OpenWrt 载荷的平台标记无法识别: '+marker.strip())
+    return release[1],arch,'ums9632' if marker is not None else 'ums9620'
+
+def extension_label(ext):
+    return f'{ext.name} {ext.version} ({ext.payload_bytes/1048576:.1f} MiB)'
+
+def import_extensions(lib,files,target):
+    """Load and check every file; the id must be unique. Returns [(Extension, file sha256)]."""
+    loaded=[]
+    for name in files:
+        path=Path(name).expanduser().resolve()
+        ext=lib.load_extension(path)
+        lib.check_compatibility(ext,*target)
+        if any(e.id==ext.id for e,_ in loaded):
+            raise lib.ExtensionConflict(f'"{ext.name}" was imported more than once / "{ext.name}" 被重复导入')
+        loaded.append((ext,digest(path)))
+    return loaded
+
+def choose_extensions(args,root):
+    """Import the --extension files and ask, per mutually exclusive group, which to install. Default: none."""
+    if not getattr(args,'extension',None):return []
+    lib=extension_library()
+    loaded=import_extensions(lib,args.extension,payload_target(root))
+    print('Extension packages are checked for integrity only: they carry no signature yet, so their origin is not '
+          'verified / 扩展包只校验完整性：尚无签名，无法确认来源。')
+    asked=set();chosen=[]
+    for ext,checksum in loaded:
+        if ext.group in asked:continue
+        members=[(e,c) for e,c in loaded if ext.group and e.group==ext.group] or [(ext,checksum)]
+        if ext.group:asked.add(ext.group)
+        if len(members)==1:
+            answer=input(f'Install the extension {extension_label(ext)}? / 安装扩展 {ext.name}？[no]: ').strip().lower()
+            if answer in ('y','yes'):chosen.append(members[0])
+            elif answer not in ('','n','no'):raise ValueError('Answer yes or no / 请回答 yes 或 no')
+            continue
+        print(f'Extensions of the group "{ext.group}": at most one can be installed / 互斥组 "{ext.group}" 的扩展最多选一个:')
+        print('  0 None / 不安装')
+        for number,(e,_) in enumerate(members,1):print(f'  {number} {extension_label(e)}')
+        answer=input('Choose / 选择 [0]: ').strip() or '0'
+        if not answer.isdigit() or not 0<=int(answer)<=len(members):raise ValueError('Invalid choice / 选择无效')
+        if int(answer):chosen.append(members[int(answer)-1])
+    lib.check_groups([e for e,_ in chosen])
+    for ext,_ in chosen:
+        print(f'Extension selected; OpenWrt installs it at first boot / 已选扩展，OpenWrt 首次开机时安装: {extension_label(ext)}')
+    if not chosen:print('No extension selected / 未选择扩展包')
+    return chosen
+
+def extension_records(selected):
+    """What the transaction keeps of the selection: id, version, manifest and file hashes, and the file."""
+    return [dict(ext.record(),file=str(ext.path),sha256=checksum) for ext,checksum in selected]
+
+def staged_extensions(selected):
+    """[(file, name in the image, sha256)]: <id>-<version>.fusion-ext.zip, each still the file that was checked."""
+    rows=[]
+    for ext,checksum in selected:
+        if digest(ext.path)!=checksum:
+            raise ValueError(f'{ext.path} changed after it was imported / 导入后扩展包文件已改变')
+        rows.append((Path(ext.path),f'{ext.id}-{ext.version}.fusion-ext.zip',checksum))
+    return rows
+
+def resume_extensions(args,recorded):
+    """The selection a prepared installation recorded, from the same files (or --extension giving them again)."""
+    if not recorded:return getattr(args,'extensions',[]) or []
+    if getattr(args,'extension',None):
+        selected=getattr(args,'extensions',[])
+    else:
+        lib=extension_library()
+        missing=[r['file'] for r in recorded if not Path(r['file']).is_file()]
+        if missing:raise ValueError('The extension packages chosen for this installation are missing; give them again with --extension FILE / '
+                                    '本次安装所选的扩展包文件不见了，请用 --extension FILE 重新给出: '+', '.join(missing))
+        selected=[(lib.load_extension(r['file']),digest(r['file'])) for r in recorded]
+    if sorted((e.id,e.manifest_sha256) for e,_ in selected)!=sorted((r['id'],r['manifest_sha256']) for r in recorded):
+        raise ValueError('The extension packages differ from those chosen for this installation / 扩展包与本次安装所选的不一致')
+    return selected
+
 def encrypted(properties, source, raw_magic):
     # FBE can have a perfectly readable filesystem superblock. A filesystem
     # signature alone never grants permission to preserve encrypted files.
@@ -424,6 +524,7 @@ class Android:
         if with_rootfs:
             with payload_rootfs(root,tf=tf) as archive:
                 self.push(archive,'mu300-openwrt.tar.gz')
+            self.push_extensions()
         self.shell('chmod 755 '+self.bb+' '+self.p+'/*.sh')
         if not tf:
             for n in ('android-image.sh','android-write-part.sh','android-write-free.sh','android-loop.sh'):self.push(root/'desktop'/n,n)
@@ -433,6 +534,14 @@ class Android:
             self.shell('chmod -R u+rx '+self.p+'/desktop/files/boot/repair')
         self.run('"$BB" sh "$P/android-bootchain.sh" check')
 
+    def push_extensions(self):
+        """The selected extension packages, unchanged, with their checksums: android-image.sh or configure.sh
+        copies them into the image's pending directory. Nothing more happens to them on Android."""
+        rows=staged_extensions(getattr(getattr(self,'args',None),'extensions',None) or [])
+        if not rows:return
+        for path,name,_ in rows:self.push(path,'extensions/'+name)
+        self.put(''.join(f'{checksum}  {name}\n' for _,name,checksum in rows),'extensions.sha256')
+
     def live(self):
         data=self.read('dd if=/dev/block/by-name/misc bs=1 skip=2048 count=32 2>/dev/null')
         if len(data)!=32:raise ValueError('Incomplete misc read')
@@ -441,6 +550,9 @@ class Android:
     def backup(self,path,s):
         path.mkdir(parents=True,exist_ok=False)
         path.joinpath('identity.json').write_text(json.dumps({**s,'serial':self.serial,'android_slot':self.slot},indent=2)+'\n')
+        if getattr(getattr(self,'args',None),'extensions',None):
+            # this installation's record folder: which extension packages it places in the image
+            path.joinpath('extensions.json').write_text(json.dumps(extension_records(self.args.extensions),indent=2)+'\n')
         disk='/dev/block/'+_storage.disk_node(s['NODE'])
         primary_cmd,backup_cmd=_storage.gpt_header_commands(s)
         primary=self.read(primary_cmd)
@@ -709,8 +821,10 @@ def install_system(args,root,manifest,a):
     base=Path(args.backup_dir).expanduser()
     if args.resume:
         record,r,geom=load_resume(args,root,manifest,a,s)
+        args.extensions=resume_extensions(args,r.get('extensions'))
         prepare_generic(root,manifest,a,m,saved=r)
         confirm('Resume installation into the prepared OpenWrt partition / 继续安装到已准备的 OpenWrt 分区。')
+        if args.extensions or r.get('extensions'):r['extensions']=extension_records(args.extensions)
         bind_resume_package(root,manifest,r,record)
         a.prepare_payload(root)
         return direct_write(a,root,m,manifest,s,geom[1],record,r)
@@ -781,6 +895,7 @@ def install_system(args,root,manifest,a):
         r={'format':1,'state':'prepared-request','serial':a.serial,'android_slot':a.slot,'storage':s,'target':target,'need':need,'token':token,'package':digest(root/'desktop/manifest.json')}
         if manifest.get('format') == 3:
             r['vendor_identity'] = a.vendor_identity
+        if getattr(args,'extensions',None):r['extensions']=extension_records(args.extensions)
         bind_resume_package(root,manifest,r,backup/'transaction.json')
         a.prepare_payload(root,with_rootfs=False)
         a.flash(boot(root,m,'prepare',live,a.slot,android=a,prepare=request),m.boot_control(live,a.slot))
@@ -913,8 +1028,14 @@ def main(argv=None):
     p.add_argument('--adb');p.add_argument('--serial');p.add_argument('--host');p.add_argument('--size')
     p.add_argument('--format-userdata',action='store_true');p.add_argument('--transaction')
     p.add_argument('--backup-dir',default=str(Path.home()/'mu300-backups'))
+    p.add_argument('--extension',action='append',default=[],metavar='FILE',
+                   help='import an extension package (.fusion-ext.zip); repeat for more / 导入扩展包，可重复')
     args=p.parse_args(argv);root=package_root();manifest=verify(root)
     print('MU300 desktop package verified; kernel',manifest['kernel'])
+    args.extensions=[]
+    only_install='--extension imports a package for a new installation or a reinstall only / 扩展包只能在安装或重装时导入'
+    if args.extension and any(getattr(args,n) for n in ('check','check_boot','check_rootfs','check_resume','probe','update','boot_openwrt')):
+        raise ValueError(only_install)
     if args.check:return Outcome('checked','Package checksums passed / 安装包校验通过。')
     if args.check_rootfs:
         before=digest(payload_file(root,'mu300-openwrt.tar.gz'))
@@ -951,6 +1072,8 @@ def main(argv=None):
         selected=input('Choose / 选择 [1]: ').strip() or '1'
         if selected not in tuple(map(str,range(1,8))):raise ValueError('Invalid menu choice')
         setattr(args,choices[int(selected)-1],True)
+    if args.extension and (args.update or args.boot_openwrt):raise ValueError(only_install)
+    args.extensions=choose_extensions(args,root)
     if args.update:
         if manifest.get('format') == 3:raise ValueError('Use the Reinstall entry for this Fusion release')
         return update(args,root)

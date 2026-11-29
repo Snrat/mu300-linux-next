@@ -61,6 +61,8 @@ unset MU300_DEPLOY_ROOT
     shutil.copyfile(TOP/'installer/backend/windows_mtp.py', dest/'windows_mtp.py')
     shutil.copyfile(TOP/'installer/backend/storage.py', dest/'storage.py')
     shutil.copyfile(TOP/'installer/backend/gpt.py', dest/'gpt.py')
+    # read only when an extension package is imported (--extension)
+    shutil.copyfile(TOP/'installer/backend/extension.py', dest/'extension.py')
     shutil.copyfile(TOP/'rootfs/overlay/opt/mu300/lib/storage.sh', dest/'storage-lib.sh')
     shutil.copyfile(TOP/'rootfs/overlay/opt/mu300/lib/storage.sh', assets/'storage-lib.sh')
     shutil.copyfile(TOP/'tools/android-bootchain.sh', dest/'bootchain.sh')

@@ -41,6 +41,16 @@ tar -xzpf "$P/mu300-openwrt.tar.gz" -C "$R"
 rm -rf "$R/opt/mu300/android"
 sh "$P/mu300-vendor-from-device.sh" "$R" openwrt
 mkdir -p "$M/.mu300" "$M/boot" "$R/etc/mu300"
+# Extension packages the user selected (docs/EXTENSIONS.zh-CN.md): copied unchanged for OpenWrt's own mu300-ext,
+# which installs them at first boot. Nothing in them is unpacked or run here.
+if [ -s "$P/extensions.sha256" ]; then
+    mkdir -p "$R/etc/mu300/extensions/pending"
+    (cd "$P/extensions" && sha256sum -c "$P/extensions.sha256" >/dev/null)
+    while read -r sum name; do
+        cp "$P/extensions/$name" "$R/etc/mu300/extensions/pending/$name"
+    done < "$P/extensions.sha256"
+    (cd "$R/etc/mu300/extensions/pending" && sha256sum -c "$P/extensions.sha256" >/dev/null)
+fi
 echo openwrt > "$M/.mu300/boot-os"; echo 5 > "$M/.mu300/boot-attempts"; echo 0 > "$M/.mu300/boot-tries"
 echo "$KERNEL" > "$M/boot/kernel"; echo "$KERNEL" > "$M/boot/installed.kernel"
 echo linux > "$R/etc/mu300/default-boot"
