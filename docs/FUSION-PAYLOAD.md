@@ -55,6 +55,11 @@ OpenWrt Tools APK. The backend selects exactly one checksum-verified payload
 using the authorized Android device and binds the selection to its serial.
 Linux also has a command-line entry.
 
+The portable edition records `installer_set: "portable"` and an empty
+`adb` map. It carries `Fusion-Install.py` and `Start-Fusion.cmd`, uses the
+host's ADB, and launches the selected model's `OpenWrt-Installer.py`.
+The three inner payload checks and device binding also apply in this edition.
+
 Fusion format 3 is the install/reinstall baseline. The existing per-platform
 OTA code remains available for its existing package formats. The format 3
 installation UI directs users to reinstall when they select a legacy update

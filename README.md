@@ -4,6 +4,9 @@
 
 - [Fusion 构建与源码布局](docs/FUSION-INTEGRATED.zh-CN.md)
 - [开放 PR 集成结果](docs/FUSION-PR-STATUS.md)
+- [当前交付状态、构建、安装和回退交接](docs/FUSION-HANDOFF.zh-CN.md)
+
+这个私有仓库的 `main` 保存固件源码，`installer-source` 保存固定版本的共享安装器源码及其提交历史。
 
 下文保留 MU300 平台原项目文档。
 
