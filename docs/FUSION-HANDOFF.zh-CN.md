@@ -70,4 +70,57 @@ sudo python3 tools/fusion-build.py build --workspace "$fusion_workspace" --conta
 6. 验证 Android 原槽能启动和数据仍可访问。在当前机型支持的范围内分别验证手动切回 Android、Linux 冷启动和连续启动失败的回退。USB 两个插头方向、5 GHz/DFS、Wi‑Fi 加密和双卡掉网恢复分别记录结果。
 7. 每台设备记录源码提交、ZIP 校验和、机型与 SoC、Android 槽位、安装类型、结果和是否顺利回退。删除公开报告中的设备序列号、账号及网络详情。
 
+## U30 Air 实机基线（R0）
+
+| 项 | R0.1 |
+| --- | --- |
+| 源码 | `15477a42`，安装器 `24fd42f6` |
+| 外层 ZIP | `MU300-fusion-0.1.0-preview.4-universal-portable.zip`，SHA-256 `6e8bab230df73e9872938dc951161b58eb175e167b32826e00753ef781f11083` |
+| 机型 | U30 Air，UMS9620，Android 13 `U30AirV1.0.0B33`，Android 在 a 槽，Linux 在 b 槽 |
+| 安装 | Windows 便携版命令行，经无线 ADB（5555）。独立内置分区，用 GPT 中原旧 OpenWrt 占用的 4.00 GiB 未分配空间，不缩小、不格式化 userdata |
+| 结果 | 安装和校验成功，首次启动停在 procd 的 ubus 阶段，见下 |
+
+### R0.1 首次启动停止
+
+- 现象：电脑经 USB 拿到预启动阶段的临时地址，ping 通，但所有 TCP 端口关闭，DNS 不响应，串口无登录。
+- 证据：早期记录器写入 boot_b 的日志显示，procd 在 2.48 s 输出 `- ubus -` 后再无进展；391 s 时只剩预启动阶段的进程，没有 ubusd。从 Android 挂载分区，`/`、`/lib`、`/lib/firmware`、`/opt`、`/opt/mu300` 及 `/opt/mu300/android` 下的目录均为 0700。
+- 根因（已确认）：通用载荷在 `umask 077` 下建立私有的设备文件暂存目录（0700），`mu300-vendor-from-device.sh` 再用 `cp -a "$STAGE/." "$R/"` 合并。暂存目录本身和其中 0700 的 `lib/`、`opt/` 的权限因此覆盖到了 rootfs。ubusd 以 `ubus` 用户运行，无法加载 C 库，procd 一直等待 ubus，后续服务全部没有启动。只有 Fusion 的通用载荷路径会这样，原版的直接安装路径不经过暂存目录。
+- 验证：从 Android 把这些目录恢复为 0755，经安装器“临时启动 OpenWrt”，同一镜像 15 s 内开放 SSH。离线用旧脚本复现出 0700 的根目录，新脚本保持 0755。
+- 修复：`8b8c758f`，安装器 `7de7a41e`。合并时只复制暂存目录里的条目，拒绝其他用户无法进入的暂存目录；暂存树改用直接安装时的 umask，暂存目录本身仍为 0700。
+- 同时发现：Podman 构建把 `run/.containerenv` 和 `run/secrets` 打进了 rootfs，由 `2d9405be` 修正。`15477a42` 改动读取接口后，通用载荷测试的替身没有跟上，10 个用例报错，由 `03eeef99` 修正。
+
+### R0.1 手工恢复目录权限后的首次启动检查
+
+这些结果来自手工修正过的 R0.1，不能代替修复后版本的验收。
+
+| 项 | 结果 |
+| --- | --- |
+| 系统 | Linux 6.18.54，OpenWrt 25.12.6 |
+| 默认值 | 时区 Asia/Singapore，LuCI `zh_cn`，LAN `192.168.77.1`，Wi‑Fi 国家 CN |
+| 主机名 | `mu300`。统一为机型名的改动在重构分支，尚未进入 `main` |
+| 热点 | 已导入 Android 热点名称和密码，5 GHz 36 信道 VHT80、WPA2。未用客户端连接测试 |
+| USB 网络 | NCM，电脑经 DHCP 取得地址。USB 与 RJ45 的默认路由跃点相同，Windows 仍走 RJ45 |
+| 蜂窝 | 卡 1 就绪但只有紧急注册，这张卡没有数据业务。新安装默认用卡 1 上网，这是设计行为。经仪表盘 `data_sim_set` 切到卡 2 后，5G SA 双栈拨号成功，外网 ping 和 DNS 正常 |
+| 调制解调器 | AT 代理 nr1、nr2、nr4、nr5、nr6 就绪。`modem_control` 以 uid 1000 运行，同样依赖上面的目录权限 |
+| 电池 | 电量计 100% Full，充电器在线 |
+| NFC | 已启用，标签内容为 Wi‑Fi 信息 |
+| 启动确认 | `mu300-post` 标记本次启动成功，b 槽重新设为 6 次尝试 |
+| 回退 | 首次启动未确认成功时，强制断电后的下一次开机回到 Android |
+| LED | 接 USB 供电时常亮，电源灯、5G 数据灯和 5 GHz Wi‑Fi 灯亮。这是设计行为：外部供电时保持显示，拔电后按 `LED_TIMEOUT`（U30 Air 默认 60 秒）熄灭，按键唤醒。用户确认实物常亮 |
+| 按键 | 功能键双击切 Wi‑Fi 频段，长按为默认动作（开关热点），电源键双击无动作。可在设备管理中把任一可配置动作设为切上网卡（`data-switch`） |
+
+### R0.1 启动日志中的报错
+
+| 报错 | 结论 |
+| --- | --- |
+| `extra-modules` 找不到 `sprd_soc_thm`、`thermal-generic-adc`、`sprd_cpu_cooling`、`sprd_gpu_cooling` | 5.4 厂商内核的模块名，加载列表两套内核共用。6.18 由内置 `sprd_thermal_r5p0` 和 `mu300_thermal.ko` 提供 `soc-thmzone`（70/85/110 °C，step_wise），三组 CPU 频率与 GPU 降温设备均已绑定。只是日志噪声 |
+| 找不到 `zte_sar`、`zte_card_holder_det`、`sc27xx-vibra`、`snd-aloop` | 主线树没有移植。U30 Air 未焊 SAR 传感器；卡托检测、振动马达没有主线驱动；主线配置没有开启 `CONFIG_SND`，虚拟声卡无法加载 |
+| 找不到 `sprd_cp_dvfs`、`sprd_ddr_dvfs` | 已确认 6.18 没有 CP/DDR 调频模块，dikeckaan 树有 `sprd_dvfs` 源码（对应 PR #454 评审的未核实项）。可能影响功耗，尚未测量 |
+| `sprd-wlan` 的 `CMD_DOWNLOAD_INI` 未知错误、`CMD_POWER_SAVE` 参数错误 | 原厂 Android 内核日志相同，见 `U30AIR-SIPA-WIFI-20261027` |
+| `sc2355_reg_notify failed to set regdomain!` | 已确认的时序缺口。`mac80211.sh` 在射频配置时执行 `iw reg set CN`，此时 AP 接口未起，WCN 芯片已下电，固件命令失败；芯片随后上电，hostapd 设置相同国家码不再触发通知，本次启动固件未收到 CN。驱动打开固件后的国家码重发只覆盖 SDIO/SIPC，不含 U30 Air 的 PCIe。主机侧 cfg80211 和 hostapd 仍按 CN 限制。原版 OpenWrt 发行版时序相同，不是 Fusion 引入 |
+| `sprd-pcie ... reinit fail`、`Phy link never came up` | 每次 WCN 上电第一次链路训练超时，驱动约 0.2 秒后重试，随后 Gen1 x1 链路建立，Wi‑Fi 正常 |
+| `of_irq_parse_pci: failed with rc=-22` | 无害，WCN 使用 MSI，见 `WIFI-R4-AUDIT-20261010` |
+| `unisoc-bluetooth` 的 `ConnectionResetError`、`BrokenPipeError` | 已确认的代码缺陷，只影响日志：请求方先断开时，回写和关闭各抛一次异常。守护进程未退出。由 `5de34a1e` 修正 |
+| `iwinfo` 显示 Tx-Power 0 dBm | 驱动没有实现发射功率查询，不代表实际功率 |
+
 相关资料还有[整合结构](FUSION-INTEGRATED.zh-CN.md)、[离线测试和构建依赖](FUSION-DELIVERY.zh-CN.md)及[源码集成记录](FUSION-PR-STATUS.md)。
