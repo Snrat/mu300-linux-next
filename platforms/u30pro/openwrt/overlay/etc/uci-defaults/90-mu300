@@ -13,8 +13,9 @@ lan_ip=$(/opt/mu300/bin/mu300-lan-ip)
 usb_host_ip=${lan_ip%.*}.200
 uci -q batch <<UCI
 set system.@system[0].hostname='mu300'
-set system.@system[0].zonename='Europe/Istanbul'
-set system.@system[0].timezone='<+03>-3'
+set system.@system[0].zonename='Asia/Singapore'
+set system.@system[0].timezone='<+08>-8'
+set luci.main.lang='zh_cn'
 set system.mu300_leds=mu300_leds
 set system.mu300_leds.signal='1'
 set system.mu300_leds.signal_brightness='255'
@@ -95,6 +96,7 @@ if [ -n "$dev" ]; then
 	uci set network.$dev.bridge_empty='1'
 fi
 uci commit system
+uci commit luci
 uci commit network
 uci commit dhcp
 uci commit firewall
