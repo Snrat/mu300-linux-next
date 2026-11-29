@@ -82,7 +82,7 @@ def payload_identity(archive):
     if release.get('profile') != target:
         raise ValueError('Native manifest and release profile disagree')
     kernel = release.get('kernel_release', '')
-    required = '6.18.' if target == 'mu300' else '6.12.'
+    required = '6.18.'
     if not isinstance(kernel, str) or not kernel.startswith(required):
         raise ValueError(f'{target} requires Linux {required[:-1]} on this release line')
     return target, release

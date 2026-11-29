@@ -59,7 +59,7 @@ class UniversalBundle(unittest.TestCase):
         release = {'source_commit': commit, 'source_dirty': False, 'profile': profile,
                    'private_version': VERSION + '-r20261128.fixture',
                    'image_version': f'{profile}-{VERSION}-r20261128.fixture',
-                   'kernel_release': '6.18.54' if profile == 'mu300' else '6.12.94'}
+                   'kernel_release': '6.18.54' if profile == 'mu300' else '6.18.54-u30pro-p1'}
         with ZipFile(path, 'w') as archive:
             archive.writestr('desktop/manifest.json', json.dumps(meta))
             archive.writestr('desktop/release.json', json.dumps(release))
