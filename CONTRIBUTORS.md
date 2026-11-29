@@ -79,6 +79,7 @@ GitHub 的 Contributors 侧栏只统计默认分支上的提交作者，而且�
 | [@tri-dev3](https://github.com/tri-dev3) | tri-dev3、solace | dikeckaan/mu300-linux#81：V50 TF 页面。其中 13 个提交署名 `solace@localhost`，无法关联账号，GitHub 显示为匿名 |
 | [@ly-fv](https://github.com/ly-fv) | SJH | kanoqwq/u30pro_openwrt#2：U30 Pro PD 支持 |
 | [@MakeBlackSheepGreat](https://github.com/MakeBlackSheepGreat) | MakeBlackSheepGreat | kanoqwq/openwrt-tools#7：Android 局域网访问权限 |
+| [@Enceka](https://github.com/Enceka) | Enceka | E5 项目（sprd-linux-devs/e5-linux）的作者：MU300 的 5.4 音频修复和通话音频流程移植自他的提交（本仓库 `6b495e29`、`9fdf546b`、`dcac7c64` 引用 `13b485c` 至 `2c726fc`）；`euicc-progress.py` 的版权人；U30 Air 原厂内核源码的发布者 |
 
 未合入或改写后合入的 PR，以及从其他项目采用的代码，原始提交都以合并父提交的方式记在 `main` 历史中，文件内容不变。各 PR 的处理结果见 [Fusion PR 集成结果](docs/FUSION-PR-STATUS.md)。
 
