@@ -25,7 +25,7 @@ touch "$R/run/mu300/charging-boot"
 "$BIN/mu300-led" boot off
 "$BIN/mu300-led" battery
 logger -t mu300-charge-mode 'charging only; hold power for 1.5 seconds to start OpenWrt'
-"$BIN/mu300-keys" -c -l 1500
+"$BIN/mu300-keys" -c -L -l 1500
 result=$?
 if [ "$result" != 3 ]; then
     # An unavailable input or supply must never trap the device in charging.

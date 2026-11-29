@@ -49,10 +49,10 @@ class ChargeBoot(ShellTest):
             for result in ('0','1','2'):
                 self.assertEqual(self.call(shell,TEST_KEYS=result).returncode,0)
                 calls=self.calls()
-                self.assertIn('keys -c -l 1500',calls)
+                self.assertIn('keys -c -L -l 1500',calls)
                 self.assertLess(calls.index('mu300-led boot off\n'),calls.index('mu300-led battery\n'))
-                self.assertLess(calls.index('mu300-led battery\n'),calls.index('keys -c -l 1500\n'))
-                self.assertGreater(calls.index('mu300-led boot on\n'),calls.index('keys -c -l 1500\n'))
+                self.assertLess(calls.index('mu300-led battery\n'),calls.index('keys -c -L -l 1500\n'))
+                self.assertGreater(calls.index('mu300-led boot on\n'),calls.index('keys -c -L -l 1500\n'))
                 self.assertNotIn('poweroff',calls)
                 self.assertNotIn('AT+',calls)
                 self.assertFalse((self.root/'run/mu300/charging-boot').exists())
