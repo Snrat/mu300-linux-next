@@ -1,0 +1,291 @@
+"""Offline tests for tools/build-extension.py and the recipes (no network, no containers)."""
+import hashlib
+import importlib.util
+import io
+import json
+from pathlib import Path
+import sys
+import tarfile
+import tempfile
+import unittest
+import zipfile
+
+TOP = next(p for p in Path(__file__).resolve().parents if (p / 'installer').is_dir())
+sys.path.insert(0, str(TOP / 'installer'))
+spec = importlib.util.spec_from_file_location('build_extension', TOP / 'tools' / 'build-extension.py')
+be = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(be)
+from backend import extension as extlib  # noqa: E402
+
+IDS = ('passwall2', 'openclash')
+
+
+class Recipes(unittest.TestCase):
+    def test_recipes_validate(self):
+        for ident in IDS:
+            with self.subTest(ident):
+                recipe = be.load_recipe(ident)
+                self.assertEqual(recipe['id'], ident)
+                self.assertEqual(recipe['group'], 'proxy')
+                self.assertEqual(recipe['openwrt'], '25.12.6')
+                self.assertEqual(recipe['arch'], 'aarch64_generic')
+                self.assertEqual(recipe['platforms'], ['ums9620', 'ums9632'])
+                self.assertRegex(be.recipe_version(recipe), r'^[0-9][0-9.]*-[0-9]+$')
+
+    def test_every_source_is_pinned_and_licensed(self):
+        for ident in IDS:
+            for s in be.load_recipe(ident)['sources']:
+                with self.subTest(ident=ident, source=s['name']):
+                    self.assertRegex(s['commit'], r'^[0-9a-f]{40}$')
+                    self.assertTrue(s['url'].startswith('https://github.com/'))
+                    self.assertTrue(s['license'])
+                    if s['license_file'] is None:  # only where upstream really has none, and say so
+                        self.assertIn('license file', s['note'])
+                    else:
+                        self.assertTrue(s['license_file'])
+
+    def test_world_covers_built_packages_that_nothing_depends_on(self):
+        for ident in IDS:
+            recipe = be.load_recipe(ident)
+            top = recipe['sdk']['packages'][0]['outputs'][0]
+            self.assertIn(top, recipe['world'])
+        self.assertIn('xray-core', be.load_recipe('passwall2')['world'])
+        self.assertIn('openclash-core-mihomo', be.load_recipe('openclash')['world'])
+
+    def test_passwall2_pins_agree_with_each_other(self):
+        recipe = be.load_recipe('passwall2')
+        sources = {s['name']: s for s in recipe['sources']}
+        packages = {p['name']: p for p in recipe['sdk']['packages']}
+        for name in ('xray-core', 'geoview'):
+            self.assertEqual(packages[name]['expect']['PKG_HASH'], sources[name]['sha256'])
+        self.assertEqual(sources['chinadns-ng']['sha256'],
+                         '42ddd494200ec6d88b35902927688d316bc23e06e6c08d9e01eb2412196ab845')
+        # a rebuilt xray must outrank the identically versioned official package
+        self.assertGreater(packages['xray-core']['release'], 1)
+        self.assertEqual(packages['luci-app-passwall2']['expect']['PKG_VERSION'], recipe['version']['upstream'])
+
+    def test_openclash_download_is_pinned_once(self):
+        recipe = be.load_recipe('openclash')
+        (download,) = recipe['downloads']
+        source = [s for s in recipe['sources'] if s['name'] == download['source']][0]
+        self.assertEqual(download['sha256'], source['sha256'])
+        self.assertEqual(download['installed_as'], '/etc/openclash/core/clash_meta')
+        makefile = (be.RECIPES / 'openclash' / 'packages' / 'openclash-core-mihomo' / 'Makefile').read_text()
+        for token in ('@VERSION@', '@FILE@', '@URL_DIR@', '@SHA256@'):
+            self.assertIn(token, makefile)
+        self.assertIn('/etc/openclash/core/clash_meta', makefile)
+        self.assertNotIn(download['sha256'], makefile)  # the recipe is the one place that holds it
+
+    def test_stamp_changes_with_recipe_content(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            (d / 'recipe.json').write_text('{}')
+            a = be.recipe_stamp(d)
+            (d / 'recipe.json').write_text('{"x":1}')
+            self.assertNotEqual(a, be.recipe_stamp(d))
+
+    def good(self):
+        return json.loads(json.dumps(be.load_recipe('passwall2')))
+
+    def test_validation_rejects_bad_recipes(self):
+        def mutate(f):
+            r = self.good()
+            f(r)
+            return r
+        cases = {
+            'short commit': lambda r: r['sources'][0].update(commit='abc123'),
+            'http url': lambda r: r['sources'][0].update(url='http://github.com/x/y'),
+            'no license': lambda r: r['sources'][0].pop('license'),
+            'unknown source': lambda r: r['sdk']['packages'][0].update(source='nope'),
+            'wrong openwrt': lambda r: r.update(openwrt='25.12.7'),
+            'wrong arch': lambda r: r.update(arch='x86_64'),
+            'empty world': lambda r: r.update(world=[]),
+            'duplicate world': lambda r: r.update(world=['a', 'a']),
+            'bad id': lambda r: r.update(id='Bad Id'),
+            'bad version': lambda r: r['version'].update(build=0),
+            'path escape': lambda r: r['sdk']['packages'][0].update(path='../x'),
+            'duplicate outputs': lambda r: r['sdk']['packages'][1].update(outputs=['luci-app-passwall2']),
+        }
+        for label, f in cases.items():
+            with self.subTest(label), self.assertRaises(be.BuildError):
+                be.validate_recipe(mutate(f), None)
+
+    def test_unknown_recipe(self):
+        with self.assertRaises(be.BuildError):
+            be.load_recipe('nonexistent')
+
+
+class Packaging(unittest.TestCase):
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.addCleanup(self.td.cleanup)
+        self.dir = Path(self.td.name)
+        self.recipe = be.load_recipe('passwall2')
+        self.apks = []
+        for name in ('luci-app-passwall2-26.11.23-r1.apk', 'xray-core-26.11.9-r100.apk', 'unzip-6.0-r9.apk'):
+            p = self.dir / name
+            p.write_bytes(('payload of ' + name).encode() * 50)
+            self.apks.append(p)
+        self.licenses = {'LICENSES/%s.txt' % s['name']: b'licence text' for s in self.recipe['sources']}
+
+    def test_manifest_fields(self):
+        m = be.build_manifest(self.recipe, self.apks)
+        self.assertEqual(m['format'], 1)
+        self.assertEqual((m['id'], m['group'], m['openwrt'], m['arch']), ('passwall2', 'proxy', '25.12.6', 'aarch64_generic'))
+        self.assertEqual(m['version'], '26.11.23-1')
+        self.assertEqual(m['platforms'], ['ums9620', 'ums9632'])
+        self.assertEqual([p['file'] for p in m['packages']],
+                         sorted('apk/' + p.name for p in self.apks))
+        x = [p for p in m['packages'] if 'xray' in p['file']][0]
+        self.assertEqual(x['sha256'], hashlib.sha256(self.apks[1].read_bytes()).hexdigest())
+        self.assertEqual(x['bytes'], self.apks[1].stat().st_size)
+        self.assertEqual(m['world'], self.recipe['world'])
+        src = {s['name']: s for s in m['sources']}
+        self.assertEqual(src['xray-core']['license'], 'MPL-2.0')
+        self.assertEqual(len(src['xray-core']['commit']), 40)
+
+    def test_written_package_verifies_with_the_installer_library(self):
+        out = self.dir / 'out' / be.package_filename(self.recipe)
+        be.write_package(out, be.build_manifest(self.recipe, self.apks), self.apks, self.licenses)
+        self.assertTrue(out.name.endswith('.fusion-ext.zip'))
+        ext = extlib.load_extension(out)
+        extlib.check_compatibility(ext, '25.12.6', 'aarch64_generic', 'ums9632')
+        self.assertEqual(ext.world[0], 'luci-app-passwall2')
+        self.assertEqual(len(ext.packages), 3)
+        self.assertEqual(len(ext.licenses), len(self.recipe['sources']))
+        self.assertEqual(list((self.dir / 'out').glob('*.part')), [])
+
+    def test_package_is_reproducible(self):
+        a, b = self.dir / 'a.fusion-ext.zip', self.dir / 'b.fusion-ext.zip'
+        for out in (a, b):
+            be.write_package(out, be.build_manifest(self.recipe, self.apks), self.apks, self.licenses)
+        self.assertEqual(a.read_bytes(), b.read_bytes())
+
+    def test_tampered_package_is_rejected(self):
+        out = self.dir / 'x.fusion-ext.zip'
+        be.write_package(out, be.build_manifest(self.recipe, self.apks), self.apks, self.licenses)
+        bad = self.dir / 'bad.fusion-ext.zip'
+        with zipfile.ZipFile(out) as src, zipfile.ZipFile(bad, 'w') as dst:
+            for info in src.infolist():
+                data = src.read(info)
+                if info.filename.endswith('xray-core-26.11.9-r100.apk'):
+                    data = data[:-1] + b'!'
+                dst.writestr(info, data)
+        with self.assertRaises(extlib.ExtensionIntegrityError):
+            extlib.load_extension(bad)
+
+    def test_apk_identity(self):
+        self.assertEqual(be.apk_identity('xray-core-26.11.9-r100.apk'), ('xray-core', '26.11.9-r100'))
+        self.assertEqual(be.apk_identity('luci-i18n-passwall2-zh-cn-26.11.23.apk'),
+                         ('luci-i18n-passwall2-zh-cn', '26.11.23'))
+        self.assertEqual(be.apk_identity('libruby3.4-3.4.13-r1.apk'), ('libruby3.4', '3.4.13-r1'))
+        self.assertEqual(be.apk_identity('v2ray-geoip-202610050438-r1.apk'), ('v2ray-geoip', '202610050438-r1'))
+        with self.assertRaises(be.BuildError):
+            be.apk_identity('nonsense.apk')
+
+
+SIM_OK = """\
+(1/4) Installing libyaml (0.2.5-r2)
+(2/4) Installing lyaml (6.2.7-r2)
+(3/4) Installing xray-core (26.11.9-r100)
+(4/4) Installing luci-app-passwall2 (26.11.23-r1)
+OK: 70.0 MiB in 260 packages
+"""
+
+
+class DependencyCheck(unittest.TestCase):
+    built = {'xray-core': '26.11.9-r100', 'luci-app-passwall2': '26.11.23-r1'}
+
+    def test_parse(self):
+        rows = be.parse_simulation(SIM_OK)
+        self.assertEqual(rows[2], ('Installing', 'xray-core', '26.11.9-r100'))
+        self.assertEqual(len(rows), 4)
+
+    def test_accepts_a_clean_resolution(self):
+        ship = be.check_simulation(be.parse_simulation(SIM_OK), self.built, [])
+        self.assertIn(('lyaml', '6.2.7-r2'), ship)
+        self.assertEqual(len(ship), 4)
+
+    def test_rejects_any_change_to_the_default_image(self):
+        for verb in ('Upgrading', 'Downgrading', 'Purging', 'Reinstalling', 'Replacing'):
+            text = SIM_OK + '(5/5) %s dnsmasq-full (2.93-r2)\n' % verb
+            with self.subTest(verb), self.assertRaises(be.BuildError) as ctx:
+                be.check_simulation(be.parse_simulation(text), self.built, [])
+            self.assertIn('dnsmasq-full', str(ctx.exception))
+
+    def test_rejects_when_a_feed_package_outranks_the_built_one(self):
+        text = SIM_OK.replace('xray-core (26.11.9-r100)', 'xray-core (26.11.9-r1)')
+        with self.assertRaises(be.BuildError) as ctx:
+            be.check_simulation(be.parse_simulation(text), self.built, [])
+        self.assertIn('xray-core', str(ctx.exception))
+
+    def test_rejects_a_built_package_nothing_installs(self):
+        text = '\n'.join(SIM_OK.splitlines()[:3])
+        with self.assertRaises(be.BuildError):
+            be.check_simulation(be.parse_simulation(text), self.built, [])
+
+
+class DefaultRootfs(unittest.TestCase):
+    def make_tar(self, path):
+        files = {
+            './lib/apk/db/installed': b'P:busybox\nV:1\n\n',
+            './etc/apk/world': b'busybox\n',
+            './etc/apk/arch': b'aarch64_generic\n',
+            './etc/apk/keys/openwrt-25.12.pem': b'KEY',
+            './etc/apk/repositories.d/distfeeds.list':
+                b'# comment\nhttps://downloads.openwrt.org/releases/25.12.6/packages/aarch64_generic/base/packages.adb\n',
+            './etc/openwrt_release': b"DISTRIB_RELEASE='25.12.6'\nDISTRIB_ARCH='aarch64_generic'\n",
+            './etc/passwd': b'must not be extracted',
+            './usr/bin/busybox': b'ELF',
+        }
+        with tarfile.open(path, 'w:gz') as t:
+            for name, data in files.items():
+                info = tarfile.TarInfo(name)
+                info.size = len(data)
+                t.addfile(info, io.BytesIO(data))
+
+    def test_reads_only_the_apk_state_from_tar_and_zip(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            tar = d / 'mu300-openwrt.tar.gz'
+            self.make_tar(tar)
+            wrapped = d / 'release.zip'
+            with zipfile.ZipFile(wrapped, 'w') as z:
+                z.write(tar, 'payload/mu300-openwrt.tar.gz')
+            for source in (tar, wrapped):
+                info, digest = be.read_default_apk_db(source, d / 'root')
+                self.assertEqual(info, {'release': '25.12.6', 'arch': 'aarch64_generic'})
+                self.assertTrue((d / 'root/lib/apk/db/installed').is_file())
+                self.assertFalse((d / 'root/etc/passwd').exists())
+                self.assertFalse((d / 'root/usr').exists())
+                self.assertEqual(len(digest), 64)
+                self.assertEqual(be.read_feeds(d / 'root'),
+                                 ['https://downloads.openwrt.org/releases/25.12.6/packages/aarch64_generic/base/packages.adb'])
+
+    def test_missing_apk_database_is_an_error(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            with tarfile.open(d / 'empty.tar.gz', 'w:gz') as t:
+                info = tarfile.TarInfo('./etc/hostname')
+                info.size = 0
+                t.addfile(info, io.BytesIO(b''))
+            with self.assertRaises(be.BuildError):
+                be.read_default_apk_db(d / 'empty.tar.gz', d / 'root')
+
+
+class Layout(unittest.TestCase):
+    def test_container_scripts_exist_and_are_pinned(self):
+        inner = (be.RECIPES / 'build-inner.py').read_text()
+        self.assertIn('cbf3343bc3d6dc6180fc84077b966c13596a79904adaadbfe68409d563b0b596', inner)  # same SDK as block-mount
+        self.assertIn('25.12.6', inner)
+        self.assertTrue((be.RECIPES / 'depcheck.sh').is_file())
+        self.assertTrue((be.RECIPES / 'sdk.Dockerfile').is_file())
+        # a new volume: the existing build volumes stay untouched
+        self.assertEqual(be.SDK_VOLUME, 'fusion-ext-sdk-25.12.6')
+        source = (TOP / 'tools' / 'build-extension.py').read_text()
+        for old in ('mu300-block-sdk-25.12.6', 'e5-openwrt-src-25.12.6'):
+            self.assertNotIn(old, source)
+
+
+if __name__ == '__main__':
+    unittest.main()

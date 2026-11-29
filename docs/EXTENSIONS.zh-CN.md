@@ -62,3 +62,31 @@
 
 - 离线：扩展包构建、清单校验、拒绝不匹配的包、互斥组、默认文本里不出现扩展名（用测试扫描安装器的界面、帮助和翻译）、离线安装到假根目录。
 - 实机：只有 U30 Air / M3。分别验证不选、只选 PassWall2、只选 OpenClash 三种情况；验证保留配置的更新之后扩展仍在。Pro 只做离线测试。
+
+## 构建方法与锁定版本（2026-11-29）
+
+```sh
+python3 tools/build-extension.py passwall2 --workspace WS --output release/extensions --default-rootfs ROOTFS
+python3 tools/build-extension.py openclash --workspace WS --output release/extensions --default-rootfs ROOTFS
+```
+
+- `ROOTFS` 是默认镜像：`mu300-openwrt.tar.gz`、含 `payload/mu300-openwrt.tar.gz` 的发行 ZIP，或已解开的目录。依赖模拟用它的 apk 数据库、密钥和软件源列表，所以必须是要配套的那个镜像。
+- 配方在 `openwrt/extensions/<id>/recipe.json`。容器引擎用 `--container-engine`（默认 `docker`；Linux 主机上可用 `tools/fusion-podman/docker` 并设置 `FUSION_PODMAN`）。SDK 放在新的命名卷 `fusion-ext-sdk-25.12.6`，不改动已有的构建卷。依赖模拟在 aarch64 容器 `u30pro-rootfs:25.12.6` 里跑（x86-64 主机经 qemu binfmt）。
+- 输出：`release/extensions/<id>-<版本>.fusion-ext.zip`。构建中间文件、下载和 apk 索引缓存在 `WS/extensions/`；首次之后加 `--offline` 可只用缓存。
+- 构建依次：按提交取源码 → 在 SDK 里编译 → 对默认镜像 + 官方 25.12.6 源 + 新编译的 APK 模拟 `apk add <world>`（任何对默认镜像已有软件包的升级、降级、替换、删除，以及缺依赖，都使构建失败）→ 收集闭包 → 写 `extension.json` 和 `LICENSES/` → 只用包内 APK 再模拟一次（不联网、不连软件源）→ 用 `installer/backend/extension.py` 校验。
+- 官方源的 APK 由 apk 按已签名索引校验下载；这些单个 APK 本身不带签名，所以构建只记录下载时的 SHA-256，复用缓存时核对。自己编译的 APK 未签名，安装时需要 `--allow-untrusted`（清单签名方案见上文，尚未定）。
+- 离线测试：`python3 tools/tests/test-extension-build.py`、`python3 installer/tests/test_extension.py`。
+
+| 扩展 | 版本 | 上游（锁定提交） | 许可 |
+| --- | --- | --- | --- |
+| PassWall2 | 26.11.23-1 | Openwrt-Passwall/openwrt-passwall2 `8900ebcb`（原 xiaorouji 地址已失效） | GPL-3.0-only |
+| 包配方 | | Openwrt-Passwall/openwrt-passwall-packages `1ad22706` | 无许可文件，按组件 |
+| Xray-core | 26.11.9（源码编译，Go 1.27） | XTLS/Xray-core `676eaf66` | MPL-2.0 |
+| geoview | 0.2.9（源码编译） | snowie2000/geoview `eab57dff` | Apache-2.0（配方声明，上游无许可文件） |
+| tcping | 0.3（源码编译） | Lienol/tcping `db910183` | GPL-2.0-only |
+| chinadns-ng | 2025.08.09（上游预编译二进制，未重编） | zfl9/chinadns-ng `23af4b1b`，SHA-256 `42ddd494…` | AGPL-3.0-only |
+| OpenClash | 0.48.002-1 | vernesong/OpenClash `e553e82e` | GPL-3.0-only |
+| mihomo | 1.19.34（上游发行二进制，未重编） | MetaCubeX/mihomo `0455d0d2`，SHA-256 `daaf78a6…`，装到 `/etc/openclash/core/clash_meta` | GPL-3.0-only |
+
+- PassWall2 不含 sing-box 及可选的 Shadowsocks/Hysteria/Haproxy 组件。两个扩展的 `world` 除应用外，还含上游 Kconfig 在 firewall4 下默认选中的包（`kmod-nft-socket`、`kmod-nft-tproxy`、`luci-compat`、`kmod-inet-diag` 等），因为应用 APK 自己的依赖里没有它们。
+- 内核模块包（`kmod-*`）来自官方源里与基础镜像内核记录一致的版本；运行内核是否内置对应功能不在构建时验证（两套内核配置里 TUN、NFT_TPROXY、NFT_SOCKET 为内置，实机待验）。
