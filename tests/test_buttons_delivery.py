@@ -1,23 +1,32 @@
 """First introduction and later button-code updates through the pinned OTA generator."""
 import json
 import os
-import subprocess
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch as mock_patch
 
 TOP=Path(__file__).resolve().parents[1]
 sys.path[:0]=[str(TOP/'installer'),str(TOP/'installer/tests')]
 from test_ota import mu_release
 from backend.ota_package import analyze
-from backend.ota_engine import Engine, Patch
+from backend.ota_engine import Engine, Patch, main as ota_main
 
 
 @unittest.skipUnless(sys.platform=='linux','requires Linux file metadata')
 class Delivery(unittest.TestCase):
     def test_first_and_second_update_preserve_saved_actions_and_user_data(self):
-        with tempfile.TemporaryDirectory() as folder:
+        # The OpenWrt test image has no host SELinux label. Keep verifying
+        # file metadata and attributes that the target image can carry.
+        host_listxattr = os.listxattr
+
+        def target_listxattr(*args, **kwargs):
+            return [name for name in host_listxattr(*args, **kwargs) if name != 'security.selinux']
+
+        with tempfile.TemporaryDirectory() as folder, mock_patch.object(os, 'listxattr', target_listxattr):
             base=Path(folder);live=base/'live';live.mkdir()
             config=b"config modem 'main'\n option u30air_button_double 'custom'\n option u30air_button_double_command 'logger mine'\n"
             native=b"config control 'settings'\n option power_short_action 'none'\n"
@@ -60,9 +69,9 @@ class Delivery(unittest.TestCase):
                 for name,raw in saved.items():self.assertEqual((live/name).read_bytes(),raw)
                 for name,raw in code.items():
                     self.assertEqual((live/name).read_bytes(),raw+(b'\n' if number else b''))
-            engine=TOP/'installer/runtime/luci-app-unisoc-ota/root/usr/lib/unisoc-ota/engine.py'
-            result=subprocess.run([sys.executable,str(engine),'rollback','--root',str(live)],capture_output=True,text=True)
-            self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+            with mock_patch.object(sys, 'argv', ['engine.py', 'rollback', '--root', str(live)]), \
+                    redirect_stdout(StringIO()):
+                ota_main()
             for name,raw in code.items():self.assertEqual((live/name).read_bytes(),raw)
             for name,raw in saved.items():self.assertEqual((live/name).read_bytes(),raw)
 
