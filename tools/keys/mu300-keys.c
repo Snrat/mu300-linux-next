@@ -63,17 +63,31 @@ static int charge_online(const char *path)
 	return value[0] - '0';
 }
 
-static int charge_event(const char *buf, size_t size)
+/* Type-C sink events (SUBSYSTEM=extcon) only matter when the caller supplied a
+ * sink signal with -a; without it the accepted event set is power_supply only. */
+static int charge_event(const char *buf, size_t size, int extcon)
 {
 	for (size_t i = 0; i < size;) {
 		size_t n = strnlen(buf + i, size - i);
 		if (n == size - i)
 			return 0;
-		if (!strcmp(buf + i, "SUBSYSTEM=power_supply"))
+		if (!strcmp(buf + i, "SUBSYSTEM=power_supply") ||
+		    (extcon && !strcmp(buf + i, "SUBSYSTEM=extcon")))
 			return 1;
 		i += n + 1;
 	}
 	return 0;
+}
+
+/* Power-good can disappear during a PD hard reset with CC still attached.
+ * The caller supplies its native Type-C sink signal; no connector is inferred
+ * from charging status, battery percentage or the PD negotiation state. */
+static int charge_connected(const char *online_path, const char *sink_path)
+{
+	int online = charge_online(online_path);
+	if (online != 0 || !sink_path)
+		return online;
+	return charge_online(sink_path);
 }
 
 /* The normal LED event service has not started during charger-only boot.
@@ -92,7 +106,8 @@ static void charge_led_refresh(void)
 }
 
 static int charge_wait(struct pollfd *keys, int n, int events,
-		       const char *online_path, long long hold, void (*refresh)(void))
+		       const char *online_path, const char *sink_path, long long hold,
+		       void (*refresh)(void))
 {
 	struct pollfd fds[MAXDEV + 1];
 	long long down[MAXDEV] = {0}, unplug = 0;
@@ -109,7 +124,7 @@ static int charge_wait(struct pollfd *keys, int n, int events,
 	for (;;) {
 		long long now = now_ms();
 		if (changed || unplug) {
-			int online = charge_online(online_path);
+			int online = charge_connected(online_path, sink_path);
 			if (online < 0)
 				return 1;
 			if (changed && refresh)
@@ -155,7 +170,7 @@ static int charge_wait(struct pollfd *keys, int n, int events,
 			if (size < 0 && errno != EINTR && errno != EAGAIN)
 				return 1;
 			if (size > 0 && sender.nl_family == AF_NETLINK && !sender.nl_pid &&
-			    charge_event(buf, size))
+			    charge_event(buf, size, sink_path != NULL))
 				changed = 1;
 		}
 		for (int i = 0; i < n; i++) {
@@ -258,11 +273,20 @@ int main(int argc, char **argv)
 	static char reported[MAXKEY + 1];	/* "long" already printed for this press */
 	struct pollfd pfd[MAXDEV + 2];
 	int n = 0, opt, charging = 0, ue = -1, out = -1, npfd;
+	const char *charging_supply = "/sys/class/power_supply/bq256xx-charger/online";
+	const char *charging_sink = NULL;
+	void (*charging_refresh)(void) = NULL;
 	char *list = NULL;
 
-	while ((opt = getopt(argc, argv, "cl:t:u:")) != -1) {
+	while ((opt = getopt(argc, argv, "cLp:a:l:t:u:")) != -1) {
 		if (opt == 'c')
 			charging = 1;
+		else if (opt == 'L')
+			charging_refresh = charge_led_refresh;
+		else if (opt == 'p')
+			charging_supply = optarg;
+		else if (opt == 'a')
+			charging_sink = optarg;
 		else if (opt == 'l')
 			hold = atoll(optarg);
 		else if (opt == 't')
@@ -270,7 +294,7 @@ int main(int argc, char **argv)
 		else if (opt == 'u')
 			list = optarg;
 		else {
-			fprintf(stderr, "usage: mu300-keys [-c] [-l MS] [-t SEC] [-u SUBSYSTEM[,SUBSYSTEM...]]\n");
+			fprintf(stderr, "usage: mu300-keys [-c [-L] [-p SUPPLY_ONLINE] [-a TYPEC_SINK]] [-l MS] [-t SEC] [-u SUBSYSTEM[,SUBSYSTEM...]]\n");
 			return 2;
 		}
 	}
@@ -314,8 +338,8 @@ int main(int argc, char **argv)
 			return 1;
 		int buffer = 256 * 1024;
 		setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &buffer, sizeof(buffer));
-		return charge_wait(pfd, n, fd, "/sys/class/power_supply/bq256xx-charger/online",
-				   hold, charge_led_refresh);
+		return charge_wait(pfd, n, fd, charging_supply, charging_sink, hold,
+				   charging_refresh);
 	}
 	npfd = n;
 	if (nsub) {

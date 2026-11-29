@@ -19,28 +19,29 @@ class ChargerKeys(unittest.TestCase):
         source=cls.path/'test.c'
         source.write_text(r'''
 #include <sys/socket.h>
-#include <linux/netlink.h>
-static ssize_t fixture_recvfrom(int, void *, size_t, int, struct sockaddr *, socklen_t *);
-#define recvfrom fixture_recvfrom
+static ssize_t charger_recvfrom(int,void *,size_t,int,struct sockaddr *,socklen_t *);
+#define recvfrom charger_recvfrom
 #define main keys_program
 #include "mu300-keys.c"
 #undef main
 #undef recvfrom
 #include <signal.h>
 #include <sys/wait.h>
-static ssize_t fixture_recvfrom(int fd, void *buf, size_t size, int flags,
-                               struct sockaddr *addr, socklen_t *len) {
-    ssize_t n=recv(fd,buf,size,flags);
-    if(n>=0 && *len>=sizeof(struct sockaddr_nl)) {
-        struct sockaddr_nl *nl=(void *)addr;
-        memset(nl,0,sizeof(*nl));nl->nl_family=AF_NETLINK;
-        *len=sizeof(*nl);
-    }
+/* Supply sender metadata for local datagram fixtures; no real netlink events. */
+static ssize_t charger_recvfrom(int fd,void *buf,size_t size,int flags,struct sockaddr *sender,socklen_t *length){
+    ssize_t n=recvfrom(fd,buf,size,flags,NULL,NULL);
+    if(n>0&&((char *)buf)[0]=='L'){errno=ENOBUFS;return -1;}
+    if(n>0){struct sockaddr_nl *s=(struct sockaddr_nl *)sender;s->nl_family=AF_NETLINK;s->nl_pid=((char *)buf)[0]=='U'?123:0;*length=sizeof(*s);}
     return n;
 }
-static void value(const char *path, const char *text) {
-    FILE *f=fopen(path,"w");if(!f) _exit(9);
-    fputs(text,f);if(fclose(f)) _exit(9);
+static const char *status_path;
+static void refresh(void){
+    FILE *f=fopen(status_path,"r");char state[32];
+    if(!f||!fgets(state,sizeof(state),f))_exit(9);
+    fclose(f);fputs(state,stdout);fflush(stdout);
+}
+static void value(const char *path,const char *text){
+    FILE *f=fopen(path,"w");if(!f)_exit(9);fputs(text,f);fclose(f);
 }
 static void key(int fd, int code, int value) {
     struct input_event e={.type=EV_KEY,.code=code,.value=value};
@@ -48,13 +49,35 @@ static void key(int fd, int code, int value) {
 }
 int main(int argc, char **argv) {
     char event[]="change@/devices/test\0SUBSYSTEM=power_supply\0ONLINE=0\0";
-    if(!charge_event(event,sizeof(event)) || charge_event("SUBSYSTEM=power_supply",22) ||
-       charge_event("SUBSYSTEM=usb\0",14)) return 9;
-    int p[2],events[2];if(pipe(p) || socketpair(AF_UNIX,SOCK_DGRAM,0,events)) return 9;
+    if(!charge_event(event,sizeof(event),0) || charge_event("SUBSYSTEM=power_supply",22,0) ||
+       charge_event("SUBSYSTEM=usb\0",14,0)) return 9;
+    char typec[]="change\/devices/typec\0SUBSYSTEM=extcon\0";
+    if(charge_event(typec,sizeof(typec),0) || !charge_event(typec,sizeof(typec),1)) return 9;
+    int p[2];if(pipe(p)) return 9;
+    int supplies[2];if(socketpair(AF_UNIX,SOCK_DGRAM,0,supplies))return 9;
+    int events=!strcmp(argv[2],"events")||!strcmp(argv[2],"lost");
+    const char *sink=!events&&argc>3?argv[3]:NULL;
+    if(events)status_path=argv[3];
     pid_t child=fork();if(child<0) return 9;
     if(!child) {
         usleep(20000);
-        if(!strcmp(argv[2],"short")) {
+        if(events){
+            char usb[]="K@/devices/test\0SUBSYSTEM=usb\0";
+            char forged[]="U@/devices/test\0SUBSYSTEM=power_supply\0";
+            char supply[]="K@/devices/test\0SUBSYSTEM=power_supply\0";
+            value(argv[3],"Full\n");
+            send(supplies[1],usb,sizeof(usb),0);usleep(30000);
+            send(supplies[1],forged,sizeof(forged),0);usleep(30000);
+            if(!strcmp(argv[2],"lost"))supply[0]='L';
+            send(supplies[1],supply,sizeof(supply),0);usleep(30000);
+            supply[0]='K';value(argv[3],"Discharging\n");value(argv[1],"0\n");
+            send(supplies[1],supply,sizeof(supply),0);
+        } else if(!strcmp(argv[2],"extcon-ignored")) {
+            char change[]="change\/devices/typec\0SUBSYSTEM=extcon\0";
+            value(argv[1],"0\n");
+            if(send(supplies[1],change,sizeof(change),0)<0) _exit(9);
+            usleep(900000);key(p[1],KEY_POWER,1);
+        } else if(!strcmp(argv[2],"short")) {
             key(p[1],KEY_POWER,1);usleep(20000);key(p[1],KEY_POWER,0);
             usleep(140000);key(p[1],KEY_POWER,1);
         } else if(!strcmp(argv[2],"other")) {
@@ -65,13 +88,13 @@ int main(int argc, char **argv) {
             key(p[1],KEY_POWER,1);
         } else if(!strcmp(argv[2],"detach")) {
             usleep(200000);value(argv[1],"0\n");value(argv[3],"0\n");
-            char change[]="change@/devices/typec\0SUBSYSTEM=extcon\0";
-            if(send(events[1],change,sizeof(change),0)<0) _exit(9);
+            char change[]="change\/devices/typec\0SUBSYSTEM=extcon\0";
+            if(send(supplies[1],change,sizeof(change),0)<0) _exit(9);
         }
         sleep(3);_exit(0);
     }
     struct pollfd fd={.fd=p[0],.events=POLLIN};
-    int result=charge_wait(&fd,1,events[0],argv[1],argc>3?argv[3]:NULL,80);
+    int result=charge_wait(&fd,1,supplies[0],argv[1],sink,80,events?refresh:NULL);
     kill(child,SIGTERM);waitpid(child,NULL,0);close(p[0]);close(p[1]);
     return result;
 }
@@ -104,6 +127,15 @@ int main(int argc, char **argv) {
         self.assertEqual(code,3);self.assertGreaterEqual(elapsed,.49)
         self.assertEqual(self.wait('invalid\n','idle')[0],1)
 
+    def test_full_supply_event_refreshes_without_polling_or_non_kernel_events(self):
+        for mode in ('events', 'lost'):
+            online=self.path/'online';online.write_text('1\n')
+            status=self.path/'status';status.write_text('Charging\n')
+            r=subprocess.run([str(self.binary),str(online),mode,str(status)],
+                             capture_output=True,text=True,timeout=2)
+            self.assertEqual(r.returncode,3,r.stderr)
+            self.assertEqual(r.stdout.splitlines(),['Charging','Full','Discharging'])
+
     def test_pd_power_good_gap_keeps_gate_until_long_power(self):
         code,elapsed=self.wait('0\n','pd-recover','1\n')
         self.assertEqual(code,0)
@@ -123,3 +155,10 @@ int main(int argc, char **argv) {
     def test_confirmed_unplug_and_bad_typec_signal(self):
         self.assertEqual(self.wait('0\n','idle','0\n')[0],3)
         self.assertEqual(self.wait('0\n','idle','invalid\n')[0],1)
+
+    def test_extcon_events_are_ignored_without_typec_sink_option(self):
+        # Without -a (no sink path) the extcon uevent must not wake the wait, so the
+        # unplug written before it is never re-read and the long press ends the wait.
+        code,elapsed=self.wait('1\n','extcon-ignored')
+        self.assertEqual(code,0)
+        self.assertGreater(elapsed,.85)
