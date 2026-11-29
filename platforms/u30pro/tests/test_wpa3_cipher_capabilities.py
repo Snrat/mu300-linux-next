@@ -12,6 +12,25 @@ import unittest
 TOP = Path(__file__).resolve().parents[1]
 BASE = os.environ.get('WPA3_CIPHER_BASE')
 IMAGE = os.environ.get('WPA3_CIPHER_IMAGE')
+PATCH = runpy.run_path(str(TOP/'openwrt/patch-hostapd-sae.py'))['patch_cipher_capabilities']
+
+
+class UpstreamCipherCapabilities(unittest.TestCase):
+    def test_25126_retains_upstream_check_on_clean_and_retried_builds(self):
+        files = {
+            'ap.uc': '\tiface.parse_encryption(config, data.config, phy_features);\n',
+            'iface.uc': 'export function parse_encryption(config, dev_config, phy_features) {\n'
+                        '\tif (config.gcmp256 && phy_features?.cipher_gcmp256)\n}\n',
+            'hostapd.uc': '\tphy_features.cipher_gcmp256 = WLAN_CIPHER_SUITE_GCMP_256 in (phy.cipher_suites ?? []);\n',
+        }
+        for legacy in ('', '\tphy_features.cipher_suites = phy.cipher_suites ?? [];\n'):
+            with self.subTest(retry=bool(legacy)), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                for name, source in files.items():
+                    (root/name).write_text((legacy if name == 'hostapd.uc' else '') + source)
+                PATCH(root)
+                PATCH(root)
+                self.assertEqual({name: (root/name).read_text() for name in files}, files)
 
 
 @unittest.skipUnless(BASE and IMAGE and shutil.which('docker'),
@@ -23,7 +42,7 @@ class CipherCapabilities(unittest.TestCase):
         for name in ('iface.uc', 'ap.uc', 'hostapd.uc'):
             shutil.copyfile(Path(BASE)/('before-'+name), self.root/name)
         self.original = (self.root/'iface.uc').read_text()
-        self.patch = runpy.run_path(str(TOP/'openwrt/patch-hostapd-sae.py'))['patch_cipher_capabilities']
+        self.patch = PATCH
         self.patch(self.root)
         self.patched = (self.root/'iface.uc').read_text()
         self.ccmp = [0x000fac01, 0x000fac05, 0x000fac02, 0x000fac04, 0x000fac06, 0x00147201]

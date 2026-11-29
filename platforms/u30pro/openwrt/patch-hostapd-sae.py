@@ -121,20 +121,36 @@ def patch_wifi(root):
             '\tconfig.uapsd_advertisement_enabled = 0; // Shared hotspot policy.\n')
     insert_import(path, "import * as iface from 'wifi.iface';\n",
                   "import { configure as unisoc_sae_config } from 'wifi.unisoc-sae';")
-    replace(path, '\tiface_auth_type(config);',
+    replace(path, '\tiface_auth_type(config, data.config.band);',
             "\tunisoc_sae_config(config, fs.realpath(`/sys/class/ieee80211/${data.phy}/device/driver/module`));\n"
             "\tif (config.unisoc_sae)\n\t\tappend('unisoc_sae', config.unisoc_sae);\n"
-            '\tiface_auth_type(config);')
+            '\tiface_auth_type(config, data.config.band);')
     (ucode / 'unisoc-sae.uc').write_bytes(
         Path(__file__).with_name('hostapd-unisoc.uc').read_bytes())
 
 
 def patch_cipher_capabilities(root):
     root = Path(root)
+    hostapd = root / 'hostapd.uc'
+    ap = (root / 'ap.uc').read_text(encoding='utf-8')
+    iface = (root / 'iface.uc').read_text(encoding='utf-8')
+    hostapd_text = hostapd.read_text(encoding='utf-8')
+    # OpenWrt 25.12.6 passes phy_features and already checks GCMP-256.
+    if 'export function parse_encryption(config, dev_config, phy_features) {' in iface:
+        if ('iface.parse_encryption(config, data.config, phy_features);' not in ap or
+                'if (config.gcmp256 && phy_features?.cipher_gcmp256)' not in iface or
+                'phy_features.cipher_gcmp256 = WLAN_CIPHER_SUITE_GCMP_256 in (phy.cipher_suites ?? []);'
+                not in hostapd_text):
+            raise ValueError('Incomplete upstream GCMP-256 capability checks in ' + str(root))
+        # An earlier failed build could have inserted this unused legacy field.
+        legacy = '\tphy_features.cipher_suites = phy.cipher_suites ?? [];\n'
+        if legacy in hostapd_text:
+            hostapd.write_text(hostapd_text.replace(legacy, ''), encoding='utf-8')
+        return
     # HE/EHT describes PHY operation, not hardware cipher support. Reuse the
     # wiphy dump already obtained for this radio instead of advertising GCMP-256
     # solely because Wi-Fi 6/7 is enabled. Explicit user ciphers stay unchanged.
-    replace(root / 'hostapd.uc',
+    replace(hostapd,
             '\tphy_features.ftm_responder = device_extended_features(phy.extended_features, NL80211_EXT_FEATURE_ENABLE_FTM_RESPONDER);\n',
             '\tphy_features.cipher_suites = phy.cipher_suites ?? [];\n'
             '\tphy_features.ftm_responder = device_extended_features(phy.extended_features, NL80211_EXT_FEATURE_ENABLE_FTM_RESPONDER);\n')
