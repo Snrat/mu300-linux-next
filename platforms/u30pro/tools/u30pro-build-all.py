@@ -180,6 +180,8 @@ def main():
         raise ValueError('Prepared root belongs to a different OpenWrt base')
     if state['step'] == 'base-extracted':
         package['dependencies']()
+    # A retained root installed from another package list stops here, before the kernel build.
+    package['check_dependencies']()
     compiler['static_tools'](layout, work, args.jobs)
     compiler['development_libraries'](layout, work, args.jobs)
     if not args.compile_only:

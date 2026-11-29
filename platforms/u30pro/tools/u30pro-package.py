@@ -45,6 +45,10 @@ PACKAGES = ('dnsmasq-full', 'wireguard-tools', 'luci-proto-wireguard', 'luci', '
             'ucode-mod-nl80211', 'e2fsprogs', 'resize2fs', 'f2fs-tools',
             'f2fsck', 'losetup', 'blkid', 'i2c-tools', 'gpiod-tools',
             'bluez-daemon', 'bluez-utils', 'bluez-utils-extra', 'dbus','python3-cryptography','python3-zeroconf')
+# The prepared root is retained: later builds only reapply the sources, so dependencies() records what it installed
+# from, and every reuse compares that record with the current inputs. A root prepared before 44ba4868 added WireGuard
+# to PACKAGES was reused by later builds, and the U30 Pro and F50 Pro images shipped without it.
+DEPENDENCIES = 'dependencies.json'
 
 
 def digest(path):
@@ -167,7 +171,47 @@ def dependencies():
                     ROOT_IMAGE, '-ec',
                     'export IPKG_INSTROOT=/target; root=/target; . /target/lib/functions.sh; '
                     'for f in /target/lib/apk/packages/*.rusers; do [ ! -f "$f" ] || add_group_and_user "$f"; done'], check=True)
+    (STAGE / DEPENDENCIES).write_text(json.dumps(dependency_inputs(), indent=1) + '\n')
     (STAGE / 'state.json').write_text(json.dumps({'base': BASE_SHA, 'step': 'dependencies-installed'}))
+
+
+def dependency_inputs():
+    """What dependencies() installs from: the official base, the image that runs apk and the package list."""
+    return {'base': BASE_SHA, 'root_image': ROOT_IMAGE, 'packages': list(PACKAGES)}
+
+
+def check_dependencies():
+    """Stop when the prepared root was installed from other dependency inputs. Rebuilding it stays explicit."""
+    owned()
+    try:
+        recorded = json.loads((STAGE / DEPENDENCIES).read_text())
+    except (FileNotFoundError, ValueError):
+        recorded = None
+    current = dependency_inputs()
+    if recorded == current:
+        return
+    if not isinstance(recorded, dict):
+        why = 'it has no readable record of them'
+    else:
+        before = recorded.get('packages') if isinstance(recorded.get('packages'), list) else []
+        added = [p for p in current['packages'] if p not in before]
+        removed = [p for p in before if p not in current['packages']]
+        why = '; '.join(part for part in (
+            'packages added: ' + ' '.join(added) if added else '',
+            'packages removed: ' + ' '.join(removed) if removed else '',
+            'root image ' + str(recorded.get('root_image')) + ' -> ' + current['root_image']
+            if recorded.get('root_image') != current['root_image'] else '',
+            'different OpenWrt base' if recorded.get('base') != current['base'] else '',
+        ) if part) or 'package order changed'
+    raise ValueError('Prepared root was installed from other dependency inputs (' + why + '). Rebuild it in the '
+                     'runner with tools/u30pro-package.py rebuild-root, then build again')
+
+
+def missing_packages(root):
+    """PACKAGES entries that ROOT lacks: (not installed, not in its world)."""
+    installed = set(re.findall(r'^P:(.+)$', (Path(root) / 'lib/apk/db/installed').read_text(), re.M))
+    world = {re.split(r'[<>=~]', item, maxsplit=1)[0] for item in (Path(root) / 'etc/apk/world').read_text().split()}
+    return [p for p in PACKAGES if p not in installed], [p for p in PACKAGES if p not in world]
 
 
 def copy_tree(source, target):
@@ -209,6 +253,7 @@ def sources(refresh=False):
     if state['step'] in ('root-ready', 'packaged'):
         if (ROOT/'etc/mu300/platform').read_text().strip()!='u30pro':
             raise ValueError('Retained root is not the registered U30 Pro profile')
+    check_dependencies()
     runpy.run_path(str(TOP/'openwrt/stage-lpac.py'))['install'](ROOT, LAYOUT['lpac_apks'], ROOT_IMAGE)
     runpy.run_path(str(TOP/'openwrt/stage-wifi.py'))['install'](ROOT, LAYOUT['wifi_apks'], ROOT_IMAGE)
     # The prepared root belongs to this workspace, not to the previous ZIP's
@@ -569,6 +614,7 @@ def package():
     state = json.loads((STAGE/'state.json').read_text())
     if state.get('base') != BASE_SHA or state['step'] not in ('root-ready', 'packaged'):
         raise ValueError('Root is not finalized')
+    check_dependencies()
     report = verified_kernel()
     release = runpy.run_path(str(TOP/'tools/release-identity.py'))['identify'](TOP,MODEL['id'],report['version'],openwrt=INPUTS['openwrt'])
     if state['step'] == 'packaged' and state.get('source_fingerprint') != release['source_fingerprint']:

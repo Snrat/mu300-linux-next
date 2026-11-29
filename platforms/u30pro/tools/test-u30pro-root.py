@@ -175,9 +175,20 @@ def incoming_checks():
     print('PASS: real NR0 owner -> ubus -> both scoped CLCC queues -> forwarding/screen snapshots; no hardware')
 
 
+def package_checks():
+    """Every listed package is installed and requested: the kernel and overlay checks never read the APK database,
+    and a reused root shipped without the WireGuard packages that had been added to the list."""
+    package=runpy.run_path(str(TOP/'tools/u30pro-package.py'))
+    missing,unrequested=package['missing_packages'](ROOT)
+    assert not missing,'Prepared root lacks listed packages: '+' '.join(missing)
+    assert not unrequested,'Listed packages are not in the prepared root world: '+' '.join(unrequested)
+    print(f"All {len(package['PACKAGES'])} listed packages are installed and in world")
+
+
 def main(include_modem=True):
     if os.environ.get('U30PRO_BUILD_LOCKED')!='1':raise ValueError('Use build-release.py run')
     kernel_checks()
+    package_checks()
     wifi_checks()
     flow=runpy.run_path(str(TOP/'tools/stage-flow-offload.py'))
     assert flow['FIXED'] in (ROOT/'usr/share/ucode/fw4.uc').read_text(), 'Stale fw4 topology discovery in prepared root'

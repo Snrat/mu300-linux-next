@@ -3,6 +3,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import tempfile
 import unittest
 import zipfile
@@ -36,6 +37,7 @@ class RetainedRoot(unittest.TestCase):
                       'release': str(self.work/'deleted-checkout/old.zip'),
                       'sha256': '0'*64}
         self.save()
+        self.record(package.dependency_inputs())
         for name, value in [('WORK', self.work), ('STAGE', self.stage), ('ROOT', self.root)]:
             patcher = mock.patch.object(package, name, value)
             patcher.start()
@@ -63,6 +65,77 @@ class RetainedRoot(unittest.TestCase):
 
     def save(self):
         (self.stage/'state.json').write_text(json.dumps(self.state))
+
+    def record(self, inputs):
+        (self.stage/package.DEPENDENCIES).write_text(json.dumps(inputs))
+
+    def test_root_without_a_dependency_record_stops_before_copy(self):
+        # A root prepared before dependencies were recorded (the one that missed WireGuard).
+        (self.stage/package.DEPENDENCIES).unlink()
+        for refresh in (False, True):
+            with self.subTest(refresh=refresh), self.assertRaisesRegex(ValueError, 'no readable record.*rebuild-root'):
+                package.sources(refresh=refresh)
+        self.copy.assert_not_called()
+        self.lpac_install.assert_not_called()
+
+    def test_changed_dependency_inputs_stop_before_copy(self):
+        listed = package.dependency_inputs()
+        older = [p for p in listed['packages'] if p not in ('wireguard-tools', 'luci-proto-wireguard')]
+        cases = [
+            (dict(listed, packages=older), 'packages added: wireguard-tools luci-proto-wireguard'),
+            (dict(listed, packages=listed['packages'] + ['retired-package']), 'packages removed: retired-package'),
+            (dict(listed, root_image='localhost/other-root:1'), 'root image localhost/other-root:1 -> '),
+            (dict(listed, base='0'*64), 'different OpenWrt base'),
+            (dict(listed, packages=list(reversed(listed['packages']))), 'package order changed'),
+        ]
+        for inputs, reason in cases:
+            self.record(inputs)
+            with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, re.escape(reason)):
+                package.sources()
+        (self.stage/package.DEPENDENCIES).write_text('{not json')
+        with self.assertRaisesRegex(ValueError, 'no readable record'):
+            package.sources()
+        self.copy.assert_not_called()
+
+    def test_package_stops_on_stale_dependencies_before_the_kernel_check(self):
+        (self.stage/package.DEPENDENCIES).unlink()
+        with mock.patch.object(package, 'verified_kernel') as kernel:
+            with self.assertRaisesRegex(ValueError, 'rebuild-root'):
+                package.package()
+        kernel.assert_not_called()
+
+    def test_dependencies_record_their_inputs_only_after_the_install(self):
+        (self.stage/package.DEPENDENCIES).unlink()
+        db = self.root/'lib/apk/db/installed'
+        db.parent.mkdir(parents=True)
+        db.write_text('P:dnsmasq-full\nV:2.91-r1\n\n')
+        failed = package.subprocess.CalledProcessError(1, ['apk', 'add'])
+        with mock.patch.object(package.subprocess, 'run', side_effect=[mock.Mock(), failed]):
+            with self.assertRaises(package.subprocess.CalledProcessError):
+                package.dependencies()
+        self.assertFalse((self.stage/package.DEPENDENCIES).exists())
+        with mock.patch.object(package.subprocess, 'run') as run:
+            package.dependencies()
+        self.assertIn('wireguard-tools', run.call_args_list[1].args[0])
+        self.assertEqual(json.loads((self.stage/package.DEPENDENCIES).read_text()), package.dependency_inputs())
+        self.assertEqual(json.loads((self.stage/'state.json').read_text())['step'], 'dependencies-installed')
+        package.check_dependencies()
+
+    def test_missing_packages_reads_the_database_and_the_world(self):
+        db = self.root/'lib/apk/db/installed'
+        db.parent.mkdir(parents=True)
+        listed = list(package.PACKAGES)
+        installed = [p for p in listed if p != 'wireguard-tools']
+        db.write_text(''.join('P:%s\nV:1-r1\n\n' % p for p in installed))
+        world = self.root/'etc/apk/world'
+        world.parent.mkdir(parents=True)
+        # world items may carry a version or checksum constraint
+        world.write_text('\n'.join(p + ('><Q1abc=' if p == 'bash' else '=1-r1' if p == 'curl' else '')
+                                   for p in listed if p != 'luci-proto-wireguard') + '\n')
+        self.assertEqual(package.missing_packages(self.root), (['wireguard-tools'], ['luci-proto-wireguard']))
+        db.write_text(''.join('P:%s\nV:1-r1\n\n' % p for p in listed))
+        world.write_text('\n'.join(listed) + '\n')
+        self.assertEqual(package.missing_packages(self.root), ([], []))
 
     def test_explicit_root_rebuild_keeps_source_object_and_release_inputs(self):
         base=self.work/'cache/base.tar.gz';base.parent.mkdir();base.write_bytes(b'verified fixture')
