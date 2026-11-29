@@ -2,6 +2,7 @@
 """Select and prepare the matching installer in an extracted Fusion bundle."""
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -171,6 +172,14 @@ def adb_program(explicit, *, portable=False):
     return adb
 
 
+def host_requirements():
+    """The Python installer builds the boot image's LZ4 ramdisk on this computer."""
+    if importlib.util.find_spec('lz4') is None:
+        raise ValueError('this Python needs the lz4 module to build the boot image; run: '
+                         f'"{sys.executable}" -m pip install --user lz4 paramiko'
+                         ' / 安装需要 Python 的 lz4 模块来构建启动镜像，请先运行上面的命令')
+
+
 def launch(output, adb, serial, *, portable=False):
     if portable:
         command = [sys.executable, str(output / 'OpenWrt-Installer.py'), '--adb', adb, '--serial', serial]
@@ -202,6 +211,8 @@ def main(argv=None):
         output = prepare(path, opts.output or HERE / f'Fusion-{target}-installer')
         print(f'Selected {target}; verified installer: {output}', flush=True)
         if not opts.extract_only:
+            if portable:
+                host_requirements()
             return launch(output, adb, serial, portable=portable)
     except (KeyError, ValueError, OSError, zipfile.BadZipFile, subprocess.SubprocessError) as error:
         parser.exit(1, f'Fusion installer: {error}\n')
