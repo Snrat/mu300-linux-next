@@ -12,8 +12,22 @@ if [ -n "${MU300_VENDOR_STAGE:-}" ]; then
     manifest=$MU300_VENDOR_STAGE.sha256
     [ "$(sha256sum "$manifest" | cut -d ' ' -f1)" = "${MU300_VENDOR_SHA:?}" ]
     (cd "$MU300_VENDOR_STAGE" && sha256sum -c "$manifest" >/dev/null)
+    # Merge the staged entries, never the stage directory itself: the stage is
+    # private (0700) and cp -a "$STAGE/." gave the rootfs root that mode, so no
+    # service running as its own user (ubusd) could reach /lib and procd stopped
+    # before init. A staged directory others cannot search would close the
+    # rootfs directory it merges into in the same way.
+    closed=$(find "$MU300_VENDOR_STAGE"/* -type d ! -perm -0001 | head -n 1)
+    [ -z "$closed" ] || {
+        if [ "${MU300_INSTALL_LANG:-en}" = zh ]; then
+            echo "设备文件暂存目录不可访问：${closed#"$MU300_VENDOR_STAGE"/}" >&2
+        else
+            echo "staged vendor directory is not searchable: ${closed#"$MU300_VENDOR_STAGE"/}" >&2
+        fi
+        exit 1
+    }
     mkdir -p "$R"
-    cp -a "$MU300_VENDOR_STAGE/." "$R/"
+    for entry in "$MU300_VENDOR_STAGE"/*; do cp -a "$entry" "$R/"; done
     (cd "$R" && sha256sum -c "$manifest" >/dev/null)
     have_stage=1
 fi
