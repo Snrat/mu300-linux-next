@@ -52,7 +52,9 @@ def run_cli(argv=None):
         result=Outcome('failure',str(exc).strip() or type(exc).__name__);code=1
     except SystemExit as exc:
         code=exc.code if isinstance(exc.code,int) else 1
-        if code:result=Outcome('failure','Invalid arguments / 命令行参数无效。')
+        # argparse exits with a number after printing its own message; a helper's sys.exit('text') says why.
+        if isinstance(exc.code,str) and exc.code.strip():result=Outcome('failure',exc.code.strip())
+        elif code:result=Outcome('failure','Invalid arguments / 命令行参数无效。')
     if result is not None:display_outcome(result,time.monotonic()-started)
     interactive=sys.stdin is not None and sys.stdin.isatty()
     if '--no-pause' not in argv and ('--pause' in argv or interactive):
@@ -377,10 +379,10 @@ class Android:
             return self.call(*args, **kwargs)
         return binary.pull_binary(transfer,self.shell,command,destination,expected_size)
 
-    def read(self,command):
+    def read(self,command,expected_size=None):
         with tempfile.TemporaryDirectory() as temp:
             local=Path(temp)/'read.bin'
-            self.download(command,local)
+            self.download(command,local,expected_size)
             return local.read_bytes()
 
     def run(self,body,effect=None):

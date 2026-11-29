@@ -49,7 +49,7 @@ def settings(product):
                     long='none' if product in ('f50pro', 'u30pro', 'v50') else 'default',
                     double='wifi-band' if product == 'u30air' else 'none', double_command='',
                     short_command='', long_command='', power_short='default', power_command='',
-                    power_double='none', power_double_command='')
+                    power_double='data-switch' if product == 'u30air' else 'none', power_double_command='')
     fixed = ('short', 'short_command', 'power_short', 'power_command')
     return {name: defaults[name] if name in fixed else read_setting(key, defaults[name])
             for name, key in keys(product).items()}
@@ -187,7 +187,8 @@ def main():
         if action == 'default' and product == 'v50':
             action = 'none'
         if action == 'default' and kind == 'double':
-            action = 'wifi-band' if product == 'u30air' and button == 'function' else 'none'
+            # U30 Air: the function key switches the Wi-Fi band, the power key the data SIM.
+            action = {'function': 'wifi-band', 'power': 'data-switch'}[button] if product == 'u30air' else 'none'
         if action in ('default', 'page-next'):
             return 3  # explicit default, never an error fallback
         if action == 'none':

@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import runpy
 import shutil
+import stat
 import struct
 import subprocess
 import tarfile
@@ -82,6 +83,7 @@ class Android:
             return str(64 << 20)
         if command.startswith('set -eu; umask'):
             self.events.append('vendor-preflight')
+            self.preflight = command
             if self.profile != 'mu300' and self.broken:
                 raise ValueError('AIC8800 input missing')
             return 'a'*64 + '  vendor.sha256'
@@ -99,15 +101,20 @@ class Android:
             return 'f'*64+'  image'
         raise AssertionError(command)
 
-    def read(self, command):
+    def read(self, command, expected_size=None):
+        # The desktop reader refuses unsized reads above 16 MiB, so every payload read states its size.
         if command.startswith('cat /dev/block/by-name/boot_'):
             self.events.append('stock-boot')
-            return bytes(STOCK)
-        if command.endswith('.xml'):
-            return self.xml
-        if command.endswith('/vendor.tar'):
-            return self.vendor
-        raise AssertionError(command)
+            data = bytes(STOCK)
+        elif command.endswith('.xml'):
+            data = self.xml
+        elif command.endswith('/vendor.tar'):
+            data = self.vendor
+        else:
+            raise AssertionError(command)
+        if expected_size != len(data):
+            raise AssertionError(f'{command}: read of {len(data)} bytes stated {expected_size}')
+        return data
 
     def push(self, path, name):
         if not Path(path).is_file():
@@ -276,6 +283,52 @@ class GenericDevice(unittest.TestCase):
                                  'openwrt'], env=env, capture_output=True)
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(failed.exists())
+
+    def test_private_vendor_stage_keeps_rootfs_directory_modes(self):
+        # R0.1 on a U30 Air: the 0700 stage gave its mode to the installed /, /lib and /opt, so
+        # ubusd (user ubus) could not load the C library and procd never left its ubus state.
+        target = self.run_reinstall('mu300')
+        stage = self.root/'stage'
+        stage.mkdir(mode=0o700)
+        (stage/'mu300-vendor-from-device.sh').write_text(
+            'mkdir -p "$1/lib/firmware" "$1/opt/mu300/android/linkerconfig"\n'
+            'printf wcn > "$1/lib/firmware/wcnmodem.bin"\n'
+            ': > "$1/opt/mu300/android/linkerconfig/ld.config.txt"\n'
+            'printf %s "$TMPDIR" > "$1/../tmpdir"\n')
+        result = subprocess.run(['sh', '-c', target.preflight.replace(Android.p, str(stage))],
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(stat.S_IMODE((stage/'vendor').stat().st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE((stage/'vendor/lib').stat().st_mode), 0o755)
+        self.assertEqual(stat.S_IMODE((stage/'vendor/opt/mu300/android/linkerconfig/ld.config.txt').stat().st_mode),
+                         0o644)
+        # the subset tar is written in a private directory, which is gone afterwards
+        self.assertEqual((stage/'tmpdir').read_text(), str(stage/'vendor-tmp'))
+        self.assertFalse((stage/'vendor-tmp').exists())
+        env = {**os.environ, 'MU300_VENDOR_STAGE': str(stage/'vendor'),
+               'MU300_VENDOR_SHA': hashlib.sha256((stage/'vendor.sha256').read_bytes()).hexdigest()}
+        for top, platform in ((TOP, 'mu300'), (PRO, 'u30pro')):
+            with self.subTest(platform=platform):
+                rootfs = self.root/('rootfs-'+platform)
+                (rootfs/'lib/firmware').mkdir(parents=True)
+                (rootfs/'opt').mkdir()
+                for path in (rootfs, rootfs/'lib', rootfs/'lib/firmware', rootfs/'opt'):
+                    path.chmod(0o755)
+                result = subprocess.run(['sh', str(top/'tools/mu300-vendor-from-device.sh'), str(rootfs), 'openwrt'],
+                                        env={**env, 'MU300_PLATFORM': platform}, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual((rootfs/'lib/firmware/wcnmodem.bin').read_bytes(), b'wcn')
+                for path in (rootfs, rootfs/'lib', rootfs/'lib/firmware', rootfs/'opt', rootfs/'opt/mu300',
+                             rootfs/'opt/mu300/android'):
+                    self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o755, path)
+        # A staged directory others cannot search is refused before the rootfs is touched.
+        (stage/'vendor/lib').chmod(0o700)
+        rootfs = self.root/'rootfs-refused'
+        result = subprocess.run(['sh', str(TOP/'tools/mu300-vendor-from-device.sh'), str(rootfs), 'openwrt'],
+                                env=env, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('staged vendor directory is not searchable: lib', result.stderr)
+        self.assertFalse(rootfs.exists())
 
     def test_release_audit_rejects_early_boot_android_or_board_blobs(self):
         audit = runpy.run_path(str(BACKEND/'boot_payload.py'))['audit_public_rootfs']

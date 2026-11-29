@@ -49,7 +49,7 @@ function t(s){var lang=M.uiLanguage();return lang==='zh'?s:(words[s]||[s,s])[lan
 // those paths rather than saving a different action on the user's behalf.
 function defaultAction(model,key){
  if(model==='u30pro')return key==='short'?'下一页':key==='power_short'?'唤醒／熄灭屏幕':'无动作';
- if(model==='u30air')return key==='short'||key==='power_short'?'唤醒指示灯':key==='long'?'切换 Wi-Fi 开关':key==='double'?'切换 Wi-Fi 频段':'无动作';
+ if(model==='u30air')return key==='short'||key==='power_short'?'唤醒指示灯':key==='long'?'切换 Wi-Fi 开关':key==='double'?'切换 Wi-Fi 频段':key==='power_double'?'切换上网卡':'无动作';
  return '无动作';
 }
 function replyError(reply){

@@ -302,7 +302,8 @@ function button_double_enabled(code) {
     let model = button_model(), kind = code == KEY_POWER ? 'power_double' : 'double';
     let action = c.get('unisoc_modem', 'main', model + '_button_' + kind);
     c.unload('unisoc_modem');
-    if (action == null || action == 'default') return model == 'u30air' && code != KEY_POWER;
+    // U30 Air defaults: function double switches the Wi-Fi band, power double the data SIM.
+    if (action == null || action == 'default') return model == 'u30air';
     return action != 'none';
 }
 let button_clicks = {};

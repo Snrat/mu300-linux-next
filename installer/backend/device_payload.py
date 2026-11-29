@@ -75,7 +75,7 @@ def prepare(root, android, manifest, payload_file):
     part = '/dev/block/by-name/boot_' + android.slot
     if android.shell('blockdev --getsize64 ' + part).strip() != str(64 << 20):
         raise ValueError('Unsupported size of target stock boot')
-    template = android.read('cat ' + part)
+    template = android.read('cat ' + part, expected_size=64 << 20)
     if len(template) != 64 << 20 or template[44:55] == b'loglevel=5\0':
         raise ValueError('Active Android slot has no verified stock boot template')
     identity = {'stock_sha256': hashlib.sha256(template).hexdigest(),
@@ -96,9 +96,14 @@ def prepare(root, android, manifest, payload_file):
     android.push(payload_file(root, VENDOR_SCRIPT), VENDOR_SCRIPT)
     stage = shlex.quote(android.p)
     prepared = 'set -eu; umask 077; stage='+stage+'; '
-    prepared += 'mkdir "$stage/vendor"; chmod 700 "$stage/vendor"; '
-    prepared += ('MU300_PLATFORM='+platform+' MU300_VENDOR_PRECHECK=1 TMPDIR="$stage" '
-                 'MU300_PAYLOAD_DIR="$stage" sh "$stage/'+VENDOR_SCRIPT+'" "$stage/vendor" openwrt; ')
+    prepared += 'mkdir "$stage/vendor" "$stage/vendor-tmp"; chmod 700 "$stage/vendor" "$stage/vendor-tmp"; '
+    # The 0700 stage directories are the private boundary. The tree inside is
+    # merged into the rootfs as it is, so it is built with the umask of a direct
+    # installation: under 077 its lib/ and opt/ were 0700 and closed /lib to
+    # every service that does not run as root.
+    prepared += ('(umask 022; MU300_PLATFORM='+platform+' MU300_VENDOR_PRECHECK=1 TMPDIR="$stage/vendor-tmp" '
+                 'MU300_PAYLOAD_DIR="$stage" sh "$stage/'+VENDOR_SCRIPT+'" "$stage/vendor" openwrt); '
+                 'rmdir "$stage/vendor-tmp"; ')
     prepared += ('(cd "$stage/vendor" && find . -type f -exec sha256sum {} +) > "$stage/vendor.sha256"; '
                  'test -s "$stage/vendor.sha256"; ')
     if platform == 'mu300':
@@ -115,7 +120,7 @@ def prepare(root, android, manifest, payload_file):
             size = int(android.shell('stat -c %s '+source).strip())
             if not 0 < size <= 1 << 20:
                 raise ValueError('Target modem XML is missing or oversized: ' + name)
-            content = android.read('cat '+source)
+            content = android.read('cat '+source, expected_size=size)
             try:
                 if len(content) != size:
                     raise ValueError('Incomplete target modem XML: ' + name)
@@ -127,7 +132,7 @@ def prepare(root, android, manifest, payload_file):
         size = int(android.shell('stat -c %s ' + source).strip())
         if not 0 < size < 192 << 20:
             raise ValueError('Target vendor archive is missing or oversized')
-        data = android.read('cat ' + source)
+        data = android.read('cat ' + source, expected_size=size)
         if len(data) != size:
             raise ValueError('Incomplete target vendor archive')
         directories, entries = checked_archive(data)
