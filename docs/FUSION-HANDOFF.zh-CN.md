@@ -73,13 +73,15 @@ sudo python3 tools/fusion-build.py build --workspace "$fusion_workspace" --conta
 
 ## U30 Air 实机基线（R0）
 
-| 项 | R0.1 |
-| --- | --- |
-| 源码 | `15477a42`，安装器 `24fd42f6` |
-| 外层 ZIP | `MU300-fusion-0.1.0-preview.4-universal-portable.zip`，SHA-256 `6e8bab230df73e9872938dc951161b58eb175e167b32826e00753ef781f11083` |
-| 机型 | U30 Air，UMS9620，Android 13 `U30AirV1.0.0B33`，Android 在 a 槽，Linux 在 b 槽 |
-| 安装 | Windows 便携版命令行，经无线 ADB（5555）。独立内置分区，用 GPT 中原旧 OpenWrt 占用的 4.00 GiB 未分配空间，不缩小、不格式化 userdata |
-| 结果 | 安装和校验成功，首次启动停在 procd 的 ubus 阶段，见下 |
+| 项 | R0.1 | R0.2 |
+| --- | --- | --- |
+| 源码 | `15477a42`，安装器 `24fd42f6` | `2d9405be`，安装器 `7de7a41e` |
+| 外层 ZIP SHA-256 | `6e8bab230df73e9872938dc951161b58eb175e167b32826e00753ef781f11083` | `c0089e0bb21b4aec647e52301691e199328205a656aec8775f473d52969891b7` |
+| 机型 | U30 Air，UMS9620，Android 13 `U30AirV1.0.0B33`，Android 在 a 槽，Linux 在 b 槽 | 同左 |
+| 安装 | Windows 便携版命令行，经无线 ADB（5555）。独立内置分区，用 GPT 中原旧 OpenWrt 占用的 4.00 GiB 未分配空间，不缩小、不格式化 userdata | 同一设备、同一包入口，选“重装独立分区”，只清空已有的 4.00 GiB OpenWrt 分区 |
+| 结果 | 安装和校验成功，首次启动停在 procd 的 ubus 阶段，见下 | 安装和校验成功。写入后从 Android 核对：`/`、`/lib`、`/opt` 及厂商目录为 755，`/run` 为空。首次启动 24 s 开放 SSH，首启检查全部通过，见下 |
+
+外层 ZIP 文件名均为 `MU300-fusion-0.1.0-preview.4-universal-portable.zip`。
 
 ### R0.1 首次启动停止
 
@@ -109,6 +111,20 @@ sudo python3 tools/fusion-build.py build --workspace "$fusion_workspace" --conta
 | 回退 | 首次启动未确认成功时，强制断电后的下一次开机回到 Android |
 | LED | 接 USB 供电时常亮，电源灯、5G 数据灯和 5 GHz Wi‑Fi 灯亮。这是设计行为：外部供电时保持显示，拔电后按 `LED_TIMEOUT`（U30 Air 默认 60 秒）熄灭，按键唤醒。用户确认实物常亮 |
 | 按键 | 功能键双击切 Wi‑Fi 频段，长按为默认动作（开关热点），电源键双击无动作。可在设备管理中把任一可配置动作设为切上网卡（`data-switch`） |
+
+### R0.2 首次启动检查
+
+| 项 | 结果 |
+| --- | --- |
+| 系统 | Linux 6.18.54，OpenWrt 25.12.6，镜像 `mu300-fusion-0.1.0-preview.4-r20261129.122626-g2d9405be-sd89655fa` |
+| 启动 | ubusd 运行，uci-defaults 全部完成；未运行的服务与 R0.1 相同，均为一次性服务 |
+| 默认值 | 时区 Asia/Singapore，LuCI `zh_cn`，LAN `192.168.77.1`，Wi‑Fi 国家 CN，WPA2，热点名称和密码从 Android 导入；主机名仍为 `mu300` |
+| 蜂窝 | AT 代理 6 个就绪。新安装默认卡 1；经 `data_sim_set` 切到卡 2 后 9 s 拨号成功，外网 ping 与 DNS 正常 |
+| 按键 | 电源键双击设为切上网卡，实测两个方向均可切换，从按下到新卡拨号成功约 30 s。双击窗口为 250 ms，按慢会被当成两次单击 |
+| 电池、NFC | 100% Full；NFC 已启用 |
+| 启动确认 | 开机 1 分钟内完成，b 槽重新设为 6 次尝试 |
+| 手动切回 Android | 在 OpenWrt 执行 `mu300-next-boot android` 后重启，33 s 内 Android 从 a 槽启动完成，无线 ADB 可用（在手工恢复权限的 R0.1 上验证，R0.2 使用同一脚本） |
+| 自动回退 | R0.1 首次启动未确认成功时，强制断电后的下一次开机回到 Android。默认 Linux 模式下连续 5 次失败后回退的路径未实测，需要在启动过程中连续断电 |
 
 ### R0.1 启动日志中的报错
 
