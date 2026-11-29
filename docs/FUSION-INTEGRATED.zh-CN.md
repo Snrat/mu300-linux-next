@@ -47,4 +47,4 @@ python3 tools/fusion-build.py bundle \
 
 ## 提交与 PR
 
-[逐条集成清单](FUSION-PR-STATUS.md)记录所有 30 个开放 PR 的原始 SHA 和处理结果。完整原始代码随 `mu300-fusion-pr/*` 来源标签保留，直接合入的提交也是本分支祖先。按平台改写的部分单列提交并保留作者署名。合并结果还需要完整组包以及不同机型的实机验收。
+[逐条集成清单](FUSION-PR-STATUS.md)记录所有 30 个开放 PR 的原始 SHA 和处理结果。直接合入的提交是本分支祖先；其余 14 个开放 PR 的原始 head，连同已改写合入的 dikeckaan/mu300-linux#398，以 ours 策略合并为父提交，文件树不变，作者名单见 [CONTRIBUTORS.md](../CONTRIBUTORS.md)。按平台改写的部分单列提交并保留作者署名。合并结果还需要完整组包以及不同机型的实机验收。
