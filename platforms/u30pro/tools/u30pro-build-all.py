@@ -1,15 +1,30 @@
 #!/usr/bin/env python3
 """Canonical clone-to-ZIP pipeline, always under build-release.py's lock."""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
 import runpy
 import shutil
+import stat
 import subprocess
 import sys
+import time
 
 TOP = Path(__file__).resolve().parents[1]
+# The release checks of a compiled root. They read the Pro sources, the
+# installer and the prepared root; with all of those unchanged they are not
+# run again (a receipt per input fingerprint and product, U30PRO_FORCE_TESTS=1
+# reruns them).
+TEST_STEPS = (('sh', 'tools/test-u30pro-native.sh'),
+              ('python', 'tools/test-u30pro-root.py'),
+              ('python', 'tests/u30pro_boot_adapter.py'))
+# Written by package() for each release: they carry the build's version, so
+# they differ between builds without any input change. The compile-time checks
+# do not read them.
+RELEASE_FILES = frozenset(('etc/mu300/release.json', 'etc/mu300/image-version',
+                           'etc/unisoc-ota/current.json'))
 
 
 def load(name):
@@ -19,6 +34,68 @@ def load(name):
 def call(*args):
     print('Build step: '+' '.join(map(str, args)), flush=True)
     subprocess.run(list(map(str, args)), cwd=TOP, check=True)
+
+
+def root_manifest(root):
+    """Digest of every entry's path, type, mode, owner and content (not times)."""
+    total = hashlib.sha256()
+    root = Path(root)
+    for directory, dirs, files in os.walk(root):
+        dirs.sort()
+        for name in sorted(dirs + files):
+            path = Path(directory)/name
+            rel = path.relative_to(root).as_posix()
+            if rel in RELEASE_FILES:
+                continue
+            info = os.lstat(path)
+            total.update(f'{rel}\0{info.st_mode:o}\0{info.st_uid}:{info.st_gid}\0'.encode())
+            if stat.S_ISLNK(info.st_mode):
+                total.update(os.readlink(path).encode())
+            elif stat.S_ISREG(info.st_mode):
+                with open(path, 'rb') as stream:
+                    total.update(hashlib.file_digest(stream, 'sha256').digest())
+            total.update(b'\n')
+    return total.hexdigest()
+
+
+def git(*args):
+    return subprocess.check_output(['git', '-c', 'safe.directory=*', *args], text=True).strip()
+
+
+def test_inputs(package):
+    """What the checks read, or None while the Pro sources have uncommitted changes."""
+    if git('-C', str(TOP), 'status', '--porcelain', '--untracked-files=no', '--', '.'):
+        return None
+    return {'steps': [' '.join(step) for step in TEST_STEPS],
+            'sources': git('-C', str(TOP), 'rev-parse', 'HEAD:./'),
+            'installer': git('-C', str(TOP/'installer'), 'rev-parse', 'HEAD^{tree}'),
+            'product': package['MODEL']['id'],
+            'kernel_image': package['digest'](package['KERNEL']/'arch/arm64/boot/Image'),
+            'root': root_manifest(package['ROOT'])}
+
+
+def release_checks(run, inputs, receipts, force=False):
+    """Run TEST_STEPS unless a receipt records these inputs as passed; record a pass."""
+    key = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest() if inputs else None
+    receipt = receipts/(key+'.json') if key else None
+    if receipt and receipt.is_file() and not force:
+        passed = json.loads(receipt.read_text())
+        if passed.get('inputs') == inputs:
+            print(f"Release checks skipped: inputs unchanged since {passed['passed_at']} "
+                  f"(receipt {key[:12]}; U30PRO_FORCE_TESTS=1 reruns them)", flush=True)
+            return False
+    reason = ('forced by U30PRO_FORCE_TESTS' if force else 'uncommitted Pro sources' if not inputs
+              else 'no passed run for these inputs')
+    print('Release checks run: '+reason, flush=True)
+    for program, script in TEST_STEPS:
+        run(sys.executable if program == 'python' else program, TOP/script)
+    if receipt:
+        receipts.mkdir(parents=True, exist_ok=True)
+        pending = receipt.with_suffix('.tmp')
+        pending.write_text(json.dumps({'inputs': inputs, 'key': key,
+                                       'passed_at': time.strftime('%Y-%m-%dT%H:%M:%S%z')}, indent=2)+'\n')
+        pending.replace(receipt)
+    return True
 
 
 def root_image(work, layout):
@@ -113,9 +190,8 @@ def main():
     call(sys.executable, TOP/'tools/u30pro-runtime.py')
     package['sources']()
     package['finish']()
-    call('sh', TOP/'tools/test-u30pro-native.sh')
-    call(sys.executable, TOP/'tools/test-u30pro-root.py')
-    call(sys.executable, TOP/'tests/u30pro_boot_adapter.py')
+    release_checks(call, test_inputs(package), work/'state/u30pro-release-checks',
+                   force=os.environ.get('U30PRO_FORCE_TESTS') == '1')
     wrapped = package['STAGE']/'Image.wrapped'
     if wrapped.exists():
         proof = json.loads(wrapped.with_suffix('.manifest.json').read_text())
