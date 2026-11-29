@@ -1,21 +1,23 @@
 """First/subsequent actual differential updates and rollback preserve settings."""
+from contextlib import redirect_stdout
 import hashlib
 import io
 import json
 import os
 import runpy
 from pathlib import Path
-import subprocess
 import sys
 import tarfile
 import tempfile
 import unittest
+from unittest.mock import patch as mock_patch
+from helpers import openwrt_test_metadata
 
 TOP=Path(__file__).resolve().parents[1]
 sys.path[:0]=[str(TOP/'installer'),str(TOP/'installer/tests')]
 from test_ota import mu_release
 from backend.ota_package import analyze
-from backend.ota_engine import Engine, Patch
+from backend.ota_engine import Engine, Patch, main as ota_main
 
 FILES={
  'etc/init.d/u30pro-charge-mode':'devices/u30pro/overlay/etc/init.d/u30pro-charge-mode',
@@ -68,7 +70,7 @@ class ChargeDelivery(unittest.TestCase):
                'etc/config/mu300-charge':b'user charge thresholds, pause and auto start',
                'etc/config/u30pro_native_control':b'user screen wallpaper and lock',
                'etc/mu300/default-boot':b'linux\n','root/user.txt':b'keep'}
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory() as directory, openwrt_test_metadata():
             base=Path(directory);live=base/'live'
             for name,data in dict(old,**saved).items():
                 p=live/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(data)
@@ -84,9 +86,9 @@ class ChargeDelivery(unittest.TestCase):
                     self.assertTrue(link.is_symlink());self.assertEqual(os.readlink(link),'../init.d/u30pro-charge-mode')
                     for name,data in saved.items():self.assertEqual((live/name).read_bytes(),data)
                     if not roundtrip:
-                        rollback=TOP/'installer/runtime/luci-app-unisoc-ota/root/usr/lib/unisoc-ota/engine.py'
-                        p=subprocess.run([sys.executable,str(rollback),'rollback','--root',str(live)],capture_output=True,text=True)
-                        self.assertEqual(p.returncode,0,p.stdout+p.stderr)
+                        with mock_patch.object(sys, 'argv', ['engine.py', 'rollback', '--root', str(live)]), \
+                                redirect_stdout(io.StringIO()):
+                            ota_main()
                         for name,data in original.items():self.assertEqual((live/name).read_bytes(),data)
                         for name,data in saved.items():self.assertEqual((live/name).read_bytes(),data)
 

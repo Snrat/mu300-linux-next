@@ -20,6 +20,18 @@ UCODE_MODULES = TOP / 'openwrt/luci-app-mu300/root/usr/share/ucode'
 UCODE_BASE_MODULES = TOP / 'rootfs/overlay/usr/share/ucode'
 
 
+def openwrt_test_metadata():
+    """Model an OpenWrt filesystem while retaining ordinary xattr checks."""
+    from unittest.mock import patch
+
+    host_listxattr = os.listxattr
+
+    def target_listxattr(*args, **kwargs):
+        return [name for name in host_listxattr(*args, **kwargs) if name != 'security.selinux']
+
+    return patch.object(os, 'listxattr', target_listxattr)
+
+
 def ucode_paths():
     return ['-L', f'{UCODE_STUBS}/*.uc', '-L', f'{UCODE_MODULES}/*.uc',
             '-L', f'{UCODE_BASE_MODULES}/*.uc']
