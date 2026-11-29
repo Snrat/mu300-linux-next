@@ -96,9 +96,14 @@ def prepare(root, android, manifest, payload_file):
     android.push(payload_file(root, VENDOR_SCRIPT), VENDOR_SCRIPT)
     stage = shlex.quote(android.p)
     prepared = 'set -eu; umask 077; stage='+stage+'; '
-    prepared += 'mkdir "$stage/vendor"; chmod 700 "$stage/vendor"; '
-    prepared += ('MU300_PLATFORM='+platform+' MU300_VENDOR_PRECHECK=1 TMPDIR="$stage" '
-                 'MU300_PAYLOAD_DIR="$stage" sh "$stage/'+VENDOR_SCRIPT+'" "$stage/vendor" openwrt; ')
+    prepared += 'mkdir "$stage/vendor" "$stage/vendor-tmp"; chmod 700 "$stage/vendor" "$stage/vendor-tmp"; '
+    # The 0700 stage directories are the private boundary. The tree inside is
+    # merged into the rootfs as it is, so it is built with the umask of a direct
+    # installation: under 077 its lib/ and opt/ were 0700 and closed /lib to
+    # every service that does not run as root.
+    prepared += ('(umask 022; MU300_PLATFORM='+platform+' MU300_VENDOR_PRECHECK=1 TMPDIR="$stage/vendor-tmp" '
+                 'MU300_PAYLOAD_DIR="$stage" sh "$stage/'+VENDOR_SCRIPT+'" "$stage/vendor" openwrt); '
+                 'rmdir "$stage/vendor-tmp"; ')
     prepared += ('(cd "$stage/vendor" && find . -type f -exec sha256sum {} +) > "$stage/vendor.sha256"; '
                  'test -s "$stage/vendor.sha256"; ')
     if platform == 'mu300':
