@@ -136,6 +136,22 @@ class Loading(unittest.TestCase):
         with self.assertRaises(ExtensionFormatError):
             ext_mod.load_extension(path)
 
+    def test_only_stored_and_deflated_members(self):
+        # OpenWrt's mu300-ext unpacks with busybox unzip; a package it cannot read is refused at import already
+        for method, accepted in ((zipfile.ZIP_STORED, True), (zipfile.ZIP_DEFLATED, True),
+                                 (zipfile.ZIP_BZIP2, False), (zipfile.ZIP_LZMA, False)):
+            with self.subTest(method=method):
+                path = self.dir / ('method-%d.fusion-ext.zip' % method)
+                with zipfile.ZipFile(path, 'w') as z:
+                    z.writestr('extension.json', json.dumps(manifest()))
+                    z.writestr('apk/alpha-1.0-r1.apk', APK)
+                    z.writestr('LICENSES/alpha.txt', b'MIT', compress_type=method)
+                if accepted:
+                    ext_mod.load_extension(path)
+                else:
+                    with self.assertRaisesRegex(ExtensionFormatError, 'Unsupported compression.*LICENSES/alpha.txt'):
+                        ext_mod.load_extension(path)
+
     def test_duplicate_member_rejected(self):
         path = self.dir / 'dup.fusion-ext.zip'
         with zipfile.ZipFile(path, 'w') as z:

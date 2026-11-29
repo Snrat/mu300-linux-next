@@ -203,6 +203,10 @@ def _validate_members(archive):
                      stat.S_ISFIFO(mode) or stat.S_ISSOCK(mode)):
             _fail(ExtensionFormatError, 'Special file in the package: %s' % name,
                   '扩展包内有符号链接或设备文件: %s' % name, path=name)
+        # OpenWrt's mu300-ext unpacks with busybox unzip: stored and deflated members only (what the builder writes)
+        if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+            _fail(ExtensionFormatError, 'Unsupported compression in the package: %s' % name,
+                  '扩展包内的压缩方式不受支持: %s' % name, path=name)
         if info.is_dir():
             if not (key == LICENSE_DIR.rstrip('/') or key.startswith(LICENSE_DIR)):
                 _fail(ExtensionFormatError, 'Unexpected directory in the package: %s' % name,
