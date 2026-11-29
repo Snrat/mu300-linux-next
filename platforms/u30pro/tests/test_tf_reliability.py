@@ -146,7 +146,7 @@ class PayloadManifest(unittest.TestCase):
             (stage / 'mu300-openwrt.tar.gz').symlink_to(rootfs)
             (stage / 'boot-linux.img').write_bytes(b'test-boot')
             shutil.copy(TOOLS / 'android-bootchain.sh', stage / 'android-bootchain.sh')
-            shutil.copy(TOOLS.parent / 'android/magisk/mu300-linux-switch/bootchain.sh', stage / 'bootchain.sh')
+            shutil.copy(TOOLS / 'android-bootchain.sh', stage / 'bootchain.sh')
             r = subprocess.run(['python3', str(TOOLS / 'tf-payload-manifest.py'), tmp],
                                capture_output=True, text=True, timeout=30)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)

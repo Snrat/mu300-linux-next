@@ -22,7 +22,7 @@ Local builds and packaging: [workspace and release workflow](docs/LOCAL-BUILD.zh
 Maintainer notes: [stock behavior and new-device adaptation checklist](docs/NEW-DEVICE-STOCK-ADAPTATION.zh-CN.md),
 [U30 Air charge/power/recovery evidence](docs/U30AIR-STOCK-CHARGE-20261016.zh-CN.md).
 
-Windows desktop installer: extract the complete release package and run root `OpenWrt-Installer.exe`. Device selection, persistent recovery and the two-stage Android reset flow share the existing backend. Python/CLI and Magisk entries remain available. See the bilingual [user guide](installer/GUIDE.md), [build instructions](installer/README.md), and [verification/screenshots](installer/VERIFICATION.md). Multiple ADB devices can be selected in the GUI or interactive CLI, or explicitly bound with `--serial SERIAL`.
+Windows desktop installer: extract the complete release package and run root `OpenWrt-Installer.exe`. Device selection, persistent recovery and the two-stage Android reset flow share the existing backend. Python/CLI entries remain available (the ZIP can no longer be flashed from Magisk). See the bilingual [user guide](installer/GUIDE.md), [build instructions](installer/README.md), and [verification/screenshots](installer/VERIFICATION.md). Multiple ADB devices can be selected in the GUI or interactive CLI, or explicitly bound with `--serial SERIAL`.
 
 
 U30 Air mainline updates now include both charger variants, corrected fuel-gauge persistence,
@@ -48,7 +48,7 @@ Think of it as a Raspberry Pi that already has a 5G modem, a Wi-Fi access point 
 
 OpenWrt TF ZIPs can also be extracted and used with the [desktop installer](desktop/README.md):
 TF deployment, userdata images, independent internal partitions and SSH updates.
-The original Magisk TF installation remains unchanged.
+The Magisk TF installation was retired; use the TF method of the desktop installer.
 Desktop independent-partition installation checks GPT free ranges first. If the
 chosen size fits, it adds `mu300root` there and preserves Android userdata,
 including encrypted userdata. Only insufficient contiguous space requires a
@@ -239,15 +239,17 @@ copied from Android.
 | Switch between OpenWrt and Ubuntu | `sudo mu300-os openwrt` / `sudo mu300-os ubuntu` |
 | Failed boots in a row before it falls back to Android (1-6, default 5) | `sudo mu300-next-boot attempts N` |
 | Go back to Android | `sudo mu300-next-boot android`, then `sudo reboot` |
-| Return to Linux from Android | `su -c mu300-linux` on the device (see below), or `boot/android-boot-linux.sh boot-linux-slotb.img` from a computer |
+| Return to Linux from Android | `su -c /data/adb/mu300/mu300-linux` on the device (see below), or `boot/android-boot-linux.sh boot-linux-slotb.img` from a computer |
 | Send all traffic through a VPN | see below |
 
 ### Starting Linux from Android without a computer
 
-`android/magisk/build.sh` builds a small Magisk module. Once it is installed, the Magisk app gets an **Action**
-button that reboots the device into Linux, and `su -c mu300-linux` does the same from a terminal
-(`su -c 'mu300-linux status'` just shows which system is on which slot). It writes only the same 32 bytes of
-`misc` that the installer does. See [android/magisk/README.md](android/magisk/README.md).
+After an installation, the installer leaves a root command on the device: `su -c /data/adb/mu300/mu300-linux`
+reboots the device into Linux (`su -c '/data/adb/mu300/mu300-linux status'` just shows which system is on which
+slot, `--dry-run` writes nothing). It is a plain script, not a Magisk module, so Magisk, KernelSU and APatch can all
+run it. It writes only the same 32 bytes of `misc` that the installer does; its source is
+`tools/android-linux-switch.sh`. The UFI-TOOLS panel plugin `android/ufi-tools/mu300-system-switch.js` does the same
+from a web page. See [docs/ANDROID-LINUX-SWITCH.zh-CN.md](docs/ANDROID-LINUX-SWITCH.zh-CN.md).
 
 ### VPN
 
@@ -301,8 +303,8 @@ On OpenWrt, as root: `wget -O /opt/mu300/bin/mu300-update https://github.com/dik
 and then `mu300-update apply`. Reboot afterwards to start the new system and kernel.
 
 **Back in Android after an update?** With the older boot images a single crash or reset of Linux (the update could
-cause one, see above) makes the device fall back to Android and stay there. Start Linux again with the Linux button
-of the Magisk module or `su -c mu300-linux`, then update as above. If Linux does not start any more, the boot image
+cause one, see above) makes the device fall back to Android and stay there. Start Linux again with
+`su -c /data/adb/mu300/mu300-linux` (or the UFI-TOOLS plugin), then update as above. If Linux does not start any more, the boot image
 did not survive: run the installer again from a computer and choose `update` - it writes a fresh boot image and
 keeps your settings and data.
 

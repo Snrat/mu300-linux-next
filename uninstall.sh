@@ -200,7 +200,7 @@ fi
 rm -rf "$GPTW"
 
 # the on-device switch would point at a boot_b that is Android again
-say "Removing the on-device switch (Magisk module)"
-sh "$TOP/tools/install-magisk-module.sh" --remove || true
+say "Removing the on-device switch (/data/adb/mu300, and the Magisk module of earlier releases)"
+sh "$TOP/tools/install-linux-switch.sh" --remove || true
 
 say "Done. The device boots stock Android; reboot it once to check."

@@ -66,7 +66,7 @@ unset MU300_DEPLOY_ROOT
     shutil.copyfile(TOP/'installer/backend/gpt.py', dest/'gpt.py')
     shutil.copyfile(TOP/'rootfs/overlay/opt/mu300/lib/storage.sh', dest/'storage-lib.sh')
     shutil.copyfile(TOP/'rootfs/overlay/opt/mu300/lib/storage.sh', assets/'storage-lib.sh')
-    shutil.copyfile(TOP/'android/magisk/mu300-linux-switch/bootchain.sh', dest/'bootchain.sh')
+    shutil.copyfile(TOP/'tools/android-bootchain.sh', dest/'bootchain.sh')
     for p in (TOP/'desktop/boot').iterdir():
         if p.is_file(): shutil.copyfile(p, assets/p.name)
     shutil.copyfile(TOP/'devices/u30pro/init' if (TOP/'devices/u30pro/profile.json').is_file() else TOP/'boot/init', assets/'original-init')
@@ -83,7 +83,7 @@ unset MU300_DEPLOY_ROOT
     shutil.copyfile(TOP/'desktop/START-HERE.md',stage/'START-HERE.md')
     shutil.copyfile(TOP/'desktop/installer.py',stage/'OpenWrt-Installer.py')
     extras=stage/'extras/android';extras.mkdir(parents=True,exist_ok=True)
-    shutil.copyfile(TOP/'android/magisk/webui-plugins/mu300-system-switch.js',extras/'openwrt-system-switch-plugin.js')
+    shutil.copyfile(TOP/'android/ufi-tools/mu300-system-switch.js',extras/'openwrt-system-switch-plugin.js')
     # Python source runs from the archive root, so resolve its support files there.
     portable = os.environ.get('OPENWRT_GUI_OPTIONAL') == '1'
     if not portable and exe and not Path(exe).is_dir():
