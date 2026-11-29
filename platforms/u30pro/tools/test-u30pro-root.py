@@ -301,6 +301,8 @@ def main(include_modem=True):
         'usr/libexec/unisoc-modem/action':'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/action',
         'usr/share/ucode/mu300/dash.uc':'openwrt/luci-app-mu300/root/usr/share/ucode/mu300/dash.uc',
         'www/luci-static/resources/view/mu300/cpu.js':'openwrt/luci-app-mu300/htdocs/luci-static/resources/view/mu300/cpu.js',
+        'opt/mu300/bin/mu300-ext':'openwrt/overlay/opt/mu300/bin/mu300-ext',
+        'etc/init.d/mu300-extensions':'openwrt/overlay/etc/init.d/mu300-extensions',
     }
     # Every native adapter and its menu/catalog files must reach the root too.
     overlay=TOP/'devices/u30pro/overlay'
@@ -330,7 +332,7 @@ def main(include_modem=True):
         '/usr/share/ucode/mu300/dash.uc','/usr/libexec/unisoc-modem/charge.uc',
         '/opt/mu300/bin/wifi-client','/usr/share/ucode/mu300/wifi-native.uc',
         '/usr/share/u30pro/wallpaper.uc',
-        '/usr/libexec/unisoc-modem/cpu-voltage.uc']
+        '/usr/libexec/unisoc-modem/cpu-voltage.uc','/opt/mu300/bin/mu300-ext']
     for script in scripts:
         first=(ROOT/script.lstrip('/')).read_bytes().split(b'\n',1)[0]
         if first.startswith(b'#!'):assert b'\r' not in first,script+' has a Windows shebang'
@@ -388,6 +390,8 @@ def main(include_modem=True):
         assert active==MODEL['battery'], 'Wrong battery service policy: '+name
     assert not (ROOT/'etc/rc.d/S95u30pro-panel').is_symlink()
     assert (ROOT/'etc/rc.d/S08mu300-cpu-driver').is_symlink()
+    assert (ROOT/'etc/rc.d/S99mu300-extensions').is_symlink()
+    assert os.access(ROOT/'opt/mu300/bin/mu300-ext', os.X_OK)
     assert (ROOT/'etc/rc.d/S95u30pro-nfc').is_symlink()
     assert (ROOT/'usr/share/u30pro/ui-plugins/nfc.plugin').is_file()
     import hashlib

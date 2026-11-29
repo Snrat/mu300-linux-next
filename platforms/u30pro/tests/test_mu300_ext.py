@@ -458,6 +458,22 @@ class Delivery(unittest.TestCase):
             modes = {line.split()[3]: line.split()[0] for line in git.stdout.splitlines()}
             self.assertEqual(set(modes.values()), {'100755'}, modes)
 
+    def test_u30pro_product_image_ships_it_too(self):
+        # The U30 Pro / F50 Pro root is assembled by tools/u30pro-package.py, not by build-rootfs.sh.
+        for base in (TOP, TOP / 'platforms/u30pro'):
+            package = base / 'tools/u30pro-package.py'
+            if not package.is_file():
+                continue
+            text = package.read_text(encoding='utf-8')
+            self.assertIn("copy_tree(TOP / 'openwrt/overlay', ROOT)", text)
+            self.assertIn("'mu300-user-packages','mu300-extensions'", text)
+            self.assertIn("if 'unzip' not in applets:raise ValueError", text)
+            check = (base / 'tools/test-u30pro-root.py').read_text(encoding='utf-8')
+            self.assertIn("'opt/mu300/bin/mu300-ext':'openwrt/overlay/opt/mu300/bin/mu300-ext'", check)
+            self.assertIn("'etc/init.d/mu300-extensions':'openwrt/overlay/etc/init.d/mu300-extensions'", check)
+            self.assertIn("(ROOT/'etc/rc.d/S99mu300-extensions').is_symlink()", check)
+            self.assertIn("'/opt/mu300/bin/mu300-ext']", check)
+
 
 def symlink(name):
     info = zipfile.ZipInfo(name, (2026, 1, 1, 0, 0, 0))

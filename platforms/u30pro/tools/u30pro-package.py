@@ -413,6 +413,8 @@ def finish():
     bb = ROOT / 'opt/mu300/bin/busybox'
     shutil.copyfile(LAYOUT['busybox'], bb); bb.chmod(0o755)
     applets = target('/target/opt/mu300/bin/busybox --list').splitlines()
+    # mu300-ext (extension packages, docs/EXTENSIONS.zh-CN.md) unpacks with the unzip applet of this busybox
+    if 'unzip' not in applets:raise ValueError('mu300-ext needs the unzip applet of /opt/mu300/bin/busybox')
     busybox_aliases(ROOT, applets)
     runpy.run_path(str(TOP/'tools/stage-ntp.py'))['stage'](ROOT)
     runpy.run_path(str(TOP/'tools/stage-bluetooth.py'))['stage'](ROOT, 'u30pro-aic-uart',decoder_artifacts=LAYOUT['bluetooth_decoder'])
@@ -443,7 +445,7 @@ def finish():
     selected = ('boot','sysfixtime','system','sysctl','log','urandom_seed','urngd',
         'network','dnsmasq','odhcpd','firewall','dropbear','rpcd','uhttpd','wpad',
         'cron','sysntpd','done','umount','u30pro-watchdog','u30pro-factory','mu300-cpu-driver','mu300-vendor','mu300-hw',
-        'mu300-atd','mu300-smsd','mu300-network-recovery','mu300-accounts','mu300-user-packages','ttyd',
+        'mu300-atd','mu300-smsd','mu300-network-recovery','mu300-accounts','mu300-user-packages','mu300-extensions','ttyd',
         'mu300-ndp','mu300-charge','u30pro-charge-mode','u30pro-battlog','u30pro-panel','mu300-post','unisoc-modem-ui',
         'unisoc-cpu','unisoc-cpu-cores','unisoc-network-performance','unisoc-sms-forward',
         'unisoc-traffic','unisoc-ttl','u30pro-nfc','unisoc-ra-renew',
