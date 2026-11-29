@@ -33,7 +33,8 @@ class PublicInputs(unittest.TestCase):
         fields={'windows':'OPENWRT_GUI_ARTIFACT','macos-arm64':'OPENWRT_GUI_MACOS_ARTIFACT',
                 'android':'OPENWRT_GUI_ANDROID_ARTIFACT'}
         roots={name:self.root/name for name in fields}
-        with mock.patch.dict(os.environ,{variable:str(roots[name]) for name,variable in fields.items()}):
+        inputs = {variable: str(roots[name]) for name, variable in fields.items()}
+        with mock.patch.dict(os.environ, dict(inputs, OPENWRT_GUI_OPTIONAL='0', OPENWRT_INSTALLER_SET='all')):
             self.assertEqual(build['installer_paths']({'installer_artifacts':self.root/'unused'}),roots)
             for path in roots.values():path.mkdir()
             lpac=self.root/'lpac';lpac.mkdir()
@@ -61,9 +62,15 @@ class PublicInputs(unittest.TestCase):
         build=runpy.run_path(str(TOP/'tools/u30pro-build.py'))
         base=self.root/'defaults'
         for name in ('windows','macos-arm64','android'):(base/name).mkdir(parents=True)
-        with mock.patch.dict(os.environ,{'OPENWRT_GUI_ARTIFACT':str(self.root/'explicit-missing')}):
+        with mock.patch.dict(os.environ, {'OPENWRT_GUI_ARTIFACT': str(self.root/'explicit-missing'),
+                                         'OPENWRT_GUI_OPTIONAL': '0', 'OPENWRT_INSTALLER_SET': 'all'}):
             with self.assertRaisesRegex(ValueError,'explicit-missing'):
                 build['check_inputs']({'installer_artifacts':base})
+
+    def test_portable_installer_does_not_require_native_artifacts(self):
+        build = runpy.run_path(str(TOP/'tools/u30pro-build.py'))
+        with mock.patch.dict(os.environ, {'OPENWRT_GUI_OPTIONAL': '1'}):
+            self.assertEqual(build['installer_paths']({}), {})
 
     def archive(self, members):
         path = self.root/'input.tar'
