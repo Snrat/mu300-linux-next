@@ -37,6 +37,14 @@ class NoVpn(unittest.TestCase):
                 self.assertEqual(subprocess.run(['sh','-n'],input=script,text=True,capture_output=True).returncode,0)
             policy['strip'](p)
 
+    def test_native_wireguard_tools_stay_in_the_image(self):
+        # WireGuard is part of the default image: both kernels build it in, and wg configures it.
+        self.assertFalse(policy['forbidden']('usr/bin/wg'))
+        self.assertFalse(policy['forbidden']('www/luci-static/resources/protocol/wireguard.js'))
+        for name in ('usr/bin/wg-quick', 'usr/bin/wireguard-go', 'usr/bin/xray', 'usr/bin/sing-box',
+                     'usr/sbin/openvpn', 'usr/share/luci/menu.d/luci-app-wireguard.json'):
+            self.assertTrue(policy['forbidden'](name), name)
+
     def test_inherited_vpn_package_fails_without_replacing_original(self):
         with tempfile.TemporaryDirectory() as d:
             p=Path(d)/'rootfs.tar.gz';self.archive(p,{'lib/apk/packages/openvpn-2.6.list':b'installed'})

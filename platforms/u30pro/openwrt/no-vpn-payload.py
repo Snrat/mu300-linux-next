@@ -11,7 +11,7 @@ import tempfile
 
 APPS = {'xray', 'sing-box', 'singbox', 'hev-socks5-tunnel', 'openvpn', 'openconnect',
         'ocserv', 'tailscale', 'tailscaled', 'zerotier', 'zerotier-one', 'zerotier-cli',
-        'zerotier-idtool', 'wireguard-go', 'wg', 'wg-quick', 'ipsec', 'charon',
+        'zerotier-idtool', 'wireguard-go', 'wg-quick', 'ipsec', 'charon',
         'strongswan', 'xl2tpd', 'pptpd', 'sstpc', 'softethervpn', 'mu300-vpn'}
 UI = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'tools/release-ui-policy.py'))
 
