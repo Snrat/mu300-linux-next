@@ -1,5 +1,6 @@
 #!/bin/sh
-# First boot: one LAN for USB and Wi-Fi (192.168.77.1/24 on all supported boards), cellular WAN through the modem, hostname, USB console.
+# First boot: one LAN for USB and Wi-Fi (192.168.77.1/24 on all supported boards), cellular WAN through the modem, hostname (the
+# model's name), USB console.
 # lan ip6assign 64: a carrier hands out one /64 (the wan_6 that mu300cell adds), and the default /60 request
 # would leave the LAN without IPv6
 usb_host_mac=$(cat /run/mu300-usb-host-mac 2>/dev/null)
@@ -10,9 +11,12 @@ usb_host_mac=$(cat /run/mu300-usb-host-mac 2>/dev/null)
 }
 [ -n "$usb_host_mac" ] || usb_host_mac='02:50:00:00:77:03'
 lan_ip=$(/opt/mu300/bin/mu300-lan-ip)
+# the hostname is the model's name (F50, V50, U30Air, M3, U30Pro, F50Pro, M3Pro), the same one the hotspot name starts with
+. /opt/mu300/lib/model-name.sh
+model_name=$(mu300_model_name_or_id)
 usb_host_ip=${lan_ip%.*}.200
 uci -q batch <<UCI
-set system.@system[0].hostname='mu300'
+set system.@system[0].hostname='$model_name'
 set system.@system[0].zonename='Asia/Singapore'
 set system.@system[0].timezone='<+08>-8'
 set luci.main.lang='zh_cn'

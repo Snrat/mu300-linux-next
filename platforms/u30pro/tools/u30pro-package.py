@@ -419,7 +419,12 @@ def finish():
     etc = ROOT / 'etc/mu300'; etc.mkdir(exist_ok=True)
     if (etc/'model').read_text().strip()!=MODEL['id']:
         raise ValueError('Prepared root product differs; run sources for the selected profile first')
-    (etc/'hotspot.conf').write_text('SSID='+MODEL['hostname']+'-OpenWrt\nPSK=openwrt1234\nBAND=5\nCHANNEL=36\nCOUNTRY=CN\n')
+    # The hostname is the model's name, which lib/model-name.sh derives from /etc/mu300/model on the device; the package
+    # must agree with it. No hotspot name or password is shipped: the installer imports Android's or supplies a generated
+    # pair, and without either the first boot (openwrt-wifi-config) uses <ModelName>-<MAC4> and a random password.
+    if MODEL['hostname'] != {'u30pro':'U30Pro','f50pro':'F50Pro'}[MODEL['id']]:
+        raise ValueError('Product hostname differs from the model name used for the hotspot')
+    (etc/'hotspot.conf').write_text('BAND=5\nCHANNEL=36\nCOUNTRY=CN\n')
     (etc/'default-boot').write_text('android\n')
     (ROOT/'etc/inittab').write_text('::sysinit:/etc/init.d/rcS S boot\n::shutdown:/etc/init.d/rcS K shutdown\nttyGS0::askfirst:/usr/libexec/login.sh\n')
     password = subprocess.check_output(['openssl','passwd','-6','-salt','u30pro','root'], text=True).strip()
