@@ -37,6 +37,7 @@ def display_outcome(result,elapsed):
     print('\n'+'='*56)
     print('['+labels[result.state]+'] '+result.message)
     if result.next_step:print('Next / 下一步: '+result.next_step)
+    for line in hotspot_lines(HOTSPOT_PLAN):print(line)
     print(f'Elapsed / 总耗时: {int(elapsed)} s',flush=True)
 
 def run_cli(argv=None):
@@ -191,14 +192,80 @@ def android_profile(model,platform=''):
 def env(values):
     return ''.join(k+'='+shlex.quote(str(v))+'\n' for k,v in values.items())
 
-def settings(args, image_mib, mode, kernel):
+# The default hotspot (the user decided): Android's own hotspot name and password when they can be read; otherwise
+# <ModelName>-<last 4 hex digits of the wlan0 MAC> and a random 12-character password. ModelName is what the device
+# derives itself (rootfs lib/model-name.sh); an explicit name and password always win. The host decides here, so the
+# installer knows what the hotspot will be called and can show a generated password at the end.
+HOTSPOT_KEY_CHARS=''.join(c for c in 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789' if c not in 'IOl01')  # as hotspot-start
+HOTSPOT_MODELS={'f50':'F50','v50':'V50','u30air':'U30Air','u30pro':'U30Pro','f50pro':'F50Pro'}
+HOTSPOT_PLAN=None  # what the last settings() chose; display_outcome() shows it
+ANDROID_SOFTAP_SSID=r"""X=/data/misc/apexdata/com.android.wifi/WifiConfigStoreSoftAp.xml
+ssid=$(sed -n 's/.*<string name="WifiSsid">&quot;\(.*\)&quot;<\/string>.*/\1/p; s/.*<string name="WifiSsid">\([^&<]*\)<\/string>.*/\1/p' $X 2>/dev/null | head -1)
+psk=$(sed -n 's/.*<string name="Passphrase">\(.*\)<\/string>.*/\1/p' $X 2>/dev/null | head -1 | sed "s/&amp;/\&/g; s/&lt;/</g; s/&gt;/>/g; s/&quot;/\"/g; s/&apos;/'/g")
+[ -n "$ssid" ] && [ ${#psk} -ge 8 ] && printf '%s' "$ssid"
+true"""
+
+def hotspot_key():
+    return ''.join(secrets.choice(HOTSPOT_KEY_CHARS) for _ in range(12))
+
+def hotspot_model(profile,model=''):
+    """(ModelName, device-model marker) for an Android profile: M3 is the MU5352 variant of the U30 Air board."""
+    if profile not in HOTSPOT_MODELS:raise ValueError('No hotspot model name for profile '+str(profile))
+    if profile=='u30air' and 'MU5352' in {line.strip().upper() for line in model.splitlines()}:return 'M3','m3'
+    return HOTSPOT_MODELS[profile],''
+
+def android_hotspot_ssid(a):
+    """The name of Android's hotspot when the device-side import can use it (name and a password of 8+ characters), else ''.
+    Only the name leaves the device; the importing scripts read the password themselves."""
+    return a.shell(ANDROID_SOFTAP_SSID).strip()
+
+def android_wlan_mac4(a):
+    """The last 4 hex digits of Android's wlan0 MAC in upper case, '' when it cannot be read."""
+    mac=a.shell('cat /sys/class/net/wlan0/address 2>/dev/null; true').strip().lower()
+    return mac.replace(':','')[-4:].upper() if re.fullmatch(r'([0-9a-f]{2}:){5}[0-9a-f]{2}',mac) else ''
+
+def hotspot_plan(a,args,ssid='',key=''):
+    """Decide the hotspot of this installation: dict(source user|android|generated, ssid, key, generated, model, marker).
+
+    user: the given name and password. android: nothing is sent, the device imports Android's hotspot.
+    generated: key is a new password (args.wifi_key when it already has the right form: a resumed installation keeps
+    the one it showed), ssid is <ModelName>-<MAC4> with the MAC Android reports - the Linux wlan0 shares its chip -
+    or, when Android shows no MAC, '' and the first boot names it from the Linux MAC (ssid_pattern says how)."""
+    name,marker=hotspot_model(a.profile,a.model) if a is not None else ('','')
+    if ssid:return dict(source='user',ssid=ssid,key=key,generated=False,model=name,marker=marker)
+    if a is None:raise ValueError('An Android device is needed to plan the default hotspot')
+    imported=android_hotspot_ssid(a)
+    if imported:return dict(source='android',ssid=imported,key='',generated=False,model=name,marker=marker)
+    mac4=android_wlan_mac4(a)
+    key=getattr(args,'wifi_key','') or ''
+    if not re.fullmatch('['+HOTSPOT_KEY_CHARS+']{12}',key):key=hotspot_key()
+    return dict(source='generated',ssid=name+'-'+mac4 if mac4 else '',ssid_pattern=name+'-<MAC4>',key=key,generated=True,model=name,marker=marker)
+
+def hotspot_lines(plan):
+    """The summary shown when an installation ends (CLI and GUI); the password only for one the installer generated."""
+    if plan is None:return []
+    if plan['source']=='android':
+        return ['Hotspot / 热点: imported from Android: '+plan['ssid']+' (same password as Android) / 已导入 Android 热点，密码与 Android 相同']
+    if plan['source']=='user':
+        return ['Hotspot / 热点: '+plan['ssid']+' (the name and password you entered) / 您输入的名称和密码']
+    ssid=plan['ssid'] or plan['ssid_pattern']+' (the last 4 hex digits of the wlan0 MAC, set at first boot / 首次开机按 wlan0 MAC 末四位确定)'
+    return ['Hotspot / 热点: generated, no usable Android hotspot / 未能导入 Android 热点，已生成',
+            '  SSID: '+ssid,'  Password / 密码: '+plan['key']]
+
+def settings(args, image_mib, mode, kernel, a=None):
+    global HOTSPOT_PLAN
     ssid='' if GUI else input('Hotspot name / 热点名称 [import Android]: ').strip()
     key=input('Hotspot key / 热点密码 (visible / 明文输入): ') if ssid else ''
     if ssid and (len(ssid.encode())>32 or '\n' in ssid or '\r' in ssid): raise ValueError('SSID must be 1–32 UTF-8 bytes')
     if ssid and (not 8<=len(key)<=63 or any(ord(c)<32 or ord(c)>126 for c in key)): raise ValueError('Wi-Fi key must be 8–63 ASCII characters')
+    plan=hotspot_plan(a,args,ssid,key)
+    HOTSPOT_PLAN=plan
+    if GUI and hasattr(GUI,'note_hotspot'):GUI.note_hotspot(plan)
     apn='' if GUI else input('APN [SIM default / SIM 默认]: ').strip()
     if apn and not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9.-]{0,99}',apn):raise ValueError('Invalid APN')
-    return env({'IMAGE_MIB':image_mib,'DESKTOP_MODE':mode,'KERNEL':kernel,'SSID':ssid,'WIFI_KEY':key,'APN':apn,'PWHASH':'','GROW_FS':int(getattr(args,'grow_fs',True))})
+    sent=plan['source']!='android'
+    return env({'IMAGE_MIB':image_mib,'DESKTOP_MODE':mode,'KERNEL':kernel,'SSID':plan['ssid'] if sent else '','WIFI_KEY':plan['key'] if sent else '',
+                'DEVICE_MODEL':plan['marker'],'APN':apn,'PWHASH':'','GROW_FS':int(getattr(args,'grow_fs',True))})
 
 class Android:
     def __init__(self,args):
@@ -641,7 +708,7 @@ def install_system(args,root,manifest,a):
         if GUI:GUI.validate_plan(sd,capacity=int(a.shell('cat /sys/class/block/'+sd.rsplit('/',1)[-1]+'/size').strip())*512)
         confirm('This formats '+sd+'; its existing data will be erased / 会清空所选 TF 分区。')
         a.prepare_payload(root,tf=True)
-        custom=settings(args,2048,'sd',manifest['kernel'])
+        custom=settings(args,2048,'sd',manifest['kernel'],a)
         a.put(custom,'desktop-settings.env')
         a.push(root/'desktop/configure.sh','desktop-configure.sh')
         # Custom desktop choices are a private uploaded copy. Neither the
@@ -730,7 +797,7 @@ def install_system(args,root,manifest,a):
         if GUI:GUI.validate_plan('userdata-image',capacity=size*1048576)
         confirm('Create a userdata image; an existing image will be retained as a backup / 新建镜像，保留已有镜像备份。')
         a.prepare_payload(root)
-        a.put(settings(args,size,'data-image',manifest['kernel']),'desktop-settings.env')
+        a.put(settings(args,size,'data-image',manifest['kernel'],a),'desktop-settings.env')
         a.run('"$BB" sh "$P/android-image.sh"',**({'effect':'root-image-write'} if GUI else {}))
         live=a.live();a.flash(boot(root,m,'data-image',live,a.slot,android=a),m.boot_control(live,a.slot))
         return Outcome('success','Userdata image and boot verified / userdata 镜像和启动镜像已安装并校验。','Reboot the device manually / 请手动重启设备。')
@@ -763,7 +830,7 @@ def install_system(args,root,manifest,a):
                        'Allow several minutes for offline resizing and its automatic reboot. Finish Android setup, enable USB debugging and root, then choose 5 to resume / 等待数分钟离线缩容及自动重启，完成 Android 初始化，启用 USB 调试和 root，再选 5 续装。')
     # Use a small, fully verified initial image; offline resize fills ALL space.
     a.prepare_payload(root)
-    a.put(settings(args,2048,'part-stage',manifest['kernel']),'desktop-settings.env')
+    a.put(settings(args,2048,'part-stage',manifest['kernel'],a),'desktop-settings.env')
     a.run('"$BB" sh "$P/android-image.sh"')
     a.run('printf "PART_MIB='+str(size)+'\\nDATA_MIB='+str(target//2048)+'\\nGROW_FS='+str(int(getattr(args,'grow_fs',True)))+'\\nFORMAT_DATA=0\\n" > /data/mu300linux/part-install.conf\nsync')
     identity=':'.join(map(str,(s['CID'],s['NODE'],s['START'],s['SIZE'],target)))
@@ -778,7 +845,7 @@ def direct_write(a,root,m,manifest,s,sectors,record=None,r=None):
     node=s['ROOT']
     verified=bool(GUI and GUI.ctx.record['effects'].get('root-part-write',{}).get('state')=='done')
     if not verified:
-        a.put(settings(a.args,2048,'part',manifest['kernel']),'desktop-settings.env')
+        a.put(settings(a.args,2048,'part',manifest['kernel'],a),'desktop-settings.env')
         a.run('"$BB" sh "$P/android-image.sh"')
         checksum=a.shell('sha256sum '+a.t+'/openwrt.ext4.new').split()[0]
         a.run('"$BB" sh "$P/android-write-part.sh" /dev/block/'+node+' '+s['CID']+' '+str(sectors)+' '+checksum,**({'effect':'root-part-write'} if GUI else {}))
@@ -792,7 +859,7 @@ def free_write(a,root,m,manifest,s,space,offset,sectors):
     for name,data in (('gpt-before-first.bin',space['first']),('gpt-before-last.bin',space['last']),
                       ('gpt-new-first.bin',first),('gpt-new-last.bin',last)):
         a.put(data,name)
-    a.put(settings(a.args,2048,'part',manifest['kernel']),'desktop-settings.env')
+    a.put(settings(a.args,2048,'part',manifest['kernel'],a),'desktop-settings.env')
     a.run('"$BB" sh "$P/android-image.sh"')
     checksum=a.shell('sha256sum '+a.t+'/openwrt.ext4.new').split()[0]
     if not re.fullmatch('[a-f0-9]{64}',checksum):raise ValueError('Invalid image checksum')

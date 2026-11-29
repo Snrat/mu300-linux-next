@@ -619,7 +619,7 @@ say "$(t 'Installing the on-device switch')"
 sh "$TOP/tools/install-linux-switch.sh" || echo "  $(t '(skipped; the installer keeps working either way)')"
 
 say "$(t 'Done. Rebooting into {1}' "$BOOT_OS")"
-IP=192.168.77.1; [ $DEVICE = u30air ] && IP=192.168.78.1
+IP=192.168.77.1   # the same LAN address on every model
 echo "  $(t 'USB network: {1}   SSH: {2}' $IP "$([ "$BOOT_OS" = ubuntu ] && echo ubuntu@$IP || echo root@$IP, LuCI http://$IP)")"
 echo "  $(t 'switch systems: mu300-os ubuntu|openwrt   back to Android: mu300-next-boot android')"
 echo "  $(t 'back to Linux from Android (as root): su -c /data/adb/mu300/mu300-linux')"

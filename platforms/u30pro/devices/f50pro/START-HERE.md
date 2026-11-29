@@ -25,7 +25,7 @@ boot、vendor_boot、init_boot，保留 vendor_boot 内的本机 DTB，并同步
 ## 首次进入
 
 - 管理地址 192.168.77.1，账号 root，初始密码 root；保留配置更新沿用原密码。
-- 默认热点 F50Pro-OpenWrt；未导入 Android 密码时默认密码 openwrt1234。
+- 热点默认导入 Android 的名称和密码；读不到时为 F50Pro-<wlan0 MAC 末四位>（大写）和 12 位随机密码，安装器结束时会显示。不再有固定密码。主机名为 F50Pro。
 - 卡位根据 MU3356 的 board_id 映射，不按运营商名称猜测。
 - 原厂外置 SIM 1 对应 IMEI2，外置 SIM 2 对应 IMEI1；看板按实际卡源显示。
 - 双卡双待默认关闭，可在“蜂窝 → SIM 卡管理”更改并保存射频及卡源组合。

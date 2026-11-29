@@ -15,7 +15,7 @@ import time
 import traceback
 import zipfile
 
-from .adapter import Adapter, installation_committed
+from .adapter import Adapter, installation_committed, mu300_hotspot_key
 from .package import inspect_package
 from . import storage as storage_io
 from .state import Cancelled, Context, DeviceLock, Pending, RecoveryRequired, NVConfirmationRequired, Store, compatible
@@ -403,7 +403,10 @@ class Service:
             if model_approval:
                 record['model_override'] = model_approval
             record['data_directory'] = str(self.store.directory(record['id']))
-            record['secrets'] = {'wifi_key': secrets.token_urlsafe(12)}
+            # MU300 family: the default hotspot password (12 characters of hotspot-start's alphabet), used only when
+            # the device has no Android hotspot to import; the other adapters keep their own key format.
+            record['secrets'] = {'wifi_key': (mu300_hotspot_key() if self.package['adapter'] == 'mu300'
+                                              else secrets.token_urlsafe(12))}
             self.store.save(record)
             if boot_info:
                 boot_recovery.persist(Context(self.store, record, lambda *_:None), boot_info, boot_image)
@@ -821,6 +824,8 @@ class Service:
                 r['result'] = {'filesystem_bytes': capacity, 'url': 'http://'+host,
                                'backup_directory': str(context.directory/'backup'), 'model': r['device']['model'],
                                'temporary': r['choices']['method'] == 'boot'}
+                if r.get('hotspot'):
+                    r['result']['hotspot'] = r['hotspot']
                 context.stage('complete', 'completed')
                 return
             except Pending:

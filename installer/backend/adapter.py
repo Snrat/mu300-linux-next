@@ -56,6 +56,14 @@ def args_for(record, directory):
                            serial=record['device']['serial'], adb=None, host=choices.get('host'))
 
 
+HOTSPOT_KEY_CHARS = ''.join(c for c in 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789' if c not in 'IOl01')
+
+
+def mu300_hotspot_key():
+    """A 12-character password without I O l 0 1: the alphabet hotspot-start generates from."""
+    return ''.join(secrets.choice(HOTSPOT_KEY_CHARS) for _ in range(12))
+
+
 def installation_committed(record):
     """Only final, verified effects can bypass the initial Android plan.
 
@@ -123,6 +131,19 @@ class Adapter:
                     return traced(self.ctx, 'legacy ADB '+shlex.join(map(str,args)),
                                   lambda:original(android, *args, **kwargs), output=False)
                 self.legacy.Android.call = observed
+
+    def note_hotspot(self, plan):
+        """The desktop installer's hotspot decision for this installation (see desktop/installer.py hotspot_plan).
+
+        The result page shows it. The name and the source go into the record; a generated password stays in
+        record['secrets']['wifi_key'], where the installer already keeps it (the snapshot never carries secrets,
+        and only the final result adds the password of a generated hotspot back for the user).
+        """
+        record = self.ctx.record
+        record['hotspot'] = {name: plan[name] for name in ('source', 'ssid', 'ssid_pattern', 'model') if name in plan}
+        if plan['generated']:
+            record.setdefault('secrets', {})['wifi_key'] = plan['key']
+        self.ctx.store.save(record)
 
     def confirm_legacy(self, *_args, **_kwargs):
         if not self.ctx or self.legacy.GUI is not self:

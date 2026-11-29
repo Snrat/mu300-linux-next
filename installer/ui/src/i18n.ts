@@ -88,7 +88,7 @@ export const strings = {
     pause:'在安全边界暂停', unsafe:'正在写入，请保持供电。暂停将在当前操作完成后生效。', closeBlocked:'任务仍在执行。请先在安全边界暂停，再关闭安装器。',
     logs:'详细日志', copy:'复制', exportLog:'导出日志', exportBackup:'导出事务与备份', openData:'打开事务目录', import:'导入恢复目录',
     noRecords:'没有未完成的安装记录。若曾导出备份，请先解压，再导入完整恢复目录。', continue:'继续安装', retry:'复核并重试',
-    success:'OpenWrt 已安装并通过校验', successBoot:'OpenWrt 已临时启动', successUpdate:'OpenWrt 已更新并通过校验', actual:'实际文件系统容量', visit:'管理地址', next:'下一步', nextDesc:'打开管理地址，修改管理员与无线密码。备份与事务会保留在本机。',
+    success:'OpenWrt 已安装并通过校验', successBoot:'OpenWrt 已临时启动', successUpdate:'OpenWrt 已更新并通过校验', actual:'实际文件系统容量', visit:'管理地址', hotspot:'无线热点', hotspotImported:'已导入 Android 热点，密码与 Android 相同', hotspotGenerated:'未能导入 Android 热点，已生成', hotspotMacLater:'（首次开机按 wlan0 MAC 末四位确定）', hotspotPassword:'无线密码', next:'下一步', nextDesc:'打开管理地址，修改管理员与无线密码。备份与事务会保留在本机。',
     host:'设备管理 IP / 主机名', password:'SSH root 密码（不保存）', checkUpdate:'检查 OpenWrt', recommended:'推荐',
     noBackend:'安装器启动失败。请完整解压安装包，再运行 OpenWrt-Installer.exe。', error:'操作未完成', elapsed:'阶段用时', bytes:'已传输', speed:'速度', packageHint:'请完整解压安装包；载荷校验通过后才能操作设备。',
   },
@@ -180,7 +180,7 @@ export const strings = {
     pause:'Pause at a safe boundary',unsafe:'A write is in progress. Keep power connected. Pause takes effect after the current operation finishes.',closeBlocked:'A task is still active. Pause at a safe boundary before closing the window.',
     logs:'Detailed log',copy:'Copy',exportLog:'Export log',exportBackup:'Export transaction and backups',openData:'Open transaction folder',import:'Import recovery folder',
     noRecords:'No unfinished installation records. If you exported a backup, extract it and import the complete recovery folder.',continue:'Continue installation',retry:'Recheck and retry',
-    success:'OpenWrt installed and verified',successBoot:'OpenWrt started for this boot',successUpdate:'OpenWrt updated and verified',actual:'Actual filesystem capacity',visit:'Management address',next:'Next steps',nextDesc:'Open the management address and change administrator and wireless passwords. Backups and the transaction remain locally.',
+    success:'OpenWrt installed and verified',successBoot:'OpenWrt started for this boot',successUpdate:'OpenWrt updated and verified',actual:'Actual filesystem capacity',visit:'Management address',hotspot:'Wi-Fi hotspot',hotspotImported:'imported from Android, same password as Android',hotspotGenerated:'no Android hotspot to import; generated',hotspotMacLater:' (last 4 hex digits of the wlan0 MAC, set at first boot)',hotspotPassword:'Wi-Fi password',next:'Next steps',nextDesc:'Open the management address and change administrator and wireless passwords. Backups and the transaction remain locally.',
     host:'Device management IP / hostname',password:'SSH root password (not saved)',checkUpdate:'Inspect OpenWrt',recommended:'Recommended',
     noBackend:'The installer could not start. Extract the complete package, then run OpenWrt-Installer.exe.',error:'Operation incomplete',elapsed:'Stage elapsed',bytes:'Transferred',speed:'Speed',packageHint:'Extract the complete package. Payload verification is required before device operations.',
   }

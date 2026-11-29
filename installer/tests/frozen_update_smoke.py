@@ -44,7 +44,7 @@ def child(package):
                 root=Path(temp);archive=root/'tiny-rootfs.tar.gz';archive.write_bytes(b'fake staged archive')
                 store=Store(root/'state')
                 record=store.create(meta,{'serial':'ssh:'+key,'cid':'a'*32,'ssh_key':key},
-                                    {'method':'update','host':'192.168.78.1'}, {'method':'update','openwrt_bytes':capacity})
+                                    {'method':'update','host':'192.168.77.1'}, {'method':'update','openwrt_bytes':capacity})
                 adapter=Adapter(meta,Context(store,record,lambda *_:None));adapter.password='fixture-only'
                 prompt_output=io.StringIO()
                 with redirect_stdout(prompt_output):

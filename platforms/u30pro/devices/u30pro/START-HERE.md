@@ -30,7 +30,7 @@ boot、vendor_boot、init_boot 和 DTBO，写入回读通过后才选择 Linux �
 ## 首次进入
 
 - 管理地址：192.168.77.1；账号 root，初始密码 root。
-- 未导入 Android 热点时：U30Pro-OpenWrt，密码 openwrt1234。
+- 热点默认导入 Android 的名称和密码；读不到时为 U30Pro-<wlan0 MAC 末四位>（大写）和 12 位随机密码，安装器结束时会显示。不再有固定密码。主机名为 U30Pro。
 - 原生圆屏沿用 U30 Pro，网络、短信、充电操作接到 MU300 管理后端。
 - 首次启动先确认 USB 管理和屏幕，再测试热点、蜂窝、短信、充电及正常重启。
 
