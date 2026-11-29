@@ -265,6 +265,7 @@ chmod 0755 $R/opt/mu300/bin/mu300-charge-mode $R/opt/mu300/bin/mu300-modem-coldb
 chmod 0755 $R/opt/mu300/bin/openwrt-board-check
 chmod 0755 $R/opt/mu300/bin/ra-deprecate $R/opt/mu300/bin/wcn-reopen
 chmod 0755 $R/opt/mu300/bin/mu300-user-packages $R/etc/init.d/mu300-user-packages
+chmod 0755 $R/opt/mu300/bin/mu300-ext $R/etc/init.d/mu300-extensions
 [ -s $R/www/luci-static/aurora/main.css ] || { echo "Aurora theme assets missing" >&2; exit 1; }
 for f in www/luci-static/resources/view/aurora/studio.js \
     www/luci-static/resources/view/aurora/marketplace.js \
@@ -343,6 +344,9 @@ if [ -e /in/busybox ]; then
         ln -sf ../bin/busybox $R/opt/mu300/busybox-bin/$a
     done
 fi
+# mu300-ext (extension packages, docs/EXTENSIONS.zh-CN.md) unpacks with the unzip applet of this busybox
+chroot "$R" /opt/mu300/bin/busybox --list | grep -qx unzip || { echo "mu300-ext: busybox has no unzip applet" >&2; exit 1; }
+chroot "$R" /usr/bin/ucode /opt/mu300/bin/mu300-ext list >/dev/null || { echo "mu300-ext does not run" >&2; exit 1; }
 mkdir -p $R/etc/mu300
 python3 /in/stage-ntp.py --root $R --overlay /in/overlay
 python3 /in/stage-bluetooth.py --root $R --overlay /in/overlay --platform mu300-pcie --decoder-artifacts /in/ble-decoder-artifacts --decoder-sources /in/ble-decoder-source
@@ -364,7 +368,7 @@ unset root_hash
 # enable the services (rc.common "enable" needs ubus, which is not running in the build container)
 # accounts still those of the image until an installer or mu300-update puts the device ones in place
 : > $R/etc/.mu300-accounts-from-image
-for s in mu300-accounts mu300-cpu-driver mu300-service-cpus mu300-vendor mu300-charge-mode mu300-hw mu300-post mu300-toolkit mu300-atd mu300-network-recovery mu300-modem-log mu300-wifi-client mu300-sysd mu300-ndp mu300-smsd mu300-user-packages unisoc-battery ttyd unisoc-battery-history; do
+for s in mu300-accounts mu300-cpu-driver mu300-service-cpus mu300-vendor mu300-charge-mode mu300-hw mu300-post mu300-toolkit mu300-atd mu300-network-recovery mu300-modem-log mu300-wifi-client mu300-sysd mu300-ndp mu300-smsd mu300-user-packages mu300-extensions unisoc-battery ttyd unisoc-battery-history; do
     n=$(sed -n "s/^START=//p" $R/etc/init.d/$s)
     ln -sf ../init.d/$s $R/etc/rc.d/S$n$s
 done
@@ -388,7 +392,7 @@ if [ -d /in/luci-plugin ]; then
     ln -sf ../init.d/mu300-charge $R/etc/rc.d/K20mu300-charge
 fi
 # busybox PATH is /usr/sbin:/usr/bin:/sbin:/bin, so the commands go into /usr/bin
-for c in mu300-toolkit mu300-next-boot mu300-os mu300-update mobile-data mu300-at mu300-sms led-status wifi-client mu300-ttl mu300-wifi-band mu300-led mu300-usb mu300-nfc mu300-user-packages; do ln -sf /opt/mu300/bin/$c $R/usr/bin/$c; done
+for c in mu300-toolkit mu300-next-boot mu300-os mu300-update mobile-data mu300-at mu300-sms led-status wifi-client mu300-ttl mu300-wifi-band mu300-led mu300-usb mu300-nfc mu300-user-packages mu300-ext; do ln -sf /opt/mu300/bin/$c $R/usr/bin/$c; done
 # Config remnants of packages deliberately removed from our images must not return on upgrade.
 rm -f $R/etc/config/attendedsysupgrade $R/etc/config/*.apk-new
 # no kernel of its own: OpenWrt kmods (6.12) and grub are unused on this device

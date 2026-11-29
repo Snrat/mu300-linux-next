@@ -417,6 +417,48 @@ class Install(Container):
             self.sh('pkill -f "sleep 20"', check=False)
 
 
+class Delivery(unittest.TestCase):
+    """The image build ships the tool, its boot service and the extractor it uses (no container needed)."""
+
+    def test_build_installs_enables_and_checks_the_tool(self):
+        build_script = (TOP / 'openwrt/build-rootfs.sh').read_text(encoding='utf-8')
+        self.assertTrue(TOOL.read_text(encoding='utf-8').startswith('#!/usr/bin/ucode\n'))
+        self.assertIn('chmod 0755 $R/opt/mu300/bin/mu300-ext $R/etc/init.d/mu300-extensions', build_script)
+        self.assertRegex(build_script, r'for s in [^;]* mu300-extensions [^;]*; do\n *n=\$\(sed -n "s/\^START=//p"')
+        self.assertRegex(build_script, r'for c in [^;]* mu300-ext; do ln -sf /opt/mu300/bin/\$c \$R/usr/bin/\$c; done')
+        # the extractor is the unzip applet of the full busybox every release carries (a required release input)
+        self.assertIn('chroot "$R" /opt/mu300/bin/busybox --list | grep -qx unzip ||', build_script)
+        self.assertIn('chroot "$R" /usr/bin/ucode /opt/mu300/bin/mu300-ext list >/dev/null ||', build_script)
+        self.assertIn("const BUSYBOX = '/opt/mu300/bin/busybox';", TOOL.read_text(encoding='utf-8'))
+        self.assertIn("Missing NTP startup dependency: opt/mu300/bin/busybox", (TOP / 'tools/stage-ntp.py').read_text(encoding='utf-8'))
+        self.assertLess(build_script.index('cp /in/busybox $R/opt/mu300/bin/busybox'),
+                        build_script.index('grep -qx unzip'))
+
+    def test_boot_service_runs_once_in_the_background(self):
+        init = (TOP / 'openwrt/overlay/etc/init.d/mu300-extensions').read_text(encoding='utf-8')
+        self.assertIn('START=99\nUSE_PROCD=1\n', init)
+        self.assertIn('procd_set_param command /opt/mu300/bin/mu300-ext install-pending', init)
+        self.assertNotIn('respawn', init)
+        self.assertIn('waiting || return 0', init)
+
+    def test_executable_in_git_and_identical_in_both_trees(self):
+        files = ['openwrt/overlay/opt/mu300/bin/mu300-ext', 'openwrt/overlay/etc/init.d/mu300-extensions',
+                 'tests/fixtures/fake-apk', 'tests/test_mu300_ext.py']
+        pro = TOP / 'platforms/u30pro'
+        if pro.is_dir():
+            for name in files:
+                self.assertEqual((TOP / name).read_bytes(), (pro / name).read_bytes(), name)
+            pro_build = (pro / 'openwrt/build-rootfs.sh').read_text(encoding='utf-8')
+            for line in ('chmod 0755 $R/opt/mu300/bin/mu300-ext $R/etc/init.d/mu300-extensions',
+                         'chroot "$R" /opt/mu300/bin/busybox --list | grep -qx unzip ||', ' mu300-extensions ',
+                         'mu300-user-packages mu300-ext; do ln -sf'):
+                self.assertIn(line, pro_build)
+        git = subprocess.run(['git', '-C', str(TOP), 'ls-files', '-s', '--', *files[:3]], capture_output=True, text=True)
+        if git.returncode == 0 and git.stdout.strip():
+            modes = {line.split()[3]: line.split()[0] for line in git.stdout.splitlines()}
+            self.assertEqual(set(modes.values()), {'100755'}, modes)
+
+
 def symlink(name):
     info = zipfile.ZipInfo(name, (2026, 1, 1, 0, 0, 0))
     info.external_attr = 0o120777 << 16
