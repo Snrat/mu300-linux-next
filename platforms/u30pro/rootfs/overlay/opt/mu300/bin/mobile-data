@@ -270,7 +270,11 @@ radio_on_locked() {
                 ;;
         esac
     fi
-    if [ "$DEVICE" = v50 ] && [ -n "$(uci -q get unisoc_modem.main.v50_card 2>/dev/null || true)" ]; then
+    if [ "$DEVICE" = v50 ] && {
+        [ -n "$(uci -q get unisoc_modem.main.v50_card 2>/dev/null || true)" ] ||
+        [ -n "$(uci -q get unisoc_modem.main.v50_route0 2>/dev/null || true)" ] ||
+        [ -n "$(uci -q get unisoc_modem.main.v50_route1 2>/dev/null || true)" ];
+    }; then
         /opt/mu300/bin/mu300-v50-sim boot || return 1
     fi
     if [ "$DEVICE" = u30pro ]; then
@@ -1064,6 +1068,9 @@ case "${1:-status}" in
         case "$DEVICE" in v50|u30pro)
             case "$*" in
                 "/opt/mu300/bin/mu300-$DEVICE-sim --route "[0-3]) radio_locked "$@" ;;
+                '/opt/mu300/bin/mu300-v50-sim --pair-route '[0-3])
+                    [ "$DEVICE" = v50 ] || exit 2
+                    radio_locked "$@" ;;
                 '/opt/mu300/bin/mu300-u30pro-sim --route 4')
                     [ "$DEVICE" = u30pro ] && [ "$(cat /etc/mu300/model 2>/dev/null)" = f50pro ] || exit 2
                     radio_locked "$@" ;;

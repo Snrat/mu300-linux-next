@@ -29,9 +29,16 @@ import * as socket from 'socket';
 import * as ubusmod from 'ubus';
 import { cursor } from 'uci';
 import { readfile, open, stat, lstat, mkdir, unlink, rename, chmod, popen, rmdir, lsdir } from 'fs';
+import * as fs from 'fs';
 import * as cp from 'mu300.cellparse';
 import { cache } from 'mu300.registration';
 import * as signalq from 'mu300.signal-queue';
+// Platform gate, read once: the platform ABI cannot change while the daemon runs. U30 Pro / F50 Pro (UMS9632) only;
+// UMS9620 (f50, v50, u30air) has no /etc/mu300/platform and keeps every behaviour it had before the trees merged.
+const IS_U30PRO = trim(fs.readfile('/etc/mu300/platform') || '') == 'u30pro';
+// The u30pro-only modules are loaded only there, so the MU300 image does not carry them (ucode import is static,
+// require() is not).
+const native_channel = IS_U30PRO ? require('mu300.native-channel') : null;
 
 // ------------------------------------------------------------------ small things
 function log(msg) { warn('mu300-modemd: ' + msg + '\n'); }
@@ -188,12 +195,18 @@ function log_line(path, line) {
 
 // ------------------------------------------------------------------ ubus
 let bus = null;
+const high_rail = IS_U30PRO
+	? require('mu300.high-rail').tracker(true, state => { if (bus) bus.event('mu300.modem.high_rail', state); })
+	: { ingest: () => {}, reset: () => {} };   // no ubus method and no events outside u30pro
+// {card: <slot>} on u30pro; nothing elsewhere, so the UMS9620 JSON keeps its shape.
+function card_field(R) { return IS_U30PRO ? { card: int(R.slot) } : {}; }
 const registration = cache(env('MU300_REGISTRATION_DIR', RUN + '/mu300-registration'),
 	(name, data) => { if (bus) bus.event(name, data); });
 function urc_event(chan, line) {
 	// NR0 is the sole unsolicited ingress. A spool completion is an internal
 	// notification to request slot-scoped storage reads, never a slot identity.
 	if (chan != 'stty_nr0' && index(['+CMT (unassigned PDU saved)', '+CMT (not spooled)'], line) < 0) return;
+	high_rail.ingest(chan, line);
 	if (bus)
 		bus.event('mu300.modem.urc', { channel: chan, line: line });
 }
@@ -211,6 +224,7 @@ function io_send(rec) {
 	return true;
 }
 function io_drop() {
+	high_rail.reset();
 	if (ioh)
 		ioh.delete();
 	if (io)
@@ -450,10 +464,14 @@ finish = function(b, clean) {
 
 send_cmd = function(b) {
 	let r = b.cur;
+	// MU5358 keeps one owner per physical bank. SPACTCARD still selects the
+	// firmware SIM context too; keep the scoped prefix and reject wrong-bank requests.
+	let wire = IS_U30PRO ? native_channel.wire(b.dev,r.cmd) : r.cmd;
 	b.phase = 'collect';
 	b.reply = [];
+	if(wire==null) { b.reply=['ERROR'];finish(b,true);return; }
 	// A PDU send ("AT+CMGS=N<CR>PDU<Ctrl-Z>") goes out as one write too (FINDINGS 46)
-	if (!io_send('TX ' + b.chan + ' ' + uc(hexenc(r.cmd + CR)))) {
+	if (!io_send('TX ' + b.chan + ' ' + uc(hexenc(wire + CR)))) {
 		finish(b, false);
 		return;
 	}
@@ -469,7 +487,24 @@ pump = function(b) {
 	start_drain(b, b.clean ? 50 : 1000, (b.silent > 0) ? 25000 : 3000, () => send_cmd(b));
 };
 
+// Stock MU5358 RIL supplies TSX temperature before enabling the stack on
+// crystal=7 boards. Use this existing channel queue, never a second tty owner.
+function u30pro_tsx(command) {
+	if (!IS_U30PRO ||
+	    !match(command, /^AT(\+SPACTCARD=[01];)?\+SFUN=4$/) ||
+	    !match(fs.readfile('/proc/cmdline') || '', /(^|\s)crystal=7(\s|$)/)) return null;
+	let value = trim(fs.readfile('/sys/bus/platform/drivers/ump96xx-tsensor/modem_tsen') || '');
+	if (!match(value, /^-?[0-9]+$/)) {
+		for (let zone in fs.glob('/sys/class/thermal/thermal_zone*') || []) {
+			if (trim(fs.readfile(zone + '/type') || '') != 'board-thmzone') continue;
+			value = trim(fs.readfile(zone + '/temp') || ''); break;
+		}
+	}
+	return match(value, /^-?[0-9]+$/) && +value >= -40000 && +value <= 125000 ? 'AT+SPTSXTMP=' + value : null;
+}
 function enqueue(b, r) {
+	let tsx = u30pro_tsx(r.cmd);
+	if (tsx) push(b.queue, {kind:'internal', t:3, cmd:tsx, cb:()=>{}});
 	push(b.queue, r);
 	pump(b);
 }
@@ -482,6 +517,14 @@ function cmd_line(b, c, line) {
 		cmt_start(c, line, b.cmdlog);
 		return;
 	}
+	// Native firmware can announce either SIM's bearer on nr0, including
+	// while a command is collecting. These are unsolicited-only grammars:
+	// publish hints without changing the command response or its ordering.
+	// Voice notices also arrive on this command-owned NR0. Do not publish
+	// solicited +CLCC rows or infer their SIM from the ingress port.
+	if (IS_U30PRO &&
+	    match(line, /^(\+SPHIGHRAILINFO:|\+CGEV:|\+SPPCODATA:|NO CARRIER$|RING$|BUSY$|NO ANSWER$|\+CRING:|\+CLIP:|\+CCWA:|\+CLCCS:|\^ORIG:|\^CONF:|\^CONN:|\^CEND:|\^DSCI:)/))
+		urc_event(c.name, line);
 	if (b.phase == 'collect') {
 		if (line == '')
 			return;
@@ -494,6 +537,14 @@ function cmd_line(b, c, line) {
 	// echo of a command, which can hold a secret), and thrown away for the next command's purpose
 	if (line != '' && !match(line, /^[Aa][Tt]/)) {
 		log_line(b.cmdlog, line);
+		if (IS_U30PRO) {
+			// nr0 carries unsolicited notifications between data commands.
+			let slot=native_channel.slot(b.dev);
+			registration.event(slot, line);
+			// A late CEREG query starts with <n>,<stat>; it is not a URC.
+            if (!match(line, /^\+(CEREG|C5GREG):\s*[0-9]+,\s*[0-9]+(,|$)/)) registration.registration(slot, line, false);
+            if (match(line, /^\+(CEREG|C5GREG|ECIND):/)) urc_event(c.name, line);
+		}
 		// a new message's index the modem routed here, between commands, is announced as on the unsolicited
 		// channel (mu300-smsd syncs on it); nothing else from a command channel, where a late reply can hold a secret
 		if (match(line, /^\+C(MT|DS)I:/))
@@ -566,12 +617,13 @@ function hello() {
 // as the channel was its own)
 function chan_open(c) {
 	let b = c.broker;
-	if (c.kind != 'cmd') {
+	let inline_urc=IS_U30PRO && c.name in ['stty_nr0','stty_nr3'];
+	if (c.kind != 'cmd' || inline_urc) {
 		// Pin cache lifetime to the descriptor owner, not the restartable ucode process.
 		let marker = c.broker.urcdir + '/' + c.name + '.ready';
-		if (rd(marker) != '' + io_pid) registration.reset(int(c.n / 3));
+		if (rd(marker) != '' + io_pid) registration.reset(inline_urc?native_channel.slot(c.dev):int(c.n / 3));
 		write_small(marker, io_pid + '\n');
-		return;
+		if(c.kind != 'cmd')return;
 	}
 	if (b.phase == 'reopen') {
 		if (b.reopen_timer) b.reopen_timer.cancel();
@@ -596,6 +648,7 @@ on_record = function(rec) {
 	let type = p[0], name = p[1], c = chans[name];
 	switch (type) {
 	case 'HELLO':
+		high_rail.reset();
 		io_pid = +(p[2] ?? '0');
 		io_waited = false;
 		log('connected to mu300-atd-io (pid ' + io_pid + ')');
@@ -613,6 +666,7 @@ on_record = function(rec) {
 			break;
 		}
 		let was = c.state;
+		if (name == 'stty_nr0' && state != was) high_rail.reset();
 		c.state = state;
 		if (state == 'open' && was != 'open')
 			chan_open(c);
@@ -640,15 +694,18 @@ on_record = function(rec) {
 		break;
 	}
 	case 'OPENFAIL':
+		if (name == 'stty_nr0') high_rail.reset();
 		if (c) log(c.dev + ' is not ready yet (errno ' + (p[2] ?? '?') + '); the bridge keeps trying');
 		break;
 	case 'EOF':
+		if (name == 'stty_nr0') high_rail.reset();
 		if (c) { c.state = 'eof'; log(c.dev + ' reached end of file; it stays closed'); }
 		break;
 	case 'TXERR':
 		if (c) log('a command to ' + c.dev + ' could not be written (errno ' + (p[2] ?? '?') + ')');
 		break;
 	case 'DROPPED':
+		if (name == 'stty_nr0') high_rail.reset();
 		log((p[2] ?? '?') + ' records of ' + (name ?? '?') + ' were dropped while modemd was away');
 		break;
 	}
@@ -696,7 +753,10 @@ const RUN_DIR = '/tmp/unisoc-modem';
 const IDENT_MAXAGE = 21600, IDENT_RETRY = 60;
 let round = null, live_serial = 0;
 let signal_queue = null;
-function single_collector(slot) { return slot=='1' || exists(RUN+'/mu300-radio-freeze'); }
+function single_collector(slot) {
+    return !IS_U30PRO &&
+        (slot=='1' || exists(RUN+'/mu300-radio-freeze'));
+}
 
 function mkdir_parents(path) {
     let s = lstat(path);
@@ -836,7 +896,7 @@ function run_round(R) {
 			x.REG = cp.reg_fragment(x.CEREG); x.REG5 = cp.reg_fragment(x.C5GREG);
 			x.CESQJ = cp.cesq_fragment(x.CESQ); x.CFUNN = cp.n_or_null(x.CFUN);
 			if (full)
-				round_publish(R, SIGF, jstr({ ts: time(), partial: 1, cfun: x.CFUNN, reg: x.REG, reg5g: x.REG5, sig_src: 'cesq',
+				round_publish(R, SIGF, jstr({ ts: time(), ...card_field(R), partial: 1, cfun: x.CFUNN, reg: x.REG, reg5g: x.REG5, sig_src: 'cesq',
 					sig: x.CESQJ, lte: null, nr: null }) + '\n');
 			let R4 = cp.reg_stat(x.CEREG), R5 = cp.reg_stat(x.C5GREG);
 			x.REGISTERED = (R4 in [ '1', '5', '10' ]) || (R5 in [ '1', '5', '10' ]);
@@ -954,9 +1014,10 @@ function run_round(R) {
 		// "no answer at all" is a modem/daemon problem, not "no signal"
 		if ((x.CFUN ?? '') + (x.CEREG ?? '') + (x.C5GREG ?? '') + (x.CESQ ?? '') + x.SP_LTE + x.SP_NR + x.COPS == '') {
 			x.aborted = true;
-			// A lock denial is busy, not evidence that the modem is silent.
+			// A competing AT owner did not grant a read. It says nothing about
+			// the modem being alive. Never replace good background data with it.
 			if (R.busy) { if (R.live) R.result={busy:1,error:'busy'}; return; }
-			let err = jstr({ ts: time(), error: 'AT backend did not answer (radio off, modem restarting, or adapter unavailable)' }) + '\n';
+			let err = jstr({ ts: time(), ...card_field(R), error: 'AT backend did not answer (radio off, modem restarting, or adapter unavailable)' }) + '\n';
 			round_publish(R, SIGF, err);
 			if (full)
 				round_publish(R, CELL, err);
@@ -966,7 +1027,7 @@ function run_round(R) {
 		let SIG = x.CESQJ, SRC = 'cesq';
 		if (NR != null) { SIG = NR; SRC = 'nr'; }
 		else if (LTE != null) { SIG = LTE; SRC = 'lte'; }
-		round_publish(R, SIGF, jstr({ ts: time(), cfun: x.CFUNN, reg: x.REG, reg5g: x.REG5, sig_src: SRC, sig: SIG, lte: LTE, nr: NR }) + '\n');
+		round_publish(R, SIGF, jstr({ ts: time(), ...card_field(R), cfun: x.CFUNN, reg: x.REG, reg5g: x.REG5, sig_src: SRC, sig: SIG, lte: LTE, nr: NR }) + '\n');
 		if (!full || signal_only)
 			return;
 		let NEIGH = [ ...cp.nr_neighbours(x.SP_NRNB, x.SP_NRNB_SOURCE), ...cp.sp_ltenb(x.SP_LN) ];
@@ -978,7 +1039,7 @@ function run_round(R) {
 			x.IDENT_JSON.msisdn = q(x.msisdn);
 			x.IDENT_JSON.msisdn_source = q(x.msisdn_src);
 		}
-		round_publish(R, CELL, jstr({ ts: time(), partial: partial ?? 0, neigh_pending: neigh_pending ?? 0, cfun: x.CFUNN, reg: x.REG, reg5g: x.REG5,
+		round_publish(R, CELL, jstr({ ts: time(), ...card_field(R), partial: partial ?? 0, neigh_pending: neigh_pending ?? 0, cfun: x.CFUNN, reg: x.REG, reg5g: x.REG5,
 			operator: cp.cops_fragment(x.COPS, x.OPN[0], x.OPN[1]), sig_src: SRC, sig: SIG, lte: LTE, nr: NR,
 			qos: cp.qos_fragment(x.QOS), neigh: NEIGH, ident: x.IDENT_JSON }) + '\n');
 	};
@@ -1017,8 +1078,11 @@ function start_round(mode, requested_slot, reply) {
         ATC = RUN + '/mu300-at4'; channels = ['4']; fallbacks = [RUN + '/mu300-at4'];
         ident_dir = scoped ? env('MU300_DASH_IDENT_DIR', state_dir) + '/sim1/identity' : ident_dir;
     }
+    if (IS_U30PRO) {
+        channels=['6','7'];fallbacks=[RUN+'/mu300-at6',RUN+'/mu300-at7'];
+    }
     let IDENT = ident_dir + ((slot == '1' && !scoped) ? '/sim-slot1.json' : '/sim.json');
-    if (native && slot == '0') { channels = ['1']; fallbacks = [RUN + '/mu300-at']; }
+    if (native && slot == '0' && !IS_U30PRO) { channels = ['1']; fallbacks = [RUN + '/mu300-at']; }
 	// one collector at a time for this directory (the same lock as the collector program's)
 	let LOCK = DIR + '/collect.lck';
 	while (!mkdir(LOCK)) {
@@ -1030,7 +1094,9 @@ function start_round(mode, requested_slot, reply) {
 	write_small(LOCK + '/pid', MYPID + '\n');
 	let R = { mode: mode, dir: DIR, ident: IDENT, ident_dir: ident_dir, slot: slot, held: [ LOCK ], cands: [],
 		deadline: time() + ((mode == 'fast') ? 12 : 25), live, reply };
-	R.epoch_path = env('MU300_CARD_EPOCH_PATH', exists('/sys/bus/platform/devices/sim_gpio_ctl/chip_select') ? RUN + '/mu300/v50-generation' + slot : '');
+	let card_profile = IS_U30PRO ? 'u30pro' : 'v50';
+	if (card_profile == 'u30pro' && trim(fs.readfile('/etc/mu300/model') || '') == 'f50pro') card_profile = 'f50pro';
+	R.epoch_path = env('MU300_CARD_EPOCH_PATH', exists('/sys/bus/platform/devices/sim_gpio_ctl/chip_select') ? RUN + '/mu300/' + card_profile + '-generation' + slot : '');
 	R.epoch = R.epoch_path ? rd(R.epoch_path) : '';
 	// one of the dashboard's channels, claimed without waiting (the pool the collector program uses too)
 	let POOL = env('MU300_DASH_POOL_DIR', RUN + '/unisoc-modem-at-pool');
@@ -1098,7 +1164,7 @@ function ubus_setup() {
 		uloop.timer(2000, () => ubus_setup());
 		return;
 	}
-	let obj = bus.publish('mu300.modem', {
+	let methods = {
 		status: { call: (req) => req.reply(status_reply()) },
 		// at { cmd, timeout, channel }: one command on a broker (its name, channel or directory; the first broker
 		// without one), under the client lock; answered once the reply is in
@@ -1153,7 +1219,11 @@ function ubus_setup() {
 				req.reply((why == null) ? { started: 1 } : { started: 0, busy: (why == 'busy') ? 1 : 0, error: (why == 'busy') ? null : why });
 			}
 		}
-	});
+	};
+	// the NR0 high-rail indication exists on u30pro only
+	if (IS_U30PRO)
+		methods.high_rail = { call: (req) => req.reply(high_rail.snapshot()) };
+	let obj = bus.publish('mu300.modem', methods);
 	if (!obj)
 		log('the ubus object mu300.modem could not be published');
 }
@@ -1165,6 +1235,10 @@ function stop() {
 	if (stopping)
 		return;
 	stopping = true;
+	if (IS_U30PRO) {
+		if (round) round_end(round, true);
+		for (let b in brokers) lock_drop(b.dir + '/lock');
+	}
 	// The descriptor owner survives us. Keep its marker so clients cannot take
 	// a direct fallback if a FIFO is replaced while ucode is restarting.
 	uloop.end();
