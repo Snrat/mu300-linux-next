@@ -90,16 +90,16 @@
 ## 构建方法与锁定版本（2026-11-29）
 
 ```sh
-python3 tools/build-extension.py passwall2 --workspace WS --output release/extensions --default-rootfs ROOTFS
-python3 tools/build-extension.py openclash --workspace WS --output release/extensions --default-rootfs ROOTFS
+python3 tools/build-extension.py passwall2 --workspace WS --output release/extensions --default-rootfs MU300_ROOTFS \n    --check-rootfs U30PRO_ROOTFS --check-rootfs F50PRO_ROOTFS
+python3 tools/build-extension.py openclash --workspace WS --output release/extensions --default-rootfs MU300_ROOTFS \n    --check-rootfs U30PRO_ROOTFS --check-rootfs F50PRO_ROOTFS
 ```
 
-- `ROOTFS` 是默认镜像：`mu300-openwrt.tar.gz`、含 `payload/mu300-openwrt.tar.gz` 的发行 ZIP，或已解开的目录。依赖模拟用它的 apk 数据库、密钥和软件源列表，所以必须是要配套的那个镜像。
+- 各 `*_ROOTFS` 是同一版发行的默认镜像：`mu300-openwrt.tar.gz`、含 `payload/mu300-openwrt.tar.gz` 的内层 ZIP，或已解开的目录。`--default-rootfs` 的镜像决定闭包：依赖模拟用它的 apk 数据库、密钥和软件源列表。每个镜像按 `etc/mu300/release.json` 的 profile 对应平台（mu300 为 ums9620，u30pro、f50pro 为 ums9632）；配方声明的每个平台都要有镜像，否则在取源码和编译之前就停止。
 - 配方在 `openwrt/extensions/<id>/recipe.json`。容器引擎用 `--container-engine`（默认 `docker`；Linux 主机上可用 `tools/fusion-podman/docker` 并设置 `FUSION_PODMAN`）。SDK 放在新的命名卷 `fusion-ext-sdk-25.12.6`，不改动已有的构建卷。依赖模拟在 aarch64 容器 `u30pro-rootfs:25.12.6` 里跑（x86-64 主机经 qemu binfmt）。
 - 输出：`release/extensions/<id>-<版本>.fusion-ext.zip`。构建中间文件、下载和 apk 索引缓存在 `WS/extensions/`；首次之后加 `--offline` 可只用缓存。
-- 构建依次：按提交取源码 → 在 SDK 里编译 → 对默认镜像 + 官方 25.12.6 源 + 新编译的 APK 模拟 `apk add <world>`（任何对默认镜像已有软件包的升级、降级、替换、删除，以及缺依赖，都使构建失败）→ 收集闭包 → 写 `extension.json` 和 `LICENSES/` → 只用包内 APK 再模拟一次（不联网、不连软件源）→ 用 `installer/backend/extension.py` 校验。
+- 构建依次：按提交取源码 → 在 SDK 里编译 → 对默认镜像 + 官方 25.12.6 源 + 新编译的 APK 模拟 `apk add <world>`（任何对默认镜像已有软件包的升级、降级、替换、删除，以及缺依赖，都使构建失败）→ 收集闭包 → 写 `extension.json` 和 `LICENSES/` → 在每个给出的镜像上只用包内 APK 再模拟一次（不联网、不连软件源，即 `mu300-ext` 的安装方式）→ 用 `installer/backend/extension.py` 校验。
 - 官方源的 APK 由 apk 按已签名索引校验下载；这些单个 APK 本身不带签名，所以构建只记录下载时的 SHA-256，复用缓存时核对。自己编译的 APK 未签名，安装时需要 `--allow-untrusted`（清单签名方案见上文，尚未定）。
-- 离线测试：`python3 tools/tests/test-extension-build.py`、`python3 installer/tests/test_extension.py`、`python3 -m unittest tests.test_desktop_extensions tests.test_mu300_ext`。`test_mu300_ext` 在目标 rootfs 容器里运行真实的 `mu300-ext` 和 busybox `unzip`，apk 换成 `tests/fixtures/fake-apk`；需要 `MU300_TEST_RUNTIME_IMAGE=localhost/u30pro-rootfs:25.12.6` 和 `MU300_TEST_BUSYBOX`（发行输入里的完整 busybox）。再给 `MU300_TEST_EXTENSIONS`（构建好的扩展包目录）和 `MU300_TEST_DEFAULT_ROOTFS`（默认镜像的 `mu300-openwrt.tar.gz`）时，还会用真实 apk 对默认镜像的软件包数据库模拟每个扩展包。
+- 离线测试：`python3 tools/tests/test-extension-build.py`、`python3 installer/tests/test_extension.py`、`python3 -m unittest tests.test_desktop_extensions tests.test_mu300_ext`。`test_mu300_ext` 在目标 rootfs 容器里运行真实的 `mu300-ext` 和 busybox `unzip`，apk 换成 `tests/fixtures/fake-apk`；需要 `MU300_TEST_RUNTIME_IMAGE=localhost/u30pro-rootfs:25.12.6` 和 `MU300_TEST_BUSYBOX`（发行输入里的完整 busybox）。再给 `MU300_TEST_EXTENSIONS`（构建好的扩展包目录）和 `MU300_TEST_DEFAULT_ROOTFS`（默认镜像的 `mu300-openwrt.tar.gz`）时，还会用真实 apk 对默认镜像的软件包数据库模拟每个扩展包；对三个镜像各运行一次。
 
 | 扩展 | 版本 | 上游（锁定提交） | 许可 |
 | --- | --- | --- | --- |
@@ -113,5 +113,5 @@ python3 tools/build-extension.py openclash --workspace WS --output release/exten
 | mihomo | 1.19.34（上游发行二进制，未重编） | MetaCubeX/mihomo `0455d0d2`，SHA-256 `daaf78a6…`，装到 `/etc/openclash/core/clash_meta` | GPL-3.0-only |
 
 - PassWall2 不含 sing-box 及可选的 Shadowsocks/Hysteria/Haproxy 组件。两个扩展的 `world` 除应用外，还含上游 Kconfig 在 firewall4 下默认选中的包（`kmod-nft-socket`、`kmod-nft-tproxy`、`luci-compat`、`kmod-inet-diag` 等），因为应用 APK 自己的依赖里没有它们。
-- 扩展包只配套构建时用的那个默认镜像，目前即 U30 Air 的 mu300 镜像；Pro 镜像的软件包集合不同，同一个包在 Pro 上会因缺依赖被模拟拒绝（见交接文档 B1 的问题 2）。PassWall2 build 2 就是因此重建的：默认镜像加入 WireGuard 后自带 `resolveip`，build 1 的闭包里那份 `resolveip` 会替换系统已有的包，`mu300-ext` 的模拟按规则拒绝；build 2 按新默认镜像重新收集闭包。
+- 各镜像的软件包集合不同（U30 Pro、F50 Pro 由各自的打包工具组装），所以闭包要在每个平台的镜像上验证。B1 时只按 mu300 镜像构建，PassWall2 在 Pro 镜像上缺 `coreutils` 和 `resolveip`（交接文档 B1 的问题 2）；Pro 清单随后补了空的 `coreutils` 基础包和 WireGuard。PassWall2 build 2 的重建原因：默认镜像加入 WireGuard 后自带 `resolveip`，build 1 的闭包里那份 `resolveip` 会替换系统已有的包，`mu300-ext` 的模拟按规则拒绝；build 2 按新默认镜像重新收集闭包。
 - 内核模块包（`kmod-*`）来自官方源里与基础镜像内核记录一致的版本；运行内核是否内置对应功能不在构建时验证（两套内核配置里 TUN、NFT_TPROXY、NFT_SOCKET 为内置；U30 Air 已在 B1 实机上创建 `socket transparent` 与 `tproxy` 规则，Pro 未实测）。

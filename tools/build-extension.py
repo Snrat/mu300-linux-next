@@ -2,7 +2,8 @@
 """Build one installer extension package (<id>-<version>.fusion-ext.zip).
 
     python3 tools/build-extension.py passwall2 --workspace WS --output release/extensions \
-        --default-rootfs PATH [--container-engine docker]
+        --default-rootfs MU300_IMAGE --check-rootfs U30PRO_IMAGE [--check-rootfs F50PRO_IMAGE] \
+        [--container-engine docker]
 
 Recipes live in openwrt/extensions/<id>/recipe.json. The build
 
@@ -14,7 +15,11 @@ Recipes live in openwrt/extensions/<id>/recipe.json. The build
      dependency or any change to a package the default image already carries,
   4. collects the closure (built APKs plus the signature-verified official ones),
   5. writes extension.json and LICENSES/, zips the package, re-checks that it resolves with no
-     network at all, and verifies it with installer/backend/extension.py.
+     network at all on every given image, and verifies it with installer/backend/extension.py.
+
+Each image names its profile in etc/mu300/release.json (mu300: ums9620; u30pro, f50pro: ums9632).
+Every platform the recipe declares needs an image (--default-rootfs or --check-rootfs), because
+the images carry different package sets; this is checked before anything is fetched or built.
 
 Specified in docs/EXTENSIONS.zh-CN.md. Host requirements: Python 3.11+, git and a Docker
 compatible engine (tools/fusion-podman/docker maps the calls to Podman via FUSION_PODMAN).
@@ -268,7 +273,7 @@ def read_default_apk_db(source, dest):
     (info dict, source sha256). `source`: rootfs .tar.gz, a release zip holding
     payload/mu300-openwrt.tar.gz, or a directory."""
     source = Path(source)
-    wanted = ('lib/apk/db/', 'etc/apk/', 'etc/openwrt_release')
+    wanted = ('lib/apk/db/', 'etc/apk/', 'etc/openwrt_release', 'etc/mu300/release.json')
     dest = Path(dest)
     if dest.exists():
         shutil.rmtree(dest)
@@ -322,8 +327,42 @@ def read_default_apk_db(source, dest):
     for need in ('lib/apk/db/installed', 'etc/apk/world', 'etc/apk/arch'):
         if not (dest / need).is_file():
             raise BuildError('default rootfs has no %s' % need)
-    info = {'release': release.get('DISTRIB_RELEASE'), 'arch': (dest / 'etc/apk/arch').read_text().strip()}
+    profile = None
+    identity = dest / 'etc/mu300/release.json'
+    if identity.is_file():
+        try:
+            profile = json.loads(identity.read_text()).get('profile')
+        except (ValueError, AttributeError):
+            raise BuildError('default rootfs has an unreadable etc/mu300/release.json')
+    info = {'release': release.get('DISTRIB_RELEASE'), 'arch': (dest / 'etc/apk/arch').read_text().strip(),
+            'profile': profile}
     return info, digest
+
+
+# Each image's own profile (etc/mu300/release.json) and the platform its extensions declare. The images' package sets
+# differ (U30 Pro / F50 Pro are assembled by their own packager), so a closure collected against one image is checked
+# against an image of every platform the recipe declares.
+PLATFORM_OF_PROFILE = {'mu300': 'ums9620', 'u30pro': 'ums9632', 'f50pro': 'ums9632'}
+
+
+def image_platform(info, source):
+    platform = PLATFORM_OF_PROFILE.get(info.get('profile'))
+    if not platform:
+        raise BuildError('%s names no known image profile in etc/mu300/release.json (%r; known: %s)' % (
+            source, info.get('profile'), ', '.join(sorted(PLATFORM_OF_PROFILE))))
+    return platform
+
+
+def check_image_coverage(recipe, images):
+    """images: [(source, platform)]. Every declared platform needs an image, and every image a declared platform."""
+    declared = recipe['platforms']
+    for source, platform in images:
+        if platform not in declared:
+            raise BuildError('%s is a %s image; the recipe declares only %s' % (source, platform, ', '.join(declared)))
+    missing = [p for p in declared if p not in {platform for _, platform in images}]
+    if missing:
+        raise BuildError('the recipe declares %s, but no default image of %s was given (--default-rootfs, --check-rootfs)'
+                         % (', '.join(declared), ', '.join(missing)))
 
 
 def read_feeds(root):
@@ -523,6 +562,9 @@ def main(argv=None):
     ap.add_argument('--output', required=True, help='directory that receives the .fusion-ext.zip (release/extensions)')
     ap.add_argument('--default-rootfs', default=os.environ.get('FUSION_DEFAULT_ROOTFS'),
                     help='default image rootfs: mu300-openwrt.tar.gz, a release ZIP, or a directory')
+    ap.add_argument('--check-rootfs', action='append', default=[], metavar='ROOTFS',
+                    help='another default image (same forms) the package must install on with only its own APKs; '
+                         'repeat so that every platform the recipe declares has an image')
     ap.add_argument('--container-engine', default=os.environ.get('FUSION_CONTAINER_ENGINE', 'docker'),
                     help='container CLI (docker, podman, or tools/fusion-podman/docker with FUSION_PODMAN set)')
     ap.add_argument('--jobs', type=int, default=int(os.environ.get('FUSION_EXT_JOBS', '4')))
@@ -539,12 +581,21 @@ def main(argv=None):
     state.mkdir(parents=True, exist_ok=True)
     engine = Engine(args.container_engine)
 
-    checkouts = fetch_sources(recipe, ws / 'src')
-    info, rootfs_digest = read_default_apk_db(args.default_rootfs, state / 'default-root')
-    if info['release'] != recipe['openwrt'] or info['arch'] != recipe['arch']:
-        raise BuildError('the default rootfs is OpenWrt %s / %s, the recipe targets %s / %s' % (
-            info['release'], info['arch'], recipe['openwrt'], recipe['arch']))
+    # The first image decides the closure; each one, the first included, must take it with no feeds at all.
+    images = []
+    for index, source in enumerate([args.default_rootfs] + args.check_rootfs):
+        root = state / ('default-root' if index == 0 else 'check-root-%d' % index)
+        info, digest = read_default_apk_db(source, root)
+        if info['release'] != recipe['openwrt'] or info['arch'] != recipe['arch']:
+            raise BuildError('the default rootfs %s is OpenWrt %s / %s, the recipe targets %s / %s' % (
+                source, info['release'], info['arch'], recipe['openwrt'], recipe['arch']))
+        images.append({'source': str(source), 'root': root, 'profile': info['profile'],
+                       'platform': image_platform(info, source), 'sha256': digest})
+    check_image_coverage(recipe, [(i['source'], i['platform']) for i in images])
+    rootfs_digest = images[0]['sha256']
     feeds = read_feeds(state / 'default-root')
+
+    checkouts = fetch_sources(recipe, ws / 'src')
 
     apk_dir = state / 'build' / 'apk'
     stamp = recipe_stamp(recipe_dir)
@@ -572,11 +623,17 @@ def main(argv=None):
     out = Path(args.output) / package_filename(recipe)
     write_package(out, manifest, apks, read_licenses(recipe, checkouts))
     ext = extlib.load_extension(out)
-    extlib.check_compatibility(ext, recipe['openwrt'], recipe['arch'], recipe['platforms'][0])
-    offline_closure_check(engine, recipe, state, state / 'default-root', apks)
+    for platform in recipe['platforms']:
+        extlib.check_compatibility(ext, recipe['openwrt'], recipe['arch'], platform)
+    for image in images:
+        try:
+            offline_closure_check(engine, recipe, state, image['root'], apks)
+        except BuildError as exc:
+            raise BuildError('%s (%s, %s): %s' % (image['source'], image['profile'], image['platform'], exc))
 
     record = {'package': out.name, 'sha256': sha256_file(out), 'bytes': out.stat().st_size,
               'manifest_sha256': ext.manifest_sha256, 'recipe_stamp': stamp, 'default_rootfs_sha256': rootfs_digest,
+              'images': [{k: i[k] for k in ('profile', 'platform', 'sha256')} for i in images],
               'feeds': feeds, 'built_at': int(time.time()), 'apks': {p.name: sha256_file(p) for p in apks}}
     (state / 'build-record.json').write_text(json.dumps(record, indent=2) + '\n')
     print('%s  %d bytes  %s' % (record['sha256'], record['bytes'], out))

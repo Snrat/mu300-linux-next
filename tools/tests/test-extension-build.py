@@ -8,6 +8,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
+from unittest import mock
 import zipfile
 
 TOP = next(p for p in Path(__file__).resolve().parents if (p / 'installer').is_dir())
@@ -226,7 +227,7 @@ class DependencyCheck(unittest.TestCase):
 
 
 class DefaultRootfs(unittest.TestCase):
-    def make_tar(self, path):
+    def make_tar(self, path, extra=None):
         files = {
             './lib/apk/db/installed': b'P:busybox\nV:1\n\n',
             './etc/apk/world': b'busybox\n',
@@ -238,6 +239,7 @@ class DefaultRootfs(unittest.TestCase):
             './etc/passwd': b'must not be extracted',
             './usr/bin/busybox': b'ELF',
         }
+        files.update(extra or {})
         with tarfile.open(path, 'w:gz') as t:
             for name, data in files.items():
                 info = tarfile.TarInfo(name)
@@ -254,7 +256,7 @@ class DefaultRootfs(unittest.TestCase):
                 z.write(tar, 'payload/mu300-openwrt.tar.gz')
             for source in (tar, wrapped):
                 info, digest = be.read_default_apk_db(source, d / 'root')
-                self.assertEqual(info, {'release': '25.12.6', 'arch': 'aarch64_generic'})
+                self.assertEqual(info, {'release': '25.12.6', 'arch': 'aarch64_generic', 'profile': None})
                 self.assertTrue((d / 'root/lib/apk/db/installed').is_file())
                 self.assertFalse((d / 'root/etc/passwd').exists())
                 self.assertFalse((d / 'root/usr').exists())
@@ -271,6 +273,46 @@ class DefaultRootfs(unittest.TestCase):
                 t.addfile(info, io.BytesIO(b''))
             with self.assertRaises(be.BuildError):
                 be.read_default_apk_db(d / 'empty.tar.gz', d / 'root')
+
+    def test_reads_the_image_profile_and_no_other_mu300_file(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            self.make_tar(d / 'pro.tar.gz', {'./etc/mu300/release.json': b'{"format": 1, "profile": "f50pro"}',
+                                             './etc/mu300/model': b'f50pro\n'})
+            info, _ = be.read_default_apk_db(d / 'pro.tar.gz', d / 'root')
+            self.assertEqual(info['profile'], 'f50pro')
+            self.assertFalse((d / 'root/etc/mu300/model').exists())
+            self.assertEqual(be.image_platform(info, 'pro.tar.gz'), 'ums9632')
+            self.make_tar(d / 'bad.tar.gz', {'./etc/mu300/release.json': b'{not json'})
+            with self.assertRaisesRegex(be.BuildError, 'unreadable'):
+                be.read_default_apk_db(d / 'bad.tar.gz', d / 'root')
+
+    def test_image_profiles_map_to_platforms_explicitly(self):
+        self.assertEqual({p: be.image_platform({'profile': p}, p) for p in ('mu300', 'u30pro', 'f50pro')},
+                         {'mu300': 'ums9620', 'u30pro': 'ums9632', 'f50pro': 'ums9632'})
+        for profile in (None, 'e5', ''):
+            with self.subTest(profile=profile), self.assertRaisesRegex(be.BuildError, 'no known image profile'):
+                be.image_platform({'profile': profile}, 'image.tar.gz')
+
+    def test_every_declared_platform_needs_an_image(self):
+        recipe = {'platforms': ['ums9620', 'ums9632']}
+        be.check_image_coverage(recipe, [('a', 'ums9620'), ('b', 'ums9632'), ('c', 'ums9632')])
+        with self.assertRaisesRegex(be.BuildError, 'no default image of ums9632'):
+            be.check_image_coverage(recipe, [('a', 'ums9620')])
+        with self.assertRaisesRegex(be.BuildError, 'b is a ums9632 image; the recipe declares only ums9620'):
+            be.check_image_coverage({'platforms': ['ums9620']}, [('a', 'ums9620'), ('b', 'ums9632')])
+
+    def test_a_missing_platform_image_stops_before_any_fetch_or_build(self):
+        # PassWall2 declares ums9620 and ums9632: built against the U30 Air image alone it failed on the Pro images
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            self.make_tar(d / 'mu300.tar.gz', {'./etc/mu300/release.json': b'{"profile": "mu300"}'})
+            with mock.patch.object(be, 'fetch_sources') as fetch, mock.patch.object(be, 'build_sdk') as sdk:
+                with self.assertRaisesRegex(be.BuildError, 'no default image of ums9632'):
+                    be.main(['passwall2', '--workspace', str(d / 'ws'), '--output', str(d / 'out'),
+                             '--default-rootfs', str(d / 'mu300.tar.gz')])
+            fetch.assert_not_called()
+            sdk.assert_not_called()
 
 
 class Layout(unittest.TestCase):

@@ -44,7 +44,11 @@ PACKAGES = ('dnsmasq-full', 'wireguard-tools', 'luci-proto-wireguard', 'luci', '
             'ucode-mod-uloop', 'ucode-mod-socket', 'ucode-mod-rtnl',
             'ucode-mod-nl80211', 'e2fsprogs', 'resize2fs', 'f2fs-tools',
             'f2fsck', 'losetup', 'blkid', 'i2c-tools', 'gpiod-tools',
-            'bluez-daemon', 'bluez-utils', 'bluez-utils-extra', 'dbus','python3-cryptography','python3-zeroconf')
+            'bluez-daemon', 'bluez-utils', 'bluez-utils-extra', 'dbus','python3-cryptography','python3-zeroconf',
+            # The mu300 image has coreutils through coreutils-stty, so extension packages built against it rely on it.
+            # Only the empty base package here: coreutils-stty would take /bin/stty (alternative 300) from BusyBox
+            # on the AT setup path (mu300-at, mu300-atd), which no U30 Pro hardware has verified.
+            'coreutils')
 # The prepared root is retained: later builds only reapply the sources, so dependencies() records what it installed
 # from, and every reuse compares that record with the current inputs. A root prepared before 44ba4868 added WireGuard
 # to PACKAGES was reused by later builds, and the U30 Pro and F50 Pro images shipped without it.

@@ -163,6 +163,13 @@ class RetainedRoot(unittest.TestCase):
                 package.rebuild_root()
         self.assertTrue(self.root.is_dir())
 
+    def test_pro_list_carries_the_coreutils_base_but_keeps_busybox_stty(self):
+        # Extension packages built against the mu300 image rely on its coreutils. coreutils-stty would take /bin/stty
+        # from BusyBox on the AT setup path; that waits for Pro hardware (docs/FUSION-HANDOFF.zh-CN.md, B1 item 4).
+        self.assertIn('coreutils', package.PACKAGES)
+        self.assertEqual([p for p in package.PACKAGES if p.startswith('coreutils-')], [])
+        self.assertEqual(len(package.PACKAGES), len(set(package.PACKAGES)))
+
     def test_epoch_dated_native_file_can_be_archived_without_changing_payload(self):
         source = self.work/'native.apk'
         source.write_bytes(b'verified native artifact')

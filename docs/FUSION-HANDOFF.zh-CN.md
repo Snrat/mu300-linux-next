@@ -207,5 +207,6 @@ B1 是阶段 A（安装器并入）、阶段 B（两棵平台树合并）和扩�
 1. 已确认的构建缺陷：U30 Pro、F50 Pro 镜像没有 WireGuard。`platforms/u30pro/tools/u30pro-package.py` 的软件包清单从 `44ba4868` 起含 `wireguard-tools`、`luci-proto-wireguard`，但 Pro 的预备根目录（工作区 `package-work/u30pro-release/root`）在加入前建立，R0.5 和 B1 都沿用了它，`dependencies` 没有重跑。其状态文件只记录基础 rootfs 的 SHA-256，不记录软件包清单；Pro 发布检查也不核对已装软件包。
 2. 已确认的兼容缺口：扩展包按 U30 Air 镜像收集闭包，配方却声明 ums9620 和 ums9632。PassWall2 build 2 对 B1 的 u30pro rootfs 模拟失败，缺 `coreutils`（Pro 不装 `coreutils-stty`）和 `resolveip`（问题 1）。拒绝发生在模拟阶段，系统不变。
 3. 未实测：仅充电开机（合并后 `mu300-keys -L` 的路径）、拔电功耗、默认 Linux 模式连续 5 次失败的回退，以及全部 Pro 硬件。
+4. 待办（用户决定，2026-11-30）：Pro 的 `stty` 暂不统一。问题 2 只给 Pro 的软件包清单补了空的 `coreutils` 基础包；mu300 镜像另有 `coreutils-stty`，它以 alternatives 优先级 300 接管 `/bin/stty`，Pro 装上后 AT 通道设置（`mu300-at`、`mu300-atd`、`mobile-data` 的 `stty raw -echo`）会从 BusyBox 版换成 GNU 版。等有 U30 Pro 或 F50 Pro 实机时，再把 `coreutils-stty` 加入 Pro 清单并实测 AT 通道。
 
 相关资料还有[整合结构](FUSION-INTEGRATED.zh-CN.md)、[离线测试和构建依赖](FUSION-DELIVERY.zh-CN.md)及[源码集成记录](FUSION-PR-STATUS.md)。
