@@ -57,11 +57,14 @@ mu300_model_name_or_id() {
     echo "$_mn_id"
 }
 
-# the last 4 hex digits of the wlan0 MAC, upper case; nothing when there is no usable MAC
+# the last 4 hex digits of the wlan0 MAC, upper case; nothing when there is no complete MAC address
 mu300_wlan_mac4() {
-    _mn_mac=$({ cat "${MU300_SYSROOT:-}/sys/class/net/wlan0/address" 2>/dev/null || true; } | tr -d ':\r\n' | tail -c 4 | tr a-f A-F) || _mn_mac=
+    _mn_mac=$({ cat "${MU300_SYSROOT:-}/sys/class/net/wlan0/address" 2>/dev/null || true; } | tr -d '\r\n' | tr a-f A-F) || _mn_mac=
+    _mn_h='[0-9A-F][0-9A-F]'
     case $_mn_mac in
-        [0-9A-F][0-9A-F][0-9A-F][0-9A-F]) echo "$_mn_mac" ;;
+        $_mn_h:$_mn_h:$_mn_h:$_mn_h:$_mn_h:$_mn_h)
+            _mn_mac=${_mn_mac#??:??:??:??:}
+            echo "${_mn_mac%:*}${_mn_mac#*:}" ;;
     esac
 }
 
