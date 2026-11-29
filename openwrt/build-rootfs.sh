@@ -202,9 +202,11 @@ apk del procd-ujail procd-seccomp >/dev/null 2>&1 || true
 # online firmware upgrades flash whole-disk armsr images: that would overwrite the eMMC, so remove them
 apk del luci-app-attendedsysupgrade attendedsysupgrade-common owut >/dev/null 2>&1 || true
 R=/build/root; mkdir -p $R
-# copy the live filesystem of this container (the OpenWrt rootfs plus packages), without runtime mounts
+# copy the live filesystem of this container (the OpenWrt rootfs plus packages), without runtime mounts.
+# /run belongs to the container engine, not to OpenWrt: Podman puts .containerenv and secrets there,
+# which then shipped in the image. It is recreated empty below.
 for e in /*; do
-    case "$e" in /proc|/sys|/dev|/build|/in|/out|/tmp) continue ;; esac
+    case "$e" in /proc|/sys|/dev|/run|/build|/in|/out|/tmp) continue ;; esac
     cp -a "$e" $R/
 done
 mkdir -p $R/proc $R/sys $R/dev $R/tmp $R/run $R/opt
