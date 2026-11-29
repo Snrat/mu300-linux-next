@@ -43,7 +43,7 @@ GitHub 的 Contributors 侧栏只统计默认分支上的提交作者，而且�
 | [Theengs Decoder](https://github.com/Theengs/decoder) 2.5.0、[ArduinoJson](https://github.com/bblanchon/ArduinoJson) | BLE 解码辅助程序（GPL-3.0-or-later、MIT），见 `tools/ble-decoder/PROVENANCE.json` |
 | btproxy、noiseprotocol、aiomqtt、dbus-next、paho-mqtt、typing_extensions | 蓝牙代理的 Python 依赖，许可见 `openwrt/overlay/usr/lib/unisoc-bluetooth/vendor/licenses/` |
 | [nothings/stb](https://github.com/nothings/stb) | U30 Pro 屏幕程序使用的 `stb_image.h` |
-| [XTLS/Xray-core](https://github.com/XTLS/Xray-core)、[heiher/hev-socks5-tunnel](https://github.com/heiher/hev-socks5-tunnel) | VPN 模块的默认引擎，也可以通过配置改用 sing-box |
+| [XTLS/Xray-core](https://github.com/XTLS/Xray-core)、[heiher/hev-socks5-tunnel](https://github.com/heiher/hev-socks5-tunnel) | 上游 VPN 模块使用的引擎（也可改用 sing-box）；Fusion 的默认镜像不包含 VPN 或代理程序 |
 
 ## 提交作者
 
