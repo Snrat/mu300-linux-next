@@ -37,7 +37,7 @@ model='v50';check(!button_double_enabled(464),'V50 default should be inactive');
 model='f50pro';check(button_double_enabled(102),'F50 Pro action missing');
 writefile('/etc/config/unisoc_modem',"config modem main\\n option u30air_button_double default\\n option f50pro_button_double none\\n");
 model='u30air';check(button_double_enabled(138),'U30 Air default band action missing');
-check(!button_double_enabled(116),'missing power double should be inactive');
+check(button_double_enabled(116),'U30 Air default power double (switch data SIM) missing');
 model='f50pro';check(!button_double_enabled(102),'saved setting change was cached');
 print('PASS real UCI: model defaults, configured actions and live settings changes');
 """

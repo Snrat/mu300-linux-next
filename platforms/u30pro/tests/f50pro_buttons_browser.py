@@ -20,7 +20,7 @@ with sync_playwright() as pw:
                     window.state={ok:1,supported:true,model,power:['u30air','u30pro'].includes(model),
                         short:model==='u30pro'?'page-next':model==='f50pro'?'none':'default',
                         long:['f50pro','u30pro'].includes(model)?'none':'default',
-                        double:model==='u30air'?'wifi-band':'none',double_command:'',power_double:'none',power_double_command:'',
+                        double:model==='u30air'?'wifi-band':'none',double_command:'',power_double:model==='u30air'?'data-switch':'none',power_double_command:'',
                         short_command:'',long_command:'',power_short:'default',power_command:''};
                     window.L={env:{lang},hasViewPermission:()=>true};
                     const rpc={declare:o=>(...args)=>{
@@ -40,12 +40,12 @@ with sync_playwright() as pw:
                 page.wait_for_function('!document.querySelector(".mud-buttons button").disabled')
                 assert page.evaluate('calls.length')==0
                 default_labels={
-                    'zh':{'none':'无动作','page':'下一页','screen':'唤醒／熄灭屏幕','led':'唤醒指示灯','wifi':'切换 Wi-Fi 开关','band':'切换 Wi-Fi 频段'},
-                    'en':{'none':'No action','page':'Next page','screen':'Wake / turn off screen','led':'Wake indicator lights','wifi':'Toggle Wi-Fi','band':'Switch Wi-Fi band'},
-                    'tr':{'none':'İşlem yok','page':'Sonraki sayfa','screen':'Ekranı uyandır / kapat','led':'Gösterge ışıklarını uyandır','wifi':'Wi-Fi aç/kapat','band':'Wi-Fi bandını değiştir'}}
+                    'zh':{'none':'无动作','page':'下一页','screen':'唤醒／熄灭屏幕','led':'唤醒指示灯','wifi':'切换 Wi-Fi 开关','band':'切换 Wi-Fi 频段','data':'切换上网卡'},
+                    'en':{'none':'No action','page':'Next page','screen':'Wake / turn off screen','led':'Wake indicator lights','wifi':'Toggle Wi-Fi','band':'Switch Wi-Fi band','data':'Switch data SIM'},
+                    'tr':{'none':'İşlem yok','page':'Sonraki sayfa','screen':'Ekranı uyandır / kapat','led':'Gösterge ışıklarını uyandır','wifi':'Wi-Fi aç/kapat','band':'Wi-Fi bandını değiştir','data':'Veri SIM’ini değiştir'}}
                 expected={0:'none',1:'none',2:'none',3:'none',4:'none'}
                 if model=='u30pro':expected.update({0:'page',2:'screen'})
-                elif model=='u30air':expected.update({0:'led',1:'wifi',2:'led',3:'band'})
+                elif model=='u30air':expected.update({0:'led',1:'wifi',2:'led',3:'band',4:'data'})
                 for index,action in expected.items():
                     if index in (0,2):continue
                     assert default_labels[lang][action] in page.locator(f'#mud-button-{index} option[value=default]').text_content()

@@ -78,6 +78,8 @@ else:sys.exit(2)
             self.set_model(product);r=self.get()
             self.assertTrue(r['supported'])
             self.assertEqual(r['power'], product in ('u30air','u30pro'))
+            # U30 Air: a double press of the power key switches the data SIM unless the user chose otherwise
+            self.assertEqual(r['power_double'], 'data-switch' if product == 'u30air' else 'none')
             self.assertEqual(r['short'], {'u30pro':'page-next','f50pro':'none','v50':'none'}.get(product,'default'))
         self.set_model('f50')
         self.assertFalse(self.get()['supported'])
