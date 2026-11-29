@@ -70,8 +70,12 @@ GitHub 的 Contributors 侧栏只统计默认分支上的提交作者，而且�
 | [@ckls](https://github.com/ckls) | ckls | kanoqwq/mu300-linux#1：V50 启动前内置 SIM1 路由修正 |
 | [@shangjie1998](https://github.com/shangjie1998) | 商杰 | kanoqwq/mu300-linux#5：可选的来电通知。提交邮箱未关联账号，GitHub 显示为匿名 |
 | [@tinyc-z](https://github.com/tinyc-z) | ibcker | kanoqwq/u30pro_openwrt#7：SIM PIN/PUK 解锁面板。提交署名的账号已不存在，GitHub 显示为匿名 |
+| [@AgentFan0315](https://github.com/AgentFan0315) | AgentFan0315 | AgentFan0315/f50-openwrt `37aae16b`：`kernel/patches/wlan_combo-logspam-quiet.patch` |
+| [@XiaoMengXinX](https://github.com/XiaoMengXinX) | xiaomengxin | XiaoMengXinX/luci-app-e5-esim `6fb6b318`：eSIM 进度处理 `euicc-progress.py` |
 
-未合入或改写后合入的 PR，原始提交以合并父提交的方式记在 `main` 历史中，文件内容不变。各 PR 的处理结果见 [Fusion PR 集成结果](docs/FUSION-PR-STATUS.md)。
+未合入或改写后合入的 PR，以及从其他项目采用的代码，原始提交都以合并父提交的方式记在 `main` 历史中，文件内容不变。各 PR 的处理结果见 [Fusion PR 集成结果](docs/FUSION-PR-STATUS.md)。
+
+只靠致谢或共同署名、没有自己提交的贡献者（见下节），以及原仓库已不存在的 33333s，无法出现在 GitHub 的 Contributors 页面上。
 
 ## 共同作者与致谢
 

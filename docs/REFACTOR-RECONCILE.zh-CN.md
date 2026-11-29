@@ -1,0 +1,352 @@
+# 根目录与 platforms/u30pro 的 217 个差异文件分类
+
+> 只读分析结果。**事实**来自 git（提交、blob、三方比较）；**推断**为作者读 diff 后的判断，未经实机验证，在“建议处理”列和下文以“推断”标出。
+
+## 1. 方法
+
+1. 取 `git ls-tree -r HEAD` 中不在 `platforms/u30pro/` 与 `upstream/dikeckaan/` 下的路径 P，比较 `P` 与 `platforms/u30pro/P` 的 blob id，得到两侧都存在且不同的 217 个路径（与已知 2280/2063/217 一致）。
+2. 历史事实：合并提交 d344fe53 的父提交为 52304adb（根线）、d0c03066（Pro 线）、0055d98f（第三棵树，本分析不用）。根线与 Pro 线有共同祖先 **29061dc8（2026-11-02）**；其后根线 72 个提交、Pro 线 76 个提交。Pro 线在合并前以原路径 P 存放文件，所以“Pro 侧最近提交”优先取合并后触碰 `platforms/u30pro/P` 的提交，没有则取 `git log d0c03066 -- P`（标“合并前”）。单独的 `git log -- platforms/u30pro/P` 只会看到合并提交 d344fe53。
+3. 对每个文件做三方比较（基线 = 29061dc8）：
+   - 仅根改：Pro 内容等于基线，根有后续改动 → 倾向 A（根专属硬件则 D）。
+   - 仅Pro改：根等于基线 → 倾向 B（通用修复）或 D（Pro/UMS9632 专有）。
+   - 双方改：用 `git merge-file` 判断能否干净合并，并统计“只在一侧出现的新增行数”（根独有 n / Pro 独有 m）。两边都有独有行 → C 或 D。
+   - 分叉点后双方新增：基线没有此文件，两侧各自新增（多为同一功能的两份实现）。
+4. 事实：两条线在合并前多次互相同步，“双方改”的文件里大量行是相同的；表中的“独有行”已排除相同行（按去重后的行比较，是近似值）。
+5. 分类判断是推断。凡涉及电源/充电/射频/modem AT/启动/存储且无法确定哪边正确，一律归 F，并写明原因。
+
+## 2. 统计
+
+| 类 | 含义 | 数量 |
+|---|---|---|
+| A | 漂移，根目录较新 | 26 |
+| B | 漂移，Pro 较新 | 23 |
+| C | 两边各有独立修复，需合并 | 26 |
+| D | 平台或机型差异 | 118 |
+| E | 文档、测试或构建说明，内容合理分叉 | 15 |
+| F | 不确定，需人工判断 | 9 |
+| 合计 | | 217 |
+
+按顶层目录分组：
+
+| 顶层目录 | A | B | C | D | E | F | 小计 |
+|---|---|---|---|---|---|---|---|
+| android | 0 | 0 | 0 | 1 | 0 | 0 | 1 |
+| boot | 0 | 0 | 0 | 0 | 0 | 1 | 1 |
+| desktop | 1 | 1 | 0 | 5 | 0 | 0 | 7 |
+| docs | 4 | 0 | 1 | 0 | 6 | 0 | 11 |
+| kernel | 0 | 0 | 0 | 1 | 0 | 0 | 1 |
+| openwrt | 5 | 5 | 11 | 26 | 3 | 1 | 51 |
+| rootfs | 3 | 4 | 4 | 14 | 0 | 4 | 29 |
+| tests | 7 | 12 | 10 | 44 | 1 | 2 | 76 |
+| tools | 2 | 1 | 0 | 7 | 0 | 1 | 11 |
+| upstream | 4 | 0 | 0 | 20 | 0 | 0 | 24 |
+| (根目录文件) | 0 | 0 | 0 | 0 | 5 | 0 | 5 |
+
+三方状态分布（事实）：仅根改 54，仅Pro改 43，双方改 92，分叉点后双方新增 28。
+
+### 总体观察（推断）
+
+- 根线独有的改动多为 V50/U30 Air/F50 机型分支（USB3 通道、modem loader、V50 选卡），Pro 独有的多为以 `/etc/mu300/platform==u30pro` 或 `model==f50pro` 门控的分支。合并成单份共享文件、按机型 profile 取分支是可行的（D）。
+- `upstream/modules` 与 `upstream/port` 下的 UMS9620 内核源码，Pro 侧可能只是继承的旧副本：Pro 的产品内核在 `devices/u30pro/native/kernel/ums9632`（事实：其中自带 sipa_v3），AGENTS.md 写 Pro 用 AIC8800（事实）。推断这些副本未被 Pro 产品使用；删除前须确认没有 Pro 构建脚本引用（事实：`tools/build-openwrt-tf-magisk.sh` 有一处按 `upstream/modules/<wireless_driver>` 比较新旧）。
+- `tools/build-release.py`、`tests/test_build_release.py`、`tools/build-layout.json` 两侧是不同的构建驱动实现，而不是同一文件的漂移；与 Fusion “按机型路由构建”（321d2c14）相关，需先决定统一入口。
+
+## 3. 最需要人工判断的 10 个文件
+
+| # | 路径 | 类 | 理由 |
+|---|---|---|---|
+| 1 | `boot/init` | F | 根新增 f50/v50 早期 USB 角色与 boot-os 选根；Pro 未改且另有 devices/u30pro/init。无法确认 Pro 是否仍执行此文件，涉及启动。 |
+| 2 | `openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/device-usb` | F | 根独有 227 行（UMS9620 TCA 翻转/重驱 lane 探测），Pro 独有 58 行（调用 /usr/sbin/u30pro-usb-role）；6 处冲突，涉及 Type-C 供电与数据角色。 |
+| 3 | `rootfs/overlay/opt/mu300/bin/mu300-usb` | F | 根的 data-role 覆盖（要求 native Type-C 接口）与 Pro 交给 u30pro-usb-role 的语义不同；与 device-usb、device.js 同决。 |
+| 4 | `rootfs/overlay/opt/mu300/bin/mu300-modemd` | F | modem AT 属主与 SMS 时隙归属：Pro 独有 65 行（原生 nr 通道、高轨），根独有 2 行；3 处冲突。Pro 的 AGENTS.md 对 NR0 事件入口有明确约束。 |
+| 5 | `rootfs/overlay/opt/mu300/bin/mobile-data` | F | 数据承载建立：根（V50/U30 Air）与 Pro（原生 SIPC 属主不重开）各有独立修复，2 处冲突。 |
+| 6 | `rootfs/overlay/opt/mu300/bin/modem-log-drain` | F | 根新增排空 spool-7-5（slog_phy），由 f50 实测支持；无法判断 UMS9632 是否存在同名通道。 |
+| 7 | `tools/keys/mu300-keys.c` | F | 仅充电开机 LED 重绘（根）与 PD 硬复位期间 power-good 丢失的处理（Pro）；2 处冲突，涉及充电；配套 tests/test_charge_keys.py。 |
+| 8 | `rootfs/overlay/opt/mu300/bin/mu300-sysd` | C | 键位事件：根按 V50 KEY_FN(464)，Pro 按 F50 Pro KEY_HOME(102)；3 处冲突，涉及关机/电源键语义。 |
+| 9 | `openwrt/patch-hostapd-sae.py` | C | 两侧各自重写 SAE/hostapd 补丁，2 处冲突，关乎 Wi-Fi 安全；需人工合并并用补丁布局测试验证。 |
+| 10 | `rootfs/overlay/opt/mu300/bin/mu300-v50-sim` | C | 根在原 V50 脚本上加 eUICC 守卫（独有 108 行），Pro 删去 214 行改用 mu300-physical-sim；同一问题的两种重构，涉及 SIM 路由。 |
+
+另有两个 F 随上面决定：`tests/test_charge_keys.py`、`tests/test_usb_management.py`。
+
+## 4. 分目录明细
+
+列：路径 | 分类 | 依据（事实：根侧、Pro 侧最近一次相关提交的短哈希与主题；三方状态；独有行数）| 建议处理（推断）。Pro 侧标“(合并前)”表示最近提交来自 d0c03066 线，否则是合并后提交。
+
+### android（1）
+
+| 路径 | 类 | 依据 | 建议处理 |
+|---|---|---|---|
+| `android/magisk/mu300-linux-switch/bootchain.sh` | D | 根 494958b5 fix(installer): recognize M3 across MU300 ins…；Pro 37bba73a fix(installer): skip inconsistent stock SIM s…(合并前)；双方改，根独有0/Pro独有5行 | Pro 多 MU3356/F50 Pro 的 ums9632 平台校验分支，根为其子集；以机型到平台白名单表达 |
+
+### boot（1）
+
+| 路径 | 类 | 依据 | 建议处理 |
+|---|---|---|---|
+| `boot/init` | F | 根 cc6ccf1f release: establish MU300 Fusion preview basel…；Pro b7cae0c9 release: establish MU300 Fusion preview basel…(合并前)；仅根改，根独有30/Pro独有0行 | 根新增 f50/v50 早期 USB 角色与 boot-os 选根逻辑，Pro 未改；Pro 另有 devices/u30pro/init。无法确认 Pro 是否仍执行此文件，涉及启动 |
+
+### desktop（7）
+
+| 路径 | 类 | 依据 | 建议处理 |
+|---|---|---|---|
+| `desktop/START-HERE.md` | A | 根 dad5a84f Offer a portable Fusion installer for Windows…；Pro f59a2968 fix: align U30 Air stock power and recovery a…(合并前)；仅根改，根独有2/Pro独有0行 | 根的便携安装器说明较新，Pro 缺；以根为准 |
+| `desktop/android-image.sh` | D | 根 0ad0e882 Merge maintained OpenWrt branch into main；Pro 09d920f3 Port U30 Pro hardware and complete shared ins…(合并前)；仅Pro改，根独有0/Pro独有5行 | Pro 按 /etc/mu300/platform==u30pro 改查 map.tsv/u30-modemd；根未改。用平台 profile 分支 |
+| `desktop/boot_image.py` | D | 根 fe52afe3 Add UFS installation and resumable online F2F…；Pro 09d920f3 Port U30 Pro hardware and complete shared ins…(合并前)；仅Pro改，根独有0/Pro独有4行 | Pro 多 U30 Pro 原生存储引导标记与 android 槽位文件；根自分叉未改。用平台 profile 分支 |
+| `desktop/installer.py` | D | 根 8e786545 Build Fusion generic installers without build…；Pro 8e786545 Build Fusion generic installers without build…；双方改，根独有0/Pro独有48行 | Pro 为超集：原生 U30 Pro 安装流程(+48 独有行)；根无独有行。安装器重构按机型分派 |
+| `desktop/local-update.sh` | D | 根 6f6242b8 feat(buttons): configure short double and lon…；Pro 48bd1b70 feat(buttons): configure press actions and re…(合并前)；双方改，根独有0/Pro独有56行 | Pro 多 u30pro 原生更新分支(+56 独有行)，根无独有行；用平台 profile 分支 |
+| `desktop/package.py` | D | 根 dad5a84f Offer a portable Fusion installer for Windows…；Pro dad5a84f Offer a portable Fusion installer for Windows…；双方改，根独有0/Pro独有8行 | Pro 为超集(原生包名/校验)，根无独有行；与 installer.py 同步处理 |
+| `desktop/prepare-tools.py` | B | 根 0ad0e882 Merge maintained OpenWrt branch into main；Pro 430d2b43 build: assemble U30 Pro releases from pinned …(合并前)；仅Pro改，根独有0/Pro独有11行 | Pro 引入 tools/target-root.py 解析目标文件(含 usr 合并布局)，根未改；该辅助脚本仅在 Pro 树 |
+
+### docs（11）
+
+| 路径 | 类 | 依据 | 建议处理 |
+|---|---|---|---|
+| `docs/AGENT-BUILD.zh-CN.md` | E | 根 0ed52647 build: ship shared signed Android host in ful…；Pro dd1fef04 Unify Fusion on Linux 6.18.54 and OpenWrt 25.…；仅Pro改，根独有0/Pro独有30行 | Agent 构建手册：根与 Pro 面向不同构建主机，各保留；去重共同段 |
+| `docs/BUILD.md` | A | 根 15d086bc fix: validate firmware ABI and avoid idle SMS…；Pro 35a1c550 fix(tf): harden installer, slot boot and dash…(合并前)；仅根改，根独有2/Pro独有0行 | Pro 缺根后来加的 modem-loader 构建步骤；以根为准 |
+| `docs/DATA-ROAMING-20261103.zh-CN.md` | E | 根 e6d4d589 feat:支持电量历史查看和统计功能；Pro 856114db feat:支持电量历史查看和统计功能(合并前)；分叉点后双方新增，根独有25/Pro独有51行 | 两边各自记录同一功能的验证过程，Pro 含 U30 Pro 实机段；保留 Pro 段为平台附注 |
+| `docs/FINDINGS.md` | A | 根 a22f833d fix: stabilize SMS, Wi-Fi completions and U30…；Pro 04e60232 Remove legacy call helpers, DSP reservation a…(合并前)；仅根改，根独有20/Pro独有0行 | 根为追加型日志，Pro 缺根 11-09 起 24 行；以根为准 |
+| `docs/FUSION-RELEASE.zh-CN.md` | A | 根 8e786545 Build Fusion generic installers without build…；Pro b7cae0c9 release: establish MU300 Fusion preview basel…(合并前)；分叉点后双方新增，根独有1/Pro独有0行 | 根的第一轮基线历史记录，Pro 缺根新增的指向说明 |
+| `docs/INCOMING-CALL-ALERTS.zh-CN.md` | E | 根 71df27e0 feat: add eUICC management, call alerts and V…；Pro 5c5339b8 feat: integrate eUICC, call alerts and Pro ca…(合并前)；分叉点后双方新增，根独有0/Pro独有36行 | 两边各自记录同一功能的验证过程，Pro 含 U30 Pro 实机段；保留 Pro 段为平台附注 |
+| `docs/LOCAL-BUILD.zh-CN.md` | E | 根 82c969c0 fix: support explicit AP scans and refresh OT…；Pro dd1fef04 Unify Fusion on Linux 6.18.54 and OpenWrt 25.…；双方改，根独有4/Pro独有97行 | Agent 构建手册：根与 Pro 面向不同构建主机，各保留；去重共同段 |
+| `docs/NATIVE-KERNEL-APK.zh-CN.md` | E | 根 adfa25ba fix(packages): restore armsr package policy a…；Pro be0e4816 fix(packages): restore armsr metadata and reb…(合并前)；分叉点后双方新增，根独有6/Pro独有34行 | 两边各自记录同一功能的验证过程，Pro 含 U30 Pro 实机段；保留 Pro 段为平台附注 |
+| `docs/PRODUCT-FORM.zh-CN.md` | E | 根 71df27e0 feat: add eUICC management, call alerts and V…；Pro a03a43a7 fix: preserve upgrade identity and Wi-Fi sett…(合并前)；分叉点后双方新增，根独有0/Pro独有33行 | 两边各自记录同一功能的验证过程，Pro 含 U30 Pro 实机段；保留 Pro 段为平台附注 |
+| `docs/U30AIR-CHARGER-BOOT-20261019.zh-CN.md` | A | 根 15d086bc fix: validate firmware ABI and avoid idle SMS…；Pro 85d72fa9 feat: add U30 Air charger boot policy and sel…(合并前)；仅根改，根独有11/Pro独有0行 | U30 Air 专用文档；Pro 缺后来对 loader 白名单的修订；以根为准，移入 UMS9620 文档目录 |
+| `docs/WIFI-CONFIG-PRESERVATION.zh-CN.md` | C | 根 e7a9d06c fix: preserve wireless settings across update…；Pro a03a43a7 fix: preserve upgrade identity and Wi-Fi sett…(合并前)；分叉点后双方新增，根独有23/Pro独有25行 | 两侧各写一份无线配置保留调查，Pro 加充电动画修复；合并为一篇 |
+
+### kernel（1）
+
+| 路径 | 类 | 依据 | 建议处理 |
+|---|---|---|---|
+| `kernel/mu300-linux.fragment` | D | 根 09593e87 build: enable nftables NFQUEUE support；Pro 04e60232 Remove legacy call helpers, DSP reservation a…(合并前)；仅根改，根独有3/Pro独有0行 | 根改 NFT_QUEUE 等 mainline 内核配置；Pro 内核为 devices/u30pro/native/kernel/ums9632，推断此片段不适用于 Pro。放 UMS9620 overlay |
+
+### openwrt（51）
+
+| 路径 | 类 | 依据 | 建议处理 |
+|---|---|---|---|
+| `openwrt/build-rootfs.sh` | A | 根 dd1fef04 Unify Fusion on Linux 6.18.54 and OpenWrt 25.…；Pro dd1fef04 Unify Fusion on Linux 6.18.54 and OpenWrt 25.…；双方改，根独有51/Pro独有2行 | 根较新：OpenWrt 25.12.6、apk 路径可覆盖、主机架构处理；Pro 仍 25.12.5 相关片段 |
+| `openwrt/luci-app-mu300/Makefile` | A | 根 f8e748cb feat(mu300): add traffic controls and full DN…；Pro 832c9379 feat(pro): deliver full DNS and traffic manag…(合并前)；双方改，根独有5/Pro独有1行 | 根 PKG_RELEASE=28 与新增依赖；Pro 为 27 |
+| `openwrt/luci-app-mu300/README.md` | E | 根 0ad0e882 Merge maintained OpenWrt branch into main；Pro 5c5339b8 feat: integrate eUICC, call alerts and Pro ca…(合并前)；仅Pro改，根独有0/Pro独有4行 | Pro 增加 U30 Pro 电量/充电状态通知说明 |
+| `openwrt/luci-app-mu300/htdocs/luci-static/resources/mu300/buttons.js` | D | 根 c0b0addb fix: refine button dispatch, SIM switching an…；Pro 9a58a0b8 feat(pro): add rail status and boot controls,…(合并前)；分叉点后双方新增，根独有5/Pro独有20行 | Pro 增 home 按钮循环 cycle 选项(f50pro/u30pro)；根无 |
+| `openwrt/luci-app-mu300/htdocs/luci-static/resources/mu300/common.js` | C | 根 eadb8cad Keep CSV actions distinct from JSON backup af…；Pro 9a58a0b8 feat(pro): add rail status and boot controls,…(合并前)；双方改，根独有58/Pro独有36行 | 根与 Pro 在 common.js 各 36~58 独有行(视图选择/SIM 选择器)，6 处冲突 |
+| `openwrt/luci-app-mu300/htdocs/luci-static/resources/mu300/cpu-cores.js` | D | 根 c1293746 feat: add CPU core controls and improve MU300…；Pro 9a58a0b8 feat(pro): add rail status and boot controls,…(合并前)；仅Pro改，根独有0/Pro独有10行 | Pro 加 TEE 要求 CPU0 保持在线(UMS9632)；按平台 profile 与 core.required_online 表达 |
+| `openwrt/luci-app-mu300/htdocs/luci-static/resources/mu300/nfc.js` | D | 根 144f2582 feat:nfc开关；Pro 73d7c61b fix(pro): correct NFC personal modes and AIC …(合并前)；分叉点后双方新增，根独有2/Pro独有14行 | Pro 加原生 NFC 内容状态(u30pro/f50pro)；根只有开/关 |
+| `openwrt/luci-app-mu300/htdocs/luci-static/resources/mu300/sim-radio.js` | D | 根 0043a5d8 Add single-standby radio policy and gate dial…；Pro 548eef39 feat: add F50 Pro support and harden UMS9632 …(合并前)；仅Pro改，根独有0/Pro独有22行 | Pro 把 SIM 名改为内置/外置并放宽 dsds 不支持文案；机型 profile 提供名称 |
+| `openwrt/luci-app-mu300/htdocs/luci-static/resources/view/mu300/apn.js` | B | 根 ad7296c6 feat: add traffic CSV and improve cellular da…；Pro c83f30ab feat: add traffic CSV and fix Pro SIM data re…(合并前)；双方改，根独有0/Pro独有18行 | Pro 让 APN 页跟随 data_sim 而非仪表盘所选卡；通用修复，根缺 |
+| `openwrt/luci-app-mu300/htdocs/luci-static/resources/view/mu300/battery.js` | D | 根 e6d4d589 feat:支持电量历史查看和统计功能；Pro e35cd6b0 fix: complete U30 Pro charge isolation and ch…(合并前)；分叉点后双方新增，根独有2/Pro独有3行 | RPC 对象 unisoc-battery-history 与 u30pro.battery 不同；平台 profile 提供对象名 |
+| `openwrt/luci-app-mu300/htdocs/luci-static/resources/view/mu300/cpu.js` | D | 根 fb0b28e7 feat: add reusable diff indexes and preserve …；Pro 09d920f3 Port U30 Pro hardware and complete shared ins…(合并前)；仅Pro改，根独有0/Pro独有3行 | Pro 加 UMS9632 CPU 电压域数(2 域)；根固定 3 域 |
+| `openwrt/luci-app-mu300/htdocs/luci-static/resources/view/mu300/device.js` | C | 根 6f6242b8 feat(buttons): configure short double and lon…；Pro 548eef39 feat: add F50 Pro support and harden UMS9632 …(合并前)；双方改，根独有12/Pro独有13行 | 根有 USB 角色/速率 UI，Pro 去掉 usb-role 开关并增 NFC/按钮；5 处冲突，随 device-usb 一并决定 |
+| `openwrt/luci-app-mu300/htdocs/luci-static/resources/view/mu300/home.js` | D | 根 57a5590a fix(mu300): follow active SIM across shortcut…；Pro 9a58a0b8 feat(pro): add rail status and boot controls,…(合并前)；双方改，根独有1/Pro独有13行 | Pro 加高轨(high-rail)通知与轮询回调；UMS9632 专有 |
+| `openwrt/luci-app-mu300/htdocs/luci-static/resources/view/mu300/locks.js` | D | 根 e6d4d589 feat:支持电量历史查看和统计功能；Pro 4e86b23d fix: harden Pro SDIO and SIPA, restore networ…(合并前)；双方改，根独有0/Pro独有12行 | Pro 加 EN-DC 延后生效(UMS9632 NR 设置仅在 NR 模式下可写)；按平台 profile |
+| `openwrt/luci-app-mu300/htdocs/luci-static/resources/view/mu300/sim.js` | D | 根 57a5590a fix(mu300): follow active SIM across shortcut…；Pro 9a58a0b8 feat(pro): add rail status and boot controls,…(合并前)；双方改，根独有12/Pro独有39行 | V50 配对选卡 vs Pro 物理卡(physical_sim_get)；各自实现按机型选 |
+| `openwrt/luci-app-mu300/htdocs/luci-static/resources/view/mu300/traffic.js` | A | 根 eadb8cad Keep CSV actions distinct from JSON backup af…；Pro 9a58a0b8 feat(pro): add rail status and boot controls,…(合并前)；双方改，根独有99/Pro独有2行 | 根新增流量 CSV/策略/控件，Pro 缺 |
+| `openwrt/luci-app-mu300/lmo/mu300.en.lmo` | E | 根 57a5590a fix(mu300): follow active SIM across shortcut…；Pro 9a58a0b8 feat(pro): add rail status and boot controls,…(合并前)；双方改，根独有0/Pro独有0行 | 生成物(由 po 编译)；根与 Pro 的 po 不同故二进制不同，不应入库分叉，应由构建生成 |
+| `openwrt/luci-app-mu300/lmo/mu300.tr.lmo` | E | 根 57a5590a fix(mu300): follow active SIM across shortcut…；Pro 9a58a0b8 feat(pro): add rail status and boot controls,…(合并前)；双方改，根独有0/Pro独有0行 | 生成物(由 po 编译)；根与 Pro 的 po 不同故二进制不同，不应入库分叉，应由构建生成 |
+| `openwrt/luci-app-mu300/po/en/mu300.po` | D | 根 57a5590a fix(mu300): follow active SIM across shortcut…；Pro 9a58a0b8 feat(pro): add rail status and boot controls,…(合并前)；双方改，根独有0/Pro独有88行 | Pro 另有 88 条 Pro 功能译文，根无独有；以并集为共用 po |
+| `openwrt/luci-app-mu300/po/tr/mu300.po` | D | 根 57a5590a fix(mu300): follow active SIM across shortcut…；Pro 9a58a0b8 feat(pro): add rail status and boot controls,…(合并前)；双方改，根独有0/Pro独有88行 | Pro 另有 88 条 Pro 功能译文，根无独有；以并集为共用 po |
+| `openwrt/luci-app-mu300/root/etc/hotplug.d/net/90-unisoc-usb-host` | D | 根 8b7c9d85 wip(usb3): checkpoint F50 lane recovery and p…；Pro efa034df fix(tf): mark USB control scripts executable(合并前)；仅根改，根独有5/Pro独有0行 | 根新增 USB 链路 probe-lanes(UMS9620 TCA 翻转/重驱)；Pro 无此硬件路径。按平台 profile 门控 |
+| `openwrt/luci-app-mu300/root/etc/hotplug.d/power_supply/75-mu300-charge` | D | 根 0ad0e882 Merge maintained OpenWrt branch into main；Pro e35cd6b0 fix: complete U30 Pro charge isolation and ch…(合并前)；仅Pro改，根独有0/Pro独有6行 | 充电门控：Pro 增 u30pro 并排除 f50pro；根仅 u30air。机型 profile 判断 |
+| `openwrt/luci-app-mu300/root/etc/init.d/mu300-charge` | D | 根 0ad0e882 Merge maintained OpenWrt branch into main；Pro 548eef39 feat: add F50 Pro support and harden UMS9632 …(合并前)；仅Pro改，根独有0/Pro独有2行 | 充电门控：Pro 增 u30pro 并排除 f50pro；根仅 u30air。机型 profile 判断 |
+| `openwrt/luci-app-mu300/root/usr/libexec/rpcd/mu300dash` | C | 根 ecab2ea9 Repair offline regressions on Fedora test hos…；Pro ecab2ea9 Repair offline regressions on Fedora test hos…；双方改，根独有12/Pro独有8行 | 根加流量导出/导入/策略，Pro 加 physical_sim_get 与按键 RPC；合并 |
+| `openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/action` | B | 根 57a5590a fix(mu300): follow active SIM across shortcut…；Pro 9a58a0b8 feat(pro): add rail status and boot controls,…(合并前)；双方改，根独有0/Pro独有4行 | Pro 对 ifup/ifdown 结果做检查并报错；通用修复 |
+| `openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/buttons.py` | D | 根 57a5590a fix(mu300): follow active SIM across shortcut…；Pro 9a58a0b8 feat(pro): add rail status and boot controls,…(合并前)；分叉点后双方新增，根独有8/Pro独有25行 | Pro 增 home 按钮循环 cycle 选项(f50pro/u30pro)；根无 |
+| `openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/cell` | D | 根 ad7296c6 feat: add traffic CSV and improve cellular da…；Pro c83f30ab feat: add traffic CSV and fix Pro SIM data re…(合并前)；双方改，根独有0/Pro独有5行 | V50 配对选卡 vs Pro 物理卡(physical_sim_get)；各自实现按机型选 |
+| `openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/charge.uc` | D | 根 85d72fa9 feat: add U30 Air charger boot policy and sel…；Pro 548eef39 feat: add F50 Pro support and harden UMS9632 …(合并前)；仅Pro改，根独有0/Pro独有9行 | 充电门控：Pro 增 u30pro 并排除 f50pro；根仅 u30air。机型 profile 判断 |
+| `openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/cpu-cores.uc` | D | 根 c1293746 feat: add CPU core controls and improve MU300…；Pro 9a58a0b8 feat(pro): add rail status and boot controls,…(合并前)；仅Pro改，根独有0/Pro独有20行 | Pro 加 TEE 要求 CPU0 保持在线(UMS9632)；按平台 profile 与 core.required_online 表达 |
+| `openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/cpu-voltage.uc` | D | 根 29061dc8 feat: validate SML voltage controls across fi…；Pro 09d920f3 Port U30 Pro hardware and complete shared ins…(合并前)；仅Pro改，根独有0/Pro独有19行 | Pro 加 UMS9632 CPU 电压域数(2 域)；根固定 3 域 |
+| `openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/data-sim` | C | 根 1ba12fd4 fix: stabilize SIM routing, NR0 recovery and …；Pro 9a58a0b8 feat(pro): add rail status and boot controls,…(合并前)；双方改，根独有4/Pro独有21行 | 两侧各改 data-sim：根 v50-pair，Pro u30pro-card 与 f50pro 校验；2 处冲突 |
+| `openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/device-usb` | F | 根 dcf5dc40 feat(usb): add battery-only automatic and for…；Pro 548eef39 feat: add F50 Pro support and harden UMS9632 …(合并前)；双方改，根独有227/Pro独有58行 | 根为 UMS9620 data-role/auto 与 native controls，Pro 把 usb 交给 u30pro-usb-role(UMS9632 原生)；两套语义互不兼容，涉及 USB/Type-C 供电，无法判断 |
+| `openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/hotspot` | B | 根 0ad0e882 Merge maintained OpenWrt branch into main；Pro 09d920f3 Port U30 Pro hardware and complete shared ins…(合并前)；仅Pro改，根独有0/Pro独有5行 | Pro 对 ifup/ifdown 结果做检查并报错；通用修复 |
+| `openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/lock` | D | 根 f8e748cb feat(mu300): add traffic controls and full DN…；Pro 832c9379 feat(pro): deliver full DNS and traffic manag…(合并前)；双方改，根独有0/Pro独有15行 | Pro 加 EN-DC 延后生效(UMS9632 NR 设置仅在 NR 模式下可写)；按平台 profile |
+| `openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/lock-apply.sh` | D | 根 b8d4f222 feat: add OTA diff tools and shared installat…；Pro 4e86b23d fix: harden Pro SDIO and SIPA, restore networ…(合并前)；仅Pro改，根独有0/Pro独有49行 | Pro 加 EN-DC 延后生效(UMS9632 NR 设置仅在 NR 模式下可写)；按平台 profile |
+| `openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/nfc` | D | 根 1ebe6dd0 fix(nfc): latch disabled state and refresh sa…；Pro 73d7c61b fix(pro): correct NFC personal modes and AIC …(合并前)；分叉点后双方新增，根独有1/Pro独有11行 | Pro 加原生 NFC 内容状态(u30pro/f50pro)；根只有开/关 |
+| `openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/power-supply.sh` | D | 根 0ad0e882 Merge maintained OpenWrt branch into main；Pro 5c5339b8 feat: integrate eUICC, call alerts and Pro ca…(合并前)；仅Pro改，根独有0/Pro独有11行 | 充电门控：Pro 增 u30pro 并排除 f50pro；根仅 u30air。机型 profile 判断 |
+| `openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/product-form` | D | 根 e7a9d06c fix: preserve wireless settings across update…；Pro 9a58a0b8 feat(pro): add rail status and boot controls,…(合并前)；分叉点后双方新增，根独有2/Pro独有2行 | 根 V50 product-form 范围 range(6)，Pro 为 f50pro range(7) 且含 u30pro；机型表由 profile 给 |
+| `openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/sms-forward` | B | 根 553381cb feat(sms): consolidate forwarding into expand…；Pro e0ab8989 feat(sms): consolidate forwarding into expand…(合并前)；双方改，根独有0/Pro独有2行 | Pro 对 ifup/ifdown 结果做检查并报错；通用修复 |
+| `openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/traffic` | C | 根 12b09e4d Integrate MU300 PR #6 with separate JSON back…；Pro 77f17fa4 feat: complete Wi-Fi relay and refine buttons…(合并前)；双方改，根独有25/Pro独有19行 | 两侧各自扩展流量服务(根 CSV/policy，Pro 与 plan_name 统计) |
+| `openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/traffic-core.uc` | A | 根 12b09e4d Integrate MU300 PR #6 with separate JSON back…；Pro 548eef39 feat: add F50 Pro support and harden UMS9632 …(合并前)；双方改，根独有77/Pro独有0行 | 根新增流量 CSV/策略/控件，Pro 缺 |
+| `openwrt/luci-app-mu300/root/usr/share/luci/menu.d/luci-app-mu300.json` | C | 根 57a5590a fix(mu300): follow active SIM across shortcut…；Pro 9a58a0b8 feat(pro): add rail status and boot controls,…(合并前)；双方改，根独有1/Pro独有1行 | 根加流量导出/导入/策略，Pro 加 physical_sim_get 与按键 RPC；合并 |
+| `openwrt/luci-app-mu300/root/usr/share/rpcd/acl.d/luci-app-mu300.json` | C | 根 12b09e4d Integrate MU300 PR #6 with separate JSON back…；Pro 832c9379 feat(pro): deliver full DNS and traffic manag…(合并前)；双方改，根独有4/Pro独有3行 | 根加流量导出/导入/策略，Pro 加 physical_sim_get 与按键 RPC；合并 |
+| `openwrt/luci-app-mu300/root/usr/share/ucode/mu300/dash.uc` | C | 根 b35932ab fix: scope traffic pools by SIM and handle U3…；Pro 9a58a0b8 feat(pro): add rail status and boot controls,…(合并前)；双方改，根独有2/Pro独有53行 | 根加 traffic_slot 视图，Pro 加已确认空卡在 RF 关闭后仍可见；两者独立 |
+| `openwrt/overlay/etc/init.d/mu300-hw` | A | 根 b91e2974 perf(mu300): shorten normal startup and inclu…；Pro ac21653d fix:u30air boot led(合并前)；仅根改，根独有28/Pro独有0行 | 根把 extra-modules/zram/NFC 放后台并做 iw reg 判断；Pro 未改。通用启动编排，核对 Pro 无顺序依赖 |
+| `openwrt/overlay/etc/init.d/mu300-vendor` | D | 根 71df27e0 feat: add eUICC management, call alerts and V…；Pro b2876096 openwrt: event-driven cellular lease renewal,…(合并前)；仅根改，根独有5/Pro独有0行 | 根 V50 启动前 product-form boot；仅 V50 分支，Pro 不需要。保持 device==v50 判断 |
+| `openwrt/overlay/etc/uci-defaults/90-mu300` | D | 根 495c820f fix(f50): default the Wi-Fi indicator brightn…；Pro 2af101f8 feat: complete U30 Air power, LED and PD dock…(合并前)；仅根改，根独有3/Pro独有0行 | 根按机型把 F50 Wi-Fi 灯默认亮度设 55；改为机型 profile 默认值(Pro 机型另配) |
+| `openwrt/overlay/lib/netifd/proto/mu300cell.sh` | B | 根 a949f668 Preserve carrier IPv6 DNS in the Fusion netif…；Pro a949f668 Preserve carrier IPv6 DNS in the Fusion netif…；双方改，根独有1/Pro独有9行 | Pro 加 URC 参数并先设 router 模式再启 addrconf；根仅差一参数，Pro 较新 |
+| `openwrt/overlay/www/luci-static/resources/view/system/leds.js` | C | 根 495c820f fix(f50): default the Wi-Fi indicator brightn…；Pro 548eef39 feat: add F50 Pro support and harden UMS9632 …(合并前)；双方改，根独有2/Pro独有33行 | 根 F50 Wi-Fi 亮度默认 55，Pro 加 F50 Pro 颜色控件与翻译；两者独立，合并 |
+| `openwrt/patch-hostapd-sae.py` | C | 根 c22c9b40 Adapt Fusion Wi-Fi package patches to OpenWrt…；Pro c22c9b40 Adapt Fusion Wi-Fi package patches to OpenWrt…；双方改，根独有22/Pro独有140行 | 两侧各改 SAE/hostapd 补丁(根按频段传 band，Pro 抽出 insert_import)；有重叠冲突，关乎 Wi-Fi 安全，需人工合并并跑补丁布局测试 |
+| `openwrt/patches/wifi-scripts-no-dfs.patch` | C | 根 a22f833d fix: stabilize SMS, Wi-Fi completions and U30…；Pro 616d9560 fix:dfs keep 36 ch(合并前)；仅根改，根独有35/Pro独有0行 | 根把 chanlist 频段过滤(dikeckaan#432)并入 no-dfs 补丁，Pro 另立 wifi-scripts-chanlist-band.patch；两种实现需统一 |
+
+### rootfs（29）
+
+| 路径 | 类 | 依据 | 建议处理 |
+|---|---|---|---|
+| `rootfs/assemble.sh` | D | 根 15d086bc fix: validate firmware ABI and avoid idle SMS…；Pro 29061dc8 feat: validate SML voltage controls across fi…(合并前)；仅根改，根独有4/Pro独有0行 | 根在组装时拷入 modem-loader-patch(U30 Air 专用)；Pro 无此件。仅 U30 Air 机型要求该输入 |
+| `rootfs/overlay/opt/mu300/bin/android-vendor-start` | D | 根 1ba12fd4 fix: stabilize SIM routing, NR0 recovery and …；Pro fe52afe3 Add UFS installation and resumable online F2F…(合并前)；仅根改，根独有4/Pro独有0行 | 根 V50 在 modem_control 前 preinit；仅 V50 分支。保持 device==v50 判断 |
+| `rootfs/overlay/opt/mu300/bin/led-status` | D | 根 495c820f fix(f50): default the Wi-Fi indicator brightn…；Pro 548eef39 feat: add F50 Pro support and harden UMS9632 …(合并前)；双方改，根独有3/Pro独有8行 | 根加 U30 Air 关机红灯锁存；Pro 把 F50 Pro 委托给 f50pro-leds。两者按机型各取 |
+| `rootfs/overlay/opt/mu300/bin/mobile-data` | F | 根 a949f668 Preserve carrier IPv6 DNS in the Fusion netif…；Pro a949f668 Preserve carrier IPv6 DNS in the Fusion netif…；双方改，根独有7/Pro独有23行 | 数据承载建立：根 V50/U30Air 路径与 Pro 原生 SIPC 属主(不重开)各有独立修复，有 2 处冲突，涉及数据通路 |
+| `rootfs/overlay/opt/mu300/bin/modem-log-drain` | F | 根 869f3526 modem-log-drain: read spool-7-5 (slog_phy) as…；Pro 37217055 Drain the modem's log channel, and write down…(合并前)；仅根改，根独有36/Pro独有0行 | 根新增同时排空 slog_phy 第二通道(f50 实测)；Pro 未改。不知 UMS9632 是否有 spool-7-5，涉及调制解调器，无法判断 |
+| `rootfs/overlay/opt/mu300/bin/mu300-at` | D | 根 fe52afe3 Add UFS installation and resumable online F2F…；Pro 09d920f3 Port U30 Pro hardware and complete shared ins…(合并前)；仅Pro改，根独有0/Pro独有3行 | Pro 的 at-daemon 仅模式 + 锁目录清理；锁清理为通用修复，仅模式分支为 u30pro |
+| `rootfs/overlay/opt/mu300/bin/mu300-buttons` | D | 根 a22f833d fix: stabilize SMS, Wi-Fi completions and U30…；Pro 0877b11a Add internal uninstall workflow and refresh p…(合并前)；仅根改，根独有4/Pro独有0行 | 根在 U30 Air 关机时点红灯呼吸；Pro 无此机型。机型 profile 门控 |
+| `rootfs/overlay/opt/mu300/bin/mu300-data-sim` | C | 根 57a5590a fix(mu300): follow active SIM across shortcut…；Pro 9a58a0b8 feat(pro): add rail status and boot controls,…(合并前)；双方改，根独有8/Pro独有4行 | 两侧各改 data-sim：根 v50-pair，Pro u30pro-card 与 f50pro 校验；2 处冲突 |
+| `rootfs/overlay/opt/mu300/bin/mu300-device` | D | 根 0ad0e882 Merge maintained OpenWrt branch into main；Pro 09d920f3 Port U30 Pro hardware and complete shared ins…(合并前)；仅Pro改，根独有0/Pro独有3行 | Pro 在 /etc/mu300/platform==u30pro 时返回 u30pro；机型识别入口，由平台 profile 决定 |
+| `rootfs/overlay/opt/mu300/bin/mu300-dual-radio` | D | 根 0043a5d8 Add single-standby radio policy and gate dial…；Pro 96a594bc fix: correct U30 Pro SIM status and dashboard…(合并前)；仅Pro改，根独有0/Pro独有15行 | Pro 的 u30pro 使用 mu300-at2/at5 内联数据通道 URC 属主；根用 at/at4。modem URC 属主按机型选择 |
+| `rootfs/overlay/opt/mu300/bin/mu300-led` | D | 根 a22f833d fix: stabilize SMS, Wi-Fi completions and U30…；Pro 548eef39 feat: add F50 Pro support and harden UMS9632 …(合并前)；双方改，根独有35/Pro独有4行 | 根加 U30 Air 关机红灯锁存；Pro 把 F50 Pro 委托给 f50pro-leds。两者按机型各取 |
+| `rootfs/overlay/opt/mu300/bin/mu300-modem-coldboot` | D | 根 15d086bc fix: validate firmware ABI and avoid idle SMS…；Pro 85d72fa9 feat: add U30 Air charger boot policy and sel…(合并前)；仅根改，根独有3/Pro独有0行 | 根改为按 ELF 指令定位 U30 Air modem_control 补丁(取代哈希+固定偏移白名单)；U30 专用，Pro 副本仍旧法但不应被调用。U30 Air 专用 |
+| `rootfs/overlay/opt/mu300/bin/mu300-modemd` | F | 根 8e786545 Build Fusion generic installers without build…；Pro 8e786545 Build Fusion generic installers without build…；双方改，根独有2/Pro独有65行 | 涉及 modem AT 属主与 SMS 时隙归属：Pro(+65 独有，原生 nr 通道、高轨)与根(信号队列)独立演进，有 3 处冲突，不能凭文本取舍 |
+| `rootfs/overlay/opt/mu300/bin/mu300-platform-config` | D | 根 8e786545 Build Fusion generic installers without build…；Pro 8e786545 Build Fusion generic installers without build…；仅Pro改，根独有0/Pro独有3行 | Pro 的 u30pro 使用 mu300-at2/at5 内联数据通道 URC 属主；根用 at/at4。modem URC 属主按机型选择 |
+| `rootfs/overlay/opt/mu300/bin/mu300-radio-allowed` | D | 根 0043a5d8 Add single-standby radio policy and gate dial…；Pro 548eef39 feat: add F50 Pro support and harden UMS9632 …(合并前)；仅Pro改，根独有0/Pro独有3行 | Pro 的 u30pro 使用 mu300-at2/at5 内联数据通道 URC 属主；根用 at/at4。modem URC 属主按机型选择 |
+| `rootfs/overlay/opt/mu300/bin/mu300-sim-env` | D | 根 1ba12fd4 fix: stabilize SIM routing, NR0 recovery and …；Pro 548eef39 feat: add F50 Pro support and harden UMS9632 …(合并前)；双方改，根独有0/Pro独有2行 | Pro 超集：u30pro 的 SIM URC 路径；根无独有行 |
+| `rootfs/overlay/opt/mu300/bin/mu300-sim-radio` | D | 根 57a5590a fix(mu300): follow active SIM across shortcut…；Pro 548eef39 feat: add F50 Pro support and harden UMS9632 …(合并前)；双方改，根独有13/Pro独有4行 | Pro 的 supports_dsds 含 u30pro；根在 V50 走单射频。DSDS 机型表放 profile |
+| `rootfs/overlay/opt/mu300/bin/mu300-sysd` | C | 根 8e786545 Build Fusion generic installers without build…；Pro 8e786545 Build Fusion generic installers without build…；双方改，根独有35/Pro独有12行 | 键位/事件：根按 V50 KEY_FN(464)、spawn 回调；Pro 按 F50 Pro KEY_HOME(102)；3 处冲突，合并并以机型表选键 |
+| `rootfs/overlay/opt/mu300/bin/mu300-update` | C | 根 321d2c14 Route Fusion builds by model and record all P…；Pro 321d2c14 Route Fusion builds by model and record all P…；双方改，根独有0/Pro独有1行 | 各自加了不同的更新保留项(根 +20、Pro +21)，有共同提交 |
+| `rootfs/overlay/opt/mu300/bin/mu300-usb` | F | 根 dcf5dc40 feat(usb): add battery-only automatic and for…；Pro bc86739b fix:适配u30pro多卡策略、适配nfc、优化屏幕交互(合并前)；双方改，根独有19/Pro独有6行 | 根为 UMS9620 data-role/auto 与 native controls，Pro 把 usb 交给 u30pro-usb-role(UMS9632 原生)；两套语义互不兼容，涉及 USB/Type-C 供电，无法判断 |
+| `rootfs/overlay/opt/mu300/bin/mu300-v50-sim` | C | 根 57a5590a fix(mu300): follow active SIM across shortcut…；Pro bc86739b fix:适配u30pro多卡策略、适配nfc、优化屏幕交互(合并前)；双方改，根独有108/Pro独有4行 | 根 eUICC 守卫/验证与 Pro 重构为 mu300-physical-sim 并行演进；根保留 V50 实现 |
+| `rootfs/overlay/opt/mu300/bin/mu300-wifi-band` | B | 根 156be1c6 fix(wifi): default hotspot country to CN；Pro bccba30d fix(wifi): default hotspot country to CN(合并前)；双方改，根独有0/Pro独有24行 | Pro 记忆旧频段/带宽、AX 宽度检查，根仅改默认国家码 |
+| `rootfs/overlay/opt/mu300/bin/openwrt-wifi-config` | B | 根 e7a9d06c fix: preserve wireless settings across update…；Pro a03a43a7 fix: preserve upgrade identity and Wi-Fi sett…(合并前)；双方改，根独有0/Pro独有3行 | Pro 多 3 行保留 Wi-Fi 配置修复，根无独有 |
+| `rootfs/overlay/opt/mu300/bin/wifi-ready` | A | 根 8e786545 Build Fusion generic installers without build…；Pro 8e786545 Build Fusion generic installers without build…；仅根改，根独有21/Pro独有0行 | 根较新：区分 pending/failed，避免开机拆掉 netifd 待处理工作；Pro 未更新。通用无线就绪检查，核对 AIC8800 |
+| `rootfs/overlay/opt/mu300/bin/wifi-start` | A | 根 b91e2974 perf(mu300): shorten normal startup and inclu…；Pro f0b5ad43 feat: backport event-driven MU300 services an…(合并前)；仅根改，根独有8/Pro独有0行 | 根较新：100ms 轮询 wlan0，保持 30 秒预算；Pro 仍每秒轮询 |
+| `rootfs/overlay/opt/mu300/lib/modemd-service.sh` | D | 根 1ba12fd4 fix: stabilize SIM routing, NR0 recovery and …；Pro 548eef39 feat: add F50 Pro support and harden UMS9632 …(合并前)；双方改，根独有0/Pro独有19行 | Pro 超集：u30pro 原生 bank 布局(nr2/nr0) 与 nr5/nr3 镜像；根无独有行 |
+| `rootfs/overlay/opt/mu300/lib/registration.sh` | B | 根 1ba12fd4 fix: stabilize SIM routing, NR0 recovery and …；Pro 548eef39 feat: add F50 Pro support and harden UMS9632 …(合并前)；双方改，根独有0/Pro独有6行 | Pro 先使旧卡快照失效再收 CEREG 提示；根无独有行 |
+| `rootfs/overlay/opt/mu300/lib/v50-card.sh` | A | 根 57a5590a fix(mu300): follow active SIM across shortcut…；Pro 5c5339b8 feat: integrate eUICC, call alerts and Pro ca…(合并前)；双方改，根独有6/Pro独有0行 | 根重命名 v50_detected_board_id；Pro 缺 |
+| `rootfs/overlay/usr/share/ucode/mu300/registration.uc` | B | 根 1ba12fd4 fix: stabilize SIM routing, NR0 recovery and …；Pro 548eef39 feat: add F50 Pro support and harden UMS9632 …(合并前)；双方改，根独有0/Pro独有8行 | Pro 先使旧卡快照失效再收 CEREG 提示；根无独有行 |
+
+### tests（76）
+
+| 路径 | 类 | 依据 | 建议处理 |
+|---|---|---|---|
+| `tests/README.md` | E | 根 ecab2ea9 Repair offline regressions on Fedora test hos…；Pro f59a2968 fix: align U30 Air stock power and recovery a…(合并前)；仅根改，根独有17/Pro独有0行 | 测试说明随运行环境与平台不同；根较新(SELinux/ext4 runner)，合并为一篇 |
+| `tests/boot_settings_target.sh` | B | 根 57a5590a fix(mu300): follow active SIM across shortcut…；Pro 9a58a0b8 feat(pro): add rail status and boot controls,…(合并前)；分叉点后双方新增，根独有0/Pro独有5行 | Pro 的测试环境修补(私有 /proc、sync 桩)，通用 |
+| `tests/bq256xx_stock_cv.py` | D | 根 115621f5 fix: handle BQ battery metadata lookup and cl…；Pro b4748534 fix u30air stock charging detection and PD re…(合并前)；仅根改，根独有10/Pro独有0行 | 根较新的 UMS9620 LED/USB PHY/TCPM/BC1.2 驱动与安装脚本；Pro 为未更新的继承件。移入 UMS9620 overlay |
+| `tests/browser_forward_results.py` | B | 根 0ad0e882 Merge maintained OpenWrt branch into main；Pro 5c5339b8 feat: integrate eUICC, call alerts and Pro ca…(合并前)；仅Pro改，根独有0/Pro独有8行 | Pro 加通话转发回归，根无独有 |
+| `tests/buttons_rpc_http.py` | D | 根 c0b0addb fix: refine button dispatch, SIM switching an…；Pro 9a58a0b8 feat(pro): add rail status and boot controls,…(合并前)；分叉点后双方新增，根独有0/Pro独有5行 | Pro 增 home 按钮循环 cycle 选项(f50pro/u30pro)；根无 |
+| `tests/cpu_cores_browser.py` | D | 根 cc0ecce7 feat: add CPU0 idle controls and reduce backg…；Pro 9a58a0b8 feat(pro): add rail status and boot controls,…(合并前)；仅Pro改，根独有0/Pro独有31行 | Pro 加 TEE 要求 CPU0 保持在线(UMS9632)；按平台 profile 与 core.required_online 表达 |
+| `tests/cpu_cores_fixture.sh` | D | 根 c1293746 feat: add CPU core controls and improve MU300…；Pro 9a58a0b8 feat(pro): add rail status and boot controls,…(合并前)；仅Pro改，根独有0/Pro独有40行 | Pro 加 TEE 要求 CPU0 保持在线(UMS9632)；按平台 profile 与 core.required_online 表达 |
+| `tests/cpu_voltage_fixture.sh` | D | 根 fb0b28e7 feat: add reusable diff indexes and preserve …；Pro 09d920f3 Port U30 Pro hardware and complete shared ins…(合并前)；仅Pro改，根独有0/Pro独有3行 | Pro 加 UMS9632 CPU 电压域数(2 域)；根固定 3 域 |
+| `tests/dashboard_battery_history.py` | D | 根 e6d4d589 feat:支持电量历史查看和统计功能；Pro e35cd6b0 fix: complete U30 Pro charge isolation and ch…(合并前)；分叉点后双方新增，根独有9/Pro独有14行 | RPC 对象 unisoc-battery-history 与 u30pro.battery 不同；平台 profile 提供对象名 |
+| `tests/dashboard_cache_browser.py` | C | 根 1ba12fd4 fix: stabilize SIM routing, NR0 recovery and …；Pro 548eef39 feat: add F50 Pro support and harden UMS9632 …(合并前)；双方改，根独有0/Pro独有12行 | 两侧各自扩展流量服务(根 CSV/policy，Pro 与 plan_name 统计) |
+| `tests/dashboard_charge_layout.py` | D | 根 a22f833d fix: stabilize SMS, Wi-Fi completions and U30…；Pro 8f1b7ced fix: harden modem events, wireless settings a…(合并前)；双方改，根独有1/Pro独有1行 | RPC 对象 unisoc-battery-history 与 u30pro.battery 不同；平台 profile 提供对象名 |
+| `tests/dashboard_equipment_browser.py` | B | 根 1ba12fd4 fix: stabilize SIM routing, NR0 recovery and …；Pro 548eef39 feat: add F50 Pro support and harden UMS9632 …(合并前)；双方改，根独有0/Pro独有1行 | Pro 的测试夹具改进；根无独有行 |
+| `tests/dashboard_lock_jobs.js` | C | 根 75caf3d3 Repair Fusion storage and platform test fixtu…；Pro 4e86b23d fix: harden Pro SDIO and SIPA, restore networ…(合并前)；双方改，根独有3/Pro独有15行 | 两侧各改夹具(根断言 slot 参数，Pro 增 sim_get) |
+| `tests/dashboard_nfc.py` | D | 根 144f2582 feat:nfc开关；Pro 73d7c61b fix(pro): correct NFC personal modes and AIC …(合并前)；分叉点后双方新增，根独有0/Pro独有5行 | Pro 加原生 NFC 内容状态(u30pro/f50pro)；根只有开/关 |
+| `tests/dashboard_sim.js` | D | 根 1ba12fd4 fix: stabilize SIM routing, NR0 recovery and …；Pro 9a58a0b8 feat(pro): add rail status and boot controls,…(合并前)；双方改，根独有1/Pro独有45行 | Pro 把 SIM 名改为内置/外置并放宽 dsds 不支持文案；机型 profile 提供名称 |
+| `tests/dashboard_traffic_clear_layout.py` | B | 根 f8e748cb feat(mu300): add traffic controls and full DN…；Pro 832c9379 feat(pro): deliver full DNS and traffic manag…(合并前)；双方改，根独有0/Pro独有1行 | Pro 的测试夹具改进；根无独有行 |
+| `tests/dashboard_usb_state_layout.py` | C | 根 dcf5dc40 feat(usb): add battery-only automatic and for…；Pro 548eef39 feat: add F50 Pro support and harden UMS9632 …(合并前)；双方改，根独有12/Pro独有18行 | 两侧各改夹具(根断言 slot 参数，Pro 增 sim_get) |
+| `tests/fixtures/sipa_completion.c` | D | 根 c0185f41 fix(sipa): preserve packet and DMA ownership …；Pro 3ec8289d fix(sipa): repair Pro DMA ownership and NCM b…(合并前)；分叉点后双方新增，根独有19/Pro独有6行 | 根较新的 sipa_v3 修复；Pro 产品用 devices/u30pro/native/kernel/ums9632 自带 sipa_v3，推断此副本是未用的 UMS9620 继承件。确认无 Pro 构建引用后移入 UMS9620 overlay |
+| `tests/fixtures/sipa_receive_buffers.c` | D | 根 c0185f41 fix(sipa): preserve packet and DMA ownership …；Pro 3ec8289d fix(sipa): repair Pro DMA ownership and NCM b…(合并前)；分叉点后双方新增，根独有3/Pro独有3行 | 根较新的 sipa_v3 修复；Pro 产品用 devices/u30pro/native/kernel/ums9632 自带 sipa_v3，推断此副本是未用的 UMS9620 继承件。确认无 Pro 构建引用后移入 UMS9620 overlay |
+| `tests/native_dashboard_fixture.py` | B | 根 ecab2ea9 Repair offline regressions on Fedora test hos…；Pro ecab2ea9 Repair offline regressions on Fedora test hos…；双方改，根独有0/Pro独有1行 | Pro 的测试夹具改进；根无独有行 |
+| `tests/roaming_target.sh` | D | 根 1ba12fd4 fix: stabilize SIM routing, NR0 recovery and …；Pro 548eef39 feat: add F50 Pro support and harden UMS9632 …(合并前)；分叉点后双方新增，根独有8/Pro独有9行 | Pro 另有 u30pro 原生通道/卡槽测试(roaming 目标脚本) |
+| `tests/sim_selector_browser.py` | D | 根 57a5590a fix(mu300): follow active SIM across shortcut…；Pro 548eef39 feat: add F50 Pro support and harden UMS9632 …(合并前)；分叉点后双方新增，根独有2/Pro独有18行 | V50 配对选卡 vs Pro 物理卡(physical_sim_get)；各自实现按机型选 |
+| `tests/test_apn_ui.py` | D | 根 0ad0e882 Merge maintained OpenWrt branch into main；Pro 548eef39 feat: add F50 Pro support and harden UMS9632 …(合并前)；仅Pro改，根独有0/Pro独有24行 | Pro 把 SIM 名改为内置/外置并放宽 dsds 不支持文案；机型 profile 提供名称 |
+| `tests/test_at_client_boundary.py` | D | 根 fe52afe3 Add UFS installation and resumable online F2F…；Pro 09d920f3 Port U30 Pro hardware and complete shared ins…(合并前)；仅Pro改，根独有0/Pro独有8行 | Pro 的 at-daemon 仅模式 + 锁目录清理；锁清理为通用修复，仅模式分支为 u30pro |
+| `tests/test_boot_backport.py` | A | 根 ecab2ea9 Repair offline regressions on Fedora test hos…；Pro bbd5052f perf(pro): skip normal preinit rescue delay a…(合并前)；双方改，根独有180/Pro独有0行 | 根新增测试(根 +180/+59/+16/+12 行)，Pro 缺或已删 |
+| `tests/test_bootchain.py` | D | 根 494958b5 fix(installer): recognize M3 across MU300 ins…；Pro 37bba73a fix(installer): skip inconsistent stock SIM s…(合并前)；双方改，根独有0/Pro独有15行 | Pro 的 native 路径；Pro 无根独有行 |
+| `tests/test_build_release.py` | D | 根 4d9e39c2 Finish Fusion cross-build and Windows release…；Pro dd1fef04 Unify Fusion on Linux 6.18.54 and OpenWrt 25.…；双方改，根独有48/Pro独有44行 | 根/Pro 构建驱动不同：Pro 为 U30 Pro 源码构建器(锁定工作区)；根为发布构建器。两套实现按机型选，与 Fusion 构建路由对齐 |
+| `tests/test_button_events.py` | D | 根 c0b0addb fix: refine button dispatch, SIM switching an…；Pro 73d7c61b fix(pro): correct NFC personal modes and AIC …(合并前)；分叉点后双方新增，根独有35/Pro独有19行 | Pro 增 home 按钮循环 cycle 选项(f50pro/u30pro)；根无 |
+| `tests/test_buttons_delivery.py` | C | 根 59c1a8c2 Use OpenWrt file attributes in both Pro OTA i…；Pro 59c1a8c2 Use OpenWrt file attributes in both Pro OTA i…；分叉点后双方新增，根独有9/Pro独有18行 | 根 V50 键测试与 Pro f50pro/u30pro 键测试各自独立 |
+| `tests/test_cellular_mobility.py` | A | 根 a949f668 Preserve carrier IPv6 DNS in the Fusion netif…；Pro 77f17fa4 feat: complete Wi-Fi relay and refine buttons…(合并前)；双方改，根独有16/Pro独有0行 | 根新增测试(根 +180/+59/+16/+12 行)，Pro 缺或已删 |
+| `tests/test_charge_boot.py` | D | 根 15d086bc fix: validate firmware ABI and avoid idle SMS…；Pro 3cd8f97b fix: hand off U30 Air boot animation during c…(合并前)；仅根改，根独有5/Pro独有0行 | 根改为按 ELF 指令定位 U30 Air modem_control 补丁(取代哈希+固定偏移白名单)；U30 专用，Pro 副本仍旧法但不应被调用。U30 Air 专用 |
+| `tests/test_charge_control.py` | D | 根 c031a58a fix: align U30 Air charging and restore initi…；Pro 548eef39 feat: add F50 Pro support and harden UMS9632 …(合并前)；仅Pro改，根独有0/Pro独有17行 | 充电门控：Pro 增 u30pro 并排除 f50pro；根仅 u30air。机型 profile 判断 |
+| `tests/test_charge_keys.py` | F | 根 72a3b21b fix(mu300): refresh charger LEDs and serializ…；Pro 459ac07f fix(charging): confirm physical detach before…(合并前)；双方改，根独有38/Pro独有42行 | 根在仅充电开机重绘 LED，Pro 处理 PD 硬复位时电源良好丢失、改用原生 Type-C sink 信号；两处冲突，涉及充电，无法判断 |
+| `tests/test_configurable_buttons.py` | D | 根 57a5590a fix(mu300): follow active SIM across shortcut…；Pro 9a58a0b8 feat(pro): add rail status and boot controls,…(合并前)；分叉点后双方新增，根独有2/Pro独有62行 | Pro 增 home 按钮循环 cycle 选项(f50pro/u30pro)；根无 |
+| `tests/test_dashboard_info.py` | B | 根 fe52afe3 Add UFS installation and resumable online F2F…；Pro ecab2ea9 Repair offline regressions on Fedora test hos…；仅Pro改，根独有0/Pro独有4行 | Pro 先使旧卡快照失效再收 CEREG 提示；根无独有行 |
+| `tests/test_data_sim.py` | C | 根 57a5590a fix(mu300): follow active SIM across shortcut…；Pro 9a58a0b8 feat(pro): add rail status and boot controls,…(合并前)；双方改，根独有0/Pro独有2行 | 两侧各改 data-sim：根 v50-pair，Pro u30pro-card 与 f50pro 校验；2 处冲突 |
+| `tests/test_desktop_binary_io.py` | D | 根 cf4dcd61 fix: refine SIM radio policy and Wi-Fi receiv…；Pro 856114db feat:支持电量历史查看和统计功能(合并前)；仅Pro改，根独有0/Pro独有16行 | Pro 的 native 路径；Pro 无根独有行 |
+| `tests/test_device_scripts.py` | A | 根 a032dee0 Observe complete LED frames in the siren fixt…；Pro a032dee0 Observe complete LED frames in the siren fixt…；双方改，根独有12/Pro独有0行 | 根新增测试(根 +180/+59/+16/+12 行)，Pro 缺或已删 |
+| `tests/test_dual_radio.py` | D | 根 0043a5d8 Add single-standby radio policy and gate dial…；Pro 548eef39 feat: add F50 Pro support and harden UMS9632 …(合并前)；仅Pro改，根独有0/Pro独有36行 | Pro 的 u30pro 使用 mu300-at2/at5 内联数据通道 URC 属主；根用 at/at4。modem URC 属主按机型选择 |
+| `tests/test_kernel_patch_reuse.py` | A | 根 dd1fef04 Unify Fusion on Linux 6.18.54 and OpenWrt 25.…；Pro 5db63fe1 fix(mu300): backport wireless, upgrade and TF…(合并前)；仅根改，根独有2/Pro独有0行 | 根较新：MU300_KERNEL_WORKSPACE/PORT/JOBS 参数化；Pro 仍写死 /src /work；以根为准 |
+| `tests/test_led_settings.py` | D | 根 495c820f fix(f50): default the Wi-Fi indicator brightn…；Pro 548eef39 feat: add F50 Pro support and harden UMS9632 …(合并前)；双方改，根独有8/Pro独有25行 | 根加 U30 Air 关机红灯锁存；Pro 把 F50 Pro 委托给 f50pro-leds。两者按机型各取 |
+| `tests/test_lock_jobs.py` | D | 根 f8e748cb feat(mu300): add traffic controls and full DN…；Pro 832c9379 feat(pro): deliver full DNS and traffic manag…(合并前)；双方改，根独有0/Pro独有74行 | Pro 加 EN-DC 延后生效(UMS9632 NR 设置仅在 NR 模式下可写)；按平台 profile |
+| `tests/test_modemd.py` | D | 根 ecab2ea9 Repair offline regressions on Fedora test hos…；Pro ecab2ea9 Repair offline regressions on Fedora test hos…；双方改，根独有0/Pro独有159行 | Pro 超集：原生 modemd 测试(+159 行)；根无独有行 |
+| `tests/test_modemd_service.py` | D | 根 f0b5ad43 feat: backport event-driven MU300 services an…；Pro 548eef39 feat: add F50 Pro support and harden UMS9632 …(合并前)；仅Pro改，根独有0/Pro独有13行 | Pro 的 u30pro 使用 mu300-at2/at5 内联数据通道 URC 属主；根用 at/at4。modem URC 属主按机型选择 |
+| `tests/test_mu300_i18n.py` | B | 根 75caf3d3 Repair Fusion storage and platform test fixtu…；Pro 548eef39 feat: add F50 Pro support and harden UMS9632 …(合并前)；双方改，根独有1/Pro独有6行 | Pro 的测试夹具改进；根无独有行 |
+| `tests/test_native_dashboard.py` | C | 根 b35932ab fix: scope traffic pools by SIM and handle U3…；Pro 548eef39 feat: add F50 Pro support and harden UMS9632 …(合并前)；双方改，根独有13/Pro独有75行 | 根加 traffic_slot 视图，Pro 加已确认空卡在 RF 关闭后仍可见；两者独立 |
+| `tests/test_nfc_dashboard.py` | D | 根 1ebe6dd0 fix(nfc): latch disabled state and refresh sa…；Pro 73d7c61b fix(pro): correct NFC personal modes and AIC …(合并前)；分叉点后双方新增，根独有0/Pro独有11行 | Pro 加原生 NFC 内容状态(u30pro/f50pro)；根只有开/关 |
+| `tests/test_physical_sim_rf.py` | D | 根 c0b0addb fix: refine button dispatch, SIM switching an…；Pro 77f17fa4 feat: complete Wi-Fi relay and refine buttons…(合并前)；分叉点后双方新增，根独有7/Pro独有13行 | V50 配对选卡 vs Pro 物理卡(physical_sim_get)；各自实现按机型选 |
+| `tests/test_power_idle_scheduling.py` | A | 根 ecab2ea9 Repair offline regressions on Fedora test hos…；Pro ecab2ea9 Repair offline regressions on Fedora test hos…；双方改，根独有59/Pro独有0行 | 根新增测试(根 +180/+59/+16/+12 行)，Pro 缺或已删 |
+| `tests/test_power_supply.py` | D | 根 f0b5ad43 feat: backport event-driven MU300 services an…；Pro 5c5339b8 feat: integrate eUICC, call alerts and Pro ca…(合并前)；仅Pro改，根独有0/Pro独有22行 | 充电门控：Pro 增 u30pro 并排除 f50pro；根仅 u30air。机型 profile 判断 |
+| `tests/test_product_form.py` | D | 根 e7a9d06c fix: preserve wireless settings across update…；Pro 9a58a0b8 feat(pro): add rail status and boot controls,…(合并前)；分叉点后双方新增，根独有0/Pro独有23行 | 根 V50 product-form 范围 range(6)，Pro 为 f50pro range(7) 且含 u30pro；机型表由 profile 给 |
+| `tests/test_publish_completed.py` | D | 根 695cfb71 Publish verified completed archives from inte…；Pro f5ca3362 Preserve Pro SIM worker environment and valid…；仅Pro改，根独有0/Pro独有33行 | Pro 专测单个原生包发布；根的批量发布测试对应另一实现 |
+| `tests/test_registration_ucode.py` | B | 根 1ba12fd4 fix: stabilize SIM routing, NR0 recovery and …；Pro 548eef39 feat: add F50 Pro support and harden UMS9632 …(合并前)；双方改，根独有0/Pro独有12行 | Pro 先使旧卡快照失效再收 CEREG 提示；根无独有行 |
+| `tests/test_rootfs_shell.py` | C | 根 8e786545 Build Fusion generic installers without build…；Pro 95a95d64 Support Podman on the Linux Fusion build host；双方改，根独有2/Pro独有1行 | 两侧各改了测试夹具(充电/USB/TF) |
+| `tests/test_shell_thermal_logging.py` | D | 根 a22f833d fix: stabilize SMS, Wi-Fi completions and U30…；Pro 8f1b7ced fix: harden modem events, wireless settings a…(合并前)；分叉点后双方新增，根独有28/Pro独有40行 | Pro 用原生热区驱动估算；根测 mainline mu300_thermal |
+| `tests/test_sim_events.py` | B | 根 ecab2ea9 Repair offline regressions on Fedora test hos…；Pro ecab2ea9 Repair offline regressions on Fedora test hos…；双方改，根独有0/Pro独有10行 | Pro 先使旧卡快照失效再收 CEREG 提示；根无独有行 |
+| `tests/test_sim_radio.py` | D | 根 0043a5d8 Add single-standby radio policy and gate dial…；Pro 548eef39 feat: add F50 Pro support and harden UMS9632 …(合并前)；仅Pro改，根独有0/Pro独有20行 | Pro 的 u30pro 使用 mu300-at2/at5 内联数据通道 URC 属主；根用 at/at4。modem URC 属主按机型选择 |
+| `tests/test_sipa_tx_retry.py` | D | 根 c0185f41 fix(sipa): preserve packet and DMA ownership …；Pro 149c9d2a fix(net): preserve TX retries and route PCIe …(合并前)；仅根改，根独有27/Pro独有0行 | 根较新的 sipa_v3 修复；Pro 产品用 devices/u30pro/native/kernel/ums9632 自带 sipa_v3，推断此副本是未用的 UMS9620 继承件。确认无 Pro 构建引用后移入 UMS9620 overlay |
+| `tests/test_sipa_worker_lifecycle.py` | D | 根 ad7296c6 feat: add traffic CSV and improve cellular da…；Pro fe52afe3 Add UFS installation and resumable online F2F…(合并前)；仅根改，根独有39/Pro独有0行 | 根较新的 sipa_v3 修复；Pro 产品用 devices/u30pro/native/kernel/ums9632 自带 sipa_v3，推断此副本是未用的 UMS9620 继承件。确认无 Pro 构建引用后移入 UMS9620 overlay |
+| `tests/test_sms_slot_receive.py` | B | 根 a22f833d fix: stabilize SMS, Wi-Fi completions and U30…；Pro 5c5339b8 feat: integrate eUICC, call alerts and Pro ca…(合并前)；分叉点后双方新增，根独有2/Pro独有10行 | Pro 的测试环境修补(私有 /proc、sync 桩)，通用 |
+| `tests/test_static.py` | A | 根 8e786545 Build Fusion generic installers without build…；Pro f59a2968 fix: align U30 Air stock power and recovery a…(合并前)；仅根改，根独有2/Pro独有0行 | 根较新：modem-loader-patch 作为构建输入；Pro 缺 |
+| `tests/test_tf_reliability.py` | C | 根 8e786545 Build Fusion generic installers without build…；Pro f5ca3362 Preserve Pro SIM worker environment and valid…；双方改，根独有1/Pro独有2行 | 两侧各改了测试夹具(充电/USB/TF) |
+| `tests/test_u30_dsds.py` | D | 根 0043a5d8 Add single-standby radio policy and gate dial…；Pro 548eef39 feat: add F50 Pro support and harden UMS9632 …(合并前)；仅Pro改，根独有0/Pro独有2行 | Pro 的 u30pro 使用 mu300-at2/at5 内联数据通道 URC 属主；根用 at/at4。modem URC 属主按机型选择 |
+| `tests/test_u30air_leds.py` | D | 根 a22f833d fix: stabilize SMS, Wi-Fi completions and U30…；Pro 3cd8f97b fix: hand off U30 Air boot animation during c…(合并前)；仅根改，根独有26/Pro独有0行 | U30 Air 专用灯语测试(根新增 deadline 回归)；随 mu300-led 机型分支 |
+| `tests/test_u30air_pd.py` | D | 根 dcf5dc40 feat(usb): add battery-only automatic and for…；Pro b4748534 fix u30air stock charging detection and PD re…(合并前)；仅根改，根独有69/Pro独有0行 | 根较新的 UMS9620 LED/USB PHY/TCPM/BC1.2 驱动与安装脚本；Pro 为未更新的继承件。移入 UMS9620 overlay |
+| `tests/test_update.py` | D | 根 5161859d fix: harden MU300 storage updates and align s…；Pro e35cd6b0 fix: complete U30 Pro charge isolation and ch…(合并前)；仅Pro改，根独有0/Pro独有52行 | Pro 加 u30pro 原生更新用例；根无独有行 |
+| `tests/test_usb_management.py` | F | 根 dcf5dc40 feat(usb): add battery-only automatic and for…；Pro 09d920f3 Port U30 Pro hardware and complete shared ins…(合并前)；双方改，根独有30/Pro独有11行 | USB 角色测试随 device-usb/mu300-usb 同决 |
+| `tests/test_v50_sim.py` | D | 根 57a5590a fix(mu300): follow active SIM across shortcut…；Pro 9a58a0b8 feat(pro): add rail status and boot controls,…(合并前)；双方改，根独有169/Pro独有14行 | V50 配对选卡 vs Pro 物理卡(physical_sim_get)；各自实现按机型选 |
+| `tests/test_wcn_recovery.py` | D | 根 a9f0f951 fix(mu300): harden WCN recovery and prefer IP…；Pro 2d3f7438 fix: improve Wi-Fi receive handling and share…(合并前)；仅根改，根独有136/Pro独有0行 | 根较新的 WCN/SC2355 Wi-Fi 修复；Pro 使用 AIC8800(AGENTS.md)，推断此副本未用。移入 UMS9620 overlay，确认后再删 Pro 副本 |
+| `tests/test_wifi_channels.py` | C | 根 156be1c6 fix(wifi): default hotspot country to CN；Pro bccba30d fix(wifi): default hotspot country to CN(合并前)；双方改，根独有0/Pro独有27行 | 根把 chanlist 频段过滤(dikeckaan#432)并入 no-dfs 补丁，Pro 另立 wifi-scripts-chanlist-band.patch；两种实现需统一 |
+| `tests/test_wifi_patch_layout.py` | C | 根 a22f833d fix: stabilize SMS, Wi-Fi completions and U30…；Pro 8f1b7ced fix: harden modem events, wireless settings a…(合并前)；双方改，根独有0/Pro独有29行 | 根把 chanlist 频段过滤(dikeckaan#432)并入 no-dfs 补丁，Pro 另立 wifi-scripts-chanlist-band.patch；两种实现需统一 |
+| `tests/traffic_browser_rpc.uc` | A | 根 ad7296c6 feat: add traffic CSV and improve cellular da…；Pro c83f30ab feat: add traffic CSV and fix Pro SIM data re…(合并前)；双方改，根独有2/Pro独有0行 | 根新增流量 CSV/策略/控件，Pro 缺 |
+| `tests/traffic_core.uc` | B | 根 0ad0e882 Merge maintained OpenWrt branch into main；Pro 548eef39 feat: add F50 Pro support and harden UMS9632 …(合并前)；仅Pro改，根独有0/Pro独有1行 | Pro 的测试夹具改进；根无独有行 |
+| `tests/traffic_dual.uc` | B | 根 0ad0e882 Merge maintained OpenWrt branch into main；Pro 548eef39 feat: add F50 Pro support and harden UMS9632 …(合并前)；仅Pro改，根独有0/Pro独有16行 | Pro 的测试夹具改进；根无独有行 |
+| `tests/u30_dsds_browser.py` | D | 根 0043a5d8 Add single-standby radio policy and gate dial…；Pro 548eef39 feat: add F50 Pro support and harden UMS9632 …(合并前)；仅Pro改，根独有0/Pro独有31行 | Pro 的 u30pro 使用 mu300-at2/at5 内联数据通道 URC 属主；根用 at/at4。modem URC 属主按机型选择 |
+| `tests/u30air_bc12.py` | D | 根 e4d80b5b fix(usb): retain completed charging budget ac…；Pro b4748534 fix u30air stock charging detection and PD re…(合并前)；仅根改，根独有10/Pro独有0行 | 根较新的 UMS9620 LED/USB PHY/TCPM/BC1.2 驱动与安装脚本；Pro 为未更新的继承件。移入 UMS9620 overlay |
+
+### tools（11）
+
+| 路径 | 类 | 依据 | 建议处理 |
+|---|---|---|---|
+| `tools/android-bootchain.sh` | D | 根 494958b5 fix(installer): recognize M3 across MU300 ins…；Pro 37bba73a fix(installer): skip inconsistent stock SIM s…(合并前)；双方改，根独有0/Pro独有5行 | Pro 多 MU3356/F50 Pro 的 ums9632 平台校验分支，根为其子集；以机型到平台白名单表达 |
+| `tools/android-install.sh` | D | 根 f6915d09 feat(bluetooth): add dual-mode web gateway an…；Pro 8e786545 Build Fusion generic installers without build…；双方改，根独有0/Pro独有3行 | Pro 多 1~3 行产品标识/物理卡配置；机型 profile |
+| `tools/build-layout.json` | D | 根 8e786545 Build Fusion generic installers without build…；Pro dd1fef04 Unify Fusion on Linux 6.18.54 and OpenWrt 25.…；双方改，根独有11/Pro独有17行 | 根/Pro 构建驱动不同：Pro 为 U30 Pro 源码构建器(锁定工作区)；根为发布构建器。两套实现按机型选，与 Fusion 构建路由对齐 |
+| `tools/build-openwrt-tf-magisk.sh` | A | 根 0addb69b Separate Linux firmware compilation and defau…；Pro 77f17fa4 feat: complete Wi-Fi relay and refine buttons…(合并前)；双方改，根独有37/Pro独有0行 | 根较新：modem-loader-patch 作为构建输入；Pro 缺 |
+| `tools/build-release.py` | D | 根 dad5a84f Offer a portable Fusion installer for Windows…；Pro dad5a84f Offer a portable Fusion installer for Windows…；双方改，根独有42/Pro独有21行 | 根/Pro 构建驱动不同：Pro 为 U30 Pro 源码构建器(锁定工作区)；根为发布构建器。两套实现按机型选，与 Fusion 构建路由对齐 |
+| `tools/keys/mu300-keys.c` | F | 根 72a3b21b fix(mu300): refresh charger LEDs and serializ…；Pro 459ac07f fix(charging): confirm physical detach before…(合并前)；双方改，根独有16/Pro独有21行 | 根在仅充电开机重绘 LED，Pro 处理 PD 硬复位时电源良好丢失、改用原生 Type-C sink 信号；两处冲突，涉及充电，无法判断 |
+| `tools/make-release.sh` | A | 根 dd1fef04 Unify Fusion on Linux 6.18.54 and OpenWrt 25.…；Pro dd1fef04 Unify Fusion on Linux 6.18.54 and OpenWrt 25.…；双方改，根独有7/Pro独有0行 | 根较新：modem-loader-patch 作为构建输入；Pro 缺 |
+| `tools/mu300-vendor-from-device.sh` | D | 根 8e786545 Build Fusion generic installers without build…；Pro 8e786545 Build Fusion generic installers without build…；双方改，根独有0/Pro独有50行 | Pro 超集：原生 vendor 提取(+50 独有行)；根无独有行 |
+| `tools/sml-voltage/sml-voltage-check.c` | D | 根 29061dc8 feat: validate SML voltage controls across fi…；Pro 09d920f3 Port U30 Pro hardware and complete shared ins…(合并前)；仅Pro改，根独有0/Pro独有87行 | Pro 增 UMS9632 的 Clang 版 SML 解码(+87 行)；按 SoC 选择检查器，不跨平台套用 |
+| `tools/tf-install-worker.sh` | D | 根 0ad0e882 Merge maintained OpenWrt branch into main；Pro 09d920f3 Port U30 Pro hardware and complete shared ins…(合并前)；仅Pro改，根独有0/Pro独有4行 | Pro 加 MU300_TF_DEFER_BOOT 以延后启动写入(原生 U30 Pro)；环境变量门控 |
+| `tools/tf-payload-manifest.py` | B | 根 8e786545 Build Fusion generic installers without build…；Pro 8e786545 Build Fusion generic installers without build…；双方改，根独有0/Pro独有1行 | Pro 多一行，根无独有 |
+
+### upstream（24）
+
+| 路径 | 类 | 依据 | 建议处理 |
+|---|---|---|---|
+| `upstream/Dockerfile` | A | 根 95a95d64 Support Podman on the Linux Fusion build host；Pro 5c8c2f95 feat(mu300): enable kernel capabilities and r…(合并前)；仅根改，根独有1/Pro独有0行 | 根较新(docker.io 全限定名)；通用构建脚本 |
+| `upstream/README.md` | A | 根 a9f0f951 fix(mu300): harden WCN recovery and prefer IP…；Pro f0b5ad43 feat: backport event-driven MU300 services an…(合并前)；仅根改，根独有4/Pro独有0行 | 根较新(记录 WCN PR#8 说明) |
+| `upstream/build-modules.sh` | A | 根 dd1fef04 Unify Fusion on Linux 6.18.54 and OpenWrt 25.…；Pro f0b5ad43 feat: backport event-driven MU300 services an…(合并前)；仅根改，根独有19/Pro独有0行 | 根较新：MU300_KERNEL_WORKSPACE/PORT/JOBS 参数化；Pro 仍写死 /src /work；以根为准 |
+| `upstream/build.sh` | A | 根 dd1fef04 Unify Fusion on Linux 6.18.54 and OpenWrt 25.…；Pro 48c6ad76 Allow Linux-native kernel outputs for case-di…(合并前)；仅根改，根独有25/Pro独有0行 | 根较新：MU300_KERNEL_WORKSPACE/PORT/JOBS 参数化；Pro 仍写死 /src /work；以根为准 |
+| `upstream/modules/sprd_modem/sipa_v3/sipa_eth.c` | D | 根 c0185f41 fix(sipa): preserve packet and DMA ownership …；Pro 149c9d2a fix(net): preserve TX retries and route PCIe …(合并前)；仅根改，根独有14/Pro独有0行 | 根较新的 sipa_v3 修复；Pro 产品用 devices/u30pro/native/kernel/ums9632 自带 sipa_v3，推断此副本是未用的 UMS9620 继承件。确认无 Pro 构建引用后移入 UMS9620 overlay |
+| `upstream/modules/sprd_modem/sipa_v3/sipa_nic.c` | D | 根 ad7296c6 feat: add traffic CSV and improve cellular da…；Pro 77a3b62b upstream: vendor modem stack on mainline (Tru…(合并前)；仅根改，根独有8/Pro独有0行 | 根较新的 sipa_v3 修复；Pro 产品用 devices/u30pro/native/kernel/ums9632 自带 sipa_v3，推断此副本是未用的 UMS9620 继承件。确认无 Pro 构建引用后移入 UMS9620 overlay |
+| `upstream/modules/sprd_modem/sipa_v3/sipa_skb_recv.c` | D | 根 c0185f41 fix(sipa): preserve packet and DMA ownership …；Pro fe52afe3 Add UFS installation and resumable online F2F…(合并前)；仅根改，根独有37/Pro独有0行 | 根较新的 sipa_v3 修复；Pro 产品用 devices/u30pro/native/kernel/ums9632 自带 sipa_v3，推断此副本是未用的 UMS9620 继承件。确认无 Pro 构建引用后移入 UMS9620 overlay |
+| `upstream/modules/sprd_modem/sipa_v3/sipa_skb_send.c` | D | 根 c0185f41 fix(sipa): preserve packet and DMA ownership …；Pro fe52afe3 Add UFS installation and resumable online F2F…(合并前)；仅根改，根独有61/Pro独有0行 | 根较新的 sipa_v3 修复；Pro 产品用 devices/u30pro/native/kernel/ums9632 自带 sipa_v3，推断此副本是未用的 UMS9620 继承件。确认无 Pro 构建引用后移入 UMS9620 overlay |
+| `upstream/modules/sprd_modem/sipa_v3/sipa_usb.c` | D | 根 9b4da05f fix: correct SIPA resource wakeups and retain…；Pro 74668a8e mainline: fix the three vendor bugs behind 6.…(合并前)；仅根改，根独有9/Pro独有0行 | 根较新的 sipa_v3 修复；Pro 产品用 devices/u30pro/native/kernel/ums9632 自带 sipa_v3，推断此副本是未用的 UMS9620 继承件。确认无 Pro 构建引用后移入 UMS9620 overlay |
+| `upstream/modules/sprd_wlan_combo/common/report.c` | D | 根 82c969c0 fix: support explicit AP scans and refresh OT…；Pro 0f27b0e5 mainline: the vendor modules build on 7.2.8 t…(合并前)；仅根改，根独有1/Pro独有0行 | 根较新的 WCN/SC2355 Wi-Fi 修复；Pro 使用 AIC8800(AGENTS.md)，推断此副本未用。移入 UMS9620 overlay，确认后再删 Pro 副本 |
+| `upstream/modules/sprd_wlan_combo/sc2355/cmdevt.c` | D | 根 a22f833d fix: stabilize SMS, Wi-Fi completions and U30…；Pro c21b0045 fix: backport upstream Wi-Fi bounds and build…(合并前)；仅根改，根独有0/Pro独有0行 | 根较新的 WCN/SC2355 Wi-Fi 修复；Pro 使用 AIC8800(AGENTS.md)，推断此副本未用。移入 UMS9620 overlay，确认后再删 Pro 副本 |
+| `upstream/modules/sprd_wlan_combo/sc2355/pcie.c` | D | 根 a22f833d fix: stabilize SMS, Wi-Fi completions and U30…；Pro cf4dcd61 fix: refine SIM radio policy and Wi-Fi receiv…(合并前)；仅根改，根独有46/Pro独有0行 | 根较新的 WCN/SC2355 Wi-Fi 修复；Pro 使用 AIC8800(AGENTS.md)，推断此副本未用。移入 UMS9620 overlay，确认后再删 Pro 副本 |
+| `upstream/modules/sprd_wlan_combo/sc2355/pcie.h` | D | 根 a22f833d fix: stabilize SMS, Wi-Fi completions and U30…；Pro b826b195 upstream: Marlin3 Wi-Fi/BT on mainline (pcie-…(合并前)；仅根改，根独有1/Pro独有0行 | 根较新的 WCN/SC2355 Wi-Fi 修复；Pro 使用 AIC8800(AGENTS.md)，推断此副本未用。移入 UMS9620 overlay，确认后再删 Pro 副本 |
+| `upstream/modules/sprd_wlan_combo/sc2355/rx.c` | D | 根 a22f833d fix: stabilize SMS, Wi-Fi completions and U30…；Pro cf4dcd61 fix: refine SIM radio policy and Wi-Fi receiv…(合并前)；仅根改，根独有4/Pro独有0行 | 根较新的 WCN/SC2355 Wi-Fi 修复；Pro 使用 AIC8800(AGENTS.md)，推断此副本未用。移入 UMS9620 overlay，确认后再删 Pro 副本 |
+| `upstream/modules/sprd_wlan_combo/sc2355/scan.c` | D | 根 82c969c0 fix: support explicit AP scans and refresh OT…；Pro b826b195 upstream: Marlin3 Wi-Fi/BT on mainline (pcie-…(合并前)；仅根改，根独有24/Pro独有0行 | 根较新的 WCN/SC2355 Wi-Fi 修复；Pro 使用 AIC8800(AGENTS.md)，推断此副本未用。移入 UMS9620 overlay，确认后再删 Pro 副本 |
+| `upstream/modules/wcn_bsp/kinclude/misc/marlin_platform.h` | D | 根 a9f0f951 fix(mu300): harden WCN recovery and prefer IP…；Pro b826b195 upstream: Marlin3 Wi-Fi/BT on mainline (pcie-…(合并前)；仅根改，根独有1/Pro独有0行 | 根较新的 WCN/SC2355 Wi-Fi 修复；Pro 使用 AIC8800(AGENTS.md)，推断此副本未用。移入 UMS9620 overlay，确认后再删 Pro 副本 |
+| `upstream/modules/wcn_bsp/platform/wcn_boot.c` | D | 根 a9f0f951 fix(mu300): harden WCN recovery and prefer IP…；Pro b826b195 upstream: Marlin3 Wi-Fi/BT on mainline (pcie-…(合并前)；仅根改，根独有15/Pro独有0行 | 根较新的 WCN/SC2355 Wi-Fi 修复；Pro 使用 AIC8800(AGENTS.md)，推断此副本未用。移入 UMS9620 overlay，确认后再删 Pro 副本 |
+| `upstream/modules/wcn_bsp/platform/wcn_procfs.c` | D | 根 a9f0f951 fix(mu300): harden WCN recovery and prefer IP…；Pro 23361cea feat(mu300): add verified lock reset and back…(合并前)；仅根改，根独有30/Pro独有0行 | 根较新的 WCN/SC2355 Wi-Fi 修复；Pro 使用 AIC8800(AGENTS.md)，推断此副本未用。移入 UMS9620 overlay，确认后再删 Pro 副本 |
+| `upstream/mu300-mainline.config` | D | 根 94476e23 fix(packages): align MU300 APK metadata with …；Pro fe52afe3 Add UFS installation and resumable online F2F…(合并前)；仅根改，根独有12/Pro独有0行 | 根改 NFT_QUEUE 等 mainline 内核配置；Pro 内核为 devices/u30pro/native/kernel/ums9632，推断此片段不适用于 Pro。放 UMS9620 overlay |
+| `upstream/port/drivers/leds/leds-sc27xx-bltc.c` | D | 根 8e7c46a4 fix(leds): clear steady mode when enabling SC…；Pro c5780b3d upstream: UMP9620 status LEDs (vendor sc27xx-…(合并前)；仅根改，根独有3/Pro独有0行 | 根较新的 UMS9620 LED/USB PHY/TCPM/BC1.2 驱动与安装脚本；Pro 为未更新的继承件。移入 UMS9620 overlay |
+| `upstream/port/drivers/usb/phy/phy-sprd-ums9620-ssphy.c` | D | 根 8b7c9d85 wip(usb3): checkpoint F50 lane recovery and p…；Pro b4748534 fix u30air stock charging detection and PD re…(合并前)；仅根改，根独有94/Pro独有0行 | 根较新的 UMS9620 LED/USB PHY/TCPM/BC1.2 驱动与安装脚本；Pro 为未更新的继承件。移入 UMS9620 overlay |
+| `upstream/port/drivers/usb/phy/ums9620-bc12.h` | D | 根 e4d80b5b fix(usb): retain completed charging budget ac…；Pro b4748534 fix u30air stock charging detection and PD re…(合并前)；仅根改，根独有8/Pro独有0行 | 根较新的 UMS9620 LED/USB PHY/TCPM/BC1.2 驱动与安装脚本；Pro 为未更新的继承件。移入 UMS9620 overlay |
+| `upstream/port/drivers/usb/typec/tcpm/sc27xx-ump9620.c` | D | 根 dcf5dc40 feat(usb): add battery-only automatic and for…；Pro b4748534 fix u30air stock charging detection and PD re…(合并前)；仅根改，根独有62/Pro独有0行 | 根较新的 UMS9620 LED/USB PHY/TCPM/BC1.2 驱动与安装脚本；Pro 为未更新的继承件。移入 UMS9620 overlay |
+| `upstream/port/install.py` | D | 根 2041e4e2 feat(mu300): reserve AUDCP memory from the de…；Pro fe52afe3 Add UFS installation and resumable online F2F…(合并前)；仅根改，根独有103/Pro独有0行 | 根较新的 UMS9620 LED/USB PHY/TCPM/BC1.2 驱动与安装脚本；Pro 为未更新的继承件。移入 UMS9620 overlay |
+
+### (根目录文件)（5）
+
+| 路径 | 类 | 依据 | 建议处理 |
+|---|---|---|---|
+| `.gitattributes` | E | 根 f6915d09 feat(bluetooth): add dual-mode web gateway an…；Pro 150e9654 feat(bluetooth): add native AIC transport and…(合并前)；双方改，根独有0/Pro独有2行 | Pro 多 *.xz binary 与 devices/u30pro 行尾规则；合并成带路径前缀的并集 |
+| `.gitignore` | E | 根 0ad0e882 Merge maintained OpenWrt branch into main；Pro 430d2b43 build: assemble U30 Pro releases from pinned …(合并前)；仅Pro改，根独有0/Pro独有9行 | Pro 多 U30 Pro 缓存/构建目录忽略项；取并集 |
+| `.gitmodules` | E | 根 1134c1aa Make the private Fusion project self-containe…；Pro 7d8c39e3 refactor: consume pinned shared OpenWrt Tools…(合并前)；仅根改，根独有3/Pro独有0行 | 根目录已按 Fusion 合并改写子模块；Pro 副本是合并前旧引用，合并后应删除 |
+| `AGENTS.md` | E | 根 1134c1aa Make the private Fusion project self-containe…；Pro be0e4816 fix(packages): restore armsr metadata and reb…(合并前)；双方改，根独有1/Pro独有45行 | 两棵树项目规则各自合理；Fusion 总则放根，Pro 约束段转入平台文档 |
+| `README.md` | E | 根 1134c1aa Make the private Fusion project self-containe…；Pro 430d2b43 build: assemble U30 Pro releases from pinned …(合并前)；双方改，根独有7/Pro独有54行 | 根为 Fusion 总览，Pro 为 U30 Pro 专用说明；各自保留，Pro 移入平台目录 |
+
+## 5. 落地建议（推断）
+
+1. 先处理 A/B（共 49 个）：A 以根为准、B 以 Pro 为准，取单份；`openwrt/build-rootfs.sh`、`mu300-hw`、`wifi-ready`、`wifi-start` 属启动/无线编排，合并后需在 Pro 机型跑既有离线测试。
+2. D（118 个）：建立平台/机型 profile（platform=ums9620|ums9632，model=f50|v50|u30air|u30pro|f50pro|m3pro），把现有 `/etc/mu300/platform`、`/etc/mu300/model`、`mu300-device` 的分支集中成一份表；Pro 为超集的文件取 Pro 版本并保留分支；UMS9620 专用内核源码放平台 overlay 目录。
+3. C（26 个）：逐个三方合并，基线用 29061dc8；“双方改”且冲突数为 0 的文件可先试 `git merge-file`。
+4. F（9 个）：涉及启动、USB Type-C、modem、充电，先由熟悉硬件的人确认两侧语义，再决定保留两套实现还是统一。
+5. E（15 个）：文档与测试说明不强求单份，按平台目录组织并去重共同段。

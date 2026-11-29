@@ -7,12 +7,12 @@
 | 路径 | 实现 | 规模 | 主要能力 |
 |---|---|---|---|
 | `upstream/dikeckaan/install.sh`、`install.ps1`、`gui/` | POSIX sh 和 PowerShell 各写一套引擎，外加 Tk 界面 | 1374 + 2575 行脚本，界面约 4100 行 Python | Ubuntu 和 OpenWrt 双系统、答案文件与进度流、腾出空间（keep/reset）、续装事务、无线 ADB 脱机任务、从发布页下载 |
-| 根目录 `install.sh`、`install.ps1`、`uninstall.sh` | 原版的精简分叉 | 626 / 793 / 206 行 | 从 Magisk 包安装和卸载 |
+| 根目录 `install.sh`、`install.ps1`、`uninstall.sh` | 原版的精简分叉 | 626 / 793 / 206 行 | 安装到内置空闲区和卸载；没有续装、备份、TF、UFS 和在线缩容；仍带 Ubuntu；默认从 dikeckaan 的发布页下载；reset 腾空间时直接清零 userdata 开头 32 MiB，没有事务记录 |
 | 根目录 `desktop/` | Python 桌面部署和设备端 `android-write-*.sh` | 约 1290 行 | 同一个 ZIP 的电脑端入口：TF、userdata 镜像、独立分区、SSH 更新 |
 | `installer/`（openwrt-tools） | Python 后端，Tauri 界面（React + Rust 外壳），Android 端 | 后端 41 个模块、约 8300 行，141 个测试 | 协议 1、事务和锁、卸载、OTA 和 Diff Studio、release index |
-| `android/magisk/` | Magisk 模块 | | 原版的 TF 部署 |
+| `android/magisk/` | Magisk 模块 | | 原版的 TF 部署。MU300 构建（`tools/build-openwrt-tf-magisk.sh`）会把 `customize.sh` 换成直接中止的提示，包里也没有 TF 工作脚本要用的 `boot-linux.img`，所以 MU300 的 TF 只能经桌面安装器完成。Pro 的 Fusion 载荷由 `u30pro-package.py` 生成，同样写入中止提示；Pro 树里旧的 `build-openwrt-tf-magisk.sh` 没有这层替换，但构建不调用它。系统切换模块 `mu300-linux-switch` 仍在使用 |
 
-`platforms/u30pro/` 把第 2 到第 5 条又复制了一份。openwrt-tools 的 `backend/adapter.py` 会调用父仓库的 `desktop/*.py` 和设备端脚本，所以第 3、第 4 条实际上互相耦合。
+`platforms/u30pro/` 把第 2 到第 5 条又复制了一份。openwrt-tools 的 `backend/adapter.py` 在运行时加载打包后的 `desktop/installer.py`，再替换其中的 `GUI`、`confirm`、`android_profile` 和 `Android` 读写方法；锁、写入台账、确认词和脱敏都是叠在上面的一层。因此第 3、第 4 条实际上是同一套逻辑，并且并存三种事务格式：原版的 `resume.py`、桌面的 `transaction.json`、安装器的 `Store`（把桌面记录嵌套为 `legacy`）。逐项对照见 [INSTALLER-FEATURE-MAP.zh-CN.md](INSTALLER-FEATURE-MAP.zh-CN.md)。
 
 ## 保留哪些长处
 
@@ -76,9 +76,11 @@ device/          设备端工作脚本（共享，按平台和机型配置），
 ## 已定的范围（2026-11-29）
 
 1. **只做 OpenWrt。** 新安装器和组件包都不再支持 Ubuntu，也不做双系统启动。Ubuntu 相关代码随重构退役，保留在 Git 历史和 `reference/dikeckaan-snapshot` 标签里。
-2. **Magisk 模块的 TF 部署暂时保留。** 它和电脑端共用设备端工作脚本。等新安装器功能对等之后，再决定去留。
+2. **Magisk 的 TF 部署正式退役（2026-11-29）。** 三个 Fusion 载荷本来就拒绝 Magisk 刷入，所以运行行为不变，只清理代码：Pro 树里没被调用的旧打包脚本随阶段 B 删除；ZIP 里的 Magisk 结构（`module.prop`、`customize.sh`、`desktop/package.py` 里的 Magisk 包装）和 `android/magisk/mu300-openwrt-tf` 随阶段 D 删除。常驻的系统切换模块 `mu300-linux-switch` 另行决定，它被 `tf-install-worker.sh` 的 `arm-slot` 和 `tools/install-magisk-module.sh` 使用。
 3. **E5 的修复按需手动挑选。** 不再自动镜像，有价值的修复经人工审查后移植，保留原作者署名。
 
 ## 待定问题
 
 1. 载荷签名密钥怎么管理，在阶段 D 定。
+2. 系统切换模块 `mu300-linux-switch`（在 Android 里一键切到 Linux）是否也随 Magisk 一起退役。
+3. 安装器目前把随机生成的 Wi‑Fi 密钥以明文写在事务记录里（`installer/backend/service.py`）。新事务格式要决定密钥是否单独加密保存。
