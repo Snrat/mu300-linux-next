@@ -75,7 +75,7 @@ def prepare(root, android, manifest, payload_file):
     part = '/dev/block/by-name/boot_' + android.slot
     if android.shell('blockdev --getsize64 ' + part).strip() != str(64 << 20):
         raise ValueError('Unsupported size of target stock boot')
-    template = android.read('cat ' + part)
+    template = android.read('cat ' + part, expected_size=64 << 20)
     if len(template) != 64 << 20 or template[44:55] == b'loglevel=5\0':
         raise ValueError('Active Android slot has no verified stock boot template')
     identity = {'stock_sha256': hashlib.sha256(template).hexdigest(),
@@ -115,7 +115,7 @@ def prepare(root, android, manifest, payload_file):
             size = int(android.shell('stat -c %s '+source).strip())
             if not 0 < size <= 1 << 20:
                 raise ValueError('Target modem XML is missing or oversized: ' + name)
-            content = android.read('cat '+source)
+            content = android.read('cat '+source, expected_size=size)
             try:
                 if len(content) != size:
                     raise ValueError('Incomplete target modem XML: ' + name)
@@ -127,7 +127,7 @@ def prepare(root, android, manifest, payload_file):
         size = int(android.shell('stat -c %s ' + source).strip())
         if not 0 < size < 192 << 20:
             raise ValueError('Target vendor archive is missing or oversized')
-        data = android.read('cat ' + source)
+        data = android.read('cat ' + source, expected_size=size)
         if len(data) != size:
             raise ValueError('Incomplete target vendor archive')
         directories, entries = checked_archive(data)
