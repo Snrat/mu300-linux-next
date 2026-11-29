@@ -45,7 +45,6 @@ def with_slots(live, suffix, a, b):
 
 
 SCRIPT = TOP / 'tools' / 'android-bootchain.sh'
-MODULE_COPY = TOP / 'android' / 'magisk' / 'mu300-linux-switch' / 'bootchain.sh'
 CHAIN = ('uboot', 'sml', 'teecfg', 'trustos', 'vbmeta')
 # never to be written by this, whatever happens (backup-device.sh's CRITICAL list and more)
 NEVER = ('nr_fixnv1', 'nr_fixnv2', 'nr_runtimenv1', 'nr_deltanv', 'prodnv', 'miscdata', 'persist', 'calinv', 'isedata',
@@ -431,9 +430,13 @@ class TheList(Fixture):
 
 
 class Copies(unittest.TestCase):
-    def test_module_copy_is_identical(self):
-        self.assertEqual(SCRIPT.read_bytes(), MODULE_COPY.read_bytes(),
-                         'android/magisk/mu300-linux-switch/bootchain.sh must be a copy of tools/android-bootchain.sh')
+    def test_release_bootchain_comes_from_the_tools_copy(self):
+        # There is no second copy to keep identical any more: the ZIP's bootchain.sh, the desktop package's and the
+        # on-device /data/adb/mu300/bootchain.sh are all tools/android-bootchain.sh.
+        self.assertFalse((TOP / 'android/magisk').exists())
+        package = (TOP / 'desktop/package.py').read_text()
+        self.assertIn("TOP/'tools/android-bootchain.sh', dest/'bootchain.sh'", package)
+        self.assertNotIn('android/magisk', package)
 
     def test_shipped_with_every_installer(self):
         self.assertIn('android-bootchain.sh', (TOP / 'install.sh').read_text())
@@ -441,10 +444,10 @@ class Copies(unittest.TestCase):
         mk = (TOP / 'tools/build-openwrt-tf-magisk.sh').read_text()
         self.assertIn('/tools/android-bootchain.sh', mk)
         self.assertIn('/bootchain.sh', mk)
-        self.assertIn('bootchain.sh', (TOP / 'tools/install-magisk-module.sh').read_text())
+        self.assertIn('android-bootchain.sh', (TOP / 'tools/install-linux-switch.sh').read_text())
         ps = (TOP / 'install.ps1').read_text()
-        self.assertIn("'switch.sh', 'action.sh', 'bootchain.sh'", ps)
-        self.assertIn('$Mod/bootchain.sh', ps)
+        self.assertIn('tools' + chr(92) + 'android-bootchain.sh', ps)
+        self.assertIn('$SwDest/bootchain.sh', ps)
 
 
 class AndroidInstall(ShellTest):
@@ -511,8 +514,8 @@ class Installers(unittest.TestCase):
         ai = (TOP / 'tools/android-install.sh').read_text()
         self.assertLess(ai.index('"$P/android-bootchain.sh" check'), ai.index('tf_release "$R"'))
         self.assertLess(ai.index('# --- bootchain begin'), ai.index('for os in $OSES'))
-        self.assertIn('SYNC_BOOTCHAIN=${MU300_SYNC_BOOTCHAIN:-1}',
-                      (TOP / 'android/magisk/mu300-openwrt-tf/customize.sh').read_text())
+        # the retired Magisk customize.sh used to set this; the desktop installer's TF env does now
+        self.assertIn("'SYNC_BOOTCHAIN':1", (TOP / 'desktop/installer.py').read_text())
 
     def test_desktop_plans_before_install(self):
         for file, plan, install in (
@@ -523,10 +526,11 @@ class Installers(unittest.TestCase):
             self.assertIn('SYNC_BOOTCHAIN', src)
             self.assertIn('mu300-bootchain-backup', src)
 
-    def test_switch_module_subcommand(self):
-        sw = (TOP / 'android/magisk/mu300-linux-switch/switch.sh').read_text()
-        self.assertIn('exec sh "${0%/*}/bootchain.sh" check', sw)
-        self.assertIn('exec sh "${0%/*}/bootchain.sh" sync', sw)
+    def test_switch_command_subcommand(self):
+        sw = (TOP / 'tools/android-linux-switch.sh').read_text()
+        self.assertIn('exec sh "$HERE/bootchain.sh" check', sw)
+        self.assertIn('exec sh "$HERE/bootchain.sh" sync', sw)
+        self.assertIn('HERE=${0%/*}', sw)
 
 if __name__ == '__main__':
     unittest.main()

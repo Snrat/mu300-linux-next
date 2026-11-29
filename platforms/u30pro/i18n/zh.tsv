@@ -146,12 +146,12 @@ installation on the device failed; boot_b and misc were not changed	设备上的
 Writing boot_b and arming slot b	正在写入 boot_b 并启用 b 槽
 pushed boot image hash mismatch	推送的启动镜像哈希不匹配
 boot_b verify failed (slot a still active, Android keeps booting)	boot_b 校验失败（a 槽仍然有效，Android 会照常启动）
-Installing the on-device switch (Magisk module)	正在安装设备端切换工具（Magisk 模块）
+Installing the on-device switch	正在安装设备端切换命令
 (skipped; the installer keeps working either way)	（已跳过；不影响安装程序的使用）
 Done. Rebooting into {1}	完成。正在重启进入 {1}
 USB network: {1}   SSH: {2}	USB 网络：{1}   SSH：{2}
 switch systems: mu300-os ubuntu|openwrt   back to Android: mu300-next-boot android	切换系统：mu300-os ubuntu|openwrt   回到 Android：mu300-next-boot android
-back to Linux from Android (with Magisk): su -c mu300-linux	从 Android 回到 Linux（需 Magisk）：su -c mu300-linux
+back to Linux from Android (as root): su -c /data/adb/mu300/mu300-linux	从 Android 回到 Linux（需 root）：su -c /data/adb/mu300/mu300-linux
 Type ERASE to rewrite the partition table and wipe Android's data	输入 ERASE 以重写分区表并清除 Android 数据
 The backup copy at the end of the disk was written first, so Android's own repair may still fix this. Do not power off.	磁盘末尾的备份副本已先写入，Android 自身的修复仍可能解决此问题。请勿断电。
 Clearing Android's data filesystem so it is recreated on the next boot	正在清除 Android 的数据文件系统，以便下次启动时重新创建
@@ -174,8 +174,8 @@ only {1} MiB of free space after the last partition: this device has a different
 Please report the numbers above (eMMC size and where the partitions end); they identify the variant.	请报告上面的数字（eMMC 大小和分区结束位置），它们可以识别设备型号。
 pulling boot_a failed	拉取 boot_a 失败
 cannot find the newest release of {1} (use -Release <tag> to pick one)	找不到 {1} 的最新版本（可用 -Release <标签> 指定）
-no Magisk (or no root) on this device - skipped	此设备没有 Magisk（或没有 root）——已跳过
-installed: 'su -c mu300-linux' on the device starts Linux after the next Android boot	已安装：下次 Android 启动后，在设备上执行 'su -c mu300-linux' 即可启动 Linux
+no root (su) on this device - skipped	此设备没有 root（su）——已跳过
+installed: 'su -c /data/adb/mu300/mu300-linux' on the device starts Linux (status and --dry-run write nothing)	已安装：在设备上执行 'su -c /data/adb/mu300/mu300-linux' 即可启动 Linux（status 和 --dry-run 不写入）
 could not reboot it over SSH; on the device run: sudo mu300-next-boot android && sudo reboot	无法通过 SSH 重启；请在设备上执行：sudo mu300-next-boot android && sudo reboot
 could not check GitHub for a newer installer; continuing with this copy	无法在 GitHub 上检查是否有更新的安装程序；继续使用当前副本
 a newer installer is on GitHub, but this copy has local changes; not updating it	GitHub 上有更新的安装程序，但此副本有本地修改，因此不更新

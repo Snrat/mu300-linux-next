@@ -763,31 +763,28 @@ SuDo "dd if=$T/mu300-boot.img of=/dev/block/by-name/boot_b bs=4M && sync" | Out-
 if ((SuDo 'sha256sum /dev/block/by-name/boot_b').Split(' ')[0] -ne $EXP) { Die (T 'boot_b verify failed (slot a still active, Android keeps booting)') }
 SuDo "dd if=$T/mu300-bc-b.bin of=/dev/block/by-name/misc bs=1 seek=2048 conv=notrunc && sync && rm $T/mu300-boot.img $T/mu300-bc-b.bin" | Out-Null
 
-# on-device switch for later: one command in Android instead of plugging into a computer (needs Magisk)
-Say (T 'Installing the on-device switch (Magisk module)')
-$ModSrc = Join-Path $Top 'android\magisk\mu300-linux-switch'
-$Mod = '/data/adb/modules/mu300_linux_switch'
-$MTmp = "$T/mu300-magisk"
-if ((SuDo 'magisk -v')) {
-    Quiet { adb shell "rm -rf $MTmp" } | Out-Null
-    Quiet { adb shell "mkdir -p $MTmp/system/bin" } | Out-Null
-    foreach ($f in 'module.prop', 'switch.sh', 'action.sh', 'bootchain.sh') {
-        Quiet { PushUnix (Join-Path $ModSrc $f) "$MTmp/$f" } | Out-Null
-    }
-    Quiet { PushUnix (Join-Path $ModSrc 'system\bin\mu300-linux') "$MTmp/system/bin/mu300-linux" } | Out-Null
-    SuDo "rm -rf $Mod && mkdir -p $Mod/system/bin && cp -a $MTmp/module.prop $MTmp/switch.sh $MTmp/action.sh $MTmp/bootchain.sh $Mod/ && cp -a $MTmp/system/bin/mu300-linux $Mod/system/bin/ && chown -R 0:0 $Mod && chmod 755 $Mod/switch.sh $Mod/action.sh $Mod/bootchain.sh $Mod/system/bin/mu300-linux && chmod 644 $Mod/module.prop && rm -rf $MTmp && sync" | Out-Null
-    if ((SuDo "[ -x $Mod/switch.sh ] && echo yes") -eq 'yes') {
-        Write-Host ('  ' + (T "installed: 'su -c mu300-linux' on the device starts Linux after the next Android boot"))
+# on-device switch for later: one command in Android instead of plugging into a computer (needs root; any root manager)
+Say (T 'Installing the on-device switch')
+$SwTmp = "$T/mu300-linux-switch"
+$SwDest = '/data/adb/mu300'
+if ((SuDo 'id -u') -eq '0') {
+    Quiet { adb shell "rm -rf $SwTmp; mkdir -p $SwTmp" } | Out-Null
+    Quiet { PushUnix (Join-Path $Top 'tools\android-linux-switch.sh') "$SwTmp/mu300-linux" } | Out-Null
+    Quiet { PushUnix (Join-Path $Top 'tools\android-bootchain.sh') "$SwTmp/bootchain.sh" } | Out-Null
+    # cp, then rename inside the directory: the files get the context of /data/adb
+    SuDo "mkdir -p $SwDest && chown 0:0 $SwDest && chmod 700 $SwDest && cp $SwTmp/mu300-linux $SwDest/mu300-linux.new && cp $SwTmp/bootchain.sh $SwDest/bootchain.sh.new && chown 0:0 $SwDest/mu300-linux.new $SwDest/bootchain.sh.new && chmod 700 $SwDest/mu300-linux.new $SwDest/bootchain.sh.new && mv $SwDest/bootchain.sh.new $SwDest/bootchain.sh && mv $SwDest/mu300-linux.new $SwDest/mu300-linux && sync; rm -rf $SwTmp" | Out-Null
+    if ((SuDo "[ -x $SwDest/mu300-linux ] && echo yes") -eq 'yes') {
+        Write-Host ('  ' + (T "installed: 'su -c /data/adb/mu300/mu300-linux' on the device starts Linux (status and --dry-run write nothing)"))
     } else {
         Write-Host ('  ' + (T '(skipped; the installer keeps working either way)'))
     }
 } else {
-    Write-Host ('  ' + (T 'no Magisk (or no root) on this device - skipped'))
+    Write-Host ('  ' + (T 'no root (su) on this device - skipped'))
 }
 
 Say (T 'Done. Rebooting into {1}' $BOOT_OS)
 $ip = if ($DEVICE -eq 'u30air') { '192.168.78.1' } else { '192.168.77.1' }
 Write-Host ('  ' + (T 'USB network: {1}   SSH: {2}' $ip $(if ($BOOT_OS -eq 'ubuntu') { "ubuntu@$ip" } else { "root@$ip, LuCI http://$ip" })))
 Write-Host ('  ' + (T 'switch systems: mu300-os ubuntu|openwrt   back to Android: mu300-next-boot android'))
-Write-Host ('  ' + (T 'back to Linux from Android (with Magisk): su -c mu300-linux'))
+Write-Host ('  ' + (T 'back to Linux from Android (as root): su -c /data/adb/mu300/mu300-linux'))
 & adb reboot | Out-Null
