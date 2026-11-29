@@ -1,8 +1,9 @@
 #!/bin/bash
 # Wi-Fi hotspot on wlan0: hostapd (WPA2) + DHCP/DNS; clients are NATed out through the modem by mobile-data.
 # Settings: /etc/mu300/hotspot.conf (SSID, PSK, CHANNEL, COUNTRY). Imported from Android's SoftAP config by the
-# installer when available; otherwise generated once with a random passphrase.
-# (MU300_HOTSPOT_CONF, MU300_WIFI_CHANNELS, MU300_HOSTAPD_CONF and MU300_HOTSPOT_DRYRUN=1, which stops once the hostapd
+# installer when available; otherwise generated once: <ModelName>-<last 4 hex digits of the wlan0 MAC> and a random
+# 12-character passphrase (never a fixed one).
+# (MU300_HOTSPOT_CONF, MU300_WIFI_CHANNELS, MU300_MODEL_NAME_LIB, MU300_HOSTAPD_CONF and MU300_HOTSPOT_DRYRUN=1, which stops once the hostapd
 # configuration is written, are for tests/)
 set -euo pipefail
 CONF=${MU300_HOTSPOT_CONF:-/etc/mu300/hotspot.conf}
@@ -10,18 +11,24 @@ HOSTAPD_CONF=${MU300_HOSTAPD_CONF:-/run/mu300-hostapd.conf}
 WIFI_CHANNELS=${MU300_WIFI_CHANNELS:-/opt/mu300/lib/wifi-channels.sh}
 [ -r "$WIFI_CHANNELS" ] || WIFI_CHANNELS=$(dirname "$0")/../lib/wifi-channels.sh
 . "$WIFI_CHANNELS"
+# the model name and the default hotspot name <ModelName>-<last 4 hex digits of the wlan0 MAC> (lib/model-name.sh)
+MODEL_NAME_LIB=${MU300_MODEL_NAME_LIB:-/opt/mu300/lib/model-name.sh}
+[ -r "$MODEL_NAME_LIB" ] || MODEL_NAME_LIB=$(dirname "$0")/../lib/model-name.sh
+. "$MODEL_NAME_LIB"
 if [ ! -s "$CONF" ]; then
-    mac=$(cat /sys/class/net/wlan0/address 2>/dev/null | tr -d : | tail -c 5)
-    psk=$(tr -dc 'A-HJ-NP-Za-km-z2-9' </dev/urandom | head -c 12)
+    ssid=$(mu300_default_ssid)
+    psk=$(mu300_random_psk)
     umask 077
-    mkdir -p /etc/mu300
-    printf 'SSID=MU300-%s\nPSK=%s\nBAND=5\nCHANNEL=auto\nCOUNTRY=CN\n' "${mac^^}" "$psk" > "$CONF"
+    mkdir -p "$(dirname "$CONF")"
+    printf 'SSID=%s\nPSK=%s\nBAND=5\nCHANNEL=auto\nCOUNTRY=CN\n' "$ssid" "$psk" > "$CONF"
     echo "generated $CONF"
 fi
 # read values literally (never source the file: the passphrase may contain shell metacharacters)
 conf() { sed -n "s/^$1=//p" "$CONF" | head -1; }
 SSID=$(conf SSID); PSK=$(conf PSK); CHANNEL=$(conf CHANNEL); COUNTRY=$(conf COUNTRY); BAND=$(conf BAND)
 COUNTRY=${COUNTRY:-CN}
+# a file the installer wrote with only a password (it chose none for the name): the default name, as a first boot would
+[ -n "$SSID" ] || SSID=$(mu300_default_ssid)
 # BAND=5 uses 802.11a/n/ac; this chip supports only one AP at a time, so 2.4 and 5 GHz cannot run together.
 # The firmware offers 5 GHz AP only on the non-DFS channels 36-48 and 149-165, and the driver has no radar detection:
 # a DFS channel uses 36, or fails if the country does not permit it; other disallowed channels use the country's default, and
