@@ -33,12 +33,13 @@ import * as fs from 'fs';
 import * as cp from 'mu300.cellparse';
 import { cache } from 'mu300.registration';
 import * as signalq from 'mu300.signal-queue';
+// u30pro-only behaviour, used only behind IS_U30PRO; both images carry these two modules (no I/O). They are
+// imported statically: require() resolves neither a hyphenated name nor a module's exported functions.
+import * as native_channel from 'mu300.native-channel';
+import { tracker as high_rail_tracker } from 'mu300.high-rail';
 // Platform gate, read once: the platform ABI cannot change while the daemon runs. U30 Pro / F50 Pro (UMS9632) only;
 // UMS9620 (f50, v50, u30air) has no /etc/mu300/platform and keeps every behaviour it had before the trees merged.
 const IS_U30PRO = trim(fs.readfile('/etc/mu300/platform') || '') == 'u30pro';
-// The u30pro-only modules are loaded only there, so the MU300 image does not carry them (ucode import is static,
-// require() is not).
-const native_channel = IS_U30PRO ? require('mu300.native-channel') : null;
 
 // ------------------------------------------------------------------ small things
 function log(msg) { warn('mu300-modemd: ' + msg + '\n'); }
@@ -196,7 +197,7 @@ function log_line(path, line) {
 // ------------------------------------------------------------------ ubus
 let bus = null;
 const high_rail = IS_U30PRO
-	? require('mu300.high-rail').tracker(true, state => { if (bus) bus.event('mu300.modem.high_rail', state); })
+	? high_rail_tracker(true, state => { if (bus) bus.event('mu300.modem.high_rail', state); })
 	: { ingest: () => {}, reset: () => {} };   // no ubus method and no events outside u30pro
 // {card: <slot>} on u30pro; nothing elsewhere, so the UMS9620 JSON keeps its shape.
 function card_field(R) { return IS_U30PRO ? { card: int(R.slot) } : {}; }
