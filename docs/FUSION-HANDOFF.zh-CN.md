@@ -136,13 +136,27 @@ sudo python3 tools/fusion-build.py build --workspace "$fusion_workspace" --conta
 | 其余 | 卡 2 拨号 9 s，外网正常；启动确认完成；日志无回溯或崩溃（含 `5de34a1e` 的蓝牙修正） |
 | 手动切回 Android | 在 R0.2 上执行 `mu300-next-boot android` 后重启，37 s 内 Android 从 a 槽启动完成 |
 
+### R0.4、R0.5：DDR/CP 调频与合并测试
+
+按“多项改动一次构建、一次上机”的方式，R0.5 一轮验证了 DDR 调频、WireGuard、机型主机名和此前的修复。
+
+| 项 | 结果 |
+| --- | --- |
+| 包 | R0.4：`9e27961a`，SHA-256 `34c708a36d2456a49040ae39050b9cf68d78aa3f39362fd80455334da3c5243e`。R0.5：`36722043`，SHA-256 `aba33d0c1c8a06d9068f71332da6e0eb376018a744d70d4e0666691c9f175d0d`。均经手动切回 Android 后重装 |
+| DDR 调频 | 启动时 pm_sys 报告 DFS 关、DDR 在 1866 MHz；`sprd_ddr_dvfs` 打开自动调频，7 档 384–1866 MHz，调速器 `sprd-governor`。无数据连接时空闲降到 533 MHz（R0.4）；卡 2 数据连接后空闲在 1536 MHz，内存负载时升到 1866 MHz，结束后回到 1536 MHz（R0.5）。数据连接维持 1536 MHz 是推断，与 liuwang97 在 U30 Air 上记录的 533/1536 MHz 一致 |
+| CP 调频 | `sprd_cp_dvfs` 的 `dvfs_pscp`、`dvfs_phycp` 正常探测；日志无 smsg 报错 |
+| 功耗 | 未测量：插 USB 且充满时电量计电流为 0，需拔电后在设备上记录电流 |
+| 主机名 | `U30Air`，LuCI 状态栏显示机型名 |
+| WireGuard | `wireguard-tools` v1.0.20260223 和 LuCI 协议文件在镜像中；临时创建 `wg` 接口、生成密钥、设置监听端口成功，内核 WireGuard 正常，测试接口已删除 |
+| 其余 | Wi‑Fi 固件监管域在上电后恢复为 CN，AP 启用；电源键双击默认切卡；卡 2 拨号 9 s，外网和 DNS 正常；启动确认完成，ubusd 运行，日志无回溯 |
+
 ### R0.1 启动日志中的报错
 
 | 报错 | 结论 |
 | --- | --- |
 | `extra-modules` 找不到 `sprd_soc_thm`、`thermal-generic-adc`、`sprd_cpu_cooling`、`sprd_gpu_cooling` | 5.4 厂商内核的模块名，加载列表两套内核共用。6.18 由内置 `sprd_thermal_r5p0` 和 `mu300_thermal.ko` 提供 `soc-thmzone`（70/85/110 °C，step_wise），三组 CPU 频率与 GPU 降温设备均已绑定。只是日志噪声 |
 | 找不到 `zte_sar`、`zte_card_holder_det`、`sc27xx-vibra`、`snd-aloop` | 主线树没有移植。U30 Air 未焊 SAR 传感器；卡托检测、振动马达没有主线驱动；主线配置没有开启 `CONFIG_SND`，虚拟声卡无法加载 |
-| 找不到 `sprd_cp_dvfs`、`sprd_ddr_dvfs` | 已确认 6.18 没有 CP/DDR 调频模块，dikeckaan 树有 `sprd_dvfs` 源码（对应 PR #454 评审的未核实项）。可能影响功耗，尚未测量 |
+| 找不到 `sprd_cp_dvfs`、`sprd_ddr_dvfs` | 已确认 6.18 的根目录构建没有编译任何调频模块，DDR 一直在 1866 MHz。由 `2b7bb4bc`（smsg_recv 超时返回值）和 `9e27961a`（接入 dikeckaan 的 `sprd_dvfs`）修正，R0.4/R0.5 实机确认，见下 |
 | `sprd-wlan` 的 `CMD_DOWNLOAD_INI` 未知错误、`CMD_POWER_SAVE` 参数错误 | 原厂 Android 内核日志相同，见 `U30AIR-SIPA-WIFI-20261027` |
 | `sc2355_reg_notify failed to set regdomain!` | 已确认的时序缺口。`mac80211.sh` 在射频配置时执行 `iw reg set CN`，此时 AP 接口未起，WCN 芯片已下电，固件命令失败；芯片随后上电，hostapd 设置相同国家码不再触发通知，本次启动固件未收到 CN。驱动打开固件后的国家码重发只覆盖 SDIO/SIPC，不含 U30 Air 的 PCIe。主机侧 cfg80211 和 hostapd 仍按 CN 限制。原版 OpenWrt 发行版时序相同，不是 Fusion 引入。由 `72fe85d5` 修正，R0.3 实机确认，见下 |
 | `sprd-pcie ... reinit fail`、`Phy link never came up` | 每次 WCN 上电第一次链路训练超时，驱动约 0.2 秒后重试，随后 Gen1 x1 链路建立，Wi‑Fi 正常 |
