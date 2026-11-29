@@ -540,9 +540,10 @@ def root_archive_member(member):
     return member
 
 
-def publish_archive(candidate, output, *, windows):
+def publish_archive(candidate, output, *, windows, portable=False):
     runpy.run_path(str(TOP/'tools/build-release.py'))['verify_archive'](
-        candidate, require_diff=True, require_android=not windows, windows_only=windows)
+        candidate, require_diff=not portable, require_android=not (windows or portable),
+        windows_only=windows and not portable, portable=portable)
     sha = digest(candidate)
     os.link(candidate, output)
     checksum = Path(str(output)+'.sha256')
@@ -576,16 +577,17 @@ def package():
     sys.path.insert(0,str(TOP/'installer'))
     gui = runpy.run_path(str(TOP/'installer/package_gui.py'))
     windows = gui['windows_only']()
+    portable = os.environ.get('OPENWRT_GUI_OPTIONAL') == '1'
     artifacts = Path(LAYOUT['installer_artifacts'])
     # Select explicit native inputs exactly as the shared E5/MU300 packagers do.
     # Validate before assembly; a stale artifact never selects another cache.
-    platforms = [('windows-x64', 'OPENWRT_GUI_ARTIFACT', 'windows')]
-    if not windows:
+    platforms = [] if portable else [('windows-x64', 'OPENWRT_GUI_ARTIFACT', 'windows')]
+    if not (windows or portable):
         platforms.append(('macos-arm64', 'OPENWRT_GUI_MACOS_ARTIFACT', 'macos-arm64'))
     selected = {key:Path(os.environ.get(key,str(artifacts/name))) for _,key,name in platforms}
     for platform,key,_ in platforms:
         gui['validate_artifact'](selected[key],platform,gui['sources']())
-    if not windows:
+    if not (windows or portable):
         key = 'OPENWRT_GUI_ANDROID_ARTIFACT'
         selected[key] = Path(os.environ.get(key, str(artifacts/'android')))
         runpy.run_path(str(TOP/'installer/package_android.py'))['artifact'](selected[key])
@@ -594,7 +596,7 @@ def package():
     if (ROOT/'etc/mu300/model').read_text().strip()!=MODEL['id']:
         raise ValueError('Prepared root product differs from requested release')
     release['android_models']=MODEL['android_models']
-    release['distribution'] = 'full-installer'
+    release['distribution'] = 'portable-installer' if portable else 'full-installer'
     release['storage_layout'] = 'mu300root-container'
     release['hardware_reference'] = json.loads((TOP/'devices/u30pro/profile.json').read_text())['hardware_reference']['commit']
     (ROOT/'etc/mu300/release.json').write_text(json.dumps(release,indent=2)+'\n')
@@ -652,7 +654,7 @@ def package():
     from backend.package import inspect_package
     inspect_package(package_root)
     output_dir=TOP/'release'; output_dir.mkdir(exist_ok=True)
-    output=output_dir/(release['package_name']+'.zip')
+    output=output_dir/(release['package_name']+('-portable' if portable else '')+'.zip')
     if output.exists(): raise ValueError('Existing release will not be overwritten')
     from archive_tools import write_member
     candidate=output.with_suffix('.zip.pending')
@@ -661,7 +663,7 @@ def package():
             if path.is_file():
                 normalize_zip_timestamp(path)
                 write_member(archive,path,path.relative_to(package_root).as_posix())
-    sha = publish_archive(candidate, output, windows=windows)
+    sha = publish_archive(candidate, output, windows=windows, portable=portable)
     (STAGE/'state.json').write_text(json.dumps({'base':BASE_SHA, 'step':'packaged', 'release':str(output),
         'sha256':sha, 'source_fingerprint':release['source_fingerprint']}))
     if package_root.is_symlink() or package_root.resolve().parent != STAGE.resolve():

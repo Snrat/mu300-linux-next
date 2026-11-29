@@ -8,7 +8,8 @@ New installations use username `root` and password `root`. Updates preserve the 
 
 ## 1. 打开主安装器
 
-Windows：双击 **`OpenWrt-Installer.exe`**。不需要另装 Python。
+Windows 有 **`OpenWrt-Installer.exe`** 时可直接双击，无需另装 Python。
+便携版请运行 `py -3 OpenWrt-Installer.py`，或打开 `launchers/start-installer.cmd`。
 
 也可以在解压目录打开 PowerShell：
 

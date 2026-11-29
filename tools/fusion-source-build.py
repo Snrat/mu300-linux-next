@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the three Fusion device payloads, then assemble their native ZIP."""
+"""Build the three Fusion device payloads, then assemble a universal ZIP."""
 import argparse
 import json
 import os
@@ -72,6 +72,7 @@ def native_env(work, windows):
     folder = work/'artifacts/openwrt-tools'/revision[:7]
     env = os.environ.copy()
     env['OPENWRT_INSTALLER_SET'] = 'windows' if windows else 'all'
+    env['OPENWRT_GUI_OPTIONAL'] = '0'
     desktop = [('OPENWRT_GUI_ARTIFACT', 'windows', 'windows-x64')]
     if not windows:
         desktop.append(('OPENWRT_GUI_MACOS_ARTIFACT', 'macos-arm64', 'macos-arm64'))
@@ -137,8 +138,11 @@ def main(argv=None):
                       help='Build firmware inputs on Linux without native installer binaries')
     mode.add_argument('--package-only', action='store_true',
                       help='Package firmware inputs prepared by --compile-only for this revision')
-    parser.add_argument('--all-installers', action='store_true',
+    editions = parser.add_mutually_exclusive_group()
+    editions.add_argument('--all-installers', action='store_true',
                         help='Include Windows, Apple Silicon and Android installers (default: Windows)')
+    editions.add_argument('--portable', action='store_true',
+                         help='Use the cross-platform Python installer and host ADB')
     args = parser.parse_args(argv)
     work = args.workspace.expanduser().resolve()
     if not 1 <= args.jobs <= 256:
@@ -160,7 +164,9 @@ def main(argv=None):
                 raise ValueError('Run --compile-only in this workspace at the current source revision '
                                  'with the same container engine first')
             windows = not args.all_installers
-            env = os.environ.copy() if args.compile_only else native_env(work, windows)
+            env = os.environ.copy() if args.compile_only or args.portable else native_env(work, windows)
+            if args.portable:
+                env['OPENWRT_GUI_OPTIONAL'] = '1'
             env.update(container_env)
             prior = {p for tree in (ROOT,PRO) for p in (tree/'release').rglob('*.zip')}
             if args.package_only:
@@ -176,14 +182,14 @@ def main(argv=None):
                     if clean_source_revision() != revision:
                         raise ValueError('Sources changed during firmware compilation')
                     release['write_json'](prepared, build_identity)
-                    print('Firmware inputs ready; use --package-only after building the installers')
+                    print('Firmware inputs ready; use --package-only --portable or supply native installers')
                     return 0
                 env.update(rootfs_helper_env(work))
                 call(ROOT, PYTHON, 'tools/build-release.py', 'package', '--workspace', work,
                      '--profiles', MU300, '--label', 'fusion-mu300-release', env=env)
             if clean_source_revision() != revision:
                 raise ValueError('Sources changed during release packaging')
-            command = ['--windows-only'] if windows else []
+            command = ['--portable'] if args.portable else ['--windows-only'] if windows else []
             for name, tree in (('mu300',ROOT), ('u30pro',PRO), ('f50pro',PRO)):
                 command.extend(['--'+name+'-zip', outputs(prior, tree, name)])
             if args.output:

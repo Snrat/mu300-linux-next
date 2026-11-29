@@ -1,14 +1,16 @@
 # U30 Pro OpenWrt 安装包
 
-本包只适用于 ZTE MU5358 / U30 Pro，Linux 6.12.94。软件、看板、分区安装及
+本包只适用于 ZTE MU5358 / U30 Pro，Linux 6.18。软件、看板、分区安装及
 空间回收来自 MU300 的 minikano-openwrt-feats 分支；驱动、基带加载器和
 圆屏程序来自 U30 Pro。它不是 U30 Air 固件。
 
 ## 安装
 
-完整解压 ZIP，打开根目录 OpenWrt-Installer.exe（Windows）或
-OpenWrt-Installer.app（Apple Silicon）。Android 控制手机安装根目录的
-OpenWrt-Tools.apk 后导入本包。Python 入口是 OpenWrt-Installer.py。
+完整解压 ZIP。便携版需要 Python 3.11 和 Android platform-tools。
+Windows 运行 `py -3 OpenWrt-Installer.py`，Linux 和 macOS 运行
+`python3 OpenWrt-Installer.py`。带原生安装器的版本也可打开
+OpenWrt-Installer.exe（Windows）、OpenWrt-Installer.app（Apple Silicon）
+或在 Android 安装 OpenWrt-Tools.apk 后导入本包。
 
 在 Android 开启 root 和 ADB，选择正确设备。按安装器展示的存储计划进行；
 优先保留数据在线缩容，只有明确确认清除数据后才能使用格式化方案。

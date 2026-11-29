@@ -22,7 +22,7 @@ TOP = Path(__file__).resolve().parents[1]
 sys.dont_write_bytecode = True
 
 
-def verify_archive(path, require_diff=False, require_android=False, *, windows_only=False):
+def verify_archive(path, require_diff=False, require_android=False, *, windows_only=False, portable=False):
     with zipfile.ZipFile(path) as archive:
         if require_android:
             runpy.run_path(str(TOP/'installer/package_android.py'))['verify_archive'](archive)
@@ -31,6 +31,8 @@ def verify_archive(path, require_diff=False, require_android=False, *, windows_o
             raise ValueError('ZIP duplicate entries or CRC failure: ' + str(path))
         if windows_only:
             runpy.run_path(str(TOP/'installer/package_gui.py'))['verify_windows_members'](names)
+        if portable and not {'OpenWrt-Installer.py', 'desktop/installer.py', 'desktop/release.json'}.issubset(names):
+            raise ValueError('Portable installer sources are missing')
         manifest = json.loads(archive.read('desktop/manifest.json'))
         shared_root = manifest['magisk_layout']['mu300-openwrt.tar.gz']
         boot_spec = runpy.run_path(str(TOP/'installer/backend/boot_payload.py'))

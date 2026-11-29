@@ -147,13 +147,13 @@ def prepare(archive_path, output):
     return output
 
 
-def adb_program(explicit):
+def adb_program(explicit, *, portable=False):
     if explicit:
         adb = shutil.which(str(Path(explicit).expanduser()))
         if not adb:
             raise ValueError(f'ADB executable not found: {explicit}')
         return str(Path(adb).resolve())
-    files = HOST_ADB.get(sys.platform)
+    files = None if portable else HOST_ADB.get(sys.platform)
     if files:
         bundle = json.loads((HERE / 'fusion-bundle.json').read_text(encoding='utf-8'))
         if sys.platform == 'darwin' and bundle.get('installer_set') == 'windows':
@@ -171,8 +171,10 @@ def adb_program(explicit):
     return adb
 
 
-def launch(output, adb, serial):
-    if sys.platform == 'win32':
+def launch(output, adb, serial, *, portable=False):
+    if portable:
+        command = [sys.executable, str(output / 'OpenWrt-Installer.py'), '--adb', adb, '--serial', serial]
+    elif sys.platform == 'win32':
         command = [str(output / 'OpenWrt-Installer.exe')]
     elif (sys.platform == 'darwin' and platform.machine() == 'arm64'
           and (output / 'OpenWrt-Installer.app').is_dir()):
@@ -190,7 +192,9 @@ def main(argv=None):
     parser.add_argument('--extract-only', action='store_true', help='Prepare without opening the installer')
     opts = parser.parse_args(argv)
     try:
-        adb = adb_program(opts.adb)
+        catalog = json.loads((HERE / 'fusion-bundle.json').read_text(encoding='utf-8'))
+        portable = catalog.get('installer_set') == 'portable'
+        adb = adb_program(opts.adb, portable=portable)
         compatible = runpy.run_path(str(HERE / 'fusion_model_compat.py'))['mu300_android']
         serial, properties = connected_android(adb, opts.serial)
         target = variant(properties, compatible)
@@ -198,7 +202,7 @@ def main(argv=None):
         output = prepare(path, opts.output or HERE / f'Fusion-{target}-installer')
         print(f'Selected {target}; verified installer: {output}', flush=True)
         if not opts.extract_only:
-            return launch(output, adb, serial)
+            return launch(output, adb, serial, portable=portable)
     except (KeyError, ValueError, OSError, zipfile.BadZipFile, subprocess.SubprocessError) as error:
         parser.exit(1, f'Fusion installer: {error}\n')
     return 0

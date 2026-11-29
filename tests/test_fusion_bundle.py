@@ -1,4 +1,4 @@
-"""Exercise the universal install envelope with synthetic native archives."""
+"""Exercise the universal install envelope with synthetic model archives."""
 import hashlib
 import json
 from pathlib import Path
@@ -47,11 +47,13 @@ class UniversalBundle(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
 
-    def fixture(self, profile, commit=COMMIT, extra=None, label=None, *, windows=False):
+    def fixture(self, profile, commit=COMMIT, extra=None, label=None, *, windows=False, portable=False):
         path = self.root / f'{label or profile}.zip'
         names = BUNDLE['ADB_FILES'] + BUNDLE['NATIVE_FILES']
         if windows:
             names = INSTALL['HOST_ADB']['win32'] + ('OpenWrt-Installer.exe', 'tools/backend/openwrt-backend.exe')
+        if portable:
+            names = ()
         adb = {name: f'ADB {name}'.encode() for name in names}
         meta = {'desktop': {name: hashlib.sha256(data).hexdigest() for name, data in adb.items()}}
         if profile != 'mu300':
@@ -64,6 +66,9 @@ class UniversalBundle(unittest.TestCase):
             archive.writestr('desktop/manifest.json', json.dumps(meta))
             archive.writestr('desktop/release.json', json.dumps(release))
             archive.writestr('payload.txt', profile)
+            if portable:
+                archive.writestr('OpenWrt-Installer.py', 'print("portable installer fixture")\n')
+                archive.writestr('desktop/installer.py', '')
             for name, data in adb.items():
                 archive.writestr(name, data)
             if extra:
@@ -142,6 +147,38 @@ esac
         inputs['f50pro'] = self.fixture('f50pro', label='mixed-edition')
         with self.assertRaisesRegex(ValueError, 'excluded native installer'):
             BUNDLE['assemble'](inputs, self.root/'invalid.zip', VERSION, lambda *_: None, windows_only=True)
+
+    def test_portable_bundle_uses_python_and_host_adb_on_each_desktop_os(self):
+        inputs = {target: self.fixture(target, portable=True) for target in BUNDLE['TARGETS']}
+        output = self.root/'portable.zip'
+        BUNDLE['assemble'](inputs, output, VERSION, lambda *_: None, portable=True)
+        with ZipFile(output) as archive:
+            catalog = json.loads(archive.read('fusion-bundle.json'))
+            self.assertEqual(catalog['installer_set'], 'portable')
+            self.assertEqual(catalog['adb'], {})
+            self.assertEqual(set(catalog['payloads']), set(inputs))
+            self.assertNotIn('OpenWrt-Installer.exe', archive.namelist())
+            self.assertNotIn('OpenWrt-Tools.apk', archive.namelist())
+            self.assertIn('Start-Fusion.cmd', archive.namelist())
+        selected = INSTALL['prepare'](inputs['f50pro'], self.root/'selected')
+        for platform in ('win32', 'darwin', 'linux'):
+            with self.subTest(platform=platform), patch.object(sys, 'platform', platform), \
+                    patch('shutil.which', return_value='/fixture/adb') as which, \
+                    patch('subprocess.run') as run:
+                adb = INSTALL['adb_program'](None, portable=True)
+                which.assert_called_once_with('adb')
+                run.return_value.returncode = 17
+                self.assertEqual(INSTALL['launch'](selected, adb, 'fixture', portable=True), 17)
+                args, kwargs = run.call_args
+                self.assertEqual(args[0], [sys.executable, str(selected/'OpenWrt-Installer.py'),
+                                           '--adb', '/fixture/adb', '--serial', 'fixture'])
+                self.assertEqual(kwargs['env']['ANDROID_SERIAL'], 'fixture')
+        inputs['f50pro'] = self.fixture('f50pro', label='incomplete')
+        with self.assertRaisesRegex(ValueError, 'Python installer entry missing'):
+            BUNDLE['assemble'](inputs, self.root/'incomplete.zip', VERSION, lambda *_: None, portable=True)
+        inputs['f50pro'] = self.fixture('f50pro', label='mixed', portable=True, extra='OpenWrt-Installer.exe')
+        with self.assertRaisesRegex(ValueError, 'contains a native installer'):
+            BUNDLE['assemble'](inputs, self.root/'mixed.zip', VERSION, lambda *_: None, portable=True)
 
     def test_rejects_mixed_builds_swapped_products_and_traversal(self):
         outputs = self.root / 'release.zip'

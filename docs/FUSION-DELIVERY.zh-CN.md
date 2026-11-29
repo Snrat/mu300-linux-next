@@ -43,6 +43,8 @@ sudo dnf install git python3 gcc make cmake clang llvm lld bison flex m4 \
 
 默认发行只要求用当前 Git 子模块源码在 Windows x64 运行 `python build.py`，产物登记到 `<workspace>/artifacts/openwrt-tools/<子模块提交前7位>/windows`。也可通过 `OPENWRT_GUI_ARTIFACT` 显式登记，使用 `sudo --preserve-env=OPENWRT_GUI_ARTIFACT` 传入。
 
+传入 `--portable` 可生成便携版。Windows、Linux、macOS 共用 Python 3.11 命令行入口和本机 ADB，组包无需编译桌面安装器，也无需登记原生安装器产物。设备内执行的 ARM64 工具和固件仍走固件构建与校验流程。便携版包含整套设备识别、备份、安装、重装和续装流程。
+
 使用 `--all-installers` 恢复三端组包。Apple Silicon macOS 在对应构建机运行 `python build.py`。Android 入口为 `python build-android.py`，需要 Python 3.13、Android SDK/NDK、JDK 和发布签名。对应产物登记到同一子模块版本下的 `macos-arm64` 和 `android`，或显式设置 `OPENWRT_GUI_MACOS_ARTIFACT` 和 `OPENWRT_GUI_ANDROID_ARTIFACT`。平台依赖见 [共享安装器构建说明](../installer/docs/BUILD.zh-CN.md)。
 
 如果安装器提交还在本机，可用 Git bundle 把同一提交带到各原生宿主。先在 Fusion 仓库创建 bundle，再在各宿主从收到的文件检出。`git rev-parse HEAD` 应与 Fusion 的 `git submodule status` 一致。
@@ -62,7 +64,7 @@ sudo python3 tools/fusion-build.py build --workspace "$fusion_workspace" --conta
 sudo python3 tools/fusion-build.py build --workspace "$fusion_workspace" --container-engine podman --package-only
 ```
 
-已登记所需安装器时，可以省略两个阶段选项，一次完成编译和组包。已有三款同一源码提交的内层安装 ZIP 时，可用 `bundle` 组装外层包，Windows 版使用 `bundle --windows-only`。见 [整合说明](FUSION-INTEGRATED.zh-CN.md)。
+便携版在组包命令中加入 `--portable --package-only`。也可只传 `--portable` 一次完成编译和组包。已登记所需安装器时，原生版同样可省略阶段选项。已有三款同一源码提交的内层安装 ZIP 时，可用 `bundle` 组装外层包，Windows 版使用 `bundle --windows-only`，便携版使用 `bundle --portable`。见 [整合说明](FUSION-INTEGRATED.zh-CN.md)。
 
 默认工作区中的 OpenWrt SDK 提供 ARM64 C/C++ 工具链。Fusion 用它编译 BLE 解码器和 MU300 根文件系统的静态辅助程序。已有 Linux 6.18.54 源码缓存在工作区时，可在 Pro 子树运行内核构建，独立核对 Image 和模块。
 

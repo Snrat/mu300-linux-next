@@ -153,10 +153,11 @@ def input_check(common, rows):
         raise ValueError('block-mount input checksum mismatch')
     sys.path.insert(0, str(TOP / 'installer'))
     from package_gui import sources, validate_artifact, windows_only
-    source = sources()
     windows = windows_only()
-    for platform in (('windows-x64',) if windows else ('windows-x64', 'macos-arm64')):
-        validate_artifact(installer_artifact(platform), platform, source)
+    if os.environ.get('OPENWRT_GUI_OPTIONAL') != '1':
+        source = sources()
+        for platform in (('windows-x64',) if windows else ('windows-x64', 'macos-arm64')):
+            validate_artifact(installer_artifact(platform), platform, source)
     check = runpy.run_path(str(TOP / 'upstream/check-container-support.py'))['check']
     for model, row in rows.items():
         release = check(row['kernel'])
@@ -173,7 +174,7 @@ def digest(path):
     return h.hexdigest()
 
 
-def verify_archive(path, require_diff=False, require_android=False, *, windows_only=False):
+def verify_archive(path, require_diff=False, require_android=False, *, windows_only=False, portable=False):
     with zipfile.ZipFile(path) as archive:
         if require_android:
             runpy.run_path(str(TOP/'installer/package_android.py'))['verify_archive'](archive)
@@ -182,6 +183,8 @@ def verify_archive(path, require_diff=False, require_android=False, *, windows_o
             raise ValueError('ZIP duplicate entries or CRC failure: ' + str(path))
         if windows_only:
             runpy.run_path(str(TOP/'installer/package_gui.py'))['verify_windows_members'](names)
+        if portable and not {'OpenWrt-Installer.py', 'desktop/installer.py', 'desktop/release.json'}.issubset(names):
+            raise ValueError('Portable installer sources are missing')
         manifest = json.loads(archive.read('desktop/manifest.json'))
         shared_root = manifest['magisk_layout']['mu300-openwrt.tar.gz']
         boot_spec = runpy.run_path(str(TOP/'installer/backend/boot_payload.py'))
@@ -271,6 +274,7 @@ class Task:
 
 def package(task, common, rows):
     windows = input_check(common, rows)
+    portable = os.environ.get('OPENWRT_GUI_OPTIONAL') == '1'
     for model in rows:
         if stage_path(task.workspace, model).exists():
             raise ValueError('Prior staging retained; inspect it then run clean-staging: ' + model)
@@ -280,7 +284,7 @@ def package(task, common, rows):
     parent = TOP / 'release'
     pending = parent / ('.building-' + task.id)
     pending.mkdir(parents=True)
-    installer_set = 'windows' if windows else 'all'
+    installer_set = 'portable' if portable else 'windows' if windows else 'all'
     task.save(pending_output=str(pending), installer_set=installer_set)
     assets = []
     for model, row in rows.items():
@@ -292,16 +296,17 @@ def package(task, common, rows):
         env = {'MU300_INPUTS': str(common['inputs']), 'MU300_DESKTOP_TOOLS': str(common['desktop_tools']),
                'MU300_UPSTREAM_OUT': str(row['kernel']), 'MU300_KERNEL': model.removeprefix('mu300-'),
                'MU300_PACKAGE_WORK': str(assembly), 'MU300_ROOTFS_OUT_DIR': str(assembly),
-               'MU300_VERSION': version, 'MU300_DESKTOP_INSTALLER': '1', 'OPENWRT_GUI_OPTIONAL': '0',
+               'MU300_VERSION': version, 'MU300_DESKTOP_INSTALLER': '1', 'OPENWRT_GUI_OPTIONAL': '1' if portable else '0',
                'UNISOC_LPAC_APKS': str(common['lpac_apks']),
                'UNISOC_BLUETOOTH_DECODER':str(common['bluetooth_decoder']),
                'UNISOC_IWINFO_APKS': str(common['iwinfo_apks']),
                'UNISOC_WIFI_APKS': str(common['wifi_apks']),
                'UNISOC_BLOCK_APK': str(common['block_apk'])}
         task.run(model + '-package', ['sh', TOP / 'tools/build-openwrt-tf-magisk.sh', archive], extra_env=env)
-        verify_archive(archive, require_diff=True, require_android=not windows, windows_only=windows)
+        verify_archive(archive, require_diff=not portable, require_android=not (windows or portable),
+                       windows_only=windows and not portable, portable=portable)
         release = json.loads((assembly / ('release-' + env['MU300_KERNEL'] + '.json')).read_text())
-        target = pending / (release['package_name'] + '.zip')
+        target = pending / (release['package_name'] + ('-portable' if portable else '') + '.zip')
         shutil.copyfile(archive, target)
         checksum = digest(archive)
         if digest(target) != checksum: raise ValueError('Published copy differs from verified archive')
@@ -336,7 +341,8 @@ def publish_completed(task, common, rows, source):
             Path(status.get('workspace', '')).resolve() != task.workspace):
         raise ValueError('Pending release ownership/state differs')
     windows = input_check(common, rows)
-    installer_set = 'windows' if windows else 'all'
+    portable = os.environ.get('OPENWRT_GUI_OPTIONAL') == '1'
+    installer_set = 'portable' if portable else 'windows' if windows else 'all'
     if status.get('installer_set', installer_set) != installer_set:
         raise ValueError('Use the original installer set to publish the pending release')
     complete = {s['stage'] for s in status['steps'] if s.get('state') == 'complete'}
@@ -348,7 +354,7 @@ def publish_completed(task, common, rows, source):
         profile = 'mu300-' + '.'.join(record['kernel_release'].split('.')[:2])
         if profile not in rows or profile + '-package' not in complete:
             raise ValueError('Archive has no completed selected build step: ' + profile)
-        if path.name != record['package_name'] + '.zip':
+        if path.name != record['package_name'] + ('-portable' if portable else '') + '.zip':
             raise ValueError('Archive name differs from release provenance')
         commit = record['source_commit']
         if not re.fullmatch('[a-f0-9]{40}', commit): raise ValueError('Invalid source commit')
@@ -373,7 +379,8 @@ def publish_completed(task, common, rows, source):
         wanted = path.with_name(path.name+'.sha256').read_text().split()
         checksum = digest(path)
         if wanted != [checksum, path.name]: raise ValueError('Pending archive checksum differs')
-        verify_archive(path, require_diff=True, require_android=not windows, windows_only=windows)
+        verify_archive(path, require_diff=not portable, require_android=not (windows or portable),
+                       windows_only=windows and not portable, portable=portable)
         assets.append({'profile':profile,'file':path.name,'bytes':path.stat().st_size,'sha256':checksum})
         source_record = record
     if {a['profile'] for a in assets} != set(rows):

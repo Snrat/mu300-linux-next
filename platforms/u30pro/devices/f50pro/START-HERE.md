@@ -6,9 +6,11 @@
 
 ## 安装、更新与卸载
 
-完整解压 ZIP，打开根目录 OpenWrt-Installer.exe（Windows）或
-OpenWrt-Installer.app（Apple Silicon）。Android 控制手机可安装根目录
-OpenWrt-Tools.apk 后选择本安装包；Python 入口为 OpenWrt-Installer.py。
+完整解压 ZIP。便携版需要 Python 3.11 和 Android platform-tools。
+Windows 运行 `py -3 OpenWrt-Installer.py`，Linux 和 macOS 运行
+`python3 OpenWrt-Installer.py`。带原生安装器的版本也可打开
+OpenWrt-Installer.exe（Windows）、OpenWrt-Installer.app（Apple Silicon）
+或在 Android 安装 OpenWrt-Tools.apk 后导入本包。
 
 在目标设备 Android 中开启 root 和 ADB，核对设备后查看安装计划。
 内部安装使用 mu300root 分区及其 /openwrt，优先尝试保留 Android 数据的

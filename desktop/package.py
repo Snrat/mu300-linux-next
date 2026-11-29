@@ -80,7 +80,8 @@ unset MU300_DEPLOY_ROOT
     extras=stage/'extras/android';extras.mkdir(parents=True,exist_ok=True)
     shutil.copyfile(TOP/'android/magisk/webui-plugins/mu300-system-switch.js',extras/'openwrt-system-switch-plugin.js')
     # Python source runs from the archive root, so resolve its support files there.
-    if exe and not Path(exe).is_dir():
+    portable = os.environ.get('OPENWRT_GUI_OPTIONAL') == '1'
+    if not portable and exe and not Path(exe).is_dir():
         fingerprint=json.loads(Path(str(exe)+'.json').read_text())
         current={n:sha(TOP/'desktop'/n) for n in ('installer.py','boot_image.py')}
         if fingerprint['source'] != current: raise ValueError('desktop EXE is stale; rebuild it')
@@ -99,11 +100,11 @@ unset MU300_DEPLOY_ROOT
             'fi\nexec python3 OpenWrt-Installer.py '+flags+' "$@"\n',newline='\n')
         (launchers/(name+'.sh')).chmod(0o755)
     adb_dir=os.environ.get('MU300_DESKTOP_ADB_DIR')
-    if adb_dir:
+    if not portable and adb_dir:
         (stage/'tools').mkdir(exist_ok=True)
         for n in ('adb.exe','AdbWinApi.dll','AdbWinUsbApi.dll'):
             shutil.copyfile(Path(adb_dir)/n,stage/'tools'/n)
-    if os.environ.get('OPENWRT_GUI_OPTIONAL') != '1':
+    if not portable:
         runpy.run_path(str(TOP/'installer/package_gui.py'))['attach'](stage,exe if exe and Path(exe).is_dir() else None)
         runpy.run_path(str(TOP/'tools/package-diff-studio.py'))['attach'](stage)
     # This guide is packaged per firmware; keep the shared GUI sources unchanged.

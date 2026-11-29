@@ -107,6 +107,8 @@ def load_layout(config, workspace=None, product=None):
 
 def installer_paths(paths):
     """Use the same explicit native inputs as release assembly, without copies."""
+    if os.environ.get('OPENWRT_GUI_OPTIONAL') == '1':
+        return {}
     selected = {'windows': 'OPENWRT_GUI_ARTIFACT'}
     if not runpy.run_path(str(TOP/'installer/package_gui.py'))['windows_only']():
         selected.update({'macos-arm64': 'OPENWRT_GUI_MACOS_ARTIFACT',

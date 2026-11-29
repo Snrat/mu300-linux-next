@@ -86,9 +86,14 @@ class FusionBuild(unittest.TestCase):
             work = Path(directory)
             revision = 'a' * 40
             events = []
+            editions = []
 
             def run(tree, python, script, action, *args, env):
                 events.append(action)
+                if action == 'bundle':
+                    editions.append(args[0])
+                    if args[0] == '--portable':
+                        self.assertEqual(env['OPENWRT_GUI_OPTIONAL'], '1')
 
             def native_env(workspace, windows):
                 self.assertEqual(events, ['compile', 'mu300'])
@@ -108,6 +113,9 @@ class FusionBuild(unittest.TestCase):
                                  {'source_commit': revision, 'container_engine': 'docker'})
                 self.assertEqual(source['main']([*args, '--package-only', '--all-installers']), 0)
                 self.assertEqual(events, ['compile', 'mu300', 'package', 'bundle'])
+                self.assertEqual(source['main']([*args, '--package-only', '--portable']), 0)
+                self.assertEqual(events[-2:], ['package', 'bundle'])
+                self.assertEqual(editions, ['--mu300-zip', '--portable'])
                 errors = io.StringIO()
                 with contextlib.redirect_stderr(errors), self.assertRaises(SystemExit):
                     source['main']([*args, '--package-only', '--container-engine', 'podman'])

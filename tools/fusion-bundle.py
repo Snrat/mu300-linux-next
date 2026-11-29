@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Combine verified native releases into one downloadable Fusion ZIP."""
+"""Combine verified model releases into one downloadable Fusion ZIP."""
 import argparse
 import hashlib
 import json
@@ -22,12 +22,12 @@ NATIVE_FILES = ('OpenWrt-Installer.exe', 'OpenWrt-Installer-macOS.command',
                 'OpenWrt-Tools.apk', 'tools/backend/openwrt-backend.exe',
                 'tools/macos/backend/openwrt-backend')
 NATIVE_TREES = ('OpenWrt-Installer.app/', 'tools/backend/', 'tools/macos/backend/')
+PORTABLE_ENTRIES = {'OpenWrt-Installer.py', 'desktop/installer.py', 'desktop/release.json'}
 GUIDE = """# MU300 Fusion 通用安装包
 
 先解压本 ZIP。连接 Android 设备并在设备上授权 ADB，再运行：
 
-- Windows：打开 OpenWrt-Installer.exe，校验当前安装包。
-{extra_installers}- Linux：安装 ADB，在此目录运行 python3 Fusion-Install.py。
+{host_instructions}
 
 入口先读取设备型号、板型和 SoC，再校验并解压匹配的内层安装包。
 {entry_points}
@@ -73,29 +73,48 @@ def add_native(archive, original, hashes, windows_only):
             shutil.copyfileobj(source, dest, 1 << 20)
 
 
-def assemble(inputs, destination, version, verify, *, windows_only=False):
+def assemble(inputs, destination, version, verify, *, windows_only=False, portable=False):
     if set(inputs) != set(TARGETS):
-        raise ValueError('All three native profiles are required for a universal bundle')
+        raise ValueError('All three model profiles are required for a universal bundle')
     if not re.fullmatch(r'fusion-[A-Za-z0-9.-]+', version):
         raise ValueError('Invalid Fusion version')
     records = {}
     commit = None
-    extra_installers = ('- Apple Silicon Mac：打开 OpenWrt-Installer-macOS.command，校验当前安装包。\n'
-                        '- Android：打开随包的 OpenWrt-Tools.apk，在应用内选择完整通用 ZIP。\n')
+    if windows_only and portable:
+        raise ValueError('Choose one Fusion installer edition')
+    win_instructions = '- Windows 打开 OpenWrt-Installer.exe。\n'
+    linux_instructions = '- Linux 安装 ADB 后运行 python3 Fusion-Install.py。\n'
+    host_instructions = (win_instructions + linux_instructions
+        + '- Apple Silicon Mac 打开 OpenWrt-Installer-macOS.command。\n'
+        + '- Android 打开随包的 OpenWrt-Tools.apk，在应用内选择完整通用 ZIP。\n')
     entry_points = 'Windows 和 Apple Silicon Mac 打开原生安装器，Linux 和 Intel Mac 打开命令行安装器。'
     adb_files = ADB_FILES
     if windows_only:
-        extra_installers = ''
+        host_instructions = win_instructions + linux_instructions
         entry_points = 'Windows 打开原生安装器，Linux 打开命令行安装器。'
         adb_files = API['HOST_ADB']['win32']
         verify_windows = runpy.run_path(str(SHARED/'package_gui.py'))['verify_windows_members']
-    guide = GUIDE.format(extra_installers=extra_installers, entry_points=entry_points)
+    if portable:
+        host_instructions = ('安装 Python 3.11 或更新版本及 Android platform-tools。\n'
+                             '- Windows 运行 Start-Fusion.cmd。\n'
+                             '- macOS 和 Linux 运行 python3 Fusion-Install.py。\n')
+        entry_points = ('有多套 ADB 时可用 --adb 指定可执行文件。'
+                        '卸载或通过 SSH 维护时，先为同一 Python 环境安装 lz4 和 paramiko。')
+    guide = GUIDE.format(host_instructions=host_instructions, entry_points=entry_points)
     for target in TARGETS:
         path = inputs[target]
         verify(target, path)
         with ZipFile(path) as archive:
             if windows_only:
                 verify_windows(archive.namelist())
+            if portable:
+                names = set(archive.namelist())
+                if not PORTABLE_ENTRIES.issubset(names):
+                    raise ValueError(f'Python installer entry missing in {path}')
+                if (names.intersection(NATIVE_FILES) or
+                        any(n.startswith((*NATIVE_TREES, 'OpenWrt-Diff-Studio', 'tools/legacy/installer.exe'))
+                            for n in names)):
+                    raise ValueError(f'Portable release contains a native installer or Diff Studio: {path}')
             list(API['safe_members'](archive))
             profile, release = API['payload_identity'](archive)
         source = release['source_commit']
@@ -123,18 +142,19 @@ def assemble(inputs, destination, version, verify, *, windows_only=False):
             add_bytes(archive, 'Start-Fusion.cmd',
                       b'@echo off\r\npy -3 "%~dp0Fusion-Install.py" %*\r\nif errorlevel 1 pause\r\n')
             adb = {}
-            with ZipFile(inputs['mu300']) as native:
-                expected = json.loads(native.read('desktop/manifest.json'))['desktop']
-                add_native(archive, native, expected, windows_only)
-                for name in adb_files:
-                    data = native.read(name)
-                    adb[name] = hashlib.sha256(data).hexdigest()
-                    if adb[name] != expected[name]:
-                        raise ValueError(f'Bundled ADB file differs from the native manifest: {name}')
-                    add_bytes(archive, name, data, executable=name == 'tools/macos/adb')
+            if not portable:
+                with ZipFile(inputs['mu300']) as native:
+                    expected = json.loads(native.read('desktop/manifest.json'))['desktop']
+                    add_native(archive, native, expected, windows_only)
+                    for name in adb_files:
+                        data = native.read(name)
+                        adb[name] = hashlib.sha256(data).hexdigest()
+                        if adb[name] != expected[name]:
+                            raise ValueError(f'Bundled ADB file differs from the native manifest: {name}')
+                        add_bytes(archive, name, data, executable=name == 'tools/macos/adb')
             add_bytes(archive, 'fusion-bundle.json', json.dumps(
                 {'format': 1, 'version': version, 'source_commit': commit,
-                 'installer_set': 'windows' if windows_only else 'all',
+                 'installer_set': 'portable' if portable else 'windows' if windows_only else 'all',
                  'payloads': records, 'adb': adb}, indent=2).encode() + b'\n')
             for target, path in inputs.items():
                 archive.write(path, f'payloads/{target}.zip', compress_type=ZIP_STORED)
@@ -160,21 +180,23 @@ def main(argv=None):
     for target in TARGETS:
         parser.add_argument(f'--{target}-zip', type=Path, required=True)
     parser.add_argument('--output', type=Path)
-    parser.add_argument('--windows-only', action='store_true', help='Bundle Windows edition payloads')
+    editions = parser.add_mutually_exclusive_group()
+    editions.add_argument('--windows-only', action='store_true', help='Bundle Windows edition payloads')
+    editions.add_argument('--portable', action='store_true', help='Bundle the Python and host ADB edition')
     opts = parser.parse_args(argv)
     version = (ROOT / 'release-version').read_text(encoding='utf-8').strip()
-    edition = '-windows' if opts.windows_only else ''
+    edition = '-portable' if opts.portable else '-windows' if opts.windows_only else ''
     output = opts.output or ROOT / 'release' / f'MU300-{version}-universal{edition}.zip'
 
     def verify(target, path):
         source = ROOT if target == 'mu300' else ROOT / 'platforms/u30pro'
         checker = runpy.run_path(str(source / 'tools/build-release.py'))['verify_archive']
-        checker(path, require_diff=True, require_android=not opts.windows_only,
-                windows_only=opts.windows_only)
+        checker(path, require_diff=not opts.portable, require_android=not (opts.windows_only or opts.portable),
+                windows_only=opts.windows_only, portable=opts.portable)
 
     try:
         print(assemble({t: getattr(opts, f'{t}_zip') for t in TARGETS}, output, version, verify,
-                       windows_only=opts.windows_only))
+                       windows_only=opts.windows_only, portable=opts.portable))
     except (KeyError, ValueError, OSError, BadZipFile) as error:
         parser.exit(1, f'Fusion bundle: {error}\n')
     return 0
