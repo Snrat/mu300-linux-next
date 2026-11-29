@@ -110,7 +110,7 @@ class Adapter:
             self.legacy.android_profile = self.confirm_mu300_model
             # Override older compatible packages too: no legacy binary codec
             # or second full device backup may run behind the GUI coordinator.
-            self.legacy.Android.read = lambda android, command:self.read_legacy(android, command)
+            self.legacy.Android.read = lambda android, command, expected_size=None:self.read_legacy(android, command, expected_size)
             self.legacy.Android.backup = lambda android, path, storage:self.backup_legacy(android, path, storage)
         self.adb = None
         self.password = ''
@@ -241,10 +241,13 @@ class Adapter:
     def backup_base(self):
         return str(self.ctx.directory)
 
-    def read_legacy(self, android, command):
+    def read_legacy(self, android, command, expected_size=None):
         if not self.adb or android.serial != self.adb.serial:
             raise ValueError('Binary read device differs from the selected device')
-        return self.adb.read(command)
+        data = self.adb.read(command)
+        if expected_size is not None and len(data) != expected_size:
+            raise ValueError('Binary read size mismatch / 二进制读取大小不符')
+        return data
 
     def backup_legacy(self, android, directory, storage):
         import shutil
