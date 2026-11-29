@@ -551,8 +551,48 @@ def check_boot(root):
             raise ValueError('Desktop boot changed kernel or Linux sentinel')
         print('Desktop boot build verified:',mode,'Android slot',slot,'(no device writes)')
 
+SWITCH_DIR='/data/adb/mu300'
+
+def install_linux_switch(a,root):
+    """Leave the root command /data/adb/mu300/mu300-linux (with bootchain.sh and busybox) on Android, so the user can
+    switch back to the installed system with `su -c /data/adb/mu300/mu300-linux`. It works from Magisk, KernelSU or
+    APatch. This step is optional: whatever goes wrong is logged, never raised (the installation is already verified)."""
+    try:
+        sources={'mu300-linux':payload_file(root,'switch.sh'),'bootchain.sh':root/'desktop/bootchain.sh','busybox':payload_file(root,'busybox')}
+        for name,source in sources.items():a.push(source,'switch-command/'+name)
+        out=a.shell("""set -e
+d=%s; s=%s/switch-command
+mkdir -p "$d"; chown 0:0 "$d"; chmod 700 "$d"
+for n in busybox bootchain.sh mu300-linux; do
+    cp "$s/$n" "$d/$n.new"; chown 0:0 "$d/$n.new"; chmod 700 "$d/$n.new"
+done
+for n in busybox bootchain.sh mu300-linux; do mv "$d/$n.new" "$d/$n"; done
+sync
+cd "$d"; sha256sum busybox bootchain.sh mu300-linux
+rm -rf "$s"
+"""%(SWITCH_DIR,a.p))
+        found={line.split()[1]:line.split()[0] for line in out.splitlines() if len(line.split())==2}
+        for name,source in sources.items():
+            if found.get(name)!=digest(source):raise ValueError('checksum of '+SWITCH_DIR+'/'+name+' differs from the package')
+        print('On-device switch installed / 设备端切换命令已安装: su -c '+SWITCH_DIR+'/mu300-linux  (status, --dry-run)')
+        return True
+    except Exception as exc:
+        if isinstance(exc,InstallerCancelled):raise
+        print('WARNING / 警告: the on-device switch command was NOT installed / 设备端切换命令未安装: '
+              +(str(exc).strip() or type(exc).__name__)+'\nThe OpenWrt installation above is complete and verified; only '+SWITCH_DIR
+              +'/mu300-linux is missing. Copy tools/android-linux-switch.sh there by hand if you want it. / 上方 OpenWrt 安装已完成并校验，仅缺少该命令。',flush=True)
+        return False
+
 def install(args,root,manifest):
-    a=Android(args);m=module(root)
+    # Every successful installation method ends here, so this is the one place that leaves the switch command behind.
+    # A pending outcome is not an installation yet (the device finishes it offline); boot-openwrt installs nothing.
+    a=Android(args)
+    outcome=install_system(args,root,manifest,a)
+    if outcome.state=='success' and not getattr(args,'boot_openwrt',False):install_linux_switch(a,root)
+    return outcome
+
+def install_system(args,root,manifest,a):
+    m=module(root)
     print('Device / 设备:',a.model,'Android',a.slot,'Linux',a.linux)
     if args.boot_openwrt:
         helper=importlib.util.spec_from_file_location('desktop_boot_control',root/'desktop/boot_control.py')
