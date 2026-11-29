@@ -35,7 +35,7 @@ BASE_SHA = INPUTS['assets']['rootfs']['sha256']
 RUNTIME = WORK / 'artifacts/u30pro-runtime'
 KERNEL = Path(LAYOUT['kernel_objects'])
 ROOT_IMAGE = LAYOUT['rootfs_image']
-PACKAGES = ('dnsmasq-full', 'luci', 'luci-i18n-base-zh-cn', 'luci-i18n-firewall-zh-cn',
+PACKAGES = ('dnsmasq-full', 'wireguard-tools', 'luci-proto-wireguard', 'luci', 'luci-i18n-base-zh-cn', 'luci-i18n-firewall-zh-cn',
             'luci-i18n-package-manager-zh-cn', 'bash', 'ip-full', 'iw-full',
             'iwinfo', 'wireless-regdb', 'wifi-scripts', 'wpad-basic-mbedtls', 'openssl-util',
             'curl', 'ca-bundle', 'msmtp', 'flock', 'ttyd', 'luci-app-ttyd',
