@@ -36,6 +36,13 @@ def has_modules(u):
         return False
 
 
+def card_for(slot):
+    """The card field modemd publishes: mu300-modemd adds {card} on the u30pro platform only, so the UMS9620 JSON
+    keeps its shape. test-u30pro-root.py runs the shared tests with a mu300 platform marker bound over the target's."""
+    profile = Path('/etc/mu300/platform')
+    return slot if profile.exists() and profile.read_text().strip() == 'u30pro' else None
+
+
 def wait_for(pred, timeout=8.0, step=0.02):
     end = time.time() + timeout
     while time.time() < end:
@@ -628,7 +635,7 @@ class ModemdUbus(Base):
             return data['partial']==1 and data['neigh_pending']==0
         self.assertTrue(wait_for(partial,10))
         sig=json.loads((target.parent/'sig.json').read_text())
-        self.assertEqual(sig['card'],0)
+        self.assertEqual(sig.get('card'),card_for(0))
         self.assertEqual(sig['sig_src'],'nr')
         self.assertTrue(wait_for(lambda: not (target.parent/'collect.lck').exists(),10))
         self.assertEqual(json.loads(target.read_text())['partial'],0)
@@ -651,7 +658,7 @@ class ModemdUbus(Base):
         target=self.tmp/'dash'/'cell.json'
         self.assertTrue(wait_for(lambda: target.exists() and not (target.parent/'collect.lck').exists(),10))
         self.assertIn('error',json.loads(target.read_text()))
-        self.assertEqual(json.loads(target.read_text())['card'],0)
+        self.assertEqual(json.loads(target.read_text()).get('card'),card_for(0))
         self.assertFalse(any('CGSN' in cmd or 'CNUM' in cmd for _,cmd in self.bridge.tx))
 
     def test_scoped_collect_writes_only_the_requested_sim_cache_and_channel(self):
@@ -663,8 +670,8 @@ class ModemdUbus(Base):
         self.assertEqual(self.ubus('call','mu300.modem','collect','{"slot":"1","mode":"full"}'),{'started':1})
         target=self.tmp/'dash'/'sim1'/'cell.json'
         self.assertTrue(wait_for(lambda: target.exists() and not (target.parent/'collect.lck').exists(),15))
-        self.assertEqual(json.loads(target.read_text())['card'],1)
-        self.assertEqual(json.loads((target.parent/'sig.json').read_text())['card'],1)
+        self.assertEqual(json.loads(target.read_text()).get('card'),card_for(1))
+        self.assertEqual(json.loads((target.parent/'sig.json').read_text()).get('card'),card_for(1))
         self.assertTrue(self.bridge.tx)
         self.assertTrue(all(c=='stty_nr4' and d.startswith('AT+SPACTCARD=1;') for c,d in self.bridge.tx))
         self.assertFalse((self.tmp/'dash'/'cell.json').exists())
