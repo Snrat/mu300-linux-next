@@ -62,13 +62,25 @@ def git(*args):
     return subprocess.check_output(['git', '-c', 'safe.directory=*', *args], text=True).strip()
 
 
+def tree_of(path):
+    """The committed tree id of a directory (through a symlink, in whichever repository
+    holds it: the submodule or the parent tree), or None while it has uncommitted changes."""
+    real = Path(path).resolve()
+    top = Path(git('-C', str(real), 'rev-parse', '--show-toplevel')).resolve()
+    rel = real.relative_to(top).as_posix()
+    if git('-C', str(top), 'status', '--porcelain', '--untracked-files=no', '--', rel):
+        return None
+    return git('-C', str(top), 'rev-parse', 'HEAD:'+rel if rel != '.' else 'HEAD^{tree}')
+
+
 def test_inputs(package):
-    """What the checks read, or None while the Pro sources have uncommitted changes."""
-    if git('-C', str(TOP), 'status', '--porcelain', '--untracked-files=no', '--', '.'):
+    """What the checks read, or None while the Pro sources or installer have uncommitted changes."""
+    sources, installer = tree_of(TOP), tree_of(TOP/'installer')
+    if sources is None or installer is None:
         return None
     return {'steps': [' '.join(step) for step in TEST_STEPS],
-            'sources': git('-C', str(TOP), 'rev-parse', 'HEAD:./'),
-            'installer': git('-C', str(TOP/'installer'), 'rev-parse', 'HEAD^{tree}'),
+            'sources': sources,
+            'installer': installer,
             'product': package['MODEL']['id'],
             'kernel_image': package['digest'](package['KERNEL']/'arch/arm64/boot/Image'),
             'root': root_manifest(package['ROOT'])}
