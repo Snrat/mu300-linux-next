@@ -129,7 +129,7 @@ class LegacyUpdate(unittest.TestCase):
     def execute_update(self, mode='legacy', fail=None, changed=False, capacity=CAPACITY, family='7.2.8', entry='gui'):
         package = dict(path=str(self.root), adapter='mu300', profile='mu300-family', kernel='7.2', layout='mu300root-container')
         store = Store(self.root/'state')
-        choices = dict(method='update', host='192.168.78.1', grow=True)
+        choices = dict(method='update', host='192.168.77.1', grow=True)
         record = store.create(package, {'serial':'ssh:fixture', 'cid':'a'*32}, choices,
                               {'method':'update', 'openwrt_bytes':capacity, 'preserves_settings':True})
         adapter = Adapter.__new__(Adapter)
@@ -178,7 +178,7 @@ class LegacyUpdate(unittest.TestCase):
                         if key != 'update':setattr(cli, key, value)
                     cli.GUI = None
                     with patch.object(sys,'path',[str(__import__('firmware_sources').firmware_root('mu300')),*sys.path]):
-                        cli.update(SimpleNamespace(host='192.168.78.1'), self.root)
+                        cli.update(SimpleNamespace(host='192.168.77.1'), self.root)
                 else:adapter.execute()
             except ValueError as caught:error = caught
         client.close.assert_called_once()
