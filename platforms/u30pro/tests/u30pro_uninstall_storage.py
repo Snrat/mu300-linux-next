@@ -1,4 +1,5 @@
 """Run the production maintenance wait script in a private fake-device root."""
+import errno
 import os
 from pathlib import Path
 import runpy
@@ -18,6 +19,18 @@ from backend.uninstall_boot import build,archives,entries
 @unittest.skipUnless(os.name=='posix' and hasattr(os,'geteuid') and os.geteuid()==0,
                      'requires Linux chroot and private fixture block nodes')
 class MaintenanceStorage(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # UID 0 inside a rootless user namespace may lack block-node creation
+        # on the host filesystem. Probe the same temporary filesystem as the tests.
+        with tempfile.TemporaryDirectory() as directory:
+            try:
+                os.mknod(Path(directory)/'fixture', stat.S_IFBLK|0o600, os.makedev(240,254))
+            except OSError as error:
+                if error.errno not in (errno.EPERM, errno.EACCES, errno.ENOSYS):
+                    raise
+                raise unittest.SkipTest('host cannot create private fixture block nodes') from error
+
     def test_complete_maintenance_init_sources_its_libraries_and_reaches_worker(self):
         _,_,layout=runpy.run_path(str(TOP/'tools/build-settings.py'))['settings']()
         common=(TOP/'rootfs/overlay/opt/mu300/lib/storage.sh').read_bytes().replace(b'\r\n',b'\n')
