@@ -78,6 +78,23 @@ class ReleaseCheckReceipts(unittest.TestCase):
         self.assertTrue(BUILD['release_checks'](run, INPUTS, self.receipts))
         self.assertEqual(len(run.calls), 3)
 
+    def test_tree_of_names_committed_trees_through_symlinks(self):
+        repo = self.dir/'repo'
+        (repo/'pro').mkdir(parents=True)
+        (repo/'installer').mkdir()
+        (repo/'pro/a.txt').write_text('a')
+        (repo/'installer/b.txt').write_text('b')
+        os.symlink('../installer', repo/'pro/installer')
+        git = BUILD['git']
+        git('-C', str(repo), 'init', '-q')
+        git('-C', str(repo), 'add', '-A')
+        git('-C', str(repo), '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'x')
+        self.assertEqual(BUILD['tree_of'](repo/'pro/installer'), git('-C', str(repo), 'rev-parse', 'HEAD:installer'))
+        self.assertEqual(BUILD['tree_of'](repo/'pro'), git('-C', str(repo), 'rev-parse', 'HEAD:pro'))
+        (repo/'installer/b.txt').write_text('changed')
+        self.assertIsNone(BUILD['tree_of'](repo/'pro/installer'))
+        self.assertIsNotNone(BUILD['tree_of'](repo/'pro'))
+
     def test_root_manifest_follows_content_but_not_release_files(self):
         root = self.dir/'root'
         (root/'etc/mu300').mkdir(parents=True)
