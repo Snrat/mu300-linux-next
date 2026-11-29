@@ -51,7 +51,7 @@ int main(int argc, char **argv) {
     char event[]="change@/devices/test\0SUBSYSTEM=power_supply\0ONLINE=0\0";
     if(!charge_event(event,sizeof(event),0) || charge_event("SUBSYSTEM=power_supply",22,0) ||
        charge_event("SUBSYSTEM=usb\0",14,0)) return 9;
-    char typec[]="change\/devices/typec\0SUBSYSTEM=extcon\0";
+    char typec[]="change@/devices/typec\0SUBSYSTEM=extcon\0";
     if(charge_event(typec,sizeof(typec),0) || !charge_event(typec,sizeof(typec),1)) return 9;
     int p[2];if(pipe(p)) return 9;
     int supplies[2];if(socketpair(AF_UNIX,SOCK_DGRAM,0,supplies))return 9;
@@ -73,7 +73,7 @@ int main(int argc, char **argv) {
             supply[0]='K';value(argv[3],"Discharging\n");value(argv[1],"0\n");
             send(supplies[1],supply,sizeof(supply),0);
         } else if(!strcmp(argv[2],"extcon-ignored")) {
-            char change[]="change\/devices/typec\0SUBSYSTEM=extcon\0";
+            char change[]="change@/devices/typec\0SUBSYSTEM=extcon\0";
             value(argv[1],"0\n");
             if(send(supplies[1],change,sizeof(change),0)<0) _exit(9);
             usleep(900000);key(p[1],KEY_POWER,1);
@@ -88,7 +88,7 @@ int main(int argc, char **argv) {
             key(p[1],KEY_POWER,1);
         } else if(!strcmp(argv[2],"detach")) {
             usleep(200000);value(argv[1],"0\n");value(argv[3],"0\n");
-            char change[]="change\/devices/typec\0SUBSYSTEM=extcon\0";
+            char change[]="change@/devices/typec\0SUBSYSTEM=extcon\0";
             if(send(supplies[1],change,sizeof(change),0)<0) _exit(9);
         }
         sleep(3);_exit(0);
