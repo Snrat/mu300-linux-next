@@ -116,7 +116,8 @@ def assemble(inputs, destination, version, verify, *, windows_only=False, portab
                              '- Windows 运行 Start-Fusion.cmd。\n'
                              '- macOS 和 Linux 运行 python3 Fusion-Install.py。\n')
         entry_points = ('有多套 ADB 时可用 --adb 指定可执行文件。'
-                        '卸载或通过 SSH 维护时，先为同一 Python 环境安装 lz4 和 paramiko。')
+                        '安装和卸载都需要为同一 Python 环境安装 lz4，通过 SSH 维护时还需要 paramiko：'
+                        'python -m pip install --user lz4 paramiko。')
     guide = GUIDE.format(host_instructions=host_instructions, entry_points=entry_points)
     for target in TARGETS:
         path = inputs[target]
