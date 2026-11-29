@@ -4,6 +4,47 @@ MU300 Fusion 合并了三个项目的源码和 Git 历史：[dikeckaan/mu300-lin
 
 GitHub 的 Contributors 侧栏只统计默认分支上的提交作者，而且提交邮箱要关联到 GitHub 账号。没有自己提交的共同作者，或者提交邮箱没有关联账号的作者，侧栏里看不到或者显示为匿名。这份名单把他们一并列出。
 
+## 来源项目
+
+各部分沿用原项目的许可，许可文件保留在对应目录中。
+
+### 合并或吸收进本仓库的项目
+
+| 项目 | 在本仓库中的位置或用途 |
+|---|---|
+| [dikeckaan/mu300-linux](https://github.com/dikeckaan/mu300-linux) | 原项目：内核移植、Ubuntu 和 OpenWrt 系统、原版安装器；`upstream/dikeckaan/` 是它的快照（MIT，内核补丁为 GPL-2.0） |
+| [kanoqwq/mu300-linux](https://github.com/kanoqwq/mu300-linux) | 根目录的 MU300 维护版（U30 Air/M3、F50、V50，UMS9620） |
+| [kanoqwq/u30pro_openwrt](https://github.com/kanoqwq/u30pro_openwrt) | `platforms/u30pro/`：U30 Pro、F50 Pro（UMS9632） |
+| [kanoqwq/openwrt-tools](https://github.com/kanoqwq/openwrt-tools) | `installer/`：共享安装器、Diff Studio、OTA 工具 |
+| [sprd-linux-devs/e5-linux](https://github.com/sprd-linux-devs/e5-linux) | E5 项目；openwrt-tools 安装器的正统源码原先维护在这里 |
+| [33333s/U30pro-openwrt](https://github.com/33333s/U30pro-openwrt) | U30 Pro 硬件适配的原始来源，包括 `platforms/u30pro/devices/u30pro/native/`（MIT）和 AIC8800 SDIO 驱动 |
+| [liuwang97/mu300-linux](https://github.com/liuwang97/mu300-linux) | cpu-load、boot-speed 等分支，经审查后部分回移，见 `docs/LIUWANG97-BACKPORT-AUDIT-20261023.zh-CN.md` |
+| [AgentFan0315/f50-openwrt](https://github.com/AgentFan0315/f50-openwrt) | `kernel/patches/wlan_combo-logspam-quiet.patch` |
+| [XiaoMengXinX/luci-app-e5-esim](https://github.com/XiaoMengXinX/luci-app-e5-esim)、[e5-webapp-esim](https://github.com/XiaoMengXinX/e5-webapp-esim) | eSIM 进度处理 `euicc-progress.py`（MIT）和 eSIM 界面参考 |
+
+### 内核与驱动的参考源码
+
+| 项目 | 用途 |
+|---|---|
+| [Linux 6.18.54](https://cdn.kernel.org/pub/linux/kernel/v6.x/)（kernel.org） | 两条主线内核的源码（GPL-2.0） |
+| [Enceka/android_kernel_zte_ums9620_mifi_u30air](https://github.com/Enceka/android_kernel_zte_ums9620_mifi_u30air) | ZTE U30 Air 原厂内核源码，作为充电、电源等原厂行为的参考 |
+| [dikeckaan/zte-ums9620-kernel-5.4.254](https://github.com/dikeckaan/zte-ums9620-kernel-5.4.254) | UMS9620 原厂 5.4 内核树 |
+| [realme C51/C53/Narzo N53 内核源码](https://github.com/realme-kernel-opensource/realme_C51_C53_Narzo-N53-AndroidT-kernel-source) | Wi‑Fi（wlan_combo）、蓝牙 tty-pcie 和 Mali kbase 的厂商模块源码，供 5.4 内核线构建（`kernel/build-all.sh`） |
+| Unisoc 厂商驱动 | `upstream/modules/` 中的 `wcn_bsp`、`sprd_wlan_combo`（SC2355）、`sprd_modem` 等，来自上述原厂内核源码（GPL-2.0） |
+
+### 用户空间组件
+
+| 项目 | 用途 |
+|---|---|
+| [OpenWrt](https://github.com/openwrt/openwrt) 25.12.6 | 根文件系统、工具链、SDK，以及 hostapd、procd、netifd、json-c、libubox、ubus、uci 等软件包 |
+| [BusyBox](https://busybox.net/) 1.37.0 | 静态 ARM64 工具 |
+| [estkme-group/lpac](https://github.com/estkme-group/lpac) 2.3.0 | eUICC 管理，带本项目补丁 |
+| [eamonxg/luci-theme-aurora](https://github.com/eamonxg/luci-theme-aurora)、[luci-app-aurora-config](https://github.com/eamonxg/luci-app-aurora-config) | LuCI 主题和主题设置 |
+| [Theengs Decoder](https://github.com/Theengs/decoder) 2.5.0、[ArduinoJson](https://github.com/bblanchon/ArduinoJson) | BLE 解码辅助程序（GPL-3.0-or-later、MIT），见 `tools/ble-decoder/PROVENANCE.json` |
+| btproxy、noiseprotocol、aiomqtt、dbus-next、paho-mqtt、typing_extensions | 蓝牙代理的 Python 依赖，许可见 `openwrt/overlay/usr/lib/unisoc-bluetooth/vendor/licenses/` |
+| [nothings/stb](https://github.com/nothings/stb) | U30 Pro 屏幕程序使用的 `stb_image.h` |
+| [XTLS/Xray-core](https://github.com/XTLS/Xray-core)、[heiher/hev-socks5-tunnel](https://github.com/heiher/hev-socks5-tunnel) | VPN 模块的默认引擎，也可以通过配置改用 sing-box |
+
 ## 提交作者
 
 | GitHub | 提交署名 | 贡献 |
