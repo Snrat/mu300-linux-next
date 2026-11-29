@@ -59,9 +59,10 @@ def refresh():
     identify = runpy.run_path(str(TOP / 'tools/release-identity.py'))['identify']
     repack = runpy.run_path(str(TOP / 'tools/repack-with-diff.py'))['repack']
     revision = identify(TOP, 'u30pro', inputs['kernel'], openwrt=inputs['openwrt'])
+    installer = runpy.run_path(str(TOP / 'tools/build-settings.py'))['installer_tree']()
     assets = []
     for product, source in source_archives.items():
-        target = building / (source.stem + '-installer-' + inputs['installer_commit'][:7] + '.zip')
+        target = building / (source.stem + '-installer-' + installer[:7] + '.zip')
         payload = repack(source, target, native, revision, refresh_native=True)
         verify(target, require_diff=True, require_android=True)
         checksum = sha(target)
@@ -73,7 +74,7 @@ def refresh():
                        'firmware_payloads_unchanged': payload})
 
     record = {'format': 1, 'state': 'verified', 'build_type': 'native-installer-refresh',
-              'source': revision, 'installer_commit': inputs['installer_commit'],
+              'source': revision, 'installer_tree': installer,
               'assets': assets}
     (building / 'BUILD-RUN.json').write_text(json.dumps(record, indent=2) + '\n', encoding='utf-8')
     building.rename(final)

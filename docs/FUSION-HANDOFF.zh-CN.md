@@ -16,7 +16,7 @@
 | 位置或分支 | 职责 |
 | --- | --- |
 | `main` | Fusion 集成树、项目文档和可复现构建入口 |
-| `installer-source` | 共享 `openwrt-tools` 的源码与 Git 历史。MU300 和 Pro 两处子模块固定引用同一提交 |
+| `installer/` | 安装器源码，历史由原 `installer-source` 分支（openwrt-tools）合并而来；Pro 侧经 `platforms/u30pro/installer` 符号链接访问 |
 | 根目录与 `upstream/` | UMS9620 板级驱动、根文件系统、TF 和独立分区安装 |
 | `platforms/u30pro/` | UMS9632 的内核、两款 Pro 板型、显示和卡位适配 |
 | `upstream/dikeckaan/` | dikeckaan 上游源码快照与原版安装入口，包括 Python/Tk 界面和各平台脚本 |
@@ -25,7 +25,7 @@
 
 三棵源树在 Git 提交 `d344fe53` 汇合，保留原作者、提交信息和父提交。已审核的 30 个 PR 逐项记录在[集成表](FUSION-PR-STATUS.md)。其中有默认构建已接入的改动，也有保存在源树、仍待实机或专项验证的改动。USB #341/#355、DDR #454 等项目以表中范围为准。各源树与第三方程序沿用其原有许可文件。
 
-私有分支 `installer-source` 提供 `8ba2fbe58dbf24ff59cbd11f07593ef618f2a7f6`，让新克隆能检出两个子模块。安装器源码变更应先提交到共享源码历史，再同步更新两处 Git 指针及构建锁定记录。已编译固件、设备备份、Android 私有暂存文件、现场日志、网络配置和凭证保存在工作区之外或 Git 忽略目录。
+安装器已并入 `installer/`，原 `installer-source` 分支的 93 个提交是 `main` 历史的一部分，不再需要子模块。安装器改动和用到它的固件改动一起提交。已编译固件、设备备份、Android 私有暂存文件、现场日志、网络配置和凭证保存在工作区之外或 Git 忽略目录。
 
 ## 交付包和机型
 
@@ -46,9 +46,8 @@
 在 Linux x86_64 上准备 Podman 或 Docker、Python 3.11+、C/C++ 与 Clang/LLVM、CMake、归档工具、LZ4、设备树工具及内核构建依赖。Python 测试需要 Pillow 和 lz4。ARM64 QEMU 用户态与 `binfmt_misc` 用于在 x86_64 构建机上执行目标版 `apk`、`uci`、`ucode` 和 BusyBox。Linux 构建进程需能保持目标文件系统的 UID/GID。使用已有的容器缓存和绑定到同一工作区的已校验输入。
 
 ```sh
-git clone --recurse-submodules https://github.com/Snrat/mu300-linux-next.git
+git clone https://github.com/Snrat/mu300-linux-next.git
 cd mu300-linux-next
-git submodule status --recursive
 fusion_workspace="$PWD/out/fusion-build-workspace"
 python3 tools/fusion-build.py plan --workspace "$fusion_workspace"
 sudo python3 tools/fusion-build.py build --workspace "$fusion_workspace" --container-engine podman --jobs 7 --portable

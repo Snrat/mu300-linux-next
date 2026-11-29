@@ -27,7 +27,6 @@ WSL2 也可以使用已启用 WSL 集成和 ARM64 模拟的 Docker Desktop。
 ## 克隆并构建
 
 ```sh
-git submodule update --init --recursive
 cd platforms/u30pro
 sudo python3 tools/build-release.py build --workspace "$HOME/openwrt-build" --jobs 4 --label public-build
 ```

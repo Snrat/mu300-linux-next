@@ -156,11 +156,11 @@ python3 tools/build-release.py repair-installer --workspace /home/kano/openwrt-b
 发布前通过实际冻结程序加载包内入口、CLI 和 GUI Adapter 的无设备测试，不能只测试 hello。
 
 
-## 公共安装器子模块
+## 安装器
 
-installer/ 现在固定引用 https://github.com/kanoqwq/openwrt-tools 的提交。新检出先执行 git submodule update --init --recursive。共享源码、Android 及独立工具构建方法见 installer/docs/BUILD.zh-CN.md；E5/MU300 的 NV、UFS 身份和启动流程继续分开处理。请先在子模块提交，再在父仓库更新 gitlink；不要重新复制一整份安装器。
+installer/ 是本仓库的普通目录，历史由 openwrt-tools 合并而来，不再是子模块。构建方法见 installer/docs/BUILD.zh-CN.md；E5/MU300 的 NV、UFS 身份和启动流程继续分开处理。安装器改动和用到它的固件改动一起提交，不要重新复制一整份安装器。
 
-两个父仓库可通过 OPENWRT_GUI_ARTIFACT 与 OPENWRT_GUI_MACOS_ARTIFACT 复用同一份已校验交付件，无需各编译一次；首次拆分后旧 GUI 指纹应正常拒绝，不能修改旧 build.json 绕过。tools/release-index.py、tools/build-release-index.py、tools/package-diff-studio.py 保留为兼容入口，实际代码由子模块提供。
+两个平台可通过 OPENWRT_GUI_ARTIFACT 与 OPENWRT_GUI_MACOS_ARTIFACT 复用同一份已校验交付件，无需各编译一次；交付件目录按 installer/ 的 tree 哈希命名，旧 GUI 指纹应正常拒绝，不能修改旧 build.json 绕过。tools/release-index.py、tools/build-release-index.py、tools/package-diff-studio.py 保留为兼容入口，实际代码在 installer/。
 
 
 ## 根目录 Android 安装器

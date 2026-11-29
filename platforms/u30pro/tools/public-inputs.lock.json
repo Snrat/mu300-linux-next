@@ -3,7 +3,6 @@
   "openwrt": "25.12.6",
   "kernel": "6.18.54",
   "distribution_kernel": "6.12.112",
-  "installer_commit": "8ba2fbe58dbf24ff59cbd11f07593ef618f2a7f6",
   "assets": {
     "kernel": {
       "url": "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.18.54.tar.xz",

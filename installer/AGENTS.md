@@ -6,6 +6,6 @@
 - Hardware access is read-only unless the user authorizes the particular deployment/acceptance action. Do not terminate or reinstall a control App running an installation. Offline tests are not hardware validation.
 - Runtime assets are versioned under runtime/. Builds must not read a neighbouring firmware tree to obtain a missing helper. Optional firmware-source integration tests use OPENWRT_E5_SOURCE / OPENWRT_MU300_SOURCE explicitly.
 - Read docs/BUILD.zh-CN.md before a build. Reuse this machine's existing native SDK/JDK/Rust/Python caches and /home/kano/openwrt-build. Do not clone kernels, duplicate rootfs, migrate to C:, or create timestamped build trees.
-- Use the version-controlled tools/build-release.py run entry for standalone builds, or the parent firmware's existing build-release.py run when this repository is used as a submodule. Logs/status stay under out/. No ad-hoc release workers.
+- Use the firmware repository's version-controlled tools/build-release.py run entry. Logs/status stay under out/. No ad-hoc release workers.
 - Private signing keys/configuration remain outside Git. Never include them, local.properties, device logs, private installation records, or cache directories in a commit or release.
-- E5 and MU300 consume this repository as an installer/ Git submodule pinned to a reviewed commit. Do not mirror full source directories or update to an unpinned branch during packaging.
+- This directory is part of MU300 Fusion. It was forked from openwrt-tools, which E5 also uses; port E5 fixes by hand after review and keep their authors. Do not mirror source directories or reintroduce a submodule.

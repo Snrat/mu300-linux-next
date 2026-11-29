@@ -184,13 +184,18 @@ class PublicInputs(unittest.TestCase):
         self.assertEqual(config['compiler']['kind'], 'toolchain')
         self.assertEqual(config['installer_artifacts_kind'], 'registered')
 
-    def test_installer_cache_path_is_derived_from_the_single_version_pin(self):
-        settings = runpy.run_path(str(TOP/'tools/build-settings.py'))['settings']
-        _, _, layout = settings(workspace=TOP/'out/test-installer-lock-workspace')
-        pin = bootstrap.LOCK['installer_commit']
-        self.assertEqual(Path(layout['installer_artifacts']).name, pin[:7])
-        actual = subprocess.check_output(['git', '-C', str(TOP/'installer'), 'rev-parse', 'HEAD'], text=True).strip()
-        self.assertEqual(pin, actual)
+    def test_installer_cache_path_is_derived_from_the_installer_tree(self):
+        build_settings = runpy.run_path(str(TOP/'tools/build-settings.py'))
+        _, _, layout = build_settings['settings'](workspace=TOP/'out/test-installer-lock-workspace')
+        tree = build_settings['installer_tree']()
+        self.assertEqual(Path(layout['installer_artifacts']).name, tree[:7])
+        repo = TOP.parents[1]
+        actual = subprocess.check_output(['git', '-C', str(repo), 'rev-parse', 'HEAD:installer'], text=True).strip()
+        self.assertEqual(tree, actual)
+        # installer/ is an ordinary directory of this repository, not a submodule gitlink.
+        entry = subprocess.check_output(['git', '-C', str(repo), 'ls-tree', 'HEAD', 'installer'], text=True).split()
+        self.assertEqual(entry[:2], ['040000', 'tree'])
+        self.assertNotIn('installer_commit', bootstrap.LOCK)
         self.assertEqual(layout['installer_artifacts_kind'], 'registered')
 
     def test_public_lock_has_only_repository_files_or_anonymous_https_and_sha256(self):

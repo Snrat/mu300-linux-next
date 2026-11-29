@@ -96,10 +96,11 @@
   installation backups, or previous releases. Do not run `docker system prune`
   or remove volumes as routine build cleanup.
 
-# Shared installer ownership
+# Installer ownership
 
-- installer/ uses the shared openwrt-tools project from https://github.com/kanoqwq/openwrt-tools, pinned to a reviewed commit. The private Fusion repository keeps the pinned history on installer-source. Read installer/AGENTS.md and installer/docs/BUILD.zh-CN.md before installer work.
-- Commit shared UI/backend/Android/runtime changes in that repository, then update this parent repository's gitlink. Never restore a full generated installer mirror or auto-follow an unpinned branch during packaging.
-- Fresh checkouts must run git submodule update --init --recursive. Parent CI must use recursive submodules.
+- installer/ is an ordinary directory of this repository. Its history was merged from openwrt-tools (https://github.com/kanoqwq/openwrt-tools, through the former installer-source branch). E5 changes to that project are ported by hand after review, keeping their authors. Read installer/AGENTS.md and installer/docs/BUILD.zh-CN.md before installer work.
+- Commit installer UI/backend/Android/runtime changes together with the firmware changes that need them. Never reintroduce a submodule or a generated installer mirror.
+- platforms/u30pro/installer is a temporary symbolic link to ../../installer until the platform trees are merged. Do not replace it with a copy.
+- Native installer artifacts are keyed by the installer/ tree id (`git rev-parse HEAD:installer`, first 7 characters), so one verified build serves both platforms.
 - E5 and MU300 keep distinct NV, storage identity and boot adapters. Both support eMMC/UFS. A model-name mismatch is a typed yes decision, not a hardcoded allowlist; other integrity and partition checks remain in effect.
 - Reuse one verified native installer build across both parents with the existing artifact environment variables; do not duplicate SDK, node_modules, Cargo targets or rootfs caches.

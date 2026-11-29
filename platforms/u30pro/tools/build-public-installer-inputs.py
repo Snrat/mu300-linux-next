@@ -6,7 +6,6 @@ import json
 import os
 from pathlib import Path
 import runpy
-import subprocess
 import sys
 import tarfile
 
@@ -16,17 +15,15 @@ TOP = Path(__file__).resolve().parents[1]
 def main():
     if os.environ.get('U30PRO_BUILD_LOCKED') != '1':
         raise ValueError('Use tools/build-release.py run')
-    _, work, layout = runpy.run_path(str(TOP/'tools/build-settings.py'))['settings']()
+    build_settings = runpy.run_path(str(TOP/'tools/build-settings.py'))
+    _, work, layout = build_settings['settings']()
     sys.path.insert(0, str(TOP/'installer'))
     gui = runpy.run_path(str(TOP/'installer/package_gui.py'))
     mobile = runpy.run_path(str(TOP/'installer/package_android.py'))
     inputs = Path(layout['installer_artifacts'])
-    commit = json.loads((TOP/'tools/public-inputs.lock.json').read_text())['installer_commit']
-    actual = subprocess.check_output(['git', '-c', 'safe.directory='+str(TOP/'installer'),
-        '-C', str(TOP/'installer'), 'rev-parse', 'HEAD'], text=True).strip()
-    if actual != commit:
-        raise ValueError('Installer submodule differs from the build-input pin; do not publish mislabeled artifacts')
-    pin = commit[:7]
+    # Artifacts are named by the installer/ tree they were built from, so a changed
+    # installer can never be published under an older name.
+    pin = build_settings['installer_tree']()[:7]
     selected = [('windows', 'windows-x64'), ('macos-arm64', 'macos-arm64'), ('android', 'android-aarch64')]
     explicit = {'windows': 'OPENWRT_GUI_ARTIFACT',
                 'macos-arm64': 'OPENWRT_GUI_MACOS_ARTIFACT',

@@ -74,7 +74,8 @@ def outputs(before, location, profile):
 
 
 def native_env(work, windows):
-    revision = subprocess.check_output(['git','-C',str(ROOT/'installer'),'rev-parse','HEAD'], text=True).strip()
+    # Same key as platforms/u30pro/tools/build-settings.py: one native build serves both platforms.
+    revision = subprocess.check_output(['git','-C',str(ROOT),'rev-parse','HEAD:installer'], text=True).strip()
     folder = work/'artifacts/openwrt-tools'/revision[:7]
     env = os.environ.copy()
     env['OPENWRT_INSTALLER_SET'] = 'windows' if windows else 'all'

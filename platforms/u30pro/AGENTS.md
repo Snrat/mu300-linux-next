@@ -145,8 +145,7 @@
 
 # Shared installer ownership
 
-- installer/ is the Git submodule https://github.com/kanoqwq/openwrt-tools, pinned to a reviewed commit. Read installer/AGENTS.md and installer/docs/BUILD.zh-CN.md before installer work.
-- Commit shared UI/backend/Android/runtime changes in that repository, then update this parent repository's gitlink. Never restore a full generated installer mirror or auto-follow an unpinned branch during packaging.
-- Fresh checkouts must run git submodule update --init --recursive. Parent CI must use recursive submodules.
+- installer/ here is a temporary symbolic link to the repository's own ../../installer, which is an ordinary directory with the merged openwrt-tools history. Read installer/AGENTS.md and installer/docs/BUILD.zh-CN.md before installer work.
+- Commit installer changes together with the firmware changes that need them. Never replace the link with a copy, or reintroduce a submodule or a generated installer mirror.
 - E5, MU300 and U30 Pro keep distinct NV, storage identity and boot adapters. Both support eMMC/UFS. A model-name mismatch is a typed yes decision, not a hardcoded allowlist; other integrity and partition checks remain in effect.
 - Reuse one verified native installer build across both parents with the existing artifact environment variables; do not duplicate SDK, node_modules, Cargo targets or rootfs caches.

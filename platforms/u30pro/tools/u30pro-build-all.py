@@ -68,11 +68,9 @@ def main():
     missing = [name for name in required if shutil.which(name) is None]
     if missing:
         raise ValueError('Install the documented Linux build dependencies: '+', '.join(missing))
-    pin = load('u30pro-bootstrap.py')['LOCK']['installer_commit']
-    actual = subprocess.check_output(['git', '-c', 'safe.directory='+str(TOP/'installer'),
-        '-C', str(TOP/'installer'), 'rev-parse', 'HEAD'], text=True).strip()
-    if actual != pin:
-        raise ValueError('Initialize the pinned installer submodule before building')
+    # installer/ is part of this source tree; the clean-tree checks of the release runner cover it.
+    if not (TOP/'installer/package_gui.py').is_file():
+        raise ValueError('installer/ is missing from this checkout')
     load('u30pro-bootstrap.py')['provision'](layout, work)
     root_image(work, layout)
     call('sh', TOP/'openwrt/build-lpac.sh', layout['lpac_apks'])
