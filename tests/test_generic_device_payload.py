@@ -99,15 +99,20 @@ class Android:
             return 'f'*64+'  image'
         raise AssertionError(command)
 
-    def read(self, command):
+    def read(self, command, expected_size=None):
+        # The desktop reader refuses unsized reads above 16 MiB, so every payload read states its size.
         if command.startswith('cat /dev/block/by-name/boot_'):
             self.events.append('stock-boot')
-            return bytes(STOCK)
-        if command.endswith('.xml'):
-            return self.xml
-        if command.endswith('/vendor.tar'):
-            return self.vendor
-        raise AssertionError(command)
+            data = bytes(STOCK)
+        elif command.endswith('.xml'):
+            data = self.xml
+        elif command.endswith('/vendor.tar'):
+            data = self.vendor
+        else:
+            raise AssertionError(command)
+        if expected_size != len(data):
+            raise AssertionError(f'{command}: read of {len(data)} bytes stated {expected_size}')
+        return data
 
     def push(self, path, name):
         if not Path(path).is_file():
