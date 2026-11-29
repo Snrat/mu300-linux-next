@@ -326,9 +326,10 @@ def sources(refresh=False):
     # kernel build. Keep package metadata, but never ship those unused .ko's.
     for directory in (ROOT/'lib/modules').iterdir():
         if directory==module_root:continue
-        if directory.is_symlink() or directory.resolve().parent!=(ROOT/'lib/modules').resolve():
+        if (directory.is_symlink() or not directory.is_dir()
+                or directory.resolve().parent!=(ROOT/'lib/modules').resolve()):
             raise ValueError('Unexpected module root')
-        if not re.fullmatch(r'6\.12\.94',directory.name):
+        if directory.name != INPUTS['distribution_kernel']:
             raise ValueError('Unregistered distribution module directory: '+directory.name)
         shutil.rmtree(directory)
     # Firmware follows MU300's protected per-device vendor namespace. Keep the
@@ -344,11 +345,6 @@ def sources(refresh=False):
     if not link.is_symlink():link.symlink_to('../../opt/mu300/vendor/u30pro/firmware/aic8800')
     old=ROOT/'etc/u30pro/modem'
     if old.is_dir() and not old.is_symlink():shutil.rmtree(old)
-    mapfile = ROOT / 'opt/mu300/vendor/u30pro/modem/map.tsv'
-    logical = [row.split()[0] for row in mapfile.read_text().splitlines() if row.strip()]
-    if any(not re.fullmatch(r'[A-Za-z0-9_]+', name) for name in logical):
-        raise ValueError('Invalid logical modem partition map')
-    mapfile.write_text(''.join(name + ' /dev/block/by-name/' + name + '\n' for name in logical))
     config = ROOT / 'etc/config/u30pro_native_control'
     config.write_text("config control 'settings'\n\toption home_short_action 'page-next'\n\toption home_long_action 'none'\n\toption wifi_admin '1'\n")
     (STAGE / 'state.json').write_text(json.dumps({'base': BASE_SHA, 'step': 'sources-installed'}))

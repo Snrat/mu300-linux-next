@@ -440,8 +440,10 @@ def main(include_modem=True):
             path.write_bytes((TOP/'tests'/fixture).read_bytes())
             print(run('chroot /target /bin/sh /tmp/'+fixture+' /usr/libexec/unisoc-modem/cpu-voltage.uc'),end='')
         finally:path.unlink(missing_ok=True)
-    paths=(ROOT/'opt/mu300/vendor/u30pro/modem/map.tsv').read_text().splitlines()
-    assert paths and all(row.split()[1]=='/dev/block/by-name/'+row.split()[0] for row in paths)
+    assert not (ROOT/'opt/mu300/vendor/u30pro').exists(), 'Device vendor data in generic root'
+    paths=(TOP/'devices/u30pro/modem-map.tsv').read_text().splitlines()
+    assert paths and all(re.fullmatch(r'[A-Za-z0-9_]+ /dev/block/by-name/[A-Za-z0-9_]+', row)
+                         and row.split()[1] == '/dev/block/by-name/' + row.split()[0] for row in paths)
     assert not (ROOT/'etc/rc.d/S19u30pro-atd').exists()
     assert not (ROOT/'etc/rc.d/S09mu300-vendor').exists()
     assert not (ROOT/'etc/rc.d/S15mu300-wifi-client').exists()
