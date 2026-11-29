@@ -147,7 +147,7 @@ sudo python3 tools/fusion-build.py build --workspace "$fusion_workspace" --conta
 | CP 调频 | `sprd_cp_dvfs` 的 `dvfs_pscp`、`dvfs_phycp` 正常探测；日志无 smsg 报错 |
 | 功耗 | 未测量：插 USB 且充满时电量计电流为 0，需拔电后在设备上记录电流 |
 | 主机名 | `U30Air`，LuCI 状态栏显示机型名 |
-| WireGuard | `wireguard-tools` v1.0.20260223 和 LuCI 协议文件在镜像中；临时创建 `wg` 接口、生成密钥、设置监听端口成功，内核 WireGuard 正常，测试接口已删除 |
+| WireGuard | `wireguard-tools` v1.0.20260223 和 LuCI 协议文件在 mu300 镜像中；临时创建 `wg` 接口、生成密钥、设置监听端口成功，内核 WireGuard 正常，测试接口已删除。U30 Pro、F50 Pro 镜像实际未带，见 B1 的问题 1 |
 | 其余 | Wi‑Fi 固件监管域在上电后恢复为 CN，AP 启用；电源键双击默认切卡；卡 2 拨号 9 s，外网和 DNS 正常；启动确认完成，ubusd 运行，日志无回溯 |
 
 ### R0.1 启动日志中的报错
@@ -163,5 +163,49 @@ sudo python3 tools/fusion-build.py build --workspace "$fusion_workspace" --conta
 | `of_irq_parse_pci: failed with rc=-22` | 无害，WCN 使用 MSI，见 `WIFI-R4-AUDIT-20261010` |
 | `unisoc-bluetooth` 的 `ConnectionResetError`、`BrokenPipeError` | 已确认的代码缺陷，只影响日志：请求方先断开时，回写和关闭各抛一次异常。守护进程未退出。由 `5de34a1e` 修正 |
 | `iwinfo` 显示 Tx-Power 0 dBm | 驱动没有实现发射功率查询，不代表实际功率 |
+
+## U30 Air 实机测试：重构分支 B1
+
+B1 是阶段 A（安装器并入）、阶段 B（两棵平台树合并）和扩展包的第一次合并上机，与 R0.5 同一台 U30 Air。
+
+| 项 | 结果 |
+| --- | --- |
+| 包 | `refactor/b-extensions` 的 `c97edfc4`，外层 ZIP SHA-256 `39637d585ea3fa54011c222ef588e4de40f1da8b1ebef0e186b7db15f01fe713`。扩展包 PassWall2 26.11.23-2（`d8f4377b9ebe591ce221fd5e1baff0cba6ebe3415f155a2cb2a29f80fd4cfbe3`），OpenClash 0.48.002-1（`a8f171a639384aab31e208edb8ac2162c702dd351a346f1269778340afc59a5a`） |
+| 安装 | 在 R0.5 上执行 `mu300-next-boot android` 后重启，55 s 无线 ADB 可用。`--reinstall-part` 加两个 `--extension`，互斥组 `proxy` 选 PassWall2，只清空 4.00 GiB 的 OpenWrt 分区，启动链两槽相同未写入，140 s 完成 |
+| 首次开机 | 25 s 开放 SSH；`mu300-ext` 自动安装 PassWall2 的 33 个包，`pending/` 清空，`last-install.json` 记为 installed |
+
+### 扩展包
+
+| 项 | 结果 |
+| --- | --- |
+| PassWall2 | LuCI 基本设置、节点列表均为 200，界面中文；Xray 26.11.9、ChinaDNS-NG 2025.08.09、Geoview 0.2.9 可运行，geo 数据在位；按上游默认未启用 |
+| 互斥 | PassWall2 在时，`mu300-ext check`、`install` OpenClash 都退出 1，提示先 `mu300-ext remove passwall2`，系统不变 |
+| 卸载 PassWall2 | 删除的 33 个包与扩展记录一致，没有新增；world 去掉 33 个按校验和钉住的条目，余下 169 条不变。`/etc/config/passwall2` 保留，这是 OpenWrt 对改过的配置文件的处理 |
+| OpenClash | 29 个新包，不改已有包；LuCI 运行状态、插件设置、配置管理均为 200；Ruby 3.4.13 可解析 YAML。mihomo 1.19.34 以 direct 模式单独运行，经它的 HTTP 和 SOCKS5（HTTPS）请求均为 200；未启用时防火墙只有 fw4，dnsmasq 未改 |
+| 重启 | OpenClash 保留，开机钩子不重复安装；卡 2 选择保留 |
+| 卸载 OpenClash | 254 个包和 169 条 world 与 B1 镜像出厂的软件包数据库逐项相同；`/etc/openclash` 已删除 |
+| 内核 | `CONFIG_NFT_TPROXY`、`CONFIG_NFT_SOCKET`、`CONFIG_TUN` 内置；`socket transparent` 与 `tproxy` 规则可创建，测试表已删除 |
+
+### R0.5 项复查
+
+| 项 | 结果 |
+| --- | --- |
+| 默认值 | 主机名 `U30Air`；时区 Asia/Singapore，LuCI `zh_cn`，Wi‑Fi 国家 CN；热点沿用 Android 的名称和密码 |
+| 蜂窝 | 新装默认卡 1；`data_sim_set` 切到卡 2 用时 3 s，外网 ping 27 ms，DNS 正常，重启后保持 |
+| 按键 | 电源键双击（未作设置）：卡 2 到卡 1 约 6 s 完成切换（卡 1 无数据业务），再双击回到卡 2，10 s 拨号成功；日志无 `Button action failed` |
+| 其余 | WireGuard 接口可建；DDR 调频 7 档，数据连接时 1536 MHz；监管域上电后恢复为 CN；flowtable 含 `sipa_eth8`、`usb0`、`wlan0`；启动确认完成；日志无回溯 |
+
+### 与 R0 的差异
+
+- 载荷：三款内层包都新增 `desktop/extension.py`、删除 `payload/locale.sh`。安装器和启动链脚本的变化分别来自 `a5fd1156`（安装器并入）、`271eaa4b`、`decc1781`（Magisk 模块退役）、`c65ff6ee`（默认时区、语言和国家码）、`5472b41d`（导入 Android 热点）、`f453f170`（放入扩展包）。
+- mu300 内核：配置和 211 个模块的哈希不变。Image 只差 28 字节，即版本串（`#7` 变为 `#8` 和构建时间）及 GNU build-id：这次构建重新链接了没有改动的内核。Pro 内核未变。
+- 根文件系统（相对 R0.5，三款都没有权限或属主变化）：新增 `mu300-ext`、开机钩子 `mu300-extensions` 和两个 ucode 模块（mu300 镜像另有 `/usr/bin/mu300-ext` 链接）。改动的 7 个运行时文件来自阶段 B 合并：`mobile-data`、`modem-log-drain`、`mu300-charge-mode`、`mu300-keys`、`mu300-modemd`、`mu300-usb`、`device-usb`。逐行核对后，Pro 逻辑都在 `IS_U30PRO` 或 `mu300-device` 判断之后，U30 Air 的路径不变；`device-usb` 状态多 5 个字段，U30 Air 上为空值或 0；`mu300-charge-mode` 的 `-L` 保持 U30 Air 原有的充电 LED 刷新，脚本在其他机型上第 7 行退出。
+- 相对 R0.2 的其余差异就是 R0.3 至 R0.5 已验收的改动。
+
+### B1 发现的问题
+
+1. 已确认的构建缺陷：U30 Pro、F50 Pro 镜像没有 WireGuard。`platforms/u30pro/tools/u30pro-package.py` 的软件包清单从 `44ba4868` 起含 `wireguard-tools`、`luci-proto-wireguard`，但 Pro 的预备根目录（工作区 `package-work/u30pro-release/root`）在加入前建立，R0.5 和 B1 都沿用了它，`dependencies` 没有重跑。其状态文件只记录基础 rootfs 的 SHA-256，不记录软件包清单；Pro 发布检查也不核对已装软件包。
+2. 已确认的兼容缺口：扩展包按 U30 Air 镜像收集闭包，配方却声明 ums9620 和 ums9632。PassWall2 build 2 对 B1 的 u30pro rootfs 模拟失败，缺 `coreutils`（Pro 不装 `coreutils-stty`）和 `resolveip`（问题 1）。拒绝发生在模拟阶段，系统不变。
+3. 未实测：仅充电开机（合并后 `mu300-keys -L` 的路径）、拔电功耗、默认 Linux 模式连续 5 次失败的回退，以及全部 Pro 硬件。
 
 相关资料还有[整合结构](FUSION-INTEGRATED.zh-CN.md)、[离线测试和构建依赖](FUSION-DELIVERY.zh-CN.md)及[源码集成记录](FUSION-PR-STATUS.md)。
