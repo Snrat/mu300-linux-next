@@ -30,7 +30,7 @@ int main(void) {
  ui_init_canvases();g_ms=vclock=10000;D.bat_ok=1;D.bat_pct=90;
  feed_set("chg_control_ok","1");feed_set("chg_bypass","0");feed_set("chg_limited","1");
  // Automatic limit inhibition must never become a manually enabled switch.
- collect_charger();assert(D.chg_online && !D.chg_bypass && D.chg_limited);
+ power_snapshot();collect_charger();assert(D.chg_online && !D.chg_bypass && D.chg_limited);
  page_power(&scr);
  assert(gx_has_all(FN14,"已按上限暂停充电等待恢复充电"));
  assert(gx_has_all(FN16,"直供电已开启关闭充电设置失败请重试忙稍后暂不可用保存服务应用正在"));
