@@ -73,7 +73,7 @@ class BootBlocks(unittest.TestCase):
 @unittest.skipUnless(shutil.which('busybox') and shutil.which('sh'), 'BusyBox and sh are needed')
 class SwitchSlots(unittest.TestCase):
     def test_switch_arms_opposite_slot_without_touching_boot_images(self):
-        switch = TOP / 'android/magisk/mu300-linux-switch/switch.sh'
+        switch = TOP / 'tools/android-linux-switch.sh'
         for android_slot, linux_slot, language in (('_a', 'b', 'en'), ('_b', 'a', 'en'), ('_a', 'b', 'zh')):
             with self.subTest(android=android_slot, language=language), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
@@ -103,6 +103,35 @@ class SwitchSlots(unittest.TestCase):
                 self.assertEqual(struct.unpack('<I', block[28:])[0], zlib.crc32(block[:28]))
                 self.assertEqual((by_name / 'boot_a').read_bytes(), boot_a)
                 self.assertEqual((by_name / 'boot_b').read_bytes(), boot_b)
+
+
+    def test_installed_copy_uses_the_busybox_and_bootchain_beside_it(self):
+        # /data/adb/mu300/mu300-linux: no MU300_BUSYBOX, no Magisk; the installer's busybox sits next to the command
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home = root / 'mu300'
+            home.mkdir()
+            command = home / 'mu300-linux'
+            command.write_bytes((TOP / 'tools/android-linux-switch.sh').read_bytes())
+            (home / 'busybox').symlink_to(shutil.which('busybox'))
+            by_name = root / 'by-name'
+            by_name.mkdir()
+            (by_name / 'boot_a').write_bytes(b'ANDROID!' + b'A' * 65528)
+            (by_name / 'boot_b').write_bytes(b'ANDROID!' + b'B' * 65528)
+            (by_name / 'misc').write_bytes(misc_head())
+            fake_bin = root / 'bin'
+            fake_bin.mkdir()
+            (fake_bin / 'id').write_text('#!/bin/sh\n[ "$1" = -u ] && echo 0 || /usr/bin/id "$@"\n')
+            (fake_bin / 'id').chmod(0o755)
+            env = dict(os.environ, MU300_BY_NAME=str(by_name), MU300_SLOT_SUFFIX='_a', TMPDIR=tmp,
+                       PATH=str(fake_bin) + os.pathsep + os.environ['PATH'])
+            env.pop('MU300_BUSYBOX', None)
+            result = subprocess.run(['sh', str(command), 'status'], env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn('running slot   _a', result.stdout)
+            result = subprocess.run(['sh', str(command), '--help'], env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('mu300-linux status', result.stdout)
 
 
 if __name__ == '__main__':

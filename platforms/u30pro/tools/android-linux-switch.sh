@@ -1,10 +1,15 @@
 #!/system/bin/sh
-# Boot Linux from the slot opposite the currently running Android system.
+# mu300-linux: boot Linux from the slot opposite the currently running Android system.
 #
 #   mu300-linux            arm the one-shot trial and reboot
 #   mu300-linux status     show what is on each slot, change nothing
 #   mu300-linux --dry-run  do everything except writing and rebooting
 #   mu300-linux --no-reboot arm the trial without rebooting (for installers)
+#   mu300-linux bootchain [sync]  check, or sync, the boot chain copies (bootchain.sh)
+#
+# A root command, not a Magisk module. The installers copy it to /data/adb/mu300/mu300-linux (with bootchain.sh
+# beside it), so any root manager can run it: su -c /data/adb/mu300/mu300-linux. Release ZIPs ship it as switch.sh
+# (tf-install-worker.sh runs "switch.sh --no-reboot"); the source is tools/android-linux-switch.sh.
 #
 # The switch (not the explicit bootchain sync subcommand) only writes the 32-byte AOSP bootloader_control block at offset 0x800 of the misc partition:
 # the Linux slot gets the highest priority with tries_remaining = 2, Android stays bootable and marked successful. LK then
@@ -18,6 +23,10 @@ MAGIC=42434142          # "BCAB", little endian in the struct
 ANDROID_ARMED=158       # 0x9e: priority 14, tries 1, successful 1
 LINUX_ARMED=47          # 0x2f: priority 15, tries 2, successful 0
 
+# bootchain.sh sits next to this file; an unqualified name means the current directory
+HERE=${0%/*}
+[ "$HERE" != "$0" ] || HERE=.
+
 DRY=0
 DO_REBOOT=1
 case ${1:-} in
@@ -27,8 +36,8 @@ case ${1:-} in
     ''|switch) ACTION=switch ;;
     bootchain)
         case ${2:-check} in
-            check|status) exec sh "${0%/*}/bootchain.sh" check ;;
-            sync) exec sh "${0%/*}/bootchain.sh" sync ${3:+"$3"} ;;
+            check|status) exec sh "$HERE/bootchain.sh" check ;;
+            sync) exec sh "$HERE/bootchain.sh" sync ${3:+"$3"} ;;
             *) echo "usage: mu300-linux bootchain [sync]" >&2; exit 2 ;;
         esac ;;
     -h|--help|help) sed -n '2,12s/^# \{0,1\}//p' "$0"; exit 0 ;;
@@ -37,13 +46,16 @@ esac
 
 die() { echo "mu300-linux: $*" >&2; exit 1; }
 
-[ "$(id -u)" = 0 ] || die "run as root (su -c mu300-linux)"
+[ "$(id -u)" = 0 ] || die "run as root (su -c /data/adb/mu300/mu300-linux)"
 
-# busybox: Magisk's own copy is the one that is always there, and it has the awk this script needs
-for b in "${MU300_BUSYBOX:-}" "$MAGISKTMP/busybox" /data/adb/magisk/busybox /data/adb/busybox; do
+# busybox with the awk this script needs: the one the installer left in /data/adb/mu300, else the root manager's own
+# (Magisk, KernelSU or APatch)
+for b in "${MU300_BUSYBOX:-}" "$HERE/busybox" "${MAGISKTMP:-/nonexistent}/busybox" /data/adb/magisk/busybox \
+         /data/adb/ksu/bin/busybox /data/adb/ap/bin/busybox /data/adb/busybox; do
     [ -x "$b" ] && { BB=$b; break; }
 done
-[ -n "${BB:-}" ] || die "Magisk's busybox was not found"
+[ -n "${BB:-}" ] || BB=$(command -v busybox 2>/dev/null || true)
+[ -n "${BB:-}" ] || die "no busybox found (looked in $HERE and in the root manager's directory)"
 AWK="$BB awk"
 
 by_name=${MU300_BY_NAME:-/dev/block/by-name}

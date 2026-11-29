@@ -206,21 +206,23 @@ PY_BOOT
 
 STAGE=$(mktemp -d "$PACKAGE_WORK/tf-magisk-stage.XXXXXX")
 trap 'rm -rf "$STAGE"' EXIT
-cp "$TOP/android/magisk/mu300-openwrt-tf/module.prop" \
-   "$TOP/android/magisk/mu300-openwrt-tf/customize.sh" \
-   "$TOP/android/magisk/mu300-openwrt-tf/locale.sh" \
-   "$TOP/android/magisk/mu300-linux-switch/switch.sh" \
-   "$TOP/tools/android-install.sh" "$TOP/tools/android-bootchain.sh" "$TOP/tools/mu300-vendor-from-device.sh" \
+# switch.sh is the root command tools/android-linux-switch.sh (tf-install-worker.sh arms the slot with it, the desktop
+# installer then installs it on the device as /data/adb/mu300/mu300-linux); bootchain.sh is tools/android-bootchain.sh.
+cp "$TOP/tools/android-linux-switch.sh" "$STAGE/switch.sh"
+cp "$TOP/tools/android-install.sh" "$TOP/tools/android-bootchain.sh" "$TOP/tools/mu300-vendor-from-device.sh" \
    "$TOP/tools/tf-storage.sh" "$TOP/tools/tf-stage.sh" "$TOP/tools/tf-install-worker.sh" "$STAGE/"
-cp "$TOP/android/magisk/mu300-linux-switch/bootchain.sh" "$STAGE/bootchain.sh"
-sed -i "s/Linux 7\.2/Linux $KERNEL/g; s/KERNEL=7\.2/KERNEL=$KERNEL/g" "$STAGE/customize.sh"
+cp "$TOP/tools/android-bootchain.sh" "$STAGE/bootchain.sh"
 VERSION_CODE=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["build_epoch"])' "$RELEASE_JSON")
-sed -i "s/7\.2/$KERNEL/g; s/^version=.*/version=$VERSION/; s/^versionCode=.*/versionCode=$VERSION_CODE/" "$STAGE/module.prop"
+# module.prop and customize.sh stay in the ZIP root (the ZIP format and the desktop installer's checks expect them),
+# but no Magisk module is behind them: customize.sh only aborts and points at the desktop installer.
+printf '%s\n' "id=mu300_linux_tf_deploy" "name=MU300 OpenWrt (desktop installer)" "version=$VERSION" \
+    "versionCode=$VERSION_CODE" "author=mu300-linux" \
+    "description=Extract and use OpenWrt Installer; Linux $KERNEL payload with a generic boot constructor" > "$STAGE/module.prop"
+printf '%s\n' '#!/system/bin/sh' 'abort "Open this Fusion ZIP in OpenWrt Installer; choose TF for a card install."' > "$STAGE/customize.sh"
 cp "$IN/busybox" "$STAGE/busybox"
 cp "$ROOTFS" "$STAGE/mu300-openwrt.tar.gz"
 cp "$BOOT" "$STAGE/boot-components.bin"
 # This ZIP uses the desktop/Android app boot constructor and private device preflight.
-printf '%s\n' '#!/system/bin/sh' 'abort "Open this Fusion ZIP in OpenWrt Installer; choose TF for a card install."' > "$STAGE/customize.sh"
 mkdir -p "$STAGE/kernel-evidence"
 cp "$UO/kernel.config" "$UO/modules.in-tree" "$UO/kernel.sha256" "$UO/modules.sha256" "$STAGE/kernel-evidence/"
 python3 "$TOP/tools/tf-payload-manifest.py" "$STAGE"

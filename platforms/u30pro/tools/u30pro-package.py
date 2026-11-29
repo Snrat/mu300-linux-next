@@ -605,11 +605,10 @@ def package():
         for path in sorted(ROOT.iterdir()): archive.add(path,arcname=path.name,filter=root_archive_member)
     shutil.copyfile(STAGE/'boot-components.bin',package_root/'boot-components.bin')
     shutil.copyfile(LAYOUT['busybox'],package_root/'busybox')
+    # module.prop and customize.sh are written below; switch.sh is the root command tools/android-linux-switch.sh
     files = {
-        'module.prop':TOP/'android/magisk/mu300-openwrt-tf/module.prop',
-        'locale.sh':TOP/'android/magisk/mu300-openwrt-tf/locale.sh',
-        'switch.sh':TOP/'android/magisk/mu300-linux-switch/switch.sh',
-        'bootchain.sh':TOP/'android/magisk/mu300-linux-switch/bootchain.sh'}
+        'switch.sh':TOP/'tools/android-linux-switch.sh',
+        'bootchain.sh':TOP/'tools/android-bootchain.sh'}
     for name in ('android-install.sh','android-bootchain.sh','mu300-vendor-from-device.sh',
                  'tf-storage.sh','tf-stage.sh','tf-install-worker.sh'):
         files[name]=TOP/'tools'/name

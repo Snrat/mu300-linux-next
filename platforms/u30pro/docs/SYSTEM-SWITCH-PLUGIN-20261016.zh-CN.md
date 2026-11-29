@@ -35,7 +35,7 @@ JavaScript 源码把每个字节编码成两条反斜杠后跟 `xNN` 的运行�
 两仓库的网页插件现共享相同 v4 内容：
 
 - E5：`openwrt/bundle/【插件】mu300系统切换器.js`，原打包路径仍将其复制为 `extras/android/openwrt-system-switch-plugin.js`。
-- MU300：`android/magisk/webui-plugins/mu300-system-switch.js`。
+- MU300：`android/ufi-tools/mu300-system-switch.js`。
 - 用户下载目录中的原文件同步修正；原版保留在同目录 `OP-system-switcher.v2.backup.js`。
 
 操作语义为 **选择下次启动已安装的 OpenWrt，保持原默认启动策略**。不挂载/修改根文件系统、不写 boot、GPT 或启动链、不自动同步启动链。永久默认启动由已运行 OpenWrt 的原有设置完成；E5 v3 的 Android 侧 root 挂载改默认逻辑已移除。

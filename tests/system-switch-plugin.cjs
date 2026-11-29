@@ -8,7 +8,7 @@ const vm = require('node:vm');
 const {spawnSync} = require('node:child_process');
 const sourcePath = process.argv[2] || [
     path.join(__dirname, '../bundle/【插件】mu300系统切换器.js'),
-    path.join(__dirname, '../android/magisk/webui-plugins/mu300-system-switch.js')
+    path.join(__dirname, '../android/ufi-tools/mu300-system-switch.js')
 ].find(p => fs.existsSync(p));
 const source = fs.readFileSync(sourcePath, 'utf8');
 const BEFORE = {
