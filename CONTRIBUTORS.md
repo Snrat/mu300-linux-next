@@ -68,14 +68,21 @@ GitHub 的 Contributors 侧栏只统计默认分支上的提交作者，而且�
 | [@InsulateJustf](https://github.com/InsulateJustf) | InsulateJustf | kanoqwq/mu300-linux#8：WCN 自动转储、复位与断电串行化 |
 | [@gonav8](https://github.com/gonav8) | gonav8 | dikeckaan/mu300-linux#398：服务小区 LBS 面板 |
 | [@ckls](https://github.com/ckls) | ckls | kanoqwq/mu300-linux#1：V50 启动前内置 SIM1 路由修正 |
-| [@shangjie1998](https://github.com/shangjie1998) | 商杰 | kanoqwq/mu300-linux#5：可选的来电通知。提交邮箱未关联账号，GitHub 显示为匿名 |
-| [@tinyc-z](https://github.com/tinyc-z) | ibcker | kanoqwq/u30pro_openwrt#7：SIM PIN/PUK 解锁面板。提交署名的账号已不存在，GitHub 显示为匿名 |
+| [@shangjie1998](https://github.com/shangjie1998) | 商杰 | kanoqwq/mu300-linux#5：可选的来电通知。原提交的邮箱是本机地址，无法关联账号；已用他的 GitHub 地址原样重新记录（`f15c0c70`，原提交 `235b6bb6`、`c41006aa`） |
+| [@tinyc-z](https://github.com/tinyc-z) | ibcker | kanoqwq/u30pro_openwrt#7（PR 作者）：SIM PIN/PUK 解锁面板。提交署名 ibcker 的账号已不存在；已用 PR 作者的 GitHub 地址原样重新记录（`1ff05ce1`，原提交 `5b535e2b`、`512ae3e7`） |
 | [@AgentFan0315](https://github.com/AgentFan0315) | AgentFan0315 | AgentFan0315/f50-openwrt `37aae16b`：`kernel/patches/wlan_combo-logspam-quiet.patch` |
 | [@XiaoMengXinX](https://github.com/XiaoMengXinX) | xiaomengxin | XiaoMengXinX/luci-app-e5-esim `6fb6b318`：eSIM 进度处理 `euicc-progress.py` |
+| [@alal167](https://github.com/alal167) | alal167 | dikeckaan/mu300-linux#262：内核构建工作流 |
+| [@dynamicfire](https://github.com/dynamicfire) | XuanZhou | dikeckaan/mu300-linux#336：5.4 语音 DMA 水位 |
+| [@jizni](https://github.com/jizni) | jizni | dikeckaan/mu300-linux#66：面板 SIM 身份校验 |
+| [@lylus](https://github.com/lylus) | Lylus | dikeckaan/mu300-linux#227：SGM41513 读数修正 |
+| [@tri-dev3](https://github.com/tri-dev3) | tri-dev3、solace | dikeckaan/mu300-linux#81：V50 TF 页面。其中 13 个提交署名 `solace@localhost`，无法关联账号，GitHub 显示为匿名 |
+| [@ly-fv](https://github.com/ly-fv) | SJH | kanoqwq/u30pro_openwrt#2：U30 Pro PD 支持 |
+| [@MakeBlackSheepGreat](https://github.com/MakeBlackSheepGreat) | MakeBlackSheepGreat | kanoqwq/openwrt-tools#7：Android 局域网访问权限 |
 
 未合入或改写后合入的 PR，以及从其他项目采用的代码，原始提交都以合并父提交的方式记在 `main` 历史中，文件内容不变。各 PR 的处理结果见 [Fusion PR 集成结果](docs/FUSION-PR-STATUS.md)。
 
-只靠致谢或共同署名、没有自己提交的贡献者（见下节），以及原仓库已不存在的 33333s，无法出现在 GitHub 的 Contributors 页面上。
+四个源仓库全部 416 个 PR 的作者和 PR 中的提交作者都已收入（机器人账号除外），包括已关闭、未合入的 PR。只靠致谢或共同署名、没有自己提交的贡献者（见下节），以及原仓库已不存在的 33333s，无法出现在 GitHub 的 Contributors 页面上。
 
 ## 共同作者与致谢
 
