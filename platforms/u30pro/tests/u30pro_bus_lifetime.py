@@ -13,7 +13,7 @@ import unittest
 from native_dashboard_fixture import Snapshot
 
 TOP = Path(__file__).resolve().parents[1]
-IMAGE = os.environ.get('U30PRO_BUS_TEST_IMAGE', 'mu300-openwrt-base:25.12.5')
+IMAGE = os.environ.get('U30PRO_BUS_TEST_IMAGE') or os.environ.get('U30PRO_ROOTFS_IMAGE', 'u30pro-rootfs:25.12.6')
 
 
 @unittest.skipUnless(os.name == 'posix' and shutil.which('docker'), 'local OpenWrt ARM64 test image')

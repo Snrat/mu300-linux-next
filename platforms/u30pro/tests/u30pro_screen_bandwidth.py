@@ -1,12 +1,14 @@
 """Exercise the production screen payload and native feed decoder, offline."""
 import os
 from pathlib import Path
+import runpy
 import subprocess
 import tempfile
 import unittest
 
 TOP=Path(__file__).resolve().parents[1]
-ROOT=Path('/home/kano/openwrt-build/package-work/u30pro-release/root')
+_, _, LAYOUT = runpy.run_path(str(TOP/'tools/build-settings.py'))['settings']()
+ROOT=Path(LAYOUT['maintenance'])
 NATIVE=TOP/'devices/u30pro/native/tools'
 
 
@@ -83,7 +85,7 @@ print('PASS 8 bandwidth payloads: fractional LTE, CA, NR, NSA, unknown and RAT c
 '''.replace('BODY',body)
         with tempfile.TemporaryDirectory(prefix='screen-bw-',dir=ROOT/'tmp') as directory:
             base=Path(directory);(base/'test.uc').write_text(program)
-            result=subprocess.run(['docker','run','--rm','--platform','linux/arm64','-v',str(ROOT)+':/target','--entrypoint','/bin/sh','mu300-openwrt-base:25.12.5','-ec','chroot /target /usr/bin/ucode /tmp/'+base.name+'/test.uc'],text=True,capture_output=True,timeout=30)
+            result=subprocess.run(['docker','run','--rm','--platform','linux/arm64','-v',str(ROOT)+':/target','--entrypoint','/bin/sh',LAYOUT['rootfs_image'],'-ec','chroot /target /usr/bin/ucode /tmp/'+base.name+'/test.uc'],text=True,capture_output=True,timeout=30)
             self.assertEqual(result.returncode,0,result.stdout+result.stderr)
             self.assertIn('PASS 8 bandwidth',result.stdout)
 

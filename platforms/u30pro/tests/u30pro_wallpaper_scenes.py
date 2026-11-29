@@ -100,7 +100,8 @@ int main(void) {
             name = 'wallpaper-scenes-'+uuid.uuid4().hex[:8]
             subprocess.run(['docker','run','-d','--network','none','--platform','linux/arm64',
                             '--name',name,'-v',str(base)+':/fixture','-e','PATH=/fixture/bin:/usr/sbin:/usr/bin:/sbin:/bin',
-                            os.environ.get('FLOW_TEST_IMAGE','mu300-openwrt-base:25.12.5'),
+                            os.environ.get('FLOW_TEST_IMAGE') or
+                            os.environ.get('U30PRO_ROOTFS_IMAGE', 'u30pro-rootfs:25.12.6'),
                             '/bin/sleep','180'],check=True,stdout=subprocess.DEVNULL)
             try:
                 signature = json.loads(subprocess.check_output(

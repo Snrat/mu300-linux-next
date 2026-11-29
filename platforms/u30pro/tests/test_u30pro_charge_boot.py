@@ -10,7 +10,7 @@ import unittest
 
 TOP = Path(__file__).resolve().parents[1]
 OVERLAY = TOP/'devices/u30pro/overlay'
-IMAGE = 'mu300-openwrt-ra-native:25.12.5'
+IMAGE = os.environ.get('U30PRO_ROOTFS_IMAGE', 'u30pro-rootfs:25.12.6')
 GATE = '/source/devices/u30pro/overlay/usr/libexec/u30pro-charge-mode'
 
 
