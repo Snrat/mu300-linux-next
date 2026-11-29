@@ -132,7 +132,7 @@ class Packaging(unittest.TestCase):
         m = be.build_manifest(self.recipe, self.apks)
         self.assertEqual(m['format'], 1)
         self.assertEqual((m['id'], m['group'], m['openwrt'], m['arch']), ('passwall2', 'proxy', '25.12.6', 'aarch64_generic'))
-        self.assertEqual(m['version'], '26.11.23-1')
+        self.assertEqual(m['version'], '26.11.23-2')
         self.assertEqual(m['platforms'], ['ums9620', 'ums9632'])
         self.assertEqual([p['file'] for p in m['packages']],
                          sorted('apk/' + p.name for p in self.apks))

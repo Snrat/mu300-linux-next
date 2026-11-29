@@ -103,7 +103,7 @@ python3 tools/build-extension.py openclash --workspace WS --output release/exten
 
 | 扩展 | 版本 | 上游（锁定提交） | 许可 |
 | --- | --- | --- | --- |
-| PassWall2 | 26.11.23-1 | Openwrt-Passwall/openwrt-passwall2 `8900ebcb`（原 xiaorouji 地址已失效） | GPL-3.0-only |
+| PassWall2 | 26.11.23-2 | Openwrt-Passwall/openwrt-passwall2 `8900ebcb`（原 xiaorouji 地址已失效） | GPL-3.0-only |
 | 包配方 | | Openwrt-Passwall/openwrt-passwall-packages `1ad22706` | 无许可文件，按组件 |
 | Xray-core | 26.11.9（源码编译，Go 1.27） | XTLS/Xray-core `676eaf66` | MPL-2.0 |
 | geoview | 0.2.9（源码编译） | snowie2000/geoview `eab57dff` | Apache-2.0（配方声明，上游无许可文件） |
@@ -113,4 +113,5 @@ python3 tools/build-extension.py openclash --workspace WS --output release/exten
 | mihomo | 1.19.34（上游发行二进制，未重编） | MetaCubeX/mihomo `0455d0d2`，SHA-256 `daaf78a6…`，装到 `/etc/openclash/core/clash_meta` | GPL-3.0-only |
 
 - PassWall2 不含 sing-box 及可选的 Shadowsocks/Hysteria/Haproxy 组件。两个扩展的 `world` 除应用外，还含上游 Kconfig 在 firewall4 下默认选中的包（`kmod-nft-socket`、`kmod-nft-tproxy`、`luci-compat`、`kmod-inet-diag` 等），因为应用 APK 自己的依赖里没有它们。
+- 扩展包只配套构建时用的那个默认镜像。PassWall2 build 2 就是因此重建的：默认镜像加入 WireGuard 后自带 `resolveip`，build 1 的闭包里那份 `resolveip` 会替换系统已有的包，`mu300-ext` 的模拟按规则拒绝；build 2 按新默认镜像重新收集闭包。
 - 内核模块包（`kmod-*`）来自官方源里与基础镜像内核记录一致的版本；运行内核是否内置对应功能不在构建时验证（两套内核配置里 TUN、NFT_TPROXY、NFT_SOCKET 为内置，实机待验）。
