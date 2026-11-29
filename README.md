@@ -44,7 +44,7 @@ Fusion 把三个原本分开维护的项目合到一起：dikeckaan 的 MU300 �
 - **Wi‑Fi 热点**（2.4 GHz / 5 GHz）和 **USB 网络**：插到电脑上会显示为一块网卡。
 - **SSH 和串口控制台**：管理地址默认 `192.168.77.1`。
 - **短信、蓝牙**，以及电池、充电、指示灯、按键、NFC 等硬件功能（视机型而定）。
-- **VPN 和代理的内核支持**：两套内核都内置了 WireGuard、TUN、nft TPROXY 和 nft socket。默认镜像不附带任何 VPN 或代理程序（见 `openwrt/no-vpn-payload.py`）；WireGuard 可以从 OpenWrt 官方软件源用 `apk` 安装，Passwall2 和 OpenClash 目前不在 Fusion 的安装包里。
+- **VPN 和代理的内核支持**：两套内核都内置了 WireGuard、TUN、nft TPROXY 和 nft socket。默认镜像不附带 VPN 或代理应用（见 `openwrt/no-vpn-payload.py`）。PassWall2 和 OpenClash 不在通用安装包里，将作为单独分发的扩展包提供，在 OpenWrt 里安装，两者只能选一个。
 - **Android 不受影响**：Linux 装在独立分区或 TF 卡上，启动失败时引导程序会自动回到 Android。
 
 ## 使用前须知

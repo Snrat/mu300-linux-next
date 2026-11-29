@@ -123,8 +123,18 @@ sudo python3 tools/fusion-build.py build --workspace "$fusion_workspace" --conta
 | 按键 | 电源键双击设为切上网卡，实测两个方向均可切换，从按下到新卡拨号成功约 30 s。双击窗口为 250 ms，按慢会被当成两次单击 |
 | 电池、NFC | 100% Full；NFC 已启用 |
 | 启动确认 | 开机 1 分钟内完成，b 槽重新设为 6 次尝试 |
-| 手动切回 Android | 在 OpenWrt 执行 `mu300-next-boot android` 后重启，33 s 内 Android 从 a 槽启动完成，无线 ADB 可用（在手工恢复权限的 R0.1 上验证，R0.2 使用同一脚本） |
+| 手动切回 Android | 在 OpenWrt 执行 `mu300-next-boot android` 后重启，33 s 内 Android 从 a 槽启动完成，无线 ADB 可用。先在手工恢复权限的 R0.1 上验证，后在 R0.2 上复测（37 s） |
 | 自动回退 | R0.1 首次启动未确认成功时，强制断电后的下一次开机回到 Android。默认 Linux 模式下连续 5 次失败后回退的路径未实测，需要在启动过程中连续断电 |
+
+### R0.3：Wi‑Fi 固件监管域
+
+| 项 | 结果 |
+| --- | --- |
+| 包 | 源码 `72fe85d5`，外层 ZIP SHA-256 `4804f3a492f92a3906371d823b3f10c445d6a1a886887295fe5ed7f6683095f3`，经 R0.2 的手动切回 Android 后用重装入口安装 |
+| 监管域 | 10.34 s 的 CN 通知仍因 WCN 下电而失败；芯片 11.46 s 上电，13.51 s 日志 `sc2355_open_fw: regulatory domain CN restored`。AP 在 36 信道 VHT80 正常启用 |
+| 默认按键 | 未作任何设置，电源键双击即为切上网卡 |
+| 其余 | 卡 2 拨号 9 s，外网正常；启动确认完成；日志无回溯或崩溃（含 `5de34a1e` 的蓝牙修正） |
+| 手动切回 Android | 在 R0.2 上执行 `mu300-next-boot android` 后重启，37 s 内 Android 从 a 槽启动完成 |
 
 ### R0.1 启动日志中的报错
 
@@ -134,7 +144,7 @@ sudo python3 tools/fusion-build.py build --workspace "$fusion_workspace" --conta
 | 找不到 `zte_sar`、`zte_card_holder_det`、`sc27xx-vibra`、`snd-aloop` | 主线树没有移植。U30 Air 未焊 SAR 传感器；卡托检测、振动马达没有主线驱动；主线配置没有开启 `CONFIG_SND`，虚拟声卡无法加载 |
 | 找不到 `sprd_cp_dvfs`、`sprd_ddr_dvfs` | 已确认 6.18 没有 CP/DDR 调频模块，dikeckaan 树有 `sprd_dvfs` 源码（对应 PR #454 评审的未核实项）。可能影响功耗，尚未测量 |
 | `sprd-wlan` 的 `CMD_DOWNLOAD_INI` 未知错误、`CMD_POWER_SAVE` 参数错误 | 原厂 Android 内核日志相同，见 `U30AIR-SIPA-WIFI-20261027` |
-| `sc2355_reg_notify failed to set regdomain!` | 已确认的时序缺口。`mac80211.sh` 在射频配置时执行 `iw reg set CN`，此时 AP 接口未起，WCN 芯片已下电，固件命令失败；芯片随后上电，hostapd 设置相同国家码不再触发通知，本次启动固件未收到 CN。驱动打开固件后的国家码重发只覆盖 SDIO/SIPC，不含 U30 Air 的 PCIe。主机侧 cfg80211 和 hostapd 仍按 CN 限制。原版 OpenWrt 发行版时序相同，不是 Fusion 引入 |
+| `sc2355_reg_notify failed to set regdomain!` | 已确认的时序缺口。`mac80211.sh` 在射频配置时执行 `iw reg set CN`，此时 AP 接口未起，WCN 芯片已下电，固件命令失败；芯片随后上电，hostapd 设置相同国家码不再触发通知，本次启动固件未收到 CN。驱动打开固件后的国家码重发只覆盖 SDIO/SIPC，不含 U30 Air 的 PCIe。主机侧 cfg80211 和 hostapd 仍按 CN 限制。原版 OpenWrt 发行版时序相同，不是 Fusion 引入。由 `72fe85d5` 修正，R0.3 实机确认，见下 |
 | `sprd-pcie ... reinit fail`、`Phy link never came up` | 每次 WCN 上电第一次链路训练超时，驱动约 0.2 秒后重试，随后 Gen1 x1 链路建立，Wi‑Fi 正常 |
 | `of_irq_parse_pci: failed with rc=-22` | 无害，WCN 使用 MSI，见 `WIFI-R4-AUDIT-20261010` |
 | `unisoc-bluetooth` 的 `ConnectionResetError`、`BrokenPipeError` | 已确认的代码缺陷，只影响日志：请求方先断开时，回写和关闭各抛一次异常。守护进程未退出。由 `5de34a1e` 修正 |

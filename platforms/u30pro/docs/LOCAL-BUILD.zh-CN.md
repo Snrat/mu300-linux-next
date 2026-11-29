@@ -55,6 +55,13 @@ python3 tools/build-release.py run --config tools/build-layout.local.json --work
 `check` 校验源文件来源、显式输入、公开启动模板及其摘要；不访问实机。
 测试使用合成 PTY 和临时目录，不连接真实 AT 端口或 NV。
 
+`build` 在组装根目录之后运行发布检查：`test-u30pro-native.sh`、`test-u30pro-root.py`、
+`u30pro_boot_adapter.py`。检查通过后，在工作区 `state/u30pro-release-checks/` 记下这次的输入：
+Pro 源码树、安装器、机型、内核 Image，以及准备好的根目录内容（不含打包时写入的
+`release.json`、`image-version` 和 OTA `current.json`）。下次构建这些输入完全相同时跳过检查，
+日志写明沿用的记录；设 `U30PRO_FORCE_TESTS=1` 强制重跑。源码有未提交改动时照常运行，
+不写记录。
+
 内核编译入口（需要重编时再运行）：
 
 ```sh

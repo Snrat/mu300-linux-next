@@ -9,6 +9,9 @@ from pathlib import Path, PurePosixPath
 import tarfile
 import tempfile
 
+# Native WireGuard is not one of these: it is the kernel's own tunnel interface, which the image configures
+# with wg and LuCI's protocol handler like any other interface. Userspace WireGuard (wireguard-go) and
+# wg-quick stay out, as do the VPN and proxy applications below.
 APPS = {'xray', 'sing-box', 'singbox', 'hev-socks5-tunnel', 'openvpn', 'openconnect',
         'ocserv', 'tailscale', 'tailscaled', 'zerotier', 'zerotier-one', 'zerotier-cli',
         'zerotier-idtool', 'wireguard-go', 'wg-quick', 'ipsec', 'charon',
