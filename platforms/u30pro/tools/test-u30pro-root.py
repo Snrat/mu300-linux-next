@@ -361,7 +361,9 @@ def main(include_modem=True):
     key_fixture=ROOT/'tmp/f50pro-key-dispatch.uc'
     try:
         for f50 in (True,False):
-            key_fixture.write_text('const F50PRO_KEYS='+('true' if f50 else 'false')+';const KEY_POWER=116;const KEY_WIFI='+('102' if f50 else '138')+';let parts={keys:true,led:false};let seen=[];function press(code,kind){push(seen,[code,kind]);}\n'+dispatch+'\nfor(let line in ["102 short","102 long","116 long","138 short","115 short"])on_line(line);printf("%J",seen);')
+            key_fixture.write_text('const F50PRO_KEYS='+('true' if f50 else 'false')+';const KEY_POWER=116;const KEY_WIFI='+('102' if f50 else '138')+';let parts={keys:true,led:false};let seen=[];function press(code,kind){push(seen,[code,kind]);}\n'
+                # The shared on_line asks function_key(); off the V50 it is the model's KEY_WIFI.
+                'function function_key(code){return code==KEY_WIFI;}\n'+dispatch+'\nfor(let line in ["102 short","102 long","116 long","138 short","115 short"])on_line(line);printf("%J",seen);')
             actual=json.loads(run('chroot /target /usr/bin/ucode /tmp/f50pro-key-dispatch.uc'))
             expected=[[102,'short'],[102,'long']] if f50 else [[116,'long'],[138,'short']]
             assert actual==expected,(f50,actual)
