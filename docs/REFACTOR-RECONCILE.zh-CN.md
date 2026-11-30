@@ -510,4 +510,34 @@ B4 构建（`e5747b8c`，外层包 `release/b4-e5747b8c/`，SHA-256 `53b0f411d5d
 
 U30 Air 实机要多看的：只设“充满一次”时插拔电源；移动网络的 IPv6 地址；看板上的数据开关和热点开关。
 
+B5 构建（`abf3e0bd`，外层包 `release/b5-abf3e0bd/`，SHA-256 `264c1da1d5353201834c41880846deed5abe6415558d4f140d262f2a8ce6fdfa`）。第一次打包时构建容器短暂连不上 `archive.ubuntu.com`，找不到 `wireless-regdb`；确认网络恢复后按规定 `clean-staging` 清掉失败的暂存再构建。与 B4 逐文件比较：U30 Air 镜像只有本节合并的文件和版本信息变化，这次软件包数据库没有变化；两个 Pro 镜像变化的是 `90-unisoc-usb-host`、`mu300-data-sim`、`mu300-sim-radio`、`wifi-ready`、`wifi-start`、`cpu-cores.uc` 和版本信息。B5 尚未上机：重装前设备从 USB 断开，未再连上。
+
+上机前的 B1 状态（U30 Air，供对照）：内核提供 `/sys/devices/system/cpu/cpu0/online`（0644），所以 Pro 的“按内核能力关闭 CPU0”在 U30 Air 上确实会生效，共享版本保持 CPU0 固定是必要的；当时数据卡为卡 1（无数据业务），卡 2 射频关闭，WAN 未连接，各 `sipa_eth*` 计数为 0。
+
 到这里两边不同的文件为 97 个。剩下的主要是：LuCI 页面组（`common.js`、各页面、`mu300dash`、ACL、菜单、翻译、Makefile）、有冲突的 SIM/V50 组（`data-sim`、`product-form`、`mu300-v50-sim`、`sim.js` 等）、Wi‑Fi 补丁组、NFC 组、`desktop/`、旧构建脚本，以及文档和两套构建驱动（阶段 C）。
+
+### 6.9 第三批：LuCI 页面、NFC、启动链
+
+方法同 6.7、6.8：三方合并，冲突逐处判断。页面没有自动化的浏览器测试，合并后的 JS 都用 Node 编译检查；`device.js` 另用假 DOM 跑了 `paint()`。
+
+| 组 | 提交 | 内容 |
+|---|---|---|
+| 页面与 `common.js` | `75e1edb4`、`e857e6c0` | `common.js` 六处冲突：`slotName` 和物理卡判断用 Pro 的（多了 F50 Pro、U30 Pro，V50 的显示相同）；流量 RPC 用根目录的（显式卡槽、备份调用；不传卡槽时取当前选择的卡，与 Pro 的 `scopedRpc` 一致）；翻译取条目多的一方；导出列表取并集。`home.js` 加 Pro 的高速轨显示，`traffic.js` 用根目录页面（备份界面、按卡刷新），`locks.js`、`apn.js`、`sim-radio.js` 用 Pro 的。翻译目录 `.po` 和 `.lmo` 用 Pro 的（包含根目录的每一行）。Node 测试 `dashboard_sim_follow.js` 补进根目录树 |
+| NFC | `c223199f` | 后端、页面、测试用 Pro 的：Wi‑Fi 标签状态 `content_state` 只在 u30pro/f50pro 输出，UMS9620 上输出和显示不变；保存后的提示改为显示保存后的状态 |
+| 按键设置页 | `966cfef2` | 循环切卡设置（只在 F50 Pro/U30 Pro 显示）用 Pro 的；保留根目录关于“单击立即响应、250 毫秒双击”的说明和翻译 |
+| USB 角色页 | `73b2e741` | `device.js` 合成三种模式：`role_native`（UMS9632，原生选择 自动/主机/设备，F50 Pro 外部供电提示）、`force_role_supported`（UMS9620，强制数据角色，自动跟随 Type‑C）、两者都没有（只有主机/设备）。假 DOM 检查三种模式的选项文字、可见性和默认值 |
+| 启动链与安装 | `c5008a89` | `android-bootchain.sh` 只在 ums9632 上接受 MU3356/MU5358（U30 Air 的 MU5352 不匹配）；`mu300-vendor-from-device.sh` 的 U30 Pro 分支看平台标记；`test_bootchain`、`test_tf_reliability` |
+| 测试 | `cad42340` | `test_sms_slot_receive` 用 Pro 的 `sync` 桩；`test_bluetooth_gateway` 保留根目录的“请求方提前断开”用例（网关代码两边已相同） |
+
+试过又撤回的（`12ec4212`、`32eb92bf`）：让 Pro 树也用根目录的 `build-rootfs.sh`、`build-openwrt-tf-magisk.sh`、`make-release.sh`。Pro 构建不调用它们，但 Pro 的 `test_wifi_channels`、`test_static` 描述的是 Pro 自己的副本；而且 Pro 构建把 Wi‑Fi 补丁（no-DFS 加单独的 chanlist-band）打进保留的预备根目录、用摘要回执校验，改补丁需要阶段 C 的统一构建入口。
+
+验证（离线）：每组受影响的模块和 Pro 发布检查脚本都只剩已知的环境失败。
+
+到这里两边不同的文件为 66 个。分类：
+
+- 需要你决定（记在交接文档的待决事项）：
+  1. V50 物理 SIM 的实现。根目录的 `mu300-v50-sim` 是完整的原实现（含 eUICC 保护等后续改动）；Pro 把它改成调用共享引擎 `mu300-physical-sim` 的 7 行入口，引擎同时服务 V50、U30 Pro、F50 Pro。选项 A：V50 继续用根目录实现，Pro 产品用引擎，`mu300dash` 等按机型分流（按 AGENTS.md“迁移未完成就保留原实现”）。选项 B：把根目录之后的 V50 改动移植进引擎，统一一套实现，但没有 V50 实机可以验证。涉及 `mu300-v50-sim`、`v50-card.sh`、`data-sim`、`product-form`、`sim.js`、`mu300dash`、ACL、`test_v50_sim`、`test_physical_sim_rf`、`test_product_form` 等。
+  2. 电量历史页面按平台选后端：根目录是 `unisoc-battery-history`，Pro 是 `u30pro.battery`，菜单各自依赖不同的标记文件。LuCI 菜单的多个文件依赖是“都要存在”，需要定一种显式的分流方式（例如两个菜单项各依赖自己的标记，或者两个后端发布同一个标记和对象名）。涉及 `battery.js`、菜单、ACL、`dashboard_battery_history.py`。
+- 阶段 C：文档和根目录说明文件、两套构建驱动、旧构建脚本与 Wi‑Fi 补丁、包的 Makefile（两棵树文件集合不同）、`mu300-modem-coldboot` 与 `test_charge_boot`（UMS9620 专用，依赖只在根目录的 `test_modem_loader`）、SIPA 测试夹具、读 `devices/u30pro` 的测试（`test_update`、`dashboard_sim.js`、`test_product_form` 的部分用例）、`roaming_target.sh`。
+- 阶段 D：`desktop/`（桌面安装路径退役）和 `test_desktop_binary_io`。
+- 各平台分别保留的测试：`test_button_events`、`test_buttons_delivery`、`test_shell_thermal_logging`，以及几个浏览器辅助脚本。
