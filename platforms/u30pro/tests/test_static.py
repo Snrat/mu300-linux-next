@@ -114,8 +114,7 @@ class Rules(unittest.TestCase):
         self.assertIn('mu300sd', init)
         self.assertIn('root_mounted', init)  # TF miss must retain the internal-root fallback
         self.assertIn('MU300_MAINLINE_OUT', builder)
-        self.assertIn("codec['generic_payload']", builder)
-        self.assertNotIn('--stock-boot', builder)
+        self.assertIn('--append-ramdisk', builder)
         self.assertIn('MU300_KERNEL', builder)
         self.assertIn('6.18) DEFAULT_UO=$TOP/upstream/out', builder)
         self.assertIn('7.2) DEFAULT_UO=$TOP/upstream/out-7.2', builder)

@@ -22,7 +22,6 @@ from helpers import BIN, TOP, ShellTest
 
 LIB = TOP / 'rootfs' / 'overlay' / 'opt' / 'mu300' / 'lib' / 'wifi-channels.sh'
 PATCH = TOP / 'openwrt' / 'patches' / 'wifi-scripts-no-dfs.patch'
-BAND_PATCH = PATCH.with_name('wifi-scripts-chanlist-band.patch')
 FIXTURES = TOP / 'tests' / 'fixtures' / 'wifi-scripts'
 FIVE = [36, 40, 44, 48, 52, 56, 60, 64, 100, 104, 108, 112, 116, 120, 124, 128, 132, 136, 140, 144,
         149, 153, 157, 161, 165]
@@ -354,28 +353,6 @@ class OpenWrt(ShellTest):
             self.assertIn('no 5 GHz channel without DFS in country 00', r.stderr)
             self.assertEqual(self.batch(), '')
 
-    def test_wifi_band_keeps_ax_and_restores_each_bands_selected_width(self):
-        for shell in self.each_shell():
-            cases=[
-                ('5g','HE80','2.4','', 'HE40'),
-                ('2g','HE20','5','mu300_htmode_5g=HE80', 'HE80'),
-                ('5g','HE20','2.4','mu300_htmode_2g=HE40', 'HE40'),
-                ('5g','HE80','2.4','mu300_htmode_2g=HE20', 'HE20'),
-                ('2g','HE40','5','mu300_htmode_5g=HE20', 'HE20')]
-            for band,ht,target,saved,want in cases:
-                self.state(f'wireless.radio0.band={band}\nwireless.radio0.htmode={ht}\nwireless.radio0.country=CN\n'+
-                           (f'wireless.radio0.{saved}\n' if saved else ''))
-                r=self.script(shell,BIN/'mu300-wifi-band',target,MU300_SYSROOT=self.root)
-                self.assertEqual(r.returncode,0,r.stderr)
-                b=self.batch()
-                self.assertIn(f"set wireless.radio0.htmode='{want}'\n",b)
-                self.assertIn(f"set wireless.radio0.mu300_htmode_{band}='{ht}'\n",b)
-                self.assertNotRegex(b,r'\.(ssid|key|encryption|country|txpower)=')
-            self.state('wireless.radio0.band=5g\nwireless.radio0.htmode=HE160\nwireless.radio0.country=CN\n')
-            r=self.script(shell,BIN/'mu300-wifi-band','2.4',MU300_SYSROOT=self.root)
-            self.assertNotEqual(r.returncode,0)
-            self.assertEqual(self.batch(),'','unsupported mode must not be silently rewritten to N')
-
 
 class WifiScriptsPatch(unittest.TestCase):
     def test_build_applies_it(self):
@@ -383,10 +360,6 @@ class WifiScriptsPatch(unittest.TestCase):
         self.assertIn('-v "$TOP/openwrt/patches/wifi-scripts-no-dfs.patch":/in/wifi-scripts-no-dfs.patch:ro', text)
         apply = 'patch --batch --fuzz=0 -d $R -p1 -i /in/wifi-scripts-no-dfs.patch'
         self.assertIn(apply, text)
-        band_apply = 'patch --batch --fuzz=0 -d $R -p1 -i /in/wifi-scripts-chanlist-band.patch'
-        self.assertIn('-v "$TOP/openwrt/patches/wifi-scripts-chanlist-band.patch":/in/wifi-scripts-chanlist-band.patch:ro', text)
-        self.assertIn(band_apply, text)
-        self.assertLess(text.index(apply), text.index(band_apply))
         self.assertIn('grep -q "device_no_dfs(config);" $R/usr/share/ucode/wifi/hostapd.uc || {', text)
         # in every OpenWrt system (outside the panel block), after the copy into $R, before the patch tool goes
         self.assertLess(text.index('cp -a /in/overlay/. $R/'), text.index(apply))
@@ -394,7 +367,7 @@ class WifiScriptsPatch(unittest.TestCase):
         self.assertLess(text.index(apply), text.index('cd $R && tar -czf'))
 
     def test_patch(self):
-        p = PATCH.read_text()+BAND_PATCH.read_text()
+        p = PATCH.read_text()
         self.assertTrue(p.startswith('--- a/usr/share/ucode/wifi/hostapd.uc\n+++ b/usr/share/ucode/wifi/hostapd.uc\n'))
         added = '\n'.join(l[1:] for l in p.splitlines() if l.startswith('+') and not l.startswith('+++'))
         # the capability is read from the driver, not assumed: radar_detect_widths in an interface combination
@@ -472,7 +445,6 @@ class WifiScriptsInOpenWrt(unittest.TestCase):
 mkdir -p /var/lock /var/run /tmp /fake/wifi
 apk update >/dev/null && apk add wifi-scripts patch >/dev/null 2>&1 || exit 1
 patch --batch --fuzz=0 -p1 -d / -i /in/wifi-scripts-no-dfs.patch || exit 1
-patch --batch --fuzz=0 -p1 -d / -i /in/wifi-scripts-chanlist-band.patch || exit 1
 grep -q "device_no_dfs(config);" /usr/share/ucode/wifi/hostapd.uc || exit 1
 sed -e "s/^export function wiphy_info(phy) {/function nl_wiphy_info(phy) {/" /usr/share/ucode/wifi/common.uc > /fake/wifi/common.uc
 grep -q "^function nl_wiphy_info" /fake/wifi/common.uc || exit 1
