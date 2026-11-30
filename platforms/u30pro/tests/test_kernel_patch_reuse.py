@@ -14,7 +14,7 @@ from helpers import TOP
 class PatchLedger(unittest.TestCase):
     def test_overlap_repeat_and_changed_patch_failure(self):
         source = (TOP / 'upstream/build.sh').read_text()
-        loop = source[source.index('for p in /work/patches/'):source.index('\nO=/src/out-')]
+        loop = source[source.index('for p in "$PORT"/patches/'):source.index('\nO=$SRC/out-')]
         with tempfile.TemporaryDirectory(prefix='mu300-patch-ledger-') as tmp:
             root = Path(tmp)
             patches = root / 'patches'; patches.mkdir()
@@ -28,7 +28,7 @@ class PatchLedger(unittest.TestCase):
 
             first = make_patch('0001.patch', 'original', 'intermediate')
             make_patch('0002.patch', 'intermediate', 'final')
-            script = 'set -e\nKV=7.2.8\n' + loop.replace('/work/patches', str(patches))
+            script = 'set -e\nKV=7.2.8\nPORT="$PWD"\n' + loop
             def run():
                 return subprocess.run(['bash', '-c', script], cwd=root, capture_output=True, text=True)
             for _ in range(2):

@@ -350,3 +350,55 @@
 3. C（26 个）：逐个三方合并，基线用 29061dc8；“双方改”且冲突数为 0 的文件可先试 `git merge-file`。
 4. F（9 个）：涉及启动、USB Type-C、modem、充电，先由熟悉硬件的人确认两侧语义，再决定保留两套实现还是统一。
 5. E（15 个）：文档与测试说明不强求单份，按平台目录组织并去重共同段。
+
+## 6. 处理进度
+
+### 6.1 删除方式（2026-11-30 决定）
+
+完全相同的约 2068 个 Pro 副本不在阶段 B 删除。Pro 的构建、测试和安装脚本在几百处直接按 `platforms/u30pro/…` 路径读取它们，现在改路径的话，阶段 C 合并构建入口时还要再改一遍；改用符号链接则会让 Windows 检出变成一行路径的小文本文件。所以阶段 B 只做调和：让两份内容变成同一份，并且两棵树各自的测试都能通过。阶段 C 改为从仓库根目录构建时，再统一删除所有相同副本。
+
+### 6.2 第一批：dikeckaan 快照移出主树
+
+`a2bb525a` 删除 `upstream/dikeckaan/`（1891 个文件），内容保留在标签 `reference/dikeckaan-snapshot`（`5b1b84e4`）。唯一用到快照的 DVFS 测试改为核对记录下来的 7 个文件哈希。删除前后根目录 1490 个测试、安装器 831 个测试的失败集合相同。
+
+### 6.3 第二批：测试文件的交叉运行（事实）
+
+以 `a2bb525a` 为准，74 个两边不同的 `tests/` 文件做了互换：把 Pro 的版本放进根目录树，把根目录的版本放进 Pro 树，各跑完整测试，与未互换时的失败集合比较。
+
+| 运行方式 | 根目录树放入 Pro 版本 | Pro 树放入根目录版本 |
+|---|---|---|
+| 普通运行 | 新增 83 个失败，分布在 36 个测试模块 | 新增 94 个失败，分布在 24 个测试模块 |
+| 扩展运行（见 6.5） | 失败由 11+10 增至 66+51（失败+错误） | 失败由 54+13 增至 100+76 |
+
+结论：大多数测试差异是跟着各自代码走的，不能单独把测试改成一份，要和被测代码按功能一起调和。只看普通运行时，`test_charge_control`、`test_registration_ucode` 看起来可以直接合并；扩展运行真正执行 ucode 后，它们在对方树里失败，原先只是被跳过。两边一份完全包含另一份、放到对方树里也不出新失败的，只剩 10 个文件：`u30air_bc12.py` 随 6.4 同步；`test_modemd.py` 在根目录这次的镜像里因缺 `socket` 模块被跳过，在 Pro 基线里又有 ubusd 超时（见 6.5），这次的比较不可信；其余 8 个是不在 unittest 里的手动辅助脚本（浏览器、chroot、容器内运行），需要 Node.js/playwright 或单独运行，留到对应功能一起处理。
+
+文档差异同理：两边多出的段落各自描述本树的代码（例如 Pro 的 `PRODUCT-FORM.zh-CN.md` 写“MU300 共用入口同步该修复”，指的是 Pro 树里那份共享代码）。直接合并会让另一棵树的文档说错事实，所以文档留到阶段 C 按平台重写。`AGENTS.md`、`README.md`、`.gitignore`、`.gitattributes` 是两棵树各自的规则，同样留到阶段 C。两份 `tools/build-release.py`、`tools/build-layout.json`、`tests/test_build_release.py` 是两套构建驱动，属于阶段 C。
+
+### 6.4 第二批：同步 Pro 树里的 UMS9620 专用文件
+
+Pro 树里的 `upstream/` 是继承来的 UMS9620 主线内核与模块源码。事实：`tools/u30pro-package.py`、`tools/u30pro-build-all.py`、`tools/build-release.py` 不读 `upstream/`；Pro 发布检查（`tools/test-u30pro-native.sh`、`tools/test-u30pro-root.py`、`tests/u30pro_boot_adapter.py`）也不读。读它的只有 Pro 的旧脚本（`tools/build-openwrt-tf-magisk.sh`、`tools/make-release.sh`、`openwrt/build-rootfs.sh`，Pro 构建不调用）、不会运行的嵌套工作流 `platforms/u30pro/.github/` 和下面这些测试。
+
+因此把以下 35 个文件改成与根目录逐字节相同，两边镜像都不受影响，根目录树不变：
+
+- `upstream/` 下 28 个：`Dockerfile`、`README.md`、`build-modules.sh`、`build.sh`、`mu300-mainline.config`，`modules/sprd_modem/sipa_v3/` 的 5 个、`modules/sprd_modem/sipc/smsg.c`，`modules/sprd_wlan_combo/` 的 9 个，`modules/wcn_bsp/` 的 3 个，`port/` 的 5 个（LED、USB PHY、BC1.2、TCPM 驱动和 `install.py`）。其中 `smsg.c`、`cfg80211.c`、`common.h`、`sc2355/init.c` 是分类之后才变成不同的（R0 的修复只进了根目录）。
+- 读这些源码的测试 7 个：`test_sipa_tx_retry.py`、`test_sipa_worker_lifecycle.py`、`test_wcn_recovery.py`、`test_kernel_patch_reuse.py`、`fixtures/sipa_completion.c`，以及要求传入已准备内核源码的手动脚本 `u30air_bc12.py`、`bq256xx_stock_cv.py`（bq256xx 是 U30 Air 的充电芯片，补丁在 `upstream/patches/`，Pro 内核不带它）。
+
+`tests/fixtures/sipa_receive_buffers.c` 不同步：Pro 的 `u30pro_sipa_buffers.py` 用它套 UMS9632 原生 sipa 代码，是 Pro 自己在用的文件。
+
+验证（离线）：Pro 树扩展运行 1615 个测试，与未改时相比没有新失败（未改时多出的 `test_cpu_thermal`、`test_cpu_voltage` 两个错误是并发运行下的时序波动）。同步的 4 个 unittest 模块逐个确认真正执行：10 个用例通过，0 个跳过，`test_wcn_recovery` 比原来多 1 个用例。`u30air_bc12.py`、`bq256xx_stock_cv.py` 需要已准备的 UMS9620 内核源码，没有运行。这一批没有构建镜像；下一次构建时用镜像逐文件比对确认两边镜像不变。
+
+调和后，两边不同的文件从 210 个减到 175 个。
+
+### 6.5 测试环境说明
+
+在 WSL 构建机上直接运行 `python3 -m unittest discover`，大部分运行时测试会跳过：根目录 242 个、Pro 271 个。原因是主机上没有 OpenWrt 的 `ucode`、`ubus`、`uci`、`jsonfilter`，没有 Node.js 和 playwright，测试需要的镜像环境变量也没设。所以普通运行的失败集合比较，对 ucode 与 LuCI 代码没有说服力。
+
+扩展运行用 podman 和 qemu 执行 ARM64 OpenWrt 镜像里的这些程序，并设置 `MU300_TEST_UCODE`、`MU300_TEST_UBUSD`、`MU300_TEST_UBUS`、`MU300_TEST_RUNTIME_IMAGE`、`MU300_TEST_OPENWRT_IMAGE`、`MU300_CHARGE_TEST_IMAGE`、`MU300_WRT_IMAGE`、`MU300_WIFI_TEST_IMAGE`、`MU300_ROUTE_TEST_IMAGE`、`MU300_TEST_BUSYBOX`。跳过数降到根目录 128 个、Pro 71 个。
+
+扩展运行本身还有基线失败，已知原因（事实）：
+
+- 根目录这次用的 `mu300-openwrt-base:25.12.6` 不带 ucode 的 `socket` 模块（真实 mu300 镜像带），以后两棵树都改用带 `socket` 且不含本项目 overlay 的 `u30pro-rootfs:25.12.6`。
+- 五个运行同时进行时，qemu 里的 ubusd 启动超过测试的等待时间，Pro 的 `test_modemd` 有 23 个用例因此失败；几个按时间判断的用例同理。
+- Node.js 没有装，LuCI JS 用例仍跳过。
+
+比较只在相同环境、相同并发下的两次运行之间做。

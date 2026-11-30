@@ -51,14 +51,16 @@ static void sipa_eth_flowctrl_handler(void *priv, int flowctrl)
 	struct net_device *dev = sipa_eth->netdev;
 	unsigned long flags;
 
+	/* Share the same lock as TX's final RM-state check and stop. The
+	 * queue-stopped test must be inside it, or an early grant can miss stop. */
+	spin_lock_irqsave(&queue_lock, flags);
 	if (flowctrl) {
 		netif_stop_queue(dev);
 	} else if (netif_queue_stopped(dev)) {
-		spin_lock_irqsave(&queue_lock, flags);
 		netif_wake_queue(dev);
-		spin_unlock_irqrestore(&queue_lock, flags);
 		pr_info("wakeup queue on dev %s\n", dev->name);
 	}
+	spin_unlock_irqrestore(&queue_lock, flags);
 }
 
 static void sipa_eth_notify_cb(void *priv, enum sipa_evt_type evt,
@@ -109,6 +111,15 @@ static netdev_tx_t sipa_eth_start_xmit(struct sk_buff *skb,
 		return NETDEV_TX_OK;
 	}
 
+	/* Do this before taking pointers to transport checksum fields: expanding
+	 * a cloned/short head can relocate the packet's data. */
+	if (skb->mac_header == skb->network_header &&
+	    unlikely(skb_cow_head(skb, ETH_HLEN))) {
+		stats->tx_dropped++;
+		dev_kfree_skb_any(skb);
+		return NETDEV_TX_OK;
+	}
+
 	netid = pdata->netid;
 	len = skb->len;
 
@@ -153,8 +164,13 @@ static netdev_tx_t sipa_eth_start_xmit(struct sk_buff *skb,
 			skb_pull_inline(skb, ETH_HLEN);
 		if (csum)
 			*csum = saved_csum;
-		pr_err("fail to send, ret %d\n", ret);
-		stats->tx_errors++;
+		if (ret != -EAGAIN && ret != -EINPROGRESS) {
+			pr_err_ratelimited("fail to send, ret %d\n", ret);
+			stats->tx_errors++;
+			stats->tx_dropped++;
+			dev_kfree_skb_any(skb);
+			return NETDEV_TX_OK;
+		}
 		spin_lock_irqsave(&queue_lock, flags);
 		if (sipa_nic_check_flow_ctrl(sipa_eth->nic_id)) {
 			netif_stop_queue(dev);

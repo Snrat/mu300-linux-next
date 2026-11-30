@@ -5,14 +5,22 @@
 #include <stddef.h>
 #include <errno.h>
 #include <pthread.h>
+#include <string.h>
 typedef uint32_t u32;
 typedef uint64_t u64;
 typedef uintptr_t dma_addr_t;
 #define DMA_TO_DEVICE 1
+#define READ_ONCE(x) (x)
+#define WRITE_ONCE(x,v) ((x)=(v))
+#define SIPA_LEAVE_FLOWCTRL 1
+struct skb_shared_info { void *frag_list; unsigned nr_frags; int dataref; };
+static struct skb_shared_info shared_info;
+#define skb_shinfo(s) (&shared_info)
 #define NIC_REQUEUE_SKB 1
 #define dev_err(...) ((void)0)
 #define dev_dbg(...) ((void)0)
 #define atomic_add(n,p) (*(p)+=(n))
+#define atomic_read(p) (*(p))
 #define spin_lock_irqsave(lock,flags) ((flags)=0,assert(pthread_mutex_lock(lock)==0))
 #define spin_unlock_irqrestore(lock,flags) assert(pthread_mutex_unlock(lock)==0)
 struct list_head { struct list_head *next,*prev; };
@@ -27,8 +35,8 @@ static void list_add_tail(struct list_head *p,struct list_head *h) { p->next=h;p
 struct sk_buff { unsigned len;bool freed,mapped,requeued; };
 struct sipa_skb_dma_addr_pair { struct list_head list;dma_addr_t dma_addr;struct sk_buff *skb;bool need_unmap; };
 struct sipa_node_desc_tag { dma_addr_t address;unsigned err_code,flow_ctrl,net_id,dst; };
-struct sipa_endpoint { struct { int idx; } send_fifo; };
-struct sipa_skb_sender { void *dev;pthread_mutex_t send_lock;struct list_head sending_list,pair_free_list;struct sipa_endpoint *ep;int left_cnt; };
+struct sipa_endpoint { struct { int idx; struct { int fifo_depth; } rx_fifo; } send_fifo; };
+struct sipa_skb_sender { void *dev;pthread_mutex_t send_lock;struct list_head sending_list,pair_free_list;struct sipa_endpoint *ep;int left_cnt; bool free_notify_net; };
 struct sipa_plat_drv_cfg { struct sipa_skb_sender *sender; };
 static struct sipa_plat_drv_cfg ipa;
 static struct sk_buff skbs[4];
@@ -43,8 +51,8 @@ static void dma_unmap_single(void *d,dma_addr_t addr,unsigned len,int dir) {
     unsigned i=addr/64-1;assert(i<4 && dir==DMA_TO_DEVICE && skbs[i].mapped);skbs[i].mapped=false;++unmaps;
 }
 static void dev_kfree_skb_any(struct sk_buff *s) { assert(!s->freed && !s->mapped);s->freed=true;++frees; }
-static void sipa_inform_evt_to_nics(struct sipa_skb_sender *sender,int evt,unsigned netid,unsigned dst,void *data) {
-    assert_unlocked();struct sk_buff *s=data;assert(!s->freed && !s->mapped);s->requeued=true;++requeues;
+static void sipa_inform_evt_to_nics(struct sipa_skb_sender *sender,int evt) {
+    assert_unlocked();sender->free_notify_net=false;
 }
 static void sipa_hal_cmn_fifo_get_filled_depth(void *d,int id,void *rx,u32 *num) { *num=total-rd; }
 static void sipa_hal_sync_node_from_tx_fifo(void *d,int id,unsigned n) {
@@ -93,7 +101,13 @@ int main(int argc,char **argv) {
     if(test==2){nodes[3]=nodes[2];nodes[2]=nodes[1];nodes[1].address=0xdead;total=4;}
     if(test==3)nodes[0].address=0xdead;
     if(test==4)fault=1;
-    if(test==5)nodes[0].flow_ctrl=1;
+    if(test==9)nodes[0].err_code=1;
+    if(test==10){nodes[3]=nodes[2];nodes[2]=nodes[1];nodes[1].address=0;total=4;}
+    if(test==11) {
+        fault=0;sipa_free_sent_items();
+        assert(!rd && !sender.left_cnt && !unmaps && !frees);
+        fault=-1;
+    }
     if(test==6){total=1;nodes[0].address=0xdead;}
     if(test==7){nodes[0].address=0xdead;nodes[1].address=128;}
     sipa_free_sent_items();
@@ -104,7 +118,7 @@ int main(int argc,char **argv) {
     assert(frees+requeues==released && unmaps==released-(test==5?1:0));
     if(test==7)assert(!skbs[0].freed && skbs[0].mapped && !list_empty(&sender.sending_list));
     else assert(list_empty(&sender.sending_list));
-    if(test==5)assert(requeues==1 && skbs[0].requeued && !skbs[0].freed);
+    if(test==5)assert(!requeues && skbs[0].freed);
     unsigned old_syncs=syncs;sipa_free_sent_items();assert(syncs==old_syncs);
     pthread_mutex_destroy(&sender.send_lock);return 0;
 }

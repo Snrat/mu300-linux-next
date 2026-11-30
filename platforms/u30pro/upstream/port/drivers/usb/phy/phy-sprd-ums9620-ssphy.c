@@ -11,6 +11,7 @@
 #include <linux/err.h>
 #include <linux/extcon.h>
 #include <linux/io.h>
+#include <linux/iopoll.h>
 #include <linux/kernel.h>
 #include <linux/mfd/syscon.h>
 #include <linux/module.h>
@@ -24,11 +25,41 @@
 #include <linux/slab.h>
 #include <linux/usb/otg.h>
 #include <linux/usb/phy.h>
+#include <linux/usb/ums9620-ssphy.h>
 #include <linux/workqueue.h>
 #include <dt-bindings/soc/sprd,qogirn6pro-mask.h>
 #include <dt-bindings/soc/sprd,qogirn6pro-regs.h>
 
+/* Manual diagnostic selector, not an attach detector. Changing it only stages
+ * a request; the existing DWC3 role worker must stop the link before applying
+ * it. -1 preserves the stock AON source. Never alter CC or VBUS here.
+ */
+static int tca_flip_override = -1;
+
+static int sprd_ssphy_set_flip_override(const char *value,
+				      const struct kernel_param *param)
+{
+	int selected, ret = kstrtoint(value, 0, &selected);
+
+	if (ret)
+		return ret;
+	if (selected < -1 || selected > 1)
+		return -EINVAL;
+	WRITE_ONCE(*(int *)param->arg, selected);
+	return 0;
+}
+
+static const struct kernel_param_ops sprd_ssphy_flip_ops = {
+	.set = sprd_ssphy_set_flip_override,
+	.get = param_get_int,
+};
+module_param_cb(tca_flip_override, &sprd_ssphy_flip_ops, &tca_flip_override, 0600);
+MODULE_PARM_DESC(tca_flip_override,
+	"Diagnostic only: -1=AON, 0=flip bit clear, 1=flip bit set; reapply the existing USB role to commit safely");
+
 struct sprd_ssphy {
+	bool orientation_error;
+	bool role_sync_pending;
 	struct device		*dev;
 	struct usb_phy		phy;
 	void __iomem		*base;
@@ -155,6 +186,33 @@ static int sc27xx_dpdm_switch_to_phy(struct regmap *regmap, bool enable)
 }
 
 static void sprd_ssphy_bc12_role(struct sprd_ssphy *phy);
+static int sprd_ssphy_notify_connect(struct usb_phy *x, enum usb_device_speed speed);
+static int sprd_ssphy_notify_disconnect(struct usb_phy *x, enum usb_device_speed speed);
+
+static int sprd_ssphy_restore_data_state(struct sprd_ssphy *phy)
+{
+	enum usb_charger_type type;
+	int ret = 0;
+
+	if (!phy->bc12_enabled)
+		return 0;
+	mutex_lock(&phy->dpdm_lock);
+	/* The detector can finish before PHY init, when notify_* has no live
+	 * registers to update. Apply its current decision before returning the
+	 * initialized PHY to DWC3; do not let init unconditionally reopen data.
+	 * Host + external sink power remains independent of charger detection.
+	 */
+	if (!phy->is_host) {
+		type = READ_ONCE(phy->phy.chg_type);
+		if (READ_ONCE(phy->vbus_present) &&
+		    (type == SDP_TYPE || type == CDP_TYPE))
+			ret = sprd_ssphy_notify_connect(&phy->phy, USB_SPEED_UNKNOWN);
+		else
+			ret = sprd_ssphy_notify_disconnect(&phy->phy, USB_SPEED_UNKNOWN);
+	}
+	mutex_unlock(&phy->dpdm_lock);
+	return ret;
+}
 
 
 static inline void sprd_ssphy_reset_core(struct sprd_ssphy *phy)
@@ -200,6 +258,44 @@ static inline void sprd_ssphy_reset_core(struct sprd_ssphy *phy)
 }
 
 
+#include "ums9620-tca.h"
+
+bool ums9620_ssphy_orientation_changed(struct usb_phy *x)
+{
+	struct sprd_ssphy *phy = container_of(x, struct sprd_ssphy, phy);
+	u32 boot, flip, gcfg, direction, status, role;
+
+	if (!atomic_read(&phy->inited))
+		return false;
+	if (regmap_read(phy->aon_apb, REG_AON_APB_BOOT_MODE, &boot))
+		return false;
+	flip = sprd_ssphy_tca_flip(boot);
+	gcfg = readl(phy->base + 0x10);
+	direction = readl(phy->base +
+		((gcfg & UMS9620_TCA_OP_MODE_MASK) == UMS9620_TCA_OP_MODE_SYSTEM ?
+		 0x18 : 0x14));
+	status = readl(phy->base + 0x34);
+	role = phy->is_host ? 0 : UMS9620_TCA_DEVICE_ROLE;
+	return phy->orientation_error || phy->role_sync_pending ||
+		(gcfg & UMS9620_TCA_DEVICE_ROLE) != role ||
+		(direction & (BIT(3) | BIT(2))) != flip ||
+		(status & (BIT(3) | BIT(2))) != flip;
+}
+EXPORT_SYMBOL_GPL(ums9620_ssphy_orientation_changed);
+
+bool ums9620_ssphy_is_initialized(struct usb_phy *x)
+{
+	struct sprd_ssphy *phy = container_of(x, struct sprd_ssphy, phy);
+
+	/* Core/PHY lifecycle is independent of BC1.2 and battery presence.
+	 * DWC3 also needs this state after a failed role preparation: a cleared
+	 * current_dr_role alone cannot distinguish an active core from one whose
+	 * clocks and PHY have already been stopped.
+	 */
+	return atomic_read(&phy->inited);
+}
+EXPORT_SYMBOL_GPL(ums9620_ssphy_is_initialized);
+
 static int sprd_ssphy_set_vbus(struct usb_phy *x, int on)
 {
 	struct sprd_ssphy *phy = container_of(x, struct sprd_ssphy, phy);
@@ -236,6 +332,21 @@ static int sprd_ssphy_set_vbus(struct usb_phy *x, int on)
 		ret |= regmap_update_bits(phy->ana_g0l,
 			REG_ANLG_PHY_G0L_ANALOG_USB20_USB20_UTMI_CTL1,
 			msk, reg);
+		/* BC1.2/detach may have invalidated both PHY inputs while we were
+		 * a device. The stock host resume reruns phy_init(), restoring them.
+		 * Mainline keeps the PHY initialized across DR swaps, so restore the
+		 * data-path inputs here before xHCI starts (also for host + sink).
+		 * These are internal valid signals, not the external VBUS regulator.
+		 */
+		ret |= regmap_update_bits(phy->aon_apb, REG_AON_APB_OTG_PHY_TEST,
+				MASK_AON_APB_OTG_VBUS_VALID_PHYREG,
+				MASK_AON_APB_OTG_VBUS_VALID_PHYREG);
+		ret |= regmap_update_bits(phy->aon_apb, REG_AON_APB_USB31DPCOMBPHY_CTRL,
+				MASK_AON_APB_SYS_VBUSVALID, MASK_AON_APB_SYS_VBUSVALID);
+		ret |= regmap_update_bits(phy->ana_g0l,
+				REG_ANLG_PHY_G0L_ANALOG_USB20_USB20_UTMI_CTL1,
+				BIT_ANLG_PHY_G0L_ANALOG_USB20_USB20_VBUSVLDEXT,
+				BIT_ANLG_PHY_G0L_ANALOG_USB20_USB20_VBUSVLDEXT);
 		phy->is_host = true;
 	} else {
 		regmap_write(phy->ana_g0l, REG_ANLG_PHY_G0L_ANALOG_USB20_USB20_TRIMMING,
@@ -266,11 +377,24 @@ static int sprd_ssphy_set_vbus(struct usb_phy *x, int on)
 		}
 		phy->is_host = false;
 	}
+	/* A role update can precede init. Preserve that transition until the
+	 * live mux has been synchronized; phy_init setting matching register
+	 * values is not evidence that the old data-role handoff took place.
+	 */
+	phy->role_sync_pending |= was_host != phy->is_host;
 
 	if (phy->bc12_enabled) {
 		if (was_host != phy->is_host)
 			sprd_ssphy_bc12_role(phy);
 		mutex_unlock(&phy->dpdm_lock);
+	}
+	/* DWC3 has stopped the previous link. Synchronize PHY data role and
+	 * direction before the next link starts; never change VBUS policy here.
+	 */
+	if (!ret && atomic_read(&phy->inited)) {
+		ret = sprd_ssphy_sync_orientation(phy, phy->role_sync_pending);
+		if (!ret)
+			phy->role_sync_pending = false;
 	}
 	return ret;
 }
@@ -319,6 +443,7 @@ static int sprd_ssphy_init(struct usb_phy *x)
 	u32	reg, msk;
 	int	ret = 0;
 	int timeout;
+	bool sram_ready = false, tca_ready = false;
 
 	if (atomic_read(&phy->inited)) {
 		dev_info(x->dev, "%s is already inited!\n", __func__);
@@ -417,6 +542,7 @@ static int sprd_ssphy_init(struct usb_phy *x)
 	while (1) {
 		ret |= regmap_read(phy->ipa_usb31_dp, PHY_SRAM_INIT_CHECK_DONE, &reg);
 		if ((reg & BIT(2)) == BIT(2)) {
+			sram_ready = true;
 			break;
 		} else {
 			msleep(1);
@@ -477,7 +603,7 @@ static int sprd_ssphy_init(struct usb_phy *x)
 	/* remove usbonly,add combophy for dp/usb */
 	ret |= regmap_read(phy->aon_apb, REG_AON_APB_BOOT_MODE, &reg);
 	msk = readl_relaxed(phy->base + 0x14);
-	if ((reg & BIT(10))) {
+	if (!sprd_ssphy_tca_flip(reg)) {
 		msk &= ~(BIT(2) | BIT(3));
 		msk |= BIT(0) | BIT(1) | BIT(4);
 	} else {
@@ -487,7 +613,7 @@ static int sprd_ssphy_init(struct usb_phy *x)
 	writel_relaxed(msk, phy->base + 0x14);
 
 	msk = readl_relaxed(phy->base + 0x18);
-	if (reg & BIT(10))
+	if (!sprd_ssphy_tca_flip(reg))
 		msk &= ~BIT(2);
 	else
 		msk |= BIT(2);
@@ -499,6 +625,7 @@ static int sprd_ssphy_init(struct usb_phy *x)
 	while (1) {
 		reg = readl_relaxed(phy->base + 0x08);
 		if ((reg & BIT(0)) == BIT(0) || (reg & BIT(1)) == BIT(1)) {
+			tca_ready = (reg & BIT(0)) && !(reg & BIT(1));
 			msk = 0xffff;
 			writel_relaxed(msk, phy->base + 0x08);
 			break;
@@ -520,6 +647,12 @@ static int sprd_ssphy_init(struct usb_phy *x)
 	}
 
 	atomic_set(&phy->inited, 1);
+	/* Only a completed SRAM init and an ACK (not a TCA timeout event)
+	 * establish a fresh handoff. Failed init retains the pending state.
+	 */
+	if (!ret && sram_ready && tca_ready)
+		ret = sprd_ssphy_finish_tca_init(phy);
+	ret |= sprd_ssphy_restore_data_state(phy);
 
 	return ret;
 }

@@ -1626,7 +1626,9 @@ int sc2355_open_fw(struct sprd_priv *priv, struct sprd_vif *vif, u8 *mac_addr)
 {
 	struct sprd_msg *msg;
 	struct cmd_open *p;
+	struct sprd_ieee80211_regdomain *rd;
 	u16 rlen = 1;
+	int ret;
 
 	msg = get_cmdbuf(priv, vif, sizeof(*p), CMD_OPEN);
 	if (!msg)
@@ -1644,7 +1646,24 @@ int sc2355_open_fw(struct sprd_priv *priv, struct sprd_vif *vif, u8 *mac_addr)
 		wfa_cap = 0;
 	}
 
-	return send_cmd_recv_rsp(priv, msg, &vif->ctx_id, &rlen);
+	ret = send_cmd_recv_rsp(priv, msg, &vif->ctx_id, &rlen);
+	if (ret)
+		return ret;
+
+	/* MU300: a PCIe power-on starts the firmware without a regulatory domain;
+	 * give it the one cfg80211 already applied (kept by sc2355_reg_notify).
+	 */
+	if (priv->hif.hw_type == SPRD_HW_SC2355_PCIE && priv->last_regdom) {
+		rd = (struct sprd_ieee80211_regdomain *)priv->last_regdom;
+		if (sc2355_set_regdom(priv, priv->last_regdom, priv->last_regdom_len))
+			wiphy_err(priv->wiphy, "%s: regulatory domain %c%c not restored\n",
+				  __func__, rd->alpha2[0], rd->alpha2[1]);
+		else
+			wiphy_info(priv->wiphy, "%s: regulatory domain %c%c restored\n",
+				   __func__, rd->alpha2[0], rd->alpha2[1]);
+	}
+
+	return 0;
 }
 
 int sc2355_close_fw(struct sprd_priv *priv, struct sprd_vif *vif)
@@ -3212,12 +3231,6 @@ bool sc2355_do_delay_work(struct sprd_work *work)
 			sc2355_add_to_free_list(vif->priv,
 					(struct list_head *)work->data,
 					work->len);
-		break;
-	case SPRD_PCIE_TX_FREE_BUF:
-		memcpy((unsigned char *)&data, work->data,
-		       sizeof(unsigned char *));
-		sc2355_tx_free_pcie_data(data);
-		sc2355_free_data(data, work->len);
 		break;
 	case SPRD_CMD_TX_DATA:
 		sprd_send_data2cmd(vif->priv, vif, work->data, work->len);

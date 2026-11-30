@@ -38,6 +38,7 @@ struct sc27xx_pd {
 	struct regulator *vbus;
 	struct power_supply *charger;
 	struct mutex lock;
+	struct mutex role_lock;
 	struct delayed_work cc_work;
 	struct notifier_block vbus_nb;
 	struct extcon_dev *vbus_extcon;
@@ -45,8 +46,9 @@ struct sc27xx_pd {
 	u32 base, typec_base, rc_cal, delta_cal, ref_cal;
 	int irq, cc_irq;
 	enum typec_role power_role;
+	enum usb_role negotiated_role, data_override;
 	bool attached, pd_capable;
-	bool vbus_on, tx_pending, stopping, irqs_enabled;
+	bool vbus_on, tx_pending, tx_sop, rx_enabled, stopping, irqs_enabled;
 };
 
 #include "sc27xx-ump9620-calibration.h"
@@ -204,12 +206,15 @@ static int sc27xx_set_current_limit(struct tcpc_dev *tcpc, u32 ma, u32 mv)
 	return power_supply_set_property(pd->charger, POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT, &value);
 }
 
+#include "sc27xx-ump9620-role.h"
+
 static int sc27xx_set_roles(struct tcpc_dev *tcpc, bool attached,
 			  enum typec_role power, enum typec_data_role data)
 {
 	struct sc27xx_pd *pd = to_pd(tcpc);
 	enum usb_role usb = !attached ? USB_ROLE_DEVICE :
 		data == TYPEC_HOST ? USB_ROLE_HOST : USB_ROLE_DEVICE;
+	enum usb_role applied;
 	int ret;
 
 	ret = pd_update(pd, SC27XX_PD_CFG0, SC27XX_PD_SRC_SINK_MODE,
@@ -217,10 +222,10 @@ static int sc27xx_set_roles(struct tcpc_dev *tcpc, bool attached,
 	if (ret)
 		return ret;
 	/* A PD data-role swap must never implicitly enable the charger's boost. */
-	ret = usb_role_switch_set_role(pd->role_sw, usb);
+	ret = sc27xx_apply_data_role(pd, usb, &applied);
 	if (!ret)
 		dev_info(pd->dev, "%s: USB %s, power %s\n", attached ? "attached" : "detached",
-			 usb_role_string(usb), power == TYPEC_SOURCE ? "source" : "sink");
+			 usb_role_string(applied), power == TYPEC_SOURCE ? "source" : "sink");
 	if (!ret) {
 		pd->attached = attached;
 		pd->power_role = power;
@@ -230,17 +235,65 @@ static int sc27xx_set_roles(struct tcpc_dev *tcpc, bool attached,
 	return ret;
 }
 
+/* Caller holds pd->lock. Match the stock reset order; these are strobes. */
+static int sc27xx_reset_fifos(struct sc27xx_pd *pd, bool clear_tx_id)
+{
+	int ret;
+
+	ret = regmap_write_bits(pd->regmap, pd->base + SC27XX_PD_CTRL,
+		SC27XX_PD_RX_FLASH, SC27XX_PD_RX_FLASH);
+	if (ret)
+		return ret;
+	ret = regmap_write_bits(pd->regmap, pd->base + SC27XX_PD_CTRL,
+		SC27XX_PD_TX_FLASH, SC27XX_PD_TX_FLASH);
+	if (ret)
+		return ret;
+	ret = regmap_write_bits(pd->regmap, pd->base + SC27XX_PD_CTRL,
+		SC27XX_PD_RX_ID_CLR, SC27XX_PD_RX_ID_CLR);
+	if (ret || !clear_tx_id)
+		return ret;
+	return pd_update(pd, SC27XX_PD_MESG_ID_CFG, SC27XX_PD_MESS_ID_MASK, 0);
+}
+
 static int sc27xx_set_rx(struct tcpc_dev *tcpc, bool on)
 {
 	struct sc27xx_pd *pd = to_pd(tcpc);
 	int ret;
 
-	ret = pd_update(pd, SC27XX_PD_CFG1, SC27XX_PD_EN_SOP_RX | SC27XX_PD_RX_AUTO_GOOD_CRC,
-		on ? SC27XX_PD_EN_SOP_RX | SC27XX_PD_RX_AUTO_GOOD_CRC : 0);
+	mutex_lock(&pd->lock);
+	pd->rx_enabled = false;
+	/* Stop the producer before clearing old frames. Disabling only CTL_EN
+	 * leaves a pending PKG_RV interrupt able to queue a stale PD message.
+	 */
+	ret = pd_update(pd, SC27XX_INT_EN, SC27XX_PD_PKG_RV_FLAG, 0);
 	if (ret)
-		return ret;
-	return pd_update(pd, SC27XX_PD_CFG0, SC27XX_PD_CTL_EN | SC27XX_PD_EN_SOP,
-		on ? SC27XX_PD_CTL_EN | SC27XX_PD_EN_SOP : 0);
+		goto out;
+	ret = pd_update(pd, SC27XX_PD_CFG0, SC27XX_PD_CTL_EN | SC27XX_PD_EN_SOP, 0);
+	if (ret)
+		goto out;
+	ret = pd_update(pd, SC27XX_PD_CFG1, SC27XX_PD_EN_SOP_RX | SC27XX_PD_RX_AUTO_GOOD_CRC, 0);
+	if (ret)
+		goto out;
+	ret = sc27xx_reset_fifos(pd, false);
+	if (ret)
+		goto out;
+	pd->tx_pending = false;
+	if (!on)
+		goto out;
+	ret = pd_update(pd, SC27XX_PD_CFG1, SC27XX_PD_EN_SOP_RX | SC27XX_PD_RX_AUTO_GOOD_CRC,
+		SC27XX_PD_EN_SOP_RX | SC27XX_PD_RX_AUTO_GOOD_CRC);
+	if (ret)
+		goto out;
+	ret = pd_update(pd, SC27XX_PD_CFG0, SC27XX_PD_CTL_EN | SC27XX_PD_EN_SOP,
+		SC27XX_PD_CTL_EN | SC27XX_PD_EN_SOP);
+	if (ret)
+		goto out;
+	ret = pd_update(pd, SC27XX_INT_EN, SC27XX_PD_PKG_RV_FLAG, SC27XX_PD_PKG_RV_FLAG);
+	if (!ret)
+		pd->rx_enabled = true;
+out:
+	mutex_unlock(&pd->lock);
+	return ret;
 }
 
 static int sc27xx_transmit(struct tcpc_dev *tcpc, enum tcpm_transmit_type type,
@@ -263,6 +316,21 @@ static int sc27xx_transmit(struct tcpc_dev *tcpc, enum tcpm_transmit_type type,
 	if (ret)
 		goto out;
 	if (type == TCPC_TX_HARD_RESET) {
+		/* A hard reset has no GoodCRC exchange. Stop ordinary RX now,
+		 * before TCPM waits for TX completion, so old SourceCaps cannot
+		 * queue another recovery halfway through this reset.
+		 */
+		pd->rx_enabled = false;
+		ret = pd_update(pd, SC27XX_INT_EN, SC27XX_PD_PKG_RV_FLAG, 0);
+		if (ret)
+			goto out;
+		ret = pd_update(pd, SC27XX_PD_CFG1,
+			SC27XX_PD_EN_SOP_RX | SC27XX_PD_RX_AUTO_GOOD_CRC, 0);
+		if (ret)
+			goto out;
+		ret = sc27xx_reset_fifos(pd, true);
+		if (ret)
+			goto out;
 		ret = regmap_write_bits(pd->regmap, pd->base + SC27XX_PD_CTRL,
 			SC27XX_PD_HARD_RESET, SC27XX_PD_HARD_RESET);
 		goto pending;
@@ -278,8 +346,10 @@ static int sc27xx_transmit(struct tcpc_dev *tcpc, enum tcpm_transmit_type type,
 		ret = regmap_write_bits(pd->regmap, pd->base + SC27XX_PD_CTRL,
 			SC27XX_PD_TX_START, SC27XX_PD_TX_START);
 pending:
-	if (!ret)
+	if (!ret) {
+		pd->tx_sop = type == TCPC_TX_SOP;
 		pd->tx_pending = true;
+	}
 out:
 	mutex_unlock(&pd->lock);
 	return ret;
@@ -289,6 +359,16 @@ static void sc27xx_complete_tx(struct sc27xx_pd *pd, enum tcpm_transmit_status s
 {
 	/* The same packet may produce TX_OK and an explicit GoodCRC reception. */
 	if (pd->tx_pending) {
+		/* With automatic GoodCRC reception, TX_OK can be the only ACK
+		 * notification. Match the stock first-GoodCRC Type-C handoff here
+		 * for either IRQ path. A hard reset is not an acknowledged SOP.
+		 */
+		if (status == TCPC_TX_SUCCESS && pd->tx_sop &&
+		    cc_update(pd, SC27XX_TYPEC_PD_CFG, SC27XX_TYPEC_PD_CONSTRACT,
+			      SC27XX_TYPEC_PD_CONSTRACT)) {
+			dev_warn_ratelimited(pd->dev, "PD communication handoff failed\n");
+			status = TCPC_TX_FAILED;
+		}
 		pd->tx_pending = false;
 		tcpm_pd_transmit_complete(pd->port, status);
 	}
@@ -337,8 +417,6 @@ static int sc27xx_receive(struct sc27xx_pd *pd)
 			"PD invalid source capabilities: header %#x, FIFO %#x, first PDO %#x\n",
 			le16_to_cpu(msg.header), rx_status, le32_to_cpu(msg.payload[0]));
 	if (!count && pd_header_type_le(msg.header) == PD_CTRL_GOOD_CRC) {
-		cc_update(pd, SC27XX_TYPEC_PD_CFG, SC27XX_TYPEC_PD_CONSTRACT,
-			SC27XX_TYPEC_PD_CONSTRACT);
 		sc27xx_complete_tx(pd, TCPC_TX_SUCCESS);
 	} else {
 		tcpm_pd_receive(pd->port, &msg, TCPC_TX_SOP);
@@ -359,16 +437,15 @@ static irqreturn_t sc27xx_pd_irq(int irq, void *data)
 	regmap_write(pd->regmap, pd->base + SC27XX_INT_CLR, flags & SC27XX_INT_CLR_MASK);
 	if (flags & SC27XX_PD_HARD_RST_FLAG) {
 		pd->tx_pending = false;
-		regmap_write_bits(pd->regmap, pd->base + SC27XX_PD_CTRL,
-			SC27XX_PD_RX_FLASH | SC27XX_PD_RX_ID_CLR,
-			SC27XX_PD_RX_FLASH | SC27XX_PD_RX_ID_CLR);
+		ret = sc27xx_reset_fifos(pd, true);
 		tcpm_pd_hard_reset(pd->port);
 	}
-	if (flags & SC27XX_PD_PKG_RV_FLAG) {
+	if (!ret && (flags & SC27XX_PD_PKG_RV_FLAG)) {
 		/* The FIFO holds one received frame plus controller trailer words.
 		 * They are not another PD header. Match the vendor receive/flush
 		 * sequence instead of passing those words to TCPM as messages. */
-		ret = sc27xx_receive(pd);
+		if (pd->rx_enabled && !(flags & SC27XX_PD_HARD_RST_FLAG))
+			ret = sc27xx_receive(pd);
 		if (!ret)
 			ret = regmap_write_bits(pd->regmap, pd->base + SC27XX_PD_CTRL,
 				SC27XX_PD_RX_FLASH, SC27XX_PD_RX_FLASH);
@@ -418,9 +495,8 @@ static int sc27xx_vbus_event(struct notifier_block *nb, unsigned long event, voi
 	return NOTIFY_OK;
 }
 
-static int sc27xx_init(struct tcpc_dev *tcpc)
+static int sc27xx_hw_init(struct sc27xx_pd *pd)
 {
-	struct sc27xx_pd *pd = to_pd(tcpc);
 	int ret;
 
 	ret = sc27xx_pd_set_aon_clock(pd, true);
@@ -451,11 +527,28 @@ static int sc27xx_init(struct tcpc_dev *tcpc)
 	ret = pd_update(pd, SC27XX_PD_CFG0, SC27XX_PD_BIST_MODE_EN, SC27XX_PD_BIST_MODE_EN);
 	if (ret)
 		return ret;
+	ret = sc27xx_reset_fifos(pd, true);
+	if (ret)
+		return ret;
 	regmap_write(pd->regmap, pd->base + SC27XX_INT_CLR, SC27XX_INT_CLR_MASK);
-	ret = regmap_write(pd->regmap, pd->base + SC27XX_INT_EN, SC27XX_INT_EN_MASK);
+	ret = regmap_write(pd->regmap, pd->base + SC27XX_INT_EN,
+		SC27XX_INT_EN_MASK & ~SC27XX_PD_PKG_RV_FLAG);
 	if (ret)
 		return ret;
 	return cc_update(pd, 0x0c, BIT(0) | BIT(1), BIT(0) | BIT(1));
+}
+
+static int sc27xx_init(struct tcpc_dev *tcpc)
+{
+	struct sc27xx_pd *pd = to_pd(tcpc);
+	int ret;
+
+	mutex_lock(&pd->lock);
+	pd->rx_enabled = false;
+	pd->tx_pending = false;
+	ret = sc27xx_hw_init(pd);
+	mutex_unlock(&pd->lock);
+	return ret;
 }
 
 static void sc27xx_cleanup(void *data)
@@ -542,6 +635,11 @@ static int sc27xx_probe(struct platform_device *pdev)
 	u32 src[] = { PDO_FIXED(5000, 500, PDO_FIXED_DUAL_ROLE | PDO_FIXED_DATA_SWAP | PDO_FIXED_USB_COMM) };
 	u32 snk[] = { PDO_FIXED(5000, 2000, PDO_FIXED_DUAL_ROLE | PDO_FIXED_DATA_SWAP | PDO_FIXED_USB_COMM) };
 	const struct property_entry properties[] = {
+		/* This driver is gated to battery-policy boards below. Let TCPM
+		 * use battery-backed recovery, rather than treating a powered dock
+		 * as the system's only power source. PDO limits/roles stay unchanged.
+		 */
+		PROPERTY_ENTRY_BOOL("self-powered"),
 		PROPERTY_ENTRY_STRING("power-role", "dual"),
 		PROPERTY_ENTRY_STRING("data-role", "dual"),
 		PROPERTY_ENTRY_STRING("try-power-role", "sink"),
@@ -571,6 +669,8 @@ static int sc27xx_probe(struct platform_device *pdev)
 	pd->var_data = &ump9620_data;
 	pd->regmap = dev_get_regmap(dev->parent, NULL);
 	mutex_init(&pd->lock);
+	mutex_init(&pd->role_lock);
+	pd->negotiated_role = USB_ROLE_DEVICE;
 	INIT_DELAYED_WORK(&pd->cc_work, sc27xx_cc_work);
 	ret = of_property_read_u32_index(dev->of_node, "reg", 0, &pd->base);
 	if (!ret)
@@ -680,7 +780,8 @@ MODULE_DEVICE_TABLE(of, sc27xx_ids);
 static struct platform_driver sc27xx_driver = {
 	.probe = sc27xx_probe, .remove = sc27xx_shutdown,
 	.shutdown = sc27xx_shutdown,
-	.driver = { .name = "ump9620-tcpm", .of_match_table = sc27xx_ids },
+	.driver = { .name = "ump9620-tcpm", .of_match_table = sc27xx_ids,
+		.dev_groups = sc27xx_role_groups },
 };
 module_platform_driver(sc27xx_driver);
 MODULE_DESCRIPTION("UMP9620 Type-C/PD mainline TCPM controller");
