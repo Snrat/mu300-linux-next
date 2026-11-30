@@ -389,6 +389,8 @@ Pro 树里的 `upstream/` 是继承来的 UMS9620 主线内核与模块源码。
 
 调和后，两边不同的文件从 210 个减到 175 个。
 
+更正（B3 构建时发现）：`fixtures/sipa_completion.c` 不该同步。Pro 的发布检查 `tests/u30pro_sipa_datapath.py` 用它套 UMS9632 原生 `sipa_skb_send.c`，换成根目录内容后编译失败，B3 的 Pro 编译停在 `tools/test-u30pro-native.sh`。这个脚本运行的是 `u30pro_*.py` 等非 `test_*.py` 的检查，unittest 自动发现不到，所以上面的离线验证漏掉了它。`ff0cfc37` 恢复了 Pro 自己的版本，三个 SIPA 检查通过。实际同步的是 34 个文件，不同文件数相应为 176 个；第三批的计数从这里起算以实际比较为准。
+
 ### 6.5 测试环境说明
 
 在 WSL 构建机上直接运行 `python3 -m unittest discover`，大部分运行时测试会跳过：根目录 242 个、Pro 271 个。原因是主机上没有 OpenWrt 的 `ucode`、`ubus`、`uci`、`jsonfilter`，当时也没有 Node.js，测试需要的镜像环境变量也没设。所以普通运行的失败集合比较，对 ucode 与 LuCI 代码没有说服力。
@@ -415,3 +417,37 @@ ubusd 不论是否用 `-s` 指定套接字，启动时都先建 `/var/run/ubus`�
 - 两个运行同时跑时有时序波动：`test_data_events` 3 个；Pro `test_modemd` 有 2 个用例跳过后，tearDown 等 ubusd 退出超过 5 秒。这几个模块单独串行重跑时，分别剩 1 个和 0 个。
 
 比较只在相同环境、相同并发下的两次运行之间做。6.3 的交叉运行数字来自旧环境（根目录用缺 `socket` 的镜像、ubus 用例全部失败、没有 Node.js）。“测试跟着代码走”的结论不受影响，但那些数字不能和上表直接比较。
+
+快速运行方式（2026-11-30 起）：把镜像解到构建机的一个目录，ucode、ubus、ubusd、uci、jsonfilter 经内核的 qemu binfmt 直接执行，`QEMU_LD_PREFIX` 指向这个目录，不再每次调用都起一个容器；测试模块按进程并行跑（16 个）。同一提交 `8c0b35ea` 上与上面的方式对比：
+
+| 树 | 用例 | 跳过 | 旧方式 失败+错误 / 用时 | 快速方式 失败+错误 / 用时 |
+|---|---|---|---|---|
+| 根目录 | 1503 | 41 | 22，约 1550 秒 | 10，117 秒 |
+| Pro | 1615 | 48 | 26，约 1830 秒 | 11，121 秒 |
+
+少掉的都是 6.5 里列出的环境失败：ucode 现在能调用主机的 `python3` 和 `bash` 桩，并行后也没有出现旧方式没有的失败。剩下的是主机缺 `dbus-daemon`、Python `cryptography` 和 `dash`，`test_forward_profiles` 要带 overlay 的镜像，`test_cellular_route_metric` 的容器镜像没有 `bash`，`charge` 的 git 文件模式，以及 Pro 用例跳过后 `test_modemd` 在 tearDown 等 ubusd 退出超过 5 秒（推断：ubusd 在进入事件循环前收到 SIGTERM 时会忽略它，未验证）。
+
+unittest 自动发现不到 Pro 的发布检查脚本（`tools/test-u30pro-native.sh` 里的 `u30pro_*.py`、`openwrt/tests/*.py` 等 31 个）。现在每次改动另外直接运行它们（约 8 秒）；`u30pro_uninstall_storage.py`、`u30pro_battery_history.py` 在构建锁之外运行会失败，基线 `a2bb525a` 上也一样。根目录的构建不跑测试。
+
+### 6.6 第三批：一边包含另一边的文件
+
+在 `707c2925` 重新比较 175 个文件：Pro 包含根目录全部行的 40 个，根目录包含 Pro 全部行的 12 个，两边都有独有改动的 121 个，二进制 2 个。先处理前两类里能确认不改变另一平台行为的文件。
+
+| 提交 | 内容 | 依据 |
+|---|---|---|
+| `b5d39051` | 根目录用 Pro 的 `tests/test_modemd.py`（多 192 行）和 `tests/cpu_voltage_fixture.sh` | 只改测试。`mu300-modemd` 两边已相同；Pro 多出的 U30 Pro 用例在没有 Pro 目标配置时跳过 |
+| `6c32d9f8` | 根目录用 Pro 的 `power-supply.sh`、`mu300-sim-env`、`openwrt-wifi-config`、`modemd-service.sh`、`mu300-wifi-band`、`mu300-device` 和 `test_modemd_service.py` | Pro 多出的分支只在 UMS9632 上执行：`/etc/mu300/platform` 为 `u30pro`（根目录镜像没有这个文件）、`mu300-device` 输出 `u30pro`、电源名为 `u30pro-battery`、或 Wi‑Fi 宽度为 HE（SC2355 不用）。UMS9620 上唯一的变化：`mu300-wifi-band` 在 `uci batch` 失败时报错，不再用未保存的设置重载 Wi‑Fi |
+| `54eb8020` | 根目录用 Pro 的 `sms-forward` | 只差 `power_read`：改为调用共享的 `power_battery_status`。UMS9620 上接受的状态和 `power_ok` 不变，读 `current_status` 的地方都先要求 `power_ok=1` |
+| `8c0b35ea` | 根目录的 `test_power_supply.py` 恢复为根目录版本 | Pro 版本有一个用例同时检查原生看板 `dash.uc` 的 `power()`，`dash.uc` 两边差异较多，归入看板组 |
+| `73df491d` | Pro 用根目录的 `rootfs/assemble.sh`、`kernel/mu300-linux.fragment`、`mu300-vendor`、`android-vendor-start` | Pro 构建不运行 `assemble.sh`、不读这个内核片段；另两个文件新增的步骤只在 `mu300-device` 输出 `v50` 时执行 |
+
+暂缓：`90-unisoc-usb-host` 调用 `device-usb probe-lanes`，随 F 类的 `device-usb` 一起决定；`traffic-core.uc` 多出的是根目录的流量备份导出/导入，与 `traffic`、`traffic.js` 作为一组处理；其余 Pro 较全的测试（DSDS、锁频任务、Wi‑Fi 补丁布局、升级、产品形态等）放进对方树会因为对应代码没调和而失败，随各自代码处理；几个浏览器或手动辅助脚本 unittest 不运行，也随代码处理。根目录版本的 `test_power_idle_scheduling` 和 `test_device_scripts` 测的是根目录 sysd/LED/按键的行为，随那一组处理。
+
+验证（离线）：`8c0b35ea` 两棵树扩展运行的失败集合与基线相同，几个差异逐个单独重跑确认是时序波动或已知的 ubusd tearDown 问题；`ff0cfc37` 的 Pro 发布检查全部通过（B3 构建）。
+
+B3 构建（`ff0cfc37`，外层包 `release/b3-ff0cfc37/`，SHA-256 `23dc0c838fab4670acb396acb38a372f9f8bc2391cb2600c0ab8ad56c26d16de`）与 B2 逐文件比较（事实）：
+
+- mu300：根文件系统 3235 个文件，内容变化的是上面 7 个运行时文件、`etc/mu300/image-version`、`etc/mu300/release.json` 和 `tmp/log/apk.log`。内核 Image 的哈希变了，逐字节比较只差 92 字节：构建序号（#9 → #10）、构建时间和 GNU build-id；210 个模块的哈希不变。根目录的构建每次都重新链接 Image，B1→B2 也一样。
+- U30 Pro、F50 Pro：根文件系统分别 3979、3976 个文件，内容变化的只有 `opt/mu300/bin/android-vendor-start` 和版本信息（`image-version`、`release.json`、`etc/unisoc-ota/current.json`）。Pro 镜像里的 `mu300-vendor` 来自 `devices/u30pro/overlay`，共享副本的变化不进入 Pro 镜像。
+
+第三批到这里，两边不同的文件为 162 个。B3 还没有实机测试。
