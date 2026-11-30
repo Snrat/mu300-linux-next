@@ -517,7 +517,13 @@ class ModemdUbus(Base):
     def tearDown(self):
         super().tearDown()
         self.ubusd.terminate()
-        self.ubusd.wait(5)
+        try:
+            self.ubusd.wait(5)
+        except subprocess.TimeoutExpired:
+            # A case that skips right after setUp signals ubusd during its own
+            # startup, which can miss SIGTERM (19 of 20 under qemu-user).
+            self.ubusd.kill()
+            self.ubusd.wait(5)
 
     def ubus(self, *args, timeout=15):
         r = subprocess.run([UBUS, '-s', str(self.ubus_sock), '-t', '10'] + list(args), capture_output=True, text=True,
