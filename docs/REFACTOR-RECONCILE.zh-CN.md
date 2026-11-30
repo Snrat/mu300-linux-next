@@ -451,3 +451,42 @@ B3 构建（`ff0cfc37`，外层包 `release/b3-ff0cfc37/`，SHA-256 `23dc0c838fa
 - U30 Pro、F50 Pro：根文件系统分别 3979、3976 个文件，内容变化的只有 `opt/mu300/bin/android-vendor-start` 和版本信息（`image-version`、`release.json`、`etc/unisoc-ota/current.json`）。Pro 镜像里的 `mu300-vendor` 来自 `devices/u30pro/overlay`，共享副本的变化不进入 Pro 镜像。
 
 第三批到这里，两边不同的文件为 162 个。B3 还没有实机测试。
+
+### 6.7 第三批：按功能合并两边都改过的文件
+
+方法：以分叉点 `29061dc8` 为基线，用 `git merge-file` 做三方合并，冲突逐处判断；合并后的同一份内容写进两棵树。每组用快速扩展运行跑受影响的模块（`affected.py` 按改动文件名选出），再跑 Pro 发布检查脚本。
+
+**看板与 SIM 状态缓存**（`7c5b7bec`、`c1e67332`）：`dash.uc`、`registration.uc`、`registration.sh` 采用 Pro 版本（包含根目录的全部逻辑），连同看板测试夹具和 `test_native_dashboard`、`test_dashboard_info`、`test_power_supply`、`test_sim_events`、`test_registration_ucode`。Pro 的平台分支由 `/etc/mu300/platform`、`/etc/mu300/model` 或 modemd 的 `card` 字段决定，UMS9620 上都不存在。UMS9620 上会变的行为：
+
+- 开机后经 CPIN 确认的空卡槽，在关射频（`SFUN=3/5`、`CFUN=0`）后仍显示“无卡”，不再变成“未知”；换卡提示会清掉旧快照（提示本身不算无卡证据）。
+- hostapd 回退路径（station dump 为空时）只列出已关联的终端。
+- rpcd/命令行调用自己建立的 ubus 连接用完即关。
+- Wi‑Fi 宽度显示全部数字（SC2355 的 20/40/80 MHz 显示不变）。
+
+`mu300dash` 同时涉及物理 SIM、流量备份和按键，留到对应组都合并后处理。
+
+**流量统计后台**（`975bd3de`）：`traffic` 三方合并只有一处冲突（根目录的备份导出/导入方法，保留）。`traffic-core.uc` 采用根目录版本。Pro 的改动：默认映射为 `sipa_eth0`/`sipa_eth8` 时，统计该卡整组 8 个 SIPA 端口，迁移时不导入旧计数。根目录自己的代码已经按“每卡 8 个 CID 端口”处理数据接口（`mobile-data` 用 `sipa_eth$((CID-1))`，`dashboard-network.sh` 的 `dash_data_cid`），所以这在 UMS9620 上也是该卡的数据范围，空闲端口计数为 0。合并时另做两处衔接：整组判断用实际生效的配置（导入时按导入的设备覆盖解析）；导入的账本直接标记为整组计数。手动运行的账本测试（直接执行）：`traffic_core` 42 项、`traffic_csv` 25 项、`traffic_dual` 52 项两棵树都通过；`traffic_service` 需要带 overlay 的镜像（`/opt/mu300/lib/sms-pool.sh`），合并前后同样失败。流量页面 `traffic.js`、`common.js`、`mu300dash` 和 ACL 留到 LuCI 页面组：Pro 采用根目录页面需要 `common.js` 先有备份 RPC。
+
+**按键、LED、sysd**（`46693452`、`aa0db3d1`、`04e2e740`）：
+
+- `mu300-sysd` 三处冲突都在按键分发。合并规则：F50 Pro 的单键路径（MU3356 的 KEY_HOME，`f50pro-key-action`）先判断，其余机型沿用根目录规则（U30 Air 功能键/电源键、V50 的 KEY_FN 可配置动作）。U30 Pro 上 `button_model()` 为 `u30pro`，处理方式不变。共享后事件过滤不再丢掉 V50 的 KEY_FN（Pro 版本的过滤条件只认 138/116）。
+- `mu300-led`、`led-status`、`mu300-buttons` 和五个测试三方合并无冲突。根目录侧新增的内容都以 `/etc/mu300/model == f50pro` 为条件；Pro 侧得到 U30 Air 的关机指示和电量颜色规则（按设备判断）。
+- `buttons.py` 采用 Pro 版本（新增的循环设置和 `button-cycle.uc` 只用于 f50pro/u30pro）；两个 `button-cycle.uc` 加入根目录树（UMS9620 机型不用），`test_configurable_buttons` 采用 Pro 版本。
+- LED 设置页 `leds.js` 一处冲突：两边各加了一个机型判断，都保留，并先判断 F50 Pro（它的 PMIC 节点与 F50 同名），使 F50 Pro 的默认亮度保持 127。`uci-defaults/90-mu300` 采用根目录版本：只有 `mu300-device` 输出 `f50` 时默认 55，两个 Pro 产品输出 `u30pro`，仍为 127。
+- `mu300-hw` 暂不合并：Pro 镜像用的是 `devices/u30pro/overlay` 里的副本，但 Pro 的 `test_boot_backport` 仍描述 Pro 的共享副本，随 Wi‑Fi 启动组（`wifi-ready`、`wifi-start`、`test_boot_backport`）处理。
+- 仍按平台各自保留的测试：`test_button_events`（两边分别测 U30 Air/V50 与 F50 Pro 的场景，都针对合并后的 `mu300-sysd` 通过）、`test_buttons_delivery`、`test_shell_thermal_logging`（两边测的是不同驱动）；按键/LED 的 LuCI 页面 `buttons.js` 留到 LuCI 页面组。
+
+**测试夹具**（`94f96510`）：`test_modemd` 的 ubusd 在启动途中收到 SIGTERM 会忽略（qemu 下 20 次中 19 次；启动 1 秒后再发，10 次中 0 次）。跳过的用例在 setUp 后立即结束，正好落在这个窗口。tearDown 等 5 秒后改为强制结束这个夹具进程。
+
+验证（离线）：三组各自受影响的模块全部通过（根目录 19 个模块 227 个用例、Pro 22 个模块 267 个用例），Pro 发布检查脚本与基线相同；`94f96510` 上两棵树的全量运行只剩已知的环境失败。
+
+U30 Air 实机要看的：看板的 SIM 状态和终端列表；双卡流量账本，以及各 `sipa_eth*` 的计数（确认非数据端口是否有流量）；Wi‑Fi 频段切换；功能键双击、电源键双击、长按关机的指示灯；短信转发里的电量状态。
+
+到这里两边不同的文件为 137 个。
+
+B4 构建（`e5747b8c`，外层包 `release/b4-e5747b8c/`，SHA-256 `53b0f411d5d9a445db4bfa68d9d32390ce6c319b33e9cf42b50dac7987d93512`）。第一次构建停在 Pro 根文件系统检查 `tools/test-u30pro-root.py`：它把 `mu300-sysd` 的 `on_line()` 截出来，配上常量桩在 Pro 根里执行，合并后的事件过滤调用了桩里没有的 `function_key()`。`e5747b8c` 在桩里补上（V50 以外就是 `code == KEY_WIFI`），两种期望的按键分发都用镜像的 ucode 复现通过后重新构建。
+
+与 B3 逐文件比较（事实）：
+
+- U30 Pro、F50 Pro：根文件系统文件数不变，内容变化的是 `mu300-sysd`、`mu300-led`、`led-status`、`mu300-buttons`、`traffic`、`traffic-core.uc`、`leds.js`、`uci-defaults/90-mu300` 和版本信息。
+- mu300：本组合并的 `dash.uc`、`registration.uc`、`registration.sh`、`traffic`、`buttons.py`、`mu300-sysd`、`mu300-led`、`led-status`、`leds.js` 有变化，新增两个 `button-cycle.uc`。另外还有一项不是代码改动带来的：根目录的构建每次都从基础根文件系统重新组装，并从在线源 `downloads.openwrt.org/releases/25.12.6` 下载软件包。这次第一次下载失败（`wget ... Operation not permitted`），重试成功；源里的 `dnsmasq-full` 已从 2.93-r2 更新到 2.93-r4，`libcrypto.so.3`、`libelf`、`libgdbm` 和几个 Python 包的 `RECORD` 版本号不变、内容变了。下载出错的 `libreadline` 与 B3 相同。内核仍只差构建序号、时间和 build-id。
