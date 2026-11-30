@@ -617,7 +617,7 @@ class ModemdUbus(Base):
                 for name in (('cell.json', 'sig.json') if mode == 'full' else ('sig.json',)):
                     mine = json.loads((dash / name).read_text())
                     theirs = json.loads((prog / name).read_text())
-                    self.assertEqual(mine.pop('card'),0)
+                    self.assertEqual(mine.pop('card', None), card_for(0))
                     self.assertEqual(self.without_ts(mine), self.without_ts(theirs), name)
         # a second request while one runs: not started
         self.table['AT+CFUN?'] = [1.0, '+CFUN: 1', 'OK']
