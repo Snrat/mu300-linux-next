@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build a generic MU300 installer payload with Linux 6.18 or 7.2.
+# Build a Magisk-installable OpenWrt-on-TF package with Linux 6.18 or 7.2.
 # Usage: MU300_KERNEL=6.18|7.2 MU300_INPUTS=work tools/build-openwrt-tf-magisk.sh [OUT.zip]
 # The TF image includes the standalone LuCI package from openwrt/luci-app-mu300.
 umask 022
@@ -22,7 +22,7 @@ mkdir -p "$PACKAGE_WORK" "$ROOTFS_DIR"
 PACKAGE_WORK=$(cd "$PACKAGE_WORK" && pwd)
 ROOTFS_DIR=$(cd "$ROOTFS_DIR" && pwd)
 ROOTFS=$ROOTFS_DIR/mu300-openwrt-tf-$KERNEL-rootfs.tar.gz
-BOOT=$PACKAGE_WORK/boot-components.bin
+BOOT=$PACKAGE_WORK/boot-linux-tf-$KERNEL.img
 GENERIC=$PACKAGE_WORK/ramdisk-$KERNEL-tf.lz4
 WRAPPED=$PACKAGE_WORK/Image-$KERNEL.lk
 
@@ -32,8 +32,7 @@ DESKTOP=${MU300_DESKTOP_INSTALLER:-1}
 DESKTOP_TOOLS=${MU300_DESKTOP_TOOLS:-$TOP/work/desktop-tools}
 # Desktop releases require both native platforms. Resolve the default Mac
 # artifact here; package_gui rejects missing/stale artifacts before attachment.
-if [ "${OPENWRT_INSTALLER_SET:-all}" != windows ] && [ -z "${OPENWRT_GUI_MACOS_ARTIFACT:-}" ] &&
-   [ -f "$TOP/installer/artifacts/macos-arm64/build.json" ]; then
+if [ -z "${OPENWRT_GUI_MACOS_ARTIFACT:-}" ] && [ -f "$TOP/installer/artifacts/macos-arm64/build.json" ]; then
     export OPENWRT_GUI_MACOS_ARTIFACT="$TOP/installer/artifacts/macos-arm64"
 fi
 if [ "$DESKTOP" = 1 ]; then
@@ -42,8 +41,11 @@ if [ "$DESKTOP" = 1 ]; then
     }
 fi
 
-for f in busybox tools/logdw/logdw tools/bt-init/mu300-bt-init tools/keys/mu300-keys tools/atd-io/mu300-atd-io; do
-    [ -s "$IN/$f" ] || { echo "missing public build helper $IN/$f" >&2; exit 1; }
+for f in dumps/boot_a.img dumps/misc-head.bin busybox tools/logdw/logdw; do
+    [ -s "$IN/$f" ] || { echo "missing $IN/$f" >&2; exit 1; }
+done
+for f in firmware android-subset tools/bt-init/mu300-bt-init tools/keys/mu300-keys tools/atd-io/mu300-atd-io; do
+    [ -e "$IN/$f" ] || { echo "required device input missing: $IN/$f" >&2; exit 1; }
 done
 python3 "$TOP/tools/atd-io/artifact.py" check "$IN/tools/atd-io/mu300-atd-io"
 python3 "$TOP/tools/atd-io/artifact.py" check "$IN/tools/keys/mu300-keys" "$TOP/tools/keys/mu300-keys.c"
@@ -53,6 +55,9 @@ file "$IN/tools/keys/mu300-keys" | grep -q 'ELF 64-bit.*ARM aarch64' || {
 grep -aq 'bq256xx-charger/online' "$IN/tools/keys/mu300-keys" || {
     echo 'mu300-keys is stale: rebuild tools/keys/mu300-keys.c with charger-event support' >&2; exit 1;
 }
+for f in wcn_bsp.ko sprd_wlan_combo.ko sprdbt_tty.ko mali_kbase.ko; do
+    [ -s "$IN/out/modules/$f" ] || { echo "missing $IN/out/modules/$f" >&2; exit 1; }
+done
 [ -s "$UO/Image" ] || { echo "missing Linux $KERNEL Image in $UO" >&2; exit 1; }
 python3 "$TOP/upstream/check-container-support.py" "$UO"
 grep -qx 'CONFIG_LEDS_AW9523B=y' "$UO/kernel.config" || {
@@ -101,41 +106,31 @@ for wireless_driver in sprd_wlan_combo wcn_bsp mu300_thermal; do
 done
 
 echo "==> OpenWrt rootfs ($rel modules included)"
-MU300_PUBLIC_PAYLOAD=1 MU300_GPU=0 MU300_INPUTS="$IN" MU300_MAINLINE_OUT="$UO" MU300_LUCI_PLUGIN_SRC="$PLUGIN" \
+MU300_GPU=0 MU300_INPUTS="$IN" MU300_MAINLINE_OUT="$UO" MU300_LUCI_PLUGIN_SRC="$PLUGIN" \
   MU300_VERSION="$VERSION" MU300_RELEASE_JSON="$RELEASE_JSON" MU300_ROOTFS_OUT_DIR="$ROOTFS_DIR" \
   sh "$TOP/openwrt/build-rootfs.sh" "$(basename "$ROOTFS")"
-# List once: re-reading the same compressed image per file costs minutes.
-ROOTFS_LIST=$PACKAGE_WORK/rootfs-contents.txt
-tar -tzf "$ROOTFS" > "$ROOTFS_LIST"
-for f in ./usr/lib/unisoc-bluetooth/events.uc ./etc/init.d/unisoc-bluetooth \
-    ./usr/share/rpcd/acl.d/unisoc-bluetooth.json ./www/cgi-bin/unisoc-bluetooth-events \
-    ./lib/netifd/proto/mu300cell.sh ./lib/netifd/proto/mu300cell-v6.sh \
+for f in ./lib/netifd/proto/mu300cell.sh ./lib/netifd/proto/mu300cell-v6.sh \
     ./sbin/block ./lib/libblkid-tiny.so ./etc/init.d/fstab ./etc/mu300/block-mount.build-id \
     ./opt/mu300/bin/mu300-atd-io ./opt/mu300/bin/mu300-modemd ./usr/share/ucode/mu300/registration.uc ./usr/share/ucode/mu300/cellparse.uc ./opt/mu300/lib/modemd-service.sh ./opt/mu300/lib/sms-events.sh ./opt/mu300/bin/mu300-sysd ./etc/rc.d/S95mu300-sysd \
     ./opt/mu300/bin/mu300-keys ./opt/mu300/bin/mu300-bt-init ./opt/mu300/bin/mu300-atd ./opt/mu300/bin/mu300-at ./opt/mu300/bin/mobile-data \
     ./opt/mu300/bin/u30air-led-status ./etc/hotplug.d/power_supply/70-mu300-led \
     ./opt/mu300/bin/mu300-data-sim-u30 ./opt/mu300/bin/mu300-sim-u30 \
     ./opt/mu300/bin/mu300-v50-sim ./opt/mu300/lib/v50-card.sh ./opt/mu300/lib/network-led.sh \
-    ./opt/mu300/bin/mu300-charge-mode ./opt/mu300/bin/mu300-modem-coldboot ./opt/mu300/bin/modem-loader-patch ./etc/rc.d/S09mu300-charge-mode \
+    ./opt/mu300/bin/mu300-charge-mode ./opt/mu300/bin/mu300-modem-coldboot ./etc/rc.d/S09mu300-charge-mode \
     ./opt/mu300/bin/mu300-user-packages ./etc/init.d/mu300-user-packages ./etc/mu300/image-packages \
     ./opt/mu300/lib/wifi-channels.sh ./usr/share/ucode/wifi/hostapd.uc \
     ./lib/netifd/hostapd-unisoc.sh ./usr/share/ucode/wifi/unisoc-sae.uc \
     ./etc/mu300/wifi-sae.build-id \
-    ./usr/libexec/unisoc-boot-default ./usr/share/ucode/unisoc/boot-default.uc ./opt/mu300/bin/mu300-next-boot \
     ./opt/mu300/bin/mu300-usb ./opt/mu300/bin/v50-led-status ./opt/mu300/bin/mu300-platform-config ./opt/mu300/bin/openwrt-board-check ./opt/mu300/bin/mu300-sim-env ./opt/mu300/bin/mu300-data-sim ./opt/mu300/bin/mu300-dual-radio ./etc/init.d/mu300-post ./etc/init.d/mu300-atd \
     ./etc/init.d/mu300-smsd ./opt/mu300/lib/sms-pool.sh ./opt/mu300/lib/ndp-events.sh ./opt/mu300/lib/ndp-interface.sh ./opt/mu300/lib/data-events.sh ./opt/mu300/bin/mu300-smsd ./opt/mu300/bin/mu300-sms ./etc/sysctl.d/99-mu300-console.conf \
     ./usr/share/luci/menu.d/luci-app-mu300.json ./usr/share/rpcd/ucode/mu300rates.uc ./usr/share/ucode/mu300/rates.uc \
-    ./www/luci-static/resources/mu300/buttons.js ./usr/libexec/unisoc-modem/buttons ./usr/libexec/unisoc-modem/buttons.py \
     ./www/luci-static/resources/view/mu300/home.js \
     ./www/luci-static/resources/mu300/refresh.js \
     ./www/luci-static/resources/view/mu300/settings.js ./www/luci-static/resources/mu300/product-form.js \
     ./usr/libexec/unisoc-modem/product-form ./usr/libexec/rpcd/unisoc-product-form \
-    ./usr/lib/lpac ./usr/share/unisoc-modem/lpac.json ./usr/libexec/unisoc-modem/euicc ./usr/libexec/unisoc-modem/euicc-screen ./usr/libexec/unisoc-modem/euicc-progress.py ./usr/libexec/rpcd/unisoc-euicc ./usr/share/licenses/unisoc-euicc/e5-esim-MIT \
-    ./usr/share/rpcd/acl.d/unisoc-euicc.json ./usr/share/luci/menu.d/unisoc-euicc.json \
-    ./www/luci-static/resources/view/mu300/euicc.js ./www/luci-static/resources/mu300/vendor/jsQR.js \
     ./usr/share/rpcd/acl.d/unisoc-product-form.json ./etc/init.d/mu300-vendor \
     ./www/luci-static/resources/view/mu300/sms.css \
-    ./usr/libexec/unisoc-modem/dashboard-rates ./usr/libexec/unisoc-modem/dashboard-network.sh ./usr/share/ucode/mu300/dash.uc ./usr/share/rpcd/ucode/mu300status.uc ./opt/mu300/bin/mu300-service-cpus ./usr/share/ucode/mu300/service-cpus.uc ./opt/mu300/bin/wifi-ready ./lib/preinit/31_unisoc_fast_boot \
+    ./usr/libexec/unisoc-modem/dashboard-rates ./usr/libexec/unisoc-modem/dashboard-network.sh ./usr/share/ucode/mu300/dash.uc ./usr/share/rpcd/ucode/mu300status.uc ./opt/mu300/bin/mu300-service-cpus ./usr/share/ucode/mu300/service-cpus.uc ./opt/mu300/bin/wifi-ready \
     ./usr/libexec/unisoc-modem/apn ./usr/libexec/unisoc-modem/apn.uc ./usr/libexec/unisoc-modem/apn-identity ./etc/config/unisoc_apn \
     ./www/luci-static/resources/view/mu300/apn.js \
     ./usr/libexec/unisoc-modem/lock ./usr/libexec/unisoc-modem/boot-replay ./usr/libexec/unisoc-modem/sim-scope.sh \
@@ -161,14 +156,9 @@ for f in ./usr/lib/unisoc-bluetooth/events.uc ./etc/init.d/unisoc-bluetooth \
     ./usr/libexec/unisoc-modem/data-sim ./www/luci-static/resources/view/mu300/sim.js \
     ./usr/libexec/unisoc-modem/operator.uc ./usr/libexec/unisoc-modem/refresh-config \
     ./www/luci-static/resources/view/mu300/device.js \
-    ./www/luci-static/resources/view/mu300/battery.js \
-    ./usr/share/ucode/mu300/battery-history.uc ./usr/share/unisoc-battery-history/profile.json \
-    ./usr/libexec/unisoc-modem/battery-history ./etc/init.d/unisoc-battery-history \
-    ./etc/rc.d/S96unisoc-battery-history ./etc/rc.d/K12unisoc-battery-history \
     ./usr/libexec/unisoc-modem/device-usb \
     ./etc/hotplug.d/net/90-unisoc-usb-host \
     ./etc/hotplug.d/iface/90-unisoc-usb-host \
-    ./etc/hotplug.d/udc/90-unisoc-usb-gadget \
     ./usr/lib/lua/luci/i18n/mu300.en.lmo ./usr/lib/lua/luci/i18n/mu300.tr.lmo \
     ./usr/lib/lua/luci/i18n/base.zh-cn.lmo ./usr/lib/lua/luci/i18n/firewall.zh-cn.lmo ./usr/lib/lua/luci/i18n/package-manager.zh-cn.lmo \
     ./usr/libexec/unisoc-modem/network-performance ./usr/libexec/unisoc-modem/network-performance.uc \
@@ -181,50 +171,46 @@ for f in ./usr/lib/unisoc-bluetooth/events.uc ./etc/init.d/unisoc-bluetooth \
     ./usr/share/luci/menu.d/luci-app-aurora.json ./usr/share/rpcd/acl.d/luci-app-aurora.json \
     ./usr/lib/lua/luci/i18n/aurora-config.zh-cn.lmo ./usr/lib/lua/luci/i18n/aurora-config.tr.lmo \
     ./usr/share/ucode/luci/template/themes/aurora/header.ut; do
-    grep -Fxq "$f" "$ROOTFS_LIST" || { echo "built rootfs missing required file: $f" >&2; exit 1; }
+    tar -tzf "$ROOTFS" "$f" >/dev/null || { echo "built rootfs missing required file: $f" >&2; exit 1; }
 done
 tar -xOzf "$ROOTFS" ./etc/config/luci | grep -q "mediaurlbase .*/luci-static/aurora" || {
     echo "built rootfs does not enable Aurora by default" >&2; exit 1;
 }
-grep -Fxq "./lib/modules/$rel/sprd_wlan_combo.ko" "$ROOTFS_LIST" || {
+tar -tzf "$ROOTFS" "./lib/modules/$rel/sprd_wlan_combo.ko" >/dev/null || {
     echo "built rootfs missing $rel Wi-Fi module" >&2; exit 1;
 }
 
-echo "==> Device-independent Linux $KERNEL boot components"
+echo "==> Linux $KERNEL boot image (installer selects the opposite slot)"
 python3 "$TOP/upstream/wrap-image.py" "$UO/Image" "$WRAPPED"
 python3 "$TOP/boot/build-boot-image.py" --generic-ramdisk --modules "$UO/modules" \
   --module-order "$TOP/upstream/module-order.txt" --busybox "$IN/busybox" \
   --logdw "$IN/tools/logdw/logdw" --ueventd-perms "$TOP/android-vendor/ueventd-perms.sh" \
   --out "$GENERIC" >/dev/null
-python3 - "$TOP" "$WRAPPED" "$GENERIC" "$BOOT" <<'PY_BOOT'
-from pathlib import Path
-import runpy, sys
-repo, kernel, ramdisk, output = map(Path, sys.argv[1:])
-codec = runpy.run_path(str(repo/'installer/runtime/luci-app-unisoc-ota/root/usr/lib/unisoc-ota/boot.py'))
-output.write_bytes(codec['generic_payload'](kernel.read_bytes(), ramdisk.read_bytes()))
-PY_BOOT
+python3 "$TOP/boot/build-boot-image.py" \
+  --stock-boot "$IN/dumps/boot_a.img" --misc-head "$IN/dumps/misc-head.bin" \
+  --kernel "$WRAPPED" --append-ramdisk "$GENERIC" --modules "$IN/out/modules" \
+  --init "$TOP/boot/init" --busybox "$IN/busybox" --logdw "$IN/tools/logdw/logdw" \
+  --ueventd-perms "$TOP/android-vendor/ueventd-perms.sh" \
+  --android-subset "$IN/android-subset" --root-target sd --out "$BOOT" >/dev/null
 
 STAGE=$(mktemp -d "$PACKAGE_WORK/tf-magisk-stage.XXXXXX")
 trap 'rm -rf "$STAGE"' EXIT
-# switch.sh is the root command tools/android-linux-switch.sh (tf-install-worker.sh arms the slot with it, the desktop
-# installer then installs it on the device as /data/adb/mu300/mu300-linux); bootchain.sh is tools/android-bootchain.sh.
-cp "$TOP/tools/android-linux-switch.sh" "$STAGE/switch.sh"
-cp "$TOP/tools/android-install.sh" "$TOP/tools/android-bootchain.sh" "$TOP/tools/mu300-vendor-from-device.sh" \
+cp "$TOP/android/magisk/mu300-openwrt-tf/module.prop" \
+   "$TOP/android/magisk/mu300-openwrt-tf/customize.sh" \
+   "$TOP/android/magisk/mu300-openwrt-tf/locale.sh" \
+   "$TOP/android/magisk/mu300-linux-switch/switch.sh" \
+   "$TOP/tools/android-install.sh" "$TOP/tools/android-bootchain.sh" "$TOP/tools/mu300-vendor-from-device.sh" \
    "$TOP/tools/tf-storage.sh" "$TOP/tools/tf-stage.sh" "$TOP/tools/tf-install-worker.sh" "$STAGE/"
-cp "$TOP/tools/android-bootchain.sh" "$STAGE/bootchain.sh"
+cp "$TOP/android/magisk/mu300-linux-switch/bootchain.sh" "$STAGE/bootchain.sh"
+sed -i "s/Linux 7\.2/Linux $KERNEL/g; s/KERNEL=7\.2/KERNEL=$KERNEL/g" "$STAGE/customize.sh"
 VERSION_CODE=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["build_epoch"])' "$RELEASE_JSON")
-# module.prop and customize.sh stay in the ZIP root (the ZIP format and the desktop installer's checks expect them),
-# but no Magisk module is behind them: customize.sh only aborts and points at the desktop installer.
-printf '%s\n' "id=mu300_linux_tf_deploy" "name=MU300 OpenWrt (desktop installer)" "version=$VERSION" \
-    "versionCode=$VERSION_CODE" "author=mu300-linux" \
-    "description=Extract and use OpenWrt Installer; Linux $KERNEL payload with a generic boot constructor" > "$STAGE/module.prop"
-printf '%s\n' '#!/system/bin/sh' 'abort "Open this Fusion ZIP in OpenWrt Installer; choose TF for a card install."' > "$STAGE/customize.sh"
+sed -i "s/7\.2/$KERNEL/g; s/^version=.*/version=$VERSION/; s/^versionCode=.*/versionCode=$VERSION_CODE/" "$STAGE/module.prop"
 cp "$IN/busybox" "$STAGE/busybox"
 cp "$ROOTFS" "$STAGE/mu300-openwrt.tar.gz"
-cp "$BOOT" "$STAGE/boot-components.bin"
-# This ZIP uses the desktop/Android app boot constructor and private device preflight.
+cp "$BOOT" "$STAGE/boot-linux.img"
 mkdir -p "$STAGE/kernel-evidence"
 cp "$UO/kernel.config" "$UO/modules.in-tree" "$UO/kernel.sha256" "$UO/modules.sha256" "$STAGE/kernel-evidence/"
+(cd "$STAGE" && sha256sum boot-linux.img | cut -d' ' -f1 > boot-linux.sha256)
 python3 "$TOP/tools/tf-payload-manifest.py" "$STAGE"
 chmod 755 "$STAGE"/*.sh "$STAGE/busybox"
 if [ "$DESKTOP" = 1 ]; then
