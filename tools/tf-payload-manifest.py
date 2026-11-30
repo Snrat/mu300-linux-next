@@ -45,6 +45,7 @@ def manifest(stage):
     boot = 'boot-components.bin' if (stage/'boot-components.bin').is_file() else 'boot-linux.img'
     names = ['mu300-openwrt.tar.gz', boot, 'rootfs.requirements', 'rootfs-critical.sha256',
              'android-bootchain.sh', 'bootchain.sh']
+    if (stage/'u30pro-map.tsv').is_file():names.append('u30pro-map.tsv')
     with (stage / 'payload.sha256').open('w', newline='\n') as checks:
         for name in names:
             with (stage / name).open('rb') as stream:
