@@ -344,9 +344,9 @@ power_read() {
     local battery
     battery=$(power_battery_dir "${MU300_FORWARD_BATTERY:-}") || return 0
     current_percent=$(power_supply_read "$battery/capacity")
-    current_status=$(power_supply_read "$battery/status")
     number "$current_percent" && [ "$current_percent" -le 100 ] || return 0
-    case "$current_status" in Charging|Discharging|Not\ charging|Full) power_ok=1 ;; esac
+    current_status=$(power_battery_status "$battery") || { current_status=none; return 0; }
+    power_ok=1
 }
 add_status() {
     power_read; read_result
