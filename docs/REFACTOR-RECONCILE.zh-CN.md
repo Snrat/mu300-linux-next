@@ -370,7 +370,7 @@
 | 普通运行 | 新增 83 个失败，分布在 36 个测试模块 | 新增 94 个失败，分布在 24 个测试模块 |
 | 扩展运行（见 6.5） | 失败由 11+10 增至 66+51（失败+错误） | 失败由 54+13 增至 100+76 |
 
-结论：大多数测试差异是跟着各自代码走的，不能单独把测试改成一份，要和被测代码按功能一起调和。只看普通运行时，`test_charge_control`、`test_registration_ucode` 看起来可以直接合并；扩展运行真正执行 ucode 后，它们在对方树里失败，原先只是被跳过。两边一份完全包含另一份、放到对方树里也不出新失败的，只剩 10 个文件：`u30air_bc12.py` 随 6.4 同步；`test_modemd.py` 在根目录这次的镜像里因缺 `socket` 模块被跳过，在 Pro 基线里又有 ubusd 超时（见 6.5），这次的比较不可信；其余 8 个是不在 unittest 里的手动辅助脚本（浏览器、chroot、容器内运行），需要 Node.js/playwright 或单独运行，留到对应功能一起处理。
+结论：大多数测试差异是跟着各自代码走的，不能单独把测试改成一份，要和被测代码按功能一起调和。只看普通运行时，`test_charge_control`、`test_registration_ucode` 看起来可以直接合并；扩展运行真正执行 ucode 后，它们在对方树里失败，原先只是被跳过。两边一份完全包含另一份、放到对方树里也不出新失败的，只剩 10 个文件：`u30air_bc12.py` 随 6.4 同步；`test_modemd.py` 在根目录这次的镜像里因缺 `socket` 模块被跳过，在 Pro 基线里 ubus 用例又因环境问题全部失败（见 6.5），这次的比较不可信，要在修正后的环境里重新比较；其余 8 个是不在 unittest 里的手动辅助脚本（浏览器、chroot、容器内运行），需要 Node.js/playwright 或单独运行，留到对应功能一起处理。
 
 文档差异同理：两边多出的段落各自描述本树的代码（例如 Pro 的 `PRODUCT-FORM.zh-CN.md` 写“MU300 共用入口同步该修复”，指的是 Pro 树里那份共享代码）。直接合并会让另一棵树的文档说错事实，所以文档留到阶段 C 按平台重写。`AGENTS.md`、`README.md`、`.gitignore`、`.gitattributes` 是两棵树各自的规则，同样留到阶段 C。两份 `tools/build-release.py`、`tools/build-layout.json`、`tests/test_build_release.py` 是两套构建驱动，属于阶段 C。
 
@@ -391,14 +391,27 @@ Pro 树里的 `upstream/` 是继承来的 UMS9620 主线内核与模块源码。
 
 ### 6.5 测试环境说明
 
-在 WSL 构建机上直接运行 `python3 -m unittest discover`，大部分运行时测试会跳过：根目录 242 个、Pro 271 个。原因是主机上没有 OpenWrt 的 `ucode`、`ubus`、`uci`、`jsonfilter`，没有 Node.js 和 playwright，测试需要的镜像环境变量也没设。所以普通运行的失败集合比较，对 ucode 与 LuCI 代码没有说服力。
+在 WSL 构建机上直接运行 `python3 -m unittest discover`，大部分运行时测试会跳过：根目录 242 个、Pro 271 个。原因是主机上没有 OpenWrt 的 `ucode`、`ubus`、`uci`、`jsonfilter`，当时也没有 Node.js，测试需要的镜像环境变量也没设。所以普通运行的失败集合比较，对 ucode 与 LuCI 代码没有说服力。
 
-扩展运行用 podman 和 qemu 执行 ARM64 OpenWrt 镜像里的这些程序，并设置 `MU300_TEST_UCODE`、`MU300_TEST_UBUSD`、`MU300_TEST_UBUS`、`MU300_TEST_RUNTIME_IMAGE`、`MU300_TEST_OPENWRT_IMAGE`、`MU300_CHARGE_TEST_IMAGE`、`MU300_WRT_IMAGE`、`MU300_WIFI_TEST_IMAGE`、`MU300_ROUTE_TEST_IMAGE`、`MU300_TEST_BUSYBOX`。跳过数降到根目录 128 个、Pro 71 个。
+扩展运行用 podman 和 qemu 执行 ARM64 OpenWrt 镜像里的这些程序，并设置 `MU300_TEST_UCODE`、`MU300_TEST_UBUSD`、`MU300_TEST_UBUS`、`MU300_TEST_RUNTIME_IMAGE`、`MU300_TEST_OPENWRT_IMAGE`、`MU300_CHARGE_TEST_IMAGE`、`MU300_WRT_IMAGE`、`MU300_WIFI_TEST_IMAGE`、`MU300_ROUTE_TEST_IMAGE`、`MU300_TEST_BUSYBOX`。两棵树都用 `u30pro-rootfs:25.12.6`：它带 ucode 的 `socket` 模块，不含本项目 overlay；`mu300-openwrt-base:25.12.6` 缺 `socket`，需要它的用例会跳过。2026-11-30 起构建机装了 Node.js 22.23.4（AlmaLinux appstream 的 `nodejs` 和 `nodejs-full-i18n`，LuCI JS 测试只用 Node 内置模块）。
 
-扩展运行本身还有基线失败，已知原因（事实）：
+ubusd 不论是否用 `-s` 指定套接字，启动时都先建 `/var/run/ubus`。镜像里没有 `/var/run`（真机由启动脚本建立），ubusd 立即以 255 退出。扩展运行的 ubusd 包装因此先建这个目录。修正之前，所有 ubus 用例都在 setUp 等不到套接字而失败：6.3、6.4 里 Pro 基线 `test_modemd` 的 23 个失败就是这个原因，不是先前记录的“并发下 ubusd 启动超时”。
 
-- 根目录这次用的 `mu300-openwrt-base:25.12.6` 不带 ucode 的 `socket` 模块（真实 mu300 镜像带），以后两棵树都改用带 `socket` 且不含本项目 overlay 的 `u30pro-rootfs:25.12.6`。
-- 五个运行同时进行时，qemu 里的 ubusd 启动超过测试的等待时间，Pro 的 `test_modemd` 有 23 个用例因此失败；几个按时间判断的用例同理。
-- Node.js 没有装，LuCI JS 用例仍跳过。
+`f053d6dc` 上两棵树的扩展运行（两个同时跑）：
 
-比较只在相同环境、相同并发下的两次运行之间做。
+| 树 | 用例 | 跳过 | 失败+错误 |
+|---|---|---|---|
+| 根目录 | 1498 | 38 | 9+13 |
+| Pro | 1615 | 48 | 12+15 |
+
+`test_modemd`、`test_sms_events` 在两棵树都通过（Pro 有 3 个需要 U30 Pro/F50 Pro 目标配置的用例跳过）。环境修正后暴露了一个测试问题：Pro 的 `test_the_collection_writes_what_the_collector_program_writes` 在没有 u30pro 平台标记时仍断言 `card` 字段。`80d42989` 改了同类的三处，漏了这一处；它不在 Pro 发布检查的用例列表里，以前在主机上又总被跳过，所以一直没执行过。`f053d6dc` 按同样方式改成跟随平台标记。
+
+剩下的失败逐个查过，都不是被测代码的缺陷（事实）：
+
+- 扩展运行把 ucode 放在 ARM64 容器里执行，下面这些测试却让 ucode 程序去调用主机上的 `python3` 或 `bash` 桩和脚本，容器里没有：`test_power_idle_scheduling`（3～5 个）；`test_sysd_compat` 的 U30 Air 双击用例（`sleep` 桩用 python3，0.65 秒间隔失效）；`test_boot_auto_default` 的两个计时用例（启动辅助脚本是 bash）；`test_cellular_route_metric`（`mobile-data` 是 bash，60 秒超时）；Pro 的 `test_u30pro_card_pair`（5 个，模拟硬件用 python3）。B2 的两个根文件系统都带 `bash` 和 `python3`。
+- 主机缺 `dbus-daemon`、Python `cryptography`（蓝牙 6 个）和 `dash`（`test_sms_send_transaction` 1 个，另有 10 个跳过）。
+- `test_forward_profiles` 的集成用例要求镜像里有本项目 overlay（`/opt/mu300/lib/sms-pool.sh`）。
+- `test_charge_control` 的 watch 用例把 git 检出目录挂进容器，`charge` 在 git 里是 0644。打包时 Makefile 把它改成 0755，B2 两个根文件系统里都是 0755。这是测试夹具的问题，两棵树相同，留到调和充电这组功能时处理。
+- 两个运行同时跑时有时序波动：`test_data_events` 3 个；Pro `test_modemd` 有 2 个用例跳过后，tearDown 等 ubusd 退出超过 5 秒。这几个模块单独串行重跑时，分别剩 1 个和 0 个。
+
+比较只在相同环境、相同并发下的两次运行之间做。6.3 的交叉运行数字来自旧环境（根目录用缺 `socket` 的镜像、ubus 用例全部失败、没有 Node.js）。“测试跟着代码走”的结论不受影响，但那些数字不能和上表直接比较。
