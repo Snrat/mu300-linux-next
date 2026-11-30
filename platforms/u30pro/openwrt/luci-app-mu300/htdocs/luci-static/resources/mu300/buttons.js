@@ -67,7 +67,7 @@ return baseclass.extend({mount:function(root){
  fields.style.gridTemplateColumns=powerFields.style.gridTemplateColumns='repeat(auto-fit,minmax(min(100%,220px),1fr))';
  powerFields.style.cssText+=';margin-top:14px;padding-top:10px;border-top:1px solid var(--hairline,var(--border,#ccc))';
  var fixed=node('p',null,'mud-note');card.append(fixed);
- card.append(fields,powerFields);
+ card.append(fields,powerFields,node('p','单击立即响应。未配置双击时，连按逐次响应；已配置时，250 毫秒内再按一次执行双击动作。','mud-note'));
  [['double','double_command','功能键 · 双击',3],['long','long_command','功能键 · 长按',1],['power_double','power_double_command','电源键 · 双击',4]].forEach(function(item){
   var index=item[3];
   var row=node('div',null,'mud-device-field'),label=node('label',item[2]),select=node('select');
