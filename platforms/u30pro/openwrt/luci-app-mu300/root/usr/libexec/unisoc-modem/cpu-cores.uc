@@ -25,7 +25,9 @@ function cores() {
         // A missing online file denotes a kernel-managed, non-hotpluggable CPU.
         let required_online = PRO && id == 0;
         push(out, {id, online: valid ? value == '1' : true, required_online,
-            writable: !required_online && valid && !!(fs.stat(path)?.mode & 128)});
+            // CPU0 stays online on every platform: UMS9632's TEE requires it, and
+            // UMS9620 has never been validated with it offline (root c1293746).
+            writable: id != 0 && !required_online && valid && !!(fs.stat(path)?.mode & 128)});
     }
     return sort(out, (a, b) => a.id - b.id);
 }
