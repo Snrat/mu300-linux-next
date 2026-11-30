@@ -320,6 +320,105 @@ read_event; echo "$event:$retry_due"
             self.assertEqual(r.stdout.splitlines(),['1:103','v6:0'])
 
 
+    def test_ipv6_only_grant_removes_only_old_ipv4_after_reporting(self):
+        self.reply.write_text('+CGCONTRDP: 1,6,internet,2001:db8::42,,2001:4860:4860::8888,::\n')
+        for shell in self.each_shell():
+            output,calls=self.refresh(shell)
+            self.assertIn('rc=0 ip=/ dns=2001:4860:4860::8888,',output)
+            self.assertNotIn('ip -4 addr add',calls)
+            self.assertNotIn('ip -4 route replace',calls)
+            self.assertIn('proto v6route :: 0 fe80::1 4096 100',calls)
+            self.assertIn('proto dns 2001:4860:4860::8888',calls)
+            self.assertLess(calls.index('proto update wan'),calls.index('ip -4 addr del 10.0.0.1/8'))
+            self.assertNotIn('proto address',calls)
+
+    def test_steady_ipv6_bearer_has_no_spurious_update_or_retry(self):
+        self.reply.write_text('+CGCONTRDP: 1,6,internet,::8000:0:0:0,,2001:4860:4860::8888,::\n')
+        for shell in self.each_shell():
+            output,calls=self.refresh(shell,extra='ip4=; prefix4=; dns1=2001:4860:4860::8888; dns2=\n',KERNEL_MISSING='1')
+            self.assertIn('rc=0',output)
+            self.assertNotIn('proto update',calls)
+            self.assertNotIn('ip -4 addr add',calls)
+            self.assertNotIn('ip -4 route del',calls)
+
+    def test_setup_accepts_ipv6_only_but_never_a_failed_attach(self):
+        proto=(MONITOR.parent/'mu300cell.sh').read_text()
+        setup=proto[proto.index('proto_mu300cell_setup() {'):proto.index('\nproto_mu300cell_renew()')]
+        setup=setup.replace('/run/',str(self.tmp)+'/').replace('/proc/sys/',str(self.tmp/'sys')+'/')
+        setup=setup.replace('/tmp/mu300cell.err',str(self.tmp/'error'))
+        setup=setup.replace('/opt/mu300/bin/mobile-data',str(self.stubs/'mobile-data'))
+        setup=setup.replace('/opt/mu300/bin/mu300-sim-env',str(self.tmp/'sim-env'))
+        (self.tmp/'sim-env').write_text('mu300_sim_env() { MU300_SIM_SLOT=0; MU300_SIM_DEVICE=mob_sipa; }\n')
+        self.stub('mobile-data', "printf '%s\\n' 'IP=' 'IFACE=mob_sipa' 'PDP_TYPE=IPV6' 'DNS1=2001:db8::53'; exit \"${DIAL_FAIL:-0}\"")
+        for shell in self.each_shell():
+            for fail in ('0','1'):
+                self.calls.unlink(missing_ok=True)
+                code=self.proto+setup+'''
+json_get_vars() { apn=internet; pdptype=IPV4V6; peerdns=1; }
+proto_run_command() { echo "run $*" >>"$STUBLOG/calls"; }
+proto_notify_error() { echo "error $*" >>"$STUBLOG/calls"; }
+proto_setup_failed() { :; }
+proto_mu300cell_setup wan
+'''
+                r=self.sh(shell,code,DIAL_FAIL=fail)
+                calls=self.calls.read_text()
+                self.assertNotIn('proto address',calls)
+                self.assertNotIn('ip -4 addr add',calls)
+                if fail=='0':
+                    self.assertEqual(r.returncode,0,r.stderr)
+                    self.assertIn('run wan',calls)
+                    self.assertIn('proto dns 2001:db8::53',calls)
+                else:
+                    self.assertNotEqual(r.returncode,0)
+                    self.assertIn('error wan ATTACH_FAILED',calls)
+                    self.assertNotIn('run wan',calls)
+
+
+class PendingEvent(ShellTest):
+    def setUp(self):
+        super().setUp()
+        self.code=SOURCE[SOURCE.index('retry_due=0 retry_step=0'):SOURCE.index('\nlast_v6=$(v6_snapshot)')] + '\nexec 3</dev/null\n'
+
+    def test_busy_event_retries_then_success_clears_deadline(self):
+        for shell in self.each_shell():
+            r=self.sh(shell,self.code+'''
+monitor_clock() { MONITOR_NOW=100; }
+refresh_bearer() { return "$RESULT"; }
+RESULT=1
+for i in 1 2 3 4 5; do refresh_event cgev || :; echo "$retry_due"; done
+RESULT=0; refresh_event cgev; echo "$retry_due:$retry_step"
+RESULT=2; rc=0; refresh_event cgev || rc=$?; echo "$rc:$retry_due"
+''')
+            self.assertEqual(r.returncode,0,r.stderr)
+            self.assertEqual(r.stdout.splitlines(),['101','103','105','107','101','0:0','2:0'])
+
+    def test_other_events_do_not_postpone_pending_retry(self):
+        for shell in self.each_shell():
+            r=self.sh(shell,self.code+'''
+retry_due=103; ticks=0; renew_pending=0
+monitor_clock() { ticks=$((ticks+1)); MONITOR_NOW=$((99+ticks)); }
+read() { event=v6; return 0; }
+for i in 1 2 3 4; do read_event; echo "$event:$retry_due"; done
+''')
+            self.assertEqual(r.returncode,0,r.stderr)
+            self.assertEqual(r.stdout.splitlines(),['v6:103','v6:103','v6:103','pdp-retry:103'])
+
+    def test_renew_interrupt_retains_pending_event_and_idle_read_has_no_deadline(self):
+        for shell in self.each_shell():
+            r=self.sh(shell,self.code+'''
+retry_due=103; renew_pending=0
+monitor_clock() { MONITOR_NOW=100; }
+read() { renew_pending=1; return 1; }
+rc=0; read_event || rc=$?; echo "$rc:$retry_due"
+retry_due=0
+monitor_clock() { echo unexpected-clock; return 1; }
+read() { event=v6; return 0; }
+read_event; echo "$event:$retry_due"
+''')
+            self.assertEqual(r.returncode,0,r.stderr)
+            self.assertEqual(r.stdout.splitlines(),['1:103','v6:0'])
+
+
 class Watchdog(ShellTest):
     def setUp(self):
         super().setUp()
