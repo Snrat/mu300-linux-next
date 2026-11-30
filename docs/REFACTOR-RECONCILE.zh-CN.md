@@ -490,3 +490,24 @@ B4 构建（`e5747b8c`，外层包 `release/b4-e5747b8c/`，SHA-256 `53b0f411d5d
 
 - U30 Pro、F50 Pro：根文件系统文件数不变，内容变化的是 `mu300-sysd`、`mu300-led`、`led-status`、`mu300-buttons`、`traffic`、`traffic-core.uc`、`leds.js`、`uci-defaults/90-mu300` 和版本信息。
 - mu300：本组合并的 `dash.uc`、`registration.uc`、`registration.sh`、`traffic`、`buttons.py`、`mu300-sysd`、`mu300-led`、`led-status`、`leds.js` 有变化，新增两个 `button-cycle.uc`。另外还有一项不是代码改动带来的：根目录的构建每次都从基础根文件系统重新组装，并从在线源 `downloads.openwrt.org/releases/25.12.6` 下载软件包。这次第一次下载失败（`wget ... Operation not permitted`），重试成功；源里的 `dnsmasq-full` 已从 2.93-r2 更新到 2.93-r4，`libcrypto.so.3`、`libelf`、`libgdbm` 和几个 Python 包的 `RECORD` 版本号不变、内容变了。下载出错的 `libreadline` 与 B3 相同。内核仍只差构建序号、时间和 build-id。
+
+### 6.8 第三批：其余可干净合并的文件
+
+对剩下的文件统一做一次三方合并：68 个没有冲突。没有冲突只说明文本能合，另一侧带进来的改动仍逐个看是否有平台判断；下面按功能分组提交（`12f06b48`～`46bbb2e5`），每组跑受影响的模块和 Pro 发布检查。
+
+| 组 | 提交 | 内容与在 UMS9620 上的影响 |
+|---|---|---|
+| 充电与 CPU | `12f06b48`、`a5cc5400`、`68bd395e` | 充电：根目录得到 U30 Pro 原生充电路径（按 `u30pro` 判断，F50 Pro 除外）；U30 Air 上一处变化：只设置了“充满一次”时，供电事件也会重新应用策略。CPU：电压域数量和 TEE 的 CPU0 规则看 `/etc/mu300/platform`；`sml-voltage-check` 只有 `--domains 2` 才走 UMS9632 解码，`cpu-voltage-platform` 只传一个文件，UMS9620 仍走三域路径。**有意保留根目录行为的一处**：Pro `548eef39` 让其他平台按内核能力关闭 CPU0，UMS9620 上没有验证过；Pro `9a58a0b8` 又因 TEE 把 U30 Pro 的 CPU0 固定。共享版本在所有平台都保持 CPU0 在线（两个已发布产品本来就是这样），手动夹具 `cpu_cores_fixture.sh` 相应改写，两棵树直接运行都通过 |
+| 锁频后台 | `7b1b1531` | `lock`、`lock-apply.sh` 采用 Pro 版本，新增内容都在 `pro_mode_order()`（平台为 `u30pro`）之后。UMS9620 上命令和顺序不变：仍先 `SP5GRAN` 后 `SPTESTMODE`；开机回放读 ENDC 改走 `read_field`，但仍是同一个 2 秒的 `lock_at` 调用 |
+| 调制解调器 | `0c92d0b1` | `mu300-at`、`cell`、`mu300cell.sh` 采用 Pro 版本：U30 Pro 的仅守护进程模式和卡代际文件名有平台判断；传给 `mu300cell-v6.sh` 的 `MU300_SIM_URC` 在 UMS9620 上就是它的默认值。**U30 Air 上会变**：IPv6 先设 `accept_ra=2` 再重新启用，第一次路由请求不会在 `accept_ra=0` 时发出 |
+| 设备端安装与升级 | `719002b6`、`951bf184` | `android-install.sh`、`tf-install-worker.sh`、`tf-payload-manifest.py`、`mu300-update` 采用 Pro 版本，新增内容要么只在 Pro（`MU300_PLATFORM=u30pro`），要么需要显式开启（`MU300_TF_DEFER_BOOT=1`）；`mu300-update` 多保留 `opt/mu300/vendor`，旧根没有这个目录时跳过。Pro 的 `test_update` 有两个用例读 `devices/u30pro` 文件，根目录暂用自己的版本 |
+| Wi‑Fi 启动 | `0c015633` | `mu300-hw`、`wifi-ready`、`wifi-start`、`test_boot_backport` 由 Pro 采用根目录版本。Pro 镜像用自己的 `mu300-hw`，不调用这两个脚本，`wifi-start` 加载的是 SC2355 驱动，所以 Pro 镜像行为不变 |
+| SIM 与杂项 | `855ebb6f`、`46bbb2e5` | `mu300-dual-radio`、`mu300-platform-config`、`mu300-radio-allowed` 的新增分支只对 `u30pro`；`mu300-data-sim`、`mu300-sim-radio` 两边合并（Pro 得到 V50 单射频处理，根目录得到 U30 Pro 分支，都按设备判断）。**U30 Air 上会变**：`action` 在 `ifup`/`ifdown` 失败时报错，不再返回成功；`hotspot` 给 `network reload` 10 秒并检查 ubus 错误。USB 主机热插拔的通道探测进入 Pro 树（`device-usb` 已在 b-f-usb 共享） |
+
+暂不合并、各自保留的（原因）：`desktop/`（桌面安装路径将退役，Pro 版本还依赖只在 Pro 树的 `tools/target-root.py`）；`mu300-modem-coldboot` 与 `test_charge_boot`（U30 Air 加载器补丁，Pro 镜像删除这个文件，测试依赖根目录的 `test_modem_loader`）；`v50-card.sh`（参数变为 4 个，等 V50 SIM 组的 `mu300-v50-sim`）；Wi‑Fi 补丁（Pro 构建另外暂存 chanlist-band 补丁，根目录已并入 no-DFS 补丁）；`test_wifi_channels`、`test_sim_radio`、`test_static`、`test_update` 中依赖上述组或 Pro 设备文件的用例；页面和浏览器辅助脚本（等 LuCI 组的 `common.js`）。
+
+验证（离线）：`46bbb2e5` 上两棵树全量运行（根目录 1541 个用例，Pro 1629 个），失败集合都只剩相同的 10 个已知环境失败。还没有构建。
+
+U30 Air 实机要多看的：只设“充满一次”时插拔电源；移动网络的 IPv6 地址；看板上的数据开关和热点开关。
+
+到这里两边不同的文件为 97 个。剩下的主要是：LuCI 页面组（`common.js`、各页面、`mu300dash`、ACL、菜单、翻译、Makefile）、有冲突的 SIM/V50 组（`data-sim`、`product-form`、`mu300-v50-sim`、`sim.js` 等）、Wi‑Fi 补丁组、NFC 组、`desktop/`、旧构建脚本，以及文档和两套构建驱动（阶段 C）。
