@@ -24,6 +24,8 @@ class RootfsShell(unittest.TestCase):
 TOP=/input; IN=/input; ROOTFS_DIR=/output; REGDB=/regdb
 THEME_APK=/theme.apk; BLOCK_APK=/block.apk; WIFI_APKS=/wifi; SML_CHECK=/sml
 KREL=test-kernel; OUT=test.tar.gz; FLAVOUR=openwrt; VER=25.12.5
+SML_CHECK=/sml; MODEM_LOADER_PATCH=/modem; BT_DECODER=/decoder; IWINFO_APKS=/iwinfo; LPAC_APKS=/lpac
+private_opt() { :; }
 opt() { :; }
 mainline_opt() { :; }
 plugin_opt() { :; }

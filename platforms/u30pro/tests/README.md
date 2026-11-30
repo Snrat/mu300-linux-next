@@ -11,8 +11,28 @@ MU300_TEST_SHELLS="busybox sh" python3 -m unittest discover -s tests   # one she
 powershell -File tests\installer.Tests.ps1        # Windows: install.ps1's functions
 ```
 
-Standard library only (`lz4`, the command or `pip install lz4`, for the boot image tests). CI runs them on Ubuntu,
-macOS and Windows (`.github/workflows/tests.yml`).
+CI runs tests on Ubuntu, macOS and Windows (`.github/workflows/tests.yml`).
+The boot-image tests need the `lz4` command or Python module. Linux device
+fixtures also use Bash, dash, BusyBox, the OpenWrt `ucode` interpreter,
+GCC/Clang with their sanitizer runtimes, and Node for LuCI tests.
+
+The Linux filesystem tests apply OTA fixtures with real Unix owners and extended
+attributes. On a host that automatically labels temporary files with SELinux,
+use the temporary ext4 runner. It requires Linux user namespaces, `unshare`,
+`mkfs.ext4`, `fuse2fs` and `fusermount3`. It exercises root ownership inside the
+namespace without changing the host's SELinux settings. The firmware runner
+uses it for OTA transactions and simulated modem services, whose ownership
+checks require UID 0. Other tests use the ordinary host filesystem.
+
+```sh
+python3.13 tests/run-linux-tests.py
+OPENWRT_MU300_SOURCE="$PWD" sh tests/run-openwrt-fixtures.sh \
+  python3.13 -m unittest discover -s installer/tests
+```
+
+Set `MU300_TEST_KERNEL_SOURCE` to the prepared source tree for the battery
+test of probe and resume ordering. The hardware-independent IRQ helper test uses
+the tracked patch when that variable is unset.
 
 | file | what |
 |---|---|
