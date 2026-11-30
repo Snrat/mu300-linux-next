@@ -200,7 +200,8 @@ function chain(argv) {
 
 // ------------------------------------------------------------------ the keys (mu300-buttons)
 const KEY_POWER = 116;
-const KEY_WIFI = 138;   // "Wifi Switch Key" in the U30 Air's device tree (KEY_HELP's code, as its Android maps it)
+const F50PRO_KEYS = trim(readfile(R+'/etc/mu300/model') ?? '') == 'f50pro';
+const KEY_WIFI = F50PRO_KEYS ? 102 : 138; // actual MU3356 KEY_HOME, U30 Air KEY_HELP
 const DEADLINE = num('MU300_BUTTONS_DEADLINE', 150);   // a toggle in the background (the LED sync after wifi up: 120 s)
 const PROBE_DEADLINE = num('MU300_BUTTONS_PROBE_DEADLINE', 5);
 function is_openwrt() { return exists(R + '/etc/openwrt_release'); }
@@ -232,6 +233,9 @@ function button_done(argv, cb) {
 }
 function button_model() {
     if (key_model != null) return key_model;
+    // mu300-device identifies the shared platform as u30pro; MU3356's
+    // button settings belong to its product, like its native input key.
+    if (F50PRO_KEYS) { key_model = 'f50pro'; return key_model; }
     let exe = which('mu300-device');
     let p = exe ? popen(shq(exe) + ' 2>/dev/null', 'r') : null;
     key_model = p ? trim(p.read('all') ?? '') : '';
@@ -287,6 +291,12 @@ press_next = function() {
     let p = shift(presses);
     if (!p) { pressing = false; idle_check(); return; }
     pressing = true;
+    if (F50PRO_KEYS) {
+        // One physical switch key; no inherited poweroff or LED wake action.
+        if (p[0] == KEY_WIFI && p[1] != 'short') button_done([BIN+'/f50pro-key-action',p[1]], () => press_next());
+        else press_next();
+        return;
+    }
     let original = function() {
         spawn(['mu300-led','wake'], () => {
             if (parts.led) led_arm();
@@ -327,7 +337,8 @@ function button_click_cancel() {
     }
 }
 function press(code, kind) {
-    let configurable = (button_model() == 'u30air' && (function_key(code) || code == KEY_POWER)) || (button_model() == 'v50' && function_key(code));
+    let configurable = F50PRO_KEYS ? code == KEY_WIFI :
+        (button_model() == 'u30air' && (function_key(code) || code == KEY_POWER)) || (button_model() == 'v50' && function_key(code));
     if (!is_openwrt() || !configurable) { press_enqueue(code, kind); return; }
     if (kind == 'long') {
         button_clicks[code]?.cancel(); button_clicks[code] = null;
@@ -416,7 +427,8 @@ function on_line(line) {
 		if (parts.led)
 			led_look();
 	}
-	else if ((f[1] == 'short' || f[1] == 'long') && (+f[0] == KEY_POWER || function_key(+f[0])) && parts.keys)
+	else if ((f[1] == 'short' || f[1] == 'long') &&
+		(F50PRO_KEYS ? +f[0] == KEY_WIFI : (+f[0] == KEY_POWER || function_key(+f[0]))) && parts.keys)
 		press(+f[0], f[1]);
 }
 function helper_close() {

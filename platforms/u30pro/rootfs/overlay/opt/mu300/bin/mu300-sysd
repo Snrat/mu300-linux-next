@@ -228,7 +228,7 @@ let presses = [], pressing = false, wifi_last = null, key_model = null;
 let press_next;
 function button_done(argv, cb) {
     let timer = null;
-    let p = spawn(argv, () => { if (timer) timer.cancel(); cb(); });
+    let p = spawn(argv, (code) => { if (timer) timer.cancel(); cb(code); });
     timer = deadline(DEADLINE, p);
 }
 function button_model() {
@@ -242,6 +242,8 @@ function button_model() {
     p?.close();
     return key_model;
 }
+// Stock V50 key-function uses KEY_FN (464), not U30 Air KEY_HELP (138).
+function function_key(code) { return code == (button_model() == 'v50' ? 464 : KEY_WIFI); }
 function band_toggle() {
     button_done(['/bin/sh','-c','mu300-wifi-band toggle | logger -t mu300-buttons 2>/dev/null'], () => press_next());
 }
@@ -251,7 +253,16 @@ function press_rest(code, kind) {
         wifi_last = null;
         if (kind == 'long') {
             log('mu300-buttons', 'power button held: shutting down');
-            button_done(is_openwrt() ? ['poweroff'] : ['systemctl','poweroff'], () => press_next());
+            let shutdown = function() {
+                button_done(is_openwrt() ? ['poweroff'] : ['systemctl','poweroff'], (code) => {
+                    if (code != 0 && button_model() == 'u30air')
+                        spawn(['mu300-led','shutdown','off'], () => { if (parts.led) led_arm(); press_next(); });
+                    else press_next();
+                });
+            };
+            if (button_model() == 'u30air')
+                spawn(['mu300-led','shutdown'], () => { if (parts.led) led_arm(); shutdown(); });
+            else shutdown();
         } else press_next();
         return;
     }
@@ -264,7 +275,9 @@ function press_rest(code, kind) {
         });
         return;
     }
+    if (is_openwrt() && (button_model() == 'v50' || button_model() == 'u30air')) { press_next(); return; }
     if (button_model() != 'u30air') { band_toggle(); return; }
+    // The non-OpenWrt path keeps its original double-click owner.
     let stamp = rd(R + '/proc/uptime'), fields = stamp ? split(split(stamp, ' ')[0], '.') : [];
     if (length(fields) != 2 || !digits(fields[0]) || !digits(fields[1])) {
         wifi_last = null; press_next(); return;
@@ -284,11 +297,21 @@ press_next = function() {
         else press_next();
         return;
     }
-    spawn(['mu300-led','wake'], () => {
-        if (parts.led) led_arm();
-        try { press_rest(p[0],p[1]); }
-        catch(e) { log('mu300-sysd','a press failed: '+e); press_next(); }
-    });
+    let original = function() {
+        spawn(['mu300-led','wake'], () => {
+            if (parts.led) led_arm();
+            try { press_rest(p[0],p[1]); }
+            catch(e) { log('mu300-sysd','a press failed: '+e); press_next(); }
+        });
+    };
+    let configurable = button_model() == 'u30air' || button_model() == 'v50';
+    if (is_openwrt() && configurable && p[1] != 'short' && !(p[0] == KEY_POWER && p[1] == 'long') &&
+        (function_key(p[0]) || (button_model() == 'u30air' && p[0] == KEY_POWER))) {
+        button_done(['/usr/libexec/unisoc-modem/buttons','run',p[0] == KEY_POWER ? 'power' : 'function',p[1]], (code) => {
+            if (code == 3) original();
+            else { if (code != 0) log('mu300-buttons','configured action failed'); press_next(); }
+        });
+    } else original();
 };
 function press_enqueue(code, kind) {
     push(presses,[code,kind]);
@@ -314,7 +337,8 @@ function button_click_cancel() {
     }
 }
 function press(code, kind) {
-    let configurable = F50PRO_KEYS ? code == KEY_WIFI : false;
+    let configurable = F50PRO_KEYS ? code == KEY_WIFI :
+        (button_model() == 'u30air' && (function_key(code) || code == KEY_POWER)) || (button_model() == 'v50' && function_key(code));
     if (!is_openwrt() || !configurable) { press_enqueue(code, kind); return; }
     if (kind == 'long') {
         button_clicks[code]?.cancel(); button_clicks[code] = null;
@@ -350,9 +374,9 @@ function led_observe() {
         let on=rd(PSY+'/bq256xx-charger/online');
         if(on==null)on=(st=='Charging' || st=='Full')?'1':'0';
         if(on!='1')st='Discharging';
-        let color=+cap>=50?'white':'blue', mode='steady';
+        let color=+cap<10?'red':(+cap>=50?'white':'blue'), mode='steady';
         if(st=='Full')color='white';
-        if(st=='Charging') {mode='breathe';if(+cap<10)color='red';}
+        if(st=='Charging')mode='breathe';
         battery=digits(cap) && +cap<=100?color+':'+mode+':'+(on=='1'?'1':'0'):'unavailable';
     }
     return [battery,rd(LEDDIR+'/.awake-until'),rd(LEDDIR+'/.boot-chase'),
@@ -360,6 +384,7 @@ function led_observe() {
 }
 let led_timer = null, led_soon_timer = null, led_ticking = false, led_again = false;
 function led_look() {
+    if (exists(LEDDIR+'/.shutdown')) { led_arm(); return; }
     if (led_ticking) { led_again = true; return; }
     led_hint_load();
     let observed=led_observe();
@@ -375,6 +400,9 @@ function led_look() {
     });
 }
 led_arm = function() {
+    if (exists(LEDDIR+'/.shutdown')) {
+        led_timer?.cancel(); led_timer=null; return;
+    }
     led_hint_load();
     let on=rd(PSY+'/bq256xx-charger/online'), safety=on=='1'?30:90;
     let left=led_hint?min(safety,led_hint.due-now()):5;
@@ -400,7 +428,7 @@ function on_line(line) {
 			led_look();
 	}
 	else if ((f[1] == 'short' || f[1] == 'long') &&
-		(+f[0] == KEY_WIFI || (!F50PRO_KEYS && +f[0] == KEY_POWER)) && parts.keys)
+		(F50PRO_KEYS ? +f[0] == KEY_WIFI : (+f[0] == KEY_POWER || function_key(+f[0]))) && parts.keys)
 		press(+f[0], f[1]);
 }
 function helper_close() {
