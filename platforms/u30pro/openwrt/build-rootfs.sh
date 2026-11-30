@@ -87,10 +87,16 @@ URL=$BASEURL/$VER/targets/armsr/armv8
 
 # Stock block-mount probes /dev/sd* (including Unisoc diagnostic channels).
 # Build/install the patched APK before exposing LuCI's Mount Points page.
-BLOCK_APK=$TOP/work/block-mount-mu300.apk
+BLOCK_APK=${UNISOC_BLOCK_APK:-$TOP/work/block-mount-mu300.apk}
 sh "$TOP/openwrt/build-block-mount.sh" "$BLOCK_APK"
-WIFI_APKS="$TOP/work/wifi-sae"
+WIFI_APKS="${UNISOC_WIFI_APKS:-$TOP/work/wifi-sae}"
 UNISOC_WRT_VER="$VER" sh "$TOP/openwrt/build-hostapd.sh" "$WIFI_APKS"
+IWINFO_APKS=${UNISOC_IWINFO_APKS:-$TOP/work/iwinfo-ap-scan}
+sh "$TOP/openwrt/build-iwinfo-ap-scan.sh" "$IWINFO_APKS"
+LPAC_APKS=${UNISOC_LPAC_APKS:-$(python3 "$TOP/openwrt/lpac-state.py" --path)}
+UNISOC_WRT_VER="$VER" sh "$TOP/openwrt/build-lpac.sh" "$LPAC_APKS"
+BT_DECODER=${UNISOC_BLUETOOTH_DECODER:?Register bluetooth_decoder in tools/build-layout.json}
+python3 "$TOP/tools/ble-decoder/build.py" --output "$BT_DECODER" --check
 
 cd "$TOP"
 if [ ! -f "openwrt/$TARBALL" ]; then
@@ -116,11 +122,12 @@ docker run --rm --platform "linux/$HOST_ARCH" -v "$REGDB":/o docker.io/library/u
   "apt-get update -qq >/dev/null && apt-get install -y -qq wireless-regdb >/dev/null && cp /usr/lib/firmware/regulatory.db /usr/lib/firmware/regulatory.db.p7s /o/"
 
 opt() { [ -e "$IN/$1" ] && echo "-v $IN/$1:/in/$2:ro" || true; }
+private_opt() { [ "${MU300_PUBLIC_PAYLOAD:-0}" = 1 ] || opt "$@"; }
 mainline_opt() { [ -e "$MAINLINE/$1" ] && echo "-v $MAINLINE/$1:/in/$2:ro" || true; }
 plugin_opt() { [ -n "$PLUGIN" ] && echo "-v $PLUGIN:/in/luci-plugin:ro" || true; }
 
 # The required input first, with a readable message: without it docker fails somewhere inside the build.
-ls "$IN/out/modules"/*.ko >/dev/null 2>&1 || {
+[ "${MU300_PUBLIC_PAYLOAD:-0}" = 1 ] || ls "$IN/out/modules"/*.ko >/dev/null 2>&1 || {
     echo "no kernel modules in $IN/out/modules - build them first (kernel/build-linux.sh), or point" >&2
     echo "MU300_INPUTS at the directory that has out/modules, firmware/ and android-subset/." >&2
     exit 1
@@ -131,25 +138,33 @@ for o in firmware android-subset android-gpu-subset tools/logdw/logdw tools/bt-i
     [ -e "$IN/$o" ] && echo "  + $o" || echo "  - $o   (missing: the image is built without it)"
 done
 SML_CHECK=$(python3 "$TOP/tools/sml-voltage/build.py")
+MODEM_LOADER_PATCH=$(python3 "$TOP/tools/modem-loader/build.py")
 # shellcheck disable=SC2046
 docker run --rm --platform linux/arm64 \
   -v "${MU300_RELEASE_JSON:-$TOP/work}":/in/release.json:ro \
   -v "$SML_CHECK":/in/sml-voltage-check:ro \
+  -v "$MODEM_LOADER_PATCH":/in/modem-loader-patch:ro \
   -v "$TOP/rootfs/overlay/opt/mu300":/in/opt-mu300:ro -v "$TOP/rootfs/overlay/usr/share/ucode/mu300":/in/ucode-mu300:ro -v "$TOP/openwrt/overlay":/in/overlay:ro \
   -v "$TOP/tools/stage-flow-offload.py":/in/stage-flow-offload.py:ro \
+  -v "$TOP/tools/stage-ra-renew.py":/in/stage-ra-renew.py:ro \
   -v "$TOP/tools/stage-ntp.py":/in/stage-ntp.py:ro \
+  -v "$TOP/tools/stage-bluetooth.py":/in/stage-bluetooth.py:ro \
+  -v "$TOP/tools/ble-decoder":/in/ble-decoder-source:ro \
+  -v "$BT_DECODER":/in/ble-decoder-artifacts:ro \
   -v "$TOP/openwrt/patches/wifi-scripts-no-dfs.patch":/in/wifi-scripts-no-dfs.patch:ro \
-  -v "$TOP/openwrt/patches/wifi-scripts-chanlist-band.patch":/in/wifi-scripts-chanlist-band.patch:ro \
-  -v "$TOP/boot/module-order.txt":/in/module-order.txt:ro -v "$IN/out/modules":/in/modules:ro \
-  $(opt out/modules.builtin modules.builtin) $(opt out/modules.builtin.modinfo modules.builtin.modinfo) \
-  $(opt firmware firmware) $(opt android-subset android-subset) $(opt android-gpu-subset android-gpu-subset) \
-  $(opt tools/logdw/logdw logdw) $(opt tools/bt-init/mu300-bt-init bt-init) $(opt tools/keys/mu300-keys keys) $(opt tools/atd-io/mu300-atd-io atd-io) $(opt tools/gpu/cltest cltest) \
+  -v "$TOP/boot/module-order.txt":/in/module-order.txt:ro $(private_opt out/modules modules) \
+  $(private_opt out/modules.builtin modules.builtin) $(private_opt out/modules.builtin.modinfo modules.builtin.modinfo) \
+  $(private_opt firmware firmware) $(private_opt android-subset android-subset) $(private_opt android-gpu-subset android-gpu-subset) \
+  $(opt tools/logdw/logdw logdw) $(opt tools/bt-init/mu300-bt-init bt-init) $(opt tools/keys/mu300-keys keys) $(opt tools/atd-io/mu300-atd-io atd-io) $(private_opt tools/gpu/cltest cltest) \
   $(opt busybox busybox) $(mainline_opt modules mainline-modules) $(plugin_opt) -v "$ROOTFS_DIR":/out -v "$REGDB":/in/regdb:ro \
   $(mainline_opt modules.builtin mainline-modules.builtin) $(mainline_opt modules.builtin.modinfo mainline-modules.builtin.modinfo) \
   -v "$THEME_APK":/in/luci-theme-aurora.apk:ro \
   -v "$BLOCK_APK":/in/block-mount-mu300.apk:ro \
   -v "$BLOCK_APK.build-id":/in/block-mount.build-id:ro \
   -v "$WIFI_APKS":/in/wifi-sae:ro \
+  -v "$IWINFO_APKS":/in/iwinfo-ap-scan:ro \
+    -v "$LPAC_APKS":/in/lpac:ro \
+    -v "$TOP/openwrt":/in/euicc-source/openwrt:ro \
   -v "$TOP/openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/disable-stock-upgrade":/in/stock-upgrade-policy:ro \
   -v "$TOP/installer":/in/ota-source/installer:ro \
   -v "$TOP/work/luci-app-aurora-config-1.2.5-r20260920.apk":/in/luci-app-aurora-config.apk:ro \
@@ -169,12 +184,17 @@ apk_retry update >/dev/null
 # openssl-util: general TLS certificate inspection and maintenance tools;
 # i2c-tools, gpiod-tools: mu300-usb (the charger of the U30 Air) and mu300-nfc (its NFC tag)
 apk_retry add --allow-untrusted /in/wifi-sae/*.apk >/dev/null
+apk_retry add --allow-untrusted /in/iwinfo-ap-scan/*.apk >/dev/null
 # The cipher capability helper needs the section omitted by reduced iw builds.
 apk_retry add dnsmasq-full wireguard-tools luci-proto-wireguard iwinfo wireless-regdb iw-full bash ip-full coreutils-stty openssl-util curl ca-bundle msmtp luci-base \
     luci-i18n-base-zh-cn luci-i18n-firewall-zh-cn luci-i18n-package-manager-zh-cn \
     rpcd-mod-ucode ucode ucode-mod-fs ucode-mod-ubus ucode-mod-uci ucode-mod-uloop ucode-mod-nl80211 ucode-mod-rtnl ucode-mod-socket \
-    i2c-tools gpiod-tools flock ttyd luci-app-ttyd luci-i18n-ttyd-zh-cn luci-i18n-ttyd-tr python3 >/dev/null
+    i2c-tools gpiod-tools flock ttyd luci-app-ttyd luci-i18n-ttyd-zh-cn luci-i18n-ttyd-tr python3 python3-openssl \
+    r8152-firmware bluez-daemon bluez-utils bluez-utils-extra dbus python3-cryptography python3-zeroconf >/dev/null
+grep -qx "P:dnsmasq-full" /lib/apk/db/installed
+! grep -qx "P:dnsmasq" /lib/apk/db/installed
 apk_retry add --allow-untrusted /in/block-mount-mu300.apk >/dev/null
+apk_retry add --allow-untrusted /in/lpac/lpac-2.3.0-r1001.apk >/dev/null
 apk_retry add --allow-untrusted /in/luci-theme-aurora.apk >/dev/null
 apk_retry add --allow-untrusted /in/luci-app-aurora-config.apk /in/aurora-config-zh-cn.apk /in/aurora-config-tr.apk >/dev/null
 # ujail drops CAP_PERFMON (38), which this 5.4 kernel does not know: jailed services (dnsmasq, ntpd) crash-loop
@@ -200,7 +220,10 @@ printf "mu300\n" > $R/etc/hostname   # the real one comes from uci (etc/uci-defa
 cp -a /in/opt-mu300 $R/opt/mu300
 cp /in/sml-voltage-check $R/opt/mu300/bin/sml-voltage-check
 chmod 0755 $R/opt/mu300/bin/sml-voltage-check
+cp /in/modem-loader-patch $R/opt/mu300/bin/modem-loader-patch
+chmod 0755 $R/opt/mu300/bin/modem-loader-patch
 cp -a /in/overlay/. $R/
+python3 /in/stage-ra-renew.py --root $R --overlay /in/overlay
 # Do not retain the retired call helpers from an older base image.
 rm -f $R/opt/mu300/bin/mu300-voice $R/opt/mu300/bin/mu300-audio-dsp
 mkdir -p $R/usr/share/ucode/mu300
@@ -211,6 +234,10 @@ mkdir -p $R/etc/mu300
 cp /in/block-mount.build-id $R/etc/mu300/block-mount.build-id
 cp /in/wifi-sae/build-id $R/etc/mu300/wifi-sae.build-id
 cp /in/wifi-sae/source-info $R/etc/mu300/wifi-sae.source-info
+cp /in/iwinfo-ap-scan/build-id $R/etc/mu300/iwinfo-ap-scan.build-id
+[ -s "$R/usr/lib/libiwinfo.so.20230701" ] || {
+    echo "AP scan library missing from rootfs" >&2; exit 1;
+}
 for f in sbin/block lib/libblkid-tiny.so etc/init.d/fstab; do
     [ -s "$R/$f" ] || { echo "patched block-mount required file missing: $f" >&2; exit 1; }
 done
@@ -223,6 +250,8 @@ for helper in mu300-data-sim-u30 mu300-sim-u30 u30air-led-status; do
     chmod 0755 "$R/opt/mu300/bin/$helper"
 done
 chroot "$R" /bin/sh -c "command -v flock >/dev/null" || { echo "missing native SIM flock dependency" >&2; exit 1; }
+# LED transactions require timed locking; the BusyBox applet has no -w option.
+chroot "$R" /usr/bin/util-linux-flock --version >/dev/null || { echo "missing util-linux flock for LED transactions" >&2; exit 1; }
 [ -s "$R/opt/mu300/lib/pdp-address.sh" ] || { echo "missing PDP address parser" >&2; exit 1; }
 [ -s "$R/opt/mu300/lib/sms-pool.sh" ] || { echo "missing shared SMS pool library" >&2; exit 1; }
 chmod 0755 $R/etc/hotplug.d/power_supply/70-mu300-led
@@ -231,6 +260,7 @@ chmod 0755 $R/opt/mu300/bin/mu300-network-recovery $R/etc/init.d/mu300-network-r
 chmod 0755 $R/etc/uci-defaults/92-mu300-uhttpd-key
 chmod 0755 $R/opt/mu300/bin/v50-led-status
 chmod 0755 $R/opt/mu300/bin/mu300-v50-sim
+chmod 0755 $R/opt/mu300/bin/mu300-v50-card-pair
 chmod 0755 $R/opt/mu300/bin/mu300-charge-mode $R/opt/mu300/bin/mu300-modem-coldboot $R/etc/init.d/mu300-charge-mode
 chmod 0755 $R/opt/mu300/bin/openwrt-board-check
 chmod 0755 $R/opt/mu300/bin/ra-deprecate $R/opt/mu300/bin/wcn-reopen
@@ -252,12 +282,12 @@ python3 /in/stage-flow-offload.py --root $R
 apk_retry add patch >/dev/null
 patch --batch --fuzz=0 -d $R -p1 -i /in/wifi-scripts-no-dfs.patch
 grep -q "device_no_dfs(config);" $R/usr/share/ucode/wifi/hostapd.uc || { echo "wifi-scripts DFS patch not applied" >&2; exit 1; }
-patch --batch --fuzz=0 -d $R -p1 -i /in/wifi-scripts-chanlist-band.patch
 grep -q "device_chanlist_band(config);" $R/usr/share/ucode/wifi/hostapd.uc || { echo "wifi-scripts channel-list band patch not applied" >&2; exit 1; }
 if [ -d /in/luci-plugin ]; then
     cp -a /in/luci-plugin/root/. $R/
     cp -a /in/luci-plugin/htdocs/. $R/www/
     chmod 0600 $R/etc/config/mu300-charge
+    chmod 0755 $R/etc/init.d/unisoc-battery-history $R/usr/libexec/unisoc-modem/battery-history
     chmod 0755 $R/etc/init.d/mu300-charge $R/etc/hotplug.d/power_supply/75-mu300-charge $R/usr/libexec/rpcd/mu300-charge
     ucode $R/usr/libexec/unisoc-modem/disable-channel-analysis $R
     ucode $R/usr/libexec/unisoc-modem/limit-wifi-widths $R
@@ -266,11 +296,13 @@ if [ -d /in/luci-plugin ]; then
     chmod 0755 $R/etc/init.d/unisoc-cpu-idle $R/usr/libexec/rpcd/unisoc-cpu-idle
     chmod 0755 $R/etc/init.d/unisoc-network-performance $R/usr/libexec/rpcd/unisoc-network-performance
     chmod 0755 $R/usr/libexec/rpcd/unisoc-nfc
+    chmod 0755 $R/usr/libexec/rpcd/unisoc-euicc
+    chmod 0755 $R/usr/libexec/rpcd/unisoc-product-form
     chmod 0755 $R/usr/libexec/rpcd/unisoc-roaming
     chmod 0600 $R/etc/config/unisoc_apn
     chmod 0755 $R/etc/init.d/unisoc-ttl $R/etc/hotplug.d/iface/92-unisoc-ttl $R/etc/hotplug.d/net/92-unisoc-ttl $R/etc/uci-defaults/98-unisoc-ttl
     chmod 0755 $R/etc/uci-defaults/97-unisoc-upgrade-policy $R/etc/uci-defaults/99-unisoc-wifi-widths
-    chmod 0755 $R/etc/init.d/unisoc-modem-ui $R/etc/init.d/unisoc-sms-forward $R/etc/init.d/unisoc-traffic $R/etc/hotplug.d/net/90-unisoc-usb-host $R/etc/hotplug.d/iface/90-unisoc-usb-host $R/usr/libexec/rpcd/mu300dash $R/usr/libexec/unisoc-modem/*
+    chmod 0755 $R/etc/init.d/unisoc-modem-ui $R/etc/init.d/unisoc-sms-forward $R/etc/init.d/unisoc-traffic $R/etc/hotplug.d/net/90-unisoc-usb-host $R/etc/hotplug.d/iface/90-unisoc-usb-host $R/etc/hotplug.d/udc/90-unisoc-usb-gadget $R/usr/libexec/rpcd/mu300dash $R/usr/libexec/unisoc-modem/*
     # rpcd refuses world-writable plugins from a Windows bind mount.
     chmod 0644 $R/usr/share/rpcd/ucode/*.uc $R/usr/share/ucode/mu300/*.uc
     chroot "$R" /usr/bin/ucode -e "import * as dash from \"mu300.dash\"; import * as rates from \"mu300.rates\"; import * as placement from \"mu300.service-cpus\";"
@@ -282,13 +314,16 @@ if [ -d /in/luci-plugin ]; then
     uci -c $R/etc/config commit luci
 fi
 mv $R/sbin/sysupgrade $R/sbin/sysupgrade.openwrt && mv $R/usr/libexec/mu300-sysupgrade $R/sbin/sysupgrade
-M=$R/lib/modules/$KREL; mkdir -p $M
-cp /in/modules/*.ko $M/          # ubox kmodloader expects the modules flat in /lib/modules/<release>/
-for f in modules.builtin modules.builtin.modinfo; do [ -e /in/$f ] && cp /in/$f $M/; done
+if [ -d /in/modules ]; then
+    M=$R/lib/modules/$KREL; mkdir -p $M
+    cp /in/modules/*.ko $M/
+    for f in modules.builtin modules.builtin.modinfo; do [ ! -e /in/$f ] || cp /in/$f $M/; done
+fi
 [ -d /in/firmware ] && { mkdir -p $R/lib/firmware; cp -a /in/firmware/. $R/lib/firmware/; }
 # tools shared with the Ubuntu image look under /usr/lib/firmware (mu300-bt-init, for one); OpenWrt keeps
 # firmware in /lib/firmware
 mkdir -p $R/usr/lib && ln -sfn ../../lib/firmware $R/usr/lib/firmware
+mkdir -p $R/lib/firmware
 cp /in/regdb/regulatory.db /in/regdb/regulatory.db.p7s $R/lib/firmware/
 if [ -d /in/android-subset ]; then
     mkdir -p $R/opt/mu300/android && cp -a /in/android-subset/. $R/opt/mu300/android/
@@ -314,6 +349,7 @@ chroot "$R" /opt/mu300/bin/busybox --list | grep -qx unzip || { echo "mu300-ext:
 chroot "$R" /usr/bin/ucode /opt/mu300/bin/mu300-ext list >/dev/null || { echo "mu300-ext does not run" >&2; exit 1; }
 mkdir -p $R/etc/mu300
 python3 /in/stage-ntp.py --root $R --overlay /in/overlay
+python3 /in/stage-bluetooth.py --root $R --overlay /in/overlay --platform mu300-pcie --decoder-artifacts /in/ble-decoder-artifacts --decoder-sources /in/ble-decoder-source
 printf "%s\n" "${MU300_VERSION:-dev}" > $R/etc/mu300/image-version
 [ ! -f /in/release.json ] || cp /in/release.json $R/etc/mu300/release.json
 # Record image packages so upgrades can restore only user additions.
@@ -332,11 +368,12 @@ unset root_hash
 # enable the services (rc.common "enable" needs ubus, which is not running in the build container)
 # accounts still those of the image until an installer or mu300-update puts the device ones in place
 : > $R/etc/.mu300-accounts-from-image
-for s in mu300-accounts mu300-cpu-driver mu300-service-cpus mu300-vendor mu300-charge-mode mu300-hw mu300-post mu300-toolkit mu300-atd mu300-network-recovery mu300-modem-log mu300-wifi-client mu300-sysd mu300-ndp mu300-smsd mu300-user-packages mu300-extensions unisoc-battery ttyd; do
+for s in mu300-accounts mu300-cpu-driver mu300-service-cpus mu300-vendor mu300-charge-mode mu300-hw mu300-post mu300-toolkit mu300-atd mu300-network-recovery mu300-modem-log mu300-wifi-client mu300-sysd mu300-ndp mu300-smsd mu300-user-packages mu300-extensions unisoc-battery ttyd unisoc-battery-history; do
     n=$(sed -n "s/^START=//p" $R/etc/init.d/$s)
     ln -sf ../init.d/$s $R/etc/rc.d/S$n$s
 done
 ln -sf ../init.d/unisoc-battery $R/etc/rc.d/K08unisoc-battery
+ln -sf ../init.d/unisoc-battery-history $R/etc/rc.d/K12unisoc-battery-history
 if [ -d /in/luci-plugin ]; then
     n=$(sed -n "s/^START=//p" $R/etc/init.d/unisoc-modem-ui)
     ln -sf ../init.d/unisoc-modem-ui $R/etc/rc.d/S$n"unisoc-modem-ui"
@@ -374,6 +411,7 @@ cp /in/stock-upgrade-policy $R/usr/libexec/unisoc-modem/disable-stock-upgrade
 chmod 0755 $R/usr/libexec/unisoc-modem/disable-stock-upgrade
 ucode $R/usr/libexec/unisoc-modem/disable-stock-upgrade $R
 python3 /in/ota-source/installer/stage-ota.py --root $R
+python3 /in/euicc-source/openwrt/stage-lpac.py --root $R --artifacts /in/lpac
 cd $R && tar -czf /out/$OUT .
 ls -la /out/$OUT'
 # Remove optional VPN helpers and reject accidentally inherited VPN packages.
