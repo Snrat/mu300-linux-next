@@ -239,7 +239,8 @@ class InitBounds(unittest.TestCase):
             (root / 'size').write_text('61079552')
             (p / 'start').write_text('2048')
             (p / 'size').write_text(str(61075456 - 2048))
-            functions = 'internal_disk=mmcblk0\n' + functions.replace('/sys/block/mmcblk0', str(root))
+            functions = functions.replace('/sys/block/mmcblk0', str(root))
+            functions += '\ninternal_disk=mmcblk0\n'
             for offset, good in [(31272730624, False), (27762098176, False), (61075456 * 512, True), (-1, False)]:
                 r = run_shell(functions + '\nroot_region_valid "$1"', offset)
                 self.assertEqual(r.returncode == 0, good, r.stdout + r.stderr)
@@ -251,6 +252,7 @@ is_mu300root 31272730624
 ''')
             self.assertNotEqual(r.returncode, 0)
             self.assertNotIn('UNEXPECTED_IO', r.stdout)
+            self.assertNotEqual(run_shell(functions + '\ninternal_disk=sda\nroot_region_valid "$1"', 61075456 * 512).returncode, 0)
 
     def test_tf_marker_suppresses_emmc_fallback(self):
         source = (TOP / 'boot/init').read_text()

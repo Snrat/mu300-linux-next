@@ -55,6 +55,11 @@ bc_setup() {
     case $_m in
         'MU5352 / MU5352')
             [ "$(getprop ro.board.platform)" = ums9620 ] || { bc_refuse 'M3/MU5352 is not the UMS9620 platform'; return 1; } ;;
+        *MU3356*|*F50Pro*|*"F50 Pro"*)
+            [ "$(getprop ro.board.platform)" = ums9632 ] || { bc_refuse 'F50 Pro is not the UMS9632 platform'; return 1; }
+            ;;
+        *MU5358*|*U30Pro*|*"U30 Pro"*)
+            [ "$(getprop ro.board.platform)" = ums9632 ] || { bc_refuse 'U30 Pro is not the UMS9632 platform'; return 1; } ;;
         'V50 / MU3351')
             [ "$(getprop ro.board.platform)" = ums9620 ] || { bc_refuse 'V50 is not the UMS9620 platform'; return 1; } ;;
         *U30Air*|*U30_Air*|*"U30 Air"*|*MU300*|*F50*|*mu300*) ;;

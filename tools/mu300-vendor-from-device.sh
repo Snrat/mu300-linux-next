@@ -31,6 +31,62 @@ if [ -n "${MU300_VENDOR_STAGE:-}" ]; then
     (cd "$R" && sha256sum -c "$manifest" >/dev/null)
     have_stage=1
 fi
+if [ "${MU300_PLATFORM:-$(cat "$R/etc/mu300/platform" 2>/dev/null)}" = u30pro ]; then
+    # Hardware inputs only. U30 Pro uses the native CP loader, never the F50
+    # Bionic chroot, property snapshot, WCN files or partition-number map.
+    [ "$OS" = openwrt ] || exit 2
+    V=$R/opt/mu300/vendor/u30pro
+    mkdir -p "$V/modem" "$V/firmware/aic8800" "$R/etc/mu300"
+    echo u30pro > "$R/etc/mu300/platform"
+    if [ "$have_stage" = 0 ]; then
+        for name in modem_cp_info.xml modem_sp_info.xml modem_ch_info.xml; do
+            [ -s "/vendor/etc/$name" ] || { echo "Missing U30 Pro modem XML: $name" >&2; exit 1; }
+            cp -L -p "/vendor/etc/$name" "$V/modem/$name"
+        done
+        awk 'NF >= 1 { print $1 "\t/dev/block/by-name/" $1 }' "${MU300_PAYLOAD_DIR:?}/u30pro-map.tsv" > "$V/modem/map.tsv"
+        [ -s "$V/modem/map.tsv" ]
+        for name in aic_powerlimit_8800d80x2.txt aic_userconfig_8800d80x2.txt fmacfw_8800d80x2.bin \
+                    fw_adid_8800d80x2_u05.bin fw_patch_8800d80x2_u05.bin fw_patch_table_8800d80x2_u05.bin lmacfw_rf_8800d80x2.bin; do
+            found=
+            for directory in /odm/firmware/aic8800 /vendor/firmware/aic8800; do
+                [ -s "$directory/$name" ] || continue
+                cp -L -p "$directory/$name" "$V/firmware/aic8800/$name"
+                found=1
+                break
+            done
+            [ -n "$found" ] || { echo "Missing target AIC8800 file: $name" >&2; exit 1; }
+        done
+    fi
+    # MU3356's stock physical-card selection is distinct from its logical SIM
+    # index. Import once into the NEW root, never send AT or touch Android NV.
+    # Later upgrades keep an explicit OpenWrt choice instead of reimporting it.
+    if [ "$(cat "$R/etc/mu300/model" 2>/dev/null)" = f50pro ] &&
+       [ "$(getprop ro.product.model)" = MU3356 ]; then
+        . "$R/opt/mu300/lib/f50pro-card.sh"
+        board=$(f50pro_board_id) || board=
+        card=$(settings get system zte_webserver_sim_slot_id 2>/dev/null || true)
+        dsds=$(settings get system car_mode_dual_sim_switch 2>/dev/null || true)
+        case $dsds in 0|1) ;; *) dsds=;; esac
+        chip=$(cat /sys/module/sim_gpio_ctl/parameters/gpio_sim_ctrl 2>/dev/null || true)
+        # Stock getter prints detect level followed by the chip selector.
+        case $chip in [01][01]) chip=${chip#?};; esac
+        psim=$(cat /sys/module/sim_gpio_ctl/parameters/gpio_sim_ctrl_psim 2>/dev/null || true)
+        if f50pro_card_map "$board" "$card" >/dev/null; then
+            if f50pro_import_card "$R" "$board" "$card" "$dsds" "$chip" "$psim"; then
+                :
+            else
+                rc=$?
+                if [ "$rc" = 2 ]; then
+                    echo "Stock SIM settings inconsistent (board=$board card=$card chip=$chip psim=$psim); keeping new OpenWrt defaults" >&2
+                else
+                    echo 'Failed to write initial F50 Pro SIM settings' >&2
+                    exit "$rc"
+                fi
+            fi
+        fi
+    fi
+    exit 0
+fi
 [ "$have_stage" = 0 ] || exit 0
 case $OS in openwrt) F=$R/lib/firmware ;; ubuntu) F=$R/usr/lib/firmware ;; *) exit 2 ;; esac
 mkdir -p "$F"
