@@ -15,7 +15,7 @@ class DashboardInfo(unittest.TestCase):
         s=self.snap
         self.assertEqual(s.run('sim_state','0'),'unknown')
         s.write('run/mu300-registration/sim0.json','{"slot":0,"state":"absent"}')
-        self.assertEqual(s.run('sim_state','0'),'unknown')
+        self.assertEqual(s.run('sim_state','0'),'absent')
         s.write('run/mu300-registration/sim-power0','')
         self.assertEqual(s.run('sim_state','0'),'absent')
         self.assertEqual(s.run('sim_state','1'),'unknown')
@@ -67,7 +67,10 @@ class DashboardInfo(unittest.TestCase):
         for stations,count in [([],0),(None,None)]:
             self.snap.stations=stations
             self.assertEqual(self.snap.run()['wifi']['clients_n'],count)
-        self.snap.responses['hostapd.wlan0.get_clients']={'clients':{'aa:bb:cc:dd:ee:ff':{}}}
+        self.snap.responses['hostapd.wlan0.get_clients']={'clients':{
+            'aa:bb:cc:dd:ee:ff':{'assoc':True},
+            'e6:7a:77:59:7e:47':{'assoc':False},
+        }}
         self.assertEqual(self.snap.run()['wifi']['clients_n'],1)
 
     def test_conntrack_prefers_scalar_and_uses_existing_table_format_when_needed(self):
