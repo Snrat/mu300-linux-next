@@ -42,8 +42,113 @@ msgstr "SIM management"
 msgid "电池与电量"
 msgstr "Battery & power"
 
+msgid "电池历史"
+msgstr "Battery history"
+
+msgid "电池使用时间"
+msgstr "On battery"
+
+msgid "预估续航"
+msgstr "Estimated time left"
+
+msgid "自上次充满"
+msgstr "Since last full charge"
+
+msgid "自上次充电"
+msgstr "Since last charge"
+
+msgid "24 小时"
+msgstr "24 hours"
+
+msgid "7 天"
+msgstr "7 days"
+
+msgid "小时"
+msgstr "h"
+
+msgid "分钟"
+msgstr "min"
+
+msgid "已连接电源，未充电"
+msgstr "Plugged in, not charging"
+
+msgid "正在充电或已充满"
+msgstr "Charging or full"
+
+msgid "电池放电功率"
+msgstr "Power drawn from the battery"
+
+msgid "时间区间"
+msgstr "Time range"
+
+msgid "每分钟记录，保留最近 10 天；关机或缺失时段留空。功率和电流为电池净值，不是充电器输入值。"
+msgstr "Recorded every minute, kept for 10 days. Off-device and missing periods stay blank. Power and current are net battery values, not charger input."
+
+msgid "未检测到电池"
+msgstr "No battery detected"
+
+msgid "暂无历史记录，采集后自动显示"
+msgstr "No history yet; new readings will appear automatically"
+
+msgid "电池记录读取失败，请稍后重试"
+msgstr "Could not read battery history; retry shortly"
+
+msgid "连接电源时不估算续航"
+msgstr "Not estimated while plugged in"
+
+msgid "放电记录不足，暂不估算"
+msgstr "More discharge history is needed"
+
+msgid "按最近放电速度估算"
+msgstr "Based on recent discharge"
+
+msgid "暂无记录"
+msgstr "No readings"
+
+msgid "已更新"
+msgstr "Updated"
+
+msgid "2内置卡 + 2插拔卡"
+msgstr "2 built-in SIMs + 2 removable SIMs"
+
+msgid "2插拔卡"
+msgstr "2 removable SIMs"
+
+msgid "射频、锁定及 AT 查看仍按两个逻辑卡槽控制。"
+msgstr "Radio, locks and AT views use the two logical SIM slots."
+
+msgid "卡源组合"
+msgstr "SIM source combination"
+
+msgid "卡源"
+msgstr "SIM source"
+
+msgid "分别选择两个逻辑栈接入的卡源，重启后保留。卡源选择不改变默认上网卡或射频开关。"
+msgstr "Choose the SIM source for each logical stack. Saved across reboots; this does not change the default data SIM or radio switches."
+
+msgid "应用卡源组合"
+msgstr "Apply SIM sources"
+
+msgid "应用卡源组合？"
+msgstr "Apply SIM sources?"
+
+msgid "正在应用卡源组合…"
+msgstr "Applying SIM sources…"
+
+msgid "卡源组合已保存"
+msgstr "SIM sources saved"
+
+msgid "此机型不支持双卡双待"
+msgstr "This model does not support dual SIM dual standby"
+
 msgid "TTL"
 msgstr "TTL"
+
+msgid "自动跟随上网卡"
+msgstr "Follow data SIM automatically"
+
+msgid "当前上网卡状态暂不可用"
+msgstr "The current data SIM is temporarily unavailable"
 
 msgid "来电提醒"
 msgstr "Incoming call alerts"
@@ -121,5 +226,35 @@ msgstr "Legacy number and keyword blocklists are inactive. Set the regex filters
 msgid "流量管理"
 msgstr "Traffic management"
 
+msgid "Wi-Fi 中继"
+msgstr "Wi-Fi uplink"
+
 msgid "切换到 Android"
 msgstr "Switch to Android"
+
+msgid "高铁模式"
+msgstr "High-speed rail mode"
+
+msgid "快捷键切卡方式"
+msgstr "Data SIM cycling"
+
+msgid "当前双卡卡源来回切（默认）"
+msgstr "Current IMEI1 / IMEI2 sources (default)"
+
+msgid "全部卡源列表循环"
+msgstr "Cycle all available sources"
+
+
+
+
+msgid "仅影响切卡快捷键，保存不切卡。"
+msgstr "Only affects SIM shortcuts. Saving does not switch SIMs."
+
+msgid "切卡按列表序号闪灯：内置绿、外置白，失败红。保存不切卡。"
+msgstr "SIM switching flashes the list position: green for internal, white for external, red on failure. Saving does not switch SIMs."
+
+msgid "CPU0 供 TEE 使用，必须保持在线"
+msgstr "CPU0 is reserved for TEE and must remain online"
+
+msgid "高铁模式运行中..."
+msgstr "High-speed rail mode active..."

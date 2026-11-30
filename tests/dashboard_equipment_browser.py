@@ -26,7 +26,7 @@ with sync_playwright() as pw:
                 window.M=M;
                 // View SIM2 while SIM1 carries data, then reverse only the data slot.
                 sessionStorage.setItem('modem-view-slot','1');
-                sessionStorage.setItem('mu300-view-slot','1');
+                sessionStorage.setItem('mu300-view-choice','1');
                 window.app=new Function('view','uci','M','SimRadio',home)({extend:o=>o},{},M,{});
                 const root=document.querySelector('main');root.innerHTML=app.html();app._root=root;
                 document.documentElement.style.cssText=dark?'--surface:#171b24;--text:#eee;--success:#57c98a':'--surface:#fff;--text:#111;--success:#16814b';

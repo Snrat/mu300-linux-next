@@ -17,7 +17,7 @@ async function advance(ms) {
     now=end; await flush();
 }
 const M = new Function('rpc','baseclass','L','document','navigator','setTimeout','clearTimeout', common)(
-    {declare:o=>o.method==='lock_status' ? id=>{ calls++; return response(id); } :
+    {declare:o=>o.method==='lock_status' ? (id,slot)=>{ assert.equal(slot,'0'); calls++; return response(id); } :
         o.method==='sim_get' ? async()=>({actual_sim:0,slots:2}) : ()=>{}},
     {extend:x=>x}, {env:{get lang(){return lang;}}}, {}, {}, set, clear);
 const start = {ok:1,id:'abcdefghij'};

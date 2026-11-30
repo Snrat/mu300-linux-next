@@ -75,18 +75,18 @@ function callSimGet() {
         .finally(function(){simRequest=null;});
     return simRequest;
 }
-function slotName(slot,info) {
+function slotName(slot, info) {
     var physical=(info || simInfo || {}).physical;
-    if(physical && physical.model==='v50' && physical.supported!==false) {
+    if(physical && ['f50pro','u30pro','v50'].includes(physical.model) && physical.supported!==false) {
         var id=(physical.logical_cards || [])[Number(slot)];
-        if(id===3)return translate('外置 SIM')+' 1';
+        if(id===3 || (id===4 && physical.model==='f50pro'))return translate('外置 SIM')+' '+(physical.model==='f50pro' && id===3?2:1);
         if(id===0 || id===1 || id===2)return translate('内置 SIM')+' '+(id+1);
     }
     return 'SIM '+(Number(slot)+1);
 }
 function slotSupported(slot, info) {
     var physical=(info || simInfo || {}).physical;
-    if(physical && physical.supported && physical.model==='v50' && Array.isArray(physical.cards))
+    if(physical && physical.supported && ['f50pro','u30pro','v50'].includes(physical.model) && Array.isArray(physical.cards))
         return physical.cards.some(function(id){return (id===0 || id===3?0:1)===Number(slot);});
     return Number(slot)===0 || (info || {}).slots!==1;
 }
@@ -227,13 +227,17 @@ var DASH_I18N = {
     "启动方式已保存": ["Boot mode saved", "Başlatma modu kaydedildi"],
     "启动方式设置失败，请重试": ["Could not save boot mode; please retry", "Başlatma modu kaydedilemedi; tekrar deneyin"],
 
-    '卡源组合': ['SIM source combination', 'SIM kaynak birleşimi'],
-    '卡源': ['SIM source', 'SIM kaynağı'],
-    '分别选择两个逻辑栈接入的卡源，重启后保留。卡源选择不改变默认上网卡或射频开关。': ['Choose the SIM source for each logical stack. Saved across reboots; this does not change the default data SIM or radio switches.', 'Her mantıksal yığının SIM kaynağını seçin. Yeniden başlatmada korunur; varsayılan veri SIM’i veya radyo anahtarları değişmez.'],
-    '应用卡源组合': ['Apply SIM sources', 'SIM kaynaklarını uygula'],
-    '应用卡源组合？': ['Apply SIM sources?', 'SIM kaynakları uygulansın mı?'],
-    '正在应用卡源组合…': ['Applying SIM sources…', 'SIM kaynakları uygulanıyor…'],
-    '卡源组合已保存': ['SIM sources saved', 'SIM kaynakları kaydedildi'],
+    '2内置卡 + 2插拔卡': ['2 built-in SIMs + 2 removable SIMs', '2 dahili SIM + 2 çıkarılabilir SIM'],
+    '2插拔卡': ['2 removable SIMs', '2 çıkarılabilir SIM'],
+    "卡源组合": ["SIM source combination", "SIM kaynak birleşimi"],
+    "卡源": ["SIM source", "SIM kaynağı"],
+    "分别选择两个逻辑栈接入的卡源，重启后保留。卡源选择不改变默认上网卡或射频开关。": ["Choose the SIM source for each logical stack. Saved across reboots; this does not change the default data SIM or radio switches.", "Her mantıksal yığının SIM kaynağını seçin. Yeniden başlatmada korunur; varsayılan veri SIM’i veya radyo anahtarları değişmez."],
+    "应用卡源组合": ["Apply SIM sources", "SIM kaynaklarını uygula"],
+    "应用卡源组合？": ["Apply SIM sources?", "SIM kaynakları uygulansın mı?"],
+    "正在应用卡源组合…": ["Applying SIM sources…", "SIM kaynakları uygulanıyor…"],
+    "卡源组合已保存": ["SIM sources saved", "SIM kaynakları kaydedildi"],
+    "此机型不支持双卡双待": ["This model does not support dual SIM dual standby", "Bu model çift SIM çift beklemeyi desteklemiyor"],
+    '射频、锁定及 AT 查看仍按两个逻辑卡槽控制。': ['Radio, locks and AT views use the two logical SIM slots.', 'Radyo, kilitler ve AT görünümleri iki mantıksal SIM yuvasını kullanır.'],
 	"电池与电量": ["Battery & power", "Pil ve güç"],
 	"电池历史": ["Battery history", "Pil geçmişi"],
 	"电池使用时间": ["On battery", "Pilde geçen süre"],
@@ -298,7 +302,6 @@ var DASH_I18N = {
     "无法读取兼容性设置，请刷新页面后重试": ["Unable to read compatibility settings; reload the page and try again", "Uyumluluk ayarları okunamadı; sayfayı yenileyip tekrar deneyin"],
     "保存兼容性设置失败，未执行网络模式应用": ["Could not save compatibility settings; the network mode was not applied", "Uyumluluk ayarları kaydedilemedi; şebeke modu uygulanmadı"],
     '恢复核心初始状态': ['Restore initial core states', 'İlk çekirdek durumlarını geri yükle'],
-    'CPU0 保持在线': ['CPU0 stays online', 'CPU0 açık kalır'],
     "CPU0 深度休眠": ["CPU0 deep idle", "CPU0 derin boşta bekleme"],
     "允许 CPU0 深度休眠": ["Allow CPU0 deep idle", "CPU0 derin boşta beklemesine izin ver"],
     "开启有利于空闲省电；关闭优先低延迟。仅改变 CPU0 深层空闲状态，WFI 和其他核心保持原设置。": ["Enable to favor idle power savings; disable to favor low latency. Only CPU0 deep states change; WFI and other cores keep their settings.", "Boştayken enerji tasarrufu için açın; düşük gecikme için kapatın. Yalnızca CPU0 derin durumları değişir; WFI ve diğer çekirdek ayarları korunur."],
@@ -307,12 +310,13 @@ var DASH_I18N = {
     "无法读取 CPU0 深度休眠状态": ["Cannot read CPU0 deep idle state", "CPU0 derin boşta bekleme durumu okunamıyor"],
     "CPU0 深度休眠设置失败": ["CPU0 deep idle change failed", "CPU0 derin boşta bekleme ayarı başarısız"],
     "CPU 核心开关": ["CPU core controls", "CPU çekirdek denetimleri"],
-    "按内核能力逐核开启或关闭。CPU0 保持在线；关闭核心会降低并行处理能力，是否省电取决于实际负载。": ["Enable or disable individual cores supported by the kernel. CPU0 stays online. Disabling cores reduces parallel capacity; power savings depend on the workload.", "Çekirdek desteğine göre CPU çekirdeklerini açın veya kapatın. CPU0 açık kalır. Çekirdek kapatmak paralel kapasiteyi azaltır; enerji tasarrufu yüke bağlıdır."],
+    "按内核能力逐核开启或关闭，至少保留一个核心在线。关闭核心会降低并行处理能力，是否省电取决于实际负载。": ["Enable or disable individual cores supported by the kernel, keeping at least one core online. Disabling cores reduces parallel capacity; power savings depend on the workload.", "Çekirdek desteğine göre CPU çekirdeklerini açın veya kapatın; en az bir çekirdek açık kalmalıdır. Çekirdek kapatmak paralel kapasiteyi azaltır; enerji tasarrufu yüke bağlıdır."],
     "仅保存核心开关；不改变调频、调压和温控配置。": ["Save core states only; frequency, voltage and thermal settings are unchanged.", "Yalnızca çekirdek durumlarını kaydeder; frekans, voltaj ve sıcaklık ayarları değişmez."],
     "应用核心设置": ["Apply core settings", "Çekirdek ayarlarını uygula"],
     "正在读取核心状态…": ["Reading core states…", "Çekirdek durumları okunuyor…"],
     "核心设置已应用；调频与温控页面将在下次打开时刷新。": ["Core settings applied. Reopen CPU settings to refresh frequency and thermal controls.", "Çekirdek ayarları uygulandı. Frekans ve sıcaklık kontrollerini yenilemek için CPU ayarlarını yeniden açın."],
     "此核心由内核管理，不能关闭": ["This core is managed by the kernel and cannot be disabled", "Bu çekirdek sistem tarafından yönetiliyor ve kapatılamaz"],
+    "CPU0 供 TEE 使用，必须保持在线": ["CPU0 is reserved for TEE and must remain online", "CPU0 TEE için ayrılmıştır ve çevrimiçi kalmalıdır"],
     "CPU 核心配置无效": ["Invalid CPU core settings", "Geçersiz CPU çekirdek ayarları"],
     "CPU 核心列表已变化，请重新载入": ["The CPU core list changed; reload the page", "CPU çekirdek listesi değişti; sayfayı yenileyin"],
     "无法保存核心设置": ["Unable to save core settings", "Çekirdek ayarları kaydedilemedi"],
@@ -322,12 +326,17 @@ var DASH_I18N = {
     "回滚未完成，请检查实际核心状态": ["Rollback was incomplete; check the actual core states", "Geri alma tamamlanamadı; gerçek çekirdek durumlarını kontrol edin"],
     "离线": ["Offline", "Çevrimdışı"],
     'V50 物理卡选择': ['V50 physical SIM selection', 'V50 fiziksel SIM seçimi'],
+    'U30 Pro 物理卡选择': ['U30 Pro physical SIM selection', 'U30 Pro fiziksel SIM seçimi'],
+    '1插拔卡': ['1 removable SIM', '1 çıkarılabilir SIM'],
+    '无法识别硬件卡槽版本，未更改选卡': ['Cannot identify the hardware SIM layout; selection was not changed', 'Donanım SIM düzeni tanımlanamadı; seçim değiştirilmedi'],
+    '此功能不适用于当前机型': ['This feature is not available on this model', 'Bu özellik bu modelde kullanılamaz'],
     '2内置卡': ['2 built-in SIMs', '2 dahili SIM'],
     '2内置卡 + 1插拔卡': ['2 built-in SIMs + 1 removable SIM', '2 dahili SIM + 1 çıkarılabilir SIM'],
     '3内置卡': ['3 built-in SIMs', '3 dahili SIM'],
     '3内置卡 + 1插拔卡': ['3 built-in SIMs + 1 removable SIM', '3 dahili SIM + 1 çıkarılabilir SIM'],
     '内置 SIM': ['Built-in SIM', 'Dahili SIM'],
     '外置 SIM': ['External SIM', 'Harici SIM'],
+    '卡槽信息暂不可读': ['SIM slot information is unavailable', 'SIM yuvası bilgileri okunamıyor'],
     '内置 SIM 3 与内置 SIM 2 共用逻辑卡槽 SIM2；外置 SIM 与内置 SIM 1 共用 SIM1。射频、锁定及 AT 查看仍按两个逻辑卡槽控制。': ['Built-in SIM 3 shares logical SIM2 with built-in SIM 2; the external SIM shares SIM1 with built-in SIM 1. Radio, locks and AT views still use the two logical slots.', 'Dahili SIM 3 ve dahili SIM 2 mantıksal SIM2 yuvasını; harici SIM ve dahili SIM 1 ise SIM1 yuvasını paylaşır. Radyo, kilitler ve AT görünümü iki mantıksal yuvayı kullanır.'],
     '无法识别 V50 硬件版本，未更改选卡': ['Unknown V50 board version; SIM selection unchanged', 'V50 kart sürümü bilinmiyor; SIM seçimi değiştirilmedi'],
     '此功能仅适用于 V50': ['This feature is only available on V50', 'Bu özellik yalnızca V50 içindir'],
@@ -447,6 +456,11 @@ var DASH_I18N = {
 	'多个共享协议': ['Multiple tethering protocols', 'Birden çok paylaşım protokolü'],
 	'未能确认': ['Not confirmed', 'Doğrulanamadı'],
 	'设备模式（默认）': ['Device mode (default)', 'Cihaz modu (varsayılan)'],
+	'自动识别': ['Automatic detection', 'Otomatik algılama'],
+	'自动识别（默认）': ['Automatic detection (default)', 'Otomatik algılama (varsayılan)'],
+	'开机应用所选 USB 角色': ['Apply the selected USB role at boot', 'Seçili USB rolünü açılışta uygula'],
+	'按连接的充电器、控制设备或 OTG 外设自动选择 USB 角色，管理连接可能短暂中断。': ['Select the USB role from the connected charger, control device or OTG accessory. The management connection may briefly disconnect.', 'USB rolü bağlı şarj cihazına, kontrol cihazına veya OTG aygıtına göre seçilir. Yönetim bağlantısı kısa süre kesilebilir.'],
+	'切换主机模式会断开 USB 网络和串口。请使用 Wi-Fi 管理，接入 OTG 外设后会由 Type-C 控制器供电。': ['Host mode disconnects USB networking and the serial console. Use Wi-Fi for management; the Type-C controller supplies power when an OTG accessory is attached.', 'Ana makine modu USB ağını ve seri konsolu keser. Yönetim için Wi-Fi kullanın; OTG aygıtı bağlandığında gücü Type-C denetleyicisi sağlar.'],
 	'USB 状态读取失败，请刷新重试': ['Could not read USB status; refresh to retry', 'USB durumu okunamadı; yenileyip tekrar deneyin'],
 	'USB 角色后台切换失败，请重试': ['The background USB role switch failed; please retry', 'Arka planda USB rolü değiştirilemedi; tekrar deneyin'],
 	'启动协议文件与保存设置不一致，请重新保存': ['Boot protocol file differs from saved settings; save again', 'Açılış protokolü dosyası kayıtlı ayarlardan farklı; tekrar kaydedin'],
@@ -497,6 +511,8 @@ var DASH_I18N = {
 	'无效的网络设置': ['Invalid network setting', 'Geçersiz ağ ayarı'],
 	'频段设置未确认，请重试': ['Band setting was not acknowledged; retry', 'Bant ayarı onaylanmadı; tekrar deneyin'],
 	'模组拒绝了设置': ['The modem rejected the setting', 'Modem ayarı reddetti'],
+	'EN-DC 将在支持 5G 的网络模式下生效。': ['EN-DC takes effect in a network mode that supports 5G.', 'EN-DC, 5G destekleyen bir ağ modunda etkinleşir.'],
+	'EN-DC 设置已保存，将在支持 5G 的网络模式下生效。': ['EN-DC preference saved; it will take effect in a network mode that supports 5G.', 'EN-DC tercihi kaydedildi; 5G destekleyen bir ağ modunda etkinleşecek.'],
 	'设置保存失败': ['Could not save settings', 'Ayarlar kaydedilemedi'],
 	'无法读取当前 SIM 模式，未发送设置': ['Cannot read the current SIM mode; no settings sent', 'Mevcut SIM modu okunamıyor; ayar gönderilmedi'],
 	'无法读取当前小区锁定，未发送设置': ['Cannot read current cell locks; no settings sent', 'Mevcut hücre kilitleri okunamıyor; ayar gönderilmedi'],
@@ -811,7 +827,7 @@ var DASH_I18N = {
 	'正在查看': ['Viewing', 'Görüntülenen'],
 	'查看卡槽': ['View SIM slot', 'SIM yuvasını görüntüle'],
 	'自动跟随上网卡': ['Follow data SIM automatically', 'Veri SIM kartını otomatik izle'],
-	'当前上网卡状态暂不可用': ['Current data SIM is unavailable', 'Etkin veri SIM durumu şu anda kullanılamıyor'],
+	'当前上网卡状态暂不可用': ['The current data SIM is temporarily unavailable', 'Geçerli veri SIM durumu geçici olarak kullanılamıyor'],
 	'仅切换查看与控制对象，不切换上网卡。': ['Changes the SIM being viewed and controlled, not the mobile data SIM.', 'Görüntülenen ve kontrol edilen SIM değişir; mobil veri SIM kartı değişmez.'],
 	'SIM 卡槽不可用': ['SIM slot unavailable', 'SIM yuvası kullanılamıyor'],
 	'请使用 SIM 管理切换卡槽，终端禁止改写卡槽寻址': ['Use SIM management to switch cards; changing SIM addressing in the terminal is blocked', 'Kart değiştirmek için SIM yönetimini kullanın; terminalde SIM adresleme değişikliği engellendi'],
@@ -838,7 +854,7 @@ var DASH_I18N = {
 	'即时生效': ['Applies immediately', 'Hemen uygulanır'],
 	'重启生效': ['Applies after reboot', 'Yeniden başlatmada uygulanır'],
 	'当前频率': ['Current frequency', 'Geçerli frekans'],
-	'按 CPU 簇设置，步进 3.125 mV。偏移会同时作用于固件对应的 CPU/SRAM 电压表；不增加超频档位。': ['Set each CPU cluster in 3.125 mV steps. Firmware adjusts the corresponding CPU/SRAM voltage tables together; no overclock states are added.', 'Her CPU kümesini 3.125 mV adımlarla ayarlayın. Donanım yazılımı ilgili CPU/SRAM voltaj tablolarını birlikte ayarlar; hız aşırtma kademesi eklenmez.'],
+	'按 CPU 簇设置，步进 3.125 mV。偏移会作用于固件对应的电压表；不增加超频档位。': ['Set each CPU cluster in 3.125 mV steps. Firmware adjusts the corresponding voltage tables; no overclock states are added.', 'Her CPU kümesini 3.125 mV adımlarla ayarlayın. Donanım yazılımı ilgili voltaj tablolarını ayarlar; hız aşırtma kademesi eklenmez.'],
 	'已保存，将在下次重启时应用': ['Saved; applies on next reboot', 'Kaydedildi; sonraki yeniden başlatmada uygulanır'],
 	'当前电压偏移与保存值一致': ['Active voltage offsets match the saved values', 'Etkin voltaj ofsetleri kayıtlı değerlerle aynı'],
 	'当前内核或固件不支持电压调整': ['This kernel or firmware does not support voltage adjustment', 'Bu çekirdek veya donanım yazılımı voltaj ayarını desteklemiyor'],
@@ -919,6 +935,8 @@ var DASH_I18N = {
 	'只强制 USB 数据角色，充电和供电策略保持不变。切换可能断开 USB 网卡、网络或串口连接。': ['Force only the USB data role; charging and power policy stay unchanged. Switching may disconnect USB adapters, networking or serial connections.', 'Yalnızca USB veri rolünü zorla; şarj ve güç politikası değişmez. Geçiş USB bağdaştırıcısını, ağ veya seri bağlantıyı kesebilir.'],
 	'设备模式': ['Device mode', 'Cihaz modu'],
 	'主机模式': ['Host mode', 'Ana makine modu'],
+	'主机模式（外部供电）': ['Host mode (external power)', 'Ana makine (harici güç)'],
+	'F50 Pro 主机模式需要带外部供电的扩展坞，设备不会向外设供电。USB 网络和串口会断开，请使用 Wi-Fi 管理。': ['F50 Pro host mode requires an externally powered dock; the device does not supply accessory power. USB networking and serial will disconnect; manage over Wi-Fi.', 'F50 Pro ana makine modu harici güçlü bir dock gerektirir; cihaz aksesuara güç sağlamaz. USB ağı ve seri bağlantı kesilir; Wi-Fi üzerinden yönetin.'],
 	'开机自动启用主机模式': ['Enable host mode at boot', 'Açılışta ana makine modunu etkinleştir'],
 	'应用角色': ['Apply role', 'Rolü uygula'],
 	'主机模式会断开本端口的 USB 网络与串口。F50 没有电池；切换后可能失去管理连接，外接 USB 网卡通常需要自供电 Hub。': ['Host mode disconnects USB networking and serial on this port. F50 has no battery; management may be lost and a USB adapter usually needs a powered hub.', 'Ana makine modu bu bağlantı noktasındaki USB ağını ve seri bağlantıyı keser. F50 bataryasızdır; yönetim bağlantısı kaybolabilir ve USB bağdaştırıcısı genellikle harici güçlü bir hub gerektirir.'],
@@ -1142,6 +1160,8 @@ var DASH_I18N = {
  '启动控制回退失败，请检查启动设置': ['Boot control rollback failed; check boot settings', 'Açılış kontrolü geri alma başarısız; açılış ayarlarını kontrol edin'],
  '默认启动设置失败，请重试': ['Could not save the default boot; try again', 'Varsayılan açılış kaydedilemedi; tekrar deneyin'],
 '当前为临时启动 OpenWrt': ['OpenWrt was booted temporarily', 'OpenWrt geçici olarak başlatıldı'],
+'高铁模式': ['High-speed rail mode', 'Hızlı tren modu'],
+'高铁模式运行中...': ['High-speed rail mode active...', 'Hızlı tren modu etkin...'],
  '是否将 OpenWrt 设为默认启动？不会立即重启或断网。': ['Make OpenWrt the default boot? This will not reboot or interrupt networking.', 'OpenWrt varsayılan açılsın mı? Yeniden başlatma veya ağ kesintisi olmaz.'],
  '设为默认启动': ['Make default boot', 'Varsayılan başlatma yap'],
  '以后开机默认进入 OpenWrt；启动失败仍保留 Android 回退。现在不会重启。': ['Future boots will use OpenWrt, with Android fallback if startup fails. No reboot now.', 'Sonraki açılışlar OpenWrt kullanır; başarısızlıkta Android geri dönüşü korunur. Şimdi yeniden başlatılmaz.'],
@@ -2354,7 +2374,7 @@ return baseclass.extend({
 	callSmsList: callSmsList, callSmsShow: callSmsShow, callSmsSend: callSmsSend, callSmsJob: callSmsJob,
 	callSmsDel: callSmsDel, callSmsSync: callSmsSync,
 	callForwardGet: callForwardGet, callForwardStatus: callForwardStatus,
-	callSimGet: callSimGet, resolveSelectedSlot: resolveSelectedSlot, viewChoice: viewChoice, simSelector: simSelector, slotName: slotName, selectedSlot: selectedSlot, selectViewedSlot: selectViewedSlot,
+	callSimGet: callSimGet, simSelector: simSelector, slotName: slotName, slotSupported: slotSupported, selectedSlot: selectedSlot, resolveSelectedSlot: resolveSelectedSlot, selectViewedSlot: selectViewedSlot, viewChoice: viewChoice,
 	callForwardSet: callForwardSet, callForwardTest: callForwardTest, callForwardClear: callForwardClear,
 	callTrafficExport: callTrafficExport, callTrafficImport: callTrafficImport,
 	callTrafficGet: callTrafficGet, callTrafficSet: callTrafficSet,

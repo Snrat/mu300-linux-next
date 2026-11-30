@@ -8,13 +8,15 @@
 function formatUsage(n) { return M.fmtTrafficBytes(n); }
 function trafficSlot() { return String(M.selectedSlot()); }
 var ERRORS = { invalid_config: '配置无效', traffic_unavailable: '流量统计服务暂不可用',
-	storage_failed: '统计数据保存失败', clock_unsynced: '系统时间尚未同步', confirmation_required: '请先确认清空操作' };
+	storage_failed: '统计数据保存失败', clock_unsynced: '系统时间尚未同步', confirmation_required: '请先确认操作',
+	invalid_backup: '备份文件无效或已损坏', backup_too_large: '备份文件过大', invalid_sim: 'SIM 卡槽不可用' };
 
 return view.extend({
 	load: function() { return L.resolveDefault(M.resolveSelectedSlot().then(function(slot) { return M.callTrafficGet(slot); }), {}); },
 	render: function(data) {
 		M.injectCss(); M.localizeMenu();
 		this._disposed = false; this._epoch = 0; this._mutating = false; this._confirming = false;
+		this._slot = data && data.config ? String(data.status && data.status.slot != null ? data.status.slot : trafficSlot()) : null; this._dirty = false;
 		var root = document.createElement('div'); root.className = 'mud';
 		root.innerHTML = `
 <style>
@@ -74,13 +76,15 @@ return view.extend({
  <div class="mud-tr-scroll"><table class="mud-tr-table"><thead><tr><th>月份</th><th>下行</th><th>上行</th><th>合计</th></tr></thead><tbody id="mud-tr-months"></tbody></table></div>
  <div class="mud-note" style="margin-top:12px">从启用统计时开始记录；统计约每 10 秒更新、每 60 秒保存。突然断电可能损失最近未保存的记录。</div>
  <div class="mud-note">本地网卡统计供参考，计费以运营商为准。达量断网需单独启用保护。</div>
+ <div class="mud-tr-actions"><button class="mud-btn" id="mud-tr-export">导出流量池备份</button><button class="mud-btn" id="mud-tr-import">导入流量池备份</button><input id="mud-tr-backup-file" type="file" accept="application/json,.json" hidden></div>
+ <div class="mud-note">备份包含当前查看 SIM 的套餐设置、本地用量历史和校准值。</div>
  <div class="mud-tr-actions"><button class="mud-btn warn" id="mud-tr-clear">清空流量记录</button></div>
  <div class="mud-note">仅清除本地统计，不会重置运营商账单，也不会断开网络。</div>
 </section>
 <section class="mud-card" style="margin-top:14px" id="mud-tr-csv"></section>
 <div id="mud-tr-controls"></div>`;
 		M.localize(root); this.root = root; this.data = data || {};
-		this.fill(this.data.config || {}); this._csv = TrafficCsv.attach(this, M, function() { return M.selectedSlot(); }, function(slot) { return M.slotName(slot); }); this._controls = TrafficControls.attach(this, M, trafficSlot); this.paint(); this.wire();
+		this.fill(this.data.config || {}); this._csv = TrafficCsv.attach(this, M, trafficSlot, function(slot) { return M.slotName(slot); }); this._controls = TrafficControls.attach(this, M, trafficSlot); this.paint(); this.wire();
 		var self = this; this._poll = function() { return self.refresh(); }; poll.add(this._poll, 10);
 		M.simSelector(root);
 		return root;
@@ -97,6 +101,18 @@ return view.extend({
 		['monthly_gb','daily_gb'].forEach(function(k) { self.q(k).value = c[k] || 0; });
 		this.q('reset_day').value = c.reset_day || 1; this.q('count_mode').value = c.count_mode || 'total';
 		this.q('used_gb').value = '';
+	},
+	accept: function(d, slot) {
+		if (slot !== trafficSlot()) return;
+		var actual = d && (d.slot != null ? d.slot : d.status && d.status.slot);
+		if (actual != null && String(actual) !== slot) return;
+		var changed = this._slot !== slot;
+		this.data = d || {};
+		if (this.data.config) {
+			this._slot = slot;
+			if (changed || !this._dirty) { this.fill(this.data.config); this._dirty = false; }
+		}
+		this.paint();
 	},
 	paint: function() {
 		var d = this.data, s = d.status || {}, c = d.config || {}, self = this;
@@ -132,58 +148,136 @@ return view.extend({
 	},
 	refresh: function() {
 		if (this._disposed || this._mutating) return Promise.resolve();
-		var self = this, epoch = this._epoch;
-		if (this._refresh && this._refresh.epoch === epoch) return this._refresh.promise;
-		var request = { epoch: epoch }; this._refresh = request;
-		request.promise = L.resolveDefault(M.callTrafficGet(), {}).then(function(d) {
+		var self = this, slot = trafficSlot();
+		if (this._refresh && this._refresh.epoch === this._epoch && this._refresh.slot === slot) return this._refresh.promise;
+		if (this._slot !== slot) { this._slot = null; this._dirty = false; this.data = {}; this.fill({}); this.paint(); }
+		var epoch = ++this._epoch, request = { epoch: epoch, slot: slot }; this._refresh = request;
+		request.promise = L.resolveDefault(M.callTrafficGet(slot), {}).then(function(d) {
 			if (self._disposed || self._epoch !== epoch) return;
-			self.data = d; self.paint();
+			self.accept(d, slot);
 		}).finally(function() { if (self._refresh === request) self._refresh = null; });
 		return request.promise;
 	},
-	mutate: function(button, invoke, clearing) {
+	mutate: function(button, invoke, action, slot) {
 		if (this._disposed || this._mutating) return Promise.resolve();
 		var self = this;
 		this._mutating = true; this._epoch++;
-		this.q('save').disabled = this.q('clear').disabled = true;
+		['save','clear','export','import','refresh'].forEach(function(key) { self.q(key).disabled = true; });
 		M.busy(button, true);
 		if (this._toast) this._toast.close();
-		var toast = this._toast = M.toast(clearing ? '正在清空流量记录…' : '正在保存流量设置…', {type:'busy', timeout:0});
+		var messages = {
+			clear: ['正在清空流量记录…', '清空失败', '流量记录已清空'],
+			save: ['正在保存流量池设置…', '保存失败', '已保存'],
+			import: ['正在导入流量池备份…', '导入失败', '流量池备份已导入'],
+			export: ['正在导出流量池备份…', '导出失败', '流量池备份已导出']
+		}[action];
+		var toast = this._toast = M.toast(messages[0], {type:'busy', timeout:0});
 		return Promise.resolve().then(invoke).then(function(r) {
 			if (self._disposed) return;
-			if (!r || !r.ok) toast.update(ERRORS[r && r.error] || (clearing ? '清空失败' : '保存失败'), 'error');
+			if (!r || !r.ok) toast.update(ERRORS[r && r.error] || messages[1], 'error');
+			else if (action === 'export' && !self.downloadBackup(r.payload)) toast.update(ERRORS.invalid_backup, 'error');
 			else {
-				self.q('used_gb').value = '';
-				if (r.data) { self.data = r.data; self.paint(); }
-				toast.update(clearing ? '流量记录已清空' : '已保存', 'success');
+				if (slot === trafficSlot()) {
+					if (action === 'import' && r.data) {
+						self.fill(r.data.config || {}); self._dirty = false;
+					}
+					else if (action === 'clear' || action === 'save') {
+						self.q('used_gb').value = '';
+						if (action === 'save') self._dirty = false;
+					}
+					if (r.data) self.accept(r.data, slot);
+				}
+				toast.update(messages[2], 'success');
 			}
 		}, function() {
-			if (!self._disposed) toast.update(clearing ? '清空失败' : '保存失败', 'error');
+			if (!self._disposed) toast.update(messages[1], 'error');
 		}).finally(function() {
 			self._mutating = false; M.busy(button, false);
 			if (!self._disposed) {
-				self.q('save').disabled = self.q('clear').disabled = false;
+				['save','clear','export','import','refresh'].forEach(function(key) { self.q(key).disabled = false; });
 				self.refresh();
 				setTimeout(function() { toast.close(); }, 3000);
 			}
 		});
 	},
+	downloadBackup: function(payload) {
+		var backup;
+		try { backup = JSON.parse(payload); } catch (e) { return false; }
+		if (!backup || backup.format !== 'mu300-traffic-pool' || backup.version !== 1 ||
+			(backup.source_slot !== 0 && backup.source_slot !== 1)) return false;
+		var url = URL.createObjectURL(new Blob([payload, '\n'], {type:'application/json;charset=utf-8'}));
+		var link = document.createElement('a');
+		link.href = url;
+		link.download = 'mu300-traffic-sim-' + (backup.source_slot + 1) + '-' + new Date().toISOString().replace(/[:.]/g, '-') + '.json';
+		link.style.display = 'none'; document.body.appendChild(link); link.click(); link.remove();
+		setTimeout(function() { URL.revokeObjectURL(url); }, 1000);
+		return true;
+	},
 	wire: function() {
 		var self = this;
+		this.root.querySelectorAll('input,select').forEach(function(input) { if (!input.closest('#mud-tr-csv') && !input.closest('#mud-tr-controls')) input.addEventListener('input', function() { self._dirty = true; }); });
 		this.q('refresh').onclick = function() { self.refresh(); };
+		this.q('export').onclick = function() {
+			if (self._csv.busy || self._mutating || self._confirming) return;
+			var slot = self._slot || trafficSlot();
+			if (slot !== trafficSlot()) { self.refresh(); return; }
+			self.mutate(self.q('export'), function() { return M.callTrafficBackupExport(slot); }, 'export', slot);
+		};
+		this.q('import').onclick = function() {
+			if (!self._csv.busy && !self._mutating && !self._confirming) self.q('backup-file').click();
+		};
+		this.q('backup-file').onchange = function() {
+			if (self._csv.busy || self._confirming || self._mutating) { this.value = ''; return; }
+			var file = this.files && this.files[0], slot = self._slot || trafficSlot(); this.value = '';
+			if (!file) return;
+			if (slot !== trafficSlot()) { self.refresh(); return; }
+			if (file.size > 32768) { M.toast('备份文件过大（最大 32 KiB）', {type:'error'}); return; }
+			self._confirming = true;
+			var reader = new FileReader();
+			reader.onerror = function() {
+				self._confirming = false;
+				if (!self._disposed) M.toast('无法读取备份文件', {type:'error'});
+			};
+			reader.onload = function() {
+				if (self._disposed) { self._confirming = false; return; }
+				var payload = String(reader.result || ''), backup;
+				try { backup = JSON.parse(payload); } catch (e) { self._confirming = false; M.toast('备份文件无效或已损坏', {type:'error'}); return; }
+				if (!backup || backup.format !== 'mu300-traffic-pool' || backup.version !== 1 ||
+					(backup.source_slot !== 0 && backup.source_slot !== 1)) {
+					self._confirming = false; M.toast('备份文件无效或已损坏', {type:'error'}); return;
+				}
+				var sourceName = 'SIM ' + (backup.source_slot + 1), targetName = M.slotName ? M.slotName(slot) : 'SIM ' + (Number(slot) + 1);
+				var explanation = sourceName === targetName ?
+					'将替换目标 ' + targetName + ' 的套餐设置、用量历史和本周期校准值。此操作不可撤销。' :
+					'备份来自 ' + sourceName + '，将替换目标 ' + targetName + ' 的套餐设置、用量历史和本周期校准值。此操作不可撤销。';
+				M.confirmBox('确认导入流量池备份？', explanation, {danger:true, okText:'导入'}).then(function(yes) {
+					if (!yes || self._disposed) return;
+					if (slot !== trafficSlot()) { self.refresh(); return; }
+					return self.mutate(self.q('import'), function() {
+						return M.callTrafficBackupImport(payload, true, slot);
+					}, 'import', slot);
+				}).finally(function() { self._confirming = false; });
+			};
+			try { reader.readAsText(file, 'utf-8'); }
+			catch (e) { self._confirming = false; M.toast('无法读取备份文件', {type:'error'}); }
+		};
 		this.q('clear').onclick = function() {
 			if (self._csv.busy) return;
 			if (self._mutating || self._confirming) return;
+			var slot = self._slot;
+			if (slot !== trafficSlot()) { self.refresh(); return; }
 			self._confirming = true;
-			M.confirmBox('清空所有流量记录？',
+			M.confirmBox(M.translate('清空流量记录') + ' · ' + M.slotName(slot),
 				'将清空今日、每月历史和套餐周期校准，并从当前网卡计数重新开始。已保存的套餐额度、结算日、计量方式和统计网卡保持不变。此操作不可撤销。',
 				{danger:true, okText:'清空'}).then(function(yes) {
-				if (yes && !self._disposed) return self.mutate(self.q('clear'), function() { return M.callTrafficClear(true); }, true);
+				if (yes && !self._disposed) return self.mutate(self.q('clear'), function() { return M.callTrafficClear(true, slot); }, 'clear', slot);
 			}).finally(function() { self._confirming = false; });
 		};
 		this.q('save').onclick = function() {
 			if (self._csv.busy) return;
 			if (self._mutating || self._confirming) return;
+			var slot = self._slot;
+			if (slot !== trafficSlot()) { self.refresh(); return; }
 			var p = { plan_name:self.q('plan_name').value.trim(), device:self.q('device').value.trim(), count_mode:self.q('count_mode').value,
 				monthly_gb:Number(self.q('monthly_gb').value), daily_gb:Number(self.q('daily_gb').value), reset_day:Number(self.q('reset_day').value) };
 			if (self.q('used_gb').value.trim() !== '') p.used_gb = Number(self.q('used_gb').value);
@@ -195,7 +289,7 @@ return view.extend({
 			var confirmed = p.used_gb == null ? Promise.resolve(true) :
 				M.confirmBox('校准本周期已用流量？', '这会将当前套餐周期已用值调整为输入值，每日和自然月记录不变。', {okText:'保存'});
 			confirmed.then(function(yes) {
-				if (yes && !self._disposed) return self.mutate(self.q('save'), function() { return M.callTrafficSet(JSON.stringify(p)); }, false);
+				if (yes && !self._disposed) return self.mutate(self.q('save'), function() { return M.callTrafficSet(JSON.stringify(p), slot); }, 'save', slot);
 			}).finally(function() { self._confirming = false; });
 		};
 	}

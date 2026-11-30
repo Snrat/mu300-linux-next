@@ -192,12 +192,21 @@ var callForwardStatus = rpc.declare({ object: 'mu300dash', method: 'forward_stat
 var callForwardSet = rpc.declare({ object: 'mu300dash', method: 'forward_set', params: [ 'payload' ], expect: { '': {} } });
 var callForwardClear = rpc.declare({ object: 'mu300dash', method: 'forward_log_clear', expect: { '': {} } });
 var callForwardTest = rpc.declare({ object: 'mu300dash', method: 'forward_test', params: [ 'profile' ], expect: { '': {} } });
-var callTrafficGet = scopedRpc({ object: 'mu300dash', method: 'traffic_get', expect: { '': {} } });
-var callTrafficSet = scopedRpc({ object: 'mu300dash', method: 'traffic_set', params: [ 'payload' ], expect: { '': {} } });
-var callTrafficClear = scopedRpc({ object: 'mu300dash', method: 'traffic_clear', nobatch: true, params: [ 'confirm' ], expect: { '': {} } });
+// Bind mutations to the ledger which supplied the form, including a dialog
+// that remains open while the viewed slot changes.
+var trafficGetRpc = rpc.declare({object:'mu300dash',method:'traffic_get',params:['slot'],expect:{'':{}},nobatch:true});
+var trafficSetRpc = rpc.declare({object:'mu300dash',method:'traffic_set',params:['payload','slot'],expect:{'':{}},nobatch:true});
+var trafficClearRpc = rpc.declare({object:'mu300dash',method:'traffic_clear',params:['confirm','slot'],expect:{'':{}},nobatch:true});
 var callTrafficExport = rpc.declare({object:'mu300dash',method:'traffic_export',params:['slot','backup'],expect:{'':{}},nobatch:true});
 var callTrafficImport = rpc.declare({object:'mu300dash',method:'traffic_import',params:['slot','csv','mode','confirm'],expect:{'':{}},nobatch:true});
 
+function callTrafficGet(slot) { return trafficGetRpc(slot == null ? selectedSlot() : String(slot)); }
+function callTrafficSet(payload, slot) { return trafficSetRpc(payload, slot == null ? selectedSlot() : String(slot)); }
+function callTrafficClear(confirm, slot) { return trafficClearRpc(confirm, slot == null ? selectedSlot() : String(slot)); }
+var trafficExportRpc = rpc.declare({object:'mu300dash',method:'traffic_backup_export',params:['slot'],expect:{'':{}},nobatch:true});
+var trafficImportRpc = rpc.declare({object:'mu300dash',method:'traffic_backup_import',params:['payload','confirm','slot'],expect:{'':{}},nobatch:true});
+function callTrafficBackupExport(slot) { return trafficExportRpc(slot == null ? selectedSlot() : String(slot)); }
+function callTrafficBackupImport(payload, confirm, slot) { return trafficImportRpc(payload, confirm, slot == null ? selectedSlot() : String(slot)); }
 var callTtlGet = rpc.declare({ object: 'mu300dash', method: 'ttl_get', expect: { '': {} } });
 var callTtlSet = rpc.declare({ object: 'mu300dash', method: 'ttl_set', params: [ 'value' ], expect: { '': {} }, nobatch: true });
 var callUsbGet = rpc.declare({ object: 'mu300dash', method: 'usb_get', expect: { '': {} } });
@@ -917,6 +926,13 @@ var DASH_I18N = {
 	'USB 链路速率': ['USB link speed', 'USB bağlantı hızı'],
 	'当前协商的 USB 数据链路速率，不代表实时传输速度；接入扩展坞时显示与扩展坞的链路。': ['Negotiated USB data link speed, not current throughput. With a dock, this is the link to the dock.', 'Anlaşılan USB veri bağlantı hızı; anlık aktarım hızı değildir. Çoklayıcı takılıysa çoklayıcıya olan bağlantı gösterilir.'],
 	'切换 USB 角色': ['Switch USB role', 'USB rolünü değiştir'],
+	'自动（跟随 Type-C）': ['Automatic (follow Type-C)', 'Otomatik (Type-C rolünü izle)'],
+	'强制主机': ['Force host', 'Ana makineye zorla'],
+	'强制设备': ['Force device', 'Cihaz rolüne zorla'],
+	'开机应用强制主机模式': ['Force host mode at boot', 'Açılışta ana makine rolüne zorla'],
+	'自动模式跟随 Type-C 数据角色。强制模式只控制 USB 数据，充电和供电仍由 Type-C／PD 管理；与对端角色不匹配时，USB 数据连接不可用。': ['Automatic mode follows the Type-C data role. Forced modes control USB data only; Type-C/PD still manages charging and power. USB data is unavailable if peer roles do not match.', 'Otomatik mod Type-C veri rolünü izler. Zorlanan modlar yalnızca USB verisini yönetir; şarj ve güç Type-C/PD tarafından yönetilmeye devam eder. Karşı uçla roller eşleşmezse USB veri bağlantısı kullanılamaz.'],
+	'恢复 Type-C 自动数据角色，当前 USB 管理连接可能中断。': ['Restore the automatic Type-C data role. The current USB management connection may disconnect.', 'Otomatik Type-C veri rolünü geri yükle. Mevcut USB yönetim bağlantısı kesilebilir.'],
+	'只强制 USB 数据角色，充电和供电策略保持不变。切换可能断开 USB 网卡、网络或串口连接。': ['Force only the USB data role; charging and power policy stay unchanged. Switching may disconnect USB adapters, networking or serial connections.', 'Yalnızca USB veri rolünü zorla; şarj ve güç politikası değişmez. Geçiş USB bağdaştırıcısını, ağ veya seri bağlantıyı kesebilir.'],
 	'设备模式': ['Device mode', 'Cihaz modu'],
 	'主机模式': ['Host mode', 'Ana makine modu'],
 	'主机模式（外部供电）': ['Host mode (external power)', 'Ana makine (harici güç)'],
@@ -1346,6 +1362,32 @@ var DASH_I18N = {
 	'」': ['”', '”']
 };
 Object.assign(DASH_I18N, {
+  "导出流量池备份": ["Export traffic pool backup", "Trafik havuzu yedeğini dışa aktar"],
+  "导入流量池备份": ["Import traffic pool backup", "Trafik havuzu yedeğini içe aktar"],
+  "备份包含当前查看 SIM 的套餐设置、本地用量历史和校准值。": [
+    "The backup contains the viewed SIM's plan, local usage history and cycle calibration.",
+    "Yedek, görüntülenen SIM'in paketini, yerel kullanım geçmişini ve dönem kalibrasyonunu içerir."
+  ],
+  "流量池备份已导出": ["Traffic pool backup exported", "Trafik havuzu yedeği dışa aktarıldı"],
+  "流量池备份已导入": ["Traffic pool backup imported", "Trafik havuzu yedeği içe aktarıldı"],
+  "正在导出流量池备份…": ["Exporting traffic pool backup…", "Trafik havuzu yedeği dışa aktarılıyor…"],
+  "正在导入流量池备份…": ["Importing traffic pool backup…", "Trafik havuzu yedeği içe aktarılıyor…"],
+  "备份文件无效或已损坏": ["Invalid or damaged backup file", "Yedek dosyası geçersiz veya bozuk"],
+  "备份文件过大": ["Backup file is too large", "Yedek dosyası çok büyük"],
+  "备份文件过大（最大 32 KiB）": ["Backup file is too large (maximum 32 KiB)", "Yedek dosyası çok büyük (en fazla 32 KiB)"],
+  "无法读取备份文件": ["Could not read the backup file", "Yedek dosyası okunamadı"],
+  "确认导入流量池备份？": ["Import this traffic pool backup?", "Bu trafik havuzu yedeği içe aktarılsın mı?"],
+  "将替换目标 ": ["This will replace ", "Şunun yerine geçecek: "],
+  " 的套餐设置、用量历史和本周期校准值。此操作不可撤销。": [
+    "'s plan, usage history and cycle calibration. This cannot be undone.",
+    " planı, kullanım geçmişi ve dönem kalibrasyonu. Bu işlem geri alınamaz."
+  ],
+  "备份来自 ": ["Backup from ", "Yedek kaynağı "],
+  "，将替换目标 ": [", replacing target ", ", hedefin yerine geçecek "],
+  "导入": ["Import", "İçe aktar"],
+  "请先确认操作": ["Confirm the operation first", "Önce işlemi onaylayın"],
+  "导入失败": ["Import failed", "İçe aktarma başarısız"],
+  "导出失败": ["Export failed", "Dışa aktarma başarısız"],
   "关闭后该卡无法通话、收发短信或上网，设置会在重启后保留。": [
     "This SIM will have no calls, SMS or data. The setting persists after reboot.",
     "Bu SIM arama, SMS veya veri kullanamaz. Ayar yeniden başlatınca korunur."
@@ -2332,11 +2374,12 @@ return baseclass.extend({
 	callSmsList: callSmsList, callSmsShow: callSmsShow, callSmsSend: callSmsSend, callSmsJob: callSmsJob,
 	callSmsDel: callSmsDel, callSmsSync: callSmsSync,
 	callForwardGet: callForwardGet, callForwardStatus: callForwardStatus,
-	callSimGet: callSimGet, simSelector: simSelector, slotName: slotName, slotSupported: slotSupported, selectedSlot: selectedSlot, resolveSelectedSlot: resolveSelectedSlot, selectViewedSlot: selectViewedSlot,
+	callSimGet: callSimGet, simSelector: simSelector, slotName: slotName, slotSupported: slotSupported, selectedSlot: selectedSlot, resolveSelectedSlot: resolveSelectedSlot, selectViewedSlot: selectViewedSlot, viewChoice: viewChoice,
 	callForwardSet: callForwardSet, callForwardTest: callForwardTest, callForwardClear: callForwardClear,
 	callTrafficExport: callTrafficExport, callTrafficImport: callTrafficImport,
 	callTrafficGet: callTrafficGet, callTrafficSet: callTrafficSet,
-	callTrafficClear: callTrafficClear,
+	callTrafficClear: callTrafficClear, callTrafficBackupExport: callTrafficBackupExport,
+	callTrafficBackupImport: callTrafficBackupImport,
 	callTtlGet: callTtlGet, callTtlSet: callTtlSet, callUsbGet: callUsbGet, callUsbSet: callUsbSet,
 	callUsbNetList: callUsbNetList, callUsbNetAdd: callUsbNetAdd,
 	carrierName: carrierName, qLabel: qLabel, qCol: qCol, qScore: qScore,
