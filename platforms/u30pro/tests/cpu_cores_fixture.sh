@@ -96,36 +96,40 @@ printf '0-1,3\n' > "$UNISOC_CORES_SYS/present"
 call get
 test "$(value '@.cores[2].id')" = 3
 test -z "$(value '@.cores[3].id')"
-# ARM64/PSCI may expose CPU0 as a normal hotpluggable core. Follow its
-# online attribute, keeping the missing-node checks above for fixed cores.
-printf '0-3\n' > "$UNISOC_CORES_SYS/present"
-printf '1\n' > "$UNISOC_CORES_SYS/cpu0/online"
-printf '1\n' > "$UNISOC_CORES_SYS/cpu3/online"
+# ARM64/PSCI may expose an online node for CPU0. It still stays online on
+# every platform: UMS9620 was never validated with it offline (root c1293746)
+# and UMS9632's TEE requires it (below). Peer cores keep following the kernel.
+printf '0-3
+' > "$UNISOC_CORES_SYS/present"
+printf '1
+' > "$UNISOC_CORES_SYS/cpu0/online"
+printf '1
+' > "$UNISOC_CORES_SYS/cpu3/online"
 call get
-test "$(value '@.cores[0].writable')" = true
+test "$(value '@.cores[0].writable')" = false
+test "$(value '@.cores[3].writable')" = true
 alt='[{"id":0,"online":false},{"id":1,"online":true},{"id":2,"online":false},{"id":3,"online":false}]'
-request "$alt" true
-test "$(cat "$UNISOC_CORES_SYS/cpu0/online")" = 0
+if request "$alt" true; then echo 'accepted CPU0 offline'; exit 1; fi
+test "$(value '@.error')" = cpu_cores_fixed
+test "$(cat "$UNISOC_CORES_SYS/cpu0/online")" = 1
 test "$(cat "$UNISOC_CORES_SYS/cpu1/online")" = 1
-printf '1\n' > "$UNISOC_CORES_SYS/cpu0/online"
-call boot
-test "$(cat "$UNISOC_CORES_SYS/cpu0/online")" = 0
+test ! -e "$UNISOC_CORES_CONFIG"
 if request '[{"id":0,"online":false},{"id":1,"online":false},{"id":2,"online":false},{"id":3,"online":false}]'; then
     echo 'accepted all cores offline'; exit 1
 fi
 test "$(value '@.error')" = cpu_cores_fixed
-test "$(cat "$UNISOC_CORES_SYS/cpu1/online")" = 1
-# A read-only CPU0 remains fixed, even on a platform with an online node.
-chmod 444 "$UNISOC_CORES_SYS/cpu0/online"
-call get
-test "$(value '@.cores[0].writable')" = false
-if request "$full"; then echo 'accepted change to fixed CPU0'; exit 1; fi
-test "$(value '@.error')" = cpu_cores_fixed
-test "$(cat "$UNISOC_CORES_SYS/cpu0/online")" = 0
-chmod 644 "$UNISOC_CORES_SYS/cpu0/online"
+request '[{"id":0,"online":true},{"id":1,"online":true},{"id":2,"online":false},{"id":3,"online":false}]' true
+test "$(cat "$UNISOC_CORES_SYS/cpu0/online")" = 1
+test "$(cat "$UNISOC_CORES_SYS/cpu3/online")" = 0
+printf '1
+' > "$UNISOC_CORES_SYS/cpu3/online"
+call boot
+test "$(cat "$UNISOC_CORES_SYS/cpu0/online")" = 1
+test "$(cat "$UNISOC_CORES_SYS/cpu3/online")" = 0
 printf '{"reset":true,"persist":false}' | call apply
 test "$(cat "$UNISOC_CORES_SYS/cpu0/online")" = 1
 test "$(cat "$UNISOC_CORES_SYS/cpu1/online")" = 1
+test "$(cat "$UNISOC_CORES_SYS/cpu3/online")" = 1
 test ! -e "$UNISOC_CORES_CONFIG"
 # U30 Pro/F50 Pro share the platform marker. CPU0 remains reserved even when
 # the kernel exposes a writable online node. Other core choices are unchanged.
