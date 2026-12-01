@@ -23,6 +23,7 @@ import sys
 import tarfile
 
 TOP = Path(__file__).resolve().parents[1]
+REPO = TOP.parents[1]  # repository root: shared sources
 NATIVE = TOP / 'devices/u30pro/native'
 MODEL = runpy.run_path(str(TOP/'tools/ums9632-profile.py'))['selected']()
 _, WORK, LAYOUT = runpy.run_path(str(TOP/'tools/build-settings.py'))['settings']()
@@ -30,6 +31,10 @@ ROOT = Path(LAYOUT['maintenance'])
 STAGE = ROOT.parent
 OWNER = 'u30pro-mu300-release-v1'
 INPUTS = json.loads((TOP/'tools/public-inputs.lock.json').read_text())
+# Files of the shared LuCI plugin that only UMS9620 images install.
+UMS9620_PLUGIN_FILES = ('etc/hotplug.d/udc/90-unisoc-usb-gadget', 'etc/init.d/unisoc-battery-history',
+                        'usr/libexec/unisoc-modem/battery-history', 'usr/libexec/unisoc-modem/usb-superspeed-capable',
+                        'usr/share/ucode/mu300/battery-history.uc', 'usr/share/unisoc-battery-history/profile.json')
 BASE = WORK / 'cache/u30pro-root' / INPUTS['assets']['rootfs']['url'].rsplit('/', 1)[1]
 BASE_SHA = INPUTS['assets']['rootfs']['sha256']
 RUNTIME = WORK / 'artifacts/u30pro-runtime'
@@ -168,7 +173,7 @@ def dependencies():
     if not re.search(r'^P:dnsmasq-full$', packages, re.M) or re.search(r'^P:dnsmasq$', packages, re.M):
         raise ValueError('Expected dnsmasq-full without a second reduced provider')
     # Materialize only package user declarations; never start target services.
-    runpy.run_path(str(TOP/'openwrt/stage-lpac.py'))['install'](ROOT, LAYOUT['lpac_apks'], ROOT_IMAGE)
+    runpy.run_path(str(REPO/'openwrt/stage-lpac.py'))['install'](ROOT, LAYOUT['lpac_apks'], ROOT_IMAGE)
     runpy.run_path(str(TOP/'openwrt/stage-wifi.py'))['install'](ROOT, LAYOUT['wifi_apks'], ROOT_IMAGE)
     subprocess.run(['docker', 'run', '--rm', '--platform', 'linux/arm64',
                     '-v', str(ROOT) + ':/target', '--entrypoint', '/bin/sh',
@@ -258,7 +263,7 @@ def sources(refresh=False):
         if (ROOT/'etc/mu300/platform').read_text().strip()!='u30pro':
             raise ValueError('Retained root is not the registered U30 Pro profile')
     check_dependencies()
-    runpy.run_path(str(TOP/'openwrt/stage-lpac.py'))['install'](ROOT, LAYOUT['lpac_apks'], ROOT_IMAGE)
+    runpy.run_path(str(REPO/'openwrt/stage-lpac.py'))['install'](ROOT, LAYOUT['lpac_apks'], ROOT_IMAGE)
     runpy.run_path(str(TOP/'openwrt/stage-wifi.py'))['install'](ROOT, LAYOUT['wifi_apks'], ROOT_IMAGE)
     # The prepared root belongs to this workspace, not to the previous ZIP's
     # checkout location. Archives may be moved/deleted after publication.
@@ -266,14 +271,23 @@ def sources(refresh=False):
     # before a new package; never treat the old archive as a build input.
     # Reuse software, configuration and netifd protocol implementation, not any
     # MU300 board blobs or its 6.18/7.2 kernel.
-    copy_tree(TOP / 'rootfs/overlay/opt/mu300', ROOT / 'opt/mu300')
+    # Shared sources come from the repository root; this platform's own
+    # rootfs additions (platforms/u30pro/rootfs) are copied over them.
+    for part in ('opt/mu300', 'usr/share/ucode/mu300'):
+        copy_tree(REPO / 'rootfs/overlay' / part, ROOT / part)
+        if (TOP / 'rootfs/overlay' / part).is_dir():
+            copy_tree(TOP / 'rootfs/overlay' / part, ROOT / part)
     # U30 Pro uses its native CP loader, not the inherited SC2355/UMS9620
     # binary patch adapter (which used to carry firmware-build hash profiles).
     (ROOT / 'opt/mu300/bin/mu300-modem-coldboot').unlink(missing_ok=True)
-    copy_tree(TOP / 'rootfs/overlay/usr/share/ucode/mu300', ROOT / 'usr/share/ucode/mu300')
-    copy_tree(TOP / 'openwrt/overlay', ROOT)
-    plugin = TOP / 'openwrt/luci-app-mu300'
+    copy_tree(REPO / 'openwrt/overlay', ROOT)
+    plugin = REPO / 'openwrt/luci-app-mu300'
     copy_tree(plugin / 'root', ROOT)
+    # UMS9620 owners in the shared plugin: the SC27xx battery-history daemon
+    # (U30 Pro's u30pro-battlog owns history) and the UMS9620 USB gadget/superspeed
+    # helpers (UMS9632 has its own USB role owner).
+    for name in UMS9620_PLUGIN_FILES:
+        (ROOT / name).unlink()
     copy_tree(plugin / 'htdocs', ROOT / 'www')
     translations = ROOT / 'usr/lib/lua/luci/i18n'
     translations.mkdir(parents=True, exist_ok=True)
@@ -315,7 +329,7 @@ def sources(refresh=False):
     (ROOT/'etc/apk/repositories.d/u30pro.list').unlink(missing_ok=True)
     # Shared modem service has one C transport and one ucode policy owner.
     transport = Path(LAYOUT['at_transport'])
-    checker = importlib.util.spec_from_file_location('io_artifact', TOP / 'tools/atd-io/artifact.py')
+    checker = importlib.util.spec_from_file_location('io_artifact', REPO / 'tools/atd-io/artifact.py')
     module = importlib.util.module_from_spec(checker)
     checker.loader.exec_module(module)
     module.check(transport)
@@ -458,15 +472,15 @@ def finish():
     owned()
     if json.loads((STAGE/'state.json').read_text())['step'] != 'sources-installed':
         raise ValueError('Apply current sources before root finalization')
-    runpy.run_path(str(TOP/'tools/stage-ra-renew.py'))['stage'](ROOT)
+    runpy.run_path(str(REPO/'tools/stage-ra-renew.py'))['stage'](ROOT)
     bb = ROOT / 'opt/mu300/bin/busybox'
     shutil.copyfile(LAYOUT['busybox'], bb); bb.chmod(0o755)
     applets = target('/target/opt/mu300/bin/busybox --list').splitlines()
     # mu300-ext (extension packages, docs/EXTENSIONS.zh-CN.md) unpacks with the unzip applet of this busybox
     if 'unzip' not in applets:raise ValueError('mu300-ext needs the unzip applet of /opt/mu300/bin/busybox')
     busybox_aliases(ROOT, applets)
-    runpy.run_path(str(TOP/'tools/stage-ntp.py'))['stage'](ROOT)
-    runpy.run_path(str(TOP/'tools/stage-bluetooth.py'))['stage'](ROOT, 'u30pro-aic-uart',decoder_artifacts=LAYOUT['bluetooth_decoder'])
+    runpy.run_path(str(REPO/'tools/stage-ntp.py'))['stage'](ROOT)
+    runpy.run_path(str(REPO/'tools/stage-bluetooth.py'))['stage'](ROOT, 'u30pro-aic-uart',decoder_artifacts=LAYOUT['bluetooth_decoder'])
     etc = ROOT / 'etc/mu300'; etc.mkdir(exist_ok=True)
     if (etc/'model').read_text().strip()!=MODEL['id']:
         raise ValueError('Prepared root product differs; run sources for the selected profile first')
@@ -523,8 +537,8 @@ def finish():
     apply_alternatives(ROOT)
     report = verified_kernel()
     subprocess.run(['depmod','-b',str(ROOT),'-F',str(KERNEL/'System.map'),report['version']],check=True)
-    sys.path.insert(0,str(TOP/'installer'))
-    runpy.run_path(str(TOP/'installer/stage-ota.py'))['stage'](ROOT)
+    sys.path.insert(0,str(REPO/'installer'))
+    runpy.run_path(str(REPO/'installer/stage-ota.py'))['stage'](ROOT)
     theme=Path(LAYOUT['theme'])
     subprocess.run(['docker','run','--rm','--platform','linux/arm64','-v',str(ROOT)+':/target',
         '-v',str(theme)+':/theme.apk:ro','--entrypoint','/usr/bin/apk',
@@ -536,7 +550,7 @@ def finish():
     patched=STAGE/'shared-patches.json'
     applied=json.loads(patched.read_text()) if patched.is_file() else {}
     # Migrate the previous fixed-SIPA patch through the reviewed source transform.
-    runpy.run_path(str(TOP/'tools/stage-flow-offload.py'))['stage'](ROOT)
+    runpy.run_path(str(REPO/'tools/stage-flow-offload.py'))['stage'](ROOT)
     if applied.pop('fw4-sipa-offload.patch', None) is not None:
         patched.write_text(json.dumps(applied,indent=2)+'\n')
     runpy.run_path(str(TOP/'tools/stage-wifi-patches.py'))['stage'](ROOT,TOP/'openwrt/patches',patched)
@@ -567,13 +581,13 @@ def canonical_boot():
     else:
         subprocess.run([sys.executable,str(NATIVE/'kernel/ums9632/wrap_image.py'),
                         '--image',str(image),'--out',str(wrapped)],check=True)
-    codec = runpy.run_path(str(TOP/'installer/runtime/luci-app-unisoc-ota/root/usr/lib/unisoc-ota/boot.py'))
-    builder = runpy.run_path(str(TOP/'boot/build-boot-image.py'))
+    codec = runpy.run_path(str(REPO/'installer/runtime/luci-app-unisoc-ota/root/usr/lib/unisoc-ota/boot.py'))
+    builder = runpy.run_path(str(REPO/'boot/build-boot-image.py'))
     files = {}
     for name, path in {
         'init':TOP/'devices/u30pro/init', 'bin/busybox':Path(LAYOUT['busybox']),
         'etc/u30pro-boot-wait.sh':TOP/'devices/u30pro/boot-wait.sh',
-        'etc/mu300-storage.sh':TOP/'rootfs/overlay/opt/mu300/lib/storage.sh',
+        'etc/mu300-storage.sh':REPO/'rootfs/overlay/opt/mu300/lib/storage.sh',
         'usr/sbin/u30pro-nodes':RUNTIME/'u30pro-nodes',
         'usr/sbin/u30pro-usb':NATIVE/'ui/native-control/overlay/usr/sbin/u30pro-usb'}.items():
         files[name] = (path.read_bytes().replace(b'\r\n',b'\n') if name != 'bin/busybox' and path.read_bytes().startswith(b'#!') else path.read_bytes(), stat.S_IFREG|0o755)
@@ -620,15 +634,15 @@ def package():
         raise ValueError('Root is not finalized')
     check_dependencies()
     report = verified_kernel()
-    release = runpy.run_path(str(TOP/'tools/release-identity.py'))['identify'](TOP,MODEL['id'],report['version'],openwrt=INPUTS['openwrt'])
+    release = runpy.run_path(str(REPO/'tools/release-identity.py'))['identify'](REPO,MODEL['id'],report['version'],openwrt=INPUTS['openwrt'])
     if state['step'] == 'packaged' and state.get('source_fingerprint') != release['source_fingerprint']:
         raise ValueError('Prepared root belongs to different sources; compile this profile first')
     package_root = STAGE/'package'
     if package_root.exists():
         raise ValueError('Package staging already exists; inspect it before clean-staging')
     # Validate source-pinned shared installers before assembling anything.
-    sys.path.insert(0,str(TOP/'installer'))
-    gui = runpy.run_path(str(TOP/'installer/package_gui.py'))
+    sys.path.insert(0,str(REPO/'installer'))
+    gui = runpy.run_path(str(REPO/'installer/package_gui.py'))
     windows = gui['windows_only']()
     portable = os.environ.get('OPENWRT_GUI_OPTIONAL') == '1'
     artifacts = Path(LAYOUT['installer_artifacts'])
@@ -643,7 +657,7 @@ def package():
     if not (windows or portable):
         key = 'OPENWRT_GUI_ANDROID_ARTIFACT'
         selected[key] = Path(os.environ.get(key, str(artifacts/'android')))
-        runpy.run_path(str(TOP/'installer/package_android.py'))['artifact'](selected[key])
+        runpy.run_path(str(REPO/'installer/package_android.py'))['artifact'](selected[key])
     os.environ.update({key:str(path) for key,path in selected.items()})
     canonical_boot()
     if (ROOT/'etc/mu300/model').read_text().strip()!=MODEL['id']:
@@ -664,18 +678,18 @@ def package():
     shutil.copyfile(LAYOUT['busybox'],package_root/'busybox')
     # module.prop and customize.sh are written below; switch.sh is the root command tools/android-linux-switch.sh
     files = {
-        'switch.sh':TOP/'tools/android-linux-switch.sh',
-        'bootchain.sh':TOP/'tools/android-bootchain.sh'}
+        'switch.sh':REPO/'tools/android-linux-switch.sh',
+        'bootchain.sh':REPO/'tools/android-bootchain.sh'}
     for name in ('android-install.sh','android-bootchain.sh','mu300-vendor-from-device.sh',
                  'tf-storage.sh','tf-stage.sh','tf-install-worker.sh'):
-        files[name]=TOP/'tools'/name
+        files[name]=REPO/'tools'/name
     for name,path in files.items(): shutil.copyfile(path,package_root/name)
     shutil.copyfile(TOP/'devices/u30pro/modem-map.tsv',package_root/'u30pro-map.tsv')
     (package_root/'module.prop').write_text('id='+MODEL['id']+'_openwrt\nname='+MODEL['label']+' OpenWrt (desktop installer)\nversion='+release['image_version']+'\nversionCode='+str(release['build_epoch'])+'\nauthor=minikano\ndescription=Extract and use OpenWrt Installer; native boot containers generated per device\n')
     # A Magisk shell cannot construct U30 Pro's three boot containers. Do not
     # let the legacy MU300 single-boot worker flash an incomplete chain.
     (package_root/'customize.sh').write_text("#!/system/bin/sh\nabort '"+MODEL['label']+": extract ZIP and use OpenWrt Installer; direct Magisk flashing is not supported.'\n")
-    runpy.run_path(str(TOP/'tools/tf-payload-manifest.py'))['manifest'](package_root)
+    runpy.run_path(str(REPO/'tools/tf-payload-manifest.py'))['manifest'](package_root)
     runpy.run_path(str(TOP/'desktop/package.py'))['assemble'](package_root,Path(LAYOUT['maintenance']),report['version'])
     (package_root/'desktop/release.json').write_text(json.dumps(release,indent=2)+'\n')
     (package_root/'START-HERE.md').write_text((TOP/'devices'/MODEL['id']/'START-HERE.md').read_text(),encoding='utf-8')
@@ -685,8 +699,10 @@ def package():
                     package_root/'docs/U30PRO-NFC-20261103.zh-CN.md')
     shutil.copyfile(TOP/'docs/DATA-ROAMING-20261103.zh-CN.md',
                     package_root/'docs/DATA-ROAMING-20261103.zh-CN.md')
-    for name in ('EUICC.zh-CN.md', 'PRODUCT-FORM.zh-CN.md', 'INCOMING-CALL-ALERTS.zh-CN.md', 'U30PRO-SCREEN-DATA-SIM.zh-CN.md'):
-        shutil.copyfile(TOP/'docs'/name, package_root/'docs'/name)
+    # EUICC is shared; the other three describe this platform.
+    for doc in (REPO/'docs/EUICC.zh-CN.md', TOP/'docs/PRODUCT-FORM.zh-CN.md',
+                TOP/'docs/INCOMING-CALL-ALERTS.zh-CN.md', TOP/'docs/U30PRO-SCREEN-DATA-SIM.zh-CN.md'):
+        shutil.copyfile(doc, package_root/'docs'/doc.name)
     if MODEL['id'] == 'u30pro':
         shutil.copyfile(TOP/'docs/U30PRO-PD9-20261111.zh-CN.md',
                         package_root/'docs/U30PRO-PD9-20261111.zh-CN.md')

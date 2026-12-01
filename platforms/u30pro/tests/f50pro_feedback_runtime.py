@@ -9,6 +9,7 @@ import time
 import unittest
 
 TOP=Path(__file__).resolve().parents[1]
+REPO=TOP.parents[1]  # shared ucode modules
 OVERLAY=TOP/'devices/f50pro/overlay'
 
 class Runtime(unittest.TestCase):
@@ -17,7 +18,7 @@ class Runtime(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup);self.root=Path(self.tmp.name);self.procs=[]
         self.addCleanup(self.stop)
         self.socket=str(self.root/'ubus.sock')
-        self.paths=['-L',str(OVERLAY/'usr/share/ucode/*.uc'),'-L',str(TOP/'rootfs/overlay/usr/share/ucode/*.uc')]
+        self.paths=['-L',str(OVERLAY/'usr/share/ucode/*.uc'),'-L',str(REPO/'rootfs/overlay/usr/share/ucode/*.uc'),'-L',str(TOP/'rootfs/overlay/usr/share/ucode/*.uc')]
         self.log=self.root/'log';self.logfile=self.log.open('w');self.addCleanup(self.logfile.close)
         Path('/var/run/ubus').mkdir(parents=True,exist_ok=True)
         self.start(['/sbin/ubusd','-s',self.socket])
@@ -199,7 +200,7 @@ trap 'echo cancelled > "$FEEDBACK_ROOT/cancelled"; exit 143' TERM
 
 if __name__=='__main__':
     import sys
-    paths=['-L',str(OVERLAY/'usr/share/ucode/*.uc'),'-L',str(TOP/'rootfs/overlay/usr/share/ucode/*.uc')]
+    paths=['-L',str(OVERLAY/'usr/share/ucode/*.uc'),'-L',str(REPO/'rootfs/overlay/usr/share/ucode/*.uc'),'-L',str(TOP/'rootfs/overlay/usr/share/ucode/*.uc')]
     subprocess.run(['ucode',*paths,str(TOP/'tests/f50pro_feedback.uc')],check=True)
     result=unittest.main(verbosity=2,exit=False)
     if not result.result.wasSuccessful():sys.exit(1)

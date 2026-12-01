@@ -12,6 +12,7 @@ import sys
 import zipfile
 
 TOP = Path(__file__).resolve().parents[1]
+REPO = TOP.parents[1]  # repository root: shared sources
 
 
 def sha(path):
@@ -52,12 +53,12 @@ def refresh():
     for path in source_archives.values():
         verify(path, require_diff=True, require_android=True)
 
-    studio_command = [sys.executable, str(TOP / 'tools/package-diff-studio.py'),
+    studio_command = [sys.executable, str(REPO / 'tools/package-diff-studio.py'),
                       '--prepare', '--package', str(native)]
     subprocess.run(studio_command, cwd=TOP, check=True)
 
-    identify = runpy.run_path(str(TOP / 'tools/release-identity.py'))['identify']
-    repack = runpy.run_path(str(TOP / 'tools/repack-with-diff.py'))['repack']
+    identify = runpy.run_path(str(REPO / 'tools/release-identity.py'))['identify']
+    repack = runpy.run_path(str(REPO / 'tools/repack-with-diff.py'))['repack']
     revision = identify(TOP, 'u30pro', inputs['kernel'], openwrt=inputs['openwrt'])
     installer = runpy.run_path(str(TOP / 'tools/build-settings.py'))['installer_tree']()
     assets = []

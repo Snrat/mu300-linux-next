@@ -15,6 +15,7 @@ from unittest.mock import patch
 import zipfile
 
 TOP = Path(__file__).resolve().parents[1]
+REPO = TOP.parents[1]  # repository root: shared sources
 spec = importlib.util.spec_from_file_location('build_release', TOP / 'tools/build-release.py')
 build = importlib.util.module_from_spec(spec); spec.loader.exec_module(build)
 
@@ -68,7 +69,7 @@ class Ownership(unittest.TestCase):
 
 class Archives(unittest.TestCase):
     def test_entry_repair_keeps_firmware_and_native_files_identical(self):
-        spec=importlib.util.spec_from_file_location('entry_repack',TOP/'tools/repack-with-diff.py')
+        spec=importlib.util.spec_from_file_location('entry_repack',REPO/'tools/repack-with-diff.py')
         module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder);studio=root/'studio';(studio/'docs').mkdir(parents=True)

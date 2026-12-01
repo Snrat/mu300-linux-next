@@ -12,6 +12,7 @@ from unittest.mock import Mock, patch
 import zlib
 
 TOP=Path(__file__).resolve().parents[1]
+REPO = TOP.parents[1]  # repository root: shared sources
 spec=importlib.util.spec_from_file_location('binary_cli_installer',TOP/'desktop/installer.py')
 installer=importlib.util.module_from_spec(spec);spec.loader.exec_module(installer)
 
@@ -60,7 +61,7 @@ class CLIBinaryBackup(unittest.TestCase):
             self.assertEqual([c.kwargs['timeout'] for c in android.call.call_args_list],[888,1800],platform)
 
     def test_helper_is_generated_from_the_shared_backend(self):
-        self.assertEqual((TOP/'desktop/binary_io.py').read_bytes(),(TOP/'installer/backend/binary_io.py').read_bytes())
+        self.assertEqual((TOP/'desktop/binary_io.py').read_bytes(),(REPO/'installer/backend/binary_io.py').read_bytes())
 
     def test_full_backup_downloads_partition_files_without_reading_them_into_stdout(self):
         table=bytes(128*128);sectors=1000;front=34;tail=967

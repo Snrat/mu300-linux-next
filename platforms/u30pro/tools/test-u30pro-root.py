@@ -10,6 +10,7 @@ import shutil
 import runpy
 
 TOP=Path(__file__).resolve().parents[1]
+REPO = TOP.parents[1]  # repository root: shared sources
 _, WORK, LAYOUT=runpy.run_path(str(TOP/'tools/build-settings.py'))['settings']()
 ROOT=Path(LAYOUT['maintenance'])
 MODEL=runpy.run_path(str(TOP/'tools/ums9632-profile.py'))['selected']()
@@ -56,7 +57,7 @@ def run_parallel(jobs):
 
 
 def kernel_checks():
-    runpy.run_path(str(TOP/'openwrt/stage-lpac.py'))['audit'](ROOT)
+    runpy.run_path(str(REPO/'openwrt/stage-lpac.py'))['audit'](ROOT)
     """A refreshed root must contain the exact reviewed kernel's modules."""
     package=runpy.run_path(str(TOP/'tools/u30pro-package.py'))
     report=package['verified_kernel']()
@@ -106,7 +107,7 @@ def modem_checks(include_dashboard=True):
         'opt/mu300/lib/modemd-service.sh':'rootfs/overlay/opt/mu300/lib/modemd-service.sh',
         'lib/netifd/proto/mu300cell-v6.sh':'openwrt/overlay/lib/netifd/proto/mu300cell-v6.sh',
     }.items():
-        assert (ROOT/target).read_bytes()==(TOP/source).read_bytes(), 'Stale modem input: '+target
+        assert (ROOT/target).read_bytes()==(REPO/source).read_bytes(), 'Stale modem input: '+target
     # Native dashboard on target Python/ucode, with private sysfs/netlink/ubus
     # fixtures. Copy only the small sources this fixture actually exercises.
     snapshot=ROOT/'tmp/u30pro-snapshot-test'
@@ -137,7 +138,7 @@ def modem_checks(include_dashboard=True):
                   'openwrt/overlay/lib/netifd/proto/mu300cell.sh']
         for name in names:
             dest=snapshot/name;dest.parent.mkdir(parents=True,exist_ok=True)
-            dest.write_bytes((TOP/name).read_bytes())
+            dest.write_bytes((REPO/name).read_bytes())
             # Stored-SMS tests execute the actual importer as a child. A fresh
             # fixture defaults to 0644, unlike the installed /opt entry points.
             if name.startswith('rootfs/overlay/opt/mu300/bin/'):
@@ -182,14 +183,14 @@ def incoming_checks():
         ('usr/libexec/unisoc-modem/call-notify', names[3]),
         ('usr/libexec/unisoc-modem/call-notify-events.uc',
          'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/call-notify-events.uc')):
-        assert (ROOT/target).read_bytes() == (TOP/source).read_bytes(), 'Stale incoming source: '+source
+        assert (ROOT/target).read_bytes() == (REPO/source).read_bytes(), 'Stale incoming source: '+source
     fixture = ROOT/'tmp/u30pro-incoming-owner-test'
     fixture.mkdir(exist_ok=False)
     try:
         for name in names:
             dest = fixture/name
             dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_bytes((TOP/name).read_bytes())
+            dest.write_bytes((REPO/name).read_bytes())
         print(run('chroot /target /bin/sh -ec "mkdir -p /var/run/ubus; '
                   'cd /tmp/u30pro-incoming-owner-test/tests; '
                   'MU300_TEST_SHELLS=sh MU300_TEST_UBUSD=/sbin/ubusd MU300_TEST_UBUS=/bin/ubus '
@@ -216,33 +217,34 @@ def main(include_modem=True):
     kernel_checks()
     package_checks()
     wifi_checks()
-    flow=runpy.run_path(str(TOP/'tools/stage-flow-offload.py'))
+    flow=runpy.run_path(str(REPO/'tools/stage-flow-offload.py'))
     assert flow['FIXED'] in (ROOT/'usr/share/ucode/fw4.uc').read_text(), 'Stale fw4 topology discovery in prepared root'
-    # These are production inputs, never files recovered from a hotfixed device.
+    # These are production inputs, never files recovered from a hotfixed device. Sources are
+    # relative to the repository root; the platform's own files carry their platforms/u30pro/ path.
     # Compare the assembled root too: source-only syntax tests miss stale staging.
     inputs={
         'usr/libexec/unisoc-boot-default':'openwrt/overlay/usr/libexec/unisoc-boot-default',
         'usr/share/ucode/unisoc/boot-default.uc':'openwrt/overlay/usr/share/ucode/unisoc/boot-default.uc',
         'opt/mu300/bin/mu300-next-boot':'rootfs/overlay/opt/mu300/bin/mu300-next-boot',
-        'etc/init.d/mu300-post':'devices/u30pro/overlay/etc/init.d/mu300-post',
+        'etc/init.d/mu300-post':'platforms/u30pro/devices/u30pro/overlay/etc/init.d/mu300-post',
         'usr/share/ucode/mu300/button-cycle.uc':'rootfs/overlay/usr/share/ucode/mu300/button-cycle.uc',
         'usr/libexec/unisoc-modem/button-cycle.uc':'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/button-cycle.uc',
-        'opt/mu300/bin/u30pro-card-pair':'devices/u30pro/overlay/opt/mu300/bin/u30pro-card-pair',
-        'usr/share/ucode/mu300/u30pro-card-pair.uc':'devices/u30pro/overlay/usr/share/ucode/mu300/u30pro-card-pair.uc',
-        'usr/sbin/u30pro-sim-preinit':'devices/u30pro/overlay/usr/sbin/u30pro-sim-preinit',
+        'opt/mu300/bin/u30pro-card-pair':'platforms/u30pro/devices/u30pro/overlay/opt/mu300/bin/u30pro-card-pair',
+        'usr/share/ucode/mu300/u30pro-card-pair.uc':'platforms/u30pro/devices/u30pro/overlay/usr/share/ucode/mu300/u30pro-card-pair.uc',
+        'usr/sbin/u30pro-sim-preinit':'platforms/u30pro/devices/u30pro/overlay/usr/sbin/u30pro-sim-preinit',
         'opt/mu300/bin/mobile-data':'rootfs/overlay/opt/mu300/bin/mobile-data',
         'usr/libexec/unisoc-modem/product-form':'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/product-form',
         'usr/libexec/unisoc-modem/data-sim':'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/data-sim',
         'www/luci-static/resources/view/mu300/sim.js':'openwrt/luci-app-mu300/htdocs/luci-static/resources/view/mu300/sim.js',
         'usr/share/ucode/mu300/high-rail.uc':'rootfs/overlay/usr/share/ucode/mu300/high-rail.uc',
-        'usr/sbin/u30pro-ui-feed':'devices/u30pro/overlay/usr/sbin/u30pro-ui-feed',
-        'usr/libexec/unisoc-modem/wifi-relay':'devices/u30pro/overlay/usr/libexec/unisoc-modem/wifi-relay',
-        'usr/libexec/rpcd/u30pro-wifi-relay':'devices/u30pro/overlay/usr/libexec/rpcd/u30pro-wifi-relay',
-        'usr/share/ucode/mu300/wifi-relay.uc':'devices/u30pro/overlay/usr/share/ucode/mu300/wifi-relay.uc',
-        'usr/share/ucode/mu300/wifi-native.uc':'devices/u30pro/overlay/usr/share/ucode/mu300/wifi-native.uc',
-        'usr/share/luci/menu.d/u30pro-wifi-relay.json':'devices/u30pro/overlay/usr/share/luci/menu.d/u30pro-wifi-relay.json',
-        'usr/share/rpcd/acl.d/u30pro-wifi-relay.json':'devices/u30pro/overlay/usr/share/rpcd/acl.d/u30pro-wifi-relay.json',
-        'www/luci-static/resources/view/mu300/wifi-relay.js':'devices/u30pro/overlay/www/luci-static/resources/view/mu300/wifi-relay.js',
+        'usr/sbin/u30pro-ui-feed':'platforms/u30pro/devices/u30pro/overlay/usr/sbin/u30pro-ui-feed',
+        'usr/libexec/unisoc-modem/wifi-relay':'platforms/u30pro/devices/u30pro/overlay/usr/libexec/unisoc-modem/wifi-relay',
+        'usr/libexec/rpcd/u30pro-wifi-relay':'platforms/u30pro/devices/u30pro/overlay/usr/libexec/rpcd/u30pro-wifi-relay',
+        'usr/share/ucode/mu300/wifi-relay.uc':'platforms/u30pro/devices/u30pro/overlay/usr/share/ucode/mu300/wifi-relay.uc',
+        'usr/share/ucode/mu300/wifi-native.uc':'platforms/u30pro/devices/u30pro/overlay/usr/share/ucode/mu300/wifi-native.uc',
+        'usr/share/luci/menu.d/u30pro-wifi-relay.json':'platforms/u30pro/devices/u30pro/overlay/usr/share/luci/menu.d/u30pro-wifi-relay.json',
+        'usr/share/rpcd/acl.d/u30pro-wifi-relay.json':'platforms/u30pro/devices/u30pro/overlay/usr/share/rpcd/acl.d/u30pro-wifi-relay.json',
+        'www/luci-static/resources/view/mu300/wifi-relay.js':'platforms/u30pro/devices/u30pro/overlay/www/luci-static/resources/view/mu300/wifi-relay.js',
 
         'lib/preinit/31_unisoc_fast_boot':'openwrt/overlay/lib/preinit/31_unisoc_fast_boot',
         'usr/libexec/unisoc-modem/ttl-engine':'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/ttl-engine',
@@ -258,9 +260,9 @@ def main(include_modem=True):
         'usr/libexec/unisoc-modem/buttons':'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/buttons',
         'www/luci-static/resources/mu300/buttons.js':'openwrt/luci-app-mu300/htdocs/luci-static/resources/mu300/buttons.js',
         'www/luci-static/resources/view/system/leds.js':'openwrt/overlay/www/luci-static/resources/view/system/leds.js',
-        'usr/share/u30pro/battery-log.uc':'devices/u30pro/native/ui/native-control/overlay/usr/share/u30pro/battery-log.uc',
-        'usr/sbin/u30pro-battlog':'devices/u30pro/native/ui/native-control/overlay/usr/sbin/u30pro-battlog',
-        'etc/init.d/u30pro-battlog':'devices/u30pro/native/ui/native-control/overlay/etc/init.d/u30pro-battlog',
+        'usr/share/u30pro/battery-log.uc':'platforms/u30pro/devices/u30pro/native/ui/native-control/overlay/usr/share/u30pro/battery-log.uc',
+        'usr/sbin/u30pro-battlog':'platforms/u30pro/devices/u30pro/native/ui/native-control/overlay/usr/sbin/u30pro-battlog',
+        'etc/init.d/u30pro-battlog':'platforms/u30pro/devices/u30pro/native/ui/native-control/overlay/etc/init.d/u30pro-battlog',
         'www/luci-static/resources/view/mu300/battery.js':'openwrt/luci-app-mu300/htdocs/luci-static/resources/view/mu300/battery.js',
         'www/luci-static/resources/view/mu300/battery-u30pro.js':'openwrt/luci-app-mu300/htdocs/luci-static/resources/view/mu300/battery-u30pro.js',
         'www/luci-static/resources/mu300/battery-view.js':'openwrt/luci-app-mu300/htdocs/luci-static/resources/mu300/battery-view.js',
@@ -281,7 +283,7 @@ def main(include_modem=True):
         'www/luci-static/resources/view/mu300/forward.js':'openwrt/luci-app-mu300/htdocs/luci-static/resources/view/mu300/forward.js',
         'usr/libexec/unisoc-modem/power-supply.sh':'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/power-supply.sh',
         'opt/mu300/bin/mu300-usb':'rootfs/overlay/opt/mu300/bin/mu300-usb',
-        'opt/mu300/bin/mu300-physical-sim':'rootfs/overlay/opt/mu300/bin/mu300-physical-sim',
+        'opt/mu300/bin/mu300-physical-sim':'platforms/u30pro/rootfs/overlay/opt/mu300/bin/mu300-physical-sim',
         'opt/mu300/bin/mu300-v50-sim':'rootfs/overlay/opt/mu300/bin/mu300-v50-sim',
         'opt/mu300/bin/mu300-data-sim':'rootfs/overlay/opt/mu300/bin/mu300-data-sim',
         'opt/mu300/bin/mobile-data':'rootfs/overlay/opt/mu300/bin/mobile-data',
@@ -318,7 +320,7 @@ def main(include_modem=True):
         'opt/mu300/bin/mu300-network-recovery':'openwrt/overlay/opt/mu300/bin/mu300-network-recovery',
         'usr/libexec/unisoc-modem/roaming':'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/roaming',
         'usr/libexec/rpcd/unisoc-roaming':'openwrt/luci-app-mu300/root/usr/libexec/rpcd/unisoc-roaming',
-        'usr/sbin/u30pro-product-identity':'devices/u30pro/overlay/usr/sbin/u30pro-product-identity',
+        'usr/sbin/u30pro-product-identity':'platforms/u30pro/devices/u30pro/overlay/usr/sbin/u30pro-product-identity',
         'usr/libexec/unisoc-modem/product-form':'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/product-form',
         'usr/libexec/rpcd/unisoc-product-form':'openwrt/luci-app-mu300/root/usr/libexec/rpcd/unisoc-product-form',
         'usr/share/rpcd/acl.d/unisoc-product-form.json':'openwrt/luci-app-mu300/root/usr/share/rpcd/acl.d/unisoc-product-form.json',
@@ -330,11 +332,11 @@ def main(include_modem=True):
         'opt/mu300/bin/mu300-nfc':'rootfs/overlay/opt/mu300/bin/mu300-nfc',
         'opt/mu300/bin/openwrt-wifi-config':'rootfs/overlay/opt/mu300/bin/openwrt-wifi-config',
         'usr/share/ucode/mu300/native-channel.uc':'rootfs/overlay/usr/share/ucode/mu300/native-channel.uc',
-        'usr/share/ucode/mu300/carrier.uc':'rootfs/overlay/usr/share/ucode/mu300/carrier.uc',
+        'usr/share/ucode/mu300/carrier.uc':'platforms/u30pro/rootfs/overlay/usr/share/ucode/mu300/carrier.uc',
         'lib/netifd/proto/mu300cell.sh':'openwrt/overlay/lib/netifd/proto/mu300cell.sh',
         'lib/netifd/proto/mu300cell-v6.sh':'openwrt/overlay/lib/netifd/proto/mu300cell-v6.sh',
-        'usr/share/u30pro/wallpaper.uc':'devices/u30pro/native/ui/native-control/overlay/usr/share/u30pro/wallpaper.uc',
-        'www/luci-static/resources/view/system/u30pro-wallpaper.js':'devices/u30pro/native/ui/native-control/overlay/www/luci-static/resources/view/system/u30pro-wallpaper.js',
+        'usr/share/u30pro/wallpaper.uc':'platforms/u30pro/devices/u30pro/native/ui/native-control/overlay/usr/share/u30pro/wallpaper.uc',
+        'www/luci-static/resources/view/system/u30pro-wallpaper.js':'platforms/u30pro/devices/u30pro/native/ui/native-control/overlay/www/luci-static/resources/view/system/u30pro-wallpaper.js',
         'usr/libexec/unisoc-modem/cpu-voltage.uc':'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/cpu-voltage.uc',
         'usr/libexec/unisoc-modem/cpu-cores.uc':'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/cpu-cores.uc',
         'www/luci-static/resources/mu300/cpu-cores.js':'openwrt/luci-app-mu300/htdocs/luci-static/resources/mu300/cpu-cores.js',
@@ -348,10 +350,10 @@ def main(include_modem=True):
     overlay=TOP/'devices/u30pro/overlay'
     for path in overlay.rglob('*'):
         if path.is_file() and not path.is_symlink():
-            inputs[str(path.relative_to(overlay))]=str(path.relative_to(TOP))
+            inputs[str(path.relative_to(overlay))]=str(path.relative_to(REPO))
     for path in (TOP/'devices/f50pro/overlay').rglob('*'):
         if path.is_file():
-            inputs[str(path.relative_to(TOP/'devices/f50pro/overlay'))]=str(path.relative_to(TOP))
+            inputs[str(path.relative_to(TOP/'devices/f50pro/overlay'))]=str(path.relative_to(REPO))
     if not MODEL['screen']:
         inputs.pop('usr/share/luci/menu.d/u30pro-wallpaper.json',None)
         assert not (ROOT/'usr/share/luci/menu.d/u30pro-wallpaper.json').exists()
@@ -360,7 +362,7 @@ def main(include_modem=True):
         assert not (ROOT/'etc/modules.d/61-f50pro-leds').exists()
     assert (ROOT/'etc/mu300/model').read_text().strip()==MODEL['id']
     for target,source in inputs.items():
-        expected=(TOP/source).read_bytes()
+        expected=(REPO/source).read_bytes()
         if expected.startswith(b'#!'):expected=expected.replace(b'\r\n',b'\n')
         assert (ROOT/target).read_bytes()==expected,'Prepared root missed current source: '+source
     print('Current hotfix sources/native adapters/catalogs match prepared root: '+str(len(inputs)))
@@ -385,7 +387,7 @@ def main(include_modem=True):
         run('chroot /target /usr/bin/ucode -c -o /tmp/u30pro-syntax '+source+'; rm -f /target/tmp/u30pro-syntax')
     # No-argument entry exits with usage before any DRM/input access. This
     # checks actual ELF relocation/library resolution, including non-PIE ELF.
-    key_source=(TOP/'rootfs/overlay/opt/mu300/bin/mu300-sysd').read_text()
+    key_source=(REPO/'rootfs/overlay/opt/mu300/bin/mu300-sysd').read_text()
     dispatch=key_source[key_source.index('function on_line(line) {'):key_source.index('\nfunction helper_close()',key_source.index('function on_line(line) {'))]
     key_fixture=ROOT/'tmp/f50pro-key-dispatch.uc'
     try:
@@ -483,11 +485,11 @@ def main(include_modem=True):
     assert (modules/'sprd-cpufreq-v2.ko').is_file()
     assert (modules/'u30pro-sprd-scufreq.ko').is_file()
     assert 'voltage_offset_uv:array of int' in subprocess.check_output(['modinfo','-F','parmtype',str(modules/'sprd-cpufreq-v2.ko')],text=True)
-    for fixture in ('cpu_voltage_fixture.sh','u30pro_cpu_voltage.sh'):
-        path=ROOT/'tmp'/fixture
+    for fixture in (REPO/'tests/cpu_voltage_fixture.sh',TOP/'tests/u30pro_cpu_voltage.sh'):
+        path=ROOT/'tmp'/fixture.name
         try:
-            path.write_bytes((TOP/'tests'/fixture).read_bytes())
-            print(run('chroot /target /bin/sh /tmp/'+fixture+' /usr/libexec/unisoc-modem/cpu-voltage.uc'),end='')
+            path.write_bytes(fixture.read_bytes())
+            print(run('chroot /target /bin/sh /tmp/'+fixture.name+' /usr/libexec/unisoc-modem/cpu-voltage.uc'),end='')
         finally:path.unlink(missing_ok=True)
     assert not (ROOT/'opt/mu300/vendor/u30pro').exists(), 'Device vendor data in generic root'
     paths=(TOP/'devices/u30pro/modem-map.tsv').read_text().splitlines()
@@ -512,10 +514,12 @@ def main(include_modem=True):
     subprocess.run([sys.executable,str(TOP/'tests/u30pro_screen_bandwidth.py')],check=True)
     # Execute the real target ucode/UCI module with an isolated configuration
     # and mocked ubus, never attach a physical wireless interface.
-    for source in ('u30pro_wifi_native.uc','u30pro_channels.uc','u30pro_carrier.uc','roaming.uc','signal_queue.uc','f50pro_led.uc'):
+    for test in (TOP/'tests/u30pro_wifi_native.uc',TOP/'tests/u30pro_channels.uc',TOP/'tests/u30pro_carrier.uc',
+                 REPO/'tests/roaming.uc',REPO/'tests/signal_queue.uc',TOP/'tests/f50pro_led.uc'):
+        source=test.name
         testfile=ROOT/'tmp'/source
         try:
-            content=(TOP/'tests'/source).read_bytes()
+            content=test.read_bytes()
             for original,target in {
                 b'../rootfs/overlay/opt/mu300/lib/roaming.uc':b'/opt/mu300/lib/roaming.uc',
                 b'../openwrt/overlay/opt/mu300/lib/network-recovery.uc':b'/opt/mu300/lib/network-recovery.uc',

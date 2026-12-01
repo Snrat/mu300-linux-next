@@ -5,7 +5,8 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 TOP=Path(__file__).resolve().parents[1]
-RES=TOP/'openwrt/luci-app-mu300/htdocs/luci-static/resources'
+REPO = TOP.parents[1]  # repository root: shared sources
+RES=REPO/'openwrt/luci-app-mu300/htdocs/luci-static/resources'
 
 if __name__=='__main__':
     sources=[(RES/p).read_text(encoding='utf-8') for p in ['mu300/common.js','view/mu300/home.js']]

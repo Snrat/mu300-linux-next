@@ -4,7 +4,9 @@ import os
 import subprocess
 import unittest
 from pathlib import Path
-from helpers import TOP, ucode
+from helpers import ucode
+# Shared sources are read relative to this file: platform tests import this module too.
+TOP = Path(__file__).resolve().parents[1]
 
 APP=TOP/'openwrt/luci-app-mu300/root'
 DASH=APP/'usr/share/ucode/mu300/dash.uc'

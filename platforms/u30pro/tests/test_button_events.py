@@ -7,7 +7,8 @@ import tempfile
 import unittest
 
 TOP=Path(__file__).resolve().parents[1]
-SOURCE=TOP/'rootfs/overlay/opt/mu300/bin/mu300-sysd'
+REPO = TOP.parents[1]  # repository root: shared sources
+SOURCE=REPO/'rootfs/overlay/opt/mu300/bin/mu300-sysd'
 
 
 @unittest.skipUnless(os.name=='posix' and os.environ.get('MU300_TEST_RUNTIME_IMAGE'),

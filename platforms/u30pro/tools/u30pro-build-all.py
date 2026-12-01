@@ -13,8 +13,9 @@ import sys
 import time
 
 TOP = Path(__file__).resolve().parents[1]
+REPO = TOP.parents[1]  # repository root: shared sources
 # The release checks of a compiled root, in two groups with a receipt each.
-# The source checks read the Pro sources, the installer, the shared kernel and
+# The source checks read the repository's sources (shared and Pro), the installer, the shared kernel and
 # the ARM64 runtime of the prepared root (every product installs the same
 # package database), not the selected product, so one passed run covers each
 # product of a build. The root check reads the product's prepared root and
@@ -79,7 +80,7 @@ def tree_of(path):
 def test_inputs(package):
     """What each check group reads: (source inputs, root inputs), or (None, None)
     while the Pro sources or installer have uncommitted changes."""
-    sources, installer = tree_of(TOP), tree_of(TOP/'installer')
+    sources, installer = tree_of(REPO), tree_of(REPO/'installer')
     if sources is None or installer is None:
         return None, None
     shared = {'sources': sources,
@@ -166,13 +167,13 @@ def main():
     if missing:
         raise ValueError('Install the documented Linux build dependencies: '+', '.join(missing))
     # installer/ is part of this source tree; the clean-tree checks of the release runner cover it.
-    if not (TOP/'installer/package_gui.py').is_file():
+    if not (REPO/'installer/package_gui.py').is_file():
         raise ValueError('installer/ is missing from this checkout')
     load('u30pro-bootstrap.py')['provision'](layout, work)
     root_image(work, layout)
-    call('sh', TOP/'openwrt/build-lpac.sh', layout['lpac_apks'])
+    call('sh', REPO/'openwrt/build-lpac.sh', layout['lpac_apks'])
     call('sh', TOP/'openwrt/build-hostapd.sh', layout['wifi_apks'])
-    decoder = [sys.executable, TOP/'tools/ble-decoder/build.py', '--output', layout['bluetooth_decoder']]
+    decoder = [sys.executable, REPO/'tools/ble-decoder/build.py', '--output', layout['bluetooth_decoder']]
     if external_compiler:
         call(*decoder)
     else:
@@ -193,15 +194,15 @@ def main():
     compiler['static_tools'](layout, work, args.jobs)
     compiler['development_libraries'](layout, work, args.jobs)
     if not args.compile_only:
-        sys.path.insert(0, str(TOP/'installer'))
-        gui = runpy.run_path(str(TOP/'installer/package_gui.py'))
+        sys.path.insert(0, str(REPO/'installer'))
+        gui = runpy.run_path(str(REPO/'installer/package_gui.py'))
         selected = load('u30pro-build.py')['installer_paths'](layout)
         source = gui['sources']()
         for name, platform in (('windows','windows-x64'), ('macos-arm64','macos-arm64')):
             if name in selected:
                 gui['validate_artifact'](selected[name], platform, source)
         if 'android' in selected:
-            runpy.run_path(str(TOP/'installer/package_android.py'))['artifact'](selected['android'])
+            runpy.run_path(str(REPO/'installer/package_android.py'))['artifact'](selected['android'])
         call(sys.executable, TOP/'tools/u30pro-build.py', 'check')
     if args.prepare_only:
         print('Public dependencies and static tools ready; no kernel/firmware package built', flush=True)

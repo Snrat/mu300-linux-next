@@ -10,6 +10,7 @@ import shutil
 import runpy
 
 TOP = Path(__file__).resolve().parents[1]
+REPO = TOP.parents[1]  # repository root: shared sources
 
 def sha(path):
     h = hashlib.sha256()
@@ -49,34 +50,34 @@ unset MU300_DEPLOY_ROOT
     dest = stage/'desktop'; assets = dest/'files/boot'; assets.mkdir(parents=True)
     for n in ('installer.py', 'binary_io.py', 'boot_control.py', 'boot_image.py', 'android-image.sh', 'android-write-part.sh', 'android-write-free.sh', 'android-loop.sh', 'local-update.sh', 'configure.sh', 'PORT-SOURCES.json'):
         shared={'binary_io.py':'binary_io.py','boot_control.py':'boot_image.py'}
-        shutil.copyfile(TOP/'installer/backend'/shared[n] if n in shared else TOP/'desktop'/n, dest/n)
+        shutil.copyfile(REPO/'installer/backend'/shared[n] if n in shared else TOP/'desktop'/n, dest/n)
     if (TOP/'devices/u30pro/profile.json').is_file():
         shutil.copyfile(TOP/'desktop/native_u30pro.py',dest/'native_u30pro.py')
-        shutil.copyfile(TOP/'installer/runtime/luci-app-unisoc-ota/root/usr/lib/unisoc-ota/boot.py',dest/'boot-runtime.py')
+        shutil.copyfile(REPO/'installer/runtime/luci-app-unisoc-ota/root/usr/lib/unisoc-ota/boot.py',dest/'boot-runtime.py')
     if generic:
         for name, target in [('boot_payload.py', 'boot-payload.py'), ('model_compat.py', 'model-compat.py'),
                              ('device_payload.py', 'device-payload.py')]:
-            shutil.copyfile(TOP/'installer/backend'/name, dest/target)
-        shutil.copyfile(TOP/'installer/runtime/luci-app-unisoc-ota/root/usr/lib/unisoc-ota/boot.py', dest/'boot-runtime.py')
+            shutil.copyfile(REPO/'installer/backend'/name, dest/target)
+        shutil.copyfile(REPO/'installer/runtime/luci-app-unisoc-ota/root/usr/lib/unisoc-ota/boot.py', dest/'boot-runtime.py')
     # Desktop fixes must apply even when augmenting an older Magisk archive;
     # its original scripts stay byte-for-byte unchanged.
-    shutil.copyfile(TOP/'tools/android-bootchain.sh', dest/'android-bootchain.sh')
-    shutil.copyfile(TOP/'installer/backend/windows_mtp.py', dest/'windows_mtp.py')
-    shutil.copyfile(TOP/'installer/backend/storage.py', dest/'storage.py')
-    shutil.copyfile(TOP/'installer/backend/gpt.py', dest/'gpt.py')
+    shutil.copyfile(REPO/'tools/android-bootchain.sh', dest/'android-bootchain.sh')
+    shutil.copyfile(REPO/'installer/backend/windows_mtp.py', dest/'windows_mtp.py')
+    shutil.copyfile(REPO/'installer/backend/storage.py', dest/'storage.py')
+    shutil.copyfile(REPO/'installer/backend/gpt.py', dest/'gpt.py')
     # read only when an extension package is imported (--extension)
-    shutil.copyfile(TOP/'installer/backend/extension.py', dest/'extension.py')
-    shutil.copyfile(TOP/'rootfs/overlay/opt/mu300/lib/storage.sh', dest/'storage-lib.sh')
-    shutil.copyfile(TOP/'rootfs/overlay/opt/mu300/lib/storage.sh', assets/'storage-lib.sh')
-    shutil.copyfile(TOP/'tools/android-bootchain.sh', dest/'bootchain.sh')
+    shutil.copyfile(REPO/'installer/backend/extension.py', dest/'extension.py')
+    shutil.copyfile(REPO/'rootfs/overlay/opt/mu300/lib/storage.sh', dest/'storage-lib.sh')
+    shutil.copyfile(REPO/'rootfs/overlay/opt/mu300/lib/storage.sh', assets/'storage-lib.sh')
+    shutil.copyfile(REPO/'tools/android-bootchain.sh', dest/'bootchain.sh')
     for p in (TOP/'desktop/boot').iterdir():
         if p.is_file(): shutil.copyfile(p, assets/p.name)
-    shutil.copyfile(TOP/'devices/u30pro/init' if (TOP/'devices/u30pro/profile.json').is_file() else TOP/'boot/init', assets/'original-init')
+    shutil.copyfile(TOP/'devices/u30pro/init' if (TOP/'devices/u30pro/profile.json').is_file() else REPO/'boot/init', assets/'original-init')
     if (TOP/'devices/u30pro/profile.json').is_file():
         (assets/'native-u30pro').write_text('1\n')
-    shutil.copyfile(TOP/'boot/internal-ext4.sh', assets/'internal-ext4.sh')
-    shutil.copyfile(TOP/'boot/build-boot-image.py', assets/'build-boot-image.py')
-    shutil.copyfile(TOP/'rootfs/overlay/opt/mu300/bin/mu300-update', dest/'mu300-update-library.sh')
+    shutil.copyfile(REPO/'boot/internal-ext4.sh', assets/'internal-ext4.sh')
+    shutil.copyfile(REPO/'boot/build-boot-image.py', assets/'build-boot-image.py')
+    shutil.copyfile(REPO/'rootfs/overlay/opt/mu300/bin/mu300-update', dest/'mu300-update-library.sh')
     spec=importlib.util.spec_from_file_location('repair_prepare',TOP/'desktop/prepare-tools.py')
     mod=importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
     (assets/'repair').mkdir(); mod.prepare(Path(repair),assets/'repair')
@@ -85,7 +86,7 @@ unset MU300_DEPLOY_ROOT
     shutil.copyfile(TOP/'desktop/START-HERE.md',stage/'START-HERE.md')
     shutil.copyfile(TOP/'desktop/installer.py',stage/'OpenWrt-Installer.py')
     extras=stage/'extras/android';extras.mkdir(parents=True,exist_ok=True)
-    shutil.copyfile(TOP/'android/ufi-tools/mu300-system-switch.js',extras/'openwrt-system-switch-plugin.js')
+    shutil.copyfile(REPO/'android/ufi-tools/mu300-system-switch.js',extras/'openwrt-system-switch-plugin.js')
     # Python source runs from the archive root, so resolve its support files there.
     portable = os.environ.get('OPENWRT_GUI_OPTIONAL') == '1'
     if not portable and exe and not Path(exe).is_dir():
@@ -112,8 +113,8 @@ unset MU300_DEPLOY_ROOT
         for n in ('adb.exe','AdbWinApi.dll','AdbWinUsbApi.dll'):
             shutil.copyfile(Path(adb_dir)/n,stage/'tools'/n)
     if not portable:
-        runpy.run_path(str(TOP/'installer/package_gui.py'))['attach'](stage,exe if exe and Path(exe).is_dir() else None)
-        runpy.run_path(str(TOP/'tools/package-diff-studio.py'))['attach'](stage)
+        runpy.run_path(str(REPO/'installer/package_gui.py'))['attach'](stage,exe if exe and Path(exe).is_dir() else None)
+        runpy.run_path(str(REPO/'tools/package-diff-studio.py'))['attach'](stage)
     # This guide is packaged per firmware; keep the shared GUI sources unchanged.
     guide = stage/'START-HERE.md'
     login = ('**MU300 / F50 / V50 / U30Air initial login:** username `root`, password `root`. '

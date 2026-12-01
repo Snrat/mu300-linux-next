@@ -3,7 +3,8 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 TOP=Path(__file__).resolve().parents[1]
-common=(TOP/'openwrt/luci-app-mu300/htdocs/luci-static/resources/mu300/common.js').read_text(encoding='utf-8')
+REPO = TOP.parents[1]  # repository root: shared sources
+common=(REPO/'openwrt/luci-app-mu300/htdocs/luci-static/resources/mu300/common.js').read_text(encoding='utf-8')
 source=(TOP/'devices/u30pro/overlay/www/luci-static/resources/view/mu300/wifi-relay.js').read_text(encoding='utf-8')
 css=(TOP/'devices/u30pro/overlay/www/luci-static/resources/mu300/wifi-relay.css').read_text(encoding='utf-8')
 out=TOP/'work/wifi-relay-preview';out.mkdir(exist_ok=True)

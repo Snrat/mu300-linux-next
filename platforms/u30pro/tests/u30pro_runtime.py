@@ -6,6 +6,7 @@ import tempfile
 import unittest
 
 TOP = Path(__file__).resolve().parents[1]
+REPO = TOP.parents[1]  # repository root: shared sources
 OVERLAY = TOP/'devices/u30pro/overlay'
 
 
@@ -21,7 +22,7 @@ class Runtime(unittest.TestCase):
                 'allowed':'echo "RADIO $*" >> "$LOG"; exit "${RADIO_ERROR:-0}"'}
             for name,body in scripts.items():
                 p=binpath/name;p.write_text('#!/bin/sh\n'+body+'\n');p.chmod(0o755)
-            action=TOP/'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/action'
+            action=REPO/'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/action'
             (root/'action').write_text(action.read_text());(root/'action').chmod(0o755)
             compat=(OVERLAY/'usr/sbin/u30pro-celld').read_text().replace('/usr/libexec/unisoc-modem/action',str(root/'action'))
             self.assertNotIn('mobile-data',compat)

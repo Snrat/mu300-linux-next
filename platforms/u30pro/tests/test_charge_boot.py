@@ -1,5 +1,7 @@
 """Execute the boot gate with safe command stubs; no disks or devices touched."""
-from helpers import BIN, TOP, ShellTest
+from helpers import BIN, ShellTest
+TOP = Path(__file__).resolve().parents[1]  # this platform directory
+REPO = TOP.parents[1]  # repository root: shared sources
 import hashlib
 import os
 from pathlib import Path
@@ -74,7 +76,7 @@ class ChargeBoot(ShellTest):
             self.assertNotIn('mu300-led boot on\n',calls)
 
     def test_boot_order_and_enablement(self):
-        init=(TOP/'openwrt/overlay/etc/init.d/mu300-charge-mode').read_text()
+        init=(REPO/'openwrt/overlay/etc/init.d/mu300-charge-mode').read_text()
         self.assertIn('START=09',init)
         self.assertIn('mu300-vendor mu300-charge-mode mu300-hw',(TOP/'openwrt/build-rootfs.sh').read_text())
         (self.root/'tmp/.failsafe').touch()

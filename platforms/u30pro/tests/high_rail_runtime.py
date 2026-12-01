@@ -6,7 +6,8 @@ import time
 import unittest
 from pathlib import Path
 
-from helpers import TOP, ucode, ucode_paths
+from helpers import ucode, ucode_paths
+TOP = Path(__file__).resolve().parents[1]  # this platform directory
 from native_dashboard_fixture import Snapshot
 from test_modemd import ModemdUbus, UBUS, wait_for
 

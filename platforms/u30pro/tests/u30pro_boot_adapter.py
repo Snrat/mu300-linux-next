@@ -14,6 +14,7 @@ import unittest
 from unittest import mock
 
 TOP = Path(__file__).resolve().parents[1]
+REPO = TOP.parents[1]  # repository root: shared sources
 
 
 def load(name, path):
@@ -25,7 +26,7 @@ def load(name, path):
 fw=load('u30pro_firmware',TOP/'devices/u30pro/native/tools/firmware.py')
 adapter=load('u30pro_adapter',TOP/'desktop/native_u30pro.py')
 repair=load('u30pro_repair',TOP/'tools/u30pro-boot-repair.py')
-cpio=load('u30pro_repair_cpio',TOP/'boot/build-boot-image.py')
+cpio=load('u30pro_repair_cpio',REPO/'boot/build-boot-image.py')
 
 
 def framed(body, size=1<<20):
@@ -115,7 +116,7 @@ class NativeBoot(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory();self.root=Path(self.temp.name)
         (self.root/'desktop').mkdir()
-        shutil.copyfile(TOP/'installer/runtime/luci-app-unisoc-ota/root/usr/lib/unisoc-ota/boot.py',self.root/'desktop/boot-runtime.py')
+        shutil.copyfile(REPO/'installer/runtime/luci-app-unisoc-ota/root/usr/lib/unisoc-ota/boot.py',self.root/'desktop/boot-runtime.py')
     def tearDown(self):self.temp.cleanup()
 
     @unittest.skipUnless(os.name=='posix','explicit Linux kernel workspace fixture')
@@ -225,7 +226,7 @@ class NativeBoot(unittest.TestCase):
     def test_native_receipt_recovers_atomic_publication_gap_but_rejects_changed_plan(self):
         import sys
         from types import SimpleNamespace
-        sys.path.insert(0,str(TOP/'installer'))
+        sys.path.insert(0,str(REPO/'installer'))
         from backend.native_boot import native_receipt
         android=AndroidFiles(self.root)
         canonical=self.root/'canonical.img';canonical.write_bytes(boot(b'NEW',b'RAM',True))
@@ -241,7 +242,7 @@ class NativeBoot(unittest.TestCase):
     def test_uninstall_restores_android_companions_in_both_directions_and_retries_failed_write(self):
         import sys
         from types import SimpleNamespace
-        sys.path.insert(0,str(TOP/'installer'))
+        sys.path.insert(0,str(REPO/'installer'))
         from backend.native_boot import restore_android_companions
         for slot in ('a','b'):
             directory=self.root/('restore-'+slot);directory.mkdir()

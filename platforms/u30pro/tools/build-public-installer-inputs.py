@@ -10,6 +10,7 @@ import sys
 import tarfile
 
 TOP = Path(__file__).resolve().parents[1]
+REPO = TOP.parents[1]  # repository root: shared sources
 
 
 def main():
@@ -17,9 +18,9 @@ def main():
         raise ValueError('Use tools/build-release.py run')
     build_settings = runpy.run_path(str(TOP/'tools/build-settings.py'))
     _, work, layout = build_settings['settings']()
-    sys.path.insert(0, str(TOP/'installer'))
-    gui = runpy.run_path(str(TOP/'installer/package_gui.py'))
-    mobile = runpy.run_path(str(TOP/'installer/package_android.py'))
+    sys.path.insert(0, str(REPO/'installer'))
+    gui = runpy.run_path(str(REPO/'installer/package_gui.py'))
+    mobile = runpy.run_path(str(REPO/'installer/package_android.py'))
     inputs = Path(layout['installer_artifacts'])
     # Artifacts are named by the installer/ tree they were built from, so a changed
     # installer can never be published under an older name.

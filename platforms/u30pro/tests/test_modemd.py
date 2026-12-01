@@ -20,7 +20,9 @@ import time
 import unittest
 from pathlib import Path
 
-from helpers import TOP, ucode, ucode_paths
+from helpers import ucode, ucode_paths
+# Shared sources are read relative to this file: platform tests import this module too.
+TOP = Path(__file__).resolve().parents[1]
 
 MODEMD = TOP / 'rootfs' / 'overlay' / 'opt' / 'mu300' / 'bin' / 'mu300-modemd'
 CELL = TOP / 'openwrt' / 'luci-app-mu300' / 'root' / 'usr' / 'libexec' / 'unisoc-modem' / 'cell'

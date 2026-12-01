@@ -3,7 +3,8 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 TOP=Path(__file__).resolve().parents[1]
-JS=TOP/'openwrt/luci-app-mu300/htdocs/luci-static/resources'
+REPO = TOP.parents[1]  # repository root: shared sources
+JS=REPO/'openwrt/luci-app-mu300/htdocs/luci-static/resources'
 sources={n:(JS/('mu300/'+n+'.js')).read_text(encoding='utf-8') for n in ('common','buttons')}
 device=(JS/'view/mu300/device.js').read_text(encoding='utf-8')
 style=device.split('<style>',1)[1].split('</style>',1)[0]

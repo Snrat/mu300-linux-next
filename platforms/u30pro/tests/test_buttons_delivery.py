@@ -10,7 +10,8 @@ from unittest.mock import patch as mock_patch
 from helpers import openwrt_test_metadata
 
 TOP=Path(__file__).resolve().parents[1]
-sys.path[:0]=[str(TOP/'installer'),str(TOP/'installer/tests')]
+REPO = TOP.parents[1]  # repository root: shared sources
+sys.path[:0]=[str(REPO/'installer'),str(REPO/'installer/tests')]
 from test_ota import mu_release
 from backend.ota_package import analyze
 from backend.ota_engine import Engine, Patch, main as ota_main
@@ -35,18 +36,18 @@ class Delivery(unittest.TestCase):
                 'usr/libexec/unisoc-modem/data-sim':'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/data-sim',
                 'usr/libexec/unisoc-modem/product-form':'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/product-form',
                 'www/luci-static/resources/view/mu300/sim.js':'openwrt/luci-app-mu300/htdocs/luci-static/resources/view/mu300/sim.js'}.items()},
-              **{'www/luci-static/resources/'+name:(TOP/'openwrt/luci-app-mu300/htdocs/luci-static/resources'/name).read_bytes()
+              **{'www/luci-static/resources/'+name:(REPO/'openwrt/luci-app-mu300/htdocs/luci-static/resources'/name).read_bytes()
                  for name in ('mu300/common.js','view/mu300/traffic.js')},
               'opt/mu300/bin/mu300-physical-sim':(TOP/'rootfs/overlay/opt/mu300/bin/mu300-physical-sim').read_bytes(),
               'usr/share/ucode/mu300/f50pro-feedback.uc':(TOP/'devices/f50pro/overlay/usr/share/ucode/mu300/f50pro-feedback.uc').read_bytes(),
               'usr/sbin/f50pro-leds':(TOP/'devices/f50pro/overlay/usr/sbin/f50pro-leds').read_bytes(),
               'usr/libexec/unisoc-modem/f50pro-sim-key.uc':(TOP/'devices/f50pro/overlay/usr/libexec/unisoc-modem/f50pro-sim-key.uc').read_bytes(),
-              'usr/libexec/unisoc-modem/button-cycle.uc':(TOP/'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/button-cycle.uc').read_bytes(),
-              'usr/share/ucode/mu300/button-cycle.uc':(TOP/'rootfs/overlay/usr/share/ucode/mu300/button-cycle.uc').read_bytes(),
-              'usr/libexec/unisoc-modem/buttons':(TOP/'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/buttons').read_bytes(),
-              'usr/libexec/unisoc-modem/buttons.py':(TOP/'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/buttons.py').read_bytes(),
-              'www/luci-static/resources/mu300/buttons.js':(TOP/'openwrt/luci-app-mu300/htdocs/luci-static/resources/mu300/buttons.js').read_bytes(),
-              'opt/mu300/bin/mu300-sysd':(TOP/'rootfs/overlay/opt/mu300/bin/mu300-sysd').read_bytes()}
+              'usr/libexec/unisoc-modem/button-cycle.uc':(REPO/'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/button-cycle.uc').read_bytes(),
+              'usr/share/ucode/mu300/button-cycle.uc':(REPO/'rootfs/overlay/usr/share/ucode/mu300/button-cycle.uc').read_bytes(),
+              'usr/libexec/unisoc-modem/buttons':(REPO/'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/buttons').read_bytes(),
+              'usr/libexec/unisoc-modem/buttons.py':(REPO/'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/buttons.py').read_bytes(),
+              'www/luci-static/resources/mu300/buttons.js':(REPO/'openwrt/luci-app-mu300/htdocs/luci-static/resources/mu300/buttons.js').read_bytes(),
+              'opt/mu300/bin/mu300-sysd':(REPO/'rootfs/overlay/opt/mu300/bin/mu300-sysd').read_bytes()}
             baseline={'usr/lib/anchor':b'old','etc/config/unisoc_modem':b'factory',
                       'etc/config/u30pro_native_control':b'factory'}
             for name,raw in dict(baseline,**saved).items():

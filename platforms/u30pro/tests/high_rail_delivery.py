@@ -11,10 +11,12 @@ import tarfile
 import tempfile
 import unittest
 
-from helpers import TOP
+import helpers  # noqa: F401  (repository tests/ on sys.path)
+TOP = Path(__file__).resolve().parents[1]  # this platform directory
+REPO = TOP.parents[1]  # repository root: shared sources
 from test_update import Update
 
-sys.path.insert(0,str(TOP/'installer'))
+sys.path.insert(0,str(REPO/'installer'))
 from backend.ota_engine import Engine, Patch
 from backend.ota_package import analyze
 
@@ -91,7 +93,7 @@ class DiffDelivery(unittest.TestCase):
                     with Patch(output) as patch:self.assertEqual(Engine(root).apply(patch)['status'],'complete')
                     for name,data in files[i].items():self.assertEqual((root/name).read_bytes(),data,name)
                     for name,data in USER.items():self.assertEqual((root/name).read_bytes(),data,name)
-                engine=TOP/'installer/runtime/luci-app-unisoc-ota/root/usr/lib/unisoc-ota/engine.py'
+                engine=REPO/'installer/runtime/luci-app-unisoc-ota/root/usr/lib/unisoc-ota/engine.py'
                 p=subprocess.run([sys.executable,str(engine),'rollback','--root',str(root)],capture_output=True,text=True)
                 self.assertEqual(p.returncode,0,p.stdout+p.stderr)
                 for name,data in files[1].items():self.assertEqual((root/name).read_bytes(),data,name)

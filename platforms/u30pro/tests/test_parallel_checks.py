@@ -49,7 +49,7 @@ class ParseChecks(unittest.TestCase):
         # The feeder bandwidth test reads the prepared root, so it stays per product.
         self.assertIn('u30pro_screen_bandwidth.py', ROOT_CHECK)
         self.assertNotIn('u30pro_screen_bandwidth.py', commands)
-        self.assertIn('export top native testdir test_busybox cc', NATIVE)
+        self.assertIn('export top repo native testdir test_busybox cc', NATIVE)
         self.assertRegex(NATIVE, r'set -eu\n')
 
 

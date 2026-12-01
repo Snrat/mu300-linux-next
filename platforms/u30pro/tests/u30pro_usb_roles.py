@@ -4,10 +4,12 @@ from pathlib import Path
 import shlex
 import time
 import unittest
-from helpers import ShellTest, TOP
+from helpers import ShellTest
+TOP = Path(__file__).resolve().parents[1]  # this platform directory
+REPO = TOP.parents[1]  # repository root: shared sources
 
 ROLE = TOP/'devices/u30pro/overlay/usr/sbin/u30pro-usb-role'
-USB = TOP/'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/device-usb'
+USB = REPO/'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/device-usb'
 
 
 class NativeRoles(ShellTest):

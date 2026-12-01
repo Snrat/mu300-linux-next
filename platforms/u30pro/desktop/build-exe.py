@@ -5,4 +5,5 @@ import subprocess
 import sys
 
 TOP=Path(__file__).resolve().parents[1]
-subprocess.run([sys.executable,str(TOP/'installer/build.py'),*sys.argv[1:]],cwd=TOP,check=True)
+REPO = TOP.parents[1]  # repository root: shared sources
+subprocess.run([sys.executable,str(REPO/'installer/build.py'),*sys.argv[1:]],cwd=TOP,check=True)

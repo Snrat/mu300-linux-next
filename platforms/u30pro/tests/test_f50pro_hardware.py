@@ -4,10 +4,12 @@ import re
 import subprocess
 import time
 from pathlib import Path
-from helpers import TOP,ShellTest
+from helpers import ShellTest
+TOP = Path(__file__).resolve().parents[1]  # this platform directory
+REPO = TOP.parents[1]  # repository root: shared sources
 
 KEY=TOP/'devices/f50pro/overlay/opt/mu300/bin/f50pro-key-action'
-SETTINGS=TOP/'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/buttons'
+SETTINGS=REPO/'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/buttons'
 
 class Hardware(ShellTest):
     def setUp(self):

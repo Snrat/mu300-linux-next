@@ -1,12 +1,16 @@
 """Stock board variants, physical-vs-logical slots and broker-only mux changes."""
 import json
 import os
-from helpers import BIN, TOP, ShellTest
+from pathlib import Path
+from helpers import BIN, ShellTest
+# Shared sources are read relative to this file: platform tests import this module too.
+TOP = Path(__file__).resolve().parents[1]
 
 LIB = TOP/'rootfs/overlay/opt/mu300/lib/v50-card.sh'
 CONTROL = BIN/'mu300-v50-sim'
-# U30 Pro/F50 Pro engine (Pro tree); V50 keeps its own owner above.
-ENGINE = BIN/'mu300-physical-sim'
+# U30 Pro/F50 Pro engine (UMS9632 platform directory); V50 keeps its own owner above.
+REPO = TOP.parents[1] if TOP.parent.name == 'platforms' else TOP
+ENGINE = REPO/'platforms/u30pro/rootfs/overlay/opt/mu300/bin/mu300-physical-sim'
 
 
 class CardsFixture(ShellTest):

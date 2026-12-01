@@ -5,7 +5,8 @@ from pathlib import Path
 import subprocess
 import time
 import unittest
-from helpers import TOP, ucode
+from helpers import ucode
+TOP = Path(__file__).resolve().parents[1]  # this platform directory
 from test_u30pro_cards import U30ProCards
 
 ENTRY=TOP/'devices/u30pro/overlay/opt/mu300/bin/u30pro-card-pair'

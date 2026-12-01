@@ -108,7 +108,7 @@ class ReleaseCheckReceipts(unittest.TestCase):
                    'MODEL': {'id': 'f50pro'}}
         with mock.patch.dict(BUILD['test_inputs'].__globals__, tree_of=lambda path: 'tree:'+Path(path).name):
             source, rooted = BUILD['test_inputs'](package)
-        self.assertEqual(source, {'sources': 'tree:'+BUILD['TOP'].name, 'installer': 'tree:installer',
+        self.assertEqual(source, {'sources': 'tree:'+BUILD['REPO'].name, 'installer': 'tree:installer',
                                   'kernel_image': 'digest:Image', 'packages': 'digest:installed'})
         self.assertEqual(rooted, dict(source, product='f50pro', root=BUILD['root_manifest'](root)))
         with mock.patch.dict(BUILD['test_inputs'].__globals__, tree_of=lambda path: None):

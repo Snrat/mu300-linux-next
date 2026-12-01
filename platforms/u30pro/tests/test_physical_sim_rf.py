@@ -1,7 +1,8 @@
 """Physical SIM changes must confirm RF activation, not just an AT OK."""
 import json
+import sys
 import unittest
-from helpers import TOP
+from pathlib import Path
 import test_v50_sim as v50
 
 
@@ -10,7 +11,11 @@ class PhysicalSimRf(unittest.TestCase):
         # V50 runs its own owner; the U30 Pro/F50 Pro engine and its model
         # fixtures exist only where the Pro device libraries are.
         result = [(v50.V50Cards, "v50", 3, "psim_select", 0)]
-        if (TOP/'devices/u30pro').is_dir():
+        top = Path(__file__).resolve().parents[1]
+        pro = (top.parents[1] if top.parent.name == 'platforms' else top)/'platforms/u30pro'
+        if (pro/'devices/u30pro').is_dir():
+            if str(pro/'tests') not in sys.path:
+                sys.path.append(str(pro/'tests'))
             import test_u30pro_cards as u30pro
             import test_f50pro_cards as f50pro
             result += [(u30pro.U30ProCards, "u30pro", 3, "psim_select", 0),

@@ -9,6 +9,7 @@ import time
 import unittest
 
 TOP = Path(__file__).resolve().parents[1]
+REPO = TOP.parents[1]  # repository root: shared sources
 OVERLAY = TOP/'devices/u30pro/overlay'
 IMAGE = os.environ.get('U30PRO_ROOTFS_IMAGE', 'u30pro-rootfs:25.12.6')
 GATE = '/source/devices/u30pro/overlay/usr/libexec/u30pro-charge-mode'
@@ -164,7 +165,7 @@ while :; do sleep 1; done
                 self.assertIn('limits',self.events())
 
     def test_power_supply_hotplug_handles_pro_limits_and_skips_batteryless_models(self):
-        source=(TOP/'openwrt/luci-app-mu300/root/etc/hotplug.d/power_supply/75-mu300-charge').read_text()
+        source=(REPO/'openwrt/luci-app-mu300/root/etc/hotplug.d/power_supply/75-mu300-charge').read_text()
         for name in ('run/mu300/device','etc/mu300/model'):
             source=source.replace('/'+name,str(self.root/name))
         source=source.replace('/run/mu300-charge.json',str(self.root/'run/mu300-charge.json'))

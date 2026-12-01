@@ -8,7 +8,10 @@ import struct
 import tarfile
 import unittest
 
-from helpers import BIN, TOP, ShellTest
+from pathlib import Path
+from helpers import BIN, ShellTest
+TOP = Path(__file__).resolve().parents[1]  # this platform directory
+REPO = TOP.parents[1]  # repository root: shared sources
 
 
 class Update(ShellTest):
@@ -286,7 +289,7 @@ class Update(ShellTest):
                 (d / 'devices').unlink(missing_ok=True)
 
     def test_v50_is_advertised_only_for_an_aw9523b_kernel(self):
-        source=(TOP/'upstream/make-bundle.sh').read_text()
+        source=(REPO/'upstream/make-bundle.sh').read_text()
         start=source.index("devices='f50 u30air'")
         end=source.index('\ntar -C "$W/b"',start)
         code=source[start:end]

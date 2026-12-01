@@ -14,6 +14,7 @@ import struct
 import sys
 
 TOP = Path(__file__).resolve().parents[1]
+REPO = TOP.parents[1]  # repository root: shared sources
 
 
 def load(name, path):
@@ -38,8 +39,8 @@ def build(transaction, output, package=None):
     if not adapter_enabled(package):
         raise ValueError('Select the original U30 Pro package directory')
     fw = load('repair_firmware', TOP/'devices/u30pro/native/tools/firmware.py')
-    ota = load('repair_ramdisk', TOP/'installer/runtime/luci-app-unisoc-ota/root/usr/lib/unisoc-ota/boot.py')
-    cpio = load('repair_cpio', TOP/'boot/build-boot-image.py')
+    ota = load('repair_ramdisk', REPO/'installer/runtime/luci-app-unisoc-ota/root/usr/lib/unisoc-ota/boot.py')
+    cpio = load('repair_cpio', REPO/'boot/build-boot-image.py')
     adapter = load('repair_adapter', TOP/'desktop/native_u30pro.py')
     templates = {}
     for name in ('boot', 'vendor_boot', 'init_boot'):

@@ -3,7 +3,10 @@ import io
 import shutil
 import tarfile
 import unittest
-from helpers import TOP
+from pathlib import Path
+import helpers  # noqa: F401  (repository tests/ on sys.path)
+TOP = Path(__file__).resolve().parents[1]  # this platform directory
+REPO = TOP.parents[1]  # repository root: shared sources
 from test_update import Update
 
 class ButtonUpdate(Update):
@@ -18,16 +21,16 @@ class ButtonUpdate(Update):
                 'usr/libexec/unisoc-modem/data-sim':'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/data-sim',
                 'usr/libexec/unisoc-modem/product-form':'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/product-form',
                 'www/luci-static/resources/view/mu300/sim.js':'openwrt/luci-app-mu300/htdocs/luci-static/resources/view/mu300/sim.js'}.items()},
-            **{'www/luci-static/resources/'+name:TOP/'openwrt/luci-app-mu300/htdocs/luci-static/resources'/name
+            **{'www/luci-static/resources/'+name:REPO/'openwrt/luci-app-mu300/htdocs/luci-static/resources'/name
                for name in ('mu300/common.js','view/mu300/traffic.js')},
             'opt/mu300/bin/mu300-physical-sim':TOP/'rootfs/overlay/opt/mu300/bin/mu300-physical-sim',
             'usr/share/ucode/mu300/f50pro-feedback.uc':TOP/'devices/f50pro/overlay/usr/share/ucode/mu300/f50pro-feedback.uc',
             'usr/sbin/f50pro-leds':TOP/'devices/f50pro/overlay/usr/sbin/f50pro-leds',
             'usr/libexec/unisoc-modem/f50pro-sim-key.uc':TOP/'devices/f50pro/overlay/usr/libexec/unisoc-modem/f50pro-sim-key.uc',
-            'usr/share/ucode/mu300/button-cycle.uc':TOP/'rootfs/overlay/usr/share/ucode/mu300/button-cycle.uc',
-            'usr/libexec/unisoc-modem/button-cycle.uc':TOP/'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/button-cycle.uc',
-            'usr/libexec/unisoc-modem/buttons.py':TOP/'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/buttons.py',
-            'www/luci-static/resources/mu300/buttons.js':TOP/'openwrt/luci-app-mu300/htdocs/luci-static/resources/mu300/buttons.js'}
+            'usr/share/ucode/mu300/button-cycle.uc':REPO/'rootfs/overlay/usr/share/ucode/mu300/button-cycle.uc',
+            'usr/libexec/unisoc-modem/button-cycle.uc':REPO/'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/button-cycle.uc',
+            'usr/libexec/unisoc-modem/buttons.py':REPO/'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/buttons.py',
+            'www/luci-static/resources/mu300/buttons.js':REPO/'openwrt/luci-app-mu300/htdocs/luci-static/resources/mu300/buttons.js'}
         for shell in self.each_shell():
             old,_=self.vendor_update_fixture()
             user={'etc/config/unisoc_modem':b"config modem 'main'\n option f50pro_button_cycle 'list'\n option f50pro_route0 '3'\n option f50pro_route1 '4'\n option u30pro_route0 '3'\n option u30pro_route1 '2'\n option f50pro_button_double 'custom'\n option f50pro_button_double_command 'logger mine'\n",

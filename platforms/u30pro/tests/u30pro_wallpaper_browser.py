@@ -5,7 +5,8 @@ import base64
 import re
 
 TOP=Path(__file__).resolve().parents[1]
-common=(TOP/'openwrt/luci-app-mu300/htdocs/luci-static/resources/mu300/common.js').read_text(encoding='utf8')
+REPO = TOP.parents[1]  # repository root: shared sources
+common=(REPO/'openwrt/luci-app-mu300/htdocs/luci-static/resources/mu300/common.js').read_text(encoding='utf8')
 source=(TOP/'devices/u30pro/native/ui/native-control/overlay/www/luci-static/resources/view/system/u30pro-wallpaper.js').read_text(encoding='utf8')
 with sync_playwright() as p:
     chrome=Path('C:/Program Files/Google/Chrome/Application/chrome.exe')

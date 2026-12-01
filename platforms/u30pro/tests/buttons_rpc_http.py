@@ -7,6 +7,7 @@ import tempfile
 import time
 
 TOP = Path(__file__).resolve().parents[1]
+REPO = TOP.parents[1]  # repository root: shared sources
 REL = 'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/'
 FIELDS = ('long', 'long_command', 'double', 'double_command', 'power_double', 'power_double_command')
 
@@ -32,13 +33,13 @@ def main():
         for name in ('buttons', 'buttons.py'):
             p = fixture/'helpers'/name
             p.write_bytes((TOP/REL/name).read_bytes().replace(b'\r\n', b'\n')); p.chmod(0o755)
-        (fixture/'sms-pool.sh').write_bytes((TOP/'rootfs/overlay/opt/mu300/lib/sms-pool.sh').read_bytes())
+        (fixture/'sms-pool.sh').write_bytes((REPO/'rootfs/overlay/opt/mu300/lib/sms-pool.sh').read_bytes())
         fixed = (fixture/'helpers/buttons.py').read_bytes()
         if args.legacy_ref:
             legacy = command('git', '-c', 'safe.directory='+str(TOP), '-C', str(TOP), 'show', args.legacy_ref+':'+REL+'buttons.py')
             (fixture/'helpers/buttons.py').write_text(legacy)
         rpc = fixture/'mu300dash'
-        rpc.write_bytes((TOP/'openwrt/luci-app-mu300/root/usr/libexec/rpcd/mu300dash').read_bytes().replace(b'\r\n', b'\n'))
+        rpc.write_bytes((REPO/'openwrt/luci-app-mu300/root/usr/libexec/rpcd/mu300dash').read_bytes().replace(b'\r\n', b'\n'))
         rpc.chmod(0o755)
         device = fixture/'bin/mu300-device'
         device.write_text('#!/bin/sh\ncat /fixture/device/etc/mu300/model\n'); device.chmod(0o755)

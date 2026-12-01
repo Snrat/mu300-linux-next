@@ -16,6 +16,7 @@ import struct
 import tarfile
 
 TOP=Path(__file__).resolve().parents[1]
+REPO = TOP.parents[1]  # repository root: shared sources
 
 
 def main():
@@ -50,7 +51,7 @@ def main():
     with tarfile.open(root_tar,'w:gz',compresslevel=3,dereference=False) as tar:
         for path in sorted(root.iterdir()):tar.add(path,arcname=path.name)
     report=package['verified_kernel']()
-    release=runpy.run_path(str(TOP/'tools/release-identity.py'))['identify'](TOP,'f50pro',report['version'])
+    release=runpy.run_path(str(REPO/'tools/release-identity.py'))['identify'](TOP,'f50pro',report['version'])
     release['trial']='RAM-only; NV writeback off; Android next boot; 600 second timeout'
     files={}
     def add(name,data,mode=0o644):files[name]=(data,stat.S_IFREG|mode)
@@ -72,7 +73,7 @@ def main():
             'etc/trial-psim':(a.psim+'\n').encode(),
             'etc/trial-release.json':(json.dumps(release)+'\n').encode(),
             'trial-root.tar.gz':root_tar.read_bytes()}.items():add(name,data)
-    builder=runpy.run_path(str(TOP/'boot/build-boot-image.py'))
+    builder=runpy.run_path(str(REPO/'boot/build-boot-image.py'))
     ram=builder['lz4_legacy'](builder['cpio_archive']({'dev','proc','sys','run','tmp','newroot'},files))
     kernel=(package['KERNEL']/'arch/arm64/boot/Image').read_bytes()
     templates={name:(a.templates/(name+'_'+a.android_slot+'.img')).read_bytes()
@@ -84,7 +85,7 @@ def main():
     if len(payload)>48<<20:raise ValueError('RAM trial exceeds the boot diagnostic boundary')
     fw=runpy.run_path(str(package['NATIVE']/'tools/firmware.py'))
     canonical=fw['retain_avb_container'](templates['boot'],payload)
-    codec=runpy.run_path(str(TOP/'installer/runtime/luci-app-unisoc-ota/root/usr/lib/unisoc-ota/boot.py'))
+    codec=runpy.run_path(str(REPO/'installer/runtime/luci-app-unisoc-ota/root/usr/lib/unisoc-ota/boot.py'))
     output=codec['native_images'](canonical,templates)
     (a.out/'canonical.img').write_bytes(canonical)
     (a.out/'linux-bc.bin').write_bytes(trial)

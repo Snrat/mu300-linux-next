@@ -18,7 +18,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from helpers import BIN, TOP, ShellTest
+from helpers import BIN, ShellTest
+TOP = Path(__file__).resolve().parents[1]  # this platform directory
 
 LIB = TOP / 'rootfs' / 'overlay' / 'opt' / 'mu300' / 'lib' / 'wifi-channels.sh'
 PATCH = TOP / 'openwrt' / 'patches' / 'wifi-scripts-no-dfs.patch'

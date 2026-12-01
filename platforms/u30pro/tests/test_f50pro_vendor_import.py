@@ -7,7 +7,9 @@ import subprocess
 import tempfile
 import unittest
 
-from helpers import TOP, shells
+from helpers import shells
+TOP = Path(__file__).resolve().parents[1]  # this platform directory
+REPO = TOP.parents[1]  # repository root: shared sources
 
 
 class StockCardImport(unittest.TestCase):
@@ -41,7 +43,7 @@ class StockCardImport(unittest.TestCase):
         self.stub('uci', 'exit 1\n')
         # The Android settings tool receives: get system <key>.
         self.stub('settings', 'case "$3" in zte_webserver_sim_slot_id) echo "${STOCK_CARD:-4}";; car_mode_dual_sim_switch) echo 0;; esac\n')
-        source = (TOP/'tools/mu300-vendor-from-device.sh').read_text()
+        source = (REPO/'tools/mu300-vendor-from-device.sh').read_text()
         source = re.sub(r'(?<![\w/])/(vendor|odm|sys)/',
                         lambda m: str(self.android)+'/'+m.group(1)+'/', source)
         self.script = self.base/'vendor-import.sh'

@@ -8,6 +8,7 @@ import time
 import unittest
 
 TOP = Path(__file__).resolve().parents[1]
+REPO = TOP.parents[1]  # repository root: shared sources
 NATIVE = TOP/'devices/u30pro/native'
 LIB = NATIVE/'ui/native-control/overlay/usr/share/u30pro/battery-log.uc'
 
@@ -110,7 +111,7 @@ class BatteryHistory(unittest.TestCase):
         self.assertIn('passed',result.stdout)
 
     def test_luci_reads_the_menu_with_its_actual_stream_parser(self):
-        menu=TOP/'openwrt/luci-app-mu300/root/usr/share/luci/menu.d/luci-app-mu300.json'
+        menu=REPO/'openwrt/luci-app-mu300/root/usr/share/luci/menu.d/luci-app-mu300.json'
         script='import { open } from "fs"; let m=json(open("/menu.json","r")); printf("%J",m["admin/modem/battery-u30pro"]);'
         result=subprocess.run(['docker','run','--rm','--platform','linux/arm64','-v',str(menu)+':/menu.json:ro',
             '--entrypoint','/usr/bin/ucode',os.environ.get('U30PRO_ROOTFS_IMAGE','u30pro-rootfs:25.12.5'),'-e',script],capture_output=True,text=True,timeout=30)

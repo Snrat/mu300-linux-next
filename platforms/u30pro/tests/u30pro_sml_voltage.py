@@ -2,6 +2,7 @@
 import hashlib,json,os,struct,subprocess,tempfile,unittest
 from pathlib import Path
 TOP=Path(__file__).resolve().parents[1]
+REPO = TOP.parents[1]  # repository root: shared sources
 IMAGE=Path(os.environ.get('U30PRO_SML_FIXTURE',TOP/'work/u30pro-runtime/stock-sml-b.bin'))
 
 @unittest.skipUnless(IMAGE.is_file(),'requires the device SML capture, not a similar model firmware')
@@ -10,7 +11,7 @@ class NativeABI(unittest.TestCase):
     def setUpClass(cls):
         cls.temp=tempfile.TemporaryDirectory();cls.root=Path(cls.temp.name)
         cls.checker=cls.root/'check';cls.original=IMAGE.read_bytes()
-        subprocess.run(['cc','-std=c11','-O2','-Wall','-Wextra','-Werror',str(TOP/'tools/sml-voltage/sml-voltage-check.c'),'-o',str(cls.checker)],check=True)
+        subprocess.run(['cc','-std=c11','-O2','-Wall','-Wextra','-Werror',str(REPO/'tools/sml-voltage/sml-voltage-check.c'),'-o',str(cls.checker)],check=True)
         cls.report=json.loads(cls.run_image(cls.original).stdout)
     @classmethod
     def tearDownClass(cls):cls.temp.cleanup()

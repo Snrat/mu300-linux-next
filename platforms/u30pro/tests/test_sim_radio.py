@@ -3,9 +3,11 @@ import json
 import re
 import fcntl
 import os
-from helpers import ShellTest, TOP
+from helpers import ShellTest
+TOP = Path(__file__).resolve().parents[1]  # this platform directory
+REPO = TOP.parents[1]  # repository root: shared sources
 
-SCRIPT=TOP/'rootfs/overlay/opt/mu300/bin/mu300-sim-radio'
+SCRIPT=REPO/'rootfs/overlay/opt/mu300/bin/mu300-sim-radio'
 
 
 class SimRadio(ShellTest):
@@ -163,7 +165,7 @@ esac''')
             (self.tmp/'pin-delay').unlink(missing_ok=True)
             (self.tmp/'at').unlink(missing_ok=True)
             result=self.call(shell,'apply','0','1',SIM_POWERED='1',PIN_FIRST_BUSY='1',
-                DUAL_CONTROLLER=TOP/'rootfs/overlay/opt/mu300/bin/mu300-dual-radio',
+                DUAL_CONTROLLER=REPO/'rootfs/overlay/opt/mu300/bin/mu300-dual-radio',
                 MU300_DUAL_RUN=root,MU300_DUAL_AT_CLIENT=self.stubs/'mu300-at')
             self.assertEqual(result.returncode,0,result.stderr)
             self.assertEqual(json.loads((self.tmp/'state').read_text()),[1,1])
@@ -213,7 +215,7 @@ esac''')
                 self.assertEqual((self.tmp/'sim-radio-policy').read_text(),f'1 {enabled}\n')
 
     def test_single_sim_radio_jobs_do_not_require_dual_sim_switch_adapter(self):
-        source=(TOP/'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/data-sim').read_text()
+        source=(REPO/'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/data-sim').read_text()
         function=re.search(r'validate_apply\(\) \{.*?^\}',source,re.M|re.S)[0]
         function=function.replace('/opt/mu300/bin/mu300-sim-radio',str(self.stubs/'mobile-data'))
         self.stub('uci','echo "${SIM_SLOTS:-1}"')
@@ -225,7 +227,7 @@ esac''')
                     self.assertEqual(result.returncode==0,slot=='0' or slots=='2')
 
     def test_u30pro_web_dsds_job_reaches_the_shared_controller(self):
-        source=(TOP/'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/data-sim').read_text()
+        source=(REPO/'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/data-sim').read_text()
         function=re.search(r'validate_apply\(\) \{.*?^\}',source,re.M|re.S)[0]
         for shell in self.each_shell():
             for model in ('u30pro','u30air','f50','v50'):

@@ -13,6 +13,7 @@ import subprocess
 from unittest import mock
 
 TOP = Path(__file__).resolve().parents[1]
+REPO = TOP.parents[1]  # repository root: shared sources
 spec = importlib.util.spec_from_file_location('public_bootstrap', TOP/'tools/u30pro-bootstrap.py')
 bootstrap = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(bootstrap)
@@ -42,11 +43,11 @@ class PublicInputs(unittest.TestCase):
             original=runpy.run_path
 
             def load(path,*args,**kwargs):
-                if Path(path)==TOP/'openwrt/lpac-state.py':
+                if Path(path)==REPO/'openwrt/lpac-state.py':
                     return {'inspect':inspect}
                 if Path(path)==TOP/'openwrt/wifi-sae-state.py':
                     return {'inspect':mock.Mock()}
-                if Path(path)==TOP/'tools/ble-decoder/build.py':
+                if Path(path)==REPO/'tools/ble-decoder/build.py':
                     return {'check':mock.Mock()}
                 return original(path,*args,**kwargs)
 

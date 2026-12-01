@@ -5,7 +5,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-from helpers import TOP, ucode
+from helpers import ucode
+TOP = Path(__file__).resolve().parents[1]  # this platform directory
 
 NATIVE=TOP/'devices/u30pro/native/tools'
 

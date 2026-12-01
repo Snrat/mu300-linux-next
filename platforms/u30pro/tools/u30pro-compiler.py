@@ -7,6 +7,7 @@ import shutil
 import subprocess
 
 TOP = Path(__file__).resolve().parents[1]
+REPO = TOP.parents[1]  # repository root: shared sources
 
 
 def prefix(layout):
@@ -27,9 +28,9 @@ def execute(argv, layout, work, env=None):
     extra = {'STAGING_DIR': str(Path(prefix(layout)).parent.parent.parent), **(env or {})}
     if compiler['kind'] == 'docker-volume':
         def mapped(value):
-            return str(value).replace(str(TOP), '/repo').replace(str(work), '/workspace')
+            return str(value).replace(str(REPO), '/repo').replace(str(work), '/workspace')
         command = ['docker', 'run', '--rm', '-v', compiler['volume']+':/build:ro',
-                   '-v', str(TOP)+':/repo:ro', '-v', str(work)+':/workspace',
+                   '-v', str(REPO)+':/repo:ro', '-v', str(work)+':/workspace',
                    '--entrypoint', '/usr/bin/env', compiler['image']]
         command += [k+'='+mapped(v) for k, v in extra.items()]
         command += [mapped(v) for v in argv]
@@ -73,9 +74,9 @@ def static_tools(layout, work, jobs):
         receipt.write_text(json.dumps({'inputs': identity, 'sha256': sha(busybox)}, indent=2)+'\n')
     target = Path(layout['at_transport'])
     target.parent.mkdir(parents=True, exist_ok=True)
-    source = TOP/'tools/atd-io/mu300-atd-io.c'
+    source = REPO/'tools/atd-io/mu300-atd-io.c'
     import runpy
-    artifact = runpy.run_path(str(TOP/'tools/atd-io/artifact.py'))
+    artifact = runpy.run_path(str(REPO/'tools/atd-io/artifact.py'))
     # A source/binary receipt selects reuse; a mismatched receipt requires a
     # normal source build, never editing the recorded source fingerprint.
     expected = target.with_name(target.name+'.build.json')

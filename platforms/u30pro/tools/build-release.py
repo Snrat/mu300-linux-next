@@ -19,28 +19,29 @@ import tempfile
 import time
 
 TOP = Path(__file__).resolve().parents[1]
+REPO = TOP.parents[1]  # repository root: shared sources
 sys.dont_write_bytecode = True
 
 
 def verify_archive(path, require_diff=False, require_android=False, *, windows_only=False, portable=False):
     with zipfile.ZipFile(path) as archive:
         if require_android:
-            runpy.run_path(str(TOP/'installer/package_android.py'))['verify_archive'](archive)
+            runpy.run_path(str(REPO/'installer/package_android.py'))['verify_archive'](archive)
         names = archive.namelist()
         if len(names) != len(set(names)) or archive.testzip():
             raise ValueError('ZIP duplicate entries or CRC failure: ' + str(path))
         if windows_only:
-            runpy.run_path(str(TOP/'installer/package_gui.py'))['verify_windows_members'](names)
+            runpy.run_path(str(REPO/'installer/package_gui.py'))['verify_windows_members'](names)
         if portable and not {'OpenWrt-Installer.py', 'desktop/installer.py', 'desktop/release.json'}.issubset(names):
             raise ValueError('Portable installer sources are missing')
         manifest = json.loads(archive.read('desktop/manifest.json'))
         shared_root = manifest['magisk_layout']['mu300-openwrt.tar.gz']
-        boot_spec = runpy.run_path(str(TOP/'installer/backend/boot_payload.py'))
+        boot_spec = runpy.run_path(str(REPO/'installer/backend/boot_payload.py'))
         shared_boot = boot_spec['boot_member'](manifest)
         if manifest.get('format') == 3:
             if any(n.endswith('boot-linux.img') for n in names):
                 raise ValueError('Generic release contains a pre-bound Android boot image')
-            codec = runpy.run_path(str(TOP/'installer/runtime/luci-app-unisoc-ota/root/usr/lib/unisoc-ota/boot.py'))
+            codec = runpy.run_path(str(REPO/'installer/runtime/luci-app-unisoc-ota/root/usr/lib/unisoc-ota/boot.py'))
             if archive.getinfo(shared_boot).file_size >= 48 << 20:
                 raise ValueError('Generic boot payload is oversized')
             codec['generic_parts'](archive.read(shared_boot))

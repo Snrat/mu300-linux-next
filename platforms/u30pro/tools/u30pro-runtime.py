@@ -9,6 +9,7 @@ import sys
 import runpy
 
 TOP = Path(__file__).resolve().parents[1]
+REPO = TOP.parents[1]  # repository root: shared sources
 NATIVE = TOP / 'devices/u30pro/native'
 _, WORKSPACE, LAYOUT = runpy.run_path(str(TOP/'tools/build-settings.py'))['settings']()
 OUT = WORKSPACE / 'artifacts/u30pro-runtime'
@@ -30,8 +31,8 @@ SOURCES = {
     'mu300-keys': [],
 }
 SHARED_SOURCES = {
-    'sml-voltage-check': TOP/'tools/sml-voltage/sml-voltage-check.c',
-    'mu300-keys': TOP/'tools/keys/mu300-keys.c',
+    'sml-voltage-check': REPO/'tools/sml-voltage/sml-voltage-check.c',
+    'mu300-keys': REPO/'tools/keys/mu300-keys.c',
 }
 
 

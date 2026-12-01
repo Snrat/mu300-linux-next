@@ -7,7 +7,8 @@ import subprocess
 import tempfile
 import unittest
 
-from helpers import ShellTest, TOP
+from helpers import ShellTest
+TOP = Path(__file__).resolve().parents[1]  # this platform directory
 
 
 def attr(tag, value):

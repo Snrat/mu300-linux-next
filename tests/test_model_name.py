@@ -10,7 +10,10 @@ import shutil
 import subprocess
 import unittest
 
-from helpers import BIN, TOP, ShellTest
+from pathlib import Path
+from helpers import BIN, ShellTest
+# Shared sources are read relative to this file: platform tests import this module too.
+TOP = Path(__file__).resolve().parents[1]
 
 LIB = BIN.parent / 'lib' / 'model-name.sh'
 FIRST_BOOT = TOP / 'openwrt' / 'overlay' / 'etc' / 'uci-defaults' / '90-mu300'

@@ -2,7 +2,8 @@
 from contextlib import chdir
 import json
 from pathlib import Path
-from helpers import TOP
+import helpers  # noqa: F401  (repository tests/ on sys.path)
+TOP = Path(__file__).resolve().parents[1]  # this platform directory
 import test_v50_sim as fixtures
 
 LIB=TOP/'devices/f50pro/overlay/opt/mu300/lib/f50pro-card.sh'

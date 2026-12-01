@@ -11,7 +11,8 @@ import tempfile
 import unittest
 
 TOP=Path(__file__).resolve().parents[1]
-sys.path[:0]=[str(TOP/'installer'),str(TOP/'installer/tests')]
+REPO = TOP.parents[1]  # repository root: shared sources
+sys.path[:0]=[str(REPO/'installer'),str(REPO/'installer/tests')]
 from test_u30pro_boot import image,boot
 from backend.uninstall_boot import build,archives,entries
 
@@ -33,7 +34,7 @@ class MaintenanceStorage(unittest.TestCase):
 
     def test_complete_maintenance_init_sources_its_libraries_and_reaches_worker(self):
         _,_,layout=runpy.run_path(str(TOP/'tools/build-settings.py'))['settings']()
-        common=(TOP/'rootfs/overlay/opt/mu300/lib/storage.sh').read_bytes().replace(b'\r\n',b'\n')
+        common=(REPO/'rootfs/overlay/opt/mu300/lib/storage.sh').read_bytes().replace(b'\r\n',b'\n')
         canonical=image(b'UNCHANGED KERNEL',boot.overlay({
             'init':((TOP/'devices/u30pro/init').read_bytes().replace(b'\r\n',b'\n'),stat.S_IFREG|0o755),
             'etc/mu300-storage.sh':(common,stat.S_IFREG|0o644),

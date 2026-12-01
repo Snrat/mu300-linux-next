@@ -9,7 +9,8 @@ import unittest
 import zipfile
 
 TOP = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(TOP/'installer'), str(TOP/'installer/tests')]
+REPO = TOP.parents[1]  # repository root: shared sources
+sys.path[:0] = [str(REPO/'installer'), str(REPO/'installer/tests')]
 from test_ota import mu_release
 from backend.ota_package import analyze
 from backend.ota_engine import Engine, Patch

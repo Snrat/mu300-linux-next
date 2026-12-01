@@ -10,6 +10,8 @@ import unittest
 from unittest.mock import patch
 
 TOP = Path(__file__).resolve().parents[1]
+# The UMS9632 model libraries live in its platform directory (platforms/u30pro).
+PRO = (TOP.parents[1] if TOP.parent.name == 'platforms' else TOP)/'platforms/u30pro'
 SOURCE = TOP/'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/product-form'
 
 
@@ -53,8 +55,8 @@ elif args[0]=='batch':
         pidof.write_text('#!/bin/sh\n[ "${PRODUCT_FORM_TEST_LIVE:-0}" = 1 ]\n')
         pidof.chmod(0o755)
         libs = {
-            'MU300_U30PRO_CARD_LIB': TOP/'devices/u30pro/overlay/opt/mu300/lib/u30pro-card.sh',
-            'MU300_F50PRO_CARD_LIB': TOP/'devices/f50pro/overlay/opt/mu300/lib/f50pro-card.sh',
+            'MU300_U30PRO_CARD_LIB': PRO/'devices/u30pro/overlay/opt/mu300/lib/u30pro-card.sh',
+            'MU300_F50PRO_CARD_LIB': PRO/'devices/f50pro/overlay/opt/mu300/lib/f50pro-card.sh',
             'MU300_V50_CARD_LIB': TOP/'rootfs/overlay/opt/mu300/lib/v50-card.sh'}
         env = dict(PATH=str(self.root)+':'+os.environ['PATH'], MU300_SYSROOT=str(self.root),
                    MU300_U30PRO_RUN=str(self.run), MU300_V50_RUN=str(self.run),
@@ -101,7 +103,7 @@ elif args[0]=='batch':
             with self.assertRaisesRegex(self.mod.Error,'product_form_unsupported'):
                 self.get()
 
-    @unittest.skipUnless((TOP/'devices/f50pro').is_dir(), 'Pro model libraries are in the Pro repository')
+    @unittest.skipUnless((PRO/'devices/f50pro').is_dir(), 'Pro model libraries are in the Pro repository')
     def test_pro_catalogs_do_not_share_board_number_meanings(self):
         self.product('u30pro',4);u=self.get()
         self.product('f50pro',4);f=self.get()
@@ -109,7 +111,7 @@ elif args[0]=='batch':
         self.assertEqual(f['options'][4]['cards'],[0,1,3,4])
         self.assertNotIn('1000',[o['value'] for o in f['options']])
 
-    @unittest.skipUnless((TOP/'devices/f50pro').is_dir(), 'Pro model libraries are in the Pro repository')
+    @unittest.skipUnless((PRO/'devices/f50pro').is_dir(), 'Pro model libraries are in the Pro repository')
     def test_f50pro_board_six_auto_and_existing_manual_override(self):
         self.product('f50pro',6)
         form=self.get()
@@ -206,7 +208,7 @@ elif args[0]=='batch':
             for key in ('v50_card','v50_route0','v50_route1'):self.assertNotIn(key,values)
             self.assertEqual(values['data_sim'],'1')
 
-    @unittest.skipUnless((TOP/'devices/u30pro').is_dir(), 'Pro model libraries are in the Pro repository')
+    @unittest.skipUnless((PRO/'devices/u30pro').is_dir(), 'Pro model libraries are in the Pro repository')
     def test_u30pro_incompatible_pair_is_pruned_before_boot_but_valid_pair_survives(self):
         self.product('u30pro',0)
         self.config(u30pro_card='3',u30pro_route0='3',u30pro_route1='2',data_sim='1')
@@ -235,7 +237,7 @@ elif args[0]=='batch':
         self.assertEqual(self.get()['active_mode'],'auto')
         self.assertEqual(self.values(),{})
 
-    @unittest.skipUnless((TOP/'devices/f50pro').is_dir(), 'Pro-specific boot migrations')
+    @unittest.skipUnless((PRO/'devices/f50pro').is_dir(), 'Pro-specific boot migrations')
     def test_f50_incompatible_pair_is_removed_together_before_boot(self):
         self.product('f50pro',4)
         self.config(f50pro_card='4',f50pro_route0='3',f50pro_route1='4',data_sim='1',sms_pool='/etc/sms')
@@ -245,7 +247,7 @@ elif args[0]=='batch':
         for key in ('f50pro_card','f50pro_route0','f50pro_route1'):self.assertNotIn(key,state)
         self.assertEqual(state['data_sim'],'1');self.assertEqual(state['sms_pool'],'/etc/sms')
 
-    @unittest.skipUnless((TOP/'devices/f50pro').is_dir(), 'Pro-specific boot migrations')
+    @unittest.skipUnless((PRO/'devices/f50pro').is_dir(), 'Pro-specific boot migrations')
     def test_f50_valid_pair_and_u30_single_slot_data_migration(self):
         self.product('f50pro',4)
         self.config(f50pro_card='4',f50pro_route0='3',f50pro_route1='4')
@@ -261,7 +263,7 @@ elif args[0]=='batch':
         self.assertNotIn('u30pro_card',self.values())
 
     def test_boot_precedes_preinit_and_cp_in_the_pro_service(self):
-        service=TOP/'devices/u30pro/overlay/etc/init.d/mu300-vendor'
+        service=PRO/'devices/u30pro/overlay/etc/init.d/mu300-vendor'
         if not service.exists():self.skipTest('Pro service is in the Pro repository')
         text=service.read_text()
         self.assertLess(text.index('product-form boot'),text.index('/usr/sbin/u30pro-sim-preinit'))

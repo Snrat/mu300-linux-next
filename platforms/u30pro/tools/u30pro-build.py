@@ -15,6 +15,7 @@ import sys
 import runpy
 
 TOP = Path(__file__).resolve().parents[1]
+REPO = TOP.parents[1]  # repository root: shared sources
 PROFILE = TOP / 'devices/u30pro'
 NATIVE = PROFILE / 'native'
 KERNEL = json.loads((TOP/'tools/public-inputs.lock.json').read_text())['kernel']
@@ -110,7 +111,7 @@ def installer_paths(paths):
     if os.environ.get('OPENWRT_GUI_OPTIONAL') == '1':
         return {}
     selected = {'windows': 'OPENWRT_GUI_ARTIFACT'}
-    if not runpy.run_path(str(TOP/'installer/package_gui.py'))['windows_only']():
+    if not runpy.run_path(str(REPO/'installer/package_gui.py'))['windows_only']():
         selected.update({'macos-arm64': 'OPENWRT_GUI_MACOS_ARTIFACT',
                          'android': 'OPENWRT_GUI_ANDROID_ARTIFACT'})
     return {name: Path(os.environ.get(variable, str(Path(paths['installer_artifacts'])/name)))
@@ -130,9 +131,9 @@ def check_inputs(paths):
     missing = [str(path) for path in required if not path.exists()]
     if missing:
         raise ValueError('Missing registered inputs (nothing downloaded/copied):\n' + '\n'.join(missing))
-    runpy.run_path(str(TOP/'openwrt/lpac-state.py'))['inspect'](paths['lpac_apks'])
+    runpy.run_path(str(REPO/'openwrt/lpac-state.py'))['inspect'](paths['lpac_apks'])
     runpy.run_path(str(TOP/'openwrt/wifi-sae-state.py'))['inspect'](paths['wifi_apks'])
-    runpy.run_path(str(TOP/'tools/ble-decoder/build.py'))['check'](paths['bluetooth_decoder'])
+    runpy.run_path(str(REPO/'tools/ble-decoder/build.py'))['check'](paths['bluetooth_decoder'])
     check_kernel_source(paths['kernel_source'])
     # Presence checks here are not an artifact-reuse receipt: changed kernel
     # sources still require Image plus complete matching modules to be rebuilt.

@@ -3,9 +3,12 @@ import copy
 import json
 import subprocess
 import unittest
-from helpers import TOP, ucode, ucode_paths
+from pathlib import Path
+from helpers import ucode, ucode_paths
+TOP = Path(__file__).resolve().parents[1]  # this platform directory
+REPO = TOP.parents[1]  # repository root: shared sources
 
-CLI=TOP/'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/button-cycle.uc'
+CLI=REPO/'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/button-cycle.uc'
 
 @unittest.skipUnless(ucode(),'requires target ucode')
 class Cycle(unittest.TestCase):

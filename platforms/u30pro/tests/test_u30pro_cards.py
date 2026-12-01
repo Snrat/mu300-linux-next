@@ -2,7 +2,8 @@
 from contextlib import chdir
 import json
 from pathlib import Path
-from helpers import TOP, ShellTest
+from helpers import ShellTest
+TOP = Path(__file__).resolve().parents[1]  # this platform directory
 import test_v50_sim as fixtures
 
 LIB = TOP/'devices/u30pro/overlay/opt/mu300/lib/u30pro-card.sh'

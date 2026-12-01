@@ -3,8 +3,9 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 import re
 TOP=Path(__file__).resolve().parents[1]
-common=(TOP/'openwrt/luci-app-mu300/htdocs/luci-static/resources/mu300/common.js').read_text(encoding='utf8')
-source=(TOP/'openwrt/luci-app-mu300/htdocs/luci-static/resources/view/mu300/cpu.js').read_text(encoding='utf8')
+REPO = TOP.parents[1]  # repository root: shared sources
+common=(REPO/'openwrt/luci-app-mu300/htdocs/luci-static/resources/mu300/common.js').read_text(encoding='utf8')
+source=(REPO/'openwrt/luci-app-mu300/htdocs/luci-static/resources/view/mu300/cpu.js').read_text(encoding='utf8')
 with sync_playwright() as p:
     chrome=Path('C:/Program Files/Google/Chrome/Application/chrome.exe')
     browser=p.chromium.launch(headless=True,**({'executable_path':str(chrome)} if chrome.exists() else {}))

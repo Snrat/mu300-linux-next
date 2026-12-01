@@ -11,6 +11,7 @@ from unittest import mock
 
 
 TOP = Path(__file__).resolve().parents[1]
+REPO = TOP.parents[1]  # repository root: shared sources
 package = None
 if os.name == 'posix':
     spec = importlib.util.spec_from_file_location('u30pro_package', TOP/'tools/u30pro-package.py')
@@ -53,7 +54,7 @@ class RetainedRoot(unittest.TestCase):
 
         def load(path, *args, **kwargs):
             result = run_path(path, *args, **kwargs)
-            if Path(path) == TOP/'openwrt/stage-lpac.py':
+            if Path(path) == REPO/'openwrt/stage-lpac.py':
                 result['install'] = self.lpac_install
             elif Path(path) == TOP/'openwrt/stage-wifi.py':
                 result['install'] = mock.Mock()
