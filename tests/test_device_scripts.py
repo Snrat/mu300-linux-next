@@ -5,7 +5,7 @@ import shutil
 import time
 import unittest
 
-from helpers import BIN, TOP, ShellTest
+from helpers import BIN, TOP, ShellTest, requires
 
 
 class Device(ShellTest):
@@ -70,6 +70,7 @@ class Device(ShellTest):
                 self.assertEqual(runtime.stdout.strip(),want)
 
 
+@requires('/usr/bin/flock', why='mu300-led serializes LED writes with /usr/bin/flock')
 class Led(ShellTest):
     # the U30 Air's: power is the battery LED's white (the PMIC's green channel), the network LED blue on 4G
     # (net_blue), white on 5G (zte-ldo0), red without service (keyboard-backlight); the Wi-Fi LED's colours are LDOs too
@@ -366,6 +367,7 @@ class Buttons(ShellTest):
                 calls = (self.tmp / 'calls').read_text().splitlines() if (self.tmp / 'calls').exists() else []
                 self.assertEqual([c for c in calls if not c.startswith('logger')], want, event)
 
+    @requires('/proc/uptime', why='mu300-buttons times the presses with /proc/uptime')
     def test_u30air_band_requires_two_short_presses(self):
         for name in ('mu300-led', 'mu300-wifi-band', 'systemctl', 'logger', 'poweroff'):
             self.stub(name, f'echo "{name} $*" >> "$STUBLOG/calls"; [ "{name} $*" != "systemctl is-active --quiet mu300-hotspot" ]')
@@ -529,6 +531,7 @@ class ThermalGuard(ShellTest):
             self.assertEqual((p / 'scaling_max_freq').read_text().strip(), '400000')
 
 
+@requires('ucode', why='mu300-nfc encodes the hotspot record with nfc-wifi.uc (tools/build-test-ucode.sh builds one)')
 class Nfc(ShellTest):
     """mu300-nfc against a fake FM11NT08: 1 KiB behind a stub i2ctransfer, which answers only while a stub gpioset
     holds line 190 low, as the tag does."""

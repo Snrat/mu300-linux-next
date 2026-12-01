@@ -1,7 +1,7 @@
 """Actual PDU spool/import/RPC and shared pool selection, with no modem or HTTP."""
 import json
 from pathlib import Path
-from helpers import ShellTest, TOP, BIN
+from helpers import ShellTest, TOP, BIN, requires
 
 LIB=TOP/'rootfs/overlay/opt/mu300/lib/sms-pool.sh'
 DASH=TOP/'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem'
@@ -44,6 +44,7 @@ esac''')
         self.assertEqual(result.returncode,0,result.stderr)
         return pool
 
+    @requires('linux', why='mu300-sms reads /proc/uptime and decodes PDUs with BusyBox or GNU awk')
     def test_two_existing_pools_direct_receive_unread_show_and_sim_isolation(self):
         for shell in self.shells:
             self.receive(shell)

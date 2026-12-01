@@ -1,5 +1,5 @@
 """Run the real relay route loop against isolated kernel-table fixtures."""
-from helpers import TOP, ShellTest
+from helpers import TOP, ShellTest, requires
 
 NDP = TOP / 'openwrt/overlay/opt/mu300/bin/ndp-learn'
 A = '2001:db8:0:0::/64'
@@ -10,6 +10,7 @@ ROWS = {
 }
 
 
+@requires('linux', why="the route script's awk program needs BusyBox or GNU awk (macOS awk rejects it)")
 class PrefixRoutes(ShellTest):
     def setUp(self):
         super().setUp()

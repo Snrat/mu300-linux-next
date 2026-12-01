@@ -2,7 +2,7 @@
 import json
 import os
 from pathlib import Path
-from helpers import BIN, ShellTest
+from helpers import BIN, ShellTest, requires
 # Shared sources are read relative to this file: platform tests import this module too.
 TOP = Path(__file__).resolve().parents[1]
 
@@ -247,6 +247,7 @@ class V50Cards(CardsFixture):
                     self.assertEqual(result.returncode==0,a in first and b in second,(board,a,b,result.stderr))
         self.assertFalse((self.tmp/'commands').exists())
 
+    @requires('/proc/uptime', why='v50-sim times SIM switching with /proc/uptime')
     def test_pair_changes_only_peer_and_keeps_data_and_rf_intent(self):
         for shell in self.each_shell():
             state=dict(self.initial,radio=[1,0]);self.state.write_text(json.dumps(state))
@@ -260,6 +261,7 @@ class V50Cards(CardsFixture):
             self.assertNotIn('ifdown',calls);self.assertNotIn('ifup',calls)
             self.assertNotIn('logical',calls);self.assertNotIn('SFUN=4',calls)
 
+    @requires('/proc/uptime', why='v50-sim times SIM switching with /proc/uptime')
     def test_pair_routes_both_stacks_restores_before_cp_and_runtime_boot_is_noop(self):
         for shell in self.each_shell():
             self.state.write_text(json.dumps(self.initial))
@@ -291,6 +293,7 @@ class V50Cards(CardsFixture):
             self.assertNotIn('v50_route0',state);self.assertNotIn('v50_route1',state)
             self.assertFalse((self.run/'mu300/v50-switch-incomplete').exists())
 
+    @requires('/proc/uptime', why='v50-sim times SIM switching with /proc/uptime')
     def test_single_card_switch_updates_the_saved_pair_instead_of_reverting_next_boot(self):
         for shell in self.each_shell():
             self.state.write_text(json.dumps(dict(self.initial,v50_route0=0,v50_route1=1)))
@@ -299,6 +302,7 @@ class V50Cards(CardsFixture):
             state=json.loads(self.state.read_text())
             self.assertEqual([state['v50_route0'],state['v50_route1'],state['v50_card'],state['data_sim']],[0,2,2,1])
 
+    @requires('/proc/uptime', why='v50-sim times SIM switching with /proc/uptime')
     def test_ui_job_adapter_dispatches_valid_pair_and_rejects_invalid_board_pair(self):
         (self.dash/'lock-jobs.sh').write_text((TOP/'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/lock-jobs.sh').read_text())
         adapter=self.tmp/'job-adapter'
@@ -317,6 +321,7 @@ class V50Cards(CardsFixture):
                 self.assertNotEqual(result.returncode,0,bad)
             self.assertFalse((self.tmp/'commands').exists())
 
+    @requires('/proc/uptime', why='v50-sim times SIM switching with /proc/uptime')
     def test_noop_pair_keeps_manual_data_off_and_runtime_boot_restores_both_routes(self):
         for shell in self.each_shell():
             self.state.write_text(json.dumps(dict(self.initial,autostart=False,up=False)))
@@ -406,6 +411,7 @@ class V50Cards(CardsFixture):
             r=self.call(shell,'apply','0',TEST_MODEL='u30air');self.assertNotEqual(r.returncode,0)
         self.assertFalse((self.tmp/'commands').exists())
 
+    @requires('/proc/uptime', why='v50-sim times SIM switching with /proc/uptime')
     def test_each_mux_bank_is_powered_down_before_change_and_other_bank_is_untouched(self):
         for shell in self.each_shell():
             for target,attribute,stack in [(2,'chip_select',1),(3,'psim_select',0)]:
@@ -443,6 +449,7 @@ class V50Cards(CardsFixture):
             calls=(self.tmp/'commands').read_text()
             self.assertNotIn('ifdown',calls);self.assertNotIn('ifup',calls);self.assertNotIn('SFUN',calls)
 
+    @requires('/proc/uptime', why='v50-sim times SIM switching with /proc/uptime')
     def test_power_or_logical_failure_restores_old_mux_and_preference(self):
         for shell in self.each_shell():
             for failure in ('FAIL_POWER_ON','FAIL_LOGICAL'):
@@ -462,12 +469,14 @@ class V50Cards(CardsFixture):
             self.assertIn('modem_busy',r.stderr)
         self.assertFalse((self.tmp/'commands').exists())
 
+    @requires('/proc/uptime', why='v50-sim times SIM switching with /proc/uptime')
     def test_sim_ready_can_arrive_after_power_command_without_early_rollback(self):
         for shell in self.each_shell():
             self.state.write_text(json.dumps(self.initial));(self.hw/'chip_select').write_text('0\n')
             r=self.call(shell,'apply','2',PIN_DELAY='2');self.assertEqual(r.returncode,0,r.stderr)
             self.assertEqual(json.loads(self.state.read_text())['v50_card'],2)
 
+    @requires('/proc/uptime', why='v50-sim times SIM switching with /proc/uptime')
     def test_changed_card_invalidates_identity_but_never_sms_traffic_or_lock_policy(self):
         identity=self.tmp/'identity/lock-state.d/sim1/identity/sim.json'
         identity.parent.mkdir(parents=True)
@@ -493,6 +502,7 @@ class V50Cards(CardsFixture):
             r=self.sh(shell,guard+'\ncard_current\necho current-published\n',MU300_CARD_EPOCH_PATH=epoch)
             self.assertIn('current-published',r.stdout)
 
+    @requires('/proc/uptime', why='v50-sim times SIM switching with /proc/uptime')
     def test_boot_restore_stays_rf_off_for_original_mode_and_replay_sequence(self):
         for shell in self.each_shell():
             state=dict(self.initial,v50_card=2);self.state.write_text(json.dumps(state))
@@ -507,6 +517,7 @@ class V50Cards(CardsFixture):
             r=self.sh(shell,command,**self.extra);self.assertEqual(r.returncode,0,r.stderr)
             self.assertFalse((self.tmp/'commands').exists(),'unchanged route added boot AT/delay')
 
+    @requires('/proc/uptime', why='v50-sim times SIM switching with /proc/uptime')
     def test_boot_retry_finishes_pending_power_on_without_repeating_mux_delay(self):
         for shell in self.each_shell():
             state=dict(self.initial,v50_card=2);self.state.write_text(json.dumps(state))
@@ -521,6 +532,7 @@ class V50Cards(CardsFixture):
             self.assertNotIn('SFUN=3',calls);self.assertNotIn('sleep 5',calls)
             self.assertFalse((self.run/'mu300/v50-route-pending-1').exists())
 
+    @requires('/proc/uptime', why='v50-sim times SIM switching with /proc/uptime')
     def test_first_sim2_enable_replays_before_delegating_to_existing_rf_controller(self):
         for shell in self.each_shell():
             state=dict(self.initial,radio=[1,0]);self.state.write_text(json.dumps(state))

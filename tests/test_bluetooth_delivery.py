@@ -10,13 +10,15 @@ import unittest
 TOP=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(TOP/'installer/tests'))
 from test_ota import analyze, Patch, Engine
+from helpers import requires
 release=runpy.run_path(str(TOP/'tests/traffic_policy_delivery.py'))['release']
 FILES=('etc/init.d/unisoc-bluetooth', 'usr/lib/unisoc-bluetooth/events.uc',
        'usr/share/rpcd/acl.d/unisoc-bluetooth.json',
        'www/cgi-bin/unisoc-bluetooth-events',
        'www/luci-static/resources/view/unisoc-bluetooth/settings.js')
 
-@unittest.skipUnless(os.name=='posix' and os.geteuid()==0,'actual POSIX OTA ownership')
+@unittest.skipUnless(os.name=='posix','actual POSIX OTA ownership')
+@requires('root', why='the OTA engine chowns the release files to their recorded owners')
 class Delivery(unittest.TestCase):
     def test_bridge_introduction_and_next_update_preserve_pairing_and_config(self):
         current={n:(TOP/'openwrt/overlay'/n).read_bytes() for n in FILES}

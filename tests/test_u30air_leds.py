@@ -3,8 +3,9 @@ import os
 import subprocess
 import shutil
 from pathlib import Path
-from helpers import BIN,ShellTest
+from helpers import BIN, ShellTest, requires
 
+@requires('/usr/bin/flock', why='mu300-led serializes LED writes with /usr/bin/flock')
 class U30Leds(ShellTest):
     def setUp(self):
         super().setUp()

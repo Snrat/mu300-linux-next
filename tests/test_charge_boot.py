@@ -1,5 +1,5 @@
 """Execute the boot gate with safe command stubs; no disks or devices touched."""
-from helpers import BIN, TOP, ShellTest
+from helpers import BIN, TOP, ShellTest, requires
 import hashlib
 import os
 from pathlib import Path
@@ -84,6 +84,7 @@ class ChargeBoot(ShellTest):
             self.assertEqual(self.calls(),'')
 
 
+@requires('linux', why="builds and runs the device's modem-loader helper, a Linux program")
 class ColdModem(ShellTest):
     def setUp(self):
         super().setUp()

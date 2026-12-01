@@ -5,9 +5,10 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from helpers import TOP
+from helpers import TOP, requires
 
 @unittest.skipUnless(os.name=='posix' and shutil.which('gcc'),'Linux gcc required')
+@requires('/usr/include/linux/input.h', why='the key reader includes the Linux input UAPI')
 class KeyUevents(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

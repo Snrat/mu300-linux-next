@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from helpers import TOP
+from helpers import TOP, skip_missing
 
 WLAN = Path(os.environ.get('MU300_TXC_SOURCE', TOP / 'upstream/modules/sprd_wlan_combo/sc2355'))
 
@@ -24,6 +24,7 @@ class TxcReclaim(unittest.TestCase):
         cc = shutil.which('cc')
         if not cc:
             self.skipTest('host C compiler required')
+        skip_missing(self, 'linux', why='the sanitizer fixtures link Linux kernel driver code non-PIE; macOS links only PIE')
         with tempfile.TemporaryDirectory(prefix='mu300-txc-') as tmp:
             src, binary = Path(tmp) / 'test.c', Path(tmp) / 'test'
             src.write_text(code)

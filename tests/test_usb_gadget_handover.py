@@ -1,9 +1,10 @@
 """An early host boot must retain later device networking without polling."""
-from helpers import ShellTest, TOP
+from helpers import ShellTest, TOP, requires
 
 USB = TOP/'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/device-usb'
 
 
+@requires('flock', why='device-usb serializes USB role changes with flock(1)')
 class GadgetHandover(ShellTest):
     def setUp(self):
         super().setUp()

@@ -10,6 +10,8 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+
+from helpers import requires
 import zipfile
 
 TOP = Path(__file__).resolve().parents[1]
@@ -29,7 +31,7 @@ class Layout(unittest.TestCase):
 
     def test_registry_covers_every_model_without_copying_or_creating(self):
         with tempfile.TemporaryDirectory() as folder:
-            workspace = Path(folder) / 'not-created'
+            workspace = Path(folder).resolve() / 'not-created'
             common, rows = build.layout(TOP / 'tools/build-layout.json', workspace, build.PROFILES)
             self.assertEqual(set(rows), set(build.PROFILES))
             self.assertEqual(rows['mu300-7.2']['kernel'], workspace / 'kernels/mu300-7.2.8')
@@ -38,7 +40,7 @@ class Layout(unittest.TestCase):
 
     def test_missing_inputs_stop_before_any_copy(self):
         with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder); missing = root / 'missing'
+            root = Path(folder).resolve(); missing = root / 'missing'
             with self.assertRaisesRegex(ValueError, 'Missing registered inputs'):
                 build.input_check({'base': missing}, {})
             self.assertFalse(missing.exists())
@@ -56,7 +58,7 @@ class Layout(unittest.TestCase):
 class Ownership(unittest.TestCase):
     def test_second_owner_is_blocked_and_lock_releases_after_failure(self):
         with tempfile.TemporaryDirectory() as folder:
-            workspace = Path(folder)
+            workspace = Path(folder).resolve()
             with self.assertRaisesRegex(RuntimeError, 'fixture'):
                 with build.workspace_lock(workspace):
                     with self.assertRaisesRegex(ValueError, 'Another build'):
@@ -64,9 +66,10 @@ class Ownership(unittest.TestCase):
                     raise RuntimeError('fixture')
             with build.workspace_lock(workspace):pass
 
+    @requires('/proc/self/mountinfo', why='build-release refuses to delete staging that is a live mount')
     def test_only_owned_staging_deleted_caches_and_backups_remain(self):
         with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
+            root = Path(folder).resolve()
             for name in ['sources/kernel', 'objects/e5', 'cache/input', 'backups/boot.img']:
                 path = root / name; path.parent.mkdir(parents=True, exist_ok=True); path.write_text('keep')
             stage = build.stage_path(root, 'mu300-7.2'); stage.mkdir(parents=True)
@@ -82,7 +85,7 @@ class Ownership(unittest.TestCase):
 
     def test_symlink_escape_and_live_mount_are_not_deleted(self):
         with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder); outside = root / 'outside'; outside.mkdir()
+            root = Path(folder).resolve(); outside = root / 'outside'; outside.mkdir()
             workspace = root / 'workspace'; parent = workspace / 'package-work/mu300-release'
             parent.mkdir(parents=True)
             target = parent / 'mu300-7.2'; target.symlink_to(outside, target_is_directory=True)
@@ -104,7 +107,7 @@ class Archives(unittest.TestCase):
         spec=importlib.util.spec_from_file_location('entry_repack',TOP/'tools/repack-with-diff.py')
         module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
         with tempfile.TemporaryDirectory() as folder:
-            root=Path(folder);studio=root/'studio';(studio/'docs').mkdir(parents=True)
+            root=Path(folder).resolve();studio=root/'studio';(studio/'docs').mkdir(parents=True)
             files={'payload/boot-linux.img':b'boot','payload/mu300-openwrt.tar.gz':b'rootfs',
                    'OpenWrt-Installer.py':b'old entry','desktop/installer.py':b'old entry',
                    'tools/backend/openwrt-backend.exe':b'native runtime','START-HERE.md':b'guide',
@@ -157,13 +160,13 @@ class Archives(unittest.TestCase):
 
     def test_full_archive_and_corruption(self):
         with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / 'test.zip'; self.fixture(path); build.verify_archive(path)
+            path = Path(folder).resolve() / 'test.zip'; self.fixture(path); build.verify_archive(path)
             self.fixture(path, corrupt=True)
             with self.assertRaisesRegex(ValueError, 'checksum mismatch'):build.verify_archive(path)
 
     def test_duplicate_payloads_and_missing_checksum_coverage(self):
         with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / 'test.zip'
+            path = Path(folder).resolve() / 'test.zip'
             for extra in ['other/mu300-openwrt.tar.gz', 'other/openwrt.ext4.gz', 'rootfs.tar.gz']:
                 self.fixture(path, extra=extra)
                 with self.assertRaisesRegex(ValueError, 'one boot'):build.verify_archive(path)
@@ -190,16 +193,17 @@ class TaskState(unittest.TestCase):
         series = extra_env['MU300_KERNEL']
         (stage / ('release-' + series + '.json')).write_text(json.dumps({'package_name':current+'-release'}))
 
+    @requires('/proc/self/mountinfo', why='build-release refuses to delete staging that is a live mount')
     def test_serial_success_cleans_only_staging_and_publishes_at_end(self):
-        with tempfile.TemporaryDirectory() as folder, patch.object(build, 'TOP', Path(folder)), \
+        with tempfile.TemporaryDirectory() as folder, patch.object(build, 'TOP', Path(folder).resolve()), \
              patch.object(build.os, 'geteuid', return_value=0), patch.object(build, 'input_check', return_value=False), \
              patch.object(build, 'verify_archive'), patch.object(build.runpy, 'run_path', return_value={
                 'identify': lambda *a: {'private_version':'r-test','source_fingerprint':'same'},
                 'verify_archive': lambda archive: None}):
-            task = build.Task(Path(folder) / 'native', 'fixture')
+            task = build.Task(Path(folder).resolve() / 'native', 'fixture')
             with patch.object(task, 'run', side_effect=lambda model,args,**kw:self.fake_assembly(task,model,args,**kw)):
                 build.package(task, self.package_inputs(), {'mu300-7.2': {'kernel':Path('/kernel')}, 'mu300-6.18': {'kernel':Path('/kernel2')}})
-            destination = Path(folder) / 'release' / task.id
+            destination = Path(folder).resolve() / 'release' / task.id
             self.assertTrue(destination.is_dir())
             self.assertFalse(destination.with_name('.building-' + task.id).exists())
             self.assertEqual(len(list(destination.glob('*.zip'))), 2)
@@ -207,8 +211,9 @@ class TaskState(unittest.TestCase):
             self.assertFalse(build.stage_path(task.workspace, 'mu300-6.18').exists())
             self.assertEqual(task.data['state'], 'complete')
 
+    @requires('/proc/self/mountinfo', why='build-release refuses to delete staging that is a live mount')
     def test_changed_sources_block_publication_after_assembly(self):
-        with tempfile.TemporaryDirectory() as folder, patch.object(build, 'TOP', Path(folder)), \
+        with tempfile.TemporaryDirectory() as folder, patch.object(build, 'TOP', Path(folder).resolve()), \
              patch.object(build.os, 'geteuid', return_value=0), patch.object(build, 'input_check', return_value=False), \
              patch.object(build, 'verify_archive'):
             identify = unittest.mock.Mock(side_effect=[
@@ -216,16 +221,16 @@ class TaskState(unittest.TestCase):
                 {'private_version':'r-test','source_fingerprint':'after'}])
             with patch.object(build.runpy, 'run_path', return_value={
                     'identify': identify, 'verify_archive': lambda archive: None}):
-                task = build.Task(Path(folder) / 'native', 'fixture')
+                task = build.Task(Path(folder).resolve() / 'native', 'fixture')
                 with patch.object(task, 'run', side_effect=lambda model,args,**kw:self.fake_assembly(task,model,args,**kw)):
                     with self.assertRaisesRegex(ValueError, 'sources changed'):
                         build.package(task, self.package_inputs(), {'mu300-7.2': {'kernel':Path('/kernel')}})
-                self.assertFalse((Path(folder) / 'release' / task.id).exists())
-                self.assertTrue((Path(folder) / 'release' / ('.building-' + task.id)).exists())
+                self.assertFalse((Path(folder).resolve() / 'release' / task.id).exists())
+                self.assertTrue((Path(folder).resolve() / 'release' / ('.building-' + task.id)).exists())
 
     def test_publish_completed_keeps_the_original_windows_installer_set(self):
         with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
+            root = Path(folder).resolve()
             (root/'installer/backend').mkdir(parents=True)
             for helper in ('package_gui.py', 'backend/boot_payload.py'):
                 (root/'installer'/helper).write_bytes((TOP/'installer'/helper).read_bytes())
@@ -257,8 +262,8 @@ class TaskState(unittest.TestCase):
                 self.assertEqual(json.loads((published/'BUILD-RUN.json').read_text())['installer_set'], 'windows')
 
     def test_real_child_logs_and_failure_status(self):
-        with tempfile.TemporaryDirectory() as folder, patch.object(build, 'TOP', Path(folder)):
-            workspace = Path(folder) / 'native'
+        with tempfile.TemporaryDirectory() as folder, patch.object(build, 'TOP', Path(folder).resolve()):
+            workspace = Path(folder).resolve() / 'native'
             task = build.Task(workspace, 'fixture')
             task.run('ok', [sys.executable, '-c', 'print("test-log-output")'])
             self.assertIn('test-log-output', (task.logs / 'ok.log').read_text())
@@ -267,12 +272,12 @@ class TaskState(unittest.TestCase):
             status = json.loads((task.logs / 'status.json').read_text())
             self.assertEqual(status['state'], 'failed')
             self.assertEqual([x['state'] for x in status['steps']], ['complete', 'failed'])
-            self.assertFalse((Path(folder) / 'release').exists())
+            self.assertFalse((Path(folder).resolve() / 'release').exists())
             self.assertEqual(list((workspace / 'tmp').iterdir()), [])
 
     def test_failure_keeps_owned_staging_and_unpublished_archive(self):
-        with tempfile.TemporaryDirectory() as folder, patch.object(build, 'TOP', Path(folder)):
-            root = Path(folder); workspace = root / 'native'
+        with tempfile.TemporaryDirectory() as folder, patch.object(build, 'TOP', Path(folder).resolve()):
+            root = Path(folder).resolve(); workspace = root / 'native'
             with patch.object(build.runpy, 'run_path', return_value={
                 'identify': lambda *a: {'private_version':'r-test','source_fingerprint':'same'}}), \
                  patch.object(build, 'input_check', return_value=False), patch.object(build.os, 'geteuid', return_value=0):
@@ -286,13 +291,13 @@ class TaskState(unittest.TestCase):
                 self.assertEqual([p.name for p in (root / 'release').iterdir()], ['.building-' + task.id])
 
     def test_preflight_failure_creates_no_root_staging_or_release(self):
-        with tempfile.TemporaryDirectory() as folder, patch.object(build, 'TOP', Path(folder)), \
+        with tempfile.TemporaryDirectory() as folder, patch.object(build, 'TOP', Path(folder).resolve()), \
              patch.object(build.os, 'geteuid', return_value=0), \
              patch.object(build, 'input_check', side_effect=ValueError('stale GUI')):
-            task = build.Task(Path(folder) / 'native', 'fixture')
+            task = build.Task(Path(folder).resolve() / 'native', 'fixture')
             with self.assertRaisesRegex(ValueError, 'stale GUI'):build.package(task, self.package_inputs(), {'mu300-7.2': {'kernel':Path('/kernel')}})
-            self.assertFalse((Path(folder) / 'native/package-work').exists())
-            self.assertFalse((Path(folder) / 'release').exists())
+            self.assertFalse((Path(folder).resolve() / 'native/package-work').exists())
+            self.assertFalse((Path(folder).resolve() / 'release').exists())
 
 
 if __name__ == '__main__':unittest.main()

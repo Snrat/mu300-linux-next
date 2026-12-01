@@ -12,7 +12,7 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch as mock_patch
-from helpers import openwrt_test_metadata
+from helpers import openwrt_test_metadata, requires
 
 TOP=Path(__file__).resolve().parents[1]
 UMS9632=TOP/'platforms/ums9632'  # the U30 Pro / F50 Pro platform's own files
@@ -78,6 +78,7 @@ PRODUCTS={'u30air-v50':u30air,'u30pro-f50pro':u30pro_f50pro}
 
 
 @unittest.skipUnless(sys.platform=='linux','requires Linux file metadata')
+@requires('root', why='the OTA engine chowns the release files to their recorded owners')
 class Delivery(unittest.TestCase):
     def test_first_and_second_update_preserve_saved_actions_and_user_data(self):
         for product,case in PRODUCTS.items():

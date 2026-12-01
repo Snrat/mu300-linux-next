@@ -2,7 +2,7 @@
 import json
 import os
 import shlex
-from helpers import ShellTest, TOP
+from helpers import ShellTest, TOP, requires
 
 class ModemdService(ShellTest):
     def setUp(self):
@@ -84,6 +84,7 @@ class ModemdService(ShellTest):
             self.assertIn('dir='+str(self.tmp/'run/mu300-at4'),specs[2])
             self.assertIn('live='+str(self.tmp/'run/mu300-at2/urc/stty_nr0.log'),specs[2])
 
+    @requires('/proc/self', why='modemd-service checks its daemon under /proc/PID')
     def test_existing_physical_owner_requires_reboot(self):
         owner=self.tmp/'run/mu300-at/owner/pid'
         owner.parent.mkdir(parents=True)

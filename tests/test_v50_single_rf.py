@@ -1,7 +1,7 @@
 """Actual V50 physical/data/RF controllers; only AT, GPIO and netifd are fixtures."""
 import json
 import unittest
-from helpers import TOP, BIN
+from helpers import TOP, BIN, requires
 from test_v50_sim import V50Cards
 
 
@@ -71,6 +71,7 @@ esac''')
             calls=(f.tmp/'commands').read_text()
             self.assertLess(calls.index('AT+SPACTCARD=0;+SFUN=5'),calls.index('AT+SPACTCARD=1;+SFUN=4'))
 
+    @requires('/proc/uptime', why='v50-sim times SIM switching with /proc/uptime')
     def test_board_with_two_cards_does_not_restore_an_unfitted_third_card(self):
         f=self.f
         for shell in f.each_shell():
@@ -83,6 +84,7 @@ esac''')
             self.assertEqual(self.policy.read_text(),'0 1\n')
             self.assertFalse((f.run/'mu300/v50-switch-incomplete').exists())
 
+    @requires('/proc/uptime', why='v50-sim times SIM switching with /proc/uptime')
     def test_rf_enable_failure_restores_old_data_and_single_rf(self):
         f=self.f
         for shell in f.each_shell():

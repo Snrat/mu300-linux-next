@@ -7,7 +7,7 @@ import time
 import unittest
 from pathlib import Path
 
-from helpers import ShellTest, TOP
+from helpers import ShellTest, TOP, requires
 
 LIB = TOP / 'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem'
 
@@ -133,6 +133,7 @@ print('OK')
         return dict(self.extra, MU300_PLATFORM_FILE=platform,
                     MU300_SIM_SLOT=str(slot), TEST_AUTO_MODE='152')
 
+    @requires('linux', why='the lock jobs read /proc/uptime and the boot id and parse replies with BusyBox or GNU awk')
     def test_pro_lte_to_auto_restores_mode_before_nr_setters_for_both_slots(self):
         for shell in self.each_shell():
             for slot in (0, 1):
@@ -159,6 +160,7 @@ print('OK')
             self.assertEqual(cache['mode']['label'], '4g')
             self.assertEqual(cache['endc_deferred'], 1)
 
+    @requires('linux', why='the lock jobs read /proc/uptime and the boot id and parse replies with BusyBox or GNU awk')
     def test_pro_lte_endc_preference_is_deferred_then_verified_on_auto(self):
         for shell in self.each_shell():
             for slot in (0, 1):
@@ -180,6 +182,7 @@ print('OK')
                 cache = json.loads((self.run/'lock.json').read_text())
                 self.assertEqual((cache['endc'],cache['endc_saved'],cache['endc_deferred']), ('0','off',0))
 
+    @requires('linux', why='the lock jobs read /proc/uptime and the boot id and parse replies with BusyBox or GNU awk')
     def test_pro_replay_handles_saved_lte_and_deferred_endc_before_later_auto(self):
         for shell in self.each_shell():
             env = self.pro_env(1)
@@ -203,6 +206,7 @@ print('OK')
             self.assertLess(commands.index('AT+SP5GRAN=1'), commands.index('AT+SPENDC=2'))
             self.assertEqual(json.loads(self.modem.read_text())['endc'], '2')
 
+    @requires('linux', why='the lock jobs read /proc/uptime and the boot id and parse replies with BusyBox or GNU awk')
     def test_pro_reset_from_lte_restores_nr_before_endc_and_clears_saved_intent(self):
         for shell in self.each_shell():
             self.reset(tm='152,3,0', pro_nr_gate=True)
@@ -216,6 +220,7 @@ print('OK')
             self.assertFalse((self.state/'mode').exists())
             self.assertFalse((self.state/'endc').exists())
 
+    @requires('linux', why='the lock jobs read /proc/uptime and the boot id and parse replies with BusyBox or GNU awk')
     def test_pro_ignored_mode_and_real_nr_rejection_are_not_reported_as_saved(self):
         for shell in self.each_shell():
             (self.state/'mode').write_text('4g')
@@ -237,6 +242,7 @@ print('OK')
             self.assertNotEqual(result.returncode, 0)
             self.assertFalse((self.state/'endc').exists())
 
+    @requires('linux', why='the lock jobs read /proc/uptime and the boot id and parse replies with BusyBox or GNU awk')
     def test_second_slot_override_preserves_first_slot(self):
         for shell in self.each_shell():
             for kind in ('mode','reset'):
@@ -248,6 +254,7 @@ print('OK')
                 self.assertEqual(result.returncode,0,result.stderr)
                 self.assertEqual(json.loads(self.modem.read_text())['tm'],'128,152,0')
 
+    @requires('linux', why='the lock jobs read /proc/uptime and the boot id and parse replies with BusyBox or GNU awk')
     def test_disabled_sim2_accepts_settings_without_enabling_rf(self):
         for shell in self.each_shell():
             for kind in ('mode','reset'):
@@ -271,6 +278,7 @@ print('OK')
             (directory / key).write_text(value)
         return saved
 
+    @requires('linux', why='the lock jobs read /proc/uptime and the boot id and parse replies with BusyBox or GNU awk')
     def test_voice_switches_save_verified_state_and_do_not_cycle_radio(self):
         for shell in self.each_shell():
             self.reset()
@@ -304,6 +312,7 @@ print('OK')
             self.assertNotIn('AT+CAVIMS=', trace)
             self.assertNotIn('AT+SFUN=', trace)
 
+    @requires('linux', why='the lock jobs read /proc/uptime and the boot id and parse replies with BusyBox or GNU awk')
     def test_single_voice_apply_keeps_other_unmodified_voice_state(self):
         for shell in self.each_shell():
             self.reset()
@@ -345,6 +354,7 @@ print('OK')
                 self.assertFalse((self.state/kind).exists())
                 self.assertNotIn('SFUN',(self.tmp/'commands').read_text())
 
+    @requires('linux', why='the lock jobs read /proc/uptime and the boot id and parse replies with BusyBox or GNU awk')
     def test_voice_only_replay_is_early_once_and_never_restarts(self):
         for shell in self.each_shell():
             self.reset()
@@ -360,6 +370,7 @@ print('OK')
             self.assertEqual(self.script(shell,self.lock,'replay','late',**self.extra).returncode,0)
             self.assertEqual((self.tmp/'commands').read_text(),trace)
 
+    @requires('linux', why='the lock jobs read /proc/uptime and the boot id and parse replies with BusyBox or GNU awk')
     def test_failed_fresh_voice_query_never_falls_back_to_write_receipt(self):
         for shell in self.each_shell():
             self.reset()
@@ -394,6 +405,7 @@ print('OK')
             self.assertEqual(current['volte']['saved'],'off')
             self.assertEqual((self.tmp/'commands').read_text().count('AT+CAVIMS?'),1)
 
+    @requires('linux', why='the lock jobs read /proc/uptime and the boot id and parse replies with BusyBox or GNU awk')
     def test_secondary_voice_settings_do_not_write_primary_preferences(self):
         for shell in self.each_shell():
             self.reset()
@@ -421,6 +433,7 @@ print('OK')
             self.assertNotIn('AT+IMSEN=',trace)
             self.assertNotIn('AT+CAVIMS=',trace)
 
+    @requires('linux', why='the lock jobs read /proc/uptime and the boot id and parse replies with BusyBox or GNU awk')
     def test_voice_only_boot_worker_detects_retained_settings(self):
         for shell in self.each_shell():
             for kind in ('volte','vonr'):
@@ -469,6 +482,7 @@ print('OK')
                 self.assertEqual(commands.count('AT+SFUN=4\n'), 1)
                 self.assertEqual(json.loads((self.run / 'lock.json').read_text())['cells'], [])
 
+    @requires('linux', why='the lock jobs read /proc/uptime and the boot id and parse replies with BusyBox or GNU awk')
     def test_reset_slot1_keeps_slot0_state_and_mode_and_does_not_redial_it(self):
         for shell in self.each_shell():
             self.reset(tm='128,131,0', gran='0')
@@ -484,6 +498,7 @@ print('OK')
             self.assertEqual(list(p.name for p in (self.state / 'sim1').iterdir()), ['auto_apply'])
             self.assertNotIn('ifup\n', (self.tmp / 'commands').read_text())
 
+    @requires('linux', why='the lock jobs read /proc/uptime and the boot id and parse replies with BusyBox or GNU awk')
     def test_reset_invalidates_other_sim_cache_but_not_its_saved_settings(self):
         for shell in self.each_shell():
             for slot in ('0', '1'):
@@ -592,6 +607,7 @@ print('OK')
             self.assertFalse((self.state / 'reset_pending').exists())
             self.assertEqual((self.tmp / 'commands').read_text(), '')
 
+    @requires('linux', why='the lock jobs read /proc/uptime and the boot id and parse replies with BusyBox or GNU awk')
     def test_reset_job_done_only_after_verified_cleanup(self):
         for shell in self.each_shell():
             self.reset()
@@ -633,6 +649,7 @@ print('OK')
             self.assertEqual(json.loads((self.run / 'lock.json').read_text())['endc'], '0')
             self.assertNotIn('SFUN', (self.tmp / 'commands').read_text())
 
+    @requires('linux', why='the lock jobs read /proc/uptime and the boot id and parse replies with BusyBox or GNU awk')
     def test_slot1_mode_preserves_slot0_and_does_not_redial_slot0(self):
         for shell in self.each_shell():
             self.reset()
@@ -896,6 +913,7 @@ print('OK')
             self.assertEqual(self.apply(shell, 'cell', 'off').returncode, 0)
             self.assertEqual((self.state / 'cell').read_text(), '')
 
+    @requires('linux', why='the lock jobs read /proc/uptime and the boot id and parse replies with BusyBox or GNU awk')
     def test_job_completion_and_status_have_no_at_for_auto_apply(self):
         for shell in self.each_shell():
             self.reset()
@@ -913,6 +931,7 @@ print('OK')
             self.assertEqual((self.state / 'auto_apply').read_text(), 'off')
             self.assertEqual((self.tmp / 'commands').read_text(), '')
 
+    @requires('linux', why='the lock jobs read /proc/uptime and the boot id and parse replies with BusyBox or GNU awk')
     def test_expired_missing_and_dead_job_results_are_explicit(self):
         for shell in self.each_shell():
             for id, age, pid in [('a'*10, 300, '1'), ('b'*10, 5, '99999999')]:
@@ -927,6 +946,7 @@ print('OK')
                 r = self.script(shell, self.lock, 'status', id, **self.extra)
                 self.assertEqual(json.loads(r.stdout)['state'], 'error')
 
+    @requires('linux', why='the lock jobs read /proc/uptime and the boot id and parse replies with BusyBox or GNU awk')
     def test_job_reports_real_modem_failure(self):
         for shell in self.each_shell():
             self.reset(reject=True)
@@ -940,6 +960,7 @@ print('OK')
             self.assertIn('模组拒绝', result['error'])
             self.assertFalse((self.state / 'endc').exists())
 
+    @requires('linux', why='the lock jobs read /proc/uptime and the boot id and parse replies with BusyBox or GNU awk')
     def test_dead_mutex_reclaimed_but_live_owner_not_removed(self):
         for shell in self.each_shell():
             mutex = self.tmp / 'mutex'

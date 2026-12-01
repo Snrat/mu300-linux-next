@@ -9,12 +9,15 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from helpers import requires
+
 TOP = Path(__file__).resolve().parents[1]
 # The UMS9632 model libraries live in its platform directory (platforms/ums9632).
 PRO = (TOP.parents[1] if TOP.parent.name == 'platforms' else TOP)/'platforms/ums9632'
 SOURCE = TOP/'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/product-form'
 
 
+@requires('/dev/shm', why="the fixture keeps the device's pending form on tmpfs under /dev/shm")
 class ProductForm(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='product-form-', dir='/dev/shm')

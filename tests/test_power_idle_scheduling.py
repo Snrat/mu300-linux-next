@@ -9,10 +9,13 @@ import tempfile
 import time
 import unittest
 
+from helpers import requires
+
 TOP=Path(__file__).resolve().parents[1]
 SYSD=TOP/'rootfs/overlay/opt/mu300/bin/mu300-sysd'
 
 
+@requires('ucode','/proc/uptime',why='runs the production mu300-sysd (tools/build-test-ucode.sh builds a ucode)')
 class Scheduling(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory();self.base=Path(self.tmp.name)

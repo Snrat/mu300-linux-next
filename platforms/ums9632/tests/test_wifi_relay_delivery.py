@@ -11,6 +11,7 @@ sys.path[:0]=[str(REPO/'installer'),str(REPO/'installer/tests')]
 from test_ota import mu_release
 from backend.ota_package import analyze
 from backend.ota_engine import Engine, Patch
+from helpers import requires
 
 NAMES=('usr/libexec/unisoc-modem/wifi-relay','usr/libexec/rpcd/u30pro-wifi-relay',
        'usr/share/ucode/mu300/wifi-relay.uc','usr/share/ucode/mu300/wifi-native.uc',
@@ -20,6 +21,7 @@ NAMES=('usr/libexec/unisoc-modem/wifi-relay','usr/libexec/rpcd/u30pro-wifi-relay
 
 
 @unittest.skipUnless(sys.platform=='linux','Linux update metadata')
+@requires('root', why='the OTA engine chowns the release files to their recorded owners')
 class Delivery(unittest.TestCase):
     def test_both_pro_products_receive_new_code_and_keep_network_settings(self):
         for profile in ('u30pro','f50pro'):

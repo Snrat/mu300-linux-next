@@ -42,7 +42,7 @@ class FusionBuild(unittest.TestCase):
     def test_source_build_assembles_only_new_releases_for_all_three_profiles(self):
         source = runpy.run_path(str(ROOT / 'tools/fusion-source-build.py'))
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             pro = root / 'platforms/ums9632'
             for tree in (root, pro):
                 (tree / 'release').mkdir(parents=True)
@@ -85,7 +85,7 @@ class FusionBuild(unittest.TestCase):
     def test_compile_continues_without_installers_and_binds_package_to_revision(self):
         source = runpy.run_path(str(ROOT/'tools/fusion-source-build.py'))
         with tempfile.TemporaryDirectory() as directory:
-            work = Path(directory)
+            work = Path(directory).resolve()
             revision = 'a' * 40
             events = []
             editions = []

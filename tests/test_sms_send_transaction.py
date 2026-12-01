@@ -13,13 +13,14 @@ import threading
 import time
 import unittest
 
-from helpers import TOP
+from helpers import TOP, missing, requires
 
 SMS = TOP / 'rootfs/overlay/opt/mu300/bin/mu300-sms'
 AT = TOP / 'rootfs/overlay/opt/mu300/bin/mu300-at'
 RPC = TOP / 'openwrt/luci-app-mu300/root/usr/libexec/rpcd/mu300dash'
 
 
+@requires('/proc/uptime', why='mu300-sms and mu300-at measure their waits with /proc/uptime')
 class SmsTransaction(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -80,14 +81,17 @@ class SmsTransaction(unittest.TestCase):
 
     def test_one_holder_whole_transaction_and_cleanup(self):
         for shell in ('bash', 'dash'):
-            self.commands.clear()
-            result = self.send(shell)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(len(self.commands), 5)
-            self.assertEqual(len({p for _, p in self.commands}), 1)
-            self.assertEqual(self.commands[1][0], 'AT+CSCA="2B38363133383030313030353030",145')
-            self.assertFalse((self.channel / 'lock').exists())
-            self.assertFalse((self.root / 'oplock').exists())
+            with self.subTest(shell=shell):
+                if missing(shell):
+                    self.skipTest(f'needs {shell}')
+                self.commands.clear()
+                result = self.send(shell)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(len(self.commands), 5)
+                self.assertEqual(len({p for _, p in self.commands}), 1)
+                self.assertEqual(self.commands[1][0], 'AT+CSCA="2B38363133383030313030353030",145')
+                self.assertFalse((self.channel / 'lock').exists())
+                self.assertFalse((self.root / 'oplock').exists())
 
     def test_plain_smsc_same_value_and_slot_one(self):
         self.query = '+CSCA: "+8613800100500",145\nOK\n'
@@ -231,6 +235,7 @@ class SmsTransaction(unittest.TestCase):
         self.assertFalse(self.commands)
 
 
+@requires('/proc/uptime', why='mu300-sms and mu300-at measure their waits with /proc/uptime')
 class SmsJob(unittest.TestCase):
     def test_background_send_duplicate_guard_and_slot_pool(self):
         with tempfile.TemporaryDirectory() as tmp:

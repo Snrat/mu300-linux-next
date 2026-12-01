@@ -6,7 +6,7 @@ except ImportError:
 import json
 import unittest
 from pathlib import Path
-from helpers import ShellTest, TOP
+from helpers import ShellTest, TOP, requires
 
 APP=TOP/'openwrt/luci-app-mu300'
 ADAPTER=APP/'root/usr/libexec/unisoc-modem/nfc'
@@ -43,6 +43,7 @@ esac''')
         self.assertNotIn('private',r.stdout+r.stderr)
         return json.loads(r.stdout)
 
+    @requires('flock', why='the NFC adapter serializes requests with flock(1)')
     def test_model_owners_readback_and_saved_switch(self):
         for shell in self.each_shell():
             for model,owner in [('u30pro','native'),('f50pro','native'),('u30air','tag'),('v50','tag')]:
@@ -64,6 +65,7 @@ esac''')
                 self.assertEqual(self.call(shell,'set',payload={'enabled':'1'},NFC_MODEL=model)['error'],'nfc_unsupported')
             self.assertFalse((self.tmp/'calls').exists())
 
+    @requires('flock', why='the NFC adapter serializes requests with flock(1)')
     def test_native_content_status_distinguishes_enabled_from_wifi_token(self):
         for shell in self.each_shell():
             for model in ('u30pro','f50pro'):
@@ -83,6 +85,7 @@ esac''')
                 self.assertEqual(self.call(shell,'set',payload={'enabled':value})['error'],'nfc_invalid')
             self.assertFalse((self.tmp/'calls').exists())
 
+    @requires('flock', why='the NFC adapter serializes requests with flock(1)')
     def test_failures_never_report_false_success_or_select_another_owner(self):
         for shell in self.each_shell():
             self.state.write_text('1\n')
@@ -93,6 +96,7 @@ esac''')
             self.assertNotIn('tag ',(self.tmp/'calls').read_text())
 
     @unittest.skipUnless(fcntl, 'POSIX advisory locks')
+    @requires('flock', why='the NFC adapter serializes requests with flock(1)')
     def test_lock_contention_is_bounded_and_old_lock_file_is_not_stale(self):
         lock=self.tmp/'rpc.lock'
         with lock.open('w') as stream:

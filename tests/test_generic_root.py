@@ -1,5 +1,5 @@
 """Execute generic init storage selection with fake sysfs and regular files."""
-from helpers import TOP, ShellTest
+from helpers import TOP, ShellTest, requires
 
 INIT=(TOP/'boot/init').read_text()
 
@@ -32,6 +32,7 @@ class GenericRoot(ShellTest):
     def local(self,text):
         return text.replace('/sys/',str(self.sys)+'/').replace('/dev/',str(self.dev)+'/').replace('/run/',str(self.run)+'/').replace('/etc/',str(self.etc)+'/').replace('[ -b ','[ -f ')
 
+    @requires('linux', why="boot/init and storage-mu300.sh run on the device's Linux userland")
     def test_only_unique_internal_partition_with_exact_ext4_label_is_selected(self):
         start=INIT.index('find_gpt_root() {');function=self.local(INIT[start:INIT.index('\n}',start)+2])
         storage=TOP/'installer/runtime/storage-mu300.sh'

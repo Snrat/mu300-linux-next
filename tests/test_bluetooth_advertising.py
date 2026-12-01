@@ -22,6 +22,7 @@ from advertising import Advertising, INTERFACE, MANAGER, validate_profile, valid
 from bluez import Bluez, BluezError, ADAPTER, BLUEZ, PROPS
 from core import Invalid, uuid
 from daemon import Gateway
+from helpers import requires
 
 AD = '/org/bluez/hci0'
 
@@ -141,6 +142,7 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         finally:
             g.catalog.close();await g.recovery.close();await g.forward.close();await g.decoder.close()
 
+    @requires('dbus-daemon', why='a private D-Bus session bus')
     async def test_real_private_bus_property_signatures_and_release(self):
         process=await asyncio.create_subprocess_exec('dbus-daemon','--session','--nofork','--print-address=1',stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.DEVNULL)
         address=(await process.stdout.readline()).decode().strip()

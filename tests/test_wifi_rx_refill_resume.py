@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 import unittest
 
-from helpers import TOP
+from helpers import TOP, skip_missing
 from test_wifi_tx_logging import function
 
 WLAN = TOP / 'upstream/modules/sprd_wlan_combo/sc2355'
@@ -241,6 +241,7 @@ class RxRefillResume(unittest.TestCase):
     def run_code(self, baseline=False):
         cc=shutil.which('cc')
         if not cc:self.skipTest('requires a host C compiler')
+        skip_missing(self, 'linux', why='the sanitizer fixtures link Linux kernel driver code non-PIE; macOS links only PIE')
         with tempfile.TemporaryDirectory(prefix='mu300-rx-resume-') as tmp:
             src,exe=Path(tmp)/'check.c',Path(tmp)/'check'
             src.write_text(self.code(baseline))

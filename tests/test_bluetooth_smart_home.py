@@ -29,6 +29,7 @@ from bluez import ADAPTER,DEVICE,SERVICE,CHAR,Bluez
 from recovery import Recovery
 from decoder import measurements,packets
 import homeassistant as ha
+from helpers import requires
 
 MAC='54:48:E6:8F:80:A5';KEY='231d39c1d7cc1ab1aee224cd096db932'
 AD='/org/bluez/hci0';DEV=AD+'/dev_'+MAC.replace(':','_')
@@ -49,6 +50,7 @@ class ContractTests(unittest.TestCase):
         d=decode_payload(MAC,'400201000202003a013a02')
         self.assertEqual([m['key'] for m in d['measurements']],['temperature_1','temperature_2','button_1','button_2'])
 
+    @requires('python:cryptography',why='BTHome and the native API proxy encrypt with AES-CCM and Noise')
     def test_bthome_official_encrypted_vector(self):
         d=decode_payload(MAC,'41e445f3c9962b332211006c7c4519',KEY)
         self.assertEqual(d['counter'],1122867)
@@ -200,6 +202,7 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(g.config['gateway']['enabled']);self.assertFalse(g.recovery.enabled)
         self.assertFalse(g.forward.config['enabled'])
 
+    @requires('python:cryptography',why='BTHome and the native API proxy encrypt with AES-CCM and Noise')
     async def test_presence_expiry_and_encrypted_replay(self):
         c=Catalog(lambda k,d:self.events.append((k,d)))
         c.configure([{'device':MAC,'bindkey':KEY,'offline_after':1}])
@@ -285,6 +288,7 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         r.suspend(MAC);r.changed(MAC);await asyncio.sleep(.01)
         blue.device_action.assert_awaited_once();await r.close()
 
+    @requires('python:cryptography',why='BTHome and the native API proxy encrypt with AES-CCM and Noise')
     async def test_encrypted_native_proxy_handshake_and_readonly_advertisements(self):
         from noise.connection import NoiseConnection
         g=self.gateway;g.bluez.objects={AD:{ADAPTER:{'Address':MAC,'Powered':True}},DEV:{DEVICE:{'Address':MAC,'Connected':False}}};g.bluez.select('hci0')
@@ -310,6 +314,7 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         kind,result=await receive();self.assertEqual(kind,69);self.assertFalse(one(result,2));g.bluez.device_action.assert_not_awaited()
         writer.close();await writer.wait_closed();await p.close()
 
+    @requires('python:cryptography',why='BTHome and the native API proxy encrypt with AES-CCM and Noise')
     async def test_proxy_rejects_plaintext_and_wrong_key(self):
         g=self.gateway;g.bluez.objects={AD:{ADAPTER:{'Address':MAC,'Powered':True}}};g.bluez.select('hci0')
         p=Proxy(g);g.proxy=p;cfg=copy.deepcopy(DEFAULT['gateway']['proxy']);cfg.update(enabled=True,port=0,psk=base64.b64encode(b'z'*32).decode())

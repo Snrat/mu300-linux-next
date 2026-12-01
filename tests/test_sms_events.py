@@ -1,16 +1,19 @@
 """SMS event filtering and real ubus waits; no modem/real network access."""
 import json
 import os
+import shutil
 import signal
 import subprocess
 import tempfile
 import time
 import unittest
 from pathlib import Path
-from helpers import ShellTest, TOP, ucode
+from helpers import ShellTest, TOP, requires, ucode
 from test_modemd import Base, has_modules, wait_for, UBUS, UBUSD
 
 LIB=TOP/'rootfs/overlay/opt/mu300/lib/sms-events.sh'
+# mu300-smsd runs as #!/bin/sh, which on the device is BusyBox ash (sms_events_wait needs its read -t; dash has none)
+DEVICE_SH=[shutil.which('busybox') or 'busybox','sh']
 
 class SmsEventFilter(ShellTest):
     def test_nr0_hints_wake_both_scoped_storage_receivers(self):
@@ -30,6 +33,7 @@ class SmsEventFilter(ShellTest):
                 self.assertEqual(r.stdout,want,r.stderr)
 
 @unittest.skipUnless(ucode() and has_modules(ucode()) and os.access(UBUS,os.X_OK) and os.access(UBUSD,os.X_OK),'real ucode/ubus required')
+@requires('busybox',why="the device's /bin/sh, which runs mu300-smsd")
 class SmsEventBus(Base):
     def setUp(self):
         super().setUp()
@@ -61,7 +65,7 @@ class SmsEventBus(Base):
             'printf "%s" "$SMS_NOW" > "$RESULT.end"\n'+\
             'printf "%s|%s" "$sms_event" "$sms_events" > "$RESULT"\n'
         env=dict(self.env,PATH=str(self.stubdir)+':'+os.environ['PATH'],MU300_UBUS_SOCKET=str(self.ubus_sock),MU300_SIM_SLOT=str(slot),LOCK=str(lock),SMS_TEST_WAIT=str(seconds),STARTED=str(self.started),RESULT=str(self.result))
-        p=subprocess.Popen(['/bin/sh','-c',code],env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+        p=subprocess.Popen(DEVICE_SH+['-c',code],env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
         self.procs.append(p)
         self.assertTrue(wait_for(self.started.exists))
         time.sleep(.15)  # listener subscription follows opening its FIFO
@@ -92,7 +96,7 @@ class SmsEventBus(Base):
                  MU300_SMS_BIN=str(sms),MU300_SMS_DIRECT_FLAG=str(self.tmp/'direct'),MU300_SMS_POLL=str(poll),MU300_SMS_SYNC_INTERVAL=str(sync_interval),MU300_SMS_TRANSPORT='ubus' if events else 'urc-log',
                  MU300_REGISTRATION_LIB=str(self.tmp/'not-present'),AT_LOG=str(self.at_log),SMS_LOG=str(self.sms_log),IMPORT_FAILURE=str(self.import_failure))
         script=TOP/'rootfs/overlay/opt/mu300/bin/mu300-smsd'
-        p=subprocess.Popen(['/bin/sh',str(script)],env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+        p=subprocess.Popen(DEVICE_SH+[str(script)],env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
         self.procs.append(p)
         self.assertTrue(wait_for(lambda: self.sms_log.exists() and 'archive-sim' in self.sms_log.read_text()))
         time.sleep(.2)

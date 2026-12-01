@@ -11,7 +11,7 @@ import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch as mock_patch
-from helpers import openwrt_test_metadata
+from helpers import openwrt_test_metadata, requires
 
 TOP=Path(__file__).resolve().parents[1]
 REPO = TOP.parents[1]  # repository root: shared sources
@@ -50,7 +50,8 @@ def release(root,version,files):
     manifest.write_text(json.dumps(value))
 
 
-@unittest.skipUnless(os.name=='posix' and os.geteuid()==0,'POSIX root for actual updater metadata')
+@unittest.skipUnless(os.name=='posix','actual updater metadata')
+@requires('root', why='the OTA engine chowns the release files to their recorded owners')
 class ChargeDelivery(unittest.TestCase):
     def test_two_updates_and_each_rollback_preserve_radio_wifi_bluetooth_and_data(self):
         current={name:source_path(source).read_bytes() for name,source in FILES.items()}

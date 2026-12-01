@@ -6,10 +6,13 @@ import subprocess
 import tempfile
 import unittest
 
+from helpers import requires
+
 TOP=Path(__file__).resolve().parents[1]
 LIB=Path(os.environ.get('CPU_IDLE_TEST_LIB',str(TOP/'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/cpu-idle.uc')))
 
 
+@requires('ucode',why='runs the production cpu-idle.uc (tools/build-test-ucode.sh builds one)')
 class CpuIdle(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory();self.root=Path(self.tmp.name)

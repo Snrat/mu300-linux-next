@@ -1,6 +1,7 @@
 """Real PDP parser and dial fetch, including IPv6-only and dual-record replies."""
 import unittest
 import shlex
+import shutil
 from helpers import ShellTest, TOP, BIN
 
 LIB = TOP/'rootfs/overlay/opt/mu300/lib/pdp-address.sh'
@@ -64,7 +65,7 @@ printf '%s|%s\n' "$PDP_IP4" "$PDP_IP6"
         functions+=source[source.index('v6_iid() {'):source.index('\nLAN6=')]
         functions+=source[source.index('configure_pdp_context() {'):source.index('\nresolve_apn_selection() {')]
         functions+=source[source.index('configure_initial_apn() {'):source.index('\ndown() {')]
-        functions=functions.replace('/usr/libexec/unisoc-modem/roaming','/bin/true')
+        functions=functions.replace('/usr/libexec/unisoc-modem/roaming',shutil.which('true'))  # /usr/bin/true on macOS
         functions=functions.replace('/run/mu300-mobile-data-down',str(self.tmp/'down'))
         functions=functions.replace('/run/mu300-mobile-data-manual-down',str(self.tmp/'manual-down'))
         functions=functions.replace('/proc/sys/',str(self.tmp/'sys')+'/')

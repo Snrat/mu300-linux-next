@@ -2,7 +2,7 @@
 import json
 import time
 import unittest
-from helpers import ShellTest, TOP
+from helpers import ShellTest, TOP, requires
 
 
 USB = TOP / 'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/device-usb'
@@ -114,6 +114,7 @@ esac
         (parent / 'driver').symlink_to(driver, target_is_directory=True)
         return nic
 
+    @requires('flock', why='device-usb serializes USB role changes with flock(1)')
     def test_auto_defaults_off_event_idempotence_and_disable_keeps_ports(self):
         self.make_nic()
         for shell in self.each_shell():
@@ -139,6 +140,7 @@ esac
             self.assertIn('master br-lan', (self.tmp / 'ip-calls').read_text())
             self.assertEqual((self.tmp / 'ports').read_text().split(), ['eth0'])
 
+    @requires('flock', why='device-usb serializes USB role changes with flock(1)')
     def test_ownership_protects_static_wan_bridge_vlan_and_dynamic_wan(self):
         nic = self.make_nic()
         self.role.write_text('host\n')
@@ -171,6 +173,7 @@ esac
                     self.assertFalse((self.tmp / 'ports').exists())
                     self.assertFalse((self.tmp / 'ip-calls').exists())
 
+    @requires('flock', why='device-usb serializes USB role changes with flock(1)')
     def test_metadata_and_wifi_gadget_non_ethernet_exclusion(self):
         self.make_nic()
         wifi = self.make_nic('wlan1'); (wifi / 'wireless').mkdir()
@@ -205,12 +208,14 @@ esac
             self.assertEqual(json.loads(self.call_usb(shell, 'set-lan-auto', '0').stdout)['ok'], 0)
             self.assertEqual((self.tmp / 'uci.lan_auto').read_text(), '1')
 
+    @requires('flock', why='device-usb serializes USB role changes with flock(1)')
     def test_auto_policy_rejects_invalid_or_non_host_enable(self):
         for shell in self.each_shell():
             for value in ('1', '2', '; reboot'):
                 self.assertEqual(json.loads(self.call_usb(shell, 'set-lan-auto', value).stdout)['ok'], 0)
             self.assertEqual(json.loads(self.call_usb(shell, 'set-lan-auto', '0').stdout)['ok'], 1)
 
+    @requires('flock', why='device-usb serializes USB role changes with flock(1)')
     def test_multiple_new_adapters_each_saved_once(self):
         self.make_nic('eth0'); self.make_nic('eth1')
         self.role.write_text('host\n')
@@ -257,6 +262,7 @@ esac
             self.assertFalse(self.boot_file.exists())
             self.assertEqual((self.tmp / 'uci.net_auto').read_text(), '0')
 
+    @requires('flock', why='device-usb serializes USB role changes with flock(1)')
     def test_f50_host_uses_explicit_role_adapter(self):
         for shell in self.each_shell():
             self.role.write_text('device\n')
@@ -299,6 +305,7 @@ esac
             self.assertEqual((self.tmp / 'uci.role_auto').read_text(), '1')
             self.wait_text(self.tmp / 'role-request', 'host')
 
+    @requires('flock', why='device-usb serializes USB role changes with flock(1)')
     def test_host_only_usb_adapter_list_and_idempotent_bridge_add(self):
         usbdev = self.tmp / 'usb1' / '1-1'
         usbdev.mkdir(parents=True)
@@ -336,6 +343,7 @@ esac
             self.assertEqual(json.loads(self.call_usb(shell, 'net-add', 'sipa_eth0').stdout)['ok'], 0)
             self.assertEqual(json.loads(self.call_usb(shell, 'net-add', 'rndis0').stdout)['ok'], 0)
 
+    @requires('flock', why='device-usb serializes USB role changes with flock(1)')
     def test_selected_usb_nic_reattaches_without_network_reload(self):
         usbdev = self.tmp / 'usb1' / '1-1'
         usbdev.mkdir(parents=True)
@@ -430,6 +438,7 @@ esac
             self.call_usb(shell,'set-role','device','0')
             self.assertEqual(json.loads(self.call_usb(shell,'get').stdout)['role_error'],0)
 
+    @requires('flock', why='device-usb serializes USB role changes with flock(1)')
     def test_native_override_waits_for_data_readback_and_cancellation_replaces_policy(self):
         root=self.tmp/'native-root';port=root/'sys/class/typec/port0';port.mkdir(parents=True)
         (port/'data_role').write_text('host [device]\n')

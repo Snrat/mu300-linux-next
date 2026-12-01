@@ -7,6 +7,7 @@ import struct
 import subprocess
 import tempfile
 import unittest
+from helpers import requires
 
 TOP = Path(__file__).resolve().parents[1]
 SOURCE = TOP / 'tools/modem-loader/modem-loader-patch.c'
@@ -226,6 +227,7 @@ def thumb_fixture(base=0x10000):
 
 
 @unittest.skipUnless(compiler(), 'host C compiler unavailable')
+@requires('linux', why="builds and runs the device's modem-loader helper, a Linux program")
 class LoaderABI(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

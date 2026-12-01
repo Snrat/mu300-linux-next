@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from helpers import TOP
+from helpers import TOP, requires
 
 
 SMS = TOP / 'rootfs/overlay/opt/mu300/bin/mu300-sms'
@@ -17,6 +17,7 @@ PDU_AWK = TOP / 'rootfs/overlay/opt/mu300/lib/sms-pdu.awk'
 
 
 class SmsCapacity(unittest.TestCase):
+    @requires('linux', why='mu300-sms reads /proc/uptime and decodes PDUs with BusyBox or GNU awk')
     def test_direct_pdu_is_persisted_and_imported_idempotently(self):
         # SMS-DELIVER from 1234, GSM-7 "hello"; direct delivery must survive
         # duplicate network attempts without producing duplicate inbox rows.
@@ -45,6 +46,7 @@ class SmsCapacity(unittest.TestCase):
             self.assertIn('multipart_part: 1\n', headers + '\n')
 
 
+    @requires('linux', why='mu300-sms reads /proc/uptime and decodes PDUs with BusyBox or GNU awk')
     def test_import_preserves_body_with_empty_ref_and_multipart_ref(self):
         # UCS-2 avoids relying on a mock decoder and includes Chinese plus
         # punctuation that must not be interpreted by the shell.
