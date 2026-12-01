@@ -154,7 +154,8 @@ class FusionBuild(unittest.TestCase):
 class RelayAddress(unittest.TestCase):
     def test_failed_add_preserves_owned_address_and_exit_preserves_existing(self):
         base = 'openwrt/overlay/opt/mu300/bin/ndp-learn'
-        for target in ('', 'platforms/u30pro'):
+        # One copy: every image, the UMS9632 ones included, ships the repository's.
+        for target in ('',):
             with self.subTest(target=target):
                 source = (ROOT / target / base).read_text()
                 prefix = source.split('prefix_hosts() {', 1)[1].split('\n\ndrop_old_prefix', 1)[0]
@@ -220,7 +221,7 @@ class FusionOTA(unittest.TestCase):
             check_uid.write_text('#!/bin/sh\necho 0\n')
             check_uid.chmod(0o755)
             env = dict(os.environ, PATH=str(temp) + ':' + os.environ['PATH'])
-            for path in (ROOT / updater, ROOT / 'platforms/u30pro' / updater):
+            for path in (ROOT / updater,):  # one copy for every image
                 script = temp / 'updater'
                 script.write_text(path.read_text().replace('CONF=/etc/mu300', f'CONF="{temp}"'))
                 for verb in ('check', 'apply', 'boot', 'kernel'):
