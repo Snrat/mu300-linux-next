@@ -206,6 +206,7 @@ elif args[0]=='batch':
             for key in ('v50_card','v50_route0','v50_route1'):self.assertNotIn(key,values)
             self.assertEqual(values['data_sim'],'1')
 
+    @unittest.skipUnless((TOP/'devices/u30pro').is_dir(), 'Pro model libraries are in the Pro repository')
     def test_u30pro_incompatible_pair_is_pruned_before_boot_but_valid_pair_survives(self):
         self.product('u30pro',0)
         self.config(u30pro_card='3',u30pro_route0='3',u30pro_route1='2',data_sim='1')

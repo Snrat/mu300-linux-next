@@ -136,12 +136,12 @@ else:sys.exit(2)
         self.stub('euicc-guard', '[ "$1" = --guard ] || exit 1; shift; export UNISOC_EUICC_GUARDED=1; exec "$@"')
         self.extra=dict(MU300_EUICC_TOOL=self.stubs/'euicc-guard',MU300_SYSROOT=self.root,MU300_BIN=self.stubs,MU300_V50_CARD_LIB=LIB,
                         MU300_V50_RUN=self.run,MU300_V50_MUX=self.hw,MU300_DASH_CACHE_ROOT=self.tmp/'cache',MU300_DASH_BIN=self.dash)
-        self.pair=self.tmp/'v50-pair'
-        self.pair.write_text((BIN/'mu300-v50-card-pair').read_text().replace('#!/bin/sh\n','#!/bin/sh\n'+shims+'\n',1))
+        self.pair_script=self.tmp/'v50-pair'
+        self.pair_script.write_text((BIN/'mu300-v50-card-pair').read_text().replace('#!/bin/sh\n','#!/bin/sh\n'+shims+'\n',1))
         self.extra['MU300_V50_CONTROL']=self.stubs/'mu300-v50-sim'
 
     def run_pair(self,shell,*args,**env):
-        return self.script(shell,self.pair,*args,**dict(self.extra,**env))
+        return self.script(shell,self.pair_script,*args,**dict(self.extra,**env))
 
     def call(self,shell,*args,**env):
         return self.script(shell,self.controller,*args,**dict(self.extra,**env))
@@ -299,7 +299,7 @@ class V50Cards(CardsFixture):
         (self.dash/'lock-jobs.sh').write_text((TOP/'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/lock-jobs.sh').read_text())
         adapter=self.tmp/'job-adapter'
         adapter.write_text((TOP/'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/data-sim').read_text().replace('/opt/mu300/bin/',str(self.stubs)+'/'))
-        self.stub('mu300-v50-card-pair',f'exec /bin/sh "{self.pair}" "$@"')
+        self.stub('mu300-v50-card-pair',f'exec /bin/sh "{self.pair_script}" "$@"')
         for shell in self.each_shell():
             self.state.write_text(json.dumps(self.initial))
             for name in ('chip_select','psim_select'):(self.hw/name).write_text('0\n')
