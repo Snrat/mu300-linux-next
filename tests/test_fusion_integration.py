@@ -54,7 +54,8 @@ class FusionBuild(unittest.TestCase):
                 self.assertEqual(env, native)
                 events.append(action)
                 if action == 'build':
-                    self.assertEqual((tree, script), (pro, 'tools/build-release.py'))
+                    self.assertEqual((tree, script), (root, 'tools/build-release.py'))
+                    self.assertEqual(args[args.index('--profiles')+1:args.index('--profiles')+3], ('u30pro-6.18', 'f50pro-6.18'))
                     (tree / 'release/u30pro-openwrt-new.zip').touch()
                     (tree / 'release/f50pro-openwrt-new.zip').touch()
                 elif action == 'package':

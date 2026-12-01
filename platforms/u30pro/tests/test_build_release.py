@@ -16,7 +16,8 @@ import zipfile
 
 TOP = Path(__file__).resolve().parents[1]
 REPO = TOP.parents[1]  # repository root: shared sources
-spec = importlib.util.spec_from_file_location('build_release', TOP / 'tools/build-release.py')
+# The repository's single entry serves the UMS9632 profiles too.
+spec = importlib.util.spec_from_file_location('build_release', TOP.parents[1] / 'tools/build-release.py')
 build = importlib.util.module_from_spec(spec); spec.loader.exec_module(build)
 
 

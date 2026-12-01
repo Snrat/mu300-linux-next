@@ -49,7 +49,7 @@ def refresh():
             raise ValueError('No prior verified release archive found for ' + product)
         source_archives[product] = max(candidates, key=lambda path: path.stat().st_mtime_ns)
 
-    verify = runpy.run_path(str(TOP / 'tools/build-release.py'))['verify_archive']
+    verify = runpy.run_path(str(REPO / 'tools/build-release.py'))['verify_archive']
     for path in source_archives.values():
         verify(path, require_diff=True, require_android=True)
 

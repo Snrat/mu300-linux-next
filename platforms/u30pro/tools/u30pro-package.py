@@ -612,7 +612,7 @@ def root_archive_member(member):
 
 
 def publish_archive(candidate, output, *, windows, portable=False):
-    runpy.run_path(str(TOP/'tools/build-release.py'))['verify_archive'](
+    runpy.run_path(str(REPO/'tools/build-release.py'))['verify_archive'](
         candidate, require_diff=not portable, require_android=not (windows or portable),
         windows_only=windows and not portable, portable=portable)
     sha = digest(candidate)

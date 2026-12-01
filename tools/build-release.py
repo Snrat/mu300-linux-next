@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
-"""Local build task logging and serial release assembly; never flash a device.
+"""Local build task logging and serial release assembly for every profile; never flash a device.
 
 Run in Linux/WSL. Native installer compilation keeps installer/build.py.
 plan/check are read-only; package reuses verified kernels/APKs and assembles rootfs.
+MU300 (UMS9620) profiles run here; the UMS9632 products (U30 Pro, F50 Pro) run
+through platforms/u30pro/tools/u30pro-build.py with this lock and task log.
+One call selects one family; "all" means the MU300 profiles.
 """
 import argparse
 from contextlib import contextmanager
@@ -24,6 +27,11 @@ TOP = Path(__file__).resolve().parents[1]
 sys.dont_write_bytecode = True
 OWNER = 'mu300-build-release-v1'
 PROFILES = ('mu300-7.2', 'mu300-6.18')
+UMS9632 = ('u30pro-6.18', 'f50pro-6.18')
+PRO = TOP / 'platforms/u30pro'
+MU300_ACTIONS = ('plan', 'check', 'package', 'publish-completed', 'add-diff', 'repair-installer',
+                 'refresh-installers', 'run', 'status', 'clean-staging')
+UMS9632_ACTIONS = ('plan', 'check', 'bootstrap', 'compile', 'build', 'run', 'status', 'package')
 COMMON = ('inputs', 'desktop_tools', 'block_apk', 'wifi_apks', 'iwinfo_apks', 'lpac_apks','bluetooth_decoder')
 
 
@@ -238,7 +246,7 @@ class Task:
         if not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,60}', label):
             raise ValueError('Invalid task label')
         self.workspace = workspace
-        stamp = datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')
+        stamp = datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S%f')
         self.id = stamp + '-' + label + '-' + str(os.getpid())
         self.logs = TOP / 'out/build-logs' / self.id
         self.logs.mkdir(parents=True)
@@ -438,10 +446,11 @@ def add_diff(task,rows,source,repair_installer=False,refresh_native=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('plan', 'check', 'package', 'publish-completed', 'add-diff', 'repair-installer', 'refresh-installers', 'run', 'status', 'clean-staging'))
-    parser.add_argument('--profiles', nargs='+', choices=('all', *PROFILES), default=['all'])
-    parser.add_argument('--workspace', type=Path, default=Path.home() / 'openwrt-build')
-    parser.add_argument('--config', type=Path, default=TOP / 'tools/build-layout.json')
+    parser.add_argument('action', choices=tuple(dict.fromkeys(MU300_ACTIONS + UMS9632_ACTIONS)))
+    parser.add_argument('--profiles', nargs='+', choices=('all', *PROFILES, *UMS9632), default=['all'])
+    parser.add_argument('--workspace', type=Path)
+    parser.add_argument('--config', type=Path)
+    parser.add_argument('--jobs', type=int, default=2)
     parser.add_argument('--label', default='build')
     parser.add_argument('--source-release',type=Path)
     # Compiler arguments follow -- and are passed without a shell.
@@ -449,8 +458,22 @@ def main():
     if command and command[0] == '--': command = command[1:]
     if command and args.action != 'run': parser.error('Unexpected extra arguments')
     if os.name == 'nt': parser.error('Run in WSL; see docs/LOCAL-BUILD.zh-CN.md')
-    workspace = args.workspace.expanduser().resolve()
     profiles = list(PROFILES) if 'all' in args.profiles else list(dict.fromkeys(args.profiles))
+    families = {p in UMS9632 for p in profiles}
+    if len(families) != 1:
+        parser.error('Select the MU300 or the UMS9632 profiles in one call, not both')
+    if families == {True}:
+        if args.action not in UMS9632_ACTIONS:
+            parser.error(args.action + ' is not a UMS9632 action')
+        args.config = args.config or Path(os.environ.get('U30PRO_BUILD_CONFIG', str(PRO/'tools/build-layout.json')))
+        native = runpy.run_path(str(PRO/'tools/u30pro-build.py'))
+        workspace, _ = native['load_layout'](args.config, args.workspace)
+        native['dispatch_release'](args, command, workspace, profiles, workspace_lock=workspace_lock, task_type=Task)
+        return
+    if args.action not in MU300_ACTIONS:
+        parser.error(args.action + ' is a UMS9632 action')
+    args.config = args.config or TOP / 'tools/build-layout.json'
+    workspace = (args.workspace or Path.home() / 'openwrt-build').expanduser().resolve()
     common, rows = layout(args.config, workspace, profiles)
     if args.action == 'plan':
         print(json.dumps({'workspace': str(workspace), 'inputs': common, 'profiles': rows,
@@ -483,5 +506,5 @@ def main():
 if __name__ == '__main__':
     try:
         main()
-    except (ValueError, OSError, subprocess.SubprocessError) as error:
+    except (ValueError, KeyError, OSError, subprocess.SubprocessError) as error:
         sys.exit('Build stopped: ' + str(error))

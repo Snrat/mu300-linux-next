@@ -182,8 +182,9 @@ def main(argv=None):
             else:
                 prepared.unlink(missing_ok=True)
                 action = 'compile' if args.compile_only else 'build'
-                call(PRO, PYTHON, 'tools/build-release.py', action, '--workspace', work,
-                     '--profiles', 'all', '--jobs', args.jobs, '--label', 'fusion-pro-'+action, env=env)
+                call(ROOT, PYTHON, 'tools/build-release.py', action, '--workspace', work,
+                     '--profiles', 'u30pro-6.18', 'f50pro-6.18', '--jobs', args.jobs,
+                     '--label', 'fusion-pro-'+action, env=env)
                 build_mu300(work, env, args.jobs)
                 if args.compile_only:
                     if clean_source_revision() != revision:

@@ -59,11 +59,11 @@ def build_plan(opts):
 
 
 def execute(step, action):
-    directory = ROOT / step['source']
+    # One entry for every profile; step['source'] is where the profile's release ZIPs go.
     print(f"[{step['target']}] {action} ({step['platform']}, Linux {step['kernel_series']})", flush=True)
     return subprocess.run(
-        [sys.executable, str(directory / 'tools/build-release.py'), action, *step['arguments']],
-        cwd=directory,
+        [sys.executable, str(ROOT / 'tools/build-release.py'), action, *step['arguments']],
+        cwd=ROOT,
     ).returncode
 
 

@@ -171,14 +171,14 @@ def dispatch_release(args, command, workspace, profiles, *, workspace_lock, task
         return
     _, paths = load_layout(args.config, workspace, profiles[0].removesuffix('-6.18'))
     if args.action == 'status':
-        status = TOP / 'out/build-state/latest.json'
+        status = REPO / 'out/build-state/latest.json'
         print(status.read_text(encoding='utf-8') if status.exists() else 'No U30 Pro build task has run')
         return
     sources = check_sources()
     if args.action == 'plan':
         print(json.dumps({'profile': profiles[0], 'sources': sources, 'inputs': paths,
                          'workspace': workspace, 'output': TOP / 'release',
-                         'logs': TOP / 'out/build-logs', 'package_ready': False}, indent=2, default=str))
+                         'logs': REPO / 'out/build-logs', 'package_ready': False}, indent=2, default=str))
         return
     if args.action == 'check':
         print(json.dumps({**sources, **check_inputs(paths)}, indent=2))
