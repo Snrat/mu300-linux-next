@@ -17,6 +17,18 @@
 
 原项目的 `mu300-update` 仍是函数库（`mu300-user-packages`、构建脚本和账号迁移服务会加载它）。在 Fusion 镜像上，它的 `check` 转给 `fusion-update`，`apply`、`boot`、`rollback`、`rollback-boot`、`clean` 拒绝执行并提示改用 `fusion-update`，不会再装上原项目的系统。
 
+## 设备网页“系统更新”
+
+LuCI 的“系统 → 系统更新”（`luci-app-mu300` 的 `view/mu300/update.js`）：
+
+- 打开页面时检查一次，也可以点“检查更新”；后台不轮询，只有操作进行时才每 2 秒读一次状态；
+- 显示当前版本、最新版本、发布日期、下载大小和更新说明（中文界面显示中文说明，其他语言显示英文说明，按纯文本显示）；
+- “下载并升级”要确认两次，之后依次执行 `fusion-update download` 和 `apply --reboot`，下载时显示进度；
+- 有保留的上一版本时显示“回退到上一版本”，确认一次后执行 `rollback --reboot`；
+- 可以把更新源改成镜像地址，或恢复默认。
+
+后端是 rpcd 的 ucode 插件 `fusionupdate`（`usr/share/rpcd/ucode/fusionupdate.uc`，逻辑在 `usr/share/ucode/mu300/update.uc`）。读取权限只有 `status`，写入权限只有 `check`、`upgrade`、`rollback`、`set_source`；后台启动的命令都是固定的，`set_source` 只接受 http(s) 地址并写进 uci。
+
 ## 信任
 
 - 索引：发布密钥对 `mu300-fusion-index` 命名空间的签名；包：对 `mu300-fusion-bundle` 的签名。两者不能互相顶替。

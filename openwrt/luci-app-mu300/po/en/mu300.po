@@ -229,6 +229,9 @@ msgstr "Traffic management"
 msgid "Wi-Fi 中继"
 msgstr "Wi-Fi uplink"
 
+msgid "系统更新"
+msgstr "System update"
+
 msgid "切换到 Android"
 msgstr "Switch to Android"
 

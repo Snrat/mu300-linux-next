@@ -1,0 +1,6 @@
+{
+  "luci-app-mu300": {
+    "read": {"ubus": {"fusionupdate": ["status"]}},
+    "write": {"ubus": {"fusionupdate": ["check", "upgrade", "rollback", "set_source"]}}
+  }
+}

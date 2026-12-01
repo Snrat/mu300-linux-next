@@ -211,5 +211,18 @@
         "luci-app-mu300"
       ]
     }
+  },
+  "admin/system/fusion-update": {
+    "title": "\u7cfb\u7edf\u66f4\u65b0",
+    "order": 84,
+    "action": {
+      "type": "view",
+      "path": "mu300/update"
+    },
+    "depends": {
+      "acl": [
+        "luci-app-mu300"
+      ]
+    }
   }
 }

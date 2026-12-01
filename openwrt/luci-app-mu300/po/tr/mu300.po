@@ -229,6 +229,9 @@ msgstr "Veri yönetimi"
 msgid "Wi-Fi 中继"
 msgstr "Wi-Fi bağlantısı"
 
+msgid "系统更新"
+msgstr "Sistem güncellemesi"
+
 msgid "切换到 Android"
 msgstr "Android’e geç"
 
