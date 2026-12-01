@@ -2,7 +2,7 @@
 # Host-only integration checks. All modem bytes go to synthetic PTYs. The checks
 # are independent (each owns its temporary files, containers and sockets) and
 # read only the Pro sources, so tools/parallel-checks.py runs them at once and
-# prints each one's output as a block (U30PRO_CHECK_JOBS, default 8).
+# prints each one's output as a block (U30PRO_CHECK_JOBS, default 4).
 set -eu
 [ "${U30PRO_BUILD_LOCKED:-}" = 1 ] || { echo 'Use tools/build-release.py run' >&2; exit 2; }
 top=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)

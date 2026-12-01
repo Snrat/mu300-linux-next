@@ -6,7 +6,8 @@ lines starting with # are ignored. Each command runs with /bin/sh -c in the
 caller's environment; its stdout and stderr are kept together and printed when
 it ends, so concurrent checks never interleave. After a failure no further
 check starts; the running ones finish, then the runner exits 1 and names every
-failed check. U30PRO_CHECK_JOBS sets how many run at once (default 8).
+failed check. U30PRO_CHECK_JOBS sets how many run at once (default 4: with 8,
+podman exec/run contention made a container-heavy check fail once).
 """
 import os
 import subprocess
@@ -78,7 +79,7 @@ def run_all(checks, jobs, out=sys.stdout, poll=0.2):
 
 def main():
     checks = parse(sys.stdin)
-    jobs = int(os.environ.get('U30PRO_CHECK_JOBS') or 8)
+    jobs = int(os.environ.get('U30PRO_CHECK_JOBS') or 4)
     started = time.monotonic()
     failed = run_all(checks, jobs)
     print(f'{len(checks)} checks, {jobs} at a time, {time.monotonic() - started:.0f} s', flush=True)

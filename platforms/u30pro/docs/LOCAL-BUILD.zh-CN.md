@@ -66,7 +66,7 @@ python3 tools/build-release.py run --config tools/build-layout.local.json --work
   `release.json`、`image-version` 和 OTA `current.json`），每个机型都运行。
 
 `test-u30pro-native.sh` 的约 60 项检查彼此独立（各自的临时目录、容器和套接字），由
-`tools/parallel-checks.py` 同时运行，默认 8 项，`U30PRO_CHECK_JOBS` 可改；每项的输出在结束后
+`tools/parallel-checks.py` 同时运行，默认 4 项（8 项时 podman 争用曾让一项容器检查失败），`U30PRO_CHECK_JOBS` 可改；每项的输出在结束后
 整段打印，出现失败后不再启动新的检查。`test-u30pro-root.py` 中目标 Python 下的 8 组单元测试
 各用一个容器，每次最多同时运行 4 个（8 个同时跑时，一个依赖退出时限的用例曾经超时）。
 
