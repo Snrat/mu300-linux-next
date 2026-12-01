@@ -24,7 +24,7 @@
     {"name": "openwrt-passwall2", "url": "https://github.com/Openwrt-Passwall/openwrt-passwall2",
      "commit": "8900ebcb1daeffce1aabe069b6b5af96901e5ffc", "tag": "26.11.23-1",
      "license": "GPL-3.0-only", "license_file": "LICENSE",
-     "note": "luci-app-passwall2 and its translations; formerly github.com/xiaorouji/openwrt-passwall2, which no longer resolves"},
+     "note": "luci-app-passwall2 and its translations"},
     {"name": "openwrt-passwall-packages", "url": "https://github.com/Openwrt-Passwall/openwrt-passwall-packages",
      "commit": "1ad22706a9377880628a6fd334c6a20298d1281e", "branch": "main",
      "license": "NOASSERTION", "license_file": null,

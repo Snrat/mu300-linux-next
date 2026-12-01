@@ -103,7 +103,7 @@ python3 tools/build-extension.py openclash --workspace WS --output release/exten
 
 | 扩展 | 版本 | 上游（锁定提交） | 许可 |
 | --- | --- | --- | --- |
-| PassWall2 | 26.11.23-2 | Openwrt-Passwall/openwrt-passwall2 `8900ebcb`（原 xiaorouji 地址已失效） | GPL-3.0-only |
+| PassWall2 | 26.11.23-2 | Openwrt-Passwall/openwrt-passwall2 `8900ebcb` | GPL-3.0-only |
 | 包配方 | | Openwrt-Passwall/openwrt-passwall-packages `1ad22706` | 无许可文件，按组件 |
 | Xray-core | 26.11.9（源码编译，Go 1.27） | XTLS/Xray-core `676eaf66` | MPL-2.0 |
 | geoview | 0.2.9（源码编译） | snowie2000/geoview `eab57dff` | Apache-2.0（配方声明，上游无许可文件） |
