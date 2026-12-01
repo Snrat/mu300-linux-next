@@ -236,6 +236,9 @@ def main(include_modem=True):
         'usr/sbin/u30pro-battlog':'devices/u30pro/native/ui/native-control/overlay/usr/sbin/u30pro-battlog',
         'etc/init.d/u30pro-battlog':'devices/u30pro/native/ui/native-control/overlay/etc/init.d/u30pro-battlog',
         'www/luci-static/resources/view/mu300/battery.js':'openwrt/luci-app-mu300/htdocs/luci-static/resources/view/mu300/battery.js',
+        'www/luci-static/resources/view/mu300/battery-u30pro.js':'openwrt/luci-app-mu300/htdocs/luci-static/resources/view/mu300/battery-u30pro.js',
+        'www/luci-static/resources/mu300/battery-view.js':'openwrt/luci-app-mu300/htdocs/luci-static/resources/mu300/battery-view.js',
+        'usr/share/luci/menu.d/luci-app-mu300.json':'openwrt/luci-app-mu300/root/usr/share/luci/menu.d/luci-app-mu300.json',
 
         'opt/mu300/bin/mu300-modemd':'rootfs/overlay/opt/mu300/bin/mu300-modemd',
         'opt/mu300/lib/modemd-service.sh':'rootfs/overlay/opt/mu300/lib/modemd-service.sh',

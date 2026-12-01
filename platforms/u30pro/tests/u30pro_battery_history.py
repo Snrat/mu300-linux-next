@@ -111,12 +111,12 @@ class BatteryHistory(unittest.TestCase):
 
     def test_luci_reads_the_menu_with_its_actual_stream_parser(self):
         menu=TOP/'openwrt/luci-app-mu300/root/usr/share/luci/menu.d/luci-app-mu300.json'
-        script='import { open } from "fs"; let m=json(open("/menu.json","r")); printf("%J",m["admin/modem/battery"]);'
+        script='import { open } from "fs"; let m=json(open("/menu.json","r")); printf("%J",m["admin/modem/battery-u30pro"]);'
         result=subprocess.run(['docker','run','--rm','--platform','linux/arm64','-v',str(menu)+':/menu.json:ro',
             '--entrypoint','/usr/bin/ucode',os.environ.get('U30PRO_ROOTFS_IMAGE','u30pro-rootfs:25.12.5'),'-e',script],capture_output=True,text=True,timeout=30)
         self.assertEqual(result.returncode,0,result.stderr)
         entry=json.loads(result.stdout)
-        self.assertEqual(entry['action']['path'],'mu300/battery')
+        self.assertEqual(entry['action']['path'],'mu300/battery-u30pro')
         self.assertEqual(entry['depends']['fs'],{'/run/u30pro-battery/present':'file'})
 
     def test_native_screen_consumer_reads_the_production_output(self):

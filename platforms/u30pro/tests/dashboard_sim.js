@@ -138,6 +138,17 @@ const tick=async()=>{for(let i=0;i<30;i++)await Promise.resolve();};
             assert.deepEqual(requests,[model+'-pair-'+first+'-'+second]);
             assert.equal(common.selectedSlot(),target===0||target===3?'0':'1','source combinations do not change the viewed/data slot');
         }
+        if(model==='v50'&&cards.length>2) {
+            // V50 keeps its own card pair editor (mu300-v50-card-pair) and labels.
+            const source0=all(root,'select').find(n=>n.id==='mud-v50-source0'),source1=all(root,'select').find(n=>n.id==='mud-v50-source1');
+            assert.deepEqual(source0.children.map(n=>Number(n.value)),cards.filter(n=>n===0||n===3));
+            assert.deepEqual(source1.children.map(n=>Number(n.value)),cards.filter(n=>n!==0&&n!==3));
+            if(cards.includes(3))assert.equal(select.children.find(n=>n.value==='3').textContent,'外置 SIM');
+            const first=cards.includes(3)?3:0,second=cards.includes(2)?2:1;
+            source0.value=String(first);source1.value=String(second);requests.length=0;
+            all(root,'button').find(n=>n.id==='mud-v50-pair-apply').onclick();await tick();
+            assert.deepEqual(requests,['v50-pair-'+first+'-'+second]);
+        }
         physical.ready=false;await view.refresh();assert(button.disabled);
         view.unload();
     }
