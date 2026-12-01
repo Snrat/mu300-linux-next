@@ -322,7 +322,8 @@ esac
     @unittest.skipUnless(shutil.which('ssh-keygen'), 'needs OpenSSH ssh-keygen')
     def test_signed_bundle_names_its_signer_and_any_change_is_refused(self):
         key = self.root / 'release-key'
-        subprocess.run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-C', 'test', '-f', str(key)], check=True)
+        subprocess.run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-C', 'test', '-f', str(key)], check=True,
+                       stdin=subprocess.DEVNULL)
         signers = self.root / 'fusion-signers'
         public = ' '.join(key.with_suffix('.pub').read_text().split()[:2])
         signers.write_text('# test only\nfusion-test namespaces="mu300-fusion-bundle" ' + public + '\n')
@@ -332,7 +333,8 @@ esac
                                         portable=True, signing_key=key)
             # A key the installer does not list is refused before anything is published.
             other = self.root / 'other-key'
-            subprocess.run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', str(other)], check=True)
+            subprocess.run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', str(other)], check=True,
+                           stdin=subprocess.DEVNULL)
             with self.assertRaisesRegex(ValueError, 'not an allowed'):
                 BUNDLE['assemble'](inputs, self.root / 'other.zip', VERSION, lambda *_: None,
                                    portable=True, signing_key=other)
