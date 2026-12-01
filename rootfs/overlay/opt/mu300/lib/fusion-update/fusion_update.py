@@ -18,10 +18,12 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import runpy
 import shutil
 import struct
 import sys
+import tarfile
 import zipfile
 
 HERE = Path(__file__).resolve().parent
@@ -88,6 +90,252 @@ def verify_extension(manifest_file, signature_file):
     armored = Path(signature_file).read_bytes().decode('utf-8', 'replace')
     signer = signature['verify'](Path(manifest_file).read_bytes(), armored, signers(), EXTENSION_NAMESPACE)
     return {'signer': signer}
+
+
+# --- extensions -------------------------------------------------------------------------------
+# The extension packages (mu300-ext installs them) and the signed catalog of the ones on offer
+# (fusion_extensions.py). A full update keeps the installed extensions: before the switch every
+# one gets a package for the new system (a file the user gave, the kept copy, or the catalog's),
+# and the new system installs them at its first boot (etc/mu300/extensions/pending).
+
+EXT_DIR = 'etc/mu300/extensions'
+UPK_DIR = 'etc/mu300/user-packages'
+UPK_ORPH = 'etc/mu300/orphaned-config'
+_RECORD = re.compile(r'[a-z][a-z0-9_-]{0,31}')
+
+
+def extension_lib():
+    loaded = sys.modules.get('mu300_extension')
+    if loaded is None:
+        spec = importlib.util.spec_from_file_location('mu300_extension', HERE / 'extension.py')
+        loaded = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = loaded
+        spec.loader.exec_module(loaded)
+    return loaded
+
+
+def target_of(files):
+    """(OpenWrt release, package architecture, platform) from a system's files, read as mu300-ext reads them."""
+    release = re.search(r"^DISTRIB_RELEASE='([^']*)'", files.get('etc/openwrt_release') or '', re.M)
+    arch = ((files.get('etc/apk/arch') or '').splitlines() or [''])[0].strip()
+    if not release or not release[1] or not arch:
+        raise ValueError('The system has no OpenWrt version or package architecture')
+    marker = files.get('etc/mu300/platform')
+    if marker is not None and marker.strip() != 'u30pro':
+        raise ValueError('Unknown platform marker: ' + marker.strip())
+    return {'openwrt': release[1], 'arch': arch, 'platform': 'ums9632' if marker is not None else 'ums9620'}
+
+
+TARGET_FILES = ('etc/openwrt_release', 'etc/apk/arch', 'etc/mu300/platform')
+
+
+def system_target(root):
+    files = {}
+    for name in TARGET_FILES:
+        path = Path(root) / name
+        if path.is_file():
+            files[name] = path.read_text(encoding='utf-8', errors='replace')
+    return target_of(files)
+
+
+def rootfs_target(tarball):
+    """The target of a release's root filesystem archive (mu300-openwrt.tar.gz)."""
+    files = {}
+    with tarfile.open(tarball, 'r:gz') as tar:
+        for member in tar:
+            name = member.name.removeprefix('./')
+            if name in TARGET_FILES and member.isfile() and member.size < 65536:
+                files[name] = tar.extractfile(member).read().decode('utf-8', 'replace')
+                if len(files) == len(TARGET_FILES):
+                    break
+    return target_of(files)
+
+
+def extension_records(system):
+    """{id: record} of the extensions mu300-ext installed in SYSTEM (unreadable ones stop: they are installed)."""
+    found = {}
+    folder = Path(system) / EXT_DIR
+    for path in sorted(folder.glob('*.json')) if folder.is_dir() else []:
+        ident = path.name[:-5]
+        if not _RECORD.fullmatch(ident) or ident == 'last-install':
+            continue
+        try:
+            record = json.loads(path.read_text(encoding='utf-8'))
+        except ValueError:
+            record = None
+        if not isinstance(record, dict) or record.get('id') != ident or not isinstance(record.get('packages'), list):
+            raise ValueError(f'Unreadable extension record /{EXT_DIR}/{path.name}; repair or remove it first')
+        found[ident] = record
+    return found
+
+
+def compatible(ext, target):
+    lib = extension_lib()
+    lib.check_compatibility(ext, target['openwrt'], target['arch'], target['platform'])
+
+
+def verify_catalog(catalog_file, signature_file):
+    catalogs, signature = module('fusion_extensions.py'), module('fusion_signature.py')
+    armored = Path(signature_file).read_text(encoding='ascii') if Path(signature_file).is_file() else None
+    return catalogs['load'](Path(catalog_file).read_bytes(), armored, signers(), signature['verify'])
+
+
+def extensions_catalog(root, catalog_file, signature_file, rootfs=None):
+    """The signed catalog's extensions for this system (or the system in ROOTFS), keyed by id, with
+    what is installed here: its version, whether the catalog has another build, and a kept copy."""
+    catalogs = module('fusion_extensions.py')
+    catalog, signer = verify_catalog(catalog_file, signature_file)
+    target = rootfs_target(rootfs) if rootfs else system_target(root)
+    offered = catalogs['select'](catalog, target['openwrt'], target['arch'], target['platform'])
+    records = extension_records(root)
+    rows = {}
+    for ident, entry in offered.items():
+        record = records.get(ident)
+        rows[ident] = dict(entry, installed=record.get('version') if record else None,
+                           update=bool(record) and record.get('manifest_sha256') != entry['manifest_sha256'],
+                           kept=(Path(root) / EXT_DIR / 'packages' / (ident + '.fusion-ext.zip')).is_file())
+    installed = {i: {'version': r.get('version'), 'name': r.get('name', i), 'group': r.get('group'),
+                     'offered': i in rows} for i, r in records.items()}
+    return {'published': catalog['published'], 'signer': signer, 'target': target, 'extensions': rows,
+            'installed': installed}
+
+
+def extension_fetched(root, package, ident, sha256, size, rootfs=None):
+    """A downloaded catalog package: its size and digest as listed, then the package itself (integrity,
+    signature, compatibility)."""
+    path = Path(package)
+    if path.stat().st_size != size or sha256_file(path) != sha256:
+        raise ValueError(f'{path.name} differs from the size or SHA-256 in the extension catalog')
+    lib = extension_lib()
+    ext = lib.load_extension(path)
+    if ext.id != ident:
+        raise ValueError(f'{path.name} is not the package of {ident}')
+    signer = lib.check_origin(ext, signers(), module('fusion_signature.py')['verify'])
+    compatible(ext, rootfs_target(rootfs) if rootfs else system_target(root))
+    return {'id': ext.id, 'version': ext.version, 'signer': signer}
+
+
+def extensions_plan(old, rootfs, out, given=()):
+    """A package of every extension installed in OLD for the system in ROOTFS, copied to OUT/<id>.fusion-ext.zip:
+    a file the user gave (an unsigned one is their choice; a bad signature is refused), else the kept copy. The
+    rest are listed as missing (the catalog's then). Nothing of OLD changes."""
+    lib, out = extension_lib(), Path(out)
+    records = extension_records(old)
+    out.mkdir(parents=True, exist_ok=True)
+    if not records and not given:
+        plan = {'target': None, 'ready': [], 'missing': [], 'missing_ids': '', 'unused': []}
+        (out / 'plan.json').write_text(json.dumps(plan, indent=2, sort_keys=True) + '\n', encoding='utf-8')
+        return plan
+    target = rootfs_target(rootfs)
+    offered = {}
+    for name in given:
+        ext = lib.load_extension(name)
+        lib.check_origin(ext, signers(), module('fusion_signature.py')['verify'], allow_unsigned=True)
+        compatible(ext, target)
+        if ext.id in offered:
+            raise ValueError(f'Two packages of {ext.id} were given')
+        offered[ext.id] = (Path(name), 'given', ext)
+    ready, missing = [], []
+    for ident, record in records.items():
+        choice = offered.get(ident)
+        kept = Path(old) / EXT_DIR / 'packages' / (ident + '.fusion-ext.zip')
+        if choice is None and kept.is_file():
+            try:
+                ext = lib.load_extension(kept)
+                compatible(ext, target)
+                if ext.id == ident:
+                    choice = (kept, 'kept', ext)
+            except (lib.ExtensionError, OSError):
+                choice = None
+        if choice is None:
+            missing.append({'id': ident, 'name': record.get('name', ident), 'version': record.get('version')})
+            continue
+        shutil.copyfile(choice[0], out / (ident + '.fusion-ext.zip'))
+        ready.append({'id': ident, 'version': choice[2].version, 'source': choice[1]})
+    unused = sorted(set(offered) - set(records))
+    plan = {'target': target, 'ready': ready, 'missing': missing, 'missing_ids': ' '.join(m['id'] for m in missing),
+            'unused': unused}
+    (out / 'plan.json').write_text(json.dumps(plan, indent=2, sort_keys=True) + '\n', encoding='utf-8')
+    return plan
+
+
+def etc_owners(system):
+    """{etc/... file: package} from SYSTEM's apk database."""
+    owners, name, folder = {}, None, None
+    database = Path(system) / 'lib/apk/db/installed'
+    for line in database.read_text(encoding='utf-8', errors='replace').splitlines() if database.is_file() else []:
+        tag, value = line[:2], line[2:]
+        if not line:
+            name = folder = None
+        elif tag == 'P:':
+            name = value
+        elif tag == 'F:':
+            folder = value
+        elif tag == 'R:' and name and folder and (folder == 'etc' or folder.startswith('etc/')):
+            owners[folder + '/' + value] = name
+    return owners
+
+
+def extensions_carry(old, new, staged):
+    """In NEW (unpacked, settings carried over, before the switch): the staged packages go to pending/ for the
+    first boot, OLD's extension records and kept copies go (the installation writes new ones), the extension
+    packages are no user packages to fetch from the feeds, their settings come back from where the user-package
+    record set them aside, and the /etc directories only extension packages own in OLD are copied."""
+    lib = extension_lib()
+    old, new, staged = Path(old), Path(new), Path(staged)
+    records = extension_records(old)
+    if not records:
+        return {'pending': [], 'restored': [], 'carried': []}
+    folder = new / EXT_DIR
+    pending = folder / 'pending'
+    pending.mkdir(parents=True, exist_ok=True)
+    moved = []
+    for ident in records:
+        ext = lib.load_extension(staged / (ident + '.fusion-ext.zip'))
+        name = ext.id + '-' + ext.version + '.fusion-ext.zip'
+        shutil.copyfile(staged / (ident + '.fusion-ext.zip'), pending / name)
+        moved.append(name)
+        for stale in (folder / (ident + '.json'), folder / 'packages' / (ident + '.fusion-ext.zip'),
+                      folder / 'packages' / (ident + '.fusion-ext.zip.part')):
+            stale.unlink(missing_ok=True)
+    # a transaction of the old system's database means nothing to the new one
+    for stale in ('.transaction.json', '.transaction-failed.json'):
+        (folder / stale).unlink(missing_ok=True)
+    names = {n for r in records.values() for n in r['packages']}
+    restored = []
+    record = new / UPK_DIR
+    if (record / 'wanted').is_file():
+        wanted = [n for n in (record / 'wanted').read_text().split() if n not in names]
+        lines = (record / 'files').read_text().splitlines() if (record / 'files').is_file() else []
+        for line in lines:
+            package, _, path = line.partition(' ')
+            if package not in names or not path.startswith('etc/config/'):
+                continue
+            aside, back = new / UPK_ORPH / path, new / path
+            if aside.is_file() and not back.exists():
+                os.replace(aside, back)
+                restored.append('/' + path)
+        if wanted:
+            (record / 'wanted').write_text(''.join(n + '\n' for n in wanted))
+            (record / 'files').write_text(''.join(l + '\n' for l in lines if l.partition(' ')[0] not in names))
+        else:
+            shutil.rmtree(record)
+    owners = etc_owners(old)
+    top = lambda path: '/'.join(path.split('/')[:2])
+    own = {top(f) for f, p in owners.items() if p in names} - {top(f) for f, p in owners.items() if p not in names}
+    carried = []
+    for path in sorted(own - {'etc/config', 'etc'}):
+        source, target = old / path, new / path
+        if source.is_symlink() or target.exists() or target.is_symlink():
+            continue
+        if source.is_dir():
+            shutil.copytree(source, target, symlinks=True)
+        elif source.is_file():
+            shutil.copy2(source, target)
+        else:
+            continue
+        carried.append('/' + path)
+    return {'pending': moved, 'restored': restored, 'carried': carried}
 
 
 def open_bundle(bundle):
@@ -447,6 +695,25 @@ def main(argv=None):
     seven = actions.add_parser('verify-extension', help="an extension package's manifest signature (mu300-ext)")
     seven.add_argument('manifest')
     seven.add_argument('signature')
+    eight = actions.add_parser('extensions-catalog', help="the signed catalog's extensions for this system")
+    eight.add_argument('catalog')
+    eight.add_argument('signature')
+    eight.add_argument('--rootfs', help='for the system in this root filesystem archive instead')
+    nine = actions.add_parser('extension-fetched', help='a downloaded catalog package')
+    nine.add_argument('package')
+    nine.add_argument('--id', required=True)
+    nine.add_argument('--sha256', required=True)
+    nine.add_argument('--bytes', type=int, required=True)
+    nine.add_argument('--rootfs')
+    ten = actions.add_parser('extensions-plan', help="packages of the installed extensions for a new system")
+    ten.add_argument('--old', required=True)
+    ten.add_argument('--rootfs', required=True)
+    ten.add_argument('--out', required=True)
+    ten.add_argument('--given', action='append', default=[])
+    eleven = actions.add_parser('extensions-carry', help='hand the installed extensions to the new system')
+    eleven.add_argument('--old', required=True)
+    eleven.add_argument('--new', required=True)
+    eleven.add_argument('--staged', required=True)
     args = parser.parse_args(argv)
     try:
         if args.action == 'get':
@@ -465,9 +732,23 @@ def main(argv=None):
             result = boot_prepare(args.root, args.release, args.state)
         elif args.action == 'verify-extension':
             result = verify_extension(args.manifest, args.signature)
+        elif args.action == 'extensions-catalog':
+            result = extensions_catalog(args.root, args.catalog, args.signature, args.rootfs)
+        elif args.action == 'extension-fetched':
+            result = extension_fetched(args.root, args.package, args.id, args.sha256, args.bytes, args.rootfs)
+        elif args.action == 'extensions-plan':
+            result = extensions_plan(args.old, args.rootfs, args.out, args.given)
+        elif args.action == 'extensions-carry':
+            result = extensions_carry(args.old, args.new, args.staged)
         else:
             result = boot_write(args.root, args.state, args.image, args.folder, args.after_failure)
-    except (OSError, ValueError, KeyError, zipfile.BadZipFile) as error:
+    except (OSError, ValueError, KeyError, zipfile.BadZipFile, tarfile.TarError) as error:
+        print(f'fusion-update: {error}', file=sys.stderr)
+        return 1
+    except Exception as error:   # an extension package's own errors (extension.py ExtensionError)
+        lib = sys.modules.get('mu300_extension')
+        if lib is None or not isinstance(error, lib.ExtensionError):
+            raise
         print(f'fusion-update: {error}', file=sys.stderr)
         return 1
     print(json.dumps(result, ensure_ascii=False, sort_keys=True))

@@ -282,7 +282,8 @@ def remote_mode(opts, mode, ask=input, ask_password=None):
     updater = updater_files(api)
     try:
         if mode == 'update':
-            return api['update'](signed_bundle(), opts.host, ask, ask_password, updater)
+            return api['update'](signed_bundle(), opts.host, ask, ask_password, updater,
+                                 extensions=getattr(opts, 'extension', None) or ())
         return api['rollback'](opts.host, ask, ask_password, updater)
     except api['RemoteError'] as error:
         raise ValueError(str(error)) from None
@@ -324,6 +325,9 @@ def main(argv=None):
     modes.add_argument('--rollback', action='store_true',
                        help='Go back to the previous version the device kept after an update (over SSH)')
     parser.add_argument('--host', default='192.168.77.1', help='OpenWrt address for --update/--rollback')
+    parser.add_argument('--extension', action='append', default=[], type=Path, metavar='FILE',
+                        help='--update: an extension package for the new system (repeatable); the installed '
+                             'extensions otherwise come from the device or the extension catalog')
     parser.add_argument('--address', help='Wireless ADB address (host[:port]) for --install/--uninstall')
     parser.add_argument('--size', type=float, default=4, help='OpenWrt partition size in GiB for --install')
     parser.add_argument('--state', type=Path, help='Folder for the records and backups of --install/--uninstall')
@@ -332,6 +336,9 @@ def main(argv=None):
         catalog = json.loads((HERE / 'fusion-bundle.json').read_text(encoding='utf-8'))
         portable = catalog.get('installer_set') == 'portable'
         mode = chosen_mode(opts, portable)
+        if opts.extension and mode != 'update':
+            raise ValueError('--extension gives packages to --update; a new installation imports them in the '
+                             'command-line installer / --extension 只用于 --update')
         if mode in ('update', 'rollback'):
             if opts.extract_only:
                 raise ValueError('--extract-only prepares the command-line installer only')

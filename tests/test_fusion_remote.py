@@ -3,6 +3,7 @@
 No network: the remote object answers the few commands fusion_remote.py sends, and the device's state
 file changes the way fusion-update changes it. The bundle is signed with a test key by ssh-keygen.
 """
+import contextlib
 import hashlib
 import io
 import json
@@ -48,7 +49,7 @@ class Device:
             return 0, f"{w.get('free', 4000000)}\n", ''
         if command == 'date +%s':
             return 0, '1000\n', ''
-        if command.startswith(('rm -rf ', 'chmod ')):
+        if command.startswith(('rm -rf ', 'chmod ', 'mkdir -p ')):
             if command.startswith('rm -rf ' + UPLOAD) and 'mkdir' not in command:
                 w['uploads'].clear()
             return 0, '', ''
@@ -123,12 +124,36 @@ class Remote(unittest.TestCase):
     def say(self, *args, **kwargs):
         print(*args, file=self.out)
 
-    def run_update(self, answer='yes', passwords=('root',)):
+    def run_update(self, answer='yes', passwords=('root',), extensions=()):
         bundle = INSTALL['signed_bundle'](self.extracted)
         updater = INSTALL['updater_files'](REMOTE)
         asked = iter(passwords)
         return REMOTE['update'](bundle, '192.168.77.1', lambda prompt: answer, lambda prompt: next(asked), updater,
-                                opener=opener(self.world), say=self.say, sleep=lambda seconds: None)
+                                extensions=extensions, opener=opener(self.world), say=self.say,
+                                sleep=lambda seconds: None)
+
+    def test_given_extension_packages_go_up_with_the_bundle_and_to_apply(self):
+        packages = []
+        for name in ('alpha-1.0-2.fusion-ext.zip', 'beta-2.0-1.fusion-ext.zip'):
+            packages.append(self.root / name)
+            packages[-1].write_bytes(b'package ' + name.encode())
+        self.world['statuses'] = [{'operation': 'apply', 'stage': 'extensions', 'result': 'failed', 'time': 1001,
+                                   'message': 'no package of these installed extensions fits the new system: gamma'}]
+        with self.assertRaisesRegex(REMOTE['RemoteError'], 'fits the new system: gamma'):
+            self.run_update(extensions=packages)
+        for path in packages:
+            self.assertEqual(self.world['uploads'][f'{UPLOAD}/extensions/{path.name}'], path.read_bytes())
+        self.assertIn(f'apply --bundle {UPLOAD}/MU300-fusion-1.1.0-mu300.zip --extension {UPLOAD}/extensions/'
+                      f'alpha-1.0-2.fusion-ext.zip --extension {UPLOAD}/extensions/beta-2.0-1.fusion-ext.zip --reboot',
+                      self.world['started'][0])
+        self.assertIn('Extension packages for the new system / 给新系统的扩展包: alpha-1.0-2.fusion-ext.zip, '
+                      'beta-2.0-1.fusion-ext.zip', self.out.getvalue())
+        self.assertIn('installed extensions are installed again', self.out.getvalue())
+        twice = self.root / 'other'
+        twice.mkdir()
+        (twice / packages[0].name).write_bytes(b'x')
+        with self.assertRaisesRegex(REMOTE['RemoteError'], 'same file name'):
+            self.run_update(extensions=[packages[0], twice / packages[0].name])
 
     def test_update_uploads_model_files_and_updater_then_confirms_the_new_version(self):
         self.world['statuses'] = [
@@ -214,7 +239,11 @@ class Entry(unittest.TestCase):
                     'adb_program': lambda *a, **k: self.fail('ADB is not needed')}):
                 self.assertEqual(INSTALL['main'](['--update', '--host', '10.0.0.1']), 0)
                 self.assertEqual(INSTALL['main'](['--rollback']), 0)
-        self.assertEqual(called, [('update', '10.0.0.1'), ('rollback', '192.168.77.1')])
+                self.assertEqual(INSTALL['main'](['--update', '--extension', 'a.fusion-ext.zip']), 0)
+                with contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
+                    INSTALL['main'](['--rollback', '--extension', 'a.fusion-ext.zip'])
+                self.assertIn('--extension gives packages to --update', err.getvalue())
+        self.assertEqual(called, [('update', '10.0.0.1'), ('rollback', '192.168.77.1'), ('update', '192.168.77.1')])
 
     def test_bundle_ships_the_remote_side_and_the_updater(self):
         bundle = runpy.run_path(str(TOP / 'tools/fusion-bundle.py'))

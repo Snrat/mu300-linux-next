@@ -707,6 +707,220 @@ class NativeBoot(Device):
         self.assertEqual((self.root / 'dev/block/by-name/boot_b').read_bytes(), self.installed['boot'])
 
 
+TARGET = {'etc/openwrt_release': b"DISTRIB_ID='OpenWrt'\nDISTRIB_RELEASE='25.12.6'\n", 'etc/apk/arch': b'aarch64_generic\n'}
+EXT_LIB = runpy.run_path(str(TOP / 'installer/backend/fusion_extensions.py'))
+
+
+class Extensions(Device):
+    """Installed extensions across a full update, and the extension catalog commands. The installed system has the
+    extension alpha (packages alpha and alpha-lib, their settings, their own /etc/alpha with a file the user added)
+    next to the user package luci-app-extra."""
+
+    def setUp(self):
+        super().setUp()
+        from test_mu300_ext import build
+        self.build = build
+        (self.lib / 'fusion-signers').write_text(self.signers.replace(
+            'mu300-fusion-index"', 'mu300-fusion-index,mu300-fusion-extension,mu300-fusion-extensions"'))
+        # the new image says which OpenWrt it is (the real images do)
+        rootfs = self.new_release / 'payload/mu300-openwrt.tar.gz'
+        rootfs.write_bytes(tar_gz({**image_files(NEW), **TARGET}))
+        for name, data in TARGET.items():
+            (self.root / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / name).write_bytes(data)
+        self.packages = self.tmp / 'packages'
+        self.packages.mkdir()
+        self.kept = self.package('1.0-1')
+        self.install_extension(self.disk / 'openwrt', self.kept)
+
+    def package(self, version, key=True, **over):
+        folder = self.packages / version
+        folder.mkdir(exist_ok=True)
+        return self.build(folder, 'alpha', packages=[('alpha', '1.0-r1'), ('alpha-lib', '2.0-r1')], version=version,
+                          key=self.key if key else None, filename=EXT_LIB['file_name']('alpha', version), **over)
+
+    def install_extension(self, system, kept=None):
+        ext = system / 'etc/mu300/extensions'
+        (ext / 'packages').mkdir(parents=True, exist_ok=True)
+        (ext / 'alpha.json').write_text(json.dumps({
+            'format': 1, 'id': 'alpha', 'name': 'Alpha', 'version': '1.0-1', 'group': 'proxy', 'manifest_sha256': '0' * 64,
+            'packages': ['alpha', 'alpha-lib'], 'world': ['alpha']}))
+        if kept:
+            shutil.copyfile(kept, ext / 'packages/alpha.fusion-ext.zip')
+        files = {'etc/config/alpha': b"config alpha 'main'\n option server 'user'\n",
+                 'etc/alpha/rules.list': b'user rules\n', 'etc/alpha/subscription.yaml': b'user subscription\n',
+                 'etc/init.d/alpha': b'#!/bin/sh\n'}
+        for name, data in files.items():
+            (system / name).parent.mkdir(parents=True, exist_ok=True)
+            (system / name).write_bytes(data)
+        (system / 'lib/apk/db').mkdir(parents=True, exist_ok=True)
+        (system / 'lib/apk/db/installed').write_text(
+            'P:base-files\nV:1-r1\nF:etc/init.d\nR:boot\n\nP:luci-app-extra\nV:1-r1\nF:etc/config\nR:extra\n\n'
+            'P:alpha\nV:1.0-r1\nF:etc/config\nR:alpha\nF:etc/alpha\nR:rules.list\nF:etc/init.d\nR:alpha\n\n'
+            'P:alpha-lib\nV:2.0-r1\nF:etc/alpha\nR:lib.conf\n\n')
+        (system / 'etc/apk/world').write_text('base-files\nluci\nluci-app-extra\nalpha><Q1x\nalpha-lib><Q1y\n')
+        for name, data in TARGET.items():
+            (system / name).write_bytes(data)
+
+    def apply(self, *extra, **env):
+        if not hasattr(self, 'bundle_path'):
+            self.bundle_path, _ = self.signed_bundle()
+        return self.run_updater(f'OPERATION=apply; apply --bundle "{self.bundle_path}" ' + ' '.join(extra), **env)
+
+    def assert_handed_over(self, package):
+        new = self.disk / 'openwrt'
+        ext = new / 'etc/mu300/extensions'
+        self.assertEqual(sorted(p.name for p in (ext / 'pending').iterdir()), [package.name])
+        self.assertEqual((ext / 'pending' / package.name).read_bytes(), package.read_bytes())
+        self.assertFalse((ext / 'alpha.json').exists())
+        self.assertFalse((ext / 'packages/alpha.fusion-ext.zip').exists())
+        # not a user package for the feeds; its settings back in place, its own /etc directory carried over
+        self.assertEqual((new / 'etc/mu300/user-packages/wanted').read_text().split(), ['luci-app-extra'])
+        self.assertNotIn('alpha', (new / 'etc/mu300/user-packages/files').read_text())
+        self.assertEqual((new / 'etc/config/alpha').read_bytes(), b"config alpha 'main'\n option server 'user'\n")
+        self.assertFalse((new / 'etc/mu300/orphaned-config/etc/config/alpha').exists())
+        self.assertEqual((new / 'etc/alpha/subscription.yaml').read_bytes(), b'user subscription\n')
+        self.assertEqual((new / 'etc/alpha/rules.list').read_bytes(), b'user rules\n')
+        self.assertFalse((new / 'etc/init.d/alpha').exists())   # shared directory: the package brings it back
+        # the previous system keeps its extension as it was (a rollback goes back to it)
+        old = self.disk / 'openwrt.old/etc/mu300/extensions'
+        self.assertTrue((old / 'alpha.json').is_file())
+        self.assertEqual(self.status()['result'], 'done')
+
+    def serve_catalog(self, *packages, extra=()):
+        site = self.tmp / 'site'
+        site.mkdir(exist_ok=True)
+        extension = runpy.run_path(str(TOP / 'installer/backend/extension.py'))
+        entries = list(extra)
+        for path in packages:
+            shutil.copyfile(path, site / path.name)
+            ext = extension['load_extension'](path)
+            entries.append({'id': ext.id, 'name': ext.name, 'group': ext.group, 'version': ext.version,
+                            'openwrt': ext.openwrt, 'arch': ext.arch, 'platforms': list(ext.platforms),
+                            'file': path.name, 'bytes': path.stat().st_size,
+                            'sha256': hashlib.sha256(path.read_bytes()).hexdigest(),
+                            'manifest_sha256': ext.manifest_sha256, 'payload_bytes': ext.payload_bytes,
+                            'description': {'zh': '测试扩展', 'en': 'test extension'},
+                            'sources': [{'name': s['name'], 'url': s['url'], 'license': s['license']} for s in ext.sources]})
+        (site / 'fusion-extensions.json').write_bytes(EXT_LIB['build'](entries, '2026-12-10'))
+        Path(str(site / 'fusion-extensions.json') + '.sig').unlink(missing_ok=True)
+        ssh_sign(self.key, 'mu300-fusion-extensions', site / 'fusion-extensions.json')
+        return serve(self, site).replace('fusion-index.json', 'fusion-extensions.json')
+
+    def test_update_hands_the_kept_package_to_the_new_system(self):
+        result = self.apply()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assert_handed_over(self.kept)
+        result = self.run_updater('OPERATION=rollback; rollback')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        ext = self.disk / 'openwrt/etc/mu300/extensions'
+        self.assertTrue((ext / 'alpha.json').is_file())
+        self.assertEqual((ext / 'packages/alpha.fusion-ext.zip').read_bytes(), self.kept.read_bytes())
+        self.assertFalse((ext / 'pending').exists())
+
+    def test_without_a_kept_copy_the_catalog_has_the_package(self):
+        if not shutil.which('curl'):
+            self.skipTest('needs curl')
+        (self.disk / 'openwrt/etc/mu300/extensions/packages/alpha.fusion-ext.zip').unlink()   # as fusion-1.0.0 left it
+        offered = self.package('1.0-2')
+        source = self.serve_catalog(offered)
+        result = self.apply(FUSION_EXTENSIONS_SOURCE=source)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assert_handed_over(offered)
+
+    def test_a_given_package_comes_first(self):
+        given = self.package('1.0-3', key=False)   # the user's own build: their choice
+        result = self.apply('--extension', str(given))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assert_handed_over(given)
+
+    def test_a_bad_given_package_stops_before_any_change(self):
+        foreign = self.tmp / 'other-key'
+        keygen(foreign)
+        bad = self.package('1.0-4', key=False)
+        bad.unlink()
+        bad = self.build(bad.parent, 'alpha', version='1.0-4', key=foreign, filename=bad.name)
+        result = self.apply('--extension', str(bad))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('given packages could not be checked; nothing was changed', result.stderr)
+        self.assertIn('The extension signature is not valid', result.stdout + result.stderr)
+        self.assert_untouched()
+
+    def assert_untouched(self):
+        self.assertEqual((self.disk / 'openwrt/sbin/init').read_bytes(), b'#!/bin/sh\n# ' + OLD.encode() + b'\n')
+        self.assertFalse((self.disk / 'openwrt.old').exists())
+        self.assertFalse((self.disk / 'openwrt.new').exists())
+        self.assertEqual(self.boot(), self.installed_boot)
+        self.assertEqual(self.status()['result'], 'failed')
+
+    def test_no_package_for_the_new_system_stops_before_any_change(self):
+        if not shutil.which('curl'):
+            self.skipTest('needs curl')
+        # the kept copy is for another OpenWrt release, and the catalog has none for this one
+        kept = self.disk / 'openwrt/etc/mu300/extensions/packages/alpha.fusion-ext.zip'
+        shutil.copyfile(self.package('0.9-1', openwrt='24.10.4'), kept)
+        other = self.package('2.0-1', openwrt='26.06.0')
+        source = self.serve_catalog(other)
+        result = self.apply(FUSION_EXTENSIONS_SOURCE=source)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('no package of these installed extensions fits the new system: alpha', result.stderr)
+        self.assert_untouched()
+        # and without the network the catalog cannot be read: the same, nothing changes
+        result = self.apply(FUSION_EXTENSIONS_SOURCE='http://127.0.0.1:9/fusion-extensions.json')
+        self.assertIn('cannot download the extension catalog', result.stderr)
+        self.assert_untouched()
+
+    def test_catalog_lists_this_systems_extensions_and_installs_one(self):
+        if not shutil.which('curl'):
+            self.skipTest('needs curl')
+        self.install_extension(self.root)
+        offered = self.package('1.0-2')
+        beta = self.build(self.packages, 'beta', group='proxy', key=self.key, filename='beta-1.0-1.fusion-ext.zip')
+        pro_only = self.build(self.packages, 'gamma', group=None, key=self.key, platforms=['ums9632'],
+                              filename='gamma-1.0-1.fusion-ext.zip')
+        source = self.serve_catalog(offered, beta, pro_only)
+        result = self.run_updater(f'OPERATION=extensions; STATUS=extensions-status.json; extensions_check "{source}"')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        listed = json.loads((self.disk / '.fusion-update/extensions/list.json').read_text())
+        self.assertEqual(sorted(listed['extensions']), ['alpha', 'beta'])
+        alpha = listed['extensions']['alpha']
+        self.assertEqual((alpha['version'], alpha['installed'], alpha['update'], alpha['kept']), ('1.0-2', '1.0-1', True, False))
+        self.assertEqual(listed['extensions']['beta']['installed'], None)
+        self.assertEqual(listed['target'], {'openwrt': '25.12.6', 'arch': 'aarch64_generic', 'platform': 'ums9620'})
+        self.assertEqual(listed['installed']['alpha']['offered'], True)
+        status = json.loads((self.disk / '.fusion-update/extensions-status.json').read_text())
+        self.assertEqual((status['operation'], status['result']), ('extensions', 'done'))
+        self.assertFalse((self.disk / '.fusion-update/status.json').exists())   # the system update's own state
+        # installing downloads, checks and hands the file to mu300-ext; the list then says what is installed
+        stub = self.tmp / 'stub-bin'
+        stub.mkdir()
+        (stub / 'mu300-ext').write_text(
+            '#!/bin/sh\necho "$@" >> "$STUBLOG/mu300-ext"\n'
+            'sed -i "s/\\"1.0-1\\"/\\"1.0-2\\"/" "$FUSION_ROOT/etc/mu300/extensions/alpha.json"\n')
+        (stub / 'mu300-ext').chmod(0o755)
+        result = self.run_updater(f'OPERATION=extension-install; STATUS=extensions-status.json; BIN="{stub}"; '
+                                  'extension_install alpha')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        call = (self.tmp / 'mu300-ext').read_text().split()
+        self.assertEqual(call[0], 'install')
+        self.assertTrue(call[1].endswith('/extensions/download/alpha.fusion-ext.zip'))
+        self.assertFalse((self.disk / '.fusion-update/extensions/download').exists())
+        listed = json.loads((self.disk / '.fusion-update/extensions/list.json').read_text())
+        self.assertEqual(listed['extensions']['alpha']['installed'], '1.0-2')
+        result = self.run_updater('OPERATION=extension-install; STATUS=extensions-status.json; extension_install gamma')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('offers no gamma for this system', result.stderr)
+        # a package that does not match the catalog is not installed
+        site = self.tmp / 'site'
+        data = (site / beta.name).read_bytes()
+        (site / beta.name).write_bytes(data[:-1] + bytes([data[-1] ^ 1]))
+        result = self.run_updater(f'OPERATION=extension-install; STATUS=extensions-status.json; BIN="{stub}"; '
+                                  'extension_install beta')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('failed its checks', result.stderr)
+        self.assertEqual(len((self.tmp / 'mu300-ext').read_text().splitlines()), 1)
+
+
 class ExtensionSignature(ShellTest):
     """The helper's verify-extension, which mu300-ext runs for a signed extension package."""
 

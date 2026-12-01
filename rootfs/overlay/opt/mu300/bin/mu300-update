@@ -593,6 +593,10 @@ apply_one() {  # apply_one OS TAG
     say "$os: packages installed on the device"
     upk_record "$old" "$new" "$os" || { rm -rf "$new"; die "$os: could not record user packages"; }
     stale_config_clean "$new"
+    # A caller's last step in NEW before the switch (fusion-update hands the installed extensions over)
+    if command -v new_system_hook >/dev/null 2>&1; then
+        new_system_hook "$new" || { rm -rf "$new"; die "$os: could not prepare the new system, nothing was changed"; }
+    fi
     say "$os: switching over"
     sync
     is_root "$DISK/$os.old" && { rm -rf "$new"; die "$os was updated already and is still running the old copy: reboot first"; }

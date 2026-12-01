@@ -10,7 +10,8 @@ import argparse
 from pathlib import Path
 
 DESTINATION = 'opt/mu300/lib/fusion-update'
-MODULES = ('fusion_signature.py', 'fusion_index.py', 'fusion_components.py', 'fusion-signers')
+MODULES = ('fusion_signature.py', 'fusion_index.py', 'fusion_components.py', 'fusion_extensions.py', 'extension.py',
+           'fusion-signers')
 COMMAND = 'usr/bin/fusion-update'
 
 

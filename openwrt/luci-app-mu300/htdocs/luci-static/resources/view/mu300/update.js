@@ -67,6 +67,7 @@ var words = {
 	'正在准备新系统': ['Preparing the new system', 'Yeni sistem hazırlanıyor'],
 	'正在生成启动镜像': ['Building the boot image', 'Önyükleme görüntüsü oluşturuluyor'],
 	'正在安装新系统并迁移设置': ['Installing the new system and carrying the settings over', 'Yeni sistem kuruluyor, ayarlar aktarılıyor'],
+	'正在准备扩展包': ['Preparing the extensions', 'Eklentiler hazırlanıyor'],
 	'正在写入启动分区': ['Writing the boot partition', 'Önyükleme bölümü yazılıyor'],
 	'安装完成，正在重启': ['Installed; restarting', 'Kuruldu; yeniden başlatılıyor'],
 	'正在切换系统': ['Switching systems', 'Sistemler değiştiriliyor'],
@@ -76,7 +77,7 @@ var words = {
 	'已中断': ['Stopped', 'Durdu']
 };
 var STAGES = {idle: '空闲', fetching: '正在获取版本信息', verifying: '正在校验', checked: '检查完成', downloading: '正在下载',
-	downloaded: '下载完成', preparing: '正在准备新系统', boot: '正在生成启动镜像', migrating: '正在安装新系统并迁移设置',
+	downloaded: '下载完成', preparing: '正在准备新系统', boot: '正在生成启动镜像', extensions: '正在准备扩展包', migrating: '正在安装新系统并迁移设置',
 	writing: '正在写入启动分区', installed: '安装完成，正在重启', switching: '正在切换系统', 'rolled-back': '已回退，正在重启',
 	cleaned: '已清理'};
 var ERRORS = {busy: '另一个更新操作正在进行', no_update: '没有可安装的新版本', no_rollback: '没有可回退的上一版本',

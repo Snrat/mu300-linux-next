@@ -3,21 +3,32 @@
 #   fusion-update check [--source URL]  fetch and verify the signed release index; is a newer release out?
 #   fusion-update download              fetch the bundle the last check found (resumable), then verify its size,
 #                                       SHA-256 and signature
-#   fusion-update apply [--bundle FILE] [--reboot]
+#   fusion-update apply [--bundle FILE] [--extension FILE]... [--reboot]
 #                                       install the downloaded bundle (or FILE, for a computer that uploaded it):
 #                                       the new system is unpacked next to the running one, settings, accounts,
 #                                       vendor files and user packages are carried over, the directories are swapped
-#                                       and the Linux boot is rewritten; the old version stays as openwrt.old
+#                                       and the Linux boot is rewritten; the old version stays as openwrt.old.
+#                                       Installed extensions are installed again at the new system's first boot,
+#                                       from a package given here, the kept copy or the extension catalog; without
+#                                       one for every extension nothing is changed
 #   fusion-update rollback [--reboot]   go back to openwrt.old and the boot it ran with
 #   fusion-update status                the current or last operation, as JSON (the web page reads it)
 #   fusion-update clean                 delete the kept old version, downloads and leftovers
-# Nothing runs in the background: the release index is only fetched by check, when someone asks.
-# The index source is the uci option fusion_update.main.source, or the project's GitHub Releases.
+#   fusion-update extensions [--source URL]
+#                                       fetch and verify the signed extension catalog: the extensions for this
+#                                       system, what is installed and which have another build
+#   fusion-update extension-install ID  download the catalog's package of ID (resumable), check it and install
+#                                       or update it with mu300-ext
+#   fusion-update extension-status      the current or last extension operation, as JSON
+# Nothing runs in the background: the release index and the extension catalog are only fetched when someone asks.
+# The sources are the uci options fusion_update.main.source and .extensions_source, or the project's GitHub
+# Releases (the latest release, and the release `extensions`).
 export PATH="$PATH:/opt/mu300/bin:/opt/mu300/busybox-bin:/usr/sbin:/sbin"
 BIN=${MU300_BIN:-/opt/mu300/bin}
 LIB=${FUSION_UPDATE_LIB:-/opt/mu300/lib/fusion-update}
 ROOT=${FUSION_ROOT:-/}
 DEFAULT_SOURCE=https://github.com/Snrat/mu300-linux-next/releases/latest/download/fusion-index.json
+DEFAULT_EXTENSIONS=https://github.com/Snrat/mu300-linux-next/releases/download/extensions/fusion-extensions.json
 # The Linux partition, its systems and the lock: the functions of mu300-update (sourced as a library).
 # A computer that uploads this updater with a bundle (Fusion-Install.py --update) uploads its library too:
 # MU300_UPDATE_LIB and FUSION_UPDATE_LIB then name the uploaded copies.
@@ -26,9 +37,11 @@ MU300_LIB=1 . "${MU300_UPDATE_LIB:-$BIN/mu300-update}" || { echo 'fusion-update:
 STATE=$DISK/.fusion-update
 OS=openwrt
 OPERATION= RESULT= STEP= VERSION= FROM=
+STATUS=status.json   # extension operations report in extensions-status.json
 
 py() { python3 "$LIB/fusion_update.py" --root "$ROOT" "$@"; }
 json_str() { printf '%s' "$1" | tr -d '\000-\037' | sed 's/\\/\\\\/g; s/"/\\"/g'; }
+quote() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
 # one OpenWrt trial on the next boot, without changing the saved default (failed boots fall back to Android)
 next_boot_trial() { "$BIN/mu300-next-boot" --trial; }
 lock_busy() { echo 'another fusion-update is running' >&2; exit 1; }
@@ -39,7 +52,7 @@ status() {
     _total=; [ -z "${TOTAL:-}" ] || _total=",\"total\":$TOTAL,\"file\":\"$(json_str "$PART")\""
     printf '{"operation":"%s","stage":"%s","result":"%s","version":"%s","from":"%s","message":"%s","pid":%s,"time":%s%s}\n' \
         "$OPERATION" "$1" "$2" "$(json_str "$VERSION")" "$(json_str "$FROM")" "$(json_str "${3:-}")" "$$" \
-        "$(date +%s)" "$_total" > "$STATE/status.json.new" && mv -f "$STATE/status.json.new" "$STATE/status.json"
+        "$(date +%s)" "$_total" > "$STATE/$STATUS.new" && mv -f "$STATE/$STATUS.new" "$STATE/$STATUS"
 }
 step() { STEP=$1; say "$2"; status "$1" running "$2"; }
 fail() { RESULT=failed; status "${STEP:-start}" failed "$*"; die "$*"; }
@@ -54,6 +67,12 @@ source_url() {
     [ -z "${FUSION_UPDATE_SOURCE:-}" ] || { printf '%s\n' "$FUSION_UPDATE_SOURCE"; return; }
     _u=$(uci -q get fusion_update.main.source 2>/dev/null)
     printf '%s\n' "${_u:-$DEFAULT_SOURCE}"
+}
+extensions_url() {
+    [ -z "${1:-}" ] || { printf '%s\n' "$1"; return; }
+    [ -z "${FUSION_EXTENSIONS_SOURCE:-}" ] || { printf '%s\n' "$FUSION_EXTENSIONS_SOURCE"; return; }
+    _u=$(uci -q get fusion_update.main.extensions_source 2>/dev/null)
+    printf '%s\n' "${_u:-$DEFAULT_EXTENSIONS}"
 }
 
 # fetch URL OUT: a whole small file (curl prints the URL it ended at, after redirects)
@@ -122,6 +141,100 @@ download() {
     echo "verified $name: run fusion-update apply"
 }
 
+# --- extensions ---------------------------------------------------------------------------------
+# fetch_catalog URL DIR: the signed extension catalog and its signature into DIR, and the directory its packages
+# come from (after redirects: the release that holds them)
+fetch_catalog() {
+    case $1 in https://*|http://*) ;; *) fail "the extension catalog source must be an http(s) URL: $1" ;; esac
+    rm -rf "$2"; mkdir -p "$2" || fail "cannot write $2"
+    _e=$(fetch "$1" "$2/fusion-extensions.json") || fail "cannot download the extension catalog from $1"
+    fetch "$1.sig" "$2/fusion-extensions.json.sig" >/dev/null || fail "cannot download the catalog signature $1.sig"
+    printf '%s\n' "${_e%/*}" > "$2/base"
+}
+# fetch_extension LIST ID DIR [--rootfs TAR]: the package LIST (extensions-catalog's output, next to the catalog's
+# base) offers for ID, downloaded (resumable) and checked as DIR/ID.fusion-ext.zip. 2: LIST offers no ID.
+fetch_extension() {
+    _l=$1 _i=$2 _d=$3; shift 3
+    py get "$_l" "extensions.$_i.file" >/dev/null 2>&1 || return 2
+    _f=$(py get "$_l" "extensions.$_i.file") && _b=$(py get "$_l" "extensions.$_i.bytes") &&
+        _s=$(py get "$_l" "extensions.$_i.sha256") || return 1
+    case $_f in */*|.*|'') return 1 ;; esac
+    mkdir -p "$_d" || return 1
+    TOTAL=$_b PART=$_d/$_f.part
+    fetch_resume "$(cat "${_l%/*}/base")/$_f" "$PART" || { TOTAL=; return 1; }
+    TOTAL=
+    [ "$(wc -c < "$PART" | tr -d ' ')" = "$_b" ] || { rm -f "$PART"; return 1; }
+    py extension-fetched "$PART" --id "$_i" --sha256 "$_s" --bytes "$_b" "$@" >/dev/null || { rm -f "$PART"; return 1; }
+    mv -f "$PART" "$_d/$_i.fusion-ext.zip"
+}
+
+extensions_check() {
+    url=$(extensions_url "${1:-}")
+    step fetching "checking $url"
+    fetch_catalog "$url" "$STATE/extensions.new"
+    step verifying 'verifying the extension catalog signature'
+    py extensions-catalog "$STATE/extensions.new/fusion-extensions.json" "$STATE/extensions.new/fusion-extensions.json.sig" \
+        > "$STATE/extensions.new/list.json" || fail 'the extension catalog is not signed by an allowed release key, or it is not valid'
+    rm -rf "$STATE/extensions"; mv "$STATE/extensions.new" "$STATE/extensions" || fail "cannot write $STATE/extensions"
+    RESULT=done; status checked done 'the extension catalog is verified'
+    cat "$STATE/extensions/list.json"
+}
+
+extension_install() {
+    id=${1:-}
+    case $id in ''|*[!a-z0-9_-]*) fail "not an extension id: $id" ;; esac
+    list=$STATE/extensions/list.json
+    [ -s "$list" ] || fail 'run fusion-update extensions first'
+    py get "$list" "extensions.$id.file" >/dev/null 2>&1 || fail "the extension catalog offers no $id for this system"
+    VERSION=$(py get "$list" "extensions.$id.version")
+    FROM=$(py get "$list" "extensions.$id.installed"); [ "$FROM" != null ] || FROM=
+    step downloading "downloading $id $VERSION"
+    fetch_extension "$list" "$id" "$STATE/extensions/download" ||
+        fail "the package of $id could not be downloaded or failed its checks; run it again to continue"
+    step installing "installing $id $VERSION"
+    "$BIN/mu300-ext" install "$STATE/extensions/download/$id.fusion-ext.zip" ||
+        fail "mu300-ext could not install $id $VERSION; the extension is as it was"
+    rm -rf "$STATE/extensions/download"
+    # what is installed now, from the catalog already checked
+    py extensions-catalog "$STATE/extensions/fusion-extensions.json" "$STATE/extensions/fusion-extensions.json.sig" \
+        > "$list.new" && mv -f "$list.new" "$list"
+    RESULT=done; status installed done "$id $VERSION is installed"
+}
+
+# extensions_for_new_system TARBALL GIVEN...: a package of every installed extension for the system in TARBALL,
+# into $STAGE/extensions: a given file, the kept copy, else the catalog's. Nothing changes when one is missing.
+extensions_for_new_system() {
+    _t=$1; shift
+    EXT=$STAGE/extensions
+    _g=
+    for _x in "$@"; do _g="$_g --given $(quote "$_x")"; done
+    eval "py extensions-plan --old \"\$DISK/\$OS\" --rootfs \"\$_t\" --out \"\$EXT\" $_g" >/dev/null ||
+        fail 'the installed extensions or the given packages could not be checked; nothing was changed'
+    missing=$(py get "$EXT/plan.json" missing_ids)
+    if [ -n "$missing" ]; then
+        step fetching "fetching the extension catalog for:$(printf ' %s' $missing)"
+        fetch_catalog "$(extensions_url)" "$EXT/catalog"
+        py extensions-catalog "$EXT/catalog/fusion-extensions.json" "$EXT/catalog/fusion-extensions.json.sig" \
+            --rootfs "$_t" > "$EXT/catalog/list.json" ||
+            fail 'the extension catalog is not signed by an allowed release key, or it is not valid; nothing was changed'
+        absent=
+        for _x in $missing; do
+            step downloading "downloading the package of $_x for the new system"
+            _rc=0; fetch_extension "$EXT/catalog/list.json" "$_x" "$EXT" --rootfs "$_t" || _rc=$?
+            [ "$_rc" != 2 ] || { absent="$absent $_x"; continue; }
+            [ "$_rc" = 0 ] || fail "the package of $_x for the new system could not be downloaded or failed its checks; nothing was changed"
+        done
+        [ -z "$absent" ] || fail "no package of these installed extensions fits the new system:$absent. Nothing was changed; remove them first (mu300-ext remove ID) or give their packages (--extension FILE)"
+    fi
+    EXT_STAGED=$EXT
+}
+# mu300-update's apply_one calls this in the new system before the switch
+new_system_hook() {
+    [ -n "${EXT_STAGED:-}" ] || return 0
+    say "$OS: installed extensions (installed again at the first boot)"
+    py extensions-carry --old "$DISK/$OS" --new "$1" --staged "$EXT_STAGED" > "$EXT_STAGED/carry.json"
+}
+
 # undo_switch: put the previous system and its boot back after a failed boot write
 undo_switch() {
     if [ -d "$DISK/$OS.old" ]; then
@@ -133,10 +246,11 @@ undo_switch() {
 }
 
 apply() {
-    reboot_after= bundle=
+    reboot_after= bundle= given=
     while [ $# -gt 0 ]; do
         case $1 in
             --bundle) bundle=$2; shift 2 ;;
+            --extension) [ -f "${2:-}" ] || fail "no such extension package: ${2:-}"; given="$given $(quote "$2")"; shift 2 ;;
             --reboot) reboot_after=1; shift ;;
             *) fail "unknown option $1" ;;
         esac
@@ -168,6 +282,8 @@ apply() {
     mkdir -p "$STAGE" && mv "$STATE/release/payload/mu300-openwrt.tar.gz" "$STAGE/$(rootfs_asset "$OS")" ||
         fail 'cannot stage the new root filesystem'
     rm -rf "$STATE/release"
+    step extensions 'finding packages of the installed extensions for the new system'
+    eval "extensions_for_new_system \"\$STAGE/\$(rootfs_asset \"\$OS\")\" $given"
     step migrating 'installing the new system and carrying the settings over'
     ( apply_one "$OS" "$VERSION" ) || fail 'installing the new system failed; the running system was not changed'
     step writing 'writing the Linux boot'
@@ -230,7 +346,10 @@ clean() {
 command=${1:-status}
 [ $# -eq 0 ] || shift
 case $command in
-    check|download|apply|rollback|clean)
+    extensions|extension-install) STATUS=extensions-status.json ;;
+esac
+case $command in
+    check|download|apply|rollback|clean|extensions|extension-install)
         OPERATION=$command
         lock_take; trap 'finish' EXIT; trap 'exit 130' INT TERM HUP ;;
 esac
@@ -243,6 +362,11 @@ case $command in
     rollback) rollback "$@" ;;
     clean) clean ;;
     status) cat "$STATE/status.json" 2>/dev/null || echo '{"stage":"idle","result":""}' ;;
-    -h|--help|help) sed -n '2,15s/^# \{0,1\}//p' "$0" ;;
-    *) echo 'usage: fusion-update check [--source URL]|download|apply [--bundle FILE] [--reboot]|rollback [--reboot]|status|clean' >&2; exit 2 ;;
+    extensions)
+        [ "${1:-}" != --source ] || { [ -n "${2:-}" ] || fail '--source needs a URL'; extensions_check "$2"; exit; }
+        extensions_check ;;
+    extension-install) extension_install "${1:-}" ;;
+    extension-status) cat "$STATE/extensions-status.json" 2>/dev/null || echo '{"stage":"idle","result":""}' ;;
+    -h|--help|help) sed -n '2,25s/^# \{0,1\}//p' "$0" ;;
+    *) echo 'usage: fusion-update check [--source URL]|download|apply [--bundle FILE] [--extension FILE]... [--reboot]|rollback [--reboot]|status|clean|extensions [--source URL]|extension-install ID|extension-status' >&2; exit 2 ;;
 esac

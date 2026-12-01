@@ -2,8 +2,10 @@
 
 Fusion-Install.py --update checks this extracted bundle's signature on the computer, puts only the
 device model's files in a small ZIP, uploads it with the bundle's own fusion-update to the device's
-Linux partition, and runs `fusion-update apply --bundle ZIP --reboot` there in the background. It
-follows the device's state until the device restarts, then reads the new version. --rollback runs
+Linux partition, and runs `fusion-update apply --bundle ZIP --reboot` there in the background. The
+installed extensions are installed again on the new system: from the device's kept packages, the
+extension catalog, or packages given here (--extension FILE, uploaded too). It follows the device's
+state until the device restarts, then reads the new version. --rollback runs
 `fusion-update rollback --reboot` the same way. Nothing on the device changes before the user types
 yes, and the device verifies everything again itself.
 
@@ -32,8 +34,11 @@ UPDATER_FILES = {
     'fusion_signature.py': 'installer/backend/fusion_signature.py',
     'fusion_index.py': 'installer/backend/fusion_index.py',
     'fusion_components.py': 'installer/backend/fusion_components.py',
+    'fusion_extensions.py': 'installer/backend/fusion_extensions.py',
+    'extension.py': 'installer/backend/extension.py',
     'fusion-signers': 'installer/backend/fusion-signers',
 }
+EXTENSIONS = UPLOAD + '/extensions'
 
 
 class RemoteError(Exception):
@@ -189,8 +194,14 @@ def confirm(ask, lines, say=print):
     return ask('Type yes to start / 输入 yes 开始: ').strip() == 'yes'
 
 
-def update(bundle, host, ask, ask_password, updater, *, opener=ParamikoRemote, say=print, sleep=time.sleep):
-    """BUNDLE: dict(read, catalog, raw, armored, signers, signer, version_key, release_version)."""
+def update(bundle, host, ask, ask_password, updater, *, extensions=(), opener=ParamikoRemote, say=print,
+           sleep=time.sleep):
+    """BUNDLE: dict(read, catalog, raw, armored, signers, signer, version_key, release_version).
+    EXTENSIONS: extension package files for the new system (the device checks them)."""
+    extensions = [Path(path) for path in extensions]
+    names = [path.name for path in extensions]
+    if len(set(names)) != len(names):
+        raise RemoteError('two extension packages have the same file name')
     remote, password = connect(host, ask_password, opener, say=say)
     try:
         profile, private, free = device(remote)
@@ -206,15 +217,18 @@ def update(bundle, host, ask, ask_password, updater, *, opener=ParamikoRemote, s
             say(f'Preparing the {profile} files of {version} / 正在准备本机型文件…', flush=True)
             model_zip(bundle['read'], catalog, bundle['raw'], bundle['armored'], bundle['signers'], profile, target)
             size = target.stat().st_size
+            size += sum(path.stat().st_size for path in extensions)
             if free * 1024 < size + (1600 << 20):
                 raise RemoteError('not enough free space on the Linux partition (the upload plus about 1.5 GB)')
+            given = [f'Extension packages for the new system / 给新系统的扩展包: {", ".join(names)}'] if names else []
             if not confirm(ask, [
                     f'Device / 设备: root@{host} · {profile}',
                     f'Installed / 当前版本: {installed}',
-                    f'Update to / 升级到: {version} (signed by {bundle["signer"]}, upload {size >> 20} MiB)',
-                    'Settings, accounts, vendor files and your packages are kept; the old system stays for '
-                    '--rollback. The device restarts when it is done. / 设置、账号、厂商文件和自装软件包会保留，'
-                    '旧系统保留可回退；完成后设备会重启。'], say=say):
+                    f'Update to / 升级到: {version} (signed by {bundle["signer"]}, upload {size >> 20} MiB)', *given,
+                    'Settings, accounts, vendor files and your packages are kept, installed extensions are installed '
+                    'again; the old system stays for --rollback. The device restarts when it is done. / '
+                    '设置、账号、厂商文件和自装软件包会保留，已装扩展会重新安装；旧系统保留可回退；完成后设备会重启。'],
+                    say=say):
                 say('Cancelled; nothing was changed / 已取消，设备未改动', flush=True)
                 return 1
             upload_updater(remote, updater)
@@ -222,8 +236,17 @@ def update(bundle, host, ask, ask_password, updater, *, opener=ParamikoRemote, s
             remote_sum = checked(remote, f'sha256sum {UPLOAD}/{target.name}', 'checking the upload').split()[0]
             if remote_sum != sha256_file(target):
                 raise RemoteError('the upload arrived damaged; run --update again')
+            arguments = ''
+            if extensions:
+                checked(remote, f'mkdir -p {EXTENSIONS}', 'preparing the upload folder')
+            for path in extensions:
+                remote.put(path, f'{EXTENSIONS}/{path.name}')
+                uploaded = checked(remote, f'sha256sum {EXTENSIONS}/{shlex.quote(path.name)}', 'checking the upload')
+                if uploaded.split()[0] != sha256_file(path):
+                    raise RemoteError('the upload arrived damaged; run --update again')
+                arguments += f' --extension {shlex.quote(EXTENSIONS + "/" + path.name)}'
         since = device_time(remote)
-        start(remote, f'apply --bundle {UPLOAD}/{target.name} --reboot')
+        start(remote, f'apply --bundle {UPLOAD}/{target.name}{arguments} --reboot')
         say('Installing on the device; keep it powered / 正在设备上安装，请保持供电', flush=True)
         state = follow(remote, 'apply', since, say=say, sleep=sleep)
         if state is not None and state.get('result') == 'failed':
