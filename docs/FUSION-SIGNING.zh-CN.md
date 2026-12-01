@@ -41,7 +41,7 @@ cat ~/.config/mu300-fusion/release-signing.pub
 把公钥加进 `installer/backend/fusion-signers` 并提交，例如：
 
 ```
-mu300-fusion namespaces="mu300-fusion-bundle" valid-after="20261201" ssh-ed25519 AAAA…
+mu300-fusion namespaces="mu300-fusion-bundle",valid-after="20261201" ssh-ed25519 AAAA…
 ```
 
 私钥和口令要另外备份（离线介质或密码管理器）。丢失私钥只能换钥，不能补签。
@@ -82,4 +82,4 @@ SSH_AUTH_SOCK=~/.ssh/mu300-signing.agent python3 tools/fusion-bundle.py --portab
 
 ## 换钥
 
-给旧密钥那一行加 `valid-before="YYYYMMDD"`，再加新密钥一行。签过发布的旧行不要删除，否则已经发出的旧包无法再验证。改动 `fusion-signers` 后，电脑端原生安装器和 OpenWrt-Tools 要重新构建，才能带上新的列表。
+在旧密钥那一行的选项末尾加 `,valid-before="YYYYMMDD"`，再加新密钥一行。一行里的所有选项写成一个字段，用逗号连接，中间不能有空格，否则 `ssh-keygen` 读不了这一行，安装入口也会拒绝。签过发布的旧行不要删除，否则已经发出的旧包无法再验证。改动 `fusion-signers` 后，电脑端原生安装器和 OpenWrt-Tools 要重新构建，才能带上新的列表。

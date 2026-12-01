@@ -61,7 +61,7 @@ class SshSignature(unittest.TestCase):
                 SIG['verify'](*args)
 
     def test_key_validity_window(self):
-        listed = 'fusion-test valid-after="20260101" valid-before="20261231" ' + KEY + '\n'
+        listed = 'fusion-test valid-after="20260101",valid-before="20261231" ' + KEY + '\n'
         when = lambda text: datetime.strptime(text, '%Y%m%d').replace(tzinfo=timezone.utc)
         self.assertEqual(SIG['verify'](MESSAGE, SIGNATURE, listed, now=when('20261201')), 'fusion-test')
         with self.assertRaisesRegex(ValueError, 'not valid yet'):
@@ -76,6 +76,20 @@ class SshSignature(unittest.TestCase):
                 SIG['verify'](MESSAGE, armored, SIGNERS)
         with self.assertRaisesRegex(ValueError, 'only ssh-ed25519'):
             SIG['allowed_signers']('someone ssh-rsa AAAAB3NzaC1yc2E=\n')
+
+    def test_options_are_one_comma_separated_field_as_ssh_keygen_reads_them(self):
+        line = 'fusion-test namespaces="mu300-fusion-bundle,file",valid-after="20260101" ' + KEY + '\n'
+        [(principals, options, _)] = SIG['allowed_signers'](line)
+        self.assertEqual(principals, ['fusion-test'])
+        self.assertEqual(options, {'namespaces': 'mu300-fusion-bundle,file', 'valid-after': '20260101'})
+        self.assertEqual(SIG['verify'](MESSAGE, SIGNATURE, line), 'fusion-test')
+        # Space-separated options are what ssh-keygen reports as "invalid key": refused here too.
+        for bad in ('fusion-test namespaces="mu300-fusion-bundle" valid-after="20260101" ' + KEY,
+                    'fusion-test namespaces="mu300-fusion-bundle", valid-after="20260101" ' + KEY,
+                    'fusion-test namespaces="mu300-fusion-bundle ' + KEY,
+                    'fusion-test namespaces="a",namespaces="b" ' + KEY):
+            with self.subTest(bad=bad[:60]), self.assertRaises(ValueError):
+                SIG['allowed_signers'](bad + '\n')
 
     def test_repository_lists_release_keys_for_bundles_only(self):
         listed = SIG['allowed_signers']((TOP / 'installer/backend/fusion-signers').read_text(encoding='utf-8'))
@@ -97,6 +111,34 @@ class SshSignature(unittest.TestCase):
             key = ' '.join((folder / 'key.pub').read_text().split()[:2])
             self.assertEqual(SIG['verify'](MESSAGE, (folder / 'fusion-bundle.json.sig').read_text(),
                                            'fresh ' + key + '\n'), 'fresh')
+
+    @unittest.skipUnless(shutil.which('ssh-keygen'), 'needs OpenSSH ssh-keygen')
+    def test_ssh_keygen_reads_the_repository_signers_lines(self):
+        # docs/FUSION-SIGNING.zh-CN.md tells users to verify with ssh-keygen and this file.
+        # Each listed line, with a fresh key in place of the release key, must verify there.
+        lines = [line for line in (TOP / 'installer/backend/fusion-signers').read_text(encoding='utf-8').splitlines()
+                 if line.strip() and not line.startswith('#')]
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            subprocess.run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-C', 'fresh', '-f', str(folder / 'key')],
+                           check=True)
+            target = folder / 'fusion-bundle.json'
+            target.write_bytes(MESSAGE)
+            subprocess.run(['ssh-keygen', '-q', '-Y', 'sign', '-f', str(folder / 'key'), '-n', SIG['NAMESPACE'],
+                            str(target)], check=True)
+            fresh = ' '.join((folder / 'key.pub').read_text().split()[:2])
+            for line in lines:
+                principal = line.split()[0]
+                listed = line[:line.index(' ssh-ed25519 ')] + ' ' + fresh + '\n'
+                signers = folder / 'signers'
+                signers.write_text(listed, encoding='ascii')
+                with target.open('rb') as stream:
+                    out = subprocess.run(['ssh-keygen', '-Y', 'verify', '-f', str(signers), '-I', principal, '-n',
+                                          SIG['NAMESPACE'], '-s', str(target) + '.sig'], stdin=stream,
+                                         capture_output=True, text=True)
+                self.assertEqual(out.returncode, 0, out.stderr + out.stdout)
+                self.assertEqual(SIG['verify'](MESSAGE, (folder / 'fusion-bundle.json.sig').read_text(), listed),
+                                 principal)
 
 
 if __name__ == '__main__':

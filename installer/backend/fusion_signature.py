@@ -15,7 +15,6 @@ import base64
 from datetime import datetime, timezone
 import hashlib
 import re
-import shlex
 
 NAMESPACE = 'mu300-fusion-bundle'
 ARMOR_BEGIN = '-----BEGIN SSH SIGNATURE-----'
@@ -166,22 +165,74 @@ def _when(text, end):
     return stamp.replace(tzinfo=timezone.utc)
 
 
+def _fields(line, number):
+    """Whitespace-separated fields; a double-quoted part keeps its spaces and its quotes."""
+    fields, current, quoted = [], '', False
+    for char in line:
+        if char == '"':
+            quoted = not quoted
+        if char.isspace() and not quoted:
+            if current:
+                fields.append(current)
+                current = ''
+        else:
+            current += char
+    if quoted:
+        raise ValueError(f'allowed signers line {number}: unterminated quote')
+    if current:
+        fields.append(current)
+    return fields
+
+
+def _options(text, number):
+    """The options field as ssh-keygen reads it: name[="value"] items separated by commas, no spaces."""
+    options, at = {}, 0
+    while at < len(text):
+        end = at
+        while end < len(text) and text[end] not in '=,':
+            end += 1
+        name, value, at = text[at:end].lower(), '', end
+        if at < len(text) and text[at] == '=':
+            if text[at + 1:at + 2] == '"':
+                close = text.find('"', at + 2)
+                value, at = text[at + 2:close], close + 1
+            else:
+                close = text.find(',', at + 1)
+                close = len(text) if close < 0 else close
+                value, at = text[at + 1:close], close
+        if not name or name in options:
+            raise ValueError(f'allowed signers line {number}: invalid or repeated option')
+        options[name] = value
+        if at < len(text):
+            if text[at] != ',':
+                raise ValueError(f'allowed signers line {number}: options are separated by commas')
+            at += 1
+    return options
+
+
 def allowed_signers(text):
-    """[(principal patterns, options, key blob)] from an allowed-signers file (ssh-ed25519 lines)."""
+    """[(principal patterns, options, key blob)] from an allowed-signers file (ssh-ed25519 lines).
+
+    The format is ssh-keygen's ALLOWED SIGNERS: principals, then one optional field of
+    comma-separated options (namespaces="...",valid-after="..."), the key type and the key.
+    A line ssh-keygen would not read is refused here too, so manual verification agrees.
+    """
     entries = []
     for number, line in enumerate(text.splitlines(), 1):
         line = line.strip()
         if not line or line.startswith('#'):
             continue
-        fields = shlex.split(line, posix=True)
+        fields = _fields(line, number)
         if len(fields) < 3:
             raise ValueError(f'allowed signers line {number}: expected principals, key type and key')
-        principals, rest = fields[0], fields[1:]
+        principals, rest = fields[0].strip('"'), fields[1:]
         options = {}
-        while rest and rest[0] != 'ssh-ed25519':
-            name, _, value = rest.pop(0).partition('=')
-            options[name.lower()] = value
-        if len(rest) < 2:
+        if rest[0] != 'ssh-ed25519' and '=' in rest[0]:
+            options = _options(rest.pop(0), number)
+        if rest and '=' in rest[0]:
+            raise ValueError(f'allowed signers line {number}: give the options as one comma-separated '
+                             'field, as ssh-keygen reads them')
+        if len(rest) < 2 or rest[0] != 'ssh-ed25519':
             raise ValueError(f'allowed signers line {number}: only ssh-ed25519 keys are accepted')
         key = base64.b64decode(rest[1], validate=True)
         ed25519_key(key)
