@@ -223,7 +223,7 @@ function snapshot(slot,bus,settings) {
     if(vfs?.frsize)storage={total_kb:vfs.blocks*vfs.frsize/1024,used_kb:(vfs.blocks-vfs.bfree)*vfs.frsize/1024,avail_kb:vfs.bavail*vfs.frsize/1024};
     let release=match(rd('/etc/openwrt_release'),/DISTRIB_DESCRIPTION='([^']*)'/);
     let kernel=rd('/proc/sys/kernel/osrelease'), fw=release?release[1]:'Linux '+kernel;
-    let private_fw=obj('/etc/unisoc-ota/current.json')?.version || rd('/etc/mu300/image-version');
+    let private_fw=rd('/etc/mu300/image-version');
     if(private_fw)fw=private_fw+' ('+fw+')';
     let data_slot=cfg('data_sim','0')=='1'?'1':'0';
     let active_slot=rd('/run/mu300-data-sim-actual');

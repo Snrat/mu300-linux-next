@@ -194,6 +194,6 @@ python3 -m unittest discover -s tests -p test_u30air_integration.py
 - [ ] 用实际新机 DT 建立独立 device profile；板级差异进 profile，纯存储修复进公共层，不能顺手更改现有 E5/T551M/M8 等板的充电、显示、AT 时序。
 - [ ] 编译通过 `tools/build-release.py`，仅用登记的已有工作区/准备脚本；不新克隆完整内核、不重复导出 rootfs、不迁 C 盘。
 - [ ] 先完成只读诊断启动和恢复回执，再做完整系统及有授权的安装验收。内核、BTF、initramfs/rootfs 模块必须来自同一构建。
-- [ ] 构建 Windows/macOS 安装器时将新资源纳入冻结载荷和源码指纹；更新完整包/OTA/Diff Studio 的实际设备校验也要覆盖 UFS。
+- [ ] 构建 Windows/macOS 安装器时将新资源纳入冻结载荷和源码指纹；全量更新的实际设备校验也要覆盖 UFS。
 
 交付时分别列出源码、构建、部署、用户验收与未测试项，保留明确的下一步，不写“UFS 都一样，直接复制就能用”。

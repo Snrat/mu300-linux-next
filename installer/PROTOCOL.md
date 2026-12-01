@@ -1,10 +1,6 @@
 # Installer protocol and recovery contract
 
-## Diff Studio version indexes
-
-`ota_analyze {old,new}` and `ota_export {output}` return an optional `index_path` after a compatible analysis. Old input may be a complete release or a validated version-1 `openwrt-release-index` JSON; new input must remain complete. The index captures the generated target descriptors, not an installation receipt. `ota_export_index {output}` copies only the coordinator's last successful cached index, refusing existing destinations and stale/failed analysis state. No device operation is involved.
-
-Native `pick_ota_input {kind:"old"}` permits ZIP/JSON selection; other input kinds retain ZIP/OTA filtering. `save_index` selects an export destination, and `open_index_data` opens the fixed application-data `release-indexes` directory. No arbitrary shell or opener target is accepted.
+The `ota_*` commands, Diff Studio version indexes and the native `pick_ota_input`, `save_index`, `open_index_data` and `save_ota` bridges were removed with the differential OTA in Fusion phase F (2026-12-02). Full updates run on the device; the installer protocol has no update commands.
 
 This installer is maintained in MU300 Fusion under `installer/`. It was forked from openwrt-tools, whose canonical source was `e5-linux/installer`; E5 fixes are ported by hand after review. Do not independently maintain two frontends/state machines. Both builds use the same Tauri executable and backend; repository-specific behavior is in `backend/adapter.py` and the existing Python/device scripts.
 

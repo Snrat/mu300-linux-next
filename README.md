@@ -120,7 +120,7 @@ sudo python3 tools/fusion-build.py build --workspace "$ws" --container-engine po
 | 仓库根目录 | UMS9620 平台（F50、V50、U30 Air、M3）：OpenWrt 覆盖层、设备端脚本、构建与打包工具、测试 |
 | `upstream/` | UMS9620 主线内核移植：设备树、驱动、补丁 |
 | `platforms/ums9632/` | UMS9632 平台（U30 Pro、F50 Pro）独有的内容：设备配置与原生驱动源码（`devices/`）、构建工具、测试和产品文档；共享源码只在仓库根目录 |
-| `installer/` | 安装器：Python 后端、Tauri 界面、OTA 和 Diff Studio（已并入本仓库，不再是子模块） |
+| `installer/` | 安装器：Python 后端、Tauri 界面和启动编解码器（已并入本仓库，不再是子模块；差分 OTA、Diff Studio 和 Android 应用已在阶段 F 删除） |
 | `desktop/` | 安装包里的电脑端部署脚本 |
 | `openwrt/`、`rootfs/` | LuCI 设备面板、系统覆盖层和根文件系统构建 |
 | `tools/` | 统一构建入口 `fusion-build.py`，以及设备端安装脚本 |
@@ -136,7 +136,7 @@ Fusion 的代码主要继承自下面这些项目，各部分沿用原项目的�
 | [dikeckaan/mu300-linux](https://github.com/dikeckaan/mu300-linux) | 原项目：主线内核移植、OpenWrt 和 Ubuntu 系统、原版安装器。是整个项目的起点 |
 | [kanoqwq/mu300-linux](https://github.com/kanoqwq/mu300-linux) | MU300 维护版：U30 Air、M3、V50 适配，设备面板，桌面安装器。也就是现在的仓库根目录 |
 | [kanoqwq/u30pro_openwrt](https://github.com/kanoqwq/u30pro_openwrt) | UMS9632 移植：U30 Pro、F50 Pro 的内核、AIC8800 驱动、屏幕和卡位适配 |
-| [kanoqwq/openwrt-tools](https://github.com/kanoqwq/openwrt-tools) | 共享安装器、OTA 和 Diff Studio。最初在 E5 项目中开发 |
+| [kanoqwq/openwrt-tools](https://github.com/kanoqwq/openwrt-tools) | 共享安装器（原先还有 OTA 和 Diff Studio，阶段 F 删除）。最初在 E5 项目中开发 |
 | [sprd-linux-devs/e5-linux](https://github.com/sprd-linux-devs/e5-linux)（Enceka） | E5 项目：MU300 的 5.4 音频修复和通话音频流程都移植自这里 |
 | 33333s/U30pro-openwrt | U30 Pro 硬件适配的原始来源（原仓库已无法访问） |
 | Linux 6.18.54、OpenWrt 25.12.6、ZTE/realme 原厂内核源码 | 内核基线、用户空间，以及 Unisoc 厂商驱动的参考 |

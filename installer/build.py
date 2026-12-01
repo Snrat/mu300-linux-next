@@ -12,7 +12,7 @@ import urllib.request
 import zipfile
 
 from package_gui import sources, digest
-from resources import asset, ASSETS
+from resources import asset
 
 HERE = Path(__file__).resolve().parent
 
@@ -29,13 +29,6 @@ def native_platform(system=None, machine=None):
     if system == 'win32' and machine.lower() in ('amd64', 'x86_64'):
         return 'windows-x64'
     raise ValueError('Build natively on Windows x64 or Apple Silicon macOS (Rust 1.90, Node and Python required).')
-
-
-def generator_data_args():
-    # Directory collection also picks up Linux/macOS bytecode left by tests.
-    # Freeze only the source-owned inventory shared with other build paths.
-    return [part for name in sorted(ASSETS) if name.startswith('generator/')
-            for part in ('--add-data',str(asset(name))+os.pathsep+str(Path(name).parent))]
 
 
 def main():
@@ -61,25 +54,14 @@ def main():
         '--hidden-import','lz4.block','--hidden-import','xml.etree.ElementTree','--hidden-import','xml.parsers.expat',
         '--hidden-import','tarfile','--hidden-import','gzip','--hidden-import','zlib','--hidden-import','lzma',
         '--hidden-import','bz2','--hidden-import','http.server','--hidden-import','decimal','--hidden-import','array',
-        '--hidden-import','backend.ota_runtime','--hidden-import','backend.release_index',
-        '--add-data', str(asset('engine.py'))+os.pathsep+'.',
         '--add-data', str(asset('boot.py'))+os.pathsep+'.',
-        '--add-data', str(asset('rpc.py'))+os.pathsep+'.',
-        '--add-data', str(asset('proxy.sh'))+os.pathsep+'.',
-        '--add-data', str(asset('uploads.py'))+os.pathsep+'.',
-        '--add-data', str(asset('baseline.py'))+os.pathsep+'.',
-        '--add-data', str(asset('builder.py'))+os.pathsep+'.',
-        *generator_data_args(),
-        '--add-data', str(asset('unisoc-ota.js'))+os.pathsep+'.',
-        '--add-data', str(asset('errors.js'))+os.pathsep+'.',
-        '--add-data', str(asset('unisoc-ota.json'))+os.pathsep+'.',
         '--add-data', str(HERE/'ota-native/lz4raw-aarch64.so')+os.pathsep+'.',
         '--add-data', str(HERE/'ota-native/build.json')+os.pathsep+'.',
         '--add-data', str(asset('storage-e5.sh'))+os.pathsep+'.',
         '--add-data', str(asset('storage-mu300.sh'))+os.pathsep+'.',
         '--add-data', str(HERE/'device/f2fs-online-arm64')+os.pathsep+'.',
         '--add-data', str(HERE/'device/build.json')+os.pathsep+'online-helper',
-        '--collect-all','paramiko','--collect-all','dissect.extfs',HERE/'backend_entry.py')
+        '--collect-all','paramiko',HERE/'backend_entry.py')
     artifact = HERE/('artifacts/macos-arm64' if mac else 'artifacts/windows')
     artifact.mkdir(parents=True,exist_ok=True)
     tools = artifact/('tools/macos' if mac else 'tools')

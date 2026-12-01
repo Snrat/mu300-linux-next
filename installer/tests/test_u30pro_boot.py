@@ -12,10 +12,8 @@ from unittest.mock import patch as mock
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 
-from backend.ota_engine import Engine, Patch, descriptor, canonical
 from backend.native_boot import codec
 from backend.model_compat import mu300_android, mu300_runtime
-from test_ota import file, manifest, package
 
 boot = codec()
 
@@ -252,8 +250,10 @@ class NativeInstaller(unittest.TestCase):
             self.assertNotIn(b'DO_NOT_MOUNT_ROOT',members['init'])
 
 
-@unittest.skipUnless(os.name=='posix','POSIX durable transaction engine')
-class NativeOTA(unittest.TestCase):
+@unittest.skipUnless(os.name=='posix','POSIX slot-template fixtures')
+class NativeSlots(unittest.TestCase):
+    # The OTA transaction tests left with the differential OTA engine in phase F;
+    # the codec's slot-template sizing and guard preparation stay covered here.
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
         self.root=Path(self.temp.name)
@@ -272,119 +272,6 @@ class NativeOTA(unittest.TestCase):
         (self.root/'usr/lib/test').write_bytes(b'old')
         (self.root/'usr/lib/user-plugin').write_bytes(b'keep')
         self.new=image(b'NEW',native_init('a',b'# latest init'),64 << 20)
-        m=manifest();m.update(family='mu300',profile='u30pro',base_version='u30pro-r1',target_version='u30pro-r2',kernel_release='6.12.94-u30pro-p1')
-        m['operations'][0]['before']=descriptor(self.root/'usr/lib/test')
-        m['operations'][0]['after'].update(uid=os.getuid(),gid=os.getgid())
-        h=hashlib.sha256(self.new).hexdigest();m['boot']={'sha256':h,'size':len(self.new)}
-        self.patch=package(self.root/'update.ota',m,{h:self.new,hashlib.sha256(b'new').hexdigest():b'new'})
-        self.engine=Engine(self.root)
-        self.ram=self.root/'runtime';self.ram.mkdir()
-
-    def apply(self):
-        with mock.dict(os.environ,UNISOC_OTA_LIVE='1',UNISOC_OTA_RAM=str(self.ram)),Patch(self.patch) as patch:
-            return self.engine.apply(patch)
-
-    def storage_update_and_undo(self, profile, android_slot):
-        linux = 'b' if android_slot == 'a' else 'a'
-        required = b'. /etc/mu300-desktop-storage.sh\n'
-        helpers = {
-            'etc/mu300-desktop-storage.sh': (b'. /etc/mu300-internal-ext4.sh\n', stat.S_IFREG|0o644),
-            'etc/mu300-internal-ext4.sh': (b'# installed fsck adapter\n', stat.S_IFREG|0o644),
-            'repair/usr/sbin/e2fsck': (b'INSTALLED-FSCK', stat.S_IFREG|0o755),
-            'etc/mu300-model': ((profile+'\n').encode(), stat.S_IFREG|0o644),
-        }
-        old = image(b'OLD', native_init(android_slot, required)+boot.overlay(helpers), 64 << 20)
-        native = boot.native_images(old, {'boot': old, 'vendor_boot': vendor(), 'init_boot': image(b'', b'ANDROID')})
-        for name, raw in native.items():
-            (self.parts/(name+'_'+linux)).write_bytes(raw)
-            (self.parts/(name+'_'+android_slot)).write_bytes(b'ANDROID-'+name.encode())
-        before = {p.name: boot.native_hash(p) for p in self.parts.iterdir()}
-        (self.root/'run/mu300/linux-slot').write_text(linux+'\n')
-        (self.root/'run/mu300/android-slot').write_text(android_slot+'\n')
-        release = self.root/'etc/mu300/release.json'
-        release.write_text(json.dumps(dict(profile=profile, image_version=profile+'-r1', kernel_release='6.12.94-u30pro-p1')))
-        incoming = image(b'NEW', native_init('a', required+b'# latest init') +
-                         boot.overlay({'etc/mu300-model': ((profile+'\n').encode(), stat.S_IFREG|0o644)}), 64 << 20)
-        with Patch(self.patch) as previous:
-            m = dict(previous.manifest)
-        h = hashlib.sha256(incoming).hexdigest()
-        m.update(profile=profile, base_version=profile+'-r1', target_version=profile+'-r2', boot=dict(sha256=h, size=len(incoming)))
-        self.patch = package(self.patch, m, {h: incoming, hashlib.sha256(b'new').hexdigest(): b'new'})
-        self.assertEqual(self.apply()['status'], 'complete')
-        updated = (self.parts/('boot_'+linux)).read_bytes()
-        members = boot.metadata(updated, 'mu300', lambda _: True)
-        self.assertEqual(boot.native_boot_parts(updated)[0], b'NEW')
-        self.assertEqual(boot.native_vendor_parts((self.parts/('vendor_boot_'+linux)).read_bytes())[0],
-                         boot.native_boot_parts(updated)[1])
-        self.assertEqual(list(boot.entries(next(boot.archives(boot.native_boot_parts(
-            (self.parts/('init_boot_'+linux)).read_bytes())[1])))), [])
-        for name, value in helpers.items(): self.assertEqual(members[name], value)
-        self.assertEqual(members['etc/mu300-android-slot'][0], (android_slot+'\n').encode())
-        for name in boot.NATIVE_IMAGES:
-            self.assertEqual(boot.native_hash(self.parts/(name+'_'+android_slot)), before[name+'_'+android_slot])
-        self.assertEqual((self.root/'usr/lib/user-plugin').read_bytes(), b'keep')
-        self.assertTrue(self.engine.rollback_check()['available'])
-        journal = self.engine.state/'journal.json'
-        value = json.loads(journal.read_text()); value['status'] = 'rolling_back'; journal.write_bytes(canonical(value))
-        self.engine.recover()
-        self.assertEqual({p.name: boot.native_hash(p) for p in self.parts.iterdir()}, before)
-
-    def test_u30pro_real_storage_dependencies_survive_update_and_undo(self):
-        self.storage_update_and_undo('u30pro', 'b')
-
-    def test_f50pro_reverse_slot_storage_dependencies_survive_update_and_undo(self):
-        self.storage_update_and_undo('f50pro', 'a')
-
-    def test_update_then_undo_restores_all_three_and_preserves_plugins_android(self):
-        self.assertEqual(self.apply()['status'],'complete')
-        applied=(self.parts/'boot_a').read_bytes();ram=boot.native_boot_parts(applied)[1]
-        self.assertEqual(boot.native_vendor_parts((self.parts/'vendor_boot_a').read_bytes())[0],ram)
-        self.assertEqual(boot.native_boot_parts(applied)[0],b'NEW')
-        self.assertEqual(boot.metadata(applied,'mu300',lambda n:n=='etc/mu300-android-slot')['etc/mu300-android-slot'][0],b'b\n')
-        self.assertTrue(self.engine.rollback_check()['available'])
-        journal=self.engine.state/'journal.json';value=json.loads(journal.read_text());value['status']='rolling_back';journal.write_bytes(canonical(value))
-        self.engine.recover()
-        self.assertEqual({p.name:boot.native_hash(p) for p in self.parts.iterdir()},self.before)
-        self.assertEqual((self.root/'usr/lib/test').read_bytes(),b'old')
-        self.assertEqual((self.root/'usr/lib/user-plugin').read_bytes(),b'keep')
-
-    def test_partial_companion_write_restores_bootset_and_root(self):
-        original=boot.native_write_file;failed=False
-        def fault(device,image,expected):
-            nonlocal failed
-            if not failed and device.name=='vendor_boot_a':
-                failed=True
-                with device.open('r+b') as stream:stream.write(b'PARTIAL')
-                raise OSError('injected write interruption')
-            return original(device,image,expected)
-        # Engine imports the deployed boot module; the desktop codec is the
-        # same source under a private import name for host resource resolution.
-        import boot as live
-        with mock.object(live,'native_write_file',fault),self.assertRaises(OSError):self.apply()
-        self.assertEqual({p.name:boot.native_hash(p) for p in self.parts.iterdir()},self.before)
-        self.assertEqual((self.root/'usr/lib/test').read_bytes(),b'old')
-
-    def test_editing_a_companion_after_update_blocks_undo(self):
-        self.apply()
-        with (self.parts/'vendor_boot_a').open('r+b') as stream:stream.write(b'user changed this')
-        result=self.engine.rollback_check()
-        self.assertFalse(result['available'])
-        self.assertTrue(any('vendor_boot_a' in row['path'] for row in result['conflicts']))
-
-    def test_reverse_android_a_linux_b_uses_the_same_transaction(self):
-        android={name:(self.parts/(name+'_b')).read_bytes() for name in boot.NATIVE_IMAGES}
-        current=image(b'OLD',native_init('a'),64 << 20)
-        native=boot.native_images(current,{'boot':current,'vendor_boot':vendor(),'init_boot':image(b'',b'ANDROID')})
-        for name,raw in native.items():
-            (self.parts/(name+'_a')).write_bytes(android[name])
-            (self.parts/(name+'_b')).write_bytes(raw)
-        (self.root/'run/mu300/linux-slot').write_text('b\n')
-        (self.root/'run/mu300/android-slot').write_text('a\n')
-        self.assertEqual(self.apply()['status'],'complete')
-        for name,raw in android.items():self.assertEqual((self.parts/(name+'_a')).read_bytes(),raw)
-        updated=(self.parts/'boot_b').read_bytes()
-        self.assertEqual(boot.metadata(updated,'mu300',lambda n:n=='etc/mu300-android-slot')['etc/mu300-android-slot'][0],b'a\n')
-        self.assertEqual(boot.native_boot_parts(updated)[1],boot.native_vendor_parts((self.parts/'vendor_boot_b').read_bytes())[0])
 
     def test_space_inspection_never_memory_maps_block_templates(self):
         with mock('mmap.mmap',side_effect=AssertionError('Block devices must not be mapped by st_size')):

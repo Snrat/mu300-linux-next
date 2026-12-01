@@ -58,7 +58,7 @@ jobs:
       - name: UMS9632 platform tests
         if: ${{ !cancelled() && runner.os == 'Linux' }}
         run: python3 tools/run-tests.py --only ums9632 -v
-      # The OTA transactions chown the release files to their recorded owners. Ubuntu 26.04's sudo ignores -E:
+      # The modem daemon and registration cache keep root-owned state. Ubuntu 26.04's sudo ignores -E:
       # pass the tests' environment by name.
       - name: tests that need root
         if: ${{ !cancelled() && runner.os == 'Linux' }}

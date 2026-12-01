@@ -543,7 +543,6 @@ def finish():
     report = verified_kernel()
     subprocess.run(['depmod','-b',str(ROOT),'-F',str(KERNEL/'System.map'),report['version']],check=True)
     sys.path.insert(0,str(REPO/'installer'))
-    runpy.run_path(str(REPO/'installer/stage-ota.py'))['stage'](ROOT)
     theme=Path(LAYOUT['theme'])
     subprocess.run(['docker','run','--rm','--platform','linux/arm64','-v',str(ROOT)+':/target',
         '-v',str(theme)+':/theme.apk:ro','--entrypoint','/usr/bin/apk',
@@ -613,8 +612,7 @@ def root_archive_member(member):
 
 def publish_archive(candidate, output, *, windows, portable=False):
     runpy.run_path(str(REPO/'tools/build-release.py'))['verify_archive'](
-        candidate, require_diff=not portable, require_android=not (windows or portable),
-        windows_only=windows and not portable, portable=portable)
+        candidate, windows_only=windows and not portable, portable=portable)
     sha = digest(candidate)
     os.link(candidate, output)
     checksum = Path(str(output)+'.sha256')
@@ -659,10 +657,6 @@ def package():
     selected = {key:Path(os.environ.get(key,str(artifacts/name))) for _,key,name in platforms}
     for platform,key,_ in platforms:
         gui['validate_artifact'](selected[key],platform,gui['sources']())
-    if not (windows or portable):
-        key = 'OPENWRT_GUI_ANDROID_ARTIFACT'
-        selected[key] = Path(os.environ.get(key, str(artifacts/'android')))
-        runpy.run_path(str(REPO/'installer/package_android.py'))['artifact'](selected[key])
     os.environ.update({key:str(path) for key,path in selected.items()})
     canonical_boot()
     if (ROOT/'etc/mu300/model').read_text().strip()!=MODEL['id']:
@@ -673,8 +667,6 @@ def package():
     release['hardware_reference'] = json.loads((TOP/'devices/u30pro/profile.json').read_text())['hardware_reference']['commit']
     (ROOT/'etc/mu300/release.json').write_text(json.dumps(release,indent=2)+'\n')
     (ROOT/'etc/mu300/image-version').write_text(release['image_version']+'\n')
-    (ROOT/'etc/unisoc-ota/current.json').write_text(json.dumps({'family':'mu300','profile':MODEL['id'],
-        'version':release['image_version'],'kernel_release':report['version']})+'\n')
     package_root.mkdir()
     # Only one root archive and one canonical boot in the distribution.
     with tarfile.open(package_root/'mu300-openwrt.tar.gz','w:gz',compresslevel=3,dereference=False) as archive:

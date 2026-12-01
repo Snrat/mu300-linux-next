@@ -46,7 +46,7 @@ TARGETS = tuple(API['PROFILES'])
 ADB_FILES = tuple(name for group in API['HOST_ADB'].values() for name in group)
 NATIVE_FILES = ('OpenWrt-Installer.exe', 'OpenWrt-Installer-macOS.command',
                 'OpenWrt-Installer.app/Contents/MacOS/openwrt-installer',
-                'OpenWrt-Tools.apk', 'tools/backend/openwrt-backend.exe',
+                'tools/backend/openwrt-backend.exe',
                 'tools/macos/backend/openwrt-backend')
 NATIVE_TREES = ('OpenWrt-Installer.app/', 'tools/backend/', 'tools/macos/backend/')
 PORTABLE_ENTRIES = {'OpenWrt-Installer.py', 'desktop/installer.py', 'desktop/release.json'}
@@ -311,8 +311,7 @@ def assemble(inputs, destination, version, verify, *, windows_only=False, portab
     win_instructions = '- Windows 打开 OpenWrt-Installer.exe。\n'
     linux_instructions = '- Linux 安装 ADB 后运行 python3 Fusion-Install.py。\n'
     host_instructions = (win_instructions + linux_instructions
-        + '- Apple Silicon Mac 打开 OpenWrt-Installer-macOS.command。\n'
-        + '- Android 打开随包的 OpenWrt-Tools.apk，在应用内选择完整通用 ZIP。\n')
+        + '- Apple Silicon Mac 打开 OpenWrt-Installer-macOS.command。\n')
     entry_points = 'Windows 和 Apple Silicon Mac 打开原生安装器，Linux 和 Intel Mac 打开命令行安装器。'
     adb_files = ADB_FILES
     if windows_only:
@@ -453,8 +452,7 @@ def main(argv=None):
     def verify(target, path):
         # One build-release.py verifies every profile's archive.
         checker = runpy.run_path(str(ROOT / 'tools/build-release.py'))['verify_archive']
-        checker(path, require_diff=not opts.portable, require_android=not (opts.windows_only or opts.portable),
-                windows_only=opts.windows_only, portable=opts.portable)
+        checker(path, windows_only=opts.windows_only, portable=opts.portable)
 
     try:
         print(assemble({t: getattr(opts, f'{t}_zip') for t in TARGETS}, output, version, verify,

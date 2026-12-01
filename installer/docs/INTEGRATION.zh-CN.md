@@ -30,7 +30,7 @@ git submodule update --init --recursive
 
 先在本仓库提交、测试、构建，再让两个父仓库分别更新 gitlink。父仓库 CI 的 checkout 必须启用 submodules: recursive。本仓库的 sources() 只对仓库内资源计算指纹；旧桌面产物因资源结构改变需要重新构建，不得改指纹绕过。
 
-固件调用 installer/package_gui.py、installer/stage-ota.py、installer/build-ota.py 的现有路径保持有效。固件刷新命令 release.py/hotfix.py 可显式设置 OPENWRT_FIRMWARE_SOURCE；独立安装器和 APK 构建不需要固件源码目录。没有此环境的独立检出不会随机寻找另一份固件树。
+固件调用 installer/package_gui.py 的现有路径保持有效；stage-ota.py、build-ota.py 已随差分 OTA 在阶段 F 删除。固件刷新命令 release.py/hotfix.py 可显式设置 OPENWRT_FIRMWARE_SOURCE；独立安装器构建不需要固件源码目录。没有此环境的独立检出不会随机寻找另一份固件树。
 
 ## 资源归属
 

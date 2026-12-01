@@ -249,8 +249,7 @@ def provision(layout, work):
     if layout.get('installer_artifacts_kind') == 'published':
         for name, asset, override in (
                 ('windows', 'installer_windows', 'OPENWRT_GUI_ARTIFACT'),
-                ('macos-arm64', 'installer_macos', 'OPENWRT_GUI_MACOS_ARTIFACT'),
-                ('android', 'installer_android', 'OPENWRT_GUI_ANDROID_ARTIFACT')):
+                ('macos-arm64', 'installer_macos', 'OPENWRT_GUI_MACOS_ARTIFACT')):
             # Explicit, already-built native artifacts are validated by the
             # release builder. Do not fetch their not-yet-published lock URLs.
             if os.environ.get(override):

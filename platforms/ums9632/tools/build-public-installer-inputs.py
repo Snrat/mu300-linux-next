@@ -20,15 +20,13 @@ def main():
     _, work, layout = build_settings['settings']()
     sys.path.insert(0, str(REPO/'installer'))
     gui = runpy.run_path(str(REPO/'installer/package_gui.py'))
-    mobile = runpy.run_path(str(REPO/'installer/package_android.py'))
     inputs = Path(layout['installer_artifacts'])
     # Artifacts are named by the installer/ tree they were built from, so a changed
     # installer can never be published under an older name.
     pin = build_settings['installer_tree']()[:7]
-    selected = [('windows', 'windows-x64'), ('macos-arm64', 'macos-arm64'), ('android', 'android-aarch64')]
+    selected = [('windows', 'windows-x64'), ('macos-arm64', 'macos-arm64')]
     explicit = {'windows': 'OPENWRT_GUI_ARTIFACT',
-                'macos-arm64': 'OPENWRT_GUI_MACOS_ARTIFACT',
-                'android': 'OPENWRT_GUI_ANDROID_ARTIFACT'}
+                'macos-arm64': 'OPENWRT_GUI_MACOS_ARTIFACT'}
     output = work/'cache/u30pro-build-tools'
     output.mkdir(parents=True, exist_ok=True)
     result = {}
@@ -36,12 +34,8 @@ def main():
         # Match firmware packaging: archive the explicitly selected, verified
         # native artifacts without copying another full tool environment.
         root = Path(os.environ.get(explicit[folder], str(inputs/folder)))
-        if folder == 'android':
-            apk, metadata = mobile['artifact'](root)
-            files = [apk, metadata]
-        else:
-            metadata = gui['validate_artifact'](root, platform, gui['sources']())
-            files = [metadata]+[root/n for n in json.loads(metadata.read_text())['files']]
+        metadata = gui['validate_artifact'](root, platform, gui['sources']())
+        files = [metadata]+[root/n for n in json.loads(metadata.read_text())['files']]
         target = output/('installer-'+platform+'-'+pin+'.tar.gz')
         if target.exists():
             raise ValueError('Build-input archive already exists; inspect it: '+str(target))

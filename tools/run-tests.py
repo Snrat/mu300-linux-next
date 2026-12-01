@@ -6,8 +6,8 @@ shared modules through their own tests/helpers.py entry, so the two directories
 must not share one module namespace.
 Tests that need a tool, an image, an environment variable or UID 0 skip
 themselves, and the skip names what is missing (tests/helpers.py requires()).
---root runs only the tests marked requires('root', ...), such as the OTA
-transactions that apply root-owned files; run it as root (CI: sudo).
+--root runs only the tests marked requires('root', ...), such as the modem
+daemon's root-owned run directories; run it as root (CI: sudo).
 usage: run-tests.py [-v] [--only shared|ums9632] [--root]
 """
 import argparse

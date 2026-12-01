@@ -35,7 +35,6 @@ call-notify	python3 "$repo/openwrt/tests/call-notify.py"
 u30pro_incoming_call	python3 "$top/tests/u30pro_incoming_call.py"
 u30pro_navigation	python3 "$top/tests/u30pro_navigation.py"
 test_configurable_buttons	python3 "$repo/tests/test_configurable_buttons.py"
-test_buttons_delivery	python3 "$repo/tests/test_buttons_delivery.py"
 u30pro_sim_status	python3 "$top/tests/u30pro_sim_status.py"
 u30pro_screen_sms	python3 "$top/tests/u30pro_screen_sms.py"
 u30pro_power_events	python3 "$top/tests/u30pro_power_events.py"
@@ -47,7 +46,6 @@ u30pro_high_refresh	python3 "$top/tests/u30pro_high_refresh.py"
 u30pro_charging_animation	python3 "$top/tests/u30pro_charging_animation.py"
 u30pro_charge_screen	python3 "$top/tests/u30pro_charge_screen.py"
 test_u30pro_charge_boot	python3 "$top/tests/test_u30pro_charge_boot.py"
-test_u30pro_charge_delivery	python3 "$top/tests/test_u30pro_charge_delivery.py"
 u30pro_glass_colour	python3 "$top/tests/u30pro_glass_colour.py"
 u30pro_uninstall_storage	python3 "$top/tests/u30pro_uninstall_storage.py"
 test_native_worker	OPENWRT_TEST_BUSYBOX="$test_busybox" python3 -m unittest discover -s "$repo/installer/tests" -p test_native_worker.py
@@ -66,7 +64,6 @@ test_u30pro_cards	python3 -m unittest discover -s "$top/tests" -p test_u30pro_ca
 test_u30pro_product_identity	python3 -m unittest discover -s "$top/tests" -p test_u30pro_product_identity.py
 test_product_form	python3 -m unittest discover -s "$repo/tests" -p test_product_form.py
 test_wifi_config_preserve	python3 -m unittest discover -s "$repo/tests" -p test_wifi_config_preserve.py
-test_wifi_diff_preserve	python3 -m unittest discover -s "$repo/tests" -p test_wifi_diff_preserve.py
 test_f50pro_cards	python3 -m unittest discover -s "$top/tests" -p test_f50pro_cards.py
 sim-radio-dsds	PYTHONPATH="$top/tests:$repo/tests" python3 -m unittest test_sim_radio test_u30_dsds test_data_sim test_dual_radio
 native-charger	python3 "$native/tests/test_charger.py"

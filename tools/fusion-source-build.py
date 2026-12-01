@@ -90,10 +90,6 @@ def native_env(work, windows):
     source = gui['sources']()
     for key, _, platform in desktop:
         gui['validate_artifact'](env[key], platform, source)
-    if not windows:
-        key = 'OPENWRT_GUI_ANDROID_ARTIFACT'
-        env.setdefault(key, str(folder/'android'))
-        runpy.run_path(str(ROOT/'installer/package_android.py'))['artifact'](env[key])
     return env
 
 

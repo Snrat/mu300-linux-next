@@ -9,8 +9,7 @@
 完整解压 ZIP。便携版需要 Python 3.11 和 Android platform-tools。
 Windows 运行 `py -3 OpenWrt-Installer.py`，Linux 和 macOS 运行
 `python3 OpenWrt-Installer.py`。带原生安装器的版本也可打开
-OpenWrt-Installer.exe（Windows）、OpenWrt-Installer.app（Apple Silicon）
-或在 Android 安装 OpenWrt-Tools.apk 后导入本包。
+OpenWrt-Installer.exe（Windows）或 OpenWrt-Installer.app（Apple Silicon）。
 
 在 Android 开启 root 和 ADB，选择正确设备。按安装器展示的存储计划进行；
 优先保留数据在线缩容，只有明确确认清除数据后才能使用格式化方案。
@@ -42,10 +41,10 @@ boot、vendor_boot、init_boot 和 DTBO，写入回读通过后才选择 Linux �
 刷写、重启或修改设备分区／NV。请保留 Android 恢复通道；默认启动为
 Android，首次 Linux 为试启动。
 
-Diff Studio 与系统补丁插件随包提供；原 U30 Pro 的 A/B 升级器没有带入。
+系统更新使用全量包；原 U30 Pro 的 A/B 升级器没有带入。
 U30 Pro 的三镜像启动容器更新仍需要单独硬件验收，首轮请使用完整安装器。
 CPU 调频和核心开关使用标准内核接口，电压偏移已接本机 SML 两域接口，非零偏移仍需实际验证。
 
-通用操作细节见 docs/GUI-GUIDE.md；Diff 工具见 docs/DIFF-STUDIO.md。
+通用操作细节见 docs/GUI-GUIDE.md。
 
 三镜像和公共安装器的具体边界见 docs/U30PRO-INSTALLER-20261102.zh-CN.md。

@@ -2,7 +2,6 @@
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 from ui_smoke import BRIDGE, fixture_context, layout, settle
-from android_ui_smoke import MOBILE
 
 WARNING = r'''
 localStorage.setItem('onboarding-v1','seen');
@@ -28,12 +27,11 @@ def main():
         for language,mobile,width,height in (
             (language,mobile,width,height)
             for language in ('zh','en')
-            for mobile,width,height in ((False,1280,900),(False,800,650),(False,640,420),
-                                        (True,360,740),(True,844,390))):
+            # The Android app (phone host) was removed in phase F; desktop window sizes remain.
+            for mobile,width,height in ((False,1280,900),(False,800,650),(False,640,420))):
             options={'viewport':{'width':width,'height':height}}
-            if mobile:options.update(user_agent='Android 14',is_mobile=True,has_touch=True)
             context=fixture_context(browser,**options)
-            bridge=BRIDGE+WARNING+(MOBILE.removeprefix(BRIDGE) if mobile else '')
+            bridge=BRIDGE+WARNING
             context.add_init_script(bridge+f"localStorage.setItem('language','{language}');localStorage.setItem('theme','{'dark' if language=='zh' else 'light'}');")
             page=context.new_page();errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
             page.goto('http://127.0.0.1:1420');zh=language=='zh'
@@ -82,7 +80,7 @@ def main():
             assert not errors,errors
             context.close()
         browser.close()
-    print('PASS: 10 desktop/mobile model-warning layouts, zh/en themes, exact yes, cancel/reopen and separate final confirmation')
+    print('PASS: 6 desktop model-warning layouts, zh/en themes, exact yes, cancel/reopen and separate final confirmation')
 
 
 if __name__=='__main__':main()

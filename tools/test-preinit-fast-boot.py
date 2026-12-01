@@ -1,27 +1,19 @@
 #!/usr/bin/env python3
-"""Run real OpenWrt preinit functions and real update delivery in private roots."""
-import hashlib
-import importlib
+"""Run real OpenWrt preinit functions and real full-update delivery in private roots."""
 import io
-import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
-from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
-import zipfile
 
 TOP = Path(__file__).resolve().parents[1]
 REL = 'lib/preinit/31_unisoc_fast_boot'
 SOURCE = TOP / 'openwrt/overlay' / REL
 E5 = (TOP / 'openwrt/device-install-image.sh').exists()
 sys.path.insert(0, str(TOP / 'installer'))
-from backend.ota_engine import Engine, Patch, canonical, descriptor
-from backend.ota_package import compare
 
 
 def put(root, name, data):
@@ -94,57 +86,8 @@ fs_failsafe_wait_timeout=4
                 self.assertIn('RESULT|true|', lines)
 
 
-@unittest.skipUnless(os.name == 'posix' and os.geteuid() == 0, 'real OTA ownership requires POSIX root')
+@unittest.skipUnless(os.name == 'posix' and os.geteuid() == 0, 'real update ownership requires POSIX root')
 class Delivery(unittest.TestCase):
-    def test_first_and_subsequent_real_diff_keep_user_configuration(self):
-        family = 'e5' if E5 else 'mu300'
-        profile = 'e5' if E5 else ('u30pro' if (TOP/'tools/u30pro-package.py').exists() else 'mu300')
-        metadata = 'etc/e5/release.json' if E5 else 'etc/mu300/release.json'
-        boot = b'unchanged boot; bootloader rollback is outside this patch'
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
-            old, new, third, live = [root / n for n in ('old', 'new', 'third', 'live')]
-            for tree in (old, new, third):
-                put(tree, 'etc/config/wireless', b'user Wi-Fi settings')
-                put(tree, 'etc/config/network', b'user LAN and WAN settings')
-                put(tree, 'etc/config/unisoc_modem', b'user radio permissions')
-            if E5:
-                put(old, 'lib/preinit/01_e5_boot_wait', b'fs_failsafe_wait_timeout=1\n')
-            put(new, REL, SOURCE.read_bytes())
-            put(third, REL, SOURCE.read_bytes() + b'\n# subsequent delivery\n')
-
-            def release(tree, version):
-                meta = dict(profile=profile, image_version=profile+'-r'+str(version),
-                            kernel_release='test-unchanged-kernel', openwrt='25.12.5')
-                put(tree, metadata, json.dumps(meta).encode())
-                return SimpleNamespace(family=family, source=str(tree), meta=meta, packages={},
-                    entries={p.relative_to(tree).as_posix():descriptor(p) for p in tree.rglob('*')},
-                    boot_name='boot.img', boot_digest=hashlib.sha256(boot).hexdigest(), open=lambda n:io.BytesIO(boot))
-
-            versions = [release(tree, n) for n, tree in enumerate((old, new, third), 1)]
-            shutil.copytree(old, live)
-            runtime = importlib.import_module(compare.__module__.rsplit('.', 1)[0]+'.ota_runtime')
-            for index, target in enumerate((new, third)):
-                with patch.object(runtime, 'build', return_value=({}, None, {})):
-                    plan, _ = compare(versions[index], versions[index+1])
-                self.assertTrue(plan['can_export'], plan['blockers'])
-                archive = root / ('patch-%d.ota' % index)
-                with zipfile.ZipFile(archive, 'w') as stream:
-                    stream.writestr('manifest.json', canonical(plan['manifest']))
-                    added = set()
-                    for op in plan['manifest']['operations']:
-                        desc = op['after']
-                        if desc and desc['kind']=='file' and desc['sha256'] not in added:
-                            stream.write(target/op['path'], 'blobs/'+desc['sha256'])
-                            added.add(desc['sha256'])
-                with Patch(archive) as delta:
-                    self.assertEqual(Engine(live).apply(delta)['status'], 'complete')
-                self.assertEqual((live/REL).read_bytes(), (target/REL).read_bytes())
-                for name in ('wireless', 'network', 'unisoc_modem'):
-                    self.assertEqual((live/'etc/config'/name).read_bytes(), (old/'etc/config'/name).read_bytes())
-            if E5:
-                self.assertFalse((live/'lib/preinit/01_e5_boot_wait').exists())
-
     def test_ordinary_update_delivers_hook_without_overwriting_settings(self):
         if not E5:
             sys.path.insert(0, str(TOP/'tests'))

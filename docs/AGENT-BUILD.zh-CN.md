@@ -83,21 +83,9 @@ gh run download <run-id> --repo sprd-linux-devs/e5-linux --name openwrt-installe
 替换前检查目的目录，避免覆盖非构建文件。最后由 check 验证源码指纹及所有哈希。
 不得拿旧 App 改 build.json 冒充重编，也不用 Python 入口替代 Mac App。
 
-## 4. Diff Studio 与最终组包
+## 4. 最终组包
 
-正式包已经固定内置 Diff Studio。仅给旧正式包补工具时，使用 LOCAL-BUILD 中的
-`build-release.py add-diff --source-release ...`，不重编固件，不复制完整 rootfs。
-以下 build-ota.py 仅用于单独交付工具。
-
-当前平台的原生安装器验证后，可复用同一份新编 GUI/后端生成 Diff Studio：
-
-```powershell
-C:\Python312\python.exe installer/build-ota.py --output installer/artifacts/diff-windows
-```
-
-已存在的完整自有目录可加 `--refresh`；有本地修改时应停止调查。
-Mac Diff Studio 需要在 macOS runner 执行同一脚本，不能把 Windows EXE 改名。
-此步骤不重复 npm/Rust 编译。独立工具和固件的产物路径分别报告。
+差分 OTA 和 Diff Studio 在阶段 F（2026-12-02）删除，正式包不再附带它们；系统更新一律用全量包。
 
 所有输入通过检查后，WSL 执行：
 
@@ -137,7 +125,7 @@ Windows/macOS 原生打包消费同一受源码哈希绑定的工具，不另找
 
 installer/ 是本仓库的普通目录，历史由 openwrt-tools 合并而来，不再是子模块。构建方法见 installer/docs/BUILD.zh-CN.md；E5/MU300 的 NV、UFS 身份和启动流程继续分开处理。安装器改动和用到它的固件改动一起提交，不要重新复制一整份安装器。
 
-两个平台可通过 OPENWRT_GUI_ARTIFACT 与 OPENWRT_GUI_MACOS_ARTIFACT 复用同一份已校验交付件，无需各编译一次；交付件目录按 installer/ 的 tree 哈希命名，旧 GUI 指纹应正常拒绝，不能修改旧 build.json 绕过。tools/release-index.py、tools/build-release-index.py、tools/package-diff-studio.py 保留为兼容入口，实际代码在 installer/。
+两个平台可通过 OPENWRT_GUI_ARTIFACT 与 OPENWRT_GUI_MACOS_ARTIFACT 复用同一份已校验交付件，无需各编译一次；交付件目录按 installer/ 的 tree 哈希命名，旧 GUI 指纹应正常拒绝，不能修改旧 build.json 绕过。
 
 
 ### 本机共用安装器交付件
@@ -152,11 +140,9 @@ export OPENWRT_GUI_MACOS_ARTIFACT=/mnt/d/Git/e5-linux/installer/artifacts/macos-
 这是已选定的共享输入，不是失败后寻找旧缓存；指纹不匹配仍应停止并重编真正变化的组件。两个子模块提交一致，原生交付件的 sources() 必须与各自检出内容一致。不要复制同一份 SDK、源码、Cargo target 或完整 runtime 到另一个构建目录凑路径。
 
 
-## 根目录 Android 安装器
+## Android 应用
 
-完整打包及 refresh-installers 均由公共 installer/package_android.py 校验已签名 ARM64 release APK 的源码、ABI 与哈希，发布包根目录固定放 OpenWrt-Tools.apk，构建清单为 docs/GUI-BUILD-android.json，使用说明为 docs/ANDROID-INSTALLER.md。不要把 APK 塞进 tools 或再复制一份。
-
-本机与两个桌面交付件一样复用 E5 的 Android 构建：WSL 设置 OPENWRT_GUI_ANDROID_ARTIFACT=/mnt/d/Git/e5-linux/installer/artifacts/android；Windows 使用 D:/Git/e5-linux/installer/artifacts/android。过期时只重编 Android，不修改 build.json。
+Android 应用（OpenWrt-Tools.apk）在阶段 F 删除，发布包不再附带，构建也不再读取 OPENWRT_GUI_ANDROID_ARTIFACT。
 
 Mac 原生构建使用公共安装器仓库的 macos.yml，手动 dispatch 即可；不再在 E5 仓库新建 build/macos-* 快照分支。下载后仍核对公共 sources()。
 

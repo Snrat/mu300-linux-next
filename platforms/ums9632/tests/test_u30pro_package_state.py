@@ -172,11 +172,11 @@ class RetainedRoot(unittest.TestCase):
         self.assertEqual(len(package.PACKAGES), len(set(package.PACKAGES)))
 
     def test_epoch_dated_native_file_can_be_archived_without_changing_payload(self):
-        source = self.work/'native.apk'
+        source = self.work/'native.exe'
         source.write_bytes(b'verified native artifact')
         source.chmod(0o755)
         os.utime(source, (0, 0))
-        staged = self.stage/'OpenWrt-Tools.apk'
+        staged = self.stage/'OpenWrt-Installer.exe'
         package.shutil.copy2(source, staged)
         package.normalize_zip_timestamp(staged)
         output = self.work/'package.zip'

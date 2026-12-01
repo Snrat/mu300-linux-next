@@ -27,8 +27,7 @@ ROOT_STEPS = (('python', 'tools/test-u30pro-root.py'),)
 # Written by package() for each release: they carry the build's version, so
 # they differ between builds without any input change. The compile-time checks
 # do not read them.
-RELEASE_FILES = frozenset(('etc/mu300/release.json', 'etc/mu300/image-version',
-                           'etc/unisoc-ota/current.json'))
+RELEASE_FILES = frozenset(('etc/mu300/release.json', 'etc/mu300/image-version'))
 
 
 def load(name):
@@ -201,8 +200,6 @@ def main():
         for name, platform in (('windows','windows-x64'), ('macos-arm64','macos-arm64')):
             if name in selected:
                 gui['validate_artifact'](selected[name], platform, source)
-        if 'android' in selected:
-            runpy.run_path(str(REPO/'installer/package_android.py'))['artifact'](selected['android'])
         call(sys.executable, TOP/'tools/u30pro-build.py', 'check')
     if args.prepare_only:
         print('Public dependencies and static tools ready; no kernel/firmware package built', flush=True)

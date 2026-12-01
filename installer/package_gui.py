@@ -22,11 +22,8 @@ def verify_windows_members(names):
     missing = set(WINDOWS) - set(names)
     if missing:
         raise ValueError('Windows installer files missing: ' + ', '.join(sorted(missing)))
-    disabled = ('OpenWrt-Installer-macOS.command', 'OpenWrt-Diff-Studio-macOS.command',
-                'docs/GUI-BUILD-macos.json', 'OpenWrt-Tools.apk',
-                'docs/GUI-BUILD-android.json', 'docs/ANDROID-INSTALLER.md')
-    if any(name in disabled or name.startswith(('tools/macos/', 'OpenWrt-Installer.app/',
-                                                'OpenWrt-Diff-Studio.app/')) for name in names):
+    disabled = ('OpenWrt-Installer-macOS.command', 'docs/GUI-BUILD-macos.json')
+    if any(name in disabled or name.startswith(('tools/macos/', 'OpenWrt-Installer.app/')) for name in names):
         raise ValueError('Windows release contains excluded native installer files')
 
 
@@ -38,21 +35,17 @@ def digest(path):
 
 
 def sources():
-    paths = [HERE/n for n in ('backend_entry.py','build.py','package_gui.py','platform-tools.json','platform-tools-macos.json','GUIDE.md','ota-tool.py','stage-ota.py','build-ota.py','ota-requirements.txt')]
+    paths = [HERE/n for n in ('backend_entry.py','build.py','package_gui.py','platform-tools.json','platform-tools-macos.json','GUIDE.md')]
     paths += list((HERE/'backend').glob('*.py'))
-    paths += [HERE/'resources.py', HERE/'release-index.py']
-    paths += [HERE/'mobile/GUIDE.md']
+    paths += [HERE/'resources.py']
     paths += [p for p in (HERE/'runtime').rglob('*') if p.is_file() and '__pycache__' not in p.parts]
     paths += [HERE/'device'/n for n in ('f2fs-online.c','test-f2fs-online.c','f2fs-online-arm64','build.json')]
     paths += [HERE/'build-online-helper.py']
     paths += list((HERE/'ota-native').glob('*'))
     paths += [HERE/'build-ota-native.py']
     paths += [p for p in (HERE/'ui/src').rglob('*') if p.is_file()]
-    paths += [HERE/'ui'/n for n in ('package.json','package-lock.json','vite.config.ts','tailwind.config.js','postcss.config.js','tsconfig.json','index.html','diff.html','ota.html','release-index.html','rust-toolchain.toml')]
+    paths += [HERE/'ui'/n for n in ('package.json','package-lock.json','vite.config.ts','tailwind.config.js','postcss.config.js','tsconfig.json','index.html','rust-toolchain.toml')]
     paths += [HERE/'ui/src-tauri'/n for n in ('Cargo.toml','Cargo.lock','build.rs','tauri.conf.json','src/main.rs','src/distribution.rs','capabilities/default.json','icons/icon.ico','icons/icon.icns','icons/icon.png')]
-    plugin = HERE/'runtime/luci-app-unisoc-ota'
-    paths += list((plugin/'htdocs').rglob('*.js'))
-    paths += [plugin/'root/usr/share/rpcd/acl.d/unisoc-ota.json']
     # Native Windows and macOS checkouts must identify the same source revision.
     text = {'.py','.ts','.tsx','.json','.toml','.rs','.js','.html','.md','.css','.lock','.txt','.c','.sh'}
     return {os.path.relpath(p,HERE).replace('\\','/'): hashlib.sha256(p.read_bytes().replace(b'\r\n', b'\n')).hexdigest()

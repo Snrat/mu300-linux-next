@@ -1,24 +1,15 @@
-"""Real ordinary updater and diff generator/applier on isolated Pro fixture roots."""
-import hashlib
+"""Real ordinary (full) updater on isolated Pro fixture roots."""
 import io
-import json
 import os
 from pathlib import Path
 import shutil
-import subprocess
-import sys
 import tarfile
-import tempfile
 import unittest
 
 import helpers  # noqa: F401  (repository tests/ on sys.path)
 TOP = Path(__file__).resolve().parents[1]  # this platform directory
 REPO = TOP.parents[1]  # repository root: shared sources
 from test_update import Update
-
-sys.path.insert(0,str(REPO/'installer'))
-from backend.ota_engine import Engine, Patch
-from backend.ota_package import analyze
 
 FILES={
  'opt/mu300/bin/mu300-modemd':'rootfs/overlay/opt/mu300/bin/mu300-modemd',
@@ -63,46 +54,6 @@ def archive(path,files):
             t.mode=0o755 if data.startswith((b'#!',b'\x7fELF')) else 0o644
             tar.addfile(t,io.BytesIO(data))
 
-def release(root,profile,version,files):
-    (root/'desktop').mkdir(parents=True);(root/'payload').mkdir()
-    archive(root/'payload/mu300-openwrt.tar.gz',files)
-    (root/'payload/boot-linux.img').write_bytes(b'unchanged fixture boot; never used on hardware')
-    names=['payload/boot-linux.img','payload/mu300-openwrt.tar.gz']
-    checks={n:hashlib.sha256((root/n).read_bytes()).hexdigest() for n in names}
-    (root/'desktop/manifest.json').write_text(json.dumps({'magisk':checks,'desktop':{},'magisk_layout':{
-        'boot-linux.img':names[0],'mu300-openwrt.tar.gz':names[1]}}))
-    (root/'desktop/release.json').write_text(json.dumps({'profile':profile,'image_version':version,'kernel_release':'6.12.94-u30pro-p1','openwrt':'25.12.5'}))
-
-class DiffDelivery(unittest.TestCase):
-    def test_introduction_followup_rollback_and_preservation(self):
-        for profile in ['u30pro','f50pro']:
-            with self.subTest(profile=profile),tempfile.TemporaryDirectory() as d:
-                d=Path(d);old={}
-                for path,source in FILES.items():
-                    r=subprocess.run(['git','-C',str(TOP),'show','HEAD:'+source],capture_output=True)
-                    if r.returncode==0:old[path]=r.stdout
-                old['opt/u30pro/bin/u30pro-panel']=b'synthetic previous panel'
-                versions=[profile+'-rail-test-'+str(i) for i in range(3)]
-                files=[old,current(),current(1)]
-                if profile=='f50pro':
-                    for f in files:
-                        f.pop('opt/u30pro/bin/u30pro-panel',None);f.pop('usr/sbin/u30pro-ui-feed',None)
-                for i in range(3):release(d/str(i),profile,versions[i],files[i])
-                root=d/'root';put(root,{**old,**USER})
-                identity=root/'etc/mu300/release.json';identity.parent.mkdir(parents=True,exist_ok=True)
-                identity.write_text(json.dumps({'profile':profile,'image_version':versions[0],'kernel_release':'6.12.94-u30pro-p1'}))
-                for i in [1,2]:
-                    output=d/(str(i)+'.ota');report=analyze(d/str(i-1),d/str(i),output)
-                    self.assertTrue(report['can_export'],report['blockers'])
-                    with Patch(output) as patch:self.assertEqual(Engine(root).apply(patch)['status'],'complete')
-                    for name,data in files[i].items():self.assertEqual((root/name).read_bytes(),data,name)
-                    for name,data in USER.items():self.assertEqual((root/name).read_bytes(),data,name)
-                engine=REPO/'installer/runtime/luci-app-unisoc-ota/root/usr/lib/unisoc-ota/engine.py'
-                p=subprocess.run([sys.executable,str(engine),'rollback','--root',str(root)],capture_output=True,text=True)
-                self.assertEqual(p.returncode,0,p.stdout+p.stderr)
-                for name,data in files[1].items():self.assertEqual((root/name).read_bytes(),data,name)
-                for name,data in USER.items():self.assertEqual((root/name).read_bytes(),data,name)
-
 class OrdinaryDelivery(Update):
     def test_first_and_followup_screen_delivery(self):
         for shell in self.each_shell():
@@ -118,4 +69,4 @@ class OrdinaryDelivery(Update):
             shutil.rmtree(old)
 
 if __name__=='__main__':
-    unittest.main(defaultTest=['DiffDelivery','OrdinaryDelivery.test_first_and_followup_screen_delivery'],verbosity=2)
+    unittest.main(defaultTest=['OrdinaryDelivery.test_first_and_followup_screen_delivery'],verbosity=2)

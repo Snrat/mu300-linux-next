@@ -13,11 +13,9 @@ from unittest.mock import Mock, patch
 
 HERE = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(HERE))
-sys.path.insert(0,str(HERE/'mobile/python'))
 from backend import storage, host
 from backend.adapter import Adapter
 from backend.state import RecoveryRequired
-from android_host.runtime import Provider
 
 
 class FamilyIntegration(unittest.TestCase):
@@ -58,20 +56,6 @@ class FamilyIntegration(unittest.TestCase):
             self.assertIn('mu300_storage_identity()',module['inventory_script'](root))
             shutil.copy2(HERE/'runtime/storage-e5.sh',root/'desktop/storage-lib.sh')
             with self.assertRaises(ValueError):module['inventory_script'](root)
-
-    def test_mu300_android_transport_uses_legacy_mu300_call_without_desktop_executable(self):
-        with tempfile.TemporaryDirectory() as temp:
-            root=Path(temp);provider=Provider(root,root,Mock(),lambda *_:None)
-            legacy=SimpleNamespace(Android=type('Android',(),{}))
-            adapter=SimpleNamespace(kind='mu300',root=root,legacy=legacy,adb=SimpleNamespace(serial='usb:selected'),ctx=None)
-            provider.bind_legacy(adapter)
-            driver=Mock();driver.run.return_value=subprocess.CompletedProcess([],0,b'raw\0mu300',b'')
-            provider.adb=Mock(return_value=driver)
-            android=legacy.Android();android.serial='usb:selected'
-            self.assertEqual(android.call('exec-out','cat /fixture'),b'raw\0mu300')
-            provider.adb.assert_called_once_with('usb:selected')
-            driver.run.assert_called_once_with(['exec-out','cat /fixture'],timeout=1800,context=None)
-            with self.assertRaises(ValueError):legacy.subprocess.Popen(['adb.exe'])
 
     def test_ambiguous_package_cannot_select_a_different_nv_policy(self):
         from backend.package import inspect_package
@@ -158,7 +142,7 @@ class FamilyIntegration(unittest.TestCase):
             for directory in ('backend','runtime'):
                 shutil.copytree(HERE/directory,root/directory,ignore=shutil.ignore_patterns('__pycache__'))
             shutil.copy2(HERE/'resources.py',root/'resources.py')
-            code="import sys;sys.path.insert(0,sys.argv[1]);from backend.service import Service;from backend import storage;from backend.ota_engine import PROTECTED;assert 'etc/e5-nv' in PROTECTED;assert 'mu300_storage_identity()' in storage.library(family='mu300');assert 'e5_storage_identity()' in storage.library(family='e5');print('standalone-ok')"
+            code="import sys;sys.path.insert(0,sys.argv[1]);from backend.service import Service;from backend import storage;assert 'mu300_storage_identity()' in storage.library(family='mu300');assert 'e5_storage_identity()' in storage.library(family='e5');print('standalone-ok')"
             result=subprocess.run([sys.executable,'-I','-c',code,str(root)],cwd=root,capture_output=True,text=True,timeout=20)
             self.assertEqual(result.returncode,0,result.stderr)
             self.assertEqual(result.stdout.strip(),'standalone-ok')

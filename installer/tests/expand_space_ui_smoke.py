@@ -1,7 +1,6 @@
-"""Desktop and mobile free-space workflow, backed only by a synthetic bridge."""
+"""Desktop free-space workflow, backed only by a synthetic bridge."""
 from playwright.sync_api import sync_playwright
 from ui_smoke import BRIDGE, fixture_context, settle, layout
-from android_ui_smoke import MOBILE
 
 
 PATCH=r"""
@@ -44,12 +43,12 @@ def main():
         browser=p.chromium.launch()
         for language in ('zh','en'):
             zh=language=='zh'
-            for width,mobile in ((1120,False),(360,True),(800,True)):
+            # The Android app (phone host) was removed in phase F; desktop window widths remain.
+            for width,mobile in ((1120,False),(800,False)):
                 for reset in (False,True):
                     options={'viewport':{'width':width,'height':900}}
-                    if mobile:options.update(user_agent='Android 15',is_mobile=True,has_touch=True)
                     context=fixture_context(browser,**options)
-                    context.add_init_script((MOBILE if mobile else BRIDGE)+PATCH+f"localStorage.setItem('language','{language}');window.__fixture.forceReset={str(reset).lower()};")
+                    context.add_init_script(BRIDGE+PATCH+f"localStorage.setItem('language','{language}');window.__fixture.forceReset={str(reset).lower()};")
                     page=context.new_page();errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
                     page.goto('http://127.0.0.1:1420')
                     page.locator('.purpose').filter(has_text='高级选项' if zh else 'Advanced options').click()

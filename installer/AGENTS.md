@@ -1,6 +1,6 @@
 # OpenWrt Tools development
 
-- This repository contains the common installer, desktop/mobile UI, adapters, Diff Studio, release index and OTA runtime. It contains no device kernel/rootfs or user NV.
+- This repository contains the common installer, desktop UI, adapters and the boot codec the installer uses. It contains no device kernel/rootfs or user NV. The differential OTA, Diff Studio, release index and Android app were removed in Fusion phase F.
 - Preserve the E5 and MU300 adapter boundaries. E5 working-NV preservation and typed original-NV recovery must never run on MU300. Both families support eMMC/UFS; keep their existing identity algorithms and saved-record semantics.
 - Do not replace one family's code with the other family's implementation to satisfy a missing input. Select family from the validated package. No fastboot; retain dd + binary ADB transfers and current boot-slot handling.
 - Hardware access is read-only unless the user authorizes the particular deployment/acceptance action. Do not terminate or reinstall a control App running an installation. Offline tests are not hardware validation.

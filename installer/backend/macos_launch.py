@@ -4,8 +4,6 @@ from pathlib import Path
 
 APPS = {
     'OpenWrt-Installer.app': 'OpenWrt-Installer-macOS.command',
-    'OpenWrt-Diff-Studio.app': 'OpenWrt-Diff-Studio-macOS.command',
-    'OpenWrt-Updater.app': 'OpenWrt-Updater-macOS.command',
 }
 
 TEMPLATE = r'''#!/bin/sh

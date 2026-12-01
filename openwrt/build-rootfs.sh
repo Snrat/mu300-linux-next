@@ -166,7 +166,6 @@ docker run --rm --platform linux/arm64 \
     -v "$LPAC_APKS":/in/lpac:ro \
     -v "$TOP/openwrt":/in/euicc-source/openwrt:ro \
   -v "$TOP/openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/disable-stock-upgrade":/in/stock-upgrade-policy:ro \
-  -v "$TOP/installer":/in/ota-source/installer:ro \
   -v "$TOP/work/luci-app-aurora-config-1.2.5-r20260920.apk":/in/luci-app-aurora-config.apk:ro \
   -v "$TOP/work/luci-i18n-aurora-config-zh-cn-26.262.58276.362887a.apk":/in/aurora-config-zh-cn.apk:ro \
   -v "$TOP/work/luci-i18n-aurora-config-tr-26.262.58276.362887a.apk":/in/aurora-config-tr.apk:ro \
@@ -410,7 +409,6 @@ mkdir -p $R/usr/libexec/unisoc-modem
 cp /in/stock-upgrade-policy $R/usr/libexec/unisoc-modem/disable-stock-upgrade
 chmod 0755 $R/usr/libexec/unisoc-modem/disable-stock-upgrade
 ucode $R/usr/libexec/unisoc-modem/disable-stock-upgrade $R
-python3 /in/ota-source/installer/stage-ota.py --root $R
 python3 /in/euicc-source/openwrt/stage-lpac.py --root $R --artifacts /in/lpac
 cd $R && tar -czf /out/$OUT .
 ls -la /out/$OUT'

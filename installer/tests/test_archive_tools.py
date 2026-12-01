@@ -17,14 +17,18 @@ class ArchiveTimestamps(unittest.TestCase):
             root = Path(td); source = root/'launcher'
             source.write_bytes(b'#!/bin/sh\n'); source.chmod(0o644)
             archive = root/'package.zip'
-            names = ('OpenWrt-Installer-macOS.command', 'OpenWrt-Diff-Studio-macOS.command',
-                     'OpenWrt-Updater-macOS.command')
+            names = ('OpenWrt-Installer-macOS.command',)
+            # Diff Studio and the OTA updater were removed in phase F; their old
+            # launcher names are ordinary files and no longer gain execute bits.
+            removed = ('OpenWrt-Diff-Studio-macOS.command', 'OpenWrt-Updater-macOS.command')
             with zipfile.ZipFile(archive, 'w') as stream:
-                for name in names:
+                for name in names + removed:
                     write_member(stream, source, name)
             with zipfile.ZipFile(archive) as stream:
                 for name in names:
                     self.assertEqual(stat.S_IMODE(stream.getinfo(name).external_attr >> 16), 0o755)
+                for name in removed:
+                    self.assertNotEqual(stat.S_IMODE(stream.getinfo(name).external_attr >> 16), 0o755)
 
     def test_reproducible_epoch_and_future_times_fit_zip(self):
         with tempfile.TemporaryDirectory() as td:

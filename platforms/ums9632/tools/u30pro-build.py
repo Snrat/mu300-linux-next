@@ -112,8 +112,7 @@ def installer_paths(paths):
         return {}
     selected = {'windows': 'OPENWRT_GUI_ARTIFACT'}
     if not runpy.run_path(str(REPO/'installer/package_gui.py'))['windows_only']():
-        selected.update({'macos-arm64': 'OPENWRT_GUI_MACOS_ARTIFACT',
-                         'android': 'OPENWRT_GUI_ANDROID_ARTIFACT'})
+        selected['macos-arm64'] = 'OPENWRT_GUI_MACOS_ARTIFACT'
     return {name: Path(os.environ.get(variable, str(Path(paths['installer_artifacts'])/name)))
             for name, variable in selected.items()}
 

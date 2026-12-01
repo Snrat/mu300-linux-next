@@ -39,26 +39,13 @@ python3 tools/build-release.py run --workspace /home/kano/openwrt-build --label 
 
 仅当已核实当前 UI/Rust 源码与现有二进制一致才能使用 --skip-ui。sources()、二进制摘要和运行资源必须匹配，不得手改 build.json 冒充重编。
 
-## Android ARM64
+## Android 应用（已删除）
 
-Android 的耗时操作使用前台服务与 CPU 唤醒锁，并在 App 前台显示时保持屏幕常亮。
-安装、更新、卸载的保护跟随后台执行器，在清理完成或安全暂停返回后释放；
-导入、分析、导出等同步任务按独立租约管理，不会提前释放仍在运行的安装任务。
-页面／Activity 重建后会恢复当前任务的屏幕保护。用户主动锁屏或切到后台时，
-Android 仍可关闭显示，后台 CPU 保护和操作通知继续保留；本功能不修改系统休眠设置。
-
-复用 SDK D:/Android/Sdk、NDK27.0.12077973、既有 JDK21、Python3.13 与 Gradle/Rust 缓存。
-
-```sh
-python3 tools/build-release.py run --workspace /home/kano/openwrt-build --label android -- /mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe -NoProfile -Command 'Set-Location D:\Git\e5-linux\installer; & C:\Python312\python.exe build-android.py --sdk D:/Android/Sdk --jdk C:/Users/kano/.gradle/jdks/eclipse_adoptium-21-amd64-windows.2 --build-python D:/Android/Python313-portable/python.exe --signing-config C:/Users/kano/.android/openwrt-tools-signing.json; exit $LASTEXITCODE'
-```
-
-签名配置与密钥在仓库外，密码不写命令行或 Git。保留现有证书轮换 lineage，保证覆盖升级身份一致。只在用户确认控制端空闲时安装 APK；构建不等于实机安装/分区验收。
+Android 控制端应用（OpenWrt-Tools.apk）在 Fusion 阶段 F（2026-12-02）删除，不再构建或附带。
 
 ## Apple Silicon macOS
 
-正式包附带 OpenWrt-Installer-macOS.command；Diff Studio 和其导出的更新器
-分别附带对应的 -macOS.command。用户完整解压并确认来源可信后双击，
+正式包附带 OpenWrt-Installer-macOS.command。用户完整解压并确认来源可信后双击，
 只修复该 App 和相邻 tools/macos 的权限、移除 com.apple.quarantine，
 再打开 App。脚本不改全局 Gatekeeper、不使用 sudo、不重签或修改二进制内容。
 ZIP 生成器强制保留这些入口的执行位，Windows 组包也相同。
@@ -73,7 +60,3 @@ ZIP 生成器强制保留这些入口的执行位，Windows 组包也相同。
 
 固件刷新/热补命令显式设置 OPENWRT_FIRMWARE_SOURCE。installer 本身无需固件源码即可构建；不得用相邻旧仓库文件兜底补缺输入。
 
-
-## 固件包根目录的 APK
-
-package_diff.py 的公共收尾步骤调用 package_android.py，固定附带一份 OpenWrt-Tools.apk、docs/GUI-BUILD-android.json 和 docs/ANDROID-INSTALLER.md。完整打包与父仓库的 refresh-installers 都必须保留这些文件及完整校验清单。可用 OPENWRT_GUI_ANDROID_ARTIFACT 显式复用另一检出的已验证 artifacts/android；源码、release 签名记录、ABI/ELF 和文件摘要必须匹配。只改打包胶水不重编未变化的桌面或 APK。

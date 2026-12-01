@@ -14,8 +14,6 @@ def resource(name):
         beside = Path(__file__).parent / name
         if beside.is_file():
             return beside
-        if name == 'engine.py' and beside.with_name('boot.py').is_file() and beside.with_name('ota_engine.py').is_file():
-            return beside.with_name('ota_engine.py')
         import importlib.util
         source = Path(__file__).resolve().parents[1] / 'resources.py'
         spec = importlib.util.spec_from_file_location('openwrt_tools_assets', source)

@@ -15,7 +15,7 @@ GitHub 的 Contributors 侧栏只统计默认分支上的提交作者，而且�
 | [dikeckaan/mu300-linux](https://github.com/dikeckaan/mu300-linux) | 原项目：内核移植、Ubuntu 和 OpenWrt 系统、原版安装器；它的快照曾在 `upstream/dikeckaan/`，现保存在标签 `reference/dikeckaan-snapshot`（MIT，内核补丁为 GPL-2.0） |
 | [kanoqwq/mu300-linux](https://github.com/kanoqwq/mu300-linux) | 根目录的 MU300 维护版（U30 Air/M3、F50、V50，UMS9620） |
 | [kanoqwq/u30pro_openwrt](https://github.com/kanoqwq/u30pro_openwrt) | `platforms/ums9632/`：U30 Pro、F50 Pro（UMS9632） |
-| [kanoqwq/openwrt-tools](https://github.com/kanoqwq/openwrt-tools) | `installer/`：共享安装器、Diff Studio、OTA 工具 |
+| [kanoqwq/openwrt-tools](https://github.com/kanoqwq/openwrt-tools) | `installer/`：共享安装器（Diff Studio 和 OTA 工具已在阶段 F 删除） |
 | [sprd-linux-devs/e5-linux](https://github.com/sprd-linux-devs/e5-linux) | E5 项目；openwrt-tools 安装器的正统源码原先维护在这里 |
 | [33333s/U30pro-openwrt](https://github.com/33333s/U30pro-openwrt) | U30 Pro 硬件适配的原始来源，包括 `platforms/ums9632/devices/u30pro/native/`（MIT）和 AIC8800 SDIO 驱动 |
 | [liuwang97/mu300-linux](https://github.com/liuwang97/mu300-linux) | cpu-load、boot-speed 等分支，经审查后部分回移，见 `docs/LIUWANG97-BACKPORT-AUDIT-20261023.zh-CN.md` |

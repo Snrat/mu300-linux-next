@@ -101,11 +101,11 @@ python3 tools/build-release.py package --profiles u30pro-6.18 --config tools/bui
 失败的 package staging 保留供检查，不得手动覆盖。发布只包含一个 rootfs 和一个
 规范 boot，实际设备三镜像在电脑端使用本机模板构造。
 
-Windows/Android/macOS 安装器复用公开 Release 中经源码指纹和文件摘要校验的
-固定产物；变化才重编，绝不调用旧目录的构建 worker。
+Windows/macOS 安装器复用公开 Release 中经源码指纹和文件摘要校验的
+固定产物；变化才重编，绝不调用旧目录的构建 worker。Android 应用在阶段 F 删除。
 
 也支持与 E5/MU300 相同的 `OPENWRT_GUI_ARTIFACT`、
-`OPENWRT_GUI_MACOS_ARTIFACT`、`OPENWRT_GUI_ANDROID_ARTIFACT` 显式输入。
+`OPENWRT_GUI_MACOS_ARTIFACT` 显式输入。
 本机三仓库安装器提交一致时，也可显式指向某个已验证的共用产物目录；
 默认由公开 Release 下载，不需要 E5 仓库或被 Git 忽略的 `installer/artifacts/`。
 只构建一次，不复制 SDK、Cargo、

@@ -137,7 +137,6 @@ class ReleaseCheckReceipts(unittest.TestCase):
     def test_root_manifest_follows_content_but_not_release_files(self):
         root = self.dir/'root'
         (root/'etc/mu300').mkdir(parents=True)
-        (root/'etc/unisoc-ota').mkdir()
         (root/'bin').mkdir()
         (root/'bin/tool').write_text('one')
         os.symlink('tool', root/'bin/link')

@@ -1,11 +1,9 @@
 import desktopGuide from '../../GUIDE.md?raw';
-import mobileGuide from '../../mobile/GUIDE.md?raw';
 import type {Language} from './i18n';
-import {android} from './protocol';
 
 /** The in-app manual and START-HERE.md use the same checked-in document. */
 export function helpTopics(language: Language) {
-  const guide=android?mobileGuide:desktopGuide;
+  const guide=desktopGuide;
   const localized = language === 'zh' ? guide.split('## 中文')[1]?.split('## English')[0] : guide.split('## English')[1];
   const parts = (localized || '').trim().split(/^### (.+)\r?$/m);
   const sections = new Map<string, string>();

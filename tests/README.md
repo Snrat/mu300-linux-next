@@ -23,7 +23,7 @@ or class, `helpers.skip_missing(self, ...)` inside a shared fixture helper.
 tools), which macOS lacks; `'root'` for UID 0. `tools/build-test-ucode.sh PREFIX`
 builds the ucode, ubus and uci of the OpenWrt 25.12.6 image for the host; CI puts
 it on `PATH` with `MU300_TEST_UBUSD`/`MU300_TEST_UBUS`. CI runs the tests marked
-`requires('root', ...)` (OTA transactions, the modem daemon) in a step of their own:
+`requires('root', ...)` (the modem daemon, the registration cache) in a step of their own:
 
 ```sh
 python3 tools/run-tests.py                       # both suites; root-only tests skip

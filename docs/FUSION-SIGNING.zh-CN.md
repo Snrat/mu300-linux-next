@@ -9,8 +9,10 @@
 | 入口 | 行为 |
 |---|---|
 | `Fusion-Install.py`（便携版） | 签名正确时显示签名者。未签名的包默认拒绝，加 `--allow-unsigned` 才继续，并提示“来源未经验证”。签名不符一律拒绝，加了这个参数也一样 |
-| 电脑端图形安装器、Android 上的 OpenWrt-Tools 导入通用 ZIP（后端 `universal.py`） | 同样校验。协议的 `package` 命令只有带 `allow_unsigned: true` 才接受未签名的包；目前界面不提供这个选项，所以只能导入签名正确的包。原生安装器要用新后端重新构建后才有这项校验 |
-| 设备上 OpenWrt 的 `apk` 软件包、Android 安装 OpenWrt-Tools.apk 本身、Diff Studio 差异包和系统内 OTA | 不受影响。OTA 的签名留到阶段 F |
+| 电脑端图形安装器导入通用 ZIP（后端 `universal.py`） | 同样校验。协议的 `package` 命令只有带 `allow_unsigned: true` 才接受未签名的包；目前界面不提供这个选项，所以只能导入签名正确的包。原生安装器要用新后端重新构建后才有这项校验 |
+| 设备上 OpenWrt 的 `apk` 软件包 | 不受影响 |
+
+Android 应用（OpenWrt-Tools.apk）、Diff Studio 差异包和系统内差分 OTA 已在阶段 F 删除。阶段 F 计划让全量更新沿用这里的包签名，并为版本索引另设命名空间 `mu300-fusion-index`（F3 步骤）。
 
 签名检查的是 `fusion-bundle.json` 的原始字节，校验通过后才解析它，再逐个校验组件。校验器用纯 Python 实现（`installer/backend/fusion_signature.py`），按 RFC 8032 校验 Ed25519，不依赖系统里 OpenSSH 的版本。
 

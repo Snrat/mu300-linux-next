@@ -40,9 +40,9 @@ class Publication(unittest.TestCase):
             task=Task()
             task.workspace=workspace
             with patch.object(runner,'TOP',top), patch.object(runner.subprocess,'check_output',return_value=tree), \
-                 patch.object(runner,'verify_archive') as verify, patch.object(runner,'input_check') as inputs:
+                 patch.object(runner,'verify_archive') as verify, patch.object(runner,'input_check',return_value=False) as inputs:
                 runner.publish_completed(task,{}, {'mu300-7.2':{}},source)
-                verify.assert_called_once_with(archive, require_diff=True, require_android=True)
+                verify.assert_called_once_with(archive, windows_only=False, portable=False)
                 inputs.assert_called_once()
                 published=json.loads((top/'release/completed/BUILD-RUN.json').read_text())
                 self.assertEqual(published['source']['source_dirty'],dirty)

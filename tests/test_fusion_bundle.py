@@ -219,27 +219,7 @@ esac
             self.assertLess(names.index('etc/mu300/model'), names.index('etc/model-link'))
             self.assertLess(names.index('usr/bin/tool'), names.index('usr/bin/tool-link'))
 
-    def test_android_import_retains_the_raw_bundle_for_device_selection(self):
-        _, path, _ = self.build()
-        directory = self.root / 'android'
-        imports = directory / 'imports'
-        transfer = imports / 'picked-document'
-        transfer.mkdir(parents=True)
-        downloaded = transfer / path.name
-        downloaded.write_bytes(path.read_bytes())
-        installer = ROOT / 'installer'
-        paths = [str(installer), str(installer/'mobile/python'), *sys.path]
-        with patch.object(sys, 'path', paths):
-            from android_host.runtime import Runtime
-            runtime = Runtime.__new__(Runtime)
-            runtime.directory = directory
-            retained = Path(runtime.import_package(downloaded))
-        self.assertEqual(retained.parent, imports / INSTALL['digest'](path))
-        self.assertEqual(retained.read_bytes(), path.read_bytes())
-        self.assertFalse(transfer.exists())
-        self.assertFalse((directory / 'packages').exists())
-
-    def test_windows_bundle_omits_native_mac_and_android_from_every_layer(self):
+    def test_windows_bundle_omits_native_mac_from_every_layer(self):
         inputs = {target: self.fixture(target, windows=True) for target in BUNDLE['TARGETS']}
         output = self.root/'windows.zip'
         BUNDLE['assemble'](inputs, output, VERSION, lambda *_: None, windows_only=True)
@@ -248,7 +228,7 @@ esac
             self.assertEqual(catalog['installer_set'], 'windows')
             self.assertEqual(set(catalog['adb']), set(INSTALL['HOST_ADB']['win32']))
             self.assertIn('OpenWrt-Installer.exe', archive.namelist())
-            for name in ('OpenWrt-Tools.apk', 'OpenWrt-Installer-macOS.command'):
+            for name in ('OpenWrt-Installer-macOS.command',):
                 self.assertNotIn(name, archive.namelist())
                 self.assertNotIn(name.encode(), archive.read('START-HERE.md'))
         inputs['f50pro'] = self.fixture('f50pro', label='mixed-edition')
@@ -263,7 +243,6 @@ esac
             self.assertEqual(catalog['adb'], {})
             self.assertEqual(set(catalog['payloads']), set(inputs))
             self.assertNotIn('OpenWrt-Installer.exe', archive.namelist())
-            self.assertNotIn('OpenWrt-Tools.apk', archive.namelist())
             self.assertIn('Start-Fusion.cmd', archive.namelist())
             self.assertIn('fusion_components.py', archive.namelist())
             # The data-keeping install and removal run the installer backend from these files.

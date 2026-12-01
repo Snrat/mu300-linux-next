@@ -10,10 +10,8 @@ import {Dialog, DialogContent, DialogDescription, DialogTitle} from './component
 import {SupportDialog, SupportInfo, type RepositoryId} from './components/support';
 import {helpStrings} from './help-i18n';
 import {operationStageLabel, rootHelp, strings, type Language} from './i18n';
-import {android, gib, native, request, stateGroup, subscribe, type AdbConnection, type Device, type Package, type ResetPrompt, type ModelPrompt, type Transaction, type Transfer} from './protocol';
+import {gib, native, request, stateGroup, subscribe, type AdbConnection, type Device, type Package, type ResetPrompt, type ModelPrompt, type Transaction, type Transfer} from './protocol';
 import './style.css';
-import {MobileTools} from './components/mobile-tools';
-import {MobilePreferences} from './components/mobile-preferences';
 import {RecordManager} from './components/record-manager';
 import {SpaceOverview} from './components/space-overview';
 
@@ -36,7 +34,6 @@ function App() {
   const [pendingGuide, setPendingGuide] = useState(false);
   const [helpTopic, setHelpTopic] = useState('start');
   const [view, setView] = useState<View>('home');
-  const [sidebarOpen,setSidebarOpen]=useState(false);
   const [pkg, setPkg] = useState<Package>();
   const [path, setPath] = useState('');
   const [devices, setDevices] = useState<Device[]>([]);
@@ -135,7 +132,7 @@ function App() {
       }
       return value;
     } catch (e) {if (notice !== undefined) toast.dismiss(notice); reportError(String(e)); return undefined;}
-    finally {pending.current--; setBusy(pending.current > 0);if (android && pending.current === 0) toast.dismiss('mobile-import');}
+    finally {pending.current--; setBusy(pending.current > 0);}
   };
   const rebootDevice = async () => {
     if (!tx || restartPending) return;
@@ -168,10 +165,6 @@ function App() {
       if (event.type === 'transaction') {
         const next = event.data as Transaction;
         acceptTransaction(next);
-      } else if (event.type === 'import_progress') {
-        const data = event.data as {done:number;total:number;path:string};
-        if (data.total > 0 && data.done >= data.total) toast.dismiss('mobile-import');
-        else toast.loading((lang === 'zh' ? '正在导入 ' : 'Importing ') + gib(data.done) + (data.total > 0 ? ' / '+gib(data.total) : ''), {id:'mobile-import'});
       }
       else if (event.type === 'transfer') setTransfer(event.data as Transfer);
       else if (event.type === 'activity') setTransfer(undefined);
@@ -216,11 +209,8 @@ function App() {
         setPath(hello.active.package.path);setSerial(hello.active.device.serial);return;
       }
       const guide = !hello.transactions.length && !localStorage.getItem('onboarding-v1');
-      const welcome=!android||!sessionStorage.getItem('android-support-session-v1');
-      if(android&&welcome)sessionStorage.setItem('android-support-session-v1','shown');
-      setPendingGuide(welcome&&guide);
-      if(welcome)setSupportOpen(true);
-      else if(guide)setGuideOpen(true);
+      setPendingGuide(guide);
+      setSupportOpen(true);
     });
   }, []);
   const verify = async (folder = path) => {
@@ -231,7 +221,7 @@ function App() {
   const refresh = async () => {
     setDevice(undefined);
     setDevicesLoaded(false);
-    const values = await task(async () => {if (android) await request('usb_permission_retry');return request<Device[]>('devices');});
+    const values = await task(() => request<Device[]>('devices'));
     if (values) {
       setDevices(values); setDevicesLoaded(true);
       if (values.length === 1) {setSerial(values[0].serial); if (values[0].serial !== serial) setDevice(undefined);}
@@ -309,7 +299,7 @@ function App() {
     }, t.exportedBackup);
   };
   const diagnosticText = async () => tx ? (await request<{text:string}>('diagnostics', {transaction:tx.id})).text : logs.join('\n');
-  const copyText = async (text:string) => {if (android) await native('copy_text',{text});else await navigator.clipboard.writeText(text);};
+  const copyText = async (text:string) => {await navigator.clipboard.writeText(text);};
   const copyDiagnostics = () => task(async () => copyText(await diagnosticText()), t.copied);
   const exportLogs = async () => {
     await task(async () => {const target = await native('save_log');
@@ -387,46 +377,23 @@ function App() {
     </div><p className="device-hint">{t.wirelessHelp}</p>
     {!reconnectOnly && devices.some(d => d.serial === serial && d.wireless) && <p className="device-hint wireless-target">{t.wirelessTarget}: <code>{serial}</code></p>}
   </details>;
-  const mobileSteps = (tx?.choices.method==='expand'&&['plan','progress'].includes(view)||view==='advanced'&&method==='expand')?t.expandSteps:(tx?.choices.method==='uninstall'&&['plan','progress'].includes(view)||view==='advanced'&&method==='uninstall')?t.uninstallSteps:t.steps;
-  useEffect(()=>{
-    if(!android)return;
-    const home=()=>{
-      if(busy||active)return;
-      void navigate('home');
-      requestAnimationFrame(()=>document.querySelector('main')?.scrollTo({top:0}));
-    };
-    const back=(event:Event)=>{
-      if(busy||active||view!=='home') {
-        event.preventDefault();
-        home();
-      }
-    };
-    window.addEventListener('openwrt:installer-home',home);
-    window.addEventListener('openwrt:app-back',back);
-    return()=>{
-      window.removeEventListener('openwrt:installer-home',home);
-      window.removeEventListener('openwrt:app-back',back);
-    };
-  },[busy,active,view]);
-  useEffect(()=>{if(android)document.documentElement.dataset.mobileBusy=String(busy||!!active);return()=>{if(android)delete document.documentElement.dataset.mobileBusy;};},[busy,active]);
   return <div className="app-shell" data-view={view}>
     <header><div className="brand"><div className="brand-icon"><HardDrive size={20}/></div><div><strong>{t.title}</strong><small>{t.subtitle}</small></div></div>
-      {android?<MobilePreferences language={lang} onLanguage={setLang} theme={theme} onTheme={setTheme} onHelp={openHelp} onAbout={()=>setSidebarOpen(true)}/>:<>      <div className="preferences"><label className="sr-only" htmlFor="language">{t.language}</label><select id="language" value={lang} onChange={e => setLang(e.target.value as Language)}><option value="zh">中文</option><option value="en">English</option></select>
+      <div className="preferences"><label className="sr-only" htmlFor="language">{t.language}</label><select id="language" value={lang} onChange={e => setLang(e.target.value as Language)}><option value="zh">中文</option><option value="en">English</option></select>
         {theme === 'dark' ? <Moon size={16}/> : theme === 'light' ? <Sun size={16}/> : <Monitor size={16}/>}
-        <label className="sr-only" htmlFor="theme">{t.theme}</label><select id="theme" value={theme} onChange={e => setTheme(e.target.value as typeof theme)}><option value="system">{t.system}</option><option value="light">{t.light}</option><option value="dark">{t.dark}</option></select><Button variant="ghost" className="help-trigger" onClick={openHelp} aria-label={help.help} title={`${help.help} (F1)`}><CircleHelp size={18}/><span>{help.help}</span></Button></div></>}
+        <label className="sr-only" htmlFor="theme">{t.theme}</label><select id="theme" value={theme} onChange={e => setTheme(e.target.value as typeof theme)}><option value="system">{t.system}</option><option value="light">{t.light}</option><option value="dark">{t.dark}</option></select><Button variant="ghost" className="help-trigger" onClick={openHelp} aria-label={help.help} title={`${help.help} (F1)`}><CircleHelp size={18}/><span>{help.help}</span></Button></div>
     </header>
-    <div className="workspace">{android?<>{!['home','records'].includes(view)&&<div className="mobile-flowbar"><Button variant="ghost" className="mobile-home-action" disabled={busy||!!active} onClick={()=>navigate('home')} aria-label={t.home}><HardDrive size={18}/></Button><details className="mobile-step-details"><summary><span className="mobile-current-step">{current+1}</span><span><strong>{mobileSteps[current]}</strong><small>{current+1} / {mobileSteps.length}</small></span><ChevronDown size={16}/></summary><ol className="stepper" ref={stepperRef}>{mobileSteps.map((name,i)=><li key={name} className={i===current?'current':i<current?'done':''}><span>{i+1}</span><div>{name}</div></li>)}</ol></details></div>}</>:<><aside><button className="nav-home" disabled={busy || !!active} onClick={() => navigate('home')}><HardDrive size={17}/>{t.home}</button>
+    <div className="workspace"><aside><button className="nav-home" disabled={busy || !!active} onClick={() => navigate('home')}><HardDrive size={17}/>{t.home}</button>
       <ol className="stepper" ref={stepperRef}>{(tx?.choices.method === 'expand' && ['plan','progress'].includes(view) || view === 'advanced' && method === 'expand' ? t.expandSteps : tx?.choices.method === 'uninstall' && ['plan','progress'].includes(view) || view === 'advanced' && method === 'uninstall' ? t.uninstallSteps : t.steps).map((name, i) => <li key={name} className={current === i ? 'current' : current > i ? 'done' : ''}><span>{current > i ? <Check size={14}/> : i+1}</span><div>{name}</div></li>)}</ol>
-      <div className="sidebar-bottom" hidden={android&&!sidebarOpen}><SupportInfo language={lang} onCopy={number => task(() => copyText(number), `${t.groupCopied}: ${number}`)} onRepository={openRepository} onSupport={showSupport}/><div className="sidebar-note"><ShieldCheck size={19}/><p>{t.packageHint}</p></div>
+      <div className="sidebar-bottom"><SupportInfo language={lang} onCopy={number => task(() => copyText(number), `${t.groupCopied}: ${number}`)} onRepository={openRepository} onSupport={showSupport}/><div className="sidebar-note"><ShieldCheck size={19}/><p>{t.packageHint}</p></div>
       <Button variant="ghost" className="data-folder" disabled={busy} onClick={openData}><FolderOpen size={16}/>{t.openData}</Button></div>
-    </aside></>}<main aria-busy={busy} className={waitingForOpenwrt ? 'boot-wait' : undefined}>
+    </aside><main aria-busy={busy} className={waitingForOpenwrt ? 'boot-wait' : undefined}>
       <div className="busy-track" aria-hidden="true">{busy && <m.div animate={{opacity:reduceMotion ? 1 : [.4,1,.4]}} transition={{duration:1.3,repeat:reduceMotion ? 0 : Infinity}}/>}</div>
       <AnimatePresence initial={false} mode="wait" onExitComplete={() => requestAnimationFrame(() => pageRef.current?.querySelector<HTMLElement>('h1')?.focus({preventScroll:true}))}>
       <m.div key={view} ref={pageRef} className="page" initial={{opacity:0, y:reduceMotion ? 0 : 8}} animate={{opacity:1,y:0}} exit={{opacity:0}} transition={{duration:reduceMotion ? 0 : 0.16, ease:'easeOut'}}>
-      {view === 'home' && <><div className="eyebrow">OPENWRT · {android ? 'ANDROID' : 'DESKTOP'} INSTALLER</div><h1 tabIndex={-1}>{lang === 'zh' ? '你想如何使用 OpenWrt？' : 'What would you like to do?'}</h1><p className="intro">{android ? t.connectMobile : t.connect}</p>
+      {view === 'home' && <><div className="eyebrow">OPENWRT · DESKTOP INSTALLER</div><h1 tabIndex={-1}>{lang === 'zh' ? '你想如何使用 OpenWrt？' : 'What would you like to do?'}</h1><p className="intro">{t.connect}</p>
         <div className="guide-callout"><BookOpen size={20}/><div><strong>{help.firstTime}</strong><p>{help.firstTimeDesc}</p></div><Button variant="outline" onClick={showGuide}>{help.guide}<ArrowRight size={15}/></Button></div>
         <div className="purpose-list scroll-area">{purposes.map(({id, icon:Icon, title, description}, index) => <m.button initial={{opacity:0,y:reduceMotion ? 0 : 6}} animate={{opacity:1,y:0}} transition={{delay:reduceMotion ? 0 : index*0.025,duration:0.18}} whileHover={reduceMotion ? undefined : {x:3}} whileTap={reduceMotion ? undefined : {scale:0.992}} key={id} disabled={busy} onClick={() => navigate(id)} className="purpose"><div className="purpose-icon"><Icon size={21}/></div><div><h2>{title}</h2><p>{description}</p></div><ArrowRight size={18}/></m.button>)}</div>
-        {android&&<Button className="records-home-entry" variant="outline" disabled={busy||!!active} onClick={()=>void navigate('records')}><FolderOpen size={17}/>{lang==='zh'?'安装记录管理':'Manage installation records'}</Button>}
       </>}
       {['install','update','boot','advanced'].includes(view) && <><h1 tabIndex={-1}>{purposes.find(p => p.id === view)?.title}</h1><p className="intro">{purposes.find(p => p.id === view)?.description}</p>
         {view === 'update' && <div className="alert" role="note"><CircleAlert size={20}/><div><strong>{t.updateCompatibilityTitle}</strong><p>{t.updateCompatibilityWarning}</p></div></div>}
@@ -530,9 +497,8 @@ function App() {
         <div className="dialog-footer"><Button disabled={busy} variant="outline" onClick={() => setResetPrompt(undefined)}>{resetPrompt.operation === 'expand' ? t.expandResetLater : t.uninstallCancel}</Button><Button disabled={busy || resetPrompt.operation === 'expand' && resetInput !== 'yes'} variant="destructive" onClick={() => plan(resetPrompt.reset_token,resetPrompt.model_token,'yes')}>{resetPrompt.operation === 'expand' ? t.expandResetChoose : t.uninstallChooseReset}</Button></div>
       </DialogContent>
     </Dialog>}
-    {android&&<Dialog open={sidebarOpen} onOpenChange={setSidebarOpen}><DialogContent className="mobile-about-dialog" closeLabel={help.close}><div className="dialog-heading"><DialogTitle>{lang==='zh'?'关于与备份':'About & backups'}</DialogTitle><DialogDescription>OpenWrt Tools · v1.0</DialogDescription></div><div className="mobile-about-body"><SupportInfo language={lang} onCopy={number=>task(()=>copyText(number),`${t.groupCopied}: ${number}`)} onRepository={openRepository} onSupport={()=>{setSidebarOpen(false);showSupport();}}/><p className="device-hint">{lang==='zh'?'导入完整 ZIP 或已解压目录，校验后再检查目标设备。':'Import a complete ZIP or extracted folder, then verify it before inspecting the target.'}</p><Button variant="outline" disabled={busy||!!active} onClick={()=>{setSidebarOpen(false);void navigate('records');}}><FolderOpen size={17}/>{lang==='zh'?'安装记录管理':'Manage installation records'}</Button><Button variant="outline" disabled={busy} onClick={openData}><FolderOpen size={17}/>{t.openData}</Button><p className="device-hint">{lang==='zh'?'备份和安装记录保存在 App 私有空间，请及时导出。':'Backups and recovery records are app-private. Export them for safekeeping.'}</p><small>USB / SSH · {pkg?.profile||'—'}</small></div><div className="dialog-footer"><Button variant="outline" onClick={()=>setSidebarOpen(false)}>{lang==='zh'?'关闭':'Close'}</Button></div></DialogContent></Dialog>}
     {supportOpen && <SupportDialog language={lang} onOpenChange={changeSupport} onRepository={openRepository}/>}
-    <Toaster {...(android?{position:"bottom-center" as const,offset:{bottom:88,left:16,right:16},mobileOffset:{bottom:88,left:16,right:16}}:{})} theme={theme} containerAriaLabel={t.notifications} toastOptions={{closeButtonAriaLabel:t.dismiss, classNames:{toast:"app-toast",description:"toast-description"}}}/>
+    <Toaster theme={theme} containerAriaLabel={t.notifications} toastOptions={{closeButtonAriaLabel:t.dismiss, classNames:{toast:"app-toast",description:"toast-description"}}}/>
   </div>;
 }
-createRoot(document.getElementById('root')!).render(<React.StrictMode><MotionConfig reducedMotion="user"><LazyMotion features={domAnimation} strict><MobileTools/><App/></LazyMotion></MotionConfig></React.StrictMode>);
+createRoot(document.getElementById('root')!).render(<React.StrictMode><MotionConfig reducedMotion="user"><LazyMotion features={domAnimation} strict><App/></LazyMotion></MotionConfig></React.StrictMode>);

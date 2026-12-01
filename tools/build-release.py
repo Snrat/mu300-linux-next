@@ -29,8 +29,9 @@ OWNER = 'mu300-build-release-v1'
 PROFILES = ('mu300-7.2', 'mu300-6.18')
 UMS9632 = ('u30pro-6.18', 'f50pro-6.18')
 PRO = TOP / 'platforms/ums9632'
-MU300_ACTIONS = ('plan', 'check', 'package', 'publish-completed', 'add-diff', 'repair-installer',
-                 'refresh-installers', 'run', 'status', 'clean-staging')
+# add-diff, repair-installer and refresh-installers repacked Diff Studio and the
+# Android app into published releases; both were removed in phase F.
+MU300_ACTIONS = ('plan', 'check', 'package', 'publish-completed', 'run', 'status', 'clean-staging')
 UMS9632_ACTIONS = ('plan', 'check', 'bootstrap', 'compile', 'build', 'run', 'status', 'package')
 COMMON = ('inputs', 'desktop_tools', 'block_apk', 'wifi_apks', 'iwinfo_apks', 'lpac_apks','bluetooth_decoder')
 
@@ -182,10 +183,8 @@ def digest(path):
     return h.hexdigest()
 
 
-def verify_archive(path, require_diff=False, require_android=False, *, windows_only=False, portable=False):
+def verify_archive(path, *, windows_only=False, portable=False):
     with zipfile.ZipFile(path) as archive:
-        if require_android:
-            runpy.run_path(str(TOP/'installer/package_android.py'))['verify_archive'](archive)
         names = archive.namelist()
         if len(names) != len(set(names)) or archive.testzip():
             raise ValueError('ZIP duplicate entries or CRC failure: ' + str(path))
@@ -225,21 +224,6 @@ def verify_archive(path, require_diff=False, require_android=False, *, windows_o
                     h.update(chunk)
             if h.hexdigest() != wanted:
                 raise ValueError('ZIP checksum mismatch: ' + name)
-        if require_diff:
-            tool=json.loads(archive.read('diff-tool.json'))
-            required={'OpenWrt-Diff-Studio.exe','OpenWrt-Diff-Studio.py','tools/backend/openwrt-backend.exe'}
-            if not windows_only:
-                required.update(('OpenWrt-Diff-Studio.app/Contents/MacOS/openwrt-installer',
-                                 'tools/macos/backend/openwrt-backend'))
-            elif tool.get('platform') != 'windows-x64':
-                raise ValueError('Wrong Diff Studio platform for Windows edition')
-            if tool.get('protocol')!=1 or not required.issubset(tool.get('files',{})):
-                raise ValueError('Diff Studio entries/runtime missing')
-            for name,wanted in tool['files'].items():
-                if (name not in required and name != 'OpenWrt-Diff-Studio-macOS.command' and not name.startswith(('backend/','tools/backend/',
-                        'tools/macos/backend/','OpenWrt-Diff-Studio.app/'))) or expected.get(name)!=wanted:
-                    raise ValueError('Diff Studio scope/checksum mismatch: '+name)
-
 
 class Task:
     def __init__(self, workspace, label):
@@ -311,8 +295,7 @@ def package(task, common, rows):
                'UNISOC_WIFI_APKS': str(common['wifi_apks']),
                'UNISOC_BLOCK_APK': str(common['block_apk'])}
         task.run(model + '-package', ['sh', TOP / 'tools/build-openwrt-tf-magisk.sh', archive], extra_env=env)
-        verify_archive(archive, require_diff=not portable, require_android=not (windows or portable),
-                       windows_only=windows and not portable, portable=portable)
+        verify_archive(archive, windows_only=windows and not portable, portable=portable)
         release = json.loads((assembly / ('release-' + env['MU300_KERNEL'] + '.json')).read_text())
         target = pending / (release['package_name'] + ('-portable' if portable else '') + '.zip')
         shutil.copyfile(archive, target)
@@ -387,8 +370,7 @@ def publish_completed(task, common, rows, source):
         wanted = path.with_name(path.name+'.sha256').read_text().split()
         checksum = digest(path)
         if wanted != [checksum, path.name]: raise ValueError('Pending archive checksum differs')
-        verify_archive(path, require_diff=not portable, require_android=not (windows or portable),
-                       windows_only=windows and not portable, portable=portable)
+        verify_archive(path, windows_only=windows and not portable, portable=portable)
         assets.append({'profile':profile,'file':path.name,'bytes':path.stat().st_size,'sha256':checksum})
         source_record = record
     if {a['profile'] for a in assets} != set(rows):
@@ -405,44 +387,6 @@ def publish_completed(task, common, rows, source):
     task.save(state='complete', output=str(destination), resumed_from=old_id, assets=assets,
               installer_set=installer_set)
     print('Verified release: '+str(destination))
-
-
-def add_diff(task,rows,source,repair_installer=False,refresh_native=False):
-    if source is None:raise ValueError('Supply --source-release')
-    source=source.resolve()
-    if source.parent!=(TOP/'release').resolve() or source.name.startswith('.'):
-        raise ValueError('Use a verified published local release')
-    base=json.loads((source/'BUILD-RUN.json').read_text())
-    if base.get('state')!='verified':raise ValueError('Source release is not verified')
-    selected={}
-    for profile in rows:
-        asset=next(a for a in base['assets'] if a['profile']==profile)
-        path=source/asset['file']
-        if path.resolve().parent!=source or digest(path)!=asset['sha256']:
-            raise ValueError('Source archive checksum/path mismatch')
-        verify_archive(path);selected[profile]=path
-        if stage_path(task.workspace,profile).exists():raise ValueError('Prior staging retained: '+profile)
-    identify=runpy.run_path(str(TOP/'tools/release-identity.py'))['identify']
-    before=identify(TOP,'mu300','7.2.8');parent=TOP/'release';pending=parent/('.building-'+task.id);pending.mkdir()
-    task.save(pending_output=str(pending),build_type='native-installer-refresh' if refresh_native else 'installer-entry-repair' if repair_installer else 'diff-tools-only',base_release=str(source))
-    repack=runpy.run_path(str(TOP/'tools/repack-with-diff.py'))['repack'];assets=[]
-    for profile,path in selected.items():
-        stage=stage_path(task.workspace,profile);stage.mkdir(parents=True)
-        write_json(stage/'.build-owner.json',{'owner':OWNER,'profile':profile})
-        studio=stage/'assembly'
-        task.run(profile+'-diff',[sys.executable,TOP/'tools/package-diff-studio.py','--prepare','--package',studio])
-        tag='-installer-g' if refresh_native else '-installer-fix-g' if repair_installer else '-tools-g'
-        target=pending/(path.stem+tag+before['source_commit'][:8]+'.zip')
-        repack(path,target,studio,before,repair_installer=repair_installer,refresh_native=refresh_native);verify_archive(target,require_diff=True,require_android=refresh_native)
-        checksum=digest(target);(pending/(target.name+'.sha256')).write_text(checksum+'  '+target.name+'\n')
-        assets.append({'profile':profile,'file':target.name,'bytes':target.stat().st_size,'sha256':checksum})
-        clean_stage(task.workspace,profile);task.save(assets=assets)
-    if identify(TOP,'mu300','7.2.8')['source_fingerprint']!=before['source_fingerprint']:
-        raise ValueError('Sources changed during repack; output stays unpublished')
-    write_json(pending/'BUILD-RUN.json',{**task.data,'state':'verified','source':before,'assets':assets})
-    destination=parent/task.id;pending.rename(destination);task.save(state='complete',output=str(destination),assets=assets)
-    print('Verified release: '+str(destination))
-
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -494,8 +438,6 @@ def main():
                 task.run('command', command); task.save(state='complete')
             elif args.action == 'publish-completed':
                 publish_completed(task,common,rows,args.source_release)
-            elif args.action in ('add-diff','repair-installer','refresh-installers'):
-                add_diff(task,rows,args.source_release,repair_installer=args.action=='repair-installer',refresh_native=args.action=='refresh-installers')
             else:
                 package(task, common, rows)
         except BaseException as error:

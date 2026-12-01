@@ -83,11 +83,6 @@ Linux、Intel Mac 或需要 Python 命令行入口时，可使用 **OpenWrt-Inst
 
 若设备已经开机却一直等待，请核对电脑连接的设备网络、管理地址和密码，然后点击“我已进入 OpenWrt，开始校验”。地址或密码改过时，填写实际值。
 
-#### Diff Studio：保存与复用版本摘要
-
-Diff Studio 的旧版输入可选择完整 ZIP，也可选择之前保存的 `.owrt-index.json` 版本摘要；新版仍须选择完整 ZIP。分析通过后会自动保存新版摘要，结果区可“导出版本摘要”，左侧可“打开版本摘要目录”。摘要按版本分别保留，不需要保留旧版大包也能生成下一次差异包。
-
-请选择与设备实际安装版本对应的旧包或摘要。保存摘要不代表设备已经完成更新；摘要不含系统文件，不能代替新版安装包或用于刷机。
 
 ### 卸载内置 OpenWrt 并归还空间
 
@@ -250,11 +245,6 @@ After submission, the device restarts automatically and the network disconnects 
 
 If the device has started but the installer keeps waiting, check the connected network, address and password, then select OpenWrt is running — verify now. Use the actual address and password if they have changed.
 
-#### Diff Studio: save and reuse version indexes
-
-The old input accepts a full ZIP or a previously saved `.owrt-index.json` version index. The new input still requires a full ZIP. Successful analysis automatically saves the new version index. Use Export version index in the results or Open version index folder on the left. Versions are retained separately, so the old full package is no longer needed for the next comparison.
-
-Choose the old package or index matching the version actually installed on the device. Saving an index does not mean an update has completed. Indexes contain no system file contents and cannot replace the new package or be flashed.
 
 ### Remove internal OpenWrt and return space
 

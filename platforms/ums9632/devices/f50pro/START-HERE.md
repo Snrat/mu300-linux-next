@@ -9,8 +9,7 @@
 完整解压 ZIP。便携版需要 Python 3.11 和 Android platform-tools。
 Windows 运行 `py -3 OpenWrt-Installer.py`，Linux 和 macOS 运行
 `python3 OpenWrt-Installer.py`。带原生安装器的版本也可打开
-OpenWrt-Installer.exe（Windows）、OpenWrt-Installer.app（Apple Silicon）
-或在 Android 安装 OpenWrt-Tools.apk 后导入本包。
+OpenWrt-Installer.exe（Windows）或 OpenWrt-Installer.app（Apple Silicon）。
 
 在目标设备 Android 中开启 root 和 ADB，核对设备后查看安装计划。
 内部安装使用 mu300root 分区及其 /openwrt，优先尝试保留 Android 数据的
@@ -39,7 +38,7 @@ USB 数据角色和指示灯；用户确认 NFC、实体长按可用。完整安
 通过离线回归，本版仍需进行 F50 Pro 首次正式安装验证；带供电扩展坞的实物
 验证按用户安排延后。其他板号已按原厂 APK 做离线映射检查，不等于全部实机验收。
 
-包内附带 Diff Studio、系统补丁插件及桌面/Android 安装器。
-一般操作见 docs/GUI-GUIDE.md，差异更新工具见 docs/DIFF-STUDIO.md；
+包内附带桌面安装器；系统更新使用全量包。
+一般操作见 docs/GUI-GUIDE.md；
 三镜像适配原理见 docs/U30PRO-INSTALLER-20261102.zh-CN.md，
 其中 u30pro 是共享平台接口名称，实际产品标识仍是 f50pro。

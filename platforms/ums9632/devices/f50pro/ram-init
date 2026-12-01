@@ -42,7 +42,7 @@ mount -t tmpfs -o size=400m,mode=0755 tmpfs /newroot || rescue ram-root
 tar -xzf /trial-root.tar.gz -C /newroot || rescue root-unpack
 rm /trial-root.tar.gz
 [ "$(cat /newroot/etc/mu300/model)" = f50pro ] || rescue product-mismatch
-for name in u30pro-nfc mu300-post unisoc-ota; do
+for name in u30pro-nfc mu300-post; do
     rm -f /newroot/etc/rc.d/S[0-9][0-9]"$name"
 done
 printf 'android\n' >/newroot/etc/mu300/default-boot

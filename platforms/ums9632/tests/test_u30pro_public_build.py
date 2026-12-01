@@ -31,8 +31,7 @@ class PublicInputs(unittest.TestCase):
 
     def test_explicit_native_inputs_do_not_require_an_unused_default_cache(self):
         build=runpy.run_path(str(TOP/'tools/u30pro-build.py'))
-        fields={'windows':'OPENWRT_GUI_ARTIFACT','macos-arm64':'OPENWRT_GUI_MACOS_ARTIFACT',
-                'android':'OPENWRT_GUI_ANDROID_ARTIFACT'}
+        fields={'windows':'OPENWRT_GUI_ARTIFACT','macos-arm64':'OPENWRT_GUI_MACOS_ARTIFACT'}
         roots={name:self.root/name for name in fields}
         inputs = {variable: str(roots[name]) for name, variable in fields.items()}
         with mock.patch.dict(os.environ, dict(inputs, OPENWRT_GUI_OPTIONAL='0', OPENWRT_INSTALLER_SET='all')):
@@ -62,7 +61,7 @@ class PublicInputs(unittest.TestCase):
     def test_missing_explicit_native_input_cannot_use_an_available_default(self):
         build=runpy.run_path(str(TOP/'tools/u30pro-build.py'))
         base=self.root/'defaults'
-        for name in ('windows','macos-arm64','android'):(base/name).mkdir(parents=True)
+        for name in ('windows','macos-arm64'):(base/name).mkdir(parents=True)
         with mock.patch.dict(os.environ, {'OPENWRT_GUI_ARTIFACT': str(self.root/'explicit-missing'),
                                          'OPENWRT_GUI_OPTIONAL': '0', 'OPENWRT_INSTALLER_SET': 'all'}):
             with self.assertRaisesRegex(ValueError,'explicit-missing'):

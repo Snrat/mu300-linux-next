@@ -17,8 +17,6 @@ fn has_entry(root: &Path) -> bool {
     (root.join("OpenWrt-Installer.py").is_file()
         && (root.join("desktop/manifest.json").is_file()
             || root.join("files/device-profile.json").is_file()))
-        || root.join("OpenWrt-Diff-Studio.py").is_file()
-        || root.join("update.ota").is_file()
         || root.join("fusion-bundle.json").is_file()
 }
 
@@ -178,13 +176,14 @@ mod tests {
         assert!(selected_root(&f.0.join("nonexistent"), BACKEND).is_err());
     }
     #[test]
-    fn studio_and_exported_updater_keep_their_layouts() {
+    fn removed_studio_and_updater_layouts_are_not_packages() {
+        // Diff Studio and the differential OTA updater were removed in phase F.
         let f = Fixture::new();
         for marker in ["OpenWrt-Diff-Studio.py", "update.ota"] {
             let root = f.0.join(marker.replace('.', "-"));
             Fixture::file(&root, marker);
             Fixture::file(&root, BACKEND);
-            assert_eq!(check_root(&root, BACKEND).unwrap(), root.canonicalize().unwrap());
+            assert!(check_root(&root, BACKEND).is_err(), "{marker}");
         }
     }
     #[test]

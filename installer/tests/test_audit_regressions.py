@@ -13,11 +13,9 @@ from unittest.mock import Mock, patch
 import zipfile
 
 ROOT=Path(__file__).resolve().parents[1]
-sys.path.insert(0,str(ROOT));sys.path.insert(0,str(ROOT/'mobile/python'))
-sys.path.insert(0,str(ROOT/'mobile/vendor/adb_shell-0.4.4-py3-none-any.whl'))
+sys.path.insert(0,str(ROOT))
 from backend.service import Service
 from backend.state import Store
-from android_host.adb import Registry
 from test_state import PACKAGE,DEVICE
 
 
@@ -86,27 +84,6 @@ class AuditRegressions(unittest.TestCase):
         with patch.object(zipfile.ZipFile,'write',write):
             with self.assertRaisesRegex(ValueError,'advanced|推进'):self.export(destination)
         self.assertFalse(destination.exists())
-
-    def test_usb_detach_releases_cached_client_without_closing_wireless_connection(self):
-        usb=Mock();usb.enumerate.return_value='[]'
-        registry=Registry(usb,self.base/'keys')
-        gone=Mock();wireless=Mock()
-        registry.clients={'usb:gone':gone,'127.0.0.1:5555':wireless}
-        registry.tcp={'127.0.0.1:5555':('127.0.0.1',5555)}
-        rows=registry.devices()
-        gone.close.assert_called_once();wireless.close.assert_not_called()
-        self.assertNotIn('usb:gone',registry.clients)
-        self.assertEqual([row['serial'] for row in rows],['127.0.0.1:5555'])
-
-    def test_a_new_usb_attachment_reauthenticates_instead_of_reusing_a_dead_session(self):
-        usb=Mock();usb.enumerate.return_value='[]';registry=Registry(usb,self.base/'keys')
-        old=Mock();registry.clients['usb:again']=old
-        registry.devices()
-        usb.enumerate.return_value=json.dumps([{'serial':'usb:again','permission':True}])
-        with patch.object(registry,'client',return_value=Mock()) as establish:
-            self.assertEqual(registry.devices()[0]['state'],'device')
-        self.assertNotIn('usb:again',registry.clients)
-        establish.assert_called_once_with('usb:again')
 
     def test_invalid_protocol_message_does_not_kill_the_cli_server(self):
         requests=[[],{'protocol':1,'command':None},{'protocol':1,'command':'hello','id':3}]

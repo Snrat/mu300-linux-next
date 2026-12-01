@@ -64,7 +64,7 @@ def resume_firmware(args):
                 checksum=api['digest'](path)
                 if path.with_name(path.name+'.sha256').read_text().split()!=[checksum,path.name]:
                     raise ValueError('Completed archive checksum changed: '+profile)
-                api['verify_archive'](path,require_android=True)
+                api['verify_archive'](path)
                 assets.append(dict(profile=profile,file=path.name,bytes=path.stat().st_size,sha256=checksum))
                 found.add(profile);print('Reusing verified archive: '+profile,flush=True)
             if not assets:raise ValueError('Pending batch has no verified archives')
@@ -81,7 +81,7 @@ def resume_firmware(args):
                 task.run(profile+'-package',command)
                 matches=list(pending.glob(profile+'-*.zip'))
                 if len(matches)!=1:raise ValueError('Expected one archive for '+profile)
-                path=matches[0];api['verify_archive'](path,require_android=True)
+                path=matches[0];api['verify_archive'](path)
                 assets.append(dict(profile=profile,file=path.name,bytes=path.stat().st_size,sha256=api['digest'](path)))
                 task.save(assets=assets);api['clean_stage'](args.workspace.resolve(),profile)
             if identify(repo,'e5','6.18.54')['source_fingerprint']!=before['source_fingerprint']:

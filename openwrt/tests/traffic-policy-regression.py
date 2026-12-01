@@ -44,7 +44,7 @@ def main():
         ('2-clock-and-dst', [('traffic-policy-compat.py',['--group','clock'])]),
         ('3-native-rpc-events', [('traffic-policy.py',['--section','worker'])]),
         ('4-native-concurrency-faults', [('traffic-policy.py',['--section','faults'])]),
-        ('5-ota-and-rollback', [('traffic-policy-delivery.py',[])]),
+        ('5-update-delivery', [('traffic-policy-delivery.py',[])]),
         ('6-endurance', [('traffic-policy.py',['--section','stress'])]),
     ]
     report = dict(state='running', offline_only=True, repositories=[str(p) for p in repos],

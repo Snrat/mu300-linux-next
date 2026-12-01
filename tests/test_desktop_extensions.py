@@ -316,7 +316,7 @@ class Neutral(unittest.TestCase):
 
     def sources(self):
         installer_dir = (TOP / 'installer').resolve()
-        roots = [installer_dir / n for n in ('ui', 'mobile', 'backend', 'runtime/luci-app-unisoc-ota/root/www')]
+        roots = [installer_dir / n for n in ('ui', 'backend')]
         roots += [TOP / 'desktop', TOP / 'i18n']
         files = [p for p in installer_dir.glob('*.py')]
         files += [TOP / n for n in ('install.sh', 'install.ps1', 'install.cmd', 'uninstall.sh', 'uninstall.ps1',

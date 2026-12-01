@@ -7,9 +7,7 @@ import unittest
 
 
 TESTS = Path(__file__).resolve().parent
-FILESYSTEM_MODULES = {'test_bluetooth_delivery', 'test_buttons_delivery', 'test_data_events', 'test_modemd',
-                      'test_nfc_delivery', 'test_sms_broker', 'test_sms_events'}
-FILESYSTEM_CASE = 'test_boot_backport.StartupDelivery.test_actual_diff_updates_startup_scripts_and_preserves_disabled_wifi'
+FILESYSTEM_MODULES = {'test_data_events', 'test_modemd', 'test_sms_broker', 'test_sms_events'}
 
 
 def cases(suite):
@@ -26,7 +24,7 @@ def main():
     filesystem = []
     for test in cases(unittest.defaultTestLoader.discover(str(TESTS))):
         ident = test.id()
-        if ident.partition('.')[0] in FILESYSTEM_MODULES or ident == FILESYSTEM_CASE:
+        if ident.partition('.')[0] in FILESYSTEM_MODULES:
             filesystem.append(ident)
         else:
             regular.addTest(test)
