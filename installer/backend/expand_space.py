@@ -18,6 +18,7 @@ from . import gpt, storage, android_growth_boot
 from .state import Cancelled, Context, RecoveryRequired, atomic_json, sha
 from .uninstall import android_volume, partition, table, with_table, uninstall_bcb
 from .uninstall_growth import PreservationUnavailable, growth_tools, inspect_android_growth
+from .package import PackageFileError
 
 
 def describe(space, device):
@@ -168,6 +169,9 @@ def prepare(adapter, device, authorize_reset=None):
         else:
             raise ValueError('Unsupported Android filesystem / Android 文件系统不受支持')
     except (ConnectionError,TimeoutError,subprocess.TimeoutExpired):
+        raise
+    except PackageFileError:
+        # A missing or changed package file is not evidence about Android data.
         raise
     except (ValueError,OSError,KeyError,RecoveryRequired) as error:
         reason=str(error)

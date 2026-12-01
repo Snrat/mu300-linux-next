@@ -1,4 +1,5 @@
 """Content identity permits moved directories and compatible repair releases."""
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -7,11 +8,41 @@ from .state import sha
 from .boot_payload import boot_member
 
 
+class PackageFileError(Exception):
+    """A selected package file is missing, unsafe or changed after verification.
+
+    Deliberately not a ValueError/OSError: it is never evidence about the
+    device, so callers that weigh such evidence cannot turn it into an offer
+    to format Android data. Report it and stop.
+    """
+
+
 def safe_file(root, name):
     path = (root / name).resolve()
     if not path.is_relative_to(root.resolve()) or not path.is_file():
         raise ValueError('Missing or unsafe package file / 安装包文件缺失或路径不安全: ' + name)
     return path
+
+
+def package_bytes(package, name):
+    """Read one payload exactly as inspect_package verified it."""
+    expected = (package or {}).get('payloads', {}).get(name, '')
+    if not (package or {}).get('path') or not re.fullmatch('[a-f0-9]{64}', expected):
+        raise PackageFileError('Package file was not verified / 安装包文件未经校验: ' + name)
+    try:
+        data = safe_file(Path(package['path']), name).read_bytes()
+    except (OSError, ValueError) as error:
+        raise PackageFileError('Missing or unreadable package file / 安装包文件缺失或无法读取: ' + name) from error
+    if hashlib.sha256(data).hexdigest() != expected:
+        raise PackageFileError('Package file changed after verification / 安装包文件在校验后已变化: ' + name)
+    return data
+
+
+def package_manifest(package):
+    try:
+        return json.loads(safe_file(Path(package['path']), 'desktop/manifest.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise PackageFileError('Package manifest is missing or invalid / 安装包清单缺失或无效') from error
 
 
 def locate_package(directory):

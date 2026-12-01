@@ -158,13 +158,17 @@ class Adb:
                 pass
         return 'root_permission' if found else 'magisk'
 
-    def read(self, script):
-        """Small metadata uses the same verified staging/pull transport as CLI."""
+    def read(self, script, expected_size=None):
+        """Verified staging/pull transport, as in the CLI.
+
+        Without expected_size it is for small metadata (pull_binary's 16 MiB
+        limit); a larger read must state the exact size it has checked.
+        """
         if self.su is None:raise ValueError('Root has not been verified / 尚未验证 root')
         import tempfile
         with tempfile.TemporaryDirectory() as temp:
             local=Path(temp)/'metadata.bin'
-            pull_binary(self.call,self.shell,script,local)
+            pull_binary(self.call,self.shell,script,local,expected_size=expected_size)
             return local.read_bytes()
 
     def _backup_directory(self, context, total):

@@ -174,9 +174,7 @@ class NoOriginalRecord(unittest.TestCase):
         for slot in ('a','b'):
             with self.subTest(slot=slot):
                 self.native_maintenance(slot);f=self.fixture;ctx=self.plan()
-                canonical=Path(f.temp.name)/'canonical.img';canonical.write_bytes(self.canonical_native)
-                f.adapter.root=Path(f.temp.name)
-                f.adapter.legacy=SimpleNamespace(payload_file=lambda root,name:canonical)
+                fx.install_package(f.adapter,f.package,Path(f.temp.name)/('native-package-'+slot),'mu300',self.canonical_native)
                 def backup(device):
                     folder=ctx.directory/'backup';folder.mkdir()
                     android=bytearray(self.boot);android[44:1580]=bytes(1536)
@@ -353,8 +351,7 @@ class NoOriginalRecord(unittest.TestCase):
         f=self.fixture;ctx=self.plan()
         # Use the real worker image builder on a tiny synthetic boot, no release
         # build or device commands. Only the transport and tools are fixtures.
-        base=fx.boot('e5');package=Path(f.temp.name)/'package';(package/'files').mkdir(parents=True)
-        (package/'files/boot.img').write_bytes(base);f.adapter.root=package
+        base=fx.boot('e5');fx.install_package(f.adapter,f.package,Path(f.temp.name)/'package','e5',base)
         def backup(_):
             folder=ctx.directory/'backup';folder.mkdir()
             android=bytearray(base);android[44:1580]=bytes(1536)

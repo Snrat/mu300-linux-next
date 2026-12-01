@@ -244,7 +244,9 @@ class Adapter:
     def read_legacy(self, android, command, expected_size=None):
         if not self.adb or android.serial != self.adb.serial:
             raise ValueError('Binary read device differs from the selected device')
-        data = self.adb.read(command)
+        # A read above the transport's 16 MiB metadata limit (the 64 MiB stock
+        # boot template, the vendor archive) must reach it with its size.
+        data = self.adb.read(command) if expected_size is None else self.adb.read(command, expected_size=expected_size)
         if expected_size is not None and len(data) != expected_size:
             raise ValueError('Binary read size mismatch / 二进制读取大小不符')
         return data
