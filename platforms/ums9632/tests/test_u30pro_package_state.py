@@ -302,5 +302,49 @@ class RetainedRoot(unittest.TestCase):
             package.canonical_boot()
 
 
+@unittest.skipUnless(os.name == 'posix', 'firmware staging runs on Linux')
+class WithdrawnOtaPlugin(unittest.TestCase):
+    """The retained root still holds the fusion-1.0.0 OTA plugin; packaging removes it."""
+
+    def test_retained_plugin_files_are_removed_and_neighbours_kept(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in ('etc/init.d/unisoc-ota', 'etc/unisoc-ota/current.json',
+                         'etc/unisoc-ota/builder/state.json', 'usr/lib/lua/luci/i18n/unisoc-ota.tr.lmo',
+                         'usr/lib/lua/luci/i18n/unisoc-ota.zh-cn.lmo', 'usr/lib/unisoc-ota/boot.py',
+                         'usr/lib/unisoc-ota/generator/ota_engine.py', 'usr/lib/unisoc-ota/lz4raw-aarch64.so',
+                         'usr/libexec/rpcd/unisoc-ota', 'usr/share/luci/menu.d/unisoc-ota.json',
+                         'usr/share/rpcd/acl.d/unisoc-ota.json', 'www/luci-static/resources/unisoc-ota/errors.js',
+                         'www/luci-static/resources/view/system/unisoc-ota.js',
+                         'etc/init.d/mu300-extensions', 'usr/lib/lua/luci/i18n/mu300.zh-cn.lmo',
+                         'www/luci-static/resources/view/system/system.js', 'usr/share/luci/menu.d/mu300.json'):
+                (root/name).parent.mkdir(parents=True, exist_ok=True)
+                (root/name).write_text('x')
+            (root/'etc/rc.d').mkdir()
+            (root/'etc/rc.d/S06unisoc-ota').symlink_to('../init.d/unisoc-ota')
+            (root/'etc/rc.d/S99mu300-extensions').symlink_to('../init.d/mu300-extensions')
+            package.remove_withdrawn(root)
+            package.remove_withdrawn(root)  # a second package run finds nothing to do
+            left = sorted(p.relative_to(root).as_posix() for p in root.rglob('*')
+                          if p.is_file() or p.is_symlink())
+            self.assertEqual(left, ['etc/init.d/mu300-extensions', 'etc/rc.d/S99mu300-extensions',
+                                    'usr/lib/lua/luci/i18n/mu300.zh-cn.lmo', 'usr/share/luci/menu.d/mu300.json',
+                                    'www/luci-static/resources/view/system/system.js'])
+            self.assertFalse(any('unisoc-ota' in p.name for p in root.rglob('*')))
+
+    def test_removal_runs_before_the_current_sources_and_no_source_ships_a_withdrawn_path(self):
+        import inspect
+        body = inspect.getsource(package.sources)
+        self.assertLess(body.index('remove_withdrawn(ROOT)'), body.index("copy_tree(REPO / 'openwrt/overlay', ROOT)"))
+        plugin = REPO/'openwrt/luci-app-mu300'
+        trees = [(REPO/'openwrt/overlay', ''), (plugin/'root', ''), (plugin/'htdocs', 'www'),
+                 (REPO/'rootfs/overlay', ''), (TOP/'rootfs/overlay', ''),
+                 (TOP/'devices/u30pro/overlay', ''), (TOP/'devices/f50pro/overlay', '')]
+        shipped = {(Path(prefix)/p.relative_to(tree)).as_posix()
+                   for tree, prefix in trees if tree.is_dir() for p in tree.rglob('*')}
+        for name in package.WITHDRAWN_OTA:
+            self.assertFalse({s for s in shipped if s == name or s.startswith(name+'/')}, name)
+
+
 if __name__ == '__main__':
     unittest.main()

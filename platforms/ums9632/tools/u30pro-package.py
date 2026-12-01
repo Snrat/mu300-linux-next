@@ -35,6 +35,13 @@ INPUTS = json.loads((TOP/'tools/public-inputs.lock.json').read_text())
 UMS9620_PLUGIN_FILES = ('etc/hotplug.d/udc/90-unisoc-usb-gadget', 'etc/init.d/unisoc-battery-history',
                         'usr/libexec/unisoc-modem/battery-history', 'usr/libexec/unisoc-modem/usb-superspeed-capable',
                         'usr/share/ucode/mu300/battery-history.uc', 'usr/share/unisoc-battery-history/profile.json')
+# The differential OTA plugin (withdrawn in phase F). The retained prepared root
+# still holds what fusion-1.0.0 staged there, so remove it explicitly.
+WITHDRAWN_OTA = ('etc/init.d/unisoc-ota', 'etc/rc.d/S06unisoc-ota', 'etc/unisoc-ota',
+                 'usr/lib/lua/luci/i18n/unisoc-ota.tr.lmo', 'usr/lib/lua/luci/i18n/unisoc-ota.zh-cn.lmo',
+                 'usr/lib/unisoc-ota', 'usr/libexec/rpcd/unisoc-ota', 'usr/share/luci/menu.d/unisoc-ota.json',
+                 'usr/share/rpcd/acl.d/unisoc-ota.json', 'www/luci-static/resources/unisoc-ota',
+                 'www/luci-static/resources/view/system/unisoc-ota.js')
 BASE = WORK / 'cache/u30pro-root' / INPUTS['assets']['rootfs']['url'].rsplit('/', 1)[1]
 BASE_SHA = INPUTS['assets']['rootfs']['sha256']
 RUNTIME = WORK / 'artifacts/u30pro-runtime'
@@ -249,6 +256,16 @@ def copy_tree(source, target):
             destination.chmod(0o755 if executable else 0o644)
 
 
+def remove_withdrawn(root):
+    """Delete withdrawn plugin files that an earlier package left in the retained root."""
+    for name in WITHDRAWN_OTA:
+        path = root / name
+        if path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path)
+        else:
+            path.unlink(missing_ok=True)
+
+
 def sources(refresh=False):
     owned()
     state = json.loads((STAGE / 'state.json').read_text())
@@ -280,6 +297,7 @@ def sources(refresh=False):
     # U30 Pro uses its native CP loader, not the inherited SC2355/UMS9620
     # binary patch adapter (which used to carry firmware-build hash profiles).
     (ROOT / 'opt/mu300/bin/mu300-modem-coldboot').unlink(missing_ok=True)
+    remove_withdrawn(ROOT)
     copy_tree(REPO / 'openwrt/overlay', ROOT)
     plugin = REPO / 'openwrt/luci-app-mu300'
     copy_tree(plugin / 'root', ROOT)
