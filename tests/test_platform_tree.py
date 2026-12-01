@@ -32,10 +32,10 @@ C5 = {
     'docs/NATIVE-KERNEL-APK.zh-CN.md', 'docs/PRODUCT-FORM.zh-CN.md', 'docs/U30AIR-CHARGER-BOOT-20261019.zh-CN.md',
     'docs/WIFI-CONFIG-PRESERVATION.zh-CN.md',
     'openwrt/patches/wifi-scripts-no-dfs.patch',
-    'tests/boot_settings_target.sh', 'tests/buttons_rpc_http.py', 'tests/dashboard_sim.js',
+    'tests/dashboard_sim.js',
     'tests/dashboard_usb_state_layout.py', 'tests/roaming_target.sh', 'tests/test_build_release.py',
     'tests/test_button_events.py', 'tests/test_buttons_delivery.py', 'tests/test_charge_boot.py',
-    'tests/test_publish_completed.py', 'tests/test_shell_thermal_logging.py', 'tests/test_sim_radio.py',
+    'tests/test_publish_completed.py', 'tests/test_shell_thermal_logging.py',
     'tests/test_update.py', 'tests/test_wifi_channels.py', 'tests/test_wifi_patch_layout.py',
 }
 REGISTERED = HOSTAPD | SIPA | ENTRY | DESKTOP_TESTS | C5
