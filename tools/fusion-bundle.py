@@ -206,8 +206,8 @@ def main(argv=None):
     output = opts.output or ROOT / 'release' / f'MU300-{version}-universal{edition}.zip'
 
     def verify(target, path):
-        source = ROOT if target == 'mu300' else ROOT / 'platforms/u30pro'
-        checker = runpy.run_path(str(source / 'tools/build-release.py'))['verify_archive']
+        # One build-release.py verifies every profile's archive.
+        checker = runpy.run_path(str(ROOT / 'tools/build-release.py'))['verify_archive']
         checker(path, require_diff=not opts.portable, require_android=not (opts.windows_only or opts.portable),
                 windows_only=opts.windows_only, portable=opts.portable)
 
