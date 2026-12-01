@@ -20,6 +20,53 @@ UCODE_MODULES = TOP / 'openwrt/luci-app-mu300/root/usr/share/ucode'
 UCODE_BASE_MODULES = TOP / 'rootfs/overlay/usr/share/ucode'
 
 
+def missing(*needs):
+    """The entries of NEEDS this host lacks: '/path' must exist, 'python:NAME' must be importable, 'root' means
+    UID 0, 'linux' a Linux host (the device's procfs, sysfs, flock and BusyBox or GNU tools, which macOS has not),
+    and anything else is a command on PATH."""
+    import importlib.util
+    import sys
+    labels = {'root': 'UID 0', 'linux': 'a Linux host'}
+    gone = []
+    for need in needs:
+        if need.startswith('/'):
+            ok = os.path.exists(need)
+        elif need.startswith('python:'):
+            ok = importlib.util.find_spec(need.partition(':')[2]) is not None
+        elif need == 'root':
+            ok = hasattr(os, 'geteuid') and os.geteuid() == 0
+        elif need == 'linux':
+            ok = sys.platform.startswith('linux')
+        else:
+            ok = shutil.which(need) is not None
+        if not ok:
+            gone.append(labels.get(need, need))
+    return gone
+
+
+def requires(*needs, why=''):
+    """A unittest.skipIf for a test or class: skip unless this host has every one of NEEDS (see missing()); the
+    reason names what is missing, and WHY says what it is for. The test keeps NEEDS as mu300_needs: tools/run-tests.py
+    --root runs the tests that need 'root' under sudo."""
+    gone = missing(*needs)
+
+    def mark(test):
+        # What a base class or another requires() already asked for stays (a subclass of a root-only base is too).
+        earlier = tuple(need for need in getattr(test, 'mu300_needs', ()) if need not in needs)
+        test = unittest.skipIf(bool(gone), 'needs ' + ', '.join(gone) + (f': {why}' if why else ''))(test)
+        test.mu300_needs = needs + earlier
+        return test
+    return mark
+
+
+def skip_missing(test, *needs, why=''):
+    """requires() inside a running TEST (a shared helper such as a fixture compiler): skip it unless this host has
+    every one of NEEDS."""
+    gone = missing(*needs)
+    if gone:
+        test.skipTest('needs ' + ', '.join(gone) + (f': {why}' if why else ''))
+
+
 def openwrt_test_metadata():
     """Model an OpenWrt filesystem while retaining ordinary xattr checks."""
     from unittest.mock import patch

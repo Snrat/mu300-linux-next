@@ -6,13 +6,12 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from helpers import ucode, ucode_paths
+from helpers import requires, ucode, ucode_paths
 
 @unittest.skipUnless(ucode(), 'ucode required')
+@requires('root', why='the device cache is root-owned')
 class RegistrationCache(unittest.TestCase):
     def setUp(self):
-        if os.geteuid() != 0:
-            self.skipTest('device cache is root-owned')
         self.tmp = Path(tempfile.mkdtemp(prefix='mu300-registration-'))
         self.root = self.tmp / 'cache'
 

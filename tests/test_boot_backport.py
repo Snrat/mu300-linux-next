@@ -7,7 +7,7 @@ import time
 import tempfile
 import unittest
 from pathlib import Path
-from helpers import TOP, BIN, ShellTest, ucode
+from helpers import TOP, BIN, ShellTest, requires, ucode
 
 class HardwareOrdering(ShellTest):
     def setUp(self):
@@ -197,7 +197,8 @@ class WirelessReadiness(unittest.TestCase):
 
 class StartupDelivery(ShellTest):
     """The actual generator/applier replaces image code and keeps user settings."""
-    @unittest.skipUnless(os.name == 'posix' and os.geteuid() == 0, 'OTA ownership requires POSIX root')
+    @unittest.skipUnless(os.name == 'posix', 'OTA ownership')
+    @requires('root', why='the OTA engine chowns the release files to their recorded owners')
     def test_actual_diff_updates_startup_scripts_and_preserves_disabled_wifi(self):
         import sys
         sys.path.insert(0, str(TOP/'installer/tests'))

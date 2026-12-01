@@ -16,6 +16,20 @@ The boot-image tests need the `lz4` command or Python module. Linux device
 fixtures also use Bash, dash, BusyBox, the OpenWrt `ucode` interpreter,
 GCC/Clang with their sanitizer runtimes, and Node for LuCI tests.
 
+A test whose tool, path or runtime this machine lacks skips itself, and the
+reason names it: `helpers.requires('ucode', '/proc/uptime', why=...)` on a test
+or class, `helpers.skip_missing(self, ...)` inside a shared fixture helper.
+`'linux'` stands for the device's Linux userland (procfs, flock, BusyBox or GNU
+tools), which macOS lacks; `'root'` for UID 0. `tools/build-test-ucode.sh PREFIX`
+builds the ucode, ubus and uci of the OpenWrt 25.12.6 image for the host; CI puts
+it on `PATH` with `MU300_TEST_UBUSD`/`MU300_TEST_UBUS`. CI runs the tests marked
+`requires('root', ...)` (OTA transactions, the modem daemon) in a step of their own:
+
+```sh
+python3 tools/run-tests.py                       # both suites; root-only tests skip
+sudo -E env "PATH=$PATH" python3 tools/run-tests.py --root   # only the root-only tests
+```
+
 The Linux filesystem tests apply OTA fixtures with real Unix owners and extended
 attributes. On a host that automatically labels temporary files with SELinux,
 use the temporary ext4 runner. It requires Linux user namespaces, `unshare`,

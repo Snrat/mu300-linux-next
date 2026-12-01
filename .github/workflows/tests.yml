@@ -4,10 +4,13 @@ name: Tests
 # boot image builder, the installers' translations and rules, and install.ps1's functions under Windows PowerShell
 # 5.1 and PowerShell 7; platforms/u30pro/tests: the UMS9632 (U30 Pro, F50 Pro) platform's own tests.
 # Run them locally with: python3 tools/run-tests.py
+# A test whose tool or runtime this machine lacks skips itself and names it (tests/helpers.py requires()). On
+# Linux the job builds the OpenWrt image's ucode, ubus and uci, so the production ucode code runs.
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -23,16 +26,29 @@ jobs:
       - uses: actions/checkout@v4
       - name: shells and lz4
         run: |
-          if [ "$RUNNER_OS" = Linux ]; then sudo apt-get install -y -qq dash busybox lz4 >/dev/null; fi
+          if [ "$RUNNER_OS" = Linux ]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq dash busybox lz4 libjson-c-dev >/dev/null
+          fi
           python3 -m pip install -q lz4 || python3 -m pip install -q --break-system-packages lz4
+      - name: ucode, ubus and uci of the OpenWrt image
+        if: runner.os == 'Linux'
+        run: |
+          sh tools/build-test-ucode.sh "$RUNNER_TEMP/ucode"
+          echo "$RUNNER_TEMP/ucode/bin" >> "$GITHUB_PATH"
+          echo "MU300_TEST_UBUSD=$RUNNER_TEMP/ucode/sbin/ubusd" >> "$GITHUB_ENV"
+          echo "MU300_TEST_UBUS=$RUNNER_TEMP/ucode/bin/ubus" >> "$GITHUB_ENV"
       - name: tests
         run: |
-          cd tests
-          python3 -c 'import helpers; print("shells:", helpers.shells())'
-          python3 -m unittest discover -s . -v
+          python3 -c 'import sys; sys.path.insert(0, "tests"); import helpers; print("shells:", helpers.shells())'
+          python3 tools/run-tests.py --only shared -v
       - name: UMS9632 platform tests
-        if: runner.os == 'Linux'
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
         run: python3 tools/run-tests.py --only ums9632 -v
+      # The OTA transactions chown the release files to their recorded owners.
+      - name: tests that need root
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: sudo -E env "PATH=$PATH" python3 tools/run-tests.py --root -v
 
   windows:
     runs-on: windows-latest

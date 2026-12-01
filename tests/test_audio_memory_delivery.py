@@ -6,14 +6,15 @@ import sys
 import tempfile
 import unittest
 
-from helpers import TOP
+from helpers import TOP, requires
 
 sys.path.insert(0,str(TOP/'installer/tests'))
 from test_ota import mu_release, analyze, Engine, Patch
 from test_ota_full import boot_image
 
 
-@unittest.skipUnless(os.name=='posix' and os.geteuid()==0,'POSIX root required for real OTA ownership changes')
+@unittest.skipUnless(os.name=='posix','real OTA ownership changes')
+@requires('root', why='the OTA engine chowns the release files to their recorded owners')
 class AudioMemoryDelivery(unittest.TestCase):
     def test_changed_image_with_same_kernel_label_reaches_linux_slot_and_keeps_plugin(self):
         for slot in ('a','b'):

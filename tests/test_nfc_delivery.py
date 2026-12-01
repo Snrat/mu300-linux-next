@@ -13,8 +13,10 @@ sys.path.insert(0,str(TOP/'installer/tests'))
 from test_ota import mu_release
 from backend.ota_package import analyze
 from backend.ota_engine import Engine,Patch
+from helpers import requires
 
-@unittest.skipUnless(os.name=='posix','actual filesystem update and rollback')
+@unittest.skipUnless(sys.platform=='linux','actual filesystem update and rollback with Linux file metadata (os.listxattr)')
+@requires('root', why='the OTA engine chowns the release files to their recorded owners')
 class Delivery(unittest.TestCase):
     def test_first_and_subsequent_update_and_rollback_preserve_settings(self):
         encoder='usr/share/ucode/mu300/nfc-wifi.uc'

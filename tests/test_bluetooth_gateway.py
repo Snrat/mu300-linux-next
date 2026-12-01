@@ -29,6 +29,7 @@ from transport import unblock_adapter
 from stream_auth import session
 from dbus_next import Message, MessageType, Variant
 from dbus_next.aio import MessageBus
+from helpers import requires
 
 MAC = '02:11:22:33:44:55'
 AD = '/org/bluez/hci0'
@@ -372,6 +373,7 @@ class AsyncTests(unittest.IsolatedAsyncioTestCase):
         finally:
             loop.remove_reader(slave);os.close(master);os.close(slave)
 
+    @requires('dbus-daemon', why='a private D-Bus session bus')
     async def test_private_bluez_bus_pair_gatt_and_scan_lifetime(self):
         process=await asyncio.create_subprocess_exec('dbus-daemon','--session','--nofork','--print-address=1',stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.DEVNULL)
         bus_address=(await process.stdout.readline()).decode().strip()

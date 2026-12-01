@@ -5,7 +5,7 @@ import shutil
 import time
 import unittest
 
-from helpers import BIN, TOP, ShellTest
+from helpers import BIN, TOP, ShellTest, requires
 
 
 class Device(ShellTest):
@@ -529,6 +529,7 @@ class ThermalGuard(ShellTest):
             self.assertEqual((p / 'scaling_max_freq').read_text().strip(), '400000')
 
 
+@requires('ucode', why='mu300-nfc encodes the hotspot record with nfc-wifi.uc (tools/build-test-ucode.sh builds one)')
 class Nfc(ShellTest):
     """mu300-nfc against a fake FM11NT08: 1 KiB behind a stub i2ctransfer, which answers only while a stub gpioset
     holds line 190 low, as the tag does."""

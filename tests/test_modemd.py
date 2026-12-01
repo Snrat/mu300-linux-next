@@ -20,7 +20,7 @@ import time
 import unittest
 from pathlib import Path
 
-from helpers import ucode, ucode_paths
+from helpers import requires, ucode, ucode_paths
 # Shared sources are read relative to this file: platform tests import this module too.
 TOP = Path(__file__).resolve().parents[1]
 
@@ -225,6 +225,7 @@ class FakeBridge:
                 self.conn.close()
 
 
+@requires('root', why='mu300-modemd keeps its run directories only while UID 0 owns them')
 class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix='mu300-modemd-'))
