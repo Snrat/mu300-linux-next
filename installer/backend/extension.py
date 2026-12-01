@@ -8,13 +8,18 @@ must be present with the listed SHA-256 and size, and the archive may hold
 nothing else except the manifest and an optional LICENSES/ directory.
 
     ext = load_extension(path)                 # ExtensionError on a bad file
+    check_origin(ext, signers, fusion_signature.verify)   # ExtensionOriginError
     check_compatibility(ext, openwrt='25.12.6', arch='aarch64_generic',
                         platform='ums9620')     # ExtensionIncompatible
     check_groups([ext_a, ext_b])               # ExtensionConflict
     extract_packages(ext, directory)           # re-verified APK paths
 
-The manifest carries no signature yet (stage D defines the scheme), so a package
-is checked for integrity only, not origin.
+Origin: a package may carry extension.json.sig, an SSH signature (ssh-keygen -Y sign,
+namespace mu300-fusion-extension) of the manifest's exact bytes; the manifest lists every
+APK's SHA-256, so the signature covers the whole package. check_origin verifies it against
+the allowed release signers with the verify function it is given (fusion_signature.verify),
+so this module stays free of other imports. An unsigned package is refused unless the
+caller explicitly allows it.
 """
 from dataclasses import dataclass, field
 import hashlib
@@ -27,11 +32,14 @@ import zipfile
 
 FORMAT = 1
 MANIFEST = 'extension.json'
+SIGNATURE = 'extension.json.sig'
+NAMESPACE = 'mu300-fusion-extension'
 APK_DIR = 'apk/'
 LICENSE_DIR = 'LICENSES/'
 SUFFIX = '.fusion-ext.zip'
 
 MAX_MANIFEST_BYTES = 1 << 20
+MAX_SIGNATURE_BYTES = 64 << 10
 MAX_PACKAGES = 512
 MAX_APK_BYTES = 512 << 20
 MAX_TOTAL_BYTES = 1 << 30
@@ -72,6 +80,11 @@ class ExtensionConflict(ExtensionError):
     code = 'conflict'
 
 
+class ExtensionOriginError(ExtensionError):
+    """Unsigned (and not allowed), or a signature that does not verify."""
+    code = 'origin'
+
+
 @dataclass(frozen=True)
 class Package:
     file: str
@@ -99,6 +112,7 @@ class Extension:
     world: tuple
     sources: tuple
     licenses: tuple = field(default=())
+    signature: str = None  # the armored extension.json.sig, if the package has one
 
     @property
     def payload_bytes(self):
@@ -238,7 +252,10 @@ def load_extension(path):
         ext = _parse_manifest(manifest, path, hashlib.sha256(raw).hexdigest())
         _verify_files(archive, files, ext)
         licenses = tuple(sorted(n for n in files if n.startswith(LICENSE_DIR)))
-    return Extension(**{**ext.__dict__, 'licenses': licenses}) if licenses else ext
+        signature = None
+        if SIGNATURE in files:
+            signature = _read_limited(archive, files[SIGNATURE], MAX_SIGNATURE_BYTES).decode('utf-8', 'replace')
+    return Extension(**{**ext.__dict__, 'licenses': licenses, 'signature': signature})
 
 
 def _parse_manifest(manifest, path, manifest_sha256):
@@ -305,6 +322,11 @@ def _verify_files(archive, files, ext):
     for name in files:
         if name == MANIFEST or name in listed:
             continue
+        if name == SIGNATURE:
+            if files[name].file_size > MAX_SIGNATURE_BYTES:
+                _fail(ExtensionFormatError, 'Archive member is too large: %s' % name,
+                      '压缩包内的文件过大: %s' % name, path=name)
+            continue
         if name.startswith(LICENSE_DIR):
             if files[name].file_size > MAX_LICENSE_BYTES:
                 _fail(ExtensionFormatError, 'License file is too large: %s' % name,
@@ -324,6 +346,31 @@ def _verify_files(archive, files, ext):
         if count != pkg.bytes or digest != pkg.sha256:
             _fail(ExtensionIntegrityError, 'SHA-256 of %s differs from the manifest' % name,
                   '%s 的 SHA-256 与清单不一致' % name, path=name)
+
+
+def check_origin(ext, signers, verify, allow_unsigned=False, flag='--allow-unsigned'):
+    """The principal that signed the package's manifest, or None for an unsigned package the caller
+    allowed. `signers` is the allowed-signers text (fusion-signers), `verify` fusion_signature.verify,
+    `flag` the caller's option that allows unsigned packages (named in the refusal).
+    A signature that does not verify is always refused (ExtensionOriginError)."""
+    if ext.signature is None:
+        if allow_unsigned:
+            return None
+        _fail(ExtensionOriginError,
+              'This extension package is not signed, so its origin cannot be verified; only for a package '
+              'you built yourself, add %s' % flag,
+              '此扩展包没有签名，无法验证来源；只有自己构建的包才可加 %s' % flag)
+    with zipfile.ZipFile(ext.path) as archive:
+        files = _validate_members(archive)
+        raw = _read_limited(archive, files[MANIFEST], MAX_MANIFEST_BYTES) if MANIFEST in files else b''
+    if hashlib.sha256(raw).hexdigest() != ext.manifest_sha256:
+        _fail(ExtensionIntegrityError, 'Package changed since it was imported: %s' % MANIFEST,
+              '扩展包在导入后被改动: %s' % MANIFEST, path=MANIFEST)
+    try:
+        return verify(raw, ext.signature, signers, NAMESPACE)
+    except ValueError as exc:
+        _fail(ExtensionOriginError, 'The extension signature is not valid: %s' % exc,
+              '扩展包签名无效: %s' % exc)
 
 
 def check_compatibility(ext, openwrt, arch, platform):

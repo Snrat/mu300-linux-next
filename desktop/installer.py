@@ -165,14 +165,22 @@ _spec=importlib.util.spec_from_file_location('mu300_storage',_storage_path)
 _storage=importlib.util.module_from_spec(_spec);_spec.loader.exec_module(_storage)
 
 # Extension packages (docs/EXTENSIONS.zh-CN.md), only with --extension FILE: checked here with installer/backend's
-# extension.py, offered per mutually exclusive group (default: none), and the selected files are placed unchanged in
-# the image's /etc/mu300/extensions/pending/. OpenWrt's own mu300-ext installs them at first boot; nothing of them is
-# unpacked or run on Android. Without --extension nothing here runs or prints.
+# extension.py, their signature with fusion_signature.py and the release signers (fusion-signers) next to it,
+# offered per mutually exclusive group (default: none), and the selected files are placed unchanged in the image's
+# /etc/mu300/extensions/pending/. OpenWrt's own mu300-ext installs them at first boot; nothing of them is unpacked or
+# run on Android. Without --extension nothing here runs or prints.
 EXTENSION_PENDING='etc/mu300/extensions/pending'
 
 def extension_library():
     spec=importlib.util.spec_from_file_location('mu300_extension',_gpt_path.with_name('extension.py'))
     m=importlib.util.module_from_spec(spec);sys.modules[spec.name]=m;spec.loader.exec_module(m);return m
+
+def extension_origin(lib,ext,allow_unsigned):
+    """The signer of an imported package, or None for an unsigned one --allow-unsigned-extension allowed."""
+    spec=importlib.util.spec_from_file_location('mu300_fusion_signature',_gpt_path.with_name('fusion_signature.py'))
+    sign=importlib.util.module_from_spec(spec);spec.loader.exec_module(sign)
+    signers=_gpt_path.with_name('fusion-signers').read_text(encoding='utf-8')
+    return lib.check_origin(ext,signers,sign.verify,allow_unsigned,flag='--allow-unsigned-extension')
 
 def payload_target(root):
     """(OpenWrt version, apk architecture, platform) of the package's OpenWrt payload, read as mu300-ext reads them
@@ -212,8 +220,11 @@ def choose_extensions(args,root):
     if not getattr(args,'extension',None):return []
     lib=extension_library()
     loaded=import_extensions(lib,args.extension,payload_target(root))
-    print('Extension packages are checked for integrity only: they carry no signature yet, so their origin is not '
-          'verified / 扩展包只校验完整性：尚无签名，无法确认来源。')
+    for ext,_ in loaded:
+        signer=extension_origin(lib,ext,getattr(args,'allow_unsigned_extension',False))
+        if signer:print(f'{ext.name} {ext.version}: signed by / 签名者: {signer}')
+        else:print(f'{ext.name} {ext.version}: not signed, integrity checked only (--allow-unsigned-extension) / '
+                   '未签名，只校验了完整性')
     asked=set();chosen=[]
     for ext,checksum in loaded:
         if ext.group in asked:continue
@@ -1070,6 +1081,8 @@ def main(argv=None):
     p.add_argument('--backup-dir',default=str(Path.home()/'mu300-backups'))
     p.add_argument('--extension',action='append',default=[],metavar='FILE',
                    help='import an extension package (.fusion-ext.zip); repeat for more / 导入扩展包，可重复')
+    p.add_argument('--allow-unsigned-extension',action='store_true',
+                   help='also accept unsigned extension packages (only ones you built yourself) / 也接受未签名的扩展包')
     args=p.parse_args(argv);root=package_root();manifest=verify(root)
     print('MU300 desktop package verified; kernel',manifest['kernel'])
     args.extensions=[]

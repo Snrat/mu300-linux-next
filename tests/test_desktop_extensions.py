@@ -19,7 +19,7 @@ from unittest.mock import patch
 
 TOP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_mu300_ext import build  # noqa: E402  (the same synthetic packages the device tests use)
+from test_mu300_ext import build, keygen, public_line  # noqa: E402  (the same synthetic packages the device tests use)
 
 
 def load_installer():
@@ -58,8 +58,10 @@ def names():
 
 
 class Args:
+    """The installer's arguments; the synthetic packages are unsigned, so --allow-unsigned-extension unless given."""
     def __init__(self, extension=(), **kw):
         self.extension = list(extension)
+        self.allow_unsigned_extension = True
         self.__dict__.update(kw)
 
 
@@ -92,9 +94,41 @@ class Choice(unittest.TestCase):
                 self.assertEqual(len(prompts), 1)
                 self.assertIn('Alpha 1.0-1', prompts[0])
                 self.assertIn('[no]', prompts[0])
-                self.assertIn('no signature yet', out)
+                self.assertIn('Alpha 1.0-1: not signed, integrity checked only (--allow-unsigned-extension)', out)
         with self.assertRaisesRegex(ValueError, 'Answer yes or no'):
             self.choose([alpha], ['maybe'])
+
+    def test_unsigned_needs_the_option_and_a_signature_must_verify(self):
+        alpha = build(self.dir, 'alpha')
+        with patch('builtins.input', side_effect=AssertionError('asked')), \
+                self.assertRaisesRegex(Exception, 'is not signed, so its origin cannot be verified; only for a package '
+                                                  'you built yourself, add --allow-unsigned-extension'):
+            installer.choose_extensions(Args([alpha], allow_unsigned_extension=False), self.root)
+        if not shutil.which('ssh-keygen'):
+            self.skipTest('needs OpenSSH ssh-keygen')
+        # the packaged layout with a test release key in fusion-signers
+        support = self.dir / 'support'
+        support.mkdir()
+        for name in ('gpt.py', 'extension.py', 'fusion_signature.py'):
+            shutil.copyfile(TOP / 'installer/backend' / name, support / name)
+        key, other = keygen(self.dir / 'key'), keygen(self.dir / 'other')
+        (support / 'fusion-signers').write_text('fusion-test namespaces="mu300-fusion-extension" %s\n' % public_line(key))
+        signed = build(Path(tempfile.mkdtemp(dir=self.dir)), 'alpha', key=key)
+        foreign = build(Path(tempfile.mkdtemp(dir=self.dir)), 'alpha', key=other)
+        with patch.object(installer, '_gpt_path', support / 'gpt.py'):
+            chosen, out, _ = self.choose_strict([signed], ['yes'])
+            self.assertEqual([e.id for e, _ in chosen], ['alpha'])
+            self.assertIn('Alpha 1.0-1: signed by / 签名者: fusion-test', out)
+            with self.assertRaisesRegex(Exception, 'The extension signature is not valid: The signing key is not an '
+                                                   'allowed Fusion release key'):
+                self.choose_strict([foreign], ['yes'], allow_unsigned_extension=True)
+
+    def choose_strict(self, files, answers, allow_unsigned_extension=False):
+        out = io.StringIO()
+        with patch('builtins.input', side_effect=list(answers)), contextlib.redirect_stdout(out):
+            chosen = installer.choose_extensions(Args(files, allow_unsigned_extension=allow_unsigned_extension),
+                                                 self.root)
+        return chosen, out.getvalue(), None
 
     def test_two_of_a_group_are_none_a_or_b_defaulting_to_none(self):
         alpha, beta = build(self.dir, 'alpha'), build(self.dir, 'beta')
@@ -285,7 +319,8 @@ class Command(unittest.TestCase):
 
     def test_option_is_repeatable_and_reaches_the_installation(self):
         self.build_names = ('alpha', 'beta')
-        args, out = self.run_main(['--part', '--extension', '{ext}', '--extension', '{ext}'], answers=['2'])
+        args, out = self.run_main(['--part', '--extension', '{ext}', '--extension', '{ext}',
+                                   '--allow-unsigned-extension'], answers=['2'])
         self.assertEqual(len(args.extension), 2)
         self.assertEqual([e.id for e, _ in args.extensions], ['beta'])
         self.assertIn('Beta 1.0-1', out)
@@ -347,27 +382,32 @@ class Neutral(unittest.TestCase):
         text = out.getvalue()
         self.assertIn('--extension FILE', text)
         self.assertIn('import an extension package (.fusion-ext.zip)', text)
-        # [--extension FILE] in the usage line, then the option and its help: nothing else
-        self.assertEqual(len(re.findall('extension', text, re.I)), 3)
+        self.assertIn('also accept unsigned extension packages', text)
+        # [--extension FILE] and [--allow-unsigned-extension] in the usage line, then each option and its help:
+        # nothing else
+        self.assertEqual(len(re.findall('extension', text, re.I)), 6)
         for word in names():
             self.assertNotIn(word, text.lower())
 
     def test_packaged_installer_finds_the_validator_beside_itself(self):
         for tree in (TOP,):
             text = (tree / 'desktop/package.py').read_text(encoding='utf-8')
-            self.assertRegex(text, r"shutil.copyfile\((TOP|REPO)/'installer/backend/extension.py', dest/'extension.py'\)")
+            for name in ('extension.py', 'fusion_signature.py', 'fusion-signers'):
+                self.assertRegex(text, r"shutil.copyfile\((TOP|REPO)/'installer/backend/%s', dest/'%s'\)" % (name, name))
         with tempfile.TemporaryDirectory(prefix='installer package ') as temp:
             root = Path(temp)
             support = root / 'desktop'
             support.mkdir()
-            for name in ('gpt.py', 'storage.py', 'extension.py'):
+            for name in ('gpt.py', 'storage.py', 'extension.py', 'fusion_signature.py', 'fusion-signers'):
                 shutil.copyfile(TOP / 'installer/backend' / name, support / name)
             shutil.copyfile(TOP / 'desktop/installer.py', root / 'OpenWrt-Installer.py')
             script = ('import importlib.util,sys\nfrom pathlib import Path\n'
                       "spec=importlib.util.spec_from_file_location('entry',sys.argv[1])\n"
                       'm=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)\n'
                       "lib=m.extension_library()\nassert Path(lib.__file__).resolve()==Path(sys.argv[2]).resolve()\n"
-                      "assert lib.SUFFIX=='.fusion-ext.zip'\nprint('ok')\n")
+                      "assert lib.SUFFIX=='.fusion-ext.zip'\n"
+                      "ext=type('E',(),{'signature':None})()\n"
+                      "assert m.extension_origin(lib,ext,True) is None\nprint('ok')\n")
             r = subprocess.run([sys.executable, '-I', '-c', script, str(root / 'OpenWrt-Installer.py'),
                                 str(support / 'extension.py')], capture_output=True, text=True)
             self.assertEqual(r.stdout.strip(), 'ok', r.stderr)

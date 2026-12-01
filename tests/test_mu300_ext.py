@@ -5,16 +5,21 @@ with a fake apk on PATH (tests/fixtures/fake-apk) that models the container's pa
     MU300_TEST_BUSYBOX=<registered inputs>/busybox python3 -m unittest tests.test_mu300_ext
 
 MU300_TEST_BUSYBOX is the full static busybox the images ship as /opt/mu300/bin/busybox (tools/build-release.py
-requires it as the input `busybox`); the runtime image's own busybox has no unzip. With MU300_TEST_EXTENSIONS (a
-directory of built *.fusion-ext.zip) and MU300_TEST_DEFAULT_ROOTFS (the default image's mu300-openwrt.tar.gz),
-RealPackages also runs `mu300-ext check` with the real apk against the default image's package database.
-The checks are those of installer/backend/extension.py; Parity holds both to the same verdict and wording.
+requires it as the input `busybox`); the runtime image's own busybox has no unzip. Signed packages are verified by
+fusion-update's helper with python3: the Signed tests need an image that has it (an image's own root filesystem,
+e.g. `podman import` of a release's mu300-openwrt.tar.gz) and OpenSSH's ssh-keygen on the host; they are skipped
+otherwise. With MU300_TEST_EXTENSIONS (a directory of built *.fusion-ext.zip) and MU300_TEST_DEFAULT_ROOTFS (the
+default image's mu300-openwrt.tar.gz), RealPackages also runs `mu300-ext check` with the real apk against the
+default image's package database, and RealReinstall installs, removes and reinstalls each package with the real apk
+around edited configuration. The checks are those of installer/backend/extension.py; Parity holds both to the same
+verdict and wording.
 """
 import hashlib
 import io
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -26,18 +31,41 @@ import zipfile
 TOP = Path(__file__).resolve().parents[1]
 TOOL = TOP / 'openwrt/overlay/opt/mu300/bin/mu300-ext'
 FAKE_APK = TOP / 'tests/fixtures/fake-apk'
+HELPER = TOP / 'rootfs/overlay/opt/mu300/lib/fusion-update/fusion_update.py'
 sys.path.insert(0, str(TOP / 'installer'))
 from backend import extension as extlib  # noqa: E402
+from backend import fusion_signature  # noqa: E402
 
 IMAGE = os.environ.get('MU300_TEST_RUNTIME_IMAGE')
 BUSYBOX = os.environ.get('MU300_TEST_BUSYBOX')
 REASON = 'set MU300_TEST_RUNTIME_IMAGE (target ucode/apk image) and MU300_TEST_BUSYBOX (full busybox with unzip)'
 STORE = os.environ.get('MU300_TEST_PACKAGE_DIR')  # optional: a host directory the engine can mount (default: tmp)
 DIR = '/etc/mu300/extensions'
+KEPT = DIR + '/packages'
 
 
 def apk_bytes(name, version):
     return ('synthetic %s %s apk\n' % (name, version)).encode() * 40
+
+
+def keygen(path):
+    subprocess.run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-C', 'test', '-f', str(path)],
+                   check=True, stdout=subprocess.DEVNULL)
+    return path
+
+
+def public_line(key):
+    return ' '.join(Path(str(key) + '.pub').read_text().split()[:2])
+
+
+def ssh_sign(key, data, namespace=extlib.NAMESPACE):
+    """The armored signature `ssh-keygen -Y sign` makes of `data`."""
+    with tempfile.TemporaryDirectory() as tmp:
+        target = Path(tmp) / 'extension.json'
+        target.write_bytes(data)
+        subprocess.run(['ssh-keygen', '-q', '-Y', 'sign', '-f', str(key), '-n', namespace, str(target)],
+                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return Path(str(target) + '.sig').read_bytes()
 
 
 def manifest(ident, packages, group='proxy', **over):
@@ -55,14 +83,18 @@ def manifest(ident, packages, group='proxy', **over):
     return data
 
 
-def build(directory, ident='alpha', packages=None, group='proxy', mutate=None, raw=None, filename=None, **over):
-    """Write <ident>.fusion-ext.zip like tools/build-extension.py (stored APKs, deflated text).
-    `mutate(members)` edits the [(ZipInfo|name, bytes)] list; `raw(path)` rewrites the finished file."""
+def build(directory, ident='alpha', packages=None, group='proxy', mutate=None, raw=None, filename=None, key=None,
+          namespace=extlib.NAMESPACE, **over):
+    """Write <ident>.fusion-ext.zip like tools/build-extension.py (stored APKs, deflated text), signed with `key`
+    (an ssh-keygen private key file) when given. `mutate(members)` edits the [(ZipInfo|name, bytes)] list after
+    signing; `raw(path)` rewrites the finished file."""
     packages = packages or [(ident, '1.0-r1')]
     data = manifest(ident, packages, group, **over)
     members = [('extension.json', (json.dumps(data, indent=2) + '\n').encode())]
     members += [('apk/%s-%s.apk' % nv, apk_bytes(*nv)) for nv in packages]
     members += [('LICENSES/%s.txt' % ident, b'MIT License')]
+    if key:
+        members.insert(1, (extlib.SIGNATURE, ssh_sign(key, members[0][1], namespace)))
     if mutate:
         mutate(members)
     path = Path(directory) / (filename or ident + '.fusion-ext.zip')
@@ -95,10 +127,25 @@ class Container(unittest.TestCase):
         (fake / 'apk').write_bytes(FAKE_APK.read_bytes())
         (fake / 'apk').chmod(0o755)
         (cls.host / 'pkgs').mkdir()
+        # fusion-update's helper as the image stages it (tools/stage-fusion-update.py), with a test release key
+        helper = cls.host / 'helper'
+        helper.mkdir()
+        shutil.copyfile(HELPER, helper / HELPER.name)
+        for name in ('fusion_signature.py', 'fusion_index.py', 'fusion_components.py'):
+            shutil.copyfile(TOP / 'installer/backend' / name, helper / name)
+        cls.key = cls.other_key = None
+        signers = '# test only\n'
+        if shutil.which('ssh-keygen'):
+            cls.key, cls.other_key = keygen(cls.host / 'release-key'), keygen(cls.host / 'other-key')
+            signers += 'fusion-test namespaces="mu300-fusion-bundle,%s" %s\n' % (extlib.NAMESPACE, public_line(cls.key))
+        (helper / 'fusion-signers').write_text(signers)
+        cls.signers = signers
         engine('run', '-d', '--pull=never', '--platform', 'linux/arm64', '--network', 'none', '--name', cls.name,
                '-v', '%s:/opt/mu300/bin/mu300-ext:ro' % TOOL, '-v', '%s:/opt/mu300/bin/busybox:ro' % BUSYBOX,
+               '-v', '%s:/opt/mu300/lib/fusion-update:ro' % helper,
                '-v', '%s:/fake-bin:ro' % fake, '-v', '%s:/pkgs' % (cls.host / 'pkgs'), *cls.mounts,
                IMAGE, 'sleep', '3600', check=True, stdout=subprocess.DEVNULL)
+        cls.python = cls.sh('command -v python3', check=False).returncode == 0
         cls.sh('cp /lib/apk/db/installed /root/installed.orig && cp /etc/apk/world /root/world.orig')
 
     @classmethod
@@ -122,10 +169,18 @@ class Container(unittest.TestCase):
     def package(self, *args, **kwargs):
         return build(self.host / 'pkgs', *args, **kwargs)
 
-    def ext(self, *args, apk=True):
+    def ext(self, *args, apk=True, unsigned=True):
+        """Run mu300-ext; install and check get --allow-unsigned unless `unsigned` is False."""
         env = ['-e', 'PATH=/fake-bin:/usr/sbin:/usr/bin:/sbin:/bin'] if apk else []
+        if unsigned and args and args[0] in ('install', 'check'):
+            args = (args[0], '--allow-unsigned', *args[1:])
         return engine('exec', *env, self.name, 'ucode', '/opt/mu300/bin/mu300-ext', *args,
                       capture_output=True, text=True, timeout=600)
+
+    def kept(self, ident):
+        """SHA-256 of the kept copy of an installed extension, or None."""
+        r = self.sh('sha256sum %s/%s.fusion-ext.zip' % (KEPT, ident), check=False)
+        return r.stdout.split()[0] if r.returncode == 0 else None
 
     def read(self, path):
         r = self.sh('cat ' + path, check=False)
@@ -191,10 +246,14 @@ class Install(Container):
                              ['alpha-1.0-r1.apk', 'alpha-lib-2.1-r3.apk'])
             self.assertIn('alpha', c[c.index('add') + 1:])
         self.assertFalse(self.sh('ls -d /tmp/mu300-ext-* 2>/dev/null', check=False).stdout.strip())
+        # the package itself is kept for updates and full system updates; the record names no signer
+        self.assertEqual(self.kept('alpha'), hashlib.sha256(path.read_bytes()).hexdigest())
+        self.assertEqual(self.sh('ls -A %s' % KEPT).stdout.split(), ['alpha.fusion-ext.zip'])
+        self.assertIsNone(rec['signer'])
         listing = self.ext('list')
         self.assertIn('alpha\t1.0-1\tAlpha\tgroup proxy\t2/2', listing.stdout)
         rows = json.loads(self.ext('list', '--json').stdout)
-        self.assertEqual([(x['id'], x['present']) for x in rows], [('alpha', 2)])
+        self.assertEqual([(x['id'], x['present'], x['kept']) for x in rows], [('alpha', 2, True)])
         again = self.ext('install', '/pkgs/' + path.name)
         self.assertEqual(again.returncode, 0, again.stderr)
         self.assertIn('Already installed', again.stdout)
@@ -202,6 +261,7 @@ class Install(Container):
         r = self.ext('remove', 'alpha')
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIsNone(self.record('alpha'))
+        self.assertIsNone(self.kept('alpha'))
         self.assertUnchanged()
         dels = [c for c in self.calls() if 'del' in c]
         self.assertEqual(['--simulate' in c for c in dels], [True, False])
@@ -264,10 +324,15 @@ class Install(Container):
         # another group, or none, installs next to it
         self.assertEqual(self.ext('install', '/pkgs/' + self.package('gamma', group=None).name).returncode, 0)
         self.assertEqual(self.ext('install', '/pkgs/' + self.package('delta', group='dns').name).returncode, 0)
-        # a different build of an installed id is not an upgrade path
+        # a different build of an installed id updates it in place (here: the same APKs, so apk has nothing to do)
         other = self.package('alpha', description='rebuilt', filename='alpha-2.fusion-ext.zip')
+        calls = len(self.calls())
         r = self.ext('install', '/pkgs/' + other.name)
-        self.assertIn('Another version of Alpha (1.0-1) is installed; remove it first', r.stderr)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('Updated / 已更新: Alpha 1.0-1 -> 1.0-1', r.stdout)
+        self.assertEqual(len(self.calls()), calls + 1)   # the simulation only
+        self.assertEqual(self.record('alpha')['manifest_sha256'], extlib.load_extension(other).manifest_sha256)
+        self.assertEqual(self.kept('alpha'), hashlib.sha256(other.read_bytes()).hexdigest())
         # an unreadable record stops installs (the group check would be blind), not the listing
         self.sh('echo broken > %s/epsilon.json' % DIR)
         self.assertIn('Unreadable extension record', self.ext('install', '/pkgs/' + self.package('zeta', group=None).name).stderr)
@@ -415,6 +480,261 @@ class Install(Container):
             holder.kill()
             holder.wait()
             self.sh('pkill -f "sleep 20"', check=False)
+
+
+V1 = [('alpha', '1.0-r1'), ('alpha-lib', '2.1-r3'), ('alpha-old', '1.0-r1')]
+V2 = [('alpha', '1.1-r1'), ('alpha-lib', '2.1-r3'), ('alpha-new', '1.0-r1')]
+
+
+@unittest.skipUnless(IMAGE and BUSYBOX, REASON)
+class Update(Container):
+    """A new version of an installed extension: in place, with its kept copy to fall back on."""
+
+    def install_v1(self):
+        v1 = self.package(packages=V1, filename='alpha-1.fusion-ext.zip')
+        r = self.ext('install', '/pkgs/' + v1.name)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.v1_state = (self.installed(), self.world())
+        return v1
+
+    def v2(self, **over):
+        return self.package(packages=V2, version='2.0-1', filename='alpha-2.fusion-ext.zip', **over)
+
+    def assertV1(self, v1):
+        self.assertEqual((self.installed(), self.world()), self.v1_state)
+        self.assertEqual(self.record('alpha')['version'], '1.0-1')
+        self.assertEqual(self.kept('alpha'), hashlib.sha256(v1.read_bytes()).hexdigest())
+        self.assertIsNone(self.read(DIR + '/.transaction.json'))
+        self.assertEqual(self.sh('ls -A %s' % KEPT).stdout.split(), ['alpha.fusion-ext.zip'])
+
+    def test_update_changes_adds_and_removes_only_its_own_packages(self):
+        self.install_v1()
+        self.preinstall('other', '3.0-r1')
+        v2 = self.v2()
+        check = self.ext('check', '/pkgs/' + v2.name)
+        self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+        self.assertIn('Update / 更新: Alpha 1.0-1 -> 2.0-1', check.stdout)
+        self.assertIn('apk: 1 new packages, 1 updated, 1 no longer needed', check.stdout)
+        self.assertEqual(self.record('alpha')['version'], '1.0-1')
+        calls = len(self.calls())
+        r = self.ext('install', '/pkgs/' + v2.name)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('Updated / 已更新: Alpha 1.0-1 -> 2.0-1', r.stdout)
+        found = {k: v for k, v in self.installed().items() if k.startswith(('alpha', 'other'))}
+        self.assertEqual(found, {'alpha': '1.1-r1', 'alpha-lib': '2.1-r3', 'alpha-new': '1.0-r1', 'other': '3.0-r1'})
+        rec = self.record('alpha')
+        self.assertEqual((rec['version'], rec['packages']), ('2.0-1', ['alpha', 'alpha-lib', 'alpha-new']))
+        self.assertEqual(self.kept('alpha'), hashlib.sha256(v2.read_bytes()).hexdigest())
+        self.assertEqual(self.sh('ls -A %s' % KEPT).stdout.split(), ['alpha.fusion-ext.zip'])
+        self.assertIsNone(self.read(DIR + '/.transaction.json'))
+        # simulate, add the changed and new files only, then remove what v2 no longer has
+        def step(c):
+            if 'add' in c:
+                return '--simulate' in c, 'add', sorted(a.rsplit('/', 1)[-1] for a in c if a.endswith('.apk'))
+            return '--simulate' in c, 'del', c[c.index('del') + 1:]
+        changed = ['alpha-1.1-r1.apk', 'alpha-new-1.0-r1.apk']
+        self.assertEqual([step(c) for c in self.calls()[calls:]],
+                         [(True, 'add', sorted(changed + ['alpha-lib-2.1-r3.apk'])), (True, 'add', changed),
+                          (False, 'add', changed), (True, 'del', ['alpha-old']), (False, 'del', ['alpha-old'])])
+        # and it is removed like any other installation
+        self.assertEqual(self.ext('remove', 'alpha').returncode, 0)
+        self.assertFalse([k for k in self.installed() if k.startswith('alpha')])
+        self.assertIsNone(self.kept('alpha'))
+
+    def test_a_changed_package_outside_the_extension_still_refuses(self):
+        self.install_v1()
+        self.preinstall('shared', '1.0-r1')
+        v2 = self.package(packages=V2 + [('shared', '2.0-r1')], version='2.0-1', filename='alpha-2.fusion-ext.zip')
+        r = self.ext('install', '/pkgs/' + v2.name)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn('Alpha would change packages already on this system: Upgrading shared (1.0-r1 -> 2.0-r1)', r.stderr)
+        self.assertEqual(self.installed()['alpha'], '1.0-r1')
+
+    def test_failed_update_goes_back_to_the_kept_previous_version(self):
+        v1 = self.install_v1()
+        for mode in ('add-fail', 'script-fail'):
+            with self.subTest(mode=mode):
+                self.mode(mode)
+                r = self.ext('install', '/pkgs/' + self.v2().name)
+                self.assertEqual(r.returncode, 1, r.stdout)
+                self.assertIn('apk could not install Alpha', r.stderr)
+                self.assertIn('the previous version 1.0-1 is installed again', r.stderr)
+                self.assertIn('已恢复之前的版本 1.0-1', r.stderr)
+                self.assertV1(v1)
+
+    def test_an_update_that_cannot_be_restored_is_reported_and_kept_for_repair(self):
+        v1 = self.install_v1()
+        self.mode('update-stuck')
+        r = self.ext('install', '/pkgs/' + self.v2().name)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn('Rollback incomplete, still changed: alpha 1.0-r1 -> 1.1-r1', r.stderr)
+        self.assertIsNotNone(self.read(DIR + '/.transaction-failed.json'))
+        self.assertEqual(self.record('alpha')['version'], '1.0-1')
+        self.assertEqual(self.kept('alpha'), hashlib.sha256(v1.read_bytes()).hexdigest())
+        self.assertNotIn('alpha-new', self.installed())
+
+    def test_without_a_kept_copy_only_an_update_that_changes_nothing_installed_proceeds(self):
+        v1 = self.install_v1()
+        self.sh('rm %s/alpha.fusion-ext.zip' % KEPT)   # installed by fusion-1.0.0, which kept no copy
+        r = self.ext('install', '/pkgs/' + self.v2().name)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn('Alpha 1.0-1 has no kept package to go back to if the update fails', r.stderr)
+        self.assertEqual(self.installed()['alpha'], '1.0-r1')
+        # installing the installed version again keeps it, and the update then goes ahead
+        again = self.ext('install', '/pkgs/' + v1.name)
+        self.assertIn('Already installed', again.stdout)
+        self.assertEqual(self.kept('alpha'), hashlib.sha256(v1.read_bytes()).hexdigest())
+        self.assertEqual(self.ext('install', '/pkgs/' + self.v2().name).returncode, 0)
+        # adding packages only needs no copy
+        self.sh('rm %s/alpha.fusion-ext.zip' % KEPT)
+        v3 = self.package(packages=V2 + [('alpha-extra', '1.0-r1')], version='3.0-1', filename='alpha-3.fusion-ext.zip')
+        r = self.ext('install', '/pkgs/' + v3.name)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.record('alpha')['packages'], ['alpha', 'alpha-extra', 'alpha-lib', 'alpha-new'])
+
+    def test_interrupted_update_is_rolled_back_from_the_kept_copy(self):
+        v1 = self.install_v1()
+        v2 = self.v2()
+        world = self.read('/etc/apk/world')
+        txn = {'format': 1, 'id': 'alpha', 'manifest_sha256': extlib.load_extension(v2).manifest_sha256,
+               'file': '/pkgs/' + v2.name, 'world': world, 'installed': self.installed(), 'time': 0,
+               'previous': {'manifest_sha256': extlib.load_extension(v1).manifest_sha256, 'version': '1.0-1'}}
+        self.sh("cat > %s/.transaction.json <<'EOF'\n%s\nEOF" % (DIR, json.dumps(txn)))
+        self.sh('cp /pkgs/%s %s/alpha.fusion-ext.zip.part' % (v2.name, KEPT))
+        # the power went while apk was changing alpha and adding alpha-new
+        self.sh('PATH=/fake-bin:$PATH apk add /x/alpha-1.1-r1.apk /x/alpha-new-1.0-r1.apk >/dev/null')
+        self.assertEqual(self.ext('list').returncode, 0)
+        self.assertEqual(self.installed()['alpha'], '1.1-r1')   # list changes nothing
+        r = self.ext('install-pending')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('interrupted installation of alpha is rolled back', r.stdout)
+        self.assertIn('Restoring the previous version / 恢复之前的版本: alpha 1.0-r1', r.stdout)
+        self.assertV1(v1)
+
+    def test_an_update_interrupted_after_its_record_only_puts_its_kept_copy_in_place(self):
+        self.install_v1()
+        v2 = self.v2()
+        self.assertEqual(self.ext('install', '/pkgs/' + v2.name).returncode, 0)
+        # as if the power went between writing the record and moving the kept copy
+        state = (self.read('/lib/apk/db/installed'), self.world())
+        txn = {'format': 1, 'id': 'alpha', 'manifest_sha256': self.record('alpha')['manifest_sha256'],
+               'file': '/x', 'world': self.read('/etc/apk/world'), 'installed': {}, 'time': 0}
+        self.sh("cat > %s/.transaction.json <<'EOF'\n%s\nEOF" % (DIR, json.dumps(txn)))
+        self.sh('mv %s/alpha.fusion-ext.zip %s/alpha.fusion-ext.zip.part' % (KEPT, KEPT))
+        self.assertEqual(self.ext('install-pending').returncode, 0)
+        self.assertEqual((self.read('/lib/apk/db/installed'), self.world()), state)
+        self.assertEqual(self.kept('alpha'), hashlib.sha256(v2.read_bytes()).hexdigest())
+        self.assertEqual(self.sh('ls -A %s' % KEPT).stdout.split(), ['alpha.fusion-ext.zip'])
+        self.assertIsNone(self.read(DIR + '/.transaction.json'))
+
+    def test_pending_updates_and_reports_it(self):
+        self.install_v1()
+        v2 = self.v2()
+        self.sh('mkdir -p %s/pending && cp /pkgs/%s %s/pending/' % (DIR, v2.name, DIR))
+        r = self.ext('install-pending')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        last = json.loads(self.read(DIR + '/last-install.json'))
+        self.assertEqual([(x['file'], x['status'], x['version'], x['signer']) for x in last['results']],
+                         [(v2.name, 'updated', '2.0-1', None)])
+        self.assertEqual(self.sh('ls -A %s/pending' % DIR).stdout.split(), [])
+
+
+@unittest.skipUnless(IMAGE and BUSYBOX, REASON)
+class Settings(Container):
+    """apk keeps a configuration file that already differs and sets the package's default aside (*.apk-new): the
+    configuration stays, the set-aside defaults of the installed packages are removed, nothing else is touched."""
+
+    def setUp(self):
+        super().setUp()
+        self.sh('rm -rf /etc/config/alpha* /etc/config/beta* /etc/alpha /etc/unrelated.apk-new')
+
+    def test_existing_configuration_survives_install_and_update(self):
+        self.sh("printf '/etc/config/alpha\\n/etc/alpha/rules\\n' > /fake/state/files-alpha && "
+                "printf '/etc/config/alpha-lib\\n' > /fake/state/files-alpha-lib")
+        # as a full system update leaves it: the user's configuration is in place before the package
+        self.sh("mkdir -p /etc/config && echo 'user settings' > /etc/config/alpha && "
+                "echo stale > /etc/unrelated.apk-new")
+        r = self.ext('install', '/pkgs/' + self.package(packages=V1, filename='alpha-1.fusion-ext.zip').name)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('Configuration kept as it was, new defaults discarded / 保留现有配置，未采用新的默认配置: '
+                      '/etc/config/alpha\n', r.stdout)
+        self.assertEqual(self.read('/etc/config/alpha'), 'user settings\n')
+        self.assertEqual(self.read('/etc/alpha/rules'), 'alpha 1.0-r1 default\n')
+        self.assertEqual(self.sh('find /etc -name "*.apk-new" | sort').stdout.split(), ['/etc/unrelated.apk-new'])
+        # an update keeps what the user changed since
+        self.sh("echo 'edited rules' > /etc/alpha/rules")
+        r = self.ext('install', '/pkgs/' + self.package(packages=V2, version='2.0-1',
+                                                         filename='alpha-2.fusion-ext.zip').name)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('/etc/config/alpha /etc/alpha/rules', r.stdout)
+        self.assertEqual(self.read('/etc/config/alpha'), 'user settings\n')
+        self.assertEqual(self.read('/etc/alpha/rules'), 'edited rules\n')
+        self.assertEqual(self.sh('find /etc -name "*.apk-new" | sort').stdout.split(), ['/etc/unrelated.apk-new'])
+
+
+@unittest.skipUnless(IMAGE and BUSYBOX, REASON)
+class Signed(Container):
+    """The origin: extension.json.sig, verified by fusion-update's helper against the allowed signers."""
+
+    def setUp(self):
+        if not self.key or not self.python:
+            self.skipTest('needs ssh-keygen on the host and python3 in the image (an image root, not the base)')
+        super().setUp()
+
+    def test_unsigned_needs_the_flag(self):
+        path = self.package()
+        for command in ('install', 'check'):
+            r = self.ext(command, '/pkgs/' + path.name, unsigned=False)
+            self.assertEqual(r.returncode, 1, r.stdout)
+            self.assertIn('This extension package is not signed, so its origin cannot be verified; only for a package '
+                          'you built yourself, add --allow-unsigned', r.stderr)
+            self.assertEqual(self.calls(), [])
+            self.assertUnchanged()
+
+    def test_signed_package_names_its_signer(self):
+        path = self.package(key=self.key)
+        r = self.ext('install', '/pkgs/' + path.name, unsigned=False)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('  Signed by / 签名者: fusion-test\n', r.stdout)
+        self.assertNotIn('Not signed', r.stdout)
+        self.assertEqual(self.record('alpha')['signer'], 'fusion-test')
+        self.assertEqual(json.loads(self.ext('list', '--json').stdout)[0]['signer'], 'fusion-test')
+        ext = extlib.load_extension(path)
+        self.assertEqual(extlib.check_origin(ext, self.signers, fusion_signature.verify), 'fusion-test')
+
+    def test_bad_signatures_are_refused_even_when_unsigned_ones_are_allowed(self):
+        def resigned(members):
+            # the manifest changed after it was signed (its APK list is still consistent)
+            data = json.loads(members[0][1])
+            data['description'] = 'changed after signing'
+            members[0] = ('extension.json', json.dumps(data).encode())
+        cases = {
+            'another key': dict(key=self.other_key),
+            'another purpose': dict(key=self.key, namespace='mu300-fusion-bundle'),
+            'changed manifest': dict(key=self.key, mutate=resigned),
+            'not a signature': dict(mutate=lambda m: m.insert(1, (extlib.SIGNATURE, b'-----BEGIN SSH SIGNATURE-----\nAAAA\n'))),
+        }
+        for label, kwargs in cases.items():
+            with self.subTest(label):
+                self.setUp()
+                path = self.package(**kwargs)
+                expected = None
+                try:
+                    extlib.check_origin(extlib.load_extension(path), self.signers, fusion_signature.verify, True)
+                except extlib.ExtensionOriginError as exc:
+                    expected = str(exc).split(' / ')[0]
+                self.assertTrue(expected and expected.startswith('The extension signature is not valid: '), expected)
+                r = self.ext('install', '/pkgs/' + path.name)   # with --allow-unsigned
+                self.assertEqual(r.returncode, 1, r.stdout)
+                self.assertEqual(r.stderr.strip().removeprefix('mu300-ext: ').split(' / ')[0], expected)
+                self.assertEqual(self.calls(), [])
+                self.assertUnchanged()
+                # a pending package is checked the same way
+                self.sh('mkdir -p %s/pending && cp /pkgs/%s %s/pending/' % (DIR, path.name, DIR))
+                self.assertEqual(self.ext('install-pending').returncode, 1)
+                last = json.loads(self.read(DIR + '/last-install.json'))
+                self.assertIn('The extension signature is not valid', last['results'][0]['message'])
+                self.assertUnchanged()
 
 
 class Delivery(unittest.TestCase):
@@ -565,6 +885,8 @@ class Parity(Container):
             'bad version': dict(mutate=replace_manifest(version='1.0 beta')),
             'long description': dict(mutate=replace_manifest(description='d' * 1025)),
             'bad openwrt': dict(mutate=replace_manifest(openwrt='')),
+            'big signature': dict(mutate=lambda m: m.insert(1, (extlib.SIGNATURE, b'x' * (extlib.MAX_SIGNATURE_BYTES + 1)))),
+            'signature directory': dict(mutate=lambda m: m.append((extlib.SIGNATURE + '/', b''))),
         }
         problems = []
         for label, kwargs in cases.items():
@@ -598,11 +920,12 @@ def prefix(message):
     return message
 
 
-@unittest.skipUnless(IMAGE and BUSYBOX and os.environ.get('MU300_TEST_EXTENSIONS') and
-                     os.environ.get('MU300_TEST_DEFAULT_ROOTFS'),
-                     REASON + ', MU300_TEST_EXTENSIONS and MU300_TEST_DEFAULT_ROOTFS')
-class RealPackages(Container):
-    """The built packages against the default image's package database, with the real apk (simulation only)."""
+REAL = IMAGE and BUSYBOX and os.environ.get('MU300_TEST_EXTENSIONS') and os.environ.get('MU300_TEST_DEFAULT_ROOTFS')
+REAL_REASON = REASON + ', MU300_TEST_EXTENSIONS and MU300_TEST_DEFAULT_ROOTFS'
+
+
+class DefaultImage(Container):
+    """The default image's package database in the container, and the built packages in /pkgs; the real apk."""
 
     @classmethod
     def setUpClass(cls):
@@ -625,6 +948,11 @@ class RealPackages(Container):
     def setUp(self):
         self.sh('rm -rf /etc/mu300/extensions /var/lock/mu300-ext.lock /tmp/mu300-ext-*')
 
+
+@unittest.skipUnless(REAL, REAL_REASON)
+class RealPackages(DefaultImage):
+    """The built packages against the default image's package database, with the real apk (simulation only)."""
+
     def test_each_package_resolves_alone_against_the_default_image(self):
         packages = sorted(p.name for p in (self.host / 'pkgs').glob('*.fusion-ext.zip'))
         self.assertTrue(packages)
@@ -635,6 +963,88 @@ class RealPackages(Container):
                 self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
                 self.assertIn('%d new packages' % len(ext.packages), r.stdout)
                 self.assertIsNone(self.read(DIR))
+
+
+@unittest.skipUnless(REAL, REAL_REASON)
+class RealReinstall(DefaultImage):
+    """Each built package installed for real and its configuration edited; then the state a full system update leaves:
+    the packages gone without their scripts running, the extension's configuration and its own /etc directories back
+    from the previous system, and the package installed again. apk keeps the edited files, mu300-ext drops the
+    defaults apk set aside, and files the user added under those directories stay."""
+
+    def etc_owners(self):
+        """{/etc file: package} from the package database."""
+        owners, name, folder = {}, None, None
+        for line in self.read('/lib/apk/db/installed').splitlines():
+            tag, value = line[:2], line[2:]
+            if not line:
+                name = folder = None
+            elif tag == 'P:':
+                name = value
+            elif tag == 'F:':
+                folder = value
+            elif tag == 'R:' and name and folder and (folder + '/').startswith('etc/'):
+                owners['/%s/%s' % (folder, value)] = name
+        return owners
+
+    def test_each_package_keeps_edited_configuration_when_installed_again(self):
+        packages = sorted(p.name for p in (self.host / 'pkgs').glob('*.fusion-ext.zip'))
+        self.assertTrue(packages)
+        for name in packages:
+            ext = extlib.load_extension(self.host / 'pkgs' / name)
+            with self.subTest(name):
+                try:
+                    self.reinstall(name, ext)
+                finally:
+                    self.ext('remove', ext.id, apk=False)
+                    self.sh('rm -rf %s /tmp/carried.tgz' % DIR)
+
+    def reinstall(self, name, ext):
+        r = self.ext('install', '/pkgs/' + name, apk=False)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        mine = set(self.record(ext.id)['packages'])
+        owners = self.etc_owners()
+        owned = sorted(f for f, p in owners.items() if p in mine)
+        configs = [f for f in owned if f.startswith('/etc/config/')]
+        top = lambda f: '/'.join(f.split('/')[:3])
+        # the extension's own /etc directories: no other package has a file there
+        folders = sorted({top(f) for f in owned} - {top(f) for f, p in owners.items() if p not in mine} - {'/etc/config'})
+        self.assertTrue(configs, owned)
+        # a UCI setting in each configuration (package scripts may `uci commit`, which keeps settings only), a line
+        # appended to text files of the package's own /etc directories, and a file the user added there
+        uci = [f.rsplit('/', 1)[1] for f in configs]
+        for config in uci:
+            self.sh('uci set %s.mu300test=mu300test && uci set %s.mu300test.marker=kept && uci commit %s'
+                    % (config, config, config))
+        inside = [f for f in owned if any(f.startswith(d + '/') for d in folders)]
+        edited = [f for f in inside if f.endswith(('.list', '.yaml', '.yml', '.conf', '.sh', '.txt', '.json'))][:3]
+        for path in edited:
+            self.sh("echo '# edited by the reinstall test' >> %s" % path)
+        added = ['%s/user-added-by-test' % d for d in folders]
+        for path in added:
+            self.sh("echo 'user data' > %s" % path)
+
+        def state():
+            sums = self.sh('sha256sum %s' % ' '.join(edited + added), check=False).stdout if edited + added else ''
+            return ({c: self.sh('uci -q get %s.mu300test.marker' % c, check=False).stdout.strip() for c in uci},
+                    sorted(sums.splitlines()))
+        expected = state()
+        self.assertEqual(set(expected[0].values()), {'kept'})
+        self.assertEqual(len(expected[1]), len(edited + added))
+        carried = [p.lstrip('/') for p in configs + folders]
+        self.sh('tar -C / -czf /tmp/carried.tgz %s' % ' '.join(carried))
+        self.sh('apk --no-interactive --no-network --repositories-file /dev/null --no-scripts del %s >/dev/null'
+                ' && rm -rf %s %s && tar -C / -xzf /tmp/carried.tgz'
+                % (' '.join(sorted(mine)), DIR, ' '.join('/' + p for p in carried)))
+        self.assertEqual(state(), expected)
+        self.assertFalse(mine & set(self.installed()))
+        r = self.ext('install', '/pkgs/' + name, apk=False)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('Configuration kept as it was, new defaults discarded', r.stdout)
+        self.assertEqual(state(), expected)
+        self.assertEqual(self.sh('find /etc -name "*.apk-new"').stdout.split(), [])
+        print('\n  %s: kept %d configurations, %d edited and %d added files in %s'
+              % (ext.id, len(uci), len(edited), len(added), ' '.join(folders) or '-'))
 
 
 if __name__ == '__main__':

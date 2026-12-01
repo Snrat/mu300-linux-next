@@ -2,8 +2,9 @@
 """Byte-level steps of fusion-update: release checks, bundle composition and the Linux boot.
 
 fusion-update (sh) runs an update and owns the order of its steps; this helper does what the
-shell cannot. It checks SSH signatures (fusion_signature.py) and the signed release index
-(fusion_index.py), composes this model's release from the universal bundle
+shell cannot. It checks SSH signatures (fusion_signature.py): of the signed release index
+(fusion_index.py), and for mu300-ext of an extension package's manifest; composes this model's
+release from the universal bundle
 (fusion_components.py), and builds and writes the Linux boot with the boot codec and desktop
 segment builder of the release being installed. These modules and fusion-signers are staged next
 to this file when the image is built (tools/stage-fusion-update.py).
@@ -32,6 +33,8 @@ LINUX_SENTINEL = b'loglevel=5\0'
 # they are carried into the new boot unchanged.
 ROLE_FILES = ('etc/mu300-desktop-root-mode', 'etc/mu300-desktop-identity')
 UPDATABLE_MODES = ('sd', 'part', 'data-image', 'legacy')
+# The namespace of an extension package's signature (installer/backend/extension.py NAMESPACE).
+EXTENSION_NAMESPACE = 'mu300-fusion-extension'
 
 
 def module(name):
@@ -76,6 +79,15 @@ def verify_index(root, index_file, signature_file):
     return {'version': index['version'], 'installed': current, 'newer': newer(index['version'], current),
             'published': index['published'], 'bundle': index['bundle'], 'notes': index['notes'],
             'image_version': index['models'][profile]['image_version'], 'signer': signer}
+
+
+def verify_extension(manifest_file, signature_file):
+    """The signer of an extension package's manifest (mu300-ext unpacks both members; the
+    manifest lists every APK's SHA-256, which mu300-ext has already checked)."""
+    signature = module('fusion_signature.py')
+    armored = Path(signature_file).read_bytes().decode('utf-8', 'replace')
+    signer = signature['verify'](Path(manifest_file).read_bytes(), armored, signers(), EXTENSION_NAMESPACE)
+    return {'signer': signer}
 
 
 def open_bundle(bundle):
@@ -432,6 +444,9 @@ def main(argv=None):
     six = actions.add_parser('get', help='print one field of a JSON file (dotted path)')
     six.add_argument('file')
     six.add_argument('path')
+    seven = actions.add_parser('verify-extension', help="an extension package's manifest signature (mu300-ext)")
+    seven.add_argument('manifest')
+    seven.add_argument('signature')
     args = parser.parse_args(argv)
     try:
         if args.action == 'get':
@@ -448,6 +463,8 @@ def main(argv=None):
             result = compose(args.root, args.bundle, args.out)
         elif args.action == 'boot-prepare':
             result = boot_prepare(args.root, args.release, args.state)
+        elif args.action == 'verify-extension':
+            result = verify_extension(args.manifest, args.signature)
         else:
             result = boot_write(args.root, args.state, args.image, args.folder, args.after_failure)
     except (OSError, ValueError, KeyError, zipfile.BadZipFile) as error:

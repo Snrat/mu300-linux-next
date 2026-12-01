@@ -203,12 +203,13 @@ class IndexFormat(unittest.TestCase):
 
 
 class RepositorySigners(unittest.TestCase):
-    def test_release_key_signs_bundles_and_indexes(self):
+    def test_release_key_signs_bundles_indexes_and_extensions(self):
         text = (BACKEND / 'fusion-signers').read_text(encoding='utf-8')
         entries = SIGNATURE['allowed_signers'](text)
         self.assertTrue(entries)
         for _, options, _ in entries:
-            self.assertEqual(set(options['namespaces'].split(',')), {'mu300-fusion-bundle', 'mu300-fusion-index'})
+            self.assertEqual(set(options['namespaces'].split(',')),
+                             {'mu300-fusion-bundle', 'mu300-fusion-index', 'mu300-fusion-extension'})
         self.assertEqual(INDEX['NAMESPACE'], 'mu300-fusion-index')
         self.assertNotEqual(INDEX['NAMESPACE'], SIGNATURE['NAMESPACE'])
 

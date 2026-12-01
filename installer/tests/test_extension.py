@@ -2,6 +2,8 @@
 import hashlib
 import json
 from pathlib import Path
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -9,6 +11,7 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from backend import extension as ext_mod
+from backend import fusion_signature
 from backend.extension import (ExtensionConflict, ExtensionError, ExtensionFormatError,
                                ExtensionIncompatible, ExtensionIntegrityError)
 
@@ -258,6 +261,74 @@ class Groups(unittest.TestCase):
         a, b = self.load('alpha'), self.load('beta')
         self.assertEqual({k: [e.id for e in v] for k, v in ext_mod.group_choices([a, b]).items()},
                          {'proxy': ['alpha', 'beta']})
+
+
+class Origin(unittest.TestCase):
+    """extension.json.sig: an SSH signature of the manifest's bytes, namespace mu300-fusion-extension."""
+
+    def setUp(self):
+        if not shutil.which('ssh-keygen'):
+            self.skipTest('needs OpenSSH ssh-keygen')
+        self.td = tempfile.TemporaryDirectory()
+        self.dir = Path(self.td.name)
+        self.addCleanup(self.td.cleanup)
+        self.key = self.keygen('key')
+        self.signers = 'fusion-test namespaces="%s" %s\n' % (ext_mod.NAMESPACE, self.public(self.key))
+
+    def keygen(self, name):
+        path = self.dir / name
+        subprocess.run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-C', 'test', '-f', str(path)],
+                       check=True, stdout=subprocess.DEVNULL)
+        return path
+
+    def public(self, key):
+        return ' '.join(Path(str(key) + '.pub').read_text().split()[:2])
+
+    def signed(self, key, namespace=ext_mod.NAMESPACE, change=None, folder='signed'):
+        def sign(members):
+            raw = members['extension.json']
+            target = self.dir / 'extension.json'
+            target.write_bytes(raw)
+            subprocess.run(['ssh-keygen', '-q', '-Y', 'sign', '-f', str(key), '-n', namespace, str(target)],
+                           check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            members[ext_mod.SIGNATURE] = (self.dir / 'extension.json.sig').read_bytes()
+            (self.dir / 'extension.json.sig').unlink()
+            if change:
+                members['extension.json'] = raw.replace(b'test extension', b'changed extension')
+        (self.dir / folder).mkdir()
+        return build(self.dir / folder, mutate=sign)
+
+    def test_signed_unsigned_and_bad(self):
+        verify = fusion_signature.verify
+        ext = ext_mod.load_extension(self.signed(self.key))
+        self.assertTrue(ext.signature.startswith('-----BEGIN SSH SIGNATURE-----'))
+        self.assertEqual(ext_mod.check_origin(ext, self.signers, verify), 'fusion-test')
+        unsigned = ext_mod.load_extension(build(self.dir))
+        self.assertIsNone(unsigned.signature)
+        self.assertIsNone(ext_mod.check_origin(unsigned, self.signers, verify, allow_unsigned=True))
+        with self.assertRaisesRegex(ext_mod.ExtensionOriginError, 'is not signed.*add --allow-unsigned / '):
+            ext_mod.check_origin(unsigned, self.signers, verify)
+        with self.assertRaisesRegex(ext_mod.ExtensionOriginError, 'add --x-flag'):
+            ext_mod.check_origin(unsigned, self.signers, verify, flag='--x-flag')
+        cases = {'another key': dict(key=self.keygen('other'), folder='a'),
+                 'another purpose': dict(key=self.key, namespace='mu300-fusion-index', folder='b'),
+                 'changed manifest': dict(key=self.key, change=True, folder='c')}
+        for label, kwargs in cases.items():
+            with self.subTest(label):
+                bad = ext_mod.load_extension(self.signed(**kwargs))
+                with self.assertRaisesRegex(ext_mod.ExtensionOriginError, 'The extension signature is not valid: '):
+                    ext_mod.check_origin(bad, self.signers, verify, allow_unsigned=True)
+        # the signature is checked against the bytes the package has now
+        path = self.signed(self.key, folder='d')
+        ext = ext_mod.load_extension(path)
+        build(self.dir / 'd', description='replaced after import')
+        with self.assertRaisesRegex(ExtensionIntegrityError, 'changed since it was imported'):
+            ext_mod.check_origin(ext, self.signers, verify)
+
+    def test_signature_member_limits(self):
+        big = build(self.dir, mutate=lambda m: m.__setitem__(ext_mod.SIGNATURE, b'x' * (ext_mod.MAX_SIGNATURE_BYTES + 1)))
+        with self.assertRaisesRegex(ExtensionFormatError, 'Archive member is too large: extension.json.sig'):
+            ext_mod.load_extension(big)
 
 
 if __name__ == '__main__':

@@ -707,6 +707,44 @@ class NativeBoot(Device):
         self.assertEqual((self.root / 'dev/block/by-name/boot_b').read_bytes(), self.installed['boot'])
 
 
+class ExtensionSignature(ShellTest):
+    """The helper's verify-extension, which mu300-ext runs for a signed extension package."""
+
+    def test_signer_of_a_manifest_and_refusals(self):
+        if not shutil.which('ssh-keygen'):
+            self.skipTest('needs OpenSSH ssh-keygen')
+        extension = runpy.run_path(str(TOP / 'installer/backend/extension.py'))
+        helper = runpy.run_path(str(LIB_SOURCE / 'fusion_update.py'))
+        self.assertEqual(helper['EXTENSION_NAMESPACE'], extension['NAMESPACE'])
+        image = self.tmp / 'image'
+        shutil.copytree(LIB_SOURCE, image / 'opt/mu300/lib/fusion-update')
+        (image / 'opt/mu300/bin').mkdir(parents=True)
+        shutil.copyfile(BIN / 'fusion-update', image / 'opt/mu300/bin/fusion-update')
+        STAGE(image, TOP / 'installer/backend')
+        lib = image / 'opt/mu300/lib/fusion-update'
+        self.assertIn('mu300-fusion-extension', (lib / 'fusion-signers').read_text())
+        key = self.tmp / 'key'
+        (lib / 'fusion-signers').write_text('fusion-test namespaces="mu300-fusion-extension" %s\n' % keygen(key))
+        manifest = self.tmp / 'extension.json'
+        manifest.write_bytes(b'{"format": 1, "id": "alpha"}\n')
+
+        def verify(namespace):
+            Path(str(manifest) + '.sig').unlink(missing_ok=True)
+            ssh_sign(key, namespace, manifest)
+            return subprocess.run(['python3', str(lib / 'fusion_update.py'), 'verify-extension', str(manifest),
+                                   str(manifest) + '.sig'], capture_output=True, text=True)
+        good = verify('mu300-fusion-extension')
+        self.assertEqual((good.returncode, json.loads(good.stdout)), (0, {'signer': 'fusion-test'}))
+        wrong = verify('mu300-fusion-index')
+        self.assertEqual(wrong.returncode, 1)
+        self.assertEqual(wrong.stderr.strip(), 'fusion-update: Signature is for another purpose: mu300-fusion-index')
+        self.assertEqual(verify('mu300-fusion-extension').returncode, 0)
+        manifest.write_bytes(b'{"format": 1, "id": "beta"}\n')
+        changed = subprocess.run(['python3', str(lib / 'fusion_update.py'), 'verify-extension', str(manifest),
+                                  str(manifest) + '.sig'], capture_output=True, text=True)
+        self.assertEqual(changed.stderr.strip(), 'fusion-update: Signature does not match the signed file')
+
+
 class Commands(ShellTest):
     def test_status_json_escapes_messages(self):
         for shell in self.each_shell():

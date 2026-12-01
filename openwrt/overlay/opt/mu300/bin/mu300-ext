@@ -1,23 +1,32 @@
 #!/usr/bin/ucode
 // mu300-ext: the extension packages (*.fusion-ext.zip) of this OpenWrt system (docs/EXTENSIONS.zh-CN.md).
-//   mu300-ext install FILE      check FILE, simulate, install it in one apk transaction, write its record
-//   mu300-ext check FILE        the same checks and the simulation only: nothing changes
-//   mu300-ext list [--json]     the installed extensions (their records in /etc/mu300/extensions/)
-//   mu300-ext remove ID         uninstall the packages that extension installed, and its record
-//   mu300-ext install-pending   install every file in /etc/mu300/extensions/pending/ (init.d/mu300-extensions)
+//   mu300-ext install [--allow-unsigned] FILE   check FILE, simulate, install or update it in one apk transaction
+//   mu300-ext check [--allow-unsigned] FILE     the same checks and the simulation only: nothing changes
+//   mu300-ext list [--json]                     the installed extensions (their records in /etc/mu300/extensions/)
+//   mu300-ext remove ID                         uninstall the packages that extension installed, and its record
+//   mu300-ext install-pending                   install every file in /etc/mu300/extensions/pending/
+//                                               (init.d/mu300-extensions; their stager decided on unsigned ones)
 //
 // The checks are those of installer/backend/extension.py: the format, every listed file present with its SHA-256 and
-// size, nothing else in the archive (no extra, duplicate, unsafe or special entries), the OpenWrt version
+// size, nothing else in the archive (no extra, duplicate, unsafe or special entries), the origin, the OpenWrt version
 // (/etc/openwrt_release), the package architecture (/etc/apk/arch), the platform (/etc/mu300/platform u30pro:
 // ums9632; no marker: the MU300 image, ums9620) and the mutually exclusive group against the installed records.
 // The archive's central directory is read here; the files come out of it with the unzip applet of the full
 // busybox every image carries (/opt/mu300/bin/busybox), one member at a time to stdout, so nothing in the
-// archive decides a path on this system. The manifest carries no signature yet: integrity is checked, not origin.
+// archive decides a path on this system.
+// Origin: extension.json.sig, an SSH signature (namespace mu300-fusion-extension) of the manifest's bytes, which list
+// every APK's SHA-256. fusion-update's helper verifies it against the image's allowed release signers
+// (/opt/mu300/lib/fusion-update). An unsigned package needs --allow-unsigned; a bad signature is always refused.
 //
 // apk only ever sees the package's own APKs (no network, no configured repositories): a simulation first, which
-// must install new packages only (never upgrade, downgrade, replace or remove one), then one `apk add` of the
-// manifest's world with those files. A failed or interrupted transaction is rolled back (the state before it is kept
-// in /etc/mu300/extensions/.transaction.json until the record is written). Records: /etc/mu300/extensions/<id>.json.
+// may install new packages and, for a new version of an installed extension, upgrade or downgrade that extension's
+// own packages (never another package, and never remove one), then one `apk add` of the manifest's world with
+// those files. Packages the old version had and the new one does not are removed afterwards. Configuration files
+// stay as they are: the packages' new defaults that apk sets aside (*.apk-new) are deleted.
+// A failed or interrupted transaction is rolled back (the state before it is kept in
+// /etc/mu300/extensions/.transaction.json until the record is written); an update falls back to the previous
+// version from its kept copy. Records: /etc/mu300/extensions/<id>.json; the installed package itself is kept as
+// /etc/mu300/extensions/packages/<id>.fusion-ext.zip (updates and full system updates reinstall from it).
 'use strict';
 
 import * as fs from 'fs';
@@ -25,6 +34,7 @@ import * as fs from 'fs';
 const DIR = '/etc/mu300/extensions';
 const PENDING = DIR + '/pending';
 const FAILED = PENDING + '/failed';
+const KEPT = DIR + '/packages';
 const LAST = DIR + '/last-install.json';
 const TXN = DIR + '/.transaction.json';
 const TXN_FAILED = DIR + '/.transaction-failed.json';
@@ -32,6 +42,7 @@ const CLAIM = '.installing-';
 const LOCK_DIR = '/var/lock';
 const LOCK = LOCK_DIR + '/mu300-ext.lock';
 const BUSYBOX = '/opt/mu300/bin/busybox';
+const HELPER = '/opt/mu300/lib/fusion-update/fusion_update.py';
 const RELEASE = '/etc/openwrt_release';
 const APK_ARCH = '/etc/apk/arch';
 const PLATFORM = '/etc/mu300/platform';
@@ -43,15 +54,20 @@ const APK = ['apk', '--no-interactive', '--no-progress', '--no-network', '--repo
 
 const FORMAT = 1;
 const MANIFEST = 'extension.json';
+const SIGNATURE = 'extension.json.sig';
 const APK_DIR = 'apk/';
 const LICENSE_DIR = 'LICENSES/';
+const SUFFIX = '.fusion-ext.zip';
 const MAX_MANIFEST_BYTES = 1 << 20;
+const MAX_SIGNATURE_BYTES = 64 << 10;
 const MAX_PACKAGES = 512;
 const MAX_APK_BYTES = 512 << 20;
 const MAX_TOTAL_BYTES = 1 << 30;
 const MAX_LICENSE_BYTES = 8 << 20;
 const MAX_MEMBERS = 4096;
 const RESERVED = ['last-install'];
+// apk's actions on a package another version of which is installed
+const CHANGES = ['Upgrading', 'Downgrading', 'Replacing', 'Reinstalling'];
 
 const RE_ID = /^[a-z][a-z0-9_-]{0,31}$/;
 const RE_SHA256 = /^[0-9a-f]{64}$/;
@@ -220,12 +236,16 @@ function target() {
 	return { openwrt: m[1], arch: arch, platform: platform };
 }
 
-function installed_map() {
+function installed_db() {
 	let text = fs.readfile(INSTALLED);
 	if (text == null)
 		fail('system', 'Cannot read the package database ' + INSTALLED, '无法读取软件包数据库 ' + INSTALLED);
+	return text;
+}
+
+function installed_map() {
 	let found = {}, name = null;
-	for (let line in split(text, '\n')) {
+	for (let line in split(installed_db(), '\n')) {
 		if (substr(line, 0, 2) == 'P:')
 			name = substr(line, 2);
 		else if (substr(line, 0, 2) == 'V:' && name != null) {
@@ -236,6 +256,26 @@ function installed_map() {
 			name = null;
 	}
 	return found;
+}
+
+// The files under /etc that the installed packages `names` own (the database's F: directory and R: file lines).
+function etc_files(names) {
+	let wanted = {}, out = [], name = null, dir = null;
+	for (let n in names)
+		wanted[n] = true;
+	for (let line in split(installed_db(), '\n')) {
+		let tag = substr(line, 0, 2), value = substr(line, 2);
+		if (line == '')
+			name = dir = null;
+		else if (tag == 'P:')
+			name = value;
+		else if (tag == 'F:')
+			dir = value;
+		else if (tag == 'R:' && name != null && wanted[name] && dir != null &&
+		         (dir == 'etc' || substr(dir, 0, 4) == 'etc/'))
+			push(out, '/' + dir + '/' + value);
+	}
+	return out;
 }
 
 function world_entries(text) {
@@ -512,7 +552,7 @@ function parse_manifest(m, manifest_sha256) {
 	};
 }
 
-// Check `archive` completely; its manifest and APKs end up in `work` (apk/<name>.apk), every one verified.
+// Check `archive` completely; its manifest, signature and APKs end up in `work` (apk/<name>.apk), every one verified.
 function load(archive, work) {
 	let zip = zip_members(archive);
 	let info = zip.files[MANIFEST];
@@ -543,6 +583,11 @@ function load(archive, work) {
 	for (let name in zip.order) {
 		if (name == MANIFEST || listed[name])
 			continue;
+		if (name == SIGNATURE) {
+			if (zip.files[name].usize > MAX_SIGNATURE_BYTES)
+				fail('format', 'Archive member is too large: ' + name, '压缩包内的文件过大: ' + name);
+			continue;
+		}
 		if (starts(name, LICENSE_DIR)) {
 			if (zip.files[name].usize > MAX_LICENSE_BYTES)
 				fail('format', 'License file is too large: ' + name, '许可证文件过大: ' + name);
@@ -569,7 +614,43 @@ function load(archive, work) {
 	for (let p in ext.packages)
 		if (sums[p.path] != p.sha256)
 			fail('integrity', 'SHA-256 of ' + p.file + ' differs from the manifest', p.file + ' 的 SHA-256 与清单不一致');
+	ext.signature = null;
+	if (zip.files[SIGNATURE]) {
+		ext.signature = work + '/' + SIGNATURE;
+		if (unpack(archive, SIGNATURE, ext.signature) != zip.files[SIGNATURE].usize)
+			fail('format', 'Cannot unpack ' + SIGNATURE + ' from the package', '无法从扩展包解出 ' + SIGNATURE);
+	}
 	return ext;
+}
+
+// The principal that signed the manifest (fusion-update's helper and the image's allowed signers), or null for an
+// unsigned package the caller allowed.
+function origin(ext, work, allow_unsigned) {
+	if (ext.signature == null) {
+		if (!allow_unsigned)
+			fail('origin', 'This extension package is not signed, so its origin cannot be verified; only for a ' +
+					'package you built yourself, add --allow-unsigned',
+				'此扩展包没有签名，无法验证来源；只有自己构建的包才可加 --allow-unsigned');
+		print('  Not signed: integrity was checked, the origin was not / 未签名：只校验了完整性，未校验来源\n');
+		return null;
+	}
+	if (!fs.stat(HELPER))
+		fail('system', 'Cannot check the signature: ' + HELPER + ' is missing', '无法校验签名: 缺少 ' + HELPER);
+	let r = capture(['python3', HELPER, 'verify-extension', work + '/' + MANIFEST, ext.signature]);
+	let result = null;
+	if (r.rc == 0)
+		try {
+			result = json(trim(r.out));
+		}
+		catch (e) {
+			result = null;
+		}
+	if (type(result) != 'object' || type(result.signer) != 'string') {
+		let reason = replace(tail(r.out, 1), /^fusion-update: /, '');
+		fail('origin', 'The extension signature is not valid: ' + reason, '扩展包签名无效: ' + reason);
+	}
+	print('  Signed by / 签名者: ' + result.signer + '\n');
+	return result.signer;
 }
 
 function check_compatibility(ext, t) {
@@ -585,10 +666,14 @@ function check_compatibility(ext, t) {
 			sprintf('%s 只支持 %s, 不支持当前平台 (%s)', label, join(', ', ext.platforms), t.platform));
 }
 
-// ---------------------------------------------------------------- records
+// ---------------------------------------------------------------- records and kept packages
 
 function record_path(id) {
 	return DIR + '/' + id + '.json';
+}
+
+function kept_path(id) {
+	return KEPT + '/' + id + SUFFIX;
 }
 
 // The installed records by id. strict: an unreadable record stops (the group check cannot be trusted without it).
@@ -611,24 +696,49 @@ function records(strict) {
 	return found;
 }
 
+// Copy a checked package to `to` (a .part next to its kept place); nothing of the system is changed yet.
+function stage_copy(path, to) {
+	mkdirp(KEPT);
+	fs.unlink(to);
+	let rc = system(['cp', path, to]);
+	if (rc != 0 || fs.stat(to)?.size != fs.stat(path)?.size) {
+		fs.unlink(to);
+		fail('system', 'Cannot keep a copy of the package in ' + KEPT + ' (no space?)',
+			'无法在 ' + KEPT + ' 保留扩展包副本（空间不足？）');
+	}
+	sync();
+}
+
+function keep(id) {
+	let part = kept_path(id) + '.part';
+	if (fs.lstat(part) && !fs.rename(part, kept_path(id)))
+		warn_line('mu300-ext: cannot keep ' + kept_path(id) + ': ' + fs.error());
+	sync();
+}
+
 // ---------------------------------------------------------------- apk
 
 function apk_rows(out) {
 	let rows = [];
 	for (let line in split(out, '\n')) {
 		let m = match(trim(line), RE_APK_ACTION);
-		if (m)
-			push(rows, { action: m[1], name: m[2], version: m[3] });
+		if (!m)
+			continue;
+		// "Upgrading name (old -> new)": the version apk goes to, and the one it leaves
+		let versions = split(m[3], ' -> ');
+		push(rows, { action: m[1], name: m[2], version: versions[length(versions) - 1],
+			from: length(versions) == 2 ? versions[0] : null, text: m[3] });
 	}
 	return rows;
 }
 
 function describe(rows) {
-	return join(', ', map(rows, r => r.action + ' ' + r.name + ' (' + r.version + ')'));
+	return join(', ', map(rows, r => r.action + ' ' + r.name + ' (' + r.text + ')'));
 }
 
-// The packages a simulated `apk add` of the world with these files installs; anything else refuses.
-function simulate(ext, files) {
+// The packages a simulated `apk add` of the world with these files installs or changes; anything else refuses. Only
+// a new version of an installed extension (`old`, its record) may change packages, and only those of that record.
+function simulate(ext, files, old) {
 	let r = capture(cat(cat(APK, ['--allow-untrusted', '--simulate', 'add']), cat(ext.world, files)));
 	if (r.rc != 0) {
 		warn_line(tail(r.out, 12));
@@ -636,7 +746,8 @@ function simulate(ext, files) {
 			ext.name + ' 仅凭包内的软件包无法安装（见上方 apk 输出）');
 	}
 	let rows = apk_rows(r.out);
-	let changes = filter(rows, x => x.action != 'Installing');
+	let changes = filter(rows, x => x.action != 'Installing' &&
+		!(old && index(CHANGES, x.action) >= 0 && index(old.packages, x.name) >= 0));
 	if (length(changes))
 		fail('conflict', ext.name + ' would change packages already on this system: ' + describe(changes),
 			ext.name + ' 会改动系统中已有的软件包: ' + describe(changes));
@@ -649,7 +760,7 @@ function simulate(ext, files) {
 		if (!path)
 			fail('apk', 'apk chose ' + x.name + ' ' + x.version + ', which is not in the package',
 				'apk 选择了扩展包里没有的 ' + x.name + ' ' + x.version);
-		push(plan, { name: x.name, version: x.version, path: path });
+		push(plan, { name: x.name, version: x.version, from: x.action == 'Installing' ? null : x.from, path: path });
 	}
 	return plan;
 }
@@ -659,13 +770,60 @@ function same_plan(a, b) {
 	return join(' ', sort(map(a, key))) == join(' ', sort(map(b, key)));
 }
 
-// Undo an `apk add` whose state before is `txn`: remove what it added to the world or installed. Returns what is
-// still different afterwards ([] when the system is as it was).
+// Reinstall `names` at the versions the transaction found from the kept copy of the extension's previous version.
+// Returns null, or why it could not.
+function restore_previous(txn, names) {
+	let prev = txn.previous, kept = kept_path(txn.id), saved = failure;
+	if (type(prev) != 'object' || !fs.stat(kept))
+		return 'no kept copy of the previous version';
+	try {
+		let work = fs.mkdtemp('/tmp/mu300-ext-XXXXXX');
+		if (!work)
+			return 'cannot create a work directory: ' + fs.error();
+		push(temps, work);
+		let old = load(kept, work);
+		if (old.manifest_sha256 != prev.manifest_sha256)
+			return 'the kept copy is not the previous version';
+		let by_file = {}, files = [];
+		for (let p in old.packages)
+			by_file[substr(p.file, length(APK_DIR))] = p.path;
+		for (let n in names) {
+			let path = by_file[n + '-' + txn.installed[n] + '.apk'];
+			if (!path)
+				return 'the kept copy has no ' + n + ' ' + txn.installed[n];
+			push(files, path);
+		}
+		print('Restoring the previous version / 恢复之前的版本: ' +
+			join(' ', map(names, n => n + ' ' + txn.installed[n])) + '\n');
+		let rc = run(cat(cat(APK, ['--allow-untrusted', 'add']), files));
+		return rc == 0 ? null : 'apk exit ' + rc;
+	}
+	catch (e) {
+		let message = failure ? failure.message : e.message;
+		failure = saved;
+		return message;
+	}
+}
+
+// Undo an `apk add` whose state before is `txn`: put back what it changed (an update: from the kept copy of the
+// previous version), then remove what it added to the world or installed. Returns what is still different
+// afterwards ([] when the system is as it was).
 function rollback(txn) {
-	let before = txn.installed ?? {}, world_before = {};
+	let before = txn.installed ?? {}, world_before = {}, stuck = {};
 	for (let e in world_entries(txn.world))
 		world_before[e] = true;
-	let now = installed_map(), in_world = {}, dels = {};
+	let now = installed_map();
+	let changed = filter(sort(keys(before)), n => now[n] != before[n]);
+	if (length(changed)) {
+		let problem = restore_previous(txn, changed);
+		now = installed_map();
+		let left = filter(changed, n => now[n] != before[n]);
+		if (length(left))
+			warn_line('mu300-ext: cannot restore ' + join(' ', left) + ': ' + (problem ?? 'apk left them changed'));
+		for (let n in left)
+			stuck[n] = true;
+	}
+	let in_world = {}, dels = {};
 	for (let e in world_entries(fs.readfile(WORLD))) {
 		in_world[entry_name(e)] = true;
 		if (!world_before[e])
@@ -674,7 +832,8 @@ function rollback(txn) {
 	for (let n in keys(now))
 		if (before[n] == null)
 			dels[n] = true;
-	let names = filter(sort(keys(dels)), n => now[n] != null || in_world[n]);
+	// a package that was installed before stays, even at another version: removing it would only make it worse
+	let names = filter(sort(keys(dels)), n => !stuck[n] && (now[n] != null || in_world[n]));
 	if (length(names)) {
 		print('Rolling back / 正在回滚: ' + join(' ', names) + '\n');
 		run(cat(cat(APK, ['del']), names));
@@ -694,6 +853,7 @@ function rollback(txn) {
 
 function rollback_or_report(txn) {
 	let left = rollback(txn);
+	fs.unlink(kept_path(txn.id) + '.part');
 	if (length(left)) {
 		fs.rename(TXN, TXN_FAILED);
 		log('rollback of ' + txn.id + ' incomplete: ' + join(', ', left));
@@ -705,19 +865,22 @@ function rollback_or_report(txn) {
 	return null;
 }
 
-// An installation interrupted before its record was written (power loss, a killed process): roll it back.
+// An installation interrupted before its record was written (power loss, a killed process): roll it back. One
+// interrupted after it: only its kept copy is put in place.
 function recover() {
 	let txn = read_json(TXN);
 	if (txn == null)
 		return;
-	if (txn.unreadable || type(txn.installed) != 'object' || type(txn.world) != 'string') {
+	if (txn.unreadable || type(txn.installed) != 'object' || type(txn.world) != 'string' || !full(txn.id, RE_ID)) {
 		fs.rename(TXN, TXN_FAILED);
 		warn('mu300-ext: unreadable ' + TXN + ', kept as ' + TXN_FAILED + ' / 无法读取，已另存\n');
 		return;
 	}
 	let rec = read_json(record_path(txn.id));
 	if (type(rec) == 'object' && rec.manifest_sha256 == txn.manifest_sha256) {
+		keep(txn.id);
 		fs.unlink(TXN);
+		sync();
 		return;
 	}
 	print('An interrupted installation of ' + txn.id + ' is rolled back / 回滚中断的安装: ' + txn.id + '\n');
@@ -727,10 +890,56 @@ function recover() {
 		warn_line('mu300-ext: ' + problem);
 }
 
+// After an update: remove the packages of the old version the new one no longer has. Returns those still installed.
+function remove_obsolete(label, names) {
+	let sim = capture(cat(cat(APK, ['--simulate', 'del']), names));
+	let bad = filter(apk_rows(sim.out), x => !((x.action == 'Purging' || x.action == 'Removing') &&
+		index(names, x.name) >= 0));
+	if (sim.rc != 0 || length(bad)) {
+		warn_line('mu300-ext: ' + (sim.rc != 0 ? tail(sim.out, 6) : 'removing them would also change: ' + describe(bad)));
+		print('Packages the old version of ' + label + ' had, kept / 旧版本的软件包，保留: ' + join(' ', names) + '\n');
+		return names;
+	}
+	print('Removing what the new version no longer has / 卸载新版本不再包含的软件包: ' + join(' ', names) + '\n');
+	let rc = run(cat(cat(APK, ['del']), names));
+	let now = installed_map();
+	let staying = filter(names, n => now[n] != null);
+	if (rc != 0)
+		warn_line(sprintf('mu300-ext: apk could not remove %s (exit %d) / apk 未能卸载 (退出码 %d)', join(' ', names), rc, rc));
+	else if (length(staying))
+		print('Still needed by other packages, kept / 其他软件包仍需要，保留: ' + join(' ', staying) + '\n');
+	return staying;
+}
+
+// apk keeps a configuration file that differs from the package's (edited, or restored from the previous system) and
+// sets the new default aside as <file>.apk-new: the configuration stays, the new defaults of these packages go.
+function apk_new_files() {
+	let found = {};
+	for (let line in split(capture(['find', '/etc', '-name', '*.apk-new']).out, '\n'))
+		if (starts(line, '/etc/'))
+			found[line] = true;
+	return found;
+}
+
+function clean_apk_new(names, before) {
+	let kept = [];
+	for (let path in etc_files(names)) {
+		let extra = path + '.apk-new';
+		if (!before[extra] && fs.lstat(extra)?.type == 'file' && fs.unlink(extra))
+			push(kept, path);
+	}
+	if (length(kept)) {
+		print('Configuration kept as it was, new defaults discarded / 保留现有配置，未采用新的默认配置: ' +
+			join(' ', kept) + '\n');
+		log('kept configuration ' + join(' ', kept));
+	}
+}
+
 // ---------------------------------------------------------------- commands
 
-// Install (or with dry: only check) one package. Returns { status: installed|present|checked, ext }.
-function install_one(archive, label, dry) {
+// Install, update (or with opts.dry: only check) one package.
+// Returns { status: installed|updated|present|checked, ext }.
+function install_one(archive, label, opts) {
 	let path = fs.realpath(archive);
 	if (!path)
 		fail('format', 'Not a readable extension package (' + fs.error() + ')', '不是可读取的扩展包 (' + fs.error() + ')');
@@ -740,21 +949,26 @@ function install_one(archive, label, dry) {
 		fail('system', 'Cannot create a work directory: ' + fs.error(), '无法创建工作目录: ' + fs.error());
 	push(temps, work);
 	let ext = load(path, work);
-	check_compatibility(ext, target());
 	print(sprintf('  %s %s: %d packages, %s / %d 个软件包\n', ext.name, ext.version, length(ext.packages),
 		mib(ext.total), length(ext.packages)));
-	print('  Not signed: integrity was checked, the origin was not / 未签名：只校验了完整性，未校验来源\n');
+	ext.signer = origin(ext, work, opts.allow_unsigned);
+	check_compatibility(ext, target());
 	if (index(RESERVED, ext.id) >= 0)
 		fail('format', 'The extension id "' + ext.id + '" is reserved', '扩展 id "' + ext.id + '" 是保留名称');
-	let recs = records(true), now = installed_map(), previous = [];
+	let recs = records(true), now = installed_map(), previous = [], old = null;
 	for (let id in sort(keys(recs))) {
 		let r = recs[id];
 		if (id == ext.id) {
-			if (r.manifest_sha256 != ext.manifest_sha256)
-				fail('conflict', sprintf('Another version of %s (%s) is installed; remove it first: mu300-ext remove %s',
-						ext.name, r.version, id),
-					sprintf('已安装 %s 的另一个版本 (%s)，请先卸载: mu300-ext remove %s', ext.name, r.version, id));
+			if (r.manifest_sha256 != ext.manifest_sha256) {
+				old = r;
+				continue;
+			}
 			if (length(filter(r.packages, n => now[n] == null)) == 0) {
+				if (!opts.dry && !fs.stat(kept_path(ext.id))) {
+					// installed before packages were kept (fusion-1.0.0): keep this one now
+					stage_copy(path, kept_path(ext.id) + '.part');
+					keep(ext.id);
+				}
 				print('Already installed / 已安装: ' + ext.name + ' ' + ext.version + '\n');
 				return { status: 'present', ext: ext };
 			}
@@ -767,20 +981,46 @@ function install_one(archive, label, dry) {
 				sprintf('%s 与已安装的 %s 同属互斥组 "%s"，请先卸载: mu300-ext remove %s', ext.name, r.name ?? id, ext.group, id));
 	}
 	let all = map(ext.packages, p => p.path);
-	let plan = simulate(ext, all);
+	let plan = simulate(ext, all, old);
 	let files = map(plan, p => p.path);
-	if (length(files) != length(all) && length(files) && !same_plan(simulate(ext, files), plan))
+	if (length(files) != length(all) && length(files) && !same_plan(simulate(ext, files, old), plan))
 		fail('apk', 'The apk resolution of ' + ext.name + ' is not stable', ext.name + ' 的 apk 依赖解析结果不一致');
-	print(sprintf('  apk: %d new packages, no change to installed ones / %d 个新软件包，不改动已有软件包\n',
-		length(plan), length(plan)));
-	if (dry)
+	let added = filter(plan, p => p.from == null), changing = filter(plan, p => p.from != null);
+	// an update: what the new version keeps of the old one's packages unchanged, and what it no longer has
+	let owned = [], obsolete = [];
+	if (old) {
+		let shipped = {}, planned = {}, image = image_packages();
+		for (let p in ext.packages)
+			shipped[substr(p.file, length(APK_DIR))] = true;
+		for (let p in plan)
+			planned[p.name] = true;
+		owned = filter(old.packages, n => !planned[n] && now[n] != null && shipped[n + '-' + now[n] + '.apk']);
+		obsolete = filter(old.packages, n => !planned[n] && now[n] != null && index(owned, n) < 0 && !image[n]);
+		print(sprintf('Update / 更新: %s %s -> %s\n', ext.name, old.version, ext.version));
+		print(sprintf('  apk: %d new packages, %d updated, %d no longer needed / %d 个新软件包，更新 %d 个，不再需要 %d 个\n',
+			length(added), length(changing), length(obsolete), length(added), length(changing), length(obsolete)));
+		if (length(changing) && !fs.stat(kept_path(ext.id)))
+			fail('conflict', sprintf('%s %s has no kept package to go back to if the update fails, so it is not updated ' +
+					'in place; install the same version again once to keep it, or remove it first: mu300-ext remove %s',
+					old.name ?? ext.id, old.version, ext.id),
+				sprintf('%s %s 没有保留的安装包，更新失败时无法退回，因此不原地更新；请先用同一版本再安装一次以保留安装包，' +
+					'或先卸载: mu300-ext remove %s', old.name ?? ext.id, old.version, ext.id));
+	}
+	else
+		print(sprintf('  apk: %d new packages, no change to installed ones / %d 个新软件包，不改动已有软件包\n',
+			length(plan), length(plan)));
+	if (opts.dry)
 		return { status: 'checked', ext: ext };
 	mkdirp(DIR);
-	let before = installed_map(), world = fs.readfile(WORLD) ?? '';
+	let part = kept_path(ext.id) + '.part';
+	stage_copy(path, part);
+	let before = installed_map(), world = fs.readfile(WORLD) ?? '', settings = apk_new_files();
 	write_json(TXN, { format: 1, id: ext.id, manifest_sha256: ext.manifest_sha256, file: path, world: world,
-		installed: before, time: time() });
+		installed: before, time: time(),
+		previous: old ? { manifest_sha256: old.manifest_sha256, version: old.version } : null });
 	sync();
-	print(sprintf('Installing / 正在安装: %s %s (%d packages / %d 个软件包)\n', ext.name, ext.version, length(plan), length(plan)));
+	print(sprintf('%s / %s: %s %s (%d packages / %d 个软件包)\n', old ? 'Updating' : 'Installing', old ? '正在更新' : '正在安装',
+		ext.name, ext.version, length(plan), length(plan)));
 	let rc = length(plan) ? run(cat(cat(APK, ['--allow-untrusted', 'add']), cat(ext.world, files))) : 0;
 	let after = installed_map(), wrong = [];
 	let planned = {};
@@ -790,37 +1030,47 @@ function install_one(archive, label, dry) {
 			push(wrong, p.name + ' ' + p.version + ' missing');
 	}
 	for (let n in keys(after))
-		if (before[n] == null ? planned[n] == null : after[n] != before[n])
+		if (planned[n] == null && after[n] != before[n])
 			push(wrong, n + ' ' + after[n]);
 	for (let n in keys(before))
 		if (after[n] == null)
 			push(wrong, n + ' removed');
 	if (rc != 0 || length(wrong)) {
-		let txn = read_json(TXN);
-		let problem = rollback_or_report(txn);
+		let problem = rollback_or_report(read_json(TXN));
+		let back = old ? 'the previous version ' + old.version + ' is installed again' : 'nothing of it was left installed';
 		fail('apk', sprintf('apk could not install %s (exit %d%s); %s', ext.name, rc,
-				length(wrong) ? ': ' + join(', ', wrong) : '', problem ? problem : 'nothing of it was left installed'),
-			sprintf('apk 未能安装 %s (退出码 %d)；%s', ext.name, rc, problem ? '回滚未完成' : '已整体回滚，未留下任何部分'));
+				length(wrong) ? ': ' + join(', ', wrong) : '', problem ? problem : back),
+			sprintf('apk 未能安装 %s (退出码 %d)；%s', ext.name, rc,
+				problem ? '回滚未完成' : old ? '已恢复之前的版本 ' + old.version : '已整体回滚，未留下任何部分'));
 	}
+	let stayed = length(obsolete) ? remove_obsolete(ext.name, obsolete) : [];
+	clean_apk_new(map(plan, p => p.name), settings);
 	write_json(record_path(ext.id), {
 		format: 1, id: ext.id, name: ext.name, version: ext.version, group: ext.group,
-		manifest_sha256: ext.manifest_sha256, packages: sort(uniq(cat(previous, map(plan, p => p.name)))),
+		manifest_sha256: ext.manifest_sha256, signer: ext.signer,
+		packages: sort(uniq(cat(cat(previous, owned), cat(map(plan, p => p.name), stayed)))),
 		world: ext.world, time: time()
 	});
 	sync();
+	keep(ext.id);
 	fs.unlink(TXN);
 	sync();
+	if (old) {
+		log('updated ' + ext.id + ' ' + old.version + ' -> ' + ext.version + ' (' + length(plan) + ' packages)');
+		print('Updated / 已更新: ' + ext.name + ' ' + old.version + ' -> ' + ext.version + '\n');
+		return { status: 'updated', ext: ext };
+	}
 	log('installed ' + ext.id + ' ' + ext.version + ' (' + length(plan) + ' packages)');
 	print('Installed / 已安装: ' + ext.name + ' ' + ext.version + '\n');
 	return { status: 'installed', ext: ext };
 }
 
-function cmd_install(archive, dry) {
+function cmd_install(archive, dry, allow_unsigned) {
 	if (!dry) {
 		lock();
 		recover();
 	}
-	install_one(archive, archive, dry);
+	install_one(archive, archive, { dry: dry, allow_unsigned: allow_unsigned });
 	return 0;
 }
 
@@ -829,6 +1079,7 @@ function cmd_list(as_json) {
 	for (let id in sort(keys(recs))) {
 		let r = recs[id];
 		r.present = length(filter(r.packages, n => now[n] != null));
+		r.kept = fs.stat(kept_path(id))?.type == 'file';
 		push(rows, r);
 	}
 	if (as_json) {
@@ -881,6 +1132,8 @@ function cmd_remove(id) {
 			print('Still needed by other packages, kept / 其他软件包仍需要，保留: ' + join(' ', staying) + '\n');
 	}
 	fs.unlink(record_path(id));
+	fs.unlink(kept_path(id));
+	fs.unlink(kept_path(id) + '.part');
 	sync();
 	log('removed ' + id + ' ' + r.version);
 	print('Removed / 已卸载: ' + label + ' ' + r.version + '\n');
@@ -904,6 +1157,8 @@ function set_aside(path, name) {
 	return to;
 }
 
+// The files in pending/ were placed by the desktop installer or fusion-update after their own checks, which decided
+// on unsigned packages; a signature they carry is verified here again.
 function cmd_pending() {
 	lock();
 	recover();
@@ -916,6 +1171,7 @@ function cmd_pending() {
 			row.id = ext.id;
 			row.name = ext.name;
 			row.version = ext.version;
+			row.signer = ext.signer;
 		}
 		if (message)
 			row.message = message;
@@ -947,7 +1203,7 @@ function cmd_pending() {
 			continue;
 		}
 		try {
-			let r = install_one(claim, n, false);
+			let r = install_one(claim, n, { dry: false, allow_unsigned: true });
 			fs.unlink(claim);
 			note(n, r.status, r.ext, null);
 		}
@@ -973,22 +1229,28 @@ function cmd_pending() {
 
 function usage() {
 	warn('usage / 用法:\n' +
-		'  mu300-ext install FILE.fusion-ext.zip\n' +
-		'  mu300-ext check FILE.fusion-ext.zip\n' +
+		'  mu300-ext install [--allow-unsigned] FILE.fusion-ext.zip\n' +
+		'  mu300-ext check [--allow-unsigned] FILE.fusion-ext.zip\n' +
 		'  mu300-ext list [--json]\n' +
 		'  mu300-ext remove ID\n' +
 		'  mu300-ext install-pending\n');
 }
 
-let cmd = ARGV[0], n = length(ARGV), rc = 2;
+let cmd = ARGV[0], args = slice(ARGV, 1), rc = 2;
 try {
-	if ((cmd == 'install' || cmd == 'check') && n == 2)
-		rc = cmd_install(ARGV[1], cmd == 'check');
-	else if (cmd == 'list' && (n == 1 || (n == 2 && ARGV[1] == '--json')))
-		rc = cmd_list(n == 2);
-	else if (cmd == 'remove' && n == 2)
-		rc = cmd_remove(ARGV[1]);
-	else if (cmd == 'install-pending' && n == 1)
+	if (cmd == 'install' || cmd == 'check') {
+		let allow = index(args, '--allow-unsigned') >= 0;
+		args = filter(args, a => a != '--allow-unsigned');
+		if (length(args) == 1 && substr(args[0], 0, 2) != '--')
+			rc = cmd_install(args[0], cmd == 'check', allow);
+		else
+			usage();
+	}
+	else if (cmd == 'list' && (length(args) == 0 || (length(args) == 1 && args[0] == '--json')))
+		rc = cmd_list(length(args) == 1);
+	else if (cmd == 'remove' && length(args) == 1)
+		rc = cmd_remove(args[0]);
+	else if (cmd == 'install-pending' && length(args) == 0)
 		rc = cmd_pending();
 	else
 		usage();
