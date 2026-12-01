@@ -1,13 +1,16 @@
 """Read-only preservation eligibility and offline filesystem growth primitives."""
+import io
 import json
 import hashlib
 import re
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 import stat
 import struct
 import tarfile
 
-from .state import RecoveryRequired, sha
+from .boot_payload import boot_member
+from .package import PackageFileError, package_bytes, package_manifest
+from .state import RecoveryRequired
 
 
 class PreservationUnavailable(RecoveryRequired):
@@ -108,27 +111,98 @@ def preservation_eligible(device, volume, action):
         eligible(device,volume)
 
 
-def base_boot(adapter):
-    path = adapter.root/'files/boot.img' if adapter.kind == 'e5' else adapter.legacy.payload_file(adapter.root,'boot-linux.img')
-    return path.read_bytes()
+def generic_package(adapter):
+    """A Fusion format 3 package: boot components, not a prebuilt Linux boot."""
+    return bool((getattr(adapter, 'package', None) or {}).get('boot_payload'))
+
+
+def stock_template(template):
+    """The device's own stock Android boot, held to installation's checks."""
+    if (len(template) != 64 << 20 or template[:8] != b'ANDROID!' or
+            struct.unpack_from('<I', template, 40)[0] != 4 or template[44:55] == b'loglevel=5\0'):
+        raise ValueError('Active Android slot has no verified stock boot template / 当前 Android 槽位没有可用的原厂启动镜像模板')
+    return template
+
+
+def read_stock_boot(adapter, slot):
+    """Read the running Android slot's boot, as installation reads its template."""
+    if slot not in ('a', 'b'):
+        raise ValueError('Invalid Android slot')
+    part = '/dev/block/by-name/boot_'+slot
+    if adapter.adb.shell('blockdev --getsize64 '+part, root=True).strip() != str(64 << 20):
+        raise ValueError('Unsupported size of the stock Android boot / 原厂 Android 启动分区大小不受支持')
+    # Above the transport's 16 MiB metadata limit: state the checked size.
+    return stock_template(adapter.adb.read('cat '+part, expected_size=64 << 20))
+
+
+def package_codec(package):
+    """The package's own boot codec (desktop/boot-runtime.py), run from verified bytes."""
+    source = package_bytes(package, 'desktop/boot-runtime.py')
+    scope = {'__name__': 'fusion_boot_runtime', '__file__': str(Path(package['path'])/'desktop/boot-runtime.py')}
+    exec(compile(source, scope['__file__'], 'exec'), scope)
+    return scope
+
+
+def base_boot(adapter, template=None):
+    """The Linux boot that a one-shot maintenance image extends.
+
+    E5 and format 1/2 MU300 packages ship it. A Fusion format 3 package ships
+    device-independent components instead; as installation does, they are
+    bound to this device's own stock Android boot (header and AVB extent).
+    A missing or changed package file raises PackageFileError.
+    """
+    package = getattr(adapter, 'package', None) or {}
+    if adapter.kind == 'e5':
+        return package_bytes(package, 'files/boot.img')
+    manifest = package_manifest(package)
+    generic = manifest.get('format') == 3
+    try:
+        member = boot_member(manifest)
+    except ValueError as error:
+        raise PackageFileError('Invalid package boot payload descriptor / 安装包启动载荷描述无效') from error
+    if generic != generic_package(adapter) or generic and manifest.get('boot_payload') != package['boot_payload']:
+        raise PackageFileError('Package boot payload changed after verification / 安装包启动载荷在校验后已变化')
+    data = package_bytes(package, member)
+    if not generic:
+        return data
+    if template is None:
+        raise ValueError('Generic boot requires this device\'s stock Android boot / 通用启动载荷需要本机原厂启动镜像')
+    codec = package_codec(package)
+    try:
+        codec['generic_parts'](data)
+    except ValueError as error:
+        raise PackageFileError('Invalid package boot components / 安装包启动组件无效: '+member) from error
+    return codec['generic_image'](stock_template(template), data)
 
 
 def growth_tools(adapter, filesystem):
-    """Copy verified package maintenance binaries into a private ramdisk namespace."""
+    """Copy verified package maintenance binaries into a private ramdisk namespace.
+
+    Missing, unsafe or changed package files raise PackageFileError. A
+    ValueError means only that this package cannot grow this filesystem.
+    """
     from .uninstall_boot import archives, entries
     files = {}
     if adapter.kind == 'mu300':
         folder = adapter.root/'desktop/files/boot/repair'
-        manifest = json.loads((folder/'manifest.json').read_text())['sha256']
-        for name, expected in manifest.items():
+        try:
+            manifest = json.loads((folder/'manifest.json').read_text())['sha256']
+            rows = list(manifest.items())
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+            raise PackageFileError('Maintenance tool list is missing or invalid / 维护工具清单缺失或无效') from error
+        for name, expected in rows:
             if PurePosixPath(name).is_absolute() or '..' in PurePosixPath(name).parts:
-                raise ValueError('Unsafe maintenance tool path')
+                raise PackageFileError('Unsafe maintenance tool path / 维护工具路径不安全: '+name)
             source = (folder/name).resolve()
-            if not source.is_relative_to(folder.resolve()) or source.stat().st_size > 16 << 20:
-                raise ValueError('Unsafe maintenance tool file')
-            if sha(source) != expected:
-                raise ValueError('Maintenance checksum differs: '+name)
-            files[name] = source.read_bytes()
+            try:
+                if not source.is_relative_to(folder.resolve()) or source.stat().st_size > 16 << 20:
+                    raise PackageFileError('Unsafe maintenance tool file / 维护工具文件不安全: '+name)
+                content = source.read_bytes()
+            except OSError as error:
+                raise PackageFileError('Missing maintenance tool / 维护工具缺失: '+name) from error
+            if hashlib.sha256(content).hexdigest() != expected:
+                raise PackageFileError('Maintenance checksum differs / 维护工具校验不符: '+name)
+            files[name] = content
     else:
         base = base_boot(adapter)
         kernel, size = struct.unpack_from('<II',base,8)
@@ -138,15 +212,19 @@ def growth_tools(adapter, filesystem):
                 if name.startswith('repair/') and stat.S_IFMT(mode) == stat.S_IFREG and name != 'repair/manifest.json':
                     files[name[7:]] = content
         if filesystem == 'ext4':
-            with tarfile.open(adapter.root/'files/ext4-tools.tar') as archive:
-                for member in archive:
-                    name = member.name.removeprefix('./')
-                    if not member.isfile():
-                        continue
-                    if PurePosixPath(name).is_absolute() or '..' in PurePosixPath(name).parts or member.size > 16 << 20:
-                        raise ValueError('Unsafe ext4 maintenance archive')
-                    if name.startswith(('lib/','usr/lib/','usr/sbin/')):
-                        files[name] = archive.extractfile(member).read()
+            data = package_bytes(getattr(adapter, 'package', None), 'files/ext4-tools.tar')
+            try:
+                with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+                    for member in archive:
+                        name = member.name.removeprefix('./')
+                        if not member.isfile():
+                            continue
+                        if PurePosixPath(name).is_absolute() or '..' in PurePosixPath(name).parts or member.size > 16 << 20:
+                            raise PackageFileError('Unsafe ext4 maintenance archive / ext4 维护工具包不安全')
+                        if name.startswith(('lib/','usr/lib/','usr/sbin/')):
+                            files[name] = archive.extractfile(member).read()
+            except tarfile.TarError as error:
+                raise PackageFileError('Invalid ext4 maintenance archive / ext4 维护工具包无效') from error
     required = ('sbin/fsck.f2fs','sbin/resize.f2fs') if filesystem == 'f2fs' else ('usr/sbin/e2fsck','usr/sbin/resize2fs')
     if any(name not in files for name in (*required,'lib/ld-musl-aarch64.so.1')):
         raise ValueError('Package lacks compatible filesystem tools / 安装包缺少兼容的文件系统检查与扩容工具')

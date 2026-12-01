@@ -31,7 +31,11 @@ def capability(adb):
 def identity_helper(record, adapter):
     if adapter.kind == 'e5' and storage.disk_node(record['device']['storage']['NODE']).startswith('sd'):
         path = adapter.root/'files/e5-ufs-id'
-        data = path.read_bytes()
+        try:
+            data = path.read_bytes()
+        except OSError as error:
+            from .package import PackageFileError
+            raise PackageFileError('Missing package file / 安装包文件缺失: files/e5-ufs-id') from error
         if len(data)<20 or data[:6]!=b'\x7fELF\x02\x01' or struct.unpack_from('<H',data,18)[0]!=183:
             raise ValueError('Package lacks the Android UFS identity executable / 安装包缺少 Android UFS 身份校验程序')
         return data

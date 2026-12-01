@@ -90,6 +90,19 @@ class BinaryIO(unittest.TestCase):
         with patch.object(adb,'shell',side_effect=self.shell),patch('backend.transport.subprocess.run',side_effect=run):
             self.assertEqual(adb.read('cat /sys/firmware/fdt'),self.data)
 
+    def test_shared_read_of_a_64_mib_boot_must_state_its_size(self):
+        # Removal reads the stock boot that format 3 components are bound to.
+        self.data=bytes(range(256))*(64*4096);self.free=1 << 20
+        adb=Adb.__new__(Adb);adb.exe='fixture-adb';adb.serial='chosen';adb.su='su';adb.context=None
+        def run(argv,**kwargs):
+            self.pull(*argv[3:])
+            return subprocess.CompletedProcess(argv,0,b'1 file pulled',b'')
+        with patch.object(adb,'shell',side_effect=self.shell),patch('backend.transport.subprocess.run',side_effect=run):
+            with self.assertRaisesRegex(ValueError,'size mismatch'):adb.read('cat /dev/block/by-name/boot_a')
+            self.assertFalse(self.calls)
+            self.assertEqual(adb.read('cat /dev/block/by-name/boot_a',expected_size=64 << 20),self.data)
+            with self.assertRaisesRegex(ValueError,'size mismatch'):adb.read('cat /dev/block/by-name/boot_a',expected_size=32 << 20)
+
 
 class LegacyGUI(unittest.TestCase):
     def setUp(self):

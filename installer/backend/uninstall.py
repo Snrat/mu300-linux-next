@@ -21,7 +21,9 @@ from .state import Cancelled, Context, DeviceLock, RecoveryRequired, atomic_json
 from .transport import push_chunks
 from .uninstall_boot import build
 from .uninstall_growth import (PreservationUnavailable, eligible, growth_tools, base_boot,
+                               generic_package, read_stock_boot,
                                inspect_android_growth, preservation_eligible)
+from .package import PackageFileError
 from .install_evidence import inspect_installation
 from . import android_growth_boot
 from . import mu300_region
@@ -200,6 +202,12 @@ def prepare(adapter, store, device, authorize_reset=None):
         raise RecoveryRequired('Kernel partition nodes differ from GPT; reboot Android / 内核分区节点与 GPT 不符，请重启 Android')
     for bootname in ('boot_a','boot_b','misc'):
         partition(space, bootname)
+    # Every removal, an authorized reset included, boots this one-shot image.
+    # A missing package file or unusable stock boot stops here: neither says
+    # anything about whether Android data can be preserved.
+    slot = device['slot'].removeprefix('_')
+    base = base_boot(adapter, read_stock_boot(adapter, slot) if generic_package(adapter) else None)
+    build(base, adapter.kind, {}, android_slot=slot)
     tools = {}; reason = ''; action = 'gap'
     try:
         volume = android_volume(adapter.adb, device)
@@ -221,12 +229,17 @@ def prepare(adapter, store, device, authorize_reset=None):
                 eligible(device,volume)
                 tools = growth_tools(adapter,volume['filesystem'])
                 action = 'grow-'+volume['filesystem']
-            build(base_boot(adapter),adapter.kind,tools,android_slot=device['slot'].removeprefix('_'))
+            build(base,adapter.kind,tools,android_slot=slot)
         except (ConnectionError,TimeoutError,subprocess.TimeoutExpired):
             # A transport failure is not evidence that preserving data is
             # impossible. Do not turn a lost ADB connection into a wipe offer.
             raise
-        except (ValueError,OSError,KeyError) as error:
+        except PackageFileError:
+            # Nor is a missing, unsafe or changed package file.
+            raise
+        except ValueError as error:
+            # Only a failed preservation check is evidence. A local OSError or
+            # a KeyError is an error to report, never a reason to format.
             reason = str(error)
             evidence = {'cid':device['cid'],'slot':device['slot'],'profile':device['profile'],
                         'layout':[hashlib.sha256(raw).hexdigest() for raw in current],
@@ -526,11 +539,11 @@ class Uninstaller:
                       'openwrt-uninstall/android-bc':bytes(android)})
         files['openwrt-uninstall/SHA256SUMS'] = ''.join(hashlib.sha256(content).hexdigest()+'  '+name.removeprefix('openwrt-uninstall/')+'\n'
             for name,content in files.items()).encode()
-        if self.adapter.kind == 'e5':
-            base = (self.adapter.root/'files/boot.img').read_bytes()
-        else:
-            base = self.adapter.legacy.payload_file(self.adapter.root,'boot-linux.img').read_bytes()
-        image = build(base,self.adapter.kind,files,android_slot=slot)
+        # Format 3 binds the package's boot components to the Android boot
+        # just backed up; the write script below requires that exact image
+        # (android_sha) to still be the running slot's boot.
+        template = (backup/('boot_'+slot+'.bin')).read_bytes() if generic_package(self.adapter) else None
+        image = build(base_boot(self.adapter,template),self.adapter.kind,files,android_slot=slot)
         path = self.folder/'boot-uninstall.img'; path.write_bytes(image)
         (self.folder/'trial.bin').write_bytes(trial)
         remote = '/data/local/tmp/openwrt-uninstall-'+self.r['id']

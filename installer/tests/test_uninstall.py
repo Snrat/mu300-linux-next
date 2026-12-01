@@ -2,6 +2,7 @@
 
 All transports are simulated. Shell GPT tests use temporary regular files.
 """
+import functools
 import hashlib
 import io
 import json
@@ -91,6 +92,38 @@ def fixture_proof(family):
                 superblock_sha256='c'*64,markers={path:'d'*64 for path in paths})
 
 
+def write_sparse(path, data):
+    """Synthetic boots are zero padding apart from a few chunks; keep the
+    files sparse instead of allocating hundreds of MiB in the WSL VHDX."""
+    with Path(path).open('wb') as stream:
+        stream.truncate(len(data))
+        for at in range(0,len(data),1 << 20):
+            chunk=data[at:at+(1 << 20)]
+            if chunk.strip(b'\0'):
+                stream.seek(at);stream.write(chunk)
+
+
+def install_package(adapter, package, directory, family, base):
+    """Give the adapter a verified package whose Linux boot is base.
+
+    E5 ships files/boot.img; MU300 uses the format 2 layout, where the
+    manifest names payload/boot-linux.img. The hash is the one inspect_package
+    would record, so the backend reads it as a verified payload.
+    """
+    root=Path(directory)
+    name='files/boot.img' if family=='e5' else 'payload/boot-linux.img'
+    (root/name).parent.mkdir(parents=True,exist_ok=True)
+    write_sparse(root/name,base)
+    if family!='e5':
+        (root/'desktop').mkdir(exist_ok=True)
+        (root/'desktop/manifest.json').write_text(json.dumps({'format':2,'magisk_layout':{'boot-linux.img':name}}))
+    package.pop('boot_payload',None)
+    package.update(path=str(root),payloads={name:hashlib.sha256(base).hexdigest()})
+    adapter.root=root;adapter.package=package
+    return root
+
+
+@functools.lru_cache(maxsize=None)
 def boot(family):
     init='#!/bin/busybox sh\npersist() {\n    echo log\n}\nload_board_modules\n'
     init+='tf_update_probe\nmount_userdata\n' if family=='e5' else 'ROOT_OFFSET=27762098176\nmount_userdata\n'
@@ -185,6 +218,8 @@ class Journal(unittest.TestCase):
                                  read=Mock(return_value=superblock(28*GIB)))
         self.adapter=SimpleNamespace(kind=family,adb=self.adb,read_gpt=Mock(return_value={**gpt.gpt_space(*self.before,SECTORS),
                                                                                   'first':self.before[0],'last':self.before[1]}))
+        # Planning builds the one-shot removal boot, so the package is real.
+        install_package(self.adapter,self.package,Path(self.temp.name)/('package-'+family),family,boot(family))
 
     def tearDown(self):self.temp.cleanup()
 
@@ -342,11 +377,8 @@ class Journal(unittest.TestCase):
         for family,slot,command in (('e5','a',b''),('mu300','a',b''),('mu300','b',b''),('e5','a',b'bootonce-bootloader'),('mu300','a',b'bootonce-bootloader'),('mu300','b',b'bootonce-bootloader')):
             with self.subTest(family=family,slot=slot):
                 self.configure(family,slot)
+                # configure() installed boot(family) as the verified package boot.
                 context=self.plan();base=boot(family)
-                root=Path(self.temp.name)/('package-'+family+'-'+slot+('-bootloader' if command else ''));(root/'files').mkdir(parents=True)
-                (root/'files/boot.img').write_bytes(base)
-                self.adapter.root=root
-                self.adapter.legacy=SimpleNamespace(payload_file=lambda root,name:root/'files/boot.img')
                 other='b' if slot=='a' else 'a'
                 def backup(_device):
                     folder=context.directory/'backup';folder.mkdir()
