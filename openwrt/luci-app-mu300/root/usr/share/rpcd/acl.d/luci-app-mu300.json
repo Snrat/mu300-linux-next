@@ -32,10 +32,11 @@
           "data_sim_get",
           "data_sim_status",
           "sim_radio_get",
+          "button_get",
           "sim_radio_status",
           "v50_sim_get",
-          "ttl_get",
-          "button_get"
+          "physical_sim_get",
+          "ttl_get"
         ],
         "mu300-charge": [
           "get"
@@ -59,6 +60,9 @@
           "get"
         ],
         "unisoc-battery-history": [
+          "history"
+        ],
+        "u30pro.battery": [
           "history"
         ]
       },

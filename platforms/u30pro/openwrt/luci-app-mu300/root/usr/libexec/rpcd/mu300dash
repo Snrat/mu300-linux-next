@@ -426,6 +426,8 @@ do_list() {
 	"traffic_get": { "slot": "String" },
 	"traffic_set": { "payload": "String", "slot": "String" },
 	"traffic_clear": { "confirm": false, "slot": "String" },
+	"traffic_backup_export": { "slot": "String" },
+	"traffic_backup_import": { "payload": "String", "confirm": false, "slot": "String" },
 	"ttl_get": { },
 	"ttl_set": { "value": "String" },
 	"usb_get": { },
@@ -443,6 +445,16 @@ EOF
 # login page). Every method's raw stdout is appended here, so the last entry
 # at the moment of a crash is the input that killed the parser.
 LASTLOG=$DIR/last-outputs.log
+
+# Physical cards have one owner per model: V50 keeps mu300-v50-sim, U30 Pro and
+# F50 Pro use the shared engine. Every other model answers unsupported there.
+physical_sim_status() {
+    case "$(/opt/mu300/bin/mu300-device 2>/dev/null)" in
+        u30pro) /opt/mu300/bin/mu300-physical-sim status ;;
+        *) /opt/mu300/bin/mu300-v50-sim status ;;
+    esac
+}
+
 run_m() {
     local out
     out=$(eval "$2" 2>/dev/null)
@@ -466,10 +478,8 @@ call)
             card=$(uci -q get unisoc_modem.main.data_sim); [ "$card" = 1 ] || card=0
             actual=$(cat /run/mu300-data-sim-actual 2>/dev/null)
             case "$actual" in 0|1) ;; *) actual=null;; esac
-            extra=
-            physical=$(/opt/mu300/bin/mu300-physical-sim status) || physical='{}'
-            extra=",\"physical\":$physical"
-            printf '{"ok":1,"slots":%s,"saved_sim":%s,"actual_sim":%s%s}\n' "$slots" "$card" "$actual" "$extra"
+            physical=$(physical_sim_status) || physical='{}'
+            printf '{"ok":1,"slots":%s,"saved_sim":%s,"actual_sim":%s,"physical":%s}\n' "$slots" "$card" "$actual" "$physical"
             ;;
         ttl_get) "$DASH/ttl" get ;;
         ttl_set) "$DASH/ttl" set "$(inp '@.value')" ;;
@@ -481,7 +491,7 @@ call)
             esac ;;
         data_sim_get) "$DASH/data-sim" get ;;
         v50_sim_get) /opt/mu300/bin/mu300-v50-sim status ;;
-        physical_sim_get) /opt/mu300/bin/mu300-physical-sim status ;;
+        physical_sim_get) physical_sim_status ;;
         data_sim_set) "$DASH/data-sim" start "$(inp '@.target')" ;;
         data_sim_status) "$DASH/data-sim" status "$(inp '@.id')" ;;
         sim_radio_get) /opt/mu300/bin/mu300-sim-radio get ;;
@@ -573,6 +583,15 @@ call)
             # the internal service is intentionally not exposed by the UI ACL.
             case $(inp '@.confirm') in true) confirm=true ;; *) confirm=false ;; esac
             ubus -t 5 call unisoc.traffic clear "{\"confirm\":$confirm,\"slot\":${MU300_SIM_SLOT:-0}}" 2>/dev/null || printf '{"ok":0,"error":"traffic_unavailable"}\n'
+            ;;
+        traffic_backup_export)
+            case "$(inp '@.slot')" in 0|1) ;; *) printf '{"ok":0,"error":"invalid_slot"}\n'; exit 0 ;; esac
+            ubus -t 3 call unisoc.traffic export "{\"slot\":${MU300_SIM_SLOT:-0}}" 2>/dev/null || printf '{"ok":0,"error":"traffic_unavailable"}\n'
+            ;;
+        traffic_backup_import)
+            case "$(inp '@.slot')" in 0|1) ;; *) printf '{"ok":0,"error":"invalid_slot"}\n'; exit 0 ;; esac
+            params=$(printf '%s' "$INPUT" | ucode -e 'import * as fs from "fs"; let i=json(fs.readfile("/dev/stdin")); if (type(i.payload)!="string" || !length(i.payload) || length(i.payload)>32768 || (i.confirm !== true && i.confirm !== false)) die("invalid backup"); print(sprintf("%J", {payload:i.payload,confirm:i.confirm,slot:int(getenv("MU300_SIM_SLOT") || 0)}));' 2>/dev/null) || { printf '{"ok":0,"error":"invalid_backup"}\n'; exit 0; }
+            ubus -t 10 call unisoc.traffic import "$params" 2>/dev/null || printf '{"ok":0,"error":"traffic_unavailable"}\n'
             ;;
         usb_get)    run_m usb_get    '"$DASH/device-usb" get' ;;
         usb_set)

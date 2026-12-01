@@ -109,6 +109,26 @@ elif args[0]=='batch':
         self.assertEqual(f['options'][4]['cards'],[0,1,3,4])
         self.assertNotIn('1000',[o['value'] for o in f['options']])
 
+    @unittest.skipUnless((TOP/'devices/f50pro').is_dir(), 'Pro model libraries are in the Pro repository')
+    def test_f50pro_board_six_auto_and_existing_manual_override(self):
+        self.product('f50pro',6)
+        form=self.get()
+        self.assertEqual(form['effective_board_id'],6)
+        self.assertEqual(form['options'][6]['cards'],[0,2,3,4])
+        self.assertEqual(form['options'][6]['cards'],form['options'][3]['cards'])
+        self.config(f50pro_board_override='3',f50pro_card='2',
+                    f50pro_route0='0',f50pro_route1='2',data_sim='1')
+        self.mod.execute('boot',{})
+        self.assertEqual(self.get()['effective_board_id'],3)
+        self.mod.execute('set',{'model':'f50pro','mode':'auto'})
+        self.assertEqual(self.get()['effective_board_id'],3)
+        self.mod.execute('boot',{})
+        self.assertEqual(self.get()['effective_board_id'],6)
+        self.assertEqual(self.values()['f50pro_route1'],'2')
+        self.assertEqual(self.values()['data_sim'],'1')
+        self.product('u30pro',6)
+        self.assertEqual(self.get()['options'][6]['cards'],[0,2])
+
     def test_save_freezes_old_effective_form_until_boot(self):
         self.config(v50_card='2',data_sim='1',keep_sms='yes',dual_standby='0')
         result=self.mod.execute('set',{'model':'v50','mode':'3'})
@@ -185,6 +205,20 @@ elif args[0]=='batch':
             values=self.values()
             for key in ('v50_card','v50_route0','v50_route1'):self.assertNotIn(key,values)
             self.assertEqual(values['data_sim'],'1')
+
+    def test_u30pro_incompatible_pair_is_pruned_before_boot_but_valid_pair_survives(self):
+        self.product('u30pro',0)
+        self.config(u30pro_card='3',u30pro_route0='3',u30pro_route1='2',data_sim='1')
+        self.mod.execute('set',{'model':'u30pro','mode':'3'})
+        self.mod.execute('boot',{})
+        self.assertNotIn('u30pro_route0',self.values())
+        self.assertNotIn('u30pro_route1',self.values())
+        self.assertEqual(self.values()['u30pro_card'],'3')
+        self.assertEqual(self.values()['data_sim'],'1')
+        self.config(u30pro_route0='3',u30pro_route1='1')
+        self.mod.execute('boot',{})
+        self.assertEqual(self.values()['u30pro_route0'],'3')
+        self.assertEqual(self.values()['u30pro_route1'],'1')
 
     def test_v50_valid_pair_survives_manual_form_change(self):
         self.config(v50_card='3',v50_route0='3',v50_route1='1',dual_standby='1')

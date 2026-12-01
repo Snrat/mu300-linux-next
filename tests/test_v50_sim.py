@@ -5,9 +5,14 @@ from helpers import BIN, TOP, ShellTest
 
 LIB = TOP/'rootfs/overlay/opt/mu300/lib/v50-card.sh'
 CONTROL = BIN/'mu300-v50-sim'
+# U30 Pro/F50 Pro engine (Pro tree); V50 keeps its own owner above.
+ENGINE = BIN/'mu300-physical-sim'
 
 
-class V50Cards(ShellTest):
+class CardsFixture(ShellTest):
+    """Stock-board fixture; each subclass names the physical-card owner it runs."""
+    owner = CONTROL
+
     def setUp(self):
         super().setUp()
         self.root=self.tmp/'root'; (self.root/'proc/device-tree/chosen').mkdir(parents=True)
@@ -77,11 +82,20 @@ elif name=='mu300-at':
   if os.environ.get('PIN_REQUIRES_POWER')=='1' and not s.get('sim_power',[1,1])[slot]:print('+CME ERROR: 10');sys.exit(0)
   if os.environ.get('ABSENT_SLOT')==str(slot):print('+CME ERROR: 10');sys.exit(0)
   print('+CPIN: READY')
+ elif '+SPTESTMODE?' in cmd:
+  print('+SPTESTMODE: '+s.get('work_modes','152,3,1,19,3,1'))
+ elif '+SPTESTMODEM=' in cmd:
+  if os.environ.get('FAIL_MODE_INIT')=='1' and not (p/'mode-failed-once').exists():
+   (p/'mode-failed-once').touch();print('ERROR');sys.exit(1)
+  s.setdefault('mode_initialized',{})[str(slot)]=True;save()
  else:
   if cmd.endswith('+SFUN=4') and os.environ.get('FAIL_RF_SLOT')==str(slot):print('ERROR');sys.exit(1)
   f=int(cmd.rsplit('=',1)[-1]);s['cfun'][slot]=1 if f==4 else 0
   if f in (2,3):s.setdefault('sim_power',[1,1])[slot]=int(f==2)
+  if f==3:s.setdefault('mode_initialized',{})[str(slot)]=False
   if f==4:
+   if os.environ.get('REQUIRE_MODE_INIT')=='1' and not s.get('mode_initialized',{}).get(str(slot)):
+    print('ERROR');sys.exit(1)
    if os.environ.get('RF_STUCK_ONCE')=='1' and not (p/'rf-stuck-once').exists():
     (p/'rf-stuck-once').touch();s['cfun'][slot]=0
    elif os.environ.get('RF_DELAY'):
@@ -97,6 +111,8 @@ elif name=='mobile-data':
  try:sys.exit(subprocess.run(a[1:]).returncode)
  finally:lock.unlink(missing_ok=True)
 elif name=='mu300-data-sim':
+ if a==['current']:
+  print(s.get('actual',s['data_sim']));sys.exit(0)
  log('logical '+a[-1]);assert os.environ.get('MU300_DATA_SIM_GATE_HELD')=='1'
  assert (p/'run/unisoc-data-sim-switch/pid').read_text().strip()==str(os.getppid())
  if os.environ.get('FAIL_LOGICAL')=='1' and not (p/'failed-logical-once').exists():
@@ -106,7 +122,7 @@ else:sys.exit(2)
 ''')
         for n in ['uci','ubus','jsonfilter','ifup','ifdown','mu300-device','mu300-radio-allowed','sleep','mu300-at','mobile-data','mu300-data-sim']:
             self.stub(n,f'exec python3 "{driver}" {n} "$@"')
-        self.stub('mu300-v50-sim',f'exec /bin/sh "{CONTROL}" "$@"')
+        self.stub('mu300-v50-sim',f'exec /bin/sh "{self.owner}" "$@"')
         self.stub('logger', ':')
         self.dash=self.tmp/'dash';self.dash.mkdir()
         (self.dash/'sim-scope.sh').write_text('sim_scope() { export MU300_SIM_SLOT=$1; }\n')
@@ -115,7 +131,7 @@ else:sys.exit(2)
         # Keep every test call, including the nested RF worker, in fixtures.
         self.controller=self.tmp/'v50-sim'
         shims='\n'.join(n+'() { "$STUBLOG/stubs/'+n+'" "$@"; }' for n in ['ifdown','ifup','sleep'])
-        self.controller.write_text(CONTROL.read_text().replace('#!/bin/sh\n','#!/bin/sh\n'+shims+'\n',1))
+        self.controller.write_text(self.owner.read_text().replace('#!/bin/sh\n','#!/bin/sh\n'+shims+'\n',1))
         self.stub('mu300-v50-sim',f'exec /bin/sh "{self.controller}" "$@"')
         self.stub('euicc-guard', '[ "$1" = --guard ] || exit 1; shift; export UNISOC_EUICC_GUARDED=1; exec "$@"')
         self.extra=dict(MU300_EUICC_TOOL=self.stubs/'euicc-guard',MU300_SYSROOT=self.root,MU300_BIN=self.stubs,MU300_V50_CARD_LIB=LIB,
@@ -127,6 +143,16 @@ else:sys.exit(2)
     def run_pair(self,shell,*args,**env):
         return self.script(shell,self.pair,*args,**dict(self.extra,**env))
 
+    def call(self,shell,*args,**env):
+        return self.script(shell,self.controller,*args,**dict(self.extra,**env))
+
+
+class PhysicalCardsFixture(CardsFixture):
+    """The U30 Pro/F50 Pro engine; the Pro model tests subclass this."""
+    owner = ENGINE
+
+
+class V50Cards(CardsFixture):
     def test_preinit_restores_pair_before_cp_without_at_or_config_changes(self):
         for shell in self.each_shell():
             state=dict(self.initial,v50_route0=3,v50_route1=2)
@@ -334,9 +360,6 @@ else:sys.exit(2)
                 finally:
                     if reason=='not-ready':(self.run/'mu300-dual-radio-ready').touch()
                     else:(gate/'pid').unlink();gate.rmdir()
-
-    def call(self,shell,*args,**env):
-        return self.script(shell,self.controller,*args,**dict(self.extra,**env))
 
     def test_stock_board_map_and_reject_unfitted_cards(self):
         for shell in self.each_shell():

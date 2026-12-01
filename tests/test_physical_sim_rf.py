@@ -1,12 +1,22 @@
 """Physical SIM changes must confirm RF activation, not just an AT OK."""
 import json
 import unittest
+from helpers import TOP
 import test_v50_sim as v50
 
 
 class PhysicalSimRf(unittest.TestCase):
     def fixtures(self):
-        return [(v50.V50Cards, "v50", 3, "psim_select", 0)]
+        # V50 runs its own owner; the U30 Pro/F50 Pro engine and its model
+        # fixtures exist only where the Pro device libraries are.
+        result = [(v50.V50Cards, "v50", 3, "psim_select", 0)]
+        if (TOP/'devices/u30pro').is_dir():
+            import test_u30pro_cards as u30pro
+            import test_f50pro_cards as f50pro
+            result += [(u30pro.U30ProCards, "u30pro", 3, "psim_select", 0),
+                       (f50pro.F50ProCards, "f50pro", 4, "chip_select", 1),
+                       (f50pro.F50ProCards, "f50pro", 3, "psim_select", 1)]
+        return result
 
     def exercise(self, check, **env):
         for cls, model, target, selector, initial_selector in self.fixtures():
@@ -14,7 +24,7 @@ class PhysicalSimRf(unittest.TestCase):
             f.setUp()
             try:
                 for shell in f.shells:
-                    with self.subTest(model=model, shell=shell):
+                    with self.subTest(model=model, target=target, shell=shell):
                         f.state.write_text(json.dumps(f.initial))
                         (f.hw/selector).write_text(str(initial_selector))
                         (f.tmp/'commands').unlink(missing_ok=True)
@@ -25,7 +35,7 @@ class PhysicalSimRf(unittest.TestCase):
                                 (reg/f'slot{slot}{suffix}.json').write_text('old-card')
                         result = f.call(shell, 'apply', str(target), **env)
                         check(f, model, target, selector, initial_selector, result)
-                        stack = 1 if model == 'f50pro' else 0
+                        stack = 1 if selector == 'chip_select' else 0
                         self.assertFalse((reg/f'slot{stack}-nr.json').exists())
                         self.assertEqual((reg/f'slot{1-stack}-nr.json').read_text(), 'old-card')
             finally:
@@ -38,9 +48,9 @@ class PhysicalSimRf(unittest.TestCase):
             on = calls.index('+SFUN=4')
             self.assertGreaterEqual(calls[on:].count('+CFUN?'), 3)
             self.assertLess(calls.index('+CFUN?', on), calls.index('logical'))
-            stack = 1 if model == 'f50pro' else 0
+            stack = 1 if selector == 'chip_select' else 0
             self.assertEqual(json.loads(f.state.read_text())['cfun'][stack], 1)
-            previous = 1 if model == 'f50pro' else 0
+            previous = 1 if selector == 'chip_select' else 0
             result = f.call(f.shells[0], 'apply', str(previous), RF_DELAY='2')
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(json.loads(f.state.read_text())['cfun'][stack], 1)
@@ -54,7 +64,7 @@ class PhysicalSimRf(unittest.TestCase):
             state = json.loads(f.state.read_text())
             self.assertEqual(state[model+'_card'], f.initial[model+'_card'])
             self.assertEqual((f.hw/selector).read_text().strip(), str(old))
-            stack = 1 if model == 'f50pro' else 0
+            stack = 1 if selector == 'chip_select' else 0
             self.assertEqual(state['cfun'][stack], 1)
             self.assertEqual(state['radio'], f.initial['radio'])
             self.assertTrue(state['up'])
@@ -62,9 +72,9 @@ class PhysicalSimRf(unittest.TestCase):
         self.exercise(check, RF_STUCK_ONCE='1')
 
     def test_disabled_peer_route_never_enables_rf_or_enters_activation_wait(self):
-        for cls, model, _, _, _ in self.fixtures():
-            if model == 'u30pro':
-                continue  # No pair editor on MU5358; boot path has separate coverage.
+        for cls, model, target, _, _ in self.fixtures():
+            if model == 'u30pro' or (model == 'f50pro' and target != 4):
+                continue  # Pair routes: V50 owner and MU3356; MU5358 boot path has separate coverage.
             f = cls()
             f.setUp()
             try:

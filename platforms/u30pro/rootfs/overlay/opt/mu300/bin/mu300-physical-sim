@@ -13,15 +13,9 @@ export PATH="$PATH:/opt/mu300/bin:/opt/mu300/busybox-bin:/usr/sbin:/sbin"
 BIN=${MU300_BIN:-/opt/mu300/bin}
 DASH=${MU300_DASH_BIN:-/usr/libexec/unisoc-modem}
 model=$("$BIN/mu300-device")
+# U30 Pro and F50 Pro only. V50 keeps its own owner, mu300-v50-sim (preinit,
+# board-numbered card map and the V50 card pair); callers select by model.
 case $model in
-    v50)
-        . "${MU300_V50_CARD_LIB:-/opt/mu300/lib/v50-card.sh}"
-        card_board_id() { v50_board_id; }
-        card_map() { v50_card_map "$@"; }
-        cards() { v50_cards "$@"; }
-        active_card() { v50_active_card "$@"; }
-        R=${MU300_V50_RUN:-/run}; HW=${MU300_V50_MUX:-/sys/bus/platform/devices/sim_gpio_ctl}
-        ;;
     u30pro)
         if [ "$(cat "${MU300_SYSROOT:-}/etc/mu300/model" 2>/dev/null)" = f50pro ]; then
             model=f50pro
@@ -75,7 +69,7 @@ status)
     value=$(cfg "${model}_card")
     if card_map "$board" "$value" >/dev/null; then saved=$value; fi
     cards=$(cards "$board" | tr ' ' ',')
-    if [ "$model" = f50pro ] || [ "$model" = u30pro ] || [ "$model" = v50 ]; then
+    if [ "$model" = f50pro ] || [ "$model" = u30pro ]; then
         first=null; second=null
         if hw_ready; then
             first=$(active_card 0 "$chip" "$psim") || first=null

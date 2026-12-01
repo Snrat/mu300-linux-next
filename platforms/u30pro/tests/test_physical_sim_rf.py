@@ -1,17 +1,22 @@
 """Physical SIM changes must confirm RF activation, not just an AT OK."""
 import json
 import unittest
+from helpers import TOP
 import test_v50_sim as v50
-import test_u30pro_cards as u30pro
-import test_f50pro_cards as f50pro
 
 
 class PhysicalSimRf(unittest.TestCase):
     def fixtures(self):
-        return [(v50.PhysicalCardsFixture, "v50", 3, "psim_select", 0),
-                (u30pro.U30ProCards, "u30pro", 3, "psim_select", 0),
-                (f50pro.F50ProCards, "f50pro", 4, "chip_select", 1),
-                (f50pro.F50ProCards, "f50pro", 3, "psim_select", 1)]
+        # V50 runs its own owner; the U30 Pro/F50 Pro engine and its model
+        # fixtures exist only where the Pro device libraries are.
+        result = [(v50.V50Cards, "v50", 3, "psim_select", 0)]
+        if (TOP/'devices/u30pro').is_dir():
+            import test_u30pro_cards as u30pro
+            import test_f50pro_cards as f50pro
+            result += [(u30pro.U30ProCards, "u30pro", 3, "psim_select", 0),
+                       (f50pro.F50ProCards, "f50pro", 4, "chip_select", 1),
+                       (f50pro.F50ProCards, "f50pro", 3, "psim_select", 1)]
+        return result
 
     def exercise(self, check, **env):
         for cls, model, target, selector, initial_selector in self.fixtures():
@@ -68,8 +73,8 @@ class PhysicalSimRf(unittest.TestCase):
 
     def test_disabled_peer_route_never_enables_rf_or_enters_activation_wait(self):
         for cls, model, target, _, _ in self.fixtures():
-            if model != 'f50pro' or target != 4:
-                continue  # The Pro owner exposes pair editing only for MU3356.
+            if model == 'u30pro' or (model == 'f50pro' and target != 4):
+                continue  # Pair routes: V50 owner and MU3356; MU5358 boot path has separate coverage.
             f = cls()
             f.setUp()
             try:

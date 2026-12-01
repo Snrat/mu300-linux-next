@@ -25,7 +25,7 @@ with sync_playwright() as p:
                         window.physical={ok:1,supported:true,ready:true,board_id:board,cards,model:'v50',
                             active_card:0,saved_card:0,logical_cards:[0,1],saved_routes:[null,null]};
                         const rpc={declare:o=>(...args)=>{
-                            if(o.method==='v50_sim_get')return Promise.resolve({...physical});
+                            if(o.method==='physical_sim_get')return Promise.resolve({...physical});
                             if(o.method==='data_sim_get')return Promise.resolve({ok:1,ready:true,actual_sim:0,saved_sim:0});
                             if(o.method==='data_sim_set'){
                                 requests.push(args[0]);

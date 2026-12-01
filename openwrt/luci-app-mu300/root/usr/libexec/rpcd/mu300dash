@@ -384,9 +384,12 @@ do_list() {
 	"sim_get": { },
 	"data_sim_get": { },
 	"v50_sim_get": { },
+	"physical_sim_get": { },
 	"data_sim_set": { "target": "String" },
 	"data_sim_status": { "id": "String" },
 	"sim_radio_get": { },
+	"button_get": { },
+	"button_set": { "long": "String", "long_command": "String", "double": "String", "double_command": "String", "power_double": "String", "power_double_command": "String", "cycle": "String" },
 	"sim_radio_set": { "slot": "String", "enabled": false, "confirm": false },
 	"sim_dsds_set": { "enabled": false, "confirm": false },
 	"sim_radio_status": { "id": "String" },
@@ -427,8 +430,6 @@ do_list() {
 	"traffic_backup_import": { "payload": "String", "confirm": false, "slot": "String" },
 	"ttl_get": { },
 	"ttl_set": { "value": "String" },
-            "button_get": {},
-	"button_set": { "long": "String", "long_command": "String", "double": "String", "double_command": "String", "power_double": "String", "power_double_command": "String" },
 	"usb_get": { },
 	"usb_set": { "kind": "String", "value": "String", "scope": "String", "auto": "String" },
 	"apn_get": { },
@@ -444,6 +445,16 @@ EOF
 # login page). Every method's raw stdout is appended here, so the last entry
 # at the moment of a crash is the input that killed the parser.
 LASTLOG=$DIR/last-outputs.log
+
+# Physical cards have one owner per model: V50 keeps mu300-v50-sim, U30 Pro and
+# F50 Pro use the shared engine. Every other model answers unsupported there.
+physical_sim_status() {
+    case "$(/opt/mu300/bin/mu300-device 2>/dev/null)" in
+        u30pro) /opt/mu300/bin/mu300-physical-sim status ;;
+        *) /opt/mu300/bin/mu300-v50-sim status ;;
+    esac
+}
+
 run_m() {
     local out
     out=$(eval "$2" 2>/dev/null)
@@ -467,7 +478,7 @@ call)
             card=$(uci -q get unisoc_modem.main.data_sim); [ "$card" = 1 ] || card=0
             actual=$(cat /run/mu300-data-sim-actual 2>/dev/null)
             case "$actual" in 0|1) ;; *) actual=null;; esac
-            physical=$(/opt/mu300/bin/mu300-v50-sim status) || physical='{}'
+            physical=$(physical_sim_status) || physical='{}'
             printf '{"ok":1,"slots":%s,"saved_sim":%s,"actual_sim":%s,"physical":%s}\n' "$slots" "$card" "$actual" "$physical"
             ;;
         ttl_get) "$DASH/ttl" get ;;
@@ -480,9 +491,12 @@ call)
             esac ;;
         data_sim_get) "$DASH/data-sim" get ;;
         v50_sim_get) /opt/mu300/bin/mu300-v50-sim status ;;
+        physical_sim_get) physical_sim_status ;;
         data_sim_set) "$DASH/data-sim" start "$(inp '@.target')" ;;
         data_sim_status) "$DASH/data-sim" status "$(inp '@.id')" ;;
         sim_radio_get) /opt/mu300/bin/mu300-sim-radio get ;;
+        button_get) "$DASH/buttons" get ;;
+        button_set) printf '%s' "$INPUT" | "$DASH/buttons" set ;;
         sim_dsds_set)
             case "$(inp '@.enabled'):$(inp '@.confirm')" in
                 true:true) "$DASH/data-sim" start dsds-1;;
@@ -570,8 +584,6 @@ call)
             case $(inp '@.confirm') in true) confirm=true ;; *) confirm=false ;; esac
             ubus -t 5 call unisoc.traffic clear "{\"confirm\":$confirm,\"slot\":${MU300_SIM_SLOT:-0}}" 2>/dev/null || printf '{"ok":0,"error":"traffic_unavailable"}\n'
             ;;
-        button_get) "$DASH/buttons" get ;;
-        button_set) printf '%s' "$INPUT" | "$DASH/buttons" set ;;
         traffic_backup_export)
             case "$(inp '@.slot')" in 0|1) ;; *) printf '{"ok":0,"error":"invalid_slot"}\n'; exit 0 ;; esac
             ubus -t 3 call unisoc.traffic export "{\"slot\":${MU300_SIM_SLOT:-0}}" 2>/dev/null || printf '{"ok":0,"error":"traffic_unavailable"}\n'

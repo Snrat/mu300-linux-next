@@ -6,12 +6,13 @@
 'require mu300.sim-radio as SimRadio';
 
 var get=rpc.declare({object:'mu300dash',method:'data_sim_get',nobatch:true,expect:{'':{}}});
-var getV50=rpc.declare({object:'mu300dash',method:'v50_sim_get',nobatch:true,expect:{'':{}}});
+var getPhysical=rpc.declare({object:'mu300dash',method:'physical_sim_get',nobatch:true,expect:{'':{}}});
 var start=rpc.declare({object:'mu300dash',method:'data_sim_set',params:['target'],nobatch:true,expect:{'':{}}});
 var status=rpc.declare({object:'mu300dash',method:'data_sim_status',params:['id'],nobatch:true,expect:{'':{}}});
 var errors={dual_sim_unavailable:'当前配置不支持双卡切换',invalid_sim:'SIM 卡槽无效',modem_busy:'另一项模组操作正在执行',sim_read_failed:'无法核验当前上网卡',sim_not_ready:'目标 SIM 尚未就绪',data_disconnect_failed:'旧数据连接未停止，已取消切换',sim_switch_failed_restored:'切换失败，已恢复原上网卡',sim_rollback_failed:'切换失败且恢复不完整，请检查 SIM 和信号',storage_failed:'设置保存失败'};
 errors['Enable the target SIM radio before switching']='请先开启目标 SIM 的射频，再切换上网卡';
 errors.dual_boot_required='双卡尚未共同初始化，请重启后检查状态';
+Object.assign(errors,{physical_board_unknown:'无法识别硬件卡槽版本，未更改选卡',physical_card_unsupported:'此功能不适用于当前机型',physical_card_unavailable:'此硬件版本没有所选 SIM',physical_mux_unavailable:'SIM 选择驱动尚未就绪，请更新内核并重启',physical_card_power_failed:'SIM 电源切换未完成',physical_mux_write_failed:'SIM 硬件选择失败'});
 Object.assign(errors,{v50_board_unknown:'无法识别 V50 硬件版本，未更改选卡',v50_card_unsupported:'此功能仅适用于 V50',v50_card_unavailable:'此硬件版本没有所选 SIM',v50_mux_unavailable:'SIM 选择驱动尚未就绪，请更新内核并重启',v50_card_power_failed:'SIM 电源切换未完成',v50_mux_write_failed:'SIM 硬件选择失败'});
 function message(s){return M.translate(errors[s]||s);}
 function el(tag,text,cls) { var n=document.createElement(tag); if(text!=null)n.textContent=text; if(cls)n.className=cls; return n; }
@@ -34,7 +35,7 @@ var CSS = `
 @media(max-width:480px){.mud-sim-page .mud-sim-panel{padding:16px}.mud-sim-page .mud-data-sim{padding:12px}.mud-sim-page .mud-data-sim-controls label{flex-basis:100%}.mud-sim-page .mud-data-sim-controls select{flex:1;min-width:0}.mud-sim-page .mud-data-sim-controls .mud-btn{flex:1}.mud-sim-page .mud-sim-status{flex-direction:column;gap:3px}}
 `;
 return view.extend({
-    load:function() { return Promise.all([M.callSimGet(),get(),getV50().catch(function(){return {};})]); },
+    load:function() { return Promise.all([M.callSimGet(),get(),getPhysical().catch(function(){return {};})]); },
     render:function(data) {
         M.injectCss(); M.localizeMenu();
         var self=this, root=this.root=el('div',null,'mud mud-sim-page');
@@ -62,13 +63,19 @@ return view.extend({
             if(initial)select.value=r.saved_sim===1?'1':'0';
         }
         paint(data[1],true);
-        var v50=data[2]||{}, physicalSelect=null, physicalButton=null, physicalNote=null;
-        var pairSelects=[],pairButton=null;
+        var physical=data[2]||{}, physicalSelect=null, physicalButton=null, physicalNote=null, pairSelects=[],pairButton=null;
+        // U30 Pro/F50 Pro status comes from the shared engine and names its
+        // model; V50 status comes from mu300-v50-sim and carries no model.
+        var pro=physical.model==='f50pro'||physical.model==='u30pro';
         function physicalName(n) {
-            return M.translate(n===3?'外置 SIM':'内置 SIM')+(n===3?'':' '+(n+1));
+            // MU3356's official needReversePsimMapping maps external 1 to raw
+            // card 4 (logical SIM2), external 2 to card 3 (logical SIM1).
+            if(physical.model==='f50pro' && (n===3 || n===4))return M.translate('外置 SIM')+' '+(n===4?1:2);
+            if(n===3)return M.translate('外置 SIM')+(physical.model==='u30pro'?' 1':'');
+            return M.translate('内置 SIM')+' '+(n+1);
         }
-        function paintV50(r,initial) {
-            v50=r;
+        function paintPhysical(r,initial) {
+            physical=r;
             if(!physicalButton)return;
             physicalButton.disabled=!r.ready||!!self.busy;
             physicalSelect.disabled=!r.ready||!!self.busy;
@@ -77,7 +84,8 @@ return view.extend({
                 pairSelects.forEach(function(select,slot){
                     select.disabled=!r.ready||!!self.busy;
                     if(initial) {
-                        var saved=(r.saved_routes||[])[slot],current=saved==null?(r.logical_cards||[])[slot]:saved;
+                        // V50 shows its saved pair until boot applies it; the Pro engine shows live routes.
+                        var saved=pro?null:(r.saved_routes||[])[slot],current=saved==null?(r.logical_cards||[])[slot]:saved;
                         if(current!=null&&Array.from(select.options).some(function(o){return o.value===String(current);}))select.value=String(current);
                     }
                 });
@@ -86,57 +94,67 @@ return view.extend({
                 var current=r.saved_card==null?r.active_card:r.saved_card;
                 if(current!=null)physicalSelect.value=String(current);
             }
-            var layouts={0:'3内置卡',1:'3内置卡 + 1插拔卡',2:'2内置卡 + 1插拔卡',3:'2内置卡'};
+            var layouts=r.model==='f50pro'?{0:'3内置卡',1:'2内置卡',2:'2内置卡',3:'2内置卡 + 2插拔卡',4:'2内置卡 + 2插拔卡',5:'2插拔卡'}:r.model==='u30pro'?{0:'3内置卡 + 1插拔卡',1:'3内置卡',2:'2内置卡',3:'2内置卡 + 1插拔卡',4:'3内置卡 + 1插拔卡',5:'1插拔卡',6:'2内置卡'}:{0:'3内置卡',1:'3内置卡 + 1插拔卡',2:'2内置卡 + 1插拔卡',3:'2内置卡'};
             physicalNote.textContent=M.translate(layouts[r.board_id]||'SIM')+' · '+M.translate('当前上网卡')+'：'+
                 (r.active_card==null?M.translate('未连接'):physicalName(r.active_card));
-            if(!r.ready)physicalNote.textContent+=' · '+message('v50_mux_unavailable');
+            if(!r.ready)physicalNote.textContent+=' · '+message('physical_mux_unavailable');
         }
-        if(v50.supported) {
+        if(physical.supported) {
             // Physical card IDs must never be sent to SPACTCARD or used as
             // AT/cache slot indices. eSIM3 shares SIM2; pSIM shares SIM1.
             controls.hidden=true;
             var physicalBox=el('div',null,'mud-data-sim');panel.append(physicalBox);
-            physicalBox.append(el('h3',M.translate('V50 物理卡选择')));
+            physicalBox.append(el('h3',physical.model==='f50pro'?'F50 Pro · '+M.translate('SIM 卡管理'):M.translate(physical.model==='u30pro'?'U30 Pro 物理卡选择':'V50 物理卡选择')));
             var physicalRow=el('div',null,'mud-data-sim-controls');physicalBox.append(physicalRow);
             physicalSelect=el('select');physicalSelect.id='mud-v50-card';
-            (v50.cards||[]).forEach(function(n){var o=el('option',physicalName(n));o.value=String(n);physicalSelect.append(o);});
+            var choices=(physical.cards||[]).slice();
+            if(physical.model==='f50pro') {
+                function order(n){return n===4?3:n===3?4:n;}
+                choices.sort(function(a,b){return order(a)-order(b);});
+            }
+            choices.forEach(function(n){var o=el('option',physicalName(n));o.value=String(n);physicalSelect.append(o);});
             var physicalLabel=el('label',M.translate('默认上网卡'));physicalLabel.htmlFor=physicalSelect.id;
             physicalButton=el('button',M.translate('切换上网卡'),'mud-btn');physicalButton.type='button';
             physicalRow.append(physicalLabel,physicalSelect,physicalButton);
             physicalNote=el('p',null,'mud-note');physicalBox.append(physicalNote);
-            physicalBox.append(el('p',M.translate('内置 SIM 3 与内置 SIM 2 共用逻辑卡槽 SIM2；外置 SIM 与内置 SIM 1 共用 SIM1。射频、锁定及 AT 查看仍按两个逻辑卡槽控制。'),'mud-note'));
-            if((v50.cards||[]).length>2) {
+            var sharedNote=M.translate('内置 SIM 3 与内置 SIM 2 共用逻辑卡槽 SIM2；外置 SIM 与内置 SIM 1 共用 SIM1。射频、锁定及 AT 查看仍按两个逻辑卡槽控制。');
+            if(!pro)physicalBox.append(el('p',sharedNote,'mud-note'));
+            var pairable=pro?choices.some(function(id){return id===0||id===3;})&&choices.some(function(id){return id!==0&&id!==3;}):choices.length>2;
+            var pairId=pro?'mud-f50-':'mud-v50-';
+            if(pairable) {
+                // The product owner supplies the fitted sources; never infer an operator.
+                if(pro)physicalBox.append(el('p',M.translate('射频、锁定及 AT 查看仍按两个逻辑卡槽控制。'),'mud-note'));
                 var pairBox=el('div',null,'mud-data-sim');physicalBox.append(pairBox);
                 pairBox.append(el('h3',M.translate('卡源组合')));
                 pairBox.append(el('p',M.translate('分别选择两个逻辑栈接入的卡源，重启后保留。卡源选择不改变默认上网卡或射频开关。'),'mud-note'));
                 [0,1].forEach(function(slot){
                     var row=el('div',null,'mud-data-sim-controls'),label=el('label','IMEI'+(slot+1)+' · '+M.translate('卡源'));
-                    var select=el('select');select.id='mud-v50-source'+slot;label.htmlFor=select.id;
-                    (v50.cards||[]).filter(function(id){return (id===0||id===3?0:1)===slot;}).forEach(function(id){
+                    var select=el('select');select.id=pairId+'source'+slot;label.htmlFor=select.id;
+                    choices.filter(function(id){return (id===0||id===3?0:1)===slot;}).forEach(function(id){
                         var option=el('option',physicalName(id));option.value=String(id);select.append(option);
                     });
                     row.append(label,select);pairBox.append(row);pairSelects.push(select);
                 });
-                pairButton=el('button',M.translate('应用卡源组合'),'mud-btn');pairButton.type='button';pairButton.id='mud-v50-pair-apply';pairBox.append(pairButton);
+                pairButton=el('button',M.translate('应用卡源组合'),'mud-btn');pairButton.type='button';pairButton.id=pairId+'pair-apply';pairBox.append(pairButton);
                 pairButton.onclick=function(){
                     if(self.busy)return;
                     var first=Number(pairSelects[0].value),second=Number(pairSelects[1].value);
-                    self.busy=true;paintV50(v50,false);
+                    self.busy=true;paintPhysical(physical,false);
                     M.confirmBox('应用卡源组合？','IMEI1: '+physicalName(first)+' · IMEI2: '+physicalName(second),{danger:true}).then(function(yes){
                         if(!yes||!root.isConnected)return;
                         var toast=M.toast('正在应用卡源组合…',{type:'busy',timeout:0});
-                        return start('v50-pair-'+first+'-'+second).then(function(r){
+                        return start((pro?physical.model:'v50')+'-pair-'+first+'-'+second).then(function(r){
                             if(!r.ok||!r.id)throw new Error(r.error||'网络设置提交失败');return wait(r.id);
                         }).then(function(){M.toast('卡源组合已保存',{type:'success'});})
                           .catch(function(e){if(root.isConnected)M.toast(message(e.message),{type:'error'});})
                           .finally(function(){toast.close();});
                     }).finally(function(){
                         self.busy=false;
-                        if(root.isConnected)getV50().then(function(r){if(root.isConnected)paintV50(r,true);}).catch(function(){paintV50(v50,false);});
+                        if(root.isConnected)getPhysical().then(function(r){if(root.isConnected)paintPhysical(r,true);}).catch(function(){paintPhysical(physical,false);});
                     });
                 };
-            }
-            paintV50(v50,true);
+            } else if(pro)physicalBox.append(el('p',sharedNote,'mud-note'));
+            paintPhysical(physical,true);
             physicalButton.onclick=function(){
                 if(self.busy)return;
                 var target=Number(physicalSelect.value);self.busy=true;
@@ -144,17 +162,17 @@ return view.extend({
                     if(!yes||!root.isConnected)return;
                     physicalButton.disabled=true;physicalSelect.disabled=true;
                     var toast=M.toast('正在切换上网卡…',{type:'busy',timeout:0});
-                    return start('v50-card-'+target).then(function(r){
+                    return start((physical.model==='f50pro'?'f50pro':physical.model==='u30pro'?'u30pro':'v50')+'-card-'+target).then(function(r){
                         if(!r.ok||!r.id)throw new Error(r.error||'网络设置提交失败');return wait(r.id);
                     }).then(function(){M.selectViewedSlot(target===0||target===3?'0':'1',true);M.toast('上网卡切换完成',{type:'success'});})
                       .catch(function(e){if(root.isConnected)M.toast(message(e.message),{type:'error'});})
                       .finally(function(){toast.close();});
                 }).finally(function(){
                     self.busy=false;
-                    if(root.isConnected)getV50().then(function(r){if(root.isConnected)paintV50(r,true);}).catch(function(){paintV50(v50,false);});
+                    if(root.isConnected)getPhysical().then(function(r){if(root.isConnected)paintPhysical(r,true);}).catch(function(){paintPhysical(physical,false);});
                 });
             };
-        } else if(v50.error)panel.append(el('p',message(v50.error),'mud-note'));
+        } else if(physical.error)panel.append(el('p',message(physical.error),'mud-note'));
         button.disabled=data[0].slots!==2 || !data[1].ok || data[1].ready===false;
         select.disabled=data[0].slots!==2 || !data[1].ok;
         if(button.disabled)panel.append(el('p',message(data[1].ready===false && data[0].slots===2?'dual_boot_required':'dual_sim_unavailable'),'mud-note'));
@@ -193,7 +211,7 @@ return view.extend({
             if(document.hidden||!root.isConnected||self.busy||self.inflight)return Promise.resolve();
             self.inflight=true;
             return Promise.all([get().then(function(r){if(root.isConnected)paint(r,false);}),
-                physicalButton?getV50().then(function(r){if(root.isConnected)paintV50(r,false);}):Promise.resolve()])
+                physicalButton?getPhysical().then(function(r){if(root.isConnected)paintPhysical(r,false);}):Promise.resolve()])
                 .catch(function(){}).finally(function(){self.inflight=false;});
         };
         poll.add(this.refresh,2);

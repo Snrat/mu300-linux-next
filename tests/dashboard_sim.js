@@ -78,7 +78,7 @@ const tick=async()=>{for(let i=0;i<30;i++)await Promise.resolve();};
         const M={injectCss(){},localizeMenu(){},translate:s=>s,selectViewedSlot:common.selectViewedSlot,
             confirmBox:()=>Promise.resolve(true),busy(){},toast:()=>({close(){}})};
         const rpc={declare:o=>arg=>{
-            if(o.method==='v50_sim_get')return Promise.resolve({...physical});
+            if(o.method==='physical_sim_get')return Promise.resolve({...physical});
             if(o.method==='data_sim_set') {
                 requests.push(arg);physical.active_card=physical.saved_card=target;
                 return Promise.resolve({ok:1,id:'abcdefghij'});
