@@ -22,6 +22,7 @@ import runpy
 import shutil
 import stat
 import struct
+import subprocess
 import tarfile
 import tempfile
 import zlib
@@ -33,6 +34,9 @@ SHARED = ROOT / 'installer'
 API = runpy.run_path(str(INSTALL))
 COMPONENTS_FILE = SHARED / 'backend/fusion_components.py'
 COMPONENTS = runpy.run_path(str(COMPONENTS_FILE))
+SIGNATURE_FILE = SHARED / 'backend/fusion_signature.py'
+SIGNATURE = runpy.run_path(str(SIGNATURE_FILE))
+SIGNERS_FILE = SHARED / 'backend' / SIGNATURE['SIGNERS_FILE']
 ROOTFS = COMPONENTS['ROOTFS']
 PLATFORM_OF = {'mu300': 'ums9620', 'u30pro': 'ums9632', 'f50pro': 'ums9632'}
 GZIP_HEADER = bytes.fromhex('1f8b08000000000000ff')  # deflate, no name, no time, unknown OS
@@ -269,7 +273,20 @@ def self_check(bundle, expected, rootfs, verify):
                 verify(target, inner)
 
 
-def assemble(inputs, destination, version, verify, *, windows_only=False, portable=False):
+def sign(catalog, key):
+    """An SSH signature of CATALOG by KEY (a public key whose private half is in ssh-agent),
+    checked against the installer's allowed signers before it is used."""
+    with tempfile.TemporaryDirectory(prefix='.fusion-sign-') as temp:
+        target = Path(temp) / COMPONENTS['CATALOG']
+        target.write_bytes(catalog)
+        subprocess.run(['ssh-keygen', '-q', '-Y', 'sign', '-f', str(key), '-n', SIGNATURE['NAMESPACE'], str(target)],
+                       check=True, stdin=subprocess.DEVNULL)
+        armored = target.with_name(target.name + '.sig').read_text(encoding='ascii')
+    SIGNATURE['verify'](catalog, armored, SIGNERS_FILE.read_text(encoding='utf-8'))
+    return armored.encode('ascii')
+
+
+def assemble(inputs, destination, version, verify, *, windows_only=False, portable=False, signing_key=None):
     if set(inputs) != set(TARGETS):
         raise ValueError('All three model profiles are required for a universal bundle')
     if not re.fullmatch(r'fusion-[A-Za-z0-9.-]+', version):
@@ -352,6 +369,8 @@ def assemble(inputs, destination, version, verify, *, windows_only=False, portab
             add_bytes(archive, 'Fusion-Install.py', INSTALL.read_bytes())
             add_bytes(archive, 'fusion_model_compat.py', (SHARED / 'backend/model_compat.py').read_bytes())
             add_bytes(archive, 'fusion_components.py', COMPONENTS_FILE.read_bytes())
+            add_bytes(archive, 'fusion_signature.py', SIGNATURE_FILE.read_bytes())
+            add_bytes(archive, SIGNATURE['SIGNERS_FILE'], SIGNERS_FILE.read_bytes())
             add_bytes(archive, 'LICENSE-OpenWrt-Tools', (SHARED / 'LICENSE').read_bytes())
             add_bytes(archive, 'Start-Fusion.cmd', START_FUSION_CMD)
             adb = {}
@@ -370,7 +389,10 @@ def assemble(inputs, destination, version, verify, *, windows_only=False, portab
                  'installer_set': 'portable' if portable else 'windows' if windows_only else 'all',
                  'adb': adb, 'components': {key: {'bytes': len(data)} for key, data in sorted(components.items())},
                  'payloads': records})
-            add_bytes(archive, COMPONENTS['CATALOG'], json.dumps(catalog, indent=2).encode() + b'\n')
+            catalog_bytes = json.dumps(catalog, indent=2).encode() + b'\n'
+            add_bytes(archive, COMPONENTS['CATALOG'], catalog_bytes)
+            if signing_key is not None:
+                add_bytes(archive, SIGNATURE['SIGNATURE_MEMBER'], sign(catalog_bytes, signing_key))
             for key, data in sorted(components.items()):
                 member = ZipInfo(COMPONENTS['component'](key))
                 member.create_system = 3
@@ -398,6 +420,8 @@ def main(argv=None):
     editions = parser.add_mutually_exclusive_group()
     editions.add_argument('--windows-only', action='store_true', help='Bundle Windows edition payloads')
     editions.add_argument('--portable', action='store_true', help='Bundle the Python and host ADB edition')
+    parser.add_argument('--sign', type=Path, metavar='PUBLIC_KEY',
+                        help='Sign the catalog with this key through ssh-agent (docs/FUSION-SIGNING.zh-CN.md)')
     opts = parser.parse_args(argv)
     version = (ROOT / 'release-version').read_text(encoding='utf-8').strip()
     edition = '-portable' if opts.portable else '-windows' if opts.windows_only else ''
@@ -411,8 +435,8 @@ def main(argv=None):
 
     try:
         print(assemble({t: getattr(opts, f'{t}_zip') for t in TARGETS}, output, version, verify,
-                       windows_only=opts.windows_only, portable=opts.portable))
-    except (KeyError, ValueError, OSError, BadZipFile) as error:
+                       windows_only=opts.windows_only, portable=opts.portable, signing_key=opts.sign))
+    except (KeyError, ValueError, OSError, BadZipFile, subprocess.CalledProcessError) as error:
         parser.exit(1, f'Fusion bundle: {error}\n')
     return 0
 

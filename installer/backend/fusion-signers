@@ -1,0 +1,5 @@
+# Keys allowed to sign Fusion release bundles (format of ssh-keygen's ALLOWED SIGNERS).
+# One line per key: principal namespaces="mu300-fusion-bundle" [valid-after="YYYYMMDD"]
+# [valid-before="YYYYMMDD"] ssh-ed25519 KEY. To replace a key, give the old line a
+# valid-before date and add the new key; never delete a line that signed a release.
+# The private keys stay with the maintainer (docs/FUSION-SIGNING.zh-CN.md).

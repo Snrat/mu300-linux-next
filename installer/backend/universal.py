@@ -14,6 +14,7 @@ import tempfile
 import zipfile
 
 from . import fusion_components as components
+from . import fusion_signature as signatures
 from .model_compat import fusion_profile
 from .package import inspect_package
 
@@ -119,7 +120,7 @@ def unpack_single(path, cache):
     return inspect_package(output)
 
 
-def select(path, cache, adb_factory, serial=None):
+def select(path, cache, adb_factory, serial=None, allow_unsigned=False):
     path = Path(path).resolve()
     devices = [d['serial'] for d in adb_factory(None).devices() if d['state'] == 'device']
     if not serial and len(devices) == 1:
@@ -128,7 +129,16 @@ def select(path, cache, adb_factory, serial=None):
         raise ValueError('Select one authorized Android device and verify again / 请选择一台已授权的 Android 设备，再校验安装包')
     profile = fusion_profile(adb_factory(serial).properties())
     with members(path) as read:
-        catalog = components.load_catalog(read)
+        with read(CATALOG, 16 << 20) as stream:
+            raw = stream.read()
+        try:
+            with read(signatures.SIGNATURE_MEMBER, 64 << 10) as stream:
+                armored = stream.read().decode('ascii', 'replace')
+        except (KeyError, FileNotFoundError):
+            armored = None
+        signers = (Path(__file__).resolve().parent/signatures.SIGNERS_FILE).read_text(encoding='utf-8')
+        signer = signatures.check_bundle(raw, armored, signers, allow_unsigned)
+        catalog = components.check_catalog(json.loads(raw))
         if set(catalog['payloads']) != set(PROFILES):
             raise ValueError('Invalid Fusion bundle catalog')
         row = catalog['payloads'][profile]
@@ -147,4 +157,4 @@ def select(path, cache, adb_factory, serial=None):
                 except OSError:
                     if not output.is_dir() or output.is_symlink():
                         raise
-    return {**verify_selected(output, catalog, profile, row), 'selection_serial': serial}
+    return {**verify_selected(output, catalog, profile, row), 'selection_serial': serial, 'signer': signer}

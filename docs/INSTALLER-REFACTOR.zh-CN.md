@@ -81,5 +81,5 @@ device/          设备端工作脚本（共享，按平台和机型配置），
 
 ## 待定问题
 
-1. 载荷签名密钥怎么管理，在阶段 D 定。
+1. 载荷签名：阶段 D 已定（2026-12-01），见 [FUSION-SIGNING.zh-CN.md](FUSION-SIGNING.zh-CN.md)。Ed25519 SSH 签名，私钥只在维护者的构建机上经 ssh-agent 使用，允许签名者列表在 `installer/backend/fusion-signers`。
 2. 安装器目前把随机生成的 Wi‑Fi 密钥以明文写在事务记录里（`installer/backend/service.py`）。新事务格式要决定密钥是否单独加密保存。

@@ -102,6 +102,9 @@ class NativeFusion(unittest.TestCase):
         return path
 
     def request(self, command, **params):
+        # These synthetic bundles are unsigned; the package command must allow that explicitly.
+        if command == 'package':
+            params.setdefault('allow_unsigned', True)
         with patch('backend.service.Adb', Adb):
             return self.service.dispatch({'protocol': 1, 'command': command, 'params': params})
 
@@ -128,6 +131,13 @@ class NativeFusion(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, message):
                     self.request('package', path=str(self.bundle(**opts)), serial='f50')
         self.assertFalse(list((self.directory/'state/fusion-packages').iterdir()))
+
+    def test_unsigned_bundle_needs_explicit_permission(self):
+        with self.assertRaisesRegex(ValueError, 'not signed'):
+            self.request('package', path=str(self.bundle()), serial='f50', allow_unsigned=False)
+        cache = self.directory/'state/fusion-packages'
+        self.assertFalse(cache.exists() and list(cache.iterdir()))
+        self.assertIsNone(self.request('package', path=str(self.bundle()), serial='f50')['signer'])
 
     def test_generic_descriptor_rejects_legacy_boot_alias(self):
         legacy = {'format': 2, 'magisk_layout': {'boot-linux.img': 'payload/boot-linux.img'}}

@@ -4,6 +4,7 @@ import io
 import json
 from pathlib import Path
 import runpy
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -154,10 +155,14 @@ case "$*" in
 esac
 """)
         adb.chmod(0o755)
-        result = subprocess.run([sys.executable, str(directory / 'Fusion-Install.py'),
-                                 '--adb', str(adb), '--extract-only'],
-                                capture_output=True, text=True, timeout=30)
+        command = [sys.executable, str(directory / 'Fusion-Install.py'), '--adb', str(adb), '--extract-only']
+        result = subprocess.run(command, capture_output=True, text=True, timeout=30)
+        self.assertNotEqual(result.returncode, 0, 'an unsigned bundle is refused by default')
+        self.assertIn('--allow-unsigned', result.stderr)
+        self.assertFalse((directory / 'Fusion-f50pro-installer').exists())
+        result = subprocess.run(command + ['--allow-unsigned'], capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('origin is not verified', result.stdout)
         selected = directory / 'Fusion-f50pro-installer'
         self.assertEqual((selected / 'payload.txt').read_text(), 'f50pro')
         self.assertFalse((directory / 'Fusion-u30pro-installer').exists())
@@ -179,7 +184,7 @@ esac
         part = catalog['payloads']['u30pro']['rootfs']['parts'][1]
         (directory / 'components' / part).write_bytes(b'changed')
         with self.assertRaisesRegex(ValueError, 'checksum mismatch|size'):
-            INSTALL['prepare'](directory, 'u30pro', self.root / 'tampered')
+            INSTALL['prepare'](directory, 'u30pro', self.root / 'tampered', allow_unsigned=True)
         self.assertFalse((self.root / 'tampered').exists())
 
     def test_files_and_root_filesystem_parts_are_stored_once(self):
@@ -268,7 +273,8 @@ esac
             self.assertIn(b'exit /b 1', launcher)
             self.assertTrue(launcher.isascii())
             self.assertNotIn(b'\n', launcher.replace(b'\r\n', b''))
-        selected = INSTALL['prepare'](directory, 'f50pro', self.root/'selected')
+        selected, signer = INSTALL['prepare'](directory, 'f50pro', self.root/'selected', allow_unsigned=True)
+        self.assertIsNone(signer)
         for platform in ('win32', 'darwin', 'linux'):
             with self.subTest(platform=platform), patch.object(sys, 'platform', platform), \
                     patch('shutil.which', return_value='/fixture/adb') as which, \
@@ -309,9 +315,41 @@ esac
         catalog['payloads']['u30pro']['files'][0]['path'] = '../escaped'
         catalog_path.write_text(json.dumps(catalog))
         with self.assertRaisesRegex(ValueError, 'Unsafe'):
-            INSTALL['prepare'](directory, 'u30pro', self.root / 'unsafe-dir')
+            INSTALL['prepare'](directory, 'u30pro', self.root / 'unsafe-dir', allow_unsigned=True)
         self.assertFalse((self.root / 'unsafe-dir').exists())
         self.assertFalse((self.root / 'escaped').exists())
+
+    @unittest.skipUnless(shutil.which('ssh-keygen'), 'needs OpenSSH ssh-keygen')
+    def test_signed_bundle_names_its_signer_and_any_change_is_refused(self):
+        key = self.root / 'release-key'
+        subprocess.run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-C', 'test', '-f', str(key)], check=True)
+        signers = self.root / 'fusion-signers'
+        public = ' '.join(key.with_suffix('.pub').read_text().split()[:2])
+        signers.write_text('# test only\nfusion-test namespaces="mu300-fusion-bundle" ' + public + '\n')
+        inputs = {target: self.fixture(target, portable=True) for target in BUNDLE['TARGETS']}
+        with patch.dict(BUNDLE['sign'].__globals__, {'SIGNERS_FILE': signers}):
+            output = BUNDLE['assemble'](inputs, self.root / 'signed.zip', VERSION, lambda *_: None,
+                                        portable=True, signing_key=key)
+            # A key the installer does not list is refused before anything is published.
+            other = self.root / 'other-key'
+            subprocess.run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', str(other)], check=True)
+            with self.assertRaisesRegex(ValueError, 'not an allowed'):
+                BUNDLE['assemble'](inputs, self.root / 'other.zip', VERSION, lambda *_: None,
+                                   portable=True, signing_key=other)
+            self.assertFalse((self.root / 'other.zip').exists())
+        directory = self.root / 'signed'
+        with ZipFile(output) as archive:
+            archive.extractall(directory)
+            self.assertEqual(archive.read('fusion-signers'), signers.read_bytes())
+        selected, signer = INSTALL['prepare'](directory, 'mu300', self.root / 'selected')
+        self.assertEqual(signer, 'fusion-test')
+        self.assertTrue((selected / 'payload.txt').is_file())
+        # Changing the catalog breaks the signature: refused even when unsigned bundles are allowed.
+        catalog = directory / 'fusion-bundle.json'
+        catalog.write_bytes(catalog.read_bytes().replace(b'"portable"', b'"all"'))
+        with self.assertRaisesRegex(ValueError, 'does not match'):
+            INSTALL['prepare'](directory, 'mu300', self.root / 'changed', allow_unsigned=True)
+        self.assertFalse((self.root / 'changed').exists())
 
 
 if __name__ == '__main__':

@@ -72,12 +72,20 @@ def connected_android(adb, serial):
     return serial, values
 
 
-def components():
-    """The bundle's copy of the format module; in the source tree, the installer backend's."""
-    for path in (HERE / 'fusion_components.py', HERE.parent / 'installer/backend/fusion_components.py'):
+def shipped(name, source, root=HERE):
+    """A support file the bundle ROOT ships next to its entry; in the source tree, the installer backend's."""
+    for path in (Path(root) / name, HERE.parent / 'installer/backend' / source):
         if path.is_file():
-            return runpy.run_path(str(path))
-    raise ValueError('fusion_components.py is missing; extract the whole Fusion ZIP again')
+            return path
+    raise ValueError(f'{name} is missing; extract the whole Fusion ZIP again')
+
+
+def components():
+    return runpy.run_path(str(shipped('fusion_components.py', 'fusion_components.py')))
+
+
+def signatures():
+    return runpy.run_path(str(shipped('fusion_signature.py', 'fusion_signature.py')))
 
 
 def payload_identity(read):
@@ -113,14 +121,29 @@ def bundle_reader(root):
     return open_member
 
 
-def prepare(root, target, output):
-    """Verify TARGET's components in the extracted bundle ROOT and compose its installer at OUTPUT."""
+def check_signature(root, read, allow_unsigned):
+    """The catalog's exact bytes after its signature check, and who signed them (None: unsigned, allowed)."""
+    sign = signatures()
+    with read(components()['CATALOG'], 16 << 20) as stream:
+        raw = stream.read()
+    armored = None
+    if (root / sign['SIGNATURE_MEMBER']).exists():
+        with read(sign['SIGNATURE_MEMBER'], 64 << 10) as stream:
+            armored = stream.read().decode('ascii', 'replace')
+    signers = shipped(sign['SIGNERS_FILE'], sign['SIGNERS_FILE'], root).read_text(encoding='utf-8')
+    return raw, sign['check_bundle'](raw, armored, signers, allow_unsigned)
+
+
+def prepare(root, target, output, *, allow_unsigned=False):
+    """Verify the bundle's signature and TARGET's components in the extracted bundle ROOT, then compose
+    its installer at OUTPUT. Returns the output directory and the signer (None if unsigned and allowed)."""
     output = output.expanduser().absolute()
     if output.exists() or output.is_symlink():
         raise ValueError(f'Installer directory already exists: {output}')
     api = components()
     read = bundle_reader(root)
-    catalog = api['load_catalog'](read)
+    raw, signer = check_signature(Path(root), read, allow_unsigned)
+    catalog = api['check_catalog'](json.loads(raw))
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='.fusion-', dir=output.parent) as work:
         stage = Path(work) / 'installer'
@@ -134,7 +157,7 @@ def prepare(root, target, output):
         if output.exists() or output.is_symlink():
             raise ValueError(f'Installer directory already exists: {output}')
         stage.rename(output)
-    return output
+    return output, signer
 
 
 def adb_program(explicit, *, portable=False):
@@ -188,6 +211,8 @@ def main(argv=None):
     parser.add_argument('--adb', help='Path to an installed ADB executable (or adb on PATH)')
     parser.add_argument('--output', type=Path, help='Where to prepare the selected installer')
     parser.add_argument('--extract-only', action='store_true', help='Prepare without opening the installer')
+    parser.add_argument('--allow-unsigned', action='store_true',
+                        help='Accept a bundle without a signature (only one you built yourself)')
     opts = parser.parse_args(argv)
     try:
         catalog = json.loads((HERE / 'fusion-bundle.json').read_text(encoding='utf-8'))
@@ -196,7 +221,12 @@ def main(argv=None):
         compatible = runpy.run_path(str(HERE / 'fusion_model_compat.py'))['mu300_android']
         serial, properties = connected_android(adb, opts.serial)
         target = variant(properties, compatible)
-        output = prepare(HERE, target, opts.output or HERE / f'Fusion-{target}-installer')
+        output, signer = prepare(HERE, target, opts.output or HERE / f'Fusion-{target}-installer',
+                                 allow_unsigned=opts.allow_unsigned)
+        if signer is None:
+            print('WARNING: unsigned bundle, its origin is not verified / 警告：未签名的通用包，来源未经验证', flush=True)
+        else:
+            print(f'Signed by {signer} / 签名者：{signer}', flush=True)
         print(f'Selected {target}; verified installer: {output}', flush=True)
         if not opts.extract_only:
             if portable:

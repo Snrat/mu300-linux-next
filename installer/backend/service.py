@@ -279,7 +279,8 @@ class Service:
             candidate = Path(p.get('path') or self.package_root)
             if is_bundle(candidate):
                 self.package = select(candidate, self.store.base/'fusion-packages',
-                                      lambda serial: Adb(self.package_root, serial), p.get('serial'))
+                                      lambda serial: Adb(self.package_root, serial), p.get('serial'),
+                                      allow_unsigned=p.get('allow_unsigned') is True)
             elif candidate.is_file() and candidate.suffix.lower() == '.zip':
                 self.package = unpack_single(candidate, self.store.base/'release-packages')
             else:
