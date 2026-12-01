@@ -43,3 +43,16 @@ tools/ctlset/ctlset
 upstream/out-*/
 # the user's own list of files the self-update leaves alone (tools/self-update.sh, install.ps1)
 .mu300-keep
+# a local build layout that extends tools/build-layout.json (docs/LOCAL-BUILD.zh-CN.md)
+/tools/build-layout.local.json
+
+# UMS9632 platform: external caches are registered in the layout, never vendored here
+/platforms/u30pro/.cache/
+/platforms/u30pro/tools/build-layout.local.json
+/platforms/u30pro/build/
+/platforms/u30pro/**/*.cpio
+/platforms/u30pro/**/*.cpio.gz
+/platforms/u30pro/devices/u30pro/native/build/
+/platforms/u30pro/devices/u30pro/native/.cache/
+# ...but not the kernel source directory named firmware in the U30 Pro overlay
+!/platforms/u30pro/devices/u30pro/native/kernel/ums9632/overlay/drivers/firmware/
