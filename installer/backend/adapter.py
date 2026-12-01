@@ -519,6 +519,11 @@ class Adapter:
         record = self.ctx.record
         args = args_for(record, self.ctx.directory)
         self.bind(record['device']['serial'])
+        # bind() starts a new transport with root unverified. The payload's
+        # preparation reads the stock boot as root, so verify root here, as
+        # probe() does, before any read.
+        if self.adb.root_status() != 'ready':
+            raise ValueError('Root is not available on the selected device / 所选设备的 root 不可用')
         args.adb = self.adb.exe
         target = self.legacy.Android(args)
         storage = target.storage()

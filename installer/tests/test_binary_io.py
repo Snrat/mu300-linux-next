@@ -151,6 +151,44 @@ class LegacyGUI(unittest.TestCase):
                 self.android.read('cat /dev/block/by-name/boot_a',expected_size=32 << 20)
         self.assertEqual(len(pulls),1)
 
+    def generic_storage_fixture(self, root_status):
+        # check_generic_storage() binds a new transport; like the real Adb,
+        # this one refuses a read until root has been verified on it.
+        events=[]
+        class Transport:
+            def __init__(self,package,serial):self.serial=serial;self.exe='fixture-adb';self.su=None;self.context=None
+            def root_status(self):
+                events.append('root')
+                if root_status=='ready':self.su='su'
+                return root_status
+            def read(self,command,expected_size=None):
+                if self.su is None:raise ValueError('Root has not been verified')
+                events.append(('read',command,expected_size));return b'\0'*expected_size
+        legacy=self.adapter.legacy
+        legacy.Android.__init__=lambda android,args=None:None
+        legacy.Android.serial='selected';legacy.Android.slot='a';legacy.Android.vendor_identity={'fixture':True}
+        legacy.Android.storage=lambda android:{'CID':'a'*32}
+        legacy.prepare_generic=lambda root,manifest,target,module:target.read('cat /dev/block/by-name/boot_a',expected_size=64 << 20)
+        legacy.module=lambda root:None
+        (self.root/'desktop').mkdir();(self.root/'desktop/manifest.json').write_text('{}')
+        self.adapter.package['profile']='mu300-family'
+        self.record.update(choices={'method':'part'},plan={'method':'part','openwrt_bytes':4 << 30})
+        return events,patch('backend.adapter.Adb',Transport)
+
+    def test_generic_storage_check_verifies_root_on_its_new_transport(self):
+        # The GUI's online-shrink installation of a Fusion format 3 package
+        # stopped here with "Root has not been verified" on the U30 Air.
+        events,transport=self.generic_storage_fixture('ready')
+        with transport:self.adapter.check_generic_storage()
+        self.assertEqual(events,['root',('read','cat /dev/block/by-name/boot_a',64 << 20)])
+        self.assertEqual(self.record['generic_device'],{'fixture':True})
+
+    def test_generic_storage_check_stops_before_reading_without_root(self):
+        events,transport=self.generic_storage_fixture('magisk')
+        with transport,self.assertRaisesRegex(ValueError,'root'):self.adapter.check_generic_storage()
+        self.assertEqual(events,['root'])
+        self.assertNotIn('generic_device',self.record)
+
 
     def online_backup_fixture(self, block=512, slot='a'):
         from test_online_shrink import device
