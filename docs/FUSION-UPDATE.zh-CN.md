@@ -8,12 +8,17 @@
 |---|---|
 | `fusion-update check [--source URL]` | 下载并校验签名的版本索引 `fusion-index.json`，比较已装版本 |
 | `fusion-update download` | 下载上次检查到的通用包，可断点续传；核对大小、SHA-256 和包签名，不对就删掉 |
-| `fusion-update apply [--bundle 文件] [--reboot]` | 安装已下载的包，或电脑传上来的包 |
+| `fusion-update apply [--bundle 文件] [--extension 文件]... [--reboot]` | 安装已下载的包，或电脑传上来的包；已装扩展在新系统首次启动时重新安装 |
 | `fusion-update rollback [--reboot]` | 回到保留的上一版本和它的 boot |
 | `fusion-update status` | 当前或上一次操作的状态（JSON，给网页用） |
 | `fusion-update clean` | 删除保留的旧版本、下载和残留 |
+| `fusion-update extensions [--source URL]` | 下载并校验签名的扩展索引，列出适合本机的扩展、已装版本和可更新的版本 |
+| `fusion-update extension-install ID` | 按扩展索引下载 ID 的包（可断点续传），核对后交给 `mu300-ext install` 安装或更新 |
+| `fusion-update extension-install-file 文件` | 网页上传的扩展包：必须签名且适合本机，再交给 `mu300-ext install` |
+| `fusion-update extension-remove ID` | `mu300-ext remove ID` |
+| `fusion-update extension-status` | 当前或上一次扩展操作的状态（JSON） |
 
-只有执行 `check` 时才联网取索引，后台不轮询。索引地址默认是 `https://github.com/Snrat/mu300-linux-next/releases/latest/download/fusion-index.json`，可以用 uci 选项 `fusion_update.main.source` 改成镜像。通用包从索引所在的目录下载（跟随跳转后的地址），所以镜像只要同时放索引、签名和包即可。
+只有执行 `check` 和 `extensions` 时才联网取索引，后台不轮询。扩展操作与系统更新共用一把锁，状态写在 `extensions-status.json`，不覆盖系统更新的 `status.json`。扩展的细节见 [扩展包设计](EXTENSIONS.zh-CN.md)。索引地址默认是 `https://github.com/Snrat/mu300-linux-next/releases/latest/download/fusion-index.json`，可以用 uci 选项 `fusion_update.main.source` 改成镜像。通用包从索引所在的目录下载（跟随跳转后的地址），所以镜像只要同时放索引、签名和包即可。扩展索引默认是 `https://github.com/Snrat/mu300-linux-next/releases/download/extensions/fusion-extensions.json`（固定发布 `extensions`），uci 选项是 `fusion_update.main.extensions_source`。
 
 原项目的 `mu300-update` 仍是函数库（`mu300-user-packages`、构建脚本和账号迁移服务会加载它）。在 Fusion 镜像上，它的 `check` 转给 `fusion-update`，`apply`、`boot`、`rollback`、`rollback-boot`、`clean` 拒绝执行并提示改用 `fusion-update`，不会再装上原项目的系统。
 
@@ -23,12 +28,12 @@
 
 1. 在电脑上校验包签名（未签名的包不提供升级），读取设备的机型和版本，确认包里的版本更新；
 2. 只把本机型用到的组件和目录、签名打成一个小 ZIP，连同包里自带的 `fusion-update`（及其所需的 `mu300-update` 函数库和校验模块）上传到设备 Linux 分区的 `.fusion-update/upload/`，核对上传后的 SHA-256；
-3. 显示计划，输入 yes 后在设备后台运行 `fusion-update apply --bundle … --reboot`，跟随设备的状态文件显示进度；判断状态时用设备自己的时钟；
+3. 显示计划，输入 yes 后在设备后台运行 `fusion-update apply --bundle … --reboot`，跟随设备的状态文件显示进度；判断状态时用设备自己的时钟。`--extension 文件`（可给多个）把扩展包一起上传，作为新系统的扩展包优先使用（离线时或扩展索引里没有的扩展）；
 4. 设备重启后用同一密码重新连接，确认运行的是新版本，再删除上传的文件。
 
 设备端失败时保留 `status.json` 和上传目录里的 `remote.log`，便于查看原因。`--rollback`（菜单 4）同样经 SSH 调用 `fusion-update rollback --reboot`。R1 设备还没有 `fusion-update`，也能这样升级到 R2。
 
-测试：`tests/test_fusion_remote.py` 用脚本化的设备覆盖成功、取消、密码错误重试、设备端失败、版本不新、空间不足、未签名包和回退。
+测试：`tests/test_fusion_remote.py` 用脚本化的设备覆盖成功、取消、密码错误重试、设备端失败、版本不新、空间不足、未签名包、随附扩展包和回退。
 
 ## 设备网页“系统更新”
 
@@ -41,6 +46,8 @@ LuCI 的“系统 → 系统更新”（`luci-app-mu300` 的 `view/mu300/update.
 - 可以把更新源改成镜像地址，或恢复默认。
 
 后端是 rpcd 的 ucode 插件 `fusionupdate`（`usr/share/rpcd/ucode/fusionupdate.uc`，逻辑在 `usr/share/ucode/mu300/update.uc`）。读取权限只有 `status`，写入权限只有 `check`、`upgrade`、`rollback`、`set_source`；后台启动的命令都是固定的，`set_source` 只接受 http(s) 地址并写进 uci。
+
+“系统 → 扩展包”（`view/mu300/extensions.js`，rpcd 插件 `fusionextensions`，逻辑在 `usr/share/ucode/mu300/extensions.uc`）按同样的规则调用上面的扩展命令，见 [扩展包设计](EXTENSIONS.zh-CN.md)。写入权限是 `check`、`install`、`remove`、`install_upload`、`set_source`，扩展 id 要在已装或索引提供的范围内；上传只允许写 Linux 分区上固定的一个文件。
 
 ## 信任
 
@@ -57,9 +64,10 @@ LuCI 的“系统 → 系统更新”（`luci-app-mu300` 的 `view/mu300/update.
    - 本机安装信息（存储模式、安装身份、四个 boot-control 记录）从当前 boot 原样带过去。存储模式是 `install-part`、`prepare` 这类未完成状态时停止，交给电脑端安装器；
    - 桌面段用新版本的 `desktop/boot_image.py` 和 `desktop/files/boot` 生成。设备上没有 LZ4 压缩工具，所以这一段用只含字面量的 LZ4 帧（`build-boot-image.py` 的 `lz4_literal`），比压缩版大约多 3 MB，仍在 48 MiB 之前结束；
    - 生成后先用编解码器读回核对：内核、init、带过来的文件和 Android 运行库都在。当前 boot 留作备份。
-3. 用 `mu300-update` 的 `apply_one` 把新系统解到 `openwrt.new`，带过设置（`etc/config`、`etc/mu300`、蜂窝、蓝牙、dropbear、crontab、`root/` 等）、账号、厂商文件和启用的服务，记录用户自装的软件包，然后交换目录：`openwrt` → `openwrt.old`，`openwrt.new` → `openwrt`。旧的 OTA 插件和 `/etc/unisoc-ota` 不在保留清单里，不会带进新系统。
-4. 写入新 boot 并回读。写入失败时换回旧系统，恢复旧 boot。
-5. 用 `mu300-next-boot --trial` 安排一次 OpenWrt 试启动，不改默认启动选择；连续启动失败会回到 Android。
+3. **已装扩展**：为每个已装扩展找一个适合新系统的包，依次取 `--extension` 给的包、保留的副本、扩展索引里的包（下载后核对大小、SHA-256、签名和是否适合新系统）。有扩展找不到包时在这里停止，系统不变。
+4. 用 `mu300-update` 的 `apply_one` 把新系统解到 `openwrt.new`，带过设置（`etc/config`、`etc/mu300`、蜂窝、蓝牙、dropbear、crontab、`root/` 等）、账号、厂商文件和启用的服务，记录用户自装的软件包。切换之前，`apply_one` 调用 `fusion-update` 的 `new_system_hook`：扩展包放进新系统的 `/etc/mu300/extensions/pending/`（首次启动重新安装），去掉带过去的扩展记录和副本，把扩展的软件包从用户自装包名单里去掉，把挪开的扩展配置放回原处，复制只属于扩展的 `/etc` 目录（如 `/etc/openclash`）。然后交换目录：`openwrt` → `openwrt.old`，`openwrt.new` → `openwrt`。旧的 OTA 插件和 `/etc/unisoc-ota` 不在保留清单里，不会带进新系统。
+5. 写入新 boot 并回读。写入失败时换回旧系统，恢复旧 boot。
+6. 用 `mu300-next-boot --trial` 安排一次 OpenWrt 试启动，不改默认启动选择；连续启动失败会回到 Android。
 
 状态和备份在 Linux 分区的 `.fusion-update/` 里：`status.json`、`index/`、`download/`、`rollback/`（上一版本的 boot 备份和计划）。MU300 的 boot 只按 48 MiB 以内加尾部 64 字节校验和写入，之后的持久启动日志每次启动都会变，不影响回退。
 
@@ -73,7 +81,9 @@ LuCI 的“系统 → 系统更新”（`luci-app-mu300` 的 `view/mu300/update.
 - 签名、版本和索引命名空间；
 - 经本地 HTTP 服务检查、断点续传下载、安装；被篡改的下载被删除；
 - 安装后回退，写 boot 失败时恢复旧系统和旧 boot；
-- 原差分 OTA 交付测试保护的用户状态：Wi-Fi（含关闭的射频）、流量账本、蓝牙配对、NFC 和按键设置、账号、用户软件包。
+- 原差分 OTA 交付测试保护的用户状态：Wi-Fi（含关闭的射频）、流量账本、蓝牙配对、NFC 和按键设置、账号、用户软件包；
+- 已装扩展：副本、扩展索引（经本地 HTTP 服务）、给定文件三种来源交给新系统，配置和扩展自己的 `/etc` 目录带过去，回退后旧系统的扩展原样；签名不对的给定文件、找不到适合新系统的包、取不到扩展索引时不改动；
+- 扩展命令：列出、按索引安装、上传的包、卸载，被篡改的下载不安装。
 
 以上都是离线验证。U30 Air 的实机验收在 F7。
 
@@ -89,4 +99,4 @@ LuCI 的“系统 → 系统更新”（`luci-app-mu300` 的 `view/mu300/update.
 
 ## 实现语言
 
-AGENTS.md 要求设备端新功能用 ucode。这里的签名校验（Ed25519）、通用包拼装和 boot 镜像的字节处理用镜像已带的 python3，复用安装器里已经测试过的同一份代码；用 ucode 重写这些字节处理风险更大。流程控制用 shell 并复用 `mu300-update` 的迁移函数。设备网页的后端（F4）用 ucode。
+AGENTS.md 要求设备端新功能用 ucode。这里的签名校验（Ed25519）、通用包拼装和 boot 镜像的字节处理用镜像已带的 python3，复用安装器里已经测试过的同一份代码；用 ucode 重写这些字节处理风险更大。流程控制用 shell 并复用 `mu300-update` 的迁移函数。设备网页的后端（F4、扩展包页面）用 ucode；扩展包的安装和事务（`mu300-ext`）也是 ucode，只有签名校验交给同一个 python3 辅助程序。

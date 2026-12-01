@@ -55,7 +55,7 @@ sudo dnf install git python3 gcc make cmake clang llvm lld bison flex m4 \
 4. 回退到设备保留的上一版本，也可用 `--rollback` 直接进入（R2 起）；
 5. 其他，进入命令行安装器。
 
-3 和 4 不需要 ADB，只连 OpenWrt 的 SSH（默认 `root@192.168.77.1`，`--host` 可改），过程见 [设备端全量更新](FUSION-UPDATE.zh-CN.md)。
+3 和 4 不需要 ADB，只连 OpenWrt 的 SSH（默认 `root@192.168.77.1`，`--host` 可改），过程见 [设备端全量更新](FUSION-UPDATE.zh-CN.md)。升级时已装的扩展包会在新系统里重新安装；设备取不到扩展索引时，可以用 `--extension FILE` 一起提供，见 [扩展包设计](EXTENSIONS.zh-CN.md)。
 
 1 和 2 由包内 `installer/` 下的安装器后端执行，驱动是 `fusion_driver.py`，按协议 1 运行：
 

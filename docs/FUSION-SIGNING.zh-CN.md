@@ -11,6 +11,7 @@
 | `Fusion-Install.py`（便携版） | 签名正确时显示签名者。未签名的包默认拒绝，加 `--allow-unsigned` 才继续，并提示“来源未经验证”。签名不符一律拒绝，加了这个参数也一样 |
 | 电脑端图形安装器导入通用 ZIP（后端 `universal.py`） | 同样校验。协议的 `package` 命令只有带 `allow_unsigned: true` 才接受未签名的包；目前界面不提供这个选项，所以只能导入签名正确的包。原生安装器要用新后端重新构建后才有这项校验 |
 | 设备上 OpenWrt 的 `apk` 软件包 | 不受影响 |
+| 扩展包（`*.fusion-ext.zip`）和扩展索引 | 同一把发布密钥，另用两个命名空间，见下面“扩展包和扩展索引” |
 
 Android 应用（OpenWrt-Tools.apk）、Diff Studio 差异包和系统内差分 OTA 已在阶段 F 删除。全量更新沿用这里的包签名；版本索引 `fusion-index.json` 由同一把发布密钥另用命名空间 `mu300-fusion-index` 签名，见下面“版本索引”。
 
@@ -43,7 +44,7 @@ cat ~/.config/mu300-fusion/release-signing.pub
 把公钥加进 `installer/backend/fusion-signers` 并提交，例如：
 
 ```
-mu300-fusion namespaces="mu300-fusion-bundle,mu300-fusion-index",valid-after="20261201" ssh-ed25519 AAAA…
+mu300-fusion namespaces="mu300-fusion-bundle,mu300-fusion-index,mu300-fusion-extension,mu300-fusion-extensions",valid-after="20261201" ssh-ed25519 AAAA…
 ```
 
 私钥和口令要另外备份（离线介质或密码管理器）。丢失私钥只能换钥，不能补签。
@@ -103,6 +104,41 @@ python tools\fusion-release.py publish <发布目录>
 ```sh
 ssh-keygen -Y verify -f fusion-signers -I mu300-fusion -n mu300-fusion-index \
   -s fusion-index.json.sig < fusion-index.json
+```
+
+## 扩展包和扩展索引
+
+同一把发布密钥还签两样东西，各用自己的命名空间，彼此和通用包、版本索引都不能互相顶替：
+
+| 签什么 | 命名空间 | 签名放在 |
+|---|---|---|
+| 扩展包的 `extension.json`（列着每个 APK 的 SHA-256） | `mu300-fusion-extension` | 包内的 `extension.json.sig` |
+| 扩展索引 `fusion-extensions.json` | `mu300-fusion-extensions` | 同目录的 `fusion-extensions.json.sig` |
+
+```powershell
+python tools\fusion-sign.py extension-extract <扩展包.fusion-ext.zip> --out $env:USERPROFILE\ext-sign
+ssh-keygen -Y sign -f <私钥文件> -n mu300-fusion-extension $env:USERPROFILE\ext-sign\extension.json
+python tools\fusion-sign.py extension-attach <扩展包.fusion-ext.zip> $env:USERPROFILE\ext-sign\extension.json.sig <输出目录>\<同名>.fusion-ext.zip
+
+python tools\fusion-release.py extensions-index <发布目录>
+ssh-keygen -Y sign -f <私钥文件> -n mu300-fusion-extensions <发布目录>\fusion-extensions.json
+python tools\fusion-release.py extensions-check <发布目录>
+python tools\fusion-release.py extensions-publish <发布目录>
+```
+
+- `extension-attach` 先用仓库的 `fusion-signers` 校验签名，再写出带签名的新包；已签名的包和已存在的输出都拒绝。
+- `extensions-index` 只收录签名正确的扩展包；`extensions-check` 核对索引签名，以及每个包的大小、SHA-256、自身签名和清单。
+- `extensions-publish` 上传到固定发布 `extensions`（不标记为最新），已发布的扩展包从不替换。不加 `--yes` 只打印命令，发布前要确认内容。
+- 设备上 `mu300-ext` 交给更新器的辅助程序校验扩展包签名，`fusion-update` 校验扩展索引签名，都用镜像里的 `fusion-signers`；桌面安装器用安装包里随附的同一份文件。细节见 [扩展包设计](EXTENSIONS.zh-CN.md)。
+
+手动验证：
+
+```sh
+unzip -p 扩展包.fusion-ext.zip extension.json > extension.json
+unzip -p 扩展包.fusion-ext.zip extension.json.sig > extension.json.sig
+ssh-keygen -Y verify -f fusion-signers -I mu300-fusion -n mu300-fusion-extension -s extension.json.sig < extension.json
+ssh-keygen -Y verify -f fusion-signers -I mu300-fusion -n mu300-fusion-extensions \
+  -s fusion-extensions.json.sig < fusion-extensions.json
 ```
 
 ## 换钥
