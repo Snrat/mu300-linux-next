@@ -101,7 +101,7 @@ class ColdModem(ShellTest):
         self.stub('mount','echo "mount $*" >> "$STUBLOG/calls"')
 
     def call(self,shell,**env):
-        return self.script(shell,BIN/'mu300-modem-coldboot',self.android,self.args,
+        return self.script(shell,TOP/'rootfs/overlay/opt/mu300/bin/mu300-modem-coldboot',self.android,self.args,
                            MU300_SYSROOT=self.root,MU300_BIN=self.stubs,**env)
 
     def test_other_boards_and_normal_boot_do_not_probe_or_patch(self):

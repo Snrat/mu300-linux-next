@@ -355,7 +355,7 @@ class Neutral(unittest.TestCase):
     def test_packaged_installer_finds_the_validator_beside_itself(self):
         for tree in (TOP,):
             text = (tree / 'desktop/package.py').read_text(encoding='utf-8')
-            self.assertIn("shutil.copyfile(TOP/'installer/backend/extension.py', dest/'extension.py')", text)
+            self.assertRegex(text, r"shutil.copyfile\((TOP|REPO)/'installer/backend/extension.py', dest/'extension.py'\)")
         with tempfile.TemporaryDirectory(prefix='installer package ') as temp:
             root = Path(temp)
             support = root / 'desktop'

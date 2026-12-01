@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import unittest
 
+import os
 from helpers import BIN, TOP, shells
 
 OPENWRT = TOP / 'openwrt' / 'overlay'
@@ -47,7 +48,7 @@ class Syntax(unittest.TestCase):
             if kind == 'bash' and not shutil.which('bash'):
                 continue
             for s in ([['bash']] if kind == 'bash' else sh_shells):
-                with self.subTest(script=str(p.relative_to(TOP)), shell=' '.join(s)):
+                with self.subTest(script=os.path.relpath(p, TOP), shell=' '.join(s)):
                     r = subprocess.run(s + ['-n', str(p)], capture_output=True, text=True)
                     self.assertEqual(r.returncode, 0, r.stderr)
 
