@@ -27,6 +27,10 @@ FILES={
  'etc/hotplug.d/power_supply/75-mu300-charge':'openwrt/luci-app-mu300/root/etc/hotplug.d/power_supply/75-mu300-charge',
 }
 
+def source_path(rel):
+    """devices/ is this platform's; every other source is shared at the repository root."""
+    return (TOP if rel.startswith('devices/') else REPO)/rel
+
 def release(root,version,files):
     mu_release(root,version,{'usr/lib/anchor':b'old'})
     payload=root/'payload/mu300-openwrt.tar.gz'
@@ -49,7 +53,7 @@ def release(root,version,files):
 @unittest.skipUnless(os.name=='posix' and os.geteuid()==0,'POSIX root for actual updater metadata')
 class ChargeDelivery(unittest.TestCase):
     def test_two_updates_and_each_rollback_preserve_radio_wifi_bluetooth_and_data(self):
-        current={name:(TOP/source).read_bytes() for name,source in FILES.items()}
+        current={name:source_path(source).read_bytes() for name,source in FILES.items()}
         runtime=runpy.run_path(str(TOP/'tools/u30pro-runtime.py'))
         receipt_path=runtime['OUT']/'runtime.json'
         if not receipt_path.is_file():
@@ -58,7 +62,7 @@ class ChargeDelivery(unittest.TestCase):
         for name,target in (('u30pro-panel','opt/u30pro/bin/u30pro-panel'),('mu300-keys','usr/sbin/mu300-keys')):
             row=receipt['files'][name]
             for source,digest in row['inputs']['sources'].items():
-                self.assertEqual(hashlib.sha256((TOP/source).read_bytes()).hexdigest(),digest)
+                self.assertEqual(hashlib.sha256(source_path(source).read_bytes()).hexdigest(),digest)
             current[target]=(runtime['OUT']/name).read_bytes()
             self.assertEqual(hashlib.sha256(current[target]).hexdigest(),row['sha256'])
         current['usr/lib/anchor']=b'old'

@@ -30,13 +30,17 @@ FILES={
  'usr/lib/lua/luci/i18n/mu300.en.lmo':'openwrt/luci-app-mu300/lmo/mu300.en.lmo',
  'usr/lib/lua/luci/i18n/mu300.tr.lmo':'openwrt/luci-app-mu300/lmo/mu300.tr.lmo',
 }
+
+def source_path(rel):
+    """devices/ is this platform's; every other source is shared at the repository root."""
+    return (TOP if rel.startswith('devices/') else REPO)/rel
 USER={'etc/config/wireless':b'user AP/password',
       'etc/config/unisoc_modem':b'user RF permissions',
       'etc/config/u30pro_native_control':b'user wallpaper settings',
       'root/wallpaper.png':b'user wallpaper', 'root/plugin/settings':b'user plugin data'}
 
 def current(iteration=0):
-    data={p:(TOP/source).read_bytes() for p,source in FILES.items()}
+    data={p:source_path(source).read_bytes() for p,source in FILES.items()}
     data['usr/share/ucode/mu300/high-rail.uc']+=b'\n'*iteration
     panel=Path(os.environ.get('HIGH_RAIL_PANEL','/home/kano/openwrt-build/artifacts/u30pro-runtime/u30pro-panel'))
     binary=panel.read_bytes()
