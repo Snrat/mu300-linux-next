@@ -49,7 +49,7 @@ cd /mnt/d/Git/u30pro_openwrt
 python3 tools/build-release.py build --config tools/build-layout.local.json --workspace /home/kano/openwrt-build --jobs 4
 python3 tools/build-release.py check --config tools/build-layout.local.json --workspace /home/kano/openwrt-build
 python3 tools/build-release.py run --config tools/build-layout.local.json --workspace /home/kano/openwrt-build --label u30pro-native-regression -- \
-  taskset -c 14,15 nice -n 19 ionice -c 3 sh tools/test-u30pro-native.sh
+  env U30PRO_CHECK_JOBS=2 taskset -c 14,15 nice -n 19 ionice -c 3 sh tools/test-u30pro-native.sh
 ```
 
 `check` 校验源文件来源、显式输入、公开启动模板及其摘要；不访问实机。
@@ -64,6 +64,11 @@ python3 tools/build-release.py run --config tools/build-layout.local.json --work
   第一个机型的记录，不再重跑。
 - 根目录检查 `test-u30pro-root.py`：另加机型和准备好的根目录内容（不含打包时写入的
   `release.json`、`image-version` 和 OTA `current.json`），每个机型都运行。
+
+`test-u30pro-native.sh` 的约 60 项检查彼此独立（各自的临时目录、容器和套接字），由
+`tools/parallel-checks.py` 同时运行，默认 8 项，`U30PRO_CHECK_JOBS` 可改；每项的输出在结束后
+整段打印，出现失败后不再启动新的检查。`test-u30pro-root.py` 中目标 Python 下的 8 组单元测试
+也各用一个容器同时运行。
 
 下次构建输入完全相同时跳过对应的组，日志写明沿用的记录；每一步通过时日志记下用时。
 设 `U30PRO_FORCE_TESTS=1` 强制两组都重跑。源码有未提交改动时照常运行，不写记录。

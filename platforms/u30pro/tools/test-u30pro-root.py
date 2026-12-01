@@ -15,7 +15,7 @@ ROOT=Path(LAYOUT['maintenance'])
 MODEL=runpy.run_path(str(TOP/'tools/ums9632-profile.py'))['selected']()
 
 
-def run(command, platform_fixture=None):
+def run(command, platform_fixture=None, merge=False):
     # A chroot is not booted: expose only entropy/null, not host hardware.
     uptime=ROOT/'proc/uptime'
     created_uptime=not uptime.exists()
@@ -28,9 +28,31 @@ def run(command, platform_fixture=None):
     try:
         return subprocess.check_output(['docker','run','--rm','--platform','linux/arm64',
             '-v',str(ROOT)+':/target',*mounts,'--entrypoint','/bin/sh',LAYOUT['rootfs_image'],
-            '-ec',command],text=True)
+            '-ec',command],text=True,stderr=subprocess.STDOUT if merge else None)
     finally:
         if created_uptime:uptime.unlink(missing_ok=True)
+
+
+def run_parallel(jobs):
+    """Run independent (command, platform fixture) jobs in their own containers at
+    once. Each job's stdout and stderr print together, in job order, after all end;
+    the first failed job is then raised."""
+    from concurrent.futures import ThreadPoolExecutor
+    # One shared mount point for every container, created before any starts.
+    uptime=ROOT/'proc/uptime'
+    created_uptime=not uptime.exists()
+    if created_uptime:uptime.touch()
+    def one(job):
+        try:return 0,run(*job,merge=True)
+        except subprocess.CalledProcessError as error:return error.returncode,error.output
+    try:
+        with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
+            results=list(pool.map(one,jobs))
+    finally:
+        if created_uptime:uptime.unlink(missing_ok=True)
+    for _,output in results:print(output,end='')
+    for (command,_),(code,output) in zip(jobs,results):
+        if code:raise subprocess.CalledProcessError(code,command,output)
 
 
 def kernel_checks():
@@ -120,23 +142,27 @@ def modem_checks(include_dashboard=True):
             # fixture defaults to 0644, unlike the installed /opt entry points.
             if name.startswith('rootfs/overlay/opt/mu300/bin/'):
                 dest.chmod(0o755)
-        if include_dashboard:
-            print(run('chroot /target /bin/sh -ec "cd /tmp/u30pro-snapshot-test/tests; '
-                      'python3 -m unittest test_native_dashboard.NativeSnapshot"'),end='')
         platform_fixture=snapshot/'platform.fixture'
         platform_fixture.write_text('mu300\n')
-        print(run('chroot /target /bin/sh -ec "mkdir -p /var/run/ubus; cd /tmp/u30pro-snapshot-test/tests; '
-                  'MU300_TEST_SHELLS=sh MU300_TEST_UBUSD=/sbin/ubusd MU300_TEST_UBUS=/bin/ubus python3 -m unittest -v '
-                  'test_modemd.ModemdUbus.test_scoped_collect_writes_only_the_requested_sim_cache_and_channel '
-                  'test_modemd.ModemdUbus.test_full_round_publishes_serving_and_neighbors_while_identity_is_pending '
-                  'test_modemd.ModemdUbus.test_unanswered_core_publishes_error_without_identity_or_number_reads '
-                  'test_modemd.ModemdUbus.test_at_status_and_events '
-                  'test_cellular_mobility test_data_events test_sms_events test_sms_slot_receive test_registration_scope"',platform_fixture),end='')
-        print(run('chroot /target /bin/sh -ec "mkdir -p /var/run/ubus; cd /tmp/u30pro-snapshot-test/tests; '
-                  'MU300_TEST_SHELLS=sh MU300_TEST_UBUSD=/sbin/ubusd MU300_TEST_UBUS=/bin/ubus python3 -m unittest -v '
-                  'test_modemd.ModemdUbus.test_pro_shared_pool_publishes_the_requested_card '
-                  'test_modemd.ModemdUbus.test_pro_bearer_events_during_commands_and_idle '
-                  'test_modemd.ModemdUbus.test_pro_nr0_voice_reaches_forwarding_and_screen_through_owner"'),end='')
+        # Every unittest run starts its own private ubusd and temporary files, so
+        # the groups run in separate containers at once (python3 under qemu is
+        # the slow part: one container for all of them took about 200 s).
+        unittest=('chroot /target /bin/sh -ec "mkdir -p /var/run/ubus; cd /tmp/u30pro-snapshot-test/tests; '
+                  'MU300_TEST_SHELLS=sh MU300_TEST_UBUSD=/sbin/ubusd MU300_TEST_UBUS=/bin/ubus python3 -m unittest -v ')
+        jobs=[]
+        if include_dashboard:
+            jobs.append(('chroot /target /bin/sh -ec "cd /tmp/u30pro-snapshot-test/tests; '
+                         'python3 -m unittest test_native_dashboard.NativeSnapshot"',None))
+        jobs.append((unittest+'test_modemd.ModemdUbus.test_scoped_collect_writes_only_the_requested_sim_cache_and_channel '
+                     'test_modemd.ModemdUbus.test_full_round_publishes_serving_and_neighbors_while_identity_is_pending '
+                     'test_modemd.ModemdUbus.test_unanswered_core_publishes_error_without_identity_or_number_reads '
+                     'test_modemd.ModemdUbus.test_at_status_and_events"',platform_fixture))
+        for module in ('test_cellular_mobility','test_data_events','test_sms_events','test_sms_slot_receive','test_registration_scope'):
+            jobs.append((unittest+module+'"',platform_fixture))
+        jobs.append((unittest+'test_modemd.ModemdUbus.test_pro_shared_pool_publishes_the_requested_card '
+                     'test_modemd.ModemdUbus.test_pro_bearer_events_during_commands_and_idle '
+                     'test_modemd.ModemdUbus.test_pro_nr0_voice_reaches_forwarding_and_screen_through_owner"',None))
+        run_parallel(jobs)
     finally:
         shutil.rmtree(snapshot)
         # These unbooted-test directories are empty; never remove live files.
@@ -479,20 +505,11 @@ def main(include_modem=True):
     assert 'mu300cellv6' not in (ROOT/'etc/config/network').read_text()
     assert '/dev/stty_nr0' in (ROOT/'opt/mu300/lib/modemd-service.sh').read_text()
     if include_modem:modem_checks()
-    # Repeated snapshots must not exhaust ubusd in the persistent screen feed.
-    subprocess.run([sys.executable,str(TOP/'tests/u30pro_bus_lifetime.py')],check=True)
-    subprocess.run([sys.executable,str(TOP/'tests/u30pro_display_handoff.py')],check=True)
+    # The screen, panel and NFC source tests (bus lifetime, display handoff, power
+    # menu, charging, SIM status, wallpaper, colour, refresh, NFC) read no prepared
+    # root; test-u30pro-native.sh runs them once per build. This one runs the
+    # feeder in the prepared root.
     subprocess.run([sys.executable,str(TOP/'tests/u30pro_screen_bandwidth.py')],check=True)
-    subprocess.run([sys.executable,str(TOP/'tests/u30pro_charging_animation.py')],check=True)
-    subprocess.run([sys.executable,str(TOP/'tests/u30pro_sim_status.py')],check=True)
-    subprocess.run([sys.executable,str(TOP/'tests/u30pro_power_menu.py')],check=True)
-    subprocess.run([sys.executable,str(TOP/'tests/u30pro_screen_charge.py')],check=True)
-    subprocess.run([sys.executable,str(TOP/'tests/u30pro_wallpaper_scenes.py')],check=True)
-    subprocess.run([sys.executable,str(TOP/'tests/u30pro_wallpaper_tiles.py')],check=True)
-    subprocess.run([sys.executable,str(TOP/'tests/u30pro_glass_colour.py')],check=True)
-    subprocess.run([sys.executable,str(TOP/'tests/u30pro_high_refresh.py')],check=True)
-    subprocess.run([sys.executable,'-m','unittest','discover','-s',str(TOP/'tests'),
-                    '-p','test_u30pro_nfc.py'],check=True)
     # Execute the real target ucode/UCI module with an isolated configuration
     # and mocked ubus, never attach a physical wireless interface.
     for source in ('u30pro_wifi_native.uc','u30pro_channels.uc','u30pro_carrier.uc','roaming.uc','signal_queue.uc','f50pro_led.uc'):
