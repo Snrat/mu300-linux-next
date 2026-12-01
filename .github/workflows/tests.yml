@@ -36,6 +36,10 @@ jobs:
           if [ "$RUNNER_OS" = Linux ]; then
             sudo apt-get update -qq
             sudo apt-get install -y -qq dash busybox lz4 libjson-c-dev >/dev/null
+            # Ubuntu 26.04's uutils mkdir (0.10) lets two concurrent mkdir of one directory both succeed, which
+            # breaks the device scripts' mkdir locks; the device has BusyBox's. Use GNU coreutils instead.
+            sudo apt-get install -y -qq --allow-remove-essential coreutils-from-gnu coreutils-from-uutils- >/dev/null
+            mkdir --version | head -n 1
           fi
           python3 -m pip install -q lz4 || python3 -m pip install -q --break-system-packages lz4
           # Ubuntu ships python3-cryptography; the BTHome and proxy tests encrypt with it.

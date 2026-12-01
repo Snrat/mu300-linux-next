@@ -1,6 +1,7 @@
 """One test entry covers the shared tests and every platform's tests, locally and in CI."""
 import os
 import runpy
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -33,6 +34,9 @@ class Suites(unittest.TestCase):
         self.assertIn('tools/build-test-ucode.sh', workflow)
         self.assertIn('MU300_TEST_UBUSD', workflow)
 
+    def test_ci_locks_with_gnu_mkdir(self):
+        self.assertIn('coreutils-from-gnu coreutils-from-uutils-', WORKFLOW.read_text(encoding='utf-8'))
+
     def test_root_pass_runs_only_the_tests_marked_root(self):
         with tempfile.TemporaryDirectory() as directory:
             (Path(directory) / 'test_marked.py').write_text(
@@ -59,6 +63,27 @@ class Suites(unittest.TestCase):
                                 capture_output=True, text=True, timeout=60)
         self.assertEqual(result.returncode, 2)
         self.assertIn('run it as root', result.stderr)
+
+
+class Host(unittest.TestCase):
+    @requires('sh', 'mkdir', why='the race runs in a shell')
+    def test_mkdir_admits_one_of_two_concurrent_callers(self):
+        # The device scripts take locks with mkdir (BusyBox's on the device). Ubuntu 26.04's uutils mkdir 0.10 let
+        # both of two concurrent callers succeed; CI installs GNU coreutils instead.
+        race = '''i=0; both=0
+while [ $i -lt 100 ]; do
+  d=$1/lock.$i
+  ( mkdir "$d" 2>/dev/null && echo a ) > "$1/a" & ( mkdir "$d" 2>/dev/null && echo b ) > "$1/b" & wait
+  [ -s "$1/a" ] && [ -s "$1/b" ] && both=$((both + 1))
+  i=$((i + 1))
+done
+echo "$both"'''
+        with tempfile.TemporaryDirectory() as directory:
+            result = subprocess.run(['sh', '-c', race, 'sh', directory], capture_output=True, text=True, timeout=120)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        version = (subprocess.run(['mkdir', '--version'], capture_output=True, text=True).stdout.splitlines() or [''])[0]
+        self.assertEqual(result.stdout.strip(), '0', f'{shutil.which("mkdir")} ({version or "no --version"}) let '
+                         'two concurrent mkdir of one directory both succeed; the device scripts lock with mkdir')
 
 
 class Requires(unittest.TestCase):
