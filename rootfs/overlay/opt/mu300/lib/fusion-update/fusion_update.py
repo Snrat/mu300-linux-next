@@ -215,6 +215,17 @@ def extension_fetched(root, package, ident, sha256, size, rootfs=None):
     return {'id': ext.id, 'version': ext.version, 'signer': signer}
 
 
+def extension_file(root, package):
+    """A package someone uploaded: integrity, a valid signature (an unsigned one is refused here; mu300-ext
+    --allow-unsigned on the command line is the way for one's own build), and this system."""
+    lib = extension_lib()
+    ext = lib.load_extension(package)
+    signer = lib.check_origin(ext, signers(), module('fusion_signature.py')['verify'],
+                              flag='--allow-unsigned (mu300-ext on the command line)')
+    compatible(ext, system_target(root))
+    return {'id': ext.id, 'version': ext.version, 'name': ext.name, 'signer': signer}
+
+
 def extensions_plan(old, rootfs, out, given=()):
     """A package of every extension installed in OLD for the system in ROOTFS, copied to OUT/<id>.fusion-ext.zip:
     a file the user gave (an unsigned one is their choice; a bad signature is refused), else the kept copy. The
@@ -705,6 +716,8 @@ def main(argv=None):
     nine.add_argument('--sha256', required=True)
     nine.add_argument('--bytes', type=int, required=True)
     nine.add_argument('--rootfs')
+    twelve = actions.add_parser('extension-file', help='an uploaded package (signed, for this system)')
+    twelve.add_argument('package')
     ten = actions.add_parser('extensions-plan', help="packages of the installed extensions for a new system")
     ten.add_argument('--old', required=True)
     ten.add_argument('--rootfs', required=True)
@@ -736,6 +749,8 @@ def main(argv=None):
             result = extensions_catalog(args.root, args.catalog, args.signature, args.rootfs)
         elif args.action == 'extension-fetched':
             result = extension_fetched(args.root, args.package, args.id, args.sha256, args.bytes, args.rootfs)
+        elif args.action == 'extension-file':
+            result = extension_file(args.root, args.package)
         elif args.action == 'extensions-plan':
             result = extensions_plan(args.old, args.rootfs, args.out, args.given)
         elif args.action == 'extensions-carry':

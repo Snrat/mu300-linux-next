@@ -920,6 +920,37 @@ class Extensions(Device):
         self.assertIn('failed its checks', result.stderr)
         self.assertEqual(len((self.tmp / 'mu300-ext').read_text().splitlines()), 1)
 
+    def test_uploaded_package_and_removal(self):
+        stub = self.tmp / 'stub-bin'
+        stub.mkdir()
+        (stub / 'mu300-ext').write_text('#!/bin/sh\necho "$@" >> "$STUBLOG/mu300-ext"\n')
+        (stub / 'mu300-ext').chmod(0o755)
+        upload = self.disk / '.fusion-update/upload-extension.fusion-ext.zip'
+        upload.parent.mkdir(parents=True, exist_ok=True)
+        run = lambda code: self.run_updater(f'STATUS=extensions-status.json; BIN="{stub}"; ' + code)
+        # signed and for this system: installed, the upload removed
+        shutil.copyfile(self.package('1.0-2'), upload)
+        result = run(f'OPERATION=extension-install-file; extension_install_file "{upload}"')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.tmp / 'mu300-ext').read_text().split(), ['install', str(upload)])
+        self.assertFalse(upload.exists())
+        status = json.loads((self.disk / '.fusion-update/extensions-status.json').read_text())
+        self.assertEqual((status['stage'], status['result'], status['message']), ('installed', 'done', 'alpha 1.0-2 is installed'))
+        # unsigned, or for another OpenWrt: refused and deleted, mu300-ext not run
+        for name, package in (('unsigned', self.package('1.0-3', key=False)), ('other', self.package('2.0-1', openwrt='26.06.0'))):
+            with self.subTest(name):
+                shutil.copyfile(package, upload)
+                result = run(f'OPERATION=extension-install-file; extension_install_file "{upload}"')
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('not a signed extension package for this system; it was deleted', result.stderr)
+                self.assertFalse(upload.exists())
+        self.assertEqual(len((self.tmp / 'mu300-ext').read_text().splitlines()), 1)
+        result = run('OPERATION=extension-remove; extension_remove alpha')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.tmp / 'mu300-ext').read_text().splitlines()[-1], 'remove alpha')
+        result = run('OPERATION=extension-remove; extension_remove "../x"')
+        self.assertIn('not an extension id', result.stderr)
+
 
 class ExtensionSignature(ShellTest):
     """The helper's verify-extension, which mu300-ext runs for a signed extension package."""

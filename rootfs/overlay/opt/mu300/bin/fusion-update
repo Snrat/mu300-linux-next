@@ -19,6 +19,9 @@
 #                                       system, what is installed and which have another build
 #   fusion-update extension-install ID  download the catalog's package of ID (resumable), check it and install
 #                                       or update it with mu300-ext
+#   fusion-update extension-install-file FILE
+#                                       an uploaded package: signed and for this system, then mu300-ext install
+#   fusion-update extension-remove ID   mu300-ext remove ID, reported like the others
 #   fusion-update extension-status      the current or last extension operation, as JSON
 # Nothing runs in the background: the release index and the extension catalog are only fetched when someone asks.
 # The sources are the uci options fusion_update.main.source and .extensions_source, or the project's GitHub
@@ -161,6 +164,7 @@ fetch_extension() {
     case $_f in */*|.*|'') return 1 ;; esac
     mkdir -p "$_d" || return 1
     TOTAL=$_b PART=$_d/$_f.part
+    status "${STEP:-downloading}" running "downloading $_f"
     fetch_resume "$(cat "${_l%/*}/base")/$_f" "$PART" || { TOTAL=; return 1; }
     TOTAL=
     [ "$(wc -c < "$PART" | tr -d ' ')" = "$_b" ] || { rm -f "$PART"; return 1; }
@@ -195,10 +199,38 @@ extension_install() {
     "$BIN/mu300-ext" install "$STATE/extensions/download/$id.fusion-ext.zip" ||
         fail "mu300-ext could not install $id $VERSION; the extension is as it was"
     rm -rf "$STATE/extensions/download"
-    # what is installed now, from the catalog already checked
-    py extensions-catalog "$STATE/extensions/fusion-extensions.json" "$STATE/extensions/fusion-extensions.json.sig" \
-        > "$list.new" && mv -f "$list.new" "$list"
+    refresh_list
     RESULT=done; status installed done "$id $VERSION is installed"
+}
+# the catalog list again, from the catalog already checked: what is installed now
+refresh_list() {
+    [ -s "$STATE/extensions/fusion-extensions.json" ] || return 0
+    py extensions-catalog "$STATE/extensions/fusion-extensions.json" "$STATE/extensions/fusion-extensions.json.sig" \
+        > "$STATE/extensions/list.json.new" && mv -f "$STATE/extensions/list.json.new" "$STATE/extensions/list.json"
+}
+
+# extension-install-file FILE: a package someone uploaded (the web page): signed and for this system only
+extension_install_file() {
+    file=${1:-}
+    [ -f "$file" ] || fail "no such extension package: $file"
+    step verifying "checking ${file##*/}"
+    info=$(py extension-file "$file") || { rm -f "$file"; fail 'the uploaded package is not a signed extension package for this system; it was deleted'; }
+    VERSION=$(printf '%s' "$info" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["id"] + " " + d["version"])')
+    step installing "installing $VERSION"
+    "$BIN/mu300-ext" install "$file" || { rm -f "$file"; fail "mu300-ext could not install $VERSION; the extensions are as they were"; }
+    rm -f "$file"
+    refresh_list
+    RESULT=done; status installed done "$VERSION is installed"
+}
+
+extension_remove() {
+    id=${1:-}
+    case $id in ''|*[!a-z0-9_-]*) fail "not an extension id: $id" ;; esac
+    VERSION=$id
+    step removing "removing $id"
+    "$BIN/mu300-ext" remove "$id" || fail "mu300-ext could not remove $id"
+    refresh_list
+    RESULT=done; status removed done "$id is removed"
 }
 
 # extensions_for_new_system TARBALL GIVEN...: a package of every installed extension for the system in TARBALL,
@@ -346,10 +378,10 @@ clean() {
 command=${1:-status}
 [ $# -eq 0 ] || shift
 case $command in
-    extensions|extension-install) STATUS=extensions-status.json ;;
+    extensions|extension-*) STATUS=extensions-status.json ;;
 esac
 case $command in
-    check|download|apply|rollback|clean|extensions|extension-install)
+    check|download|apply|rollback|clean|extensions|extension-install|extension-install-file|extension-remove)
         OPERATION=$command
         lock_take; trap 'finish' EXIT; trap 'exit 130' INT TERM HUP ;;
 esac
@@ -366,7 +398,9 @@ case $command in
         [ "${1:-}" != --source ] || { [ -n "${2:-}" ] || fail '--source needs a URL'; extensions_check "$2"; exit; }
         extensions_check ;;
     extension-install) extension_install "${1:-}" ;;
+    extension-install-file) extension_install_file "${1:-}" ;;
+    extension-remove) extension_remove "${1:-}" ;;
     extension-status) cat "$STATE/extensions-status.json" 2>/dev/null || echo '{"stage":"idle","result":""}' ;;
-    -h|--help|help) sed -n '2,25s/^# \{0,1\}//p' "$0" ;;
-    *) echo 'usage: fusion-update check [--source URL]|download|apply [--bundle FILE] [--extension FILE]... [--reboot]|rollback [--reboot]|status|clean|extensions [--source URL]|extension-install ID|extension-status' >&2; exit 2 ;;
+    -h|--help|help) sed -n '2,28s/^# \{0,1\}//p' "$0" ;;
+    *) echo 'usage: fusion-update check [--source URL]|download|apply [--bundle FILE] [--extension FILE]... [--reboot]|rollback [--reboot]|status|clean|extensions [--source URL]|extension-install ID|extension-install-file FILE|extension-remove ID|extension-status' >&2; exit 2 ;;
 esac

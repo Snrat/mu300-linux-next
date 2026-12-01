@@ -232,6 +232,9 @@ msgstr "Wi-Fi bağlantısı"
 msgid "系统更新"
 msgstr "Sistem güncellemesi"
 
+msgid "扩展包"
+msgstr "Eklentiler"
+
 msgid "切换到 Android"
 msgstr "Android’e geç"
 

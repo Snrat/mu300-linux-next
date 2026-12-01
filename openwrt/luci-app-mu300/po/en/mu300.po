@@ -232,6 +232,9 @@ msgstr "Wi-Fi uplink"
 msgid "系统更新"
 msgstr "System update"
 
+msgid "扩展包"
+msgstr "Extensions"
+
 msgid "切换到 Android"
 msgstr "Switch to Android"
 

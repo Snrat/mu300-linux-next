@@ -1,0 +1,10 @@
+{
+  "luci-app-mu300": {
+    "read": {"ubus": {"fusionextensions": ["status"]}},
+    "write": {
+      "ubus": {"fusionextensions": ["check", "install", "remove", "install_upload", "set_source"]},
+      "cgi-io": ["upload"],
+      "file": {"/mnt/mu300-disk/.fusion-update/upload-extension.fusion-ext.zip": ["write"]}
+    }
+  }
+}
