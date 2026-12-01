@@ -448,5 +448,10 @@
     "source_sha256": "eab7eb08c8ef2ed09dd2955e42196e47cdf475e8ed33e02e3d01cd0ad348d3c6",
     "sha256": "3577362309eac12ac57c9930b29094a2840398365d084c935e57ce3ac08674d7",
     "reason": "Pin the raw alignment wrapper linker image base to zero on LLVM 23 and earlier linkers."
+  },
+  "tests/test_atd.py": {
+    "source_sha256": "8e3f824f671c1d416eaf88aa59b074a449432901986a454cfd371c3122324180",
+    "sha256": "028d4c93417fbb266df5dd01f1be28e29b6bce8d2331a5fbf6dcdf1eabae29df",
+    "reason": "Wait for the URC the ring test checks instead of a fixed 0.4 s sleep; the release checks run four at a time on the build host, where the daemon had not read the line yet."
   }
 }
