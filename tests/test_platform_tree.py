@@ -25,9 +25,7 @@ WIFI_PATCH = {'openwrt/patches/wifi-scripts-no-dfs.patch'}
 SIPA = {'tests/fixtures/sipa_completion.c', 'tests/fixtures/sipa_receive_buffers.c'}
 # The platform tests import the shared helpers through this entry.
 ENTRY = {'tests/helpers.py'}
-# desktop/ retires with the desktop installer path in phase D; its tests go with it.
-DESKTOP_TESTS = {'tests/test_desktop_binary_io.py'}
-REGISTERED = HOSTAPD | WIFI_PATCH | SIPA | ENTRY | DESKTOP_TESTS
+REGISTERED = HOSTAPD | WIFI_PATCH | SIPA | ENTRY
 SKIP = {'__pycache__', '.cache', 'build'}
 
 
@@ -40,7 +38,7 @@ def platform_files():
 
 class PlatformTree(unittest.TestCase):
     def test_only_registered_files_share_a_path_with_the_root(self):
-        shared = {p for p in platform_files() if (TOP / p).is_file() and not p.startswith('desktop/')}
+        shared = {p for p in platform_files() if (TOP / p).is_file()}
         self.assertEqual(sorted(shared - REGISTERED), [], 'copy of a shared file: delete it or register its reason')
         self.assertEqual(sorted(REGISTERED - shared), [], 'registered file is gone: drop it from the list')
 

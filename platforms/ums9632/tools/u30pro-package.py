@@ -695,7 +695,7 @@ def package():
     # let the legacy MU300 single-boot worker flash an incomplete chain.
     (package_root/'customize.sh').write_text("#!/system/bin/sh\nabort '"+MODEL['label']+": extract ZIP and use OpenWrt Installer; direct Magisk flashing is not supported.'\n")
     runpy.run_path(str(REPO/'tools/tf-payload-manifest.py'))['manifest'](package_root)
-    runpy.run_path(str(TOP/'desktop/package.py'))['assemble'](package_root,Path(LAYOUT['maintenance']),report['version'])
+    runpy.run_path(str(REPO/'desktop/package.py'))['assemble'](package_root,Path(LAYOUT['maintenance']),report['version'],platform='u30pro')
     (package_root/'desktop/release.json').write_text(json.dumps(release,indent=2)+'\n')
     (package_root/'START-HERE.md').write_text((TOP/'devices'/MODEL['id']/'START-HERE.md').read_text(),encoding='utf-8')
     shutil.copyfile(TOP/'docs/U30PRO-INSTALLER-20261102.zh-CN.md',

@@ -84,6 +84,7 @@ def public_rootfs(source,target):
             if name.is_absolute() or '..' in name.parts:raise ValueError('unsafe rootfs path')
             n=str(name)
             if n=='opt/mu300/android' or n.startswith('opt/mu300/android/'):continue
+            if n=='opt/mu300/vendor' or n.startswith('opt/mu300/vendor/'):continue
             if n.startswith('lib/firmware/') and not (n.startswith('lib/firmware/rtl_nic/') or n in ('lib/firmware/regulatory.db','lib/firmware/regulatory.db.p7s')):continue
             dst.addfile(member,src.extractfile(member) if member.isfile() else None)
             now=time.monotonic()
@@ -277,6 +278,11 @@ def android_profile(model,platform=''):
         if names!=['MU5352','MU5352'] or platform.strip()!='ums9620':
             raise ValueError('M3 requires MU5352 / MU5352 and the UMS9620 platform')
         return 'u30air'
+    if 'MU3356' in names or 'F50PRO' in names or 'F50 PRO' in names:
+        if platform.strip()!='ums9632':raise ValueError('F50 Pro requires the UMS9632 platform')
+        return 'f50pro'
+    if any(n in ('MU5358','MU5358D','MU5358E') for n in names) or 'U30PRO' in names or 'U30 PRO' in names:
+        return 'u30pro'
     if 'MU3351' in names or 'V50' in names:
         if 'MU3351' not in names or 'V50' not in names or platform.strip()!='ums9620':
             raise ValueError('V50 requires product MU3351 and the UMS9620 platform')
@@ -464,7 +470,14 @@ class Android:
         helper=package_root()/'desktop/binary_io.py'
         spec=importlib.util.spec_from_file_location('desktop_binary_io',helper)
         binary=importlib.util.module_from_spec(spec);spec.loader.exec_module(binary)
-        return binary.pull_binary(self.call,self.shell,command,destination,expected_size)
+        # Native container backups also run through this portable entry on
+        # Windows/macOS and embedded Android ADB. Keep the transfer budget here
+        # so slow links do not inherit the small shared metadata-read timeout.
+        def transfer(*args, **kwargs):
+            if args and args[0] == 'pull':
+                kwargs['timeout'] = max(888, kwargs.get('timeout', 0))
+            return self.call(*args, **kwargs)
+        return binary.pull_binary(transfer,self.shell,command,destination,expected_size)
 
     def read(self,command,expected_size=None):
         with tempfile.TemporaryDirectory() as temp:
@@ -517,6 +530,7 @@ class Android:
 
     def prepare_payload(self,root,tf=False,with_rootfs=True):
         names=['storage-lib.sh','busybox','android-bootchain.sh','bootchain.sh','switch.sh','mu300-vendor-from-device.sh','rootfs-critical.sha256','rootfs.requirements']
+        if payload_file(root,'u30pro-map.tsv').is_file():names+=['u30pro-map.tsv']
         if tf:names+=['android-install.sh','tf-install-worker.sh','tf-storage.sh','tf-stage.sh','payload.sha256']
         for n in names:
             source=root/'desktop'/n if n in ('storage-lib.sh','android-bootchain.sh','bootchain.sh') else payload_file(root,n)
@@ -548,6 +562,7 @@ class Android:
         return data
 
     def backup(self,path,s):
+        self.native_backup=path
         path.mkdir(parents=True,exist_ok=False)
         path.joinpath('identity.json').write_text(json.dumps({**s,'serial':self.serial,'android_slot':self.slot},indent=2)+'\n')
         if getattr(getattr(self,'args',None),'extensions',None):
@@ -561,7 +576,8 @@ class Android:
         items={'misc-head.bin':'dd if=/dev/block/by-name/misc bs=4096 count=1',
                'gpt-first.bin':f'dd if={disk} bs=512 count={front}',
                'gpt-last.bin':f'dd if={disk} bs=512 skip={tail} count={s["DISK_SIZE"]-tail}'}
-        for n in ('boot','uboot','sml','teecfg','trustos','vbmeta'):
+        bsp=('boot','uboot','sml','teecfg','trustos','vbmeta')
+        for n in bsp:
             for slot in ('a','b'):items[f'{n}_{slot}.img']=f'cat /dev/block/by-name/{n}_{slot}'
         for n,cmd in items.items():
             print('Backing up / 备份:',n)
@@ -584,6 +600,12 @@ class Android:
         return self._flash(image,bc)
 
     def _flash(self,image,bc):
+        native=package_root()/'desktop/native_u30pro.py'
+        if native.is_file():
+            spec=importlib.util.spec_from_file_location('native_u30pro_boot',native)
+            adapter=importlib.util.module_from_spec(spec);spec.loader.exec_module(adapter)
+            if adapter.enabled(package_root()):
+                return adapter.flash(self,image,bc,package_root(),GUI)
         self.put(image,'boot-desktop.img');self.put(bc,'misc-linux.bin')
         self.run('''[ "$(getprop ro.boot.slot_suffix)" = "_'''+self.slot+'''" ]
 "$BB" sh "$P/android-bootchain.sh" sync "$T/bootchain-backup"
@@ -732,6 +754,12 @@ def check_boot(root):
             raise ValueError('Desktop boot changed kernel or Linux sentinel')
         print('Desktop boot build verified:',mode,'Android slot',slot,'(no device writes)')
 
+def preflight_native(root, a):
+    spec=importlib.util.spec_from_file_location('u30pro_boot_preflight',root/'desktop/native_u30pro.py')
+    native=importlib.util.module_from_spec(spec);spec.loader.exec_module(native)
+    base=a.generic_base if hasattr(a, 'generic_base') else payload_file(root,'boot-linux.img').read_bytes()
+    native.flash(a,base,b'',root,GUI,dry_run=True)
+
 SWITCH_DIR='/data/adb/mu300'
 
 def install_linux_switch(a,root):
@@ -782,6 +810,12 @@ def install_system(args,root,manifest,a):
     s=a.storage()
     if not args.resume:
         prepare_generic(root, manifest, a, m)
+    native_platform=manifest.get('platform')=='u30pro'
+    if native_platform and not args.resume:
+        if not GUI:
+            directory=Path(args.backup_dir).expanduser()/('native-'+time.strftime('%Y%m%d-%H%M%S')+'-'+s['CID'][-8:])
+            a.backup(directory,s)
+        preflight_native(root,a)
     if args.tf:
         sd=a.shell('if [ -b /dev/block/mmcblk1p1 ]; then echo /dev/block/mmcblk1p1; elif [ -b /dev/block/mmcblk1 ]; then echo /dev/block/mmcblk1; fi').strip()
         if not sd:raise ValueError('No TF card found; choose an internal-storage method instead')
@@ -816,13 +850,19 @@ def install_system(args,root,manifest,a):
         a.put(env({'SD_MODE':1,'SD_DEV':sd,'FORMAT':1,'SYNC_BOOTCHAIN':1,'OSES':'openwrt','WIPE_LEGACY':0,'UPDATE':0,'BOOT_OS':'openwrt','DEFAULT_LINUX':1,'BOOT_ATTEMPTS':5,'IMPORT_HOTSPOT':1,'KERNEL':manifest['kernel'],'PWHASH':''}),'mu300-install.env')
         # The original TF worker handles release, formatting and readback.
         # Only its desktop upload has custom settings and fresh A/B blocks.
-        a.run('export MU300_TF_BOOTDEV=/dev/block/by-name/boot_'+a.linux+'\n"$BB" sh "$P/tf-install-worker.sh"',**({'effect':'root-tf-write'} if GUI else {}))
+        native_env='export MU300_PLATFORM=u30pro MU300_TF_DEFER_BOOT=1\n' if native_platform else ''
+        a.run(native_env+'export MU300_TF_BOOTDEV=/dev/block/by-name/boot_'+a.linux+'\n"$BB" sh "$P/tf-install-worker.sh"',**({'effect':'root-tf-write'} if GUI else {}))
+        if native_platform:a.flash(private_boot,m.boot_control(live,a.slot))
         return Outcome('success','TF installation verified / TF 安装和写入校验已完成。','Reboot the device manually / 请手动重启设备。')
     base=Path(args.backup_dir).expanduser()
     if args.resume:
         record,r,geom=load_resume(args,root,manifest,a,s)
         args.extensions=resume_extensions(args,r.get('extensions'))
         prepare_generic(root,manifest,a,m,saved=r)
+        if native_platform:
+            if not GUI:
+                a.native_backup=Path(record).parent
+            preflight_native(root,a)
         confirm('Resume installation into the prepared OpenWrt partition / 继续安装到已准备的 OpenWrt 分区。')
         if args.extensions or r.get('extensions'):r['extensions']=extension_records(args.extensions)
         bind_resume_package(root,manifest,r,record)

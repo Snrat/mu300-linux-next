@@ -264,7 +264,7 @@ class NativeBoot(unittest.TestCase):
 
     @unittest.skipUnless(os.name=='posix','POSIX native SSH update functions')
     def test_ssh_companion_write_and_restore_run_actual_shell_functions(self):
-        source=(TOP/'desktop/local-update.sh').read_text()
+        source=(REPO/'desktop/local-update.sh').read_text()
         row=source[source.index('native_row() {'):source.index('\nif [ "$native" = 1 ]; then',source.index('native_row() {'))]
         functions=source[source.index('native_write() {'):source.index('\ndd if="$dev"',source.index('native_write() {'))]
         row=row.replace('[ -b "$nv_dev" ]','[ -f "$nv_dev" ]')

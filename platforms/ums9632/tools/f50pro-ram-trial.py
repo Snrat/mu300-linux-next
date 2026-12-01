@@ -42,7 +42,7 @@ def main():
     board=boards.get(str(a.board))
     if not board or a.board==1000 or a.card not in board['builtin']+board['physical']:
         raise ValueError('Unverified stock physical-card selection')
-    desktop=runpy.run_path(str(TOP/'desktop/boot_image.py'))
+    desktop=runpy.run_path(str(TOP.parents[1]/'desktop/boot_image.py'))
     control=a.control.read_bytes()
     trial=desktop['boot_control'](control,a.android_slot)
     if a.out.exists():raise ValueError('Trial output already exists; inspect before reuse')

@@ -241,7 +241,7 @@ class TargetRootLinks(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)/'target'
         (self.root/'usr/lib').mkdir(parents=True)
-        self.resolve = runpy.run_path(str(TOP/'tools/target-root.py'))['target_file']
+        self.resolve = runpy.run_path(str(TOP.parents[1]/'tools/target-root.py'))['target_file']
 
     def test_absolute_library_link_stays_in_target_root(self):
         (self.root/'lib').mkdir()

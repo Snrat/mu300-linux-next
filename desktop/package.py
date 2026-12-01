@@ -10,6 +10,7 @@ import shutil
 import runpy
 
 TOP = Path(__file__).resolve().parents[1]
+UMS9632 = TOP/'platforms/ums9632'  # its native boot adapter and init
 
 def sha(path):
     h = hashlib.sha256()
@@ -20,7 +21,9 @@ def sha(path):
 def original_files(stage):
     return {p.relative_to(stage).as_posix(): sha(p) for p in stage.rglob('*') if p.is_file()}
 
-def assemble(stage, repair, kernel, exe=None):
+def assemble(stage, repair, kernel, exe=None, *, platform=None):
+    # platform: None for UMS9620 (MU300 family), 'u30pro' for the UMS9632 products.
+    if platform not in (None, 'u30pro'): raise ValueError('unknown desktop platform: '+str(platform))
     stage = Path(stage)
     if (stage/'desktop').exists(): raise ValueError('desktop already exists; use a clean Magisk staging tree')
     before = original_files(stage)
@@ -50,6 +53,9 @@ unset MU300_DEPLOY_ROOT
     for n in ('installer.py', 'binary_io.py', 'boot_control.py', 'update_control.py', 'boot_image.py', 'android-image.sh', 'android-write-part.sh', 'android-write-free.sh', 'android-loop.sh', 'local-update.sh', 'configure.sh', 'PORT-SOURCES.json'):
         shared={'binary_io.py':'binary_io.py','boot_control.py':'boot_image.py','update_control.py':'mu300_update.py'}
         shutil.copyfile(TOP/'installer/backend'/shared[n] if n in shared else TOP/'desktop'/n, dest/n)
+    if platform == 'u30pro':
+        shutil.copyfile(UMS9632/'desktop/native_u30pro.py',dest/'native_u30pro.py')
+        shutil.copyfile(TOP/'installer/runtime/luci-app-unisoc-ota/root/usr/lib/unisoc-ota/boot.py',dest/'boot-runtime.py')
     if generic:
         for name, target in [('boot_payload.py', 'boot-payload.py'), ('model_compat.py', 'model-compat.py'),
                              ('device_payload.py', 'device-payload.py')]:
@@ -68,7 +74,9 @@ unset MU300_DEPLOY_ROOT
     shutil.copyfile(TOP/'tools/android-bootchain.sh', dest/'bootchain.sh')
     for p in (TOP/'desktop/boot').iterdir():
         if p.is_file(): shutil.copyfile(p, assets/p.name)
-    shutil.copyfile(TOP/'boot/init', assets/'original-init')
+    shutil.copyfile(UMS9632/'devices/u30pro/init' if platform == 'u30pro' else TOP/'boot/init', assets/'original-init')
+    if platform == 'u30pro':
+        (assets/'native-u30pro').write_text('1\n')
     shutil.copyfile(TOP/'boot/internal-ext4.sh', assets/'internal-ext4.sh')
     shutil.copyfile(TOP/'boot/build-boot-image.py', assets/'build-boot-image.py')
     shutil.copyfile(TOP/'rootfs/overlay/opt/mu300/bin/mu300-update', dest/'mu300-update-library.sh')
@@ -122,6 +130,8 @@ unset MU300_DEPLOY_ROOT
     manifest={'format':2,'kernel':kernel,'magisk':relocated,'magisk_layout':layout,
               'desktop':{p.relative_to(stage).as_posix():sha(p) for p in stage.rglob('*') if p.is_file() and p.relative_to(stage).as_posix() not in relocated},
               'source':{n:sha(TOP/'desktop'/n) for n in ('installer.py','boot_image.py')}}
+    if platform == 'u30pro':
+        manifest['platform']='u30pro'
     if generic:
         manifest.update(format=3, boot_payload={'format': 1, 'path': 'payload/boot-components.bin'})
     (dest/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
