@@ -562,3 +562,43 @@ B5 构建（`abf3e0bd`，外层包 `release/b5-abf3e0bd/`，SHA-256 `264c1da1d53
 - 没有 V50 和 U30 Pro 实机，这两组只有离线验证；U30 Air 上可见的变化只有电量页的功率符号。
 
 到这里两边不同的文件为 51 个，都属于阶段 C、阶段 D 或各平台分别保留的测试（分类见 6.9）。
+
+## 7. 阶段 C：删除 Pro 树里的重复副本
+
+阶段 C 的原则是只改结构、不改镜像：每一步都要构建，三款镜像与 B9（`311ffeec`）逐文件比较。
+
+### 7.1 C1：Pro 改从仓库根读共享文件
+
+| 内容 | 做法 |
+|---|---|
+| 两个根 | Pro 代码里 `TOP` 是平台目录（`platforms/u30pro`：`devices/`、Pro 的工具、测试、文档），`REPO = TOP.parents[1]` 是仓库根，共享文件一律从 `REPO` 读。规则写死，没有“先找这里、找不到再找那里” |
+| 打包 | `u30pro-package.py` 先复制仓库根的 `rootfs/overlay` 和 LuCI 插件，再叠加平台目录里 Pro 独有的 `mu300-physical-sim`、`carrier.uc`；插件里 6 个只属于 UMS9620 的文件（电量历史守护进程、其 init、配置和 ucode 模块，USB gadget 热插拔，`usb-superspeed-capable`）显式删除，因此变空的目录一并删除，根目录检查断言它们不在镜像里。`release-identity` 改读仓库根的 `release-version` |
+| 发布检查 | `test-u30pro-root.py` 的源码表都相对仓库根，平台文件写全路径 `platforms/u30pro/...`；`test-u30pro-native.sh` 里共享的检查从仓库根运行。回执记录整个仓库的源码树 |
+| 构建记录 | `u30pro-runtime.py` 的输入名改为相对仓库根；编译时把仓库根也映射成 `/source`（平台目录的映射在后，GCC 先匹配后者），二进制里嵌入的路径与以前相同 |
+| 测试 | Pro 的 `tests/helpers.py` 改成加载根目录 `tests/helpers.py` 的薄入口；Pro 测试自己推算 `TOP`、`REPO`；混合了平台和共享文件的源码表按“`devices/` 走平台目录，其余走仓库根”读取。被 Pro 测试导入的共享测试模块按自身位置推算仓库根。共享测试原来看 `TOP/devices` 决定是否运行 Pro 用例，改为看 `platforms/u30pro/devices`，所以 Pro 用例现在也在根目录测试里运行 |
+| 文本比对的测试 | `test_bootchain`、`test_desktop_extensions`、`test_mu300_ext` 按源码文本断言，改为同时接受 `TOP/` 和 `REPO/` 写法 |
+
+### 7.2 C2：删除
+
+| 删除 | 数量和说明 |
+|---|---|
+| 与根目录相同的副本 | 2212 个（含整个 `upstream/` 副本） |
+| Pro 发布从不调用的旧构建脚本 | `openwrt/build-rootfs.sh`、`tools/make-release.sh`、`tools/build-openwrt-tf-magisk.sh` |
+| 其他 | Pro 的 `mu300-modem-coldboot`（Pro 打包本来就从镜像里删掉它）、`installer` 符号链接、过时的 `.gitmodules`、Pro 的 `test_static.py`（根目录版本套在 Pro 树上，只多了对旧构建脚本的断言） |
+
+按平台保留、暂不删除的相同文件（22 个），原因是共享脚本会从自身目录读到按平台不同的文件：
+
+- hostapd 构建单元（8 个文件：`build-hostapd.sh`、`build-hostapd-inner.sh`、`hostapd.Dockerfile`、`patch-hostapd-sae.py`、`hostapd-unisoc-sae.h`、`hostapd-unisoc.sh`、`hostapd-unisoc.uc`、`wifi-sae-state.py`）：`wifi-sae-state.py` 用同目录的 SAE 补丁计算 Wi‑Fi 包的指纹，两个平台的补丁不同。等 SAE 补丁经实机测试合并后删除。
+- `desktop/`：Pro 打包运行 Pro 的 `desktop/package.py`，它导入同目录的模块，其中几个按平台不同。阶段 D 随桌面安装路径退役。
+
+配套改动：`fusion-build.py` 只读唯一的 `release-version`；`test_modemd_modules` 改为检查各镜像实际取模块的位置，并断言平台目录不遮盖共享模块；`test_mu300_ext`、`test_rootfs_container_copy`、`test_fusion_integration` 不再比较平台副本；Pro 的 `test_charge_boot`、`test_build_release`、`test_wifi_channels` 删掉针对已删除文件的用例。
+
+Pro 树从 3124 个文件减到 905 个，没有符号链接。
+
+### 7.3 验证
+
+- 删除前先在临时检出里试删，按测试和预跑的发布检查结果补齐 C1 漏改的路径。只在构建里才会走到的地方，靠在构建锁下单独预跑源码检查和根目录检查发现（`build-release.py run`）。
+- 两套全量测试（根目录 1551 个用例，Pro 295 个）只剩已知的 10 个环境失败；删除前 Pro 测试实际运行的 1588 个用例，删除后全部仍在根目录或 Pro 测试里运行。
+- B10（`44d7888a`）与 B9 相比多了两个空目录（上面 6 个文件删除后留下的），已修正。B11（`316db775`，外层 ZIP SHA-256 `b7618eb60fd479dcde3696e654b7c5bf159e3a1fcfc33ddc1b75a805c2f791c9`）与 B9 的三款根文件系统只差版本标识；MU300 另有每次重新链接的内核。安装包里另外三处差异都有原因：Pro 的 `desktop/installer.py`（从源码树运行时找仓库根的安装器，发布包里不走这条分支）；`docs/HARDWARE-RUNTIME.json`（构建记录里源文件名多了 `platforms/u30pro/` 前缀、构建脚本哈希变了，9 个原生程序的哈希和大小都不变）；版本信息。
+- 因为编辑了 `u30pro-compiler.py` 和 `u30pro-runtime.py`（它们把自身哈希记入构建记录），B10 重编了 busybox、开发库和 Pro 原生程序，结果与 B9 逐字节相同。
+- 根目录检查里目标 Python 下的单元测试原来 8 组同时运行，预跑时 `test_data_events` 一个依赖 5 秒退出时限的用例超时过一次，改为每次最多 4 组。

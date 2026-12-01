@@ -271,4 +271,8 @@ B9（`311ffeec`，外层 ZIP SHA-256 `d1eb5958dc82c36ad9acddf4a02f29e7031d28d57f
 | 与 B8 的差异 | 三款镜像只差版本标识、mu300 的 `apk.log` 和重新链接的内核，没有文件增删或权限变化；不需要再上机 |
 | 测量方法 | 在构建锁下（`build-release.py run`）给根目录检查的每次子进程调用计时，找到最慢的是目标 Python 下的单元测试 |
 
+### B10、B11：阶段 C 删除 Pro 副本（离线）
+
+Pro 代码改从仓库根读共享文件，并删除了 2212 个与根目录相同的副本、3 份旧构建脚本和符号链接（详见[调和记录](REFACTOR-RECONCILE.zh-CN.md) 第 7 节）。B11（`316db775`，外层 ZIP SHA-256 `b7618eb60fd479dcde3696e654b7c5bf159e3a1fcfc33ddc1b75a805c2f791c9`，在 `release/b11-316db775/`）的三款根文件系统与 B9 只差版本标识，不需要上机。
+
 相关资料还有[整合结构](FUSION-INTEGRATED.zh-CN.md)、[离线测试和构建依赖](FUSION-DELIVERY.zh-CN.md)及[源码集成记录](FUSION-PR-STATUS.md)。
