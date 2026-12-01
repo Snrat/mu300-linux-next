@@ -372,38 +372,16 @@ class Neutral(unittest.TestCase):
                                 str(support / 'extension.py')], capture_output=True, text=True)
             self.assertEqual(r.stdout.strip(), 'ok', r.stderr)
 
-    def test_both_desktop_installers_carry_the_same_extension_code(self):
+    def test_one_desktop_serves_both_platforms(self):
+        # The extension code above is the only copy: the UMS9632 packages assemble the
+        # shared desktop/ (platform='u30pro' adds only its native boot adapter).
         pro = TOP / 'platforms/ums9632'
         if not pro.is_dir():
-            self.skipTest('the root tree checks both')
-        def piece(text, marker):
-            start = text.index(marker)
-            if not marker.startswith(('#', 'def ', '    def ', '    if [')):
-                return text[start:text.index(NL, start)]
-            ends = [text.find(end, start) for end in (NL + NL, NL + 'fi' + NL, NL + '    fi' + NL)]
-            return text[start:min(e for e in ends if e >= 0)]
-        NL = chr(10)
-        blocks = {'desktop/android-image.sh': ['# Extension packages the user selected'],
-                  'desktop/configure.sh': ['    if [ -s "$P/extensions.sha256" ]; then'],
-                  'desktop/package.py': ["    shutil.copyfile(TOP/'installer/backend/extension.py', dest/'extension.py')"],
-                  'desktop/installer.py': ['# Extension packages (docs/EXTENSIONS.zh-CN.md)', 'def extension_library(',
-                                           'def payload_target(', 'def import_extensions(', 'def choose_extensions(',
-                                           'def extension_records(', 'def staged_extensions(', 'def resume_extensions(',
-                                           '    def push_extensions(self):', "    p.add_argument('--extension'",
-                                           '    only_install=', '    if args.extension and (args.update',
-                                           "        args.extensions=resume_extensions(args,r.get('extensions'))",
-                                           "        if args.extensions or r.get('extensions'):",
-                                           "        if getattr(args,'extensions',None):r['extensions']",
-                                           "        if getattr(getattr(self,'args',None),'extensions',None):"]}
-        for name, markers in blocks.items():
-            ours = (TOP / name).read_text(encoding='utf-8')
-            # The platform copy names shared installer files through REPO (the repository root).
-            theirs = (pro / name).read_text(encoding='utf-8').replace("REPO/'installer", "TOP/'installer")
-            for marker in markers:
-                self.assertIn(piece(ours, marker), theirs, '%s: %s' % (name, marker))
-        if (pro / 'tests/test_desktop_extensions.py').is_file():
-            self.assertEqual((TOP / 'tests/test_desktop_extensions.py').read_bytes(),
-                             (pro / 'tests/test_desktop_extensions.py').read_bytes())
+            self.skipTest('the repository tree checks the platform packaging')
+        self.assertEqual(sorted(p.name for p in (pro / 'desktop').iterdir() if p.name != '__pycache__'), ['native_u30pro.py'])
+        package = (pro / 'tools/u30pro-package.py').read_text(encoding='utf-8')
+        self.assertIn("runpy.run_path(str(REPO/'desktop/package.py'))['assemble'](", package)
+        self.assertIn("platform='u30pro')", package)
 
 
 if __name__ == '__main__':
