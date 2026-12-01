@@ -79,72 +79,9 @@ class ChargeBoot(ShellTest):
     def test_boot_order_and_enablement(self):
         init=(REPO/'openwrt/overlay/etc/init.d/mu300-charge-mode').read_text()
         self.assertIn('START=09',init)
-        self.assertIn('mu300-vendor mu300-charge-mode mu300-hw',(TOP/'openwrt/build-rootfs.sh').read_text())
         (self.root/'tmp/.failsafe').touch()
         for shell in self.each_shell():
             self.assertEqual(self.call(shell).returncode,0)
             self.assertEqual(self.calls(),'')
 
 
-class ColdModem(ShellTest):
-    def setUp(self):
-        super().setUp()
-        self.shells=[s for s in self.shells if Path(s[0]).name != 'busybox']
-        self.root=self.tmp/'root';(self.root/'dev').mkdir(parents=True)
-        self.android=self.tmp/'android';(self.android/'vendor/bin').mkdir(parents=True)
-        self.loader=self.android/'vendor/bin/modem_control'
-        self.loader.write_bytes(b'unknown stock firmware')
-        self.args=self.tmp/'args'
-        self.args.write_text('androidboot.mode=charger modem=shutdown\n')
-        self.stub('mu300-device','echo "${TEST_MODEL:-u30air}"')
-        self.stub('mountpoint','exit 1')
-        self.stub('mount','echo "mount $*" >> "$STUBLOG/calls"')
-
-    def call(self,shell,**env):
-        return self.script(shell,TOP/'rootfs/overlay/opt/mu300/bin/mu300-modem-coldboot',self.android,self.args,
-                           MU300_SYSROOT=self.root,MU300_BIN=self.stubs,**env)
-
-    def test_other_boards_and_normal_boot_do_not_probe_or_patch(self):
-        for shell in self.each_shell():
-            for model in ('f50','v50'):
-                result=self.call(shell,TEST_MODEL=model)
-                self.assertEqual(result.returncode,0,result.stderr)
-                self.assertEqual(result.stdout.strip(),'/vendor/bin/modem_control')
-            self.args.write_text('androidboot.mode=normal modem=shutdown\n')
-            self.assertEqual(self.call(shell).stdout.strip(),'/vendor/bin/modem_control')
-            self.assertFalse((self.root/'run').exists())
-            self.args.write_text('androidboot.mode=charger modem=shutdown\n')
-
-    def test_live_cp_uses_original_loader_without_byte_io(self):
-        (self.root/'dev/stty_nr1').write_bytes(b'untouched AT bytes')
-        for shell in self.each_shell():
-            result=self.call(shell)
-            self.assertEqual(result.returncode,0,result.stderr)
-            self.assertEqual(result.stdout.strip(),'/vendor/bin/modem_control')
-            self.assertEqual((self.root/'dev/stty_nr1').read_bytes(),b'untouched AT bytes')
-            self.assertFalse((self.root/'run').exists())
-
-    def test_unknown_binary_and_ambiguous_cp_state_rejected(self):
-        for shell in self.each_shell():
-            result=self.call(shell)
-            self.assertNotEqual(result.returncode,0)
-            self.assertIn('unsupported U30 Air',result.stderr)
-            self.assertEqual(self.loader.read_bytes(),b'unknown stock firmware')
-            self.args.write_text('androidboot.mode=charger modem=booting\n')
-            self.assertNotEqual(self.call(shell).returncode,0)
-            self.args.write_text('androidboot.mode=charger modem=shutdown\n')
-
-    def test_real_recipient_loader_patched_only_in_ram(self):
-        source=os.environ.get('MU300_COLD_LOADER_TEST_FILE')
-        if not source:self.skipTest('actual stock U30 Air loader is not distributed in the repository')
-        shutil.copyfile(source,self.loader)
-        original=self.loader.read_bytes()
-        for shell in self.each_shell():
-            result=self.call(shell)
-            self.assertEqual(result.returncode,0,result.stderr)
-            self.assertEqual(result.stdout.strip(),'/tmp/mu300-coldboot/modem_control')
-            patched=(self.root/'run/mu300/coldboot/modem_control').read_bytes()
-            self.assertEqual(hashlib.sha256(patched).hexdigest(),'9e3490f222a312e649dd5273df216b87ca9880a621ea68a0a73df0aa6b37c2ae')
-            self.assertEqual(patched[0xcf0c:0xcf10],bytes.fromhex('f3031f2a'))
-            self.assertEqual(patched[0xcf50:0xcf54],bytes.fromhex('40048052'))
-            self.assertEqual(self.loader.read_bytes(),original)

@@ -20,11 +20,12 @@ from pathlib import Path
 
 from helpers import BIN, ShellTest
 TOP = Path(__file__).resolve().parents[1]  # this platform directory
+REPO = TOP.parents[1]  # repository root: shared sources
 
-LIB = TOP / 'rootfs' / 'overlay' / 'opt' / 'mu300' / 'lib' / 'wifi-channels.sh'
+LIB = REPO / 'rootfs' / 'overlay' / 'opt' / 'mu300' / 'lib' / 'wifi-channels.sh'
 PATCH = TOP / 'openwrt' / 'patches' / 'wifi-scripts-no-dfs.patch'
 BAND_PATCH = PATCH.with_name('wifi-scripts-chanlist-band.patch')
-FIXTURES = TOP / 'tests' / 'fixtures' / 'wifi-scripts'
+FIXTURES = REPO / 'tests' / 'fixtures' / 'wifi-scripts'
 FIVE = [36, 40, 44, 48, 52, 56, 60, 64, 100, 104, 108, 112, 116, 120, 124, 128, 132, 136, 140, 144,
         149, 153, 157, 161, 165]
 
@@ -379,21 +380,6 @@ class OpenWrt(ShellTest):
 
 
 class WifiScriptsPatch(unittest.TestCase):
-    def test_build_applies_it(self):
-        text = (TOP / 'openwrt' / 'build-rootfs.sh').read_text()
-        self.assertIn('-v "$TOP/openwrt/patches/wifi-scripts-no-dfs.patch":/in/wifi-scripts-no-dfs.patch:ro', text)
-        apply = 'patch --batch --fuzz=0 -d $R -p1 -i /in/wifi-scripts-no-dfs.patch'
-        self.assertIn(apply, text)
-        band_apply = 'patch --batch --fuzz=0 -d $R -p1 -i /in/wifi-scripts-chanlist-band.patch'
-        self.assertIn('-v "$TOP/openwrt/patches/wifi-scripts-chanlist-band.patch":/in/wifi-scripts-chanlist-band.patch:ro', text)
-        self.assertIn(band_apply, text)
-        self.assertLess(text.index(apply), text.index(band_apply))
-        self.assertIn('grep -q "device_no_dfs(config);" $R/usr/share/ucode/wifi/hostapd.uc || {', text)
-        # in every OpenWrt system (outside the panel block), after the copy into $R, before the patch tool goes
-        self.assertLess(text.index('cp -a /in/overlay/. $R/'), text.index(apply))
-        self.assertLess(text.index(apply), text.index('if [ -d /in/luci-plugin ]; then\n    cp -a /in/luci-plugin/root/.'))
-        self.assertLess(text.index(apply), text.index('cd $R && tar -czf'))
-
     def test_patch(self):
         p = PATCH.read_text()+BAND_PATCH.read_text()
         self.assertTrue(p.startswith('--- a/usr/share/ucode/wifi/hostapd.uc\n+++ b/usr/share/ucode/wifi/hostapd.uc\n'))

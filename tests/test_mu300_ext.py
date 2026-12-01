@@ -445,14 +445,9 @@ class Delivery(unittest.TestCase):
         files = ['openwrt/overlay/opt/mu300/bin/mu300-ext', 'openwrt/overlay/etc/init.d/mu300-extensions',
                  'tests/fixtures/fake-apk', 'tests/test_mu300_ext.py']
         pro = TOP / 'platforms/u30pro'
-        if pro.is_dir():
-            for name in files:
-                self.assertEqual((TOP / name).read_bytes(), (pro / name).read_bytes(), name)
-            pro_build = (pro / 'openwrt/build-rootfs.sh').read_text(encoding='utf-8')
-            for line in ('chmod 0755 $R/opt/mu300/bin/mu300-ext $R/etc/init.d/mu300-extensions',
-                         'chroot "$R" /opt/mu300/bin/busybox --list | grep -qx unzip ||', ' mu300-extensions ',
-                         'mu300-user-packages mu300-ext; do ln -sf'):
-                self.assertIn(line, pro_build)
+        for name in files:
+            # The UMS9632 image takes these from the repository (u30pro-package copies openwrt/overlay).
+            self.assertFalse((pro / name).exists(), name)
         git = subprocess.run(['git', '-C', str(TOP), 'ls-files', '-s', '--', *files[:3]], capture_output=True, text=True)
         if git.returncode == 0 and git.stdout.strip():
             modes = {line.split()[3]: line.split()[0] for line in git.stdout.splitlines()}

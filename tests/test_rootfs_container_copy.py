@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 
 TOP = Path(__file__).resolve().parents[1]
-BUILDERS = (TOP/'openwrt/build-rootfs.sh', TOP/'platforms/u30pro/openwrt/build-rootfs.sh')
+BUILDERS = (TOP/'openwrt/build-rootfs.sh',)
 
 
 class ContainerCopy(unittest.TestCase):

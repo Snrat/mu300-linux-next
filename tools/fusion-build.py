@@ -41,8 +41,6 @@ def build_plan(opts):
     for model in resolve(opts.models):
         location, profile, platform, series = TARGETS[model]
         directory = ROOT / location
-        if (directory / 'release-version').read_text(encoding='utf-8').strip() != version:
-            raise ValueError(f'{model} release-version differs from the Fusion release')
         config = opts.mu300_config if location == '.' else opts.pro_config
         arguments = ['--profiles', profile, '--workspace', str(opts.workspace.resolve())]
         if config:

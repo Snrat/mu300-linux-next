@@ -1,6 +1,0 @@
-{
-  "luci-mod-network-config": {
-    "description": "Read wireless cipher capabilities",
-    "read": {"file": {"/usr/libexec/unisoc-modem/wifi-ciphers": ["exec"]}}
-  }
-}

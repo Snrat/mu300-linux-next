@@ -1,3 +1,0 @@
-#!/usr/bin/ucode
-import { info } from 'mu300.dash';
-print(sprintf('%J\n', info(getenv('MU300_SIM_SLOT'))));
