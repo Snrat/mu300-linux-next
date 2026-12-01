@@ -15,7 +15,13 @@ IMAGE = os.environ.get('U30PRO_ROOTFS_IMAGE', 'u30pro-rootfs:25.12.6')
 GATE = '/source/devices/u30pro/overlay/usr/libexec/u30pro-charge-mode'
 
 
-@unittest.skipUnless(os.name == 'posix' and shutil.which('docker'), 'Linux and existing OpenWrt test image')
+def image_available():
+    # CI runners have docker but not this ARM64 test image; it exists in the build and test workspaces.
+    return (os.name == 'posix' and bool(shutil.which('docker')) and
+            subprocess.run(['docker', 'image', 'inspect', IMAGE], capture_output=True).returncode == 0)
+
+
+@unittest.skipUnless(image_available(), 'Linux and existing OpenWrt test image')
 class ChargeBoot(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='pro-charge-')
