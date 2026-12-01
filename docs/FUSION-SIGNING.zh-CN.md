@@ -12,7 +12,7 @@
 | 电脑端图形安装器导入通用 ZIP（后端 `universal.py`） | 同样校验。协议的 `package` 命令只有带 `allow_unsigned: true` 才接受未签名的包；目前界面不提供这个选项，所以只能导入签名正确的包。原生安装器要用新后端重新构建后才有这项校验 |
 | 设备上 OpenWrt 的 `apk` 软件包 | 不受影响 |
 
-Android 应用（OpenWrt-Tools.apk）、Diff Studio 差异包和系统内差分 OTA 已在阶段 F 删除。阶段 F 计划让全量更新沿用这里的包签名，并为版本索引另设命名空间 `mu300-fusion-index`（F3 步骤）。
+Android 应用（OpenWrt-Tools.apk）、Diff Studio 差异包和系统内差分 OTA 已在阶段 F 删除。全量更新沿用这里的包签名；版本索引 `fusion-index.json` 由同一把发布密钥另用命名空间 `mu300-fusion-index` 签名，见下面“版本索引”。
 
 签名检查的是 `fusion-bundle.json` 的原始字节，校验通过后才解析它，再逐个校验组件。校验器用纯 Python 实现（`installer/backend/fusion_signature.py`），按 RFC 8032 校验 Ed25519，不依赖系统里 OpenSSH 的版本。
 
@@ -20,8 +20,8 @@ Android 应用（OpenWrt-Tools.apk）、Diff Studio 差异包和系统内差分 
 
 - 便携版的校验器 `Fusion-Install.py` 和允许签名者列表 `fusion-signers` 都在同一个 ZIP 里，所以它能发现下载损坏、被改动的组件和非官方的重新打包，但防不住连同校验器一起被替换的包。
 - 来源要可信，校验器必须来自包外：
-  - 之前已经装好的 OpenWrt-Tools 或电脑端安装器，内置了允许签名者列表；
-  - 阶段 F 起，设备上的 OTA；
+  - 之前已经装好的电脑端安装器，内置了允许签名者列表；
+  - 阶段 F 起，设备上的更新器 `fusion-update`（用镜像里自带的签名者列表）；
   - 用户自己手动验证（见下）。
 - 手动验证：从仓库（不要用下载的 ZIP 里的）取 `installer/backend/fusion-signers`，解压通用包后运行：
 
@@ -43,7 +43,7 @@ cat ~/.config/mu300-fusion/release-signing.pub
 把公钥加进 `installer/backend/fusion-signers` 并提交，例如：
 
 ```
-mu300-fusion namespaces="mu300-fusion-bundle",valid-after="20261201" ssh-ed25519 AAAA…
+mu300-fusion namespaces="mu300-fusion-bundle,mu300-fusion-index",valid-after="20261201" ssh-ed25519 AAAA…
 ```
 
 私钥和口令要另外备份（离线介质或密码管理器）。丢失私钥只能换钥，不能补签。
@@ -82,6 +82,29 @@ SSH_AUTH_SOCK=~/.ssh/mu300-signing.agent python3 tools/fusion-bundle.py --portab
 
 `fusion-bundle.py` 签名后立即用仓库里的 `fusion-signers` 校验。公钥没有列入就停止，不会发布。不加 `--sign` 时产出未签名的开发构建。
 
+## 版本索引（阶段 F）
+
+设备的“检查更新”读取 `fusion-index.json`：版本、发布日期、通用包的文件名、大小和 SHA-256、各机型的镜像版本，以及中英文更新说明。索引不写下载地址，设备从索引所在的目录取同名的通用包，所以换镜像或本地测试服务时不用改索引；包的完整性由索引里的大小和 SHA-256 保证。格式和校验在 `installer/backend/fusion_index.py`，设备端更新器用同一个文件。
+
+```powershell
+python tools\fusion-release.py index <签名版通用包.zip> --notes-zh 说明.zh.md --notes-en notes.en.md --out <发布目录>
+ssh-keygen -Y sign -f <私钥文件> -n mu300-fusion-index <发布目录>\fusion-index.json
+python tools\fusion-release.py check <发布目录>
+python tools\fusion-release.py publish <发布目录>
+```
+
+- `index` 只接受签名正确的通用包，已有文件不覆盖。
+- 第二步由密钥持有人运行。命名空间必须是 `mu300-fusion-index`：通用包的签名不能拿来当索引签名，反过来也不行。
+- `check` 要求发布目录里有通用包、它的 `.sha256`、索引和索引签名，并核对两个签名、包的大小和 SHA-256、版本和各机型镜像。
+- `publish` 先做同样的检查，再用 `gh release create --verify-tag` 在 `Snrat/mu300-linux-next` 上为已有标签创建 Release。不加 `--yes` 只打印命令；仓库是公开的，发布前要确认内容。
+
+手动验证索引：
+
+```sh
+ssh-keygen -Y verify -f fusion-signers -I mu300-fusion -n mu300-fusion-index \
+  -s fusion-index.json.sig < fusion-index.json
+```
+
 ## 换钥
 
-在旧密钥那一行的选项末尾加 `,valid-before="YYYYMMDD"`，再加新密钥一行。一行里的所有选项写成一个字段，用逗号连接，中间不能有空格，否则 `ssh-keygen` 读不了这一行，安装入口也会拒绝。签过发布的旧行不要删除，否则已经发出的旧包无法再验证。改动 `fusion-signers` 后，电脑端原生安装器和 OpenWrt-Tools 要重新构建，才能带上新的列表。
+在旧密钥那一行的选项末尾加 `,valid-before="YYYYMMDD"`，再加新密钥一行。一行里的所有选项写成一个字段，用逗号连接，中间不能有空格，否则 `ssh-keygen` 读不了这一行，安装入口也会拒绝。签过发布的旧行不要删除，否则已经发出的旧包无法再验证。改动 `fusion-signers` 后，电脑端原生安装器要重新构建、设备镜像要发新版，才能带上新的列表。

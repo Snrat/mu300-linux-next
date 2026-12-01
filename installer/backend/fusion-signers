@@ -1,9 +1,11 @@
-# Keys allowed to sign Fusion release bundles (format of ssh-keygen's ALLOWED SIGNERS).
+# Keys allowed to sign Fusion releases (format of ssh-keygen's ALLOWED SIGNERS): the bundle
+# catalog (namespace mu300-fusion-bundle) and the release index (mu300-fusion-index).
 # One line per key: principal, ONE options field of comma-separated items without spaces,
 # key type and key, for example
-#   name namespaces="mu300-fusion-bundle",valid-after="YYYYMMDD" ssh-ed25519 KEY
+#   name namespaces="mu300-fusion-bundle,mu300-fusion-index",valid-after="YYYYMMDD" ssh-ed25519 KEY
 # To replace a key, append ,valid-before="YYYYMMDD" to the old line's options and add the
 # new key; never delete a line that signed a release.
 # The private keys stay with the maintainer (docs/FUSION-SIGNING.zh-CN.md).
 # 2026-12-01: maintainer release key (SHA256:79gukGbuioOEqn35Bnpe27ucoHB8PGwoVdDZn3UvvHY)
-mu300-fusion namespaces="mu300-fusion-bundle",valid-after="20261201" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICQYIKu7KGuhp42FSxf9RXn3jA5p79KEvXnv7hqTSIvh
+# 2026-12-02: the same key also signs the release index (phase F)
+mu300-fusion namespaces="mu300-fusion-bundle,mu300-fusion-index",valid-after="20261201" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICQYIKu7KGuhp42FSxf9RXn3jA5p79KEvXnv7hqTSIvh
