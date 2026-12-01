@@ -4,12 +4,12 @@
 
 ## 模块
 
-- 共享安装器负责设备识别、包校验、写入前预检和恢复记录。默认发行包包含 Windows x64 安装器和 Linux 命令行入口。Apple Silicon macOS 和 Android 原生安装器由完整发行选项启用，三端共用后端源码。
+- 共享安装器负责设备识别、包校验、写入前预检和恢复记录。默认发行包包含 Windows x64 安装器和 Linux 命令行入口。Apple Silicon macOS 原生安装器由完整发行选项启用，共用后端源码。Android 应用在阶段 F 删除。
 - MU300 构建通过 Linux 6.18.54 生成通用启动载荷。安装器从目标机收集原厂 Android 的启动镜像、启动控制块、SC2355 配置和基带运行文件。TF 和内置分区使用同一份经过核验的私有暂存文件。
 - U30 Pro 和 F50 Pro 使用 Linux 6.18.54。两款共用已编译内核和只读依赖缓存，分别准备根文件系统。设备的三个启动容器、DTB、基带 XML 和 AIC8800 固件在安装期验证。F50 Pro 的卡位映射及初始化仍走原生适配器。
 - 两条内核线使用同一版本的 Linux 源码归档，分别应用 UMS9620 和 UMS9632 的板级适配。用户空间基于 OpenWrt 25.12.6 `armsr/armv8`。软件源中的官方 `kmod` 依赖保持该发行版的记录，设备实际加载同次构建生成的原生模块。
 - Pro 的 `u30pro-nodes` 和 `u30pro-watchdog-keeper` 由同次编译的 `kernel.release` 决定，组包会核对辅助程序的内核版本。
-- 本版提供全新安装、指定已有 OpenWrt 独立分区重装、可验证的断点续装。重装按确认的范围替换 OpenWrt 文件系统及其配置。升级与 OTA 留到建立这一版可刷基线后处理。
+- 本版提供全新安装、指定已有 OpenWrt 独立分区重装、可验证的断点续装。重装按确认的范围替换 OpenWrt 文件系统及其配置。阶段 F 起，升级一律用签名的完整发行包：设备网页“系统更新”、设备命令 `fusion-update` 和便携入口 `--update`/`--rollback`，见 [设备端全量更新](FUSION-UPDATE.zh-CN.md)。
 
 ## 准备构建环境
 
@@ -51,7 +51,11 @@ sudo dnf install git python3 gcc make cmake clang llvm lld bison flex m4 \
 
 1. 安装 OpenWrt 并保留 Android 数据，也可用 `--install` 直接进入；
 2. 卸载 OpenWrt，空间还给 Android，也可用 `--uninstall` 直接进入；
-3. 其他，进入命令行安装器。
+3. 升级已安装的 Fusion OpenWrt（经 SSH，保留设置），也可用 `--update` 直接进入（R2 起）；
+4. 回退到设备保留的上一版本，也可用 `--rollback` 直接进入（R2 起）；
+5. 其他，进入命令行安装器。
+
+3 和 4 不需要 ADB，只连 OpenWrt 的 SSH（默认 `root@192.168.77.1`，`--host` 可改），过程见 [设备端全量更新](FUSION-UPDATE.zh-CN.md)。
 
 1 和 2 由包内 `installer/` 下的安装器后端执行，驱动是 `fusion_driver.py`，按协议 1 运行：
 
@@ -63,7 +67,7 @@ sudo dnf install git python3 gcc make cmake clang llvm lld bison flex m4 \
 
 命令行安装器在 userdata 加密时只能格式化 Android 后安装，保留数据要用 1。
 
-使用 `--all-installers` 恢复三端组包。Apple Silicon macOS 在对应构建机运行 `python build.py`。Android 入口为 `python build-android.py`，需要 Python 3.13、Android SDK/NDK、JDK 和发布签名。对应产物登记到同一安装器版本下的 `macos-arm64` 和 `android`，或显式设置 `OPENWRT_GUI_MACOS_ARTIFACT` 和 `OPENWRT_GUI_ANDROID_ARTIFACT`。平台依赖见 [共享安装器构建说明](../installer/docs/BUILD.zh-CN.md)。
+使用 `--all-installers` 同时组入 Windows 和 Apple Silicon macOS 安装器。Apple Silicon macOS 在对应构建机运行 `python build.py`，产物登记到同一安装器版本下的 `macos-arm64`，或显式设置 `OPENWRT_GUI_MACOS_ARTIFACT`。平台依赖见 [共享安装器构建说明](../installer/docs/BUILD.zh-CN.md)。
 
 原生宿主检出本仓库的同一提交即可，安装器源码就在 `installer/`。各宿主上 `git rev-parse HEAD:installer` 应一致。
 
