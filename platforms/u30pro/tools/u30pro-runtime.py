@@ -69,7 +69,7 @@ def build():
         dependencies = [NATIVE / p for p in sources]
         if name in SHARED_SOURCES: dependencies = [SHARED_SOURCES[name]]
         dependencies += sorted((NATIVE / ('tools/ui' if dynamic else 'modem-native-re/src')).glob('*.h'))
-        inputs = {str(p.relative_to(TOP)): digest(p) for p in dependencies}
+        inputs = {str(p.relative_to(REPO)): digest(p) for p in dependencies}
         libraries = []
         if dynamic:
             for soname in ('libubus.so.20251202', 'libubox.so.20260213', 'libuci.so.20250120'):
@@ -93,7 +93,10 @@ def build():
         pending = OUT / (name + '.building')
         if pending.exists():
             raise ValueError('Failed compiler output retained: ' + str(pending))
+        # Shared sources map from the repository root, this platform's from its own directory
+        # (GCC tries the last matching map first), so both embed the same /source paths as before.
         flags = ['-std=gnu11', '-Os', '-Wall', '-Wextra', '-Wno-error=misleading-indentation', '-s',
+                 '-ffile-prefix-map='+str(REPO)+'=/source',
                  '-ffile-prefix-map='+str(TOP)+'=/source',
                  '-ffile-prefix-map='+str(WORKSPACE)+'=/build']
         flags += ['-I'+str(HEADERS), '-L'+str(LINK_LIBS),
