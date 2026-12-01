@@ -56,8 +56,9 @@ class FusionBuild(unittest.TestCase):
                 if action == 'build':
                     self.assertEqual((tree, script), (root, 'tools/build-release.py'))
                     self.assertEqual(args[args.index('--profiles')+1:args.index('--profiles')+3], ('u30pro-6.18', 'f50pro-6.18'))
-                    (tree / 'release/u30pro-openwrt-new.zip').touch()
-                    (tree / 'release/f50pro-openwrt-new.zip').touch()
+                    # The UMS9632 package still writes its ZIPs to platforms/u30pro/release.
+                    (pro / 'release/u30pro-openwrt-new.zip').touch()
+                    (pro / 'release/f50pro-openwrt-new.zip').touch()
                 elif action == 'package':
                     self.assertEqual((tree, script), (root, 'tools/build-release.py'))
                     (root / 'release/mu300-openwrt-new.zip').touch()
