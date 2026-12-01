@@ -104,9 +104,10 @@ echo "==> OpenWrt rootfs ($rel modules included)"
 MU300_PUBLIC_PAYLOAD=1 MU300_GPU=0 MU300_INPUTS="$IN" MU300_MAINLINE_OUT="$UO" MU300_LUCI_PLUGIN_SRC="$PLUGIN" \
   MU300_VERSION="$VERSION" MU300_RELEASE_JSON="$RELEASE_JSON" MU300_ROOTFS_OUT_DIR="$ROOTFS_DIR" \
   sh "$TOP/openwrt/build-rootfs.sh" "$(basename "$ROOTFS")"
-# List once: re-reading the same compressed image per file costs minutes.
+# List once: re-reading the same compressed image per file costs minutes. The archive's member
+# names are canonical (tools/rootfs-archive.py: no "./"); the list writes each as ./NAME.
 ROOTFS_LIST=$PACKAGE_WORK/rootfs-contents.txt
-tar -tzf "$ROOTFS" > "$ROOTFS_LIST"
+tar -tzf "$ROOTFS" | sed 's|^[.]/||; s|^|./|' > "$ROOTFS_LIST"
 for f in ./usr/lib/unisoc-bluetooth/events.uc ./etc/init.d/unisoc-bluetooth \
     ./usr/share/rpcd/acl.d/unisoc-bluetooth.json ./www/cgi-bin/unisoc-bluetooth-events \
     ./lib/netifd/proto/mu300cell.sh ./lib/netifd/proto/mu300cell-v6.sh \
@@ -183,7 +184,7 @@ for f in ./usr/lib/unisoc-bluetooth/events.uc ./etc/init.d/unisoc-bluetooth \
     ./usr/share/ucode/luci/template/themes/aurora/header.ut; do
     grep -Fxq "$f" "$ROOTFS_LIST" || { echo "built rootfs missing required file: $f" >&2; exit 1; }
 done
-tar -xOzf "$ROOTFS" ./etc/config/luci | grep -q "mediaurlbase .*/luci-static/aurora" || {
+tar -xOzf "$ROOTFS" etc/config/luci | grep -q "mediaurlbase .*/luci-static/aurora" || {
     echo "built rootfs does not enable Aurora by default" >&2; exit 1;
 }
 grep -Fxq "./lib/modules/$rel/sprd_wlan_combo.ko" "$ROOTFS_LIST" || {

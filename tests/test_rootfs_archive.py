@@ -113,6 +113,13 @@ class Canonical(unittest.TestCase):
         self.assertLess(written, canonical)
         self.assertLess(canonical, hashed)
 
+    def test_mu300_package_checks_read_canonical_names(self):
+        # The B16 build stopped here: the required-file list compared "./NAME" with canonical names.
+        script = (TOP / 'tools/build-openwrt-tf-magisk.sh').read_text(encoding='utf-8')
+        self.assertIn('''tar -tzf "$ROOTFS" | sed 's|^[.]/||; s|^|./|' > "$ROOTFS_LIST"''', script)
+        self.assertIn('tar -xOzf "$ROOTFS" etc/config/luci', script)
+        self.assertNotIn('tar -xOzf "$ROOTFS" ./', script)
+
 
 if __name__ == '__main__':
     unittest.main()
