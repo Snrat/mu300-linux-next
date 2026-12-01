@@ -226,4 +226,25 @@ B2 只修 B1 的问题 1、2，没有上机；U30 Air 部分与 B1 相同，Pro 
 5. 已确认的缺陷（B2 对比时发现）：R0.2、R0.5、B1 的 U30 Pro、F50 Pro 镜像都带 `/etc/config/wireless`，热点名称和密码是最初 Pro 移植写死的固定值。R0.2 构建时源码仍会写这个文件；`84cbf81b` 删除后，沿用的预备根目录仍保留它，构建中的 uci-defaults 只改了其中几个选项。`openwrt-wifi-config` 遇到非空的该文件就不再生成热点，所以这些 Pro 镜像首次开机会用固定密码，而不是导入的 Android 热点或随机密码。这些 Pro 镜像都没有装到实机上。B2 的根目录重新建立，不含该文件；Pro 发布检查现在拒绝带 `etc/config/wireless` 的根目录。
 6. 未解决的设计问题：沿用的预备根目录会保留旧源码写入、现已不再生成的文件。依赖记录只覆盖软件包清单，问题 5 只为这一个文件加了检查；是否改为每次发布都从官方基础 rootfs 重建，留到阶段 C 的统一构建入口决定。
 
+### B3 至 B7：第三批合并与两项决定（B7 上机）
+
+B3 至 B6 只构建、没有上机（U30 Air 在重装前断开过 USB）。B7 包含它们的全部改动，见[调和记录](REFACTOR-RECONCILE.zh-CN.md) 6.6 至 6.10，与 B1 同一台 U30 Air。
+
+| 项 | 结果 |
+| --- | --- |
+| 包 | `refactor/b-extensions` 的 `486b4362`，外层 ZIP SHA-256 `bdf425822aa90fbbee865e56afaf99c63cb7beb15815a4ddd0f427e6451276bf`，在 `release/b7-486b4362/` |
+| 与 B6 的差异 | mu300：新增 `mu300/battery-view.js`、`view/mu300/battery-u30pro.js`，改动 `mu300dash`、`data-sim`、`product-form`、菜单、ACL、`battery.js`、`sim.js`，其余为版本标识和重新链接的内核。Pro：新增 `mu300-v50-card-pair`（0755）和同样两个电量页文件，改动 `mu300-physical-sim`、`mu300-v50-sim`、`v50-card.sh`、`mu300dash`、`data-sim`、菜单、ACL、`battery.js`、`sim.js`。三款都没有权限或属主变化 |
+| 安装 | 在 B1 上执行 `mu300-next-boot android` 后重启，37 s 无线 ADB 可用。`--reinstall-part` 只清空 `mmcblk0p76`（`mu300root`，8388608 个扇区，即 4.00 GiB），Android 的 `userdata` 是另一个分区；启动链两槽相同未写入，129 s 完成。重启后 35 s 开放 SSH |
+| 对照方法 | 重装前在 B1 上运行同一份检查脚本，B7 上再运行一次，逐项比较 |
+| 双卡与外网 | 重装后恢复默认卡 1（卡 1 无数据业务）；切到卡 2 后 IPv4、运营商 IPv6 /64、DNS 正常。结束时卡 2 上网、卡 1 射频关闭（`/etc/mu300/sim-radio` 为 `0 1`），与重装前相同 |
+| 流量记账 | 下载 1 MB 后 `sipa_eth8` 计数与账本一致，计入卡 2（slot 1） |
+| 本次改动 | `physical_sim_get`、`v50_sim_get` 和 `sim_get` 的 `physical` 都是 `supported: false`；只有 `/run/unisoc-battery-history/present`，菜单只出现原有的电量项；`history` 正常，充电时 `mw` 为正。看板多出 Pro 合入的 `high_rail`，在 U30 Air 上为 `supported: false` |
+| 与 B1 相同 | 数据开关关后再开，WAN 恢复；热点关后再开；频段 5 GHz → 2.4 GHz（HT20）→ 5 GHz（VHT80）；NFC；USB 角色（只读）；按键设置（电源键双击切卡、功能键双击切频段）；`full_once` 热插拔后恢复；短信转发的电量状态；`mu300-sysd` 运行；CPU 电压 3 个电压域；日志只有 B1 已有的 `sprd-wlan`、PCIe 报错，没有回溯 |
+
+B7 的问题和未测项：
+
+1. 网络侧，未证实：1.1.1.1 和 114.114.114.114 的 ICMP、HTTP 都不通，223.5.5.5、8.8.8.8、1.0.0.1 和域名访问正常，traceroute 到 1.1.1.1 能经过运营商前三跳。这次拨号的运营商地址段是 100.75.x，B1 那次是 100.143.x（当时到 1.1.1.1 的延迟 225 ms，路径不同）。B1 到 B7 没有改动防火墙或路由，判断与镜像无关。
+2. 未实测（这次没有人在设备旁）：功能键双击切频段、电源键双击切卡（B1 测过）、拔插 USB 电源、长按关机时指示灯熄灭。
+3. 未实测：V50、U30 Pro、F50 Pro 没有实机，方案 A 和电量页分流在这些机型上只有离线验证。
+
 相关资料还有[整合结构](FUSION-INTEGRATED.zh-CN.md)、[离线测试和构建依赖](FUSION-DELIVERY.zh-CN.md)及[源码集成记录](FUSION-PR-STATUS.md)。
