@@ -129,6 +129,28 @@ class LegacyGUI(unittest.TestCase):
         self.assertTrue((target/'SHA256SUMS').is_file())
         self.adapter.adb.read.assert_called_once_with('bounded read')
 
+    def test_generic_template_read_reaches_the_shared_transport_with_its_size(self):
+        # prepare_generic reads the stock boot as android.read('cat ...', expected_size=64 << 20).
+        # The shared transport refuses an unsized read above 16 MiB.
+        data=bytes(range(256))*(64*4096);pulls=[]
+        adb=Adb.__new__(Adb);adb.exe='fixture-adb';adb.serial='selected';adb.su='su';adb.context=None
+        def shell(script,**_):
+            if script.startswith('df '):return str(1 << 20)
+            if script.startswith(('umask 077; mkdir ','rm -f ')):return ''
+            if script.startswith('set -e; set -o pipefail;'):
+                h=hashlib.sha256(data).hexdigest();return f'{len(data)}\n{h}  data.bin\n{h}  -\n'
+            raise AssertionError(script)
+        def run(argv,**_):
+            self.assertEqual(argv[:4],['fixture-adb','-s','selected','pull'])
+            pulls.append(argv);Path(argv[-1]).write_bytes(data)
+            return subprocess.CompletedProcess(argv,0,b'1 file pulled',b'')
+        self.adapter.adb=adb
+        with patch.object(adb,'shell',side_effect=shell),patch('backend.transport.subprocess.run',side_effect=run):
+            self.assertEqual(self.android.read('cat /dev/block/by-name/boot_a',expected_size=64 << 20),data)
+            with self.assertRaisesRegex(ValueError,'size mismatch'):
+                self.android.read('cat /dev/block/by-name/boot_a',expected_size=32 << 20)
+        self.assertEqual(len(pulls),1)
+
 
     def online_backup_fixture(self, block=512, slot='a'):
         from test_online_shrink import device
