@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Build orchestration boundaries: no compilation, containers or device access."""
+"""UMS9632 build orchestration boundaries: no compilation, containers or device access.
+
+The workspace lock and archive checks of the single build-release.py are tested in
+tests/test_build_release.py."""
 from argparse import Namespace
 import hashlib
 import importlib.util
@@ -52,61 +55,6 @@ class Layout(unittest.TestCase):
             native['load_layout'](CONFIG, Path('/'), 'u30pro')
         with self.assertRaisesRegex(ValueError, 'C:'):
             native['load_layout'](CONFIG, Path('/mnt/c/build'), 'u30pro')
-
-
-@unittest.skipIf(os.name == 'nt', 'Linux workspace lock and mount checks')
-class Ownership(unittest.TestCase):
-    def test_second_owner_is_blocked_and_lock_releases_after_failure(self):
-        with tempfile.TemporaryDirectory() as folder:
-            workspace = Path(folder)
-            with self.assertRaisesRegex(RuntimeError, 'fixture'):
-                with build.workspace_lock(workspace):
-                    with self.assertRaisesRegex(ValueError, 'Another build'):
-                        with build.workspace_lock(workspace):self.fail('lock bypass')
-                    raise RuntimeError('fixture')
-            with build.workspace_lock(workspace):pass
-
-
-
-class Archives(unittest.TestCase):
-    def fixture(self, path, *, corrupt=False, extra=None, windows=False):
-        files = {'payload/boot-linux.img': b'boot', 'payload/mu300-openwrt.tar.gz': b'root', 'OpenWrt-Installer.py': b'cli'}
-        runtime={'OpenWrt-Diff-Studio.exe':b'diff GUI','OpenWrt-Diff-Studio.py':b'diff CLI',
-                 'OpenWrt-Diff-Studio.app/Contents/MacOS/openwrt-installer':b'mac GUI',
-                 'tools/backend/openwrt-backend.exe':b'windows backend','tools/macos/backend/openwrt-backend':b'mac backend'}
-        if windows:
-            runtime = {name: data for name, data in runtime.items()
-                       if '.app/' not in name and not name.startswith('tools/macos/')}
-            files.update({'OpenWrt-Installer.exe': b'installer', 'tools/adb.exe': b'adb',
-                          'tools/AdbWinApi.dll': b'api', 'tools/AdbWinUsbApi.dll': b'usb'})
-        files.update(runtime)
-        files['diff-tool.json']=json.dumps({'protocol':1,
-            'platform':'windows-x64' if windows else 'windows-x64+macos-arm64',
-            'files':{n:hashlib.sha256(v).hexdigest() for n,v in runtime.items()}}).encode()
-        if extra:files[extra] = b'duplicate root'
-        manifest = {'magisk_layout': {'boot-linux.img':'payload/boot-linux.img', 'mu300-openwrt.tar.gz':'payload/mu300-openwrt.tar.gz'},
-                    'magisk': {k:hashlib.sha256(v).hexdigest() for k,v in files.items() if k.startswith('payload/')},
-                    'desktop': {n:hashlib.sha256(v).hexdigest() for n,v in files.items() if not n.startswith('payload/')}}
-        if corrupt:files['payload/boot-linux.img'] = b'wrong'
-        with zipfile.ZipFile(path, 'w') as archive:
-            for k,v in files.items():archive.writestr(k,v)
-            archive.writestr('desktop/manifest.json', json.dumps(manifest))
-
-    def test_full_archive_and_corruption(self):
-        with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / 'test.zip'; self.fixture(path); build.verify_archive(path)
-            self.fixture(path, corrupt=True)
-            with self.assertRaisesRegex(ValueError, 'checksum mismatch'):build.verify_archive(path)
-
-    def test_duplicate_payloads_and_missing_checksum_coverage(self):
-        with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / 'test.zip'
-            for extra in ['other/mu300-openwrt.tar.gz', 'other/openwrt.ext4.gz', 'rootfs.tar.gz']:
-                self.fixture(path, extra=extra)
-                with self.assertRaisesRegex(ValueError, 'one boot'):build.verify_archive(path)
-            self.fixture(path)
-            with zipfile.ZipFile(path, 'a') as archive:archive.writestr('unrecorded', b'extra')
-            with self.assertRaisesRegex(ValueError, 'Incomplete'):build.verify_archive(path)
 
 
 @unittest.skipIf(os.name == 'nt', 'Linux workspace locking')

@@ -6,10 +6,11 @@ import tempfile
 import unittest
 import zipfile
 
-import test_build_release as fixtures
+import helpers  # noqa: F401  (puts the shared tests on sys.path)
+import test_build_release as fixtures  # the shared build test: its archive fixture
 
-
-publish = runpy.run_path(str(fixtures.TOP/'tools/u30pro-package.py'))['publish_archive']
+TOP = Path(__file__).resolve().parents[1]  # this platform directory
+publish = runpy.run_path(str(TOP/'tools/u30pro-package.py'))['publish_archive']
 
 
 class Publish(unittest.TestCase):

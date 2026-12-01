@@ -34,13 +34,11 @@ C5 = {
     'docs/FUSION-RELEASE.zh-CN.md', 'docs/INCOMING-CALL-ALERTS.zh-CN.md', 'docs/LOCAL-BUILD.zh-CN.md',
     'docs/NATIVE-KERNEL-APK.zh-CN.md', 'docs/PRODUCT-FORM.zh-CN.md', 'docs/U30AIR-CHARGER-BOOT-20261019.zh-CN.md',
     'docs/WIFI-CONFIG-PRESERVATION.zh-CN.md',
-    'tests/dashboard_sim.js',
-    'tests/dashboard_usb_state_layout.py', 'tests/roaming_target.sh', 'tests/test_build_release.py',
-    'tests/test_button_events.py', 'tests/test_buttons_delivery.py', 'tests/test_charge_boot.py',
-    'tests/test_publish_completed.py', 'tests/test_shell_thermal_logging.py',
-    'tests/test_update.py',
 }
-REGISTERED = HOSTAPD | WIFI_PATCH | SIPA | ENTRY | DESKTOP_TESTS | C5
+# A manual Playwright script; the platform version adds the U30 Pro native Type-C
+# policy and lacks the root's forced-role case. Merging needs a Playwright run.
+BROWSER = {'tests/dashboard_usb_state_layout.py'}
+REGISTERED = HOSTAPD | WIFI_PATCH | SIPA | ENTRY | DESKTOP_TESTS | BROWSER | C5
 SKIP = {'__pycache__', '.cache', 'build'}
 
 

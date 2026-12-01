@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Run the repository's tests: the shared tests/ and each platform's tests.
 
-Each directory runs in its own unittest process: the platform tests keep some
-module names of the shared tests (test_build_release, test_update, ...), and a
-platform test imports the shared modules through its tests/helpers.py.
+Each directory runs in its own unittest process: a platform's tests import the
+shared modules through their own tests/helpers.py entry, so the two directories
+must not share one module namespace.
 Tests that need a tool, an image or an environment variable skip themselves.
 usage: run-tests.py [-v] [--only shared|ums9632]
 """
