@@ -535,9 +535,30 @@ B5 构建（`abf3e0bd`，外层包 `release/b5-abf3e0bd/`，SHA-256 `264c1da1d53
 
 到这里两边不同的文件为 66 个。分类：
 
-- 需要你决定（记在交接文档的待决事项）：
+- 需要你决定（2026-12-01 已决定，两项都按建议实施，见 6.10）：
   1. V50 物理 SIM 的实现。根目录的 `mu300-v50-sim` 是完整的原实现（含 eUICC 保护等后续改动）；Pro 把它改成调用共享引擎 `mu300-physical-sim` 的 7 行入口，引擎同时服务 V50、U30 Pro、F50 Pro。选项 A：V50 继续用根目录实现，Pro 产品用引擎，`mu300dash` 等按机型分流（按 AGENTS.md“迁移未完成就保留原实现”）。选项 B：把根目录之后的 V50 改动移植进引擎，统一一套实现，但没有 V50 实机可以验证。涉及 `mu300-v50-sim`、`v50-card.sh`、`data-sim`、`product-form`、`sim.js`、`mu300dash`、ACL、`test_v50_sim`、`test_physical_sim_rf`、`test_product_form` 等。分析（事实）：两条线分叉后对 V50 切卡各有对应的提交（11-06、11-10 eUICC、11-20 按键与切卡、11-27 切卡修复），根目录 `mu300-v50-sim` 的 298 行代码中有 109 行在 Pro 引擎里找不到原样对应，其中包括 `preinit`（基带启动前恢复 SIM 线路，`android-vendor-start` 在 V50 上调用）和带板号的 `v50_card_map`/`v50_active_card`。选项 B 因此是约百行、涉及 SIM 线路的语义移植，没有 V50 实机可验证；建议选项 A。
-  2. 电量历史页面按平台选后端：根目录是 `unisoc-battery-history`，Pro 是 `u30pro.battery`，菜单各自依赖不同的标记文件。LuCI 菜单的多个文件依赖是“都要存在”，需要定一种显式的分流方式（例如两个菜单项各依赖自己的标记，或者两个后端发布同一个标记和对象名）。涉及 `battery.js`、菜单、ACL、`dashboard_battery_history.py`。分析（事实）：根目录的后端是 ucode 守护进程 `battery-history`（`unisoc-battery-history`）；Pro 的 `u30pro.battery` 由 U30 Pro 屏幕程序（原生 C，`u30pro_ui.c`）发布，F50 Pro 没有屏幕和电池，不提供。两边都提供 `history(range, points)`。建议：页面代码抽成一个共用模块，两个很薄的入口各自固定对象名，菜单两项各依赖自己的标记文件（每台设备只会出现一项）；不在运行时“试一个、失败换另一个”。
+  2. 电量历史页面按平台选后端：根目录是 `unisoc-battery-history`，Pro 是 `u30pro.battery`，菜单各自依赖不同的标记文件。LuCI 菜单的多个文件依赖是“都要存在”，需要定一种显式的分流方式（例如两个菜单项各依赖自己的标记，或者两个后端发布同一个标记和对象名）。涉及 `battery.js`、菜单、ACL、`dashboard_battery_history.py`。分析（事实）：根目录的后端是 ucode 守护进程 `battery-history`（`unisoc-battery-history`）；Pro 的 `u30pro.battery` 由 U30 Pro 的 ucode 守护进程 `u30pro-battlog` 发布（这里原写“屏幕程序 `u30pro_ui.c`”，有误，见 6.10 的更正），F50 Pro 没有电池，不提供。两边都提供 `history(range, points)`。建议：页面代码抽成一个共用模块，两个很薄的入口各自固定对象名，菜单两项各依赖自己的标记文件（每台设备只会出现一项）；不在运行时“试一个、失败换另一个”。
 - 阶段 C：文档和根目录说明文件、两套构建驱动、旧构建脚本与 Wi‑Fi 补丁、包的 Makefile（两棵树文件集合不同）、`mu300-modem-coldboot` 与 `test_charge_boot`（UMS9620 专用，依赖只在根目录的 `test_modem_loader`）、SIPA 测试夹具、读 `devices/u30pro` 的测试（`test_update`、`dashboard_sim.js`、`test_product_form` 的部分用例）、`roaming_target.sh`。
 - 阶段 D：`desktop/`（桌面安装路径退役）和 `test_desktop_binary_io`。
 - 各平台分别保留的测试：`test_button_events`、`test_buttons_delivery`、`test_shell_thermal_logging`，以及几个浏览器辅助脚本。
+
+### 6.10 两项决定的实施：V50 物理 SIM（方案 A）与电量历史
+
+决定（2026-12-01）：两项都按 6.9 的建议实施。
+
+| 组 | 提交 | 内容 |
+|---|---|---|
+| V50 物理 SIM | `c3504172`、`d24f72d2` | V50 继续用根目录的 `mu300-v50-sim`（含 `preinit`、按板号的卡映射、eUICC 保护）、`v50-card.sh` 和 `mu300-v50-card-pair`，三者进入 Pro 树。Pro 引擎 `mu300-physical-sim` 只服务 U30 Pro/F50 Pro，去掉 V50 分支（它按旧的三参数调用 `v50_active_card`，换成根目录的 `v50-card.sh` 后本来就会出错）。`mu300dash` 的 `sim_get` 和共享的 `physical_sim_get` 按 `mu300-device` 选后端：u30pro 用引擎，其余用 `mu300-v50-sim`（非 V50 机型返回 unsupported）。`data-sim` 合并两边的单卡和卡源组合目标；`sim.js` 只留一份页面，V50 的标签、说明和卡源组合编辑器保持根目录的样子，U30 Pro/F50 Pro 保持 Pro 的样子（引擎的状态带 `model` 字段，V50 的不带）。Pro 树得到根目录的流量备份 RPC，根目录得到 Pro 按键设置的 `cycle` 参数。`product-form` 用 Pro 的 F50 Pro/U30 Pro 配置。测试：`test_v50_sim` 抽出共用夹具，V50 用例测根目录实现，Pro 的 `test_u30pro_cards`/`test_f50pro_cards` 继承 `PhysicalCardsFixture` 测引擎；`test_physical_sim_rf` 只在有 `devices/u30pro` 时加入 Pro 夹具；`dashboard_sim.js` 两棵树都检查 V50 卡源组合；根目录独有的 `test_v50_single_rf_update`、`v50_sources_browser.py` 进入 Pro 树 |
+| 电量历史 | `6abd10ef` | 页面主体移到 `mu300/battery-view.js`；`view/mu300/battery.js` 固定 `unisoc-battery-history`，新增的 `view/mu300/battery-u30pro.js` 固定 `u30pro.battery`。菜单两项：原有的 `admin/modem/battery` 依赖 `/run/unisoc-battery-history/present`，新增的 `admin/modem/battery-u30pro` 依赖 `/run/u30pro-battery/present`，标题和顺序相同，每台设备最多出现一项；运行时不试探、不回退。ACL 允许读取两个对象的 `history`。新测试 `test_battery_entries`（菜单、ACL、入口，并用 Node 跑一次刷新，确认只调用固定的对象）；浏览器辅助脚本改为加载共用模块和各个入口；Pro 的菜单检查和 `test-u30pro-root` 跟随新节点和新文件 |
+
+更正：6.9 说 `u30pro.battery` 由屏幕程序 `u30pro_ui.c` 发布，这不对。发布者是 U30 Pro native-control 覆盖层里的 ucode 守护进程 `u30pro-battlog`，它同时写 `/run/u30pro-battery/present`；屏幕程序只读它的输出。F50 Pro 镜像也装了这个守护进程，但因为没有电池（`profile.json` 中 `battery: false`），打包时不启用，所以 F50 Pro 仍然没有电量页。分流方式不受影响。
+
+**U30 Air 上会变**：电量页的功率改用 Pro 的带符号显示，放电时显示负值（例如“-2.56 W”，原来是“2.56 W”），和电流的符号一致。U30 Pro 的电量页地址从 `admin/modem/battery` 变为 `admin/modem/battery-u30pro`，菜单位置和标题不变。
+
+验证（离线）：
+- 两棵树全量运行（根目录 1551 个用例，Pro 1654 个），失败集合都只剩相同的 10 个已知环境失败。
+- Pro 发布检查 31 个脚本中 29 个通过，另两个是构建外的基线失败。其中 `u30pro_battery_history` 改用 podman 代替 `docker`、指向 25.12.6 镜像单独运行后，9 项全部通过（包括用镜像里真实的 ucode 解析新菜单节点）；根目录的 `battery_history.py` 同样 12 项通过。
+- 两个电量页入口用本机 Chrome 无头模式实际渲染：4 张卡片和图表正常，时间范围切换只调用各自的对象。
+- 没有 V50 和 U30 Pro 实机，这两组只有离线验证；U30 Air 上可见的变化只有电量页的功率符号。
+
+到这里两边不同的文件为 51 个，都属于阶段 C、阶段 D 或各平台分别保留的测试（分类见 6.9）。
