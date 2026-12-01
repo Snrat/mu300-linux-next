@@ -686,7 +686,7 @@ UMS9620 的专有文件以后再移到 `platforms/ums9620`。
 | D3a | `tools/rootfs-archive.py`：两个系列的根文件系统写成同一种规范 tar（成员名不带 `./`、不写根目录项，修改时间统一为源码提交时间，GNU 格式，按路径排序，硬链接在后）；内容、权限、属主、链接不变，带扩展属性的成员拒绝而不是丢弃 | B16（`41814c06`）：三款根文件系统的内容、权限、属主与 B15 相同，只差标识；MU300 少了根目录项 `.`；所有成员时间相同、无 `./`、无 PAX 记录。第一次 B16 因 MU300 打包脚本按 `./` 名字检查必需文件而停止，已修正 |
 | D3 | 通用包 format 2（`installer/backend/fusion_components.py`）：每个文件和每段根文件系统按 SHA-256 只存一份；根文件系统压缩包是一个 gzip 流，由各段独立压缩的 deflate 数据（共享、平台、机型、tar 结束）加 gzip 头和各机型的尾部拼成，安装时原样连接，不重新压缩；`fusion-install.py` 和后端 `universal.py` 按设备型号拼出安装目录；打包后从通用包还原每一款并用发布校验器再验一遍 | B16：通用包 151.5 MB → 81.7 MB；共享段 26.1 MB、UMS9632 平台段 9.8 MB 各存一份；U30 Pro 与 F50 Pro 的 103 个安装器文件中 94 个是同一组件 |
 | D4 | 签名：`installer/backend/fusion_signature.py` 用纯 Python 校验 SSH 签名和 Ed25519（RFC 8032）；`fusion-signers` 列出维护者的发布公钥（`mu300-fusion`，`SHA256:79gukGbuioOEqn35Bnpe27ucoHB8PGwoVdDZn3UvvHY`）；`fusion-bundle.py --sign` 经 ssh-agent 签名，`tools/fusion-sign.py` 在私钥所在的 Windows 上签名；安装入口未签名默认拒绝（`--allow-unsigned`），签名不符一律拒绝 | 离线：RFC 8032 测试向量、真实 `ssh-keygen` 签名、篡改、换用途、过期、未列出的密钥、包内列表缺这把公钥，在 WSL 和 Windows 都通过；B17（`1affdb12`）经维护者同意用发布密钥签名，Windows 的 `ssh-keygen -Y verify`、便携入口和后端的 `package` 命令都校验通过，显示签名者 `mu300-fusion` |
-| D5 | U30 Air 实机，签名的 B17 | 重装（`--reinstall-part`）成功，D2 合并后的 MU300 安装路径通过；设备上 2342 个系统文件与安装包逐个相同，修改时间都是提交时间；整套检查与 B7 一致，唯一差异是满电时不接管充电（预期）。卸载后全新安装没有做：后端卸载时缺 `boot-linux.img`，并把这个错误当成要清空 Android 数据，驱动脚本拒绝了。这是阶段 D 之前就有的缺陷。详见[交接记录](FUSION-HANDOFF.zh-CN.md)的 B17 一节 |
+| D5 | U30 Air 实机，签名的 B17 | 重装（`--reinstall-part`）成功，D2 合并后的 MU300 安装路径通过；设备上 2342 个系统文件与安装包逐个相同，修改时间都是提交时间；整套检查与 B7 一致，唯一差异是满电时不接管充电（预期）。卸载后全新安装：先修好后端两个以前就有的缺陷（`bc72dc6d` 卸载 format 3 的包，`9634bd68` 在线缩容前验证 root），再用后端卸载（Android 数据分区扩回、数据保留），然后在线缩容全新安装，都通过；新装后 2342 个系统文件相同，整套检查与重装一致。详见[交接记录](FUSION-HANDOFF.zh-CN.md)的 B17 一节 |
 
 实现中改动计划的三处：
 - 多段 gzip 改为单个 gzip 流：Python `tarfile` 的流式模式读多段 gzip 时只读第一段，而且不报错。安装器的根文件系统审核和 OTA 生成器都这样读，会悄悄漏文件。
@@ -698,10 +698,9 @@ UMS9620 的专有文件以后再移到 `platforms/ums9620`。
 阶段 D 的结束条件（2026-12-01）：
 - 通用包里每个组件只存一份：满足，B16/B17 自检逐个还原三款并通过发布校验。
 - 未签名的包默认被拒绝：满足，便携入口和后端都有测试。
-- U30 Air 从签名包安装成功：重装路径满足（D5）。
+- U30 Air 从签名包安装成功：重装、卸载、全新安装都满足（D5）。
 - `platforms/ums9632` 只剩按平台保留的文件：满足，由 `test_platform_tree` 登记。
 
 遗留：
-- 卸载缺陷修好后，补测“卸载后全新安装”。
 - 电脑端原生安装器和 OpenWrt-Tools.apk 用新后端重建，放在阶段 E。
 - V50、U30 Pro、F50 Pro 只有离线验证。

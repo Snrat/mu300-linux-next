@@ -300,7 +300,9 @@ B17 比 B16 只多了 Windows 上的签名工具 `tools/fusion-sign.py` 和列�
 | --- | --- |
 | 包 | `refactor/b-extensions` 的 `1affdb12`。WSL 构建出未签名通用包后，经维护者同意，在 Windows 上用发布密钥 `mu300-fusion` 签名：`release/b17-1affdb12-signed/MU300-fusion-0.1.0-preview.4-universal-portable.zip`，81.8 MB，SHA-256 `2ee131e3bbb171fe718bc8a97465f7980c97cf1d656bfcdcb085d6c455e2c2de`。Windows 的 `ssh-keygen -Y verify` 校验通过 |
 | 签名和组装 | 便携入口 `Fusion-Install.py` 和后端的 `package` 命令都显示签名者 `mu300-fusion`，按设备型号拼出 MU300 安装目录。两条路径拼出的 `mu300-openwrt.tar.gz` 逐字节相同（SHA-256 `1db11c7d…`） |
-| 卸载后全新安装 | 没有做。后端为卸载生成计划时找不到 `boot-linux.img`，把这个错误当成需要清空 Android 数据的情况，要求确认 `format_android`。驱动脚本按约定拒绝，没有写设备。卸载前已备份 B7 的 `/etc`。原因见下面的问题 1 |
+| 卸载 | 第一次（20:41）：后端找不到 `boot-linux.img`，误要求清空 Android 数据，驱动脚本拒绝，没有写设备。合并修复 `bc72dc6d` 后重做（22:06–22:09，约 3.5 min）：计划不再要求清空数据；删除 `mu300root`，把 4 GiB 并回 Android 数据分区（20.35 GB → 24.65 GB）并扩容加密的 f2fs，数据保留（已用 3.76 GB 不变，开机设置仍为已完成）；两个槽位的启动分区恢复为原厂镜像，验证启动状态 green。设备自动重启两次，驱动脚本自动重连。卸载前备份了 B7 和 B17 的 `/etc` |
+| 全新安装 | CLI 安装器 `--part` 在没有空闲分区空间时要格式化 userdata、清空 Android，回答 no 取消，没有写入（见问题 3）。改用后端的在线缩容安装：第一次在计划阶段因“root 未验证”停止，没有写入（见问题 2）；修复 `9634bd68` 后按同一计划执行（22:20–22:25，约 5 min）：Android 运行中在线缩容到 20.35 GB，正常重启一次，写入 OpenWrt，重启后经 SSH 校验文件系统 4 GiB；热点从 Android 导入。这也是图形界面读取 64 MiB 原厂 boot（`2f9c02c6`）的第一次实机验证 |
+| 全新安装后的检查 | 2342 个系统文件与安装包逐个相同；整套检查各节返回码与重装那轮相同，卡 2 拨号（100.79.x 和 IPv6 /64）、DNS、流量记账、热点、NFC 等一致，满电时不接管充电，日志报错种类相同 |
 | 重装 | 在 B7 上执行 `mu300-next-boot android` 后，用拼好的目录 `--reinstall-part` 重装：只清空 `mmcblk0p76`（`mu300root`，4.00 GiB），启动链两槽相同、未写入，124 s 完成，热点从 Android 导入。D2 合并后的 `desktop/installer.py` 在 MU300 上走通 |
 | 系统文件 | `/bin`、`/sbin`、`/lib`、`/usr`、`/opt`、`/www` 下，设备上的 2342 个普通文件与安装包逐个 SHA-256 相同。修改时间都是提交时间 1796127328（D3a 的规范 tar）。设备上多出的 380 个文件是安装时从 Android 导入的固件和运行库：`/lib/firmware` 6 个，`/opt/mu300/android` 374 个 |
 | 整套检查 | 各节返回码与 B7 相同。重装后数据卡回到卡 1，切到卡 2 后拿到 IPv4（100.79.x）和运营商 IPv6 /64，DNS 正常；下载 1 MB 计入卡 2（slot 1）。以下各项与 B7 相同：数据开关关后再开、热点关后再开、5 GHz 与 2.4 GHz 切换、NFC、USB 角色、按键设置、短信转发电量、`mu300-sysd`、CPU 电压。日志只有 B7 已有的 `sprd-wlan`、PCIe 报错，没有回溯 |
@@ -308,8 +310,11 @@ B17 比 B16 只多了 Windows 上的签名工具 `tools/fusion-sign.py` 和列�
 
 B17 的问题和未测项：
 
-1. **卸载**：这是阶段 D 之前就有的缺陷。后端卸载 format 3 的包时需要 `boot-linux.img`，而且把“文件不存在”误判为要清空 Android 数据。修复之前不能用安装器卸载，所以“卸载后全新安装”这条路径还没测，修复后补测。
-2. 1.1.1.1 仍然不通，与 B7 相同（网络侧）。
-3. 只验证了 Python 后端和便携入口。电脑端原生安装器和 OpenWrt-Tools.apk 要用新后端重建后才能读 format 2 和签名，放在阶段 E。V50、U30 Pro、F50 Pro 没有实机，只有离线验证。
+1. **卸载**（已修，`bc72dc6d`，阶段 D 之前就有）：后端卸载 format 3 的包时需要 `boot-linux.img`，而且把“文件不存在”误判为要清空 Android 数据。修复后按安装的做法，用包内的启动组件和当前槽位的原厂 boot 生成卸载镜像；包文件缺失或被改动一律报错停止，不再提议格式化。
+2. **图形界面的在线缩容安装**（已修，`9634bd68`，以前就有）：`check_generic_storage()` 重新建立 ADB 连接后没有重新验证 root，读取 64 MiB 原厂 boot 被拒绝。所以图形界面用在线缩容安装 format 3 的包从来没有走通过。
+3. CLI 安装器没有在线缩容：设备上没有空闲分区空间时，`--part` 只能格式化 userdata。这是现有设计，安装器会明确提示并要求输入 yes；要保留数据就用图形界面或后端。
+4. 卸载后 Android 上还留着安装时放的切换命令 `/data/adb/mu300/mu300-linux`，它会报告“未安装 Linux”并拒绝切换；早期的 Magisk 模块 `mu300_linux_switch` 也还在。两者都不影响使用，没有清理。
+5. 1.1.1.1 仍然不通，与 B7 相同（网络侧）。
+6. 只验证了 Python 后端和便携入口。电脑端原生安装器和 OpenWrt-Tools.apk 要用新后端重建后才能读 format 2 和签名，放在阶段 E。V50、U30 Pro、F50 Pro 没有实机，只有离线验证。
 
 相关资料还有[整合结构](FUSION-INTEGRATED.zh-CN.md)、[离线测试和构建依赖](FUSION-DELIVERY.zh-CN.md)及[源码集成记录](FUSION-PR-STATUS.md)。
