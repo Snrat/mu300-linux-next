@@ -5,10 +5,7 @@ import shutil
 import subprocess
 import unittest
 
-from pathlib import Path
-from helpers import BIN, shells
-TOP = Path(__file__).resolve().parents[1]  # this platform directory
-REPO = TOP.parents[1]  # repository root: shared sources
+from helpers import BIN, TOP, shells
 
 OPENWRT = TOP / 'openwrt' / 'overlay'
 
@@ -25,9 +22,9 @@ def shebang(p):
 def shell_scripts():
     """(path, 'sh'|'bash') of every shell script the project ships or runs."""
     cands = list(BIN.iterdir()) + list((TOP / 'tools').glob('*.sh')) + [
-        REPO / 'install.sh', REPO / 'uninstall.sh', REPO / 'boot' / 'init', TOP / 'rootfs' / 'assemble.sh',
-        REPO / 'kernel' / 'build-all.sh', TOP / 'tools' / 'i18n.sh', TOP / 'tools' / 'self-update.sh',
-        TOP / 'tools' / 'linux-mode.sh', REPO / 'android-vendor' / 'ueventd-perms.sh']
+        TOP / 'install.sh', TOP / 'uninstall.sh', TOP / 'boot' / 'init', TOP / 'rootfs' / 'assemble.sh',
+        TOP / 'kernel' / 'build-all.sh', TOP / 'tools' / 'i18n.sh', TOP / 'tools' / 'self-update.sh',
+        TOP / 'tools' / 'linux-mode.sh', TOP / 'android-vendor' / 'ueventd-perms.sh']
     cands += [p for p in OPENWRT.rglob('*') if p.is_file()]
     out = []
     for p in sorted(set(cands)):
@@ -104,15 +101,15 @@ class Rules(unittest.TestCase):
 
     def test_init_finds_partitions_after_the_modules(self):
         # the eMMC driver is one of the vendor modules: misc and boot_b cannot be found before they are loaded
-        init = (REPO / 'boot' / 'init').read_text()
+        init = (TOP / 'boot' / 'init').read_text()
         calls = [l.strip() for l in init.splitlines() if l.strip() in ('load_vendor_modules', 'find_partitions')]
         self.assertEqual(calls, ['load_vendor_modules', 'find_partitions'])
 
     def test_tf_boot_and_package_stay_wired_to_mainline(self):
-        init = (REPO / 'boot' / 'init').read_text()
+        init = (TOP / 'boot' / 'init').read_text()
         builder = (TOP / 'tools' / 'build-openwrt-tf-magisk.sh').read_text()
         installer = (TOP / 'desktop' / 'installer.py').read_text()
-        port = (REPO / 'upstream' / 'port' / 'install.py').read_text()
+        port = (TOP / 'upstream' / 'port' / 'install.py').read_text()
         self.assertIn('/dev/mmcblk[1-9]p1', init)
         self.assertIn('mu300sd', init)
         self.assertIn('root_mounted', init)  # TF miss must retain the internal-root fallback
@@ -132,7 +129,7 @@ class Rules(unittest.TestCase):
         self.assertNotIn("return -ENODEV;\\n' + t[j:]", port)
 
     def test_tf_bundle_keeps_usb_and_cellular_handoffs(self):
-        init = (REPO / 'boot' / 'init').read_text()
+        init = (TOP / 'boot' / 'init').read_text()
         post = (TOP / 'openwrt' / 'overlay' / 'etc' / 'init.d' / 'mu300-post').read_text()
         defaults = (TOP / 'openwrt' / 'overlay' / 'etc' / 'uci-defaults' / '90-mu300').read_text()
         builder = (TOP / 'tools' / 'build-openwrt-tf-magisk.sh').read_text()
@@ -177,10 +174,10 @@ class Rules(unittest.TestCase):
     def test_every_device_has_its_files(self):
         # a device the installers know needs its module order; its modules come from kernel/build-<device>.sh
         for dev in ('u30air',):
-            self.assertTrue((REPO / 'boot' / f'module-order-{dev}.txt').is_file())
-            self.assertTrue((REPO / 'kernel' / f'{dev}.fragment').is_file())
-            self.assertIn(dev, (REPO / 'install.sh').read_text())
-            self.assertIn(dev, (REPO / 'install.ps1').read_text())
+            self.assertTrue((TOP / 'boot' / f'module-order-{dev}.txt').is_file())
+            self.assertTrue((TOP / 'kernel' / f'{dev}.fragment').is_file())
+            self.assertIn(dev, (TOP / 'install.sh').read_text())
+            self.assertIn(dev, (TOP / 'install.ps1').read_text())
 
 
 if __name__ == '__main__':

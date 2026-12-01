@@ -1,5 +1,6 @@
 """Execute the boot gate with safe command stubs; no disks or devices touched."""
 from helpers import BIN, ShellTest
+from pathlib import Path
 TOP = Path(__file__).resolve().parents[1]  # this platform directory
 REPO = TOP.parents[1]  # repository root: shared sources
 import hashlib

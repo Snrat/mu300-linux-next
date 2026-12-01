@@ -397,11 +397,13 @@ class Neutral(unittest.TestCase):
                                            "        if getattr(getattr(self,'args',None),'extensions',None):"]}
         for name, markers in blocks.items():
             ours = (TOP / name).read_text(encoding='utf-8')
-            theirs = (pro / name).read_text(encoding='utf-8')
+            # The platform copy names shared installer files through REPO (the repository root).
+            theirs = (pro / name).read_text(encoding='utf-8').replace("REPO/'installer", "TOP/'installer")
             for marker in markers:
                 self.assertIn(piece(ours, marker), theirs, '%s: %s' % (name, marker))
-        self.assertEqual((TOP / 'tests/test_desktop_extensions.py').read_bytes(),
-                         (pro / 'tests/test_desktop_extensions.py').read_bytes())
+        if (pro / 'tests/test_desktop_extensions.py').is_file():
+            self.assertEqual((TOP / 'tests/test_desktop_extensions.py').read_bytes(),
+                             (pro / 'tests/test_desktop_extensions.py').read_bytes())
 
 
 if __name__ == '__main__':

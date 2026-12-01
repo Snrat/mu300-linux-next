@@ -435,7 +435,8 @@ class Copies(unittest.TestCase):
         # on-device /data/adb/mu300/bootchain.sh are all tools/android-bootchain.sh.
         self.assertFalse((TOP / 'android/magisk').exists())
         package = (TOP / 'desktop/package.py').read_text()
-        self.assertIn("TOP/'tools/android-bootchain.sh', dest/'bootchain.sh'", package)
+        # A platform's desktop/package.py names the shared tools copy through REPO.
+        self.assertRegex(package, r"(TOP|REPO)/'tools/android-bootchain.sh', dest/'bootchain.sh'")
         self.assertNotIn('android/magisk', package)
 
     def test_shipped_with_every_installer(self):

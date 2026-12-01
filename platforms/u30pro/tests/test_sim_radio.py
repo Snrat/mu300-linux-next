@@ -4,6 +4,7 @@ import re
 import fcntl
 import os
 from helpers import ShellTest
+from pathlib import Path
 TOP = Path(__file__).resolve().parents[1]  # this platform directory
 REPO = TOP.parents[1]  # repository root: shared sources
 

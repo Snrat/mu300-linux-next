@@ -152,7 +152,8 @@ _support = _entry_path.parent
 if _entry_path.name == 'OpenWrt-Installer.py':
     _support = _support/'desktop'
 elif not (_support/'gpt.py').is_file():
-    _support = _support.parent/'installer/backend'
+    # Source tree: the repository's installer/ (this platform's desktop/ is platforms/<name>/desktop).
+    _support = (_support.parents[2] if _support.parent.parent.name == 'platforms' else _support.parent)/'installer/backend'
 _gpt_path = _support/'gpt.py'
 _spec=importlib.util.spec_from_file_location('mu300_storage_gpt',_gpt_path)
 _gpt=importlib.util.module_from_spec(_spec);_spec.loader.exec_module(_gpt)
@@ -1050,7 +1051,8 @@ def ssh_upload(c,path,destination):
 def update(args,root):
     # Same implementation as the GUI backend, including older hidden-area roots.
     import importlib
-    source=Path(__file__).resolve().parents[1]/'installer/backend'
+    here=Path(__file__).resolve().parents[1]
+    source=(here.parents[1] if here.parent.name=='platforms' else here)/'installer/backend'
     backend=source if (source/'__init__.py').is_file() else Path(root)/'backend'
     name='_mu300_cli_backend'
     spec=importlib.util.spec_from_file_location(name,backend/'__init__.py',submodule_search_locations=[str(backend)])

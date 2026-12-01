@@ -465,7 +465,7 @@ class Delivery(unittest.TestCase):
             if not package.is_file():
                 continue
             text = package.read_text(encoding='utf-8')
-            self.assertIn("copy_tree(TOP / 'openwrt/overlay', ROOT)", text)
+            self.assertRegex(text, r"copy_tree\((TOP|REPO) / 'openwrt/overlay', ROOT\)")
             self.assertIn("'mu300-user-packages','mu300-extensions'", text)
             self.assertIn("if 'unzip' not in applets:raise ValueError", text)
             check = (base / 'tools/test-u30pro-root.py').read_text(encoding='utf-8')
