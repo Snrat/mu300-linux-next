@@ -36,7 +36,7 @@
 4. 写入新 boot 并回读。写入失败时换回旧系统，恢复旧 boot。
 5. 用 `mu300-next-boot --trial` 安排一次 OpenWrt 试启动，不改默认启动选择；连续启动失败会回到 Android。
 
-状态和备份在 Linux 分区的 `.fusion-update/` 里：`status.json`、`index/`、`download/`、`rollback/`（上一版本的 boot 备份和计划）。
+状态和备份在 Linux 分区的 `.fusion-update/` 里：`status.json`、`index/`、`download/`、`rollback/`（上一版本的 boot 备份和计划）。MU300 的 boot 只按 48 MiB 以内加尾部 64 字节校验和写入，之后的持久启动日志每次启动都会变，不影响回退。
 
 ## 测试
 
@@ -52,9 +52,15 @@
 
 以上都是离线验证。U30 Air 的实机验收在 F7。
 
-## 尚未覆盖
+## U30 Pro、F50 Pro
 
-- U30 Pro、F50 Pro 的原生三镜像 boot：`fusion-update` 目前对它们拒绝写 boot，原生路径另行实现，且只有离线验证。
+这两款的 Linux 槽是原生的三个容器。`fusion-update` 按电脑端安装器的做法生成：
+
+- 以 Android 槽的 boot 为模板合成规范 boot（新内核和通用段，加上带过来的安装信息，包括 `etc/mu300-android-slot`）；
+- 用编解码器的 `native_images` 按 Android 槽的 boot、vendor_boot、init_boot 生成 Linux 槽的三个容器，vendor_boot 保留本机的 DTB 和 bootconfig；dtbo 取 Android 槽的；
+- 每个容器大小必须与 Linux 槽的分区一致；写入前确认四个分区都还是计划时的内容，逐个整块写入并回读；Android 槽和 misc 不写。
+
+这部分只有离线测试（`tests/test_fusion_update.py` 的 `NativeBoot`），没有实机验证。
 
 ## 实现语言
 

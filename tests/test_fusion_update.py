@@ -342,8 +342,9 @@ class BootBuild(Device):
         self.assertEqual(result.returncode, 0, result.stderr)
         plan = json.loads(result.stdout)
         self.assertEqual((plan['linux_slot'], plan['mode'], plan['android_entries']), ('b', 'part', 7))  # 2 files, 5 directories
-        image = (state / 'boot/new.img').read_bytes()
-        self.assertEqual((state / 'boot/previous.img').read_bytes(), self.installed_boot)
+        image = (state / 'boot/boot.new.img').read_bytes()
+        self.assertEqual((state / 'boot/boot.previous.img').read_bytes(), self.installed_boot)
+        self.assertEqual((plan['kind'], [row['device'] for row in plan['images']]), ('generic', ['boot_b']))
         self.assertEqual(plan['android_segment_sha256'], hashlib.sha256(self.android_segment).hexdigest())
         self.assertIn(self.android_segment, image)
         # The release's kernel and generic segment, the template's header and AVB data, the Linux sentinel.
@@ -404,7 +405,7 @@ class BootBuild(Device):
         result = self.helper('boot-write', '--state', str(state))
         self.assertEqual(result.returncode, 0, result.stderr)
         written = self.boot()
-        new = (state / 'boot/new.img').read_bytes()
+        new = (state / 'boot/boot.new.img').read_bytes()
         self.assertEqual(written[:48 << 20], new[:48 << 20])
         self.assertEqual(written[-64:], new[-64:])
         result = self.helper('boot-write', '--state', str(state), '--image', 'previous')
@@ -479,8 +480,8 @@ class Update(Device):
         self.assertEqual((new / 'etc/mu300/release.json').read_bytes(), image_files(NEW)['etc/mu300/release.json'])
         self.assertTrue((kept / 'etc/unisoc-ota/journal.json').is_file())
         state = self.disk / '.fusion-update'
-        self.assertEqual(self.boot()[:48 << 20], (state / 'rollback/new.img').read_bytes()[:48 << 20])
-        self.assertEqual((state / 'rollback/previous.img').read_bytes(), self.installed_boot)
+        self.assertEqual(self.boot()[:48 << 20], (state / 'rollback/boot.new.img').read_bytes()[:48 << 20])
+        self.assertEqual((state / 'rollback/boot.previous.img').read_bytes(), self.installed_boot)
         status = self.status()
         self.assertEqual((status['operation'], status['stage'], status['result'], status['version']),
                          ('apply', 'installed', 'done', NEW))
@@ -497,6 +498,9 @@ class Update(Device):
         again = self.run_updater(f'OPERATION=apply; apply --bundle "{path}"')
         self.assertNotEqual(again.returncode, 0)
         self.assertIn('not newer', again.stderr)
+        device = self.root / 'dev/block/by-name/boot_b'
+        with device.open('r+b') as stream:
+            stream.seek(50 << 20); stream.write(b'persistent init log of the new boot')
         result = self.run_updater('OPERATION=rollback; rollback --reboot')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.boot()[:48 << 20], self.installed_boot[:48 << 20])
@@ -575,6 +579,134 @@ class Update(Device):
         self.assertEqual(self.status()['result'], 'failed')
 
 
+def framed(payload, size):
+    payload += bytes(-len(payload) % 4096)
+    metadata = b'AVB0' + bytes(252)
+    footer = struct.pack('>4sIIQQQ28s', b'AVBf', 1, 0, len(payload), len(payload), len(metadata), bytes(28))
+    return payload + metadata + bytes(size - len(payload) - len(metadata) - 64) + footer
+
+
+def android_boot(kernel, ram, size):
+    header = bytearray(4096)
+    header[:8] = b'ANDROID!'
+    struct.pack_into('<II', header, 8, len(kernel), len(ram))
+    struct.pack_into('<I', header, 20, 1584)
+    struct.pack_into('<I', header, 40, 4)
+    return framed(bytes(header) + kernel + bytes(-len(kernel) % 4096) + ram, size)
+
+
+def vendor_boot(ram=b'ANDROID VENDOR RAMDISK', dtb=b'THIS-UNIT-DTB', config=b'stock bootconfig', size=8 << 20):
+    header = bytearray(4096)
+    header[:8] = b'VNDRBOOT'
+    struct.pack_into('<II', header, 8, 4, 4096)
+    struct.pack_into('<I', header, 24, len(ram))
+    struct.pack_into('<I', header, 2100, len(dtb))
+    struct.pack_into('<4I', header, 2112, 108, 1, 108, len(config))
+    table = struct.pack('<III', len(ram), 0, 1) + bytes(96)
+    return framed(bytes(header) + ram + bytes(-len(ram) % 4096) + dtb + bytes(-len(dtb) % 4096)
+                  + table + bytes(-len(table) % 4096) + config, size)
+
+
+def native_release(path, version, kernel):
+    release = release_dir(path, version, kernel)
+    assets = release / 'desktop/files/boot'
+    shutil.copyfile(TOP / 'platforms/ums9632/devices/u30pro/init', assets / 'original-init')
+    (assets / 'native-u30pro').touch()
+    manifest = json.loads((release / 'desktop/manifest.json').read_text())
+    manifest.update(product='u30pro', platform='u30pro')
+    (release / 'desktop/manifest.json').write_text(json.dumps(manifest))
+    return release
+
+
+class NativeBoot(Device):
+    """U30 Pro / F50 Pro: three containers per slot, built from the Android slot's own."""
+
+    def install_boot(self):
+        self.old_release = native_release(self.tmp / 'old-native', OLD, b'OLD PRO KERNEL ' * 90)
+        self.new_release = native_release(self.tmp / 'new-native', NEW, b'NEW PRO KERNEL ' * 110)
+        self.templates = {'boot': android_boot(b'ANDROID KERNEL', b'ANDROID RAMDISK', 64 << 20),
+                          'vendor_boot': vendor_boot(),
+                          'init_boot': android_boot(b'', b'ANDROID INIT', 8 << 20),
+                          'dtbo': b'DTBO of this unit' + bytes((1 << 20) - 17)}
+        assets = self.old_release / 'desktop/files/boot'
+        boot_image = runpy.run_path(str(TOP / 'desktop/boot_image.py'))
+        builder = boot_image['builder_module'](assets)
+        dirs, files = boot_image['desktop_files'](assets, 'part', 'a', identity='mmcblk0p71:pro-identity')
+        files.update(boot_image['control_files'](builder, live('a')))
+        canonical = boot_image['append_segment'](
+            CODEC['generic_image'](self.templates['boot'], (self.old_release / 'payload/boot-components.bin').read_bytes()),
+            builder.lz4_literal(builder.cpio_archive(dirs, files)))
+        self.installed = CODEC['native_images'](canonical, {n: self.templates[n] for n in CODEC['NATIVE_IMAGES']})
+        self.installed['dtbo'] = self.templates['dtbo']
+        by_name = self.root / 'dev/block/by-name'
+        by_name.mkdir(parents=True)
+        for name in ('boot', 'vendor_boot', 'init_boot', 'dtbo'):
+            (by_name / (name + '_a')).write_bytes(self.templates[name])
+            (by_name / (name + '_b')).write_bytes(self.installed[name])
+        run = self.root / 'run/mu300'
+        run.mkdir(parents=True)
+        (run / 'linux-slot').write_text('b\n')
+        (run / 'android-slot').write_text('a\n')
+        (run / 'misc-bc-linux-trial.bin').write_bytes(files['etc/misc-bc-slot-b-trial.bin'][0])
+        (self.root / 'etc/mu300').mkdir(parents=True)
+        record = release_record(OLD)
+        record['profile'] = 'u30pro'
+        (self.root / 'etc/mu300/release.json').write_text(json.dumps(record))
+        self.files = files
+        return self.installed['boot']
+
+    def slot_b(self):
+        return {name: (self.root / 'dev/block/by-name' / (name + '_b')).read_bytes()
+                for name in ('boot', 'vendor_boot', 'init_boot', 'dtbo')}
+
+    def test_three_containers_from_the_android_slot_carry_the_installation(self):
+        state = self.tmp / 'state'
+        result = self.helper('boot-prepare', '--release', str(self.new_release), '--state', str(state))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        plan = json.loads(result.stdout)
+        self.assertEqual((plan['kind'], plan['mode'], [row['device'] for row in plan['images']]),
+                         ('native', 'part', ['boot_b', 'vendor_boot_b', 'init_boot_b', 'dtbo_b']))
+        new = {name: (state / 'boot' / f'{name}.new.img').read_bytes() for name in ('boot', 'vendor_boot', 'init_boot', 'dtbo')}
+        kernel, ram = CODEC['native_boot_parts'](new['boot'])
+        self.assertEqual(kernel, CODEC['generic_parts']((self.new_release / 'payload/boot-components.bin').read_bytes())[0])
+        vendor_ram, dtb, config, _ = CODEC['native_vendor_parts'](new['vendor_boot'])
+        self.assertEqual((vendor_ram, dtb, config), (ram, b'THIS-UNIT-DTB', b'stock bootconfig'))
+        self.assertEqual(new['dtbo'], self.templates['dtbo'])
+        found = {}
+        for archive in CODEC['archives'](ram):
+            for name, data, mode in CODEC['entries'](archive):
+                found[name] = (data, mode)
+        for name in ('etc/mu300-android-slot', 'etc/mu300-desktop-root-mode', 'etc/mu300-desktop-identity',
+                     'etc/misc-bc-slot-a.bin', 'etc/misc-bc-slot-b-trial.bin'):
+            self.assertEqual(found[name], self.files[name], name)
+        self.assertIn(b'U30PRO-MU300 storage bootstrap', found['init'][0])
+        self.assertIn(b'repair tool of ' + NEW.encode(), found['repair/usr/sbin/e2fsck'][0])
+        result = self.helper('boot-write', '--state', str(state))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.slot_b(), new)
+        # init_boot (an empty ramdisk) and dtbo do not change: only boot and vendor_boot are written
+        self.assertEqual(sorted(json.loads(result.stdout)['devices']), ['boot_b', 'vendor_boot_b'])
+        result = self.helper('boot-write', '--state', str(state), '--image', 'previous')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.slot_b(), self.installed)
+        # the Android slot is never written
+        for name, data in self.templates.items():
+            self.assertEqual((self.root / 'dev/block/by-name' / (name + '_a')).read_bytes(), data)
+
+    def test_another_android_slot_or_a_changed_container_writes_nothing(self):
+        (self.root / 'run/mu300/android-slot').write_text('b\n')
+        state = self.tmp / 'state'
+        result = self.helper('boot-prepare', '--release', str(self.new_release), '--state', str(state))
+        self.assertEqual(result.returncode, 1)
+        (self.root / 'run/mu300/android-slot').write_text('a\n')
+        self.assertEqual(self.helper('boot-prepare', '--release', str(self.new_release), '--state', str(state)).returncode, 0)
+        (self.root / 'dev/block/by-name/init_boot_b').write_bytes(self.templates['init_boot'])
+        result = self.helper('boot-write', '--state', str(state))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('init_boot_b changed since the boot was prepared', result.stderr)
+        self.assertEqual((self.root / 'dev/block/by-name/boot_b').read_bytes(), self.installed['boot'])
+
+
 class Commands(ShellTest):
     def test_status_json_escapes_messages(self):
         for shell in self.each_shell():
@@ -592,7 +724,7 @@ class Commands(ShellTest):
     def test_mu300_update_hands_fusion_images_to_fusion_update(self):
         text = (BIN / 'mu300-update').read_text()
         block = text[text.index('case "$(installed_version)" in'):]
-        self.assertIn('check) exec /opt/mu300/bin/fusion-update check', block)
+        self.assertIn('check) exec "${MU300_BIN:-/opt/mu300/bin}/fusion-update" check', block)
         self.assertIn('apply|boot|rollback|rollback-boot|clean)', block)
         self.assertIn('fusion-update', (BIN / 'mu300-toolkit').read_text())
 

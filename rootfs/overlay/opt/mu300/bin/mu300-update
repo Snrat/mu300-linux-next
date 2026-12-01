@@ -1091,7 +1091,7 @@ lock_drop() {
 case "$(installed_version)" in
     mu300-fusion-*|u30pro-fusion-*|f50pro-fusion-*)
         case ${1:-check} in
-            check) exec /opt/mu300/bin/fusion-update check ;;
+            check) exec "${MU300_BIN:-/opt/mu300/bin}/fusion-update" check ;;
             apply|boot|rollback|rollback-boot|clean)
                 die "MU300 Fusion is updated with fusion-update: fusion-update check, download, apply (rollback, clean)" ;;
             kernel) [ "$#" -eq 1 ] || die 'MU300 Fusion releases bring their own kernel: use fusion-update' ;;

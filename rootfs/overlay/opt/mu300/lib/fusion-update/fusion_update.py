@@ -26,6 +26,7 @@ import zipfile
 HERE = Path(__file__).resolve().parent
 FAMILY = 'mu300'
 BOOT_SIZE = 64 << 20
+PERSIST = 48 << 20  # the persistent init log fills a MU300 Linux boot from here
 LINUX_SENTINEL = b'loglevel=5\0'
 # Files of the installed boot's desktop segment that belong to this installation, not to a release:
 # they are carried into the new boot unchanged.
@@ -148,12 +149,20 @@ def load_module(name, path):
     return loaded
 
 
-def read_partition(path, size=BOOT_SIZE):
+def read_partition(path, size=None):
     with Path(path).open('rb') as stream:
-        data = stream.read(size)
-    if len(data) != size:
+        data = stream.read() if size is None else stream.read(size)
+    if size is not None and len(data) != size:
         raise ValueError(f'{path} is not {size} bytes long')
     return data
+
+
+def digest(data, kind):
+    """What a write owns: a MU300 Linux boot up to the persistent log at 48 MiB plus its footer (the
+    log between them changes on every boot); a native container whole."""
+    if kind == 'generic':
+        return hashlib.sha256(bytes(data[:PERSIST]) + bytes(data[-64:])).hexdigest()
+    return hashlib.sha256(data).hexdigest()
 
 
 def frames(codec, ram):
@@ -200,32 +209,18 @@ def android_segment(codec, current):
     return segment, count
 
 
-def boot_prepare(root, release, state):
-    """Build the new Linux boot from RELEASE and the installed one; stage it with a backup and a plan."""
-    root, release, state = Path(root), Path(release), Path(state)
-    manifest = json.loads((release / 'desktop/manifest.json').read_text(encoding='utf-8'))
-    if manifest.get('product', 'mu300') != 'mu300' or manifest.get('format') != 3:
-        raise ValueError('This updater writes the generic MU300 boot only (format 3); '
-                         'the U30 Pro / F50 Pro native boot is not supported here yet')
-    desktop = release / 'desktop'
-    codec_file = desktop / 'boot-runtime.py'
-    codec = runpy.run_path(str(codec_file))
-    boot_image = load_module('fusion_update_boot_image', desktop / 'boot_image.py')
-    member = runpy.run_path(str(desktop / 'boot-payload.py'))['boot_member'](manifest)
-    payload = (release / member).read_bytes()
-    linux = codec['linux_slot'](root, FAMILY)
-    android = 'a' if linux == 'b' else 'b'
-    current_device = codec['partition_device'](root, 'boot_' + linux)
-    template_device = codec['partition_device'](root, 'boot_' + android)
-    current = read_partition(current_device)
-    template = read_partition(template_device)
-    if current[44:55] != LINUX_SENTINEL:
-        raise ValueError(f'boot_{linux} does not hold an installed Linux boot; nothing was written')
-    if template[44:55] == LINUX_SENTINEL:
-        raise ValueError(f'boot_{android} is not the stock Android boot; nothing was written')
-    segment, android_entries = android_segment(codec, current)
-    wanted = set(ROLE_FILES) | set(boot_image.CONTROL_FILES)
-    carried = codec['metadata'](current, FAMILY, lambda name: name in wanted)
+def ram_files(codec, ram, wanted):
+    """{name: (data, mode)} of a ramdisk's files that WANTED accepts; a later segment's file wins."""
+    found = {}
+    for archive in codec['archives'](ram):
+        for name, data, mode in codec['entries'](archive):
+            if wanted(name):
+                found[name] = (data, mode)
+    return found
+
+
+def desktop_segment(boot_image, assets, android, carried):
+    """The release's desktop segment with this installation's files carried over unchanged."""
     mode = carried.get('etc/mu300-desktop-root-mode', (b'', 0))[0].decode().strip()
     if mode not in UPDATABLE_MODES:
         raise ValueError(f'The installed boot is in mode {mode or "unknown"!r}: finish or repair the installation '
@@ -234,15 +229,30 @@ def boot_prepare(root, release, state):
     if missing:
         raise ValueError('The installed boot lacks its boot-control records: ' + ', '.join(missing))
     identity = carried.get('etc/mu300-desktop-identity')
-    dirs, files = boot_image.desktop_files(desktop / 'files/boot', mode, android,
+    dirs, files = boot_image.desktop_files(assets, mode, android,
                                            identity=identity[0].decode().rstrip('\n') if identity else None)
-    if identity and files.get('etc/mu300-desktop-identity') != identity:
-        raise ValueError('The installation identity cannot be carried over unchanged')
+    for name in ('etc/mu300-desktop-identity', 'etc/mu300-android-slot'):
+        if (name in files or name in carried) and files.get(name) != carried.get(name):
+            raise ValueError(f'/{name} of the installation cannot be carried over unchanged; nothing was written')
     for name in boot_image.CONTROL_FILES:
         files[name] = carried[name]
-    builder = boot_image.builder_module(desktop / 'files/boot')
-    base = codec['generic_image'](template, payload, segment)
-    image = boot_image.append_segment(base, builder.lz4_literal(builder.cpio_archive(dirs, files)))
+    builder = boot_image.builder_module(assets)
+    return mode, files, builder.lz4_literal(builder.cpio_archive(dirs, files))
+
+
+def generic_boot(root, codec, boot_image, desktop, payload, linux, android):
+    """MU300: one 64 MiB Linux boot from the stock template, the release and the Android runtime frame."""
+    current = read_partition(codec['partition_device'](root, 'boot_' + linux), BOOT_SIZE)
+    template = read_partition(codec['partition_device'](root, 'boot_' + android), BOOT_SIZE)
+    if current[44:55] != LINUX_SENTINEL:
+        raise ValueError(f'boot_{linux} does not hold an installed Linux boot; nothing was written')
+    if template[44:55] == LINUX_SENTINEL:
+        raise ValueError(f'boot_{android} is not the stock Android boot; nothing was written')
+    segment, android_entries = android_segment(codec, current)
+    wanted = set(ROLE_FILES) | set(boot_image.CONTROL_FILES)
+    carried = codec['metadata'](current, FAMILY, lambda name: name in wanted)
+    mode, files, desktop_ram = desktop_segment(boot_image, desktop / 'files/boot', android, carried)
+    image = boot_image.append_segment(codec['generic_image'](template, payload, segment), desktop_ram)
     # Read the result back through the codec before anything is written.
     codec['layout'](image, FAMILY)
     check = codec['metadata'](image, FAMILY, lambda name: name in wanted or name == 'init'
@@ -254,50 +264,147 @@ def boot_prepare(root, release, state):
     kernel = codec['generic_parts'](payload)[0]
     if image[4096:4096 + len(kernel)] != kernel:
         raise ValueError('The new boot does not hold the release kernel')
+    plan = {'kind': 'generic', 'mode': mode, 'android_entries': android_entries,
+            'android_segment_sha256': hashlib.sha256(segment).hexdigest(),
+            'template_sha256': hashlib.sha256(template).hexdigest(),
+            'image_end': struct.unpack_from('>Q', image, len(image) - 52)[0]}
+    return {'boot': (current, image)}, plan
+
+
+def native_boot(root, codec, boot_image, desktop, payload, linux, android):
+    """U30 Pro / F50 Pro: the Linux slot's boot, vendor_boot and init_boot built from the Android slot's
+    containers as the desktop installer builds them, and the Android slot's dtbo."""
+    device = lambda name: codec['partition_device'](root, name)
+    names = tuple(codec['NATIVE_IMAGES']) + ('dtbo',)
+    templates = {name: read_partition(device(name + '_' + android)) for name in names}
+    current = {name: read_partition(device(name + '_' + linux)) for name in names}
+    if len(templates['boot']) != BOOT_SIZE or templates['boot'][44:55] == LINUX_SENTINEL:
+        raise ValueError(f'boot_{android} is not the stock 64 MiB Android boot; nothing was written')
+    if current['boot'][44:55] != LINUX_SENTINEL:
+        raise ValueError(f'boot_{linux} does not hold an installed Linux boot; nothing was written')
+    _, ram = codec['native_boot_parts'](current['boot'])
+    wanted = set(ROLE_FILES) | set(boot_image.CONTROL_FILES) | {'etc/mu300-android-slot'}
+    carried = ram_files(codec, ram, lambda name: name in wanted)
+    if carried.get('etc/mu300-android-slot', (b'', 0))[0] != (android + '\n').encode():
+        raise ValueError('The installed boot names another Android slot; nothing was written')
+    mode, files, desktop_ram = desktop_segment(boot_image, desktop / 'files/boot', android, carried)
+    canonical = boot_image.append_segment(codec['generic_image'](templates['boot'], payload), desktop_ram)
+    outputs = codec['native_images'](canonical, {name: templates[name] for name in codec['NATIVE_IMAGES']})
+    outputs['dtbo'] = templates['dtbo']
+    for name in names:
+        if len(outputs[name]) != len(current[name]):
+            raise ValueError(f'The new {name} does not fit {name}_{linux}; nothing was written')
+    kernel, ram = codec['native_boot_parts'](outputs['boot'])
+    if kernel != codec['generic_parts'](payload)[0]:
+        raise ValueError('The new boot does not hold the release kernel')
+    check = ram_files(codec, ram, lambda name: name in wanted or name == 'init')
+    if check.get('init') != files['init'] or any(check.get(name) != carried[name] for name in carried):
+        raise ValueError('The new boot does not carry the installation files unchanged; nothing was written')
+    if codec['native_vendor_parts'](outputs['vendor_boot'])[0] != ram:
+        raise ValueError('The new vendor_boot does not hold the new ramdisk')
+    plan = {'kind': 'native', 'mode': mode,
+            'template_sha256': {name: hashlib.sha256(data).hexdigest() for name, data in templates.items()}}
+    return {name: (current[name], outputs[name]) for name in names}, plan
+
+
+def boot_prepare(root, release, state):
+    """Build the new Linux boot from RELEASE and the installed one; stage it with a backup and a plan."""
+    root, release, state = Path(root), Path(release), Path(state)
+    manifest = json.loads((release / 'desktop/manifest.json').read_text(encoding='utf-8'))
+    if manifest.get('format') != 3:
+        raise ValueError('This updater installs generic releases (format 3) only')
+    desktop = release / 'desktop'
+    codec_file = desktop / 'boot-runtime.py'
+    codec = runpy.run_path(str(codec_file))
+    boot_image = load_module('fusion_update_boot_image', desktop / 'boot_image.py')
+    member = runpy.run_path(str(desktop / 'boot-payload.py'))['boot_member'](manifest)
+    payload = (release / member).read_bytes()
+    linux = codec['linux_slot'](root, FAMILY)
+    android = 'a' if linux == 'b' else 'b'
+    native = manifest.get('platform') == 'u30pro'
+    if native != (desktop / 'files/boot/native-u30pro').is_file():
+        raise ValueError('The release does not say consistently whether its boot is native')
+    build = native_boot if native else generic_boot
+    images, plan = build(root, codec, boot_image, desktop, payload, linux, android)
+    kind = plan['kind']
     boot = state / 'boot'
     if boot.exists():
         shutil.rmtree(boot)
     boot.mkdir(parents=True)
-    for name, data in (('new.img', image), ('previous.img', current)):
-        with (boot / name).open('xb') as stream:
-            stream.write(data)
-            stream.flush()
-            os.fsync(stream.fileno())
+    rows = []
+    for name, (previous, new) in images.items():
+        for which, data in (('new', new), ('previous', previous)):
+            with (boot / f'{name}.{which}.img').open('xb') as stream:
+                stream.write(data)
+                stream.flush()
+                os.fsync(stream.fileno())
+        rows.append({'name': name, 'device': f'{name}_{linux}', 'bytes': len(new),
+                     'previous_sha256': digest(previous, kind), 'new_sha256': digest(new, kind)})
     shutil.copyfile(codec_file, boot / 'boot-codec.py')
-    plan = {'format': 1, 'family': FAMILY, 'linux_slot': linux, 'device': 'boot_' + linux,
-            'mode': mode, 'previous_sha256': hashlib.sha256(current).hexdigest(),
-            'new_sha256': hashlib.sha256(image).hexdigest(),
-            'android_segment_sha256': hashlib.sha256(segment).hexdigest(), 'android_entries': android_entries,
-            'template_sha256': hashlib.sha256(template).hexdigest(),
-            'image_end': struct.unpack_from('>Q', image, len(image) - 52)[0]}
+    plan.update({'format': 2, 'family': FAMILY, 'linux_slot': linux, 'images': rows})
     (boot / 'plan.json').write_text(json.dumps(plan, indent=2, sort_keys=True) + '\n', encoding='utf-8')
     return plan
+
+
+def write_full(device, data):
+    """Write a native container whole, then read it back."""
+    with Path(device).open('r+b', buffering=0) as stream:
+        view = memoryview(data)
+        for at in range(0, len(data), 1 << 20):
+            chunk = view[at:at + (1 << 20)]
+            while chunk:
+                count = stream.write(chunk)
+                if not count:
+                    raise OSError('Short boot write')
+                chunk = chunk[count:]
+        os.fsync(stream.fileno())
+    if read_partition(device, len(data)) != data:
+        raise ValueError(f'{device} readback differs')
 
 
 def boot_write(root, state, which='new', folder='boot', after_failure=False):
     """Write the staged boot (new) or its backup (previous) to the Linux slot, with readback.
 
     FOLDER is boot/ while an update runs and rollback/ for the boot kept from the last update.
-    Normally the partition must still hold one of the two planned images. AFTER_FAILURE restores
-    the backup over whatever an interrupted write of this same run left there."""
+    Every partition must still hold one of its two planned images before the first write.
+    AFTER_FAILURE restores the backup over whatever an interrupted write of this same run left."""
     boot = Path(state) / folder
     plan = json.loads((boot / 'plan.json').read_text(encoding='utf-8'))
+    if plan.get('format') != 2 or plan.get('kind') not in ('generic', 'native'):
+        raise ValueError('Unknown boot plan; nothing was written')
+    kind = plan['kind']
     codec = runpy.run_path(str(boot / 'boot-codec.py'))
-    image = (boot / (which + '.img')).read_bytes()
-    expected = plan['new_sha256' if which == 'new' else 'previous_sha256']
-    if hashlib.sha256(image).hexdigest() != expected:
-        raise ValueError(f'The staged {which} boot changed since it was prepared; nothing was written')
-    if codec['linux_slot'](root, FAMILY) != plan['linux_slot']:
-        raise ValueError('The Linux slot changed since the boot was prepared; nothing was written')
-    device = codec['partition_device'](root, plan['device'])
     if after_failure and which != 'previous':
         raise ValueError('Only the backup is restored after a failed write')
-    before = hashlib.sha256(read_partition(device)).hexdigest()
-    other = plan['previous_sha256' if which == 'new' else 'new_sha256']
-    if before not in (expected, other) and not after_failure:
-        raise ValueError(f'{plan["device"]} changed since the boot was prepared; nothing was written')
-    codec['write'](device, image, FAMILY)
-    return {'written': which, 'device': plan['device'], 'sha256': expected}
+    if codec['linux_slot'](root, FAMILY) != plan['linux_slot']:
+        raise ValueError('The Linux slot changed since the boot was prepared; nothing was written')
+    targets = []
+    for row in plan['images']:
+        if not row['device'].endswith('_' + plan['linux_slot']):
+            raise ValueError('The boot plan names a partition outside the Linux slot')
+        data = (boot / f'{row["name"]}.{which}.img').read_bytes()
+        expected = row[which + '_sha256']
+        if len(data) != row['bytes'] or digest(data, kind) != expected:
+            raise ValueError(f'The staged {which} {row["name"]} changed since it was prepared; nothing was written')
+        device = codec['partition_device'](root, row['device'])
+        content = read_partition(device)
+        if len(content) != row['bytes']:
+            raise ValueError(f'{row["device"]} changed size; nothing was written')
+        before = digest(content, kind)
+        del content
+        if before not in (row['previous_sha256'], row['new_sha256']) and not after_failure:
+            raise ValueError(f'{row["device"]} changed since the boot was prepared; nothing was written')
+        targets.append((row, device, data, before == expected))
+    written = []
+    for row, device, data, current in targets:
+        if current:
+            continue
+        if kind == 'generic':
+            codec['write'](device, data, FAMILY)
+        else:
+            write_full(device, data)
+        written.append(row['device'])
+    return {'written': which, 'devices': written, 'kind': kind}
 
 
 def main(argv=None):

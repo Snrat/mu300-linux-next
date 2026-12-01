@@ -222,16 +222,25 @@ class FusionOTA(unittest.TestCase):
             check_uid = temp / 'id'
             check_uid.write_text('#!/bin/sh\necho 0\n')
             check_uid.chmod(0o755)
-            env = dict(os.environ, PATH=str(temp) + ':' + os.environ['PATH'])
+            # Phase F: check is handed to fusion-update (a stand-in here); everything that would install,
+            # roll back or clean with the inherited updater is refused.
+            stand_in = temp / 'fusion-update'
+            stand_in.write_text('#!/bin/sh\necho "MU300 Fusion: fusion-update $*"\n')
+            stand_in.chmod(0o755)
+            env = dict(os.environ, PATH=str(temp) + ':' + os.environ['PATH'], MU300_BIN=str(temp))
             for path in (ROOT / updater,):  # one copy for every image
                 script = temp / 'updater'
                 script.write_text(path.read_text().replace('CONF=/etc/mu300', f'CONF="{temp}"'))
-                for verb in ('check', 'apply', 'boot', 'kernel'):
+                for verb in ('check', 'apply', 'boot', 'kernel', 'rollback', 'rollback-boot', 'clean'):
                     args = [verb, '7.2'] if verb == 'kernel' else [verb]
                     result = subprocess.run(['sh', str(script), *args], env=env,
                                             capture_output=True, text=True, timeout=5)
-                    self.assertEqual(result.returncode, int(verb != 'check'))
+                    self.assertEqual(result.returncode, int(verb != 'check'), verb)
                     self.assertIn('MU300 Fusion', result.stdout + result.stderr)
+                    if verb == 'check':
+                        self.assertEqual(result.stdout, 'MU300 Fusion: fusion-update check\n')
+                    else:
+                        self.assertIn('fusion-update', result.stderr)
 
 
 class TrafficBackup(unittest.TestCase):
