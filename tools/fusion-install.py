@@ -208,9 +208,11 @@ def launch(output, adb, serial, *, portable=False):
 MENU = """\
 1. Install OpenWrt and keep Android's data (recommended) / 安装 OpenWrt，保留 Android 数据（推荐）
 2. Remove OpenWrt and give its space back to Android / 卸载 OpenWrt，空间还给 Android
-3. Other: TF card, reinstall, resume, update, formatting install / 其他：TF 卡、重装、续装、更新、格式化安装
+3. Update an installed Fusion OpenWrt to this release (over SSH, settings kept) / 升级已安装的 Fusion OpenWrt（经 SSH，保留设置）
+4. Roll back to the version the device kept / 回退到设备保留的上一版本
+5. Other: TF card, reinstall, resume, formatting install / 其他：TF 卡、重装、续装、格式化安装
 """
-MODES = {'1': 'install', '2': 'uninstall', '3': 'other'}
+MODES = {'1': 'install', '2': 'uninstall', '3': 'update', '4': 'rollback', '5': 'other'}
 
 
 def driver():
@@ -238,6 +240,54 @@ def backend_mode(opts, mode, adb):
         backend.close()
 
 
+def remote():
+    return runpy.run_path(str(shipped('fusion_remote.py', 'fusion_remote.py')))
+
+
+def updater_files(api, root=HERE):
+    """The device updater to upload: the bundle's fusion-update/ folder, or the repository's sources."""
+    found = {}
+    for name, source in api['UPDATER_FILES'].items():
+        for path in (Path(root) / 'fusion-update' / name, HERE.parent / source):
+            if path.is_file():
+                found[name] = path
+                break
+        else:
+            raise ValueError(f'fusion-update/{name} is missing; extract the whole Fusion ZIP again')
+    return found
+
+
+def signed_bundle(root=HERE):
+    """What --update sends: this extracted bundle's catalog after its signature check (signed only)."""
+    read = bundle_reader(Path(root))
+    raw, signer = check_signature(Path(root), read, allow_unsigned=False)
+    sign = signatures()
+    with read(sign['SIGNATURE_MEMBER'], 64 << 10) as stream:
+        armored = stream.read().decode('ascii')
+    index = runpy.run_path(str(shipped('fusion_index.py', 'fusion_index.py', root)))
+    return {'read': read, 'raw': raw, 'armored': armored, 'signer': signer,
+            'catalog': components()['check_catalog'](json.loads(raw)),
+            'signers': shipped(sign['SIGNERS_FILE'], sign['SIGNERS_FILE'], root).read_text(encoding='utf-8'),
+            'version_key': index['version_key'], 'release_version': index['release_version']}
+
+
+def remote_mode(opts, mode, ask=input, ask_password=None):
+    """Update or roll back an installed Fusion device over SSH (no ADB, no Android change)."""
+    if importlib.util.find_spec('paramiko') is None:
+        raise ValueError(f'this Python lacks paramiko; run: "{sys.executable}" -m pip install --user paramiko'
+                         ' / 缺少 paramiko，请先运行上面的命令（设备未做改动）')
+    import getpass
+    api = remote()
+    ask_password = ask_password or getpass.getpass
+    updater = updater_files(api)
+    try:
+        if mode == 'update':
+            return api['update'](signed_bundle(), opts.host, ask, ask_password, updater)
+        return api['rollback'](opts.host, ask, ask_password, updater)
+    except api['RemoteError'] as error:
+        raise ValueError(str(error)) from None
+
+
 def chosen_mode(opts, portable):
     if opts.install:
         return 'install'
@@ -245,6 +295,10 @@ def chosen_mode(opts, portable):
         return 'uninstall'
     if opts.resume:
         return 'resume'
+    if opts.update:
+        return 'update'
+    if opts.rollback:
+        return 'rollback'
     if not portable or opts.extract_only or not sys.stdin.isatty():
         return 'other'
     print(MENU, flush=True)
@@ -265,6 +319,11 @@ def main(argv=None):
     modes.add_argument('--uninstall', action='store_true',
                        help="Remove OpenWrt and give its space back to Android, keeping Android's data")
     modes.add_argument('--resume', metavar='ID', help='Continue an unfinished --install or --uninstall')
+    modes.add_argument('--update', action='store_true',
+                       help='Update an installed Fusion OpenWrt to this signed release over SSH, keeping settings')
+    modes.add_argument('--rollback', action='store_true',
+                       help='Go back to the previous version the device kept after an update (over SSH)')
+    parser.add_argument('--host', default='192.168.77.1', help='OpenWrt address for --update/--rollback')
     parser.add_argument('--address', help='Wireless ADB address (host[:port]) for --install/--uninstall')
     parser.add_argument('--size', type=float, default=4, help='OpenWrt partition size in GiB for --install')
     parser.add_argument('--state', type=Path, help='Folder for the records and backups of --install/--uninstall')
@@ -272,8 +331,12 @@ def main(argv=None):
     try:
         catalog = json.loads((HERE / 'fusion-bundle.json').read_text(encoding='utf-8'))
         portable = catalog.get('installer_set') == 'portable'
-        adb = adb_program(opts.adb, portable=portable)
         mode = chosen_mode(opts, portable)
+        if mode in ('update', 'rollback'):
+            if opts.extract_only:
+                raise ValueError('--extract-only prepares the command-line installer only')
+            return remote_mode(opts, mode)
+        adb = adb_program(opts.adb, portable=portable)
         if mode != 'other':
             if opts.extract_only:
                 raise ValueError('--extract-only prepares the command-line installer only')

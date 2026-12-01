@@ -38,6 +38,12 @@ SIGNATURE_FILE = SHARED / 'backend/fusion_signature.py'
 SIGNATURE = runpy.run_path(str(SIGNATURE_FILE))
 SIGNERS_FILE = SHARED / 'backend' / SIGNATURE['SIGNERS_FILE']
 DRIVER = ROOT / 'tools/fusion_driver.py'
+REMOTE = ROOT / 'tools/fusion_remote.py'
+
+
+def updater_files():
+    """The device updater the portable entry uploads (name in fusion-update/ -> repository source)."""
+    return runpy.run_path(str(REMOTE))['UPDATER_FILES']
 ROOTFS = COMPONENTS['ROOTFS']
 PLATFORM_OF = {'mu300': 'ums9620', 'u30pro': 'ums9632', 'f50pro': 'ums9632'}
 GZIP_HEADER = bytes.fromhex('1f8b08000000000000ff')  # deflate, no name, no time, unknown OS
@@ -327,9 +333,13 @@ def assemble(inputs, destination, version, verify, *, windows_only=False, portab
                         '1. 安装 OpenWrt 并保留 Android 数据（推荐）：Android 运行时在线缩小数据分区，'
                         '再把 OpenWrt 装进新分区；\n'
                         '2. 卸载 OpenWrt：删除它的分区，空间还给 Android，数据保留；\n'
-                        '3. 其他：TF 卡、重装、续装、更新，以及会格式化 Android 数据的安装方式，进入命令行安装器。\n\n'
+                        '3. 升级 OpenWrt：经 SSH 把本包的新版本装到已安装 Fusion 的设备上，设置保留；\n'
+                        '4. 回退：回到设备保留的上一版本；\n'
+                        '5. 其他：TF 卡、重装、续装，以及会格式化 Android 数据的安装方式，进入命令行安装器。\n\n'
                         '1 和 2 由安装器后端执行，先显示计划，输入 yes 后才开始；记录和备份在 fusion-state 目录，'
                         '中断后用 --resume 记录号继续。也可以直接用 --install、--uninstall 运行。\n'
+                        '3 和 4 连接 OpenWrt 的 SSH（默认 root@192.168.77.1，可用 --host 指定），先显示计划，'
+                        '输入 yes 后才开始；也可以直接用 --update、--rollback 运行。\n'
                         '有多套 ADB 时可用 --adb 指定可执行文件。'
                         '需要为同一 Python 环境安装 lz4 和 paramiko：'
                         'python -m pip install --user lz4 paramiko。\n')
@@ -395,6 +405,12 @@ def assemble(inputs, destination, version, verify, *, windows_only=False, portab
             add_bytes(archive, 'fusion_driver.py', DRIVER.read_bytes())
             for name in backend_files():
                 add_bytes(archive, 'installer/' + name, (SHARED / name).read_bytes())
+            # --update / --rollback: the SSH side, the index's version order, and the device updater it uploads
+            add_bytes(archive, 'fusion_remote.py', REMOTE.read_bytes())
+            add_bytes(archive, 'fusion_index.py', (SHARED / 'backend/fusion_index.py').read_bytes())
+            for name, source in updater_files().items():
+                add_bytes(archive, 'fusion-update/' + name, (ROOT / source).read_bytes(),
+                          executable=name in ('fusion-update', 'mu300-update', 'fusion_update.py'))
             adb = {}
             if not portable:
                 with ZipFile(inputs['mu300']) as native:

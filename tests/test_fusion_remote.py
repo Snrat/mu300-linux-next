@@ -1,0 +1,230 @@
+"""Fusion-Install.py --update / --rollback against a scripted device over a fake SSH connection.
+
+No network: the remote object answers the few commands fusion_remote.py sends, and the device's state
+file changes the way fusion-update changes it. The bundle is signed with a test key by ssh-keygen.
+"""
+import hashlib
+import io
+import json
+from pathlib import Path
+import runpy
+import shutil
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+from zipfile import ZipFile
+
+from helpers import TOP
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+REMOTE = runpy.run_path(str(TOP / 'tools/fusion_remote.py'))
+INSTALL = runpy.run_path(str(TOP / 'tools/fusion-install.py'), run_name='fusion_install')
+UPLOAD = REMOTE['UPLOAD']
+STATE = REMOTE['STATE']
+
+
+def release(version):
+    private = version + '-r20261210.120000-gabcdef12-s12345678'
+    return {'profile': 'mu300', 'private_version': private, 'image_version': 'mu300-' + private}
+
+
+class Device:
+    """One SSH session to a device whose state lives in WORLD (shared by reconnections)."""
+
+    def __init__(self, world):
+        self.world = world
+
+    def run(self, command, timeout=120):
+        w = self.world
+        w['commands'].append(command)
+        if w.get('down'):
+            raise ConnectionError('device restarting')
+        if command == 'cat /etc/mu300/release.json':
+            return 0, json.dumps(release(w['version'])), ''
+        if command.startswith('test -d '):
+            return 0, '', ''
+        if command.startswith('df -k '):
+            return 0, f"{w.get('free', 4000000)}\n", ''
+        if command == 'date +%s':
+            return 0, '1000\n', ''
+        if command.startswith(('rm -rf ', 'chmod ')):
+            if command.startswith('rm -rf ' + UPLOAD) and 'mkdir' not in command:
+                w['uploads'].clear()
+            return 0, '', ''
+        if command.startswith('sha256sum '):
+            path = command.split()[1]
+            return 0, hashlib.sha256(w['uploads'][path]).hexdigest() + '  ' + path + '\n', ''
+        if command.startswith('setsid sh -c '):
+            w['started'].append(command)
+            return 0, '', ''
+        if command.startswith('cat ' + STATE + '/status.json'):
+            if not w['statuses']:
+                w['down'] = True
+                raise ConnectionError('device restarting')
+            state = w['statuses'].pop(0)
+            if state.get('result') == 'done' and state.get('reboot'):
+                w['version'] = state['reboot']
+                w['down'] = True
+            return 0, json.dumps(state), ''
+        if command.startswith('tail -n 20 '):
+            return 0, 'ERROR: the new Linux boot could not be built; nothing was changed\n', ''
+        if command.startswith('test -s ' + STATE + '/rollback/plan.json'):
+            if w.get('previous'):
+                return 0, w['previous'] + '\n', ''
+            return 1, '', ''
+        raise AssertionError('unexpected command: ' + command)
+
+    def put(self, local, remote):
+        self.world['uploads'][remote] = Path(local).read_bytes()
+
+    def close(self):
+        pass
+
+
+def opener(world, password='root'):
+    def open_device(host, given):
+        if world.get('down'):
+            if world['commands'] and world.get('down_polls', 0) < 2:
+                world['down_polls'] = world.get('down_polls', 0) + 1
+                raise ConnectionError('refused')
+            world['down'] = False
+        if given != password:
+            raise PermissionError('Authentication failed.')
+        world['logins'].append(host)
+        return Device(world)
+    return open_device
+
+
+class Remote(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if not shutil.which('ssh-keygen'):
+            raise unittest.SkipTest('needs OpenSSH ssh-keygen')
+        cls.fixtures = runpy.run_path(str(TOP / 'tests/test_fusion_update.py'))
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix='fusion-remote-')
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        key = self.root / 'key'
+        public = self.fixtures['keygen'](key)
+        self.signers = 'fusion-test namespaces="mu300-fusion-bundle,mu300-fusion-index" ' + public + '\n'
+        new = self.fixtures['release_dir'](self.root / 'release', 'fusion-1.1.0', b'NEW KERNEL')
+        path, _ = self.fixtures['bundle'](self.root / 'bundle.zip', new, 'fusion-1.1.0', key)
+        self.extracted = self.root / 'extracted'
+        with ZipFile(path) as archive:
+            archive.extractall(self.extracted)
+        (self.extracted / 'fusion-signers').write_text(self.signers)
+        self.world = {'version': 'fusion-1.0.0', 'commands': [], 'started': [], 'uploads': {}, 'logins': [],
+                      'statuses': []}
+        self.out = io.StringIO()
+
+    def say(self, *args, **kwargs):
+        print(*args, file=self.out)
+
+    def run_update(self, answer='yes', passwords=('root',)):
+        bundle = INSTALL['signed_bundle'](self.extracted)
+        updater = INSTALL['updater_files'](REMOTE)
+        asked = iter(passwords)
+        return REMOTE['update'](bundle, '192.168.77.1', lambda prompt: answer, lambda prompt: next(asked), updater,
+                                opener=opener(self.world), say=self.say, sleep=lambda seconds: None)
+
+    def test_update_uploads_model_files_and_updater_then_confirms_the_new_version(self):
+        self.world['statuses'] = [
+            {'operation': 'apply', 'stage': 'checked', 'result': 'done', 'time': 900},   # an older run: ignored
+            {'operation': 'apply', 'stage': 'migrating', 'result': 'running', 'time': 1001},
+            {'operation': 'apply', 'stage': 'installed', 'result': 'done', 'time': 1002, 'reboot': 'fusion-1.1.0'}]
+        self.assertEqual(self.run_update(), 0)
+        uploads = self.world['uploads']
+        self.assertEqual(uploads, {}, 'the upload is removed once the new version runs')
+        started = self.world['started']
+        self.assertEqual(len(started), 1)
+        self.assertIn(f'FUSION_UPDATE_LIB={UPLOAD}/updater MU300_UPDATE_LIB={UPLOAD}/updater/mu300-update', started[0])
+        self.assertIn(f'apply --bundle {UPLOAD}/MU300-fusion-1.1.0-mu300.zip --reboot', started[0])
+        self.assertIn('Updated to fusion-1.1.0', self.out.getvalue())
+        self.assertIn('migrating', self.out.getvalue())
+        self.assertNotIn('checked', self.out.getvalue())
+        self.assertEqual(self.world['logins'], ['192.168.77.1', '192.168.77.1'])
+
+    def test_upload_holds_the_updater_and_a_signed_model_zip(self):
+        self.world['statuses'] = [{'operation': 'apply', 'stage': 'boot', 'result': 'failed', 'time': 1001,
+                                   'message': 'the new Linux boot could not be built'}]
+        with self.assertRaisesRegex(REMOTE['RemoteError'], 'the new Linux boot could not be built'):
+            self.run_update()
+        uploads = self.world['uploads']
+        names = {name.rsplit('/', 1)[1] for name in uploads}
+        self.assertTrue(set(REMOTE['UPDATER_FILES']) <= names)
+        self.assertEqual(uploads[f'{UPLOAD}/updater/fusion-update'],
+                         (TOP / 'rootfs/overlay/opt/mu300/bin/fusion-update').read_bytes())
+        model = uploads[f'{UPLOAD}/MU300-fusion-1.1.0-mu300.zip']
+        with ZipFile(io.BytesIO(model)) as archive:
+            names = archive.namelist()
+            self.assertEqual(archive.read('fusion-bundle.json'), (self.extracted / 'fusion-bundle.json').read_bytes())
+            self.assertIn('fusion-bundle.json.sig', names)
+            self.assertEqual(archive.read('fusion-signers').decode(), self.signers)
+        # a failure on the device keeps its record and does not wait for a restart
+        self.assertEqual(self.world['logins'], ['192.168.77.1'])
+
+    def test_cancel_or_wrong_password_or_older_bundle_changes_nothing(self):
+        self.assertEqual(self.run_update(answer='no'), 1)
+        self.assertEqual((self.world['uploads'], self.world['started']), ({}, []))
+        self.assertIn('nothing was changed', self.out.getvalue())
+        with self.assertRaisesRegex(REMOTE['RemoteError'], 'cannot log in'):
+            self.run_update(passwords=('a', 'b', 'c'))
+        self.assertIn('Wrong password', self.out.getvalue())
+        self.world['version'] = 'fusion-1.1.0'
+        with self.assertRaisesRegex(REMOTE['RemoteError'], 'not newer'):
+            self.run_update(passwords=('bad', 'root'))
+        self.assertEqual((self.world['uploads'], self.world['started']), ({}, []))
+        self.world['version'] = 'fusion-1.0.0'
+        self.world['free'] = 100
+        with self.assertRaisesRegex(REMOTE['RemoteError'], 'not enough free space'):
+            self.run_update()
+
+    def test_unsigned_bundle_is_not_offered(self):
+        (self.extracted / 'fusion-bundle.json.sig').unlink()
+        with self.assertRaisesRegex(ValueError, 'not signed'):
+            INSTALL['signed_bundle'](self.extracted)
+
+    def test_rollback_needs_a_kept_version_and_runs_the_device_rollback(self):
+        updater = INSTALL['updater_files'](REMOTE)
+        with self.assertRaisesRegex(REMOTE['RemoteError'], 'no previous version'):
+            REMOTE['rollback']('192.168.77.1', lambda p: 'yes', lambda p: 'root', updater, opener=opener(self.world),
+                               say=self.say, sleep=lambda s: None)
+        self.world['previous'] = 'mu300-fusion-1.0.0-r20261201.153726-g97a7d641-sd28a11b7'
+        self.world['version'] = 'fusion-1.1.0'
+        self.world['statuses'] = [{'operation': 'rollback', 'stage': 'rolled-back', 'result': 'done', 'time': 1003,
+                                   'reboot': 'fusion-1.0.0'}]
+        result = REMOTE['rollback']('192.168.77.1', lambda p: 'yes', lambda p: 'root', updater,
+                                    opener=opener(self.world), say=self.say, sleep=lambda s: None)
+        self.assertEqual(result, 0)
+        self.assertIn('rollback --reboot', self.world['started'][0])
+        self.assertIn('Rolled back; the device runs fusion-1.0.0', self.out.getvalue())
+
+
+class Entry(unittest.TestCase):
+    def test_menu_offers_update_and_rollback_without_adb(self):
+        self.assertEqual(INSTALL['MODES'], {'1': 'install', '2': 'uninstall', '3': 'update', '4': 'rollback', '5': 'other'})
+        called = []
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, 'fusion-bundle.json').write_text('{"installer_set": "portable"}')
+            with patch.dict(INSTALL['main'].__globals__, {
+                    'HERE': Path(folder), 'remote_mode': lambda opts, mode: called.append((mode, opts.host)) or 0,
+                    'adb_program': lambda *a, **k: self.fail('ADB is not needed')}):
+                self.assertEqual(INSTALL['main'](['--update', '--host', '10.0.0.1']), 0)
+                self.assertEqual(INSTALL['main'](['--rollback']), 0)
+        self.assertEqual(called, [('update', '10.0.0.1'), ('rollback', '192.168.77.1')])
+
+    def test_bundle_ships_the_remote_side_and_the_updater(self):
+        bundle = runpy.run_path(str(TOP / 'tools/fusion-bundle.py'))
+        self.assertEqual(bundle['updater_files'](), REMOTE['UPDATER_FILES'])
+        for source in REMOTE['UPDATER_FILES'].values():
+            self.assertTrue((TOP / source).is_file(), source)
+        text = (TOP / 'tools/fusion-bundle.py').read_text(encoding='utf-8')
+        self.assertIn("add_bytes(archive, 'fusion_remote.py'", text)
+        self.assertIn("'fusion-update/' + name", text)
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -249,8 +249,17 @@ esac
             self.assertIn('fusion_driver.py', archive.namelist())
             for name in BUNDLE['backend_files']():
                 self.assertEqual(archive.read('installer/' + name), (ROOT / 'installer' / name).read_bytes())
+            # --update/--rollback: the SSH side and the device updater it uploads (phase F)
+            self.assertEqual(archive.read('fusion_remote.py'), (ROOT / 'tools/fusion_remote.py').read_bytes())
+            self.assertIn('fusion_index.py', archive.namelist())
+            for name, source in BUNDLE['updater_files']().items():
+                member = archive.getinfo('fusion-update/' + name)
+                self.assertEqual(archive.read(member), (ROOT / source).read_bytes())
+                executable = name in ('fusion-update', 'mu300-update', 'fusion_update.py')
+                self.assertEqual(bool(member.external_attr >> 16 & 0o111), executable, name)
             guide = archive.read('START-HERE.md').decode()
             self.assertIn('--install', guide)
+            self.assertIn('--update', guide)
             self.assertIn('保留 Android 数据', guide)
             launcher = archive.read('Start-Fusion.cmd')
             # The py launcher is optional on Windows: fall back to python, both checked for 3.11+.

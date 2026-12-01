@@ -19,8 +19,10 @@ LIB=${FUSION_UPDATE_LIB:-/opt/mu300/lib/fusion-update}
 ROOT=${FUSION_ROOT:-/}
 DEFAULT_SOURCE=https://github.com/Snrat/mu300-linux-next/releases/latest/download/fusion-index.json
 # The Linux partition, its systems and the lock: the functions of mu300-update (sourced as a library).
+# A computer that uploads this updater with a bundle (Fusion-Install.py --update) uploads its library too:
+# MU300_UPDATE_LIB and FUSION_UPDATE_LIB then name the uploaded copies.
 export MU300_LOCK=${MU300_LOCK:-/run/fusion-update}
-MU300_LIB=1 . "$BIN/mu300-update" || { echo 'fusion-update: cannot load mu300-update' >&2; exit 1; }
+MU300_LIB=1 . "${MU300_UPDATE_LIB:-$BIN/mu300-update}" || { echo 'fusion-update: cannot load mu300-update' >&2; exit 1; }
 STATE=$DISK/.fusion-update
 OS=openwrt
 OPERATION= RESULT= STEP= VERSION= FROM=

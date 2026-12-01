@@ -17,6 +17,19 @@
 
 原项目的 `mu300-update` 仍是函数库（`mu300-user-packages`、构建脚本和账号迁移服务会加载它）。在 Fusion 镜像上，它的 `check` 转给 `fusion-update`，`apply`、`boot`、`rollback`、`rollback-boot`、`clean` 拒绝执行并提示改用 `fusion-update`，不会再装上原项目的系统。
 
+## 电脑上的便携入口
+
+`Fusion-Install.py --update [--host 地址]`（菜单 3）用解压后的签名通用包升级已安装 Fusion 的设备，默认地址 `192.168.77.1`，用户 root，密码在运行时询问（输错可重试三次）：
+
+1. 在电脑上校验包签名（未签名的包不提供升级），读取设备的机型和版本，确认包里的版本更新；
+2. 只把本机型用到的组件和目录、签名打成一个小 ZIP，连同包里自带的 `fusion-update`（及其所需的 `mu300-update` 函数库和校验模块）上传到设备 Linux 分区的 `.fusion-update/upload/`，核对上传后的 SHA-256；
+3. 显示计划，输入 yes 后在设备后台运行 `fusion-update apply --bundle … --reboot`，跟随设备的状态文件显示进度；判断状态时用设备自己的时钟；
+4. 设备重启后用同一密码重新连接，确认运行的是新版本，再删除上传的文件。
+
+设备端失败时保留 `status.json` 和上传目录里的 `remote.log`，便于查看原因。`--rollback`（菜单 4）同样经 SSH 调用 `fusion-update rollback --reboot`。R1 设备还没有 `fusion-update`，也能这样升级到 R2。
+
+测试：`tests/test_fusion_remote.py` 用脚本化的设备覆盖成功、取消、密码错误重试、设备端失败、版本不新、空间不足、未签名包和回退。
+
 ## 设备网页“系统更新”
 
 LuCI 的“系统 → 系统更新”（`luci-app-mu300` 的 `view/mu300/update.js`）：
