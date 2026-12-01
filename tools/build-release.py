@@ -199,7 +199,7 @@ def verify_archive(path, *, windows_only=False, portable=False):
         if manifest.get('format') == 3:
             if any(n.endswith('boot-linux.img') for n in names):
                 raise ValueError('Generic release contains a pre-bound Android boot image')
-            codec = runpy.run_path(str(TOP/'installer/runtime/luci-app-unisoc-ota/root/usr/lib/unisoc-ota/boot.py'))
+            codec = runpy.run_path(str(TOP/'installer/runtime/boot-codec/boot.py'))
             if archive.getinfo(shared_boot).file_size >= 48 << 20:
                 raise ValueError('Generic boot payload is oversized')
             codec['generic_parts'](archive.read(shared_boot))

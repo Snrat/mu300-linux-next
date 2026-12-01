@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "notes": "Storage identity algorithms remain family-specific. The differential OTA runtime was removed in Fusion phase F; only its boot codec (boot.py) is still extracted from ota-runtime.",
+  "notes": "Storage identity algorithms remain family-specific. The differential OTA runtime was removed in Fusion phase F; its boot codec, extracted from openwrt/luci-app-unisoc-ota/root/usr/lib/unisoc-ota/boot.py, now lives at runtime/boot-codec/boot.py.",
   "origins": [
     {
       "component": "e5-storage",

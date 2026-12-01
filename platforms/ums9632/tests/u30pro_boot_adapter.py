@@ -116,7 +116,7 @@ class NativeBoot(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory();self.root=Path(self.temp.name)
         (self.root/'desktop').mkdir()
-        shutil.copyfile(REPO/'installer/runtime/luci-app-unisoc-ota/root/usr/lib/unisoc-ota/boot.py',self.root/'desktop/boot-runtime.py')
+        shutil.copyfile(REPO/'installer/runtime/boot-codec/boot.py',self.root/'desktop/boot-runtime.py')
     def tearDown(self):self.temp.cleanup()
 
     @unittest.skipUnless(os.name=='posix','explicit Linux kernel workspace fixture')

@@ -19,7 +19,7 @@ import zlib
 TOP = Path(__file__).resolve().parents[1]
 PRO = TOP/'platforms/ums9632'
 BACKEND = TOP/'installer/backend'
-CODEC_SOURCE = TOP/'installer/runtime/luci-app-unisoc-ota/root/usr/lib/unisoc-ota/boot.py'
+CODEC_SOURCE = TOP/'installer/runtime/boot-codec/boot.py'
 CODEC = runpy.run_path(str(CODEC_SOURCE))
 SOURCE = runpy.run_path(str(BACKEND/'device_payload.py'))
 

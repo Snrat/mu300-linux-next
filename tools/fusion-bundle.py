@@ -98,11 +98,11 @@ def add_bytes(archive, name, data, executable=False):
 
 def backend_files():
     """installer/ files that Fusion-Install.py --install/--uninstall run from source: the backend
-    package and its entry, the online F2FS resize helper, the MU300 storage library, and the OTA
-    plugin sources whose boot codec and assets the backend loads through installer/resources.py."""
+    package and its entry, the online F2FS resize helper, the MU300 storage library, and the boot
+    codec the backend loads through installer/resources.py."""
     names = ['backend_entry.py', 'resources.py', 'device/f2fs-online-arm64', 'device/build.json',
              'device/f2fs-online.c', 'runtime/storage-mu300.sh']
-    for top in ('backend', 'runtime/luci-app-unisoc-ota'):
+    for top in ('backend', 'runtime/boot-codec'):
         names += sorted(path.relative_to(SHARED).as_posix() for path in (SHARED / top).rglob('*')
                         if path.is_file() and '__pycache__' not in path.parts and path.suffix != '.pyc')
     return names

@@ -14,7 +14,7 @@ import sys
 import unittest
 
 TOP = Path(__file__).resolve().parents[1]
-CODEC = runpy.run_path(str(TOP/'installer/runtime/luci-app-unisoc-ota/root/usr/lib/unisoc-ota/boot.py'))
+CODEC = runpy.run_path(str(TOP/'installer/runtime/boot-codec/boot.py'))
 sys.path.insert(0, str(TOP/'installer'))
 from backend.uninstall_boot import archives, build, entries  # noqa: E402
 

@@ -55,12 +55,12 @@ unset MU300_DEPLOY_ROOT
         shutil.copyfile(TOP/'installer/backend'/shared[n] if n in shared else TOP/'desktop'/n, dest/n)
     if platform == 'u30pro':
         shutil.copyfile(UMS9632/'desktop/native_u30pro.py',dest/'native_u30pro.py')
-        shutil.copyfile(TOP/'installer/runtime/luci-app-unisoc-ota/root/usr/lib/unisoc-ota/boot.py',dest/'boot-runtime.py')
+        shutil.copyfile(TOP/'installer/runtime/boot-codec/boot.py',dest/'boot-runtime.py')
     if generic:
         for name, target in [('boot_payload.py', 'boot-payload.py'), ('model_compat.py', 'model-compat.py'),
                              ('device_payload.py', 'device-payload.py')]:
             shutil.copyfile(TOP/'installer/backend'/name, dest/target)
-        shutil.copyfile(TOP/'installer/runtime/luci-app-unisoc-ota/root/usr/lib/unisoc-ota/boot.py', dest/'boot-runtime.py')
+        shutil.copyfile(TOP/'installer/runtime/boot-codec/boot.py', dest/'boot-runtime.py')
     # Desktop fixes must apply even when augmenting an older Magisk archive;
     # its original scripts stay byte-for-byte unchanged.
     shutil.copyfile(TOP/'tools/android-bootchain.sh', dest/'android-bootchain.sh')

@@ -31,7 +31,7 @@ from backend.uninstall import prepare, persist, Uninstaller
 from backend.uninstall_boot import archives, build, entries
 from backend.uninstall_growth import PreservationUnavailable, base_boot, growth_tools
 
-CODEC_SOURCE = Path(__file__).resolve().parents[1]/'runtime/luci-app-unisoc-ota/root/usr/lib/unisoc-ota/boot.py'
+CODEC_SOURCE = Path(__file__).resolve().parents[1]/'runtime/boot-codec/boot.py'
 CODEC = runpy.run_path(str(CODEC_SOURCE))
 KERNEL = b'G'*6000
 INIT = (b'#!/bin/busybox sh\npersist() {\n    echo log\n}\nload_board_modules\n'

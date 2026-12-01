@@ -201,7 +201,7 @@ python3 - "$TOP" "$WRAPPED" "$GENERIC" "$BOOT" <<'PY_BOOT'
 from pathlib import Path
 import runpy, sys
 repo, kernel, ramdisk, output = map(Path, sys.argv[1:])
-codec = runpy.run_path(str(repo/'installer/runtime/luci-app-unisoc-ota/root/usr/lib/unisoc-ota/boot.py'))
+codec = runpy.run_path(str(repo/'installer/runtime/boot-codec/boot.py'))
 output.write_bytes(codec['generic_payload'](kernel.read_bytes(), ramdisk.read_bytes()))
 PY_BOOT
 

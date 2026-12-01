@@ -85,7 +85,7 @@ def main():
     if len(payload)>48<<20:raise ValueError('RAM trial exceeds the boot diagnostic boundary')
     fw=runpy.run_path(str(package['NATIVE']/'tools/firmware.py'))
     canonical=fw['retain_avb_container'](templates['boot'],payload)
-    codec=runpy.run_path(str(REPO/'installer/runtime/luci-app-unisoc-ota/root/usr/lib/unisoc-ota/boot.py'))
+    codec=runpy.run_path(str(REPO/'installer/runtime/boot-codec/boot.py'))
     output=codec['native_images'](canonical,templates)
     (a.out/'canonical.img').write_bytes(canonical)
     (a.out/'linux-bc.bin').write_bytes(trial)

@@ -585,7 +585,7 @@ def canonical_boot():
     else:
         subprocess.run([sys.executable,str(NATIVE/'kernel/ums9632/wrap_image.py'),
                         '--image',str(image),'--out',str(wrapped)],check=True)
-    codec = runpy.run_path(str(REPO/'installer/runtime/luci-app-unisoc-ota/root/usr/lib/unisoc-ota/boot.py'))
+    codec = runpy.run_path(str(REPO/'installer/runtime/boot-codec/boot.py'))
     builder = runpy.run_path(str(REPO/'boot/build-boot-image.py'))
     files = {}
     for name, path in {

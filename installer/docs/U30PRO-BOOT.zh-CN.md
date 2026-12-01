@@ -5,8 +5,8 @@
 确认，不会绕过容器完整性、设备身份、槽位和分区校验。
 
 父固件必须随包提供并校验 desktop/native_u30pro.py 与 desktop/boot-runtime.py。
-boot-runtime.py 必须来自本仓库 runtime/luci-app-unisoc-ota/root/usr/lib/unisoc-ota/boot.py，
-与设备 OTA 使用同一编码器，不依赖另一固件工作目录或额外 boot 副本。
+boot-runtime.py 必须来自本仓库 runtime/boot-codec/boot.py（阶段 F 前位于已删除的
+OTA 插件目录内），不依赖另一固件工作目录或额外 boot 副本。
 
 原生 writer 接口支持 flash(android, canonical, control, root, gui, *, dry_run=False,
 before_write='', before_misc='', preserve_bcb=False)。before_write 为事务 GPT/身份守卫，
