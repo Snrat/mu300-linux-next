@@ -27,7 +27,10 @@ class Suites(unittest.TestCase):
 
     def test_ci_runs_the_tests_that_need_root_as_root(self):
         workflow = WORKFLOW.read_text(encoding='utf-8')
-        self.assertRegex(workflow, r'sudo .*python3 tools/run-tests.py --root')
+        self.assertRegex(workflow, r'sudo env .*\s+python3 tools/run-tests.py --root')
+        # sudo -E is ignored by Ubuntu 26.04's sudo: the ubus tests need their environment passed by name.
+        for name in ('PATH', 'MU300_TEST_UBUSD', 'MU300_TEST_UBUS'):
+            self.assertIn(f'"{name}=${name}"', workflow)
 
     def test_ci_builds_the_ucode_the_tests_run(self):
         workflow = WORKFLOW.read_text(encoding='utf-8')

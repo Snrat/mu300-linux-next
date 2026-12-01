@@ -27,7 +27,8 @@ it on `PATH` with `MU300_TEST_UBUSD`/`MU300_TEST_UBUS`. CI runs the tests marked
 
 ```sh
 python3 tools/run-tests.py                       # both suites; root-only tests skip
-sudo -E env "PATH=$PATH" python3 tools/run-tests.py --root   # only the root-only tests
+sudo env "PATH=$PATH" "MU300_TEST_UBUSD=$MU300_TEST_UBUSD" "MU300_TEST_UBUS=$MU300_TEST_UBUS" \
+  python3 tools/run-tests.py --root                # only the root-only tests
 ```
 
 The Linux filesystem tests apply OTA fixtures with real Unix owners and extended

@@ -58,10 +58,13 @@ jobs:
       - name: UMS9632 platform tests
         if: ${{ !cancelled() && runner.os == 'Linux' }}
         run: python3 tools/run-tests.py --only ums9632 -v
-      # The OTA transactions chown the release files to their recorded owners.
+      # The OTA transactions chown the release files to their recorded owners. Ubuntu 26.04's sudo ignores -E:
+      # pass the tests' environment by name.
       - name: tests that need root
         if: ${{ !cancelled() && runner.os == 'Linux' }}
-        run: sudo -E env "PATH=$PATH" python3 tools/run-tests.py --root -v
+        run: >-
+          sudo env "PATH=$PATH" "MU300_TEST_UBUSD=$MU300_TEST_UBUSD" "MU300_TEST_UBUS=$MU300_TEST_UBUS"
+          python3 tools/run-tests.py --root -v
 
   windows:
     runs-on: windows-latest
