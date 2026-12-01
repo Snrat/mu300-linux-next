@@ -31,12 +31,11 @@ class CliExitReason(unittest.TestCase):
         return code, out.getvalue()
 
     def test_a_helper_reason_is_shown_instead_of_invalid_arguments(self):
-        for tree in ('.', 'platforms/ums9632'):
-            with self.subTest(tree=tree):
-                code, text = self.run_cli(tree, SystemExit("need the 'lz4' command or the lz4 Python module"))
-                self.assertEqual(code, 1)
-                self.assertIn("need the 'lz4' command", text)
-                self.assertNotIn('Invalid arguments', text)
+        # One desktop/installer.py serves both platforms (phase D2).
+        code, text = self.run_cli('.', SystemExit("need the 'lz4' command or the lz4 Python module"))
+        self.assertEqual(code, 1)
+        self.assertIn("need the 'lz4' command", text)
+        self.assertNotIn('Invalid arguments', text)
 
     def test_argparse_number_still_reports_invalid_arguments(self):
         code, text = self.run_cli('.', SystemExit(2))
