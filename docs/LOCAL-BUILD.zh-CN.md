@@ -181,8 +181,8 @@ MU300 的配置，UMS9632 的产品要写明。两个系列共用工作区锁、
 
 ```sh
 python3 tools/build-release.py run --profiles u30pro-6.18 --workspace <工作区> --label u30pro-native -- \
-  sh platforms/u30pro/tools/test-u30pro-native.sh
+  sh platforms/ums9632/tools/test-u30pro-native.sh
 ```
 
 发布检查分组、预备根、内核和分阶段组装见
-[UMS9632 产品的本地构建](../platforms/u30pro/docs/UMS9632-BUILD.zh-CN.md)。
+[UMS9632 产品的本地构建](../platforms/ums9632/docs/UMS9632-BUILD.zh-CN.md)。

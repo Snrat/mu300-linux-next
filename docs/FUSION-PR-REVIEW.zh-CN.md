@@ -204,7 +204,7 @@
   原脚本只排空 `spool-5-5`（`/dev/slog_nr`）；新增 `spool-7-5`（`/dev/slog_phy`），无参数时两个通道各一个循环，带参数则仍只处理一个。
   作者在 F50（CP 固件 MOCORTM_V2_22C_W24.26.4_Debug，镜像 v2026.10.28.1）实测：只排空 5-5 时约 200 s 后 AT 无最终响应，两个通道都排空后越过该窗口。
 - 主线对应：根树文件与 PR 头逐字节相同（`git diff` 为空），提交 869f3526 保留作者 Francis Chen 署名。
-  `platforms/u30pro/.../modem-log-drain` 仍是旧版（没有 7-5）；Pro 的 UMS9632 另有原生 `logchan.c`（`mon_get_log_chan(..."slog_phy")`），是否需要同样的 shell 排空没有证据。
+  `platforms/ums9632/.../modem-log-drain` 仍是旧版（没有 7-5）；Pro 的 UMS9632 另有原生 `logchan.c`（`mon_get_log_chan(..."slog_phy")`），是否需要同样的 shell 排空没有证据。
 - 审查：已确认逻辑与 PR 描述一致；有一点保留：`docs/FUSION-PR-STATUS.md` 写“独立运行测试覆盖双通道、第二通道缺失和指定通道”，
   但我在 `tests/` 里没有 grep 到 `slog_phy`/`modem-log-drain` 的测试文件（`git grep spool-7-5` 只命中脚本、`ueventd-perms.sh` 与文档），请确认该测试在不在库内。
 - 实机：已有 F50 记录；U30 Air/M3 上看 `grep spool /proc/devices` 是否有 `spool-7-5` 并观察 AT 静默窗口。

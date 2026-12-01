@@ -373,7 +373,7 @@ class Neutral(unittest.TestCase):
             self.assertEqual(r.stdout.strip(), 'ok', r.stderr)
 
     def test_both_desktop_installers_carry_the_same_extension_code(self):
-        pro = TOP / 'platforms/u30pro'
+        pro = TOP / 'platforms/ums9632'
         if not pro.is_dir():
             self.skipTest('the root tree checks both')
         def piece(text, marker):

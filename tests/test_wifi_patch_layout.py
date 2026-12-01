@@ -9,12 +9,12 @@ from pathlib import Path
 TOP=Path(__file__).resolve().parents[1]
 # Each platform's patches, in the order its build applies them. They stay per platform:
 # the UMS9632 prepared roots record the digest of each applied patch
-# (platforms/u30pro/tools/stage-wifi-patches.py), and the MU300 build's single patch
+# (platforms/ums9632/tools/stage-wifi-patches.py), and the MU300 build's single patch
 # lays out hostapd.uc differently, so one shared file would change an image.
 PLATFORMS={
     'mu300':(TOP/'openwrt/patches/wifi-scripts-no-dfs.patch',),
-    'ums9632':(TOP/'platforms/u30pro/openwrt/patches/wifi-scripts-no-dfs.patch',
-               TOP/'platforms/u30pro/openwrt/patches/wifi-scripts-chanlist-band.patch'),
+    'ums9632':(TOP/'platforms/ums9632/openwrt/patches/wifi-scripts-no-dfs.patch',
+               TOP/'platforms/ums9632/openwrt/patches/wifi-scripts-chanlist-band.patch'),
 }
 SOURCE="""import {
 	append, append_raw, append_vars, dump_config, flush_config, set_default,
@@ -61,8 +61,8 @@ class PatchLayouts(unittest.TestCase):
 
     def test_ums9632_build_stages_its_list(self):
         patches=PLATFORMS['ums9632']
-        stage=runpy.run_path(str(TOP/'platforms/u30pro/tools/stage-wifi-patches.py'))
+        stage=runpy.run_path(str(TOP/'platforms/ums9632/tools/stage-wifi-patches.py'))
         self.assertEqual(stage['PATCHES'],tuple(p.name for p in patches))
-        package=(TOP/'platforms/u30pro/tools/u30pro-package.py').read_text(encoding='utf-8')
+        package=(TOP/'platforms/ums9632/tools/u30pro-package.py').read_text(encoding='utf-8')
         self.assertIn("['stage'](ROOT,TOP/'openwrt/patches',patched)",package)
-        self.assertEqual({p.parent for p in patches},{TOP/'platforms/u30pro/openwrt/patches'})
+        self.assertEqual({p.parent for p in patches},{TOP/'platforms/ums9632/openwrt/patches'})

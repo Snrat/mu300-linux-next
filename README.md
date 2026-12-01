@@ -111,7 +111,7 @@ sudo python3 tools/fusion-build.py build --workspace "$ws" --container-engine po
 sudo python3 tools/fusion-build.py build --workspace "$ws" --container-engine podman --package-only --portable
 ```
 
-所有下载的输入都锁定了来源地址和 SHA-256，见 [`platforms/u30pro/tools/public-inputs.lock.json`](platforms/u30pro/tools/public-inputs.lock.json)。构建只接受已经提交、工作区干净的源码。最终的通用 ZIP 和 `.sha256` 放在 `release/` 下，各阶段的日志在 `out/build-logs/`。
+所有下载的输入都锁定了来源地址和 SHA-256，见 [`platforms/ums9632/tools/public-inputs.lock.json`](platforms/ums9632/tools/public-inputs.lock.json)。构建只接受已经提交、工作区干净的源码。最终的通用 ZIP 和 `.sha256` 放在 `release/` 下，各阶段的日志在 `out/build-logs/`。
 
 ## 项目结构
 
@@ -119,7 +119,7 @@ sudo python3 tools/fusion-build.py build --workspace "$ws" --container-engine po
 |---|---|
 | 仓库根目录 | UMS9620 平台（F50、V50、U30 Air、M3）：OpenWrt 覆盖层、设备端脚本、构建与打包工具、测试 |
 | `upstream/` | UMS9620 主线内核移植：设备树、驱动、补丁 |
-| `platforms/u30pro/` | UMS9632 平台（U30 Pro、F50 Pro）独有的内容：设备配置与原生驱动源码（`devices/`）、构建工具、测试和产品文档；共享源码只在仓库根目录 |
+| `platforms/ums9632/` | UMS9632 平台（U30 Pro、F50 Pro）独有的内容：设备配置与原生驱动源码（`devices/`）、构建工具、测试和产品文档；共享源码只在仓库根目录 |
 | `installer/` | 安装器：Python 后端、Tauri 界面、OTA 和 Diff Studio（已并入本仓库，不再是子模块） |
 | `desktop/` | 安装包里的电脑端部署脚本 |
 | `openwrt/`、`rootfs/` | LuCI 设备面板、系统覆盖层和根文件系统构建 |
@@ -141,7 +141,7 @@ Fusion 的代码主要继承自下面这些项目，各部分沿用原项目的�
 | 33333s/U30pro-openwrt | U30 Pro 硬件适配的原始来源（原仓库已无法访问） |
 | Linux 6.18.54、OpenWrt 25.12.6、ZTE/realme 原厂内核源码 | 内核基线、用户空间，以及 Unisoc 厂商驱动的参考 |
 
-U30 Pro 原生驱动、屏幕与硬件服务逐文件的来源和本地改动记录在 [reference.json](platforms/u30pro/devices/u30pro/reference.json) 与 [adaptations.json](platforms/u30pro/devices/u30pro/adaptations.json)。
+U30 Pro 原生驱动、屏幕与硬件服务逐文件的来源和本地改动记录在 [reference.json](platforms/ums9632/devices/u30pro/reference.json) 与 [adaptations.json](platforms/ums9632/devices/u30pro/adaptations.json)。
 
 三个主要来源的 Git 历史在提交 `d344fe53` 合并，原作者和原始提交都保留在历史中。
 
@@ -165,7 +165,7 @@ U30 Pro 原生驱动、屏幕与硬件服务逐文件的来源和本地改动记
 - [交接与当前状态](docs/FUSION-HANDOFF.zh-CN.md)、[交付与验收](docs/FUSION-DELIVERY.zh-CN.md)、[源码布局](docs/FUSION-INTEGRATED.zh-CN.md)
 - 重构：[差异归类](docs/REFACTOR-RECONCILE.zh-CN.md)、[需人工判断文件的合并方案](docs/REFACTOR-F-DECISIONS.zh-CN.md)
 - 安装器：[重构设计](docs/INSTALLER-REFACTOR.zh-CN.md)、[五条安装路径的功能测绘](docs/INSTALLER-FEATURE-MAP.zh-CN.md)
-- UMS9632 平台：[U30 Pro 移植与验证](platforms/u30pro/docs/U30PRO-PORT.zh-CN.md)、[F50 Pro 适配](platforms/u30pro/docs/F50PRO-PORTING.zh-CN.md)、[安装器接入](platforms/u30pro/docs/U30PRO-INSTALLER-20261102.zh-CN.md)、[双卡与硬件版本](platforms/u30pro/docs/U30PRO-SIM-TOPOLOGY-20261103.zh-CN.md)、[电池历史](platforms/u30pro/docs/U30PRO-BATTERY-HISTORY.zh-CN.md)、[本地构建](platforms/u30pro/docs/UMS9632-BUILD.zh-CN.md)
+- UMS9632 平台：[U30 Pro 移植与验证](platforms/ums9632/docs/U30PRO-PORT.zh-CN.md)、[F50 Pro 适配](platforms/ums9632/docs/F50PRO-PORTING.zh-CN.md)、[安装器接入](platforms/ums9632/docs/U30PRO-INSTALLER-20261102.zh-CN.md)、[双卡与硬件版本](platforms/ums9632/docs/U30PRO-SIM-TOPOLOGY-20261103.zh-CN.md)、[电池历史](platforms/ums9632/docs/U30PRO-BATTERY-HISTORY.zh-CN.md)、[本地构建](platforms/ums9632/docs/UMS9632-BUILD.zh-CN.md)
 - 审查：[PR 集成结果](docs/FUSION-PR-STATUS.md)、[未合入 PR 复审](docs/FUSION-PR-REVIEW.zh-CN.md)、[上游 Issue 分诊](docs/UPSTREAM-ISSUES.zh-CN.md)
 
 ## 贡献者

@@ -112,8 +112,8 @@ class Transactions(unittest.TestCase):
         # Each tree's startup entry, and a UMS9632 platform directory's native entry.
         cases=[(repo,repo/'devices/u30pro/overlay/etc/init.d/mu300-post') for repo in REPOS]
         cases=[(repo,native if native.exists() else None) for repo,native in cases]
-        cases+=[(repo,repo/'platforms/u30pro/devices/u30pro/overlay/etc/init.d/mu300-post') for repo in REPOS
-                if (repo/'platforms/u30pro/devices/u30pro/overlay/etc/init.d/mu300-post').exists()]
+        cases+=[(repo,repo/'platforms/ums9632/devices/u30pro/overlay/etc/init.d/mu300-post') for repo in REPOS
+                if (repo/'platforms/ums9632/devices/u30pro/overlay/etc/init.d/mu300-post').exists()]
         for repo,native in cases:
             with self.subTest(repo=repo.name,native=bool(native)),fixture(repo) as f:
                 source=native or repo/('openwrt/overlay/etc/init.d/e5-boot-ok' if f['e5'] else 'openwrt/overlay/etc/init.d/mu300-post')

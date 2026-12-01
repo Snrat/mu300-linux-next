@@ -62,7 +62,7 @@ sudo python3 tools/fusion-build.py build --workspace "$fusion_workspace" --conta
 默认工作区中的 OpenWrt SDK 提供 ARM64 C/C++ 工具链。Fusion 用它编译 BLE 解码器和 MU300 根文件系统的静态辅助程序。已有 Linux 6.18.54 源码缓存在工作区时，可在 Pro 子树运行内核构建，独立核对 Image 和模块。
 
 ```sh
-cd platforms/u30pro
+cd platforms/ums9632
 python3 tools/build-release.py run --workspace "$fusion_workspace" --profiles u30pro-6.18 \
   --label fusion-pro-kernel -- python3 tools/u30pro-build.py kernel --jobs 4
 ```
@@ -84,7 +84,7 @@ Fedora 上使用工作区的 Python 3.13 和匹配的 OpenWrt `ucode` 模块运�
 PYTHONPATH=tests python3 -m unittest test_fusion_integration test_fusion_bundle \
   test_generic_device_payload test_tf_reliability test_build_release
 OPENWRT_MU300_SOURCE="$PWD" python3 -m unittest discover -s installer/tests -p test_fusion_native.py
-python3 platforms/u30pro/tests/u30pro_boot_adapter.py
+python3 platforms/ums9632/tests/u30pro_boot_adapter.py
 test_binary=$(mktemp)
 rustc --edition=2021 --test installer/ui/src-tauri/src/distribution.rs -o "$test_binary"
 "$test_binary"

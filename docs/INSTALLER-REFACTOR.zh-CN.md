@@ -12,7 +12,7 @@
 | `installer/`（openwrt-tools） | Python 后端，Tauri 界面（React + Rust 外壳），Android 端 | 后端 41 个模块、约 8300 行，141 个测试 | 协议 1、事务和锁、卸载、OTA 和 Diff Studio、release index |
 | `android/magisk/`（已退役） | Magisk 模块 | | 原版的 TF 部署和常驻的“切到 Linux”模块，现已删除。TF 部署早已被 `customize.sh` 的中止提示取代，只能经桌面安装器完成；切换逻辑移到 `tools/android-linux-switch.sh`，安装后以 root 命令 `/data/adb/mu300/mu300-linux` 留在设备上，见 [`ANDROID-LINUX-SWITCH.zh-CN.md`](ANDROID-LINUX-SWITCH.zh-CN.md)。网页插件移到 `android/ufi-tools/` |
 
-`platforms/u30pro/` 把第 2 到第 5 条又复制了一份。openwrt-tools 的 `backend/adapter.py` 在运行时加载打包后的 `desktop/installer.py`，再替换其中的 `GUI`、`confirm`、`android_profile` 和 `Android` 读写方法；锁、写入台账、确认词和脱敏都是叠在上面的一层。因此第 3、第 4 条实际上是同一套逻辑，并且并存三种事务格式：原版的 `resume.py`、桌面的 `transaction.json`、安装器的 `Store`（把桌面记录嵌套为 `legacy`）。逐项对照见 [INSTALLER-FEATURE-MAP.zh-CN.md](INSTALLER-FEATURE-MAP.zh-CN.md)。
+`platforms/ums9632/` 把第 2 到第 5 条又复制了一份。openwrt-tools 的 `backend/adapter.py` 在运行时加载打包后的 `desktop/installer.py`，再替换其中的 `GUI`、`confirm`、`android_profile` 和 `Android` 读写方法；锁、写入台账、确认词和脱敏都是叠在上面的一层。因此第 3、第 4 条实际上是同一套逻辑，并且并存三种事务格式：原版的 `resume.py`、桌面的 `transaction.json`、安装器的 `Store`（把桌面记录嵌套为 `legacy`）。逐项对照见 [INSTALLER-FEATURE-MAP.zh-CN.md](INSTALLER-FEATURE-MAP.zh-CN.md)。
 
 ## 保留哪些长处
 

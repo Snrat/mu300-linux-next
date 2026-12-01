@@ -16,4 +16,4 @@ openwrt/overlay/usr/lib/unisoc-bluetooth/vendor/** -text -whitespace
 kernel/patches/*.patch whitespace=-blank-at-eol,-space-before-tab,-blank-at-eof
 upstream/patches/*.patch whitespace=-blank-at-eol,-space-before-tab,-blank-at-eof
 # The U30 Pro overlay is installed byte for byte, so it is always text with LF, never auto-detected.
-platforms/u30pro/devices/u30pro/overlay/** text eol=lf
+platforms/ums9632/devices/u30pro/overlay/** text eol=lf

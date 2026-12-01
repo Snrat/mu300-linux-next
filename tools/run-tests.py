@@ -13,7 +13,7 @@ import subprocess
 import sys
 
 TOP = Path(__file__).resolve().parents[1]
-SUITES = {'shared': TOP / 'tests', 'ums9632': TOP / 'platforms/u30pro/tests'}
+SUITES = {'shared': TOP / 'tests', 'ums9632': TOP / 'platforms/ums9632/tests'}
 
 
 def main(argv=None):

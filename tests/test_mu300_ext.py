@@ -444,7 +444,7 @@ class Delivery(unittest.TestCase):
     def test_executable_in_git_and_identical_in_both_trees(self):
         files = ['openwrt/overlay/opt/mu300/bin/mu300-ext', 'openwrt/overlay/etc/init.d/mu300-extensions',
                  'tests/fixtures/fake-apk', 'tests/test_mu300_ext.py']
-        pro = TOP / 'platforms/u30pro'
+        pro = TOP / 'platforms/ums9632'
         for name in files:
             # The UMS9632 image takes these from the repository (u30pro-package copies openwrt/overlay).
             self.assertFalse((pro / name).exists(), name)
@@ -455,7 +455,7 @@ class Delivery(unittest.TestCase):
 
     def test_u30pro_product_image_ships_it_too(self):
         # The U30 Pro / F50 Pro root is assembled by tools/u30pro-package.py, not by build-rootfs.sh.
-        for base in (TOP, TOP / 'platforms/u30pro'):
+        for base in (TOP, TOP / 'platforms/ums9632'):
             package = base / 'tools/u30pro-package.py'
             if not package.is_file():
                 continue

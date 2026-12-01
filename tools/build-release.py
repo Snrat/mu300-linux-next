@@ -4,7 +4,7 @@
 Run in Linux/WSL. Native installer compilation keeps installer/build.py.
 plan/check are read-only; package reuses verified kernels/APKs and assembles rootfs.
 MU300 (UMS9620) profiles run here; the UMS9632 products (U30 Pro, F50 Pro) run
-through platforms/u30pro/tools/u30pro-build.py with this lock and task log.
+through platforms/ums9632/tools/u30pro-build.py with this lock and task log.
 One call selects one family; "all" means the MU300 profiles.
 """
 import argparse
@@ -28,7 +28,7 @@ sys.dont_write_bytecode = True
 OWNER = 'mu300-build-release-v1'
 PROFILES = ('mu300-7.2', 'mu300-6.18')
 UMS9632 = ('u30pro-6.18', 'f50pro-6.18')
-PRO = TOP / 'platforms/u30pro'
+PRO = TOP / 'platforms/ums9632'
 MU300_ACTIONS = ('plan', 'check', 'package', 'publish-completed', 'add-diff', 'repair-installer',
                  'refresh-installers', 'run', 'status', 'clean-staging')
 UMS9632_ACTIONS = ('plan', 'check', 'bootstrap', 'compile', 'build', 'run', 'status', 'package')

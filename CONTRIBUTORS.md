@@ -14,10 +14,10 @@ GitHub 的 Contributors 侧栏只统计默认分支上的提交作者，而且�
 |---|---|
 | [dikeckaan/mu300-linux](https://github.com/dikeckaan/mu300-linux) | 原项目：内核移植、Ubuntu 和 OpenWrt 系统、原版安装器；它的快照曾在 `upstream/dikeckaan/`，现保存在标签 `reference/dikeckaan-snapshot`（MIT，内核补丁为 GPL-2.0） |
 | [kanoqwq/mu300-linux](https://github.com/kanoqwq/mu300-linux) | 根目录的 MU300 维护版（U30 Air/M3、F50、V50，UMS9620） |
-| [kanoqwq/u30pro_openwrt](https://github.com/kanoqwq/u30pro_openwrt) | `platforms/u30pro/`：U30 Pro、F50 Pro（UMS9632） |
+| [kanoqwq/u30pro_openwrt](https://github.com/kanoqwq/u30pro_openwrt) | `platforms/ums9632/`：U30 Pro、F50 Pro（UMS9632） |
 | [kanoqwq/openwrt-tools](https://github.com/kanoqwq/openwrt-tools) | `installer/`：共享安装器、Diff Studio、OTA 工具 |
 | [sprd-linux-devs/e5-linux](https://github.com/sprd-linux-devs/e5-linux) | E5 项目；openwrt-tools 安装器的正统源码原先维护在这里 |
-| [33333s/U30pro-openwrt](https://github.com/33333s/U30pro-openwrt) | U30 Pro 硬件适配的原始来源，包括 `platforms/u30pro/devices/u30pro/native/`（MIT）和 AIC8800 SDIO 驱动 |
+| [33333s/U30pro-openwrt](https://github.com/33333s/U30pro-openwrt) | U30 Pro 硬件适配的原始来源，包括 `platforms/ums9632/devices/u30pro/native/`（MIT）和 AIC8800 SDIO 驱动 |
 | [liuwang97/mu300-linux](https://github.com/liuwang97/mu300-linux) | cpu-load、boot-speed 等分支，经审查后部分回移，见 `docs/LIUWANG97-BACKPORT-AUDIT-20261023.zh-CN.md` |
 | [AgentFan0315/f50-openwrt](https://github.com/AgentFan0315/f50-openwrt) | `kernel/patches/wlan_combo-logspam-quiet.patch` |
 | [XiaoMengXinX/luci-app-e5-esim](https://github.com/XiaoMengXinX/luci-app-e5-esim)、[e5-webapp-esim](https://github.com/XiaoMengXinX/e5-webapp-esim) | eSIM 进度处理 `euicc-progress.py`（MIT）和 eSIM 界面参考 |
@@ -92,7 +92,7 @@ GitHub 的 Contributors 侧栏只统计默认分支上的提交作者，而且�
 | [@cyjx007](https://github.com/cyjx007) | 报告 dikeckaan/mu300-linux#339（WCN EDMA 日志刷屏），修复提交 `91027fa6` 以 Co-authored-by 署名 |
 | [@Xiaol1n173](https://github.com/Xiaol1n173) | 问题报告，提交 `0c63d0a4` 中致谢 |
 | [@eamonxg](https://github.com/eamonxg) | OpenWrt 面板相关工作，提交 `d2aea7dc` 中致谢 |
-| [@33333s](https://github.com/33333s) | U30 Pro 硬件适配的逐文件来源，见 [Pro 硬件来源](platforms/u30pro/docs/U30PRO-PORT.zh-CN.md) |
+| [@33333s](https://github.com/33333s) | U30 Pro 硬件适配的逐文件来源，见 [Pro 硬件来源](platforms/ums9632/docs/U30PRO-PORT.zh-CN.md) |
 
 ## 工具与自动化
 

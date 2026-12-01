@@ -40,7 +40,7 @@ F50 Pro 的实机验收状态见 [F50PRO-PORTING.zh-CN.md](F50PRO-PORTING.zh-CN.
 
 默认工作区为 `~/openwrt-build`。首次构建需要下载、解压及编译依赖；后续使用同一
 工作区增量构建，不再复制 Linux 源码、SDK 或根文件系统。最终 ZIP 和 SHA-256
-位于 `platforms/u30pro/release/`，日志位于仓库根 `out/build-logs/`，最新状态位于
+位于 `platforms/ums9632/release/`，日志位于仓库根 `out/build-logs/`，最新状态位于
 `out/build-state/latest.json`。
 
 完整根文件系统的组装需要 root 权限，以保留系统文件的所有者和访问权限；因此

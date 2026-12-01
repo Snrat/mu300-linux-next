@@ -10,8 +10,8 @@ import unittest
 from unittest.mock import patch
 
 TOP = Path(__file__).resolve().parents[1]
-# The UMS9632 model libraries live in its platform directory (platforms/u30pro).
-PRO = (TOP.parents[1] if TOP.parent.name == 'platforms' else TOP)/'platforms/u30pro'
+# The UMS9632 model libraries live in its platform directory (platforms/ums9632).
+PRO = (TOP.parents[1] if TOP.parent.name == 'platforms' else TOP)/'platforms/ums9632'
 SOURCE = TOP/'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/product-form'
 
 

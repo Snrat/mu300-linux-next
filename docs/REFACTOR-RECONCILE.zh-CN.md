@@ -1,11 +1,11 @@
-# 根目录与 platforms/u30pro 的 217 个差异文件分类
+# 根目录与 platforms/ums9632 的 217 个差异文件分类
 
 > 只读分析结果。**事实**来自 git（提交、blob、三方比较）；**推断**为作者读 diff 后的判断，未经实机验证，在“建议处理”列和下文以“推断”标出。
 
 ## 1. 方法
 
-1. 取 `git ls-tree -r HEAD` 中不在 `platforms/u30pro/` 与 `upstream/dikeckaan/` 下的路径 P，比较 `P` 与 `platforms/u30pro/P` 的 blob id，得到两侧都存在且不同的 217 个路径（与已知 2280/2063/217 一致）。
-2. 历史事实：合并提交 d344fe53 的父提交为 52304adb（根线）、d0c03066（Pro 线）、0055d98f（第三棵树，本分析不用）。根线与 Pro 线有共同祖先 **29061dc8（2026-11-02）**；其后根线 72 个提交、Pro 线 76 个提交。Pro 线在合并前以原路径 P 存放文件，所以“Pro 侧最近提交”优先取合并后触碰 `platforms/u30pro/P` 的提交，没有则取 `git log d0c03066 -- P`（标“合并前”）。单独的 `git log -- platforms/u30pro/P` 只会看到合并提交 d344fe53。
+1. 取 `git ls-tree -r HEAD` 中不在 `platforms/ums9632/` 与 `upstream/dikeckaan/` 下的路径 P，比较 `P` 与 `platforms/ums9632/P` 的 blob id，得到两侧都存在且不同的 217 个路径（与已知 2280/2063/217 一致）。
+2. 历史事实：合并提交 d344fe53 的父提交为 52304adb（根线）、d0c03066（Pro 线）、0055d98f（第三棵树，本分析不用）。根线与 Pro 线有共同祖先 **29061dc8（2026-11-02）**；其后根线 72 个提交、Pro 线 76 个提交。Pro 线在合并前以原路径 P 存放文件，所以“Pro 侧最近提交”优先取合并后触碰 `platforms/ums9632/P` 的提交，没有则取 `git log d0c03066 -- P`（标“合并前”）。单独的 `git log -- platforms/ums9632/P` 只会看到合并提交 d344fe53。
 3. 对每个文件做三方比较（基线 = 29061dc8）：
    - 仅根改：Pro 内容等于基线，根有后续改动 → 倾向 A（根专属硬件则 D）。
    - 仅Pro改：根等于基线 → 倾向 B（通用修复）或 D（Pro/UMS9632 专有）。
@@ -355,7 +355,7 @@
 
 ### 6.1 删除方式（2026-11-30 决定）
 
-完全相同的约 2068 个 Pro 副本不在阶段 B 删除。Pro 的构建、测试和安装脚本在几百处直接按 `platforms/u30pro/…` 路径读取它们，现在改路径的话，阶段 C 合并构建入口时还要再改一遍；改用符号链接则会让 Windows 检出变成一行路径的小文本文件。所以阶段 B 只做调和：让两份内容变成同一份，并且两棵树各自的测试都能通过。阶段 C 改为从仓库根目录构建时，再统一删除所有相同副本。
+完全相同的约 2068 个 Pro 副本不在阶段 B 删除。Pro 的构建、测试和安装脚本在几百处直接按 `platforms/ums9632/…` 路径读取它们，现在改路径的话，阶段 C 合并构建入口时还要再改一遍；改用符号链接则会让 Windows 检出变成一行路径的小文本文件。所以阶段 B 只做调和：让两份内容变成同一份，并且两棵树各自的测试都能通过。阶段 C 改为从仓库根目录构建时，再统一删除所有相同副本。
 
 ### 6.2 第一批：dikeckaan 快照移出主树
 
@@ -376,7 +376,7 @@
 
 ### 6.4 第二批：同步 Pro 树里的 UMS9620 专用文件
 
-Pro 树里的 `upstream/` 是继承来的 UMS9620 主线内核与模块源码。事实：`tools/u30pro-package.py`、`tools/u30pro-build-all.py`、`tools/build-release.py` 不读 `upstream/`；Pro 发布检查（`tools/test-u30pro-native.sh`、`tools/test-u30pro-root.py`、`tests/u30pro_boot_adapter.py`）也不读。读它的只有 Pro 的旧脚本（`tools/build-openwrt-tf-magisk.sh`、`tools/make-release.sh`、`openwrt/build-rootfs.sh`，Pro 构建不调用）、不会运行的嵌套工作流 `platforms/u30pro/.github/` 和下面这些测试。
+Pro 树里的 `upstream/` 是继承来的 UMS9620 主线内核与模块源码。事实：`tools/u30pro-package.py`、`tools/u30pro-build-all.py`、`tools/build-release.py` 不读 `upstream/`；Pro 发布检查（`tools/test-u30pro-native.sh`、`tools/test-u30pro-root.py`、`tests/u30pro_boot_adapter.py`）也不读。读它的只有 Pro 的旧脚本（`tools/build-openwrt-tf-magisk.sh`、`tools/make-release.sh`、`openwrt/build-rootfs.sh`，Pro 构建不调用）、不会运行的嵌套工作流 `platforms/ums9632/.github/` 和下面这些测试。
 
 因此把以下 35 个文件改成与根目录逐字节相同，两边镜像都不受影响，根目录树不变：
 
@@ -571,11 +571,11 @@ B5 构建（`abf3e0bd`，外层包 `release/b5-abf3e0bd/`，SHA-256 `264c1da1d53
 
 | 内容 | 做法 |
 |---|---|
-| 两个根 | Pro 代码里 `TOP` 是平台目录（`platforms/u30pro`：`devices/`、Pro 的工具、测试、文档），`REPO = TOP.parents[1]` 是仓库根，共享文件一律从 `REPO` 读。规则写死，没有“先找这里、找不到再找那里” |
+| 两个根 | Pro 代码里 `TOP` 是平台目录（`platforms/ums9632`：`devices/`、Pro 的工具、测试、文档），`REPO = TOP.parents[1]` 是仓库根，共享文件一律从 `REPO` 读。规则写死，没有“先找这里、找不到再找那里” |
 | 打包 | `u30pro-package.py` 先复制仓库根的 `rootfs/overlay` 和 LuCI 插件，再叠加平台目录里 Pro 独有的 `mu300-physical-sim`、`carrier.uc`；插件里 6 个只属于 UMS9620 的文件（电量历史守护进程、其 init、配置和 ucode 模块，USB gadget 热插拔，`usb-superspeed-capable`）显式删除，因此变空的目录一并删除，根目录检查断言它们不在镜像里。`release-identity` 改读仓库根的 `release-version` |
-| 发布检查 | `test-u30pro-root.py` 的源码表都相对仓库根，平台文件写全路径 `platforms/u30pro/...`；`test-u30pro-native.sh` 里共享的检查从仓库根运行。回执记录整个仓库的源码树 |
+| 发布检查 | `test-u30pro-root.py` 的源码表都相对仓库根，平台文件写全路径 `platforms/ums9632/...`；`test-u30pro-native.sh` 里共享的检查从仓库根运行。回执记录整个仓库的源码树 |
 | 构建记录 | `u30pro-runtime.py` 的输入名改为相对仓库根；编译时把仓库根也映射成 `/source`（平台目录的映射在后，GCC 先匹配后者），二进制里嵌入的路径与以前相同 |
-| 测试 | Pro 的 `tests/helpers.py` 改成加载根目录 `tests/helpers.py` 的薄入口；Pro 测试自己推算 `TOP`、`REPO`；混合了平台和共享文件的源码表按“`devices/` 走平台目录，其余走仓库根”读取。被 Pro 测试导入的共享测试模块按自身位置推算仓库根。共享测试原来看 `TOP/devices` 决定是否运行 Pro 用例，改为看 `platforms/u30pro/devices`，所以 Pro 用例现在也在根目录测试里运行 |
+| 测试 | Pro 的 `tests/helpers.py` 改成加载根目录 `tests/helpers.py` 的薄入口；Pro 测试自己推算 `TOP`、`REPO`；混合了平台和共享文件的源码表按“`devices/` 走平台目录，其余走仓库根”读取。被 Pro 测试导入的共享测试模块按自身位置推算仓库根。共享测试原来看 `TOP/devices` 决定是否运行 Pro 用例，改为看 `platforms/ums9632/devices`，所以 Pro 用例现在也在根目录测试里运行 |
 | 文本比对的测试 | `test_bootchain`、`test_desktop_extensions`、`test_mu300_ext` 按源码文本断言，改为同时接受 `TOP/` 和 `REPO/` 写法 |
 
 ### 7.2 C2：删除
@@ -599,7 +599,7 @@ Pro 树从 3124 个文件减到 905 个，没有符号链接。
 
 - 删除前先在临时检出里试删，按测试和预跑的发布检查结果补齐 C1 漏改的路径。只在构建里才会走到的地方，靠在构建锁下单独预跑源码检查和根目录检查发现（`build-release.py run`）。
 - 两套全量测试（根目录 1551 个用例，Pro 295 个）只剩已知的 10 个环境失败；删除前 Pro 测试实际运行的 1588 个用例，删除后全部仍在根目录或 Pro 测试里运行。
-- B10（`44d7888a`）与 B9 相比多了两个空目录（上面 6 个文件删除后留下的），已修正。B11（`316db775`，外层 ZIP SHA-256 `b7618eb60fd479dcde3696e654b7c5bf159e3a1fcfc33ddc1b75a805c2f791c9`）与 B9 的三款根文件系统只差版本标识；MU300 另有每次重新链接的内核。安装包里另外三处差异都有原因：Pro 的 `desktop/installer.py`（从源码树运行时找仓库根的安装器，发布包里不走这条分支）；`docs/HARDWARE-RUNTIME.json`（构建记录里源文件名多了 `platforms/u30pro/` 前缀、构建脚本哈希变了，9 个原生程序的哈希和大小都不变）；版本信息。
+- B10（`44d7888a`）与 B9 相比多了两个空目录（上面 6 个文件删除后留下的），已修正。B11（`316db775`，外层 ZIP SHA-256 `b7618eb60fd479dcde3696e654b7c5bf159e3a1fcfc33ddc1b75a805c2f791c9`）与 B9 的三款根文件系统只差版本标识；MU300 另有每次重新链接的内核。安装包里另外三处差异都有原因：Pro 的 `desktop/installer.py`（从源码树运行时找仓库根的安装器，发布包里不走这条分支）；`docs/HARDWARE-RUNTIME.json`（构建记录里源文件名多了 `platforms/ums9632/` 前缀、构建脚本哈希变了，9 个原生程序的哈希和大小都不变）；版本信息。
 - 因为编辑了 `u30pro-compiler.py` 和 `u30pro-runtime.py`（它们把自身哈希记入构建记录），B10 重编了 busybox、开发库和 Pro 原生程序，结果与 B9 逐字节相同。
 - 根目录检查里目标 Python 下的单元测试原来 8 组同时运行，预跑时 `test_data_events` 一个依赖 5 秒退出时限的用例超时过一次，改为每次最多 4 组。
 
@@ -607,13 +607,13 @@ Pro 树从 3124 个文件减到 905 个，没有符号链接。
 
 | 内容 | 做法 |
 |---|---|
-| 入口 | 仓库根的 `tools/build-release.py` 也接收 `u30pro-6.18`、`f50pro-6.18` 和 UMS9632 的 `bootstrap`、`compile`、`build`，交给 `platforms/u30pro/tools/u30pro-build.py` 的 `dispatch_release`，用同一把工作区锁和同一个任务类，所有日志写到仓库根的 `out/build-logs/`、`out/build-state/`。一次调用只选一个系列；`all` 仍表示 MU300 的配置，UMS9632 的产品要写明。Pro 的 `build-release.py` 删除（它的锁、任务、产物校验与根目录的几乎相同） |
+| 入口 | 仓库根的 `tools/build-release.py` 也接收 `u30pro-6.18`、`f50pro-6.18` 和 UMS9632 的 `bootstrap`、`compile`、`build`，交给 `platforms/ums9632/tools/u30pro-build.py` 的 `dispatch_release`，用同一把工作区锁和同一个任务类，所有日志写到仓库根的 `out/build-logs/`、`out/build-state/`。一次调用只选一个系列；`all` 仍表示 MU300 的配置，UMS9632 的产品要写明。Pro 的 `build-release.py` 删除（它的锁、任务、产物校验与根目录的几乎相同） |
 | 任务编号 | 精确到微秒（原来 Pro 就是这样）：同一进程先后为两款产品建任务时编号不会重复 |
 | 布局 | 只留 `tools/build-layout.json`。MU300 的键仍在顶层（MU300 构建、`lpac-state.py`、安装器工具照旧读取），UMS9632 的设置原样放在 `ums9632` 一节；`build-settings.py` 只读这一节，缺这一节直接报错。本地覆盖文件 `extends` 这个文件，只在自己的 `ums9632` 一节里写要改的键 |
-| fusion | `fusion-source-build.py`、`fusion-build.py`、`fusion-bundle.py` 都调用这一个入口；UMS9632 的内层 ZIP 仍输出到 `platforms/u30pro/release/` |
+| fusion | `fusion-source-build.py`、`fusion-build.py`、`fusion-bundle.py` 都调用这一个入口；UMS9632 的内层 ZIP 仍输出到 `platforms/ums9632/release/` |
 
 在构建锁下手动运行命令时，当前目录是仓库根，例如：
-`python3 tools/build-release.py run --profiles u30pro-6.18 --workspace /srv/fusion/ws --label X -- sh platforms/u30pro/tools/test-u30pro-native.sh`。
+`python3 tools/build-release.py run --profiles u30pro-6.18 --workspace /srv/fusion/ws --label X -- sh platforms/ums9632/tools/test-u30pro-native.sh`。
 
 验证：B12（`357657aa`，外层 ZIP SHA-256 `26ac8a7be71e43513fb0a5543f42a6b89d3fb34d197d1e035958b72d49ca9616`）经由统一入口编译、打包，三款根文件系统与 B11 只差版本标识。第一次 B12 因并行检查的偶发失败停止（见下），第二次停在合并步骤（`fusion-bundle.py` 还在加载已删除的 Pro 入口，已修正后用同一批内层包合并）。两套全量测试只剩已知的环境失败。
 
@@ -621,7 +621,7 @@ Pro 源码检查的默认并行数从 8 降到 4：8 项同时运行时，`u30pr
 
 ### 7.5 C4：测试和 CI
 
-- `tools/run-tests.py` 运行 `tests/` 和 `platforms/u30pro/tests/`，每个目录一个 unittest 进程（平台目录保留了部分与共享测试同名的模块）。`test_run_tests` 保证每个平台的测试目录都在入口里、CI 运行平台测试。
+- `tools/run-tests.py` 运行 `tests/` 和 `platforms/ums9632/tests/`，每个目录一个 unittest 进程（平台目录保留了部分与共享测试同名的模块）。`test_run_tests` 保证每个平台的测试目录都在入口里、CI 运行平台测试。
 - `Tests` 工作流在 Linux 上增加 UMS9632 平台测试；Pro 嵌套的 `.github/`（GitHub 从不执行，且调用已删除的 Pro 入口）删除。
 - `test_u30pro_charge_boot` 改为镜像确实存在才运行（CI 机器有 docker 但没有这个 ARM64 测试镜像）。
 - 在没有任何测试环境变量的普通环境里，平台测试 295 个全部通过（43 个按条件跳过）。
@@ -633,7 +633,7 @@ Pro 源码检查的默认并行数从 8 降到 4：8 项同时运行时，`u30pr
 
 | 文件 | 去向 |
 |---|---|
-| `.gitattributes`、`.gitignore` | 平台的规则加上 `platforms/u30pro/` 前缀并入根目录；合并前后每个平台文件的属性、每个探测路径的忽略结果都不变。根目录另外忽略 `tools/build-layout.local.json`（C3 之后本地布局放在这里） |
+| `.gitattributes`、`.gitignore` | 平台的规则加上 `platforms/ums9632/` 前缀并入根目录；合并前后每个平台文件的属性、每个探测路径的忽略结果都不变。根目录另外忽略 `tools/build-layout.local.json`（C3 之后本地布局放在这里） |
 | luci 插件的 `Makefile`、`README.md` | 平台的 Makefile 副本没有构建读取，删除；README 并入 U30 Pro 电源通知一段 |
 | `test_sim_radio`、`buttons_rpc_http.py`、`boot_settings_target.sh` | 平台版本是超集，根目录采用，删除副本 |
 | Wi‑Fi 无 DFS 补丁 | **合并撤回，按平台保留**。根目录改用平台的拆分方式后，生成的 `hostapd.uc` 与 B12 不同（`device_chanlist_band` 的位置和空行，逻辑相同）；反过来改平台的补丁会让预备根的补丁回执失效 |
@@ -648,7 +648,7 @@ Pro 源码检查的默认并行数从 8 降到 4：8 项同时运行时，`u30pr
 | `test_build_release`、`test_publish_completed` | 平台版本改名 `test_u30pro_build_release`、`test_u30pro_publish_archive`；其中锁和归档用例与共享测试测的是同一个入口，删除 |
 | `dashboard_usb_state_layout.py` | 暂按平台保留。这是手动运行的 Playwright 脚本，平台版本增加 U30 Pro 原生 Type-C 策略、缺少根目录的强制角色用例；本机没有 Playwright，合并后无法运行验证 |
 | `AGENTS.md`、`README.md` | 平台规则并入根 `AGENTS.md` 的 UMS9632 一节，并删去已失效的安装器符号链接说明；README 增加 U30 Pro 屏幕功能、平台目录说明、来源记录和平台文档索引 |
-| `AGENT-BUILD`、`LOCAL-BUILD` | 根目录文档各加 UMS9632 一节，描述统一入口；平台的本地构建细节改名 `platforms/u30pro/docs/UMS9632-BUILD.zh-CN.md`，命令改为在仓库根目录运行；平台的公开构建指南同步更新 |
+| `AGENT-BUILD`、`LOCAL-BUILD` | 根目录文档各加 UMS9632 一节，描述统一入口；平台的本地构建细节改名 `platforms/ums9632/docs/UMS9632-BUILD.zh-CN.md`，命令改为在仓库根目录运行；平台的公开构建指南同步更新 |
 | `BUILD.md`、`FINDINGS.md`、`FUSION-RELEASE`、`U30AIR-CHARGER-BOOT` | 平台副本是根目录的旧子集，或 U30 Air 专属的旧版本，删除 |
 | `PRODUCT-FORM`、`INCOMING-CALL-ALERTS` | 平台版本是超集，根目录逐字节采用；UMS9632 发布包改从根目录取，包内文件不变 |
 | `DATA-ROAMING` | 平台版本是 U30 Pro 的产品文档（nr6/nr7 通道和实机验证），改名 `U30PRO-DATA-ROAMING-20261103.zh-CN.md`，发布包里的文件名不变；根目录文档链接到它 |

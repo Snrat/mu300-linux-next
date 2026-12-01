@@ -17,7 +17,7 @@ from unittest.mock import patch
 import zlib
 
 TOP = Path(__file__).resolve().parents[1]
-PRO = TOP/'platforms/u30pro'
+PRO = TOP/'platforms/ums9632'
 BACKEND = TOP/'installer/backend'
 CODEC_SOURCE = TOP/'installer/runtime/luci-app-unisoc-ota/root/usr/lib/unisoc-ota/boot.py'
 CODEC = runpy.run_path(str(CODEC_SOURCE))

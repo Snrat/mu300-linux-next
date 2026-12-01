@@ -13,7 +13,7 @@ import unittest
 from pathlib import Path
 
 TOP = Path(__file__).resolve().parents[1]
-PRO = TOP / 'platforms/u30pro'
+PRO = TOP / 'platforms/ums9632'
 DAEMON = 'rootfs/overlay/opt/mu300/bin/mu300-modemd'
 MODULES = 'rootfs/overlay/usr/share/ucode/mu300'
 

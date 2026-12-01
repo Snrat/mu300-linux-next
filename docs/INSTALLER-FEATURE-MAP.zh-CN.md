@@ -21,7 +21,7 @@
 - **①′ 浏览器 WebUSB 安装器**：`U/site/web-installer/`、`U/docs/web-installer.md`、设备端 `U/tools/android-web.sh`、`U/tests/web/*.mjs`。
 - **⑥ Fusion 包选择器**：`tools/fusion-install.py`（在解压的 Fusion 包里按设备属性选出对应安装器）和 `I/backend/universal.py:select`（GUI 内同类逻辑）。
 
-`platforms/u30pro/` 是 ②③④⑤ 的副本，只在 2.9 记录有实质差异的地方。
+`platforms/ums9632/` 是 ②③④⑤ 的副本，只在 2.9 记录有实质差异的地方。
 
 ## 2. 功能矩阵
 
@@ -121,7 +121,7 @@
 | 范围外（只做 OpenWrt）：本地构建模式 `--build`（用 docker 构建 Ubuntu rootfs 并生成哈希；构建统一走 `tools/build-release.py`，见 AGENTS.md） | ① ② `install.sh` 1225 起 / 556 |
 | 范围未定（不属于 Ubuntu，但需要先定是否在载荷格式 4 里作为组件）：VPN 模块、Passwall2 额外包 | ① `fetch_vpn_module` 241、`fetch_passwall2` 269，`MU300_ANS_VPN`、`MU300_ANS_PASSWALL2`、`MU300_PASSWALL2_EXTRA`；设备端 `mu300-extra-*.tar.gz` |
 
-### 2.9 Pro 副本（`platforms/u30pro/`）与本测绘有关的实质差异
+### 2.9 Pro 副本（`platforms/ums9632/`）与本测绘有关的实质差异
 
 事实（按 `diff` 的行数，未运行任何东西）：
 
@@ -270,7 +270,7 @@
 
 ### 5.3 疑似死代码或不可达代码（每条列证据；“推断”是我的判断）
 
-1. **`M/mu300-openwrt-tf/customize.sh`（及其 `locale.sh`）在 MU300 的现行构建里不可达。** 事实：`tools/build-openwrt-tf-magisk.sh` 在打包 ZIP 前执行 `printf … abort "Open this Fusion ZIP in OpenWrt Installer; choose TF for a card install." > "$STAGE/customize.sh"`，覆盖了该文件；`D/package.py:assemble` 再把它搬到 `payload/` 并写一个外层 `customize.sh` 去 source 它。所以刷入 Magisk 会直接中止。同一构建也只放 `boot-components.bin`，不放 `boot-linux.img`，而 `tf-install-worker.sh --preflight` 需要后者，只有桌面安装器会生成它。推断：设备端“Magisk 里直接装 TF”在 MU300 上已被有意关闭，TF 路径实际只通过 ③ / ④ 进入，`tf-install-worker.sh` 才是活的部分。Pro 的 Fusion 载荷由 `platforms/u30pro/tools/u30pro-package.py` 生成，同样写入直接中止的 `customize.sh`（第 621 行）。Pro 树里那份 `build-openwrt-tf-magisk.sh` 没有这条覆盖，但 Pro 构建并不调用它，只有测试把它当文本读取（2026-11-29 复核更正）。所以三个 Fusion 载荷都拒绝 Magisk 刷入。
+1. **`M/mu300-openwrt-tf/customize.sh`（及其 `locale.sh`）在 MU300 的现行构建里不可达。** 事实：`tools/build-openwrt-tf-magisk.sh` 在打包 ZIP 前执行 `printf … abort "Open this Fusion ZIP in OpenWrt Installer; choose TF for a card install." > "$STAGE/customize.sh"`，覆盖了该文件；`D/package.py:assemble` 再把它搬到 `payload/` 并写一个外层 `customize.sh` 去 source 它。所以刷入 Magisk 会直接中止。同一构建也只放 `boot-components.bin`，不放 `boot-linux.img`，而 `tf-install-worker.sh --preflight` 需要后者，只有桌面安装器会生成它。推断：设备端“Magisk 里直接装 TF”在 MU300 上已被有意关闭，TF 路径实际只通过 ③ / ④ 进入，`tf-install-worker.sh` 才是活的部分。Pro 的 Fusion 载荷由 `platforms/ums9632/tools/u30pro-package.py` 生成，同样写入直接中止的 `customize.sh`（第 621 行）。Pro 树里那份 `build-openwrt-tf-magisk.sh` 没有这条覆盖，但 Pro 构建并不调用它，只有测试把它当文本读取（2026-11-29 复核更正）。所以三个 Fusion 载荷都拒绝 Magisk 刷入。
 2. **`D/windows_mtp.py` 的 Windows MTP 处理是空操作。** `I/backend/windows_mtp.py:prepare_devices` 返回 `None`，docstring 写明“Confirmed tasks now prepare Android USB functions through usb_config.py”；`D/installer.py` 213–221 仍条件加载它并调用。
 3. **`D/boot_control.py`（源码树版本）与发布版本不同**（见 5.1）：源码树里的 `boot_installed_mu300` 没有 `repair` 参数，发布版（`I/backend/boot_image.py`）有；`D/update_control.py` 只是转发桩。推断：源码树版本只在“直接从源码树运行 `desktop/installer.py`”时才被用到，不是发布内容。
 4. **根目录 `install.sh` / `install.ps1` / `uninstall.sh` / `uninstall.ps1`**：不是死代码，`README.md` 与若干文档仍引用，但已被 `OpenWrt-Installer` 取代（`docs/INSTALLER-UNINSTALL-20261016.zh-CN.md`：旧卸载脚本遇到 GPT `mu300root` 转而提示使用 GUI）。推断：功能上是原版的退化副本，见 5.2。

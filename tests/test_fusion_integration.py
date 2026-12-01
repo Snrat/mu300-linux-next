@@ -24,7 +24,7 @@ class FusionBuild(unittest.TestCase):
             self.assertEqual(BUILD['main'](), 0)
         plan = json.loads(out.getvalue())
         self.assertEqual([(p['profile'], p['source']) for p in plan],
-                         [('mu300-6.18', '.'), ('f50pro-6.18', 'platforms/u30pro')])
+                         [('mu300-6.18', '.'), ('f50pro-6.18', 'platforms/ums9632')])
         with self.assertRaises(ValueError):
             BUILD['resolve'](['unverified model'])
 
@@ -43,7 +43,7 @@ class FusionBuild(unittest.TestCase):
         source = runpy.run_path(str(ROOT / 'tools/fusion-source-build.py'))
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            pro = root / 'platforms/u30pro'
+            pro = root / 'platforms/ums9632'
             for tree in (root, pro):
                 (tree / 'release').mkdir(parents=True)
             (pro / 'release/u30pro-openwrt-old.zip').touch()
@@ -56,7 +56,7 @@ class FusionBuild(unittest.TestCase):
                 if action == 'build':
                     self.assertEqual((tree, script), (root, 'tools/build-release.py'))
                     self.assertEqual(args[args.index('--profiles')+1:args.index('--profiles')+3], ('u30pro-6.18', 'f50pro-6.18'))
-                    # The UMS9632 package still writes its ZIPs to platforms/u30pro/release.
+                    # The UMS9632 package still writes its ZIPs to platforms/ums9632/release.
                     (pro / 'release/u30pro-openwrt-new.zip').touch()
                     (pro / 'release/f50pro-openwrt-new.zip').touch()
                 elif action == 'package':

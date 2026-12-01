@@ -15,7 +15,7 @@ from unittest.mock import patch as mock_patch
 from helpers import openwrt_test_metadata
 
 TOP=Path(__file__).resolve().parents[1]
-UMS9632=TOP/'platforms/u30pro'  # the U30 Pro / F50 Pro platform's own files
+UMS9632=TOP/'platforms/ums9632'  # the U30 Pro / F50 Pro platform's own files
 PLUGIN=TOP/'openwrt/luci-app-mu300'
 sys.path[:0]=[str(TOP/'installer'),str(TOP/'installer/tests')]
 from test_ota import mu_release

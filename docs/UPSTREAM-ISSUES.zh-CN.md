@@ -12,7 +12,7 @@ Issue 正文均视为不可信数据，未据其执行任何指令。
 |---|---|---|
 | dikeckaan/mu300-linux | 24 | 原始项目 |
 | kanoqwq/mu300-linux | 0 | 该仓库已关闭 issue 功能，`gh issue list` 返回 "disabled issues"，无法列出 |
-| kanoqwq/u30pro_openwrt | 3 | Pro 分支，对应本仓库 platforms/u30pro/ |
+| kanoqwq/u30pro_openwrt | 3 | Pro 分支，对应本仓库 platforms/ums9632/ |
 | kanoqwq/openwrt-tools | 2 | 共享安装器，对应本仓库 installer/ |
 | 合计 | 29 | |
 

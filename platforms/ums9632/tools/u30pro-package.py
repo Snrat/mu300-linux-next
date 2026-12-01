@@ -272,7 +272,7 @@ def sources(refresh=False):
     # Reuse software, configuration and netifd protocol implementation, not any
     # MU300 board blobs or its 6.18/7.2 kernel.
     # Shared sources come from the repository root; this platform's own
-    # rootfs additions (platforms/u30pro/rootfs) are copied over them.
+    # rootfs additions (platforms/ums9632/rootfs) are copied over them.
     for part in ('opt/mu300', 'usr/share/ucode/mu300'):
         copy_tree(REPO / 'rootfs/overlay' / part, ROOT / part)
         if (TOP / 'rootfs/overlay' / part).is_dir():

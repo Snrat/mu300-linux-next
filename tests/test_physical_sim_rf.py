@@ -12,7 +12,7 @@ class PhysicalSimRf(unittest.TestCase):
         # fixtures exist only where the Pro device libraries are.
         result = [(v50.V50Cards, "v50", 3, "psim_select", 0)]
         top = Path(__file__).resolve().parents[1]
-        pro = (top.parents[1] if top.parent.name == 'platforms' else top)/'platforms/u30pro'
+        pro = (top.parents[1] if top.parent.name == 'platforms' else top)/'platforms/ums9632'
         if (pro/'devices/u30pro').is_dir():
             if str(pro/'tests') not in sys.path:
                 sys.path.append(str(pro/'tests'))

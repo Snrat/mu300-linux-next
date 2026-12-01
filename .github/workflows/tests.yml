@@ -2,7 +2,7 @@ name: Tests
 
 # tests/: the device scripts under every shell they run with (dash and bash on Ubuntu, busybox ash on OpenWrt), the
 # boot image builder, the installers' translations and rules, and install.ps1's functions under Windows PowerShell
-# 5.1 and PowerShell 7; platforms/u30pro/tests: the UMS9632 (U30 Pro, F50 Pro) platform's own tests.
+# 5.1 and PowerShell 7; platforms/ums9632/tests: the UMS9632 (U30 Pro, F50 Pro) platform's own tests.
 # Run them locally with: python3 tools/run-tests.py
 on:
   push:

@@ -162,18 +162,18 @@ Mac 原生构建使用公共安装器仓库的 macos.yml，手动 dispatch 即�
 
 ## UMS9632 产品（U30 Pro、F50 Pro）
 
-先读 [UMS9632 产品的本地构建](../platforms/u30pro/docs/UMS9632-BUILD.zh-CN.md)、
-[公开构建指南](../platforms/u30pro/docs/BUILD.zh-CN.md) 和
-[U30 Pro 移植记录](../platforms/u30pro/docs/U30PRO-PORT.zh-CN.md)。
+先读 [UMS9632 产品的本地构建](../platforms/ums9632/docs/UMS9632-BUILD.zh-CN.md)、
+[公开构建指南](../platforms/ums9632/docs/BUILD.zh-CN.md) 和
+[U30 Pro 移植记录](../platforms/ums9632/docs/U30PRO-PORT.zh-CN.md)。
 
-- 平台目录 `platforms/u30pro/` 来自 `kanoqwq/u30pro_openwrt`，基底是用户的
+- 平台目录 `platforms/ums9632/` 来自 `kanoqwq/u30pro_openwrt`，基底是用户的
   `minikano-openwrt-feats`，不是 MU300 main；历史保留在本仓库。
 - Pro 与 MU300 锁定 Linux 6.18.54。两条构建各自应用板级补丁，并分别验证 Image 与模块。
 - F50 Pro / MU3356 有独立产品配置 `--profiles f50pro-6.18`。平台 ABI 仍为 u30pro，
   产品标记为 f50pro；不要把它当作旧 F50 的安装布局，不要复制另一套内核或 rootfs。
   两款共享内核对象，产品构建按顺序使用固定 staging。
 - 根布局 `tools/build-layout.json` 的 `ums9632` 一节从
-  `platforms/u30pro/devices/u30pro/build-inputs/` 读取已收录的必要原生输入，其他依赖固定公开下载；
+  `platforms/ums9632/devices/u30pro/build-inputs/` 读取已收录的必要原生输入，其他依赖固定公开下载；
   首次运行 `build` 会自动准备并校验。不要再访问原作者的私有 `build-inputs-20261025` Release。
 - 本机复用原有内核缓存时，显式传 `--config tools/build-layout.local.json`。这个被忽略的本机配置
   只覆盖缓存选择，不是其他用户的构建前提，也不自动搜索其他仓库。
@@ -192,9 +192,9 @@ Mac 原生构建使用公共安装器仓库的 macos.yml，手动 dispatch 即�
 新增翻译必须同时收入 PO/LMO。驱动修改须重新生成匹配的 Image/模块，不能仅改实机。
 `work/` 中的备份、临时日志和手动实验配置不作为正式输入。
 
-热修入口：CP 加载和原生驱动在 `platforms/u30pro/devices/u30pro/native/`，本机硬件服务和屏幕
-适配在 `platforms/u30pro/devices/u30pro/overlay/`，AT、短信、IPv6 与看板修改在仓库根的共享源码。
-`platforms/u30pro/tools/u30pro-runtime.py` 编译辅助程序；
-`platforms/u30pro/tools/u30pro-package.py sources/finish` 复制上述文件、模块、翻译并启用服务。
-发布前执行 `platforms/u30pro/tools/test-u30pro-root.py`，它会比对关键热修源文件和构建根内容，
+热修入口：CP 加载和原生驱动在 `platforms/ums9632/devices/u30pro/native/`，本机硬件服务和屏幕
+适配在 `platforms/ums9632/devices/u30pro/overlay/`，AT、短信、IPv6 与看板修改在仓库根的共享源码。
+`platforms/ums9632/tools/u30pro-runtime.py` 编译辅助程序；
+`platforms/ums9632/tools/u30pro-package.py sources/finish` 复制上述文件、模块、翻译并启用服务。
+发布前执行 `platforms/ums9632/tools/test-u30pro-root.py`，它会比对关键热修源文件和构建根内容，
 不能仅凭旧 root-ready 状态认定已收录。

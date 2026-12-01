@@ -34,6 +34,6 @@ SC2355 scan/report 及 AP/STA 生命周期路径。已有信号分析页面禁�
 可见的充电圆环现在也请求 16 ms，仍尊重用户高刷开关；休眠、非充电和被
 弹窗／其他页面遮挡时不会为圆环维持快速刷新。无新增后台轮询。
 
-`platforms/u30pro/tests/u30pro_charging_animation.py` 编译真实界面并检查帧调度及像素变化，
+`platforms/ums9632/tests/u30pro_charging_animation.py` 编译真实界面并检查帧调度及像素变化，
 高刷和充电交互原回归通过。ARM64 屏幕程序已通过正式入口编译，未热部署，
 本轮未打完整固件包或做实屏验收。

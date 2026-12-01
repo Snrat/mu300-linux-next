@@ -82,10 +82,10 @@ su -c '/data/adb/mu300/mu300-linux bootchain [sync]' # 启动链检查或同步�
 
 | 原路径 | 现状 |
 |---|---|
-| `android/magisk/mu300-openwrt-tf/`（`customize.sh`、`locale.sh`、`module.prop`） | 删除。ZIP 里的 `module.prop` 和只会中止的 `customize.sh` 由打包脚本内联写出（`tools/build-openwrt-tf-magisk.sh`、`platforms/u30pro/tools/u30pro-package.py`）；`locale.sh` 只被已删除的 `customize.sh` 使用，不再打包 |
+| `android/magisk/mu300-openwrt-tf/`（`customize.sh`、`locale.sh`、`module.prop`） | 删除。ZIP 里的 `module.prop` 和只会中止的 `customize.sh` 由打包脚本内联写出（`tools/build-openwrt-tf-magisk.sh`、`platforms/ums9632/tools/u30pro-package.py`）；`locale.sh` 只被已删除的 `customize.sh` 使用，不再打包 |
 | `android/magisk/mu300-linux-switch/`（`action.sh`、`customize.sh`、`module.prop`、`system/bin/mu300-linux`、`bootchain.sh`） | 删除。`bootchain.sh` 原本是 `tools/android-bootchain.sh` 的逐字节副本，现在直接取后者 |
 | `android/magisk/mu300-linux-switch/switch.sh` | 移到 `tools/android-linux-switch.sh` |
 | `android/magisk/webui-plugins/mu300-system-switch.js` | 移到 `android/ufi-tools/mu300-system-switch.js` |
 | `android/magisk/build.sh`、`android/magisk/README.md`、`tools/install-magisk-module.sh` | 删除 |
 
-两个树（根和 `platforms/u30pro/`）同样处理。`platforms/u30pro/tools/build-openwrt-tf-magisk.sh` 和 `make-release.sh` 是 Pro 构建不运行的旧脚本，为了平台树合并暂时保留，其中仍引用已删除的路径，不要运行。
+两个树（根和 `platforms/ums9632/`）同样处理。`platforms/ums9632/tools/build-openwrt-tf-magisk.sh` 和 `make-release.sh` 是 Pro 构建不运行的旧脚本，为了平台树合并暂时保留，其中仍引用已删除的路径，不要运行。

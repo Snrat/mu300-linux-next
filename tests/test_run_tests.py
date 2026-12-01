@@ -15,7 +15,7 @@ class Suites(unittest.TestCase):
     def test_ci_runs_the_platform_suite(self):
         workflow = (TOP / '.github/workflows/tests.yml').read_text(encoding='utf-8')
         self.assertIn('python3 tools/run-tests.py --only ums9632', workflow)
-        self.assertFalse((TOP / 'platforms/u30pro/.github').exists(), 'GitHub never runs a nested workflow')
+        self.assertFalse((TOP / 'platforms/ums9632/.github').exists(), 'GitHub never runs a nested workflow')
 
 
 if __name__ == '__main__':

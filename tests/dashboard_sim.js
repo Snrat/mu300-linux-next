@@ -16,7 +16,7 @@ for(const [routes,names] of [[[0,4],['Built-in SIM 1','External SIM 1']],[[3,4],
 assert.equal(common.slotName(1,{physical:{model:'u30pro',ready:true,logical_cards:[3,4]}}),'SIM 2');
 assert.equal(common.slotName(0,{physical:{model:'u30pro',ready:false,logical_cards:[3,2]}}),'External SIM 1');
 assert.equal(common.slotName(1,{physical:{model:'v50',ready:true,logical_cards:[3,2]}}),'Built-in SIM 3');
-for(const [board,cards] of Object.entries(JSON.parse(fs.readFileSync(path.resolve(__dirname,'../platforms/u30pro/devices/u30pro/board-topology.json'),'utf8')).board_cards)) {
+for(const [board,cards] of Object.entries(JSON.parse(fs.readFileSync(path.resolve(__dirname,'../platforms/ums9632/devices/u30pro/board-topology.json'),'utf8')).board_cards)) {
     for(const chip of [0,1])for(const psim of [0,1]) {
         const routes=[psim?3:0,chip?2:1].map(id=>cards.includes(id)?id:null);
         const info={slots:2,physical:{model:'u30pro',supported:true,board_id:Number(board),cards,logical_cards:routes}};

@@ -10,7 +10,7 @@ LIB = TOP/'rootfs/overlay/opt/mu300/lib/v50-card.sh'
 CONTROL = BIN/'mu300-v50-sim'
 # U30 Pro/F50 Pro engine (UMS9632 platform directory); V50 keeps its own owner above.
 REPO = TOP.parents[1] if TOP.parent.name == 'platforms' else TOP
-ENGINE = REPO/'platforms/u30pro/rootfs/overlay/opt/mu300/bin/mu300-physical-sim'
+ENGINE = REPO/'platforms/ums9632/rootfs/overlay/opt/mu300/bin/mu300-physical-sim'
 
 
 class CardsFixture(ShellTest):

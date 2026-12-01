@@ -1,7 +1,7 @@
 """A platform directory holds only what differs by platform.
 
 Shared sources live once at the repository root and the platform's build reads
-them there. A file under platforms/u30pro with the same path as a root file is
+them there. A file under platforms/ums9632 with the same path as a root file is
 allowed only when it is registered below with its reason, so a copy can neither
 come back unnoticed nor stay after its reason is gone. The reasons are recorded in
 docs/REFACTOR-RECONCILE.zh-CN.md.
@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 
 TOP = Path(__file__).resolve().parents[1]
-PLATFORM = TOP / 'platforms/u30pro'
+PLATFORM = TOP / 'platforms/ums9632'
 
 # The hostapd build unit stays whole per platform: wifi-sae-state.py hashes its
 # sibling files, including the platform's own SAE patch (merged after a hardware test).
@@ -52,10 +52,10 @@ class PlatformTree(unittest.TestCase):
 
     def test_root_rules_cover_the_platform_paths(self):
         attributes = (TOP / '.gitattributes').read_text(encoding='utf-8')
-        self.assertIn('\nplatforms/u30pro/devices/u30pro/overlay/** text eol=lf\n', attributes)
+        self.assertIn('\nplatforms/ums9632/devices/u30pro/overlay/** text eol=lf\n', attributes)
         ignore = (TOP / '.gitignore').read_text(encoding='utf-8')
         self.assertIn('\n/tools/build-layout.local.json\n', ignore)
-        self.assertIn('\n!/platforms/u30pro/devices/u30pro/native/kernel/ums9632/overlay/drivers/firmware/\n', ignore)
+        self.assertIn('\n!/platforms/ums9632/devices/u30pro/native/kernel/ums9632/overlay/drivers/firmware/\n', ignore)
 
 
 if __name__ == '__main__':

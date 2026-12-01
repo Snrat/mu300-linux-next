@@ -10,7 +10,7 @@ import unittest
 
 from helpers import BIN, TOP, ShellTest
 
-UMS9632 = TOP / 'platforms/u30pro'  # the U30 Pro / F50 Pro platform's own files
+UMS9632 = TOP / 'platforms/ums9632'  # the U30 Pro / F50 Pro platform's own files
 
 
 class Update(ShellTest):

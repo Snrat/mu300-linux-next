@@ -1,6 +1,6 @@
 # F 类 9 个文件的合并决定（只读调查，未改任何源文件）
 
-范围：`docs/REFACTOR-RECONCILE.zh-CN.md` 中分类为 F 的 9 个路径。三方视图为祖先 `29061dc8:P`、`HEAD:P`（根）、`HEAD:platforms/u30pro/P`（Pro）。Pro 合并前历史取 `d0c03066` 沿线的原路径。
+范围：`docs/REFACTOR-RECONCILE.zh-CN.md` 中分类为 F 的 9 个路径。三方视图为祖先 `29061dc8:P`、`HEAD:P`（根）、`HEAD:platforms/ums9632/P`（Pro）。Pro 合并前历史取 `d0c03066` 沿线的原路径。
 
 约定：
 - 「确认」指由 git 内容、代码或仓库文档直接证实；「未确认」指没有证据，只能当假设。
@@ -27,7 +27,7 @@
 
 ## 1. `boot/init`
 
-三方：祖先存在；`HEAD:platforms/u30pro/boot/init` 与祖先逐字节相同（`git diff 29061dc8:boot/init HEAD:platforms/u30pro/boot/init` 为空）。根相对祖先 +46/−10。
+三方：祖先存在；`HEAD:platforms/ums9632/boot/init` 与祖先逐字节相同（`git diff 29061dc8:boot/init HEAD:platforms/ums9632/boot/init` 为空）。根相对祖先 +46/−10。
 
 根独有（均来自 `0ae3a7ef fix(usb): honor F50 host boot and preserve device handover`，用 `git log -S` 确认）：
 - 约 286–291 行 `BEGIN/END MU300 UNBOUND GADGET`：`MU300_USB_EARLY_HOST=1` 时 `setup_usb_gadget` 在建好 configfs 描述后直接返回，不绑定 UDC。仅 f50/v50。
@@ -40,7 +40,7 @@ Pro 独有：无。
 冲突：无（Pro 未改此文件）。
 
 使用情况（确认）：
-- Pro 打包 `platforms/u30pro/desktop/package.py:72`：存在 `devices/u30pro/profile.json` 时取 `devices/u30pro/init`，否则才取 `boot/init`；`tools/u30pro-package.py:518` 同样取 `devices/u30pro/init`；F50 Pro 用 `devices/f50pro/ram-init`（`tools/f50pro-ram-trial.py:58`）。`devices/u30pro/init` 只有 90 行，且 `read_usb_boot_policy() { :; }` 是空桩，不含早期 USB 角色。
+- Pro 打包 `platforms/ums9632/desktop/package.py:72`：存在 `devices/u30pro/profile.json` 时取 `devices/u30pro/init`，否则才取 `boot/init`；`tools/u30pro-package.py:518` 同样取 `devices/u30pro/init`；F50 Pro 用 `devices/f50pro/ram-init`（`tools/f50pro-ram-trial.py:58`）。`devices/u30pro/init` 只有 90 行，且 `read_usb_boot_policy() { :; }` 是空桩，不含早期 USB 角色。
 - Pro 树里仍引用 `boot/init` 的只有 MU300 老路径：`install.sh:560`、`tools/build-openwrt-tf-magisk.sh:192`、`boot/build-boot-image.py` 的 `--init` 默认值，以及文档。这些是继承来的 MU300 安装流程，不是 U30 Pro 的出货路径（AGENTS 写明不得把 MU300 硬件镜像当 U30 Pro 发布）。
 - 因此 Pro 的有效启动镜像不使用这个共享文件。
 
@@ -104,7 +104,7 @@ Pro 独有：约 58–64 行：`[ "$(mu300-device)" = u30pro ]` 时 `boot` 直�
 根独有 / 共有：根的修改（`signal-queue` 导入与队列、`unassigned` SMS 池、NR0 唯一 URC 入口、`R.busy` 防误报、`C5GREG`、`round_end` 恢复队列、状态里加 `ready`）全部在 Pro 中同样存在（`a22f833d`、`1ba12fd4`、`e6d4d589` 沿线，`rootfs/overlay/usr/share/ucode/mu300/signal-queue.uc` 两边逐字节相同，确认）。根真正独有的只有一行 `single_collector`：根为 `slot=='1' || exists(RUN+'/mu300-radio-freeze')`，Pro 再加 `platform != u30pro` 前缀（约 698–699 行 vs Pro 约 749–752）。
 
 Pro 独有（`09d920f3`、`bc86739b`、`548eef39`、`8f1b7ced`、`9a58a0b8`、`5c5339b8` 沿线）：
-- 约 2–3 行导入 `mu300.native-channel`、`mu300.high-rail`（Pro 独有文件，在 `platforms/u30pro/rootfs/overlay/usr/share/ucode/mu300/`）；约 194–220 行 `high_rail` 跟踪 `+SPHIGHRAILINFO`，只在 NR0 上摄入，`supported` 由 `platform==u30pro` 决定；约 644/662/690/694/701 行在 nr0 状态变化时复位；约 1161 行新增 ubus 方法 `high_rail`。
+- 约 2–3 行导入 `mu300.native-channel`、`mu300.high-rail`（Pro 独有文件，在 `platforms/ums9632/rootfs/overlay/usr/share/ucode/mu300/`）；约 194–220 行 `high_rail` 跟踪 `+SPHIGHRAILINFO`，只在 NR0 上摄入，`supported` 由 `platform==u30pro` 决定；约 644/662/690/694/701 行在 nr0 状态变化时复位；约 1161 行新增 ubus 方法 `high_rail`。
 - 约 462 行 `send_cmd`：u30pro 时经 `native_channel.wire` 加 bank 前缀并拒绝错 bank 请求（保留 SPACTCARD 前缀）。
 - 约 485–500 行 `u30pro_tsx`：crystal=7 板在 `SFUN=4` 前插入 `AT+SPTSXTMP`，走已有队列，不开第二个 tty 属主。
 - 约 513–540 行 `cmd_line`：u30pro 的 NR0 命令通道上，对 `+SPHIGHRAILINFO`、`+CGEV`、来电类 URC 只发 hint（`urc_event`），注册 URC 进缓存。约 613–620 行 `chan_open` 的 `inline_urc`：u30pro 的 nr0/nr3 即命令通道又是 URC 通道。
@@ -116,7 +116,7 @@ Pro 独有（`09d920f3`、`bc86739b`、`548eef39`、`8f1b7ced`、`9a58a0b8`、`5
 2. `single_collector` 一行；
 3. `start_round` 的 `if (native && slot == '0')`（Pro 加 u30pro 排除，根保持原样）。
 
-AGENTS 约束核对（确认）：Pro 版本 `urc_event` 仍然只接受 `stty_nr0`（及内部 SMS hint），符合「NR0 是唯一 URC 入口」；`u30pro` 的 nr3 内联 URC 只用于注册缓存按 bank 区分，不是 SIM 号选通道。这与 `platforms/u30pro/AGENTS.md` 的「nr2/nr0 + nr5/nr3」布局一致。是否有 UMS9632 实机日志验证 nr3 内联 URC，仓库里有文档但我没有逐条核对（未确认）。
+AGENTS 约束核对（确认）：Pro 版本 `urc_event` 仍然只接受 `stty_nr0`（及内部 SMS hint），符合「NR0 是唯一 URC 入口」；`u30pro` 的 nr3 内联 URC 只用于注册缓存按 bank 区分，不是 SIM 号选通道。这与 `platforms/ums9632/AGENTS.md` 的「nr2/nr0 + nr5/nr3」布局一致。是否有 UMS9632 实机日志验证 nr3 内联 URC，仓库里有文档但我没有逐条核对（未确认）。
 
 推荐：以 Pro 文件为基础。理由：根的所有内容已被 Pro 包含，且 Pro 的所有增量要么按 `platform==u30pro` 门住，要么是通用修复。具体：
 - 把 `native-channel.uc`、`high-rail.uc` 移入共享 `rootfs/overlay/usr/share/ucode/mu300/`（与 `signal-queue.uc` 同处）。
@@ -158,7 +158,7 @@ Pro 独有（均由 `DEVICE` 判断）：
 
 Pro 独有：无。冲突：无。
 
-UMS9632 证据核查（grep 全部 `platforms/u30pro`）：
+UMS9632 证据核查（grep 全部 `platforms/ums9632`）：
 - 确认：Pro 内核覆盖 `…/modem/sipc/spool.c` 注释里列出 `/dev/slog_nr`、`/dev/slog_phy`、`/dev/slog_lte`，说明 UMS9632 的 SIPC spool 驱动有这些设备名；`android-vendor/ueventd-perms.sh:67` 对 `/dev/slog_phy` 设权限；`modem-native-re/src/logchan.c:189` 同时读取 `slog_nr` 与 `slog_phy` 的通道参数并把二者以 `log_chan=sblock,…` 传给 CP。
 - 未确认：没有任何 Pro 文档或日志记录 `/proc/devices` 里 UMS9632 是否有 `spool-7-5`（目标编号 dst/channel 是否同为 7/5 也没有证据），也没有 UMS9632 上缺失排空导致静默的记录。`docs/FUSION-PR-REVIEW.zh-CN.md:207` 同样写明「是否需要同样的 shell 排空没有证据」。
 - 另一未确认：UMS9632 的 CP 把 `slog_phy` 用 `sblock` 方式交给 `modem_control`（`log_chan=sblock`），此时另有读者是否会与 shell 排空冲突未知。
@@ -186,7 +186,7 @@ Pro 独有（`e35cd6b0 fix: complete U30 Pro charge isolation and charger-only b
 - 约 65–75 行 `charge_connected(online, sink)`：power-good 为 0 且给了 sink 路径时，以 Type-C sink 信号复核，避免 PD 硬复位时 power-good 丢失被当成拔出；
 - `charge_event` 接受 `SUBSYSTEM=extcon`；
 - `charge_wait` 在 `online_path` 后加 `sink_path`；`getopt` 加 `-p SUPPLY_ONLINE`、`-a TYPEC_SINK`，供电路径不再写死 `bq256xx-charger`。
-- 使用方：`platforms/u30pro/devices/u30pro/overlay/usr/libexec/u30pro-charge-mode:107` 调 `/usr/sbin/mu300-keys`；根的 `mu300-charge-mode:28` 调 `mu300-keys -c -l 1500`。（Pro 的 `mu300-charge-mode` 与根逐字节相同，且仅对 u30air 生效。）
+- 使用方：`platforms/ums9632/devices/u30pro/overlay/usr/libexec/u30pro-charge-mode:107` 调 `/usr/sbin/mu300-keys`；根的 `mu300-charge-mode:28` 调 `mu300-keys -c -l 1500`。（Pro 的 `mu300-charge-mode` 与根逐字节相同，且仅对 u30air 生效。）
 
 冲突：
 1. `charge_wait` 签名：根在末尾加 `refresh`，Pro 在 `online_path` 后加 `sink_path`；
@@ -197,7 +197,7 @@ Pro 独有（`e35cd6b0 fix: complete U30 Pro charge isolation and charger-only b
 - Pro 的 `-p/-a` 保持；新增显式选项（例如 `-L`）开启 LED 刷新，只由 `mu300-charge-mode`（u30air 专用脚本）传入：`mu300-keys -c -L -l 1500`。这样 Pro 的 `u30pro-charge-mode` 不传 `-L`，不会在 UMS9632 上突然调用 `/opt/mu300/bin/mu300-led`（该脚本在 Pro 的 `-c` 路径下是否有对应的灯语义未确认）。
 - `SUBSYSTEM=extcon` 仅在给了 `-a` 时接受（把 `charge_event` 加一个布尔参数或在 `charge_wait` 内过滤），使 U30 Air 的事件集合与现在完全相同。
 
-风险：中，因为涉及充电关机判定（误判会导致充电中关机或拔电后不关机）。Pro 的有效行为在传入 `-a` 时不变。测试：见 8；`platforms/u30pro/tests/test_charge_boot.py` 也需跟着检查。验证：U30 Air 实机充电开机 + 插拔 + Full 事件 LED；M3 若有同类充电路径则同验；UMS9632 只能离线编译测试，PD 硬复位是 Pro 实机现象，未验证。
+风险：中，因为涉及充电关机判定（误判会导致充电中关机或拔电后不关机）。Pro 的有效行为在传入 `-a` 时不变。测试：见 8；`platforms/ums9632/tests/test_charge_boot.py` 也需跟着检查。验证：U30 Air 实机充电开机 + 插拔 + Full 事件 LED；M3 若有同类充电路径则同验；UMS9632 只能离线编译测试，PD 硬复位是 Pro 实机现象，未验证。
 
 ## 8. `tests/test_charge_keys.py`
 

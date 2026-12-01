@@ -2,7 +2,7 @@
 
 `rootfs/overlay/opt/mu300/lib/model-name.sh` is the one source of the name: the first-boot hostname
 (uci-defaults/90-mu300), the Ubuntu hotspot (hotspot-start) and the OpenWrt hotspot (openwrt-wifi-config) use it.
-The same file runs in the root (UMS9620) tree and in platforms/u30pro (UMS9632); each tree holds its own copy.
+The same file runs in the root (UMS9620) tree and in platforms/ums9632 (UMS9632); each tree holds its own copy.
 Unknown models never become another model's name. The tests use stub commands and a fake root, never the device.
 """
 import re

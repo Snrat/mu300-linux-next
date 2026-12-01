@@ -5,10 +5,10 @@
 | 源码位置 | 用途 |
 |---|---|
 | 仓库根目录 | kanoqwq MU300 平台，U30 Air／M3、F50、V50 |
-| `platforms/u30pro/` | kanoqwq Pro 平台，U30 Pro／F50 Pro |
+| `platforms/ums9632/` | kanoqwq Pro 平台，U30 Pro／F50 Pro |
 | `upstream/dikeckaan/`（已移出主树） | dikeckaan 的完整源码与待合并 PR 的集成结果，保留原构建入口，供单独对照；保存在标签 `reference/dikeckaan-snapshot` |
 
-根目录与 Pro 目录共用仓库内的 `installer/`，它的历史由 openwrt-tools 合并而来。Pro 侧通过 `platforms/u30pro/installer` 这个符号链接访问它，平台树合并后去掉。各平台继续核验自己的镜像、驱动、启动容器和安装器。两边默认尝试 OpenWrt 5 次，保留现有显式设置。本版安装和重装使用格式 3 通用载荷。详见 [交付与验收](FUSION-DELIVERY.zh-CN.md)。
+根目录与 Pro 目录共用仓库内的 `installer/`，它的历史由 openwrt-tools 合并而来。Pro 侧通过 `platforms/ums9632/installer` 这个符号链接访问它，平台树合并后去掉。各平台继续核验自己的镜像、驱动、启动容器和安装器。两边默认尝试 OpenWrt 5 次，保留现有显式设置。本版安装和重装使用格式 3 通用载荷。详见 [交付与验收](FUSION-DELIVERY.zh-CN.md)。
 
 ## 统一构建入口
 
@@ -30,7 +30,7 @@ sudo python3 tools/fusion-build.py build --workspace /path/to/openwrt-build --jo
 | Linux 内核 | kernel.org 的 6.18.54 源码，加 UMS9620 设备树、板级补丁及 SC2355 驱动 | kernel.org 的 6.18.54 源码，加 UMS9632 补丁和 AIC8800 SDIO 驱动。硬件适配有 `33333s/U30pro-openwrt` 的逐文件来源记录 |
 | 芯片固件与启动输入 | 安装时从目标设备的当前 Android 槽读取原厂启动容器、基带和无线运行文件 | 安装时从目标设备核验 AIC 固件、基带 XML 和启动容器，并生成机型对应的 Linux 启动镜像 |
 
-对应入口见 [MU300 根文件系统](../openwrt/build-rootfs.sh)、[MU300 内核](../upstream/build.sh)、[MU300 原厂文件提取脚本](../tools/mu300-vendor-from-device.sh)、[Pro 构建输入](../platforms/u30pro/docs/BUILD.zh-CN.md)和 [Pro 硬件来源](../platforms/u30pro/docs/U30PRO-PORT.zh-CN.md)。
+对应入口见 [MU300 根文件系统](../openwrt/build-rootfs.sh)、[MU300 内核](../upstream/build.sh)、[MU300 原厂文件提取脚本](../tools/mu300-vendor-from-device.sh)、[Pro 构建输入](../platforms/ums9632/docs/BUILD.zh-CN.md)和 [Pro 硬件来源](../platforms/ums9632/docs/U30PRO-PORT.zh-CN.md)。
 
 ## 通用安装 ZIP
 

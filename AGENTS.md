@@ -46,14 +46,14 @@
 
 # UMS9632 platform (U30 Pro, F50 Pro)
 
-- `platforms/u30pro/` holds only what differs for the UMS9632 platform: the
+- `platforms/ums9632/` holds only what differs for the UMS9632 platform: the
   device profiles and native sources under `devices/`, its build tools, tests and
   product documents. Shared sources live once at the repository root and the
   platform build reads them there. A file that must differ per platform is
   registered with its reason in `tests/test_platform_tree.py`.
-- Read `platforms/u30pro/docs/U30PRO-PORT.zh-CN.md`, and for F50 Pro / MU3356
-  `platforms/u30pro/docs/F50PRO-PORTING.zh-CN.md` and
-  `platforms/u30pro/devices/f50pro/profile.json`. U30 Pro and F50 Pro share the
+- Read `platforms/ums9632/docs/U30PRO-PORT.zh-CN.md`, and for F50 Pro / MU3356
+  `platforms/ums9632/docs/F50PRO-PORTING.zh-CN.md` and
+  `platforms/ums9632/devices/f50pro/profile.json`. U30 Pro and F50 Pro share the
   UMS9632 platform transport/kernel and native boot-container adapter, not their
   SIM topology, battery, screen or product identity. `/etc/mu300/platform=u30pro`
   names that existing native platform ABI; `/etc/mu300/model` selects the
@@ -66,7 +66,7 @@
 - U30 Pro uses UMS9632, AIC8800 SDIO and its own native panel. Never assemble
   MU300 hardware images as a U30 Pro release or run the inherited MU300 platform
   services blindly.
-- Native source provenance is in `platforms/u30pro/devices/u30pro/reference.json`;
+- Native source provenance is in `platforms/ums9632/devices/u30pro/reference.json`;
   local adaptations must carry their original and current hashes and rationale.
 - Existing U30Pro, MU300 and E5 repositories and the user's clean reference
   checkout are read-only for this task. Do not change or push them.
@@ -118,7 +118,7 @@
 # Local builds and release packaging
 
 - Read `docs/LOCAL-BUILD.zh-CN.md` and `docs/AGENT-BUILD.zh-CN.md` (for the UMS9632 products also
-  `platforms/u30pro/docs/UMS9632-BUILD.zh-CN.md`) before a local build or release. Public defaults must
+  `platforms/ums9632/docs/UMS9632-BUILD.zh-CN.md`) before a local build or release. Public defaults must
   build without adjacent repos or private captures; local cache overrides must be explicitly selected,
   never auto-discovered. Use the
   version-controlled `tools/build-release.py` entry point for task logging,

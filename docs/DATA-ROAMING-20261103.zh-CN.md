@@ -21,7 +21,7 @@
 展示，失败时清理旧信号数值。网络制式位置不显示原始 AT 错误。
 
 U30 Pro 的 nr6/nr7 看板通道属于 UMS9632 平台，见
-[U30 Pro 数据漫游与看板 AT 通道](../platforms/u30pro/docs/U30PRO-DATA-ROAMING-20261103.zh-CN.md)；
+[U30 Pro 数据漫游与看板 AT 通道](../platforms/ums9632/docs/U30PRO-DATA-ROAMING-20261103.zh-CN.md)；
 MU300/F50/V50/U30 Air 保留各自既有物理所有权。
 
 新增 RPC、ACL、uci 默认、helper、模块已接入公共 rootfs 与 LuCI

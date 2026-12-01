@@ -11,7 +11,7 @@ import sys
 
 
 ROOT = Path(__file__).resolve().parents[1]
-PRO = ROOT/'platforms/u30pro'
+PRO = ROOT/'platforms/ums9632'
 RELEASE = ROOT/'tools/build-release.py'
 PYTHON = sys.executable
 MU300 = 'mu300-6.18'
@@ -74,7 +74,7 @@ def outputs(before, location, profile):
 
 
 def native_env(work, windows):
-    # Same key as platforms/u30pro/tools/build-settings.py: one native build serves both platforms.
+    # Same key as platforms/ums9632/tools/build-settings.py: one native build serves both platforms.
     revision = subprocess.check_output(['git','-C',str(ROOT),'rev-parse','HEAD:installer'], text=True).strip()
     folder = work/'artifacts/openwrt-tools'/revision[:7]
     env = os.environ.copy()
