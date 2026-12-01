@@ -682,6 +682,8 @@ menu_services() {
 
 # Software update from a published release (mu300-update does the work and keeps the previous version)
 menu_update() {
+    # MU300 Fusion images update with fusion-update: signed full releases, the Linux boot included
+    if [ -x /opt/mu300/bin/fusion-update ]; then menu_fusion_update; return; fi
     while :; do
         title "Software update"
         /opt/mu300/bin/mu300-update check 2>&1 | sed 's/^/  /'
@@ -696,6 +698,25 @@ menu_update() {
             1) title "Software update"; /opt/mu300/bin/mu300-update apply 2>&1 | sed 's/^/  /'; pause ;;
             2) title "Rollback"; /opt/mu300/bin/mu300-update rollback 2>&1 | sed 's/^/  /'; pause ;;
             3) title "Clean up"; /opt/mu300/bin/mu300-update clean 2>&1 | sed 's/^/  /'; pause ;;
+            *) return ;;
+        esac
+    done
+}
+
+menu_fusion_update() {
+    while :; do
+        title "Software update"
+        /opt/mu300/bin/fusion-update check 2>&1 | sed 's/^/  /'
+        printf '\n  %s1%s  Download and install the newer release (settings, users and vendor files are kept)\n' "$C" "$N"
+        printf '  %s2%s  Roll back to the previous version\n' "$C" "$N"
+        printf '  %s3%s  Delete the kept previous version and downloads (frees space)\n' "$C" "$N"
+        printf '\n  %s0%s  Back\n\n  > ' "$C" "$N"
+        read -r c || return
+        case $c in
+            1) title "Software update"
+               { /opt/mu300/bin/fusion-update download && /opt/mu300/bin/fusion-update apply; } 2>&1 | sed 's/^/  /'; pause ;;
+            2) title "Rollback"; /opt/mu300/bin/fusion-update rollback 2>&1 | sed 's/^/  /'; pause ;;
+            3) title "Clean up"; /opt/mu300/bin/fusion-update clean 2>&1 | sed 's/^/  /'; pause ;;
             *) return ;;
         esac
     done

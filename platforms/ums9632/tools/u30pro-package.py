@@ -485,6 +485,7 @@ def finish():
     if 'unzip' not in applets:raise ValueError('mu300-ext needs the unzip applet of /opt/mu300/bin/busybox')
     busybox_aliases(ROOT, applets)
     runpy.run_path(str(REPO/'tools/stage-ntp.py'))['stage'](ROOT)
+    runpy.run_path(str(REPO/'tools/stage-fusion-update.py'))['stage'](ROOT, REPO/'installer/backend')
     runpy.run_path(str(REPO/'tools/stage-bluetooth.py'))['stage'](ROOT, 'u30pro-aic-uart',decoder_artifacts=LAYOUT['bluetooth_decoder'])
     etc = ROOT / 'etc/mu300'; etc.mkdir(exist_ok=True)
     if (etc/'model').read_text().strip()!=MODEL['id']:

@@ -69,6 +69,22 @@ def lz4_legacy(data):
     return bytes(out)
 
 
+def lz4_literal(data):
+    """LZ4 legacy frame whose blocks hold only literals: what lz4_legacy's readers accept, kernel included, but
+    uncompressed. For the device updater, which has neither the lz4 command nor the module; it chooses this
+    explicitly (lz4_legacy never falls back to it). An 8 MiB block stays below LZ4's compress bound."""
+    out = bytearray(bytes.fromhex('02214c18'))
+    for i in range(0, len(data), 8 << 20):
+        chunk = data[i:i + (8 << 20)]
+        block = bytearray([min(len(chunk), 15) << 4])
+        if len(chunk) >= 15:
+            rest = len(chunk) - 15
+            block += b'\xff' * (rest // 255) + bytes([rest % 255])
+        block += chunk
+        out += struct.pack('<I', len(block)) + block
+    return bytes(out)
+
+
 def cpio_archive(dirs, files):
     dirs = set(dirs)
     for name in list(files) + list(dirs):

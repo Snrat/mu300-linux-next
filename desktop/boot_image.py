@@ -1,4 +1,10 @@
-"""Append a desktop segment to a MU300 boot without changing its kernel or Magisk input."""
+"""Append a desktop segment to a MU300 boot without changing its kernel or Magisk input.
+
+build() is the installer's whole step. The device updater (fusion-update) uses the parts:
+desktop_files() for the segment's files from a release's desktop/files/boot, the boot-control
+records it carries over from the installed boot instead of control_files(), and
+append_segment() with the builder's lz4_literal (the device has no LZ4 compressor).
+"""
 import hashlib
 import importlib.util
 from pathlib import Path
@@ -7,6 +13,7 @@ import struct
 import zlib
 
 PERSIST=48<<20
+MODES=('sd','part','data-image','prepare','install-part','legacy')
 
 
 def boot_control(live, android_slot):
@@ -47,12 +54,20 @@ fi
     return (original[:start]+addon+original[end:]).encode()
 
 
-def build(base, assets, mode, live, android_slot, prepare=None, identity=None):
-    if mode not in ('sd','part','data-image','prepare','install-part','legacy'): raise ValueError('unsupported desktop target')
-    if base[:8]!=b'ANDROID!' or len(base)!=(64<<20) or base[-64:-60]!=b'AVBf' or struct.unpack_from('<I',base,40)[0]!=4: raise ValueError('64 MiB boot v4 with AVB footer required')
-    assets=Path(assets)
-    spec=importlib.util.spec_from_file_location('mu300_boot_builder',assets/'build-boot-image.py')
+def builder_module(assets):
+    spec=importlib.util.spec_from_file_location('mu300_boot_builder',Path(assets)/'build-boot-image.py')
     builder=importlib.util.module_from_spec(spec);spec.loader.exec_module(builder)
+    return builder
+
+
+def check_base(base):
+    if base[:8]!=b'ANDROID!' or len(base)!=(64<<20) or base[-64:-60]!=b'AVBf' or struct.unpack_from('<I',base,40)[0]!=4: raise ValueError('64 MiB boot v4 with AVB footer required')
+
+
+def desktop_files(assets, mode, android_slot, prepare=None, identity=None):
+    """(dirs, files) of the desktop segment, every file except the four boot-control records."""
+    if mode not in MODES: raise ValueError('unsupported desktop target')
+    assets=Path(assets)
     files={'init':(desktop_init((assets/'original-init').read_text(encoding='utf-8')),stat.S_IFREG|0o755),
            'etc/mu300-desktop-root-mode':((mode+'\n').encode(),stat.S_IFREG|0o644),
            'etc/mu300-desktop-storage.sh':((assets/'storage.sh').read_bytes(),stat.S_IFREG|0o644)}
@@ -78,14 +93,25 @@ def build(base, assets, mode, live, android_slot, prepare=None, identity=None):
     files['lib/libc.so']=(b'ld-musl-aarch64.so.1',stat.S_IFLNK|0o777)
     if prepare: files['etc/mu300-desktop-prepare']=(prepare.encode()+b'\n',stat.S_IFREG|0o600)
     if identity: files['etc/mu300-desktop-identity']=(identity.encode()+b'\n',stat.S_IFREG|0o600)
-    padded=bytes(2048)+live
-    aa,lb,ab,la=builder.bootloader_control(padded)
-    for n,data in [('a',aa),('b',ab),('a-trial',la),('b-trial',lb)]:
-        files['etc/misc-bc-slot-'+n+'.bin']=(data,stat.S_IFREG|0o644)
+    return dirs,files
+
+
+CONTROL_FILES=tuple('etc/misc-bc-slot-'+n+'.bin' for n in ('a','b','a-trial','b-trial'))
+
+
+def control_files(builder, live):
+    """The four boot-control records derived from the live misc block at install time."""
+    aa,lb,ab,la=builder.bootloader_control(bytes(2048)+live)
+    return {name:(data,stat.S_IFREG|0o644) for name,data in zip(CONTROL_FILES,(aa,ab,la,lb))}
+
+
+def append_segment(base, segment):
+    """BASE (64 MiB boot v4 with AVB footer) with SEGMENT appended to its ramdisk."""
+    check_base(base)
     ks,rs=struct.unpack_from('<II',base,8)
     offset=4096+((ks+4095)&~4095)
     if offset+rs>len(base)-64: raise ValueError('invalid boot ramdisk bounds')
-    ram=base[offset:offset+rs]+builder.lz4_legacy(builder.cpio_archive(dirs,files))
+    ram=base[offset:offset+rs]+segment
     hdr=bytearray(base[:4096]);struct.pack_into('<I',hdr,12,len(ram))
     body=bytes(hdr)+base[4096:offset]+ram
     body=body.ljust((len(body)+4095)&~4095,b'\0');original_size=len(body)
@@ -96,3 +122,12 @@ def build(base, assets, mode, live, android_slot, prepare=None, identity=None):
     body=body.ljust(len(base)-64,b'\0')
     footer=bytearray(base[-64:]);struct.pack_into('>QQQ',footer,12,original_size,original_size,avb_size)
     return body+bytes(footer)
+
+
+def build(base, assets, mode, live, android_slot, prepare=None, identity=None):
+    if mode not in MODES: raise ValueError('unsupported desktop target')
+    check_base(base)
+    builder=builder_module(assets)
+    dirs,files=desktop_files(assets,mode,android_slot,prepare,identity)
+    files.update(control_files(builder,live))
+    return append_segment(base,builder.lz4_legacy(builder.cpio_archive(dirs,files)))

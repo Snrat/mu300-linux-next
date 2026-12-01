@@ -1085,14 +1085,16 @@ lock_drop() {
 [ -z "${MU300_LIB:-}" ] || return 0
 
 [ "$(id -u)" = 0 ] || { echo "run as root" >&2; exit 1; }
-# Fusion is assembled from model-specific local packages. The inherited
-# updater must never offer another project's kernel to an installed Fusion image.
+# MU300 Fusion images are updated by fusion-update (signed full releases of this project, the Linux
+# boot included). This updater must never offer another project's system or kernel to them, and its
+# rollback would swap the systems without the matching boot: only the library and accounts remain.
 case "$(installed_version)" in
     mu300-fusion-*|u30pro-fusion-*|f50pro-fusion-*)
         case ${1:-check} in
-            check) echo 'MU300 Fusion updates use the matching local OTA package.'; exit 0 ;;
-            apply|boot) die 'Use a matching MU300 Fusion OTA package' ;;
-            kernel) [ "$#" -eq 1 ] || die 'Use a matching MU300 Fusion OTA package' ;;
+            check) exec /opt/mu300/bin/fusion-update check ;;
+            apply|boot|rollback|rollback-boot|clean)
+                die "MU300 Fusion is updated with fusion-update: fusion-update check, download, apply (rollback, clean)" ;;
+            kernel) [ "$#" -eq 1 ] || die 'MU300 Fusion releases bring their own kernel: use fusion-update' ;;
         esac
         ;;
 esac

@@ -148,6 +148,7 @@ docker run --rm --platform linux/arm64 \
   -v "$TOP/tools/stage-flow-offload.py":/in/stage-flow-offload.py:ro \
   -v "$TOP/tools/stage-ra-renew.py":/in/stage-ra-renew.py:ro \
   -v "$TOP/tools/stage-ntp.py":/in/stage-ntp.py:ro \
+  -v "$TOP/tools/stage-fusion-update.py":/in/stage-fusion-update.py:ro -v "$TOP/installer/backend":/in/fusion-backend:ro \
   -v "$TOP/tools/stage-bluetooth.py":/in/stage-bluetooth.py:ro \
   -v "$TOP/tools/ble-decoder":/in/ble-decoder-source:ro \
   -v "$BT_DECODER":/in/ble-decoder-artifacts:ro \
@@ -348,6 +349,7 @@ chroot "$R" /opt/mu300/bin/busybox --list | grep -qx unzip || { echo "mu300-ext:
 chroot "$R" /usr/bin/ucode /opt/mu300/bin/mu300-ext list >/dev/null || { echo "mu300-ext does not run" >&2; exit 1; }
 mkdir -p $R/etc/mu300
 python3 /in/stage-ntp.py --root $R --overlay /in/overlay
+python3 /in/stage-fusion-update.py --root $R --backend /in/fusion-backend
 python3 /in/stage-bluetooth.py --root $R --overlay /in/overlay --platform mu300-pcie --decoder-artifacts /in/ble-decoder-artifacts --decoder-sources /in/ble-decoder-source
 printf "%s\n" "${MU300_VERSION:-dev}" > $R/etc/mu300/image-version
 [ ! -f /in/release.json ] || cp /in/release.json $R/etc/mu300/release.json

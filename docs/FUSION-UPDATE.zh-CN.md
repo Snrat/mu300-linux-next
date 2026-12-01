@@ -1,0 +1,61 @@
+# 设备端全量更新：fusion-update
+
+阶段 F 起，MU300 Fusion 只用全量包更新，差分 OTA 已删除。设备上的 `fusion-update` 负责检查、下载、安装和回退；之后的设备网页“系统更新”和便携入口 `Fusion-Install.py --update` 都调用它。
+
+## 命令
+
+| 命令 | 作用 |
+|---|---|
+| `fusion-update check [--source URL]` | 下载并校验签名的版本索引 `fusion-index.json`，比较已装版本 |
+| `fusion-update download` | 下载上次检查到的通用包，可断点续传；核对大小、SHA-256 和包签名，不对就删掉 |
+| `fusion-update apply [--bundle 文件] [--reboot]` | 安装已下载的包，或电脑传上来的包 |
+| `fusion-update rollback [--reboot]` | 回到保留的上一版本和它的 boot |
+| `fusion-update status` | 当前或上一次操作的状态（JSON，给网页用） |
+| `fusion-update clean` | 删除保留的旧版本、下载和残留 |
+
+只有执行 `check` 时才联网取索引，后台不轮询。索引地址默认是 `https://github.com/Snrat/mu300-linux-next/releases/latest/download/fusion-index.json`，可以用 uci 选项 `fusion_update.main.source` 改成镜像。通用包从索引所在的目录下载（跟随跳转后的地址），所以镜像只要同时放索引、签名和包即可。
+
+原项目的 `mu300-update` 仍是函数库（`mu300-user-packages`、构建脚本和账号迁移服务会加载它）。在 Fusion 镜像上，它的 `check` 转给 `fusion-update`，`apply`、`boot`、`rollback`、`rollback-boot`、`clean` 拒绝执行并提示改用 `fusion-update`，不会再装上原项目的系统。
+
+## 信任
+
+- 索引：发布密钥对 `mu300-fusion-index` 命名空间的签名；包：对 `mu300-fusion-bundle` 的签名。两者不能互相顶替。
+- 设备用镜像自带的 `fusion_signature.py`、`fusion_index.py` 和 `fusion-signers` 校验（构建时由 `tools/stage-fusion-update.py` 从 `installer/backend` 复制，和安装器用的是同一份）。
+- 未签名、签名不符、版本不比已装的新、没有本机型镜像的包，一律拒绝。更旧的版本只能通过 `rollback` 回去。
+
+## 安装过程
+
+1. 校验包，按本机型（`/etc/mu300/release.json` 的 profile）从通用包拼出发行目录。
+2. **先算好新 boot，再动系统**：
+   - 读 Android 槽的原厂 boot 作模板，必须是 64 MiB 的 v4 镜像，且不是 Linux boot；
+   - 从当前 Linux boot 的 ramdisk 里找出 Android 运行库段：所有条目都在 `android/` 下的那一个 LZ4 段，原样复用，不重新压缩。找不到或不止一个就停止；
+   - 本机安装信息（存储模式、安装身份、四个 boot-control 记录）从当前 boot 原样带过去。存储模式是 `install-part`、`prepare` 这类未完成状态时停止，交给电脑端安装器；
+   - 桌面段用新版本的 `desktop/boot_image.py` 和 `desktop/files/boot` 生成。设备上没有 LZ4 压缩工具，所以这一段用只含字面量的 LZ4 帧（`build-boot-image.py` 的 `lz4_literal`），比压缩版大约多 3 MB，仍在 48 MiB 之前结束；
+   - 生成后先用编解码器读回核对：内核、init、带过来的文件和 Android 运行库都在。当前 boot 留作备份。
+3. 用 `mu300-update` 的 `apply_one` 把新系统解到 `openwrt.new`，带过设置（`etc/config`、`etc/mu300`、蜂窝、蓝牙、dropbear、crontab、`root/` 等）、账号、厂商文件和启用的服务，记录用户自装的软件包，然后交换目录：`openwrt` → `openwrt.old`，`openwrt.new` → `openwrt`。旧的 OTA 插件和 `/etc/unisoc-ota` 不在保留清单里，不会带进新系统。
+4. 写入新 boot 并回读。写入失败时换回旧系统，恢复旧 boot。
+5. 用 `mu300-next-boot --trial` 安排一次 OpenWrt 试启动，不改默认启动选择；连续启动失败会回到 Android。
+
+状态和备份在 Linux 分区的 `.fusion-update/` 里：`status.json`、`index/`、`download/`、`rollback/`（上一版本的 boot 备份和计划）。
+
+## 测试
+
+`tests/test_fusion_update.py` 在临时目录里模拟一台由电脑端安装器装好的设备（Android 槽原厂模板、Linux 槽三段 ramdisk、旧系统和用户数据），用 `ssh-keygen` 生成的测试密钥签名，覆盖：
+
+- 新 boot 复用 Android 运行库段、带过安装信息、换上新内核和 init；
+- 运行库段不明确、安装未完成、模板不是原厂 boot 时不写入；
+- 回读和分区被改动后拒绝写入；
+- 签名、版本和索引命名空间；
+- 经本地 HTTP 服务检查、断点续传下载、安装；被篡改的下载被删除；
+- 安装后回退，写 boot 失败时恢复旧系统和旧 boot；
+- 原差分 OTA 交付测试保护的用户状态：Wi-Fi（含关闭的射频）、流量账本、蓝牙配对、NFC 和按键设置、账号、用户软件包。
+
+以上都是离线验证。U30 Air 的实机验收在 F7。
+
+## 尚未覆盖
+
+- U30 Pro、F50 Pro 的原生三镜像 boot：`fusion-update` 目前对它们拒绝写 boot，原生路径另行实现，且只有离线验证。
+
+## 实现语言
+
+AGENTS.md 要求设备端新功能用 ucode。这里的签名校验（Ed25519）、通用包拼装和 boot 镜像的字节处理用镜像已带的 python3，复用安装器里已经测试过的同一份代码；用 ucode 重写这些字节处理风险更大。流程控制用 shell 并复用 `mu300-update` 的迁移函数。设备网页的后端（F4）用 ucode。

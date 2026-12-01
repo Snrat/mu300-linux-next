@@ -1,0 +1,606 @@
+"""fusion-update (the device's full-release updater) against a fixture device, with real signatures.
+
+The fixture is a MU300 that a desktop installer set up: a stock Android boot in slot a, and in slot b a
+Linux boot whose ramdisk is the generic segment, the device's Android runtime segment and the desktop
+segment (built with the real codec and desktop/boot_image.py). Its OpenWrt holds the user state the
+removed differential-OTA delivery tests protected (Wi-Fi, traffic ledgers, Bluetooth pairing, NFC and
+button settings, accounts, user packages). Releases are signed with a test key by ssh-keygen.
+"""
+import functools
+import hashlib
+import http.server
+import io
+import json
+import os
+from pathlib import Path
+import runpy
+import shutil
+import stat
+import struct
+import subprocess
+import tarfile
+import threading
+import unittest
+import zlib
+from zipfile import ZipFile
+
+from helpers import BIN, TOP, ShellTest
+
+CODEC = runpy.run_path(str(TOP / 'installer/runtime/boot-codec/boot.py'))
+COMPONENTS = runpy.run_path(str(TOP / 'installer/backend/fusion_components.py'))
+INDEX = runpy.run_path(str(TOP / 'installer/backend/fusion_index.py'))
+STAGE = runpy.run_path(str(TOP / 'tools/stage-fusion-update.py'))['stage']
+BUILDER = runpy.run_path(str(TOP / 'boot/build-boot-image.py'))
+LIB_SOURCE = TOP / 'rootfs/overlay/opt/mu300/lib/fusion-update'
+OLD, NEW = 'fusion-1.0.0', 'fusion-1.1.0'
+BUILD = '-r20261210.120000-gabcdef12-s12345678'
+
+
+def private(version):
+    return version + BUILD
+
+
+def release_record(version):
+    return {'format': 1, 'profile': 'mu300', 'private_version': private(version),
+            'image_version': 'mu300-' + private(version), 'kernel_release': '6.18.54'}
+
+
+def stock_template():
+    image = bytearray(64 << 20)
+    image[:8] = b'ANDROID!'
+    struct.pack_into('<II', image, 8, 4096, 4096)
+    struct.pack_into('<I', image, 40, 4)
+    image[64 << 19:(64 << 19) + 16] = b'ANDROID-AVB-DATA'
+    image[-64:-60] = b'AVBf'
+    struct.pack_into('>QQQ', image, len(image) - 52, 64 << 19, 64 << 19, 4096)
+    return bytes(image)
+
+
+def live(android_slot):
+    block = bytearray(32)
+    block[:4] = ('_' + android_slot).encode() + bytes(2)
+    block[4:8] = b'BCAB'
+    block[8:10] = b'\x01\x02'
+    block[12], block[14] = (0x9f, 0x1e) if android_slot == 'a' else (0x1e, 0x9f)
+    struct.pack_into('<I', block, 28, zlib.crc32(block[:28]))
+    return bytes(block)
+
+
+def tar_gz(files):
+    output = io.BytesIO()
+    with tarfile.open(fileobj=output, mode='w:gz') as archive:
+        parents = sorted({str(p) for name in files for p in Path(name).parents if str(p) != '.'},
+                         key=lambda n: (n.count('/'), n))
+        for name in parents:
+            item = tarfile.TarInfo(name); item.type = tarfile.DIRTYPE; item.mode = 0o755
+            archive.addfile(item)
+        for name, data in files.items():
+            item = tarfile.TarInfo(name); item.size = len(data)
+            item.mode = 0o755 if data.startswith(b'#!') else 0o644
+            archive.addfile(item, io.BytesIO(data))
+    return output.getvalue()
+
+
+def image_files(version):
+    """The new system image: program code the release changes, and its own defaults."""
+    return {'sbin/init': b'#!/bin/sh\n# ' + version.encode() + b'\n',
+            'etc/mu300/image-version': ('mu300-' + private(version) + '\n').encode(),
+            'etc/mu300/release.json': json.dumps(release_record(version)).encode(),
+            'etc/mu300/image-packages': b'base-files\nluci\n',
+            'etc/config/network': b'image network defaults\n',
+            'etc/config/wireless': b'image wireless defaults\n',
+            'etc/config/sqm': b'a config file only the new image has\n',
+            'etc/passwd': b'root:x:0:0:root:/root:/bin/ash\n',
+            'etc/shadow': b'root:::0:99999:7:::\n',
+            'etc/group': b'root:x:0:\n',
+            'etc/init.d/unisoc-traffic': b'#!/bin/sh\n# traffic service ' + version.encode() + b'\n',
+            'usr/libexec/unisoc-modem/traffic-policy': b'#!/bin/sh\n# policy code ' + version.encode() + b'\n',
+            'opt/mu300/android/system/bin/cltest': b'image placeholder\n'}
+
+
+def release_dir(path, version, kernel):
+    """One model's release directory, as fusion_components.compose writes it."""
+    desktop, assets = path / 'desktop', path / 'desktop/files/boot'
+    (assets / 'repair/usr/sbin').mkdir(parents=True)
+    (path / 'payload').mkdir()
+    shutil.copyfile(TOP / 'installer/runtime/boot-codec/boot.py', desktop / 'boot-runtime.py')
+    shutil.copyfile(TOP / 'desktop/boot_image.py', desktop / 'boot_image.py')
+    shutil.copyfile(TOP / 'installer/backend/boot_payload.py', desktop / 'boot-payload.py')
+    shutil.copyfile(TOP / 'boot/build-boot-image.py', assets / 'build-boot-image.py')
+    (assets / 'original-init').write_text((TOP / 'boot/init').read_text(encoding='utf-8') + '\n# init of ' + version + '\n',
+                                          encoding='utf-8')
+    for name in ('storage.sh', 'storage-lib.sh', 'internal-ext4.sh', 'part-prepare.sh', 'part-progress.sh',
+                 'install-part.sh', 'ext4-geometry.sh', 'mu300-gpt'):
+        (assets / name).write_text(f'# {name} of {version}\n')
+    tool = b'\x7fELF repair tool of ' + version.encode()
+    (assets / 'repair/usr/sbin/e2fsck').write_bytes(tool)
+    (assets / 'repair/manifest.json').write_text(json.dumps({'sha256': {'usr/sbin/e2fsck': hashlib.sha256(tool).hexdigest()}}))
+    ram = CODEC['overlay']({'init': (b'#!/bin/sh\n# generic init ' + version.encode(), 0o100755),
+                            'linux-modules/fixture.ko': (b'module of ' + version.encode(), 0o100644)})
+    components = CODEC['generic_payload'](kernel, ram)
+    (path / 'payload/boot-components.bin').write_bytes(components)
+    (path / 'payload/mu300-openwrt.tar.gz').write_bytes(tar_gz(image_files(version)))
+    (desktop / 'release.json').write_text(json.dumps(release_record(version)))
+    (desktop / 'manifest.json').write_text(json.dumps({
+        'format': 3, 'kernel': '6.18', 'boot_payload': {'format': 1, 'path': 'payload/boot-components.bin'},
+        'magisk_layout': {'boot-components.bin': 'payload/boot-components.bin',
+                          'mu300-openwrt.tar.gz': 'payload/mu300-openwrt.tar.gz'},
+        'magisk': {'payload/boot-components.bin': hashlib.sha256(components).hexdigest()}, 'desktop': {}}))
+    return path
+
+
+def keygen(path):
+    subprocess.run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-C', 'test', '-f', str(path)],
+                   check=True, stdin=subprocess.DEVNULL)
+    return ' '.join(path.with_suffix('.pub').read_text().split()[:2])
+
+
+def ssh_sign(key, namespace, target):
+    subprocess.run(['ssh-keygen', '-q', '-Y', 'sign', '-f', str(key), '-n', namespace, str(target)],
+                   check=True, stdin=subprocess.DEVNULL, capture_output=True)
+    return target.with_name(target.name + '.sig').read_text()
+
+
+class RangeHandler(http.server.SimpleHTTPRequestHandler):
+    """A static server that answers "Range: bytes=N-" like GitHub's, so downloads can resume."""
+
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        wanted = self.headers.get('Range', '')
+        path = Path(self.translate_path(self.path))
+        if not wanted.startswith('bytes=') or not path.is_file():
+            return super().do_GET()
+        start = int(wanted[6:].split('-')[0])
+        data = path.read_bytes()
+        if start >= len(data):
+            self.send_response(416)
+            self.send_header('Content-Range', f'bytes */{len(data)}')
+            self.end_headers()
+            return
+        self.send_response(206)
+        self.send_header('Content-Range', f'bytes {start}-{len(data) - 1}/{len(data)}')
+        self.send_header('Content-Length', str(len(data) - start))
+        self.end_headers()
+        self.wfile.write(data[start:])
+
+
+def serve(test, directory):
+    server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(RangeHandler, directory=str(directory)))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    test.addCleanup(server.server_close)
+    test.addCleanup(server.shutdown)
+    return f'http://127.0.0.1:{server.server_address[1]}/fusion-index.json'
+
+
+def bundle(path, release, version, key, sign=True):
+    """A signed format 2 universal bundle whose three products use RELEASE's files."""
+    components, files = {}, []
+    for item in sorted(release.rglob('*')):
+        if not item.is_file() or item.name == 'mu300-openwrt.tar.gz':
+            continue
+        data = item.read_bytes()
+        digest = hashlib.sha256(data).hexdigest()
+        components[digest] = data
+        files.append({'path': item.relative_to(release).as_posix(), 'sha256': digest,
+                      'mode': 0o755 if os.access(item, os.X_OK) and item.suffix == '.sh' else 0o644})
+    rootfs = (release / 'payload/mu300-openwrt.tar.gz').read_bytes()
+    root_digest = hashlib.sha256(rootfs).hexdigest()
+    components[root_digest] = rootfs
+    payloads = {profile: {'kernel_release': '6.18.54', 'image_version': profile + '-' + private(version),
+                          'files': files, 'rootfs': {'sha256': root_digest, 'bytes': len(rootfs), 'parts': [root_digest]}}
+                for profile in COMPONENTS['PROFILES']}
+    catalog = {'format': 2, 'version': version, 'source_commit': 'a' * 40, 'installer_set': 'portable', 'adb': {},
+               'components': {k: {'bytes': len(v)} for k, v in components.items()}, 'payloads': payloads}
+    data = json.dumps(catalog, sort_keys=True).encode()
+    catalog_file = path.with_suffix('.catalog.json')
+    catalog_file.write_bytes(data)
+    with ZipFile(path, 'x') as archive:
+        archive.writestr(COMPONENTS['CATALOG'], data)
+        for digest, content in components.items():
+            archive.writestr(COMPONENTS['component'](digest), content)
+        if sign:
+            archive.writestr('fusion-bundle.json.sig', ssh_sign(key, 'mu300-fusion-bundle', catalog_file))
+    return path, catalog
+
+
+class Device(ShellTest):
+    """A fixture device: root (block devices, /run, /etc/mu300), the Linux partition and the staged updater."""
+
+    @classmethod
+    def setUpClass(cls):
+        if not shutil.which('ssh-keygen') or not shutil.which('python3'):
+            raise unittest.SkipTest('needs OpenSSH ssh-keygen and python3')
+
+    def setUp(self):
+        super().setUp()
+        self.key = self.tmp / 'release-key'
+        public = keygen(self.key)
+        self.signers = 'fusion-test namespaces="mu300-fusion-bundle,mu300-fusion-index" ' + public + '\n'
+        self.root, self.disk = self.tmp / 'root', self.tmp / 'disk'
+        self.lib = self.stage_updater()
+        self.old_release = release_dir(self.tmp / 'old-release', OLD, b'OLD KERNEL ' * 100)
+        self.new_release = release_dir(self.tmp / 'new-release', NEW, b'NEW KERNEL ' * 120)
+        self.template = stock_template()
+        self.installed_boot = self.install_boot()
+        self.user = self.install_system()
+
+    def stage_updater(self):
+        image = self.tmp / 'image'
+        shutil.copytree(LIB_SOURCE, image / 'opt/mu300/lib/fusion-update')
+        (image / 'opt/mu300/bin').mkdir(parents=True)
+        shutil.copyfile(BIN / 'fusion-update', image / 'opt/mu300/bin/fusion-update')
+        STAGE(image, TOP / 'installer/backend')
+        self.assertEqual(os.readlink(image / 'usr/bin/fusion-update'), '/opt/mu300/bin/fusion-update')
+        lib = image / 'opt/mu300/lib/fusion-update'
+        self.assertEqual((lib / 'fusion-signers').read_bytes(), (TOP / 'installer/backend/fusion-signers').read_bytes())
+        (lib / 'fusion-signers').write_text(self.signers)
+        return lib
+
+    def install_boot(self):
+        """What the desktop installer writes for an internal partition: generic + Android + desktop segments."""
+        assets = self.old_release / 'desktop/files/boot'
+        boot_image = runpy.run_path(str(TOP / 'desktop/boot_image.py'))
+        builder = boot_image['builder_module'](assets)
+        android = builder.lz4_literal(builder.cpio_archive(
+            {'android/vendor/bin', 'android/dev/__properties__'},
+            {'android/vendor/bin/modem_control': (b'device modem control', 0o100755),
+             'android/dev/__properties__/property_info': (b'device properties', 0o100644)}))
+        base = CODEC['generic_image'](self.template, (self.old_release / 'payload/boot-components.bin').read_bytes(), android)
+        dirs, files = boot_image['desktop_files'](assets, 'part', 'a', identity='mmcblk0p71:fixture-identity')
+        files.update(boot_image['control_files'](builder, live('a')))
+        image = boot_image['append_segment'](base, builder.lz4_literal(builder.cpio_archive(dirs, files)))
+        self.android_segment = android
+        by_name = self.root / 'dev/block/by-name'
+        by_name.mkdir(parents=True)
+        (by_name / 'boot_a').write_bytes(self.template)
+        (by_name / 'boot_b').write_bytes(image)
+        (by_name / 'misc').write_bytes(bytes(4096))
+        run = self.root / 'run/mu300'
+        run.mkdir(parents=True)
+        (run / 'linux-slot').write_text('b\n')
+        (run / 'misc-bc-slot-b-trial.bin').write_bytes(files['etc/misc-bc-slot-b-trial.bin'][0])
+        (self.root / 'etc/mu300').mkdir(parents=True)
+        (self.root / 'etc/mu300/release.json').write_text(json.dumps(release_record(OLD)))
+        return image
+
+    def install_system(self):
+        """The running OpenWrt with the user state an update must keep."""
+        old = self.disk / 'openwrt'
+        user = {
+            'etc/config/wireless': b"config wifi-device 'radio0'\n option disabled '1'\n",
+            'etc/config/network': b'user LAN and WAN\n',
+            'etc/config/unisoc_modem': b'user radio permissions\n',
+            'etc/config/u30pro_native_control': b'user wallpaper and button actions\n',
+            'etc/config/mu300_nfc': b'user NFC settings\n',
+            'etc/unisoc-modem/traffic/state.json': b'user accounting and billing cycle',
+            'etc/unisoc-modem/traffic/policy.json': b'user quota and schedule',
+            'etc/unisoc-modem/traffic/sim1/state.json': b'SIM 2 user records',
+            'etc/bluetooth/AA:BB/CC:DD/info': b'paired device keys',
+            'etc/unisoc-bluetooth/bridge.json': b'user bridge settings',
+            'etc/dropbear/dropbear_ed25519_host_key': b'host key',
+            'etc/crontabs/root': b'*/5 * * * * /root/check-link\n',
+            'root/wallpaper.png': b'user wallpaper',
+        }
+        files = dict(user)
+        files.update({
+            'sbin/init': b'#!/bin/sh\n# ' + OLD.encode() + b'\n',
+            'etc/mu300/image-version': ('mu300-' + private(OLD) + '\n').encode(),
+            'etc/mu300/release.json': json.dumps(release_record(OLD)).encode(),
+            'etc/mu300/image-packages': b'base-files\nluci\n',
+            'etc/apk/world': b'base-files\nluci\nluci-app-extra\n',
+            'etc/passwd': b'root:x:0:0:root:/root:/bin/ash\nkano:x:1000:1000::/home/kano:/bin/ash\n',
+            'etc/shadow': b'root:$6$userhash:20000:0:99999:7:::\nkano:$6$kanohash:20000:0:99999:7:::\n',
+            'etc/group': b'root:x:0:\nkano:x:1000:\n',
+            'etc/unisoc-ota/journal.json': b'{"status":"complete"}',
+            'usr/libexec/unisoc-modem/traffic-policy': b'#!/bin/sh\n# policy code ' + OLD.encode() + b'\n',
+            'opt/mu300/android/system/bin/cltest': b'device runtime\n',
+            'opt/mu300/android/vendor/bin/modem_control': b'device modem control',
+            'lib/firmware/wcnmodem.bin': b'device firmware',
+            'etc/init.d/unisoc-traffic': b'#!/bin/sh\n# traffic service old\n',
+        })
+        for name, data in files.items():
+            path = old / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        (old / 'etc/rc.d').mkdir()
+        (old / 'etc/rc.d/S95unisoc-traffic').symlink_to('../init.d/unisoc-traffic')
+        (old / 'etc/rc.d/S06unisoc-ota').symlink_to('../init.d/unisoc-ota')
+        return user
+
+    def signed_bundle(self, version=NEW, release=None, sign=True, name=None):
+        name = name or f'MU300-{version}-universal-portable.zip'
+        path, catalog = bundle(self.tmp / name, release or self.new_release, version, self.key, sign=sign)
+        return path, catalog
+
+    def run_updater(self, code, shell=None, timeout=300, **env):
+        """CODE with fusion-update's functions loaded, as root would run them (no lock, no reboot)."""
+        shell = shell or next((s for s in self.shells if s[0] == 'busybox'), self.shells[0])
+        prelude = (f'FUSION_UPDATE_SOURCED=1 . "{BIN}/fusion-update"; '
+                   'next_boot_trial() { echo armed >> "$STUBLOG/trial"; }; sync() { :; }; reboot() { echo reboot >> "$STUBLOG/reboot"; }; ')
+        environment = self.env(MU300_DISK=self.disk, FUSION_ROOT=self.root, FUSION_UPDATE_LIB=self.lib, MU300_BIN=BIN,
+                               MU300_SYSROOT=self.root, **env)
+        return subprocess.run(shell + ['-c', prelude + code], capture_output=True, text=True, env=environment,
+                              timeout=timeout)
+
+    def helper(self, *args):
+        return subprocess.run(['python3', str(self.lib / 'fusion_update.py'), '--root', str(self.root), *args],
+                              capture_output=True, text=True, timeout=300)
+
+    def status(self):
+        return json.loads((self.disk / '.fusion-update/status.json').read_text())
+
+    def boot(self):
+        return (self.root / 'dev/block/by-name/boot_b').read_bytes()
+
+
+class BootBuild(Device):
+    def test_new_boot_keeps_android_runtime_and_installation_and_takes_the_release(self):
+        state = self.tmp / 'state'
+        result = self.helper('boot-prepare', '--release', str(self.new_release), '--state', str(state))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        plan = json.loads(result.stdout)
+        self.assertEqual((plan['linux_slot'], plan['mode'], plan['android_entries']), ('b', 'part', 7))  # 2 files, 5 directories
+        image = (state / 'boot/new.img').read_bytes()
+        self.assertEqual((state / 'boot/previous.img').read_bytes(), self.installed_boot)
+        self.assertEqual(plan['android_segment_sha256'], hashlib.sha256(self.android_segment).hexdigest())
+        self.assertIn(self.android_segment, image)
+        # The release's kernel and generic segment, the template's header and AVB data, the Linux sentinel.
+        kernel = CODEC['generic_parts']((self.new_release / 'payload/boot-components.bin').read_bytes())[0]
+        self.assertEqual(image[4096:4096 + len(kernel)], kernel)
+        self.assertEqual(image[44:55], b'loglevel=5\0')
+        self.assertIn(b'ANDROID-AVB-DATA', image)
+        CODEC['layout'](image, 'mu300')
+        wanted = lambda n: n in ('init', 'etc/mu300-desktop-root-mode', 'etc/mu300-desktop-identity',
+                                 'etc/misc-bc-slot-a.bin', 'etc/misc-bc-slot-b-trial.bin', 'repair/usr/sbin/e2fsck',
+                                 'android/vendor/bin/modem_control', 'linux-modules/fixture.ko')
+        old, new = CODEC['metadata'](self.installed_boot, 'mu300', wanted), CODEC['metadata'](image, 'mu300', wanted)
+        for name in ('etc/mu300-desktop-root-mode', 'etc/mu300-desktop-identity', 'etc/misc-bc-slot-a.bin',
+                     'etc/misc-bc-slot-b-trial.bin', 'android/vendor/bin/modem_control'):
+            self.assertEqual(new[name], old[name], name)
+        self.assertIn(b'# init of ' + NEW.encode(), new['init'][0])
+        self.assertIn(b'. /etc/mu300-desktop-storage.sh', new['init'][0])
+        self.assertIn(b'repair tool of ' + NEW.encode(), new['repair/usr/sbin/e2fsck'][0])
+        self.assertEqual(new['linux-modules/fixture.ko'][0], b'module of ' + NEW.encode())
+        # The image ends well before the persistent diagnostics at 48 MiB.
+        self.assertLess(plan['image_end'], 48 << 20)
+
+    def test_unclear_android_segment_or_unfinished_installation_writes_nothing(self):
+        boot_image = runpy.run_path(str(TOP / 'desktop/boot_image.py'))
+        builder = boot_image['builder_module'](self.old_release / 'desktop/files/boot')
+        second = builder.lz4_literal(builder.cpio_archive(set(), {'android/other': (b'x', 0o100644)}))
+        mixed = builder.lz4_literal(builder.cpio_archive(set(), {'etc/x': (b'x', 0o100644)}))
+        cases = {'two android segments': boot_image['append_segment'](self.installed_boot, second),
+                 'stock boot in the Linux slot': self.template}
+        dirs, files = boot_image['desktop_files'](self.old_release / 'desktop/files/boot', 'install-part', 'a')
+        files.update(boot_image['control_files'](builder, live('a')))
+        cases['installation not finished'] = boot_image['append_segment'](
+            CODEC['generic_image'](self.template, (self.old_release / 'payload/boot-components.bin').read_bytes(),
+                                   self.android_segment), builder.lz4_literal(builder.cpio_archive(dirs, files)))
+        cases['no android segment'] = boot_image['append_segment'](
+            CODEC['generic_image'](self.template, (self.old_release / 'payload/boot-components.bin').read_bytes(), mixed),
+            builder.lz4_literal(builder.cpio_archive(*boot_image['desktop_files'](
+                self.old_release / 'desktop/files/boot', 'part', 'a'))))
+        messages = {'two android segments': 'Android runtime segment', 'stock boot in the Linux slot': 'installed Linux boot',
+                    'installation not finished': 'install-part', 'no android segment': 'Android runtime segment'}
+        for case, image in cases.items():
+            with self.subTest(case=case):
+                (self.root / 'dev/block/by-name/boot_b').write_bytes(image)
+                state = self.tmp / ('state-' + case.replace(' ', '-'))
+                result = self.helper('boot-prepare', '--release', str(self.new_release), '--state', str(state))
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(messages[case], result.stderr)
+                self.assertFalse((state / 'boot').exists())
+        (self.root / 'dev/block/by-name/boot_b').write_bytes(self.installed_boot)
+        (self.root / 'dev/block/by-name/boot_a').write_bytes(self.installed_boot)
+        result = self.helper('boot-prepare', '--release', str(self.new_release), '--state', str(self.tmp / 'template'))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('not the stock Android boot', result.stderr)
+
+    def test_boot_write_reads_back_and_refuses_a_changed_partition(self):
+        state = self.tmp / 'state'
+        self.assertEqual(self.helper('boot-prepare', '--release', str(self.new_release), '--state', str(state)).returncode, 0)
+        result = self.helper('boot-write', '--state', str(state))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        written = self.boot()
+        new = (state / 'boot/new.img').read_bytes()
+        self.assertEqual(written[:48 << 20], new[:48 << 20])
+        self.assertEqual(written[-64:], new[-64:])
+        result = self.helper('boot-write', '--state', str(state), '--image', 'previous')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.boot(), self.installed_boot)
+        device = self.root / 'dev/block/by-name/boot_b'
+        device.write_bytes(self.installed_boot[:-1] + b'\x01')
+        result = self.helper('boot-write', '--state', str(state))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('changed since the boot was prepared', result.stderr)
+
+
+class Releases(Device):
+    def test_signed_newer_bundle_only(self):
+        path, _ = self.signed_bundle()
+        result = self.helper('verify-bundle', str(path))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)['version'], NEW)
+        unsigned, _ = self.signed_bundle(sign=False, name='unsigned.zip')
+        same, _ = self.signed_bundle(OLD, name='same.zip')
+        older, _ = self.signed_bundle('fusion-0.9.0', name='older.zip')
+        for case, bad, message in (('unsigned', unsigned, 'not signed'), ('same', same, 'not newer'),
+                                   ('older', older, 'not newer')):
+            with self.subTest(case=case):
+                result = self.helper('verify-bundle', str(bad))
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(message, result.stderr)
+        (self.lib / 'fusion-signers').write_text(self.signers.replace('fusion-test', 'other').replace('AAAA', 'BBBB', 1))
+        result = self.helper('verify-bundle', str(path))
+        self.assertEqual(result.returncode, 1)
+
+    def test_index_must_be_signed_for_the_index_namespace(self):
+        path, catalog = self.signed_bundle()
+        data = INDEX['build'](catalog, path.name, path.stat().st_size, hashlib.sha256(path.read_bytes()).hexdigest(),
+                              {'zh': '测试说明', 'en': 'test notes'}, '2026-12-10')
+        index = self.tmp / 'fusion-index.json'
+        index.write_bytes(data)
+        ssh_sign(self.key, 'mu300-fusion-bundle', index)
+        result = self.helper('verify-index', str(index), str(index) + '.sig')
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('another purpose', result.stderr)
+        Path(str(index) + '.sig').unlink()
+        ssh_sign(self.key, 'mu300-fusion-index', index)
+        result = self.helper('verify-index', str(index), str(index) + '.sig')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        checked = json.loads(result.stdout)
+        self.assertEqual((checked['version'], checked['installed'], checked['newer']), (NEW, OLD, True))
+        self.assertEqual(checked['notes']['zh'], '测试说明')
+
+
+class Update(Device):
+    def assert_updated(self):
+        new, kept = self.disk / 'openwrt', self.disk / 'openwrt.old'
+        for name, data in image_files(NEW).items():
+            if name.startswith('etc/config/') or name in ('etc/passwd', 'etc/shadow', 'etc/group'):
+                continue
+            self.assertEqual((new / name).read_bytes(), data, name)
+        for name, data in self.user.items():
+            self.assertEqual((new / name).read_bytes(), data, name)
+        # a config file only the new image has is added; device vendor files the image lacks come over
+        # (mu300-update's rule: an image file of the same name stays)
+        self.assertEqual((new / 'etc/config/sqm').read_bytes(), image_files(NEW)['etc/config/sqm'])
+        self.assertEqual((new / 'opt/mu300/android/vendor/bin/modem_control').read_bytes(), b'device modem control')
+        self.assertEqual((new / 'lib/firmware/wcnmodem.bin').read_bytes(), b'device firmware')
+        # accounts and the user's package come back; the removed OTA plugin's state and service do not
+        self.assertIn(b'kano:$6$kanohash', (new / 'etc/shadow').read_bytes())
+        self.assertIn(b'root:$6$userhash', (new / 'etc/shadow').read_bytes())
+        self.assertEqual((new / 'etc/mu300/user-packages/wanted').read_text().split(), ['luci-app-extra'])
+        self.assertFalse((new / 'etc/unisoc-ota').exists())
+        self.assertTrue((new / 'etc/rc.d/S95unisoc-traffic').is_symlink())
+        self.assertFalse((new / 'etc/rc.d/S06unisoc-ota').is_symlink())
+        self.assertEqual((new / 'etc/mu300/release.json').read_bytes(), image_files(NEW)['etc/mu300/release.json'])
+        self.assertTrue((kept / 'etc/unisoc-ota/journal.json').is_file())
+        state = self.disk / '.fusion-update'
+        self.assertEqual(self.boot()[:48 << 20], (state / 'rollback/new.img').read_bytes()[:48 << 20])
+        self.assertEqual((state / 'rollback/previous.img').read_bytes(), self.installed_boot)
+        status = self.status()
+        self.assertEqual((status['operation'], status['stage'], status['result'], status['version']),
+                         ('apply', 'installed', 'done', NEW))
+        self.assertEqual((self.tmp / 'trial').read_text(), 'armed\n')
+
+    def test_apply_bundle_then_rollback(self):
+        path, _ = self.signed_bundle()
+        result = self.run_updater(f'OPERATION=apply; apply --bundle "{path}"')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assert_updated()
+        self.assertFalse((self.tmp / 'reboot').exists())
+        # applying it again: the installed version is not older
+        (self.root / 'etc/mu300/release.json').write_text(json.dumps(release_record(NEW)))
+        again = self.run_updater(f'OPERATION=apply; apply --bundle "{path}"')
+        self.assertNotEqual(again.returncode, 0)
+        self.assertIn('not newer', again.stderr)
+        result = self.run_updater('OPERATION=rollback; rollback --reboot')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.boot()[:48 << 20], self.installed_boot[:48 << 20])
+        self.assertEqual((self.disk / 'openwrt/sbin/init').read_bytes(), b'#!/bin/sh\n# ' + OLD.encode() + b'\n')
+        self.assertFalse((self.disk / 'openwrt.old').exists())
+        self.assertFalse((self.disk / 'openwrt.broken').exists())
+        self.assertFalse((self.disk / '.fusion-update/rollback').exists())
+        self.assertEqual(self.status()['stage'], 'rolled-back')
+        self.assertEqual((self.tmp / 'reboot').read_text(), 'reboot\n')
+        result = self.run_updater('OPERATION=rollback; rollback')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('no previous version', result.stderr)
+
+    def test_failed_boot_write_restores_the_previous_system_and_boot(self):
+        path, _ = self.signed_bundle()
+        fail_write = ('py() { case "$*" in *"boot-write"*"--image new"*) '
+                      'python3 "$LIB/fusion_update.py" --root "$ROOT" boot-write --state "$STATE" --image new >/dev/null; '
+                      'printf "half" | dd of="$FUSION_ROOT/dev/block/by-name/boot_b" bs=1 seek=4096 conv=notrunc 2>/dev/null; return 1 ;; '
+                      'esac; python3 "$LIB/fusion_update.py" --root "$ROOT" "$@"; }; ')
+        result = self.run_updater(fail_write + f'OPERATION=apply; apply --bundle "{path}"')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('previous system and boot were restored', result.stderr)
+        self.assertEqual(self.boot()[:48 << 20], self.installed_boot[:48 << 20])
+        self.assertEqual((self.disk / 'openwrt/sbin/init').read_bytes(), b'#!/bin/sh\n# ' + OLD.encode() + b'\n')
+        self.assertFalse((self.disk / 'openwrt.old').exists())
+        self.assertEqual(self.status()['result'], 'failed')
+        self.assertFalse((self.tmp / 'trial').exists())
+
+    def test_check_and_download_over_http_then_apply(self):
+        if not shutil.which('curl'):
+            self.skipTest('needs curl')
+        site = self.tmp / 'site'
+        site.mkdir()
+        path, catalog = self.signed_bundle()
+        shutil.move(str(path), site / path.name)
+        data = INDEX['build'](catalog, path.name, (site / path.name).stat().st_size,
+                              hashlib.sha256((site / path.name).read_bytes()).hexdigest(),
+                              {'zh': '说明', 'en': 'notes'}, '2026-12-10')
+        (site / 'fusion-index.json').write_bytes(data)
+        ssh_sign(self.key, 'mu300-fusion-index', site / 'fusion-index.json')
+        source = serve(self, site)
+        result = self.run_updater(f'OPERATION=check; check "{source}"')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(f'available {NEW}', result.stdout)
+        self.assertEqual(self.status()['stage'], 'checked')
+        # a partial earlier download is continued, and a bad copy is deleted rather than installed
+        partial = self.disk / '.fusion-update/download'
+        partial.mkdir()
+        (partial / (path.name + '.part')).write_bytes((site / path.name).read_bytes()[:1000])
+        result = self.run_updater('OPERATION=download; download')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((partial / path.name).read_bytes(), (site / path.name).read_bytes())
+        result = self.run_updater('OPERATION=apply; apply')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assert_updated()
+        self.assertFalse((self.disk / '.fusion-update/download').exists())
+
+    def test_tampered_download_is_deleted(self):
+        if not shutil.which('curl'):
+            self.skipTest('needs curl')
+        site = self.tmp / 'site'
+        site.mkdir()
+        path, catalog = self.signed_bundle()
+        good = path.read_bytes()
+        data = INDEX['build'](catalog, path.name, len(good), hashlib.sha256(good).hexdigest(),
+                              {'zh': '说明', 'en': 'notes'}, '2026-12-10')
+        (site / 'fusion-index.json').write_bytes(data)
+        ssh_sign(self.key, 'mu300-fusion-index', site / 'fusion-index.json')
+        (site / path.name).write_bytes(good[:-1] + bytes([good[-1] ^ 1]))
+        source = serve(self, site)
+        self.assertEqual(self.run_updater(f'OPERATION=check; check "{source}"').returncode, 0)
+        result = self.run_updater('OPERATION=download; download')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('failed verification', result.stderr)
+        self.assertFalse((self.disk / '.fusion-update/download' / path.name).exists())
+        self.assertEqual(self.status()['result'], 'failed')
+
+
+class Commands(ShellTest):
+    def test_status_json_escapes_messages(self):
+        for shell in self.each_shell():
+            disk = self.tmp / ('disk-' + shell[0])
+            (disk / 'openwrt').mkdir(parents=True)
+            code = (f'FUSION_UPDATE_SOURCED=1 . "{BIN}/fusion-update"; OPERATION=check VERSION=fusion-1.1.0; '
+                    'status fetching running "a \\"quoted\\" \\\\ path$(printf "\\t")tab"')
+            result = self.sh(shell, code, MU300_DISK=disk, MU300_BIN=BIN)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            status = json.loads((disk / '.fusion-update/status.json').read_text())
+            self.assertEqual((status['operation'], status['stage'], status['result'], status['version']),
+                             ('check', 'fetching', 'running', 'fusion-1.1.0'))
+            self.assertEqual(status['message'], 'a "quoted" \\ pathtab')
+
+    def test_mu300_update_hands_fusion_images_to_fusion_update(self):
+        text = (BIN / 'mu300-update').read_text()
+        block = text[text.index('case "$(installed_version)" in'):]
+        self.assertIn('check) exec /opt/mu300/bin/fusion-update check', block)
+        self.assertIn('apply|boot|rollback|rollback-boot|clean)', block)
+        self.assertIn('fusion-update', (BIN / 'mu300-toolkit').read_text())
+
+    def test_default_source_is_this_projects_releases(self):
+        text = (BIN / 'fusion-update').read_text()
+        self.assertIn('DEFAULT_SOURCE=https://github.com/Snrat/mu300-linux-next/releases/latest/download/fusion-index.json', text)
+        self.assertNotIn('dikeckaan', text)
+
+
+if __name__ == '__main__':
+    unittest.main()
