@@ -35,8 +35,8 @@ def run(command, platform_fixture=None, merge=False):
 
 
 def run_parallel(jobs):
-    """Run independent (command, platform fixture) jobs in their own containers at
-    once. Each job's stdout and stderr print together, in job order, after all end;
+    """Run independent (command, platform fixture) jobs in their own containers,
+    four at a time. Each job's stdout and stderr print together, in job order, after all end;
     the first failed job is then raised."""
     from concurrent.futures import ThreadPoolExecutor
     # One shared mount point for every container, created before any starts.
@@ -46,8 +46,10 @@ def run_parallel(jobs):
     def one(job):
         try:return 0,run(*job,merge=True)
         except subprocess.CalledProcessError as error:return error.returncode,error.output
+    # Four at a time: with all eight under qemu at once, a shutdown-timing case
+    # (test_data_events' 5 s SIGTERM wait) missed its window once.
     try:
-        with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
+        with ThreadPoolExecutor(max_workers=min(4, len(jobs))) as pool:
             results=list(pool.map(one,jobs))
     finally:
         if created_uptime:uptime.unlink(missing_ok=True)

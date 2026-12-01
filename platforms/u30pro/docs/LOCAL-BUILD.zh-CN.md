@@ -68,7 +68,7 @@ python3 tools/build-release.py run --config tools/build-layout.local.json --work
 `test-u30pro-native.sh` 的约 60 项检查彼此独立（各自的临时目录、容器和套接字），由
 `tools/parallel-checks.py` 同时运行，默认 8 项，`U30PRO_CHECK_JOBS` 可改；每项的输出在结束后
 整段打印，出现失败后不再启动新的检查。`test-u30pro-root.py` 中目标 Python 下的 8 组单元测试
-也各用一个容器同时运行。
+各用一个容器，每次最多同时运行 4 个（8 个同时跑时，一个依赖退出时限的用例曾经超时）。
 
 下次构建输入完全相同时跳过对应的组，日志写明沿用的记录；每一步通过时日志记下用时。
 设 `U30PRO_FORCE_TESTS=1` 强制两组都重跑。源码有未提交改动时照常运行，不写记录。
