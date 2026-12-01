@@ -170,7 +170,7 @@ class GenericDevice(unittest.TestCase):
         assets = dest/'files/boot'
         assets.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(top/'desktop/boot_image.py', dest/'boot_image.py')
-        shutil.copyfile(top/'boot/build-boot-image.py', assets/'build-boot-image.py')
+        shutil.copyfile(TOP/'boot/build-boot-image.py', assets/'build-boot-image.py')
         init = top/'boot/init' if profile == 'mu300' else top/'devices/u30pro/init'
         shutil.copyfile(init, assets/'original-init')
         for name in ('storage.sh','storage-lib.sh','internal-ext4.sh','part-prepare.sh','part-progress.sh',
@@ -181,7 +181,7 @@ class GenericDevice(unittest.TestCase):
         paths = {name: 'payload/'+name for name in ('mu300-vendor-from-device.sh','u30pro-map.tsv','boot-components.bin')}
         for name in ('android-bootchain.sh','bootchain.sh','configure.sh'):
             (dest/name).write_text('fixture')
-        shutil.copyfile(top/'tools/android-install.sh',self.root/'payload/android-install.sh')
+        shutil.copyfile(TOP/'tools/android-install.sh',self.root/'payload/android-install.sh')
         (self.root/'payload/payload.sha256').write_text('0'*64+'  boot-components.bin\n')
         paths.update({name: 'payload/'+name for name in ('android-install.sh','payload.sha256')})
         manifest = {'format': 3, 'kernel': '6.18' if profile == 'mu300' else '6.12',
@@ -272,7 +272,7 @@ class GenericDevice(unittest.TestCase):
                'MU300_VENDOR_SHA': hashlib.sha256(checks.read_bytes()).hexdigest()}
         for top, platform in ((TOP,'mu300'), (PRO,'u30pro')):
             dest = self.root/platform
-            command = ['sh', str(top/'tools/mu300-vendor-from-device.sh'), str(dest), 'openwrt']
+            command = ['sh', str(TOP/'tools/mu300-vendor-from-device.sh'), str(dest), 'openwrt']
             result = subprocess.run(command, env={**env, 'MU300_PLATFORM':platform},
                                     capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -314,7 +314,7 @@ class GenericDevice(unittest.TestCase):
                 (rootfs/'opt').mkdir()
                 for path in (rootfs, rootfs/'lib', rootfs/'lib/firmware', rootfs/'opt'):
                     path.chmod(0o755)
-                result = subprocess.run(['sh', str(top/'tools/mu300-vendor-from-device.sh'), str(rootfs), 'openwrt'],
+                result = subprocess.run(['sh', str(TOP/'tools/mu300-vendor-from-device.sh'), str(rootfs), 'openwrt'],
                                         env={**env, 'MU300_PLATFORM': platform}, capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual((rootfs/'lib/firmware/wcnmodem.bin').read_bytes(), b'wcn')

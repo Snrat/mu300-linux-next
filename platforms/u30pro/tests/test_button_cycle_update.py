@@ -12,7 +12,8 @@ from test_update import Update
 class ButtonUpdate(Update):
     def test_first_and_followup_keep_cycle_and_pair_preferences(self):
         files={
-            **{dest:TOP/src for dest,src in {
+            # devices/ is this platform's; every other source is shared at the repository root.
+            **{dest:(TOP if src.startswith('devices/') else REPO)/src for dest,src in {
                 'opt/mu300/bin/u30pro-card-pair':'devices/u30pro/overlay/opt/mu300/bin/u30pro-card-pair',
                 'usr/share/ucode/mu300/u30pro-card-pair.uc':'devices/u30pro/overlay/usr/share/ucode/mu300/u30pro-card-pair.uc',
                 'usr/sbin/u30pro-sim-preinit':'devices/u30pro/overlay/usr/sbin/u30pro-sim-preinit',

@@ -4,8 +4,8 @@ import runpy
 import unittest
 from pathlib import Path
 
-import test_model_name as shared
 from helpers import BIN
+import test_model_name as shared
 TOP = Path(__file__).resolve().parents[1]  # this platform directory
 
 SCAN = ('tools', 'devices', 'rootfs', 'openwrt', 'desktop')

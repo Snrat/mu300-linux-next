@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 import unittest
 
+import helpers  # noqa: F401  (puts the repository's tests/ on sys.path)
 from native_dashboard_fixture import Snapshot
 
 TOP = Path(__file__).resolve().parents[1]

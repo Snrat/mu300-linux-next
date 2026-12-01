@@ -27,7 +27,7 @@ class Delivery(unittest.TestCase):
             saved={'etc/config/unisoc_modem':config,'etc/config/u30pro_native_control':native,
                    'etc/config/wireless':b'USER WIFI','root/user-data':b'KEEP DATA'}
             code={
-              **{dest:(TOP/src).read_bytes() for dest,src in {
+              **{dest:((TOP if src.startswith('devices/') else REPO)/src).read_bytes() for dest,src in {
                 'opt/mu300/bin/u30pro-card-pair':'devices/u30pro/overlay/opt/mu300/bin/u30pro-card-pair',
                 'usr/share/ucode/mu300/u30pro-card-pair.uc':'devices/u30pro/overlay/usr/share/ucode/mu300/u30pro-card-pair.uc',
                 'usr/sbin/u30pro-sim-preinit':'devices/u30pro/overlay/usr/sbin/u30pro-sim-preinit',
