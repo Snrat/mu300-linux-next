@@ -78,6 +78,7 @@ class ConfigTests(unittest.TestCase):
             with self.assertRaisesRegex(Invalid,'hard_blocked'):unblock_adapter('hci1',root)
             self.assertEqual((root/'hci1/rfkill2/soft').read_text(),'1\n')
 
+    @requires('linux', why="the HCI UART opens the controller at Linux's termios.B1500000")
     def test_h4_vendor_command_framing_and_rejection(self):
         import pty
         import threading

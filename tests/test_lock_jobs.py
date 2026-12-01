@@ -133,6 +133,7 @@ print('OK')
         return dict(self.extra, MU300_PLATFORM_FILE=platform,
                     MU300_SIM_SLOT=str(slot), TEST_AUTO_MODE='152')
 
+    @requires('linux', why='the lock jobs read /proc/uptime and the boot id and parse replies with BusyBox or GNU awk')
     def test_pro_lte_to_auto_restores_mode_before_nr_setters_for_both_slots(self):
         for shell in self.each_shell():
             for slot in (0, 1):
@@ -159,6 +160,7 @@ print('OK')
             self.assertEqual(cache['mode']['label'], '4g')
             self.assertEqual(cache['endc_deferred'], 1)
 
+    @requires('linux', why='the lock jobs read /proc/uptime and the boot id and parse replies with BusyBox or GNU awk')
     def test_pro_lte_endc_preference_is_deferred_then_verified_on_auto(self):
         for shell in self.each_shell():
             for slot in (0, 1):
@@ -180,6 +182,7 @@ print('OK')
                 cache = json.loads((self.run/'lock.json').read_text())
                 self.assertEqual((cache['endc'],cache['endc_saved'],cache['endc_deferred']), ('0','off',0))
 
+    @requires('linux', why='the lock jobs read /proc/uptime and the boot id and parse replies with BusyBox or GNU awk')
     def test_pro_replay_handles_saved_lte_and_deferred_endc_before_later_auto(self):
         for shell in self.each_shell():
             env = self.pro_env(1)
@@ -203,6 +206,7 @@ print('OK')
             self.assertLess(commands.index('AT+SP5GRAN=1'), commands.index('AT+SPENDC=2'))
             self.assertEqual(json.loads(self.modem.read_text())['endc'], '2')
 
+    @requires('linux', why='the lock jobs read /proc/uptime and the boot id and parse replies with BusyBox or GNU awk')
     def test_pro_reset_from_lte_restores_nr_before_endc_and_clears_saved_intent(self):
         for shell in self.each_shell():
             self.reset(tm='152,3,0', pro_nr_gate=True)
@@ -216,6 +220,7 @@ print('OK')
             self.assertFalse((self.state/'mode').exists())
             self.assertFalse((self.state/'endc').exists())
 
+    @requires('linux', why='the lock jobs read /proc/uptime and the boot id and parse replies with BusyBox or GNU awk')
     def test_pro_ignored_mode_and_real_nr_rejection_are_not_reported_as_saved(self):
         for shell in self.each_shell():
             (self.state/'mode').write_text('4g')

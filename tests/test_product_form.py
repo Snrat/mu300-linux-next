@@ -9,6 +9,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from helpers import requires
+
 TOP = Path(__file__).resolve().parents[1]
 # The UMS9632 model libraries live in its platform directory (platforms/u30pro).
 PRO = (TOP.parents[1] if TOP.parent.name == 'platforms' else TOP)/'platforms/u30pro'
@@ -31,7 +33,6 @@ class ProductForm(unittest.TestCase):
         executable.write_text('''#!/usr/bin/python3
 import json,os,sys
 from pathlib import Path
-from helpers import requires
 store=Path(os.environ['PRODUCT_FORM_TEST_STORE'])
 state=json.loads(store.read_text())
 args=sys.argv[1:]

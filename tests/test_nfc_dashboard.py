@@ -65,6 +65,7 @@ esac''')
                 self.assertEqual(self.call(shell,'set',payload={'enabled':'1'},NFC_MODEL=model)['error'],'nfc_unsupported')
             self.assertFalse((self.tmp/'calls').exists())
 
+    @requires('flock', why='the NFC adapter serializes requests with flock(1)')
     def test_native_content_status_distinguishes_enabled_from_wifi_token(self):
         for shell in self.each_shell():
             for model in ('u30pro','f50pro'):

@@ -10,6 +10,8 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+
+from helpers import requires
 import zipfile
 
 TOP = Path(__file__).resolve().parents[1]
@@ -64,6 +66,7 @@ class Ownership(unittest.TestCase):
                     raise RuntimeError('fixture')
             with build.workspace_lock(workspace):pass
 
+    @requires('/proc/self/mountinfo', why='build-release refuses to delete staging that is a live mount')
     def test_only_owned_staging_deleted_caches_and_backups_remain(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder).resolve()
@@ -190,6 +193,7 @@ class TaskState(unittest.TestCase):
         series = extra_env['MU300_KERNEL']
         (stage / ('release-' + series + '.json')).write_text(json.dumps({'package_name':current+'-release'}))
 
+    @requires('/proc/self/mountinfo', why='build-release refuses to delete staging that is a live mount')
     def test_serial_success_cleans_only_staging_and_publishes_at_end(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(build, 'TOP', Path(folder).resolve()), \
              patch.object(build.os, 'geteuid', return_value=0), patch.object(build, 'input_check', return_value=False), \
@@ -207,6 +211,7 @@ class TaskState(unittest.TestCase):
             self.assertFalse(build.stage_path(task.workspace, 'mu300-6.18').exists())
             self.assertEqual(task.data['state'], 'complete')
 
+    @requires('/proc/self/mountinfo', why='build-release refuses to delete staging that is a live mount')
     def test_changed_sources_block_publication_after_assembly(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(build, 'TOP', Path(folder).resolve()), \
              patch.object(build.os, 'geteuid', return_value=0), patch.object(build, 'input_check', return_value=False), \
