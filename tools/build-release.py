@@ -465,7 +465,7 @@ def main():
     if families == {True}:
         if args.action not in UMS9632_ACTIONS:
             parser.error(args.action + ' is not a UMS9632 action')
-        args.config = args.config or Path(os.environ.get('U30PRO_BUILD_CONFIG', str(PRO/'tools/build-layout.json')))
+        args.config = args.config or Path(os.environ.get('U30PRO_BUILD_CONFIG', str(TOP/'tools/build-layout.json')))
         native = runpy.run_path(str(PRO/'tools/u30pro-build.py'))
         workspace, _ = native['load_layout'](args.config, args.workspace)
         native['dispatch_release'](args, command, workspace, profiles, workspace_lock=workspace_lock, task_type=Task)

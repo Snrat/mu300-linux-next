@@ -142,7 +142,7 @@ class NativeBoot(unittest.TestCase):
         current.write_bytes(old)
         with mock.patch.dict(os.environ,{
                 'U30PRO_WORKSPACE':str(workspace),
-                'U30PRO_BUILD_CONFIG':str(TOP/'tools/build-layout.json')}):
+                'U30PRO_BUILD_CONFIG':str(TOP.parents[1]/'tools/build-layout.json')}):
             repair.kernel_trial(current,wrapped,self.root/'trial')
         result=(self.root/'trial/boot.img').read_bytes()
         self.assertEqual(fw.boot(result),(wrapped.read_bytes(),fw.boot(old)[1]))

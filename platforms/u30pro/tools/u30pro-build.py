@@ -216,7 +216,7 @@ def dispatch_release(args, command, workspace, profiles, *, workspace_lock, task
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=('plan', 'check', 'kernel'))
-    parser.add_argument('--config', type=Path, default=Path(os.environ.get('U30PRO_BUILD_CONFIG', str(TOP/'tools/build-layout.json'))))
+    parser.add_argument('--config', type=Path, default=Path(os.environ.get('U30PRO_BUILD_CONFIG', str(REPO/'tools/build-layout.json'))))
     parser.add_argument('--workspace', type=Path)
     parser.add_argument('--sources-only', action='store_true')
     parser.add_argument('--configure-only', action='store_true')

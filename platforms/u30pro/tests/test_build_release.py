@@ -22,7 +22,7 @@ build = importlib.util.module_from_spec(spec); spec.loader.exec_module(build)
 
 
 native = runpy.run_path(str(TOP/'tools/u30pro-build.py'))
-CONFIG = TOP/'tools/build-layout.json'
+CONFIG = TOP.parents[1]/'tools/build-layout.json'  # the ums9632 section
 PROFILES = ('u30pro-6.18', 'f50pro-6.18')
 
 

@@ -178,7 +178,7 @@ class PublicInputs(unittest.TestCase):
             bootstrap.materialize(archive, target, self.record(b'other'))
 
     def test_default_paths_do_not_require_the_maintainers_machine(self):
-        config = json.loads((TOP/'tools/build-layout.json').read_text())
+        config = json.loads((TOP.parents[1]/'tools/build-layout.json').read_text())['ums9632']
         text = json.dumps(config).lower()
         for value in ('/mnt/d/', '/home/kano', 'd:/git', 'e5-linux', 'e5-openwrt-src', 'stock_capture', 'partition_reference'):
             self.assertNotIn(value, text)
@@ -216,7 +216,7 @@ class PublicInputs(unittest.TestCase):
             with mock.patch.object(bootstrap.urllib.request, 'urlopen', side_effect=AssertionError('network access')):
                 source = bootstrap.repository_input(record)
             self.assertTrue(source.is_relative_to(TOP))
-        config = json.loads((TOP/'tools/build-layout.json').read_text())
+        config = json.loads((TOP.parents[1]/'tools/build-layout.json').read_text())['ums9632']
         self.assertTrue({'input_archive','input_manifest','boot_templates','board_bundle'}.isdisjoint(config))
 
     def test_repository_input_rejects_escape_corruption_and_stale_override(self):

@@ -18,13 +18,18 @@ def installer_tree():
 
 
 def settings(config=None, workspace=None, product=None):
-    config = Path(config or os.environ.get('U30PRO_BUILD_CONFIG') or TOP/'tools/build-layout.json').resolve()
-    data = json.loads(config.read_text())
-    if 'extends' in data:
-        if data['extends'] != 'build-layout.json' or config.parent != (TOP/'tools').resolve():
+    # One repository layout; the UMS9632 products read its ums9632 section. A local
+    # override extends it and lists only the keys it changes, in its own ums9632 section.
+    config = Path(config or os.environ.get('U30PRO_BUILD_CONFIG') or REPO/'tools/build-layout.json').resolve()
+    raw = json.loads(config.read_text())
+    if 'extends' in raw:
+        if raw['extends'] != 'build-layout.json' or config.parent != (REPO/'tools').resolve():
             raise ValueError('Local build overrides must explicitly extend tools/build-layout.json')
-        defaults = json.loads((TOP/'tools/build-layout.json').read_text())
-        data = {**defaults, **data}
+        base = json.loads((REPO/'tools/build-layout.json').read_text())
+        raw = {**base, 'ums9632': {**base['ums9632'], **raw.get('ums9632', {})}}
+    if not isinstance(raw.get('ums9632'), dict):
+        raise ValueError('Expected a build layout with a ums9632 section')
+    data = raw['ums9632']
     if data.get('format') != 1 or data.get('family') != 'u30pro':
         raise ValueError('Expected an explicit U30 Pro build layout')
     selected = Path(workspace or os.environ.get('U30PRO_WORKSPACE') or data['workspace']).expanduser()

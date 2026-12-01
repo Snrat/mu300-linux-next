@@ -277,11 +277,11 @@ class RetainedRoot(unittest.TestCase):
             self.assertFalse(any(n.startswith(('tmp/','run/')) for n in names))
 
     def test_boot_validation_uses_the_selected_layout(self):
-        config = json.loads((TOP/'tools/build-layout.json').read_text())
+        config = json.loads((TOP.parents[1]/'tools/build-layout.json').read_text())['ums9632']
         config['kernel_objects'] = '{workspace}/selected-objects'
         config['boot_templates'] = '{workspace}/selected-templates'
         selected = self.work/'selected.json'
-        selected.write_text(json.dumps(config))
+        selected.write_text(json.dumps({'ums9632': config}))
         original = package.runpy.run_path
 
         def inspect_inputs(paths):

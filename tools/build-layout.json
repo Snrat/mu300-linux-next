@@ -14,5 +14,28 @@
     "mu300-6.18": {
       "kernel": "{workspace}/kernels/mu300-6.18.54"
     }
+  },
+  "ums9632": {
+    "format": 1,
+    "lpac_apks": "{workspace}/artifacts/lpac",
+    "wifi_apks": "{workspace}/artifacts/u30pro-wifi",
+    "bluetooth_decoder": "{workspace}/artifacts/bluetooth-decoder",
+    "family": "u30pro",
+    "workspace": "~/openwrt-build",
+    "kernel_source_kind": "downloaded",
+    "kernel_source": "{workspace}/sources/u30pro-linux-{kernel}",
+    "kernel_objects": "{workspace}/objects/u30pro/release-{kernel}",
+    "busybox": "{workspace}/artifacts/u30pro-tools/busybox",
+    "at_transport": "{workspace}/artifacts/u30pro-tools/mu300-atd-io",
+    "maintenance": "{workspace}/package-work/{product}-release/root",
+    "theme": "{workspace}/cache/u30pro-inputs/theme/luci-theme-aurora-1.4.0-r20260920.apk",
+    "installer_artifacts": "{workspace}/artifacts/openwrt-tools/{installer_revision}",
+    "installer_artifacts_kind": "registered",
+    "headers": "{workspace}/artifacts/u30pro-dev/include",
+    "rootfs_image": "u30pro-rootfs:{openwrt}",
+    "compiler": {
+      "kind": "toolchain",
+      "directory": "{workspace}/toolchains/openwrt-{openwrt}"
+    }
   }
 }

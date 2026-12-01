@@ -104,7 +104,7 @@ class PortBoundaries(unittest.TestCase):
                 build.check_sources(root)
 
     def test_layout_and_kernel_recipe_cannot_select_mu300(self):
-        workspace, paths = build.load_layout(TOP / 'tools/build-layout.json')
+        workspace, paths = build.load_layout(TOP.parents[1] / 'tools/build-layout.json')
         expected = Path(os.environ.get('U30PRO_WORKSPACE', str(Path.home()/'openwrt-build'))).resolve()
         self.assertEqual(workspace, expected)
         self.assertTrue(paths['kernel_source'].is_relative_to(workspace))
