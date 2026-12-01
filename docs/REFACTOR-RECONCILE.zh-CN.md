@@ -685,7 +685,7 @@ UMS9620 的专有文件以后再移到 `platforms/ums9620`。
 | D2 | 一个 `desktop/`：Pro 的分支并入根目录，按平台显式启用（`/etc/mu300/platform`、init 标记、清单的 `platform`）；`package.py` 的 `assemble(..., platform='u30pro')` 加入 UMS9632 原生启动适配器（平台目录只剩 `desktop/native_u30pro.py`）；`target-root.py` 移到共享的 `tools/` | B15（`5b10b5f1`）：根文件系统只差标识；MU300 包的 `desktop/` 有 4 个文件带上平台分支，两款 Pro 改用根目录的更新入口并多了 `update_control.py`；修复工具不变。MU300 的安装路径有改动，需 D5 实机验证 |
 | D3a | `tools/rootfs-archive.py`：两个系列的根文件系统写成同一种规范 tar（成员名不带 `./`、不写根目录项，修改时间统一为源码提交时间，GNU 格式，按路径排序，硬链接在后）；内容、权限、属主、链接不变，带扩展属性的成员拒绝而不是丢弃 | B16（`41814c06`）：三款根文件系统的内容、权限、属主与 B15 相同，只差标识；MU300 少了根目录项 `.`；所有成员时间相同、无 `./`、无 PAX 记录。第一次 B16 因 MU300 打包脚本按 `./` 名字检查必需文件而停止，已修正 |
 | D3 | 通用包 format 2（`installer/backend/fusion_components.py`）：每个文件和每段根文件系统按 SHA-256 只存一份；根文件系统压缩包是一个 gzip 流，由各段独立压缩的 deflate 数据（共享、平台、机型、tar 结束）加 gzip 头和各机型的尾部拼成，安装时原样连接，不重新压缩；`fusion-install.py` 和后端 `universal.py` 按设备型号拼出安装目录；打包后从通用包还原每一款并用发布校验器再验一遍 | B16：通用包 151.5 MB → 81.7 MB；共享段 26.1 MB、UMS9632 平台段 9.8 MB 各存一份；U30 Pro 与 F50 Pro 的 103 个安装器文件中 94 个是同一组件 |
-| D4 | 签名：`installer/backend/fusion_signature.py` 用纯 Python 校验 SSH 签名和 Ed25519（RFC 8032）；`fusion-signers` 列出维护者的发布公钥（`mu300-fusion`，`SHA256:79gukGbuioOEqn35Bnpe27ucoHB8PGwoVdDZn3UvvHY`）；`fusion-bundle.py --sign` 经 ssh-agent 签名，`tools/fusion-sign.py` 在私钥所在的 Windows 上签名；安装入口未签名默认拒绝（`--allow-unsigned`），签名不符一律拒绝 | 离线：RFC 8032 测试向量、真实 `ssh-keygen` 签名、篡改、换用途、过期、未列出的密钥、包内列表缺这把公钥，在 WSL 和 Windows 都通过；B17（`1affdb12`）经维护者同意用发布密钥签名，Windows 的 `ssh-keygen -Y verify`、便携入口和后端的 `package` 命令都校验通过，显示签名者 `mu300-fusion` |
+| D4 | 签名：`installer/backend/fusion_signature.py` 用纯 Python 校验 SSH 签名和 Ed25519（RFC 8032）；`fusion-signers` 列出维护者的发布公钥（`mu300-fusion`，`SHA256:79gukGbuioOEqn35Bnpe27ucoHB8PGwoVdDZn3UvvHY`）；`fusion-bundle.py --sign` 经 ssh-agent 签名，`tools/fusion-sign.py` 在私钥所在的 Windows 上签名；安装入口未签名默认拒绝（`--allow-unsigned`），签名不符一律拒绝 | 离线：RFC 8032 测试向量、真实 `ssh-keygen` 签名、篡改、换用途、过期、未列出的密钥、包内列表缺这把公钥，在 WSL 和 Windows 都通过；B17（`1affdb12`）经维护者同意用发布密钥签名，Windows 的 `ssh-keygen -Y verify`、便携入口和后端的 `package` 命令都校验通过，显示签名者 `mu300-fusion`（`ssh-keygen` 当时用的是临时列表；仓库列表的格式到 `97a7d641` 才改对，见第 9 节） |
 | D5 | U30 Air 实机，签名的 B17 | 重装（`--reinstall-part`）成功，D2 合并后的 MU300 安装路径通过；设备上 2342 个系统文件与安装包逐个相同，修改时间都是提交时间；整套检查与 B7 一致，唯一差异是满电时不接管充电（预期）。卸载后全新安装：先修好后端两个以前就有的缺陷（`bc72dc6d` 卸载 format 3 的包，`9634bd68` 在线缩容前验证 root），再用后端卸载（Android 数据分区扩回、数据保留），然后在线缩容全新安装，都通过；新装后 2342 个系统文件相同，整套检查与重装一致。详见[交接记录](FUSION-HANDOFF.zh-CN.md)的 B17 一节 |
 
 实现中改动计划的三处：
@@ -702,5 +702,19 @@ UMS9620 的专有文件以后再移到 `platforms/ums9620`。
 - `platforms/ums9632` 只剩按平台保留的文件：满足，由 `test_platform_tree` 登记。
 
 遗留：
-- 电脑端原生安装器和 OpenWrt-Tools.apk 用新后端重建，放在阶段 E。
+- 电脑端原生安装器和 OpenWrt-Tools.apk：阶段 E 决定 R1 只发便携版，由阶段 G 取代。
 - V50、U30 Pro、F50 Pro 只有离线验证。
+
+## 9. 阶段 E：第一个完整发行版 R1（fusion-1.0.0）
+
+计划和决定（2026-12-01）：先合并 `ci/tests-green` 再把 main 快进到合并提交；R1 只发便携版，给它加上保留数据的安装和卸载；版本名 `fusion-1.0.0`。
+
+| 步骤 | 内容 | 验证 |
+|---|---|---|
+| E0 | `ci/tests-green`（C 阶段末切出，5 个提交）合并进 `refactor/b-extensions`（`ce124e8e`），两个平台测试随 D1 改到 `platforms/ums9632`；main 从 R0.5 `f1a53c19` 快进到 `ce124e8e` | WSL：根目录 1590 项只剩 3 项已知的环境失败（另 7 项现在按缺少的工具跳过），UMS9632 228 项全过，安装器失败集合与合并前相同。GitHub：Ubuntu、Windows 通过；macOS 两次没分到运行器被取消。经维护者同意，先快进 main，macOS 之后重跑 |
+| E1 | `release-version` 改为 `fusion-1.0.0`，README 如实写验收范围 | 读版本号的测试在 WSL 通过 |
+| E2 | 便携入口菜单：1 保留数据安装（`--install`）、2 卸载（`--uninstall`）、3 命令行安装器；`--resume` 续接。`tools/fusion_driver.py` 按协议 1 驱动包内后端，`format_android` 提议和 `wipe` 计划一律停止；`paramiko`、`cryptography`、`lz4` 先检查。`fusion-bundle.py` 把后端源码（`backend_files()`）放进包 | `tests/test_fusion_driver.py` 18 项（含从包内文件启动真实后端）；WSL 1608 项只差已知环境失败 |
+| E3 | 构建 B18（`92d1c304`），发现签名者列表格式问题，修复（`97a7d641`）后构建 B19 并签名；扩展包按 R1 镜像重建 | B19 与 B18、B17 逐文件比对只有预期差异；三种校验器都认可签名；两个扩展包通过三款根文件系统的依赖检查 |
+| E4 | U30 Air 只用 R1 便携入口：卸载、保留数据全新安装、整套检查、命令行重装、Android 与 OpenWrt 互切、发行身份 | 全部通过，详见[交接记录](FUSION-HANDOFF.zh-CN.md) R1 一节 |
+
+R1 的完整包（签名通用包、三款内层 ZIP、`release.json`）和扩展包是阶段 F 组件级 OTA 的起点，保留在 `release/` 和构建机上，不能删除。

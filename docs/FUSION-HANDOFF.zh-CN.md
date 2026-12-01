@@ -1,6 +1,6 @@
 # MU300 Fusion 项目交接
 
-记录日期为 2026-12-01。项目仓库为 [Snrat/mu300-linux-next](https://github.com/Snrat/mu300-linux-next)，可见性为私有。当前版本名为 `fusion-1.0.0`（R1，验收中）；R1 之前的构建都叫 `fusion-0.1.0-preview.4`。
+记录日期为 2026-12-01。项目仓库为 [Snrat/mu300-linux-next](https://github.com/Snrat/mu300-linux-next)，可见性为私有。当前版本名为 `fusion-1.0.0`（R1，2026-12-02 在 U30 Air 验收）；R1 之前的构建都叫 `fusion-0.1.0-preview.4`。
 
 ## 当前状态
 
@@ -298,7 +298,7 @@ B17 比 B16 只多了 Windows 上的签名工具 `tools/fusion-sign.py` 和列�
 
 | 项 | 结果 |
 | --- | --- |
-| 包 | `refactor/b-extensions` 的 `1affdb12`。WSL 构建出未签名通用包后，经维护者同意，在 Windows 上用发布密钥 `mu300-fusion` 签名：`release/b17-1affdb12-signed/MU300-fusion-0.1.0-preview.4-universal-portable.zip`，81.8 MB，SHA-256 `2ee131e3bbb171fe718bc8a97465f7980c97cf1d656bfcdcb085d6c455e2c2de`。Windows 的 `ssh-keygen -Y verify` 校验通过 |
+| 包 | `refactor/b-extensions` 的 `1affdb12`。WSL 构建出未签名通用包后，经维护者同意，在 Windows 上用发布密钥 `mu300-fusion` 签名：`release/b17-1affdb12-signed/MU300-fusion-0.1.0-preview.4-universal-portable.zip`，81.8 MB，SHA-256 `2ee131e3bbb171fe718bc8a97465f7980c97cf1d656bfcdcb085d6c455e2c2de`。Windows 的 `ssh-keygen -Y verify` 校验通过（用的是一行不带 `valid-after` 的临时列表；仓库列表的格式问题见 R1 一节） |
 | 签名和组装 | 便携入口 `Fusion-Install.py` 和后端的 `package` 命令都显示签名者 `mu300-fusion`，按设备型号拼出 MU300 安装目录。两条路径拼出的 `mu300-openwrt.tar.gz` 逐字节相同（SHA-256 `1db11c7d…`） |
 | 卸载 | 第一次（20:41）：后端找不到 `boot-linux.img`，误要求清空 Android 数据，驱动脚本拒绝，没有写设备。合并修复 `bc72dc6d` 后重做（22:06–22:09，约 3.5 min）：计划不再要求清空数据；删除 `mu300root`，把 4 GiB 并回 Android 数据分区（20.35 GB → 24.65 GB）并扩容加密的 f2fs，数据保留（已用 3.76 GB 不变，开机设置仍为已完成）；两个槽位的启动分区恢复为原厂镜像，验证启动状态 green。设备自动重启两次，驱动脚本自动重连。卸载前备份了 B7 和 B17 的 `/etc` |
 | 全新安装 | CLI 安装器 `--part` 在没有空闲分区空间时要格式化 userdata、清空 Android，回答 no 取消，没有写入（见问题 3）。改用后端的在线缩容安装：第一次在计划阶段因“root 未验证”停止，没有写入（见问题 2）；修复 `9634bd68` 后按同一计划执行（22:20–22:25，约 5 min）：Android 运行中在线缩容到 20.35 GB，正常重启一次，写入 OpenWrt，重启后经 SSH 校验文件系统 4 GiB；热点从 Android 导入。这也是图形界面读取 64 MiB 原厂 boot（`2f9c02c6`）的第一次实机验证 |
@@ -316,5 +316,32 @@ B17 的问题和未测项：
 4. 卸载后 Android 上还留着安装时放的切换命令 `/data/adb/mu300/mu300-linux`，它会报告“未安装 Linux”并拒绝切换；早期的 Magisk 模块 `mu300_linux_switch` 也还在。两者都不影响使用，没有清理。
 5. 1.1.1.1 仍然不通，与 B7 相同（网络侧）。
 6. 只验证了 Python 后端和便携入口。电脑端原生安装器和 OpenWrt-Tools.apk 要用新后端重建后才能读 format 2 和签名，放在阶段 E。V50、U30 Pro、F50 Pro 没有实机，只有离线验证。
+
+### R1：fusion-1.0.0 上机验收（阶段 E，2026-12-02）
+
+| 项 | 结果 |
+| --- | --- |
+| 包 | `refactor/b-extensions` 的 `97a7d641`，构建 B19。签名版 `release/b19-97a7d641-signed/MU300-fusion-1.0.0-universal-portable.zip`，82.4 MB，SHA-256 `e26480541c8f65a6b1be3ee381163836f305ba46eaf967b66c97a7ffc30097cf`；未签名的原包在 `release/b19-97a7d641/`（SHA-256 `e80d0886…`）。经维护者同意，用发布密钥 `mu300-fusion` 签名 |
+| 签名校验 | 用仓库的 `installer/backend/fusion-signers`：Windows 的 `ssh-keygen`（9.5p2）、Git 的 `ssh-keygen`（10.2p1）和包内校验器都显示签名者 `mu300-fusion`；包里带的签名者列表与仓库相同 |
+| 与 B17 的差异 | 三款根文件系统只差版本标识（`image-version`、`release.json`，Pro 的 OTA `current.json`）和 MU300 的 `apk.log`；内层包只差标识、清单哈希和 MU300 重新链接的内核启动组件。通用包多了 `fusion_driver.py` 和 `installer/` 下的后端（81 个文件） |
+| 卸载（`Fusion-Install.py --uninstall`） | 从 B17 卸载，00:01–00:05，约 3.5 min。计划：删除 `mmcblk0p76`，数据分区 18.95 → 22.95 GiB，`wipe=false`，输入 yes 后执行；设备自动重启两次，入口自动重连无线 ADB。之后验证启动状态 green，开机设置仍为已完成，`/data` 已用 3.98 GiB（前一晚 3.59 GiB，增加的是 Android 自身的数据），两槽启动分区都是原厂镜像 |
+| 全新安装（`--install`） | 00:05–00:11，约 5.5 min。计划：Android 运行中在线缩容 22.95 → 18.95 GiB，新建 4 GiB OpenWrt 分区，`wipe=false`；Android 正常重启一次，写入并校验后，入口询问是否立即重启进 OpenWrt，回答 yes 由后端执行重启，再经 SSH 校验 4 GiB。热点从 Android 导入 |
+| 系统文件 | 全新安装后和重装后各比对一次：2342 个系统文件与安装包逐个 SHA-256 相同，多出的 380 个是安装时从 Android 导入的固件和运行库 |
+| 整套检查 | 各节返回码与 B17 的全新安装那轮相同：卡 2 拨号（IPv4 100.79.x 和运营商 IPv6 /64）、DNS、流量记账、热点、NFC、按键设置、`mu300-sysd`；满电时不接管充电；日志报错种类相同、没有回溯。检查时到 Cloudflare `2606:4700:4700::1111` 的 IPv6 ping 不通，几分钟后再测通了，阿里、Google 的 IPv6 也通，属网络侧的偶发 |
+| 重装（菜单“其他”进入命令行安装器，选 4） | 只清空 OpenWrt 分区，启动链两槽相同未写入，约 2.5 min |
+| Android 与 OpenWrt 切换 | OpenWrt 上 `mu300-next-boot android` 后重启，58 s 进入 Android；Android 上 `su -c /data/adb/mu300/mu300-linux`（先 `--dry-run`）切回，27 s 后 OpenWrt 的 SSH 可用 |
+| 发行身份 | 设备上 `image-version` 为 `mu300-fusion-1.0.0-r20261201.153726-g97a7d641-sd28a11b7`，`release.json` 的源码提交为 `97a7d641` |
+| 扩展包 | 按 R1 镜像重新构建，放在构建机 `/srv/fusion/ext-ws/release/extensions-r1/`：OpenClash `openclash-0.48.002-1`（SHA-256 `a8f171a6…`）、PassWall2 `passwall2-26.11.23-2`（`d8f4377b…`），都通过三款 R1 根文件系统的依赖检查。没有上机安装 |
+
+R1 过程中发现并已修复的问题：
+
+1. **签名者列表的格式**（`97a7d641`）：`fusion-signers` 的选项用空格分隔，`ssh-keygen` 读不了（报 invalid key），文档里的手动验证因此不能用；包内的校验器却接受。B17 当时是用一行不带 `valid-after` 的临时列表验证的，没有发现。签名本身不受影响。现在选项写成一个逗号分隔的字段，校验器也按 `ssh-keygen` 的规则解析。B18（`92d1c304`）因此作废，没有发布。
+2. **便携版只能格式化安装**（E2，`92d1c304`）：CLI 安装器在 userdata 加密时只能格式化 Android。便携包现在带上后端，菜单第 1、2 项保留数据安装和卸载。
+
+R1 的未测项：
+
+1. V50、U30 Pro、F50 Pro 没有实机，后端的保留数据安装和卸载在这些机型上只有离线覆盖。
+2. 电脑端原生安装器和 OpenWrt-Tools.apk 不在 R1 内，由阶段 G 取代。
+3. GitHub 上 main 的 Tests 工作流：Ubuntu、Windows 通过；macOS 两次排队 15 分钟没有分到运行器就被取消，没有执行任何步骤，待重跑。
 
 相关资料还有[整合结构](FUSION-INTEGRATED.zh-CN.md)、[离线测试和构建依赖](FUSION-DELIVERY.zh-CN.md)及[源码集成记录](FUSION-PR-STATUS.md)。
