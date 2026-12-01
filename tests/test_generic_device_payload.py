@@ -345,7 +345,7 @@ class GenericDevice(unittest.TestCase):
 
     def test_verified_reinstall_resume_never_replays_root_write(self):
         profile = 'mu300'
-        manifest = self.build_fixture(TOP, profile)
+        manifest = self.build_fixture(profile)
         installer = runpy.run_path(str(TOP/'desktop/installer.py'))['install']
         args = SimpleNamespace(boot_openwrt=False, resume=False, tf=False, reinstall_part=True, data=False,
                                backup_dir=str(self.root), apn='', grow_fs=True)
