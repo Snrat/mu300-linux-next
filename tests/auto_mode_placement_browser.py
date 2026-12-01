@@ -54,8 +54,10 @@ with sync_playwright() as p:
                         M.waitLockJob=()=>Promise.resolve({ok:1,state:'done'});
                         M.callLockGet=()=>Promise.resolve(state);
                         const AutoMode=new Function('baseclass','rpc','M',sources[1])(base,rpc,M);
-                        window.view=new Function('view','M','L','R','poll','AutoMode',sources[2])(
-                            base,M,L,{poll:()=>()=>{}},{add(){},remove(){}},AutoMode);
+                        // The roaming section has its own tests; here it only has to mount and dispose.
+                        const Roaming={mount:()=>({dispose(){}})};
+                        window.view=new Function('view','M','L','R','poll','AutoMode','Roaming',sources[2])(
+                            base,M,L,{poll:()=>()=>{}},{add(){},remove(){}},AutoMode,Roaming);
                         view.note=(text,type)=>notes.push([text,type]);
                         view.refresh=function(){this.lastLock=state;this.paint();return Promise.resolve();};
                         view.loadServing=view.loadServingMeta=()=>Promise.resolve();

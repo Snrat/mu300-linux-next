@@ -1,4 +1,10 @@
-"""Actual browser controls and theme tokens; RPC/upload are isolated mocks."""
+"""Actual browser controls and theme tokens; RPC/upload are isolated mocks.
+
+Uses Playwright's own Chromium: its headless mode records and decodes the generated
+test video (installed Chrome's headless mode recorded an empty one). --browser PATH
+selects another Chromium build.
+"""
+import argparse
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 import base64
@@ -8,9 +14,9 @@ TOP=Path(__file__).resolve().parents[1]
 REPO = TOP.parents[1]  # repository root: shared sources
 common=(REPO/'openwrt/luci-app-mu300/htdocs/luci-static/resources/mu300/common.js').read_text(encoding='utf8')
 source=(TOP/'devices/u30pro/native/ui/native-control/overlay/www/luci-static/resources/view/system/u30pro-wallpaper.js').read_text(encoding='utf8')
+ap=argparse.ArgumentParser();ap.add_argument('--browser');args=ap.parse_args()
 with sync_playwright() as p:
-    chrome=Path('C:/Program Files/Google/Chrome/Application/chrome.exe')
-    browser=p.chromium.launch(headless=True,**({'executable_path':str(chrome)} if chrome.exists() else {}))
+    browser=p.chromium.launch(headless=True,**({'executable_path':args.browser} if args.browser else {}))
     for theme in ('aurora','bootstrap'):
         for dark in (False,True):
             for lang in ('zh-cn','en','tr'):

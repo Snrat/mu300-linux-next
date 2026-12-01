@@ -8,8 +8,9 @@ TOP=Path(__file__).resolve().parents[1]
 
 def main():
     parser=argparse.ArgumentParser()
-    parser.add_argument('--wireless',type=Path,required=True)
-    parser.add_argument('--ui',type=Path,required=True)
+    parser.add_argument('--wireless',type=Path,required=True,help='the pinned LuCI view/network/wireless.js before '
+                        'filter-wifi-ciphers (from a built root: run it with ROOT --remove on a copy)')
+    parser.add_argument('--ui',type=Path,required=True,help='the pinned LuCI ui.js')
     args=parser.parse_args()
     text=args.wireless.read_text(encoding='utf-8')
     start=text.rfind('o=',0,text.index("'cipher',"));end=text.index('const crypto_modes',start)

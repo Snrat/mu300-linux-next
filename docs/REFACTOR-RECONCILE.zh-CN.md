@@ -666,3 +666,10 @@ Pro 源码检查（59 项）和根目录检查在 B13 构建中重新运行并�
 `d0e1f9e8be00f8706db35fdf0151d2d06766418b177bdaf734141e9dc9180c7a`）与 B12 相比，三款根文件系统只差版本标识
 （`image-version`、`release.json`、OTA `current.json`，MU300 另有 `apk.log`），发布包只差标识和每次重新链接的
 MU300 内核；UMS9632 包里的 `DATA-ROAMING`、`PRODUCT-FORM`、`INCOMING-CALL-ALERTS` 三份文档逐字节不变。
+
+浏览器脚本（手动运行，Playwright 1.65.2 + Chromium 159，Windows）：26 个全部运行通过。其中 6 个在合并后已经失效，已修正：
+`dashboard_usb_state_layout.py`（缺少按键组件桩，见上表）、`auto_mode_placement_browser.py`（锁定页加载漫游组件，缺少桩）、
+`sim_follow_browser.py`（读文件未指定 UTF-8，在中文 Windows 上按 GBK 解码失败）、`cpu_idle_browser.py`（E5 仓库改为可选的 `--peer`）、
+`u30pro_wallpaper_browser.py`（改用 Playwright 自带的 Chromium：已安装的 Chrome 在无头模式下录出的测试视频是空的；`--browser` 可另选）。
+`boot_auto_browser.py`、`boot_settings_browser.py` 需要 `--repo`/`--browser`，`browser_wifi_ciphers.py` 需要未经 `filter-wifi-ciphers`
+处理的 LuCI `wireless.js` 和 `ui.js`（从 B13 根文件系统取出，再用该脚本的 `--remove` 还原），带上参数后通过。

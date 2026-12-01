@@ -1,11 +1,14 @@
-"""Exercise the actual idle switch from both repositories with fake RPC."""
+"""Exercise the actual idle switch with fake RPC; --peer adds the E5 repository's copy."""
+import argparse
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 TOP=Path(__file__).resolve().parents[1]
+ap=argparse.ArgumentParser();ap.add_argument('--peer',type=Path,help='E5 repository (luci-app-t551m)');args=ap.parse_args()
+chrome=Path('C:/Program Files/Google/Chrome/Application/chrome.exe')
 with sync_playwright() as pw:
-    browser=pw.chromium.launch(executable_path='C:/Program Files/Google/Chrome/Application/chrome.exe')
-    for repo,app in [(TOP,'mu300'),(TOP.parent/'e5-linux','t551m')]:
+    browser=pw.chromium.launch(**({'executable_path':str(chrome)} if chrome.exists() else {}))
+    for repo,app in [(TOP,'mu300')]+([(args.peer,'t551m')] if args.peer else []):
         js=repo/f'openwrt/luci-app-{app}/htdocs/luci-static/resources'
         for supported in (True,False):
             page=browser.new_page(viewport={'width':360,'height':800});errors=[]
@@ -40,4 +43,4 @@ with sync_playwright() as pw:
             assert not errors,errors
             page.close()
     browser.close()
-print('PASS: both repositories, supported/unsupported, apply, failure and actual state')
+print('PASS: '+' and '.join(app for _,app in [(TOP,'mu300')]+([(args.peer,'t551m')] if args.peer else []))+', supported/unsupported, apply, failure and actual state')

@@ -4,8 +4,8 @@ from playwright.sync_api import sync_playwright
 
 TOP=Path(__file__).resolve().parents[1]
 RES=TOP/'openwrt/luci-app-mu300/htdocs/luci-static/resources'
-SOURCE=(RES/'mu300/common.js').read_text()
-HOME=(RES/'view/mu300/home.js').read_text()
+SOURCE=(RES/'mu300/common.js').read_text(encoding='utf-8')
+HOME=(RES/'view/mu300/home.js').read_text(encoding='utf-8')
 STATUS=HOME[HOME.index('var homeStatus=function()'):HOME.index('this._stopStatus =')]
 
 with sync_playwright() as engine:
