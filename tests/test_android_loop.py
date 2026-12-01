@@ -36,7 +36,7 @@ desktop_loop_is_block() { [ -f "$1.block" ]; }
 desktop_loop_sysdev() { printf '%s\\n' "$TEST_IDENTITY"; }
 sleep() {
     echo tick >> "$TEST_TICKS"
-    if [ "$TEST_MODE" = delayed ] && [ "$(wc -l < "$TEST_TICKS")" = 3 ]; then
+    if [ "$TEST_MODE" = delayed ] && [ "$(($(wc -l < "$TEST_TICKS")))" = 3 ]; then
         : > "$TEST_BLOCK/loop31.block"
     fi
 }

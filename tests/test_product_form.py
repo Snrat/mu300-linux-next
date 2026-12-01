@@ -15,6 +15,7 @@ PRO = (TOP.parents[1] if TOP.parent.name == 'platforms' else TOP)/'platforms/u30
 SOURCE = TOP/'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/product-form'
 
 
+@requires('/dev/shm', why="the fixture keeps the device's pending form on tmpfs under /dev/shm")
 class ProductForm(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='product-form-', dir='/dev/shm')
@@ -30,6 +31,7 @@ class ProductForm(unittest.TestCase):
         executable.write_text('''#!/usr/bin/python3
 import json,os,sys
 from pathlib import Path
+from helpers import requires
 store=Path(os.environ['PRODUCT_FORM_TEST_STORE'])
 state=json.loads(store.read_text())
 args=sys.argv[1:]

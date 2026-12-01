@@ -13,13 +13,14 @@ import threading
 import time
 import unittest
 
-from helpers import TOP, missing
+from helpers import TOP, missing, requires
 
 SMS = TOP / 'rootfs/overlay/opt/mu300/bin/mu300-sms'
 AT = TOP / 'rootfs/overlay/opt/mu300/bin/mu300-at'
 RPC = TOP / 'openwrt/luci-app-mu300/root/usr/libexec/rpcd/mu300dash'
 
 
+@requires('/proc/uptime', why='mu300-sms and mu300-at measure their waits with /proc/uptime')
 class SmsTransaction(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -234,6 +235,7 @@ class SmsTransaction(unittest.TestCase):
         self.assertFalse(self.commands)
 
 
+@requires('/proc/uptime', why='mu300-sms and mu300-at measure their waits with /proc/uptime')
 class SmsJob(unittest.TestCase):
     def test_background_send_duplicate_guard_and_slot_pool(self):
         with tempfile.TemporaryDirectory() as tmp:

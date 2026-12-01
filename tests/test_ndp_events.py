@@ -5,13 +5,14 @@ import signal
 import subprocess
 import time
 import unittest
-from helpers import TOP, ShellTest
+from helpers import TOP, ShellTest, requires
 from test_modemd import wait_for
 from test_ipv6_prefix_routes import ROWS
 
 LIB=TOP/'rootfs/overlay/opt/mu300/lib/ndp-events.sh'
 SCRIPT=TOP/'openwrt/overlay/opt/mu300/bin/ndp-learn'
 
+@requires('linux', why='ndp-events reads /proc/net and process state in /proc')
 class NdpEvents(ShellTest):
     def setUp(self):
         super().setUp();self.procs=[]

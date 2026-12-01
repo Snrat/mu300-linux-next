@@ -34,7 +34,7 @@ class Publish(unittest.TestCase):
 
     def run_fixture(self, fault=None):
         with tempfile.TemporaryDirectory() as directory:
-            root=Path(directory);workspace,pending,archive,state,path,tree=self.fixture(root)
+            root=Path(directory).resolve();workspace,pending,archive,state,path,tree=self.fixture(root)
             if fault=='step':state['steps'][0]['state']='failed';path.write_text(json.dumps(state))
             if fault=='checksum':(pending/(archive.name+'.sha256')).write_text('bad  '+archive.name)
             if fault=='extra':(pending/'unverified').write_text('keep')

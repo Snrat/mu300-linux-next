@@ -7,7 +7,7 @@ import tarfile
 import zlib
 from pathlib import Path
 
-from helpers import BIN, TOP, ShellTest
+from helpers import BIN, TOP, ShellTest, requires
 
 
 def bundle(path, features='', module=b'new module'):
@@ -37,6 +37,7 @@ class UpdateBase(ShellTest):
 
 
 class Layouts(UpdateBase):
+    @requires('/run', why='mu300-next-boot keeps its state under /run')
     def test_default_retry_budget_keeps_success_bit_clear_and_saved_limits(self):
         self.stub('sync', 'exit 0')
         self.stub('flock', 'exit 0')
@@ -89,6 +90,7 @@ class Layouts(UpdateBase):
             self.assertNotEqual(result.returncode, 0)
             self.assertEqual(misc.read_bytes(), previous)
 
+    @requires('/run', why='mu300-next-boot keeps its state under /run')
     def test_actual_trial_updates_only_misc_and_does_not_change_saved_default(self):
         run=self.tmp/'trial-run';(run/'mu300').mkdir(parents=True)
         area=self.tmp/'trial-disk';(area/'.mu300').mkdir(parents=True)

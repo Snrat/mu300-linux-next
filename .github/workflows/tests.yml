@@ -5,7 +5,8 @@ name: Tests
 # 5.1 and PowerShell 7; platforms/u30pro/tests: the UMS9632 (U30 Pro, F50 Pro) platform's own tests.
 # Run them locally with: python3 tools/run-tests.py
 # A test whose tool or runtime this machine lacks skips itself and names it (tests/helpers.py requires()). On
-# Linux the job builds the OpenWrt image's ucode, ubus and uci, so the production ucode code runs.
+# Linux the job builds the OpenWrt image's ucode, ubus and uci, so the production ucode code runs; tests that
+# need a Linux host (procfs, flock, BusyBox or GNU tools) skip on macOS, which keeps the host-side tests.
 on:
   push:
     branches: [main]
@@ -24,6 +25,12 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      # The device's Python is OpenWrt 25.12's 3.13. Homebrew's python3 is newer (3.15 dropped
+      # typing.no_type_check_decorator, which the vendored dbus_next 0.2.3 imports).
+      - uses: actions/setup-python@v5
+        if: runner.os == 'macOS'
+        with:
+          python-version: '3.13'
       - name: shells and lz4
         run: |
           if [ "$RUNNER_OS" = Linux ]; then
@@ -31,6 +38,8 @@ jobs:
             sudo apt-get install -y -qq dash busybox lz4 libjson-c-dev >/dev/null
           fi
           python3 -m pip install -q lz4 || python3 -m pip install -q --break-system-packages lz4
+          # Ubuntu ships python3-cryptography; the BTHome and proxy tests encrypt with it.
+          if [ "$RUNNER_OS" = macOS ]; then python3 -m pip install -q cryptography; fi
       - name: ucode, ubus and uci of the OpenWrt image
         if: runner.os == 'Linux'
         run: |

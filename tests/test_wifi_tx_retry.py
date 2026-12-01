@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from helpers import TOP
+from helpers import TOP, skip_missing
 from test_wifi_tx_logging import function
 
 WLAN = TOP / 'upstream/modules/sprd_wlan_combo/sc2355'
@@ -28,6 +28,7 @@ class TxRetry(unittest.TestCase):
         cc = shutil.which('cc')
         if not cc:
             self.skipTest('requires a host C compiler')
+        skip_missing(self, 'linux', why='the sanitizer fixtures link Linux kernel driver code non-PIE; macOS links only PIE')
         with tempfile.TemporaryDirectory(prefix='mu300-tx-retry-') as tmp:
             src, binary = Path(tmp) / 'check.c', Path(tmp) / 'check'
             src.write_text(code)

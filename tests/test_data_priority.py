@@ -2,7 +2,7 @@
 import os
 import time
 
-from helpers import ShellTest, TOP, BIN
+from helpers import ShellTest, TOP, BIN, requires
 
 
 class DataPriority(ShellTest):
@@ -123,6 +123,7 @@ esac
                     self.assertNotIn('exhausted:', log)
                     self.assertEqual(log.count('data priority confirmed:'), 2)
 
+    @requires('linux', why='mobile-data reads procfs')
     def test_dial_returns_while_at_still_blocked_then_both_fail_without_affecting_dial(self):
         self.pending.touch()
         lock = self.tmp / 'priority-0.lock'

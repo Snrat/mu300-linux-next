@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from helpers import TOP
+from helpers import TOP, skip_missing
 
 PLATFORM = TOP / 'upstream/modules/wcn_bsp/platform'
 
@@ -175,6 +175,7 @@ int main(void){
  return 0;
 }
 '''
+        skip_missing(self, 'linux', why='the sanitizer fixtures link Linux kernel driver code non-PIE; macOS links only PIE')
         with tempfile.TemporaryDirectory(prefix='wcn-power-race-') as folder:
             src, exe = Path(folder) / 'test.c', Path(folder) / 'test'
             src.write_text(code)

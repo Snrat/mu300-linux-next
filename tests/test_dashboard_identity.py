@@ -2,12 +2,13 @@
 import json
 from pathlib import Path
 
-from helpers import ShellTest, TOP
+from helpers import ShellTest, TOP, requires
 
 
 CELL = TOP / 'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/cell'
 
 
+@requires('/proc/sys/kernel/random/boot_id', why='the cell script keys its cache to the boot id')
 class DashboardIdentity(ShellTest):
     def test_ims_uri_parsing(self):
         source = CELL.read_text(encoding='utf-8')

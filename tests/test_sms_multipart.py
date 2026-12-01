@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from helpers import requires
 
 TOP=Path(__file__).resolve().parents[1]
 SMS=TOP/'rootfs/overlay/opt/mu300/bin/mu300-sms'
@@ -17,6 +18,7 @@ def pdu(text, ref=42, part=1, total=2, wide=False, stamp='62017021436500'):
     return '0044048121430008'+stamp+f'{len(payload)//2:02X}'+payload
 
 
+@requires('linux', why='mu300-sms reads /proc/uptime and decodes PDUs with BusyBox or GNU awk')
 class Multipart(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)

@@ -13,6 +13,7 @@ import tempfile
 import time
 import unittest
 import zlib
+from helpers import requires
 
 TOP=next(p for p in Path(__file__).resolve().parents if (p/'rootfs/overlay').is_dir())
 REPOS=[TOP]
@@ -52,6 +53,7 @@ def fixture(repo,slot='b'):
 def invoke(f,*args):
     return subprocess.run(['bash',str(f['helper']),*args],env=f['env'],capture_output=True,text=True,timeout=10)
 
+@requires('flock', why='the boot helper serializes boot control with flock(1)')
 class Transactions(unittest.TestCase):
     def test_both_slot_roles_missing_default_and_permanent_idempotence(self):
         for repo in REPOS:

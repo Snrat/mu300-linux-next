@@ -4,7 +4,7 @@ import shutil
 import subprocess
 import unittest
 
-from helpers import ShellTest, TOP
+from helpers import ShellTest, TOP, requires
 
 
 FORWARD = TOP / 'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/sms-forward'
@@ -149,6 +149,7 @@ for pass in 1 2 3 4 5 6 7 8 9 10; do process_sms; done
                                  ['new SIM', 'new legacy', 'live delayed'])
                 self.assertEqual(state.read_text().split('|')[0], '9')
 
+    @requires('linux', why='mu300-sms reads /proc/uptime and decodes PDUs with BusyBox or GNU awk')
     def test_pdu_import_marks_source_and_preserves_utc_offset(self):
         # Known SMS-DELIVER with +08:00 (0x23), -03:30 (0x49), +05:45 (0x32).
         for n, (tzbyte, suffix) in enumerate([('23', '+08:00'), ('49', '-03:30'), ('32', '+05:45')]):

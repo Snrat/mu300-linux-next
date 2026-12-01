@@ -4,8 +4,10 @@ import sys
 import unittest
 from pathlib import Path
 import test_v50_sim as v50
+from helpers import requires
 
 
+@requires('/proc/uptime', why='v50-sim times SIM switching with /proc/uptime')
 class PhysicalSimRf(unittest.TestCase):
     def fixtures(self):
         # V50 runs its own owner; the U30 Pro/F50 Pro engine and its model

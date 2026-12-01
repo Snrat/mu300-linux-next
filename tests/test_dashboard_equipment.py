@@ -4,10 +4,12 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from helpers import requires
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/dashboard-equipment'
 
 
+@requires('flock', why='dashboard-equipment serializes its refresh with flock(1)')
 class Equipment(unittest.TestCase):
     def test_boot_cache_slot_scope_rejection_and_single_slot(self):
         with tempfile.TemporaryDirectory() as temp:

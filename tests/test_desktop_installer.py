@@ -77,7 +77,7 @@ m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
 assert Path(m._gpt.__file__).resolve()==Path(sys.argv[3]).resolve()
 assert m._storage.part_node('sda',75)=='sda75'
 if Path(sys.argv[1]).name=='OpenWrt-Installer.py':
-    assert m.package_root()==Path(sys.argv[1]).parent
+    assert m.package_root()==Path(sys.argv[1]).resolve().parent
 print('external entry loaded')
 '''
                 result=subprocess.run([sys.executable,'-c',script,str(entry),

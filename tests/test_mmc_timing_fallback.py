@@ -4,9 +4,10 @@ import shutil
 import subprocess
 import tempfile
 import unittest
-from helpers import TOP
+from helpers import TOP, requires
 
 
+@requires('linux', why="compiles the Linux kernel's MMC timing code with the Linux toolchain")
 class Timing(unittest.TestCase):
     @unittest.skipUnless(shutil.which('cc'),'C compiler required')
     def test_failed_mode_only_and_card_removal_preserves_capabilities(self):

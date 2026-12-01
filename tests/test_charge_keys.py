@@ -5,11 +5,13 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from helpers import requires
 
 TOP=Path(__file__).resolve().parents[1]
 
 
 @unittest.skipUnless(os.name=='posix' and shutil.which('gcc'), 'native POSIX gcc required')
+@requires('/usr/include/linux/input.h', why='the key reader includes the Linux input UAPI')
 class ChargerKeys(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

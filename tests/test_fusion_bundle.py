@@ -45,7 +45,7 @@ class UniversalBundle(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix='test-fusion-bundle-')
         self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
+        self.root = Path(temp.name).resolve()
 
     def fixture(self, profile, commit=COMMIT, extra=None, label=None, *, windows=False, portable=False):
         path = self.root / f'{label or profile}.zip'

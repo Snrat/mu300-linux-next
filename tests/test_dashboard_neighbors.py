@@ -1,7 +1,7 @@
 """The dashboard must use the modem's NR band and parse LTE neighbor blocks."""
 import json
 
-from helpers import ShellTest, TOP
+from helpers import ShellTest, TOP, requires
 
 
 CELL = TOP / 'openwrt' / 'luci-app-mu300' / 'root' / 'usr' / 'libexec' / 'unisoc-modem' / 'cell'
@@ -42,6 +42,7 @@ esac''')
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads((out / 'cell.json').read_text())
 
+    @requires('linux', why="the cell script runs on the device's procfs and BusyBox awk")
     def test_nr_band_from_modem_and_lte_csv_blocks(self):
         for i, shell in enumerate(self.each_shell()):
             (self.tmp / 'at-commands').unlink(missing_ok=True)

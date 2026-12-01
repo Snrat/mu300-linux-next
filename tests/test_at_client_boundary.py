@@ -9,10 +9,11 @@ import threading
 import time
 import unittest
 
-from helpers import BIN
+from helpers import BIN, requires
 
 
 @unittest.skipUnless(os.name == 'posix' and shutil.which('bash'), 'Linux FIFO tests')
+@requires('/proc/uptime', why='mu300-at measures its waits with /proc/uptime')
 class ATClientBoundary(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='mu300-at-client-')

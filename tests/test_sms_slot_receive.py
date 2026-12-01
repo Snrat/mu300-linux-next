@@ -2,7 +2,7 @@
 import json
 import os
 from pathlib import Path
-from helpers import ShellTest, BIN
+from helpers import ShellTest, BIN, requires
 
 
 class ScopedStoredReceive(ShellTest):
@@ -32,6 +32,7 @@ class ScopedStoredReceive(ShellTest):
             self.assertEqual({f.read_text() for f in frames},{flash+'\n','00040481214300006201702143650005E8329BFD06\n'})
             self.assertFalse((pool/'msg').exists())
 
+    @requires('/proc/uptime', why='mu300-smsd reads /proc/uptime')
     def test_one_nr0_hint_cannot_assign_either_slot_by_port(self):
         # Same sender/PDU/index on either slot: none can be origin evidence.
         pdu='00040481214300006201702143650005E8329BFD06'

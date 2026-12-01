@@ -1,6 +1,6 @@
 """Battery-board force/auto API, boot policy and model exclusion."""
 import json,time
-from helpers import ShellTest, TOP, BIN
+from helpers import ShellTest, TOP, BIN, requires
 
 USB=TOP/'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/device-usb'
 
@@ -47,6 +47,7 @@ esac
             time.sleep(.02)
         self.assertEqual(self.control.read_text().strip(),value)
 
+    @requires('flock', why='device-usb serializes USB role changes with flock(1)')
     def test_policy_differs_from_current_role_and_auto_is_not_pending_forever(self):
         for shell in self.each_shell():
             self.control.write_text('auto\n');self.role.write_text('host\n')
