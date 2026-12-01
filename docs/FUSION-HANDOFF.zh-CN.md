@@ -290,6 +290,26 @@ B13（`5f0a24b7`，外层 ZIP SHA-256 `d0e1f9e8be00f8706db35fdf0151d2d06766418b1
 - B14（`504e6cb5`）：平台目录改名 `platforms/ums9632`，三款根文件系统与 B13 只差版本标识。
 - B15（`5b10b5f1`）：一个 `desktop/`，根文件系统只差标识，安装器文件有预期的改动。
 - B16（`41814c06`，通用包 81.7 MB，SHA-256 `258c0f67fb027841d1a2dc1b5b63864ec9aed5bbdbcfe5fd22ec0df4dd1a9835`）：规范 tar 和通用包 format 2，未签名。
-- 还没上机。D5 用签名的 B17 在 U30 Air 上做新装、重装和整套检查。详见[调和记录](REFACTOR-RECONCILE.zh-CN.md)第 8 节和[签名说明](FUSION-SIGNING.zh-CN.md)。
+- 这三版没有单独上机，由签名的 B17 一并上机，见下节。设计和验证见[调和记录](REFACTOR-RECONCILE.zh-CN.md)第 8 节和[签名说明](FUSION-SIGNING.zh-CN.md)。
+
+### B17：签名通用包上机（D5，2026-12-01）
+
+B17 比 B16 只多了 Windows 上的签名工具 `tools/fusion-sign.py` 和列入仓库的发布公钥。与 B7 同一台 U30 Air，用同一份检查脚本。
+
+| 项 | 结果 |
+| --- | --- |
+| 包 | `refactor/b-extensions` 的 `1affdb12`。WSL 构建出未签名通用包后，经维护者同意，在 Windows 上用发布密钥 `mu300-fusion` 签名：`release/b17-1affdb12-signed/MU300-fusion-0.1.0-preview.4-universal-portable.zip`，81.8 MB，SHA-256 `2ee131e3bbb171fe718bc8a97465f7980c97cf1d656bfcdcb085d6c455e2c2de`。Windows 的 `ssh-keygen -Y verify` 校验通过 |
+| 签名和组装 | 便携入口 `Fusion-Install.py` 和后端的 `package` 命令都显示签名者 `mu300-fusion`，按设备型号拼出 MU300 安装目录。两条路径拼出的 `mu300-openwrt.tar.gz` 逐字节相同（SHA-256 `1db11c7d…`） |
+| 卸载后全新安装 | 没有做。后端为卸载生成计划时找不到 `boot-linux.img`，把这个错误当成需要清空 Android 数据的情况，要求确认 `format_android`。驱动脚本按约定拒绝，没有写设备。卸载前已备份 B7 的 `/etc`。原因见下面的问题 1 |
+| 重装 | 在 B7 上执行 `mu300-next-boot android` 后，用拼好的目录 `--reinstall-part` 重装：只清空 `mmcblk0p76`（`mu300root`，4.00 GiB），启动链两槽相同、未写入，124 s 完成，热点从 Android 导入。D2 合并后的 `desktop/installer.py` 在 MU300 上走通 |
+| 系统文件 | `/bin`、`/sbin`、`/lib`、`/usr`、`/opt`、`/www` 下，设备上的 2342 个普通文件与安装包逐个 SHA-256 相同。修改时间都是提交时间 1796127328（D3a 的规范 tar）。设备上多出的 380 个文件是安装时从 Android 导入的固件和运行库：`/lib/firmware` 6 个，`/opt/mu300/android` 374 个 |
+| 整套检查 | 各节返回码与 B7 相同。重装后数据卡回到卡 1，切到卡 2 后拿到 IPv4（100.79.x）和运营商 IPv6 /64，DNS 正常；下载 1 MB 计入卡 2（slot 1）。以下各项与 B7 相同：数据开关关后再开、热点关后再开、5 GHz 与 2.4 GHz 切换、NFC、USB 角色、按键设置、短信转发电量、`mu300-sysd`、CPU 电压。日志只有 B7 已有的 `sprd-wlan`、PCIe 报错，没有回溯 |
+| 与 B7 的差异 | 只有 `/run/mu300-charge.json` 的 `owned`：B7 为 `true`，B17 为 `false`。B7 检查时电量 27%、正在充电，`full_once` 有效；这次电量 100%、状态 Full，`charge.uc` 在满电时清除 `full_once`，所以不接管。属预期行为 |
+
+B17 的问题和未测项：
+
+1. **卸载**：这是阶段 D 之前就有的缺陷。后端卸载 format 3 的包时需要 `boot-linux.img`，而且把“文件不存在”误判为要清空 Android 数据。修复之前不能用安装器卸载，所以“卸载后全新安装”这条路径还没测，修复后补测。
+2. 1.1.1.1 仍然不通，与 B7 相同（网络侧）。
+3. 只验证了 Python 后端和便携入口。电脑端原生安装器和 OpenWrt-Tools.apk 要用新后端重建后才能读 format 2 和签名，放在阶段 E。V50、U30 Pro、F50 Pro 没有实机，只有离线验证。
 
 相关资料还有[整合结构](FUSION-INTEGRATED.zh-CN.md)、[离线测试和构建依赖](FUSION-DELIVERY.zh-CN.md)及[源码集成记录](FUSION-PR-STATUS.md)。
