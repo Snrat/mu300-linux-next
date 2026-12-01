@@ -1,4 +1,5 @@
 """ZIP host packages without losing macOS execute bits on a Windows builder."""
+import os
 from pathlib import Path
 import stat
 import zipfile
@@ -23,6 +24,10 @@ def write_member(archive, path, name):
                                            b'\xca\xfe\xba\xbe', b'\xbe\xba\xfe\xca'))
         if executable:
             mode = 0o755
+        elif os.name == 'nt':
+            # Windows reports every writable file as 0666; recorded as is, it would
+            # unzip world-writable on macOS and Linux.
+            mode = 0o644
         info.create_system = 3
         info.external_attr = (stat.S_IFREG | mode) << 16
         info.compress_type = zipfile.ZIP_STORED if path.suffix == '.gz' else zipfile.ZIP_DEFLATED
