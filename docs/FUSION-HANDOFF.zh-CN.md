@@ -285,4 +285,11 @@ B13（`5f0a24b7`，外层 ZIP SHA-256 `d0e1f9e8be00f8706db35fdf0151d2d06766418b1
 包含 C5：剩余的同名文件合并、按产品分场景的共享测试、合并后的文档。三款根文件系统与 B12 只差版本标识，
 不需要上机。Pro 目录里仍与根目录同名的文件只剩按平台保留的几类，见[调和记录](REFACTOR-RECONCILE.zh-CN.md) 7.6。
 
+### B14–B16：阶段 D 的离线构建
+
+- B14（`504e6cb5`）：平台目录改名 `platforms/ums9632`，三款根文件系统与 B13 只差版本标识。
+- B15（`5b10b5f1`）：一个 `desktop/`，根文件系统只差标识，安装器文件有预期的改动。
+- B16（`41814c06`，通用包 81.7 MB，SHA-256 `258c0f67fb027841d1a2dc1b5b63864ec9aed5bbdbcfe5fd22ec0df4dd1a9835`）：规范 tar 和通用包 format 2，未签名。
+- 还没上机。D5 用签名的 B17 在 U30 Air 上做新装、重装和整套检查。详见[调和记录](REFACTOR-RECONCILE.zh-CN.md)第 8 节和[签名说明](FUSION-SIGNING.zh-CN.md)。
+
 相关资料还有[整合结构](FUSION-INTEGRATED.zh-CN.md)、[离线测试和构建依赖](FUSION-DELIVERY.zh-CN.md)及[源码集成记录](FUSION-PR-STATUS.md)。

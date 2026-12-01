@@ -673,3 +673,23 @@ MU300 内核；UMS9632 包里的 `DATA-ROAMING`、`PRODUCT-FORM`、`INCOMING-CAL
 `u30pro_wallpaper_browser.py`（改用 Playwright 自带的 Chromium：已安装的 Chrome 在无头模式下录出的测试视频是空的；`--browser` 可另选）。
 `boot_auto_browser.py`、`boot_settings_browser.py` 需要 `--repo`/`--browser`，`browser_wifi_ciphers.py` 需要未经 `filter-wifi-ciphers`
 处理的 LuCI `wireless.js` 和 `ui.js`（从 B13 根文件系统取出，再用该脚本的 `--remove` 还原），带上参数后通过。
+
+## 8. 阶段 D：组件化通用安装包和签名
+
+计划和决定（2026-12-01）：私钥由维护者保管，公钥进仓库；未签名的包默认拒绝；本阶段只把 UMS9632 平台目录改名，
+UMS9620 的专有文件以后再移到 `platforms/ums9620`。
+
+| 步骤 | 内容 | 验证 |
+|---|---|---|
+| D1 | `platforms/u30pro` 改名 `platforms/ums9632`（产品名和平台 ABI 名 `u30pro` 不变）；编译器把平台目录和仓库根都映射到 `/source`，原生程序嵌入的路径不变 | B14（`504e6cb5`）：三款根文件系统与 B13 只差版本标识，重编的原生程序逐字节相同；构建记录里的源文件路径随目录改名 |
+| D2 | 一个 `desktop/`：Pro 的分支并入根目录，按平台显式启用（`/etc/mu300/platform`、init 标记、清单的 `platform`）；`package.py` 的 `assemble(..., platform='u30pro')` 加入 UMS9632 原生启动适配器（平台目录只剩 `desktop/native_u30pro.py`）；`target-root.py` 移到共享的 `tools/` | B15（`5b10b5f1`）：根文件系统只差标识；MU300 包的 `desktop/` 有 4 个文件带上平台分支，两款 Pro 改用根目录的更新入口并多了 `update_control.py`；修复工具不变。MU300 的安装路径有改动，需 D5 实机验证 |
+| D3a | `tools/rootfs-archive.py`：两个系列的根文件系统写成同一种规范 tar（成员名不带 `./`、不写根目录项，修改时间统一为源码提交时间，GNU 格式，按路径排序，硬链接在后）；内容、权限、属主、链接不变，带扩展属性的成员拒绝而不是丢弃 | B16（`41814c06`）：三款根文件系统的内容、权限、属主与 B15 相同，只差标识；MU300 少了根目录项 `.`；所有成员时间相同、无 `./`、无 PAX 记录。第一次 B16 因 MU300 打包脚本按 `./` 名字检查必需文件而停止，已修正 |
+| D3 | 通用包 format 2（`installer/backend/fusion_components.py`）：每个文件和每段根文件系统按 SHA-256 只存一份；根文件系统压缩包是一个 gzip 流，由各段独立压缩的 deflate 数据（共享、平台、机型、tar 结束）加 gzip 头和各机型的尾部拼成，安装时原样连接，不重新压缩；`fusion-install.py` 和后端 `universal.py` 按设备型号拼出安装目录；打包后从通用包还原每一款并用发布校验器再验一遍 | B16：通用包 151.5 MB → 81.7 MB；共享段 26.1 MB、UMS9632 平台段 9.8 MB 各存一份；U30 Pro 与 F50 Pro 的 103 个安装器文件中 94 个是同一组件 |
+| D4 | 签名：`installer/backend/fusion_signature.py` 用纯 Python 校验 SSH 签名和 Ed25519（RFC 8032）；`fusion-signers` 列出维护者的发布公钥（`mu300-fusion`，`SHA256:79gukGbuioOEqn35Bnpe27ucoHB8PGwoVdDZn3UvvHY`）；`fusion-bundle.py --sign` 经 ssh-agent 签名，`tools/fusion-sign.py` 在私钥所在的 Windows 上签名；安装入口未签名默认拒绝（`--allow-unsigned`），签名不符一律拒绝 | 离线：RFC 8032 测试向量、真实 `ssh-keygen` 签名、篡改、换用途、过期、未列出的密钥、包内列表缺这把公钥，在 WSL 和 Windows 都通过；B17 签名待做 |
+
+实现中改动计划的三处：
+- 多段 gzip 改为单个 gzip 流：Python `tarfile` 的流式模式读多段 gzip 时只读第一段，而且不报错。安装器的根文件系统审核和 OTA 生成器都这样读，会悄悄漏文件。
+- 允许签名者列表放在 `installer/backend/fusion-signers`，不放仓库根的 `keys/`：原生安装器打包的是 `installer/backend`，列表要跟着它走。
+- 计划中“同时写出每个机型的还原后内层 ZIP”没有做：构建本来就产出各机型的内层 ZIP（根文件系统是单段压缩，内容相同），从通用包可以用 `Fusion-Install.py --extract-only` 得到拼好的目录。
+
+影响范围：电脑端原生安装器和 OpenWrt-Tools.apk 内置的后端要重新构建，才能读 format 2 和签名；便携版只用 `Fusion-Install.py`，不受影响。签名只用于通用安装包，设备上的 `apk`、Android 安装应用本身、Diff Studio 和 OTA 不受影响（OTA 的签名在阶段 F）。
