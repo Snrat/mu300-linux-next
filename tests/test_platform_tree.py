@@ -18,6 +18,9 @@ PLATFORM = TOP / 'platforms/u30pro'
 HOSTAPD = {'openwrt/' + name for name in (
     'build-hostapd.sh', 'build-hostapd-inner.sh', 'hostapd.Dockerfile', 'patch-hostapd-sae.py',
     'hostapd-unisoc-sae.h', 'hostapd-unisoc.sh', 'hostapd-unisoc.uc', 'wifi-sae-state.py')}
+# The UMS9632 prepared roots record the digest of each applied wifi-scripts patch, and
+# the MU300 build's single patch lays out hostapd.uc differently (test_wifi_patch_layout).
+WIFI_PATCH = {'openwrt/patches/wifi-scripts-no-dfs.patch'}
 # The SIPA driver interfaces differ between UMS9620 and UMS9632.
 SIPA = {'tests/fixtures/sipa_completion.c', 'tests/fixtures/sipa_receive_buffers.c'}
 # The platform tests import the shared helpers through this entry.
@@ -31,14 +34,13 @@ C5 = {
     'docs/FUSION-RELEASE.zh-CN.md', 'docs/INCOMING-CALL-ALERTS.zh-CN.md', 'docs/LOCAL-BUILD.zh-CN.md',
     'docs/NATIVE-KERNEL-APK.zh-CN.md', 'docs/PRODUCT-FORM.zh-CN.md', 'docs/U30AIR-CHARGER-BOOT-20261019.zh-CN.md',
     'docs/WIFI-CONFIG-PRESERVATION.zh-CN.md',
-    'openwrt/patches/wifi-scripts-no-dfs.patch',
     'tests/dashboard_sim.js',
     'tests/dashboard_usb_state_layout.py', 'tests/roaming_target.sh', 'tests/test_build_release.py',
     'tests/test_button_events.py', 'tests/test_buttons_delivery.py', 'tests/test_charge_boot.py',
     'tests/test_publish_completed.py', 'tests/test_shell_thermal_logging.py',
-    'tests/test_update.py', 'tests/test_wifi_channels.py', 'tests/test_wifi_patch_layout.py',
+    'tests/test_update.py',
 }
-REGISTERED = HOSTAPD | SIPA | ENTRY | DESKTOP_TESTS | C5
+REGISTERED = HOSTAPD | WIFI_PATCH | SIPA | ENTRY | DESKTOP_TESTS | C5
 SKIP = {'__pycache__', '.cache', 'build'}
 
 

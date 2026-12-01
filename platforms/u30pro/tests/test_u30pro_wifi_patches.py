@@ -1,57 +1,25 @@
-"""The DFS patch must apply to stock and SAE-patched wifi-scripts."""
+"""stage-wifi-patches.py: a prepared root takes each reviewed Wi-Fi patch once, checked by its receipt.
+
+The patch files are this platform's (tests/test_wifi_patch_layout.py PLATFORMS['ums9632'] says why).
+"""
+import json
+import runpy
 import shutil
 import subprocess
 import tempfile
 import unittest
-import json
-import runpy
 from pathlib import Path
 
-PATCH=Path(__file__).resolve().parents[1]/'openwrt/patches/wifi-scripts-no-dfs.patch'
-BAND_PATCH=PATCH.with_name('wifi-scripts-chanlist-band.patch')
-SOURCE="""import {
-	append, append_raw, append_vars, dump_config, flush_config, set_default,
-	wiphy_info, wiphy_band
-} from 'wifi.common';
-import { validate } from 'wifi.validate';
-function device_capabilities(config) {
-	let phy = config.phy;
-	phy = wiphy_info(phy);
-	let band = wiphy_band(phy, config.band);
+import helpers  # noqa: F401  (puts the shared tests on sys.path)
+from test_wifi_patch_layout import SOURCE
 
-	phy_capabilities.ht_capa = band.ht_capa ?? 0;
-CIPHER}
+TOP = Path(__file__).resolve().parents[1]  # this platform directory
+PATCH = TOP / 'openwrt/patches/wifi-scripts-no-dfs.patch'
+BAND_PATCH = PATCH.with_name('wifi-scripts-chanlist-band.patch')
 
-function generate(config) {
-	if (!config)
-		die('unknown phy');
 
-	set_device_defaults(config);
-
-	device_log_append(config);
-}
-"""
-
-@unittest.skipUnless(shutil.which('patch'),'requires GNU patch')
-class PatchLayouts(unittest.TestCase):
-    def test_stock_and_sae_generators(self):
-        for cipher in ['', '\tphy_features.cipher_gcmp256 = WLAN_CIPHER_SUITE_GCMP_256 in (phy.cipher_suites ?? []);\n']:
-            with self.subTest(cipher_in_hostapd=bool(cipher)),tempfile.TemporaryDirectory() as tmp:
-                root=Path(tmp);p=root/'usr/share/ucode/wifi/hostapd.uc';p.parent.mkdir(parents=True)
-                p.write_text(SOURCE.replace('CIPHER',cipher))
-                result=subprocess.run(['patch','--batch','--fuzz=0','-p1','-d',tmp,'-i',str(PATCH)],capture_output=True,text=True)
-                self.assertEqual(result.returncode,0,result.stdout+result.stderr)
-                result=subprocess.run(['patch','--batch','--fuzz=0','-p1','-d',tmp,'-i',str(BAND_PATCH)],capture_output=True,text=True)
-                self.assertEqual(result.returncode,0,result.stdout+result.stderr)
-                text=p.read_text()
-                self.assertEqual(text.count('function device_no_dfs(config)'),1)
-                self.assertEqual(text.count('device_no_dfs(config);'),1)
-                self.assertEqual(text.count('function device_chanlist_band(config)'),1)
-                self.assertEqual(text.count('device_chanlist_band(config);'),1)
-                self.assertLess(text.index('device_chanlist_band(config);'),text.index('device_no_dfs(config);'))
-                self.assertIn('config.channel = 36;',text)
-                self.assertNotRegex(text,r'config\.htmode\s*=(?!=)')
-
+@unittest.skipUnless(shutil.which('patch'), 'requires GNU patch')
+class StageWifiPatches(unittest.TestCase):
     def test_prepared_root_migrates_once_and_checks_composed_receipts(self):
         module=runpy.run_path(str(PATCH.parents[1].parent/'tools/stage-wifi-patches.py'))
         with tempfile.TemporaryDirectory() as tmp:
@@ -87,3 +55,7 @@ class PatchLayouts(unittest.TestCase):
             with self.assertRaises(ValueError):module['stage'](root,patch_dir,receipt)
             self.assertEqual(target.read_bytes(),before)
             self.assertEqual(receipt.read_bytes(),saved)
+
+
+if __name__ == '__main__':
+    unittest.main()

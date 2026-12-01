@@ -6,9 +6,10 @@ start_dfs_cac() fails and the AP stays down).
   flags (a stub `iw list`) taking another channel of the country before 2.4 GHz;
 * `openwrt-wifi-config` and `mu300-wifi-band` on OpenWrt (a stub `uci`): the channel, htmode, the channel list for
   auto, and a DFS channel set in LuCI rewritten at boot;
-* `openwrt/patches/wifi-scripts-no-dfs.patch`: how the build applies it, and - with MU300_WRT_IMAGE naming an
-  OpenWrt 25.12 docker image (e.g. mu300-openwrt-base:25.12.5, as openwrt/build-rootfs.sh imports it) - the hostapd
-  configuration the patched wifi-scripts generate for a fake wiphy with and without radar detection.
+* each platform's wifi-scripts patches (test_wifi_patch_layout.PLATFORMS): how the MU300 build applies its patch,
+  and - with MU300_WRT_IMAGE naming an OpenWrt 25.12 docker image (e.g. mu300-openwrt-base:25.12.5, as
+  openwrt/build-rootfs.sh imports it) - the hostapd configuration each platform's patched wifi-scripts generate for
+  a fake wiphy with and without radar detection.
 """
 import json
 import os
@@ -19,9 +20,9 @@ import unittest
 from pathlib import Path
 
 from helpers import BIN, TOP, ShellTest
+from test_wifi_patch_layout import PLATFORMS
 
 LIB = TOP / 'rootfs' / 'overlay' / 'opt' / 'mu300' / 'lib' / 'wifi-channels.sh'
-PATCH = TOP / 'openwrt' / 'patches' / 'wifi-scripts-no-dfs.patch'
 FIXTURES = TOP / 'tests' / 'fixtures' / 'wifi-scripts'
 FIVE = [36, 40, 44, 48, 52, 56, 60, 64, 100, 104, 108, 112, 116, 120, 124, 128, 132, 136, 140, 144,
         149, 153, 157, 161, 165]
@@ -353,6 +354,28 @@ class OpenWrt(ShellTest):
             self.assertIn('no 5 GHz channel without DFS in country 00', r.stderr)
             self.assertEqual(self.batch(), '')
 
+    def test_wifi_band_keeps_ax_and_restores_each_bands_selected_width(self):
+        for shell in self.each_shell():
+            cases=[
+                ('5g','HE80','2.4','', 'HE40'),
+                ('2g','HE20','5','mu300_htmode_5g=HE80', 'HE80'),
+                ('5g','HE20','2.4','mu300_htmode_2g=HE40', 'HE40'),
+                ('5g','HE80','2.4','mu300_htmode_2g=HE20', 'HE20'),
+                ('2g','HE40','5','mu300_htmode_5g=HE20', 'HE20')]
+            for band,ht,target,saved,want in cases:
+                self.state(f'wireless.radio0.band={band}\nwireless.radio0.htmode={ht}\nwireless.radio0.country=CN\n'+
+                           (f'wireless.radio0.{saved}\n' if saved else ''))
+                r=self.script(shell,BIN/'mu300-wifi-band',target,MU300_SYSROOT=self.root)
+                self.assertEqual(r.returncode,0,r.stderr)
+                b=self.batch()
+                self.assertIn(f"set wireless.radio0.htmode='{want}'\n",b)
+                self.assertIn(f"set wireless.radio0.mu300_htmode_{band}='{ht}'\n",b)
+                self.assertNotRegex(b,r'\.(ssid|key|encryption|country|txpower)=')
+            self.state('wireless.radio0.band=5g\nwireless.radio0.htmode=HE160\nwireless.radio0.country=CN\n')
+            r=self.script(shell,BIN/'mu300-wifi-band','2.4',MU300_SYSROOT=self.root)
+            self.assertNotEqual(r.returncode,0)
+            self.assertEqual(self.batch(),'','unsupported mode must not be silently rewritten to N')
+
 
 class WifiScriptsPatch(unittest.TestCase):
     def test_build_applies_it(self):
@@ -367,7 +390,11 @@ class WifiScriptsPatch(unittest.TestCase):
         self.assertLess(text.index(apply), text.index('cd $R && tar -czf'))
 
     def test_patch(self):
-        p = PATCH.read_text()
+        for platform, patches in PLATFORMS.items():
+            with self.subTest(platform=platform):
+                self.check_patch(''.join(p.read_text() for p in patches))
+
+    def check_patch(self, p):
         self.assertTrue(p.startswith('--- a/usr/share/ucode/wifi/hostapd.uc\n+++ b/usr/share/ucode/wifi/hostapd.uc\n'))
         added = '\n'.join(l[1:] for l in p.splitlines() if l.startswith('+') and not l.startswith('+++'))
         # the capability is read from the driver, not assumed: radar_detect_widths in an interface combination
@@ -408,6 +435,11 @@ class WifiScriptsInOpenWrt(unittest.TestCase):
                                        'bridge': 'br-lan', 'vlans': {}, 'stas': {}}}}
 
     def test_hostapd_config(self):
+        for platform, patches in PLATFORMS.items():
+            with self.subTest(platform=platform):
+                self.check_hostapd_config(patches)
+
+    def check_hostapd_config(self, patches):
         no36 = {c: {'disabled': True} for c in (36, 40, 44, 48)}
         cases = {
             # name: (driver detects radar, channel flags, channel, htmode, extra) -> expected
@@ -444,7 +476,7 @@ class WifiScriptsInOpenWrt(unittest.TestCase):
             script = r'''
 mkdir -p /var/lock /var/run /tmp /fake/wifi
 apk update >/dev/null && apk add wifi-scripts patch >/dev/null 2>&1 || exit 1
-patch --batch --fuzz=0 -p1 -d / -i /in/wifi-scripts-no-dfs.patch || exit 1
+@PATCHES@
 grep -q "device_no_dfs(config);" /usr/share/ucode/wifi/hostapd.uc || exit 1
 sed -e "s/^export function wiphy_info(phy) {/function nl_wiphy_info(phy) {/" /usr/share/ucode/wifi/common.uc > /fake/wifi/common.uc
 grep -q "^function nl_wiphy_info" /fake/wifi/common.uc || exit 1
@@ -455,8 +487,10 @@ for f in /t/cases/*.data.json; do
         ucode -L "/fake/*.uc" -L "/usr/share/ucode/*.uc" /fx/run.uc > /t/out/$n.conf 2>&1 || echo "rc=$?" >> /t/out/$n.conf
 done
 '''
+            script = script.replace('@PATCHES@\n', ''.join(
+                f'patch --batch --fuzz=0 -p1 -d / -i /src/{p.relative_to(TOP).as_posix()} || exit 1\n' for p in patches))
             r = subprocess.run(['docker', 'run', '--rm', '--platform', 'linux/arm64',
-                                '-v', f'{PATCH.parent}:/in:ro', '-v', f'{FIXTURES}:/fx:ro', '-v', f'{d}:/t',
+                                '-v', f'{TOP}:/src:ro', '-v', f'{FIXTURES}:/fx:ro', '-v', f'{d}:/t',
                                 os.environ['MU300_WRT_IMAGE'], '/bin/sh', '-c', script],
                                capture_output=True, text=True, timeout=900)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
