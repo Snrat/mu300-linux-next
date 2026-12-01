@@ -368,6 +368,11 @@ def main(include_modem=True):
         if expected.startswith(b'#!'):expected=expected.replace(b'\r\n',b'\n')
         assert (ROOT/target).read_bytes()==expected,'Prepared root missed current source: '+source
     print('Current hotfix sources/native adapters/catalogs match prepared root: '+str(len(inputs)))
+    # The shared plugin's UMS9620 owners stay out of this image, with the directories only they used.
+    for name in runpy.run_path(str(TOP/'tools/u30pro-package.py'))['UMS9620_PLUGIN_FILES']:
+        assert not (ROOT/name).exists(), 'UMS9620-only plugin file in the UMS9632 root: '+name
+    for name in ('etc/hotplug.d/udc','usr/share/unisoc-battery-history'):
+        assert not (ROOT/name).exists(), 'Directory left by a UMS9620-only plugin file: '+name
     assert not (ROOT/'etc/apk/repositories.d/u30pro.list').exists(), 'Retired Pro feed was still packaged'
     assert not (ROOT/'etc/apk/keys/u30pro-feed.pem').exists(), 'Retired Pro feed key was still packaged'
     # First boot writes the Wi-Fi from the imported or generated hotspot (openwrt-wifi-config skips a non-empty

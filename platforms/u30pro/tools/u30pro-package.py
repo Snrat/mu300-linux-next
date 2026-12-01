@@ -288,6 +288,11 @@ def sources(refresh=False):
     # helpers (UMS9632 has its own USB role owner).
     for name in UMS9620_PLUGIN_FILES:
         (ROOT / name).unlink()
+        # Directories only these files created (udc hotplug, battery-history profile) go too.
+        parent = (ROOT / name).parent
+        while parent != ROOT and not any(parent.iterdir()):
+            parent.rmdir()
+            parent = parent.parent
     copy_tree(plugin / 'htdocs', ROOT / 'www')
     translations = ROOT / 'usr/lib/lua/luci/i18n'
     translations.mkdir(parents=True, exist_ok=True)
