@@ -36,7 +36,8 @@ def sources():
         raise unittest.SkipTest('needs the Git checkout')
     for name in names:
         path = TOP / name
-        if path != CODEC and path.is_file():
+        # this file names the reference forms it looks for
+        if path not in (CODEC, Path(__file__).resolve()) and path.is_file():
             yield name, path.read_text(encoding='utf-8', errors='replace')
 
 
