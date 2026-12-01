@@ -14,6 +14,7 @@ import helpers  # noqa: F401  (puts the repository's tests/ on sys.path)
 from native_dashboard_fixture import Snapshot
 
 TOP = Path(__file__).resolve().parents[1]
+REPO = TOP.parents[1]  # the shared fixture imports repository sources by absolute path
 IMAGE = os.environ.get('U30PRO_BUS_TEST_IMAGE') or os.environ.get('U30PRO_ROOTFS_IMAGE', 'u30pro-rootfs:25.12.6')
 
 
@@ -37,7 +38,7 @@ class Lifetime(unittest.TestCase):
         program.write_text("import * as dash from './dash.uc';\n"+code)
         args = ['docker', 'run', '--rm', '--platform', 'linux/arm64', '--network', 'none',
                 '--cpus', '1', '--read-only', '--tmpfs', '/tmp',
-                '-v', str(TOP)+':'+str(TOP)+':ro', '-v', str(self.root)+':'+str(self.root),
+                '-v', str(REPO)+':'+str(REPO)+':ro', '-v', str(self.root)+':'+str(self.root),
                 '-e', 'MU300_DASH_SYSROOT='+str(self.root),
                 '-e', 'MU300_DASH_CONFIG='+str(self.snap.config),
                 '-e', 'DASH_FIXTURE='+str(self.root), '--entrypoint', '/bin/sh', IMAGE,
