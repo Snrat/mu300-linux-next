@@ -45,6 +45,24 @@ sudo dnf install git python3 gcc make cmake clang llvm lld bison flex m4 \
 
 传入 `--portable` 可生成便携版。Windows、Linux、macOS 共用 Python 3.11 命令行入口和本机 ADB，组包无需编译桌面安装器，也无需登记原生安装器产物。设备内执行的 ARM64 工具和固件仍走固件构建与校验流程。便携版包含整套设备识别、备份、安装、重装和续装流程。
 
+**R1（`fusion-1.0.0`）只发便携版。**电脑端原生安装器和 OpenWrt-Tools.apk 不在 R1 内，由阶段 G 的 Rust 安装器取代。
+
+便携入口 `Fusion-Install.py` 运行后先给菜单：
+
+1. 安装 OpenWrt 并保留 Android 数据，也可用 `--install` 直接进入；
+2. 卸载 OpenWrt，空间还给 Android，也可用 `--uninstall` 直接进入；
+3. 其他，进入命令行安装器。
+
+1 和 2 由包内 `installer/` 下的安装器后端执行，驱动是 `fusion_driver.py`，按协议 1 运行：
+
+- **加密 F2FS 设备**：安装时由 Android 内核在线缩小数据分区，卸载时把空间扩回。原厂 U30 Air 等机型都是这种情况。
+- **确认**：先显示计划，输入 yes 后才开始。
+- **拒绝格式化**：后端提议格式化 Android 时，这条路径一律停止，设备不做改动。
+- **记录和续接**：记录和备份放在 `fusion-state/`，中断后用 `--resume 记录号` 继续。
+- **依赖**：需要 Python 的 `paramiko` 和 `lz4`，缺少时入口给出 pip 命令并退出。
+
+命令行安装器在 userdata 加密时只能格式化 Android 后安装，保留数据要用 1。
+
 使用 `--all-installers` 恢复三端组包。Apple Silicon macOS 在对应构建机运行 `python build.py`。Android 入口为 `python build-android.py`，需要 Python 3.13、Android SDK/NDK、JDK 和发布签名。对应产物登记到同一安装器版本下的 `macos-arm64` 和 `android`，或显式设置 `OPENWRT_GUI_MACOS_ARTIFACT` 和 `OPENWRT_GUI_ANDROID_ARTIFACT`。平台依赖见 [共享安装器构建说明](../installer/docs/BUILD.zh-CN.md)。
 
 原生宿主检出本仓库的同一提交即可，安装器源码就在 `installer/`。各宿主上 `git rev-parse HEAD:installer` 应一致。

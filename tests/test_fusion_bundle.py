@@ -266,6 +266,13 @@ esac
             self.assertNotIn('OpenWrt-Tools.apk', archive.namelist())
             self.assertIn('Start-Fusion.cmd', archive.namelist())
             self.assertIn('fusion_components.py', archive.namelist())
+            # The data-keeping install and removal run the installer backend from these files.
+            self.assertIn('fusion_driver.py', archive.namelist())
+            for name in BUNDLE['backend_files']():
+                self.assertEqual(archive.read('installer/' + name), (ROOT / 'installer' / name).read_bytes())
+            guide = archive.read('START-HERE.md').decode()
+            self.assertIn('--install', guide)
+            self.assertIn('保留 Android 数据', guide)
             launcher = archive.read('Start-Fusion.cmd')
             # The py launcher is optional on Windows: fall back to python, both checked for 3.11+.
             self.assertLess(launcher.index(b'py -3 -c'), launcher.index(b'python -c'))

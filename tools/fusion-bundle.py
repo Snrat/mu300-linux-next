@@ -37,6 +37,7 @@ COMPONENTS = runpy.run_path(str(COMPONENTS_FILE))
 SIGNATURE_FILE = SHARED / 'backend/fusion_signature.py'
 SIGNATURE = runpy.run_path(str(SIGNATURE_FILE))
 SIGNERS_FILE = SHARED / 'backend' / SIGNATURE['SIGNERS_FILE']
+DRIVER = ROOT / 'tools/fusion_driver.py'
 ROOTFS = COMPONENTS['ROOTFS']
 PLATFORM_OF = {'mu300': 'ums9620', 'u30pro': 'ums9632', 'f50pro': 'ums9632'}
 GZIP_HEADER = bytes.fromhex('1f8b08000000000000ff')  # deflate, no name, no time, unknown OS
@@ -93,6 +94,18 @@ def add_bytes(archive, name, data, executable=False):
     member.create_system = 3
     member.external_attr = (0o100755 if executable else 0o100644) << 16
     archive.writestr(member, data, compress_type=ZIP_DEFLATED)
+
+
+def backend_files():
+    """installer/ files that Fusion-Install.py --install/--uninstall run from source: the backend
+    package and its entry, the online F2FS resize helper, the MU300 storage library, and the OTA
+    plugin sources whose boot codec and assets the backend loads through installer/resources.py."""
+    names = ['backend_entry.py', 'resources.py', 'device/f2fs-online-arm64', 'device/build.json',
+             'device/f2fs-online.c', 'runtime/storage-mu300.sh']
+    for top in ('backend', 'runtime/luci-app-unisoc-ota'):
+        names += sorted(path.relative_to(SHARED).as_posix() for path in (SHARED / top).rglob('*')
+                        if path.is_file() and '__pycache__' not in path.parts and path.suffix != '.pyc')
+    return names
 
 
 def add_native(archive, original, hashes, windows_only):
@@ -311,9 +324,16 @@ def assemble(inputs, destination, version, verify, *, windows_only=False, portab
         host_instructions = ('安装 Python 3.11 或更新版本及 Android platform-tools。\n'
                              '- Windows 运行 Start-Fusion.cmd。\n'
                              '- macOS 和 Linux 运行 python3 Fusion-Install.py。\n')
-        entry_points = ('有多套 ADB 时可用 --adb 指定可执行文件。'
-                        '安装和卸载都需要为同一 Python 环境安装 lz4，通过 SSH 维护时还需要 paramiko：'
-                        'python -m pip install --user lz4 paramiko。')
+        entry_points = ('运行后先选择：\n\n'
+                        '1. 安装 OpenWrt 并保留 Android 数据（推荐）：Android 运行时在线缩小数据分区，'
+                        '再把 OpenWrt 装进新分区；\n'
+                        '2. 卸载 OpenWrt：删除它的分区，空间还给 Android，数据保留；\n'
+                        '3. 其他：TF 卡、重装、续装、更新，以及会格式化 Android 数据的安装方式，进入命令行安装器。\n\n'
+                        '1 和 2 由安装器后端执行，先显示计划，输入 yes 后才开始；记录和备份在 fusion-state 目录，'
+                        '中断后用 --resume 记录号继续。也可以直接用 --install、--uninstall 运行。\n'
+                        '有多套 ADB 时可用 --adb 指定可执行文件。'
+                        '需要为同一 Python 环境安装 lz4 和 paramiko：'
+                        'python -m pip install --user lz4 paramiko。\n')
     guide = GUIDE.format(host_instructions=host_instructions, entry_points=entry_points)
     for target in TARGETS:
         path = inputs[target]
@@ -373,6 +393,9 @@ def assemble(inputs, destination, version, verify, *, windows_only=False, portab
             add_bytes(archive, SIGNATURE['SIGNERS_FILE'], SIGNERS_FILE.read_bytes())
             add_bytes(archive, 'LICENSE-OpenWrt-Tools', (SHARED / 'LICENSE').read_bytes())
             add_bytes(archive, 'Start-Fusion.cmd', START_FUSION_CMD)
+            add_bytes(archive, 'fusion_driver.py', DRIVER.read_bytes())
+            for name in backend_files():
+                add_bytes(archive, 'installer/' + name, (SHARED / name).read_bytes())
             adb = {}
             if not portable:
                 with ZipFile(inputs['mu300']) as native:

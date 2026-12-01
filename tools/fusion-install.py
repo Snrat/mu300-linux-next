@@ -205,6 +205,52 @@ def launch(output, adb, serial, *, portable=False):
     return subprocess.run(command, cwd=output, env={**os.environ, 'ANDROID_SERIAL': serial}).returncode
 
 
+MENU = """\
+1. Install OpenWrt and keep Android's data (recommended) / 安装 OpenWrt，保留 Android 数据（推荐）
+2. Remove OpenWrt and give its space back to Android / 卸载 OpenWrt，空间还给 Android
+3. Other: TF card, reinstall, resume, update, formatting install / 其他：TF 卡、重装、续装、更新、格式化安装
+"""
+MODES = {'1': 'install', '2': 'uninstall', '3': 'other'}
+
+
+def driver():
+    return runpy.run_path(str(shipped('fusion_driver.py', 'fusion_driver.py')))
+
+
+def backend_mode(opts, mode, adb):
+    """Install or remove OpenWrt through the installer backend, keeping Android's data."""
+    api = driver()
+    missing = api['missing_modules']()
+    if missing:
+        raise ValueError(f'this Python lacks {", ".join(missing)}; run: "{sys.executable}" -m pip install --user '
+                         'paramiko lz4 / 缺少 Python 模块，请先运行上面的命令（设备未做改动）')
+    state = (opts.state or HERE / 'fusion-state').expanduser().absolute()
+    print(f'Records and backups / 记录和备份: {state}', flush=True)
+    backend = api['start_backend'](api['backend_root'](HERE), HERE, state, adb)
+    try:
+        if mode == 'resume':
+            return api['resume'](backend, opts.resume, serial=opts.serial or opts.address)
+        return api['operate'](backend, HERE, 'part' if mode == 'install' else 'uninstall', serial=opts.serial,
+                              address=opts.address, size_gib=opts.size, allow_unsigned=opts.allow_unsigned)
+    except api['DriverError'] as error:
+        raise ValueError(str(error)) from None
+    finally:
+        backend.close()
+
+
+def chosen_mode(opts, portable):
+    if opts.install:
+        return 'install'
+    if opts.uninstall:
+        return 'uninstall'
+    if opts.resume:
+        return 'resume'
+    if not portable or opts.extract_only or not sys.stdin.isatty():
+        return 'other'
+    print(MENU, flush=True)
+    return MODES.get(input('Choose / 选择 [1]: ').strip() or '1') or 'other'
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--serial', help='ADB device serial, required when several devices are attached')
@@ -213,11 +259,25 @@ def main(argv=None):
     parser.add_argument('--extract-only', action='store_true', help='Prepare without opening the installer')
     parser.add_argument('--allow-unsigned', action='store_true',
                         help='Accept a bundle without a signature (only one you built yourself)')
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--install', action='store_true',
+                       help="Install OpenWrt into a new partition and keep Android's data (installer backend)")
+    modes.add_argument('--uninstall', action='store_true',
+                       help="Remove OpenWrt and give its space back to Android, keeping Android's data")
+    modes.add_argument('--resume', metavar='ID', help='Continue an unfinished --install or --uninstall')
+    parser.add_argument('--address', help='Wireless ADB address (host[:port]) for --install/--uninstall')
+    parser.add_argument('--size', type=float, default=4, help='OpenWrt partition size in GiB for --install')
+    parser.add_argument('--state', type=Path, help='Folder for the records and backups of --install/--uninstall')
     opts = parser.parse_args(argv)
     try:
         catalog = json.loads((HERE / 'fusion-bundle.json').read_text(encoding='utf-8'))
         portable = catalog.get('installer_set') == 'portable'
         adb = adb_program(opts.adb, portable=portable)
+        mode = chosen_mode(opts, portable)
+        if mode != 'other':
+            if opts.extract_only:
+                raise ValueError('--extract-only prepares the command-line installer only')
+            return backend_mode(opts, mode, adb)
         compatible = runpy.run_path(str(HERE / 'fusion_model_compat.py'))['mu300_android']
         serial, properties = connected_android(adb, opts.serial)
         target = variant(properties, compatible)
