@@ -27,10 +27,7 @@ SIPA = {'tests/fixtures/sipa_completion.c', 'tests/fixtures/sipa_receive_buffers
 ENTRY = {'tests/helpers.py'}
 # desktop/ retires with the desktop installer path in phase D; its tests go with it.
 DESKTOP_TESTS = {'tests/test_desktop_binary_io.py'}
-# A manual Playwright script; the platform version adds the U30 Pro native Type-C
-# policy and lacks the root's forced-role case. Merging needs a Playwright run.
-BROWSER = {'tests/dashboard_usb_state_layout.py'}
-REGISTERED = HOSTAPD | WIFI_PATCH | SIPA | ENTRY | DESKTOP_TESTS | BROWSER
+REGISTERED = HOSTAPD | WIFI_PATCH | SIPA | ENTRY | DESKTOP_TESTS
 SKIP = {'__pycache__', '.cache', 'build'}
 
 
