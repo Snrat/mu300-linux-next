@@ -165,13 +165,13 @@ class GenericDevice(unittest.TestCase):
         for name in ('mu300-vendor-from-device.sh', 'u30pro-map.tsv'):
             (self.root/'payload'/name).write_text('fixture')
 
-    def build_fixture(self, top, profile):
+    def build_fixture(self, profile):
         dest = self.root/'desktop'
         assets = dest/'files/boot'
         assets.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(top/'desktop/boot_image.py', dest/'boot_image.py')
+        shutil.copyfile(TOP/'desktop/boot_image.py', dest/'boot_image.py')  # one desktop/ for both platforms
         shutil.copyfile(TOP/'boot/build-boot-image.py', assets/'build-boot-image.py')
-        init = top/'boot/init' if profile == 'mu300' else top/'devices/u30pro/init'
+        init = TOP/'boot/init' if profile == 'mu300' else PRO/'devices/u30pro/init'
         shutil.copyfile(init, assets/'original-init')
         for name in ('storage.sh','storage-lib.sh','internal-ext4.sh','part-prepare.sh','part-progress.sh',
                      'install-part.sh','ext4-geometry.sh','mu300-gpt'):
@@ -200,9 +200,8 @@ class GenericDevice(unittest.TestCase):
         return manifest
 
     def run_reinstall(self, profile, broken=False, tf=False):
-        top = TOP if profile == 'mu300' else PRO
-        manifest = self.build_fixture(top, profile)
-        installer = runpy.run_path(str(top/'desktop/installer.py'))['install']
+        manifest = self.build_fixture(profile)
+        installer = runpy.run_path(str(TOP/'desktop/installer.py'))['install']
         args = SimpleNamespace(boot_openwrt=False, resume=False, tf=tf, reinstall_part=True, data=False,
                                backup_dir=str(self.root), apn='', grow_fs=True)
         target = Android(args, profile, broken)
