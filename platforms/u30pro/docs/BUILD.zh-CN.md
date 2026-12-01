@@ -26,19 +26,21 @@ WSL2 也可以使用已启用 WSL 集成和 ARM64 模拟的 Docker Desktop。
 
 ## 克隆并构建
 
+命令在仓库根目录运行，入口是仓库唯一的 `tools/build-release.py`（MU300 的配置也用它，
+一次调用只选一个系列）：
+
 ```sh
-cd platforms/u30pro
-sudo python3 tools/build-release.py build --workspace "$HOME/openwrt-build" --jobs 4 --label public-build
+sudo python3 tools/build-release.py build --profiles u30pro-6.18 --workspace "$HOME/openwrt-build" --jobs 4 --label public-build
 ```
 
-默认构建 U30 Pro。F50 Pro（MU3356）使用同一仓库的独立机型配置，命令增加
-`--profiles f50pro-6.18`；两款顺序构建使用 `--profiles all`。
+`--profiles u30pro-6.18` 构建 U30 Pro。F50 Pro（MU3356）使用同一仓库的独立机型配置
+`--profiles f50pro-6.18`；两款顺序构建时两个都写。`--profiles all` 表示 MU300 的配置。
 F50 Pro 的实机验收状态见 [F50PRO-PORTING.zh-CN.md](F50PRO-PORTING.zh-CN.md)，
 源码／构建入口接入不代表全部硬件已经验收。
 
 默认工作区为 `~/openwrt-build`。首次构建需要下载、解压及编译依赖；后续使用同一
 工作区增量构建，不再复制 Linux 源码、SDK 或根文件系统。最终 ZIP 和 SHA-256
-位于仓库 `release/`，日志位于 `out/build-logs/`，最新状态位于
+位于 `platforms/u30pro/release/`，日志位于仓库根 `out/build-logs/`，最新状态位于
 `out/build-state/latest.json`。
 
 完整根文件系统的组装需要 root 权限，以保留系统文件的所有者和访问权限；因此
@@ -48,9 +50,9 @@ F50 Pro 的实机验收状态见 [F50PRO-PORTING.zh-CN.md](F50PRO-PORTING.zh-CN.
 只准备依赖时使用 `bootstrap`；依赖准备后可以只读检查：
 
 ```sh
-sudo python3 tools/build-release.py bootstrap --workspace "$HOME/openwrt-build" --jobs 4
-python3 tools/build-release.py check --workspace "$HOME/openwrt-build"
-python3 tools/build-release.py status
+sudo python3 tools/build-release.py bootstrap --profiles u30pro-6.18 --workspace "$HOME/openwrt-build" --jobs 4
+python3 tools/build-release.py check --profiles u30pro-6.18 --workspace "$HOME/openwrt-build"
+python3 tools/build-release.py status --profiles u30pro-6.18
 ```
 
 可用 `--workspace /absolute/path` 明确选择工作区。以 root/sudo 调用时应明确传入
@@ -86,11 +88,11 @@ python3 tools/build-release.py status
 
 ## 已有维护机的缓存
 
-已有维护机可以显式选择 `--config tools/build-layout.local.json`，文件通过
-`"extends": "build-layout.json"` 覆盖本机缓存、已登记内核源或编译器位置。
+已有维护机可以显式选择仓库根的 `--config tools/build-layout.local.json`，文件通过
+`"extends": "build-layout.json"` 在自己的 `ums9632` 一节覆盖本机缓存、已登记内核源或编译器位置。
 它不进入 Git，不是其他用户的必要输入，也不会被默认自动选中。
 本机 `/home/kano/openwrt-build` 的操作规则见
-[LOCAL-BUILD.zh-CN.md](LOCAL-BUILD.zh-CN.md)。
+[UMS9632-BUILD.zh-CN.md](UMS9632-BUILD.zh-CN.md)。
 
 刷新已经打过包的根文件系统不依赖旧 ZIP 是否还在；仍核对工作区归属、系统基底、
 机型、当前源码、Image/模块及原生运行程序。失败的下载或组包现场保留供排查，

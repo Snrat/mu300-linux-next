@@ -702,11 +702,12 @@ def package():
                     package_root/'docs/U30PRO-INSTALLER-20261102.zh-CN.md')
     shutil.copyfile(TOP/'docs/U30PRO-NFC-20261103.zh-CN.md',
                     package_root/'docs/U30PRO-NFC-20261103.zh-CN.md')
-    shutil.copyfile(TOP/'docs/DATA-ROAMING-20261103.zh-CN.md',
+    # The U30 Pro data-roaming document keeps the shipped name.
+    shutil.copyfile(TOP/'docs/U30PRO-DATA-ROAMING-20261103.zh-CN.md',
                     package_root/'docs/DATA-ROAMING-20261103.zh-CN.md')
-    # EUICC is shared; the other three describe this platform.
-    for doc in (REPO/'docs/EUICC.zh-CN.md', TOP/'docs/PRODUCT-FORM.zh-CN.md',
-                TOP/'docs/INCOMING-CALL-ALERTS.zh-CN.md', TOP/'docs/U30PRO-SCREEN-DATA-SIM.zh-CN.md'):
+    # EUICC, PRODUCT-FORM and INCOMING-CALL-ALERTS are shared; the screen document is this platform's.
+    for doc in (REPO/'docs/EUICC.zh-CN.md', REPO/'docs/PRODUCT-FORM.zh-CN.md',
+                REPO/'docs/INCOMING-CALL-ALERTS.zh-CN.md', TOP/'docs/U30PRO-SCREEN-DATA-SIM.zh-CN.md'):
         shutil.copyfile(doc, package_root/'docs'/doc.name)
     if MODEL['id'] == 'u30pro':
         shutil.copyfile(TOP/'docs/U30PRO-PD9-20261111.zh-CN.md',

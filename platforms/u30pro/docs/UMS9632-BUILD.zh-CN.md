@@ -1,38 +1,33 @@
-# U30 Pro 本地构建规范
+# UMS9632 产品（U30 Pro、F50 Pro）的本地构建
 
-其他用户首次构建请按 [BUILD.zh-CN.md](BUILD.zh-CN.md)。以下是维护机的既有缓存规则；
-其中 `/home/kano` 和 Windows 路径不是公开构建的必要条件。
+统一入口见[本地构建与打包规范](../../../docs/LOCAL-BUILD.zh-CN.md)：仓库根目录的
+`tools/build-release.py` 同时负责 MU300 和 UMS9632 的配置，一次调用只选一个系列，命令都在仓库根目录
+运行。本文记录 UMS9632 两款产品的细节。其他用户首次构建请按 [BUILD.zh-CN.md](BUILD.zh-CN.md)；
+下面的 `/home/kano` 是维护机的既有缓存，不是公开构建的必要条件。
 
-本仓库从用户的 MU300 `minikano-openwrt-feats` 分支创建，现为独立仓库
-`kanoqwq/u30pro_openwrt`，维护分支 `main`。
-这里构建 U30 Pro，不是 MU300/F50/V50/U30 Air；不能使用它们的 Image、模块、
-SC2355 固件或单 boot 安装布局。硬件代码来自 [移植记录](U30PRO-PORT.zh-CN.md)。
-
-现增加 F50 **Pro**（MU3356）机型入口，它不是旧 F50（UMS9620）。两款 Pro
-共用此仓库同一份已核验的 UMS9632 内核及对象缓存，机型配置和 SIM 拓扑独立。
-`--profiles u30pro-6.18` 为兼容原行为的默认值；
-`--profiles f50pro-6.18` 选择无屏、无电池、MU3356 布局。
-`--profiles all` 按顺序构建两款，用同一个受锁定的根 staging 切换明确配置，
-不会复制第二份完整根或内核树。不能同时在该 staging 组装两个机型。
-使用 `run` 手动执行 sources/finish/package/canonical_boot/test-u30pro-root.py 时，
-同样须给 runner 指定对应的 `--profiles`，它会传递 UMS9632_MODEL。
+这里构建 U30 Pro（MU5358）和 F50 Pro（MU3356，不是旧 F50/UMS9620），不是 MU300/F50/V50/U30 Air；
+不能使用它们的 Image、模块、SC2355 固件或单 boot 安装布局。硬件代码来自[移植记录](U30PRO-PORT.zh-CN.md)。
+两款共用同一份已核验的 UMS9632 内核及对象缓存，机型配置和 SIM 拓扑独立。
+`--profiles u30pro-6.18` 构建 U30 Pro，`--profiles f50pro-6.18` 选择无屏、无电池的 MU3356 布局；
+两个都写时按顺序构建，用同一个受锁定的根 staging 切换明确配置，不会复制第二份完整根或内核树。
+不能同时在该 staging 组装两个机型。使用 `run` 手动执行 sources/finish/package/canonical_boot/
+test-u30pro-root.py 时，同样须给 runner 指定对应的 `--profiles`，它会传递 UMS9632_MODEL。
 
 ## 固定环境
 
 | 内容 | 路径 |
 | --- | --- |
-| Windows 源码 | D:/Git/u30pro_openwrt |
-| WSL 源码 | /mnt/d/Git/u30pro_openwrt |
+| 源码 | 本仓库；平台文件在 `platforms/u30pro/` |
 | Linux 工作区 | /home/kano/openwrt-build |
 | 已有 Linux 6.18.54 源码 | 工作区 sources/u30pro-linux-6.18.54 |
 | 已有独立对象缓存 | 工作区 objects/u30pro/release |
-| 默认公开输入登记 | tools/build-layout.json、tools/public-inputs.lock.json |
-| 本机缓存覆盖 | tools/build-layout.local.json（忽略，不自动选择） |
-| 原生输入归档 | 仓库 devices/u30pro/build-inputs/（普通 Git 文件） |
+| 默认公开输入登记 | 仓库根 `tools/build-layout.json` 的 `ums9632` 一节、`platforms/u30pro/tools/public-inputs.lock.json` |
+| 本机缓存覆盖 | 仓库根 `tools/build-layout.local.json`（忽略，不自动选择；`extends` 根布局，只在自己的 `ums9632` 一节写要改的键） |
+| 原生输入归档 | `platforms/u30pro/devices/u30pro/build-inputs/`（普通 Git 文件） |
 | 提取后的模板与板级资源 | 工作区 cache/u30pro-inputs/templates、artifacts/u30pro-board |
 | 固定版本原生安装器产物 | 工作区 artifacts/openwrt-tools/<固定提交前7位>（公开 Release 下载并校验，与 E5 共用） |
-| 日志 / 状态 | out/build-logs/、out/build-state/ |
-| 后续正式交付 | release/ |
+| 日志 / 状态 | 仓库根 `out/build-logs/`、`out/build-state/` |
+| 后续正式交付 | 内层 ZIP 在 `platforms/u30pro/release/`，合并后的 Fusion 包在仓库根 `release/` |
 
 原生构建输入归档随仓库提供，逐成员校验后将通用启动模板提取到
 工作区 `cache/u30pro-inputs/templates/`，不再访问原作者的私有 Release。
@@ -45,11 +40,11 @@ SC2355 固件或单 boot 安装布局。硬件代码来自 [移植记录](U30PRO
 在 WSL Ubuntu-22.04 执行：
 
 ```sh
-cd /mnt/d/Git/u30pro_openwrt
-python3 tools/build-release.py build --config tools/build-layout.local.json --workspace /home/kano/openwrt-build --jobs 4
-python3 tools/build-release.py check --config tools/build-layout.local.json --workspace /home/kano/openwrt-build
-python3 tools/build-release.py run --config tools/build-layout.local.json --workspace /home/kano/openwrt-build --label u30pro-native-regression -- \
-  env U30PRO_CHECK_JOBS=2 taskset -c 14,15 nice -n 19 ionice -c 3 sh tools/test-u30pro-native.sh
+cd <仓库根目录>
+python3 tools/build-release.py build --profiles u30pro-6.18 --config tools/build-layout.local.json --workspace /home/kano/openwrt-build --jobs 4
+python3 tools/build-release.py check --profiles u30pro-6.18 --config tools/build-layout.local.json --workspace /home/kano/openwrt-build
+python3 tools/build-release.py run --profiles u30pro-6.18 --config tools/build-layout.local.json --workspace /home/kano/openwrt-build --label u30pro-native-regression -- \
+  env U30PRO_CHECK_JOBS=2 taskset -c 14,15 nice -n 19 ionice -c 3 sh platforms/u30pro/tools/test-u30pro-native.sh
 ```
 
 `check` 校验源文件来源、显式输入、公开启动模板及其摘要；不访问实机。
@@ -58,7 +53,7 @@ python3 tools/build-release.py run --config tools/build-layout.local.json --work
 `build` 在组装根目录之后分两组运行发布检查，每组通过后在工作区 `state/u30pro-release-checks/`
 各记一份输入：
 
-- 源码检查 `test-u30pro-native.sh`、`u30pro_boot_adapter.py`：输入是 Pro 源码树、安装器、
+- 源码检查 `test-u30pro-native.sh`、`u30pro_boot_adapter.py`：输入是仓库源码树、安装器、
   内核 Image 和准备好的根目录的软件包数据库（`lib/apk/db/installed`，只用作 ARM64 运行环境）。
   这些检查不读所选机型，U30 Pro 和 F50 Pro 装的软件包相同，所以同一次构建里第二个机型沿用
   第一个机型的记录，不再重跑。
@@ -66,7 +61,7 @@ python3 tools/build-release.py run --config tools/build-layout.local.json --work
   `release.json`、`image-version` 和 OTA `current.json`），每个机型都运行。
 
 `test-u30pro-native.sh` 的约 60 项检查彼此独立（各自的临时目录、容器和套接字），由
-`tools/parallel-checks.py` 同时运行，默认 4 项（8 项时 podman 争用曾让一项容器检查失败），`U30PRO_CHECK_JOBS` 可改；每项的输出在结束后
+`platforms/u30pro/tools/parallel-checks.py` 同时运行，默认 4 项（8 项时 podman 争用曾让一项容器检查失败），`U30PRO_CHECK_JOBS` 可改；每项的输出在结束后
 整段打印，出现失败后不再启动新的检查。`test-u30pro-root.py` 中目标 Python 下的 8 组单元测试
 各用一个容器，每次最多同时运行 4 个（8 个同时跑时，一个依赖退出时限的用例曾经超时）。
 
@@ -76,8 +71,8 @@ python3 tools/build-release.py run --config tools/build-layout.local.json --work
 内核编译入口（需要重编时再运行）：
 
 ```sh
-python3 tools/build-release.py run --config tools/build-layout.local.json --workspace /home/kano/openwrt-build --label u30pro-kernel -- \
-  taskset -c 14,15 nice -n 19 ionice -c 3 python3 tools/u30pro-build.py kernel --jobs 2
+python3 tools/build-release.py run --profiles u30pro-6.18 --config tools/build-layout.local.json --workspace /home/kano/openwrt-build --label u30pro-kernel -- \
+  taskset -c 14,15 nice -n 19 ionice -c 3 python3 platforms/u30pro/tools/u30pro-build.py kernel --jobs 2
 ```
 
 内核 builder 在登记的现有源/对象树增量构建，使用 U30 Pro 配置断言。
@@ -93,12 +88,12 @@ U30 Pro 采用 MU300 mu300root 容器，根文件系统内是 /openwrt，绝不�
 准备依赖后的固定根 staging 分阶段操作：
 
 ```sh
-python3 tools/build-release.py run --config tools/build-layout.local.json --workspace /home/kano/openwrt-build --label runtime -- python3 tools/u30pro-runtime.py
-python3 tools/build-release.py run --config tools/build-layout.local.json --workspace /home/kano/openwrt-build --label sources -- python3 tools/u30pro-package.py sources
-python3 tools/build-release.py run --config tools/build-layout.local.json --workspace /home/kano/openwrt-build --label root -- python3 tools/u30pro-package.py finish
-python3 tools/build-release.py run --config tools/build-layout.local.json --workspace /home/kano/openwrt-build --label native-boot-test -- python3 tests/u30pro_boot_adapter.py
-python3 tools/build-release.py run --config tools/build-layout.local.json --workspace /home/kano/openwrt-build --label target-root-test -- python3 tools/test-u30pro-root.py
-python3 tools/build-release.py package --config tools/build-layout.local.json --workspace /home/kano/openwrt-build --label u30pro-release
+python3 tools/build-release.py run --profiles u30pro-6.18 --config tools/build-layout.local.json --workspace /home/kano/openwrt-build --label runtime -- python3 platforms/u30pro/tools/u30pro-runtime.py
+python3 tools/build-release.py run --profiles u30pro-6.18 --config tools/build-layout.local.json --workspace /home/kano/openwrt-build --label sources -- python3 platforms/u30pro/tools/u30pro-package.py sources
+python3 tools/build-release.py run --profiles u30pro-6.18 --config tools/build-layout.local.json --workspace /home/kano/openwrt-build --label root -- python3 platforms/u30pro/tools/u30pro-package.py finish
+python3 tools/build-release.py run --profiles u30pro-6.18 --config tools/build-layout.local.json --workspace /home/kano/openwrt-build --label native-boot-test -- python3 platforms/u30pro/tests/u30pro_boot_adapter.py
+python3 tools/build-release.py run --profiles u30pro-6.18 --config tools/build-layout.local.json --workspace /home/kano/openwrt-build --label target-root-test -- python3 platforms/u30pro/tools/test-u30pro-root.py
+python3 tools/build-release.py package --profiles u30pro-6.18 --config tools/build-layout.local.json --workspace /home/kano/openwrt-build --label u30pro-release
 ```
 
 首次且 staging 不存在时，先在 runner 中运行 bootstrap、dependencies；不能在准备根

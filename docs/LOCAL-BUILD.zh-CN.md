@@ -170,3 +170,19 @@ installer/ 是本仓库的普通目录，历史由 openwrt-tools 合并而来，
 本机与两个桌面交付件一样复用 E5 的 Android 构建：WSL 设置 OPENWRT_GUI_ANDROID_ARTIFACT=/mnt/d/Git/e5-linux/installer/artifacts/android；Windows 使用 D:/Git/e5-linux/installer/artifacts/android。过期时只重编 Android，不修改 build.json。
 
 Mac 原生构建使用公共安装器仓库的 macos.yml，手动 dispatch 即可；不再在 E5 仓库新建 build/macos-* 快照分支。下载后仍核对公共 sources()。
+
+## UMS9632 产品（U30 Pro、F50 Pro）
+
+同一个 `tools/build-release.py` 也构建 UMS9632 的两款产品：`--profiles u30pro-6.18`、
+`--profiles f50pro-6.18`，两款都写时按顺序构建。一次调用只选一个系列：`all` 仍表示
+MU300 的配置，UMS9632 的产品要写明。两个系列共用工作区锁、任务日志（`out/build-logs/`、
+`out/build-state/`）和布局文件（`tools/build-layout.json` 的 `ums9632` 一节）。
+例如在构建锁下运行平台的源码检查：
+
+```sh
+python3 tools/build-release.py run --profiles u30pro-6.18 --workspace <工作区> --label u30pro-native -- \
+  sh platforms/u30pro/tools/test-u30pro-native.sh
+```
+
+发布检查分组、预备根、内核和分阶段组装见
+[UMS9632 产品的本地构建](../platforms/u30pro/docs/UMS9632-BUILD.zh-CN.md)。

@@ -625,3 +625,38 @@ Pro 源码检查的默认并行数从 8 降到 4：8 项同时运行时，`u30pr
 - `Tests` 工作流在 Linux 上增加 UMS9632 平台测试；Pro 嵌套的 `.github/`（GitHub 从不执行，且调用已删除的 Pro 入口）删除。
 - `test_u30pro_charge_boot` 改为镜像确实存在才运行（CI 机器有 docker 但没有这个 ARM64 测试镜像）。
 - 在没有任何测试环境变量的普通环境里，平台测试 295 个全部通过（43 个按条件跳过）。
+
+### 7.6 C5：剩余差异和文档
+
+到 C5 结束，Pro 目录里和仓库根同名的文件只剩按平台保留的几类。`tests/test_platform_tree.py`
+逐个登记原因：新出现的同名文件，或登记了但已经不存在的文件，都会让测试失败。
+
+| 文件 | 去向 |
+|---|---|
+| `.gitattributes`、`.gitignore` | 平台的规则加上 `platforms/u30pro/` 前缀并入根目录；合并前后每个平台文件的属性、每个探测路径的忽略结果都不变。根目录另外忽略 `tools/build-layout.local.json`（C3 之后本地布局放在这里） |
+| luci 插件的 `Makefile`、`README.md` | 平台的 Makefile 副本没有构建读取，删除；README 并入 U30 Pro 电源通知一段 |
+| `test_sim_radio`、`buttons_rpc_http.py`、`boot_settings_target.sh` | 平台版本是超集，根目录采用，删除副本 |
+| Wi‑Fi 无 DFS 补丁 | **合并撤回，按平台保留**。根目录改用平台的拆分方式后，生成的 `hostapd.uc` 与 B12 不同（`device_chanlist_band` 的位置和空行，逻辑相同）；反过来改平台的补丁会让预备根的补丁回执失效 |
+| `test_wifi_channels`、`test_wifi_patch_layout` | 合成一套：`test_wifi_patch_layout.PLATFORMS` 写明各平台的补丁清单和应用顺序，布局、内容和 OpenWrt 容器测试对每个平台都跑，并核对 `stage-wifi-patches.py` 的清单；平台的 `mu300-wifi-band` 宽度用例并入共享测试；暂存工具自己的测试改名 `test_u30pro_wifi_patches` |
+| `test_button_events` | 一个测试，按产品分场景（U30 Air/V50、F50 Pro），各带自己的桩 |
+| `test_buttons_delivery` | 一个 OTA 流程，按产品分别给保存的设置和载荷 |
+| `test_update` | 并入 U30 Pro 充电模式和 Wi‑Fi 中继的两个更新用例 |
+| `dashboard_sim.js` | 采用平台版本（覆盖 V50、U30 Pro 和全部 F50 Pro 变体） |
+| `roaming_target.sh` | 保留根目录的真实私有 ubus，加入共享的 `signal_queue.uc`（平台的 `u30pro_channels.uc` 已在 `test-u30pro-root.py` 里运行） |
+| `test_charge_boot` | 平台版本是共享测试的子集，删除 |
+| `test_shell_thermal_logging` | 两边测的是不同驱动，平台版本改名 `test_u30pro_shell_thermal_logging` |
+| `test_build_release`、`test_publish_completed` | 平台版本改名 `test_u30pro_build_release`、`test_u30pro_publish_archive`；其中锁和归档用例与共享测试测的是同一个入口，删除 |
+| `dashboard_usb_state_layout.py` | 暂按平台保留。这是手动运行的 Playwright 脚本，平台版本增加 U30 Pro 原生 Type-C 策略、缺少根目录的强制角色用例；本机没有 Playwright，合并后无法运行验证 |
+| `AGENTS.md`、`README.md` | 平台规则并入根 `AGENTS.md` 的 UMS9632 一节，并删去已失效的安装器符号链接说明；README 增加 U30 Pro 屏幕功能、平台目录说明、来源记录和平台文档索引 |
+| `AGENT-BUILD`、`LOCAL-BUILD` | 根目录文档各加 UMS9632 一节，描述统一入口；平台的本地构建细节改名 `platforms/u30pro/docs/UMS9632-BUILD.zh-CN.md`，命令改为在仓库根目录运行；平台的公开构建指南同步更新 |
+| `BUILD.md`、`FINDINGS.md`、`FUSION-RELEASE`、`U30AIR-CHARGER-BOOT` | 平台副本是根目录的旧子集，或 U30 Air 专属的旧版本，删除 |
+| `PRODUCT-FORM`、`INCOMING-CALL-ALERTS` | 平台版本是超集，根目录逐字节采用；UMS9632 发布包改从根目录取，包内文件不变 |
+| `DATA-ROAMING` | 平台版本是 U30 Pro 的产品文档（nr6/nr7 通道和实机验证），改名 `U30PRO-DATA-ROAMING-20261103.zh-CN.md`，发布包里的文件名不变；根目录文档链接到它 |
+| `NATIVE-KERNEL-APK`、`WIFI-CONFIG-PRESERVATION` | 根目录文档末尾加入平台独有的段落（U30 Pro 的交付和软件源退役；U30 Pro 充电圆环） |
+
+顺带修正了 C2 留下的两处：`test-u30pro-cards.sh` 在平台目录里找已删除的共享测试，实际什么都没运行；
+平台检查清单里的 `test_buttons_delivery` 指向已删除的副本。
+
+按平台保留的文件（`test_platform_tree` 的登记）：hostapd 构建单元（8 个）、Wi‑Fi 无 DFS 补丁、
+SIPA 夹具（2 个）、平台测试入口 `tests/helpers.py`、`desktop/` 和 `test_desktop_binary_io`（阶段 D 退役）、
+`dashboard_usb_state_layout.py`。

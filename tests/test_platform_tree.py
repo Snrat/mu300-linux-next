@@ -27,18 +27,10 @@ SIPA = {'tests/fixtures/sipa_completion.c', 'tests/fixtures/sipa_receive_buffers
 ENTRY = {'tests/helpers.py'}
 # desktop/ retires with the desktop installer path in phase D; its tests go with it.
 DESKTOP_TESTS = {'tests/test_desktop_binary_io.py'}
-# Still to reconcile in phase C5; this set only shrinks.
-C5 = {
-    'AGENTS.md', 'README.md',
-    'docs/AGENT-BUILD.zh-CN.md', 'docs/BUILD.md', 'docs/DATA-ROAMING-20261103.zh-CN.md', 'docs/FINDINGS.md',
-    'docs/FUSION-RELEASE.zh-CN.md', 'docs/INCOMING-CALL-ALERTS.zh-CN.md', 'docs/LOCAL-BUILD.zh-CN.md',
-    'docs/NATIVE-KERNEL-APK.zh-CN.md', 'docs/PRODUCT-FORM.zh-CN.md', 'docs/U30AIR-CHARGER-BOOT-20261019.zh-CN.md',
-    'docs/WIFI-CONFIG-PRESERVATION.zh-CN.md',
-}
 # A manual Playwright script; the platform version adds the U30 Pro native Type-C
 # policy and lacks the root's forced-role case. Merging needs a Playwright run.
 BROWSER = {'tests/dashboard_usb_state_layout.py'}
-REGISTERED = HOSTAPD | WIFI_PATCH | SIPA | ENTRY | DESKTOP_TESTS | BROWSER | C5
+REGISTERED = HOSTAPD | WIFI_PATCH | SIPA | ENTRY | DESKTOP_TESTS | BROWSER
 SKIP = {'__pycache__', '.cache', 'build'}
 
 
