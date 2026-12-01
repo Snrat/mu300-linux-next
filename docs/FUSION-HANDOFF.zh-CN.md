@@ -247,4 +247,14 @@ B7 的问题和未测项：
 2. 未实测（这次没有人在设备旁）：功能键双击切频段、电源键双击切卡（B1 测过）、拔插 USB 电源、长按关机时指示灯熄灭。
 3. 未实测：V50、U30 Pro、F50 Pro 没有实机，方案 A 和电量页分流在这些机型上只有离线验证。
 
+### B8：Pro 发布检查按组去重（离线）
+
+B8（`b29fea21`，外层 ZIP SHA-256 `2c111531f484a8141dcccbcc782985b86ad972d91c04985db45d9ac0eb4e7501`，在 `release/b8-b29fea21/`）只改构建工具：`test-u30pro-native.sh` 和 `u30pro_boot_adapter.py` 只读源码，一次构建只跑一遍；`test-u30pro-root.py` 读各产品的预备根，每个产品都跑（见 Pro 的 `docs/LOCAL-BUILD.zh-CN.md`）。
+
+| 项 | 结果 |
+| --- | --- |
+| 用时 | 第一个产品：源码检查 405 s、启动适配 2 s、根目录检查 338 s，共 755 s；第二个产品日志写明沿用源码检查的记录，只跑根目录检查 333 s，共 343 s。编译从 B7 的 26 min 降到 19 min |
+| 与 B7 的差异 | 三款镜像只差版本标识（`image-version`、`release.json`、OTA `current.json`）、mu300 的 `apk.log` 和重新链接的内核，没有文件增删或权限变化；不需要再上机 |
+| 剩余的大头 | 每个产品的 `test-u30pro-root.py` 约 5.5 min，第一个产品的源码检查约 6.8 min，都是串行运行 |
+
 相关资料还有[整合结构](FUSION-INTEGRATED.zh-CN.md)、[离线测试和构建依赖](FUSION-DELIVERY.zh-CN.md)及[源码集成记录](FUSION-PR-STATUS.md)。
