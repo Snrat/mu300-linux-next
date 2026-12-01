@@ -1,20 +1,23 @@
 #!/usr/bin/env python3
-"""Select and prepare the matching installer in an extracted Fusion bundle."""
+"""Select and prepare the matching installer in an extracted Fusion bundle.
+
+The bundle (format 2, installer/backend/fusion_components.py) stores every file once;
+this entry verifies the components of the product ADB reports and composes its installer
+directory, the same tree as that product's release ZIP.
+"""
 import argparse
 import hashlib
 import importlib.util
 import json
 import os
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 import platform
 import re
 import runpy
 import shutil
-import stat
 import subprocess
 import sys
 import tempfile
-import zipfile
 
 HERE = Path(__file__).resolve().parent
 PROFILES = {'mu300': 'mu300-family', 'u30pro': 'u30pro', 'f50pro': 'f50pro'}
@@ -23,7 +26,6 @@ HOST_ADB = {
     'darwin': ('tools/macos/adb', 'tools/macos/ADB-NOTICE.txt'),
 }
 PROPERTIES = ('ro.product.model', 'ro.product.device', 'ro.board.platform')
-WINDOWS_DEVICE = re.compile(r'(?:con|conin\$|conout\$|prn|aux|nul|(?:com|lpt)[1-9¹²³])', re.I)
 
 
 def digest(path):
@@ -70,9 +72,18 @@ def connected_android(adb, serial):
     return serial, values
 
 
-def payload_identity(archive):
-    manifest = json.loads(archive.read('desktop/manifest.json'))
-    release = json.loads(archive.read('desktop/release.json'))
+def components():
+    """The bundle's copy of the format module; in the source tree, the installer backend's."""
+    for path in (HERE / 'fusion_components.py', HERE.parent / 'installer/backend/fusion_components.py'):
+        if path.is_file():
+            return runpy.run_path(str(path))
+    raise ValueError('fusion_components.py is missing; extract the whole Fusion ZIP again')
+
+
+def payload_identity(read):
+    """Model and release of an installer, given read(name) -> bytes for its files."""
+    manifest = json.loads(read('desktop/manifest.json'))
+    release = json.loads(read('desktop/release.json'))
     platform, product = manifest.get('platform'), manifest.get('product')
     if platform == 'u30pro' and product in ('u30pro', 'f50pro'):
         target = product
@@ -89,59 +100,37 @@ def payload_identity(archive):
     return target, release
 
 
-def find_payload(root, target):
-    catalog = json.loads((root / 'fusion-bundle.json').read_text(encoding='utf-8'))
-    if catalog.get('format') != 1 or set(catalog.get('payloads', {})) != set(PROFILES):
-        raise ValueError('Invalid Fusion bundle catalog')
-    record = catalog['payloads'][target]
-    path = root / 'payloads' / f'{target}.zip'
-    if (path.is_symlink() or path.resolve().parent != root.resolve() / 'payloads'
-            or path.stat().st_size != record['bytes'] or digest(path) != record['sha256']):
-        raise ValueError('Selected installer archive failed its integrity check')
-    with zipfile.ZipFile(path) as archive:
-        found, release = payload_identity(archive)
-    if (found != target or release['source_commit'] != catalog['source_commit']
-            or release['image_version'] != record['image_version']):
-        raise ValueError('Selected archive belongs to another profile or release')
-    return path
+def bundle_reader(root):
+    """open_member for an extracted bundle: regular files inside ROOT, within their size limit."""
+    root = root.resolve()
+
+    def open_member(name, limit):
+        path = root.joinpath(*components()['safe_path'](name).parts)
+        if path.is_symlink() or not path.is_file() or path.resolve().parent != path.parent.resolve() \
+                or not path.resolve().is_relative_to(root) or path.stat().st_size > limit:
+            raise ValueError('Missing or invalid Fusion bundle member: ' + name)
+        return path.open('rb')
+    return open_member
 
 
-def safe_members(archive):
-    seen = set()
-    for member in archive.infolist():
-        name = member.filename.removesuffix('/')
-        path = PurePosixPath(name)
-        kind = stat.S_IFMT(member.external_attr >> 16)
-        if (not name or '\\' in name or any(ord(c) < 32 for c in name)
-                or path.is_absolute() or path.as_posix() != name
-                or any(p in ('.', '..') or p.endswith((' ', '.')) or any(c in p for c in ':"<>|?*')
-                       or WINDOWS_DEVICE.fullmatch(p.partition('.')[0].rstrip(' ')) for p in path.parts)
-                or kind not in (0, stat.S_IFDIR if member.is_dir() else stat.S_IFREG)
-                or name.casefold() in seen):
-            raise ValueError(f'Unsafe or duplicate archive member: {name!r}')
-        seen.add(name.casefold())
-        yield member, path
-
-
-def prepare(archive_path, output):
+def prepare(root, target, output):
+    """Verify TARGET's components in the extracted bundle ROOT and compose its installer at OUTPUT."""
     output = output.expanduser().absolute()
     if output.exists() or output.is_symlink():
         raise ValueError(f'Installer directory already exists: {output}')
+    api = components()
+    read = bundle_reader(root)
+    catalog = api['load_catalog'](read)
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='.fusion-', dir=output.parent) as work:
         stage = Path(work) / 'installer'
         stage.mkdir()
-        with zipfile.ZipFile(archive_path) as archive:
-            members = list(safe_members(archive))
-            for member, relative in members:
-                path = stage.joinpath(*relative.parts)
-                if member.is_dir():
-                    path.mkdir(parents=True, exist_ok=True)
-                    continue
-                path.parent.mkdir(parents=True, exist_ok=True)
-                with archive.open(member) as source, path.open('xb') as dest:
-                    shutil.copyfileobj(source, dest, length=1 << 20)
-                path.chmod(0o755 if member.external_attr >> 16 & 0o111 else 0o644)
+        api['compose'](read, catalog, target, stage)
+        found, release = payload_identity(lambda name: (stage / name).read_bytes())
+        row = catalog['payloads'][target]
+        if (found != target or release.get('source_commit') != catalog['source_commit']
+                or release.get('image_version') != row['image_version']):
+            raise ValueError('Selected installer belongs to another profile or release')
         if output.exists() or output.is_symlink():
             raise ValueError(f'Installer directory already exists: {output}')
         stage.rename(output)
@@ -207,14 +196,13 @@ def main(argv=None):
         compatible = runpy.run_path(str(HERE / 'fusion_model_compat.py'))['mu300_android']
         serial, properties = connected_android(adb, opts.serial)
         target = variant(properties, compatible)
-        path = find_payload(HERE, target)
-        output = prepare(path, opts.output or HERE / f'Fusion-{target}-installer')
+        output = prepare(HERE, target, opts.output or HERE / f'Fusion-{target}-installer')
         print(f'Selected {target}; verified installer: {output}', flush=True)
         if not opts.extract_only:
             if portable:
                 host_requirements()
             return launch(output, adb, serial, portable=portable)
-    except (KeyError, ValueError, OSError, zipfile.BadZipFile, subprocess.SubprocessError) as error:
+    except (KeyError, ValueError, OSError, subprocess.SubprocessError) as error:
         parser.exit(1, f'Fusion installer: {error}\n')
     return 0
 

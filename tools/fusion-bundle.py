@@ -1,20 +1,42 @@
 #!/usr/bin/env python3
-"""Combine verified model releases into one downloadable Fusion ZIP."""
+"""Combine verified model releases into one downloadable Fusion ZIP (bundle format 2).
+
+Every file of the three installers is stored once under components/<sha256>
+(installer/backend/fusion_components.py describes the format). Each root filesystem
+archive becomes one gzip stream whose deflate parts are shared: the tar members
+that are byte-identical in every image, those shared by the platform's products,
+the product's own, and the tar end (tools/rootfs-archive.py makes identical files
+identical members). The two records that hold the archive's hash
+(payload/payload.sha256 and desktop/manifest.json) are updated to the new archive,
+and every product is recomposed from the written bundle and verified again.
+"""
 import argparse
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
+from posixpath import dirname
 import re
 import runpy
 import shutil
+import stat
+import struct
+import tarfile
 import tempfile
+import zlib
 from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED, ZIP_STORED, BadZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 INSTALL = ROOT / 'tools/fusion-install.py'
 SHARED = ROOT / 'installer'
 API = runpy.run_path(str(INSTALL))
+COMPONENTS_FILE = SHARED / 'backend/fusion_components.py'
+COMPONENTS = runpy.run_path(str(COMPONENTS_FILE))
+ROOTFS = COMPONENTS['ROOTFS']
+PLATFORM_OF = {'mu300': 'ums9620', 'u30pro': 'ums9632', 'f50pro': 'ums9632'}
+GZIP_HEADER = bytes.fromhex('1f8b08000000000000ff')  # deflate, no name, no time, unknown OS
+TAR_END = bytes(1024)
 TARGETS = tuple(API['PROFILES'])
 ADB_FILES = tuple(name for group in API['HOST_ADB'].values() for name in group)
 NATIVE_FILES = ('OpenWrt-Installer.exe', 'OpenWrt-Installer-macOS.command',
@@ -46,7 +68,7 @@ GUIDE = """# MU300 Fusion 通用安装包
 
 {host_instructions}
 
-入口先读取设备型号、板型和 SoC，再校验并解压匹配的内层安装包。
+入口先读取设备型号、板型和 SoC，再校验通用包里的组件，拼出匹配机型的安装目录。
 {entry_points}
 实际写入、备份、分区及修复仍由原安装器确认和执行。
 
@@ -88,6 +110,163 @@ def add_native(archive, original, hashes, windows_only):
                 raise ValueError('Native Fusion entry checksum mismatch: ' + name)
         with original.open(member) as source, archive.open(copy, 'w') as dest:
             shutil.copyfileobj(source, dest, 1 << 20)
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def inner_files(path):
+    """One verified model release as {name: (data, mode)}; only regular files and directories."""
+    files, directories = {}, set()
+    with ZipFile(path) as archive:
+        for member in archive.infolist():
+            name = member.filename.removesuffix('/')
+            COMPONENTS['safe_path'](name)
+            kind = stat.S_IFMT(member.external_attr >> 16)
+            if member.is_dir():
+                if kind not in (0, stat.S_IFDIR):
+                    raise ValueError(f'Unsafe archive member: {name!r}')
+                directories.add(name)
+                continue
+            if kind not in (0, stat.S_IFREG) or name in files:
+                raise ValueError(f'Unsafe or duplicate archive member: {name!r}')
+            files[name] = (archive.read(member), 0o755 if member.external_attr >> 16 & 0o111 else 0o644)
+    for directory in directories:
+        if not any(name.startswith(directory + '/') for name in files):
+            raise ValueError(f'Empty directory in {path}: {directory}')
+    if ROOTFS not in files:
+        raise ValueError(f'No {ROOTFS} in {path}')
+    return files
+
+
+def tar_members(data):
+    """The members of a gzip tar archive as (TarInfo, raw header and data blocks), in order."""
+    raw = zlib.decompress(data, 31)
+    archive = tarfile.open(fileobj=io.BytesIO(raw), mode='r:')
+    members = archive.getmembers()
+    if raw[archive.offset:].strip(bytes(1)):
+        raise ValueError('Data after the end of the root filesystem archive')
+    ends = [member.offset for member in members[1:]] + [archive.offset]
+    return [(member, raw[member.offset:end]) for member, end in zip(members, ends)]
+
+
+def layer_levels(rootfs):
+    """Level of every member of every product: 0 shared by all, 1 by the platform's products, 2 own.
+
+    A member never sits below its parent directories or, for a hard link, its target, so each
+    product's reordered archive still creates them first; and a shared member has one level in
+    every product that shares it, so the shared parts are identical."""
+    blocks = {t: {m.name: b for m, b in rows} for t, rows in rootfs.items()}
+    mates = {t: [q for q in TARGETS if PLATFORM_OF[q] == PLATFORM_OF[t]] for t in TARGETS}
+
+    def same(name, group):
+        first = blocks[group[0]].get(name)
+        return first is not None and all(blocks[q].get(name) == first for q in group)
+
+    level = {t: {m.name: 0 if same(m.name, TARGETS) else 1 if len(mates[t]) > 1 and same(m.name, mates[t]) else 2
+                 for m, _ in rootfs[t]} for t in TARGETS}
+    changed = True
+    while changed:
+        changed = False
+        for t in TARGETS:
+            for member, _ in rootfs[t]:
+                need = level[t][member.name]
+                parent = dirname(member.name)
+                while parent:
+                    need = max(need, level[t].get(parent, 0))
+                    parent = dirname(parent)
+                if member.islnk():
+                    need = max(need, level[t][member.linkname])
+                if need != level[t][member.name]:
+                    level[t][member.name], changed = need, True
+        for t in TARGETS:
+            for name, value in level[t].items():
+                if value == 0 and any(level[q][name] for q in TARGETS):
+                    for q in TARGETS:
+                        level[q][name] = max(level[q][name], 1)
+                    changed = True
+                if value == 1 and len(mates[t]) > 1:
+                    top = max(level[q][name] for q in mates[t])
+                    if top > 1:
+                        for q in mates[t]:
+                            level[q][name] = 2
+                        changed = True
+    return level
+
+
+def deflate(data, final=False):
+    """Raw deflate data that does not depend on what comes before it."""
+    compressor = zlib.compressobj(6, zlib.DEFLATED, -15)
+    return compressor.compress(data) + compressor.flush(zlib.Z_FINISH if final else zlib.Z_FULL_FLUSH)
+
+
+def layered_rootfs(rootfs):
+    """{target: [part bytes]} whose concatenation is one gzip stream of the reordered archive."""
+    level = layer_levels(rootfs)
+    chunks = {t: [b''.join(b for m, b in rootfs[t] if level[t][m.name] == n) for n in range(3)] for t in TARGETS}
+    if len({chunks[t][0] for t in TARGETS}) != 1:
+        raise ValueError('Shared root filesystem part differs between products')
+    for t in TARGETS:
+        if any(chunks[q][1] != chunks[t][1] for q in TARGETS if PLATFORM_OF[q] == PLATFORM_OF[t]):
+            raise ValueError('Platform root filesystem part differs between products of ' + PLATFORM_OF[t])
+    end = deflate(TAR_END, final=True)
+    parts = {}
+    for t in TARGETS:
+        crc, size, body = 0, 0, [GZIP_HEADER]
+        for chunk in chunks[t] + [TAR_END]:
+            crc, size = zlib.crc32(chunk, crc), size + len(chunk)
+        body += [deflate(chunk) for chunk in chunks[t] if chunk] + [end, struct.pack('<II', crc, size & 0xffffffff)]
+        parts[t] = body
+    return parts
+
+
+def rewrite_records(files, rootfs):
+    """Point the release's two records of the archive hash at the layered archive."""
+    old, new = sha(files[ROOTFS][0]), sha(rootfs)
+    listing = 'payload/payload.sha256'
+    text = files[listing][0].decode('ascii')
+    line = f'{old}  mu300-openwrt.tar.gz'
+    if text.splitlines().count(line) != 1:
+        raise ValueError('payload.sha256 does not record the root filesystem archive once')
+    updated = text.replace(line, f'{new}  mu300-openwrt.tar.gz').encode('ascii')
+    manifest = json.loads(files['desktop/manifest.json'][0])
+    magisk = manifest['magisk']
+    if (manifest['magisk_layout'].get('mu300-openwrt.tar.gz') != ROOTFS or magisk.get(ROOTFS) != old
+            or magisk.get(listing) != sha(files[listing][0])):
+        raise ValueError('desktop/manifest.json does not record the root filesystem archive')
+    magisk[ROOTFS], magisk[listing] = new, sha(updated)
+    files = dict(files)
+    files[ROOTFS] = (rootfs, 0o644)
+    files[listing] = (updated, files[listing][1])
+    files['desktop/manifest.json'] = (json.dumps(manifest, indent=2).encode() + b'\n', files['desktop/manifest.json'][1])
+    return files
+
+
+def self_check(bundle, expected, rootfs, verify):
+    """Compose every product from the written bundle; it must be the expected release, verified again."""
+    with ZipFile(bundle) as archive:
+        def open_member(name, limit):
+            member = archive.getinfo(name)
+            if member.file_size > limit:
+                raise ValueError('Fusion member exceeds its limit: ' + name)
+            return archive.open(member)
+        catalog = COMPONENTS['load_catalog'](open_member)
+        for target in TARGETS:
+            with tempfile.TemporaryDirectory(prefix='.fusion-check-', dir=Path(bundle).parent) as temp:
+                staging = Path(temp) / 'installer'
+                staging.mkdir()
+                COMPONENTS['compose'](open_member, catalog, target, staging)
+                composed = {p.relative_to(staging).as_posix(): p.read_bytes() for p in staging.rglob('*') if p.is_file()}
+                if composed != {name: data for name, (data, _) in expected[target].items()}:
+                    raise ValueError(f'{target}: the composed installer differs from its release')
+                if sorted(b for _, b in tar_members(composed[ROOTFS])) != sorted(b for _, b in rootfs[target]):
+                    raise ValueError(f'{target}: the layered root filesystem lost or changed a member')
+                inner = Path(temp) / f'{target}.zip'
+                with ZipFile(inner, 'x') as release:
+                    for name, (data, mode) in sorted(expected[target].items()):
+                        add_bytes(release, name, data, executable=mode == 0o755)
+                verify(target, inner)
 
 
 def assemble(inputs, destination, version, verify, *, windows_only=False, portable=False):
@@ -133,8 +312,7 @@ def assemble(inputs, destination, version, verify, *, windows_only=False, portab
                         any(n.startswith((*NATIVE_TREES, 'OpenWrt-Diff-Studio', 'tools/legacy/installer.exe'))
                             for n in names)):
                     raise ValueError(f'Portable release contains a native installer or Diff Studio: {path}')
-            list(API['safe_members'](archive))
-            profile, release = API['payload_identity'](archive)
+            profile, release = API['payload_identity'](archive.read)
         source = release['source_commit']
         if (profile != target or release['source_dirty'] is not False
                 or not release['private_version'].startswith(version + '-r')
@@ -142,9 +320,26 @@ def assemble(inputs, destination, version, verify, *, windows_only=False, portab
                 or (commit is not None and source != commit)):
             raise ValueError(f'Wrong profile, version or source revision in {path}')
         commit = source
-        records[target] = {'bytes': path.stat().st_size, 'sha256': API['digest'](path),
-                           'kernel_release': release['kernel_release'],
-                           'image_version': release['image_version']}
+        records[target] = {'kernel_release': release['kernel_release'],
+                           'image_version': release['image_version'],
+                           'release_sha256': API['digest'](path)}
+    files = {target: inner_files(inputs[target]) for target in TARGETS}
+    rootfs = {target: tar_members(files[target][ROOTFS][0]) for target in TARGETS}
+    parts = layered_rootfs(rootfs)
+    releases = {target: rewrite_records(files[target], b''.join(parts[target])) for target in TARGETS}
+    components = {}
+    for target in TARGETS:
+        listed = []
+        for name, (data, mode) in sorted(releases[target].items()):
+            if name != ROOTFS:
+                components[sha(data)] = data
+                listed.append({'path': name, 'sha256': sha(data), 'mode': mode})
+        for part in parts[target]:
+            components[sha(part)] = part
+        records[target].update(files=listed, rootfs={'sha256': sha(releases[target][ROOTFS][0]),
+                                                     'bytes': len(releases[target][ROOTFS][0]),
+                                                     'parts': [sha(part) for part in parts[target]]})
+    rootfs_parts = {sha(part) for target in TARGETS for part in parts[target]}
     destination = Path(destination).absolute()
     checksum = destination.with_name(destination.name + '.sha256')
     if destination.exists() or destination.is_symlink() or checksum.exists() or checksum.is_symlink():
@@ -156,6 +351,7 @@ def assemble(inputs, destination, version, verify, *, windows_only=False, portab
             add_bytes(archive, 'START-HERE.md', guide.encode())
             add_bytes(archive, 'Fusion-Install.py', INSTALL.read_bytes())
             add_bytes(archive, 'fusion_model_compat.py', (SHARED / 'backend/model_compat.py').read_bytes())
+            add_bytes(archive, 'fusion_components.py', COMPONENTS_FILE.read_bytes())
             add_bytes(archive, 'LICENSE-OpenWrt-Tools', (SHARED / 'LICENSE').read_bytes())
             add_bytes(archive, 'Start-Fusion.cmd', START_FUSION_CMD)
             adb = {}
@@ -169,17 +365,19 @@ def assemble(inputs, destination, version, verify, *, windows_only=False, portab
                         if adb[name] != expected[name]:
                             raise ValueError(f'Bundled ADB file differs from the native manifest: {name}')
                         add_bytes(archive, name, data, executable=name == 'tools/macos/adb')
-            add_bytes(archive, 'fusion-bundle.json', json.dumps(
-                {'format': 1, 'version': version, 'source_commit': commit,
+            catalog = COMPONENTS['check_catalog'](
+                {'format': COMPONENTS['FORMAT'], 'version': version, 'source_commit': commit,
                  'installer_set': 'portable' if portable else 'windows' if windows_only else 'all',
-                 'payloads': records, 'adb': adb}, indent=2).encode() + b'\n')
-            for target, path in inputs.items():
-                archive.write(path, f'payloads/{target}.zip', compress_type=ZIP_STORED)
-        with ZipFile(pending) as archive:
-            for target, record in records.items():
-                with archive.open(f'payloads/{target}.zip') as member:
-                    if hashlib.file_digest(member, 'sha256').hexdigest() != record['sha256']:
-                        raise ValueError(f'{target} bundle copy differs from its verified input')
+                 'adb': adb, 'components': {key: {'bytes': len(data)} for key, data in sorted(components.items())},
+                 'payloads': records})
+            add_bytes(archive, COMPONENTS['CATALOG'], json.dumps(catalog, indent=2).encode() + b'\n')
+            for key, data in sorted(components.items()):
+                member = ZipInfo(COMPONENTS['component'](key))
+                member.create_system = 3
+                member.external_attr = 0o100644 << 16
+                # Root filesystem parts are deflate data already.
+                archive.writestr(member, data, compress_type=ZIP_STORED if key in rootfs_parts else ZIP_DEFLATED)
+        self_check(pending, releases, rootfs, verify)
         pending_hash = API['digest'](pending)
         # Hard-link from the same filesystem so a concurrent release cannot be overwritten.
         os.link(pending, destination)

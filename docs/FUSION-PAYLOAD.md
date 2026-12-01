@@ -47,18 +47,32 @@ explicit fresh reinstall.
 
 ## Universal archive
 
-The outer archive has `fusion-bundle.json` format 1, a pinned source commit and
-a hash, size and image version for each of the three inner ZIPs under
-`payloads/`. Windows and Apple Silicon macOS have native entry points at the
-outer root. Android can import the outer ZIP using the accompanying
-OpenWrt Tools APK. The backend selects exactly one checksum-verified payload
-using the authorized Android device and binds the selection to its serial.
-Linux also has a command-line entry.
+The outer archive has `fusion-bundle.json` format 2 and stores every file of the
+three installers once, under `components/<sha256>`
+(`installer/backend/fusion_components.py`, shipped next to the entry as
+`fusion_components.py`). For each product the catalog lists its installer files
+(path, component, mode) and its root filesystem archive as ordered parts: a gzip
+header, deflate data for the tar members every image shares, for those the
+platform's products share and for the product's own, the deflated tar end, and
+the product's gzip trailer. Each deflate part ends at a full flush, so joining the
+parts byte for byte gives one ordinary gzip stream; nothing is recompressed on
+the installing computer. `tools/rootfs-archive.py` writes every image's archive
+in one canonical tar form (member names, one member time per build, order), so a
+file that is the same in two images is the same member. The bundler rewrites the
+two records of the archive hash (`payload/payload.sha256`,
+`desktop/manifest.json`), then composes every product from the written bundle and
+verifies it again as a release.
+
+Windows and Apple Silicon macOS have native entry points at the outer root.
+Android can import the outer ZIP using the accompanying OpenWrt Tools APK. The
+backend (`universal.py`) verifies the components of exactly one product, chosen
+by the authorized Android device, composes its installer and binds the selection
+to the device's serial. Linux also has a command-line entry.
 
 The portable edition records `installer_set: "portable"` and an empty
 `adb` map. It carries `Fusion-Install.py` and `Start-Fusion.cmd`, uses the
-host's ADB, and launches the selected model's `OpenWrt-Installer.py`.
-The three inner payload checks and device binding also apply in this edition.
+host's ADB, composes the selected model's installer the same way and launches
+its `OpenWrt-Installer.py`.
 
 Fusion format 3 is the install/reinstall baseline. The existing per-platform
 OTA code remains available for its existing package formats. The format 3

@@ -1,25 +1,69 @@
-"""Exercise the universal install envelope with synthetic model archives."""
+"""Exercise the universal install envelope (bundle format 2) with synthetic model releases."""
 import hashlib
+import io
 import json
 from pathlib import Path
 import runpy
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
+import zlib
 from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 BUNDLE = runpy.run_path(str(ROOT / 'tools/fusion-bundle.py'))
 INSTALL = BUNDLE['API']
+COMPONENTS = BUNDLE['COMPONENTS']
+CANONICAL = runpy.run_path(str(ROOT / 'tools/rootfs-archive.py'))
 MATCH = runpy.run_path(str(ROOT / 'installer/backend/model_compat.py'))['mu300_android']
 VERSION = 'fusion-0.1.0-fixture'
 COMMIT = 'a' * 40
+ROOTFS = 'payload/mu300-openwrt.tar.gz'
+PLATFORM = {'mu300': 'ums9620', 'u30pro': 'ums9632', 'f50pro': 'ums9632'}
 
 
 def identity(model, board, platform):
     return dict(zip(INSTALL['PROPERTIES'], (model, board, platform)))
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def rootfs(profile, directory):
+    """A canonical root filesystem: shared, platform and product members and two hard links."""
+    entries = [('etc', None), ('etc/shared.conf', b'same everywhere\n'), ('usr', None), ('usr/bin', None),
+               ('usr/bin/tool', b'#!/bin/sh\necho tool\n'), ('etc/platform.conf', PLATFORM[profile].encode()),
+               ('etc/mu300', None), ('etc/mu300/model', profile.encode() + b'\n')]
+    if profile != 'mu300':
+        entries += [('opt', None), ('opt/pro', None), ('opt/pro/screen', b'native screen\n')]
+    path = directory / f'{profile}-rootfs.tar.gz'
+    with tarfile.open(path, 'w:gz', format=tarfile.PAX_FORMAT) as archive:
+        for name, data in reversed(entries):
+            info = tarfile.TarInfo('./' + name)
+            info.mtime = 1795974462.5
+            if data is None:
+                info.type, info.mode = tarfile.DIRTYPE, 0o755
+                archive.addfile(info)
+            else:
+                info.size, info.mode = len(data), 0o755 if name.startswith('usr/bin') else 0o644
+                archive.addfile(info, io.BytesIO(data))
+        for link, target in (('usr/bin/tool-link', 'usr/bin/tool'), ('etc/model-link', 'etc/mu300/model')):
+            info = tarfile.TarInfo(link)
+            info.type, info.linkname, info.mode = tarfile.LNKTYPE, target, 0o644
+            archive.addfile(info)
+    CANONICAL['canonicalize'](path, 1796000000)
+    return path.read_bytes()
+
+
+def tar_listing(data):
+    raw = zlib.decompress(data, 31)
+    with tarfile.open(fileobj=io.BytesIO(raw), mode='r:') as archive:
+        return {m.name: (m.type, m.linkname, archive.extractfile(m).read() if m.isfile() else None)
+                for m in archive.getmembers()}
 
 
 class SharedSelection(unittest.TestCase):
@@ -55,7 +99,11 @@ class UniversalBundle(unittest.TestCase):
         if portable:
             names = ()
         adb = {name: f'ADB {name}'.encode() for name in names}
-        meta = {'desktop': {name: hashlib.sha256(data).hexdigest() for name, data in adb.items()}}
+        archive_bytes = rootfs(profile, self.root)
+        listing = f'{sha(archive_bytes)}  mu300-openwrt.tar.gz\n{sha(b"boot")}  boot-components.bin\n'.encode()
+        meta = {'format': 3, 'magisk': {ROOTFS: sha(archive_bytes), 'payload/payload.sha256': sha(listing)},
+                'magisk_layout': {'mu300-openwrt.tar.gz': ROOTFS, 'payload.sha256': 'payload/payload.sha256'},
+                'desktop': {name: sha(data) for name, data in adb.items()}}
         if profile != 'mu300':
             meta.update(platform='u30pro', product=profile)
         release = {'source_commit': commit, 'source_dirty': False, 'profile': profile,
@@ -66,6 +114,9 @@ class UniversalBundle(unittest.TestCase):
             archive.writestr('desktop/manifest.json', json.dumps(meta))
             archive.writestr('desktop/release.json', json.dumps(release))
             archive.writestr('payload.txt', profile)
+            archive.writestr('shared.txt', 'the same in every release')
+            archive.writestr(ROOTFS, archive_bytes)
+            archive.writestr('payload/payload.sha256', listing)
             if portable:
                 archive.writestr('OpenWrt-Installer.py', 'print("portable installer fixture")\n')
                 archive.writestr('desktop/installer.py', '')
@@ -75,19 +126,22 @@ class UniversalBundle(unittest.TestCase):
                 archive.writestr(extra, 'bad')
         return path
 
-    def build(self):
-        inputs = {target: self.fixture(target) for target in BUNDLE['TARGETS']}
+    def build(self, **edition):
+        inputs = {target: self.fixture(target, **edition) for target in BUNDLE['TARGETS']}
         checked = []
         archive = BUNDLE['assemble'](inputs, self.root / 'Universal.zip', VERSION,
-                                     lambda target, path: checked.append((target, path)))
-        self.assertEqual(dict(checked), inputs)
+                                     lambda target, path: checked.append((target, Path(path))), **edition)
+        self.assertEqual(checked[:3], list(inputs.items()))
+        # Every product is recomposed from the written bundle and verified again.
+        self.assertEqual([t for t, _ in checked[3:]], list(BUNDLE['TARGETS']))
+        self.assertTrue(all('.fusion-check-' in str(p) for _, p in checked[3:]))
         directory = self.root / 'bundle'
         with ZipFile(archive) as zip_file:
             zip_file.extractall(directory)
-        return archive, directory
+        return inputs, archive, directory
 
     def test_one_archive_prepares_only_the_profile_detected_by_adb(self):
-        path, directory = self.build()
+        inputs, path, directory = self.build()
         self.assertTrue(path.with_name(path.name + '.sha256').is_file())
         adb = self.root / 'fake-adb'
         adb.write_text("""#!/bin/sh
@@ -102,18 +156,66 @@ esac
         adb.chmod(0o755)
         result = subprocess.run([sys.executable, str(directory / 'Fusion-Install.py'),
                                  '--adb', str(adb), '--extract-only'],
-                                capture_output=True, text=True, timeout=10)
+                                capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         selected = directory / 'Fusion-f50pro-installer'
         self.assertEqual((selected / 'payload.txt').read_text(), 'f50pro')
         self.assertFalse((directory / 'Fusion-u30pro-installer').exists())
         self.assertFalse((directory / 'Fusion-mu300-installer').exists())
-        (directory / 'payloads/u30pro.zip').write_bytes(b'changed')
-        with self.assertRaisesRegex(ValueError, 'integrity'):
-            INSTALL['find_payload'](directory, 'u30pro')
+        # The composed tree is the release with only the archive and its two hash records rewritten.
+        with ZipFile(inputs['f50pro']) as release:
+            original = {n: release.read(n) for n in release.namelist()}
+        composed = {p.relative_to(selected).as_posix(): p.read_bytes() for p in selected.rglob('*') if p.is_file()}
+        self.assertEqual(set(composed), set(original))
+        changed = {n for n in original if composed[n] != original[n]}
+        self.assertEqual(changed, {ROOTFS, 'payload/payload.sha256', 'desktop/manifest.json'})
+        self.assertEqual(tar_listing(composed[ROOTFS]), tar_listing(original[ROOTFS]))
+        manifest = json.loads(composed['desktop/manifest.json'])
+        self.assertEqual(manifest['magisk'][ROOTFS], sha(composed[ROOTFS]))
+        self.assertEqual(manifest['magisk']['payload/payload.sha256'], sha(composed['payload/payload.sha256']))
+        self.assertIn(f'{sha(composed[ROOTFS])}  mu300-openwrt.tar.gz', composed['payload/payload.sha256'].decode())
+        # A changed component is refused before anything is prepared.
+        catalog = json.loads((directory / 'fusion-bundle.json').read_text())
+        part = catalog['payloads']['u30pro']['rootfs']['parts'][1]
+        (directory / 'components' / part).write_bytes(b'changed')
+        with self.assertRaisesRegex(ValueError, 'checksum mismatch|size'):
+            INSTALL['prepare'](directory, 'u30pro', self.root / 'tampered')
+        self.assertFalse((self.root / 'tampered').exists())
+
+    def test_files_and_root_filesystem_parts_are_stored_once(self):
+        inputs, path, directory = self.build()
+        catalog = json.loads((directory / 'fusion-bundle.json').read_text())
+        rows = catalog['payloads']
+        parts = {t: rows[t]['rootfs']['parts'] for t in rows}
+        # header, shared, platform (both Pro), product, tar end, trailer
+        self.assertEqual(len({p[0] for p in parts.values()}), 1, 'one gzip header')
+        self.assertEqual(len({p[1] for p in parts.values()}), 1, 'one shared part')
+        self.assertEqual(parts['u30pro'][2], parts['f50pro'][2], 'the UMS9632 products share their platform part')
+        self.assertEqual(len({p[-2] for p in parts.values()}), 1, 'one tar end')
+        self.assertEqual(len({p[-1] for p in parts.values()}), 3, 'each product has its own trailer')
+        shared = [f['sha256'] for t in rows for f in rows[t]['files'] if f['path'] == 'shared.txt']
+        self.assertEqual(len(set(shared)), 1)
+        with ZipFile(path) as archive:
+            stored = [n for n in archive.namelist() if n.startswith('components/')]
+        self.assertEqual(len(stored), len(set(stored)))
+        self.assertEqual({n.removeprefix('components/') for n in stored}, set(catalog['components']))
+        self.assertFalse(any(n.startswith('payloads/') for n in archive.namelist()))
+        for target in BUNDLE['TARGETS']:
+            data = b''.join((directory / 'components' / p).read_bytes() for p in parts[target])
+            # One ordinary gzip stream: streaming readers see every member, not just the first part.
+            with tarfile.open(fileobj=io.BytesIO(data), mode='r|gz') as stream:
+                names = [m.name for m in stream]
+            with ZipFile(inputs[target]) as release:
+                self.assertEqual(sorted(names), sorted(tar_listing(release.read(ROOTFS))))
+            # Parents come before their children, hard links after their targets.
+            for i, name in enumerate(names):
+                parent = name.rpartition('/')[0]
+                self.assertTrue(not parent or names.index(parent) < i, name)
+            self.assertLess(names.index('etc/mu300/model'), names.index('etc/model-link'))
+            self.assertLess(names.index('usr/bin/tool'), names.index('usr/bin/tool-link'))
 
     def test_android_import_retains_the_raw_bundle_for_device_selection(self):
-        path, _ = self.build()
+        _, path, _ = self.build()
         directory = self.root / 'android'
         imports = directory / 'imports'
         transfer = imports / 'picked-document'
@@ -149,9 +251,7 @@ esac
             BUNDLE['assemble'](inputs, self.root/'invalid.zip', VERSION, lambda *_: None, windows_only=True)
 
     def test_portable_bundle_uses_python_and_host_adb_on_each_desktop_os(self):
-        inputs = {target: self.fixture(target, portable=True) for target in BUNDLE['TARGETS']}
-        output = self.root/'portable.zip'
-        BUNDLE['assemble'](inputs, output, VERSION, lambda *_: None, portable=True)
+        inputs, output, directory = self.build(portable=True)
         with ZipFile(output) as archive:
             catalog = json.loads(archive.read('fusion-bundle.json'))
             self.assertEqual(catalog['installer_set'], 'portable')
@@ -160,6 +260,7 @@ esac
             self.assertNotIn('OpenWrt-Installer.exe', archive.namelist())
             self.assertNotIn('OpenWrt-Tools.apk', archive.namelist())
             self.assertIn('Start-Fusion.cmd', archive.namelist())
+            self.assertIn('fusion_components.py', archive.namelist())
             launcher = archive.read('Start-Fusion.cmd')
             # The py launcher is optional on Windows: fall back to python, both checked for 3.11+.
             self.assertLess(launcher.index(b'py -3 -c'), launcher.index(b'python -c'))
@@ -167,7 +268,7 @@ esac
             self.assertIn(b'exit /b 1', launcher)
             self.assertTrue(launcher.isascii())
             self.assertNotIn(b'\n', launcher.replace(b'\r\n', b''))
-        selected = INSTALL['prepare'](inputs['f50pro'], self.root/'selected')
+        selected = INSTALL['prepare'](directory, 'f50pro', self.root/'selected')
         for platform in ('win32', 'darwin', 'linux'):
             with self.subTest(platform=platform), patch.object(sys, 'platform', platform), \
                     patch('shutil.which', return_value='/fixture/adb') as which, \
@@ -201,7 +302,17 @@ esac
                 with self.assertRaisesRegex(ValueError, error):
                     BUNDLE['assemble']({**inputs, 'u30pro': path}, outputs, VERSION, lambda *_: None)
                 self.assertFalse(outputs.exists())
+        # A catalog that names a path outside the installer is refused before writing.
+        _, _, directory = self.build()
+        catalog_path = directory / 'fusion-bundle.json'
+        catalog = json.loads(catalog_path.read_text())
+        catalog['payloads']['u30pro']['files'][0]['path'] = '../escaped'
+        catalog_path.write_text(json.dumps(catalog))
         with self.assertRaisesRegex(ValueError, 'Unsafe'):
-            INSTALL['prepare'](cases[2][0], self.root / 'unsafe-dir')
+            INSTALL['prepare'](directory, 'u30pro', self.root / 'unsafe-dir')
         self.assertFalse((self.root / 'unsafe-dir').exists())
         self.assertFalse((self.root / 'escaped').exists())
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -72,16 +72,33 @@ class NativeFusion(unittest.TestCase):
         self.service = Service(self.directory, Store(self.directory/'state'), StringIO())
 
     def bundle(self, selected_override=None, corrupt=False):
+        """A format 2 bundle (fusion_components.py): every file stored once, one root filesystem part each."""
         path = self.directory/'fusion.zip'
         files = {name: native(name) for name in ('mu300', 'u30pro', 'f50pro')}
         if selected_override:
             files['f50pro'] = selected_override
-        catalog = {name: {'sha256': checksum(data), 'bytes': len(data), 'image_version': name+'-mock'}
-                   for name, data in files.items()}
+        stored, payloads = {}, {}
+        for name, data in files.items():
+            listed, rootfs = [], None
+            with zipfile.ZipFile(BytesIO(data)) as release:
+                for row in release.infolist():
+                    content = release.read(row)
+                    if row.filename == 'payload/mu300-openwrt.tar.gz':
+                        rootfs = content
+                        continue
+                    stored[checksum(content)] = content
+                    listed.append({'path': row.filename, 'sha256': checksum(content), 'mode': 0o644})
+            stored[checksum(rootfs)] = rootfs
+            payloads[name] = {'kernel_release': '6.18.54', 'image_version': name+'-mock', 'files': listed,
+                              'rootfs': {'sha256': checksum(rootfs), 'bytes': len(rootfs), 'parts': [checksum(rootfs)]}}
+        catalog = {'format': 2, 'version': 'fusion-test', 'source_commit': REVISION, 'installer_set': 'portable',
+                   'adb': {}, 'components': {key: {'bytes': len(data)} for key, data in stored.items()},
+                   'payloads': payloads}
+        broken = payloads['f50pro']['rootfs']['parts'][0] if corrupt else None
         with zipfile.ZipFile(path, 'w') as bundle:
-            bundle.writestr('fusion-bundle.json', json.dumps({'format': 1, 'source_commit': REVISION, 'payloads': catalog}))
-            for name, data in files.items():
-                bundle.writestr('payloads/'+name+'.zip', b'wrong' if corrupt and name == 'f50pro' else data)
+            bundle.writestr('fusion-bundle.json', json.dumps(catalog))
+            for key, data in stored.items():
+                bundle.writestr('components/'+key, b'wrong'.ljust(len(data), b'!') if key == broken else data)
         return path
 
     def request(self, command, **params):

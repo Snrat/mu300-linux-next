@@ -1,4 +1,8 @@
-"""Select one verified native release from a Fusion ZIP or its extracted directory."""
+"""Select one verified native release from a Fusion ZIP or its extracted directory.
+
+The bundle stores every file once (format 2, fusion_components.py); the selected
+product's installer is composed from its verified components into the cache.
+"""
 from contextlib import contextmanager
 import hashlib
 import json
@@ -9,10 +13,11 @@ import stat
 import tempfile
 import zipfile
 
+from . import fusion_components as components
 from .model_compat import fusion_profile
 from .package import inspect_package
 
-CATALOG = 'fusion-bundle.json'
+CATALOG = components.CATALOG
 PROFILES = {'mu300': 'mu300-family', 'u30pro': 'u30pro', 'f50pro': 'f50pro'}
 DEVICE_NAME = re.compile(r'(?:con|conin\$|conout\$|prn|aux|nul|(?:com|lpt)[1-9¹²³])', re.I)
 
@@ -123,37 +128,19 @@ def select(path, cache, adb_factory, serial=None):
         raise ValueError('Select one authorized Android device and verify again / 请选择一台已授权的 Android 设备，再校验安装包')
     profile = fusion_profile(adb_factory(serial).properties())
     with members(path) as read:
-        with read(CATALOG, 64 << 10) as stream:
-            catalog = json.load(stream)
-        if (catalog.get('format') != 1 or set(catalog.get('payloads', {})) != set(PROFILES)
-                or not re.fullmatch(r'[a-f0-9]{40}', catalog.get('source_commit', ''))):
+        catalog = components.load_catalog(read)
+        if set(catalog['payloads']) != set(PROFILES):
             raise ValueError('Invalid Fusion bundle catalog')
         row = catalog['payloads'][profile]
-        checksum, size = row['sha256'], row['bytes']
-        if not re.fullmatch(r'[a-f0-9]{64}', checksum) or type(size) is not int or not 0 < size <= 16 << 30:
-            raise ValueError('Invalid Fusion payload metadata')
         cache.mkdir(parents=True, exist_ok=True)
-        output = cache/checksum
+        output = cache/components.identity(catalog, profile)
         if output.is_symlink():
             raise ValueError('Unsafe cached Fusion payload')
-        with tempfile.TemporaryDirectory(prefix='fusion-', dir=cache) as temp:
-            pending = Path(temp)/'device.zip'
-            with read('payloads/'+profile+'.zip', size) as source, pending.open('xb') as target:
-                digest = hashlib.sha256()
-                total = 0
-                for block in iter(lambda: source.read(1 << 20), b''):
-                    total += len(block)
-                    if total > size:
-                        raise ValueError('Fusion payload exceeds its declared size')
-                    digest.update(block)
-                    target.write(block)
-            if total != size or digest.hexdigest() != checksum:
-                raise ValueError('Fusion payload checksum mismatch')
-            if not output.is_dir():
+        if not output.is_dir():
+            with tempfile.TemporaryDirectory(prefix='fusion-', dir=cache) as temp:
                 staging = Path(temp)/'package'
                 staging.mkdir()
-                with zipfile.ZipFile(pending) as archive:
-                    extract_verified(archive, staging)
+                components.compose(read, catalog, profile, staging)
                 verify_selected(staging, catalog, profile, row)
                 try:
                     staging.rename(output)
