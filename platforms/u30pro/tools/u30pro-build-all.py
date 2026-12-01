@@ -13,13 +13,16 @@ import sys
 import time
 
 TOP = Path(__file__).resolve().parents[1]
-# The release checks of a compiled root. They read the Pro sources, the
-# installer and the prepared root; with all of those unchanged they are not
-# run again (a receipt per input fingerprint and product, U30PRO_FORCE_TESTS=1
-# reruns them).
-TEST_STEPS = (('sh', 'tools/test-u30pro-native.sh'),
-              ('python', 'tools/test-u30pro-root.py'),
-              ('python', 'tests/u30pro_boot_adapter.py'))
+# The release checks of a compiled root, in two groups with a receipt each.
+# The source checks read the Pro sources, the installer, the shared kernel and
+# the ARM64 runtime of the prepared root (every product installs the same
+# package database), not the selected product, so one passed run covers each
+# product of a build. The root check reads the product's prepared root and
+# runs for every product. Unchanged inputs are not checked again
+# (U30PRO_FORCE_TESTS=1 reruns them).
+SOURCE_STEPS = (('sh', 'tools/test-u30pro-native.sh'),
+                ('python', 'tests/u30pro_boot_adapter.py'))
+ROOT_STEPS = (('python', 'tools/test-u30pro-root.py'),)
 # Written by package() for each release: they carry the build's version, so
 # they differ between builds without any input change. The compile-time checks
 # do not read them.
@@ -74,33 +77,38 @@ def tree_of(path):
 
 
 def test_inputs(package):
-    """What the checks read, or None while the Pro sources or installer have uncommitted changes."""
+    """What each check group reads: (source inputs, root inputs), or (None, None)
+    while the Pro sources or installer have uncommitted changes."""
     sources, installer = tree_of(TOP), tree_of(TOP/'installer')
     if sources is None or installer is None:
-        return None
-    return {'steps': [' '.join(step) for step in TEST_STEPS],
-            'sources': sources,
-            'installer': installer,
-            'product': package['MODEL']['id'],
-            'kernel_image': package['digest'](package['KERNEL']/'arch/arm64/boot/Image'),
-            'root': root_manifest(package['ROOT'])}
+        return None, None
+    shared = {'sources': sources,
+              'installer': installer,
+              'kernel_image': package['digest'](package['KERNEL']/'arch/arm64/boot/Image'),
+              'packages': package['digest'](package['ROOT']/'lib/apk/db/installed')}
+    return shared, dict(shared, product=package['MODEL']['id'], root=root_manifest(package['ROOT']))
 
 
-def release_checks(run, inputs, receipts, force=False):
-    """Run TEST_STEPS unless a receipt records these inputs as passed; record a pass."""
+def release_checks(run, steps, inputs, receipts, force=False):
+    """Run steps unless a receipt records these steps and inputs as passed; record a pass."""
+    if inputs is not None:
+        inputs = dict(inputs, steps=[' '.join(step) for step in steps])
     key = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest() if inputs else None
     receipt = receipts/(key+'.json') if key else None
+    names = ', '.join(Path(script).name for _, script in steps)
     if receipt and receipt.is_file() and not force:
         passed = json.loads(receipt.read_text())
         if passed.get('inputs') == inputs:
-            print(f"Release checks skipped: inputs unchanged since {passed['passed_at']} "
+            print(f"Release checks skipped ({names}): inputs unchanged since {passed['passed_at']} "
                   f"(receipt {key[:12]}; U30PRO_FORCE_TESTS=1 reruns them)", flush=True)
             return False
     reason = ('forced by U30PRO_FORCE_TESTS' if force else 'uncommitted Pro sources' if not inputs
               else 'no passed run for these inputs')
-    print('Release checks run: '+reason, flush=True)
-    for program, script in TEST_STEPS:
+    print(f'Release checks run ({names}): '+reason, flush=True)
+    for program, script in steps:
+        started = time.monotonic()
         run(sys.executable if program == 'python' else program, TOP/script)
+        print(f'Release check passed in {time.monotonic()-started:.0f} s: {script}', flush=True)
     if receipt:
         receipts.mkdir(parents=True, exist_ok=True)
         pending = receipt.with_suffix('.tmp')
@@ -202,8 +210,11 @@ def main():
     call(sys.executable, TOP/'tools/u30pro-runtime.py')
     package['sources']()
     package['finish']()
-    release_checks(call, test_inputs(package), work/'state/u30pro-release-checks',
-                   force=os.environ.get('U30PRO_FORCE_TESTS') == '1')
+    source_inputs, root_inputs = test_inputs(package)
+    force = os.environ.get('U30PRO_FORCE_TESTS') == '1'
+    receipts = work/'state/u30pro-release-checks'
+    release_checks(call, SOURCE_STEPS, source_inputs, receipts, force=force)
+    release_checks(call, ROOT_STEPS, root_inputs, receipts, force=force)
     wrapped = package['STAGE']/'Image.wrapped'
     if wrapped.exists():
         proof = json.loads(wrapped.with_suffix('.manifest.json').read_text())
