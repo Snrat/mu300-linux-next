@@ -209,7 +209,8 @@ class RepositorySigners(unittest.TestCase):
         self.assertTrue(entries)
         for _, options, _ in entries:
             self.assertEqual(set(options['namespaces'].split(',')),
-                             {'mu300-fusion-bundle', 'mu300-fusion-index', 'mu300-fusion-extension'})
+                             {'mu300-fusion-bundle', 'mu300-fusion-index', 'mu300-fusion-extension',
+                              'mu300-fusion-extensions'})
         self.assertEqual(INDEX['NAMESPACE'], 'mu300-fusion-index')
         self.assertNotEqual(INDEX['NAMESPACE'], SIGNATURE['NAMESPACE'])
 

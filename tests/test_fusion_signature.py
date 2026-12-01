@@ -92,13 +92,13 @@ class SshSignature(unittest.TestCase):
                 SIG['allowed_signers'](bad + '\n')
 
     def test_repository_lists_release_keys_for_releases_and_extensions_only(self):
-        # Phase F: the release key also signs the release index (mu300-fusion-index) and extension packages
-        # (mu300-fusion-extension), nothing else.
+        # Phase F: the release key also signs the release index (mu300-fusion-index), extension packages
+        # (mu300-fusion-extension) and their catalog (mu300-fusion-extensions), nothing else.
         listed = SIG['allowed_signers']((TOP / 'installer/backend/fusion-signers').read_text(encoding='utf-8'))
         self.assertTrue(listed, 'the installer needs at least one release key')
         for principals, options, _ in listed:
             self.assertEqual(options.get('namespaces'),
-                             SIG['NAMESPACE'] + ',mu300-fusion-index,mu300-fusion-extension', principals)
+                             SIG['NAMESPACE'] + ',mu300-fusion-index,mu300-fusion-extension,mu300-fusion-extensions', principals)
             self.assertIn('valid-after', options, principals)
 
     @unittest.skipUnless(shutil.which('ssh-keygen'), 'needs OpenSSH ssh-keygen')
