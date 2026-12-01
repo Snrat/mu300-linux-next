@@ -46,7 +46,27 @@ mu300-fusion namespaces="mu300-fusion-bundle" valid-after="20261201" ssh-ed25519
 
 私钥和口令要另外备份（离线介质或密码管理器）。丢失私钥只能换钥，不能补签。
 
-## 维护者：签名一个发布
+## 当前的发布密钥
+
+`mu300-fusion`，Ed25519，指纹 `SHA256:79gukGbuioOEqn35Bnpe27ucoHB8PGwoVdDZn3UvvHY`，2026-12-01 起生效。
+私钥由维护者保管在 Windows 上（从 Xshell 导出为 OpenSSH 格式），按下面“在 Windows 上签名”的步骤使用。
+
+## 维护者：在 Windows 上签名
+
+私钥不在构建机上时，先在 WSL 里照常构建出未签名的通用包，再在 Windows 上签名。`tools/fusion-sign.py`
+只处理目录文件和签名，不接触私钥：
+
+```powershell
+python tools\fusion-sign.py extract <未签名的通用包.zip> --out $env:USERPROFILE\fusion-sign
+ssh-keygen -Y sign -f <私钥文件> -n mu300-fusion-bundle $env:USERPROFILE\fusion-sign\fusion-bundle.json
+python tools\fusion-sign.py attach <未签名的通用包.zip> $env:USERPROFILE\fusion-sign\fusion-bundle.json.sig <签名版.zip>
+```
+
+第二步由密钥持有人在自己的 PowerShell 里运行，口令也由本人输入。`attach` 会检查签名属于仓库
+`fusion-signers` 里的公钥，并且包里自带的列表也有这把公钥（列入公钥之前构建的包要重新构建），
+然后写出签名版和它的 `.sha256`，原来的包和已有文件都不覆盖。
+
+## 维护者：在构建机上签名
 
 签名经 ssh-agent 进行，构建脚本只拿公钥文件，不接触私钥和口令：
 

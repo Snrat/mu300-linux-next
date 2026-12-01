@@ -77,6 +77,13 @@ class SshSignature(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'only ssh-ed25519'):
             SIG['allowed_signers']('someone ssh-rsa AAAAB3NzaC1yc2E=\n')
 
+    def test_repository_lists_release_keys_for_bundles_only(self):
+        listed = SIG['allowed_signers']((TOP / 'installer/backend/fusion-signers').read_text(encoding='utf-8'))
+        self.assertTrue(listed, 'the installer needs at least one release key')
+        for principals, options, _ in listed:
+            self.assertEqual(options.get('namespaces'), SIG['NAMESPACE'], principals)
+            self.assertIn('valid-after', options, principals)
+
     @unittest.skipUnless(shutil.which('ssh-keygen'), 'needs OpenSSH ssh-keygen')
     def test_ssh_keygen_signatures_of_fresh_keys(self):
         with tempfile.TemporaryDirectory() as folder:

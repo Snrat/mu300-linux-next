@@ -3,3 +3,5 @@
 # [valid-before="YYYYMMDD"] ssh-ed25519 KEY. To replace a key, give the old line a
 # valid-before date and add the new key; never delete a line that signed a release.
 # The private keys stay with the maintainer (docs/FUSION-SIGNING.zh-CN.md).
+# 2026-12-01: maintainer release key (SHA256:79gukGbuioOEqn35Bnpe27ucoHB8PGwoVdDZn3UvvHY)
+mu300-fusion namespaces="mu300-fusion-bundle" valid-after="20261201" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICQYIKu7KGuhp42FSxf9RXn3jA5p79KEvXnv7hqTSIvh
