@@ -1,6 +1,6 @@
 # MU300 Fusion 项目交接
 
-记录日期为 2026-11-29。项目仓库为 [Snrat/mu300-linux-next](https://github.com/Snrat/mu300-linux-next)，可见性为私有。当前版本名为 `fusion-0.1.0-preview.4`。
+记录日期为 2026-12-01。项目仓库为 [Snrat/mu300-linux-next](https://github.com/Snrat/mu300-linux-next)，可见性为私有。当前版本名为 `fusion-1.0.0`（R1，验收中）；R1 之前的构建都叫 `fusion-0.1.0-preview.4`。
 
 ## 当前状态
 
@@ -57,7 +57,7 @@ sudo python3 tools/fusion-build.py build --workspace "$fusion_workspace" --conta
 
 - 当前本机使用 Fedora x86_64。普通 Codex 进程无法通过 sudo 提权时，由用户级 systemd 启动 rootless Podman，使用完整的 subordinate UID/GID 映射与私有 `binfmt_misc`，并让绑定挂载保留原有 SELinux 标签。构建工具用本地 Python 3.13 虚拟环境，Pillow 与 lz4 可在其中加载。
 - 任务状态保存在根目录和 Pro 子树的 `out/build-state/latest.json`，每阶段日志在对应 `out/build-logs/`。本机当前构建的服务名为 `mu300-fusion-portable-build.service`。只有取得已校验的新内层包才会生成外层 ZIP。失败后先读具体阶段日志，保留原有缓存与失败暂存；处理后再走同一入口。
-- 完整便携 ZIP 的默认位置为 `release/MU300-fusion-0.1.0-preview.4-universal-portable.zip`，外层 `.sha256` 在同一目录。三款内层包位于根目录和 Pro 子树的 `release/`。校验成功的真实输出才进入实机测试清单。
+- 完整便携 ZIP 的默认位置为 `release/MU300-fusion-<版本>-universal-portable.zip`（R1 为 `fusion-1.0.0`），外层 `.sha256` 在同一目录。三款内层包位于根目录和 Pro 子树的 `release/`。校验成功的真实输出才进入实机测试清单。
 
 ## 首次上机、重装和回退
 
