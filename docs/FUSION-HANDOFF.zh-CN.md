@@ -257,4 +257,14 @@ B8（`b29fea21`，外层 ZIP SHA-256 `2c111531f484a8141dcccbcc782985b86ad972d91c
 | 与 B7 的差异 | 三款镜像只差版本标识（`image-version`、`release.json`、OTA `current.json`）、mu300 的 `apk.log` 和重新链接的内核，没有文件增删或权限变化；不需要再上机 |
 | 剩余的大头 | 每个产品的 `test-u30pro-root.py` 约 5.5 min，第一个产品的源码检查约 6.8 min，都是串行运行 |
 
+### B9：Pro 发布检查并行（离线）
+
+B9（`311ffeec`，外层 ZIP SHA-256 `d1eb5958dc82c36ad9acddf4a02f29e7031d28d57fac89b01b7bab6d39d15b7e`，在 `release/b9-311ffeec/`）只改构建工具：`test-u30pro-native.sh` 的 59 项检查由 `tools/parallel-checks.py` 同时运行（默认 8 项）；`test-u30pro-root.py` 在目标 Python 下的单元测试分 8 个容器同时运行（原来一个容器约 200 s）；根目录检查不再重复源码检查已跑的屏幕、面板和 NFC 测试，只保留读预备根的 `u30pro_screen_bandwidth`。
+
+| 项 | 结果 |
+| --- | --- |
+| 用时 | 源码检查 405 s → 88 s（最慢的一项 `native-celld` 69 s），根目录检查约 335 s → 86 s。两款 Pro 产品合计 18.3 min → 4.7 min，编译阶段 19 min → 5.5 min（B7 为 26 min） |
+| 与 B8 的差异 | 三款镜像只差版本标识、mu300 的 `apk.log` 和重新链接的内核，没有文件增删或权限变化；不需要再上机 |
+| 测量方法 | 在构建锁下（`build-release.py run`）给根目录检查的每次子进程调用计时，找到最慢的是目标 Python 下的单元测试 |
+
 相关资料还有[整合结构](FUSION-INTEGRATED.zh-CN.md)、[离线测试和构建依赖](FUSION-DELIVERY.zh-CN.md)及[源码集成记录](FUSION-PR-STATUS.md)。
