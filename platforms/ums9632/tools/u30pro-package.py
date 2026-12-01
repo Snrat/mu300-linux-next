@@ -679,6 +679,9 @@ def package():
     # Only one root archive and one canonical boot in the distribution.
     with tarfile.open(package_root/'mu300-openwrt.tar.gz','w:gz',compresslevel=3,dereference=False) as archive:
         for path in sorted(ROOT.iterdir()): archive.add(path,arcname=path.name,filter=root_archive_member)
+    # One canonical tar form for every image (names, member times, order), before any hash of it.
+    canonical=runpy.run_path(str(REPO/'tools/rootfs-archive.py'))
+    canonical['canonicalize'](package_root/'mu300-openwrt.tar.gz',canonical['source_epoch'](REPO))
     shutil.copyfile(STAGE/'boot-components.bin',package_root/'boot-components.bin')
     shutil.copyfile(LAYOUT['busybox'],package_root/'busybox')
     # module.prop and customize.sh are written below; switch.sh is the root command tools/android-linux-switch.sh

@@ -416,6 +416,8 @@ cd $R && tar -czf /out/$OUT .
 ls -la /out/$OUT'
 # Remove optional VPN helpers and reject accidentally inherited VPN packages.
 python3 "$TOP/openwrt/no-vpn-payload.py" "$ROOTFS_DIR/$(basename "$OUT")"
+# One canonical tar form for every image (names, member times, order): see tools/rootfs-archive.py.
+python3 "$TOP/tools/rootfs-archive.py" "$ROOTFS_DIR/$(basename "$OUT")"
 if [ -d "$MAINLINE/modules" ]; then
     python3 "$TOP/upstream/check-container-support.py" "$MAINLINE" --rootfs "$ROOTFS_DIR/$(basename "$OUT")"
 fi
