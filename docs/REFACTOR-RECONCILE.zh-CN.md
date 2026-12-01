@@ -602,3 +602,26 @@ Pro 树从 3124 个文件减到 905 个，没有符号链接。
 - B10（`44d7888a`）与 B9 相比多了两个空目录（上面 6 个文件删除后留下的），已修正。B11（`316db775`，外层 ZIP SHA-256 `b7618eb60fd479dcde3696e654b7c5bf159e3a1fcfc33ddc1b75a805c2f791c9`）与 B9 的三款根文件系统只差版本标识；MU300 另有每次重新链接的内核。安装包里另外三处差异都有原因：Pro 的 `desktop/installer.py`（从源码树运行时找仓库根的安装器，发布包里不走这条分支）；`docs/HARDWARE-RUNTIME.json`（构建记录里源文件名多了 `platforms/u30pro/` 前缀、构建脚本哈希变了，9 个原生程序的哈希和大小都不变）；版本信息。
 - 因为编辑了 `u30pro-compiler.py` 和 `u30pro-runtime.py`（它们把自身哈希记入构建记录），B10 重编了 busybox、开发库和 Pro 原生程序，结果与 B9 逐字节相同。
 - 根目录检查里目标 Python 下的单元测试原来 8 组同时运行，预跑时 `test_data_events` 一个依赖 5 秒退出时限的用例超时过一次，改为每次最多 4 组。
+
+### 7.4 C3：一个构建入口、一份布局
+
+| 内容 | 做法 |
+|---|---|
+| 入口 | 仓库根的 `tools/build-release.py` 也接收 `u30pro-6.18`、`f50pro-6.18` 和 UMS9632 的 `bootstrap`、`compile`、`build`，交给 `platforms/u30pro/tools/u30pro-build.py` 的 `dispatch_release`，用同一把工作区锁和同一个任务类，所有日志写到仓库根的 `out/build-logs/`、`out/build-state/`。一次调用只选一个系列；`all` 仍表示 MU300 的配置，UMS9632 的产品要写明。Pro 的 `build-release.py` 删除（它的锁、任务、产物校验与根目录的几乎相同） |
+| 任务编号 | 精确到微秒（原来 Pro 就是这样）：同一进程先后为两款产品建任务时编号不会重复 |
+| 布局 | 只留 `tools/build-layout.json`。MU300 的键仍在顶层（MU300 构建、`lpac-state.py`、安装器工具照旧读取），UMS9632 的设置原样放在 `ums9632` 一节；`build-settings.py` 只读这一节，缺这一节直接报错。本地覆盖文件 `extends` 这个文件，只在自己的 `ums9632` 一节里写要改的键 |
+| fusion | `fusion-source-build.py`、`fusion-build.py`、`fusion-bundle.py` 都调用这一个入口；UMS9632 的内层 ZIP 仍输出到 `platforms/u30pro/release/` |
+
+在构建锁下手动运行命令时，当前目录是仓库根，例如：
+`python3 tools/build-release.py run --profiles u30pro-6.18 --workspace /srv/fusion/ws --label X -- sh platforms/u30pro/tools/test-u30pro-native.sh`。
+
+验证：B12（`357657aa`，外层 ZIP SHA-256 `26ac8a7be71e43513fb0a5543f42a6b89d3fb34d197d1e035958b72d49ca9616`）经由统一入口编译、打包，三款根文件系统与 B11 只差版本标识。第一次 B12 因并行检查的偶发失败停止（见下），第二次停在合并步骤（`fusion-bundle.py` 还在加载已删除的 Pro 入口，已修正后用同一批内层包合并）。两套全量测试只剩已知的环境失败。
+
+Pro 源码检查的默认并行数从 8 降到 4：8 项同时运行时，`u30pro_wallpaper_scenes` 的 `docker exec` 曾一次拿不到输出（podman 争用）；4 项时源码检查用时 138 s（串行时 405 s）。
+
+### 7.5 C4：测试和 CI
+
+- `tools/run-tests.py` 运行 `tests/` 和 `platforms/u30pro/tests/`，每个目录一个 unittest 进程（平台目录保留了部分与共享测试同名的模块）。`test_run_tests` 保证每个平台的测试目录都在入口里、CI 运行平台测试。
+- `Tests` 工作流在 Linux 上增加 UMS9632 平台测试；Pro 嵌套的 `.github/`（GitHub 从不执行，且调用已删除的 Pro 入口）删除。
+- `test_u30pro_charge_boot` 改为镜像确实存在才运行（CI 机器有 docker 但没有这个 ARM64 测试镜像）。
+- 在没有任何测试环境变量的普通环境里，平台测试 295 个全部通过（43 个按条件跳过）。

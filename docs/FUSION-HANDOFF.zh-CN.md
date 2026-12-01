@@ -275,4 +275,8 @@ B9（`311ffeec`，外层 ZIP SHA-256 `d1eb5958dc82c36ad9acddf4a02f29e7031d28d57f
 
 Pro 代码改从仓库根读共享文件，并删除了 2212 个与根目录相同的副本、3 份旧构建脚本和符号链接（详见[调和记录](REFACTOR-RECONCILE.zh-CN.md) 第 7 节）。B11（`316db775`，外层 ZIP SHA-256 `b7618eb60fd479dcde3696e654b7c5bf159e3a1fcfc33ddc1b75a805c2f791c9`，在 `release/b11-316db775/`）的三款根文件系统与 B9 只差版本标识，不需要上机。
 
+### B12：统一构建入口（离线）
+
+B12（`357657aa`，外层 ZIP SHA-256 `26ac8a7be71e43513fb0a5543f42a6b89d3fb34d197d1e035958b72d49ca9616`，在 `release/b12-357657aa/`）由仓库根唯一的 `tools/build-release.py` 编译和打包三款产品，根文件系统与 B11 只差版本标识，不需要上机。构建命令和布局的变化见[调和记录](REFACTOR-RECONCILE.zh-CN.md) 7.4。
+
 相关资料还有[整合结构](FUSION-INTEGRATED.zh-CN.md)、[离线测试和构建依赖](FUSION-DELIVERY.zh-CN.md)及[源码集成记录](FUSION-PR-STATUS.md)。
