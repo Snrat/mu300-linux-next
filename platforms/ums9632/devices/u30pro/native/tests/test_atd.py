@@ -142,9 +142,14 @@ class TestAtd(unittest.TestCase):
 
     def test_urc_ring_collects_unsolicited_lines(self):
         self.m.say('+CEREG: 1,"9D6E","01877901",13')
-        time.sleep(.4)
-        q = subprocess.run([ATC, '-s', self.sock, '!urc'], capture_output=True, timeout=5)
-        urc = json.loads(q.stdout)
+        # the daemon reads the line on its own schedule: ask until it has it (a loaded build host is slow)
+        deadline = time.monotonic() + 5
+        while True:
+            q = subprocess.run([ATC, '-s', self.sock, '!urc'], capture_output=True, timeout=5)
+            urc = json.loads(q.stdout)
+            if any('+CEREG' in x['line'] for x in urc['urc']) or time.monotonic() > deadline:
+                break
+            time.sleep(.1)
         self.assertTrue(any('+CEREG' in x['line'] for x in urc['urc']))
 
     def test_status_reports_counters_and_wedge(self):
