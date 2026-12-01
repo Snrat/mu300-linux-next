@@ -279,4 +279,10 @@ Pro 代码改从仓库根读共享文件，并删除了 2212 个与根目录相�
 
 B12（`357657aa`，外层 ZIP SHA-256 `26ac8a7be71e43513fb0a5543f42a6b89d3fb34d197d1e035958b72d49ca9616`，在 `release/b12-357657aa/`）由仓库根唯一的 `tools/build-release.py` 编译和打包三款产品，根文件系统与 B11 只差版本标识，不需要上机。构建命令和布局的变化见[调和记录](REFACTOR-RECONCILE.zh-CN.md) 7.4。
 
+### B13：阶段 C 收尾（离线）
+
+B13（`5f0a24b7`，外层 ZIP SHA-256 `d0e1f9e8be00f8706db35fdf0151d2d06766418b177bdaf734141e9dc9180c7a`，在 `release/b13-5f0a24b7/`）
+包含 C5：剩余的同名文件合并、按产品分场景的共享测试、合并后的文档。三款根文件系统与 B12 只差版本标识，
+不需要上机。Pro 目录里仍与根目录同名的文件只剩按平台保留的几类，见[调和记录](REFACTOR-RECONCILE.zh-CN.md) 7.6。
+
 相关资料还有[整合结构](FUSION-INTEGRATED.zh-CN.md)、[离线测试和构建依赖](FUSION-DELIVERY.zh-CN.md)及[源码集成记录](FUSION-PR-STATUS.md)。

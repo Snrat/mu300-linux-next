@@ -660,3 +660,9 @@ Pro 源码检查的默认并行数从 8 降到 4：8 项同时运行时，`u30pr
 按平台保留的文件（`test_platform_tree` 的登记）：hostapd 构建单元（8 个）、Wi‑Fi 无 DFS 补丁、
 SIPA 夹具（2 个）、平台测试入口 `tests/helpers.py`、`desktop/` 和 `test_desktop_binary_io`（阶段 D 退役）、
 `dashboard_usb_state_layout.py`。
+
+验证：两套全量测试只剩已知的 10 个环境失败（与 C3 时的名单相同），平台测试 232 个全部通过；
+Pro 源码检查（59 项）和根目录检查在 B13 构建中重新运行并通过。B13（`5f0a24b7`，外层 ZIP SHA-256
+`d0e1f9e8be00f8706db35fdf0151d2d06766418b177bdaf734141e9dc9180c7a`）与 B12 相比，三款根文件系统只差版本标识
+（`image-version`、`release.json`、OTA `current.json`，MU300 另有 `apk.log`），发布包只差标识和每次重新链接的
+MU300 内核；UMS9632 包里的 `DATA-ROAMING`、`PRODUCT-FORM`、`INCOMING-CALL-ALERTS` 三份文档逐字节不变。
