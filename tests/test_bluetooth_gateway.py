@@ -343,12 +343,17 @@ class AsyncTests(unittest.IsolatedAsyncioTestCase):
         try:
             await forward.configure(config)
             forward.push({'seq':1,'time':1,'type':'device','data':{'Address':MAC,'RSSI':-40}})
+            # The broker and the webhook are separate connections: wait for each kind the assertions read,
+            # not for a count the MQTT messages alone can reach first.
+            webhook_seen=lambda:any(x[0]=='http' for x in received)
+            event_seen=lambda:any(x[0]=='mqtt' and x[1].endswith('/events') for x in received)
+            discovery_seen=lambda:any(x[0]=='mqtt' and x[1].startswith('homeassistant/sensor/') for x in received)
             async def deliveries():
-                while len(received)<4:await asyncio.sleep(.01)
+                while not (webhook_seen() and event_seen() and discovery_seen()):await asyncio.sleep(.01)
             await asyncio.wait_for(deliveries(),4)
             self.assertTrue(any(x[0]=='http' and b'Authorization: Bearer local-test-token' in x[1] for x in received))
             self.assertTrue(any(x[0]=='mqtt' and x[1].endswith('/events') and x[2]['data']['RSSI']==-40 for x in received))
-            self.assertTrue(any(x[0]=='mqtt' and x[1].startswith('homeassistant/sensor/') for x in received))
+            self.assertTrue(discovery_seen())
             self.assertEqual(forward.state['errors'],0)
         finally:
             await forward.close();mqtt.close();http.close();await mqtt.wait_closed();await http.wait_closed()
