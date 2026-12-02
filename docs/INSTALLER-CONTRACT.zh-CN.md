@@ -298,7 +298,9 @@
 
 ## 8. 机型配置数据
 
-- 文件：`installer/engine/internal/profile/models.json`（Go 用 `go:embed` 读入）。G1 接下来把 Python 的 `model_compat.mu300_android`、`fusion_profile` 和 `desktop/installer.py:android_profile` 改为读同一份文件，包里随后端一起发布；行为不变，由 `vectors/generate.py --check` 和 Python 测试证明。
+- 文件：`installer/engine/internal/profile/models.json`（Go 用 `go:embed` 读入）。
+- **Python 不改为读这份文件**（G1 调整了计划的这一小步）：Python 的识别代码分布在便携包根目录的 `fusion_model_compat.py`、包内后端和图形界面冻结后端三处，改读数据文件要在每处加打包规则，而这些 Python 代码随 R3 和下一个发行版退役。两边的一致由 `installer/engine/vectors/generate.py --check` 保证：它用 Python 的 `mu300_android`、`fusion_profile` 重新算出全部 3328 组向量，与 Go 用 `models.json` 算出的比对，Tests 工作流每次都跑。增删机型时要在同一个提交里改 `models.json` 和 `model_compat.py`，再重新生成向量。
+- `desktop/installer.py:android_profile` 的规则与 `model_compat` 不完全相同（例如 F50 Pro 名称的写法、错误而不是警告）。它只在 R2 便携包直接运行命令行安装器时生效；后端执行时 `adapter.py` 和 `legacy_cli.py` 都把它换成 `model_compat` 的规则。Go 引擎一律采用 `model_compat` 的规则（D14、D18）。
 - 结构：
 
 | 键 | 含义 |
