@@ -3,7 +3,7 @@
 Checks: the page checks the catalog when opened; lists the installed extension with its update and the offered ones
 with size, description, licences and sources in the page language; an extension of an installed one's group cannot
 be installed and says why; install, update and remove ask once; the download progress shows and polling stops when
-the operation ends; a package upload goes to the one allowed path, then asks before installing; the first boot's
+the operation ends; an operation whose first state comes late and finished already still shows its result; a package upload goes to the one allowed path, then asks before installing; the first boot's
 failures and waiting packages show; the catalog source is validated; narrow and wide windows fit, and English and
 Turkish show no untranslated text.
 """
@@ -35,14 +35,25 @@ def mount(page, lang):
         default_source: 'https://github.com/Snrat/mu300-linux-next/releases/download/extensions/fusion-extensions.json', log: []};
       const offered = [Object.assign(entry('alpha', 'Alpha', '1.0-2', 'proxy', 20971520), {installed: '1.0-1', update: true}),
         entry('beta', 'Beta', '2.0-1', 'proxy', 31457280), entry('gamma', 'Gamma', '1.0-1', null, 5242880)];
+      // every state record the device writes carries the writer's pid and the time
+      let clock = 0;
+      window.put = st => { clock += 1; fixture.status = Object.assign({pid: 100 + clock, time: 1000 + clock}, st); };
+      // window.late: the started operation writes its first record 1.5 s after the call returned, and it is
+      // already finished then (an extension update that took 2 s on the U30 Air)
+      window.late = false;
       const rpc = {declare: o => async (...args) => {
         if (o.object !== 'fusionextensions') return {};
         calls.push({method: o.method, args});
         if (o.method === 'status') return structuredClone(fixture);
-        if (o.method === 'check') { fixture.catalog = catalog; fixture.offered = offered; fixture.status = {stage: 'checked', result: 'done', message: 'the extension catalog is verified'}; return {ok: true}; }
-        if (o.method === 'install') { fixture.running = true; fixture.status = {stage: 'downloading', result: 'running'}; fixture.progress = {done: 1048576, total: 5242880}; return {ok: true}; }
-        if (o.method === 'remove') { fixture.running = true; fixture.status = {stage: 'removing', result: 'running'}; return {ok: true}; }
-        if (o.method === 'install_upload') { fixture.running = true; fixture.status = {stage: 'verifying', result: 'running'}; return {ok: true}; }
+        if (o.method === 'check') { fixture.catalog = catalog; fixture.offered = offered; put({stage: 'checked', result: 'done', message: 'the extension catalog is verified'}); return {ok: true}; }
+        if (o.method === 'install' && late) {
+          setTimeout(() => { fixture.installed[0] = Object.assign({}, fixture.installed[0], {version: '1.0-2', update: null});
+                             put({stage: 'installed', result: 'done', message: 'alpha 1.0-2 is installed'}); }, 1500);
+          return {ok: true};
+        }
+        if (o.method === 'install') { fixture.running = true; put({stage: 'downloading', result: 'running'}); fixture.progress = {done: 1048576, total: 5242880}; return {ok: true}; }
+        if (o.method === 'remove') { fixture.running = true; put({stage: 'removing', result: 'running'}); return {ok: true}; }
+        if (o.method === 'install_upload') { fixture.running = true; put({stage: 'verifying', result: 'running'}); return {ok: true}; }
         if (o.method === 'set_source') { fixture.source = args[0] || fixture.default_source; return {ok: true, source: fixture.source}; }
         return {};
       }};
@@ -76,7 +87,7 @@ def methods(page):
 
 
 def finish(page):
-    page.evaluate("fixture.running = false; fixture.progress = null; fixture.status = {stage: 'installed', result: 'done'}")
+    page.evaluate("fixture.running = false; fixture.progress = null; put({stage: 'installed', result: 'done'})")
     page.wait_for_function("!document.querySelector('.fx-actions button').disabled")
 
 
@@ -141,6 +152,20 @@ def main():
                 assert page.evaluate('uploads') == [{'url': '/cgi-bin/cgi-upload', 'filename': UPLOAD, 'sessionid': 'session-1',
                                                     'name': 'gamma-1.0-1.fusion-ext.zip'}]
                 finish(page)
+                # an operation that writes its first state late and has already finished then: the page keeps
+                # asking until it appears, with the buttons disabled, then shows the result and stops
+                page.evaluate('window.late = true')
+                installs = methods(page).count('install')
+                page.locator('.fx-installed button.primary').click(); confirm(page)
+                page.wait_for_function(f"calls.filter(c => c.method === 'install').length === {installs + 1}")
+                page.wait_for_timeout(900)
+                assert all(b.is_disabled() for b in page.locator('.fx-item button').all()), 'enabled before the run reported'
+                page.wait_for_function("document.querySelector('.fx-installed').innerText.includes('1.0-2')", timeout=10000)
+                page.wait_for_function("!document.querySelector('.fx-installed button.warn').disabled")
+                count = len(page.evaluate('calls'))
+                page.wait_for_timeout(3000)
+                assert len(page.evaluate('calls')) == count, 'polled after the late run was seen'
+                page.evaluate('window.late = false')
                 # the catalog source: an invalid address is refused in the page, a valid one saved
                 page.fill('.fx-source input', 'ftp://mirror.example.test/x')
                 page.locator('.fx-source button').first.click()
@@ -156,7 +181,8 @@ def main():
                 checks += 1
         browser.close()
     print(f'PASS: {checks} Extensions page runs (zh/en/tr, 360/1280 px): check on open, lists, group rule, one '
-          'confirmation each, progress, no idle polling, upload path, first boot notes, source validation')
+          'confirmation each, progress, no idle polling, a late first state, upload path, first boot notes, '
+          'source validation')
 
 
 if __name__ == '__main__':

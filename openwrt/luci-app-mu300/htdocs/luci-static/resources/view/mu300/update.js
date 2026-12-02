@@ -83,6 +83,11 @@ var STAGES = {idle: '空闲', fetching: '正在获取版本信息', verifying: '
 var ERRORS = {busy: '另一个更新操作正在进行', no_update: '没有可安装的新版本', no_rollback: '没有可回退的上一版本',
 	invalid_source: '地址必须以 http:// 或 https:// 开头'};
 
+// The device's last state record: an operation started from the page writes a new one (its own pid and time) a moment
+// after the call returns, once its shell and Python are up.
+function record(s) {
+	return JSON.stringify((s && s.status) || {});
+}
 function t(text) {
 	var lang = M.uiLanguage();
 	return lang === 'zh' ? text : (words[text] || [text, text])[lang === 'tr' ? 1 : 0];
@@ -156,7 +161,7 @@ return view.extend({
 	paint: function(s) {
 		var self = this;
 		self.data = s;
-		var status = s.status || {}, check = s.check, running = !!s.running;
+		var status = s.status || {}, check = s.check, running = !!s.running || !!self.started;
 		var rows = [];
 		var installed = s.installed || s.image_version || '—';
 		rows.push(['当前版本', installed]);
@@ -199,13 +204,21 @@ return view.extend({
 		var self = this;
 		return callStatus().then(function(s) { if (!self.disposed) self.paint(s || {}); return s || {}; });
 	},
-	// Ask for the state only while an operation runs; an update or rollback ends in a restart.
+	// Ask for the state only while an operation runs, and after starting one until its first state record appears
+	// (at most 30 s), so that an operation that started late or ended quickly never leaves the old state on the page;
+	// an update or rollback ends in a restart.
 	watch: function() {
 		var self = this;
 		clearTimeout(self.timer);
-		self.refresh().then(function(s) {
-			if (self.disposed || !self.root.isConnected) return;
+		callStatus().then(function(s) {
+			s = s || {};
+			if (self.disposed) return;
+			var started = self.started;
+			if (s.running || !started || record(s) !== started.record || ++started.tries >= 30) self.started = null;
+			self.paint(s);
+			if (!self.root.isConnected) return;
 			if (s.running) self.timer = setTimeout(function() { self.watch(); }, 2000);
+			else if (self.started) self.timer = setTimeout(function() { self.watch(); }, 1000);
 		}, function() {
 			if (self.disposed) return;
 			if (self.restarting) { self.state.textContent = t('设备正在重启，稍后刷新本页面。'); return; }
@@ -218,6 +231,7 @@ return view.extend({
 		return call().then(function(reply) {
 			if (reply && reply.ok) {
 				if (call === callUpgrade || call === callRollback) self.restarting = true;
+				self.started = {record: record(self.data), tries: 0};
 				self.timer = setTimeout(function() { self.watch(); }, 500);
 			} else {
 				var reason = reply && ERRORS[reply.error] ? t(ERRORS[reply.error]) : (reply && reply.error) || '';

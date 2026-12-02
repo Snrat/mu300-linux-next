@@ -94,6 +94,11 @@ var STAGES = {idle: '空闲', fetching: '正在获取扩展索引', verifying: '
 var ERRORS = {busy: '另一个更新操作正在进行', not_offered: '索引中没有这个扩展', not_installed: '没有安装这个扩展',
 	no_upload: '没有上传的扩展包', invalid_source: '地址必须以 http:// 或 https:// 开头'};
 
+// The device's last state record: an operation started from the page writes a new one (its own pid and time) a moment
+// after the call returns, once its shell and Python are up.
+function record(s) {
+	return JSON.stringify((s && s.status) || {});
+}
 function t(text) {
 	var lang = M.uiLanguage();
 	return lang === 'zh' ? text : (words[text] || [text, text])[lang === 'tr' ? 1 : 0];
@@ -179,7 +184,7 @@ return view.extend({
 	paint: function(s) {
 		var self = this;
 		self.data = s;
-		var status = s.status || {}, running = !!s.running;
+		var status = s.status || {}, running = !!s.running || !!self.started;
 		var stage = STAGES[status.stage] || status.stage || '空闲';
 		var text = t(stage);
 		if (status.result === 'failed') text = t('失败') + ' · ' + t(stage) + (status.message === 'stopped' ? ' · ' + t('已中断') : status.message ? ' · ' + status.message : '');
@@ -256,13 +261,21 @@ return view.extend({
 		var self = this;
 		return callStatus().then(function(s) { if (!self.disposed) self.paint(s || {}); return s || {}; });
 	},
-	// Ask for the state only while an operation runs.
+	// Ask for the state only while an operation runs, and after starting one until its first state record appears
+	// (at most 30 s): an operation that started late or ended quickly must not leave the page showing the old state
+	// (found on the U30 Air: an extension update took 2 s and the page kept the old version).
 	watch: function() {
 		var self = this;
 		clearTimeout(self.timer);
-		self.refresh().then(function(s) {
-			if (self.disposed || !self.root.isConnected) return;
+		callStatus().then(function(s) {
+			s = s || {};
+			if (self.disposed) return;
+			var started = self.started;
+			if (s.running || !started || record(s) !== started.record || ++started.tries >= 30) self.started = null;
+			self.paint(s);
+			if (!self.root.isConnected) return;
 			if (s.running) self.timer = setTimeout(function() { self.watch(); }, 2000);
+			else if (self.started) self.timer = setTimeout(function() { self.watch(); }, 1000);
 		}, function() {
 			if (!self.disposed) self.timer = setTimeout(function() { self.watch(); }, 4000);
 		});
@@ -271,8 +284,10 @@ return view.extend({
 		var self = this;
 		self.checkButton.disabled = true;
 		return (arg === undefined ? call() : call(arg)).then(function(reply) {
-			if (reply && reply.ok) self.timer = setTimeout(function() { self.watch(); }, 500);
-			else {
+			if (reply && reply.ok) {
+				self.started = {record: record(self.data), tries: 0};
+				self.timer = setTimeout(function() { self.watch(); }, 500);
+			} else {
 				var reason = reply && ERRORS[reply.error] ? t(ERRORS[reply.error]) : (reply && reply.error) || '';
 				if (!quiet || (reply && reply.error !== 'busy')) M.toast(t('操作失败：') + reason, {type: 'error'});
 				self.watch();

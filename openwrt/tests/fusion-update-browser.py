@@ -2,7 +2,7 @@
 
 Checks: the page checks for a release when opened, shows the versions and the notes in the page
 language, asks twice before an update and once before a rollback, shows the download progress and
-polls only while an operation runs, validates the update source, and fits narrow and wide windows
+polls only while an operation runs (and, after starting one, until its first state appears), validates the update source, and fits narrow and wide windows
 without untranslated text in English or Turkish.
 """
 import argparse
@@ -27,13 +27,22 @@ def mount(page, lang):
       const newer = {version: 'fusion-1.1.0', newer: true, published: '2026-12-10',
         bundle: {name: 'MU300-fusion-1.1.0-universal-portable.zip', bytes: 157286400},
         notes: {zh: '去掉差分 OTA，加入在线更新。<b>不会当作网页</b>', en: 'Removes the differential OTA. <b>not markup</b>'}};
+      // every state record the device writes carries the writer's pid and the time
+      let clock = 0;
+      window.put = st => { clock += 1; fixture.status = Object.assign({pid: 100 + clock, time: 1000 + clock}, st); };
+      // window.late: the started update writes its first record 1.5 s after the call returned
+      window.late = false;
       const rpc = {declare: o => async (...args) => {
         if (o.object !== 'fusionupdate') return {};
         calls.push({method: o.method, args});
         if (o.method === 'status') return structuredClone(fixture);
-        if (o.method === 'check') { fixture.check = newer; fixture.status = {stage: 'checked', result: 'done', message: 'fusion-1.1.0 is available'}; return {ok: true}; }
-        if (o.method === 'upgrade') { fixture.running = true; fixture.status = {stage: 'downloading', result: 'running'}; fixture.progress = {done: 52428800, total: 157286400}; return {ok: true}; }
-        if (o.method === 'rollback') { fixture.running = true; fixture.status = {stage: 'writing', result: 'running'}; return {ok: true}; }
+        if (o.method === 'check') { fixture.check = newer; put({stage: 'checked', result: 'done', message: 'fusion-1.1.0 is available'}); return {ok: true}; }
+        if (o.method === 'upgrade' && late) {
+          setTimeout(() => { fixture.running = true; put({stage: 'downloading', result: 'running'}); fixture.progress = {done: 104857600, total: 157286400}; }, 1500);
+          return {ok: true};
+        }
+        if (o.method === 'upgrade') { fixture.running = true; put({stage: 'downloading', result: 'running'}); fixture.progress = {done: 52428800, total: 157286400}; return {ok: true}; }
+        if (o.method === 'rollback') { fixture.running = true; put({stage: 'writing', result: 'running'}); return {ok: true}; }
         if (o.method === 'set_source') { if (args[0]) fixture.source = args[0]; else fixture.source = fixture.default_source; return {ok: true, source: fixture.source}; }
         return {};
       }};
@@ -89,11 +98,22 @@ def main():
                 for button in page.locator('.fu-actions button').all():
                     assert button.is_hidden() or button.is_disabled()
                 # the operation ends (the device restarts in reality): polling stops
-                page.evaluate("fixture.running = false; fixture.status = {stage: 'installed', result: 'done'}; fixture.progress = null")
+                page.evaluate("fixture.running = false; put({stage: 'installed', result: 'done'}); fixture.progress = null")
                 page.wait_for_function("!document.querySelector('.fu-actions button').disabled")
                 count = len(page.evaluate('calls'))
                 page.wait_for_timeout(5000)
                 assert len(page.evaluate('calls')) == count, 'polled while idle'
+                # an update whose first state comes late: the page keeps asking, buttons disabled, until it runs
+                page.evaluate('window.late = true')
+                page.locator('button.primary').click(); confirm(page); confirm(page)
+                page.wait_for_function("calls.filter(c => c.method === 'upgrade').length === 2")
+                page.wait_for_timeout(900)
+                for button in page.locator('.fu-actions button').all():
+                    assert button.is_hidden() or button.is_disabled(), 'enabled before the update reported'
+                page.wait_for_function("document.querySelector('progress.fu-progress').value === 104857600", timeout=10000)
+                page.evaluate("fixture.running = false; put({stage: 'installed', result: 'done'}); fixture.progress = null")
+                page.wait_for_function("!document.querySelector('.fu-actions button').disabled")
+                page.evaluate('window.late = false')
                 # the update source: an invalid address is refused in the page, a valid one saved
                 page.fill('.fu-source input', 'ftp://mirror.example.test/x')
                 page.locator('.fu-source button').first.click()
@@ -112,7 +132,7 @@ def main():
                 checks += 1
         browser.close()
     print(f'PASS: {checks} System update page runs (zh/en/tr, 360/1280 px): check on open, notes as text, '
-          'two confirmations, progress, no idle polling, source validation, rollback')
+          'two confirmations, progress, no idle polling, a late first state, source validation, rollback')
 
 
 if __name__ == '__main__':
