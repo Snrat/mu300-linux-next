@@ -261,7 +261,7 @@
 - **③ 打包时被 ④ 覆盖。** `D/package.py` 第 50–51 行把 `boot_control.py` 换成 `I/backend/boot_image.py`，`update_control.py` 换成 `I/backend/mu300_update.py`，`binary_io.py` 取自 `I/backend/binary_io.py`；`windows_mtp.py` 取自 `I/backend/windows_mtp.py`。源码树里的 `D/boot_control.py`、`D/update_control.py`（一行 `from installer.backend.mu300_update import *`）不是实际发布的内容。
 - **三套事务格式并存。** ① `resume.py`（`~/mu300-backups/*/transaction.json`，`prepared-request` … `installed`）；③ `D/installer.py:transaction()`（格式 1，同目录同文件名）；④ `I/backend/state.py:Store`（应用数据目录 `transactions/<id>/transaction.json`，`version=1`，`legacy` 字段指向 ③ 的文件）。推断：①③ 的 `find` 都扫描 `*/transaction.json`，同一目录下并存时会互相看到对方的文件，各自靠字段校验拒绝；我没有验证这一行为。
 - **Magisk 的两个模块角色不同。** `mu300-linux-switch` 是常驻的“切到 Linux”模块，被 `tf-install-worker.sh` 的 `arm-slot` 和 `tools/install-magisk-module.sh` 使用；`mu300-openwrt-tf` 是一次性 TF 安装模块，见 5.3。
-- **GUI 到引擎的契约有两份。** Rust `COMMANDS`（`I/ui/src-tauri/src/main.rs:11`）与 Python `Service.dispatch` 各自维护白名单。Python 有 `records`、`delete_record` 而 Rust 没有（移动端通过插件调用，`record-manager.tsx`）；Rust 与 Python 有 `reboot_device`、`expand_reset`、`ota_*` 而 `I/PROTOCOL.md` 的白名单段没有列出（文档落后于代码）。
+- **GUI 到引擎的契约有两份。** Rust `COMMANDS`（`I/ui/src-tauri/src/main.rs:11`）与 Python `Service.dispatch` 各自维护白名单。Python 有 `records`、`delete_record` 而 Rust 没有（移动端通过插件调用，`record-manager.tsx`）；Rust 与 Python 有 `reboot_device`、`expand_reset`、`ota_*` 而 `I/PROTOCOL.md` 的白名单段没有列出（文档落后于代码）。G1 已按代码更正该段（`ota_*` 已在阶段 F 删除），Go 引擎以 `docs/INSTALLER-CONTRACT.zh-CN.md` 第 5 节为准。
 
 ### 5.2 与草案不一致的描述（事实）
 
@@ -284,4 +284,4 @@
 - 没有核对 `U/install.ps1`（2575 行）与 `U/install.sh` 的逐项行为是否一致；表里把两者合并为“原版”。草案也指出两者各写一套，这是一个独立的对等风险。
 - 没有逐行阅读 `I/backend/online_shrink.py`、`expand_space.py`、`uninstall.py`、`install_evidence.py`、`native_boot.py` 的全部实现，表里的描述来自函数名、模块 docstring 与 `PROTOCOL.md`。
 - 没有检查 `D/boot/install-part.sh` 内部的离线缩容细节，也没有检查 `desktop/files/boot/repair`（`package.py` 引用但源码树中没有 `D/files/`，推断：由构建时注入）。
-- `MU300_ANS_*` 变量表以 `U/docs/INSTALLER-AUTOMATION.md` 为准；其中仅 Ubuntu 的变量已在 2.8 标为范围外，其余在新引擎的问题模型里仍要有对应的具名变量，是否保留原名需要在 G1 定下。
+- `MU300_ANS_*` 变量表以 `U/docs/INSTALLER-AUTOMATION.md` 为准；其中仅 Ubuntu 的变量已在 2.8 标为范围外，其余在新引擎的问题模型里仍要有对应的具名变量，是否保留原名需要在 G1 定下。G1 的决定：不沿用原名，改用 `FUSION_ANS_*`，见 `docs/INSTALLER-CONTRACT.zh-CN.md` 2.4 与 D17。

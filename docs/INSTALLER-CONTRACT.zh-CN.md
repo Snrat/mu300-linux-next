@@ -1,0 +1,345 @@
+# 安装引擎契约（G1）：Go 命令行与 Python 参考实现之间的约定
+
+状态：2026-12-02，阶段 G 的 G1。本文定下 Go 安装引擎（`installer/engine`，程序名 `fusion-install`）对外的全部接口：命令行、问题与答案变量、JSON 事件、退出码、协议 1 服务模式、事务记录、设备端脚本接口和机型配置数据。
+
+- **参考实现**是现在随 R2 发布的 Python 代码，见第 0 节的表。凡本文没有列为“有意差异”（第 9 节，编号 D1…）的行为，Go 版都必须与参考实现一致，由对照工具（第 10 节，`installer/conformance/`）逐场景比对。
+- **改动规则**：改动本文描述的任何接口，要在同一个提交里改本文、改对应测试，并在第 9 节登记差异和理由。对照基线只能随登记过的差异更新。
+- 背景与功能测绘见 `docs/INSTALLER-FEATURE-MAP.zh-CN.md`（下文简称“测绘”），阶段计划见 `docs/FUSION-HANDOFF.zh-CN.md`。
+
+## 0. 范围与参考实现
+
+| 部分 | Go 版 | 参考实现（R2） |
+|---|---|---|
+| 入口、主菜单、包签名、选择机型产品 | `cmd/fusion-install` | `tools/fusion-install.py` |
+| 安装（保留数据）、卸载、续装的控制台驱动 | 同上 | `tools/fusion_driver.py` 经协议 1 驱动 `installer/backend` |
+| 经 SSH 升级、回退 | 同上 | `tools/fusion_remote.py` |
+| “其他”菜单：TF、独立分区（可格式化）、重装、续装、临时启动 | 同上 | `desktop/installer.py`（便携包里的 `OpenWrt-Installer.py`） |
+| 引擎：探测、规划、执行、事务、锁、台账 | `internal/...` | `installer/backend/*.py`（`service.py`、`state.py`、`adapter.py` 等，`adapter.py` 运行时加载 `desktop/installer.py`） |
+| 协议 1 服务模式 | `fusion-install --protocol` | `installer/backend_entry.py` → `service.main` |
+| 启动编解码器、签名、组包、机型识别 | `internal/boot`、`sig`、`bundle`、`profile`（已完成，逐字节对照） | `runtime/boot-codec/boot.py`、`fusion_signature.py`、`fusion_components.py`、`model_compat.py` |
+
+- 只移植 MU300 的两个平台族：ums9620（F50、U30 Air、V50，产品 `mu300`）和 ums9632（U30 Pro、F50 Pro，原生产品）。E5 分支、OTA、Android 端安装器不在范围内。
+- 图形界面在 R3 仍使用 Python 后端；下一个发行版把它的后端换成 `fusion-install --protocol`，第 5 节就是那时的接口。
+
+## 1. 命令行
+
+### 1.1 程序与包
+
+- **文件名**：Windows `Fusion-Install.exe`；Linux `fusion-install-linux-x86_64`；macOS `fusion-install-macos-amd64`、`fusion-install-macos-arm64`。都是单个可执行文件，不需要 Python。
+- **包目录**：默认是可执行文件所在的目录，也就是解压后的 Fusion ZIP。`--bundle DIR` 可另指（D11）。引擎只从验过签名的包里读取设备端脚本和载荷，自己不内嵌任何设备端脚本。
+- **签名**：包的 `fusion-bundle.json` 必须有有效的 SSH 签名（命名空间 `mu300-fusion-bundle`，签名者见包内 `fusion-signers`）。没有签名时只在给了 `--allow-unsigned` 时接受，并输出“未签名”警告；签名无效一律拒绝。规则与 `fusion_signature.py` 相同（`internal/sig` 已对照）。
+
+### 1.2 模式（互斥，最多一个）
+
+| 参数 | 作用 | 参考 |
+|---|---|---|
+| （无） | 交互菜单，见 1.4；标准输入不是终端时报用法错误 | `fusion-install.py: chosen_mode` |
+| `--install` | 新建独立分区安装 OpenWrt，保留 Android 数据（方法 `part`；GPT 空闲区优先，否则在线 F2FS 缩容）；计划要格式化 Android 数据时拒绝，什么都不写 | `driver.operate(..., 'part')`、`driver.refusal` |
+| `--uninstall` | 删除 OpenWrt 分区，空间还给 Android，保留 Android 数据；计划要求格式化时拒绝 | `driver.operate(..., 'uninstall')` |
+| `--resume [ID]` | 继续未完成的操作。省略 ID 时：只有一条未完成记录就用它，多条则提问 `FUSION_ANS_RESUME` | `driver.resume`、`desktop --resume` |
+| `--update` | 经 SSH 把已安装的 Fusion OpenWrt 升级到本包版本，保留设置 | `fusion_remote.update` |
+| `--rollback` | 经 SSH 回退到设备保留的上一版本 | `fusion_remote.rollback` |
+| `--tf` | 安装到 TF 卡（会格式化所选 TF 分区） | `desktop --tf` |
+| `--part` | 独立内置分区，可选格式化 Android 数据（“其他”菜单的格式化安装） | `desktop --part`（含 `--format-userdata`） |
+| `--reinstall-part` | 重装已有的 OpenWrt 分区（清空该分区及其设置） | `desktop --reinstall-part` |
+| `--boot-openwrt` | 临时启动一次已安装的 OpenWrt（启动异常可修复，不重装） | `desktop --boot-openwrt` |
+| `--check` | 只读检查：包签名与组件、机型产品组合、启动镜像构建；连着一台设备时再做设备只读预检 | `desktop --check`、`--check-boot`、`--probe`（D10、D15） |
+| `--backup` | 只做安装前的那份备份，不写设备 | `desktop Android.backup`（D10） |
+| `--devices` | 列出 ADB 设备（序列号只显示后四位） | 后端 `devices`（D10） |
+| `--protocol` | 协议 1 服务模式，见第 5 节 | `backend_entry.py` |
+
+### 1.3 其他选项
+
+| 选项 | 默认 | 说明 | 参考 |
+|---|---|---|---|
+| `--serial S` | — | ADB 序列号；多台设备时必需（交互模式可改为提问，D2） | 两处都有 |
+| `--address HOST[:PORT]` | — | 无线 ADB 地址，端口默认 5555；只用于 ADB 类模式 | `fusion-install.py --address` |
+| `--adb PATH` | 包内 adb，再找 `PATH` | 指定 adb 可执行文件；包内 adb 要先核对包清单里的 SHA-256 | `adb_program` |
+| `--host H` | `192.168.77.1` | `--update`、`--rollback` 和安装后 SSH 校验的 OpenWrt 地址 | `--host` |
+| `--size GiB` | `4` | 分区大小。`--install` 直接使用、不提问；`--part` 未给时提问 `FUSION_ANS_SIZE_GIB` | 两处行为不同，照旧 |
+| `--state DIR` | `<包目录>/fusion-state` | 事务记录、备份和组好的产品 | `--state` |
+| `--backup-dir DIR` | `~/mu300-backups` | 只用来查找 R2 及更早由命令行安装器写下的续装记录（格式 1，只读） | `desktop --backup-dir` |
+| `--extension FILE` | — | 可重复。`--update` 时上传给新系统；`--tf`、`--part`、`--reinstall-part`、续装时导入并提问安装哪些；其他模式报用法错误 | 两处规则合并，照旧 |
+| `--allow-unsigned` | 否 | 接受未签名的包 | 照旧 |
+| `--allow-unsigned-extension` | 否 | 也接受未签名的扩展包 | `desktop` 照旧 |
+| `--answers FILE` | — | 答案模式，见第 2 节 | 新（D17） |
+| `--json` | 否 | 标准输出只写 JSON 事件，见第 3 节；隐含答案模式 | 新（D13） |
+| `--pause` / `--no-pause` | 见下 | 结束后是否等回车 | `desktop run_cli` |
+| `--version` | — | 输出程序版本、引擎提交和 Go 版本 | 新 |
+
+**结束时等回车**：Windows 上双击启动（控制台只属于本进程）时默认等回车，其余情况默认不等；`--pause`、`--no-pause` 覆盖默认。
+
+### 1.4 菜单
+
+主菜单与 R2 相同，默认 1：
+
+```
+1. Install OpenWrt and keep Android's data (recommended) / 安装 OpenWrt，保留 Android 数据（推荐）
+2. Remove OpenWrt and give its space back to Android / 卸载 OpenWrt，空间还给 Android
+3. Update an installed Fusion OpenWrt to this release (over SSH, settings kept) / 升级已安装的 Fusion OpenWrt（经 SSH，保留设置）
+4. Roll back to the version the device kept / 回退到设备保留的上一版本
+5. Other: TF card, reinstall, resume, formatting install / 其他：TF 卡、重装、续装、格式化安装
+```
+
+“其他”子菜单是 R2 命令行安装器的菜单去掉两项（D8、D9），默认 1：
+
+```
+1 TF card / TF 卡
+2 Independent internal partition / 独立内置分区
+3 Reinstall internal system / 重装独立分区
+4 Resume / 续装
+5 Boot OpenWrt once / 临时启动 OpenWrt（启动异常可修复，无需重装）
+```
+
+## 2. 问题与答案
+
+### 2.1 两种模式
+
+- **交互模式**（默认）：问题显示在终端，从标准输入读一行。
+- **答案模式**：`--answers FILE`、环境变量 `FUSION_NONINTERACTIVE=1` 或 `--json`。此时从不读标准输入，每个问题由一个具名变量回答。
+
+### 2.2 规则
+
+1. **一个问题一个变量**，名字是 `FUSION_ANS_*`（见 2.4）。R2 及原版的 `MU300_ANS_*` 不接受（D17），出现在答案文件里就报用法错误。
+2. **变量没有设置**：写入设备之前，以退出码 4 结束并写出变量名；事务已开始写入之后，事务停在 `waiting_user`，以退出码 3 结束，可用 `--resume ID` 继续。不会悄悄使用默认答案。
+3. **变量设为空值**：取该问题的默认答案。**没有一个问题的默认答案具有破坏性。**
+4. **破坏性答案要写出确认词**：一般操作的确认词是 `yes`；会清除 Android 数据或 TF 卡内容的计划，确认词是 `ERASE`（D3）。确认词区分大小写，只接受原词。
+5. **答案不被接受**（不在取值范围内、格式不对、确认词不对）：交互模式和答案模式都不重问，写入前以退出码 4 结束（确认被拒绝时以 130 结束，见第 4 节）。
+6. **同一个问题在一次运行里第二次出现即报错**（退出码 4），防止答案死循环。
+7. **秘密**（`FUSION_ANS_SSH_PASSWORD`、`FUSION_ANS_HOTSPOT_KEY`）：
+   - 从不输出：文字里显示 `******`，`question` 事件带 `"secret":true` 而没有答案，涉及它的错误信息也只显示 `******`；
+   - 程序启动时就从自己的环境变量中删除，adb 等子进程不会继承；
+   - 只在内存中使用：SSH 口令只交给 SSH 库；热点密码只写进推送到设备的私有设置文件（设备端目录 0700，用后删除，见第 7 节），事务记录里不保存用户输入的热点密码；
+   - 交互模式下 SSH 口令不回显；热点密码照 R2 明文输入（提示里写明“明文输入”）。
+
+### 2.3 答案文件
+
+- 每行 `NAME=value`；值取到行尾，不去引号、不展开；`#` 开头的行和空行忽略；UTF-8，LF 或 CRLF 都可以。
+- 只接受 2.4 表里的名字和 `FUSION_NONINTERACTIVE`；其他名字、格式不对的行都报用法错误（退出码 2），错误只写行号，不写行内容。
+- **Linux、macOS**：拒绝符号链接、属于其他用户的文件、组或其他人可读写的文件（权限必须是 0600 或更严）。**Windows**：拒绝符号链接和其他重解析点，不检查 ACL；说明里要求把文件放在自己的用户目录。
+- 引擎只读一次，**从不修改或删除答案文件**。用完即删是调用方的责任，说明和示例里写明（`umask 077` 创建，运行后删除）。
+- 环境变量与答案文件同时给出时，答案文件优先。
+
+### 2.4 变量表
+
+| 变量 | 取值 | 默认 | 何时询问 | 参考提示 |
+|---|---|---|---|---|
+| `FUSION_ANS_MENU` | `install`、`uninstall`、`update`、`rollback`、`other` | `install` | 没有模式参数时 | `Choose / 选择 [1]` |
+| `FUSION_ANS_OTHER` | `tf`、`part`、`reinstall-part`、`resume`、`boot-openwrt` | `tf` | 选了“其他” | `desktop` 菜单 |
+| `FUSION_ANS_DEVICE` | 一台已授权设备的序列号 | 无 | 多台设备且没有 `--serial` | `Select device number`（D2） |
+| `FUSION_ANS_RESUME` | 一条未完成记录的 ID | 只有一条时为它 | `--resume` 未给 ID 且有多条 | 新 |
+| `FUSION_ANS_MODEL_MISMATCH` | `yes`、`no` | `no` | 型号与包不符（带 token 的明确决定；D18） | `model_compat.confirm_mu300_cli` |
+| `FUSION_ANS_SIZE_GIB` | 正数，如 `4`、`2.5` | `4` | `--part` 且没有 `--size` | `OpenWrt partition GiB / 分区大小 [4]` |
+| `FUSION_ANS_FORMAT_ANDROID` | `no`、`ERASE` | `no` | `--part` 且可以保留数据时 | `Format Android userdata instead of preserving it? [no]` |
+| `FUSION_ANS_EXTENSIONS` | 逗号分隔的扩展名，或空 | 空（不装） | 给了 `--extension` 的安装类模式 | 每个扩展 / 互斥组的选择 |
+| `FUSION_ANS_HOTSPOT_SSID` | 1–32 字节 UTF-8，或空 | 空（导入 Android 热点，导入不了就生成） | “其他”菜单的安装类流程 | `Hotspot name / 热点名称 [import Android]` |
+| `FUSION_ANS_HOTSPOT_KEY` | 8–63 个可见 ASCII 字符（秘密） | 无 | 给了热点名称时 | `Hotspot key / 热点密码 (visible / 明文输入)` |
+| `FUSION_ANS_APN` | 符合 `[A-Za-z0-9][A-Za-z0-9.-]{0,99}`，或空 | 空（SIM 默认） | “其他”菜单的安装类流程 | `APN [SIM default / SIM 默认]` |
+| `FUSION_ANS_CONFIRM` | `yes`；清除数据的计划为 `ERASE` | 空（不确认） | 每个写入操作的摘要之后 | `Type yes to continue / 输入 yes 继续` |
+| `FUSION_ANS_REBOOT` | `yes`、`no` | `no`（自行重启） | 安装完成、等待进入 OpenWrt 时 | `Type yes to restart the device into it now` |
+| `FUSION_ANS_SSH_PASSWORD` | OpenWrt root 口令（秘密，可为空） | 无 | `--update`、`--rollback` 登录；安装后 SSH 校验失败时 | `getpass` 提示 |
+
+“何时询问”一栏沿用 R2 各路径各自的做法：主菜单的安装不问大小、热点和 APN（引擎导入或生成热点，APN 用 SIM 默认），“其他”菜单的安装类流程问。
+
+## 3. 输出
+
+### 3.1 文字
+
+中英双语，一行一句，写到标准输出；`--json` 时改写到标准错误。序列号和 CID 只显示后四位（`••••1234`），秘密不显示。
+
+### 3.2 JSON 事件（`--json`）
+
+- 标准输出每行一个 JSON 对象，UTF-8，不转义非 ASCII 字符；每个对象都有 `"fusion":1` 和 `"event"`。
+- **第一行是 `hello`，最后一行一定是 `done`**，不管运行怎样结束（包括错误和 Ctrl-C）。
+
+| `event` | 字段 | 含义 |
+|---|---|---|
+| `hello` | `program`、`version`、`engine_commit`、`mode` | 第一行 |
+| `step` | `id`、`title` | 一个阶段的标题（`id` 与事务的 `stage` 同名，见第 6 节） |
+| `info` | `key`、`value` | 一项事实：设备型号、机型配置、槽位、存储、签名者、计划摘要等，键名在实现时列入本表 |
+| `question` | `id`（变量名）、`text`、`default`，以及 `answer` 或 `"secret":true` | 一个问题和它得到的答案 |
+| `transaction` | 与协议 1 的 `transaction` 事件的 `data` 相同 | 事务状态变化（公开快照，见 6.5） |
+| `transfer` | `name`、`bytes`、`total`、`bytes_per_second` | 传输进度 |
+| `notice` | `level`、`code`、`message` | 需要用户注意的提示 |
+| `log` | `level`、`scope`、`stage`、`message` | 诊断日志（已脱敏） |
+| `done` | `status`、`exit`，可选 `transaction`、`message`、`result` | 最后一行。`status` 取 `completed`、`failed`、`paused`、`declined`、`usage`、`unanswered` |
+
+- **生成的热点密码**只出现在一个地方：操作完成时交给调用方的结果里（`done.result.hotspot.password`、文字输出的完成摘要、协议 1 完成时的 `transaction` 事件）。进度事件、`log`、诊断报告、导出文件里都不出现（D6）。
+
+## 4. 退出码
+
+| 码 | 含义 | `done.status` |
+|---|---|---|
+| 0 | 完成（包括只读检查通过） | `completed` |
+| 1 | 失败：检查拒绝、设备或引擎报错。写入后失败时事务为 `failed`，按提示用 `--resume ID` 继续或恢复 | `failed` |
+| 2 | 用法错误：参数、答案文件格式、未知变量；什么都没做 | `usage` |
+| 3 | 已暂停：事务停在可续的状态（`waiting_user`、`waiting_device`、`cancelled`），用 `--resume ID` 继续 | `paused` |
+| 4 | 答案缺失或不被接受，写入前结束 | `unanswered` |
+| 130 | 用户没有确认，或在写入前按了 Ctrl-C；什么都没写 | `declined` |
+
+与 R2 的对应（D1）：R2 失败为 1；拒绝确认在 `fusion_driver` 为 130、在 `fusion_remote` 为 1；argparse 用法错误为 2；`cancelled` 的事务在 `fusion_driver` 为 1。
+
+**Ctrl-C**：写入前直接结束（130）。事务执行中第一次 Ctrl-C 请求在下一个安全点停下（与 `fusion_driver` 相同，事务进入 `cancelled`，退出码 3）；再按只提示“操作仍在进行”，不中断写入。
+
+## 5. 协议 1 服务模式
+
+- **启动**：`fusion-install --protocol --package-root DIR [--data-dir DIR]`，参数与 `backend_entry.py` 相同，图形界面换后端时只换可执行文件路径。`--data-dir` 默认是按系统的应用数据目录：Windows `%LOCALAPPDATA%\OpenWrt-Installer`，macOS `~/Library/Application Support/OpenWrt-Installer`，Linux `$LOCALAPPDATA` 或 `~/.local/share/OpenWrt-Installer`（与 `state.app_directory` 相同）。
+- **格式**：与 `installer/PROTOCOL.md` 相同。请求 `{"protocol":1,"id":N,"command":"…","params":{…}}`；响应 `{"protocol":1,"type":"response","id":N,"data":{"ok":true,"result":…}}` 或 `{"ok":false,"error":"<类型>: <信息>"}`；事件 `type` 为 `transaction`、`transfer`、`log`、`notice`。超过 1 MiB 的行忽略。
+- **错误文字**：`<类型>: <信息>`，已脱敏（请求里的 `serial`、`password` 和事务中的秘密），最多 2000 字符。类型名沿用 Python 的：`ValueError`、`RecoveryRequired`、`NVConfirmationRequired`、`RuntimeError`、`ConnectionError`、`TimeoutError`、`OSError`。界面不解析错误文字。
+- **命令**：与 `Service.dispatch` 相同的 24 条。
+
+| 命令 | 说明 |
+|---|---|
+| `hello`、`snapshot`、`list`、`records`、`delete_record` | 记录与状态；`delete_record` 要 `confirmed:true`，运行中或扩容未完成的记录拒绝删除 |
+| `package` | 验签并为所选设备组出产品；`allow_unsigned` 只接受布尔 `true` |
+| `devices`、`adb_connect`、`adb_disconnect` | 设备列表和无线 ADB；不运行设备 shell，不配对，不重启 adb |
+| `probe`、`probe_update`、`plan` | 只读探测和规划；`plan` 可能返回 `confirmation_required`（`format_android`、`model_mismatch`）而不建记录 |
+| `start`、`resume`、`retry`、`cancel`、`can_close` | 执行与暂停；`start` 要 `confirmed:true`，并绑定已保存的事务 ID |
+| `verify_openwrt`、`reboot_device` | 只在 `openwrt_boot` 等待时可用 |
+| `online_fallback`、`expand_reset` | 生成新的**未确认**计划，仍要再次 `start` |
+| `export`、`import`、`diagnostics` | 导出、导入恢复记录和已脱敏的诊断报告 |
+
+  图形界面的 Tauri 外壳另有自己的白名单（`installer/ui/src-tauri/src/main.rs` 的 `COMMANDS`，22 条，没有 `records`、`delete_record`）。`installer/PROTOCOL.md` 的白名单段原来只列了 20 条，G1 已按代码更正。
+- **标准输入结束**：请求安全取消并等待工作线程结束，不强行终止存储操作。
+
+## 6. 事务记录
+
+### 6.1 格式版本
+
+**磁盘上的 `version` 仍为 1**，字段与 `installer/backend/state.py` 相同。Go 与 Python 写出的记录可以互相读取和续装，对照工具用“Python 建立、Go 续装”的场景检验这一点。本节在格式 1 的基础上收紧几条规则（6.4、6.6），它们不改变字段结构，Python 读到这样的记录照常工作。
+
+- 计划里写的“事务格式 v2”指这些规则，不升版本号：升版本会让 R2 的 Python 后端拒绝读取，失去跨实现续装和对照的能力，而计划要求的修订（`revision`、台账、原子替换、锁、抹掉 Wi-Fi 密码）在格式 1 里都放得下。
+
+### 6.2 位置与写入
+
+- 记录：`<数据目录>/transactions/<32 位小写十六进制 ID>/transaction.json`；同一目录放该事务的备份和 `debug.ndjson`（4 MiB 轮换，保留上一份）。命令行的数据目录是 `--state`，协议模式是 `--data-dir`。
+- 写入：在同一目录建临时文件 `.checkpoint-*`，写完 `fsync`，再原子替换（Windows `MoveFileEx` 替换，POSIX `rename`）；不截断上一份好的记录。Go 版在 POSIX 上另外 `fsync` 目录（D5）。
+- 每次保存 `revision` 加一，并更新 `updated`。界面忽略同一事务较旧的 `revision`。
+- 新建的目录 0700、文件 0600（POSIX；D5）。
+
+### 6.3 字段
+
+`version`、`id`、`created`、`updated`、`revision`、`status`、`stage`、`device`、`package`、`choices`、`plan`、`completed`、`effects`、`legacy`、`legacy_phase`、`unsafe`、`cancel_requested`、`error`、`result`、`secrets`、`details`、`stage_started_at`、`stage_finished_at`，以及各方法的附加字段（`uninstall`、`expand`、`online_shrink`、`online_fallback`、`nv_recovery`、`model_override`、`transport_history`、`installer_environment`、`data_directory`、`capacity_check`、`android_capacity_check`、`update_boot_id`、`expand_reset_offer`）。
+
+- **状态**：`ready`、`running`、`waiting_user`、`waiting_device`、`failed`、`cancelled`（可续的暂停）、`completed`。
+- **阶段**（`stage`）：`backup`、`online_shrink`、`online_fallback`、`root_ready`、`prepare`、`plan`、`transfer_install`、`openwrt_boot`、`verify_capacity`、`uninstall_prepare`、`uninstall_offline`、`uninstall_restore_boot`、`android_boot`、`verify_android`、`resume`、`reinstall`、`recheck`、`nv_recovery`、`firmware_convert`、`expand_prepare`、`expand_offline`、`expand_format`、`expand_android_prepare`、`boot_repair_write`、`boot_repair_backup`、`complete`，以及 Android 准备的等待阶段（`android_setup`、`usb_debugging`、`debug_authorization`、`magisk`、`root_permission`）。
+- **写入台账**（`effects`）的名字与 Python 相同，例如 `backup-boot-repair`、`backup-expand`、`boot-repair-write`、`expand-clear-bootonce`、`expand-ext4`、`expand-gpt`、`expand-reset`、`uninstall-arm`、`uninstall-final-boot`、`uninstall-grow-rearm`，以及安装路径经 `desktop` 写入时的 `root-tf-write`、`root-image-write` 等。完整列表由对照工具从 Python 运行中收集，作为基线的一部分。
+- `package` 是内容身份（适配器、机型、根布局、内核族、关键文件哈希），由 `inspect_package` 计算；Go 必须算出相同的值，否则续装时 `compatible()` 会拒绝（对照测试覆盖）。
+
+### 6.4 台账规则（与 `Context.effect` 相同）
+
+1. 写入前记 `{"state":"started"}` 并保存，不可重试的写入同时置 `unsafe=true`；完成后记 `{"state":"done","result":…}`，加入 `completed`，`unsafe=false`，再保存。
+2. 已 `done` 的跳过；遇到 `started` 而不可重试的，抛 `RecoveryRequired`（“写入中断，必须复核”），不重放。
+3. 安全点在每次写入之前和之后；取消只在安全点生效。
+4. 预期的重启在发出重启命令之前就记入记录。
+
+### 6.5 公开快照
+
+事件和响应里的记录是脱敏副本：任何层级名为 `serial`、`cid`、`ssh_key` 的字符串只留后四位（`••••1234`）；去掉 `legacy`、`effects`、`secrets`。生成的热点密码只在完成时的那一次结果里加上（见 3.2、6.6）。
+
+### 6.6 秘密与热点密码（D6）
+
+- 规划时生成 MU300 默认热点密码（12 个字符，字母表与设备上 `hotspot-start` 相同），存为 `secrets.wifi_key`，只在设备没有可导入的 Android 热点时使用。
+- **状态变为 `completed` 时**：先组好完成结果（含生成的密码，如果用了的话），再在同一次保存里删去 `secrets.wifi_key`，改记 `secrets.wifi_key_fingerprint` = 密码 SHA-256 的前 8 个十六进制字符，然后把结果交给调用方。之后的快照（`list`、`hello`）不再含密码。
+- 进程恰好在保存之后、输出之前退出时，生成的密码不会再从电脑端出现；它仍在设备的热点设置里，可在 OpenWrt 网页上查看。说明里写明。
+- 未完成的记录保留 `secrets.wifi_key`，续装需要它；记录目录只有本用户可读（6.2）。
+
+### 6.7 锁（D4）
+
+- 每个操作按 CID 和序列号各加一把系统级锁，按字典序获取。
+- 锁文件：`<锁目录>/<sha256(标识).hex()>.lock`；Windows 用 `LockFileEx` 锁第 0 字节（与 Python 的 `msvcrt.locking(…, LK_NBLCK, 1)` 互斥），POSIX 用 `flock(LOCK_EX|LOCK_NB)`。不用文件内容当租约；进程异常退出时由内核释放。
+- **锁目录固定为每个用户的应用数据目录下的 `locks/`**（5 节的默认数据目录），不随 `--state` 变化。这样不同 `--state` 的命令行之间、命令行与图形界面之间都会互斥。R2 的锁在各自数据目录下（`fusion-state/locks`），两个便携包之间并不互斥。
+- 设备端脚本自己的锁（TF 的 `lock-<boot_id>`、更新的锁）照旧。
+
+### 6.8 旧记录
+
+- 同一数据目录里由 R2 Python 写下的记录（格式 1）可以列出、导出和续装，前提是续装用的包与记录的 `package` 身份一致（也就是同一个发行版）。
+- R2 及更早由命令行安装器在 `--backup-dir` 写下的续装记录（`desktop` 格式 1，`prepared-request` … `installed`）只用于“续装”，校验规则与 `desktop` 的 `load_resume`、`validate_resume`、`bind_resume_package` 相同。`prepared-request` 不是可续装状态。
+
+## 7. 设备端接口
+
+细节见测绘第 3 节，这里只列引擎必须遵守的调用约定。
+
+### 7.1 ADB
+
+- 每条命令都带 `-s <序列号>`；序列号必须出现在 `adb devices -l` 中且状态为 `device`。
+- root 命令写成 `adb shell 'su -c <整体引号的脚本>'`；用户输入不拼进命令，参数一律按 POSIX shell 规则加引号。
+- **二进制只走文件**：设备上先写到私有暂存目录，再 `adb pull`，比对设备端、暂存文件和电脑端的 SHA-256。不用 `exec-out "su -c …"` 传二进制（pty 会把 LF 改成 CRLF），没有 Base64 或压缩流路径。
+- **推送**：先在设备上建目录并 `chown 2000:2000`、`chmod 700`，`adb push` 后用 `sha256sum` 回读比对。
+- **暂存目录**：`/data/local/tmp/mu300-desktop-<12 位随机十六进制>`，其下 `work/`、`busybox`；脚本以 `$BB nsenter -t 1 -m $BB sh run.sh` 在 init 的挂载命名空间运行，环境变量 `MU300_PAYLOAD_DIR`、`MU300_INSTALL_TMP`、`MU300_BUSYBOX`、`MU300_KEEP_PAYLOAD=1`（另有 `MU300_VENDOR_STAGE`、`MU300_VENDOR_SHA`），与 `desktop Android.run` 相同。
+- 每条 adb 命令的时限默认 1800 秒，超时报“不要盲目重试存储写入”；运行超过 10 秒时每 10 秒输出一次“正在执行”。
+
+### 7.2 设备端脚本与判定
+
+引擎从验过签名的产品目录里推送这些脚本，按下表的标记判断结果，从不根据自然语言判断状态。
+
+| 脚本 | 输入 | 结果判定 |
+|---|---|---|
+| `tools/android-install.sh` | `mu300-install.env`（测绘 3.1 的变量） | 输出最后一行 `MU300-INSTALL-OK` |
+| `tools/tf-install-worker.sh` | `MU300_TF_BOOTDEV`、`payload.sha256`、`boot-linux.img(.sha256)`、`rootfs.requirements` | 退出码 0；124 表示超时并写了 `reboot-required` |
+| `tools/android-bootchain.sh check/sync` | — | `BOOTCHAIN-PLAN`、`BOOTCHAIN-OK`、`BOOTCHAIN-REFUSED:`（退出 1，未写）、`BOOTCHAIN-FAILED:`（退出 1 已恢复，2 无法恢复） |
+| `desktop/android-image.sh` | `desktop-settings.env` | 退出码 0，随后由引擎 `sha256sum` 取镜像哈希 |
+| `desktop/android-write-part.sh DEV CID SECTORS SHA` | — | 退出码 0（脚本自己回读哈希） |
+| `desktop/android-write-free.sh DISK CID TOTAL START NEED SHA FRONT TAIL` | — | 退出码 0（脚本自己回读 GPT） |
+| 卸载与在线缩容的工作程序 | 见 `installer/PROTOCOL.md` | 各自的状态文件与标记，照 Python 实现 |
+| 设备上的 `fusion-update`（经 SSH） | `apply --bundle ZIP [--extension …] --reboot`、`rollback --reboot` | `/mnt/mu300-disk/.fusion-update/status.json` 的 `operation`、`time`、`result`（`done`、`failed`） |
+
+- `desktop-settings.env` 的变量：`IMAGE_MIB`、`DESKTOP_MODE`、`KERNEL`、`SSID`、`WIFI_KEY`、`DEVICE_MODEL`、`APN`、`PWHASH`（空）、`GROW_FS`；每行 `名字=值`，值按 `shlex.quote` 的规则加引号（`desktop env`）。
+- 写 boot 和 misc 的规则见测绘 4.1：写前复查槽位、写后整段读回、失败恢复；只写 misc 的 32 字节 `BCAB` 块并重算 CRC32，`tries_remaining=2`；永不写当前 Android 槽的 boot。
+
+### 7.3 SSH（升级、回退、安装后校验）
+
+- 用户 `root`，只用口令，不用密钥和代理；连接超时 15 秒，标语和认证超时 30 秒，保活 15 秒。
+- 口令错误最多问 3 次（答案模式 1 次）。
+- **主机密钥**：一次运行里第一次连上时记下指纹，之后的连接（含设备重启后的重连）必须是同一指纹，否则停下并说明设备端操作的状态（D7）。升级保留 `/etc/dropbear`（`mu300-update` 的保留列表），回退恢复的是同一设备原来的系统，所以正常情况下指纹不变。
+- 上传：经 `cat > 目标`（dropbear 没有 SFTP），上传后 `sha256sum` 比对；不改设备端的 umask，与 `fusion_remote` 相同。
+- 设备端时间用 `date +%s` 取，状态文件的时间只与设备时间比较。
+- 升级前检查：机型在包里、新版本比已装的新（`version_key`）、Linux 分区剩余空间 ≥ 上传大小 + 1.5 GiB；完成后要求重启后的版本以新版本号加 `-r` 开头。
+
+## 8. 机型配置数据
+
+- 文件：`installer/engine/internal/profile/models.json`（Go 用 `go:embed` 读入）。G1 接下来把 Python 的 `model_compat.mu300_android`、`fusion_profile` 和 `desktop/installer.py:android_profile` 改为读同一份文件，包里随后端一起发布；行为不变，由 `vectors/generate.py --check` 和 Python 测试证明。
+- 结构：
+
+| 键 | 含义 |
+|---|---|
+| `rules` | 按顺序尝试的规则。`profile`；匹配条件 `names_any`（去空白、转大写后的 `ro.product.model`、`ro.product.device` 中任一等于其中一项）、`names_fullmatch`（正则整串匹配）、`text_search`（对“型号换行设备名”做正则搜索）；命中后的核对 `match`（`platform`、`names_all`、`names_exact`），核对失败时给出 `expected_board` 警告 |
+| `unmatched_profile` | 都不命中时的名字（`mu300-family`），按型号不符处理 |
+| `native_profiles` | 原生启动容器的机型（`u30pro`、`f50pro`） |
+| `expected_models` | 型号不符提示里显示的期望型号 |
+| `products` | 平台到产品的映射：ums9632 按机型各一个产品，ums9620 的三个机型共用产品 `mu300` |
+
+- 型号不符是一个带 token 的 `yes` 决定（`FUSION_ANS_MODEL_MISMATCH`），不是写死的允许列表；分区、完整性、NV 检查照常进行。
+
+## 9. 有意差异
+
+每条差异都要在对照工具的差异表里有对应条目，G5 的回归记录逐条复核。
+
+| 编号 | 差异 | 理由 |
+|---|---|---|
+| D1 | 退出码统一为第 4 节的表 | R2 三个入口各有一套，自动化无法区分暂停与失败 |
+| D2 | 多台设备时所有路径都可交互选择（答案模式用 `FUSION_ANS_DEVICE`）；R2 的 `fusion_driver` 直接报错 | 与 `desktop` 一致，减少一种失败 |
+| D3 | 清除 Android 数据或 TF 卡的计划，确认词是 `ERASE` 而不是 `yes` | 原版的规则（`ERASE`），防止习惯性输入 yes |
+| D4 | 锁目录固定在用户应用数据目录 | 不同 `--state` 和图形界面之间也互斥 |
+| D5 | 记录目录 0700、文件 0600，POSIX 上额外 `fsync` 目录 | 记录里有未完成操作的热点密码；断电后替换也持久 |
+| D6 | 完成后抹掉 `secrets.wifi_key`，只留 8 位指纹；生成的密码只在完成结果里出现一次 | 已批准的决定 4 |
+| D7 | SSH 主机密钥在一次运行内绑定 | R2 用 `AutoAddPolicy` 接受任何密钥 |
+| D8 | 去掉“userdata 镜像（实验性）” | 已批准的决定 5 |
+| D9 | “其他”菜单去掉“更新”：Fusion 格式 3 的包在 R2 里选它只会报“请用重装入口” | 死选项；升级在主菜单 3 |
+| D10 | 新增 `--backup`、`--devices`；`--check` 合并包检查和设备只读预检 | 计划 G2 |
+| D11 | 新增 `--bundle DIR` | 对照工具和测试需要从别处运行 |
+| D12 | 不再需要 Python 与 paramiko、cryptography、lz4 | 迁移目的 |
+| D13 | 新增 `--json` 事件流，隐含答案模式 | 自动化 |
+| D14 | “其他”菜单的流程也经事务引擎执行（记录、台账、锁、续装），R2 是直接运行 `desktop/installer.py` | 一个引擎；`adapter.py` 本来就是这样执行同一套写入 |
+| D15 | `--check-boot`、`--check-rootfs` 并入 `--check`；`--check-resume`、`--probe` 不单独保留（续装前的校验在写入前进行，只读预检并入 `--check`） | 精简入口，功能保留 |
+| D16 | 便携包不再需要 `--output`、`--extract-only`（Go 版直接运行，不先解出一份安装器） | 不再有第二个程序 |
+| D17 | 答案模式与 `FUSION_ANS_*` 变量 | R2 没有答案模式；原版变量名的含义与本项目的问题不同 |
+| D18 | 型号不符时命令行也提供带 token 的 `yes` 决定；R2 便携包的两条命令行路径都直接拒绝（`fusion_driver.refusal`、`desktop android_profile`），只有图形界面和 `backend_entry --cli` 提供 | AGENTS.md：型号不符是明确的 yes 决定，不是写死的允许列表 |
+
+## 10. 对照工具
+
+设计见 `installer/conformance/README.md`。要点：
+
+- 一个假的 `adb`（`installer/engine/cmd/fakeadb`，Go 写的，Linux、Windows、macOS 都能编译）按场景文件扮演设备，把每次调用记成轨迹；块设备、`/sys`、`/proc`、`/data/local/tmp` 指向场景目录里的普通文件，写入真实发生，写后的状态可以检查。
+- 升级、回退用 WSL 上的 OpenWrt 容器（dropbear）扮演设备端。
+- 每个场景先用参考实现跑一遍，规范化后的轨迹作为基线提交；Go 版跑同一场景比对。命令顺序、写入内容和确认点都要一致，差异只能是第 9 节登记过的。
