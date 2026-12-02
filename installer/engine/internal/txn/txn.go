@@ -365,6 +365,9 @@ func (c *Context) secrets() []string {
 	return append(out, c.Private...)
 }
 
+// Sanitize redacts MESSAGE with the record's identifiers and secrets (Context.sanitize).
+func (c *Context) Sanitize(message string) string { return Redact(message, c.secrets()) }
+
 // Log appends a redacted line to the record's debug.ndjson (4 MiB, one previous file) and emits it.
 func (c *Context) Log(message, level, scope string) {
 	text := Redact(message, c.secrets())
@@ -433,4 +436,54 @@ func Redact(text string, secrets []string) string {
 	text = credential.ReplaceAllString(text, "${1}[redacted]")
 	text = identifier.ReplaceAllString(text, "[redacted-id]")
 	return strings.ReplaceAll(terminal.ReplaceAllString(text, ""), "\x00", "")
+}
+
+// Effect runs one device write under the ledger (state.Context.effect): skipped when it is already done,
+// refused when a write that cannot be repeated was interrupted, recorded as started before and as done
+// after, with the record saved at both points.
+func (c *Context) Effect(name string, retrySafe bool, operation func() (any, error)) (any, error) {
+	effects, _ := c.Record["effects"].(map[string]any)
+	if effects == nil {
+		effects = map[string]any{}
+		c.Record["effects"] = effects
+	}
+	if entry, ok := effects[name].(map[string]any); ok && len(entry) > 0 {
+		if entry["state"] == "done" {
+			c.Log("SKIP verified effect: "+name, "debug", "effect")
+			return entry["result"], nil
+		}
+		if !retrySafe {
+			return nil, pyerr.Recovery("Interrupted write requires readback / 写入中断，必须复核: " + name)
+		}
+	}
+	if err := c.Boundary(); err != nil {
+		return nil, err
+	}
+	effects[name] = map[string]any{"state": "started", "time": Now()}
+	c.Record["unsafe"] = !retrySafe
+	if err := c.Store.Save(c.Record); err != nil {
+		return nil, err
+	}
+	c.Snapshot()
+	c.Log("BEGIN effect: "+name, "debug", "effect")
+	result, err := operation()
+	if err != nil {
+		return nil, err
+	}
+	effects[name] = map[string]any{"state": "done", "time": Now(), "result": result}
+	c.Record["unsafe"] = false
+	completed, _ := c.Record["completed"].([]any)
+	seen := false
+	for _, n := range completed {
+		seen = seen || n == name
+	}
+	if !seen {
+		c.Record["completed"] = append(completed, name)
+	}
+	if err := c.Store.Save(c.Record); err != nil {
+		return nil, err
+	}
+	c.Snapshot()
+	c.Log("VERIFIED effect: "+name, "debug", "effect")
+	return result, c.Boundary()
 }

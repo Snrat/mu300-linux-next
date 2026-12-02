@@ -1,0 +1,52 @@
+{
+  "mode": "--resume",
+  "comment": "A reinstall whose writes are done, paused while OpenWrt boots: resume verifies over SSH (the same CID, the root ext4 filling its 4 GiB, a usable system) and completes.",
+  "device": {
+    "profile": "u30air",
+    "layout": "installed",
+    "openwrt": {}
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "reinstall"
+          }
+        }
+      },
+      {
+        "harness": "set-record",
+        "values": {
+          "stage": "openwrt_boot",
+          "status": "cancelled"
+        }
+      },
+      {
+        "command": "resume",
+        "params": {
+          "transaction": "<TXN>"
+        },
+        "wait": "terminal"
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "expect_error": false,
+  "go": {
+    "kind": "protocol"
+  }
+}

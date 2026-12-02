@@ -1,0 +1,3 @@
+{"command": "cancel", "data": {"ok": true, "result": {"accepted": false}}, "kind": "response"}
+{"command": "can_close", "data": {"ok": true, "result": true}, "kind": "response"}
+{"command": "snapshot", "data": {"ok": true, "result": null}, "kind": "response"}

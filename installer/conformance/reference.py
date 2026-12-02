@@ -54,9 +54,21 @@ def protocol(requests, bundle, state, out):
                             cwd=bundle / 'installer', stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log,
                             text=True, encoding='utf-8', errors='replace', bufsize=1)
     try:
+        transaction = None
         for ident, request in enumerate(requests, 1):
+            if 'harness' in request:
+                # Between two requests the harness edits the saved record, the same way for both
+                # implementations: a state a real run reaches after device writes this harness does not run.
+                if request['harness'] != 'set-record' or transaction is None:
+                    raise ValueError('unknown harness step or no record yet: ' + json.dumps(request))
+                path = state / 'transactions' / transaction / 'transaction.json'
+                saved = json.loads(path.read_text(encoding='utf-8'))
+                saved.update(request['values'])
+                path.write_text(json.dumps(saved, ensure_ascii=False, indent=2), encoding='utf-8')
+                continue
+            params = substitute(request.get('params', {}), {'<TXN>': transaction or '<TXN>'})
             proc.stdin.write(json.dumps({'protocol': 1, 'id': ident, 'command': request['command'],
-                                         'params': request.get('params', {})}) + '\n')
+                                         'params': params}) + '\n')
             proc.stdin.flush()
             waiting_response, waiting_terminal = True, request.get('wait') == 'terminal'
             while waiting_response or waiting_terminal:
@@ -67,6 +79,9 @@ def protocol(requests, bundle, state, out):
                 if message.get('type') == 'response' and message.get('id') == ident:
                     out.append({'kind': 'response', 'command': request['command'], 'data': message.get('data')})
                     waiting_response = False
+                    result = (message.get('data') or {}).get('result')
+                    if request['command'] == 'plan' and isinstance(result, dict) and 'id' in result:
+                        transaction = result['id']
                     continue
                 seen = observe(message)
                 if seen:

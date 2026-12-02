@@ -1,0 +1,25 @@
+{
+  "mode": "--resume",
+  "comment": "cancel and can_close with no operation running.",
+  "device": {
+    "profile": "u30air"
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "cancel"
+      },
+      {
+        "command": "can_close"
+      },
+      {
+        "command": "snapshot"
+      }
+    ]
+  },
+  "expect_error": false,
+  "go": {
+    "kind": "protocol"
+  }
+}

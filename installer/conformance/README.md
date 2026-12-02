@@ -11,7 +11,9 @@
 - [x] Go 侧第一批（G2）：`devices-*` 和 `check-*` 由 Go 版的协议服务回答同样的请求，响应和设备轨迹与基线逐行相同；`backup-u30air` 由 `fusion-install --backup` 执行，设备轨迹和 17 个备份文件（含 `identity.json`、`checksums.json`）逐字节相同。`tests/test_engine.py` 的 `Conformance` 两个方向都跑。之后每实现一个模式，就给对应场景加上 `go` 一节。
 - [x] G2 第二批 23 个场景，Python 与 Go 两侧逐行相同：五个机型（F50、V50、M3、U30 Pro、F50 Pro）的产品选择；型号不明和 V50 平台不符被拒绝；未签名（无 `allow_unsigned`）、签名文件损坏、非发布密钥签名、用途不符的签名被拒绝；未授权设备、两台设备时的序列号选择；Android 未开机完成、未完成初始化、没有 su、su 未授权四种未就绪状态；空闲区起点的旧 ext4 和早期 MU300 原始偏移处的旧 F2FS 不算空闲；以及 `fusion-install` 的 `--devices`、`--check` 在成功、未获 root、未签名时的设备通信与退出码。共 29 个场景。
 - [x] G3a 规划（`plan`）17 个场景，两侧相同：GPT 空闲区、空闲区不够时的在线缩容、在线缩容空间不足时（加密）改为清空数据的离线两阶段、未加密保留数据的离线缩容、要求清空、2.5 GiB 的取整、重装；已有分区、无 TF 卡、大小为 0 或文字、过大、未知方式、缺少选择、另一槽已暂存卸载、设备未就绪时拒绝。未就绪一项按登记的差异 D22 比较（`differences.json`）。共 46 个场景。
-- [ ] 假 SSH（G3b 之前）
+- [x] 假 SSH（`cmd/fakessh`，与假 adb 共用设备目录和轨迹）。设备有 `openwrt` 一节的场景在私有的用户和网络命名空间里运行（`netns.sh`）：`192.168.77.1` 只在其中存在，由假 SSH 监听 22 端口，两种实现都连同一个地址。
+- [x] G3b 执行框架（部分）5 个场景，两侧相同：未确认就 `start`、对未确认的计划 `resume`、空闲时 `cancel`；写入已完成、等待 OpenWrt 启动的重装经 `resume` 完成 SSH 校验（同一 CID、根分区 ext4 容量、系统可用），以及容量少 16 MiB 时以 `capacity_mismatch` 失败。记录的这种中间状态由参考驱动的 `{"harness": "set-record"}` 一步写入，两种实现相同。共 51 个场景。
+- [ ] G3c 起：执行安装本身（`carryOut`）。
 
 ## 组成
 
@@ -64,6 +66,8 @@
 - `exit`：退出码，参考实现的退出码先按契约第 4 节的对应关系换算（D1）。
 
 ### 规范化
+
+`start`、`resume`、`retry` 的响应是工作线程开始时的记录；Python 后端先启动线程再生成响应，线程可能已经又存了一次记录，所以这三种响应里的 `installer_environment`、`revision`、`updated`、`stage`、`status`、`details` 和阶段时间不比较，随后的事务事件逐条比较。
 
 比较前把这些随机或随时间变化的值换成占位符：
 

@@ -17,6 +17,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import site
 import subprocess
 import sys
 import tempfile
@@ -106,6 +107,22 @@ def bundle_variant(source, target, variant):
     return target
 
 
+# The answer to start, resume and retry is the record when the worker starts; the backend makes it after
+# starting its worker thread, which may already have saved the record again. These fields race; the
+# transaction events that follow are compared in full.
+RACING = ('installer_environment', 'revision', 'updated', 'stage', 'status', 'details', 'stage_started_at',
+          'stage_finished_at')
+
+
+def settled(item):
+    if item.get('kind') == 'response' and item.get('command') in ('start', 'resume', 'retry'):
+        result = (item.get('data') or {}).get('result')
+        if isinstance(result, dict):
+            for key in RACING:
+                result.pop(key, None)
+    return item
+
+
 def trace(device_dir, normalizer):
     """The fake adb's trace, normalised; pushed text files are hashed after normalising their text."""
     out = []
@@ -144,7 +161,7 @@ def files(state, normalizer):
     return out
 
 
-def run_one(name, scenario_path, root, bundle, fakeadb, reference, compare=False, engine=None):
+def run_one(name, scenario_path, root, bundle, fakeadb, reference, compare=False, engine=None, fakessh=None):
     scenario = json.loads(scenario_path.read_text(encoding='utf-8'))
     work = root / name
     if work.exists():
@@ -158,25 +175,30 @@ def run_one(name, scenario_path, root, bundle, fakeadb, reference, compare=False
     (work / 'bin/adb').symlink_to(fakeadb)
     env = {'PATH': f'{work / "bin"}:/usr/local/bin:/usr/bin:/bin', 'HOME': str(home),
            'LOCALAPPDATA': str(home / 'appdata'), 'FUSION_FAKEADB_STATE': str(device_dir), 'LC_ALL': 'C.UTF-8',
-           'PYTHONDONTWRITEBYTECODE': '1', 'TMPDIR': str(work)}
+           'PYTHONDONTWRITEBYTECODE': '1', 'TMPDIR': str(work),
+           # HOME is the scenario's; the reference still needs the user's own paramiko and lz4
+           'PYTHONUSERBASE': site.getuserbase()}
     observed = work / 'observations.ndjson'
+    # a scenario whose device runs OpenWrt over SSH runs in a private network namespace (netns.sh)
+    wrap = (['unshare', '--user', '--map-root-user', '--net', '--', 'bash', str(HERE / 'netns.sh'), str(fakessh)]
+            if 'openwrt' in scenario['device'] else [])
     if reference:
-        subprocess.run([sys.executable, str(HERE / 'reference.py'), str(scenario_path), str(bundle), str(state),
-                        str(observed)], env=env, check=True, timeout=scenario.get('timeout', 600))
+        subprocess.run(wrap + [sys.executable, str(HERE / 'reference.py'), str(scenario_path), str(bundle), str(state),
+                               str(observed)], env=env, check=True, timeout=scenario.get('timeout', 600))
     else:
         go = scenario.get('go')
         if go is None:
             return 'pending', 'the Go engine has no ' + scenario.get('mode', name) + ' yet'
         if go['kind'] == 'protocol':
             # the scenario's own requests, sent to the Go engine's protocol server
-            subprocess.run([sys.executable, str(HERE / 'reference.py'), str(scenario_path), str(bundle), str(state),
-                            str(observed)], env={**env, 'FUSION_PROTOCOL_SERVER': str(engine)}, check=True,
-                           timeout=scenario.get('timeout', 600))
+            subprocess.run(wrap + [sys.executable, str(HERE / 'reference.py'), str(scenario_path), str(bundle),
+                                   str(state), str(observed)], env={**env, 'FUSION_PROTOCOL_SERVER': str(engine)},
+                           check=True, timeout=scenario.get('timeout', 600))
         else:
             serial = scenario['device'].get('serial', 'FUSIONCONF01')
             args = [a.replace('<BUNDLE>', str(bundle)).replace('<STATE>', str(state)).replace('<SERIAL>', serial)
                     for a in go['args']]
-            result = subprocess.run([str(engine), *args], env=env, capture_output=True, text=True,
+            result = subprocess.run(wrap + [str(engine), *args], env=env, capture_output=True, text=True,
                                     timeout=scenario.get('timeout', 600))
             (work / 'go-stdout.txt').write_text(result.stdout, encoding='utf-8')
             (work / 'go-stderr.txt').write_text(result.stderr, encoding='utf-8')
@@ -185,14 +207,19 @@ def run_one(name, scenario_path, root, bundle, fakeadb, reference, compare=False
                                      + (result.stderr or result.stdout)[-1500:])
             observed.write_text('', encoding='utf-8')
     normalizer = Normalizer(work, bundle, state)
-    host = [normalizer.value(json.loads(line)) for line in observed.read_text(encoding='utf-8').splitlines()]
+    host = [settled(normalizer.value(json.loads(line))) for line in observed.read_text(encoding='utf-8').splitlines()]
     lines = [json.dumps(item, ensure_ascii=False, sort_keys=True)
              for item in trace(device_dir, normalizer) + host + files(state, normalizer)]
+    (work / 'normalized.ndjson').write_text(''.join(line + chr(10) for line in lines), encoding='utf-8')
     compared = (scenario.get('go') or {}).get('compare')
     baseline = BASELINES / (name + '.ndjson')
     if reference:
         errors = [item for item in host if item.get('kind') == 'error' or
                   item.get('kind') == 'response' and not (item.get('data') or {}).get('ok')]
+        broken = [item for item in host if item.get('kind') == 'event' and
+                  ((item.get('data') or {}).get('error') or {}).get('code') == 'host_runtime_unavailable']
+        if broken:
+            return 'failed', 'the reference could not load its SSH runtime (paramiko): ' + json.dumps(broken[0])[:300]
         if errors and not scenario.get('expect_error'):
             return 'failed', 'the reference failed: ' + json.dumps(errors[0], ensure_ascii=False)
         unknown = [line for line in lines if '"by": "unknown"' in line]
@@ -246,12 +273,13 @@ def main(argv=None):
         root = Path(temporary.name)
     try:
         fakeadb = build_fakeadb(root)
+        fakessh = build_go(root, 'fakessh')
         engine = None if args.reference else build_go(root, 'fusion-install')
         bundle = args.bundle.absolute() if args.bundle else make_bundle.build(root / 'bundle-build')[1]
         results = {}
         for name in names:
             status, detail = run_one(name, SCENARIOS / (name + '.json'), root, bundle, fakeadb, args.reference,
-                                     args.compare, engine)
+                                     args.compare, engine, fakessh)
             results[name] = status
             print(f'{status:9} {name}: {detail}', flush=True)
         bad = [n for n, s in results.items() if s in ('failed', 'different')]

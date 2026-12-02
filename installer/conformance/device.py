@@ -201,6 +201,14 @@ def build(directory, spec):
             # a boot image command line (header bytes 44 on), e.g. a removal staged in the opposite slot
             text = staged['text'].encode() + b'\0'
             head = head[:44] + text + head[44 + len(text):]
+        if name == 'mu300root':
+            # the installed system's ext4: its superblock at 1 KiB (4 KiB blocks), the whole partition
+            # unless the scenario says otherwise
+            sb = bytearray(1024)
+            struct.pack_into('<I', sb, 4, spec.get('root_blocks', size * SECTOR // 4096))
+            struct.pack_into('<I', sb, 24, 2)
+            sb[56:58] = bytes.fromhex('53ef')
+            head = bytes(1024) + bytes(sb)
         if name == 'userdata':
             # what a raw read of the volume shows: the F2FS superblocks, or ciphertext under metadata encryption
             if encryption == 'none':
@@ -235,6 +243,7 @@ def build(directory, spec):
     props = {
         'ro.product.model': model, 'ro.product.device': board, 'ro.board.platform': platform,
         'ro.boot.slot_suffix': '_' + slot, 'ro.boot.verifiedbootstate': 'orange', 'sys.boot_completed': '1',
+        'sys.usb.config': spec.get('usb_config', 'adb'), 'sys.usb.state': spec.get('usb_config', 'adb'),
         'ro.crypto.state': 'encrypted' if encryption == 'fbe' else 'unencrypted',
         'ro.crypto.type': 'file' if encryption == 'fbe' else '', 'ro.serialno': serial,
         'ro.build.display.id': 'conformance', 'ro.boot.flash.locked': '0',
@@ -249,5 +258,17 @@ def build(directory, spec):
         'rules': spec.get('rules', []) + DEFAULT_RULES,
         'df': {'/data': {'filesystem': source, 'blocks': total, 'used': total - free, 'available': free}},
     }
+    openwrt = spec.get('openwrt')
+    if openwrt is not None:
+        # the installed OpenWrt as SSH sees it (fakessh, inside the harness's network namespace)
+        root_number = next((n for n, (name, _, _) in enumerate(partitions, 1) if name == 'mu300root'), None)
+        config['ssh'] = {
+            'listen': '192.168.77.1:22', 'password': openwrt.get('password', 'root'), 'host_key_seed': serial,
+            'available_after_boots': openwrt.get('after_boots', 0),
+            'rules': openwrt.get('rules', []) + [
+                {'re': r'^cat /run/mu300/disk-dev$', 'out': f'/dev/block/mmcblk0p{root_number}' + chr(10),
+                 'label': 'disk-dev'},
+                {'re': r'^test -s /etc/openwrt_release && test -x /sbin/init$', 'label': 'openwrt-usable'},
+            ]}
     (directory / 'device.json').write_text(json.dumps(config, indent=2) + '\n', encoding='utf-8')
     return config

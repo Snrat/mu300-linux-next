@@ -1,0 +1,53 @@
+{
+  "mode": "--resume",
+  "comment": "As run-verify-reinstall, but the root filesystem is 16 MiB short of its partition: the capacity check fails the operation (capacity_mismatch).",
+  "device": {
+    "profile": "u30air",
+    "layout": "installed",
+    "openwrt": {},
+    "root_blocks": 1044480
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "reinstall"
+          }
+        }
+      },
+      {
+        "harness": "set-record",
+        "values": {
+          "stage": "openwrt_boot",
+          "status": "cancelled"
+        }
+      },
+      {
+        "command": "resume",
+        "params": {
+          "transaction": "<TXN>"
+        },
+        "wait": "terminal"
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "expect_error": false,
+  "go": {
+    "kind": "protocol"
+  }
+}

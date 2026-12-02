@@ -33,6 +33,7 @@ type Service struct {
 	Now func() time.Time
 	out io.Writer
 	mu  sync.Mutex
+	run execution // the worker of start/resume/retry (run.go)
 }
 
 // New is a service for the package or bundle at ROOT writing protocol messages to OUT.
@@ -148,6 +149,9 @@ func (s *Service) Dispatch(request map[string]any) (any, error) {
 			return nil, pyerr.Value("Parameters must be an object")
 		}
 	}
+	if result, handled, err := s.dispatchRun(command, params); handled {
+		return result, err
+	}
 	switch command {
 	case "hello":
 		records := []any{}
@@ -156,18 +160,12 @@ func (s *Service) Dispatch(request map[string]any) (any, error) {
 		}
 		return map[string]any{"protocol": 1, "app_data": s.Store.Base, "package_path": s.PackageRoot,
 			"transactions": records}, nil
-	case "snapshot":
-		return nil, nil
 	case "list":
 		records := []any{}
 		for _, r := range s.Store.List() {
 			records = append(records, txn.Public(r))
 		}
 		return records, nil
-	case "cancel":
-		return map[string]any{"accepted": false}, nil
-	case "can_close":
-		return true, nil
 	case "devices":
 		client, err := s.Client(s.PackageRoot)
 		if err != nil {
@@ -210,6 +208,8 @@ func (s *Service) Serve(in io.Reader) {
 			s.handle(line)
 		}
 		if err != nil {
+			// end of input requests safe cancellation; a storage operation is never killed
+			s.Stop()
 			return
 		}
 	}
