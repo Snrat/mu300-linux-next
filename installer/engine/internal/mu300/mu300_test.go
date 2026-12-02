@@ -211,3 +211,17 @@ func TestFreeSpaceHelpers(t *testing.T) {
 		same(v.Name, v.Expect, envArgs(values...), nil)
 	}
 }
+
+// tfPayload rewrites only whole checksum lines of the named files (as the installer's re.sub with
+// re.M), the generic boot payload's line first renamed to the card's boot image.
+func TestTFPayload(t *testing.T) {
+	a, b, c, d := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64), strings.Repeat("d", 64)
+	in := a + "  mu300-openwrt.tar.gz\n" + b + "  boot-components.bin\n" + a + " *bootchain.sh\n" +
+		a + "  android-bootchain.sh\n" + a + "  bootchain.sh.old\n"
+	got := tfPayload(in, [][2]string{{"boot-linux.img", c}, {"bootchain.sh", d}})
+	want := a + "  mu300-openwrt.tar.gz\n" + c + "  boot-linux.img\n" + d + " *bootchain.sh\n" +
+		a + "  android-bootchain.sh\n" + a + "  bootchain.sh.old\n"
+	if got != want {
+		t.Errorf("payload:\n%s", got)
+	}
+}

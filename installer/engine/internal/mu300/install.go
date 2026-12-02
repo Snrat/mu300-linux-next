@@ -266,13 +266,17 @@ func (a *Android) desktopBoot(p *Package, mode string, live []byte) ([]byte, err
 	return boot.DesktopBuild(a.GenericBase, p.desktop("files/boot"), mode, live, a.Slot, "", "")
 }
 
-// preparePayload uploads what the device scripts need (Android.prepare_payload for an internal target)
-// and runs the boot-chain check.
-func (a *Android) preparePayload(p *Package) error {
+// preparePayload uploads what the device scripts need (Android.prepare_payload; TF adds the Magisk
+// installer and its worker, an internal target the image and write scripts and the repair tools) and
+// runs the boot-chain check.
+func (a *Android) preparePayload(p *Package, tf bool) error {
 	names := []string{"storage-lib.sh", "busybox", "android-bootchain.sh", "bootchain.sh", "switch.sh", vendorScript,
 		"rootfs-critical.sha256", "rootfs.requirements"}
 	if isFile(p.file("u30pro-map.tsv")) {
 		names = append(names, "u30pro-map.tsv")
+	}
+	if tf {
+		names = append(names, "android-install.sh", "tf-install-worker.sh", "tf-storage.sh", "tf-stage.sh", "payload.sha256")
 	}
 	for _, n := range names {
 		source := p.file(n)
@@ -290,28 +294,30 @@ func (a *Android) preparePayload(p *Package) error {
 	if _, err := a.Shell("chmod 755 "+a.BB+" "+a.P+"/*.sh", true); err != nil {
 		return err
 	}
-	for _, n := range []string{"android-image.sh", "android-write-part.sh", "android-write-free.sh", "android-loop.sh"} {
-		if _, err := a.Push(p.desktop(n), n); err != nil {
+	if !tf {
+		for _, n := range []string{"android-image.sh", "android-write-part.sh", "android-write-free.sh", "android-loop.sh"} {
+			if _, err := a.Push(p.desktop(n), n); err != nil {
+				return err
+			}
+		}
+		if _, err := a.Push(p.desktop("files/boot/ext4-geometry.sh"), "ext4-geometry.sh"); err != nil {
+			return err
+		}
+		repair := p.desktop("files/boot/repair")
+		files, err := rglobFiles(repair)
+		if err != nil {
+			return err
+		}
+		for _, name := range files {
+			if _, err := a.Push(filepath.Join(repair, filepath.FromSlash(name)), "desktop/files/boot/repair/"+name); err != nil {
+				return err
+			}
+		}
+		if _, err := a.Shell("chmod -R u+rx "+a.P+"/desktop/files/boot/repair", true); err != nil {
 			return err
 		}
 	}
-	if _, err := a.Push(p.desktop("files/boot/ext4-geometry.sh"), "ext4-geometry.sh"); err != nil {
-		return err
-	}
-	repair := p.desktop("files/boot/repair")
-	files, err := rglobFiles(repair)
-	if err != nil {
-		return err
-	}
-	for _, name := range files {
-		if _, err := a.Push(filepath.Join(repair, filepath.FromSlash(name)), "desktop/files/boot/repair/"+name); err != nil {
-			return err
-		}
-	}
-	if _, err := a.Shell("chmod -R u+rx "+a.P+"/desktop/files/boot/repair", true); err != nil {
-		return err
-	}
-	_, err = a.Run(`"$BB" sh "$P/android-bootchain.sh" check`, "")
+	_, err := a.Run(`"$BB" sh "$P/android-bootchain.sh" check`, "")
 	return err
 }
 
@@ -441,7 +447,7 @@ func (a *Android) reinstallPart(p *Package, inventory storage.Inventory) error {
 	if err := a.Host.Boundary(); err != nil {
 		return err
 	}
-	if err := a.preparePayload(p); err != nil {
+	if err := a.preparePayload(p, false); err != nil {
 		return err
 	}
 	return a.directWrite(p, inventory, capacity)
@@ -464,6 +470,8 @@ func Install(a *Android, p *Package, method string, sizeGiB float64) error {
 		err = a.reinstallPart(p, inventory)
 	case "part":
 		err = a.freeSpace(p, inventory, sizeGiB)
+	case "tf":
+		err = a.tfCard(p)
 	default:
 		err = pyerr.Value("The Go engine does not carry out %s installations yet / Go 引擎尚未支持执行此安装", method)
 	}

@@ -1,0 +1,52 @@
+{
+  "mode": "--install",
+  "comment": "OpenWrt on the whole 8 GiB TF card (its first partition), booted from the Linux slot, then the SSH verification.",
+  "device": {
+    "profile": "u30air",
+    "tf": {},
+    "openwrt": {
+      "root": "tf"
+    }
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "tf"
+          }
+        }
+      },
+      {
+        "command": "start",
+        "params": {
+          "transaction": "<TXN>",
+          "confirmed": true
+        },
+        "wait": "terminal"
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "expect_final": "completed",
+  "boot_content": [
+    "boot_b"
+  ],
+  "boot_hash": "boot_b",
+  "go": {
+    "kind": "protocol"
+  }
+}

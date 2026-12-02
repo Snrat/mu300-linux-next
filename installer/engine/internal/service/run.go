@@ -1,12 +1,14 @@
 package service
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"sort"
 	"strings"
@@ -403,7 +405,7 @@ func (s *Service) execute(ctx *txn.Context) {
 				return err
 			}
 			for _, key := range []string{"wipe", "target", "openwrt_bytes", "android_bytes", "gap_start", "target_identity"} {
-				if fmt.Sprint(normalize(jsonValue(fresh.Value(key)))) != fmt.Sprint(normalize(decided[key])) {
+				if !sameJSON(fresh.Value(key), decided[key]) {
 					return pyerr.Value("Installation plan changed; inspect and confirm again / 安装计划发生变化，请重新检查并确认: " + key)
 				}
 			}
@@ -455,6 +457,24 @@ func (s *Service) execute(ctx *txn.Context) {
 		method == "reinstall" && plan.Truthy(r["generic_device"]) && mapOf(effects["root-part-write"])["state"] == "done"
 	r["error"] = omap.Of("code", code, "message", text, "retryable", retryable)
 	ctx.Stage(stage, "failed", nil)
+}
+
+// sameJSON is Python's == between a value the engine made and one read back from a record: both as JSON,
+// objects by their keys, numbers by their text.
+func sameJSON(a, b any) bool {
+	decode := func(v any) (any, bool) {
+		text, err := json.Marshal(v)
+		if err != nil {
+			return nil, false
+		}
+		d := json.NewDecoder(bytes.NewReader(text))
+		d.UseNumber()
+		var out any
+		return out, d.Decode(&out) == nil
+	}
+	x, okA := decode(a)
+	y, okB := decode(b)
+	return okA && okB && reflect.DeepEqual(x, y)
 }
 
 func jsonValue(v any) any {
@@ -515,7 +535,7 @@ func (s *Service) carryOut(ctx *txn.Context) error {
 	if mapOf(r["plan"])["method"] != method {
 		return pyerr.Recovery("Installation method differs from the saved plan / 安装方式与已保存计划不一致，已停止")
 	}
-	if method != "reinstall" && (method != "part" || mapOf(r["plan"])["gap_start"] == nil) {
+	if method != "reinstall" && method != "tf" && (method != "part" || mapOf(r["plan"])["gap_start"] == nil) {
 		return pyerr.Value("The Go engine does not carry out %v installations yet / Go 引擎尚未支持执行此安装", method)
 	}
 	fresh, err := s.probeRun(ctx, method)

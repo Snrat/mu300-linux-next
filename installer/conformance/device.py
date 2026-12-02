@@ -63,6 +63,15 @@ LAYOUTS = {
 CONTENT = ('misc', 'boot_a', 'boot_b', 'uboot_a', 'uboot_b', 'sml_a', 'sml_b', 'teecfg_a', 'teecfg_b',
            'trustos_a', 'trustos_b', 'vbmeta_a', 'vbmeta_b', 'metadata')
 SYSFS_HOST = 'devices/platform/soc/soc:ap-apb/71400000.sdio/mmc_host/mmc0/mmc0:0001'
+SD_HOST = 'devices/platform/soc/soc:ap-apb/71100000.sdio/mmc_host/mmc1/mmc1:aaaa'
+# A TF card's nodes are regular files here, not block devices: the installers' `-b` tests of the card
+# become `-e` tests (the trace keeps the original command).
+TF_RULES = [
+    {'re': r'cards=""; for p in /sys/class/block/mmcblk\*;', 'exec': True, 'label': 'tf-scan',
+     'replace': [['[ -b /dev/block/"${1}p1" ]', '[ -e /dev/block/"${1}p1" ]'],
+                 ['[ -b /dev/block/"$1" ]', '[ -e /dev/block/"$1" ]']]},
+    {'re': r'^if \[ -b /dev/block/mmcblk1p1 \]', 'exec': True, 'label': 'tf-detect', 'replace': [['[ -b ', '[ -e ']]},
+]
 PROFILES = {
     # ro.product.model, ro.product.device, ro.board.platform, the model field of `adb devices -l`
     'u30air': ('U30 Air', 'U30Air', 'ums9620', 'U30_Air'),
@@ -275,6 +284,37 @@ WRITE_FREE_STAND_IN = chr(10).join([
     'rm -f "$image"',
     'echo FREE-ROOT-VERIFIED',
     ''])
+# Stands in for tf-install-worker.sh (which formats the card, installs the rootfs through
+# android-install.sh, writes the boot and arms the slot with switch.sh): the same preflight of the uploads,
+# the card left with the ext4 superblock mke2fs gives the whole partition, the boot written and read back.
+# The slot switch is not run.
+TF_WORKER_STAND_IN = chr(10).join([
+    '#!/bin/sh',
+    '# conformance stand-in for tf-install-worker.sh',
+    'set -eu',
+    'P=${MU300_PAYLOAD_DIR:?}; T=${MU300_INSTALL_TMP:?}; BB=${MU300_BUSYBOX:?}',
+    'cd "$P"',
+    '. ./mu300-install.env',
+    '. ./desktop-settings.env',
+    '[ "$DESKTOP_MODE" = sd ] && [ "$SD_MODE" = 1 ] && [ "$FORMAT" = 1 ]',
+    'sha256sum -c payload.sha256 >/dev/null',
+    '[ -s boot-linux.sha256 ]',
+    '[ "$(cat boot-linux.sha256)" = "$(sha256sum boot-linux.img | cut -d" " -f1)" ]',
+    'grep -q \'desktop_configure "$R"\' android-install.sh',
+    '[ -d "${MU300_VENDOR_STAGE:?}" ]',
+    'dev=${SD_DEV:?}; node=${dev##*/}; boot=${MU300_TF_BOOTDEV:?}',
+    '[ -e "$dev" ] && [ -e "$boot" ]',
+    r'le32() { v=$1; i=0; while [ $i -lt 4 ]; do printf "\\$(printf %o $((v%256)))"; v=$((v/256)); i=$((i+1)); done; }',
+    'sb=$T/conformance-superblock.bin',
+    'dd if=/dev/zero of="$sb" bs=2048 count=1 2>/dev/null',
+    'le32 "$(($(cat /sys/class/block/$node/size)/8))" | dd of="$sb" bs=1 seek=1028 conv=notrunc 2>/dev/null',
+    'le32 2 | dd of="$sb" bs=1 seek=1048 conv=notrunc 2>/dev/null',
+    r"printf '\123\357' | dd of=" + '"$sb" bs=1 seek=1080 conv=notrunc 2>/dev/null',
+    'dd if="$sb" of="$dev" conv=notrunc 2>/dev/null',
+    'dd if=boot-linux.img of="$boot" bs=4194304 conv=notrunc 2>/dev/null',
+    'cmp -s boot-linux.img "$boot"',
+    'echo TF-INSTALLED',
+    ''])
 
 
 def boot_control(slot):
@@ -373,6 +413,24 @@ def build(directory, spec):
         write(sysdisk / node / 'uevent', f'MAJOR=259\nMINOR={number}\nDEVNAME={node}\nDEVTYPE=partition\n'
                                          f'PARTN={number}\nPARTNAME={name}\n')
         link(root / 'sys/class/block' / node, '../../' + SYSFS_HOST + '/block/mmcblk0/' + node)
+    tf = spec.get('tf')
+    if tf is not None:
+        # a TF card in the second slot: one MBR partition from 1 MiB to its end
+        card = tf.get('sectors', 16777216)
+        card_dir = root / 'sys' / SD_HOST / 'block/mmcblk1'
+        write(root / 'sys' / SD_HOST / 'type', 'SD\n')
+        write(root / 'sys' / SD_HOST / 'cid', hashlib.sha256(('tf-cid/' + serial).encode()).hexdigest()[:32] + '\n')
+        write(card_dir / 'size', f'{card}\n')
+        write(card_dir / 'uevent', 'MAJOR=179\nMINOR=128\nDEVNAME=mmcblk1\nDEVTYPE=disk\n')
+        link(card_dir / 'device', '../../../mmc1:aaaa')
+        link(root / 'sys/class/block/mmcblk1', '../../' + SD_HOST + '/block/mmcblk1')
+        sparse(block / 'mmcblk1', card * SECTOR)
+        write(card_dir / 'mmcblk1p1' / 'partition', '1\n')
+        write(card_dir / 'mmcblk1p1' / 'start', '2048\n')
+        write(card_dir / 'mmcblk1p1' / 'size', f'{card - 2048}\n')
+        write(card_dir / 'mmcblk1p1' / 'uevent', 'MAJOR=179\nMINOR=129\nDEVNAME=mmcblk1p1\nDEVTYPE=partition\nPARTN=1\n')
+        link(root / 'sys/class/block/mmcblk1p1', '../../' + SD_HOST + '/block/mmcblk1/mmcblk1p1')
+        sparse(block / 'mmcblk1p1', (card - 2048) * SECTOR)
     userdata = next(n for n, (name, _, _) in enumerate(partitions, 1) if name == 'userdata')
     userdata_size = next(size for name, _, size in partitions if name == 'userdata')
     source = '/dev/block/dm-45' if encryption == 'fbe' else f'/dev/block/mmcblk0p{userdata}'
@@ -404,7 +462,7 @@ def build(directory, spec):
         'connectable': spec.get('connectable', []),
         'props': props,
         'level': spec.get('level', 'storage'),
-        'rules': spec.get('rules', []) + DEFAULT_RULES,
+        'rules': spec.get('rules', []) + DEFAULT_RULES + (TF_RULES if tf is not None else []),
         'df': {'/data': {'filesystem': source, 'blocks': total, 'used': total - free, 'available': free}},
     }
     openwrt = spec.get('openwrt')
@@ -413,20 +471,22 @@ def build(directory, spec):
         # an installation into free space adds its root as the first empty table entry
         root_number = next((n for n, (name, _, _) in enumerate(partitions, 1) if name == 'mu300root'),
                            len(partitions) + 1)
+        root_dev = '/dev/block/mmcblk1p1' if openwrt.get('root') == 'tf' else f'/dev/block/mmcblk0p{root_number}'
         config['ssh'] = {
             'listen': '192.168.77.1:22', 'password': openwrt.get('password', 'root'), 'host_key_seed': serial,
             'available_after_boots': openwrt.get('after_boots', 0),
             'rules': openwrt.get('rules', []) + [
-                {'re': r'^cat /run/mu300/disk-dev$', 'out': f'/dev/block/mmcblk0p{root_number}' + chr(10),
-                 'label': 'disk-dev'},
+                {'re': r'^cat /run/mu300/disk-dev$', 'out': root_dev + chr(10), 'label': 'disk-dev'},
                 {'re': r'^test -s /etc/openwrt_release && test -x /sbin/init$', 'label': 'openwrt-usable'},
             ]}
     write(directory / 'files/vendor-stand-in.sh', VENDOR_STAND_IN)
     write(directory / 'files/android-image-stand-in.sh', IMAGE_STAND_IN)
     write(directory / 'files/android-write-part-stand-in.sh', WRITE_PART_STAND_IN)
     write(directory / 'files/android-write-free-stand-in.sh', WRITE_FREE_STAND_IN)
+    write(directory / 'files/tf-install-worker-stand-in.sh', TF_WORKER_STAND_IN)
     config['stand_ins'] = {'android-image.sh': 'files/android-image-stand-in.sh',
                            'android-write-part.sh': 'files/android-write-part-stand-in.sh',
-                           'android-write-free.sh': 'files/android-write-free-stand-in.sh'}
+                           'android-write-free.sh': 'files/android-write-free-stand-in.sh',
+                           'tf-install-worker.sh': 'files/tf-install-worker-stand-in.sh'}
     (directory / 'device.json').write_text(json.dumps(config, indent=2) + '\n', encoding='utf-8')
     return config

@@ -265,6 +265,12 @@ def run_one(name, scenario_path, root, bundle, fakeadb, reference, compare=False
                                      + (result.stderr or result.stdout)[-1500:])
             observed.write_text('', encoding='utf-8')
     normalizer = Normalizer(work, bundle, state)
+    if scenario.get('boot_hash'):
+        # the installed boot image's own SHA-256, which the uploads name (boot-linux.sha256, payload.sha256):
+        # its compressed bytes differ between the implementations (contract D23), what it holds is compared
+        # by boot_content
+        image = (device_dir / 'root/dev/block/by-name' / scenario['boot_hash']).read_bytes()
+        normalizer.fixed.append((hashlib.sha256(image).hexdigest(), '<BOOT-SHA256>'))
     host = [settled(normalizer.value(json.loads(line))) for line in observed.read_text(encoding='utf-8').splitlines()]
     content = [boot_content(device_dir, p) for p in scenario.get('boot_content', [])]
     lines = [json.dumps(item, ensure_ascii=False, sort_keys=True)

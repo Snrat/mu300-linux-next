@@ -1,4 +1,19 @@
 {
+  "install-tf": [
+    {
+      "contract": "D23",
+      "pattern": "(\"remote\": \"[^\"]*/boot-linux\\.img\\.upload-chunk\", \"serial\": \"[^\"]*\", \"sha256\": \")[0-9a-f]{64}",
+      "replacement": "\\1<D23>",
+      "note": "The TF boot image the worker writes comes from the engine's own LZ4 compressor, so its uploaded bytes differ; its own SHA-256 in boot-linux.sha256 and payload.sha256 is normalised (boot_hash) and the boot-content observation compares what the partition holds once decoded."
+    },
+    {
+      "contract": "D6",
+      "line_contains": "\"command\": \"list\"",
+      "baseline": "\"password\": \"<GENERATED_KEY>\", ",
+      "go": "",
+      "note": "The generated hotspot password is shown once, in the completion event; later snapshots no longer carry it."
+    }
+  ],
   "install-gap": [
     {
       "contract": "D23",

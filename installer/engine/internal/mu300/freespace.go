@@ -202,7 +202,7 @@ func (a *Android) freeSpace(p *Package, inventory storage.Inventory, sizeGiB flo
 	if !bytes.Equal(first, space.First) || !bytes.Equal(last, space.Last) {
 		return pyerr.Value("GPT changed during preflight; nothing was installed")
 	}
-	if err := a.preparePayload(p); err != nil {
+	if err := a.preparePayload(p, false); err != nil {
 		return err
 	}
 	return a.freeWrite(p, inventory, space, offset, size*2048)
