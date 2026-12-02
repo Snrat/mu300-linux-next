@@ -45,6 +45,16 @@ docker build -t mu300-mainline-build upstream
 内核能力不能通过替换网页或脚本热应用。需要用匹配的 Image 和整套模块更新并重启，
 不可将新模块单独混入仍运行旧内核的机器，即使 `uname -r` 相同。
 
+## 抢占模型（2026-12-02，未上机）
+
+片段现在显式写 `CONFIG_PREEMPT_NONE=n`、`CONFIG_PREEMPT_LAZY=y`、`CONFIG_PREEMPT_DYNAMIC=y`。
+此前没有写，6.18.54 取了 Kconfig 默认的 PREEMPT_NONE；原厂 5.4.254（F50 B09、U30 Air B14）是 `CONFIG_PREEMPT=y`。
+PREEMPT_DYNAMIC 让启动模式保持 lazy，并允许测试时在 `/sys/kernel/debug/sched/preempt` 切换模式
+（`CMDLINE_FORCE` 下 `preempt=` 不可用）。模块 vermagic 多了 `preempt`，boot 和模块必须一起更换、一起回退。
+6.18.54 离线构建通过 build.sh 选项核对、BTF 和 `check-container-support.py`；Image 仍为 30,349,320 字节
+（代码约多 20 KB，落在 64 KiB 段对齐空隙内），209 个模块，启动分区末端不变。
+证据、构建收据、启动预算和 U30 Air 测试计划见 [KERNEL-PREEMPT-LAZY.zh-CN.md](KERNEL-PREEMPT-LAZY.zh-CN.md)。
+
 ## 验证边界
 
 2026-10-11 本地构建验证：
