@@ -17,12 +17,12 @@ func TestStripMatchesPython(t *testing.T) {
 
 func TestSplitLinesMatchesPython(t *testing.T) {
 	cases := map[string][]string{
-		"a\nb":     {"a", "b"},
-		"a\r\nb\r": {"a", "b"},
-		"a\n\nb\n": {"a", "", "b"},
-		"":         nil,
+		"a\nb":          {"a", "b"},
+		"a\r\nb\r":      {"a", "b"},
+		"a\n\nb\n":      {"a", "", "b"},
+		"":              nil,
 		"a\x1cb\u2028c": {"a", "b", "c"},
-		"a\x1fb":   {"a\x1fb"}, // \x1f is whitespace but not a line break
+		"a\x1fb":        {"a\x1fb"}, // \x1f is whitespace but not a line break
 	}
 	for in, want := range cases {
 		if got := SplitLines(in); !reflect.DeepEqual(got, want) {
