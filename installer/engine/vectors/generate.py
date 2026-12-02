@@ -858,6 +858,29 @@ def storage_vectors():
     gpts['partition beyond usable'] = snapshot(device['U30AIR'] + [('userdata', 12275712, 48148480)])
     gpts['unaligned gap'] = snapshot(device['U30AIR'] + [('userdata', 12275712, 39747585),
                                                          ('tail', 60000000, 100)])
+    # gpt_add_root with its random partition GUID fixed (the Go test passes the same one)
+    import hashlib
+    import uuid
+    fixed = uuid.UUID('12345678-1234-4abc-8def-0123456789ab')
+
+    def add_root(name, offset, need):
+        first, last = gpts[name]
+
+        def run():
+            saved = uuid.uuid4
+            uuid.uuid4 = lambda: fixed
+            try:
+                return [hashlib.sha256(c).hexdigest() for c in gpt['gpt_add_root'](first, last, sectors, offset, need)]
+            finally:
+                uuid.uuid4 = saved
+        return value_outcome(run)
+    roots = [{'name': f'{layout}: {offset} + {need}', 'layout': layout, 'first': pack(gpts[layout][0]),
+              'last': pack(gpts[layout][1]), 'sectors': sectors, 'offset': offset, 'need': need,
+              'guid': fixed.bytes_le.hex(), 'expect': add_root(layout, offset, need)}
+             for layout, offset, need in (('gap-4g', 52023296, 8388608), ('gap-4g', 52023296 + 2048, 4194304),
+                                          ('installed', 52023296, 8388608), ('gap-4g', 52023297, 8388608),
+                                          ('gap-4g', 52023296, 2097152), ('gap-4g', 52033536, 8388608),
+                                          ('gap-4g', 52023296, 8388609), ('stock', 52023296, 8388608))]
     return {
         'inventory': [{'name': 'mu300', 'expect': {'value': storage['inventory_script'](None, 'mu300')}}],
         'parse': [{'name': name, 'text': text, 'expect': value_outcome(lambda t=text: storage['parse_inventory'](t))}
@@ -870,6 +893,7 @@ def storage_vectors():
         'gpt': [{'name': name, 'first': pack(f), 'last': pack(l), 'sectors': sectors,
                  'expect': value_outcome(lambda f=f, l=l: json.loads(json.dumps(gpt['gpt_space'](f, l, sectors))))}
                 for name, (f, l) in gpts.items()],
+        'add_root': roots,
     }
 
 
@@ -1107,7 +1131,21 @@ def mu300_vectors():
             dirs, files = DEVICE_PAYLOAD['checked_archive'](data)
             return {'dirs': sorted(dirs), 'files': [[n, hashlib.sha256(v[0]).hexdigest(), v[1]] for n, v in files.items()]}
         vectors.append({'name': name, 'tar': data.hex(), 'expect': value_outcome(run)})
-    return {'checked_archive': vectors}
+    installer = runpy.run_path(str(TOP / 'desktop/installer.py'))
+    sizes = [{'name': f'{text} of {maximum} MiB', 'text': text, 'maximum': maximum,
+              'expect': value_outcome(lambda t=text, m=maximum: installer['image_size'](t, m))}
+             for text, maximum in (('4.0', 8196), ('2', 4096), ('1.99', 8196), ('4.004', 8196), ('8.01', 8196),
+                                   ('3.3', 8196), ('8.00390625', 8196), ('2.5', 2560))]
+    ranges = [{'name': name, 'empty': empty, 'safe_gaps': gaps, 'need': need,
+               'expect': {'value': installer['free_root_range']({'empty': empty, 'gaps': [], 'safe_gaps': gaps}, need)}}
+              for name, empty, gaps, need in (
+                  ('one gap', [75], [[52023296, 8396800]], 8388608), ('too small', [75], [[52023296, 8396800]], 8398848),
+                  ('largest wins', [75], [[2048, 4194304], [52023296, 8396800]], 4194304),
+                  ('equal size, later start', [75], [[2048, 4194304], [9000960, 4194304]], 4194304),
+                  ('no empty entry', [], [[52023296, 8396800]], 8388608), ('no gaps', [75], [], 4194304))]
+    quoted = [{'name': repr(values), 'values': values, 'expect': {'value': installer['env_args'](values)}}
+              for values in (['/dev/block/mmcblk0', 'abc', 60424192, 52023296], ["it's", '', 'a b', '$x'])]
+    return {'checked_archive': vectors, 'image_size': sizes, 'free_root_range': ranges, 'env_args': quoted}
 
 
 def check_kind(path, fresh):

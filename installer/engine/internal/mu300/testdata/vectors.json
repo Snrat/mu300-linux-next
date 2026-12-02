@@ -208,6 +208,199 @@
      "exact": true
     }
    }
+  ],
+  "image_size": [
+   {
+    "name": "4.0 of 8196 MiB",
+    "text": "4.0",
+    "maximum": 8196,
+    "expect": {
+     "value": 4096
+    }
+   },
+   {
+    "name": "2 of 4096 MiB",
+    "text": "2",
+    "maximum": 4096,
+    "expect": {
+     "value": 2048
+    }
+   },
+   {
+    "name": "1.99 of 8196 MiB",
+    "text": "1.99",
+    "maximum": 8196,
+    "expect": {
+     "error": "Choose 2–8.00 GiB",
+     "exact": true
+    }
+   },
+   {
+    "name": "4.004 of 8196 MiB",
+    "text": "4.004",
+    "maximum": 8196,
+    "expect": {
+     "value": 4100
+    }
+   },
+   {
+    "name": "8.01 of 8196 MiB",
+    "text": "8.01",
+    "maximum": 8196,
+    "expect": {
+     "error": "Choose 2–8.00 GiB",
+     "exact": true
+    }
+   },
+   {
+    "name": "3.3 of 8196 MiB",
+    "text": "3.3",
+    "maximum": 8196,
+    "expect": {
+     "value": 3376
+    }
+   },
+   {
+    "name": "8.00390625 of 8196 MiB",
+    "text": "8.00390625",
+    "maximum": 8196,
+    "expect": {
+     "value": 8196
+    }
+   },
+   {
+    "name": "2.5 of 2560 MiB",
+    "text": "2.5",
+    "maximum": 2560,
+    "expect": {
+     "value": 2560
+    }
+   }
+  ],
+  "free_root_range": [
+   {
+    "name": "one gap",
+    "empty": [
+     75
+    ],
+    "safe_gaps": [
+     [
+      52023296,
+      8396800
+     ]
+    ],
+    "need": 8388608,
+    "expect": {
+     "value": 52023296
+    }
+   },
+   {
+    "name": "too small",
+    "empty": [
+     75
+    ],
+    "safe_gaps": [
+     [
+      52023296,
+      8396800
+     ]
+    ],
+    "need": 8398848,
+    "expect": {
+     "value": null
+    }
+   },
+   {
+    "name": "largest wins",
+    "empty": [
+     75
+    ],
+    "safe_gaps": [
+     [
+      2048,
+      4194304
+     ],
+     [
+      52023296,
+      8396800
+     ]
+    ],
+    "need": 4194304,
+    "expect": {
+     "value": 52023296
+    }
+   },
+   {
+    "name": "equal size, later start",
+    "empty": [
+     75
+    ],
+    "safe_gaps": [
+     [
+      2048,
+      4194304
+     ],
+     [
+      9000960,
+      4194304
+     ]
+    ],
+    "need": 4194304,
+    "expect": {
+     "value": 9000960
+    }
+   },
+   {
+    "name": "no empty entry",
+    "empty": [],
+    "safe_gaps": [
+     [
+      52023296,
+      8396800
+     ]
+    ],
+    "need": 8388608,
+    "expect": {
+     "value": null
+    }
+   },
+   {
+    "name": "no gaps",
+    "empty": [
+     75
+    ],
+    "safe_gaps": [],
+    "need": 4194304,
+    "expect": {
+     "value": null
+    }
+   }
+  ],
+  "env_args": [
+   {
+    "name": "['/dev/block/mmcblk0', 'abc', 60424192, 52023296]",
+    "values": [
+     "/dev/block/mmcblk0",
+     "abc",
+     60424192,
+     52023296
+    ],
+    "expect": {
+     "value": "/dev/block/mmcblk0 abc 60424192 52023296"
+    }
+   },
+   {
+    "name": "[\"it's\", '', 'a b', '$x']",
+    "values": [
+     "it's",
+     "",
+     "a b",
+     "$x"
+    ],
+    "expect": {
+     "value": "'it'\"'\"'s' '' 'a b' '$x'"
+    }
+   }
   ]
  }
 }

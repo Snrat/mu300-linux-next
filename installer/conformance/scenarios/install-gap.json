@@ -1,0 +1,51 @@
+{
+  "mode": "--install",
+  "comment": "4 GiB into the 4 GiB unallocated behind userdata (Android untouched), then the SSH verification.",
+  "device": {
+    "profile": "u30air",
+    "layout": "gap-4g",
+    "openwrt": {}
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "part",
+            "size_gib": 4
+          }
+        }
+      },
+      {
+        "command": "start",
+        "params": {
+          "transaction": "<TXN>",
+          "confirmed": true
+        },
+        "wait": "terminal"
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "expect_final": "completed",
+  "boot_content": [
+    "boot_b"
+  ],
+  "random_gpt": true,
+  "go": {
+    "kind": "protocol"
+  }
+}

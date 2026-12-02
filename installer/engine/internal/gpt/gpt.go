@@ -6,6 +6,7 @@ package gpt
 
 import (
 	"bytes"
+	"crypto/rand"
 	"encoding/binary"
 	"hash/crc32"
 	"sort"
@@ -137,6 +138,72 @@ func decodeName(raw []byte) (string, error) {
 	}
 	name, _, _ := strings.Cut(string(utf16.Decode(units)), "\x00")
 	return name, nil
+}
+
+// linuxData is the Linux filesystem partition type GUID in its on-disk (mixed-endian) form.
+var linuxData = []byte{0xaf, 0x3d, 0xc6, 0x0f, 0x83, 0x84, 0x72, 0x47, 0x8e, 0x79, 0x3d, 0x69, 0xd8, 0x47, 0x7d, 0xe4}
+
+// NewGUID is uuid.uuid4().bytes_le: a random version 4 GUID in its on-disk form.
+func NewGUID() []byte {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		panic(err)
+	}
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	return []byte{b[3], b[2], b[1], b[0], b[5], b[4], b[7], b[6], b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]}
+}
+
+// AddRoot is gpt_add_root: both GPT copies with a Linux data entry NAME at OFFSET for NEED 512-byte
+// sectors in the first empty slot, GUID its partition GUID, and the table and header CRCs updated. The
+// range must lie in a 1 MiB-aligned unallocated range and hold at least 2 GiB.
+func AddRoot(first, last []byte, sectors, offset, need int64, name string, guid []byte) ([]byte, []byte, error) {
+	space, err := Read(first, last, sectors)
+	if err != nil {
+		return nil, nil, err
+	}
+	block := space.SectorSize
+	factor := int64(block / 512)
+	for _, p := range space.Parts {
+		if p.Name == name {
+			return nil, nil, pyerr.Value("mu300root already exists")
+		}
+	}
+	inside := false
+	for _, g := range space.Gaps {
+		inside = inside || offset >= g[0] && offset+need <= g[0]+g[1]
+	}
+	if len(space.Empty) == 0 || need < 4194304 || offset%2048 != 0 || need%2048 != 0 || !inside {
+		return nil, nil, pyerr.Value("Requested root is not in an aligned GPT free range")
+	}
+	index := space.Empty[0]
+	entry := make([]byte, 128)
+	copy(entry, linuxData)
+	copy(entry[16:32], guid)
+	binary.LittleEndian.PutUint64(entry[32:], uint64(offset/factor))
+	binary.LittleEndian.PutUint64(entry[40:], uint64((offset+need)/factor-1))
+	units := utf16.Encode([]rune(name))
+	for i, u := range units {
+		binary.LittleEndian.PutUint16(entry[56+2*i:], u)
+	}
+	var copies [][]byte
+	for _, c := range []struct {
+		raw           []byte
+		header, table int
+	}{{first, block, int(binary.LittleEndian.Uint64(first[block+72:])) * block}, {last, len(last) - block, 0}} {
+		updated := append([]byte(nil), c.raw...)
+		copy(updated[c.table+index*128:], entry)
+		count := int(binary.LittleEndian.Uint32(updated[c.header+80:]))
+		binary.LittleEndian.PutUint32(updated[c.header+88:], crc32.ChecksumIEEE(updated[c.table:c.table+count*128]))
+		binary.LittleEndian.PutUint32(updated[c.header+16:], 0)
+		size := int(binary.LittleEndian.Uint32(updated[c.header+12:]))
+		binary.LittleEndian.PutUint32(updated[c.header+16:], crc32.ChecksumIEEE(updated[c.header:c.header+size]))
+		copies = append(copies, updated)
+	}
+	if _, err := Read(copies[0], copies[1], sectors); err != nil {
+		return nil, nil, err
+	}
+	return copies[0], copies[1], nil
 }
 
 // Read validates the GPT snapshot FIRST (sector 0 to the end of the primary table) and LAST (the backup

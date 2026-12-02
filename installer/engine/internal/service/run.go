@@ -515,7 +515,7 @@ func (s *Service) carryOut(ctx *txn.Context) error {
 	if mapOf(r["plan"])["method"] != method {
 		return pyerr.Recovery("Installation method differs from the saved plan / 安装方式与已保存计划不一致，已停止")
 	}
-	if method != "reinstall" {
+	if method != "reinstall" && (method != "part" || mapOf(r["plan"])["gap_start"] == nil) {
 		return pyerr.Value("The Go engine does not carry out %v installations yet / Go 引擎尚未支持执行此安装", method)
 	}
 	fresh, err := s.probeRun(ctx, method)
@@ -526,7 +526,7 @@ func (s *Service) carryOut(ctx *txn.Context) error {
 		// the final selection follows the image and root readback: only the boot remains to be verified
 		return nil
 	}
-	return s.reinstall(ctx, fresh)
+	return s.install(ctx, fresh)
 }
 
 // probeRun is the adapter's probe inside an operation: the model approval and the USB preparation follow

@@ -217,6 +217,64 @@ WRITE_PART_STAND_IN = chr(10).join([
     'rm -f "$T/openwrt.ext4.new"',
     'echo ROOT-VERIFIED',
     ''])
+# Stands in for android-write-free.sh: the same checks of its inputs and of the partition table before and
+# after, the new table committed to the disk image; the image itself becomes the ext4 superblock it would
+# leave (filling the range when GROW_FS), and the new partition appears as the kernel shows it after the
+# reboot (its node, sysfs entry and by-name link), for the SSH verification.
+WRITE_FREE_STAND_IN = chr(10).join([
+    '#!/bin/sh',
+    '# conformance stand-in for android-write-free.sh',
+    'set -eu',
+    'P=${MU300_PAYLOAD_DIR:?}; T=${MU300_INSTALL_TMP:?}',
+    '. "$P/desktop-settings.env"',
+    'disk=${1:?disk}; cid=${2:?cid}; total=${3:?sectors}; start=${4:?start}; need=${5:?size}',
+    'want=${6:?image checksum}; front=${7:?GPT front sectors}; tail=${8:?GPT backup start}',
+    'node=${disk##*/}',
+    'for value in "$total" "$start" "$need" "$front" "$tail"; do',
+    "    case \"$value\" in ''|*[!0-9]*) exit 1 ;; esac",
+    'done',
+    '[ "$(cat /sys/class/block/$node/device/cid)" = "$cid" ]',
+    '[ "$(cat /sys/class/block/$node/size)" = "$total" ]',
+    '[ "$start" -ge "$front" ] && [ "$need" -ge 4194304 ]',
+    '[ "$((start%2048))" = 0 ] && [ "$((need%2048))" = 0 ] && [ "$((start+need))" -le "$tail" ]',
+    'for region in before new; do',
+    '    [ "$(stat -c %s "$P/gpt-$region-first.bin")" = "$((front*512))" ]',
+    '    [ "$(stat -c %s "$P/gpt-$region-last.bin")" = "$(((total-tail)*512))" ]',
+    'done',
+    'check_gpt() {',
+    '    dd if="$disk" of="$T/gpt-check-first.bin" bs=512 count="$front" 2>/dev/null',
+    '    dd if="$disk" of="$T/gpt-check-last.bin" bs=512 skip="$tail" count="$((total-tail))" 2>/dev/null',
+    '    cmp -s "$P/gpt-$1-first.bin" "$T/gpt-check-first.bin" && cmp -s "$P/gpt-$1-last.bin" "$T/gpt-check-last.bin"',
+    '}',
+    "check_gpt before || { echo 'GPT changed; no free-space write performed' >&2; exit 1; }",
+    'image=$T/openwrt.ext4.new',
+    '[ "$(sha256sum "$image" | cut -d" " -f1)" = "$want" ]',
+    'blocks=$((need/8))',
+    '[ "${GROW_FS:-1}" = 1 ] || blocks=$(($(stat -c %s "$image")/4096))',
+    r'le32() { v=$1; i=0; while [ $i -lt 4 ]; do printf "\\$(printf %o $((v%256)))"; v=$((v/256)); i=$((i+1)); done; }',
+    'sb=$T/conformance-superblock.bin',
+    'dd if=/dev/zero of="$sb" bs=2048 count=1 2>/dev/null',
+    'le32 "$blocks" | dd of="$sb" bs=1 seek=1028 conv=notrunc 2>/dev/null',
+    'le32 2 | dd of="$sb" bs=1 seek=1048 conv=notrunc 2>/dev/null',
+    r"printf '\123\357' | dd of=" + '"$sb" bs=1 seek=1080 conv=notrunc 2>/dev/null',
+    'dd if="$sb" of="$disk" bs=512 seek="$start" conv=notrunc 2>/dev/null',
+    "check_gpt before || { echo 'GPT changed; verified image left unallocated, boot untouched' >&2; exit 1; }",
+    'dd if="$P/gpt-new-last.bin" of="$disk" bs=512 seek="$tail" conv=notrunc 2>/dev/null',
+    'dd if="$P/gpt-new-first.bin" of="$disk" bs=512 conv=notrunc 2>/dev/null',
+    "check_gpt new || { echo 'GPT commit failed' >&2; exit 1; }",
+    'n=$(($(ls -d /sys/class/block/${node}p* | wc -l) + 1)); part=${node}p$n',
+    'host=$(readlink /sys/class/block/$node)',
+    'sys=/sys/class/block/$node/$part',
+    'mkdir -p "$sys"',
+    'echo "$n" > "$sys/partition"; echo "$start" > "$sys/start"; echo "$need" > "$sys/size"',
+    r'printf "MAJOR=259\nMINOR=%s\nDEVNAME=%s\nDEVTYPE=partition\nPARTN=%s\nPARTNAME=mu300root\n" "$n" "$part" "$n" > "$sys/uevent"',
+    'ln -s "$host/$part" "/sys/class/block/$part"',
+    'truncate -s "$((need*512))" "/dev/block/$part"',
+    'dd if="$sb" of="/dev/block/$part" conv=notrunc 2>/dev/null',
+    'ln -s "../$part" /dev/block/by-name/mu300root',
+    'rm -f "$image"',
+    'echo FREE-ROOT-VERIFIED',
+    ''])
 
 
 def boot_control(slot):
@@ -352,7 +410,9 @@ def build(directory, spec):
     openwrt = spec.get('openwrt')
     if openwrt is not None:
         # the installed OpenWrt as SSH sees it (fakessh, inside the harness's network namespace)
-        root_number = next((n for n, (name, _, _) in enumerate(partitions, 1) if name == 'mu300root'), None)
+        # an installation into free space adds its root as the first empty table entry
+        root_number = next((n for n, (name, _, _) in enumerate(partitions, 1) if name == 'mu300root'),
+                           len(partitions) + 1)
         config['ssh'] = {
             'listen': '192.168.77.1:22', 'password': openwrt.get('password', 'root'), 'host_key_seed': serial,
             'available_after_boots': openwrt.get('after_boots', 0),
@@ -364,7 +424,9 @@ def build(directory, spec):
     write(directory / 'files/vendor-stand-in.sh', VENDOR_STAND_IN)
     write(directory / 'files/android-image-stand-in.sh', IMAGE_STAND_IN)
     write(directory / 'files/android-write-part-stand-in.sh', WRITE_PART_STAND_IN)
+    write(directory / 'files/android-write-free-stand-in.sh', WRITE_FREE_STAND_IN)
     config['stand_ins'] = {'android-image.sh': 'files/android-image-stand-in.sh',
-                           'android-write-part.sh': 'files/android-write-part-stand-in.sh'}
+                           'android-write-part.sh': 'files/android-write-part-stand-in.sh',
+                           'android-write-free.sh': 'files/android-write-free-stand-in.sh'}
     (directory / 'device.json').write_text(json.dumps(config, indent=2) + '\n', encoding='utf-8')
     return config

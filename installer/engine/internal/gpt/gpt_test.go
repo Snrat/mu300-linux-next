@@ -3,7 +3,9 @@ package gpt
 import (
 	"bytes"
 	"compress/zlib"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"io"
 	"testing"
 
@@ -51,5 +53,39 @@ func TestRead(t *testing.T) {
 				"parts": space.Parts, "empty": space.Empty, "gaps": space.Gaps, "largest": space.Largest}
 		}
 		vectortest.Check(t, c.Name, c.Expect, got, err)
+	}
+}
+
+// TestAddRoot runs gpt_add_root's vectors with its random partition GUID fixed to the vector's.
+func TestAddRoot(t *testing.T) {
+	var v struct {
+		AddRoot []struct {
+			Name    string            `json:"name"`
+			First   string            `json:"first"`
+			Last    string            `json:"last"`
+			Sectors int64             `json:"sectors"`
+			Offset  int64             `json:"offset"`
+			Need    int64             `json:"need"`
+			GUID    string            `json:"guid"`
+			Expect  vectortest.Expect `json:"expect"`
+		} `json:"add_root"`
+	}
+	vectortest.Load(t, "../storage/testdata/vectors.json", &v)
+	if len(v.AddRoot) == 0 {
+		t.Fatal("no add_root vectors")
+	}
+	for _, c := range v.AddRoot {
+		guid, _ := hex.DecodeString(c.GUID)
+		first, last, err := AddRoot(unpack(t, c.First), unpack(t, c.Last), c.Sectors, c.Offset, c.Need, "mu300root", guid)
+		var got any
+		if err == nil {
+			a, b := sha256.Sum256(first), sha256.Sum256(last)
+			got = []string{hex.EncodeToString(a[:]), hex.EncodeToString(b[:])}
+		}
+		vectortest.Check(t, c.Name, c.Expect, got, err)
+	}
+	guid := NewGUID()
+	if len(guid) != 16 || guid[7]>>4 != 4 || guid[8]&0xc0 != 0x80 {
+		t.Errorf("NewGUID %x is not a version 4 GUID in its on-disk form", guid)
 	}
 }

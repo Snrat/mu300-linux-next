@@ -15,6 +15,7 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/profile"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
 )
 
 // Host is what the installation needs of the operation that runs it (the backend's GUI adapter).
@@ -32,8 +33,12 @@ type Host interface {
 	Log(message string)
 	// ApproveModel requires the saved approval for a model that differs from the package's.
 	ApproveModel(model, board, platform, name string, warning *profile.Warning) error
-	// ValidatePlan stops when the actual target differs from the confirmed plan.
-	ValidatePlan(target string, capacity int64) error
+	// ValidatePlan stops when the actual target, data wipe, capacity or free-range start (GAPSTART, nil
+	// when not checked) differs from the confirmed plan.
+	ValidatePlan(target string, wipe bool, capacity int64, gapStart *int64) error
+	// LegacyBackup copies the operation's verified computer backup for this installation (named after the
+	// time and the CID) after checking that STORAGE is still the backed-up one; returns its folder.
+	LegacyBackup(storage storage.Inventory, serial, slot string) (string, error)
 	// NoteHotspot records the hotspot decision (and a generated password among the secrets).
 	NoteHotspot(plan Hotspot) error
 	// GenericDevice is the device identity an earlier preparation approved, nil before the first.

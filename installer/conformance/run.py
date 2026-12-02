@@ -40,7 +40,30 @@ RANDOM = [(re.compile(r'openwrt-read-[0-9a-f]{24}'), 'openwrt-read-<R{}>'),
           (re.compile(r'mu300-desktop-[0-9a-f]{12}'), 'mu300-desktop-<P{}>'),
           (re.compile(r'\.fusion-[a-z]+-[A-Za-z0-9_]{8}'), '.fusion-<T{}>'),
           # the hotspot password the plan generated (12 characters of hotspot-start's alphabet)
-          (re.compile(r'(?m)^WIFI_KEY=[A-HJ-NP-Za-km-z2-9]{12}$'), 'WIFI_KEY=<K{}>')]
+          (re.compile(r'(?m)^WIFI_KEY=[A-HJ-NP-Za-km-z2-9]{12}$'), 'WIFI_KEY=<K{}>'),
+          # the installer's copy of the verified backups, named after the time and the CID
+          (re.compile(r'legacy-backups/\d{8}-\d{6}-[0-9a-f]{8}'), 'legacy-backups/<L{}>')]
+ROOT_NAME = 'mu300root'.encode('utf-16-le')
+
+
+def written_gpt(data):
+    """DATA with the partition GUID of its mu300root entry and the CRCs that cover it zeroed: the root an
+    installation adds to a partition table gets a random GUID in both implementations. None when DATA is
+    not a partition table snapshot with such an entry."""
+    if b'EFI PART' not in data or ROOT_NAME not in data:
+        return None
+    out = bytearray(data)
+    at = out.find(ROOT_NAME)
+    while at >= 0:
+        if at >= 56:
+            out[at - 40:at - 24] = bytes(16)  # bytes 16-31 of the entry that starts 56 bytes before its name
+        at = out.find(ROOT_NAME, at + 1)
+    at = out.find(b'EFI PART')
+    while at >= 0:
+        out[at + 16:at + 20] = bytes(4)  # header CRC
+        out[at + 88:at + 92] = bytes(4)  # table CRC
+        at = out.find(b'EFI PART', at + 1)
+    return bytes(out)
 GENERATED_KEY = re.compile(r'[A-HJ-NP-Za-km-z2-9]{12}')
 TIME_KEYS = {'created', 'updated', 'time', 'stage_started_at', 'stage_finished_at', 'confirmed_at', 'changed_at',
              'started_at', 'finished_at'}
@@ -130,8 +153,9 @@ def settled(item):
     return item
 
 
-def trace(device_dir, normalizer):
-    """The fake adb's trace, normalised; pushed text files are hashed after normalising their text."""
+def trace(device_dir, normalizer, random_gpt=False):
+    """The fake adb's trace, normalised; pushed text files are hashed after normalising their text. With
+    RANDOM_GPT, a partition table pushed or read with an added root is hashed without its random GUID."""
     out = []
     path = device_dir / 'trace.ndjson'
     lines = path.read_text(encoding='utf-8').splitlines() if path.is_file() else []
@@ -139,7 +163,10 @@ def trace(device_dir, normalizer):
         entry = json.loads(line)
         entry.pop('seq', None)
         kept = device_dir / 'pushed' / entry.get('sha256', '-')
-        if entry.get('kind') == 'push' and kept.is_file():
+        table = written_gpt(kept.read_bytes()) if random_gpt and kept.is_file() else None
+        if table is not None and entry.get('kind') in ('push', 'pull'):
+            entry['sha256'] = 'gpt:' + hashlib.sha256(table).hexdigest()
+        elif entry.get('kind') == 'push' and kept.is_file():
             try:
                 text = kept.read_bytes().decode('utf-8')
             except UnicodeDecodeError:
@@ -241,7 +268,7 @@ def run_one(name, scenario_path, root, bundle, fakeadb, reference, compare=False
     host = [settled(normalizer.value(json.loads(line))) for line in observed.read_text(encoding='utf-8').splitlines()]
     content = [boot_content(device_dir, p) for p in scenario.get('boot_content', [])]
     lines = [json.dumps(item, ensure_ascii=False, sort_keys=True)
-             for item in trace(device_dir, normalizer) + host + files(state, normalizer) + content]
+             for item in trace(device_dir, normalizer, scenario.get('random_gpt', False)) + host + files(state, normalizer) + content]
     (work / 'normalized.ndjson').write_text(''.join(line + chr(10) for line in lines), encoding='utf-8')
     compared = (scenario.get('go') or {}).get('compare')
     baseline = BASELINES / (name + '.ndjson')

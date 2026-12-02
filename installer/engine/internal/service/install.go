@@ -3,10 +3,14 @@ package service
 import (
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/mu300"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/plan"
@@ -19,7 +23,11 @@ import (
 )
 
 // installHost gives the MU300 installation the operation's record (the backend adapter's GUI hooks).
-type installHost struct{ ctx *txn.Context }
+type installHost struct {
+	ctx    *txn.Context
+	client *adb.Client
+	device probe.Device // the record's device, for the backup
+}
 
 func (h installHost) Boundary() error { return h.ctx.Boundary() }
 
@@ -49,12 +57,96 @@ func (h installHost) ApproveModel(model, board, platform, name string, warning *
 	return requireApproval(h.ctx.Record, actual)
 }
 
-func (h installHost) ValidatePlan(target string, capacity int64) error {
+func (h installHost) ValidatePlan(target string, wipe bool, capacity int64, gapStart *int64) error {
 	decided := mapOf(h.ctx.Record["plan"])
-	if target != decided["target"] || plan.Truthy(decided["wipe"]) || fmt.Sprint(capacity) != fmt.Sprint(normalize(decided["openwrt_bytes"])) {
+	if target != decided["target"] || wipe != plan.Truthy(decided["wipe"]) ||
+		fmt.Sprint(capacity) != fmt.Sprint(normalize(decided["openwrt_bytes"])) ||
+		gapStart != nil && fmt.Sprint(*gapStart) != fmt.Sprint(normalize(decided["gap_start"])) {
 		return pyerr.Value("Actual installation path differs from the confirmed plan; nothing further written / 实际安装路径与已确认计划不一致，已停止后续写入")
 	}
 	return nil
+}
+
+// LegacyBackup is the adapter's backup_legacy: no second device backup; the operation's verified backup
+// is copied, under the installer's names, into legacy-backups/<time>-<CID end> with the storage identity.
+func (h installHost) LegacyBackup(inventory storage.Inventory, serial, slot string) (string, error) {
+	r := h.ctx.Record
+	if serial != mapOf(r["device"])["serial"] {
+		return "", pyerr.Value("Backup device differs from the saved transaction")
+	}
+	expected := mapOf(mapOf(r["device"])["storage"])
+	for _, k := range []string{"CID", "NODE", "START", "SIZE", "DISK_SIZE"} {
+		if fmt.Sprint(normalize(inventory.Value(k))) != fmt.Sprint(normalize(expected[k])) {
+			return "", pyerr.Value("Storage changed since the verified backup / 分区与已校验备份不一致")
+		}
+	}
+	if err := Backup(h.ctx, h.client, h.device); err != nil {
+		return "", err
+	}
+	source := filepath.Join(h.ctx.Directory(), "backup")
+	data, err := os.ReadFile(filepath.Join(source, "checksums.json"))
+	if err != nil {
+		return "", err
+	}
+	var sums map[string]string
+	if err := json.Unmarshal(data, &sums); err != nil {
+		return "", pyerr.Value("Verified backup is incomplete or damaged / 已校验备份缺失或损坏")
+	}
+	mapping := [][2]string{{"misc-head.bin", "misc.bin"}, {"gpt-first.bin", "gpt-first.bin"}, {"gpt-last.bin", "gpt-last.bin"}}
+	for _, name := range []string{"boot", "uboot", "sml", "teecfg", "trustos", "vbmeta"} {
+		for _, slot := range []string{"a", "b"} {
+			mapping = append(mapping, [2]string{name + "_" + slot + ".img", name + "_" + slot + ".bin"})
+		}
+	}
+	for _, m := range mapping {
+		want, ok := sums[m[1]]
+		if got, err := fileSHA256(filepath.Join(source, m[1])); !ok || err != nil || got != want {
+			return "", pyerr.Value("Verified backup is incomplete or damaged / 已校验备份缺失或损坏")
+		}
+	}
+	cid := inventory.String("CID")
+	directory := filepath.Join(h.ctx.Directory(), "legacy-backups", time.Now().Format("20060102-150405")+"-"+cid[max(0, len(cid)-8):])
+	if err := os.MkdirAll(filepath.Dir(directory), 0o700); err != nil {
+		return "", err
+	}
+	if err := os.Mkdir(directory, 0o700); err != nil {
+		return "", err
+	}
+	identity := omap.New()
+	for _, k := range inventory.Keys() {
+		identity.Set(k, inventory.Value(k))
+	}
+	identity.Set("serial", serial)
+	identity.Set("android_slot", slot)
+	if err := txn.AtomicJSON(filepath.Join(directory, "identity.json"), identity); err != nil {
+		return "", err
+	}
+	var listing strings.Builder
+	newline := "\n"
+	if runtime.GOOS == "windows" {
+		newline = "\r\n" // Path.write_text translates newlines there
+	}
+	for _, m := range mapping {
+		if err := h.ctx.Boundary(); err != nil {
+			return "", err
+		}
+		content, err := os.ReadFile(filepath.Join(source, m[1]))
+		if err != nil {
+			return "", err
+		}
+		if err := os.WriteFile(filepath.Join(directory, m[0]), content, 0o600); err != nil {
+			return "", err
+		}
+		if got, err := fileSHA256(filepath.Join(directory, m[0])); err != nil || got != sums[m[1]] {
+			return "", pyerr.Value("Legacy backup copy checksum mismatch")
+		}
+		listing.WriteString(sums[m[1]] + "  " + m[0] + newline)
+	}
+	if err := os.WriteFile(filepath.Join(directory, "SHA256SUMS"), []byte(listing.String()), 0o600); err != nil {
+		return "", err
+	}
+	h.ctx.Log("Reused verified computer backups for the compatible installer; no second device backup", "info", "backup")
+	return directory, nil
 }
 
 func (h installHost) NoteHotspot(p mu300.Hotspot) error {
@@ -167,14 +259,15 @@ func recordDevice(r txn.Record, fresh probe.Device) (probe.Device, error) {
 	return device, nil
 }
 
-// reinstall runs the reinstallation after the probe: refused when an earlier run left writes without
-// a resume marker, the computer backup, then mu300.Reinstall.
-func (s *Service) reinstall(ctx *txn.Context, fresh probe.Device) error {
+// install runs an internal installation after the probe: refused when an earlier run left writes
+// without a resume marker, the computer backup, then mu300.Install.
+func (s *Service) install(ctx *txn.Context, fresh probe.Device) error {
 	e := &s.run
 	r := ctx.Record
+	method, _ := mapOf(r["choices"])["method"].(string)
 	effects := mapOf(r["effects"])
 	rootDone := mapOf(effects["root-part-write"])["state"] == "done"
-	resumable := plan.Truthy(mapOf(r["package"])["boot_payload"]) && plan.Truthy(r["generic_device"]) && rootDone
+	resumable := method == "reinstall" && plan.Truthy(mapOf(r["package"])["boot_payload"]) && plan.Truthy(r["generic_device"]) && rootDone
 	for name := range effects {
 		if !strings.HasPrefix(name, "backup") && !resumable {
 			return pyerr.Recovery("Interrupted installation has no verified resume marker; export backups for recovery / 写入中断且无可验证续装标记，请导出备份进行恢复")
@@ -201,9 +294,10 @@ func (s *Service) reinstall(ctx *txn.Context, fresh probe.Device) error {
 	args.Serial, _ = mapOf(r["device"])["serial"].(string)
 	args.WifiKey, _ = mapOf(r["secrets"])["wifi_key"].(string)
 	args.Profile, _ = mapOf(r["package"])["profile"].(string)
-	a, err := mu300.NewAndroid(e.client, installHost{ctx}, root, args)
+	a, err := mu300.NewAndroid(e.client, installHost{ctx, e.client, device}, root, args)
 	if err != nil {
 		return err
 	}
-	return mu300.Reinstall(a, p)
+	size := float64(planInt(mapOf(r["plan"])["openwrt_bytes"])) / (1 << 30)
+	return mu300.Install(a, p, method, size)
 }

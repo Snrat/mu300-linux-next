@@ -420,18 +420,8 @@ rm -rf "$s"
 	return nil
 }
 
-// Reinstall erases and rewrites the existing OpenWrt partition (install() with --reinstall-part): the
-// generic boot bound to this device, the image built and written on the device, the desktop boot and
-// misc selected, then the on-device switch command.
-func Reinstall(a *Android, p *Package) error {
-	a.log("Device / 设备: %s Android %s Linux %s", a.Model, a.Slot, a.Linux)
-	inventory, err := a.storage(p)
-	if err != nil {
-		return err
-	}
-	if err := a.prepareGeneric(p); err != nil {
-		return err
-	}
+// reinstallPart erases and rewrites the existing OpenWrt partition (--reinstall-part).
+func (a *Android) reinstallPart(p *Package, inventory storage.Inventory) error {
 	node := inventory.String("ROOT")
 	if node == "" {
 		return pyerr.Value("No existing mu300root to reinstall")
@@ -444,7 +434,7 @@ func Reinstall(a *Android, p *Package) error {
 	if err != nil {
 		return pyerr.Value("invalid literal for int() with base 10: %s", pystr.Repr(pystr.Strip(out)))
 	}
-	if err := a.Host.ValidatePlan(node, capacity*512); err != nil {
+	if err := a.Host.ValidatePlan(node, false, capacity*512, nil); err != nil {
 		return err
 	}
 	// "Reinstall erases only the existing OpenWrt partition, including its settings"
@@ -454,7 +444,30 @@ func Reinstall(a *Android, p *Package) error {
 	if err := a.preparePayload(p); err != nil {
 		return err
 	}
-	if err := a.directWrite(p, inventory, capacity); err != nil {
+	return a.directWrite(p, inventory, capacity)
+}
+
+// Install is install() for the internal methods the Go engine carries out: METHOD reinstall rewrites the
+// existing partition, part puts a new SIZEGIB root in unallocated space. Both bind the generic boot to
+// this device first; the on-device switch command follows a verified installation.
+func Install(a *Android, p *Package, method string, sizeGiB float64) error {
+	a.log("Device / 设备: %s Android %s Linux %s", a.Model, a.Slot, a.Linux)
+	inventory, err := a.storage(p)
+	if err != nil {
+		return err
+	}
+	if err := a.prepareGeneric(p); err != nil {
+		return err
+	}
+	switch method {
+	case "reinstall":
+		err = a.reinstallPart(p, inventory)
+	case "part":
+		err = a.freeSpace(p, inventory, sizeGiB)
+	default:
+		err = pyerr.Value("The Go engine does not carry out %s installations yet / Go 引擎尚未支持执行此安装", method)
+	}
+	if err != nil {
 		return err
 	}
 	return a.InstallLinuxSwitch(p)

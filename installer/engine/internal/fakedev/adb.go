@@ -417,6 +417,14 @@ func (f *Fake) pull(device Device, args []string, stdout, stderr io.Writer) int 
 		fmt.Fprintln(stderr, "adb: error:", err)
 		return f.recorded(Entry{Kind: "pull", Serial: device.Serial, Remote: remote}, 1)
 	}
+	// Small reads are kept too: a partition table the installer just wrote holds a random GUID, which
+	// the harness normalises before it compares the hash.
+	if size <= 64<<10 {
+		if err := copyFile(source, filepath.Join(f.Dir, "pushed", sum), 0o600); err != nil {
+			fmt.Fprintln(stderr, "fake adb:", err)
+			return 1
+		}
+	}
 	fmt.Fprintf(stdout, "%s: 1 file pulled, 0 skipped. (%d bytes)\n", remote, size)
 	return f.recorded(Entry{Kind: "pull", Serial: device.Serial, Remote: remote, SHA256: sum, Size: size}, 0)
 }

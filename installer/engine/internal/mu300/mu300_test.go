@@ -8,8 +8,11 @@ import (
 	"path/filepath"
 	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/gpt"
 )
 
 // testdata/vectors.json: device_payload.checked_archive over tars Python's tarfile wrote
@@ -135,5 +138,76 @@ func TestEnv(t *testing.T) {
 	want := "IMAGE_MIB=2048\nSSID=''\nWIFI_KEY='a'\"'\"'b c'\nKERNEL=6.18.54\n"
 	if got != want {
 		t.Errorf("env %q", got)
+	}
+}
+
+// testdata/vectors.json: image_size, free_root_range and env_args of desktop/installer.py.
+func TestFreeSpaceHelpers(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("testdata", "vectors.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	type expect struct {
+		Value json.RawMessage `json:"value"`
+		Error *string         `json:"error"`
+	}
+	var stored struct {
+		Vectors struct {
+			ImageSize []struct {
+				Name    string `json:"name"`
+				Text    string `json:"text"`
+				Maximum int64  `json:"maximum"`
+				Expect  expect `json:"expect"`
+			} `json:"image_size"`
+			FreeRootRange []struct {
+				Name     string     `json:"name"`
+				Empty    []int      `json:"empty"`
+				SafeGaps [][2]int64 `json:"safe_gaps"`
+				Need     int64      `json:"need"`
+				Expect   expect     `json:"expect"`
+			} `json:"free_root_range"`
+			EnvArgs []struct {
+				Name   string `json:"name"`
+				Values []any  `json:"values"`
+				Expect expect `json:"expect"`
+			} `json:"env_args"`
+		} `json:"vectors"`
+	}
+	if err := json.Unmarshal(data, &stored); err != nil {
+		t.Fatal(err)
+	}
+	same := func(name string, want expect, got any, err error) {
+		if want.Error != nil {
+			if err == nil || err.Error() != *want.Error {
+				t.Errorf("%s: want error %q, got %v", name, *want.Error, err)
+			}
+			return
+		}
+		text, _ := json.Marshal(got)
+		if err != nil || string(text) != string(want.Value) {
+			t.Errorf("%s: %s (%v), Python %s", name, text, err, want.Value)
+		}
+	}
+	for _, v := range stored.Vectors.ImageSize {
+		size, _ := strconv.ParseFloat(v.Text, 64)
+		got, err := imageSize(size, v.Maximum)
+		same(v.Name, v.Expect, got, err)
+	}
+	for _, v := range stored.Vectors.FreeRootRange {
+		got := any(freeRootRange(&gpt.Space{Empty: v.Empty, SafeGaps: v.SafeGaps}, v.Need))
+		if got == int64(-1) {
+			got = nil
+		}
+		same(v.Name, v.Expect, got, nil)
+	}
+	for _, v := range stored.Vectors.EnvArgs {
+		values := make([]any, len(v.Values))
+		for i, value := range v.Values {
+			if n, ok := value.(float64); ok {
+				value = int64(n)
+			}
+			values[i] = value
+		}
+		same(v.Name, v.Expect, envArgs(values...), nil)
 	}
 }
