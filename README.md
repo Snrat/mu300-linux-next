@@ -4,8 +4,8 @@
 
 Fusion 把三个原本分开维护的项目合到一起：dikeckaan 的 MU300 原项目、kanoqwq 的 MU300 维护版和 U30 Pro 移植。它们共用一套构建入口和一个通用安装包，安装时按机型自动选用对应的载荷。
 
-> **当前状态：第一个完整发行版 `fusion-1.0.0`（R1）。**
-> U30 Air 已经用 R1 便携包通过实机验收：保留 Android 数据的全新安装和卸载、重装、Android 与 OpenWrt 互相切换。U30 Pro、F50 Pro、V50 只做过离线验证，没有在实机上安装过，请不要用在需要稳定工作的设备上。
+> **当前状态：`fusion-1.1.0`（R2），见 [Releases](https://github.com/Snrat/mu300-linux-next/releases)。**
+> U30 Air 已通过实机验收：保留 Android 数据的全新安装和卸载、重装、Android 与 OpenWrt 互相切换（R1）；从 1.0.0 经电脑升级、在设备网页在线升级和回退、扩展包的安装和更新（R2）。U30 Pro、F50 Pro、V50 只做过离线验证，没有在实机上安装过，请不要用在需要稳定工作的设备上。
 > 代码正在按[重构路线图](#路线图)整理，详细进度见 [docs/FUSION-HANDOFF.zh-CN.md](docs/FUSION-HANDOFF.zh-CN.md)。
 
 ## 目录
@@ -44,7 +44,7 @@ Fusion 把三个原本分开维护的项目合到一起：dikeckaan 的 MU300 �
 - **Wi‑Fi 热点**（2.4 GHz / 5 GHz）和 **USB 网络**：插到电脑上会显示为一块网卡。
 - **SSH 和串口控制台**：管理地址默认 `192.168.77.1`。
 - **短信、蓝牙**，以及电池、充电、指示灯、按键、NFC 等硬件功能（视机型而定）。
-- **VPN 和代理的内核支持**：两套内核都内置了 WireGuard、TUN、nft TPROXY 和 nft socket。默认镜像不附带 VPN 或代理应用（见 `openwrt/no-vpn-payload.py`）。PassWall2 和 OpenClash 不在通用安装包里，将作为单独分发的扩展包提供，在 OpenWrt 里安装，两者只能选一个。
+- **VPN 和代理的内核支持**：两套内核都内置了 WireGuard、TUN、nft TPROXY 和 nft socket。默认镜像不附带 VPN 或代理应用（见 `openwrt/no-vpn-payload.py`）。PassWall2（Xray 和 sing-box 内核）和 OpenClash（mihomo 内核）不在通用安装包里，作为签名扩展包在本仓库 Release `extensions` 单独发布，在设备网页“系统 → 扩展包”安装和更新，两者只能选一个。
 - **Android 不受影响**：Linux 装在独立分区或 TF 卡上，启动失败时引导程序会自动回到 Android。
 - **U30 Pro 机身屏幕**：状态与网络信息、触摸操作、电源菜单、壁纸、电池历史和 NFC 开关。
 
@@ -155,7 +155,7 @@ U30 Pro 原生驱动、屏幕与硬件服务逐文件的来源和本地改动记
 | C | 统一构建入口，并固定构建环境 | 已完成 |
 | D | 组件化安装包：共享的根文件系统只放一份，按机型选择组件；安装包签名 | 已完成 |
 | E | 第一个完整发行版 R1，作为 OTA 的起点 | 已完成 |
-| F | 组件级 OTA | 计划中 |
+| F | 全量更新：签名的版本索引，设备网页在线升级和回退，便携入口从电脑升级；OpenWrt 扩展包。R2 `fusion-1.1.0` | 已完成 |
 | G | 用 Rust 重写安装器：单一引擎，跨平台原生 | 设计中 |
 
 已经确定的范围：只支持 OpenWrt，不再支持 Ubuntu 和双系统；Magisk 的 TF 部署和切换模块已经退役，改用不依赖 Magisk 的 root 切换命令。

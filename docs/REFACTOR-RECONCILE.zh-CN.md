@@ -718,3 +718,25 @@ UMS9620 的专有文件以后再移到 `platforms/ums9620`。
 | E4 | U30 Air 只用 R1 便携入口：卸载、保留数据全新安装、整套检查、命令行重装、Android 与 OpenWrt 互切、发行身份 | 全部通过，详见[交接记录](FUSION-HANDOFF.zh-CN.md) R1 一节 |
 
 R1 的完整包（签名通用包、三款内层 ZIP、`release.json`）和扩展包是阶段 F 组件级 OTA 的起点，保留在 `release/` 和构建机上，不能删除。
+
+## 10. 阶段 F：全量更新和扩展包（R2，fusion-1.1.0）
+
+决定（2026-12-02）：差分 OTA 无人维护，而且读不了 R1 的包，所以整体删除；更新一律用签名的完整发行包，设备网页只在打开或点击时检查，手动确认后升级，便携入口保留从电脑升级；发行放在本仓库（公开）的 GitHub Releases。补充决定：PassWall2、OpenClash 作为签名扩展包单独发布，有自己的版本，系统整包更新时自动保留。
+
+| 步骤 | 内容 | 提交 |
+|---|---|---|
+| F0 | 启动编解码器原样搬出 OTA 插件目录；三款包的 `boot-runtime.py` 与 R1 逐字节相同 | `24c24779` |
+| F1 | 删除差分 OTA、Diff Studio、Android 应用及其测试和文档；看板只读 `image-version` | `cc69bd38` |
+| F2、F2b | 设备端更新器 `fusion-update`（MU300 通用 boot 复用 Android 运行库段，UMS9632 原生 boot）；编解码器按调用方精简，精简前后对固定夹具的输出逐字节相同 | `34d52c46`、`9c12a598`、`f96de4b6`、`b9f55775` |
+| F3 | 签名的版本索引和 `tools/fusion-release.py` | `bd2a896b` |
+| F4 | 设备网页“系统 → 系统更新”（LuCI + ucode rpcd） | `3e2510ac` |
+| F5 | 便携入口 `--update`、`--rollback`（经 SSH） | `79c6648a`、`5106102a` |
+| E1–E6 | Pro 根目录去掉旧 OTA 插件；签名扩展包、保留副本和原地更新；签名扩展索引和发布命令；`fusion-update` 的扩展命令和整包更新时的保留；网页“系统 → 扩展包”；文档 | `7d02671f`、`9cc18b42`、`43c05c45`、`3e9163f7`、`189eeb60`、`73477206` |
+| F6 | `release-version` 改为 `fusion-1.1.0` 和发布说明；构建 B21–B24 | `ca3276d1`、`24930809` |
+| F7 | U30 Air 上机，发现并修复 5 个问题（SFTP、首次启动重置设置、网页状态停留、umask 077 下网页升级卡住、PassWall2 页面误报），最终 B24 签名发布；PassWall2 build 3 加入 sing-box | `f75d08ff`、`9636d665`、`f3974a70`、`831fd366`、`2751b2ed`、`16c7772b` |
+
+验证：每个提交都跑了对应的测试；B24 在 WSL 的回归与基线相同（根目录只有 3 项已知环境失败，UMS9632 228 项全过，Pro 发布检查只有 2 项已知失败，安装器少了删除的 1 项）。实机结果、发现的问题和未测项见[交接记录](FUSION-HANDOFF.zh-CN.md) R2 一节。
+
+发布：标签 `fusion-1.1.0` 指向 `2751b2ed`（带说明），GitHub Release `fusion-1.1.0` 为最新版；`extensions` Release 放扩展索引和两个扩展包。语言上的取舍（字节处理用镜像自带的 python3，网页后端和扩展事务用 ucode）见 [设备端全量更新](FUSION-UPDATE.zh-CN.md)。
+
+遗留：V50、U30 Pro、F50 Pro 只有离线验证；main 的快进待维护者同意；阶段 G（Rust 安装器）。

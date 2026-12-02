@@ -1,6 +1,6 @@
 # MU300 Fusion 项目交接
 
-记录日期为 2026-12-01。项目仓库为 [Snrat/mu300-linux-next](https://github.com/Snrat/mu300-linux-next)，可见性为私有。当前版本名为 `fusion-1.0.0`（R1，2026-12-02 在 U30 Air 验收）；R1 之前的构建都叫 `fusion-0.1.0-preview.4`。
+记录日期为 2026-12-02。项目仓库为 [Snrat/mu300-linux-next](https://github.com/Snrat/mu300-linux-next)，可见性为公开（早先的记录写成私有，有误）。当前版本为 `fusion-1.1.0`（R2，2026-12-02 在 U30 Air 验收并发布到 GitHub Releases）；上一版是 `fusion-1.0.0`（R1），R1 之前的构建都叫 `fusion-0.1.0-preview.4`。
 
 ## 当前状态
 
@@ -39,7 +39,7 @@
 
 外层清单 `fusion-bundle.json` 格式为 1，核对内层包的大小、SHA-256、源码提交、型号和版本。内层 `desktop/manifest.json` 格式为 3，带通用内核、ramdisk、根文件系统和对应校验清单。Android 启动模板、基带与 Wi‑Fi 供应商文件由安装器先从目标设备提取并验证，启动镜像随后在设备事务中组装。Pro 保留其原生启动容器和板型规则。细节见[载荷规范](FUSION-PAYLOAD.md)。
 
-这版以全新安装或重装建立升级基线。已有 OpenWrt 独立分区可以选择重装，重装会替换 OpenWrt 文件系统及配置。旧版到这版的 OTA 留待可刷基线建立后验收。基础镜像的构建会检查可选 VPN 引擎，Passwall2、OpenClash 等作为独立扩展管理。Wi‑Fi 兼容逻辑随板级源码保留，实际 SAE 互操作性以机型测试为准。
+已有 OpenWrt 独立分区可以选择重装，重装会替换 OpenWrt 文件系统及配置。从 1.0.0 起，用签名的完整发行包升级：设备网页“系统 → 系统更新”在线升级，或者用便携入口 `--update` 从电脑升级；设置、账号和自装软件包保留，旧系统可以回退，见[设备端全量更新](FUSION-UPDATE.zh-CN.md)。基础镜像的构建会检查可选 VPN 引擎；PassWall2、OpenClash 作为签名扩展包单独发布，在设备网页“系统 → 扩展包”安装，见[扩展包设计](EXTENSIONS.zh-CN.md)。Wi‑Fi 兼容逻辑随板级源码保留，实际 SAE 互操作性以机型测试为准。
 
 ## 复现构建
 
@@ -343,5 +343,42 @@ R1 的未测项：
 1. V50、U30 Pro、F50 Pro 没有实机，后端的保留数据安装和卸载在这些机型上只有离线覆盖。
 2. 电脑端原生安装器和 OpenWrt-Tools.apk 不在 R1 内，由阶段 G 取代。
 3. GitHub 上 main 的 Tests 工作流：Ubuntu、Windows 通过；macOS 两次排队 15 分钟没有分到运行器就被取消，没有执行任何步骤，待重跑。
+
+### R2：fusion-1.1.0 上机验收和发布（阶段 F，2026-12-02）
+
+| 项 | 结果 |
+| --- | --- |
+| 包 | `refactor/b-extensions` 的 `2751b2ed`，构建 B24。签名通用包 `MU300-fusion-1.1.0-universal-portable.zip`，84,046,754 字节，SHA-256 `34179f9d0d05d49760df0cb58df8b36d8986caac83365c50927a10655b032e72`；版本索引 `fusion-index.json`（`5c00d7db…`，签名 `f58be653…`）。构建机 `/srv/fusion/t-ext/release/r2-2751b2ed/` |
+| 签名 | 通用包、版本索引、扩展包和扩展索引都经维护者逐次同意，用发布密钥 `mu300-fusion`（`SHA256:79gukGbu…`）签名；仓库工具、OpenSSH 的 `ssh-keygen` 和设备端校验器都验证通过 |
+| 发布 | GitHub Release `fusion-1.1.0`（最新版），带说明的标签指向 `2751b2ed`；Release `extensions`（不是最新版）：扩展索引 `a7a2c41c…`、PassWall2 26.11.23-3（`df157bc3…`）、OpenClash 0.48.002-1（`6e350d1b…`）。GitHub 记录的资产摘要与签名文件一致 |
+| 最后一轮（U30 Air） | 用 R1 便携包的命令行重装 1.0.0（364 s，只清空 `mu300root`），准备用户状态：主机名、时区、指示灯亮度、R1 的 PassWall2 包和一处配置、htop、标记文件、数据卡 SIM2。然后依次：① 便携入口 `--update` 到 R2：所有 `etc/config` 与升级前相同，htop 联网重装，PassWall2 从扩展索引重装（33/33），旧 OTA 插件和 `/etc/unisoc-ota` 已清理，系统文件比对和整套检查（27 节）与上一轮相同；② 网页升级到只用于测试的 1.1.1-test（rpcd 的 umask 为 0077）：约 1 min 进入新系统，根目录 0755，设置相同，PassWall2 用保留的副本离线重装；③ 网页后端回退到 R2，约 45 s；④ 便携入口 `--update` 到 1.1.1-test，再 `--rollback` 回 R2 |
+| 在线检查 | 发布后恢复默认地址，设备直接从 GitHub 检查：系统“已是最新版本”（fusion-1.1.0）；扩展索引验签通过，PassWall2 26.11.23-3 已装、无更新，OpenClash 可装 |
+| PassWall2 build 3 | 经扩展页后端从 26.11.23-2 原地升级：新增 `sing-box` 1.13.21、`kmod-tun`、`kmod-inet-diag`，更新 `luci-app-passwall2`（r1 → r2）和 4 个翻译包，36/36 个软件包在系统中，配置保留，没有 `*.apk-new`。页面上“路由器本机代理”“客户端代理”恢复为可勾选，“高级设置”的“TCP 代理方式”恢复（REDIRECT/TPROXY），节点类型有 Xray 和 sing-box；sing-box 的编译标签与文档一致，它自带的服务默认关闭、没有运行 |
+
+R2 过程中发现并已修复的问题：
+
+1. **R1 的 dropbear 没有 SFTP**（`f75d08ff`）：便携入口的上传改为经 `cat` 流式写入，上传后核对 SHA-256，损坏时什么都不启动。
+2. **更新后首次启动把设置改回默认**（`9636d665`、`f3974a70`、`24930809`）：`90-mu300` 和 Pro 的 `99-u30pro` 每次首次启动都写默认值，主机名、时区、语言、主题、指示灯、LAN、WAN、DHCP 和防火墙被改回。现在这些默认值只在首次设置（还没有 `system.mu300_leds`）时写，发布说明已补充。
+3. **网页在很快结束的操作后停在旧状态**（`831fd366`）：开始操作后第一次查询可能还读到上一次的记录，页面就停止查询。现在开始后一直查询，直到记录变化（最多 30 次）。
+4. **网页升级后卡在首次启动**（`2751b2ed`）：rpcd 的 umask 是 077，网页启动的 `fusion-update` 解出的新系统根目录（打包的 tar 没有 `./` 条目）成了 0700，非 root 的 ubusd 进不去，系统只回应 ping。在设备旁断电重启后进入 Android，经无线 ADB 和 root 只把 `openwrt` 改回 0755、清零 `boot-tries` 再切回，系统就正常启动，证实了原因。同一原因还使 `release.json`、`image-version`、`image-packages`、`user-packages/`、`opt/mu300/android` 成为 600/700。修复：`fusion-update` 开头设 `umask 022`，`apply_one` 显式把新根目录设为 0755；测试以 umask 077 运行更新器。修复后网页升级的这些文件都是 0644/0755。
+5. **PassWall2 页面误报“缺少组件，透明代理不可用”**（`16c7772b`）：两套内核把 `nft_redir`、`nft_tproxy`、`nft_socket` 编进内核，`lsmod` 里看不到，页面隐藏了透明代理的开关，实际规则能正常加载。扩展构建器新增配方补丁（随包放在 `LICENSES/patches/`），PassWall2 build 3 同时读取 `modules.builtin`，并加入 sing-box。
+
+观察和未处理的小问题：
+
+1. 官方软件源在同一版本号下重新发布过部分包（bluez 5.83-r1、glib2、python3-cryptography 和 5 个 LuCI 包，大小不同），所以 B22 与 B23 的镜像包含的这些包不同；B23 与 B24 相同。构建锁定的是签名索引，不是单个包。
+2. 网页“运行记录”里会出现扩展索引的整段 JSON；页面状态里有英文消息（如“up to date”）。
+3. 更新日志“packages installed on the device”一节会列出扩展的软件包并说要挪开其配置，随后 `new_system_hook` 才把它们去掉、把配置放回。结果正确，日志容易误读。
+4. 残留同名的旧下载文件时，第一次下载会失败一次，重试成功。
+5. 镜像里 `dev/null` 和 `tmp/log/apk.log` 是普通文件（系统文件比对“其他”类的 4 项，各轮相同）。
+6. PassWall2 的节点类型下拉框改变时会自动提交表单，改动进入 LuCI 会话的暂存区（未保存）。测试时误触一次，已用 `uci revert` 撤销。
+7. 重装后数据卡回到默认的 SIM1。这台设备的 SIM1 在 4G/5G 都只注册到紧急服务（状态 8），SIM2 正常；与系统更新无关。
+8. 浏览器面板曾提示页面写过剪贴板；系统更新页和它加载的脚本没有剪贴板代码，没有复现。
+9. `extensions` 比 R2 早约 2 分钟发布，期间它是仓库唯一的 Release，被 GitHub 标为最新；R2 以最新版发布后恢复。
+
+R2 的未测项：
+
+1. V50、U30 Pro、F50 Pro 没有实机：Pro 的原生 boot 更新和扩展包只有离线覆盖。
+2. 网页在线升级要能访问 GitHub；镜像地址的用法没有实测。
+3. PassWall2 只验证了页面、程序版本和规则加载，没有接真实节点做端到端的代理测试；OpenClash 在 B22 那一轮上过机（安装、互斥组提示、卸载），R2 上没有重新安装。
 
 相关资料还有[整合结构](FUSION-INTEGRATED.zh-CN.md)、[离线测试和构建依赖](FUSION-DELIVERY.zh-CN.md)及[源码集成记录](FUSION-PR-STATUS.md)。
