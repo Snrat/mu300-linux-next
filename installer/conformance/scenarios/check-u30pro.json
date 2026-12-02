@@ -1,0 +1,34 @@
+{
+  "mode": "--check",
+  "comment": "The U30 Pro (MU5358, UMS9632): its native product.",
+  "device": {
+    "profile": "u30pro"
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "hello"
+      },
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "probe",
+        "params": {
+          "serial": "<SERIAL>",
+          "method": "part"
+        }
+      }
+    ]
+  },
+  "expect_error": false,
+  "go": {
+    "kind": "protocol"
+  }
+}

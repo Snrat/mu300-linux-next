@@ -9,6 +9,7 @@
 - [x] 假 adb：`installer/engine/internal/fakedev` 与 `cmd/fakeadb`。测试在 Linux 上跑脚本层和沙箱存储层（含“沙箱里的命令写不到主机”的检查），在 Windows 上跑脚本层。
 - [x] 测试包（`make_bundle.py`）、假设备（`device.py`）、参考驱动（`reference.py`）、运行器（`run.py`）和第一批 6 个基线：设备列表 2 个，`--check` 的只读部分 3 个（原厂布局、已安装、未加密且有空闲区），`--backup` 1 个。从全新组出的包重跑，结果与基线逐行相同；`tests/test_engine.py` 的 `Conformance` 在 Linux（bubblewrap、Go 1.27）上每次都这样重跑。
 - [x] Go 侧第一批（G2）：`devices-*` 和 `check-*` 由 Go 版的协议服务回答同样的请求，响应和设备轨迹与基线逐行相同；`backup-u30air` 由 `fusion-install --backup` 执行，设备轨迹和 17 个备份文件（含 `identity.json`、`checksums.json`）逐字节相同。`tests/test_engine.py` 的 `Conformance` 两个方向都跑。之后每实现一个模式，就给对应场景加上 `go` 一节。
+- [x] G2 第二批 23 个场景，Python 与 Go 两侧逐行相同：五个机型（F50、V50、M3、U30 Pro、F50 Pro）的产品选择；型号不明和 V50 平台不符被拒绝；未签名（无 `allow_unsigned`）、签名文件损坏、非发布密钥签名、用途不符的签名被拒绝；未授权设备、两台设备时的序列号选择；Android 未开机完成、未完成初始化、没有 su、su 未授权四种未就绪状态；空闲区起点的旧 ext4 和早期 MU300 原始偏移处的旧 F2FS 不算空闲；以及 `fusion-install` 的 `--devices`、`--check` 在成功、未获 root、未签名时的设备通信与退出码。共 29 个场景。
 - [ ] 假 SSH（G3 之前）
 
 ## 组成
@@ -92,12 +93,12 @@
 }
 ```
 
-`device.layout` 是运行器内置的几种存储布局（有空闲区、userdata 占满、已有 OpenWrt 分区、UFS 4K 块等），由 GPT 生成器写成整盘文件。场景按 G 的步骤逐批加入：
+场景的 `device` 交给 `device.py`：`profile`（u30air、f50、v50、m3、u30pro、f50pro、unknown）、`layout`（stock、gap-4g、installed）、`encryption`（fbe、none）、`slot`、`state`、`props`（覆盖属性）、`rules`（排在默认规则之前）、`more_devices`、`gap_filesystem`（在空闲区写一个旧 ext4 或 F2FS 超级块的魔数）。`bundle` 可以要求测试包的变体：`signature` 为 `garbage`、`foreign`（临时密钥）或 `other-purpose`（另一个命名空间）。UFS 和 4K 逻辑块目前只由存储向量覆盖。`go` 一节：`{"kind": "protocol"}` 把同样的请求发给 Go 版的协议服务；`{"kind": "cli", "args": [...], "exit": N, "compare": ["adb", "file"]}` 运行 `fusion-install`，只比较设备通信和文件。场景按 G 的步骤逐批加入：
 
 | 批次 | 场景 |
 |---|---|
-| G1 | 设备列表、多台设备、未授权；`--check`、`--backup` 的只读部分 |
-| G2 | 机型识别各分支与型号不符；包签名的有效、未签名、篡改；GPT 读取与空闲区判断 |
+| G1（已完成） | 设备列表、多台设备、未授权；`--check`、`--backup` 的只读部分 |
+| G2（已完成） | 机型识别各分支与型号不符；包签名的未签名、损坏、非发布密钥、用途不符；GPT 读取与空闲区判断；设备未就绪的各状态；命令行的退出码 |
 | G3 | 三种安装（GPT 空闲区、在线缩容、格式化）、重装、卸载、TF、临时启动、扩展包随装；每个台账节点中断后续装；两个进程抢同一台设备；Python 建立、Go 续装 |
 | G3 | 升级、回退（假 SSH）：口令错误、空间不足、版本不新、设备端失败、重启后版本不符 |
 

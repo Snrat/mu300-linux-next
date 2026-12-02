@@ -1,0 +1,34 @@
+{
+  "mode": "--check",
+  "comment": "A phone of no Fusion model: package refuses it; probe then has no package.",
+  "device": {
+    "profile": "unknown"
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "hello"
+      },
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "probe",
+        "params": {
+          "serial": "<SERIAL>",
+          "method": "part"
+        }
+      }
+    ]
+  },
+  "expect_error": true,
+  "go": {
+    "kind": "protocol"
+  }
+}

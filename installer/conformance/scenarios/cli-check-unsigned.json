@@ -1,0 +1,40 @@
+{
+  "mode": "--check",
+  "comment": "fusion-install --check without --allow-unsigned on an unsigned bundle: refused before any product is composed, exit 1.",
+  "device": {
+    "profile": "u30air"
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "devices"
+      },
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>"
+        }
+      }
+    ]
+  },
+  "expect_error": true,
+  "go": {
+    "kind": "cli",
+    "args": [
+      "--check",
+      "--bundle",
+      "<BUNDLE>",
+      "--state",
+      "<STATE>",
+      "--serial",
+      "<SERIAL>"
+    ],
+    "exit": 1,
+    "compare": [
+      "adb",
+      "file"
+    ]
+  }
+}

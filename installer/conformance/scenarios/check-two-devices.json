@@ -1,0 +1,54 @@
+{
+  "mode": "--check",
+  "comment": "Two authorized devices: package without a serial refuses; with one it selects it.",
+  "device": {
+    "profile": "u30air",
+    "more_devices": [
+      {
+        "serial": "FUSIONCONF02",
+        "state": "device",
+        "product": "MU300",
+        "model": "F50",
+        "device": "MU300"
+      }
+    ]
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "probe",
+        "params": {
+          "serial": "FUSIONCONF02",
+          "method": "part"
+        }
+      },
+      {
+        "command": "probe",
+        "params": {
+          "serial": "<SERIAL>",
+          "method": "part"
+        }
+      }
+    ]
+  },
+  "expect_error": true,
+  "go": {
+    "kind": "protocol"
+  }
+}

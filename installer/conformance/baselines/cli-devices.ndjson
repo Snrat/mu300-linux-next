@@ -1,0 +1,2 @@
+{"boot": 0, "cmd": "-l", "exit": 0, "kind": "devices"}
+{"command": "devices", "data": {"ok": true, "result": [{"label": "U30_Air", "serial": "FUSIONCONF01", "state": "device", "wireless": false}]}, "kind": "response"}

@@ -1,0 +1,12 @@
+{"boot": 0, "cmd": "-l", "exit": 0, "kind": "devices"}
+{"boot": 0, "cmd": "-l", "exit": 0, "kind": "devices"}
+{"boot": 0, "by": "exec", "cmd": "getprop ro.product.model", "exit": 0, "kind": "shell", "serial": "FUSIONCONF01"}
+{"boot": 0, "by": "exec", "cmd": "getprop ro.product.device", "exit": 0, "kind": "shell", "serial": "FUSIONCONF01"}
+{"boot": 0, "by": "exec", "cmd": "getprop ro.board.platform", "exit": 0, "kind": "shell", "serial": "FUSIONCONF01"}
+{"boot": 0, "by": "exec", "cmd": "getprop ro.boot.slot_suffix", "exit": 0, "kind": "shell", "serial": "FUSIONCONF01"}
+{"boot": 0, "by": "exec", "cmd": "getprop ro.boot.verifiedbootstate", "exit": 0, "kind": "shell", "serial": "FUSIONCONF01"}
+{"boot": 0, "by": "exec", "cmd": "getprop ro.crypto.state", "exit": 0, "kind": "shell", "serial": "FUSIONCONF01"}
+{"boot": 0, "by": "exec", "cmd": "getprop ro.crypto.type", "exit": 0, "kind": "shell", "serial": "FUSIONCONF01"}
+{"boot": 0, "by": "exec", "cmd": "getprop sys.boot_completed", "exit": 0, "kind": "shell", "serial": "FUSIONCONF01"}
+{"command": "devices", "data": {"ok": true, "result": [{"label": "U30_Air", "serial": "FUSIONCONF01", "state": "device", "wireless": false}]}, "kind": "response"}
+{"command": "package", "data": {"error": "ValueError: This Fusion bundle is not signed, so its origin cannot be verified; only for a build you made yourself, add --allow-unsigned / 此通用包没有签名，无法验证来源；只有自己构建的包才可加 --allow-unsigned", "ok": false}, "kind": "response"}

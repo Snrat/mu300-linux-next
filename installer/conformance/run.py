@@ -83,6 +83,28 @@ def build_fakeadb(work):
     return build_go(work, 'fakeadb')
 
 
+def bundle_variant(source, target, variant):
+    """A copy of the bundle changed as a scenario asks: its signature replaced by garbage, by one from a
+    key that is not a release key, or by one made for another purpose (namespace)."""
+    shutil.copytree(source, target, symlinks=True)
+    catalog = target / 'fusion-bundle.json'
+    signature = target / 'fusion-bundle.json.sig'
+    kind = variant.get('signature')
+    if kind == 'garbage':
+        signature.write_text('this is not a signature\n', encoding='ascii')
+    elif kind in ('foreign', 'other-purpose'):
+        with tempfile.TemporaryDirectory(prefix='fusion-conformance-key-') as keys:
+            key = Path(keys) / 'key'
+            subprocess.run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-C', 'conformance', '-f', str(key)],
+                           check=True)
+            namespace = 'mu300-fusion-bundle' if kind == 'foreign' else 'file'
+            subprocess.run(['ssh-keygen', '-q', '-Y', 'sign', '-f', str(key), '-n', namespace, str(catalog)],
+                           check=True, stdin=subprocess.DEVNULL)
+    elif kind is not None:
+        raise ValueError('unknown bundle variant ' + kind)
+    return target
+
+
 def trace(device_dir, normalizer):
     """The fake adb's trace, normalised; pushed text files are hashed after normalising their text."""
     out = []
@@ -129,6 +151,8 @@ def run_one(name, scenario_path, root, bundle, fakeadb, reference, compare=False
     device_dir, state, home = work / 'device', work / 'state', work / 'home'
     for directory in (device_dir, state, home, work / 'bin'):
         directory.mkdir(parents=True)
+    if scenario.get('bundle'):
+        bundle = bundle_variant(bundle, work / 'bundle', scenario['bundle'])
     fake_device.build(device_dir, scenario['device'])
     (work / 'bin/adb').symlink_to(fakeadb)
     env = {'PATH': f'{work / "bin"}:/usr/local/bin:/usr/bin:/bin', 'HOME': str(home),

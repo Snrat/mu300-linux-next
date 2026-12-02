@@ -1,0 +1,31 @@
+{
+  "mode": "--devices",
+  "comment": "fusion-install --devices: the device list, exit 0.",
+  "device": {
+    "profile": "u30air"
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "devices"
+      }
+    ]
+  },
+  "expect_error": false,
+  "go": {
+    "kind": "cli",
+    "args": [
+      "--devices",
+      "--bundle",
+      "<BUNDLE>",
+      "--state",
+      "<STATE>"
+    ],
+    "exit": 0,
+    "compare": [
+      "adb",
+      "file"
+    ]
+  }
+}

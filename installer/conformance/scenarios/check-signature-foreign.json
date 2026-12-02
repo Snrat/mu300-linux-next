@@ -1,0 +1,37 @@
+{
+  "mode": "--check",
+  "comment": "A valid signature by a key that is not a release key: refused.",
+  "device": {
+    "profile": "u30air"
+  },
+  "bundle": {
+    "signature": "foreign"
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "hello"
+      },
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "probe",
+        "params": {
+          "serial": "<SERIAL>",
+          "method": "part"
+        }
+      }
+    ]
+  },
+  "expect_error": true,
+  "go": {
+    "kind": "protocol"
+  }
+}

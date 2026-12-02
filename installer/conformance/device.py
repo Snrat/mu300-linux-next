@@ -71,6 +71,7 @@ PROFILES = {
     'm3': ('MU5352', 'MU5352', 'ums9620', 'MU5352'),
     'u30pro': ('U30 Pro', 'MU5358', 'ums9632', 'U30_Pro'),
     'f50pro': ('F50 Pro', 'MU3356', 'ums9632', 'F50_Pro'),
+    'unknown': ('Pixel 9', 'tokay', 'ums9620', 'Pixel_9'),
 }
 DEFAULT_RULES = [
     {'re': r'^id -u$', 'out': '2000\n', 'label': 'shell-uid'},
@@ -160,6 +161,15 @@ def build(directory, spec):
     with disk.open('r+b') as stream:
         stream.seek((DISK_SECTORS - 33) * SECTOR)
         stream.write(last)
+        # an old, unlisted filesystem in the unallocated space: its superblock magic at SECTOR (default:
+        # the start of the first free range), which the installers must not call free
+        old = spec.get('gap_filesystem')
+        if old:
+            end = max(start + size for _, start, size in partitions)
+            sector = old.get('sector', (end + 2047) // 2048 * 2048)
+            magic = {'ext4': (1080, bytes.fromhex('53ef')), 'f2fs': (1024, bytes.fromhex('1020f5f2'))}[old['kind']]
+            stream.seek(sector * SECTOR + magic[0])
+            stream.write(magic[1])
     sysdisk = root / 'sys' / SYSFS_HOST / 'block/mmcblk0'
     write(root / 'sys' / SYSFS_HOST / 'type', 'MMC\n')
     write(root / 'sys' / SYSFS_HOST / 'cid', cid + '\n')

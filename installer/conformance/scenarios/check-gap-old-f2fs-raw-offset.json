@@ -1,0 +1,39 @@
+{
+  "mode": "--check",
+  "comment": "An old F2FS at the raw offset of early MU300 roots inside the gap: not safe.",
+  "device": {
+    "profile": "u30air",
+    "layout": "gap-4g",
+    "gap_filesystem": {
+      "kind": "f2fs",
+      "sector": 54222848
+    }
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "hello"
+      },
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "probe",
+        "params": {
+          "serial": "<SERIAL>",
+          "method": "part"
+        }
+      }
+    ]
+  },
+  "expect_error": false,
+  "go": {
+    "kind": "protocol"
+  }
+}
