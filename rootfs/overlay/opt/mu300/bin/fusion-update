@@ -27,6 +27,11 @@
 # The sources are the uci options fusion_update.main.source and .extensions_source, or the project's GitHub
 # Releases (the latest release, and the release `extensions`).
 export PATH="$PATH:/opt/mu300/bin:/opt/mu300/busybox-bin:/usr/sbin:/sbin"
+# Files and directories are made the way the image has them, whoever starts this. The web pages' backend (rpcd)
+# runs it with umask 077: an update from the System update page left the new system's root directory 0700, OpenWrt's
+# ubusd (user ubus) could reach nothing and its first boot stopped before any service (U30 Air, fusion-1.1.0 to
+# fusion-1.1.1-test); over SSH (Fusion-Install.py --update) the umask was 022 and it worked.
+umask 022
 BIN=${MU300_BIN:-/opt/mu300/bin}
 LIB=${FUSION_UPDATE_LIB:-/opt/mu300/lib/fusion-update}
 ROOT=${FUSION_ROOT:-/}

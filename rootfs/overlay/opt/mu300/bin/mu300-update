@@ -533,7 +533,9 @@ apply_one() {  # apply_one OS TAG
     [ -s "$tmp/$tarball" ] || die "$tarball was not downloaded"
 
     say "$os: unpacking"
-    rm -rf "$new"; mkdir -p "$new"
+    # the archive has no entry for its top directory: it becomes / of the new system, so its mode is set here
+    # (0700 from a caller's umask stopped OpenWrt's first boot: ubusd runs as user ubus)
+    rm -rf "$new"; mkdir -p "$new" && chmod 755 "$new"
     untar -xzpf "$tmp/$tarball" -C "$new" || { rm -rf "$new" "$tmp/$tarball"; die "unpacking failed, nothing was changed"; }
     rm -f "$tmp/$tarball"
     [ -x "$new/sbin/init" ] || [ -L "$new/sbin/init" ] || [ -x "$new/bin/busybox" ] || { rm -rf "$new"; die "the unpacked system looks wrong, nothing was changed"; }

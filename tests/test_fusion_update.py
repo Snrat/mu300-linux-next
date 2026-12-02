@@ -314,10 +314,11 @@ class Device(ShellTest):
         path, catalog = bundle(self.tmp / name, release or self.new_release, version, self.key, sign=sign)
         return path, catalog
 
-    def run_updater(self, code, shell=None, timeout=300, **env):
-        """CODE with fusion-update's functions loaded, as root would run them (no lock, no reboot)."""
+    def run_updater(self, code, shell=None, timeout=300, before='', **env):
+        """CODE with fusion-update's functions loaded, as root would run them (no lock, no reboot); BEFORE runs
+        first, in the caller's shell (the web backend's umask)."""
         shell = shell or next((s for s in self.shells if s[0] == 'busybox'), self.shells[0])
-        prelude = (f'FUSION_UPDATE_SOURCED=1 . "{BIN}/fusion-update"; '
+        prelude = (f'{before}FUSION_UPDATE_SOURCED=1 . "{BIN}/fusion-update"; '
                    'next_boot_trial() { echo armed >> "$STUBLOG/trial"; }; sync() { :; }; reboot() { echo reboot >> "$STUBLOG/reboot"; }; ')
         environment = self.env(MU300_DISK=self.disk, FUSION_ROOT=self.root, FUSION_UPDATE_LIB=self.lib, MU300_BIN=BIN,
                                MU300_SYSROOT=self.root, **env)
@@ -513,6 +514,20 @@ class Update(Device):
         result = self.run_updater('OPERATION=rollback; rollback')
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('no previous version', result.stderr)
+
+    def test_apply_started_with_umask_077_makes_the_new_system_like_the_image(self):
+        # the web pages' backend (rpcd) starts fusion-update with umask 077; the new root came out 0700 and the
+        # U30 Air's first boot of the new system stopped before any service (ubusd runs as user ubus)
+        path, _ = self.signed_bundle()
+        result = self.run_updater(f'OPERATION=apply; apply --bundle "{path}"', before='umask 077; ')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assert_updated()
+        new = self.disk / 'openwrt'
+        self.assertEqual(new.stat().st_mode & 0o777, 0o755)
+        private = [str(p.relative_to(new)) for p in [new, *new.rglob('*')]
+                   if p.is_dir() and not p.is_symlink() and (p.stat().st_mode & 0o077) == 0]
+        self.assertEqual(private, [])
+        self.assertEqual((self.disk / '.fusion-update/status.json').stat().st_mode & 0o777, 0o644)
 
     def test_failed_boot_write_restores_the_previous_system_and_boot(self):
         path, _ = self.signed_bundle()
@@ -808,9 +823,13 @@ class Extensions(Device):
         return serve(self, site).replace('fusion-index.json', 'fusion-extensions.json')
 
     def test_update_hands_the_kept_package_to_the_new_system(self):
-        result = self.apply()
+        # started the way the System update page starts it (rpcd's umask 077)
+        result = self.apply(before='umask 077; ')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assert_handed_over(self.kept)
+        new = self.disk / 'openwrt'
+        for directory in (new, new / 'etc/mu300/extensions/pending', new / 'etc/alpha'):
+            self.assertEqual(directory.stat().st_mode & 0o777, 0o755, directory)
         result = self.run_updater('OPERATION=rollback; rollback')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         ext = self.disk / 'openwrt/etc/mu300/extensions'
