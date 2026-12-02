@@ -170,6 +170,57 @@ def sig_vectors(release_index=None, extension_catalog=None):
     return vectors
 
 
+MODELS = runpy.run_path(str(TOP / 'installer/backend/model_compat.py'))
+PROFILE_VECTORS = TOP / 'installer/engine/internal/profile/testdata/vectors.json'
+PROFILE_MODELS = ['MU300', 'mu300', 'F50', 'F50 PRO', 'F50PRO', 'F50-Pro', 'F50 PRO X', 'MU3356', 'MU5358',
+                  'MU5358D', 'MU5358E', 'MU5358F', 'U30PRO', 'U30 Pro', 'U30 Air', 'U30Air', 'u30_air', 'MU5352',
+                  'M3', 'MU3351', 'V50', 'ZTE', '', '  MU5352 ', 'MU3351\nV50', 'U30\x1cAir']
+PROFILE_BOARDS = ['', 'MU5352', 'V50', 'MU3351', 'U30Air', 'ums9620_2h10_feimao', 'MU3356', 'P720S11']
+PROFILE_PLATFORMS = ['ums9620', 'ums9632', '', ' ums9620\x1f']
+PROFILE_EXPECTED = ['mu300-family', 'u30pro', 'f50pro']
+
+
+def product(model, board, platform):
+    try:
+        return {'product': MODELS['fusion_profile'](
+            {'ro.product.model': model, 'ro.product.device': board, 'ro.board.platform': platform})}
+    except ValueError as error:
+        return {'error': str(error)}
+
+
+def profile_vectors():
+    android = [[m, b, p, e, *MODELS['mu300_android'](m, b, p, e)]
+               for m in PROFILE_MODELS for b in PROFILE_BOARDS for p in PROFILE_PLATFORMS for e in PROFILE_EXPECTED]
+    products = [[m, b, p, product(m, b, p)]
+                for m in PROFILE_MODELS for b in PROFILE_BOARDS for p in PROFILE_PLATFORMS]
+    return {'android': android, 'products': products}
+
+
+def write_profile(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = ['{"source": "installer/engine/vectors/generate.py",', ' "android": [']
+    lines += ['  ' + json.dumps(v, ensure_ascii=False) + ',' for v in data['android']]
+    lines[-1] = lines[-1].rstrip(',')
+    lines += [' ],', ' "products": [']
+    lines += ['  ' + json.dumps(v, ensure_ascii=False) + ',' for v in data['products']]
+    lines[-1] = lines[-1].rstrip(',')
+    lines += [' ]}']
+    path.write_text('\n'.join(lines) + '\n', encoding='utf-8', newline='\n')
+    print(f'{path}: {len(data["android"])} android and {len(data["products"])} product vectors')
+
+
+def check_profile():
+    stored = json.loads(PROFILE_VECTORS.read_text(encoding='utf-8'))
+    fresh = profile_vectors()
+    changed = [v for kind in ('android', 'products') for v, w in zip(stored[kind], fresh[kind]) if v != w]
+    if len(stored['android']) != len(fresh['android']) or len(stored['products']) != len(fresh['products']):
+        changed.append('the vector inputs changed')
+    for v in changed[:10]:
+        print(f'changed: {v}', file=sys.stderr)
+    print(f'{PROFILE_VECTORS.name}: {len(stored["android"]) + len(stored["products"])} vectors, {len(changed)} changed')
+    return 1 if changed else 0
+
+
 def write(path, vectors):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({'source': 'installer/engine/vectors/generate.py', 'vectors': vectors},
@@ -187,12 +238,12 @@ def check():
     for name, want, got in changed:
         print(f'{name}: stored {want}, Python now {got}', file=sys.stderr)
     print(f'{SIG_VECTORS.name}: {len(data["vectors"])} vectors, {len(changed)} changed')
-    return 1 if changed else 0
+    return (1 if changed else 0) | check_profile()
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    ap.add_argument('kind', nargs='?', choices=('sig',))
+    ap.add_argument('kind', nargs='?', choices=('sig', 'profile'))
     ap.add_argument('--check', action='store_true')
     ap.add_argument('--release-index', help='directory with a signed fusion-index.json')
     ap.add_argument('--extension-catalog', help='directory with a signed fusion-extensions.json')
@@ -201,6 +252,9 @@ def main(argv=None):
         return check()
     if args.kind == 'sig':
         write(SIG_VECTORS, sig_vectors(args.release_index, args.extension_catalog))
+        return 0
+    if args.kind == 'profile':
+        write_profile(PROFILE_VECTORS, profile_vectors())
         return 0
     ap.error('give a kind or --check')
 

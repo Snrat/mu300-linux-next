@@ -20,7 +20,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
-	"unicode"
+
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 )
 
 // Namespaces of the release key (installer/backend/fusion-signers lists the ones each key may sign).
@@ -135,8 +136,8 @@ type Signature struct {
 // ParseSignature parses an armored SSH signature (OpenSSH PROTOCOL.sshsig, version 1, ssh-ed25519).
 func ParseSignature(armored string) (*Signature, error) {
 	var lines []string
-	for _, line := range splitLines(strings.TrimFunc(armored, unicode.IsSpace)) {
-		lines = append(lines, strings.TrimFunc(line, unicode.IsSpace))
+	for _, line := range pystr.SplitLines(pystr.Strip(armored)) {
+		lines = append(lines, pystr.Strip(line))
 	}
 	if len(lines) < 3 || lines[0] != armorBegin || lines[len(lines)-1] != armorEnd {
 		return nil, fail("Not an SSH signature")
@@ -198,30 +199,6 @@ func asciiReplace(b []byte) string {
 		}
 	}
 	return s.String()
-}
-
-// splitLines splits like Python's str.splitlines(): \n, \r, \r\n, \v, \f, \x1c-\x1e, \x85, U+2028, U+2029.
-func splitLines(text string) []string {
-	var lines []string
-	runes := []rune(text)
-	start := 0
-	for i := 0; i < len(runes); i++ {
-		switch runes[i] {
-		case '\n', '\v', '\f', 0x1c, 0x1d, 0x1e, 0x85, 0x2028, 0x2029:
-			lines = append(lines, string(runes[start:i]))
-			start = i + 1
-		case '\r':
-			lines = append(lines, string(runes[start:i]))
-			if i+1 < len(runes) && runes[i+1] == '\n' {
-				i++
-			}
-			start = i + 1
-		}
-	}
-	if start < len(runes) {
-		lines = append(lines, string(runes[start:]))
-	}
-	return lines
 }
 
 var p25519 = new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 255), big.NewInt(19))
@@ -287,7 +264,7 @@ func fields(line string, number int) ([]string, error) {
 		if c == '"' {
 			quoted = !quoted
 		}
-		if unicode.IsSpace(c) && !quoted {
+		if pystr.IsSpace(c) && !quoted {
 			if current.Len() > 0 {
 				out = append(out, current.String())
 				current.Reset()
@@ -363,9 +340,9 @@ type Signer struct {
 // AllowedSigners parses an allowed-signers file. A line ssh-keygen would not read is refused.
 func AllowedSigners(text string) ([]Signer, error) {
 	var entries []Signer
-	for i, line := range splitLines(text) {
+	for i, line := range pystr.SplitLines(text) {
 		number := i + 1
-		line = strings.TrimFunc(line, unicode.IsSpace)
+		line = pystr.Strip(line)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}

@@ -1,0 +1,26 @@
+{
+  "comment": "Android identities of the Fusion models, in the order they are tried. Same rules as installer/backend/model_compat.py (mu300_android, fusion_profile); the vectors in testdata/ hold the two together. names = the stripped, upper-cased ro.product.model and ro.product.device; text = model + newline + device as reported.",
+  "rules": [
+    {"profile": "f50pro", "names_any": ["MU3356"], "names_fullmatch": ["F50[ _-]?PRO"],
+     "match": {"platform": "ums9632"}},
+    {"profile": "u30pro", "names_any": ["MU5358", "MU5358D", "MU5358E"], "names_fullmatch": ["U30[ _-]?PRO"],
+     "match": {"platform": "ums9632"}},
+    {"profile": "v50", "names_any": ["MU3351", "V50"],
+     "match": {"names_all": ["MU3351", "V50"], "platform": "ums9620"}, "expected_board": "MU3351 / ums9620"},
+    {"profile": "u30air", "names_any": ["MU5352"],
+     "match": {"names_exact": ["MU5352", "MU5352"], "platform": "ums9620"}, "expected_board": "MU5352 / MU5352 / ums9620"},
+    {"profile": "u30air", "text_search": "(?i)U30.?Air", "match": {}},
+    {"profile": "f50", "text_search": "(?i)MU300|F50", "match": {}}
+  ],
+  "unmatched_profile": "mu300-family",
+  "native_profiles": ["u30pro", "f50pro"],
+  "expected_models": {
+    "f50pro": ["MU3356 / F50 Pro"],
+    "u30pro": ["MU5358 / U30 Pro"],
+    "default": ["MU300", "F50", "V50", "U30 Air", "M3 (MU5352)"]
+  },
+  "products": {
+    "ums9632": {"per_name": ["u30pro", "f50pro"]},
+    "ums9620": {"profiles": ["u30air", "f50", "v50"], "product": "mu300"}
+  }
+}
