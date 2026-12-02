@@ -66,6 +66,16 @@ type Config struct {
 	Mapped      []string          `json:"mapped,omitempty"`      // device path prefixes rewritten into root/
 	SectorSize  int               `json:"sector_size,omitempty"` // blockdev --getss (512)
 	Df          map[string]Mount  `json:"df,omitempty"`          // mount point -> what df reports
+	SSH         *SSHConfig        `json:"ssh,omitempty"`         // the device as an OpenWrt SSH server (fakessh)
+}
+
+// SSHConfig is the device's SSH side: OpenWrt's dropbear after the installation boots.
+type SSHConfig struct {
+	Listen   string `json:"listen"`                // e.g. 192.168.77.1:22 inside the harness's network namespace
+	Password string `json:"password"`              // root's password
+	KeySeed  string `json:"host_key_seed"`         // the Ed25519 host key derives from it (a stable fingerprint)
+	After    int    `json:"available_after_boots"` // connections are dropped before this many adb reboots
+	Rules    []Rule `json:"rules,omitempty"`
 }
 
 // Mount is one line of df, in KiB.
@@ -125,12 +135,12 @@ func Open(dir string) (*Fake, error) {
 	if err := json.Unmarshal(data, &f.Config); err != nil {
 		return nil, fmt.Errorf("device.json: %w", err)
 	}
-	for i := range f.Config.Rules {
-		if f.Config.Rules[i].re, err = regexp.Compile(f.Config.Rules[i].Re); err != nil {
-			return nil, fmt.Errorf("device.json rule %d: %w", i, err)
-		}
-		if f.Config.Rules[i].Label == "" {
-			f.Config.Rules[i].Label = fmt.Sprintf("rule:%d", i)
+	if err := compile(f.Config.Rules, "rule"); err != nil {
+		return nil, err
+	}
+	if f.Config.SSH != nil {
+		if err := compile(f.Config.SSH.Rules, "ssh rule"); err != nil {
+			return nil, err
 		}
 	}
 	if f.Config.Level == "" {
@@ -146,6 +156,19 @@ func Open(dir string) (*Fake, error) {
 		f.Config.SectorSize = 512
 	}
 	return f, nil
+}
+
+func compile(rules []Rule, what string) error {
+	for i := range rules {
+		var err error
+		if rules[i].re, err = regexp.Compile(rules[i].Re); err != nil {
+			return fmt.Errorf("device.json %s %d: %w", what, i, err)
+		}
+		if rules[i].Label == "" {
+			rules[i].Label = fmt.Sprintf("%s:%d", strings.ReplaceAll(what, " ", "-"), i)
+		}
+	}
+	return nil
 }
 
 // Root is the directory standing for the device's /.

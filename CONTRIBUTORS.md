@@ -44,7 +44,7 @@ GitHub 的 Contributors 侧栏只统计默认分支上的提交作者，而且�
 | btproxy、noiseprotocol、aiomqtt、dbus-next、paho-mqtt、typing_extensions | 蓝牙代理的 Python 依赖，许可见 `openwrt/overlay/usr/lib/unisoc-bluetooth/vendor/licenses/` |
 | [nothings/stb](https://github.com/nothings/stb) | U30 Pro 屏幕程序使用的 `stb_image.h` |
 | [XTLS/Xray-core](https://github.com/XTLS/Xray-core)、[heiher/hev-socks5-tunnel](https://github.com/heiher/hev-socks5-tunnel) | 上游 VPN 模块使用的引擎（也可改用 sing-box）。Fusion 的默认镜像不带这类代理应用，Xray-core 只进入单独分发的 PassWall2 扩展包 |
-| [Go](https://go.dev/) 标准库、[golang.org/x/text](https://pkg.go.dev/golang.org/x/text) | 安装引擎 `installer/engine`（BSD-3-Clause）；`x/text` 提供与 Python `str.casefold` 对应的 Unicode case folding。依赖版本见 `installer/engine/go.mod` 和 `go.sum` |
+| [Go](https://go.dev/) 标准库、[golang.org/x/text](https://pkg.go.dev/golang.org/x/text)、[golang.org/x/crypto](https://pkg.go.dev/golang.org/x/crypto) | 安装引擎 `installer/engine`（BSD-3-Clause）；`x/text` 提供与 Python `str.casefold` 对应的 Unicode case folding；`x/crypto/ssh` 是经 SSH 校验安装、升级和回退的客户端，也是对照工具的假 SSH 服务器（它依赖的 `golang.org/x/sys` 随之引入）。依赖版本见 `installer/engine/go.mod` 和 `go.sum` |
 
 ## 提交作者
 
