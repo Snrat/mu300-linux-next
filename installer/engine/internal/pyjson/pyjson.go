@@ -122,13 +122,32 @@ func Equals(v any, want int64) bool {
 // Dumps encodes like json.dumps(v, sort_keys=True, separators=(',', ':'), ensure_ascii=True).
 func Dumps(v any) (string, error) {
 	var b strings.Builder
-	if err := encode(&b, v); err != nil {
+	if err := encode(&b, v, ",", ":"); err != nil {
 		return "", err
 	}
 	return b.String(), nil
 }
 
-func encode(b *strings.Builder, v any) error {
+// DumpsSpaced encodes like json.dumps(v, sort_keys=True, ensure_ascii=True): the default separators.
+func DumpsSpaced(v any) (string, error) {
+	var b strings.Builder
+	if err := encode(&b, v, ", ", ": "); err != nil {
+		return "", err
+	}
+	return b.String(), nil
+}
+
+// FromGo converts a Go value (maps, slices, numbers, ordered maps: anything encoding/json writes) to the
+// values Dumps takes.
+func FromGo(v any) (any, error) {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	return Decode(data)
+}
+
+func encode(b *strings.Builder, v any, item, key string) error {
 	switch t := v.(type) {
 	case nil:
 		b.WriteString("null")
@@ -148,11 +167,11 @@ func encode(b *strings.Builder, v any) error {
 		str(b, t)
 	case []any:
 		b.WriteByte('[')
-		for i, item := range t {
+		for i, element := range t {
 			if i > 0 {
-				b.WriteByte(',')
+				b.WriteString(item)
 			}
-			if err := encode(b, item); err != nil {
+			if err := encode(b, element, item, key); err != nil {
 				return err
 			}
 		}
@@ -163,11 +182,11 @@ func encode(b *strings.Builder, v any) error {
 		b.WriteByte('{')
 		for i, k := range keys {
 			if i > 0 {
-				b.WriteByte(',')
+				b.WriteString(item)
 			}
 			str(b, k)
-			b.WriteByte(':')
-			if err := encode(b, t.Values[k]); err != nil {
+			b.WriteString(key)
+			if err := encode(b, t.Values[k], item, key); err != nil {
 				return err
 			}
 		}

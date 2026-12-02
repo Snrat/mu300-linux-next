@@ -1,0 +1,38 @@
+{
+  "mode": "--install",
+  "comment": "wipe requested: no online inspection; an erase-data plan.",
+  "device": {
+    "profile": "u30air"
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "part",
+            "size_gib": 4,
+            "wipe": true
+          }
+        }
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "expect_error": false,
+  "go": {
+    "kind": "protocol"
+  }
+}

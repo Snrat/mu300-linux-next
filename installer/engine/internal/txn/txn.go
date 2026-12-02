@@ -223,7 +223,7 @@ func newID() string {
 }
 
 // Create saves a new ready record for a plan.
-func (s *Store) Create(pkg map[string]any, device any, choices, plan map[string]any) (Record, error) {
+func (s *Store) Create(pkg map[string]any, device any, choices map[string]any, plan any) (Record, error) {
 	r := Record{"version": Version, "id": newID(), "created": Now(), "status": "ready", "stage": "plan",
 		"device": device, "package": pkg, "choices": choices, "plan": plan, "completed": []any{}, "effects": map[string]any{},
 		"legacy": nil, "unsafe": false, "cancel_requested": false, "error": nil, "result": nil}

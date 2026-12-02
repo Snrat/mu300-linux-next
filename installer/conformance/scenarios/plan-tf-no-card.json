@@ -1,0 +1,36 @@
+{
+  "mode": "--install",
+  "comment": "TF without a card: refused.",
+  "device": {
+    "profile": "u30air"
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "tf"
+          }
+        }
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "expect_error": true,
+  "go": {
+    "kind": "protocol"
+  }
+}

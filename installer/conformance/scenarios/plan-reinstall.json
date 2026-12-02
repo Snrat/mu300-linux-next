@@ -1,0 +1,37 @@
+{
+  "mode": "--install",
+  "comment": "An existing installation: a reinstall plan of its partition.",
+  "device": {
+    "profile": "u30air",
+    "layout": "installed"
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "reinstall"
+          }
+        }
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "expect_error": false,
+  "go": {
+    "kind": "protocol"
+  }
+}

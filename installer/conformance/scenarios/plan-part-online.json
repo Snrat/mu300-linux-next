@@ -1,0 +1,37 @@
+{
+  "mode": "--install",
+  "comment": "Stock layout, metadata-encrypted F2FS: an online shrink plan keeping Android data.",
+  "device": {
+    "profile": "u30air"
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "part",
+            "size_gib": 4
+          }
+        }
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "expect_error": false,
+  "go": {
+    "kind": "protocol"
+  }
+}

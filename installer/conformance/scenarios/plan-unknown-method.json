@@ -1,0 +1,36 @@
+{
+  "mode": "--install",
+  "comment": "An unknown method: refused by the probe.",
+  "device": {
+    "profile": "u30air"
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "foo"
+          }
+        }
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "expect_error": true,
+  "go": {
+    "kind": "protocol"
+  }
+}

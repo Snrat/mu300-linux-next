@@ -281,6 +281,9 @@ func TestStorageLevel(t *testing.T) {
 	if out, errs, code := run(`su -c 'blockdev --getsize64 /dev/block/by-name/boot_a; getprop ro.board.platform; setprop sys.fusion 1; getprop sys.fusion'`); code != 0 || out != "32768\nums9620\n1\n" {
 		t.Errorf("tools: %d %q %s", code, out, errs)
 	}
+	if out, errs, code := run(`su -c 'readlink -f /dev/block/by-name/boot_a'`); code != 0 || out != "/dev/block/by-name/boot_a\n" {
+		t.Errorf("readlink answers with the device path: %d %q %s", code, out, errs)
+	}
 	if out, errs, code := run(`df -Pk /data/local/tmp | tail -n1 | awk '{print $4, $6}'`); code != 0 || out != "600 /data\n" {
 		t.Errorf("df: %d %q %s", code, out, errs)
 	}

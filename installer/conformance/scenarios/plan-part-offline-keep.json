@@ -1,0 +1,39 @@
+{
+  "mode": "--install",
+  "comment": "Unencrypted userdata, shrink_strategy format: no online inspection; an offline shrink that keeps Android data.",
+  "device": {
+    "profile": "u30air",
+    "encryption": "none"
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "part",
+            "size_gib": 4,
+            "shrink_strategy": "format"
+          }
+        }
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "expect_error": false,
+  "go": {
+    "kind": "protocol"
+  }
+}

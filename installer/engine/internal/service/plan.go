@@ -1,0 +1,216 @@
+package service
+
+import (
+	"bytes"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
+	"math/big"
+	"strings"
+
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/plan"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyjson"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
+)
+
+// HotspotKeyChars is the alphabet of the device's hotspot-start, without I O l 0 1.
+const HotspotKeyChars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
+
+// HotspotKey is the MU300 default hotspot password: 12 characters of HotspotKeyChars.
+func HotspotKey() string {
+	var b strings.Builder
+	limit := big.NewInt(int64(len(HotspotKeyChars)))
+	for i := 0; i < 12; i++ {
+		n, err := rand.Int(rand.Reader, limit)
+		if err != nil {
+			panic(err)
+		}
+		b.WriteByte(HotspotKeyChars[n.Int64()])
+	}
+	return b.String()
+}
+
+// modelFingerprint is model_compat.fingerprint: what a model-mismatch approval is bound to.
+func modelFingerprint(pkg map[string]any, device probe.Device, method string) (string, error) {
+	packaged := map[string]any{}
+	for _, k := range []string{"adapter", "profile", "kernel", "layout", "payloads"} {
+		packaged[k] = pkg[k]
+	}
+	described := map[string]any{}
+	for _, k := range []string{"serial", "cid", "model", "board", "system", "model_mismatch"} {
+		described[k] = device.Value(k)
+	}
+	if platform, ok := device.Get("platform"); ok {
+		described["platform"] = platform
+	}
+	value, err := pyjson.FromGo(map[string]any{"package": packaged, "device": described, "method": method})
+	if err != nil {
+		return "", err
+	}
+	text, err := pyjson.DumpsSpaced(value)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256([]byte(text))
+	return hex.EncodeToString(sum[:]), nil
+}
+
+// modelDecision is model_compat.decision: nothing for a matching model; for a mismatch, the approval
+// when the request carries the confirmation for this exact package, device and method, otherwise the
+// prompt that asks for it.
+func modelDecision(pkg map[string]any, device probe.Device, method string, params map[string]any) (*omap.Map, *omap.Map, error) {
+	warning := device.Value("model_mismatch")
+	if warning == nil {
+		return nil, nil, nil
+	}
+	token, err := modelFingerprint(pkg, device, method)
+	if err != nil {
+		return nil, nil, err
+	}
+	given, _ := params["model_token"].(string)
+	if params["model_confirmation"] == "yes" && subtle.ConstantTimeCompare([]byte(given), []byte(token)) == 1 {
+		return nil, omap.Of("fingerprint", token, "confirmation", "yes", "confirmed_at", txn.Now()), nil
+	}
+	serial, _ := device.Value("serial").(string)
+	runes := []rune(serial)
+	if len(runes) > 4 {
+		runes = runes[len(runes)-4:]
+	}
+	return omap.Of("confirmation_required", "model_mismatch", "model_token", token, "warning", warning,
+		"serial_hint", string(runes)), nil, nil
+}
+
+// uninstallStaged reports the boot marker of a staged removal in a boot image header's command line.
+func uninstallStaged(header []byte) bool {
+	area := header[44:min(1580, len(header))]
+	if i := bytes.IndexByte(area, 0); i >= 0 {
+		area = area[:i]
+	}
+	for _, word := range bytes.Fields(area) {
+		if string(word) == "openwrt.uninstall=1" {
+			return true
+		}
+	}
+	return false
+}
+
+func effectDone(record txn.Record, name string) bool {
+	effects, _ := record["effects"].(map[string]any)
+	return plan.Truthy(effects[name])
+}
+
+// Plan is the protocol's plan command: probe the device again, decide, and save the plan as a new
+// ready record. Nothing is written to the device.
+func (s *Service) Plan(params map[string]any) (any, error) {
+	if s.Package == nil {
+		return nil, pyerr.Value("Verify package first")
+	}
+	rawChoices, present := params["choices"]
+	if !present {
+		return nil, pyerr.Key("choices")
+	}
+	choices, ok := rawChoices.(map[string]any)
+	if !ok {
+		return nil, pyerr.New("AttributeError", "the choices are not an object")
+	}
+	method, _ := choices["method"].(string)
+	if s.Package["boot_payload"] != nil && method == "update" {
+		return nil, pyerr.Value("Use Reinstall with this Fusion release / 此融合版请使用重装入口")
+	}
+	selected, _ := s.Package["selection_serial"].(string)
+	if serial, _ := params["serial"].(string); selected != "" && method != "update" && selected != serial {
+		return nil, pyerr.Value("Select the Fusion bundle again for this Android device")
+	}
+	serialValue, present := params["serial"]
+	if !present {
+		return nil, pyerr.Key("serial")
+	}
+	serial, _ := serialValue.(string)
+	if _, present := choices["method"]; !present {
+		return nil, pyerr.Key("method")
+	}
+	switch method {
+	case "boot", "uninstall", "expand":
+		return nil, pyerr.Value("The Go engine does not plan %s yet / Go 引擎尚未支持此方式", method)
+	}
+	device, client, err := s.Probe(serial, method)
+	if err != nil {
+		return nil, err
+	}
+	prompt, approval, err := modelDecision(s.Package, device, method, params)
+	if err != nil || prompt != nil {
+		return prompt, err
+	}
+	if device.Value("readiness") == "ready" {
+		if err := s.noPendingMaintenance(client, device, method); err != nil {
+			return nil, err
+		}
+	}
+	if plan.NeedsOnlineInspection(device, choices) {
+		online, err := plan.InspectOnline(client, device)
+		if err != nil {
+			return nil, err
+		}
+		device.Set("online_shrink", online)
+	}
+	decided, err := plan.Install(s.Package, device, choices)
+	if err != nil {
+		return nil, err
+	}
+	record, err := s.Store.Create(s.Package, device, choices, decided)
+	if err != nil {
+		return nil, err
+	}
+	if approval != nil {
+		record["model_override"] = approval
+	}
+	directory, _ := s.Store.Directory(record["id"].(string))
+	record["data_directory"] = directory
+	record["secrets"] = map[string]any{"wifi_key": HotspotKey()}
+	if err := s.Store.Save(record); err != nil {
+		return nil, err
+	}
+	return txn.Public(record), nil
+}
+
+// noPendingMaintenance refuses a new plan while a removal or expansion of the same storage is armed:
+// in a record here, or staged in the opposite slot's boot command line (even when its record was lost).
+func (s *Service) noPendingMaintenance(client *adb.Client, device probe.Device, method string) error {
+	slot, _ := device.Value("slot").(string)
+	if slot != "_a" && slot != "_b" {
+		return pyerr.Value("Cannot identify current Android slot")
+	}
+	other := "b"
+	if slot == "_b" {
+		other = "a"
+	}
+	header, err := client.Read("dd if=/dev/block/by-name/boot_"+other+" bs=512 count=8 2>/dev/null", -1)
+	if err != nil {
+		return err
+	}
+	if len(header) != 4096 {
+		return pyerr.Value("Incomplete opposite boot header / 另一启动槽读取不完整")
+	}
+	pending := false
+	for _, item := range s.Store.List() {
+		itemDevice, _ := item["device"].(map[string]any)
+		itemChoices, _ := item["choices"].(map[string]any)
+		if itemDevice["cid"] != device.Value("cid") || item["status"] == "completed" {
+			continue
+		}
+		if method != "uninstall" && itemChoices["method"] == "uninstall" && effectDone(item, "uninstall-arm") ||
+			itemChoices["method"] == "expand" && effectDone(item, "expand-gpt") {
+			pending = true
+		}
+	}
+	if pending || uninstallStaged(header) {
+		return pyerr.Recovery("Storage maintenance is already pending. Resume/import its saved record; do not create another operation. / " +
+			"已有未完成的存储维护，请继续或导入原记录，不要创建新操作。")
+	}
+	return nil
+}

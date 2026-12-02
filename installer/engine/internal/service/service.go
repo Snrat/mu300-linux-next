@@ -7,6 +7,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -178,6 +179,8 @@ func (s *Service) Dispatch(request map[string]any) (any, error) {
 		serial, _ := text(params, "serial")
 		allow, _ := params["allow_unsigned"].(bool)
 		return s.SelectPackage(path, serial, allow)
+	case "plan":
+		return s.Plan(params)
 	case "probe":
 		if s.Package == nil {
 			return nil, pyerr.Value("Verify a package first / 请先校验安装包")
@@ -213,10 +216,17 @@ func (s *Service) Serve(in io.Reader) {
 }
 
 func (s *Service) handle(line string) {
-	d := json.NewDecoder(bytes.NewReader([]byte(line)))
-	d.UseNumber()
 	var value any
 	var id any
+	defer func() {
+		// A defect must not take the server and its device lock down with it: answer, keep serving.
+		if failure := recover(); failure != nil {
+			s.Emit("response", map[string]any{"ok": false,
+				"error": "RuntimeError: internal error / 内部错误: " + fmt.Sprint(failure)}, id)
+		}
+	}()
+	d := json.NewDecoder(bytes.NewReader([]byte(line)))
+	d.UseNumber()
 	err := d.Decode(&value)
 	request, isObject := value.(map[string]any)
 	if err == nil {

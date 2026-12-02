@@ -33,14 +33,22 @@ func (m *Map) Set(key string, value any) {
 	m.values[key] = value
 }
 
-// Get returns KEY's value.
+// Get returns KEY's value. A nil map has no keys.
 func (m *Map) Get(key string) (any, bool) {
+	if m == nil {
+		return nil, false
+	}
 	v, ok := m.values[key]
 	return v, ok
 }
 
 // Value returns KEY's value, nil when absent.
-func (m *Map) Value(key string) any { return m.values[key] }
+func (m *Map) Value(key string) any {
+	if m == nil {
+		return nil
+	}
+	return m.values[key]
+}
 
 // Delete removes KEY.
 func (m *Map) Delete(key string) {
@@ -57,10 +65,20 @@ func (m *Map) Delete(key string) {
 }
 
 // Keys are the keys in order.
-func (m *Map) Keys() []string { return append([]string(nil), m.keys...) }
+func (m *Map) Keys() []string {
+	if m == nil {
+		return nil
+	}
+	return append([]string(nil), m.keys...)
+}
 
 // Len is the number of keys.
-func (m *Map) Len() int { return len(m.keys) }
+func (m *Map) Len() int {
+	if m == nil {
+		return 0
+	}
+	return len(m.keys)
+}
 
 // MarshalJSON writes the keys in order, without HTML escaping (Python's json writes < > & as they are).
 func (m *Map) MarshalJSON() ([]byte, error) {

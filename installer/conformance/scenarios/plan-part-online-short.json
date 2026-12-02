@@ -1,0 +1,38 @@
+{
+  "mode": "--install",
+  "comment": "Too little free space to shrink online: the reason is kept and, data being encrypted, the plan erases Android data (offline, two stages).",
+  "device": {
+    "profile": "u30air",
+    "free_kib": 2000000
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "part",
+            "size_gib": 4
+          }
+        }
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "expect_error": false,
+  "go": {
+    "kind": "protocol"
+  }
+}

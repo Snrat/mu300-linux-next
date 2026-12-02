@@ -340,6 +340,7 @@
 | D19 | 签名者名单编进程序；R2 读包里的 `fusion-signers` | 包不能给自己作保 |
 | D20 | `package` 和命令行只接受通用包（文件夹或 ZIP）和已解压的安装包；单个机型发行 ZIP（`universal.unpack_single`）不再支持 | Fusion 发行只有通用包；少一条未经签名的解包路径 |
 | D21 | 存储清单脚本取自验过校验和的产品（`desktop/storage-lib.sh`），R2 取后端旁边的 `installer/runtime/storage-mu300.sh` | 同一份文件（`tests` 比对），发出的脚本逐字节相同；Go 版不读包里未签名的后端副本 |
+| D22 | 在未就绪的设备上规划（`plan`）时报“设备尚未就绪”；R2 后端先做在线缩容检查，读不到存储清单而报 `KeyError: 'storage'` | 参考实现的缺陷；设备通信相同，只是错误文字（对照工具 `differences.json`） |
 
 ## 10. 对照工具
 

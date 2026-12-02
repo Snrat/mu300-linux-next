@@ -26,6 +26,7 @@ TOP = HERE.parents[1]
 ENGINE = TOP / 'installer/engine'
 SCENARIOS = HERE / 'scenarios'
 BASELINES = HERE / 'baselines'
+DIFFERENCES = HERE / 'differences.json'
 sys.path.insert(0, str(HERE))
 import device as fake_device  # noqa: E402
 import make_bundle  # noqa: E402
@@ -202,6 +203,12 @@ def run_one(name, scenario_path, root, bundle, fakeadb, reference, compare=False
             baseline.write_text('\n'.join(lines) + '\n', encoding='utf-8')
             return 'recorded', f'{len(lines)} observations'
     expected = baseline.read_text(encoding='utf-8').splitlines()
+    if not reference:
+        # differences the contract registers (section 9): the baseline text the Go engine replaces
+        for rule in json.loads(DIFFERENCES.read_text(encoding='utf-8')).get(name, []):
+            if not re.fullmatch(r'D\d+', rule.get('contract', '')):
+                raise ValueError(f'{name}: a difference must name its contract entry')
+            expected = [line.replace(rule['baseline'], rule['go']) for line in expected]
     if compared and not reference:
         # a command-line scenario: the device traffic and the files, not the reference's protocol answers
         host_kinds = ('response', 'event', 'result', 'error', 'file')

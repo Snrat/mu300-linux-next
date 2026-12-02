@@ -1,0 +1,10 @@
+{
+  "plan-not-ready": [
+    {
+      "contract": "D22",
+      "baseline": "KeyError: 'storage'",
+      "go": "ValueError: Device is not ready / 设备尚未就绪",
+      "note": "The backend reads the online F2FS eligibility before plan_install checks readiness and fails on the missing storage inventory; the engine checks readiness first."
+    }
+  ]
+}

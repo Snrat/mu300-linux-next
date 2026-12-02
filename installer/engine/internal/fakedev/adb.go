@@ -1,6 +1,7 @@
 package fakedev
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"os"
@@ -453,7 +454,13 @@ func (f *Fake) exec(cmd string, stdout, stderr io.Writer) int {
 	if sandbox == nil {
 		sandbox = bwrap
 	}
-	code, err := sandbox(f, f.Rewrite(cmd), stdout, stderr)
+	// A device answers with device paths: what the sandbox prints under root/ (readlink -f, sha256sum,
+	// error messages) is mapped back before it reaches the installer.
+	var out, errs bytes.Buffer
+	code, err := sandbox(f, f.Rewrite(cmd), &out, &errs)
+	root := []byte(f.Root())
+	stdout.Write(bytes.ReplaceAll(out.Bytes(), root, nil))
+	stderr.Write(bytes.ReplaceAll(errs.Bytes(), root, nil))
 	if err != nil {
 		fmt.Fprintln(stderr, "fake adb:", err)
 		return 1

@@ -1,0 +1,41 @@
+{
+  "mode": "--install",
+  "comment": "A removal staged in the other slot's boot command line: any new plan is refused.",
+  "device": {
+    "profile": "u30air",
+    "boot_cmdline": {
+      "slot": "b",
+      "text": "console=ttyS1 openwrt.uninstall=1 quiet"
+    }
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "part",
+            "size_gib": 4
+          }
+        }
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "expect_error": true,
+  "go": {
+    "kind": "protocol"
+  }
+}

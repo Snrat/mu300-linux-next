@@ -101,6 +101,19 @@ def guid(text):
     return uuid.uuid5(NAMESPACE, text)
 
 
+def f2fs_superblocks(blocks, serial):
+    """The first 8 KiB of an F2FS volume of BLOCKS 4 KiB blocks: both superblock copies (at 1 KiB and
+    5 KiB), 4 KiB blocks, 512-block segments, one segment per section, no superblock checksum."""
+    sb = bytearray(3072)
+    struct.pack_into('<IHHIIIIIII', sb, 0, 0xf2f52010, 1, 16, 9, 3, 12, 9, 1, 1, 0)
+    struct.pack_into('<Q', sb, 36, blocks)
+    sb[108:124] = guid(serial + '/f2fs').bytes
+    head = bytearray(8192)
+    head[1024:4096] = sb
+    head[5120:8192] = sb
+    return bytes(head)
+
+
 def gpt(partitions, serial):
     """The primary (LBA 0-33) and backup (the last 33 sectors) GPT of PARTITIONS."""
     entries = bytearray(128 * 128)
@@ -183,11 +196,19 @@ def build(directory, spec):
         head = b''
         if name in CONTENT:
             head = xorshift(seed_of(serial + '/' + name), min(size * SECTOR, 64 << 10))
+        staged = spec.get('boot_cmdline')
+        if staged and name == 'boot_' + staged['slot']:
+            # a boot image command line (header bytes 44 on), e.g. a removal staged in the opposite slot
+            text = staged['text'].encode() + b'\0'
+            head = head[:44] + text + head[44 + len(text):]
         if name == 'userdata':
-            # what a raw read of the volume shows: F2FS's magic, or ciphertext under metadata encryption
-            head = bytearray(4096)
-            head[1024:1028] = bytes.fromhex('1020f5f2') if encryption == 'none' else xorshift(seed_of(serial), 4)
-            head = bytes(head)
+            # what a raw read of the volume shows: the F2FS superblocks, or ciphertext under metadata encryption
+            if encryption == 'none':
+                head = f2fs_superblocks(size * SECTOR // 4096, serial)
+            else:
+                head = bytearray(8192)
+                head[1024:1028] = xorshift(seed_of(serial), 4)
+                head = bytes(head)
         sparse(block / node, size * SECTOR, head)
         link(block / 'by-name' / name, '../' + node)
         write(sysdisk / node / 'partition', f'{number}\n')
@@ -197,7 +218,13 @@ def build(directory, spec):
                                          f'PARTN={number}\nPARTNAME={name}\n')
         link(root / 'sys/class/block' / node, '../../' + SYSFS_HOST + '/block/mmcblk0/' + node)
     userdata = next(n for n, (name, _, _) in enumerate(partitions, 1) if name == 'userdata')
+    userdata_size = next(size for name, _, size in partitions if name == 'userdata')
     source = '/dev/block/dm-45' if encryption == 'fbe' else f'/dev/block/mmcblk0p{userdata}'
+    if encryption == 'fbe':
+        # the metadata-encryption mapping Android mounts: the decrypted F2FS over the whole userdata
+        sparse(block / 'dm-45', userdata_size * SECTOR, f2fs_superblocks(userdata_size * SECTOR // 4096, serial))
+        write(root / 'sys/class/block/dm-45/size', f'{userdata_size}\n')
+        write(root / 'sys/class/block/dm-45/slaves' / f'mmcblk0p{userdata}' / 'dev', f'259:{userdata}\n')
     write(root / 'proc/mounts', f'/dev/root / ext4 ro,seclabel,relatime 0 0\n'
                                 f'{source} /data f2fs rw,lazytime,seclabel,nosuid,nodev,noatime 0 0\n')
     write(root / 'proc/sys/kernel/random/boot_id', str(guid(serial + '/boot/0')) + '\n')

@@ -1,0 +1,38 @@
+{
+  "mode": "--install",
+  "comment": "6 GiB with only 4 GiB unallocated: no gap fits, so the online F2FS eligibility is read; Android shrinks online.",
+  "device": {
+    "profile": "u30air",
+    "layout": "gap-4g"
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "part",
+            "size_gib": 6
+          }
+        }
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "expect_error": false,
+  "go": {
+    "kind": "protocol"
+  }
+}
