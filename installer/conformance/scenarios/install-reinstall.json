@@ -1,0 +1,43 @@
+{
+  "mode": "--reinstall-part",
+  "comment": "Reinstall into the existing 4 GiB OpenWrt partition, then the SSH verification.",
+  "device": {
+    "profile": "u30air",
+    "layout": "installed",
+    "openwrt": {}
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "reinstall"
+          }
+        }
+      },
+      {
+        "command": "start",
+        "params": {
+          "transaction": "<TXN>",
+          "confirmed": true
+        },
+        "wait": "terminal"
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "expect_final": "completed"
+}

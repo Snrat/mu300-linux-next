@@ -156,7 +156,7 @@ func (f *Fake) sshExec(cmd string, stdin io.Reader, stdout, stderr io.Writer) in
 		}
 		entry.By = rule.Label
 		if rule.Exec {
-			return f.recorded(entry, f.exec(cmd, stdout, stderr))
+			return f.recorded(entry, f.exec(rule.Rewritten(cmd, f.Dir), stdout, stderr))
 		}
 		io.WriteString(stdout, rule.Out)
 		if rule.OutFile != "" {

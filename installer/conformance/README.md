@@ -13,7 +13,8 @@
 - [x] G3a 规划（`plan`）17 个场景，两侧相同：GPT 空闲区、空闲区不够时的在线缩容、在线缩容空间不足时（加密）改为清空数据的离线两阶段、未加密保留数据的离线缩容、要求清空、2.5 GiB 的取整、重装；已有分区、无 TF 卡、大小为 0 或文字、过大、未知方式、缺少选择、另一槽已暂存卸载、设备未就绪时拒绝。未就绪一项按登记的差异 D22 比较（`differences.json`）。共 46 个场景。
 - [x] 假 SSH（`cmd/fakessh`，与假 adb 共用设备目录和轨迹）。设备有 `openwrt` 一节的场景在私有的用户和网络命名空间里运行（`netns.sh`）：`192.168.77.1` 只在其中存在，由假 SSH 监听 22 端口，两种实现都连同一个地址。
 - [x] G3b 执行框架（部分）5 个场景，两侧相同：未确认就 `start`、对未确认的计划 `resume`、空闲时 `cancel`；写入已完成、等待 OpenWrt 启动的重装经 `resume` 完成 SSH 校验（同一 CID、根分区 ext4 容量、系统可用），以及容量少 16 MiB 时以 `capacity_mismatch` 失败。记录的这种中间状态由参考驱动的 `{"harness": "set-record"}` 一步写入，两种实现相同。共 51 个场景。
-- [ ] G3c 起：执行安装本身（`carryOut`）。
+- [x] G3c 参考一侧：`install-reinstall` 由 Python 从头跑到完成（备份、厂商导入、推送载荷、生成映像、写分区、启动链同步、刷写 boot 与 misc、安装切换命令、SSH 校验），617 条观察结果，从全新组包重跑完全相同。场景可以写 `expect_final`，参考运行没有到达这个状态就不记录基线。
+- [ ] G3c Go 一侧：移植执行安装本身（`carryOut`），先是重装，再是 GPT 空闲区安装。
 
 ## 组成
 
@@ -45,7 +46,11 @@
 两个层次，场景自己选：
 
 1. **脚本层**（所有平台）：按 `device.json` 的规则（正则 → 输出、退出码）回答。`getprop`、`devices -l`、`get-state`、`connect`、`reboot` 和执行推送脚本（`run.sh`、`android-install.sh` 等）都在这一层；执行推送脚本时不真正运行它，只按规则给出 `MU300-INSTALL-OK`、`BOOTCHAIN-PLAN …` 这类标记。设备端脚本在两种实现之间完全相同，对照的是主机端发出了什么、按什么顺序、推送了什么内容。
-2. **存储层**（只在 Linux，需要 bubblewrap）：命令里出现的设备路径（`/dev/block/`、`/sys/`、`/proc/`、`/data/`、`/mnt/`、`/system/` 等，`/dev/null` 之类不动）改写到 `root/` 下，在 bubblewrap 沙箱里用 `bash` 真正执行：主机只读、没有网络、私有的 `/tmp`，只有设备目录可写，所以出错的命令（变量为空的 `rm -rf`、`reboot`）碰不到构建机。`push`、`pull` 复制文件。于是 GPT 读取与校验、空闲区判断、boot 和 misc 的写入与读回都作用在真实字节上，写后的状态可以检查。`su -c '…'` 去掉 `su` 后执行；Android 专有的程序（`getprop`、`setprop`、`blockdev`、`su`、`nsenter`）由假 adb 自己扮演：它把自己复制到 `tools/`，再以这些名字建链接，`setprop`、`blockdev --rereadpt` 也记入轨迹。推送的 ARM64 `busybox` 改名保留，原位换成调用主机 busybox 的小脚本，轨迹记录原文件的哈希。规则仍然优先：标了 `exec` 的规则在沙箱里执行并带上规则名，其余规则直接给出回答。
+2. **存储层**（只在 Linux，需要 bubblewrap）：规则没有回答的命令在一个“设备形状”的沙箱里用 `bash` 真正执行：根目录是空的 tmpfs，主机的程序目录只读挂入，设备目录的 `root/` 按设备自己的路径挂上（`/data`、`/dev/block`、`/sys`、`/proc` 等），所以命令和它们调用的脚本都直接用设备路径，不做任何改写。没有网络、私有的 `/tmp`，只有设备目录可写，出错的命令（变量为空的 `rm -rf`、`reboot`）碰不到构建机。`push`、`pull` 复制文件。GPT、boot、misc 的读写和回读都作用在真实字节上。Android 专有的程序（`getprop`、`setprop`、`blockdev`、`su`、`nsenter`、`df`）由假 adb 自己扮演（复制到 `tools/` 并建链接）；`tar` 和 `find` 也由它代为调用主机程序，名称排序、时间和属主固定，同样的文件在任何机器上得到同样的字节。
+   - 测试包里的 busybox 是调用主机 busybox 的小脚本（`make_bundle.py` 的 `BUSYBOX`）：`nsenter -t 1 -m CMD` 直接运行 CMD；`--install -s DIR` 之后把假设备的工具链接覆盖进 DIR。
+   - 替身（`device.json` 的 `stand_ins`）：生成 ext4 映像（需要 loop 设备和 Android 的 `mke2fs`）和整块写分区的设备端脚本，只在执行 `run.sh` 时把替身只读挂到推送的真脚本上；安装器推送后核对哈希时看到的仍是真脚本。替身检查同样的输入、生成大小正确的稀疏映像，不写入数 GB。
+   - 规则的 `replace`：执行前替换命令里的一段文字（`{{DIR}}` 是设备目录），例如厂商文件导入换成设备目录里的替身；轨迹记录原命令。
+   - 规则仍然优先：标了 `exec` 的规则在沙箱里执行并带上规则名，其余规则直接给出回答。
 
 **没有规则的命令**记为 `unknown` 并以退出码 127 失败。参考实现跑出 `unknown` 说明场景不完整，要补规则；Go 版跑出 `unknown` 就是与参考不同。
 
@@ -78,7 +83,7 @@
 | token、nonce | `reset_token`、`model_token`、准备 token 等已知字段与命令参数 → `<TOKEN>` |
 | 时间 | 备份目录名里的 `\d{8}-\d{6}`、记录里的时间字段 → `<TIME>` |
 | 电脑端路径 | 临时目录和数据目录 → `<LOCAL>`、`<STATE>` |
-| 生成的热点密码 | 推送的设置文件里 `WIFI_KEY=` 的值 → `<WIFI_KEY>`，同时检查它是 12 个字符且来自规定的字母表 |
+| 生成的热点密码 | 推送的设置文件里的 `WIFI_KEY=`，以及完成结果里的 `password`，只要是 12 个字符且来自 hotspot-start 的字母表，就换成占位符 |
 | 序列号、CID | 按公开快照的规则只留后四位 |
 
 推送的文本文件（64 KiB 以内、UTF-8）先规范化再取哈希，其余文件直接取哈希。

@@ -1,9 +1,6 @@
 package fakedev
 
-import (
-	"sort"
-	"strings"
-)
+import "strings"
 
 // UnquoteWord parses S as exactly one POSIX shell word, the form Python's shlex.quote writes (and the
 // Go engine's quoting): single-quoted runs, double-quoted runs with their four escapes, and backslash
@@ -78,38 +75,4 @@ func SplitRoot(cmd string) (string, bool) {
 		}
 	}
 	return cmd, false
-}
-
-// boundary: a device path is rewritten only where a shell word, an assignment's value or a parameter
-// expansion's default (${VAR:-/sys/...}) can begin.
-func boundary(c byte) bool {
-	return strings.IndexByte(" \t\n'\"=:(<>|;&`{-+,", c) >= 0
-}
-
-// Rewrite maps the device paths of a shell command into root/ (the storage level).
-func (f *Fake) Rewrite(cmd string) string {
-	prefixes := append([]string(nil), f.Config.Mapped...)
-	sort.Slice(prefixes, func(i, j int) bool { return len(prefixes[i]) > len(prefixes[j]) })
-	root := f.Root()
-	var b strings.Builder
-	for i := 0; i < len(cmd); {
-		matched := ""
-		if cmd[i] == '/' && (i == 0 || boundary(cmd[i-1])) {
-			for _, p := range prefixes {
-				if strings.HasPrefix(cmd[i:], p) {
-					matched = p
-					break
-				}
-			}
-		}
-		if matched != "" {
-			b.WriteString(root)
-			b.WriteString(matched)
-			i += len(matched)
-			continue
-		}
-		b.WriteByte(cmd[i])
-		i++
-	}
-	return b.String()
 }

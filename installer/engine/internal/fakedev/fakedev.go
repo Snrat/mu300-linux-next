@@ -52,8 +52,20 @@ type Rule struct {
 	Err      string `json:"err,omitempty"`
 	Exit     int    `json:"exit,omitempty"`
 	Exec     bool   `json:"exec,omitempty"` // storage level: run it, the rule only labels it
-	Label    string `json:"label,omitempty"`
-	re       *regexp.Regexp
+	// Replace changes the command an exec rule runs (the trace keeps the original): pairs of text and
+	// replacement, "{{DIR}}" being the device directory, e.g. a device script that reads Android's own
+	// vendor files replaced by a stand-in of the device directory.
+	Replace [][2]string `json:"replace,omitempty"`
+	Label   string      `json:"label,omitempty"`
+	re      *regexp.Regexp
+}
+
+// Rewritten is CMD with the rule's replacements.
+func (r Rule) Rewritten(cmd, dir string) string {
+	for _, pair := range r.Replace {
+		cmd = strings.ReplaceAll(cmd, pair[0], strings.ReplaceAll(pair[1], "{{DIR}}", dir))
+	}
+	return cmd
 }
 
 // Config is device.json.
@@ -63,10 +75,14 @@ type Config struct {
 	Props       map[string]string `json:"props,omitempty"`
 	Level       string            `json:"level,omitempty"` // scripted (default) or storage
 	Rules       []Rule            `json:"rules,omitempty"`
-	Mapped      []string          `json:"mapped,omitempty"`      // device path prefixes rewritten into root/
 	SectorSize  int               `json:"sector_size,omitempty"` // blockdev --getss (512)
 	Df          map[string]Mount  `json:"df,omitempty"`          // mount point -> what df reports
 	SSH         *SSHConfig        `json:"ssh,omitempty"`         // the device as an OpenWrt SSH server (fakessh)
+	// StandIns are device scripts too heavy or too Android-bound for the sandbox (building an ext4 image
+	// through a loop device, writing gigabytes): pushed script name -> stand-in of the device directory.
+	// They are read-only mounted over the pushed scripts only while a run.sh runs, so the installers'
+	// checks of what they pushed see the real scripts.
+	StandIns map[string]string `json:"stand_ins,omitempty"`
 }
 
 // SSHConfig is the device's SSH side: OpenWrt's dropbear after the installation boots.
@@ -108,11 +124,6 @@ type Entry struct {
 	Boot   int    `json:"boot"`
 }
 
-// DefaultMapped are the device paths of the storage level. /dev/null, /dev/zero and the like stay the
-// host's.
-var DefaultMapped = []string{"/dev/block/", "/sys/", "/proc/", "/data/", "/mnt/", "/metadata/", "/cache/",
-	"/storage/", "/sdcard/", "/system/", "/vendor/", "/odm/", "/apex/", "/product/"}
-
 // Fake is one device directory.
 type Fake struct {
 	Dir    string
@@ -148,9 +159,6 @@ func Open(dir string) (*Fake, error) {
 	}
 	if f.Config.Level != "scripted" && f.Config.Level != "storage" {
 		return nil, fmt.Errorf("device.json: unknown level %q", f.Config.Level)
-	}
-	if len(f.Config.Mapped) == 0 {
-		f.Config.Mapped = DefaultMapped
 	}
 	if f.Config.SectorSize == 0 {
 		f.Config.SectorSize = 512

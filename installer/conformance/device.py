@@ -74,10 +74,14 @@ PROFILES = {
     'unknown': ('Pixel 9', 'tokay', 'ums9620', 'Pixel_9'),
 }
 DEFAULT_RULES = [
+    {'re': r'^id -u$', 'root': True, 'out': '0\n', 'label': 'root-uid'},
     {'re': r'^id -u$', 'out': '2000\n', 'label': 'shell-uid'},
     {'re': r'^command -v su >/dev/null 2>&1; echo \$\?$', 'out': '0\n', 'label': 'su-present'},
     {'re': r'^su -c id$', 'out': 'uid=0(root) gid=0(root) context=u:r:magisk:s0\n', 'label': 'su-id'},
     {'re': r'^settings get secure user_setup_complete$', 'out': '1\n', 'label': 'setup-complete'},
+    # The vendor import reads Android's own vendor files; the stand-in of the device directory runs instead.
+    {'re': r'^set -eu; umask 077; stage=\S+; mkdir "\$stage/vendor"', 'exec': True, 'label': 'vendor-stand-in',
+     'replace': [['sh "$stage/mu300-vendor-from-device.sh"', 'sh "{{DIR}}/files/vendor-stand-in.sh"']]},
 ]
 
 
@@ -139,10 +143,92 @@ def gpt(partitions, serial):
 
 
 def sparse(path, size, head=b''):
+    """A file of SIZE bytes starting with HEAD; runs of zero MiB stay holes."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open('wb') as stream:
-        stream.write(head)
+        block = 1 << 20
+        for at in range(0, len(head), block):
+            chunk = head[at:at + block]
+            if chunk.count(0) != len(chunk):
+                stream.seek(at)
+                stream.write(chunk)
         stream.truncate(size)
+
+
+_GENERATOR = None
+
+
+def stock_boot():
+    """The stock Android boot image of both slots: the 64 MiB boot v4 the boot codec's vectors use as their
+    generic template (installer/engine/vectors/generate.py image_fixtures)."""
+    global _GENERATOR
+    if _GENERATOR is None:
+        import runpy
+        _GENERATOR = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'engine/vectors/generate.py'))
+    g = _GENERATOR
+    ram = g['BOOT']['overlay']({'init': (b'android init' + bytes([10]), 0o100755)})
+    return g['android_v4'](64 << 20, g['xorshift'](31, 20000), ram)
+
+
+# Stands in for mu300-vendor-from-device.sh, which copies Android's own vendor files: the Android runtime the
+# generic boot needs (installer/backend/device_payload.checked_archive), with fixed contents.
+VENDOR_STAND_IN = chr(10).join([
+    '#!/bin/sh',
+    '# conformance stand-in for mu300-vendor-from-device.sh',
+    'set -eu',
+    'android="$1/opt/mu300/android"',
+    'mkdir -p "$android/vendor/bin" "$android/apex/com.android.runtime/bin" "$android/linkerconfig" '
+    '"$android/dev-properties"',
+    'echo "modem_control stand-in" > "$android/vendor/bin/modem_control"',
+    'echo "linker64 stand-in" > "$android/apex/com.android.runtime/bin/linker64"',
+    'echo "dir.system = /system/bin" > "$android/linkerconfig/ld.config.txt"',
+    'echo "ro.conformance=1" > "$android/dev-properties/u:object_r:default_prop:s0"',
+    'chmod 755 "$android/vendor/bin/modem_control" "$android/apex/com.android.runtime/bin/linker64"',
+    'find "$1" -exec touch -h -d @0 {} +',
+    ''])
+
+
+# Stand-ins for the device scripts that build the ext4 image through a loop device and write it into
+# the partition: the same checks of their inputs, an image of the right size, no gigabytes written.
+IMAGE_STAND_IN = chr(10).join([
+    '#!/bin/sh',
+    '# conformance stand-in for android-image.sh',
+    'set -eu',
+    'P=${MU300_PAYLOAD_DIR:?}; T=${MU300_INSTALL_TMP:?}',
+    '. "$P/desktop-settings.env"',
+    "case \"$IMAGE_MIB\" in ''|*[!0-9]*) exit 1 ;; esac",
+    '[ "$IMAGE_MIB" -ge 2048 ]',
+    'image=$T/openwrt.ext4.new',
+    "[ ! -e \"$image\" ] || { echo 'unfinished image exists; inspect it before retrying' >&2; exit 1; }",
+    'truncate -s "$((IMAGE_MIB * 1048576))" "$image"',
+    'echo "conformance image $DESKTOP_MODE $KERNEL" | dd of="$image" conv=notrunc 2>/dev/null',
+    "echo 'IMAGE-INSTALLED partition-write'",
+    ''])
+WRITE_PART_STAND_IN = chr(10).join([
+    '#!/bin/sh',
+    '# conformance stand-in for android-write-part.sh',
+    'set -eu',
+    'T=${MU300_INSTALL_TMP:?}',
+    'dev=${1:?root device}; expected_cid=${2:?cid}; expected_sectors=${3:?size}; expected_sha=${4:?image checksum}',
+    'node=${dev##*/}',
+    'grep -qx PARTNAME=mu300root "/sys/class/block/$node/uevent"',
+    '[ "$(cat "/sys/class/block/$node/size")" = "$expected_sectors" ]',
+    '[ "$(sha256sum "$T/openwrt.ext4.new" | cut -d" " -f1)" = "$expected_sha" ]',
+    'rm -f "$T/openwrt.ext4.new"',
+    'echo ROOT-VERIFIED',
+    ''])
+
+
+def boot_control(slot):
+    """misc's bootloader_control block (0x800): Android in SLOT, prio 15 and successful, the other slot
+    prio 1 with 3 tries; CRC32 over the first 28 bytes."""
+    block = bytearray(32)
+    block[0:4] = ('_' + slot).encode() + bytes(2)
+    block[4:8] = b'BCAB'
+    block[8], block[9] = 1, 2
+    block[12], block[14] = (0x9f, 0x1e) if slot == 'a' else (0x1e, 0x9f)
+    struct.pack_into('<I', block, 28, zlib.crc32(bytes(block[:28])))
+    return bytes(block)
 
 
 def write(path, text):
@@ -196,6 +282,10 @@ def build(directory, spec):
         head = b''
         if name in CONTENT:
             head = xorshift(seed_of(serial + '/' + name), min(size * SECTOR, 64 << 10))
+        if name in ('boot_a', 'boot_b') and size * SECTOR == 64 << 20:
+            head = stock_boot()
+        if name == 'misc':
+            head = head[:2048] + boot_control(slot) + head[2080:]
         staged = spec.get('boot_cmdline')
         if staged and name == 'boot_' + staged['slot']:
             # a boot image command line (header bytes 44 on), e.g. a removal staged in the opposite slot
@@ -247,6 +337,7 @@ def build(directory, spec):
         'ro.crypto.state': 'encrypted' if encryption == 'fbe' else 'unencrypted',
         'ro.crypto.type': 'file' if encryption == 'fbe' else '', 'ro.serialno': serial,
         'ro.build.display.id': 'conformance', 'ro.boot.flash.locked': '0',
+        'ro.build.fingerprint': 'ZTE/MU5352/U30Air:13/TP1A.220624.014/conformance:user/release-keys',
     }
     props.update(spec.get('props', {}))
     config = {
@@ -270,5 +361,10 @@ def build(directory, spec):
                  'label': 'disk-dev'},
                 {'re': r'^test -s /etc/openwrt_release && test -x /sbin/init$', 'label': 'openwrt-usable'},
             ]}
+    write(directory / 'files/vendor-stand-in.sh', VENDOR_STAND_IN)
+    write(directory / 'files/android-image-stand-in.sh', IMAGE_STAND_IN)
+    write(directory / 'files/android-write-part-stand-in.sh', WRITE_PART_STAND_IN)
+    config['stand_ins'] = {'android-image.sh': 'files/android-image-stand-in.sh',
+                           'android-write-part.sh': 'files/android-write-part-stand-in.sh'}
     (directory / 'device.json').write_text(json.dumps(config, indent=2) + '\n', encoding='utf-8')
     return config

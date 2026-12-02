@@ -1,11 +1,9 @@
 package fakedev
 
 import (
-	"bytes"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -282,7 +280,7 @@ func (f *Fake) shell(device Device, text string, stdout, stderr io.Writer) int {
 		}
 		entry.By = rule.Label
 		if rule.Exec {
-			return f.recorded(entry, f.exec(inner, stdout, stderr))
+			return f.recorded(entry, f.exec(rule.Rewritten(inner, f.Dir), stdout, stderr))
 		}
 		io.WriteString(stdout, rule.Out)
 		if rule.OutFile != "" {
@@ -380,9 +378,6 @@ func (f *Fake) push(device Device, args []string, stdout, stderr io.Writer) int 
 	if err == nil {
 		err = copyFile(local, target, 0o644)
 	}
-	if err == nil && f.Config.Level == "storage" && filepath.Base(target) == "busybox" {
-		err = hostBusybox(target)
-	}
 	if err != nil {
 		fmt.Fprintln(stderr, "adb: error:", err)
 		return f.recorded(Entry{Kind: "push", Serial: device.Serial, Remote: remote, SHA256: sum, Size: size}, 1)
@@ -397,20 +392,6 @@ func (f *Fake) push(device Device, args []string, stdout, stderr io.Writer) int 
 	}
 	fmt.Fprintf(stdout, "%s: 1 file pushed, 0 skipped. (%d bytes)\n", local, size)
 	return f.recorded(Entry{Kind: "push", Serial: device.Serial, Remote: remote, SHA256: sum, Size: size}, 0)
-}
-
-// hostBusybox keeps the pushed (ARM64) busybox beside TARGET and puts the host's busybox in its place,
-// so that the storage level can run the installer's "$BB" commands.
-func hostBusybox(target string) error {
-	host, err := exec.LookPath("busybox")
-	if err != nil {
-		return nil // the scenario's rules have to answer every "$BB" command
-	}
-	if err := os.Rename(target, target+".pushed"); err != nil {
-		return err
-	}
-	script := "#!/bin/sh\nexec " + host + " \"$@\"\n"
-	return os.WriteFile(target, []byte(script), 0o755)
 }
 
 func (f *Fake) pull(device Device, args []string, stdout, stderr io.Writer) int {
@@ -454,13 +435,7 @@ func (f *Fake) exec(cmd string, stdout, stderr io.Writer) int {
 	if sandbox == nil {
 		sandbox = bwrap
 	}
-	// A device answers with device paths: what the sandbox prints under root/ (readlink -f, sha256sum,
-	// error messages) is mapped back before it reaches the installer.
-	var out, errs bytes.Buffer
-	code, err := sandbox(f, f.Rewrite(cmd), &out, &errs)
-	root := []byte(f.Root())
-	stdout.Write(bytes.ReplaceAll(out.Bytes(), root, nil))
-	stderr.Write(bytes.ReplaceAll(errs.Bytes(), root, nil))
+	code, err := sandbox(f, cmd, stdout, stderr)
 	if err != nil {
 		fmt.Fprintln(stderr, "fake adb:", err)
 		return 1

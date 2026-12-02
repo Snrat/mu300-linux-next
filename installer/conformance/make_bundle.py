@@ -55,6 +55,31 @@ def elf_arm64(tag):
     return bytes(header) + b'conformance stand-in: ' + tag.encode() + b'\n'
 
 
+# The payload's busybox, which the installers run on the device ("$BB"), stands in as a script for the host's
+# busybox in the fake device's sandbox; "$BB nsenter -t 1 -m CMD" (init's mount namespace on Android) runs
+# CMD. The root filesystem's own bin/busybox stays an ARM64 stand-in: only the installed system runs it.
+BUSYBOX = chr(10).join([
+    '#!/bin/sh',
+    '# conformance stand-in for busybox',
+    '# "--install -s DIR" (each run.sh puts DIR first in PATH): the fake device tools, Android-like',
+    '# (blockdev on partition files, getprop, df, ...) take the place of the busybox applets of the same name',
+    'if [ "$1" = --install ]; then',
+    '    "$(command -v busybox)" "$@" || exit',
+    '    for tool in "${FUSION_FAKEADB_STATE:?}"/tools/*; do',
+    '        case "${tool##*/}" in fakeadb-tool) ;; *) ln -sf "$tool" "$3/${tool##*/}" ;; esac',
+    '    done',
+    '    exit 0',
+    'fi',
+    'if [ "$1" = nsenter ]; then',
+    '    shift',
+    '    while [ $# -gt 0 ]; do case "$1" in -t|--target) shift 2;; -*) shift;; *) break;; esac; done',
+    '    exec "$@"',
+    'fi',
+    '# by its absolute path: "busybox --install" links to argv[0] (the sandbox has no /proc/self/exe)',
+    'exec "$(command -v busybox)" "$@"',
+    ''])
+
+
 def release(profile):
     data = {'format': 1, 'private_version': f'{VERSION}-{STAMP}', 'image_version': f'{profile}-{VERSION}-{STAMP}',
             'package_name': f'{profile}-openwrt-25.12.6-{VERSION}-{STAMP}-k6.18.54', 'profile': profile,
@@ -122,7 +147,7 @@ def magisk_stage(stage, profile):
     (stage / 'customize.sh').write_text(
         '#!/system/bin/sh\nabort "Open this Fusion ZIP in OpenWrt Installer; choose TF for a card install."\n',
         newline='\n')
-    (stage / 'busybox').write_bytes(elf_arm64('busybox'))
+    (stage / 'busybox').write_bytes(BUSYBOX.encode())
     (stage / 'mu300-openwrt.tar.gz').write_bytes(rootfs(profile))
     (stage / 'boot-components.bin').write_bytes(boot_components(profile))
     if profile == 'mu300':

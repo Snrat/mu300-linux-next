@@ -58,26 +58,6 @@ func TestSplitRoot(t *testing.T) {
 	}
 }
 
-func TestRewrite(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the storage level, the only user of Rewrite, runs on Linux")
-	}
-	f := &Fake{Dir: "/S", Config: Config{Mapped: DefaultMapped}}
-	cases := map[string]string{
-		"dd if=/dev/block/by-name/boot_a of=/data/local/tmp/x 2>/dev/null": "dd if=/S/root/dev/block/by-name/boot_a of=/S/root/data/local/tmp/x 2>/dev/null",
-		"cat /sys/class/block/mmcblk0/size /system/bin/sh":                 "cat /S/root/sys/class/block/mmcblk0/size /S/root/system/bin/sh",
-		"P=/data/local/tmp/p; echo \"/proc/partitions\"":                   "P=/S/root/data/local/tmp/p; echo \"/S/root/proc/partitions\"",
-		"echo a/dev/block/x /dev/zero /dev/urandom":                        "echo a/dev/block/x /dev/zero /dev/urandom",
-		"(dd if=/dev/block/sda)|sha256sum":                                 "(dd if=/S/root/dev/block/sda)|sha256sum",
-		`[ -f "${SYS:-/sys/class/block}/$n/partition" ]`:                   `[ -f "${SYS:-/S/root/sys/class/block}/$n/partition" ]`,
-	}
-	for in, want := range cases {
-		if got := f.Rewrite(in); got != want {
-			t.Errorf("Rewrite(%q)\n got %q\nwant %q", in, got, want)
-		}
-	}
-}
-
 const serial = "324950664950"
 
 func newDevice(t *testing.T, config Config) *Fake {

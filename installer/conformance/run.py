@@ -36,7 +36,10 @@ import make_bundle  # noqa: E402
 RANDOM = [(re.compile(r'openwrt-read-[0-9a-f]{24}'), 'openwrt-read-<R{}>'),
           (re.compile(r'openwrt-backup-[0-9a-f]{24}'), 'openwrt-backup-<B{}>'),
           (re.compile(r'mu300-desktop-[0-9a-f]{12}'), 'mu300-desktop-<P{}>'),
-          (re.compile(r'\.fusion-[a-z]+-[A-Za-z0-9_]{8}'), '.fusion-<T{}>')]
+          (re.compile(r'\.fusion-[a-z]+-[A-Za-z0-9_]{8}'), '.fusion-<T{}>'),
+          # the hotspot password the plan generated (12 characters of hotspot-start's alphabet)
+          (re.compile(r'(?m)^WIFI_KEY=[A-HJ-NP-Za-km-z2-9]{12}$'), 'WIFI_KEY=<K{}>')]
+GENERATED_KEY = re.compile(r'[A-HJ-NP-Za-km-z2-9]{12}')
 TIME_KEYS = {'created', 'updated', 'time', 'stage_started_at', 'stage_finished_at', 'confirmed_at', 'changed_at',
              'started_at', 'finished_at'}
 
@@ -64,6 +67,8 @@ class Normalizer:
     def value(self, value, key=None):
         if key in TIME_KEYS and isinstance(value, (int, float)):
             return '<TIME>'
+        if key == 'password' and isinstance(value, str) and GENERATED_KEY.fullmatch(value):
+            return '<GENERATED_KEY>'  # the hotspot password the plan generated, in a completed result
         if isinstance(value, str):
             return self.text(value)
         if isinstance(value, list):
@@ -216,6 +221,10 @@ def run_one(name, scenario_path, root, bundle, fakeadb, reference, compare=False
     if reference:
         errors = [item for item in host if item.get('kind') == 'error' or
                   item.get('kind') == 'response' and not (item.get('data') or {}).get('ok')]
+        final = [item['data'].get('status') for item in host if item.get('kind') == 'event' and
+                 item.get('type') == 'transaction' and isinstance(item.get('data'), dict)]
+        if scenario.get('expect_final') and (not final or final[-1] != scenario['expect_final']):
+            return 'failed', f'the reference ended {final[-1] if final else "without a transaction"}, '                              f'not {scenario["expect_final"]}'
         broken = [item for item in host if item.get('kind') == 'event' and
                   ((item.get('data') or {}).get('error') or {}).get('code') == 'host_runtime_unavailable']
         if broken:
