@@ -44,6 +44,10 @@ RANDOM = [(re.compile(r'openwrt-read-[0-9a-f]{24}'), 'openwrt-read-<R{}>'),
           # the installer's copy of the verified backups, named after the time and the CID
           (re.compile(r'legacy-backups/\d{8}-\d{6}-[0-9a-f]{8}'), 'legacy-backups/<L{}>')]
 ROOT_NAME = 'mu300root'.encode('utf-16-le')
+# with random_token: the uploaded boot images' chunks and the boot selections named after the images
+RANDOM_BOOT = [(re.compile(r'("remote": "[^"]*/boot-desktop\.img\.upload-chunk", "serial": "[^"]*", "sha256": ")'
+                           r'[0-9a-f]{64}'), r'\1<RANDOM-BOOT>'),
+               (re.compile(r'boot-and-misc-[0-9a-f]{16}'), 'boot-and-misc-<RANDOM-BOOT>')]
 
 
 def written_gpt(data):
@@ -153,9 +157,10 @@ def settled(item):
     return item
 
 
-def trace(device_dir, normalizer, random_gpt=False):
+def trace(device_dir, normalizer, random_gpt=False, token=None):
     """The fake adb's trace, normalised; pushed text files are hashed after normalising their text. With
-    RANDOM_GPT, a partition table pushed or read with an added root is hashed without its random GUID."""
+    RANDOM_GPT, a partition table pushed or read with an added root is hashed without its random GUID; with
+    TOKEN, a small file pushed or read that holds the preparation token is hashed with <TOKEN> instead."""
     out = []
     path = device_dir / 'trace.ndjson'
     lines = path.read_text(encoding='utf-8').splitlines() if path.is_file() else []
@@ -164,8 +169,11 @@ def trace(device_dir, normalizer, random_gpt=False):
         entry.pop('seq', None)
         kept = device_dir / 'pushed' / entry.get('sha256', '-')
         table = written_gpt(kept.read_bytes()) if random_gpt and kept.is_file() else None
+        marked = token is not None and kept.is_file() and token.encode() in kept.read_bytes()
         if table is not None and entry.get('kind') in ('push', 'pull'):
             entry['sha256'] = 'gpt:' + hashlib.sha256(table).hexdigest()
+        elif marked and entry.get('kind') in ('push', 'pull'):
+            entry['sha256'] = 'token:' + hashlib.sha256(kept.read_bytes().replace(token.encode(), b'<TOKEN>')).hexdigest()
         elif entry.get('kind') == 'push' and kept.is_file():
             try:
                 text = kept.read_bytes().decode('utf-8')
@@ -195,13 +203,16 @@ def files(state, normalizer):
     return out
 
 
-def boot_content(device_dir, partition):
-    """What a boot partition holds once its LZ4 segments are decoded (contract D23): the header without its
-    ramdisk size, the kernel, every ramdisk archive as its files, the AVB data and footer without the sizes
-    that follow from the compressed length, and whether everything else is zero."""
-    image = (device_dir / 'root/dev/block/by-name' / partition).read_bytes()
+def boot_content(device_dir, partition, token=None, path=None):
+    """What a boot partition (or the image at PATH) holds once its LZ4 segments are decoded (contract D23):
+    the header without its ramdisk size, the kernel, every ramdisk archive as its files (TOKEN, the random
+    preparation token, as <TOKEN>), the AVB data and footer without the sizes that follow from the
+    compressed length, and whether everything else is zero."""
+    image = (path or device_dir / 'root/dev/block/by-name' / partition).read_bytes()
     codec = runpy.run_path(str(TOP / 'installer/runtime/boot-codec/boot.py'))
-    digest = lambda data: hashlib.sha256(data).hexdigest()
+
+    def digest(data):
+        return hashlib.sha256(data.replace(token.encode(), b'<TOKEN>') if token else data).hexdigest()
     kernel, ramdisk = struct.unpack_from('<II', image, 8)
     start = 4096 + ((kernel + 4095) & ~4095)
     header = bytearray(image[:4096])
@@ -271,10 +282,28 @@ def run_one(name, scenario_path, root, bundle, fakeadb, reference, compare=False
         # by boot_content
         image = (device_dir / 'root/dev/block/by-name' / scenario['boot_hash']).read_bytes()
         normalizer.fixed.append((hashlib.sha256(image).hexdigest(), '<BOOT-SHA256>'))
+    token = None
+    if scenario.get('random_token'):
+        # the preparation token of an erase-data installation, from the transaction the installer saved for
+        # its resume: random in both implementations
+        saved = sorted(state.glob('transactions/*/legacy-backups/*/transaction.json'))
+        token = json.loads(saved[0].read_text(encoding='utf-8'))['token'] if saved else None
+        if token:
+            normalizer.fixed.append((token, '<TOKEN>'))
     host = [settled(normalizer.value(json.loads(line))) for line in observed.read_text(encoding='utf-8').splitlines()]
-    content = [boot_content(device_dir, p) for p in scenario.get('boot_content', [])]
-    lines = [json.dumps(item, ensure_ascii=False, sort_keys=True)
-             for item in trace(device_dir, normalizer, scenario.get('random_gpt', False)) + host + files(state, normalizer) + content]
+    adb = trace(device_dir, normalizer, scenario.get('random_gpt', False), token)
+    content = [boot_content(device_dir, p, token) for p in scenario.get('boot_content', [])]
+    if token:
+        # the boots the installation staged (the prepare boot holds the token), decoded
+        for staged in sorted(device_dir.glob('root/data/local/tmp/mu300-desktop-*/boot-desktop.img'),
+                             key=lambda p: normalizer.text(str(p))):
+            content.append({**boot_content(device_dir, None, token, staged), 'partition': None,
+                            'staged': normalizer.text(str(staged.relative_to(device_dir / 'root')))})
+    lines = [json.dumps(item, ensure_ascii=False, sort_keys=True) for item in adb + host + files(state, normalizer) + content]
+    if token:
+        # their compressed bytes, and the boot selection named after them, follow from the token
+        for pattern, replacement in RANDOM_BOOT:
+            lines = [pattern.sub(replacement, line) for line in lines]
     (work / 'normalized.ndjson').write_text(''.join(line + chr(10) for line in lines), encoding='utf-8')
     compared = (scenario.get('go') or {}).get('compare')
     baseline = BASELINES / (name + '.ndjson')

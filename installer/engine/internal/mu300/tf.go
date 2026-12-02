@@ -74,7 +74,7 @@ func (a *Android) tfCard(p *Package) error {
 	if err := a.Host.Boundary(); err != nil {
 		return err
 	}
-	if err := a.preparePayload(p, true); err != nil {
+	if err := a.preparePayload(p, true, true); err != nil {
 		return err
 	}
 	settings, err := a.settings(2048, "sd", p.kernel())

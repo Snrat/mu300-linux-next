@@ -33,6 +33,15 @@ func (h installHost) Boundary() error { return h.ctx.Boundary() }
 
 func (h installHost) Stage(stage string) error { return h.ctx.Stage(stage, "running", nil) }
 
+// Reboot is adapter.reboot: the record waits for the device before the restart is requested.
+func (h installHost) Reboot() error {
+	stage := "openwrt_boot"
+	if plan.Truthy(mapOf(h.ctx.Record["plan"])["two_stage"]) {
+		stage = "android_boot"
+	}
+	return h.ctx.Stage(stage, "waiting_device", map[string]any{"reboot_manually": false})
+}
+
 func (h installHost) Action(name string, op func() (any, error)) (any, error) {
 	return h.ctx.Effect(name, false, op)
 }
@@ -164,6 +173,22 @@ func (h installHost) NoteHotspot(p mu300.Hotspot) error {
 	return h.ctx.Store.Save(r)
 }
 
+// Saved is Context.legacy_record: the operation now resumes from the transaction at PATH.
+func (h installHost) Saved(path, phase, token string) error {
+	if token != "" {
+		h.ctx.Private = append(h.ctx.Private, token)
+	}
+	if absolute, err := filepath.Abs(path); err == nil {
+		path = absolute
+	}
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		path = resolved
+	}
+	h.ctx.Record["legacy"] = path
+	h.ctx.Record["legacy_phase"] = phase
+	return h.ctx.Store.Save(h.ctx.Record)
+}
+
 func (h installHost) GenericDevice() map[string]any {
 	if device, ok := h.ctx.Record["generic_device"].(map[string]any); ok {
 		return device
@@ -261,7 +286,7 @@ func recordDevice(r txn.Record, fresh probe.Device) (probe.Device, error) {
 
 // install runs an internal installation after the probe: refused when an earlier run left writes
 // without a resume marker, the computer backup, then mu300.Install.
-func (s *Service) install(ctx *txn.Context, fresh probe.Device) error {
+func (s *Service) install(ctx *txn.Context, fresh probe.Device) (bool, error) {
 	e := &s.run
 	r := ctx.Record
 	method, _ := mapOf(r["choices"])["method"].(string)
@@ -270,34 +295,80 @@ func (s *Service) install(ctx *txn.Context, fresh probe.Device) error {
 	resumable := method == "reinstall" && plan.Truthy(mapOf(r["package"])["boot_payload"]) && plan.Truthy(r["generic_device"]) && rootDone
 	for name := range effects {
 		if !strings.HasPrefix(name, "backup") && !resumable {
-			return pyerr.Recovery("Interrupted installation has no verified resume marker; export backups for recovery / 写入中断且无可验证续装标记，请导出备份进行恢复")
+			return false, pyerr.Recovery("Interrupted installation has no verified resume marker; export backups for recovery / 写入中断且无可验证续装标记，请导出备份进行恢复")
 		}
 	}
 	device, err := recordDevice(r, fresh)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if err := Backup(ctx, e.client, device); err != nil {
-		return err
+		return false, err
 	}
 	if err := ctx.Stage("prepare", "running", nil); err != nil {
-		return err
+		return false, err
 	}
 	root, _ := mapOf(r["package"])["path"].(string)
 	p, err := mu300.OpenPackage(root)
 	if err != nil {
-		return err
+		return false, err
 	}
-	choices := mapOf(r["choices"])
-	grow, present := choices["grow"]
-	args := mu300.Args{GrowFS: !present || plan.Truthy(grow)}
-	args.Serial, _ = mapOf(r["device"])["serial"].(string)
-	args.WifiKey, _ = mapOf(r["secrets"])["wifi_key"].(string)
-	args.Profile, _ = mapOf(r["package"])["profile"].(string)
-	a, err := mu300.NewAndroid(e.client, installHost{ctx, e.client, device}, root, args)
+	a, err := mu300.NewAndroid(e.client, installHost{ctx, e.client, device}, root, installArgs(r))
 	if err != nil {
-		return err
+		return false, err
 	}
 	size := float64(planInt(mapOf(r["plan"])["openwrt_bytes"])) / (1 << 30)
 	return mu300.Install(a, p, method, size)
+}
+
+// installArgs are adapter.args_for's options of RECORD.
+func installArgs(r txn.Record) mu300.Args {
+	choices := mapOf(r["choices"])
+	grow, present := choices["grow"]
+	args := mu300.Args{GrowFS: !present || plan.Truthy(grow), FormatUserdata: plan.Truthy(mapOf(r["plan"])["wipe"])}
+	args.Serial, _ = mapOf(r["device"])["serial"].(string)
+	args.WifiKey, _ = mapOf(r["secrets"])["wifi_key"].(string)
+	args.Profile, _ = mapOf(r["package"])["profile"].(string)
+	return args
+}
+
+// resume is the legacy branch of adapter.execute: an installed transaction only has its geometry
+// checked; a prepared one continues with mu300.Resume.
+func (s *Service) resume(ctx *txn.Context, method, path string) (bool, error) {
+	e := &s.run
+	r := ctx.Record
+	if err := ctx.Stage("recheck", "running", nil); err != nil {
+		return false, err
+	}
+	legacy, err := mu300.LoadLegacy(path)
+	if err != nil {
+		return false, err
+	}
+	if legacy.Record.Value("state") == "installed" {
+		// the root, boot and misc were verified before the checkpoint: wait for the installed system
+		actual, err := s.probeRun(ctx, method)
+		if err != nil {
+			return false, err
+		}
+		expected, _ := legacy.Record.Value("storage").(*omap.Map)
+		current, _ := actual.Value("storage").(storage.Inventory)
+		slot, _ := actual.Value("slot").(string)
+		if expected == nil || current.Map == nil || actual.Value("cid") != expected.Value("CID") ||
+			strings.TrimPrefix(slot, "_") != legacy.Record.Value("android_slot") ||
+			current.Int("ROOT_START") != planInt(expected.Value("START"))+planInt(legacy.Record.Value("target")) ||
+			current.Int("ROOT_SIZE") != planInt(legacy.Record.Value("need")) {
+			return false, pyerr.Recovery("Installed partition differs from saved geometry / 已安装分区与记录不一致")
+		}
+		return false, nil
+	}
+	root, _ := mapOf(r["package"])["path"].(string)
+	p, err := mu300.OpenPackage(root)
+	if err != nil {
+		return false, err
+	}
+	a, err := mu300.NewAndroid(e.client, installHost{ctx, e.client, nil}, root, installArgs(r))
+	if err != nil {
+		return false, err
+	}
+	return false, mu300.Resume(a, p, legacy)
 }

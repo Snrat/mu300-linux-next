@@ -11,6 +11,7 @@ import (
 	"strconv"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/boot"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pkg"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/profile"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
@@ -237,10 +238,16 @@ func sameIdentity(a, b map[string]any) bool {
 
 // prepareGeneric is the installer's prepare_generic: the device payload, the identity checked against
 // the one approved before, the Linux boot partition's size and a trial build of the desktop boot.
-func (a *Android) prepareGeneric(p *Package) error {
+func (a *Android) prepareGeneric(p *Package, saved *omap.Map) error {
 	live, err := a.prepareDevicePayload(p)
 	if err != nil {
 		return err
+	}
+	if saved != nil || a.resuming {
+		// a resumed installation: the device the preparation saw
+		if !sameIdentity(omapIdentity(saved), a.VendorIdentity) {
+			return pyerr.Value("Android build or stock boot changed since the preparation step")
+		}
 	}
 	approved := a.Host.GenericDevice()
 	if approved != nil && !sameIdentity(approved, a.VendorIdentity) {
@@ -269,7 +276,7 @@ func (a *Android) desktopBoot(p *Package, mode string, live []byte) ([]byte, err
 // preparePayload uploads what the device scripts need (Android.prepare_payload; TF adds the Magisk
 // installer and its worker, an internal target the image and write scripts and the repair tools) and
 // runs the boot-chain check.
-func (a *Android) preparePayload(p *Package, tf bool) error {
+func (a *Android) preparePayload(p *Package, tf, withRootfs bool) error {
 	names := []string{"storage-lib.sh", "busybox", "android-bootchain.sh", "bootchain.sh", "switch.sh", vendorScript,
 		"rootfs-critical.sha256", "rootfs.requirements"}
 	if isFile(p.file("u30pro-map.tsv")) {
@@ -287,9 +294,11 @@ func (a *Android) preparePayload(p *Package, tf bool) error {
 			return err
 		}
 	}
-	// a generic package ships its shared rootfs as it is
-	if _, err := a.Push(p.file("mu300-openwrt.tar.gz"), "mu300-openwrt.tar.gz"); err != nil {
-		return err
+	if withRootfs {
+		// a generic package ships its shared rootfs as it is
+		if _, err := a.Push(p.file("mu300-openwrt.tar.gz"), "mu300-openwrt.tar.gz"); err != nil {
+			return err
+		}
 	}
 	if _, err := a.Shell("chmod 755 "+a.BB+" "+a.P+"/*.sh", true); err != nil {
 		return err
@@ -323,7 +332,7 @@ func (a *Android) preparePayload(p *Package, tf bool) error {
 
 // directWrite builds the image on the device, writes it to the existing partition and selects it
 // (direct_write): the root write and the boot selection are ledger effects.
-func (a *Android) directWrite(p *Package, inventory storage.Inventory, sectors int64) error {
+func (a *Android) directWrite(p *Package, inventory storage.Inventory, sectors int64, legacy *Legacy) error {
 	node := inventory.String("ROOT")
 	if !a.Host.EffectDone("root-part-write") {
 		settings, err := a.settings(2048, "part", p.kernel())
@@ -363,6 +372,12 @@ func (a *Android) directWrite(p *Package, inventory storage.Inventory, sectors i
 	}
 	if err := a.Flash(image, bc); err != nil {
 		return err
+	}
+	if legacy != nil {
+		legacy.Record.Set("state", "installed")
+		if err := legacy.save(a.Host); err != nil {
+			return err
+		}
 	}
 	a.log("Independent partition installed and verified: %.2f GiB / 独立分区已安装、扩容并校验。", float64(sectors)/2097152)
 	return nil
@@ -447,36 +462,40 @@ func (a *Android) reinstallPart(p *Package, inventory storage.Inventory) error {
 	if err := a.Host.Boundary(); err != nil {
 		return err
 	}
-	if err := a.preparePayload(p, false); err != nil {
+	if err := a.preparePayload(p, false, true); err != nil {
 		return err
 	}
-	return a.directWrite(p, inventory, capacity)
+	return a.directWrite(p, inventory, capacity, nil)
 }
 
 // Install is install() for the internal methods the Go engine carries out: METHOD reinstall rewrites the
-// existing partition, part puts a new SIZEGIB root in unallocated space. Both bind the generic boot to
-// this device first; the on-device switch command follows a verified installation.
-func Install(a *Android, p *Package, method string, sizeGiB float64) error {
+// existing partition, part puts a new SIZEGIB root in unallocated space or shrinks userdata for it, tf
+// installs onto the card. The generic boot is bound to this device first; the on-device switch command
+// follows a verified installation. PENDING reports one the device continues offline after a reboot.
+func Install(a *Android, p *Package, method string, sizeGiB float64) (pending bool, err error) {
 	a.log("Device / 设备: %s Android %s Linux %s", a.Model, a.Slot, a.Linux)
 	inventory, err := a.storage(p)
 	if err != nil {
-		return err
+		return false, err
 	}
-	if err := a.prepareGeneric(p); err != nil {
-		return err
+	if err := a.prepareGeneric(p, nil); err != nil {
+		return false, err
 	}
 	switch method {
 	case "reinstall":
 		err = a.reinstallPart(p, inventory)
 	case "part":
-		err = a.freeSpace(p, inventory, sizeGiB)
+		var complete bool
+		if complete, err = a.partInstall(p, inventory, sizeGiB); err == nil && !complete {
+			return true, nil // the device continues offline after the reboot; no switch command yet
+		}
 	case "tf":
 		err = a.tfCard(p)
 	default:
 		err = pyerr.Value("The Go engine does not carry out %s installations yet / Go 引擎尚未支持执行此安装", method)
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
-	return a.InstallLinuxSwitch(p)
+	return false, a.InstallLinuxSwitch(p)
 }

@@ -1,0 +1,54 @@
+{
+  "mode": "--install",
+  "comment": "Unencrypted userdata without free space: a 4 GiB root by an offline shrink that keeps Android data. The image waits in Android data, the desktop boot installs it offline after the reboot, then the SSH verification.",
+  "device": {
+    "profile": "u30air",
+    "encryption": "none",
+    "offline": true,
+    "openwrt": {
+      "after_boots": 1
+    }
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "part",
+            "size_gib": 4,
+            "shrink_strategy": "format"
+          }
+        }
+      },
+      {
+        "command": "start",
+        "params": {
+          "transaction": "<TXN>",
+          "confirmed": true
+        },
+        "wait": "terminal"
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "expect_final": "completed",
+  "boot_content": [
+    "boot_b"
+  ],
+  "go": {
+    "kind": "protocol"
+  }
+}

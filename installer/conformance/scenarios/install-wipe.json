@@ -1,0 +1,54 @@
+{
+  "mode": "--install",
+  "comment": "Encrypted userdata, erasing Android data: the prepare boot shrinks and resets userdata and prepares a 4 GiB root offline; after Android's restart the same operation resumes from the saved transaction, writes the root and selects OpenWrt, then the SSH verification.",
+  "device": {
+    "profile": "u30air",
+    "offline": true,
+    "openwrt": {
+      "after_boots": 1
+    }
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "part",
+            "size_gib": 4,
+            "wipe": true
+          }
+        }
+      },
+      {
+        "command": "start",
+        "params": {
+          "transaction": "<TXN>",
+          "confirmed": true
+        },
+        "wait": "terminal"
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "expect_final": "completed",
+  "boot_content": [
+    "boot_b"
+  ],
+  "random_token": true,
+  "go": {
+    "kind": "protocol"
+  }
+}

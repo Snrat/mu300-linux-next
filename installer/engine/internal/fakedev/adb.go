@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -68,11 +69,17 @@ func (f *Fake) Main(args []string, stdout, stderr io.Writer) int {
 	case "pull":
 		return f.pull(device, rest, stdout, stderr)
 	case "reboot":
-		if _, err := f.update(func(r *Runtime) { r.Boots++ }); err != nil {
+		r, err := f.update(func(r *Runtime) { r.Boots++ })
+		if err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
 		}
-		return f.recorded(Entry{Kind: "reboot", Serial: device.Serial, Cmd: strings.Join(rest, " ")}, 0)
+		code := 0
+		if hook := f.Config.OnReboot; hook != "" {
+			// the boot stage the installation armed runs before the device is back
+			code = f.exec(strings.ReplaceAll(hook, "{{DIR}}", f.Dir)+" "+strconv.Itoa(r.Boots), io.Discard, stderr)
+		}
+		return f.recorded(Entry{Kind: "reboot", Serial: device.Serial, Cmd: strings.Join(rest, " ")}, code)
 	}
 	fmt.Fprintf(stderr, "fake adb: no answer for %q\n", strings.Join(args, " "))
 	return f.recorded(Entry{Kind: "unknown", Serial: device.Serial, Cmd: strings.Join(args, " "), By: "unknown"},

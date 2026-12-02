@@ -413,8 +413,18 @@ func (s *Service) execute(ctx *txn.Context) {
 		if err := ctx.Stage("prepare", "running", nil); err != nil {
 			return err
 		}
-		if err := s.carryOut(ctx); err != nil {
+		pending, err := s.carryOut(ctx)
+		if err != nil {
 			return err
+		}
+		if pending && plan.Truthy(r["legacy"]) {
+			// the offline preparation reset Android: wait for it, then resume from the saved transaction
+			if _, err := s.waitAndroid(ctx, true); err != nil {
+				return err
+			}
+			if _, err := s.carryOut(ctx); err != nil {
+				return err
+			}
 		}
 		if err := s.openwrtWaitStage(ctx, "", ""); err != nil {
 			return err
@@ -522,29 +532,34 @@ func committed(r txn.Record) bool {
 }
 
 // carryOut is adapter.execute for the MU300 family: the device probed again under the plan's approval,
-// the computer backup, then the installation itself. The Go engine carries out reinstallation; the
-// other methods follow in the next G3 steps.
-func (s *Service) carryOut(ctx *txn.Context) error {
+// then a two-stage installation resumed from its saved transaction, or the computer backup and the
+// installation itself. PENDING reports an installation the device continues after a reboot.
+func (s *Service) carryOut(ctx *txn.Context) (pending bool, err error) {
 	r := ctx.Record
 	method, _ := mapOf(r["choices"])["method"].(string)
 	switch method {
 	case "tf", "part", "reinstall", "image", "boot", "update":
 	default:
-		return pyerr.Recovery("Installation method differs from the saved plan / 安装方式与已保存计划不一致，已停止")
+		return false, pyerr.Recovery("Installation method differs from the saved plan / 安装方式与已保存计划不一致，已停止")
 	}
 	if mapOf(r["plan"])["method"] != method {
-		return pyerr.Recovery("Installation method differs from the saved plan / 安装方式与已保存计划不一致，已停止")
+		return false, pyerr.Recovery("Installation method differs from the saved plan / 安装方式与已保存计划不一致，已停止")
 	}
-	if method != "reinstall" && method != "tf" && (method != "part" || mapOf(r["plan"])["gap_start"] == nil) {
-		return pyerr.Value("The Go engine does not carry out %v installations yet / Go 引擎尚未支持执行此安装", method)
+	decided := mapOf(r["plan"])
+	part := decided["gap_start"] != nil || decided["target"] == "userdata shrink"
+	if method != "reinstall" && method != "tf" && (method != "part" || !part) {
+		return false, pyerr.Value("The Go engine does not carry out %v installations yet / Go 引擎尚未支持执行此安装", method)
 	}
 	fresh, err := s.probeRun(ctx, method)
 	if err != nil {
-		return err
+		return false, err
+	}
+	if legacy, _ := r["legacy"].(string); legacy != "" {
+		return s.resume(ctx, method, legacy)
 	}
 	if committed(r) {
 		// the final selection follows the image and root readback: only the boot remains to be verified
-		return nil
+		return false, nil
 	}
 	return s.install(ctx, fresh)
 }

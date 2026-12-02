@@ -211,7 +211,96 @@ IMAGE_STAND_IN = chr(10).join([
     "[ ! -e \"$image\" ] || { echo 'unfinished image exists; inspect it before retrying' >&2; exit 1; }",
     'truncate -s "$((IMAGE_MIB * 1048576))" "$image"',
     'echo "conformance image $DESKTOP_MODE $KERNEL" | dd of="$image" conv=notrunc 2>/dev/null',
+    'if [ "$DESKTOP_MODE" = part-stage ]; then',
+    '    # the image waits in Android data for the offline installation the next boot runs',
+    '    mkdir -p /data/mu300linux',
+    "    [ ! -e /data/mu300linux/part-install.conf ] || { echo 'an internal installation is already pending' >&2; exit 1; }",
+    '    head -c 64 "$image" | gzip -1 > /data/mu300linux/part-install.img.gz',
+    '    rm -f "$image"',
+    "    echo 'IMAGE-INSTALLED part-stage'",
+    '    exit 0',
+    'fi',
     "echo 'IMAGE-INSTALLED partition-write'",
+    ''])
+
+# Writes the ext4 superblock the image leaves (4 KiB blocks, BLOCKS of them) to the start of TARGET.
+SUPERBLOCK_SH = [
+    r'le32() { v=$1; i=0; while [ $i -lt 4 ]; do printf "\\$(printf %o $((v%256)))"; v=$((v/256)); i=$((i+1)); done; }',
+    'superblock() {',
+    '    sb=$(mktemp); dd if=/dev/zero of="$sb" bs=2048 count=1 2>/dev/null',
+    '    le32 "$2" | dd of="$sb" bs=1 seek=1028 conv=notrunc 2>/dev/null',
+    '    le32 2 | dd of="$sb" bs=1 seek=1048 conv=notrunc 2>/dev/null',
+    r"    printf '\123\357' | dd of=" + '"$sb" bs=1 seek=1080 conv=notrunc 2>/dev/null',
+    '    dd if="$sb" of="$1" conv=notrunc 2>/dev/null; rm -f "$sb"',
+    '}',
+]
+
+# Runs on every reboot of a device whose scenario says "offline", with the device directory, the Linux slot
+# and the boot count: the offline boot stage the installer armed, as Android and OpenWrt see its result.
+# - install-part (part-install.conf in Android data): userdata shrinks to DATA_MIB and the root behind it
+#   appears, holding its image's ext4 (filling it when GROW_FS);
+# - prepare (the request in the Linux boot's desktop segment, read with the reference codec): userdata
+#   shrinks to the target and is reset, the prepared root carries its token marker, misc selects Android
+#   again, and Android starts with a new boot id.
+# The partition table on the disk image is not rewritten.
+OFFLINE_STAND_IN = chr(10).join([
+    '#!/bin/sh',
+    '# conformance stand-in for the offline boot stages of the desktop boot',
+    'set -eu',
+    'dir=$1; slot=$2; boots=$3',
+    *SUPERBLOCK_SH,
+    r'unhex() { h=$1; while [ -n "$h" ]; do b=${h%"${h#??}"}; h=${h#??}; printf "\\$(printf %o $((0x$b)))"; done; }',
+    'data=$(readlink /dev/block/by-name/userdata); data=${data##*/}',
+    'root_partition() {  # START SECTORS: the new mu300root behind userdata',
+    '    n=$(($(ls -d /sys/class/block/mmcblk0p* | wc -l) + 1)); part=mmcblk0p$n',
+    '    host=$(readlink /sys/class/block/mmcblk0); sys=/sys/class/block/mmcblk0/$part',
+    '    mkdir -p "$sys"',
+    '    echo "$n" > "$sys/partition"; echo "$1" > "$sys/start"; echo "$2" > "$sys/size"',
+    r'    printf "MAJOR=259\nMINOR=%s\nDEVNAME=%s\nDEVTYPE=partition\nPARTN=%s\nPARTNAME=mu300root\n" "$n" "$part" "$n" > "$sys/uevent"',
+    '    ln -s "$host/$part" "/sys/class/block/$part"',
+    '    truncate -s "$(($2*512))" "/dev/block/$part"',
+    '    ln -s "../$part" /dev/block/by-name/mu300root',
+    '}',
+    'conf=/data/mu300linux/part-install.conf',
+    'if [ -s "$conf" ]; then',
+    '    [ -s /data/mu300linux/part-install.img.gz ]',
+    '    . "$conf"',
+    '    start=$(cat /sys/class/block/$data/start)',
+    '    kept=$((DATA_MIB*2048)); need=$((PART_MIB*2048))',
+    '    [ "$kept" -lt "$(cat /sys/class/block/$data/size)" ]',
+    '    echo "$kept" > /sys/class/block/$data/size',
+    '    root_partition "$((start+kept))" "$need"',
+    '    blocks=$((need/8)); [ "${GROW_FS:-1}" = 1 ] || blocks=$((2048*256))',
+    '    superblock "/dev/block/$part" "$blocks"',
+    '    rm -f "$conf" /data/mu300linux/part-install.img.gz',
+    '    exit 0',
+    'fi',
+    'request=$(python3 "$dir/files/prepare-request.py" "$dir/files/boot-codec.py" "/dev/block/by-name/boot_$slot")',
+    '[ -n "$request" ] || exit 0',
+    'set -- $(echo "$request" | tr : " ")',
+    'token=$1; cid=$2; node=$3; start=$4; size=$5; target=$6; need=$7; control=$8',
+    '[ "$(cat /sys/class/block/mmcblk0/device/cid)" = "$cid" ] && [ "$node" = "$data" ]',
+    '[ "$(cat /sys/class/block/$node/start)" = "$start" ] && [ "$(cat /sys/class/block/$node/size)" = "$size" ]',
+    'echo "$target" > /sys/class/block/$node/size',
+    '[ ! -e /sys/class/block/dm-45/size ] || echo "$target" > /sys/class/block/dm-45/size',
+    'root_partition "$((start+target))" "$need"',
+    'printf "MU300-PART-PREPARED-V2 %s" "$token" | dd of="/dev/block/$part" conv=notrunc 2>/dev/null',
+    'unhex "$control" | dd of=/dev/block/by-name/misc bs=1 seek=2048 conv=notrunc 2>/dev/null',
+    r"""printf '%08x-0000-4000-8000-%012x\n' "$boots" "$boots" > /proc/sys/kernel/random/boot_id""",
+    ''])
+# Prints the prepare request of a desktop boot in prepare mode (nothing otherwise).
+PREPARE_REQUEST = chr(10).join([
+    'import runpy, struct, sys',
+    'codec = runpy.run_path(sys.argv[1])',
+    "image = open(sys.argv[2], 'rb').read()",
+    "kernel, ramdisk = struct.unpack_from('<II', image, 8)",
+    'start = 4096 + ((kernel + 4095) & ~4095)',
+    'files = {}',
+    "for archive in codec['archives'](image[start:start + ramdisk]):",
+    "    for name, data, mode in codec['entries'](archive):",
+    '        files[name] = data',
+    "if files.get('etc/mu300-desktop-root-mode', b'').strip() == b'prepare':",
+    "    print(files['etc/mu300-desktop-prepare'].decode().strip())",
     ''])
 WRITE_PART_STAND_IN = chr(10).join([
     '#!/bin/sh',
@@ -223,6 +312,11 @@ WRITE_PART_STAND_IN = chr(10).join([
     'grep -qx PARTNAME=mu300root "/sys/class/block/$node/uevent"',
     '[ "$(cat "/sys/class/block/$node/size")" = "$expected_sectors" ]',
     '[ "$(sha256sum "$T/openwrt.ext4.new" | cut -d" " -f1)" = "$expected_sha" ]',
+    '. "${MU300_PAYLOAD_DIR:?}/desktop-settings.env"',
+    *SUPERBLOCK_SH,
+    '# the image written and grown to the partition (GROW_FS) leaves its ext4 superblock',
+    'blocks=$((expected_sectors/8)); [ "${GROW_FS:-1}" = 1 ] || blocks=$(($(stat -c %s "$T/openwrt.ext4.new")/4096))',
+    'superblock "$dev" "$blocks"',
     'rm -f "$T/openwrt.ext4.new"',
     'echo ROOT-VERIFIED',
     ''])
@@ -484,6 +578,12 @@ def build(directory, spec):
     write(directory / 'files/android-write-part-stand-in.sh', WRITE_PART_STAND_IN)
     write(directory / 'files/android-write-free-stand-in.sh', WRITE_FREE_STAND_IN)
     write(directory / 'files/tf-install-worker-stand-in.sh', TF_WORKER_STAND_IN)
+    if spec.get('offline'):
+        write(directory / 'files/offline-stand-in.sh', OFFLINE_STAND_IN)
+        write(directory / 'files/prepare-request.py', PREPARE_REQUEST)
+        write(directory / 'files/boot-codec.py',
+              (Path(__file__).resolve().parents[1] / 'runtime/boot-codec/boot.py').read_text(encoding='utf-8'))
+        config['on_reboot'] = 'sh {{DIR}}/files/offline-stand-in.sh {{DIR}} ' + ('b' if slot == 'a' else 'a')
     config['stand_ins'] = {'android-image.sh': 'files/android-image-stand-in.sh',
                            'android-write-part.sh': 'files/android-write-part-stand-in.sh',
                            'android-write-free.sh': 'files/android-write-free-stand-in.sh',

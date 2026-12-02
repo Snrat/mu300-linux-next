@@ -1,4 +1,34 @@
 {
+  "install-wipe": [
+    {
+      "contract": "D6",
+      "line_contains": "\"command\": \"list\"",
+      "baseline": "\"password\": \"<GENERATED_KEY>\", ",
+      "go": "",
+      "note": "The generated hotspot password is shown once, in the completion event; later snapshots no longer carry it."
+    }
+  ],
+  "install-offline-keep": [
+    {
+      "contract": "D23",
+      "pattern": "(\"remote\": \"[^\"]*/boot-desktop\\.img\\.upload-chunk\", \"serial\": \"[^\"]*\", \"sha256\": \")[0-9a-f]{64}",
+      "replacement": "\\1<D23>",
+      "note": "The desktop boot's LZ4 segments come from the engine's own compressor, so the uploaded image has other bytes; the boot-content observation compares what the partition holds once decoded."
+    },
+    {
+      "contract": "D23",
+      "pattern": "boot-and-misc-[0-9a-f]{16}",
+      "replacement": "boot-and-misc-<D23>",
+      "note": "The boot selection effect is named after the image's SHA-256, which differs with the compressed bytes."
+    },
+    {
+      "contract": "D6",
+      "line_contains": "\"command\": \"list\"",
+      "baseline": "\"password\": \"<GENERATED_KEY>\", ",
+      "go": "",
+      "note": "The generated hotspot password is shown once, in the completion event; later snapshots no longer carry it."
+    }
+  ],
   "install-tf": [
     {
       "contract": "D23",

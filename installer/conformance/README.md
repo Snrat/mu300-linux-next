@@ -28,7 +28,27 @@
   - 按这些副本改写的 `payload.sha256`。
 
   TF 工作脚本校验这些上传后，格式化卡、写入并回读 boot。假设备有了 TF 卡（第二个 mmc 插槽、一个 MBR 分区、`SD` 类型和 CID），还有 `tf-install-worker.sh` 的替身：上传的校验与原脚本相同，卡上留下 mke2fs 写满整个分区的 ext4 超级块，boot 写入后回读；替身不运行切换槽位的 `switch.sh`。卡的节点在这里是普通文件，所以扫卡和找卡命令里的 `-b` 由规则改成 `-e`（轨迹保留原命令，标为 `tf-scan`、`tf-detect`）。共 54 个场景。
-- [ ] G3e 在线缩容，离线缩容与清空数据的两阶段（重置后续装）。
+- [x] G3e 离线缩容（保留数据）：`install-offline-keep` 针对未加密 userdata：
+  - 映像先暂存在 Android 数据里，安装器写好 `part-install.conf`，刷入 `install-part` 模式的桌面 boot 后重启；
+  - 设备离线缩小 userdata 并装好根分区，然后经 SSH 校验；
+  - 两侧 610 条观察结果相同，只差 D23 和 D6。
+- [x] G3e 清空数据的两阶段：`install-wipe` 针对加密 userdata：
+  - 第一阶段把带随机令牌的准备请求放进 `prepare` 模式的桌面 boot，续装记录（legacy `transaction.json`）存在复制的备份旁边，然后重启；
+  - 设备离线缩小并重置 userdata，准备好带令牌标记的根分区；
+  - 同一个操作等 Android 以新的启动 ID 回来后，从续装记录继续：核对设备、槽位、分区几何和令牌，重新绑定通用 boot，写入根分区并选中 OpenWrt；
+  - 两侧 989 条观察结果相同，只差 D6。
+  
+  假设备有了重启钩子（`on_reboot`），重启时模拟离线阶段的结果：
+  - `install-part`：userdata 变小，根分区及其 ext4 出现；
+  - `prepare`：用参考编解码器从 Linux 槽的 boot 里读出请求，缩小并重置 userdata，在根分区写入令牌标记，misc 重新选中 Android，并换新的启动 ID。
+  
+  写分区替身也补上了映像留下的 ext4 超级块。场景写 `"random_token": true` 时：
+  - 令牌从续装记录里取出，在文字、64 KiB 以内的推送和读取、解开的 boot 里都换成 `<TOKEN>`；
+  - 设备上暂存的各个 boot 镜像解开后逐一比较；
+  - 它们的压缩块哈希和以镜像命名的效果在两侧都被屏蔽。
+  
+  共 56 个场景。
+- [ ] G3e 在线 F2FS 缩容。
 
 场景可以写 `"boot_content": ["boot_b"]`：运行结束后用参考编解码器解开该分区，记一条观察，两侧都比较这一条。观察包括：去掉 ramdisk 长度的头部、内核、每段 ramdisk 的文件、AVB 数据、去掉长度字段的尾部，以及其余部分是否全零。
 

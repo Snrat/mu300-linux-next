@@ -24,6 +24,8 @@ type Host interface {
 	Boundary() error
 	// Stage moves the record to a running STAGE.
 	Stage(stage string) error
+	// Reboot records that the device restarts into the stage the installation armed (adapter.reboot).
+	Reboot() error
 	// Action runs one device write under the effect ledger (not repeatable once started); the effect
 	// records the operation's result.
 	Action(name string, op func() (any, error)) (any, error)
@@ -41,6 +43,9 @@ type Host interface {
 	LegacyBackup(storage storage.Inventory, serial, slot string) (string, error)
 	// NoteHotspot records the hotspot decision (and a generated password among the secrets).
 	NoteHotspot(plan Hotspot) error
+	// Saved records the resumable transaction at PATH in the operation's record (its phase; TOKEN is
+	// kept out of logs).
+	Saved(path, phase, token string) error
 	// GenericDevice is the device identity an earlier preparation approved, nil before the first.
 	GenericDevice() map[string]any
 	// SetGenericDevice records the device identity of a generic payload.
@@ -54,7 +59,9 @@ type Args struct {
 	Serial  string
 	WifiKey string // the hotspot password the plan generated
 	GrowFS  bool
-	Profile string // the package's profile ("mu300-family", "u30pro", "f50pro")
+	// FormatUserdata is the confirmed plan's choice to erase Android data.
+	FormatUserdata bool
+	Profile        string // the package's profile ("mu300-family", "u30pro", "f50pro")
 }
 
 // Android is the selected Android device with its private staging directory (desktop/installer.py's
@@ -73,6 +80,9 @@ type Android struct {
 	VendorChecksum string
 	GenericBase    []byte
 	VendorIdentity map[string]any
+
+	shrinkMiB int64 // the root size an offline shrink installs, set when no free range holds it
+	resuming  bool  // a resumed two-stage installation
 }
 
 func tokenHex(n int) string {

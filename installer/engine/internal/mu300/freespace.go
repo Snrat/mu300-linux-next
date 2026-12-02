@@ -2,6 +2,7 @@ package mu300
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -149,23 +150,36 @@ func envArgs(values ...any) string {
 	return strings.Join(quoted, " ")
 }
 
-// freeSpace is the internal installation into unallocated space (install_system for --part when the
-// confirmed plan puts the root in a GPT gap): Android's userdata is not touched.
-func (a *Android) freeSpace(p *Package, inventory storage.Inventory, sizeGiB float64) error {
+// partInstall is install_system for --part: into unallocated space when a large enough range is free
+// (Android's userdata is not touched), otherwise by shrinking userdata offline. It reports whether the
+// installation is complete; an offline one finishes on the device after the reboot.
+func (a *Android) partInstall(p *Package, inventory storage.Inventory, sizeGiB float64) (bool, error) {
+	complete, err := a.freeSpace(p, inventory, sizeGiB)
+	if errors.Is(err, errNoFreeRange) {
+		return a.offlineShrink(p, inventory)
+	}
+	return complete, err
+}
+
+var errNoFreeRange = errors.New("no free range")
+
+// freeSpace is the installation into unallocated space. Without a free range large enough it returns
+// errNoFreeRange, with the chosen size kept for the shrink, before anything is written.
+func (a *Android) freeSpace(p *Package, inventory storage.Inventory, sizeGiB float64) (bool, error) {
 	if inventory.String("ROOT") != "" {
-		return pyerr.Value("mu300root exists; choose reinstall or update")
+		return false, pyerr.Value("mu300root exists; choose reinstall or update")
 	}
 	space, err := a.legacyGPT(inventory)
 	if err != nil {
-		return err
+		return false, err
 	}
 	for _, part := range space.Parts {
 		if part.Name == "mu300root" {
-			return pyerr.Value("GPT already has mu300root; reboot Android to refresh partition nodes, then choose reinstall/update")
+			return false, pyerr.Value("GPT already has mu300root; reboot Android to refresh partition nodes, then choose reinstall/update")
 		}
 	}
 	if len(space.Empty) == 0 {
-		return pyerr.Value("GPT has no unused partition entry; nothing was changed")
+		return false, pyerr.Value("GPT has no unused partition entry; nothing was changed")
 	}
 	freeMax := floorDiv(floorDiv(space.Largest, 2048), 4) * 4
 	shrinkMax := floorDiv(floorDiv(inventory.Int("SIZE"), 2048)-2048, 4) * 4
@@ -173,39 +187,39 @@ func (a *Android) freeSpace(p *Package, inventory storage.Inventory, sizeGiB flo
 		float64(freeMax)/1024)
 	size, err := imageSize(sizeGiB, max(freeMax, shrinkMax))
 	if err != nil {
-		return err
+		return false, err
 	}
 	offset := freeRootRange(space, size*2048)
 	if offset < 0 {
-		// the confirmed plan put the root in free space: a shrink is another plan
-		return a.Host.ValidatePlan("userdata shrink", false, size*1048576, nil)
+		a.shrinkMiB = size
+		return false, errNoFreeRange
 	}
 	if err := a.Host.ValidatePlan("GPT unallocated space", false, size*1048576, &offset); err != nil {
-		return err
+		return false, err
 	}
 	// "Use the unallocated internal storage; Android userdata is preserved"
 	if err := a.Host.Boundary(); err != nil {
-		return err
+		return false, err
 	}
 	directory, err := a.Host.LegacyBackup(inventory, a.Serial, a.Slot)
 	if err != nil {
-		return err
+		return false, err
 	}
 	first, err := os.ReadFile(filepath.Join(directory, "gpt-first.bin"))
 	if err != nil {
-		return err
+		return false, err
 	}
 	last, err := os.ReadFile(filepath.Join(directory, "gpt-last.bin"))
 	if err != nil {
-		return err
+		return false, err
 	}
 	if !bytes.Equal(first, space.First) || !bytes.Equal(last, space.Last) {
-		return pyerr.Value("GPT changed during preflight; nothing was installed")
+		return false, pyerr.Value("GPT changed during preflight; nothing was installed")
 	}
-	if err := a.preparePayload(p, false); err != nil {
-		return err
+	if err := a.preparePayload(p, false, true); err != nil {
+		return false, err
 	}
-	return a.freeWrite(p, inventory, space, offset, size*2048)
+	return true, a.freeWrite(p, inventory, space, offset, size*2048)
 }
 
 // freeWrite adds the root to both table copies, builds the image on the device and lets

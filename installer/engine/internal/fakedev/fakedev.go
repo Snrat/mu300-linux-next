@@ -83,6 +83,9 @@ type Config struct {
 	// They are read-only mounted over the pushed scripts only while a run.sh runs, so the installers'
 	// checks of what they pushed see the real scripts.
 	StandIns map[string]string `json:"stand_ins,omitempty"`
+	// OnReboot is a storage-level command run after each adb reboot, with the new boot count as its last
+	// argument ({{DIR}} is the device directory): what an offline boot stage leaves on the device.
+	OnReboot string `json:"on_reboot,omitempty"`
 }
 
 // SSHConfig is the device's SSH side: OpenWrt's dropbear after the installation boots.
