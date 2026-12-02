@@ -50,7 +50,11 @@ class ProDefaults(unittest.TestCase):
     def test_the_package_checks_its_hostname_against_the_model(self):
         text = (TOP / 'tools/u30pro-package.py').read_text(encoding='utf-8')
         self.assertIn("{'u30pro':'U30Pro','f50pro':'F50Pro'}[MODEL['id']]", text)
-        self.assertIn('"hostname=\'"+MODEL[\'hostname\']+"\'"', text)
+        # the hostname itself is 90-mu300's first-setup default (the model name lib/model-name.sh reads from
+        # /etc/mu300/model); 99-u30pro no longer writes it, so an update keeps the hostname the user chose
+        self.assertNotIn("hostname='", text)
+        first = (TOP.parents[1] / 'openwrt/overlay/etc/uci-defaults/90-mu300').read_text(encoding='utf-8')
+        self.assertIn("set system.@system[0].hostname='$model_name'", first)
 
 
 class ProWifiConfig(shared.FakeRoot):
