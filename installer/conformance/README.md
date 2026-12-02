@@ -2,7 +2,13 @@
 
 `docs/INSTALLER-CONTRACT.zh-CN.md` 定下的接口，在这里落实成可重复运行的比对。每个场景先让 Python 参考实现跑一遍，把规范化后的轨迹作为基线提交；之后 Go 版跑同一个场景，轨迹必须相同，差异只能是契约第 9 节登记过的（D1…）。
 
-状态：G1 设计。下面的“组成”一节按实现顺序排列，完成一项勾一项。
+状态：G1。下面的“组成”一节按实现顺序排列。
+
+进度：
+
+- [x] 假 adb：`installer/engine/internal/fakedev` 与 `cmd/fakeadb`。测试在 Linux 上跑脚本层和沙箱存储层（含“沙箱里的命令写不到主机”的检查），在 Windows 上跑脚本层。
+- [ ] 测试包、场景运行器、第一批基线（设备列表、`--check`、`--backup`）
+- [ ] 假 SSH
 
 ## 组成
 
@@ -32,7 +38,7 @@
 两个层次，场景自己选：
 
 1. **脚本层**（所有平台）：按 `device.json` 的规则（正则 → 输出、退出码）回答。`getprop`、`devices -l`、`get-state`、`connect`、`reboot` 和执行推送脚本（`run.sh`、`android-install.sh` 等）都在这一层；执行推送脚本时不真正运行它，只按规则给出 `MU300-INSTALL-OK`、`BOOTCHAIN-PLAN …` 这类标记。设备端脚本在两种实现之间完全相同，对照的是主机端发出了什么、按什么顺序、推送了什么内容。
-2. **存储层**（Linux、macOS）：命令里出现的 `/dev/block/`、`/sys/`、`/proc/`、`/data/local/tmp/` 改写到 `root/` 下，用主机的 `sh`、`dd`、`sha256sum` 真正执行；`push`、`pull` 复制文件。于是 GPT 读取与校验、空闲区判断、boot 和 misc 的写入与读回都作用在真实字节上，写后的状态可以检查。`su -c '…'` 去掉 `su` 后执行；Android 专有的程序（`getprop`、`setprop`、`blockdev`、`sm`、`toybox losetup -S`）由假 adb 放在 `root/` 外的工具目录里的小脚本提供。推送的 ARM64 `busybox` 不执行，用主机的 `sh` 顶替，轨迹记录原文件的哈希。
+2. **存储层**（只在 Linux，需要 bubblewrap）：命令里出现的设备路径（`/dev/block/`、`/sys/`、`/proc/`、`/data/`、`/mnt/`、`/system/` 等，`/dev/null` 之类不动）改写到 `root/` 下，在 bubblewrap 沙箱里用 `bash` 真正执行：主机只读、没有网络、私有的 `/tmp`，只有设备目录可写，所以出错的命令（变量为空的 `rm -rf`、`reboot`）碰不到构建机。`push`、`pull` 复制文件。于是 GPT 读取与校验、空闲区判断、boot 和 misc 的写入与读回都作用在真实字节上，写后的状态可以检查。`su -c '…'` 去掉 `su` 后执行；Android 专有的程序（`getprop`、`setprop`、`blockdev`、`su`、`nsenter`）由假 adb 自己扮演：它把自己复制到 `tools/`，再以这些名字建链接，`setprop`、`blockdev --rereadpt` 也记入轨迹。推送的 ARM64 `busybox` 改名保留，原位换成调用主机 busybox 的小脚本，轨迹记录原文件的哈希。规则仍然优先：标了 `exec` 的规则在沙箱里执行并带上规则名，其余规则直接给出回答。
 
 **没有规则的命令**记为 `unknown` 并以退出码 127 失败。参考实现跑出 `unknown` 说明场景不完整，要补规则；Go 版跑出 `unknown` 就是与参考不同。
 
