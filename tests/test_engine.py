@@ -46,5 +46,31 @@ class GoTests(unittest.TestCase):
         self.assertEqual(result.stdout.strip(), '', 'gofmt would change these files')
 
 
+class RealBoot(unittest.TestCase):
+    """Local only: a device's stock boot (FUSION_TEST_BOOT_TEMPLATE) and a release's boot-components.bin
+    (FUSION_TEST_BOOT_PAYLOAD). The Python codec builds the generic boot and lists its ramdisk; the Go
+    port must give the same hashes. Device images stay outside the repository."""
+
+    def test_generic_boot_agrees_with_the_python_codec(self):
+        template, payload = os.environ.get('FUSION_TEST_BOOT_TEMPLATE'), os.environ.get('FUSION_TEST_BOOT_PAYLOAD')
+        go, version = go_version()
+        if not template or not payload or not go or not version or version < (1, 27):
+            self.skipTest('FUSION_TEST_BOOT_TEMPLATE / FUSION_TEST_BOOT_PAYLOAD or Go 1.27 are not available')
+        import hashlib
+        import json
+        import runpy
+        boot = runpy.run_path(str(TOP / 'installer/runtime/boot-codec/boot.py'))
+        image = boot['generic_image'](Path(template).read_bytes(), Path(payload).read_bytes())
+        meta = {name: [hashlib.sha256(data).hexdigest(), mode]
+                for name, (data, mode) in boot['metadata'](image, 'mu300', lambda name: True).items()}
+        text = json.dumps(meta, sort_keys=True, separators=(',', ':')).encode()
+        expect = hashlib.sha256(image).hexdigest() + ' ' + hashlib.sha256(text).hexdigest()
+        env = {**os.environ, 'GOTOOLCHAIN': 'local', 'CGO_ENABLED': '0', 'FUSION_TEST_BOOT_EXPECT': expect}
+        result = subprocess.run([go, 'test', '-count=1', '-run', 'TestRealGenericImage', '-v', './internal/boot'],
+                                cwd=ENGINE, capture_output=True, text=True, env=env)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('agree with the Python codec', result.stdout)
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -435,6 +435,335 @@ def check_bundle():
     return 1 if changed else 0
 
 
+BOOT = runpy.run_path(str(TOP / 'installer/runtime/boot-codec/boot.py'))
+BOOT_DIR = TOP / 'installer/engine/internal/boot/testdata'
+BOOT_VECTORS = BOOT_DIR / 'vectors.json'
+
+
+def xorshift(seed, size):
+    """Deterministic test bytes; internal/boot's tests implement the same generator."""
+    x = seed & 0xffffffff or 1
+    out = bytearray(size)
+    for i in range(size):
+        x ^= (x << 13) & 0xffffffff
+        x ^= x >> 17
+        x ^= (x << 5) & 0xffffffff
+        out[i] = x & 0xff
+    return bytes(out)
+
+
+def materialize(spec):
+    if spec['kind'] == 'xorshift':
+        return xorshift(spec['seed'], spec['size'])
+    if spec['kind'] == 'repeat':
+        return bytes.fromhex(spec['hex']) * spec['count']
+    if spec['kind'] == 'hex':
+        return bytes.fromhex(spec['hex'])
+    raise ValueError(spec)
+
+
+def boot_outcome(fn):
+    import hashlib
+    try:
+        value = fn()
+    except Exception as error:  # noqa: BLE001 - the vector records what Python does, whatever it raises
+        return {'error': str(error), 'exact': type(error) is ValueError}
+    if isinstance(value, (bytes, bytearray)):
+        return {'sha256': hashlib.sha256(value).hexdigest(), 'bytes': len(value)}
+    return {'value': value}
+
+
+def lz4_vectors():
+    import lz4.block
+    vectors = []
+
+    def add(name, block):
+        vectors.append({'name': name, 'block': block.hex(),
+                        'expect': boot_outcome(lambda: BOOT['block_decode_python'](block))})
+    for seed, size in ((1, 0), (2, 1), (3, 14), (4, 15), (5, 16), (6, 270), (7, 4096), (8, 70000)):
+        add(f'compressed random {size}', lz4.block.compress(xorshift(seed, size), store_size=False))
+    for label, data in (('runs', b'a' * 300 + b'b' * 20 + b'a' * 300),
+                        ('periodic', bytes(range(7)) * 1000), ('text', b'loglevel=5 console=ttyS1 ' * 64),
+                        ('long match', b'x' * 70000), ('mixed', xorshift(9, 500) * 20 + b'\0' * 5000)):
+        add('compressed ' + label, lz4.block.compress(data, store_size=False))
+    add('empty', b'')
+    add('literals only', bytes([0x30]) + b'abc')
+    add('literal length 15', bytes([0xf0, 0x00]) + b'a' * 15)
+    add('literal length 270', bytes([0xf0, 0xff, 0x00]) + b'a' * 270)
+    add('literal length extension missing', bytes([0xf0]))
+    add('literal length extension cut', bytes([0xf0, 0xff]))
+    add('truncated literals', bytes([0x50]) + b'abc')
+    add('zero offset', bytes([0x10]) + b'a' + bytes([0, 0]))
+    add('offset beyond output', bytes([0x10]) + b'a' + bytes([2, 0]))
+    add('overlapping match offset 1', bytes([0x1f]) + b'a' + bytes([1, 0, 200]))
+    add('overlapping match offset 3', bytes([0x32]) + b'abc' + bytes([3, 0]))
+    add('offset with one byte left', bytes([0x23]) + b'ab' + bytes([2]))
+    add('match length extension missing', bytes([0x1f]) + b'a' + bytes([1, 0]))
+    add('two sequences', bytes([0x21]) + b'ab' + bytes([2, 0]) + bytes([0x30]) + b'xyz')
+    add('oversized output', bytes([0x1f]) + b'a' + bytes([1, 0]) + b'\xff' * 32900 + b'\x00')
+    return vectors
+
+
+def overlay_cases():
+    return [
+        {'name': 'empty overlay', 'files': []},
+        {'name': 'one file', 'files': [{'name': 'init', 'data': {'kind': 'hex', 'hex': '23212f62696e2f73680a'},
+                                        'mode': 0o100755}]},
+        {'name': 'nested directories', 'files': [
+            {'name': 'etc/mu300-model', 'data': {'kind': 'hex', 'hex': '75333070726f0a'}, 'mode': 0o100644},
+            {'name': 'android/lib64/libc.so', 'data': {'kind': 'xorshift', 'seed': 11, 'size': 3001}, 'mode': 0o100644},
+            {'name': 'a/b/c/d', 'data': {'kind': 'hex', 'hex': ''}, 'mode': 0o100600},
+            {'name': 'android/bin/x', 'data': {'kind': 'xorshift', 'seed': 12, 'size': 14}, 'mode': 0o100755}]},
+        {'name': 'unicode name and 15-byte record', 'files': [
+            {'name': 'données/é', 'data': {'kind': 'xorshift', 'seed': 13, 'size': 15}, 'mode': 0o100644}]},
+        {'name': 'over 8 MiB, two blocks', 'files': [
+            {'name': 'big', 'data': {'kind': 'repeat', 'hex': xorshift(14, 251).hex(), 'count': 33424}, 'mode': 0o100644}]},
+    ]
+
+
+def overlay_input(case):
+    return {f['name']: (materialize(f['data']), f['mode']) for f in case['files']}
+
+
+def cpio_entries(data):
+    import hashlib
+    return [[name, hashlib.sha256(content).hexdigest(), mode] for name, content, mode in BOOT['entries'](data)]
+
+
+def cpio_vectors():
+    vectors = []
+
+    def add(name, data):
+        vectors.append({'name': name, 'data': data.hex(), 'expect': boot_outcome(lambda: cpio_entries(data))})
+    raw = next(BOOT['archives'](BOOT['overlay'](overlay_input(overlay_cases()[2]))))
+    add('overlay archive', raw)
+    add('two archives with aligned NUL padding', raw + bytes(12) + raw)
+    add('second archive not 4-byte aligned', raw + bytes(13) + raw)
+    add('070702 magic', raw.replace(b'070701', b'070702', 1))
+    add('empty stream', b'')
+    add('only padding', b'\0' * 64)
+    for label, field in (('spaces', b'  0001ed'), ('underscore', b'0000_1ed'), ('0x prefix', b'0x0041ed'),
+                         ('plus sign', b'+00041ed'), ('upper case', b'000041ED'), ('bad digit', b'000041eg'),
+                         ('double underscore', b'00__41ed'), ('trailing underscore', b'000041e_')):
+        add('mode field ' + label, raw[:14] + field + raw[22:])
+    add('bad magic', b'070703' + raw[6:])
+    add('short header', raw[:100])
+    namesize_at = 6 + 11 * 8
+    add('name without NUL', raw[:namesize_at] + b'%08x' % 3 + raw[namesize_at + 8:])
+    add('name size zero', raw[:namesize_at] + b'00000000' + raw[namesize_at + 8:])
+    add('truncated file data', raw[:300])
+    add('invalid utf-8 name', raw[:110] + b'\xff' + raw[111:])
+    return vectors
+
+
+def archive_vectors():
+    import hashlib
+    vectors = []
+
+    def add(name, ram):
+        def run():
+            return [hashlib.sha256(a).hexdigest() for a in BOOT['archives'](ram)]
+        vectors.append({'name': name, 'ram': ram.hex(), 'expect': boot_outcome(run)})
+    one = BOOT['overlay'](overlay_input(overlay_cases()[1]))
+    two = BOOT['overlay'](overlay_input(overlay_cases()[3]))
+    add('one frame', one)
+    add('two frames', one + two)
+    add('zero block ends a frame', one + b'\0\0\0\0' + two)
+    add('not lz4 legacy', b'\x1f\x8b\x08\x00')
+    add('truncated block header', one + b'\x01\x00')
+    add('block size beyond data', one[:4] + b'\xff\x00\x00\x00' + one[8:])
+    add('block size over 9 MiB', one[:4] + (9 << 20 | 1).to_bytes(4, 'little'))
+    add('empty frame', bytes(BOOT['MAGIC']))
+    return vectors
+
+
+def avb_tail(payload, size, avb):
+    """payload, then the AVB metadata at the next 4 KiB boundary, zeros and the AVB footer: a partition."""
+    import struct
+    payload = payload + bytes(-len(payload) % 4096)
+    end = len(payload)
+    footer = b'AVBf' + struct.pack('>II', 1, 0) + struct.pack('>QQQ', end, end, len(avb))
+    footer += bytes(64 - len(footer))
+    return payload + avb + bytes(size - 64 - end - len(avb)) + footer
+
+
+def android_v4(size, kernel, ram, cmdline=b'console=ttyS1 androidboot.hardware=ums9620', header_size=1584,
+               version=4, signature=4096, avb_seed=21):
+    import struct
+    header = bytearray(4096)
+    header[:8] = b'ANDROID!'
+    struct.pack_into('<IIII', header, 8, len(kernel), len(ram), 0x16000000, header_size)
+    struct.pack_into('<I', header, 40, version)
+    header[44:44 + len(cmdline)] = cmdline
+    struct.pack_into('<I', header, 1580, signature)
+    body = bytes(header) + kernel + bytes(-len(kernel) % 4096) + ram
+    return avb_tail(body, size, xorshift(avb_seed, 2112))
+
+
+def vendor_v4(size, ram, cmdline=b'console=ttyS1 earlycon', dtb=None, config=b'androidboot.slot_suffix=_a\n',
+              count=1, avb_seed=22):
+    import struct
+    dtb = dtb if dtb is not None else xorshift(23, 9000)
+    header = bytearray(4096)
+    header[:8] = b'VNDRBOOT'
+    struct.pack_into('<II', header, 8, 4, 4096)
+    struct.pack_into('<I', header, 24, len(ram))
+    header[28:28 + len(cmdline)] = cmdline
+    struct.pack_into('<I', header, 2100, len(dtb))
+    struct.pack_into('<4I', header, 2112, 108, count, 108, len(config))
+    table = struct.pack('<II', len(ram), 0) + struct.pack('<I', 1) + b'default'.ljust(32, b'\0') + bytes(64)
+    body = (bytes(header) + ram + bytes(-len(ram) % 4096) + dtb + bytes(-len(dtb) % 4096) + table
+            + bytes(-len(table) % 4096) + config)
+    return avb_tail(body, size, xorshift(avb_seed, 1088))
+
+
+def store_gz(name, data):
+    import gzip
+    path = BOOT_DIR / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(gzip.compress(data, compresslevel=9, mtime=0))
+
+
+def load_gz(name):
+    import gzip
+    return gzip.decompress((BOOT_DIR / name).read_bytes())
+
+
+def image_fixtures():
+    """The stored templates (testdata/*.img.gz); written by `boot`, read back by --check."""
+    old_ram = BOOT['overlay']({'init': (b'android init\n', 0o100755)})
+    return {
+        'generic-template.img.gz': android_v4(64 << 20, xorshift(31, 20000), old_ram),
+        'generic-template-v3.img.gz': android_v4(64 << 20, xorshift(31, 20000), old_ram, version=3),
+        'native-boot.img.gz': android_v4(4 << 20, xorshift(32, 30000), old_ram, cmdline=b'console=ttyS1'),
+        'native-init-boot.img.gz': android_v4(1 << 20, b'', BOOT['overlay']({})),
+        'native-init-boot-kernel.img.gz': android_v4(1 << 20, b'k' * 10, BOOT['overlay']({})),
+        'native-vendor-boot.img.gz': vendor_v4(4 << 20, old_ram),
+        'native-vendor-boot-owned.img.gz': vendor_v4(4 << 20, old_ram, cmdline=(
+            b'console=ttyS1 u30pro_sim_mux.layout=old f50pro_external_power_only=1 earlycon')),
+        'native-vendor-boot-two-tables.img.gz': vendor_v4(4 << 20, old_ram, count=2),
+    }
+
+
+def payload_spec(kernel_seed, kernel_size, files):
+    return {'kernel': {'kind': 'xorshift', 'seed': kernel_seed, 'size': kernel_size}, 'files': files}
+
+
+def generic_payload_of(spec):
+    ram = BOOT['overlay']({f['name']: (materialize(f['data']), f['mode']) for f in spec['files']})
+    return BOOT['generic_payload'](materialize(spec['kernel']), ram)
+
+
+def image_vectors(templates):
+    import hashlib
+    android_files = [
+        {'name': 'init', 'data': {'kind': 'hex', 'hex': '23212f62696e2f73680a'}, 'mode': 0o100755},
+        {'name': 'android/lib64/libc.so', 'data': {'kind': 'xorshift', 'seed': 41, 'size': 5000}, 'mode': 0o100644},
+        {'name': 'android/bin/linker64', 'data': {'kind': 'xorshift', 'seed': 42, 'size': 777}, 'mode': 0o100755}]
+    marker = lambda text, mode=0o100644: {'name': 'etc/mu300-model', 'data': {'kind': 'hex', 'hex': text.encode().hex()},
+                                          'mode': mode}
+    payloads = {
+        'plain': payload_spec(51, 60000, android_files),
+        'u30pro marker': payload_spec(52, 60000, android_files + [marker('u30pro\n')]),
+        'f50pro marker': payload_spec(53, 60000, android_files + [marker(' f50pro ')]),
+        'bad marker': payload_spec(54, 60000, android_files + [marker('v50')]),
+        'marker not a file': payload_spec(55, 60000, android_files + [marker('f50pro', 0o040755)]),
+    }
+    extra = BOOT['overlay']({'android/extra/runtime.so': (xorshift(61, 2000), 0o100644)})
+    generic = []
+
+    def wanted(name):
+        return name.startswith('android/') or name == 'etc/mu300-model'
+
+    def describe(image):
+        found = BOOT['metadata'](image, 'mu300', wanted)
+        return {k: [hashlib.sha256(v[0]).hexdigest(), v[1]] for k, v in sorted(found.items())}
+    for label, spec in payloads.items():
+        for with_extra in (False, True):
+            def run(spec=spec, with_extra=with_extra):
+                image = BOOT['generic_image'](templates['generic-template.img.gz'], generic_payload_of(spec),
+                                              extra if with_extra else b'')
+                return {'sha256': hashlib.sha256(image).hexdigest(), 'layout': list(BOOT['layout'](image, 'mu300')),
+                        'metadata': describe(image)}
+            generic.append({'name': label + (' + runtime segment' if with_extra else ''), 'payload': spec,
+                            'extra': with_extra, 'template': 'generic-template.img.gz', 'expect': boot_outcome(run)})
+    generic.append({'name': 'template not v4', 'payload': payloads['plain'], 'extra': False,
+                    'template': 'generic-template-v3.img.gz',
+                    'expect': boot_outcome(lambda: BOOT['generic_image'](templates['generic-template-v3.img.gz'],
+                                                                         generic_payload_of(payloads['plain'])))})
+    generic.append({'name': 'native template is not 64 MiB', 'payload': payloads['plain'], 'extra': False,
+                    'template': 'native-boot.img.gz',
+                    'expect': boot_outcome(lambda: BOOT['generic_image'](templates['native-boot.img.gz'],
+                                                                         generic_payload_of(payloads['plain'])))})
+    big = {'kernel': {'kind': 'repeat', 'hex': '5a', 'count': (48 << 20) - 7000}, 'files': android_files}
+    generic.append({'name': 'too large for the space before diagnostics', 'payload': big, 'extra': False,
+                    'template': 'generic-template.img.gz',
+                    'expect': boot_outcome(lambda: BOOT['generic_image'](templates['generic-template.img.gz'],
+                                                                         generic_payload_of(big)))})
+    native = []
+    sets = {'standard': {'boot': 'native-boot.img.gz', 'vendor_boot': 'native-vendor-boot.img.gz',
+                         'init_boot': 'native-init-boot.img.gz'},
+            'owned vendor tokens': {'boot': 'native-boot.img.gz', 'vendor_boot': 'native-vendor-boot-owned.img.gz',
+                                    'init_boot': 'native-init-boot.img.gz'},
+            'init_boot with a kernel': {'boot': 'native-boot.img.gz', 'vendor_boot': 'native-vendor-boot.img.gz',
+                                        'init_boot': 'native-init-boot-kernel.img.gz'},
+            'two vendor ramdisk tables': {'boot': 'native-boot.img.gz',
+                                          'vendor_boot': 'native-vendor-boot-two-tables.img.gz',
+                                          'init_boot': 'native-init-boot.img.gz'}}
+    for set_name, names in sets.items():
+        for label in ('plain', 'u30pro marker', 'f50pro marker', 'bad marker', 'marker not a file'):
+            canonical = BOOT['generic_image'](templates['generic-template.img.gz'], generic_payload_of(payloads[label]))
+            chosen = {k: templates[v] for k, v in names.items()}
+            for container in ('boot', 'vendor_boot', 'init_boot'):
+                native.append({'name': f'{set_name}, {label}: {container}', 'templates': names, 'payload': payloads[label],
+                               'container': container,
+                               'expect': boot_outcome(lambda c=container, t=chosen, i=canonical:
+                                                      BOOT['native_image'](i, t, c))})
+    return {'generic': generic, 'native': native}
+
+
+def boot_vectors():
+    templates = image_fixtures()
+    for name, data in templates.items():
+        store_gz(name, data)
+    stored = {name: load_gz(name) for name in templates}
+    cases = overlay_cases()
+    import hashlib
+    overlays = [{'name': c['name'], 'files': c['files'],
+                 'expect': boot_outcome(lambda c=c: BOOT['overlay'](overlay_input(c)))} for c in cases]
+    return {'lz4': lz4_vectors(), 'overlay': overlays, 'cpio': cpio_vectors(), 'archives': archive_vectors(),
+            **image_vectors(stored)}
+
+
+def write_boot(data):
+    BOOT_VECTORS.write_text(json.dumps({'source': 'installer/engine/vectors/generate.py', **data}, indent=1,
+                                       ensure_ascii=False) + '\n', encoding='utf-8', newline='\n')
+    print(f'{BOOT_VECTORS}: ' + ', '.join(f'{len(v)} {k}' for k, v in data.items()))
+
+
+def check_boot():
+    stored = json.loads(BOOT_VECTORS.read_text(encoding='utf-8'))
+    fixtures = image_fixtures()
+    changed = [name for name, data in fixtures.items() if load_gz(name) != data]
+    templates = {name: load_gz(name) for name in fixtures}
+    fresh = {'lz4': lz4_vectors(), 'cpio': cpio_vectors(), 'archives': archive_vectors(),
+             'overlay': [{'name': c['name'], 'files': c['files'],
+                          'expect': boot_outcome(lambda c=c: BOOT['overlay'](overlay_input(c)))}
+                         for c in overlay_cases()],
+             **image_vectors(templates)}
+    for kind, items in fresh.items():
+        old = {v['name']: v['expect'] for v in stored.get(kind, [])}
+        for v in items:
+            if v['name'] not in old or not same(old[v['name']], v['expect']):
+                changed.append(f'{kind}: {v["name"]}')
+        if len(old) != len(items):
+            changed.append(f'{kind}: the number of vectors changed')
+    for name in changed[:20]:
+        print(f'changed: {name}', file=sys.stderr)
+    print(f'{BOOT_VECTORS.name}: {sum(len(v) for v in fresh.values())} vectors, {len(changed)} changed')
+    return 1 if changed else 0
+
+
 def write(path, vectors):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({'source': 'installer/engine/vectors/generate.py', 'vectors': vectors},
@@ -452,12 +781,12 @@ def check():
     for name, want, got in changed:
         print(f'{name}: stored {want}, Python now {got}', file=sys.stderr)
     print(f'{SIG_VECTORS.name}: {len(data["vectors"])} vectors, {len(changed)} changed')
-    return (1 if changed else 0) | check_profile() | check_bundle()
+    return (1 if changed else 0) | check_profile() | check_bundle() | check_boot()
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    ap.add_argument('kind', nargs='?', choices=('sig', 'profile', 'bundle'))
+    ap.add_argument('kind', nargs='?', choices=('sig', 'profile', 'bundle', 'boot'))
     ap.add_argument('--check', action='store_true')
     ap.add_argument('--release-index', help='directory with a signed fusion-index.json')
     ap.add_argument('--extension-catalog', help='directory with a signed fusion-extensions.json')
@@ -472,6 +801,9 @@ def main(argv=None):
         return 0
     if args.kind == 'bundle':
         write_bundle(bundle_vectors())
+        return 0
+    if args.kind == 'boot':
+        write_boot(boot_vectors())
         return 0
     ap.error('give a kind or --check')
 
