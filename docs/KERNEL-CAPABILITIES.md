@@ -53,7 +53,9 @@ PREEMPT_DYNAMIC 让启动模式保持 lazy，并允许测试时在 `/sys/kernel/
 （`CMDLINE_FORCE` 下 `preempt=` 不可用）。模块 vermagic 多了 `preempt`，boot 和模块必须一起更换、一起回退。
 6.18.54 离线构建通过 build.sh 选项核对、BTF 和 `check-container-support.py`；Image 仍为 30,349,320 字节
 （代码约多 20 KB，落在 64 KiB 段对齐空隙内），209 个模块，启动分区末端不变。
-证据、构建收据、启动预算和 U30 Air 测试计划见 [KERNEL-PREEMPT-LAZY.zh-CN.md](KERNEL-PREEMPT-LAZY.zh-CN.md)。
+证据、构建收据、启动预算和 U30 Air 测试计划见 [KERNEL-PREEMPT-LAZY.zh-CN.md](KERNEL-PREEMPT-LAZY.zh-CN.md)；
+那里也记录了 PREEMPT_RCU 的取舍（生产候选是只开 LAZY 的版本，需单独与 R2 实测）和更新/回退时的 USB 救援通道。
+实机验收用的调度抖动探针和内核日志扫描在 `tests/sched_jitter_probe.c`、`tests/dmesg_anomaly_scan.sh`。
 
 ## 验证边界
 
