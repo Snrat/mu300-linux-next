@@ -10,7 +10,8 @@ state until the device restarts, then reads the new version. --rollback runs
 yes, and the device verifies everything again itself.
 
 The SSH side is a small object with run(command) -> (status, stdout, stderr), put(local, remote) and
-close(); paramiko provides it here, tests provide a scripted one.
+close(); paramiko provides it here, tests provide a scripted one. Files go up through `cat` on the device:
+OpenWrt's dropbear has no SFTP server, and every uploaded file is checked by its SHA-256 there.
 """
 import hashlib
 import json
@@ -61,8 +62,21 @@ class ParamikoRemote:
         return out.channel.recv_exit_status(), data.decode('utf-8', 'replace'), error.decode('utf-8', 'replace')
 
     def put(self, local, remote):
-        with self.client.open_sftp() as sftp:
-            sftp.put(str(local), remote)
+        """Stream LOCAL into the device's REMOTE file through `cat` (no SFTP server on OpenWrt's dropbear)."""
+        channel = self.client.get_transport().open_session()
+        try:
+            channel.exec_command('cat > ' + shlex.quote(remote))
+            with open(local, 'rb') as source:
+                for block in iter(lambda: source.read(1 << 16), b''):
+                    channel.sendall(block)
+            channel.shutdown_write()
+            status = channel.recv_exit_status()
+            error = channel.recv_stderr(4096) if channel.recv_stderr_ready() else b''
+        finally:
+            channel.close()
+        if status:
+            raise RemoteError(f'cannot write {remote} on the device: '
+                              f'{error.decode("utf-8", "replace").strip()[:400] or "exit status " + str(status)}')
 
     def close(self):
         self.client.close()
@@ -137,6 +151,13 @@ def upload_updater(remote, updater):
     checked(remote, f'rm -rf {UPLOAD} && mkdir -p {UPDATER}', 'preparing the upload folder')
     for name, path in updater.items():
         remote.put(path, f'{UPDATER}/{name}')
+    # a damaged script must never run: every file is compared before anything starts
+    sums = checked(remote, 'sha256sum ' + ' '.join(shlex.quote(f'{UPDATER}/{name}') for name in updater),
+                   'checking the updater upload')
+    found = {line.split(None, 1)[1].strip(): line.split(None, 1)[0] for line in sums.splitlines() if line.strip()}
+    for name, path in updater.items():
+        if found.get(f'{UPDATER}/{name}') != sha256_file(path):
+            raise RemoteError(f'the updater file {name} arrived damaged; run the command again')
     checked(remote, f'chmod 755 {UPDATER}/fusion-update {UPDATER}/fusion_update.py', 'preparing the updater')
 
 

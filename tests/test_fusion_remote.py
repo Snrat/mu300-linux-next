@@ -9,6 +9,7 @@ import io
 import json
 from pathlib import Path
 import runpy
+import shlex
 import shutil
 import sys
 import tempfile
@@ -54,8 +55,8 @@ class Device:
                 w['uploads'].clear()
             return 0, '', ''
         if command.startswith('sha256sum '):
-            path = command.split()[1]
-            return 0, hashlib.sha256(w['uploads'][path]).hexdigest() + '  ' + path + '\n', ''
+            return 0, ''.join(hashlib.sha256(w['damaged'].get(path, w['uploads'][path])).hexdigest() + '  ' + path
+                              + '\n' for path in shlex.split(command)[1:]), ''
         if command.startswith('setsid sh -c '):
             w['started'].append(command)
             return 0, '', ''
@@ -118,7 +119,7 @@ class Remote(unittest.TestCase):
             archive.extractall(self.extracted)
         (self.extracted / 'fusion-signers').write_text(self.signers)
         self.world = {'version': 'fusion-1.0.0', 'commands': [], 'started': [], 'uploads': {}, 'logins': [],
-                      'statuses': []}
+                      'statuses': [], 'damaged': {}}
         self.out = io.StringIO()
 
     def say(self, *args, **kwargs):
@@ -191,6 +192,13 @@ class Remote(unittest.TestCase):
         # a failure on the device keeps its record and does not wait for a restart
         self.assertEqual(self.world['logins'], ['192.168.77.1'])
 
+    def test_a_damaged_updater_upload_starts_nothing(self):
+        self.world['damaged'][f'{UPLOAD}/updater/mu300-update'] = b'#!/bin/sh\n'
+        with self.assertRaisesRegex(REMOTE['RemoteError'], 'updater file mu300-update arrived damaged'):
+            self.run_update()
+        self.assertEqual(self.world['started'], [])
+        self.assertFalse(any(c.startswith('chmod ') for c in self.world['commands']))
+
     def test_cancel_or_wrong_password_or_older_bundle_changes_nothing(self):
         self.assertEqual(self.run_update(answer='no'), 1)
         self.assertEqual((self.world['uploads'], self.world['started']), ({}, []))
@@ -226,6 +234,70 @@ class Remote(unittest.TestCase):
         self.assertEqual(result, 0)
         self.assertIn('rollback --reboot', self.world['started'][0])
         self.assertIn('Rolled back; the device runs fusion-1.0.0', self.out.getvalue())
+
+
+class Channel:
+    """A paramiko session channel: records the command and what was sent, exits with STATUS."""
+
+    def __init__(self, status=0, error=b''):
+        self.status, self.error, self.sent, self.command = status, error, [], None
+        self.shut = self.closed = False
+
+    def exec_command(self, command):
+        self.command = command
+
+    def sendall(self, data):
+        assert not self.shut
+        self.sent.append(bytes(data))
+
+    def shutdown_write(self):
+        self.shut = True
+
+    def recv_exit_status(self):
+        assert self.shut, 'the exit status is read only after the end of the data'
+        return self.status
+
+    def recv_stderr_ready(self):
+        return bool(self.error)
+
+    def recv_stderr(self, size):
+        return self.error[:size]
+
+    def close(self):
+        self.closed = True
+
+
+class Upload(unittest.TestCase):
+    """ParamikoRemote.put streams through `cat`: OpenWrt's dropbear has no SFTP server (found on the U30 Air)."""
+
+    def remote(self, channel):
+        transport = type('Transport', (), {'open_session': lambda self: channel})()
+        client = type('Client', (), {'get_transport': lambda self: transport})()
+        remote = object.__new__(REMOTE['ParamikoRemote'])
+        remote.client = client
+        return remote
+
+    def test_put_streams_the_file_through_cat_without_sftp(self):
+        with tempfile.TemporaryDirectory() as temp:
+            local = Path(temp) / 'big.zip'
+            data = bytes(range(256)) * 700   # several blocks
+            local.write_bytes(data)
+            channel = Channel()
+            self.remote(channel).put(local, "/mnt/mu300-disk/.fusion-update/upload/a b's.zip")
+        self.assertEqual(channel.command, 'cat > ' + shlex.quote("/mnt/mu300-disk/.fusion-update/upload/a b's.zip"))
+        self.assertEqual(b''.join(channel.sent), data)
+        self.assertGreater(len(channel.sent), 1)
+        self.assertTrue(channel.shut and channel.closed)
+        self.assertNotIn('open_sftp', (TOP / 'tools/fusion_remote.py').read_text(encoding='utf-8'))
+
+    def test_put_reports_a_failed_write(self):
+        with tempfile.TemporaryDirectory() as temp:
+            local = Path(temp) / 'f'
+            local.write_bytes(b'x')
+            channel = Channel(1, b"sh: can't create /mnt/x/f: No space left on device\n")
+            with self.assertRaisesRegex(REMOTE['RemoteError'], 'cannot write /mnt/x/f on the device: .*No space'):
+                self.remote(channel).put(local, '/mnt/x/f')
+        self.assertTrue(channel.closed)
 
 
 class Entry(unittest.TestCase):
