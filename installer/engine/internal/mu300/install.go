@@ -1,0 +1,461 @@
+package mu300
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/boot"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pkg"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/profile"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
+)
+
+const (
+	vendorScript = "mu300-vendor-from-device.sh"
+	switchDir    = "/data/adb/mu300"
+)
+
+var sha256Hex = regexp.MustCompile(`^[a-f0-9]{64}$`)
+
+// Package is a verified generic MU300 package: its root and desktop/manifest.json.
+type Package struct {
+	Root     string
+	Manifest map[string]any
+}
+
+// OpenPackage reads the package's manifest. The Go engine installs generic (format 3) packages only.
+func OpenPackage(root string) (*Package, error) {
+	manifest, err := pkg.Manifest(root)
+	if err != nil {
+		return nil, err
+	}
+	if fmt.Sprint(manifest["format"]) != "3" {
+		return nil, pyerr.Value("The Go engine installs generic MU300 packages (manifest format 3) only / Go 引擎只安装通用 MU300 安装包")
+	}
+	if manifest["platform"] == "u30pro" {
+		return nil, pyerr.Value("The Go engine does not install U30 Pro / F50 Pro yet / Go 引擎尚未支持 U30 Pro / F50 Pro 安装")
+	}
+	return &Package{Root: root, Manifest: manifest}, nil
+}
+
+// file is payload_file: NAME through the manifest's magisk_layout.
+func (p *Package) file(name string) string {
+	if layout, ok := p.Manifest["magisk_layout"].(map[string]any); ok {
+		if mapped, ok := layout[name].(string); ok {
+			name = mapped
+		}
+	}
+	return filepath.Join(p.Root, filepath.FromSlash(name))
+}
+
+func (p *Package) desktop(name string) string {
+	return filepath.Join(p.Root, "desktop", filepath.FromSlash(name))
+}
+
+func (p *Package) kernel() string {
+	if k, ok := p.Manifest["kernel"].(string); ok {
+		return k
+	}
+	return fmt.Sprint(p.Manifest["kernel"])
+}
+
+func isFile(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular()
+}
+
+func (a *Android) log(format string, args ...any) { a.Host.Log(fmt.Sprintf(format, args...)) }
+
+// storage is the device's storage inventory (the package's library, root shell).
+func (a *Android) storage(p *Package) (storage.Inventory, error) {
+	source, err := os.ReadFile(p.desktop("storage-lib.sh"))
+	if err != nil {
+		return storage.Inventory{}, err
+	}
+	library, err := storage.Library(string(source))
+	if err != nil {
+		return storage.Inventory{}, err
+	}
+	text, err := a.Shell(storage.InventoryScript(library), true)
+	if err != nil {
+		return storage.Inventory{}, err
+	}
+	return storage.ParseInventory(text)
+}
+
+// prepareDevicePayload is device_payload.prepare: the generic boot bound to this device. The stock boot
+// of the Android slot is the template; the device's own vendor script stages its modem and WCN runtime,
+// whose Android part becomes a ramdisk segment of the generic boot. Returns the live boot control.
+func (a *Android) prepareDevicePayload(p *Package) ([]byte, error) {
+	names := []string{"ro.product.model", "ro.product.device", "ro.board.platform"}
+	out, err := a.Shell("getprop ro.product.model; getprop ro.product.device; getprop ro.board.platform", false)
+	if err != nil {
+		return nil, err
+	}
+	props := map[string]string{}
+	for i, line := range pystr.SplitLines(out) {
+		if i < len(names) {
+			props[names[i]] = line
+		}
+	}
+	product, err := profile.Product(props[names[0]], props[names[1]], props[names[2]])
+	if err != nil {
+		return nil, pyerr.Value(err.Error())
+	}
+	expected := "mu300"
+	if v, ok := p.Manifest["product"]; ok {
+		expected = fmt.Sprint(v)
+	}
+	if product != expected {
+		return nil, pyerr.Value("Selected Android changed or does not match the generic package")
+	}
+	if product != "mu300" {
+		return nil, pyerr.Value("The Go engine does not install U30 Pro / F50 Pro yet / Go 引擎尚未支持 U30 Pro / F50 Pro 安装")
+	}
+	if a.Slot != "a" && a.Slot != "b" {
+		return nil, pyerr.Value("Invalid Android slot")
+	}
+	part := "/dev/block/by-name/boot_" + a.Slot
+	size, err := a.Shell("blockdev --getsize64 "+part, true)
+	if err != nil {
+		return nil, err
+	}
+	if pystr.Strip(size) != strconv.Itoa(64<<20) {
+		return nil, pyerr.Value("Unsupported size of target stock boot")
+	}
+	template, err := a.Read("cat "+part, 64<<20)
+	if err != nil {
+		return nil, err
+	}
+	if len(template) != 64<<20 || string(template[44:55]) == "loglevel=5\x00" {
+		return nil, pyerr.Value("Active Android slot has no verified stock boot template")
+	}
+	build, err := a.Shell("getprop ro.build.fingerprint", false)
+	if err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256(template)
+	identity := map[string]any{"stock_sha256": hex.EncodeToString(sum[:]), "build": pystr.Strip(build), "profile": product}
+	if identity["build"] == "" {
+		return nil, pyerr.Value("Missing Android build fingerprint")
+	}
+	member, err := pkg.BootMember(p.Manifest)
+	if err != nil {
+		return nil, err
+	}
+	payload, err := os.ReadFile(filepath.Join(p.Root, filepath.FromSlash(member)))
+	if err != nil {
+		return nil, err
+	}
+	bound, err := boot.GenericImage(template, payload, nil)
+	if err != nil {
+		return nil, err
+	}
+	// verify the slot control and both endpoints before staging any file system
+	live, err := a.Live()
+	if err != nil {
+		return nil, err
+	}
+	if _, err := boot.BootloaderControl(append(make([]byte, 2048), live...)); err != nil {
+		return nil, err
+	}
+	if _, err := a.Push(p.file(vendorScript), vendorScript); err != nil {
+		return nil, err
+	}
+	stage := pystr.ShlexQuote(a.P)
+	// The 0700 stage directories are the private boundary. The tree inside is merged into the rootfs as
+	// it is, so it is built with the umask of a direct installation.
+	prepared := "set -eu; umask 077; stage=" + stage + "; " +
+		`mkdir "$stage/vendor" "$stage/vendor-tmp"; chmod 700 "$stage/vendor" "$stage/vendor-tmp"; ` +
+		`(umask 022; MU300_PLATFORM=mu300 MU300_VENDOR_PRECHECK=1 TMPDIR="$stage/vendor-tmp" ` +
+		`MU300_PAYLOAD_DIR="$stage" sh "$stage/` + vendorScript + `" "$stage/vendor" openwrt); ` +
+		`rmdir "$stage/vendor-tmp"; ` +
+		`(cd "$stage/vendor" && find . -type f -exec sha256sum {} +) > "$stage/vendor.sha256"; ` +
+		`test -s "$stage/vendor.sha256"; ` +
+		`tar -cf "$stage/vendor.tar" -C "$stage/vendor" .; ` +
+		`sha256sum "$stage/vendor.sha256"`
+	out, err = a.Shell(prepared, true)
+	if err != nil {
+		return nil, err
+	}
+	checksum := ""
+	if lines := pystr.SplitLines(out); len(lines) > 0 {
+		if checksum, err = firstField(lines[len(lines)-1]); err != nil {
+			return nil, err
+		}
+	}
+	if !sha256Hex.MatchString(checksum) {
+		return nil, pyerr.Value("Target vendor preflight did not produce a checksum")
+	}
+	source := a.P + "/vendor.tar"
+	out, err = a.Shell("stat -c %s "+source, true)
+	if err != nil {
+		return nil, err
+	}
+	tarSize, err := strconv.ParseInt(pystr.Strip(out), 10, 64)
+	if err != nil {
+		return nil, pyerr.Value("invalid literal for int() with base 10: %s", pystr.Repr(pystr.Strip(out)))
+	}
+	if tarSize <= 0 || tarSize >= 192<<20 {
+		return nil, pyerr.Value("Target vendor archive is missing or oversized")
+	}
+	data, err := a.Read("cat "+source, tarSize)
+	if err != nil {
+		return nil, err
+	}
+	directories, entries, err := CheckedArchive(data)
+	if err != nil {
+		return nil, err
+	}
+	extra, err := boot.LZ4Legacy(boot.CPIOArchive(directories, entries))
+	if err != nil {
+		return nil, err
+	}
+	if bound, err = boot.GenericImage(template, payload, extra); err != nil {
+		return nil, err
+	}
+	if _, err := a.Shell("rm -f "+source, true); err != nil {
+		return nil, err
+	}
+	a.VendorChecksum, a.GenericBase, a.VendorIdentity = checksum, bound, identity
+	return live, nil
+}
+
+func sameIdentity(a, b map[string]any) bool {
+	x, _ := json.Marshal(a)
+	y, _ := json.Marshal(b)
+	return string(x) == string(y)
+}
+
+// prepareGeneric is the installer's prepare_generic: the device payload, the identity checked against
+// the one approved before, the Linux boot partition's size and a trial build of the desktop boot.
+func (a *Android) prepareGeneric(p *Package) error {
+	live, err := a.prepareDevicePayload(p)
+	if err != nil {
+		return err
+	}
+	approved := a.Host.GenericDevice()
+	if approved != nil && !sameIdentity(approved, a.VendorIdentity) {
+		return pyerr.Value("Android build or stock boot changed since the preparation step")
+	}
+	size, err := a.Shell("blockdev --getsize64 /dev/block/by-name/boot_"+a.Linux, true)
+	if err != nil {
+		return err
+	}
+	if pystr.Strip(size) != strconv.Itoa(len(a.GenericBase)) {
+		return pyerr.Value("Linux boot partition size differs from the verified stock template")
+	}
+	if _, err := a.desktopBoot(p, "part", live); err != nil {
+		return err
+	}
+	if approved == nil {
+		return a.Host.SetGenericDevice(a.VendorIdentity)
+	}
+	return nil
+}
+
+func (a *Android) desktopBoot(p *Package, mode string, live []byte) ([]byte, error) {
+	return boot.DesktopBuild(a.GenericBase, p.desktop("files/boot"), mode, live, a.Slot, "", "")
+}
+
+// preparePayload uploads what the device scripts need (Android.prepare_payload for an internal target)
+// and runs the boot-chain check.
+func (a *Android) preparePayload(p *Package) error {
+	names := []string{"storage-lib.sh", "busybox", "android-bootchain.sh", "bootchain.sh", "switch.sh", vendorScript,
+		"rootfs-critical.sha256", "rootfs.requirements"}
+	if isFile(p.file("u30pro-map.tsv")) {
+		names = append(names, "u30pro-map.tsv")
+	}
+	for _, n := range names {
+		source := p.file(n)
+		if n == "storage-lib.sh" || n == "android-bootchain.sh" || n == "bootchain.sh" {
+			source = p.desktop(n)
+		}
+		if _, err := a.Push(source, n); err != nil {
+			return err
+		}
+	}
+	// a generic package ships its shared rootfs as it is
+	if _, err := a.Push(p.file("mu300-openwrt.tar.gz"), "mu300-openwrt.tar.gz"); err != nil {
+		return err
+	}
+	if _, err := a.Shell("chmod 755 "+a.BB+" "+a.P+"/*.sh", true); err != nil {
+		return err
+	}
+	for _, n := range []string{"android-image.sh", "android-write-part.sh", "android-write-free.sh", "android-loop.sh"} {
+		if _, err := a.Push(p.desktop(n), n); err != nil {
+			return err
+		}
+	}
+	if _, err := a.Push(p.desktop("files/boot/ext4-geometry.sh"), "ext4-geometry.sh"); err != nil {
+		return err
+	}
+	repair := p.desktop("files/boot/repair")
+	files, err := rglobFiles(repair)
+	if err != nil {
+		return err
+	}
+	for _, name := range files {
+		if _, err := a.Push(filepath.Join(repair, filepath.FromSlash(name)), "desktop/files/boot/repair/"+name); err != nil {
+			return err
+		}
+	}
+	if _, err := a.Shell("chmod -R u+rx "+a.P+"/desktop/files/boot/repair", true); err != nil {
+		return err
+	}
+	_, err = a.Run(`"$BB" sh "$P/android-bootchain.sh" check`, "")
+	return err
+}
+
+// directWrite builds the image on the device, writes it to the existing partition and selects it
+// (direct_write): the root write and the boot selection are ledger effects.
+func (a *Android) directWrite(p *Package, inventory storage.Inventory, sectors int64) error {
+	node := inventory.String("ROOT")
+	if !a.Host.EffectDone("root-part-write") {
+		settings, err := a.settings(2048, "part", p.kernel())
+		if err != nil {
+			return err
+		}
+		if _, err := a.Put([]byte(settings), "desktop-settings.env"); err != nil {
+			return err
+		}
+		if _, err := a.Run(`"$BB" sh "$P/android-image.sh"`, ""); err != nil {
+			return err
+		}
+		out, err := a.Shell("sha256sum "+a.T+"/openwrt.ext4.new", true)
+		if err != nil {
+			return err
+		}
+		checksum, err := firstField(out)
+		if err != nil {
+			return err
+		}
+		if _, err := a.Run(`"$BB" sh "$P/android-write-part.sh" /dev/block/`+node+" "+inventory.String("CID")+" "+
+			strconv.FormatInt(sectors, 10)+" "+checksum, "root-part-write"); err != nil {
+			return err
+		}
+	}
+	live, err := a.Live()
+	if err != nil {
+		return err
+	}
+	image, err := a.desktopBoot(p, "part", live)
+	if err != nil {
+		return err
+	}
+	bc, err := boot.DesktopBootControl(live, a.Slot)
+	if err != nil {
+		return err
+	}
+	if err := a.Flash(image, bc); err != nil {
+		return err
+	}
+	a.log("Independent partition installed and verified: %.2f GiB / 独立分区已安装、扩容并校验。", float64(sectors)/2097152)
+	return nil
+}
+
+// InstallLinuxSwitch leaves the root command /data/adb/mu300/mu300-linux (with bootchain.sh and busybox)
+// on Android, so the user can switch back with `su -c /data/adb/mu300/mu300-linux`. Optional: a failure
+// is logged, never returned (the installation is already verified); only a cancellation stops.
+func (a *Android) InstallLinuxSwitch(p *Package) error {
+	err := func() error {
+		sources := [][2]string{{"mu300-linux", p.file("switch.sh")}, {"bootchain.sh", p.desktop("bootchain.sh")},
+			{"busybox", p.file("busybox")}}
+		for _, s := range sources {
+			if _, err := a.Push(s[1], "switch-command/"+s[0]); err != nil {
+				return err
+			}
+		}
+		out, err := a.Shell(fmt.Sprintf(`set -e
+d=%s; s=%s/switch-command
+mkdir -p "$d"; chown 0:0 "$d"; chmod 700 "$d"
+for n in busybox bootchain.sh mu300-linux; do
+    cp "$s/$n" "$d/$n.new"; chown 0:0 "$d/$n.new"; chmod 700 "$d/$n.new"
+done
+for n in busybox bootchain.sh mu300-linux; do mv "$d/$n.new" "$d/$n"; done
+sync
+cd "$d"; sha256sum busybox bootchain.sh mu300-linux
+rm -rf "$s"
+`, switchDir, a.P), true)
+		if err != nil {
+			return err
+		}
+		found := map[string]string{}
+		for _, line := range pystr.SplitLines(out) {
+			if fields := pystr.Split(line); len(fields) == 2 {
+				found[fields[1]] = fields[0]
+			}
+		}
+		for _, s := range sources {
+			want, _, err := fileDigest(s[1])
+			if err != nil {
+				return err
+			}
+			if found[s[0]] != want {
+				return pyerr.Value("checksum of " + switchDir + "/" + s[0] + " differs from the package")
+			}
+		}
+		a.log("On-device switch installed / 设备端切换命令已安装: su -c %s/mu300-linux  (status, --dry-run)", switchDir)
+		return nil
+	}()
+	if err == nil {
+		return nil
+	}
+	if pyerr.Kind(err) == "Cancelled" {
+		return err
+	}
+	message := pystr.Strip(err.Error())
+	if message == "" {
+		message = pyerr.Kind(err)
+	}
+	a.log("WARNING / 警告: the on-device switch command was NOT installed / 设备端切换命令未安装: %s\nThe OpenWrt installation above is complete and verified; only %s/mu300-linux is missing. Copy tools/android-linux-switch.sh there by hand if you want it. / 上方 OpenWrt 安装已完成并校验，仅缺少该命令。", message, switchDir)
+	return nil
+}
+
+// Reinstall erases and rewrites the existing OpenWrt partition (install() with --reinstall-part): the
+// generic boot bound to this device, the image built and written on the device, the desktop boot and
+// misc selected, then the on-device switch command.
+func Reinstall(a *Android, p *Package) error {
+	a.log("Device / 设备: %s Android %s Linux %s", a.Model, a.Slot, a.Linux)
+	inventory, err := a.storage(p)
+	if err != nil {
+		return err
+	}
+	if err := a.prepareGeneric(p); err != nil {
+		return err
+	}
+	node := inventory.String("ROOT")
+	if node == "" {
+		return pyerr.Value("No existing mu300root to reinstall")
+	}
+	out, err := a.Shell("cat /sys/class/block/"+node+"/size", true)
+	if err != nil {
+		return err
+	}
+	capacity, err := strconv.ParseInt(pystr.Strip(out), 10, 64)
+	if err != nil {
+		return pyerr.Value("invalid literal for int() with base 10: %s", pystr.Repr(pystr.Strip(out)))
+	}
+	if err := a.Host.ValidatePlan(node, capacity*512); err != nil {
+		return err
+	}
+	// "Reinstall erases only the existing OpenWrt partition, including its settings"
+	if err := a.Host.Boundary(); err != nil {
+		return err
+	}
+	if err := a.preparePayload(p); err != nil {
+		return err
+	}
+	if err := a.directWrite(p, inventory, capacity); err != nil {
+		return err
+	}
+	return a.InstallLinuxSwitch(p)
+}

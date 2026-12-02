@@ -910,6 +910,206 @@ def transport_vectors():
     }
 
 
+BUILDER = runpy.run_path(str(TOP / 'boot/build-boot-image.py'))
+DESKTOP = runpy.run_path(str(TOP / 'desktop/boot_image.py'))
+DEVICE_PAYLOAD = runpy.run_path(str(TOP / 'installer/backend/device_payload.py'))
+DESKTOP_VECTORS = BOOT_DIR / 'desktop.json'
+MU300_VECTORS = TOP / 'installer/engine/internal/mu300/testdata/vectors.json'
+
+
+def desktop_assets():
+    """The files of a package's desktop/files/boot the desktop segment takes, small and made up: an init
+    with the stock TF markers (and CRLF lines, which Python reads as LF), the scripts, mu300-gpt and a
+    repair tool manifest listed out of order. testdata/desktop-assets holds them; -native adds the U30
+    Pro marker."""
+    import hashlib
+    init = ('#!/bin/busybox sh\r\n# stock TF init\r\nsetup_usb_gadget() { :; }\n'
+            '# A TF-only image must never fall through to the internal root\n'
+            'root_target=$(cat /etc/mu300-root-target 2>/dev/null)\nprobe_sd "$root_target"\n'
+            'mkdir -p /newroot\nexec switch_root /newroot /sbin/init\n')
+    files = {'original-init': init.encode()}
+    for name in ('storage.sh', 'internal-ext4.sh', 'storage-lib.sh', 'part-prepare.sh', 'part-progress.sh',
+                 'install-part.sh', 'ext4-geometry.sh'):
+        files[name] = f'# {name}\necho {name}\n'.encode()
+    files['mu300-gpt'] = xorshift(71, 500)
+    tools = {'usr/sbin/e2fsck': xorshift(72, 3000), 'lib/ld-musl-aarch64.so.1': xorshift(73, 1500),
+             'sbin/fsck.f2fs': xorshift(74, 70)}
+    for name, data in tools.items():
+        files['repair/' + name] = data
+    files['repair/manifest.json'] = json.dumps(
+        {'sha256': {name: hashlib.sha256(data).hexdigest() for name, data in tools.items()}}, indent=1).encode()
+    return files
+
+
+def write_assets(directory, files):
+    for name, data in files.items():
+        path = directory / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+
+
+def live_control(slot, tries=0x2f):
+    import struct
+    import zlib
+    bc = bytearray(32)
+    bc[:4] = b'_' + slot.encode() + b'\0\0'
+    bc[4:8] = b'BCAB'
+    bc[8], bc[9] = 1, 2
+    bc[10] = 0x5a  # an OEM byte the records keep
+    bc[12], bc[14] = (0x9f, 0x1e) if slot == 'a' else (0x1e, 0x9f)
+    bc[13] = tries
+    bc[28:] = struct.pack('<I', zlib.crc32(bc[:28]))
+    return bytes(bc)
+
+
+def describe_boot(image):
+    """What a boot holds once decoded (the conformance harness's boot-content view, contract D23)."""
+    import hashlib
+    import struct
+    digest = lambda data: hashlib.sha256(data).hexdigest()
+    kernel, ramdisk = struct.unpack_from('<II', image, 8)
+    start = 4096 + ((kernel + 4095) & ~4095)
+    header = bytearray(image[:4096])
+    header[12:16] = bytes(4)
+    _, avb, avb_size = struct.unpack_from('>QQQ', image, len(image) - 52)
+    footer = bytearray(image[-64:])
+    footer[12:36] = bytes(24)
+    archives = [[[n, digest(d), m] for n, d, m in BOOT['entries'](a)] for a in BOOT['archives'](image[start:start + ramdisk])]
+    return {'bytes': len(image), 'header': digest(header), 'kernel': digest(image[4096:4096 + kernel]),
+            'archives': archives, 'avb': digest(image[avb:avb + avb_size]), 'footer': digest(footer),
+            'padding_zero': not any(image[start + ramdisk:avb]) and not any(image[avb + avb_size:-64])}
+
+
+def desktop_vectors():
+    import hashlib
+    assets = desktop_assets()
+    for name, native in (('desktop-assets', False), ('desktop-assets-native', True)):
+        write_assets(BOOT_DIR / name, {**assets, **({'native-u30pro': b''} if native else {})})
+    cpio = []
+    for name, dirs, files in (
+            ('files only', [], [{'name': 'init', 'data': {'kind': 'hex', 'hex': '23210a'}, 'mode': 0o100755}]),
+            ('nested, given directories', ['etc', 'usr/lib/ucode', 'android'],
+             [{'name': 'android/vendor/bin/modem_control', 'data': {'kind': 'xorshift', 'seed': 81, 'size': 999}, 'mode': 0o100755},
+              {'name': 'lib/libc.so', 'data': {'kind': 'hex', 'hex': b'ld-musl-aarch64.so.1'.hex()}, 'mode': 0o120777},
+              {'name': 'etc/a', 'data': {'kind': 'hex', 'hex': ''}, 'mode': 0o100644}]),
+            ('unicode and odd sizes', ['données'], [{'name': 'données/é', 'data': {'kind': 'xorshift', 'seed': 82, 'size': 13}, 'mode': 0o100600}]),
+            ('nothing', [], [])):
+        cpio.append({'name': name, 'dirs': dirs, 'files': files, 'expect': boot_outcome(
+            lambda dirs=dirs, files=files: BUILDER['cpio_archive'](set(dirs), {f['name']: (materialize(f['data']), f['mode']) for f in files}))})
+
+    def control(head):
+        def run():
+            try:
+                return [r.hex() for r in BUILDER['bootloader_control'](head)]
+            except SystemExit as error:
+                raise ValueError(str(error)) from None
+        return boot_outcome(run)
+    bootloader = [{'name': n, 'misc': h.hex(), 'expect': control(h)} for n, h in (
+        ('slot a', bytes(2048) + live_control('a')), ('slot b', bytes(2048) + live_control('b')),
+        ('no magic', bytes(2048 + 32)), ('bad crc', bytes(2048) + live_control('a')[:28] + b'\0\0\0\0'))]
+    boot_control = [{'name': n, 'live': live.hex(), 'slot': slot,
+                     'expect': boot_outcome(lambda live=live, slot=slot: DESKTOP['boot_control'](live, slot))}
+                    for n, live, slot in (('android a', live_control('a'), 'a'), ('android b', live_control('b'), 'b'),
+                                          ('unknown slot', live_control('a'), 'c'), ('short', live_control('a')[:31], 'a'),
+                                          ('not successful bits', live_control('a')[:9] + b'\x03' + live_control('a')[10:], 'a'))]
+    inits = [{'name': n, 'text': t, 'expect': boot_outcome(lambda t=t: DESKTOP['desktop_init'](t))} for n, t in (
+        ('stock markers', assets['original-init'].decode().replace('\r\n', '\n')),
+        ('u30 pro bootstrap', '#!/bin/sh\n# U30PRO-MU300 storage bootstrap\nexec /sbin/init\n'),
+        ('no start marker', '#!/bin/sh\nmkdir -p /newroot\n'),
+        ('no end marker', '# A TF-only image must never fall through\n'))]
+    template = load_gz('generic-template.img.gz')
+    files = [{'name': 'init', 'data': {'kind': 'hex', 'hex': '23212f62696e2f73680a'}, 'mode': 0o100755},
+             {'name': 'android/lib64/libc.so', 'data': {'kind': 'xorshift', 'seed': 41, 'size': 5000}, 'mode': 0o100644}]
+    payload = payload_spec(51, 60000, files)
+    base = BOOT['generic_image'](template, generic_payload_of(payload))
+    append = [{'name': n, 'payload': payload, 'segment': s,
+               'expect': boot_outcome(lambda s=s: DESKTOP['append_segment'](base, materialize(s)))}
+              for n, s in (('small segment', {'kind': 'xorshift', 'seed': 83, 'size': 1000}),
+                           ('segment past the persistent log', {'kind': 'xorshift', 'seed': 84, 'size': 48 << 20}))]
+
+    def build(assets_dir, mode, slot, prepare, identity):
+        def run():
+            if mode not in DESKTOP['MODES']:
+                raise ValueError('unsupported desktop target')
+            dirs, entries = DESKTOP['desktop_files'](BOOT_DIR / assets_dir, mode, slot, prepare, identity)
+            from types import SimpleNamespace
+            entries.update(DESKTOP['control_files'](SimpleNamespace(**BUILDER), live_control(slot)))
+            image = DESKTOP['append_segment'](base, BUILDER['lz4_legacy'](BUILDER['cpio_archive'](dirs, entries)))
+            return describe_boot(image)
+        return boot_outcome(run)
+    builds = [{'name': f'{d} {m} slot {s}' + (' prepare' if p else '') + (' identity' if i else ''), 'assets': d,
+               'payload': payload, 'mode': m, 'slot': s, 'prepare': p, 'identity': i, 'live': live_control(s).hex(),
+               'expect': build(d, m, s, p, i)}
+              for d, m, s, p, i in (('desktop-assets', 'part', 'a', '', ''), ('desktop-assets', 'part', 'b', '', ''),
+                                    ('desktop-assets', 'prepare', 'a', 'token:cid:1:2', ''),
+                                    ('desktop-assets', 'install-part', 'b', '', 'cid:node:1:2:3'),
+                                    ('desktop-assets-native', 'sd', 'a', '', ''),
+                                    ('desktop-assets', 'boot-only', 'a', '', ''))]
+    return {'cpio': cpio, 'bootloader_control': bootloader, 'boot_control': boot_control, 'desktop_init': inits,
+            'append_segment': append, 'build': builds}
+
+
+def vendor_tar(entries, fmt):
+    """A tar of ENTRIES (name, kind, data or link, mode) as the device's tar might write it."""
+    import io
+    import tarfile
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode='w', format=fmt) as archive:
+        for name, kind, value, mode in entries:
+            info = tarfile.TarInfo(name)
+            info.mode, info.mtime = mode, 1796127328
+            if kind == 'dir':
+                info.type = tarfile.DIRTYPE
+                archive.addfile(info)
+            elif kind == 'file':
+                info.size = len(value)
+                archive.addfile(info, io.BytesIO(value))
+            else:
+                info.type = {'sym': tarfile.SYMTYPE, 'link': tarfile.LNKTYPE, 'char': tarfile.CHRTYPE}[kind]
+                info.linkname = value
+                archive.addfile(info)
+    # without tarfile's 10 KiB record padding: the entries, then the two zero blocks that end an archive
+    data = out.getvalue().rstrip(b'\0')
+    return data + bytes(-len(data) % 512 + 1024)
+
+
+def mu300_vectors():
+    import hashlib
+    a = 'opt/mu300/android/'
+    runtime = [('./', 'dir', None, 0o755), ('./opt/', 'dir', None, 0o755), ('./opt/mu300/', 'dir', None, 0o755),
+               ('./' + a, 'dir', None, 0o755), ('./' + a + 'vendor/bin/', 'dir', None, 0o755),
+               ('./' + a + 'vendor/bin/modem_control', 'file', xorshift(91, 600), 0o755),
+               ('./' + a + 'apex/com.android.runtime/bin/linker64', 'file', xorshift(92, 300), 0o100755),
+               ('./' + a + 'linkerconfig/ld.config.txt', 'file', b'', 0o644),
+               ('./' + a + 'dev-properties/', 'dir', None, 0o711),
+               ('./' + a + 'dev-properties/u:object_r:radio_prop:s0', 'file', bytes(128), 0o444),
+               ('./' + a + 'system/bin/linker64', 'sym', '/apex/com.android.runtime/bin/linker64', 0o777),
+               ('./' + a + 'vendor/bin/modem_control.copy', 'link', './' + a + 'vendor/bin/modem_control', 0o755),
+               ('./lib/firmware/wcnmodem.bin', 'file', xorshift(93, 100), 0o644),
+               ('./' + a + 'system/lib64/' + 'l' * 120 + '.so', 'file', xorshift(94, 50), 0o644)]
+    cases = [('runtime, GNU tar', runtime, 'gnu'), ('runtime, PAX tar', runtime, 'pax'),
+             ('runtime, ustar without the long name', runtime[:-1], 'ustar'),
+             ('absolute path', runtime + [('/etc/passwd', 'file', b'x', 0o644)], 'gnu'),
+             ('parent directory', runtime + [('./' + a + '../x', 'file', b'x', 0o644)], 'gnu'),
+             ('the same name twice', runtime + [('./' + a + 'linkerconfig/ld.config.txt', 'file', b'y', 0o644)], 'gnu'),
+             ('device node', runtime + [('./' + a + 'dev/null', 'char', '', 0o666)], 'gnu'),
+             ('another link', runtime + [('./' + a + 'vendor/bin/sh', 'sym', '/system/bin/sh', 0o777)], 'gnu'),
+             ('hardlink outside the runtime', runtime + [('./' + a + 'vendor/bin/fw', 'link', './lib/firmware/wcnmodem.bin', 0o644)], 'gnu'),
+             ('no linker configuration', [e for e in runtime if 'ld.config' not in e[0]], 'gnu'),
+             ('no property snapshot', [e for e in runtime if 'dev-properties' not in e[0]], 'gnu')]
+    formats = {'gnu': 'GNU_FORMAT', 'pax': 'PAX_FORMAT', 'ustar': 'USTAR_FORMAT'}
+    import tarfile
+    vectors = []
+    for name, entries, fmt in cases:
+        data = vendor_tar(entries, getattr(tarfile, formats[fmt]))
+
+        def run(data=data):
+            dirs, files = DEVICE_PAYLOAD['checked_archive'](data)
+            return {'dirs': sorted(dirs), 'files': [[n, hashlib.sha256(v[0]).hexdigest(), v[1]] for n, v in files.items()]}
+        vectors.append({'name': name, 'tar': data.hex(), 'expect': value_outcome(run)})
+    return {'checked_archive': vectors}
+
+
 def check_kind(path, fresh):
     stored = json.loads(path.read_text(encoding='utf-8'))['vectors']
     changed = []
@@ -960,12 +1160,15 @@ def check():
     for name, want, got in changed:
         print(f'{name}: stored {want}, Python now {got}', file=sys.stderr)
     print(f'{SIG_VECTORS.name}: {len(data["vectors"])} vectors, {len(changed)} changed')
-    return (1 if changed else 0) | check_profile() | check_bundle() | check_boot() | check_storage() | check_kind(TRANSPORT_VECTORS, transport_vectors())
+    return ((1 if changed else 0) | check_profile() | check_bundle() | check_boot() | check_storage() |
+            check_kind(TRANSPORT_VECTORS, transport_vectors()) | check_kind(DESKTOP_VECTORS, desktop_vectors()) |
+            check_kind(MU300_VECTORS, mu300_vectors()))
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    ap.add_argument('kind', nargs='?', choices=('sig', 'profile', 'bundle', 'boot', 'storage', 'transport'))
+    ap.add_argument('kind', nargs='?', choices=('sig', 'profile', 'bundle', 'boot', 'storage', 'transport', 'desktop',
+                                                'mu300'))
     ap.add_argument('--check', action='store_true')
     ap.add_argument('--release-index', help='directory with a signed fusion-index.json')
     ap.add_argument('--extension-catalog', help='directory with a signed fusion-extensions.json')
@@ -989,6 +1192,12 @@ def main(argv=None):
         return 0
     if args.kind == 'transport':
         write(TRANSPORT_VECTORS, transport_vectors())
+        return 0
+    if args.kind == 'desktop':
+        write(DESKTOP_VECTORS, desktop_vectors())
+        return 0
+    if args.kind == 'mu300':
+        write(MU300_VECTORS, mu300_vectors())
         return 0
     ap.error('give a kind or --check')
 

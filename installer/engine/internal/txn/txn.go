@@ -286,6 +286,9 @@ type Context struct {
 	Emit    func(kind string, data any)
 	Private []string
 	Cancel  bool
+	// Reveal is the generated hotspot password while the completion is reported: the one snapshot that
+	// carries it (contract D6). The record never stores it in its result.
+	Reveal  string
 	logLock sync.Mutex
 }
 
@@ -298,6 +301,11 @@ func (c *Context) Directory() string {
 // Snapshot emits and returns the public record.
 func (c *Context) Snapshot() Record {
 	out := Public(c.Record)
+	if result, ok := out["result"].(map[string]any); ok && c.Reveal != "" {
+		if hotspot, ok := result["hotspot"].(map[string]any); ok && hotspot["source"] == "generated" {
+			hotspot["password"] = c.Reveal
+		}
+	}
 	if c.Emit != nil {
 		c.Emit("transaction", out)
 	}

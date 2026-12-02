@@ -333,18 +333,7 @@ type OverlayFile struct {
 }
 
 func record(name string, data []byte, mode, ino int) []byte {
-	encoded := append([]byte(name), 0)
-	fields := []int{ino, mode, 0, 0, 1, 0, len(data), 0, 0, 0, 0, len(encoded), 0}
-	var b bytes.Buffer
-	b.WriteString("070701")
-	for _, n := range fields {
-		fmt.Fprintf(&b, "%08x", n)
-	}
-	b.Write(encoded)
-	b.Write(make([]byte, (4-b.Len()%4)%4))
-	b.Write(data)
-	b.Write(make([]byte, (4-len(data)%4)%4))
-	return b.Bytes()
+	return cpioRecord(name, data, mode, ino, 0, 0)
 }
 
 // Overlay builds the codec's overlay ramdisk: one newc archive (directories first, by depth and name,

@@ -1,0 +1,8 @@
+#!/bin/busybox sh
+# stock TF init
+setup_usb_gadget() { :; }
+# A TF-only image must never fall through to the internal root
+root_target=$(cat /etc/mu300-root-target 2>/dev/null)
+probe_sd "$root_target"
+mkdir -p /newroot
+exec switch_root /newroot /sbin/init

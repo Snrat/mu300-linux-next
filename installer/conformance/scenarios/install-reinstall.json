@@ -39,5 +39,11 @@
       }
     ]
   },
-  "expect_final": "completed"
+  "expect_final": "completed",
+  "go": {
+    "kind": "protocol"
+  },
+  "boot_content": [
+    "boot_b"
+  ]
 }

@@ -16,8 +16,10 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import shutil
 import site
+import struct
 import subprocess
 import sys
 import tempfile
@@ -166,6 +168,30 @@ def files(state, normalizer):
     return out
 
 
+def boot_content(device_dir, partition):
+    """What a boot partition holds once its LZ4 segments are decoded (contract D23): the header without its
+    ramdisk size, the kernel, every ramdisk archive as its files, the AVB data and footer without the sizes
+    that follow from the compressed length, and whether everything else is zero."""
+    image = (device_dir / 'root/dev/block/by-name' / partition).read_bytes()
+    codec = runpy.run_path(str(TOP / 'installer/runtime/boot-codec/boot.py'))
+    digest = lambda data: hashlib.sha256(data).hexdigest()
+    kernel, ramdisk = struct.unpack_from('<II', image, 8)
+    start = 4096 + ((kernel + 4095) & ~4095)
+    header = bytearray(image[:4096])
+    header[12:16] = bytes(4)
+    _, avb, avb_size = struct.unpack_from('>QQQ', image, len(image) - 52)
+    footer = bytearray(image[-64:])
+    footer[12:36] = bytes(24)
+    archives = []
+    for archive in codec['archives'](image[start:start + ramdisk]):
+        files = [[name, digest(data), mode] for name, data, mode in codec['entries'](archive)]
+        archives.append({'files': len(files), 'sha256': digest(json.dumps(files).encode())})
+    zero = not any(image[start + ramdisk:avb]) and not any(image[avb + avb_size:-64])
+    return {'kind': 'boot-content', 'partition': partition, 'bytes': len(image), 'header': digest(header),
+            'kernel': digest(image[4096:4096 + kernel]), 'archives': archives,
+            'avb': digest(image[avb:avb + avb_size]), 'footer': digest(footer), 'padding_zero': zero}
+
+
 def run_one(name, scenario_path, root, bundle, fakeadb, reference, compare=False, engine=None, fakessh=None):
     scenario = json.loads(scenario_path.read_text(encoding='utf-8'))
     work = root / name
@@ -213,8 +239,9 @@ def run_one(name, scenario_path, root, bundle, fakeadb, reference, compare=False
             observed.write_text('', encoding='utf-8')
     normalizer = Normalizer(work, bundle, state)
     host = [settled(normalizer.value(json.loads(line))) for line in observed.read_text(encoding='utf-8').splitlines()]
+    content = [boot_content(device_dir, p) for p in scenario.get('boot_content', [])]
     lines = [json.dumps(item, ensure_ascii=False, sort_keys=True)
-             for item in trace(device_dir, normalizer) + host + files(state, normalizer)]
+             for item in trace(device_dir, normalizer) + host + files(state, normalizer) + content]
     (work / 'normalized.ndjson').write_text(''.join(line + chr(10) for line in lines), encoding='utf-8')
     compared = (scenario.get('go') or {}).get('compare')
     baseline = BASELINES / (name + '.ndjson')
@@ -240,11 +267,20 @@ def run_one(name, scenario_path, root, bundle, fakeadb, reference, compare=False
             return 'recorded', f'{len(lines)} observations'
     expected = baseline.read_text(encoding='utf-8').splitlines()
     if not reference:
-        # differences the contract registers (section 9): the baseline text the Go engine replaces
+        # differences the contract registers (section 9): the baseline text the Go engine replaces (in the
+        # lines that contain line_contains, when given), or a pattern masked on both sides where the Go
+        # value is not fixed (the boot-content observation then compares what the masked bytes hold)
         for rule in json.loads(DIFFERENCES.read_text(encoding='utf-8')).get(name, []):
             if not re.fullmatch(r'D\d+', rule.get('contract', '')):
                 raise ValueError(f'{name}: a difference must name its contract entry')
-            expected = [line.replace(rule['baseline'], rule['go']) for line in expected]
+            if 'pattern' in rule:
+                pattern = re.compile(rule['pattern'])
+                expected = [pattern.sub(rule['replacement'], line) for line in expected]
+                lines = [pattern.sub(rule['replacement'], line) for line in lines]
+                continue
+            only = rule.get('line_contains')
+            expected = [line.replace(rule['baseline'], rule['go']) if only is None or only in line else line
+                        for line in expected]
     if compared and not reference:
         # a command-line scenario: the device traffic and the files, not the reference's protocol answers
         host_kinds = ('response', 'event', 'result', 'error', 'file')

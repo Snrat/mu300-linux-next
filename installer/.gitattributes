@@ -8,3 +8,6 @@
 *.apk -text
 *.exe -text
 device/f2fs-online-arm64 -text
+# Engine test inputs whose bytes the vectors fix: kept as generate.py wrote them (one init has CRLF lines).
+engine/internal/boot/testdata/desktop-assets/** -text
+engine/internal/boot/testdata/desktop-assets-native/** -text

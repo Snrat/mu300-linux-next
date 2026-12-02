@@ -1,6 +1,8 @@
 package service
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -499,10 +501,32 @@ func committed(r txn.Record) bool {
 	return false
 }
 
-// carryOut is adapter.execute; the MU300 installation paths follow in the next G3 steps.
+// carryOut is adapter.execute for the MU300 family: the device probed again under the plan's approval,
+// the computer backup, then the installation itself. The Go engine carries out reinstallation; the
+// other methods follow in the next G3 steps.
 func (s *Service) carryOut(ctx *txn.Context) error {
-	method := mapOf(ctx.Record["choices"])["method"]
-	return pyerr.Value("The Go engine does not carry out %v installations yet / Go 引擎尚未支持执行此安装", method)
+	r := ctx.Record
+	method, _ := mapOf(r["choices"])["method"].(string)
+	switch method {
+	case "tf", "part", "reinstall", "image", "boot", "update":
+	default:
+		return pyerr.Recovery("Installation method differs from the saved plan / 安装方式与已保存计划不一致，已停止")
+	}
+	if mapOf(r["plan"])["method"] != method {
+		return pyerr.Recovery("Installation method differs from the saved plan / 安装方式与已保存计划不一致，已停止")
+	}
+	if method != "reinstall" {
+		return pyerr.Value("The Go engine does not carry out %v installations yet / Go 引擎尚未支持执行此安装", method)
+	}
+	fresh, err := s.probeRun(ctx, method)
+	if err != nil {
+		return err
+	}
+	if committed(r) {
+		// the final selection follows the image and root readback: only the boot remains to be verified
+		return nil
+	}
+	return s.reinstall(ctx, fresh)
 }
 
 // probeRun is the adapter's probe inside an operation: the model approval and the USB preparation follow
@@ -920,6 +944,18 @@ func (s *Service) verifyOnce(ctx *txn.Context, host, password string) (bool, err
 		result.Set("hotspot", hotspot)
 	}
 	r["result"] = result
+	// D6: the hotspot password leaves the record with the save that completes it (an 8-digit fingerprint
+	// stays); a generated one is shown once, in the completion snapshot.
+	secrets := mapOf(r["secrets"])
+	key, _ := secrets["wifi_key"].(string)
+	if _, present := secrets["wifi_key"]; present {
+		delete(secrets, "wifi_key")
+		sum := sha256.Sum256([]byte(key))
+		secrets["wifi_key_fingerprint"] = hex.EncodeToString(sum[:])[:8]
+		r["secrets"] = secrets
+	}
+	ctx.Reveal = key
+	defer func() { ctx.Reveal = "" }()
 	return true, ctx.Stage("complete", "completed", nil)
 }
 

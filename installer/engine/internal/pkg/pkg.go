@@ -148,6 +148,11 @@ func (h hasher) sum(path string) (string, error) {
 	return h[path], nil
 }
 
+// Manifest is a package's desktop/manifest.json, numbers kept as json.Number.
+func Manifest(root string) (map[string]any, error) {
+	return decodeJSON(filepath.Join(root, "desktop", "manifest.json"))
+}
+
 func decodeJSON(path string) (map[string]any, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -180,8 +185,8 @@ func number(v any) string {
 	return n.String()
 }
 
-// bootMember is boot_payload.boot_member: the package's boot payload file.
-func bootMember(manifest map[string]any) (string, error) {
+// BootMember is boot_payload.boot_member: the package's boot payload file (relative to its root).
+func BootMember(manifest map[string]any) (string, error) {
 	layout := object(manifest["magisk_layout"])
 	version, hasVersion := manifest["format"]
 	if number(version) == "3" {
@@ -258,7 +263,7 @@ func Inspect(directory string) (map[string]any, error) {
 			}
 		}
 	}
-	member, err := bootMember(manifest)
+	member, err := BootMember(manifest)
 	if err != nil {
 		return nil, err
 	}
