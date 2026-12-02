@@ -1,0 +1,168 @@
+{
+ "format": 2,
+ "version": "fusion-1.2.0-test",
+ "source_commit": "abababababababababababababababababababab",
+ "components": {
+  "0446640ee1378ddb369df0e846f25149b368df1eb9423c4dbaf82a63e6fe7add": {
+   "bytes": 1000
+  },
+  "05f67f50984f70b1c1b66e0bbca0d9dd7c68f7e3adf6f71897e331a497b1a90a": {
+   "bytes": 1000
+  },
+  "65790a9236902911290dc95406abc02220eae1e0b477e57a26afee5ee61225ac": {
+   "bytes": 1000
+  },
+  "66d81de57cc3d309b9fb5d2bd7fc0281928f57626e3fe5be12463b2f992ddecd": {
+   "bytes": 17
+  },
+  "704c7b2065a09d0c9cb9b8e2074111b84ce4649a8bef3a170124774655a09c30": {
+   "bytes": 129
+  },
+  "73560ef918cce21e0e47d1d946f6b082ee4644f8a9ab718f73ae2952ddea4525": {
+   "bytes": 4096
+  },
+  "9b42b44d6b73326a29cdf6a7cb5724fe19c205e742ecdfa921aaaee363a1a830": {
+   "bytes": 18
+  },
+  "a7839c48bee2772882f7280063dde8a1d6c680101cfe0026d46c0ad5e9c33808": {
+   "bytes": 10
+  },
+  "aa49710a81725aaaa621071f8adf149029a1a00e3f0b83f2515030823302d9c3": {
+   "bytes": 129
+  },
+  "afd1662d9ec348c71f770fe436347fc085440e7734a1328dd0dc4df042b9f29f": {
+   "bytes": 300
+  },
+  "b4639753b08e27f576847ecf6f1e5d9f3beb46fdbd499b13a469bfb4c1bb1207": {
+   "bytes": 129
+  },
+  "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855": {
+   "bytes": 0
+  }
+ },
+ "payloads": {
+  "mu300": {
+   "kernel_release": "6.18.54",
+   "image_version": "mu300-fusion-1.2.0-test",
+   "files": [
+    {
+     "path": "Fusion-Install.py",
+     "sha256": "66d81de57cc3d309b9fb5d2bd7fc0281928f57626e3fe5be12463b2f992ddecd",
+     "mode": 493
+    },
+    {
+     "path": "desktop/installer.py",
+     "sha256": "afd1662d9ec348c71f770fe436347fc085440e7734a1328dd0dc4df042b9f29f",
+     "mode": 420
+    },
+    {
+     "path": "tools/empty",
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "mode": 420
+    },
+    {
+     "path": "desktop/manifest.json",
+     "sha256": "704c7b2065a09d0c9cb9b8e2074111b84ce4649a8bef3a170124774655a09c30",
+     "mode": 420
+    },
+    {
+     "path": "docs/donn\u00e9es.txt",
+     "sha256": "73560ef918cce21e0e47d1d946f6b082ee4644f8a9ab718f73ae2952ddea4525",
+     "mode": 420
+    }
+   ],
+   "rootfs": {
+    "sha256": "ee9bfc4e4562b6f23e99aec694fe030732e484105efd374ad6f21c385259d0d1",
+    "bytes": 5124,
+    "parts": [
+     "a7839c48bee2772882f7280063dde8a1d6c680101cfe0026d46c0ad5e9c33808",
+     "73560ef918cce21e0e47d1d946f6b082ee4644f8a9ab718f73ae2952ddea4525",
+     "05f67f50984f70b1c1b66e0bbca0d9dd7c68f7e3adf6f71897e331a497b1a90a",
+     "9b42b44d6b73326a29cdf6a7cb5724fe19c205e742ecdfa921aaaee363a1a830"
+    ]
+   }
+  },
+  "u30pro": {
+   "kernel_release": "6.18.54-u30pro-p1",
+   "image_version": "u30pro-fusion-1.2.0-test",
+   "files": [
+    {
+     "path": "Fusion-Install.py",
+     "sha256": "66d81de57cc3d309b9fb5d2bd7fc0281928f57626e3fe5be12463b2f992ddecd",
+     "mode": 493
+    },
+    {
+     "path": "desktop/installer.py",
+     "sha256": "afd1662d9ec348c71f770fe436347fc085440e7734a1328dd0dc4df042b9f29f",
+     "mode": 420
+    },
+    {
+     "path": "tools/empty",
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "mode": 420
+    },
+    {
+     "path": "desktop/manifest.json",
+     "sha256": "b4639753b08e27f576847ecf6f1e5d9f3beb46fdbd499b13a469bfb4c1bb1207",
+     "mode": 420
+    },
+    {
+     "path": "docs/donn\u00e9es.txt",
+     "sha256": "73560ef918cce21e0e47d1d946f6b082ee4644f8a9ab718f73ae2952ddea4525",
+     "mode": 420
+    }
+   ],
+   "rootfs": {
+    "sha256": "ee5956e2bea3b3666501ead1deef17003dbf0b6d8f44d916125444b652ebfdb5",
+    "bytes": 5124,
+    "parts": [
+     "a7839c48bee2772882f7280063dde8a1d6c680101cfe0026d46c0ad5e9c33808",
+     "73560ef918cce21e0e47d1d946f6b082ee4644f8a9ab718f73ae2952ddea4525",
+     "0446640ee1378ddb369df0e846f25149b368df1eb9423c4dbaf82a63e6fe7add",
+     "9b42b44d6b73326a29cdf6a7cb5724fe19c205e742ecdfa921aaaee363a1a830"
+    ]
+   }
+  },
+  "f50pro": {
+   "kernel_release": "6.18.54-u30pro-p1",
+   "image_version": "f50pro-fusion-1.2.0-test",
+   "files": [
+    {
+     "path": "Fusion-Install.py",
+     "sha256": "66d81de57cc3d309b9fb5d2bd7fc0281928f57626e3fe5be12463b2f992ddecd",
+     "mode": 493
+    },
+    {
+     "path": "desktop/installer.py",
+     "sha256": "afd1662d9ec348c71f770fe436347fc085440e7734a1328dd0dc4df042b9f29f",
+     "mode": 420
+    },
+    {
+     "path": "tools/empty",
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "mode": 420
+    },
+    {
+     "path": "desktop/manifest.json",
+     "sha256": "aa49710a81725aaaa621071f8adf149029a1a00e3f0b83f2515030823302d9c3",
+     "mode": 420
+    },
+    {
+     "path": "docs/donn\u00e9es.txt",
+     "sha256": "73560ef918cce21e0e47d1d946f6b082ee4644f8a9ab718f73ae2952ddea4525",
+     "mode": 420
+    }
+   ],
+   "rootfs": {
+    "sha256": "bfeca2ae2d93cbe2e71d6e3ec264374e50b91a80b35abc0533773b8800207033",
+    "bytes": 5124,
+    "parts": [
+     "a7839c48bee2772882f7280063dde8a1d6c680101cfe0026d46c0ad5e9c33808",
+     "73560ef918cce21e0e47d1d946f6b082ee4644f8a9ab718f73ae2952ddea4525",
+     "65790a9236902911290dc95406abc02220eae1e0b477e57a26afee5ee61225ac",
+     "9b42b44d6b73326a29cdf6a7cb5724fe19c205e742ecdfa921aaaee363a1a830"
+    ]
+   }
+  }
+ }
+}
