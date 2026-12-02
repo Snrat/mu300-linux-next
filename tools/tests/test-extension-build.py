@@ -18,7 +18,7 @@ be = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(be)
 from backend import extension as extlib  # noqa: E402
 
-IDS = ('passwall2', 'openclash')
+IDS = ('passwall2', 'openclash', 'nikki', 'homeproxy')
 
 
 class Recipes(unittest.TestCase):
@@ -52,6 +52,91 @@ class Recipes(unittest.TestCase):
             self.assertIn(top, recipe['world'])
         self.assertIn('xray-core', be.load_recipe('passwall2')['world'])
         self.assertIn('openclash-core-mihomo', be.load_recipe('openclash')['world'])
+        # the core each app reaches through a virtual or variant dependency is named, as Kconfig would pick it
+        self.assertIn('nikki-core-mihomo', be.load_recipe('nikki')['world'])
+        self.assertIn('sing-box', be.load_recipe('homeproxy')['world'])
+
+    def test_proxy_extensions_share_one_group(self):
+        # each takes over DNS and the transparent proxy rules: at most one may be installed
+        self.assertEqual({be.load_recipe(i)['group'] for i in IDS}, {'proxy'})
+
+    def test_shared_cores_are_one_version_one_binary_one_pin(self):
+        # Only one proxy extension is installed at a time; the cores are shared in the build and the release:
+        # every recipe that ships mihomo ships the same pinned release binary, and every recipe that installs
+        # sing-box takes the signed official package, so a core upgrade is one change and a missed one fails here.
+        recipes = [be.load_recipe(i) for i in sorted(p.parent.name for p in be.RECIPES.glob('*/recipe.json'))]
+        mihomo = [(r['id'], d) for r in recipes for d in r.get('downloads', []) if d['name'] == 'mihomo']
+        self.assertEqual(sorted(i for i, _ in mihomo), ['nikki', 'openclash'])
+        pin = lambda d: (d['version'], d['file'], d['url'], d['sha256'])
+        self.assertEqual({pin(d) for _, d in mihomo}, {pin(mihomo[0][1])}, mihomo)
+        sources = [(r['id'], s) for r in recipes for s in r['sources'] if s['name'] == 'mihomo']
+        self.assertEqual({(s['commit'], s.get('tag'), s.get('sha256'), s['license']) for _, s in sources},
+                         {(sources[0][1]['commit'], 'v' + mihomo[0][1]['version'], mihomo[0][1]['sha256'],
+                           'GPL-3.0-only')})
+        # no recipe compiles mihomo itself (upstream recipes call it mihomo-meta or mihomo-alpha)
+        for r in recipes:
+            built = [o for p in r['sdk']['packages'] for o in p['outputs']]
+            self.assertFalse([o for o in built if o.startswith('mihomo')], r['id'])
+        users = [r for r in recipes if 'sing-box' in r['world']]
+        self.assertEqual(sorted(r['id'] for r in users), ['homeproxy', 'passwall2'])
+        for r in recipes:
+            built = [o for p in r['sdk']['packages'] for o in p['outputs']] + r['sdk'].get('local_packages', [])
+            self.assertFalse([o for o in built if o.startswith('sing-box')], r['id'])
+            self.assertFalse([d for d in r.get('downloads', []) if 'sing-box' in d['name']], r['id'])
+
+    def test_nikki_ships_the_openclash_mihomo_where_nikki_runs_it(self):
+        recipe = be.load_recipe('nikki')
+        (download,) = recipe['downloads']
+        self.assertEqual((download['package'], download['installed_as']), ('nikki-core-mihomo', '/usr/bin/mihomo'))
+        source = [s for s in recipe['sources'] if s['name'] == download['source']][0]
+        self.assertEqual(download['sha256'], source['sha256'])
+        makefile = (be.RECIPES / 'nikki' / 'packages' / 'nikki-core-mihomo' / 'Makefile').read_text()
+        for token in ('@VERSION@', '@FILE@', '@URL_DIR@', '@SHA256@'):
+            self.assertIn(token, makefile)
+        self.assertNotIn(download['sha256'], makefile)  # the recipe is the one place that holds it
+        self.assertIn('$(1)/usr/bin/mihomo', makefile)  # nikki.init: PROG="/usr/bin/mihomo"
+        self.assertIn('PROVIDES:=mihomo', makefile)  # nikki depends on the virtual mihomo
+        self.assertNotIn('go_version', recipe['sdk'])  # nothing is compiled from Go here
+        packages = {p['name']: p for p in recipe['sdk']['packages']}
+        self.assertEqual(sorted(packages), ['luci-app-nikki', 'nikki'])
+        self.assertEqual(packages['luci-app-nikki']['expect']['PKG_VERSION'], recipe['version']['upstream'])
+        self.assertEqual({p['source'] for p in packages.values()}, {'openwrt-nikki'})
+
+    def test_nikki_patches_change_only_the_app_makefile_metadata(self):
+        recipe = be.load_recipe('nikki')
+        (pkg,) = [p for p in recipe['sdk']['packages'] if p.get('patches')]
+        self.assertEqual(pkg['name'], 'luci-app-nikki')
+        changes = []
+        for name in pkg['patches']:
+            text = (be.RECIPES / 'nikki' / 'patches' / name).read_text(encoding='utf-8')
+            self.assertEqual([line[6:] for line in text.splitlines() if line.startswith('+++ b/')], ['Makefile'])
+            removed = [line[1:] for line in text.splitlines() if line.startswith('-') and not line.startswith('---')]
+            added = [line[1:] for line in text.splitlines()
+                     if line.startswith('+') and not line.startswith('+++') and not line.startswith('+#')]
+            changes.append((removed, added))
+        self.assertEqual(changes, [
+            # 0001: luci-base is no longer a build selection (the SDK would compile it and its C helpers) but still
+            # a dependency of the APK; OpenWrt requires a version constraint on extra dependencies
+            (['LUCI_DEPENDS:=+luci-base +nikki'], ['LUCI_DEPENDS:=+nikki', 'LUCI_EXTRA_DEPENDS:=luci-base (>=0)']),
+            # 0002: translations carry the app's version, not the time the source was fetched
+            ([], ['PKG_PO_VERSION:=$(PKG_VERSION)']),
+        ])
+
+    def test_homeproxy_takes_sing_box_from_the_official_feed(self):
+        recipe = be.load_recipe('homeproxy')
+        outputs = [o for p in recipe['sdk']['packages'] for o in p['outputs']]
+        self.assertNotIn('sing-box', outputs)  # the signed 25.12.6 package, resolved from the feeds
+        self.assertNotIn('sing-box-tiny', recipe['world'])  # the tiny variant has no with_wireguard
+        self.assertEqual(recipe['downloads'], [])
+        self.assertNotIn('go_version', recipe['sdk'])
+        (app,) = recipe['sdk']['packages']
+        # upstream has no tags and no PKG_VERSION: luci.mk derives the version from the commit, which it can read
+        # only when the package directory is the checkout itself, .git included
+        self.assertEqual(app['path'], '.')
+        self.assertNotIn('patches', app)
+        self.assertRegex(recipe['version']['upstream'], r'^[0-9]{2}\.[0-9]{3}\.[0-9]{5}$')
+        (source,) = recipe['sources']
+        self.assertIn('%s~%s' % (recipe['version']['upstream'], source['commit'][:7]), source['note'])
 
     def test_passwall2_also_installs_the_sing_box_core(self):
         # the signed official package: nothing built here provides it, the dependency check resolves it

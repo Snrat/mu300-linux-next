@@ -1,0 +1,35 @@
+{
+  "format": 1,
+  "id": "homeproxy",
+  "name": "HomeProxy",
+  "description": "HomeProxy proxy platform for LuCI, with the sing-box core from the official OpenWrt 25.12.6 packages feed.",
+  "group": "proxy",
+  "openwrt": "25.12.6",
+  "arch": "aarch64_generic",
+  "platforms": ["ums9620", "ums9632"],
+  "version": {"upstream": "26.275.28698", "build": 1},
+  "world": [
+    "luci-app-homeproxy",
+    "luci-i18n-homeproxy-zh-cn",
+    "sing-box"
+  ],
+  "world_notes": "luci-app-homeproxy depends on sing-box, firewall4, kmod-nft-tproxy and ucode-mod-digest; sing-box (the full variant, not sing-box-tiny, which also provides sing-box but lacks with_wireguard) is named so that variant is the one installed. It is the signed official 25.12.6 package, built with with_clash_api, with_gvisor, with_quic, with_tailscale, with_utls and with_wireguard; HomeProxy hides only its standard-gRPC keepalive and server ACME options without with_grpc and with_acme.",
+  "sources": [
+    {"name": "homeproxy", "url": "https://github.com/immortalwrt/homeproxy",
+     "commit": "fadaa676104f59ff6ace480a780a258d846d0aec", "branch": "master",
+     "license": "GPL-2.0-only", "license_file": "LICENSE",
+     "note": "luci-app-homeproxy and its Simplified Chinese translation. Upstream has no tags; its package version is the one luci.mk derives from this commit (26.275.28698~fadaa67)"}
+  ],
+  "sdk": {
+    "feeds": ["luci"],
+    "feed_installs": ["luci-base"],
+    "packages": [
+      {"name": "luci-app-homeproxy", "source": "homeproxy", "path": ".",
+       "expect": {"PKG_NAME": "luci-app-homeproxy"},
+       "config": ["CONFIG_LUCI_LANG_zh_Hans=y"],
+       "outputs": ["luci-app-homeproxy", "luci-i18n-homeproxy-zh-cn"]}
+    ],
+    "local_packages": []
+  },
+  "downloads": []
+}

@@ -1,4 +1,12 @@
 {
+  "homeproxy": {
+    "en": "HomeProxy proxy platform for LuCI, with the sing-box core from the official OpenWrt 25.12.6 packages feed.",
+    "zh": "LuCI 的 HomeProxy 代理平台，sing-box 内核取自 OpenWrt 25.12.6 官方软件源。"
+  },
+  "nikki": {
+    "en": "Nikki transparent proxy for LuCI, with the same mihomo core as the OpenClash extension.",
+    "zh": "LuCI 的 Nikki 透明代理，附带与 OpenClash 扩展相同的 mihomo 内核。"
+  },
   "openclash": {
     "en": "OpenClash rule-based proxy client for LuCI, with the mihomo core installed where OpenClash looks for its Meta core.",
     "zh": "LuCI 的 OpenClash 规则代理客户端，mihomo 内核装在 OpenClash 查找 Meta 内核的位置。"

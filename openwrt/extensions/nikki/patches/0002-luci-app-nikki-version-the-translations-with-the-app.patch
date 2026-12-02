@@ -1,0 +1,22 @@
+luci-app-nikki: version the translations with the app
+
+luci.mk versions translation packages with PKG_PO_VERSION, which defaults to
+the time of the last git commit touching po/ or, outside a git checkout, to
+the newest po file time. The extension SDK builds from a copied subdirectory
+without .git, so the translations were versioned from the time the pinned
+source was fetched (0.261202.41400 on 2026-12-02): a different version on every
+fresh fetch for the same content. Set PKG_PO_VERSION to the app's version, as
+luci-app-passwall2 does upstream.
+
+--- a/Makefile
++++ b/Makefile
+@@ -1,6 +1,9 @@
+ include $(TOPDIR)/rules.mk
+ 
+ PKG_VERSION:=1.26.2
++# Fusion extension build: version the translations with the app, as luci-app-passwall2 does. Without
++# it luci.mk takes the newest po file time of the checkout, which changes with every fresh fetch.
++PKG_PO_VERSION:=$(PKG_VERSION)
+ 
+ LUCI_TITLE:=LuCI Support for nikki
+ # Fusion extension build: luci-base stays a runtime dependency of the package through

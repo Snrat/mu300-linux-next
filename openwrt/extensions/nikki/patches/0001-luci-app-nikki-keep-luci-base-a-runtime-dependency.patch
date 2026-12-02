@@ -1,0 +1,30 @@
+luci-app-nikki: keep luci-base a runtime dependency only
+
+LUCI_DEPENDS:=+luci-base selects luci-base as a build dependency, so `make
+package/luci-app-nikki/compile` first compiles the luci-base target package and
+its C helpers (lucihttp, rpcd-mod-luci, ucode-mod-html, cgi-io). They need
+ucode, libubox and libnl-tiny from the OpenWrt base feed, which the extension
+SDK does not carry, and the build stops. The package installs JavaScript, JSON
+and ucode files only and needs no part of luci-base to build.
+
+LUCI_EXTRA_DEPENDS keeps luci-base in the APK's runtime dependencies, so the
+installed package depends on the same packages as upstream's. OpenWrt requires
+a version constraint there; (>=0) accepts every version, as upstream's plain
+dependency does.
+
+--- a/Makefile
++++ b/Makefile
+@@ -3,7 +3,12 @@
+ PKG_VERSION:=1.26.2
+ 
+ LUCI_TITLE:=LuCI Support for nikki
+-LUCI_DEPENDS:=+luci-base +nikki
++# Fusion extension build: luci-base stays a runtime dependency of the package through
++# LUCI_EXTRA_DEPENDS (which must carry a version constraint; any version will do). Selected as a
++# build dependency, it would make the SDK compile luci-base and its C helpers, which need the
++# OpenWrt base feed the extension SDK does not carry.
++LUCI_DEPENDS:=+nikki
++LUCI_EXTRA_DEPENDS:=luci-base (>=0)
+ 
+ include $(TOPDIR)/feeds/luci/luci.mk
+ 

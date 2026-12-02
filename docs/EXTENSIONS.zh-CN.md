@@ -1,6 +1,6 @@
 # 扩展包设计
 
-本文定义安装器的「扩展包」机制。第一批扩展包是 PassWall2 和 OpenClash。
+本文定义安装器的「扩展包」机制。第一批扩展包是 PassWall2 和 OpenClash；2026-12-02 加入 Nikki 和 HomeProxy（见文末「Nikki 与 HomeProxy」）。
 
 ## 已定的要求（2026-11-29）
 
@@ -8,7 +8,7 @@
 2. **扩展包是独立的文件**：不随通用安装包分发。用户需要时单独获取，可以在安装时导入，也可以在 OpenWrt 运行后自行安装。
 3. **默认完全看不到扩展**：没有导入扩展包时，安装器的界面、命令行帮助、提示、日志和翻译文本里，都不出现 PassWall2、OpenClash 或任何具体扩展的名字。安装器里只有一个中性的入口，叫「导入扩展包…」。
 4. **导入后才显示选项**：导入的扩展包通过校验后，安装器才按它清单里写的名称显示对应选项。
-5. **同组的扩展只能选一个**：PassWall2 和 OpenClash 都会接管 DNS 和透明代理规则，同时启用会互相冲突。所以它们属于同一个互斥组 `proxy`：可以都不选，也可以选其中一个，但不能两个都选。只导入了一个时，显示为一个复选框；同组导入了两个时，显示为单选：「不安装 / A / B」。
+5. **同组的扩展只能选一个**：PassWall2 和 OpenClash 都会接管 DNS 和透明代理规则，同时启用会互相冲突。所以它们属于同一个互斥组 `proxy`：可以都不选，也可以选其中一个，但不能两个都选。只导入了一个时，显示为一个复选框；同组导入了两个时，显示为单选：「不安装 / A / B」。后来加入的 Nikki 和 HomeProxy 同样接管 DNS 和透明代理，也属于 `proxy`；同组导入多个时单选项随之增加。
 6. **安装只在 OpenWrt 里进行**（2026-11-29 用户决定）：Android 侧不运行 apk，也不执行任何软件包脚本。安装器最多只把用户选中的扩展包文件原样放进镜像，由 OpenWrt 自己安装。
 
 2026-12-02 追加（阶段 F，R2 之前完成）：
@@ -50,6 +50,9 @@
 - 由 `tools/build-extension.py` 构建，复用现有的 OpenWrt SDK 容器流水线（编 LPAC 和 hostapd 用的就是它）。所有上游源码都锁定提交，下载的内核程序锁定 SHA-256，和其他构建输入一样受校验。
 - PassWall2：`luci-app-passwall2`，加上它默认需要的 Xray 核心和依赖，以及 sing-box 核心（build 3 起）。
 - OpenClash：`luci-app-openclash`，加上 mihomo 内核。
+- Nikki：`luci-app-nikki` 和 `nikki`，加上与 OpenClash 同一个 mihomo 内核文件。
+- 内核共用（2026-12-02 定）：四个代理扩展一次只装一个，内核在构建和发布层面共用，每个内核只有一个版本、一个二进制、一处钉哈希。mihomo 由 OpenClash 和 Nikki 共用同一个上游发行二进制；sing-box 由 PassWall2 和 HomeProxy 共用官方源的签名包。`tools/tests/test-extension-build.py` 的 `test_shared_cores_are_one_version_one_binary_one_pin` 检查所有配方里的 mihomo 下载完全一致、没有配方自己编 mihomo 或 sing-box，升级内核时漏改一处会被拦下。
+- HomeProxy：`luci-app-homeproxy`，加上 OpenWrt 25.12.6 官方源的 sing-box 签名包。
 - 构建时离线模拟一遍完整的 apk 依赖解析。缺依赖、版本不兼容或与默认镜像冲突时，构建失败。这部分可以复用 dikeckaan 快照里扩展构建器已有的逻辑。
 - 扩展包不进入 `release/` 下的通用安装包，单独输出到 `release/extensions/`。
 
@@ -145,7 +148,7 @@
 
 - 离线：扩展包构建、清单校验、签名、拒绝不匹配的包、互斥组、默认文本里不出现扩展名（用测试扫描安装器的界面、帮助和翻译）、离线安装到假根目录；原地更新、回滚和断电恢复；扩展索引的生成、校验和发布命令；系统整包更新时的保留（给定文件、副本、索引三种来源，缺包时不改动）；网页的后端和浏览器测试。
 - 真实 apk 3.0.5（B20 的 MU300 根文件系统做容器，离线）：两个 R1 扩展包按系统整包更新的方式重装（软件包不经脚本删除，配置和 `/etc/openclash` 从旧系统带回后再装），改过的 UCI 设置、`/etc/openclash` 里改过和新加的文件都保留，不留 `*.apk-new`；用 SDK 的 `apk mkpkg` 造的两个版本验证原地升级、降级、删除旧版本独有的包和配置保留。
-- 实机：只有 U30 Air / M3。分别验证不选、只选 PassWall2、只选 OpenClash 三种情况；验证系统整包更新之后扩展仍在，以及网页上的安装、更新、卸载和互斥组提示。Pro 只做离线测试。
+- 实机：只有 U30 Air / M3。分别验证不选、只选 PassWall2、只选 OpenClash 三种情况；验证系统整包更新之后扩展仍在，以及网页上的安装、更新、卸载和互斥组提示。Pro 只做离线测试。Nikki 和 HomeProxy 至今只有离线结果，见文末。
 
 ## 构建方法与锁定版本（2026-11-29）
 
@@ -153,6 +156,8 @@
 python3 tools/build-extension.py passwall2 --workspace WS --output release/extensions --default-rootfs MU300_ROOTFS \n    --check-rootfs U30PRO_ROOTFS --check-rootfs F50PRO_ROOTFS
 python3 tools/build-extension.py openclash --workspace WS --output release/extensions --default-rootfs MU300_ROOTFS \n    --check-rootfs U30PRO_ROOTFS --check-rootfs F50PRO_ROOTFS
 ```
+
+`nikki` 和 `homeproxy` 用同样的参数构建。
 
 - 各 `*_ROOTFS` 是同一版发行的默认镜像：`mu300-openwrt.tar.gz`、含 `payload/mu300-openwrt.tar.gz` 的内层 ZIP，或已解开的目录。`--default-rootfs` 的镜像决定闭包：依赖模拟用它的 apk 数据库、密钥和软件源列表。每个镜像按 `etc/mu300/release.json` 的 profile 对应平台（mu300 为 ums9620，u30pro、f50pro 为 ums9632）；配方声明的每个平台都要有镜像，否则在取源码和编译之前就停止。
 - 配方在 `openwrt/extensions/<id>/recipe.json`。容器引擎用 `--container-engine`（默认 `docker`；Linux 主机上可用 `tools/fusion-podman/docker` 并设置 `FUSION_PODMAN`）。SDK 放在新的命名卷 `fusion-ext-sdk-25.12.6`，不改动已有的构建卷。依赖模拟在 aarch64 容器 `u30pro-rootfs:25.12.6` 里跑（x86-64 主机经 qemu binfmt）。
@@ -170,10 +175,64 @@ python3 tools/build-extension.py openclash --workspace WS --output release/exten
 | geoview | 0.2.9（源码编译） | snowie2000/geoview `eab57dff` | Apache-2.0（配方声明，上游无许可文件） |
 | tcping | 0.3（源码编译） | Lienol/tcping `db910183` | GPL-2.0-only |
 | chinadns-ng | 2025.08.09（上游预编译二进制，未重编） | zfl9/chinadns-ng `23af4b1b`，SHA-256 `42ddd494…` | AGPL-3.0-only |
-| sing-box | 1.13.21-r1（OpenWrt 25.12.6 官方源的签名包，未重编） | SagerNet/sing-box，openwrt/packages `net/sing-box` | GPL-3.0-or-later |
+| sing-box | 1.13.21-r1（OpenWrt 25.12.6 官方源的签名包，未重编；PassWall2 和 HomeProxy 用同一个） | SagerNet/sing-box，openwrt/packages `net/sing-box` | GPL-3.0-or-later |
 | OpenClash | 0.48.002-1 | vernesong/OpenClash `e553e82e` | GPL-3.0-only |
-| mihomo | 1.19.34（上游发行二进制，未重编） | MetaCubeX/mihomo `0455d0d2`，SHA-256 `daaf78a6…`，装到 `/etc/openclash/core/clash_meta` | GPL-3.0-only |
+| mihomo | 1.19.34（上游发行二进制，未重编；OpenClash 和 Nikki 用同一个文件） | MetaCubeX/mihomo `0455d0d2`，`mihomo-linux-arm64-v1.19.34.gz` SHA-256 `daaf78a6…`；OpenClash 装到 `/etc/openclash/core/clash_meta`（`openclash-core-mihomo`），Nikki 装到 `/usr/bin/mihomo`（`nikki-core-mihomo`） | GPL-3.0-only |
+| Nikki | 1.26.2-1（`luci-app-nikki` 1.26.2-r1，带补丁 0001；`nikki` 2026.10.10-r1） | nikkinikki-org/OpenWrt-nikki `aaf46bf0`（main，tag v1.26.2 之后 3 个提交） | GPL-3.0-or-later（仓库许可为 GPL-3.0 文本，包配方写 GPL3.0+） |
+| HomeProxy | 26.275.28698-1（`luci-app-homeproxy` 26.275.28698~fadaa67） | immortalwrt/homeproxy `fadaa676`（master，上游没有 tag） | GPL-2.0-only |
 
 - PassWall2 从 build 3 起带 sing-box 核心，用官方签名包 1.13.21。它的编译标签是 quic、utls、wireguard、gvisor、clash_api、tailscale；PassWall2 按这些标签提供 sing-box 节点类型，没有 grpc（标准 gRPC）、shadowsocksr 和 naive 出站。可选的 Shadowsocks/Hysteria/Haproxy 组件仍不包含。两个扩展的 `world` 除应用外，还含上游 Kconfig 在 firewall4 下默认选中的包（`kmod-nft-socket`、`kmod-nft-tproxy`、`luci-compat`、`kmod-inet-diag` 等），因为应用 APK 自己的依赖里没有它们。
 - 各镜像的软件包集合不同（U30 Pro、F50 Pro 由各自的打包工具组装），所以闭包要在每个平台的镜像上验证。B1 时只按 mu300 镜像构建，PassWall2 在 Pro 镜像上缺 `coreutils` 和 `resolveip`（交接文档 B1 的问题 2）；Pro 清单随后补了空的 `coreutils` 基础包和 WireGuard。PassWall2 build 2 的重建原因：默认镜像加入 WireGuard 后自带 `resolveip`，build 1 的闭包里那份 `resolveip` 会替换系统已有的包，`mu300-ext` 的模拟按规则拒绝；build 2 按新默认镜像重新收集闭包。build 3（2026-12-02）加入 sing-box 和补丁 0001：PassWall2 页面原先只看 `lsmod` 里有没有 `nft_redir` 和 `nft_tproxy`，而两套内核把它们编进了内核，`lsmod` 里看不到。页面因此在 U30 Air 上报“缺少组件，透明代理不可用”，并藏起“本机代理”“客户端代理”和“TCP 代理方式”，其实规则能正常加载。补丁让它同时读取运行内核的 `modules.builtin`。
 - 内核模块包（`kmod-*`）来自官方源里与基础镜像内核记录一致的版本；运行内核是否内置对应功能不在构建时验证（两套内核配置里 TUN、NFT_TPROXY、NFT_SOCKET 为内置；U30 Air 已在 B1 实机上创建 `socket transparent` 与 `tproxy` 规则，Pro 未实测）。
+
+## Nikki 与 HomeProxy（2026-12-02）
+
+两个扩展都属于互斥组 `proxy`，与 PassWall2、OpenClash 只能装一个。构建用 R2 的 B24 发行包（`MU300-fusion-1.1.0-universal-portable.zip`，提交 `2751b2ed`）里按分片还原的三份默认镜像：MU300（SHA-256 `9105309d…`，默认镜像，决定闭包）、U30 Pro（`35d2f98c…`）、F50 Pro（`0d379f4e…`）。三份镜像上都只用包内 APK 离线解析通过，并通过 `installer/backend/extension.py` 校验；不改动镜像已有的任何软件包。
+
+| 扩展包 | 大小（字节） | SHA-256 | 清单 SHA-256 | 包内 APK |
+| --- | --- | --- | --- | --- |
+| `nikki-1.26.2-1.fusion-ext.zip` | 25,646,196 | `880f2d35…` | `85cc5c52…` | 14 个：`luci-app-nikki` 1.26.2-r1，三种翻译 1.26.2，`nikki` 2026.10.10-r1，`nikki-core-mihomo` 1.19.34-r1（mihomo，20,546,057），`yq` 4.54.1-r1（4,934,206），armsr `kmod-dummy`、`kmod-inet-diag`、`kmod-nf-socket`、`kmod-nf-tproxy`、`kmod-nft-socket`、`kmod-nft-tproxy`、`kmod-tun`（6.12.112-r1） |
+| `homeproxy-26.275.28698-1.fusion-ext.zip` | 16,244,633 | `38e2d0ad…` | `d00265b4…` | 7 个：`luci-app-homeproxy` 与简体中文翻译 26.275.28698~fadaa67，`sing-box` 1.13.21-r1（15,603,700），armsr `kmod-inet-diag`、`kmod-nf-tproxy`、`kmod-nft-tproxy`、`kmod-tun`（6.12.112-r1） |
+
+`yq`、`sing-box` 和 `kmod-*` 是官方 25.12.6 源按签名索引下载的包；其余由配方在 SDK 里构建。两个包都未签名，`LICENSES/` 里有各上游的许可文件，Nikki 另带两个补丁的原文（`LICENSES/patches/`）。构建结果在构建机 `/srv/fusion/ext-ws/release/extensions-proxy/`，不在仓库里。
+
+### Nikki
+
+- 源码钉在 OpenWrt-nikki main 的 `aaf46bf0`：tag v1.26.2（`31339d53`）之后的 3 个提交，即 cron 修正和 mihomo 1.19.34 的包配方（后者这里不用）。`world` 是 `luci-app-nikki`、三种翻译和 `nikki-core-mihomo`：`nikki` 的 APK 依赖里已有 ca-bundle、curl、yq、firewall4、ip-full、kmod-inet-diag、kmod-nft-socket、kmod-nft-tproxy、kmod-tun、kmod-dummy 和虚拟包 `mihomo`。上游 Kconfig 用从源码编译的 `mihomo-meta` 满足它；这里由本地包 `nikki-core-mihomo`（`packages/nikki-core-mihomo/Makefile`，`PROVIDES:=mihomo`，依赖照抄上游 `mihomo-meta`）提供，所以写进 `world`。
+- mihomo 是上游发行二进制 `mihomo-linux-arm64-v1.19.34.gz`，未重编，与 OpenClash 扩展的下载条目完全相同（版本、文件、地址、SHA-256 `daaf78a6…`），装到 `nikki.init` 运行它的 `/usr/bin/mihomo`。SDK 打包时会再 strip 一遍（去掉节头），所以包里的文件不是下载文件解压后的字节（解压后 SHA-256 `022da41e…`，打包后 `4606e164…`）；OpenClash 包里的 `clash_meta` 经同样处理，两者逐字节相同。在 aarch64 容器里运行输出 `Mihomo Meta v1.19.34 linux arm64 with go1.26.11`，标签 `with_gvisor`。曾试过用上游 `mihomo-meta` 包配方从源码编译（当时构建机暂时连不上 `proxy.golang.org`，没编成）。按项目决定共用 OpenClash 的二进制，理由是同一个内核只留一份，与网络无关，见上文「内核共用」；Nikki 也因此不需要下载 Go 模块。
+- 补丁 0001（`patches/0001-luci-app-nikki-keep-luci-base-a-runtime-dependency.patch`）：上游 `LUCI_DEPENDS:=+luci-base` 让 SDK 先编译 luci-base 的目标包及其 C 程序（lucihttp、rpcd-mod-luci、ucode-mod-html、cgi-io），它们要 base 源里的 ucode、libubox、libnl-tiny，扩展 SDK 没有，构建停止。补丁改用 `LUCI_EXTRA_DEPENDS:=luci-base (>=0)`：APK 仍依赖 luci-base（OpenWrt 要求额外依赖带版本约束，`>=0` 接受任何版本），SDK 不再编译它。`luci-app-nikki` 只装 JavaScript、JSON 和 ucode 文件。
+- 补丁 0002（`patches/0002-luci-app-nikki-version-the-translations-with-the-app.patch`）：luci.mk 用 `PKG_PO_VERSION` 给翻译包定版本，默认取最后改动 po 的 git 提交时间；扩展 SDK 复制的是没有 `.git` 的子目录，于是取 po 文件的修改时间，也就是取源码的时刻（第一次构建得到 `0.261202.41400`），每次重新取源码都会变。补丁照 `luci-app-passwall2` 上游的写法设 `PKG_PO_VERSION:=$(PKG_VERSION)`，翻译包版本随应用为 1.26.2。
+- 源码编译那次还发现一个构建器问题（未修，与本配方已无关）：`go_version` 写 25.12.6 packages 源的默认值 1.26 时报 `go: command not found`。共享卷 `fusion-ext-sdk-25.12.6` 里 `golang` 包装包的依赖信息停在上一次 PassWall2 用的 1.27，`golang1.26/host` 没有被编译。以后有配方用与 PassWall2 不同的 Go 版本时，`build-inner.py` 要先处理这一点。
+
+### HomeProxy
+
+- 上游没有 tag，钉在 master 的 `fadaa676`。Makefile 不写 `PKG_VERSION`，版本由 luci.mk 从提交时间推出：`26.275.28698~fadaa67`，扩展版本取其中的 `26.275.28698`。所以配方的 `path` 是 `.`：SDK 复制整个检出（含 `.git`），luci.mk 才能读到提交；否则它会改用文件时间，版本随取源码的时刻变化。取源码是 `--depth 1`，翻译包的版本因此也是 `~fadaa67`（完整历史下是最后改翻译的 `~a2b2338`），内容相同。
+- `world` 是 `luci-app-homeproxy`、简体中文翻译和 `sing-box`。`luci-app-homeproxy` 的 APK 已依赖 sing-box、firewall4、kmod-nft-tproxy、ucode-mod-digest；写明 `sing-box` 是为了装 full 变体（`sing-box-tiny` 也提供 `sing-box`，但没有 `with_wireguard`）。firewall4、ucode-mod-digest 和 HomeProxy 页面要的 ip-full 都已在三份默认镜像里。
+- sing-box 用 OpenWrt 25.12.6 官方源的签名包 1.13.21-r1，与 PassWall2 共用，不重编。从 APK 里程序的构建信息核对：标签为 `with_clash_api,with_gvisor,with_quic,with_tailscale,with_utls,with_wireguard`（Go 1.26.11）；`sing-box-tiny` 只有 `with_gvisor,with_quic,with_utls,with_clash_api`。HomeProxy 页面按 `sing-box version` 的标签决定选项，用到 `with_quic`（Hysteria、Hysteria2、TUIC、QUIC）、`with_utls`、`with_gvisor`（gVisor/混合栈）、`with_wireguard`（需同时有 gVisor）、`with_grpc` 和 `with_acme`。后两个官方包没有（ImmortalWrt 自己的 sing-box 默认也不带）：gRPC 传输仍可用（sing-box 内置的 gun-lite），只少了“gRPC permit without stream”一项；服务端没有 ACME 证书申请。
+- HomeProxy master 已按 sing-box 1.14 调整（例如去掉 `independent_cache`），是否还能被 1.13.21 接受做了离线核对：在 aarch64 容器里装上构建出的 `luci-app-homeproxy` 和官方 sing-box，用 HomeProxy 自己的 `generate_client.uc` 生成四种模式的配置（大陆白名单 + Redirect/TProxy、GFWList + TUN、代理大陆 + Redirect、自定义路由 + Redirect/TUN 混合栈），节点覆盖 VLESS Reality/uTLS、Hysteria2、TUIC、WireGuard 端点、Shadowsocks 2022 多路复用、Trojan gRPC、VMess WebSocket、AnyTLS 和 urltest，DNS 覆盖 udp、https、tls、h3。四份配置 `sing-box check` 全部通过。服务端配置未核对。
+
+### 页面和脚本里的内核能力检查
+
+三份镜像的 `modules.builtin`（MU300 为 `/lib/modules/6.18.54/`，两款 Pro 为 `/lib/modules/6.18.54-u30pro-p1/`）都列出 tun、nft_tproxy、nft_socket、nft_redir、nft_queue、inet_diag、tcp_diag、nf_tproxy_ipv4/6、nf_socket_ipv4/6、bridge；Pro 另有 dummy 和 udp_diag。`br_netfilter.ko` 三者都是本机内核的可加载模块，MU300 的 `dummy.ko` 也是。三份镜像都没有 `nft_tproxy.ko`、`tun.ko`、`brutal.ko` 文件，也没有 `/etc/modules.d/30-tun`、`/etc/modules.d/nft-tproxy`。扩展带的 armsr `kmod-*` 装在 `/lib/modules/6.12.112/`，6.18.54 内核不会加载，也不应强行加载；它们的 `/etc/modules.d` 文件会让开机的 kmodloader 按名字在运行内核的目录里找同名模块（内置的跳过）。
+
+| 扩展 | 位置（锁定提交） | 判断方式 | 三份镜像上的结果 | 结论 |
+| --- | --- | --- | --- | --- |
+| HomeProxy | `root/usr/share/rpcd/ucode/luci.homeproxy:17-19,227`，用于 `view/homeproxy/client.js:286` | `nft_tproxy.ko` 在 `/lib/modules/$(uname -r)/`，或有 `/etc/modules.d/nft-tproxy` | 前者不成立（内置）；后者由扩展装的 armsr `kmod-nft-tproxy` 提供，成立 | 不误报。结果对，但依据是 armsr 包的文件，不是内核 |
+| HomeProxy | `luci.homeproxy:228`，用于 `client.js:288-293` | `tun.ko` 或 `/etc/modules.d/30-tun` | 同上，`30-tun` 来自 sing-box 依赖的 armsr `kmod-tun` | 不误报，依据同上 |
+| HomeProxy | `luci.homeproxy:225` | `/usr/libexec/ip-full` 存在 | 三份默认镜像都有 ip-full 6.18.0-r2 | 正确 |
+| HomeProxy | `luci.homeproxy:226`，用于 `view/homeproxy/server.js:511` | `brutal.ko` | 不成立，内核没有 TCP Brutal（树外模块） | 正确，隐藏 TCP Brutal 选项 |
+| HomeProxy | `root/etc/init.d/homeproxy:153,197` | `uname -r` 以 6.6 开头时关 QUIC GSO | 6.18.54 不匹配 | 正确，只针对 6.6 内核 |
+| Nikki | `nikki/files/nikki.init:389` | `lsmod \| grep br_netfilter`，加载时把 `bridge-nf-call-ip(6)tables` 置 0 | `br_netfilter` 在三份镜像都是可加载模块，加载后 `lsmod` 能看到 | 正确，没有同类误判 |
+| Nikki | `luci-app-nikki` 的页面和 `luci.nikki` | 无内核检查（只查版本：`apk list -I`、`mihomo -v`） | — | 无 |
+
+已确认：上表的文件和行号、`modules.builtin` 与模块文件的内容（三份镜像实物）、armsr kmod APK 里的 `/etc/modules.d` 文件名（`30-tun`、`nft-tproxy`、`nft-socket`、`34-dummy`、`31-inet-diag`）。推测、未在实机验证：HomeProxy 页面在设备上显示 TProxy/TUN 选项；Nikki 的 fake-ip IPv6 路由用 `ip link add … type dummy`（`nikki.init:428`），MU300 靠按需加载本机 `dummy.ko`（`34-dummy` 也会让 kmodloader 在开机时加载它并出现 `dummy0`），Pro 内置；MU300 没有 `udp_diag`，mihomo、sing-box 按进程匹配 UDP 连接时可能查不到进程。
+
+### 离线验证与未做的事
+
+- 构建：`tools/build-extension.py`，默认镜像为 B24 的 MU300 镜像，`--check-rootfs` 为 U30 Pro、F50 Pro 镜像。三份镜像上都只用包内 APK、不联网、不连软件源模拟 `apk add <world>`，全部只有 `Installing`，没有升级、降级、替换或删除；构建末尾用 `installer/backend/extension.py` 加载并检查两个平台。HomeProxy 先后两次构建得到逐字节相同的包。
+- 真实 apk：`tests.test_mu300_ext` 的 `RealPackages` 和 `RealReinstall`（`MU300_TEST_RUNTIME_IMAGE=localhost/u30pro-rootfs:25.12.6`、发行输入里的完整 busybox、`MU300_TEST_EXTENSIONS` 为这两个包），对三份镜像各跑一次，全部通过：每个包都能只靠包内 APK 对默认镜像的软件包数据库解析；真装（运行软件包脚本）后改 UCI 设置、改和新加 `/etc/nikki`、`/etc/homeproxy`、`/etc/sing-box` 里的文件，按系统整包更新的方式不经脚本删掉软件包、带回配置再装，改动都保留，不留 `*.apk-new`。
+- 内核程序：mihomo 和官方 sing-box 在 aarch64 容器（qemu）里能运行，版本和标签与上文一致；HomeProxy 的配置用官方 sing-box 核对，见上文。
+- 离线单元测试：`tools/tests/test-extension-build.py`（配方、补丁、内核共用）、`tests.test_fusion_extensions`（每个配方都有中英文说明）、`tests.test_desktop_extensions`（安装器的界面和翻译里不出现扩展名，名单由配方生成，已含 nikki、homeproxy）、`installer/tests/test_extension.py`。
+- 构建 Nikki 时 SDK 容器里的僵尸进程会累积（容器 PID 1 不回收孤儿进程），第三遍打包内核模块包时碰到 2048 个进程的上限；`16852458` 给扩展构建的容器加了 `--init` 后正常。
+
+- 未签名、未发布；没有在任何设备上安装。实机至少要看：两个页面的 TProxy/TUN 选项、TProxy 与 TUN 两种模式实际转发、`/etc/nikki`、`/etc/homeproxy` 在系统整包更新后保留，以及与其他代理扩展的互斥提示。
