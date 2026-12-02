@@ -26,6 +26,19 @@ func DiskNode(node string) (string, error) {
 	return m[1] + m[2], nil
 }
 
+var diskName = regexp.MustCompile(`^(?:mmcblk[0-9]+|sd[a-z]+)$`)
+
+// PartNode is partition NUMBER of DISK (mmcblk0, 75 -> mmcblk0p75; sda, 12 -> sda12).
+func PartNode(disk string, number int) (string, error) {
+	if !diskName.MatchString(disk) || number < 1 {
+		return "", pyerr.Value("Invalid disk/partition number / 磁盘或分区号无效")
+	}
+	if strings.HasPrefix(disk, "mmcblk") {
+		return disk + "p" + strconv.Itoa(number), nil
+	}
+	return disk + strconv.Itoa(number), nil
+}
+
 var functions = []string{"parent", "part", "disk", "identity", "kind", "sector_size"}
 
 // Library is storage.library for the MU300 family: SOURCE (storage-mu300.sh) and the openwrt_storage_*

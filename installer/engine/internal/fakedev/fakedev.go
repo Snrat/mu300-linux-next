@@ -83,9 +83,20 @@ type Config struct {
 	// They are read-only mounted over the pushed scripts only while a run.sh runs, so the installers'
 	// checks of what they pushed see the real scripts.
 	StandIns map[string]string `json:"stand_ins,omitempty"`
+	// Overlays mount stand-ins over device files for the commands that run them.
+	Overlays []Overlay `json:"overlays,omitempty"`
 	// OnReboot is a storage-level command run after each adb reboot, with the new boot count as its last
 	// argument ({{DIR}} is the device directory): what an offline boot stage leaves on the device.
 	OnReboot string `json:"on_reboot,omitempty"`
+}
+
+// Overlay is a stand-in (File, relative to the device directory) mounted over each device file matching
+// Glob (relative to root/) while a storage-level command containing When runs; other commands, such as a
+// checksum of the file, see the file itself.
+type Overlay struct {
+	Glob string `json:"glob"`
+	File string `json:"file"`
+	When string `json:"when"`
 }
 
 // SSHConfig is the device's SSH side: OpenWrt's dropbear after the installation boots.

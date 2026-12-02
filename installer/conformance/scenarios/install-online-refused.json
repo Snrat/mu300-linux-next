@@ -1,0 +1,50 @@
+{
+  "mode": "--install",
+  "comment": "Online F2FS shrink refused by the kernel: the helper's probe fails after the recovery files and the upload, the disk is proven unchanged, and the run stops for the user's choice of an erase-data fallback (online_fallback awaiting); nothing was written.",
+  "device": {
+    "profile": "u30air",
+    "online": "probe-refused"
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "part",
+            "size_gib": 4
+          }
+        }
+      },
+      {
+        "command": "start",
+        "params": {
+          "transaction": "<TXN>",
+          "confirmed": true
+        },
+        "wait": "terminal",
+        "until": [
+          "online_fallback",
+          "waiting_user"
+        ]
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "expect_final": "waiting_user",
+  "go": {
+    "kind": "protocol"
+  }
+}

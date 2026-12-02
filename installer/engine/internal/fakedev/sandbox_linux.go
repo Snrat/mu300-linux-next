@@ -74,6 +74,17 @@ func bwrap(f *Fake, script string, stdout, stderr io.Writer) (int, error) {
 			}
 		}
 	}
+	for _, o := range f.Config.Overlays {
+		if o.When == "" || !strings.Contains(script, o.When) {
+			continue
+		}
+		matches, _ := filepath.Glob(filepath.Join(f.Root(), filepath.FromSlash(o.Glob)))
+		sort.Strings(matches)
+		for _, path := range matches {
+			device := "/" + filepath.ToSlash(strings.TrimPrefix(path, f.Root()+string(filepath.Separator)))
+			args = append(args, "--ro-bind", filepath.Join(f.Dir, filepath.FromSlash(o.File)), device)
+		}
+	}
 	args = append(args,
 		"--unshare-all", "--die-with-parent", "--new-session",
 		"--clearenv",

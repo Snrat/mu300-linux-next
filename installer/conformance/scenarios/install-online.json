@@ -1,0 +1,53 @@
+{
+  "mode": "--install",
+  "comment": "Encrypted (FBE) userdata without free space: a 4 GiB root by the online F2FS shrink that keeps Android data. Android shrinks its mounted F2FS and commits the smaller userdata to the partition table (the f2fs-online stand-in), the reboot lets the kernel adopt it, the reclaimed range is checked, then the free-space installation and the SSH verification.",
+  "device": {
+    "profile": "u30air",
+    "online": true,
+    "openwrt": {
+      "after_boots": 1
+    }
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "part",
+            "size_gib": 4
+          }
+        }
+      },
+      {
+        "command": "start",
+        "params": {
+          "transaction": "<TXN>",
+          "confirmed": true
+        },
+        "wait": "terminal"
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "expect_final": "completed",
+  "boot_content": [
+    "boot_b"
+  ],
+  "random_gpt": true,
+  "go": {
+    "kind": "protocol"
+  }
+}

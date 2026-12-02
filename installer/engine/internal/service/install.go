@@ -113,6 +113,24 @@ func (h installHost) LegacyBackup(inventory storage.Inventory, serial, slot stri
 			return "", pyerr.Value("Verified backup is incomplete or damaged / 已校验备份缺失或损坏")
 		}
 	}
+	// After an online resize the installer's preflight needs today's approved GPT; the main backup remains
+	// the pre-resize baseline for recovery and uninstallation.
+	snapshots := map[string][]byte{}
+	if job, ok := r["online_shrink"]; ok && job != nil && len(mapOf(job)) > 0 {
+		var original [2][]byte
+		for i, name := range []string{"gpt-first.bin", "gpt-last.bin"} {
+			data, err := os.ReadFile(filepath.Join(source, name))
+			if err != nil {
+				return "", err
+			}
+			original[i] = data
+		}
+		updated, err := installationGPT(h.ctx, original)
+		if err != nil {
+			return "", err
+		}
+		snapshots["gpt-first.bin"], snapshots["gpt-last.bin"] = updated[0], updated[1]
+	}
 	cid := inventory.String("CID")
 	directory := filepath.Join(h.ctx.Directory(), "legacy-backups", time.Now().Format("20060102-150405")+"-"+cid[max(0, len(cid)-8):])
 	if err := os.MkdirAll(filepath.Dir(directory), 0o700); err != nil {
@@ -139,17 +157,20 @@ func (h installHost) LegacyBackup(inventory storage.Inventory, serial, slot stri
 		if err := h.ctx.Boundary(); err != nil {
 			return "", err
 		}
-		content, err := os.ReadFile(filepath.Join(source, m[1]))
-		if err != nil {
+		expected := sums[m[1]]
+		content, snapshot := snapshots[m[1]]
+		if snapshot {
+			expected = sha(content)
+		} else if content, err = os.ReadFile(filepath.Join(source, m[1])); err != nil {
 			return "", err
 		}
 		if err := os.WriteFile(filepath.Join(directory, m[0]), content, 0o600); err != nil {
 			return "", err
 		}
-		if got, err := fileSHA256(filepath.Join(directory, m[0])); err != nil || got != sums[m[1]] {
+		if got, err := fileSHA256(filepath.Join(directory, m[0])); err != nil || got != expected {
 			return "", pyerr.Value("Legacy backup copy checksum mismatch")
 		}
-		listing.WriteString(sums[m[1]] + "  " + m[0] + newline)
+		listing.WriteString(expected + "  " + m[0] + newline)
 	}
 	if err := os.WriteFile(filepath.Join(directory, "SHA256SUMS"), []byte(listing.String()), 0o600); err != nil {
 		return "", err

@@ -70,6 +70,25 @@ func TestDiskNode(t *testing.T) {
 	}
 }
 
+// TestPartNode checks storage.part_node's answers.
+func TestPartNode(t *testing.T) {
+	for _, c := range []struct {
+		disk   string
+		number int
+		want   string
+	}{{"mmcblk0", 75, "mmcblk0p75"}, {"sda", 12, "sda12"}, {"mmcblk12", 1, "mmcblk12p1"}, {"mmcblk0", 0, ""},
+		{"sda", -1, ""}, {"vda", 1, ""}, {"sda1", 2, ""}, {"mmcblk0p1", 2, ""}, {"", 1, ""}} {
+		got, err := PartNode(c.disk, c.number)
+		if c.want == "" {
+			if err == nil || err.Error() != "Invalid disk/partition number / 磁盘或分区号无效" {
+				t.Errorf("PartNode(%q, %d) = %q, %v; want the ValueError", c.disk, c.number, got, err)
+			}
+		} else if err != nil || got != c.want {
+			t.Errorf("PartNode(%q, %d) = %q, %v; want %q", c.disk, c.number, got, err, c.want)
+		}
+	}
+}
+
 func TestHeaderCommands(t *testing.T) {
 	for _, v := range load(t).HeaderCommands {
 		inventory := NewInventory()

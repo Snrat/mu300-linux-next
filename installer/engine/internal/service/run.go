@@ -383,7 +383,17 @@ func (s *Service) execute(ctx *txn.Context) {
 		}
 		decided := mapOf(r["plan"])
 		if decided["shrink_strategy"] == "online-f2fs" && mapOf(r["online_shrink"])["state"] != "verified" {
-			return pyerr.Value("The Go engine does not run the online shrink yet / Go 引擎尚未支持在线缩容")
+			// Android shrinks its data online first; the committed table needs one reboot
+			err := s.onlineShrink(ctx).run()
+			if pyerr.Kind(err) == "Pending" {
+				if _, err := s.waitAndroid(ctx, true); err != nil {
+					return err
+				}
+				err = s.onlineShrink(ctx).run()
+			}
+			if err != nil {
+				return err
+			}
 		}
 		if r["stage"] == "openwrt_boot" || r["stage"] == "verify_capacity" || committed(r) {
 			if err := s.openwrtWaitStage(ctx, "", ""); err != nil {
@@ -399,6 +409,14 @@ func (s *Service) execute(ctx *txn.Context) {
 			actual, err := s.waitAndroid(ctx, false)
 			if err != nil {
 				return err
+			}
+			// the plan is computed again right before execution: stale TF geometry or GPT gaps never pass
+			if decided["shrink_strategy"] == "online-f2fs" {
+				info, err := plan.InspectOnline(e.client, actual)
+				if err != nil {
+					return err
+				}
+				actual.Set("online_shrink", info)
 			}
 			fresh, err := plan.Install(mapOf(r["package"]), actual, choices)
 			if err != nil {
@@ -431,7 +449,8 @@ func (s *Service) execute(ctx *txn.Context) {
 		}
 		return s.waitOpenWrt(ctx)
 	}()
-	if err == nil {
+	if err == nil || pyerr.Kind(err) == "OnlineDecision" {
+		// a decision the record already holds (online_fallback) waits for the user
 		return
 	}
 	stage, _ := r["stage"].(string)

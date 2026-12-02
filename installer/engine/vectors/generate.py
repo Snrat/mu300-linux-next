@@ -881,6 +881,43 @@ def storage_vectors():
                                           ('installed', 52023296, 8388608), ('gap-4g', 52023297, 8388608),
                                           ('gap-4g', 52023296, 2097152), ('gap-4g', 52033536, 8388608),
                                           ('gap-4g', 52023296, 8388609), ('stock', 52023296, 8388608))]
+    # online_shrink.candidate with uninstall's table helpers, run from their source with the backend's gpt and
+    # storage functions (the backend imports them as a package); userdata is mmcblk0p75 in these layouts
+    import struct
+    import types
+
+    class RecoveryRequired(RuntimeError):
+        pass
+
+    uninstall_source = (TOP / 'installer/backend/uninstall.py').read_text(encoding='utf-8')
+    online_source = (TOP / 'installer/backend/online_shrink.py').read_text(encoding='utf-8')
+    shrink = {'struct': struct, 'zlib': zlib, 'RecoveryRequired': RecoveryRequired,
+              'gpt': types.SimpleNamespace(gpt_space=gpt['gpt_space'], sector_size=gpt['sector_size']),
+              'storage': types.SimpleNamespace(disk_node=storage['disk_node'], part_node=storage['part_node'])}
+    exec(uninstall_source[uninstall_source.index('def partition('):uninstall_source.index('def device_layout(')], shrink)
+    exec(online_source[online_source.index('def candidate('):online_source.index('def helper_files(')], shrink)
+
+    def candidate_outcome(layout, node, old, new):
+        try:
+            return {'value': [hashlib.sha256(c).hexdigest() for c in shrink['candidate'](gpts[layout], sectors, node, old, new)]}
+        except Exception as error:  # noqa: BLE001 - the vector records what Python does, whatever it raises
+            return {'error': str(error), 'exact': type(error) in (ValueError, RecoveryRequired)}
+
+    userdata = {name: next(size for part, _, size in rows if part == 'userdata') for name, rows in device['LAYOUTS'].items()}
+    stock = userdata['stock']
+    candidates = [{'name': f'{layout}: {node} {old} -> {new}', 'first': pack(gpts[layout][0]), 'last': pack(gpts[layout][1]),
+                   'sectors': sectors, 'node': node, 'old': old, 'new': new,
+                   'expect': candidate_outcome(layout, node, old, new)}
+                  for layout, node, old, new in (
+                      ('stock', 'mmcblk0p75', stock, stock - 8388608), ('stock', 'mmcblk0p75', stock, 4194304),
+                      ('gap-4g', 'mmcblk0p75', userdata['gap-4g'], userdata['gap-4g'] - 4194304),
+                      ('installed', 'mmcblk0p75', userdata['installed'], userdata['installed'] - 2048),
+                      ('stock', 'mmcblk0p75', stock, stock - 8388607), ('stock', 'mmcblk0p75', stock, stock),
+                      ('stock', 'mmcblk0p75', stock, 0), ('stock', 'mmcblk0p75', stock, -2048),
+                      ('stock', 'mmcblk0p75', stock - 2048, stock - 8388608), ('stock', 'mmcblk0p74', stock, stock - 8388608),
+                      ('stock', 'sda12', stock, stock - 8388608), ('stock', 'userdata', stock, stock - 8388608),
+                      ('primary header damaged', 'mmcblk0p75', stock, stock - 8388608),
+                      ('overlapping partitions', 'mmcblk0p75', 39747584, 31358976))]
     return {
         'inventory': [{'name': 'mu300', 'expect': {'value': storage['inventory_script'](None, 'mu300')}}],
         'parse': [{'name': name, 'text': text, 'expect': value_outcome(lambda t=text: storage['parse_inventory'](t))}
@@ -894,6 +931,7 @@ def storage_vectors():
                  'expect': value_outcome(lambda f=f, l=l: json.loads(json.dumps(gpt['gpt_space'](f, l, sectors))))}
                 for name, (f, l) in gpts.items()],
         'add_root': roots,
+        'online_candidate': candidates,
     }
 
 

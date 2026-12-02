@@ -206,6 +206,61 @@ func AddRoot(first, last []byte, sectors, offset, need int64, name string, guid 
 	return copies[0], copies[1], nil
 }
 
+// Partition is uninstall.partition: the one used entry called NAME.
+func (s *Space) Partition(name string) (Part, error) {
+	var rows []Part
+	for _, p := range s.Parts {
+		if p.Name == name {
+			rows = append(rows, p)
+		}
+	}
+	if len(rows) != 1 {
+		return Part{}, pyerr.Recovery("Ambiguous or missing partition / 分区缺失或存在重名: " + name)
+	}
+	return rows[0], nil
+}
+
+// Table is uninstall.table: the entry array of the primary copy FIRST.
+func Table(first []byte) ([]byte, error) {
+	block, err := SectorSize(first)
+	if err != nil {
+		return nil, err
+	}
+	at := int64(binary.LittleEndian.Uint64(first[block+72:])) * int64(block)
+	end := at + int64(binary.LittleEndian.Uint32(first[block+80:]))*128
+	n := int64(len(first))
+	return append([]byte(nil), first[min(at, n):min(end, n)]...), nil
+}
+
+// WithTable is uninstall.with_table: both copies with the entry array UPDATED and their table and header
+// CRCs recomputed, validated as a whole.
+func WithTable(first, last, updated []byte, sectors int64) ([]byte, []byte, error) {
+	block, err := SectorSize(first)
+	if err != nil {
+		return nil, nil, err
+	}
+	var copies [][]byte
+	for _, c := range []struct {
+		raw           []byte
+		header, table int
+	}{{first, block, int(binary.LittleEndian.Uint64(first[block+72:])) * block}, {last, len(last) - block, 0}} {
+		raw := append([]byte(nil), c.raw...)
+		if end := c.table + len(updated); end > len(raw) {
+			raw = append(raw, make([]byte, end-len(raw))...)
+		}
+		copy(raw[c.table:], updated)
+		binary.LittleEndian.PutUint32(raw[c.header+88:], crc32.ChecksumIEEE(updated))
+		binary.LittleEndian.PutUint32(raw[c.header+16:], 0)
+		size := int(binary.LittleEndian.Uint32(raw[c.header+12:]))
+		binary.LittleEndian.PutUint32(raw[c.header+16:], crc32.ChecksumIEEE(raw[c.header:c.header+size]))
+		copies = append(copies, raw)
+	}
+	if _, err := Read(copies[0], copies[1], sectors); err != nil {
+		return nil, nil, err
+	}
+	return copies[0], copies[1], nil
+}
+
 // Read validates the GPT snapshot FIRST (sector 0 to the end of the primary table) and LAST (the backup
 // table and header) of a disk of SECTORS 512-byte sectors.
 func Read(first, last []byte, sectors int64) (*Space, error) {

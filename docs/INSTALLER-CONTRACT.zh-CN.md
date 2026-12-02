@@ -26,7 +26,9 @@
 ### 1.1 程序与包
 
 - **文件名**：Windows `Fusion-Install.exe`；Linux `fusion-install-linux-x86_64`；macOS `fusion-install-macos-amd64`、`fusion-install-macos-arm64`。都是单个可执行文件，不需要 Python。
-- **包目录**：默认是可执行文件所在的目录，也就是解压后的 Fusion ZIP。`--bundle DIR` 可另指（D11）。引擎只从验过签名的包里读取设备端脚本和载荷，自己不内嵌任何设备端脚本。
+- **包目录**：默认是可执行文件所在的目录，也就是解压后的 Fusion ZIP。`--bundle DIR` 可另指（D11）。引擎只从验过签名的包里读取设备端脚本和载荷，自己不内嵌任何设备端脚本。唯一的例外是在线缩容的 `f2fs-online`：它属于安装器而不在包里，Python 后端也是自带它。引擎内嵌一份提交到仓库的副本（`internal/online/helper`）：
+  - 运行时按它的 `build.json` 核对协议 1、静态 aarch64 ELF 和 SHA-256；
+  - 测试保证它与 `installer/device` 的程序和构建记录相同，且构建记录里的源码哈希与 `f2fs-online.c` 一致。
 - **签名**：包的 `fusion-bundle.json` 必须有有效的 SSH 签名（命名空间 `mu300-fusion-bundle`）。签名者名单编进程序（`internal/sig/fusion-signers`，测试保证它与 `installer/backend/fusion-signers` 相同），包不能自带名单（D19）。没有签名时只在给了 `--allow-unsigned` 时接受，并输出“未签名”警告；签名无效一律拒绝。规则与 `fusion_signature.py` 相同（`internal/sig` 已对照）。
 
 ### 1.2 模式（互斥，最多一个）

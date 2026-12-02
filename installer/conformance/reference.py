@@ -71,6 +71,9 @@ def protocol(requests, bundle, state, out):
                                          'params': params}) + '\n')
             proc.stdin.flush()
             waiting_response, waiting_terminal = True, request.get('wait') == 'terminal'
+            # "until": a stage and status that also end the wait, where the worker stops for a user decision
+            # (waiting_user is not terminal: other runs pass through it and continue)
+            until = request.get('until')
             while waiting_response or waiting_terminal:
                 line = proc.stdout.readline()
                 if not line:
@@ -86,7 +89,9 @@ def protocol(requests, bundle, state, out):
                 seen = observe(message)
                 if seen:
                     out.append(seen)
-                    if seen['type'] == 'transaction' and (seen['data'] or {}).get('status') in TERMINAL:
+                    data = seen['data'] or {}
+                    if seen['type'] == 'transaction' and (data.get('status') in TERMINAL or until and
+                                                          [data.get('stage'), data.get('status')] == until):
                         waiting_terminal = False
     finally:
         proc.stdin.close()

@@ -468,6 +468,23 @@ func (a *Android) reinstallPart(p *Package, inventory storage.Inventory) error {
 	return a.directWrite(p, inventory, capacity, nil)
 }
 
+// CheckGenericStorage is the adapter's check_generic_storage: before the online resize worker may start,
+// the generic boot is bound to this device (prepare_generic) on the storage and slot of the plan (CID and
+// SLOT, e.g. "_a"). Returns the approved vendor identity.
+func CheckGenericStorage(a *Android, p *Package, cid, slot string) (map[string]any, error) {
+	inventory, err := a.storage(p)
+	if err != nil {
+		return nil, err
+	}
+	if inventory.String("CID") != cid || "_"+a.Slot != slot {
+		return nil, pyerr.Recovery("Android storage changed before generic payload preparation")
+	}
+	if err := a.prepareGeneric(p, nil); err != nil {
+		return nil, err
+	}
+	return a.VendorIdentity, nil
+}
+
 // Install is install() for the internal methods the Go engine carries out: METHOD reinstall rewrites the
 // existing partition, part puts a new SIZEGIB root in unallocated space or shrinks userdata for it, tf
 // installs onto the card. The generic boot is bound to this device first; the on-device switch command

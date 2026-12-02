@@ -69,6 +69,7 @@ def written_gpt(data):
         at = out.find(b'EFI PART', at + 1)
     return bytes(out)
 GENERATED_KEY = re.compile(r'[A-HJ-NP-Za-km-z2-9]{12}')
+NONCE = re.compile(r'[A-Za-z0-9_-]{32}')
 TIME_KEYS = {'created', 'updated', 'time', 'stage_started_at', 'stage_finished_at', 'confirmed_at', 'changed_at',
              'started_at', 'finished_at'}
 
@@ -98,6 +99,8 @@ class Normalizer:
             return '<TIME>'
         if key == 'password' and isinstance(value, str) and GENERATED_KEY.fullmatch(value):
             return '<GENERATED_KEY>'  # the hotspot password the plan generated, in a completed result
+        if key == 'nonce' and isinstance(value, str) and NONCE.fullmatch(value):
+            return '<NONCE>'  # a decision's random confirmation nonce (secrets.token_urlsafe(24))
         if isinstance(value, str):
             return self.text(value)
         if isinstance(value, list):

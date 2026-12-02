@@ -28,6 +28,10 @@ def main():
             'source':hashlib.sha256(source.read_bytes().replace(b'\r\n',b'\n')).hexdigest(),
             'binary':hashlib.sha256(output.read_bytes()).hexdigest(),
             'architecture':'aarch64-static-linux','protocol':1},indent=2)+'\n',encoding='utf-8')
+        # the Go engine embeds a copy (engine/internal/online; its test keeps the two identical)
+        engine = HERE/'engine/internal/online/helper'
+        for name in ('f2fs-online-arm64','build.json'):
+            (engine/name).write_bytes((HERE/'device'/name).read_bytes())
 
 
 if __name__ == '__main__':

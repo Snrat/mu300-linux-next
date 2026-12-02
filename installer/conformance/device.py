@@ -251,6 +251,15 @@ OFFLINE_STAND_IN = chr(10).join([
     *SUPERBLOCK_SH,
     r'unhex() { h=$1; while [ -n "$h" ]; do b=${h%"${h#??}"}; h=${h#??}; printf "\\$(printf %o $((0x$b)))"; done; }',
     'data=$(readlink /dev/block/by-name/userdata); data=${data##*/}',
+    'if [ -s /devstate/online-commit ]; then',
+    '    # an online resize committed its table: the kernel maps the smaller userdata from this boot on',
+    '    size=$(cat /devstate/online-commit)',
+    '    echo "$size" > /sys/class/block/$data/size',
+    '    [ ! -e /sys/class/block/dm-45/size ] || echo "$size" > /sys/class/block/dm-45/size',
+    '    rm -f /devstate/online-commit',
+    r'''    printf '%08x-0000-4000-8000-%012x\n' "$boots" "$boots" > /proc/sys/kernel/random/boot_id''',
+    '    exit 0',
+    'fi',
     'root_partition() {  # START SECTORS: the new mu300root behind userdata',
     '    n=$(($(ls -d /sys/class/block/mmcblk0p* | wc -l) + 1)); part=mmcblk0p$n',
     '    host=$(readlink /sys/class/block/mmcblk0); sys=/sys/class/block/mmcblk0/$part',
@@ -288,6 +297,66 @@ OFFLINE_STAND_IN = chr(10).join([
     'unhex "$control" | dd of=/dev/block/by-name/misc bs=1 seek=2048 conv=notrunc 2>/dev/null',
     r"""printf '%08x-0000-4000-8000-%012x\n' "$boots" "$boots" > /proc/sys/kernel/random/boot_id""",
     ''])
+# Stands in for f2fs-online (installer/device/f2fs-online.c), which Android runs to shrink its mounted F2FS
+# online through the kernel and then commit the new partition table; it runs detached and reports through
+# its status file. The stand-in does the work at once: the mapped volume's F2FS block count becomes the
+# target, the staged new table is written to the disk, and userdata's new size is left for the reboot
+# (the offline stand-in applies it, as the kernel adopts the table only then).
+F2FS_ONLINE_STAND_IN = chr(10).join([
+    '#!/bin/sh',
+    '# conformance stand-in for f2fs-online',
+    'set -eu',
+    'case ${1:-} in',
+    '    lock-status) echo busy=0 ;;',
+    '    probe)',
+    '        # a kernel without online F2FS resize (scenario "online": "probe-refused")',
+    '        if [ -e "$FUSION_FAKEADB_STATE/files/online-probe-refused" ]; then',
+    '            echo "f2fs-online: F2FS_IOC_RESIZE_FS: Operation not supported" >&2; exit 95',
+    '        fi',
+    '        [ "$2" = /data ] && [ -e "$3" ] ;;',
+    '    start)',
+    '        [ "$2" = /data ]',
+    '        python3 "$FUSION_FAKEADB_STATE/files/f2fs-online-start.py" "$3" "$4" "$5" "$6" "$7" "$8" "$9" "${10}"',
+    '        ;;',
+    '    *) echo "f2fs-online stand-in: unknown command $1" >&2; exit 2 ;;',
+    'esac',
+    ''])
+F2FS_ONLINE_START = chr(10).join([
+    'import struct, sys',
+    'source, old, target, disk, tail, total, uuid, remote = sys.argv[1:9]',
+    "with open(source, 'r+b') as volume:",
+    '    head = volume.read(8192)',
+    '    for at in (1024, 5120):',
+    "        if struct.unpack_from('<Q', head, at + 36)[0] != int(old) or head[at + 108:at + 124].hex() != uuid:",
+    "            sys.exit('F2FS geometry differs from the resize request')",
+    '    for at in (1024, 5120):',
+    '        volume.seek(at + 36)',
+    "        volume.write(struct.pack('<Q', int(target)))",
+    "first = open(remote + '/new-first', 'rb').read()",
+    "last = open(remote + '/new-last', 'rb').read()",
+    "with open(disk, 'r+b') as raw:",
+    '    raw.seek(int(tail))',
+    '    raw.write(last)',
+    '    raw.seek(0)',
+    '    raw.write(first)',
+    "table, count = struct.unpack_from('<QI', first, 512 + 72)",
+    'for i in range(count):',
+    '    entry = first[table * 512 + i * 128:table * 512 + (i + 1) * 128]',
+    "    if entry[56:74] == 'userdata'.encode('utf-16-le') + bytes(2):",
+    "        start, end = struct.unpack_from('<QQ', entry, 32)",
+    "        open('/devstate/online-commit', 'w').write(str(end - start + 1) + chr(10))",
+    "open(remote + '/status', 'w').write('phase=complete' + chr(10))",
+    ''])
+# The online resize stages its helper and tables under /dev/openwrt-online-<id>, which a fresh sandbox
+# would lose between commands: they go to the device's persistent /devstate instead (the trace keeps the
+# original commands), and the helper runs as the stand-in while its checksum still sees the real binary.
+ONLINE_RULES = [
+    {'re': r'/dev/openwrt-online-', 'exec': True, 'label': 'online-dev',
+     'replace': [['/dev/openwrt-online-', '/devstate/openwrt-online-']]},
+]
+ONLINE_OVERLAYS = [
+    {'glob': 'devstate/openwrt-online-*/f2fs-online', 'file': 'files/f2fs-online-stand-in.sh', 'when': 'f2fs-online '},
+]
 # Prints the prepare request of a desktop boot in prepare mode (nothing otherwise).
 PREPARE_REQUEST = chr(10).join([
     'import runpy, struct, sys',
@@ -556,7 +625,8 @@ def build(directory, spec):
         'connectable': spec.get('connectable', []),
         'props': props,
         'level': spec.get('level', 'storage'),
-        'rules': spec.get('rules', []) + DEFAULT_RULES + (TF_RULES if tf is not None else []),
+        'rules': spec.get('rules', []) + DEFAULT_RULES + (TF_RULES if tf is not None else []) +
+                 (ONLINE_RULES if spec.get('online') else []),
         'df': {'/data': {'filesystem': source, 'blocks': total, 'used': total - free, 'available': free}},
     }
     openwrt = spec.get('openwrt')
@@ -578,7 +648,15 @@ def build(directory, spec):
     write(directory / 'files/android-write-part-stand-in.sh', WRITE_PART_STAND_IN)
     write(directory / 'files/android-write-free-stand-in.sh', WRITE_FREE_STAND_IN)
     write(directory / 'files/tf-install-worker-stand-in.sh', TF_WORKER_STAND_IN)
-    if spec.get('offline'):
+    if spec.get('online'):
+        (root / 'devstate').mkdir(parents=True, exist_ok=True)
+        write(directory / 'files/f2fs-online-stand-in.sh', F2FS_ONLINE_STAND_IN)
+        os.chmod(directory / 'files/f2fs-online-stand-in.sh', 0o755)
+        write(directory / 'files/f2fs-online-start.py', F2FS_ONLINE_START)
+        if spec['online'] == 'probe-refused':
+            write(directory / 'files/online-probe-refused', '')
+        config['overlays'] = ONLINE_OVERLAYS
+    if spec.get('offline') or spec.get('online'):
         write(directory / 'files/offline-stand-in.sh', OFFLINE_STAND_IN)
         write(directory / 'files/prepare-request.py', PREPARE_REQUEST)
         write(directory / 'files/boot-codec.py',

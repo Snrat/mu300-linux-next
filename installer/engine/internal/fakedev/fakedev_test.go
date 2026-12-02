@@ -227,12 +227,17 @@ func TestStorageLevel(t *testing.T) {
 		t.Fatalf("go build: %v\n%s", err, out)
 	}
 	f := newDevice(t, Config{
-		Devices: []Device{{Serial: serial, State: "device"}},
-		Props:   map[string]string{"ro.board.platform": "ums9620"},
-		Level:   "storage",
-		Df:      map[string]Mount{"/data": {Filesystem: "/dev/block/dm-45", Blocks: 1000, Used: 400, Available: 600}},
-		Rules:   []Rule{{Re: `^reboot$`, Out: "", Label: "no-reboot"}},
+		Devices:  []Device{{Serial: serial, State: "device"}},
+		Props:    map[string]string{"ro.board.platform": "ums9620"},
+		Level:    "storage",
+		Df:       map[string]Mount{"/data": {Filesystem: "/dev/block/dm-45", Blocks: 1000, Used: 400, Available: 600}},
+		Rules:    []Rule{{Re: `^reboot$`, Out: "", Label: "no-reboot"}},
+		Overlays: []Overlay{{Glob: "devstate/*/helper", File: "files/helper-stand-in.sh", When: "helper "}},
 	})
+	os.MkdirAll(filepath.Join(f.Root(), "devstate/x1"), 0o700)
+	os.WriteFile(filepath.Join(f.Root(), "devstate/x1/helper"), []byte("real\n"), 0o700)
+	os.MkdirAll(filepath.Join(f.Dir, "files"), 0o700)
+	os.WriteFile(filepath.Join(f.Dir, "files/helper-stand-in.sh"), []byte("echo stand-in \"$@\"\n"), 0o700)
 	byName := filepath.Join(f.Root(), "dev/block/by-name")
 	os.MkdirAll(byName, 0o700)
 	boot := bytes.Repeat([]byte("ANDROID!"), 4096)
@@ -285,6 +290,13 @@ func TestStorageLevel(t *testing.T) {
 	}
 	if _, err := os.Stat(escape); err == nil {
 		t.Error("the sandbox let a command write the host's temporary directory")
+	}
+	// An overlay replaces the matching device files only for the commands that run them.
+	if out, errs, code := run(`su -c 'sh /devstate/x1/helper probe /data'`); code != 0 || out != "stand-in probe /data\n" {
+		t.Errorf("overlay: %d %q %s", code, out, errs)
+	}
+	if out, errs, code := run(`su -c 'cat /devstate/x1/helper'`); code != 0 || out != "real\n" {
+		t.Errorf("without the overlay: %d %q %s", code, out, errs)
 	}
 	if out, _, code := run(`reboot`); code != 0 || out != "" {
 		t.Errorf("a rule still answers at the storage level: %d %q", code, out)
