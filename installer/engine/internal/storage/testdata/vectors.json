@@ -1,0 +1,2811 @@
+{
+ "source": "installer/engine/vectors/generate.py",
+ "vectors": {
+  "inventory": [
+   {
+    "name": "mu300",
+    "expect": {
+     "value": "# Shared eMMC/UFS topology. Geometry in sysfs and public callers is always\n# 512-byte sectors; only GPT encoders use the device's logical block size.\n# No disk selection by enumeration order and no removable/USB disk fallback.\nmu300_storage_parent() {\n    local node=${1##*/} path\n    [ -f \"${MU300_STORAGE_SYS:-/sys/class/block}/$node/partition\" ] || return 1\n    path=$(readlink -f \"${MU300_STORAGE_SYS:-/sys/class/block}/$node\") || return 1\n    path=${path%/*}\n    case ${path##*/} in mmcblk[0-9]*|sd[a-z]*) printf '%s\\n' \"${path##*/}\" ;; *) return 1 ;; esac\n}\n\nmu300_storage_controller() {\n    local path\n    path=$(readlink -f \"${MU300_STORAGE_SYS:-/sys/class/block}/${1##*/}/device\") || return 1\n    while [ \"$path\" != / ] && [ -n \"$path\" ]; do\n        case ${path##*/} in *.ufs) printf '%s\\n' \"$path\"; return 0 ;; esac\n        path=${path%/*}\n    done\n    return 1\n}\n\nmu300_storage_kind() {\n    local disk=${1##*/}\n    case \"$disk\" in\n        mmcblk[0-9]*) [ \"$(cat \"${MU300_STORAGE_SYS:-/sys/class/block}/$disk/device/type\" 2>/dev/null)\" = MMC ] && echo emmc ;;\n        sd[a-z]*) mu300_storage_controller \"$disk\" >/dev/null && echo ufs ;;\n        *) return 1 ;;\n    esac\n}\n\nmu300_storage_identity() {\n    local disk=${1##*/} kind value controller manufacturer lun\n    kind=$(mu300_storage_kind \"$disk\") || return 1\n    case \"$kind\" in\n        emmc)\n            value=$(cat \"${MU300_STORAGE_SYS:-/sys/class/block}/$disk/device/cid\") || return 1\n            [ \"${#value}\" = 32 ] || return 1\n            case \"$value\" in *[!0-9a-f]*) return 1 ;; esac\n            printf '%s\\n' \"$value\" ;;\n        ufs)\n            controller=$(mu300_storage_controller \"$disk\") || return 1\n            value=$(cat \"$controller/string_descriptors/serial_number\") || return 1\n            manufacturer=$(cat \"$controller/string_descriptors/manufacturer_name\") || return 1\n            [ -n \"$value\" ] && [ -n \"$manufacturer\" ] || return 1\n            lun=$(readlink -f \"${MU300_STORAGE_SYS:-/sys/class/block}/$disk/device\") || return 1\n            lun=${lun##*:}\n            case \"$lun\" in ''|*[!0-9]*) return 1 ;; esac\n            # Keep legacy transaction field width, but domain-separate UFS IDs.\n            # Never use the generic SAMSUNG WWID as a unique device identity.\n            printf 'ufs:%s:%s:%s' \"$manufacturer\" \"$value\" \"$lun\" | sha256sum | cut -c1-32 ;;\n        *) return 1 ;;\n    esac\n}\n\nmu300_storage_partnode() {\n    case \"$2\" in ''|0*|*[!0-9]*) return 1 ;; esac\n    case \"$1:$2\" in\n        mmcblk[0-9]*:[1-9]*) printf '%sp%s\\n' \"$1\" \"$2\" ;;\n        sd[a-z]*:[1-9]*) printf '%s%s\\n' \"$1\" \"$2\" ;;\n        *) return 1 ;;\n    esac\n}\n\nmu300_storage_part() {\n    local label=$1 disk=${2:-} u node name key value parent found=\n    for u in \"${MU300_STORAGE_SYS:-/sys/class/block}\"/*/uevent; do\n        [ -r \"$u\" ] || continue\n        node=${u%/uevent}; node=${node##*/}\n        if [ -n \"$disk\" ]; then\n            case \"$node\" in \"${disk}\"p[0-9]*|\"${disk}\"[0-9]*) ;; *) continue ;; esac\n        fi\n        name=\n        while IFS='=' read -r key value; do [ \"$key\" != PARTNAME ] || name=$value; done < \"$u\"\n        [ \"$name\" = \"$label\" ] || continue\n        parent=$(mu300_storage_parent \"$node\") || continue\n        if [ -n \"$disk\" ]; then\n            [ \"$parent\" = \"$disk\" ] || continue\n        else\n            mu300_storage_kind \"$parent\" >/dev/null || continue\n        fi\n        [ -z \"$found\" ] || return 1\n        found=$node\n    done\n    [ -n \"$found\" ] && printf '%s\\n' \"$found\"\n}\n\nmu300_storage_disk() {\n    local node disk\n    node=$(mu300_storage_part userdata) || return 1\n    disk=$(mu300_storage_parent \"$node\") || return 1\n    mu300_storage_kind \"$disk\" >/dev/null || return 1\n    printf '%s\\n' \"$disk\"\n}\n\nmu300_storage_sector_size() {\n    local value\n    value=$(cat \"${MU300_STORAGE_SYS:-/sys/class/block}/${1##*/}/queue/logical_block_size\") || return 1\n    case \"$value\" in 512|4096) printf '%s\\n' \"$value\" ;; *) return 1 ;; esac\n}\n\nopenwrt_storage_parent() { mu300_storage_parent \"$@\"; }\nopenwrt_storage_part() { mu300_storage_part \"$@\"; }\nopenwrt_storage_disk() { mu300_storage_disk \"$@\"; }\nopenwrt_storage_identity() { mu300_storage_identity \"$@\"; }\nopenwrt_storage_kind() { mu300_storage_kind \"$@\"; }\nopenwrt_storage_sector_size() { mu300_storage_sector_size \"$@\"; }\n\necho FAMILY=mu300\n\nset -e\nd=$(readlink -f /dev/block/by-name/userdata)\nn=${d##*/}\nb=$(openwrt_storage_parent \"$n\")\n[ \"$(openwrt_storage_part userdata \"$b\")\" = \"$n\" ]\necho NODE=$n\necho DISK=$b\necho STORAGE_KIND=$(openwrt_storage_kind \"$b\")\ncase $(openwrt_storage_kind \"$b\") in ufs) echo IDENTITY_KIND=ufs-sysfs-v1 ;; emmc) echo IDENTITY_KIND=mmc-cid ;; esac\necho CID=$(openwrt_storage_identity \"$b\")\necho SECTOR_SIZE=$(openwrt_storage_sector_size \"$b\")\necho START=$(cat /sys/class/block/$n/start)\necho SIZE=$(cat /sys/class/block/$n/size)\necho DISK_SIZE=$(cat /sys/class/block/$b/size)\necho FREE=$(df -Pk /data | tail -n1 | awk '{print $4}')\necho STATE=$(getprop ro.crypto.state)\necho TYPE=$(getprop ro.crypto.type)\necho SOURCE=$(awk '$2==\"/data\" {print $1;exit}' /proc/mounts)\necho MAGIC=$(dd if=\"$d\" bs=1 skip=1024 count=4 2>/dev/null | od -An -tx1 | tr -d ' \\n')\necho EXT=$(dd if=\"$d\" bs=1 skip=1080 count=2 2>/dev/null | od -An -tx1 | tr -d ' \\n')\nfor label in mu300root e5root; do\n    candidate=$(openwrt_storage_part \"$label\" \"$b\") || continue\n    [ -z \"${root_found:-}\" ] || { echo 'Multiple installed OpenWrt roots' >&2; exit 1; }\n    root_found=$candidate\n    echo ROOT=$candidate\ndone\n"
+    }
+   }
+  ],
+  "parse": [
+   {
+    "name": "emmc",
+    "text": "FAMILY=mu300\nNODE=mmcblk0p75\nDISK=mmcblk0\nSTORAGE_KIND=emmc\nIDENTITY_KIND=mmc-cid\nCID=0123456789abcdef0123456789abcdef\nSECTOR_SIZE=512\nSTART=12275712\nSIZE=39747584\nDISK_SIZE=60424192\nFREE=15060292\nSTATE=encrypted\nTYPE=file\nSOURCE=/dev/block/dm-45\nMAGIC=7e2250ae\nEXT=7cd7\n",
+    "expect": {
+     "value": {
+      "FAMILY": "mu300",
+      "NODE": "mmcblk0p75",
+      "DISK": "mmcblk0",
+      "STORAGE_KIND": "emmc",
+      "IDENTITY_KIND": "mmc-cid",
+      "CID": "0123456789abcdef0123456789abcdef",
+      "SECTOR_SIZE": 512,
+      "START": 12275712,
+      "SIZE": 39747584,
+      "DISK_SIZE": 60424192,
+      "FREE": 15060292,
+      "STATE": "encrypted",
+      "TYPE": "file",
+      "SOURCE": "/dev/block/dm-45",
+      "MAGIC": "7e2250ae",
+      "EXT": "7cd7"
+     }
+    }
+   },
+   {
+    "name": "emmc with root",
+    "text": "FAMILY=mu300\nNODE=mmcblk0p75\nDISK=mmcblk0\nSTORAGE_KIND=emmc\nIDENTITY_KIND=mmc-cid\nCID=0123456789abcdef0123456789abcdef\nSECTOR_SIZE=512\nSTART=12275712\nSIZE=39747584\nDISK_SIZE=60424192\nFREE=15060292\nSTATE=encrypted\nTYPE=file\nSOURCE=/dev/block/dm-45\nMAGIC=7e2250ae\nEXT=7cd7\nROOT=mmcblk0p76\n",
+    "expect": {
+     "value": {
+      "FAMILY": "mu300",
+      "NODE": "mmcblk0p75",
+      "DISK": "mmcblk0",
+      "STORAGE_KIND": "emmc",
+      "IDENTITY_KIND": "mmc-cid",
+      "CID": "0123456789abcdef0123456789abcdef",
+      "SECTOR_SIZE": 512,
+      "START": 12275712,
+      "SIZE": 39747584,
+      "DISK_SIZE": 60424192,
+      "FREE": 15060292,
+      "STATE": "encrypted",
+      "TYPE": "file",
+      "SOURCE": "/dev/block/dm-45",
+      "MAGIC": "7e2250ae",
+      "EXT": "7cd7",
+      "ROOT": "mmcblk0p76"
+     }
+    }
+   },
+   {
+    "name": "emmc with tf",
+    "text": "FAMILY=mu300\nNODE=mmcblk0p75\nDISK=mmcblk0\nSTORAGE_KIND=emmc\nIDENTITY_KIND=mmc-cid\nCID=0123456789abcdef0123456789abcdef\nSECTOR_SIZE=512\nSTART=12275712\nSIZE=39747584\nDISK_SIZE=60424192\nFREE=15060292\nSTATE=encrypted\nTYPE=file\nSOURCE=/dev/block/dm-45\nMAGIC=7e2250ae\nEXT=7cd7\nTF=/dev/block/mmcblk1p1\n",
+    "expect": {
+     "value": {
+      "FAMILY": "mu300",
+      "NODE": "mmcblk0p75",
+      "DISK": "mmcblk0",
+      "STORAGE_KIND": "emmc",
+      "IDENTITY_KIND": "mmc-cid",
+      "CID": "0123456789abcdef0123456789abcdef",
+      "SECTOR_SIZE": 512,
+      "START": 12275712,
+      "SIZE": 39747584,
+      "DISK_SIZE": 60424192,
+      "FREE": 15060292,
+      "STATE": "encrypted",
+      "TYPE": "file",
+      "SOURCE": "/dev/block/dm-45",
+      "MAGIC": "7e2250ae",
+      "EXT": "7cd7",
+      "TF": "/dev/block/mmcblk1p1"
+     }
+    }
+   },
+   {
+    "name": "ufs",
+    "text": "FAMILY=mu300\nNODE=sda12\nDISK=sda\nSTORAGE_KIND=ufs\nIDENTITY_KIND=ufs-sysfs-v1\nCID=0123456789abcdef0123456789abcdef\nSECTOR_SIZE=4096\nSTART=1048576\nSIZE=8388608\nDISK_SIZE=244277248\nFREE=15060292\nSTATE=encrypted\nTYPE=file\nSOURCE=/dev/block/dm-45\nMAGIC=7e2250ae\nEXT=7cd7\n",
+    "expect": {
+     "value": {
+      "FAMILY": "mu300",
+      "NODE": "sda12",
+      "DISK": "sda",
+      "STORAGE_KIND": "ufs",
+      "IDENTITY_KIND": "ufs-sysfs-v1",
+      "CID": "0123456789abcdef0123456789abcdef",
+      "SECTOR_SIZE": 4096,
+      "START": 1048576,
+      "SIZE": 8388608,
+      "DISK_SIZE": 244277248,
+      "FREE": 15060292,
+      "STATE": "encrypted",
+      "TYPE": "file",
+      "SOURCE": "/dev/block/dm-45",
+      "MAGIC": "7e2250ae",
+      "EXT": "7cd7"
+     }
+    }
+   },
+   {
+    "name": "e5 ufs without descriptor",
+    "text": "FAMILY=e5\nNODE=sda12\nDISK=sda\nSTORAGE_KIND=ufs\nIDENTITY_KIND=ufs-sysfs-v1\nCID=0123456789abcdef0123456789abcdef\nSECTOR_SIZE=4096\nSTART=1048576\nSIZE=8388608\nDISK_SIZE=244277248\nFREE=15060292\nSTATE=encrypted\nTYPE=file\nSOURCE=/dev/block/dm-45\nMAGIC=7e2250ae\nEXT=7cd7\n",
+    "expect": {
+     "error": "UFS raw descriptor identity is required / UFS 必须使用原始描述符身份",
+     "exact": true
+    }
+   },
+   {
+    "name": "no family line",
+    "text": "NODE=mmcblk0p75\nDISK=mmcblk0\nSTORAGE_KIND=emmc\nIDENTITY_KIND=mmc-cid\nCID=0123456789abcdef0123456789abcdef\nSECTOR_SIZE=512\nSTART=12275712\nSIZE=39747584\nDISK_SIZE=60424192\nFREE=15060292\nSTATE=encrypted\nTYPE=file\nSOURCE=/dev/block/dm-45\nMAGIC=7e2250ae\nEXT=7cd7\n",
+    "expect": {
+     "value": {
+      "NODE": "mmcblk0p75",
+      "DISK": "mmcblk0",
+      "STORAGE_KIND": "emmc",
+      "IDENTITY_KIND": "mmc-cid",
+      "CID": "0123456789abcdef0123456789abcdef",
+      "SECTOR_SIZE": 512,
+      "START": 12275712,
+      "SIZE": 39747584,
+      "DISK_SIZE": 60424192,
+      "FREE": 15060292,
+      "STATE": "encrypted",
+      "TYPE": "file",
+      "SOURCE": "/dev/block/dm-45",
+      "MAGIC": "7e2250ae",
+      "EXT": "7cd7"
+     }
+    }
+   },
+   {
+    "name": "no storage kind",
+    "text": "FAMILY=mu300\nNODE=mmcblk0p75\nDISK=mmcblk0\nIDENTITY_KIND=mmc-cid\nCID=0123456789abcdef0123456789abcdef\nSECTOR_SIZE=512\nSTART=12275712\nSIZE=39747584\nDISK_SIZE=60424192\nFREE=15060292\nSTATE=encrypted\nTYPE=file\nSOURCE=/dev/block/dm-45\nMAGIC=7e2250ae\nEXT=7cd7\n",
+    "expect": {
+     "value": {
+      "FAMILY": "mu300",
+      "NODE": "mmcblk0p75",
+      "DISK": "mmcblk0",
+      "IDENTITY_KIND": "mmc-cid",
+      "CID": "0123456789abcdef0123456789abcdef",
+      "SECTOR_SIZE": 512,
+      "START": 12275712,
+      "SIZE": 39747584,
+      "DISK_SIZE": 60424192,
+      "FREE": 15060292,
+      "STATE": "encrypted",
+      "TYPE": "file",
+      "SOURCE": "/dev/block/dm-45",
+      "MAGIC": "7e2250ae",
+      "EXT": "7cd7",
+      "STORAGE_KIND": "emmc"
+     }
+    }
+   },
+   {
+    "name": "no sector size",
+    "text": "FAMILY=mu300\nNODE=mmcblk0p75\nDISK=mmcblk0\nSTORAGE_KIND=emmc\nIDENTITY_KIND=mmc-cid\nCID=0123456789abcdef0123456789abcdef\nSTART=12275712\nSIZE=39747584\nDISK_SIZE=60424192\nFREE=15060292\nSTATE=encrypted\nTYPE=file\nSOURCE=/dev/block/dm-45\nMAGIC=7e2250ae\nEXT=7cd7\n",
+    "expect": {
+     "value": {
+      "FAMILY": "mu300",
+      "NODE": "mmcblk0p75",
+      "DISK": "mmcblk0",
+      "STORAGE_KIND": "emmc",
+      "IDENTITY_KIND": "mmc-cid",
+      "CID": "0123456789abcdef0123456789abcdef",
+      "START": 12275712,
+      "SIZE": 39747584,
+      "DISK_SIZE": 60424192,
+      "FREE": 15060292,
+      "STATE": "encrypted",
+      "TYPE": "file",
+      "SOURCE": "/dev/block/dm-45",
+      "MAGIC": "7e2250ae",
+      "EXT": "7cd7",
+      "SECTOR_SIZE": 512
+     }
+    }
+   },
+   {
+    "name": "short cid",
+    "text": "FAMILY=mu300\nNODE=mmcblk0p75\nDISK=mmcblk0\nSTORAGE_KIND=emmc\nIDENTITY_KIND=mmc-cid\nCID=0123\nSECTOR_SIZE=512\nSTART=12275712\nSIZE=39747584\nDISK_SIZE=60424192\nFREE=15060292\nSTATE=encrypted\nTYPE=file\nSOURCE=/dev/block/dm-45\nMAGIC=7e2250ae\nEXT=7cd7\n",
+    "expect": {
+     "error": "Cannot establish storage identity / 无法确认存储身份",
+     "exact": true
+    }
+   },
+   {
+    "name": "upper-case cid",
+    "text": "FAMILY=mu300\nNODE=mmcblk0p75\nDISK=mmcblk0\nSTORAGE_KIND=emmc\nIDENTITY_KIND=mmc-cid\nCID=0123456789ABCDEF0123456789ABCDEF\nSECTOR_SIZE=512\nSTART=12275712\nSIZE=39747584\nDISK_SIZE=60424192\nFREE=15060292\nSTATE=encrypted\nTYPE=file\nSOURCE=/dev/block/dm-45\nMAGIC=7e2250ae\nEXT=7cd7\n",
+    "expect": {
+     "error": "Cannot establish storage identity / 无法确认存储身份",
+     "exact": true
+    }
+   },
+   {
+    "name": "other disk",
+    "text": "FAMILY=mu300\nNODE=mmcblk0p75\nDISK=mmcblk1\nSTORAGE_KIND=emmc\nIDENTITY_KIND=mmc-cid\nCID=0123456789abcdef0123456789abcdef\nSECTOR_SIZE=512\nSTART=12275712\nSIZE=39747584\nDISK_SIZE=60424192\nFREE=15060292\nSTATE=encrypted\nTYPE=file\nSOURCE=/dev/block/dm-45\nMAGIC=7e2250ae\nEXT=7cd7\n",
+    "expect": {
+     "error": "Cannot establish storage identity / 无法确认存储身份",
+     "exact": true
+    }
+   },
+   {
+    "name": "emmc kind on sda",
+    "text": "FAMILY=mu300\nNODE=sda12\nDISK=sda\nSTORAGE_KIND=emmc\nIDENTITY_KIND=mmc-cid\nCID=0123456789abcdef0123456789abcdef\nSECTOR_SIZE=512\nSTART=12275712\nSIZE=39747584\nDISK_SIZE=60424192\nFREE=15060292\nSTATE=encrypted\nTYPE=file\nSOURCE=/dev/block/dm-45\nMAGIC=7e2250ae\nEXT=7cd7\n",
+    "expect": {
+     "error": "Storage type/topology differs / 存储类型与拓扑不匹配",
+     "exact": true
+    }
+   },
+   {
+    "name": "ufs kind on mmcblk",
+    "text": "FAMILY=mu300\nNODE=mmcblk0p75\nDISK=mmcblk0\nSTORAGE_KIND=ufs\nIDENTITY_KIND=mmc-cid\nCID=0123456789abcdef0123456789abcdef\nSECTOR_SIZE=512\nSTART=12275712\nSIZE=39747584\nDISK_SIZE=60424192\nFREE=15060292\nSTATE=encrypted\nTYPE=file\nSOURCE=/dev/block/dm-45\nMAGIC=7e2250ae\nEXT=7cd7\n",
+    "expect": {
+     "error": "Storage type/topology differs / 存储类型与拓扑不匹配",
+     "exact": true
+    }
+   },
+   {
+    "name": "unknown kind",
+    "text": "FAMILY=mu300\nNODE=mmcblk0p75\nDISK=mmcblk0\nSTORAGE_KIND=nvme\nIDENTITY_KIND=mmc-cid\nCID=0123456789abcdef0123456789abcdef\nSECTOR_SIZE=512\nSTART=12275712\nSIZE=39747584\nDISK_SIZE=60424192\nFREE=15060292\nSTATE=encrypted\nTYPE=file\nSOURCE=/dev/block/dm-45\nMAGIC=7e2250ae\nEXT=7cd7\n",
+    "expect": {
+     "error": "Storage type/topology differs / 存储类型与拓扑不匹配",
+     "exact": true
+    }
+   },
+   {
+    "name": "sector 1024",
+    "text": "FAMILY=mu300\nNODE=mmcblk0p75\nDISK=mmcblk0\nSTORAGE_KIND=emmc\nIDENTITY_KIND=mmc-cid\nCID=0123456789abcdef0123456789abcdef\nSECTOR_SIZE=1024\nSTART=12275712\nSIZE=39747584\nDISK_SIZE=60424192\nFREE=15060292\nSTATE=encrypted\nTYPE=file\nSOURCE=/dev/block/dm-45\nMAGIC=7e2250ae\nEXT=7cd7\n",
+    "expect": {
+     "error": "Unsupported storage logical block size / 不支持的存储逻辑块大小",
+     "exact": true
+    }
+   },
+   {
+    "name": "sector not a number",
+    "text": "FAMILY=mu300\nNODE=mmcblk0p75\nDISK=mmcblk0\nSTORAGE_KIND=emmc\nIDENTITY_KIND=mmc-cid\nCID=0123456789abcdef0123456789abcdef\nSECTOR_SIZE=big\nSTART=12275712\nSIZE=39747584\nDISK_SIZE=60424192\nFREE=15060292\nSTATE=encrypted\nTYPE=file\nSOURCE=/dev/block/dm-45\nMAGIC=7e2250ae\nEXT=7cd7\n",
+    "expect": {
+     "error": "invalid literal for int() with base 10: 'big'",
+     "exact": true
+    }
+   },
+   {
+    "name": "negative start",
+    "text": "FAMILY=mu300\nNODE=mmcblk0p75\nDISK=mmcblk0\nSTORAGE_KIND=emmc\nIDENTITY_KIND=mmc-cid\nCID=0123456789abcdef0123456789abcdef\nSECTOR_SIZE=512\nSTART=-2048\nSIZE=39747584\nDISK_SIZE=60424192\nFREE=15060292\nSTATE=encrypted\nTYPE=file\nSOURCE=/dev/block/dm-45\nMAGIC=7e2250ae\nEXT=7cd7\n",
+    "expect": {
+     "error": "Invalid storage geometry / 存储范围无效",
+     "exact": true
+    }
+   },
+   {
+    "name": "start not a number",
+    "text": "FAMILY=mu300\nNODE=mmcblk0p75\nDISK=mmcblk0\nSTORAGE_KIND=emmc\nIDENTITY_KIND=mmc-cid\nCID=0123456789abcdef0123456789abcdef\nSECTOR_SIZE=512\nSTART=12x\nSIZE=39747584\nDISK_SIZE=60424192\nFREE=15060292\nSTATE=encrypted\nTYPE=file\nSOURCE=/dev/block/dm-45\nMAGIC=7e2250ae\nEXT=7cd7\n",
+    "expect": {
+     "error": "invalid literal for int() with base 10: '12x'",
+     "exact": true
+    }
+   },
+   {
+    "name": "start with spaces",
+    "text": "FAMILY=mu300\nNODE=mmcblk0p75\nDISK=mmcblk0\nSTORAGE_KIND=emmc\nIDENTITY_KIND=mmc-cid\nCID=0123456789abcdef0123456789abcdef\nSECTOR_SIZE=512\nSTART= 12275712 \nSIZE=39747584\nDISK_SIZE=60424192\nFREE=15060292\nSTATE=encrypted\nTYPE=file\nSOURCE=/dev/block/dm-45\nMAGIC=7e2250ae\nEXT=7cd7\n",
+    "expect": {
+     "value": {
+      "FAMILY": "mu300",
+      "NODE": "mmcblk0p75",
+      "DISK": "mmcblk0",
+      "STORAGE_KIND": "emmc",
+      "IDENTITY_KIND": "mmc-cid",
+      "CID": "0123456789abcdef0123456789abcdef",
+      "SECTOR_SIZE": 512,
+      "START": 12275712,
+      "SIZE": 39747584,
+      "DISK_SIZE": 60424192,
+      "FREE": 15060292,
+      "STATE": "encrypted",
+      "TYPE": "file",
+      "SOURCE": "/dev/block/dm-45",
+      "MAGIC": "7e2250ae",
+      "EXT": "7cd7"
+     }
+    }
+   },
+   {
+    "name": "misaligned for 4096",
+    "text": "FAMILY=mu300\nNODE=mmcblk0p75\nDISK=mmcblk0\nSTORAGE_KIND=emmc\nIDENTITY_KIND=mmc-cid\nCID=0123456789abcdef0123456789abcdef\nSECTOR_SIZE=4096\nSTART=12275713\nSIZE=39747584\nDISK_SIZE=60424192\nFREE=15060292\nSTATE=encrypted\nTYPE=file\nSOURCE=/dev/block/dm-45\nMAGIC=7e2250ae\nEXT=7cd7\n",
+    "expect": {
+     "error": "Storage alignment differs / 存储对齐不匹配",
+     "exact": true
+    }
+   },
+   {
+    "name": "empty userdata",
+    "text": "FAMILY=mu300\nNODE=mmcblk0p75\nDISK=mmcblk0\nSTORAGE_KIND=emmc\nIDENTITY_KIND=mmc-cid\nCID=0123456789abcdef0123456789abcdef\nSECTOR_SIZE=512\nSTART=12275712\nSIZE=0\nDISK_SIZE=60424192\nFREE=15060292\nSTATE=encrypted\nTYPE=file\nSOURCE=/dev/block/dm-45\nMAGIC=7e2250ae\nEXT=7cd7\n",
+    "expect": {
+     "error": "Partition exceeds its disk / 分区超出所在磁盘范围",
+     "exact": true
+    }
+   },
+   {
+    "name": "beyond the disk",
+    "text": "FAMILY=mu300\nNODE=mmcblk0p75\nDISK=mmcblk0\nSTORAGE_KIND=emmc\nIDENTITY_KIND=mmc-cid\nCID=0123456789abcdef0123456789abcdef\nSECTOR_SIZE=512\nSTART=12275712\nSIZE=48148480\nDISK_SIZE=60424192\nFREE=15060292\nSTATE=encrypted\nTYPE=file\nSOURCE=/dev/block/dm-45\nMAGIC=7e2250ae\nEXT=7cd7\n",
+    "expect": {
+     "value": {
+      "FAMILY": "mu300",
+      "NODE": "mmcblk0p75",
+      "DISK": "mmcblk0",
+      "STORAGE_KIND": "emmc",
+      "IDENTITY_KIND": "mmc-cid",
+      "CID": "0123456789abcdef0123456789abcdef",
+      "SECTOR_SIZE": 512,
+      "START": 12275712,
+      "SIZE": 48148480,
+      "DISK_SIZE": 60424192,
+      "FREE": 15060292,
+      "STATE": "encrypted",
+      "TYPE": "file",
+      "SOURCE": "/dev/block/dm-45",
+      "MAGIC": "7e2250ae",
+      "EXT": "7cd7"
+     }
+    }
+   },
+   {
+    "name": "root on another disk",
+    "text": "FAMILY=mu300\nNODE=mmcblk0p75\nDISK=mmcblk0\nSTORAGE_KIND=emmc\nIDENTITY_KIND=mmc-cid\nCID=0123456789abcdef0123456789abcdef\nSECTOR_SIZE=512\nSTART=12275712\nSIZE=39747584\nDISK_SIZE=60424192\nFREE=15060292\nSTATE=encrypted\nTYPE=file\nSOURCE=/dev/block/dm-45\nMAGIC=7e2250ae\nEXT=7cd7\nROOT=mmcblk1p1\n",
+    "expect": {
+     "error": "Root is on another disk / 根分区不在同一磁盘",
+     "exact": true
+    }
+   },
+   {
+    "name": "invalid root node",
+    "text": "FAMILY=mu300\nNODE=mmcblk0p75\nDISK=mmcblk0\nSTORAGE_KIND=emmc\nIDENTITY_KIND=mmc-cid\nCID=0123456789abcdef0123456789abcdef\nSECTOR_SIZE=512\nSTART=12275712\nSIZE=39747584\nDISK_SIZE=60424192\nFREE=15060292\nSTATE=encrypted\nTYPE=file\nSOURCE=/dev/block/dm-45\nMAGIC=7e2250ae\nEXT=7cd7\nROOT=dm-3\n",
+    "expect": {
+     "error": "Invalid internal partition / 内置分区节点无效: dm-3",
+     "exact": true
+    }
+   },
+   {
+    "name": "no free line",
+    "text": "FAMILY=mu300\nNODE=mmcblk0p75\nDISK=mmcblk0\nSTORAGE_KIND=emmc\nIDENTITY_KIND=mmc-cid\nCID=0123456789abcdef0123456789abcdef\nSECTOR_SIZE=512\nSTART=12275712\nSIZE=39747584\nDISK_SIZE=60424192\nSTATE=encrypted\nTYPE=file\nSOURCE=/dev/block/dm-45\nMAGIC=7e2250ae\nEXT=7cd7\n",
+    "expect": {
+     "error": "'FREE'",
+     "exact": false
+    }
+   },
+   {
+    "name": "no node line",
+    "text": "FAMILY=mu300\nDISK=mmcblk0\nSTORAGE_KIND=emmc\nIDENTITY_KIND=mmc-cid\nCID=0123456789abcdef0123456789abcdef\nSECTOR_SIZE=512\nSTART=12275712\nSIZE=39747584\nDISK_SIZE=60424192\nFREE=15060292\nSTATE=encrypted\nTYPE=file\nSOURCE=/dev/block/dm-45\nMAGIC=7e2250ae\nEXT=7cd7\n",
+    "expect": {
+     "error": "'NODE'",
+     "exact": false
+    }
+   },
+   {
+    "name": "invalid node",
+    "text": "FAMILY=mu300\nNODE=dm-45\nDISK=mmcblk0\nSTORAGE_KIND=emmc\nIDENTITY_KIND=mmc-cid\nCID=0123456789abcdef0123456789abcdef\nSECTOR_SIZE=512\nSTART=12275712\nSIZE=39747584\nDISK_SIZE=60424192\nFREE=15060292\nSTATE=encrypted\nTYPE=file\nSOURCE=/dev/block/dm-45\nMAGIC=7e2250ae\nEXT=7cd7\n",
+    "expect": {
+     "error": "Invalid internal partition / 内置分区节点无效: dm-45",
+     "exact": true
+    }
+   },
+   {
+    "name": "value with =",
+    "text": "FAMILY=mu300\nNODE=mmcblk0p75\nDISK=mmcblk0\nSTORAGE_KIND=emmc\nIDENTITY_KIND=mmc-cid\nCID=0123456789abcdef0123456789abcdef\nSECTOR_SIZE=512\nSTART=12275712\nSIZE=39747584\nDISK_SIZE=60424192\nFREE=15060292\nSTATE=encrypted\nTYPE=file\nSOURCE=/dev/block/a=b\nMAGIC=7e2250ae\nEXT=7cd7\n",
+    "expect": {
+     "value": {
+      "FAMILY": "mu300",
+      "NODE": "mmcblk0p75",
+      "DISK": "mmcblk0",
+      "STORAGE_KIND": "emmc",
+      "IDENTITY_KIND": "mmc-cid",
+      "CID": "0123456789abcdef0123456789abcdef",
+      "SECTOR_SIZE": 512,
+      "START": 12275712,
+      "SIZE": 39747584,
+      "DISK_SIZE": 60424192,
+      "FREE": 15060292,
+      "STATE": "encrypted",
+      "TYPE": "file",
+      "SOURCE": "/dev/block/a=b",
+      "MAGIC": "7e2250ae",
+      "EXT": "7cd7"
+     }
+    }
+   },
+   {
+    "name": "later line wins",
+    "text": "FAMILY=mu300\nNODE=mmcblk0p75\nDISK=mmcblk0\nSTORAGE_KIND=emmc\nIDENTITY_KIND=mmc-cid\nCID=0123456789abcdef0123456789abcdef\nSECTOR_SIZE=512\nSTART=12275712\nSIZE=39747584\nDISK_SIZE=60424192\nFREE=15060292\nSTATE=encrypted\nTYPE=file\nSOURCE=/dev/block/dm-45\nMAGIC=7e2250ae\nEXT=7cd7\nSTART=2048\n",
+    "expect": {
+     "value": {
+      "FAMILY": "mu300",
+      "NODE": "mmcblk0p75",
+      "DISK": "mmcblk0",
+      "STORAGE_KIND": "emmc",
+      "IDENTITY_KIND": "mmc-cid",
+      "CID": "0123456789abcdef0123456789abcdef",
+      "SECTOR_SIZE": 512,
+      "START": 2048,
+      "SIZE": 39747584,
+      "DISK_SIZE": 60424192,
+      "FREE": 15060292,
+      "STATE": "encrypted",
+      "TYPE": "file",
+      "SOURCE": "/dev/block/dm-45",
+      "MAGIC": "7e2250ae",
+      "EXT": "7cd7"
+     }
+    }
+   },
+   {
+    "name": "noise lines",
+    "text": "mu300 storage\nFAMILY=mu300\nNODE=mmcblk0p75\nDISK=mmcblk0\nSTORAGE_KIND=emmc\nIDENTITY_KIND=mmc-cid\nCID=0123456789abcdef0123456789abcdef\nSECTOR_SIZE=512\nSTART=12275712\nSIZE=39747584\nDISK_SIZE=60424192\nFREE=15060292\nSTATE=encrypted\nTYPE=file\nSOURCE=/dev/block/dm-45\nMAGIC=7e2250ae\nEXT=7cd7\nno assignment here\n\n",
+    "expect": {
+     "value": {
+      "FAMILY": "mu300",
+      "NODE": "mmcblk0p75",
+      "DISK": "mmcblk0",
+      "STORAGE_KIND": "emmc",
+      "IDENTITY_KIND": "mmc-cid",
+      "CID": "0123456789abcdef0123456789abcdef",
+      "SECTOR_SIZE": 512,
+      "START": 12275712,
+      "SIZE": 39747584,
+      "DISK_SIZE": 60424192,
+      "FREE": 15060292,
+      "STATE": "encrypted",
+      "TYPE": "file",
+      "SOURCE": "/dev/block/dm-45",
+      "MAGIC": "7e2250ae",
+      "EXT": "7cd7"
+     }
+    }
+   },
+   {
+    "name": "crlf",
+    "text": "FAMILY=mu300\r\nNODE=mmcblk0p75\r\nDISK=mmcblk0\r\nSTORAGE_KIND=emmc\r\nIDENTITY_KIND=mmc-cid\r\nCID=0123456789abcdef0123456789abcdef\r\nSECTOR_SIZE=512\r\nSTART=12275712\r\nSIZE=39747584\r\nDISK_SIZE=60424192\r\nFREE=15060292\r\nSTATE=encrypted\r\nTYPE=file\r\nSOURCE=/dev/block/dm-45\r\nMAGIC=7e2250ae\r\nEXT=7cd7\r\n",
+    "expect": {
+     "value": {
+      "FAMILY": "mu300",
+      "NODE": "mmcblk0p75",
+      "DISK": "mmcblk0",
+      "STORAGE_KIND": "emmc",
+      "IDENTITY_KIND": "mmc-cid",
+      "CID": "0123456789abcdef0123456789abcdef",
+      "SECTOR_SIZE": 512,
+      "START": 12275712,
+      "SIZE": 39747584,
+      "DISK_SIZE": 60424192,
+      "FREE": 15060292,
+      "STATE": "encrypted",
+      "TYPE": "file",
+      "SOURCE": "/dev/block/dm-45",
+      "MAGIC": "7e2250ae",
+      "EXT": "7cd7"
+     }
+    }
+   }
+  ],
+  "disk_node": [
+   {
+    "name": "mmcblk0p75",
+    "node": "mmcblk0p75",
+    "expect": {
+     "value": "mmcblk0"
+    }
+   },
+   {
+    "name": "mmcblk0p1",
+    "node": "mmcblk0p1",
+    "expect": {
+     "value": "mmcblk0"
+    }
+   },
+   {
+    "name": "mmcblk12p10",
+    "node": "mmcblk12p10",
+    "expect": {
+     "value": "mmcblk12"
+    }
+   },
+   {
+    "name": "sda12",
+    "node": "sda12",
+    "expect": {
+     "value": "sda"
+    }
+   },
+   {
+    "name": "sdb3",
+    "node": "sdb3",
+    "expect": {
+     "value": "sdb"
+    }
+   },
+   {
+    "name": "mmcblk0",
+    "node": "mmcblk0",
+    "expect": {
+     "error": "Invalid internal partition / 内置分区节点无效: mmcblk0",
+     "exact": true
+    }
+   },
+   {
+    "name": "mmcblk0p0",
+    "node": "mmcblk0p0",
+    "expect": {
+     "error": "Invalid internal partition / 内置分区节点无效: mmcblk0p0",
+     "exact": true
+    }
+   },
+   {
+    "name": "mmcblk0p01",
+    "node": "mmcblk0p01",
+    "expect": {
+     "error": "Invalid internal partition / 内置分区节点无效: mmcblk0p01",
+     "exact": true
+    }
+   },
+   {
+    "name": "sda0",
+    "node": "sda0",
+    "expect": {
+     "error": "Invalid internal partition / 内置分区节点无效: sda0",
+     "exact": true
+    }
+   },
+   {
+    "name": "dm-45",
+    "node": "dm-45",
+    "expect": {
+     "error": "Invalid internal partition / 内置分区节点无效: dm-45",
+     "exact": true
+    }
+   },
+   {
+    "name": "(empty)",
+    "node": "",
+    "expect": {
+     "error": "Invalid internal partition / 内置分区节点无效: ",
+     "exact": true
+    }
+   },
+   {
+    "name": "mmcblk0p75x",
+    "node": "mmcblk0p75x",
+    "expect": {
+     "error": "Invalid internal partition / 内置分区节点无效: mmcblk0p75x",
+     "exact": true
+    }
+   },
+   {
+    "name": "sdA1",
+    "node": "sdA1",
+    "expect": {
+     "error": "Invalid internal partition / 内置分区节点无效: sdA1",
+     "exact": true
+    }
+   },
+   {
+    "name": "sd1",
+    "node": "sd1",
+    "expect": {
+     "error": "Invalid internal partition / 内置分区节点无效: sd1",
+     "exact": true
+    }
+   },
+   {
+    "name": "loop0",
+    "node": "loop0",
+    "expect": {
+     "error": "Invalid internal partition / 内置分区节点无效: loop0",
+     "exact": true
+    }
+   }
+  ],
+  "header_commands": [
+   {
+    "name": "emmc 512",
+    "info": {
+     "NODE": "mmcblk0p75",
+     "DISK_SIZE": 60424192
+    },
+    "expect": {
+     "value": [
+      "dd if=/dev/block/mmcblk0 bs=512 skip=1 count=1 2>/dev/null",
+      "dd if=/dev/block/mmcblk0 bs=512 skip=60424191 count=1 2>/dev/null"
+     ]
+    }
+   },
+   {
+    "name": "ufs 4096",
+    "info": {
+     "NODE": "sda12",
+     "DISK_SIZE": 244277248,
+     "SECTOR_SIZE": 4096
+    },
+    "expect": {
+     "value": [
+      "dd if=/dev/block/sda bs=4096 skip=1 count=1 2>/dev/null",
+      "dd if=/dev/block/sda bs=4096 skip=30534655 count=1 2>/dev/null"
+     ]
+    }
+   },
+   {
+    "name": "emmc explicit 512",
+    "info": {
+     "NODE": "mmcblk0p3",
+     "DISK_SIZE": 30535680,
+     "SECTOR_SIZE": 512
+    },
+    "expect": {
+     "value": [
+      "dd if=/dev/block/mmcblk0 bs=512 skip=1 count=1 2>/dev/null",
+      "dd if=/dev/block/mmcblk0 bs=512 skip=30535679 count=1 2>/dev/null"
+     ]
+    }
+   }
+  ],
+  "gpt": [
+   {
+    "name": "stock",
+    "first": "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",
+    "last": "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",
+    "sectors": 60424192,
+    "expect": {
+     "value": {
+      "sector_size": 512,
+      "front": 34,
+      "tail": 60424159,
+      "parts": [
+       {
+        "n": 1,
+        "start": 2048,
+        "end": 133119,
+        "name": "prodnv"
+       },
+       {
+        "n": 2,
+        "start": 133120,
+        "end": 135167,
+        "name": "miscdata"
+       },
+       {
+        "n": 3,
+        "start": 135168,
+        "end": 137215,
+        "name": "misc"
+       },
+       {
+        "n": 4,
+        "start": 137216,
+        "end": 149503,
+        "name": "trustos_a"
+       },
+       {
+        "n": 5,
+        "start": 149504,
+        "end": 161791,
+        "name": "trustos_b"
+       },
+       {
+        "n": 6,
+        "start": 161792,
+        "end": 163839,
+        "name": "sml_a"
+       },
+       {
+        "n": 7,
+        "start": 163840,
+        "end": 165887,
+        "name": "sml_b"
+       },
+       {
+        "n": 8,
+        "start": 165888,
+        "end": 176127,
+        "name": "uboot_a"
+       },
+       {
+        "n": 9,
+        "start": 176128,
+        "end": 186367,
+        "name": "uboot_b"
+       },
+       {
+        "n": 10,
+        "start": 186368,
+        "end": 219135,
+        "name": "uboot_log"
+       },
+       {
+        "n": 11,
+        "start": 219136,
+        "end": 260095,
+        "name": "logo_a"
+       },
+       {
+        "n": 12,
+        "start": 260096,
+        "end": 301055,
+        "name": "logo_b"
+       },
+       {
+        "n": 13,
+        "start": 301056,
+        "end": 317439,
+        "name": "fbootlogo"
+       },
+       {
+        "n": 14,
+        "start": 317440,
+        "end": 419839,
+        "name": "nr_fixnv1_a"
+       },
+       {
+        "n": 15,
+        "start": 419840,
+        "end": 522239,
+        "name": "nr_fixnv1_b"
+       },
+       {
+        "n": 16,
+        "start": 522240,
+        "end": 624639,
+        "name": "nr_fixnv2_a"
+       },
+       {
+        "n": 17,
+        "start": 624640,
+        "end": 727039,
+        "name": "nr_fixnv2_b"
+       },
+       {
+        "n": 18,
+        "start": 727040,
+        "end": 839679,
+        "name": "nr_runtimenv1"
+       },
+       {
+        "n": 19,
+        "start": 839680,
+        "end": 952319,
+        "name": "nr_runtimenv2"
+       },
+       {
+        "n": 20,
+        "start": 952320,
+        "end": 956415,
+        "name": "persist"
+       },
+       {
+        "n": 21,
+        "start": 956416,
+        "end": 972799,
+        "name": "ztecfg"
+       },
+       {
+        "n": 22,
+        "start": 972800,
+        "end": 1038335,
+        "name": "ztepersist"
+       },
+       {
+        "n": 23,
+        "start": 1038336,
+        "end": 1140735,
+        "name": "nr_modem_a"
+       },
+       {
+        "n": 24,
+        "start": 1140736,
+        "end": 1243135,
+        "name": "nr_modem_b"
+       },
+       {
+        "n": 25,
+        "start": 1243136,
+        "end": 1245183,
+        "name": "nr_deltanv_a"
+       },
+       {
+        "n": 26,
+        "start": 1245184,
+        "end": 1247231,
+        "name": "nr_deltanv_b"
+       },
+       {
+        "n": 27,
+        "start": 1247232,
+        "end": 1349631,
+        "name": "nr_phy_a"
+       },
+       {
+        "n": 28,
+        "start": 1349632,
+        "end": 1452031,
+        "name": "nr_phy_b"
+       },
+       {
+        "n": 29,
+        "start": 1452032,
+        "end": 1454079,
+        "name": "pm_sys_a"
+       },
+       {
+        "n": 30,
+        "start": 1454080,
+        "end": 1456127,
+        "name": "pm_sys_b"
+       },
+       {
+        "n": 31,
+        "start": 1456128,
+        "end": 1488895,
+        "name": "ch_sys_a"
+       },
+       {
+        "n": 32,
+        "start": 1488896,
+        "end": 1521663,
+        "name": "ch_sys_b"
+       },
+       {
+        "n": 33,
+        "start": 1521664,
+        "end": 1523711,
+        "name": "teecfg_a"
+       },
+       {
+        "n": 34,
+        "start": 1523712,
+        "end": 1525759,
+        "name": "teecfg_b"
+       },
+       {
+        "n": 35,
+        "start": 1525760,
+        "end": 1546239,
+        "name": "hypervsior_a"
+       },
+       {
+        "n": 36,
+        "start": 1546240,
+        "end": 1566719,
+        "name": "hypervsior_b"
+       },
+       {
+        "n": 37,
+        "start": 1566720,
+        "end": 1697791,
+        "name": "boot_a"
+       },
+       {
+        "n": 38,
+        "start": 1697792,
+        "end": 1828863,
+        "name": "boot_b"
+       },
+       {
+        "n": 39,
+        "start": 1828864,
+        "end": 2033663,
+        "name": "vendor_boot_a"
+       },
+       {
+        "n": 40,
+        "start": 2033664,
+        "end": 2238463,
+        "name": "vendor_boot_b"
+       },
+       {
+        "n": 41,
+        "start": 2238464,
+        "end": 2254847,
+        "name": "init_boot_a"
+       },
+       {
+        "n": 42,
+        "start": 2254848,
+        "end": 2271231,
+        "name": "init_boot_b"
+       },
+       {
+        "n": 43,
+        "start": 2271232,
+        "end": 2287615,
+        "name": "dtb_a"
+       },
+       {
+        "n": 44,
+        "start": 2287616,
+        "end": 2303999,
+        "name": "dtb_b"
+       },
+       {
+        "n": 45,
+        "start": 2304000,
+        "end": 2320383,
+        "name": "dtbo_a"
+       },
+       {
+        "n": 46,
+        "start": 2320384,
+        "end": 2336767,
+        "name": "dtbo_b"
+       },
+       {
+        "n": 47,
+        "start": 2336768,
+        "end": 6531071,
+        "name": "super"
+       },
+       {
+        "n": 48,
+        "start": 6531072,
+        "end": 6662143,
+        "name": "cache"
+       },
+       {
+        "n": 49,
+        "start": 6662144,
+        "end": 7686143,
+        "name": "blackbox"
+       },
+       {
+        "n": 50,
+        "start": 7686144,
+        "end": 7688191,
+        "name": "vbmeta_a"
+       },
+       {
+        "n": 51,
+        "start": 7688192,
+        "end": 7690239,
+        "name": "vbmeta_b"
+       },
+       {
+        "n": 52,
+        "start": 7690240,
+        "end": 7821311,
+        "name": "metadata"
+       },
+       {
+        "n": 53,
+        "start": 7821312,
+        "end": 7841791,
+        "name": "sysdumpdb"
+       },
+       {
+        "n": 54,
+        "start": 7841792,
+        "end": 12036095,
+        "name": "fulldumpdb"
+       },
+       {
+        "n": 55,
+        "start": 12036096,
+        "end": 12038143,
+        "name": "vbmeta_system_a"
+       },
+       {
+        "n": 56,
+        "start": 12038144,
+        "end": 12040191,
+        "name": "vbmeta_system_b"
+       },
+       {
+        "n": 57,
+        "start": 12040192,
+        "end": 12042239,
+        "name": "vbmeta_vendor_a"
+       },
+       {
+        "n": 58,
+        "start": 12042240,
+        "end": 12044287,
+        "name": "vbmeta_vendor_b"
+       },
+       {
+        "n": 59,
+        "start": 12044288,
+        "end": 12046335,
+        "name": "vbmeta_system_ext_a"
+       },
+       {
+        "n": 60,
+        "start": 12046336,
+        "end": 12048383,
+        "name": "vbmeta_system_ext_b"
+       },
+       {
+        "n": 61,
+        "start": 12048384,
+        "end": 12050431,
+        "name": "vbmeta_product_a"
+       },
+       {
+        "n": 62,
+        "start": 12050432,
+        "end": 12052479,
+        "name": "vbmeta_product_b"
+       },
+       {
+        "n": 63,
+        "start": 12052480,
+        "end": 12054527,
+        "name": "vbmeta_odm_a"
+       },
+       {
+        "n": 64,
+        "start": 12054528,
+        "end": 12056575,
+        "name": "vbmeta_odm_b"
+       },
+       {
+        "n": 65,
+        "start": 12056576,
+        "end": 12058623,
+        "name": "avbmeta_rs_a"
+       },
+       {
+        "n": 66,
+        "start": 12058624,
+        "end": 12060671,
+        "name": "avbmeta_rs_b"
+       },
+       {
+        "n": 67,
+        "start": 12060672,
+        "end": 12077055,
+        "name": "common_rs1_a"
+       },
+       {
+        "n": 68,
+        "start": 12077056,
+        "end": 12093439,
+        "name": "common_rs1_b"
+       },
+       {
+        "n": 69,
+        "start": 12093440,
+        "end": 12126207,
+        "name": "common_rs2_a"
+       },
+       {
+        "n": 70,
+        "start": 12126208,
+        "end": 12158975,
+        "name": "common_rs2_b"
+       },
+       {
+        "n": 71,
+        "start": 12158976,
+        "end": 12167167,
+        "name": "ise_a"
+       },
+       {
+        "n": 72,
+        "start": 12167168,
+        "end": 12175359,
+        "name": "ise_b"
+       },
+       {
+        "n": 73,
+        "start": 12175360,
+        "end": 12244991,
+        "name": "isedata"
+       },
+       {
+        "n": 74,
+        "start": 12244992,
+        "end": 12275711,
+        "name": "calinv"
+       },
+       {
+        "n": 75,
+        "start": 12275712,
+        "end": 60420095,
+        "name": "userdata"
+       }
+      ],
+      "empty": [
+       75,
+       76,
+       77,
+       78,
+       79,
+       80,
+       81,
+       82,
+       83,
+       84,
+       85,
+       86,
+       87,
+       88,
+       89,
+       90,
+       91,
+       92,
+       93,
+       94,
+       95,
+       96,
+       97,
+       98,
+       99,
+       100,
+       101,
+       102,
+       103,
+       104,
+       105,
+       106,
+       107,
+       108,
+       109,
+       110,
+       111,
+       112,
+       113,
+       114,
+       115,
+       116,
+       117,
+       118,
+       119,
+       120,
+       121,
+       122,
+       123,
+       124,
+       125,
+       126,
+       127
+      ],
+      "gaps": [],
+      "largest": 0
+     }
+    }
+   },
+   {
+    "name": "gap-4g",
+    "first": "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",
+    "last": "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",
+    "sectors": 60424192,
+    "expect": {
+     "value": {
+      "sector_size": 512,
+      "front": 34,
+      "tail": 60424159,
+      "parts": [
+       {
+        "n": 1,
+        "start": 2048,
+        "end": 133119,
+        "name": "prodnv"
+       },
+       {
+        "n": 2,
+        "start": 133120,
+        "end": 135167,
+        "name": "miscdata"
+       },
+       {
+        "n": 3,
+        "start": 135168,
+        "end": 137215,
+        "name": "misc"
+       },
+       {
+        "n": 4,
+        "start": 137216,
+        "end": 149503,
+        "name": "trustos_a"
+       },
+       {
+        "n": 5,
+        "start": 149504,
+        "end": 161791,
+        "name": "trustos_b"
+       },
+       {
+        "n": 6,
+        "start": 161792,
+        "end": 163839,
+        "name": "sml_a"
+       },
+       {
+        "n": 7,
+        "start": 163840,
+        "end": 165887,
+        "name": "sml_b"
+       },
+       {
+        "n": 8,
+        "start": 165888,
+        "end": 176127,
+        "name": "uboot_a"
+       },
+       {
+        "n": 9,
+        "start": 176128,
+        "end": 186367,
+        "name": "uboot_b"
+       },
+       {
+        "n": 10,
+        "start": 186368,
+        "end": 219135,
+        "name": "uboot_log"
+       },
+       {
+        "n": 11,
+        "start": 219136,
+        "end": 260095,
+        "name": "logo_a"
+       },
+       {
+        "n": 12,
+        "start": 260096,
+        "end": 301055,
+        "name": "logo_b"
+       },
+       {
+        "n": 13,
+        "start": 301056,
+        "end": 317439,
+        "name": "fbootlogo"
+       },
+       {
+        "n": 14,
+        "start": 317440,
+        "end": 419839,
+        "name": "nr_fixnv1_a"
+       },
+       {
+        "n": 15,
+        "start": 419840,
+        "end": 522239,
+        "name": "nr_fixnv1_b"
+       },
+       {
+        "n": 16,
+        "start": 522240,
+        "end": 624639,
+        "name": "nr_fixnv2_a"
+       },
+       {
+        "n": 17,
+        "start": 624640,
+        "end": 727039,
+        "name": "nr_fixnv2_b"
+       },
+       {
+        "n": 18,
+        "start": 727040,
+        "end": 839679,
+        "name": "nr_runtimenv1"
+       },
+       {
+        "n": 19,
+        "start": 839680,
+        "end": 952319,
+        "name": "nr_runtimenv2"
+       },
+       {
+        "n": 20,
+        "start": 952320,
+        "end": 956415,
+        "name": "persist"
+       },
+       {
+        "n": 21,
+        "start": 956416,
+        "end": 972799,
+        "name": "ztecfg"
+       },
+       {
+        "n": 22,
+        "start": 972800,
+        "end": 1038335,
+        "name": "ztepersist"
+       },
+       {
+        "n": 23,
+        "start": 1038336,
+        "end": 1140735,
+        "name": "nr_modem_a"
+       },
+       {
+        "n": 24,
+        "start": 1140736,
+        "end": 1243135,
+        "name": "nr_modem_b"
+       },
+       {
+        "n": 25,
+        "start": 1243136,
+        "end": 1245183,
+        "name": "nr_deltanv_a"
+       },
+       {
+        "n": 26,
+        "start": 1245184,
+        "end": 1247231,
+        "name": "nr_deltanv_b"
+       },
+       {
+        "n": 27,
+        "start": 1247232,
+        "end": 1349631,
+        "name": "nr_phy_a"
+       },
+       {
+        "n": 28,
+        "start": 1349632,
+        "end": 1452031,
+        "name": "nr_phy_b"
+       },
+       {
+        "n": 29,
+        "start": 1452032,
+        "end": 1454079,
+        "name": "pm_sys_a"
+       },
+       {
+        "n": 30,
+        "start": 1454080,
+        "end": 1456127,
+        "name": "pm_sys_b"
+       },
+       {
+        "n": 31,
+        "start": 1456128,
+        "end": 1488895,
+        "name": "ch_sys_a"
+       },
+       {
+        "n": 32,
+        "start": 1488896,
+        "end": 1521663,
+        "name": "ch_sys_b"
+       },
+       {
+        "n": 33,
+        "start": 1521664,
+        "end": 1523711,
+        "name": "teecfg_a"
+       },
+       {
+        "n": 34,
+        "start": 1523712,
+        "end": 1525759,
+        "name": "teecfg_b"
+       },
+       {
+        "n": 35,
+        "start": 1525760,
+        "end": 1546239,
+        "name": "hypervsior_a"
+       },
+       {
+        "n": 36,
+        "start": 1546240,
+        "end": 1566719,
+        "name": "hypervsior_b"
+       },
+       {
+        "n": 37,
+        "start": 1566720,
+        "end": 1697791,
+        "name": "boot_a"
+       },
+       {
+        "n": 38,
+        "start": 1697792,
+        "end": 1828863,
+        "name": "boot_b"
+       },
+       {
+        "n": 39,
+        "start": 1828864,
+        "end": 2033663,
+        "name": "vendor_boot_a"
+       },
+       {
+        "n": 40,
+        "start": 2033664,
+        "end": 2238463,
+        "name": "vendor_boot_b"
+       },
+       {
+        "n": 41,
+        "start": 2238464,
+        "end": 2254847,
+        "name": "init_boot_a"
+       },
+       {
+        "n": 42,
+        "start": 2254848,
+        "end": 2271231,
+        "name": "init_boot_b"
+       },
+       {
+        "n": 43,
+        "start": 2271232,
+        "end": 2287615,
+        "name": "dtb_a"
+       },
+       {
+        "n": 44,
+        "start": 2287616,
+        "end": 2303999,
+        "name": "dtb_b"
+       },
+       {
+        "n": 45,
+        "start": 2304000,
+        "end": 2320383,
+        "name": "dtbo_a"
+       },
+       {
+        "n": 46,
+        "start": 2320384,
+        "end": 2336767,
+        "name": "dtbo_b"
+       },
+       {
+        "n": 47,
+        "start": 2336768,
+        "end": 6531071,
+        "name": "super"
+       },
+       {
+        "n": 48,
+        "start": 6531072,
+        "end": 6662143,
+        "name": "cache"
+       },
+       {
+        "n": 49,
+        "start": 6662144,
+        "end": 7686143,
+        "name": "blackbox"
+       },
+       {
+        "n": 50,
+        "start": 7686144,
+        "end": 7688191,
+        "name": "vbmeta_a"
+       },
+       {
+        "n": 51,
+        "start": 7688192,
+        "end": 7690239,
+        "name": "vbmeta_b"
+       },
+       {
+        "n": 52,
+        "start": 7690240,
+        "end": 7821311,
+        "name": "metadata"
+       },
+       {
+        "n": 53,
+        "start": 7821312,
+        "end": 7841791,
+        "name": "sysdumpdb"
+       },
+       {
+        "n": 54,
+        "start": 7841792,
+        "end": 12036095,
+        "name": "fulldumpdb"
+       },
+       {
+        "n": 55,
+        "start": 12036096,
+        "end": 12038143,
+        "name": "vbmeta_system_a"
+       },
+       {
+        "n": 56,
+        "start": 12038144,
+        "end": 12040191,
+        "name": "vbmeta_system_b"
+       },
+       {
+        "n": 57,
+        "start": 12040192,
+        "end": 12042239,
+        "name": "vbmeta_vendor_a"
+       },
+       {
+        "n": 58,
+        "start": 12042240,
+        "end": 12044287,
+        "name": "vbmeta_vendor_b"
+       },
+       {
+        "n": 59,
+        "start": 12044288,
+        "end": 12046335,
+        "name": "vbmeta_system_ext_a"
+       },
+       {
+        "n": 60,
+        "start": 12046336,
+        "end": 12048383,
+        "name": "vbmeta_system_ext_b"
+       },
+       {
+        "n": 61,
+        "start": 12048384,
+        "end": 12050431,
+        "name": "vbmeta_product_a"
+       },
+       {
+        "n": 62,
+        "start": 12050432,
+        "end": 12052479,
+        "name": "vbmeta_product_b"
+       },
+       {
+        "n": 63,
+        "start": 12052480,
+        "end": 12054527,
+        "name": "vbmeta_odm_a"
+       },
+       {
+        "n": 64,
+        "start": 12054528,
+        "end": 12056575,
+        "name": "vbmeta_odm_b"
+       },
+       {
+        "n": 65,
+        "start": 12056576,
+        "end": 12058623,
+        "name": "avbmeta_rs_a"
+       },
+       {
+        "n": 66,
+        "start": 12058624,
+        "end": 12060671,
+        "name": "avbmeta_rs_b"
+       },
+       {
+        "n": 67,
+        "start": 12060672,
+        "end": 12077055,
+        "name": "common_rs1_a"
+       },
+       {
+        "n": 68,
+        "start": 12077056,
+        "end": 12093439,
+        "name": "common_rs1_b"
+       },
+       {
+        "n": 69,
+        "start": 12093440,
+        "end": 12126207,
+        "name": "common_rs2_a"
+       },
+       {
+        "n": 70,
+        "start": 12126208,
+        "end": 12158975,
+        "name": "common_rs2_b"
+       },
+       {
+        "n": 71,
+        "start": 12158976,
+        "end": 12167167,
+        "name": "ise_a"
+       },
+       {
+        "n": 72,
+        "start": 12167168,
+        "end": 12175359,
+        "name": "ise_b"
+       },
+       {
+        "n": 73,
+        "start": 12175360,
+        "end": 12244991,
+        "name": "isedata"
+       },
+       {
+        "n": 74,
+        "start": 12244992,
+        "end": 12275711,
+        "name": "calinv"
+       },
+       {
+        "n": 75,
+        "start": 12275712,
+        "end": 52023295,
+        "name": "userdata"
+       }
+      ],
+      "empty": [
+       75,
+       76,
+       77,
+       78,
+       79,
+       80,
+       81,
+       82,
+       83,
+       84,
+       85,
+       86,
+       87,
+       88,
+       89,
+       90,
+       91,
+       92,
+       93,
+       94,
+       95,
+       96,
+       97,
+       98,
+       99,
+       100,
+       101,
+       102,
+       103,
+       104,
+       105,
+       106,
+       107,
+       108,
+       109,
+       110,
+       111,
+       112,
+       113,
+       114,
+       115,
+       116,
+       117,
+       118,
+       119,
+       120,
+       121,
+       122,
+       123,
+       124,
+       125,
+       126,
+       127
+      ],
+      "gaps": [
+       [
+        52023296,
+        8396800
+       ]
+      ],
+      "largest": 8396800
+     }
+    }
+   },
+   {
+    "name": "installed",
+    "first": "eNrt2gs4lOkeAPA/qajkUu5ZxTnYrVXU6aLtQkeotS6NYRgm45K7whBtNxIppBuKri6jLazrKEutRHsqlyOkdTbHtE2bVU8XtKXZz8yr55nPJZlvn+ec5/n+Ho9bX7/v/77f+77/950BIOP/OSShh8/nS2Df8flpkz71avuLZust59qY2FEAJICO/cZXRunE4F8k0L8Y+l+1h35+JvzZaq16eR093zVGQ1NT7nzPUUn09z3oMzLDUIfsnf/9OH+24emj8sX/jL3mXVqmm1brmF/kW1PtTim5W9CYrJELII36faqkyHVbIRiCwAMCIYxQf0rxISvu2avUQwYbDVY2HJcFaaHLlxP1A8AHQsAduwM3CMU+ifJNrKy5+fkRlJKeNi3TwzGtII98lZF9otu/8+2b7E5/J0pscmNGJS04GVSRby7qh2Ltz8LuIBTrhRBgTLgF8P6Szbtp6Q/AMXODo+4a6flMsEB++Ng+kyA/D7o31KSpOeXOUUzXNb7ChO3I3y3qh2A94C9G3qP5Sq6FHDNeDO3c7AxOWDRFF/YgP3Zkn0mwL+V6IiA96hQt4U16UKdVdBfEIT9f1GdhchD2ESpmG+B9t0XqDzg7X9keK21jZHJ/roUC5LeO7jMJ9NdtP9WXejnU4dD1mwXv1+3ohjbkO0wa1ffHvm4hyD8cMS9xhroxLd60Pdv4jx87wFHo8vtEfaEZJPYTOGz+ba97ZJ9+wy7PuUM7LCReGfqRnyI1is8k1E+MvKN3ep76plzDmPW6LYq+kCqF+l/U9/rQ/kN3Qoy/wY258bZuH6VIpUTvlTUX63/kb5kicl0gNv8wsLvwge2CNchwgj0xbPydae/jcqJsK4O9mX28+GzwnoL6f+pHfSYB/uUga4O2Oi41mtulT4/53AH6p6L5R2ZM34ig/O9JU7q4t76mRl/wmJ7pYmMJcTJo/Zv+UZ+I/FdLU7P3R85xPpL5ds6OpKx7oCp0+fUzRvAH16BA7Bn0wWZjT9QP4vla0Z9XVERWUZMPXpksu6YrDBpmoPafOS7fSEzfV6GlJiJjl126w/7yebERYRA3E43/mbj6yxPTQwRVSCiB4/90ufaW9T+dczx2/nbU0pwtVpCK/FZRPxJTPbH6x2vCM+/IflR1YNOc5/ccMzM1NB/JKr2BtiFfbgRf/FbA+9sqnrq+WdDscrFwidWDx6ru0CaH5h+FEfo/QFADe2JfJ7oODBt/SlaKJneN7LN0Mqc9XBj+K3groPlH8SM+kxBfrlQzW75kumv+md6AWQYSN6FfEe0DR/IHbX9B/T347E+kDfB+I1NRYsGqdqe8Sbk8e/7WSIBZaP8xaxw+U2z/m9LXUU0DprR42dWr5/vbLAdp5KfMHsHfCt4QIVYNgPd5ByW/yOxc5pytqeF6XUryW0gVunw95TF8JmG++4I75/Zuy6JE6VpWMguL14C+0OUvVMbNP4PPXAimhxCa/7MBr45dyrfo6VvW5h69xHWARchfNpZPXP6hS0MZvgHTaEVptioO3+m6wHLkl4n67ljL/xX5swx7tX5MabDff/x+0sHUJAfgDOWvMoZPXP4sH16Rmx+NltC9ojnIvdUJlgtd/hoV3P7P88P8T2T+TUkGkyvslBnlyduldsqu4MJa5JuP5ROXP2fdzdm/v9FxvXw/oe23vdPywAL5KaL+4LgTrj5hgvUnSDAexZ//5j6/WFQjr0bPsmTJrA2sMIZU5D8ejy/+/PfsorJ6Wk27Y+pPRTUnn/RKAW/IVxO5jpjd53B/pXVX51PJK9Q8fp3BwvkZ3cBTQ77GKD6x+5/J21wyds9opJ7YsejpnF8vKANPA60/WiLXhQnqPY8P7T7R1sD7CsHX6C2q86lZpi+mHmb8twaktdD8rz0unymm78Jn3u801HJJkvoq2XTdSxfQ10b1j6jvg+k+SBTnScD7v5fmF0zKbbIrsQnNu9f3Wyx4Iz/n4z4R+w+Gicof6e9cbWJWVPHS1GxSgY38x6K+ByYy/4Lzp/qWxdcO7Pu3Q+nKE7xHy7BDRx7y9XRG9Ik+f6rw7uhwib1tf/5W3swvJYofgr4O6v+RfOLPP/RqGKp+m2c5JTWnhftbuR4Bb+TnjOYTO/71zJfmvSx1o5xNUDdPtHF5Bewh3x13/sdC8y+x7b/wgtmN3Pf/sU3O9pzCpkE7sN2R74lb/90ENYAnwf57edWInyNm0Pc+pvcoczKmAdsTrb8s3PzrL7gDP0EvbCfM31Zfzs1lv3bOP+ZRzYh6bQYWQpdvzcLNf0zBnnuw9iey/vi2tZD9LxkuLTGTWjnLO+4c2CDfYSyfuPpDXuJycPEZKUphn8zGnqe/1IHjkB+Oe/1BaBP9+occk9UeGqLhyL7poUrNivEDx3D0/IXjnv/BytMDGwUB2DjwIOz837j13Upfs3CnnM983f/W0WcB7CG/DHf+yMKeQH+x7wDvT5e/9EU/i7EpUTOjXo+icQrYZej8vWyM/he2RugETgLwvuzm7qSNiy5QUpQ03vVkVyhCAfLLxu8zxRn/rPvWnzUHMo7qfLk25yQzGDjIrxrLF61GxMm/3blYqViqlLon4kbnQ+oxWbiG/Nrx++Lkn/3IB9I36dtULtjV/DJyw1SoQ379+NvfE5sPx1sP4f2AAZr1xZKT9gfmhpsalTc1QgPyWz/dZ07A76paL7PL6y41ocXfyfiO8m5oQ/4vY/lDrwazsBXh0ypBvO9qvzjeq93MOYrmY3iq3/UoPET+40/xmRP245+0t57ZVGGTVZ2+rzelSgJ4yH82lj9oBxCy/ytkZP3doHaBPafFjtt0hC4Dz5HfNx5f/P3fuj3d0dppHBqb4RfJN6qVg37k80V9N9wdBE/wHATv9zqsvN5S3U0tM+ElbXjr2wvAQfsvzjh88fMfkDmyJHzzcspV/Rf01Zb/UAJp5JtzcPVXEKYPnr8GIt2QkPyzc2XCIuzKnU9L/8Bcul42HiyQHzseX/z8px05uPx7HXfnpPae7gKvKm2IG2r/8o/4RoTkf7yymTo78wm9TD5dL3Tnsu9BuhzlPx5f/Pz9gqrTB8Km0GPWLKn2Grj0FcQhP6cct/8MwZ494vd/hU9ezO24VGp7bOMPDtYKJceBjfzakX2i93/FwV+bRD5PsK/osdvtr5AdC3XIb70ygi9u9Tnc98psshqIPkXPMXxpqivnIAVtV1D9f3XY/sdfcApA7PuPbp13/KY+woORqvbiANuWYQk2V9H6rzZJ9P0HIYLdn7gtkL/qplz0vmDzxIhVPm3mO7mNMUnfpXho004eWBhUZqEXDw1Cl18v+u6+AOwOFsMi7CMYnX+QQQYZZJBBBhlkkEEGGWSQQQYZZJBBBhlkkEEGGWSQQQbAn3VERfw=",
+    "last": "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",
+    "sectors": 60424192,
+    "expect": {
+     "value": {
+      "sector_size": 512,
+      "front": 34,
+      "tail": 60424159,
+      "parts": [
+       {
+        "n": 1,
+        "start": 2048,
+        "end": 133119,
+        "name": "prodnv"
+       },
+       {
+        "n": 2,
+        "start": 133120,
+        "end": 135167,
+        "name": "miscdata"
+       },
+       {
+        "n": 3,
+        "start": 135168,
+        "end": 137215,
+        "name": "misc"
+       },
+       {
+        "n": 4,
+        "start": 137216,
+        "end": 149503,
+        "name": "trustos_a"
+       },
+       {
+        "n": 5,
+        "start": 149504,
+        "end": 161791,
+        "name": "trustos_b"
+       },
+       {
+        "n": 6,
+        "start": 161792,
+        "end": 163839,
+        "name": "sml_a"
+       },
+       {
+        "n": 7,
+        "start": 163840,
+        "end": 165887,
+        "name": "sml_b"
+       },
+       {
+        "n": 8,
+        "start": 165888,
+        "end": 176127,
+        "name": "uboot_a"
+       },
+       {
+        "n": 9,
+        "start": 176128,
+        "end": 186367,
+        "name": "uboot_b"
+       },
+       {
+        "n": 10,
+        "start": 186368,
+        "end": 219135,
+        "name": "uboot_log"
+       },
+       {
+        "n": 11,
+        "start": 219136,
+        "end": 260095,
+        "name": "logo_a"
+       },
+       {
+        "n": 12,
+        "start": 260096,
+        "end": 301055,
+        "name": "logo_b"
+       },
+       {
+        "n": 13,
+        "start": 301056,
+        "end": 317439,
+        "name": "fbootlogo"
+       },
+       {
+        "n": 14,
+        "start": 317440,
+        "end": 419839,
+        "name": "nr_fixnv1_a"
+       },
+       {
+        "n": 15,
+        "start": 419840,
+        "end": 522239,
+        "name": "nr_fixnv1_b"
+       },
+       {
+        "n": 16,
+        "start": 522240,
+        "end": 624639,
+        "name": "nr_fixnv2_a"
+       },
+       {
+        "n": 17,
+        "start": 624640,
+        "end": 727039,
+        "name": "nr_fixnv2_b"
+       },
+       {
+        "n": 18,
+        "start": 727040,
+        "end": 839679,
+        "name": "nr_runtimenv1"
+       },
+       {
+        "n": 19,
+        "start": 839680,
+        "end": 952319,
+        "name": "nr_runtimenv2"
+       },
+       {
+        "n": 20,
+        "start": 952320,
+        "end": 956415,
+        "name": "persist"
+       },
+       {
+        "n": 21,
+        "start": 956416,
+        "end": 972799,
+        "name": "ztecfg"
+       },
+       {
+        "n": 22,
+        "start": 972800,
+        "end": 1038335,
+        "name": "ztepersist"
+       },
+       {
+        "n": 23,
+        "start": 1038336,
+        "end": 1140735,
+        "name": "nr_modem_a"
+       },
+       {
+        "n": 24,
+        "start": 1140736,
+        "end": 1243135,
+        "name": "nr_modem_b"
+       },
+       {
+        "n": 25,
+        "start": 1243136,
+        "end": 1245183,
+        "name": "nr_deltanv_a"
+       },
+       {
+        "n": 26,
+        "start": 1245184,
+        "end": 1247231,
+        "name": "nr_deltanv_b"
+       },
+       {
+        "n": 27,
+        "start": 1247232,
+        "end": 1349631,
+        "name": "nr_phy_a"
+       },
+       {
+        "n": 28,
+        "start": 1349632,
+        "end": 1452031,
+        "name": "nr_phy_b"
+       },
+       {
+        "n": 29,
+        "start": 1452032,
+        "end": 1454079,
+        "name": "pm_sys_a"
+       },
+       {
+        "n": 30,
+        "start": 1454080,
+        "end": 1456127,
+        "name": "pm_sys_b"
+       },
+       {
+        "n": 31,
+        "start": 1456128,
+        "end": 1488895,
+        "name": "ch_sys_a"
+       },
+       {
+        "n": 32,
+        "start": 1488896,
+        "end": 1521663,
+        "name": "ch_sys_b"
+       },
+       {
+        "n": 33,
+        "start": 1521664,
+        "end": 1523711,
+        "name": "teecfg_a"
+       },
+       {
+        "n": 34,
+        "start": 1523712,
+        "end": 1525759,
+        "name": "teecfg_b"
+       },
+       {
+        "n": 35,
+        "start": 1525760,
+        "end": 1546239,
+        "name": "hypervsior_a"
+       },
+       {
+        "n": 36,
+        "start": 1546240,
+        "end": 1566719,
+        "name": "hypervsior_b"
+       },
+       {
+        "n": 37,
+        "start": 1566720,
+        "end": 1697791,
+        "name": "boot_a"
+       },
+       {
+        "n": 38,
+        "start": 1697792,
+        "end": 1828863,
+        "name": "boot_b"
+       },
+       {
+        "n": 39,
+        "start": 1828864,
+        "end": 2033663,
+        "name": "vendor_boot_a"
+       },
+       {
+        "n": 40,
+        "start": 2033664,
+        "end": 2238463,
+        "name": "vendor_boot_b"
+       },
+       {
+        "n": 41,
+        "start": 2238464,
+        "end": 2254847,
+        "name": "init_boot_a"
+       },
+       {
+        "n": 42,
+        "start": 2254848,
+        "end": 2271231,
+        "name": "init_boot_b"
+       },
+       {
+        "n": 43,
+        "start": 2271232,
+        "end": 2287615,
+        "name": "dtb_a"
+       },
+       {
+        "n": 44,
+        "start": 2287616,
+        "end": 2303999,
+        "name": "dtb_b"
+       },
+       {
+        "n": 45,
+        "start": 2304000,
+        "end": 2320383,
+        "name": "dtbo_a"
+       },
+       {
+        "n": 46,
+        "start": 2320384,
+        "end": 2336767,
+        "name": "dtbo_b"
+       },
+       {
+        "n": 47,
+        "start": 2336768,
+        "end": 6531071,
+        "name": "super"
+       },
+       {
+        "n": 48,
+        "start": 6531072,
+        "end": 6662143,
+        "name": "cache"
+       },
+       {
+        "n": 49,
+        "start": 6662144,
+        "end": 7686143,
+        "name": "blackbox"
+       },
+       {
+        "n": 50,
+        "start": 7686144,
+        "end": 7688191,
+        "name": "vbmeta_a"
+       },
+       {
+        "n": 51,
+        "start": 7688192,
+        "end": 7690239,
+        "name": "vbmeta_b"
+       },
+       {
+        "n": 52,
+        "start": 7690240,
+        "end": 7821311,
+        "name": "metadata"
+       },
+       {
+        "n": 53,
+        "start": 7821312,
+        "end": 7841791,
+        "name": "sysdumpdb"
+       },
+       {
+        "n": 54,
+        "start": 7841792,
+        "end": 12036095,
+        "name": "fulldumpdb"
+       },
+       {
+        "n": 55,
+        "start": 12036096,
+        "end": 12038143,
+        "name": "vbmeta_system_a"
+       },
+       {
+        "n": 56,
+        "start": 12038144,
+        "end": 12040191,
+        "name": "vbmeta_system_b"
+       },
+       {
+        "n": 57,
+        "start": 12040192,
+        "end": 12042239,
+        "name": "vbmeta_vendor_a"
+       },
+       {
+        "n": 58,
+        "start": 12042240,
+        "end": 12044287,
+        "name": "vbmeta_vendor_b"
+       },
+       {
+        "n": 59,
+        "start": 12044288,
+        "end": 12046335,
+        "name": "vbmeta_system_ext_a"
+       },
+       {
+        "n": 60,
+        "start": 12046336,
+        "end": 12048383,
+        "name": "vbmeta_system_ext_b"
+       },
+       {
+        "n": 61,
+        "start": 12048384,
+        "end": 12050431,
+        "name": "vbmeta_product_a"
+       },
+       {
+        "n": 62,
+        "start": 12050432,
+        "end": 12052479,
+        "name": "vbmeta_product_b"
+       },
+       {
+        "n": 63,
+        "start": 12052480,
+        "end": 12054527,
+        "name": "vbmeta_odm_a"
+       },
+       {
+        "n": 64,
+        "start": 12054528,
+        "end": 12056575,
+        "name": "vbmeta_odm_b"
+       },
+       {
+        "n": 65,
+        "start": 12056576,
+        "end": 12058623,
+        "name": "avbmeta_rs_a"
+       },
+       {
+        "n": 66,
+        "start": 12058624,
+        "end": 12060671,
+        "name": "avbmeta_rs_b"
+       },
+       {
+        "n": 67,
+        "start": 12060672,
+        "end": 12077055,
+        "name": "common_rs1_a"
+       },
+       {
+        "n": 68,
+        "start": 12077056,
+        "end": 12093439,
+        "name": "common_rs1_b"
+       },
+       {
+        "n": 69,
+        "start": 12093440,
+        "end": 12126207,
+        "name": "common_rs2_a"
+       },
+       {
+        "n": 70,
+        "start": 12126208,
+        "end": 12158975,
+        "name": "common_rs2_b"
+       },
+       {
+        "n": 71,
+        "start": 12158976,
+        "end": 12167167,
+        "name": "ise_a"
+       },
+       {
+        "n": 72,
+        "start": 12167168,
+        "end": 12175359,
+        "name": "ise_b"
+       },
+       {
+        "n": 73,
+        "start": 12175360,
+        "end": 12244991,
+        "name": "isedata"
+       },
+       {
+        "n": 74,
+        "start": 12244992,
+        "end": 12275711,
+        "name": "calinv"
+       },
+       {
+        "n": 75,
+        "start": 12275712,
+        "end": 52023295,
+        "name": "userdata"
+       },
+       {
+        "n": 76,
+        "start": 52023296,
+        "end": 60411903,
+        "name": "mu300root"
+       }
+      ],
+      "empty": [
+       76,
+       77,
+       78,
+       79,
+       80,
+       81,
+       82,
+       83,
+       84,
+       85,
+       86,
+       87,
+       88,
+       89,
+       90,
+       91,
+       92,
+       93,
+       94,
+       95,
+       96,
+       97,
+       98,
+       99,
+       100,
+       101,
+       102,
+       103,
+       104,
+       105,
+       106,
+       107,
+       108,
+       109,
+       110,
+       111,
+       112,
+       113,
+       114,
+       115,
+       116,
+       117,
+       118,
+       119,
+       120,
+       121,
+       122,
+       123,
+       124,
+       125,
+       126,
+       127
+      ],
+      "gaps": [
+       [
+        60411904,
+        8192
+       ]
+      ],
+      "largest": 8192
+     }
+    }
+   },
+   {
+    "name": "primary header damaged",
+    "first": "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",
+    "last": "eNrt2ns4lPkeAPCvUlHJpdyzinOwWynqdNGeREel1ro0ZgzDZFxyVxii7caKlKQbanSRy+gU1nWUpVaiPZVyhLROWdM2bVY9XdCWnfOa+ek584Ym8+7znD/eb4/H0/OY5/N+f9fv7/dO1unbTx9VLvxHwmW/8gqjjHqXwpKAulovStmtojupuvkACiAK4aRx8L+xGcIgFLwhBCJBlsjC+RNL99vxT1+i7jddb7r89lElUBC7QmVJPxj8IRy8sCfwhAjshyjfys6eX1gYTSnradO3PhjfCirI1xzelzXwfufbN7mdQa6UhNQ7mdX0sFTQQv4aST8Ca3829gQRWC+EA3PMLYD3F23cSefcB5fsdS5GlgpzWLAW+VGj+yyC/ALoXleXoe2aP1ONY2RxkQVbkb9T0g/HeiBIhrxH8tU9ink2gnj6mRmZvMg4ihHsQn7C8D6LYF/e41gwJ/YEPfkNJ7TTLq4LEpFfKOmzMTkU+xchYxvgfc8FOvd52185HilvY2bzf6qHIuS3juyzCPRXbT3Rl34hgrb/yrWiP1Zt64Y25NPGj+gHYb83EeQfjJ59YKqOBT3Juj3X4vcfOsBF7Ar7JH2xGSrzCMT7Lu0Nj5w5V50K3DoMIsOTNKAf+WnyI/gsQv0DMTeNT87W2ZBvFr/aqEUtANLlUf9L+r7v23/oSYjx13my1t8w6qOUaJYZv7LnY/2P/E0TJT4Xgq0/TOwp/GGraA8yG2NPfDD/TrX38XmxjtVhfqw+QVIu+E1E/T/poz6LAP9CqL1pWwOfGsfvMmHEf06D/klo/VEc1TcnKP+7CpQu/vWvqHFnvadkuzvYQqIi2v+mfNQnIv8VCtTcPTEz3Q5lv525LSXnLmiJXWHj1GH8wT0oBBuD/thq7IP6QTZfP+7zqqqYGmrqvosTlCy7IuH2VNT+06TyzWX0A1Rb6qIzdzhxaHsqZydER0LiNDT/p+HqLx9MDxdVIREEzv+TlQabVv94xuVI1o3YxXmb7CAd+a2Sfgym+mD1j++YV97h/djakKaZz++6ZGfr6j1SUn8DbUO+8jC+7K2A97dUPfV4M7fZ/VzxIrv7j7W8oE0ZrT+qw/R/sKgG9sF+j3Uf+GD+qdupWd0yd84xzJ78cH7UL+CnitYftY/4LEJ85XK9XJWyKR6Fp3qDp5vKXYN+sSsUDucP2kGi+ntw7I+lDfD+HZaa3Ny/t7sWjM8XOAs3xwBMR+eP6VL4LJn9r8tfxzYNWNOTlFasmBPksBQUkJ82Yxh/M/hBtEw1AN4X7Bv3RXbnErdcPV2PK/LjvoF0sSs01hjFZxHme829eWb3lhxKrJFtNau41BJMxK5wvgZu/Rkcc+GYHk5o/s8GfDt2aFxncDatzD98nk+DBchfMppPXP4RiyOYAcGT6SUZjpq0fxq5w1LkV0j6XljL/xn5s8169X9Iu+285+i9lH3pKTTgDeWvOYpPXP5sf0GJZyCdnty9rDnUq9UVlopdoaUm7vzn8379JzL/phTTCVVOGszK1K3y25WW8WEl8teM5hOXP2/VtRm/vTH0uHAvue3X3ZMLYC3y0yT9wXkn3n0iRftPqGg+yr7+zXp+rqRORZuRY8tWXBlSZQHpyH8sjS/7+vfsnIZORl27S/qPJXXHn/TKg2DI15b4HDGnzw/95fZdnU/HXaQWCBtM58/J7AaBNvJ1R/CJPf9M2OKeuXPqHeqxbQuezvzlrAYIdNH+oy/xuUhRvef9vt3H2hp4XzXsMqNFaw41x/rFpIPMn+tAQR+t/wZS+SwZfXch616nmb57ivyXqdarXrqDiQGqfyR9f0z3R6IsIwHv/1ZeWDQ+v8mpzCGi4G7frwngh/y8j/tEnD+YVpq/c955OMQvqxFkaDukAxf5jyV9b0xk/Qn3T40tCy/v/fbftPLlxwSPlmCXjgLkGxsO6xN9/1Tl19HhnnDDOet6wbR5cqUPwcQQ9f9wPvH3H8Z1TK3AjdNdU5ozooLsPA6BH/LzRvKJnf/GaxYXvCz3pJxO1llzwMH9FXCHfC/c/R8brb/Etv/8szZX8//4j2Nqrs9ELh3ageuFfB/c/u8pqgF8CPb/UNGK/il6KmP3Y0aPBi9zMnB90P7Lxq2/QaInCBT1wlbC/C2Nlfx87mu3wiPetczY1zawVuwK7dm49Y8lOnMP1v5E1h/ftBZz/6XIpx/IplZP90s8Aw7Ip43mE1d/qMhdCCs9JU8p7lNc3/P0QQO4DPlRuPcPYpvo9x/KLHZ7RLiuC/eatxY1Jz4QXKLQ+IvCjf/BytMbmwXB2DzwJuz+36L13fIAmyjXvM8CvP7S0bcWuEN+Be7+kY2NwCCZnwDvT1E5/0U/m7nhgF5mozFF9wRwK9D9e8Uo/S9ujYgx3ATgfaWN3SnrF5ylpKnrvuvJrVKDIuRXSO+zZJn/7Hv2nzWHMA8bzluZd5wVBjzk14zmS1YjsuTf7laqXipfTt0VfbXzIfWIElxGfr30viz55z7yB84GE4fquTuaX8asmwQNyG+Uvv19sPVQ2noI7wcP0O3PlR133jsrytq8sukO3EZ+66f7rDH4XTWrFXf43qImtwS5WtzU2AltyH8wmj/0NpiN7QifVgnifQ/nhUm+7TZusXR/sxP9HofhIfIff4rPGrOf9KS99dSGKoecWs63vWk1ciBA/rPR/EE7mJDzXzEz56+m9XOdeS1O/KZDDEV4jvw+aXzZz3+rdnXHGWTw6FxmYIzQvF4Z+pEvlPQ9cU8QNsZ7ELzfS1t+paW2m1phJUhZ9zagF4CHzl88KXzZ8x9QPLQoauNSyiWTF4wVtn9TBwXkr+Hh6q9QTB+8fw1Buhkh+efmK0ZGO1W6nVT4nrV4tVISrEV+gjS+7PlPPrRv6XeGXm4p7T3dRb41BpA41P6VH/HNCcn/aHUzdUb2E0aFCsc4YvuS70ChEuUvjS97/oGhtZyByImMeMtFtb4D57+EROTnVeLOn+HY2CP+/Ff85MWsjvPljkfWf0+zVy07Clzk1w/vE33+Kw37yirmebJzVY/TziDV3ARoQH7rxWF8WavPD33f7Ca7gbgTjDyzl9ZGyjR5aLuI6v9LH5x/gkS3AMR+/+h6lsvXjdHezHTtF3u5jkxbcLiE1v+M8ZLfPwgXnf5kbwEyyCCDDDLIIIMMMsgggwwyyCCDDDLIIIMMMsgggwwyyCAubFbbznKwcqIAyAED+3+VZUY3iN73i993yaG/G/r269B7MLuVOpUNjEKPeF09PeWsnsMP0N/vQj/zfr5QQrbu/3/8F0MMLj8=",
+    "sectors": 60424192,
+    "expect": {
+     "error": "GPT header checksum failed",
+     "exact": true
+    }
+   },
+   {
+    "name": "backup table differs",
+    "first": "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",
+    "last": "eNrt2ns4lPkeAPCvUlHJpdyzinOwWynqdNGeREel1ro0ZgzDZFxyVxii7caKlKQbii5yGZ3Cuo6y1Eq0p1KOkNYpa9qmzaqnC9qyc14zPz1n3oYm8+7znD/eb4/H0/OY5/N+f9fv7/dO9unbTx9VLfxHwmW/ikqjjAaXotKA+jovSvmt4jupugUACiAMwaRx8L+xBcIgFLwhBCJBlsjG+RPL9tvxTl+i7jddb7r89lElUBC5AmVxPxj8IRy8sCfwhAjshyjfys6eV1QUTSnvbde3PhjfBirI15Tsyxp4v+vtm7yuIFdKQuqdrBp6WCpoIX+NuB+BtT8be4IIrBfCgTnmFsD7izbupGfeB5ecdS5GlgpzWLAW+VGj+yyC/ELoWVefoe1aMFMt08jiIgu2In+nuB+O9UCQDHmP5Kt7lHBt+PH0MzOyuJFxFCPYhfwEyT6LYF/e41hwZuwJevKbzNAuu7huSER+kbjPxuRQ7F+EjG2A9z0X6Nznbn/leKSinZnD+6kBipHfNrLPItBftfVEf/qFCNr+K9eK/1i1rQfakU8bP6IfhP3eRJB/MHr2gak6FvQk6448i99/6AQXkSvoF/dFZqjMIxDvu3Q0PnLOvOpU6NZpEBmepAEDyE+TH8FnEeofiLlpfHK2zoYCs/jVRq1qAZAuj/pf3Pd93/7DT0KMv86Ttf6GUT+lVLPc+JU9D+t/5G+aKPa5EGz9YWJP4Q9bhXuQ2Rh74oP5d6qjn8eNdawJ82P185PywG8i6v9JH/VZBPgXQu1N2xt51Dhetwkj/nMaDExC64/iqL45QfnfVaB0865/RY076z0lx93BFhIV0f435aM+EfmvUKDm7YmZ6XYo5+3MbSm5d0FL5Aqapkrwh/agEGwM+mOrsQ/qB9l8/bjPq6tjaqmp+y5OULLsjoTbU1H7T5PKN5fRD1BtrY/O2uGUSdtTNTshOhISp6H5L+5vxrwwbBfyF+7BxM3/k1UGm1b/eMblSPaN2MX5m+wgHflt4n4Mpvpg9Y/vmFdeyX5sXUjzzOd3XXJydPUeKam/gfZhX1mCL3sr4P0t1U893sxtcT9Xssju/mMtL2hXRuuPqoT+DxbWwD7Y77HuAx/MP3U7Natb5s65hjmTH86P+gX8VNH6o/YRn0WIr1yhl6dSPsWj6FRf8HRTuWswIHIFAkn+kB0krL+Hxv5Y2gDv32Gpyc39e4dr4fgCvrNgcwzAdHT+mC6Fz5LZ/7ridWzzoDU9SWnFijlBDktBAflpMyT4m8EPomWqAfA+f9+4L3K6lrjl6el6XJEf9w2ki1yBscYoPosw32vuzTO7t+RSYo1sa1glZZZgInIF8zVw68/QmAvH9HBC83826Nu5Q+M6I3PTyoLD53k0WID8JaP5xOUfsTiCGRA8mV6a4ahJ+6eROyxFfqW474W1/J+RP9usT/+HtNvOe47eS9mXnkID7nD+mqP4xOXP9ueXegbS6ck9y1pCvdpcYanIFVhq4s5/Pu/XfyLzb04xnVDtpMGsSt0qv11pGQ9WIn/NaD5x+XNXXZvx2xtDjwv3ktt/3T25ENYiP03cH5p3ot0nUrj/hArno+zr36zn50rrVbQZubZsxZUh1RaQjvzH0viyr3/PzmnoZNR3uKT/WFp//EmfPPCHfW2xzxFz+vzQX27f3fV03EVqoaDRdP6crB7gayNfdwSf2PPPhC3uWTun3qEe27bg6cxfzmoAXxftP/pin4sU1nve79t9rK2B91XDLjNateZQc61fTDrI/LkeFPTR+m8glc+S0XcXsO51mem7p8h/mWq96qU7mBig+kfc98d0fyTKMhLw/m8VRcXjC5qdyh0iCu/2/5oAfsjP/7hPxPmDaaX5e+Y7D4f4ZbX8DG2HdOAg/7G4742JrD/h/qmpdeHlvd/+m1ax/Bj/0RLs0pGPfGNDiT7R90/Vfp2d7gk3nLOvF06bJ1f2EEwMUf9L8om//zCuZ2oFbpzumtKSERVk53EI/JCfP5JP7Pw3XrO48GWFJ+V0ss6aAw7ur4Az7Hvh7v/YaP0ltv3nn7W5WvDHfxxT83wmcujQARwv5Pvg9n9PYQ3gQ7D/h4pW9E/RUxm7HzN6NbhZk4Hjg/ZfNm79DRI+QaCwF7YS5m9pquIVcF67FR3xrmPGvraBtSJXYM/GrX8s4Zl7qPYnsv74pq2E8y9FHv1ADrVmul/iGXBAPm00n7j6Q0XuQljZKXlKSb/i+t6nDxrBZdiPwr1/ENlEv/9QZrE7IsJ1XTjXvLWoufGB4BKFxl8UbvwPVZ7e2CwIxuaBN2H3/xZt75YH2ES55n8W4PWXzv61wBn2K3H3j2xsBAbJ/AR4f4rK+S8G2MwNB/SymowpuieAU4nu3ytH6X9Ra0SM4SYA7ytt7ElZv+AsJU1d911vXrUaFCO/UnqfJcv8Z9+z/6wlhHnYcN7K/OOsMOAiv3Y0X7wakSX/Drcy9TL5Cuqu6KtdD6lHlOAy8huk92XJP++RP2RuMHGombuj5WXMuknQiPwm6dvfB1sPpa2H8H7wIN3+XPlx572zoqzNq5rvwG3kt326zxqD3127WnGH7y1qcmuQq8VNjZ3QjvwHo/mb0dtgNrYjfFoliPc9nBcm+XbYuMXS/c1ODHgchofIf/wpPmvMftKTjrZTG6odcusyv+1Lq5UDPvKfjeYP2cGEnP9KmLl/NW2Y68xtdeI1H2IownPk90vjy37+W7WrJ84gg0vnMANjBOYNyjCAfIG474l7grAx3oPg/T7a8iutdT3USit+yrq3AX0AXHT+4krhy57/oOKhRVEbl1IumbxgrLD9mzooIH8NF1d/hWL60P1rCNLNCMk/r0AxMtqpyu2kwvesxauVkmAt8hOk8WXPf/KhfUu/M/RyS+no7Sn2rTWAxOH2r/qIb05I/kdrWqgzcp4wKlUyjSO2L/kOFKpQ/tL4sucfGFqXORg5kRFvuajOd/D8l5CI/Pwq3PkzHBt7xJ//Sp68mNV5vsLxyPrvafaq5UeBg/wGyT7R57+ysK+sYp4nO1f3Ou0MUs1LgEbkt12U4MtafX7o++Y02w3GnWDkm720NlKmyUP7RVT/X/rg/BMkvAUg9vtH17Ndvm6K9mama7/Yy3Fk2oLDJbT+Z4wX//5BuPD0J3sLkEEGGWSQQQYZZJBBBhlkkEEGGWSQQQYZZJBBBhlkkEEGcWGz2naWg5UTBUAOGNj/qy0zekD4vl/0vksO/d3wt1+H34PZrdSpamQUecTr6ukpZ/cefoD+fhf6mffzhVKydf//47+E1C5A",
+    "sectors": 60424192,
+    "expect": {
+     "error": "GPT table checksum/copy mismatch",
+     "exact": true
+    }
+   },
+   {
+    "name": "first snapshot short",
+    "first": "eNrt2gs4lOkeAPC/UlHJpdyzinOwWynqdNGeio6kVi6NGcMwGZfcFTNE240VKUk3FF1dRqewrqMstRLtqZQjpHU2a9qmzaqnC9qycz7j1fPMZ2gy3z7POc/z/Xs8iM/v+7/v977v/31nAMj4f45x0C0UCuWwr4TC9PGferXzBes1trMcLJ0oAHLAwP5ng0160cBP5NBvDP1Vg6Hvnw9+b7dKp6KeUeARp6unp3yu+8g49PPd6GPez5eKyd75349zZ+4+e1yx8B/xV/3Kyo3S61wKigNqa7wopXcK76Xo5gEooH6fNE7sui0QBqHgDSEQQag/seSAHf/MFeoB0/Wmy+8eUwKFQVeoLO4Hgz+Egxd2B57Axj6I8i3t7PkFBVGU0u5WfatDcS2ggnxNyT7R7d/x7m1OR5ArJT7lXmYVPSwFtJBvI+6zsfbnYHfAxnohHJhjbgG8v2jTLnrGQ3DJWuditFJhDgvWIj9ydJ9FkJ8PXetq07Vd82aqZRhZXGbBNuTvEvfDsR4IkiHvkXx1jyKetSCOfnZGJi8ilmIEu5EfL9lnEezLexwPzog5SU96mxHaYRfbCQnILxD3OZgciv1jy9gGeN9zgc5D3o7XjkfLWplZ/B/roBD5LSP7LAL91dtO9qZdYtMOXLtR+Mfq7V3Qinza+BH9IOzzZoL8Q1GzD07VsaAnWrXlWPz+fTu4DLrCXnF/0AyV+QkcNv+21T92zrjulO/WbhARnqgBfchPlR/BZxHqH4y+bXxqts7GPLO4NUbNagGQJo/6X9z3/dD+Q3dCjL/Ok7X+llEvpViz1Pi1PR/rf+Rvnih2XQg2/zCxu/CHbaI1yGyMPTFs/J1u6+XzYhyrwvxYvYLEHPCbiPp/0kd9FgH+pVB709Z6PjWW32nCiPucBn2T0PyjOKpvTlD+9xUonfybX1Fjz3tPyXJ3sIUERbT+TfmoT0T+KxSoOXujZ7odzno3c3ty9n3QGnSFDVMl+ANrUAj2DPpjs7EP6gfZfP3Yzysro6upKfsvT1Ba2RkBd6ei9p8mlW8uox+g2lwblbnTKYO2t2J2fFQEJExD438arv7ywfRwURXCJnD8n6ow2Lzmh7MuR8/dilmcu9kO0pDfIu5HY6oPVv/4jnnmlezH1IQ0znxx3yUrS1fvsZL6W2gd8pUl+LK3At7fWvnM4+3cJvcLRYvsHj7R8oJWZTT/qEro/2BRDeyDfR7rOjBs/KnbqVneMXfONsya/Gh+5C/gp4rmH7WP+CxCfOUyvRyV0ikeBad7gqebyt2APjW0D5TkD9hBovp74NkfSxvg/XssNbm5f29zzR+fJ3AWbokGmI72H9Ol8Fky+xvK3sQ09lvRE5VWrJgT5LAUFJCfOkOCvwX8IEqmGgDvC/aP+yKrY4lbjp6uxzX5cV9D2qArNNYYxWcR5nvNvX12z9ZsSoyRbRWrqGQlmAy6wvkauPln4JkLx/RwQvN/3u/bvlPjJiNj86q8Ixf5NFiA/CWj+cTlz17MZgYET6YXpztq0v5p5A5LkV8u7nthLf9n5M8x69H/PvWu895jD5L3pyXTgDeUv+YoPnH5c/wFxZ6BdHpS17KmUK8WV1g66ApXauL2fz4f5n8i829MNp1Q6aTBrEjZJr9DaRkfViHfZjSfuPx5q2/M+O2tocelB0mtv+6ZnA9rkZ8q7g+Mu8HVJ0K0/oSKxqPs89+sFxeKa1W0Gdm2HMVVIZUWkIb8J9L4ss9/zy9o6KTXtrmk/VBce+JpjzwIhnxtseuI2X0O95fbd3Y8G3eZmi+sN50/J7MLBNrI1x3BJ3b/M2Gre+auqfeox7cveDbzl/MaINBF64++2HURonrP+0O7j7U18L5q2FVGs9YcarbVy0mHmD/XgoI+mv8NpPJZMvruQtaDDjN992T5L1OsVr9yBxMDVP+I+/6Y7o9EWZ4EvP9bWUHh+LxGp1IHdv793l/jwQ/5uR/3idh/MC01f8947+EQt6xakK7tkAZc5D8R970xkfUnnD81NC+8uu+bf9PKlh8XPF6CHToKkG9sKNEn+vyp0q+93T3+lvO5m/nT5smVPAITQ9T/knzizz+Ma5lagZumuyY3pUcG2XkcBj/k547kEzv+jW0W578q86ScSdKxOejg/hq4Q74X7vyPg+ZfYtt//nnr63l//McxJcdnIpcObcD1Qr4Pbv33FNUAPgT7f6hoRf0YNZWx5wmjW4OXORm4Pmj95eDm3yDRHQSKemEbYf7Whgp+HveNW8FR7xpmzBtrWDvoCu05uPmPJdpzD9T+RNYfX7cUcf+lyKcfzKJWTfdLOAsOyKeN5hNXf6jIXQorOS1PKepVXN/97Kd6cBnyI3GvPwzaRL/+oczitLHDdV24N7y1qNlxgeASiZ6/SNzzP1B5emOjIBgbB96Enf9btLxfHmAd6Zr7WYDXX9p71wJ3yC/HnT9ysCcwSOY7wPtTVC5+0cdhbjyol9lgTNE9CdxydP5ePkr/D7YGewwnAXhfaVNX8voF5ymp6rrvu3Mq1aAQ+eXS+yxZxj/ngf1nTSHMI4bzVuWeYIUBD/nVo/ni1Ygs+be5laiXyJdRd0dd73hEPaoEV5FfJ70vS/45j/0hY6OJQ9XcnU2votdNgnrkN0jf/j7YfChtPYT3g/vp9hdKTzjvmxVpZV7ReA/uIr/l033WGPzO6jWKO33vUJOag1wtbmvsglbk/zSaP/RqMAdbET6tEsT7Hs4LE33brN1i6P5mJ/s8jsAj5D/5FJ81Zj/xaVvL6Y2VDtk1Gd/0pFbLgQD5z0fzB+xgQvZ/Rczsv5rWzXXmNTvxGw8zFOEF8nul8WXf/63e3RVrkM6jc5mB0ULzOmXoQ75Q3PfE3UHYGM9B8H4Pbfm15pouarmlIHndu4AeAB7af/Gk8GXPv1/x8KLITUspV0xeMlbY/k0dFJBvw8PVX6GYPnD+GoJ0M0Lyz8lTjIhyqnA7pfAda/EapURYi/x4aXzZ8598eP/Sbw293JLbursKfasNIGGo/Ss+4psTkv+xqibqjKynjHKVDGP2jiXfgkIFyl8aX/b8A0NrMvojJjLiVi6q8e2/+CUkID+3Arf/DMeePeL3f0VPX85qv1jmeHT9dzR71dJjwEV+nWSf6P1fSdhXltEvkpwru512BanmxEM98lsuS/BlrT6H+75ZjXb9sScZuWavrIyUafLQehnV/1eG7X+CRKcAxL7/6OY5lw0NUd7MNO2X+7iOTFtwuCL2vjf48P6DcNHuT/YWIIMMMsgggwwyyCCDDDLIIIMMMsgggwwyyCCDDDLIIDb+C3ZcMq4=",
+    "last": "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",
+    "sectors": 60424192,
+    "expect": {
+     "error": "Incomplete GPT snapshot",
+     "exact": true
+    }
+   },
+   {
+    "name": "no gpt",
+    "first": "eNrtwTEBAAAAwqD1T20MH6AAAAAAAAAAAAAAAAAAAAAAgJcBRAAAAQ==",
+    "last": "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",
+    "sectors": 60424192,
+    "expect": {
+     "error": "Missing or ambiguous GPT logical sector size",
+     "exact": true
+    }
+   },
+   {
+    "name": "overlapping partitions",
+    "first": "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",
+    "last": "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",
+    "sectors": 60424192,
+    "expect": {
+     "error": "Overlapping GPT partitions",
+     "exact": true
+    }
+   },
+   {
+    "name": "partition beyond usable",
+    "first": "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",
+    "last": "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",
+    "sectors": 60424192,
+    "expect": {
+     "error": "GPT partition outside usable bounds: userdata",
+     "exact": true
+    }
+   },
+   {
+    "name": "unaligned gap",
+    "first": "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",
+    "last": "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",
+    "sectors": 60424192,
+    "expect": {
+     "value": {
+      "sector_size": 512,
+      "front": 34,
+      "tail": 60424159,
+      "parts": [
+       {
+        "n": 1,
+        "start": 2048,
+        "end": 133119,
+        "name": "prodnv"
+       },
+       {
+        "n": 2,
+        "start": 133120,
+        "end": 135167,
+        "name": "miscdata"
+       },
+       {
+        "n": 3,
+        "start": 135168,
+        "end": 137215,
+        "name": "misc"
+       },
+       {
+        "n": 4,
+        "start": 137216,
+        "end": 149503,
+        "name": "trustos_a"
+       },
+       {
+        "n": 5,
+        "start": 149504,
+        "end": 161791,
+        "name": "trustos_b"
+       },
+       {
+        "n": 6,
+        "start": 161792,
+        "end": 163839,
+        "name": "sml_a"
+       },
+       {
+        "n": 7,
+        "start": 163840,
+        "end": 165887,
+        "name": "sml_b"
+       },
+       {
+        "n": 8,
+        "start": 165888,
+        "end": 176127,
+        "name": "uboot_a"
+       },
+       {
+        "n": 9,
+        "start": 176128,
+        "end": 186367,
+        "name": "uboot_b"
+       },
+       {
+        "n": 10,
+        "start": 186368,
+        "end": 219135,
+        "name": "uboot_log"
+       },
+       {
+        "n": 11,
+        "start": 219136,
+        "end": 260095,
+        "name": "logo_a"
+       },
+       {
+        "n": 12,
+        "start": 260096,
+        "end": 301055,
+        "name": "logo_b"
+       },
+       {
+        "n": 13,
+        "start": 301056,
+        "end": 317439,
+        "name": "fbootlogo"
+       },
+       {
+        "n": 14,
+        "start": 317440,
+        "end": 419839,
+        "name": "nr_fixnv1_a"
+       },
+       {
+        "n": 15,
+        "start": 419840,
+        "end": 522239,
+        "name": "nr_fixnv1_b"
+       },
+       {
+        "n": 16,
+        "start": 522240,
+        "end": 624639,
+        "name": "nr_fixnv2_a"
+       },
+       {
+        "n": 17,
+        "start": 624640,
+        "end": 727039,
+        "name": "nr_fixnv2_b"
+       },
+       {
+        "n": 18,
+        "start": 727040,
+        "end": 839679,
+        "name": "nr_runtimenv1"
+       },
+       {
+        "n": 19,
+        "start": 839680,
+        "end": 952319,
+        "name": "nr_runtimenv2"
+       },
+       {
+        "n": 20,
+        "start": 952320,
+        "end": 956415,
+        "name": "persist"
+       },
+       {
+        "n": 21,
+        "start": 956416,
+        "end": 972799,
+        "name": "ztecfg"
+       },
+       {
+        "n": 22,
+        "start": 972800,
+        "end": 1038335,
+        "name": "ztepersist"
+       },
+       {
+        "n": 23,
+        "start": 1038336,
+        "end": 1140735,
+        "name": "nr_modem_a"
+       },
+       {
+        "n": 24,
+        "start": 1140736,
+        "end": 1243135,
+        "name": "nr_modem_b"
+       },
+       {
+        "n": 25,
+        "start": 1243136,
+        "end": 1245183,
+        "name": "nr_deltanv_a"
+       },
+       {
+        "n": 26,
+        "start": 1245184,
+        "end": 1247231,
+        "name": "nr_deltanv_b"
+       },
+       {
+        "n": 27,
+        "start": 1247232,
+        "end": 1349631,
+        "name": "nr_phy_a"
+       },
+       {
+        "n": 28,
+        "start": 1349632,
+        "end": 1452031,
+        "name": "nr_phy_b"
+       },
+       {
+        "n": 29,
+        "start": 1452032,
+        "end": 1454079,
+        "name": "pm_sys_a"
+       },
+       {
+        "n": 30,
+        "start": 1454080,
+        "end": 1456127,
+        "name": "pm_sys_b"
+       },
+       {
+        "n": 31,
+        "start": 1456128,
+        "end": 1488895,
+        "name": "ch_sys_a"
+       },
+       {
+        "n": 32,
+        "start": 1488896,
+        "end": 1521663,
+        "name": "ch_sys_b"
+       },
+       {
+        "n": 33,
+        "start": 1521664,
+        "end": 1523711,
+        "name": "teecfg_a"
+       },
+       {
+        "n": 34,
+        "start": 1523712,
+        "end": 1525759,
+        "name": "teecfg_b"
+       },
+       {
+        "n": 35,
+        "start": 1525760,
+        "end": 1546239,
+        "name": "hypervsior_a"
+       },
+       {
+        "n": 36,
+        "start": 1546240,
+        "end": 1566719,
+        "name": "hypervsior_b"
+       },
+       {
+        "n": 37,
+        "start": 1566720,
+        "end": 1697791,
+        "name": "boot_a"
+       },
+       {
+        "n": 38,
+        "start": 1697792,
+        "end": 1828863,
+        "name": "boot_b"
+       },
+       {
+        "n": 39,
+        "start": 1828864,
+        "end": 2033663,
+        "name": "vendor_boot_a"
+       },
+       {
+        "n": 40,
+        "start": 2033664,
+        "end": 2238463,
+        "name": "vendor_boot_b"
+       },
+       {
+        "n": 41,
+        "start": 2238464,
+        "end": 2254847,
+        "name": "init_boot_a"
+       },
+       {
+        "n": 42,
+        "start": 2254848,
+        "end": 2271231,
+        "name": "init_boot_b"
+       },
+       {
+        "n": 43,
+        "start": 2271232,
+        "end": 2287615,
+        "name": "dtb_a"
+       },
+       {
+        "n": 44,
+        "start": 2287616,
+        "end": 2303999,
+        "name": "dtb_b"
+       },
+       {
+        "n": 45,
+        "start": 2304000,
+        "end": 2320383,
+        "name": "dtbo_a"
+       },
+       {
+        "n": 46,
+        "start": 2320384,
+        "end": 2336767,
+        "name": "dtbo_b"
+       },
+       {
+        "n": 47,
+        "start": 2336768,
+        "end": 6531071,
+        "name": "super"
+       },
+       {
+        "n": 48,
+        "start": 6531072,
+        "end": 6662143,
+        "name": "cache"
+       },
+       {
+        "n": 49,
+        "start": 6662144,
+        "end": 7686143,
+        "name": "blackbox"
+       },
+       {
+        "n": 50,
+        "start": 7686144,
+        "end": 7688191,
+        "name": "vbmeta_a"
+       },
+       {
+        "n": 51,
+        "start": 7688192,
+        "end": 7690239,
+        "name": "vbmeta_b"
+       },
+       {
+        "n": 52,
+        "start": 7690240,
+        "end": 7821311,
+        "name": "metadata"
+       },
+       {
+        "n": 53,
+        "start": 7821312,
+        "end": 7841791,
+        "name": "sysdumpdb"
+       },
+       {
+        "n": 54,
+        "start": 7841792,
+        "end": 12036095,
+        "name": "fulldumpdb"
+       },
+       {
+        "n": 55,
+        "start": 12036096,
+        "end": 12038143,
+        "name": "vbmeta_system_a"
+       },
+       {
+        "n": 56,
+        "start": 12038144,
+        "end": 12040191,
+        "name": "vbmeta_system_b"
+       },
+       {
+        "n": 57,
+        "start": 12040192,
+        "end": 12042239,
+        "name": "vbmeta_vendor_a"
+       },
+       {
+        "n": 58,
+        "start": 12042240,
+        "end": 12044287,
+        "name": "vbmeta_vendor_b"
+       },
+       {
+        "n": 59,
+        "start": 12044288,
+        "end": 12046335,
+        "name": "vbmeta_system_ext_a"
+       },
+       {
+        "n": 60,
+        "start": 12046336,
+        "end": 12048383,
+        "name": "vbmeta_system_ext_b"
+       },
+       {
+        "n": 61,
+        "start": 12048384,
+        "end": 12050431,
+        "name": "vbmeta_product_a"
+       },
+       {
+        "n": 62,
+        "start": 12050432,
+        "end": 12052479,
+        "name": "vbmeta_product_b"
+       },
+       {
+        "n": 63,
+        "start": 12052480,
+        "end": 12054527,
+        "name": "vbmeta_odm_a"
+       },
+       {
+        "n": 64,
+        "start": 12054528,
+        "end": 12056575,
+        "name": "vbmeta_odm_b"
+       },
+       {
+        "n": 65,
+        "start": 12056576,
+        "end": 12058623,
+        "name": "avbmeta_rs_a"
+       },
+       {
+        "n": 66,
+        "start": 12058624,
+        "end": 12060671,
+        "name": "avbmeta_rs_b"
+       },
+       {
+        "n": 67,
+        "start": 12060672,
+        "end": 12077055,
+        "name": "common_rs1_a"
+       },
+       {
+        "n": 68,
+        "start": 12077056,
+        "end": 12093439,
+        "name": "common_rs1_b"
+       },
+       {
+        "n": 69,
+        "start": 12093440,
+        "end": 12126207,
+        "name": "common_rs2_a"
+       },
+       {
+        "n": 70,
+        "start": 12126208,
+        "end": 12158975,
+        "name": "common_rs2_b"
+       },
+       {
+        "n": 71,
+        "start": 12158976,
+        "end": 12167167,
+        "name": "ise_a"
+       },
+       {
+        "n": 72,
+        "start": 12167168,
+        "end": 12175359,
+        "name": "ise_b"
+       },
+       {
+        "n": 73,
+        "start": 12175360,
+        "end": 12244991,
+        "name": "isedata"
+       },
+       {
+        "n": 74,
+        "start": 12244992,
+        "end": 12275711,
+        "name": "calinv"
+       },
+       {
+        "n": 75,
+        "start": 12275712,
+        "end": 52023296,
+        "name": "userdata"
+       },
+       {
+        "n": 76,
+        "start": 60000000,
+        "end": 60000099,
+        "name": "tail"
+       }
+      ],
+      "empty": [
+       76,
+       77,
+       78,
+       79,
+       80,
+       81,
+       82,
+       83,
+       84,
+       85,
+       86,
+       87,
+       88,
+       89,
+       90,
+       91,
+       92,
+       93,
+       94,
+       95,
+       96,
+       97,
+       98,
+       99,
+       100,
+       101,
+       102,
+       103,
+       104,
+       105,
+       106,
+       107,
+       108,
+       109,
+       110,
+       111,
+       112,
+       113,
+       114,
+       115,
+       116,
+       117,
+       118,
+       119,
+       120,
+       121,
+       122,
+       123,
+       124,
+       125,
+       126,
+       127
+      ],
+      "gaps": [
+       [
+        52025344,
+        7972864
+       ],
+       [
+        60000256,
+        419840
+       ]
+      ],
+      "largest": 7972864
+     }
+    }
+   }
+  ]
+ }
+}

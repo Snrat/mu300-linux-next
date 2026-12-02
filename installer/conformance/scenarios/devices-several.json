@@ -1,9 +1,31 @@
 {
   "mode": "--devices",
   "comment": "USB, wireless and an unauthorized device at once.",
-  "device": {"profile": "u30air",
-             "more_devices": [{"serial": "192.168.77.1:5555", "state": "device", "product": "U30Air",
-                               "model": "U30_Air", "device": "U30Air"},
-                              {"serial": "FUSIONAUTH02", "state": "unauthorized"}]},
-  "reference": {"kind": "protocol", "requests": [{"command": "devices"}]}
+  "device": {
+    "profile": "u30air",
+    "more_devices": [
+      {
+        "serial": "192.168.77.1:5555",
+        "state": "device",
+        "product": "U30Air",
+        "model": "U30_Air",
+        "device": "U30Air"
+      },
+      {
+        "serial": "FUSIONAUTH02",
+        "state": "unauthorized"
+      }
+    ]
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "devices"
+      }
+    ]
+  },
+  "go": {
+    "kind": "protocol"
+  }
 }

@@ -62,6 +62,19 @@ class Conformance(unittest.TestCase):
                                  '--compare'], capture_output=True, text=True, timeout=1800)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_go_engine_matches_the_baselines(self):
+        """Every scenario with a "go" section, run by the Go engine, gives the reference's baseline (the
+        others are reported as pending)."""
+        go, version = go_version()
+        if not sys.platform.startswith('linux') or not shutil.which('bwrap'):
+            self.skipTest('the storage level needs Linux with bubblewrap')
+        if not go or not version or version < (1, 27):
+            self.skipTest('Go 1.27 or newer is not installed')
+        result = subprocess.run([sys.executable, str(TOP / 'installer/conformance/run.py')],
+                                capture_output=True, text=True, timeout=1800)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn('different', result.stdout)
+
 
 class RealBoot(unittest.TestCase):
     """Local only: a device's stock boot (FUSION_TEST_BOOT_TEMPLATE) and a release's boot-components.bin

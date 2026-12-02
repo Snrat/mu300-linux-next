@@ -764,6 +764,185 @@ def check_boot():
     return 1 if changed else 0
 
 
+STORAGE_VECTORS = TOP / 'installer/engine/internal/storage/testdata/vectors.json'
+
+
+def value_outcome(fn):
+    try:
+        return {'value': fn()}
+    except Exception as error:  # noqa: BLE001 - the vector records what Python does, whatever it raises
+        return {'error': str(error), 'exact': type(error) is ValueError}
+
+
+def inventory_text(**values):
+    """An inventory script's output: the eMMC U30 Air of installer/conformance, with VALUES changed."""
+    lines = dict(FAMILY='mu300', NODE='mmcblk0p75', DISK='mmcblk0', STORAGE_KIND='emmc', IDENTITY_KIND='mmc-cid',
+                 CID='0123456789abcdef0123456789abcdef', SECTOR_SIZE='512', START='12275712', SIZE='39747584',
+                 DISK_SIZE='60424192', FREE='15060292', STATE='encrypted', TYPE='file', SOURCE='/dev/block/dm-45',
+                 MAGIC='7e2250ae', EXT='7cd7')
+    lines.update(values)
+    return ''.join(f'{k}={v}\n' for k, v in lines.items() if v is not None)
+
+
+def storage_vectors():
+    storage = runpy.run_path(str(TOP / 'installer/backend/storage.py'))
+    gpt = runpy.run_path(str(TOP / 'installer/backend/gpt.py'))
+    device = runpy.run_path(str(TOP / 'installer/conformance/device.py'))
+    import zlib
+
+    parse = {
+        'emmc': inventory_text(),
+        'emmc with root': inventory_text(ROOT='mmcblk0p76'),
+        'emmc with tf': inventory_text(TF='/dev/block/mmcblk1p1'),
+        'ufs': inventory_text(NODE='sda12', DISK='sda', STORAGE_KIND='ufs', IDENTITY_KIND='ufs-sysfs-v1',
+                              SECTOR_SIZE='4096', START='1048576', SIZE='8388608', DISK_SIZE='244277248'),
+        'e5 ufs without descriptor': inventory_text(FAMILY='e5', NODE='sda12', DISK='sda', STORAGE_KIND='ufs',
+                                                    IDENTITY_KIND='ufs-sysfs-v1', SECTOR_SIZE='4096', START='1048576',
+                                                    SIZE='8388608', DISK_SIZE='244277248'),
+        'no family line': inventory_text(FAMILY=None),
+        'no storage kind': inventory_text(STORAGE_KIND=None),
+        'no sector size': inventory_text(SECTOR_SIZE=None),
+        'short cid': inventory_text(CID='0123'),
+        'upper-case cid': inventory_text(CID='0123456789ABCDEF0123456789ABCDEF'),
+        'other disk': inventory_text(DISK='mmcblk1'),
+        'emmc kind on sda': inventory_text(NODE='sda12', DISK='sda'),
+        'ufs kind on mmcblk': inventory_text(STORAGE_KIND='ufs'),
+        'unknown kind': inventory_text(STORAGE_KIND='nvme'),
+        'sector 1024': inventory_text(SECTOR_SIZE='1024'),
+        'sector not a number': inventory_text(SECTOR_SIZE='big'),
+        'negative start': inventory_text(START='-2048'),
+        'start not a number': inventory_text(START='12x'),
+        'start with spaces': inventory_text(START=' 12275712 '),
+        'misaligned for 4096': inventory_text(SECTOR_SIZE='4096', START='12275713'),
+        'empty userdata': inventory_text(SIZE='0'),
+        'beyond the disk': inventory_text(SIZE='48148480'),
+        'root on another disk': inventory_text(ROOT='mmcblk1p1'),
+        'invalid root node': inventory_text(ROOT='dm-3'),
+        'no free line': inventory_text(FREE=None),
+        'no node line': inventory_text(NODE=None),
+        'invalid node': inventory_text(NODE='dm-45'),
+        'value with =': inventory_text(SOURCE='/dev/block/a=b'),
+        'later line wins': inventory_text() + 'START=2048\n',
+        'noise lines': 'mu300 storage\n' + inventory_text() + 'no assignment here\n\n',
+        'crlf': inventory_text().replace('\n', '\r\n'),
+    }
+    nodes = ['mmcblk0p75', 'mmcblk0p1', 'mmcblk12p10', 'sda12', 'sdb3', 'mmcblk0', 'mmcblk0p0', 'mmcblk0p01',
+             'sda0', 'dm-45', '', 'mmcblk0p75x', 'sdA1', 'sd1', 'loop0']
+    infos = {'emmc 512': {'NODE': 'mmcblk0p75', 'DISK_SIZE': 60424192},
+             'ufs 4096': {'NODE': 'sda12', 'DISK_SIZE': 244277248, 'SECTOR_SIZE': 4096},
+             'emmc explicit 512': {'NODE': 'mmcblk0p3', 'DISK_SIZE': 30535680, 'SECTOR_SIZE': 512}}
+
+    def snapshot(partitions):
+        first, last = device['gpt'](partitions, 'VECTORS')
+        return first, last
+
+    def pack(data):
+        return base64.b64encode(zlib.compress(data, 9)).decode()
+
+    sectors = device['DISK_SECTORS']
+    layouts = {name: device['U30AIR'] + rows for name, rows in device['LAYOUTS'].items()}
+    gpts = {}
+    for name, partitions in layouts.items():
+        gpts[name] = snapshot(partitions)
+    first, last = gpts['stock']
+    broken = bytearray(first)
+    broken[512 + 30] ^= 1
+    gpts['primary header damaged'] = (bytes(broken), last)
+    other = bytearray(last)
+    other[56] ^= 1
+    gpts['backup table differs'] = (first, bytes(other))
+    gpts['first snapshot short'] = (first[:-512], last)
+    gpts['no gpt'] = (bytes(len(first)), last)
+    gpts['overlapping partitions'] = snapshot(device['U30AIR'] + [('userdata', 12275712, 39747584),
+                                                                  ('mu300root', 52021248, 8388608)])
+    gpts['partition beyond usable'] = snapshot(device['U30AIR'] + [('userdata', 12275712, 48148480)])
+    gpts['unaligned gap'] = snapshot(device['U30AIR'] + [('userdata', 12275712, 39747585),
+                                                         ('tail', 60000000, 100)])
+    return {
+        'inventory': [{'name': 'mu300', 'expect': {'value': storage['inventory_script'](None, 'mu300')}}],
+        'parse': [{'name': name, 'text': text, 'expect': value_outcome(lambda t=text: storage['parse_inventory'](t))}
+                  for name, text in parse.items()],
+        'disk_node': [{'name': node or '(empty)', 'node': node,
+                       'expect': value_outcome(lambda n=node: storage['disk_node'](n))} for node in nodes],
+        'header_commands': [{'name': name, 'info': info,
+                             'expect': value_outcome(lambda i=info: list(storage['gpt_header_commands'](i)))}
+                            for name, info in infos.items()],
+        'gpt': [{'name': name, 'first': pack(f), 'last': pack(l), 'sectors': sectors,
+                 'expect': value_outcome(lambda f=f, l=l: json.loads(json.dumps(gpt['gpt_space'](f, l, sectors))))}
+                for name, (f, l) in gpts.items()],
+    }
+
+
+TRANSPORT_VECTORS = TOP / 'installer/engine/internal/adb/testdata/vectors.json'
+
+
+def transport_vectors():
+    """adb_endpoint, wireless_serial, shlex.quote and diagnostics.redact, decided by the backend."""
+    import shlex
+    # transport.py imports its siblings relatively; only its two pure functions are needed here
+    source = (TOP / 'installer/backend/transport.py').read_text(encoding='utf-8')
+    namespace = {}
+    exec('import ipaddress, re\n' + source[source.index('def adb_endpoint'):source.index('class Adb:')], namespace)
+    redact = runpy.run_path(str(TOP / 'installer/backend/diagnostics.py'))['redact']
+    endpoints = ['192.168.77.1', '192.168.77.1:5555', '192.168.77.1:40123', '192.168.077.1', '256.1.1.1',
+                 '192.168.77.1:0', '192.168.77.1:65536', '192.168.77.1:-1', ' 10.0.0.2:5555 ', 'Phone.Local',
+                 'phone-1.lan:7000', '-phone', 'a..b', 'a' * 64, '[fe80::1]', '[FE80::1]:5555', 'fe80::1',
+                 '[::ffff:1.2.3.4]:5', '::1', '[::1', '', ':5555', 'host:port', '1.2.3.4:5555:6', '[fe80::1%eth0]',
+                 'x' * 271, '10.0.0.1:05555', 'adb-ABC._adb-tls-connect._tcp']
+    serials = ['192.168.77.1:5555', '192.168.77.1', 'FUSIONCONF01', 'emulator-5554', 'Phone.local:5555',
+               'phone.local:5555', '[fe80::1]:5555', 'adb-R58M123ABC-xyz._adb-tls-connect._tcp',
+               'adb-R58M123ABC-xyz._adb-tls-connect._tcp.', 'adb-._adb-tls-connect._tcp', '10.0.0.1:05555',
+               '10.0.0.1:5555 ']
+    quotes = ['', 'abc', 'a b', "it's", 'getprop ro.product.model', '/data/local/tmp/x', 'a=b,c:d@e%f+g',
+              'mkdir -p /x; chown 2000:2000 /x', '$HOME', 'tab\there', 'naïve', "'", '-n']
+    secrets = ['FUSIONCONF01', 'hunter2', '']
+    texts = ['ADB -s FUSIONCONF01 shell id', 'password=hunter2 next', "WIFI_KEY='abc def' rest",
+             'token: xyz;more', '密码=abc', 'cid 0123456789abcdef0123456789ABCDEF end', '\x1b[31mred\x1b[0m\x00x',
+             'key = value, other', 'nothing secret', 'Ssid key:val', 'a_password = "q w" b']
+    return {
+        'endpoint': [{'name': repr(v), 'value': v, 'expect': value_outcome(lambda v=v: namespace['adb_endpoint'](v))}
+                     for v in endpoints],
+        'wireless': [{'name': repr(v), 'value': v, 'expect': {'value': namespace['wireless_serial'](v)}}
+                     for v in serials],
+        'quote': [{'name': repr(v), 'value': v, 'expect': {'value': shlex.quote(v)}} for v in quotes],
+        'redact': [{'name': repr(v), 'value': v, 'secrets': secrets, 'expect': {'value': redact(v, secrets)}}
+                   for v in texts],
+    }
+
+
+def check_kind(path, fresh):
+    stored = json.loads(path.read_text(encoding='utf-8'))['vectors']
+    changed = []
+    for kind, items in fresh.items():
+        old = {v['name']: v['expect'] for v in stored.get(kind, [])}
+        for v in items:
+            if v['name'] not in old or not same(old[v['name']], v['expect']):
+                changed.append(f'{kind}: {v["name"]}')
+        if len(old) != len(items):
+            changed.append(f'{kind}: the number of vectors changed')
+    for name in changed[:20]:
+        print(f'changed: {name}', file=sys.stderr)
+    print(f'{path.name}: {sum(len(v) for v in fresh.values())} vectors, {len(changed)} changed')
+    return 1 if changed else 0
+
+
+def check_storage():
+    stored = json.loads(STORAGE_VECTORS.read_text(encoding='utf-8'))['vectors']
+    fresh = storage_vectors()
+    changed = []
+    for kind, items in fresh.items():
+        old = {v['name']: v['expect'] for v in stored.get(kind, [])}
+        for v in items:
+            if v['name'] not in old or not same(old[v['name']], v['expect']):
+                changed.append(f'{kind}: {v["name"]}')
+        if len(old) != len(items):
+            changed.append(f'{kind}: the number of vectors changed')
+    for name in changed[:20]:
+        print(f'changed: {name}', file=sys.stderr)
+    print(f'{STORAGE_VECTORS.name}: {sum(len(v) for v in fresh.values())} vectors, {len(changed)} changed')
+    return 1 if changed else 0
+
+
 def write(path, vectors):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({'source': 'installer/engine/vectors/generate.py', 'vectors': vectors},
@@ -781,12 +960,12 @@ def check():
     for name, want, got in changed:
         print(f'{name}: stored {want}, Python now {got}', file=sys.stderr)
     print(f'{SIG_VECTORS.name}: {len(data["vectors"])} vectors, {len(changed)} changed')
-    return (1 if changed else 0) | check_profile() | check_bundle() | check_boot()
+    return (1 if changed else 0) | check_profile() | check_bundle() | check_boot() | check_storage() | check_kind(TRANSPORT_VECTORS, transport_vectors())
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    ap.add_argument('kind', nargs='?', choices=('sig', 'profile', 'bundle', 'boot'))
+    ap.add_argument('kind', nargs='?', choices=('sig', 'profile', 'bundle', 'boot', 'storage', 'transport'))
     ap.add_argument('--check', action='store_true')
     ap.add_argument('--release-index', help='directory with a signed fusion-index.json')
     ap.add_argument('--extension-catalog', help='directory with a signed fusion-extensions.json')
@@ -804,6 +983,12 @@ def main(argv=None):
         return 0
     if args.kind == 'boot':
         write_boot(boot_vectors())
+        return 0
+    if args.kind == 'storage':
+        write(STORAGE_VECTORS, storage_vectors())
+        return 0
+    if args.kind == 'transport':
+        write(TRANSPORT_VECTORS, transport_vectors())
         return 0
     ap.error('give a kind or --check')
 

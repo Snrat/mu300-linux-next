@@ -74,3 +74,21 @@ func SplitLines(text string) []string {
 	}
 	return lines
 }
+
+// ShlexQuote is Python's shlex.quote: the text unchanged when it holds only ASCII letters, digits and
+// @%+=:,./-_, otherwise single-quoted with each ' written as '"'"'.
+func ShlexQuote(s string) string {
+	if s == "" {
+		return "''"
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.IndexByte("_@%+=:,./-", c) >= 0) {
+			return "'" + strings.ReplaceAll(s, "'", `'"'"'`) + "'"
+		}
+	}
+	return s
+}
+
+// Split is Python's str.split() without arguments: runs of whitespace separate, none at either end.
+func Split(s string) []string { return strings.FieldsFunc(s, IsSpace) }

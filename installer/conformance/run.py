@@ -71,12 +71,16 @@ class Normalizer:
         return value
 
 
-def build_fakeadb(work):
-    binary = work / 'bin/fakeadb'
+def build_go(work, program):
+    binary = work / 'bin' / program
     binary.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run(['go', 'build', '-o', str(binary), './cmd/fakeadb'], cwd=ENGINE, check=True,
+    subprocess.run(['go', 'build', '-o', str(binary), './cmd/' + program], cwd=ENGINE, check=True,
                    env={**os.environ, 'GOTOOLCHAIN': 'local', 'CGO_ENABLED': '0'})
     return binary
+
+
+def build_fakeadb(work):
+    return build_go(work, 'fakeadb')
 
 
 def trace(device_dir, normalizer):
@@ -117,7 +121,7 @@ def files(state, normalizer):
     return out
 
 
-def run_one(name, scenario_path, root, bundle, fakeadb, reference, compare=False):
+def run_one(name, scenario_path, root, bundle, fakeadb, reference, compare=False, engine=None):
     scenario = json.loads(scenario_path.read_text(encoding='utf-8'))
     work = root / name
     if work.exists():
@@ -135,13 +139,31 @@ def run_one(name, scenario_path, root, bundle, fakeadb, reference, compare=False
         subprocess.run([sys.executable, str(HERE / 'reference.py'), str(scenario_path), str(bundle), str(state),
                         str(observed)], env=env, check=True, timeout=scenario.get('timeout', 600))
     else:
-        if 'go' not in scenario:
+        go = scenario.get('go')
+        if go is None:
             return 'pending', 'the Go engine has no ' + scenario.get('mode', name) + ' yet'
-        raise NotImplementedError('Go scenarios arrive with the engine commands (G2)')
+        if go['kind'] == 'protocol':
+            # the scenario's own requests, sent to the Go engine's protocol server
+            subprocess.run([sys.executable, str(HERE / 'reference.py'), str(scenario_path), str(bundle), str(state),
+                            str(observed)], env={**env, 'FUSION_PROTOCOL_SERVER': str(engine)}, check=True,
+                           timeout=scenario.get('timeout', 600))
+        else:
+            serial = scenario['device'].get('serial', 'FUSIONCONF01')
+            args = [a.replace('<BUNDLE>', str(bundle)).replace('<STATE>', str(state)).replace('<SERIAL>', serial)
+                    for a in go['args']]
+            result = subprocess.run([str(engine), *args], env=env, capture_output=True, text=True,
+                                    timeout=scenario.get('timeout', 600))
+            (work / 'go-stdout.txt').write_text(result.stdout, encoding='utf-8')
+            (work / 'go-stderr.txt').write_text(result.stderr, encoding='utf-8')
+            if result.returncode != go.get('exit', 0):
+                return 'different', (f'exit {result.returncode}, expected {go.get("exit", 0)}\n'
+                                     + (result.stderr or result.stdout)[-1500:])
+            observed.write_text('', encoding='utf-8')
     normalizer = Normalizer(work, bundle, state)
     host = [normalizer.value(json.loads(line)) for line in observed.read_text(encoding='utf-8').splitlines()]
     lines = [json.dumps(item, ensure_ascii=False, sort_keys=True)
              for item in trace(device_dir, normalizer) + host + files(state, normalizer)]
+    compared = (scenario.get('go') or {}).get('compare')
     baseline = BASELINES / (name + '.ndjson')
     if reference:
         errors = [item for item in host if item.get('kind') == 'error' or
@@ -156,6 +178,15 @@ def run_one(name, scenario_path, root, bundle, fakeadb, reference, compare=False
             baseline.write_text('\n'.join(lines) + '\n', encoding='utf-8')
             return 'recorded', f'{len(lines)} observations'
     expected = baseline.read_text(encoding='utf-8').splitlines()
+    if compared and not reference:
+        # a command-line scenario: the device traffic and the files, not the reference's protocol answers
+        host_kinds = ('response', 'event', 'result', 'error', 'file')
+
+        def keep(line):
+            kind = json.loads(line).get('kind')
+            # device trace lines carry the adb command's kind (shell, push, pull, devices, ...)
+            return kind in compared or 'adb' in compared and kind not in host_kinds
+        expected, lines = [l for l in expected if keep(l)], [l for l in lines if keep(l)]
     if lines == expected:
         return 'same', f'{len(lines)} observations'
     for i, (a, b) in enumerate(zip(expected + [''] * len(lines), lines + [''] * len(expected))):
@@ -184,11 +215,12 @@ def main(argv=None):
         root = Path(temporary.name)
     try:
         fakeadb = build_fakeadb(root)
+        engine = None if args.reference else build_go(root, 'fusion-install')
         bundle = args.bundle.absolute() if args.bundle else make_bundle.build(root / 'bundle-build')[1]
         results = {}
         for name in names:
             status, detail = run_one(name, SCENARIOS / (name + '.json'), root, bundle, fakeadb, args.reference,
-                                     args.compare)
+                                     args.compare, engine)
             results[name] = status
             print(f'{status:9} {name}: {detail}', flush=True)
         bad = [n for n, s in results.items() if s in ('failed', 'different')]

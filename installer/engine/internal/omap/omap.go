@@ -1,0 +1,97 @@
+// Package omap is an insertion-ordered JSON object: the order a Python dict keeps, so that files the
+// engine writes (identity.json, transaction.json) are byte for byte the backend's.
+package omap
+
+import (
+	"bytes"
+	"encoding/json"
+)
+
+// Map is an ordered string-keyed map. Setting an existing key keeps its place, as in a Python dict.
+type Map struct {
+	keys   []string
+	values map[string]any
+}
+
+// New is an empty map.
+func New() *Map { return &Map{values: map[string]any{}} }
+
+// Of is a map of KEY, VALUE pairs in order.
+func Of(pairs ...any) *Map {
+	m := New()
+	for i := 0; i+1 < len(pairs); i += 2 {
+		m.Set(pairs[i].(string), pairs[i+1])
+	}
+	return m
+}
+
+// Set stores VALUE under KEY.
+func (m *Map) Set(key string, value any) {
+	if _, ok := m.values[key]; !ok {
+		m.keys = append(m.keys, key)
+	}
+	m.values[key] = value
+}
+
+// Get returns KEY's value.
+func (m *Map) Get(key string) (any, bool) {
+	v, ok := m.values[key]
+	return v, ok
+}
+
+// Value returns KEY's value, nil when absent.
+func (m *Map) Value(key string) any { return m.values[key] }
+
+// Delete removes KEY.
+func (m *Map) Delete(key string) {
+	if _, ok := m.values[key]; !ok {
+		return
+	}
+	delete(m.values, key)
+	for i, k := range m.keys {
+		if k == key {
+			m.keys = append(m.keys[:i], m.keys[i+1:]...)
+			break
+		}
+	}
+}
+
+// Keys are the keys in order.
+func (m *Map) Keys() []string { return append([]string(nil), m.keys...) }
+
+// Len is the number of keys.
+func (m *Map) Len() int { return len(m.keys) }
+
+// MarshalJSON writes the keys in order, without HTML escaping (Python's json writes < > & as they are).
+func (m *Map) MarshalJSON() ([]byte, error) {
+	var b bytes.Buffer
+	b.WriteByte('{')
+	for i, k := range m.keys {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		key, err := encode(k)
+		if err != nil {
+			return nil, err
+		}
+		value, err := encode(m.values[k])
+		if err != nil {
+			return nil, err
+		}
+		b.Write(key)
+		b.WriteByte(':')
+		b.Write(value)
+	}
+	b.WriteByte('}')
+	return b.Bytes(), nil
+}
+
+func encode(v any) ([]byte, error) {
+	var b bytes.Buffer
+	e := json.NewEncoder(&b)
+	e.SetEscapeHTML(false)
+	if err := e.Encode(v); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(b.Bytes(), []byte{'\n'}), nil
+}

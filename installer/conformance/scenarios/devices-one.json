@@ -1,6 +1,18 @@
 {
   "mode": "--devices",
   "comment": "One authorized device: the list the installer shows before anything else.",
-  "device": {"profile": "u30air"},
-  "reference": {"kind": "protocol", "requests": [{"command": "devices"}]}
+  "device": {
+    "profile": "u30air"
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "devices"
+      }
+    ]
+  },
+  "go": {
+    "kind": "protocol"
+  }
 }

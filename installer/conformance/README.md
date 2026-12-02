@@ -8,7 +8,7 @@
 
 - [x] 假 adb：`installer/engine/internal/fakedev` 与 `cmd/fakeadb`。测试在 Linux 上跑脚本层和沙箱存储层（含“沙箱里的命令写不到主机”的检查），在 Windows 上跑脚本层。
 - [x] 测试包（`make_bundle.py`）、假设备（`device.py`）、参考驱动（`reference.py`）、运行器（`run.py`）和第一批 6 个基线：设备列表 2 个，`--check` 的只读部分 3 个（原厂布局、已安装、未加密且有空闲区），`--backup` 1 个。从全新组出的包重跑，结果与基线逐行相同；`tests/test_engine.py` 的 `Conformance` 在 Linux（bubblewrap、Go 1.27）上每次都这样重跑。
-- [ ] Go 侧：G2 起每实现一个模式就给对应场景加上 `go` 一节，与基线比对。
+- [x] Go 侧第一批（G2）：`devices-*` 和 `check-*` 由 Go 版的协议服务回答同样的请求，响应和设备轨迹与基线逐行相同；`backup-u30air` 由 `fusion-install --backup` 执行，设备轨迹和 17 个备份文件（含 `identity.json`、`checksums.json`）逐字节相同。`tests/test_engine.py` 的 `Conformance` 两个方向都跑。之后每实现一个模式，就给对应场景加上 `go` 一节。
 - [ ] 假 SSH（G3 之前）
 
 ## 组成

@@ -110,3 +110,16 @@ func TestRepositorySignersParse(t *testing.T) {
 		}
 	}
 }
+
+func TestSignersAreTheRepositorys(t *testing.T) {
+	data, err := os.ReadFile("../../../backend/fusion-signers")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != Signers {
+		t.Fatal("internal/sig/fusion-signers differs from installer/backend/fusion-signers; copy it")
+	}
+	if _, err := AllowedSigners(Signers); err != nil {
+		t.Fatal(err)
+	}
+}

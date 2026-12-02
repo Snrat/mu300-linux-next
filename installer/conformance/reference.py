@@ -16,6 +16,7 @@ In request parameters "<BUNDLE>" and "<SERIAL>" stand for the bundle and the sce
 OBSERVATIONS receives one JSON line per response and per transaction or notice event.
 """
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -45,8 +46,11 @@ def observe(message):
 
 def protocol(requests, bundle, state, out):
     log = (state.parent / 'backend-stderr.log').open('w', encoding='utf-8')
-    proc = subprocess.Popen([sys.executable, '-X', 'utf8', str(bundle / 'installer/backend_entry.py'),
-                             '--package-root', str(bundle), '--data-dir', str(state)],
+    # run.py sets FUSION_PROTOCOL_SERVER to the Go engine to run the same requests against it.
+    server = os.environ.get('FUSION_PROTOCOL_SERVER')
+    command = ([server, '--protocol'] if server else
+               [sys.executable, '-X', 'utf8', str(bundle / 'installer/backend_entry.py')])
+    proc = subprocess.Popen(command + ['--package-root', str(bundle), '--data-dir', str(state)],
                             cwd=bundle / 'installer', stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log,
                             text=True, encoding='utf-8', errors='replace', bufsize=1)
     try:

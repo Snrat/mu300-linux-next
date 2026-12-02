@@ -1,9 +1,34 @@
 {
   "mode": "--check",
   "comment": "The read-only part of --check: verify the bundle, compose the device's product, probe the device (U30 Air, encrypted userdata, stock layout).",
-  "device": {"profile": "u30air", "layout": "stock"},
-  "reference": {"kind": "protocol", "requests": [
-    {"command": "hello"},
-    {"command": "package", "params": {"path": "<BUNDLE>", "serial": "<SERIAL>", "allow_unsigned": true}},
-    {"command": "probe", "params": {"serial": "<SERIAL>", "method": "part"}}]}
+  "device": {
+    "profile": "u30air",
+    "layout": "stock"
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "hello"
+      },
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "probe",
+        "params": {
+          "serial": "<SERIAL>",
+          "method": "part"
+        }
+      }
+    ]
+  },
+  "go": {
+    "kind": "protocol"
+  }
 }

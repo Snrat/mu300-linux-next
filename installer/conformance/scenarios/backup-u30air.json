@@ -1,6 +1,29 @@
 {
   "mode": "--backup",
   "comment": "The backup that precedes every installation: both GPT copies, misc and both slots of boot, uboot, sml, teecfg, trustos and vbmeta, each staged on the device, pulled and checked.",
-  "device": {"profile": "u30air", "layout": "stock"},
-  "reference": {"kind": "backup"}
+  "device": {
+    "profile": "u30air",
+    "layout": "stock"
+  },
+  "reference": {
+    "kind": "backup"
+  },
+  "go": {
+    "kind": "cli",
+    "args": [
+      "--backup",
+      "--bundle",
+      "<BUNDLE>",
+      "--state",
+      "<STATE>",
+      "--serial",
+      "<SERIAL>",
+      "--allow-unsigned",
+      "--json"
+    ],
+    "compare": [
+      "adb",
+      "file"
+    ]
+  }
 }

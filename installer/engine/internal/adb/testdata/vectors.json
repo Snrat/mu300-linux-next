@@ -1,0 +1,532 @@
+{
+ "source": "installer/engine/vectors/generate.py",
+ "vectors": {
+  "endpoint": [
+   {
+    "name": "'192.168.77.1'",
+    "value": "192.168.77.1",
+    "expect": {
+     "value": "192.168.77.1:5555"
+    }
+   },
+   {
+    "name": "'192.168.77.1:5555'",
+    "value": "192.168.77.1:5555",
+    "expect": {
+     "value": "192.168.77.1:5555"
+    }
+   },
+   {
+    "name": "'192.168.77.1:40123'",
+    "value": "192.168.77.1:40123",
+    "expect": {
+     "value": "192.168.77.1:40123"
+    }
+   },
+   {
+    "name": "'192.168.077.1'",
+    "value": "192.168.077.1",
+    "expect": {
+     "error": "Enter an address such as 192.168.0.1:5555 / 请输入地址，例如 192.168.0.1:5555",
+     "exact": true
+    }
+   },
+   {
+    "name": "'256.1.1.1'",
+    "value": "256.1.1.1",
+    "expect": {
+     "error": "Enter an address such as 192.168.0.1:5555 / 请输入地址，例如 192.168.0.1:5555",
+     "exact": true
+    }
+   },
+   {
+    "name": "'192.168.77.1:0'",
+    "value": "192.168.77.1:0",
+    "expect": {
+     "error": "Enter an address such as 192.168.0.1:5555 / 请输入地址，例如 192.168.0.1:5555",
+     "exact": true
+    }
+   },
+   {
+    "name": "'192.168.77.1:65536'",
+    "value": "192.168.77.1:65536",
+    "expect": {
+     "error": "Enter an address such as 192.168.0.1:5555 / 请输入地址，例如 192.168.0.1:5555",
+     "exact": true
+    }
+   },
+   {
+    "name": "'192.168.77.1:-1'",
+    "value": "192.168.77.1:-1",
+    "expect": {
+     "error": "Enter an address such as 192.168.0.1:5555 / 请输入地址，例如 192.168.0.1:5555",
+     "exact": true
+    }
+   },
+   {
+    "name": "' 10.0.0.2:5555 '",
+    "value": " 10.0.0.2:5555 ",
+    "expect": {
+     "value": "10.0.0.2:5555"
+    }
+   },
+   {
+    "name": "'Phone.Local'",
+    "value": "Phone.Local",
+    "expect": {
+     "value": "phone.local:5555"
+    }
+   },
+   {
+    "name": "'phone-1.lan:7000'",
+    "value": "phone-1.lan:7000",
+    "expect": {
+     "value": "phone-1.lan:7000"
+    }
+   },
+   {
+    "name": "'-phone'",
+    "value": "-phone",
+    "expect": {
+     "error": "Enter an address such as 192.168.0.1:5555 / 请输入地址，例如 192.168.0.1:5555",
+     "exact": true
+    }
+   },
+   {
+    "name": "'a..b'",
+    "value": "a..b",
+    "expect": {
+     "error": "Enter an address such as 192.168.0.1:5555 / 请输入地址，例如 192.168.0.1:5555",
+     "exact": true
+    }
+   },
+   {
+    "name": "'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'",
+    "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "expect": {
+     "error": "Enter an address such as 192.168.0.1:5555 / 请输入地址，例如 192.168.0.1:5555",
+     "exact": true
+    }
+   },
+   {
+    "name": "'[fe80::1]'",
+    "value": "[fe80::1]",
+    "expect": {
+     "value": "[fe80::1]:5555"
+    }
+   },
+   {
+    "name": "'[FE80::1]:5555'",
+    "value": "[FE80::1]:5555",
+    "expect": {
+     "value": "[fe80::1]:5555"
+    }
+   },
+   {
+    "name": "'fe80::1'",
+    "value": "fe80::1",
+    "expect": {
+     "value": "[fe80::1]:5555"
+    }
+   },
+   {
+    "name": "'[::ffff:1.2.3.4]:5'",
+    "value": "[::ffff:1.2.3.4]:5",
+    "expect": {
+     "value": "[::ffff:1.2.3.4]:5"
+    }
+   },
+   {
+    "name": "'::1'",
+    "value": "::1",
+    "expect": {
+     "value": "[::1]:5555"
+    }
+   },
+   {
+    "name": "'[::1'",
+    "value": "[::1",
+    "expect": {
+     "error": "Enter an address such as 192.168.0.1:5555 / 请输入地址，例如 192.168.0.1:5555",
+     "exact": true
+    }
+   },
+   {
+    "name": "''",
+    "value": "",
+    "expect": {
+     "error": "Enter an address such as 192.168.0.1:5555 / 请输入地址，例如 192.168.0.1:5555",
+     "exact": true
+    }
+   },
+   {
+    "name": "':5555'",
+    "value": ":5555",
+    "expect": {
+     "error": "Enter an address such as 192.168.0.1:5555 / 请输入地址，例如 192.168.0.1:5555",
+     "exact": true
+    }
+   },
+   {
+    "name": "'host:port'",
+    "value": "host:port",
+    "expect": {
+     "error": "Enter an address such as 192.168.0.1:5555 / 请输入地址，例如 192.168.0.1:5555",
+     "exact": true
+    }
+   },
+   {
+    "name": "'1.2.3.4:5555:6'",
+    "value": "1.2.3.4:5555:6",
+    "expect": {
+     "error": "Enter an address such as 192.168.0.1:5555 / 请输入地址，例如 192.168.0.1:5555",
+     "exact": true
+    }
+   },
+   {
+    "name": "'[fe80::1%eth0]'",
+    "value": "[fe80::1%eth0]",
+    "expect": {
+     "error": "Enter an address such as 192.168.0.1:5555 / 请输入地址，例如 192.168.0.1:5555",
+     "exact": true
+    }
+   },
+   {
+    "name": "'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'",
+    "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "expect": {
+     "error": "Enter an address such as 192.168.0.1:5555 / 请输入地址，例如 192.168.0.1:5555",
+     "exact": true
+    }
+   },
+   {
+    "name": "'10.0.0.1:05555'",
+    "value": "10.0.0.1:05555",
+    "expect": {
+     "value": "10.0.0.1:5555"
+    }
+   },
+   {
+    "name": "'adb-ABC._adb-tls-connect._tcp'",
+    "value": "adb-ABC._adb-tls-connect._tcp",
+    "expect": {
+     "error": "Enter an address such as 192.168.0.1:5555 / 请输入地址，例如 192.168.0.1:5555",
+     "exact": true
+    }
+   }
+  ],
+  "wireless": [
+   {
+    "name": "'192.168.77.1:5555'",
+    "value": "192.168.77.1:5555",
+    "expect": {
+     "value": true
+    }
+   },
+   {
+    "name": "'192.168.77.1'",
+    "value": "192.168.77.1",
+    "expect": {
+     "value": false
+    }
+   },
+   {
+    "name": "'FUSIONCONF01'",
+    "value": "FUSIONCONF01",
+    "expect": {
+     "value": false
+    }
+   },
+   {
+    "name": "'emulator-5554'",
+    "value": "emulator-5554",
+    "expect": {
+     "value": false
+    }
+   },
+   {
+    "name": "'Phone.local:5555'",
+    "value": "Phone.local:5555",
+    "expect": {
+     "value": true
+    }
+   },
+   {
+    "name": "'phone.local:5555'",
+    "value": "phone.local:5555",
+    "expect": {
+     "value": true
+    }
+   },
+   {
+    "name": "'[fe80::1]:5555'",
+    "value": "[fe80::1]:5555",
+    "expect": {
+     "value": true
+    }
+   },
+   {
+    "name": "'adb-R58M123ABC-xyz._adb-tls-connect._tcp'",
+    "value": "adb-R58M123ABC-xyz._adb-tls-connect._tcp",
+    "expect": {
+     "value": true
+    }
+   },
+   {
+    "name": "'adb-R58M123ABC-xyz._adb-tls-connect._tcp.'",
+    "value": "adb-R58M123ABC-xyz._adb-tls-connect._tcp.",
+    "expect": {
+     "value": true
+    }
+   },
+   {
+    "name": "'adb-._adb-tls-connect._tcp'",
+    "value": "adb-._adb-tls-connect._tcp",
+    "expect": {
+     "value": false
+    }
+   },
+   {
+    "name": "'10.0.0.1:05555'",
+    "value": "10.0.0.1:05555",
+    "expect": {
+     "value": false
+    }
+   },
+   {
+    "name": "'10.0.0.1:5555 '",
+    "value": "10.0.0.1:5555 ",
+    "expect": {
+     "value": false
+    }
+   }
+  ],
+  "quote": [
+   {
+    "name": "''",
+    "value": "",
+    "expect": {
+     "value": "''"
+    }
+   },
+   {
+    "name": "'abc'",
+    "value": "abc",
+    "expect": {
+     "value": "abc"
+    }
+   },
+   {
+    "name": "'a b'",
+    "value": "a b",
+    "expect": {
+     "value": "'a b'"
+    }
+   },
+   {
+    "name": "\"it's\"",
+    "value": "it's",
+    "expect": {
+     "value": "'it'\"'\"'s'"
+    }
+   },
+   {
+    "name": "'getprop ro.product.model'",
+    "value": "getprop ro.product.model",
+    "expect": {
+     "value": "'getprop ro.product.model'"
+    }
+   },
+   {
+    "name": "'/data/local/tmp/x'",
+    "value": "/data/local/tmp/x",
+    "expect": {
+     "value": "/data/local/tmp/x"
+    }
+   },
+   {
+    "name": "'a=b,c:d@e%f+g'",
+    "value": "a=b,c:d@e%f+g",
+    "expect": {
+     "value": "a=b,c:d@e%f+g"
+    }
+   },
+   {
+    "name": "'mkdir -p /x; chown 2000:2000 /x'",
+    "value": "mkdir -p /x; chown 2000:2000 /x",
+    "expect": {
+     "value": "'mkdir -p /x; chown 2000:2000 /x'"
+    }
+   },
+   {
+    "name": "'$HOME'",
+    "value": "$HOME",
+    "expect": {
+     "value": "'$HOME'"
+    }
+   },
+   {
+    "name": "'tab\\there'",
+    "value": "tab\there",
+    "expect": {
+     "value": "'tab\there'"
+    }
+   },
+   {
+    "name": "'naïve'",
+    "value": "naïve",
+    "expect": {
+     "value": "'naïve'"
+    }
+   },
+   {
+    "name": "\"'\"",
+    "value": "'",
+    "expect": {
+     "value": "''\"'\"''"
+    }
+   },
+   {
+    "name": "'-n'",
+    "value": "-n",
+    "expect": {
+     "value": "-n"
+    }
+   }
+  ],
+  "redact": [
+   {
+    "name": "'ADB -s FUSIONCONF01 shell id'",
+    "value": "ADB -s FUSIONCONF01 shell id",
+    "secrets": [
+     "FUSIONCONF01",
+     "hunter2",
+     ""
+    ],
+    "expect": {
+     "value": "ADB -s [redacted] shell id"
+    }
+   },
+   {
+    "name": "'password=hunter2 next'",
+    "value": "password=hunter2 next",
+    "secrets": [
+     "FUSIONCONF01",
+     "hunter2",
+     ""
+    ],
+    "expect": {
+     "value": "password=[redacted] next"
+    }
+   },
+   {
+    "name": "\"WIFI_KEY='abc def' rest\"",
+    "value": "WIFI_KEY='abc def' rest",
+    "secrets": [
+     "FUSIONCONF01",
+     "hunter2",
+     ""
+    ],
+    "expect": {
+     "value": "WIFI_KEY=[redacted] rest"
+    }
+   },
+   {
+    "name": "'token: xyz;more'",
+    "value": "token: xyz;more",
+    "secrets": [
+     "FUSIONCONF01",
+     "hunter2",
+     ""
+    ],
+    "expect": {
+     "value": "token: [redacted];more"
+    }
+   },
+   {
+    "name": "'密码=abc'",
+    "value": "密码=abc",
+    "secrets": [
+     "FUSIONCONF01",
+     "hunter2",
+     ""
+    ],
+    "expect": {
+     "value": "密码=[redacted]"
+    }
+   },
+   {
+    "name": "'cid 0123456789abcdef0123456789ABCDEF end'",
+    "value": "cid 0123456789abcdef0123456789ABCDEF end",
+    "secrets": [
+     "FUSIONCONF01",
+     "hunter2",
+     ""
+    ],
+    "expect": {
+     "value": "cid [redacted-id] end"
+    }
+   },
+   {
+    "name": "'\\x1b[31mred\\x1b[0m\\x00x'",
+    "value": "\u001b[31mred\u001b[0m\u0000x",
+    "secrets": [
+     "FUSIONCONF01",
+     "hunter2",
+     ""
+    ],
+    "expect": {
+     "value": "redx"
+    }
+   },
+   {
+    "name": "'key = value, other'",
+    "value": "key = value, other",
+    "secrets": [
+     "FUSIONCONF01",
+     "hunter2",
+     ""
+    ],
+    "expect": {
+     "value": "key = [redacted], other"
+    }
+   },
+   {
+    "name": "'nothing secret'",
+    "value": "nothing secret",
+    "secrets": [
+     "FUSIONCONF01",
+     "hunter2",
+     ""
+    ],
+    "expect": {
+     "value": "nothing secret"
+    }
+   },
+   {
+    "name": "'Ssid key:val'",
+    "value": "Ssid key:val",
+    "secrets": [
+     "FUSIONCONF01",
+     "hunter2",
+     ""
+    ],
+    "expect": {
+     "value": "Ssid key:[redacted]"
+    }
+   },
+   {
+    "name": "'a_password = \"q w\" b'",
+    "value": "a_password = \"q w\" b",
+    "secrets": [
+     "FUSIONCONF01",
+     "hunter2",
+     ""
+    ],
+    "expect": {
+     "value": "a_password = [redacted] b"
+    }
+   }
+  ]
+ }
+}

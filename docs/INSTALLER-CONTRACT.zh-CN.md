@@ -27,7 +27,7 @@
 
 - **文件名**：Windows `Fusion-Install.exe`；Linux `fusion-install-linux-x86_64`；macOS `fusion-install-macos-amd64`、`fusion-install-macos-arm64`。都是单个可执行文件，不需要 Python。
 - **包目录**：默认是可执行文件所在的目录，也就是解压后的 Fusion ZIP。`--bundle DIR` 可另指（D11）。引擎只从验过签名的包里读取设备端脚本和载荷，自己不内嵌任何设备端脚本。
-- **签名**：包的 `fusion-bundle.json` 必须有有效的 SSH 签名（命名空间 `mu300-fusion-bundle`，签名者见包内 `fusion-signers`）。没有签名时只在给了 `--allow-unsigned` 时接受，并输出“未签名”警告；签名无效一律拒绝。规则与 `fusion_signature.py` 相同（`internal/sig` 已对照）。
+- **签名**：包的 `fusion-bundle.json` 必须有有效的 SSH 签名（命名空间 `mu300-fusion-bundle`）。签名者名单编进程序（`internal/sig/fusion-signers`，测试保证它与 `installer/backend/fusion-signers` 相同），包不能自带名单（D19）。没有签名时只在给了 `--allow-unsigned` 时接受，并输出“未签名”警告；签名无效一律拒绝。规则与 `fusion_signature.py` 相同（`internal/sig` 已对照）。
 
 ### 1.2 模式（互斥，最多一个）
 
@@ -43,9 +43,9 @@
 | `--part` | 独立内置分区，可选格式化 Android 数据（“其他”菜单的格式化安装） | `desktop --part`（含 `--format-userdata`） |
 | `--reinstall-part` | 重装已有的 OpenWrt 分区（清空该分区及其设置） | `desktop --reinstall-part` |
 | `--boot-openwrt` | 临时启动一次已安装的 OpenWrt（启动异常可修复，不重装） | `desktop --boot-openwrt` |
-| `--check` | 只读检查：包签名与组件、机型产品组合、启动镜像构建；连着一台设备时再做设备只读预检 | `desktop --check`、`--check-boot`、`--probe`（D10、D15） |
+| `--check` | 只读检查。有已授权设备（或给了 `--serial`）时：验签、为该设备组出产品并逐个核对校验和，再做设备只读探测（GPT 两份、空闲区、存储清单）；没有设备时只检查包：签名、目录和三个产品的组合 | `desktop --check`、`--check-boot`、`--probe`（D10、D15） |
 | `--backup` | 只做安装前的那份备份：GPT 两份、misc、boot/uboot/sml/teecfg/trustos/vbmeta 的两个槽，逐个在设备上暂存、拉回、核对，存进 `--state` 下一条方法为 `backup` 的记录。不写设备，也不做 USB 功能准备 | 后端 `Adapter.backup`（D10；对照场景 `backup-u30air`） |
-| `--devices` | 列出 ADB 设备（序列号只显示后四位） | 后端 `devices`（D10） |
+| `--devices` | 列出 ADB 设备，显示完整序列号（给 `--serial` 用；其他输出里序列号只显示后四位） | 后端 `devices`（D10） |
 | `--protocol` | 协议 1 服务模式，见第 5 节 | `backend_entry.py` |
 
 ### 1.3 其他选项
@@ -186,7 +186,7 @@
 - **启动**：`fusion-install --protocol --package-root DIR [--data-dir DIR]`，参数与 `backend_entry.py` 相同，图形界面换后端时只换可执行文件路径。`--data-dir` 默认是按系统的应用数据目录：Windows `%LOCALAPPDATA%\OpenWrt-Installer`，macOS `~/Library/Application Support/OpenWrt-Installer`，Linux `$LOCALAPPDATA` 或 `~/.local/share/OpenWrt-Installer`（与 `state.app_directory` 相同）。
 - **格式**：与 `installer/PROTOCOL.md` 相同。请求 `{"protocol":1,"id":N,"command":"…","params":{…}}`；响应 `{"protocol":1,"type":"response","id":N,"data":{"ok":true,"result":…}}` 或 `{"ok":false,"error":"<类型>: <信息>"}`；事件 `type` 为 `transaction`、`transfer`、`log`、`notice`。超过 1 MiB 的行忽略。
 - **错误文字**：`<类型>: <信息>`，已脱敏（请求里的 `serial`、`password` 和事务中的秘密），最多 2000 字符。类型名沿用 Python 的：`ValueError`、`RecoveryRequired`、`NVConfirmationRequired`、`RuntimeError`、`ConnectionError`、`TimeoutError`、`OSError`。界面不解析错误文字。
-- **命令**：与 `Service.dispatch` 相同的 24 条。
+- **命令**：与 `Service.dispatch` 相同的 24 条。G2 的 Go 版已提供 `hello`、`snapshot`、`list`、`cancel`、`can_close`、`devices`、`package`、`probe`（`uninstall`、`expand` 两种方式的探测除外），其余命令在 G3 补齐之前返回“Unsupported command / 不支持的命令”，不做近似处理。
 
 | 命令 | 说明 |
 |---|---|
@@ -337,6 +337,9 @@
 | D16 | 便携包不再需要 `--output`、`--extract-only`（Go 版直接运行，不先解出一份安装器） | 不再有第二个程序 |
 | D17 | 答案模式与 `FUSION_ANS_*` 变量 | R2 没有答案模式；原版变量名的含义与本项目的问题不同 |
 | D18 | 型号不符时命令行也提供带 token 的 `yes` 决定；R2 便携包的两条命令行路径都直接拒绝（`fusion_driver.refusal`、`desktop android_profile`），只有图形界面和 `backend_entry --cli` 提供 | AGENTS.md：型号不符是明确的 yes 决定，不是写死的允许列表 |
+| D19 | 签名者名单编进程序；R2 读包里的 `fusion-signers` | 包不能给自己作保 |
+| D20 | `package` 和命令行只接受通用包（文件夹或 ZIP）和已解压的安装包；单个机型发行 ZIP（`universal.unpack_single`）不再支持 | Fusion 发行只有通用包；少一条未经签名的解包路径 |
+| D21 | 存储清单脚本取自验过校验和的产品（`desktop/storage-lib.sh`），R2 取后端旁边的 `installer/runtime/storage-mu300.sh` | 同一份文件（`tests` 比对），发出的脚本逐字节相同；Go 版不读包里未签名的后端副本 |
 
 ## 10. 对照工具
 
