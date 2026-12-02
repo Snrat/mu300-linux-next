@@ -42,6 +42,15 @@ WITHDRAWN_OTA = ('etc/init.d/unisoc-ota', 'etc/rc.d/S06unisoc-ota', 'etc/unisoc-
                  'usr/lib/unisoc-ota', 'usr/libexec/rpcd/unisoc-ota', 'usr/share/luci/menu.d/unisoc-ota.json',
                  'usr/share/rpcd/acl.d/unisoc-ota.json', 'www/luci-static/resources/unisoc-ota',
                  'www/luci-static/resources/view/system/unisoc-ota.js')
+# etc/uci-defaults/99-u30pro: the UMS9632 modem's wiring, set on the first boot of every image. The hostname, time
+# zone, language and LuCI theme are first-setup defaults of 90-mu300 (the same values), which leaves a configuration
+# that an update or a reinstall kept alone; this file used to set them again on the first boot after each update.
+PLATFORM_DEFAULTS = ("#!/bin/sh\n"
+                     "uci set unisoc_modem.main.at_port='/dev/stty_nr2'\n"
+                     "uci set unisoc_modem.main.sim_slots='2'\n"
+                     "uci set unisoc_modem.main.platform_defaults='u30pro'\n"
+                     "uci commit unisoc_modem\n"
+                     "exit 0\n")
 BASE = WORK / 'cache/u30pro-root' / INPUTS['assets']['rootfs']['url'].rsplit('/', 1)[1]
 BASE_SHA = INPUTS['assets']['rootfs']['sha256']
 RUNTIME = WORK / 'artifacts/u30pro-runtime'
@@ -521,9 +530,8 @@ def finish():
     shadow.write_text(re.sub(r'^root:[^:]*:', 'root:' + password + ':', shadow.read_text(), flags=re.M))
     shadow.chmod(0o600)
     defaults = ROOT/'etc/uci-defaults/99-u30pro'
-    defaults.write_text("#!/bin/sh\nuci set system.@system[0].hostname='U30Pro'\nuci set system.@system[0].zonename='Asia/Singapore'\nuci set system.@system[0].timezone='<+08>-8'\nuci set unisoc_modem.main.at_port='/dev/stty_nr2'\nuci set unisoc_modem.main.sim_slots='2'\nuci set unisoc_modem.main.platform_defaults='u30pro'\nuci set luci.main.lang='zh_cn'\nuci commit system\nuci commit unisoc_modem\nuci commit luci\nexit 0\n")
+    defaults.write_text(PLATFORM_DEFAULTS)
     defaults.chmod(0o755)
-    defaults.write_text(defaults.read_text().replace("hostname='U30Pro'", "hostname='"+MODEL['hostname']+"'"))
     target("zone=$(uci -c /target/etc/config show firewall | sed -n \"s/^firewall\\.\\([^.=]*\\)\\.name='wan'$/\\1/p\"); "
            "[ -n \"$zone\" ]; uci -c /target/etc/config -q del_list firewall.$zone.network=wwan || true; "
            "uci -c /target/etc/config add_list firewall.$zone.network=wwan; uci -c /target/etc/config commit firewall")
@@ -567,8 +575,6 @@ def finish():
         '-v',str(theme)+':/theme.apk:ro','--entrypoint','/usr/bin/apk',
         ROOT_IMAGE,'--root','/target','--no-network','add','--allow-untrusted',
         '--scripts=no','--commit-hooks=no','/theme.apk'],check=True)
-    defaults.write_text(defaults.read_text().replace('exit 0\n',
-        "uci set luci.main.mediaurlbase='/luci-static/aurora'\nuci commit luci\nexit 0\n"))
     target('ucode /target/usr/libexec/unisoc-modem/limit-wifi-widths /target')
     patched=STAGE/'shared-patches.json'
     applied=json.loads(patched.read_text()) if patched.is_file() else {}

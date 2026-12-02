@@ -346,5 +346,28 @@ class WithdrawnOtaPlugin(unittest.TestCase):
             self.assertFalse({s for s in shipped if s == name or s.startswith(name+'/')}, name)
 
 
+class PlatformDefaults(unittest.TestCase):
+    """99-u30pro runs on the first boot of every image, also after an update that kept /etc/config: it sets only the
+    modem's wiring. The hostname, time zone, language and theme are 90-mu300's first-setup defaults."""
+
+    def test_only_the_modem_wiring_and_the_same_first_setup_values_in_90_mu300(self):
+        import inspect
+        text = package.PLATFORM_DEFAULTS
+        self.assertEqual(sorted({line.split()[2].split('=')[0].rsplit('.', 1)[0] for line in text.splitlines()
+                                 if line.startswith('uci set ')}), ['unisoc_modem.main'])
+        for kept in ('hostname', 'zonename', 'timezone', 'luci.main', 'system.'):
+            self.assertNotIn(kept, text)
+        self.assertIn("at_port='/dev/stty_nr2'", text)
+        source = inspect.getsource(package)
+        self.assertIn("(ROOT/'etc/uci-defaults/99-u30pro').write_text(PLATFORM_DEFAULTS)",
+                      source.replace("defaults = ROOT/'etc/uci-defaults/99-u30pro'\n    defaults.",
+                                     "(ROOT/'etc/uci-defaults/99-u30pro')."))
+        self.assertNotIn('mediaurlbase', source)
+        first = (REPO/'openwrt/overlay/etc/uci-defaults/90-mu300').read_text()
+        for value in ("zonename='Asia/Singapore'", "timezone='<+08>-8'", "luci.main.lang='zh_cn'",
+                      "luci.main.mediaurlbase='/luci-static/aurora'"):
+            self.assertIn(value, first)
+
+
 if __name__ == '__main__':
     unittest.main()

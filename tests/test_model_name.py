@@ -250,10 +250,29 @@ class OpenwrtWifiConfigDefault(FakeRoot):
             self.assertEqual((ssid, key), ('V50-ABCD', 'host generated'))
 
 
+# uci for 90-mu300: batches and other calls are recorded; `uci -q get` answers from FAKE_* (a configuration that was
+# set up has system.mu300_leds; FAKE_USB_PIN: it has dhcp.mu300_usb; FAKE_LAN: its network.lan.ipaddr)
+FIRST_BOOT_UCI = '''
+case "$1 $2" in
+    "-q batch"|"batch ") cat >> "$STUBLOG/uci.batch" ;;
+    "-q get")
+        echo "$*" >> "$STUBLOG/uci.other"
+        case "$3" in
+            system.mu300_leds) [ -n "$FAKE_SET_UP" ] || exit 1; echo mu300_leds ;;
+            dhcp.mu300_usb) [ -n "$FAKE_USB_PIN" ] || exit 1; echo host ;;
+            network.lan.ipaddr) [ -n "$FAKE_LAN" ] || exit 1; echo "$FAKE_LAN" ;;
+            *) exit 1 ;;
+        esac ;;
+    *) echo "$*" >> "$STUBLOG/uci.other" ;;
+esac
+exit 0
+'''
+
+
 class FirstBootHostname(FakeRoot):
     """The hostname 90-mu300 sets, with its absolute paths pointed at a scratch directory."""
 
-    def run_first_boot(self, shell, board, model=None, marker=None):
+    def run_first_boot(self, shell, board, model=None, marker=None, **kept):
         code = FIRST_BOOT.read_text().replace('/opt/mu300/bin/', f'{self.tmp}/bin/').replace(
             '/opt/mu300/lib/', f'{LIB.parent}/').replace('/etc/inittab', f'{self.tmp}/inittab')
         (self.tmp / 'bin').mkdir(exist_ok=True)
@@ -261,16 +280,17 @@ class FirstBootHostname(FakeRoot):
             p = self.tmp / 'bin' / name
             p.write_text('#!/bin/sh\n' + body + '\n')
             p.chmod(0o755)
-        self.stub('uci', UCI)
-        for f in ('uci.batch', 'uci.other'):
+        self.stub('uci', FIRST_BOOT_UCI)
+        for f in ('uci.batch', 'uci.other', 'inittab'):
             (self.tmp / f).unlink(missing_ok=True)
         script = self.tmp / 'first-boot.sh'
         script.write_text(code)
         dev = self.device(board, model, marker)
         dev['MU300_DEVICE_CMD'] = self.tmp / 'bin' / 'mu300-device'
-        r = self.script(shell, script, **dev)
+        r = self.script(shell, script, **dev, **kept)
         self.assertEqual(r.returncode, 0, r.stderr)
-        return (self.tmp / 'uci.batch').read_text()
+        batch = self.tmp / 'uci.batch'
+        return batch.read_text() if batch.exists() else ''
 
     def test_hostname_is_the_model_name_on_every_model(self):
         for shell in self.each_shell():
@@ -279,6 +299,26 @@ class FirstBootHostname(FakeRoot):
                 self.assertIn(f"set system.@system[0].hostname='{name}'\n", batch)
                 self.assertNotIn("hostname='mu300'", batch)
                 self.assertIn("set network.lan.ipaddr='192.168.77.1'\n", batch)
+                self.assertIn("set luci.main.mediaurlbase='/luci-static/aurora'\n", batch)
+                self.assertIn("set dhcp.mu300_usb.ip='192.168.77.200'\n", batch)
+                self.assertIn('flow_offloading=1', (self.tmp / 'uci.other').read_text())
+
+    def test_a_kept_configuration_keeps_the_users_choices(self):
+        # the first boot after an update or a reinstall that kept /etc/config (found on the U30 Air: the hostname
+        # the user had set became the model's name again after fusion-1.0.0 -> fusion-1.1.0)
+        for shell in self.each_shell():
+            batch = self.run_first_boot(shell, 'u30air', FAKE_SET_UP='1', FAKE_USB_PIN='1')
+            self.assertEqual(batch, '')
+            other = (self.tmp / 'uci.other').read_text()
+            for touched in ('flow_offloading', 'masq6', 'add_list network', 'delete network', 'bridge_empty'):
+                self.assertNotIn(touched, other)
+            self.assertIn('ttyGS0::askfirst:/usr/libexec/login.sh', (self.tmp / 'inittab').read_text())
+
+    def test_a_kept_configuration_gains_only_a_missing_usb_pin_on_its_own_lan(self):
+        for shell in self.each_shell():
+            batch = self.run_first_boot(shell, 'u30air', FAKE_SET_UP='1', FAKE_LAN='10.8.0.1/24')
+            self.assertIn("set dhcp.mu300_usb.ip='10.8.0.200'\n", batch)
+            self.assertEqual([line.split('.')[0] for line in batch.splitlines()], ['set dhcp'] * 5)
 
     def test_unknown_model_hostname_is_its_id(self):
         for shell in self.each_shell():

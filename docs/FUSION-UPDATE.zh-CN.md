@@ -69,6 +69,8 @@ LuCI 的“系统 → 系统更新”（`luci-app-mu300` 的 `view/mu300/update.
 5. 写入新 boot 并回读。写入失败时换回旧系统，恢复旧 boot。
 6. 用 `mu300-next-boot --trial` 安排一次 OpenWrt 试启动，不改默认启动选择；连续启动失败会回到 Android。
 
+新系统首次启动时，镜像的 uci-defaults 会再运行一次（OpenWrt 的 sysupgrade 保留设置时也是这样）。`90-mu300` 只给从未配置过的配置写首次默认值；带过去的配置有它当初建的 `system.mu300_leds` 节，主机名、时区、语言、主题、指示灯、LAN、WAN、DHCP 和防火墙的设置都保持原样，只补镜像自带的 USB 控制台行，以及旧配置缺少的 `earlyusb` 防火墙区和 USB 主机的 DHCP 固定地址（按配置里的 LAN 地址）。U30 Pro、F50 Pro 的 `99-u30pro` 只写调制解调器接线（AT 端口、两个卡槽）。以前这两个脚本每次更新后都会把这些设置改回默认值：U30 Air 从 `fusion-1.0.0` 升级到 `fusion-1.1.0` 后，用户改过的主机名变回了机型名。
+
 状态和备份在 Linux 分区的 `.fusion-update/` 里：`status.json`、`index/`、`download/`、`rollback/`（上一版本的 boot 备份和计划）。MU300 的 boot 只按 48 MiB 以内加尾部 64 字节校验和写入，之后的持久启动日志每次启动都会变，不影响回退。
 
 ## 测试

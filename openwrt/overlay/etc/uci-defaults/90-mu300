@@ -3,6 +3,15 @@
 # model's name), USB console.
 # lan ip6assign 64: a carrier hands out one /64 (the wan_6 that mu300cell adds), and the default /60 request
 # would leave the LAN without IPv6
+#
+# uci-defaults also run on the first boot after an update or a reinstall that keeps /etc/config (fusion-update and
+# mu300-update, the installers and the Magisk zip carry it over, as OpenWrt's sysupgrade does). The first-setup defaults
+# below are for a configuration that was never set up: this script creates system.mu300_leds and every MU300 image ran it
+# on its first boot, so a configuration with that section is the user's. Its hostname, time zone, language, theme,
+# lamps, LAN, WAN, DHCP and firewall choices stay as they are (an update used to set them back: a hostname the user had
+# chosen became the model's name again). A kept configuration still gets what lives outside /etc/config (the USB console
+# in /etc/inittab) and, when it lacks them, the sections added here since: the early USB firewall zone and the USB host's
+# DHCP pin.
 usb_host_mac=$(cat /run/mu300-usb-host-mac 2>/dev/null)
 [ -n "$usb_host_mac" ] || usb_host_mac=$(tr -d '\000\r\n' < /sys/kernel/config/usb_gadget/linux/functions/ncm.usb0/host_addr 2>/dev/null)
 [ -n "$usb_host_mac" ] || {
@@ -14,14 +23,17 @@ lan_ip=$(/opt/mu300/bin/mu300-lan-ip)
 # the hostname is the model's name (F50, V50, U30Air, M3, U30Pro, F50Pro, M3Pro), the same one the hotspot name starts with
 . /opt/mu300/lib/model-name.sh
 model_name=$(mu300_model_name_or_id)
-usb_host_ip=${lan_ip%.*}.200
 wifi_led_brightness=127
 [ "$(/opt/mu300/bin/mu300-device 2>/dev/null)" != f50 ] || wifi_led_brightness=55
+first_setup=1
+uci -q get system.mu300_leds >/dev/null && first_setup=0
+if [ "$first_setup" = 1 ]; then
 uci -q batch <<UCI
 set system.@system[0].hostname='$model_name'
 set system.@system[0].zonename='Asia/Singapore'
 set system.@system[0].timezone='<+08>-8'
 set luci.main.lang='zh_cn'
+set luci.main.mediaurlbase='/luci-static/aurora'
 set system.mu300_leds=mu300_leds
 set system.mu300_leds.signal='1'
 set system.mu300_leds.signal_brightness='255'
@@ -63,14 +75,6 @@ set dhcp.wan.ndp='relay'
 set dhcp.lan.ra='relay'
 set dhcp.lan.dhcpv6='relay'
 set dhcp.lan.ndp='relay'
-# Windows can keep requesting the initramfs lease while it has already removed
-# that IPv4 address. A unicast DHCPOFFER to the removed address then disappears
-# in the NCM host stack. Pin the USB host and tag its OFFER/ACK for broadcast.
-set dhcp.mu300_usb=host
-set dhcp.mu300_usb.name='mu300-usb-host'
-set dhcp.mu300_usb.mac='$usb_host_mac'
-set dhcp.mu300_usb.ip='$usb_host_ip'
-set dhcp.mu300_usb.broadcast='1'
 UCI
 zone=$(uci -q show firewall | sed -n "s/^\(firewall\.@zone\[[0-9]*\]\)\.name='wan'$/\1/p")
 [ -n "$zone" ] && uci -q set $zone.masq6='1'
@@ -78,6 +82,24 @@ zone=$(uci -q show firewall | sed -n "s/^\(firewall\.@zone\[[0-9]*\]\)\.name='wa
 # Unisoc SIPA and SC2355 drivers do not provide nftables hardware flow offload.
 uci -q set firewall.@defaults[0].flow_offloading='1'
 uci -q set firewall.@defaults[0].flow_offloading_hw='0'
+fi
+# Windows can keep requesting the initramfs lease while it has already removed
+# that IPv4 address. A unicast DHCPOFFER to the removed address then disappears
+# in the NCM host stack. Pin the USB host and tag its OFFER/ACK for broadcast
+# (on the LAN this configuration has: a kept one may use another address).
+if ! uci -q get dhcp.mu300_usb >/dev/null; then
+	lan=$(uci -q get network.lan.ipaddr)
+	lan=${lan%%/*}
+	[ -n "$lan" ] || lan=$lan_ip
+	usb_host_ip=${lan%.*}.200
+uci -q batch <<UCI
+set dhcp.mu300_usb=host
+set dhcp.mu300_usb.name='mu300-usb-host'
+set dhcp.mu300_usb.mac='$usb_host_mac'
+set dhcp.mu300_usb.ip='$usb_host_ip'
+set dhcp.mu300_usb.broadcast='1'
+UCI
+fi
 # Before netifd creates br-lan, the early management address lives directly on
 # usb0. Give that local-only path the same input policy as LAN; forwarding stays
 # blocked, and once bridged packets enter through br-lan as usual.
@@ -92,7 +114,7 @@ if [ -z "$early" ]; then
 fi
 # the armsr default bridges eth0; the MU300 LAN bridge carries the USB gadget (Wi-Fi joins via wireless config)
 dev=$(uci -q show network | sed -n "s/^network\.\(@device\[[0-9]*\]\)\.name='br-lan'$/\1/p" | head -1)
-if [ -n "$dev" ]; then
+if [ "$first_setup" = 1 ] && [ -n "$dev" ]; then
 	uci -q delete network.$dev.ports
 	uci add_list network.$dev.ports='usb0'
 	# RNDIS is a second USB configuration on Windows. It appears only when
