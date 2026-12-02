@@ -1,0 +1,45 @@
+luci-app-passwall2: count transparent proxy modules built into the kernel
+
+The page offers the transparent proxy options (Localhost Proxy, Client Proxy, TCP Proxy Way) only
+when lsmod lists nft_redir and nft_tproxy (or REDIRECT and TPROXY). A kernel that has them built in,
+like the MU300 Fusion kernels (CONFIG_NFT_REDIR=y, CONFIG_NFT_TPROXY=y), never lists them, so the
+page reported missing components and hid the options although the rules load and work. Also read
+the running kernel's modules.builtin.
+
+Changed for MU300 Fusion (https://github.com/Snrat/mu300-linux-next), 2026-12-02. Same licence as
+luci-app-passwall2 (GPL-3.0-only).
+
+--- a/luasrc/model/cbi/passwall2/client/global.lua
++++ b/luasrc/model/cbi/passwall2/client/global.lua
+@@ -137,6 +137,14 @@
+ 	mods = handle:read("*a") or ""
+ 	handle:close()
+ end
++-- Modules built into the kernel never show up in lsmod; the kernel lists them in modules.builtin.
++local release = io.open("/proc/sys/kernel/osrelease")
++local builtin = release and io.open("/lib/modules/" .. (release:read("*l") or "") .. "/modules.builtin")
++if release then release:close() end
++if builtin then
++	mods = mods .. (builtin:read("*a") or "")
++	builtin:close()
++end
+ 
+ if (mods:find("REDIRECT") and mods:find("TPROXY")) or (mods:find("nft_redir") and mods:find("nft_tproxy")) then
+ 	o = s:taboption("Main", Flag, "localhost_proxy", translate("Localhost Proxy"), translate("When selected, localhost can transparent proxy."))
+--- a/luasrc/model/cbi/passwall2/client/other.lua
++++ b/luasrc/model/cbi/passwall2/client/other.lua
+@@ -119,6 +119,14 @@
+ 	mods = handle:read("*a") or ""
+ 	handle:close()
+ end
++-- Modules built into the kernel never show up in lsmod; the kernel lists them in modules.builtin.
++local release = io.open("/proc/sys/kernel/osrelease")
++local builtin = release and io.open("/lib/modules/" .. (release:read("*l") or "") .. "/modules.builtin")
++if release then release:close() end
++if builtin then
++	mods = mods .. (builtin:read("*a") or "")
++	builtin:close()
++end
+ 
+ if (mods:find("REDIRECT") and mods:find("TPROXY")) or (mods:find("nft_redir") and mods:find("nft_tproxy")) then
+ 	o = s:option(ListValue, "tcp_proxy_way", translate("TCP Proxy Way"))

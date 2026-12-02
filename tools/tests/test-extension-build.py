@@ -53,6 +53,31 @@ class Recipes(unittest.TestCase):
         self.assertIn('xray-core', be.load_recipe('passwall2')['world'])
         self.assertIn('openclash-core-mihomo', be.load_recipe('openclash')['world'])
 
+    def test_passwall2_also_installs_the_sing_box_core(self):
+        # the signed official package: nothing built here provides it, the dependency check resolves it
+        recipe = be.load_recipe('passwall2')
+        self.assertIn('sing-box', recipe['world'])
+        built = [o for p in recipe['sdk']['packages'] for o in p['outputs']]
+        self.assertNotIn('sing-box', built)
+        self.assertIn('sing-box', recipe['description'])
+
+    def test_passwall2_patch_counts_modules_built_into_the_kernel(self):
+        recipe = be.load_recipe('passwall2')
+        (pkg,) = [p for p in recipe['sdk']['packages'] if p.get('patches')]
+        self.assertEqual(pkg['name'], 'luci-app-passwall2')
+        # a changed app under the same version would be skipped by apk on devices that have build 2
+        self.assertGreater(pkg['release'], int(pkg['expect']['PKG_RELEASE']))
+        (name,) = pkg['patches']
+        text = (be.RECIPES / 'passwall2' / 'patches' / name).read_text(encoding='utf-8')
+        touched = [line[6:] for line in text.splitlines() if line.startswith('+++ b/')]
+        self.assertEqual(touched, ['luasrc/model/cbi/passwall2/client/global.lua',
+                                   'luasrc/model/cbi/passwall2/client/other.lua'])
+        removed = [line for line in text.splitlines() if line.startswith('-') and not line.startswith('---')]
+        self.assertEqual(removed, [])  # only adds; the lsmod check itself stays as upstream wrote it
+        added = '\n'.join(line[1:] for line in text.splitlines() if line.startswith('+') and not line.startswith('+++'))
+        for needle in ('/proc/sys/kernel/osrelease', '/modules.builtin', 'mods = mods ..'):
+            self.assertEqual(added.count(needle), 2, needle)
+
     def test_passwall2_pins_agree_with_each_other(self):
         recipe = be.load_recipe('passwall2')
         sources = {s['name']: s for s in recipe['sources']}
@@ -85,6 +110,16 @@ class Recipes(unittest.TestCase):
             (d / 'recipe.json').write_text('{"x":1}')
             self.assertNotEqual(a, be.recipe_stamp(d))
 
+    def test_stamp_changes_with_a_patch(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            (d / 'recipe.json').write_text('{}')
+            (d / 'patches').mkdir()
+            (d / 'patches' / '0001-x.patch').write_text('one')
+            a = be.recipe_stamp(d)
+            (d / 'patches' / '0001-x.patch').write_text('two')
+            self.assertNotEqual(a, be.recipe_stamp(d))
+
     def good(self):
         return json.loads(json.dumps(be.load_recipe('passwall2')))
 
@@ -106,6 +141,11 @@ class Recipes(unittest.TestCase):
             'bad version': lambda r: r['version'].update(build=0),
             'path escape': lambda r: r['sdk']['packages'][0].update(path='../x'),
             'duplicate outputs': lambda r: r['sdk']['packages'][1].update(outputs=['luci-app-passwall2']),
+            'patch outside patches/': lambda r: r['sdk']['packages'][0].update(patches=['../recipe.json']),
+            'patch not a .patch': lambda r: r['sdk']['packages'][0].update(patches=['notes.txt']),
+            'missing patch file': lambda r: r['sdk']['packages'][0].update(patches=['0099-nothing.patch']),
+            'patches not a list': lambda r: r['sdk']['packages'][0].update(patches='0001-x.patch'),
+            'patch listed twice': lambda r: r['sdk']['packages'][1].update(patches=r['sdk']['packages'][0]['patches']),
         }
         for label, f in cases.items():
             with self.subTest(label), self.assertRaises(be.BuildError):
@@ -133,7 +173,7 @@ class Packaging(unittest.TestCase):
         m = be.build_manifest(self.recipe, self.apks)
         self.assertEqual(m['format'], 1)
         self.assertEqual((m['id'], m['group'], m['openwrt'], m['arch']), ('passwall2', 'proxy', '25.12.6', 'aarch64_generic'))
-        self.assertEqual(m['version'], '26.11.23-2')
+        self.assertEqual(m['version'], '26.11.23-3')
         self.assertEqual(m['platforms'], ['ums9620', 'ums9632'])
         self.assertEqual([p['file'] for p in m['packages']],
                          sorted('apk/' + p.name for p in self.apks))
@@ -155,6 +195,27 @@ class Packaging(unittest.TestCase):
         self.assertEqual(len(ext.packages), 3)
         self.assertEqual(len(ext.licenses), len(self.recipe['sources']))
         self.assertEqual(list((self.dir / 'out').glob('*.part')), [])
+
+    def test_patches_are_recorded_and_shipped_where_every_reader_accepts_them(self):
+        (name,) = [n for p in self.recipe['sdk']['packages'] for n in p.get('patches', [])]
+        patch = be.RECIPES / 'passwall2' / 'patches' / name
+        m = be.build_manifest(self.recipe, self.apks)
+        self.assertEqual(m['patches'], [{'package': 'luci-app-passwall2', 'source': 'openwrt-passwall2',
+                                         'file': 'LICENSES/patches/' + name,
+                                         'sha256': hashlib.sha256(patch.read_bytes()).hexdigest()}])
+        members = be.patch_members(self.recipe)
+        self.assertEqual(members, {'LICENSES/patches/' + name: patch.read_bytes()})
+        out = self.dir / 'patched.fusion-ext.zip'
+        be.write_package(out, m, self.apks, {**self.licenses, **members})
+        ext = extlib.load_extension(out)  # format 1 readers: LICENSES/ members and unknown manifest fields are fine
+        self.assertIn('LICENSES/patches/' + name, ext.licenses)
+        with zipfile.ZipFile(out) as z:
+            self.assertEqual(z.read('LICENSES/patches/' + name), patch.read_bytes())
+
+    def test_a_recipe_without_patches_records_none(self):
+        recipe = be.load_recipe('openclash')
+        self.assertNotIn('patches', be.build_manifest(recipe, self.apks))
+        self.assertEqual(be.patch_members(recipe), {})
 
     def test_package_is_reproducible(self):
         a, b = self.dir / 'a.fusion-ext.zip', self.dir / 'b.fusion-ext.zip'
@@ -322,6 +383,10 @@ class Layout(unittest.TestCase):
         self.assertIn('25.12.6', inner)
         self.assertTrue((be.RECIPES / 'depcheck.sh').is_file())
         self.assertTrue((be.RECIPES / 'sdk.Dockerfile').is_file())
+        # recipe patches apply exactly or stop the build: dry run first, no fuzz, no rejects left behind
+        for flag in ("'--fuzz=0'", "'--dry-run'", "'--reject-file=-'", "'/recipe/patches/'"):
+            self.assertIn(flag, inner)
+        self.assertIn(' patch ', ' ' + (be.RECIPES / 'sdk.Dockerfile').read_text().replace('\\', ' ') + ' ')
         # a new volume: the existing build volumes stay untouched
         self.assertEqual(be.SDK_VOLUME, 'fusion-ext-sdk-25.12.6')
         source = (TOP / 'tools' / 'build-extension.py').read_text()

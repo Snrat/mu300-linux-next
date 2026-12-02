@@ -4,7 +4,7 @@
 Runs inside the SDK container (Python 3.10, standard library only). Mounts:
   /cache   named volume holding the SDK (fusion-ext-sdk-25.12.6)
   /src     the pinned source checkouts, one directory per recipe source (read-only)
-  /recipe  openwrt/extensions/<id> (read-only): recipe.json and packages/
+  /recipe  openwrt/extensions/<id> (read-only): recipe.json, packages/ and patches/
   /out     receives apk/*.apk
 Nothing here selects an unpinned input: the SDK archive is checked against its SHA-256, the
 feeds come from the commits in the SDK's own feeds.conf.default, every package Makefile is
@@ -109,6 +109,12 @@ def main():
             if n != 1:
                 sys.exit('%s: no single PKG_RELEASE to override' % pkg['name'])
             open(mk, 'w', encoding='utf-8').write(text)
+        # The recipe's own changes to the pinned source, in order: each must apply exactly (no fuzz, no
+        # reversed guess, no rejects), checked by a dry run before anything is written.
+        for patch in pkg.get('patches', []):
+            for dry in (['--dry-run'], []):
+                run('patch', '-p1', '--force', '--fuzz=0', '--no-backup-if-mismatch', '--reject-file=-',
+                    *dry, '-d', dest, '-i', '/recipe/patches/' + patch)
         outputs += [(name, pkg['name']) for name in pkg['outputs']]
     for name in sdk.get('local_packages', []):
         dest = 'package/' + name

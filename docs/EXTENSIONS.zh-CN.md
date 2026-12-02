@@ -41,13 +41,14 @@
 - `packages` 列出包内每个 APK 的 SHA-256 和大小。安装器只接受和清单完全一致的文件。
 - `world` 是用户要安装的顶层软件包；依赖关系由 apk 自己解析。
 - `sources` 记录每个组件的上游地址、所用的提交和许可，满足 GPL 等许可对源码出处的要求。
+- `patches`（可选）：构建时对上游源码做的修改，每项记录软件包、来源、包内文件和 SHA-256。补丁原文放在包内 `LICENSES/patches/`，作为 GPL 要求的修改说明。格式 1 的读取方（`installer/backend/extension.py`、`mu300-ext`）只接受 `LICENSES/` 下的额外文件，且忽略不认识的清单字段，所以已装好的设备也能安装带补丁的包。
 - `openwrt`、`arch`、`platforms` 和当前载荷不一致时，安装器拒绝导入，并说明原因。
 - **签名**：包里可以有 `extension.json.sig`，是对 `extension.json` 原始字节的 SSH 签名（`ssh-keygen -Y sign`，命名空间 `mu300-fusion-extension`，不超过 64 KiB）。清单列着每个 APK 的 SHA-256，所以签名覆盖整个包，离线拿到的包也能确认来源。校验用发布密钥和 `fusion-signers`，见 [FUSION-SIGNING.zh-CN.md](FUSION-SIGNING.zh-CN.md)。设备上由 `mu300-ext` 解出清单和签名，交给更新器的辅助程序（`/opt/mu300/lib/fusion-update/fusion_update.py verify-extension`）用镜像里的 `fusion_signature.py` 和 `fusion-signers` 校验；电脑上由 `installer/backend/extension.py` 的 `check_origin` 校验。签名不对一律拒绝；没有签名时默认拒绝，只有命令行加 `--allow-unsigned`（设备）或 `--allow-unsigned-extension`（桌面安装器）才装。R1 时构建的两个包没有签名，签名后重新发布。
 
 ## 构建
 
 - 由 `tools/build-extension.py` 构建，复用现有的 OpenWrt SDK 容器流水线（编 LPAC 和 hostapd 用的就是它）。所有上游源码都锁定提交，下载的内核程序锁定 SHA-256，和其他构建输入一样受校验。
-- PassWall2：`luci-app-passwall2`，加上它默认需要的 Xray 核心和依赖。
+- PassWall2：`luci-app-passwall2`，加上它默认需要的 Xray 核心和依赖，以及 sing-box 核心（build 3 起）。
 - OpenClash：`luci-app-openclash`，加上 mihomo 内核。
 - 构建时离线模拟一遍完整的 apk 依赖解析。缺依赖、版本不兼容或与默认镜像冲突时，构建失败。这部分可以复用 dikeckaan 快照里扩展构建器已有的逻辑。
 - 扩展包不进入 `release/` 下的通用安装包，单独输出到 `release/extensions/`。
@@ -156,21 +157,23 @@ python3 tools/build-extension.py openclash --workspace WS --output release/exten
 - 各 `*_ROOTFS` 是同一版发行的默认镜像：`mu300-openwrt.tar.gz`、含 `payload/mu300-openwrt.tar.gz` 的内层 ZIP，或已解开的目录。`--default-rootfs` 的镜像决定闭包：依赖模拟用它的 apk 数据库、密钥和软件源列表。每个镜像按 `etc/mu300/release.json` 的 profile 对应平台（mu300 为 ums9620，u30pro、f50pro 为 ums9632）；配方声明的每个平台都要有镜像，否则在取源码和编译之前就停止。
 - 配方在 `openwrt/extensions/<id>/recipe.json`。容器引擎用 `--container-engine`（默认 `docker`；Linux 主机上可用 `tools/fusion-podman/docker` 并设置 `FUSION_PODMAN`）。SDK 放在新的命名卷 `fusion-ext-sdk-25.12.6`，不改动已有的构建卷。依赖模拟在 aarch64 容器 `u30pro-rootfs:25.12.6` 里跑（x86-64 主机经 qemu binfmt）。
 - 输出：`release/extensions/<id>-<版本>.fusion-ext.zip`。构建中间文件、下载和 apk 索引缓存在 `WS/extensions/`；首次之后加 `--offline` 可只用缓存。
+- 配方的软件包可以列出 `patches`（文件在 `openwrt/extensions/<id>/patches/`）。SDK 构建在核对 Makefile 之后，按顺序用 `patch -p1 --fuzz=0` 打到复制出的包目录上，先试打一遍，任何一处对不上就停止。补丁计入配方指纹，并随包发出（见上文“扩展包格式”）。改了内容的软件包要同时提高 `release`，否则已装旧版的设备升级时，apk 会把同版本号的包当作没变。
 - 构建依次：按提交取源码 → 在 SDK 里编译 → 对默认镜像 + 官方 25.12.6 源 + 新编译的 APK 模拟 `apk add <world>`（任何对默认镜像已有软件包的升级、降级、替换、删除，以及缺依赖，都使构建失败）→ 收集闭包 → 写 `extension.json` 和 `LICENSES/` → 在每个给出的镜像上只用包内 APK 再模拟一次（不联网、不连软件源，即 `mu300-ext` 的安装方式）→ 用 `installer/backend/extension.py` 校验。
 - 官方源的 APK 由 apk 按已签名索引校验下载；这些单个 APK 本身不带签名，所以构建只记录下载时的 SHA-256，复用缓存时核对。自己编译的 APK 未签名，apk 安装时用 `--allow-untrusted`；来源由扩展包的清单签名保证（见上文“扩展包格式”）。构建出的包本身未签名，发布前按“签名与发布”签名。
 - 离线测试：`python3 tools/tests/test-extension-build.py`、`python3 installer/tests/test_extension.py`、`python3 -m unittest tests.test_desktop_extensions tests.test_mu300_ext`。`test_mu300_ext` 在目标 rootfs 容器里运行真实的 `mu300-ext` 和 busybox `unzip`，apk 换成 `tests/fixtures/fake-apk`（它也模拟升级和 `*.apk-new`）；需要 `MU300_TEST_RUNTIME_IMAGE=localhost/u30pro-rootfs:25.12.6` 和 `MU300_TEST_BUSYBOX`（发行输入里的完整 busybox）。签名扩展包的用例要调用更新器的 python3 辅助程序，只在带 python3 的镜像里运行（例如用 `podman import --arch arm64` 导入一份发行的 `mu300-openwrt.tar.gz`），主机还要有 `ssh-keygen`。再给 `MU300_TEST_EXTENSIONS`（构建好的扩展包目录）和 `MU300_TEST_DEFAULT_ROOTFS`（默认镜像的 `mu300-openwrt.tar.gz`）时，还会用真实 apk 对默认镜像的软件包数据库模拟每个扩展包，并按系统整包更新的方式真实重装一遍（`RealReinstall`）；对三个镜像各运行一次。扩展索引和发布命令见 `tests/test_fusion_extensions.py`，设备端见 `tests/test_fusion_update.py` 的 `Extensions`，网页见 `tests/test_fusion_extensions_page.py` 和 `openwrt/tests/fusion-extensions-browser.py`。
 
 | 扩展 | 版本 | 上游（锁定提交） | 许可 |
 | --- | --- | --- | --- |
-| PassWall2 | 26.11.23-2 | Openwrt-Passwall/openwrt-passwall2 `8900ebcb` | GPL-3.0-only |
+| PassWall2 | 26.11.23-3（`luci-app-passwall2` 26.11.23-r2，带补丁 0001） | Openwrt-Passwall/openwrt-passwall2 `8900ebcb` | GPL-3.0-only |
 | 包配方 | | Openwrt-Passwall/openwrt-passwall-packages `1ad22706` | 无许可文件，按组件 |
 | Xray-core | 26.11.9（源码编译，Go 1.27） | XTLS/Xray-core `676eaf66` | MPL-2.0 |
 | geoview | 0.2.9（源码编译） | snowie2000/geoview `eab57dff` | Apache-2.0（配方声明，上游无许可文件） |
 | tcping | 0.3（源码编译） | Lienol/tcping `db910183` | GPL-2.0-only |
 | chinadns-ng | 2025.08.09（上游预编译二进制，未重编） | zfl9/chinadns-ng `23af4b1b`，SHA-256 `42ddd494…` | AGPL-3.0-only |
+| sing-box | 1.13.21-r1（OpenWrt 25.12.6 官方源的签名包，未重编） | SagerNet/sing-box，openwrt/packages `net/sing-box` | GPL-3.0-or-later |
 | OpenClash | 0.48.002-1 | vernesong/OpenClash `e553e82e` | GPL-3.0-only |
 | mihomo | 1.19.34（上游发行二进制，未重编） | MetaCubeX/mihomo `0455d0d2`，SHA-256 `daaf78a6…`，装到 `/etc/openclash/core/clash_meta` | GPL-3.0-only |
 
-- PassWall2 不含 sing-box 及可选的 Shadowsocks/Hysteria/Haproxy 组件。两个扩展的 `world` 除应用外，还含上游 Kconfig 在 firewall4 下默认选中的包（`kmod-nft-socket`、`kmod-nft-tproxy`、`luci-compat`、`kmod-inet-diag` 等），因为应用 APK 自己的依赖里没有它们。
-- 各镜像的软件包集合不同（U30 Pro、F50 Pro 由各自的打包工具组装），所以闭包要在每个平台的镜像上验证。B1 时只按 mu300 镜像构建，PassWall2 在 Pro 镜像上缺 `coreutils` 和 `resolveip`（交接文档 B1 的问题 2）；Pro 清单随后补了空的 `coreutils` 基础包和 WireGuard。PassWall2 build 2 的重建原因：默认镜像加入 WireGuard 后自带 `resolveip`，build 1 的闭包里那份 `resolveip` 会替换系统已有的包，`mu300-ext` 的模拟按规则拒绝；build 2 按新默认镜像重新收集闭包。
+- PassWall2 从 build 3 起带 sing-box 核心，用官方签名包 1.13.21。它的编译标签是 quic、utls、wireguard、gvisor、clash_api、tailscale；PassWall2 按这些标签提供 sing-box 节点类型，没有 grpc（标准 gRPC）、shadowsocksr 和 naive 出站。可选的 Shadowsocks/Hysteria/Haproxy 组件仍不包含。两个扩展的 `world` 除应用外，还含上游 Kconfig 在 firewall4 下默认选中的包（`kmod-nft-socket`、`kmod-nft-tproxy`、`luci-compat`、`kmod-inet-diag` 等），因为应用 APK 自己的依赖里没有它们。
+- 各镜像的软件包集合不同（U30 Pro、F50 Pro 由各自的打包工具组装），所以闭包要在每个平台的镜像上验证。B1 时只按 mu300 镜像构建，PassWall2 在 Pro 镜像上缺 `coreutils` 和 `resolveip`（交接文档 B1 的问题 2）；Pro 清单随后补了空的 `coreutils` 基础包和 WireGuard。PassWall2 build 2 的重建原因：默认镜像加入 WireGuard 后自带 `resolveip`，build 1 的闭包里那份 `resolveip` 会替换系统已有的包，`mu300-ext` 的模拟按规则拒绝；build 2 按新默认镜像重新收集闭包。build 3（2026-12-02）加入 sing-box 和补丁 0001：PassWall2 页面原先只看 `lsmod` 里有没有 `nft_redir` 和 `nft_tproxy`，而两套内核把它们编进了内核，`lsmod` 里看不到。页面因此在 U30 Air 上报“缺少组件，透明代理不可用”，并藏起“本机代理”“客户端代理”和“TCP 代理方式”，其实规则能正常加载。补丁让它同时读取运行内核的 `modules.builtin`。
 - 内核模块包（`kmod-*`）来自官方源里与基础镜像内核记录一致的版本；运行内核是否内置对应功能不在构建时验证（两套内核配置里 TUN、NFT_TPROXY、NFT_SOCKET 为内置；U30 Air 已在 B1 实机上创建 `socket transparent` 与 `tproxy` 规则，Pro 未实测）。

@@ -14,8 +14,13 @@ Recipes live in openwrt/extensions/<id>/recipe.json. The build
      with the official 25.12.6 feeds and the freshly built APKs, and fails on any missing
      dependency or any change to a package the default image already carries,
   4. collects the closure (built APKs plus the signature-verified official ones),
-  5. writes extension.json and LICENSES/, zips the package, re-checks that it resolves with no
-     network at all on every given image, and verifies it with installer/backend/extension.py.
+  5. writes extension.json and LICENSES/ (with the recipe's patches/ under LICENSES/patches/), zips
+     the package, re-checks that it resolves with no network at all on every given image, and
+     verifies it with installer/backend/extension.py.
+
+A recipe package may list patches (openwrt/extensions/<id>/patches/<file>); the SDK build applies
+them in order to the copied package directory with `patch -p1 --fuzz=0` after the Makefile checks,
+and stops on any hunk that does not apply exactly.
 
 Each image names its profile in etc/mu300/release.json (mu300: ums9620; u30pro, f50pro: ums9632).
 Every platform the recipe declares needs an image (--default-rootfs or --check-rootfs), because
@@ -56,6 +61,10 @@ _HEX40 = re.compile(r'[0-9a-f]{40}\Z')
 _HEX64 = re.compile(r'[0-9a-f]{64}\Z')
 _ID = re.compile(r'[a-z][a-z0-9_-]{0,31}\Z')
 _NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9._+-]{0,127}\Z')
+_PATCH = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,95}\.patch\Z')
+# The package carries each recipe patch as a notice of the change (GPL-3.0 section 5a); members under LICENSES/
+# are the only extra files every reader of format 1 accepts.
+PATCH_MEMBER = 'LICENSES/patches/'
 
 
 class BuildError(Exception):
@@ -108,11 +117,18 @@ def validate_recipe(recipe, recipe_id=None):
     _need(isinstance(sdk, dict), 'missing sdk')
     _need(isinstance(sdk.get('feeds'), list) and all(f in ('packages', 'luci', 'routing') for f in sdk['feeds']),
           'bad sdk.feeds')
-    outputs = []
+    outputs, patches = [], []
     for pkg in sdk.get('packages', []):
         _need(pkg.get('source') in names, 'package %s: unknown source %r' % (pkg.get('name'), pkg.get('source')))
         _need(isinstance(pkg.get('path'), str) and '..' not in pkg['path'] and not pkg['path'].startswith('/'),
               'package %s: bad path' % pkg.get('name'))
+        # patches/<file>, applied in order to the package directory after the Makefile checks (patch -p1)
+        own = pkg.get('patches', [])
+        _need(isinstance(own, list) and all(isinstance(p, str) and _PATCH.match(p) for p in own),
+              'package %s: bad patches' % pkg.get('name'))
+        for p in own:
+            _need((RECIPES / ident / 'patches' / p).is_file(), 'package %s: patch %s is missing' % (pkg['name'], p))
+        patches += own
         _need(isinstance(pkg.get('outputs'), list) and pkg['outputs'], 'package %s: no outputs' % pkg.get('name'))
         for key, value in (pkg.get('expect') or {}).items():
             _need(re.match(r'[A-Z_]+\Z', key) and isinstance(value, str), 'package %s: bad expect' % pkg['name'])
@@ -126,6 +142,7 @@ def validate_recipe(recipe, recipe_id=None):
         outputs.append(name)
         _need((RECIPES / ident / 'packages' / name / 'Makefile').is_file(), 'local package %s has no Makefile' % name)
     _need(len(set(outputs)) == len(outputs) and outputs, 'outputs must be unique')
+    _need(len(set(patches)) == len(patches), 'a patch file belongs to one package and is listed once')
     downloads = recipe.get('downloads', [])
     for d in downloads:
         _need(d.get('source') in names and d.get('package') in sdk.get('local_packages', []),
@@ -165,6 +182,7 @@ def recipe_stamp(recipe_dir):
     """Fingerprint of everything that decides the compiled APKs."""
     h = hashlib.sha256()
     files = [Path(recipe_dir) / 'recipe.json'] + sorted((Path(recipe_dir) / 'packages').rglob('*'))
+    files += sorted((Path(recipe_dir) / 'patches').rglob('*'))
     files += [RECIPES / n for n in STAMP_FILES]
     for p in files:
         if p.is_file():
@@ -190,6 +208,17 @@ def sha256_file(path):
     return h.hexdigest()
 
 
+def recipe_patches(recipe):
+    """[(package, source, file name, Path)] in the order the build applies them."""
+    return [(pkg['name'], pkg['source'], name, RECIPES / recipe['id'] / 'patches' / name)
+            for pkg in recipe['sdk'].get('packages', []) for name in pkg.get('patches', [])]
+
+
+def patch_members(recipe):
+    """{'LICENSES/patches/<file>': bytes}: the changes made to the upstream sources, shipped with the package."""
+    return {PATCH_MEMBER + name: path.read_bytes() for _, _, name, path in recipe_patches(recipe)}
+
+
 def build_manifest(recipe, apks):
     """extension.json content. `apks` is a list of Paths; entries are sorted by file name."""
     packages = []
@@ -211,6 +240,11 @@ def build_manifest(recipe, apks):
     }
     if recipe.get('group'):
         manifest['group'] = recipe['group']
+    # readers of format 1 ignore fields they do not know, so devices that predate this one still install it
+    patched = [{'package': pkg, 'source': source, 'file': PATCH_MEMBER + name, 'sha256': sha256_file(path)}
+               for pkg, source, name, path in recipe_patches(recipe)]
+    if patched:
+        manifest['patches'] = patched
     return manifest
 
 
@@ -621,7 +655,7 @@ def main(argv=None):
 
     manifest = build_manifest(recipe, apks)
     out = Path(args.output) / package_filename(recipe)
-    write_package(out, manifest, apks, read_licenses(recipe, checkouts))
+    write_package(out, manifest, apks, {**read_licenses(recipe, checkouts), **patch_members(recipe)})
     ext = extlib.load_extension(out)
     for platform in recipe['platforms']:
         extlib.check_compatibility(ext, recipe['openwrt'], recipe['arch'], platform)

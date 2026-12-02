@@ -4,7 +4,7 @@
     "zh": "LuCI 的 OpenClash 规则代理客户端，mihomo 内核装在 OpenClash 查找 Meta 内核的位置。"
   },
   "passwall2": {
-    "en": "PassWall 2 transparent proxy for LuCI, with the Xray core, chinadns-ng and the geo data tools it needs.",
-    "zh": "LuCI 的 PassWall 2 透明代理，附带它需要的 Xray 内核、chinadns-ng 和地理数据工具。"
+    "en": "PassWall 2 transparent proxy for LuCI, with the Xray and sing-box cores, chinadns-ng and the geo data tools it needs.",
+    "zh": "LuCI 的 PassWall 2 透明代理，附带它需要的 Xray 和 sing-box 内核、chinadns-ng 和地理数据工具。"
   }
 }
