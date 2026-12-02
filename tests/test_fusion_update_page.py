@@ -58,6 +58,11 @@ class Backend(unittest.TestCase):
         self.assertEqual(first['log'], [f'line {i}' for i in range(10, 40)])
         self.assertEqual(first['status']['stage'], 'idle')
 
+    def test_rollback_also_offered_for_an_update_that_stopped_after_the_swap(self):
+        self.assertEqual(self.out['staged'], {'version': 'mu300-fusion-0.9.0-r20261101.000000-gaaaaaaaa-sbbbbbbbb'})
+        self.assertEqual(self.out['no_plan'], [None, {'ok': False, 'error': 'no_rollback'}])
+        self.assertEqual(len(self.out['started']), 3)
+
     def test_fixed_commands_only(self):
         self.assertEqual([self.out['check'], self.out['upgrade'], self.out['rollback']], [{'ok': True}] * 3)
         self.assertEqual(self.out['started'], [

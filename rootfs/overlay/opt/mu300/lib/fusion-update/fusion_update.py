@@ -578,8 +578,18 @@ def native_boot(root, codec, boot_image, desktop, payload, linux, android):
     return {name: (current[name], outputs[name]) for name in names}, plan
 
 
-def boot_prepare(root, release, state):
-    """Build the new Linux boot from RELEASE and the installed one; stage it with a backup and a plan."""
+def release_sha256(system):
+    """Which image SYSTEM (a system directory) is: its etc/mu300/release.json belongs to the image and is never
+    carried over by an update (mu300-update image_own_save/restore). None when it has none."""
+    record = Path(system) / 'etc/mu300/release.json'
+    return hashlib.sha256(record.read_bytes()).hexdigest() if record.is_file() else None
+
+
+def boot_prepare(root, release, state, system=None):
+    """Build the new Linux boot from RELEASE and the installed one; stage it with a backup and a plan.
+
+    SYSTEM is the installed system the backup boot goes with (the one the update keeps as openwrt.old); the plan
+    records which image it is, so a rollback never pairs this backup with another system."""
     root, release, state = Path(root), Path(release), Path(state)
     manifest = json.loads((release / 'desktop/manifest.json').read_text(encoding='utf-8'))
     if manifest.get('format') != 3:
@@ -612,9 +622,22 @@ def boot_prepare(root, release, state):
         rows.append({'name': name, 'device': f'{name}_{linux}', 'bytes': len(new),
                      'previous_sha256': digest(previous, kind), 'new_sha256': digest(new, kind)})
     shutil.copyfile(codec_file, boot / 'boot-codec.py')
-    plan.update({'format': 2, 'family': FAMILY, 'linux_slot': linux, 'images': rows})
+    plan.update({'format': 2, 'family': FAMILY, 'linux_slot': linux, 'images': rows,
+                 'previous_release_sha256': release_sha256(system) if system else None})
     (boot / 'plan.json').write_text(json.dumps(plan, indent=2, sort_keys=True) + '\n', encoding='utf-8')
     return plan
+
+
+def check_pairing(plan, folder, system):
+    """The backup boot of PLAN must go with SYSTEM, the system a rollback puts back in place."""
+    recorded = plan.get('previous_release_sha256')
+    if not recorded:
+        if folder == 'rollback':
+            # kept by an updater that did not record it: the update order is all that pairs them
+            return
+        raise ValueError('The staged boot does not say which system it goes with; nothing was written')
+    if release_sha256(system) != recorded:
+        raise ValueError(f'The kept boot belongs to another version than {system}; nothing was written')
 
 
 def write_full(device, data):
@@ -633,16 +656,22 @@ def write_full(device, data):
         raise ValueError(f'{device} readback differs')
 
 
-def boot_write(root, state, which='new', folder='boot', after_failure=False):
+def boot_write(root, state, which='new', folder='boot', after_failure=False, system=None):
     """Write the staged boot (new) or its backup (previous) to the Linux slot, with readback.
 
-    FOLDER is boot/ while an update runs and rollback/ for the boot kept from the last update.
+    FOLDER is boot/ while an update runs and rollback/ for the boot kept from the last update; a rollback also
+    uses boot/ when an update stopped after swapping the systems and before keeping its boot (power cut, crash).
+    SYSTEM, given for a rollback's backup, must be the system that backup was made with.
     Every partition must still hold one of its two planned images before the first write.
     AFTER_FAILURE restores the backup over whatever an interrupted write of this same run left."""
     boot = Path(state) / folder
     plan = json.loads((boot / 'plan.json').read_text(encoding='utf-8'))
     if plan.get('format') != 2 or plan.get('kind') not in ('generic', 'native'):
         raise ValueError('Unknown boot plan; nothing was written')
+    if system is not None:
+        if which != 'previous':
+            raise ValueError('Only a backup is checked against the system it goes with')
+        check_pairing(plan, folder, system)
     kind = plan['kind']
     codec = runpy.run_path(str(boot / 'boot-codec.py'))
     if after_failure and which != 'previous':
@@ -695,11 +724,13 @@ def main(argv=None):
     four = actions.add_parser('boot-prepare')
     four.add_argument('--release', required=True)
     four.add_argument('--state', required=True)
+    four.add_argument('--system', help='the installed system the backup boot goes with')
     five = actions.add_parser('boot-write')
     five.add_argument('--state', required=True)
     five.add_argument('--image', choices=('new', 'previous'), default='new')
     five.add_argument('--folder', choices=('boot', 'rollback'), default='boot')
     five.add_argument('--after-failure', action='store_true')
+    five.add_argument('--system', help='with --image previous: the system this backup must go with')
     six = actions.add_parser('get', help='print one field of a JSON file (dotted path)')
     six.add_argument('file')
     six.add_argument('path')
@@ -742,7 +773,7 @@ def main(argv=None):
         elif args.action == 'compose':
             result = compose(args.root, args.bundle, args.out)
         elif args.action == 'boot-prepare':
-            result = boot_prepare(args.root, args.release, args.state)
+            result = boot_prepare(args.root, args.release, args.state, args.system)
         elif args.action == 'verify-extension':
             result = verify_extension(args.manifest, args.signature)
         elif args.action == 'extensions-catalog':
@@ -756,7 +787,7 @@ def main(argv=None):
         elif args.action == 'extensions-carry':
             result = extensions_carry(args.old, args.new, args.staged)
         else:
-            result = boot_write(args.root, args.state, args.image, args.folder, args.after_failure)
+            result = boot_write(args.root, args.state, args.image, args.folder, args.after_failure, args.system)
     except (OSError, ValueError, KeyError, zipfile.BadZipFile, tarfile.TarError) as error:
         print(f'fusion-update: {error}', file=sys.stderr)
         return 1

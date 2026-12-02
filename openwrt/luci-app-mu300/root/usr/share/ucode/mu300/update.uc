@@ -72,7 +72,10 @@ function make(options) {
 		if (active && current.stage == 'downloading' && type(current.total) == 'int' && type(current.file) == 'string'
 		    && index(current.file, state + '/download/') == 0 && index(current.file, '/../') < 0)
 			progress = { done: fs.stat(current.file)?.size ?? 0, total: current.total };
-		let previous = fs.stat(disk + '/openwrt.old')?.type == 'directory' && fs.access(state + '/rollback/plan.json');
+		// rollback/: the boot the last update kept; boot/: the one an update staged before it stopped after
+		// swapping the systems (fusion-update checks which system either goes with before writing it)
+		let previous = fs.stat(disk + '/openwrt.old')?.type == 'directory' &&
+			(fs.access(state + '/rollback/plan.json') || fs.access(state + '/boot/plan.json'));
 		let tail = fs.readfile(log);
 		let lines = tail ? split(trim(tail), '\n') : [];
 		return {

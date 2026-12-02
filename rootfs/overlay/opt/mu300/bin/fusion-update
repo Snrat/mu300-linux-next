@@ -11,7 +11,9 @@
 #                                       Installed extensions are installed again at the new system's first boot,
 #                                       from a package given here, the kept copy or the extension catalog; without
 #                                       one for every extension nothing is changed
-#   fusion-update rollback [--reboot]   go back to openwrt.old and the boot it ran with
+#   fusion-update rollback [--reboot]   go back to openwrt.old and the boot it ran with; this also finishes an update
+#                                       that stopped (power cut, crash) after swapping the systems and before keeping
+#                                       the old boot, from the boot it staged
 #   fusion-update status                the current or last operation, as JSON (the web page reads it)
 #   fusion-update clean                 delete the kept old version, downloads and leftovers
 #   fusion-update extensions [--source URL]
@@ -267,6 +269,10 @@ extensions_for_new_system() {
 }
 # mu300-update's apply_one calls this in the new system before the switch
 new_system_hook() {
+    # apply_one deletes openwrt.old next: the boot kept for it (rollback/) goes with no system from here on, and a
+    # rollback would pair it with the one about to become openwrt.old. Until this update keeps its own boot,
+    # rollback uses the boot it staged (boot/), whose plan names that system.
+    rm -rf "$STATE/rollback" || return 1
     [ -n "${EXT_STAGED:-}" ] || return 0
     say "$OS: installed extensions (installed again at the first boot)"
     py extensions-carry --old "$DISK/$OS" --new "$1" --staged "$EXT_STAGED" > "$EXT_STAGED/carry.json"
@@ -307,13 +313,18 @@ apply() {
     fi
     VERSION=$(printf '%s' "$info" | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')
     is_root "$DISK/$OS.old" && fail "$OS was updated already and is still running the old copy: reboot first"
+    # its staged boot would be taken for this system's backup and paired with the wrong one
+    if [ -s "$STATE/boot/plan.json" ] && [ -d "$DISK/$OS.old" ] && [ ! -s "$STATE/rollback/plan.json" ]; then
+        fail 'an earlier update stopped after swapping the systems: fusion-update rollback returns to the system it replaced, fusion-update clean keeps this one'
+    fi
     step preparing "composing $VERSION for this model"
     rm -rf "$STATE/release" "$STATE/stage"
     free=$(df -k "$DISK" | awk 'NR==2 {print $4}')
     [ "$free" -gt 1500000 ] || fail 'not enough free space on the Linux partition (about 1.5 GB is needed)'
     py compose "$bundle" --out "$STATE/release" >/dev/null || fail 'the bundle could not be composed for this model'
     step boot "building the new Linux boot"
-    py boot-prepare --release "$STATE/release" --state "$STATE" >/dev/null || fail 'the new Linux boot could not be built; nothing was changed'
+    py boot-prepare --release "$STATE/release" --state "$STATE" --system "$DISK/$OS" >/dev/null ||
+        fail 'the new Linux boot could not be built; nothing was changed'
     # apply_one (mu300-update) unpacks, carries the settings over and swaps the directories
     STAGE=$STATE/stage
     mkdir -p "$STAGE" && mv "$STATE/release/payload/mu300-openwrt.tar.gz" "$STAGE/$(rootfs_asset "$OS")" ||
@@ -338,27 +349,39 @@ apply() {
     [ -z "$reboot_after" ] || { sync; reboot; }
 }
 
+# kept_boot: the folder holding the boot that goes with openwrt.old - rollback/, kept by the last finished update,
+# or boot/, staged by an update that swapped the systems and then stopped before keeping it (boot-write checks
+# the plan names openwrt.old, and that the Linux slot holds one of its two boots)
+kept_boot() {
+    if [ -s "$STATE/rollback/plan.json" ]; then echo rollback
+    elif [ -s "$STATE/boot/plan.json" ]; then echo boot
+    else return 1; fi
+}
+
 rollback() {
     reboot_after=
     [ "${1:-}" != --reboot ] || reboot_after=1
     mounted_disk
     [ -d "$DISK/$OS.old" ] || fail 'no previous version is kept'
-    [ -s "$STATE/rollback/plan.json" ] || fail 'the boot of the previous version is not kept; use the desktop installer'
+    kept=$(kept_boot) || fail 'the boot of the previous version is not kept; use the desktop installer'
     is_root "$DISK/$OS.old" && fail 'the previous version is the one running now: reboot first'
     VERSION=$(cat "$DISK/$OS.old$VERSION_FILE" 2>/dev/null || echo unknown)
     FROM=$(installed_release)
+    [ "$kept" = rollback ] || say 'an update stopped before it finished; going back to the system it replaced'
     step writing 'writing the boot of the previous version'
-    py boot-write --state "$STATE" --folder rollback --image previous >/dev/null || fail 'the previous boot could not be written; nothing else was changed'
+    py boot-write --state "$STATE" --folder "$kept" --image previous --system "$DISK/$OS.old" >/dev/null ||
+        fail 'the previous boot could not be written; nothing else was changed'
     step switching 'switching to the previous system'
     sync
     is_root "$DISK/$OS.broken" || rm -rf "$DISK/$OS.broken"
     if ! { mv "$DISK/$OS" "$DISK/$OS.broken" && mv "$DISK/$OS.old" "$DISK/$OS"; }; then
         [ -d "$DISK/$OS" ] || mv "$DISK/$OS.broken" "$DISK/$OS"
-        py boot-write --state "$STATE" --folder rollback --image new >/dev/null
+        # "new" is the boot of the system that stays: the last update's, or the one the stopped update staged
+        py boot-write --state "$STATE" --folder "$kept" --image new >/dev/null
         fail 'the systems could not be swapped; the current system and boot were kept'
     fi
     is_root "$DISK/$OS.broken" || rm -rf "$DISK/$OS.broken"
-    rm -rf "$STATE/rollback"
+    rm -rf "$STATE/rollback" "$STATE/boot"
     sync
     next_boot_trial || say 'the next boot could not be armed for OpenWrt; choose it with mu300-next-boot'
     RESULT=done; status rolled-back done "rolled back to $VERSION; reboot to start it"

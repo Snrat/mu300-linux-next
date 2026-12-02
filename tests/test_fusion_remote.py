@@ -24,6 +24,7 @@ REMOTE = runpy.run_path(str(TOP / 'tools/fusion_remote.py'))
 INSTALL = runpy.run_path(str(TOP / 'tools/fusion-install.py'), run_name='fusion_install')
 UPLOAD = REMOTE['UPLOAD']
 STATE = REMOTE['STATE']
+DISK = REMOTE['DISK']
 
 
 def release(version):
@@ -71,8 +72,10 @@ class Device:
             return 0, json.dumps(state), ''
         if command.startswith('tail -n 20 '):
             return 0, 'ERROR: the new Linux boot could not be built; nothing was changed\n', ''
-        if command.startswith('test -s ' + STATE + '/rollback/plan.json'):
-            if w.get('previous'):
+        if command.startswith(f'{{ test -s {STATE}/rollback/plan.json || test -s {STATE}/boot/plan.json; }} && '
+                              f'test -d {DISK}/openwrt.old && '):
+            # previous: openwrt.old's version; kept: which boot plans the device has (the last update's by default)
+            if w.get('previous') and w.get('kept', {'rollback'}) & {'rollback', 'boot'}:
                 return 0, w['previous'] + '\n', ''
             return 1, '', ''
         raise AssertionError('unexpected command: ' + command)
@@ -234,6 +237,22 @@ class Remote(unittest.TestCase):
         self.assertEqual(result, 0)
         self.assertIn('rollback --reboot', self.world['started'][0])
         self.assertIn('Rolled back; the device runs fusion-1.0.0', self.out.getvalue())
+
+    def test_rollback_also_finishes_an_update_that_stopped_after_the_swap(self):
+        # power cut between swapping the systems and keeping the old boot: only the staged boot/ plan is there
+        updater = INSTALL['updater_files'](REMOTE)
+        self.world.update(previous='mu300-fusion-1.0.0-r20261201.153726-g97a7d641-sd28a11b7', version='fusion-1.1.0',
+                          kept=set())
+        with self.assertRaisesRegex(REMOTE['RemoteError'], 'no previous version'):
+            REMOTE['rollback']('192.168.77.1', lambda p: 'yes', lambda p: 'root', updater, opener=opener(self.world),
+                               say=self.say, sleep=lambda s: None)
+        self.world['kept'] = {'boot'}
+        self.world['statuses'] = [{'operation': 'rollback', 'stage': 'rolled-back', 'result': 'done', 'time': 1003,
+                                   'reboot': 'fusion-1.0.0'}]
+        result = REMOTE['rollback']('192.168.77.1', lambda p: 'yes', lambda p: 'root', updater,
+                                    opener=opener(self.world), say=self.say, sleep=lambda s: None)
+        self.assertEqual(result, 0)
+        self.assertIn('rollback --reboot', self.world['started'][0])
 
 
 class Channel:

@@ -198,16 +198,21 @@ SCHED_FIFO 一项因 WSL 的 RT 组调度拒绝而跳过；设备内核没有 `R
 6. **最终兜底**：`fusion-update` 只写 Linux 槽（计划里的分区都必须以 `_<linux_slot>` 结尾），Android 槽不动。
    内核在 rearm 之前 panic 或卡死时，LK 的 tries 与 initramfs 的计数在 N 次（默认 5）后回 Android，之后电脑端经 ADB 重装。
 
-缺口（已确认，本次未修改）：
+找到的两个缺口（与抢占无关的既有问题，本轮的更新/回退循环会走到）及修复（2026-12-03，离线验证）：
 
 - **W1 没有自动恢复路径**。`fusion-update rollback` 和电脑端 `--rollback` 都要求 `rollback/plan.json`；
   首次更新时（设备现在就是：R2 轮次最后的回退删掉了它）不存在，两者都拒绝；对同一版本再 `apply` 也会被拒。
-  可行的人工恢复：经 USB SSH 换回目录（`cd /mnt/mu300-disk && mv openwrt openwrt.failed && mv openwrt.old openwrt`，
-  旧 boot 还在分区上，重启），或电脑端重装。
-- **旧回退计划失配**。若设备上留着上一次更新的 `rollback/`（例如 A 装完不回退就直接装 B），W1 期间它仍描述被
-  `apply_one` 删掉的那一版；这时 `--rollback` 的检查全部通过（plan.json 与 `openwrt.old` 都在，分区内容等于旧计划的
-  new），结果是两版之前的 boot 配上一版的系统。这是与抢占无关的既有问题，但本轮的更新/回退循环会走到这些路径，
-  所以计划里每次更新后都先回退到 R2。
+- **旧回退计划失配**。若设备上留着上一次更新的 `rollback/`，W1 期间它仍描述被 `apply_one` 删掉的那一版；
+  这时 `--rollback` 的检查全部通过（plan.json 与 `openwrt.old` 都在，分区内容等于旧计划的 new），
+  结果是两版之前的 boot 配上一版的系统。
+- **修复**（细节见 [FUSION-UPDATE.zh-CN.md](FUSION-UPDATE.zh-CN.md) 的“中途停止与回退的配对”）：计划记下备份 boot
+  所属系统的 `release.json` 摘要；交换目录之前删掉旧的 `rollback/`；`rollback` 在没有 `rollback/` 时用这次更新暂存的
+  `boot/`，并且只把备份写在它所属的系统下；在这种状态上再 `apply` 会被拒绝。网页和电脑端 `--rollback` 认两种计划。
+  `tests/test_fusion_update.py` 用 `kill -KILL` 在写 boot 前后杀掉更新来模拟断电；新测试在原代码上全部失败，
+  在修复后通过。这次修复本身也要在实机轮次中验证：A、B 的每次 `--update`/`--rollback` 都走新的更新器
+  （便携入口会把包里的更新器上传到设备）。
+- 不带新更新器的设备（例如只从网页用旧版 `fusion-update` 更新）仍有上述缺口；人工恢复：经 USB SSH 换回目录
+  （`cd /mnt/mu300-disk && mv openwrt openwrt.failed && mv openwrt.old openwrt`，旧 boot 还在分区上，重启），或电脑端重装。
 - 电脑端“修复启动”（`installer/backend/boot_recovery.py`）只比对模块 vermagic 的第一段（版本号）。Fusion 格式 3
   包带 `boot_payload`，修复启动会直接拒绝并要求“重装”，所以 Fusion 路径用不到这个比对；旧格式包仍有此风险。
 - rearm 之后才崩溃的内核（例如负载下 oops：`panic_on_oops=1`、`softlockup_panic=1` 会重启）每次启动都先被记为成功，
@@ -224,7 +229,8 @@ SCHED_FIFO 一项因 WSL 的 RT 组调度拒绝而跳过；设备内核没有 `R
 SSH 改走 Wi‑Fi。
 
 顺序：救援准备 → R2 基线（第 1–8 项）→ `--update` A，测第 1–9 项 → `--rollback`（第 10 项）→ `--update` B，
-测第 1–8 项 → `--rollback` 或按用户决定保留。每次更新都从 R2 开始，避免旧回退计划失配。
+测第 1–8 项 → `--rollback` 或按用户决定保留。每次更新都从 R2 开始，A、B 都直接与 R2 比较；每次 `--update`/`--rollback`
+也顺带在实机上验证新的更新器（中途断电的恢复路径只做了离线测试，不在实机上故意断电）。
 吞吐和延迟每项 3 次取中位数；R2 基线的第 2、3 项做两遍，两遍之差作为噪声范围。
 
 工具准备（电脑端，WSL）：

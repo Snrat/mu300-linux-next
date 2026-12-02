@@ -293,8 +293,10 @@ def rollback(host, ask, ask_password, updater, *, opener=ParamikoRemote, say=pri
     remote, password = connect(host, ask_password, opener, say=say)
     try:
         _, private, _ = device(remote)
-        status, out, _ = remote.run(f'test -s {STATE}/rollback/plan.json && test -d {DISK}/openwrt.old && '
-                                    f'cat {DISK}/openwrt.old/etc/mu300/image-version')
+        # rollback/: the boot the last update kept; boot/: the one an update staged before it stopped (power cut,
+        # crash) after swapping the systems. fusion-update checks which system either goes with.
+        status, out, _ = remote.run(f'{{ test -s {STATE}/rollback/plan.json || test -s {STATE}/boot/plan.json; }} && '
+                                    f'test -d {DISK}/openwrt.old && cat {DISK}/openwrt.old/etc/mu300/image-version')
         if status:
             raise RemoteError('this device keeps no previous version to go back to / 设备没有可回退的上一版本')
         previous = out.strip()

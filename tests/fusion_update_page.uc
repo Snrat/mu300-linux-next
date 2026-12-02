@@ -18,6 +18,14 @@ out.upgrade = page.upgrade();
 out.rollback = page.rollback();
 out.started = started;
 
+// rollback is offered with the last update's kept boot, or with the boot an update staged before it stopped after
+// swapping the systems; with neither the button goes and the command is refused
+fs.rename(state + '/rollback', state + '/boot');
+out.staged = page.status().rollback;
+fs.rename(state + '/boot', state + '/boot.away');
+out.no_plan = [page.status().rollback, page.rollback()];
+fs.rename(state + '/boot.away', state + '/rollback');
+
 // an operation in progress: commands are refused and the download progress is reported
 write_status({ operation: 'apply', stage: 'downloading', result: 'running', pid: 4242, total: 1000,
                file: state + '/download/MU300-fusion-1.1.0-universal-portable.zip.part' });

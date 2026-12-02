@@ -69,9 +69,27 @@ LuCI 的“系统 → 系统更新”（`luci-app-mu300` 的 `view/mu300/update.
 5. 写入新 boot 并回读。写入失败时换回旧系统，恢复旧 boot。
 6. 用 `mu300-next-boot --trial` 安排一次 OpenWrt 试启动，不改默认启动选择；连续启动失败会回到 Android。
 
+### 中途停止与回退的配对（2026-12-03）
+
+第 4 步交换目录之后、第 5 步写完新 boot 并把它改名为 `rollback/` 之前，断电或死机会留下“旧 boot + 新系统”。
+内核模块 ABI 变化时（例如抢占模型改变，vermagic 多了 `preempt`），这一对加载不了 rootfs 里的模块；
+USB 网络与 SSH 是内核内置的，仍可经 USB 处理（见 [KERNEL-PREEMPT-LAZY.zh-CN.md](KERNEL-PREEMPT-LAZY.zh-CN.md)）。
+以前这里有两个缺口：首次更新时没有 `rollback/`，`rollback` 和电脑端 `--rollback` 都拒绝；设备上留着上一次更新的
+`rollback/` 时，它在这段时间里描述的是 `apply_one` 已经删掉的那一版，回退会把两版之前的 boot 配上上一版的系统。现在：
+
+- `boot-prepare` 在计划里记下备份 boot 所属系统的 `etc/mu300/release.json` 摘要（`previous_release_sha256`；
+  这个文件属于镜像，更新不带过去）。
+- `new_system_hook` 在 `apply_one` 删除 `openwrt.old` 之前删掉旧的 `rollback/`。
+- `rollback` 先用 `rollback/`，没有时用这次更新暂存的 `boot/`；写入备份前核对计划记下的系统就是 `openwrt.old`
+  （没有这项记录的旧计划只在 `rollback/` 里接受，按原来的更新顺序配对）。分区必须仍是计划里的两份 boot 之一，
+  已经是备份就不重写。交换失败时写回“new”，即留下的那个系统的 boot。
+- 有 `boot/`、有 `openwrt.old` 而没有 `rollback/` 时，`apply` 拒绝在这种状态上再更新：
+  `fusion-update rollback` 回到被替换的系统，`fusion-update clean` 保留当前系统。
+- 网页“回退到上一版本”和电脑端 `--rollback` 认 `rollback/` 或 `boot/` 两种计划；能否配对由设备端核对。
+
 新系统首次启动时，镜像的 uci-defaults 会再运行一次（OpenWrt 的 sysupgrade 保留设置时也是这样）。`90-mu300` 只给从未配置过的配置写首次默认值；带过去的配置有它当初建的 `system.mu300_leds` 节，主机名、时区、语言、主题、指示灯、LAN、WAN、DHCP 和防火墙的设置都保持原样，只补镜像自带的 USB 控制台行，以及旧配置缺少的 `earlyusb` 防火墙区和 USB 主机的 DHCP 固定地址（按配置里的 LAN 地址）。U30 Pro、F50 Pro 的 `99-u30pro` 只写调制解调器接线（AT 端口、两个卡槽）。以前这两个脚本每次更新后都会把这些设置改回默认值：U30 Air 从 `fusion-1.0.0` 升级到 `fusion-1.1.0` 后，用户改过的主机名变回了机型名。
 
-状态和备份在 Linux 分区的 `.fusion-update/` 里：`status.json`、`index/`、`download/`、`rollback/`（上一版本的 boot 备份和计划）。MU300 的 boot 只按 48 MiB 以内加尾部 64 字节校验和写入，之后的持久启动日志每次启动都会变，不影响回退。
+状态和备份在 Linux 分区的 `.fusion-update/` 里：`status.json`、`index/`、`download/`、`boot/`（更新进行中暂存的新 boot、备份和计划）、`rollback/`（上一版本的 boot 备份和计划）。MU300 的 boot 只按 48 MiB 以内加尾部 64 字节校验和写入，之后的持久启动日志每次启动都会变，不影响回退。
 
 ## 测试
 
@@ -83,6 +101,8 @@ LuCI 的“系统 → 系统更新”（`luci-app-mu300` 的 `view/mu300/update.
 - 签名、版本和索引命名空间；
 - 经本地 HTTP 服务检查、断点续传下载、安装；被篡改的下载被删除；
 - 安装后回退，写 boot 失败时恢复旧系统和旧 boot；
+- 在写新 boot 之前或之后被直接杀掉（模拟断电）的更新，用暂存的 `boot/` 回到被替换的系统，此前不允许再更新；
+  上一次更新的 `rollback/` 不会配到下一次更新的旧系统上；备份 boot 只写在它所属的系统下，旧格式计划仍可回退；
 - 原差分 OTA 交付测试保护的用户状态：Wi-Fi（含关闭的射频）、流量账本、蓝牙配对、NFC 和按键设置、账号、用户软件包；
 - 已装扩展：副本、扩展索引（经本地 HTTP 服务）、给定文件三种来源交给新系统，配置和扩展自己的 `/etc` 目录带过去，回退后旧系统的扩展原样；签名不对的给定文件、找不到适合新系统的包、取不到扩展索引时不改动；
 - 扩展命令：列出、按索引安装、上传的包、卸载，被篡改的下载不安装。

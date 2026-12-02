@@ -32,7 +32,7 @@ INDEX = runpy.run_path(str(TOP / 'installer/backend/fusion_index.py'))
 STAGE = runpy.run_path(str(TOP / 'tools/stage-fusion-update.py'))['stage']
 BUILDER = runpy.run_path(str(TOP / 'boot/build-boot-image.py'))
 LIB_SOURCE = TOP / 'rootfs/overlay/opt/mu300/lib/fusion-update'
-OLD, NEW = 'fusion-1.0.0', 'fusion-1.1.0'
+OLD, NEW, NEWER = 'fusion-1.0.0', 'fusion-1.1.0', 'fusion-1.2.0'
 BUILD = '-r20261210.120000-gabcdef12-s12345678'
 
 
@@ -543,6 +543,107 @@ class Update(Device):
         self.assertFalse((self.disk / 'openwrt.old').exists())
         self.assertEqual(self.status()['result'], 'failed')
         self.assertFalse((self.tmp / 'trial').exists())
+
+    def stopped_apply(self, path, after_boot_write=False):
+        """apply dies (power cut, kill -9: no traps, no undo) right before writing the new boot, or right after"""
+        write = 'python3 "$LIB/fusion_update.py" --root "$ROOT" "$@" >/dev/null; ' if after_boot_write else ''
+        stop = ('py() { case "$*" in *"boot-write"*"--image new"*) ' + write + 'kill -KILL $$ ;; esac; '
+                'python3 "$LIB/fusion_update.py" --root "$ROOT" "$@"; }; ')
+        result = self.run_updater(stop + f'OPERATION=apply; apply --bundle "{path}"')
+        self.assertEqual(result.returncode, -9, result.stdout + result.stderr)
+
+    def running(self, version):
+        """after the restart: the device runs the system in openwrt/"""
+        (self.root / 'etc/mu300/release.json').write_text(json.dumps(release_record(version)))
+
+    def init_of(self, name):
+        return (self.disk / name / 'sbin/init').read_bytes()
+
+    def assert_rolled_back_to(self, version, boot):
+        state = self.disk / '.fusion-update'
+        self.assertEqual(self.boot()[:48 << 20], boot[:48 << 20])
+        self.assertEqual(self.init_of('openwrt'), b'#!/bin/sh\n# ' + version.encode() + b'\n')
+        self.assertFalse((self.disk / 'openwrt.old').exists())
+        self.assertFalse((state / 'rollback').exists())
+        self.assertFalse((state / 'boot').exists())
+        self.assertEqual(self.status()['stage'], 'rolled-back')
+
+    def test_update_stopped_before_the_boot_write_rolls_back_from_its_staged_boot(self):
+        # the old kernel now starts the new system (a module ABI change makes that a broken pair); before this,
+        # rollback/ was missing on a first update and both rollback and the computer's --rollback refused
+        path, _ = self.signed_bundle()
+        self.stopped_apply(path)
+        self.running(NEW)
+        state = self.disk / '.fusion-update'
+        self.assertEqual(self.init_of('openwrt'), b'#!/bin/sh\n# ' + NEW.encode() + b'\n')
+        self.assertEqual(self.boot()[:48 << 20], self.installed_boot[:48 << 20])
+        self.assertFalse((state / 'rollback').exists())
+        self.assertEqual(json.loads((state / 'boot/plan.json').read_text())['previous_release_sha256'],
+                         hashlib.sha256(json.dumps(release_record(OLD)).encode()).hexdigest())
+        # a further update would build its backup from this broken pair: refused until rolled back (or cleaned)
+        newer = release_dir(self.tmp / 'newer-release', NEWER, b'NEWER KERNEL ' * 130)
+        newer_path, _ = self.signed_bundle(NEWER, release=newer)
+        again = self.run_updater(f'OPERATION=apply; apply --bundle "{newer_path}"')
+        self.assertNotEqual(again.returncode, 0)
+        self.assertIn('an earlier update stopped after swapping the systems', again.stderr)
+        result = self.run_updater('OPERATION=rollback; rollback --reboot')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('an update stopped before it finished', result.stdout)
+        self.assert_rolled_back_to(OLD, self.installed_boot)
+        self.assertEqual((self.tmp / 'reboot').read_text(), 'reboot\n')
+
+    def test_update_stopped_after_the_boot_write_rolls_back_too(self):
+        path, _ = self.signed_bundle()
+        self.stopped_apply(path, after_boot_write=True)
+        self.running(NEW)
+        state = self.disk / '.fusion-update'
+        self.assertEqual(self.boot()[:48 << 20], (state / 'boot/boot.new.img').read_bytes()[:48 << 20])
+        result = self.run_updater('OPERATION=rollback; rollback')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assert_rolled_back_to(OLD, self.installed_boot)
+
+    def test_the_last_updates_kept_boot_never_pairs_with_the_next_ones_old_system(self):
+        # rollback/ describes the system the next update deletes; it used to stay until that update had written
+        # its boot, so a rollback in between wrote the boot of two versions back under the previous system
+        path, _ = self.signed_bundle()
+        result = self.run_updater(f'OPERATION=apply; apply --bundle "{path}"')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        new_boot = self.boot()
+        self.running(NEW)
+        newer = release_dir(self.tmp / 'newer-release', NEWER, b'NEWER KERNEL ' * 130)
+        newer_path, _ = self.signed_bundle(NEWER, release=newer)
+        self.stopped_apply(newer_path)
+        self.running(NEWER)
+        self.assertFalse((self.disk / '.fusion-update/rollback').exists())
+        self.assertEqual(self.init_of('openwrt.old'), b'#!/bin/sh\n# ' + NEW.encode() + b'\n')
+        result = self.run_updater('OPERATION=rollback; rollback')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assert_rolled_back_to(NEW, new_boot)
+
+    def test_a_kept_boot_is_written_only_under_the_system_it_was_made_with(self):
+        path, _ = self.signed_bundle()
+        result = self.run_updater(f'OPERATION=apply; apply --bundle "{path}"')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        new_boot = self.boot()
+        self.running(NEW)
+        kept = self.disk / 'openwrt.old/etc/mu300/release.json'
+        original = kept.read_bytes()
+        kept.write_text(json.dumps(release_record('fusion-0.9.0')))
+        result = self.run_updater('OPERATION=rollback; rollback')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('belongs to another version', result.stderr)
+        self.assertEqual(self.boot(), new_boot)
+        self.assertEqual(self.init_of('openwrt'), b'#!/bin/sh\n# ' + NEW.encode() + b'\n')
+        self.assertTrue((self.disk / '.fusion-update/rollback/plan.json').is_file())
+        # a plan an older updater kept records no system: the update order still pairs it, as before
+        kept.write_bytes(original)
+        plan_file = self.disk / '.fusion-update/rollback/plan.json'
+        plan = json.loads(plan_file.read_text())
+        del plan['previous_release_sha256']
+        plan_file.write_text(json.dumps(plan))
+        result = self.run_updater('OPERATION=rollback; rollback')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assert_rolled_back_to(OLD, self.installed_boot)
 
     def test_check_and_download_over_http_then_apply(self):
         if not shutil.which('curl'):
