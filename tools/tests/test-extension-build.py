@@ -376,6 +376,29 @@ class DefaultRootfs(unittest.TestCase):
             sdk.assert_not_called()
 
 
+class Containers(unittest.TestCase):
+    """Every container the build starts runs with an init process as PID 1, which reaps the orphans of
+    the SDK's make runs; without it they piled up as zombies until the process limit stopped a build."""
+
+    def test_every_container_run_has_an_init(self):
+        calls = []
+
+        class Engine:
+            def run(self, *args, capture=False, check=True):
+                calls.append(args)
+
+        recipe = be.load_recipe('passwall2')
+        checkouts = {s['name']: Path('/src') / s['name'] for s in recipe['sources']}
+        with tempfile.TemporaryDirectory() as td:
+            be.build_sdk(Engine(), recipe, be.RECIPES / 'passwall2', checkouts, Path(td), 4)
+            be.depcheck_container(Engine(), Path(td), 'simulate')
+            be.make_index(Engine(), Path(td))
+        runs = [c for c in calls if c[0] == 'run']
+        self.assertEqual(len(runs), 3)
+        for c in runs:
+            self.assertEqual(c[:3], ('run', '--rm', '--init'), c)
+
+
 class Layout(unittest.TestCase):
     def test_container_scripts_exist_and_are_pinned(self):
         inner = (be.RECIPES / 'build-inner.py').read_text()

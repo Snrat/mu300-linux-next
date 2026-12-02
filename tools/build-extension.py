@@ -55,6 +55,10 @@ SDK_VOLUME = 'fusion-ext-sdk-25.12.6'
 SDK_DIR = 'openwrt-sdk-25.12.6-armsr-armv8_gcc-14.3.0_musl.Linux-x86_64'
 DEPCHECK_IMAGE = 'u30pro-rootfs:25.12.6'
 STAMP_FILES = ('build-inner.py', 'sdk.Dockerfile')
+# Every build container gets a minimal init as PID 1 (podman: catatonit, docker: tini). Without it
+# build-inner.py is PID 1 and never reaps the orphans of the SDK's make runs, so zombies pile up until the
+# container's process limit (2048) stops the build, as it did for Nikki's kernel-module passes.
+RUN = ('run', '--rm', '--init')
 ZIP_TIME = (2026, 1, 1, 0, 0, 0)
 
 _HEX40 = re.compile(r'[0-9a-f]{40}\Z')
@@ -475,7 +479,7 @@ def read_licenses(recipe, checkouts):
 def build_sdk(engine, recipe, recipe_dir, checkouts, out_dir, jobs):
     engine.run('build', '-q', '-t', SDK_IMAGE, '-f', str(RECIPES / 'sdk.Dockerfile'), str(RECIPES))
     engine.run('volume', 'create', SDK_VOLUME)
-    args = ['run', '--rm', '-v', '%s:/cache' % SDK_VOLUME, '-v', '%s:/ext:ro' % RECIPES,
+    args = [*RUN, '-v', '%s:/cache' % SDK_VOLUME, '-v', '%s:/ext:ro' % RECIPES,
             '-v', '%s:/recipe:ro' % recipe_dir, '-v', '%s:/out' % out_dir, '-e', 'JOBS=%d' % jobs]
     used = {p['source'] for p in recipe['sdk'].get('packages', [])}
     for name in sorted(used):
@@ -484,14 +488,14 @@ def build_sdk(engine, recipe, recipe_dir, checkouts, out_dir, jobs):
 
 
 def depcheck_container(engine, workdir, script, *extra, mounts=()):
-    engine.run('run', '--rm', '--platform', 'linux/arm64', '-v', '%s:/w' % workdir,
+    engine.run(*RUN, '--platform', 'linux/arm64', '-v', '%s:/w' % workdir,
                '-v', '%s:/ext:ro' % RECIPES, *mounts, DEPCHECK_IMAGE, 'sh', '/ext/depcheck.sh', script, *extra)
 
 
 def make_index(engine, directory):
     """Index the APKs in `directory` as packages.adb with the SDK's own apk (the target image's apk
     has no mkndx). The index is unsigned, so the simulations use --allow-untrusted for it."""
-    engine.run('run', '--rm', '-v', '%s:/cache:ro' % SDK_VOLUME, '-v', '%s:/idx' % directory, SDK_IMAGE,
+    engine.run(*RUN, '-v', '%s:/cache:ro' % SDK_VOLUME, '-v', '%s:/idx' % directory, SDK_IMAGE,
                'sh', '-c', 'cd /idx && rm -f packages.adb && /cache/%s/staging_dir/host/bin/apk mkndx '
                '--allow-untrusted --output packages.adb ./*.apk' % SDK_DIR)
 
