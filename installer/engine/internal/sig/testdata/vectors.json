@@ -1,0 +1,614 @@
+{
+ "source": "installer/engine/vectors/generate.py",
+ "vectors": [
+  {
+   "name": "valid",
+   "message": "eyJmb3JtYXQiOiAyLCAidmVyc2lvbiI6ICJmdXNpb24tMS4yLjAifQo=",
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgpngBbV8y5qld3eJWPanik3Cn/3\nsi+OSBLeDonQvMb/sAAAATbXUzMDAtZnVzaW9uLWJ1bmRsZQAAAAAAAAAGc2hhNTEyAAAA\nUwAAAAtzc2gtZWQyNTUxOQAAAEDKVwnY3MQBppW0FdNTlRkQzPSMdINehIRG0kBOgMuuI2\nxp6fuG4BmKSYLoxj1kqxab4ypmNooZJOQwsDpJe+gA\n-----END SSH SIGNATURE-----\n",
+   "signers": "mu300-fusion ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKZ4AW1fMuapXd3iVj2p4pNwp/97IvjkgS3g6J0LzG/7\n",
+   "namespace": "mu300-fusion-bundle",
+   "now": "2026-12-02T00:00:00Z",
+   "expect": {
+    "principal": "mu300-fusion"
+   }
+  },
+  {
+   "name": "valid scoped",
+   "message": "eyJmb3JtYXQiOiAyLCAidmVyc2lvbiI6ICJmdXNpb24tMS4yLjAifQo=",
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgpngBbV8y5qld3eJWPanik3Cn/3\nsi+OSBLeDonQvMb/sAAAATbXUzMDAtZnVzaW9uLWJ1bmRsZQAAAAAAAAAGc2hhNTEyAAAA\nUwAAAAtzc2gtZWQyNTUxOQAAAEDKVwnY3MQBppW0FdNTlRkQzPSMdINehIRG0kBOgMuuI2\nxp6fuG4BmKSYLoxj1kqxab4ypmNooZJOQwsDpJe+gA\n-----END SSH SIGNATURE-----\n",
+   "signers": "mu300-fusion namespaces=\"mu300-fusion-bundle,mu300-fusion-index\" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKZ4AW1fMuapXd3iVj2p4pNwp/97IvjkgS3g6J0LzG/7\n",
+   "namespace": "mu300-fusion-bundle",
+   "now": "2026-12-02T00:00:00Z",
+   "expect": {
+    "principal": "mu300-fusion"
+   }
+  },
+  {
+   "name": "valid sha256 hash",
+   "message": "eyJmb3JtYXQiOiAyLCAidmVyc2lvbiI6ICJmdXNpb24tMS4yLjAifQo=",
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgpngBbV8y5qld3eJWPanik3Cn/3\nsi+OSBLeDonQvMb/sAAAATbXUzMDAtZnVzaW9uLWJ1bmRsZQAAAAAAAAAGc2hhMjU2AAAA\nUwAAAAtzc2gtZWQyNTUxOQAAAEB3AA3ZhvJeMx58f6S5RZKWj2Agm9MLtbKiEZTILIwKMj\nkq22u+ayjz6jJGZCq+woxDVAjD00C8ju/vA2bC58AO\n-----END SSH SIGNATURE-----\n",
+   "signers": "mu300-fusion ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKZ4AW1fMuapXd3iVj2p4pNwp/97IvjkgS3g6J0LzG/7\n",
+   "namespace": "mu300-fusion-bundle",
+   "now": "2026-12-02T00:00:00Z",
+   "expect": {
+    "principal": "mu300-fusion"
+   }
+  },
+  {
+   "name": "index namespace",
+   "message": "eyJmb3JtYXQiOiAyLCAidmVyc2lvbiI6ICJmdXNpb24tMS4yLjAifQo=",
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgpngBbV8y5qld3eJWPanik3Cn/3\nsi+OSBLeDonQvMb/sAAAASbXUzMDAtZnVzaW9uLWluZGV4AAAAAAAAAAZzaGE1MTIAAABT\nAAAAC3NzaC1lZDI1NTE5AAAAQDeHwZwBj74RTPs+3Dz7nKcFHjs5Vn8u8rzlBbuMxTrqBg\n1AXrdfzD2W2EKj43ItoJVRdm+YwTbCKLMVNeShCQU=\n-----END SSH SIGNATURE-----\n",
+   "signers": "mu300-fusion namespaces=\"mu300-fusion-bundle,mu300-fusion-index\" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKZ4AW1fMuapXd3iVj2p4pNwp/97IvjkgS3g6J0LzG/7\n",
+   "namespace": "mu300-fusion-index",
+   "now": "2026-12-02T00:00:00Z",
+   "expect": {
+    "principal": "mu300-fusion"
+   }
+  },
+  {
+   "name": "signature for another purpose",
+   "message": "eyJmb3JtYXQiOiAyLCAidmVyc2lvbiI6ICJmdXNpb24tMS4yLjAifQo=",
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgpngBbV8y5qld3eJWPanik3Cn/3\nsi+OSBLeDonQvMb/sAAAASbXUzMDAtZnVzaW9uLWluZGV4AAAAAAAAAAZzaGE1MTIAAABT\nAAAAC3NzaC1lZDI1NTE5AAAAQDeHwZwBj74RTPs+3Dz7nKcFHjs5Vn8u8rzlBbuMxTrqBg\n1AXrdfzD2W2EKj43ItoJVRdm+YwTbCKLMVNeShCQU=\n-----END SSH SIGNATURE-----\n",
+   "signers": "mu300-fusion ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKZ4AW1fMuapXd3iVj2p4pNwp/97IvjkgS3g6J0LzG/7\n",
+   "namespace": "mu300-fusion-bundle",
+   "now": "2026-12-02T00:00:00Z",
+   "expect": {
+    "error": "Signature is for another purpose: mu300-fusion-index",
+    "exact": true
+   }
+  },
+  {
+   "name": "namespace not allowed for the key",
+   "message": "eyJmb3JtYXQiOiAyLCAidmVyc2lvbiI6ICJmdXNpb24tMS4yLjAifQo=",
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgpngBbV8y5qld3eJWPanik3Cn/3\nsi+OSBLeDonQvMb/sAAAATbXUzMDAtZnVzaW9uLWJ1bmRsZQAAAAAAAAAGc2hhNTEyAAAA\nUwAAAAtzc2gtZWQyNTUxOQAAAEDKVwnY3MQBppW0FdNTlRkQzPSMdINehIRG0kBOgMuuI2\nxp6fuG4BmKSYLoxj1kqxab4ypmNooZJOQwsDpJe+gA\n-----END SSH SIGNATURE-----\n",
+   "signers": "mu300-fusion namespaces=\"mu300-fusion-index\" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKZ4AW1fMuapXd3iVj2p4pNwp/97IvjkgS3g6J0LzG/7\n",
+   "namespace": "mu300-fusion-bundle",
+   "now": "2026-12-02T00:00:00Z",
+   "expect": {
+    "error": "The signing key is not an allowed Fusion release key",
+    "exact": true
+   }
+  },
+  {
+   "name": "tampered message",
+   "message": "eyJmb3JtYXQiOiAyLCAidmVyc2lvbiI6ICJmdXNpb24tMS4yLjAifQog",
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgpngBbV8y5qld3eJWPanik3Cn/3\nsi+OSBLeDonQvMb/sAAAATbXUzMDAtZnVzaW9uLWJ1bmRsZQAAAAAAAAAGc2hhNTEyAAAA\nUwAAAAtzc2gtZWQyNTUxOQAAAEDKVwnY3MQBppW0FdNTlRkQzPSMdINehIRG0kBOgMuuI2\nxp6fuG4BmKSYLoxj1kqxab4ypmNooZJOQwsDpJe+gA\n-----END SSH SIGNATURE-----\n",
+   "signers": "mu300-fusion ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKZ4AW1fMuapXd3iVj2p4pNwp/97IvjkgS3g6J0LzG/7\n",
+   "namespace": "mu300-fusion-bundle",
+   "now": "2026-12-02T00:00:00Z",
+   "expect": {
+    "error": "Signature does not match the signed file",
+    "exact": true
+   }
+  },
+  {
+   "name": "unknown key",
+   "message": "eyJmb3JtYXQiOiAyLCAidmVyc2lvbiI6ICJmdXNpb24tMS4yLjAifQo=",
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgEPgSzTdq4cIjanwHg1m021htci\nn/Us8QFLrxorwvCWwAAAATbXUzMDAtZnVzaW9uLWJ1bmRsZQAAAAAAAAAGc2hhNTEyAAAA\nUwAAAAtzc2gtZWQyNTUxOQAAAEDbgtHaWWBN4v5/qxvroKe3T2KH4bS0mKGRqzhz29qjCa\nT18lqRn2rjy9lI4/SvFsp674TVdkm05ARGZnNfC7cA\n-----END SSH SIGNATURE-----\n",
+   "signers": "mu300-fusion ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKZ4AW1fMuapXd3iVj2p4pNwp/97IvjkgS3g6J0LzG/7\n",
+   "namespace": "mu300-fusion-bundle",
+   "now": "2026-12-02T00:00:00Z",
+   "expect": {
+    "error": "The signing key is not an allowed Fusion release key",
+    "exact": true
+   }
+  },
+  {
+   "name": "two keys, second matches",
+   "message": "eyJmb3JtYXQiOiAyLCAidmVyc2lvbiI6ICJmdXNpb24tMS4yLjAifQo=",
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgEPgSzTdq4cIjanwHg1m021htci\nn/Us8QFLrxorwvCWwAAAATbXUzMDAtZnVzaW9uLWJ1bmRsZQAAAAAAAAAGc2hhNTEyAAAA\nUwAAAAtzc2gtZWQyNTUxOQAAAEDbgtHaWWBN4v5/qxvroKe3T2KH4bS0mKGRqzhz29qjCa\nT18lqRn2rjy9lI4/SvFsp674TVdkm05ARGZnNfC7cA\n-----END SSH SIGNATURE-----\n",
+   "signers": "mu300-fusion ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKZ4AW1fMuapXd3iVj2p4pNwp/97IvjkgS3g6J0LzG/7\nother ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBD4Es03auHCI2p8B4NZtNtYbXIp/1LPEBS68aK8Lwls\n",
+   "namespace": "mu300-fusion-bundle",
+   "now": "2026-12-02T00:00:00Z",
+   "expect": {
+    "principal": "other"
+   }
+  },
+  {
+   "name": "principal list",
+   "message": "eyJmb3JtYXQiOiAyLCAidmVyc2lvbiI6ICJmdXNpb24tMS4yLjAifQo=",
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgpngBbV8y5qld3eJWPanik3Cn/3\nsi+OSBLeDonQvMb/sAAAATbXUzMDAtZnVzaW9uLWJ1bmRsZQAAAAAAAAAGc2hhNTEyAAAA\nUwAAAAtzc2gtZWQyNTUxOQAAAEDKVwnY3MQBppW0FdNTlRkQzPSMdINehIRG0kBOgMuuI2\nxp6fuG4BmKSYLoxj1kqxab4ypmNooZJOQwsDpJe+gA\n-----END SSH SIGNATURE-----\n",
+   "signers": "\"first,second\" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKZ4AW1fMuapXd3iVj2p4pNwp/97IvjkgS3g6J0LzG/7\n",
+   "namespace": "mu300-fusion-bundle",
+   "now": "2026-12-02T00:00:00Z",
+   "expect": {
+    "principal": "first"
+   }
+  },
+  {
+   "name": "comments and blank lines",
+   "message": "eyJmb3JtYXQiOiAyLCAidmVyc2lvbiI6ICJmdXNpb24tMS4yLjAifQo=",
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgpngBbV8y5qld3eJWPanik3Cn/3\nsi+OSBLeDonQvMb/sAAAATbXUzMDAtZnVzaW9uLWJ1bmRsZQAAAAAAAAAGc2hhNTEyAAAA\nUwAAAAtzc2gtZWQyNTUxOQAAAEDKVwnY3MQBppW0FdNTlRkQzPSMdINehIRG0kBOgMuuI2\nxp6fuG4BmKSYLoxj1kqxab4ypmNooZJOQwsDpJe+gA\n-----END SSH SIGNATURE-----\n",
+   "signers": "# release key\n\n   \nmu300-fusion ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKZ4AW1fMuapXd3iVj2p4pNwp/97IvjkgS3g6J0LzG/7\n",
+   "namespace": "mu300-fusion-bundle",
+   "now": "2026-12-02T00:00:00Z",
+   "expect": {
+    "principal": "mu300-fusion"
+   }
+  },
+  {
+   "name": "crlf file",
+   "message": "eyJmb3JtYXQiOiAyLCAidmVyc2lvbiI6ICJmdXNpb24tMS4yLjAifQo=",
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgpngBbV8y5qld3eJWPanik3Cn/3\nsi+OSBLeDonQvMb/sAAAATbXUzMDAtZnVzaW9uLWJ1bmRsZQAAAAAAAAAGc2hhNTEyAAAA\nUwAAAAtzc2gtZWQyNTUxOQAAAEDKVwnY3MQBppW0FdNTlRkQzPSMdINehIRG0kBOgMuuI2\nxp6fuG4BmKSYLoxj1kqxab4ypmNooZJOQwsDpJe+gA\n-----END SSH SIGNATURE-----\n",
+   "signers": "mu300-fusion ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKZ4AW1fMuapXd3iVj2p4pNwp/97IvjkgS3g6J0LzG/7\r\n",
+   "namespace": "mu300-fusion-bundle",
+   "now": "2026-12-02T00:00:00Z",
+   "expect": {
+    "principal": "mu300-fusion"
+   }
+  },
+  {
+   "name": "valid-after passed",
+   "message": "eyJmb3JtYXQiOiAyLCAidmVyc2lvbiI6ICJmdXNpb24tMS4yLjAifQo=",
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgpngBbV8y5qld3eJWPanik3Cn/3\nsi+OSBLeDonQvMb/sAAAATbXUzMDAtZnVzaW9uLWJ1bmRsZQAAAAAAAAAGc2hhNTEyAAAA\nUwAAAAtzc2gtZWQyNTUxOQAAAEDKVwnY3MQBppW0FdNTlRkQzPSMdINehIRG0kBOgMuuI2\nxp6fuG4BmKSYLoxj1kqxab4ypmNooZJOQwsDpJe+gA\n-----END SSH SIGNATURE-----\n",
+   "signers": "mu300-fusion valid-after=\"20261201\" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKZ4AW1fMuapXd3iVj2p4pNwp/97IvjkgS3g6J0LzG/7\n",
+   "namespace": "mu300-fusion-bundle",
+   "now": "2026-12-02T00:00:00Z",
+   "expect": {
+    "principal": "mu300-fusion"
+   }
+  },
+  {
+   "name": "valid-after in the future",
+   "message": "eyJmb3JtYXQiOiAyLCAidmVyc2lvbiI6ICJmdXNpb24tMS4yLjAifQo=",
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgpngBbV8y5qld3eJWPanik3Cn/3\nsi+OSBLeDonQvMb/sAAAATbXUzMDAtZnVzaW9uLWJ1bmRsZQAAAAAAAAAGc2hhNTEyAAAA\nUwAAAAtzc2gtZWQyNTUxOQAAAEDKVwnY3MQBppW0FdNTlRkQzPSMdINehIRG0kBOgMuuI2\nxp6fuG4BmKSYLoxj1kqxab4ypmNooZJOQwsDpJe+gA\n-----END SSH SIGNATURE-----\n",
+   "signers": "mu300-fusion valid-after=\"20261203\" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKZ4AW1fMuapXd3iVj2p4pNwp/97IvjkgS3g6J0LzG/7\n",
+   "namespace": "mu300-fusion-bundle",
+   "now": "2026-12-02T00:00:00Z",
+   "expect": {
+    "error": "The signing key is not valid yet",
+    "exact": true
+   }
+  },
+  {
+   "name": "valid-after same day with time",
+   "message": "eyJmb3JtYXQiOiAyLCAidmVyc2lvbiI6ICJmdXNpb24tMS4yLjAifQo=",
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgpngBbV8y5qld3eJWPanik3Cn/3\nsi+OSBLeDonQvMb/sAAAATbXUzMDAtZnVzaW9uLWJ1bmRsZQAAAAAAAAAGc2hhNTEyAAAA\nUwAAAAtzc2gtZWQyNTUxOQAAAEDKVwnY3MQBppW0FdNTlRkQzPSMdINehIRG0kBOgMuuI2\nxp6fuG4BmKSYLoxj1kqxab4ypmNooZJOQwsDpJe+gA\n-----END SSH SIGNATURE-----\n",
+   "signers": "mu300-fusion valid-after=\"202612020001\" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKZ4AW1fMuapXd3iVj2p4pNwp/97IvjkgS3g6J0LzG/7\n",
+   "namespace": "mu300-fusion-bundle",
+   "now": "2026-12-02T00:00:00Z",
+   "expect": {
+    "error": "The signing key is not valid yet",
+    "exact": true
+   }
+  },
+  {
+   "name": "valid-before passed",
+   "message": "eyJmb3JtYXQiOiAyLCAidmVyc2lvbiI6ICJmdXNpb24tMS4yLjAifQo=",
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgpngBbV8y5qld3eJWPanik3Cn/3\nsi+OSBLeDonQvMb/sAAAATbXUzMDAtZnVzaW9uLWJ1bmRsZQAAAAAAAAAGc2hhNTEyAAAA\nUwAAAAtzc2gtZWQyNTUxOQAAAEDKVwnY3MQBppW0FdNTlRkQzPSMdINehIRG0kBOgMuuI2\nxp6fuG4BmKSYLoxj1kqxab4ypmNooZJOQwsDpJe+gA\n-----END SSH SIGNATURE-----\n",
+   "signers": "mu300-fusion valid-before=\"20261201\" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKZ4AW1fMuapXd3iVj2p4pNwp/97IvjkgS3g6J0LzG/7\n",
+   "namespace": "mu300-fusion-bundle",
+   "now": "2026-12-02T00:00:00Z",
+   "expect": {
+    "error": "The signing key has expired",
+    "exact": true
+   }
+  },
+  {
+   "name": "valid-before end of day",
+   "message": "eyJmb3JtYXQiOiAyLCAidmVyc2lvbiI6ICJmdXNpb24tMS4yLjAifQo=",
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgpngBbV8y5qld3eJWPanik3Cn/3\nsi+OSBLeDonQvMb/sAAAATbXUzMDAtZnVzaW9uLWJ1bmRsZQAAAAAAAAAGc2hhNTEyAAAA\nUwAAAAtzc2gtZWQyNTUxOQAAAEDKVwnY3MQBppW0FdNTlRkQzPSMdINehIRG0kBOgMuuI2\nxp6fuG4BmKSYLoxj1kqxab4ypmNooZJOQwsDpJe+gA\n-----END SSH SIGNATURE-----\n",
+   "signers": "mu300-fusion valid-before=\"20261202\" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKZ4AW1fMuapXd3iVj2p4pNwp/97IvjkgS3g6J0LzG/7\n",
+   "namespace": "mu300-fusion-bundle",
+   "now": "2026-12-02T23:59:59Z",
+   "expect": {
+    "principal": "mu300-fusion"
+   }
+  },
+  {
+   "name": "valid-before ten digits",
+   "message": "eyJmb3JtYXQiOiAyLCAidmVyc2lvbiI6ICJmdXNpb24tMS4yLjAifQo=",
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgpngBbV8y5qld3eJWPanik3Cn/3\nsi+OSBLeDonQvMb/sAAAATbXUzMDAtZnVzaW9uLWJ1bmRsZQAAAAAAAAAGc2hhNTEyAAAA\nUwAAAAtzc2gtZWQyNTUxOQAAAEDKVwnY3MQBppW0FdNTlRkQzPSMdINehIRG0kBOgMuuI2\nxp6fuG4BmKSYLoxj1kqxab4ypmNooZJOQwsDpJe+gA\n-----END SSH SIGNATURE-----\n",
+   "signers": "mu300-fusion valid-before=\"2026120200\" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKZ4AW1fMuapXd3iVj2p4pNwp/97IvjkgS3g6J0LzG/7\n",
+   "namespace": "mu300-fusion-bundle",
+   "now": "2026-12-02T00:00:01Z",
+   "expect": {
+    "principal": "mu300-fusion"
+   }
+  },
+  {
+   "name": "valid-before seconds",
+   "message": "eyJmb3JtYXQiOiAyLCAidmVyc2lvbiI6ICJmdXNpb24tMS4yLjAifQo=",
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgpngBbV8y5qld3eJWPanik3Cn/3\nsi+OSBLeDonQvMb/sAAAATbXUzMDAtZnVzaW9uLWJ1bmRsZQAAAAAAAAAGc2hhNTEyAAAA\nUwAAAAtzc2gtZWQyNTUxOQAAAEDKVwnY3MQBppW0FdNTlRkQzPSMdINehIRG0kBOgMuuI2\nxp6fuG4BmKSYLoxj1kqxab4ypmNooZJOQwsDpJe+gA\n-----END SSH SIGNATURE-----\n",
+   "signers": "mu300-fusion valid-before=\"20261202000000\" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKZ4AW1fMuapXd3iVj2p4pNwp/97IvjkgS3g6J0LzG/7\n",
+   "namespace": "mu300-fusion-bundle",
+   "now": "2026-12-02T00:00:01Z",
+   "expect": {
+    "error": "The signing key has expired",
+    "exact": true
+   }
+  },
+  {
+   "name": "invalid validity text",
+   "message": "eyJmb3JtYXQiOiAyLCAidmVyc2lvbiI6ICJmdXNpb24tMS4yLjAifQo=",
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgpngBbV8y5qld3eJWPanik3Cn/3\nsi+OSBLeDonQvMb/sAAAATbXUzMDAtZnVzaW9uLWJ1bmRsZQAAAAAAAAAGc2hhNTEyAAAA\nUwAAAAtzc2gtZWQyNTUxOQAAAEDKVwnY3MQBppW0FdNTlRkQzPSMdINehIRG0kBOgMuuI2\nxp6fuG4BmKSYLoxj1kqxab4ypmNooZJOQwsDpJe+gA\n-----END SSH SIGNATURE-----\n",
+   "signers": "mu300-fusion valid-after=\"2026-12-01\" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKZ4AW1fMuapXd3iVj2p4pNwp/97IvjkgS3g6J0LzG/7\n",
+   "namespace": "mu300-fusion-bundle",
+   "now": "2026-12-02T00:00:00Z",
+   "expect": {
+    "error": "Invalid validity time in allowed signers: 2026-12-01",
+    "exact": true
+   }
+  },
+  {
+   "name": "invalid calendar date",
+   "message": "eyJmb3JtYXQiOiAyLCAidmVyc2lvbiI6ICJmdXNpb24tMS4yLjAifQo=",
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgpngBbV8y5qld3eJWPanik3Cn/3\nsi+OSBLeDonQvMb/sAAAATbXUzMDAtZnVzaW9uLWJ1bmRsZQAAAAAAAAAGc2hhNTEyAAAA\nUwAAAAtzc2gtZWQyNTUxOQAAAEDKVwnY3MQBppW0FdNTlRkQzPSMdINehIRG0kBOgMuuI2\nxp6fuG4BmKSYLoxj1kqxab4ypmNooZJOQwsDpJe+gA\n-----END SSH SIGNATURE-----\n",
+   "signers": "mu300-fusion valid-after=\"20261301\" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKZ4AW1fMuapXd3iVj2p4pNwp/97IvjkgS3g6J0LzG/7\n",
+   "namespace": "mu300-fusion-bundle",
+   "now": "2026-12-02T00:00:00Z",
+   "expect": {
+    "error": "unconverted data remains: 0",
+    "exact": false
+   }
+  },
+  {
+   "name": "unquoted option values",
+   "message": "eyJmb3JtYXQiOiAyLCAidmVyc2lvbiI6ICJmdXNpb24tMS4yLjAifQo=",
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgpngBbV8y5qld3eJWPanik3Cn/3\nsi+OSBLeDonQvMb/sAAAATbXUzMDAtZnVzaW9uLWJ1bmRsZQAAAAAAAAAGc2hhNTEyAAAA\nUwAAAAtzc2gtZWQyNTUxOQAAAEDKVwnY3MQBppW0FdNTlRkQzPSMdINehIRG0kBOgMuuI2\nxp6fuG4BmKSYLoxj1kqxab4ypmNooZJOQwsDpJe+gA\n-----END SSH SIGNATURE-----\n",
+   "signers": "mu300-fusion namespaces=mu300-fusion-bundle,valid-after=20261201 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKZ4AW1fMuapXd3iVj2p4pNwp/97IvjkgS3g6J0LzG/7\n",
+   "namespace": "mu300-fusion-bundle",
+   "now": "2026-12-02T00:00:00Z",
+   "expect": {
+    "principal": "mu300-fusion"
+   }
+  },
+  {
+   "name": "options with a space",
+   "message": "eyJmb3JtYXQiOiAyLCAidmVyc2lvbiI6ICJmdXNpb24tMS4yLjAifQo=",
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgpngBbV8y5qld3eJWPanik3Cn/3\nsi+OSBLeDonQvMb/sAAAATbXUzMDAtZnVzaW9uLWJ1bmRsZQAAAAAAAAAGc2hhNTEyAAAA\nUwAAAAtzc2gtZWQyNTUxOQAAAEDKVwnY3MQBppW0FdNTlRkQzPSMdINehIRG0kBOgMuuI2\nxp6fuG4BmKSYLoxj1kqxab4ypmNooZJOQwsDpJe+gA\n-----END SSH SIGNATURE-----\n",
+   "signers": "mu300-fusion namespaces=\"mu300-fusion-bundle\" valid-after=\"20261201\" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKZ4AW1fMuapXd3iVj2p4pNwp/97IvjkgS3g6J0LzG/7\n",
+   "namespace": "mu300-fusion-bundle",
+   "now": "2026-12-02T00:00:00Z",
+   "expect": {
+    "error": "allowed signers line 1: give the options as one comma-separated field, as ssh-keygen reads them",
+    "exact": true
+   }
+  },
+  {
+   "name": "repeated option",
+   "message": "eyJmb3JtYXQiOiAyLCAidmVyc2lvbiI6ICJmdXNpb24tMS4yLjAifQo=",
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgpngBbV8y5qld3eJWPanik3Cn/3\nsi+OSBLeDonQvMb/sAAAATbXUzMDAtZnVzaW9uLWJ1bmRsZQAAAAAAAAAGc2hhNTEyAAAA\nUwAAAAtzc2gtZWQyNTUxOQAAAEDKVwnY3MQBppW0FdNTlRkQzPSMdINehIRG0kBOgMuuI2\nxp6fuG4BmKSYLoxj1kqxab4ypmNooZJOQwsDpJe+gA\n-----END SSH SIGNATURE-----\n",
+   "signers": "mu300-fusion namespaces=\"a\",namespaces=\"b\" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKZ4AW1fMuapXd3iVj2p4pNwp/97IvjkgS3g6J0LzG/7\n",
+   "namespace": "mu300-fusion-bundle",
+   "now": "2026-12-02T00:00:00Z",
+   "expect": {
+    "error": "allowed signers line 1: invalid or repeated option",
+    "exact": true
+   }
+  },
+  {
+   "name": "empty option name",
+   "message": "eyJmb3JtYXQiOiAyLCAidmVyc2lvbiI6ICJmdXNpb24tMS4yLjAifQo=",
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgpngBbV8y5qld3eJWPanik3Cn/3\nsi+OSBLeDonQvMb/sAAAATbXUzMDAtZnVzaW9uLWJ1bmRsZQAAAAAAAAAGc2hhNTEyAAAA\nUwAAAAtzc2gtZWQyNTUxOQAAAEDKVwnY3MQBppW0FdNTlRkQzPSMdINehIRG0kBOgMuuI2\nxp6fuG4BmKSYLoxj1kqxab4ypmNooZJOQwsDpJe+gA\n-----END SSH SIGNATURE-----\n",
+   "signers": "mu300-fusion =x ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKZ4AW1fMuapXd3iVj2p4pNwp/97IvjkgS3g6J0LzG/7\n",
+   "namespace": "mu300-fusion-bundle",
+   "now": "2026-12-02T00:00:00Z",
+   "expect": {
+    "error": "allowed signers line 1: invalid or repeated option",
+    "exact": true
+   }
+  },
+  {
+   "name": "option not separated by a comma",
+   "message": "eyJmb3JtYXQiOiAyLCAidmVyc2lvbiI6ICJmdXNpb24tMS4yLjAifQo=",
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgpngBbV8y5qld3eJWPanik3Cn/3\nsi+OSBLeDonQvMb/sAAAATbXUzMDAtZnVzaW9uLWJ1bmRsZQAAAAAAAAAGc2hhNTEyAAAA\nUwAAAAtzc2gtZWQyNTUxOQAAAEDKVwnY3MQBppW0FdNTlRkQzPSMdINehIRG0kBOgMuuI2\nxp6fuG4BmKSYLoxj1kqxab4ypmNooZJOQwsDpJe+gA\n-----END SSH SIGNATURE-----\n",
+   "signers": "mu300-fusion namespaces=\"mu300-fusion-bundle\"x ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKZ4AW1fMuapXd3iVj2p4pNwp/97IvjkgS3g6J0LzG/7\n",
+   "namespace": "mu300-fusion-bundle",
+   "now": "2026-12-02T00:00:00Z",
+   "expect": {
+    "error": "allowed signers line 1: options are separated by commas",
+    "exact": true
+   }
+  },
+  {
+   "name": "unterminated quote in a field",
+   "message": "eyJmb3JtYXQiOiAyLCAidmVyc2lvbiI6ICJmdXNpb24tMS4yLjAifQo=",
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgpngBbV8y5qld3eJWPanik3Cn/3\nsi+OSBLeDonQvMb/sAAAATbXUzMDAtZnVzaW9uLWJ1bmRsZQAAAAAAAAAGc2hhNTEyAAAA\nUwAAAAtzc2gtZWQyNTUxOQAAAEDKVwnY3MQBppW0FdNTlRkQzPSMdINehIRG0kBOgMuuI2\nxp6fuG4BmKSYLoxj1kqxab4ypmNooZJOQwsDpJe+gA\n-----END SSH SIGNATURE-----\n",
+   "signers": "mu300-fusion namespaces=\"x ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKZ4AW1fMuapXd3iVj2p4pNwp/97IvjkgS3g6J0LzG/7\n",
+   "namespace": "mu300-fusion-bundle",
+   "now": "2026-12-02T00:00:00Z",
+   "expect": {
+    "error": "allowed signers line 1: unterminated quote",
+    "exact": true
+   }
+  },
+  {
+   "name": "rsa key",
+   "message": "eyJmb3JtYXQiOiAyLCAidmVyc2lvbiI6ICJmdXNpb24tMS4yLjAifQo=",
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgpngBbV8y5qld3eJWPanik3Cn/3\nsi+OSBLeDonQvMb/sAAAATbXUzMDAtZnVzaW9uLWJ1bmRsZQAAAAAAAAAGc2hhNTEyAAAA\nUwAAAAtzc2gtZWQyNTUxOQAAAEDKVwnY3MQBppW0FdNTlRkQzPSMdINehIRG0kBOgMuuI2\nxp6fuG4BmKSYLoxj1kqxab4ypmNooZJOQwsDpJe+gA\n-----END SSH SIGNATURE-----\n",
+   "signers": "mu300-fusion ssh-rsa AAAAC3NzaC1lZDI1NTE5AAAAIKZ4AW1fMuapXd3iVj2p4pNwp/97IvjkgS3g6J0LzG/7\n",
+   "namespace": "mu300-fusion-bundle",
+   "now": "2026-12-02T00:00:00Z",
+   "expect": {
+    "error": "allowed signers line 1: only ssh-ed25519 keys are accepted",
+    "exact": true
+   }
+  },
+  {
+   "name": "missing key",
+   "message": "eyJmb3JtYXQiOiAyLCAidmVyc2lvbiI6ICJmdXNpb24tMS4yLjAifQo=",
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgpngBbV8y5qld3eJWPanik3Cn/3\nsi+OSBLeDonQvMb/sAAAATbXUzMDAtZnVzaW9uLWJ1bmRsZQAAAAAAAAAGc2hhNTEyAAAA\nUwAAAAtzc2gtZWQyNTUxOQAAAEDKVwnY3MQBppW0FdNTlRkQzPSMdINehIRG0kBOgMuuI2\nxp6fuG4BmKSYLoxj1kqxab4ypmNooZJOQwsDpJe+gA\n-----END SSH SIGNATURE-----\n",
+   "signers": "mu300-fusion ssh-ed25519\n",
+   "namespace": "mu300-fusion-bundle",
+   "now": "2026-12-02T00:00:00Z",
+   "expect": {
+    "error": "allowed signers line 1: expected principals, key type and key",
+    "exact": true
+   }
+  },
+  {
+   "name": "bad key base64",
+   "message": "eyJmb3JtYXQiOiAyLCAidmVyc2lvbiI6ICJmdXNpb24tMS4yLjAifQo=",
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgpngBbV8y5qld3eJWPanik3Cn/3\nsi+OSBLeDonQvMb/sAAAATbXUzMDAtZnVzaW9uLWJ1bmRsZQAAAAAAAAAGc2hhNTEyAAAA\nUwAAAAtzc2gtZWQyNTUxOQAAAEDKVwnY3MQBppW0FdNTlRkQzPSMdINehIRG0kBOgMuuI2\nxp6fuG4BmKSYLoxj1kqxab4ypmNooZJOQwsDpJe+gA\n-----END SSH SIGNATURE-----\n",
+   "signers": "mu300-fusion ssh-ed25519 AAAA@@\n",
+   "namespace": "mu300-fusion-bundle",
+   "now": "2026-12-02T00:00:00Z",
+   "expect": {
+    "error": "Only base64 data is allowed",
+    "exact": false
+   }
+  },
+  {
+   "name": "key blob of another type",
+   "message": "eyJmb3JtYXQiOiAyLCAidmVyc2lvbiI6ICJmdXNpb24tMS4yLjAifQo=",
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgpngBbV8y5qld3eJWPanik3Cn/3\nsi+OSBLeDonQvMb/sAAAATbXUzMDAtZnVzaW9uLWJ1bmRsZQAAAAAAAAAGc2hhNTEyAAAA\nUwAAAAtzc2gtZWQyNTUxOQAAAEDKVwnY3MQBppW0FdNTlRkQzPSMdINehIRG0kBOgMuuI2\nxp6fuG4BmKSYLoxj1kqxab4ypmNooZJOQwsDpJe+gA\n-----END SSH SIGNATURE-----\n",
+   "signers": "mu300-fusion ssh-ed25519 AAAAB3NzaC1yc2EAAAAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n",
+   "namespace": "mu300-fusion-bundle",
+   "now": "2026-12-02T00:00:00Z",
+   "expect": {
+    "error": "Only ssh-ed25519 keys are accepted",
+    "exact": true
+   }
+  },
+  {
+   "name": "short key",
+   "message": "eyJmb3JtYXQiOiAyLCAidmVyc2lvbiI6ICJmdXNpb24tMS4yLjAifQo=",
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgpngBbV8y5qld3eJWPanik3Cn/3\nsi+OSBLeDonQvMb/sAAAATbXUzMDAtZnVzaW9uLWJ1bmRsZQAAAAAAAAAGc2hhNTEyAAAA\nUwAAAAtzc2gtZWQyNTUxOQAAAEDKVwnY3MQBppW0FdNTlRkQzPSMdINehIRG0kBOgMuuI2\nxp6fuG4BmKSYLoxj1kqxab4ypmNooZJOQwsDpJe+gA\n-----END SSH SIGNATURE-----\n",
+   "signers": "mu300-fusion ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAHwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n",
+   "namespace": "mu300-fusion-bundle",
+   "now": "2026-12-02T00:00:00Z",
+   "expect": {
+    "error": "Invalid Ed25519 key",
+    "exact": true
+   }
+  },
+  {
+   "name": "not armored",
+   "message": "eyJmb3JtYXQiOiAyLCAidmVyc2lvbiI6ICJmdXNpb24tMS4yLjAifQo=",
+   "armored": "garbage",
+   "signers": "mu300-fusion ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKZ4AW1fMuapXd3iVj2p4pNwp/97IvjkgS3g6J0LzG/7\n",
+   "namespace": "mu300-fusion-bundle",
+   "now": "2026-12-02T00:00:00Z",
+   "expect": {
+    "error": "Not an SSH signature",
+    "exact": true
+   }
+  },
+  {
+   "name": "armor with nothing inside",
+   "message": "eyJmb3JtYXQiOiAyLCAidmVyc2lvbiI6ICJmdXNpb24tMS4yLjAifQo=",
+   "armored": "-----BEGIN SSH SIGNATURE-----\n-----END SSH SIGNATURE-----\n",
+   "signers": "mu300-fusion ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKZ4AW1fMuapXd3iVj2p4pNwp/97IvjkgS3g6J0LzG/7\n",
+   "namespace": "mu300-fusion-bundle",
+   "now": "2026-12-02T00:00:00Z",
+   "expect": {
+    "error": "Not an SSH signature",
+    "exact": true
+   }
+  },
+  {
+   "name": "bad base64 body",
+   "message": "eyJmb3JtYXQiOiAyLCAidmVyc2lvbiI6ICJmdXNpb24tMS4yLjAifQo=",
+   "armored": "-----BEGIN SSH SIGNATURE-----\n@@@\n-----END SSH SIGNATURE-----\n",
+   "signers": "mu300-fusion ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKZ4AW1fMuapXd3iVj2p4pNwp/97IvjkgS3g6J0LzG/7\n",
+   "namespace": "mu300-fusion-bundle",
+   "now": "2026-12-02T00:00:00Z",
+   "expect": {
+    "error": "Invalid SSH signature encoding",
+    "exact": true
+   }
+  },
+  {
+   "name": "wrong magic, short",
+   "message": "eyJmb3JtYXQiOiAyLCAidmVyc2lvbiI6ICJmdXNpb24tMS4yLjAifQo=",
+   "armored": "-----BEGIN SSH SIGNATURE-----\nWFhYWFhY\n-----END SSH SIGNATURE-----\n",
+   "signers": "mu300-fusion ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKZ4AW1fMuapXd3iVj2p4pNwp/97IvjkgS3g6J0LzG/7\n",
+   "namespace": "mu300-fusion-bundle",
+   "now": "2026-12-02T00:00:00Z",
+   "expect": {
+    "error": "Unsupported SSH signature version",
+    "exact": true
+   }
+  },
+  {
+   "name": "wrong magic",
+   "message": "eyJmb3JtYXQiOiAyLCAidmVyc2lvbiI6ICJmdXNpb24tMS4yLjAifQo=",
+   "armored": "-----BEGIN SSH SIGNATURE-----\nWFNIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgpngBbV8y5qld3eJWPanik3Cn/3\nsi+OSBLeDonQvMb/sAAAATbXUzMDAtZnVzaW9uLWJ1bmRsZQAAAAAAAAAGc2hhNTEyAAAA\nUwAAAAtzc2gtZWQyNTUxOQAAAEDKVwnY3MQBppW0FdNTlRkQzPSMdINehIRG0kBOgMuuI2\nxp6fuG4BmKSYLoxj1kqxab4ypmNooZJOQwsDpJe+gA\n-----END SSH SIGNATURE-----\n",
+   "signers": "mu300-fusion ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKZ4AW1fMuapXd3iVj2p4pNwp/97IvjkgS3g6J0LzG/7\n",
+   "namespace": "mu300-fusion-bundle",
+   "now": "2026-12-02T00:00:00Z",
+   "expect": {
+    "error": "Unsupported SSH signature version",
+    "exact": true
+   }
+  },
+  {
+   "name": "wrong version",
+   "message": "eyJmb3JtYXQiOiAyLCAidmVyc2lvbiI6ICJmdXNpb24tMS4yLjAifQo=",
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAgAAADMAAAALc3NoLWVkMjU1MTkAAAAgpngBbV8y5qld3eJWPanik3Cn/3\nsi+OSBLeDonQvMb/sAAAATbXUzMDAtZnVzaW9uLWJ1bmRsZQAAAAAAAAAGc2hhNTEyAAAA\nUwAAAAtzc2gtZWQyNTUxOQAAAEDKVwnY3MQBppW0FdNTlRkQzPSMdINehIRG0kBOgMuuI2\nxp6fuG4BmKSYLoxj1kqxab4ypmNooZJOQwsDpJe+gA\n-----END SSH SIGNATURE-----\n",
+   "signers": "mu300-fusion ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKZ4AW1fMuapXd3iVj2p4pNwp/97IvjkgS3g6J0LzG/7\n",
+   "namespace": "mu300-fusion-bundle",
+   "now": "2026-12-02T00:00:00Z",
+   "expect": {
+    "error": "Unsupported SSH signature version",
+    "exact": true
+   }
+  },
+  {
+   "name": "truncated",
+   "message": "eyJmb3JtYXQiOiAyLCAidmVyc2lvbiI6ICJmdXNpb24tMS4yLjAifQo=",
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgpngBbV8y5qld3eJWPanik3Cn/3\nsi+OSBLeDonQvMb/sAAAATbXUzMDAtZnVzaW9uLWJ1bmRsZQAAAAAAAAAGc2hhNTEyAAAA\nUwAAAAtzc2gtZWQyNTUxOQAAAEDKVwnY3MQBppW0FdNTlRkQzPSMdINehIRG0kBOgMuuI2\nxp6fuG4BmKSYLoxj1kqxab4ypmNooZJOQwsA==\n-----END SSH SIGNATURE-----\n",
+   "signers": "mu300-fusion ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKZ4AW1fMuapXd3iVj2p4pNwp/97IvjkgS3g6J0LzG/7\n",
+   "namespace": "mu300-fusion-bundle",
+   "now": "2026-12-02T00:00:00Z",
+   "expect": {
+    "error": "Truncated SSH signature",
+    "exact": true
+   }
+  },
+  {
+   "name": "trailing data",
+   "message": "eyJmb3JtYXQiOiAyLCAidmVyc2lvbiI6ICJmdXNpb24tMS4yLjAifQo=",
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgpngBbV8y5qld3eJWPanik3Cn/3\nsi+OSBLeDonQvMb/sAAAATbXUzMDAtZnVzaW9uLWJ1bmRsZQAAAAAAAAAGc2hhNTEyAAAA\nUwAAAAtzc2gtZWQyNTUxOQAAAEDKVwnY3MQBppW0FdNTlRkQzPSMdINehIRG0kBOgMuuI2\nxp6fuG4BmKSYLoxj1kqxab4ypmNooZJOQwsDpJe+gAAA==\n-----END SSH SIGNATURE-----\n",
+   "signers": "mu300-fusion ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKZ4AW1fMuapXd3iVj2p4pNwp/97IvjkgS3g6J0LzG/7\n",
+   "namespace": "mu300-fusion-bundle",
+   "now": "2026-12-02T00:00:00Z",
+   "expect": {
+    "error": "Trailing data in SSH signature",
+    "exact": true
+   }
+  },
+  {
+   "name": "flipped signature byte",
+   "message": "eyJmb3JtYXQiOiAyLCAidmVyc2lvbiI6ICJmdXNpb24tMS4yLjAifQo=",
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgpngBbV8y5qld3eJWPanik3Cn/3\nsi+OSBLeDonQvMb/sAAAATbXUzMDAtZnVzaW9uLWJ1bmRsZQAAAAAAAAAGc2hhNTEyAAAA\nUwAAAAtzc2gtZWQyNTUxOQAAAEDKVwnY3MQBppW0FdNTlRkQzPSMdINehIRG0kBOgMuuI2\nxp6fuG4BmKSYLoxj1kqxab4ypmNooZJOQwsDpJe+gB\n-----END SSH SIGNATURE-----\n",
+   "signers": "mu300-fusion ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKZ4AW1fMuapXd3iVj2p4pNwp/97IvjkgS3g6J0LzG/7\n",
+   "namespace": "mu300-fusion-bundle",
+   "now": "2026-12-02T00:00:00Z",
+   "expect": {
+    "error": "Signature does not match the signed file",
+    "exact": true
+   }
+  },
+  {
+   "name": "signature s too large",
+   "message": "eyJmb3JtYXQiOiAyLCAidmVyc2lvbiI6ICJmdXNpb24tMS4yLjAifQo=",
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgpngBbV8y5qld3eJWPanik3Cn/3\nsi+OSBLeDonQvMb/sAAAATbXUzMDAtZnVzaW9uLWJ1bmRsZQAAAAAAAAAGc2hhNTEyAAAA\nUwAAAAtzc2gtZWQyNTUxOQAAAEDKVwnY3MQBppW0FdNTlRkQzPSMdINehIRG0kBOgMuuI2\nxp6fuG4BmKSYLoxj1kqxab4ypmNooZJOQwsDpJe+j/\n-----END SSH SIGNATURE-----\n",
+   "signers": "mu300-fusion ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKZ4AW1fMuapXd3iVj2p4pNwp/97IvjkgS3g6J0LzG/7\n",
+   "namespace": "mu300-fusion-bundle",
+   "now": "2026-12-02T00:00:00Z",
+   "expect": {
+    "error": "Signature does not match the signed file",
+    "exact": true
+   }
+  },
+  {
+   "name": "whitespace around armor",
+   "message": "eyJmb3JtYXQiOiAyLCAidmVyc2lvbiI6ICJmdXNpb24tMS4yLjAifQo=",
+   "armored": "\n\n  -----BEGIN SSH SIGNATURE-----  \nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgpngBbV8y5qld3eJWPanik3Cn/3  \nsi+OSBLeDonQvMb/sAAAATbXUzMDAtZnVzaW9uLWJ1bmRsZQAAAAAAAAAGc2hhNTEyAAAA  \nUwAAAAtzc2gtZWQyNTUxOQAAAEDKVwnY3MQBppW0FdNTlRkQzPSMdINehIRG0kBOgMuuI2  \nxp6fuG4BmKSYLoxj1kqxab4ypmNooZJOQwsDpJe+gA  \n-----END SSH SIGNATURE-----  \n\n\n",
+   "signers": "mu300-fusion ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKZ4AW1fMuapXd3iVj2p4pNwp/97IvjkgS3g6J0LzG/7\n",
+   "namespace": "mu300-fusion-bundle",
+   "now": "2026-12-02T00:00:00Z",
+   "expect": {
+    "principal": "mu300-fusion"
+   }
+  },
+  {
+   "name": "crafted key: non-canonical y",
+   "message": "eyJmb3JtYXQiOiAyLCAidmVyc2lvbiI6ICJmdXNpb24tMS4yLjAifQo=",
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7v////////////////////////\n///////////////38AAAATbXUzMDAtZnVzaW9uLWJ1bmRsZQAAAAAAAAAGc2hhNTEyAAAA\nUwAAAAtzc2gtZWQyNTUxOQAAAEDKVwnY3MQBppW0FdNTlRkQzPSMdINehIRG0kBOgMuuI2\nxp6fuG4BmKSYLoxj1kqxab4ypmNooZJOQwsDpJe+gA\n-----END SSH SIGNATURE-----\n",
+   "signers": "mu300-fusion ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIO7///////////////////////////////////////9/\n",
+   "namespace": "mu300-fusion-bundle",
+   "now": "2026-12-02T00:00:00Z",
+   "expect": {
+    "error": "Signature does not match the signed file",
+    "exact": true
+   }
+  },
+  {
+   "name": "crafted key: x zero with sign bit",
+   "message": "eyJmb3JtYXQiOiAyLCAidmVyc2lvbiI6ICJmdXNpb24tMS4yLjAifQo=",
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgAQAAAAAAAAAAAAAAAAAAAAAAAA\nAAAAAAAAAAAAAAAIAAAAATbXUzMDAtZnVzaW9uLWJ1bmRsZQAAAAAAAAAGc2hhNTEyAAAA\nUwAAAAtzc2gtZWQyNTUxOQAAAEDKVwnY3MQBppW0FdNTlRkQzPSMdINehIRG0kBOgMuuI2\nxp6fuG4BmKSYLoxj1kqxab4ypmNooZJOQwsDpJe+gA\n-----END SSH SIGNATURE-----\n",
+   "signers": "mu300-fusion ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACA\n",
+   "namespace": "mu300-fusion-bundle",
+   "now": "2026-12-02T00:00:00Z",
+   "expect": {
+    "error": "Signature does not match the signed file",
+    "exact": true
+   }
+  },
+  {
+   "name": "crafted key: not on the curve",
+   "message": "eyJmb3JtYXQiOiAyLCAidmVyc2lvbiI6ICJmdXNpb24tMS4yLjAifQo=",
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgAgAAAAAAAAAAAAAAAAAAAAAAAA\nAAAAAAAAAAAAAAAAAAAAATbXUzMDAtZnVzaW9uLWJ1bmRsZQAAAAAAAAAGc2hhNTEyAAAA\nUwAAAAtzc2gtZWQyNTUxOQAAAEDKVwnY3MQBppW0FdNTlRkQzPSMdINehIRG0kBOgMuuI2\nxp6fuG4BmKSYLoxj1kqxab4ypmNooZJOQwsDpJe+gA\n-----END SSH SIGNATURE-----\n",
+   "signers": "mu300-fusion ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n",
+   "namespace": "mu300-fusion-bundle",
+   "now": "2026-12-02T00:00:00Z",
+   "expect": {
+    "error": "Signature does not match the signed file",
+    "exact": true
+   }
+  },
+  {
+   "name": "release: fusion-index.json",
+   "message": "ewogICJidW5kbGUiOiB7CiAgICAiYnl0ZXMiOiA4NDA0Njc1NCwKICAgICJpbnN0YWxsZXJfc2V0IjogInBvcnRhYmxlIiwKICAgICJuYW1lIjogIk1VMzAwLWZ1c2lvbi0xLjEuMC11bml2ZXJzYWwtcG9ydGFibGUuemlwIiwKICAgICJzaGEyNTYiOiAiMzQxNzlmOWQwZDA1ZDQ5NzYwZGYwY2I1OGRmOGIzNmQ4OTg2Y2FhYzgzMzY1YzUwOTI3YTEwNjU1YjAzMmU3MiIKICB9LAogICJmb3JtYXQiOiAxLAogICJraW5kIjogIm11MzAwLWZ1c2lvbi1pbmRleCIsCiAgIm1vZGVscyI6IHsKICAgICJmNTBwcm8iOiB7CiAgICAgICJpbWFnZV92ZXJzaW9uIjogImY1MHByby1mdXNpb24tMS4xLjAtcjIwMjYxMjAyLjA3MTQ0OC1nMjc1MWIyZWQtczQ2M2Q3Y2ZlIiwKICAgICAgImtlcm5lbF9yZWxlYXNlIjogIjYuMTguNTQtdTMwcHJvLXAxIgogICAgfSwKICAgICJtdTMwMCI6IHsKICAgICAgImltYWdlX3ZlcnNpb24iOiAibXUzMDAtZnVzaW9uLTEuMS4wLXIyMDI2MTIwMi4wNzEyMTUtZzI3NTFiMmVkLXM0NjNkN2NmZSIsCiAgICAgICJrZXJuZWxfcmVsZWFzZSI6ICI2LjE4LjU0IgogICAgfSwKICAgICJ1MzBwcm8iOiB7CiAgICAgICJpbWFnZV92ZXJzaW9uIjogInUzMHByby1mdXNpb24tMS4xLjAtcjIwMjYxMjAyLjA3MTQ0NC1nMjc1MWIyZWQtczQ2M2Q3Y2ZlIiwKICAgICAgImtlcm5lbF9yZWxlYXNlIjogIjYuMTguNTQtdTMwcHJvLXAxIgogICAgfQogIH0sCiAgIm5vdGVzIjogewogICAgImVuIjogIk1VMzAwIEZ1c2lvbiAxLjEuMFxuXG4tIFN5c3RlbSB1cGRhdGVzIG5vdyB1c2Ugc2lnbmVkIGZ1bGwgcmVsZWFzZXMuIFRoZSBkaWZmZXJlbnRpYWwgT1RBIChzeXN0ZW0gcGF0Y2ggcGx1Z2luLCBEaWZmIFN0dWRpbykgYW5kIHRoZSBBbmRyb2lkIGFwcCBhcmUgcmVtb3ZlZC5cbi0gTmV3IGRldmljZSB3ZWIgcGFnZSBcIlN5c3RlbSAtPiBTeXN0ZW0gdXBkYXRlXCI6IHdoZW4gb3BlbmVkLCBvciBvbiBcIkNoZWNrIGZvciB1cGRhdGVzXCIsIGl0IGxvb2tzIGZvciBhIG5ld2VyIHJlbGVhc2Ugb24gdGhpcyBwcm9qZWN0J3MgR2l0SHViIFJlbGVhc2VzIGFuZCwgYWZ0ZXIgdHdvIGNvbmZpcm1hdGlvbnMsIGRvd25sb2FkcyBhbmQgaW5zdGFsbHMgaXQuIFNldHRpbmdzLCBhY2NvdW50cywgdmVuZG9yIGZpbGVzIGFuZCB5b3VyIHBhY2thZ2VzIGFyZSBrZXB0LCBhbmQgdGhlIG9sZCBzeXN0ZW0gc3RheXMgYXMgdGhlIHByZXZpb3VzIHZlcnNpb24geW91IGNhbiByb2xsIGJhY2sgdG8uIFRoZSB1cGRhdGUgc291cmNlIGNhbiBwb2ludCB0byBhIG1pcnJvci5cbi0gTmV3IGRldmljZSBjb21tYW5kIGZ1c2lvbi11cGRhdGU6IGNoZWNrLCBkb3dubG9hZCwgYXBwbHksIHJvbGxiYWNrLCBzdGF0dXMsIGNsZWFuLlxuLSBUaGUgcG9ydGFibGUgZW50cnkgRnVzaW9uLUluc3RhbGwucHkgZ2FpbnMgXCJ1cGRhdGVcIiBhbmQgXCJyb2xsIGJhY2tcIiAoLS11cGRhdGUsIC0tcm9sbGJhY2spOiB1cGRhdGUgYW4gaW5zdGFsbGVkIGRldmljZSBmcm9tIGEgY29tcHV0ZXIgb3ZlciBTU0gsIGluY2x1ZGluZyBkZXZpY2VzIG9uIDEuMC4wLlxuLSBUaGUgcmVsZWFzZSBpbmRleCBmdXNpb24taW5kZXguanNvbiBhbmQgdGhlIGJ1bmRsZSBhcmUgc2lnbmVkIHdpdGggdGhlIHJlbGVhc2Uga2V5OyB0aGUgZGV2aWNlIGFuZCB0aGUgY29tcHV0ZXIgY2hlY2sgdGhlbSwgYW5kIHVuc2lnbmVkIG9yIHdyb25nbHkgc2lnbmVkIHJlbGVhc2VzIGFyZSBub3QgaW5zdGFsbGVkLlxuLSBOZXcgZGV2aWNlIHdlYiBwYWdlIFwiU3lzdGVtIC0+IEV4dGVuc2lvbnNcIjogaW5zdGFsbCBleHRlbnNpb24gcGFja2FnZXMgZnJvbSB0aGUgc2lnbmVkIGV4dGVuc2lvbiBjYXRhbG9nIG9uIHRoaXMgcHJvamVjdCdzIEdpdEh1YiBSZWxlYXNlcywgdXBkYXRlIG9yIHJlbW92ZSBpbnN0YWxsZWQgb25lcyBvbiB0aGVpciBvd24sIG9yIHVwbG9hZCBhIHNpZ25lZCBwYWNrYWdlIHRvIGluc3RhbGwgb2ZmbGluZS4gT25seSBvbmUgZXh0ZW5zaW9uIG9mIGEgbXV0dWFsbHkgZXhjbHVzaXZlIGdyb3VwIGNhbiBiZSBpbnN0YWxsZWQuIEV4dGVuc2lvbnMgYXJlIHJlbGVhc2VkIG9uIHRoZWlyIG93biBzY2hlZHVsZSwgaW5kZXBlbmRlbnQgb2YgdGhlIHN5c3RlbSB2ZXJzaW9uLlxuLSBBIGZ1bGwgc3lzdGVtIHVwZGF0ZSBrZWVwcyB0aGUgaW5zdGFsbGVkIGV4dGVuc2lvbnM6IHRoZSBuZXcgc3lzdGVtIGluc3RhbGxzIHRoZW0gYWdhaW4gYXQgaXRzIGZpcnN0IGJvb3QsIHdpdGggdGhlaXIgc2V0dGluZ3MuIEEgMS4wLjAgZGV2aWNlIGJlaW5nIHVwZGF0ZWQgZ2V0cyBwYWNrYWdlcyBmb3IgdGhlIG5ldyBzeXN0ZW0gZnJvbSB0aGUgZXh0ZW5zaW9uIGNhdGFsb2c7IHRoZSBwb3J0YWJsZSBlbnRyeSBjYW4gYWxzbyBzdXBwbHkgdGhlbSB3aXRoIC0tZXh0ZW5zaW9uLlxuLSBFeHRlbnNpb24gcGFja2FnZXMgYW5kIHRoZSBleHRlbnNpb24gY2F0YWxvZyBhcmUgc2lnbmVkIHdpdGggdGhlIHJlbGVhc2Uga2V5OyB1bnNpZ25lZCBleHRlbnNpb24gcGFja2FnZXMgYXJlIHJlZnVzZWQgYnkgZGVmYXVsdC4gVGhlIGRldmljZSBjb21tYW5kIGZ1c2lvbi11cGRhdGUgZ2FpbnMgZXh0ZW5zaW9ucywgZXh0ZW5zaW9uLWluc3RhbGwgYW5kIGV4dGVuc2lvbi1yZW1vdmU7IG11MzAwLWV4dCB1cGRhdGVzIGFuIGV4dGVuc2lvbiBpbiBwbGFjZSBhbmQgZ29lcyBiYWNrIHRvIHRoZSBpbnN0YWxsZWQgdmVyc2lvbiBpZiB0aGF0IGZhaWxzLlxuLSBGaXg6IGFmdGVyIGFuIHVwZGF0ZSBvciBhIHJlaW5zdGFsbCB0aGF0IGtlZXBzIHRoZSBzZXR0aW5ncywgdGhlIGZpcnN0IGJvb3Qgbm8gbG9uZ2VyIHNldHMgdGhlIGhvc3RuYW1lLCB0aW1lIHpvbmUsIGxhbmd1YWdlLCB0aGVtZSwgc3RhdHVzIGxhbXBzLCBMQU4sIFdBTiwgREhDUCBhbmQgZmlyZXdhbGwgc2V0dGluZ3MgYmFjayB0byB0aGVpciBkZWZhdWx0cy5cbi0gRml4OiBpbnN0YWxsZXIgWklQcyBidWlsdCBvbiBXaW5kb3dzIHJlY29yZGVkIG9yZGluYXJ5IGZpbGVzIGFzIHdvcmxkLXdyaXRhYmxlLlxuXG5UZXN0ZWQgb24gYSBVMzAgQWlyOyBWNTAsIFUzMCBQcm8gYW5kIEY1MCBQcm8gYXJlIHZlcmlmaWVkIG9mZmxpbmUgb25seS4iLAogICAgInpoIjogIk1VMzAwIEZ1c2lvbiAxLjEuMFxuXG4tIOezu+e7n+abtOaWsOaUueeUqOetvuWQjeeahOWujOaVtOWPkeihjOWMheOAguW3ruWIhiBPVEHvvIjns7vnu5/ooaXkuIHmj5Lku7bjgIFEaWZmIFN0dWRpb++8ieWSjCBBbmRyb2lkIOW6lOeUqOW3suWIoOmZpOOAglxuLSDmlrDlop7orr7lpIfnvZHpobXigJzns7vnu58g4oaSIOezu+e7n+abtOaWsOKAne+8muaJk+W8gOmhtemdouaIlueCueWHu+KAnOajgOafpeabtOaWsOKAneaXtuajgOafpeacrOmhueebriBHaXRIdWIgUmVsZWFzZXMg5LiK55qE5paw54mI5pys77yM56Gu6K6k5Lik5qyh5ZCO5LiL6L295bm25Y2H57qn44CC6K6+572u44CB6LSm5Y+344CB5Y6C5ZWG5paH5Lu25ZKM6Ieq6KOF6L2v5Lu25YyF5Lya5L+d55WZ77yM5pen57O757uf5L+d55WZ5Li65Y+v5Zue6YCA55qE5LiK5LiA54mI5pys44CC5pu05paw5rqQ5Y+v5Lul5pS55oiQ6ZWc5YOP5Zyw5Z2A44CCXG4tIOiuvuWkh+S4iueahOWRveS7pCBmdXNpb24tdXBkYXRl77yaY2hlY2vjgIFkb3dubG9hZOOAgWFwcGx544CBcm9sbGJhY2vjgIFzdGF0dXPjgIFjbGVhbuOAglxuLSDkvr/mkLrlhaXlj6MgRnVzaW9uLUluc3RhbGwucHkg5paw5aKe4oCc5Y2H57qn4oCd5ZKM4oCc5Zue6YCA4oCd77yILS11cGRhdGXjgIEtLXJvbGxiYWNr77yJ77ya5Zyo55S16ISR5LiK57uPIFNTSCDljYfnuqflt7Llronoo4XnmoTorr7lpIfvvIwxLjAuMCDnmoTorr7lpIfkuZ/lj6/ku6Xov5nmoLfljYfnuqfjgIJcbi0g54mI5pys57Si5byVIGZ1c2lvbi1pbmRleC5qc29uIOWSjOWuieijheWMhemDveeUqOWPkeW4g+WvhumSpeetvuWQje+8jOiuvuWkh+WSjOeUteiEkemDveS8muagoemqjO+8jOacquetvuWQjeaIluetvuWQjeS4jeespueahOWMheS4jeS8muWuieijheOAglxuLSDmlrDlop7orr7lpIfnvZHpobXigJzns7vnu58g4oaSIOaJqeWxleWMheKAne+8muS7juacrOmhueebriBHaXRIdWIgUmVsZWFzZXMg55qE562+5ZCN5omp5bGV57Si5byV5Lit6YCJ6KOF5omp5bGV5YyF77yM5bey6KOF55qE5omp5bGV5Y+v5Lul5Y2V54us5pu05paw5ZKM5Y246L2977yM5Lmf5Y+v5Lul5LiK5Lyg562+5ZCN55qE5omp5bGV5YyF56a757q/5a6J6KOF44CC5ZCM5LiA5LqS5pal57uE55qE5omp5bGV5Y+q6IO96KOF5LiA5Liq44CC5omp5bGV5pyJ6Ieq5bex55qE5Y+R5biD6IqC5aWP77yM5LiN6Lef57O757uf54mI5pys6LWw44CCXG4tIOezu+e7n+aVtOWMheabtOaWsOS8muS/neeVmeW3suijheeahOaJqeWxle+8muaWsOezu+e7n+mmluasoeWQr+WKqOaXtumHjeaWsOWuieijhe+8jOaJqeWxleeahOmFjee9ruS4gOW5tuS/neeVmeOAgjEuMC4wIOeahOiuvuWkh+WNh+e6p+aXtu+8jOS7juaJqeWxlee0ouW8leWPlumAguWQiOaWsOezu+e7n+eahOaJqeWxleWMhe+8m+S+v+aQuuWFpeWPo+S5n+WPr+S7peeUqCAtLWV4dGVuc2lvbiDmj5DkvpvjgIJcbi0g5omp5bGV5YyF5ZKM5omp5bGV57Si5byV6YO955So5Y+R5biD5a+G6ZKl562+5ZCN77yM5pyq562+5ZCN55qE5omp5bGV5YyF6buY6K6k5ouS57ud44CC6K6+5aSH5ZG95LukIGZ1c2lvbi11cGRhdGUg5aKe5YqgIGV4dGVuc2lvbnPjgIFleHRlbnNpb24taW5zdGFsbOOAgWV4dGVuc2lvbi1yZW1vdmXvvJttdTMwMC1leHQg5pSv5oyB5Y6f5Zyw5pu05paw5omp5bGV77yM5aSx6LSl5pe26YCA5Zue5Y6f54mI5pys44CCXG4tIOS/ruato++8muezu+e7n+abtOaWsOaIluS/neeVmeiuvue9rueahOmHjeijheS5i+WQju+8jOmmluasoeWQr+WKqOS4jeWGjeaKiuS4u+acuuWQjeOAgeaXtuWMuuOAgeivreiogOOAgeS4u+mimOOAgeaMh+ekuueBr+OAgUxBTuOAgVdBTuOAgURIQ1Ag5ZKM6Ziy54Gr5aKZ6K6+572u5pS55Zue6buY6K6k5YC844CCXG4tIOS/ruato++8muWcqCBXaW5kb3dzIOS4iueUn+aIkOeahOWuieijheWZqOWOi+e8qeWMheaKiuaZrumAmuaWh+S7tuiusOaIkOaJgOacieS6uuWPr+WGmeOAglxuXG5VMzAgQWlyIOW3suWunuacuumqjOivge+8m1Y1MOOAgVUzMCBQcm/jgIFGNTAgUHJvIOWPquacieemu+e6v+mqjOivgeOAgiIKICB9LAogICJwdWJsaXNoZWQiOiAiMjAyNi0xMi0wMiIsCiAgInNvdXJjZV9jb21taXQiOiAiMjc1MWIyZWRiNDdkYWIzODkyMjIzMTZhMWZjNjhlZmQ4ODJiMzE3ZiIsCiAgInZlcnNpb24iOiAiZnVzaW9uLTEuMS4wIgp9Cg==",
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgJBggq7soa6GnjYVLF/1FefeMDm\nnv0oS9ee/uGpNIi+EAAAASbXUzMDAtZnVzaW9uLWluZGV4AAAAAAAAAAZzaGE1MTIAAABT\nAAAAC3NzaC1lZDI1NTE5AAAAQEMOghGI0jZm0MGGJMxbnRBzhHCQ3BYWqzY57c/g71rHEx\n5cSr3A7WZSCGzSFUzX5lMp4eBrDZA+H+Wbn33K5gw=\n-----END SSH SIGNATURE-----\n",
+   "signers": "# Keys allowed to sign Fusion releases (format of ssh-keygen's ALLOWED SIGNERS): the bundle\n# catalog (namespace mu300-fusion-bundle), the release index (mu300-fusion-index), the\n# manifest of an extension package (mu300-fusion-extension) and the extension catalog\n# (mu300-fusion-extensions).\n# One line per key: principal, ONE options field of comma-separated items without spaces,\n# key type and key, for example\n#   name namespaces=\"mu300-fusion-bundle,mu300-fusion-index\",valid-after=\"YYYYMMDD\" ssh-ed25519 KEY\n# To replace a key, append ,valid-before=\"YYYYMMDD\" to the old line's options and add the\n# new key; never delete a line that signed a release.\n# The private keys stay with the maintainer (docs/FUSION-SIGNING.zh-CN.md).\n# 2026-12-01: maintainer release key (SHA256:79gukGbuioOEqn35Bnpe27ucoHB8PGwoVdDZn3UvvHY)\n# 2026-12-02: the same key also signs the release index (phase F), extension packages and\n# their catalog\nmu300-fusion namespaces=\"mu300-fusion-bundle,mu300-fusion-index,mu300-fusion-extension,mu300-fusion-extensions\",valid-after=\"20261201\" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICQYIKu7KGuhp42FSxf9RXn3jA5p79KEvXnv7hqTSIvh\n",
+   "namespace": "mu300-fusion-index",
+   "now": "2026-12-02T00:00:00Z",
+   "expect": {
+    "principal": "mu300-fusion"
+   }
+  },
+  {
+   "name": "release: fusion-index.json as bundle",
+   "message": "ewogICJidW5kbGUiOiB7CiAgICAiYnl0ZXMiOiA4NDA0Njc1NCwKICAgICJpbnN0YWxsZXJfc2V0IjogInBvcnRhYmxlIiwKICAgICJuYW1lIjogIk1VMzAwLWZ1c2lvbi0xLjEuMC11bml2ZXJzYWwtcG9ydGFibGUuemlwIiwKICAgICJzaGEyNTYiOiAiMzQxNzlmOWQwZDA1ZDQ5NzYwZGYwY2I1OGRmOGIzNmQ4OTg2Y2FhYzgzMzY1YzUwOTI3YTEwNjU1YjAzMmU3MiIKICB9LAogICJmb3JtYXQiOiAxLAogICJraW5kIjogIm11MzAwLWZ1c2lvbi1pbmRleCIsCiAgIm1vZGVscyI6IHsKICAgICJmNTBwcm8iOiB7CiAgICAgICJpbWFnZV92ZXJzaW9uIjogImY1MHByby1mdXNpb24tMS4xLjAtcjIwMjYxMjAyLjA3MTQ0OC1nMjc1MWIyZWQtczQ2M2Q3Y2ZlIiwKICAgICAgImtlcm5lbF9yZWxlYXNlIjogIjYuMTguNTQtdTMwcHJvLXAxIgogICAgfSwKICAgICJtdTMwMCI6IHsKICAgICAgImltYWdlX3ZlcnNpb24iOiAibXUzMDAtZnVzaW9uLTEuMS4wLXIyMDI2MTIwMi4wNzEyMTUtZzI3NTFiMmVkLXM0NjNkN2NmZSIsCiAgICAgICJrZXJuZWxfcmVsZWFzZSI6ICI2LjE4LjU0IgogICAgfSwKICAgICJ1MzBwcm8iOiB7CiAgICAgICJpbWFnZV92ZXJzaW9uIjogInUzMHByby1mdXNpb24tMS4xLjAtcjIwMjYxMjAyLjA3MTQ0NC1nMjc1MWIyZWQtczQ2M2Q3Y2ZlIiwKICAgICAgImtlcm5lbF9yZWxlYXNlIjogIjYuMTguNTQtdTMwcHJvLXAxIgogICAgfQogIH0sCiAgIm5vdGVzIjogewogICAgImVuIjogIk1VMzAwIEZ1c2lvbiAxLjEuMFxuXG4tIFN5c3RlbSB1cGRhdGVzIG5vdyB1c2Ugc2lnbmVkIGZ1bGwgcmVsZWFzZXMuIFRoZSBkaWZmZXJlbnRpYWwgT1RBIChzeXN0ZW0gcGF0Y2ggcGx1Z2luLCBEaWZmIFN0dWRpbykgYW5kIHRoZSBBbmRyb2lkIGFwcCBhcmUgcmVtb3ZlZC5cbi0gTmV3IGRldmljZSB3ZWIgcGFnZSBcIlN5c3RlbSAtPiBTeXN0ZW0gdXBkYXRlXCI6IHdoZW4gb3BlbmVkLCBvciBvbiBcIkNoZWNrIGZvciB1cGRhdGVzXCIsIGl0IGxvb2tzIGZvciBhIG5ld2VyIHJlbGVhc2Ugb24gdGhpcyBwcm9qZWN0J3MgR2l0SHViIFJlbGVhc2VzIGFuZCwgYWZ0ZXIgdHdvIGNvbmZpcm1hdGlvbnMsIGRvd25sb2FkcyBhbmQgaW5zdGFsbHMgaXQuIFNldHRpbmdzLCBhY2NvdW50cywgdmVuZG9yIGZpbGVzIGFuZCB5b3VyIHBhY2thZ2VzIGFyZSBrZXB0LCBhbmQgdGhlIG9sZCBzeXN0ZW0gc3RheXMgYXMgdGhlIHByZXZpb3VzIHZlcnNpb24geW91IGNhbiByb2xsIGJhY2sgdG8uIFRoZSB1cGRhdGUgc291cmNlIGNhbiBwb2ludCB0byBhIG1pcnJvci5cbi0gTmV3IGRldmljZSBjb21tYW5kIGZ1c2lvbi11cGRhdGU6IGNoZWNrLCBkb3dubG9hZCwgYXBwbHksIHJvbGxiYWNrLCBzdGF0dXMsIGNsZWFuLlxuLSBUaGUgcG9ydGFibGUgZW50cnkgRnVzaW9uLUluc3RhbGwucHkgZ2FpbnMgXCJ1cGRhdGVcIiBhbmQgXCJyb2xsIGJhY2tcIiAoLS11cGRhdGUsIC0tcm9sbGJhY2spOiB1cGRhdGUgYW4gaW5zdGFsbGVkIGRldmljZSBmcm9tIGEgY29tcHV0ZXIgb3ZlciBTU0gsIGluY2x1ZGluZyBkZXZpY2VzIG9uIDEuMC4wLlxuLSBUaGUgcmVsZWFzZSBpbmRleCBmdXNpb24taW5kZXguanNvbiBhbmQgdGhlIGJ1bmRsZSBhcmUgc2lnbmVkIHdpdGggdGhlIHJlbGVhc2Uga2V5OyB0aGUgZGV2aWNlIGFuZCB0aGUgY29tcHV0ZXIgY2hlY2sgdGhlbSwgYW5kIHVuc2lnbmVkIG9yIHdyb25nbHkgc2lnbmVkIHJlbGVhc2VzIGFyZSBub3QgaW5zdGFsbGVkLlxuLSBOZXcgZGV2aWNlIHdlYiBwYWdlIFwiU3lzdGVtIC0+IEV4dGVuc2lvbnNcIjogaW5zdGFsbCBleHRlbnNpb24gcGFja2FnZXMgZnJvbSB0aGUgc2lnbmVkIGV4dGVuc2lvbiBjYXRhbG9nIG9uIHRoaXMgcHJvamVjdCdzIEdpdEh1YiBSZWxlYXNlcywgdXBkYXRlIG9yIHJlbW92ZSBpbnN0YWxsZWQgb25lcyBvbiB0aGVpciBvd24sIG9yIHVwbG9hZCBhIHNpZ25lZCBwYWNrYWdlIHRvIGluc3RhbGwgb2ZmbGluZS4gT25seSBvbmUgZXh0ZW5zaW9uIG9mIGEgbXV0dWFsbHkgZXhjbHVzaXZlIGdyb3VwIGNhbiBiZSBpbnN0YWxsZWQuIEV4dGVuc2lvbnMgYXJlIHJlbGVhc2VkIG9uIHRoZWlyIG93biBzY2hlZHVsZSwgaW5kZXBlbmRlbnQgb2YgdGhlIHN5c3RlbSB2ZXJzaW9uLlxuLSBBIGZ1bGwgc3lzdGVtIHVwZGF0ZSBrZWVwcyB0aGUgaW5zdGFsbGVkIGV4dGVuc2lvbnM6IHRoZSBuZXcgc3lzdGVtIGluc3RhbGxzIHRoZW0gYWdhaW4gYXQgaXRzIGZpcnN0IGJvb3QsIHdpdGggdGhlaXIgc2V0dGluZ3MuIEEgMS4wLjAgZGV2aWNlIGJlaW5nIHVwZGF0ZWQgZ2V0cyBwYWNrYWdlcyBmb3IgdGhlIG5ldyBzeXN0ZW0gZnJvbSB0aGUgZXh0ZW5zaW9uIGNhdGFsb2c7IHRoZSBwb3J0YWJsZSBlbnRyeSBjYW4gYWxzbyBzdXBwbHkgdGhlbSB3aXRoIC0tZXh0ZW5zaW9uLlxuLSBFeHRlbnNpb24gcGFja2FnZXMgYW5kIHRoZSBleHRlbnNpb24gY2F0YWxvZyBhcmUgc2lnbmVkIHdpdGggdGhlIHJlbGVhc2Uga2V5OyB1bnNpZ25lZCBleHRlbnNpb24gcGFja2FnZXMgYXJlIHJlZnVzZWQgYnkgZGVmYXVsdC4gVGhlIGRldmljZSBjb21tYW5kIGZ1c2lvbi11cGRhdGUgZ2FpbnMgZXh0ZW5zaW9ucywgZXh0ZW5zaW9uLWluc3RhbGwgYW5kIGV4dGVuc2lvbi1yZW1vdmU7IG11MzAwLWV4dCB1cGRhdGVzIGFuIGV4dGVuc2lvbiBpbiBwbGFjZSBhbmQgZ29lcyBiYWNrIHRvIHRoZSBpbnN0YWxsZWQgdmVyc2lvbiBpZiB0aGF0IGZhaWxzLlxuLSBGaXg6IGFmdGVyIGFuIHVwZGF0ZSBvciBhIHJlaW5zdGFsbCB0aGF0IGtlZXBzIHRoZSBzZXR0aW5ncywgdGhlIGZpcnN0IGJvb3Qgbm8gbG9uZ2VyIHNldHMgdGhlIGhvc3RuYW1lLCB0aW1lIHpvbmUsIGxhbmd1YWdlLCB0aGVtZSwgc3RhdHVzIGxhbXBzLCBMQU4sIFdBTiwgREhDUCBhbmQgZmlyZXdhbGwgc2V0dGluZ3MgYmFjayB0byB0aGVpciBkZWZhdWx0cy5cbi0gRml4OiBpbnN0YWxsZXIgWklQcyBidWlsdCBvbiBXaW5kb3dzIHJlY29yZGVkIG9yZGluYXJ5IGZpbGVzIGFzIHdvcmxkLXdyaXRhYmxlLlxuXG5UZXN0ZWQgb24gYSBVMzAgQWlyOyBWNTAsIFUzMCBQcm8gYW5kIEY1MCBQcm8gYXJlIHZlcmlmaWVkIG9mZmxpbmUgb25seS4iLAogICAgInpoIjogIk1VMzAwIEZ1c2lvbiAxLjEuMFxuXG4tIOezu+e7n+abtOaWsOaUueeUqOetvuWQjeeahOWujOaVtOWPkeihjOWMheOAguW3ruWIhiBPVEHvvIjns7vnu5/ooaXkuIHmj5Lku7bjgIFEaWZmIFN0dWRpb++8ieWSjCBBbmRyb2lkIOW6lOeUqOW3suWIoOmZpOOAglxuLSDmlrDlop7orr7lpIfnvZHpobXigJzns7vnu58g4oaSIOezu+e7n+abtOaWsOKAne+8muaJk+W8gOmhtemdouaIlueCueWHu+KAnOajgOafpeabtOaWsOKAneaXtuajgOafpeacrOmhueebriBHaXRIdWIgUmVsZWFzZXMg5LiK55qE5paw54mI5pys77yM56Gu6K6k5Lik5qyh5ZCO5LiL6L295bm25Y2H57qn44CC6K6+572u44CB6LSm5Y+344CB5Y6C5ZWG5paH5Lu25ZKM6Ieq6KOF6L2v5Lu25YyF5Lya5L+d55WZ77yM5pen57O757uf5L+d55WZ5Li65Y+v5Zue6YCA55qE5LiK5LiA54mI5pys44CC5pu05paw5rqQ5Y+v5Lul5pS55oiQ6ZWc5YOP5Zyw5Z2A44CCXG4tIOiuvuWkh+S4iueahOWRveS7pCBmdXNpb24tdXBkYXRl77yaY2hlY2vjgIFkb3dubG9hZOOAgWFwcGx544CBcm9sbGJhY2vjgIFzdGF0dXPjgIFjbGVhbuOAglxuLSDkvr/mkLrlhaXlj6MgRnVzaW9uLUluc3RhbGwucHkg5paw5aKe4oCc5Y2H57qn4oCd5ZKM4oCc5Zue6YCA4oCd77yILS11cGRhdGXjgIEtLXJvbGxiYWNr77yJ77ya5Zyo55S16ISR5LiK57uPIFNTSCDljYfnuqflt7Llronoo4XnmoTorr7lpIfvvIwxLjAuMCDnmoTorr7lpIfkuZ/lj6/ku6Xov5nmoLfljYfnuqfjgIJcbi0g54mI5pys57Si5byVIGZ1c2lvbi1pbmRleC5qc29uIOWSjOWuieijheWMhemDveeUqOWPkeW4g+WvhumSpeetvuWQje+8jOiuvuWkh+WSjOeUteiEkemDveS8muagoemqjO+8jOacquetvuWQjeaIluetvuWQjeS4jeespueahOWMheS4jeS8muWuieijheOAglxuLSDmlrDlop7orr7lpIfnvZHpobXigJzns7vnu58g4oaSIOaJqeWxleWMheKAne+8muS7juacrOmhueebriBHaXRIdWIgUmVsZWFzZXMg55qE562+5ZCN5omp5bGV57Si5byV5Lit6YCJ6KOF5omp5bGV5YyF77yM5bey6KOF55qE5omp5bGV5Y+v5Lul5Y2V54us5pu05paw5ZKM5Y246L2977yM5Lmf5Y+v5Lul5LiK5Lyg562+5ZCN55qE5omp5bGV5YyF56a757q/5a6J6KOF44CC5ZCM5LiA5LqS5pal57uE55qE5omp5bGV5Y+q6IO96KOF5LiA5Liq44CC5omp5bGV5pyJ6Ieq5bex55qE5Y+R5biD6IqC5aWP77yM5LiN6Lef57O757uf54mI5pys6LWw44CCXG4tIOezu+e7n+aVtOWMheabtOaWsOS8muS/neeVmeW3suijheeahOaJqeWxle+8muaWsOezu+e7n+mmluasoeWQr+WKqOaXtumHjeaWsOWuieijhe+8jOaJqeWxleeahOmFjee9ruS4gOW5tuS/neeVmeOAgjEuMC4wIOeahOiuvuWkh+WNh+e6p+aXtu+8jOS7juaJqeWxlee0ouW8leWPlumAguWQiOaWsOezu+e7n+eahOaJqeWxleWMhe+8m+S+v+aQuuWFpeWPo+S5n+WPr+S7peeUqCAtLWV4dGVuc2lvbiDmj5DkvpvjgIJcbi0g5omp5bGV5YyF5ZKM5omp5bGV57Si5byV6YO955So5Y+R5biD5a+G6ZKl562+5ZCN77yM5pyq562+5ZCN55qE5omp5bGV5YyF6buY6K6k5ouS57ud44CC6K6+5aSH5ZG95LukIGZ1c2lvbi11cGRhdGUg5aKe5YqgIGV4dGVuc2lvbnPjgIFleHRlbnNpb24taW5zdGFsbOOAgWV4dGVuc2lvbi1yZW1vdmXvvJttdTMwMC1leHQg5pSv5oyB5Y6f5Zyw5pu05paw5omp5bGV77yM5aSx6LSl5pe26YCA5Zue5Y6f54mI5pys44CCXG4tIOS/ruato++8muezu+e7n+abtOaWsOaIluS/neeVmeiuvue9rueahOmHjeijheS5i+WQju+8jOmmluasoeWQr+WKqOS4jeWGjeaKiuS4u+acuuWQjeOAgeaXtuWMuuOAgeivreiogOOAgeS4u+mimOOAgeaMh+ekuueBr+OAgUxBTuOAgVdBTuOAgURIQ1Ag5ZKM6Ziy54Gr5aKZ6K6+572u5pS55Zue6buY6K6k5YC844CCXG4tIOS/ruato++8muWcqCBXaW5kb3dzIOS4iueUn+aIkOeahOWuieijheWZqOWOi+e8qeWMheaKiuaZrumAmuaWh+S7tuiusOaIkOaJgOacieS6uuWPr+WGmeOAglxuXG5VMzAgQWlyIOW3suWunuacuumqjOivge+8m1Y1MOOAgVUzMCBQcm/jgIFGNTAgUHJvIOWPquacieemu+e6v+mqjOivgeOAgiIKICB9LAogICJwdWJsaXNoZWQiOiAiMjAyNi0xMi0wMiIsCiAgInNvdXJjZV9jb21taXQiOiAiMjc1MWIyZWRiNDdkYWIzODkyMjIzMTZhMWZjNjhlZmQ4ODJiMzE3ZiIsCiAgInZlcnNpb24iOiAiZnVzaW9uLTEuMS4wIgp9Cg==",
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgJBggq7soa6GnjYVLF/1FefeMDm\nnv0oS9ee/uGpNIi+EAAAASbXUzMDAtZnVzaW9uLWluZGV4AAAAAAAAAAZzaGE1MTIAAABT\nAAAAC3NzaC1lZDI1NTE5AAAAQEMOghGI0jZm0MGGJMxbnRBzhHCQ3BYWqzY57c/g71rHEx\n5cSr3A7WZSCGzSFUzX5lMp4eBrDZA+H+Wbn33K5gw=\n-----END SSH SIGNATURE-----\n",
+   "signers": "# Keys allowed to sign Fusion releases (format of ssh-keygen's ALLOWED SIGNERS): the bundle\n# catalog (namespace mu300-fusion-bundle), the release index (mu300-fusion-index), the\n# manifest of an extension package (mu300-fusion-extension) and the extension catalog\n# (mu300-fusion-extensions).\n# One line per key: principal, ONE options field of comma-separated items without spaces,\n# key type and key, for example\n#   name namespaces=\"mu300-fusion-bundle,mu300-fusion-index\",valid-after=\"YYYYMMDD\" ssh-ed25519 KEY\n# To replace a key, append ,valid-before=\"YYYYMMDD\" to the old line's options and add the\n# new key; never delete a line that signed a release.\n# The private keys stay with the maintainer (docs/FUSION-SIGNING.zh-CN.md).\n# 2026-12-01: maintainer release key (SHA256:79gukGbuioOEqn35Bnpe27ucoHB8PGwoVdDZn3UvvHY)\n# 2026-12-02: the same key also signs the release index (phase F), extension packages and\n# their catalog\nmu300-fusion namespaces=\"mu300-fusion-bundle,mu300-fusion-index,mu300-fusion-extension,mu300-fusion-extensions\",valid-after=\"20261201\" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICQYIKu7KGuhp42FSxf9RXn3jA5p79KEvXnv7hqTSIvh\n",
+   "namespace": "mu300-fusion-bundle",
+   "now": "2026-12-02T00:00:00Z",
+   "expect": {
+    "error": "Signature is for another purpose: mu300-fusion-index",
+    "exact": true
+   }
+  },
+  {
+   "name": "release: fusion-index.json tampered",
+   "message": "ewogICJidW5kbGUiOiB7CiAgICAiYnl0ZXMiOiA4NDA0Njc1NCwKICAgICJpbnN0YWxsZXJfc2V0IjogInBvcnRhYmxlIiwKICAgICJuYW1lIjogIk1VMzAwLWZ1c2lvbi0xLjEuMC11bml2ZXJzYWwtcG9ydGFibGUuemlwIiwKICAgICJzaGEyNTYiOiAiMzQxNzlmOWQwZDA1ZDQ5NzYwZGYwY2I1OGRmOGIzNmQ4OTg2Y2FhYzgzMzY1YzUwOTI3YTEwNjU1YjAzMmU3MiIKICB9LAogICJmb3JtYXQiOiAxLAogICJraW5kIjogIm11MzAwLWZ1c2lvbi1pbmRleCIsCiAgIm1vZGVscyI6IHsKICAgICJmNTBwcm8iOiB7CiAgICAgICJpbWFnZV92ZXJzaW9uIjogImY1MHByby1mdXNpb24tMS4xLjAtcjIwMjYxMjAyLjA3MTQ0OC1nMjc1MWIyZWQtczQ2M2Q3Y2ZlIiwKICAgICAgImtlcm5lbF9yZWxlYXNlIjogIjYuMTguNTQtdTMwcHJvLXAxIgogICAgfSwKICAgICJtdTMwMCI6IHsKICAgICAgImltYWdlX3ZlcnNpb24iOiAibXUzMDAtZnVzaW9uLTEuMS4wLXIyMDI2MTIwMi4wNzEyMTUtZzI3NTFiMmVkLXM0NjNkN2NmZSIsCiAgICAgICJrZXJuZWxfcmVsZWFzZSI6ICI2LjE4LjU0IgogICAgfSwKICAgICJ1MzBwcm8iOiB7CiAgICAgICJpbWFnZV92ZXJzaW9uIjogInUzMHByby1mdXNpb24tMS4xLjAtcjIwMjYxMjAyLjA3MTQ0NC1nMjc1MWIyZWQtczQ2M2Q3Y2ZlIiwKICAgICAgImtlcm5lbF9yZWxlYXNlIjogIjYuMTguNTQtdTMwcHJvLXAxIgogICAgfQogIH0sCiAgIm5vdGVzIjogewogICAgImVuIjogIk1VMzAwIEZ1c2lvbiAxLjEuMFxuXG4tIFN5c3RlbSB1cGRhdGVzIG5vdyB1c2Ugc2lnbmVkIGZ1bGwgcmVsZWFzZXMuIFRoZSBkaWZmZXJlbnRpYWwgT1RBIChzeXN0ZW0gcGF0Y2ggcGx1Z2luLCBEaWZmIFN0dWRpbykgYW5kIHRoZSBBbmRyb2lkIGFwcCBhcmUgcmVtb3ZlZC5cbi0gTmV3IGRldmljZSB3ZWIgcGFnZSBcIlN5c3RlbSAtPiBTeXN0ZW0gdXBkYXRlXCI6IHdoZW4gb3BlbmVkLCBvciBvbiBcIkNoZWNrIGZvciB1cGRhdGVzXCIsIGl0IGxvb2tzIGZvciBhIG5ld2VyIHJlbGVhc2Ugb24gdGhpcyBwcm9qZWN0J3MgR2l0SHViIFJlbGVhc2VzIGFuZCwgYWZ0ZXIgdHdvIGNvbmZpcm1hdGlvbnMsIGRvd25sb2FkcyBhbmQgaW5zdGFsbHMgaXQuIFNldHRpbmdzLCBhY2NvdW50cywgdmVuZG9yIGZpbGVzIGFuZCB5b3VyIHBhY2thZ2VzIGFyZSBrZXB0LCBhbmQgdGhlIG9sZCBzeXN0ZW0gc3RheXMgYXMgdGhlIHByZXZpb3VzIHZlcnNpb24geW91IGNhbiByb2xsIGJhY2sgdG8uIFRoZSB1cGRhdGUgc291cmNlIGNhbiBwb2ludCB0byBhIG1pcnJvci5cbi0gTmV3IGRldmljZSBjb21tYW5kIGZ1c2lvbi11cGRhdGU6IGNoZWNrLCBkb3dubG9hZCwgYXBwbHksIHJvbGxiYWNrLCBzdGF0dXMsIGNsZWFuLlxuLSBUaGUgcG9ydGFibGUgZW50cnkgRnVzaW9uLUluc3RhbGwucHkgZ2FpbnMgXCJ1cGRhdGVcIiBhbmQgXCJyb2xsIGJhY2tcIiAoLS11cGRhdGUsIC0tcm9sbGJhY2spOiB1cGRhdGUgYW4gaW5zdGFsbGVkIGRldmljZSBmcm9tIGEgY29tcHV0ZXIgb3ZlciBTU0gsIGluY2x1ZGluZyBkZXZpY2VzIG9uIDEuMC4wLlxuLSBUaGUgcmVsZWFzZSBpbmRleCBmdXNpb24taW5kZXguanNvbiBhbmQgdGhlIGJ1bmRsZSBhcmUgc2lnbmVkIHdpdGggdGhlIHJlbGVhc2Uga2V5OyB0aGUgZGV2aWNlIGFuZCB0aGUgY29tcHV0ZXIgY2hlY2sgdGhlbSwgYW5kIHVuc2lnbmVkIG9yIHdyb25nbHkgc2lnbmVkIHJlbGVhc2VzIGFyZSBub3QgaW5zdGFsbGVkLlxuLSBOZXcgZGV2aWNlIHdlYiBwYWdlIFwiU3lzdGVtIC0+IEV4dGVuc2lvbnNcIjogaW5zdGFsbCBleHRlbnNpb24gcGFja2FnZXMgZnJvbSB0aGUgc2lnbmVkIGV4dGVuc2lvbiBjYXRhbG9nIG9uIHRoaXMgcHJvamVjdCdzIEdpdEh1YiBSZWxlYXNlcywgdXBkYXRlIG9yIHJlbW92ZSBpbnN0YWxsZWQgb25lcyBvbiB0aGVpciBvd24sIG9yIHVwbG9hZCBhIHNpZ25lZCBwYWNrYWdlIHRvIGluc3RhbGwgb2ZmbGluZS4gT25seSBvbmUgZXh0ZW5zaW9uIG9mIGEgbXV0dWFsbHkgZXhjbHVzaXZlIGdyb3VwIGNhbiBiZSBpbnN0YWxsZWQuIEV4dGVuc2lvbnMgYXJlIHJlbGVhc2VkIG9uIHRoZWlyIG93biBzY2hlZHVsZSwgaW5kZXBlbmRlbnQgb2YgdGhlIHN5c3RlbSB2ZXJzaW9uLlxuLSBBIGZ1bGwgc3lzdGVtIHVwZGF0ZSBrZWVwcyB0aGUgaW5zdGFsbGVkIGV4dGVuc2lvbnM6IHRoZSBuZXcgc3lzdGVtIGluc3RhbGxzIHRoZW0gYWdhaW4gYXQgaXRzIGZpcnN0IGJvb3QsIHdpdGggdGhlaXIgc2V0dGluZ3MuIEEgMS4wLjAgZGV2aWNlIGJlaW5nIHVwZGF0ZWQgZ2V0cyBwYWNrYWdlcyBmb3IgdGhlIG5ldyBzeXN0ZW0gZnJvbSB0aGUgZXh0ZW5zaW9uIGNhdGFsb2c7IHRoZSBwb3J0YWJsZSBlbnRyeSBjYW4gYWxzbyBzdXBwbHkgdGhlbSB3aXRoIC0tZXh0ZW5zaW9uLlxuLSBFeHRlbnNpb24gcGFja2FnZXMgYW5kIHRoZSBleHRlbnNpb24gY2F0YWxvZyBhcmUgc2lnbmVkIHdpdGggdGhlIHJlbGVhc2Uga2V5OyB1bnNpZ25lZCBleHRlbnNpb24gcGFja2FnZXMgYXJlIHJlZnVzZWQgYnkgZGVmYXVsdC4gVGhlIGRldmljZSBjb21tYW5kIGZ1c2lvbi11cGRhdGUgZ2FpbnMgZXh0ZW5zaW9ucywgZXh0ZW5zaW9uLWluc3RhbGwgYW5kIGV4dGVuc2lvbi1yZW1vdmU7IG11MzAwLWV4dCB1cGRhdGVzIGFuIGV4dGVuc2lvbiBpbiBwbGFjZSBhbmQgZ29lcyBiYWNrIHRvIHRoZSBpbnN0YWxsZWQgdmVyc2lvbiBpZiB0aGF0IGZhaWxzLlxuLSBGaXg6IGFmdGVyIGFuIHVwZGF0ZSBvciBhIHJlaW5zdGFsbCB0aGF0IGtlZXBzIHRoZSBzZXR0aW5ncywgdGhlIGZpcnN0IGJvb3Qgbm8gbG9uZ2VyIHNldHMgdGhlIGhvc3RuYW1lLCB0aW1lIHpvbmUsIGxhbmd1YWdlLCB0aGVtZSwgc3RhdHVzIGxhbXBzLCBMQU4sIFdBTiwgREhDUCBhbmQgZmlyZXdhbGwgc2V0dGluZ3MgYmFjayB0byB0aGVpciBkZWZhdWx0cy5cbi0gRml4OiBpbnN0YWxsZXIgWklQcyBidWlsdCBvbiBXaW5kb3dzIHJlY29yZGVkIG9yZGluYXJ5IGZpbGVzIGFzIHdvcmxkLXdyaXRhYmxlLlxuXG5UZXN0ZWQgb24gYSBVMzAgQWlyOyBWNTAsIFUzMCBQcm8gYW5kIEY1MCBQcm8gYXJlIHZlcmlmaWVkIG9mZmxpbmUgb25seS4iLAogICAgInpoIjogIk1VMzAwIEZ1c2lvbiAxLjEuMFxuXG4tIOezu+e7n+abtOaWsOaUueeUqOetvuWQjeeahOWujOaVtOWPkeihjOWMheOAguW3ruWIhiBPVEHvvIjns7vnu5/ooaXkuIHmj5Lku7bjgIFEaWZmIFN0dWRpb++8ieWSjCBBbmRyb2lkIOW6lOeUqOW3suWIoOmZpOOAglxuLSDmlrDlop7orr7lpIfnvZHpobXigJzns7vnu58g4oaSIOezu+e7n+abtOaWsOKAne+8muaJk+W8gOmhtemdouaIlueCueWHu+KAnOajgOafpeabtOaWsOKAneaXtuajgOafpeacrOmhueebriBHaXRIdWIgUmVsZWFzZXMg5LiK55qE5paw54mI5pys77yM56Gu6K6k5Lik5qyh5ZCO5LiL6L295bm25Y2H57qn44CC6K6+572u44CB6LSm5Y+344CB5Y6C5ZWG5paH5Lu25ZKM6Ieq6KOF6L2v5Lu25YyF5Lya5L+d55WZ77yM5pen57O757uf5L+d55WZ5Li65Y+v5Zue6YCA55qE5LiK5LiA54mI5pys44CC5pu05paw5rqQ5Y+v5Lul5pS55oiQ6ZWc5YOP5Zyw5Z2A44CCXG4tIOiuvuWkh+S4iueahOWRveS7pCBmdXNpb24tdXBkYXRl77yaY2hlY2vjgIFkb3dubG9hZOOAgWFwcGx544CBcm9sbGJhY2vjgIFzdGF0dXPjgIFjbGVhbuOAglxuLSDkvr/mkLrlhaXlj6MgRnVzaW9uLUluc3RhbGwucHkg5paw5aKe4oCc5Y2H57qn4oCd5ZKM4oCc5Zue6YCA4oCd77yILS11cGRhdGXjgIEtLXJvbGxiYWNr77yJ77ya5Zyo55S16ISR5LiK57uPIFNTSCDljYfnuqflt7Llronoo4XnmoTorr7lpIfvvIwxLjAuMCDnmoTorr7lpIfkuZ/lj6/ku6Xov5nmoLfljYfnuqfjgIJcbi0g54mI5pys57Si5byVIGZ1c2lvbi1pbmRleC5qc29uIOWSjOWuieijheWMhemDveeUqOWPkeW4g+WvhumSpeetvuWQje+8jOiuvuWkh+WSjOeUteiEkemDveS8muagoemqjO+8jOacquetvuWQjeaIluetvuWQjeS4jeespueahOWMheS4jeS8muWuieijheOAglxuLSDmlrDlop7orr7lpIfnvZHpobXigJzns7vnu58g4oaSIOaJqeWxleWMheKAne+8muS7juacrOmhueebriBHaXRIdWIgUmVsZWFzZXMg55qE562+5ZCN5omp5bGV57Si5byV5Lit6YCJ6KOF5omp5bGV5YyF77yM5bey6KOF55qE5omp5bGV5Y+v5Lul5Y2V54us5pu05paw5ZKM5Y246L2977yM5Lmf5Y+v5Lul5LiK5Lyg562+5ZCN55qE5omp5bGV5YyF56a757q/5a6J6KOF44CC5ZCM5LiA5LqS5pal57uE55qE5omp5bGV5Y+q6IO96KOF5LiA5Liq44CC5omp5bGV5pyJ6Ieq5bex55qE5Y+R5biD6IqC5aWP77yM5LiN6Lef57O757uf54mI5pys6LWw44CCXG4tIOezu+e7n+aVtOWMheabtOaWsOS8muS/neeVmeW3suijheeahOaJqeWxle+8muaWsOezu+e7n+mmluasoeWQr+WKqOaXtumHjeaWsOWuieijhe+8jOaJqeWxleeahOmFjee9ruS4gOW5tuS/neeVmeOAgjEuMC4wIOeahOiuvuWkh+WNh+e6p+aXtu+8jOS7juaJqeWxlee0ouW8leWPlumAguWQiOaWsOezu+e7n+eahOaJqeWxleWMhe+8m+S+v+aQuuWFpeWPo+S5n+WPr+S7peeUqCAtLWV4dGVuc2lvbiDmj5DkvpvjgIJcbi0g5omp5bGV5YyF5ZKM5omp5bGV57Si5byV6YO955So5Y+R5biD5a+G6ZKl562+5ZCN77yM5pyq562+5ZCN55qE5omp5bGV5YyF6buY6K6k5ouS57ud44CC6K6+5aSH5ZG95LukIGZ1c2lvbi11cGRhdGUg5aKe5YqgIGV4dGVuc2lvbnPjgIFleHRlbnNpb24taW5zdGFsbOOAgWV4dGVuc2lvbi1yZW1vdmXvvJttdTMwMC1leHQg5pSv5oyB5Y6f5Zyw5pu05paw5omp5bGV77yM5aSx6LSl5pe26YCA5Zue5Y6f54mI5pys44CCXG4tIOS/ruato++8muezu+e7n+abtOaWsOaIluS/neeVmeiuvue9rueahOmHjeijheS5i+WQju+8jOmmluasoeWQr+WKqOS4jeWGjeaKiuS4u+acuuWQjeOAgeaXtuWMuuOAgeivreiogOOAgeS4u+mimOOAgeaMh+ekuueBr+OAgUxBTuOAgVdBTuOAgURIQ1Ag5ZKM6Ziy54Gr5aKZ6K6+572u5pS55Zue6buY6K6k5YC844CCXG4tIOS/ruato++8muWcqCBXaW5kb3dzIOS4iueUn+aIkOeahOWuieijheWZqOWOi+e8qeWMheaKiuaZrumAmuaWh+S7tuiusOaIkOaJgOacieS6uuWPr+WGmeOAglxuXG5VMzAgQWlyIOW3suWunuacuumqjOivge+8m1Y1MOOAgVUzMCBQcm/jgIFGNTAgUHJvIOWPquacieemu+e6v+mqjOivgeOAgiIKICB9LAogICJwdWJsaXNoZWQiOiAiMjAyNi0xMi0wMiIsCiAgInNvdXJjZV9jb21taXQiOiAiMjc1MWIyZWRiNDdkYWIzODkyMjIzMTZhMWZjNjhlZmQ4ODJiMzE3ZiIsCiAgInZlcnNpb24iOiAiZnVzaW9uLTEuMS4wIgp9CiA=",
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgJBggq7soa6GnjYVLF/1FefeMDm\nnv0oS9ee/uGpNIi+EAAAASbXUzMDAtZnVzaW9uLWluZGV4AAAAAAAAAAZzaGE1MTIAAABT\nAAAAC3NzaC1lZDI1NTE5AAAAQEMOghGI0jZm0MGGJMxbnRBzhHCQ3BYWqzY57c/g71rHEx\n5cSr3A7WZSCGzSFUzX5lMp4eBrDZA+H+Wbn33K5gw=\n-----END SSH SIGNATURE-----\n",
+   "signers": "# Keys allowed to sign Fusion releases (format of ssh-keygen's ALLOWED SIGNERS): the bundle\n# catalog (namespace mu300-fusion-bundle), the release index (mu300-fusion-index), the\n# manifest of an extension package (mu300-fusion-extension) and the extension catalog\n# (mu300-fusion-extensions).\n# One line per key: principal, ONE options field of comma-separated items without spaces,\n# key type and key, for example\n#   name namespaces=\"mu300-fusion-bundle,mu300-fusion-index\",valid-after=\"YYYYMMDD\" ssh-ed25519 KEY\n# To replace a key, append ,valid-before=\"YYYYMMDD\" to the old line's options and add the\n# new key; never delete a line that signed a release.\n# The private keys stay with the maintainer (docs/FUSION-SIGNING.zh-CN.md).\n# 2026-12-01: maintainer release key (SHA256:79gukGbuioOEqn35Bnpe27ucoHB8PGwoVdDZn3UvvHY)\n# 2026-12-02: the same key also signs the release index (phase F), extension packages and\n# their catalog\nmu300-fusion namespaces=\"mu300-fusion-bundle,mu300-fusion-index,mu300-fusion-extension,mu300-fusion-extensions\",valid-after=\"20261201\" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICQYIKu7KGuhp42FSxf9RXn3jA5p79KEvXnv7hqTSIvh\n",
+   "namespace": "mu300-fusion-index",
+   "now": "2026-12-02T00:00:00Z",
+   "expect": {
+    "error": "Signature does not match the signed file",
+    "exact": true
+   }
+  },
+  {
+   "name": "release: fusion-extensions.json",
+   "message": "ewogICJleHRlbnNpb25zIjogWwogICAgewogICAgICAiYXJjaCI6ICJhYXJjaDY0X2dlbmVyaWMiLAogICAgICAiYnl0ZXMiOiAzMTEwMTI3MiwKICAgICAgImRlc2NyaXB0aW9uIjogewogICAgICAgICJlbiI6ICJPcGVuQ2xhc2ggcnVsZS1iYXNlZCBwcm94eSBjbGllbnQgZm9yIEx1Q0ksIHdpdGggdGhlIG1paG9tbyBjb3JlIGluc3RhbGxlZCB3aGVyZSBPcGVuQ2xhc2ggbG9va3MgZm9yIGl0cyBNZXRhIGNvcmUuIiwKICAgICAgICAiemgiOiAiTHVDSSDnmoQgT3BlbkNsYXNoIOinhOWImeS7o+eQhuWuouaIt+err++8jG1paG9tbyDlhoXmoLjoo4XlnKggT3BlbkNsYXNoIOafpeaJviBNZXRhIOWGheaguOeahOS9jee9ruOAgiIKICAgICAgfSwKICAgICAgImZpbGUiOiAib3BlbmNsYXNoLTAuNDguMDAyLTEuZnVzaW9uLWV4dC56aXAiLAogICAgICAiZ3JvdXAiOiAicHJveHkiLAogICAgICAiaWQiOiAib3BlbmNsYXNoIiwKICAgICAgIm1hbmlmZXN0X3NoYTI1NiI6ICIwMTE4ODBhODViNjg3NzJkYmI1NWQ1OGMyYTM3MWU4ZmNiN2U4ZmU0ODFkY2M5ZGIyOTE5MTNiODg1YWE3NzcyIiwKICAgICAgIm5hbWUiOiAiT3BlbkNsYXNoIiwKICAgICAgIm9wZW53cnQiOiAiMjUuMTIuNiIsCiAgICAgICJwYXlsb2FkX2J5dGVzIjogMzEwODE2NDAsCiAgICAgICJwbGF0Zm9ybXMiOiBbCiAgICAgICAgInVtczk2MjAiLAogICAgICAgICJ1bXM5NjMyIgogICAgICBdLAogICAgICAic2hhMjU2IjogIjZlMzUwZDFiZGMwZmQ2OWNkOGQ1NTIxMzNlMDMwMDEyZGNhZDdmZWFlNmZhNmYwMThmMmQ1Y2E0Y2MzODY0ODIiLAogICAgICAic291cmNlcyI6IFsKICAgICAgICB7CiAgICAgICAgICAibGljZW5zZSI6ICJHUEwtMy4wLW9ubHkiLAogICAgICAgICAgIm5hbWUiOiAib3BlbmNsYXNoIiwKICAgICAgICAgICJ1cmwiOiAiaHR0cHM6Ly9naXRodWIuY29tL3Zlcm5lc29uZy9PcGVuQ2xhc2giCiAgICAgICAgfSwKICAgICAgICB7CiAgICAgICAgICAibGljZW5zZSI6ICJHUEwtMy4wLW9ubHkiLAogICAgICAgICAgIm5hbWUiOiAibWlob21vIiwKICAgICAgICAgICJ1cmwiOiAiaHR0cHM6Ly9naXRodWIuY29tL01ldGFDdWJlWC9taWhvbW8iCiAgICAgICAgfQogICAgICBdLAogICAgICAidmVyc2lvbiI6ICIwLjQ4LjAwMi0xIgogICAgfSwKICAgIHsKICAgICAgImFyY2giOiAiYWFyY2g2NF9nZW5lcmljIiwKICAgICAgImJ5dGVzIjogMzYwNTkxOTksCiAgICAgICJkZXNjcmlwdGlvbiI6IHsKICAgICAgICAiZW4iOiAiUGFzc1dhbGwgMiB0cmFuc3BhcmVudCBwcm94eSBmb3IgTHVDSSwgd2l0aCB0aGUgWHJheSBhbmQgc2luZy1ib3ggY29yZXMsIGNoaW5hZG5zLW5nIGFuZCB0aGUgZ2VvIGRhdGEgdG9vbHMgaXQgbmVlZHMuIiwKICAgICAgICAiemgiOiAiTHVDSSDnmoQgUGFzc1dhbGwgMiDpgI/mmI7ku6PnkIbvvIzpmYTluKblroPpnIDopoHnmoQgWHJheSDlkowgc2luZy1ib3gg5YaF5qC444CBY2hpbmFkbnMtbmcg5ZKM5Zyw55CG5pWw5o2u5bel5YW344CCIgogICAgICB9LAogICAgICAiZmlsZSI6ICJwYXNzd2FsbDItMjYuMTEuMjMtMy5mdXNpb24tZXh0LnppcCIsCiAgICAgICJncm91cCI6ICJwcm94eSIsCiAgICAgICJpZCI6ICJwYXNzd2FsbDIiLAogICAgICAibWFuaWZlc3Rfc2hhMjU2IjogImFlMGFmZjAzYmQwNDRkN2U0N2JhOGZlY2IwYjFmMjYwZGMyNzRmNzkwMjQ2NzE2ZWQ1ZGYwNTJhYzJjNWFhOTkiLAogICAgICAibmFtZSI6ICJQYXNzV2FsbDIiLAogICAgICAib3BlbndydCI6ICIyNS4xMi42IiwKICAgICAgInBheWxvYWRfYnl0ZXMiOiAzNjAxNDI0OCwKICAgICAgInBsYXRmb3JtcyI6IFsKICAgICAgICAidW1zOTYyMCIsCiAgICAgICAgInVtczk2MzIiCiAgICAgIF0sCiAgICAgICJzaGEyNTYiOiAiZGYxNTdiYzMxZGNkNTA1NzFlNDllYjIxMmMzYzAwMDk0YjE3ZTAyMjdhYjI0OGQ1NzVhMjY5YTRkMGRkOTE2ZSIsCiAgICAgICJzb3VyY2VzIjogWwogICAgICAgIHsKICAgICAgICAgICJsaWNlbnNlIjogIkdQTC0zLjAtb25seSIsCiAgICAgICAgICAibmFtZSI6ICJvcGVud3J0LXBhc3N3YWxsMiIsCiAgICAgICAgICAidXJsIjogImh0dHBzOi8vZ2l0aHViLmNvbS9PcGVud3J0LVBhc3N3YWxsL29wZW53cnQtcGFzc3dhbGwyIgogICAgICAgIH0sCiAgICAgICAgewogICAgICAgICAgImxpY2Vuc2UiOiAiTk9BU1NFUlRJT04iLAogICAgICAgICAgIm5hbWUiOiAib3BlbndydC1wYXNzd2FsbC1wYWNrYWdlcyIsCiAgICAgICAgICAidXJsIjogImh0dHBzOi8vZ2l0aHViLmNvbS9PcGVud3J0LVBhc3N3YWxsL29wZW53cnQtcGFzc3dhbGwtcGFja2FnZXMiCiAgICAgICAgfSwKICAgICAgICB7CiAgICAgICAgICAibGljZW5zZSI6ICJNUEwtMi4wIiwKICAgICAgICAgICJuYW1lIjogInhyYXktY29yZSIsCiAgICAgICAgICAidXJsIjogImh0dHBzOi8vZ2l0aHViLmNvbS9YVExTL1hyYXktY29yZSIKICAgICAgICB9LAogICAgICAgIHsKICAgICAgICAgICJsaWNlbnNlIjogIkFwYWNoZS0yLjAiLAogICAgICAgICAgIm5hbWUiOiAiZ2VvdmlldyIsCiAgICAgICAgICAidXJsIjogImh0dHBzOi8vZ2l0aHViLmNvbS9zbm93aWUyMDAwL2dlb3ZpZXciCiAgICAgICAgfSwKICAgICAgICB7CiAgICAgICAgICAibGljZW5zZSI6ICJHUEwtMi4wLW9ubHkiLAogICAgICAgICAgIm5hbWUiOiAidGNwaW5nIiwKICAgICAgICAgICJ1cmwiOiAiaHR0cHM6Ly9naXRodWIuY29tL0xpZW5vbC90Y3BpbmciCiAgICAgICAgfSwKICAgICAgICB7CiAgICAgICAgICAibGljZW5zZSI6ICJBR1BMLTMuMC1vbmx5IiwKICAgICAgICAgICJuYW1lIjogImNoaW5hZG5zLW5nIiwKICAgICAgICAgICJ1cmwiOiAiaHR0cHM6Ly9naXRodWIuY29tL3pmbDkvY2hpbmFkbnMtbmciCiAgICAgICAgfQogICAgICBdLAogICAgICAidmVyc2lvbiI6ICIyNi4xMS4yMy0zIgogICAgfQogIF0sCiAgImZvcm1hdCI6IDEsCiAgImtpbmQiOiAibXUzMDAtZnVzaW9uLWV4dGVuc2lvbnMiLAogICJwdWJsaXNoZWQiOiAiMjAyNi0xMi0wMiIKfQo=",
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgJBggq7soa6GnjYVLF/1FefeMDm\nnv0oS9ee/uGpNIi+EAAAAXbXUzMDAtZnVzaW9uLWV4dGVuc2lvbnMAAAAAAAAABnNoYTUx\nMgAAAFMAAAALc3NoLWVkMjU1MTkAAABAAmdM/rHp9ezAPF1Ox8Ze1GtaJEvY2wseNcdY/x\n/GiU+fyeYsBxb7QgQSeV/M2D9xp/8xKpZfx7pB7zKXWyF7Ag==\n-----END SSH SIGNATURE-----\n",
+   "signers": "# Keys allowed to sign Fusion releases (format of ssh-keygen's ALLOWED SIGNERS): the bundle\n# catalog (namespace mu300-fusion-bundle), the release index (mu300-fusion-index), the\n# manifest of an extension package (mu300-fusion-extension) and the extension catalog\n# (mu300-fusion-extensions).\n# One line per key: principal, ONE options field of comma-separated items without spaces,\n# key type and key, for example\n#   name namespaces=\"mu300-fusion-bundle,mu300-fusion-index\",valid-after=\"YYYYMMDD\" ssh-ed25519 KEY\n# To replace a key, append ,valid-before=\"YYYYMMDD\" to the old line's options and add the\n# new key; never delete a line that signed a release.\n# The private keys stay with the maintainer (docs/FUSION-SIGNING.zh-CN.md).\n# 2026-12-01: maintainer release key (SHA256:79gukGbuioOEqn35Bnpe27ucoHB8PGwoVdDZn3UvvHY)\n# 2026-12-02: the same key also signs the release index (phase F), extension packages and\n# their catalog\nmu300-fusion namespaces=\"mu300-fusion-bundle,mu300-fusion-index,mu300-fusion-extension,mu300-fusion-extensions\",valid-after=\"20261201\" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICQYIKu7KGuhp42FSxf9RXn3jA5p79KEvXnv7hqTSIvh\n",
+   "namespace": "mu300-fusion-extensions",
+   "now": "2026-12-02T00:00:00Z",
+   "expect": {
+    "principal": "mu300-fusion"
+   }
+  },
+  {
+   "name": "release: fusion-extensions.json as bundle",
+   "message": "ewogICJleHRlbnNpb25zIjogWwogICAgewogICAgICAiYXJjaCI6ICJhYXJjaDY0X2dlbmVyaWMiLAogICAgICAiYnl0ZXMiOiAzMTEwMTI3MiwKICAgICAgImRlc2NyaXB0aW9uIjogewogICAgICAgICJlbiI6ICJPcGVuQ2xhc2ggcnVsZS1iYXNlZCBwcm94eSBjbGllbnQgZm9yIEx1Q0ksIHdpdGggdGhlIG1paG9tbyBjb3JlIGluc3RhbGxlZCB3aGVyZSBPcGVuQ2xhc2ggbG9va3MgZm9yIGl0cyBNZXRhIGNvcmUuIiwKICAgICAgICAiemgiOiAiTHVDSSDnmoQgT3BlbkNsYXNoIOinhOWImeS7o+eQhuWuouaIt+err++8jG1paG9tbyDlhoXmoLjoo4XlnKggT3BlbkNsYXNoIOafpeaJviBNZXRhIOWGheaguOeahOS9jee9ruOAgiIKICAgICAgfSwKICAgICAgImZpbGUiOiAib3BlbmNsYXNoLTAuNDguMDAyLTEuZnVzaW9uLWV4dC56aXAiLAogICAgICAiZ3JvdXAiOiAicHJveHkiLAogICAgICAiaWQiOiAib3BlbmNsYXNoIiwKICAgICAgIm1hbmlmZXN0X3NoYTI1NiI6ICIwMTE4ODBhODViNjg3NzJkYmI1NWQ1OGMyYTM3MWU4ZmNiN2U4ZmU0ODFkY2M5ZGIyOTE5MTNiODg1YWE3NzcyIiwKICAgICAgIm5hbWUiOiAiT3BlbkNsYXNoIiwKICAgICAgIm9wZW53cnQiOiAiMjUuMTIuNiIsCiAgICAgICJwYXlsb2FkX2J5dGVzIjogMzEwODE2NDAsCiAgICAgICJwbGF0Zm9ybXMiOiBbCiAgICAgICAgInVtczk2MjAiLAogICAgICAgICJ1bXM5NjMyIgogICAgICBdLAogICAgICAic2hhMjU2IjogIjZlMzUwZDFiZGMwZmQ2OWNkOGQ1NTIxMzNlMDMwMDEyZGNhZDdmZWFlNmZhNmYwMThmMmQ1Y2E0Y2MzODY0ODIiLAogICAgICAic291cmNlcyI6IFsKICAgICAgICB7CiAgICAgICAgICAibGljZW5zZSI6ICJHUEwtMy4wLW9ubHkiLAogICAgICAgICAgIm5hbWUiOiAib3BlbmNsYXNoIiwKICAgICAgICAgICJ1cmwiOiAiaHR0cHM6Ly9naXRodWIuY29tL3Zlcm5lc29uZy9PcGVuQ2xhc2giCiAgICAgICAgfSwKICAgICAgICB7CiAgICAgICAgICAibGljZW5zZSI6ICJHUEwtMy4wLW9ubHkiLAogICAgICAgICAgIm5hbWUiOiAibWlob21vIiwKICAgICAgICAgICJ1cmwiOiAiaHR0cHM6Ly9naXRodWIuY29tL01ldGFDdWJlWC9taWhvbW8iCiAgICAgICAgfQogICAgICBdLAogICAgICAidmVyc2lvbiI6ICIwLjQ4LjAwMi0xIgogICAgfSwKICAgIHsKICAgICAgImFyY2giOiAiYWFyY2g2NF9nZW5lcmljIiwKICAgICAgImJ5dGVzIjogMzYwNTkxOTksCiAgICAgICJkZXNjcmlwdGlvbiI6IHsKICAgICAgICAiZW4iOiAiUGFzc1dhbGwgMiB0cmFuc3BhcmVudCBwcm94eSBmb3IgTHVDSSwgd2l0aCB0aGUgWHJheSBhbmQgc2luZy1ib3ggY29yZXMsIGNoaW5hZG5zLW5nIGFuZCB0aGUgZ2VvIGRhdGEgdG9vbHMgaXQgbmVlZHMuIiwKICAgICAgICAiemgiOiAiTHVDSSDnmoQgUGFzc1dhbGwgMiDpgI/mmI7ku6PnkIbvvIzpmYTluKblroPpnIDopoHnmoQgWHJheSDlkowgc2luZy1ib3gg5YaF5qC444CBY2hpbmFkbnMtbmcg5ZKM5Zyw55CG5pWw5o2u5bel5YW344CCIgogICAgICB9LAogICAgICAiZmlsZSI6ICJwYXNzd2FsbDItMjYuMTEuMjMtMy5mdXNpb24tZXh0LnppcCIsCiAgICAgICJncm91cCI6ICJwcm94eSIsCiAgICAgICJpZCI6ICJwYXNzd2FsbDIiLAogICAgICAibWFuaWZlc3Rfc2hhMjU2IjogImFlMGFmZjAzYmQwNDRkN2U0N2JhOGZlY2IwYjFmMjYwZGMyNzRmNzkwMjQ2NzE2ZWQ1ZGYwNTJhYzJjNWFhOTkiLAogICAgICAibmFtZSI6ICJQYXNzV2FsbDIiLAogICAgICAib3BlbndydCI6ICIyNS4xMi42IiwKICAgICAgInBheWxvYWRfYnl0ZXMiOiAzNjAxNDI0OCwKICAgICAgInBsYXRmb3JtcyI6IFsKICAgICAgICAidW1zOTYyMCIsCiAgICAgICAgInVtczk2MzIiCiAgICAgIF0sCiAgICAgICJzaGEyNTYiOiAiZGYxNTdiYzMxZGNkNTA1NzFlNDllYjIxMmMzYzAwMDk0YjE3ZTAyMjdhYjI0OGQ1NzVhMjY5YTRkMGRkOTE2ZSIsCiAgICAgICJzb3VyY2VzIjogWwogICAgICAgIHsKICAgICAgICAgICJsaWNlbnNlIjogIkdQTC0zLjAtb25seSIsCiAgICAgICAgICAibmFtZSI6ICJvcGVud3J0LXBhc3N3YWxsMiIsCiAgICAgICAgICAidXJsIjogImh0dHBzOi8vZ2l0aHViLmNvbS9PcGVud3J0LVBhc3N3YWxsL29wZW53cnQtcGFzc3dhbGwyIgogICAgICAgIH0sCiAgICAgICAgewogICAgICAgICAgImxpY2Vuc2UiOiAiTk9BU1NFUlRJT04iLAogICAgICAgICAgIm5hbWUiOiAib3BlbndydC1wYXNzd2FsbC1wYWNrYWdlcyIsCiAgICAgICAgICAidXJsIjogImh0dHBzOi8vZ2l0aHViLmNvbS9PcGVud3J0LVBhc3N3YWxsL29wZW53cnQtcGFzc3dhbGwtcGFja2FnZXMiCiAgICAgICAgfSwKICAgICAgICB7CiAgICAgICAgICAibGljZW5zZSI6ICJNUEwtMi4wIiwKICAgICAgICAgICJuYW1lIjogInhyYXktY29yZSIsCiAgICAgICAgICAidXJsIjogImh0dHBzOi8vZ2l0aHViLmNvbS9YVExTL1hyYXktY29yZSIKICAgICAgICB9LAogICAgICAgIHsKICAgICAgICAgICJsaWNlbnNlIjogIkFwYWNoZS0yLjAiLAogICAgICAgICAgIm5hbWUiOiAiZ2VvdmlldyIsCiAgICAgICAgICAidXJsIjogImh0dHBzOi8vZ2l0aHViLmNvbS9zbm93aWUyMDAwL2dlb3ZpZXciCiAgICAgICAgfSwKICAgICAgICB7CiAgICAgICAgICAibGljZW5zZSI6ICJHUEwtMi4wLW9ubHkiLAogICAgICAgICAgIm5hbWUiOiAidGNwaW5nIiwKICAgICAgICAgICJ1cmwiOiAiaHR0cHM6Ly9naXRodWIuY29tL0xpZW5vbC90Y3BpbmciCiAgICAgICAgfSwKICAgICAgICB7CiAgICAgICAgICAibGljZW5zZSI6ICJBR1BMLTMuMC1vbmx5IiwKICAgICAgICAgICJuYW1lIjogImNoaW5hZG5zLW5nIiwKICAgICAgICAgICJ1cmwiOiAiaHR0cHM6Ly9naXRodWIuY29tL3pmbDkvY2hpbmFkbnMtbmciCiAgICAgICAgfQogICAgICBdLAogICAgICAidmVyc2lvbiI6ICIyNi4xMS4yMy0zIgogICAgfQogIF0sCiAgImZvcm1hdCI6IDEsCiAgImtpbmQiOiAibXUzMDAtZnVzaW9uLWV4dGVuc2lvbnMiLAogICJwdWJsaXNoZWQiOiAiMjAyNi0xMi0wMiIKfQo=",
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgJBggq7soa6GnjYVLF/1FefeMDm\nnv0oS9ee/uGpNIi+EAAAAXbXUzMDAtZnVzaW9uLWV4dGVuc2lvbnMAAAAAAAAABnNoYTUx\nMgAAAFMAAAALc3NoLWVkMjU1MTkAAABAAmdM/rHp9ezAPF1Ox8Ze1GtaJEvY2wseNcdY/x\n/GiU+fyeYsBxb7QgQSeV/M2D9xp/8xKpZfx7pB7zKXWyF7Ag==\n-----END SSH SIGNATURE-----\n",
+   "signers": "# Keys allowed to sign Fusion releases (format of ssh-keygen's ALLOWED SIGNERS): the bundle\n# catalog (namespace mu300-fusion-bundle), the release index (mu300-fusion-index), the\n# manifest of an extension package (mu300-fusion-extension) and the extension catalog\n# (mu300-fusion-extensions).\n# One line per key: principal, ONE options field of comma-separated items without spaces,\n# key type and key, for example\n#   name namespaces=\"mu300-fusion-bundle,mu300-fusion-index\",valid-after=\"YYYYMMDD\" ssh-ed25519 KEY\n# To replace a key, append ,valid-before=\"YYYYMMDD\" to the old line's options and add the\n# new key; never delete a line that signed a release.\n# The private keys stay with the maintainer (docs/FUSION-SIGNING.zh-CN.md).\n# 2026-12-01: maintainer release key (SHA256:79gukGbuioOEqn35Bnpe27ucoHB8PGwoVdDZn3UvvHY)\n# 2026-12-02: the same key also signs the release index (phase F), extension packages and\n# their catalog\nmu300-fusion namespaces=\"mu300-fusion-bundle,mu300-fusion-index,mu300-fusion-extension,mu300-fusion-extensions\",valid-after=\"20261201\" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICQYIKu7KGuhp42FSxf9RXn3jA5p79KEvXnv7hqTSIvh\n",
+   "namespace": "mu300-fusion-bundle",
+   "now": "2026-12-02T00:00:00Z",
+   "expect": {
+    "error": "Signature is for another purpose: mu300-fusion-extensions",
+    "exact": true
+   }
+  },
+  {
+   "name": "release: fusion-extensions.json tampered",
+   "message": "ewogICJleHRlbnNpb25zIjogWwogICAgewogICAgICAiYXJjaCI6ICJhYXJjaDY0X2dlbmVyaWMiLAogICAgICAiYnl0ZXMiOiAzMTEwMTI3MiwKICAgICAgImRlc2NyaXB0aW9uIjogewogICAgICAgICJlbiI6ICJPcGVuQ2xhc2ggcnVsZS1iYXNlZCBwcm94eSBjbGllbnQgZm9yIEx1Q0ksIHdpdGggdGhlIG1paG9tbyBjb3JlIGluc3RhbGxlZCB3aGVyZSBPcGVuQ2xhc2ggbG9va3MgZm9yIGl0cyBNZXRhIGNvcmUuIiwKICAgICAgICAiemgiOiAiTHVDSSDnmoQgT3BlbkNsYXNoIOinhOWImeS7o+eQhuWuouaIt+err++8jG1paG9tbyDlhoXmoLjoo4XlnKggT3BlbkNsYXNoIOafpeaJviBNZXRhIOWGheaguOeahOS9jee9ruOAgiIKICAgICAgfSwKICAgICAgImZpbGUiOiAib3BlbmNsYXNoLTAuNDguMDAyLTEuZnVzaW9uLWV4dC56aXAiLAogICAgICAiZ3JvdXAiOiAicHJveHkiLAogICAgICAiaWQiOiAib3BlbmNsYXNoIiwKICAgICAgIm1hbmlmZXN0X3NoYTI1NiI6ICIwMTE4ODBhODViNjg3NzJkYmI1NWQ1OGMyYTM3MWU4ZmNiN2U4ZmU0ODFkY2M5ZGIyOTE5MTNiODg1YWE3NzcyIiwKICAgICAgIm5hbWUiOiAiT3BlbkNsYXNoIiwKICAgICAgIm9wZW53cnQiOiAiMjUuMTIuNiIsCiAgICAgICJwYXlsb2FkX2J5dGVzIjogMzEwODE2NDAsCiAgICAgICJwbGF0Zm9ybXMiOiBbCiAgICAgICAgInVtczk2MjAiLAogICAgICAgICJ1bXM5NjMyIgogICAgICBdLAogICAgICAic2hhMjU2IjogIjZlMzUwZDFiZGMwZmQ2OWNkOGQ1NTIxMzNlMDMwMDEyZGNhZDdmZWFlNmZhNmYwMThmMmQ1Y2E0Y2MzODY0ODIiLAogICAgICAic291cmNlcyI6IFsKICAgICAgICB7CiAgICAgICAgICAibGljZW5zZSI6ICJHUEwtMy4wLW9ubHkiLAogICAgICAgICAgIm5hbWUiOiAib3BlbmNsYXNoIiwKICAgICAgICAgICJ1cmwiOiAiaHR0cHM6Ly9naXRodWIuY29tL3Zlcm5lc29uZy9PcGVuQ2xhc2giCiAgICAgICAgfSwKICAgICAgICB7CiAgICAgICAgICAibGljZW5zZSI6ICJHUEwtMy4wLW9ubHkiLAogICAgICAgICAgIm5hbWUiOiAibWlob21vIiwKICAgICAgICAgICJ1cmwiOiAiaHR0cHM6Ly9naXRodWIuY29tL01ldGFDdWJlWC9taWhvbW8iCiAgICAgICAgfQogICAgICBdLAogICAgICAidmVyc2lvbiI6ICIwLjQ4LjAwMi0xIgogICAgfSwKICAgIHsKICAgICAgImFyY2giOiAiYWFyY2g2NF9nZW5lcmljIiwKICAgICAgImJ5dGVzIjogMzYwNTkxOTksCiAgICAgICJkZXNjcmlwdGlvbiI6IHsKICAgICAgICAiZW4iOiAiUGFzc1dhbGwgMiB0cmFuc3BhcmVudCBwcm94eSBmb3IgTHVDSSwgd2l0aCB0aGUgWHJheSBhbmQgc2luZy1ib3ggY29yZXMsIGNoaW5hZG5zLW5nIGFuZCB0aGUgZ2VvIGRhdGEgdG9vbHMgaXQgbmVlZHMuIiwKICAgICAgICAiemgiOiAiTHVDSSDnmoQgUGFzc1dhbGwgMiDpgI/mmI7ku6PnkIbvvIzpmYTluKblroPpnIDopoHnmoQgWHJheSDlkowgc2luZy1ib3gg5YaF5qC444CBY2hpbmFkbnMtbmcg5ZKM5Zyw55CG5pWw5o2u5bel5YW344CCIgogICAgICB9LAogICAgICAiZmlsZSI6ICJwYXNzd2FsbDItMjYuMTEuMjMtMy5mdXNpb24tZXh0LnppcCIsCiAgICAgICJncm91cCI6ICJwcm94eSIsCiAgICAgICJpZCI6ICJwYXNzd2FsbDIiLAogICAgICAibWFuaWZlc3Rfc2hhMjU2IjogImFlMGFmZjAzYmQwNDRkN2U0N2JhOGZlY2IwYjFmMjYwZGMyNzRmNzkwMjQ2NzE2ZWQ1ZGYwNTJhYzJjNWFhOTkiLAogICAgICAibmFtZSI6ICJQYXNzV2FsbDIiLAogICAgICAib3BlbndydCI6ICIyNS4xMi42IiwKICAgICAgInBheWxvYWRfYnl0ZXMiOiAzNjAxNDI0OCwKICAgICAgInBsYXRmb3JtcyI6IFsKICAgICAgICAidW1zOTYyMCIsCiAgICAgICAgInVtczk2MzIiCiAgICAgIF0sCiAgICAgICJzaGEyNTYiOiAiZGYxNTdiYzMxZGNkNTA1NzFlNDllYjIxMmMzYzAwMDk0YjE3ZTAyMjdhYjI0OGQ1NzVhMjY5YTRkMGRkOTE2ZSIsCiAgICAgICJzb3VyY2VzIjogWwogICAgICAgIHsKICAgICAgICAgICJsaWNlbnNlIjogIkdQTC0zLjAtb25seSIsCiAgICAgICAgICAibmFtZSI6ICJvcGVud3J0LXBhc3N3YWxsMiIsCiAgICAgICAgICAidXJsIjogImh0dHBzOi8vZ2l0aHViLmNvbS9PcGVud3J0LVBhc3N3YWxsL29wZW53cnQtcGFzc3dhbGwyIgogICAgICAgIH0sCiAgICAgICAgewogICAgICAgICAgImxpY2Vuc2UiOiAiTk9BU1NFUlRJT04iLAogICAgICAgICAgIm5hbWUiOiAib3BlbndydC1wYXNzd2FsbC1wYWNrYWdlcyIsCiAgICAgICAgICAidXJsIjogImh0dHBzOi8vZ2l0aHViLmNvbS9PcGVud3J0LVBhc3N3YWxsL29wZW53cnQtcGFzc3dhbGwtcGFja2FnZXMiCiAgICAgICAgfSwKICAgICAgICB7CiAgICAgICAgICAibGljZW5zZSI6ICJNUEwtMi4wIiwKICAgICAgICAgICJuYW1lIjogInhyYXktY29yZSIsCiAgICAgICAgICAidXJsIjogImh0dHBzOi8vZ2l0aHViLmNvbS9YVExTL1hyYXktY29yZSIKICAgICAgICB9LAogICAgICAgIHsKICAgICAgICAgICJsaWNlbnNlIjogIkFwYWNoZS0yLjAiLAogICAgICAgICAgIm5hbWUiOiAiZ2VvdmlldyIsCiAgICAgICAgICAidXJsIjogImh0dHBzOi8vZ2l0aHViLmNvbS9zbm93aWUyMDAwL2dlb3ZpZXciCiAgICAgICAgfSwKICAgICAgICB7CiAgICAgICAgICAibGljZW5zZSI6ICJHUEwtMi4wLW9ubHkiLAogICAgICAgICAgIm5hbWUiOiAidGNwaW5nIiwKICAgICAgICAgICJ1cmwiOiAiaHR0cHM6Ly9naXRodWIuY29tL0xpZW5vbC90Y3BpbmciCiAgICAgICAgfSwKICAgICAgICB7CiAgICAgICAgICAibGljZW5zZSI6ICJBR1BMLTMuMC1vbmx5IiwKICAgICAgICAgICJuYW1lIjogImNoaW5hZG5zLW5nIiwKICAgICAgICAgICJ1cmwiOiAiaHR0cHM6Ly9naXRodWIuY29tL3pmbDkvY2hpbmFkbnMtbmciCiAgICAgICAgfQogICAgICBdLAogICAgICAidmVyc2lvbiI6ICIyNi4xMS4yMy0zIgogICAgfQogIF0sCiAgImZvcm1hdCI6IDEsCiAgImtpbmQiOiAibXUzMDAtZnVzaW9uLWV4dGVuc2lvbnMiLAogICJwdWJsaXNoZWQiOiAiMjAyNi0xMi0wMiIKfQog",
+   "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgJBggq7soa6GnjYVLF/1FefeMDm\nnv0oS9ee/uGpNIi+EAAAAXbXUzMDAtZnVzaW9uLWV4dGVuc2lvbnMAAAAAAAAABnNoYTUx\nMgAAAFMAAAALc3NoLWVkMjU1MTkAAABAAmdM/rHp9ezAPF1Ox8Ze1GtaJEvY2wseNcdY/x\n/GiU+fyeYsBxb7QgQSeV/M2D9xp/8xKpZfx7pB7zKXWyF7Ag==\n-----END SSH SIGNATURE-----\n",
+   "signers": "# Keys allowed to sign Fusion releases (format of ssh-keygen's ALLOWED SIGNERS): the bundle\n# catalog (namespace mu300-fusion-bundle), the release index (mu300-fusion-index), the\n# manifest of an extension package (mu300-fusion-extension) and the extension catalog\n# (mu300-fusion-extensions).\n# One line per key: principal, ONE options field of comma-separated items without spaces,\n# key type and key, for example\n#   name namespaces=\"mu300-fusion-bundle,mu300-fusion-index\",valid-after=\"YYYYMMDD\" ssh-ed25519 KEY\n# To replace a key, append ,valid-before=\"YYYYMMDD\" to the old line's options and add the\n# new key; never delete a line that signed a release.\n# The private keys stay with the maintainer (docs/FUSION-SIGNING.zh-CN.md).\n# 2026-12-01: maintainer release key (SHA256:79gukGbuioOEqn35Bnpe27ucoHB8PGwoVdDZn3UvvHY)\n# 2026-12-02: the same key also signs the release index (phase F), extension packages and\n# their catalog\nmu300-fusion namespaces=\"mu300-fusion-bundle,mu300-fusion-index,mu300-fusion-extension,mu300-fusion-extensions\",valid-after=\"20261201\" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICQYIKu7KGuhp42FSxf9RXn3jA5p79KEvXnv7hqTSIvh\n",
+   "namespace": "mu300-fusion-extensions",
+   "now": "2026-12-02T00:00:00Z",
+   "expect": {
+    "error": "Signature does not match the signed file",
+    "exact": true
+   }
+  }
+ ]
+}
