@@ -118,6 +118,7 @@ WSL 快速扩展测试器（镜像 `localhost/u30pro-rootfs:25.12.6`，16 个进
 | --- | ---: | --- |
 | `35b1a233`（基线） | 1,690 | 2 failures、2 errors、45 skipped |
 | `af518d8d`（本改动） | 1,694 | 2 failures、2 errors、45 skipped；失败集合与基线相同 |
+| `cb07d034`（加探针与日志扫描） | 1,704 | 2 failures、2 errors、46 skipped（多的一项是 WSL 拒绝 SCHED_FIFO）；失败集合与基线相同 |
 
 多出的 4 项是新的 `tests/test_kernel_preemption.py`：片段只选 lazy、显式去掉 NONE、开 DYNAMIC；原厂参考配置为 PREEMPT；
 用 build.sh 自己的核对循环确认片段能通过，而 Kconfig 退回默认模型时报 `NOT DISABLED: CONFIG_PREEMPT_NONE` 并停止。
