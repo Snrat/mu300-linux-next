@@ -195,7 +195,7 @@ func asciiReplace(b []byte) string {
 		if c < 0x80 {
 			s.WriteByte(c)
 		} else {
-			s.WriteRune('�')
+			s.WriteRune('\uFFFD')
 		}
 	}
 	return s.String()
