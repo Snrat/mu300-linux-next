@@ -80,9 +80,10 @@ func SplitRoot(cmd string) (string, bool) {
 	return cmd, false
 }
 
-// boundary: a device path is rewritten only where a shell word or an assignment's value can begin.
+// boundary: a device path is rewritten only where a shell word, an assignment's value or a parameter
+// expansion's default (${VAR:-/sys/...}) can begin.
 func boundary(c byte) bool {
-	return strings.IndexByte(" \t\n'\"=:(<>|;&`{", c) >= 0
+	return strings.IndexByte(" \t\n'\"=:(<>|;&`{-+,", c) >= 0
 }
 
 // Rewrite maps the device paths of a shell command into root/ (the storage level).

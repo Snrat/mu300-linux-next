@@ -69,6 +69,7 @@ func TestRewrite(t *testing.T) {
 		"P=/data/local/tmp/p; echo \"/proc/partitions\"":                   "P=/S/root/data/local/tmp/p; echo \"/S/root/proc/partitions\"",
 		"echo a/dev/block/x /dev/zero /dev/urandom":                        "echo a/dev/block/x /dev/zero /dev/urandom",
 		"(dd if=/dev/block/sda)|sha256sum":                                 "(dd if=/S/root/dev/block/sda)|sha256sum",
+		`[ -f "${SYS:-/sys/class/block}/$n/partition" ]`:                   `[ -f "${SYS:-/S/root/sys/class/block}/$n/partition" ]`,
 	}
 	for in, want := range cases {
 		if got := f.Rewrite(in); got != want {
@@ -249,6 +250,7 @@ func TestStorageLevel(t *testing.T) {
 		Devices: []Device{{Serial: serial, State: "device"}},
 		Props:   map[string]string{"ro.board.platform": "ums9620"},
 		Level:   "storage",
+		Df:      map[string]Mount{"/data": {Filesystem: "/dev/block/dm-45", Blocks: 1000, Used: 400, Available: 600}},
 		Rules:   []Rule{{Re: `^reboot$`, Out: "", Label: "no-reboot"}},
 	})
 	byName := filepath.Join(f.Root(), "dev/block/by-name")
@@ -278,6 +280,9 @@ func TestStorageLevel(t *testing.T) {
 	}
 	if out, errs, code := run(`su -c 'blockdev --getsize64 /dev/block/by-name/boot_a; getprop ro.board.platform; setprop sys.fusion 1; getprop sys.fusion'`); code != 0 || out != "32768\nums9620\n1\n" {
 		t.Errorf("tools: %d %q %s", code, out, errs)
+	}
+	if out, errs, code := run(`df -Pk /data/local/tmp | tail -n1 | awk '{print $4, $6}'`); code != 0 || out != "600 /data\n" {
+		t.Errorf("df: %d %q %s", code, out, errs)
 	}
 	if _, errs, code := run(`su -c 'dd if=/dev/zero of=/dev/block/by-name/misc bs=4096 count=1 conv=notrunc 2>/dev/null'`); code != 0 {
 		t.Fatalf("write: %d %s", code, errs)

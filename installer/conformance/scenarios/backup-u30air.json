@@ -1,0 +1,6 @@
+{
+  "mode": "--backup",
+  "comment": "The backup that precedes every installation: both GPT copies, misc and both slots of boot, uboot, sml, teecfg, trustos and vbmeta, each staged on the device, pulled and checked.",
+  "device": {"profile": "u30air", "layout": "stock"},
+  "reference": {"kind": "backup"}
+}

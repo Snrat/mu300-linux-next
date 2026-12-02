@@ -7,8 +7,9 @@
 进度：
 
 - [x] 假 adb：`installer/engine/internal/fakedev` 与 `cmd/fakeadb`。测试在 Linux 上跑脚本层和沙箱存储层（含“沙箱里的命令写不到主机”的检查），在 Windows 上跑脚本层。
-- [ ] 测试包、场景运行器、第一批基线（设备列表、`--check`、`--backup`）
-- [ ] 假 SSH
+- [x] 测试包（`make_bundle.py`）、假设备（`device.py`）、参考驱动（`reference.py`）、运行器（`run.py`）和第一批 6 个基线：设备列表 2 个，`--check` 的只读部分 3 个（原厂布局、已安装、未加密且有空闲区），`--backup` 1 个。从全新组出的包重跑，结果与基线逐行相同；`tests/test_engine.py` 的 `Conformance` 在 Linux（bubblewrap、Go 1.27）上每次都这样重跑。
+- [ ] Go 侧：G2 起每实现一个模式就给对应场景加上 `go` 一节，与基线比对。
+- [ ] 假 SSH（G3 之前）
 
 ## 组成
 
@@ -16,7 +17,9 @@
 |---|---|---|
 | 假 adb | `installer/engine/cmd/fakeadb`（Go，Linux、Windows、macOS 都能编译） | 按场景扮演一台 Android 设备，记录每次调用 |
 | 假 SSH | `installer/engine/cmd/fakessh`（Go，`golang.org/x/crypto/ssh`） | 扮演已安装 Fusion 的 OpenWrt：口令登录、`cat >` 上传、`sha256sum`、`status.json` 序列、重启断线 |
-| 测试包 | `installer/conformance/make_bundle.py` | 用仓库里的设备端脚本和很小的合成载荷组出格式 2 的包（经 `tools/fusion-bundle.py` 的 `assemble`），可选用临时密钥签名 |
+| 测试包 | `installer/conformance/make_bundle.py` | 三个机型的发行包按发行构建的步骤组装（Magisk 暂存、`desktop/package.py`、`tools/tf-payload-manifest.py`），再由 `tools/fusion-bundle.py` 合成便携包；脚本、安装器和检查都是仓库自己的，只有根文件系统、内核与 ramdisk、ARM64 程序换成很小的合成数据。未签名，场景用 `allow_unsigned` |
+| 假设备 | `installer/conformance/device.py` | 按 U30 Air 的真实分区表（名称、起点、大小）生成整盘稀疏映像和两份 GPT、每个分区的稀疏文件、sysfs 块设备树、`/proc/mounts`、属性和 `df`；CID、序列号、GUID、启动 ID 全是合成的。布局：`stock`（userdata 占满）、`gap-4g`、`installed` |
+| 参考驱动 | `installer/conformance/reference.py` | `protocol`：经协议 1 逐条请求包内后端；`backup`：`package`、`probe` 后执行 `Adapter.backup`（与 `--backup` 相同，不做 USB 准备） |
 | 场景 | `installer/conformance/scenarios/<名字>.json` | 设备描述、运行的模式和参数、答案、预期退出码 |
 | 基线 | `installer/conformance/baselines/<名字>.ndjson` | 参考实现的规范化轨迹 |
 | 运行器 | `installer/conformance/run.py` | 组设备、跑参考或 Go 版、规范化、比对或更新基线 |
@@ -101,10 +104,13 @@
 ## 运行
 
 ```sh
-python3 installer/conformance/run.py --reference SCENARIO...   # 用参考实现跑，更新基线（要人工审阅差异后提交）
-python3 installer/conformance/run.py SCENARIO...               # 用 Go 版跑，与基线比对
+python3 installer/conformance/run.py --reference SCENARIO...            # 用参考实现跑，重写基线（审阅差异后提交）
+python3 installer/conformance/run.py --reference --compare SCENARIO...  # 用参考实现跑，与基线比对
+python3 installer/conformance/run.py SCENARIO...                        # 用 Go 版跑，与基线比对
 ```
 
-- 参考实现：主菜单路径用 `tools/fusion-install.py`（`--install`、`--uninstall`、`--resume`、`--update`、`--rollback`），“其他”路径用包里的 `OpenWrt-Installer.py`，协议 1 场景用 `installer/backend_entry.py`。
+- 不写场景名就跑 `scenarios/` 里的全部。`--work DIR` 保留每个场景的设备目录、状态目录和观察结果；`--bundle DIR` 复用已组好的测试包。
+- 参考实现：只读和协议 1 场景用包内的 `installer/backend_entry.py`；之后主菜单的写入路径用 `tools/fusion-install.py`，“其他”路径用包里的 `OpenWrt-Installer.py`。
+- 观察结果的顺序：设备轨迹，参考实现的响应和事件，最后是记录目录里的文件（大小和哈希）。基线里的协议响应用于协议 1 场景的对照；命令行场景比对轨迹、退出码和文件。
 - Go 版：WSL 里 `go build` 出 `fusion-install` 和 `fakeadb`；Windows 上用交叉编出的可执行文件，只跑脚本层场景。
-- `tests/test_engine.py` 在 Go 可用时运行全部 Go 场景；参考实现的基线只在有 Python 依赖（paramiko、lz4）的环境里重新生成。
+- `tests/test_engine.py` 的 `Conformance` 在 Linux（bubblewrap、Go 1.27）上用参考实现重跑全部场景并与基线比对，所以参考实现的设备通信一变，就要在同一个提交里更新基线。当前的场景不需要 lz4 和 paramiko；写入和升级场景加入时，运行它们的环境要装上这两个模块。

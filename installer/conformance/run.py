@@ -1,0 +1,202 @@
+#!/usr/bin/env python3
+"""Run conformance scenarios (README.md): the reference implementation to make baselines, or the Go
+engine to compare with them.
+
+    python3 installer/conformance/run.py --reference [SCENARIO...]   run Python, rewrite the baselines
+    python3 installer/conformance/run.py --reference --compare ...   run Python, compare with the baselines
+    python3 installer/conformance/run.py [SCENARIO...]               run Go, compare with the baselines
+
+Without names every scenario in scenarios/ runs. Needs Linux with bubblewrap (the storage level), Go
+(the fake adb is built from installer/engine) and, for --reference, Python's lz4 and paramiko where the
+scenario uses them. A scenario whose Go side is not written yet is reported as pending.
+"""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+HERE = Path(__file__).resolve().parent
+TOP = HERE.parents[1]
+ENGINE = TOP / 'installer/engine'
+SCENARIOS = HERE / 'scenarios'
+BASELINES = HERE / 'baselines'
+sys.path.insert(0, str(HERE))
+import device as fake_device  # noqa: E402
+import make_bundle  # noqa: E402
+
+# Values that change from run to run: numbered by first appearance, so the structure still compares.
+RANDOM = [(re.compile(r'openwrt-read-[0-9a-f]{24}'), 'openwrt-read-<R{}>'),
+          (re.compile(r'openwrt-backup-[0-9a-f]{24}'), 'openwrt-backup-<B{}>'),
+          (re.compile(r'mu300-desktop-[0-9a-f]{12}'), 'mu300-desktop-<P{}>'),
+          (re.compile(r'\.fusion-[a-z]+-[A-Za-z0-9_]{8}'), '.fusion-<T{}>')]
+TIME_KEYS = {'created', 'updated', 'time', 'stage_started_at', 'stage_finished_at', 'confirmed_at', 'changed_at',
+             'started_at', 'finished_at'}
+
+
+class Normalizer:
+    def __init__(self, work, bundle, state):
+        self.fixed = [(str(state), '<STATE>'), (str(bundle), '<BUNDLE>'), (str(work), '<WORK>')]
+        transactions = state / 'transactions'
+        names = sorted(p.name for p in transactions.iterdir()) if transactions.is_dir() else []
+        self.fixed += [(name, f'<TXN{i}>') for i, name in enumerate(names, 1)]
+        self.seen = {}
+
+    def text(self, text):
+        for value, placeholder in self.fixed:
+            text = text.replace(value, placeholder)
+        for pattern, template in RANDOM:
+            def number(match, template=template):
+                key = (template, match.group(0))
+                if key not in self.seen:
+                    self.seen[key] = template.format(sum(1 for t, _ in self.seen if t == template) + 1)
+                return self.seen[key]
+            text = pattern.sub(number, text)
+        return text
+
+    def value(self, value, key=None):
+        if key in TIME_KEYS and isinstance(value, (int, float)):
+            return '<TIME>'
+        if isinstance(value, str):
+            return self.text(value)
+        if isinstance(value, list):
+            return [self.value(item) for item in value]
+        if isinstance(value, dict):
+            return {self.text(k): self.value(v, k) for k, v in value.items()}
+        return value
+
+
+def build_fakeadb(work):
+    binary = work / 'bin/fakeadb'
+    binary.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(['go', 'build', '-o', str(binary), './cmd/fakeadb'], cwd=ENGINE, check=True,
+                   env={**os.environ, 'GOTOOLCHAIN': 'local', 'CGO_ENABLED': '0'})
+    return binary
+
+
+def trace(device_dir, normalizer):
+    """The fake adb's trace, normalised; pushed text files are hashed after normalising their text."""
+    out = []
+    path = device_dir / 'trace.ndjson'
+    lines = path.read_text(encoding='utf-8').splitlines() if path.is_file() else []
+    for line in lines:
+        entry = json.loads(line)
+        entry.pop('seq', None)
+        kept = device_dir / 'pushed' / entry.get('sha256', '-')
+        if entry.get('kind') == 'push' and kept.is_file():
+            try:
+                text = kept.read_bytes().decode('utf-8')
+            except UnicodeDecodeError:
+                pass
+            else:
+                normalized = normalizer.text(text)
+                if normalized != text:
+                    entry['sha256'] = 'normalized:' + hashlib.sha256(normalized.encode()).hexdigest()
+        out.append({'kind': 'adb', **normalizer.value(entry)})
+    return out
+
+
+def files(state, normalizer):
+    """The records' files (backups and their checks), not logs, records or composed products."""
+    out = []
+    for path in sorted((state / 'transactions').rglob('*')) if (state / 'transactions').is_dir() else []:
+        if not path.is_file() or path.name.startswith(('debug', '.checkpoint-')) or path.name == 'transaction.json':
+            continue
+        data = path.read_bytes()
+        if path.name in ('identity.json', 'checksums.json'):
+            digest = 'json:' + hashlib.sha256(json.dumps(normalizer.value(json.loads(data)), sort_keys=True)
+                                              .encode()).hexdigest()
+        else:
+            digest = hashlib.sha256(data).hexdigest()
+        out.append({'kind': 'file', 'path': normalizer.text(str(path)), 'bytes': len(data), 'sha256': digest})
+    return out
+
+
+def run_one(name, scenario_path, root, bundle, fakeadb, reference, compare=False):
+    scenario = json.loads(scenario_path.read_text(encoding='utf-8'))
+    work = root / name
+    if work.exists():
+        shutil.rmtree(work)
+    device_dir, state, home = work / 'device', work / 'state', work / 'home'
+    for directory in (device_dir, state, home, work / 'bin'):
+        directory.mkdir(parents=True)
+    fake_device.build(device_dir, scenario['device'])
+    (work / 'bin/adb').symlink_to(fakeadb)
+    env = {'PATH': f'{work / "bin"}:/usr/local/bin:/usr/bin:/bin', 'HOME': str(home),
+           'LOCALAPPDATA': str(home / 'appdata'), 'FUSION_FAKEADB_STATE': str(device_dir), 'LC_ALL': 'C.UTF-8',
+           'PYTHONDONTWRITEBYTECODE': '1', 'TMPDIR': str(work)}
+    observed = work / 'observations.ndjson'
+    if reference:
+        subprocess.run([sys.executable, str(HERE / 'reference.py'), str(scenario_path), str(bundle), str(state),
+                        str(observed)], env=env, check=True, timeout=scenario.get('timeout', 600))
+    else:
+        if 'go' not in scenario:
+            return 'pending', 'the Go engine has no ' + scenario.get('mode', name) + ' yet'
+        raise NotImplementedError('Go scenarios arrive with the engine commands (G2)')
+    normalizer = Normalizer(work, bundle, state)
+    host = [normalizer.value(json.loads(line)) for line in observed.read_text(encoding='utf-8').splitlines()]
+    lines = [json.dumps(item, ensure_ascii=False, sort_keys=True)
+             for item in trace(device_dir, normalizer) + host + files(state, normalizer)]
+    baseline = BASELINES / (name + '.ndjson')
+    if reference:
+        errors = [item for item in host if item.get('kind') == 'error' or
+                  item.get('kind') == 'response' and not (item.get('data') or {}).get('ok')]
+        if errors and not scenario.get('expect_error'):
+            return 'failed', 'the reference failed: ' + json.dumps(errors[0], ensure_ascii=False)
+        unknown = [line for line in lines if '"by": "unknown"' in line]
+        if unknown:
+            return 'failed', 'the scenario lacks rules for: ' + unknown[0]
+        if not compare:
+            BASELINES.mkdir(exist_ok=True)
+            baseline.write_text('\n'.join(lines) + '\n', encoding='utf-8')
+            return 'recorded', f'{len(lines)} observations'
+    expected = baseline.read_text(encoding='utf-8').splitlines()
+    if lines == expected:
+        return 'same', f'{len(lines)} observations'
+    for i, (a, b) in enumerate(zip(expected + [''] * len(lines), lines + [''] * len(expected))):
+        if a != b:
+            side = 'python' if reference else 'go'
+            return 'different', f'first difference at observation {i + 1}:\n  baseline {a}\n  {side:8} {b}'
+    return 'different', 'lengths differ'
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
+    parser.add_argument('scenarios', nargs='*')
+    parser.add_argument('--reference', action='store_true', help='run the Python reference and rewrite baselines')
+    parser.add_argument('--compare', action='store_true',
+                        help='with --reference: compare with the baselines instead of rewriting them')
+    parser.add_argument('--work', type=Path, help='keep the runs here (default: a temporary directory)')
+    parser.add_argument('--bundle', type=Path, help='an extracted bundle of make_bundle.py to reuse')
+    args = parser.parse_args(argv)
+    names = args.scenarios or sorted(p.stem for p in SCENARIOS.glob('*.json'))
+    temporary = None
+    if args.work:
+        root = args.work.absolute()
+        root.mkdir(parents=True, exist_ok=True)
+    else:
+        temporary = tempfile.TemporaryDirectory(prefix='fusion-conformance-')
+        root = Path(temporary.name)
+    try:
+        fakeadb = build_fakeadb(root)
+        bundle = args.bundle.absolute() if args.bundle else make_bundle.build(root / 'bundle-build')[1]
+        results = {}
+        for name in names:
+            status, detail = run_one(name, SCENARIOS / (name + '.json'), root, bundle, fakeadb, args.reference,
+                                     args.compare)
+            results[name] = status
+            print(f'{status:9} {name}: {detail}', flush=True)
+        bad = [n for n, s in results.items() if s in ('failed', 'different')]
+        return 1 if bad else 0
+    finally:
+        if temporary is not None:
+            temporary.cleanup()
+
+
+if __name__ == '__main__':
+    sys.exit(main())

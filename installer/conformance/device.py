@@ -1,0 +1,216 @@
+"""The fake device of a scenario: device.json for the fake adb (installer/engine/internal/fakedev) and its
+root/ tree, a phone like the U30 Air at the storage level.
+
+root/ holds a sparse image of the whole eMMC with both GPT copies, a sparse file per partition with
+deterministic contents at the start of the ones the installers read, the sysfs block tree (partition
+numbers, starts, sizes, PARTNAME, the eMMC CID and type), /proc/mounts and a boot id. The partition
+table is the U30 Air's (names, starts and sizes as the stock firmware lays them out); every identifier
+(CID, serial, GUIDs, boot id) is synthetic.
+"""
+import hashlib
+import json
+import os
+from pathlib import Path
+import struct
+import uuid
+import zlib
+
+SECTOR = 512
+DISK_SECTORS = 60424192
+FIRST_USABLE, LAST_USABLE = 34, 60420095
+BASIC_DATA = uuid.UUID('ebd0a0a2-b9e5-4433-87c0-68b6b72699c7')
+LINUX_DATA = uuid.UUID('0fc63daf-8483-4772-8e79-3d69d8477de4')
+NAMESPACE = uuid.UUID('5f0e2c1a-3c3e-4a52-9a43-6d7530305f43')  # synthetic GUIDs of the fake devices
+
+# (name, first sector, sectors) of the U30 Air's GPT before userdata, in table order
+U30AIR = [
+    ('prodnv', 2048, 131072), ('miscdata', 133120, 2048), ('misc', 135168, 2048),
+    ('trustos_a', 137216, 12288), ('trustos_b', 149504, 12288), ('sml_a', 161792, 2048), ('sml_b', 163840, 2048),
+    ('uboot_a', 165888, 10240), ('uboot_b', 176128, 10240), ('uboot_log', 186368, 32768),
+    ('logo_a', 219136, 40960), ('logo_b', 260096, 40960), ('fbootlogo', 301056, 16384),
+    ('nr_fixnv1_a', 317440, 102400), ('nr_fixnv1_b', 419840, 102400), ('nr_fixnv2_a', 522240, 102400),
+    ('nr_fixnv2_b', 624640, 102400), ('nr_runtimenv1', 727040, 112640), ('nr_runtimenv2', 839680, 112640),
+    ('persist', 952320, 4096), ('ztecfg', 956416, 16384), ('ztepersist', 972800, 65536),
+    ('nr_modem_a', 1038336, 102400), ('nr_modem_b', 1140736, 102400), ('nr_deltanv_a', 1243136, 2048),
+    ('nr_deltanv_b', 1245184, 2048), ('nr_phy_a', 1247232, 102400), ('nr_phy_b', 1349632, 102400),
+    ('pm_sys_a', 1452032, 2048), ('pm_sys_b', 1454080, 2048), ('ch_sys_a', 1456128, 32768),
+    ('ch_sys_b', 1488896, 32768), ('teecfg_a', 1521664, 2048), ('teecfg_b', 1523712, 2048),
+    ('hypervsior_a', 1525760, 20480), ('hypervsior_b', 1546240, 20480), ('boot_a', 1566720, 131072),
+    ('boot_b', 1697792, 131072), ('vendor_boot_a', 1828864, 204800), ('vendor_boot_b', 2033664, 204800),
+    ('init_boot_a', 2238464, 16384), ('init_boot_b', 2254848, 16384), ('dtb_a', 2271232, 16384),
+    ('dtb_b', 2287616, 16384), ('dtbo_a', 2304000, 16384), ('dtbo_b', 2320384, 16384),
+    ('super', 2336768, 4194304), ('cache', 6531072, 131072), ('blackbox', 6662144, 1024000),
+    ('vbmeta_a', 7686144, 2048), ('vbmeta_b', 7688192, 2048), ('metadata', 7690240, 131072),
+    ('sysdumpdb', 7821312, 20480), ('fulldumpdb', 7841792, 4194304), ('vbmeta_system_a', 12036096, 2048),
+    ('vbmeta_system_b', 12038144, 2048), ('vbmeta_vendor_a', 12040192, 2048), ('vbmeta_vendor_b', 12042240, 2048),
+    ('vbmeta_system_ext_a', 12044288, 2048), ('vbmeta_system_ext_b', 12046336, 2048),
+    ('vbmeta_product_a', 12048384, 2048), ('vbmeta_product_b', 12050432, 2048), ('vbmeta_odm_a', 12052480, 2048),
+    ('vbmeta_odm_b', 12054528, 2048), ('avbmeta_rs_a', 12056576, 2048), ('avbmeta_rs_b', 12058624, 2048),
+    ('common_rs1_a', 12060672, 16384), ('common_rs1_b', 12077056, 16384), ('common_rs2_a', 12093440, 32768),
+    ('common_rs2_b', 12126208, 32768), ('ise_a', 12158976, 8192), ('ise_b', 12167168, 8192),
+    ('isedata', 12175360, 69632), ('calinv', 12244992, 30720),
+]
+USERDATA_START = 12275712
+LAYOUTS = {
+    # userdata fills the disk: installing needs the online shrink
+    'stock': [('userdata', USERDATA_START, LAST_USABLE + 1 - USERDATA_START)],
+    # 4 GiB of the disk unallocated behind userdata
+    'gap-4g': [('userdata', USERDATA_START, 39747584)],
+    # an installation in a 4 GiB partition behind userdata
+    'installed': [('userdata', USERDATA_START, 39747584), ('mu300root', 52023296, 8388608)],
+}
+# The partitions whose first bytes the installers read or back up get deterministic contents there.
+CONTENT = ('misc', 'boot_a', 'boot_b', 'uboot_a', 'uboot_b', 'sml_a', 'sml_b', 'teecfg_a', 'teecfg_b',
+           'trustos_a', 'trustos_b', 'vbmeta_a', 'vbmeta_b', 'metadata')
+SYSFS_HOST = 'devices/platform/soc/soc:ap-apb/71400000.sdio/mmc_host/mmc0/mmc0:0001'
+PROFILES = {
+    # ro.product.model, ro.product.device, ro.board.platform, the model field of `adb devices -l`
+    'u30air': ('U30 Air', 'U30Air', 'ums9620', 'U30_Air'),
+    'f50': ('F50', 'MU300', 'ums9620', 'F50'),
+    'v50': ('V50', 'MU3351', 'ums9620', 'V50'),
+    'm3': ('MU5352', 'MU5352', 'ums9620', 'MU5352'),
+    'u30pro': ('U30 Pro', 'MU5358', 'ums9632', 'U30_Pro'),
+    'f50pro': ('F50 Pro', 'MU3356', 'ums9632', 'F50_Pro'),
+}
+DEFAULT_RULES = [
+    {'re': r'^id -u$', 'out': '2000\n', 'label': 'shell-uid'},
+    {'re': r'^command -v su >/dev/null 2>&1; echo \$\?$', 'out': '0\n', 'label': 'su-present'},
+    {'re': r'^su -c id$', 'out': 'uid=0(root) gid=0(root) context=u:r:magisk:s0\n', 'label': 'su-id'},
+    {'re': r'^settings get secure user_setup_complete$', 'out': '1\n', 'label': 'setup-complete'},
+]
+
+
+def xorshift(seed, size):
+    """The same generator as installer/engine/vectors/generate.py."""
+    x = seed & 0xffffffff or 1
+    out = bytearray(size)
+    for i in range(size):
+        x ^= (x << 13) & 0xffffffff
+        x ^= x >> 17
+        x ^= (x << 5) & 0xffffffff
+        out[i] = x & 0xff
+    return bytes(out)
+
+
+def seed_of(text):
+    return int.from_bytes(hashlib.sha256(text.encode()).digest()[:4], 'little')
+
+
+def guid(text):
+    return uuid.uuid5(NAMESPACE, text)
+
+
+def gpt(partitions, serial):
+    """The primary (LBA 0-33) and backup (the last 33 sectors) GPT of PARTITIONS."""
+    entries = bytearray(128 * 128)
+    for index, (name, first, size) in enumerate(partitions):
+        kind = LINUX_DATA if name == 'mu300root' else BASIC_DATA
+        struct.pack_into('<16s16sQQQ72s', entries, index * 128, kind.bytes_le, guid(serial + '/' + name).bytes_le,
+                         first, first + size - 1, 0, name.encode('utf-16-le'))
+    entries_crc = zlib.crc32(entries)
+
+    def header(current, backup, table):
+        fields = struct.pack('<8sIIIIQQQQ16sQIII', b'EFI PART', 0x10000, 92, 0, 0, current, backup, FIRST_USABLE,
+                             LAST_USABLE, guid(serial + '/disk').bytes_le, table, 128, 128, entries_crc)
+        fields = fields[:16] + struct.pack('<I', zlib.crc32(fields)) + fields[20:]
+        return fields + bytes(SECTOR - len(fields))
+
+    mbr = bytearray(SECTOR)
+    struct.pack_into('<B3sB3sII', mbr, 446, 0, b'\x00\x02\x00', 0xee, b'\xff\xff\xff', 1,
+                     min(DISK_SECTORS - 1, 0xffffffff))
+    mbr[510:512] = b'\x55\xaa'
+    first = bytes(mbr) + header(1, DISK_SECTORS - 1, 2) + bytes(entries)
+    last = bytes(entries) + header(DISK_SECTORS - 1, 1, DISK_SECTORS - 33)
+    return first, last
+
+
+def sparse(path, size, head=b''):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open('wb') as stream:
+        stream.write(head)
+        stream.truncate(size)
+
+
+def write(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding='utf-8', newline='\n')
+
+
+def link(path, target):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    os.symlink(target, path)
+
+
+def build(directory, spec):
+    """Write the fake device SPEC (a scenario's "device") into DIRECTORY; returns its device.json."""
+    directory = Path(directory)
+    root = directory / 'root'
+    serial = spec.get('serial', 'FUSIONCONF01')
+    profile = spec.get('profile', 'u30air')
+    model, board, platform, listed = PROFILES[profile]
+    slot = spec.get('slot', 'a')
+    encryption = spec.get('encryption', 'fbe')
+    cid = spec.get('cid', hashlib.sha256(('cid/' + serial).encode()).hexdigest()[:32])
+    partitions = U30AIR + LAYOUTS[spec.get('layout', 'stock')]
+
+    first, last = gpt(partitions, serial)
+    block = root / 'dev/block'
+    disk = block / 'mmcblk0'
+    sparse(disk, DISK_SECTORS * SECTOR, first)
+    with disk.open('r+b') as stream:
+        stream.seek((DISK_SECTORS - 33) * SECTOR)
+        stream.write(last)
+    sysdisk = root / 'sys' / SYSFS_HOST / 'block/mmcblk0'
+    write(root / 'sys' / SYSFS_HOST / 'type', 'MMC\n')
+    write(root / 'sys' / SYSFS_HOST / 'cid', cid + '\n')
+    write(sysdisk / 'size', f'{DISK_SECTORS}\n')
+    write(sysdisk / 'queue/logical_block_size', '512\n')
+    write(sysdisk / 'uevent', 'MAJOR=179\nMINOR=0\nDEVNAME=mmcblk0\nDEVTYPE=disk\n')
+    link(sysdisk / 'device', '../../../mmc0:0001')
+    link(root / 'sys/class/block/mmcblk0', '../../' + SYSFS_HOST + '/block/mmcblk0')
+    for number, (name, start, size) in enumerate(partitions, 1):
+        node = f'mmcblk0p{number}'
+        head = b''
+        if name in CONTENT:
+            head = xorshift(seed_of(serial + '/' + name), min(size * SECTOR, 64 << 10))
+        if name == 'userdata':
+            # what a raw read of the volume shows: F2FS's magic, or ciphertext under metadata encryption
+            head = bytearray(4096)
+            head[1024:1028] = bytes.fromhex('1020f5f2') if encryption == 'none' else xorshift(seed_of(serial), 4)
+            head = bytes(head)
+        sparse(block / node, size * SECTOR, head)
+        link(block / 'by-name' / name, '../' + node)
+        write(sysdisk / node / 'partition', f'{number}\n')
+        write(sysdisk / node / 'start', f'{start}\n')
+        write(sysdisk / node / 'size', f'{size}\n')
+        write(sysdisk / node / 'uevent', f'MAJOR=259\nMINOR={number}\nDEVNAME={node}\nDEVTYPE=partition\n'
+                                         f'PARTN={number}\nPARTNAME={name}\n')
+        link(root / 'sys/class/block' / node, '../../' + SYSFS_HOST + '/block/mmcblk0/' + node)
+    userdata = next(n for n, (name, _, _) in enumerate(partitions, 1) if name == 'userdata')
+    source = '/dev/block/dm-45' if encryption == 'fbe' else f'/dev/block/mmcblk0p{userdata}'
+    write(root / 'proc/mounts', f'/dev/root / ext4 ro,seclabel,relatime 0 0\n'
+                                f'{source} /data f2fs rw,lazytime,seclabel,nosuid,nodev,noatime 0 0\n')
+    write(root / 'proc/sys/kernel/random/boot_id', str(guid(serial + '/boot/0')) + '\n')
+    (root / 'data/local/tmp').mkdir(parents=True, exist_ok=True)
+
+    free = spec.get('free_kib', 15060292)
+    total = 39747584 // 2 - 65536
+    props = {
+        'ro.product.model': model, 'ro.product.device': board, 'ro.board.platform': platform,
+        'ro.boot.slot_suffix': '_' + slot, 'ro.boot.verifiedbootstate': 'orange', 'sys.boot_completed': '1',
+        'ro.crypto.state': 'encrypted' if encryption == 'fbe' else 'unencrypted',
+        'ro.crypto.type': 'file' if encryption == 'fbe' else '', 'ro.serialno': serial,
+        'ro.build.display.id': 'conformance', 'ro.boot.flash.locked': '0',
+    }
+    props.update(spec.get('props', {}))
+    config = {
+        'devices': [{'serial': serial, 'state': spec.get('state', 'device'), 'product': board, 'model': listed,
+                     'device': board}] + spec.get('more_devices', []),
+        'connectable': spec.get('connectable', []),
+        'props': props,
+        'level': spec.get('level', 'storage'),
+        'rules': spec.get('rules', []) + DEFAULT_RULES,
+        'df': {'/data': {'filesystem': source, 'blocks': total, 'used': total - free, 'available': free}},
+    }
+    (directory / 'device.json').write_text(json.dumps(config, indent=2) + '\n', encoding='utf-8')
+    return config

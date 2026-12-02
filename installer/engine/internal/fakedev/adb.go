@@ -386,6 +386,14 @@ func (f *Fake) push(device Device, args []string, stdout, stderr io.Writer) int 
 		fmt.Fprintln(stderr, "adb: error:", err)
 		return f.recorded(Entry{Kind: "push", Serial: device.Serial, Remote: remote, SHA256: sum, Size: size}, 1)
 	}
+	// Small files (scripts, settings) are kept as pushed: their text holds the run's random names, which
+	// the harness normalises before it compares their hashes.
+	if size <= 64<<10 {
+		if err := copyFile(local, filepath.Join(f.Dir, "pushed", sum), 0o600); err != nil {
+			fmt.Fprintln(stderr, "fake adb:", err)
+			return 1
+		}
+	}
 	fmt.Fprintf(stdout, "%s: 1 file pushed, 0 skipped. (%d bytes)\n", local, size)
 	return f.recorded(Entry{Kind: "push", Serial: device.Serial, Remote: remote, SHA256: sum, Size: size}, 0)
 }

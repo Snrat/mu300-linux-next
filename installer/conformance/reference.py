@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""The Python reference implementation of one scenario, run by run.py in the scenario's environment
+(PATH begins with the fake adb; HOME and LOCALAPPDATA are inside the work directory).
+
+    python3 reference.py SCENARIO.json BUNDLE STATE OBSERVATIONS
+
+The scenario's "reference" names what runs:
+
+  {"kind": "protocol", "requests": [...]}   the bundle's backend (installer/backend_entry.py) over
+                                            protocol 1, one request at a time, as fusion_driver.py starts it
+  {"kind": "backup"}                        what --backup does: select and compose the product for the
+                                            device (package), probe it, and make the backup that precedes
+                                            every installation (Adapter.backup), with the bundle's backend
+
+In request parameters "<BUNDLE>" and "<SERIAL>" stand for the bundle and the scenario's device.
+OBSERVATIONS receives one JSON line per response and per transaction or notice event.
+"""
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+TERMINAL = ('completed', 'failed', 'cancelled')
+
+
+def substitute(value, names):
+    if isinstance(value, str):
+        for key, replacement in names.items():
+            value = value.replace(key, replacement)
+        return value
+    if isinstance(value, list):
+        return [substitute(item, names) for item in value]
+    if isinstance(value, dict):
+        return {key: substitute(item, names) for key, item in value.items()}
+    return value
+
+
+def observe(message):
+    """What of a backend message the comparison keeps: no logs, no transfer rates."""
+    kind = message.get('type')
+    if kind in ('transaction', 'notice'):
+        return {'kind': 'event', 'type': kind, 'data': message.get('data')}
+    return None
+
+
+def protocol(requests, bundle, state, out):
+    log = (state.parent / 'backend-stderr.log').open('w', encoding='utf-8')
+    proc = subprocess.Popen([sys.executable, '-X', 'utf8', str(bundle / 'installer/backend_entry.py'),
+                             '--package-root', str(bundle), '--data-dir', str(state)],
+                            cwd=bundle / 'installer', stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log,
+                            text=True, encoding='utf-8', errors='replace', bufsize=1)
+    try:
+        for ident, request in enumerate(requests, 1):
+            proc.stdin.write(json.dumps({'protocol': 1, 'id': ident, 'command': request['command'],
+                                         'params': request.get('params', {})}) + '\n')
+            proc.stdin.flush()
+            waiting_response, waiting_terminal = True, request.get('wait') == 'terminal'
+            while waiting_response or waiting_terminal:
+                line = proc.stdout.readline()
+                if not line:
+                    raise RuntimeError(f'the backend stopped during {request["command"]}')
+                message = json.loads(line)
+                if message.get('type') == 'response' and message.get('id') == ident:
+                    out.append({'kind': 'response', 'command': request['command'], 'data': message.get('data')})
+                    waiting_response = False
+                    continue
+                seen = observe(message)
+                if seen:
+                    out.append(seen)
+                    if seen['type'] == 'transaction' and (seen['data'] or {}).get('status') in TERMINAL:
+                        waiting_terminal = False
+    finally:
+        proc.stdin.close()
+        proc.wait(timeout=120)
+        log.close()
+
+
+def backup(serial, bundle, state, out):
+    sys.path.insert(0, str(bundle / 'installer'))
+    from backend.service import Service
+    from backend.state import Context, Store
+
+    class Events:
+        def write(self, text):
+            for line in text.splitlines():
+                seen = observe(json.loads(line))
+                if seen:
+                    out.append(seen)
+
+        def flush(self):
+            pass
+
+    store = Store(state)
+    service = Service(str(bundle), store, Events())
+    package = service.dispatch({'protocol': 1, 'command': 'package',
+                                'params': {'path': str(bundle), 'serial': serial, 'allow_unsigned': True}})
+    out.append({'kind': 'result', 'step': 'package', 'data': package})
+    # The probe of the protocol's probe command (no transaction yet, so no USB preparation: --backup
+    # changes nothing on the device), then the backup into a record of its own.
+    adapter = service.adapter(service.package)
+    device = adapter.probe(serial, 'part')
+    out.append({'kind': 'result', 'step': 'probe', 'data': device})
+    record = store.create(service.package, device, {'method': 'backup'}, {})
+    context = Context(store, record, service.emit)
+    adapter.ctx = context
+    adapter.adb.context = context
+    adapter.backup(device)
+
+
+def main():
+    scenario_path, bundle, state, observations = sys.argv[1:]
+    scenario = json.loads(Path(scenario_path).read_text(encoding='utf-8'))
+    bundle, state = Path(bundle), Path(state)
+    serial = scenario['device'].get('serial', 'FUSIONCONF01')
+    reference = substitute(scenario['reference'], {'<BUNDLE>': str(bundle), '<SERIAL>': serial})
+    out = []
+    try:
+        if reference['kind'] == 'protocol':
+            protocol(reference['requests'], bundle, state, out)
+        elif reference['kind'] == 'backup':
+            backup(serial, bundle, state, out)
+        else:
+            raise ValueError('unknown reference kind ' + reference['kind'])
+    except Exception as error:  # noqa: BLE001 - the error is an observation like any other
+        out.append({'kind': 'error', 'type': type(error).__name__, 'message': str(error)})
+    with open(observations, 'w', encoding='utf-8') as stream:
+        for item in out:
+            stream.write(json.dumps(item, ensure_ascii=False, sort_keys=True) + '\n')
+
+
+if __name__ == '__main__':
+    main()

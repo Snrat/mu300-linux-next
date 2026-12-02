@@ -12,7 +12,7 @@ import (
 
 // ToolNames are the Android programs the storage level provides; the fake adb runs as each of them
 // through a link named after it in tools/.
-var ToolNames = []string{"getprop", "setprop", "blockdev", "su", "nsenter"}
+var ToolNames = []string{"getprop", "setprop", "blockdev", "su", "nsenter", "df"}
 
 // IsTool reports whether the fake adb was started as one of the tools.
 func IsTool(name string) bool {
@@ -99,6 +99,8 @@ func (f *Fake) Tool(name string, args []string, stdin io.Reader, stdout, stderr 
 		return f.recorded(Entry{Kind: "tool", Cmd: "setprop " + args[0] + " " + args[1]}, 0)
 	case "blockdev":
 		return f.blockdev(args, stdout, stderr)
+	case "df":
+		return f.df(args, stdout, stderr)
 	case "su":
 		if len(args) == 2 && args[0] == "-c" {
 			return run(exec.Command("bash", "-c", args[1]), stdin, stdout, stderr)
@@ -148,6 +150,47 @@ func (f *Fake) blockdev(args []string, stdout, stderr io.Writer) int {
 	default:
 		fmt.Fprintf(stderr, "blockdev: unknown option %s\n", args[0])
 		return 1
+	}
+	return 0
+}
+
+// df answers `df [-P] [-k] PATH...` from device.json's "df" (the host's free space would make every run
+// differ): the mount point with the longest matching prefix describes each path.
+func (f *Fake) df(args []string, stdout, stderr io.Writer) int {
+	var paths []string
+	for _, a := range args {
+		if strings.HasPrefix(a, "-") {
+			if strings.Trim(a, "-Pk") != "" {
+				fmt.Fprintf(stderr, "df: option %s is not provided\n", a)
+				return 1
+			}
+			continue
+		}
+		paths = append(paths, a)
+	}
+	if len(paths) == 0 {
+		fmt.Fprintln(stderr, "df: name the paths")
+		return 1
+	}
+	fmt.Fprintln(stdout, "Filesystem     1024-blocks    Used Available Capacity Mounted on")
+	for _, p := range paths {
+		device := f.devicePath(p)
+		mount := ""
+		for m := range f.Config.Df {
+			if (device == m || strings.HasPrefix(device, strings.TrimSuffix(m, "/")+"/")) && len(m) > len(mount) {
+				mount = m
+			}
+		}
+		if mount == "" {
+			fmt.Fprintf(stderr, "df: %s: no mount point in device.json\n", device)
+			return 1
+		}
+		d := f.Config.Df[mount]
+		capacity := int64(0)
+		if d.Blocks > 0 {
+			capacity = (d.Used*100 + d.Blocks - 1) / d.Blocks
+		}
+		fmt.Fprintf(stdout, "%-14s %11d %7d %9d %7d%% %s\n", d.Filesystem, d.Blocks, d.Used, d.Available, capacity, mount)
 	}
 	return 0
 }

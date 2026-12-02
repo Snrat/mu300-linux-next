@@ -44,7 +44,7 @@
 | `--reinstall-part` | 重装已有的 OpenWrt 分区（清空该分区及其设置） | `desktop --reinstall-part` |
 | `--boot-openwrt` | 临时启动一次已安装的 OpenWrt（启动异常可修复，不重装） | `desktop --boot-openwrt` |
 | `--check` | 只读检查：包签名与组件、机型产品组合、启动镜像构建；连着一台设备时再做设备只读预检 | `desktop --check`、`--check-boot`、`--probe`（D10、D15） |
-| `--backup` | 只做安装前的那份备份，不写设备 | `desktop Android.backup`（D10） |
+| `--backup` | 只做安装前的那份备份：GPT 两份、misc、boot/uboot/sml/teecfg/trustos/vbmeta 的两个槽，逐个在设备上暂存、拉回、核对，存进 `--state` 下一条方法为 `backup` 的记录。不写设备，也不做 USB 功能准备 | 后端 `Adapter.backup`（D10；对照场景 `backup-u30air`） |
 | `--devices` | 列出 ADB 设备（序列号只显示后四位） | 后端 `devices`（D10） |
 | `--protocol` | 协议 1 服务模式，见第 5 节 | `backend_entry.py` |
 

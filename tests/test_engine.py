@@ -46,6 +46,23 @@ class GoTests(unittest.TestCase):
         self.assertEqual(result.stdout.strip(), '', 'gofmt would change these files')
 
 
+class Conformance(unittest.TestCase):
+    """installer/conformance: the Python reference, run again on the fake devices from a freshly built
+    synthetic bundle, still gives the committed baselines. A change of the reference's device traffic
+    must come with new baselines (run.py --reference) in the same commit. Needs Linux with bubblewrap and
+    Go 1.27 (the fake adb); skipped elsewhere."""
+
+    def test_reference_still_matches_the_baselines(self):
+        go, version = go_version()
+        if not sys.platform.startswith('linux') or not shutil.which('bwrap'):
+            self.skipTest('the storage level needs Linux with bubblewrap')
+        if not go or not version or version < (1, 27):
+            self.skipTest('Go 1.27 or newer is not installed')
+        result = subprocess.run([sys.executable, str(TOP / 'installer/conformance/run.py'), '--reference',
+                                 '--compare'], capture_output=True, text=True, timeout=1800)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+
 class RealBoot(unittest.TestCase):
     """Local only: a device's stock boot (FUSION_TEST_BOOT_TEMPLATE) and a release's boot-components.bin
     (FUSION_TEST_BOOT_PAYLOAD). The Python codec builds the generic boot and lists its ramdisk; the Go

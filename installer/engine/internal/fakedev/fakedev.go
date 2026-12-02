@@ -65,6 +65,15 @@ type Config struct {
 	Rules       []Rule            `json:"rules,omitempty"`
 	Mapped      []string          `json:"mapped,omitempty"`      // device path prefixes rewritten into root/
 	SectorSize  int               `json:"sector_size,omitempty"` // blockdev --getss (512)
+	Df          map[string]Mount  `json:"df,omitempty"`          // mount point -> what df reports
+}
+
+// Mount is one line of df, in KiB.
+type Mount struct {
+	Filesystem string `json:"filesystem"`
+	Blocks     int64  `json:"blocks"`
+	Used       int64  `json:"used"`
+	Available  int64  `json:"available"`
 }
 
 // Runtime is runtime.json.
