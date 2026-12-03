@@ -296,7 +296,11 @@
   - TF 安装让工作程序跳过 boot，由电脑写原生容器。
   - 厂商导入用 `MU300_PLATFORM=u30pro`：先上传 `u30pro-map.tsv`，导入后核对三个调制解调器 XML（大小在 1 MiB 内、格式正确），不打 tar 包，规范 boot 不带 Android 运行库段。
   - 临时启动：规划时除了检查 Linux 槽的 boot，还记下该槽 vendor_boot、init_boot、dtbo 的 SHA-256（计划的 `native_before`、`targets`），并在设备上检查原生路线（`native_inspect_route`：三个 v4 容器的头和 AVB 尾部、boot 与 vendor_boot 的 ramdisk 一致（设备端 SHA-256）、vendor 片段表只有覆盖这份 ramdisk 的一项、init_boot 只有空 ramdisk）。路线不完整时同样只提示用重装重建；检查结束前三个分区变了就停下。开始临时启动时再检查一次路线。
-  - 卸载的原生部分在 G3j-3 移植；在那之前 Go 版对这两种机型的卸载照旧在写维护容器前明确拒绝。
+  - 卸载：维护 boot 同样由原生写入器写成 Linux 槽的四个容器，收据在 `uninstall/native/backup`。写入前的守卫是分区表两份副本、BCB 和 Android boot 的哈希；提交 misc 前交接 BCB，并保留整块 BCB，失败时一起恢复。
+  - 卸载写入中断后，按收据重新计算计划的容器（`native_receipt`），不信任收据自己的校验值；回读认出维护路线后再检查一次原生路线。
+  - 显式重试时如果维护启动没有运行（布局仍是卸载前，且不清空数据），只有收据已提交、Android boot 和 Linux 槽四个容器都与收据相符，才重新准备一次。
+  - 回到 Android 后，把当前槽的 vendor_boot、init_boot、dtbo 复制到另一槽：两侧先备份到 `uninstall/native-final`（收据 `restore.json`），一个设备脚本核对、写入、回读，失败全部恢复；开始过的恢复要先确认工作脚本已停止。
+  - 保留数据的卸载和扩容做 Android 挂载前扩容时，原生机型临时修改的是 Android 槽的 init_boot（8 MiB；要求 Android 的 boot 不带 ramdisk），完成后恢复。
 
 ### 7.3 SSH（升级、回退、安装后校验）
 

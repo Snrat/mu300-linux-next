@@ -266,8 +266,10 @@ def files(state, normalizer):
         if not path.is_file() or path.name.startswith(('debug', '.checkpoint-')) or path.name == 'transaction.json':
             continue
         data = path.read_bytes()
-        if path.name == 'boot-uninstall.img':
-            # a removal's maintenance boot: what it holds once decoded (its LZ4 bytes differ, contract D23)
+        if path.name == 'boot-uninstall.img' or (path.parent.name == 'native-final' and path.suffix == '.img'
+                                                  and data[:8] in (b'ANDROID!', b'VNDRBOOT')):
+            # a removal's maintenance boot, or a native container restoration's copy of one (the Linux slot's
+            # maintenance vendor_boot): what it holds once decoded (its LZ4 bytes differ, contract D23)
             digest = 'boot:' + hashlib.sha256(json.dumps(boot_content(None, None, None, path), sort_keys=True)
                                               .encode()).hexdigest()
         elif path.name == 'native-before.json':
@@ -281,7 +283,7 @@ def files(state, normalizer):
                 if name in planned:
                     planned[name] = '<D23>'
             digest = 'native:' + hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest()
-        elif path.name in ('identity.json', 'checksums.json', '.record-import-owner.json'):
+        elif path.name in ('identity.json', 'checksums.json', '.record-import-owner.json', 'restore.json'):
             value = normalizer.value(json.loads(data))
             if path.name == 'checksums.json' and 'native-before.json' in value:
                 value['native-before.json'] = '<NATIVE-RECEIPT>'  # compared above, by its content

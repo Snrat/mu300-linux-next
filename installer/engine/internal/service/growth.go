@@ -1,6 +1,8 @@
 package service
 
 import (
+	"bytes"
+	"encoding/binary"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -39,12 +41,13 @@ func (g growthWorker) shell(script string, timeout time.Duration) (string, error
 	return g.client.Shell(script, true, timeout)
 }
 
-// files is android_growth_boot.scripts: the overlay files rendered for this device and volume.
-func (g growthWorker) files(volume *omap.Map, androidSHA string) ([]removal.File, error) {
+// files is android_growth_boot.scripts: the overlay files rendered for this device and volume, the hook in
+// Android's CONTAINER (boot, or init_boot on U30 Pro / F50 Pro).
+func (g growthWorker) files(volume *omap.Map, androidSHA, container string) ([]removal.File, error) {
 	r := g.ctx.Record
 	device := mapOf(r["device"])
 	slot := strings.TrimPrefix(stringValue(device["slot"]), "_")
-	if slot != "a" && slot != "b" {
+	if slot != "a" && slot != "b" || container != "boot" && container != "init_boot" {
 		return nil, pyerr.Value("Invalid Android maintenance target")
 	}
 	id := stringValue(r["id"])
@@ -104,14 +107,14 @@ func (g growthWorker) files(volume *omap.Map, androidSHA string) ([]removal.File
 	}
 	other := map[string]string{"a": "b", "b": "a"}[slot]
 	return removal.GrowthFiles(removal.GrowthValues{Base: "/dev/openwrt-grow-" + id, Node: node, Disk: disk, ID: id,
-		Operation: g.operation, Mapping: mapping, Slot: slot, BootPart: "boot_" + slot, Other: other, Target: target,
+		Operation: g.operation, Mapping: mapping, Slot: slot, BootPart: container + "_" + slot, Other: other, Target: target,
 		Before: before, UUID: uuid, CID: stringValue(device["cid"]), AndroidSHA: androidSHA, FsckSHA: fields[0],
 		ResizeSHA: stringValue(proof.Value("resizer_sha256")), GPTChecks: strings.Join(checks, "\n"), Storage: library})
 }
 
 // prepareImage is android_growth_boot.prepare_image: Magisk's boot tools add the overlay files to a
 // copy of Android's boot on the device; the result is pulled and checked. Nothing is armed or booted.
-func (g growthWorker) prepareImage(local, source string, files []removal.File, toolSHA string) ([]byte, error) {
+func (g growthWorker) prepareImage(local, source string, files []removal.File, toolSHA, container string) ([]byte, error) {
 	c, remote := g.client, g.remote()
 	if _, err := g.shell("umask 077; mkdir -p "+remote+"; chmod 700 "+remote+"; chown 2000:2000 "+remote, adb.DefaultTimeout); err != nil {
 		return nil, err
@@ -161,7 +164,7 @@ func (g growthWorker) prepareImage(local, source string, files []removal.File, t
 	if err != nil {
 		return nil, err
 	}
-	return updated, removal.VerifyImage(original, updated, "boot")
+	return updated, removal.VerifyImage(original, updated, container)
 }
 
 // stage is android_growth_boot.stage: the maintenance boot built and checked, then armed in Android's own
@@ -188,9 +191,32 @@ func (g growthWorker) stage(device probe.Device, volume *omap.Map) error {
 	if err := os.MkdirAll(local, 0o700); err != nil {
 		return err
 	}
-	bootPath := "/dev/block/by-name/boot_" + slot
+	// U30 Pro / F50 Pro keep Android's generic ramdisk in init_boot: the hook goes there
+	container, bootBytes := "boot", int64(64<<20)
+	if nativeProfile(r) {
+		container, bootBytes = "init_boot", 8<<20
+	}
+	bootPath := "/dev/block/by-name/" + container + "_" + slot
+	if container == "init_boot" {
+		header, err := c.Read("dd if=/dev/block/by-name/boot_"+slot+" bs=4096 count=1 2>/dev/null", -1)
+		if err != nil {
+			return err
+		}
+		if len(header) != 4096 || !bytes.HasPrefix(header, []byte("ANDROID!")) || binary.LittleEndian.Uint32(header[40:]) != 4 ||
+			binary.LittleEndian.Uint32(header[12:]) != 0 {
+			return pyerr.Recovery("Android boot does not use the expected split ramdisk / Android 启动布局不是预期的独立 ramdisk")
+		}
+		out, err := g.shell("blockdev --getsize64 "+bootPath, adb.DefaultTimeout)
+		if err != nil {
+			return err
+		}
+		if pystr.Strip(out) != strconv.FormatInt(bootBytes, 10) {
+			return pyerr.Recovery("Android init_boot capacity differs / Android init_boot 容量不符")
+		}
+	}
 	source := filepath.Join(local, "android.img")
-	if _, err := c.PullBinary("dd if="+bootPath+" bs=1048576 count=64 2>/dev/null", source, 64<<20, 16<<20); err != nil {
+	if _, err := c.PullBinary("dd if="+bootPath+" bs=1048576 count="+strconv.FormatInt(bootBytes>>20, 10)+" 2>/dev/null",
+		source, bootBytes, 16<<20); err != nil {
 		return err
 	}
 	boot, err := os.ReadFile(source)
@@ -199,11 +225,11 @@ func (g growthWorker) stage(device probe.Device, volume *omap.Map) error {
 	}
 	androidSHA := sha(boot)
 	// the working Android image is kept; only its ramdisk changes, for one boot
-	files, err := g.files(volume, androidSHA)
+	files, err := g.files(volume, androidSHA, container)
 	if err != nil {
 		return err
 	}
-	updated, err := g.prepareImage(local, source, files, toolSHA)
+	updated, err := g.prepareImage(local, source, files, toolSHA, container)
 	if err != nil {
 		return err
 	}
@@ -213,7 +239,7 @@ func (g growthWorker) stage(device probe.Device, volume *omap.Map) error {
 	}
 	patchedSHA := sha(updated)
 	r[op+"_android_growth_sha256"] = patchedSHA
-	r[op+"_android_growth_container"] = "boot"
+	r[op+"_android_growth_container"] = container
 	r[op+"_android_growth_source_sha256"] = androidSHA
 	r[op+"_android_growth_attempted"] = true
 	r[op+"_growth_pending"] = true

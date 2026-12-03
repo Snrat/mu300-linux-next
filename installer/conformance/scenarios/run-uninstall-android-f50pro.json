@@ -1,0 +1,65 @@
+{
+  "mode": "--uninstall",
+  "comment": "F50 Pro removal keeping encrypted Android data: the native maintenance route as for U30 Pro; back in Android, the one-shot overlay.d hook goes into a copy of Android's own init_boot (where its generic ramdisk lives; its boot holds the kernel only), armed in its slot; the stock pre-mount F2FS check grows the decrypted mapper and the original init_boot is restored. Then the companion containers return to the Linux slot and Android is verified with its data filling userdata.",
+  "device": {
+    "profile": "f50pro",
+    "layout": "installed",
+    "linux_boot": "part",
+    "root_fs": true,
+    "uninstall": true,
+    "android_growth": true
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "uninstall"
+          }
+        }
+      },
+      {
+        "command": "start",
+        "params": {
+          "transaction": "<TXN>",
+          "confirmed": true
+        },
+        "wait": "terminal"
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "expect_final": "completed",
+  "go": {
+    "kind": "protocol"
+  },
+  "partition_hash": [
+    "misc",
+    "boot_a",
+    "vendor_boot_a",
+    "init_boot_a",
+    "dtbo_a",
+    "boot_b",
+    "vendor_boot_b",
+    "init_boot_b",
+    "dtbo_b"
+  ],
+  "image_hash": [
+    "uninstall/boot-uninstall.img",
+    "uninstall/android-growth/maintenance.img",
+    "uninstall/native-final/vendor_boot-before.img"
+  ]
+}

@@ -124,6 +124,9 @@ func truthy(v any) bool {
 	return true
 }
 
+// LoadOrdered reads a JSON object file keeping its keys' order (nil when the file is absent).
+func LoadOrdered(path string) (*omap.Map, error) { return loadOrdered(path) }
+
 // loadOrdered reads a JSON object file keeping its keys' order (nil when the file is absent).
 func loadOrdered(path string) (*omap.Map, error) {
 	data, err := os.ReadFile(path)
@@ -445,6 +448,81 @@ func (a *Android) NativeFlash(destination string, canonical, bc []byte, o Native
 		a.log("Boot verified; local generated-image cleanup can be retried / 启动已校验，本地生成文件可稍后清理: %v", cleanup)
 	}
 	return nil
+}
+
+var nativeBackupName = regexp.MustCompile(`^(?:boot|vendor_boot|init_boot|dtbo)_[ab]$`)
+
+// NativeReceipt is native_boot.native_receipt: the receipt of a native write started in DESTINATION (the
+// writer's backup folder), bound to verified local evidence, or nil when none was started there. The receipt
+// must name this device (SERIAL) and Android SLOT and the canonical boot at CANONICAL; every backup must
+// match its recorded and checked digest; and the planned containers are rebuilt from the immutable backups
+// and the canonical boot rather than trusted (a crash between the two atomic writes may leave only the
+// receipt's own checksum stale).
+func NativeReceipt(destination, serial, slot, canonical string) (*omap.Map, error) {
+	record, err := loadOrdered(filepath.Join(destination, "native-before.json"))
+	if err != nil || record == nil || !truthy(record.Value("write_started")) {
+		return nil, err
+	}
+	checks, err := loadOrdered(filepath.Join(destination, "checksums.json"))
+	if err != nil {
+		return nil, err
+	}
+	if checks == nil {
+		return nil, &os.PathError{Op: "open", Path: filepath.Join(destination, "checksums.json"), Err: os.ErrNotExist}
+	}
+	differs := pyerr.Recovery("Native boot receipt differs / 原生启动写入记录与当前事务不符")
+	if record.Value("serial") != serial || record.Value("android_slot") != slot {
+		return nil, differs
+	}
+	canonicalSHA, canonicalData, err := fileSHA(canonical)
+	if err != nil {
+		return nil, err
+	}
+	if record.Value("canonical_sha256") != canonicalSHA {
+		return nil, differs
+	}
+	files, ok := record.Value("files").(*omap.Map)
+	if !ok {
+		return nil, pyerr.Key("files")
+	}
+	for _, name := range files.Keys() {
+		expected := files.Value(name)
+		if !nativeBackupName.MatchString(name) || checks.Value(name+".bin") != expected {
+			return nil, pyerr.Recovery("Native boot backup differs / 原生启动备份校验失败")
+		}
+		digest, _, err := fileSHA(filepath.Join(destination, name+".bin"))
+		if err != nil {
+			return nil, err
+		}
+		if digest != expected {
+			return nil, pyerr.Recovery("Native boot backup differs / 原生启动备份校验失败")
+		}
+	}
+	androidSlot, _ := record.Value("android_slot").(string)
+	inputs := map[string][]byte{}
+	for _, name := range boot.NativeImages {
+		if inputs[name], err = os.ReadFile(filepath.Join(destination, name+"_"+androidSlot+".bin")); err != nil {
+			return nil, err
+		}
+	}
+	planned, err := NativeImages(canonicalData, inputs)
+	if err != nil {
+		return nil, err
+	}
+	dtbo, err := os.ReadFile(filepath.Join(destination, "dtbo_"+androidSlot+".bin"))
+	if err != nil {
+		return nil, err
+	}
+	planned.Set("dtbo", dtbo)
+	recorded, _ := record.Value("planned").(*omap.Map)
+	same := recorded != nil && recorded.Len() == planned.Len()
+	for _, name := range planned.Keys() {
+		same = same && recorded.Value(name) == bytesSHA(planned.Value(name).([]byte))
+	}
+	if !same {
+		return nil, pyerr.Recovery("Native boot plan differs / 原生启动计划与备份不符")
+	}
+	return record, nil
 }
 
 // nativeScript is the writer's device script: everything checked before the first write, each Linux

@@ -45,6 +45,12 @@ func OpenPackage(root string) (*Package, error) {
 	return &Package{Root: root, Manifest: manifest}, nil
 }
 
+// PayloadFile is payload_file: NAME of the payload through the manifest's magisk_layout.
+func (p *Package) PayloadFile(name string) string { return p.file(name) }
+
+// Desktop is the package's desktop/NAME.
+func (p *Package) Desktop(name string) string { return p.desktop(name) }
+
 // bindPackage selects the package's boot writer for this device.
 func (a *Android) bindPackage(p *Package) { a.Native = p.IsNative() }
 

@@ -581,10 +581,13 @@ class Uninstaller:
             # boot write because a host-side command deadline expired.
             if getattr(self.adapter,'package',{}).get('profile') in ('u30pro','f50pro'):
                 from .native_boot import write_android
-                record = write_android(self.adapter,device,path,trial,'uninstall/native',
-                    before_write=layout_checks+bcb_guard+
-                        '[ "$(sha256sum /dev/block/by-name/boot_'+slot+' | cut -d" " -f1)" = '+android_sha+' ]; ',
-                    before_misc=bcb_update,preserve_bcb=True)
+                # The legacy writer prints its device output; it belongs in the
+                # debug log, never in the protocol's stdout.
+                with debug_output(self.ctx):
+                    record = write_android(self.adapter,device,path,trial,'uninstall/native',
+                        before_write=layout_checks+bcb_guard+
+                            '[ "$(sha256sum /dev/block/by-name/boot_'+slot+' | cut -d" " -f1)" = '+android_sha+' ]; ',
+                        before_misc=bcb_update,preserve_bcb=True)
                 self.r['uninstall_boot_sha256'] = record['planned']['boot']
             else:
                 adb.shell(script,root=True,timeout=None)
@@ -925,8 +928,10 @@ class Uninstaller:
             atomic_json(self.ctx.directory/'backup/checksums.json',checksums)
         normalized_bcb = uninstall_bcb(bcb) if bcb is not None else None
         if getattr(self.adapter,'package',{}).get('profile') in ('u30pro','f50pro'):
+            from .adapter import debug_output
             from .native_boot import restore_android_companions
-            restore_android_companions(self.adapter,device)
+            with debug_output(self.ctx):
+                restore_android_companions(self.adapter,device)
         if source_hash == target_hash and bc == desired and bcb == normalized_bcb:
             entry = self.r['effects'].get('uninstall-final-boot')
             if entry:

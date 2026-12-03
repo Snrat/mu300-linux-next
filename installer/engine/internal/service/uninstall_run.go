@@ -20,6 +20,7 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/boot"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/evidence"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/gpt"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/mu300"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/plan"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
@@ -642,12 +643,24 @@ func (u *uninstaller) arm(device probe.Device) error {
 	if err := u.ctx.Stage("uninstall_prepare", "running", nil); err != nil {
 		return err
 	}
-	if native {
-		return pyerr.Value("The Go engine does not write U30 Pro / F50 Pro boot containers yet / Go 引擎尚未支持 U30 Pro / F50 Pro 启动容器")
-	}
 	if _, err := u.ctx.Effect("uninstall-arm", false, func() (any, error) {
 		// cancellation waits for this write; a host-side deadline never stops it
-		if _, err := u.shell(script, noTimeout); err != nil {
+		if native {
+			// the maintenance boot as native containers, the same guards before the first write and the
+			// BCB handover before misc; the whole bootloader message kept for a restore
+			record, err := writeAndroid(u.ctx, c, device, imagePath, trial, "uninstall/native", mu300.NativeOptions{
+				BeforeWrite: layoutChecks + bcbGuard +
+					`[ "$(sha256sum /dev/block/by-name/boot_` + slot + ` | cut -d" " -f1)" = ` + androidSHA + ` ]; `,
+				BeforeMisc: bcbUpdate, PreserveBCB: true})
+			if err != nil {
+				return nil, err
+			}
+			planned, _ := record.Value("planned").(*omap.Map)
+			if planned == nil {
+				return nil, pyerr.Key("planned")
+			}
+			r["uninstall_boot_sha256"] = planned.Value("boot")
+		} else if _, err := u.shell(script, noTimeout); err != nil {
 			return nil, err
 		}
 		r["uninstall_armed"] = true
@@ -670,6 +683,70 @@ func (u *uninstaller) arm(device probe.Device) error {
 }
 
 func stringValue(v any) string { s, _ := v.(string); return s }
+
+// retryNativeRemoval is Uninstaller.retry_native_removal: on an explicit retry, a proven native maintenance
+// write whose boot never ran may be staged once more. The receipt must be committed, both GPT copies, the
+// Android boot and all four Linux containers must still be the saved ones; the ordinary arm path then
+// rechecks the installation and userdata evidence, keeps the original backups and commits misc last.
+func (u *uninstaller) retryNativeRemoval(device probe.Device) (bool, error) {
+	r := u.r
+	if !nativeProfile(r) || mapOf(r["plan"])["wipe"] == true {
+		return false, nil
+	}
+	if state, err := u.layoutState(); err != nil || state != "before" {
+		return false, err
+	}
+	previous, err := nativeReceipt(u.ctx, stringValue(device.Value("serial")), stringValue(device.Value("slot")),
+		"uninstall/native", filepath.Join(u.folder, "boot-uninstall.img"))
+	if err != nil {
+		return false, err
+	}
+	if previous == nil || previous.Value("committed") != true {
+		return false, pyerr.Recovery("Native uninstall write is not verified / 原生卸载启动写入未校验，不能重新准备")
+	}
+	planned, _ := previous.Value("planned").(*omap.Map)
+	if planned == nil {
+		return false, pyerr.Key("planned")
+	}
+	slot := strings.TrimPrefix(stringValue(device.Value("slot")), "_")
+	other := map[string]string{"a": "b", "b": "a"}[slot]
+	digestOf := func(path string) (string, error) {
+		out, err := u.shell("sha256sum "+path, adb.DefaultTimeout)
+		if err != nil {
+			return "", err
+		}
+		if fields := pystr.Split(out); len(fields) > 0 {
+			return fields[0], nil
+		}
+		return "", nil
+	}
+	actual, err := digestOf("/dev/block/by-name/boot_" + slot)
+	if err != nil {
+		return false, err
+	}
+	if actual == "" || actual != r["uninstall_android_sha256"] {
+		return false, pyerr.Recovery("Android boot changed after uninstall preparation / 卸载准备后 Android 启动镜像已变化")
+	}
+	for _, name := range mu300.NativeParts {
+		actual, err := digestOf("/dev/block/by-name/" + name + "_" + other)
+		if err != nil {
+			return false, err
+		}
+		if actual == "" || actual != planned.Value(name) {
+			return false, pyerr.Recovery("Pending native uninstall container changed / 待执行原生卸载启动分区已变化: " + name)
+		}
+	}
+	u.resumeGrowth = false
+	delete(r, "uninstall_recheck")
+	r["uninstall_retry_linux_sha256"] = planned.Value("boot")
+	r["uninstall_wait_boot_id"] = device.Value("boot_id")
+	delete(mapOf(r["effects"]), "uninstall-arm")
+	if err := u.ctx.Store.Save(r); err != nil {
+		return false, err
+	}
+	u.ctx.Log("Confirmed unchanged GPT, Android and native boot containers; rebuilding the offline uninstall request for this explicit retry / 已核实分区表、Android 和原生启动分区未变化，正在为本次重试重新准备离线卸载", "info", "uninstall")
+	return true, u.arm(device)
+}
 
 // jsonText is V's JSON with sorted keys, for comparing a fresh proof with the record's.
 func jsonText(v any) string {
@@ -707,6 +784,7 @@ func (u *uninstaller) run() error {
 		u.r["uninstall_armed"] = true
 	}
 	var device probe.Device
+	retryBefore := false
 	for {
 		if err := u.ctx.Boundary(); err != nil {
 			return err
@@ -737,6 +815,12 @@ func (u *uninstaller) run() error {
 				return err
 			}
 			if state == "before" {
+				// an explicit retry of a native removal whose maintenance boot did not run may stage it again
+				if u.resumeGrowth && mapOf(u.r["plan"])["wipe"] != true && nativeProfile(u.r) {
+					retryBefore = true
+					device = found
+					break
+				}
 				return pyerr.Recovery("Android returned before offline removal completed. Keep backups and export diagnostics. / Android 已返回但离线卸载未完成，请保留备份并导出诊断。")
 			}
 			device = found
@@ -747,6 +831,17 @@ func (u *uninstaller) run() error {
 		if err := u.s.run.sleep(3 * time.Second); err != nil {
 			return err
 		}
+	}
+	// no restart is expected during the final checks and boot cleanup: a failure here is reported
+	if retryBefore {
+		retried, err := u.retryNativeRemoval(device)
+		if err != nil {
+			return err
+		}
+		if retried {
+			return u.run()
+		}
+		return pyerr.Recovery("Uninstall layout changed before retry / 重试前卸载布局已变化，请重新核对")
 	}
 	growth := u.growth()
 	if plan.Truthy(u.r["uninstall_android_growth_attempted"]) {
@@ -819,6 +914,23 @@ func (u *uninstaller) growth() growthWorker {
 // replayed.
 func (u *uninstaller) recoverArm() (map[string]any, error) {
 	r := u.r
+	native := nativeProfile(r)
+	if native {
+		// a native write that started has its own receipt: the planned maintenance boot it wrote
+		saved := mapOf(r["device"])
+		receipt, err := nativeReceipt(u.ctx, stringValue(saved["serial"]), stringValue(saved["slot"]), "uninstall/native",
+			filepath.Join(u.folder, "boot-uninstall.img"))
+		if err != nil {
+			return nil, err
+		}
+		if receipt != nil {
+			planned, _ := receipt.Value("planned").(*omap.Map)
+			if planned == nil {
+				return nil, pyerr.Key("planned")
+			}
+			r["uninstall_boot_sha256"] = planned.Value("boot")
+		}
+	}
 	bootSHA, _ := r["uninstall_boot_sha256"].(string)
 	if _, err := os.Stat(filepath.Join(u.folder, "trial.bin")); err != nil || !regexp.MustCompile(`^[a-f0-9]{64}$`).MatchString(bootSHA) {
 		return nil, pyerr.Recovery("Uninstall staging was interrupted without sufficient readback evidence / 卸载准备中断且回读证据不足，请保留备份恢复")
@@ -886,6 +998,13 @@ func (u *uninstaller) recoverArm() (map[string]any, error) {
 		}
 		if !bytes.Equal(bc, trial) || target != bootSHA {
 			return nil, pyerr.Recovery("Interrupted boot/misc readback is not recognized / 中断的 boot/misc 回读不符合已保存记录，请保留备份恢复")
+		}
+		if native {
+			read := func(command string) ([]byte, error) { return c.Read(command, -1) }
+			shell := func(command string) (string, error) { return u.shell(command, adb.DefaultTimeout) }
+			if _, err := boot.NativeInspectRoute(read, shell, other); err != nil {
+				return nil, err
+			}
 		}
 	}
 	entry := map[string]any{"state": "done", "time": txn.Now(), "result": "verified by recovery readback"}
@@ -1080,6 +1199,12 @@ func (u *uninstaller) finishBoot(device probe.Device, bcb []byte) error {
 	normalized := bcb
 	if bcb != nil {
 		if normalized, err = removal.UninstallBCB(bcb); err != nil {
+			return err
+		}
+	}
+	if nativeProfile(r) {
+		// the inactive slot's vendor_boot, init_boot and dtbo become the working Android's again
+		if err := restoreAndroidCompanions(u.ctx, c, device); err != nil {
 			return err
 		}
 	}

@@ -1,0 +1,63 @@
+{
+  "mode": "--uninstall",
+  "comment": "U30 Pro removal of an installation in free space: the maintenance boot is built from the backed-up Android boot and written by the native writer as the Linux slot's boot, vendor_boot and init_boot (dtbo copied), with the layout, BCB and Android boot guards before the first write and the BCB handover before misc; the worker (stand-in) removes the root's entry, copies Android's boot to the Linux slot and returns to Android. Back in Android the slot's vendor_boot, init_boot and dtbo are backed up on both sides and copied to the Linux slot by one verified script. All eight containers and misc compared whole.",
+  "device": {
+    "profile": "u30pro",
+    "linux_boot": "part",
+    "root_fs": true,
+    "uninstall": true,
+    "layout": "installed-gap"
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "uninstall"
+          }
+        }
+      },
+      {
+        "command": "start",
+        "params": {
+          "transaction": "<TXN>",
+          "confirmed": true
+        },
+        "wait": "terminal"
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "expect_final": "completed",
+  "go": {
+    "kind": "protocol"
+  },
+  "partition_hash": [
+    "misc",
+    "boot_a",
+    "vendor_boot_a",
+    "init_boot_a",
+    "dtbo_a",
+    "boot_b",
+    "vendor_boot_b",
+    "init_boot_b",
+    "dtbo_b"
+  ],
+  "image_hash": [
+    "uninstall/boot-uninstall.img",
+    "uninstall/native-final/vendor_boot-before.img"
+  ]
+}

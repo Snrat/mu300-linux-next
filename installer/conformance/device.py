@@ -180,11 +180,12 @@ def generator():
     return _GENERATOR
 
 
-def stock_boot():
+def stock_boot(split=False):
     """The stock Android boot image of both slots: the 64 MiB boot v4 the boot codec's vectors use as their
-    generic template (installer/engine/vectors/generate.py image_fixtures)."""
+    generic template (installer/engine/vectors/generate.py image_fixtures). SPLIT (U30 Pro / F50 Pro): the
+    kernel only, Android's generic ramdisk being in init_boot."""
     g = generator()
-    ram = g['BOOT']['overlay']({'init': (b'android init' + bytes([10]), 0o100755)})
+    ram = b'' if split else g['BOOT']['overlay']({'init': (b'android init' + bytes([10]), 0o100755)})
     return g['android_v4'](64 << 20, g['xorshift'](31, 20000), ram)
 
 
@@ -563,11 +564,20 @@ def ramdisk_files(image):
             found[name] = data
     return found
 
-# Android's own slot holding the Magisk maintenance boot (android_growth_boot): Android boots it once; the
-# wrapper resizes the decrypted mapper before it is mounted (or fails as the scenario says), and finish
-# restores the original boot from its staged copy and restarts
-image = (by_name / ('boot_' + android)).read_bytes()
-hooks = {name: data for name, data in ramdisk_files(image).items() if name.startswith('overlay.d/sbin/openwrt-grow-')}
+# Android's own slot holding the Magisk maintenance boot (android_growth_boot; on U30 Pro / F50 Pro its
+# init_boot, where Android's generic ramdisk lives): Android boots it once; the wrapper resizes the decrypted
+# mapper before it is mounted (or fails as the scenario says), and finish restores the original container
+# from its staged copy and restarts
+hooks, container = {}, 'boot'
+for container in ('boot', 'init_boot'):
+    if not (by_name / (container + '_' + android)).exists():
+        continue
+    image = (by_name / (container + '_' + android)).read_bytes()
+    if image[:8] != b'ANDROID!':
+        continue
+    hooks = {name: data for name, data in ramdisk_files(image).items() if name.startswith('overlay.d/sbin/openwrt-grow-')}
+    if hooks:
+        break
 if hooks:
     import re
     wrapper = next(data for name, data in hooks.items() if name.endswith('-wrapper.sh')).decode()
@@ -595,7 +605,7 @@ if hooks:
     Path(staged, 'worker.log').write_text('Android pre-mount: fsck.f2fs dm-45' + chr(10))
     original = Path(staged, 'android.img').read_bytes()
     assert hashlib.sha256(original).hexdigest() == android_sha
-    with open(by_name / ('boot_' + android), 'r+b') as target_boot:
+    with open(by_name / (container + '_' + android), 'r+b') as target_boot:
         target_boot.write(original)
     Path('/proc/sys/kernel/random/boot_id').write_text('%08x-0000-4000-8000-%012x' % (boots, boots) + chr(10))
     sys.exit(0)
@@ -898,7 +908,7 @@ def build(directory, spec):
     if profile in NATIVE_PROFILES and spec.get('linux_boot'):
         other = 'b' if slot == 'a' else 'a'
         sizes = {name: size * SECTOR for name, _, size in partitions}
-        templates = {'boot': stock_boot()}
+        templates = {'boot': stock_boot(split=True)}
         for name in ('vendor_boot', 'init_boot'):
             templates[name] = native_container(name + '_' + other, sizes[name + '_' + other])
         built = generator()['BOOT']['native_images'](linux_boot(spec['linux_boot']), templates)
@@ -936,7 +946,7 @@ def build(directory, spec):
         if name in CONTENT:
             head = xorshift(seed_of(serial + '/' + name), min(size * SECTOR, 64 << 10))
         if name in ('boot_a', 'boot_b') and size * SECTOR == 64 << 20:
-            head = stock_boot()
+            head = stock_boot(split=profile in NATIVE_PROFILES)
             # the installed Linux boot in the slot Android does not run from
             if spec.get('linux_boot') and name == 'boot_' + ('b' if slot == 'a' else 'a'):
                 head = linux_boot(spec['linux_boot'])

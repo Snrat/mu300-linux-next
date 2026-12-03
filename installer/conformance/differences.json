@@ -286,5 +286,57 @@
       "replacement": "\\1<D23>",
       "note": "The device checks the uploaded native containers against their SHA-256 listed in native-SHA256SUMS, which follow from the compressed bytes."
     }
+  ],
+  "run-uninstall-gap-u30pro": [
+    {
+      "contract": "D23",
+      "pattern": "(\"remote\": \"[^\"]*/openwrt-uninstall-[^\"]*/boot\\.img\\.upload-chunk\", \"serial\": \"[^\"]*\", \"sha256\": \")[0-9a-f]{64}",
+      "replacement": "\\1<D23>",
+      "note": "The maintenance boot's overlay is compressed by the engine's own LZ4 compressor, so its upload chunks have other bytes; the staged image (uninstall/boot-uninstall.img) is compared decoded, and its own SHA-256 is normalized on both sides (image_hash)."
+    },
+    {
+      "contract": "D23",
+      "pattern": "(\"remote\": \"[^\"]*/native-(?:boot|vendor_boot|init_boot)\\.img\\.upload-chunk\", \"serial\": \"[^\"]*\", \"sha256\": \")[0-9a-f]{64}",
+      "replacement": "\\1<D23>",
+      "note": "The native boot, vendor_boot and init_boot are built from the desktop boot, whose LZ4 segments come from the engine's own compressor: their uploaded bytes differ; the boot-content observations compare what the Linux slot's partitions hold once decoded."
+    },
+    {
+      "contract": "D23",
+      "pattern": "(\"remote\": \"[^\"]*/native-SHA256SUMS\\.upload-chunk\", \"serial\": \"[^\"]*\", \"sha256\": \")(?:normalized:)?[0-9a-f]{64}",
+      "replacement": "\\1<D23>",
+      "note": "The device checks the uploaded native containers against their SHA-256 listed in native-SHA256SUMS, which follow from the compressed bytes."
+    },
+    {
+      "contract": "D23",
+      "pattern": "(\"remote\": \"[^\"]*/restore-vendor_boot-before\\.img\\.upload-chunk\", \"serial\": \"[^\"]*\", \"sha256\": \")[0-9a-f]{64}",
+      "replacement": "\\1<D23>",
+      "note": "The Linux slot's maintenance vendor_boot carries the maintenance ramdisk the engine's own LZ4 compressor built, so the restoration's copy of it is uploaded with other bytes; its own SHA-256 is normalized (image_hash) and the copy is compared decoded."
+    }
+  ],
+  "run-uninstall-android-f50pro": [
+    {
+      "contract": "D23",
+      "pattern": "(\"remote\": \"[^\"]*/openwrt-uninstall-[^\"]*/boot\\.img\\.upload-chunk\", \"serial\": \"[^\"]*\", \"sha256\": \")[0-9a-f]{64}",
+      "replacement": "\\1<D23>",
+      "note": "The maintenance boot's overlay is compressed by the engine's own LZ4 compressor, so its upload chunks have other bytes; the staged image (uninstall/boot-uninstall.img) is compared decoded, and its own SHA-256 is normalized on both sides (image_hash)."
+    },
+    {
+      "contract": "D23",
+      "pattern": "(\"remote\": \"[^\"]*/native-(?:boot|vendor_boot|init_boot)\\.img\\.upload-chunk\", \"serial\": \"[^\"]*\", \"sha256\": \")[0-9a-f]{64}",
+      "replacement": "\\1<D23>",
+      "note": "The native boot, vendor_boot and init_boot are built from the desktop boot, whose LZ4 segments come from the engine's own compressor: their uploaded bytes differ; the boot-content observations compare what the Linux slot's partitions hold once decoded."
+    },
+    {
+      "contract": "D23",
+      "pattern": "(\"remote\": \"[^\"]*/native-SHA256SUMS\\.upload-chunk\", \"serial\": \"[^\"]*\", \"sha256\": \")(?:normalized:)?[0-9a-f]{64}",
+      "replacement": "\\1<D23>",
+      "note": "The device checks the uploaded native containers against their SHA-256 listed in native-SHA256SUMS, which follow from the compressed bytes."
+    },
+    {
+      "contract": "D23",
+      "pattern": "(\"remote\": \"[^\"]*/restore-vendor_boot-before\\.img\\.upload-chunk\", \"serial\": \"[^\"]*\", \"sha256\": \")[0-9a-f]{64}",
+      "replacement": "\\1<D23>",
+      "note": "The Linux slot's maintenance vendor_boot carries the maintenance ramdisk the engine's own LZ4 compressor built, so the restoration's copy of it is uploaded with other bytes; its own SHA-256 is normalized (image_hash) and the copy is compared decoded."
+    }
   ]
 }

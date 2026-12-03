@@ -210,6 +210,13 @@
   - `plan-boot-native-route`：F50 Pro 的 Linux 槽只换了 boot，vendor_boot 和 init_boot 还是 Android 的，路线检查发现两份 ramdisk 不同；通用包不修复，提示用重装重建。
 
   原生机型的假设备写 `linux_boot` 时，Linux 槽放的是安装器会写出的整条原生路线：用参考编解码器从该 Linux 启动镜像和 Android 的容器构建 boot、vendor_boot、init_boot，dtbo 照抄 Android 槽的；`native_route: "boot-only"` 只换 boot。共 100 个场景。
+- [x] G3j-3 原生机型的卸载，2 个场景两侧相同（只有离线验证）：
+  - `run-uninstall-gap-u30pro`：维护 boot 由原生写入器写成 Linux 槽的 boot、vendor_boot、init_boot（dtbo 照抄），写前守卫分区表、BCB 和 Android boot，提交 misc 前交接 BCB。工作程序（替身）删掉根分区的表项、把 Android 的 boot 复制到 Linux 槽后回到 Android；之后两侧先备份，再由一个设备脚本把 Android 槽的 vendor_boot、init_boot、dtbo 复制到 Linux 槽。八个容器和 misc 逐字节比较；
+  - `run-uninstall-android-f50pro`：保留加密的 Android 数据。回到 Android 后，挂载前扩容的一次性挂钩加在 Android 自己 init_boot 的副本里（它的 boot 只有内核），扩容完成后恢复原来的 init_boot，再恢复配套容器。
+
+  Python 参考在这里有一处缺陷：卸载写原生维护容器（`write_android`）和收尾恢复配套容器时，旧版 `Android.run` 的设备输出打印到了协议的标准输出（只有检查和备份包在 `debug_output` 里），图形界面卸载 U30 Pro / F50 Pro 时会混进协议数据。本步把这两处也收进调试日志；Go 版本来就写日志。
+
+  假设备随之更贴近实机：原生机型 Android 的 boot 只有内核，通用 ramdisk 在 init_boot；扩容替身在 boot 和 init_boot 里都找挂钩，恢复对应的那一个。原生场景的基线因此重录，两侧仍相同。`files` 里，`native-final` 中的启动镜像按解开后的内容比较，`restore.json` 按规范化的 JSON 比较；场景的 `image_hash` 加上恢复时备份的维护 vendor_boot（它的 ramdisk 含引擎压缩的覆盖层，D23），上传它的分块登记为 D23。共 102 个场景。
 
 场景可以写 `"boot_content": ["boot_b"]`：运行结束后用参考编解码器解开该分区，记一条观察，两侧都比较这一条。观察包括：去掉 ramdisk 长度的头部、内核、每段 ramdisk 的文件、AVB 数据、去掉长度字段的尾部，以及其余部分是否全零。
 
