@@ -566,7 +566,7 @@ func (s *Service) carryOut(ctx *txn.Context) (pending bool, err error) {
 	}
 	decided := mapOf(r["plan"])
 	part := decided["gap_start"] != nil || decided["target"] == "userdata shrink"
-	if method != "reinstall" && method != "tf" && (method != "part" || !part) {
+	if method != "reinstall" && method != "tf" && method != "boot" && (method != "part" || !part) {
 		return false, pyerr.Value("The Go engine does not carry out %v installations yet / Go 引擎尚未支持执行此安装", method)
 	}
 	fresh, err := s.probeRun(ctx, method)
@@ -579,6 +579,9 @@ func (s *Service) carryOut(ctx *txn.Context) (pending bool, err error) {
 	if committed(r) {
 		// the final selection follows the image and root readback: only the boot remains to be verified
 		return false, nil
+	}
+	if method == "boot" {
+		return s.trialBoot(ctx)
 	}
 	return s.install(ctx, fresh)
 }

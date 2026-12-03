@@ -1,0 +1,37 @@
+{
+  "mode": "--boot",
+  "comment": "The installed boot expects an internal root partition the disk no longer has (stock layout): the boot does not fit the system disk, so the plan is refused.",
+  "device": {
+    "profile": "u30air",
+    "linux_boot": "part"
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "boot"
+          }
+        }
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "expect_error": true,
+  "go": {
+    "kind": "protocol"
+  }
+}

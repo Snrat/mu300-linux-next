@@ -65,6 +65,21 @@
   `"online": "probe-refused"` 让替身的 `probe` 以“不支持”失败。
 
   请求可以写 `"until": [阶段, 状态]`，到达这个阶段和状态也结束等待：`waiting_user` 不算终态，别的运行会经过它再继续。决定的随机确认码（`nonce`）规范化为 `<NONCE>`。
+- [x] G3f 临时启动：`install-boot` 针对已装好内置分区的 U30 Air：
+  - 规划时检查另一槽的 Linux 启动镜像：boot v4 头、命令行、AVB 尾部，以及 ramdisk 里的桌面 init 和根模式是否与现在的系统盘相符；记下它的 SHA-256；
+  - 执行时重新探测，确认启动镜像自规划后没有变化，检查引导链（`android-bootchain.sh check`，不写入）；
+  - 只改写 misc 的 A/B 记录（先备份，写后回读，不符就恢复），让下次启动试一次 Linux 槽，然后重启，经 SSH 校验；
+  - 两侧 186 条观察结果相同；misc 和两个 boot 分区的最终内容也相同。
+
+  通用（融合版）安装包只能经重装按本机原厂文件重建启动镜像，所以需要修复时，规划直接拒绝并提示改用重装，与 Python 相同。以下 4 种规划两侧相同：
+  - `plan-boot-no-linux`：另一槽是原厂 Android 启动镜像，拒绝；
+  - `plan-boot-repair`：要求修复（`repair_boot`），拒绝；
+  - `plan-boot-root-gone`：启动镜像要求的内置分区已不存在，拒绝；
+  - `plan-boot-tf`：TF 安装的启动镜像（根模式 `sd`）且 TF 卡在，通过。
+
+  启动镜像识别、misc 的临时切换记录和 ramdisk 的文件提取另有 Python 生成的对照向量（`internal/boot/testdata/desktop.json`），共 66 组，包括读取的命令。共 63 个场景。
+
+  假设备的 `"linux_boot": "part"`（或其他根模式）在 Android 未运行的那一槽放一个已安装的 Linux 启动镜像。场景的 `"partition_hash": ["misc"]` 在运行结束后比较这些分区的完整内容。
 
 场景可以写 `"boot_content": ["boot_b"]`：运行结束后用参考编解码器解开该分区，记一条观察，两侧都比较这一条。观察包括：去掉 ramdisk 长度的头部、内核、每段 ramdisk 的文件、AVB 数据、去掉长度字段的尾部，以及其余部分是否全零。
 
@@ -164,7 +179,7 @@
 }
 ```
 
-场景的 `device` 交给 `device.py`：`profile`（u30air、f50、v50、m3、u30pro、f50pro、unknown）、`layout`（stock、gap-4g、installed）、`encryption`（fbe、none）、`slot`、`state`、`props`（覆盖属性）、`rules`（排在默认规则之前）、`more_devices`、`gap_filesystem`（在空闲区写一个旧 ext4 或 F2FS 超级块的魔数）。`bundle` 可以要求测试包的变体：`signature` 为 `garbage`、`foreign`（临时密钥）或 `other-purpose`（另一个命名空间）。UFS 和 4K 逻辑块目前只由存储向量覆盖。`go` 一节：`{"kind": "protocol"}` 把同样的请求发给 Go 版的协议服务；`{"kind": "cli", "args": [...], "exit": N, "compare": ["adb", "file"]}` 运行 `fusion-install`，只比较设备通信和文件。场景按 G 的步骤逐批加入：
+场景的 `device` 交给 `device.py`：`profile`（u30air、f50、v50、m3、u30pro、f50pro、unknown）、`layout`（stock、gap-4g、installed）、`encryption`（fbe、none）、`slot`、`state`、`props`（覆盖属性）、`rules`（排在默认规则之前）、`more_devices`、`gap_filesystem`（在空闲区写一个旧 ext4 或 F2FS 超级块的魔数）、`linux_boot`（另一槽放已安装的 Linux 启动镜像，值为它的根模式）。`bundle` 可以要求测试包的变体：`signature` 为 `garbage`、`foreign`（临时密钥）或 `other-purpose`（另一个命名空间）。UFS 和 4K 逻辑块目前只由存储向量覆盖。`go` 一节：`{"kind": "protocol"}` 把同样的请求发给 Go 版的协议服务；`{"kind": "cli", "args": [...], "exit": N, "compare": ["adb", "file"]}` 运行 `fusion-install`，只比较设备通信和文件。场景按 G 的步骤逐批加入：
 
 | 批次 | 场景 |
 |---|---|
@@ -175,7 +190,7 @@
 | G3c | 重装与 GPT 空闲区安装：备份、载荷准备（厂商文件导入）、启动镜像构建、写入与回读、boot 和 misc 切换；扩展包随装 |
 | G3d | TF 卡 |
 | G3e | 在线缩容，离线缩容与清空数据的两阶段（重置后续装） |
-| G3f | 临时启动（含启动修复） |
+| G3f | 临时启动；需要修复时，通用安装包改由重装重建启动镜像 |
 | G3g | 卸载及其离线工作程序；扩容、在线缩容失败后的清空方案、NV 恢复、导出导入、诊断（图形界面用） |
 | G3h | 经 SSH 升级、回退：口令错误、空间不足、版本不新、设备端失败、重启后版本不符 |
 | G3i | 命令行流程：菜单、问题与答案、JSON 事件、`--resume`；每个台账节点中断后续装；两个进程抢同一台设备；Python 建立、Go 续装 |

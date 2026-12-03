@@ -1,0 +1,37 @@
+{
+  "mode": "--boot",
+  "comment": "A TF installation's boot (root mode sd) with the card present: the plan's boot check passes and binds the boot's digest.",
+  "device": {
+    "profile": "u30air",
+    "linux_boot": "sd",
+    "tf": {}
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "boot"
+          }
+        }
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "go": {
+    "kind": "protocol"
+  }
+}

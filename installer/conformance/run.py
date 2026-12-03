@@ -296,6 +296,9 @@ def run_one(name, scenario_path, root, bundle, fakeadb, reference, compare=False
     host = [settled(normalizer.value(json.loads(line))) for line in observed.read_text(encoding='utf-8').splitlines()]
     adb = trace(device_dir, normalizer, scenario.get('random_gpt', False), token)
     content = [boot_content(device_dir, p, token) for p in scenario.get('boot_content', [])]
+    # partitions whose final bytes are compared whole (a misc selection, a boot that must stay unchanged)
+    content += [{'kind': 'partition', 'partition': p, 'sha256': hashlib.sha256(
+        (device_dir / 'root/dev/block/by-name' / p).read_bytes()).hexdigest()} for p in scenario.get('partition_hash', [])]
     if token:
         # the boots the installation staged (the prepare boot holds the token), decoded
         for staged in sorted(device_dir.glob('root/data/local/tmp/mu300-desktop-*/boot-desktop.img'),

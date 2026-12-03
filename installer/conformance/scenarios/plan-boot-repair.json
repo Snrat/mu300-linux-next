@@ -1,0 +1,39 @@
+{
+  "mode": "--boot",
+  "comment": "Temporary boot with the repair asked for (repair_boot) on an intact installation: refused, Reinstall rebuilds boot.",
+  "device": {
+    "profile": "u30air",
+    "layout": "installed",
+    "linux_boot": "part"
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "boot",
+            "repair_boot": true
+          }
+        }
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "expect_error": true,
+  "go": {
+    "kind": "protocol"
+  }
+}

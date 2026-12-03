@@ -1108,7 +1108,153 @@ def desktop_vectors():
                                     ('desktop-assets-native', 'sd', 'a', '', ''),
                                     ('desktop-assets', 'boot-only', 'a', '', ''))]
     return {'cpio': cpio, 'bootloader_control': bootloader, 'boot_control': boot_control, 'desktop_init': inits,
-            'append_segment': append, 'build': builds}
+            'append_segment': append, 'build': builds, **installed_vectors()}
+
+
+def blob(data):
+    """Bytes a fake device read returns: their hex without trailing zeros, and their length."""
+    return {'hex': data.rstrip(b'\0').hex(), 'size': len(data)}
+
+
+def installed_vectors():
+    """What a temporary boot reads of the opposite slot: backend/boot_image.py's inspect_linux_boot and
+    trial_control, and backend/boot_recovery.py's boot_files, as Python decides them. Each read command is
+    recorded with what the fake device answered."""
+    import hashlib
+    import struct
+    import zlib
+    if str(TOP / 'installer') not in sys.path:
+        sys.path.insert(0, str(TOP / 'installer'))
+    from backend import boot_image, boot_recovery
+    size = 64 << 20
+
+    def linux(cmdline=b'console=ttyS1 loglevel=5 androidboot.hardware=ums9620', kernel=7000, ramdisk=3000,
+              header_size=1584, version=4, magic=b'ANDROID!', footer=None):
+        header = bytearray(4096)
+        header[:8] = magic
+        struct.pack_into('<IIII', header, 8, kernel, ramdisk, 0x16000000, header_size)
+        struct.pack_into('<I', header, 40, version)
+        header[44:44 + len(cmdline)] = cmdline
+        end = 4096 + (kernel + 4095) // 4096 * 4096 + (ramdisk + 4095) // 4096 * 4096
+        original, offset, length, tag = footer(end) if footer else (end, end, 2112, b'AVBf')
+        tail = bytearray(512)
+        tail[448:452] = tag
+        struct.pack_into('>IIQQQ', tail, 452, 1, 0, original, offset, length)
+        return bytes(header), bytes(tail)
+
+    def reader(header, tail, ram=b''):
+        commands = []
+
+        def read(command):
+            commands.append(command)
+            return ram if ' bs=4096 ' in command else header if ' count=8 ' in command else tail
+        return read, commands
+
+    h, t = linux()
+    inspect = [
+        ('mu300 slot b', (h, t), size, 'mu300', 'b', False), ('mu300 slot a', (h, t), size, 'mu300', 'a', False),
+        ('mu300 at its 48 MiB limit', (h, t), 48 << 20, 'mu300', 'b', False),
+        ('e5', linux(b'console=ttyS1 e5.part_v=2'), size, 'e5', 'b', False),
+        ('e5 below its 56 MiB limit', linux(b'e5.part_v=2'), 48 << 20, 'e5', 'b', False),
+        ('not a Linux boot', linux(b'console=ttyS1 androidboot.hardware=ums9620'), size, 'mu300', 'b', False),
+        ('e5 parameter on mu300', linux(b'loglevel=5 e5.part_v=2'), size, 'mu300', 'b', False),
+        ('partition preparation', linux(b'e5.part_v=2 e5.part_prepare=abc'), size, 'e5', 'b', False),
+        ('uninstall pending', linux(b'loglevel=5 openwrt.uninstall=1'), size, 'mu300', 'b', False),
+        ('uninstall allowed', linux(b'loglevel=5 openwrt.uninstall=1'), size, 'mu300', 'b', True),
+        ('file separator splits', linux(b'loglevel=5\x1copenwrt.uninstall=1'), size, 'mu300', 'b', False),
+        ('vertical tab splits', linux(b'console=ttyS1\x0bloglevel=5'), size, 'mu300', 'b', False),
+        ('no magic', linux(magic=b'ANDROIX!'), size, 'mu300', 'b', False),
+        ('short header', (h[:4000], t), size, 'mu300', 'b', False),
+        ('short tail', (h, t[:500]), size, 'mu300', 'b', False),
+        ('version 3', linux(version=3), size, 'mu300', 'b', False),
+        ('header size', linux(header_size=1660), size, 'mu300', 'b', False),
+        ('no kernel', linux(kernel=0), size, 'mu300', 'b', False),
+        ('no ramdisk', linux(ramdisk=0), size, 'mu300', 'b', False),
+        ('unterminated command line', linux(b'a' * 1536), size, 'mu300', 'b', False),
+        ('non-ascii command line', linux(b'loglevel=5 caf\xc3\xa9'), size, 'mu300', 'b', False),
+        ('footer magic', linux(footer=lambda e: (e, e, 2112, b'AVBx')), size, 'mu300', 'b', False),
+        ('footer original', linux(footer=lambda e: (e + 4096, e, 2112, b'AVBf')), size, 'mu300', 'b', False),
+        ('footer offset', linux(footer=lambda e: (e, e + 4096, 2112, b'AVBf')), size, 'mu300', 'b', False),
+        ('empty avb', linux(footer=lambda e: (e, e, 0, b'AVBf')), size, 'mu300', 'b', False),
+        ('avb past the limit', linux(footer=lambda e: (e, e, (48 << 20) - e + 1, b'AVBf')), size, 'mu300', 'b', False),
+        ('avb into the footer', linux(footer=lambda e: (e, e, (48 << 20) - 64 - e + 1, b'AVBf')), 48 << 20, 'mu300',
+         'b', False),
+        ('huge avb', linux(footer=lambda e: (e, e, (1 << 64) - 1, b'AVBf')), size, 'mu300', 'b', False),
+        ('small partition', (h, t), 40 << 20, 'mu300', 'b', False),
+        ('odd partition size', (h, t), size + 1, 'mu300', 'b', False),
+        ('unknown family', (h, t), size, 'f50', 'b', False), ('unknown slot', (h, t), size, 'mu300', 'c', False)]
+
+    def inspected(parts, size, family, slot, allow):
+        read, commands = reader(*parts)
+        out = boot_outcome(lambda: boot_image.inspect_linux_boot(read, size, family, slot, allow_uninstall=allow))
+        return {**out, 'commands': commands}
+    inspect_linux = [{'name': n, 'header': blob(p[0]), 'tail': blob(p[1]), 'size': s, 'family': f, 'slot': sl,
+                      'allow_uninstall': a, 'expect': inspected(p, s, f, sl, a)} for n, p, s, f, sl, a in inspect]
+
+    def fixed(slot, **changes):
+        bc = bytearray(live_control(slot, 0))
+        for at, value in changes.items():
+            bc[int(at[1:])] = value
+        bc[28:] = struct.pack('<I', zlib.crc32(bc[:28]))
+        return bytes(bc)
+    controls = [('android a', fixed('a'), 'a'), ('android b', fixed('b'), 'b'),
+                ('other tries bits kept', fixed('a', b13=0x2e), 'a'), ('unknown slot', fixed('a'), 'c'),
+                ('short', fixed('a')[:31], 'a'), ('no magic', fixed('a', b7=0x41), 'a'),
+                ('version 2', fixed('a', b8=2), 'a'), ('three slots', fixed('a', b9=3), 'a'),
+                ('bad crc', fixed('a')[:28] + bytes(4), 'a'), ('current unsuccessful', fixed('a', b12=0x1f), 'a'),
+                ('current priority zero', fixed('b', b14=0x90), 'b'), ('verity a', fixed('a', b13=1), 'a'),
+                ('verity b', fixed('a', b15=1), 'a'), ('other slot higher', fixed('a', b12=0x9e, b14=0x1f), 'a'),
+                ('equal priority', fixed('a', b14=0x1f), 'a')]
+    trial = [{'name': n, 'live': live.hex(), 'slot': s,
+              'expect': boot_outcome(lambda live=live, s=s: boot_image.trial_control(live, s).hex())}
+             for n, live, s in controls]
+
+    overlay, literal = BOOT['overlay'], BUILDER['lz4_literal']
+    desktop = {'init': (b'#!/bin/sh\n. /etc/mu300-desktop-storage.sh\n', 0o100755),
+               'etc/mu300-desktop-root-mode': (b'part\n', 0o100644),
+               'etc/mu300-desktop-storage.sh': (b'#!/bin/sh\n', 0o100755), 'etc/fstab': (b'none\n', 0o100644),
+               'etc/e5/linux-slot': (b'b\n', 0o100644), 'etc/mu300-link': (b'init', 0o120777)}
+    android = overlay({'init': (b'android init\n', 0o100755)})
+
+    def cpio(files, trailer=True):
+        from backend.uninstall_boot import record
+        data = b''.join(record(n, d, m, i) for i, (n, (d, m)) in enumerate(files.items(), 1))
+        return data + (record('TRAILER!!!', b'', 0, 0) if trailer else b'')
+    ramdisks = [
+        ('desktop archive', overlay(desktop)), ('later archive wins', android + overlay(desktop)),
+        ('android only', android), ('dot-slash names', literal(cpio({'./init': (b'dot\n', 0o100755)}))),
+        ('records after the trailer', literal(cpio(desktop) + cpio({'etc/mu300-root-target': (b'auto\n', 0o100644)}))),
+        ('zeros after the trailer', literal(cpio(desktop) + bytes(64))),
+        ('zeros between records', literal(cpio({'init': (b'a\n', 0o100755)}, False) + bytes(4) + cpio({}))),
+        ('no trailer', literal(cpio(desktop, False))),
+        ('unsupported compression', b'\x1f\x8b\x08\x00' + bytes(60)),
+        ('corrupt block', bytes.fromhex('02214c18') + struct.pack('<I', 3) + b'\x1f\x00\x00'),
+        ('invalid cpio', literal(b'070707' + bytes(200))),
+        ('bad hex field', literal(b'070701' + b'zz' + bytes(102) + b'init\0\0')),
+        ('non-utf8 name', literal(cpio({'etc/mu300-Z': (b'x', 0o100644)}).replace(b'mu300-Z', b'mu300-\xff'))),
+        ('truncated file', literal(cpio({'init': (b'#!/bin/sh\n' * 4, 0o100755)})[:150]))]
+    files = []
+    for name, ram in ramdisks:
+        h, t = linux(ramdisk=len(ram))
+        raw = ram + bytes(-len(ram) % 4096)
+        files.append((name, h, t, raw))
+    h, t = linux(ramdisk=len(android))
+    files.append(('incomplete ramdisk read', h, t, android))
+    h, t = linux(b'console=ttyS1', ramdisk=len(android))
+    files.append(('not a Linux boot', h, t, android + bytes(-len(android) % 4096)))
+
+    def extracted(h, t, raw):
+        read, commands = reader(h, t, raw)
+        try:
+            value = boot_recovery.boot_files(read, size, 'mu300', 'b')
+        except Exception as error:  # noqa: BLE001 - the vector records what Python does
+            cause = error.__cause__
+            exact = type(error) is ValueError and (cause is None or type(cause) is ValueError)
+            return {'error': str(error), 'exact': exact, 'commands': commands}
+        return {'value': {n: hashlib.sha256(d).hexdigest() for n, d in value.items()}, 'commands': commands}
+    installed = [{'name': n, 'header': blob(h), 'tail': blob(t), 'ram': blob(raw), 'expect': extracted(h, t, raw)}
+                 for n, h, t, raw in files]
+    return {'inspect_linux': inspect_linux, 'trial_control': trial, 'installed_files': installed}
 
 
 def vendor_tar(entries, fmt):

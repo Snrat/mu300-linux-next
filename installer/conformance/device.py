@@ -167,16 +167,35 @@ def sparse(path, size, head=b''):
 _GENERATOR = None
 
 
-def stock_boot():
-    """The stock Android boot image of both slots: the 64 MiB boot v4 the boot codec's vectors use as their
-    generic template (installer/engine/vectors/generate.py image_fixtures)."""
+def generator():
+    """installer/engine/vectors/generate.py's helpers (boot v4 images, the reference codec)."""
     global _GENERATOR
     if _GENERATOR is None:
         import runpy
         _GENERATOR = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'engine/vectors/generate.py'))
-    g = _GENERATOR
+    return _GENERATOR
+
+
+def stock_boot():
+    """The stock Android boot image of both slots: the 64 MiB boot v4 the boot codec's vectors use as their
+    generic template (installer/engine/vectors/generate.py image_fixtures)."""
+    g = generator()
     ram = g['BOOT']['overlay']({'init': (b'android init' + bytes([10]), 0o100755)})
     return g['android_v4'](64 << 20, g['xorshift'](31, 20000), ram)
+
+
+def linux_boot(mode):
+    """The Linux boot an installation leaves in the other slot, as a temporary boot reads it: a 64 MiB boot v4
+    whose command line is loglevel=5, its ramdisk the stock archive followed by the desktop segment (the
+    desktop init, which sources the storage library, and the root MODE)."""
+    g = generator()
+    init = chr(10).join(['#!/bin/sh', '# conformance stand-in for the desktop init',
+                         '. /etc/mu300-desktop-storage.sh', 'DESKTOP_MODE=$(cat /etc/mu300-desktop-root-mode)',
+                         'exec /sbin/init', ''])
+    ram = g['BOOT']['overlay']({'init': (b'android init' + bytes([10]), 0o100755)}) + g['BOOT']['overlay']({
+        'init': (init.encode(), 0o100755), 'etc/mu300-desktop-root-mode': ((mode + chr(10)).encode(), 0o100644),
+        'etc/mu300-desktop-storage.sh': (b'desktop_storage_start() { :; }' + bytes([10]), 0o100644)})
+    return g['android_v4'](64 << 20, g['xorshift'](32, 20000), ram, cmdline=b'loglevel=5')
 
 
 # Stands in for mu300-vendor-from-device.sh, which copies Android's own vendor files: the Android runtime the
@@ -545,6 +564,9 @@ def build(directory, spec):
             head = xorshift(seed_of(serial + '/' + name), min(size * SECTOR, 64 << 10))
         if name in ('boot_a', 'boot_b') and size * SECTOR == 64 << 20:
             head = stock_boot()
+            # the installed Linux boot in the slot Android does not run from
+            if spec.get('linux_boot') and name == 'boot_' + ('b' if slot == 'a' else 'a'):
+                head = linux_boot(spec['linux_boot'])
         if name == 'misc':
             head = head[:2048] + boot_control(slot) + head[2080:]
         staged = spec.get('boot_cmdline')

@@ -135,7 +135,7 @@ func (s *Service) Plan(params map[string]any) (any, error) {
 		return nil, pyerr.Key("method")
 	}
 	switch method {
-	case "boot", "uninstall", "expand":
+	case "uninstall", "expand":
 		return nil, pyerr.Value("The Go engine does not plan %s yet / Go 引擎尚未支持此方式", method)
 	}
 	device, client, err := s.Probe(serial, method)
@@ -151,6 +151,13 @@ func (s *Service) Plan(params map[string]any) (any, error) {
 			return nil, err
 		}
 	}
+	var bootInfo *omap.Map
+	if method == "boot" {
+		// the installed boot is checked now; the reviewed digest binds the later trial selection to it
+		if bootInfo, err = bootCheck(client, s.Package, device, choices["repair_boot"] == true); err != nil {
+			return nil, err
+		}
+	}
 	if plan.NeedsOnlineInspection(device, choices) {
 		online, err := plan.InspectOnline(client, device)
 		if err != nil {
@@ -161,6 +168,9 @@ func (s *Service) Plan(params map[string]any) (any, error) {
 	decided, err := plan.Install(s.Package, device, choices)
 	if err != nil {
 		return nil, err
+	}
+	if bootInfo != nil {
+		decided.Set("boot_check", bootInfo)
 	}
 	record, err := s.Store.Create(s.Package, device, choices, decided)
 	if err != nil {

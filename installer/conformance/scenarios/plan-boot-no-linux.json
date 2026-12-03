@@ -1,0 +1,37 @@
+{
+  "mode": "--boot",
+  "comment": "Temporary boot when the other slot holds no Linux boot (the stock Android boot): the generic package rebuilds boot only through Reinstall, so the plan is refused.",
+  "device": {
+    "profile": "u30air",
+    "layout": "installed"
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "boot"
+          }
+        }
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "expect_error": true,
+  "go": {
+    "kind": "protocol"
+  }
+}
