@@ -268,6 +268,15 @@ IMAGE_STAND_IN = chr(10).join([
     "[ ! -e \"$image\" ] || { echo 'unfinished image exists; inspect it before retrying' >&2; exit 1; }",
     'truncate -s "$((IMAGE_MIB * 1048576))" "$image"',
     'echo "conformance image $DESKTOP_MODE $KERNEL" | dd of="$image" conv=notrunc 2>/dev/null',
+    # the extension packages the installation chose, copied and checked as android-image.sh and configure.sh
+    # do; the image's pending folder is kept on the device for the harness (go.image_extensions)
+    'if [ -s "$P/extensions.sha256" ]; then',
+    '    pending=/data/local/tmp/conformance-image/etc/mu300/extensions/pending',
+    '    mkdir -p "$pending"',
+    '    (cd "$P/extensions" && sha256sum -c "$P/extensions.sha256" >/dev/null)',
+    '    while read -r sum name; do cp "$P/extensions/$name" "$pending/$name"; done < "$P/extensions.sha256"',
+    '    (cd "$pending" && sha256sum -c "$P/extensions.sha256" >/dev/null)',
+    'fi',
     'if [ "$DESKTOP_MODE" = part-stage ]; then',
     '    # the image waits in Android data for the offline installation the next boot runs',
     '    mkdir -p /data/mu300linux',
@@ -523,6 +532,15 @@ TF_WORKER_STAND_IN = chr(10).join([
     '[ "$(cat boot-linux.sha256)" = "$(sha256sum boot-linux.img | cut -d" " -f1)" ]',
     'grep -q \'desktop_configure "$R"\' android-install.sh',
     '[ -d "${MU300_VENDOR_STAGE:?}" ]',
+    # the extension packages the installation chose, copied and checked as android-image.sh and configure.sh
+    # do; the image's pending folder is kept on the device for the harness (go.image_extensions)
+    'if [ -s "$P/extensions.sha256" ]; then',
+    '    pending=/data/local/tmp/conformance-image/etc/mu300/extensions/pending',
+    '    mkdir -p "$pending"',
+    '    (cd "$P/extensions" && sha256sum -c "$P/extensions.sha256" >/dev/null)',
+    '    while read -r sum name; do cp "$P/extensions/$name" "$pending/$name"; done < "$P/extensions.sha256"',
+    '    (cd "$pending" && sha256sum -c "$P/extensions.sha256" >/dev/null)',
+    'fi',
     'dev=${SD_DEV:?}; node=${dev##*/}; boot=${MU300_TF_BOOTDEV:?}',
     '[ -e "$dev" ] && [ -e "$boot" ]',
     r'le32() { v=$1; i=0; while [ $i -lt 4 ]; do printf "\\$(printf %o $((v%256)))"; v=$((v/256)); i=$((i+1)); done; }',

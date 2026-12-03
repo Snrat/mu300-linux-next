@@ -224,13 +224,14 @@ func execute(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	host := flags.String("host", update.DefaultHost, "the OpenWrt address for --update and --rollback")
 	answersFile := flags.String("answers", "", "answer the questions from this file (FUSION_ANS_* lines)")
 	var given extensions
-	flags.Var(&given, "extension", "--update: an extension package for the new system (repeatable)")
+	flags.Var(&given, "extension", "an extension package for an installation, a reinstall or --update (repeatable)")
 	sizeText := flags.String("size", "4", "--install: the OpenWrt partition in GiB")
 	address := flags.String("address", "", "wireless ADB address (host[:port]) for --install and --uninstall")
 	flags.String("backup-dir", "", "(G3i)")
 	flags.Bool("pause", false, "wait for Enter at the end")
 	flags.Bool("no-pause", false, "never wait for Enter at the end")
-	flags.Bool("allow-unsigned-extension", false, "(G3i)")
+	allowUnsignedExtension := flags.Bool("allow-unsigned-extension", false,
+		"with --extension for an installation: also accept unsigned packages (only ones you built yourself)")
 	if err := flags.Parse(args); err != nil {
 		if jsonRequested {
 			o := &output{json: true, stdout: stdout, text: stderr}
@@ -273,8 +274,8 @@ func execute(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return notYet(mode)
 		}
 	}
-	if len(given) > 0 && mode != "update" {
-		return usage("--extension gives packages to --update in this build / --extension 只用于 --update")
+	if len(given) > 0 && mode != "" && !contains(extensionModes, mode) {
+		return usage(extensionUsage)
 	}
 	sizeGiB, err := strconv.ParseFloat(strings.TrimSpace(*sizeText), 64)
 	if err != nil || math.IsNaN(sizeGiB) || math.IsInf(sizeGiB, 0) || sizeGiB <= 0 {
@@ -286,7 +287,7 @@ func execute(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return usage(err.Error())
 	}
 	o := opts(*bundlePath, *state, *adbPath, *serial, *address, *host, sizeGiB, *allowUnsigned, given)
-	o.sizeGiven, o.resume = sizeGiven, *resumeID
+	o.sizeGiven, o.resume, o.allowUnsignedExtension = sizeGiven, *resumeID, *allowUnsignedExtension
 	if mode == "" {
 		if answers == nil && !isTerminal(stdin) {
 			return usage("no mode was given and standard input is not a terminal: give a mode, or the answers " +
@@ -364,6 +365,7 @@ type options struct {
 	sizeGiven                               bool // --size was given: --part does not ask it
 	allowUnsigned                           bool
 	extensions                              []string
+	allowUnsignedExtension                  bool   // --allow-unsigned-extension
 	resume                                  string // --resume's ID, empty when it was not given
 }
 
@@ -378,9 +380,21 @@ func opts(root, state, adb, serial, address, host string, size float64, allowUns
 		allowUnsigned: allowUnsigned, extensions: extensions}
 }
 
+// extensionModes take --extension: an installation or a reinstall places the packages in the image
+// (D29), --update uploads them for the new system.
+var extensionModes = []string{"install", "tf", "part", "reinstall-part", "update"}
+
+const extensionUsage = "--extension gives packages to an installation, a reinstall or --update / " +
+	"--extension 只用于安装、重装或 --update"
+
 // dispatch runs MODE (after hello) and returns the exit code; every path ends with the done event.
 func dispatch(mode string, s session, o options) int {
 	out, ask := s.out, s.ask
+	if len(o.extensions) > 0 && !contains(extensionModes, mode) {
+		// a mode the menu chose
+		out.say("Fusion installer: %s", extensionUsage)
+		return out.done("usage", exitUsage, extensionUsage, nil)
+	}
 	if mode == "update" || mode == "rollback" {
 		err := remoteMode(mode, o.root, o.host, o.extensions, o.allowUnsigned, ask, out)
 		switch {

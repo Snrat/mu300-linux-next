@@ -52,6 +52,11 @@ func Kind(err error) string {
 	if errors.As(err, &e) {
 		return e.Kind
 	}
+	// an error of a ported module that has its own Python class (extension.Error)
+	var named interface{ PythonKind() string }
+	if errors.As(err, &named) {
+		return named.PythonKind()
+	}
 	var path *os.PathError
 	if errors.As(err, &path) {
 		return "OSError"

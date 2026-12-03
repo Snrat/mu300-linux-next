@@ -238,6 +238,12 @@
   - `cli-reinstall-apn`：从标准输入只给 APN，热点照旧决定。
 
   命令行场景可以写 `"settings"`：Go 推送的每份 `desktop-settings.env` 里，这些变量必须是给定的值（两侧比较时设置文件的上传被 D28 屏蔽）；`"secrets"`：这些文字不得出现在 Go 的输出和运行后状态目录的任何文件里。事务按创建时间编号（`<TXN1>` 是最先建立的记录），不再按随机 ID 排序：规划两次的场景（`cli-part-erase`）原来的编号取决于两个随机 ID 的大小。一个场景超时（`bounded()` 结束它的进程组）只记这个场景失败，其余场景照常运行；原来超时会中止整次运行。共 114 个场景。
+- [x] G3i-2b-2 扩展包随装（D29：Python 后端忽略计划的 `extensions`，参考一侧发同样的请求）。新增 3 个场景，两侧相同：
+  - `cli-part-gap-extension`：三个未签名的包（两个同属一个互斥组），从标准输入选两个，上传后由 `android-image.sh` 放进镜像；
+  - `cli-tf-extension`：答案模式选一个，由 TF 的 `configure.sh` 放进卡上的镜像；
+  - `cli-install-extension-unsigned`：未签名的包且没有 `--allow-unsigned-extension`，探测之后、规划之前拒绝，退出码 1。
+
+  场景可以写 `"extension_packages"`：运行器按 id（以及可选的 group、version、platforms）生成字节固定的未签名扩展包，放在 `<EXTENSIONS>/<id>.fusion-ext.zip`。命令行场景的 `"image_extensions"`：设备脚本放进镜像待装目录的必须恰好是这些包、内容不变（假设备上 `android-image.sh` 和 TF 工作程序的替身照真实脚本核对并复制，结果留在 `/data/local/tmp/conformance-image/`）。差异规则 `extra` 去掉 Go 多出的观察，`preceding` 另去掉紧挨在前、文字里不带文件名的那一行（上传前建上级目录的 `mkdir`）。测试包的 OpenWrt 载荷加了 `etc/apk/arch`（扩展包要与它相符），所以全部基线随之重录，只有载荷和由它算出的哈希变了。扩展包的读取与校验另有逐项对照的向量（`internal/extension/testdata/vectors.json`，141 个）。共 117 个场景。
 
 场景可以写 `"boot_content": ["boot_b"]`：运行结束后用参考编解码器解开该分区，记一条观察，两侧都比较这一条。观察包括：去掉 ramdisk 长度的头部、内核、每段 ramdisk 的文件、AVB 数据、去掉长度字段的尾部，以及其余部分是否全零。
 
@@ -245,10 +251,11 @@
 
 场景写 `"random_gpt": true` 时，推送或读回的分区表若含新加的 `mu300root` 项，就先把这一项的分区 GUID 和覆盖它的两个 CRC 置零再取哈希：两种实现都给新根分区随机生成 GUID。假 adb 为此把 64 KiB 以内的读取也像推送一样留存。安装器复制备份的文件夹带时间，规范化成 `legacy-backups/<L1>`。
 
-差异表的条目有三种：
+差异表的条目有四种：
 - `baseline`/`go`：把基线里的文字换成 Go 的，可以用 `line_contains` 限定只改哪些行；
 - `pattern`/`replacement`：在两侧同时屏蔽 Go 值不固定的字节（D23）；
-- `absent`：去掉基线里匹配的行，即 Go 不做的观察（D28：用户给了热点名称时不查询 Android 热点）。
+- `absent`：去掉基线里匹配的行，即 Go 不做的观察（D28：用户给了热点名称时不查询 Android 热点）；
+- `extra`：去掉 Go 一侧匹配的行，即参考不做的观察，另行核对（D29：扩展包的上传）；可加 `preceding`。
 
 ## 组成
 

@@ -1,0 +1,115 @@
+{
+  "mode": "--part",
+  "comment": "fusion-install --part --size 4 with three unsigned extension packages (--allow-unsigned-extension), two of one mutually exclusive group: the packages are checked for the payload and listed, alpha and gamma chosen from standard input, uploaded unchanged with their checksums and copied into the image by android-image.sh (D29). The Python backend ignores the choice, so the uploads are the registered difference and the image is checked on its own.",
+  "device": {
+    "profile": "u30air",
+    "layout": "gap-4g",
+    "openwrt": {}
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "hello"
+      },
+      {
+        "command": "devices"
+      },
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "probe",
+        "params": {
+          "serial": "<SERIAL>",
+          "method": "part"
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "part",
+            "size_gib": 4,
+            "extensions": [
+              "<EXTENSIONS>/alpha.fusion-ext.zip",
+              "<EXTENSIONS>/gamma.fusion-ext.zip"
+            ],
+            "allow_unsigned_extensions": true
+          }
+        }
+      },
+      {
+        "command": "start",
+        "params": {
+          "transaction": "<TXN>",
+          "confirmed": true
+        },
+        "wait": "terminal"
+      }
+    ]
+  },
+  "expect_final": "completed",
+  "random_gpt": true,
+  "boot_content": [
+    "boot_b"
+  ],
+  "go": {
+    "kind": "cli",
+    "args": [
+      "--part",
+      "--bundle",
+      "<BUNDLE>",
+      "--state",
+      "<STATE>",
+      "--serial",
+      "<SERIAL>",
+      "--allow-unsigned",
+      "--size",
+      "4",
+      "--extension",
+      "<EXTENSIONS>/alpha.fusion-ext.zip",
+      "--extension",
+      "<EXTENSIONS>/beta.fusion-ext.zip",
+      "--extension",
+      "<EXTENSIONS>/gamma.fusion-ext.zip",
+      "--allow-unsigned-extension"
+    ],
+    "stdin": [
+      "alpha, gamma",
+      "",
+      "",
+      "no",
+      "yes",
+      "no"
+    ],
+    "exit": 0,
+    "compare": [
+      "adb",
+      "file"
+    ],
+    "image_extensions": [
+      "alpha",
+      "gamma"
+    ]
+  },
+  "extension_packages": [
+    {
+      "id": "alpha",
+      "group": "proxy"
+    },
+    {
+      "id": "beta",
+      "group": "proxy"
+    },
+    {
+      "id": "gamma"
+    }
+  ]
+}

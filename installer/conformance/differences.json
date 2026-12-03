@@ -435,5 +435,39 @@
       "replacement": "\\1<D28>\\2\"<D28>\"",
       "note": "The device settings carry the hotspot name, password and APN the answers gave; the Python backend ignores these options. The settings the Go engine pushed are checked against the answers (go.settings)."
     }
+  ],
+  "cli-part-gap-extension": [
+    {
+      "contract": "D23",
+      "pattern": "(\"remote\": \"[^\"]*/boot-desktop\\.img\\.upload-chunk\", \"serial\": \"[^\"]*\", \"sha256\": \")[0-9a-f]{64}",
+      "replacement": "\\1<D23>",
+      "note": "The desktop boot's LZ4 segments come from the engine's own compressor, so the uploaded image has other bytes; the boot-content observation compares what the partition holds once decoded."
+    },
+    {
+      "contract": "D23",
+      "pattern": "boot-and-misc-[0-9a-f]{16}",
+      "replacement": "boot-and-misc-<D23>",
+      "note": "The boot selection effect is named after the image's SHA-256, which differs with the compressed bytes."
+    },
+    {
+      "contract": "D29",
+      "extra": "/mu300-desktop-<P[0-9]+>/extensions(/|\\.sha256|;)",
+      "preceding": "\"cmd\": \"mkdir -p /data/local/tmp/mu300-desktop-<P[0-9]+>; chown",
+      "note": "The engine uploads the chosen extension packages and their checksums into the staging folder; the Python backend ignores the choice. The image's pending folder is checked on its own (go.image_extensions)."
+    }
+  ],
+  "cli-tf-extension": [
+    {
+      "contract": "D23",
+      "pattern": "(\"remote\": \"[^\"]*/boot-linux\\.img\\.upload-chunk\", \"serial\": \"[^\"]*\", \"sha256\": \")[0-9a-f]{64}",
+      "replacement": "\\1<D23>",
+      "note": "The TF boot image the worker writes comes from the engine's own LZ4 compressor, so its uploaded bytes differ; its own SHA-256 in boot-linux.sha256 and payload.sha256 is normalised (boot_hash) and the boot-content observation compares what the partition holds once decoded."
+    },
+    {
+      "contract": "D29",
+      "extra": "/mu300-desktop-<P[0-9]+>/extensions(/|\\.sha256|;)",
+      "preceding": "\"cmd\": \"mkdir -p /data/local/tmp/mu300-desktop-<P[0-9]+>; chown",
+      "note": "The engine uploads the chosen extension packages and their checksums into the staging folder; the Python backend ignores the choice. The image's pending folder is checked on its own (go.image_extensions)."
+    }
   ]
 }

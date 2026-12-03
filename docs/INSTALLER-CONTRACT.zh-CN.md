@@ -61,9 +61,9 @@
 | `--size GiB` | `4` | 分区大小。`--install` 直接使用、不提问；`--part` 未给时提问 `FUSION_ANS_SIZE_GIB` | 两处行为不同，照旧 |
 | `--state DIR` | `<包目录>/fusion-state` | 事务记录、备份和组好的产品 | `--state` |
 | `--backup-dir DIR` | `~/mu300-backups` | 只用来查找 R2 及更早由命令行安装器写下的续装记录（格式 1，只读） | `desktop --backup-dir` |
-| `--extension FILE` | — | 可重复。`--update` 时上传给新系统；`--tf`、`--part`、`--reinstall-part`、续装时导入并提问安装哪些；其他模式报用法错误 | 两处规则合并，照旧 |
+| `--extension FILE` | — | 可重复。`--update` 时上传给新系统；`--install`、`--tf`、`--part`、`--reinstall-part` 时导入、核对并提问安装哪些（D29）；其他模式（包括 `--resume`，它用记录里的文件）报用法错误 | 两处规则合并（D29） |
 | `--allow-unsigned` | 否 | 接受未签名的包 | 照旧 |
-| `--allow-unsigned-extension` | 否 | 也接受未签名的扩展包 | `desktop` 照旧 |
+| `--allow-unsigned-extension` | 否 | 与 `--extension` 一起用于安装：也接受未签名的扩展包（只限自己构建的包） | `desktop` 照旧 |
 | `--answers FILE` | — | 答案模式，见第 2 节 | 新（D17） |
 | `--json` | 否 | 标准输出只写 JSON 事件，见第 3 节；隐含答案模式 | 新（D13） |
 | `--pause` / `--no-pause` | 见下 | 结束后是否等回车 | `desktop run_cli` |
@@ -133,7 +133,7 @@
 | `FUSION_ANS_MODEL_MISMATCH` | `yes`、`no` | `no` | 型号与包不符（带 token 的明确决定；D18） | `model_compat.confirm_mu300_cli` |
 | `FUSION_ANS_SIZE_GIB` | 正数，如 `4`、`2.5` | `4` | `--part` 且没有 `--size` | `OpenWrt partition GiB / 分区大小 [4]` |
 | `FUSION_ANS_FORMAT_ANDROID` | `no`、`ERASE` | `no` | `--part` 且可以保留数据时 | `Format Android userdata instead of preserving it? [no]` |
-| `FUSION_ANS_EXTENSIONS` | 逗号分隔的扩展名，或空 | 空（不装） | 给了 `--extension` 的安装类模式 | 每个扩展 / 互斥组的选择 |
+| `FUSION_ANS_EXTENSIONS` | 逗号分隔的扩展 id，或空 | 空（不装） | 给了 `--extension` 的安装类模式，列出导入的扩展之后 | `Extensions to install, their ids separated by commas (empty: none)`（D29；R2 按扩展或互斥组逐个问） |
 | `FUSION_ANS_HOTSPOT_SSID` | 1–32 字节 UTF-8，或空 | 空（导入 Android 热点，导入不了就生成） | “其他”菜单的安装类流程 | `Hotspot name / 热点名称 [import Android]` |
 | `FUSION_ANS_HOTSPOT_KEY` | 8–63 个可见 ASCII 字符（秘密） | 无 | 给了热点名称时 | `Hotspot key / 热点密码 (visible / 明文输入)` |
 | `FUSION_ANS_APN` | 符合 `[A-Za-z0-9][A-Za-z0-9.-]{0,99}`，或空 | 空（SIM 默认） | “其他”菜单的安装类流程 | `APN [SIM default / SIM 默认]` |
@@ -195,7 +195,7 @@
 | `hello`、`snapshot`、`list`、`records`、`delete_record` | 记录与状态；`delete_record` 要 `confirmed:true`，运行中或扩容未完成的记录拒绝删除 |
 | `package` | 验签并为所选设备组出产品；`allow_unsigned` 只接受布尔 `true` |
 | `devices`、`adb_connect`、`adb_disconnect` | 设备列表和无线 ADB；不运行设备 shell，不配对，不重启 adb |
-| `probe`、`probe_update`、`plan` | 只读探测和规划；`plan` 可能返回 `confirmation_required`（`format_android`、`model_mismatch`）而不建记录。Go 版的 `plan` 对安装（`part`、`tf`、`reinstall`）另外接受 `choices.hotspot_ssid`、`choices.apn` 和顶层参数 `hotspot_key`（D28），在探测设备之前按 2.4 的规则检查 |
+| `probe`、`probe_update`、`plan` | 只读探测和规划；`plan` 可能返回 `confirmation_required`（`format_android`、`model_mismatch`）而不建记录。Go 版的 `plan` 对安装（`part`、`tf`、`reinstall`）另外接受 `choices.hotspot_ssid`、`choices.apn` 和顶层参数 `hotspot_key`（D28），在探测设备之前按 2.4 的规则检查；另外接受 `choices.extensions`（扩展包文件）和 `choices.allow_unsigned_extensions`（D29） |
 | `start`、`resume`、`retry`、`cancel`、`can_close` | 执行与暂停；`start` 要 `confirmed:true`，并绑定已保存的事务 ID |
 | `verify_openwrt`、`reboot_device` | 只在 `openwrt_boot` 等待时可用 |
 | `online_fallback`、`expand_reset` | 生成新的**未确认**计划，仍要再次 `start` |
@@ -287,6 +287,7 @@
 | 设备上的 `fusion-update`（经 SSH） | `apply --bundle ZIP [--extension …] --reboot`、`rollback --reboot` | `/mnt/mu300-disk/.fusion-update/status.json` 的 `operation`、`time`、`result`（`done`、`failed`） |
 
 - `desktop-settings.env` 的变量：`IMAGE_MIB`、`DESKTOP_MODE`、`KERNEL`、`SSID`、`WIFI_KEY`、`DEVICE_MODEL`、`APN`、`PWHASH`（空）、`GROW_FS`；每行 `名字=值`，值按 `shlex.quote` 的规则加引号（`desktop env`）。`SSID`、`WIFI_KEY` 是用户给的热点（计划的 `hotspot_ssid` 和 `secrets.wifi_key`），没有给就导入 Android 热点（两项为空）或生成；`APN` 是计划的 `apn`，没有给为空（SIM 默认）。
+- 计划带扩展包时（D29），暂存目录还有 `extensions/<id>-<版本>.fusion-ext.zip` 和 `extensions.sha256`（每行 `SHA-256  名字`）；`android-image.sh` 和 TF 的 `configure.sh` 核对后把它们复制进镜像的 `/etc/mu300/extensions/pending/`，OpenWrt 首次开机由 `mu300-ext` 安装。
 - 写 boot 和 misc 的规则见测绘 4.1：写前复查槽位、写后整段读回、失败恢复；只写 misc 的 32 字节 `BCAB` 块并重算 CRC32，`tries_remaining=2`；永不写当前 Android 槽的 boot。
 - **U30 Pro、F50 Pro 的原生启动容器**（包的 `platform` 为 `u30pro`，`native_u30pro.flash`）：
   - 写 boot 改为写 Linux 槽的 boot、vendor_boot、init_boot 和 dtbo。前三个由规范 boot 和当前 Android 槽的同名容器构建（运行库里的编解码器），dtbo 复制 Android 槽的。Android 槽、GPT、userdata、NV 都不写。
@@ -364,6 +365,7 @@
 | D26 | 上传的机型 ZIP 字节不同：Go 版成员时间固定为 1980-01-01，ZIP 结构（扩展字段、数据描述符）也不同；成员顺序和内容与 R2 相同（目录、签名、签名者名单，再按 SHA-256 排序的本机型组件）。ZIP 里的 `fusion-signers` 成员是程序内置的名单，R2 写包里的文件；正式包里两者相同，设备也不读这个成员（它用上传的更新程序自带的名单） | ZIP 只由设备按内容校验，R2 自己的字节也随时间变化。对照工具比较成员名和各成员的 SHA-256 |
 | D27 | `--resume` 也继续已取消（`cancelled`）和可重试的失败（`failed` 且错误不是 `retryable:false`）记录，与图形界面的“重试”相同；不可重试的失败要求保留备份、导出恢复。R2 的 `fusion_driver.resume` 把这两种都当作已结束而拒绝，尽管它自己的失败提示让用户 `--resume` | 第 4 节把 `cancelled` 定为可续的暂停（退出码 3）；R2 两处提示互相矛盾 |
 | D28 | 计划接受用户的热点名称、密码和 APN（`choices.hotspot_ssid`、`choices.apn`、参数 `hotspot_key`），“其他”菜单的安装类流程照 R2 命令行安装器问这三项并写进设备设置；用户给了热点名称时不再查询 Android 热点和 wlan0 MAC（R2 `hotspot_plan` 的做法）。密码与生成的密码一样只在记录的 `secrets` 里，完成后抹掉。R2 的“其他”菜单直接运行 `desktop/installer.py`，会问这三项；经后端的路径（图形界面、`fusion_driver`）没有这些选项，后端忽略它们（`adapter.args_for` 固定 `apn=''`、`ssid=None`）。D14 让“其他”菜单也经引擎，引擎就要接受它们 | 2026-12-03 用户决定（引擎扩展）；Python 后端不改。对照工具让参考一侧发同样的请求，屏蔽设置文件的上传并去掉那两次查询，再单独核对 Go 推送的设置（`go.settings`），并检查密码不出现在输出和状态目录里（`go.secrets`） |
+| D29 | 计划接受扩展包（`choices.extensions` 为文件列表，`choices.allow_unsigned_extensions` 只接受 `true`），在探测设备之前照 R2 `desktop/installer.py` 的做法导入：格式、完整性、来源（程序内置的签名者名单，D19）、与包里 OpenWrt 载荷的版本、架构和平台相符、同一 id 只导入一次、每个互斥组最多选一个。记录写 `extensions`（id、版本、清单 SHA-256、文件和它的 SHA-256）；执行时文件必须仍与记录相符，原样上传到暂存目录的 `extensions/`，连同 `extensions.sha256`，由 `android-image.sh`（TF 卡为 `configure.sh`）放进镜像的 `/etc/mu300/extensions/pending/`。命令行的 `--install` 也接受 `--extension`；问题一次问要装的 id（`FUSION_ANS_EXTENSIONS`），R2 交互时按扩展或互斥组逐个问。续装不接受 `--extension`，用记录里的文件，文件不在或已改变就停下（R2 的续装可以重新给 `--extension`）。R2 经后端的路径（图形界面、`fusion_driver`）没有这个选项，Python 后端忽略它 | 用户要求扩展包可在安装器里选择安装（2026-12-03）；D14 让“其他”菜单经引擎，引擎就要接受它。对照工具让参考一侧发同样的请求，Go 多出的上传由 `extra` 规则去掉，镜像里的扩展包单独核对（`image_extensions`） |
 
 ## 10. 对照工具
 

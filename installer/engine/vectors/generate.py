@@ -1600,6 +1600,373 @@ def check_storage():
     return 1 if changed else 0
 
 
+EXTENSION_DIR = TOP / 'installer/engine/internal/extension/testdata'
+EXTENSION_VECTORS = EXTENSION_DIR / 'vectors.json'
+EXT_APK = b'synthetic apk payload ' * 20
+EXT_TIME = (2026, 1, 1, 0, 0, 0)
+# fixed test keys (Ed25519 signatures are deterministic, so the signed vectors are the same in every run);
+# never release keys
+EXT_SEEDS = {'release': b'fusion extension vector release key', 'stranger': b'fusion extension vector stranger key'}
+
+
+def ext_module():
+    if str(TOP / 'installer') not in sys.path:
+        sys.path.insert(0, str(TOP / 'installer'))
+    from backend import extension
+    return extension
+
+
+def ext_manifest(ident='alpha', group='proxy', **over):
+    import hashlib
+    data = {'format': 1, 'id': ident, 'name': ident.title(), 'version': '1.0-1', 'description': 'test extension',
+            'group': group, 'openwrt': '25.12.6', 'arch': 'aarch64_generic', 'platforms': ['ums9620', 'ums9632'],
+            'packages': [{'file': 'apk/%s-1.0-r1.apk' % ident, 'sha256': hashlib.sha256(EXT_APK).hexdigest(),
+                          'bytes': len(EXT_APK)}],
+            'world': [ident],
+            'sources': [{'name': ident, 'url': 'https://example.invalid/%s' % ident, 'commit': 'a' * 40, 'license': 'MIT'}]}
+    data.update(over)
+    return data
+
+
+def ext_members(ident='alpha', manifest=None, apk=EXT_APK, license=True, extra=(), drop=()):
+    members = [('extension.json', json.dumps(manifest if manifest is not None else ext_manifest(ident)).encode()),
+               ('apk/%s-1.0-r1.apk' % ident, apk)]
+    if license:
+        members.append(('LICENSES/%s.txt' % ident, b'MIT'))
+    members += list(extra)
+    return [(n, d) for n, d in members if n not in drop]
+
+
+def ext_zip(members, method=None, mode=None):
+    """A ZIP of (name, bytes) members, every byte fixed: deflated unless METHOD names another method for a
+    member, regular files 0644 unless MODE gives other external attributes."""
+    import io
+    import warnings
+    import zipfile
+    method, mode = method or {}, mode or {}
+    raw = io.BytesIO()
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore')  # a duplicate name is a vector of its own
+        with zipfile.ZipFile(raw, 'w') as z:
+            for name, data in members:
+                info = zipfile.ZipInfo(name, date_time=EXT_TIME)
+                info.compress_type = method.get(name, zipfile.ZIP_DEFLATED)
+                info.external_attr = mode.get(name, (0o40755 if name.endswith('/') else 0o100644) << 16)
+                info.create_system = 3
+                z.writestr(info, data)
+    return raw.getvalue()
+
+
+def zip_patch(data, old, new, local=True, central=True, flags=None):
+    """DATA with the member name OLD replaced by NEW (same length) in its local and/or central header, and
+    FLAGS (set, clear) applied to the general purpose flags of the headers changed."""
+    out = bytearray(data)
+    old_b, new_b = old.encode('latin-1'), new.encode('latin-1')
+    # (signature, where the name starts, where its length is, where the flags are) of a local and a central header
+    for signature, name_at, length_at, flags_at, wanted in ((b'PK\x03\x04', 30, 26, 6, local),
+                                                            (b'PK\x01\x02', 46, 28, 8, central)):
+        at = out.find(signature)
+        while at >= 0:
+            length = int.from_bytes(out[at + length_at:at + length_at + 2], 'little')
+            if wanted and bytes(out[at + name_at:at + name_at + length]) == old_b:
+                out[at + name_at:at + name_at + length] = new_b
+                if flags:
+                    value = int.from_bytes(out[at + flags_at:at + flags_at + 2], 'little')
+                    value = (value | flags[0]) & ~flags[1]
+                    out[at + flags_at:at + flags_at + 2] = value.to_bytes(2, 'little')
+            at = out.find(signature, at + 4)
+    return bytes(out)
+
+
+def sshsig_sign(seed_name, namespace, message):
+    """An armored SSH signature (ssh-keygen -Y sign, sha512) with the fixed test key SEED_NAME, and that key's
+    allowed-signers public part."""
+    import hashlib
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    key = Ed25519PrivateKey.from_private_bytes(hashlib.sha256(EXT_SEEDS[seed_name]).digest())
+    public = key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+
+    def s(b):
+        return len(b).to_bytes(4, 'big') + b
+    blob = s(b'ssh-ed25519') + s(public)
+    signed = b'SSHSIG' + s(namespace.encode()) + s(b'') + s(b'sha512') + s(hashlib.sha512(message).digest())
+    body = (b'SSHSIG' + (1).to_bytes(4, 'big') + s(blob) + s(namespace.encode()) + s(b'') + s(b'sha512') +
+            s(s(b'ssh-ed25519') + s(key.sign(signed))))
+    text = base64.b64encode(body).decode()
+    armored = ('-----BEGIN SSH SIGNATURE-----\n' + '\n'.join(text[i:i + 70] for i in range(0, len(text), 70)) +
+               '\n-----END SSH SIGNATURE-----\n')
+    return armored, 'ssh-ed25519 ' + base64.b64encode(blob).decode()
+
+
+def ext_outcome(fn):
+    """{'value': ...} or an error: an ExtensionError's code and text (exact unless it quotes a Python
+    exception), any other exception as an error whose text is not compared."""
+    ext = ext_module()
+    try:
+        return {'value': fn()}
+    except ext.ExtensionError as error:
+        text = str(error)
+        quoted = text.startswith(('Not a readable extension package', 'The manifest is not valid JSON'))
+        return {'error': text, 'code': error.code, 'exact': not quoted}
+    except Exception as error:  # noqa: BLE001 - zipfile, zlib, codecs: refused, text not compared
+        return {'error': f'{type(error).__name__}: {error}', 'code': None, 'exact': False}
+
+
+def ext_value(e):
+    return {'id': e.id, 'name': e.name, 'version': e.version, 'description': e.description, 'group': e.group,
+            'openwrt': e.openwrt, 'arch': e.arch, 'platforms': list(e.platforms),
+            'packages': [[p.file, p.sha256, p.bytes] for p in e.packages], 'world': list(e.world),
+            'sources': list(e.sources), 'licenses': list(e.licenses), 'signature': e.signature,
+            'manifest_sha256': e.manifest_sha256, 'payload_bytes': e.payload_bytes, 'record': e.record()}
+
+
+def ext_load(data):
+    with tempfile.TemporaryDirectory() as td:
+        path = Path(td) / 'x.fusion-ext.zip'
+        path.write_bytes(data)
+        return ext_outcome(lambda: ext_value(ext_module().load_extension(path)))
+
+
+def extension_load_cases():
+    import zipfile
+    m = ext_manifest
+    cases = [('good', ext_zip(ext_members())),
+             ('stored, no license', ext_zip(ext_members(license=False), method={'extension.json': zipfile.ZIP_STORED,
+                                                                                   'apk/alpha-1.0-r1.apk': zipfile.ZIP_STORED})),
+             ('license directories', ext_zip(ext_members(extra=[('LICENSES/', b''), ('LICENSES/sub/', b''),
+                                                                ('LICENSES/sub/b.txt', b'B')]))),
+             ('a signature member', ext_zip(ext_members(extra=[('extension.json.sig', b'not checked here\n')]))),
+             ('no group, no commit, a source digest',
+              ext_zip(ext_members(manifest={k: v for k, v in m(sources=[{'name': 'a', 'url': 'u', 'license': 'MIT',
+                                                                           'sha256': 'f' * 64}, {'name': 'b', 'url': 'v', 'license': 'GPL', 'commit': None,
+                                                                                                 'sha256': 5}]).items() if k != 'group'}))),
+             ('a null group', ext_zip(ext_members(manifest=m(group=None)))),
+             ('not a zip', b'not a zip'),
+             ('empty file', b''),
+             ('tampered apk', ext_zip(ext_members(apk=EXT_APK[:-1] + b'X'))),
+             ('wrong size', ext_zip(ext_members(apk=EXT_APK + b'x'))),
+             ('missing apk', ext_zip(ext_members(drop=('apk/alpha-1.0-r1.apk',)))),
+             ('unlisted apk', ext_zip(ext_members(extra=[('apk/other.apk', b'x')]))),
+             ('unlisted script', ext_zip(ext_members(extra=[('install.sh', b'#!/bin/sh')]))),
+             ('no manifest', ext_zip(ext_members(drop=('extension.json',)))),
+             ('manifest not JSON', ext_zip([('extension.json', b'{')] + ext_members()[1:])),
+             ('manifest not UTF-8', ext_zip([('extension.json', b'{"format": 1, "id": "\xff"}')] + ext_members()[1:])),
+             ('manifest a list', ext_zip([('extension.json', b'[1]')] + ext_members()[1:])),
+             ('manifest with a BOM', ext_zip([('extension.json', b'\xef\xbb\xbf' + json.dumps(m()).encode())] + ext_members()[1:])),
+             ('manifest too large', ext_zip([('extension.json', b' ' * (1 << 20) + b'{}')] + ext_members()[1:])),
+             ('manifest keys twice', ext_zip([('extension.json', json.dumps(m()).encode()[:-1] + b', "id": "Bad Id"}')] +
+                                             ext_members()[1:])),
+             ('signature too large', ext_zip(ext_members(extra=[('extension.json.sig', b'x' * (64 << 10) + b'x')]))),
+             ('license too large', ext_zip(ext_members(extra=[('LICENSES/big.txt', b'\0' * (8 << 20) + b'x')]))),
+             ('bzip2 member', ext_zip(ext_members(), method={'LICENSES/alpha.txt': zipfile.ZIP_BZIP2})),
+             ('lzma member', ext_zip(ext_members(), method={'LICENSES/alpha.txt': zipfile.ZIP_LZMA})),
+             ('symlink member', ext_zip(ext_members(extra=[('LICENSES/link', b'/etc/passwd')]), mode={'LICENSES/link': 0o120777 << 16})),
+             ('device member', ext_zip(ext_members(extra=[('LICENSES/dev', b'')]), mode={'LICENSES/dev': 0o020644 << 16})),
+             ('fifo member', ext_zip(ext_members(extra=[('LICENSES/fifo', b'')]), mode={'LICENSES/fifo': 0o010644 << 16})),
+             ('no mode bits', ext_zip(ext_members(), mode={'LICENSES/alpha.txt': 0})),
+             ('a directory outside LICENSES', ext_zip(ext_members(extra=[('apk/', b'')]))),
+             ('duplicate member', ext_zip(ext_members(extra=[('apk/alpha-1.0-r1.apk', b'other')]))),
+             ('duplicate in another case', ext_zip(ext_members(extra=[('LICENSES/ALPHA.txt', b'x')]))),
+             ('a file and a directory of one name', ext_zip(ext_members(extra=[('LICENSES/a', b'x'), ('LICENSES/a/', b'')])))]
+    for name in ('../evil.apk', 'apk/../../evil', '/etc/passwd', 'C:/evil.apk', 'c:evil', 'LICENSES/../x', 'apk//x.apk',
+                 'LICENSES/./x', 'LICENSES/a\\b', 'LICENSES/\x01x', 'LICENSES/\x7fx'):
+        cases.append(('unsafe member ' + repr(name), ext_zip(ext_members(extra=[(name, b'x')]))))
+    for name in ('apk/../x.apk', '../x.apk', 'x.apk', 'apk/sub/x.apk', 'apk/x.txt', 'apk/.x.apk', None, 5):
+        cases.append(('listed file ' + repr(name), ext_zip(ext_members(
+            manifest=m(packages=[{'file': name, 'sha256': 'a' * 64, 'bytes': 1}])))))
+    problems = {
+        'format 2': {'format': 2}, 'format true': {'format': True}, 'format text': {'format': '1'},
+        'format float': {'format': 1.0}, 'format null': {'format': None}, 'format big': {'format': 10 ** 30},
+        'format 1.5e20': {'format': 1.5e20}, 'format list': {'format': [1, 'a', None]},
+        'id with a space': {'id': 'Bad Id'}, 'id 33 long': {'id': 'a' * 33}, 'id null': {'id': None},
+        'group with a slash': {'group': 'A/B'}, 'group empty': {'group': ''}, 'group blank': {'group': '  '},
+        'packages empty': {'packages': []}, 'packages not a list': {'packages': {'a': 1}},
+        'package not an object': {'packages': ['apk/alpha-1.0-r1.apk']},
+        'package sha256 upper': {'packages': [{'file': 'apk/alpha-1.0-r1.apk', 'sha256': 'A' * 64, 'bytes': 440}]},
+        'package bytes 0': {'packages': [{'file': 'apk/alpha-1.0-r1.apk', 'sha256': 'a' * 64, 'bytes': 0}]},
+        'package bytes true': {'packages': [{'file': 'apk/alpha-1.0-r1.apk', 'sha256': 'a' * 64, 'bytes': True}]},
+        'package bytes float': {'packages': [{'file': 'apk/alpha-1.0-r1.apk', 'sha256': 'a' * 64, 'bytes': 440.0}]},
+        'package too large': {'packages': [{'file': 'apk/alpha-1.0-r1.apk', 'sha256': 'a' * 64, 'bytes': (512 << 20) + 1}]},
+        'packages listed twice': {'packages': [{'file': 'apk/a.apk', 'sha256': 'a' * 64, 'bytes': 1},
+                                               {'file': 'apk/A.apk', 'sha256': 'a' * 64, 'bytes': 1}]},
+        'packages too large in all': {'packages': [{'file': f'apk/p{i}.apk', 'sha256': 'a' * 64, 'bytes': 512 << 20}
+                                                   for i in range(3)]},
+        'sources empty': {'sources': []}, 'sources not a list': {'sources': 'x'},
+        'source not an object': {'sources': ['x']}, 'source without a url': {'sources': [{'name': 'a', 'license': 'MIT'}]},
+        'source commit empty': {'sources': [{'name': 'a', 'url': 'u', 'license': 'MIT', 'commit': ''}]},
+        'platforms empty': {'platforms': []}, 'platforms twice': {'platforms': ['a', 'a']},
+        'platforms not text': {'platforms': [1]}, 'platforms 33': {'platforms': [f'p{i}' for i in range(33)]},
+        'world empty': {'world': []}, 'world twice': {'world': ['a', 'a']}, 'world bad name': {'world': ['-a']},
+        'version empty': {'version': ''}, 'version blank': {'version': '   '}, 'version bad token': {'version': '1 0'},
+        'name 65 long': {'name': 'n' * 65}, 'name with NUL': {'name': 'a\0b'}, 'name 64 wide': {'name': 'é' * 64},
+        'description too long': {'description': 'd' * 1025}, 'openwrt bad': {'openwrt': '25.12/6'},
+        'arch missing': {'arch': None}, 'bad name and bad platforms': {'name': '', 'platforms': []},
+        'bad version and bad world': {'version': '', 'world': []},
+    }
+    for label, over in problems.items():
+        cases.append(('manifest ' + label, ext_zip(ext_members(manifest=m(**over)))))
+    # the way zipfile reads names: CP437 without the UTF-8 flag, cut at a NUL byte, the local header's name
+    # must be the central directory's
+    good = ext_zip(ext_members(extra=[('LICENSES/_.txt', b'x')]))
+    cases.append(('a CP437 name', zip_patch(good, 'LICENSES/_.txt', 'LICENSES/\x82.txt', flags=(0, 0x800))))
+    cases.append(('a name cut at NUL', zip_patch(good, 'LICENSES/_.txt', 'LICENSES/\x00.txt')))
+    cases.append(('invalid UTF-8 with the flag', zip_patch(good, 'LICENSES/_.txt', 'LICENSES/\xff.txt', flags=(0x800, 0))))
+    cases.append(('local header names another member',
+                  zip_patch(ext_zip(ext_members()), 'extension.json', 'extension.jsoX', central=False)))
+    cases.append(('encrypted member', zip_patch(ext_zip(ext_members()), 'LICENSES/alpha.txt', 'LICENSES/alpha.txt', flags=(1, 0))))
+    return cases
+
+
+def ext_compatibility_vectors():
+    ext = ext_module()
+    out = []
+    with tempfile.TemporaryDirectory() as td:
+        both = Path(td) / 'both.fusion-ext.zip'
+        both.write_bytes(ext_zip(ext_members()))
+        one = Path(td) / 'one.fusion-ext.zip'
+        one.write_bytes(ext_zip(ext_members(manifest=ext_manifest(platforms=['ums9620']))))
+        for name, path, target in (('matching', both, ['25.12.6', 'aarch64_generic', 'ums9620']),
+                                   ('matching the other platform', both, ['25.12.6', 'aarch64_generic', 'ums9632']),
+                                   ('another OpenWrt', both, ['25.12.7', 'aarch64_generic', 'ums9620']),
+                                   ('another architecture', both, ['25.12.6', 'aarch64_cortex-a53', 'ums9620']),
+                                   ('all differ', both, ['24.10.0', 'x86_64', 'x']),
+                                   ('another platform', one, ['25.12.6', 'aarch64_generic', 'ums9632'])):
+            loaded = ext.load_extension(path)
+            out.append({'name': name, 'zip': base64.b64encode(path.read_bytes()).decode(), 'target': target,
+                        'expect': ext_outcome(lambda: ext.check_compatibility(loaded, *target))})
+    return out
+
+
+def ext_group_vectors():
+    ext = ext_module()
+    out = []
+    specs = {'one of a group': [('a', 'proxy')], 'two of different groups': [('a', 'proxy'), ('b', 'vpn')],
+             'ungrouped and grouped': [('a', None), ('b', 'proxy'), ('c', None)],
+             'two of one group': [('a', 'proxy'), ('b', 'proxy')],
+             'three of one group': [('c', 'proxy'), ('a', 'vpn'), ('b', 'proxy'), ('d', 'proxy')],
+             'one twice': [('a', 'proxy'), ('a', 'proxy')], 'nothing': []}
+    with tempfile.TemporaryDirectory() as td:
+        for name, members in specs.items():
+            loaded = []
+            for i, (ident, group) in enumerate(members):
+                path = Path(td) / f'{name}-{i}.fusion-ext.zip'
+                path.write_bytes(ext_zip(ext_members(ident, manifest=ext_manifest(ident, group))))
+                loaded.append(ext.load_extension(path))
+            out.append({'name': name, 'extensions': [[ident, group] for ident, group in members],
+                        'choices': [[g, [e.id for e in items]] for g, items in ext.group_choices(loaded).items()],
+                        'expect': ext_outcome(lambda: ext.check_groups(loaded))})
+    return out
+
+
+def ext_origin_vectors():
+    import dataclasses
+    ext = ext_module()
+    verify = SIGNATURE['verify']
+    manifest = json.dumps(ext_manifest()).encode()
+    release_sig, release_key = sshsig_sign('release', 'mu300-fusion-extension', manifest)
+    stranger_sig, _ = sshsig_sign('stranger', 'mu300-fusion-extension', manifest)
+    bundle_sig, _ = sshsig_sign('release', 'mu300-fusion-bundle', manifest)
+    signers = f'release namespaces="mu300-fusion-extension" {release_key}\n'
+    bundle_only = f'release namespaces="mu300-fusion-bundle" {release_key}\n'
+
+    def signed(text):
+        return ext_zip([('extension.json', manifest)] + ext_members()[1:] + [('extension.json.sig', text.encode())])
+    other = ext_zip([('extension.json', json.dumps(ext_manifest(description='changed')).encode())] + ext_members()[1:])
+    cases = [('unsigned', ext_zip(ext_members()), signers, False, None),
+             ('unsigned, allowed', ext_zip(ext_members()), signers, True, None),
+             ('signed by the release key', signed(release_sig), signers, False, None),
+             ('signed, unsigned also allowed', signed(release_sig), signers, True, None),
+             ('signed by another key', signed(stranger_sig), signers, False, None),
+             ('signed for another purpose', signed(bundle_sig), signers, False, None),
+             ('a key allowed for another purpose', signed(release_sig), bundle_only, False, None),
+             ('garbage signature', signed('this is not a signature\n'), signers, False, None),
+             ('changed after loading', signed(release_sig), signers, False, other)]
+    out = []
+    with tempfile.TemporaryDirectory() as td:
+        for name, data, allowed, allow_unsigned, replacement in cases:
+            path = Path(td) / 'x.fusion-ext.zip'
+            path.write_bytes(data)
+            loaded = ext.load_extension(path)
+            later = None
+            if replacement is not None:
+                later = Path(td) / 'later.fusion-ext.zip'
+                later.write_bytes(replacement)
+                loaded = dataclasses.replace(loaded, path=str(later))
+            outcome = ext_outcome(lambda: ext.check_origin(loaded, allowed, verify, allow_unsigned,
+                                                           flag='--allow-unsigned-extension'))
+            out.append({'name': name, 'zip': base64.b64encode(data).decode(), 'signers': allowed,
+                        'allow_unsigned': allow_unsigned,
+                        'replacement': base64.b64encode(replacement).decode() if replacement is not None else None,
+                        'expect': outcome})
+    assert out[2]['expect'] == {'value': 'release'}, out[2]
+    return out
+
+
+def ext_target_vectors():
+    import gzip
+    import io
+    import tarfile
+    spec = importlib_spec_installer()
+
+    def archive(files, prefix='./', dirs=()):
+        raw = io.BytesIO()
+        with tarfile.open(fileobj=raw, mode='w', format=tarfile.GNU_FORMAT) as tar:
+            for name in dirs:
+                info = tarfile.TarInfo(prefix + name)
+                info.type, info.mtime = tarfile.DIRTYPE, 0
+                tar.addfile(info)
+            for name, text in files:
+                data = text.encode() if isinstance(text, str) else text
+                info = tarfile.TarInfo(prefix + name)
+                info.size, info.mtime = len(data), 0
+                tar.addfile(info, io.BytesIO(data))
+        packed = io.BytesIO()
+        with gzip.GzipFile(fileobj=packed, mode='wb', mtime=0) as stream:
+            stream.write(raw.getvalue())
+        return packed.getvalue()
+    release = ('etc/openwrt_release', "DISTRIB_ID='OpenWrt'\nDISTRIB_RELEASE='25.12.6'\n")
+    arch = ('etc/apk/arch', 'aarch64_generic\n')
+    cases = [('an MU300 payload', archive([release, arch, ('bin/busybox', 'B')])),
+             ('a U30 Pro payload', archive([release, arch, ('etc/mu300/platform', 'u30pro\n')])),
+             ('without ./', archive([release, arch], prefix='')),
+             ('an unknown platform', archive([release, arch, ('etc/mu300/platform', ' other \n')])),
+             ('an empty platform marker', archive([release, arch, ('etc/mu300/platform', '')])),
+             ('no architecture', archive([release])),
+             ('a blank architecture line', archive([release, ('etc/apk/arch', '\n aarch64\n')])),
+             ('architecture with spaces and CRLF', archive([release, ('etc/apk/arch', '  aarch64_generic \r\nx\n')])),
+             ('no release', archive([arch])),
+             ('an empty release', archive([("etc/openwrt_release", "DISTRIB_RELEASE=''\n"), arch])),
+             ('release on a later line', archive([("etc/openwrt_release", "A=1\nDISTRIB_RELEASE='24.10.2'\nB=2\n"), arch])),
+             ('release indented', archive([("etc/openwrt_release", "  DISTRIB_RELEASE='24.10.2'\n"), arch])),
+             ('a file too large to read', archive([release, ('etc/apk/arch', 'a' * 65536)])),
+             ('a directory of the name', archive([release], dirs=('etc/apk/arch',))),
+             ('the later copy counts', archive([release, arch, ('etc/apk/arch', 'x86_64\n')])),
+             ('invalid UTF-8 in the release', archive([("etc/openwrt_release", b"DISTRIB_RELEASE='25\xff'\n"), arch]))]
+    out = []
+    with tempfile.TemporaryDirectory() as td:
+        for name, data in cases:
+            (Path(td) / 'mu300-openwrt.tar.gz').write_bytes(data)
+            outcome = value_outcome(lambda: list(spec.payload_target(Path(td))))
+            out.append({'name': name, 'tar_gz': base64.b64encode(data).decode(), 'expect': outcome})
+    return out
+
+
+def importlib_spec_installer():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location('desktop_installer_vectors', TOP / 'desktop/installer.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def extension_vectors():
+    load = [{'name': name, 'zip': base64.b64encode(data).decode(), 'expect': ext_load(data)}
+            for name, data in extension_load_cases()]
+    return {'load': load, 'compatibility': ext_compatibility_vectors(), 'groups': ext_group_vectors(),
+            'origin': ext_origin_vectors(), 'payload_target': ext_target_vectors()}
+
+
 def write(path, vectors):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({'source': 'installer/engine/vectors/generate.py', 'vectors': vectors},
@@ -1620,7 +1987,8 @@ def check():
     return ((1 if changed else 0) | check_profile() | check_bundle() | check_boot() | check_storage() |
             check_kind(TRANSPORT_VECTORS, transport_vectors()) | check_kind(DESKTOP_VECTORS, desktop_vectors()) |
             check_kind(MU300_VECTORS, mu300_vectors()) | check_kind(EVIDENCE_VECTORS, evidence_vectors()) |
-            check_kind(REMOVAL_VECTORS, removal_vectors()) | check_worker())
+            check_kind(REMOVAL_VECTORS, removal_vectors()) | check_kind(EXTENSION_VECTORS, extension_vectors()) |
+            check_worker())
 
 
 def growth_templates():
@@ -1645,7 +2013,7 @@ def check_worker():
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('kind', nargs='?', choices=('sig', 'profile', 'bundle', 'boot', 'storage', 'transport', 'desktop',
-                                                'mu300', 'evidence', 'removal'))
+                                                'mu300', 'evidence', 'removal', 'extension'))
     ap.add_argument('--check', action='store_true')
     ap.add_argument('--release-index', help='directory with a signed fusion-index.json')
     ap.add_argument('--extension-catalog', help='directory with a signed fusion-extensions.json')
@@ -1685,6 +2053,9 @@ def main(argv=None):
         for name, text in growth_templates().items():
             (REMOVAL_DIR / 'growth' / name).write_bytes(text.encode())
         write(REMOVAL_VECTORS, removal_vectors())
+        return 0
+    if args.kind == 'extension':
+        write(EXTENSION_VECTORS, extension_vectors())
         return 0
     ap.error('give a kind or --check')
 

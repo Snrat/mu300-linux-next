@@ -1,0 +1,67 @@
+{
+  "mode": "--install",
+  "comment": "fusion-install --install with an unsigned extension package and no --allow-unsigned-extension: the device and the package are selected and probed, then the import refuses the package (origin); nothing is planned or written, exit 1. The same device traffic as the protocol requests up to the probe.",
+  "device": {
+    "profile": "u30air",
+    "layout": "gap-4g",
+    "openwrt": {}
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "hello"
+      },
+      {
+        "command": "devices"
+      },
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "probe",
+        "params": {
+          "serial": "<SERIAL>",
+          "method": "part"
+        }
+      }
+    ]
+  },
+  "random_gpt": true,
+  "go": {
+    "kind": "cli",
+    "args": [
+      "--install",
+      "--bundle",
+      "<BUNDLE>",
+      "--state",
+      "<STATE>",
+      "--serial",
+      "<SERIAL>",
+      "--allow-unsigned",
+      "--json",
+      "--extension",
+      "<EXTENSIONS>/alpha.fusion-ext.zip"
+    ],
+    "env": {
+      "FUSION_ANS_CONFIRM": "yes",
+      "FUSION_ANS_REBOOT": "no"
+    },
+    "exit": 1,
+    "compare": [
+      "adb",
+      "file"
+    ]
+  },
+  "extension_packages": [
+    {
+      "id": "alpha",
+      "group": "proxy"
+    }
+  ]
+}

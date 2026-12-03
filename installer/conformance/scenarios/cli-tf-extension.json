@@ -1,0 +1,101 @@
+{
+  "mode": "--tf",
+  "comment": "fusion-install --tf in answers mode with one unsigned extension package chosen (FUSION_ANS_EXTENSIONS): uploaded with its checksum and copied into the card's image by configure.sh (D29).",
+  "device": {
+    "profile": "u30air",
+    "tf": {},
+    "openwrt": {
+      "root": "tf"
+    }
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "hello"
+      },
+      {
+        "command": "devices"
+      },
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "probe",
+        "params": {
+          "serial": "<SERIAL>",
+          "method": "tf"
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "tf",
+            "extensions": [
+              "<EXTENSIONS>/delta.fusion-ext.zip"
+            ],
+            "allow_unsigned_extensions": true
+          }
+        }
+      },
+      {
+        "command": "start",
+        "params": {
+          "transaction": "<TXN>",
+          "confirmed": true
+        },
+        "wait": "terminal"
+      }
+    ]
+  },
+  "expect_final": "completed",
+  "boot_content": [
+    "boot_b"
+  ],
+  "boot_hash": "boot_b",
+  "go": {
+    "kind": "cli",
+    "args": [
+      "--tf",
+      "--bundle",
+      "<BUNDLE>",
+      "--state",
+      "<STATE>",
+      "--serial",
+      "<SERIAL>",
+      "--allow-unsigned",
+      "--json",
+      "--extension",
+      "<EXTENSIONS>/delta.fusion-ext.zip",
+      "--allow-unsigned-extension"
+    ],
+    "env": {
+      "FUSION_ANS_CONFIRM": "ERASE",
+      "FUSION_ANS_REBOOT": "no",
+      "FUSION_ANS_HOTSPOT_SSID": "",
+      "FUSION_ANS_APN": "",
+      "FUSION_ANS_EXTENSIONS": "delta"
+    },
+    "exit": 0,
+    "compare": [
+      "adb",
+      "file"
+    ],
+    "image_extensions": [
+      "delta"
+    ]
+  },
+  "extension_packages": [
+    {
+      "id": "delta",
+      "version": "2.0-3"
+    }
+  ]
+}

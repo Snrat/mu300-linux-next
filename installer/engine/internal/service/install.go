@@ -353,6 +353,7 @@ func installArgs(r txn.Record) mu300.Args {
 	args.WifiKey, _ = mapOf(r["secrets"])["wifi_key"].(string)
 	args.SSID, _ = choices["hotspot_ssid"].(string)
 	args.APN, _ = choices["apn"].(string)
+	args.Extensions = stagedExtensions(r["extensions"])
 	args.Profile, _ = mapOf(r["package"])["profile"].(string)
 	return args
 }

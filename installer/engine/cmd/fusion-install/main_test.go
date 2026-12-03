@@ -31,7 +31,11 @@ func TestUsageErrors(t *testing.T) {
 		{[]string{"--install", "--size", "NaN"}, "--size needs a positive number"},
 		{[]string{}, "no mode was given and standard input is not a terminal"},
 		{[]string{"--update", "--rollback"}, "give one mode at most"},
-		{[]string{"--rollback", "--extension", "x.apk"}, "--extension gives packages to --update"},
+		{[]string{"--rollback", "--extension", "x.apk"}, "--extension gives packages to an installation, a reinstall or --update"},
+		{[]string{"--uninstall", "--extension", "x.apk"}, "--extension gives packages to an installation"},
+		{[]string{"--boot-openwrt", "--extension", "x.apk"}, "--extension gives packages to an installation"},
+		{[]string{"--resume", "--extension", "x.apk"}, "--extension gives packages to an installation"},
+		{[]string{"--check", "--extension", "x.apk"}, "--extension gives packages to an installation"},
 		{[]string{"--update", "--answers", answers}, "line 3 uses an R2 variable"},
 	} {
 		code, _, stderr := runCLI(c.args...)
@@ -166,5 +170,16 @@ func TestSettingsQuestions(t *testing.T) {
 		if !errors.As(err, &unanswered) || unanswered.Name != c.name || strings.Contains(err.Error()+said, "short") {
 			t.Fatalf("%v: %v %q", c.answers, err, said)
 		}
+	}
+}
+
+// A mode the menu chose does not take --extension either: the usage error comes after the choice.
+func TestMenuExtensionUsage(t *testing.T) {
+	t.Setenv("FUSION_ANS_MENU", "uninstall")
+	t.Setenv("FUSION_NONINTERACTIVE", "1")
+	code, stdout, _ := runCLI("--extension", "x.fusion-ext.zip", "--json", "--state", t.TempDir(),
+		"--adb", filepath.Join(t.TempDir(), "missing-adb"))
+	if code != exitUsage || !strings.Contains(stdout, `"status":"usage"`) || !strings.Contains(stdout, "--extension gives packages") {
+		t.Fatalf("%d %q", code, stdout)
 	}
 }

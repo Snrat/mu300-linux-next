@@ -101,6 +101,8 @@ def rootfs(profile):
         'etc/uci-defaults/90-mu300': (b'#!/bin/sh\nexit 0\n', 0o755),
         'etc/init.d/mu300-vendor': (b'#!/bin/sh /etc/rc.common\nSTART=10\n', 0o755),
         'etc/openwrt_release': b"DISTRIB_ID='OpenWrt'\nDISTRIB_RELEASE='25.12.6'\n",
+        # what an extension package must match (payload_target): the release above and this architecture
+        'etc/apk/arch': b'aarch64_generic\n',
         'etc/mu300/image-version': (meta['image_version'] + '\n').encode(),
         'etc/mu300/release.json': (json.dumps(meta, indent=2) + '\n').encode(),
         'etc/mu300/conformance': (profile + '\n').encode(),

@@ -261,6 +261,50 @@ def trace(device_dir, normalizer, random_gpt=False, token=None):
     return out
 
 
+EXTENSION_APK = b'conformance extension apk ' * 16
+
+
+def extension_package(spec):
+    """An unsigned extension package (docs/EXTENSIONS.zh-CN.md) for the test bundle's OpenWrt payload, every
+    byte fixed: SPEC gives its id and optionally group, version and platforms."""
+    import io
+    ident = spec['id']
+    apk = EXTENSION_APK + ident.encode()
+    manifest = {'format': 1, 'id': ident, 'name': ident.title(), 'version': spec.get('version', '1.0-1'),
+                'description': 'conformance extension', 'openwrt': '25.12.6', 'arch': 'aarch64_generic',
+                'platforms': spec.get('platforms', ['ums9620', 'ums9632']),
+                'packages': [{'file': f'apk/{ident}-1.0-r1.apk', 'sha256': hashlib.sha256(apk).hexdigest(),
+                              'bytes': len(apk)}],
+                'world': [ident], 'sources': [{'name': ident, 'url': 'https://example.invalid/' + ident, 'license': 'MIT'}]}
+    if spec.get('group'):
+        manifest['group'] = spec['group']
+    raw = io.BytesIO()
+    with zipfile.ZipFile(raw, 'w') as z:
+        for name, data in (('extension.json', json.dumps(manifest).encode()), (f'apk/{ident}-1.0-r1.apk', apk),
+                           (f'LICENSES/{ident}.txt', b'MIT')):
+            info = zipfile.ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0))
+            info.compress_type, info.external_attr, info.create_system = zipfile.ZIP_DEFLATED, 0o100644 << 16, 3
+            z.writestr(info, data)
+    return raw.getvalue()
+
+
+def image_extensions(device_dir, work, scenario, expected):
+    """With EXPECTED (go.image_extensions, a list of ids), what differs in the extension packages the device
+    scripts placed in the image's pending folder: exactly those packages, unchanged, named
+    <id>-<version>.fusion-ext.zip (contract D29: the Python reference ignores the choice). None when they
+    match."""
+    if expected is None:
+        return None
+    specs = {spec['id']: spec for spec in scenario.get('extension_packages', [])}
+    want = {f'{ident}-{specs[ident].get("version", "1.0-1")}.fusion-ext.zip':
+            hashlib.sha256((work / 'extensions' / (ident + '.fusion-ext.zip')).read_bytes()).hexdigest() for ident in expected}
+    pending = device_dir / 'root/data/local/tmp/conformance-image/etc/mu300/extensions/pending'
+    got = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in pending.iterdir()} if pending.is_dir() else {}
+    if got != want:
+        return f'the image holds the extension packages {sorted(got)}, not {sorted(want)} (or other bytes)'
+    return None
+
+
 def leaked(secrets, result, state):
     """Where a secret the scenario's answers gave (a hotspot password) shows after a Go run: its output, or a
     file the state folder keeps (records, logs, backups). None when nowhere."""
@@ -430,6 +474,10 @@ def run_one(name, scenario_path, root, bundle, fakeadb, reference, compare=False
         # extension packages a scenario gives to an update (<EXTENSIONS>/NAME)
         (work / 'extensions').mkdir(exist_ok=True)
         (work / 'extensions' / file_name).write_text(text, encoding='utf-8')
+    for spec in scenario.get('extension_packages', []):
+        # valid unsigned extension packages for the test bundle's payload (<EXTENSIONS>/ID.fusion-ext.zip)
+        (work / 'extensions').mkdir(exist_ok=True)
+        (work / 'extensions' / (spec['id'] + '.fusion-ext.zip')).write_bytes(extension_package(spec))
     env = {'PATH': f'{work / "bin"}:/usr/local/bin:/usr/bin:/bin', 'HOME': str(home),
            'LOCALAPPDATA': str(home / 'appdata'), 'FUSION_FAKEADB_STATE': str(device_dir), 'LC_ALL': 'C.UTF-8',
            'PYTHONDONTWRITEBYTECODE': '1', 'TMPDIR': str(work),
@@ -475,7 +523,8 @@ def run_one(name, scenario_path, root, bundle, fakeadb, reference, compare=False
             if result.returncode != go.get('exit', 0):
                 return 'different', (f'exit {result.returncode}, expected {go.get("exit", 0)}\n'
                                      + (result.stderr or result.stdout)[-1500:])
-            problem = leaked(go.get('secrets', []), result, state) or pushed_settings(device_dir, go.get('settings'))
+            problem = (leaked(go.get('secrets', []), result, state) or pushed_settings(device_dir, go.get('settings')) or
+                       image_extensions(device_dir, work, scenario, go.get('image_extensions')))
             if problem:
                 return 'different', problem
             # with "text" compared, the output lines, as the reference records what its entry says
@@ -564,14 +613,28 @@ def run_one(name, scenario_path, root, bundle, fakeadb, reference, compare=False
     if not reference:
         # differences the contract registers (section 9): the baseline text the Go engine replaces (in the
         # lines that contain line_contains, when given), a pattern masked on both sides where the Go
-        # value is not fixed (the boot-content observation then compares what the masked bytes hold), or
-        # baseline observations the Go engine does not make (absent: the lines a pattern finds)
+        # value is not fixed (the boot-content observation then compares what the masked bytes hold),
+        # baseline observations the Go engine does not make (absent: the lines a pattern finds), or Go
+        # observations the reference does not make (extra; checked on their own, e.g. image_extensions)
         for rule in json.loads(DIFFERENCES.read_text(encoding='utf-8')).get(name, []):
             if not re.fullmatch(r'D\d+', rule.get('contract', '')):
                 raise ValueError(f'{name}: a difference must name its contract entry')
             if 'absent' in rule:
                 pattern = re.compile(rule['absent'])
                 expected = [line for line in expected if not pattern.search(line)]
+                continue
+            if 'extra' in rule:
+                # with preceding: also the line right before an extra one when it matches (an upload's mkdir
+                # of a parent folder whose text does not name the extra file)
+                pattern = re.compile(rule['extra'])
+                before = re.compile(rule['preceding']) if 'preceding' in rule else None
+                kept = []
+                for line in lines:
+                    if not pattern.search(line):
+                        kept.append(line)
+                    elif before is not None and kept and before.search(kept[-1]):
+                        kept.pop()
+                lines = kept
                 continue
             if 'pattern' in rule:
                 pattern = re.compile(rule['pattern'])

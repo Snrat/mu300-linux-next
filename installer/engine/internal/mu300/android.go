@@ -63,6 +63,8 @@ type Args struct {
 	SSID    string // the hotspot name the user chose (D28), "" for Android's or a generated one
 	APN     string // the APN the user chose (D28), "" for the SIM's default
 	GrowFS  bool
+	// Extensions are the extension packages the installation places in the image (D29).
+	Extensions []StagedExtension
 	// FormatUserdata is the confirmed plan's choice to erase Android data.
 	FormatUserdata bool
 	Profile        string // the package's profile ("mu300-family", "u30pro", "f50pro")

@@ -224,6 +224,10 @@ func (s *Service) Plan(params map[string]any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	extensions, err := s.planExtensions(method, choices)
+	if err != nil {
+		return nil, err
+	}
 	device, client, err := s.Probe(serial, method)
 	if err != nil {
 		return nil, err
@@ -284,6 +288,9 @@ func (s *Service) Plan(params map[string]any) (any, error) {
 	}
 	directory, _ := s.Store.Directory(record["id"].(string))
 	record["data_directory"] = directory
+	if extensions != nil {
+		record["extensions"] = extensions
+	}
 	// the password of a hotspot the user named, or one the installation may use when it generates the
 	// hotspot; either leaves the record when the installation completes (D6)
 	if hotspotKey == "" {

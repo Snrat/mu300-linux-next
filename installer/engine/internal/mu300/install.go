@@ -348,6 +348,9 @@ func (a *Android) preparePayload(p *Package, tf, withRootfs bool) error {
 		if _, err := a.Push(p.file("mu300-openwrt.tar.gz"), "mu300-openwrt.tar.gz"); err != nil {
 			return err
 		}
+		if err := a.pushExtensions(); err != nil {
+			return err
+		}
 	}
 	if _, err := a.Shell("chmod 755 "+a.BB+" "+a.P+"/*.sh", true); err != nil {
 		return err

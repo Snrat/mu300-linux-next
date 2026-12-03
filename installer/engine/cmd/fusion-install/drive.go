@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/extension"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/questions"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/service"
@@ -128,6 +129,8 @@ func mapOf(v any) map[string]any {
 }
 
 func stringOf(v any) string { s, _ := v.(string); return s }
+
+func anyList(v any) []any { list, _ := v.([]any); return list }
 
 // size is the driver's size(): bytes as GiB with two decimals, ? for anything else.
 func size(v any) string {
@@ -379,6 +382,11 @@ func (d *driver) run(serial string, device, plan map[string]any, lines []string,
 	d.out.say("Device / 设备: %v (%v), Android slot %v", device["model"], device["profile"], device["slot"])
 	d.out.event("info", map[string]any{"key": "device", "value": map[string]any{"model": device["model"],
 		"profile": device["profile"], "slot": device["slot"]}})
+	for _, item := range anyList(plan["extensions"]) {
+		r := mapOf(item)
+		lines = append(lines, fmt.Sprintf("Extension placed in the image; OpenWrt installs it at first boot / "+
+			"放进镜像的扩展包，OpenWrt 首次开机时安装: %v %v", r["id"], r["version"]))
+	}
 	for _, line := range lines {
 		d.out.say("  %s", line)
 	}
@@ -400,14 +408,17 @@ func (d *driver) run(serial string, device, plan map[string]any, lines []string,
 }
 
 // operate plans METHOD (part or uninstall) with Android's data kept, confirms it and runs it.
-func (d *driver) operate(method, serial, address string, sizeGiB float64, allowUnsigned bool) (int, error) {
-	serial, device, err := d.prepare(method, serial, address, allowUnsigned)
+func (d *driver) operate(method string, o options) (int, error) {
+	serial, device, err := d.prepare(method, o.serial, o.address, o.allowUnsigned)
 	if err != nil {
 		return 0, err
 	}
 	choices := map[string]any{"method": method}
 	if method != "uninstall" {
-		choices["size_gib"] = sizeGiB
+		if err := d.chooseExtensions(choices, o); err != nil {
+			return 0, err
+		}
+		choices["size_gib"] = o.size
 	}
 	plan, err := d.plan(serial, choices)
 	if err != nil {
@@ -438,6 +449,11 @@ func (d *driver) other(mode string, o options) (int, error) {
 		return 0, err
 	}
 	choices := map[string]any{"method": method}
+	if method != "boot" {
+		if err := d.chooseExtensions(choices, o); err != nil {
+			return 0, err
+		}
+	}
 	if method == "part" {
 		size := o.size
 		if !o.sizeGiven {
@@ -493,6 +509,79 @@ func (d *driver) other(mode string, o options) (int, error) {
 	}
 	lines, word := otherSummary(method, device, steps)
 	return d.run(serial, device, plan, lines, word)
+}
+
+// chooseExtensions imports the --extension files for the selected package and asks which of them the image
+// gets (R2's choose_extensions, through the engine: D29). FUSION_ANS_EXTENSIONS is their ids separated by
+// commas; empty, the default, installs none. At most one of each mutually exclusive group. The chosen files
+// become the plan's choice extensions; a file the engine refuses ends the program before anything is written.
+func (d *driver) chooseExtensions(choices map[string]any, o options) error {
+	if len(o.extensions) == 0 {
+		return nil
+	}
+	imported, err := d.svc.ImportExtensions(o.extensions, o.allowUnsignedExtension)
+	if err != nil {
+		return err
+	}
+	listed := []any{}
+	d.out.say("Extension packages; none is installed unless chosen / 扩展包，默认不安装:")
+	for _, i := range imported {
+		origin := "signed by / 签名者: " + i.Signer
+		if i.Signer == "" {
+			origin = "not signed, integrity checked only (" + service.UnsignedExtensionFlag + ") / 未签名，只校验了完整性"
+		}
+		group := ""
+		if i.Ext.Group != "" {
+			group = "; one of the group / 互斥组 " + i.Ext.Group
+		}
+		d.out.say("  %s: %s, %s%s", i.Ext.ID, i.Label(), origin, group)
+		listed = append(listed, map[string]any{"id": i.Ext.ID, "name": i.Ext.Name, "version": i.Ext.Version,
+			"group": i.Ext.Group, "bytes": i.Ext.PayloadBytes(), "signer": i.Signer})
+	}
+	d.out.event("info", map[string]any{"key": "extensions", "value": listed})
+	answer, err := d.ask.Ask("FUSION_ANS_EXTENSIONS", "Extensions to install, their ids separated by commas (empty: none) / "+
+		"要安装的扩展 id，用逗号分隔（留空不装）: ", "")
+	if err != nil {
+		return err
+	}
+	var selected []service.Imported
+	for _, id := range strings.Split(answer, ",") {
+		if id = strings.TrimSpace(id); id == "" {
+			continue
+		}
+		found := false
+		for _, i := range imported {
+			if i.Ext.ID == id {
+				selected, found = append(selected, i), true
+				break
+			}
+		}
+		if !found {
+			return &questions.Unanswered{Name: "FUSION_ANS_EXTENSIONS", Message: "No imported extension has the id " + id +
+				" / 没有导入 id 为 " + id + " 的扩展"}
+		}
+	}
+	exts := make([]*extension.Extension, len(selected))
+	for n, i := range selected {
+		exts[n] = i.Ext
+	}
+	if err := extension.CheckGroups(exts); err != nil {
+		return &questions.Unanswered{Name: "FUSION_ANS_EXTENSIONS", Message: err.Error()}
+	}
+	if len(selected) == 0 {
+		d.out.say("No extension selected / 未选择扩展包")
+		return nil
+	}
+	files := []any{}
+	for _, i := range selected {
+		d.out.say("Extension selected; OpenWrt installs it at first boot / 已选扩展，OpenWrt 首次开机时安装: %s", i.Label())
+		files = append(files, i.Ext.Path)
+	}
+	choices["extensions"] = files
+	if o.allowUnsignedExtension {
+		choices["allow_unsigned_extensions"] = true
+	}
+	return nil
 }
 
 // settings asks the device settings of an "Other" installation (R2's settings(), D28): the hotspot name
@@ -833,9 +922,9 @@ func drive(mode string, svc *service.Service, s session, o options) int {
 	var err error
 	switch mode {
 	case "install":
-		code, err = d.operate("part", o.serial, o.address, o.size, o.allowUnsigned)
+		code, err = d.operate("part", o)
 	case "uninstall":
-		code, err = d.operate("uninstall", o.serial, o.address, o.size, o.allowUnsigned)
+		code, err = d.operate("uninstall", o)
 	case "resume":
 		code, err = d.resume(o.resume, o.serial)
 	default:
