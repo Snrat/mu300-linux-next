@@ -1,0 +1,36 @@
+{"boot": 0, "cmd": "root", "exit": 0, "kind": "ssh-auth"}
+{"boot": 0, "by": "release", "cmd": "cat /etc/mu300/release.json", "exit": 0, "kind": "ssh"}
+{"boot": 0, "by": "exec", "cmd": "test -d /mnt/mu300-disk/openwrt", "exit": 0, "kind": "ssh"}
+{"boot": 0, "by": "free-space", "cmd": "df -k /mnt/mu300-disk | awk 'NR==2 {print $4}'", "exit": 0, "kind": "ssh"}
+{"boot": 0, "by": "exec", "cmd": "rm -rf /mnt/mu300-disk/.fusion-update/upload && mkdir -p /mnt/mu300-disk/.fusion-update/upload/updater", "exit": 0, "kind": "ssh"}
+{"boot": 0, "by": "builtin:upload", "cmd": "cat > /mnt/mu300-disk/.fusion-update/upload/updater/fusion-update", "exit": 0, "kind": "ssh", "sha256": "7c4400742427dcf389e48822cb72ec88544deefc1b0909c7d4bb48bb87327a62", "size": 24443}
+{"boot": 0, "by": "builtin:upload", "cmd": "cat > /mnt/mu300-disk/.fusion-update/upload/updater/mu300-update", "exit": 0, "kind": "ssh", "sha256": "0a06b0a2522b846b9f46eddd93b6963dee9dba5223ec3e6218c103b35952a95e", "size": 64394}
+{"boot": 0, "by": "builtin:upload", "cmd": "cat > /mnt/mu300-disk/.fusion-update/upload/updater/fusion_update.py", "exit": 0, "kind": "ssh", "sha256": "19fa420fd688fa1fa918d019ca6940de01bdb1a112bf82660e2701c9de273fb1", "size": 39819}
+{"boot": 0, "by": "builtin:upload", "cmd": "cat > /mnt/mu300-disk/.fusion-update/upload/updater/fusion_signature.py", "exit": 0, "kind": "ssh", "sha256": "d18598e1a7bd27e21ab07de4ee5ccc64d7c4100e99026325b1c1f62e2b507281", "size": 10919}
+{"boot": 0, "by": "builtin:upload", "cmd": "cat > /mnt/mu300-disk/.fusion-update/upload/updater/fusion_index.py", "exit": 0, "kind": "ssh", "sha256": "9f1dae4ec0621c5c27d730641d7624a9e59e63bc8c091d5c0734fa2f42db2cf4", "size": 6192}
+{"boot": 0, "by": "builtin:upload", "cmd": "cat > /mnt/mu300-disk/.fusion-update/upload/updater/fusion_components.py", "exit": 0, "kind": "ssh", "sha256": "0d22535aaf1361a339164fcd17669d1ac8e342aab80ebd8cbc49e02b952bb749", "size": 7205}
+{"boot": 0, "by": "builtin:upload", "cmd": "cat > /mnt/mu300-disk/.fusion-update/upload/updater/fusion_extensions.py", "exit": 0, "kind": "ssh", "sha256": "52e3ed7a9a7ef1ad1aeb8a7cd80ee5d3c40742e5a6e1db80d842726a8c261c02", "size": 7352}
+{"boot": 0, "by": "builtin:upload", "cmd": "cat > /mnt/mu300-disk/.fusion-update/upload/updater/extension.py", "exit": 0, "kind": "ssh", "sha256": "0a4379c22c0e0147eeb9a795d8d7c210a6256a218e7afcb3ae6a10df63562e52", "size": 20924}
+{"boot": 0, "by": "builtin:upload", "cmd": "cat > /mnt/mu300-disk/.fusion-update/upload/updater/fusion-signers", "exit": 0, "kind": "ssh", "sha256": "a35cfeb830263bb4b4b297793161dbe31cb3d97aeda47b5a1aad05ccb3d6e51e", "size": 1148}
+{"boot": 0, "by": "exec", "cmd": "sha256sum /mnt/mu300-disk/.fusion-update/upload/updater/fusion-update /mnt/mu300-disk/.fusion-update/upload/updater/mu300-update /mnt/mu300-disk/.fusion-update/upload/updater/fusion_update.py /mnt/mu300-disk/.fusion-update/upload/updater/fusion_signature.py /mnt/mu300-disk/.fusion-update/upload/updater/fusion_index.py /mnt/mu300-disk/.fusion-update/upload/updater/fusion_components.py /mnt/mu300-disk/.fusion-update/upload/updater/fusion_extensions.py /mnt/mu300-disk/.fusion-update/upload/updater/extension.py /mnt/mu300-disk/.fusion-update/upload/updater/fusion-signers", "exit": 0, "kind": "ssh"}
+{"boot": 0, "by": "exec", "cmd": "chmod 755 /mnt/mu300-disk/.fusion-update/upload/updater/fusion-update /mnt/mu300-disk/.fusion-update/upload/updater/fusion_update.py", "exit": 0, "kind": "ssh"}
+{"boot": 0, "by": "builtin:upload", "cmd": "cat > /mnt/mu300-disk/.fusion-update/upload/MU300-fusion-0.0.0-mu300.zip", "exit": 0, "kind": "ssh", "sha256": "zip:6f7a8b03b8d7b5aac2d09c954aa3f816d682dfaa6a38ceffedefe490ff498d88", "size": "<ZIP>"}
+{"boot": 0, "by": "exec", "cmd": "sha256sum /mnt/mu300-disk/.fusion-update/upload/MU300-fusion-0.0.0-mu300.zip", "exit": 0, "kind": "ssh"}
+{"boot": 0, "by": "device-clock", "cmd": "date +%s", "exit": 0, "kind": "ssh"}
+{"boot": 0, "by": "start-fusion-update", "cmd": "setsid sh -c 'exec </dev/null >>/mnt/mu300-disk/.fusion-update/upload/remote.log 2>&1; FUSION_UPDATE_LIB=/mnt/mu300-disk/.fusion-update/upload/updater MU300_UPDATE_LIB=/mnt/mu300-disk/.fusion-update/upload/updater/mu300-update sh /mnt/mu300-disk/.fusion-update/upload/updater/fusion-update apply --bundle /mnt/mu300-disk/.fusion-update/upload/MU300-fusion-0.0.0-mu300.zip --reboot' >/dev/null 2>&1 &", "exit": 0, "kind": "ssh"}
+{"boot": 0, "by": "update-status", "cmd": "cat /mnt/mu300-disk/.fusion-update/status.json 2>/dev/null", "exit": 0, "kind": "ssh"}
+{"boot": 0, "by": "update-status", "cmd": "cat /mnt/mu300-disk/.fusion-update/status.json 2>/dev/null", "exit": 0, "kind": "ssh"}
+{"boot": 0, "by": "update-log", "cmd": "tail -n 20 /mnt/mu300-disk/.fusion-update/upload/remote.log", "exit": 0, "kind": "ssh"}
+{"kind": "text", "line": "SSH password of root@192.168.77.1 / 192.168.77.1 的 root 密码:"}
+{"kind": "text", "line": "Preparing the mu300 files of fusion-0.0.0 / 正在准备本机型文件…"}
+{"kind": "text", "line": "Device / 设备: root@192.168.77.1 · mu300"}
+{"kind": "text", "line": "Installed / 当前版本: fusion-0.0.0-pre"}
+{"kind": "text", "line": "Update to / 升级到: fusion-0.0.0 (signed by conformance, upload 0 MiB)"}
+{"kind": "text", "line": "Settings, accounts, vendor files and your packages are kept, installed extensions are installed again; the old system stays for --rollback. The device restarts when it is done. / 设置、账号、厂商文件和自装软件包会保留，已装扩展会重新安装；旧系统保留可回退；完成后设备会重启。"}
+{"kind": "text", "line": "Type yes to start / 输入 yes 开始:"}
+{"kind": "text", "line": "Installing on the device; keep it powered / 正在设备上安装，请保持供电"}
+{"kind": "text", "line": "  verify: Checking the bundle"}
+{"kind": "text", "line": "  verify: The signature does not verify"}
+{"kind": "text", "line": "Fusion installer: the device stopped: The signature does not verify; nothing was switched unless it says so. Its record: /mnt/mu300-disk/.fusion-update/status.json and /mnt/mu300-disk/.fusion-update/upload/remote.log"}
+{"kind": "text", "line": "fusion-update: the signature does not verify"}
+{"kind": "text", "line": ""}

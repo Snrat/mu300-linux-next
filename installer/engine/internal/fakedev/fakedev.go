@@ -48,10 +48,16 @@ type Rule struct {
 	MinBoots int    `json:"min_boots,omitempty"` // only after this many reboots
 	MaxBoots *int   `json:"max_boots,omitempty"` // only up to this many reboots
 	Out      string `json:"out,omitempty"`
-	OutFile  string `json:"out_file,omitempty"` // a file of the state directory, written to stdout
-	Err      string `json:"err,omitempty"`
-	Exit     int    `json:"exit,omitempty"`
-	Exec     bool   `json:"exec,omitempty"` // storage level: run it, the rule only labels it
+	// Outs are successive answers of an SSH rule (a device status that changes while it is read): the
+	// rule's n-th call writes Outs[n], the last one repeats. Such a rule needs a Label (its call count).
+	Outs []string `json:"outs,omitempty"`
+	// Reboot (SSH) restarts the device after the call that answers the last of Outs (after every call
+	// without Outs): the boot count rises, so min_boots rules describe the restarted system.
+	Reboot  bool   `json:"reboot,omitempty"`
+	OutFile string `json:"out_file,omitempty"` // a file of the state directory, written to stdout
+	Err     string `json:"err,omitempty"`
+	Exit    int    `json:"exit,omitempty"`
+	Exec    bool   `json:"exec,omitempty"` // storage level: run it, the rule only labels it
 	// Replace changes the command an exec rule runs (the trace keeps the original): pairs of text and
 	// replacement, "{{DIR}}" being the device directory, e.g. a device script that reads Android's own
 	// vendor files replaced by a stand-in of the device directory.
@@ -119,6 +125,7 @@ type Mount struct {
 // Runtime is runtime.json.
 type Runtime struct {
 	Boots     int               `json:"boots"`
+	Calls     map[string]int    `json:"calls,omitempty"` // SSH rules with outs: label -> calls so far
 	Connected []Device          `json:"connected,omitempty"`
 	Props     map[string]string `json:"props,omitempty"`
 }
@@ -183,6 +190,9 @@ func Open(dir string) (*Fake, error) {
 func compile(rules []Rule, what string) error {
 	for i := range rules {
 		var err error
+		if len(rules[i].Outs) > 0 && rules[i].Label == "" {
+			return fmt.Errorf("%s %d: outs need a label", what, i)
+		}
 		if rules[i].re, err = regexp.Compile(rules[i].Re); err != nil {
 			return fmt.Errorf("device.json %s %d: %w", what, i, err)
 		}

@@ -1,0 +1,6 @@
+{"boot": 0, "cmd": "root", "exit": 0, "kind": "ssh-auth"}
+{"boot": 0, "by": "release", "cmd": "cat /etc/mu300/release.json", "exit": 0, "kind": "ssh"}
+{"boot": 0, "by": "exec", "cmd": "test -d /mnt/mu300-disk/openwrt", "exit": 0, "kind": "ssh"}
+{"boot": 0, "by": "free-space", "cmd": "df -k /mnt/mu300-disk | awk 'NR==2 {print $4}'", "exit": 0, "kind": "ssh"}
+{"kind": "text", "line": "SSH password of root@192.168.77.1 / 192.168.77.1 的 root 密码:"}
+{"kind": "text", "line": "Fusion installer: fusion-0.0.0 is not newer than the installed fusion-0.0.0; use --rollback to go back"}

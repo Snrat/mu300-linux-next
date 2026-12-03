@@ -1,0 +1,80 @@
+{
+  "mode": "--update",
+  "comment": "fusion-install --update over SSH: a wrong password asked again, the model ZIP, the checked updater and an extension package uploaded, fusion-update started in the background, its status followed (an earlier run's status ignored, a repeated line said once) until the device restarts into the new version; exit 0.",
+  "device": {
+    "profile": "u30air",
+    "layout": "installed",
+    "openwrt": {
+      "fusion": {
+        "installed": "fusion-0.0.0-pre-r20261101.000000-g0123456-sconform",
+        "after": "fusion-0.0.0-r20261202.000000-g01234567-sconform",
+        "statuses": [
+          {
+            "operation": "apply",
+            "time": 1764719000,
+            "stage": "done",
+            "message": "an earlier update",
+            "result": "done"
+          },
+          {
+            "operation": "apply",
+            "stage": "verify",
+            "message": "Checking the bundle"
+          },
+          {
+            "operation": "apply",
+            "stage": "verify",
+            "message": "Checking the bundle"
+          },
+          {
+            "operation": "apply",
+            "stage": "switch",
+            "message": "Switching to the new system",
+            "result": "done"
+          }
+        ]
+      }
+    }
+  },
+  "bundle": {
+    "signature": "conformance"
+  },
+  "extension_files": {
+    "luci-app-demo.apk": "demo extension package\n"
+  },
+  "reference": {
+    "kind": "remote",
+    "mode": "update",
+    "answers": [
+      "wrong",
+      "root",
+      "yes"
+    ],
+    "extensions": [
+      "<EXTENSIONS>/luci-app-demo.apk"
+    ]
+  },
+  "expect_text": "Updated to fusion-0.0.0",
+  "go": {
+    "kind": "cli",
+    "args": [
+      "--update",
+      "--bundle",
+      "<BUNDLE>",
+      "--host",
+      "192.168.77.1",
+      "--extension",
+      "<EXTENSIONS>/luci-app-demo.apk"
+    ],
+    "stdin": [
+      "wrong",
+      "root",
+      "yes"
+    ],
+    "exit": 0,
+    "compare": [
+      "adb",
+      "text"
+    ]
+  }
+}

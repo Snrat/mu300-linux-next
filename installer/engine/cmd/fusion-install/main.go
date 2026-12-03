@@ -1,10 +1,12 @@
 // Command fusion-install is the MU300 Fusion installer (docs/INSTALLER-CONTRACT.zh-CN.md). This build
-// provides the read-only modes and the protocol server: --devices, --check, --backup and --protocol.
-// The writing modes follow in phase G3; until then they are refused, never approximated.
+// provides the read-only modes, the protocol server and the update over SSH: --devices, --check, --backup,
+// --protocol, --update and --rollback. The other writing modes follow in phase G3; until then they are
+// refused, never approximated.
 package main
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -13,26 +15,32 @@ import (
 	"runtime"
 	"runtime/debug"
 	"strings"
+	"time"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/bundle"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pkg"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/questions"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/service"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/sig"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/update"
 )
 
 // Exit codes (contract section 4).
 const (
-	exitCompleted = 0
-	exitFailed    = 1
-	exitUsage     = 2
+	exitCompleted  = 0
+	exitFailed     = 1
+	exitUsage      = 2
+	exitUnanswered = 4
+	exitDeclined   = 130
 )
 
-var readModes = []string{"devices", "check", "backup", "protocol"}
-var laterModes = []string{"install", "uninstall", "update", "rollback", "tf", "part", "reinstall-part", "boot-openwrt"}
+var readModes = []string{"devices", "check", "backup", "protocol", "update", "rollback"}
+var laterModes = []string{"install", "uninstall", "tf", "part", "reinstall-part", "boot-openwrt"}
 
 type output struct {
 	json   bool
@@ -114,11 +122,13 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	packageRoot := flags.String("package-root", "", "--protocol: the package or bundle")
 	dataDir := flags.String("data-dir", "", "--protocol: the records (default: the user's application data)")
 	showVersion := flags.Bool("version", false, "print the version")
-	var unused extensions
-	for _, name := range []string{"answers", "host", "size", "address", "backup-dir"} {
+	host := flags.String("host", update.DefaultHost, "the OpenWrt address for --update and --rollback")
+	answersFile := flags.String("answers", "", "answer the questions from this file (FUSION_ANS_* lines)")
+	var given extensions
+	flags.Var(&given, "extension", "--update: an extension package for the new system (repeatable)")
+	for _, name := range []string{"size", "address", "backup-dir"} {
 		flags.String(name, "", "(G3)")
 	}
-	flags.Var(&unused, "extension", "(G3)")
 	flags.Bool("pause", false, "")
 	flags.Bool("no-pause", false, "")
 	flags.Bool("allow-unsigned-extension", false, "(G3)")
@@ -151,11 +161,21 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if len(chosen) == 1 {
 			what = "--" + chosen[0] + " is not in this build yet"
 		}
-		fmt.Fprintf(stderr, "fusion-install: %s; this build provides --devices, --check, --backup and --protocol / "+
-			"此版本只提供只读模式和协议服务\n", what)
+		fmt.Fprintf(stderr, "fusion-install: %s; this build provides --devices, --check, --backup, --protocol, --update "+
+			"and --rollback / 此版本只提供只读模式、协议服务和经 SSH 的升级、回退\n", what)
 		return exitUsage
 	}
 	mode := chosen[0]
+	if len(given) > 0 && mode != "update" {
+		fmt.Fprintln(stderr, "fusion-install: --extension gives packages to --update in this build / --extension 只用于 --update")
+		return exitUsage
+	}
+	// the answers are read (and the secrets leave this process's environment) before anything else runs
+	answers, err := questions.Load(*answersFile, *jsonOut)
+	if err != nil {
+		fmt.Fprintln(stderr, "fusion-install:", err)
+		return exitUsage
+	}
 	if mode == "protocol" {
 		if *packageRoot == "" {
 			fmt.Fprintln(stderr, "fusion-install: --protocol needs --package-root")
@@ -183,6 +203,21 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		*state = filepath.Join(root, "fusion-state")
 	}
 	out.event("hello", map[string]any{"program": "fusion-install", "version": version(), "mode": "--" + mode})
+	if mode == "update" || mode == "rollback" {
+		ask := questions.New(answers, stdin, out.text, func(fields map[string]any) { out.event("question", fields) })
+		err := remoteMode(mode, root, *host, given, *allowUnsigned, ask, out)
+		switch {
+		case err == nil:
+			return out.done("completed", exitCompleted, "", nil)
+		case errors.Is(err, update.ErrDeclined):
+			return out.done("declined", exitDeclined, err.Error(), nil)
+		case questions.IsUnanswered(err):
+			out.say("Fusion installer: %s", err.Error())
+			return out.done("unanswered", exitUnanswered, err.Error(), nil)
+		}
+		out.say("Fusion installer: %s", err.Error())
+		return out.done("failed", exitFailed, pyerr.Format(err), nil)
+	}
 	store, err := txn.Open(*state)
 	if err != nil {
 		return out.done("failed", exitFailed, err.Error(), nil)
@@ -215,6 +250,44 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return out.done("failed", exitFailed, pyerr.Format(err), nil)
 	}
 	return code
+}
+
+// remoteMode updates or rolls back an installed Fusion OpenWrt over SSH (no ADB, no Android change). The
+// updater it uploads must match the digests of the bundle's signed catalog (contract D25); --update sends
+// a signed bundle only, as the device installs signed releases only.
+func remoteMode(mode, root, host string, extensions []string, allowUnsigned bool, ask *questions.Asker, out *output) error {
+	b, err := pkg.OpenBundle(root, allowUnsigned && mode == "rollback", time.Now())
+	if err != nil {
+		return err
+	}
+	defer b.Close()
+	if b.Signer == "" {
+		out.say("WARNING: unsigned bundle, its origin is not verified / 警告：未签名的通用包，来源未经验证")
+	}
+	updater, err := update.LoadUpdater(b.Open, b.Catalog)
+	if err != nil {
+		return err
+	}
+	dialer := &update.Dialer{Host: host}
+	attempts := 3
+	if !ask.Interactive() {
+		attempts = 1
+	}
+	s := &update.Session{
+		Host:     host,
+		Password: func(prompt string) (string, error) { return ask.Secret("FUSION_ANS_SSH_PASSWORD", prompt) },
+		Confirm:  func(prompt string) (string, error) { return ask.Ask("FUSION_ANS_CONFIRM", prompt, "") },
+		Attempts: attempts,
+		Open:     dialer.Open,
+		Say:      func(line string) { out.say("%s", line) },
+		Sleep:    time.Sleep,
+		Now:      time.Now,
+	}
+	if mode == "rollback" {
+		return s.Rollback(updater)
+	}
+	return s.Update(&update.Bundle{Open: b.Open, Catalog: b.Catalog, Raw: b.Raw, Armored: *b.Armored,
+		Signers: sig.Signers, Signer: b.Signer}, updater, extensions)
 }
 
 func contains(list []string, item string) bool {

@@ -403,7 +403,9 @@ func IsBundle(path string) bool {
 type Bundle struct {
 	Open    bundle.Opener
 	Catalog *bundle.Catalog
-	Signer  string // "" for an unsigned bundle the caller allowed
+	Signer  string  // "" for an unsigned bundle the caller allowed
+	Raw     []byte  // the catalog's exact bytes
+	Armored *string // its signature (nil: unsigned)
 	close   func()
 }
 
@@ -455,6 +457,7 @@ func OpenBundle(path string, allowUnsigned bool, now time.Time) (*Bundle, error)
 		b.Close()
 		return nil, err
 	}
+	b.Raw, b.Armored = raw, armored
 	return b, nil
 }
 

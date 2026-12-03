@@ -39,8 +39,8 @@
 | `--install` | 新建独立分区安装 OpenWrt，保留 Android 数据（方法 `part`；GPT 空闲区优先，否则在线 F2FS 缩容）；计划要格式化 Android 数据时拒绝，什么都不写 | `driver.operate(..., 'part')`、`driver.refusal` |
 | `--uninstall` | 删除 OpenWrt 分区，空间还给 Android，保留 Android 数据；计划要求格式化时拒绝 | `driver.operate(..., 'uninstall')` |
 | `--resume [ID]` | 继续未完成的操作。省略 ID 时：只有一条未完成记录就用它，多条则提问 `FUSION_ANS_RESUME` | `driver.resume`、`desktop --resume` |
-| `--update` | 经 SSH 把已安装的 Fusion OpenWrt 升级到本包版本，保留设置 | `fusion_remote.update` |
-| `--rollback` | 经 SSH 回退到设备保留的上一版本 | `fusion_remote.rollback` |
+| `--update` | 经 SSH 把已安装的 Fusion OpenWrt 升级到本包版本，保留设置。只接受有效签名的包；上传的设备端更新程序要与签名目录的 `updater` 表相符（D25） | `fusion_remote.update` |
+| `--rollback` | 经 SSH 回退到设备保留的上一版本。上传的更新程序同样按签名目录核对，所以包要有有效签名，或给 `--allow-unsigned`（D25） | `fusion_remote.rollback` |
 | `--tf` | 安装到 TF 卡（会格式化所选 TF 分区） | `desktop --tf` |
 | `--part` | 独立内置分区，可选格式化 Android 数据（“其他”菜单的格式化安装） | `desktop --part`（含 `--format-userdata`） |
 | `--reinstall-part` | 重装已有的 OpenWrt 分区（清空该分区及其设置） | `desktop --reinstall-part` |
@@ -147,7 +147,7 @@
 
 ### 3.1 文字
 
-中英双语，一行一句，写到标准输出；`--json` 时改写到标准错误。序列号和 CID 只显示后四位（`••••1234`），秘密不显示。
+中英双语，一行一句，写到标准输出；`--json` 时改写到标准错误。序列号和 CID 只显示后四位（`••••1234`），秘密不显示。交互模式下标准输入不是终端时（答案来自管道，没有回显），提示之后补一个换行，每个提示独占一行；R2 不补。
 
 ### 3.2 JSON 事件（`--json`）
 
@@ -297,6 +297,8 @@
 - 上传：经 `cat > 目标`（dropbear 没有 SFTP），上传后 `sha256sum` 比对；不改设备端的 umask，与 `fusion_remote` 相同。
 - 设备端时间用 `date +%s` 取，状态文件的时间只与设备时间比较。
 - 升级前检查：机型在包里、新版本比已装的新（`version_key`）、Linux 分区剩余空间 ≥ 上传大小 + 1.5 GiB；完成后要求重启后的版本以新版本号加 `-r` 开头。
+- 上传的更新程序是包里 `fusion-update/` 的九个文件（`fusion_remote.UPDATER_FILES` 的顺序），登录前逐个与签名目录的 `updater` 表核对（D25），上传的是核对过的内容。机型 ZIP 的成员与 R2 相同（D26）。
+- 设备重启后的重连：先等 20 秒，再最多试 60 次、每次间隔 10 秒；主机密钥变了立即停下（D7）。
 
 ## 8. 机型配置数据
 
@@ -345,11 +347,14 @@
 | D22 | 在未就绪的设备上规划（`plan`）时报“设备尚未就绪”；R2 后端先做在线缩容检查，读不到存储清单而报 `KeyError: 'storage'` | 参考实现的缺陷；设备通信相同，只是错误文字（对照工具 `differences.json`） |
 | D23 | 启动镜像里安装时压缩的两段（设备的 Android 运行库、桌面段）用引擎自己的 LZ4 压缩器（哈希链查 64 个位置，加一步懒惰匹配），不是 liblz4 的 HC-12。上传的镜像字节，以及以镜像 SHA-256 命名的效果 `boot-and-misc-<前 16 位>`，都与 R2 不同；解开后的内容相同。每个块压缩后先解开比对，不一致就在写入前停止 | liblz4 HC-12 的移植庞大，且绑定一个 liblz4 版本（R2 自己的字节也随主机的 liblz4 变）。在 U30 Air 的真实运行库和桌面段上只比 HC-12 大 1.6%（约 0.12 MB）。对照工具用“解开后的 boot 内容”观察来比较分区（`boot_content`），并屏蔽这两处字节 |
 | D24 | 记录的 JSON 文本不同：Go 的记录按键名排序写出，数字写法也可能不同，内容相同。所以 `records` 报告的字节数、导出 ZIP 的字节和成员顺序、`diagnostics` 记录摘要的键序都与 R2 不同 | Go 不保留 JSON 对象的插入顺序；这些都只给人看或用于恢复，读回的内容相同。对照工具比较导出 ZIP 的成员名和解析后的内容、诊断摘要解析后的 JSON，以及记录的文件数 |
+| D25 | `--update`、`--rollback` 上传的设备端更新程序（包里 `fusion-update/` 的九个文件）必须与签名目录的 `updater` 表（文件名 → SHA-256，`tools/fusion-bundle.py` 写入）逐个相符，否则在登录前拒绝；所以 `--rollback` 也要验包的签名（未签名的包要 `--allow-unsigned`）。R2 直接上传 `fusion-update/`，不核对，`--rollback` 也不验签。没有 `updater` 表的包（R2 及更早）不能由 Go 版升级 | 这些文件在设备上以 root 运行，还带着设备用来验包的签名者名单，原来不在签名覆盖之内；与 D19 同理，包不能给自己作保 |
+| D26 | 上传的机型 ZIP 字节不同：Go 版成员时间固定为 1980-01-01，ZIP 结构（扩展字段、数据描述符）也不同；成员顺序和内容与 R2 相同（目录、签名、签名者名单，再按 SHA-256 排序的本机型组件）。ZIP 里的 `fusion-signers` 成员是程序内置的名单，R2 写包里的文件；正式包里两者相同，设备也不读这个成员（它用上传的更新程序自带的名单） | ZIP 只由设备按内容校验，R2 自己的字节也随时间变化。对照工具比较成员名和各成员的 SHA-256 |
 
 ## 10. 对照工具
 
 设计见 `installer/conformance/README.md`。要点：
 
 - 一个假的 `adb`（`installer/engine/cmd/fakeadb`，Go 写的，Linux、Windows、macOS 都能编译）按场景文件扮演设备，把每次调用记成轨迹；块设备、`/sys`、`/proc`、`/data/local/tmp` 指向场景目录里的普通文件，写入真实发生，写后的状态可以检查。
-- 升级、回退用 WSL 上的 OpenWrt 容器（dropbear）扮演设备端。
+- 升级、回退由假 SSH（`installer/engine/cmd/fakessh`）扮演已安装的 Fusion：口令登录、`cat >` 上传、在沙箱里真实执行的 `sha256sum` 和目录操作、按次序变化的 `status.json`，读到最后一个状态后“重启”，之后的规则描述新系统。`fusion-update` 本身不在这里运行，它的状态由场景给出。
+- 签名包的场景用对照工具自己的测试密钥签名（由固定种子派生，签名确定，绝不是发行密钥）：参考实现经包里扩展过的 `fusion-signers` 信任它；Go 版只在 `-tags conformance` 的构建里经环境变量 `FUSION_CONFORMANCE_SIGNERS` 信任它（`internal/sig/conformance.go`），发行构建不含这个文件。
 - 每个场景先用参考实现跑一遍，规范化后的轨迹作为基线提交；Go 版跑同一场景比对。命令顺序、写入内容和确认点都要一致，差异只能是第 9 节登记过的。

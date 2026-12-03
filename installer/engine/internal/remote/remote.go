@@ -147,7 +147,12 @@ func (c *Client) Upload(local, remote string, timeout time.Duration) error {
 		return err
 	}
 	defer f.Close()
-	result, err := c.Run("cat > "+pystr.ShlexQuote(remote), f, timeout)
+	return c.UploadFrom(f, remote, timeout)
+}
+
+// UploadFrom streams DATA into REMOTE through `cat`.
+func (c *Client) UploadFrom(data io.Reader, remote string, timeout time.Duration) error {
+	result, err := c.Run("cat > "+pystr.ShlexQuote(remote), data, timeout)
 	if err != nil {
 		return err
 	}

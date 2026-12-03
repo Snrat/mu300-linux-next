@@ -252,9 +252,12 @@ esac
             # --update/--rollback: the SSH side and the device updater it uploads (phase F)
             self.assertEqual(archive.read('fusion_remote.py'), (ROOT / 'tools/fusion_remote.py').read_bytes())
             self.assertIn('fusion_index.py', archive.namelist())
+            # the signed catalog lists the updater's digests (the Go engine uploads only matching files)
+            self.assertEqual(set(catalog['updater']), set(BUNDLE['updater_files']()))
             for name, source in BUNDLE['updater_files']().items():
                 member = archive.getinfo('fusion-update/' + name)
                 self.assertEqual(archive.read(member), (ROOT / source).read_bytes())
+                self.assertEqual(catalog['updater'][name], hashlib.sha256(archive.read(member)).hexdigest())
                 executable = name in ('fusion-update', 'mu300-update', 'fusion_update.py')
                 self.assertEqual(bool(member.external_attr >> 16 & 0o111), executable, name)
             guide = archive.read('START-HERE.md').decode()

@@ -1,0 +1,35 @@
+{
+  "mode": "--update",
+  "comment": "An unsigned bundle: --update refuses it before any login (the device installs signed releases only); exit 1.",
+  "device": {
+    "profile": "u30air",
+    "layout": "installed",
+    "openwrt": {
+      "fusion": {
+        "installed": "fusion-0.0.0-pre-r20261101.000000-g0123456-sconform"
+      }
+    }
+  },
+  "reference": {
+    "kind": "remote",
+    "mode": "update",
+    "answers": []
+  },
+  "expect_text": "Fusion installer: ",
+  "go": {
+    "kind": "cli",
+    "args": [
+      "--update",
+      "--bundle",
+      "<BUNDLE>",
+      "--host",
+      "192.168.77.1"
+    ],
+    "stdin": [],
+    "exit": 1,
+    "compare": [
+      "adb",
+      "text"
+    ]
+  }
+}

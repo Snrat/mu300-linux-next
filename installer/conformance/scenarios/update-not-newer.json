@@ -1,0 +1,42 @@
+{
+  "mode": "--update",
+  "comment": "The device already runs this version: refused, --rollback named; exit 1.",
+  "device": {
+    "profile": "u30air",
+    "layout": "installed",
+    "openwrt": {
+      "fusion": {
+        "installed": "fusion-0.0.0-r20261201.000000-g0123456-sconform"
+      }
+    }
+  },
+  "bundle": {
+    "signature": "conformance"
+  },
+  "reference": {
+    "kind": "remote",
+    "mode": "update",
+    "answers": [
+      "root"
+    ]
+  },
+  "expect_text": "is not newer than the installed",
+  "go": {
+    "kind": "cli",
+    "args": [
+      "--update",
+      "--bundle",
+      "<BUNDLE>",
+      "--host",
+      "192.168.77.1"
+    ],
+    "stdin": [
+      "root"
+    ],
+    "exit": 1,
+    "compare": [
+      "adb",
+      "text"
+    ]
+  }
+}

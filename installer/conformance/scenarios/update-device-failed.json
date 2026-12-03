@@ -1,0 +1,59 @@
+{
+  "mode": "--update",
+  "comment": "fusion-update reports failed: its log's tail is shown, the device does not restart; exit 1.",
+  "device": {
+    "profile": "u30air",
+    "layout": "installed",
+    "openwrt": {
+      "fusion": {
+        "installed": "fusion-0.0.0-pre-r20261101.000000-g0123456-sconform",
+        "restart": false,
+        "log": "fusion-update: the signature does not verify\n",
+        "statuses": [
+          {
+            "operation": "apply",
+            "stage": "verify",
+            "message": "Checking the bundle"
+          },
+          {
+            "operation": "apply",
+            "stage": "verify",
+            "message": "The signature does not verify",
+            "result": "failed"
+          }
+        ]
+      }
+    }
+  },
+  "bundle": {
+    "signature": "conformance"
+  },
+  "reference": {
+    "kind": "remote",
+    "mode": "update",
+    "answers": [
+      "root",
+      "yes"
+    ]
+  },
+  "expect_text": "the device stopped: The signature does not verify",
+  "go": {
+    "kind": "cli",
+    "args": [
+      "--update",
+      "--bundle",
+      "<BUNDLE>",
+      "--host",
+      "192.168.77.1"
+    ],
+    "stdin": [
+      "root",
+      "yes"
+    ],
+    "exit": 1,
+    "compare": [
+      "adb",
+      "text"
+    ]
+  }
+}

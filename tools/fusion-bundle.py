@@ -275,6 +275,11 @@ def self_check(bundle, expected, rootfs, verify):
                 raise ValueError('Fusion member exceeds its limit: ' + name)
             return archive.open(member)
         catalog = COMPONENTS['load_catalog'](open_member)
+        listed = catalog.get('updater')
+        if not isinstance(listed, dict) or set(listed) != set(updater_files()) or any(
+                hashlib.sha256(archive.read('fusion-update/' + name)).hexdigest() != digest
+                for name, digest in listed.items()):
+            raise ValueError('The device updater differs from the digests in the catalog')
         for target in TARGETS:
             with tempfile.TemporaryDirectory(prefix='.fusion-check-', dir=Path(bundle).parent) as temp:
                 staging = Path(temp) / 'installer'
@@ -408,8 +413,12 @@ def assemble(inputs, destination, version, verify, *, windows_only=False, portab
             # --update / --rollback: the SSH side, the index's version order, and the device updater it uploads
             add_bytes(archive, 'fusion_remote.py', REMOTE.read_bytes())
             add_bytes(archive, 'fusion_index.py', (SHARED / 'backend/fusion_index.py').read_bytes())
+            # the signed catalog lists the updater's digests: the Go engine uploads only files that match
+            updater = {}
             for name, source in updater_files().items():
-                add_bytes(archive, 'fusion-update/' + name, (ROOT / source).read_bytes(),
+                data = (ROOT / source).read_bytes()
+                updater[name] = hashlib.sha256(data).hexdigest()
+                add_bytes(archive, 'fusion-update/' + name, data,
                           executable=name in ('fusion-update', 'mu300-update', 'fusion_update.py'))
             adb = {}
             if not portable:
@@ -425,7 +434,8 @@ def assemble(inputs, destination, version, verify, *, windows_only=False, portab
             catalog = COMPONENTS['check_catalog'](
                 {'format': COMPONENTS['FORMAT'], 'version': version, 'source_commit': commit,
                  'installer_set': 'portable' if portable else 'windows' if windows_only else 'all',
-                 'adb': adb, 'components': {key: {'bytes': len(data)} for key, data in sorted(components.items())},
+                 'adb': adb, 'updater': updater,
+                 'components': {key: {'bytes': len(data)} for key, data in sorted(components.items())},
                  'payloads': records})
             catalog_bytes = json.dumps(catalog, indent=2).encode() + b'\n'
             add_bytes(archive, COMPONENTS['CATALOG'], catalog_bytes)

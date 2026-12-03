@@ -314,3 +314,51 @@ func TestStorageLevel(t *testing.T) {
 		}
 	}
 }
+
+func TestSSHSequenceRestartAndUpload(t *testing.T) {
+	f := newDevice(t, Config{SSH: &SSHConfig{Password: "root", KeySeed: serial, Rules: []Rule{
+		{Re: `^cat /etc/mu300/release\.json$`, MaxBoots: new(int), Out: "old\n", Label: "release-old"},
+		{Re: `^cat /etc/mu300/release\.json$`, MinBoots: 1, Out: "new\n", Label: "release-new"},
+		{Re: `^cat status$`, Outs: []string{"one\n", "two\n"}, Reboot: true, Label: "status"},
+	}}})
+	run := func(cmd string, stdin string) (string, int) {
+		var out, errs bytes.Buffer
+		code := f.sshExec(cmd, strings.NewReader(stdin), &out, &errs)
+		return out.String(), code
+	}
+	if out, _ := run("cat /etc/mu300/release.json", ""); out != "old\n" {
+		t.Fatalf("before: %q", out)
+	}
+	if out, _ := run("cat status", ""); out != "one\n" {
+		t.Fatalf("first status: %q", out)
+	}
+	if out, _ := run("cat /etc/mu300/release.json", ""); out != "old\n" {
+		t.Fatalf("no restart before the last answer: %q", out)
+	}
+	if out, _ := run("cat status", ""); out != "two\n" {
+		t.Fatalf("second status: %q", out)
+	}
+	if out, _ := run("cat /etc/mu300/release.json", ""); out != "new\n" {
+		t.Fatalf("restarted after the last answer: %q", out)
+	}
+	if out, _ := run("cat status", ""); out != "two\n" {
+		t.Fatalf("the last answer repeats: %q", out)
+	}
+	if _, code := run("cat > /tmp/up/file.zip", "zip bytes"); code != 0 {
+		t.Fatalf("upload: %d", code)
+	}
+	sum := sha256.Sum256([]byte("zip bytes"))
+	kept, err := os.ReadFile(filepath.Join(f.Dir, "pushed", hex.EncodeToString(sum[:])))
+	if err != nil || string(kept) != "zip bytes" {
+		t.Fatalf("the upload is kept: %q %v", kept, err)
+	}
+	trace, _ := os.ReadFile(filepath.Join(f.Dir, "trace.ndjson"))
+	if !strings.Contains(string(trace), `"cmd":"cat status","exit":0,"by":"status","boot":0}`+"\n"+
+		`{"seq":5,"kind":"ssh","cmd":"cat /etc/mu300/release.json","exit":0,"by":"release-new","boot":1}`) {
+		t.Fatalf("the status that restarts the device belongs to the boot before:\n%s", trace)
+	}
+	bad := Config{SSH: &SSHConfig{Rules: []Rule{{Re: "x", Outs: []string{"a"}}}}}
+	if err := compile(bad.SSH.Rules, "ssh rule"); err == nil {
+		t.Fatal("outs without a label")
+	}
+}

@@ -1,0 +1,43 @@
+{
+  "mode": "--update",
+  "comment": "The Linux partition lacks the upload plus 1.5 GB: refused before the question; exit 1.",
+  "device": {
+    "profile": "u30air",
+    "layout": "installed",
+    "openwrt": {
+      "fusion": {
+        "installed": "fusion-0.0.0-pre-r20261101.000000-g0123456-sconform",
+        "free_kib": 1000
+      }
+    }
+  },
+  "bundle": {
+    "signature": "conformance"
+  },
+  "reference": {
+    "kind": "remote",
+    "mode": "update",
+    "answers": [
+      "root"
+    ]
+  },
+  "expect_text": "not enough free space",
+  "go": {
+    "kind": "cli",
+    "args": [
+      "--update",
+      "--bundle",
+      "<BUNDLE>",
+      "--host",
+      "192.168.77.1"
+    ],
+    "stdin": [
+      "root"
+    ],
+    "exit": 1,
+    "compare": [
+      "adb",
+      "text"
+    ]
+  }
+}

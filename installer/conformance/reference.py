@@ -11,8 +11,13 @@ The scenario's "reference" names what runs:
   {"kind": "backup"}                        what --backup does: select and compose the product for the
                                             device (package), probe it, and make the backup that precedes
                                             every installation (Adapter.backup), with the bundle's backend
+  {"kind": "remote", "mode": "update",      what the bundle's Fusion-Install.py --update (--rollback) does
+   "answers": [...], "extensions": [...]}   over SSH (fusion_remote with paramiko), answering its password
+                                            and confirmation questions in turn; its output and the error
+                                            the entry reports are text observations
 
-In request parameters "<BUNDLE>" and "<SERIAL>" stand for the bundle and the scenario's device.
+In request parameters "<BUNDLE>" and "<SERIAL>" stand for the bundle and the scenario's device,
+"<EXTENSIONS>" for the scenario's extension files.
 OBSERVATIONS receives one JSON line per response and per transaction or notice event.
 """
 import json
@@ -188,18 +193,54 @@ def backup(serial, bundle, state, out):
     adapter.backup(device)
 
 
+def remote(reference, bundle, out):
+    import runpy
+    entry = runpy.run_path(str(bundle / 'Fusion-Install.py'), run_name='fusion_install_reference')
+    api = entry['remote']()
+    answers = list(reference.get('answers', []))
+
+    def say(*parts, **_):
+        # the lines print() writes (a message ending in a newline leaves an empty line, as on the terminal)
+        for line in (' '.join(str(part) for part in parts) + chr(10)).split(chr(10))[:-1]:
+            out.append({'kind': 'text', 'line': line.rstrip()})
+
+    def ask(prompt):
+        # the Go engine ends a prompt answered from a pipe with a newline: one text line either way
+        say(prompt)
+        if not answers:
+            raise EOFError('the scenario gives no more answers')
+        return answers.pop(0)
+
+    try:
+        updater = entry['updater_files'](api, bundle)
+        if reference['mode'] == 'update':
+            api['update'](entry['signed_bundle'](bundle), HOST, ask, ask, updater,
+                          extensions=reference.get('extensions', []), say=say, sleep=lambda seconds: None)
+        else:
+            api['rollback'](HOST, ask, ask, updater, say=say, sleep=lambda seconds: None)
+    except (api['RemoteError'], KeyError, ValueError, OSError) as error:
+        # what Fusion-Install.py's main reports for these (parser.exit, status 1)
+        say(f'Fusion installer: {error}')
+
+
+HOST = '192.168.77.1'
+
+
 def main():
     scenario_path, bundle, state, observations = sys.argv[1:]
     scenario = json.loads(Path(scenario_path).read_text(encoding='utf-8'))
     bundle, state = Path(bundle), Path(state)
     serial = scenario['device'].get('serial', 'FUSIONCONF01')
-    reference = substitute(scenario['reference'], {'<BUNDLE>': str(bundle), '<SERIAL>': serial})
+    reference = substitute(scenario['reference'], {'<BUNDLE>': str(bundle), '<SERIAL>': serial,
+                                                   '<EXTENSIONS>': str(state.parent / 'extensions')})
     out = []
     try:
         if reference['kind'] == 'protocol':
             protocol(reference['requests'], bundle, state, out)
         elif reference['kind'] == 'backup':
             backup(serial, bundle, state, out)
+        elif reference['kind'] == 'remote':
+            remote(reference, bundle, out)
         else:
             raise ValueError('unknown reference kind ' + reference['kind'])
     except Exception as error:  # noqa: BLE001 - the error is an observation like any other

@@ -12,6 +12,7 @@ import json
 import os
 import shutil
 from pathlib import Path
+import re
 import struct
 import uuid
 import zlib
@@ -800,6 +801,49 @@ def link(path, target):
     os.symlink(target, path)
 
 
+UPDATE_STATE = '/mnt/mu300-disk/.fusion-update'
+DEVICE_CLOCK = 1764720000
+
+
+def fusion_release(private):
+    return json.dumps({'format': 1, 'profile': 'mu300', 'private_version': private,
+                       'image_version': 'mu300-' + private}) + chr(10)
+
+
+def fusion_rules(root, fusion):
+    """The SSH side of an installed Fusion system for an update or a rollback over SSH (FUSION, the
+    scenario's openwrt.fusion): its release before and after a restart, the Linux partition's free space,
+    the device clock, fusion-update's status file as it changes (the last answer restarts the device unless
+    restart is false), its log, and the previous system a rollback needs. The upload folder, checksums and
+    removal run in the sandbox on root/mnt."""
+    if fusion is None:
+        return []
+    (root / 'mnt/mu300-disk/openwrt').mkdir(parents=True, exist_ok=True)
+    installed = fusion['installed']
+    rules = [
+        {'re': r'^cat /etc/mu300/release\.json$', 'max_boots': 0, 'out': fusion_release(installed),
+         'label': 'release'},
+        {'re': r'^cat /etc/mu300/release\.json$', 'min_boots': 1,
+         'out': fusion_release(fusion.get('after', installed)), 'label': 'release-restarted'},
+        {'re': r"^df -k /mnt/mu300-disk \| awk 'NR==2 \{print \$4\}'$", 'out': f'{fusion.get("free_kib", 4000000)}\n',
+         'label': 'free-space'},
+        {'re': r'^date \+%s$', 'out': f'{DEVICE_CLOCK}\n', 'label': 'device-clock'},
+        # fusion-update itself never runs here: its status answers stand for it
+        {'re': r'^setsid sh -c ', 'label': 'start-fusion-update'},
+        {'re': r'^tail -n 20 ' + re.escape(UPDATE_STATE) + r'/upload/remote\.log$',
+         'out': fusion.get('log', 'fusion-update: the stage failed\n'), 'label': 'update-log'},
+        {'re': r'^test -s ' + re.escape(UPDATE_STATE) + r'/rollback/plan\.json && ',
+         'out': fusion['previous'] + chr(10) if fusion.get('previous') else '',
+         'exit': 0 if fusion.get('previous') else 1, 'label': 'rollback-kept'},
+    ]
+    statuses = fusion.get('statuses')
+    if statuses:
+        rules.append({'re': r'^cat ' + re.escape(UPDATE_STATE) + r'/status\.json 2>/dev/null$',
+                      'outs': [json.dumps({'time': DEVICE_CLOCK + i, **s}) + chr(10) for i, s in enumerate(statuses)],
+                      'reboot': fusion.get('restart', True), 'label': 'update-status'})
+    return rules
+
+
 def build(directory, spec):
     """Write the fake device SPEC (a scenario's "device") into DIRECTORY; returns its device.json."""
     directory = Path(directory)
@@ -980,7 +1024,7 @@ def build(directory, spec):
             'rules': openwrt.get('rules', []) + [
                 {'re': r'^cat /run/mu300/disk-dev$', 'out': root_dev + chr(10), 'label': 'disk-dev'},
                 {'re': r'^test -s /etc/openwrt_release && test -x /sbin/init$', 'label': 'openwrt-usable'},
-            ]}
+            ] + fusion_rules(root, openwrt.get('fusion'))}
     write(directory / 'files/vendor-stand-in.sh', VENDOR_STAND_IN)
     write(directory / 'files/android-image-stand-in.sh', IMAGE_STAND_IN)
     write(directory / 'files/android-write-part-stand-in.sh', WRITE_PART_STAND_IN)

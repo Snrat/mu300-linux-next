@@ -182,6 +182,18 @@
   `grow-online-ext4` 只比较规划：Python 收尾时 `rmdir` 的目录顺序取自一个集合，等长的目录在每次运行里顺序不同，命令文字不稳定。Go 按长度、再按名字排序。
 
   假设备的 `"expand": true` 使用同一个重启钩子，并有空的启动消息区。没有布置卸载时，钩子按一般的下次开机处理：内核按磁盘上的 GPT 映射 userdata；misc 有 recovery 清空请求时，按新大小格式化数据并清除请求。`<NONCE>` 也会取扩容待确认决定的确认码。
+- [x] G3h 经 SSH 升级、回退（`fusion-install --update`、`--rollback`），10 个命令行场景两侧相同。参考一侧是包里的 `Fusion-Install.py` 所做的事：`fusion_remote.update`、`rollback` 经 paramiko 连假 SSH，逐个回答口令和确认。比较设备轨迹和输出的每一行：
+  - `update-ssh`：第一次口令错误后重问；上传核对过的更新程序（九个文件，`sha256sum` 逐个比对）、本机型 ZIP 和一个扩展包；后台启动 `fusion-update`，跟随状态，忽略更早一次运行的状态，同一行只说一次；设备重启后核对新版本，删除上传目录。两侧 48 条相同；
+  - `update-wrong-password`（三次都错）、`update-no-space`、`update-not-newer`、`update-declined`（退出码 130，D1）、`update-unsigned`（登录前拒绝）；
+  - `update-device-failed`：设备报告失败，显示日志末尾，不等重启；
+  - `update-fell-back`：重启后仍是旧版本，报告可能已回退；
+  - `rollback-ssh`、`rollback-nothing-kept`。
+
+  场景的 `openwrt.fusion` 一节描述已装的 Fusion（`device.py` 的 `fusion_rules`）：重启前后的 `release.json`、剩余空间、设备时钟、`status.json` 的一串回答（读到最后一个时设备“重启”，`restart: false` 不重启）、日志末尾、回退所需的上一版本。上传目录、校验和与删除在沙箱里对 `root/mnt` 真实执行；`fusion-update` 本身不运行。假 SSH 为此有两种规则：`outs`（按调用次序回答）和 `reboot`（回答后启动次数加一）。上传的内容像假 adb 的推送一样留存；上传的 ZIP 只比较成员名和各成员的 SHA-256（D26）。
+
+  这些场景用 `"bundle": {"signature": "conformance"}`：包由对照工具自己的测试密钥签名（固定种子派生，签名确定），参考实现经包里加了一行的 `fusion-signers` 信任它；Go 版只在 `-tags conformance` 构建里经 `FUSION_CONFORMANCE_SIGNERS` 信任它，运行器为此用这个标签构建 `fusion-install`。Go 版上传前按签名目录的 `updater` 表核对更新程序（D25），所以 `tools/fusion-bundle.py` 从本步起写入这张表，测试包也带着它。
+
+  命令行场景写 `"compare": ["adb", "text"]` 时比较输出的每一行；`"stdin"` 是依次输入的答案（交互模式，来自管道，Go 版在提示后补一个换行）。`"extension_files"` 生成场景给的扩展包（`<EXTENSIONS>/名字`）。参考一侧的 `expect_text` 防止基线记下一个意外的失败：参考实现没有说出这段文字就不记录。共 94 个场景。
 
 场景可以写 `"boot_content": ["boot_b"]`：运行结束后用参考编解码器解开该分区，记一条观察，两侧都比较这一条。观察包括：去掉 ramdisk 长度的头部、内核、每段 ramdisk 的文件、AVB 数据、去掉长度字段的尾部，以及其余部分是否全零。
 
@@ -199,15 +211,15 @@
 |---|---|---|
 | 假 adb | `installer/engine/cmd/fakeadb`（Go，Linux、Windows、macOS 都能编译） | 按场景扮演一台 Android 设备，记录每次调用 |
 | 假 SSH | `installer/engine/cmd/fakessh`（Go，`golang.org/x/crypto/ssh`） | 扮演已安装 Fusion 的 OpenWrt：口令登录、`cat >` 上传、`sha256sum`、`status.json` 序列、重启断线 |
-| 测试包 | `installer/conformance/make_bundle.py` | 三个机型的发行包按发行构建的步骤组装（Magisk 暂存、`desktop/package.py`、`tools/tf-payload-manifest.py`），再由 `tools/fusion-bundle.py` 合成便携包；脚本、安装器和检查都是仓库自己的，只有根文件系统、内核与 ramdisk、ARM64 程序换成很小的合成数据。未签名，场景用 `allow_unsigned` |
+| 测试包 | `installer/conformance/make_bundle.py` | 三个机型的发行包按发行构建的步骤组装（Magisk 暂存、`desktop/package.py`、`tools/tf-payload-manifest.py`），再由 `tools/fusion-bundle.py` 合成便携包；脚本、安装器和检查都是仓库自己的，只有根文件系统、内核与 ramdisk、ARM64 程序换成很小的合成数据。未签名，场景用 `allow_unsigned`；升级、回退场景用对照工具密钥签名的变体 |
 | 假设备 | `installer/conformance/device.py` | 按 U30 Air 的真实分区表（名称、起点、大小）生成整盘稀疏映像和两份 GPT、每个分区的稀疏文件、sysfs 块设备树、`/proc/mounts`、属性和 `df`；CID、序列号、GUID、启动 ID 全是合成的。布局：`stock`（userdata 占满）、`gap-4g`、`installed` |
-| 参考驱动 | `installer/conformance/reference.py` | `protocol`：经协议 1 逐条请求包内后端；`backup`：`package`、`probe` 后执行 `Adapter.backup`（与 `--backup` 相同，不做 USB 准备） |
+| 参考驱动 | `installer/conformance/reference.py` | `protocol`：经协议 1 逐条请求包内后端；`backup`：`package`、`probe` 后执行 `Adapter.backup`（与 `--backup` 相同，不做 USB 准备）；`remote`：包里 `Fusion-Install.py` 的 `--update`、`--rollback`（`fusion_remote`，paramiko） |
 | 场景 | `installer/conformance/scenarios/<名字>.json` | 设备描述、运行的模式和参数、答案、预期退出码 |
 | 基线 | `installer/conformance/baselines/<名字>.ndjson` | 参考实现的规范化轨迹 |
 | 运行器 | `installer/conformance/run.py` | 组设备、跑参考或 Go 版、规范化、比对或更新基线 |
 | 差异表 | `installer/conformance/differences.json` | 场景 → 允许的差异条目（每条引用契约的 D 编号和说明） |
 
-与计划的不同：升级、回退的逐条轨迹用假 SSH 而不是 OpenWrt 容器。容器里跑的是上传上去的真实 `fusion-update`，它要真的改分区，轨迹也不确定；假 SSH 可以精确控制 `status.json` 和重启时机，Windows 上也能跑。另外保留一个 dropbear 容器的冒烟测试（只登录、`cat >` 上传、`sha256sum`、无 SFTP），在 G3 加入，用来证明 Go 的 SSH 客户端与真实 dropbear 兼容。
+与计划的不同：升级、回退的逐条轨迹用假 SSH 而不是 OpenWrt 容器。容器里跑的是上传上去的真实 `fusion-update`，它要真的改分区，轨迹也不确定；假 SSH 可以精确控制 `status.json` 和重启时机，Windows 上也能跑。原计划另加一个 dropbear 容器的冒烟测试（只登录、`cat >` 上传、`sha256sum`、无 SFTP），证明 Go 的 SSH 客户端与真实 dropbear 兼容；WSL 构建机上没有 dropbear，安装要下载软件包，尚未加入。在那之前，Go 的 SSH 客户端只对过假 SSH（`golang.org/x/crypto/ssh` 的服务器），与真实 dropbear 的兼容由 G3 之后的 U30 Air 上机一轮验证。
 
 ## 假 adb
 

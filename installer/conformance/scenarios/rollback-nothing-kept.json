@@ -1,0 +1,42 @@
+{
+  "mode": "--rollback",
+  "comment": "No previous version on the device: refused before the question; exit 1.",
+  "device": {
+    "profile": "u30air",
+    "layout": "installed",
+    "openwrt": {
+      "fusion": {
+        "installed": "fusion-0.0.0-r20261202.000000-g01234567-sconform"
+      }
+    }
+  },
+  "bundle": {
+    "signature": "conformance"
+  },
+  "reference": {
+    "kind": "remote",
+    "mode": "rollback",
+    "answers": [
+      "root"
+    ]
+  },
+  "expect_text": "keeps no previous version",
+  "go": {
+    "kind": "cli",
+    "args": [
+      "--rollback",
+      "--bundle",
+      "<BUNDLE>",
+      "--host",
+      "192.168.77.1"
+    ],
+    "stdin": [
+      "root"
+    ],
+    "exit": 1,
+    "compare": [
+      "adb",
+      "text"
+    ]
+  }
+}

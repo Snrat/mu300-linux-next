@@ -1,0 +1,52 @@
+{
+  "mode": "--update",
+  "comment": "The device restarts into the old version (it fell back): reported, the upload is left for diagnosis; exit 1.",
+  "device": {
+    "profile": "u30air",
+    "layout": "installed",
+    "openwrt": {
+      "fusion": {
+        "installed": "fusion-0.0.0-pre-r20261101.000000-g0123456-sconform",
+        "statuses": [
+          {
+            "operation": "apply",
+            "stage": "switch",
+            "message": "Switching",
+            "result": "done"
+          }
+        ]
+      }
+    }
+  },
+  "bundle": {
+    "signature": "conformance"
+  },
+  "reference": {
+    "kind": "remote",
+    "mode": "update",
+    "answers": [
+      "root",
+      "yes"
+    ]
+  },
+  "expect_text": "it may have fallen back",
+  "go": {
+    "kind": "cli",
+    "args": [
+      "--update",
+      "--bundle",
+      "<BUNDLE>",
+      "--host",
+      "192.168.77.1"
+    ],
+    "stdin": [
+      "root",
+      "yes"
+    ],
+    "exit": 1,
+    "compare": [
+      "adb",
+      "text"
+    ]
+  }
+}

@@ -1,0 +1,59 @@
+{
+  "mode": "--rollback",
+  "comment": "fusion-install --rollback over SSH: the kept previous version shown, the checked updater uploaded, fusion-update rollback followed until the device restarts; exit 0.",
+  "device": {
+    "profile": "u30air",
+    "layout": "installed",
+    "openwrt": {
+      "fusion": {
+        "installed": "fusion-0.0.0-r20261202.000000-g01234567-sconform",
+        "after": "fusion-0.0.0-pre-r20261101.000000-g0123456-sconform",
+        "previous": "mu300-fusion-0.0.0-pre-r20261101.000000-g0123456-sconform",
+        "statuses": [
+          {
+            "operation": "rollback",
+            "stage": "restore",
+            "message": "Restoring the previous system"
+          },
+          {
+            "operation": "rollback",
+            "stage": "restore",
+            "message": "Restored",
+            "result": "done"
+          }
+        ]
+      }
+    }
+  },
+  "bundle": {
+    "signature": "conformance"
+  },
+  "reference": {
+    "kind": "remote",
+    "mode": "rollback",
+    "answers": [
+      "root",
+      "yes"
+    ]
+  },
+  "expect_text": "Rolled back; the device runs fusion-0.0.0-pre-r20261101.000000-g0123456-sconform",
+  "go": {
+    "kind": "cli",
+    "args": [
+      "--rollback",
+      "--bundle",
+      "<BUNDLE>",
+      "--host",
+      "192.168.77.1"
+    ],
+    "stdin": [
+      "root",
+      "yes"
+    ],
+    "exit": 0,
+    "compare": [
+      "adb",
+      "text"
+    ]
+  }
+}

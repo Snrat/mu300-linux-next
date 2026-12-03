@@ -313,6 +313,25 @@ func (c *Catalog) Identity(profile string) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
+// Updater is the device updater the bundle carries under fusion-update/ for an update over SSH, as the
+// signed catalog lists it (file name -> SHA-256); false when the catalog has no well-formed list (a bundle
+// made before the list existed).
+func (c *Catalog) Updater() (map[string]string, bool) {
+	o, ok := obj(get(c.raw, "updater"))
+	if !ok {
+		return nil, false
+	}
+	out := map[string]string{}
+	for _, k := range o.Keys {
+		v, ok := o.Values[k].(string)
+		if !ok || !shaRE.MatchString(v) {
+			return nil, false
+		}
+		out[k] = v
+	}
+	return out, true
+}
+
 // Opener opens a bundle member for reading and refuses one larger than limit.
 type Opener func(name string, limit int64) (io.ReadCloser, error)
 

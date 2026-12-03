@@ -23,6 +23,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import zipfile
 
 HERE = Path(__file__).resolve().parent
 TOP = HERE.parents[1]
@@ -123,12 +124,35 @@ class Normalizer:
         return value
 
 
-def build_go(work, program):
+def build_go(work, program, tags=()):
     binary = work / 'bin' / program
     binary.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run(['go', 'build', '-o', str(binary), './cmd/' + program], cwd=ENGINE, check=True,
-                   env={**os.environ, 'GOTOOLCHAIN': 'local', 'CGO_ENABLED': '0'})
+    subprocess.run(['go', 'build', *(['-tags', ','.join(tags)] if tags else []), '-o', str(binary), './cmd/' + program],
+                   cwd=ENGINE, check=True, env={**os.environ, 'GOTOOLCHAIN': 'local', 'CGO_ENABLED': '0'})
     return binary
+
+
+# The harness's own signing key, derived from a fixed seed (Ed25519 signatures are deterministic, so a
+# signed bundle and the uploads that carry its signature are the same in every run). It is never a release
+# key: the Python reference trusts it through the bundle's fusion-signers, which a signed variant extends,
+# the Go engine only in its conformance build (internal/sig/conformance.go) through FUSION_CONFORMANCE_SIGNERS.
+CONFORMANCE_SEED = hashlib.sha256(b'fusion conformance signing key').digest()
+
+
+def conformance_signer(directory=None):
+    """The signer line of the harness's key; with DIRECTORY, also its private key file there."""
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    key = Ed25519PrivateKey.from_private_bytes(CONFORMANCE_SEED)
+    public = key.public_key().public_bytes(serialization.Encoding.OpenSSH, serialization.PublicFormat.OpenSSH)
+    line = f'conformance namespaces="mu300-fusion-bundle",valid-after="20200101" {public.decode()}\n'
+    if directory is None:
+        return line
+    path = Path(directory) / 'conformance-key'
+    path.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.OpenSSH,
+                                       serialization.NoEncryption()))
+    path.chmod(0o600)
+    return line, path
 
 
 def build_fakeadb(work):
@@ -137,7 +161,8 @@ def build_fakeadb(work):
 
 def bundle_variant(source, target, variant):
     """A copy of the bundle changed as a scenario asks: its signature replaced by garbage, by one from a
-    key that is not a release key, or by one made for another purpose (namespace)."""
+    key that is not a release key, or by one made for another purpose (namespace); or signed by the
+    harness's own key (conformance), which its fusion-signers then lists."""
     shutil.copytree(source, target, symlinks=True)
     catalog = target / 'fusion-bundle.json'
     signature = target / 'fusion-bundle.json.sig'
@@ -151,6 +176,13 @@ def bundle_variant(source, target, variant):
                            check=True)
             namespace = 'mu300-fusion-bundle' if kind == 'foreign' else 'file'
             subprocess.run(['ssh-keygen', '-q', '-Y', 'sign', '-f', str(key), '-n', namespace, str(catalog)],
+                           check=True, stdin=subprocess.DEVNULL)
+    elif kind == 'conformance':
+        with tempfile.TemporaryDirectory(prefix='fusion-conformance-key-') as keys:
+            line, key = conformance_signer(keys)
+            signers = target / 'fusion-signers'
+            signers.write_text(signers.read_text(encoding='utf-8') + line, encoding='utf-8', newline='\n')
+            subprocess.run(['ssh-keygen', '-q', '-Y', 'sign', '-f', str(key), '-n', 'mu300-fusion-bundle', str(catalog)],
                            check=True, stdin=subprocess.DEVNULL)
     elif kind is not None:
         raise ValueError('unknown bundle variant ' + kind)
@@ -184,6 +216,15 @@ def trace(device_dir, normalizer, random_gpt=False, token=None):
         entry = json.loads(line)
         entry.pop('seq', None)
         kept = device_dir / 'pushed' / entry.get('sha256', '-')
+        if entry.get('by') == 'builtin:upload' and kept.is_file() and kept.read_bytes()[:4] == b'PK\x03\x04':
+            # a ZIP uploaded over SSH (an update's model files): its members in order and what each holds;
+            # the archive's own bytes (times, headers) differ between the implementations (contract D26)
+            with zipfile.ZipFile(kept) as archive:
+                members = [[name, hashlib.sha256(archive.read(name)).hexdigest()] for name in archive.namelist()]
+            entry['sha256'] = 'zip:' + hashlib.sha256(json.dumps(members).encode()).hexdigest()
+            entry['size'] = '<ZIP>'
+            out.append({'kind': 'adb', **normalizer.value(entry)})
+            continue
         table = written_gpt(kept.read_bytes()) if random_gpt and kept.is_file() else None
         marked = token is not None and kept.is_file() and token.encode() in kept.read_bytes()
         if table is not None and entry.get('kind') in ('push', 'pull'):
@@ -279,11 +320,17 @@ def run_one(name, scenario_path, root, bundle, fakeadb, reference, compare=False
         bundle = bundle_variant(bundle, work / 'bundle', scenario['bundle'])
     fake_device.build(device_dir, scenario['device'])
     (work / 'bin/adb').symlink_to(fakeadb)
+    for file_name, text in scenario.get('extension_files', {}).items():
+        # extension packages a scenario gives to an update (<EXTENSIONS>/NAME)
+        (work / 'extensions').mkdir(exist_ok=True)
+        (work / 'extensions' / file_name).write_text(text, encoding='utf-8')
     env = {'PATH': f'{work / "bin"}:/usr/local/bin:/usr/bin:/bin', 'HOME': str(home),
            'LOCALAPPDATA': str(home / 'appdata'), 'FUSION_FAKEADB_STATE': str(device_dir), 'LC_ALL': 'C.UTF-8',
            'PYTHONDONTWRITEBYTECODE': '1', 'TMPDIR': str(work),
            # HOME is the scenario's; the reference still needs the user's own paramiko and lz4
-           'PYTHONUSERBASE': site.getuserbase()}
+           'PYTHONUSERBASE': site.getuserbase(),
+           # the Go engine's conformance build also trusts the harness's key (a signed bundle variant)
+           'FUSION_CONFORMANCE_SIGNERS': conformance_signer()}
     observed = work / 'observations.ndjson'
     # a scenario whose device runs OpenWrt over SSH runs in a private network namespace (netns.sh)
     wrap = (['unshare', '--user', '--map-root-user', '--net', '--', 'bash', str(HERE / 'netns.sh'), str(fakessh)]
@@ -303,15 +350,20 @@ def run_one(name, scenario_path, root, bundle, fakeadb, reference, compare=False
         else:
             serial = scenario['device'].get('serial', 'FUSIONCONF01')
             args = [a.replace('<BUNDLE>', str(bundle)).replace('<STATE>', str(state)).replace('<SERIAL>', serial)
-                    for a in go['args']]
+                    .replace('<EXTENSIONS>', str(work / 'extensions')) for a in go['args']]
+            # the answers typed in turn (interactive mode, from a pipe)
+            typed = ''.join(answer + chr(10) for answer in go.get('stdin', []))
             result = subprocess.run(wrap + [str(engine), *args], env=env, capture_output=True, text=True,
-                                    timeout=scenario.get('timeout', 600))
+                                    input=typed, timeout=scenario.get('timeout', 600))
             (work / 'go-stdout.txt').write_text(result.stdout, encoding='utf-8')
             (work / 'go-stderr.txt').write_text(result.stderr, encoding='utf-8')
             if result.returncode != go.get('exit', 0):
                 return 'different', (f'exit {result.returncode}, expected {go.get("exit", 0)}\n'
                                      + (result.stderr or result.stdout)[-1500:])
-            observed.write_text('', encoding='utf-8')
+            # with "text" compared, the output lines, as the reference records what its entry says
+            text = [json.dumps({'kind': 'text', 'line': line.rstrip()}, ensure_ascii=False)
+                    for line in result.stdout.splitlines()] if 'text' in go.get('compare', []) else []
+            observed.write_text(''.join(line + chr(10) for line in text), encoding='utf-8')
     normalizer = Normalizer(work, bundle, state)
     # a record deleted during the scenario is no longer in the state folder: its ID comes from the plan's answer
     for line in observed.read_text(encoding='utf-8').splitlines():
@@ -373,6 +425,10 @@ def run_one(name, scenario_path, root, bundle, fakeadb, reference, compare=False
             return 'failed', 'the reference could not load its SSH runtime (paramiko): ' + json.dumps(broken[0])[:300]
         if errors and not scenario.get('expect_error'):
             return 'failed', 'the reference failed: ' + json.dumps(errors[0], ensure_ascii=False)
+        said = [item['line'] for item in host if item.get('kind') == 'text']
+        if scenario.get('expect_text') and not any(scenario['expect_text'] in line for line in said):
+            return 'failed', 'the reference did not say ' + json.dumps(scenario['expect_text'], ensure_ascii=False) + \
+                ': ' + json.dumps(said[-3:], ensure_ascii=False)
         unknown = [line for line in lines if '"by": "unknown"' in line]
         if unknown:
             return 'failed', 'the scenario lacks rules for: ' + unknown[0]
@@ -434,7 +490,7 @@ def main(argv=None):
     try:
         fakeadb = build_fakeadb(root)
         fakessh = build_go(root, 'fakessh')
-        engine = None if args.reference else build_go(root, 'fusion-install')
+        engine = None if args.reference else build_go(root, 'fusion-install', tags=('conformance',))
         bundle = args.bundle.absolute() if args.bundle else make_bundle.build(root / 'bundle-build')[1]
         results = {}
         for name in names:

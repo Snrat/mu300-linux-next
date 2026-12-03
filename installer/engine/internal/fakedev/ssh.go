@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"path/filepath"
 	"regexp"
 
 	"golang.org/x/crypto/ssh"
@@ -139,6 +140,13 @@ func (f *Fake) sshExec(cmd string, stdin io.Reader, stdout, stderr io.Writer) in
 		}
 		sum := sha256.Sum256(data)
 		entry.By, entry.SHA256, entry.Size = "builtin:upload", hex.EncodeToString(sum[:]), int64(len(data))
+		if err == nil && local != "" && len(data) <= 64<<20 {
+			// kept as uploaded, like the fake adb's pushes: the harness compares what an upload holds
+			pushed := filepath.Join(f.Dir, "pushed")
+			if err = os.MkdirAll(pushed, 0o700); err == nil {
+				err = os.WriteFile(filepath.Join(pushed, entry.SHA256), data, 0o600)
+			}
+		}
 		if err != nil || local == "" {
 			fmt.Fprintln(stderr, "cat: cannot write", path)
 			return f.recorded(entry, 1)
@@ -159,6 +167,32 @@ func (f *Fake) sshExec(cmd string, stdin io.Reader, stdout, stderr io.Writer) in
 			return f.recorded(entry, f.exec(rule.Rewritten(cmd, f.Dir), stdout, stderr))
 		}
 		io.WriteString(stdout, rule.Out)
+		if len(rule.Outs) > 0 || rule.Reboot {
+			calls := 0
+			if _, err := f.update(func(r *Runtime) {
+				if r.Calls == nil {
+					r.Calls = map[string]int{}
+				}
+				calls = r.Calls[rule.Label]
+				r.Calls[rule.Label] = calls + 1
+			}); err != nil {
+				fmt.Fprintln(stderr, err)
+				return f.recorded(entry, 1)
+			}
+			if len(rule.Outs) > 0 {
+				io.WriteString(stdout, rule.Outs[min(calls, len(rule.Outs)-1)])
+			}
+			if rule.Reboot && calls+1 >= len(rule.Outs) {
+				// recorded before the restart: the answer belongs to the boot that gave it
+				code := f.recorded(entry, rule.Exit)
+				if _, err := f.update(func(r *Runtime) { r.Boots++ }); err != nil {
+					fmt.Fprintln(stderr, err)
+					return 1
+				}
+				io.WriteString(stderr, rule.Err)
+				return code
+			}
+		}
 		if rule.OutFile != "" {
 			data, err := os.ReadFile(f.Dir + string(os.PathSeparator) + rule.OutFile)
 			if err != nil {
