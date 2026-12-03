@@ -53,11 +53,23 @@ def protocol(requests, bundle, state, out):
     log = (state.parent / 'backend-stderr.log').open('w', encoding='utf-8')
     # run.py sets FUSION_PROTOCOL_SERVER to the Go engine to run the same requests against it.
     server = os.environ.get('FUSION_PROTOCOL_SERVER')
-    command = ([server, '--protocol'] if server else
-               [sys.executable, '-X', 'utf8', str(bundle / 'installer/backend_entry.py')])
-    proc = subprocess.Popen(command + ['--package-root', str(bundle), '--data-dir', str(state)],
-                            cwd=bundle / 'installer', stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log,
-                            text=True, encoding='utf-8', errors='replace', bufsize=1)
+
+    def launch(crash):
+        """The implementation as a new process; with CRASH (FUSION_CONFORMANCE_CRASH set) it ends itself at
+        that point of the ledger: the Go engine's conformance build reads the variable, the Python backend
+        runs under crash_backend.py."""
+        env = dict(os.environ)
+        if not crash:
+            env.pop('FUSION_CONFORMANCE_CRASH', None)
+        entry = str(bundle / 'installer/backend_entry.py')
+        command = ([server, '--protocol'] if server else
+                   [sys.executable, '-X', 'utf8'] + ([str(Path(__file__).resolve().parent / 'crash_backend.py')]
+                                                     if crash else []) + [entry])
+        return subprocess.Popen(command + ['--package-root', str(bundle), '--data-dir', str(state)],
+                                cwd=bundle / 'installer', stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log,
+                                text=True, encoding='utf-8', errors='replace', bufsize=1, env=env)
+    proc = launch(bool(os.environ.get('FUSION_CONFORMANCE_CRASH')))
+    held_locks = []
     try:
         transaction = reset_token = None
         for ident, request in enumerate(requests, 1):
@@ -81,6 +93,28 @@ def protocol(requests, bundle, state, out):
                     time.sleep(0.1)
                 else:
                     raise RuntimeError('the worker did not end')
+                continue
+            if request.get('harness') in ('hold-lock', 'release-lock'):
+                # another installer owns the device: the harness holds the device lock where each
+                # implementation takes it, the records' own locks/ (Python) and the per-user application data
+                # folder's (the Go engine, D4); release-lock gives them back
+                import fcntl
+                import hashlib
+                for stream in held_locks:
+                    stream.close()
+                held_locks.clear()
+                if request['harness'] == 'hold-lock':
+                    lock_name = hashlib.sha256(request['identity'].encode()).hexdigest() + '.lock'
+                    for folder in (state / 'locks', Path(os.environ['LOCALAPPDATA']) / 'OpenWrt-Installer' / 'locks'):
+                        folder.mkdir(parents=True, exist_ok=True)
+                        stream = (folder / lock_name).open('a+b')
+                        fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        held_locks.append(stream)
+                continue
+            if request.get('harness') == 'reboot':
+                # the user restarts the device by hand (an operation waiting for that after a crash took away
+                # the engine's own restart): adb reboot through the scenario's fake adb, the same for both
+                subprocess.run(['adb', '-s', request['serial'], 'reboot'], check=True, capture_output=True, timeout=60)
                 continue
             if request.get('harness') == 'archive':
                 # what an exported ZIP holds, the same way for both implementations: its members by name (their
@@ -125,6 +159,11 @@ def protocol(requests, bundle, state, out):
                 saved = json.loads((state / 'transactions' / transaction / 'transaction.json').read_text(encoding='utf-8'))
                 names['<NONCE>'] = (saved.get('online_fallback', {}).get('nonce') or
                                     saved.get('expand_reset_offer', {}).get('nonce', ''))
+            if transaction and '<PACKAGE>' in json.dumps(request.get('params', {})):
+                # the package the record was planned with (its composed product), as the command line's
+                # --resume uses it without selecting the bundle's product again
+                saved = json.loads((state / 'transactions' / transaction / 'transaction.json').read_text(encoding='utf-8'))
+                names['<PACKAGE>'] = saved['package']['path']
             params = substitute(request.get('params', {}), names)
             proc.stdin.write(json.dumps({'protocol': 1, 'id': ident, 'command': request['command'],
                                          'params': params}) + '\n')
@@ -135,6 +174,13 @@ def protocol(requests, bundle, state, out):
             until = request.get('until')
             while waiting_response or waiting_terminal:
                 line = proc.stdout.readline()
+                if not line and request.get('crashes') and not waiting_response:
+                    # the implementation ended itself at the scenario's crash point (FUSION_CONFORMANCE_CRASH):
+                    # observed, and started again, without the crash, on the same records
+                    out.append({'kind': 'exit', 'status': proc.wait(timeout=120)})
+                    proc.stdin.close()
+                    proc = launch(False)
+                    break
                 if not line:
                     raise RuntimeError(f'the backend stopped during {request["command"]}')
                 message = json.loads(line)

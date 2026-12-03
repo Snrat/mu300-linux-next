@@ -1,0 +1,85 @@
+{
+  "mode": "--boot",
+  "comment": "install-boot ended at the ledger node misc-trial, once \"done\" is saved (crash_backend.py; the Go engine's conformance build); the implementation is started again on the same records, hello lists the operation, the package is selected again, and resume: the resume continues and completes.",
+  "device": {
+    "profile": "u30air",
+    "layout": "installed",
+    "linux_boot": "part",
+    "openwrt": {
+      "after_boots": 1
+    }
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "boot"
+          }
+        }
+      },
+      {
+        "command": "start",
+        "params": {
+          "transaction": "<TXN>",
+          "confirmed": true
+        },
+        "wait": "terminal",
+        "crashes": true
+      },
+      {
+        "command": "hello"
+      },
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "resume",
+        "params": {
+          "transaction": "<TXN>"
+        },
+        "wait": "terminal",
+        "until": [
+          "openwrt_boot",
+          "waiting_device"
+        ]
+      },
+      {
+        "harness": "reboot",
+        "serial": "<SERIAL>"
+      },
+      {
+        "harness": "idle"
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "expect_final": "completed",
+  "go": {
+    "kind": "protocol"
+  },
+  "partition_hash": [
+    "misc",
+    "boot_a",
+    "boot_b"
+  ],
+  "crash": "misc-trial:done"
+}

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 )
 
 // TestPathRelocator checks recovery_records.path_relocator's lexical rules: strings inside the exporting
@@ -88,5 +89,37 @@ func TestImportRecord(t *testing.T) {
 	}
 	if _, err := importRecord(source, target, record); err == nil || !strings.HasPrefix(err.Error(), "Transaction already exists") {
 		t.Errorf("second import: %v", err)
+	}
+}
+
+// D4: the device locks are in one folder for every records folder, so two command lines with different
+// --state (or a command line and the graphical installer) exclude each other.
+func TestLocksSharedAcrossRecordFolders(t *testing.T) {
+	locks := filepath.Join(t.TempDir(), "locks")
+	first, err := txn.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := txn.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &Service{Store: first, LockDir: locks}
+	b := &Service{Store: second, LockDir: locks}
+	release, err := a.lockDevices("SERIAL1", "CID1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.lockDevices("CID1"); err == nil || !strings.Contains(err.Error(), "Another installer owns this device") {
+		t.Fatalf("the second records folder took the lock: %v", err)
+	}
+	release()
+	again, err := b.lockDevices("CID1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	again()
+	if (&Service{}).lockDirectory() != filepath.Join(txn.AppDirectory(), "locks") {
+		t.Fatal("the default lock folder is the application data folder's locks")
 	}
 }

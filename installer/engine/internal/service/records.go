@@ -47,7 +47,7 @@ func (s *Service) lockDevices(identities ...string) (release func(), err error) 
 		}
 	}
 	for _, identity := range ordered {
-		l, err := lock.Acquire(filepath.Join(s.Store.Base, "locks"), identity)
+		l, err := lock.Acquire(s.lockDirectory(), identity)
 		if err != nil {
 			release()
 			return nil, err

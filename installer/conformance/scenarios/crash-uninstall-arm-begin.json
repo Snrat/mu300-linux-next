@@ -1,0 +1,76 @@
+{
+  "mode": "--uninstall",
+  "comment": "run-uninstall-gap ended at the ledger node uninstall-arm, once \"started\" is saved, before the write (crash_backend.py; the Go engine's conformance build); the implementation is started again on the same records, hello lists the operation, the package is selected again, and resume: the resume continues and completes.",
+  "device": {
+    "profile": "u30air",
+    "linux_boot": "part",
+    "root_fs": true,
+    "uninstall": true,
+    "layout": "installed-gap"
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "uninstall"
+          }
+        }
+      },
+      {
+        "command": "start",
+        "params": {
+          "transaction": "<TXN>",
+          "confirmed": true
+        },
+        "wait": "terminal",
+        "crashes": true
+      },
+      {
+        "command": "hello"
+      },
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "resume",
+        "params": {
+          "transaction": "<TXN>"
+        },
+        "wait": "terminal"
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "expect_final": "completed",
+  "go": {
+    "kind": "protocol"
+  },
+  "partition_hash": [
+    "misc",
+    "boot_a",
+    "boot_b"
+  ],
+  "image_hash": [
+    "uninstall/boot-uninstall.img"
+  ],
+  "crash": "uninstall-arm:begin"
+}

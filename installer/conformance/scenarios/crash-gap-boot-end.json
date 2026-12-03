@@ -1,0 +1,75 @@
+{
+  "mode": "--install",
+  "comment": "install-gap ended at the ledger node boot-and-misc, after the write, before \"done\" is saved (crash_backend.py; the Go engine's conformance build); the implementation is started again on the same records, hello lists the operation, the package is selected again, and resume: the resume refuses: an interrupted write requires readback (RecoveryRequired).",
+  "device": {
+    "profile": "u30air",
+    "layout": "gap-4g",
+    "openwrt": {}
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "part",
+            "size_gib": 4
+          }
+        }
+      },
+      {
+        "command": "start",
+        "params": {
+          "transaction": "<TXN>",
+          "confirmed": true
+        },
+        "wait": "terminal",
+        "crashes": true
+      },
+      {
+        "command": "hello"
+      },
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "resume",
+        "params": {
+          "transaction": "<TXN>"
+        },
+        "wait": "terminal"
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "expect_final": "failed",
+  "boot_content": [
+    "boot_b"
+  ],
+  "random_gpt": true,
+  "go": {
+    "kind": "protocol"
+  },
+  "crash": "boot-and-misc:end",
+  "partition_hash": [
+    "boot_a",
+    "misc"
+  ]
+}

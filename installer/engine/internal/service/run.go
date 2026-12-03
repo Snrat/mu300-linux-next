@@ -382,8 +382,8 @@ func (s *Service) execute(ctx *txn.Context) {
 		}
 		sort.Strings(ordered)
 		for _, identity := range ordered {
-			// DeviceLock(self.store.base, identity): the store's own lock folder
-			held, err := lock.Acquire(filepath.Join(s.Store.Base, "locks"), identity)
+			// DeviceLock: in the per-user lock folder (D4), not the store's own as in R2
+			held, err := lock.Acquire(s.lockDirectory(), identity)
 			if err != nil {
 				return err
 			}

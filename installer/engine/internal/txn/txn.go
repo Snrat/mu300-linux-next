@@ -461,6 +461,17 @@ func Redact(text string, secrets []string) string {
 // Effect runs one device write under the ledger (state.Context.effect): skipped when it is already done,
 // refused when a write that cannot be repeated was interrupted, recorded as started before and as done
 // after, with the record saved at both points.
+// Crash, when set, is called at each point of an effect that the ledger makes a resume start from: before
+// it starts, once "started" is saved, when its write returned, and once "done" is saved. Only the
+// conformance build sets it (conformance.go): the harness ends the process there to resume from that node.
+var Crash func(effect, point string)
+
+func crash(effect, point string) {
+	if Crash != nil {
+		Crash(effect, point)
+	}
+}
+
 func (c *Context) Effect(name string, retrySafe bool, operation func() (any, error)) (any, error) {
 	effects, _ := c.Record["effects"].(map[string]any)
 	if effects == nil {
@@ -476,6 +487,7 @@ func (c *Context) Effect(name string, retrySafe bool, operation func() (any, err
 			return nil, pyerr.Recovery("Interrupted write requires readback / 写入中断，必须复核: " + name)
 		}
 	}
+	crash(name, "before")
 	if err := c.Boundary(); err != nil {
 		return nil, err
 	}
@@ -486,10 +498,12 @@ func (c *Context) Effect(name string, retrySafe bool, operation func() (any, err
 	}
 	c.Snapshot()
 	c.Log("BEGIN effect: "+name, "debug", "effect")
+	crash(name, "begin")
 	result, err := operation()
 	if err != nil {
 		return nil, err
 	}
+	crash(name, "end")
 	effects[name] = map[string]any{"state": "done", "time": Now(), "result": result}
 	c.Record["unsafe"] = false
 	completed, _ := c.Record["completed"].([]any)
@@ -505,5 +519,6 @@ func (c *Context) Effect(name string, retrySafe bool, operation func() (any, err
 	}
 	c.Snapshot()
 	c.Log("VERIFIED effect: "+name, "debug", "effect")
+	crash(name, "done")
 	return result, c.Boundary()
 }

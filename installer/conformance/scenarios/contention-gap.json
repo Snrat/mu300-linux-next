@@ -1,0 +1,65 @@
+{
+  "mode": "--install",
+  "comment": "install-gap while another installer holds the device's lock (the harness, where each implementation takes it: Python in its records' locks/, the Go engine in the per-user application data folder, D4): the operation fails before any write (\"Another installer owns this device\"); once the lock is given back, retry completes it.",
+  "device": {
+    "profile": "u30air",
+    "layout": "gap-4g",
+    "openwrt": {}
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "part",
+            "size_gib": 4
+          }
+        }
+      },
+      {
+        "harness": "hold-lock",
+        "identity": "<SERIAL>"
+      },
+      {
+        "command": "start",
+        "params": {
+          "transaction": "<TXN>",
+          "confirmed": true
+        },
+        "wait": "terminal"
+      },
+      {
+        "harness": "release-lock"
+      },
+      {
+        "command": "retry",
+        "params": {
+          "transaction": "<TXN>"
+        },
+        "wait": "terminal"
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "expect_final": "completed",
+  "boot_content": [
+    "boot_b"
+  ],
+  "random_gpt": true,
+  "go": {
+    "kind": "protocol"
+  }
+}

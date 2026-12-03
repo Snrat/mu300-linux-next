@@ -70,6 +70,19 @@ def written_gpt(data):
         out[at + 88:at + 92] = bytes(4)  # table CRC
         at = out.find(b'EFI PART', at + 1)
     return bytes(out)
+
+
+def gpt_header(data):
+    """DATA, a GPT header read without its entries (at most one sector), with its two CRCs zeroed; None
+    otherwise."""
+    if len(data) > 512 or not data.startswith(b'EFI PART'):
+        return None
+    out = bytearray(data)
+    out[16:20] = bytes(4)
+    out[88:92] = bytes(4)
+    return bytes(out)
+
+
 GENERATED_KEY = re.compile(r'[A-HJ-NP-Za-km-z2-9]{12}')
 NONCE = re.compile(r'[A-Za-z0-9_-]{32}')
 TIME_KEYS = {'created', 'updated', 'time', 'stage_started_at', 'stage_finished_at', 'confirmed_at', 'changed_at',
@@ -219,9 +232,11 @@ def settled(item):
 
 def trace(device_dir, normalizer, random_gpt=False, token=None):
     """The fake adb's trace, normalised; pushed text files are hashed after normalising their text. With
-    RANDOM_GPT, a partition table pushed or read with an added root is hashed without its random GUID; with
-    TOKEN, a small file pushed or read that holds the preparation token is hashed with <TOKEN> instead."""
+    RANDOM_GPT, a partition table pushed or read with an added root is hashed without its random GUID (and a
+    header read alone after that without its CRCs); with TOKEN, a small file pushed or read that holds the
+    preparation token is hashed with <TOKEN> instead."""
     out = []
+    root_written = False
     path = device_dir / 'trace.ndjson'
     lines = path.read_text(encoding='utf-8').splitlines() if path.is_file() else []
     for line in lines:
@@ -238,6 +253,12 @@ def trace(device_dir, normalizer, random_gpt=False, token=None):
             out.append({'kind': 'adb', **normalizer.value(entry)})
             continue
         table = written_gpt(kept.read_bytes()) if random_gpt and kept.is_file() else None
+        if table is not None and entry.get('kind') in ('push', 'pull'):
+            root_written = True
+        elif random_gpt and root_written and kept.is_file() and entry.get('kind') in ('push', 'pull'):
+            # a GPT header read on its own once the table holds the added root (a resume checks it again):
+            # its CRCs cover the entries with the random GUID
+            table = gpt_header(kept.read_bytes())
         marked = token is not None and kept.is_file() and token.encode() in kept.read_bytes()
         if table is not None and entry.get('kind') in ('push', 'pull'):
             entry['sha256'] = 'gpt:' + hashlib.sha256(table).hexdigest()
@@ -485,6 +506,10 @@ def run_one(name, scenario_path, root, bundle, fakeadb, reference, compare=False
            'PYTHONUSERBASE': site.getuserbase(),
            # the Go engine's conformance build also trusts the harness's key (a signed bundle variant)
            'FUSION_CONFORMANCE_SIGNERS': conformance_signer()}
+    if scenario.get('crash'):
+        # where the implementation ends itself, EFFECT:POINT (crash_backend.py, the Go engine's conformance
+        # build); the request marked "crashes" observes the end and reference.py starts it again
+        env['FUSION_CONFORMANCE_CRASH'] = scenario['crash']
     observed = work / 'observations.ndjson'
     # a scenario whose device runs OpenWrt over SSH runs in a private network namespace (netns.sh)
     wrap = (['unshare', '--user', '--map-root-user', '--net', '--', 'bash', str(HERE / 'netns.sh'), str(fakessh)]
@@ -511,12 +536,16 @@ def run_one(name, scenario_path, root, bundle, fakeadb, reference, compare=False
                 setup = work / 'go-setup.json'
                 setup.write_text(json.dumps({**scenario, 'reference': {'kind': 'protocol', 'requests': go['setup']}}),
                                  encoding='utf-8')
+                # (with "setup_backend": "python", the Python backend leaves them: a record it made, which the
+                # Go command line then resumes)
+                server = {} if go.get('setup_backend') == 'python' else {'FUSION_PROTOCOL_SERVER': str(engine)}
                 bounded(wrap + [sys.executable, str(HERE / 'reference.py'), str(setup), str(bundle), str(state),
-                                str(work / 'go-setup.ndjson')], env={**env, 'FUSION_PROTOCOL_SERVER': str(engine)},
+                                str(work / 'go-setup.ndjson')], env={**env, **server},
                         check=True, timeout=scenario.get('timeout', 600))
             # the answers typed in turn (interactive mode, from a pipe), or given as variables (answers mode)
             typed = ''.join(answer + chr(10) for answer in go.get('stdin', []))
-            result = bounded(wrap + [str(engine), *args], env={**env, **go.get('env', {})}, capture=True, input=typed,
+            calm = {k: v for k, v in env.items() if k != 'FUSION_CONFORMANCE_CRASH'}  # the crash is the setup's
+            result = bounded(wrap + [str(engine), *args], env={**calm, **go.get('env', {})}, capture=True, input=typed,
                              timeout=scenario.get('timeout', 600))
             (work / 'go-stdout.txt').write_text(result.stdout, encoding='utf-8')
             (work / 'go-stderr.txt').write_text(result.stderr, encoding='utf-8')
@@ -609,6 +638,8 @@ def run_one(name, scenario_path, root, bundle, fakeadb, reference, compare=False
             BASELINES.mkdir(exist_ok=True)
             baseline.write_text('\n'.join(lines) + '\n', encoding='utf-8')
             return 'recorded', f'{len(lines)} observations'
+    if not baseline.is_file():
+        return 'failed', 'no baseline: record it with --reference'
     expected = baseline.read_text(encoding='utf-8').splitlines()
     if not reference:
         # differences the contract registers (section 9): the baseline text the Go engine replaces (in the
@@ -646,7 +677,7 @@ def run_one(name, scenario_path, root, bundle, fakeadb, reference, compare=False
                         for line in expected]
     if compared and not reference:
         # a command-line scenario: the device traffic and the files, not the reference's protocol answers
-        host_kinds = ('response', 'event', 'result', 'error', 'file')
+        host_kinds = ('response', 'event', 'result', 'error', 'file', 'exit')
 
         def keep(line):
             kind = json.loads(line).get('kind')

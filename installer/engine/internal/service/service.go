@@ -30,7 +30,11 @@ type Service struct {
 	Package     map[string]any
 	// Adb, when set, is the adb executable (--adb); otherwise the package's own or the one on PATH.
 	Adb string
-	Now func() time.Time
+	// LockDir is where the device locks are (D4); empty means the per-user application data folder's
+	// locks/, whatever the records' folder: command lines with different --state and the graphical
+	// installer then exclude each other.
+	LockDir string
+	Now     func() time.Time
 	// Events, when set, receives every message but the responses (transaction, transfer, log, notice), in
 	// the emitting goroutine: the command line follows an operation in process. It must not block.
 	Events func(kind string, data any)
@@ -53,6 +57,14 @@ func New(root string, store *txn.Store, out io.Writer) (*Service, error) {
 		abs = real
 	}
 	return &Service{PackageRoot: abs, Store: store, Now: time.Now, out: out}, nil
+}
+
+// lockDirectory is the folder of the device locks (D4).
+func (s *Service) lockDirectory() string {
+	if s.LockDir != "" {
+		return s.LockDir
+	}
+	return filepath.Join(txn.AppDirectory(), "locks")
 }
 
 // Emit writes one protocol message.
