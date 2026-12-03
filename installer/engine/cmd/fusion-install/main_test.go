@@ -20,7 +20,10 @@ func TestUsageErrors(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"--tf"}, "--tf is not in this build yet"},
+		{[]string{"--resume", "a", "b"}, "give one mode at most"},
+		{[]string{"--resume-id=a"}, "give one mode at most"},
+		{[]string{"--install", "extra"}, "give one mode at most"},
+		{[]string{"--tf", "--adb", filepath.Join(t.TempDir(), "missing-adb")}, "ADB executable not found"},
 		{[]string{"--install", "--size", "0"}, "--size needs a positive number"},
 		{[]string{"--install", "--size", "NaN"}, "--size needs a positive number"},
 		{[]string{}, "no mode was given and standard input is not a terminal"},
@@ -40,7 +43,8 @@ func TestUsageErrors(t *testing.T) {
 
 // With --json even a usage error is a hello, then the done event.
 func TestJSONUsageErrors(t *testing.T) {
-	for _, args := range [][]string{{"--json", "--tf"}, {"--json", "--no-such-option"}, {"--json", "--install", "--size", "-1"}} {
+	for _, args := range [][]string{{"--json", "--update", "--rollback"}, {"--json", "--no-such-option"},
+		{"--json", "--install", "--size", "-1"}} {
 		code, stdout, _ := runCLI(args...)
 		lines := strings.Split(strings.TrimSpace(stdout), "\n")
 		if code != exitUsage || len(lines) != 2 || !strings.Contains(lines[0], `"event":"hello"`) ||
@@ -51,9 +55,11 @@ func TestJSONUsageErrors(t *testing.T) {
 }
 
 // The menu in answers mode: names or numbers, the "Other" menu below it; a choice outside the menu is an
-// answer that is not accepted (exit 4), and the modes of later steps are refused.
+// answer that is not accepted (exit 4). The chosen mode then runs (here it stops before any device: no
+// unfinished record to resume, an adb that does not exist).
 func TestMenuAnswers(t *testing.T) {
 	t.Setenv("FUSION_NONINTERACTIVE", "1")
+	state, adb := t.TempDir(), filepath.Join(t.TempDir(), "missing-adb")
 	for _, c := range []struct {
 		menu, other string
 		code        int
@@ -61,22 +67,27 @@ func TestMenuAnswers(t *testing.T) {
 	}{
 		{"bogus", "", exitUnanswered, "Not a choice of the menu: bogus"},
 		{"9", "", exitUnanswered, "Not a choice of the menu: 9"},
-		{"other", "resume", exitUsage, "--resume is not in this build yet"},
-		{"5", "1", exitUsage, "--tf is not in this build yet"},
-		{"other", "", exitUsage, "--tf is not in this build yet"},
+		{"other", "resume", exitFailed, "No unfinished operation in this state folder"},
+		{"5", "4", exitFailed, "No unfinished operation in this state folder"},
+		{"5", "1", exitUsage, "ADB executable not found"},
+		{"other", "", exitUsage, "ADB executable not found"},
 	} {
 		t.Setenv("FUSION_ANS_MENU", c.menu)
 		if c.other != "" || c.menu == "other" {
 			t.Setenv("FUSION_ANS_OTHER", c.other)
 		}
-		code, stdout, stderr := runCLI("--json")
+		args := []string{"--json", "--state", state}
+		if c.code == exitUsage {
+			args = append(args, "--adb", adb)
+		}
+		code, stdout, stderr := runCLI(args...)
 		if code != c.code || !strings.Contains(stdout+stderr, c.want) || !strings.Contains(stdout, `"id":"FUSION_ANS_MENU"`) ||
 			!strings.Contains(stdout, `"mode":"menu"`) {
 			t.Fatalf("%+v: %d %q %q", c, code, stdout, stderr)
 		}
 	}
 	os.Unsetenv("FUSION_ANS_MENU")
-	if code, stdout, _ := runCLI("--json"); code != exitUnanswered || !strings.Contains(stdout, "FUSION_ANS_MENU is not set") {
+	if code, stdout, _ := runCLI("--json", "--state", state); code != exitUnanswered || !strings.Contains(stdout, "FUSION_ANS_MENU is not set") {
 		t.Fatalf("%d %q", code, stdout)
 	}
 }
@@ -90,6 +101,21 @@ func TestMenuChoice(t *testing.T) {
 	for _, answer := range []string{"0", "6", "Install", "", "1.0"} {
 		if got, ok := menuChoice(answer, mainChoices); ok {
 			t.Fatalf("%q: %q", answer, got)
+		}
+	}
+}
+
+// --resume with or without an ID (also --resume=ID) reads the records before any device.
+func TestResumeWithoutRecords(t *testing.T) {
+	state := t.TempDir()
+	for _, args := range [][]string{{"--resume"}, {"--resume", "0123"}, {"--resume=0123"}} {
+		code, _, stderr := runCLI(append(args, "--state", state, "--json")...)
+		want := "No unfinished operation"
+		if len(args) > 1 || strings.Contains(args[0], "=") {
+			want = "No record 0123"
+		}
+		if code != exitFailed || !strings.Contains(stderr, want) {
+			t.Fatalf("%v: %d %q", args, code, stderr)
 		}
 	}
 }

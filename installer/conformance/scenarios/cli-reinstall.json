@@ -1,0 +1,78 @@
+{
+  "mode": "--reinstall-part",
+  "comment": "fusion-install --reinstall-part answered from standard input: the existing 4 GiB OpenWrt partition reinstalled, then the SSH verification.",
+  "device": {
+    "profile": "u30air",
+    "layout": "installed",
+    "openwrt": {}
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "hello"
+      },
+      {
+        "command": "devices"
+      },
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "probe",
+        "params": {
+          "serial": "<SERIAL>",
+          "method": "reinstall"
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "reinstall"
+          }
+        }
+      },
+      {
+        "command": "start",
+        "params": {
+          "transaction": "<TXN>",
+          "confirmed": true
+        },
+        "wait": "terminal"
+      }
+    ]
+  },
+  "expect_final": "completed",
+  "boot_content": [
+    "boot_b"
+  ],
+  "go": {
+    "kind": "cli",
+    "args": [
+      "--reinstall-part",
+      "--bundle",
+      "<BUNDLE>",
+      "--state",
+      "<STATE>",
+      "--serial",
+      "<SERIAL>",
+      "--allow-unsigned"
+    ],
+    "stdin": [
+      "yes",
+      "no"
+    ],
+    "exit": 0,
+    "compare": [
+      "adb",
+      "file"
+    ]
+  }
+}

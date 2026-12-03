@@ -18,6 +18,7 @@ from pathlib import Path
 import re
 import runpy
 import shutil
+import signal
 import site
 import struct
 import subprocess
@@ -346,6 +347,25 @@ def boot_content(device_dir, partition, token=None, path=None):
             'avb': digest(image[avb:avb + avb_size]), 'footer': digest(footer), 'padding_zero': zero}
 
 
+def bounded(command, *, timeout, check=False, input=None, capture=False, **kwargs):
+    """subprocess.run in a process group of its own: a timeout ends the whole group (the reference's backend
+    and the fake SSH too), so nothing is left behind holding the harness's pipes."""
+    stdio = {'stdout': subprocess.PIPE, 'stderr': subprocess.PIPE} if capture else {}
+    text = capture or input is not None
+    with subprocess.Popen(command, start_new_session=True, stdin=subprocess.PIPE if input is not None else None,
+                          text=text, **stdio, **kwargs) as proc:
+        try:
+            out, err = proc.communicate(input, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.communicate()
+            raise
+    result = subprocess.CompletedProcess(command, proc.returncode, out, err)
+    if check:
+        result.check_returncode()
+    return result
+
+
 def run_one(name, scenario_path, root, bundle, fakeadb, reference, compare=False, engine=None, fakessh=None):
     scenario = json.loads(scenario_path.read_text(encoding='utf-8'))
     work = root / name
@@ -374,25 +394,34 @@ def run_one(name, scenario_path, root, bundle, fakeadb, reference, compare=False
     wrap = (['unshare', '--user', '--map-root-user', '--net', '--', 'bash', str(HERE / 'netns.sh'), str(fakessh)]
             if 'openwrt' in scenario['device'] else [])
     if reference:
-        subprocess.run(wrap + [sys.executable, str(HERE / 'reference.py'), str(scenario_path), str(bundle), str(state),
-                               str(observed)], env=env, check=True, timeout=scenario.get('timeout', 600))
+        bounded(wrap + [sys.executable, str(HERE / 'reference.py'), str(scenario_path), str(bundle), str(state),
+                        str(observed)], env=env, check=True, timeout=scenario.get('timeout', 600))
     else:
         go = scenario.get('go')
         if go is None:
             return 'pending', 'the Go engine has no ' + scenario.get('mode', name) + ' yet'
         if go['kind'] == 'protocol':
             # the scenario's own requests, sent to the Go engine's protocol server
-            subprocess.run(wrap + [sys.executable, str(HERE / 'reference.py'), str(scenario_path), str(bundle),
-                                   str(state), str(observed)], env={**env, 'FUSION_PROTOCOL_SERVER': str(engine)},
-                           check=True, timeout=scenario.get('timeout', 600))
+            bounded(wrap + [sys.executable, str(HERE / 'reference.py'), str(scenario_path), str(bundle),
+                            str(state), str(observed)], env={**env, 'FUSION_PROTOCOL_SERVER': str(engine)},
+                    check=True, timeout=scenario.get('timeout', 600))
         else:
             serial = scenario['device'].get('serial', 'FUSIONCONF01')
             args = [a.replace('<BUNDLE>', str(bundle)).replace('<STATE>', str(state)).replace('<SERIAL>', serial)
                     .replace('<EXTENSIONS>', str(work / 'extensions')) for a in go['args']]
+            if go.get('setup'):
+                # the protocol requests that leave the records the command line then works on (a paused
+                # operation to resume), sent to the Go engine's protocol server as the reference sends them
+                setup = work / 'go-setup.json'
+                setup.write_text(json.dumps({**scenario, 'reference': {'kind': 'protocol', 'requests': go['setup']}}),
+                                 encoding='utf-8')
+                bounded(wrap + [sys.executable, str(HERE / 'reference.py'), str(setup), str(bundle), str(state),
+                                str(work / 'go-setup.ndjson')], env={**env, 'FUSION_PROTOCOL_SERVER': str(engine)},
+                        check=True, timeout=scenario.get('timeout', 600))
             # the answers typed in turn (interactive mode, from a pipe), or given as variables (answers mode)
             typed = ''.join(answer + chr(10) for answer in go.get('stdin', []))
-            result = subprocess.run(wrap + [str(engine), *args], env={**env, **go.get('env', {})}, capture_output=True,
-                                    text=True, input=typed, timeout=scenario.get('timeout', 600))
+            result = bounded(wrap + [str(engine), *args], env={**env, **go.get('env', {})}, capture=True, input=typed,
+                             timeout=scenario.get('timeout', 600))
             (work / 'go-stdout.txt').write_text(result.stdout, encoding='utf-8')
             (work / 'go-stderr.txt').write_text(result.stderr, encoding='utf-8')
             if result.returncode != go.get('exit', 0):

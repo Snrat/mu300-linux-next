@@ -141,6 +141,8 @@ def protocol(requests, bundle, state, out):
                 if message.get('type') == 'response' and message.get('id') == ident:
                     out.append({'kind': 'response', 'command': request['command'], 'data': message.get('data')})
                     waiting_response = False
+                    if not (message.get('data') or {}).get('ok'):
+                        waiting_terminal = False  # a refused request starts no operation to wait for
                     result = (message.get('data') or {}).get('result')
                     if request['command'] == 'plan' and isinstance(result, dict) and 'id' in result:
                         transaction = result['id']

@@ -1,0 +1,82 @@
+{
+  "mode": "--tf",
+  "comment": "fusion-install --tf in answers mode: the \"Other\" menu's TF installation through the engine (D14); a plan that erases the TF card is confirmed with ERASE (D3). The same device traffic and files as the protocol requests (hello, devices, package, probe, plan, start).",
+  "device": {
+    "profile": "u30air",
+    "tf": {},
+    "openwrt": {
+      "root": "tf"
+    }
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "hello"
+      },
+      {
+        "command": "devices"
+      },
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "probe",
+        "params": {
+          "serial": "<SERIAL>",
+          "method": "tf"
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "tf"
+          }
+        }
+      },
+      {
+        "command": "start",
+        "params": {
+          "transaction": "<TXN>",
+          "confirmed": true
+        },
+        "wait": "terminal"
+      }
+    ]
+  },
+  "expect_final": "completed",
+  "boot_content": [
+    "boot_b"
+  ],
+  "boot_hash": "boot_b",
+  "go": {
+    "kind": "cli",
+    "args": [
+      "--tf",
+      "--bundle",
+      "<BUNDLE>",
+      "--state",
+      "<STATE>",
+      "--serial",
+      "<SERIAL>",
+      "--allow-unsigned",
+      "--json"
+    ],
+    "env": {
+      "FUSION_ANS_CONFIRM": "ERASE",
+      "FUSION_ANS_REBOOT": "no"
+    },
+    "exit": 0,
+    "compare": [
+      "adb",
+      "file"
+    ]
+  }
+}

@@ -1,0 +1,84 @@
+{
+  "mode": "--boot-openwrt",
+  "comment": "fusion-install --boot-openwrt in answers mode: the installed OpenWrt booted once (only misc's A/B record changes), then the SSH verification.",
+  "device": {
+    "profile": "u30air",
+    "layout": "installed",
+    "linux_boot": "part",
+    "openwrt": {
+      "after_boots": 1
+    }
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "hello"
+      },
+      {
+        "command": "devices"
+      },
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "probe",
+        "params": {
+          "serial": "<SERIAL>",
+          "method": "boot"
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "boot"
+          }
+        }
+      },
+      {
+        "command": "start",
+        "params": {
+          "transaction": "<TXN>",
+          "confirmed": true
+        },
+        "wait": "terminal"
+      }
+    ]
+  },
+  "expect_final": "completed",
+  "partition_hash": [
+    "misc",
+    "boot_a",
+    "boot_b"
+  ],
+  "go": {
+    "kind": "cli",
+    "args": [
+      "--boot-openwrt",
+      "--bundle",
+      "<BUNDLE>",
+      "--state",
+      "<STATE>",
+      "--serial",
+      "<SERIAL>",
+      "--allow-unsigned",
+      "--json"
+    ],
+    "env": {
+      "FUSION_ANS_CONFIRM": "yes",
+      "FUSION_ANS_REBOOT": "no"
+    },
+    "exit": 0,
+    "compare": [
+      "adb",
+      "file"
+    ]
+  }
+}

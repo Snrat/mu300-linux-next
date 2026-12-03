@@ -1,0 +1,95 @@
+{
+  "mode": "--resume",
+  "comment": "fusion-install --resume without an ID: the only unfinished operation (a reinstall paused while OpenWrt boots, left by the protocol requests of go.setup on the Go side) continues with the package it was planned with and completes after the SSH verification.",
+  "device": {
+    "profile": "u30air",
+    "layout": "installed",
+    "openwrt": {}
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "reinstall"
+          }
+        }
+      },
+      {
+        "harness": "set-record",
+        "values": {
+          "stage": "openwrt_boot",
+          "status": "cancelled"
+        }
+      },
+      {
+        "command": "list"
+      },
+      {
+        "command": "resume",
+        "params": {
+          "transaction": "<TXN>"
+        },
+        "wait": "terminal"
+      }
+    ]
+  },
+  "expect_error": false,
+  "go": {
+    "kind": "cli",
+    "setup": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "reinstall"
+          }
+        }
+      },
+      {
+        "harness": "set-record",
+        "values": {
+          "stage": "openwrt_boot",
+          "status": "cancelled"
+        }
+      }
+    ],
+    "args": [
+      "--resume",
+      "--bundle",
+      "<BUNDLE>",
+      "--state",
+      "<STATE>",
+      "--json"
+    ],
+    "exit": 0,
+    "compare": [
+      "adb",
+      "file"
+    ],
+    "env": {
+      "FUSION_ANS_REBOOT": "no"
+    }
+  },
+  "expect_final": "completed"
+}

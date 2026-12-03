@@ -46,8 +46,9 @@ const (
 	exitDeclined   = 130
 )
 
-var readModes = []string{"devices", "check", "backup", "protocol", "update", "rollback", "install", "uninstall"}
-var laterModes = []string{"tf", "part", "reinstall-part", "boot-openwrt"}
+var readModes = []string{"devices", "check", "backup", "protocol", "update", "rollback", "install", "uninstall", "tf", "part",
+	"reinstall-part", "boot-openwrt"}
+var laterModes = []string{}
 
 // The main menu (R2's) and the "Other" menu (R2's command-line installer without the userdata image and
 // the update, D8, D9). In answers mode the variables take the names; interactively the numbers.
@@ -186,13 +187,31 @@ func execute(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		return exitUsage
 	}
+	// --resume [ID], --resume=ID: the ID is optional, which the flag package cannot express, and it stops at the
+	// first argument that is not an option; the ID travels as an internal option
+	var rewritten []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		name, value, found := strings.Cut(a, "=")
+		switch {
+		case found && (name == "--resume" || name == "-resume"):
+			rewritten = append(rewritten, "--resume", "--resume-id="+value)
+		case (a == "--resume" || a == "-resume") && i+1 < len(args) && !strings.HasPrefix(args[i+1], "-"):
+			rewritten = append(rewritten, "--resume", "--resume-id="+args[i+1])
+			i++
+		default:
+			rewritten = append(rewritten, a)
+		}
+	}
+	args = rewritten
 	flags := flag.NewFlagSet("fusion-install", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	modes := map[string]*bool{}
 	for _, m := range append(append([]string{}, readModes...), laterModes...) {
 		modes[m] = flags.Bool(m, false, "")
 	}
-	resume := flags.String("resume", "", "continue an unfinished operation (G3)")
+	resume := flags.Bool("resume", false, "continue an unfinished operation: --resume [ID]")
+	resumeID := flags.String("resume-id", "", "")
 	bundlePath := flags.String("bundle", "", "the extracted Fusion bundle (default: this program's folder)")
 	state := flags.String("state", "", "records and backups (default: <bundle>/fusion-state)")
 	adbPath := flags.String("adb", "", "the adb executable (default: the bundle's, then PATH)")
@@ -220,6 +239,8 @@ func execute(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		return exitUsage
 	}
+	sizeGiven := false
+	flags.Visit(func(f *flag.Flag) { sizeGiven = sizeGiven || f.Name == "size" })
 	out := &output{json: *jsonOut, stdout: stdout, text: stdout}
 	if *jsonOut {
 		out.text = stderr
@@ -234,20 +255,21 @@ func execute(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			chosen = append(chosen, m)
 		}
 	}
-	if *resume != "" {
+	if *resume {
 		chosen = append(chosen, "resume")
 	}
-	if flags.NArg() > 0 || len(chosen) > 1 {
+	if flags.NArg() > 0 || len(chosen) > 1 || *resumeID != "" && !*resume {
 		return usage("give one mode at most / 最多给一种模式")
 	}
 	notYet := func(mode string) int {
 		return usage("--" + mode + " is not in this build yet; it provides the main menu's modes, --devices, --check, " +
 			"--backup and --protocol / 此版本暂不提供该模式")
 	}
+	available := func(mode string) bool { return mode == "resume" || contains(readModes, mode) }
 	mode := ""
 	if len(chosen) == 1 {
 		mode = chosen[0]
-		if !contains(readModes, mode) {
+		if !available(mode) {
 			return notYet(mode)
 		}
 	}
@@ -263,6 +285,8 @@ func execute(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if err != nil {
 		return usage(err.Error())
 	}
+	o := opts(*bundlePath, *state, *adbPath, *serial, *address, *host, sizeGiB, *allowUnsigned, given)
+	o.sizeGiven, o.resume = sizeGiven, *resumeID
 	if mode == "" {
 		if answers == nil && !isTerminal(stdin) {
 			return usage("no mode was given and standard input is not a terminal: give a mode, or the answers " +
@@ -295,12 +319,11 @@ func execute(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			out.say("Fusion installer: %s", err.Error())
 			return out.done("unanswered", exitUnanswered, err.Error(), nil)
 		}
-		if !contains(readModes, choice) {
+		if !available(choice) {
 			fmt.Fprintln(stderr, "fusion-install: --"+choice+" is not in this build yet / 此版本暂不提供该模式")
 			return out.done("usage", exitUsage, "--"+choice+" is not in this build yet", nil)
 		}
-		return dispatch(choice, session{stdin: stdin, stderr: stderr, out: out, ask: ask}, opts(*bundlePath, *state, *adbPath,
-			*serial, *address, *host, sizeGiB, *allowUnsigned, given))
+		return dispatch(choice, session{stdin: stdin, stderr: stderr, out: out, ask: ask}, o)
 	}
 	if mode == "protocol" {
 		if *packageRoot == "" {
@@ -323,8 +346,7 @@ func execute(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	out.hello("--" + mode)
 	ask := questions.New(answers, stdin, out.text, func(fields map[string]any) { out.event("question", fields) })
-	return dispatch(mode, session{stdin: stdin, stderr: stderr, out: out, ask: ask}, opts(*bundlePath, *state, *adbPath,
-		*serial, *address, *host, sizeGiB, *allowUnsigned, given))
+	return dispatch(mode, session{stdin: stdin, stderr: stderr, out: out, ask: ask}, o)
 }
 
 // session is what a mode needs of this run: its input, its outputs and the questions.
@@ -339,8 +361,10 @@ type session struct {
 type options struct {
 	root, state, adb, serial, address, host string
 	size                                    float64
+	sizeGiven                               bool // --size was given: --part does not ask it
 	allowUnsigned                           bool
 	extensions                              []string
+	resume                                  string // --resume's ID, empty when it was not given
 }
 
 func opts(root, state, adb, serial, address, host string, size float64, allowUnsigned bool, extensions []string) options {
@@ -392,7 +416,7 @@ func dispatch(mode string, s session, o options) int {
 	}
 	var code int
 	switch mode {
-	case "install", "uninstall":
+	case "install", "uninstall", "resume", "tf", "part", "reinstall-part", "boot-openwrt":
 		return drive(mode, svc, s, o)
 	case "devices":
 		code, err = devices(svc, out)

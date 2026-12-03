@@ -1,0 +1,83 @@
+{
+  "mode": "--part",
+  "comment": "fusion-install --part --size 4 answered from standard input: Android's data can be kept (the GPT gap), so the run asks whether to format it instead (no), then the confirmation (yes) and the restart offer (no).",
+  "device": {
+    "profile": "u30air",
+    "layout": "gap-4g",
+    "openwrt": {}
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "hello"
+      },
+      {
+        "command": "devices"
+      },
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "probe",
+        "params": {
+          "serial": "<SERIAL>",
+          "method": "part"
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "part",
+            "size_gib": 4
+          }
+        }
+      },
+      {
+        "command": "start",
+        "params": {
+          "transaction": "<TXN>",
+          "confirmed": true
+        },
+        "wait": "terminal"
+      }
+    ]
+  },
+  "expect_final": "completed",
+  "random_gpt": true,
+  "boot_content": [
+    "boot_b"
+  ],
+  "go": {
+    "kind": "cli",
+    "args": [
+      "--part",
+      "--bundle",
+      "<BUNDLE>",
+      "--state",
+      "<STATE>",
+      "--serial",
+      "<SERIAL>",
+      "--allow-unsigned",
+      "--size",
+      "4"
+    ],
+    "stdin": [
+      "no",
+      "yes",
+      "no"
+    ],
+    "exit": 0,
+    "compare": [
+      "adb",
+      "file"
+    ]
+  }
+}
