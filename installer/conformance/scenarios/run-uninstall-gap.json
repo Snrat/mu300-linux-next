@@ -1,0 +1,56 @@
+{
+  "mode": "--uninstall",
+  "comment": "Removal of an installation in free space: the plan, the computer backup, the maintenance boot built from the backed-up Android boot and staged with its request, the Linux boot and misc written in one verified script, the restart; the worker (stand-in) removes the root's entry and returns to Android, which is verified: userdata unchanged, Android's boot in both slots, misc selecting Android.",
+  "device": {
+    "profile": "u30air",
+    "linux_boot": "part",
+    "root_fs": true,
+    "uninstall": true,
+    "layout": "installed-gap"
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "uninstall"
+          }
+        }
+      },
+      {
+        "command": "start",
+        "params": {
+          "transaction": "<TXN>",
+          "confirmed": true
+        },
+        "wait": "terminal"
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "expect_final": "completed",
+  "go": {
+    "kind": "protocol"
+  },
+  "partition_hash": [
+    "misc",
+    "boot_a",
+    "boot_b"
+  ],
+  "image_hash": [
+    "uninstall/boot-uninstall.img"
+  ]
+}

@@ -246,6 +246,11 @@ func (s *Service) startRun(command string, params map[string]any) (any, error) {
 	if path == "" {
 		path = s.PackageRoot
 	}
+	method, _ := mapOf(r["choices"])["method"].(string)
+	if method == "uninstall" && r["status"] == "ready" && planInt(mapOf(r["uninstall"])["version"]) == 1 &&
+		!effectDone(r, "uninstall-arm") {
+		return nil, pyerr.Value("Regenerate the old removal plan to check data preservation / 请重新生成旧版卸载计划，先检查能否保留 Android 数据")
+	}
 	current, err := pkg.Inspect(path)
 	if err != nil {
 		return nil, err
@@ -259,6 +264,13 @@ func (s *Service) startRun(command string, params map[string]any) (any, error) {
 	}
 	if command != "start" && r["status"] == "ready" {
 		return nil, pyerr.Value("This plan has not been confirmed / 此计划尚未确认")
+	}
+	// an explicit choice of another connection to the same device while a removal or expansion is paused
+	if serial := params["serial"]; command != "start" && (method == "uninstall" || method == "expand") &&
+		plan.Truthy(serial) && serial != mapOf(r["device"])["serial"] {
+		if err := s.rebindMaintenance(r, serial, current); err != nil {
+			return nil, err
+		}
 	}
 	if err := s.Store.Save(r); err != nil {
 		return nil, err
@@ -379,8 +391,15 @@ func (s *Service) execute(ctx *txn.Context) {
 		}
 		choices := mapOf(r["choices"])
 		method, _ := choices["method"].(string)
-		if method == "uninstall" || method == "expand" {
+		if method == "expand" {
 			return pyerr.Value("The Go engine does not run %s yet / Go 引擎尚未支持此方式", method)
+		}
+		if method == "uninstall" {
+			u, err := s.newUninstaller(ctx)
+			if err != nil {
+				return err
+			}
+			return u.run()
 		}
 		decided := mapOf(r["plan"])
 		if decided["shrink_strategy"] == "online-f2fs" && mapOf(r["online_shrink"])["state"] != "verified" {

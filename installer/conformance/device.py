@@ -502,6 +502,92 @@ TF_WORKER_STAND_IN = chr(10).join([
     ''])
 
 
+# Runs on every reboot of a device whose scenario says "uninstall": the removal worker of the one-shot
+# maintenance boot (installer/backend/uninstall_worker.py), as the device's next boots show its result. Its
+# request, GPT snapshots and boot-control records are read from the Linux slot's boot with the reference
+# codec and checked against SHA256SUMS; the disk must still hold the snapshot before. Then, as the worker:
+# gap zeroes the root's first 4 KiB, reset arms recovery's data wipe in misc; the new table is written,
+# Android's boot is copied to the Linux slot and misc selects Android. The kernel then maps userdata as the
+# new table says and the root disappears; recovery formats a reset userdata and clears its boot message.
+UNINSTALL_STAND_IN = r"""
+import hashlib, runpy, shutil, struct, sys
+from pathlib import Path
+directory, linux, boots = sys.argv[1], sys.argv[2], int(sys.argv[3])
+android = 'b' if linux == 'a' else 'a'
+by_name = Path('/dev/block/by-name')
+boot = (by_name / ('boot_' + linux)).read_bytes()
+with open(by_name / 'misc', 'rb') as stream:
+    misc = bytearray(stream.read(4096))
+if b'openwrt.uninstall=1' not in boot[44:1580].split(bytes(1), 1)[0].split() or misc[2048:2050] != ('_' + linux).encode():
+    sys.exit(0)
+codec = runpy.run_path(directory + '/files/boot-codec.py')
+kernel, size = struct.unpack_from('<II', boot, 8)
+start = 4096 + (kernel + 4095) // 4096 * 4096
+files = {}
+for archive in codec['archives'](boot[start:start + size]):
+    for name, data, mode in codec['entries'](archive):
+        if name.startswith('openwrt-uninstall/'):
+            files[name[len('openwrt-uninstall/'):]] = data
+for line in files['SHA256SUMS'].decode().splitlines():
+    digest, name = line.split('  ', 1)
+    assert hashlib.sha256(files[name]).hexdigest() == digest, name
+fields = files['request'].decode().strip().split(':')
+cid, disk_node, data_node, root_node, misc_node, android_node, linux_node = fields[:7]
+total, front, tail, root_start, root_size, wipe, boot_bytes = map(int, fields[7:14])
+boot_sha, action = fields[14], fields[15]
+assert Path('/sys/class/block/%s/device/cid' % disk_node).read_text().strip() == cid
+assert hashlib.sha256((by_name / ('boot_' + android)).read_bytes()).hexdigest() == boot_sha
+with open('/dev/block/' + disk_node, 'r+b') as disk:
+    disk.seek(0); first = disk.read(front * 512)
+    disk.seek(tail * 512); last = disk.read((total - tail) * 512)
+    if (first, last) != (files['after-first'], files['after-last']):
+        assert (first, last) == (files['before-first'], files['before-last']), 'unexpected table'
+        if wipe:
+            misc[:2048] = files['recovery-bcb']
+        elif action == 'gap':
+            disk.seek(root_start * 512); disk.write(bytes(4096))
+        else:
+            raise SystemExit('the stand-in does not grow Android data: ' + action)
+        disk.seek(0); disk.write(files['after-first'])
+        disk.seek(tail * 512); disk.write(files['after-last'])
+with open(by_name / ('boot_' + linux), 'r+b') as target:
+    target.write((by_name / ('boot_' + android)).read_bytes())
+misc[2048:2080] = files['android-bc']
+# the next boot: the kernel maps userdata as the new table says, and the root is gone
+first = files['after-first']
+number = int(data_node.rsplit('p', 1)[1])
+entry = first[1024 + (number - 1) * 128:1024 + number * 128]
+data_start, data_end = struct.unpack_from('<QQ', entry, 32)
+sectors = data_end - data_start + 1
+Path('/sys/class/block/%s/size' % data_node).write_text('%d\n' % sectors)
+mapped = Path('/sys/class/block/dm-45/size')
+if mapped.exists():
+    mapped.write_text('%d\n' % sectors)
+link = Path('/sys/class/block/' + root_node)
+if link.is_symlink():
+    shutil.rmtree(link.resolve())
+    link.unlink()
+for name in ('mu300root', ):
+    if (by_name / name).is_symlink():
+        (by_name / name).unlink()
+Path('/dev/block/' + root_node).unlink(missing_ok=True)
+if wipe:
+    # recovery formats userdata at its new size, then clears its boot message
+    volume = '/dev/block/dm-45' if mapped.exists() else '/dev/block/' + data_node
+    with open(volume, 'r+b') as data:
+        for at in (1024, 4096 + 1024):
+            data.seek(at); head = bytearray(data.read(1024))
+            if head[:4] == bytes.fromhex('1020f5f2'):
+                struct.pack_into('<Q', head, 36, sectors * 512 // 4096)
+                head[108:124] = hashlib.sha256(b'reset/%d' % boots).digest()[:16]
+                data.seek(at); data.write(head)
+    misc[:32] = bytes(32)
+with open(by_name / 'misc', 'r+b') as stream:
+    stream.write(misc)
+Path('/proc/sys/kernel/random/boot_id').write_text('%08x-0000-4000-8000-%012x\n' % (boots, boots))
+"""
+
+
 def openwrt_root(path, blocks, serial):
     """The installed system's ext4 in the root partition PATH: BLOCKS of 4 KiB, made by mke2fs from the markers a
     removal proves (install_evidence.inspect_installation), with fixed identity and times."""
@@ -610,6 +696,9 @@ def build(directory, spec):
                 head = linux_boot(spec['linux_boot'])
         if name == 'misc':
             head = head[:2048] + boot_control(slot) + head[2080:]
+            if spec.get('uninstall'):
+                # Android's boot message (the first 2 KiB) empty, as on a device with nothing pending
+                head = bytes(2048) + head[2048:]
         staged = spec.get('boot_cmdline')
         if staged and name == 'boot_' + staged['slot']:
             # a boot image command line (header bytes 44 on), e.g. a removal staged in the opposite slot
@@ -739,6 +828,11 @@ def build(directory, spec):
         if spec['online'] == 'probe-refused':
             write(directory / 'files/online-probe-refused', '')
         config['overlays'] = ONLINE_OVERLAYS
+    if spec.get('uninstall'):
+        write(directory / 'files/uninstall-stand-in.py', UNINSTALL_STAND_IN.lstrip(chr(10)))
+        write(directory / 'files/boot-codec.py',
+              (Path(__file__).resolve().parents[1] / 'runtime/boot-codec/boot.py').read_text(encoding='utf-8'))
+        config['on_reboot'] = 'python3 {{DIR}}/files/uninstall-stand-in.py {{DIR}} ' + ('b' if slot == 'a' else 'a')
     if spec.get('offline') or spec.get('online'):
         write(directory / 'files/offline-stand-in.sh', OFFLINE_STAND_IN)
         write(directory / 'files/prepare-request.py', PREPARE_REQUEST)

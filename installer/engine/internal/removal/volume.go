@@ -157,9 +157,16 @@ var (
 
 func text(m *omap.Map, key string) string { s, _ := m.Value(key).(string); return s }
 
+// storageNode is the storage inventory's NODE, from a probe or from a record (a JSON object).
 func storageNode(device probe.Device) string {
-	inventory, _ := device.Value("storage").(storage.Inventory)
-	return inventory.String("NODE")
+	switch inventory := device.Value("storage").(type) {
+	case storage.Inventory:
+		return inventory.String("NODE")
+	case map[string]any:
+		node, _ := inventory["NODE"].(string)
+		return node
+	}
+	return ""
 }
 
 // Eligible is uninstall_growth.eligible: an unencrypted, unmapped ext4 or F2FS the worker may grow.

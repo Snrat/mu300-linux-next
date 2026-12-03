@@ -114,5 +114,21 @@
       "go": "",
       "note": "The generated hotspot password is shown once, in the completion event; later snapshots no longer carry it."
     }
+  ],
+  "run-uninstall-gap": [
+    {
+      "contract": "D23",
+      "pattern": "(\"remote\": \"[^\"]*/openwrt-uninstall-[^\"]*/boot\\.img\\.upload-chunk\", \"serial\": \"[^\"]*\", \"sha256\": \")[0-9a-f]{64}",
+      "replacement": "\u0001<D23>",
+      "note": "The maintenance boot's overlay is compressed by the engine's own LZ4 compressor, so its upload chunks have other bytes; the staged image (uninstall/boot-uninstall.img) is compared decoded, and its own SHA-256 is normalized on both sides (image_hash)."
+    }
+  ],
+  "run-uninstall-reset": [
+    {
+      "contract": "D23",
+      "pattern": "(\"remote\": \"[^\"]*/openwrt-uninstall-[^\"]*/boot\\.img\\.upload-chunk\", \"serial\": \"[^\"]*\", \"sha256\": \")[0-9a-f]{64}",
+      "replacement": "\u0001<D23>",
+      "note": "The maintenance boot's overlay is compressed by the engine's own LZ4 compressor, so its upload chunks have other bytes; the staged image (uninstall/boot-uninstall.img) is compared decoded, and its own SHA-256 is normalized on both sides (image_hash)."
+    }
   ]
 }

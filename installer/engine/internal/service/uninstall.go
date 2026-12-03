@@ -1,13 +1,17 @@
 package service
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/removal"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 )
 
@@ -76,4 +80,103 @@ func (s *Service) planUninstall(params, choices map[string]any, device probe.Dev
 		return nil, err
 	}
 	return txn.Public(record), nil
+}
+
+// pendingRemoval is uninstall.pending_removal: this device's unfinished removal, found without a record
+// picker. Only removal checkpoints count, never installation history; the disk's exact snapshots and the
+// hardware identity must match, so that a stale checkpoint cannot adopt a fresh installation.
+func (s *Service) pendingRemoval(client *adb.Client, device probe.Device, header []byte) (txn.Record, error) {
+	var candidates []txn.Record
+	for _, item := range s.Store.List() {
+		itemDevice, itemPackage := mapOf(item["device"]), mapOf(item["package"])
+		if mapOf(item["choices"])["method"] == "uninstall" && item["status"] != "completed" &&
+			effectDone(item, "uninstall-arm") && itemPackage["adapter"] == s.Package["adapter"] &&
+			itemPackage["profile"] == s.Package["profile"] && same(itemDevice["cid"], device.Value("cid")) &&
+			same(itemDevice["profile"], device.Value("profile")) && same(itemDevice["slot"], device.Value("slot")) {
+			candidates = append(candidates, item)
+		}
+	}
+	if len(candidates) == 0 {
+		return nil, nil
+	}
+	// every installer holds the same storage lock while it writes this checkpoint
+	cid, _ := device.Value("cid").(string)
+	release, err := s.lockDevices(cid)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	inventory, _ := device.Value("storage").(storage.Inventory)
+	space, err := probe.ReadGPT(client, inventory)
+	if err != nil {
+		return nil, err
+	}
+	maintenance := uninstallStaged(header)
+	disk, _ := storage.DiskNode(inventory.String("NODE"))
+	for _, r := range candidates {
+		u, err := s.newUninstaller(&txn.Context{Store: s.Store, Record: r})
+		if err != nil {
+			continue
+		}
+		savedStorage := mapOf(mapOf(r["device"])["storage"])
+		savedNode, _ := savedStorage["NODE"].(string)
+		savedDisk, _ := storage.DiskNode(savedNode)
+		if savedDisk != disk || planInt(savedStorage["DISK_SIZE"]) != inventory.Int("DISK_SIZE") {
+			continue
+		}
+		after := bytes.Equal(space.First, u.files["after-first"]) && bytes.Equal(space.Last, u.files["after-last"])
+		before := bytes.Equal(space.First, u.files["before-first"]) && bytes.Equal(space.Last, u.files["before-last"])
+		if !(after && device.Value("existing") != true || before && maintenance) {
+			continue
+		}
+		mapOf(r["device"])["serial"] = device.Value("serial")
+		r["package"] = s.Package
+		r["uninstall_recheck"] = true
+		mapOf(r["plan"])["continuing_removal"] = true
+		r["status"], r["stage"], r["error"], r["cancel_requested"] = "ready", "plan", nil, false
+		if err := s.Store.Save(r); err != nil {
+			return nil, err
+		}
+		return r, nil
+	}
+	return nil, nil
+}
+
+// rebindMaintenance is service.rebind_maintenance: an explicit choice, while a removal or expansion is
+// paused, of another connection to the same device (USB after wireless, say).
+func (s *Service) rebindMaintenance(r txn.Record, serialValue any, pkgInfo map[string]any) error {
+	serial, _ := serialValue.(string)
+	if serial == "" || len(serial) > 512 || strings.ContainsRune(serial, 0) {
+		return pyerr.Value("Select a connected device / 请选择已连接的设备")
+	}
+	device := mapOf(r["device"])
+	cid, _ := device["cid"].(string)
+	release, err := s.lockDevices(serial, cid)
+	if err != nil {
+		return err
+	}
+	defer release()
+	root, _ := pkgInfo["path"].(string)
+	profileName, _ := pkgInfo["profile"].(string)
+	client, err := s.Client(root)
+	if err != nil {
+		return err
+	}
+	method, _ := mapOf(r["choices"])["method"].(string)
+	actual, err := probe.Probe(client.For(serial), probe.Package{Path: root, Profile: profileName}, serial, method, method != "expand")
+	if err != nil {
+		return err
+	}
+	if actual.Value("readiness") != "ready" {
+		return pyerr.Value("Finish Android setup, debugging and root before selecting the new connection / 请先完成 Android 初始化、调试授权和 root，再选择新连接")
+	}
+	for _, key := range []string{"cid", "profile", "slot"} {
+		if !same(actual.Value(key), device[key]) {
+			return pyerr.Recovery("Selected connection belongs to another device or Android slot / 所选连接并非原设备或 Android 槽位不符")
+		}
+	}
+	history, _ := r["transport_history"].([]any)
+	r["transport_history"] = append(history, map[string]any{"serial": device["serial"], "changed_at": txn.Now()})
+	device["serial"] = serial
+	return s.Store.Save(r)
 }

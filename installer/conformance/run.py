@@ -210,7 +210,11 @@ def files(state, normalizer):
         if not path.is_file() or path.name.startswith(('debug', '.checkpoint-')) or path.name == 'transaction.json':
             continue
         data = path.read_bytes()
-        if path.name in ('identity.json', 'checksums.json', '.record-import-owner.json'):
+        if path.name == 'boot-uninstall.img':
+            # a removal's maintenance boot: what it holds once decoded (its LZ4 bytes differ, contract D23)
+            digest = 'boot:' + hashlib.sha256(json.dumps(boot_content(None, None, None, path), sort_keys=True)
+                                              .encode()).hexdigest()
+        elif path.name in ('identity.json', 'checksums.json', '.record-import-owner.json'):
             digest = 'json:' + hashlib.sha256(json.dumps(normalizer.value(json.loads(data)), sort_keys=True)
                                               .encode()).hexdigest()
         else:
@@ -306,6 +310,11 @@ def run_one(name, scenario_path, root, bundle, fakeadb, reference, compare=False
         # by boot_content
         image = (device_dir / 'root/dev/block/by-name' / scenario['boot_hash']).read_bytes()
         normalizer.fixed.append((hashlib.sha256(image).hexdigest(), '<BOOT-SHA256>'))
+    for image_name in scenario.get('image_hash', []):
+        # an image the installer built and staged (a removal's maintenance boot): its own SHA-256, which the
+        # uploads, scripts and record name, follows from its compressed bytes (D23); files() compares its content
+        for image in sorted(state.glob('transactions/*/' + image_name)):
+            normalizer.fixed.append((hashlib.sha256(image.read_bytes()).hexdigest(), '<IMAGE-SHA256>'))
     token = None
     if scenario.get('random_token'):
         # the preparation token of an erase-data installation, from the transaction the installer saved for

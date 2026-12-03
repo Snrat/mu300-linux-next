@@ -1,0 +1,66 @@
+{
+  "mode": "--uninstall",
+  "comment": "Removal with the confirmed erase-data reset (no Magisk boot tools): the worker arms recovery's wipe and restores the table with userdata grown over the root; recovery formats userdata at its new size, and Android is verified at the restored capacity.",
+  "device": {
+    "profile": "u30air",
+    "linux_boot": "part",
+    "root_fs": true,
+    "uninstall": true,
+    "layout": "installed"
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "uninstall"
+          }
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "uninstall"
+          },
+          "reset_token": "<RESET_TOKEN>"
+        }
+      },
+      {
+        "command": "start",
+        "params": {
+          "transaction": "<TXN>",
+          "confirmed": true
+        },
+        "wait": "terminal"
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "expect_final": "completed",
+  "go": {
+    "kind": "protocol"
+  },
+  "partition_hash": [
+    "misc",
+    "boot_a",
+    "boot_b"
+  ],
+  "image_hash": [
+    "uninstall/boot-uninstall.img"
+  ]
+}

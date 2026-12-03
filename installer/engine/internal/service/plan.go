@@ -147,8 +147,19 @@ func (s *Service) Plan(params map[string]any) (any, error) {
 		return prompt, err
 	}
 	if device.Value("readiness") == "ready" {
-		if err := s.noPendingMaintenance(client, device, method); err != nil {
+		recovered, err := s.noPendingMaintenance(client, device, method)
+		if err != nil {
 			return nil, err
+		}
+		if recovered != nil {
+			// the record of this device's unfinished removal continues; a model approval given now applies
+			if approval != nil {
+				recovered["model_override"] = approval
+				if err := s.Store.Save(recovered); err != nil {
+					return nil, err
+				}
+			}
+			return txn.Public(recovered), nil
 		}
 	}
 	if method == "uninstall" {
@@ -193,10 +204,10 @@ func (s *Service) Plan(params map[string]any) (any, error) {
 
 // noPendingMaintenance refuses a new plan while a removal or expansion of the same storage is armed:
 // in a record here, or staged in the opposite slot's boot command line (even when its record was lost).
-func (s *Service) noPendingMaintenance(client *adb.Client, device probe.Device, method string) error {
+func (s *Service) noPendingMaintenance(client *adb.Client, device probe.Device, method string) (txn.Record, error) {
 	slot, _ := device.Value("slot").(string)
 	if slot != "_a" && slot != "_b" {
-		return pyerr.Value("Cannot identify current Android slot")
+		return nil, pyerr.Value("Cannot identify current Android slot")
 	}
 	other := "b"
 	if slot == "_b" {
@@ -204,21 +215,16 @@ func (s *Service) noPendingMaintenance(client *adb.Client, device probe.Device, 
 	}
 	header, err := client.Read("dd if=/dev/block/by-name/boot_"+other+" bs=512 count=8 2>/dev/null", -1)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if len(header) != 4096 {
-		return pyerr.Value("Incomplete opposite boot header / 另一启动槽读取不完整")
+		return nil, pyerr.Value("Incomplete opposite boot header / 另一启动槽读取不完整")
 	}
 	if method == "uninstall" {
 		// pending_removal: a removal of this device armed by an earlier run continues from its record
-		for _, item := range s.Store.List() {
-			itemDevice, itemPackage := mapOf(item["device"]), mapOf(item["package"])
-			if mapOf(item["choices"])["method"] == "uninstall" && item["status"] != "completed" &&
-				effectDone(item, "uninstall-arm") && itemPackage["adapter"] == s.Package["adapter"] &&
-				itemPackage["profile"] == s.Package["profile"] && itemDevice["cid"] == device.Value("cid") &&
-				itemDevice["profile"] == device.Value("profile") && itemDevice["slot"] == device.Value("slot") {
-				return pyerr.Value("The Go engine does not continue a pending removal yet / Go 引擎尚未支持继续未完成的卸载")
-			}
+		recovered, err := s.pendingRemoval(client, device, header)
+		if err != nil || recovered != nil {
+			return recovered, err
 		}
 	}
 	pending := false
@@ -236,8 +242,8 @@ func (s *Service) noPendingMaintenance(client *adb.Client, device probe.Device, 
 	profileName, _ := s.Package["profile"].(string)
 	freshNative := method == "uninstall" && (profileName == "u30pro" || profileName == "f50pro") && device.Value("existing") == true
 	if pending || uninstallStaged(header) && !freshNative {
-		return pyerr.Recovery("Storage maintenance is already pending. Resume/import its saved record; do not create another operation. / " +
+		return nil, pyerr.Recovery("Storage maintenance is already pending. Resume/import its saved record; do not create another operation. / " +
 			"已有未完成的存储维护，请继续或导入原记录，不要创建新操作。")
 	}
-	return nil
+	return nil, nil
 }

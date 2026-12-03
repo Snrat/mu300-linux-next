@@ -123,6 +123,27 @@
   - `"android_growth": true`：放入 `magiskboot`、`/system/bin/resize.f2fs` 和 `/system/lib64/libfs_mgr.so` 的替身。
   - 布局 `installed-gap`：系统分区前有 1 GiB 未分配空间。
   - 只要有系统分区，就提供它的 `holders`、`dev` 和 `/proc/self/mountinfo`，以便空闲检查。
+- [x] G3g-3 卸载执行（`gap` 与清空数据），2 个场景两侧相同：
+  - `run-uninstall-gap`：空闲区里的安装。按顺序做：
+    - 电脑备份；
+    - 用备份的 Android boot 构建维护启动镜像，连同这次的请求一起上传；
+    - 在一个经回读校验的设备脚本里写入 Linux 槽的 boot，最后写 misc；
+    - 重启，由维护启动镜像里的工作程序删除系统分区项并回到 Android；
+    - 核对 Android：userdata 不变，两个槽都是 Android 的 boot，misc 选择 Android。
+    两侧 673 条相同。
+  - `run-uninstall-reset`：确认清空后，工作程序布置 recovery 清空数据，恢复的分区表让 userdata 覆盖原系统分区；recovery 按新大小格式化，Android 以恢复后的容量通过核对。两侧 837 条相同。
+
+  维护启动镜像（`uninstall/boot-uninstall.img`）按契约 D23 解开后比较。场景的 `"image_hash"` 让它自身的 SHA-256 在两侧都换成 `<IMAGE-SHA256>`，因为上传、脚本和记录都以它命名；分块上传的哈希按 D23 屏蔽。Go 还移植了：
+  - 中断后的复核（`recover_arm`）；
+  - 暂停后换用另一个连接（`rebind_maintenance`）；
+  - 规划时发现同一设备未完成的卸载并从它的记录继续（`pending_removal`）。
+  卸载时保留 Android 数据的几种方式属于 G3g-4，目前 Go 明确拒绝。共 75 个场景。
+
+  假设备的 `"uninstall": true` 在重启时运行卸载工作程序的替身（`files/uninstall-stand-in.py`）：
+  - 用参考编解码器从 Linux 槽的维护启动镜像读出请求、GPT 快照和启动控制记录，按 `SHA256SUMS` 核对；
+  - 照工作程序的做法写盘；
+  - 下次开机时让内核按新分区表映射 userdata、去掉系统分区，清空时模拟 recovery 格式化并清除启动消息。
+  这类设备 misc 的启动消息区是空的，与没有待办启动操作的真机相同。
 
 场景可以写 `"boot_content": ["boot_b"]`：运行结束后用参考编解码器解开该分区，记一条观察，两侧都比较这一条。观察包括：去掉 ramdisk 长度的头部、内核、每段 ramdisk 的文件、AVB 数据、去掉长度字段的尾部，以及其余部分是否全零。
 
