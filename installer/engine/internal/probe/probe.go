@@ -64,9 +64,6 @@ func Probe(c *adb.Client, p Package, serial, method string, gptScan bool) (Devic
 	if !known {
 		return nil, pyerr.Value("Unsupported Android installation method / 不支持的 Android 安装方式")
 	}
-	if method == "expand" {
-		return nil, pyerr.Value("The Go engine does not prepare %s yet / Go 引擎尚未支持此方式", method)
-	}
 	if c.Serial != serial {
 		c = c.For(serial)
 	}
@@ -190,6 +187,14 @@ func Probe(c *adb.Client, p Package, serial, method string, gptScan bool) (Devic
 				inventory.Set("ROOT_SIZE", region.End-region.Start+1)
 				device.Set("existing", true)
 			}
+		}
+		if method == "expand" {
+			// the reclaimable space right after userdata, which the expansion plan offers
+			_, summary, err := evidence.InspectSpace(c, inventory, space)
+			if err != nil {
+				return nil, err
+			}
+			device.Set("space", summary)
 		}
 	}
 	return device, nil

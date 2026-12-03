@@ -1,0 +1,39 @@
+{
+  "mode": "--expand",
+  "comment": "Expansion of unencrypted ext4 userdata: the package's resize2fs grows it online after Android restarts with the larger mapping: grow-online-ext4.",
+  "device": {
+    "profile": "u30air",
+    "layout": "gap-4g",
+    "expand": true,
+    "encryption": "none",
+    "data_fs": "ext4"
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "expand"
+          }
+        }
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "go": {
+    "kind": "protocol"
+  }
+}

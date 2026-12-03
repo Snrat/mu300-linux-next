@@ -566,6 +566,32 @@ boot = (by_name / ('boot_' + linux)).read_bytes()
 with open(by_name / 'misc', 'rb') as stream:
     misc = bytearray(stream.read(4096))
 if b'openwrt.uninstall=1' not in boot[44:1580].split(bytes(1), 1)[0].split() or misc[2048:2050] != ('_' + linux).encode():
+    # an ordinary next boot: the kernel maps userdata as the table on the disk says (an expansion's grown
+    # GPT), and stock recovery carries out a pending data wipe at that size, then clears its boot message
+    data_node = (by_name / 'userdata').resolve().name
+    disk_node = data_node.rsplit('p', 1)[0]
+    with open('/dev/block/' + disk_node, 'rb') as disk:
+        table = disk.read(34 * 512)
+    number = int(data_node.rsplit('p', 1)[1])
+    data_start, data_end = struct.unpack_from('<QQ', table, 1024 + (number - 1) * 128 + 32)
+    sectors = data_end - data_start + 1
+    Path('/sys/class/block/%s/size' % data_node).write_text('%d\n' % sectors)
+    mapped = Path('/sys/class/block/dm-45/size')
+    if mapped.exists():
+        mapped.write_text('%d\n' % sectors)
+    if misc[:13] == b'boot-recovery' and b'--wipe_data' in misc[64:832]:
+        volume = '/dev/block/dm-45' if mapped.exists() else '/dev/block/' + data_node
+        with open(volume, 'r+b') as data:
+            for at in (1024, 4096 + 1024):
+                data.seek(at); head = bytearray(data.read(1024))
+                if head[:4] == bytes.fromhex('1020f5f2'):
+                    struct.pack_into('<Q', head, 36, sectors * 512 // 4096)
+                    head[108:124] = hashlib.sha256(b'reset/%d' % boots).digest()[:16]
+                    data.seek(at); data.write(head)
+        misc[:2048] = bytes(2048)
+        with open(by_name / 'misc', 'r+b') as stream:
+            stream.write(misc)
+    Path('/proc/sys/kernel/random/boot_id').write_text('%08x-0000-4000-8000-%012x\n' % (boots, boots))
     sys.exit(0)
 kernel, size = struct.unpack_from('<II', boot, 8)
 start = 4096 + (kernel + 4095) // 4096 * 4096
@@ -822,7 +848,7 @@ def build(directory, spec):
                 head = linux_boot(spec['linux_boot'])
         if name == 'misc':
             head = head[:2048] + boot_control(slot) + head[2080:]
-            if spec.get('uninstall'):
+            if spec.get('uninstall') or spec.get('expand'):
                 # Android's boot message (the first 2 KiB) empty, as on a device with nothing pending
                 head = bytes(2048) + head[2048:]
         staged = spec.get('boot_cmdline')
@@ -968,7 +994,9 @@ def build(directory, spec):
         if spec['online'] == 'probe-refused':
             write(directory / 'files/online-probe-refused', '')
         config['overlays'] = ONLINE_OVERLAYS
-    if spec.get('uninstall'):
+    if spec.get('uninstall') or spec.get('expand'):
+        # the maintenance boots on reboot: the removal worker, Android's pre-mount growth, or an ordinary next
+        # boot (the grown table, a recovery wipe)
         write(directory / 'files/uninstall-stand-in.py', UNINSTALL_STAND_IN.lstrip(chr(10)))
         if spec.get('growth_failures'):
             write(directory / 'files/growth-failures', str(spec['growth_failures']))

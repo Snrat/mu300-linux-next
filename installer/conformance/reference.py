@@ -118,7 +118,8 @@ def protocol(requests, bundle, state, out):
             if transaction and '<NONCE>' in json.dumps(request.get('params', {})):
                 # the decision's random nonce, as the frontend reads it from the record it shows
                 saved = json.loads((state / 'transactions' / transaction / 'transaction.json').read_text(encoding='utf-8'))
-                names['<NONCE>'] = saved.get('online_fallback', {}).get('nonce', '')
+                names['<NONCE>'] = (saved.get('online_fallback', {}).get('nonce') or
+                                    saved.get('expand_reset_offer', {}).get('nonce', ''))
             params = substitute(request.get('params', {}), names)
             proc.stdin.write(json.dumps({'protocol': 1, 'id': ident, 'command': request['command'],
                                          'params': params}) + '\n')

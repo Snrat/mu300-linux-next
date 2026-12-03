@@ -392,7 +392,11 @@ func (s *Service) execute(ctx *txn.Context) {
 		choices := mapOf(r["choices"])
 		method, _ := choices["method"].(string)
 		if method == "expand" {
-			return pyerr.Value("The Go engine does not run %s yet / Go 引擎尚未支持此方式", method)
+			x, err := s.newExpander(ctx)
+			if err != nil {
+				return err
+			}
+			return x.run()
 		}
 		if method == "uninstall" {
 			u, err := s.newUninstaller(ctx)
@@ -469,7 +473,7 @@ func (s *Service) execute(ctx *txn.Context) {
 		}
 		return s.waitOpenWrt(ctx)
 	}()
-	if err == nil || pyerr.Kind(err) == "OnlineDecision" {
+	if err == nil || pyerr.Kind(err) == "OnlineDecision" || pyerr.Kind(err) == "FormatRequired" {
 		// a decision the record already holds (online_fallback) waits for the user
 		return
 	}

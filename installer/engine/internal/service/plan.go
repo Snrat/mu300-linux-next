@@ -135,8 +135,6 @@ func (s *Service) Plan(params map[string]any) (any, error) {
 		return nil, pyerr.Key("method")
 	}
 	switch method {
-	case "expand":
-		return nil, pyerr.Value("The Go engine does not plan %s yet / Go 引擎尚未支持此方式", method)
 	}
 	device, client, err := s.Probe(serial, method)
 	if err != nil {
@@ -164,6 +162,9 @@ func (s *Service) Plan(params map[string]any) (any, error) {
 	}
 	if method == "uninstall" {
 		return s.planUninstall(params, choices, device, client, approval)
+	}
+	if method == "expand" {
+		return s.planExpand(params, choices, device, client, approval)
 	}
 	var bootInfo *omap.Map
 	if method == "boot" {

@@ -1,0 +1,88 @@
+{
+  "mode": "--expand",
+  "comment": "The stock growth fails: the original boot is restored and the expansion pauses for a reviewed decision; a wrong nonce is refused, the confirmed expand_reset turns the plan into the reset, which then completes with recovery's wipe.",
+  "device": {
+    "profile": "u30air",
+    "layout": "gap-4g",
+    "expand": true,
+    "android_growth": true,
+    "growth_failures": 1
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "expand"
+          }
+        }
+      },
+      {
+        "command": "start",
+        "params": {
+          "transaction": "<TXN>",
+          "confirmed": true
+        },
+        "wait": "terminal",
+        "until": [
+          "expand_format",
+          "waiting_user"
+        ]
+      },
+      {
+        "harness": "idle"
+      },
+      {
+        "command": "expand_reset",
+        "params": {
+          "transaction": "<TXN>",
+          "confirmation": "yes",
+          "nonce": "wrong"
+        }
+      },
+      {
+        "command": "expand_reset",
+        "params": {
+          "transaction": "<TXN>",
+          "confirmation": "yes",
+          "nonce": "<NONCE>"
+        }
+      },
+      {
+        "command": "start",
+        "params": {
+          "transaction": "<TXN>",
+          "confirmed": true
+        },
+        "wait": "terminal"
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "expect_error": true,
+  "expect_final": "completed",
+  "partition_hash": [
+    "misc",
+    "boot_a",
+    "boot_b"
+  ],
+  "image_hash": [
+    "expand/android-growth/maintenance.img"
+  ],
+  "go": {
+    "kind": "protocol"
+  }
+}

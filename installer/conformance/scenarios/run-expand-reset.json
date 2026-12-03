@@ -1,0 +1,62 @@
+{
+  "mode": "--expand",
+  "comment": "Expansion with the confirmed erase-data reset (no Magisk boot tools): the grown GPT, stock recovery's wipe armed in misc, the restart; recovery formats userdata at its new size and Android is verified.",
+  "device": {
+    "profile": "u30air",
+    "layout": "gap-4g",
+    "expand": true
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "expand"
+          }
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "expand"
+          },
+          "reset_token": "<RESET_TOKEN>",
+          "reset_confirmation": "yes"
+        }
+      },
+      {
+        "command": "start",
+        "params": {
+          "transaction": "<TXN>",
+          "confirmed": true
+        },
+        "wait": "terminal"
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "expect_final": "completed",
+  "partition_hash": [
+    "misc",
+    "boot_a",
+    "boot_b"
+  ],
+  "go": {
+    "kind": "protocol"
+  }
+}

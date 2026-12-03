@@ -1,0 +1,38 @@
+{
+  "mode": "--expand",
+  "comment": "Expansion of encrypted (FBE) userdata into the 4 GiB right after it: the free space described, the boot message and slot control checked, /data proven to be the mapper over exactly userdata, and the stock pre-mount F2FS growth route proven: grow-android-f2fs.",
+  "device": {
+    "profile": "u30air",
+    "layout": "gap-4g",
+    "expand": true,
+    "android_growth": true
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "expand"
+          }
+        }
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "go": {
+    "kind": "protocol"
+  }
+}

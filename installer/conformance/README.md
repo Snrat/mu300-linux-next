@@ -164,6 +164,24 @@
   - 沙箱里没有 Android 的 shell 用户（uid 2000），开启 `android_growth` 的设备上，`chown 2000:2000` 由规则 `staging-owner` 当作成功处理。
 
   对照工具还会把推送或拉取的二进制内容、状态目录里的文件中出现的事务 ID 换成 `<TXN…>` 再算哈希（`txn:`），因为挂钩脚本里含有事务 ID。
+- [x] G3g-5 扩容（把紧接 userdata 的未分配空间并入 userdata，不移动、不删除别的分区），6 个场景两侧相同：
+  - `plan-expand-android`：加密（FBE）数据。核对：
+    - 描述空闲空间；
+    - 检查启动消息和槽位控制；
+    - 证明 /data 是正好覆盖 userdata 的解密映射；
+    - 证明原厂挂载前 F2FS 扩容可用。
+    方式为 `grow-android-f2fs`。
+  - `plan-expand-ext4`：未加密 ext4，Android 用更大的映射重启后，由包里的 `resize2fs` 在线扩容（`grow-online-ext4`）。
+  - `plan-expand-no-space`：userdata 后面没有空间，拒绝。
+  - `run-expand-android`：备份；由只接受两份确切副本的设备脚本写入扩大后的 GPT；重启进入新分区表；原厂挂载前挂钩扩大解密 F2FS，换回原 boot；按新大小核对 Android。两侧 495 条相同。
+  - `run-expand-reset`：确认清空（没有 Magisk 启动工具）。扩大 GPT，在 misc 里布置 recovery 清空，重启；recovery 按新大小格式化，核对 Android。两侧 431 条相同。
+  - `run-expand-android-fallback`：原厂扩容失败。原 boot 已换回，扩容停下来等待确认（`expand_format`）；确认码不对被拒绝，确认后的 `expand_reset` 把计划改为清空，随后经 recovery 清空完成。两侧 614 条相同。
+
+  扩容备份里的 `identity.json` 按 Python 写记录设备信息的键序写出，计划时的 GPT 摘要和空闲空间描述也按各自的字段顺序；`checksums.json` 带着它的哈希，所以这一点要逐字节一致。共 84 个场景。
+
+  `grow-online-ext4` 只比较规划：Python 收尾时 `rmdir` 的目录顺序取自一个集合，等长的目录在每次运行里顺序不同，命令文字不稳定。Go 按长度、再按名字排序。
+
+  假设备的 `"expand": true` 使用同一个重启钩子，并有空的启动消息区。没有布置卸载时，钩子按一般的下次开机处理：内核按磁盘上的 GPT 映射 userdata；misc 有 recovery 清空请求时，按新大小格式化数据并清除请求。`<NONCE>` 也会取扩容待确认决定的确认码。
 
 场景可以写 `"boot_content": ["boot_b"]`：运行结束后用参考编解码器解开该分区，记一条观察，两侧都比较这一条。观察包括：去掉 ramdisk 长度的头部、内核、每段 ramdisk 的文件、AVB 数据、去掉长度字段的尾部，以及其余部分是否全零。
 

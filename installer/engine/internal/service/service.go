@@ -36,6 +36,8 @@ type Service struct {
 	run execution // the worker of start/resume/retry (run.go)
 	// uninstallReset is the erase-data confirmation the last removal plan offered (uninstall.go)
 	uninstallReset *resetPrompt
+	// expandReset is the erase-data confirmation the last expansion plan offered (expand.go)
+	expandReset *resetPrompt
 }
 
 // New is a service for the package or bundle at ROOT writing protocol messages to OUT.
@@ -193,6 +195,8 @@ func (s *Service) Dispatch(request map[string]any) (any, error) {
 		return s.adbDisconnect(params)
 	case "online_fallback":
 		return s.onlineFallback(params)
+	case "expand_reset":
+		return s.expandResetCommand(params)
 	case "export":
 		return s.export(params)
 	case "import":
