@@ -1,0 +1,62 @@
+{
+  "mode": "--install",
+  "comment": "U30 Pro, encrypted userdata without free space: the online F2FS shrink, whose preflight already backs up and checks the native containers, then the free-space installation with the native writer and the SSH verification.",
+  "device": {
+    "profile": "u30pro",
+    "online": true,
+    "openwrt": {
+      "after_boots": 1
+    }
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "part",
+            "size_gib": 4
+          }
+        }
+      },
+      {
+        "command": "start",
+        "params": {
+          "transaction": "<TXN>",
+          "confirmed": true
+        },
+        "wait": "terminal"
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "expect_final": "completed",
+  "boot_content": [
+    "boot_b",
+    "vendor_boot_b",
+    "init_boot_b"
+  ],
+  "random_gpt": true,
+  "go": {
+    "kind": "protocol"
+  },
+  "partition_hash": [
+    "dtbo_b",
+    "boot_a",
+    "vendor_boot_a",
+    "init_boot_a",
+    "dtbo_a"
+  ]
+}

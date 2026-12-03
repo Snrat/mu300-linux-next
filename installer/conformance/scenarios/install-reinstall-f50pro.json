@@ -1,0 +1,58 @@
+{
+  "mode": "--reinstall-part",
+  "comment": "F50 Pro: reinstall into the existing 4 GiB OpenWrt partition; the native containers carry the F50 Pro vendor command line. Then the SSH verification.",
+  "device": {
+    "profile": "f50pro",
+    "layout": "installed",
+    "openwrt": {}
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "reinstall"
+          }
+        }
+      },
+      {
+        "command": "start",
+        "params": {
+          "transaction": "<TXN>",
+          "confirmed": true
+        },
+        "wait": "terminal"
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "expect_final": "completed",
+  "go": {
+    "kind": "protocol"
+  },
+  "boot_content": [
+    "boot_b",
+    "vendor_boot_b",
+    "init_boot_b"
+  ],
+  "partition_hash": [
+    "dtbo_b",
+    "boot_a",
+    "vendor_boot_a",
+    "init_boot_a",
+    "dtbo_a"
+  ]
+}

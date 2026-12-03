@@ -310,6 +310,12 @@ func (c *Client) free() (int64, error) {
 // checks its size and SHA-256 against a second run of COMMAND, pulls it and checks the pulled bytes:
 // binary_io.pull_binary. EXPECTED < 0 means unknown (then LIMIT bounds the size).
 func (c *Client) PullBinary(command, destination string, expected, limit int64) (int64, error) {
+	return c.PullBinaryWithin(command, destination, expected, limit, 120*time.Second)
+}
+
+// PullBinaryWithin is PullBinary with PULL as the pull's time limit (the desktop installer's transfers
+// allow 888 seconds).
+func (c *Client) PullBinaryWithin(command, destination string, expected, limit int64, pull time.Duration) (int64, error) {
 	partial := destination + ".partial"
 	directory := "/data/local/tmp/openwrt-read-" + token(12)
 	remote := directory + "/data.bin"
@@ -357,7 +363,7 @@ func (c *Client) PullBinary(command, destination string, expected, limit int64) 
 	if !sha256Hex.MatchString(staged) || source != staged {
 		return 0, pyerr.Value("Source changed during binary read / 二进制源数据校验不一致")
 	}
-	if _, err := c.Call(120*time.Second, true, "pull", remote, partial); err != nil {
+	if _, err := c.Call(pull, true, "pull", remote, partial); err != nil {
 		return 0, err
 	}
 	digest, got, err := fileSHA256(partial)

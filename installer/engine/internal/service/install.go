@@ -226,6 +226,8 @@ func (h installHost) EffectDone(name string) bool {
 	return mapOf(mapOf(h.ctx.Record["effects"])[name])["state"] == "done"
 }
 
+func (h installHost) Directory() string { return h.ctx.Directory() }
+
 // ordered is VALUE (a record's JSON) with its objects' keys in the order of TEMPLATE (the same data as
 // pyjson decodes it), keys the template lacks after them, sorted.
 func ordered(value, template any) any {

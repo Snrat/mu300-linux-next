@@ -119,7 +119,7 @@
     {
       "contract": "D23",
       "pattern": "(\"remote\": \"[^\"]*/openwrt-uninstall-[^\"]*/boot\\.img\\.upload-chunk\", \"serial\": \"[^\"]*\", \"sha256\": \")[0-9a-f]{64}",
-      "replacement": "\u0001<D23>",
+      "replacement": "\\1<D23>",
       "note": "The maintenance boot's overlay is compressed by the engine's own LZ4 compressor, so its upload chunks have other bytes; the staged image (uninstall/boot-uninstall.img) is compared decoded, and its own SHA-256 is normalized on both sides (image_hash)."
     }
   ],
@@ -127,7 +127,7 @@
     {
       "contract": "D23",
       "pattern": "(\"remote\": \"[^\"]*/openwrt-uninstall-[^\"]*/boot\\.img\\.upload-chunk\", \"serial\": \"[^\"]*\", \"sha256\": \")[0-9a-f]{64}",
-      "replacement": "\u0001<D23>",
+      "replacement": "\\1<D23>",
       "note": "The maintenance boot's overlay is compressed by the engine's own LZ4 compressor, so its upload chunks have other bytes; the staged image (uninstall/boot-uninstall.img) is compared decoded, and its own SHA-256 is normalized on both sides (image_hash)."
     }
   ],
@@ -135,7 +135,7 @@
     {
       "contract": "D23",
       "pattern": "(\"remote\": \"[^\"]*/openwrt-uninstall-[^\"]*/boot\\.img\\.upload-chunk\", \"serial\": \"[^\"]*\", \"sha256\": \")[0-9a-f]{64}",
-      "replacement": "\u0001<D23>",
+      "replacement": "\\1<D23>",
       "note": "The maintenance boot's overlay is compressed by the engine's own LZ4 compressor, so its upload chunks have other bytes; the staged image (uninstall/boot-uninstall.img) is compared decoded, and its own SHA-256 is normalized on both sides (image_hash)."
     }
   ],
@@ -143,7 +143,7 @@
     {
       "contract": "D23",
       "pattern": "(\"remote\": \"[^\"]*/openwrt-uninstall-[^\"]*/boot\\.img\\.upload-chunk\", \"serial\": \"[^\"]*\", \"sha256\": \")[0-9a-f]{64}",
-      "replacement": "\u0001<D23>",
+      "replacement": "\\1<D23>",
       "note": "The maintenance boot's overlay is compressed by the engine's own LZ4 compressor, so its upload chunks have other bytes; the staged image (uninstall/boot-uninstall.img) is compared decoded, and its own SHA-256 is normalized on both sides (image_hash)."
     }
   ],
@@ -151,8 +151,140 @@
     {
       "contract": "D23",
       "pattern": "(\"remote\": \"[^\"]*/openwrt-uninstall-[^\"]*/boot\\.img\\.upload-chunk\", \"serial\": \"[^\"]*\", \"sha256\": \")[0-9a-f]{64}",
-      "replacement": "\u0001<D23>",
+      "replacement": "\\1<D23>",
       "note": "The maintenance boot's overlay is compressed by the engine's own LZ4 compressor, so its upload chunks have other bytes; the staged image (uninstall/boot-uninstall.img) is compared decoded, and its own SHA-256 is normalized on both sides (image_hash)."
+    }
+  ],
+  "install-gap-u30pro": [
+    {
+      "contract": "D23",
+      "pattern": "(\"remote\": \"[^\"]*/boot-desktop\\.img\\.upload-chunk\", \"serial\": \"[^\"]*\", \"sha256\": \")[0-9a-f]{64}",
+      "replacement": "\\1<D23>",
+      "note": "The desktop boot's LZ4 segments come from the engine's own compressor, so the uploaded image has other bytes; the boot-content observation compares what the partition holds once decoded."
+    },
+    {
+      "contract": "D23",
+      "pattern": "boot-and-misc-[0-9a-f]{16}",
+      "replacement": "boot-and-misc-<D23>",
+      "note": "The boot selection effect is named after the image's SHA-256, which differs with the compressed bytes."
+    },
+    {
+      "contract": "D6",
+      "line_contains": "\"command\": \"list\"",
+      "baseline": "\"password\": \"<GENERATED_KEY>\", ",
+      "go": "",
+      "note": "The generated hotspot password is shown once, in the completion event; later snapshots no longer carry it."
+    },
+    {
+      "contract": "D23",
+      "pattern": "(\"remote\": \"[^\"]*/native-(?:boot|vendor_boot|init_boot)\\.img\\.upload-chunk\", \"serial\": \"[^\"]*\", \"sha256\": \")[0-9a-f]{64}",
+      "replacement": "\\1<D23>",
+      "note": "The native boot, vendor_boot and init_boot are built from the desktop boot, whose LZ4 segments come from the engine's own compressor: their uploaded bytes differ; the boot-content observations compare what the Linux slot's partitions hold once decoded."
+    },
+    {
+      "contract": "D23",
+      "pattern": "(\"remote\": \"[^\"]*/native-SHA256SUMS\\.upload-chunk\", \"serial\": \"[^\"]*\", \"sha256\": \")(?:normalized:)?[0-9a-f]{64}",
+      "replacement": "\\1<D23>",
+      "note": "The device checks the uploaded native containers against their SHA-256 listed in native-SHA256SUMS, which follow from the compressed bytes."
+    }
+  ],
+  "install-reinstall-f50pro": [
+    {
+      "contract": "D23",
+      "pattern": "(\"remote\": \"[^\"]*/boot-desktop\\.img\\.upload-chunk\", \"serial\": \"[^\"]*\", \"sha256\": \")[0-9a-f]{64}",
+      "replacement": "\\1<D23>",
+      "note": "The desktop boot's LZ4 segments come from the engine's own compressor, so the uploaded image has other bytes; the boot-content observation compares what the partition holds once decoded."
+    },
+    {
+      "contract": "D23",
+      "pattern": "boot-and-misc-[0-9a-f]{16}",
+      "replacement": "boot-and-misc-<D23>",
+      "note": "The boot selection effect is named after the image's SHA-256, which differs with the compressed bytes."
+    },
+    {
+      "contract": "D6",
+      "line_contains": "\"command\": \"list\"",
+      "baseline": "\"password\": \"<GENERATED_KEY>\", ",
+      "go": "",
+      "note": "The generated hotspot password is shown once, in the completion event; later snapshots no longer carry it."
+    },
+    {
+      "contract": "D23",
+      "pattern": "(\"remote\": \"[^\"]*/native-(?:boot|vendor_boot|init_boot)\\.img\\.upload-chunk\", \"serial\": \"[^\"]*\", \"sha256\": \")[0-9a-f]{64}",
+      "replacement": "\\1<D23>",
+      "note": "The native boot, vendor_boot and init_boot are built from the desktop boot, whose LZ4 segments come from the engine's own compressor: their uploaded bytes differ; the boot-content observations compare what the Linux slot's partitions hold once decoded."
+    },
+    {
+      "contract": "D23",
+      "pattern": "(\"remote\": \"[^\"]*/native-SHA256SUMS\\.upload-chunk\", \"serial\": \"[^\"]*\", \"sha256\": \")(?:normalized:)?[0-9a-f]{64}",
+      "replacement": "\\1<D23>",
+      "note": "The device checks the uploaded native containers against their SHA-256 listed in native-SHA256SUMS, which follow from the compressed bytes."
+    }
+  ],
+  "install-online-u30pro": [
+    {
+      "contract": "D23",
+      "pattern": "(\"remote\": \"[^\"]*/boot-desktop\\.img\\.upload-chunk\", \"serial\": \"[^\"]*\", \"sha256\": \")[0-9a-f]{64}",
+      "replacement": "\\1<D23>",
+      "note": "The desktop boot's LZ4 segments come from the engine's own compressor, so the uploaded image has other bytes; the boot-content observation compares what the partition holds once decoded."
+    },
+    {
+      "contract": "D23",
+      "pattern": "boot-and-misc-[0-9a-f]{16}",
+      "replacement": "boot-and-misc-<D23>",
+      "note": "The boot selection effect is named after the image's SHA-256, which differs with the compressed bytes."
+    },
+    {
+      "contract": "D6",
+      "line_contains": "\"command\": \"list\"",
+      "baseline": "\"password\": \"<GENERATED_KEY>\", ",
+      "go": "",
+      "note": "The generated hotspot password is shown once, in the completion event; later snapshots no longer carry it."
+    },
+    {
+      "contract": "D23",
+      "pattern": "(\"remote\": \"[^\"]*/native-(?:boot|vendor_boot|init_boot)\\.img\\.upload-chunk\", \"serial\": \"[^\"]*\", \"sha256\": \")[0-9a-f]{64}",
+      "replacement": "\\1<D23>",
+      "note": "The native boot, vendor_boot and init_boot are built from the desktop boot, whose LZ4 segments come from the engine's own compressor: their uploaded bytes differ; the boot-content observations compare what the Linux slot's partitions hold once decoded."
+    },
+    {
+      "contract": "D23",
+      "pattern": "(\"remote\": \"[^\"]*/native-SHA256SUMS\\.upload-chunk\", \"serial\": \"[^\"]*\", \"sha256\": \")(?:normalized:)?[0-9a-f]{64}",
+      "replacement": "\\1<D23>",
+      "note": "The device checks the uploaded native containers against their SHA-256 listed in native-SHA256SUMS, which follow from the compressed bytes."
+    }
+  ],
+  "install-tf-f50pro": [
+    {
+      "contract": "D23",
+      "pattern": "(\"remote\": \"[^\"]*/boot-linux\\.img\\.upload-chunk\", \"serial\": \"[^\"]*\", \"sha256\": \")[0-9a-f]{64}",
+      "replacement": "\\1<D23>",
+      "note": "The TF boot image the worker writes comes from the engine's own LZ4 compressor, so its uploaded bytes differ; its own SHA-256 in boot-linux.sha256 and payload.sha256 is normalised (boot_hash) and the boot-content observation compares what the partition holds once decoded."
+    },
+    {
+      "contract": "D23",
+      "pattern": "boot-and-misc-[0-9a-f]{16}",
+      "replacement": "boot-and-misc-<D23>",
+      "note": "The computer's native write after the TF worker is the effect named after the TF boot's SHA-256, which differs with the compressed bytes."
+    },
+    {
+      "contract": "D6",
+      "line_contains": "\"command\": \"list\"",
+      "baseline": "\"password\": \"<GENERATED_KEY>\", ",
+      "go": "",
+      "note": "The generated hotspot password is shown once, in the completion event; later snapshots no longer carry it."
+    },
+    {
+      "contract": "D23",
+      "pattern": "(\"remote\": \"[^\"]*/native-(?:boot|vendor_boot|init_boot)\\.img\\.upload-chunk\", \"serial\": \"[^\"]*\", \"sha256\": \")[0-9a-f]{64}",
+      "replacement": "\\1<D23>",
+      "note": "The native boot, vendor_boot and init_boot are built from the desktop boot, whose LZ4 segments come from the engine's own compressor: their uploaded bytes differ; the boot-content observations compare what the Linux slot's partitions hold once decoded."
+    },
+    {
+      "contract": "D23",
+      "pattern": "(\"remote\": \"[^\"]*/native-SHA256SUMS\\.upload-chunk\", \"serial\": \"[^\"]*\", \"sha256\": \")(?:normalized:)?[0-9a-f]{64}",
+      "replacement": "\\1<D23>",
+      "note": "The device checks the uploaded native containers against their SHA-256 listed in native-SHA256SUMS, which follow from the compressed bytes."
     }
   ]
 }

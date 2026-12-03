@@ -52,6 +52,8 @@ type Host interface {
 	SetGenericDevice(identity map[string]any) error
 	// EffectDone reports a verified effect of the record.
 	EffectDone(name string) bool
+	// Directory is the operation's folder (its verified backup is the folder backup in it).
+	Directory() string
 }
 
 // Args are the installation's options (adapter.args_for).
@@ -80,6 +82,7 @@ type Android struct {
 	VendorChecksum string
 	GenericBase    []byte
 	VendorIdentity map[string]any
+	Native         bool // the package writes U30 Pro / F50 Pro native boot containers
 
 	shrinkMiB int64 // the root size an offline shrink installs, set when no free range holds it
 	resuming  bool  // a resumed two-stage installation
@@ -319,9 +322,32 @@ func (a *Android) Put(data []byte, name string) (string, error) {
 	return a.Push(local, name)
 }
 
+// transferBudget is the installer's time limit for one pull (Android.download): slow links must not
+// inherit the short metadata-read limit.
+const transferBudget = 888 * time.Second
+
+// Download writes the root COMMAND's verified binary output to DESTINATION (Android.download; EXPECTED < 0:
+// unknown size, at most 16 MiB).
+func (a *Android) Download(command, destination string, expected int64) error {
+	if a.Client.Su == nil {
+		return pyerr.Value("Root has not been verified / 尚未验证 root")
+	}
+	_, err := a.Client.PullBinaryWithin(command, destination, expected, 16<<20, transferBudget)
+	return err
+}
+
 // Read is the root COMMAND's verified binary output through the transport (EXPECTED < 0: unknown size).
 func (a *Android) Read(command string, expected int64) ([]byte, error) {
-	data, err := a.Client.Read(command, expected)
+	directory, err := os.MkdirTemp("", "fusion-read-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(directory)
+	local := filepath.Join(directory, "read.bin")
+	if err := a.Download(command, local, expected); err != nil {
+		return nil, err
+	}
+	data, err := os.ReadFile(local)
 	if err != nil {
 		return nil, err
 	}
@@ -375,10 +401,14 @@ func (a *Android) Live() ([]byte, error) {
 }
 
 // Flash writes IMAGE to the Linux slot's boot and BC to misc, each read back and restored on a mismatch
-// (Android._flash), as the effect boot-and-misc-<the image's SHA-256 prefix>.
+// (Android._flash), as the effect boot-and-misc-<the image's SHA-256 prefix>. A native package writes
+// IMAGE's native containers instead (NativeFlash, with the operation's backup).
 func (a *Android) Flash(image, bc []byte) error {
 	sum := sha256.Sum256(image)
 	_, err := a.Host.Action("boot-and-misc-"+hex.EncodeToString(sum[:])[:16], func() (any, error) {
+		if a.Native {
+			return nil, a.NativeFlash(filepath.Join(a.Host.Directory(), "backup"), image, bc, NativeOptions{})
+		}
 		if _, err := a.Put(image, "boot-desktop.img"); err != nil {
 			return nil, err
 		}

@@ -50,3 +50,17 @@ func TestReprMatchesPython(t *testing.T) {
 		}
 	}
 }
+
+// The expected texts are re.escape(str) from CPython 3.12.
+func TestReEscapeMatchesPython(t *testing.T) {
+	cases := map[string]string{
+		"/data/local/tmp/mu300-desktop-0123456789ab/run.sh": `/data/local/tmp/mu300\-desktop\-0123456789ab/run\.sh`,
+		"a b\tc()[]{}?*+-|^$" + `\` + ".&~#":                `a\ b\` + "\t" + `c\(\)\[\]\{\}\?\*\+\-\|\^\$\\\.\&\~\#`,
+		"x\n\r\v\f!\"%',/:;<=>@_`中":                         `x\` + "\n" + `\` + "\r" + `\` + "\v" + `\` + "\f" + "!\"%',/:;<=>@_`中",
+	}
+	for in, want := range cases {
+		if got := ReEscape(in); got != want {
+			t.Errorf("%q: got %q, want %q", in, got, want)
+		}
+	}
+}

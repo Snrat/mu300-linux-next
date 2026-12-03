@@ -270,9 +270,22 @@ def files(state, normalizer):
             # a removal's maintenance boot: what it holds once decoded (its LZ4 bytes differ, contract D23)
             digest = 'boot:' + hashlib.sha256(json.dumps(boot_content(None, None, None, path), sort_keys=True)
                                               .encode()).hexdigest()
+        elif path.name == 'native-before.json':
+            # the native boot writer's receipt: the digests of the canonical boot and of the containers built
+            # from it follow from their LZ4 bytes (D23); the rest (device, backups, progress) is compared as is
+            record = normalizer.value(json.loads(data))
+            if 'canonical_sha256' in record:
+                record['canonical_sha256'] = '<D23>'
+            planned = record.get('planned') or {}
+            for name in ('boot', 'vendor_boot', 'init_boot'):
+                if name in planned:
+                    planned[name] = '<D23>'
+            digest = 'native:' + hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest()
         elif path.name in ('identity.json', 'checksums.json', '.record-import-owner.json'):
-            digest = 'json:' + hashlib.sha256(json.dumps(normalizer.value(json.loads(data)), sort_keys=True)
-                                              .encode()).hexdigest()
+            value = normalizer.value(json.loads(data))
+            if path.name == 'checksums.json' and 'native-before.json' in value:
+                value['native-before.json'] = '<NATIVE-RECEIPT>'  # compared above, by its content
+            digest = 'json:' + hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
         elif any(raw in data for raw, _ in transaction_ids(normalizer)):
             digest = 'txn:' + hashlib.sha256(without_ids(data, normalizer)).hexdigest()
         else:
@@ -291,17 +304,40 @@ def boot_content(device_dir, partition, token=None, path=None):
 
     def digest(data):
         return hashlib.sha256(data.replace(token.encode(), b'<TOKEN>') if token else data).hexdigest()
+
+    def decoded(ram):
+        out = []
+        for archive in codec['archives'](ram):
+            files = [[name, digest(data), mode] for name, data, mode in codec['entries'](archive)]
+            out.append({'files': len(files), 'sha256': digest(json.dumps(files).encode())})
+        return out
+    _, avb, avb_size = struct.unpack_from('>QQQ', image, len(image) - 52)
+    footer = bytearray(image[-64:])
+    footer[12:36] = bytes(24)
+    if image[:8] == b'VNDRBOOT':
+        # a U30 Pro / F50 Pro vendor_boot v4: its ramdisk (sized in the header and the ramdisk table), the
+        # DTB, the ramdisk table and the bootconfig at offsets that follow from the ramdisk's length
+        ramdisk, dtb = struct.unpack_from('<I', image, 24)[0], struct.unpack_from('<I', image, 2100)[0]
+        table_size, _, _, config = struct.unpack_from('<4I', image, 2112)
+        at = 4096 + ((ramdisk + 4095) & ~4095)
+        table_at = at + ((dtb + 4095) & ~4095)
+        header = bytearray(image[:4096])
+        header[24:28] = bytes(4)
+        table = bytearray(image[table_at:table_at + table_size])
+        table[0:4] = bytes(4)
+        end = table_at + 4096 + config
+        return {'kind': 'vendor-boot-content', 'partition': partition, 'bytes': len(image), 'header': digest(header),
+                'archives': decoded(image[4096:4096 + ramdisk]), 'dtb': digest(image[at:at + dtb]),
+                'table': digest(table), 'bootconfig': digest(image[table_at + 4096:end]),
+                'avb': digest(image[avb:avb + avb_size]), 'footer': digest(footer),
+                'padding_zero': not any(image[4096 + ramdisk:at]) and not any(image[at + dtb:table_at])
+                and not any(image[table_at + table_size:table_at + 4096]) and not any(image[end:avb])
+                and not any(image[avb + avb_size:-64])}
     kernel, ramdisk = struct.unpack_from('<II', image, 8)
     start = 4096 + ((kernel + 4095) & ~4095)
     header = bytearray(image[:4096])
     header[12:16] = bytes(4)
-    _, avb, avb_size = struct.unpack_from('>QQQ', image, len(image) - 52)
-    footer = bytearray(image[-64:])
-    footer[12:36] = bytes(24)
-    archives = []
-    for archive in codec['archives'](image[start:start + ramdisk]):
-        files = [[name, digest(data), mode] for name, data, mode in codec['entries'](archive)]
-        archives.append({'files': len(files), 'sha256': digest(json.dumps(files).encode())})
+    archives = decoded(image[start:start + ramdisk])
     zero = not any(image[start + ramdisk:avb]) and not any(image[avb + avb_size:-64])
     return {'kind': 'boot-content', 'partition': partition, 'bytes': len(image), 'header': digest(header),
             'kernel': digest(image[4096:4096 + kernel]), 'archives': archives,
@@ -379,6 +415,12 @@ def run_one(name, scenario_path, root, bundle, fakeadb, reference, compare=False
         # by boot_content
         image = (device_dir / 'root/dev/block/by-name' / scenario['boot_hash']).read_bytes()
         normalizer.fixed.append((hashlib.sha256(image).hexdigest(), '<BOOT-SHA256>'))
+    for staged_name in scenario.get('staged_hash', []):
+        # an image the installer staged on the device and left there (a native TF installation's boot, which the
+        # TF worker checks but the computer then rewrites as native containers): its own SHA-256, which the
+        # uploads name, follows from its compressed bytes (D23)
+        for staged in sorted(device_dir.glob('root/data/local/tmp/mu300-desktop-*/' + staged_name)):
+            normalizer.fixed.append((hashlib.sha256(staged.read_bytes()).hexdigest(), '<BOOT-SHA256>'))
     for image_name in scenario.get('image_hash', []):
         # an image the installer built and staged (a removal's maintenance boot): its own SHA-256, which the
         # uploads, scripts and record name, follows from its compressed bytes (D23); files() compares its content

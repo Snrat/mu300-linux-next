@@ -1,0 +1,63 @@
+{
+  "mode": "--install",
+  "comment": "F50 Pro: OpenWrt on the whole 8 GiB TF card. The TF worker leaves the boot to the computer (MU300_TF_DEFER_BOOT), which then writes the native containers to the Linux slot. Then the SSH verification.",
+  "device": {
+    "profile": "f50pro",
+    "tf": {},
+    "openwrt": {
+      "root": "tf"
+    }
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "tf"
+          }
+        }
+      },
+      {
+        "command": "start",
+        "params": {
+          "transaction": "<TXN>",
+          "confirmed": true
+        },
+        "wait": "terminal"
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "expect_final": "completed",
+  "boot_content": [
+    "boot_b",
+    "vendor_boot_b",
+    "init_boot_b"
+  ],
+  "go": {
+    "kind": "protocol"
+  },
+  "partition_hash": [
+    "dtbo_b",
+    "boot_a",
+    "vendor_boot_a",
+    "init_boot_a",
+    "dtbo_a"
+  ],
+  "staged_hash": [
+    "boot-linux.img"
+  ]
+}

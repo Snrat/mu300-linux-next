@@ -17,6 +17,9 @@ import (
 // device is then restarted. (The repair a broken boot would need is refused while planning: a generic
 // package rebuilds boot only through Reinstall.)
 func BootInstalled(a *Android, p *Package) error {
+	if p.IsNative() {
+		return pyerr.Value("The Go engine does not boot U30 Pro / F50 Pro yet / Go 引擎尚未支持 U30 Pro / F50 Pro 临时启动")
+	}
 	if a.Slot != "a" && a.Slot != "b" || a.Linux != map[string]string{"a": "b", "b": "a"}[a.Slot] {
 		return pyerr.Value("Invalid Android/Linux slot selection")
 	}

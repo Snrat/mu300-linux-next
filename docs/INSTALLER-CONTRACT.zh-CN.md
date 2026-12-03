@@ -278,7 +278,7 @@
 | 脚本 | 输入 | 结果判定 |
 |---|---|---|
 | `tools/android-install.sh` | `mu300-install.env`（测绘 3.1 的变量） | 输出最后一行 `MU300-INSTALL-OK` |
-| `tools/tf-install-worker.sh` | `MU300_TF_BOOTDEV`、`payload.sha256`、`boot-linux.img(.sha256)`、`rootfs.requirements` | 退出码 0；124 表示超时并写了 `reboot-required` |
+| `tools/tf-install-worker.sh` | `MU300_TF_BOOTDEV`、`payload.sha256`、`boot-linux.img(.sha256)`、`rootfs.requirements`；原生机型另有 `MU300_PLATFORM=u30pro`、`MU300_TF_DEFER_BOOT=1`（不写 boot、不切槽） | 退出码 0；124 表示超时并写了 `reboot-required` |
 | `tools/android-bootchain.sh check/sync` | — | `BOOTCHAIN-PLAN`、`BOOTCHAIN-OK`、`BOOTCHAIN-REFUSED:`（退出 1，未写）、`BOOTCHAIN-FAILED:`（退出 1 已恢复，2 无法恢复） |
 | `desktop/android-image.sh` | `desktop-settings.env` | 退出码 0，随后由引擎 `sha256sum` 取镜像哈希 |
 | `desktop/android-write-part.sh DEV CID SECTORS SHA` | — | 退出码 0（脚本自己回读哈希） |
@@ -288,6 +288,14 @@
 
 - `desktop-settings.env` 的变量：`IMAGE_MIB`、`DESKTOP_MODE`、`KERNEL`、`SSID`、`WIFI_KEY`、`DEVICE_MODEL`、`APN`、`PWHASH`（空）、`GROW_FS`；每行 `名字=值`，值按 `shlex.quote` 的规则加引号（`desktop env`）。
 - 写 boot 和 misc 的规则见测绘 4.1：写前复查槽位、写后整段读回、失败恢复；只写 misc 的 32 字节 `BCAB` 块并重算 CRC32，`tries_remaining=2`；永不写当前 Android 槽的 boot。
+- **U30 Pro、F50 Pro 的原生启动容器**（包的 `platform` 为 `u30pro`，`native_u30pro.flash`）：
+  - 写 boot 改为写 Linux 槽的 boot、vendor_boot、init_boot 和 dtbo。前三个由规范 boot 和当前 Android 槽的同名容器构建（运行库里的编解码器），dtbo 复制 Android 槽的。Android 槽、GPT、userdata、NV 都不写。
+  - 写前把两槽共八个分区备份到操作目录的 `backup/<分区>.bin`。已有的备份要与今天的设备内容相符，否则停下。`backup/native-before.json` 记下设备序列号、Android 槽、各备份和计划容器的 SHA-256、规范 boot 的 SHA-256、写入是否开始和提交、设备端工作脚本的路径；`checksums.json` 一并更新。两个文件先写 `.new` 再改名。
+  - 设备脚本先核对上传的容器和写前副本，再确认四个容器都能放进分区，然后逐个写入并回读。任何一步失败都恢复全部 Linux 容器和 misc，最后才提交 misc，输出 `BOOT-VERIFIED; OpenWrt selected`。
+  - 安装开始前（包括在线缩容开始前和续装时）做一次不写设备的预检（`preflight_native`），同样备份和核对。上一次写入开始了却没有提交时，先用暂存的 busybox 的 `pgrep` 确认那个工作脚本已经停止（`NATIVE_BUSY`、`NATIVE_IDLE`，其他输出都当作无法确认），否则不开始。
+  - TF 安装让工作程序跳过 boot，由电脑写原生容器。
+  - 厂商导入用 `MU300_PLATFORM=u30pro`：先上传 `u30pro-map.tsv`，导入后核对三个调制解调器 XML（大小在 1 MiB 内、格式正确），不打 tar 包，规范 boot 不带 Android 运行库段。
+  - 临时启动和卸载的原生部分在 G3j-2、G3j-3 移植；在那之前 Go 版对这两种机型的临时启动和卸载照旧明确拒绝。
 
 ### 7.3 SSH（升级、回退、安装后校验）
 
@@ -357,4 +365,5 @@
 - 一个假的 `adb`（`installer/engine/cmd/fakeadb`，Go 写的，Linux、Windows、macOS 都能编译）按场景文件扮演设备，把每次调用记成轨迹；块设备、`/sys`、`/proc`、`/data/local/tmp` 指向场景目录里的普通文件，写入真实发生，写后的状态可以检查。
 - 升级、回退由假 SSH（`installer/engine/cmd/fakessh`）扮演已安装的 Fusion：口令登录、`cat >` 上传、在沙箱里真实执行的 `sha256sum` 和目录操作、按次序变化的 `status.json`，读到最后一个状态后“重启”，之后的规则描述新系统。`fusion-update` 本身不在这里运行，它的状态由场景给出。
 - 签名包的场景用对照工具自己的测试密钥签名（由固定种子派生，签名确定，绝不是发行密钥）：参考实现经包里扩展过的 `fusion-signers` 信任它；Go 版只在 `-tags conformance` 的构建里经环境变量 `FUSION_CONFORMANCE_SIGNERS` 信任它（`internal/sig/conformance.go`），发行构建不含这个文件。
+- U30 Pro、F50 Pro 的假设备在两槽的 vendor_boot、init_boot、dtbo 里放 v4 容器（与编解码器向量同一套构建函数）。vendor_boot 按解开后的内容比较（头、ramdisk 各段的文件、DTB、片段表、bootconfig、AVB），`native-before.json` 比较时屏蔽随 LZ4 字节变化的规范 boot 与计划容器的 SHA-256（D23），其余字段原样比较。
 - 每个场景先用参考实现跑一遍，规范化后的轨迹作为基线提交；Go 版跑同一场景比对。命令顺序、写入内容和确认点都要一致，差异只能是第 9 节登记过的。

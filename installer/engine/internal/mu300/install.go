@@ -32,7 +32,8 @@ type Package struct {
 	Manifest map[string]any
 }
 
-// OpenPackage reads the package's manifest. The Go engine installs generic (format 3) packages only.
+// OpenPackage reads the package's manifest. The Go engine installs generic (format 3) packages only; a
+// U30 Pro / F50 Pro package (platform u30pro) writes native boot containers (native.go).
 func OpenPackage(root string) (*Package, error) {
 	manifest, err := pkg.Manifest(root)
 	if err != nil {
@@ -41,10 +42,16 @@ func OpenPackage(root string) (*Package, error) {
 	if fmt.Sprint(manifest["format"]) != "3" {
 		return nil, pyerr.Value("The Go engine installs generic MU300 packages (manifest format 3) only / Go 引擎只安装通用 MU300 安装包")
 	}
-	if manifest["platform"] == "u30pro" {
-		return nil, pyerr.Value("The Go engine does not install U30 Pro / F50 Pro yet / Go 引擎尚未支持 U30 Pro / F50 Pro 安装")
-	}
 	return &Package{Root: root, Manifest: manifest}, nil
+}
+
+// bindPackage selects the package's boot writer for this device.
+func (a *Android) bindPackage(p *Package) { a.Native = p.IsNative() }
+
+// preflightNative is preflight_native: the native writer's dry run with the device-bound canonical boot,
+// which backs up all eight boot containers into the operation's backup and checks that the planned ones fit.
+func (a *Android) preflightNative() error {
+	return a.NativeFlash(filepath.Join(a.Host.Directory(), "backup"), a.GenericBase, nil, NativeOptions{DryRun: true})
 }
 
 // file is payload_file: NAME through the manifest's magisk_layout.
@@ -118,9 +125,6 @@ func (a *Android) prepareDevicePayload(p *Package) ([]byte, error) {
 	if product != expected {
 		return nil, pyerr.Value("Selected Android changed or does not match the generic package")
 	}
-	if product != "mu300" {
-		return nil, pyerr.Value("The Go engine does not install U30 Pro / F50 Pro yet / Go 引擎尚未支持 U30 Pro / F50 Pro 安装")
-	}
 	if a.Slot != "a" && a.Slot != "b" {
 		return nil, pyerr.Value("Invalid Android slot")
 	}
@@ -168,6 +172,15 @@ func (a *Android) prepareDevicePayload(p *Package) ([]byte, error) {
 	if _, err := boot.BootloaderControl(append(make([]byte, 2048), live...)); err != nil {
 		return nil, err
 	}
+	// U30 Pro / F50 Pro stage only their hardware inputs (modem XMLs and partition map, WCN firmware): their
+	// native CP loader needs no Android runtime in the boot
+	platform := "mu300"
+	if product == "u30pro" || product == "f50pro" {
+		platform = "u30pro"
+		if _, err := a.Push(p.file("u30pro-map.tsv"), "u30pro-map.tsv"); err != nil {
+			return nil, err
+		}
+	}
 	if _, err := a.Push(p.file(vendorScript), vendorScript); err != nil {
 		return nil, err
 	}
@@ -176,13 +189,15 @@ func (a *Android) prepareDevicePayload(p *Package) ([]byte, error) {
 	// it is, so it is built with the umask of a direct installation.
 	prepared := "set -eu; umask 077; stage=" + stage + "; " +
 		`mkdir "$stage/vendor" "$stage/vendor-tmp"; chmod 700 "$stage/vendor" "$stage/vendor-tmp"; ` +
-		`(umask 022; MU300_PLATFORM=mu300 MU300_VENDOR_PRECHECK=1 TMPDIR="$stage/vendor-tmp" ` +
+		`(umask 022; MU300_PLATFORM=` + platform + ` MU300_VENDOR_PRECHECK=1 TMPDIR="$stage/vendor-tmp" ` +
 		`MU300_PAYLOAD_DIR="$stage" sh "$stage/` + vendorScript + `" "$stage/vendor" openwrt); ` +
 		`rmdir "$stage/vendor-tmp"; ` +
 		`(cd "$stage/vendor" && find . -type f -exec sha256sum {} +) > "$stage/vendor.sha256"; ` +
-		`test -s "$stage/vendor.sha256"; ` +
-		`tar -cf "$stage/vendor.tar" -C "$stage/vendor" .; ` +
-		`sha256sum "$stage/vendor.sha256"`
+		`test -s "$stage/vendor.sha256"; `
+	if platform == "mu300" {
+		prepared += `tar -cf "$stage/vendor.tar" -C "$stage/vendor" .; `
+	}
+	prepared += `sha256sum "$stage/vendor.sha256"`
 	out, err = a.Shell(prepared, true)
 	if err != nil {
 		return nil, err
@@ -195,6 +210,34 @@ func (a *Android) prepareDevicePayload(p *Package) ([]byte, error) {
 	}
 	if !sha256Hex.MatchString(checksum) {
 		return nil, pyerr.Value("Target vendor preflight did not produce a checksum")
+	}
+	if platform == "u30pro" {
+		for _, name := range []string{"modem_cp_info.xml", "modem_sp_info.xml", "modem_ch_info.xml"} {
+			source := stage + "/vendor/opt/mu300/vendor/u30pro/modem/" + name
+			out, err := a.Shell("stat -c %s "+source, true)
+			if err != nil {
+				return nil, err
+			}
+			size, err := pyInt(out)
+			if err != nil {
+				return nil, err
+			}
+			if size <= 0 || size > 1<<20 {
+				return nil, pyerr.Value("Target modem XML is missing or oversized: " + name)
+			}
+			content, err := a.Read("cat "+source, size)
+			if err != nil {
+				return nil, err
+			}
+			if int64(len(content)) != size {
+				return nil, pyerr.Value("Incomplete target modem XML: " + name)
+			}
+			if !wellFormedXML(content) {
+				return nil, pyerr.Value("Invalid target modem XML: " + name)
+			}
+		}
+		a.VendorChecksum, a.GenericBase, a.VendorIdentity = checksum, bound, identity
+		return live, nil
 	}
 	source := a.P + "/vendor.tar"
 	out, err = a.Shell("stat -c %s "+source, true)
@@ -472,6 +515,7 @@ func (a *Android) reinstallPart(p *Package, inventory storage.Inventory) error {
 // the generic boot is bound to this device (prepare_generic) on the storage and slot of the plan (CID and
 // SLOT, e.g. "_a"). Returns the approved vendor identity.
 func CheckGenericStorage(a *Android, p *Package, cid, slot string) (map[string]any, error) {
+	a.bindPackage(p)
 	inventory, err := a.storage(p)
 	if err != nil {
 		return nil, err
@@ -482,6 +526,11 @@ func CheckGenericStorage(a *Android, p *Package, cid, slot string) (map[string]a
 	if err := a.prepareGeneric(p, nil); err != nil {
 		return nil, err
 	}
+	if a.Native {
+		if err := a.preflightNative(); err != nil {
+			return nil, err
+		}
+	}
 	return a.VendorIdentity, nil
 }
 
@@ -490,6 +539,7 @@ func CheckGenericStorage(a *Android, p *Package, cid, slot string) (map[string]a
 // installs onto the card. The generic boot is bound to this device first; the on-device switch command
 // follows a verified installation. PENDING reports one the device continues offline after a reboot.
 func Install(a *Android, p *Package, method string, sizeGiB float64) (pending bool, err error) {
+	a.bindPackage(p)
 	a.log("Device / 设备: %s Android %s Linux %s", a.Model, a.Slot, a.Linux)
 	inventory, err := a.storage(p)
 	if err != nil {
@@ -497,6 +547,11 @@ func Install(a *Android, p *Package, method string, sizeGiB float64) (pending bo
 	}
 	if err := a.prepareGeneric(p, nil); err != nil {
 		return false, err
+	}
+	if a.Native {
+		if err := a.preflightNative(); err != nil {
+			return false, err
+		}
 	}
 	switch method {
 	case "reinstall":

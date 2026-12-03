@@ -1,0 +1,60 @@
+{
+  "mode": "--install",
+  "comment": "U30 Pro: 4 GiB into the 4 GiB unallocated behind userdata. The native writer backs up all eight boot containers, builds boot, vendor_boot and init_boot for the Linux slot from the Android slot's own (its dtbo copied), writes and reads each back, then commits misc; the Android slot stays unchanged. Then the SSH verification.",
+  "device": {
+    "profile": "u30pro",
+    "layout": "gap-4g",
+    "openwrt": {}
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "part",
+            "size_gib": 4
+          }
+        }
+      },
+      {
+        "command": "start",
+        "params": {
+          "transaction": "<TXN>",
+          "confirmed": true
+        },
+        "wait": "terminal"
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "expect_final": "completed",
+  "boot_content": [
+    "boot_b",
+    "vendor_boot_b",
+    "init_boot_b"
+  ],
+  "random_gpt": true,
+  "go": {
+    "kind": "protocol"
+  },
+  "partition_hash": [
+    "dtbo_b",
+    "boot_a",
+    "vendor_boot_a",
+    "init_boot_a",
+    "dtbo_a"
+  ]
+}

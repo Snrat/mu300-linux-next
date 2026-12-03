@@ -90,5 +90,18 @@ func ShlexQuote(s string) string {
 	return s
 }
 
+// ReEscape is Python's re.escape (3.7 and later): a backslash before each of ()[]{}?*+-|^$\.&~# and the
+// ASCII whitespace characters, every other character unchanged.
+func ReEscape(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if r < 0x80 && strings.IndexByte("()[]{}?*+-|^$\\.&~# \t\n\r\v\f", byte(r)) >= 0 {
+			b.WriteByte('\\')
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
 // Split is Python's str.split() without arguments: runs of whitespace separate, none at either end.
 func Split(s string) []string { return strings.FieldsFunc(s, IsSpace) }

@@ -194,6 +194,17 @@
   这些场景用 `"bundle": {"signature": "conformance"}`：包由对照工具自己的测试密钥签名（固定种子派生，签名确定），参考实现经包里加了一行的 `fusion-signers` 信任它；Go 版只在 `-tags conformance` 构建里经 `FUSION_CONFORMANCE_SIGNERS` 信任它，运行器为此用这个标签构建 `fusion-install`。Go 版上传前按签名目录的 `updater` 表核对更新程序（D25），所以 `tools/fusion-bundle.py` 从本步起写入这张表，测试包也带着它。
 
   命令行场景写 `"compare": ["adb", "text"]` 时比较输出的每一行；`"stdin"` 是依次输入的答案（交互模式，来自管道，Go 版在提示后补一个换行）。`"extension_files"` 生成场景给的扩展包（`<EXTENSIONS>/名字`）。参考一侧的 `expect_text` 防止基线记下一个意外的失败：参考实现没有说出这段文字就不记录。共 94 个场景。
+- [x] G3j-1 U30 Pro / F50 Pro 原生启动容器的安装，4 个场景两侧相同（只有离线验证）：
+  - `install-gap-u30pro`：装进 GPT 空闲区。安装前的预检把两槽的 boot、vendor_boot、init_boot、dtbo 备份到操作目录，记下 `native-before.json`；写入时由 Android 槽的容器构建 Linux 槽的 boot、vendor_boot、init_boot，dtbo 照抄，上传后在设备上逐个写入、回读，最后提交 misc。Android 槽的四个分区不变（逐字节比较）；
+  - `install-reinstall-f50pro`：重装，vendor_boot 的命令行带上 F50 Pro 的四个参数；
+  - `install-tf-f50pro`：TF 工作程序跳过 boot（`MU300_TF_DEFER_BOOT=1`），之后电脑写原生容器；
+  - `install-online-u30pro`：在线缩容开始前（`check_generic_storage`）已做原生预检，之后的空闲区安装复用这些备份。
+
+  厂商导入走 U30 Pro 分支（上传 `u30pro-map.tsv`、`MU300_PLATFORM=u30pro`、核对三个调制解调器 XML、不打 tar 包），所以假设备的导入替身也按 `MU300_PLATFORM` 分两支；TF 工作程序的替身照真脚本遵守 `MU300_TF_DEFER_BOOT`。U30 Pro、F50 Pro 假设备两槽的 vendor_boot、init_boot、dtbo 放的是 v4 容器，与编解码器向量同一套构建函数；`check-u30pro`、`check-f50pro` 的基线不变。
+
+  `boot_content` 遇到 `VNDRBOOT` 时按 vendor_boot v4 解开：去掉 ramdisk 长度的头、ramdisk 各段的文件、DTB、去掉长度的片段表、bootconfig、AVB 与尾部，以及空隙是否全零。`native-before.json` 比较时把规范 boot 和三个构建出的容器的 SHA-256 换成 `<D23>`，其余字段原样比较；`checksums.json` 里它自己的那一项同样屏蔽。场景的 `staged_hash` 把留在设备暂存目录的镜像（原生 TF 的 `boot-linux.img`）的 SHA-256 换成 `<BOOT-SHA256>`。四个场景登记的差异只有 D23（原生容器、`native-SHA256SUMS` 的上传字节与效果名）和 D6。
+
+  `run-uninstall-*` 五个场景的 D23 条目，替换文字原来被写成了控制字符，屏蔽时连远端路径一起抹掉；本步改正为只屏蔽哈希。共 98 个场景。
 
 场景可以写 `"boot_content": ["boot_b"]`：运行结束后用参考编解码器解开该分区，记一条观察，两侧都比较这一条。观察包括：去掉 ramdisk 长度的头部、内核、每段 ramdisk 的文件、AVB 数据、去掉长度字段的尾部，以及其余部分是否全零。
 

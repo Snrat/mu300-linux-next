@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/boot"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 )
@@ -135,10 +136,24 @@ func (a *Android) tfCard(p *Package) error {
 	if _, err := a.Put([]byte(install), "mu300-install.env"); err != nil {
 		return err
 	}
-	// the original worker handles the release, formatting and readback; only its uploads are private
-	if _, err := a.Run(fmt.Sprintf("export MU300_TF_BOOTDEV=/dev/block/by-name/boot_%s\n\"$BB\" sh \"$P/tf-install-worker.sh\"", a.Linux),
+	// the original worker handles the release, formatting and readback; only its uploads are private.
+	// A native package's worker leaves the boot to the computer, which writes the native containers.
+	native := ""
+	if a.Native {
+		native = "export MU300_PLATFORM=u30pro MU300_TF_DEFER_BOOT=1\n"
+	}
+	if _, err := a.Run(fmt.Sprintf("%sexport MU300_TF_BOOTDEV=/dev/block/by-name/boot_%s\n\"$BB\" sh \"$P/tf-install-worker.sh\"", native, a.Linux),
 		"root-tf-write"); err != nil {
 		return err
+	}
+	if a.Native {
+		bc, err := boot.DesktopBootControl(live, a.Slot)
+		if err != nil {
+			return err
+		}
+		if err := a.Flash(image, bc); err != nil {
+			return err
+		}
 	}
 	a.log("TF installation verified / TF 安装和写入校验已完成。")
 	return nil

@@ -261,6 +261,7 @@ func (a *Android) loadResume(p *Package, inventory storage.Inventory, l *Legacy)
 // device again (the identity the preparation saved), the image written to the root and OpenWrt selected.
 func Resume(a *Android, p *Package, l *Legacy) error {
 	a.resuming = true
+	a.bindPackage(p)
 	a.log("Device / 设备: %s Android %s Linux %s", a.Model, a.Slot, a.Linux)
 	inventory, err := a.storage(p)
 	if err != nil {
@@ -273,6 +274,11 @@ func Resume(a *Android, p *Package, l *Legacy) error {
 	saved, _ := l.Record.Value("vendor_identity").(*omap.Map)
 	if err := a.prepareGeneric(p, saved); err != nil {
 		return err
+	}
+	if a.Native {
+		if err := a.preflightNative(); err != nil {
+			return err
+		}
 	}
 	// "Resume installation into the prepared OpenWrt partition"
 	if err := a.Host.Boundary(); err != nil {

@@ -188,6 +188,24 @@ def stock_boot():
     return g['android_v4'](64 << 20, g['xorshift'](31, 20000), ram)
 
 
+NATIVE_PROFILES = ('u30pro', 'f50pro')
+
+
+def native_container(name, size):
+    """A U30 Pro / F50 Pro (UMS9632) partition of the Android boot route besides boot, filling SIZE bytes
+    (installer/engine/vectors/generate.py's v4 builders): vendor_boot with Android's vendor ramdisk, a DTB
+    and the slot's bootconfig; init_boot with Android's generic ramdisk and no kernel; dtbo overlay bytes."""
+    g = generator()
+    slot = name[-1]
+    if name.startswith('vendor_boot_'):
+        ram = g['BOOT']['overlay']({'first_stage_ramdisk/fstab.ums9632': (b'# vendor fstab' + bytes([10]), 0o100644)})
+        return g['vendor_v4'](size, ram, config=b'androidboot.slot_suffix=_' + slot.encode() + bytes([10]))
+    if name.startswith('init_boot_'):
+        return g['android_v4'](size, b'', g['BOOT']['overlay']({'init': (b'android init' + bytes([10]), 0o100755)}),
+                               cmdline=b'')
+    return xorshift(seed_of('dtbo/' + slot), 64 << 10)
+
+
 def linux_boot(mode):
     """The Linux boot an installation leaves in the other slot, as a temporary boot reads it: a 64 MiB boot v4
     whose command line is loglevel=5, its ramdisk the stock archive followed by the desktop segment (the
@@ -208,6 +226,21 @@ VENDOR_STAND_IN = chr(10).join([
     '#!/bin/sh',
     '# conformance stand-in for mu300-vendor-from-device.sh',
     'set -eu',
+    '# U30 Pro / F50 Pro: the hardware inputs only (modem XMLs, the modem partition map, AIC8800 firmware)',
+    'if [ "${MU300_PLATFORM:-}" = u30pro ]; then',
+    '    v="$1/opt/mu300/vendor/u30pro"',
+    '    mkdir -p "$v/modem" "$v/firmware/aic8800" "$1/etc/mu300"',
+    '    echo u30pro > "$1/etc/mu300/platform"',
+    '    for name in modem_cp_info.xml modem_sp_info.xml modem_ch_info.xml; do',
+    '        echo "<modem name=\\"$name\\"/>" > "$v/modem/$name"',
+    '    done',
+    '    awk \'NF >= 1 { print $1 "\\t/dev/block/by-name/" $1 }\' "${MU300_PAYLOAD_DIR:?}/u30pro-map.tsv" > "$v/modem/map.tsv"',
+    '    for name in aic_powerlimit_8800d80x2.txt fmacfw_8800d80x2.bin lmacfw_rf_8800d80x2.bin; do',
+    '        echo "$name stand-in" > "$v/firmware/aic8800/$name"',
+    '    done',
+    '    find "$1" -exec touch -h -d @0 {} +',
+    '    exit 0',
+    'fi',
     'android="$1/opt/mu300/android"',
     'mkdir -p "$android/vendor/bin" "$android/apex/com.android.runtime/bin" "$android/linkerconfig" '
     '"$android/dev-properties"',
@@ -472,8 +505,9 @@ WRITE_FREE_STAND_IN = chr(10).join([
     ''])
 # Stands in for tf-install-worker.sh (which formats the card, installs the rootfs through
 # android-install.sh, writes the boot and arms the slot with switch.sh): the same preflight of the uploads,
-# the card left with the ext4 superblock mke2fs gives the whole partition, the boot written and read back.
-# The slot switch is not run.
+# the card left with the ext4 superblock mke2fs gives the whole partition, the boot written and read back
+# unless MU300_TF_DEFER_BOOT=1 leaves it to the computer (U30 Pro / F50 Pro native containers). The slot
+# switch is not run.
 TF_WORKER_STAND_IN = chr(10).join([
     '#!/bin/sh',
     '# conformance stand-in for tf-install-worker.sh',
@@ -497,8 +531,10 @@ TF_WORKER_STAND_IN = chr(10).join([
     'le32 2 | dd of="$sb" bs=1 seek=1048 conv=notrunc 2>/dev/null',
     r"printf '\123\357' | dd of=" + '"$sb" bs=1 seek=1080 conv=notrunc 2>/dev/null',
     'dd if="$sb" of="$dev" conv=notrunc 2>/dev/null',
-    'dd if=boot-linux.img of="$boot" bs=4194304 conv=notrunc 2>/dev/null',
-    'cmp -s boot-linux.img "$boot"',
+    'if [ "${MU300_TF_DEFER_BOOT:-0}" != 1 ]; then',
+    '    dd if=boot-linux.img of="$boot" bs=4194304 conv=notrunc 2>/dev/null',
+    '    cmp -s boot-linux.img "$boot"',
+    'fi',
     'echo TF-INSTALLED',
     ''])
 
@@ -890,6 +926,8 @@ def build(directory, spec):
             # the installed Linux boot in the slot Android does not run from
             if spec.get('linux_boot') and name == 'boot_' + ('b' if slot == 'a' else 'a'):
                 head = linux_boot(spec['linux_boot'])
+        if profile in NATIVE_PROFILES and name.rsplit('_', 1)[0] in ('vendor_boot', 'init_boot', 'dtbo'):
+            head = native_container(name, size * SECTOR)
         if name == 'misc':
             head = head[:2048] + boot_control(slot) + head[2080:]
             if spec.get('uninstall') or spec.get('expand'):
