@@ -205,6 +205,11 @@
   `boot_content` 遇到 `VNDRBOOT` 时按 vendor_boot v4 解开：去掉 ramdisk 长度的头、ramdisk 各段的文件、DTB、去掉长度的片段表、bootconfig、AVB 与尾部，以及空隙是否全零。`native-before.json` 比较时把规范 boot 和三个构建出的容器的 SHA-256 换成 `<D23>`，其余字段原样比较；`checksums.json` 里它自己的那一项同样屏蔽。场景的 `staged_hash` 把留在设备暂存目录的镜像（原生 TF 的 `boot-linux.img`）的 SHA-256 换成 `<BOOT-SHA256>`。四个场景登记的差异只有 D23（原生容器、`native-SHA256SUMS` 的上传字节与效果名）和 D6。
 
   `run-uninstall-*` 五个场景的 D23 条目，替换文字原来被写成了控制字符，屏蔽时连远端路径一起抹掉；本步改正为只屏蔽哈希。共 98 个场景。
+- [x] G3j-2 原生机型的临时启动，2 个场景两侧相同（只有离线验证）：
+  - `install-boot-u30pro`：规划时检查 Linux 槽的 boot，记下 vendor_boot、init_boot、dtbo 的哈希，并在设备上检查原生路线（容器头、AVB 尾部、两份 ramdisk 的设备端哈希、片段表、空的 init_boot）；开始时再检查一次，只改 misc 的 A/B 记录，重启后经 SSH 校验。两槽的八个容器和 misc 逐字节比较；
+  - `plan-boot-native-route`：F50 Pro 的 Linux 槽只换了 boot，vendor_boot 和 init_boot 还是 Android 的，路线检查发现两份 ramdisk 不同；通用包不修复，提示用重装重建。
+
+  原生机型的假设备写 `linux_boot` 时，Linux 槽放的是安装器会写出的整条原生路线：用参考编解码器从该 Linux 启动镜像和 Android 的容器构建 boot、vendor_boot、init_boot，dtbo 照抄 Android 槽的；`native_route: "boot-only"` 只换 boot。共 100 个场景。
 
 场景可以写 `"boot_content": ["boot_b"]`：运行结束后用参考编解码器解开该分区，记一条观察，两侧都比较这一条。观察包括：去掉 ramdisk 长度的头部、内核、每段 ramdisk 的文件、AVB 数据、去掉长度字段的尾部，以及其余部分是否全零。
 
@@ -304,7 +309,7 @@
 }
 ```
 
-场景的 `device` 交给 `device.py`：`profile`（u30air、f50、v50、m3、u30pro、f50pro、unknown）、`layout`（stock、gap-4g、installed）、`encryption`（fbe、none）、`slot`、`state`、`props`（覆盖属性）、`rules`（排在默认规则之前）、`more_devices`、`gap_filesystem`（在空闲区写一个旧 ext4 或 F2FS 超级块的魔数）、`linux_boot`（另一槽放已安装的 Linux 启动镜像，值为它的根模式）。`bundle` 可以要求测试包的变体：`signature` 为 `garbage`、`foreign`（临时密钥）或 `other-purpose`（另一个命名空间）。UFS 和 4K 逻辑块目前只由存储向量覆盖。`go` 一节：`{"kind": "protocol"}` 把同样的请求发给 Go 版的协议服务；`{"kind": "cli", "args": [...], "exit": N, "compare": ["adb", "file"]}` 运行 `fusion-install`，只比较设备通信和文件。场景按 G 的步骤逐批加入：
+场景的 `device` 交给 `device.py`：`profile`（u30air、f50、v50、m3、u30pro、f50pro、unknown）、`layout`（stock、gap-4g、installed）、`encryption`（fbe、none）、`slot`、`state`、`props`（覆盖属性）、`rules`（排在默认规则之前）、`more_devices`、`gap_filesystem`（在空闲区写一个旧 ext4 或 F2FS 超级块的魔数）、`linux_boot`（另一槽放已安装的 Linux 启动镜像，值为它的根模式；原生机型放整条原生路线）、`native_route`（`boot-only`：原生路线只换了 boot）。`bundle` 可以要求测试包的变体：`signature` 为 `garbage`、`foreign`（临时密钥）或 `other-purpose`（另一个命名空间）。UFS 和 4K 逻辑块目前只由存储向量覆盖。`go` 一节：`{"kind": "protocol"}` 把同样的请求发给 Go 版的协议服务；`{"kind": "cli", "args": [...], "exit": N, "compare": ["adb", "file"]}` 运行 `fusion-install`，只比较设备通信和文件。场景按 G 的步骤逐批加入：
 
 | 批次 | 场景 |
 |---|---|

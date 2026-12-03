@@ -295,7 +295,8 @@
   - 安装开始前（包括在线缩容开始前和续装时）做一次不写设备的预检（`preflight_native`），同样备份和核对。上一次写入开始了却没有提交时，先用暂存的 busybox 的 `pgrep` 确认那个工作脚本已经停止（`NATIVE_BUSY`、`NATIVE_IDLE`，其他输出都当作无法确认），否则不开始。
   - TF 安装让工作程序跳过 boot，由电脑写原生容器。
   - 厂商导入用 `MU300_PLATFORM=u30pro`：先上传 `u30pro-map.tsv`，导入后核对三个调制解调器 XML（大小在 1 MiB 内、格式正确），不打 tar 包，规范 boot 不带 Android 运行库段。
-  - 临时启动和卸载的原生部分在 G3j-2、G3j-3 移植；在那之前 Go 版对这两种机型的临时启动和卸载照旧明确拒绝。
+  - 临时启动：规划时除了检查 Linux 槽的 boot，还记下该槽 vendor_boot、init_boot、dtbo 的 SHA-256（计划的 `native_before`、`targets`），并在设备上检查原生路线（`native_inspect_route`：三个 v4 容器的头和 AVB 尾部、boot 与 vendor_boot 的 ramdisk 一致（设备端 SHA-256）、vendor 片段表只有覆盖这份 ramdisk 的一项、init_boot 只有空 ramdisk）。路线不完整时同样只提示用重装重建；检查结束前三个分区变了就停下。开始临时启动时再检查一次路线。
+  - 卸载的原生部分在 G3j-3 移植；在那之前 Go 版对这两种机型的卸载照旧在写维护容器前明确拒绝。
 
 ### 7.3 SSH（升级、回退、安装后校验）
 

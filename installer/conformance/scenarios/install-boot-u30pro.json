@@ -1,0 +1,60 @@
+{
+  "mode": "--boot",
+  "comment": "U30 Pro temporary boot of the installed OpenWrt: while planning, the Linux slot's boot is checked against the internal root and its native route (boot, vendor_boot and init_boot v4 containers, the same ramdisk in boot and vendor_boot, an empty init_boot) is inspected on the device; at the start the route is inspected again, the boot chain checked and only misc's A/B record changed to try that slot once; the restart, then the SSH verification. misc and both slots' boot containers compared whole.",
+  "device": {
+    "profile": "u30pro",
+    "layout": "installed",
+    "linux_boot": "part",
+    "openwrt": {
+      "after_boots": 1
+    }
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "boot"
+          }
+        }
+      },
+      {
+        "command": "start",
+        "params": {
+          "transaction": "<TXN>",
+          "confirmed": true
+        },
+        "wait": "terminal"
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "expect_final": "completed",
+  "go": {
+    "kind": "protocol"
+  },
+  "partition_hash": [
+    "misc",
+    "boot_a",
+    "vendor_boot_a",
+    "init_boot_a",
+    "dtbo_a",
+    "boot_b",
+    "vendor_boot_b",
+    "init_boot_b",
+    "dtbo_b"
+  ]
+}

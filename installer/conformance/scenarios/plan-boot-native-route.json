@@ -1,0 +1,39 @@
+{
+  "mode": "--boot",
+  "comment": "F50 Pro temporary boot whose Linux slot still has Android's vendor_boot and init_boot (only boot was rewritten): the native route inspection finds the ramdisk copies differ, and a generic package does not repair boot: refused, Reinstall rebuilds the containers.",
+  "device": {
+    "profile": "f50pro",
+    "layout": "installed",
+    "linux_boot": "part",
+    "native_route": "boot-only"
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "boot"
+          }
+        }
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "expect_error": true,
+  "go": {
+    "kind": "protocol"
+  }
+}

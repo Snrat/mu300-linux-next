@@ -891,6 +891,20 @@ def build(directory, spec):
     encryption = spec.get('encryption', 'fbe')
     cid = spec.get('cid', hashlib.sha256(('cid/' + serial).encode()).hexdigest()[:32])
     partitions = U30AIR + LAYOUTS[spec.get('layout', 'stock')]
+    # U30 Pro / F50 Pro with an installation: the Linux slot holds the native route the installer builds from
+    # the Linux boot and Android's own containers, its dtbo copied from the Android slot. native_route
+    # "boot-only" leaves that slot's vendor_boot and init_boot Android's (a route that no longer boots Linux).
+    route = {}
+    if profile in NATIVE_PROFILES and spec.get('linux_boot'):
+        other = 'b' if slot == 'a' else 'a'
+        sizes = {name: size * SECTOR for name, _, size in partitions}
+        templates = {'boot': stock_boot()}
+        for name in ('vendor_boot', 'init_boot'):
+            templates[name] = native_container(name + '_' + other, sizes[name + '_' + other])
+        built = generator()['BOOT']['native_images'](linux_boot(spec['linux_boot']), templates)
+        names = ('boot',) if spec.get('native_route') == 'boot-only' else ('boot', 'vendor_boot', 'init_boot')
+        route = {name + '_' + other: built[name] for name in names}
+        route['dtbo_' + other] = native_container('dtbo_' + slot, sizes['dtbo_' + other])
 
     first, last = gpt(partitions, serial)
     block = root / 'dev/block'
@@ -928,6 +942,7 @@ def build(directory, spec):
                 head = linux_boot(spec['linux_boot'])
         if profile in NATIVE_PROFILES and name.rsplit('_', 1)[0] in ('vendor_boot', 'init_boot', 'dtbo'):
             head = native_container(name, size * SECTOR)
+        head = route.get(name, head)
         if name == 'misc':
             head = head[:2048] + boot_control(slot) + head[2080:]
             if spec.get('uninstall') or spec.get('expand'):

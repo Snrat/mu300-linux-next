@@ -54,9 +54,8 @@ func bootCheck(client *adb.Client, pkg map[string]any, device probe.Device, forc
 	if slot != "a" && slot != "b" {
 		return nil, pyerr.Value("Android slot is unknown / Android 槽位未知")
 	}
-	if name, _ := pkg["profile"].(string); name == "u30pro" || name == "f50pro" {
-		return nil, pyerr.Value("The Go engine does not boot U30 Pro / F50 Pro yet / Go 引擎尚未支持 U30 Pro / F50 Pro 临时启动")
-	}
+	profileName, _ := pkg["profile"].(string)
+	native := profileName == "u30pro" || profileName == "f50pro"
 	other := "b"
 	if slot == "b" {
 		other = "a"
@@ -105,6 +104,26 @@ func bootCheck(client *adb.Client, pkg map[string]any, device probe.Device, forc
 		}
 		reason, files = err.Error(), map[string][]byte{}
 	}
+	// U30 Pro / F50 Pro: the native route (boot, vendor_boot, init_boot) of the Linux slot must be intact too;
+	// vendor_boot, init_boot and dtbo are bound by their digests
+	var nativeBefore *omap.Map
+	if native {
+		nativeBefore = omap.New()
+		for _, name := range []string{"vendor_boot", "init_boot", "dtbo"} {
+			digest, err := digestDevice(client, "/dev/block/by-name/"+name+"_"+other)
+			if err != nil {
+				return nil, err
+			}
+			nativeBefore.Set(name, digest)
+		}
+		shell := func(command string) (string, error) { return client.Shell(command, true, adb.DefaultTimeout) }
+		if _, err := boot.NativeInspectRoute(boot.Reader(readBoot), shell, other); err != nil {
+			if pyerr.Kind(err) != "ValueError" {
+				return nil, err
+			}
+			reason = err.Error()
+		}
+	}
 	init := files["init"]
 	if _, prepared := files["etc/mu300-desktop-prepare"]; prepared && bytes.Contains(init, []byte("part_prepare")) {
 		return nil, pyerr.Recovery("Partition preparation is pending; resume the installation / 分区准备尚未完成，请继续原安装流程")
@@ -137,8 +156,22 @@ func bootCheck(client *adb.Client, pkg map[string]any, device probe.Device, forc
 	if again != before {
 		return nil, pyerr.Recovery("Boot changed during inspection; check again / 检查期间启动分区发生变化，请重新检查")
 	}
-	return omap.Of("version", 1, "required", false, "target", target, "slot", other, "android_slot", slot,
-		"before_sha256", before), nil
+	info := omap.Of("version", 1, "required", false, "target", target, "slot", other, "android_slot", slot,
+		"before_sha256", before)
+	if nativeBefore != nil {
+		for _, name := range nativeBefore.Keys() {
+			digest, err := digestDevice(client, "/dev/block/by-name/"+name+"_"+other)
+			if err != nil {
+				return nil, err
+			}
+			if digest != nativeBefore.Value(name) {
+				return nil, pyerr.Recovery("Native boot changed during inspection / 检查期间原生启动分区发生变化")
+			}
+		}
+		info.Set("native_before", nativeBefore)
+		info.Set("targets", []any{"boot_" + other, "vendor_boot_" + other, "init_boot_" + other, "dtbo_" + other})
+	}
+	return info, nil
 }
 
 // trialBoot is the boot branch of adapter.execute: the device and Android slot probed again, the reviewed
