@@ -72,13 +72,16 @@ func hotspotModel(profile, model string) (string, string, error) {
 	return name, "", nil
 }
 
-// hotspotPlan decides the hotspot (hotspot_plan without a name from the user, as the GUI runs it): the
+// hotspotPlan decides the hotspot (hotspot_plan): the name and password the user chose (D28), the
 // imported Android hotspot, or a generated one. A generated password is the plan's when it has the
 // right form, so a resumed installation keeps the one it showed.
 func (a *Android) hotspotPlan() (Hotspot, error) {
 	name, marker, err := hotspotModel(a.Profile, a.Model)
 	if err != nil {
 		return Hotspot{}, err
+	}
+	if a.Args.SSID != "" {
+		return Hotspot{Source: "user", SSID: a.Args.SSID, Key: a.Args.WifiKey, Model: name, Marker: marker}, nil
 	}
 	imported, err := a.Shell(androidSoftAP, true)
 	if err != nil {
@@ -117,8 +120,8 @@ func env(pairs [][2]string) string {
 	return b.String()
 }
 
-// settings is the desktop-settings.env of an installation (settings() without the console questions):
-// the image size, the boot mode and kernel, the hotspot (nothing sent when Android's is imported).
+// settings is the desktop-settings.env of an installation (settings(), its answers from the plan): the
+// image size, the boot mode and kernel, the hotspot (nothing sent when Android's is imported), the APN.
 func (a *Android) settings(imageMiB int, mode, kernel string) (string, error) {
 	plan, err := a.hotspotPlan()
 	if err != nil {
@@ -136,6 +139,6 @@ func (a *Android) settings(imageMiB int, mode, kernel string) (string, error) {
 		grow = "1"
 	}
 	return env([][2]string{{"IMAGE_MIB", fmt.Sprint(imageMiB)}, {"DESKTOP_MODE", mode}, {"KERNEL", kernel},
-		{"SSID", ssid}, {"WIFI_KEY", key}, {"DEVICE_MODEL", plan.Marker}, {"APN", ""}, {"PWHASH", ""},
+		{"SSID", ssid}, {"WIFI_KEY", key}, {"DEVICE_MODEL", plan.Marker}, {"APN", a.Args.APN}, {"PWHASH", ""},
 		{"GROW_FS", grow}}), nil
 }

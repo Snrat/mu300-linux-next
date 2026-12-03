@@ -1,0 +1,97 @@
+{
+  "mode": "--tf",
+  "comment": "fusion-install --tf in answers mode with a hotspot name, its password and an APN (D28): the engine writes them into the device settings and does not query Android's hotspot; the Python backend ignores these options, so the settings upload and the two hotspot queries are the registered difference, and the settings the Go engine pushed are checked on their own.",
+  "device": {
+    "profile": "u30air",
+    "tf": {},
+    "openwrt": {
+      "root": "tf"
+    }
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "hello"
+      },
+      {
+        "command": "devices"
+      },
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "probe",
+        "params": {
+          "serial": "<SERIAL>",
+          "method": "tf"
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "tf",
+            "hotspot_ssid": "Conf AP",
+            "apn": "cmnet"
+          },
+          "hotspot_key": "conf key-1"
+        }
+      },
+      {
+        "command": "start",
+        "params": {
+          "transaction": "<TXN>",
+          "confirmed": true
+        },
+        "wait": "terminal"
+      }
+    ]
+  },
+  "expect_final": "completed",
+  "boot_content": [
+    "boot_b"
+  ],
+  "boot_hash": "boot_b",
+  "go": {
+    "kind": "cli",
+    "args": [
+      "--tf",
+      "--bundle",
+      "<BUNDLE>",
+      "--state",
+      "<STATE>",
+      "--serial",
+      "<SERIAL>",
+      "--allow-unsigned",
+      "--json"
+    ],
+    "env": {
+      "FUSION_ANS_CONFIRM": "ERASE",
+      "FUSION_ANS_REBOOT": "no",
+      "FUSION_ANS_HOTSPOT_SSID": "Conf AP",
+      "FUSION_ANS_APN": "cmnet",
+      "FUSION_ANS_HOTSPOT_KEY": "conf key-1"
+    },
+    "exit": 0,
+    "compare": [
+      "adb",
+      "file"
+    ],
+    "settings": {
+      "SSID": "Conf AP",
+      "WIFI_KEY": "conf key-1",
+      "APN": "cmnet",
+      "DESKTOP_MODE": "sd"
+    },
+    "secrets": [
+      "conf key-1"
+    ]
+  }
+}

@@ -151,6 +151,9 @@ type driver struct {
 	interrupt chan struct{} // Ctrl-C while an operation runs
 	following atomic.Bool   // the operation has been started: Ctrl-C no longer ends the program
 	now       func() time.Time
+	// hotspotKey is the password of the hotspot the user named, sent with every plan request (never a
+	// choice: the engine keeps it among the record's secrets, D28)
+	hotspotKey string
 }
 
 func newDriver(svc *service.Service, out *output, ask *questions.Asker) *driver {
@@ -343,7 +346,11 @@ func (d *driver) prepare(method, serial, address string, allowUnsigned bool) (st
 // plan plans CHOICES for SERIAL. A model that differs from the package's is an explicit decision bound
 // to this device (D18): FUSION_ANS_MODEL_MISMATCH, then the same plan with its token.
 func (d *driver) plan(serial string, choices map[string]any) (map[string]any, error) {
-	planned, err := d.request("plan", map[string]any{"serial": serial, "choices": choices})
+	params := map[string]any{"serial": serial, "choices": choices}
+	if d.hotspotKey != "" {
+		params["hotspot_key"] = d.hotspotKey
+	}
+	planned, err := d.request("plan", params)
 	if err != nil {
 		return nil, err
 	}
@@ -359,8 +366,8 @@ func (d *driver) plan(serial string, choices map[string]any) (map[string]any, er
 	if strings.TrimSpace(answer) != "yes" {
 		return nil, errDeclined
 	}
-	if planned, err = d.request("plan", map[string]any{"serial": serial, "choices": choices,
-		"model_confirmation": "yes", "model_token": plan["model_token"]}); err != nil {
+	params["model_confirmation"], params["model_token"] = "yes", plan["model_token"]
+	if planned, err = d.request("plan", params); err != nil {
 		return nil, err
 	}
 	return mapOf(planned), nil
@@ -448,6 +455,11 @@ func (d *driver) other(mode string, o options) (int, error) {
 		}
 		choices["size_gib"] = size
 	}
+	if method != "boot" {
+		if err := d.settings(choices); err != nil {
+			return 0, err
+		}
+	}
 	plan, err := d.plan(serial, choices)
 	if err != nil {
 		return 0, err
@@ -481,6 +493,41 @@ func (d *driver) other(mode string, o options) (int, error) {
 	}
 	lines, word := otherSummary(method, device, steps)
 	return d.run(serial, device, plan, lines, word)
+}
+
+// settings asks the device settings of an "Other" installation (R2's settings(), D28): the hotspot name
+// (empty: Android's hotspot, or a generated one), its password when a name was given, and the APN (empty:
+// the SIM's default). The name and the APN become choices; the password goes with the plan requests only.
+// An answer the engine would refuse ends the program before the plan (exit 4).
+func (d *driver) settings(choices map[string]any) error {
+	ssid, err := d.ask.Ask("FUSION_ANS_HOTSPOT_SSID", "Hotspot name / 热点名称 [import Android]: ", "")
+	if err != nil {
+		return err
+	}
+	if ssid = strings.TrimSpace(ssid); ssid != "" {
+		if !service.ValidSSID(ssid) {
+			return &questions.Unanswered{Name: "FUSION_ANS_HOTSPOT_SSID", Message: service.SSIDRule}
+		}
+		key, err := d.ask.VisibleSecret("FUSION_ANS_HOTSPOT_KEY", "Hotspot key / 热点密码 (visible / 明文输入): ")
+		if err != nil {
+			return err
+		}
+		if !service.ValidHotspotKey(key) {
+			return &questions.Unanswered{Name: "FUSION_ANS_HOTSPOT_KEY", Message: service.HotspotKeyRule}
+		}
+		choices["hotspot_ssid"], d.hotspotKey = ssid, key
+	}
+	apn, err := d.ask.Ask("FUSION_ANS_APN", "APN [SIM default / SIM 默认]: ", "")
+	if err != nil {
+		return err
+	}
+	if apn = strings.TrimSpace(apn); apn != "" {
+		if !service.ValidAPN(apn) {
+			return &questions.Unanswered{Name: "FUSION_ANS_APN", Message: service.APNRule + ": " + apn}
+		}
+		choices["apn"] = apn
+	}
+	return nil
 }
 
 // otherSummary is the plan's lines of an "Other" mode and its confirmation word: ERASE when Android's data
@@ -723,8 +770,11 @@ func (d *driver) finish(data map[string]any) int {
 		hotspot := mapOf(result["hotspot"])
 		if ssid := stringOf(hotspot["ssid"]); ssid != "" {
 			source := fmt.Sprintf("password / 密码: %v", hotspot["password"])
-			if hotspot["source"] == "android" {
+			switch hotspot["source"] {
+			case "android":
 				source = "same password as Android / 密码与 Android 相同"
+			case "user":
+				source = "the name and password you entered / 您输入的名称和密码"
 			}
 			d.out.say("Hotspot / 热点: %s (%s)", ssid, source)
 		}

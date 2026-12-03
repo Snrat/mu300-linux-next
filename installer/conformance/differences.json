@@ -396,5 +396,44 @@
       "replacement": "boot-and-misc-<D23>",
       "note": "The boot selection effect is named after the image's SHA-256, which differs with the compressed bytes."
     }
+  ],
+  "cli-tf-hotspot": [
+    {
+      "contract": "D23",
+      "pattern": "(\"remote\": \"[^\"]*/boot-linux\\.img\\.upload-chunk\", \"serial\": \"[^\"]*\", \"sha256\": \")[0-9a-f]{64}",
+      "replacement": "\\1<D23>",
+      "note": "The TF boot image the worker writes comes from the engine's own LZ4 compressor, so its uploaded bytes differ; its own SHA-256 in boot-linux.sha256 and payload.sha256 is normalised (boot_hash) and the boot-content observation compares what the partition holds once decoded."
+    },
+    {
+      "contract": "D28",
+      "pattern": "(\"remote\": \"[^\"]*/desktop-settings\\.env\\.upload-chunk\", \"serial\": \"[^\"]*\", \"sha256\": \")[^\"]*(\", \"size\": )\\d+",
+      "replacement": "\\1<D28>\\2\"<D28>\"",
+      "note": "The device settings carry the hotspot name, password and APN the answers gave; the Python backend ignores these options. The settings the Go engine pushed are checked against the answers (go.settings)."
+    },
+    {
+      "contract": "D28",
+      "absent": "WifiConfigStoreSoftAp\\.xml|/sys/class/net/wlan0/address",
+      "note": "With a hotspot name from the user the engine queries neither Android's hotspot nor the wlan0 MAC (hotspot_plan's user branch); the Python backend, which ignores the name, does."
+    }
+  ],
+  "cli-reinstall-apn": [
+    {
+      "contract": "D23",
+      "pattern": "(\"remote\": \"[^\"]*/boot-desktop\\.img\\.upload-chunk\", \"serial\": \"[^\"]*\", \"sha256\": \")[0-9a-f]{64}",
+      "replacement": "\\1<D23>",
+      "note": "The desktop boot's LZ4 segments come from the engine's own compressor, so the uploaded image has other bytes; the boot-content observation compares what the partition holds once decoded."
+    },
+    {
+      "contract": "D23",
+      "pattern": "boot-and-misc-[0-9a-f]{16}",
+      "replacement": "boot-and-misc-<D23>",
+      "note": "The boot selection effect is named after the image's SHA-256, which differs with the compressed bytes."
+    },
+    {
+      "contract": "D28",
+      "pattern": "(\"remote\": \"[^\"]*/desktop-settings\\.env\\.upload-chunk\", \"serial\": \"[^\"]*\", \"sha256\": \")[^\"]*(\", \"size\": )\\d+",
+      "replacement": "\\1<D28>\\2\"<D28>\"",
+      "note": "The device settings carry the hotspot name, password and APN the answers gave; the Python backend ignores these options. The settings the Go engine pushed are checked against the answers (go.settings)."
+    }
   ]
 }

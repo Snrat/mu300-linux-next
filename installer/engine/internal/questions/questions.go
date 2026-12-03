@@ -170,18 +170,26 @@ func New(answers map[string]string, in io.Reader, out io.Writer, event func(fiel
 func (a *Asker) Interactive() bool { return a.answers == nil }
 
 // Ask asks ID with PROMPT; DEF is the answer an empty variable stands for.
-func (a *Asker) Ask(id, prompt, def string) (string, error) { return a.ask(id, prompt, def, false) }
+func (a *Asker) Ask(id, prompt, def string) (string, error) {
+	return a.ask(id, prompt, def, false, false)
+}
 
 // Secret asks a secret: never shown, read without echo on a terminal.
-func (a *Asker) Secret(id, prompt string) (string, error) { return a.ask(id, prompt, "", true) }
+func (a *Asker) Secret(id, prompt string) (string, error) { return a.ask(id, prompt, "", true, true) }
 
-func (a *Asker) ask(id, prompt, def string, secret bool) (string, error) {
+// VisibleSecret asks a secret the user types visibly on a terminal (R2's hotspot password, "明文输入");
+// in answers mode it is never shown, as Secret.
+func (a *Asker) VisibleSecret(id, prompt string) (string, error) {
+	return a.ask(id, prompt, "", true, false)
+}
+
+func (a *Asker) ask(id, prompt, def string, secret, hidden bool) (string, error) {
 	text := strings.TrimRight(prompt, " ")
 	if a.answers == nil {
 		fmt.Fprint(a.out, prompt)
 		var answer string
 		var err error
-		if secret && a.file != nil {
+		if hidden && a.file != nil {
 			var raw []byte
 			raw, err = term.ReadPassword(int(a.file.Fd()))
 			answer = string(raw)

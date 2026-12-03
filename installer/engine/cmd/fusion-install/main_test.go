@@ -1,10 +1,13 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/questions"
 )
 
 func runCLI(args ...string) (int, string, string) {
@@ -124,5 +127,44 @@ func TestUpdateNeedsASignedBundleWithItsUpdater(t *testing.T) {
 	code, stdout, _ := runCLI("--update", "--bundle", t.TempDir(), "--json")
 	if code != exitFailed || !strings.Contains(stdout, `"event":"done"`) || !strings.Contains(stdout, `"status":"failed"`) {
 		t.Fatalf("%d %q", code, stdout)
+	}
+}
+
+// The "Other" installations ask the hotspot and the APN (R2's settings(), D28): the name and the APN
+// become choices, the password stays with the driver for the plan requests and is never shown; an
+// answer the engine would refuse ends the program (exit 4) before the plan.
+func TestSettingsQuestions(t *testing.T) {
+	ask := func(answers map[string]string) (*driver, map[string]any, string, error) {
+		var out strings.Builder
+		d := &driver{ask: questions.New(answers, strings.NewReader(""), &out, nil)}
+		choices := map[string]any{"method": "tf"}
+		err := d.settings(choices)
+		return d, choices, out.String(), err
+	}
+	d, choices, said, err := ask(map[string]string{"FUSION_ANS_HOTSPOT_SSID": "", "FUSION_ANS_APN": ""})
+	if err != nil || len(choices) != 1 || d.hotspotKey != "" || strings.Contains(said, "Hotspot key") {
+		t.Fatalf("defaults: %v %v %q", err, choices, said)
+	}
+	d, choices, said, err = ask(map[string]string{"FUSION_ANS_HOTSPOT_SSID": " My AP ", "FUSION_ANS_HOTSPOT_KEY": "secret key",
+		"FUSION_ANS_APN": " cmnet "})
+	if err != nil || choices["hotspot_ssid"] != "My AP" || choices["apn"] != "cmnet" || d.hotspotKey != "secret key" ||
+		choices["hotspot_key"] != nil || strings.Contains(said, "secret key") {
+		t.Fatalf("given: %v %v %q", err, choices, said)
+	}
+	for _, c := range []struct {
+		answers map[string]string
+		name    string
+	}{
+		{map[string]string{"FUSION_ANS_HOTSPOT_SSID": "My AP"}, "FUSION_ANS_HOTSPOT_KEY"},
+		{map[string]string{"FUSION_ANS_HOTSPOT_SSID": "My AP", "FUSION_ANS_HOTSPOT_KEY": "short"}, "FUSION_ANS_HOTSPOT_KEY"},
+		{map[string]string{"FUSION_ANS_HOTSPOT_SSID": strings.Repeat("x", 33)}, "FUSION_ANS_HOTSPOT_SSID"},
+		{map[string]string{"FUSION_ANS_HOTSPOT_SSID": "", "FUSION_ANS_APN": "bad_apn"}, "FUSION_ANS_APN"},
+		{map[string]string{"FUSION_ANS_HOTSPOT_SSID": ""}, "FUSION_ANS_APN"},
+	} {
+		_, _, said, err := ask(c.answers)
+		var unanswered *questions.Unanswered
+		if !errors.As(err, &unanswered) || unanswered.Name != c.name || strings.Contains(err.Error()+said, "short") {
+			t.Fatalf("%v: %v %q", c.answers, err, said)
+		}
 	}
 }

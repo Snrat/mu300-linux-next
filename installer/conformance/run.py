@@ -79,12 +79,23 @@ TIME_KEYS = {'created', 'updated', 'time', 'stage_started_at', 'stage_finished_a
 DIAGNOSTICS = 'OpenWrt Installer diagnostics (redacted)' + chr(10)
 
 
+def created(folder):
+    """When the record in FOLDER was created (0 when it has none to read)."""
+    try:
+        value = json.loads((folder / 'transaction.json').read_text(encoding='utf-8')).get('created')
+    except (OSError, ValueError):
+        return 0
+    return value if isinstance(value, (int, float)) else 0
+
+
 class Normalizer:
     def __init__(self, work, bundle, state):
         self.fixed = [(str(state), '<STATE>'), (str(bundle), '<BUNDLE>'), (str(work), '<WORK>')]
         transactions = state / 'transactions'
-        names = sorted(p.name for p in transactions.iterdir()) if transactions.is_dir() else []
-        self.fixed += [(name, f'<TXN{i}>') for i, name in enumerate(names, 1)]
+        # numbered in the order they were created (their IDs are random): a scenario that plans twice keeps
+        # both records
+        folders = sorted(transactions.iterdir(), key=lambda p: (created(p), p.name)) if transactions.is_dir() else []
+        self.fixed += [(p.name, f'<TXN{i}>') for i, p in enumerate(folders, 1)]
         self.seen = {}
 
     def text(self, text):
@@ -248,6 +259,43 @@ def trace(device_dir, normalizer, random_gpt=False, token=None):
                 entry['sha256'] = 'txn:' + hashlib.sha256(without_ids(data, normalizer)).hexdigest()
         out.append({'kind': 'adb', **normalizer.value(entry)})
     return out
+
+
+def leaked(secrets, result, state):
+    """Where a secret the scenario's answers gave (a hotspot password) shows after a Go run: its output, or a
+    file the state folder keeps (records, logs, backups). None when nowhere."""
+    for secret in secrets:
+        if secret in result.stdout or secret in result.stderr:
+            return f'the output shows the secret {secret[:2]}...'
+        for path in sorted(state.rglob('*')):
+            if path.is_file() and secret.encode() in path.read_bytes():
+                return f'{path.relative_to(state)} keeps the secret {secret[:2]}...'
+    return None
+
+
+def pushed_settings(device_dir, expected):
+    """With EXPECTED (go.settings), what differs in the device settings the Go engine pushed: every upload of
+    desktop-settings.env must set each named variable to its value (contract D28: the Python reference
+    ignores the answers, so the settings upload is masked in the comparison). None when they match."""
+    if not expected:
+        return None
+    import shlex
+    path = device_dir / 'trace.ndjson'
+    uploads = [json.loads(line) for line in path.read_text(encoding='utf-8').splitlines()] if path.is_file() else []
+    uploads = [entry for entry in uploads if entry.get('kind') == 'push' and
+               entry.get('remote', '').endswith('/desktop-settings.env.upload-chunk')]
+    if not uploads:
+        return 'no device settings were pushed'
+    for entry in uploads:
+        values = {}
+        for line in (device_dir / 'pushed' / entry['sha256']).read_text(encoding='utf-8').splitlines():
+            name, _, value = line.partition('=')
+            values[name] = ''.join(shlex.split(value)) if value else ''
+        wrong = {name: values.get(name) for name, value in expected.items() if values.get(name) != value}
+        if wrong:
+            shown = {name: '******' if name == 'WIFI_KEY' else value for name, value in wrong.items()}
+            return 'the pushed device settings differ: ' + json.dumps(shown, ensure_ascii=False)
+    return None
 
 
 def transaction_ids(normalizer):
@@ -427,6 +475,9 @@ def run_one(name, scenario_path, root, bundle, fakeadb, reference, compare=False
             if result.returncode != go.get('exit', 0):
                 return 'different', (f'exit {result.returncode}, expected {go.get("exit", 0)}\n'
                                      + (result.stderr or result.stdout)[-1500:])
+            problem = leaked(go.get('secrets', []), result, state) or pushed_settings(device_dir, go.get('settings'))
+            if problem:
+                return 'different', problem
             # with "text" compared, the output lines, as the reference records what its entry says
             text = [json.dumps({'kind': 'text', 'line': line.rstrip()}, ensure_ascii=False)
                     for line in result.stdout.splitlines()] if 'text' in go.get('compare', []) else []
@@ -512,11 +563,16 @@ def run_one(name, scenario_path, root, bundle, fakeadb, reference, compare=False
     expected = baseline.read_text(encoding='utf-8').splitlines()
     if not reference:
         # differences the contract registers (section 9): the baseline text the Go engine replaces (in the
-        # lines that contain line_contains, when given), or a pattern masked on both sides where the Go
-        # value is not fixed (the boot-content observation then compares what the masked bytes hold)
+        # lines that contain line_contains, when given), a pattern masked on both sides where the Go
+        # value is not fixed (the boot-content observation then compares what the masked bytes hold), or
+        # baseline observations the Go engine does not make (absent: the lines a pattern finds)
         for rule in json.loads(DIFFERENCES.read_text(encoding='utf-8')).get(name, []):
             if not re.fullmatch(r'D\d+', rule.get('contract', '')):
                 raise ValueError(f'{name}: a difference must name its contract entry')
+            if 'absent' in rule:
+                pattern = re.compile(rule['absent'])
+                expected = [line for line in expected if not pattern.search(line)]
+                continue
             if 'pattern' in rule:
                 pattern = re.compile(rule['pattern'])
                 expected = [pattern.sub(rule['replacement'], line) for line in expected]
@@ -567,8 +623,13 @@ def main(argv=None):
         bundle = args.bundle.absolute() if args.bundle else make_bundle.build(root / 'bundle-build')[1]
         results = {}
         for name in names:
-            status, detail = run_one(name, SCENARIOS / (name + '.json'), root, bundle, fakeadb, args.reference,
-                                     args.compare, engine, fakessh)
+            try:
+                status, detail = run_one(name, SCENARIOS / (name + '.json'), root, bundle, fakeadb, args.reference,
+                                         args.compare, engine, fakessh)
+            except subprocess.TimeoutExpired as error:
+                # one scenario that does not end (bounded() has ended its process group) fails alone; the
+                # others still run
+                status, detail = 'failed', f'timed out after {error.timeout:.0f} s: {" ".join(map(str, error.cmd))[-300:]}'
             results[name] = status
             print(f'{status:9} {name}: {detail}', flush=True)
         bad = [n for n, s in results.items() if s in ('failed', 'different')]

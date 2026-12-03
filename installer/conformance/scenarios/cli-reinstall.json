@@ -66,6 +66,8 @@
       "--allow-unsigned"
     ],
     "stdin": [
+      "",
+      "",
       "yes",
       "no"
     ],

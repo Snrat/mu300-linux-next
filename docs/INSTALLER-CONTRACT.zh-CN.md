@@ -111,7 +111,7 @@
 7. **秘密**（`FUSION_ANS_SSH_PASSWORD`、`FUSION_ANS_HOTSPOT_KEY`）：
    - 从不输出：文字里显示 `******`，`question` 事件带 `"secret":true` 而没有答案，涉及它的错误信息也只显示 `******`；
    - 程序启动时就从自己的环境变量中删除，adb 等子进程不会继承；
-   - 只在内存中使用：SSH 口令只交给 SSH 库；热点密码只写进推送到设备的私有设置文件（设备端目录 0700，用后删除，见第 7 节），事务记录里不保存用户输入的热点密码；
+   - 只在内存中使用：SSH 口令只交给 SSH 库。热点密码随规划请求交给引擎（`hotspot_key` 参数，不是 `choices` 的一项），与生成的密码一样只存在事务记录的 `secrets.wifi_key` 里（本用户可读，D5），以便中断后续装；它写进推送到设备的私有设置文件（设备端目录 0700，用后删除，见第 7 节），操作完成时从记录里抹掉，只留指纹（D6）。快照、事件、日志和完成结果里都没有它（D28）；
    - 交互模式下 SSH 口令不回显；热点密码照 R2 明文输入（提示里写明“明文输入”）。
 
 ### 2.3 答案文件
@@ -195,7 +195,7 @@
 | `hello`、`snapshot`、`list`、`records`、`delete_record` | 记录与状态；`delete_record` 要 `confirmed:true`，运行中或扩容未完成的记录拒绝删除 |
 | `package` | 验签并为所选设备组出产品；`allow_unsigned` 只接受布尔 `true` |
 | `devices`、`adb_connect`、`adb_disconnect` | 设备列表和无线 ADB；不运行设备 shell，不配对，不重启 adb |
-| `probe`、`probe_update`、`plan` | 只读探测和规划；`plan` 可能返回 `confirmation_required`（`format_android`、`model_mismatch`）而不建记录 |
+| `probe`、`probe_update`、`plan` | 只读探测和规划；`plan` 可能返回 `confirmation_required`（`format_android`、`model_mismatch`）而不建记录。Go 版的 `plan` 对安装（`part`、`tf`、`reinstall`）另外接受 `choices.hotspot_ssid`、`choices.apn` 和顶层参数 `hotspot_key`（D28），在探测设备之前按 2.4 的规则检查 |
 | `start`、`resume`、`retry`、`cancel`、`can_close` | 执行与暂停；`start` 要 `confirmed:true`，并绑定已保存的事务 ID |
 | `verify_openwrt`、`reboot_device` | 只在 `openwrt_boot` 等待时可用 |
 | `online_fallback`、`expand_reset` | 生成新的**未确认**计划，仍要再次 `start` |
@@ -286,7 +286,7 @@
 | 卸载与在线缩容的工作程序 | 见 `installer/PROTOCOL.md` | 各自的状态文件与标记，照 Python 实现 |
 | 设备上的 `fusion-update`（经 SSH） | `apply --bundle ZIP [--extension …] --reboot`、`rollback --reboot` | `/mnt/mu300-disk/.fusion-update/status.json` 的 `operation`、`time`、`result`（`done`、`failed`） |
 
-- `desktop-settings.env` 的变量：`IMAGE_MIB`、`DESKTOP_MODE`、`KERNEL`、`SSID`、`WIFI_KEY`、`DEVICE_MODEL`、`APN`、`PWHASH`（空）、`GROW_FS`；每行 `名字=值`，值按 `shlex.quote` 的规则加引号（`desktop env`）。
+- `desktop-settings.env` 的变量：`IMAGE_MIB`、`DESKTOP_MODE`、`KERNEL`、`SSID`、`WIFI_KEY`、`DEVICE_MODEL`、`APN`、`PWHASH`（空）、`GROW_FS`；每行 `名字=值`，值按 `shlex.quote` 的规则加引号（`desktop env`）。`SSID`、`WIFI_KEY` 是用户给的热点（计划的 `hotspot_ssid` 和 `secrets.wifi_key`），没有给就导入 Android 热点（两项为空）或生成；`APN` 是计划的 `apn`，没有给为空（SIM 默认）。
 - 写 boot 和 misc 的规则见测绘 4.1：写前复查槽位、写后整段读回、失败恢复；只写 misc 的 32 字节 `BCAB` 块并重算 CRC32，`tries_remaining=2`；永不写当前 Android 槽的 boot。
 - **U30 Pro、F50 Pro 的原生启动容器**（包的 `platform` 为 `u30pro`，`native_u30pro.flash`）：
   - 写 boot 改为写 Linux 槽的 boot、vendor_boot、init_boot 和 dtbo。前三个由规范 boot 和当前 Android 槽的同名容器构建（运行库里的编解码器），dtbo 复制 Android 槽的。Android 槽、GPT、userdata、NV 都不写。
@@ -363,6 +363,7 @@
 | D25 | `--update`、`--rollback` 上传的设备端更新程序（包里 `fusion-update/` 的九个文件）必须与签名目录的 `updater` 表（文件名 → SHA-256，`tools/fusion-bundle.py` 写入）逐个相符，否则在登录前拒绝；所以 `--rollback` 也要验包的签名（未签名的包要 `--allow-unsigned`）。R2 直接上传 `fusion-update/`，不核对，`--rollback` 也不验签。没有 `updater` 表的包（R2 及更早）不能由 Go 版升级 | 这些文件在设备上以 root 运行，还带着设备用来验包的签名者名单，原来不在签名覆盖之内；与 D19 同理，包不能给自己作保 |
 | D26 | 上传的机型 ZIP 字节不同：Go 版成员时间固定为 1980-01-01，ZIP 结构（扩展字段、数据描述符）也不同；成员顺序和内容与 R2 相同（目录、签名、签名者名单，再按 SHA-256 排序的本机型组件）。ZIP 里的 `fusion-signers` 成员是程序内置的名单，R2 写包里的文件；正式包里两者相同，设备也不读这个成员（它用上传的更新程序自带的名单） | ZIP 只由设备按内容校验，R2 自己的字节也随时间变化。对照工具比较成员名和各成员的 SHA-256 |
 | D27 | `--resume` 也继续已取消（`cancelled`）和可重试的失败（`failed` 且错误不是 `retryable:false`）记录，与图形界面的“重试”相同；不可重试的失败要求保留备份、导出恢复。R2 的 `fusion_driver.resume` 把这两种都当作已结束而拒绝，尽管它自己的失败提示让用户 `--resume` | 第 4 节把 `cancelled` 定为可续的暂停（退出码 3）；R2 两处提示互相矛盾 |
+| D28 | 计划接受用户的热点名称、密码和 APN（`choices.hotspot_ssid`、`choices.apn`、参数 `hotspot_key`），“其他”菜单的安装类流程照 R2 命令行安装器问这三项并写进设备设置；用户给了热点名称时不再查询 Android 热点和 wlan0 MAC（R2 `hotspot_plan` 的做法）。密码与生成的密码一样只在记录的 `secrets` 里，完成后抹掉。R2 的“其他”菜单直接运行 `desktop/installer.py`，会问这三项；经后端的路径（图形界面、`fusion_driver`）没有这些选项，后端忽略它们（`adapter.args_for` 固定 `apn=''`、`ssid=None`）。D14 让“其他”菜单也经引擎，引擎就要接受它们 | 2026-12-03 用户决定（引擎扩展）；Python 后端不改。对照工具让参考一侧发同样的请求，屏蔽设置文件的上传并去掉那两次查询，再单独核对 Go 推送的设置（`go.settings`），并检查密码不出现在输出和状态目录里（`go.secrets`） |
 
 ## 10. 对照工具
 

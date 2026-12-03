@@ -59,7 +59,9 @@ type Host interface {
 // Args are the installation's options (adapter.args_for).
 type Args struct {
 	Serial  string
-	WifiKey string // the hotspot password the plan generated
+	WifiKey string // the hotspot password: the user's with SSID, else the one the plan generated
+	SSID    string // the hotspot name the user chose (D28), "" for Android's or a generated one
+	APN     string // the APN the user chose (D28), "" for the SIM's default
 	GrowFS  bool
 	// FormatUserdata is the confirmed plan's choice to erase Android data.
 	FormatUserdata bool

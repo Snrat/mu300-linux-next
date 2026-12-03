@@ -7,7 +7,9 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"math/big"
+	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
@@ -34,6 +36,89 @@ func HotspotKey() string {
 	}
 	return b.String()
 }
+
+// apnPattern is the APN R2's command-line installer accepted (desktop settings).
+var apnPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.-]{0,99}$`)
+
+// installSettings checks the device settings an installation's plan may carry (D28): the choices
+// hotspot_ssid and apn, and the hotspot password as the parameter hotspot_key, which never enters the
+// choices (it is kept among the record's secrets). Returns that password, "" without a hotspot name. The
+// rules are R2's settings(); the Python backend ignores these options.
+func installSettings(method string, choices, params map[string]any) (string, error) {
+	ssid, apn := "", ""
+	for _, name := range []string{"hotspot_ssid", "apn"} {
+		value, present := choices[name]
+		if !present {
+			continue
+		}
+		text, ok := value.(string)
+		if !ok {
+			return "", pyerr.Value("%s must be text / %s 必须是文本", name, name)
+		}
+		if name == "apn" {
+			apn = text
+		} else {
+			ssid = text
+		}
+	}
+	key, keyGiven := "", false
+	if value, present := params["hotspot_key"]; present {
+		text, ok := value.(string)
+		if !ok {
+			return "", pyerr.Value("hotspot_key must be text / hotspot_key 必须是文本")
+		}
+		key, keyGiven = text, true
+	}
+	if ssid == "" && apn == "" && !keyGiven {
+		return "", nil
+	}
+	if method != "part" && method != "tf" && method != "reinstall" {
+		return "", pyerr.Value("The hotspot and APN apply to installations only / 热点和 APN 只用于安装")
+	}
+	if ssid == "" && keyGiven {
+		return "", pyerr.Value("A hotspot password needs a hotspot name / 热点密码需要热点名称")
+	}
+	if ssid != "" {
+		if !ValidSSID(ssid) {
+			return "", pyerr.Value(SSIDRule)
+		}
+		if !ValidHotspotKey(key) {
+			return "", pyerr.Value(HotspotKeyRule)
+		}
+	}
+	if apn != "" && !ValidAPN(apn) {
+		return "", pyerr.Value(APNRule)
+	}
+	return key, nil
+}
+
+// The rules of the device settings an installation carries (R2's settings()), with their messages.
+const (
+	SSIDRule       = "SSID must be 1–32 UTF-8 bytes / 热点名称须为 1–32 字节 UTF-8"
+	HotspotKeyRule = "Wi-Fi key must be 8–63 ASCII characters / 热点密码须为 8–63 个可见 ASCII 字符"
+	APNRule        = "Invalid APN / APN 格式不对"
+)
+
+// ValidSSID reports a hotspot name of 1–32 bytes of UTF-8 without a line break.
+func ValidSSID(ssid string) bool {
+	return ssid != "" && len(ssid) <= 32 && !strings.ContainsAny(ssid, "\r\n") && utf8.ValidString(ssid)
+}
+
+// ValidHotspotKey reports a hotspot password of 8–63 printable ASCII characters.
+func ValidHotspotKey(key string) bool {
+	if len(key) < 8 || len(key) > 63 {
+		return false
+	}
+	for i := 0; i < len(key); i++ {
+		if key[i] < 32 || key[i] > 126 {
+			return false
+		}
+	}
+	return true
+}
+
+// ValidAPN reports an APN of R2's form: a letter or digit, then up to 99 letters, digits, dots or hyphens.
+func ValidAPN(apn string) bool { return apnPattern.MatchString(apn) }
 
 // modelFingerprint is model_compat.fingerprint: what a model-mismatch approval is bound to.
 func modelFingerprint(pkg map[string]any, device probe.Device, method string) (string, error) {
@@ -134,7 +219,10 @@ func (s *Service) Plan(params map[string]any) (any, error) {
 	if _, present := choices["method"]; !present {
 		return nil, pyerr.Key("method")
 	}
-	switch method {
+	// the device settings an installation carries (D28) are checked before the device is probed
+	hotspotKey, err := installSettings(method, choices, params)
+	if err != nil {
+		return nil, err
 	}
 	device, client, err := s.Probe(serial, method)
 	if err != nil {
@@ -196,7 +284,12 @@ func (s *Service) Plan(params map[string]any) (any, error) {
 	}
 	directory, _ := s.Store.Directory(record["id"].(string))
 	record["data_directory"] = directory
-	record["secrets"] = map[string]any{"wifi_key": HotspotKey()}
+	// the password of a hotspot the user named, or one the installation may use when it generates the
+	// hotspot; either leaves the record when the installation completes (D6)
+	if hotspotKey == "" {
+		hotspotKey = HotspotKey()
+	}
+	record["secrets"] = map[string]any{"wifi_key": hotspotKey}
 	if err := s.Store.Save(record); err != nil {
 		return nil, err
 	}

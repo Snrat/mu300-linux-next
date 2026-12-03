@@ -85,7 +85,9 @@
       "FUSION_ANS_SIZE_GIB": "4",
       "FUSION_ANS_CONFIRM": "ERASE",
       "FUSION_ANS_REBOOT": "no",
-      "FUSION_ANS_FORMAT_ANDROID": "ERASE"
+      "FUSION_ANS_FORMAT_ANDROID": "ERASE",
+      "FUSION_ANS_HOTSPOT_SSID": "",
+      "FUSION_ANS_APN": ""
     },
     "exit": 0,
     "compare": [

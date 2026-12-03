@@ -351,6 +351,8 @@ func installArgs(r txn.Record) mu300.Args {
 	args := mu300.Args{GrowFS: !present || plan.Truthy(grow), FormatUserdata: plan.Truthy(mapOf(r["plan"])["wipe"])}
 	args.Serial, _ = mapOf(r["device"])["serial"].(string)
 	args.WifiKey, _ = mapOf(r["secrets"])["wifi_key"].(string)
+	args.SSID, _ = choices["hotspot_ssid"].(string)
+	args.APN, _ = choices["apn"].(string)
 	args.Profile, _ = mapOf(r["package"])["profile"].(string)
 	return args
 }

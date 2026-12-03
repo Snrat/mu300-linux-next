@@ -66,6 +66,30 @@ func TestAnswersMode(t *testing.T) {
 	}
 }
 
+// A secret typed visibly (the hotspot password) is masked in answers mode as any secret, and read as a
+// plain line otherwise.
+func TestVisibleSecret(t *testing.T) {
+	var out strings.Builder
+	var events []map[string]any
+	a := New(map[string]string{"FUSION_ANS_HOTSPOT_KEY": "hot key 1"}, strings.NewReader(""), &out,
+		func(fields map[string]any) { events = append(events, fields) })
+	key, err := a.VisibleSecret("FUSION_ANS_HOTSPOT_KEY", "Hotspot key: ")
+	if err != nil || key != "hot key 1" {
+		t.Fatalf("%q %v", key, err)
+	}
+	if out.String() != "Hotspot key: ******\n" || len(events) != 1 || events[0]["secret"] != true || events[0]["answer"] != nil {
+		t.Fatalf("%q %v", out.String(), events)
+	}
+	out.Reset()
+	a = New(nil, strings.NewReader(" typed key \n"), &out, nil)
+	if key, err = a.VisibleSecret("FUSION_ANS_HOTSPOT_KEY", "Hotspot key: "); err != nil || key != " typed key " {
+		t.Fatalf("%q %v", key, err)
+	}
+	if out.String() != "Hotspot key: \n" {
+		t.Fatalf("%q", out.String())
+	}
+}
+
 func TestInteractiveFromAPipe(t *testing.T) {
 	var out strings.Builder
 	a := New(nil, strings.NewReader("pw\r\nyes\nlast"), &out, nil)
