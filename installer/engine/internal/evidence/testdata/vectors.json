@@ -1,0 +1,2331 @@
+{
+ "source": "installer/engine/vectors/generate.py",
+ "vectors": {
+  "ext4": [
+   {
+    "name": "ext4-4k.img.gz",
+    "image": "ext4-4k.img.gz",
+    "patches": [],
+    "capacity": 8388608,
+    "pending_journal": false,
+    "ops": [
+     [
+      "super"
+     ],
+     [
+      "file",
+      "openwrt/etc/mu300/desktop-mode",
+      4096
+     ],
+     [
+      "file",
+      ".mu300/boot-os",
+      4096
+     ],
+     [
+      "file",
+      "openwrt/etc/openwrt_release",
+      4096
+     ],
+     [
+      "directory",
+      "openwrt/lib/modules"
+     ],
+     [
+      "file",
+      "openwrt/lib/modules/6.18.54/extra/sipc-core.ko",
+      2097152
+     ],
+     [
+      "file",
+      "openwrt/big.bin",
+      2097152
+     ],
+     [
+      "file",
+      "openwrt/four-k.txt",
+      4096
+     ],
+     [
+      "file",
+      "openwrt/over-four-k.txt",
+      4096
+     ],
+     [
+      "file",
+      ".mu300/empty",
+      4096
+     ],
+     [
+      "file",
+      "openwrt/etc/link",
+      4096
+     ],
+     [
+      "file",
+      "openwrt/etc/missing",
+      4096
+     ],
+     [
+      "directory",
+      "openwrt/many"
+     ],
+     [
+      "file",
+      "openwrt/many/entry-299",
+      4096
+     ],
+     [
+      "file",
+      "openwrt/etc",
+      4096
+     ],
+     [
+      "directory",
+      ".mu300/boot-os"
+     ]
+    ],
+    "expect": {
+     "init": {
+      "value": "ok"
+     },
+     "results": [
+      {
+       "value": {
+        "sha256": "3f096dfff09f728b113658160cf20b1525924e40836f0fdbde58ad84783ed6a1",
+        "needs_recovery": false,
+        "limit": 8388608
+       }
+      },
+      {
+       "value": {
+        "sha256": "ce9cb3e5cfe98d666289bc2955b80badbb1862c06771771be3bb7762b7f41183",
+        "bytes": 5
+       }
+      },
+      {
+       "value": {
+        "sha256": "46dac9cff6547ec8e9b10cc4b1a70444d2a8b681df0022fc62a6fc295b371918",
+        "bytes": 8
+       }
+      },
+      {
+       "value": {
+        "sha256": "8bd94d334a637c69c982ea6cb5c107353345536b04b328703555aec98a73d2e0",
+        "bytes": 47
+       }
+      },
+      {
+       "value": {
+        "names": [
+         ".",
+         "..",
+         "6.18.54"
+        ]
+       }
+      },
+      {
+       "value": {
+        "sha256": "790c812a2dcb6e6aa5614fb55a55f31f4a13ff8cebfcf846b0b141c0e85374eb",
+        "bytes": 113
+       }
+      },
+      {
+       "value": {
+        "sha256": "64e5888611f08904ed997732e1b4052e22218e894729922d20a01cbc825deb24",
+        "bytes": 60000
+       }
+      },
+      {
+       "value": {
+        "sha256": "a2e659dacb4691e887ac0139f8893d04764ee197d70fb73d3190d56113d18e3e",
+        "bytes": 4096
+       }
+      },
+      {
+       "error": "Installation evidence file is empty or too large",
+       "exact": true
+      },
+      {
+       "error": "Installation evidence file is empty or too large",
+       "exact": true
+      },
+      {
+       "error": "Installation evidence must use regular files and directories, without symlinks / 安装标记路径必须是普通目录和文件，不能是符号链接",
+       "exact": true
+      },
+      {
+       "error": "Missing or ambiguous installed-system marker / 安装标记缺失或存在重名: openwrt/etc/missing",
+       "exact": true
+      },
+      {
+       "value": {
+        "names": [
+         ".",
+         "..",
+         "entry-000",
+         "entry-001",
+         "entry-002",
+         "entry-003",
+         "entry-004",
+         "entry-005",
+         "entry-006",
+         "entry-007",
+         "entry-008",
+         "entry-009",
+         "entry-010",
+         "entry-011",
+         "entry-012",
+         "entry-013",
+         "entry-014",
+         "entry-015",
+         "entry-016",
+         "entry-017",
+         "entry-018",
+         "entry-019",
+         "entry-020",
+         "entry-021",
+         "entry-022",
+         "entry-023",
+         "entry-024",
+         "entry-025",
+         "entry-026",
+         "entry-027",
+         "entry-028",
+         "entry-029",
+         "entry-030",
+         "entry-031",
+         "entry-032",
+         "entry-033",
+         "entry-034",
+         "entry-035",
+         "entry-036",
+         "entry-037",
+         "entry-038",
+         "entry-039",
+         "entry-040",
+         "entry-041",
+         "entry-042",
+         "entry-043",
+         "entry-044",
+         "entry-045",
+         "entry-046",
+         "entry-047",
+         "entry-048",
+         "entry-049",
+         "entry-050",
+         "entry-051",
+         "entry-052",
+         "entry-053",
+         "entry-054",
+         "entry-055",
+         "entry-056",
+         "entry-057",
+         "entry-058",
+         "entry-059",
+         "entry-060",
+         "entry-061",
+         "entry-062",
+         "entry-063",
+         "entry-064",
+         "entry-065",
+         "entry-066",
+         "entry-067",
+         "entry-068",
+         "entry-069",
+         "entry-070",
+         "entry-071",
+         "entry-072",
+         "entry-073",
+         "entry-074",
+         "entry-075",
+         "entry-076",
+         "entry-077",
+         "entry-078",
+         "entry-079",
+         "entry-080",
+         "entry-081",
+         "entry-082",
+         "entry-083",
+         "entry-084",
+         "entry-085",
+         "entry-086",
+         "entry-087",
+         "entry-088",
+         "entry-089",
+         "entry-090",
+         "entry-091",
+         "entry-092",
+         "entry-093",
+         "entry-094",
+         "entry-095",
+         "entry-096",
+         "entry-097",
+         "entry-098",
+         "entry-099",
+         "entry-100",
+         "entry-101",
+         "entry-102",
+         "entry-103",
+         "entry-104",
+         "entry-105",
+         "entry-106",
+         "entry-107",
+         "entry-108",
+         "entry-109",
+         "entry-110",
+         "entry-111",
+         "entry-112",
+         "entry-113",
+         "entry-114",
+         "entry-115",
+         "entry-116",
+         "entry-117",
+         "entry-118",
+         "entry-119",
+         "entry-120",
+         "entry-121",
+         "entry-122",
+         "entry-123",
+         "entry-124",
+         "entry-125",
+         "entry-126",
+         "entry-127",
+         "entry-128",
+         "entry-129",
+         "entry-130",
+         "entry-131",
+         "entry-132",
+         "entry-133",
+         "entry-134",
+         "entry-135",
+         "entry-136",
+         "entry-137",
+         "entry-138",
+         "entry-139",
+         "entry-140",
+         "entry-141",
+         "entry-142",
+         "entry-143",
+         "entry-144",
+         "entry-145",
+         "entry-146",
+         "entry-147",
+         "entry-148",
+         "entry-149",
+         "entry-150",
+         "entry-151",
+         "entry-152",
+         "entry-153",
+         "entry-154",
+         "entry-155",
+         "entry-156",
+         "entry-157",
+         "entry-158",
+         "entry-159",
+         "entry-160",
+         "entry-161",
+         "entry-162",
+         "entry-163",
+         "entry-164",
+         "entry-165",
+         "entry-166",
+         "entry-167",
+         "entry-168",
+         "entry-169",
+         "entry-170",
+         "entry-171",
+         "entry-172",
+         "entry-173",
+         "entry-174",
+         "entry-175",
+         "entry-176",
+         "entry-177",
+         "entry-178",
+         "entry-179",
+         "entry-180",
+         "entry-181",
+         "entry-182",
+         "entry-183",
+         "entry-184",
+         "entry-185",
+         "entry-186",
+         "entry-187",
+         "entry-188",
+         "entry-189",
+         "entry-190",
+         "entry-191",
+         "entry-192",
+         "entry-193",
+         "entry-194",
+         "entry-195",
+         "entry-196",
+         "entry-197",
+         "entry-198",
+         "entry-199",
+         "entry-200",
+         "entry-201",
+         "entry-202",
+         "entry-203",
+         "entry-204",
+         "entry-205",
+         "entry-206",
+         "entry-207",
+         "entry-208",
+         "entry-209",
+         "entry-210",
+         "entry-211",
+         "entry-212",
+         "entry-213",
+         "entry-214",
+         "entry-215",
+         "entry-216",
+         "entry-217",
+         "entry-218",
+         "entry-219",
+         "entry-220",
+         "entry-221",
+         "entry-222",
+         "entry-223",
+         "entry-224",
+         "entry-225",
+         "entry-226",
+         "entry-227",
+         "entry-228",
+         "entry-229",
+         "entry-230",
+         "entry-231",
+         "entry-232",
+         "entry-233",
+         "entry-234",
+         "entry-235",
+         "entry-236",
+         "entry-237",
+         "entry-238",
+         "entry-239",
+         "entry-240",
+         "entry-241",
+         "entry-242",
+         "entry-243",
+         "entry-244",
+         "entry-245",
+         "entry-246",
+         "entry-247",
+         "entry-248",
+         "entry-249",
+         "entry-250",
+         "entry-251",
+         "entry-252",
+         "entry-253",
+         "entry-254",
+         "entry-255",
+         "entry-256",
+         "entry-257",
+         "entry-258",
+         "entry-259",
+         "entry-260",
+         "entry-261",
+         "entry-262",
+         "entry-263",
+         "entry-264",
+         "entry-265",
+         "entry-266",
+         "entry-267",
+         "entry-268",
+         "entry-269",
+         "entry-270",
+         "entry-271",
+         "entry-272",
+         "entry-273",
+         "entry-274",
+         "entry-275",
+         "entry-276",
+         "entry-277",
+         "entry-278",
+         "entry-279",
+         "entry-280",
+         "entry-281",
+         "entry-282",
+         "entry-283",
+         "entry-284",
+         "entry-285",
+         "entry-286",
+         "entry-287",
+         "entry-288",
+         "entry-289",
+         "entry-290",
+         "entry-291",
+         "entry-292",
+         "entry-293",
+         "entry-294",
+         "entry-295",
+         "entry-296",
+         "entry-297",
+         "entry-298",
+         "entry-299"
+        ]
+       }
+      },
+      {
+       "value": {
+        "sha256": "0f3d5add13e3e2b7d1387d7790fe16545c72cdd3d4d27dd5175de4322fae192b",
+        "bytes": 4
+       }
+      },
+      {
+       "error": "Installation evidence must use regular files and directories, without symlinks / 安装标记路径必须是普通目录和文件，不能是符号链接",
+       "exact": true
+      },
+      {
+       "error": "Installation evidence must use regular files and directories, without symlinks / 安装标记路径必须是普通目录和文件，不能是符号链接",
+       "exact": true
+      }
+     ]
+    }
+   },
+   {
+    "name": "ext4-1k.img.gz",
+    "image": "ext4-1k.img.gz",
+    "patches": [],
+    "capacity": 8388608,
+    "pending_journal": false,
+    "ops": [
+     [
+      "super"
+     ],
+     [
+      "file",
+      "openwrt/etc/mu300/desktop-mode",
+      4096
+     ],
+     [
+      "file",
+      ".mu300/boot-os",
+      4096
+     ],
+     [
+      "file",
+      "openwrt/etc/openwrt_release",
+      4096
+     ],
+     [
+      "directory",
+      "openwrt/lib/modules"
+     ],
+     [
+      "file",
+      "openwrt/lib/modules/6.18.54/extra/sipc-core.ko",
+      2097152
+     ],
+     [
+      "file",
+      "openwrt/big.bin",
+      2097152
+     ],
+     [
+      "file",
+      "openwrt/four-k.txt",
+      4096
+     ],
+     [
+      "file",
+      "openwrt/over-four-k.txt",
+      4096
+     ],
+     [
+      "file",
+      ".mu300/empty",
+      4096
+     ],
+     [
+      "file",
+      "openwrt/etc/link",
+      4096
+     ],
+     [
+      "file",
+      "openwrt/etc/missing",
+      4096
+     ],
+     [
+      "directory",
+      "openwrt/many"
+     ],
+     [
+      "file",
+      "openwrt/many/entry-299",
+      4096
+     ],
+     [
+      "file",
+      "openwrt/etc",
+      4096
+     ],
+     [
+      "directory",
+      ".mu300/boot-os"
+     ]
+    ],
+    "expect": {
+     "init": {
+      "value": "ok"
+     },
+     "results": [
+      {
+       "value": {
+        "sha256": "a40a27a103bb7d7bbc65d9ecc700e235bc376d54d183f6747d835039df5b463d",
+        "needs_recovery": false,
+        "limit": 8388608
+       }
+      },
+      {
+       "value": {
+        "sha256": "ce9cb3e5cfe98d666289bc2955b80badbb1862c06771771be3bb7762b7f41183",
+        "bytes": 5
+       }
+      },
+      {
+       "value": {
+        "sha256": "46dac9cff6547ec8e9b10cc4b1a70444d2a8b681df0022fc62a6fc295b371918",
+        "bytes": 8
+       }
+      },
+      {
+       "value": {
+        "sha256": "8bd94d334a637c69c982ea6cb5c107353345536b04b328703555aec98a73d2e0",
+        "bytes": 47
+       }
+      },
+      {
+       "value": {
+        "names": [
+         ".",
+         "..",
+         "6.18.54"
+        ]
+       }
+      },
+      {
+       "value": {
+        "sha256": "790c812a2dcb6e6aa5614fb55a55f31f4a13ff8cebfcf846b0b141c0e85374eb",
+        "bytes": 113
+       }
+      },
+      {
+       "value": {
+        "sha256": "64e5888611f08904ed997732e1b4052e22218e894729922d20a01cbc825deb24",
+        "bytes": 60000
+       }
+      },
+      {
+       "value": {
+        "sha256": "a2e659dacb4691e887ac0139f8893d04764ee197d70fb73d3190d56113d18e3e",
+        "bytes": 4096
+       }
+      },
+      {
+       "error": "Installation evidence file is empty or too large",
+       "exact": true
+      },
+      {
+       "error": "Installation evidence file is empty or too large",
+       "exact": true
+      },
+      {
+       "error": "Installation evidence must use regular files and directories, without symlinks / 安装标记路径必须是普通目录和文件，不能是符号链接",
+       "exact": true
+      },
+      {
+       "error": "Missing or ambiguous installed-system marker / 安装标记缺失或存在重名: openwrt/etc/missing",
+       "exact": true
+      },
+      {
+       "value": {
+        "names": [
+         ".",
+         "..",
+         "entry-000",
+         "entry-001",
+         "entry-002",
+         "entry-003",
+         "entry-004",
+         "entry-005",
+         "entry-006",
+         "entry-007",
+         "entry-008",
+         "entry-009",
+         "entry-010",
+         "entry-011",
+         "entry-012",
+         "entry-013",
+         "entry-014",
+         "entry-015",
+         "entry-016",
+         "entry-017",
+         "entry-018",
+         "entry-019",
+         "entry-020",
+         "entry-021",
+         "entry-022",
+         "entry-023",
+         "entry-024",
+         "entry-025",
+         "entry-026",
+         "entry-027",
+         "entry-028",
+         "entry-029",
+         "entry-030",
+         "entry-031",
+         "entry-032",
+         "entry-033",
+         "entry-034",
+         "entry-035",
+         "entry-036",
+         "entry-037",
+         "entry-038",
+         "entry-039",
+         "entry-040",
+         "entry-041",
+         "entry-042",
+         "entry-043",
+         "entry-044",
+         "entry-045",
+         "entry-046",
+         "entry-047",
+         "entry-048",
+         "entry-049",
+         "entry-050",
+         "entry-051",
+         "entry-052",
+         "entry-053",
+         "entry-054",
+         "entry-055",
+         "entry-056",
+         "entry-057",
+         "entry-058",
+         "entry-059",
+         "entry-060",
+         "entry-061",
+         "entry-062",
+         "entry-063",
+         "entry-064",
+         "entry-065",
+         "entry-066",
+         "entry-067",
+         "entry-068",
+         "entry-069",
+         "entry-070",
+         "entry-071",
+         "entry-072",
+         "entry-073",
+         "entry-074",
+         "entry-075",
+         "entry-076",
+         "entry-077",
+         "entry-078",
+         "entry-079",
+         "entry-080",
+         "entry-081",
+         "entry-082",
+         "entry-083",
+         "entry-084",
+         "entry-085",
+         "entry-086",
+         "entry-087",
+         "entry-088",
+         "entry-089",
+         "entry-090",
+         "entry-091",
+         "entry-092",
+         "entry-093",
+         "entry-094",
+         "entry-095",
+         "entry-096",
+         "entry-097",
+         "entry-098",
+         "entry-099",
+         "entry-100",
+         "entry-101",
+         "entry-102",
+         "entry-103",
+         "entry-104",
+         "entry-105",
+         "entry-106",
+         "entry-107",
+         "entry-108",
+         "entry-109",
+         "entry-110",
+         "entry-111",
+         "entry-112",
+         "entry-113",
+         "entry-114",
+         "entry-115",
+         "entry-116",
+         "entry-117",
+         "entry-118",
+         "entry-119",
+         "entry-120",
+         "entry-121",
+         "entry-122",
+         "entry-123",
+         "entry-124",
+         "entry-125",
+         "entry-126",
+         "entry-127",
+         "entry-128",
+         "entry-129",
+         "entry-130",
+         "entry-131",
+         "entry-132",
+         "entry-133",
+         "entry-134",
+         "entry-135",
+         "entry-136",
+         "entry-137",
+         "entry-138",
+         "entry-139",
+         "entry-140",
+         "entry-141",
+         "entry-142",
+         "entry-143",
+         "entry-144",
+         "entry-145",
+         "entry-146",
+         "entry-147",
+         "entry-148",
+         "entry-149",
+         "entry-150",
+         "entry-151",
+         "entry-152",
+         "entry-153",
+         "entry-154",
+         "entry-155",
+         "entry-156",
+         "entry-157",
+         "entry-158",
+         "entry-159",
+         "entry-160",
+         "entry-161",
+         "entry-162",
+         "entry-163",
+         "entry-164",
+         "entry-165",
+         "entry-166",
+         "entry-167",
+         "entry-168",
+         "entry-169",
+         "entry-170",
+         "entry-171",
+         "entry-172",
+         "entry-173",
+         "entry-174",
+         "entry-175",
+         "entry-176",
+         "entry-177",
+         "entry-178",
+         "entry-179",
+         "entry-180",
+         "entry-181",
+         "entry-182",
+         "entry-183",
+         "entry-184",
+         "entry-185",
+         "entry-186",
+         "entry-187",
+         "entry-188",
+         "entry-189",
+         "entry-190",
+         "entry-191",
+         "entry-192",
+         "entry-193",
+         "entry-194",
+         "entry-195",
+         "entry-196",
+         "entry-197",
+         "entry-198",
+         "entry-199",
+         "entry-200",
+         "entry-201",
+         "entry-202",
+         "entry-203",
+         "entry-204",
+         "entry-205",
+         "entry-206",
+         "entry-207",
+         "entry-208",
+         "entry-209",
+         "entry-210",
+         "entry-211",
+         "entry-212",
+         "entry-213",
+         "entry-214",
+         "entry-215",
+         "entry-216",
+         "entry-217",
+         "entry-218",
+         "entry-219",
+         "entry-220",
+         "entry-221",
+         "entry-222",
+         "entry-223",
+         "entry-224",
+         "entry-225",
+         "entry-226",
+         "entry-227",
+         "entry-228",
+         "entry-229",
+         "entry-230",
+         "entry-231",
+         "entry-232",
+         "entry-233",
+         "entry-234",
+         "entry-235",
+         "entry-236",
+         "entry-237",
+         "entry-238",
+         "entry-239",
+         "entry-240",
+         "entry-241",
+         "entry-242",
+         "entry-243",
+         "entry-244",
+         "entry-245",
+         "entry-246",
+         "entry-247",
+         "entry-248",
+         "entry-249",
+         "entry-250",
+         "entry-251",
+         "entry-252",
+         "entry-253",
+         "entry-254",
+         "entry-255",
+         "entry-256",
+         "entry-257",
+         "entry-258",
+         "entry-259",
+         "entry-260",
+         "entry-261",
+         "entry-262",
+         "entry-263",
+         "entry-264",
+         "entry-265",
+         "entry-266",
+         "entry-267",
+         "entry-268",
+         "entry-269",
+         "entry-270",
+         "entry-271",
+         "entry-272",
+         "entry-273",
+         "entry-274",
+         "entry-275",
+         "entry-276",
+         "entry-277",
+         "entry-278",
+         "entry-279",
+         "entry-280",
+         "entry-281",
+         "entry-282",
+         "entry-283",
+         "entry-284",
+         "entry-285",
+         "entry-286",
+         "entry-287",
+         "entry-288",
+         "entry-289",
+         "entry-290",
+         "entry-291",
+         "entry-292",
+         "entry-293",
+         "entry-294",
+         "entry-295",
+         "entry-296",
+         "entry-297",
+         "entry-298",
+         "entry-299"
+        ]
+       }
+      },
+      {
+       "value": {
+        "sha256": "0f3d5add13e3e2b7d1387d7790fe16545c72cdd3d4d27dd5175de4322fae192b",
+        "bytes": 4
+       }
+      },
+      {
+       "error": "Installation evidence must use regular files and directories, without symlinks / 安装标记路径必须是普通目录和文件，不能是符号链接",
+       "exact": true
+      },
+      {
+       "error": "Installation evidence must use regular files and directories, without symlinks / 安装标记路径必须是普通目录和文件，不能是符号链接",
+       "exact": true
+      }
+     ]
+    }
+   },
+   {
+    "name": "ext3-blockmap.img.gz",
+    "image": "ext3-blockmap.img.gz",
+    "patches": [],
+    "capacity": 8388608,
+    "pending_journal": false,
+    "ops": [
+     [
+      "super"
+     ],
+     [
+      "file",
+      "openwrt/etc/mu300/desktop-mode",
+      4096
+     ],
+     [
+      "file",
+      ".mu300/boot-os",
+      4096
+     ],
+     [
+      "file",
+      "openwrt/etc/openwrt_release",
+      4096
+     ],
+     [
+      "directory",
+      "openwrt/lib/modules"
+     ],
+     [
+      "file",
+      "openwrt/lib/modules/6.18.54/extra/sipc-core.ko",
+      2097152
+     ],
+     [
+      "file",
+      "openwrt/big.bin",
+      2097152
+     ],
+     [
+      "file",
+      "openwrt/four-k.txt",
+      4096
+     ],
+     [
+      "file",
+      "openwrt/over-four-k.txt",
+      4096
+     ],
+     [
+      "file",
+      ".mu300/empty",
+      4096
+     ],
+     [
+      "file",
+      "openwrt/etc/link",
+      4096
+     ],
+     [
+      "file",
+      "openwrt/etc/missing",
+      4096
+     ],
+     [
+      "directory",
+      "openwrt/many"
+     ],
+     [
+      "file",
+      "openwrt/many/entry-299",
+      4096
+     ],
+     [
+      "file",
+      "openwrt/etc",
+      4096
+     ],
+     [
+      "directory",
+      ".mu300/boot-os"
+     ]
+    ],
+    "expect": {
+     "init": {
+      "value": "ok"
+     },
+     "results": [
+      {
+       "value": {
+        "sha256": "ed205713d03863b800bf41846121ce1b8168c4a9599a80c5db1fa543a4594627",
+        "needs_recovery": false,
+        "limit": 8388608
+       }
+      },
+      {
+       "value": {
+        "sha256": "ce9cb3e5cfe98d666289bc2955b80badbb1862c06771771be3bb7762b7f41183",
+        "bytes": 5
+       }
+      },
+      {
+       "value": {
+        "sha256": "46dac9cff6547ec8e9b10cc4b1a70444d2a8b681df0022fc62a6fc295b371918",
+        "bytes": 8
+       }
+      },
+      {
+       "value": {
+        "sha256": "8bd94d334a637c69c982ea6cb5c107353345536b04b328703555aec98a73d2e0",
+        "bytes": 47
+       }
+      },
+      {
+       "value": {
+        "names": [
+         ".",
+         "..",
+         "6.18.54"
+        ]
+       }
+      },
+      {
+       "value": {
+        "sha256": "790c812a2dcb6e6aa5614fb55a55f31f4a13ff8cebfcf846b0b141c0e85374eb",
+        "bytes": 113
+       }
+      },
+      {
+       "error": "Unsupported indirect evidence file",
+       "exact": true
+      },
+      {
+       "value": {
+        "sha256": "a2e659dacb4691e887ac0139f8893d04764ee197d70fb73d3190d56113d18e3e",
+        "bytes": 4096
+       }
+      },
+      {
+       "error": "Installation evidence file is empty or too large",
+       "exact": true
+      },
+      {
+       "error": "Installation evidence file is empty or too large",
+       "exact": true
+      },
+      {
+       "error": "Installation evidence must use regular files and directories, without symlinks / 安装标记路径必须是普通目录和文件，不能是符号链接",
+       "exact": true
+      },
+      {
+       "error": "Missing or ambiguous installed-system marker / 安装标记缺失或存在重名: openwrt/etc/missing",
+       "exact": true
+      },
+      {
+       "value": {
+        "names": [
+         ".",
+         "..",
+         "entry-000",
+         "entry-001",
+         "entry-002",
+         "entry-003",
+         "entry-004",
+         "entry-005",
+         "entry-006",
+         "entry-007",
+         "entry-008",
+         "entry-009",
+         "entry-010",
+         "entry-011",
+         "entry-012",
+         "entry-013",
+         "entry-014",
+         "entry-015",
+         "entry-016",
+         "entry-017",
+         "entry-018",
+         "entry-019",
+         "entry-020",
+         "entry-021",
+         "entry-022",
+         "entry-023",
+         "entry-024",
+         "entry-025",
+         "entry-026",
+         "entry-027",
+         "entry-028",
+         "entry-029",
+         "entry-030",
+         "entry-031",
+         "entry-032",
+         "entry-033",
+         "entry-034",
+         "entry-035",
+         "entry-036",
+         "entry-037",
+         "entry-038",
+         "entry-039",
+         "entry-040",
+         "entry-041",
+         "entry-042",
+         "entry-043",
+         "entry-044",
+         "entry-045",
+         "entry-046",
+         "entry-047",
+         "entry-048",
+         "entry-049",
+         "entry-050",
+         "entry-051",
+         "entry-052",
+         "entry-053",
+         "entry-054",
+         "entry-055",
+         "entry-056",
+         "entry-057",
+         "entry-058",
+         "entry-059",
+         "entry-060",
+         "entry-061",
+         "entry-062",
+         "entry-063",
+         "entry-064",
+         "entry-065",
+         "entry-066",
+         "entry-067",
+         "entry-068",
+         "entry-069",
+         "entry-070",
+         "entry-071",
+         "entry-072",
+         "entry-073",
+         "entry-074",
+         "entry-075",
+         "entry-076",
+         "entry-077",
+         "entry-078",
+         "entry-079",
+         "entry-080",
+         "entry-081",
+         "entry-082",
+         "entry-083",
+         "entry-084",
+         "entry-085",
+         "entry-086",
+         "entry-087",
+         "entry-088",
+         "entry-089",
+         "entry-090",
+         "entry-091",
+         "entry-092",
+         "entry-093",
+         "entry-094",
+         "entry-095",
+         "entry-096",
+         "entry-097",
+         "entry-098",
+         "entry-099",
+         "entry-100",
+         "entry-101",
+         "entry-102",
+         "entry-103",
+         "entry-104",
+         "entry-105",
+         "entry-106",
+         "entry-107",
+         "entry-108",
+         "entry-109",
+         "entry-110",
+         "entry-111",
+         "entry-112",
+         "entry-113",
+         "entry-114",
+         "entry-115",
+         "entry-116",
+         "entry-117",
+         "entry-118",
+         "entry-119",
+         "entry-120",
+         "entry-121",
+         "entry-122",
+         "entry-123",
+         "entry-124",
+         "entry-125",
+         "entry-126",
+         "entry-127",
+         "entry-128",
+         "entry-129",
+         "entry-130",
+         "entry-131",
+         "entry-132",
+         "entry-133",
+         "entry-134",
+         "entry-135",
+         "entry-136",
+         "entry-137",
+         "entry-138",
+         "entry-139",
+         "entry-140",
+         "entry-141",
+         "entry-142",
+         "entry-143",
+         "entry-144",
+         "entry-145",
+         "entry-146",
+         "entry-147",
+         "entry-148",
+         "entry-149",
+         "entry-150",
+         "entry-151",
+         "entry-152",
+         "entry-153",
+         "entry-154",
+         "entry-155",
+         "entry-156",
+         "entry-157",
+         "entry-158",
+         "entry-159",
+         "entry-160",
+         "entry-161",
+         "entry-162",
+         "entry-163",
+         "entry-164",
+         "entry-165",
+         "entry-166",
+         "entry-167",
+         "entry-168",
+         "entry-169",
+         "entry-170",
+         "entry-171",
+         "entry-172",
+         "entry-173",
+         "entry-174",
+         "entry-175",
+         "entry-176",
+         "entry-177",
+         "entry-178",
+         "entry-179",
+         "entry-180",
+         "entry-181",
+         "entry-182",
+         "entry-183",
+         "entry-184",
+         "entry-185",
+         "entry-186",
+         "entry-187",
+         "entry-188",
+         "entry-189",
+         "entry-190",
+         "entry-191",
+         "entry-192",
+         "entry-193",
+         "entry-194",
+         "entry-195",
+         "entry-196",
+         "entry-197",
+         "entry-198",
+         "entry-199",
+         "entry-200",
+         "entry-201",
+         "entry-202",
+         "entry-203",
+         "entry-204",
+         "entry-205",
+         "entry-206",
+         "entry-207",
+         "entry-208",
+         "entry-209",
+         "entry-210",
+         "entry-211",
+         "entry-212",
+         "entry-213",
+         "entry-214",
+         "entry-215",
+         "entry-216",
+         "entry-217",
+         "entry-218",
+         "entry-219",
+         "entry-220",
+         "entry-221",
+         "entry-222",
+         "entry-223",
+         "entry-224",
+         "entry-225",
+         "entry-226",
+         "entry-227",
+         "entry-228",
+         "entry-229",
+         "entry-230",
+         "entry-231",
+         "entry-232",
+         "entry-233",
+         "entry-234",
+         "entry-235",
+         "entry-236",
+         "entry-237",
+         "entry-238",
+         "entry-239",
+         "entry-240",
+         "entry-241",
+         "entry-242",
+         "entry-243",
+         "entry-244",
+         "entry-245",
+         "entry-246",
+         "entry-247",
+         "entry-248",
+         "entry-249",
+         "entry-250",
+         "entry-251",
+         "entry-252",
+         "entry-253",
+         "entry-254",
+         "entry-255",
+         "entry-256",
+         "entry-257",
+         "entry-258",
+         "entry-259",
+         "entry-260",
+         "entry-261",
+         "entry-262",
+         "entry-263",
+         "entry-264",
+         "entry-265",
+         "entry-266",
+         "entry-267",
+         "entry-268",
+         "entry-269",
+         "entry-270",
+         "entry-271",
+         "entry-272",
+         "entry-273",
+         "entry-274",
+         "entry-275",
+         "entry-276",
+         "entry-277",
+         "entry-278",
+         "entry-279",
+         "entry-280",
+         "entry-281",
+         "entry-282",
+         "entry-283",
+         "entry-284",
+         "entry-285",
+         "entry-286",
+         "entry-287",
+         "entry-288",
+         "entry-289",
+         "entry-290",
+         "entry-291",
+         "entry-292",
+         "entry-293",
+         "entry-294",
+         "entry-295",
+         "entry-296",
+         "entry-297",
+         "entry-298",
+         "entry-299"
+        ]
+       }
+      },
+      {
+       "value": {
+        "sha256": "0f3d5add13e3e2b7d1387d7790fe16545c72cdd3d4d27dd5175de4322fae192b",
+        "bytes": 4
+       }
+      },
+      {
+       "error": "Installation evidence must use regular files and directories, without symlinks / 安装标记路径必须是普通目录和文件，不能是符号链接",
+       "exact": true
+      },
+      {
+       "error": "Installation evidence must use regular files and directories, without symlinks / 安装标记路径必须是普通目录和文件，不能是符号链接",
+       "exact": true
+      }
+     ]
+    }
+   },
+   {
+    "name": "ext4-64bit.img.gz",
+    "image": "ext4-64bit.img.gz",
+    "patches": [],
+    "capacity": 8388608,
+    "pending_journal": false,
+    "ops": [
+     [
+      "super"
+     ],
+     [
+      "file",
+      "openwrt/etc/mu300/desktop-mode",
+      4096
+     ],
+     [
+      "file",
+      ".mu300/boot-os",
+      4096
+     ],
+     [
+      "file",
+      "openwrt/etc/openwrt_release",
+      4096
+     ],
+     [
+      "directory",
+      "openwrt/lib/modules"
+     ],
+     [
+      "file",
+      "openwrt/lib/modules/6.18.54/extra/sipc-core.ko",
+      2097152
+     ],
+     [
+      "file",
+      "openwrt/big.bin",
+      2097152
+     ],
+     [
+      "file",
+      "openwrt/four-k.txt",
+      4096
+     ],
+     [
+      "file",
+      "openwrt/over-four-k.txt",
+      4096
+     ],
+     [
+      "file",
+      ".mu300/empty",
+      4096
+     ],
+     [
+      "file",
+      "openwrt/etc/link",
+      4096
+     ],
+     [
+      "file",
+      "openwrt/etc/missing",
+      4096
+     ],
+     [
+      "directory",
+      "openwrt/many"
+     ],
+     [
+      "file",
+      "openwrt/many/entry-299",
+      4096
+     ],
+     [
+      "file",
+      "openwrt/etc",
+      4096
+     ],
+     [
+      "directory",
+      ".mu300/boot-os"
+     ]
+    ],
+    "expect": {
+     "init": {
+      "value": "ok"
+     },
+     "results": [
+      {
+       "value": {
+        "sha256": "3f096dfff09f728b113658160cf20b1525924e40836f0fdbde58ad84783ed6a1",
+        "needs_recovery": false,
+        "limit": 8388608
+       }
+      },
+      {
+       "value": {
+        "sha256": "ce9cb3e5cfe98d666289bc2955b80badbb1862c06771771be3bb7762b7f41183",
+        "bytes": 5
+       }
+      },
+      {
+       "value": {
+        "sha256": "46dac9cff6547ec8e9b10cc4b1a70444d2a8b681df0022fc62a6fc295b371918",
+        "bytes": 8
+       }
+      },
+      {
+       "value": {
+        "sha256": "8bd94d334a637c69c982ea6cb5c107353345536b04b328703555aec98a73d2e0",
+        "bytes": 47
+       }
+      },
+      {
+       "value": {
+        "names": [
+         ".",
+         "..",
+         "6.18.54"
+        ]
+       }
+      },
+      {
+       "value": {
+        "sha256": "790c812a2dcb6e6aa5614fb55a55f31f4a13ff8cebfcf846b0b141c0e85374eb",
+        "bytes": 113
+       }
+      },
+      {
+       "value": {
+        "sha256": "64e5888611f08904ed997732e1b4052e22218e894729922d20a01cbc825deb24",
+        "bytes": 60000
+       }
+      },
+      {
+       "value": {
+        "sha256": "a2e659dacb4691e887ac0139f8893d04764ee197d70fb73d3190d56113d18e3e",
+        "bytes": 4096
+       }
+      },
+      {
+       "error": "Installation evidence file is empty or too large",
+       "exact": true
+      },
+      {
+       "error": "Installation evidence file is empty or too large",
+       "exact": true
+      },
+      {
+       "error": "Installation evidence must use regular files and directories, without symlinks / 安装标记路径必须是普通目录和文件，不能是符号链接",
+       "exact": true
+      },
+      {
+       "error": "Missing or ambiguous installed-system marker / 安装标记缺失或存在重名: openwrt/etc/missing",
+       "exact": true
+      },
+      {
+       "value": {
+        "names": [
+         ".",
+         "..",
+         "entry-000",
+         "entry-001",
+         "entry-002",
+         "entry-003",
+         "entry-004",
+         "entry-005",
+         "entry-006",
+         "entry-007",
+         "entry-008",
+         "entry-009",
+         "entry-010",
+         "entry-011",
+         "entry-012",
+         "entry-013",
+         "entry-014",
+         "entry-015",
+         "entry-016",
+         "entry-017",
+         "entry-018",
+         "entry-019",
+         "entry-020",
+         "entry-021",
+         "entry-022",
+         "entry-023",
+         "entry-024",
+         "entry-025",
+         "entry-026",
+         "entry-027",
+         "entry-028",
+         "entry-029",
+         "entry-030",
+         "entry-031",
+         "entry-032",
+         "entry-033",
+         "entry-034",
+         "entry-035",
+         "entry-036",
+         "entry-037",
+         "entry-038",
+         "entry-039",
+         "entry-040",
+         "entry-041",
+         "entry-042",
+         "entry-043",
+         "entry-044",
+         "entry-045",
+         "entry-046",
+         "entry-047",
+         "entry-048",
+         "entry-049",
+         "entry-050",
+         "entry-051",
+         "entry-052",
+         "entry-053",
+         "entry-054",
+         "entry-055",
+         "entry-056",
+         "entry-057",
+         "entry-058",
+         "entry-059",
+         "entry-060",
+         "entry-061",
+         "entry-062",
+         "entry-063",
+         "entry-064",
+         "entry-065",
+         "entry-066",
+         "entry-067",
+         "entry-068",
+         "entry-069",
+         "entry-070",
+         "entry-071",
+         "entry-072",
+         "entry-073",
+         "entry-074",
+         "entry-075",
+         "entry-076",
+         "entry-077",
+         "entry-078",
+         "entry-079",
+         "entry-080",
+         "entry-081",
+         "entry-082",
+         "entry-083",
+         "entry-084",
+         "entry-085",
+         "entry-086",
+         "entry-087",
+         "entry-088",
+         "entry-089",
+         "entry-090",
+         "entry-091",
+         "entry-092",
+         "entry-093",
+         "entry-094",
+         "entry-095",
+         "entry-096",
+         "entry-097",
+         "entry-098",
+         "entry-099",
+         "entry-100",
+         "entry-101",
+         "entry-102",
+         "entry-103",
+         "entry-104",
+         "entry-105",
+         "entry-106",
+         "entry-107",
+         "entry-108",
+         "entry-109",
+         "entry-110",
+         "entry-111",
+         "entry-112",
+         "entry-113",
+         "entry-114",
+         "entry-115",
+         "entry-116",
+         "entry-117",
+         "entry-118",
+         "entry-119",
+         "entry-120",
+         "entry-121",
+         "entry-122",
+         "entry-123",
+         "entry-124",
+         "entry-125",
+         "entry-126",
+         "entry-127",
+         "entry-128",
+         "entry-129",
+         "entry-130",
+         "entry-131",
+         "entry-132",
+         "entry-133",
+         "entry-134",
+         "entry-135",
+         "entry-136",
+         "entry-137",
+         "entry-138",
+         "entry-139",
+         "entry-140",
+         "entry-141",
+         "entry-142",
+         "entry-143",
+         "entry-144",
+         "entry-145",
+         "entry-146",
+         "entry-147",
+         "entry-148",
+         "entry-149",
+         "entry-150",
+         "entry-151",
+         "entry-152",
+         "entry-153",
+         "entry-154",
+         "entry-155",
+         "entry-156",
+         "entry-157",
+         "entry-158",
+         "entry-159",
+         "entry-160",
+         "entry-161",
+         "entry-162",
+         "entry-163",
+         "entry-164",
+         "entry-165",
+         "entry-166",
+         "entry-167",
+         "entry-168",
+         "entry-169",
+         "entry-170",
+         "entry-171",
+         "entry-172",
+         "entry-173",
+         "entry-174",
+         "entry-175",
+         "entry-176",
+         "entry-177",
+         "entry-178",
+         "entry-179",
+         "entry-180",
+         "entry-181",
+         "entry-182",
+         "entry-183",
+         "entry-184",
+         "entry-185",
+         "entry-186",
+         "entry-187",
+         "entry-188",
+         "entry-189",
+         "entry-190",
+         "entry-191",
+         "entry-192",
+         "entry-193",
+         "entry-194",
+         "entry-195",
+         "entry-196",
+         "entry-197",
+         "entry-198",
+         "entry-199",
+         "entry-200",
+         "entry-201",
+         "entry-202",
+         "entry-203",
+         "entry-204",
+         "entry-205",
+         "entry-206",
+         "entry-207",
+         "entry-208",
+         "entry-209",
+         "entry-210",
+         "entry-211",
+         "entry-212",
+         "entry-213",
+         "entry-214",
+         "entry-215",
+         "entry-216",
+         "entry-217",
+         "entry-218",
+         "entry-219",
+         "entry-220",
+         "entry-221",
+         "entry-222",
+         "entry-223",
+         "entry-224",
+         "entry-225",
+         "entry-226",
+         "entry-227",
+         "entry-228",
+         "entry-229",
+         "entry-230",
+         "entry-231",
+         "entry-232",
+         "entry-233",
+         "entry-234",
+         "entry-235",
+         "entry-236",
+         "entry-237",
+         "entry-238",
+         "entry-239",
+         "entry-240",
+         "entry-241",
+         "entry-242",
+         "entry-243",
+         "entry-244",
+         "entry-245",
+         "entry-246",
+         "entry-247",
+         "entry-248",
+         "entry-249",
+         "entry-250",
+         "entry-251",
+         "entry-252",
+         "entry-253",
+         "entry-254",
+         "entry-255",
+         "entry-256",
+         "entry-257",
+         "entry-258",
+         "entry-259",
+         "entry-260",
+         "entry-261",
+         "entry-262",
+         "entry-263",
+         "entry-264",
+         "entry-265",
+         "entry-266",
+         "entry-267",
+         "entry-268",
+         "entry-269",
+         "entry-270",
+         "entry-271",
+         "entry-272",
+         "entry-273",
+         "entry-274",
+         "entry-275",
+         "entry-276",
+         "entry-277",
+         "entry-278",
+         "entry-279",
+         "entry-280",
+         "entry-281",
+         "entry-282",
+         "entry-283",
+         "entry-284",
+         "entry-285",
+         "entry-286",
+         "entry-287",
+         "entry-288",
+         "entry-289",
+         "entry-290",
+         "entry-291",
+         "entry-292",
+         "entry-293",
+         "entry-294",
+         "entry-295",
+         "entry-296",
+         "entry-297",
+         "entry-298",
+         "entry-299"
+        ]
+       }
+      },
+      {
+       "value": {
+        "sha256": "0f3d5add13e3e2b7d1387d7790fe16545c72cdd3d4d27dd5175de4322fae192b",
+        "bytes": 4
+       }
+      },
+      {
+       "error": "Installation evidence must use regular files and directories, without symlinks / 安装标记路径必须是普通目录和文件，不能是符号链接",
+       "exact": true
+      },
+      {
+       "error": "Installation evidence must use regular files and directories, without symlinks / 安装标记路径必须是普通目录和文件，不能是符号链接",
+       "exact": true
+      }
+     ]
+    }
+   },
+   {
+    "name": "ext4-inline.img.gz",
+    "image": "ext4-inline.img.gz",
+    "patches": [],
+    "capacity": 8388608,
+    "pending_journal": false,
+    "ops": [
+     [
+      "super"
+     ],
+     [
+      "file",
+      "openwrt/etc/mu300/desktop-mode",
+      4096
+     ],
+     [
+      "file",
+      ".mu300/boot-os",
+      4096
+     ],
+     [
+      "file",
+      "openwrt/etc/openwrt_release",
+      4096
+     ],
+     [
+      "directory",
+      "openwrt/lib/modules"
+     ],
+     [
+      "file",
+      "openwrt/lib/modules/6.18.54/extra/sipc-core.ko",
+      2097152
+     ],
+     [
+      "file",
+      "openwrt/big.bin",
+      2097152
+     ],
+     [
+      "file",
+      "openwrt/four-k.txt",
+      4096
+     ],
+     [
+      "file",
+      "openwrt/over-four-k.txt",
+      4096
+     ],
+     [
+      "file",
+      ".mu300/empty",
+      4096
+     ],
+     [
+      "file",
+      "openwrt/etc/link",
+      4096
+     ],
+     [
+      "file",
+      "openwrt/etc/missing",
+      4096
+     ],
+     [
+      "directory",
+      "openwrt/many"
+     ],
+     [
+      "file",
+      "openwrt/many/entry-299",
+      4096
+     ],
+     [
+      "file",
+      "openwrt/etc",
+      4096
+     ],
+     [
+      "directory",
+      ".mu300/boot-os"
+     ]
+    ],
+    "expect": {
+     "init": {
+      "error": "Unsupported ext4 layout / ext4 布局不受支持: incompat=0x82c2, block_shift=2",
+      "exact": true
+     }
+    }
+   },
+   {
+    "name": "ext4-4k: capacity below the filesystem",
+    "image": "ext4-4k.img.gz",
+    "patches": [],
+    "capacity": 8384512,
+    "pending_journal": false,
+    "ops": [
+     [
+      "super"
+     ],
+     [
+      "file",
+      "openwrt/etc/mu300/desktop-mode",
+      4096
+     ],
+     [
+      "file",
+      ".mu300/boot-os",
+      4096
+     ]
+    ],
+    "expect": {
+     "init": {
+      "error": "Invalid OpenWrt filesystem geometry or identity",
+      "exact": true
+     }
+    }
+   },
+   {
+    "name": "ext4-4k: journal needs recovery",
+    "image": "ext4-4k.img.gz",
+    "patches": [
+     [
+      1120,
+      "c6020000"
+     ]
+    ],
+    "capacity": 8388608,
+    "pending_journal": false,
+    "ops": [
+     [
+      "super"
+     ],
+     [
+      "file",
+      "openwrt/etc/mu300/desktop-mode",
+      4096
+     ],
+     [
+      "file",
+      ".mu300/boot-os",
+      4096
+     ]
+    ],
+    "expect": {
+     "init": {
+      "error": "OpenWrt ext4 journal needs recovery / OpenWrt ext4 日志需要回放",
+      "exact": true
+     }
+    }
+   },
+   {
+    "name": "ext4-4k: journal recovery allowed",
+    "image": "ext4-4k.img.gz",
+    "patches": [
+     [
+      1120,
+      "c6020000"
+     ]
+    ],
+    "capacity": 8388608,
+    "pending_journal": true,
+    "ops": [
+     [
+      "super"
+     ],
+     [
+      "file",
+      "openwrt/etc/mu300/desktop-mode",
+      4096
+     ],
+     [
+      "file",
+      ".mu300/boot-os",
+      4096
+     ]
+    ],
+    "expect": {
+     "init": {
+      "value": "ok"
+     },
+     "results": [
+      {
+       "value": {
+        "sha256": "36300f07bef4eff5222267d7c1e903b6414a46e6c56e94b4744173e8255ca4f3",
+        "needs_recovery": true,
+        "limit": 8388608
+       }
+      },
+      {
+       "value": {
+        "sha256": "ce9cb3e5cfe98d666289bc2955b80badbb1862c06771771be3bb7762b7f41183",
+        "bytes": 5
+       }
+      },
+      {
+       "value": {
+        "sha256": "46dac9cff6547ec8e9b10cc4b1a70444d2a8b681df0022fc62a6fc295b371918",
+        "bytes": 8
+       }
+      }
+     ]
+    }
+   },
+   {
+    "name": "ext4-4k: filesystem errors",
+    "image": "ext4-4k.img.gz",
+    "patches": [
+     [
+      1082,
+      "0200"
+     ]
+    ],
+    "capacity": 8388608,
+    "pending_journal": false,
+    "ops": [
+     [
+      "super"
+     ],
+     [
+      "file",
+      "openwrt/etc/mu300/desktop-mode",
+      4096
+     ],
+     [
+      "file",
+      ".mu300/boot-os",
+      4096
+     ]
+    ],
+    "expect": {
+     "init": {
+      "error": "OpenWrt ext4 reports filesystem errors; journal-only recovery is insufficient / OpenWrt ext4 记录了文件系统错误，不能只靠日志回放修复",
+      "exact": true
+     }
+    }
+   },
+   {
+    "name": "ext4-4k: zero identity",
+    "image": "ext4-4k.img.gz",
+    "patches": [
+     [
+      1128,
+      "00000000000000000000000000000000"
+     ]
+    ],
+    "capacity": 8388608,
+    "pending_journal": false,
+    "ops": [
+     [
+      "super"
+     ],
+     [
+      "file",
+      "openwrt/etc/mu300/desktop-mode",
+      4096
+     ],
+     [
+      "file",
+      ".mu300/boot-os",
+      4096
+     ]
+    ],
+    "expect": {
+     "init": {
+      "error": "Invalid OpenWrt filesystem geometry or identity",
+      "exact": true
+     }
+    }
+   },
+   {
+    "name": "ext4-4k: no ext4 magic",
+    "image": "ext4-4k.img.gz",
+    "patches": [
+     [
+      1080,
+      "0000"
+     ]
+    ],
+    "capacity": 8388608,
+    "pending_journal": false,
+    "ops": [
+     [
+      "super"
+     ],
+     [
+      "file",
+      "openwrt/etc/mu300/desktop-mode",
+      4096
+     ],
+     [
+      "file",
+      ".mu300/boot-os",
+      4096
+     ]
+    ],
+    "expect": {
+     "init": {
+      "error": "OpenWrt partition is not ext4",
+      "exact": true
+     }
+    }
+   },
+   {
+    "name": "ext4-4k: unsupported incompat",
+    "image": "ext4-4k.img.gz",
+    "patches": [
+     [
+      1120,
+      "c2020100"
+     ]
+    ],
+    "capacity": 8388608,
+    "pending_journal": false,
+    "ops": [
+     [
+      "super"
+     ],
+     [
+      "file",
+      "openwrt/etc/mu300/desktop-mode",
+      4096
+     ],
+     [
+      "file",
+      ".mu300/boot-os",
+      4096
+     ]
+    ],
+    "expect": {
+     "init": {
+      "error": "Unsupported ext4 layout / ext4 布局不受支持: incompat=0x102c2, block_shift=2",
+      "exact": true
+     }
+    }
+   },
+   {
+    "name": "ext4-4k: block size 8k",
+    "image": "ext4-4k.img.gz",
+    "patches": [
+     [
+      1048,
+      "03000000"
+     ]
+    ],
+    "capacity": 8388608,
+    "pending_journal": false,
+    "ops": [
+     [
+      "super"
+     ],
+     [
+      "file",
+      "openwrt/etc/mu300/desktop-mode",
+      4096
+     ],
+     [
+      "file",
+      ".mu300/boot-os",
+      4096
+     ]
+    ],
+    "expect": {
+     "init": {
+      "error": "Unsupported ext4 layout / ext4 布局不受支持: incompat=0x2c2, block_shift=3",
+      "exact": true
+     }
+    }
+   },
+   {
+    "name": "ext4-4k: odd inode size",
+    "image": "ext4-4k.img.gz",
+    "patches": [
+     [
+      1112,
+      "8100"
+     ]
+    ],
+    "capacity": 8388608,
+    "pending_journal": false,
+    "ops": [
+     [
+      "super"
+     ],
+     [
+      "file",
+      "openwrt/etc/mu300/desktop-mode",
+      4096
+     ],
+     [
+      "file",
+      ".mu300/boot-os",
+      4096
+     ]
+    ],
+    "expect": {
+     "init": {
+      "error": "Invalid OpenWrt filesystem geometry or identity",
+      "exact": true
+     }
+    }
+   }
+  ]
+ }
+}

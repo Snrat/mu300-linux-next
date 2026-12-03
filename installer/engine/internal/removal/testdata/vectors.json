@@ -1,0 +1,1188 @@
+{
+ "source": "installer/engine/vectors/generate.py",
+ "vectors": {
+  "build": [
+   {
+    "name": "standard",
+    "payload": {
+     "kernel": {
+      "kind": "xorshift",
+      "seed": 97,
+      "size": 9000
+     },
+     "files": [
+      {
+       "name": "init",
+       "data": {
+        "kind": "hex",
+        "hex": "23212f62696e2f73680a706572736973742829207b0a202020206563686f2022243122203e3e202f706572736973742e6c6f670a7d0a6c6f672829207b203a3b207d0a73657475705f7573625f6761646765742829207b203a3b207d0a6d6f756e745f6261736963730a524f4f545f4f46465345543d242866696e645f726f6f745f6f6666736574290a6d6f756e745f726f6f740a65786563207377697463685f726f6f74202f6e6577726f6f74202f7362696e2f696e69740a"
+       },
+       "mode": 33261
+      }
+     ]
+    },
+    "files": [],
+    "slot": "a",
+    "expect": {
+     "value": {
+      "bytes": 67108864,
+      "header": "a8b3339a112367ce7f96cecef17bb91805b2f1deb1bee84fa79f3cd079fa9692",
+      "kernel": "994c9c90b8f2678927799132bb054fe71562c59f62948ee35e5a2fd9929b7b54",
+      "archives": [
+       [
+        [
+         "init",
+         "917e0a099564f4e5843f4eda2cd1868c634a1fb591f17871d0fa41508dc1eafd",
+         33261
+        ]
+       ],
+       [
+        [
+         "openwrt-uninstall",
+         "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+         16832
+        ],
+        [
+         "init",
+         "e3c8695ba794272ca859f875830d1858327f2ebd43bcbf3696fff041e0c5d6e0",
+         33261
+        ],
+        [
+         "openwrt-uninstall/worker.sh",
+         "13a9a242037d18ed56beb60e337c01692086fab996bc2b68656d47516f2882c4",
+         33152
+        ]
+       ]
+      ],
+      "avb": "0ade46865efd2ca584dbc29e757c9fccfaf683f58aac0e54acec4ae8c479f62b",
+      "footer": "6fec60c483ad331f3e8f07d670f206b5ec511cda961c0c826701142a6c19618c",
+      "padding_zero": true
+     }
+    }
+   },
+   {
+    "name": "standard with files",
+    "payload": {
+     "kernel": {
+      "kind": "xorshift",
+      "seed": 97,
+      "size": 9000
+     },
+     "files": [
+      {
+       "name": "init",
+       "data": {
+        "kind": "hex",
+        "hex": "23212f62696e2f73680a706572736973742829207b0a202020206563686f2022243122203e3e202f706572736973742e6c6f670a7d0a6c6f672829207b203a3b207d0a73657475705f7573625f6761646765742829207b203a3b207d0a6d6f756e745f6261736963730a524f4f545f4f46465345543d242866696e645f726f6f745f6f6666736574290a6d6f756e745f726f6f740a65786563207377697463685f726f6f74202f6e6577726f6f74202f7362696e2f696e69740a"
+       },
+       "mode": 33261
+      }
+     ]
+    },
+    "files": [
+     {
+      "name": "openwrt-uninstall/tools/sbin/resize.f2fs",
+      "data": {
+       "kind": "xorshift",
+       "seed": 95,
+       "size": 3000
+      }
+     },
+     {
+      "name": "openwrt-uninstall/request",
+      "data": {
+       "kind": "hex",
+       "hex": "6369643a6d6d63626c6b300a"
+      }
+     }
+    ],
+    "slot": "b",
+    "expect": {
+     "value": {
+      "bytes": 67108864,
+      "header": "a8b3339a112367ce7f96cecef17bb91805b2f1deb1bee84fa79f3cd079fa9692",
+      "kernel": "994c9c90b8f2678927799132bb054fe71562c59f62948ee35e5a2fd9929b7b54",
+      "archives": [
+       [
+        [
+         "init",
+         "917e0a099564f4e5843f4eda2cd1868c634a1fb591f17871d0fa41508dc1eafd",
+         33261
+        ]
+       ],
+       [
+        [
+         "openwrt-uninstall",
+         "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+         16832
+        ],
+        [
+         "openwrt-uninstall/tools",
+         "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+         16832
+        ],
+        [
+         "openwrt-uninstall/tools/sbin",
+         "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+         16832
+        ],
+        [
+         "init",
+         "e3c8695ba794272ca859f875830d1858327f2ebd43bcbf3696fff041e0c5d6e0",
+         33261
+        ],
+        [
+         "openwrt-uninstall/tools/sbin/resize.f2fs",
+         "1376d717a3995b49905d702c2c94b738dbdef96b5b82fa7a1304e43d35e38437",
+         33261
+        ],
+        [
+         "openwrt-uninstall/request",
+         "91c05d07cdebebff9c68253a84426f917b87cd6ca212bcfb24ddd12bd46be1ef",
+         33152
+        ],
+        [
+         "openwrt-uninstall/worker.sh",
+         "13a9a242037d18ed56beb60e337c01692086fab996bc2b68656d47516f2882c4",
+         33152
+        ]
+       ]
+      ],
+      "avb": "0ade46865efd2ca584dbc29e757c9fccfaf683f58aac0e54acec4ae8c479f62b",
+      "footer": "6fec60c483ad331f3e8f07d670f206b5ec511cda961c0c826701142a6c19618c",
+      "padding_zero": true
+     }
+    }
+   },
+   {
+    "name": "crlf init",
+    "payload": {
+     "kernel": {
+      "kind": "xorshift",
+      "seed": 97,
+      "size": 9000
+     },
+     "files": [
+      {
+       "name": "init",
+       "data": {
+        "kind": "hex",
+        "hex": "23212f62696e2f73680d0a706572736973742829207b0d0a202020206563686f2022243122203e3e202f706572736973742e6c6f670d0a7d0d0a6c6f672829207b203a3b207d0d0a73657475705f7573625f6761646765742829207b203a3b207d0d0a6d6f756e745f6261736963730d0a524f4f545f4f46465345543d242866696e645f726f6f745f6f6666736574290d0a6d6f756e745f726f6f740d0a65786563207377697463685f726f6f74202f6e6577726f6f74202f7362696e2f696e69740d0a"
+       },
+       "mode": 33261
+      }
+     ]
+    },
+    "files": [],
+    "slot": "a",
+    "expect": {
+     "value": {
+      "bytes": 67108864,
+      "header": "a8b3339a112367ce7f96cecef17bb91805b2f1deb1bee84fa79f3cd079fa9692",
+      "kernel": "994c9c90b8f2678927799132bb054fe71562c59f62948ee35e5a2fd9929b7b54",
+      "archives": [
+       [
+        [
+         "init",
+         "dd857df38e4cfbb42276b7f22e2536c24498c8a07a1d46b8fdac201fe20aee24",
+         33261
+        ]
+       ],
+       [
+        [
+         "openwrt-uninstall",
+         "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+         16832
+        ],
+        [
+         "init",
+         "e3c8695ba794272ca859f875830d1858327f2ebd43bcbf3696fff041e0c5d6e0",
+         33261
+        ],
+        [
+         "openwrt-uninstall/worker.sh",
+         "13a9a242037d18ed56beb60e337c01692086fab996bc2b68656d47516f2882c4",
+         33152
+        ]
+       ]
+      ],
+      "avb": "0ade46865efd2ca584dbc29e757c9fccfaf683f58aac0e54acec4ae8c479f62b",
+      "footer": "6fec60c483ad331f3e8f07d670f206b5ec511cda961c0c826701142a6c19618c",
+      "padding_zero": true
+     }
+    }
+   },
+   {
+    "name": "native slot a",
+    "payload": {
+     "kernel": {
+      "kind": "xorshift",
+      "seed": 97,
+      "size": 9000
+     },
+     "files": [
+      {
+       "name": "init",
+       "data": {
+        "kind": "hex",
+        "hex": "23212f62696e2f73680a232055333050524f2d4d553330302073746f7261676520626f6f7473747261700a6c6f672829207b203a3b207d0a707265706172655f73746f726167650a6c6f67202773746167653d73746f726167652d7265616479270a6d6f756e745f726f6f740a"
+       },
+       "mode": 33261
+      }
+     ]
+    },
+    "files": [
+     {
+      "name": "openwrt-uninstall/tools/sbin/resize.f2fs",
+      "data": {
+       "kind": "xorshift",
+       "seed": 95,
+       "size": 3000
+      }
+     },
+     {
+      "name": "openwrt-uninstall/request",
+      "data": {
+       "kind": "hex",
+       "hex": "6369643a6d6d63626c6b300a"
+      }
+     }
+    ],
+    "slot": "a",
+    "expect": {
+     "value": {
+      "bytes": 67108864,
+      "header": "a8b3339a112367ce7f96cecef17bb91805b2f1deb1bee84fa79f3cd079fa9692",
+      "kernel": "994c9c90b8f2678927799132bb054fe71562c59f62948ee35e5a2fd9929b7b54",
+      "archives": [
+       [
+        [
+         "init",
+         "a47cd09806c06fcef0ca55ad7f781da616c036b7e2b6011b0515514e6dd9180b",
+         33261
+        ]
+       ],
+       [
+        [
+         "etc",
+         "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+         16832
+        ],
+        [
+         "openwrt-uninstall",
+         "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+         16832
+        ],
+        [
+         "openwrt-uninstall/tools",
+         "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+         16832
+        ],
+        [
+         "openwrt-uninstall/tools/sbin",
+         "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+         16832
+        ],
+        [
+         "init",
+         "6f9fad72e4ebf3b03af5913880175bc9c7a922217df8d598b8e54af565f8eafe",
+         33261
+        ],
+        [
+         "openwrt-uninstall/tools/sbin/resize.f2fs",
+         "1376d717a3995b49905d702c2c94b738dbdef96b5b82fa7a1304e43d35e38437",
+         33261
+        ],
+        [
+         "openwrt-uninstall/request",
+         "91c05d07cdebebff9c68253a84426f917b87cd6ca212bcfb24ddd12bd46be1ef",
+         33152
+        ],
+        [
+         "etc/mu300-android-slot",
+         "87428fc522803d31065e7bce3cf03fe475096631e5e07bbd7a0fde60c4cf25c7",
+         33152
+        ],
+        [
+         "etc/mu300-desktop-root-mode",
+         "8687c50d465e1cd13a26bce37f6bc7481a861ae727ab99b57d1417ffe3a99acf",
+         33152
+        ],
+        [
+         "openwrt-uninstall/worker.sh",
+         "13a9a242037d18ed56beb60e337c01692086fab996bc2b68656d47516f2882c4",
+         33152
+        ]
+       ]
+      ],
+      "avb": "0ade46865efd2ca584dbc29e757c9fccfaf683f58aac0e54acec4ae8c479f62b",
+      "footer": "6fec60c483ad331f3e8f07d670f206b5ec511cda961c0c826701142a6c19618c",
+      "padding_zero": true
+     }
+    }
+   },
+   {
+    "name": "native without slot",
+    "payload": {
+     "kernel": {
+      "kind": "xorshift",
+      "seed": 97,
+      "size": 9000
+     },
+     "files": [
+      {
+       "name": "init",
+       "data": {
+        "kind": "hex",
+        "hex": "23212f62696e2f73680a232055333050524f2d4d553330302073746f7261676520626f6f7473747261700a6c6f672829207b203a3b207d0a707265706172655f73746f726167650a6c6f67202773746167653d73746f726167652d7265616479270a6d6f756e745f726f6f740a"
+       },
+       "mode": 33261
+      }
+     ]
+    },
+    "files": [],
+    "slot": "",
+    "expect": {
+     "error": "Native uninstall requires the verified Android slot",
+     "exact": true
+    }
+   },
+   {
+    "name": "anchor twice",
+    "payload": {
+     "kernel": {
+      "kind": "xorshift",
+      "seed": 97,
+      "size": 9000
+     },
+     "files": [
+      {
+       "name": "init",
+       "data": {
+        "kind": "hex",
+        "hex": "23212f62696e2f73680a706572736973742829207b0a202020206563686f2022243122203e3e202f706572736973742e6c6f670a7d0a6c6f672829207b203a3b207d0a73657475705f7573625f6761646765742829207b203a3b207d0a6d6f756e745f6261736963730a524f4f545f4f46465345543d242866696e645f726f6f745f6f6666736574290a6d6f756e745f726f6f740a65786563207377697463685f726f6f74202f6e6577726f6f74202f7362696e2f696e69740a524f4f545f4f46465345543d310a"
+       },
+       "mode": 33261
+      }
+     ]
+    },
+    "files": [],
+    "slot": "a",
+    "expect": {
+     "error": "Unsupported offline uninstall hook / 此安装包不支持离线卸载，请使用新版安装包",
+     "exact": true
+    }
+   },
+   {
+    "name": "no anchor",
+    "payload": {
+     "kernel": {
+      "kind": "xorshift",
+      "seed": 97,
+      "size": 9000
+     },
+     "files": [
+      {
+       "name": "init",
+       "data": {
+        "kind": "hex",
+        "hex": "23212f62696e2f73680a706572736973742829207b0a202020206563686f2022243122203e3e202f706572736973742e6c6f670a7d0a6c6f672829207b203a3b207d0a73657475705f7573625f6761646765742829207b203a3b207d0a6d6f756e745f6261736963730a4f46465345543d242866696e645f726f6f745f6f6666736574290a6d6f756e745f726f6f740a65786563207377697463685f726f6f74202f6e6577726f6f74202f7362696e2f696e69740a"
+       },
+       "mode": 33261
+      }
+     ]
+    },
+    "files": [],
+    "slot": "a",
+    "expect": {
+     "error": "Unsupported offline uninstall hook / 此安装包不支持离线卸载，请使用新版安装包",
+     "exact": true
+    }
+   },
+   {
+    "name": "no persist",
+    "payload": {
+     "kernel": {
+      "kind": "xorshift",
+      "seed": 97,
+      "size": 9000
+     },
+     "files": [
+      {
+       "name": "init",
+       "data": {
+        "kind": "hex",
+        "hex": "23212f62696e2f73680a7065727369737465642829207b0a202020206563686f2022243122203e3e202f706572736973742e6c6f670a7d0a6c6f672829207b203a3b207d0a73657475705f7573625f6761646765742829207b203a3b207d0a6d6f756e745f6261736963730a524f4f545f4f46465345543d242866696e645f726f6f745f6f6666736574290a6d6f756e745f726f6f740a65786563207377697463685f726f6f74202f6e6577726f6f74202f7362696e2f696e69740a"
+       },
+       "mode": 33261
+      }
+     ]
+    },
+    "files": [],
+    "slot": "a",
+    "expect": {
+     "error": "Cannot disable boot log writes during uninstall",
+     "exact": true
+    }
+   },
+   {
+    "name": "init not a script",
+    "payload": {
+     "kernel": {
+      "kind": "xorshift",
+      "seed": 97,
+      "size": 9000
+     },
+     "files": [
+      {
+       "name": "init",
+       "data": {
+        "kind": "hex",
+        "hex": "2f62696e2f73680a706572736973742829207b0a202020206563686f2022243122203e3e202f706572736973742e6c6f670a7d0a6c6f672829207b203a3b207d0a73657475705f7573625f6761646765742829207b203a3b207d0a6d6f756e745f6261736963730a524f4f545f4f46465345543d242866696e645f726f6f745f6f6666736574290a6d6f756e745f726f6f740a65786563207377697463685f726f6f74202f6e6577726f6f74202f7362696e2f696e69740a"
+       },
+       "mode": 33261
+      }
+     ]
+    },
+    "files": [],
+    "slot": "a",
+    "expect": {
+     "error": "Cannot find the packaged init script",
+     "exact": true
+    }
+   }
+  ],
+  "device_layout": [
+   {
+    "name": "adjacent root",
+    "first": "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",
+    "last": "eNrt2ns0VPseAPCvPKKGKUU5pySdSg+VkVI3FUce6eE9hOYaz+mMxzXekkdEpHOFoiTUYdyr45HyWsVJUedWQ+Uid5GWojo3vUndNXeb+Wnd2WdIZp+17h/7a82yWDPrs3+P/f19f789+bnNzx9X6xon1HtfqlyS1fRdwEPd3zrtXC74n45OlolvB3kQBH/qFPjf8IcA8AN38IVgkCTycX6egq/hoKybbcG7t/6b9p3sBHmhy6eK+j7AAg64YVfgCoHYiyj/zY3oQv0wrsPlyqAH7ASLFTAD+XPE+5IG3jfMmnblzNXnjJQkR1ZCbqcCzEW+qagfiPV/EHYFgdgocIAx6R7A+2dndO3JolHoF59FH+k/e70LzJAfMr7PJMjvN9fUkuXFOsXw6+7NPmJkDqHIjxL1OdgIsCVo91h+GnPI91rEPkbFAeq91Ai5BRCN/ATxPpNgP4MxP7X6hYlz9LTVH2nvZbdDIvJLRP0gTPbDfgIl7AO8n5od0H7r2KDL4bCYm02PjXWhFPltY/tMAv1Z+/+Z+qpMySVvcUhftZ7VZmhHPl16TJ+N/fYiyNe8mm0WPKVnb/oGWdo1qdN54CB0+YOivtD0k3gG4n2tq7r11FuNztUZxXKv/nPeHIaQf0JmDJ9JqH9eSTvD6IKbbfmWVyuGA4r/ApkyaPxFfc/P/T96JcT4nz70XtHvM96TETmFocJJt4B25HvJiXzOF8s/DOwqWBAqWIN0JjkSeD88Xe3crm0s27JldeY/U1SrwFsOjf/UL/pMAvw5s5IevTaRdTqiatqgwi6VgaGpKP8ojOvTCGq/ifYN47Qn163PxJSb/zvirSIkKqD1b/oXfSLaz+NQ/tTz60Onsx33D0q5Lg6HuUKXz6OI8UfWIF9sDrKwbOyBxkEy35d7l7staod1luM7dni3ohE0U1D/K03Ip0laf8SlNwxu73Es3CfzfUOYwWNIVEL3vxKu/vLAdI6gCgkk8P7vOJlM22WlbM/l1e7bqnNqLmQiv03UD8dUD6z+8Zx05h0j/8tmbKm8QHO8sqQ6QEV+sS20j/pUMb7kvYD313IjV1emDFoerk+/Q9lbQIV2Kso/M8WMv4+gBvbAfk92HcD7qzyonTJXP9JzHZdkJvDW6YP3TJR/lL/gMwnxD23s1TBhsByP16R5fkiQG4Ahocvni/NHbLag/h6Z+5PpA7yveFyxpWVVCj32pN1uTnKAMcAstP+YNQGfKbHvtrDD882Ql03uRl+P1p1PdUEe+Sdmi/H9wRvCJKoB8L5aZO7W43wVp5iSv5WvU5ypDJlCl79UdRyfSZivHFMxP83E3Dm+iDr/ZR2lHrSELn+1Ki7/jMw5DqZzCG1/d/QZs2hjU+uKMp+3UhtaANYgf/14PnHtX5SpVsLeeMyu1DkybFiqbC7oI79S1HfDev6PaP8T5prdyWGN9OIkmRdmUDIdqkbbP2ccn7j2F0QU/PnDwFP7vxZ0vLE+s2Yq6Atd/pY5uP2fx+f8T2T78z5+epa/KdY6IeXm5adxzcWwFfmm4/nEtd+rr63o8lCqTalTwtV3crxfwAz5J0T9kftOuPoEC9YfP8H9KHn+G9yfbKIZrel8zmCaQfC8xgDIRH7fRHzJ89/uJ05NU9SWuxQVK1zQvZ+TA/2jvprI54jZff7et+yUu53boGh7fP011nT9MB/oV0P+t2P4xO5/HnlleeUk/suhqDB9fdWDsHTo/xatPwtEPhcsqPfcP/f7ZHsD72/sorrEDrY5pZXsavhpWag6yC9A+V9zQj5TQv/UOtdrd6StGfExz6asXnl3FWhpovpH1GdhOguJkswEvL+stqeX3nSbkbw5m7GTEuoN3sgv/LJPxP6jxXCLTSvfjn4uOjWRNSAfA1zk94n67pjI/APOn2LL/mFjVMykXyq+F/eds7Yx9CN/6SKxPtHnT0UvVDNVNOwY2R3u7xfG03NAaxEaf3E+8ecfMqZllyK1drqcu/jYQ2WLXBd4I79wLJ/Y+9+aPXSUm6fpfHHtWvfus5angTvqu+HO/4JQ/iW2/ylW8ivNqHr2MRGMA1KdCnnAdUO+B279dxXUAB4E+wtyzEIWFB62KnS8a3Hn54ctwPVA628QLv+yBVfwg2AUQgnzj87r+ZRtON8ln0dZya/YqglmQpe/OwiX/5iCPfdI7U9k/bE4KEBqYIea8485FzJbTx5ngiXy6eP5xNUfiQemxtKWTrOJ0521gnHgphE4jPohuOcPQpvo5x+83ub7ebRje/+u9e5NV3cuBRxC0PwLwc3/kcrTHbsLfLD7wJ2w8//L14J3FRUo2iUnJsTcUk5XBu6oX4k7fwzCZiBb4ivA+9spYQXXLfSsDzoYfaIOdk0HbiU6f68cZ/yFvRE4iZMAvL9Q4XSohv9Ku1pmV3DwsOxvUIr8yon7TAn8mKxndQct2M4xBnX8aINpHVCF/LrxfNFqRJL2B8omPe755lfbw+ueBA+EOKhCPfKbJu5L0v7eHyhRl4fcbX9UD9M/sbyLATeQz5t4/3tg+XCi9RDed1GSyXngGeVysSq2U//tJhY0I7/t633mZM4fl/NX7S8stS73vHs3KoXGh3bkd4/njz4NDsJWhK+rBPF+tfTc8Iaqi/b5/Yfe5zi2VMBD5Pd9jc+ctL9fJyDi2cf+vWXDhmFqPbVp0I/8gfH8EduHkP2f1mpt+w/qXfZFDYO0J61tfHiJ/MGJ+JLv/xRcXkufH37kEPvyRlA+fTMPhpDPF/VdcVcQMMlzELx/MLT1U35po0Mdbd72F0mb1wBUof1X1QR8Ava/g+G8O/FxtnHqH/yfxrf6gjzyTatw9Zcfpo+cv/oiXYeY888jOv63TyXaHapRX39zW402mCE/YSK+5O2//jr1/PdKW22ytFIyD1geuwKJo/1f/QWfRkj7XXu1oxhWp6zSe1TqXRTSukC+GrV/Ir7k7R+mF20ynbF3T122bLZGQwcfEpFfWI3bf3KwuUf8/s/SZBsvqv6B06lboe5X4vVmAxf5TeJ9ovd/mRoGfgt5fU7nflqm587Qfg43kN9WI8aXtPoUc/5e1DhT2uIb67RKXs3R8mQbaK9B9X/t7/Y/bMEpALHfP+qu2GOVuCHWPo0aKWNcos4Gy1q0/qtJi37/gCPY/UnaAyUGjdSDcQGmR8MMWO2mkb3FbWuzZurp0Ms2DK5dmKRXCs1Cl8/Lkhat/4NAF9ZgPwHo/IMMMsgggwwyyCCDDDLIIIMMMsgggwwyyCCDDDLIIIMMMgC2mZhrWBpa2wJIgTP29+koWiwInvcLnzdJofeNfvuVPyD8f/WOd6/ayjkuGWUh9XbF5+W70fuj0Svyl0UPyN79/4//AmuOPCs=",
+    "sectors": 60424192,
+    "expect": {
+     "value": {
+      "first": "4a575a6f072ed2e5e1a0bacda6aa0de0f7a06029a422a6c9eb39d6816d0d7eec",
+      "last": "1242783f995ff8b88e80b78d3b7ad3b44a4acf5f160a8a1683a1f64ee24b8ef8",
+      "target": {
+       "n": 75,
+       "start": 12275712,
+       "end": 60411903,
+       "name": "userdata"
+      },
+      "root": {
+       "n": 76,
+       "start": 52023296,
+       "end": 60411903,
+       "name": "mu300root"
+      },
+      "expands": true
+     }
+    }
+   },
+   {
+    "name": "root after a gap",
+    "first": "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",
+    "last": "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",
+    "sectors": 60424192,
+    "expect": {
+     "value": {
+      "first": "548ea5607a87d5886a64562075797f2bc538ae139f4e7ec418c8d34601398a1c",
+      "last": "1ee669ed1477ae59ef87d0906b9f4d56eadc77f2a177366704ffb33f21017467",
+      "target": {
+       "n": 75,
+       "start": 12275712,
+       "end": 49926143,
+       "name": "userdata"
+      },
+      "root": {
+       "n": 76,
+       "start": 52023296,
+       "end": 60411903,
+       "name": "mu300root"
+      },
+      "expands": false
+     }
+    }
+   },
+   {
+    "name": "small root",
+    "first": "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",
+    "last": "eNrt2ns0VPseAPCvPKKGKUU5p5BOpYfKSKmbiiOP9PAeQnONd2c8rvcjeUREOlcoSkIdxr06HimvVdwUdW41VC5yF2kpqnPTSyN119xt5qd1Zp8hmX3Wun/srzXLYs2sz/499vf3/f32FOS1vHhSo2OU2OB1uWppdvN3AY90fu2ydb7ofyYmRSqhA2SBH7zp0+C34Q8B4Adu4AshIE4U4Px8OV8DrrSrTeHQO//N+091gazA5VGFfR/whkBwxa7ABYKwF1H+25sxRXrhbPsrVcEPWYnmK2EW8ueJ9sUNvG+QPePq2WsvGKnJDt6JeV1yMB/5JsJ+ENb/wdgVBGGjEAiMKfcA3j83q3tvNo1Cv/Q85ujAuRvdYIr80Il9JkH+gJmGpjQnzjGWV39/7lFDMwhDfrSwH4iNAEuMdo/npzOHfa9H7mdUHqTeT4uUUYMY5CeK9pkE+5mMhWk1L42dYmas+Uh7L70DkpBfKuwHY7If9hMkZh/g/bScgI7bx7nOR8JjbzU/MdKBMuS3j+8zCfTnHPhX2utyBef8JaH9NbqWW6AD+XTJcX0W9tuTIF/jWo5pyLTefRkbpWnXJc7kg73A5XGFfYHpJ/YMxPua13QaqLebnGoyS2Re//eCGQwj/6TUOD6TUP+Cglam4UVXm4qtr1eOBJT8BbKk0PgL+x6f+3/sSojxP33ou6rXb7Q3M2oaQykwwxw6kO8pI/Q5Xyz/MLCr8IYw/hqkPcWRwPsRGSrnd2/3tilfXm/2M0W5Grxk0PhP/6LPJMCfNyf58RtjacejyiaNSqwyKRiejvKP3IQ+jaD2G2vdNEp/esPqbGyF2X8i38lDkhxa/2Z+0Sei/ZxAyp96f3nkeK7zwSEJlyURMF/g8jgUEf7oGuSLzUFvLBu7o3EQz/dl32Nvj95ple0wxIrokTeEFgrqf4VJ+TRx64/4jEbujl6Hov1S3zeG6z+BJAV0/yvg6i93TA/kVyFBBN7/nadSaLstFe3YnLr927RPz4cs5LcL+xGY6o7VPx5Tzrzj5H/pzK1VF2kOV5fWBCjJLrGBjjGfKsIXvxfw/jp21JqqVK7FkYaMu5R9hVTooKL8M1vE+Pvwa2B37PdU1wG8v9qd2iV17SM9z2FpViJnvR54zUb5R/ELPpMQ//CmPnVjhrfDidp0jw+JMoMwLHB5PFH+qM3i19+jc38qfYD35U/It7auTqXHnbLdE5gSYAQwB+0/5kzCZ4rtuy7q9Hg77Gmdt8nXvW3XMx2QRf7JuSJ8f/CCcLFqALyvEpW37QRPyTG29G8V6+VnK0KWwOUtU57AZxLmK8ZWLkw3NnNKKKYufFVPaQBNgctbo4zLP6NzLhDTAwltf0/MWdMYIxOrynKfdxIbWwHWIn/DRD5x7V+cpVLK2nTctswpKnxEonw+6CG/Sth3xXr+j2j/U+baPSnhTfSSZKmXplA6E6rH2j9vAp+49hdGFv75w+Azu78Wdr61Ort2OugJXN7Webj9n/vn/E9k+/M/fnpesDnOKjH11pVn8S0lsA35JhP5xLXfs7+9+MpwmnWZY+K1IRnOP8AU+SeF/dH7TrD6hPDXHz/+/Sh+/uMeSDHWiNFwOq8/Qz9kQVMAZCG/fzK++Plvz1PH5mkqK5yLS+Qu6jzIzYWBMV9F6HPE7D5/71t0ydzJa5S3ObHhuvdMvXAfGFBB/rfj+MTufx57ZnvmJv3bvrgoY0P1w/AMGPgWrT9qQp8L4dd7bp/7faq9gfc3dVOd47jtjumluxt/Wh6mCrJqKP9rTMpniumfXu9y/a6kFSMh9vm0NavurQZNDVT/CPvemO6NRHFmAt5fXtfbR2++w0jZksPYRQnzAi/kF33ZJ2L/0Wqw1bqNZ0s/H5OW5D0oGwts5PcL+26YyPwDzp/iyv9pbVjCpF8uuR//nZOWEQwgf9likT7R50/FL5WzlNRtGTmdbu8XJdBzQXMxGn9RPvHnH1Im5ZejNHc5n7/0xF1pq0w3eCG/aDyf2PvfijV8jJ2v4XRp3Tq3nnMWZ4A95rvizv+CUf4ltv8plrKrTKm6drGRjIMSXXL5wHZFvjtu/Xfh1wDuBPtquaahakVHLIsc7pnf/flRK7Dd0fobjMu/LP4V/MAfhTDC/GMLej/lGCx0LuBQVvEqt2mAqcDl7QnG5T8mf889WvsTWX8sCQ6QGNyp4vRj7sWstlMnmGCBfPpEPnH1R9LB6XG0ZTOs43XmrGQcvGUI9mN+KO75g8Am+vkHp6/lQT7t+L6/aw697e7Jo4B9KJp/obj5P1p5umF3gQ92H7gRdv5/5XrI7uJCeduUpMTY24oZisAe86tw54/B2AxkiX0FeH8HJbzwhrmu1SF7w09UbvdMYFeh8/eqCcZf0BtBUzgJwPuL5M6Eqfuvsq1jdoeEjEj/CmXIr5q8zxTDj81+Xn/InOUUq1/Pi9Gf0QnVyK+fyBeuRsRpf5B08pPeb36xObL+achgqL0yNCC/efK+OO3v+4ESfWXYzeZH1XC9kyu6GXAT+ZzJ9787lg8nWw/hfWcFqdyHHtHOl6rjuvTebfaGFuS3f73PnMr54wre6gNFZVYVHvfuRafSeNCB/J6J/LGnwcHYivB1lSDer5GcH9FYfcmuYODw+1yH1kp4hPz+r/GZU/YPaAdEPv84sK98xCBcpbcuHQaQPziRP2r7ELL/01yjZfdBtduuuJFLe9rWzoNXyOdOxhd//yfn/Ebywshj+7hXN4ML6Fs4MIx8nrDvgruCgCmeg+D9Q2FtnwrKmuzraQt2vEzeshagGu2/qifhE7D/5UZw7ibE28SrfvB/ltDmC7LIN6nG1V9+mD56/uqLdG1izj+PavvfOZ1ke7hWdcOt7bVaYIr8xMn44rf/xpu0C98rbLPO1kzNOmhx/CokjfV/zRd8GiHtd+nTimZYnrbM6FVqcJZL7wbZGtT+yfjit3+EXrzZZNa+vfU50jnqjZ08SEJ+UQ1u/xmIzT3i938Wxts50Q0PHU/fDnO7mqA7F9jIbxbtE73/y1LX91vE6Xc8/9NyXTeG1gu4ifz2WhG+uNWniPP34qbZkubfWKVXcWqPVaRYQ0ctqv/rfrf/YfFPAYj9/lFP5V7LpI1xdunUKCmjUlUWWNSh9V9FUvj7B4H83Z+4PVCq30Q9FB9gcixc37vDJKqvpH1d9mxdbXr5Ru66Rcm6ZdAicHnNDpLC9X8w6MBa7CcAnX+QQQYZZJBBBhlkkEEGGWSQQQYZZJBBBhlkkEEGGWSQQQbAdmMzdQsDKxsACXDC/t6kdsQN+M/7s/nPmyTQ+8a+/cobFPy/ZufQ6/aKQOfM8tAG25ILsj3o/THoNRTlV0D27v9//A/fDzuh",
+    "sectors": 60424192,
+    "expect": {
+     "error": "Unsupported OpenWrt partition type, identity or alignment / OpenWrt 分区类型、身份或对齐方式不受支持",
+     "exact": false
+    }
+   },
+   {
+    "name": "misaligned root",
+    "first": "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",
+    "last": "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",
+    "sectors": 60424192,
+    "expect": {
+     "error": "Unsupported OpenWrt partition type, identity or alignment / OpenWrt 分区类型、身份或对齐方式不受支持",
+     "exact": false
+    }
+   },
+   {
+    "name": "no root",
+    "first": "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",
+    "last": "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",
+    "sectors": 60424192,
+    "expect": {
+     "error": "Ambiguous or missing partition / 分区缺失或存在重名: mu300root",
+     "exact": false
+    }
+   },
+   {
+    "name": "two roots",
+    "first": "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",
+    "last": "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",
+    "sectors": 60424192,
+    "expect": {
+     "error": "Ambiguous or missing partition / 分区缺失或存在重名: mu300root",
+     "exact": false
+    }
+   }
+  ],
+  "eligibility": [
+   {
+    "name": "plain f2fs",
+    "check": "eligible",
+    "device": {
+     "encrypted": false,
+     "encryption_state": "unencrypted",
+     "encryption_type": "",
+     "userdata_bytes": 20350763008,
+     "storage": {
+      "NODE": "mmcblk0p75"
+     }
+    },
+    "volume": {
+     "source": "/dev/block/mmcblk0p75",
+     "mapped_bytes": 20350763008,
+     "filesystem_bytes": 20350763008,
+     "filesystem": "f2fs",
+     "uuid": "abababababababababababababababab",
+     "mapping_overhead": 0
+    },
+    "expect": {
+     "value": null
+    }
+   },
+   {
+    "name": "plain ext4",
+    "check": "eligible",
+    "device": {
+     "encrypted": false,
+     "encryption_state": "unencrypted",
+     "encryption_type": "",
+     "userdata_bytes": 20350763008,
+     "storage": {
+      "NODE": "mmcblk0p75"
+     }
+    },
+    "volume": {
+     "source": "/dev/block/mmcblk0p75",
+     "mapped_bytes": 20350763008,
+     "filesystem_bytes": 20350763008,
+     "filesystem": "ext4",
+     "uuid": "abababababababababababababababab",
+     "mapping_overhead": 0
+    },
+    "expect": {
+     "value": null
+    }
+   },
+   {
+    "name": "encrypted",
+    "check": "eligible",
+    "device": {
+     "encrypted": true,
+     "encryption_state": "encrypted",
+     "encryption_type": "file",
+     "userdata_bytes": 20350763008,
+     "storage": {
+      "NODE": "mmcblk0p75"
+     }
+    },
+    "volume": {
+     "source": "/dev/block/mmcblk0p75",
+     "mapped_bytes": 20350763008,
+     "filesystem_bytes": 20350763008,
+     "filesystem": "f2fs",
+     "uuid": "abababababababababababababababab",
+     "mapping_overhead": 0
+    },
+    "expect": {
+     "error": "Android data is encrypted or its encryption state is unconfirmed / Android data 已加密或无法确认加密状态",
+     "exact": true
+    }
+   },
+   {
+    "name": "unconfirmed encryption",
+    "check": "eligible",
+    "device": {
+     "encrypted": null,
+     "encryption_state": "unencrypted",
+     "encryption_type": "",
+     "userdata_bytes": 20350763008,
+     "storage": {
+      "NODE": "mmcblk0p75"
+     }
+    },
+    "volume": {
+     "source": "/dev/block/mmcblk0p75",
+     "mapped_bytes": 20350763008,
+     "filesystem_bytes": 20350763008,
+     "filesystem": "f2fs",
+     "uuid": "abababababababababababababababab",
+     "mapping_overhead": 0
+    },
+    "expect": {
+     "error": "Android data is encrypted or its encryption state is unconfirmed / Android data 已加密或无法确认加密状态",
+     "exact": true
+    }
+   },
+   {
+    "name": "mapped",
+    "check": "eligible",
+    "device": {
+     "encrypted": false,
+     "encryption_state": "unencrypted",
+     "encryption_type": "",
+     "userdata_bytes": 20350763008,
+     "storage": {
+      "NODE": "mmcblk0p75"
+     }
+    },
+    "volume": {
+     "source": "/dev/block/dm-45",
+     "mapped_bytes": 20350763008,
+     "filesystem_bytes": 20350763008,
+     "filesystem": "f2fs",
+     "uuid": "abababababababababababababababab",
+     "mapping_overhead": 0
+    },
+    "expect": {
+     "error": "Android data uses a mapping; direct userdata growth is unproven / Android data 存在映射，无法确认可直接扩容 userdata",
+     "exact": true
+    }
+   },
+   {
+    "name": "overhead",
+    "check": "eligible",
+    "device": {
+     "encrypted": false,
+     "encryption_state": "unencrypted",
+     "encryption_type": "",
+     "userdata_bytes": 20350763008,
+     "storage": {
+      "NODE": "mmcblk0p75"
+     }
+    },
+    "volume": {
+     "source": "/dev/block/mmcblk0p75",
+     "mapped_bytes": 20350763008,
+     "filesystem_bytes": 20350763008,
+     "filesystem": "f2fs",
+     "uuid": "abababababababababababababababab",
+     "mapping_overhead": 4096
+    },
+    "expect": {
+     "error": "Android data uses a mapping; direct userdata growth is unproven / Android data 存在映射，无法确认可直接扩容 userdata",
+     "exact": true
+    }
+   },
+   {
+    "name": "zero uuid",
+    "check": "eligible",
+    "device": {
+     "encrypted": false,
+     "encryption_state": "unencrypted",
+     "encryption_type": "",
+     "userdata_bytes": 20350763008,
+     "storage": {
+      "NODE": "mmcblk0p75"
+     }
+    },
+    "volume": {
+     "source": "/dev/block/mmcblk0p75",
+     "mapped_bytes": 20350763008,
+     "filesystem_bytes": 20350763008,
+     "filesystem": "f2fs",
+     "uuid": "00000000000000000000000000000000",
+     "mapping_overhead": 0
+    },
+    "expect": {
+     "error": "Filesystem type or identity is unsupported / 文件系统类型或身份不受支持",
+     "exact": true
+    }
+   },
+   {
+    "name": "btrfs",
+    "check": "eligible",
+    "device": {
+     "encrypted": false,
+     "encryption_state": "unencrypted",
+     "encryption_type": "",
+     "userdata_bytes": 20350763008,
+     "storage": {
+      "NODE": "mmcblk0p75"
+     }
+    },
+    "volume": {
+     "source": "/dev/block/mmcblk0p75",
+     "mapped_bytes": 20350763008,
+     "filesystem_bytes": 20350763008,
+     "filesystem": "btrfs",
+     "uuid": "abababababababababababababababab",
+     "mapping_overhead": 0
+    },
+    "expect": {
+     "error": "Filesystem type or identity is unsupported / 文件系统类型或身份不受支持",
+     "exact": true
+    }
+   },
+   {
+    "name": "fbe dm",
+    "check": "android",
+    "device": {
+     "encrypted": true,
+     "encryption_state": "encrypted",
+     "encryption_type": "file",
+     "userdata_bytes": 20350763008,
+     "storage": {
+      "NODE": "mmcblk0p75"
+     }
+    },
+    "volume": {
+     "source": "/dev/block/dm-45",
+     "mapped_bytes": 20350763008,
+     "filesystem_bytes": 20350763008,
+     "filesystem": "f2fs",
+     "uuid": "abababababababababababababababab",
+     "mapping_overhead": 0,
+     "android_growth": {
+      "version": 1,
+      "slave": "mmcblk0p75",
+      "manager": "/system/lib64/libfs_mgr.so",
+      "manager_sha256": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+      "resizer_sha256": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef"
+     }
+    },
+    "expect": {
+     "value": null
+    }
+   },
+   {
+    "name": "vold manager",
+    "check": "android",
+    "device": {
+     "encrypted": true,
+     "encryption_state": "encrypted",
+     "encryption_type": "file",
+     "userdata_bytes": 20350763008,
+     "storage": {
+      "NODE": "mmcblk0p75"
+     }
+    },
+    "volume": {
+     "source": "/dev/block/dm-45",
+     "mapped_bytes": 20350763008,
+     "filesystem_bytes": 20350763008,
+     "filesystem": "f2fs",
+     "uuid": "abababababababababababababababab",
+     "mapping_overhead": 0,
+     "android_growth": {
+      "version": 1,
+      "slave": "mmcblk0p75",
+      "manager": "/system/bin/vold",
+      "manager_sha256": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+      "resizer_sha256": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef"
+     }
+    },
+    "expect": {
+     "value": null
+    }
+   },
+   {
+    "name": "raw mapping",
+    "check": "android",
+    "device": {
+     "encrypted": true,
+     "encryption_state": "encrypted",
+     "encryption_type": "file",
+     "userdata_bytes": 20350763008,
+     "storage": {
+      "NODE": "mmcblk0p75"
+     }
+    },
+    "volume": {
+     "source": "/dev/block/mmcblk0p75",
+     "mapped_bytes": 20350763008,
+     "filesystem_bytes": 20350763008,
+     "filesystem": "f2fs",
+     "uuid": "abababababababababababababababab",
+     "mapping_overhead": 0,
+     "android_growth": {
+      "version": 1,
+      "slave": "mmcblk0p75",
+      "manager": "/system/lib64/libfs_mgr.so",
+      "manager_sha256": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+      "resizer_sha256": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef",
+      "mapping_kind": "raw"
+     }
+    },
+    "expect": {
+     "value": null
+    }
+   },
+   {
+    "name": "raw on /dev",
+    "check": "android",
+    "device": {
+     "encrypted": true,
+     "encryption_state": "encrypted",
+     "encryption_type": "file",
+     "userdata_bytes": 20350763008,
+     "storage": {
+      "NODE": "mmcblk0p75"
+     }
+    },
+    "volume": {
+     "source": "/dev/mmcblk0p75",
+     "mapped_bytes": 20350763008,
+     "filesystem_bytes": 20350763008,
+     "filesystem": "f2fs",
+     "uuid": "abababababababababababababababab",
+     "mapping_overhead": 0,
+     "android_growth": {
+      "version": 1,
+      "slave": "mmcblk0p75",
+      "manager": "/system/lib64/libfs_mgr.so",
+      "manager_sha256": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+      "resizer_sha256": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef",
+      "mapping_kind": "raw"
+     }
+    },
+    "expect": {
+     "value": null
+    }
+   },
+   {
+    "name": "raw on block encryption",
+    "check": "android",
+    "device": {
+     "encrypted": true,
+     "encryption_state": "encrypted",
+     "encryption_type": "block",
+     "userdata_bytes": 20350763008,
+     "storage": {
+      "NODE": "mmcblk0p75"
+     }
+    },
+    "volume": {
+     "source": "/dev/block/mmcblk0p75",
+     "mapped_bytes": 20350763008,
+     "filesystem_bytes": 20350763008,
+     "filesystem": "f2fs",
+     "uuid": "abababababababababababababababab",
+     "mapping_overhead": 0,
+     "android_growth": {
+      "version": 1,
+      "slave": "mmcblk0p75",
+      "manager": "/system/lib64/libfs_mgr.so",
+      "manager_sha256": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+      "resizer_sha256": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef",
+      "mapping_kind": "raw"
+     }
+    },
+    "expect": {
+     "error": "Raw F2FS growth requires the verified userdata mapping / 原始 F2FS 扩容需确认 userdata 映射一致；可包含文件级加密，但不猜测块级加密布局",
+     "exact": true
+    }
+   },
+   {
+    "name": "unknown mapping",
+    "check": "android",
+    "device": {
+     "encrypted": true,
+     "encryption_state": "encrypted",
+     "encryption_type": "file",
+     "userdata_bytes": 20350763008,
+     "storage": {
+      "NODE": "mmcblk0p75"
+     }
+    },
+    "volume": {
+     "source": "/dev/block/dm-45",
+     "mapped_bytes": 20350763008,
+     "filesystem_bytes": 20350763008,
+     "filesystem": "f2fs",
+     "uuid": "abababababababababababababababab",
+     "mapping_overhead": 0,
+     "android_growth": {
+      "version": 1,
+      "slave": "mmcblk0p75",
+      "manager": "/system/lib64/libfs_mgr.so",
+      "manager_sha256": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+      "resizer_sha256": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef",
+      "mapping_kind": "loop"
+     }
+    },
+    "expect": {
+     "error": "Unknown Android growth mapping",
+     "exact": true
+    }
+   },
+   {
+    "name": "other manager",
+    "check": "android",
+    "device": {
+     "encrypted": true,
+     "encryption_state": "encrypted",
+     "encryption_type": "file",
+     "userdata_bytes": 20350763008,
+     "storage": {
+      "NODE": "mmcblk0p75"
+     }
+    },
+    "volume": {
+     "source": "/dev/block/dm-45",
+     "mapped_bytes": 20350763008,
+     "filesystem_bytes": 20350763008,
+     "filesystem": "f2fs",
+     "uuid": "abababababababababababababababab",
+     "mapping_overhead": 0,
+     "android_growth": {
+      "version": 1,
+      "slave": "mmcblk0p75",
+      "manager": "/system/bin/init",
+      "manager_sha256": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+      "resizer_sha256": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef"
+     }
+    },
+    "expect": {
+     "error": "Stock Android pre-mount resize evidence is missing / 缺少原厂 Android 挂载前扩容证据",
+     "exact": true
+    }
+   },
+   {
+    "name": "no resizer hash",
+    "check": "android",
+    "device": {
+     "encrypted": true,
+     "encryption_state": "encrypted",
+     "encryption_type": "file",
+     "userdata_bytes": 20350763008,
+     "storage": {
+      "NODE": "mmcblk0p75"
+     }
+    },
+    "volume": {
+     "source": "/dev/block/dm-45",
+     "mapped_bytes": 20350763008,
+     "filesystem_bytes": 20350763008,
+     "filesystem": "f2fs",
+     "uuid": "abababababababababababababababab",
+     "mapping_overhead": 0,
+     "android_growth": {
+      "version": 1,
+      "slave": "mmcblk0p75",
+      "manager": "/system/lib64/libfs_mgr.so",
+      "manager_sha256": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+     }
+    },
+    "expect": {
+     "error": "Stock Android pre-mount resize evidence is missing / 缺少原厂 Android 挂载前扩容证据",
+     "exact": true
+    }
+   },
+   {
+    "name": "other slave",
+    "check": "android",
+    "device": {
+     "encrypted": true,
+     "encryption_state": "encrypted",
+     "encryption_type": "file",
+     "userdata_bytes": 20350763008,
+     "storage": {
+      "NODE": "mmcblk0p75"
+     }
+    },
+    "volume": {
+     "source": "/dev/block/dm-45",
+     "mapped_bytes": 20350763008,
+     "filesystem_bytes": 20350763008,
+     "filesystem": "f2fs",
+     "uuid": "abababababababababababababababab",
+     "mapping_overhead": 0,
+     "android_growth": {
+      "version": 1,
+      "slave": "mmcblk0p74",
+      "manager": "/system/lib64/libfs_mgr.so",
+      "manager_sha256": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+      "resizer_sha256": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef"
+     }
+    },
+    "expect": {
+     "error": "Stock Android pre-mount resize evidence is missing / 缺少原厂 Android 挂载前扩容证据",
+     "exact": true
+    }
+   },
+   {
+    "name": "version 2",
+    "check": "android",
+    "device": {
+     "encrypted": true,
+     "encryption_state": "encrypted",
+     "encryption_type": "file",
+     "userdata_bytes": 20350763008,
+     "storage": {
+      "NODE": "mmcblk0p75"
+     }
+    },
+    "volume": {
+     "source": "/dev/block/dm-45",
+     "mapped_bytes": 20350763008,
+     "filesystem_bytes": 20350763008,
+     "filesystem": "f2fs",
+     "uuid": "abababababababababababababababab",
+     "mapping_overhead": 0,
+     "android_growth": {
+      "version": 2,
+      "slave": "mmcblk0p75",
+      "manager": "/system/lib64/libfs_mgr.so",
+      "manager_sha256": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+      "resizer_sha256": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef"
+     }
+    },
+    "expect": {
+     "error": "Stock Android pre-mount resize evidence is missing / 缺少原厂 Android 挂载前扩容证据",
+     "exact": true
+    }
+   },
+   {
+    "name": "no proof",
+    "check": "android",
+    "device": {
+     "encrypted": true,
+     "encryption_state": "encrypted",
+     "encryption_type": "file",
+     "userdata_bytes": 20350763008,
+     "storage": {
+      "NODE": "mmcblk0p75"
+     }
+    },
+    "volume": {
+     "source": "/dev/block/dm-45",
+     "mapped_bytes": 20350763008,
+     "filesystem_bytes": 20350763008,
+     "filesystem": "f2fs",
+     "uuid": "abababababababababababababababab",
+     "mapping_overhead": 0
+    },
+    "expect": {
+     "error": "Stock Android pre-mount resize evidence is missing / 缺少原厂 Android 挂载前扩容证据",
+     "exact": true
+    }
+   },
+   {
+    "name": "unencrypted dm",
+    "check": "android",
+    "device": {
+     "encrypted": false,
+     "encryption_state": "unencrypted",
+     "encryption_type": "",
+     "userdata_bytes": 20350763008,
+     "storage": {
+      "NODE": "mmcblk0p75"
+     }
+    },
+    "volume": {
+     "source": "/dev/block/dm-45",
+     "mapped_bytes": 20350763008,
+     "filesystem_bytes": 20350763008,
+     "filesystem": "f2fs",
+     "uuid": "abababababababababababababababab",
+     "mapping_overhead": 0,
+     "android_growth": {
+      "version": 1,
+      "slave": "mmcblk0p75",
+      "manager": "/system/lib64/libfs_mgr.so",
+      "manager_sha256": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+      "resizer_sha256": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef"
+     }
+    },
+    "expect": {
+     "error": "Encrypted preservation requires FBE F2FS with a complete userdata mapping / 加密保数据扩容要求 FBE F2FS 且解密映射完整覆盖 userdata",
+     "exact": true
+    }
+   },
+   {
+    "name": "short mapping",
+    "check": "android",
+    "device": {
+     "encrypted": true,
+     "encryption_state": "encrypted",
+     "encryption_type": "file",
+     "userdata_bytes": 20350763008,
+     "storage": {
+      "NODE": "mmcblk0p75"
+     }
+    },
+    "volume": {
+     "source": "/dev/block/dm-45",
+     "mapped_bytes": 20350758912,
+     "filesystem_bytes": 20350763008,
+     "filesystem": "f2fs",
+     "uuid": "abababababababababababababababab",
+     "mapping_overhead": 0,
+     "android_growth": {
+      "version": 1,
+      "slave": "mmcblk0p75",
+      "manager": "/system/lib64/libfs_mgr.so",
+      "manager_sha256": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+      "resizer_sha256": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef"
+     }
+    },
+    "expect": {
+     "error": "Encrypted preservation requires FBE F2FS with a complete userdata mapping / 加密保数据扩容要求 FBE F2FS 且解密映射完整覆盖 userdata",
+     "exact": true
+    }
+   },
+   {
+    "name": "ext4 dm",
+    "check": "android",
+    "device": {
+     "encrypted": true,
+     "encryption_state": "encrypted",
+     "encryption_type": "file",
+     "userdata_bytes": 20350763008,
+     "storage": {
+      "NODE": "mmcblk0p75"
+     }
+    },
+    "volume": {
+     "source": "/dev/block/dm-45",
+     "mapped_bytes": 20350763008,
+     "filesystem_bytes": 20350763008,
+     "filesystem": "ext4",
+     "uuid": "abababababababababababababababab",
+     "mapping_overhead": 0,
+     "android_growth": {
+      "version": 1,
+      "slave": "mmcblk0p75",
+      "manager": "/system/lib64/libfs_mgr.so",
+      "manager_sha256": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+      "resizer_sha256": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef"
+     }
+    },
+    "expect": {
+     "error": "Encrypted preservation requires FBE F2FS with a complete userdata mapping / 加密保数据扩容要求 FBE F2FS 且解密映射完整覆盖 userdata",
+     "exact": true
+    }
+   }
+  ]
+ }
+}

@@ -14,6 +14,7 @@ import argparse
 import base64
 from datetime import datetime, timezone
 import json
+import os
 from pathlib import Path
 import runpy
 import subprocess
@@ -1348,6 +1349,238 @@ def check_kind(path, fresh):
     return 1 if changed else 0
 
 
+EVIDENCE_DIR = TOP / 'installer/engine/internal/evidence/testdata'
+EVIDENCE_VECTORS = EVIDENCE_DIR / 'vectors.json'
+# mke2fs options of each stored ext4 image (made once; --check reads the stored images)
+EXT4_IMAGES = {
+    'ext4-4k.img.gz': ['-t', 'ext4', '-b', '4096'],
+    'ext4-1k.img.gz': ['-t', 'ext4', '-b', '1024'],
+    'ext3-blockmap.img.gz': ['-t', 'ext3', '-b', '4096'],
+    'ext4-64bit.img.gz': ['-t', 'ext4', '-b', '4096', '-O', '64bit'],
+    'ext4-inline.img.gz': ['-t', 'ext4', '-b', '4096', '-O', 'inline_data'],
+}
+
+
+def ext4_tree(directory):
+    """The installed system's markers, a directory spanning blocks, and files the reader refuses."""
+    files = {
+        'openwrt/etc/mu300/desktop-mode': b'part\n',
+        '.mu300/boot-os': b'openwrt\n',
+        'openwrt/etc/openwrt_release': b"DISTRIB_ID='OpenWrt'\nDISTRIB_RELEASE='25.12.6'\n",
+        'openwrt/lib/modules/6.18.54/extra/sipc-core.ko': b'\x7fELF' + bytes(60) + b'\0vermagic=6.18.54 SMP preempt mod_unload aarch64\0',
+        'openwrt/big.bin': xorshift(91, 60000),
+        'openwrt/four-k.txt': b'x' * 4096,
+        'openwrt/over-four-k.txt': b'y' * 4097,
+        '.mu300/empty': b'',
+    }
+    files.update({f'openwrt/many/entry-{i:03d}': f'{i}\n'.encode() for i in range(300)})
+    for name, data in files.items():
+        path = directory / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    (directory / 'openwrt/etc/link').symlink_to('mu300/desktop-mode')
+    for path in sorted(directory.rglob('*'), reverse=True) + [directory]:
+        os.utime(path, (EPOCH_EXT4, EPOCH_EXT4), follow_symlinks=False)
+
+
+EPOCH_EXT4 = 1796169600
+
+
+def ext4_images():
+    import gzip
+    EVIDENCE_DIR.mkdir(parents=True, exist_ok=True)
+    stored = {}
+    for name, options in EXT4_IMAGES.items():
+        path = EVIDENCE_DIR / name
+        if not path.is_file():
+            with tempfile.TemporaryDirectory() as temp:
+                tree, image = Path(temp) / 'tree', Path(temp) / 'image'
+                tree.mkdir()
+                ext4_tree(tree)
+                subprocess.run(['mke2fs', '-q', '-F', *options, '-U', '01234567-89ab-cdef-0123-456789abcdef',
+                                '-E', 'hash_seed=00112233-4455-6677-8899-aabbccddeeff,root_owner=0:0',
+                                '-L', 'mu300root', '-d', str(tree), str(image), '8M'], check=True,
+                               env={**os.environ, 'E2FSPROGS_FAKE_TIME': str(EPOCH_EXT4)})
+                path.write_bytes(gzip.compress(image.read_bytes(), compresslevel=9, mtime=0))
+        stored[name] = gzip.decompress(path.read_bytes())
+    return stored
+
+
+def evidence_vectors():
+    """backend/install_evidence.py's Ext4Evidence on stored ext4 images, some with a patched superblock."""
+    import hashlib
+    import struct
+    if str(TOP / 'installer') not in sys.path:
+        sys.path.insert(0, str(TOP / 'installer'))
+    from backend.install_evidence import Ext4Evidence
+    images = ext4_images()
+    ops = [['super'], ['file', 'openwrt/etc/mu300/desktop-mode', 4096], ['file', '.mu300/boot-os', 4096],
+           ['file', 'openwrt/etc/openwrt_release', 4096], ['directory', 'openwrt/lib/modules'],
+           ['file', 'openwrt/lib/modules/6.18.54/extra/sipc-core.ko', 2 << 20], ['file', 'openwrt/big.bin', 2 << 20],
+           ['file', 'openwrt/four-k.txt', 4096], ['file', 'openwrt/over-four-k.txt', 4096], ['file', '.mu300/empty', 4096],
+           ['file', 'openwrt/etc/link', 4096], ['file', 'openwrt/etc/missing', 4096], ['directory', 'openwrt/many'],
+           ['file', 'openwrt/many/entry-299', 4096], ['file', 'openwrt/etc', 4096], ['directory', '.mu300/boot-os']]
+
+    def patched(image, patches):
+        data = bytearray(image)
+        for at, value in patches:
+            data[at:at + len(bytes.fromhex(value))] = bytes.fromhex(value)
+        return bytes(data)
+
+    def incompat(image, extra):
+        value = struct.unpack_from('<I', image, 1024 + 96)[0] | extra
+        return [[1024 + 96, struct.pack('<I', value).hex()]]
+
+    def outcome(image, capacity, pending, ops):
+        def read(offset, length):
+            return image[offset:offset + length]
+        try:
+            fs = Ext4Evidence(read, capacity, pending_journal=pending)
+        except Exception as error:  # noqa: BLE001 - the vector records what Python does
+            return {'init': {'error': str(error), 'exact': type(error) is ValueError}}
+        results = []
+        for op in ops:
+            try:
+                if op[0] == 'super':
+                    value = {'sha256': hashlib.sha256(fs.super).hexdigest(), 'needs_recovery': fs.needs_recovery,
+                             'limit': fs.filesystem_limit}
+                elif op[0] == 'file':
+                    data = fs.file(op[1], limit=op[2])
+                    value = {'sha256': hashlib.sha256(data).hexdigest(), 'bytes': len(data)}
+                else:
+                    value = {'names': sorted(fs.directory(op[1]))}
+                results.append({'value': value})
+            except Exception as error:  # noqa: BLE001
+                results.append({'error': str(error), 'exact': type(error) is ValueError})
+        return {'init': {'value': 'ok'}, 'results': results}
+    vectors = []
+    for name, image in images.items():
+        vectors.append({'name': name, 'image': name, 'patches': [], 'capacity': len(image), 'pending_journal': False,
+                        'ops': ops, 'expect': outcome(image, len(image), False, ops)})
+    base = images['ext4-4k.img.gz']
+    sizes = {'capacity below the filesystem': (len(base) - 4096, False, []),
+             'journal needs recovery': (len(base), False, incompat(base, 4)),
+             'journal recovery allowed': (len(base), True, incompat(base, 4)),
+             'filesystem errors': (len(base), False, [[1024 + 58, '0200']]),
+             'zero identity': (len(base), False, [[1024 + 104, '00' * 16]]),
+             'no ext4 magic': (len(base), False, [[1024 + 56, '0000']]),
+             'unsupported incompat': (len(base), False, incompat(base, 0x10000)),
+             'block size 8k': (len(base), False, [[1024 + 24, '03000000']]),
+             'odd inode size': (len(base), False, [[1024 + 88, '8100']])}
+    for label, (capacity, pending, patches) in sizes.items():
+        image = patched(base, patches)
+        vectors.append({'name': 'ext4-4k: ' + label, 'image': 'ext4-4k.img.gz', 'patches': patches,
+                        'capacity': capacity, 'pending_journal': pending, 'ops': ops[:3],
+                        'expect': outcome(image, capacity, pending, ops[:3])})
+    return {'ext4': vectors}
+
+REMOVAL_DIR = TOP / 'installer/engine/internal/removal'
+REMOVAL_VECTORS = REMOVAL_DIR / 'testdata/vectors.json'
+
+
+def removal_worker():
+    """backend/uninstall_worker.py's WORKER (the growth functions included): the device worker the Go engine
+    embeds as internal/removal/worker.sh."""
+    if str(TOP / 'installer') not in sys.path:
+        sys.path.insert(0, str(TOP / 'installer'))
+    from backend.uninstall_worker import WORKER
+    return WORKER
+
+
+def removal_vectors():
+    """backend/uninstall_boot.py's build: the one-shot maintenance boot of a removal, described once decoded
+    (its LZ4 bytes differ, contract D23)."""
+    if str(TOP / 'installer') not in sys.path:
+        sys.path.insert(0, str(TOP / 'installer'))
+    from backend.uninstall_boot import build
+    template = load_gz('generic-template.img.gz')
+    nl = chr(10)
+    standard = nl.join(['#!/bin/sh', 'persist() {', '    echo "$1" >> /persist.log', '}', 'log() { :; }',
+                        'setup_usb_gadget() { :; }', 'mount_basics', 'ROOT_OFFSET=$(find_root_offset)', 'mount_root',
+                        'exec switch_root /newroot /sbin/init', ''])
+    native = nl.join(['#!/bin/sh', '# U30PRO-MU300 storage bootstrap', 'log() { :; }', 'prepare_storage',
+                      "log 'stage=storage-ready'", 'mount_root', ''])
+    inits = {'standard': standard, 'crlf': standard.replace(nl, chr(13) + nl), 'native': native,
+             'anchor twice': standard + 'ROOT_OFFSET=1' + nl, 'no anchor': standard.replace(nl + 'ROOT_OFFSET=', nl + 'OFFSET='),
+             'no persist': standard.replace('persist() {', 'persisted() {'), 'not a script': standard[2:]}
+    tools = [{'name': 'openwrt-uninstall/tools/sbin/resize.f2fs', 'data': {'kind': 'xorshift', 'seed': 95, 'size': 3000}},
+             {'name': 'openwrt-uninstall/request', 'data': {'kind': 'hex', 'hex': b'cid:mmcblk0\n'.hex()}}]
+    cases = [('standard', 'standard', [], 'a'), ('standard with files', 'standard', tools, 'b'),
+             ('crlf init', 'crlf', [], 'a'), ('native slot a', 'native', tools, 'a'), ('native without slot', 'native', [], ''),
+             ('anchor twice', 'anchor twice', [], 'a'), ('no anchor', 'no anchor', [], 'a'),
+             ('no persist', 'no persist', [], 'a'), ('init not a script', 'not a script', [], 'a')]
+    vectors = []
+    for name, init, files, slot in cases:
+        payload = payload_spec(97, 9000, [{'name': 'init', 'data': {'kind': 'hex', 'hex': inits[init].encode().hex()},
+                                           'mode': 0o100755}])
+        def run(payload=payload, files=files, slot=slot):
+            base = BOOT['generic_image'](template, generic_payload_of(payload))
+            return describe_boot(build(base, 'mu300', {f['name']: materialize(f['data']) for f in files},
+                                       android_slot=slot or None))
+        vectors.append({'name': name, 'payload': payload, 'files': files, 'slot': slot, 'expect': boot_outcome(run)})
+    from backend.uninstall import device_layout
+    from backend.uninstall_growth import eligible, android_eligible, raw_android_shape
+    import hashlib
+    fake = runpy.run_path(str(TOP / 'installer/conformance/device.py'))
+    start = fake['USERDATA_START']
+    layouts = {
+        'adjacent root': [('userdata', start, 39747584), ('mu300root', 52023296, 8388608)],
+        'root after a gap': [('userdata', start, 39747584 - 2097152), ('mu300root', 52023296, 8388608)],
+        'small root': [('userdata', start, 39747584), ('mu300root', 52023296, 4194304 - 2048)],
+        'misaligned root': [('userdata', start, 39747584), ('mu300root', 52023296 + 8, 8388608 - 2048)],
+        'no root': [('userdata', start, 39747584)],
+        'two roots': [('userdata', start, 39747584), ('mu300root', 52023296, 4194304),
+                      ('mu300root', 56217600, 4194304)]}
+    gpt_vectors = []
+    for name, parts in layouts.items():
+        first, last = fake['gpt'](fake['U30AIR'] + parts, 'FUSIONCONF01')
+        def run(first=first, last=last):
+            (a, b), target, root, expands = device_layout((first, last), fake['DISK_SECTORS'], 'mu300root')
+            return {'first': hashlib.sha256(a).hexdigest(), 'last': hashlib.sha256(b).hexdigest(),
+                    'target': target, 'root': root, 'expands': expands}
+        gpt_vectors.append({'name': name, 'first': base64.b64encode(zlib_pack(first)).decode(),
+                            'last': base64.b64encode(zlib_pack(last)).decode(), 'sectors': fake['DISK_SECTORS'],
+                            'expect': boot_outcome(run)})
+    plain = {'encrypted': False, 'encryption_state': 'unencrypted', 'encryption_type': '', 'userdata_bytes': 20350763008,
+             'storage': {'NODE': 'mmcblk0p75'}}
+    fbe = {'encrypted': True, 'encryption_state': 'encrypted', 'encryption_type': 'file', 'userdata_bytes': 20350763008,
+           'storage': {'NODE': 'mmcblk0p75'}}
+    direct = {'source': '/dev/block/mmcblk0p75', 'mapped_bytes': 20350763008, 'filesystem_bytes': 20350763008,
+              'filesystem': 'f2fs', 'uuid': 'ab' * 16, 'mapping_overhead': 0}
+    proof = {'version': 1, 'slave': 'mmcblk0p75', 'manager': '/system/lib64/libfs_mgr.so', 'manager_sha256': 'cd' * 32,
+             'resizer_sha256': 'ef' * 32}
+    mapped = dict(direct, source='/dev/block/dm-45', android_growth=proof)
+    checks = [
+        ('eligible', 'plain f2fs', plain, direct), ('eligible', 'plain ext4', plain, dict(direct, filesystem='ext4')),
+        ('eligible', 'encrypted', fbe, direct), ('eligible', 'unconfirmed encryption', dict(plain, encrypted=None), direct),
+        ('eligible', 'mapped', plain, dict(direct, source='/dev/block/dm-45')),
+        ('eligible', 'overhead', plain, dict(direct, mapping_overhead=4096)),
+        ('eligible', 'zero uuid', plain, dict(direct, uuid='0' * 32)), ('eligible', 'btrfs', plain, dict(direct, filesystem='btrfs')),
+        ('android', 'fbe dm', fbe, mapped), ('android', 'vold manager', fbe, dict(mapped, android_growth=dict(proof, manager='/system/bin/vold'))),
+        ('android', 'raw mapping', fbe, dict(direct, android_growth=dict(proof, mapping_kind='raw'))),
+        ('android', 'raw on /dev', fbe, dict(direct, source='/dev/mmcblk0p75', android_growth=dict(proof, mapping_kind='raw'))),
+        ('android', 'raw on block encryption', dict(fbe, encryption_type='block'), dict(direct, android_growth=dict(proof, mapping_kind='raw'))),
+        ('android', 'unknown mapping', fbe, dict(mapped, android_growth=dict(proof, mapping_kind='loop'))),
+        ('android', 'other manager', fbe, dict(mapped, android_growth=dict(proof, manager='/system/bin/init'))),
+        ('android', 'no resizer hash', fbe, dict(mapped, android_growth={k: v for k, v in proof.items() if k != 'resizer_sha256'})),
+        ('android', 'other slave', fbe, dict(mapped, android_growth=dict(proof, slave='mmcblk0p74'))),
+        ('android', 'version 2', fbe, dict(mapped, android_growth=dict(proof, version=2))),
+        ('android', 'no proof', fbe, dict(mapped, android_growth=None)),
+        ('android', 'unencrypted dm', plain, mapped), ('android', 'short mapping', fbe, dict(mapped, mapped_bytes=20350763008 - 4096)),
+        ('android', 'ext4 dm', fbe, dict(mapped, filesystem='ext4'))]
+    eligibility = []
+    for kind, name, dev, volume in checks:
+        volume = {k: v for k, v in volume.items() if v is not None}
+        function = eligible if kind == 'eligible' else android_eligible
+        eligibility.append({'name': name, 'check': kind, 'device': dev, 'volume': volume,
+                            'expect': boot_outcome(lambda f=function, d=dev, v=volume: f(d, v))})
+    return {'build': vectors, 'device_layout': gpt_vectors, 'eligibility': eligibility}
+
+
+def zlib_pack(data):
+    import zlib
+    return zlib.compress(data, 9)
+
 def check_storage():
     stored = json.loads(STORAGE_VECTORS.read_text(encoding='utf-8'))['vectors']
     fresh = storage_vectors()
@@ -1384,13 +1617,21 @@ def check():
     print(f'{SIG_VECTORS.name}: {len(data["vectors"])} vectors, {len(changed)} changed')
     return ((1 if changed else 0) | check_profile() | check_bundle() | check_boot() | check_storage() |
             check_kind(TRANSPORT_VECTORS, transport_vectors()) | check_kind(DESKTOP_VECTORS, desktop_vectors()) |
-            check_kind(MU300_VECTORS, mu300_vectors()))
+            check_kind(MU300_VECTORS, mu300_vectors()) | check_kind(EVIDENCE_VECTORS, evidence_vectors()) |
+            check_kind(REMOVAL_VECTORS, removal_vectors()) | check_worker())
+
+
+def check_worker():
+    stored = (REMOVAL_DIR / 'worker.sh').read_bytes()
+    same_worker = stored == removal_worker().encode()
+    print(f'worker.sh: {"same as" if same_worker else "DIFFERS from"} backend/uninstall_worker.py WORKER')
+    return 0 if same_worker else 1
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('kind', nargs='?', choices=('sig', 'profile', 'bundle', 'boot', 'storage', 'transport', 'desktop',
-                                                'mu300'))
+                                                'mu300', 'evidence', 'removal'))
     ap.add_argument('--check', action='store_true')
     ap.add_argument('--release-index', help='directory with a signed fusion-index.json')
     ap.add_argument('--extension-catalog', help='directory with a signed fusion-extensions.json')
@@ -1420,6 +1661,13 @@ def main(argv=None):
         return 0
     if args.kind == 'mu300':
         write(MU300_VECTORS, mu300_vectors())
+        return 0
+    if args.kind == 'evidence':
+        write(EVIDENCE_VECTORS, evidence_vectors())
+        return 0
+    if args.kind == 'removal':
+        (REMOVAL_DIR / 'worker.sh').write_bytes(removal_worker().encode())
+        write(REMOVAL_VECTORS, removal_vectors())
         return 0
     ap.error('give a kind or --check')
 

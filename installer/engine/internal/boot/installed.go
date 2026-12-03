@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"hash/crc32"
+	"sort"
 	"strings"
 	"unicode/utf8"
 
@@ -254,4 +255,50 @@ func trailerEntries(data []byte, fn func(Entry) error) error {
 		at = (at + size + 3) &^ 3
 	}
 	return nil
+}
+
+// RamdiskEntries hands each file of every LZ4 frame of RAM to FN, with backend/uninstall_boot.py's rules
+// (archives, entries).
+func RamdiskEntries(ram []byte, fn func(Entry) error) error {
+	return installedArchives(ram, func(archive []byte) error { return trailerEntries(archive, fn) })
+}
+
+// UninstallOverlay is backend/uninstall_boot.py's overlay: FILES (in their order) and their parent
+// directories (openwrt-uninstall always, private) as one newc archive, compressed into an LZ4 legacy
+// frame by the engine's own compressor (contract D23). init and the maintenance tools are executable.
+func UninstallOverlay(files []OverlayFile) ([]byte, error) {
+	directories := map[string]bool{"openwrt-uninstall": true}
+	for _, f := range files {
+		parts := strings.Split(f.Name, "/")
+		for i := 1; i < len(parts); i++ {
+			directories[strings.Join(parts[:i], "/")] = true
+		}
+	}
+	names := make([]string, 0, len(directories))
+	for name := range directories {
+		names = append(names, name)
+	}
+	sort.Slice(names, func(i, j int) bool {
+		a, b := strings.Count(names[i], "/"), strings.Count(names[j], "/")
+		if a != b {
+			return a < b
+		}
+		return names[i] < names[j]
+	})
+	var data []byte
+	index := 1
+	for _, name := range names {
+		data = append(data, record(name, nil, 0o040000|0o700, index)...)
+		index++
+	}
+	for _, f := range files {
+		mode := 0o100600
+		if f.Name == "init" || strings.HasPrefix(f.Name, "openwrt-uninstall/tools/") {
+			mode = 0o100755
+		}
+		data = append(data, record(f.Name, f.Data, mode, index)...)
+		index++
+	}
+	data = append(data, record("TRAILER!!!", nil, 0, index)...)
+	return LZ4Legacy(data)
 }

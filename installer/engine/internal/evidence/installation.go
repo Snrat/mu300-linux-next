@@ -1,0 +1,379 @@
+package evidence
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/boot"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/gpt"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
+)
+
+// Installation is what inspect_installation needs of the operation (the adapter).
+type Installation struct {
+	Client  *adb.Client
+	Storage storage.Inventory // the device's storage inventory (with ROOT, ROOT_START, ROOT_SIZE)
+	Slot    string            // Android's slot, "_a" or "_b"
+	Native  bool              // a U30 Pro / F50 Pro package: a staged maintenance boot is recognized
+	// ReadGPT reads the disk's partition tables again.
+	ReadGPT func() (*gpt.Space, error)
+	// BootBackup, when set, is the original Linux boot (a checksummed backup) to read instead of the
+	// live one, whose signature an interrupted, verified write may have replaced.
+	BootBackup []byte
+	// Recovery, when set, allows a pending ext4 journal: it holds the device locks while Android's
+	// e2fsck replays only the journal, and releases them with the function it returns.
+	Recovery func() (func(), error)
+	// Notice reports a notice code to the frontend.
+	Notice func(code string)
+}
+
+func digest(data []byte) string { s := sha256.Sum256(data); return hex.EncodeToString(s[:]) }
+
+var openwrtIdentity = regexp.MustCompile(`(?m)^DISTRIB_ID=['"]OpenWrt['"]$`)
+var backupRead = regexp.MustCompile(`^dd if=/dev/block/by-name/boot_[ab] bs=(\d+)(?: skip=(\d+))? count=(\d+) 2>/dev/null$`)
+
+// Inspect is install_evidence.inspect_installation: fresh, device-bound proof of a completed OpenWrt
+// installation in ROOT (both GPT copies already validated by the caller): the partition idle, the
+// installed Linux boot in the other slot with a completed internal-partition route, and the system's
+// marker files in its ext4. Any doubt is RecoveryRequired; nothing is changed, except that a pending
+// journal of a proven installation is replayed when Recovery is given.
+func (in Installation) Inspect(root Root) (*omap.Map, error) {
+	proof, err := in.inspect(root)
+	if err == nil {
+		return proof, nil
+	}
+	switch pyerr.Kind(err) {
+	case "ValueError", "KeyError", "TypeError":
+		return nil, pyerr.Recovery("Cannot verify the OpenWrt installation on this device / 无法核实设备上的 OpenWrt 安装；分区布局未修改: %s", err.Error())
+	}
+	return nil, err
+}
+
+func (in Installation) inspect(root Root) (*omap.Map, error) {
+	c, s := in.Client, in.Storage
+	disk, err := storage.DiskNode(s.String("NODE"))
+	if err != nil {
+		return nil, err
+	}
+	region := root.Layout == Layout
+	node := disk
+	if !region {
+		if node, err = storage.PartNode(disk, root.N); err != nil {
+			return nil, err
+		}
+	}
+	capacity := (root.End - root.Start + 1) * 512
+	if region {
+		if s.String("ROOT_LAYOUT") != Layout {
+			return nil, pyerr.Value("Raw root is not an upstream MU300 layout")
+		}
+		space, err := in.ReadGPT()
+		if err != nil {
+			return nil, err
+		}
+		if _, err := Geometry(space, root.Start, capacity/512); err != nil {
+			return nil, err
+		}
+	}
+	if s.String("ROOT") != node || s.Int("ROOT_START") != root.Start || s.Int("ROOT_SIZE")*512 != capacity {
+		return nil, pyerr.Value("Kernel OpenWrt node differs from verified GPT; reboot Android / 内核分区节点与 GPT 不符，请重启 Android")
+	}
+	// Android must not have the target mounted or mapped; only metadata of this partition is read
+	script := IdleScript(disk)
+	if !region {
+		script = "set -e; n=" + node + "; h=$(ls -A /sys/class/block/$n/holders); " +
+			"d=$(cat /sys/class/block/$n/dev); " +
+			"m=$(awk -v n=\"$d\" '$3==n {print \"BUSY\"}' /proc/self/mountinfo); " +
+			"if [ -z \"$h$m\" ]; then echo IDLE; else echo BUSY; fi"
+	}
+	idle, err := c.Shell(script, true, adb.DefaultTimeout)
+	if err != nil {
+		return nil, err
+	}
+	if pystr.Strip(idle) != "IDLE" {
+		return nil, pyerr.Value("OpenWrt partition is mounted or mapped / OpenWrt 分区仍被挂载或映射，请先释放占用")
+	}
+	slot := strings.TrimPrefix(in.Slot, "_")
+	other := "b"
+	if slot == "b" {
+		other = "a"
+	}
+	readBoot := func(command string) ([]byte, error) { return c.Read(command, -1) }
+	var bootSize int64
+	if in.BootBackup == nil {
+		out, err := c.Shell("blockdev --getsize64 /dev/block/by-name/boot_"+other, true, adb.DefaultTimeout)
+		if err != nil {
+			return nil, err
+		}
+		if bootSize, err = strconv.ParseInt(pystr.Strip(out), 10, 64); err != nil {
+			return nil, pyerr.Value("invalid literal for int() with base 10: %s", pystr.Repr(pystr.Strip(out)))
+		}
+	} else {
+		bootSize = int64(len(in.BootBackup))
+		readBoot = func(command string) ([]byte, error) {
+			m := backupRead.FindStringSubmatch(command)
+			if m == nil {
+				return nil, pyerr.Value("Unsupported backup metadata read")
+			}
+			bs, _ := strconv.ParseInt(m[1], 10, 64)
+			skip, _ := strconv.ParseInt("0"+m[2], 10, 64)
+			count, _ := strconv.ParseInt(m[3], 10, 64)
+			from, to := min(bs*skip, bootSize), min(bs*(skip+count), bootSize)
+			return in.BootBackup[from:to], nil
+		}
+	}
+	native := in.Native && !region
+	info, err := boot.InspectLinux(readBoot, bootSize, "mu300", other, native)
+	if err != nil {
+		return nil, err
+	}
+	start := 4096 + (info.KernelBytes+4095)&^4095
+	size, count := info.RamdiskBytes, (info.RamdiskBytes+4095)/4096
+	ram, err := readBoot(fmt.Sprintf("dd if=/dev/block/by-name/boot_%s bs=4096 skip=%d count=%d 2>/dev/null", other, start/4096, count))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(ram)) != count*4096 {
+		return nil, pyerr.Value("Incomplete installed ramdisk")
+	}
+	files := map[string][]byte{}
+	wanted := map[string]bool{"init": true, "etc/mu300-android-slot": true, "etc/mu300-desktop-root-mode": true,
+		"etc/mu300-desktop-identity": true, "etc/mu300-desktop-prepare": true}
+	err = boot.RamdiskEntries(ram[:size], func(e boot.Entry) error {
+		if wanted[e.Name] {
+			if e.Mode&0o170000 != 0o100000 || len(e.Data) > 256<<10 {
+				return pyerr.Value("Unsupported installed boot evidence")
+			}
+			files[e.Name] = e.Data
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	trim := func(b []byte) []byte { return bytes.Trim(b, " \t\n\r\v\f") }
+	init := files["init"]
+	upstream := false
+	type marker struct {
+		path     string
+		expected []byte // nil: any value
+	}
+	var paths []marker
+	switch {
+	case info.Maintenance:
+		// a new removal backs up today's state; the old maintenance image identifies only the inactive boot
+		if !bytes.Contains(init, []byte("# U30PRO-MU300 storage bootstrap")) ||
+			!bytes.Contains(init, []byte("exec /bin/busybox sh /openwrt-uninstall/worker.sh")) ||
+			string(trim(files["etc/mu300-android-slot"])) != slot {
+			return nil, pyerr.Value("Unrecognized native maintenance boot / 无法识别本机维护启动镜像")
+		}
+		paths = []marker{{"openwrt/etc/mu300/desktop-mode", []byte("part")}, {".mu300/boot-os", nil},
+			{"openwrt/etc/openwrt_release", nil}, {"openwrt/etc/mu300/platform", []byte("u30pro")}}
+	case bytes.Contains(init, []byte("is_mu300root()")) && bytes.Contains(init, []byte("find_root_offset()")):
+		upstream = true
+		paths = []marker{{".mu300/boot-os", nil}}
+	default:
+		// install-part boots keep their mode after a successful install; the root's markers tell them apart
+		mode := string(trim(files["etc/mu300-desktop-root-mode"]))
+		_, preparing := files["etc/mu300-desktop-prepare"]
+		if mode != "part" && mode != "install-part" || preparing || !bytes.Contains(init, []byte("/etc/mu300-desktop-storage.sh")) {
+			return nil, pyerr.Value("Installed MU300 boot has no completed internal-partition route / 已安装的 MU300 启动镜像未确认完成内置分区安装")
+		}
+		paths = []marker{{"openwrt/etc/mu300/desktop-mode", []byte("part")}, {".mu300/boot-os", nil},
+			{"openwrt/etc/openwrt_release", nil}}
+	}
+	read := func(offset, length int64) ([]byte, error) {
+		base := int64(0)
+		if region {
+			base = root.Start * 512
+		}
+		begin, end := (base+offset)/512, (base+offset+length+511)/512
+		raw, err := c.Read(fmt.Sprintf("dd if=/dev/block/%s bs=512 skip=%d count=%d 2>/dev/null", node, begin, end-begin), -1)
+		if err != nil {
+			return nil, err
+		}
+		if int64(len(raw)) != (end-begin)*512 {
+			return nil, pyerr.Value("Incomplete OpenWrt partition read")
+		}
+		return raw[offset%512 : offset%512+length], nil
+	}
+	fs, err := NewExt4(read, capacity, in.Recovery != nil)
+	if err != nil {
+		return nil, err
+	}
+	if region && !upstream {
+		return nil, pyerr.Value("Raw region boot does not implement the upstream layout")
+	}
+	if region && fs.FilesystemLimit() != capacity {
+		return nil, pyerr.Value("Raw MU300 extent does not match its filesystem size / MU300 裸区域范围与文件系统容量不符")
+	}
+	os := ""
+	if upstream {
+		if !region {
+			space, err := in.ReadGPT()
+			if err != nil {
+				return nil, err
+			}
+			found, err := Headers(c, disk, space)
+			if err != nil {
+				return nil, err
+			}
+			if len(found) > 0 {
+				return nil, pyerr.Value("Both an upstream raw root and a GPT root exist / 同时存在上游裸区域系统和 GPT 系统，不能自动选择卸载目标")
+			}
+		}
+		if string(bytes.TrimRight(fs.Super[120:136], "\x00")) != "mu300root" {
+			return nil, pyerr.Value("Upstream ext4 label is not exactly mu300root")
+		}
+		value, err := fs.File(".mu300/boot-os", 4096)
+		if err != nil {
+			return nil, err
+		}
+		value = trim(value)
+		for i, b := range value {
+			if b >= 0x80 { // bytes.decode('ascii'): a UnicodeDecodeError, which is a ValueError
+				return nil, pyerr.Value("'ascii' codec can't decode byte 0x%02x in position %d: ordinal not in range(128)", b, i)
+			}
+		}
+		os = string(value)
+		names, err := MarkerPaths(os)
+		if err != nil {
+			return nil, err
+		}
+		paths = nil
+		for _, name := range names {
+			paths = append(paths, marker{name, nil})
+		}
+	}
+	markers := omap.New()
+	for _, m := range paths {
+		value, err := fs.File(m.path, 4096)
+		if err != nil {
+			return nil, err
+		}
+		value = trim(value)
+		if m.expected != nil && !bytes.Equal(value, m.expected) {
+			return nil, pyerr.Value("Installed marker differs / 安装标记内容不符: %s", m.path)
+		}
+		if strings.HasSuffix(m.path, "openwrt_release") && !openwrtIdentity.Match(value) {
+			return nil, pyerr.Value("OpenWrt distribution identity is missing / 缺少 OpenWrt 系统身份信息")
+		}
+		if m.path == ".mu300/boot-os" {
+			allowed := map[string]bool{"android": true, "openwrt": true}
+			if upstream {
+				allowed = map[string]bool{"openwrt": true, "openwrt-luci": true}
+			}
+			if !allowed[string(value)] {
+				return nil, pyerr.Value("MU300 boot selector is unsupported / MU300 启动选择标记不受支持")
+			}
+		}
+		markers.Set(m.path, digest(value))
+	}
+	if fs.NeedsRecovery {
+		return in.replayJournal(root, region, node, disk, capacity, fs, read)
+	}
+	proof := omap.Of("version", 1, "boot_header_sha256", info.HeaderSHA256, "ramdisk_sha256", digest(ram[:size]),
+		"superblock_sha256", digest(fs.Super), "markers", markers)
+	if info.Maintenance {
+		proof.Set("maintenance", true)
+	}
+	if upstream {
+		proof.Set("upstream_os", os)
+	}
+	if region {
+		header, err := read(0, 4096)
+		if err != nil {
+			return nil, err
+		}
+		proof.Set("region_header_sha256", digest(header))
+	}
+	return proof, nil
+}
+
+// replayJournal lets Android's e2fsck replay only the journal of the proven installation, under the
+// device locks, then reads everything again. The stable markers, Linux boot and GPT ownership were
+// checked before; a partition is never replayed merely for its name.
+func (in Installation) replayJournal(root Root, region bool, node, disk string, capacity int64, fs *Ext4,
+	read func(offset, length int64) ([]byte, error)) (*omap.Map, error) {
+	release, err := in.Recovery()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	layout, err := in.ReadGPT()
+	if err != nil {
+		return nil, err
+	}
+	changed := pyerr.Value("Partition geometry changed before journal recovery / 日志回放前分区边界发生变化")
+	if region {
+		found, err := Geometry(layout, root.Start, capacity/512)
+		if err != nil {
+			return nil, err
+		}
+		if found.Start != root.Start || found.End != root.End || found.Name != root.Name {
+			return nil, changed
+		}
+	} else {
+		matching := 0
+		for _, p := range layout.Parts {
+			if p.N == root.N {
+				matching++
+				if p.Start != root.Start || p.End != root.End || p.Name != root.Name {
+					return nil, changed
+				}
+			}
+		}
+		if matching != 1 {
+			return nil, changed
+		}
+	}
+	current, err := read(1024, 1024)
+	if err != nil {
+		return nil, err
+	}
+	if !bytes.Equal(current, fs.Super) {
+		return nil, pyerr.Value("OpenWrt metadata changed before journal recovery / 日志回放前 OpenWrt 元数据发生变化")
+	}
+	if in.Notice != nil {
+		in.Notice("uninstall_journal_recovery")
+	}
+	script := "set -eu; n=" + node + "; " +
+		"[ \"$(readlink -f /dev/block/by-name/mu300root 2>/dev/null || true)\" = /dev/block/$n ]" +
+		"; [ -z \"$(ls -A /sys/class/block/$n/holders)\" ]; " +
+		"d=$(cat /sys/class/block/$n/dev); " +
+		"! awk -v n=\"$d\" '$3==n {found=1} END {exit !found}' /proc/self/mountinfo; " +
+		"[ \"$(blockdev --getsize64 /dev/block/$n)\" = " + strconv.FormatInt(capacity, 10) + " ]; " +
+		"[ -x /system/bin/e2fsck ]; " +
+		"rc=0; /system/bin/e2fsck -p -E journal_only /dev/block/$n </dev/null || rc=$?; " +
+		"[ \"$rc\" = 0 ] || [ \"$rc\" = 1 ]; sync"
+	if region {
+		script = JournalScript(disk, root.Start, capacity)
+	}
+	if _, err := in.Client.Shell(script, true, 120*time.Second); err != nil {
+		switch pyerr.Kind(err) {
+		case "ConnectionError", "AdbCommandError", "OSError":
+			return nil, pyerr.Recovery("OpenWrt journal recovery did not complete; no partition layout was changed / OpenWrt 日志回放未完成，分区布局未修改: %s", err.Error())
+		}
+		return nil, err
+	}
+	after, err := read(1024, 1024)
+	if err != nil {
+		return nil, err
+	}
+	if !bytes.Equal(after[104:120], fs.Super[104:120]) {
+		return nil, pyerr.Value("Filesystem identity changed during journal recovery / 日志回放期间文件系统身份变化")
+	}
+	again := in
+	again.Recovery = nil
+	return again.Inspect(root)
+}
