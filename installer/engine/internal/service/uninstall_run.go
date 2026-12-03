@@ -418,7 +418,38 @@ func (u *uninstaller) arm(device probe.Device) error {
 	action, _ := meta["action"].(string)
 	var tools []removal.File
 	if strings.HasPrefix(action, "grow-") {
-		return pyerr.Value("The Go engine does not keep Android data during a removal yet / Go 引擎尚未支持卸载时保留 Android 数据")
+		volume, err := removal.Volume(c, device, false)
+		if err != nil {
+			return err
+		}
+		if action == "grow-android-f2fs" {
+			if volume, err = removal.InspectAndroidGrowth(c, device, volume, "dm"); err != nil {
+				return err
+			}
+		}
+		if err := removal.PreservationEligible(device, volume, action); err != nil {
+			return err
+		}
+		saved := mapOf(meta["volume"])
+		for _, k := range []string{"uuid", "source", "filesystem", "filesystem_bytes"} {
+			if !same(volume.Value(k), saved[k]) {
+				return pyerr.Recovery("Android data changed; create a new removal plan / Android data 已变化，请重新生成卸载计划")
+			}
+		}
+		if action == "grow-android-f2fs" {
+			if jsonText(volume.Value("android_growth")) != jsonText(saved["android_growth"]) {
+				return pyerr.Recovery("Stock Android resize tools changed; review removal plan / 原厂 Android 扩容程序已变化，请重新核对卸载计划")
+			}
+		} else if tools, err = removal.GrowthTools(stringValue(mapOf(r["package"])["path"]), stringValue(volume.Value("filesystem"))); err != nil {
+			return err
+		}
+		hashes := map[string]any{}
+		for _, t := range tools {
+			hashes[t.Name] = sha(t.Data)
+		}
+		if jsonText(hashes) != jsonText(mapOf(meta["tool_hashes"])) {
+			return pyerr.Recovery("Preservation tools changed; review removal plan / 保数据工具已变化，需重新核对卸载计划")
+		}
 	}
 	if retrySHA == "" {
 		out, err := u.shell("blockdev --getsize64 /dev/block/by-name/boot_"+other, adb.DefaultTimeout)
@@ -717,15 +748,71 @@ func (u *uninstaller) run() error {
 			return err
 		}
 	}
-	if plan.Truthy(u.r["uninstall_android_growth_attempted"]) || u.resumeGrowth && strings.HasPrefix(stringValue(u.meta["action"]), "grow-") ||
-		u.meta["action"] == "grow-android-f2fs" {
-		return pyerr.Value("The Go engine does not keep Android data during a removal yet / Go 引擎尚未支持卸载时保留 Android 数据")
+	growth := u.growth()
+	if plan.Truthy(u.r["uninstall_android_growth_attempted"]) {
+		booted, err := growth.restore(device)
+		if err != nil {
+			return err
+		}
+		if booted {
+			// Android still runs the maintenance boot (its own boot already restored): restart once more
+			u.r["uninstall_wait_boot_id"] = device.Value("boot_id")
+			if err := u.ctx.Store.Save(u.r); err != nil {
+				return err
+			}
+			if err := u.ctx.Stage("uninstall_offline", "waiting_device", map[string]any{"reboot_manually": false}); err != nil {
+				return err
+			}
+			if _, err := u.client().Call(adb.DefaultTimeout, true, "reboot"); err != nil {
+				switch pyerr.Kind(err) {
+				case "ConnectionError", "AdbCommandError", "OSError", "TimeoutError", "TimeoutExpired":
+					u.ctx.Log("Expected ADB loss returning from Android growth maintenance", "info", "uninstall")
+				default:
+					return err
+				}
+			}
+			return u.run()
+		}
 	}
 	if u.resumeGrowth {
 		u.resumeGrowth = false
 		delete(u.r, "uninstall_recheck")
+		if strings.HasPrefix(stringValue(u.meta["action"]), "grow-") {
+			again, err := u.rearmGrowth(device)
+			if err != nil {
+				return err
+			}
+			if again {
+				return u.run()
+			}
+		}
+	}
+	if u.meta["action"] == "grow-android-f2fs" && !plan.Truthy(u.r["uninstall_android_growth_attempted"]) {
+		volume, err := removal.Volume(u.client(), device, true)
+		if err != nil {
+			return err
+		}
+		if intField(volume.Value("mapped_bytes"))-intField(volume.Value("filesystem_bytes")) > 4<<20 {
+			if volume, err = removal.InspectAndroidGrowth(u.client(), device, volume, "dm"); err != nil {
+				return err
+			}
+			if err := removal.PreservationEligible(device, volume, "grow-android-f2fs"); err != nil {
+				return err
+			}
+			if !same(volume.Value("uuid"), mapOf(u.meta["volume"])["uuid"]) {
+				return pyerr.Recovery("Android filesystem identity changed / Android 文件系统身份已变化")
+			}
+			if err := growth.stage(device, volume); err != nil {
+				return err
+			}
+			return u.run()
+		}
 	}
 	return u.finish(device)
+}
+
+func (u *uninstaller) growth() growthWorker {
+	return growthWorker{ctx: u.ctx, client: u.client(), operation: "uninstall", meta: u.meta, layout: u.layoutState}
 }
 
 // recoverArm recovers an interrupted boot staging by exact readback; a completed GPT edit is never
@@ -844,7 +931,37 @@ func (u *uninstaller) finish(device probe.Device) error {
 	text, _ := json.Marshal(check)
 	u.ctx.Log(string(text), "info", "capacity")
 	if preserving {
-		return pyerr.Value("The Go engine does not keep Android data during a removal yet / Go 引擎尚未支持卸载时保留 Android 数据")
+		action := stringValue(meta["action"])
+		if action == "grow-android-f2fs" {
+			if volume, err = removal.InspectAndroidGrowth(u.client(), device, volume, "dm"); err != nil {
+				return err
+			}
+		}
+		if err := removal.PreservationEligible(device, volume, action); err != nil {
+			return err
+		}
+		baseline := mapOf(meta["volume"])
+		if current, present := r["uninstall_current_volume"]; present {
+			baseline = mapOf(current)
+		}
+		if !same(volume.Value("uuid"), baseline["uuid"]) {
+			return pyerr.Recovery("Preserved Android filesystem identity differs / 保留的 Android 文件系统身份不符")
+		}
+		if intField(volume.Value("mapped_bytes"))-intField(volume.Value("filesystem_bytes")) > 4<<20 {
+			r["uninstall_growth_pending"] = true
+			if err := u.ctx.Store.Save(r); err != nil {
+				return err
+			}
+			if action == "grow-android-f2fs" && plan.Truthy(r["uninstall_android_growth_attempted"]) {
+				details, err := u.growth().report()
+				if err != nil {
+					return err
+				}
+				runes := []rune(details)
+				return pyerr.Recovery("Android pre-mount F2FS growth did not complete; data was not formatted. / Android 挂载前 F2FS 扩容未完成，未格式化数据。请查看扩容日志: %s", string(runes[max(0, len(runes)-3000):]))
+			}
+			return pyerr.Recovery("Offline data growth is incomplete. Retry resumes checks/growth only; it never formats. / 离线 data 扩容尚未完成。重试仅继续检查与扩容，不会格式化。")
+		}
 	}
 	mapped, size := intField(volume.Value("mapped_bytes")), intField(volume.Value("filesystem_bytes"))
 	if mapped-expected > 4<<20 || expected-mapped > 4<<20 || !(expected-(4<<20) <= size && size <= expected) {
@@ -865,7 +982,14 @@ func (u *uninstaller) finish(device probe.Device) error {
 	r["uninstall_growth_pending"] = false
 	remote := "/data/local/tmp/openwrt-uninstall-" + stringValue(r["id"])
 	// fixed file names in this removal's own staging folders; userdata is never removed recursively
-	if _, err := u.shell("rm -f "+remote+"/boot.img "+remote+"/trial.bin "+remote+"/before-boot.img "+remote+"/before-bc "+
+	if err := u.growth().cleanup(); err != nil {
+		switch pyerr.Kind(err) {
+		case "OSError", "ConnectionError", "AdbCommandError", "TimeoutError":
+			u.ctx.Log("Uninstall verified; temporary staging cleanup can be retried: "+err.Error(), "warning", "cleanup")
+		default:
+			return err
+		}
+	} else if _, err := u.shell("rm -f "+remote+"/boot.img "+remote+"/trial.bin "+remote+"/before-boot.img "+remote+"/before-bc "+
 		remote+"-finish/android-bc "+remote+"-grow/before-bc "+remote+"-grow/trial-bc; rmdir "+
 		remote+" "+remote+"-finish "+remote+"-grow 2>/dev/null || true", adb.DefaultTimeout); err != nil {
 		switch pyerr.Kind(err) {
@@ -999,4 +1123,149 @@ func (u *uninstaller) finishBoot(device probe.Device, bcb []byte) error {
 		`[ "$(dd if=/dev/block/by-name/misc bs=1 skip=2048 count=32 | sha256sum | cut -d" " -f1)" = ` + sumOf(desired) + ` ]`
 	_, err = u.ctx.Effect("uninstall-final-boot", false, func() (any, error) { return u.shell(script, noTimeout) })
 	return err
+}
+
+// rearmGrowth is Uninstaller.rearm_growth: an explicit retry re-arms only the same pending growth (the
+// layout already restored). A complete current filesystem needs only the final checks.
+func (u *uninstaller) rearmGrowth(device probe.Device) (bool, error) {
+	c, r, meta := u.client(), u.r, u.meta
+	action := stringValue(meta["action"])
+	state, err := u.layoutState()
+	if err != nil {
+		return false, err
+	}
+	if !strings.HasPrefix(action, "grow-") || state != "after" {
+		return false, pyerr.Recovery("No verified pending growth / 没有可复核的待完成扩容")
+	}
+	volume, err := removal.Volume(c, device, true)
+	if err != nil {
+		return false, err
+	}
+	if action == "grow-android-f2fs" {
+		if volume, err = removal.InspectAndroidGrowth(c, device, volume, "dm"); err != nil {
+			return false, err
+		}
+	}
+	if err := removal.PreservationEligible(device, volume, action); err != nil {
+		return false, err
+	}
+	baseline := mapOf(meta["volume"])
+	if current, present := r["uninstall_current_volume"]; present {
+		baseline = mapOf(current)
+	}
+	android := intField(mapOf(r["plan"])["android_bytes"])
+	if !same(volume.Value("uuid"), baseline["uuid"]) {
+		// the GPT removal is complete: a new Android filesystem is checked as it is, never against an old
+		// checkpoint forever; a short F2FS gets stock Android's worker for its live identity
+		if intField(volume.Value("filesystem_bytes")) < android-(4<<20) && action != "grow-android-f2fs" {
+			return false, pyerr.Recovery("Current Android filesystem needs a new offline growth plan / 当前 Android 文件系统需要重新生成离线扩容计划")
+		}
+		r["uninstall_identity_changed"] = true
+		u.ctx.Log("Android filesystem identity differs from the old checkpoint; verifying the current filesystem. Earlier data preservation cannot be confirmed. / Android 文件系统与旧检查点不同，按当前文件系统继续核验，无法确认此前的数据保留情况。", "warning", "uninstall")
+	}
+	r["uninstall_current_volume"] = plain(volume)
+	if err := u.ctx.Store.Save(r); err != nil {
+		return false, err
+	}
+	if intField(volume.Value("filesystem_bytes")) >= android-(4<<20) {
+		r["uninstall_growth_pending"] = false
+		return false, u.ctx.Store.Save(r)
+	}
+	if action == "grow-android-f2fs" {
+		return true, u.growth().stage(device, volume)
+	}
+	if action != "grow-"+stringValue(volume.Value("filesystem")) {
+		return false, pyerr.Recovery("Current filesystem requires different growth tools / 当前文件系统需要不同的扩容工具")
+	}
+	slot := strings.TrimPrefix(stringValue(device.Value("slot")), "_")
+	other := map[string]string{"a": "b", "b": "a"}[slot]
+	out, err := u.shell("sha256sum /dev/block/by-name/boot_"+slot+" /dev/block/by-name/boot_"+other, adb.DefaultTimeout)
+	if err != nil {
+		return false, err
+	}
+	rows := pystr.SplitLines(out)
+	expected := [2]any{r["uninstall_android_sha256"], r["uninstall_boot_sha256"]}
+	identity := len(rows) == 2
+	for i := 0; identity && i < 2; i++ {
+		fields := pystr.Split(rows[i])
+		identity = len(fields) > 0 && fields[0] == expected[i]
+	}
+	if !identity {
+		return false, pyerr.Recovery("Pending growth boot identity differs / 待完成扩容的启动镜像身份不符")
+	}
+	current, err := c.Read("dd if=/dev/block/by-name/misc bs=1 skip=2048 count=32 2>/dev/null", -1)
+	if err != nil {
+		return false, err
+	}
+	effects := mapOf(r["effects"])
+	effect := mapOf(effects["uninstall-grow-rearm"])
+	savedTrial, _ := hex.DecodeString(stringValue(r["uninstall_growth_trial"]))
+	var before, trial []byte
+	if len(effect) > 0 && (effect["state"] != "done" || bytes.Equal(current, savedTrial)) {
+		before, _ = hex.DecodeString(stringValue(r["uninstall_growth_before_bc"]))
+		trial = savedTrial
+		if bytes.Equal(current, trial) {
+			effect["state"], effect["result"] = "done", "verified by readback"
+			r["unsafe"] = false
+		} else if !bytes.Equal(current, before) {
+			return false, pyerr.Recovery("Unconfirmed growth boot control; keep backups / 扩容启动控制写入尚未确认，请保留备份恢复")
+		} else {
+			delete(effects, "uninstall-grow-rearm")
+			r["unsafe"] = false
+			if err := u.ctx.Store.Save(r); err != nil {
+				return false, err
+			}
+		}
+	} else {
+		before = current
+		if trial, err = boot.TrialControl(before, slot); err != nil {
+			return false, err
+		}
+		r["uninstall_growth_before_bc"], r["uninstall_growth_trial"] = hex.EncodeToString(before), hex.EncodeToString(trial)
+		delete(effects, "uninstall-grow-rearm")
+		if err := u.ctx.Store.Save(r); err != nil {
+			return false, err
+		}
+	}
+	if !bytes.Equal(current, trial) {
+		remote := "/data/local/tmp/openwrt-uninstall-" + stringValue(r["id"]) + "-grow"
+		if _, err := u.shell("umask 077; mkdir -p "+remote+"; chown 2000:2000 "+remote+"; chmod 700 "+remote, adb.DefaultTimeout); err != nil {
+			return false, err
+		}
+		for _, f := range []struct {
+			name string
+			data []byte
+		}{{"before-bc", before}, {"trial-bc", trial}} {
+			local := filepath.Join(u.folder, "grow-"+f.name)
+			if err := os.WriteFile(local, f.data, 0o600); err != nil {
+				return false, err
+			}
+			if err := pushChunks(u.ctx, c, local, remote+"/"+f.name); err != nil {
+				return false, err
+			}
+		}
+		script := "set -eu; set -o pipefail; [ \"$(getprop ro.boot.slot_suffix)\" = _" + slot + " ]; " +
+			`[ "$(sha256sum /dev/block/by-name/boot_` + slot + ` | cut -d" " -f1)" = ` + stringValue(expected[0]) + ` ]; ` +
+			`[ "$(sha256sum /dev/block/by-name/boot_` + other + ` | cut -d" " -f1)" = ` + stringValue(expected[1]) + ` ]; ` +
+			`[ "$(dd if=/dev/block/by-name/misc bs=1 skip=2048 count=32 | sha256sum | cut -d" " -f1)" = ` + sumOf(before) + ` ]; ` +
+			"if dd if=" + remote + "/trial-bc of=/dev/block/by-name/misc bs=1 seek=2048 count=32 conv=notrunc,fsync && " +
+			`[ "$(dd if=/dev/block/by-name/misc bs=1 skip=2048 count=32 | sha256sum | cut -d" " -f1)" = ` + sumOf(trial) + ` ]; then :; ` +
+			"else dd if=" + remote + "/before-bc of=/dev/block/by-name/misc bs=1 seek=2048 count=32 conv=notrunc,fsync; exit 1; fi"
+		if _, err := u.ctx.Effect("uninstall-grow-rearm", false, func() (any, error) { return u.shell(script, noTimeout) }); err != nil {
+			return false, err
+		}
+	}
+	r["uninstall_wait_boot_id"] = device.Value("boot_id")
+	if err := u.ctx.Stage("uninstall_offline", "waiting_device", map[string]any{"reboot_manually": false}); err != nil {
+		return false, err
+	}
+	if _, err := c.Call(adb.DefaultTimeout, true, "reboot"); err != nil {
+		switch pyerr.Kind(err) {
+		case "ConnectionError", "AdbCommandError", "OSError", "TimeoutExpired":
+			u.ctx.Log("Expected reconnect after resuming verified offline growth", "info", "uninstall")
+		default:
+			return false, err
+		}
+	}
+	return true, nil
 }

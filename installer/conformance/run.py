@@ -190,17 +190,32 @@ def trace(device_dir, normalizer, random_gpt=False, token=None):
             entry['sha256'] = 'gpt:' + hashlib.sha256(table).hexdigest()
         elif marked and entry.get('kind') in ('push', 'pull'):
             entry['sha256'] = 'token:' + hashlib.sha256(kept.read_bytes().replace(token.encode(), b'<TOKEN>')).hexdigest()
-        elif entry.get('kind') == 'push' and kept.is_file():
-            try:
-                text = kept.read_bytes().decode('utf-8')
-            except UnicodeDecodeError:
-                pass
-            else:
+        elif entry.get('kind') in ('push', 'pull') and kept.is_file():
+            data, text = kept.read_bytes(), None
+            if entry['kind'] == 'push':
+                try:
+                    text = data.decode('utf-8')
+                except UnicodeDecodeError:
+                    pass
+            if text is not None:
                 normalized = normalizer.text(text)
                 if normalized != text:
                     entry['sha256'] = 'normalized:' + hashlib.sha256(normalized.encode()).hexdigest()
+            elif any(raw in data for raw, _ in transaction_ids(normalizer)):
+                # binary content holding a transaction ID (an image built around a record's scripts)
+                entry['sha256'] = 'txn:' + hashlib.sha256(without_ids(data, normalizer)).hexdigest()
         out.append({'kind': 'adb', **normalizer.value(entry)})
     return out
+
+
+def transaction_ids(normalizer):
+    return [(raw.encode(), label.encode()) for raw, label in normalizer.fixed if label.startswith('<TXN')]
+
+
+def without_ids(data, normalizer):
+    for raw, label in transaction_ids(normalizer):
+        data = data.replace(raw, label)
+    return data
 
 
 def files(state, normalizer):
@@ -217,6 +232,8 @@ def files(state, normalizer):
         elif path.name in ('identity.json', 'checksums.json', '.record-import-owner.json'):
             digest = 'json:' + hashlib.sha256(json.dumps(normalizer.value(json.loads(data)), sort_keys=True)
                                               .encode()).hexdigest()
+        elif any(raw in data for raw, _ in transaction_ids(normalizer)):
+            digest = 'txn:' + hashlib.sha256(without_ids(data, normalizer)).hexdigest()
         else:
             digest = hashlib.sha256(data).hexdigest()
         out.append({'kind': 'file', 'path': normalizer.text(str(path)), 'bytes': len(data), 'sha256': digest})

@@ -515,12 +515,58 @@ from pathlib import Path
 directory, linux, boots = sys.argv[1], sys.argv[2], int(sys.argv[3])
 android = 'b' if linux == 'a' else 'a'
 by_name = Path('/dev/block/by-name')
+codec = runpy.run_path(directory + '/files/boot-codec.py')
+
+def ramdisk_files(image):
+    kernel, size = struct.unpack_from('<II', image, 8)
+    start = 4096 + (kernel + 4095) // 4096 * 4096
+    found = {}
+    for archive in codec['archives'](image[start:start + size]):
+        for name, data, mode in codec['entries'](archive):
+            found[name] = data
+    return found
+
+# Android's own slot holding the Magisk maintenance boot (android_growth_boot): Android boots it once; the
+# wrapper resizes the decrypted mapper before it is mounted (or fails as the scenario says), and finish
+# restores the original boot from its staged copy and restarts
+image = (by_name / ('boot_' + android)).read_bytes()
+hooks = {name: data for name, data in ramdisk_files(image).items() if name.startswith('overlay.d/sbin/openwrt-grow-')}
+if hooks:
+    import re
+    wrapper = next(data for name, data in hooks.items() if name.endswith('-wrapper.sh')).decode()
+    finish = next(data for name, data in hooks.items() if name.endswith('-finish.sh')).decode()
+    target = int(re.search(r'blockdev --getsize64 "\$device"\)" = (\d+) \]', wrapper).group(1))
+    uuid = re.search(r'-j108 -N16 "\$base/super" \| tr -d . \\n.\)" = ([0-9a-f]{32}) \]', wrapper).group(1)
+    staged = re.search(r'dir=(/data/local/tmp/openwrt-\S+-android-growth)', finish).group(1)
+    android_sha = re.search(r'"\$dir/android.img" \| cut -d. . -f1\)" = ([0-9a-f]{64}) \]', finish).group(1)
+    mapper = Path('/dev/block/dm-45')
+    failures = Path(directory + '/files/growth-failures')
+    left = int(failures.read_text()) if failures.exists() else 0
+    with open(mapper, 'r+b') as data:
+        data.seek(1024); head = bytearray(data.read(1024))
+        assert head[:4] == bytes.fromhex('1020f5f2') and head[108:124].hex() == uuid
+        if left:
+            failures.write_text(str(left - 1))
+            result = 'FAILED: stock-resize-1'
+        else:
+            struct.pack_into('<Q', head, 36, target // 4096)
+            data.seek(1024); data.write(head)
+            result = 'GROWTH_VERIFIED'
+    Path(staged).mkdir(parents=True, exist_ok=True)
+    Path(staged, 'result').write_text(result + chr(10))
+    Path(staged, 'setup.log').write_text('Wrapper installed; waiting for stock decrypted pre-mount check' + chr(10))
+    Path(staged, 'worker.log').write_text('Android pre-mount: fsck.f2fs dm-45' + chr(10))
+    original = Path(staged, 'android.img').read_bytes()
+    assert hashlib.sha256(original).hexdigest() == android_sha
+    with open(by_name / ('boot_' + android), 'r+b') as target_boot:
+        target_boot.write(original)
+    Path('/proc/sys/kernel/random/boot_id').write_text('%08x-0000-4000-8000-%012x' % (boots, boots) + chr(10))
+    sys.exit(0)
 boot = (by_name / ('boot_' + linux)).read_bytes()
 with open(by_name / 'misc', 'rb') as stream:
     misc = bytearray(stream.read(4096))
 if b'openwrt.uninstall=1' not in boot[44:1580].split(bytes(1), 1)[0].split() or misc[2048:2050] != ('_' + linux).encode():
     sys.exit(0)
-codec = runpy.run_path(directory + '/files/boot-codec.py')
 kernel, size = struct.unpack_from('<II', boot, 8)
 start = 4096 + (kernel + 4095) // 4096 * 4096
 files = {}
@@ -546,10 +592,21 @@ with open('/dev/block/' + disk_node, 'r+b') as disk:
             misc[:2048] = files['recovery-bcb']
         elif action == 'gap':
             disk.seek(root_start * 512); disk.write(bytes(4096))
-        else:
-            raise SystemExit('the stand-in does not grow Android data: ' + action)
         disk.seek(0); disk.write(files['after-first'])
         disk.seek(tail * 512); disk.write(files['after-last'])
+if action in ('grow-ext4', 'grow-f2fs'):
+    # fs_grow with the package's tools: the unmapped userdata filesystem fills the restored extent
+    data_size = int(fields[17])
+    with open('/dev/block/' + data_node, 'r+b') as data:
+        data.seek(1024); head = bytearray(data.read(1024))
+        if action == 'grow-f2fs':
+            assert head[:4] == bytes.fromhex('1020f5f2')
+            struct.pack_into('<Q', head, 36, data_size * 512 // 4096)
+        else:
+            assert head[56:58] == bytes.fromhex('53ef')
+            blocks = data_size * 512 // (1024 << struct.unpack_from('<I', head, 24)[0])
+            struct.pack_into('<I', head, 4, blocks & 0xffffffff); struct.pack_into('<I', head, 336, blocks >> 32)
+        data.seek(1024); data.write(head)
 with open(by_name / ('boot_' + linux), 'r+b') as target:
     target.write((by_name / ('boot_' + android)).read_bytes())
 misc[2048:2080] = files['android-bc']
@@ -585,6 +642,75 @@ if wipe:
 with open(by_name / 'misc', 'r+b') as stream:
     stream.write(misc)
 Path('/proc/sys/kernel/random/boot_id').write_text('%08x-0000-4000-8000-%012x\n' % (boots, boots))
+"""
+
+
+# Stands in for Magisk's magiskboot as android_growth_boot uses it: unpack a boot v4 (its ramdisk as one
+# uncompressed newc archive), report the ramdisk as Magisk-patched (cpio test: 1), add directories and
+# files, and repack with only the ramdisk (and its length) changed, the image's size kept.
+MAGISKBOOT_STAND_IN = """#!/usr/bin/env python3
+import os, runpy, struct, sys
+from pathlib import Path
+codec = runpy.run_path(os.environ['FUSION_FAKEADB_STATE'] + '/files/boot-codec.py')
+
+def record(name, data, mode, ino):
+    name = name.encode() + bytes(1)
+    fields = [ino, mode, 0, 0, 1, 0, len(data), 0, 0, 0, 0, len(name), 0]
+    head = b'070701' + b''.join(b'%08x' % n for n in fields) + name
+    return head + bytes(-len(head) % 4) + data + bytes(-len(data) % 4)
+
+def entries(path):
+    data = Path(path).read_bytes()
+    return [(n, d, m) for n, d, m in codec['entries'](data)]
+
+def write(path, rows):
+    out = b''.join(record(n, d, m, i) for i, (n, d, m) in enumerate(rows, 1)) + record('TRAILER!!!', b'', 0, 0)
+    Path(path).write_bytes(out)
+
+command = sys.argv[1]
+if command == 'unpack':
+    image = Path(sys.argv[2]).read_bytes()
+    kernel, size = struct.unpack_from('<II', image, 8)
+    start = 4096 + (kernel + 4095) // 4096 * 4096
+    Path('kernel').write_bytes(image[4096:4096 + kernel])
+    Path('header').write_bytes(image[:4096])
+    rows = []
+    for archive in codec['archives'](image[start:start + size]):
+        rows += [(n, d, m) for n, d, m in codec['entries'](archive)]
+    write('ramdisk.cpio', rows)
+elif command == 'cpio':
+    path, actions = sys.argv[2], sys.argv[3:]
+    if actions == ['test']:
+        sys.exit(1)
+    rows = entries(path)
+    for action in actions:
+        words = action.split()
+        if words[0] == 'mkdir':
+            rows.append((words[2], b'', 0o40000 | int(words[1], 8)))
+        elif words[0] == 'add':
+            rows.append((words[2], Path(words[3]).read_bytes(), 0o100000 | int(words[1], 8)))
+        else:
+            sys.exit('magiskboot stand-in: unsupported cpio action ' + action)
+    write(path, rows)
+elif command == 'repack':
+    original = Path(sys.argv[2]).read_bytes()
+    cpio = Path('ramdisk.cpio').read_bytes()
+    ram = bytes.fromhex('02214c18')
+    for at in range(0, len(cpio), 8 << 20):
+        chunk = cpio[at:at + (8 << 20)]
+        block = bytes([min(len(chunk), 15) << 4])
+        if len(chunk) >= 15:
+            rest = len(chunk) - 15
+            block += bytes([255]) * (rest // 255) + bytes([rest % 255])
+        block += chunk
+        ram += struct.pack('<I', len(block)) + block
+    kernel = struct.unpack_from('<I', original, 8)[0]
+    header = bytearray(original[:4096]); struct.pack_into('<I', header, 12, len(ram))
+    body = bytes(header) + original[4096:4096 + (kernel + 4095) // 4096 * 4096] + ram
+    body += bytes(-len(body) % 4096)
+    Path(sys.argv[3]).write_bytes(body + bytes(len(original) - 64 - len(body)) + original[-64:])
+else:
+    sys.exit('magiskboot stand-in: unsupported command ' + command)
 """
 
 
@@ -714,7 +840,15 @@ def build(directory, spec):
             head = bytes(1024) + bytes(sb)
         if name == 'userdata':
             # what a raw read of the volume shows: the F2FS superblocks, or ciphertext under metadata encryption
-            if encryption == 'none':
+            if encryption == 'none' and spec.get('data_fs') == 'ext4':
+                # an ext4 Android data volume: 4 KiB blocks filling userdata, clean, with an identity
+                sb = bytearray(1024)
+                struct.pack_into('<II', sb, 0, 65536, size * SECTOR // 4096)
+                struct.pack_into('<I', sb, 24, 2)
+                sb[56:58] = bytes.fromhex('53ef'); struct.pack_into('<H', sb, 58, 1)
+                sb[104:120] = hashlib.sha256(('ext4/' + serial).encode()).digest()[:16]
+                head = bytes(1024) + bytes(sb)
+            elif encryption == 'none':
                 head = f2fs_superblocks(size * SECTOR // 4096, serial)
             else:
                 head = bytearray(8192)
@@ -744,7 +878,8 @@ def build(directory, spec):
         # filesystem manager that runs it
         for name, data, mode in (('system/bin/resize.f2fs', elf_stand_in(b'resize.f2fs 1.16.0'), 0o755),
                                  ('system/lib64/libfs_mgr.so', elf_stand_in(b'fs_mgr: /system/bin/resize.f2fs' + bytes(1)), 0o644),
-                                 ('data/adb/magisk/magiskboot', b'#!/bin/sh' + bytes([10]) + b'exit 0' + bytes([10]), 0o755)):
+                                 ('system/bin/fsck.f2fs', elf_stand_in(b'fsck.f2fs 1.16.0'), 0o755),
+                                 ('data/adb/magisk/magiskboot', MAGISKBOOT_STAND_IN.encode(), 0o755)):
             (root / name).parent.mkdir(parents=True, exist_ok=True)
             (root / name).write_bytes(data)
             os.chmod(root / name, mode)
@@ -797,7 +932,12 @@ def build(directory, spec):
         'connectable': spec.get('connectable', []),
         'props': props,
         'level': spec.get('level', 'storage'),
-        'rules': spec.get('rules', []) + DEFAULT_RULES + (TF_RULES if tf is not None else []) +
+        # the sandbox's user namespace has no Android shell user (uid 2000): giving a staging folder to it, which
+        # Android allows, succeeds without changing anything on devices that stage Android's growth boot
+        'rules': spec.get('rules', []) + ([{'re': r'chown 2000:2000 ', 'exec': True, 'label': 'staging-owner',
+                                            'replace': [['chown 2000:2000 ', 'true ']]}]
+                                          if spec.get('android_growth') else []) +
+                 DEFAULT_RULES + (TF_RULES if tf is not None else []) +
                  (ONLINE_RULES if spec.get('online') else []),
         'df': {'/data': {'filesystem': source, 'blocks': total, 'used': total - free, 'available': free}},
     }
@@ -830,6 +970,8 @@ def build(directory, spec):
         config['overlays'] = ONLINE_OVERLAYS
     if spec.get('uninstall'):
         write(directory / 'files/uninstall-stand-in.py', UNINSTALL_STAND_IN.lstrip(chr(10)))
+        if spec.get('growth_failures'):
+            write(directory / 'files/growth-failures', str(spec['growth_failures']))
         write(directory / 'files/boot-codec.py',
               (Path(__file__).resolve().parents[1] / 'runtime/boot-codec/boot.py').read_text(encoding='utf-8'))
         config['on_reboot'] = 'python3 {{DIR}}/files/uninstall-stand-in.py {{DIR}} ' + ('b' if slot == 'a' else 'a')

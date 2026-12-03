@@ -1,0 +1,66 @@
+{
+  "mode": "--uninstall",
+  "comment": "The same removal where the stock growth fails once: the original boot is restored, the removal fails with the growth log and never formats; the explicit retry rebuilds the hook for the live filesystem, the second growth completes and Android is verified.",
+  "device": {
+    "profile": "u30air",
+    "layout": "installed",
+    "linux_boot": "part",
+    "root_fs": true,
+    "uninstall": true,
+    "android_growth": true,
+    "growth_failures": 1
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "uninstall"
+          }
+        }
+      },
+      {
+        "command": "start",
+        "params": {
+          "transaction": "<TXN>",
+          "confirmed": true
+        },
+        "wait": "terminal"
+      },
+      {
+        "command": "retry",
+        "params": {
+          "transaction": "<TXN>"
+        },
+        "wait": "terminal"
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "expect_final": "completed",
+  "go": {
+    "kind": "protocol"
+  },
+  "partition_hash": [
+    "misc",
+    "boot_a",
+    "boot_b"
+  ],
+  "image_hash": [
+    "uninstall/boot-uninstall.img",
+    "uninstall/android-growth/maintenance.img"
+  ]
+}

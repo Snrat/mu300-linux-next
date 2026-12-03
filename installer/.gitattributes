@@ -14,3 +14,4 @@ engine/internal/online/helper/f2fs-online-arm64 -text
 engine/internal/boot/testdata/desktop-assets/** -text
 engine/internal/boot/testdata/desktop-assets-native/** -text
 engine/internal/removal/worker.sh -text
+engine/internal/removal/growth/*.sh -text

@@ -1,0 +1,58 @@
+{
+  "mode": "--uninstall",
+  "comment": "Removal next to unencrypted ext4 userdata: the maintenance boot carries the package's e2fsck/resize2fs and grows Android's filesystem offline into the restored extent; Android is verified with its data filling userdata.",
+  "device": {
+    "profile": "u30air",
+    "layout": "installed",
+    "linux_boot": "part",
+    "root_fs": true,
+    "uninstall": true,
+    "encryption": "none",
+    "data_fs": "ext4"
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "uninstall"
+          }
+        }
+      },
+      {
+        "command": "start",
+        "params": {
+          "transaction": "<TXN>",
+          "confirmed": true
+        },
+        "wait": "terminal"
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "expect_final": "completed",
+  "go": {
+    "kind": "protocol"
+  },
+  "partition_hash": [
+    "misc",
+    "boot_a",
+    "boot_b"
+  ],
+  "image_hash": [
+    "uninstall/boot-uninstall.img"
+  ]
+}

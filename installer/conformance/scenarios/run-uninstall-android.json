@@ -1,0 +1,58 @@
+{
+  "mode": "--uninstall",
+  "comment": "Removal next to encrypted (FBE) userdata, keeping Android data: the worker restores the table with userdata grown over the root; back in Android, Magisk's boot tools add a one-shot overlay.d hook to a copy of Android's own boot, which is armed in its slot; on that boot the stock pre-mount F2FS check is wrapped and the decrypted mapper grown before it is mounted, and the original boot is restored. Android is verified with its data filling userdata.",
+  "device": {
+    "profile": "u30air",
+    "layout": "installed",
+    "linux_boot": "part",
+    "root_fs": true,
+    "uninstall": true,
+    "android_growth": true
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "uninstall"
+          }
+        }
+      },
+      {
+        "command": "start",
+        "params": {
+          "transaction": "<TXN>",
+          "confirmed": true
+        },
+        "wait": "terminal"
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "expect_final": "completed",
+  "go": {
+    "kind": "protocol"
+  },
+  "partition_hash": [
+    "misc",
+    "boot_a",
+    "boot_b"
+  ],
+  "image_hash": [
+    "uninstall/boot-uninstall.img",
+    "uninstall/android-growth/maintenance.img"
+  ]
+}

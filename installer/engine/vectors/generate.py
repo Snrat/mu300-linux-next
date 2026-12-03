@@ -1623,11 +1623,23 @@ def check():
             check_kind(REMOVAL_VECTORS, removal_vectors()) | check_worker())
 
 
+def growth_templates():
+    """backend/android_growth_boot.py's device templates, which the Go engine embeds as internal/removal/growth/."""
+    if str(TOP / 'installer') not in sys.path:
+        sys.path.insert(0, str(TOP / 'installer'))
+    from backend import android_growth_boot
+    return {'wrapper.sh': android_growth_boot.WRAPPER, 'setup.sh': android_growth_boot.SETUP,
+            'finish.sh': android_growth_boot.FINISH}
+
+
 def check_worker():
     stored = (REMOVAL_DIR / 'worker.sh').read_bytes()
     same_worker = stored == removal_worker().encode()
     print(f'worker.sh: {"same as" if same_worker else "DIFFERS from"} backend/uninstall_worker.py WORKER')
-    return 0 if same_worker else 1
+    changed = [name for name, text in growth_templates().items()
+               if (REMOVAL_DIR / 'growth' / name).read_bytes() != text.encode()]
+    print(f'growth/: {"same as" if not changed else "DIFFERS from"} backend/android_growth_boot.py templates {changed or ""}')
+    return 0 if same_worker and not changed else 1
 
 
 def main(argv=None):
@@ -1669,6 +1681,9 @@ def main(argv=None):
         return 0
     if args.kind == 'removal':
         (REMOVAL_DIR / 'worker.sh').write_bytes(removal_worker().encode())
+        (REMOVAL_DIR / 'growth').mkdir(exist_ok=True)
+        for name, text in growth_templates().items():
+            (REMOVAL_DIR / 'growth' / name).write_bytes(text.encode())
         write(REMOVAL_VECTORS, removal_vectors())
         return 0
     ap.error('give a kind or --check')

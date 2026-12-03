@@ -144,6 +144,26 @@
   - 照工作程序的做法写盘；
   - 下次开机时让内核按新分区表映射 userdata、去掉系统分区，清空时模拟 recovery 格式化并清除启动消息。
   这类设备 misc 的启动消息区是空的，与没有待办启动操作的真机相同。
+- [x] G3g-4 卸载时保留 Android 数据，3 个场景两侧相同：
+  - `run-uninstall-android`：加密（FBE）userdata 后紧接系统分区（`grow-android-f2fs`）。
+    - 工作程序恢复分区表，userdata 扩到原系统分区的位置；
+    - 回到 Android 后，用 Magisk 的启动工具在 Android 自己 boot 的副本里加入一次性的 overlay.d 挂钩，写入 Android 自己的槽；
+    - 那次开机时，原厂在挂载前对 F2FS 的检查被挂钩接管，解密映射在挂载前扩容，随后换回原来的 boot；
+    - 核对 Android：数据填满 userdata。
+    两侧 868 条相同。
+  - `run-uninstall-android-retry`：同上，但第一次扩容失败。原来的 boot 已换回，卸载带着扩容日志失败，不格式化。明确重试后，为当前文件系统重新生成挂钩，第二次扩容完成。两侧 1115 条相同。
+  - `run-uninstall-ext4`：未加密的 ext4 userdata（`grow-ext4`）。维护启动镜像带上包里的 `e2fsck`/`resize2fs`，离线把 Android 文件系统扩到恢复后的范围。两侧 650 条相同。
+
+  保留数据用的三份设备脚本（挂钩、准备、收尾）是 Python 模板的副本，`generate.py --check` 核对两者逐字节相同。共 78 个场景。
+
+  假设备新增以下行为：
+  - `"android_growth": true` 的 `magiskboot` 是一个 Python 替身：解包 boot v4，报告 ramdisk 已被 Magisk 修补，加入目录和文件，只换 ramdisk 重新打包。还放入原厂 `fsck.f2fs` 的替身。
+  - 重启钩子发现 Android 槽里是带挂钩的维护镜像时：从挂钩脚本读出目标大小和文件系统身份，把解密映射上的 F2FS 扩到目标，写下结果和日志，换回暂存的原 boot。`"growth_failures": N` 让前 N 次以 `stock-resize-1` 失败。
+  - 卸载工作程序的替身也会执行 `grow-ext4` / `grow-f2fs` 的离线扩容。
+  - `"data_fs": "ext4"` 让未加密的 userdata 是 ext4。
+  - 沙箱里没有 Android 的 shell 用户（uid 2000），开启 `android_growth` 的设备上，`chown 2000:2000` 由规则 `staging-owner` 当作成功处理。
+
+  对照工具还会把推送或拉取的二进制内容、状态目录里的文件中出现的事务 ID 换成 `<TXN…>` 再算哈希（`txn:`），因为挂钩脚本里含有事务 ID。
 
 场景可以写 `"boot_content": ["boot_b"]`：运行结束后用参考编解码器解开该分区，记一条观察，两侧都比较这一条。观察包括：去掉 ramdisk 长度的头部、内核、每段 ramdisk 的文件、AVB 数据、去掉长度字段的尾部，以及其余部分是否全零。
 
