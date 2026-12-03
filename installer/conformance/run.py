@@ -74,6 +74,9 @@ TIME_KEYS = {'created', 'updated', 'time', 'stage_started_at', 'stage_finished_a
              'started_at', 'finished_at'}
 
 
+DIAGNOSTICS = 'OpenWrt Installer diagnostics (redacted)' + chr(10)
+
+
 class Normalizer:
     def __init__(self, work, bundle, state):
         self.fixed = [(str(state), '<STATE>'), (str(bundle), '<BUNDLE>'), (str(work), '<WORK>')]
@@ -97,14 +100,24 @@ class Normalizer:
     def value(self, value, key=None):
         if key in TIME_KEYS and isinstance(value, (int, float)):
             return '<TIME>'
-        if key == 'password' and isinstance(value, str) and GENERATED_KEY.fullmatch(value):
+        if key in ('password', 'wifi_key') and isinstance(value, str) and GENERATED_KEY.fullmatch(value):
             return '<GENERATED_KEY>'  # the hotspot password the plan generated, in a completed result
         if key == 'nonce' and isinstance(value, str) and NONCE.fullmatch(value):
             return '<NONCE>'  # a decision's random confirmation nonce (secrets.token_urlsafe(24))
+        if key == 'text' and isinstance(value, str) and value.startswith(DIAGNOSTICS):
+            # a diagnostics text: its record summary as parsed JSON (key order is not compared, D24) and
+            # which debug logs follow (each implementation writes its own log lines)
+            head, *logs = re.split(r'\n\n(?=debug(?:\.previous)?\.ndjson\n|This older transaction)', value)
+            return {'diagnostics': self.value(json.loads(head[len(DIAGNOSTICS):])),
+                    'logs': [log.split(chr(10), 1)[0] for log in logs]}
         if isinstance(value, str):
             return self.text(value)
         if isinstance(value, list):
             return [self.value(item) for item in value]
+        if isinstance(value, dict) and set(value) == {'record', 'bytes', 'files', 'running'}:
+            # an entry of records: its size includes transaction.json, whose length follows from the paths
+            # of this run and from the JSON writer (D24); the number of files is compared
+            return {**{self.text(k): self.value(v, k) for k, v in value.items()}, 'bytes': '<BYTES>'}
         if isinstance(value, dict):
             return {self.text(k): self.value(v, k) for k, v in value.items()}
         return value
@@ -197,7 +210,7 @@ def files(state, normalizer):
         if not path.is_file() or path.name.startswith(('debug', '.checkpoint-')) or path.name == 'transaction.json':
             continue
         data = path.read_bytes()
-        if path.name in ('identity.json', 'checksums.json'):
+        if path.name in ('identity.json', 'checksums.json', '.record-import-owner.json'):
             digest = 'json:' + hashlib.sha256(json.dumps(normalizer.value(json.loads(data)), sort_keys=True)
                                               .encode()).hexdigest()
         else:
@@ -279,6 +292,14 @@ def run_one(name, scenario_path, root, bundle, fakeadb, reference, compare=False
                                      + (result.stderr or result.stdout)[-1500:])
             observed.write_text('', encoding='utf-8')
     normalizer = Normalizer(work, bundle, state)
+    # a record deleted during the scenario is no longer in the state folder: its ID comes from the plan's answer
+    for line in observed.read_text(encoding='utf-8').splitlines():
+        item = json.loads(line)
+        result = (item.get('data') or {}).get('result') if item.get('kind') == 'response' else None
+        if item.get('command') == 'plan' and isinstance(result, dict) and isinstance(result.get('id'), str):
+            if all(result['id'] != known for known, _ in normalizer.fixed):
+                count = sum(1 for _, label in normalizer.fixed if label.startswith('<TXN'))
+                normalizer.fixed.append((result['id'], f'<TXN{count + 1}>'))
     if scenario.get('boot_hash'):
         # the installed boot image's own SHA-256, which the uploads name (boot-linux.sha256, payload.sha256):
         # its compressed bytes differ between the implementations (contract D23), what it holds is compared

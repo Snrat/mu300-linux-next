@@ -370,7 +370,8 @@ func (s *Service) execute(ctx *txn.Context) {
 		}
 		sort.Strings(ordered)
 		for _, identity := range ordered {
-			held, err := lock.Acquire(filepath.Join(txn.AppDirectory(), "locks"), identity)
+			// DeviceLock(self.store.base, identity): the store's own lock folder
+			held, err := lock.Acquire(filepath.Join(s.Store.Base, "locks"), identity)
 			if err != nil {
 				return err
 			}

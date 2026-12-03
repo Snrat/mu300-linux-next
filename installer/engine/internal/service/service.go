@@ -179,6 +179,22 @@ func (s *Service) Dispatch(request map[string]any) (any, error) {
 		return s.SelectPackage(path, serial, allow)
 	case "plan":
 		return s.Plan(params)
+	case "records":
+		return s.records()
+	case "delete_record":
+		return s.deleteRecord(params)
+	case "diagnostics":
+		return s.diagnostics(params)
+	case "adb_connect":
+		return s.adbConnect(params)
+	case "adb_disconnect":
+		return s.adbDisconnect(params)
+	case "online_fallback":
+		return s.onlineFallback(params)
+	case "export":
+		return s.export(params)
+	case "import":
+		return s.importRecord(params)
 	case "probe":
 		if s.Package == nil {
 			return nil, pyerr.Value("Verify a package first / 请先校验安装包")

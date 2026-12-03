@@ -1,0 +1,64 @@
+{
+  "mode": "--gui",
+  "comment": "Wireless ADB from the frontend: an invalid address and an unreachable endpoint refused, a reachable one connected and listed, disconnected, and a second disconnection refused.",
+  "device": {
+    "profile": "u30air",
+    "connectable": [
+      {
+        "serial": "192.168.77.5:5555",
+        "state": "device",
+        "product": "MU5352",
+        "model": "U30_Air",
+        "device": "MU5352"
+      }
+    ]
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "adb_connect",
+        "params": {
+          "address": "not an address!"
+        }
+      },
+      {
+        "command": "adb_connect",
+        "params": {
+          "address": "192.168.77.9"
+        }
+      },
+      {
+        "command": "adb_connect",
+        "params": {
+          "address": "192.168.77.5"
+        }
+      },
+      {
+        "command": "devices"
+      },
+      {
+        "command": "adb_disconnect",
+        "params": {
+          "serial": "192.168.77.5:5555"
+        }
+      },
+      {
+        "command": "adb_disconnect",
+        "params": {
+          "serial": "192.168.77.5:5555"
+        }
+      },
+      {
+        "command": "adb_disconnect",
+        "params": {
+          "serial": "FUSIONCONF01"
+        }
+      }
+    ]
+  },
+  "expect_error": true,
+  "go": {
+    "kind": "protocol"
+  }
+}

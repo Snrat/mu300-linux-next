@@ -56,6 +56,54 @@ def protocol(requests, bundle, state, out):
     try:
         transaction = None
         for ident, request in enumerate(requests, 1):
+            if request.get('harness') == 'idle':
+                # wait until the worker has ended (can_close), unobserved: a request right after a decision
+                # stage would otherwise race the worker's last moments in either implementation
+                import time
+                for poll in range(600):
+                    proc.stdin.write(json.dumps({'protocol': 1, 'id': f'idle-{ident}-{poll}', 'command': 'can_close',
+                                                 'params': {}}) + chr(10))
+                    proc.stdin.flush()
+                    while True:
+                        message = json.loads(proc.stdout.readline())
+                        if message.get('type') == 'response' and message.get('id') == f'idle-{ident}-{poll}':
+                            break
+                        seen = observe(message)
+                        if seen:
+                            out.append(seen)
+                    if (message.get('data') or {}).get('result') is True:
+                        break
+                    time.sleep(0.1)
+                else:
+                    raise RuntimeError('the worker did not end')
+                continue
+            if request.get('harness') == 'archive':
+                # what an exported ZIP holds, the same way for both implementations: its members by name (their
+                # order and compression are not compared, D24), each JSON member parsed, the debug logs by name
+                # only (each implementation writes its own), any other member by its SHA-256; then extracted
+                # for an import
+                import hashlib
+                import zipfile
+                archive = Path(substitute(request['path'], {'<WORK>': str(state.parent)}))
+                members = []
+                with zipfile.ZipFile(archive) as opened:
+                    for name in sorted(opened.namelist()):
+                        data = opened.read(name)
+                        if name.split('/')[-1].startswith('debug'):
+                            members.append({'name': name})
+                        elif name.endswith('.json'):
+                            members.append({'name': name, 'json': json.loads(data)})
+                        else:
+                            members.append({'name': name, 'sha256': hashlib.sha256(data).hexdigest()})
+                    into = request.get('into')
+                    if into:
+                        into = Path(substitute(into, {'<WORK>': str(state.parent)}))
+                        for name in opened.namelist():
+                            if name.startswith('/') or '..' in name.split('/'):
+                                raise ValueError('unsafe archive member: ' + name)
+                        opened.extractall(into)
+                out.append({'kind': 'archive', 'members': members})
+                continue
             if 'harness' in request:
                 # Between two requests the harness edits the saved record, the same way for both
                 # implementations: a state a real run reaches after device writes this harness does not run.
@@ -66,7 +114,12 @@ def protocol(requests, bundle, state, out):
                 saved.update(request['values'])
                 path.write_text(json.dumps(saved, ensure_ascii=False, indent=2), encoding='utf-8')
                 continue
-            params = substitute(request.get('params', {}), {'<TXN>': transaction or '<TXN>'})
+            names = {'<TXN>': transaction or '<TXN>', '<WORK>': str(state.parent)}
+            if transaction and '<NONCE>' in json.dumps(request.get('params', {})):
+                # the decision's random nonce, as the frontend reads it from the record it shows
+                saved = json.loads((state / 'transactions' / transaction / 'transaction.json').read_text(encoding='utf-8'))
+                names['<NONCE>'] = saved.get('online_fallback', {}).get('nonce', '')
+            params = substitute(request.get('params', {}), names)
             proc.stdin.write(json.dumps({'protocol': 1, 'id': ident, 'command': request['command'],
                                          'params': params}) + '\n')
             proc.stdin.flush()

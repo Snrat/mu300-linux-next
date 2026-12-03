@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"math"
 	"os"
 	"path/filepath"
@@ -21,6 +22,7 @@ import (
 	"encoding/hex"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 )
 
 // Version is the record format.
@@ -158,7 +160,7 @@ func (s *Store) Load(id string) (Record, error) {
 	if err != nil {
 		return nil, err
 	}
-	data, err := os.ReadFile(filepath.Join(directory, "transaction.json"))
+	data, err := ReadFile(filepath.Join(directory, "transaction.json"))
 	if err != nil {
 		return nil, err
 	}
@@ -167,6 +169,16 @@ func (s *Store) Load(id string) (Record, error) {
 		return nil, pyerr.Value("Unsupported or damaged transaction / 事务版本不支持或记录损坏")
 	}
 	return r, nil
+}
+
+// ReadFile is os.ReadFile with a missing file reported as Python reports it (FileNotFoundError and its
+// message), which the protocol passes on.
+func ReadFile(path string) ([]byte, error) {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, pyerr.New("FileNotFoundError", "[Errno 2] No such file or directory: "+pystr.Repr(path))
+	}
+	return data, err
 }
 
 // List returns the loadable, well-formed records, newest first.

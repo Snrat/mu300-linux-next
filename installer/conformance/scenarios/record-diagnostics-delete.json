@@ -1,0 +1,69 @@
+{
+  "mode": "--gui",
+  "comment": "The record commands of the graphical frontend around a ready plan: records (size and file count), diagnostics (the redacted summary; no debug log yet), a deletion refused without confirmation and then carried out, and the lists after it.",
+  "device": {
+    "profile": "u30air",
+    "layout": "gap-4g"
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "part",
+            "size_gib": 4
+          }
+        }
+      },
+      {
+        "command": "records"
+      },
+      {
+        "command": "diagnostics",
+        "params": {
+          "transaction": "<TXN>"
+        }
+      },
+      {
+        "command": "delete_record",
+        "params": {
+          "transaction": "<TXN>"
+        }
+      },
+      {
+        "command": "delete_record",
+        "params": {
+          "transaction": "<TXN>",
+          "confirmed": true
+        }
+      },
+      {
+        "command": "list"
+      },
+      {
+        "command": "records"
+      },
+      {
+        "command": "diagnostics",
+        "params": {
+          "transaction": "<TXN>"
+        }
+      }
+    ]
+  },
+  "expect_error": true,
+  "go": {
+    "kind": "protocol"
+  }
+}

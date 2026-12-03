@@ -1,0 +1,76 @@
+{
+  "mode": "--gui",
+  "comment": "A ready plan exported to a ZIP outside the record (a second export to the same path refused), the archive's members compared and extracted; importing it while the record exists is refused, after deleting the record it is imported again with its paths for this computer.",
+  "device": {
+    "profile": "u30air",
+    "layout": "gap-4g"
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "part",
+            "size_gib": 4
+          }
+        }
+      },
+      {
+        "command": "export",
+        "params": {
+          "transaction": "<TXN>",
+          "path": "<WORK>/export.zip"
+        }
+      },
+      {
+        "command": "export",
+        "params": {
+          "transaction": "<TXN>",
+          "path": "<WORK>/export.zip"
+        }
+      },
+      {
+        "harness": "archive",
+        "path": "<WORK>/export.zip",
+        "into": "<WORK>/imported"
+      },
+      {
+        "command": "import",
+        "params": {
+          "path": "<WORK>/imported"
+        }
+      },
+      {
+        "command": "delete_record",
+        "params": {
+          "transaction": "<TXN>",
+          "confirmed": true
+        }
+      },
+      {
+        "command": "import",
+        "params": {
+          "path": "<WORK>/imported"
+        }
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "expect_error": true,
+  "go": {
+    "kind": "protocol"
+  }
+}

@@ -1,0 +1,69 @@
+{
+  "mode": "--install",
+  "comment": "After the kernel refused the online shrink (install-online-refused): a wrong nonce is refused, the confirmed erase-data fallback re-probes the device, proves the disk unchanged and replaces the plan with the two-stage format plan, ready to start.",
+  "device": {
+    "profile": "u30air",
+    "online": "probe-refused"
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "part",
+            "size_gib": 4
+          }
+        }
+      },
+      {
+        "command": "start",
+        "params": {
+          "transaction": "<TXN>",
+          "confirmed": true
+        },
+        "wait": "terminal",
+        "until": [
+          "online_fallback",
+          "waiting_user"
+        ]
+      },
+      {
+        "harness": "idle"
+      },
+      {
+        "command": "online_fallback",
+        "params": {
+          "transaction": "<TXN>",
+          "confirmation": "yes",
+          "nonce": "wrong"
+        }
+      },
+      {
+        "command": "online_fallback",
+        "params": {
+          "transaction": "<TXN>",
+          "confirmation": "yes",
+          "nonce": "<NONCE>"
+        }
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "expect_error": true,
+  "go": {
+    "kind": "protocol"
+  }
+}
