@@ -1,0 +1,68 @@
+{
+  "mode": "--uninstall",
+  "comment": "fusion-install --uninstall where Android data cannot be kept (no Magisk boot tools): the plan asks to erase it, which this entry never accepts; exit 1, nothing written, no confirmation asked.",
+  "device": {
+    "profile": "u30air",
+    "layout": "installed",
+    "linux_boot": "part",
+    "root_fs": true
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "hello"
+      },
+      {
+        "command": "devices"
+      },
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "probe",
+        "params": {
+          "serial": "<SERIAL>",
+          "method": "uninstall"
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "uninstall"
+          }
+        }
+      }
+    ]
+  },
+  "expect_error": false,
+  "go": {
+    "kind": "cli",
+    "args": [
+      "--uninstall",
+      "--bundle",
+      "<BUNDLE>",
+      "--state",
+      "<STATE>",
+      "--serial",
+      "<SERIAL>",
+      "--allow-unsigned",
+      "--json"
+    ],
+    "env": {
+      "FUSION_NONINTERACTIVE": "1"
+    },
+    "exit": 1,
+    "compare": [
+      "adb",
+      "file"
+    ]
+  }
+}

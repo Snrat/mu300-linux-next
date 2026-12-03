@@ -103,7 +103,7 @@
 ### 2.2 规则
 
 1. **一个问题一个变量**，名字是 `FUSION_ANS_*`（见 2.4）。R2 及原版的 `MU300_ANS_*` 不接受（D17），出现在答案文件里就报用法错误。
-2. **变量没有设置**：写入设备之前，以退出码 4 结束并写出变量名；事务已开始写入之后，事务停在 `waiting_user`，以退出码 3 结束，可用 `--resume ID` 继续。不会悄悄使用默认答案。
+2. **变量没有设置**：写入设备之前，以退出码 4 结束并写出变量名；事务已开始写入之后（例如等待进入 OpenWrt 时的口令或重启问题），引擎在下一个安全点停下（与协议模式输入结束时相同，事务为可续的 `cancelled`），以退出码 3 结束，可用 `--resume ID` 继续。不会悄悄使用默认答案。
 3. **变量设为空值**：取该问题的默认答案。**没有一个问题的默认答案具有破坏性。**
 4. **破坏性答案要写出确认词**：一般操作的确认词是 `yes`；会清除 Android 数据或 TF 卡内容的计划，确认词是 `ERASE`（D3）。确认词区分大小写，只接受原词。
 5. **答案不被接受**（不在取值范围内、格式不对、确认词不对）：交互模式和答案模式都不重问，写入前以退出码 4 结束（确认被拒绝时以 130 结束，见第 4 节）。
@@ -163,7 +163,7 @@
 | `transaction` | 与协议 1 的 `transaction` 事件的 `data` 相同 | 事务状态变化（公开快照，见 6.5） |
 | `transfer` | `name`、`bytes`、`total`、`bytes_per_second` | 传输进度 |
 | `notice` | `level`、`code`、`message` | 需要用户注意的提示 |
-| `log` | `level`、`scope`、`stage`、`message` | 诊断日志（已脱敏） |
+| `log` | `level`、`scope`、`stage`、`message` | 诊断日志（已脱敏）；`debug` 级别不进事件流，只写记录目录的 `debug.ndjson` |
 | `done` | `status`、`exit`，可选 `transaction`、`message`、`result` | 最后一行。`status` 取 `completed`、`failed`、`paused`、`declined`、`usage`、`unanswered` |
 
 - **生成的热点密码**只出现在一个地方：操作完成时交给调用方的结果里（`done.result.hotspot.password`、文字输出的完成摘要、协议 1 完成时的 `transaction` 事件）。进度事件、`log`、诊断报告、导出文件里都不出现（D6）。

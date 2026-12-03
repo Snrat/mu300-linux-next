@@ -1,0 +1,84 @@
+{
+  "mode": "--uninstall",
+  "comment": "fusion-install --uninstall answered from standard input (interactive mode, from a pipe): the removal of an installation in free space as the driver runs it, followed until Android is verified; the same device traffic and files as fusion_driver.operate's protocol requests.",
+  "device": {
+    "profile": "u30air",
+    "linux_boot": "part",
+    "root_fs": true,
+    "uninstall": true,
+    "layout": "installed-gap"
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "hello"
+      },
+      {
+        "command": "devices"
+      },
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "probe",
+        "params": {
+          "serial": "<SERIAL>",
+          "method": "uninstall"
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "uninstall"
+          }
+        }
+      },
+      {
+        "command": "start",
+        "params": {
+          "transaction": "<TXN>",
+          "confirmed": true
+        },
+        "wait": "terminal"
+      }
+    ]
+  },
+  "expect_final": "completed",
+  "partition_hash": [
+    "misc",
+    "boot_a",
+    "boot_b"
+  ],
+  "image_hash": [
+    "uninstall/boot-uninstall.img"
+  ],
+  "go": {
+    "kind": "cli",
+    "args": [
+      "--uninstall",
+      "--bundle",
+      "<BUNDLE>",
+      "--state",
+      "<STATE>",
+      "--serial",
+      "<SERIAL>",
+      "--allow-unsigned"
+    ],
+    "stdin": [
+      "yes"
+    ],
+    "exit": 0,
+    "compare": [
+      "adb",
+      "file"
+    ]
+  }
+}

@@ -338,5 +338,27 @@
       "replacement": "\\1<D23>",
       "note": "The Linux slot's maintenance vendor_boot carries the maintenance ramdisk the engine's own LZ4 compressor built, so the restoration's copy of it is uploaded with other bytes; its own SHA-256 is normalized (image_hash) and the copy is compared decoded."
     }
+  ],
+  "cli-install-gap": [
+    {
+      "contract": "D23",
+      "pattern": "(\"remote\": \"[^\"]*/boot-desktop\\.img\\.upload-chunk\", \"serial\": \"[^\"]*\", \"sha256\": \")[0-9a-f]{64}",
+      "replacement": "\\1<D23>",
+      "note": "The desktop boot's LZ4 segments come from the engine's own compressor, so the uploaded image has other bytes; the boot-content observation compares what the partition holds once decoded."
+    },
+    {
+      "contract": "D23",
+      "pattern": "boot-and-misc-[0-9a-f]{16}",
+      "replacement": "boot-and-misc-<D23>",
+      "note": "The boot selection effect is named after the image's SHA-256, which differs with the compressed bytes."
+    }
+  ],
+  "cli-uninstall-gap": [
+    {
+      "contract": "D23",
+      "pattern": "(\"remote\": \"[^\"]*/openwrt-uninstall-[^\"]*/boot\\.img\\.upload-chunk\", \"serial\": \"[^\"]*\", \"sha256\": \")[0-9a-f]{64}",
+      "replacement": "\\1<D23>",
+      "note": "The maintenance boot's overlay is compressed by the engine's own LZ4 compressor, so its upload chunks have other bytes; the staged image (uninstall/boot-uninstall.img) is compared decoded, and its own SHA-256 is normalized on both sides (image_hash)."
+    }
   ]
 }

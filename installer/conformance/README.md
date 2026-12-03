@@ -217,6 +217,13 @@
   Python 参考在这里有一处缺陷：卸载写原生维护容器（`write_android`）和收尾恢复配套容器时，旧版 `Android.run` 的设备输出打印到了协议的标准输出（只有检查和备份包在 `debug_output` 里），图形界面卸载 U30 Pro / F50 Pro 时会混进协议数据。本步把这两处也收进调试日志；Go 版本来就写日志。
 
   假设备随之更贴近实机：原生机型 Android 的 boot 只有内核，通用 ramdisk 在 init_boot；扩容替身在 boot 和 init_boot 里都找挂钩，恢复对应的那一个。原生场景的基线因此重录，两侧仍相同。`files` 里，`native-final` 中的启动镜像按解开后的内容比较，`restore.json` 按规范化的 JSON 比较；场景的 `image_hash` 加上恢复时备份的维护 vendor_boot（它的 ramdisk 含引擎压缩的覆盖层，D23），上传它的分块登记为 D23。共 102 个场景。
+- [x] G3i-1 主菜单和保留数据的两条主路径（`fusion-install --install`、`--uninstall`），4 个命令行场景两侧相同。命令行在本进程里像 `fusion_driver` 那样向引擎发请求：查未完成记录、列设备、验包、探测、规划、确认、`start`，再跟随事务到结束；参考一侧是同一串协议请求（`hello`、`devices`、`package`、`probe`、`plan`、`start`），比较设备轨迹和文件：
+  - `cli-install-gap`：答案模式（`--json`，`FUSION_ANS_CONFIRM=yes`、`FUSION_ANS_REBOOT=no`），4 GiB 装进空闲区并经 SSH 校验；
+  - `cli-uninstall-gap`：从标准输入回答 `yes`，删除空闲区里的安装，回到 Android 后核对；
+  - `cli-install-declined`：回答 `no`，什么都不写，退出码 130；
+  - `cli-uninstall-reset-refused`：保留不了 Android 数据（没有 Magisk 启动工具），计划要求清空，本入口拒绝，退出码 1，不问确认。
+
+  命令行场景可以写 `"env"`：给 `fusion-install` 的环境变量（答案模式的 `FUSION_ANS_*`）。菜单、答案映射、`--json` 时用法错误也以 `hello` 开头、`done` 结尾，由 `cmd/fusion-install` 的单元测试覆盖。共 106 个场景。
 
 场景可以写 `"boot_content": ["boot_b"]`：运行结束后用参考编解码器解开该分区，记一条观察，两侧都比较这一条。观察包括：去掉 ramdisk 长度的头部、内核、每段 ramdisk 的文件、AVB 数据、去掉长度字段的尾部，以及其余部分是否全零。
 

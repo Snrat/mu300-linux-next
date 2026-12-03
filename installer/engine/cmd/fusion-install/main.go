@@ -1,21 +1,27 @@
 // Command fusion-install is the MU300 Fusion installer (docs/INSTALLER-CONTRACT.zh-CN.md). This build
-// provides the read-only modes, the protocol server and the update over SSH: --devices, --check, --backup,
-// --protocol, --update and --rollback. The other writing modes follow in phase G3; until then they are
-// refused, never approximated.
+// provides the main menu, the installation and removal that keep Android's data (--install, --uninstall),
+// the read-only modes, the protocol server and the update over SSH: --devices, --check, --backup,
+// --protocol, --update and --rollback. The "Other" menu's modes and --resume follow in phase G3i; until
+// then they are refused, never approximated.
 package main
 
 import (
+	"bufio"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"time"
+
+	"golang.org/x/term"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/bundle"
@@ -35,12 +41,52 @@ const (
 	exitCompleted  = 0
 	exitFailed     = 1
 	exitUsage      = 2
+	exitPaused     = 3
 	exitUnanswered = 4
 	exitDeclined   = 130
 )
 
-var readModes = []string{"devices", "check", "backup", "protocol", "update", "rollback"}
-var laterModes = []string{"install", "uninstall", "tf", "part", "reinstall-part", "boot-openwrt"}
+var readModes = []string{"devices", "check", "backup", "protocol", "update", "rollback", "install", "uninstall"}
+var laterModes = []string{"tf", "part", "reinstall-part", "boot-openwrt"}
+
+// The main menu (R2's) and the "Other" menu (R2's command-line installer without the userdata image and
+// the update, D8, D9). In answers mode the variables take the names; interactively the numbers.
+const mainMenu = `1. Install OpenWrt and keep Android's data (recommended) / 安装 OpenWrt，保留 Android 数据（推荐）
+2. Remove OpenWrt and give its space back to Android / 卸载 OpenWrt，空间还给 Android
+3. Update an installed Fusion OpenWrt to this release (over SSH, settings kept) / 升级已安装的 Fusion OpenWrt（经 SSH，保留设置）
+4. Roll back to the version the device kept / 回退到设备保留的上一版本
+5. Other: TF card, reinstall, resume, formatting install / 其他：TF 卡、重装、续装、格式化安装`
+
+const otherMenu = `1 TF card / TF 卡
+2 Independent internal partition / 独立内置分区
+3 Reinstall internal system / 重装独立分区
+4 Resume / 续装
+5 Boot OpenWrt once / 临时启动 OpenWrt（启动异常可修复，无需重装）`
+
+var mainChoices = []string{"install", "uninstall", "update", "rollback", "other"}
+var otherChoices = []string{"tf", "part", "reinstall-part", "resume", "boot-openwrt"}
+
+// menuChoice is ANSWER as one of CHOICES: its name, or its number on the menu.
+func menuChoice(answer string, choices []string) (string, bool) {
+	answer = strings.TrimSpace(answer)
+	if n, err := strconv.Atoi(answer); err == nil && n >= 1 && n <= len(choices) {
+		return choices[n-1], true
+	}
+	for _, c := range choices {
+		if c == answer {
+			return c, true
+		}
+	}
+	return "", false
+}
+
+// exit ends the program; a Ctrl-C before anything is written uses it.
+var exit = os.Exit
+
+func isTerminal(in io.Reader) bool {
+	f, ok := in.(*os.File)
+	return ok && term.IsTerminal(int(f.Fd()))
+}
 
 type output struct {
 	json   bool
@@ -75,7 +121,8 @@ func (o *output) done(status string, code int, message string, extra map[string]
 	return code
 }
 
-func version() string {
+// engineCommit is the engine's source commit, when the build recorded it.
+func engineCommit() string {
 	commit := "unknown"
 	if info, ok := debug.ReadBuildInfo(); ok {
 		for _, s := range info.Settings {
@@ -84,7 +131,16 @@ func version() string {
 			}
 		}
 	}
-	return fmt.Sprintf("fusion-install (engine %s, %s)", commit, runtime.Version())
+	return commit
+}
+
+func version() string {
+	return fmt.Sprintf("fusion-install (engine %s, %s)", engineCommit(), runtime.Version())
+}
+
+func (o *output) hello(mode string) {
+	o.event("hello", map[string]any{"program": "fusion-install", "version": version(), "engine_commit": engineCommit(),
+		"mode": mode})
 }
 
 func defaultBundle() string {
@@ -103,9 +159,33 @@ type extensions []string
 func (e *extensions) String() string     { return strings.Join(*e, ",") }
 func (e *extensions) Set(v string) error { *e = append(*e, v); return nil }
 
-func main() { os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)) }
+func main() { exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)) }
 
+// run is the program; at the end it waits for Enter when asked to (--pause), or by default when it was
+// started on its own console on Windows (a double click), unless --no-pause or --json.
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	code := execute(args, stdin, stdout, stderr)
+	given := func(name string) bool { return contains(args, "--"+name) || contains(args, "-"+name) }
+	pause := given("pause") || !given("no-pause") && !given("json") && consoleOwnedAlone()
+	if pause && isTerminal(stdin) {
+		fmt.Fprint(stderr, "Press Enter to close / 按回车键关闭")
+		bufio.NewReader(stdin).ReadString('\n')
+	}
+	return code
+}
+
+func execute(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	// --json: even a usage error ends with the done event, after hello
+	jsonRequested := contains(args, "--json") || contains(args, "-json")
+	usage := func(message string) int {
+		fmt.Fprintln(stderr, "fusion-install:", message)
+		if jsonRequested {
+			o := &output{json: true, stdout: stdout, text: stderr}
+			o.hello("")
+			return o.done("usage", exitUsage, message, nil)
+		}
+		return exitUsage
+	}
 	flags := flag.NewFlagSet("fusion-install", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	modes := map[string]*bool{}
@@ -126,13 +206,18 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	answersFile := flags.String("answers", "", "answer the questions from this file (FUSION_ANS_* lines)")
 	var given extensions
 	flags.Var(&given, "extension", "--update: an extension package for the new system (repeatable)")
-	for _, name := range []string{"size", "address", "backup-dir"} {
-		flags.String(name, "", "(G3)")
-	}
-	flags.Bool("pause", false, "")
-	flags.Bool("no-pause", false, "")
-	flags.Bool("allow-unsigned-extension", false, "(G3)")
+	sizeText := flags.String("size", "4", "--install: the OpenWrt partition in GiB")
+	address := flags.String("address", "", "wireless ADB address (host[:port]) for --install and --uninstall")
+	flags.String("backup-dir", "", "(G3i)")
+	flags.Bool("pause", false, "wait for Enter at the end")
+	flags.Bool("no-pause", false, "never wait for Enter at the end")
+	flags.Bool("allow-unsigned-extension", false, "(G3i)")
 	if err := flags.Parse(args); err != nil {
+		if jsonRequested {
+			o := &output{json: true, stdout: stdout, text: stderr}
+			o.hello("")
+			return o.done("usage", exitUsage, err.Error(), nil)
+		}
 		return exitUsage
 	}
 	out := &output{json: *jsonOut, stdout: stdout, text: stdout}
@@ -153,28 +238,69 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		chosen = append(chosen, "resume")
 	}
 	if flags.NArg() > 0 || len(chosen) > 1 {
-		fmt.Fprintln(stderr, "fusion-install: give one mode at most / 最多给一种模式")
-		return exitUsage
+		return usage("give one mode at most / 最多给一种模式")
 	}
-	if len(chosen) == 0 || !contains(readModes, chosen[0]) {
-		what := "no mode was given"
-		if len(chosen) == 1 {
-			what = "--" + chosen[0] + " is not in this build yet"
+	notYet := func(mode string) int {
+		return usage("--" + mode + " is not in this build yet; it provides the main menu's modes, --devices, --check, " +
+			"--backup and --protocol / 此版本暂不提供该模式")
+	}
+	mode := ""
+	if len(chosen) == 1 {
+		mode = chosen[0]
+		if !contains(readModes, mode) {
+			return notYet(mode)
 		}
-		fmt.Fprintf(stderr, "fusion-install: %s; this build provides --devices, --check, --backup, --protocol, --update "+
-			"and --rollback / 此版本只提供只读模式、协议服务和经 SSH 的升级、回退\n", what)
-		return exitUsage
 	}
-	mode := chosen[0]
 	if len(given) > 0 && mode != "update" {
-		fmt.Fprintln(stderr, "fusion-install: --extension gives packages to --update in this build / --extension 只用于 --update")
-		return exitUsage
+		return usage("--extension gives packages to --update in this build / --extension 只用于 --update")
+	}
+	sizeGiB, err := strconv.ParseFloat(strings.TrimSpace(*sizeText), 64)
+	if err != nil || math.IsNaN(sizeGiB) || math.IsInf(sizeGiB, 0) || sizeGiB <= 0 {
+		return usage("--size needs a positive number of GiB / --size 需要正数（GiB）")
 	}
 	// the answers are read (and the secrets leave this process's environment) before anything else runs
 	answers, err := questions.Load(*answersFile, *jsonOut)
 	if err != nil {
-		fmt.Fprintln(stderr, "fusion-install:", err)
-		return exitUsage
+		return usage(err.Error())
+	}
+	if mode == "" {
+		if answers == nil && !isTerminal(stdin) {
+			return usage("no mode was given and standard input is not a terminal: give a mode, or the answers " +
+				"(--answers, FUSION_NONINTERACTIVE=1) / 没有给出模式，且标准输入不是终端")
+		}
+		out.hello("menu")
+		ask := questions.New(answers, stdin, out.text, func(fields map[string]any) { out.event("question", fields) })
+		out.say("%s", mainMenu)
+		answer, err := ask.Ask("FUSION_ANS_MENU", "Choose / 选择 [1]: ", "install")
+		if err == nil && strings.TrimSpace(answer) == "" {
+			answer = "install"
+		}
+		choice, ok := menuChoice(answer, mainChoices)
+		if err == nil && choice == "other" {
+			out.say("%s", otherMenu)
+			answer, err = ask.Ask("FUSION_ANS_OTHER", "Choose / 选择 [1]: ", "tf")
+			if err == nil && strings.TrimSpace(answer) == "" {
+				answer = "tf"
+			}
+			choice, ok = menuChoice(answer, otherChoices)
+		}
+		if err == nil && !ok {
+			err = &questions.Unanswered{Name: "FUSION_ANS_MENU", Message: "Not a choice of the menu: " + strings.TrimSpace(answer) +
+				" / 不是菜单里的选项"}
+		}
+		if err != nil {
+			if !questions.IsUnanswered(err) {
+				err = &questions.Unanswered{Name: "FUSION_ANS_MENU", Message: err.Error()}
+			}
+			out.say("Fusion installer: %s", err.Error())
+			return out.done("unanswered", exitUnanswered, err.Error(), nil)
+		}
+		if !contains(readModes, choice) {
+			fmt.Fprintln(stderr, "fusion-install: --"+choice+" is not in this build yet / 此版本暂不提供该模式")
+			return out.done("usage", exitUsage, "--"+choice+" is not in this build yet", nil)
+		}
+		return dispatch(choice, session{stdin: stdin, stderr: stderr, out: out, ask: ask}, opts(*bundlePath, *state, *adbPath,
+			*serial, *address, *host, sizeGiB, *allowUnsigned, given))
 	}
 	if mode == "protocol" {
 		if *packageRoot == "" {
@@ -195,17 +321,44 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		svc.Serve(stdin)
 		return exitCompleted
 	}
-	root := *bundlePath
+	out.hello("--" + mode)
+	ask := questions.New(answers, stdin, out.text, func(fields map[string]any) { out.event("question", fields) })
+	return dispatch(mode, session{stdin: stdin, stderr: stderr, out: out, ask: ask}, opts(*bundlePath, *state, *adbPath,
+		*serial, *address, *host, sizeGiB, *allowUnsigned, given))
+}
+
+// session is what a mode needs of this run: its input, its outputs and the questions.
+type session struct {
+	stdin  io.Reader
+	stderr io.Writer
+	out    *output
+	ask    *questions.Asker
+}
+
+// options are the command line's options of a mode.
+type options struct {
+	root, state, adb, serial, address, host string
+	size                                    float64
+	allowUnsigned                           bool
+	extensions                              []string
+}
+
+func opts(root, state, adb, serial, address, host string, size float64, allowUnsigned bool, extensions []string) options {
 	if root == "" {
 		root = defaultBundle()
 	}
-	if *state == "" {
-		*state = filepath.Join(root, "fusion-state")
+	if state == "" {
+		state = filepath.Join(root, "fusion-state")
 	}
-	out.event("hello", map[string]any{"program": "fusion-install", "version": version(), "mode": "--" + mode})
+	return options{root: root, state: state, adb: adb, serial: serial, address: address, host: host, size: size,
+		allowUnsigned: allowUnsigned, extensions: extensions}
+}
+
+// dispatch runs MODE (after hello) and returns the exit code; every path ends with the done event.
+func dispatch(mode string, s session, o options) int {
+	out, ask := s.out, s.ask
 	if mode == "update" || mode == "rollback" {
-		ask := questions.New(answers, stdin, out.text, func(fields map[string]any) { out.event("question", fields) })
-		err := remoteMode(mode, root, *host, given, *allowUnsigned, ask, out)
+		err := remoteMode(mode, o.root, o.host, o.extensions, o.allowUnsigned, ask, out)
 		switch {
 		case err == nil:
 			return out.done("completed", exitCompleted, "", nil)
@@ -218,32 +371,35 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		out.say("Fusion installer: %s", err.Error())
 		return out.done("failed", exitFailed, pyerr.Format(err), nil)
 	}
-	store, err := txn.Open(*state)
+	store, err := txn.Open(o.state)
 	if err != nil {
 		return out.done("failed", exitFailed, err.Error(), nil)
 	}
-	svc, err := service.New(root, store, nil)
+	svc, err := service.New(o.root, store, nil)
 	if err != nil {
 		return out.done("failed", exitFailed, err.Error(), nil)
 	}
-	if *adbPath != "" {
-		exe, err := filepath.Abs(*adbPath)
+	if o.adb != "" {
+		exe, err := filepath.Abs(o.adb)
 		if err == nil {
 			_, err = os.Stat(exe)
 		}
 		if err != nil {
-			return out.done("usage", exitUsage, "ADB executable not found: "+*adbPath, nil)
+			fmt.Fprintln(s.stderr, "fusion-install: ADB executable not found: "+o.adb)
+			return out.done("usage", exitUsage, "ADB executable not found: "+o.adb, nil)
 		}
 		svc.Adb = exe
 	}
 	var code int
 	switch mode {
+	case "install", "uninstall":
+		return drive(mode, svc, s, o)
 	case "devices":
 		code, err = devices(svc, out)
 	case "check":
-		code, err = check(svc, out, *serial, *allowUnsigned)
+		code, err = check(svc, out, o.serial, o.allowUnsigned)
 	case "backup":
-		code, err = backup(svc, out, *serial, *allowUnsigned)
+		code, err = backup(svc, out, o.serial, o.allowUnsigned)
 	}
 	if err != nil {
 		out.say("Fusion installer: %s", err.Error())

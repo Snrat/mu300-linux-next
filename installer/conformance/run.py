@@ -389,10 +389,10 @@ def run_one(name, scenario_path, root, bundle, fakeadb, reference, compare=False
             serial = scenario['device'].get('serial', 'FUSIONCONF01')
             args = [a.replace('<BUNDLE>', str(bundle)).replace('<STATE>', str(state)).replace('<SERIAL>', serial)
                     .replace('<EXTENSIONS>', str(work / 'extensions')) for a in go['args']]
-            # the answers typed in turn (interactive mode, from a pipe)
+            # the answers typed in turn (interactive mode, from a pipe), or given as variables (answers mode)
             typed = ''.join(answer + chr(10) for answer in go.get('stdin', []))
-            result = subprocess.run(wrap + [str(engine), *args], env=env, capture_output=True, text=True,
-                                    input=typed, timeout=scenario.get('timeout', 600))
+            result = subprocess.run(wrap + [str(engine), *args], env={**env, **go.get('env', {})}, capture_output=True,
+                                    text=True, input=typed, timeout=scenario.get('timeout', 600))
             (work / 'go-stdout.txt').write_text(result.stdout, encoding='utf-8')
             (work / 'go-stderr.txt').write_text(result.stderr, encoding='utf-8')
             if result.returncode != go.get('exit', 0):

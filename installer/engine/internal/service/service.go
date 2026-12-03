@@ -31,9 +31,12 @@ type Service struct {
 	// Adb, when set, is the adb executable (--adb); otherwise the package's own or the one on PATH.
 	Adb string
 	Now func() time.Time
-	out io.Writer
-	mu  sync.Mutex
-	run execution // the worker of start/resume/retry (run.go)
+	// Events, when set, receives every message but the responses (transaction, transfer, log, notice), in
+	// the emitting goroutine: the command line follows an operation in process. It must not block.
+	Events func(kind string, data any)
+	out    io.Writer
+	mu     sync.Mutex
+	run    execution // the worker of start/resume/retry (run.go)
 	// uninstallReset is the erase-data confirmation the last removal plan offered (uninstall.go)
 	uninstallReset *resetPrompt
 	// expandReset is the erase-data confirmation the last expansion plan offered (expand.go)
@@ -54,6 +57,9 @@ func New(root string, store *txn.Store, out io.Writer) (*Service, error) {
 
 // Emit writes one protocol message.
 func (s *Service) Emit(kind string, data any, id any) {
+	if s.Events != nil && kind != "response" {
+		s.Events(kind, data)
+	}
 	if s.out == nil {
 		return
 	}
