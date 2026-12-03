@@ -1,0 +1,39 @@
+{
+  "mode": "--uninstall",
+  "comment": "Removal of an internal installation next to encrypted (FBE) userdata: the GPT, the idle root's ext4 markers and the installed Linux boot prove the installation, the maintenance boot is built once from the device's stock boot, and Android's own pre-mount F2FS growth (Magisk's boot tools, the stock resizer and its filesystem manager) keeps the data: grow-android-f2fs. The plan, its record and the GPT snapshots.",
+  "device": {
+    "profile": "u30air",
+    "layout": "installed",
+    "linux_boot": "part",
+    "root_fs": true,
+    "android_growth": true
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "uninstall"
+          }
+        }
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "go": {
+    "kind": "protocol"
+  }
+}

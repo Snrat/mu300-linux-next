@@ -1,0 +1,36 @@
+{
+  "mode": "--uninstall",
+  "comment": "No internal partition on the disk: removal is refused.",
+  "device": {
+    "profile": "u30air"
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "uninstall"
+          }
+        }
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "expect_error": true,
+  "go": {
+    "kind": "protocol"
+  }
+}

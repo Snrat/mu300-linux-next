@@ -97,6 +97,32 @@
   - `{"harness": "idle"}`：等工作线程结束，不记观察结果，避免下一个请求与它最后的动作竞争；
   - `{"harness": "archive", "path": ..., "into": ...}`：把 ZIP 的成员记成一条观察并解开。
   被删除记录的 ID 取自 `plan` 的回答，同样规范化为 `<TXN1>`。
+- [x] G3g-2 卸载规划，6 个场景两侧相同。规划只读，按磁盘现状计算，不依据安装历史：
+  - 证明安装：GPT、空闲的根分区里 ext4 的系统标记、另一槽里已完成内置安装的 Linux 启动镜像；
+  - 用本机原厂 boot 构建一次维护启动镜像，证明安装包支持离线卸载；
+  - 再判断 Android 数据能否保留。
+
+  各场景：
+  - `plan-uninstall-android`：加密（FBE）userdata 后紧接系统分区，由原厂 Android 在挂载前扩容 F2FS（需要 Magisk 的启动工具、原厂 `resize.f2fs` 和调用它的文件系统管理程序）：`grow-android-f2fs`；
+  - `plan-uninstall-reset`：缺少 Magisk 启动工具时无法保留数据，计划改为请求明确确认清空，确认码绑定这次的证据；确认码不对时再次提示，带上确认码的同一请求得到清空计划；
+  - `plan-uninstall-unencrypted`：未加密 userdata 符合维护启动镜像自行扩容的条件，但包里的 F2FS 扩容工具没有 1.16 以上的版本号，所以请求确认清空；
+  - `plan-uninstall-gap`：系统分区前有 1 GiB 未分配空间，只删除它的分区项，userdata 和 Android 数据不动，报告释放的空间（`gap`）；
+  - `plan-uninstall-not-installed`：没有内置分区，拒绝；
+  - `plan-uninstall-no-markers`：系统分区里只有一个没有身份的 ext4 超级块，无法证明安装，拒绝。
+
+  基础组件另有 Python 生成的对照向量（G3g-2a）：
+  - ext4 证据读取器：5 个 `mke2fs` 生成的镜像加改坏的超级块，共 14 组；
+  - 维护启动镜像：9 组，比较解开后的内容（D23）；
+  - GPT 新布局 6 组，保数据判断 22 组。
+  维护启动镜像里的设备端工作程序是 Python `WORKER` 的副本，`generate.py --check` 核对两者逐字节相同。
+
+  测试包启动组件的 init 加上了 `boot/init` 里维护启动镜像挂钩的两处：`persist()` 和 `ROOT_OFFSET=`。全部基线因此按新包重录。确认码 `reset_token` 规范化为 `<NONCE>`，下一个请求可以用 `<RESET_TOKEN>` 代入它。共 73 个场景。
+
+  假设备新增以下选项：
+  - `"root_fs": true`：系统分区是真实的 ext4，由 `mke2fs -d` 写入系统标记文件。`debugfs` 再把每个 inode 的时间改成固定值，因为 `mke2fs` 从源文件取 ctime，而 ctime 无法设定；这样每次构建都相同。
+  - `"android_growth": true`：放入 `magiskboot`、`/system/bin/resize.f2fs` 和 `/system/lib64/libfs_mgr.so` 的替身。
+  - 布局 `installed-gap`：系统分区前有 1 GiB 未分配空间。
+  - 只要有系统分区，就提供它的 `holders`、`dev` 和 `/proc/self/mountinfo`，以便空闲检查。
 
 场景可以写 `"boot_content": ["boot_b"]`：运行结束后用参考编解码器解开该分区，记一条观察，两侧都比较这一条。观察包括：去掉 ramdisk 长度的头部、内核、每段 ramdisk 的文件、AVB 数据、去掉长度字段的尾部，以及其余部分是否全零。
 

@@ -34,6 +34,8 @@ type Service struct {
 	out io.Writer
 	mu  sync.Mutex
 	run execution // the worker of start/resume/retry (run.go)
+	// uninstallReset is the erase-data confirmation the last removal plan offered (uninstall.go)
+	uninstallReset *resetPrompt
 }
 
 // New is a service for the package or bundle at ROOT writing protocol messages to OUT.

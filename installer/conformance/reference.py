@@ -54,7 +54,7 @@ def protocol(requests, bundle, state, out):
                             cwd=bundle / 'installer', stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log,
                             text=True, encoding='utf-8', errors='replace', bufsize=1)
     try:
-        transaction = None
+        transaction = reset_token = None
         for ident, request in enumerate(requests, 1):
             if request.get('harness') == 'idle':
                 # wait until the worker has ended (can_close), unobserved: a request right after a decision
@@ -114,7 +114,7 @@ def protocol(requests, bundle, state, out):
                 saved.update(request['values'])
                 path.write_text(json.dumps(saved, ensure_ascii=False, indent=2), encoding='utf-8')
                 continue
-            names = {'<TXN>': transaction or '<TXN>', '<WORK>': str(state.parent)}
+            names = {'<TXN>': transaction or '<TXN>', '<WORK>': str(state.parent), '<RESET_TOKEN>': reset_token or ''}
             if transaction and '<NONCE>' in json.dumps(request.get('params', {})):
                 # the decision's random nonce, as the frontend reads it from the record it shows
                 saved = json.loads((state / 'transactions' / transaction / 'transaction.json').read_text(encoding='utf-8'))
@@ -138,6 +138,9 @@ def protocol(requests, bundle, state, out):
                     result = (message.get('data') or {}).get('result')
                     if request['command'] == 'plan' and isinstance(result, dict) and 'id' in result:
                         transaction = result['id']
+                    if isinstance(result, dict) and isinstance(result.get('reset_token'), str):
+                        # an erase-data confirmation the next plan request answers (<RESET_TOKEN>)
+                        reset_token = result['reset_token']
                     continue
                 seen = observe(message)
                 if seen:

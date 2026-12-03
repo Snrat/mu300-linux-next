@@ -129,7 +129,14 @@ def rootfs(profile):
 
 def boot_components(profile):
     kernel = b'ARM64 Image stand-in for ' + profile.encode() + b'\n' + bytes(4096)
-    ramdisk = CODEC['overlay']({'init': (b'#!/bin/sh\necho conformance\n', 0o100755)})
+    # the lines of boot/init that a removal's maintenance boot hooks (uninstall_boot.build): its boot-log
+    # writer, and the root selection it stops before
+    init = (b'#!/bin/sh\n'
+            b'persist() {\n    [ -w /persist ] && echo "$*" >> /persist/boot.log\n}\n'
+            b'echo conformance\n'
+            b'ROOT_OFFSET=27762098176\n'
+            b'exec switch_root /newroot /sbin/init\n')
+    ramdisk = CODEC['overlay']({'init': (init, 0o100755)})
     return CODEC['generic_payload'](kernel, ramdisk)
 
 

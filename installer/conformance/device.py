@@ -10,6 +10,7 @@ table is the U30 Air's (names, starts and sizes as the stock firmware lays them 
 import hashlib
 import json
 import os
+import shutil
 from pathlib import Path
 import struct
 import uuid
@@ -58,6 +59,8 @@ LAYOUTS = {
     'gap-4g': [('userdata', USERDATA_START, 39747584)],
     # an installation in a 4 GiB partition behind userdata
     'installed': [('userdata', USERDATA_START, 39747584), ('mu300root', 52023296, 8388608)],
+    # the same partition with 1 GiB unallocated between userdata and it (an installation into free space)
+    'installed-gap': [('userdata', USERDATA_START, 39747584 - 2097152), ('mu300root', 52023296, 8388608)],
 }
 # The partitions whose first bytes the installers read or back up get deterministic contents there.
 CONTENT = ('misc', 'boot_a', 'boot_b', 'uboot_a', 'uboot_b', 'sml_a', 'sml_b', 'teecfg_a', 'teecfg_b',
@@ -499,6 +502,44 @@ TF_WORKER_STAND_IN = chr(10).join([
     ''])
 
 
+def openwrt_root(path, blocks, serial):
+    """The installed system's ext4 in the root partition PATH: BLOCKS of 4 KiB, made by mke2fs from the markers a
+    removal proves (install_evidence.inspect_installation), with fixed identity and times."""
+    import subprocess
+    import tempfile
+    nl = chr(10)
+    files = {'openwrt/etc/mu300/desktop-mode': 'part' + nl, '.mu300/boot-os': 'openwrt' + nl,
+             'openwrt/etc/openwrt_release': "DISTRIB_ID='OpenWrt'" + nl + "DISTRIB_RELEASE='25.12.6'" + nl}
+    with tempfile.TemporaryDirectory() as temp:
+        tree = Path(temp)
+        for name, text in files.items():
+            write(tree / name, text)
+        for item in sorted(tree.rglob('*'), reverse=True) + [tree]:
+            os.utime(item, (1796169600, 1796169600))
+        mke2fs = shutil.which('mke2fs') or shutil.which('mke2fs', path='/usr/sbin:/sbin') or 'mke2fs'
+        subprocess.run([mke2fs, '-q', '-F', '-t', 'ext4', '-b', '4096', '-U', str(guid(serial + '/openwrt-fs')),
+                        '-E', 'hash_seed=' + str(guid(serial + '/openwrt-hash')) +
+                        ',root_owner=0:0,lazy_itable_init=1,lazy_journal_init=1,nodiscard',
+                        '-L', 'mu300root', '-d', str(tree), str(path), str(blocks)], check=True,
+                       env={**os.environ, 'E2FSPROGS_FAKE_TIME': '1796169600'}, stdout=subprocess.DEVNULL)
+        # mke2fs -d takes each inode's ctime from the source file, which cannot be set: fix every inode's times
+        # (debugfs recomputes the checksums), so that every build of the device is the same
+        debugfs = shutil.which('debugfs') or shutil.which('debugfs', path='/usr/sbin:/sbin') or 'debugfs'
+        inodes = ['/', '/lost+found'] + ['/' + item.relative_to(tree).as_posix() for item in sorted(tree.rglob('*'))]
+        script = ''.join(f'sif "{name}" {field} 0x6B2E8800' + nl for name in inodes
+                         for field in ('ctime', 'atime', 'mtime', 'crtime'))
+        subprocess.run([debugfs, '-w', '-f', '-', str(path)], input=script, text=True, check=True,
+                       env={**os.environ, 'E2FSPROGS_FAKE_TIME': '1796169600'}, capture_output=True)
+
+
+def elf_stand_in(tag):
+    """An ARM64 ELF header followed by TAG."""
+    header = bytearray(64)
+    header[:7] = bytes([0x7f]) + b'ELF' + bytes([2, 1, 1])
+    struct.pack_into('<HH', header, 16, 2, 183)
+    return bytes(header) + tag
+
+
 def boot_control(slot):
     """misc's bootloader_control block (0x800): Android in SLOT, prio 15 and successful, the other slot
     prio 1 with 3 tries; CRC32 over the first 28 bytes."""
@@ -598,6 +639,26 @@ def build(directory, spec):
         write(sysdisk / node / 'uevent', f'MAJOR=259\nMINOR={number}\nDEVNAME={node}\nDEVTYPE=partition\n'
                                          f'PARTN={number}\nPARTNAME={name}\n')
         link(root / 'sys/class/block' / node, '../../' + SYSFS_HOST + '/block/mmcblk0/' + node)
+    installed_root = next(((n, p) for n, p in enumerate(partitions, 1) if p[0] == 'mu300root'), None)
+    if installed_root:
+        # the installed root is idle: its kernel node, no holders, not in the mount table; with root_fs a real
+        # installed system's ext4
+        number, (_, _, size) = installed_root
+        node = f'mmcblk0p{number}'
+        if spec.get('root_fs'):
+            openwrt_root(block / node, spec.get('root_blocks', size * SECTOR // 4096), serial)
+        (sysdisk / node / 'holders').mkdir(parents=True, exist_ok=True)
+        write(sysdisk / node / 'dev', f'259:{number}' + chr(10))
+        write(root / 'proc/self/mountinfo', '30 1 253:45 / /data rw,nosuid,nodev - f2fs /dev/block/dm-45 rw' + chr(10))
+    if spec.get('android_growth'):
+        # what Android's pre-mount F2FS growth needs: Magisk's boot tools, the stock resizer and the
+        # filesystem manager that runs it
+        for name, data, mode in (('system/bin/resize.f2fs', elf_stand_in(b'resize.f2fs 1.16.0'), 0o755),
+                                 ('system/lib64/libfs_mgr.so', elf_stand_in(b'fs_mgr: /system/bin/resize.f2fs' + bytes(1)), 0o644),
+                                 ('data/adb/magisk/magiskboot', b'#!/bin/sh' + bytes([10]) + b'exit 0' + bytes([10]), 0o755)):
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_bytes(data)
+            os.chmod(root / name, mode)
     tf = spec.get('tf')
     if tf is not None:
         # a TF card in the second slot: one MBR partition from 1 MiB to its end

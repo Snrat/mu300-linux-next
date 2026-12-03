@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/evidence"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/gpt"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/profile"
@@ -63,7 +64,7 @@ func Probe(c *adb.Client, p Package, serial, method string, gptScan bool) (Devic
 	if !known {
 		return nil, pyerr.Value("Unsupported Android installation method / 不支持的 Android 安装方式")
 	}
-	if method == "uninstall" || method == "expand" {
+	if method == "expand" {
 		return nil, pyerr.Value("The Go engine does not prepare %s yet / Go 引擎尚未支持此方式", method)
 	}
 	if c.Serial != serial {
@@ -172,6 +173,24 @@ func Probe(c *adb.Client, p Package, serial, method string, gptScan bool) (Devic
 			return nil, err
 		}
 		device.Set("gpt", space)
+		if method == "uninstall" && inventory.String("ROOT") == "" {
+			// upstream MU300's ext4 behind userdata, without a GPT entry
+			disk, err := storage.DiskNode(inventory.String("NODE"))
+			if err != nil {
+				return nil, err
+			}
+			region, err := evidence.Discover(c, disk, space)
+			if err != nil {
+				return nil, err
+			}
+			if region != nil {
+				inventory.Set("ROOT", disk)
+				inventory.Set("ROOT_LAYOUT", evidence.Layout)
+				inventory.Set("ROOT_START", region.Start)
+				inventory.Set("ROOT_SIZE", region.End-region.Start+1)
+				device.Set("existing", true)
+			}
+		}
 	}
 	return device, nil
 }

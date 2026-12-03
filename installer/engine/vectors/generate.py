@@ -15,6 +15,7 @@ import base64
 from datetime import datetime, timezone
 import json
 import os
+import shutil
 from pathlib import Path
 import runpy
 import subprocess
@@ -1397,7 +1398,8 @@ def ext4_images():
                 tree, image = Path(temp) / 'tree', Path(temp) / 'image'
                 tree.mkdir()
                 ext4_tree(tree)
-                subprocess.run(['mke2fs', '-q', '-F', *options, '-U', '01234567-89ab-cdef-0123-456789abcdef',
+                mke2fs = shutil.which('mke2fs') or shutil.which('mke2fs', path='/usr/sbin:/sbin') or 'mke2fs'
+                subprocess.run([mke2fs, '-q', '-F', *options, '-U', '01234567-89ab-cdef-0123-456789abcdef',
                                 '-E', 'hash_seed=00112233-4455-6677-8899-aabbccddeeff,root_owner=0:0',
                                 '-L', 'mu300root', '-d', str(tree), str(image), '8M'], check=True,
                                env={**os.environ, 'E2FSPROGS_FAKE_TIME': str(EPOCH_EXT4)})

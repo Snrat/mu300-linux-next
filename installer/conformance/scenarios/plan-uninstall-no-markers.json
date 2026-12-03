@@ -1,0 +1,38 @@
+{
+  "mode": "--uninstall",
+  "comment": "A mu300root partition holding only an ext4 superblock without identity: the installation cannot be proven, nothing is planned.",
+  "device": {
+    "profile": "u30air",
+    "layout": "installed",
+    "linux_boot": "part"
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "uninstall"
+          }
+        }
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "expect_error": true,
+  "go": {
+    "kind": "protocol"
+  }
+}

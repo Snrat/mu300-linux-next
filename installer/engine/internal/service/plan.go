@@ -135,7 +135,7 @@ func (s *Service) Plan(params map[string]any) (any, error) {
 		return nil, pyerr.Key("method")
 	}
 	switch method {
-	case "uninstall", "expand":
+	case "expand":
 		return nil, pyerr.Value("The Go engine does not plan %s yet / Go 引擎尚未支持此方式", method)
 	}
 	device, client, err := s.Probe(serial, method)
@@ -150,6 +150,9 @@ func (s *Service) Plan(params map[string]any) (any, error) {
 		if err := s.noPendingMaintenance(client, device, method); err != nil {
 			return nil, err
 		}
+	}
+	if method == "uninstall" {
+		return s.planUninstall(params, choices, device, client, approval)
 	}
 	var bootInfo *omap.Map
 	if method == "boot" {
@@ -206,6 +209,18 @@ func (s *Service) noPendingMaintenance(client *adb.Client, device probe.Device, 
 	if len(header) != 4096 {
 		return pyerr.Value("Incomplete opposite boot header / 另一启动槽读取不完整")
 	}
+	if method == "uninstall" {
+		// pending_removal: a removal of this device armed by an earlier run continues from its record
+		for _, item := range s.Store.List() {
+			itemDevice, itemPackage := mapOf(item["device"]), mapOf(item["package"])
+			if mapOf(item["choices"])["method"] == "uninstall" && item["status"] != "completed" &&
+				effectDone(item, "uninstall-arm") && itemPackage["adapter"] == s.Package["adapter"] &&
+				itemPackage["profile"] == s.Package["profile"] && itemDevice["cid"] == device.Value("cid") &&
+				itemDevice["profile"] == device.Value("profile") && itemDevice["slot"] == device.Value("slot") {
+				return pyerr.Value("The Go engine does not continue a pending removal yet / Go 引擎尚未支持继续未完成的卸载")
+			}
+		}
+	}
 	pending := false
 	for _, item := range s.Store.List() {
 		itemDevice, _ := item["device"].(map[string]any)
@@ -218,7 +233,9 @@ func (s *Service) noPendingMaintenance(client *adb.Client, device probe.Device, 
 			pending = true
 		}
 	}
-	if pending || uninstallStaged(header) {
+	profileName, _ := s.Package["profile"].(string)
+	freshNative := method == "uninstall" && (profileName == "u30pro" || profileName == "f50pro") && device.Value("existing") == true
+	if pending || uninstallStaged(header) && !freshNative {
 		return pyerr.Recovery("Storage maintenance is already pending. Resume/import its saved record; do not create another operation. / " +
 			"已有未完成的存储维护，请继续或导入原记录，不要创建新操作。")
 	}

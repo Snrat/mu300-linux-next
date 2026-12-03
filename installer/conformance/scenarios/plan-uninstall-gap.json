@@ -1,0 +1,38 @@
+{
+  "mode": "--uninstall",
+  "comment": "An installation in free space with 1 GiB unallocated before it: only the root's entry is removed, userdata and Android data stay as they are (gap); the released space is reported.",
+  "device": {
+    "profile": "u30air",
+    "layout": "installed-gap",
+    "linux_boot": "part",
+    "root_fs": true
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "uninstall"
+          }
+        }
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "go": {
+    "kind": "protocol"
+  }
+}
