@@ -1,0 +1,371 @@
+# 安装器迁移：现有 OpenWrt 安装的磁盘特征（G9a）
+
+2026-12-04。计划步骤 G9a 的调查结果：安装器要先卸掉设备上的其他 OpenWrt，再装 Fusion，
+不保留旧配置。本文只记录三类来源在磁盘和 Android 侧留下的痕迹、现有卸载器已经接受的证明，
+以及给 G9b（识别与证明）、G9c（卸载后安装）的建议。
+
+## 0. 依据与边界
+
+- 全部是离线阅读：本仓库历史、`reference/dikeckaan-snapshot`（5b1b84e41e7e）里的
+  `upstream/dikeckaan`、仓库里已有的 OpenF50 提交，以及 GitHub 上公开仓库的说明和
+  Release 列表（`gh` 只读）。没有连接设备，没有下载任何固件、rootfs 或样本。
+- 现有卸载器按 `refactor/b-extensions` 83e2056a 阅读：Python 后端
+  `installer/backend/uninstall*.py`、`install_evidence.py`、`mu300_region.py`，
+  Go 引擎 `installer/engine/internal/evidence`、`removal`、`probe`。
+- 文中“已确认”只指代码或文档里能直接看到的事实；没有一条经过实机验证。
+  “推测”“需要样本”另外标出。
+- 真实 CID、序列号、磁盘 GUID 不写进本文和仓库；样本也一样（见第 8 节）。
+
+### 0.1 标签更正
+
+任务说明把 `v2026.10.16` … `v2026.11.23` 当作本项目 Fusion 之前的版本。核对后不是：
+
+| 标签 | 提交 | 作者 | 说明 |
+| --- | --- | --- | --- |
+| `v2026.10.16`、`-2`、`-3` | a5b9bd7d、f810d4ba、cfea7ea9 | Tan Wei | sadpig/OpenF50 的 Release |
+| `v2026.10.17` | 0d9dab45 | Tan Wei | 同上 |
+| `v2026.10.19` … `v2026.11.23`（6 个） | 都是 4902943f（2026-10-18） | Tan Wei | 同上；之后每周自动发版，代码没有变 |
+
+这些是轻量标签，只能从 OpenF50 分支（`remotes/openf50/OpenF50`）到达，和 `gh release list -R
+sadpig/OpenF50` 的 10 个 Release 一一对应。它们因此归入第 4 节（第三方移植），而不是第 2 节。
+
+本项目 Fusion 之前的版本是：
+
+- MU300（UMS9620）：kanoqwq/mu300-linux 的 `minikano-openwrt-feats`，到 494958b5（2026-11-27）为止；
+  Fusion 基线提交 cc6ccf1f 的父提交就是它。
+- U30 Pro（UMS9632）：kanoqwq/u30pro_openwrt，到 37bba73a（2026-11-27）为止；基线提交 b7cae0c9 的父提交。
+- 两个仓库都没有 GitHub Release 或标签（`gh release list` 为空）。用户拿到的是包内安装器：
+  `desktop/installer.py`（OpenWrt-Installer）、子模块 openwrt-tools 的图形安装器（494958b5 固定在 e59c3f3）、
+  根目录 `install.sh` / `install.ps1`、Magisk 模块。下文按这些安装方式而不是按版本号整理。
+
+## 1. 共同背景
+
+三类来源都从 dikeckaan/mu300-linux 分出来，共用一套启动方法：
+
+- **A/B 槽**：Android 留在当前槽，Linux 写进另一槽。只改另一槽的 boot（U30 Pro 是 boot、vendor_boot、
+  init_boot 三个容器）和 misc。
+- **misc**：偏移 2048 的 32 字节 AOSP `bootloader_control`（魔数 `BCAB`）。安装时给 Linux 槽最高优先级
+  （0x2f：优先级 15、剩 2 次、未成功），Android 槽 0x9e（优先级 14、1 次、已成功），Linux 启动失败自动回 Android。
+  “默认启动 Linux”时 OpenWrt 每次启动后自己重新设好，失败计数在根文件系统的 `.mu300/boot-attempts` / `boot-tries`。
+  0..2047 是 BCB（恢复模式命令区），普通安装不写。
+- **启动链同步**：安装器把 Linux 槽的 uboot、sml、teecfg、trustos、vbmeta 换成 Android 槽的同名分区
+  （`android-bootchain.sh sync`），先备份再回读。所以装过的设备上两槽启动链相同，Android 本身不受影响。
+  Fusion 现在的安装也照样同步（`installer/engine/internal/mu300/android.go:423`）。
+- **容器布局**：一个 ext4，系统放在子目录 `/openwrt`、`/openwrt-luci`、`/ubuntu`，
+  `/.mu300/boot-os` 选择启动哪个。
+- **裸区域起点**（以 512 字节扇区计）：最后一个分区结束之后的下一个 4096 扇区边界
+  `(last_end/4096+1)*4096`（即 2 MiB 对齐，起点总在 last_end 之后）；最早几版用固定偏移
+  27762098176 字节（第 54222848 扇区）。
+
+## 2. 来源 A：本项目 Fusion 之前的版本
+
+### 2.1 安装方式与落盘位置（494958b5）
+
+| 方式（入口） | OpenWrt 根在哪里 | GPT 改动 | Linux 槽 boot 的模式 |
+| --- | --- | --- | --- |
+| 独立分区，未分配空间（`--part`，`free_write`） | GPT 新条目 `mu300root`，ext4 标签 `mu300root` | 加一个条目 | `part` |
+| 独立分区，离线缩容保数据（`--part`，`install-part`） | 同上，紧跟在缩小后的 userdata 之后 | userdata 缩小 + 加条目（启动后离线做） | 先 `install-part`，完成后不变 |
+| 独立分区，格式化 Android（`prepare`） | 同上；准备阶段分区首扇区是 `MU300-PART-PREPARED-V2 <token>`，续装后才是 ext4 | userdata 缩小 + 加条目 | `prepare`，续装后 `part` |
+| 重装（`--reinstall-part`）、续装（`--resume`） | 已有 `mu300root` | 无 | `part` |
+| userdata 镜像（`--data`，实验性） | 文件 `/data/mu300linux/openwrt.ext4`（ext4 标签 `mu300root`），开机经 loop 挂载 | 无 | `data-image` |
+| TF（`--tf`，或 Magisk 模块 `mu300_linux_tf_deploy`） | TF 卡第一个分区或整卡，ext4 标签 `mu300sd` | 内置存储无 | `sd` |
+| 根目录 `install.sh` / `install.ps1`（继承上游） | 裸区域（第 1 节的起点），标签 `mu300root`，无 GPT 条目；或 SD `mu300sd` | 无（腾空间时缩 userdata） | 上游 boot（含本项目 init） |
+| U30 Pro 图形安装器（openwrt-tools） | UFS 上 GPT `mu300root`，`/openwrt` 容器 | 加条目，或在线缩容后加条目 | 原生三容器，`etc/mu300/platform`=`u30pro` |
+
+`desktop/boot_image.py` 的模式还有 `legacy`（沿用原 init 的自动查找，`root_target=auto`），
+Fusion 之前的代码里没有调用它的入口；Fusion 的 `mu300_update.py`、`boot_recovery.py` 仍认这个值。
+
+### 2.2 Linux 槽 boot
+
+- 原厂 64 MiB boot v4 模板：内核不动，命令行改为 `loglevel=5`，在原 ramdisk 后追加一段 LZ4 cpio，
+  保留 AVB 尾部（`desktop/boot_image.py` 的 `build`）。不能超过 48 MiB（持久日志从这里开始）。
+- 追加段里的文件：`init`（`boot/init` 加桌面分支）、`etc/mu300-desktop-root-mode`（上表的模式）、
+  `etc/mu300-desktop-storage.sh`、`etc/mu300-internal-ext4.sh`、`etc/mu300-storage.sh`、
+  `etc/part-prepare.sh`、`etc/part-progress.sh`、`etc/install-part.sh`、`etc/ext4-geometry.sh`、
+  `usr/share/mu300-gpt`、`repair/`（e2fsck/fsck.f2fs 和 musl）、`etc/misc-bc-slot-{a,b,a-trial,b-trial}.bin`；
+  缩容时另有 `etc/mu300-desktop-identity`，格式化路线另有 `etc/mu300-desktop-prepare`。
+- `init` 里保留了 `boot/init` 的 `is_mu300root()`、`find_root_offset()`（见 6.3 的发现）。
+- U30 Pro：`init` 以 `# U30PRO-MU300 storage bootstrap` 开头，boot、vendor_boot、init_boot 成套生成
+  （`installer/docs/U30PRO-BOOT.zh-CN.md`）。
+
+### 2.3 根文件系统里的标记
+
+| 路径（相对 ext4 根） | 内容 | 写入者 |
+| --- | --- | --- |
+| `.mu300/boot-os` | `openwrt` | 各方式 |
+| `.mu300/boot-attempts`、`.mu300/boot-tries` | 失败上限（默认 5）、计数 | 各方式 |
+| `boot/kernel`、`boot/installed.kernel` | 内核系列（5.4 / 6.18 / 7.2） | 各方式 |
+| `openwrt/etc/mu300/default-boot` | `linux` | 各方式 |
+| `openwrt/etc/mu300/desktop-mode` | `part`、`data-image`、`sd` | 桌面安装器 |
+| `openwrt/etc/mu300/platform` | `u30pro` | U30 Pro |
+| `openwrt/etc/openwrt_release` | `DISTRIB_ID='OpenWrt'` | rootfs |
+| `.mu300/bootchain/<日期>/` | 被替换的 Linux 槽启动链备份 | `tools/android-install.sh` |
+
+### 2.4 Android 侧留下的文件
+
+| 路径 | 来源 | 现有卸载器是否清理 |
+| --- | --- | --- |
+| `/data/local/tmp/mu300-desktop-<随机>/`（含 `work/bootchain-backup`） | `desktop/installer.py`；代码里没有看到删除 | 否 |
+| `/data/mu300linux/openwrt.ext4`、`openwrt.ext4.backup` | `--data` | 否 |
+| `/data/mu300linux/part-install.conf`、`part-install.img.gz`、`device-files.tar` | 缩容安装中途；成功后由离线脚本删除 | 否 |
+| `/data/adb/modules/mu300_linux_switch/` | 根目录 `install.sh` 有 Magisk 时装入 | 否 |
+| `/data/adb/modules/mu300_linux_tf_deploy/`、`/data/local/tmp/mu300-tf-install/` | Magisk TF 部署（安装后删掉载荷，模块目录和脚本留下） | 否 |
+| `/data/local/tmp/mu300-install.env`、`mu300-bootchain-backup/` 等 | 根目录 `install.sh` | 否 |
+
+电脑侧的 `legacy-backups/`、`transaction.json` 不在设备上，卸载不依赖它们
+（`installer/docs/UNINSTALL-DEVICE-BASED.zh-CN.md`）。
+
+Fusion（2026-11-29 起，decc1781、b676d6e2）不再装 Magisk 模块，改为
+`/data/adb/mu300/{mu300-linux,bootchain.sh,busybox}`；切换 misc 时备份在 `/data/adb/openwrt-boot-control/before.*`。
+
+### 2.5 卸载怎样恢复 Android
+
+- `mu300root` 分区（含 U30 Pro）：现有卸载事务，见第 6 节。
+- userdata 镜像：没有 GPT 改动，恢复只需三步：确认镜像未被 loop 占用后删除文件（以及 `.backup`），
+  Linux 槽 boot 换回 Android 的 boot，misc 设回 Android 槽。现有卸载器不认这种安装（没有 root 条目，`existing` 为假）。
+- TF：内置存储上只有 Linux 槽 boot、启动链和 misc 被改过；还原 boot 和 misc 即可。TF 卡上的 `mu300sd`
+  要不要清空是单独的决定（D3：清 TF 用 `ERASE`）。
+- 未完成的 `prepare` / `install-part`：不是完成的安装，应先续装或由用户明确放弃，不能当迁移来源。
+
+## 3. 来源 B：上游原版安装器（dikeckaan/mu300-linux）
+
+依据：快照 `upstream/dikeckaan`（2026-11-28 并入，`installer/docs/MU300-UPSTREAM-UNINSTALL.zh-CN.md`
+另核对过上游 56f3c1c8）。上游 Release 从 `v2026.09.17` 到 `v2026.11.02.1` 共 64 个（含一个测试内核预发布），
+布局随版本变过：
+
+### 3.1 布局
+
+| 布局 | 位置与识别 | 说明 |
+| --- | --- | --- |
+| 裸区域（当前） | userdata 后、最后分区之后的下一个 4096 扇区边界；ext4 标签恰为 `mu300root`；无 GPT 条目 | `tools/storage.sh` 的 `region_probe` |
+| 裸区域（最早几版） | 固定 27762098176 字节 | 32 GB 机型上这个偏移在盘外；`region_on_disk` 先查 |
+| 腾空间后的裸区域 | 32 GB 机型 userdata 填满全盘：`keep` 在线缩 F2FS，`reset` 改表后由原厂恢复清空 Android；之后区域紧跟在 userdata 后，仍无 GPT 条目 | |
+| 装进 GPT `mu300root` | 本项目安装器建的分区（上游称“另一个安装器的”），上游可以把系统装进去（`IN_PART=1`），卸载时只清内容、不删条目 | 上游 init 的 `find_gpt_root` |
+| SD | TF 卡第一个分区或整卡，ext4 标签 `mu300sd`；内置区域里另放 `.mu300/root-on-sd` 让 init 先等卡 | |
+| 系统目录 | `/ubuntu`、`/openwrt`、`/openwrt-luci`，可以并存；最早的 Ubuntu 直接放在 ext4 根（`WIPE_LEGACY`） | |
+
+上游也会探测 `/data/mu300linux/openwrt.ext4`，只作为“另一个安装器的镜像”（`FOREIGN_IMAGE=1`），自己不建。
+
+### 3.2 启动链与 Android 侧
+
+- Linux 槽 boot：v4，命令行 `loglevel=5`，AVB 尾部保留；ramdisk 有 `etc/mu300-device`、`etc/mu300-trial-guard`、
+  `etc/mu300-storage.sh`、`etc/misc-bc-slot-*.bin`，`init` 有 `is_mu300root()`、`find_root_offset()`、`find_gpt_root`；
+  没有 `etc/mu300-desktop-root-mode`。快照的构建器另写 `etc/mu300-linux-slot`；本项目 Fusion 前后的构建器都不写，
+  较早的上游版本是否写没有逐版核对，所以不能拿它当必备特征。
+- 启动链同步可选（`SYNC_BOOTCHAIN`）。备份在根文件系统 `.mu300/bootchain/<日期>/`，
+  Magisk 路线默认在 `/data/adb/mu300-bootchain/<日期>/`。
+- Android 侧：`/data/adb/modules/mu300_linux_switch/`（开关模块和安装 zip 用同一个 id）、
+  `/data/adb/mu300-install.conf`、`/data/adb/mu300-linux-password.txt`、`/sdcard/mu300-install.conf`、
+  `/sdcard/Download/mu300-install.conf`、`/data/local/tmp/mu300-*`、`/data/local/tmp/mu300root`（挂载点）、
+  `/data/local/tmp/mu300-web/`（网页安装器）。
+- 根文件系统标记：`.mu300/boot-os`、`boot-attempts`、`boot-tries`、`root-on-sd`、`bootchain/`；
+  `<系统>/etc/mu300/` 下的 `default-boot`、`device-model`、`hotspot.conf`、`image-version`、`image-manifest.gz`、
+  `image-packages`、`user-packages`、`orphaned-config`、`adb_keys` 等。
+
+### 3.3 上游自己的卸载（对照用）
+
+`uninstall.sh`：misc 设回 Android 槽 → Linux 槽 boot 复制成 Android 槽的 boot → 按选择全量或快速清除区域
+（GPT `mu300root` 只清内容）→ 可选清 SD 前 64 MiB → 删 `/data/local/tmp` 下的残留。
+只有用户再输入 `ERASE` 才把空间还给 userdata，而且是重置 Android。它不还原启动链，不删 Magisk 模块，
+不删 `/data/adb` 下的配置。
+
+## 4. 来源 C：第三方移植
+
+### 4.1 OpenF50（sadpig/OpenF50，仓库里已有）
+
+dikeckaan e7aa46ac（2026-10-15）的分支，独立仓库（不是 GitHub fork），10 个 Release 见 0.1。
+布局与分叉时的上游相同，所有名字换成 openf50：
+
+| 项目 | OpenF50 | 上游 |
+| --- | --- | --- |
+| 内置 ext4 标签 | `openf50root`（11 字节） | `mu300root` |
+| 位置 | 同一裸区域规则：下一个 4096 扇区边界或 27762098176；没有 GPT 根条目 | 另支持 GPT `mu300root` |
+| SD 标签 | `openf50sd` | `mu300sd` |
+| 标记目录 | `.openf50/`（`boot-os`、`boot-attempts`、`boot-tries`、`root-on-sd`、`boot-lock`） | `.mu300/` |
+| 系统目录 | `/ubuntu`、`/openwrt`、`/openwrt-luci` | 同 |
+| boot 命令行 | `loglevel=5` | 同 |
+| ramdisk | `etc/openf50-device`、`etc/openf50-linux-slot`、`etc/openf50-trial-guard`、`etc/misc-bc-slot-*.bin` | `etc/mu300-*` |
+| init 查找函数 | `is_openf50root()`、`find_root_offset()` | `is_mu300root()`、`find_root_offset()` |
+| Magisk 模块 | `openf50_linux_switch` | `mu300_linux_switch` |
+| Android 侧 | `/data/adb/openf50-install.conf`、`/data/adb/openf50-bootchain/`、`/sdcard/openf50-install.conf` | 对应的 mu300 名 |
+
+另外两点：
+- OpenF50 有“锁定 Linux”（`openf50-next-boot lock`，init 的 `lk_locked`）：Linux 槽在 misc 里标为已成功，
+  不再自动回 Android。这样的设备要先手动切回 Android，现有的槽位检查（Android 槽健康、优先级不低于另一槽）才会通过。
+- OpenWrt 内容带品牌、内置 PassWall/iStore；`openwrt_release` 的 `DISTRIB_ID` 在仓库里没有看到被改（推测仍为 OpenWrt）。
+
+现有卸载器完全不认：`Discover` 只接受标签恰为 `mu300root`；即使给了区域，boot 也会因为
+init 没有 `is_mu300root()` 且没有桌面模式文件被拒绝。
+
+### 4.2 其他候选（只看了公开说明，没有下载）
+
+| 仓库 | 机型 | 说明中的落盘方式 | 与现有证明的关系 |
+| --- | --- | --- | --- |
+| Quan-0505/f50-openwrt | F50 | 基于上游 v2026.11.02.1 的 LuCI 镜像重新打包，经 `mu300-update` 离线更新装到已有上游安装上 | 容器和 boot 是上游的：被当作 B 接受 |
+| yjy116/OpenWrt-CI-ZTE-F50 | F50 | 组装 `mu300-openwrt-rootfs.tar.gz` 和 7.2 内核，经上游安装器或 `mu300-update` 安装 | 同上 |
+| dalong5/u30air-openwrt | U30 Air | 上游安装的 rootfs 恢复归档（不是安装器） | 同上 |
+| mi179/mu300-linux | — | 上游说明的副本 | 同上 |
+| maybe-kefka/mu3350s-openwrt | F50 MU3350S、U30 Air | F50：TF `mu300sd`；U30 Air：收缩 userdata 出 8 GiB 内置 `mu300root` 区域（清 Android）；锁 BL 机型用离线生成的 TrustOS AVB 补丁，U30 Air 经 BROM 刷第三方 root 包 | TF 不认；区域可能被当作 B；启动链被改过，需要样本 |
+| Ximingyue200/mu300-1t-ufs | U30 Air 1 TB（UFS） | 改包后的本项目 Fusion 前安装包；UFS 上最后分区之后的裸区域，经 loop 挂载，按 `part` 处理 | 4096 字节扇区上的区域，boot 和区域关系不明，需要样本 |
+| dikeckaan/mu5358-linux | U30 Pro（MU5358） | 上游的姊妹项目：`boot_b` + `init_boot_b` 单次试启动；OpenWrt 在 userdata 后的空间，或按 zz2543 的指南装进 2 GiB 的原厂分区 `fulldumpdb`；`/data` 里有 U 盘镜像 | 完全不认；`fulldumpdb` 是原厂分区，卸载不能删条目 |
+| 33333s/U30pro-openwrt | U30 Pro | U30 Pro 端口的参考仓库（现已 404）：固定 LBA、userdata 前 8 GiB、A/B 更新窗口、reserve2 设置存储、u30prodata（`platforms/ums9632/docs/U30PRO-PORT.zh-CN.md`） | 完全不认；风险最高 |
+
+其中前四个在磁盘上就是上游安装，只是 rootfs 内容不同；后四个各有自己的布局或启动链改动。
+
+## 5. Fusion R1/R2（基线）
+
+`fusion-1.0.0`、`fusion-1.1.0` 用 `mu300root` 分区（含 U30 Pro / F50 Pro 原生容器），现有卸载器就是为它们写的，
+U30 Air 上已实测（REFACTOR-RECONCILE、FUSION-HANDOFF）。Fusion 自己仍保留 `--tf` 和 `--data` 安装，
+它们与 2.5 的 TF、userdata 镜像同样没有卸载路线。
+
+## 6. 现有卸载器接受什么
+
+### 6.1 找目标（只读）
+
+- 存储清单（`installer/engine/internal/storage`、`backend/storage.py`）：userdata 所在的盘、存储身份、扇区大小；
+  `ROOT` = 唯一一个名为 `mu300root`（MU300 家族也查 `e5root`，有两个就报错）的 GPT 分区。
+- 没有 `ROOT` 且方式为卸载时，`evidence.Discover`：只在 GPT 空隙里读两个上游起点各 2 KiB；ext4 魔数、
+  标签恰为 `mu300root`、块不大于 4 KiB；找到两个就拒绝。`Geometry` 再要求：只有一个 userdata 且它是最后一个分区、
+  没有 `mu300root`/`e5root` 条目、起点 4096 扇区对齐且是两个起点之一、大小不少于 4194304 扇区（2 GiB）且 4 KiB 对齐、
+  不越过最后可用 LBA。
+
+### 6.2 GPT 条目（`removal.DeviceLayout` / `uninstall.device_layout`）
+
+类型 GUID 为 Linux 文件系统（0FC63DAF-8483-4772-8E79-3D69D8477DE4）、唯一 GUID 非零且不重复、属性为零、
+起止 1 MiB 对齐、不少于 2 GiB。紧跟在 userdata 后才把 userdata 扩过去，否则只删条目、空间留作未分配。
+
+### 6.3 安装证明（`evidence.Installation.Inspect` / `inspect_installation`）
+
+1. 内核看到的节点与 GPT 一致；目标空闲（分区：无 holder、不在 mountinfo；区域：没有以该盘为后端的 loop）。
+2. Android 另一槽的 boot：大小不小于 48 MiB；`ANDROID!` v4、头长 1584；命令行只含 ASCII，有 `loglevel=5`，
+   没有 `e5.` 开头的参数；有 `e5.part_prepare=` 拒绝；`openwrt.uninstall=1`（维护镜像）只对 U30 Pro / F50 Pro 包接受；
+   AVB 尾部的原始大小等于载荷结束处。
+3. 读 ramdisk 里的 `init`、`etc/mu300-android-slot`、`etc/mu300-desktop-root-mode`、`etc/mu300-desktop-identity`、
+   `etc/mu300-desktop-prepare`（普通文件，不超过 256 KiB），分三类：
+
+   | 分类 | 条件 | 根文件系统里要核对的标记 |
+   | --- | --- | --- |
+   | 原生维护镜像 | `# U30PRO-MU300 storage bootstrap` + 卸载 worker，`etc/mu300-android-slot` 等于当前槽 | `openwrt/etc/mu300/desktop-mode`=`part`、`.mu300/boot-os`、`openwrt/etc/openwrt_release`、`openwrt/etc/mu300/platform`=`u30pro` |
+   | 上游 | `init` 同时含 `is_mu300root()` 和 `find_root_offset()` | 标签恰为 `mu300root`；`.mu300/boot-os` ∈ {`openwrt`, `openwrt-luci`}；`<系统>/etc/openwrt_release`；GPT 根时两个上游起点不能再有 `mu300root` |
+   | 桌面 | 模式为 `part` 或 `install-part`，没有 `etc/mu300-desktop-prepare`，`init` 引用 `/etc/mu300-desktop-storage.sh` | `openwrt/etc/mu300/desktop-mode`=`part`、`.mu300/boot-os` ∈ {`android`, `openwrt`}、`openwrt/etc/openwrt_release` |
+
+   裸区域只接受“上游”分类，且文件系统大小必须正好等于区域大小。`openwrt_release` 要有 `DISTRIB_ID='OpenWrt'`。
+4. ext4 按 inode/extent 只读解析，不挂载。需要日志回放时，在设备锁下重新核对 GPT 和超级块，用 Android 的
+   `e2fsck -p -E journal_only`（区域经限定 offset/size 的 loop），然后整套重查。
+5. 证明记录：boot 头、ramdisk、超级块和各标记值的 SHA-256，以及 `upstream_os`、`region_header_sha256`、`maintenance`。
+
+**发现（已确认，代码阅读）：上游分类的判据也命中本项目自己的 MU300 boot。**
+`desktop/package.py:79` 把 `boot/init` 复制成 `original-init`，`desktop/boot_image.py` 的 `desktop_init`
+只替换中间一段，`boot/init:456`、`:464` 的两个函数原样留在 ramdisk 的 `init` 里；Fusion 之前的版本也一样。
+所以 U30 Air 等 UMS9620 机型的 `part` 安装实际走的是“上游”分支：不检查 `etc/mu300-desktop-root-mode` 和
+`prepare` 文件，标记只查 `.mu300/boot-os` 和 `openwrt_release`。测试用的 `original-init`
+（`installer/engine/internal/boot/testdata/desktop-assets/original-init`、`installer/tests` 的桩）不含这两个函数，
+所以测试走的是“桌面”分支。U30 Pro 的原生 init 不含这两个函数，不受影响。
+目前看到的实际后果只是分类和证明字段不符（这些安装的 `.mu300/boot-os` 只会写 `openwrt`）；
+但 G9b 要按来源分别处理，不能再用这两个函数名区分本项目和上游，应以 ramdisk 里有无
+`etc/mu300-desktop-root-mode`、`etc/mu300-linux-slot` 等文件区分（第 7 节）。是否改现有代码由引擎重构的会话决定，本次未改。
+
+### 6.4 卸载事务怎样恢复 Android
+
+- 计划前：Android 已就绪且有 root；boot_a、boot_b、misc 存在；读当前槽 64 MiB 原厂 boot 作模板，生成一次性维护镜像
+  （Go 引擎只用通用安装包卸载）；BCB 里有待执行命令就拒绝（`bootonce-bootloader` 除外，只清命令字段）。
+- 离线：维护镜像启动后先写备份 GPT 再写主 GPT，删 `mu300root` 条目（裸区域用版本 4 事务：清掉并回读区域头 4 KiB，
+  不造假条目），userdata 只扩到已证明的范围；文件系统扩容（ext4/F2FS 工具，或加密 F2FS 用原厂挂载前扩容）。
+  不能保数据时，只有用户对这一份证据指纹输入 `ERASE` 才重置。
+- 回到 Android 后：misc 设回 Android 槽（0x9f / 0x1e），Linux 槽 boot 复制成 Android 槽的 boot 并回读；
+  U30 Pro / F50 Pro 另把当前槽的 vendor_boot、init_boot、dtbo 复制到另一槽。
+- 不处理：启动链（两槽本来就相同，Fusion 安装会再同步一次）、Android 侧的模块和文件。
+
+## 7. 覆盖与缺口
+
+| # | 来源与布局 | 现有卸载器 | 缺口 | 建议 |
+| --- | --- | --- | --- | --- |
+| A1 | 本项目 `part`（UMS9620，GPT `mu300root`） | 接受（实际走上游分支） | 分类不准（6.3） | A 类，沿用现有事务 |
+| A2 | 本项目 U30 Pro / F50 Pro `part` | 接受 | — | A 类 |
+| A3 | 本项目 `install.sh` 裸区域 | 接受（与上游相同） | 无法和上游区分（boot 也是上游式的） | 并入 B 的证明，显示为“MU300 裸区域” |
+| A4 | userdata 镜像（Fusion 前和 Fusion） | 不接受 | 没有路线 | 新路线：删文件、还原 boot 和 misc，无 GPT 改动 |
+| A5 | TF `mu300sd`（Fusion 前和 Fusion） | 不接受 | 没有路线 | 新路线：还原 boot 和 misc；清卡单独问，用 `ERASE` |
+| A6 | 未完成的 `prepare` / `install-part` | 拒绝 | — | 保持拒绝，提示先续装 |
+| B1 | 上游裸区域（当前起点 / 旧固定偏移） | 接受（版本 4） | — | B 类 |
+| B2 | 上游腾空间后的区域 | 接受（userdata 为最后分区时） | userdata 不是最后分区的设备未见过 | B 类 |
+| B3 | 上游装进 GPT `mu300root` | 接受 | — | B 类 |
+| B4 | 上游 SD `mu300sd` | 不接受 | 同 A5 | 与 A5 共用路线 |
+| B5 | `boot-os` = `ubuntu`，或只有 Ubuntu | 拒绝 | 不是 OpenWrt | 默认不处理，由用户决定 |
+| B6 | `/ubuntu` 与 `/openwrt` 并存，启动 OpenWrt | 接受 | 卸载会连 Ubuntu 一起删，确认页没有说 | 计划列出容器里所有系统目录 |
+| B7 | Magisk 模块、`/data/adb` 配置、`/data/local/tmp` 残留 | 不处理 | 卸载后仍在 | 迁移时按第 7.4 节清理 |
+| B8 | 快照之后的上游版本、UFS 上的区域 | 未知 | 布局可能已变 | R3 前的上游复查里再核对 |
+| C1 | OpenF50 区域 `openf50root` | 不接受 | 识别和证明都没有 | 新识别器 + 第二种证明 + 确认词 |
+| C2 | OpenF50 SD `openf50sd` | 不接受 | 同上 | 与 A5 共用路线 + 确认词 |
+| C3 | 装在上游容器里的第三方 rootfs | 当作上游接受 | 用户看不出是第三方 | 照 B 处理，确认页说明“内容未验证” |
+| C4 | maybe-kefka（TF、8 GiB 区域、TrustOS 补丁） | 部分可能当作上游 | 启动链被改，Fusion 装后能否在锁 BL 机型上启动不明 | 需要样本，之前不处理 |
+| C5 | 1 TB UFS 区域（Ximingyue200） | 不明 | 4096 字节扇区的区域 | 需要样本，之前不处理 |
+| C6 | dikeckaan/mu5358-linux（U30 Pro） | 不接受 | 三容器和 `fulldumpdb` | 需要源码复查和样本，之前不处理 |
+| C7 | U30 Pro 参考移植（reserve2、固定 LBA） | 不接受 | 布局与 Fusion 规则冲突 | 不处理 |
+
+### 7.1 识别（只读）
+
+1. 先收集，不写任何东西：两份 GPT；Android 槽与 Linux 槽；Linux 槽 boot（UMS9632 再加 vendor_boot、init_boot）
+   的头和 ramdisk 文件清单；候选根：GPT `mu300root`、两个上游起点（只在 GPT 空隙里读）、TF 第一个分区和整卡的超级块、
+   `/data/mu300linux/openwrt.ext4` 是否存在（只 stat）；`/data/adb/modules/*/module.prop` 的 id；misc 2048..2080 和 BCB。
+2. 按“容器特征 × boot 特征”的组合分类，每一类都要求两边一致：
+
+   | 类别 | 容器 | Linux 槽 boot |
+   | --- | --- | --- |
+   | A 本项目 | GPT `mu300root`、`/data/mu300linux/openwrt.ext4`、TF `mu300sd`；`openwrt/etc/mu300/desktop-mode` 与 boot 的模式一致 | ramdisk 有 `etc/mu300-desktop-root-mode`；或 U30 Pro 存储引导 init |
+   | B 上游 | 裸区域或 GPT `mu300root` 中标签 `mu300root`，或 TF `mu300sd`；`.mu300/boot-os` ∈ {`openwrt`, `openwrt-luci`} | ramdisk 有设备专用段的 `etc/misc-bc-slot-*.bin`，没有 `etc/mu300-desktop-root-mode`；init 同时有 `is_mu300root()`、`find_root_offset()` |
+   | C 第三方 | 只限有专门识别器的项目，目前只有 OpenF50：标签 `openf50root` / `openf50sd`，`.openf50/boot-os` | ramdisk 有 `etc/openf50-linux-slot`；init 有 `is_openf50root()` |
+
+3. 以下都不处理，只报告看到了什么：两边特征不一致（例如 A 的 boot 配 C 的容器）、多个候选、标签只是前缀相同、
+   系统目录不是 OpenWrt、没有识别器的第三方、找不到任何特征。不按分区名或单个文件下结论。
+4. A 和 B 的区分只看 ramdisk 文件，不看 init 里的函数名（6.3）。
+
+### 7.2 证明
+
+- 共同部分沿用 6.3、6.4：存储身份、两份 GPT、几何、空闲、超级块和标签、区域大小等于文件系统大小、
+  只在证明之后经限定 loop 回放日志、Linux 槽 boot v4 + AVB + `loglevel=5`、Android 槽健康、BCB 无待执行命令。
+- A：加上模式相关的标记（`desktop-mode` 与 ramdisk 模式一致；镜像路线还要核对镜像文件的超级块、大小、未被 loop 占用）。
+- B：现有规则不变；证明记录写明 `source: upstream`，并列出容器里的系统目录。
+- C（第二种证明）：下面全部满足才算，缺一项就拒绝：
+  1. 标签恰为该项目的名字（`openf50root` / `openf50sd`），块大小不大于 4 KiB；
+  2. 区域几何与上游规则相同（GPT 空隙内、userdata 为最后分区、起点为两个之一、大小等于文件系统大小）；
+  3. 该项目的标记目录存在，`boot-os` 属于它的取值，`<系统>/etc/openwrt_release` 有 `DISTRIB_ID='OpenWrt'`；
+  4. Linux 槽 ramdisk 有该项目自己的文件，`etc/openf50-linux-slot` 的内容等于 Linux 槽，
+     `etc/misc-bc-slot-*.bin` 四个都在；init 有它的查找函数；
+  5. 记录 Magisk 模块 id（`openf50_linux_switch`）作旁证，但不能单独作为证据；
+  6. 证明记录写 `source: third-party/openf50` 和上述各项的 SHA-256，执行前和离线阶段都要复核。
+
+### 7.3 确认
+
+- A、B 保留 Android 数据的内置卸载：沿用现有计划摘要和 `yes`。
+- 计划要清 Android 数据或 TF 卡：`ERASE`（D3），不变。
+- C：计划写明识别出的项目名、范围和偏移、会删除的全部系统目录，以及旧配置不保留；用户还要输入一个
+  按来源区分的确认词。建议用项目名的大写（OpenF50 为 `OPENF50`），与 `yes` / `ERASE` 分开问，
+  答案模式另设一个变量。确认词和变量名由用户决定。
+- 每个确认只对应这一份证据指纹，不沿用之前的回答。
+
+### 7.4 迁移执行（G9c）
+
+1. 卸载：A1–A3、B1–B3 用现有事务；A4/A5/B4、C1/C2 需要新的小路线（只改 Linux 槽 boot、misc 和对应文件或区域）。
+2. 回到 Android 并核验后，按普通的全新安装做 Fusion，不导入旧根里的任何配置（热点仍按现有规则从 Android 导入）。
+3. 证明通过并卸载成功后，只清理第 2.4、3.2、4.1 节列出的确切路径。Magisk 模块建议在模块目录里建 `remove`
+   标记，让 Magisk 下次启动时自己删，不直接 `rm -rf`；这一点也请用户决定。
+4. 启动链不还原：Fusion 安装本来就会从 Android 槽重新同步。例外是 C4 这类改过 TrustOS 的设备，样本确认之前不处理。
+5. OpenF50 锁定 Linux 的设备：提示用户先切回 Android；不由安装器改 misc 去“解锁”。
+
+## 8. 需要的样本（下载或采集前先问用户）
+
+每份样本都只在本机分析，不进仓库；CID、序列号、磁盘 GUID 在任何记录里都要去掉。
+
+| 候选 | 需要什么 | 来源 | 大小估计 |
+| --- | --- | --- | --- |
+| OpenF50（C1、C2） | 已装设备的两份 GPT（头和条目）、Linux 槽 boot 的前 8 KiB 和 ramdisk 文件清单、区域开头 4 KiB、根里 `.openf50/` 的文件列表、`/data/adb/modules` 的 id 列表、misc 2048..2080 | 有这类设备的用户自行导出；或在用户同意后从 sadpig/OpenF50 Release 下载 Magisk zip 只看 boot 生成脚本（实际文件名和大小下载前再列） | 每台不到 1 MiB；zip 约数百 MiB |
+| maybe-kefka（C4） | 同上，另加 Linux 槽 trustos/vbmeta 的哈希和来源说明 | 该项目用户 | 不到 1 MiB |
+| 1 TB UFS（C5） | 同上（4096 字节扇区） | 该项目作者或用户 | 不到 1 MiB |
+| mu5358-linux（C6） | 源码复查（安装器、init、`fulldumpdb` 路线）；之后同上，另加三容器头 | GitHub 公开源码；用户设备 | 源码数 MiB |
+| U30 Pro 参考移植（C7） | 若要处理：其安装器源码或说明 | 仓库已 404 | — |
+
+## 9. 本次没有做的事
+
+- 没有连接设备，没有下载固件、rootfs 或 Release 附件；第三方候选只读了公开说明。
+- 没有修改 `installer/` 下的代码（6.3 的发现留给引擎重构的会话决定）。
+- 上游在快照之后（2026-11-28 起）的变化没有核对，留给 R3 前的上游复查。
