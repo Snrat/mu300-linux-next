@@ -16,11 +16,9 @@ import (
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/gpt"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 )
 
@@ -121,7 +119,7 @@ func parseInt(text string) (int64, error) {
 
 // AndroidVolume is uninstall.android_volume: the filesystem Android mounts on /data and its mapping.
 func AndroidVolume(c *adb.Client, device probe.Device, allowSmall bool) (*omap.Map, error) {
-	inventory, _ := device.Value("storage").(storage.Inventory)
+	inventory := device.Storage
 	out, err := c.Shell("readlink -f "+pystr.ShlexQuote(inventory.String("SOURCE")), true, adb.DefaultTimeout)
 	if err != nil {
 		return nil, err
@@ -164,7 +162,7 @@ func AndroidVolume(c *adb.Client, device probe.Device, allowSmall bool) (*omap.M
 	default:
 		return nil, fault.New(fault.Recovery, "Android data is not a readable ext4/F2FS filesystem / 无法读取 Android data 的 ext4/F2FS 文件系统")
 	}
-	userdata := intValue(device.Value("userdata_bytes"))
+	userdata := intValue(device.UserdataBytes)
 	if !(0 < size && size <= mapped && mapped <= userdata) || !allowSmall && mapped-size > 4<<20 {
 		return nil, fault.New(fault.Recovery, "Android filesystem/mapping capacity differs / Android 文件系统或映射容量不符: "+
 			"filesystem=%d, mapped=%d, userdata=%d bytes", size, mapped, userdata)
@@ -256,7 +254,7 @@ func InspectOnline(c *adb.Client, device probe.Device) (*omap.Map, error) {
 }
 
 func inspectOnline(c *adb.Client, device probe.Device) (*omap.Map, error) {
-	if device.Value("encryption_type") == "block" {
+	if device.EncryptionType == "block" {
 		return nil, fault.New(fault.Invalid, "Legacy block encryption is not verified for online resize / 旧式块加密尚未验证在线缩容")
 	}
 	volume, err := AndroidVolume(c, device, true)
@@ -268,7 +266,7 @@ func inspectOnline(c *adb.Client, device probe.Device) (*omap.Map, error) {
 	}
 	source := volume.Value("source").(string)
 	node := source[strings.LastIndex(source, "/")+1:]
-	inventory, _ := device.Value("storage").(storage.Inventory)
+	inventory := device.Storage
 	if strings.HasPrefix(node, "dm-") {
 		out, err := c.Shell(`for p in /sys/class/block/`+node+`/slaves/*; do [ -e "$p" ] && echo "${p##*/}"; done; true`, true, adb.DefaultTimeout)
 		if err != nil {
@@ -301,18 +299,18 @@ func inspectOnline(c *adb.Client, device probe.Device) (*omap.Map, error) {
 // Allocation is online_shrink.allocation: the userdata size and F2FS block count that leave REQUESTED
 // bytes behind userdata, Android keeping its data and 2 GiB to spare.
 func Allocation(device probe.Device, requested int64) (*omap.Map, error) {
-	info, _ := device.Value("online_shrink").(*omap.Map)
+	info := device.OnlineShrink
 	if info == nil || info.Value("available") != true {
 		return nil, fault.New(fault.Invalid, "Online resize is unavailable")
 	}
-	inventory, _ := device.Value("storage").(storage.Inventory)
+	inventory := device.Storage
 	size := inventory.Int("SIZE")
 	sectors := floorDiv(size-floorDiv(requested, 512), 2048) * 2048
 	section := intValue(info.Value("section_blocks"))
 	budget := floorDiv(sectors*512, 4096)
 	old := intValue(info.Value("blocks"))
 	blocks := old - floorDiv(old-budget+section-1, section)*section
-	used := intValue(device.Value("userdata_bytes")) - intValue(device.Value("free_bytes"))
+	used := intValue(device.UserdataBytes) - intValue(device.FreeBytes)
 	if sectors*512 < 2*gib || blocks >= old || blocks*4096 <= used+2*gib {
 		return nil, fault.New(fault.Invalid, "Insufficient free space for preserving Android / 保留 Android 数据的缩容空间不足")
 	}
@@ -334,12 +332,12 @@ func floorDiv(a, b int64) int64 {
 func NeedsOnlineInspection(device probe.Device, choices txn.Choices) bool {
 	// The backend inspects before plan_install checks readiness, and fails with KeyError: 'storage' on a
 	// device that is not ready; the engine leaves it to plan_install's "Device is not ready" (D22).
-	if device.Value("readiness") != "ready" || choices.Method != "part" || device.Value("existing") == true || choices.Wipe ||
+	if device.Readiness != "ready" || choices.Method != "part" || device.Existing == true || choices.Wipe ||
 		choices.ShrinkStrategy == "format" {
 		return false
 	}
 	need := int64(math.Ceil(choices.Size()*256)) * 4194304
-	if space, ok := device.Value("gpt").(*gpt.Space); ok {
+	if space := device.GPT; space != nil {
 		for _, g := range space.SafeGaps {
 			if g[1]*512 >= need {
 				return false
@@ -355,7 +353,7 @@ func Install(device probe.Device, choices txn.Choices) (*omap.Map, error) {
 	if !known(method) {
 		return nil, fault.New(fault.Invalid, "Unknown installation method")
 	}
-	if device.Value("readiness") != "ready" {
+	if device.Readiness != "ready" {
 		return nil, fault.New(fault.Invalid, "Device is not ready / 设备尚未就绪")
 	}
 	switch method {
@@ -374,40 +372,40 @@ func Install(device probe.Device, choices txn.Choices) (*omap.Map, error) {
 	if method == "part" || method == "reinstall" {
 		grow = choices.Grows()
 	}
-	userdata := intValue(device.Value("userdata_bytes"))
+	userdata := intValue(device.UserdataBytes)
 	plan := omap.Of("method", method, "wipe", false, "two_stage", false, "openwrt_bytes", sizeBytes,
 		"android_bytes", userdata, "grow", grow, "target", nil, "data_impact", method)
-	inventory, _ := device.Value("storage").(storage.Inventory)
+	inventory := device.Storage
 	switch method {
 	case "boot":
 		plan.Set("openwrt_bytes", int64(0))
 		plan.Set("target", "misc")
 		plan.Set("temporary", true)
 	case "tf":
-		tf := device.Value("tf")
+		tf := device.TF
 		if !Truthy(tf) {
 			return nil, fault.New(fault.Invalid, "No TF card / 未检测到 TF 卡")
 		}
 		plan.Set("target", tf)
-		plan.Set("openwrt_bytes", device.Value("tf_bytes"))
-		plan.Set("target_identity", device.Value("tf_identity"))
-		if intValue(device.Value("tf_bytes")) < 2*gib {
+		plan.Set("openwrt_bytes", device.TFBytes)
+		plan.Set("target_identity", device.TFIdentity)
+		if intValue(device.TFBytes) < 2*gib {
 			return nil, fault.New(fault.Invalid, "TF target is smaller than the system image / TF 分区小于系统镜像")
 		}
 	case "reinstall":
-		if device.Value("existing") != true {
+		if device.Existing != true {
 			return nil, fault.New(fault.Invalid, "No existing internal partition / 没有可重装的内置分区")
 		}
 		plan.Set("target", inventory.Value("ROOT"))
 		plan.Set("openwrt_bytes", inventory.Int("ROOT_SIZE")*512)
 	default:
-		if device.Value("existing") == true {
+		if device.Existing == true {
 			return nil, fault.New(fault.Invalid, "Internal partition exists; choose update or reinstall / 已存在内置分区，请选择更新或重装")
 		}
 		if sizeBytes < 2*gib {
 			return nil, fault.New(fault.Invalid, "OpenWrt needs at least 2 GiB / OpenWrt 至少需要 2 GiB")
 		}
-		space, _ := device.Value("gpt").(*gpt.Space)
+		space := device.GPT
 		if space == nil || len(space.Empty) == 0 {
 			return nil, fault.New(fault.Invalid, "No unused GPT entry / GPT 没有可用分区条目")
 		}
@@ -426,7 +424,7 @@ func Install(device probe.Device, choices txn.Choices) (*omap.Map, error) {
 			plan.Set("two_stage", false)
 			return plan, nil
 		}
-		online, _ := device.Value("online_shrink").(*omap.Map)
+		online := device.OnlineShrink
 		if online == nil {
 			online = omap.New()
 		}
@@ -448,9 +446,9 @@ func Install(device probe.Device, choices txn.Choices) (*omap.Map, error) {
 			}
 			reason = err.Error()
 		}
-		wipe := device.Value("encrypted") == true || choices.Wipe || available && Truthy(reason)
+		wipe := device.Encrypted == true || choices.Wipe || available && Truthy(reason)
 		android := userdata - sizeBytes
-		used := userdata - intValue(device.Value("free_bytes"))
+		used := userdata - intValue(device.FreeBytes)
 		if android < 2*gib || !wipe && android < used+2*gib {
 			return nil, fault.New(fault.Invalid, "Insufficient Android retained space / Android 保留空间不足")
 		}

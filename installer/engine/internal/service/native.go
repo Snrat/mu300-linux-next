@@ -54,7 +54,7 @@ func writeAndroid(ctx *txn.Context, c *adb.Client, device probe.Device, image st
 	if err != nil {
 		return nil, err
 	}
-	if a.Slot != strings.TrimPrefix(stringValue(device.Value("slot")), "_") {
+	if a.Slot != strings.TrimPrefix(stringValue(device.Slot), "_") {
 		return nil, fault.New(fault.Invalid, "Native Android slot changed / 原生 Android 槽位发生变化")
 	}
 	if _, err := a.Push(p.PayloadFile("busybox"), "busybox"); err != nil {
@@ -105,8 +105,8 @@ func restoreAndroidCompanions(ctx *txn.Context, c *adb.Client, device probe.Devi
 	if err != nil {
 		return err
 	}
-	serial, _ := device.Value("serial").(string)
-	slot := strings.TrimPrefix(stringValue(device.Value("slot")), "_")
+	serial := device.Serial
+	slot := strings.TrimPrefix(stringValue(device.Slot), "_")
 	if a.Slot != slot {
 		return fault.New(fault.Recovery, "Android slot changed during native restoration")
 	}

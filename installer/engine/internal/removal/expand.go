@@ -16,7 +16,6 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyjson"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
 )
 
 // backend/expand_space.py: Android grown into the unallocated space right after userdata, without moving
@@ -88,7 +87,7 @@ func AndroidF2FSProof(c *adb.Client, device probe.Device, volume *omap.Map) (*om
 	if err != nil {
 		return nil, err
 	}
-	slot := strings.TrimPrefix(stringOf(device.Value("slot")), "_")
+	slot := strings.TrimPrefix(stringOf(device.Slot), "_")
 	if slot != "a" && slot != "b" {
 		return nil, fault.New(fault.Invalid, "Android boot slot unavailable / 无法确认 Android 启动槽位")
 	}
@@ -145,10 +144,10 @@ var blockSource = regexp.MustCompile(`^/dev/(?:block/)?(?:dm-\d+|mmcblk\d+p\d+|s
 // ext4 resize, or an explicitly authorized reset). Nothing is written.
 func PrepareExpand(r Request) (*Plan, error) {
 	device, c := r.Device, r.Client
-	if device.Value("readiness") != "ready" {
+	if device.Readiness != "ready" {
 		return nil, fault.New(fault.Recovery, "Rooted Android must be ready / 请先完成 Android 初始化、调试和 root 授权")
 	}
-	inventory, _ := device.Value("storage").(storage.Inventory)
+	inventory := device.Storage
 	read, err := probe.ReadGPT(c, inventory)
 	if err != nil {
 		return nil, err
@@ -167,7 +166,7 @@ func PrepareExpand(r Request) (*Plan, error) {
 	if err != nil {
 		return nil, err
 	}
-	userdata := intOf(device.Value("userdata_bytes"))
+	userdata := intOf(device.UserdataBytes)
 	if data.Start != inventory.Int("START") || (data.End-data.Start+1)*512 != userdata {
 		return nil, fault.New(fault.Recovery, "Kernel userdata boundary differs from GPT; reboot Android / 内核 userdata 边界与 GPT 不一致，请先重启 Android")
 	}
@@ -192,7 +191,7 @@ func PrepareExpand(r Request) (*Plan, error) {
 	if _, err := UninstallBCB(control[:2048]); err != nil {
 		return nil, err
 	}
-	if _, err := boot.TrialControl(control[2048:2080], strings.TrimPrefix(stringOf(device.Value("slot")), "_")); err != nil {
+	if _, err := boot.TrialControl(control[2048:2080], strings.TrimPrefix(stringOf(device.Slot), "_")); err != nil {
 		return nil, err
 	}
 	out, err := c.Shell("readlink -f "+pystr.ShlexQuote(inventory.String("SOURCE")), true, adb.DefaultTimeout)
@@ -260,9 +259,9 @@ func PrepareExpand(r Request) (*Plan, error) {
 			return nil, err
 		}
 		reason = err.Error()
-		evidenceMap := omap.Of("cid", device.Value("cid"), "slot", device.Value("slot"),
+		evidenceMap := omap.Of("cid", device.CID, "slot", device.Slot,
 			"layout", []string{shaHex(current[0]), shaHex(current[1])}, "volume", volume,
-			"encryption", []any{device.Value("encrypted"), device.Value("encryption_state"), device.Value("encryption_type")},
+			"encryption", []any{device.Encrypted, device.EncryptionState, device.EncryptionType},
 			"reason", reason)
 		value, err := pyjson.FromGo(evidenceMap)
 		if err != nil {

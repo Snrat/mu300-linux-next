@@ -14,6 +14,7 @@ import (
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/online"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 )
 
@@ -86,10 +87,13 @@ func TestInstallationGPT(t *testing.T) {
 	}
 	job := map[string]any{"state": "verified", "sectors": json.Number(itoa(sectors)), "new_sectors": json.Number(itoa(newSize)),
 		"files": files}
-	record := &txn.Record{ID: id, Data: map[string]any{"online_shrink": job,
-		"device": map[string]any{"storage": map[string]any{"NODE": "mmcblk0p75", "DISK_SIZE": json.Number(itoa(sectors)),
-			"SIZE": json.Number(itoa(newSize))}},
-		"plan": map[string]any{"shrink_strategy": "online-f2fs", "gap_start": json.Number(itoa(start + newSize))}}}
+	inventory := storage.NewInventory()
+	inventory.Set("NODE", "mmcblk0p75")
+	inventory.Set("DISK_SIZE", sectors)
+	inventory.Set("SIZE", newSize)
+	record := &txn.Record{ID: id, Device: txn.Device{Serial: "S1", Readiness: "ready", Storage: inventory},
+		Data: map[string]any{"online_shrink": job,
+			"plan": map[string]any{"shrink_strategy": "online-f2fs", "gap_start": json.Number(itoa(start + newSize))}}}
 	ctx := &txn.Context{Store: store, Record: record}
 	got, err := installationGPT(ctx, [2][]byte{first, last})
 	if err != nil || !bytes.Equal(got[0], newFirst) || !bytes.Equal(got[1], newLast) {

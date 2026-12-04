@@ -45,8 +45,8 @@ func (g growthWorker) shell(script string, timeout time.Duration) (string, error
 // Android's CONTAINER (boot, or init_boot on U30 Pro / F50 Pro).
 func (g growthWorker) files(volume *omap.Map, androidSHA, container string) ([]removal.File, error) {
 	r := g.ctx.Record
-	device := mapOf(r.Data["device"])
-	slot := strings.TrimPrefix(stringValue(device["slot"]), "_")
+	device := &r.Device
+	slot := strings.TrimPrefix(stringValue(device.Slot), "_")
 	if slot != "a" && slot != "b" || container != "boot" && container != "init_boot" {
 		return nil, fault.New(fault.Invalid, "Invalid Android maintenance target")
 	}
@@ -54,7 +54,7 @@ func (g growthWorker) files(volume *omap.Map, androidSHA, container string) ([]r
 	if !regexp.MustCompile(`^[a-zA-Z0-9-]{1,80}$`).MatchString(id) {
 		return nil, fault.New(fault.Invalid, "Invalid maintenance transaction ID")
 	}
-	node := stringValue(mapOf(device["storage"])["NODE"])
+	node := stringValue(device.Storage.Value("NODE"))
 	disk, err := storage.DiskNode(node)
 	if err != nil {
 		return nil, err
@@ -108,7 +108,7 @@ func (g growthWorker) files(volume *omap.Map, androidSHA, container string) ([]r
 	other := map[string]string{"a": "b", "b": "a"}[slot]
 	return removal.GrowthFiles(removal.GrowthValues{Base: "/dev/openwrt-grow-" + id, Node: node, Disk: disk, ID: id,
 		Operation: g.operation, Mapping: mapping, Slot: slot, BootPart: container + "_" + slot, Other: other, Target: target,
-		Before: before, UUID: uuid, CID: stringValue(device["cid"]), AndroidSHA: androidSHA, FsckSHA: fields[0],
+		Before: before, UUID: uuid, CID: stringValue(device.CID), AndroidSHA: androidSHA, FsckSHA: fields[0],
 		ResizeSHA: stringValue(proof.Value("resizer_sha256")), GPTChecks: strings.Join(checks, "\n"), Storage: library})
 }
 
@@ -178,14 +178,14 @@ func (g growthWorker) stage(device probe.Device, volume *omap.Map) error {
 	if err != nil {
 		return err
 	}
-	if state != "after" || intField(device.Value("userdata_bytes")) != intField(mapOf(r.Data["plan"])["android_bytes"]) {
+	if state != "after" || intField(device.UserdataBytes) != intField(mapOf(r.Data["plan"])["android_bytes"]) {
 		return fault.New(fault.Recovery, "Android growth requires the verified restored partition layout")
 	}
 	toolSHA, err := removal.Capability(c)
 	if err != nil {
 		return err
 	}
-	slot := strings.TrimPrefix(stringValue(device.Value("slot")), "_")
+	slot := strings.TrimPrefix(stringValue(device.Slot), "_")
 	remote := g.remote()
 	local := filepath.Join(ctx.Directory(), op, "android-growth")
 	if err := os.MkdirAll(local, 0o700); err != nil {
@@ -243,7 +243,7 @@ func (g growthWorker) stage(device probe.Device, volume *omap.Map) error {
 	r.Data[op+"_android_growth_source_sha256"] = androidSHA
 	r.Data[op+"_android_growth_attempted"] = true
 	r.Data[op+"_growth_pending"] = true
-	r.Data[op+"_wait_boot_id"] = device.Value("boot_id")
+	r.Data[op+"_wait_boot_id"] = device.BootID
 	if err := ctx.Store.Save(r); err != nil {
 		return err
 	}
@@ -327,10 +327,10 @@ func (g growthWorker) restore(device probe.Device) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if !same(device.Value("slot"), mapOf(r.Data["device"])["slot"]) || state != "after" {
+	if !same(device.Slot, r.Device.Slot) || state != "after" {
 		return false, fault.New(fault.Recovery, "Android growth recovery identity/layout changed")
 	}
-	slot := strings.TrimPrefix(stringValue(device.Value("slot")), "_")
+	slot := strings.TrimPrefix(stringValue(device.Slot), "_")
 	target := "/dev/block/by-name/" + container + "_" + slot
 	out, err := g.shell("sha256sum "+target, adb.DefaultTimeout)
 	if err != nil {

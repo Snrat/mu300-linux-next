@@ -14,6 +14,7 @@ import (
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 )
 
 type expectation struct {
@@ -118,6 +119,26 @@ func ordered(m map[string]any) *omap.Map {
 	return out
 }
 
+// vectorDevice is a vector's device (its encryption, userdata size and storage node) as the probe types it.
+func vectorDevice(t *testing.T, m map[string]any) *txn.Device {
+	t.Helper()
+	d := &txn.Device{Serial: "S", Readiness: "ready", Storage: storage.NewInventory()}
+	var ok [4]bool
+	d.Encrypted, ok[0] = m["encrypted"].(bool)
+	d.EncryptionState, ok[1] = m["encryption_state"].(string)
+	d.EncryptionType, ok[2] = m["encryption_type"].(string)
+	size, isNumber := m["userdata_bytes"].(json.Number)
+	n, err := size.Int64()
+	d.UserdataBytes, ok[3] = n, isNumber && err == nil
+	for name, value := range m["storage"].(map[string]any) {
+		d.Storage.Set(name, value)
+	}
+	if ok != [4]bool{true, true, true, true} {
+		t.Fatalf("vector device: %v", m)
+	}
+	return d
+}
+
 func TestEligibility(t *testing.T) {
 	var file struct {
 		Vectors struct {
@@ -135,7 +156,11 @@ func TestEligibility(t *testing.T) {
 		t.Fatal("no eligibility vectors")
 	}
 	for _, v := range file.Vectors.Eligibility {
-		device, volume := ordered(v.Device), ordered(v.Volume)
+		if v.Device["encrypted"] == nil {
+			// a probe always reports encrypted as true or false: the unconfirmed state has no typed form
+			continue
+		}
+		device, volume := vectorDevice(t, v.Device), ordered(v.Volume)
 		var err error
 		if v.Check == "eligible" {
 			err = Eligible(device, volume)

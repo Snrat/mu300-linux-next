@@ -171,8 +171,8 @@ func installationGPT(ctx *txn.Context, original [2][]byte) ([2][]byte, error) {
 	if !bytes.Equal(original[0], files.data["old-first"]) || !bytes.Equal(original[1], files.data["old-last"]) {
 		return original, fault.New(fault.Recovery, "Original GPT backup differs from the resize record / 原始 GPT 备份与缩容记录不符")
 	}
-	s := mapOf(mapOf(r.Data["device"])["storage"])
-	space, err := gpt.Read(original[0], original[1], planInt(s["DISK_SIZE"]))
+	s := r.Device.Storage
+	space, err := gpt.Read(original[0], original[1], planInt(s.Value("DISK_SIZE")))
 	if err != nil {
 		return original, err
 	}
@@ -180,14 +180,14 @@ func installationGPT(ctx *txn.Context, original [2][]byte) ([2][]byte, error) {
 	if err != nil {
 		return original, err
 	}
-	node, _ := s["NODE"].(string)
-	first, last, err := online.Candidate(original[0], original[1], planInt(s["DISK_SIZE"]), node, data.End-data.Start+1, planInt(s["SIZE"]))
+	node, _ := s.Value("NODE").(string)
+	first, last, err := online.Candidate(original[0], original[1], planInt(s.Value("DISK_SIZE")), node, data.End-data.Start+1, planInt(s.Value("SIZE")))
 	if err != nil {
 		return original, err
 	}
 	decided := mapOf(r.Data["plan"])
-	if !same(j["sectors"], s["DISK_SIZE"]) || !same(j["new_sectors"], s["SIZE"]) || decided["shrink_strategy"] != "online-f2fs" ||
-		!same(decided["gap_start"], data.Start+planInt(s["SIZE"])) ||
+	if !same(j["sectors"], s.Value("DISK_SIZE")) || !same(j["new_sectors"], s.Value("SIZE")) || decided["shrink_strategy"] != "online-f2fs" ||
+		!same(decided["gap_start"], data.Start+planInt(s.Value("SIZE"))) ||
 		!bytes.Equal(first, files.data["new-first"]) || !bytes.Equal(last, files.data["new-last"]) {
 		return original, fault.New(fault.Recovery, "Installation GPT differs from the verified resize / 安装 GPT 与已校验缩容结果不符")
 	}
@@ -197,7 +197,7 @@ func installationGPT(ctx *txn.Context, original [2][]byte) ([2][]byte, error) {
 // pair reads the disk's two GPT ranges the resize recorded.
 func (o *onlineShrink) pair() ([2][]byte, error) {
 	j := o.job()
-	node, _ := mapOf(mapOf(o.ctx.Record.Data["device"])["storage"])["NODE"].(string)
+	node, _ := o.ctx.Record.Device.Storage.Value("NODE").(string)
 	disk, err := storage.DiskNode(node)
 	if err != nil {
 		return [2][]byte{}, err
@@ -250,13 +250,13 @@ func (o *onlineShrink) checkGenericStorage() error {
 		return err
 	}
 	// the record's device: the operation checked it against the live one before the resize began
-	a, err := NewAndroid(o.ctx, c, deviceOf(r), root, installArgs(r))
+	a, err := NewAndroid(o.ctx, c, recordDevice(r), root, installArgs(r))
 	if err != nil {
 		return err
 	}
-	device := mapOf(r.Data["device"])
-	cid, _ := device["cid"].(string)
-	slot, _ := device["slot"].(string)
+	device := &r.Device
+	cid := device.CID
+	slot := device.Slot
 	identity, err := CheckGenericStorage(a, p, cid, slot)
 	if err != nil {
 		return err
@@ -270,27 +270,25 @@ func (o *onlineShrink) checkGenericStorage() error {
 // partition under metadata encryption) saved and recorded before anything on the device changes.
 func (o *onlineShrink) prepare() error {
 	r := o.ctx.Record
-	d := mapOf(r.Data["device"])
+	d := &r.Device
 	actual, err := o.s.probeRun(o.ctx, "part")
 	if err != nil {
 		return err
 	}
 	// free bytes change normally; only identity and disk geometry bind the plan
-	changed := false
-	for _, k := range []string{"cid", "slot", "profile", "boot_id", "existing"} {
-		changed = changed || !same(actual.Value(k), d[k])
-	}
-	saved := mapOf(d["storage"])
-	current, _ := actual.Value("storage").(storage.Inventory)
+	changed := actual.CID != d.CID || actual.Slot != d.Slot || actual.Profile != d.Profile || actual.BootID != d.BootID ||
+		actual.Existing != d.Existing
+	saved := d.Storage
+	current := actual.Storage
 	for _, k := range []string{"NODE", "CID", "START", "SIZE", "DISK_SIZE", "SOURCE"} {
-		changed = changed || current.Map == nil || !same(current.Value(k), saved[k])
+		changed = changed || current.Map == nil || !same(current.Value(k), saved.Value(k))
 	}
 	if changed {
 		return fault.New(fault.Recovery, "Device changed since online resize planning / 在线缩容计划后的设备身份或几何已变化")
 	}
 	decided := mapOf(r.Data["plan"])
 	openwrt := planInt(decided["openwrt_bytes"])
-	if space, ok := actual.Value("gpt").(*gpt.Space); ok {
+	if space := actual.GPT; space != nil {
 		for _, g := range space.SafeGaps {
 			if g[1]*512 >= openwrt {
 				return fault.New(fault.Recovery, "Free-space layout changed; review a new plan before shrinking / 空闲区布局已变化，请重新生成计划，不再按旧计划缩容")
@@ -301,7 +299,7 @@ func (o *onlineShrink) prepare() error {
 	if err != nil {
 		return err
 	}
-	actual.Set("online_shrink", info)
+	actual.OnlineShrink = info
 	if info.Value("available") != true {
 		reason, _ := info.Value("reason").(string)
 		return o.decision(reason, true)
@@ -320,11 +318,7 @@ func (o *onlineShrink) prepare() error {
 			return err
 		}
 	}
-	device, err := recordDevice(r, actual)
-	if err != nil {
-		return err
-	}
-	if err := Backup(o.ctx, o.client(), device); err != nil {
+	if err := Backup(o.ctx, o.client(), recordDevice(r)); err != nil {
 		return err
 	}
 	if err := o.ctx.Boundary(); err != nil {
@@ -333,7 +327,7 @@ func (o *onlineShrink) prepare() error {
 	if err := os.MkdirAll(o.directory, 0o700); err != nil {
 		return err
 	}
-	inventory, _ := device.Value("storage").(storage.Inventory)
+	inventory := r.Device.Storage
 	space, err := probe.ReadGPT(o.client(), inventory)
 	if err != nil {
 		return err
@@ -402,7 +396,7 @@ func (o *onlineShrink) prepare() error {
 	}
 	job := map[string]any{"version": 1, "state": "prepared", "front": space.Front, "tail": space.Tail,
 		"sectors": inventory.Int("DISK_SIZE"), "old_blocks": info.Value("blocks"), "uuid": info.Value("uuid"),
-		"boot_id": d["boot_id"], "original_plan": original, "files": files}
+		"boot_id": d.BootID, "original_plan": original, "files": files}
 	for _, k := range target.Keys() {
 		job[k] = target.Value(k)
 	}
@@ -501,7 +495,7 @@ func (o *onlineShrink) unchanged(actual probe.Device) (bool, error) {
 			return false, err
 		}
 	}
-	if _, ok := actual.Value("storage").(storage.Inventory); !ok {
+	if actual.Storage.Map == nil {
 		return false, fault.MissingKey("storage")
 	}
 	info, err := plan.InspectOnline(o.client(), actual)
@@ -565,13 +559,11 @@ func (o *onlineShrink) prepareReclaimedGap(actual probe.Device) (probe.Device, e
 	j := o.job()
 	start := planInt(j["gap_start"])
 	end := start + floorDiv(planInt(mapOf(r.Data["plan"])["openwrt_bytes"]), 512)
-	d := mapOf(r.Data["device"])
-	for _, k := range []string{"cid", "slot", "profile"} {
-		if !same(actual.Value(k), d[k]) {
-			return nil, fault.New(fault.Recovery, "Reclaimed range belongs to a different device / 回收区域设备身份不符")
-		}
+	d := &r.Device
+	if actual.CID != d.CID || actual.Slot != d.Slot || actual.Profile != d.Profile {
+		return nil, fault.New(fault.Recovery, "Reclaimed range belongs to a different device / 回收区域设备身份不符")
 	}
-	space, _ := actual.Value("gpt").(*gpt.Space)
+	space := actual.GPT
 	if space == nil {
 		return nil, fault.MissingKey("gpt")
 	}
@@ -587,12 +579,12 @@ func (o *onlineShrink) prepareReclaimedGap(actual probe.Device) (probe.Device, e
 	if err != nil {
 		return nil, err
 	}
-	s := mapOf(d["storage"])
-	node, _ := s["NODE"].(string)
+	s := d.Storage
+	node, _ := s.Value("NODE").(string)
 	sectors := planInt(j["sectors"])
 	before := [2][]byte{files.data["old-first"], files.data["old-last"]}
 	after := [2][]byte{files.data["new-first"], files.data["new-last"]}
-	first, last, err := online.Candidate(before[0], before[1], sectors, node, planInt(s["SIZE"]), planInt(j["new_sectors"]))
+	first, last, err := online.Candidate(before[0], before[1], sectors, node, planInt(s.Value("SIZE")), planInt(j["new_sectors"]))
 	if err != nil {
 		return nil, err
 	}
@@ -623,13 +615,13 @@ func (o *onlineShrink) prepareReclaimedGap(actual probe.Device) (probe.Device, e
 	if err != nil {
 		return nil, err
 	}
-	current, _ := actual.Value("storage").(storage.Inventory)
+	current := actual.Storage
 	commit, ok := j["commit_boot_id"]
 	if !ok {
 		commit = j["boot_id"]
 	}
 	if start != resized.End+1 || end > old.End+1 || current.Int("START") != resized.Start ||
-		!same(current.Value("SIZE"), j["new_sectors"]) || same(actual.Value("boot_id"), commit) {
+		!same(current.Value("SIZE"), j["new_sectors"]) || same(actual.BootID, commit) {
 		return nil, fault.New(fault.Recovery, "Reclaimed range is not outside the rebooted Android mapping / 回收范围尚未脱离重启后的 Android 映射")
 	}
 	var gap *[2]int64
@@ -748,7 +740,7 @@ func (o *onlineShrink) prepareReclaimedGap(actual probe.Device) (probe.Device, e
 		if digest == empty {
 			continue
 		}
-		bootID, _ := actual.Value("boot_id").(string)
+		bootID := actual.BootID
 		script := "set -eu; set -o pipefail; [ \"$(cat /proc/sys/kernel/random/boot_id)\" = " + pystr.ShlexQuote(bootID) + " ]; " +
 			"[ \"$(cat /sys/class/block/" + node + "/size)\" = " + fmt.Sprint(planInt(j["new_sectors"])) + " ]; " +
 			readSum(0, front) + sha(after[0]) + " ]; " + readSum(tail, sectors-tail) + sha(after[1]) + " ]; " +
@@ -768,10 +760,8 @@ func (o *onlineShrink) prepareReclaimedGap(actual probe.Device) (probe.Device, e
 	if err != nil {
 		return nil, err
 	}
-	failed := false
-	for _, k := range []string{"cid", "slot", "profile", "boot_id"} {
-		failed = failed || !same(verified.Value(k), actual.Value(k))
-	}
+	failed := verified.CID != actual.CID || verified.Slot != actual.Slot || verified.Profile != actual.Profile ||
+		verified.BootID != actual.BootID
 	if !failed {
 		pair, err := o.pair()
 		if err != nil {
@@ -781,7 +771,7 @@ func (o *onlineShrink) prepareReclaimedGap(actual probe.Device) (probe.Device, e
 	}
 	if !failed {
 		free := false
-		if space, ok := verified.Value("gpt").(*gpt.Space); ok {
+		if space := verified.GPT; space != nil {
 			for _, g := range space.SafeGaps {
 				free = free || g[0] <= start && end <= g[0]+g[1]
 			}
@@ -841,20 +831,18 @@ func (o *onlineShrink) run() error {
 	if err != nil {
 		return err
 	}
-	d := mapOf(r.Data["device"])
-	for _, k := range []string{"cid", "slot", "profile"} {
-		if !same(actual.Value(k), d[k]) {
-			return fault.New(fault.Recovery, "Online resize device identity changed / 在线缩容设备身份发生变化")
-		}
+	d := &r.Device
+	if actual.CID != d.CID || actual.Slot != d.Slot || actual.Profile != d.Profile {
+		return fault.New(fault.Recovery, "Online resize device identity changed / 在线缩容设备身份发生变化")
 	}
-	original := mapOf(d["storage"])
-	current, _ := actual.Value("storage").(storage.Inventory)
+	original := d.Storage
+	current := actual.Storage
 	if current.Map == nil {
 		return fault.MissingKey("storage")
 	}
-	geometry := !same(current.Value("SIZE"), original["SIZE"]) && !same(current.Value("SIZE"), j["new_sectors"])
+	geometry := !same(current.Value("SIZE"), original.Value("SIZE")) && !same(current.Value("SIZE"), j["new_sectors"])
 	for _, k := range []string{"NODE", "START", "DISK_SIZE"} {
-		geometry = geometry || !same(current.Value(k), original[k])
+		geometry = geometry || !same(current.Value(k), original.Value(k))
 	}
 	if geometry {
 		return fault.New(fault.Recovery, "Online resize kernel partition geometry changed / 在线缩容的内核分区几何不符")
@@ -895,11 +883,11 @@ func (o *onlineShrink) run() error {
 		if !ok {
 			commit = j["boot_id"]
 		}
-		if same(actual.Value("boot_id"), commit) || current.Int("SIZE") != newSectors {
+		if same(actual.BootID, commit) || current.Int("SIZE") != newSectors {
 			// a resumed commit may have happened in a later Android boot: wait against that boot, not the
 			// original planning boot
-			j["commit_boot_id"] = actual.Value("boot_id")
-			d["boot_id"] = actual.Value("boot_id")
+			j["commit_boot_id"] = actual.BootID
+			d.BootID = actual.BootID
 			j["state"] = "gpt-committed"
 			r.Unsafe = false
 			if err := o.save(); err != nil {
@@ -928,7 +916,7 @@ func (o *onlineShrink) run() error {
 		}
 		gapStart, need := planInt(j["gap_start"]), floorDiv(planInt(mapOf(r.Data["plan"])["openwrt_bytes"]), 512)
 		free := false
-		if space, ok := actual.Value("gpt").(*gpt.Space); ok {
+		if space := actual.GPT; space != nil {
 			for _, g := range space.SafeGaps {
 				free = free || g[0] <= gapStart && g[0]+g[1] >= gapStart+need
 			}
@@ -937,7 +925,7 @@ func (o *onlineShrink) run() error {
 			return fault.New(fault.Recovery, "Reclaimed space is not free / 缩容回收范围不是可用空闲区")
 		}
 		j["state"] = "verified"
-		r.Data["device"] = plain(actual)
+		r.Device = *actual
 		r.Unsafe = false
 		decided := mapOf(r.Data["plan"])
 		decided["target"] = "GPT unallocated space"
@@ -951,7 +939,7 @@ func (o *onlineShrink) run() error {
 	}
 	// If Android rebooted before the GPT commit it may have grown F2FS back: a new explicit plan is offered
 	// only after proving everything is unchanged.
-	if !same(actual.Value("boot_id"), j["boot_id"]) {
+	if !same(actual.BootID, j["boot_id"]) {
 		unchanged, err := o.unchanged(actual)
 		if err != nil {
 			return err

@@ -15,7 +15,7 @@ func TestRecordPackage(t *testing.T) {
 	id := Package{Adapter: "mu300", Profile: "u30air", Layout: "mu300root-container", Kernel: "6.18.54", Name: "p",
 		Path: "/p", Payloads: map[string]string{"a": "00"}, Protocol: 1, ReleaseVersion: "fusion-1.2.0",
 		SelectionSerial: "S1", BootPayload: &BootPayload{Format: 1, Path: "payload/boot-components.bin"}}
-	r, err := s.Create(id, map[string]any{}, Choices{Method: "part"}, map[string]any{})
+	r, err := s.Create(id, Device{Serial: "S1", Readiness: "android_boot"}, Choices{Method: "part"}, map[string]any{})
 	if err != nil {
 		t.Fatal(err)
 	}

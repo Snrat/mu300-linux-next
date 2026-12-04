@@ -44,12 +44,10 @@ func asciiFields(b []byte) [][]byte {
 // generic (Fusion) package rebuilds boot from the device's own stock files only through Reinstall, as in
 // Python. The result is the plan's boot_check.
 func bootCheck(client *adb.Client, id txn.Package, device probe.Device, force bool) (*omap.Map, error) {
-	value, present := device.Get("slot")
-	if !present {
+	if !device.Listed {
 		return nil, fault.MissingKey("slot")
 	}
-	text, _ := value.(string)
-	slot := strings.TrimPrefix(text, "_")
+	slot := strings.TrimPrefix(device.Slot, "_")
 	if slot != "a" && slot != "b" {
 		return nil, fault.New(fault.Invalid, "Android slot is unknown / Android 槽位未知")
 	}
@@ -130,11 +128,11 @@ func bootCheck(client *adb.Client, id txn.Package, device probe.Device, force bo
 	if reason == "" {
 		strip := func(b []byte) string { return string(bytes.Trim(b, " \t\n\r\v\f")) }
 		mode, root := strip(files["etc/mu300-desktop-root-mode"]), strip(files["etc/mu300-root-target"])
-		healthy := (mode == "part" || mode == "install-part") && plan.Truthy(device.Value("existing")) &&
+		healthy := (mode == "part" || mode == "install-part") && plan.Truthy(device.Existing) &&
 			bytes.Contains(init, []byte("/etc/mu300-desktop-storage.sh")) ||
 			(mode == "legacy" || mode == "data-image") && len(init) > 0 ||
 			root == "auto" && bytes.Contains(init, []byte("ROOT_OFFSET=")) ||
-			(mode == "sd" || root == "sd") && plan.Truthy(device.Value("tf"))
+			(mode == "sd" || root == "sd") && plan.Truthy(device.TF)
 		if !healthy {
 			reason = "Installed boot does not match the available system disk / 当前启动镜像与现有系统盘布局不匹配"
 		}
@@ -182,8 +180,8 @@ func (s *Service) trialBoot(ctx *txn.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	device := mapOf(r.Data["device"])
-	if actual.Value("cid") != device["cid"] || actual.Value("slot") != device["slot"] {
+	device := &r.Device
+	if actual.CID != device.CID || actual.Slot != device.Slot {
 		return false, fault.New(fault.Recovery, "Device or Android slot changed / 设备身份或 Android 槽位发生变化")
 	}
 	info := mapOf(mapOf(r.Data["plan"])["boot_check"])

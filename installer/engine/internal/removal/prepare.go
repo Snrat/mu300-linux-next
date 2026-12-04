@@ -53,10 +53,10 @@ func shaHex(data []byte) string { s := sha256.Sum256(data); return hex.EncodeToS
 // built once to prove the package supports it. Nothing is written.
 func Prepare(r Request) (*Plan, error) {
 	device, c := r.Device, r.Client
-	if device.Value("readiness") != "ready" || device.Value("existing") != true {
+	if device.Readiness != "ready" || device.Existing != true {
 		return nil, fault.New(fault.Recovery, "Boot rooted Android with an installed internal partition / 请先启动有 root 的 Android，并确认存在内置 OpenWrt 分区")
 	}
-	inventory, _ := device.Value("storage").(storage.Inventory)
+	inventory := device.Storage
 	total := inventory.Int("DISK_SIZE")
 	space, err := probe.ReadGPT(c, inventory)
 	if err != nil {
@@ -80,7 +80,7 @@ func Prepare(r Request) (*Plan, error) {
 		}
 		root = evidence.Root{N: part.N, Name: part.Name, Start: part.Start, End: part.End}
 	}
-	slotText, _ := device.Value("slot").(string)
+	slotText := device.Slot
 	profileName := r.Package.Profile
 	proof, err := evidence.Installation{Client: c, Storage: inventory, Slot: slotText,
 		Native:  profileName == "u30pro" || profileName == "f50pro",
@@ -99,7 +99,7 @@ func Prepare(r Request) (*Plan, error) {
 			return nil, err
 		}
 	}
-	userdata := intOf(device.Value("userdata_bytes"))
+	userdata := intOf(device.UserdataBytes)
 	if inventory.String("ROOT") != expectedRoot || inventory.Int("START") != data.Start || inventory.Int("SIZE")*512 != userdata {
 		return nil, fault.New(fault.Recovery, "Kernel partition nodes differ from GPT; reboot Android / 内核分区节点与 GPT 不符，请重启 Android")
 	}
@@ -140,7 +140,7 @@ func Prepare(r Request) (*Plan, error) {
 			if reason != "" {
 				return fault.New(fault.Invalid, "%s", reason)
 			}
-			if device.Value("encrypted") == true && text(volume, "filesystem") == "f2fs" {
+			if device.Encrypted == true && text(volume, "filesystem") == "f2fs" {
 				if _, err := Capability(c); err != nil {
 					return err
 				}
@@ -230,9 +230,9 @@ func stringOf(v any) string { s, _ := v.(string); return s }
 // Fingerprint is the evidence a reset authorization is bound to: the device, both GPT copies, the
 // installation proof, the encryption, the data volume and the reason (json.dumps(sort_keys=True)).
 func Fingerprint(device probe.Device, layout [2][]byte, proof, volume *omap.Map, reason string) (string, error) {
-	evidenceMap := omap.Of("cid", device.Value("cid"), "slot", device.Value("slot"), "profile", device.Value("profile"),
+	evidenceMap := omap.Of("cid", device.CID, "slot", device.Slot, "profile", device.Profile,
 		"layout", []string{shaHex(layout[0]), shaHex(layout[1])}, "installation", proof,
-		"encryption", []any{device.Value("encrypted"), device.Value("encryption_state"), device.Value("encryption_type")},
+		"encryption", []any{device.Encrypted, device.EncryptionState, device.EncryptionType},
 		"volume", volume, "reason", reason)
 	value, err := pyjson.FromGo(evidenceMap)
 	if err != nil {

@@ -172,10 +172,7 @@ func (s *Service) deleteRecord(params map[string]any) (any, error) {
 		(r.Effects["expand-gpt"] != nil || r.Effects["expand-android-growth-arm"] != nil || r.Effects["expand-reset"] != nil) {
 		return nil, fault.New(fault.Recovery, "Finish expansion before deleting its recovery record / 请先完成扩容，再删除所需的恢复记录与备份")
 	}
-	device := mapOf(r.Data["device"])
-	serial, _ := device["serial"].(string)
-	cid, _ := device["cid"].(string)
-	release, err := s.lockDevices(serial, cid)
+	release, err := s.lockDevices(r.Device.Serial, r.Device.CID)
 	if err != nil {
 		return nil, err
 	}
@@ -232,9 +229,9 @@ func (s *Service) diagnostics(params map[string]any) (any, error) {
 		"capacity_check", "android_capacity_check"} {
 		header.Set(key, written[key])
 	}
-	device, used := mapOf(r.Data["device"]), r.Package
-	header.Set("model", device["model"])
-	header.Set("model_warning", device["model_mismatch"])
+	device, used := &r.Device, r.Package
+	header.Set("model", device.Model)
+	header.Set("model_warning", device.ModelMismatch)
 	header.Set("model_override", r.Data["model_override"])
 	header.Set("package", omap.Of("adapter", used.Adapter, "profile", used.Profile, "kernel", used.Kernel, "layout", used.Layout))
 	summary, err := indented(header)
@@ -502,10 +499,8 @@ func (s *Service) onlineFallback(params map[string]any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	device := mapOf(r.Data["device"])
-	serial, _ := device["serial"].(string)
-	cid, _ := device["cid"].(string)
-	release, err := s.lockDevices(serial, cid)
+	device, serial := &r.Device, r.Device.Serial
+	release, err := s.lockDevices(serial, device.CID)
 	if err != nil {
 		return nil, err
 	}
@@ -528,7 +523,7 @@ func (s *Service) onlineFallback(params map[string]any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if e := &s.run; e.ctx != nil && e.ctx.Record.ID == id && actual.Value("readiness") == "ready" {
+	if e := &s.run; e.ctx != nil && e.ctx.Record.ID == id && actual.Readiness == "ready" {
 		// the adapter of the finished run's context (service.adapter(package, service.active)): a ready probe
 		// also requires the model approval and prepares the USB connection, remembering none from before
 		if err := requireApproval(r, actual); err != nil {
@@ -539,10 +534,8 @@ func (s *Service) onlineFallback(params map[string]any) (any, error) {
 			return nil, err
 		}
 	}
-	for _, key := range []string{"cid", "slot", "profile"} {
-		if !same(actual.Value(key), device[key]) {
-			return nil, fault.New(fault.Recovery, "Device changed before fallback / 后备方案前设备身份已变化")
-		}
+	if actual.CID != device.CID || actual.Slot != device.Slot || actual.Profile != device.Profile {
+		return nil, fault.New(fault.Recovery, "Device changed before fallback / 后备方案前设备身份已变化")
 	}
 	if _, present := r.Data["online_shrink"]; present {
 		s.run.client = client
@@ -560,7 +553,7 @@ func (s *Service) onlineFallback(params map[string]any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	r.Data["plan"], r.Choices, r.Data["device"], r.Unsafe = plain(decided), choices, plain(actual), false
+	r.Data["plan"], r.Choices, r.Device, r.Unsafe = plain(decided), choices, *actual, false
 	prompt["state"] = "confirmed"
 	if job, ok := r.Data["online_shrink"].(map[string]any); ok {
 		job["state"] = "declined"

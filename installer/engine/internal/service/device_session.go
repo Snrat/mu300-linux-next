@@ -72,8 +72,7 @@ func NewAndroid(ctx *txn.Context, client *adb.Client, device probe.Device, root 
 	if device == nil {
 		return nil, fault.New(fault.Invalid, "No probed Android device / 没有已探测的 Android 设备")
 	}
-	text := func(key string) string { s, _ := device.Value(key).(string); return strings.TrimSpace(s) }
-	a.Serial = text("serial")
+	a.Serial = strings.TrimSpace(device.Serial)
 	if args.Serial != "" && args.Serial != a.Serial {
 		return nil, fault.New(fault.Invalid, "Android is not online: %s", args.Serial)
 	}
@@ -83,7 +82,7 @@ func NewAndroid(ctx *txn.Context, client *adb.Client, device probe.Device, root 
 	if client.Su == nil {
 		return nil, fault.New(fault.Invalid, "Grant the Android su permission and retry")
 	}
-	model, board, platform := text("model"), text("board"), text("platform")
+	model, board, platform := strings.TrimSpace(device.Model), strings.TrimSpace(device.Board), strings.TrimSpace(device.Platform)
 	name, warning := profile.Android(model, board, platform, args.Profile)
 	if warning != nil {
 		if err := a.ApproveModel(model, board, platform, name, warning); err != nil {
@@ -91,7 +90,7 @@ func NewAndroid(ctx *txn.Context, client *adb.Client, device probe.Device, root 
 		}
 	}
 	a.Profile, a.Model = name, strings.TrimSpace(model+"\n"+board)
-	a.Slot = strings.TrimPrefix(text("slot"), "_")
+	a.Slot = strings.TrimPrefix(strings.TrimSpace(device.Slot), "_")
 	switch a.Slot {
 	case "a":
 		a.Linux = "b"

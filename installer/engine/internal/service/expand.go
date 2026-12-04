@@ -31,7 +31,7 @@ import (
 // with the reset_token).
 func (s *Service) planExpand(params map[string]any, choices txn.Choices, device probe.Device, client *adb.Client,
 	approval *omap.Map) (any, error) {
-	serial, _ := device.Value("serial").(string)
+	serial := device.Serial
 	expected := s.expandReset
 	prepared, err := removal.PrepareExpand(removal.Request{Client: client, Device: device, Package: *s.Package,
 		Authorize: func(fingerprint string) bool {
@@ -43,13 +43,13 @@ func (s *Service) planExpand(params map[string]any, choices txn.Choices, device 
 		s.expandReset = &resetPrompt{token, unavailable.Fingerprint}
 		runes := []rune(serial)
 		return omap.Of("confirmation_required", "format_android", "operation", "expand", "reason", unavailable.Reason,
-			"reset_token", token, "model", device.Value("model"), "serial_hint", string(runes[max(0, len(runes)-4):])), nil
+			"reset_token", token, "model", device.Model, "serial_hint", string(runes[max(0, len(runes)-4):])), nil
 	}
 	if err != nil {
 		return nil, err
 	}
 	s.expandReset = nil
-	record, err := s.Store.Create(*s.Package, device, choices, prepared.Plan)
+	record, err := s.Store.Create(*s.Package, *device, choices, prepared.Plan)
 	if err != nil {
 		return nil, err
 	}
@@ -136,7 +136,7 @@ func (s *Service) newExpander(ctx *txn.Context) (*expander, error) {
 	overheadValue, intErr := overhead.Int64()
 	if intField(m["front"]) != geometry.Front || intField(m["tail"]) != geometry.Tail ||
 		intField(decided["previous_android_bytes"]) != oldBytes ||
-		decided["target"] != mapOf(mapOf(r.Data["device"])["storage"])["NODE"] ||
+		decided["target"] != r.Device.Storage.Value("NODE") ||
 		intField(decided["reclaimed_bytes"]) != intField(decided["android_bytes"])-oldBytes ||
 		!isInt || intErr != nil || !(0 <= overheadValue && overheadValue < oldBytes) ||
 		!shaText.MatchString(stringValue(m["bcb_sha256"])) {
@@ -157,7 +157,7 @@ func (x *expander) shell(script string, timeout time.Duration) (string, error) {
 func (x *expander) ready() (probe.Device, error) {
 	e := &x.s.run
 	r := x.r
-	serial := stringValue(mapOf(r.Data["device"])["serial"])
+	serial := r.Device.Serial
 	root := r.Package.Path
 	if e.client == nil || e.client.Serial != serial {
 		client, err := x.s.Client(root)
@@ -172,7 +172,7 @@ func (x *expander) ready() (probe.Device, error) {
 	if err != nil {
 		return nil, err
 	}
-	if device.Value("readiness") != "ready" {
+	if device.Readiness != "ready" {
 		return device, nil
 	}
 	if err := requireApproval(r, device); err != nil {
@@ -181,10 +181,10 @@ func (x *expander) ready() (probe.Device, error) {
 	if err := x.s.prepareTransport(x.ctx, device); err != nil {
 		return nil, err
 	}
-	inventory, _ := device.Value("storage").(storage.Inventory)
-	saved := mapOf(r.Data["device"])
-	if !same(device.Value("cid"), saved["cid"]) || !same(device.Value("slot"), saved["slot"]) ||
-		inventory.String("NODE") != stringValue(mapOf(saved["storage"])["NODE"]) ||
+	inventory := device.Storage
+	saved := &r.Device
+	if !same(device.CID, saved.CID) || !same(device.Slot, saved.Slot) ||
+		inventory.String("NODE") != stringValue(saved.Storage.Value("NODE")) ||
 		inventory.Int("DISK_SIZE") != intField(x.meta["total"]) || inventory.Int("START") != intField(x.meta["userdata_start"]) {
 		return nil, fault.New(fault.Recovery, "Expansion device or userdata identity changed / 扩容设备、Android 槽位或 userdata 身份发生变化")
 	}
@@ -192,7 +192,7 @@ func (x *expander) ready() (probe.Device, error) {
 }
 
 func (x *expander) disk() string {
-	disk, _ := storage.DiskNode(stringValue(mapOf(mapOf(x.r.Data["device"])["storage"])["NODE"]))
+	disk, _ := storage.DiskNode(stringValue(x.r.Device.Storage.Value("NODE")))
 	return disk
 }
 
@@ -253,12 +253,8 @@ func (x *expander) backup(device probe.Device) error {
 		if err := os.WriteFile(filepath.Join(folder, "gpt-last.bin"), x.files["before-last"], 0o600); err != nil {
 			return nil, err
 		}
-		// the record's device, its keys in the order Python keeps them
-		identity, err := recordDevice(x.r, x.identityTemplate(device))
-		if err != nil {
-			return nil, err
-		}
-		if err := txn.AtomicJSON(filepath.Join(folder, "identity.json"), identity); err != nil {
+		// the record's device (its keys in the order Python keeps them)
+		if err := txn.AtomicJSON(filepath.Join(folder, "identity.json"), x.r.Device); err != nil {
 			return nil, err
 		}
 		sums := map[string]any{}
@@ -381,7 +377,7 @@ func (x *expander) commitGPT(device probe.Device) error {
 	}
 	disk := "/dev/block/" + x.disk()
 	front, tail, total := intField(m["front"]), intField(m["tail"]), intField(m["total"])
-	saved := mapOf(r.Data["device"])
+	saved := &r.Device
 	script := fmt.Sprintf(`#!/system/bin/sh
 set -eu
 set -o pipefail
@@ -408,7 +404,7 @@ snapshot
 cmp -s check-first after-first
 cmp -s check-last after-last
 echo EXPAND-GPT-VERIFIED
-`, remote, stringValue(saved["slot"]), x.disk(), stringValue(saved["cid"]), total, disk, front, tail, total-tail)
+`, remote, stringValue(saved.Slot), x.disk(), stringValue(saved.CID), total, disk, front, tail, total-tail)
 	worker := filepath.Join(x.folder, "commit.sh")
 	if err := os.WriteFile(worker, []byte(script), 0o600); err != nil {
 		return err
@@ -476,7 +472,7 @@ func (x *expander) reboot(device probe.Device) error {
 			}
 		}
 	}
-	r.Data["expand_wait_boot_id"] = device.Value("boot_id")
+	r.Data["expand_wait_boot_id"] = device.BootID
 	if err := x.ctx.Store.Save(r); err != nil {
 		return err
 	}
@@ -527,7 +523,7 @@ func (x *expander) reset(device probe.Device) error {
 		return err
 	}
 	read := `"$(dd if=/dev/block/by-name/misc bs=2048 count=1 2>/dev/null | sha256sum | cut -d" " -f1)"`
-	script := "set -eu; set -o pipefail; [ \"$(getprop ro.boot.slot_suffix)\" = " + stringValue(mapOf(r.Data["device"])["slot"]) + " ]; " +
+	script := "set -eu; set -o pipefail; [ \"$(getprop ro.boot.slot_suffix)\" = " + r.Device.Slot + " ]; " +
 		`[ "$(sha256sum ` + remote + `/reset-bcb | cut -d" " -f1)" = ` + sha(request) + ` ]; ` +
 		"[ " + read + " = " + sha(current) + " ]; " +
 		"dd if=" + remote + "/reset-bcb of=/dev/block/by-name/misc bs=2048 count=1 conv=notrunc,fsync; " +
@@ -656,7 +652,7 @@ func (x *expander) finish(device probe.Device, volume *omap.Map) error {
 	decided := mapOf(r.Data["plan"])
 	expected := intField(decided["android_bytes"])
 	mapped, size := intField(volume.Value("mapped_bytes")), intField(volume.Value("filesystem_bytes"))
-	if intField(device.Value("userdata_bytes")) != expected || mapped != expected-intField(m["mapping_overhead"]) ||
+	if intField(device.UserdataBytes) != expected || mapped != expected-intField(m["mapping_overhead"]) ||
 		size > mapped || mapped-size > 4<<20 {
 		return fault.New(fault.Recovery, "Android filesystem did not reach its new allocation / Android 文件系统尚未达到新的分配容量")
 	}
@@ -791,7 +787,7 @@ func (x *expander) run() error {
 	if err != nil {
 		return err
 	}
-	if device.Value("readiness") != "ready" {
+	if device.Readiness != "ready" {
 		return x.wait()
 	}
 	state, err := x.layoutState()
@@ -839,13 +835,13 @@ func (x *expander) run() error {
 		}
 		return x.wait()
 	}
-	if same(device.Value("boot_id"), x.waitBootID()) {
+	if same(device.BootID, x.waitBootID()) {
 		if err := x.reboot(device); err != nil {
 			return err
 		}
 		return x.wait()
 	}
-	if intField(device.Value("userdata_bytes")) != intField(mapOf(r.Data["plan"])["android_bytes"]) {
+	if intField(device.UserdataBytes) != intField(mapOf(r.Data["plan"])["android_bytes"]) {
 		return fault.New(fault.Recovery, "Android returned with a different userdata boundary / Android 重启后 userdata 边界仍与扩容计划不符")
 	}
 	growth := x.growth()
@@ -931,7 +927,7 @@ func (x *expander) waitBootID() any {
 	if id, present := x.r.Data["expand_wait_boot_id"]; present {
 		return id
 	}
-	return mapOf(x.r.Data["device"])["boot_id"]
+	return x.r.Device.BootID
 }
 
 // wait waits for Android's next boot; only a disconnected probe is a waiting condition.
@@ -948,7 +944,7 @@ func (x *expander) wait() error {
 		if err == nil {
 			readiness = readinessOf(device)
 		}
-		if err == nil && readiness == "ready" && !same(device.Value("boot_id"), x.waitBootID()) {
+		if err == nil && readiness == "ready" && !same(device.BootID, x.waitBootID()) {
 			return x.run()
 		}
 		stage, status := readiness, "waiting_user"
@@ -978,8 +974,8 @@ func (s *Service) expandResetCommand(params map[string]any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	device := mapOf(r.Data["device"])
-	release, err := s.lockDevices(stringValue(device["serial"]), stringValue(device["cid"]))
+	device := &r.Device
+	release, err := s.lockDevices(stringValue(device.Serial), stringValue(device.CID))
 	if err != nil {
 		return nil, err
 	}
@@ -1007,12 +1003,12 @@ func (s *Service) expandResetCommand(params map[string]any) (any, error) {
 		return nil, err
 	}
 	state := ""
-	if actual.Value("readiness") == "ready" {
+	if actual.Readiness == "ready" {
 		if state, err = x.layoutState(); err != nil {
 			return nil, err
 		}
 	}
-	if actual.Value("readiness") != "ready" || state != "after" {
+	if actual.Readiness != "ready" || state != "after" {
 		return nil, fault.New(fault.Recovery, "Reconnect the same Android and verify the committed GPT first / 请先连接同一 Android 设备并确认已提交的 GPT")
 	}
 	decided := mapOf(r.Data["plan"])
@@ -1024,47 +1020,4 @@ func (s *Service) expandResetCommand(params map[string]any) (any, error) {
 		return nil, err
 	}
 	return txn.Public(r), nil
-}
-
-// spaceSummary and spaceRow are DescribeSpace's fields in their order, for ordering a record's copy.
-type spaceSummary struct {
-	DiskBytes        int64      `json:"disk_bytes"`
-	UserdataBytes    int64      `json:"userdata_bytes"`
-	UnallocatedBytes int64      `json:"unallocated_bytes"`
-	RecoverableBytes int64      `json:"recoverable_bytes"`
-	Gaps             []spaceRow `json:"gaps"`
-	UserdataNode     string     `json:"userdata_node"`
-	StorageKind      any        `json:"storage_kind"`
-}
-
-type spaceRow struct {
-	Start            int64  `json:"start"`
-	Sectors          int64  `json:"sectors"`
-	StartBytes       int64  `json:"start_bytes"`
-	Bytes            int64  `json:"bytes"`
-	RecoverableBytes int64  `json:"recoverable_bytes"`
-	Reason           string `json:"reason"`
-}
-
-// identityTemplate orders identity.json as Python writes the record's device: the probe of this run (which
-// scans no GPT) with the plan's GPT summary and free-space description in their own field order.
-func (x *expander) identityTemplate(fresh probe.Device) probe.Device {
-	template := omap.New()
-	for _, k := range fresh.Keys() {
-		template.Set(k, fresh.Value(k))
-	}
-	saved := mapOf(x.r.Data["device"])
-	if value, present := saved["gpt"]; present {
-		var space gpt.Space
-		if data, err := json.Marshal(value); err == nil && json.Unmarshal(data, &space) == nil {
-			template.Set("gpt", space)
-		}
-	}
-	if value, present := saved["space"]; present {
-		var summary spaceSummary
-		if data, err := json.Marshal(value); err == nil && json.Unmarshal(data, &summary) == nil {
-			template.Set("space", summary)
-		}
-	}
-	return template
 }

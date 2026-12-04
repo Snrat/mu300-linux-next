@@ -71,13 +71,15 @@ type Record struct {
 	Choices Choices
 	// Package is the verified package the operation uses.
 	Package Package
-	Data    map[string]any
+	// Device is the device as the plan's probe found it (an operation may update it).
+	Device Device
+	Data   map[string]any
 }
 
 // shell are the keys the Record's typed fields hold; Data never holds them.
 var shell = map[string]bool{"version": true, "id": true, "created": true, "updated": true, "revision": true,
 	"status": true, "stage": true, "details": true, "stage_started_at": true, "stage_finished_at": true,
-	"completed": true, "effects": true, "unsafe": true, "cancel_requested": true, "error": true, "result": true, "choices": true, "package": true}
+	"completed": true, "effects": true, "unsafe": true, "cancel_requested": true, "error": true, "result": true, "choices": true, "package": true, "device": true}
 
 // MarshalJSON writes the record as one object: the shell and the Data keys side by side.
 func (r *Record) MarshalJSON() ([]byte, error) {
@@ -99,6 +101,7 @@ func (r *Record) MarshalJSON() ([]byte, error) {
 	m["status"], m["stage"], m["completed"], m["effects"] = r.Status, r.Stage, completed, effects
 	m["unsafe"], m["cancel_requested"] = r.Unsafe, r.CancelRequested
 	m["error"], m["result"], m["choices"], m["package"] = nilMap(r.Error), nilMap(r.Result), r.Choices, r.Package
+	m["device"] = r.Device
 	if r.Details != nil {
 		m["details"] = r.Details
 	}
@@ -134,9 +137,9 @@ func number(v any) (float64, bool) {
 	return 0, false
 }
 
-// fromMap is the Record of a decoded transaction.json (format 2): an error when its shell is not
-// well formed.
-func fromMap(m map[string]any) (*Record, error) {
+// fromMap is the Record of a decoded transaction.json (format 2) and its device's text (read on its own,
+// to keep the device's key order): an error when its shell is not well formed.
+func fromMap(m map[string]any, device json.RawMessage) (*Record, error) {
 	bad := fault.New(fault.Invalid, "Unsupported or damaged transaction / 事务版本不支持或记录损坏")
 	if v, ok := number(m["version"]); !ok || v != Version {
 		return nil, bad
@@ -214,6 +217,9 @@ func fromMap(m map[string]any) (*Record, error) {
 	if r.Package, err = DecodePackage(m["package"]); err != nil {
 		return nil, bad
 	}
+	if len(device) == 0 || json.Unmarshal(device, &r.Device) != nil {
+		return nil, bad
+	}
 	for k, v := range m {
 		if !shell[k] {
 			r.Data[k] = v
@@ -227,10 +233,13 @@ func Decode(data []byte) (*Record, error) {
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.UseNumber()
 	var m map[string]any
-	if err := d.Decode(&m); err != nil || m == nil {
+	var raw struct {
+		Device json.RawMessage `json:"device"`
+	}
+	if err := d.Decode(&m); err != nil || m == nil || json.Unmarshal(data, &raw) != nil {
 		return nil, fault.New(fault.Invalid, "Unsupported or damaged transaction / 事务版本不支持或记录损坏")
 	}
-	return fromMap(m)
+	return fromMap(m, raw.Device)
 }
 
 // Complete adds NAME to the completed writes, once.
@@ -405,7 +414,7 @@ func (s *Store) List() []*Record {
 			continue
 		}
 		good := true
-		for _, key := range []string{"device", "plan"} {
+		for _, key := range []string{"plan"} {
 			_, isMap := r.Data[key].(map[string]any)
 			good = good && isMap
 		}
@@ -429,10 +438,10 @@ func newID() string {
 }
 
 // Create saves a new ready record for a plan.
-func (s *Store) Create(identity Package, device any, choices Choices, plan any) (*Record, error) {
+func (s *Store) Create(identity Package, device Device, choices Choices, plan any) (*Record, error) {
 	r := &Record{ID: newID(), Created: Now(), Status: "ready", Stage: "plan", Completed: []string{},
-		Effects: map[string]*Effect{}, Choices: choices, Package: identity,
-		Data: map[string]any{"device": device, "plan": plan}}
+		Effects: map[string]*Effect{}, Choices: choices, Package: identity, Device: device,
+		Data: map[string]any{"plan": plan}}
 	return r, s.Save(r)
 }
 
@@ -562,11 +571,9 @@ func (c *Context) Boundary() error {
 
 func (c *Context) secrets() []string {
 	var out []string
-	if device, ok := c.Record.Data["device"].(map[string]any); ok {
-		for _, key := range []string{"serial", "cid", "ssh_key"} {
-			if s, ok := device[key].(string); ok {
-				out = append(out, s)
-			}
+	for _, s := range []string{c.Record.Device.Serial, c.Record.Device.CID} {
+		if s != "" {
+			out = append(out, s)
 		}
 	}
 	if secrets, ok := c.Record.Data["secrets"].(map[string]any); ok {

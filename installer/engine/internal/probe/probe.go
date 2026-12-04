@@ -1,6 +1,6 @@
 // Package probe is the read-only look at an Android device before any plan: installer/backend/
-// adapter.py's probe and read_gpt for the MU300 family. It never writes to the device. The result map
-// is the protocol's "probe" result, key for key.
+// adapter.py's probe and read_gpt for the MU300 family. It never writes to the device. The result is the
+// protocol's "probe" result (txn.Device).
 package probe
 
 import (
@@ -16,10 +16,10 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/evidence"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/gpt"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/profile"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 )
 
 // Methods are the installation methods a probe prepares for.
@@ -29,8 +29,8 @@ var Methods = []string{"tf", "part", "reinstall", "image", "boot", "uninstall", 
 const tfScript = `
 cards=""; for p in /sys/class/block/mmcblk*; do k=${p##*/}; case $k in *p[0-9]*|*boot*) continue;; esac; [ "$(cat "$p/device/type" 2>/dev/null)" = SD ] && cards="$cards $k"; done; set -- $cards; if [ "$#" -eq 1 ]; then if [ -b /dev/block/"${1}p1" ]; then echo TF=/dev/block/"${1}p1"; elif [ -b /dev/block/"$1" ]; then echo TF=/dev/block/"$1"; fi; fi; true`
 
-// Device is the probe's result, its keys in the backend's order.
-type Device = *omap.Map
+// Device is the probe's result.
+type Device = *txn.Device
 
 // Package is what the probe needs of a verified package (pkg.Inspect's result).
 type Package struct {
@@ -80,26 +80,26 @@ func Probe(c *adb.Client, p Package, serial, method string, gptScan bool) (Devic
 		}
 	}
 	if entry == nil {
-		return omap.Of("serial", serial, "readiness", "android_boot"), nil
+		return &txn.Device{Serial: serial, Readiness: "android_boot"}, nil
 	}
 	if entry.State != "device" {
 		readiness := "android_boot"
 		if entry.State == "unauthorized" {
 			readiness = "debug_authorization"
 		}
-		return omap.Of("serial", serial, "readiness", readiness), nil
+		return &txn.Device{Serial: serial, Readiness: readiness}, nil
 	}
 	props, err := c.Properties()
 	if err != nil {
 		return nil, err
 	}
-	device := omap.Of("serial", serial, "model", props["ro.product.model"], "board", props["ro.product.device"],
-		"system", "Android", "slot", props["ro.boot.slot_suffix"], "root", false, "readiness", "android_boot")
+	device := &txn.Device{Serial: serial, Listed: true, Model: props["ro.product.model"], Board: props["ro.product.device"],
+		System: "Android", Slot: props["ro.boot.slot_suffix"], Readiness: "android_boot"}
 	out, err := c.Shell("cat /proc/sys/kernel/random/boot_id", false, adb.DefaultTimeout)
 	if err != nil {
 		return nil, err
 	}
-	device.Set("boot_id", pystr.Strip(out))
+	device.BootID = pystr.Strip(out)
 	if props["sys.boot_completed"] != "1" {
 		return device, nil
 	}
@@ -107,41 +107,31 @@ func Probe(c *adb.Client, p Package, serial, method string, gptScan bool) (Devic
 		return nil, err
 	}
 	if pystr.Strip(out) == "0" {
-		device.Set("readiness", "android_setup")
+		device.Readiness = "android_setup"
 		return device, nil
 	}
 	status, err := c.RootStatus()
 	if err != nil {
 		return nil, err
 	}
-	device.Set("root", status == "ready")
-	device.Set("readiness", status)
+	device.Root, device.Readiness = status == "ready", status
 	if status != "ready" {
 		return device, nil
 	}
-	device.Set("platform", props["ro.board.platform"])
-	name, warning := profile.Android(props["ro.product.model"], props["ro.product.device"], props["ro.board.platform"], p.Profile)
-	device.Set("profile", name)
-	if warning != nil {
-		device.Set("model_mismatch", warning)
-	}
+	device.Platform = props["ro.board.platform"]
+	device.Profile, device.ModelMismatch = profile.Android(props["ro.product.model"], props["ro.product.device"],
+		props["ro.board.platform"], p.Profile)
 	inventory, err := Inventory(c, p)
 	if err != nil {
 		return nil, err
 	}
 	state, kind := props["ro.crypto.state"], props["ro.crypto.type"]
 	source := inventory.String("SOURCE")
-	encrypted := state == "encrypted" || kind == "file" || kind == "block" ||
+	device.Encrypted = state == "encrypted" || kind == "file" || kind == "block" ||
 		strings.HasPrefix(source, "/dev/block/dm-") || strings.HasPrefix(source, "/dev/mapper/")
-	device.Set("cid", inventory.Value("CID"))
-	device.Set("storage", inventory)
-	device.Set("encrypted", encrypted)
-	device.Set("encryption_state", state)
-	device.Set("encryption_type", kind)
-	device.Set("existing", inventory.String("ROOT") != "")
-	device.Set("tf", inventory.Value("TF"))
-	device.Set("userdata_bytes", inventory.Int("SIZE")*512)
-	device.Set("free_bytes", inventory.Int("FREE")*1024)
+	device.CID, device.Storage, device.EncryptionState, device.EncryptionType = inventory.String("CID"), inventory, state, kind
+	device.Existing, device.TF = inventory.String("ROOT") != "", inventory.String("TF")
+	device.UserdataBytes, device.FreeBytes = inventory.Int("SIZE")*512, inventory.Int("FREE")*1024
 	if method == "tf" && inventory.String("TF") != "" {
 		if err := tfDetails(c, device, inventory.String("TF")); err != nil {
 			return nil, err
@@ -169,7 +159,7 @@ func Probe(c *adb.Client, p Package, serial, method string, gptScan bool) (Devic
 		if err != nil {
 			return nil, err
 		}
-		device.Set("gpt", space)
+		device.GPT = space
 		if method == "uninstall" && inventory.String("ROOT") == "" {
 			// upstream MU300's ext4 behind userdata, without a GPT entry
 			disk, err := storage.DiskNode(inventory.String("NODE"))
@@ -185,7 +175,7 @@ func Probe(c *adb.Client, p Package, serial, method string, gptScan bool) (Devic
 				inventory.Set("ROOT_LAYOUT", evidence.Layout)
 				inventory.Set("ROOT_START", region.Start)
 				inventory.Set("ROOT_SIZE", region.End-region.Start+1)
-				device.Set("existing", true)
+				device.Existing = true
 			}
 		}
 		if method == "expand" {
@@ -194,7 +184,7 @@ func Probe(c *adb.Client, p Package, serial, method string, gptScan bool) (Devic
 			if err != nil {
 				return nil, err
 			}
-			device.Set("space", summary)
+			device.Space = summary
 		}
 	}
 	return device, nil
@@ -210,7 +200,7 @@ func tfDetails(c *adb.Client, device Device, tf string) error {
 	if err != nil {
 		return fault.New(fault.Invalid, "invalid literal for int() with base 10: %s", pystr.Repr(pystr.Strip(out)))
 	}
-	device.Set("tf_bytes", sectors*512)
+	device.TFBytes = sectors * 512
 	disk := node
 	if i := strings.LastIndexByte(node, 'p'); i > 0 && i < len(node)-1 && strings.Trim(node[i+1:], "0123456789") == "" {
 		disk = node[:i]
@@ -223,7 +213,7 @@ func tfDetails(c *adb.Client, device Device, tf string) error {
 	if err != nil {
 		return err
 	}
-	device.Set("tf_identity", omap.Of("cid", pystr.Strip(cid), "sectors", sectors, "start", pystr.Strip(start)))
+	device.TFIdentity = &txn.TFIdentity{CID: pystr.Strip(cid), Sectors: sectors, Start: pystr.Strip(start)}
 	return nil
 }
 

@@ -24,8 +24,8 @@ type resetPrompt struct{ token, fingerprint string }
 // confirmation instead; the same plan request with its reset_token then plans the reset.
 func (s *Service) planUninstall(params map[string]any, choices txn.Choices, device probe.Device, client *adb.Client,
 	approval *omap.Map) (any, error) {
-	serial, _ := device.Value("serial").(string)
-	cid, _ := device.Value("cid").(string)
+	serial := device.Serial
+	cid := device.CID
 	expected := s.uninstallReset
 	prepared, err := removal.Prepare(removal.Request{Client: client, Device: device, Package: *s.Package,
 		Recovery: func() (func(), error) { return s.lockDevices(serial, cid) },
@@ -38,13 +38,13 @@ func (s *Service) planUninstall(params map[string]any, choices txn.Choices, devi
 		s.uninstallReset = &resetPrompt{token, unavailable.Fingerprint}
 		runes := []rune(serial)
 		return omap.Of("confirmation_required", "format_android", "reason", unavailable.Reason, "reset_token", token,
-			"model", device.Value("model"), "serial_hint", string(runes[max(0, len(runes)-4):])), nil
+			"model", device.Model, "serial_hint", string(runes[max(0, len(runes)-4):])), nil
 	}
 	if err != nil {
 		return nil, err
 	}
 	s.uninstallReset = nil
-	record, err := s.Store.Create(*s.Package, device, choices, prepared.Plan)
+	record, err := s.Store.Create(*s.Package, *device, choices, prepared.Plan)
 	if err != nil {
 		return nil, err
 	}
@@ -88,11 +88,11 @@ func (s *Service) planUninstall(params map[string]any, choices txn.Choices, devi
 func (s *Service) pendingRemoval(client *adb.Client, device probe.Device, header []byte) (*txn.Record, error) {
 	var candidates []*txn.Record
 	for _, item := range s.Store.List() {
-		itemDevice := mapOf(item.Data["device"])
+		itemDevice := &item.Device
 		if item.Choices.Method == "uninstall" && item.Status != "completed" &&
 			effectDone(item, "uninstall-arm") && item.Package.Adapter == s.Package.Adapter &&
-			item.Package.Profile == s.Package.Profile && same(itemDevice["cid"], device.Value("cid")) &&
-			same(itemDevice["profile"], device.Value("profile")) && same(itemDevice["slot"], device.Value("slot")) {
+			item.Package.Profile == s.Package.Profile && same(itemDevice.CID, device.CID) &&
+			same(itemDevice.Profile, device.Profile) && same(itemDevice.Slot, device.Slot) {
 			candidates = append(candidates, item)
 		}
 	}
@@ -100,13 +100,13 @@ func (s *Service) pendingRemoval(client *adb.Client, device probe.Device, header
 		return nil, nil
 	}
 	// every installer holds the same storage lock while it writes this checkpoint
-	cid, _ := device.Value("cid").(string)
+	cid := device.CID
 	release, err := s.lockDevices(cid)
 	if err != nil {
 		return nil, err
 	}
 	defer release()
-	inventory, _ := device.Value("storage").(storage.Inventory)
+	inventory := device.Storage
 	space, err := probe.ReadGPT(client, inventory)
 	if err != nil {
 		return nil, err
@@ -118,18 +118,18 @@ func (s *Service) pendingRemoval(client *adb.Client, device probe.Device, header
 		if err != nil {
 			continue
 		}
-		savedStorage := mapOf(mapOf(r.Data["device"])["storage"])
-		savedNode, _ := savedStorage["NODE"].(string)
+		savedStorage := r.Device.Storage
+		savedNode, _ := savedStorage.Value("NODE").(string)
 		savedDisk, _ := storage.DiskNode(savedNode)
-		if savedDisk != disk || planInt(savedStorage["DISK_SIZE"]) != inventory.Int("DISK_SIZE") {
+		if savedDisk != disk || planInt(savedStorage.Value("DISK_SIZE")) != inventory.Int("DISK_SIZE") {
 			continue
 		}
 		after := bytes.Equal(space.First, u.files["after-first"]) && bytes.Equal(space.Last, u.files["after-last"])
 		before := bytes.Equal(space.First, u.files["before-first"]) && bytes.Equal(space.Last, u.files["before-last"])
-		if !(after && device.Value("existing") != true || before && maintenance) {
+		if !(after && device.Existing != true || before && maintenance) {
 			continue
 		}
-		mapOf(r.Data["device"])["serial"] = device.Value("serial")
+		r.Device.Serial = device.Serial
 		r.Package = *s.Package
 		r.Data["uninstall_recheck"] = true
 		mapOf(r.Data["plan"])["continuing_removal"] = true
@@ -149,9 +149,7 @@ func (s *Service) rebindMaintenance(r *txn.Record, serialValue any, id txn.Packa
 	if serial == "" || len(serial) > 512 || strings.ContainsRune(serial, 0) {
 		return fault.New(fault.Invalid, "Select a connected device / 请选择已连接的设备")
 	}
-	device := mapOf(r.Data["device"])
-	cid, _ := device["cid"].(string)
-	release, err := s.lockDevices(serial, cid)
+	release, err := s.lockDevices(serial, r.Device.CID)
 	if err != nil {
 		return err
 	}
@@ -166,16 +164,15 @@ func (s *Service) rebindMaintenance(r *txn.Record, serialValue any, id txn.Packa
 	if err != nil {
 		return err
 	}
-	if actual.Value("readiness") != "ready" {
+	if actual.Readiness != "ready" {
 		return fault.New(fault.Invalid, "Finish Android setup, debugging and root before selecting the new connection / 请先完成 Android 初始化、调试授权和 root，再选择新连接")
 	}
-	for _, key := range []string{"cid", "profile", "slot"} {
-		if !same(actual.Value(key), device[key]) {
-			return fault.New(fault.Recovery, "Selected connection belongs to another device or Android slot / 所选连接并非原设备或 Android 槽位不符")
-		}
+	device := &r.Device
+	if actual.CID != device.CID || actual.Profile != device.Profile || actual.Slot != device.Slot {
+		return fault.New(fault.Recovery, "Selected connection belongs to another device or Android slot / 所选连接并非原设备或 Android 槽位不符")
 	}
 	history, _ := r.Data["transport_history"].([]any)
-	r.Data["transport_history"] = append(history, map[string]any{"serial": device["serial"], "changed_at": txn.Now()})
-	device["serial"] = serial
+	r.Data["transport_history"] = append(history, map[string]any{"serial": device.Serial, "changed_at": txn.Now()})
+	device.Serial = serial
 	return s.Store.Save(r)
 }

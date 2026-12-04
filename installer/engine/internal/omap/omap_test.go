@@ -37,3 +37,27 @@ func TestOrderAndPythonDictSemantics(t *testing.T) {
 		t.Errorf("keys %v", keys)
 	}
 }
+
+// A map read back keeps every object's key order, numbers as written.
+func TestUnmarshalKeepsOrder(t *testing.T) {
+	text := `{"z":1,"a":{"y":2.50,"b":[{"k":null,"c":"x"},3]},"m":true}`
+	var m Map
+	if err := json.Unmarshal([]byte(text), &m); err != nil {
+		t.Fatal(err)
+	}
+	if got := written(t, &m, false); got != text {
+		t.Fatalf("round trip: %s", got)
+	}
+	if n, ok := m.Value("z").(json.Number); !ok || n.String() != "1" {
+		t.Errorf("number: %#v", m.Value("z"))
+	}
+	if inner, ok := m.Value("a").(*Map); !ok || inner.Keys()[0] != "y" {
+		t.Errorf("nested: %#v", m.Value("a"))
+	}
+	for _, bad := range []string{`[1]`, `{"a":`, `"x"`} {
+		var other Map
+		if err := json.Unmarshal([]byte(bad), &other); err == nil {
+			t.Errorf("%s: no error", bad)
+		}
+	}
+}

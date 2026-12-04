@@ -5,6 +5,7 @@ package omap
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 )
 
 // Map is an ordered string-keyed map. Setting an existing key keeps its place, as in a Python dict.
@@ -112,4 +113,61 @@ func encode(v any) ([]byte, error) {
 		return nil, err
 	}
 	return bytes.TrimSuffix(b.Bytes(), []byte{'\n'}), nil
+}
+
+// UnmarshalJSON reads a JSON object keeping its keys' order: nested objects become maps too, arrays []any
+// and numbers json.Number.
+func (m *Map) UnmarshalJSON(data []byte) error {
+	d := json.NewDecoder(bytes.NewReader(data))
+	d.UseNumber()
+	value, err := decodeValue(d)
+	if err != nil {
+		return err
+	}
+	read, ok := value.(*Map)
+	if !ok {
+		return errors.New("omap: not a JSON object")
+	}
+	*m = *read
+	return nil
+}
+
+func decodeValue(d *json.Decoder) (any, error) {
+	token, err := d.Token()
+	if err != nil {
+		return nil, err
+	}
+	switch t := token.(type) {
+	case json.Delim:
+		switch t {
+		case '{':
+			m := New()
+			for d.More() {
+				key, err := d.Token()
+				if err != nil {
+					return nil, err
+				}
+				value, err := decodeValue(d)
+				if err != nil {
+					return nil, err
+				}
+				m.Set(key.(string), value)
+			}
+			_, err := d.Token()
+			return m, err
+		case '[':
+			list := []any{}
+			for d.More() {
+				value, err := decodeValue(d)
+				if err != nil {
+					return nil, err
+				}
+				list = append(list, value)
+			}
+			_, err := d.Token()
+			return list, err
+		}
+		return nil, errors.New("omap: unexpected delimiter")
+	}
+	return token, nil
 }

@@ -19,7 +19,6 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pkg"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 )
 
@@ -314,7 +313,7 @@ func Backup(ctx *txn.Context, c *adb.Client, device probe.Device) error {
 	if err := os.MkdirAll(destination, 0o700); err != nil {
 		return err
 	}
-	inventory, _ := device.Value("storage").(storage.Inventory)
+	inventory := device.Storage
 	space, err := probe.ReadGPT(c, inventory)
 	if err != nil {
 		return err

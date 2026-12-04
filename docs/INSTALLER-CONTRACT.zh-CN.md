@@ -222,6 +222,8 @@
 - 记录在 Go 里是 `txn.Record` 结构体。外壳字段有类型：`id`、`created`、`updated`、`revision`、`status`、`stage`、`details`、`stage_started_at`、`stage_finished_at`、`completed`、`effects`、`unsafe`、`cancel_requested`、`error`、`result`。各流程的字段暂放在 `Data` 里。
 - 写出时，外壳和 `Data` 摊平成同一个对象，所以字段名和结构与格式 1 相同，只是版本号不同，也去掉了 `installer_environment`。
 - 改写各流程时（G6c），它们的字段逐个从 `Data` 改成有类型的字段，之后可能分组或改名，每次都写进本节。
+- 已改成有类型的字段（G6c-4）：`choices`（`txn.Choices`，D36）、`package`（`txn.Package`，D37）、`device`（`txn.Device`）。读入时严格检查：未知键、类型不对、缺少必需的键，整条记录按损坏处理。
+  - `device` 照探测走到的那一档写出对应的键，键序与探测时相同（备份里的 `identity.json` 要逐字节不变）：只列出或未授权时是 `serial`、`readiness`；读到属性后加 `model`、`board`、`system`、`slot`、`root`、`boot_id`；就绪后再加平台、机型配置、存储清单、加密状态、容量，以及按需的 TF 卡、GPT、可回收空间和在线缩容资格。存储清单读回后保持原来的键序，整数仍是整数。
 - 6.4、6.6 的规则不变。
 
 ### 6.2 位置与写入

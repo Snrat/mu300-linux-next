@@ -31,7 +31,6 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/questions"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/service"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/sig"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/update"
 )
@@ -547,9 +546,9 @@ func ready(svc *service.Service, out *output, serial string, allowUnsigned bool)
 	}
 	public := txn.Public(device)
 	out.event("device", map[string]any{"device": public})
-	if device.Value("readiness") != "ready" {
+	if device.Readiness != "ready" {
 		return nil, nil, fault.New(fault.Invalid, "Android is not ready (%v): finish setup, allow USB debugging and grant root, then "+
-			"run again / Android 尚未就绪：请完成初始化、授权调试并授予 root 后重试", device.Value("readiness"))
+			"run again / Android 尚未就绪：请完成初始化、授权调试并授予 root 后重试", device.Readiness)
 	}
 	return device, client, nil
 }
@@ -581,14 +580,14 @@ func check(svc *service.Service, out *output, serial string, allowUnsigned bool)
 	if err != nil {
 		return 0, err
 	}
-	out.say("Device / 设备: %v (%v), Android slot %v", device.Value("model"), device.Value("profile"), device.Value("slot"))
-	if warning := device.Value("model_mismatch"); warning != nil {
+	out.say("Device / 设备: %v (%v), Android slot %v", device.Model, device.Profile, device.Slot)
+	if warning := device.ModelMismatch; warning != nil {
 		out.say("WARNING: the model differs from this package / 警告：机型与安装包不符")
 	}
-	inventory, _ := device.Value("storage").(storage.Inventory)
+	inventory := device.Storage
 	out.say("Storage / 存储: %v %v, userdata %s, free %s, encrypted %v", inventory.Value("STORAGE_KIND"),
-		inventory.Value("DISK"), gib(device.Value("userdata_bytes")), gib(device.Value("free_bytes")), device.Value("encrypted"))
-	if device.Value("existing") == true {
+		inventory.Value("DISK"), gib(device.UserdataBytes), gib(device.FreeBytes), device.Encrypted)
+	if device.Existing == true {
 		out.say("OpenWrt partition / OpenWrt 分区: %v", inventory.Value("ROOT"))
 	}
 	out.say("Read-only check passed; nothing was written / 只读检查通过，设备未做改动")
@@ -624,7 +623,7 @@ func backup(svc *service.Service, out *output, serial string, allowUnsigned bool
 	if err != nil {
 		return 0, err
 	}
-	record, err := svc.Store.Create(*svc.Package, device, txn.Choices{Method: "backup"}, map[string]any{})
+	record, err := svc.Store.Create(*svc.Package, *device, txn.Choices{Method: "backup"}, map[string]any{})
 	if err != nil {
 		return 0, err
 	}

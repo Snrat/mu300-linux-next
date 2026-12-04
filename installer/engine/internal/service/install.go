@@ -5,16 +5,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/plan"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/profile"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyjson"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 )
@@ -47,12 +44,12 @@ func (a *Android) Log(message string) {
 }
 
 func (a *Android) ApproveModel(model, board, platform, name string, warning *profile.Warning) error {
-	actual := deviceOf(a.ctx.Record)
-	actual.Set("model", model)
-	actual.Set("board", board)
-	actual.Set("platform", platform)
-	actual.Set("profile", name)
-	actual.Set("model_mismatch", warning)
+	actual := recordDevice(a.ctx.Record)
+	actual.Model = model
+	actual.Board = board
+	actual.Platform = platform
+	actual.Profile = name
+	actual.ModelMismatch = warning
 	return requireApproval(a.ctx.Record, actual)
 }
 
@@ -73,12 +70,12 @@ func (a *Android) ValidatePlan(target string, wipe bool, capacity int64, gapStar
 func (a *Android) checkBackup(inventory storage.Inventory, serial string) ([2][]byte, error) {
 	var tables [2][]byte
 	r := a.ctx.Record
-	if serial != mapOf(r.Data["device"])["serial"] {
+	if serial != r.Device.Serial {
 		return tables, fault.New(fault.Invalid, "Backup device differs from the saved transaction")
 	}
-	expected := mapOf(mapOf(r.Data["device"])["storage"])
+	expected := r.Device.Storage
 	for _, k := range []string{"CID", "NODE", "START", "SIZE", "DISK_SIZE"} {
-		if fmt.Sprint(normalize(inventory.Value(k))) != fmt.Sprint(normalize(expected[k])) {
+		if fmt.Sprint(normalize(inventory.Value(k))) != fmt.Sprint(normalize(expected.Value(k))) {
 			return tables, fault.New(fault.Invalid, "Storage changed since the verified backup / 分区与已校验备份不一致")
 		}
 	}
@@ -153,83 +150,10 @@ func (a *Android) EffectDone(name string) bool {
 
 func (a *Android) Directory() string { return a.ctx.Directory() }
 
-// ordered is VALUE (a record's JSON) with its objects' keys in the order of TEMPLATE (the same data as
-// pyjson decodes it), keys the template lacks after them, sorted.
-func ordered(value, template any) any {
-	switch v := value.(type) {
-	case map[string]any:
-		m := omap.New()
-		t, _ := template.(*pyjson.Object)
-		var keys []string
-		if t != nil {
-			for _, k := range t.Keys {
-				if _, ok := v[k]; ok {
-					keys = append(keys, k)
-				}
-			}
-		}
-		var rest []string
-		for k := range v {
-			if t == nil {
-				rest = append(rest, k)
-			} else if _, ok := t.Values[k]; !ok {
-				rest = append(rest, k)
-			}
-		}
-		sort.Strings(rest)
-		for _, k := range append(keys, rest...) {
-			var child any
-			if t != nil {
-				child = t.Values[k]
-			}
-			m.Set(k, ordered(v[k], child))
-		}
-		return m
-	case []any:
-		t, _ := template.([]any)
-		out := make([]any, len(v))
-		for i := range v {
-			var child any
-			if i < len(t) {
-				child = t[i]
-			}
-			out[i] = ordered(v[i], child)
-		}
-		return out
-	}
-	return value
-}
-
-// recordDevice is the record's saved device (what the backup describes in identity.json), its keys in the
-// order the probe makes them as Python keeps them, and its storage inventory as the probe gives it
-// (numbers as integers). FRESH is this operation's probe of the same device.
-func recordDevice(r *txn.Record, fresh probe.Device) (probe.Device, error) {
-	text, err := json.Marshal(fresh)
-	if err != nil {
-		return nil, err
-	}
-	template, err := pyjson.Decode(text)
-	if err != nil {
-		return nil, err
-	}
-	device, ok := ordered(mapOf(r.Data["device"]), template).(*omap.Map)
-	if !ok {
-		return nil, fault.New(fault.Invalid, "The record has no device")
-	}
-	if saved, ok := device.Value("storage").(*omap.Map); ok {
-		inventory := storage.NewInventory()
-		for _, k := range saved.Keys() {
-			value := saved.Value(k)
-			if n, ok := value.(json.Number); ok {
-				if i, err := n.Int64(); err == nil {
-					value = i
-				}
-			}
-			inventory.Set(k, value)
-		}
-		device.Set("storage", inventory)
-	}
-	return device, nil
+// recordDevice is the device the record keeps, as an installation uses it (its backup's identity.json).
+func recordDevice(r *txn.Record) probe.Device {
+	device := r.Device
+	return &device
 }
 
 // install runs an internal installation after the probe: refused when an earlier run left writes
@@ -245,10 +169,7 @@ func (s *Service) install(ctx *txn.Context, fresh probe.Device) (bool, error) {
 			return false, fault.New(fault.Recovery, "Interrupted installation has no verified resume marker; export backups for recovery / 写入中断且无可验证续装标记，请导出备份进行恢复")
 		}
 	}
-	device, err := recordDevice(r, fresh)
-	if err != nil {
-		return false, err
-	}
+	device := recordDevice(r)
 	if err := Backup(ctx, e.client, device); err != nil {
 		return false, err
 	}
@@ -271,7 +192,7 @@ func (s *Service) install(ctx *txn.Context, fresh probe.Device) (bool, error) {
 // installArgs are adapter.args_for's options of RECORD.
 func installArgs(r *txn.Record) Args {
 	args := Args{GrowFS: r.Choices.Grows(), FormatUserdata: plan.Truthy(mapOf(r.Data["plan"])["wipe"])}
-	args.Serial, _ = mapOf(r.Data["device"])["serial"].(string)
+	args.Serial = r.Device.Serial
 	args.WifiKey, _ = mapOf(r.Data["secrets"])["wifi_key"].(string)
 	args.SSID, args.APN = r.Choices.HotspotSSID, r.Choices.APN
 	args.Extensions = stagedExtensions(r.Data["extensions"])
@@ -294,9 +215,9 @@ func (s *Service) resume(ctx *txn.Context, fresh probe.Device, method string, pr
 			return false, err
 		}
 		expected := prep.Storage
-		current, _ := actual.Value("storage").(storage.Inventory)
-		slot, _ := actual.Value("slot").(string)
-		if expected == nil || current.Map == nil || actual.Value("cid") != expected["CID"] ||
+		current := actual.Storage
+		slot := actual.Slot
+		if expected == nil || current.Map == nil || actual.CID != expected["CID"] ||
 			strings.TrimPrefix(slot, "_") != prep.AndroidSlot ||
 			current.Int("ROOT_START") != planInt(expected["START"])+prep.Target || current.Int("ROOT_SIZE") != prep.Need {
 			return false, fault.New(fault.Recovery, "Installed partition differs from saved geometry / 已安装分区与记录不一致")

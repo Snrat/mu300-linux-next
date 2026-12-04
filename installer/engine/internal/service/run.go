@@ -202,7 +202,7 @@ func canRebootDevice(r *txn.Record) bool {
 // requireApproval is model_compat.require_approval: a model mismatch needs the saved approval for this
 // exact package, device and method.
 func requireApproval(r *txn.Record, actual probe.Device) error {
-	if actual.Value("model_mismatch") == nil {
+	if actual.ModelMismatch == nil {
 		return nil
 	}
 	approval := mapOf(r.Data["model_override"])
@@ -227,7 +227,7 @@ func (s *Service) startRun(command string, params map[string]any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := requireApproval(r, deviceOf(r)); err != nil {
+	if err := requireApproval(r, recordDevice(r)); err != nil {
 		return nil, err
 	}
 	if mapOf(r.Data["online_fallback"])["state"] == "awaiting" {
@@ -267,7 +267,7 @@ func (s *Service) startRun(command string, params map[string]any) (any, error) {
 	}
 	// an explicit choice of another connection to the same device while a removal or expansion is paused
 	if serial := params["serial"]; command != "start" && (method == "uninstall" || method == "expand") &&
-		plan.Truthy(serial) && serial != mapOf(r.Data["device"])["serial"] {
+		plan.Truthy(serial) && serial != r.Device.Serial {
 		if err := s.rebindMaintenance(r, serial, *current); err != nil {
 			return nil, err
 		}
@@ -294,21 +294,6 @@ func (s *Service) startRun(command string, params map[string]any) (any, error) {
 		s.execute(ctx)
 	}()
 	return public, nil
-}
-
-// deviceOf is the record's saved device as a probe result (for the model approval check).
-func deviceOf(r *txn.Record) probe.Device {
-	device := omap.New()
-	saved := mapOf(r.Data["device"])
-	keys := make([]string, 0, len(saved))
-	for k := range saved {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	for _, k := range keys {
-		device.Set(k, saved[k])
-	}
-	return device
 }
 
 // compatible is state.compatible: the package of a confirmed plan must be the same content.
@@ -362,10 +347,9 @@ func (s *Service) execute(ctx *txn.Context) {
 	e := &s.run
 	r := ctx.Record
 	err := func() error {
-		device := mapOf(r.Data["device"])
 		identities := map[string]bool{}
-		for _, key := range []string{"serial", "cid"} {
-			if v, ok := device[key].(string); ok {
+		for _, v := range []string{r.Device.Serial, r.Device.CID} {
+			if v != "" {
 				identities[v] = true
 			}
 		}
@@ -433,7 +417,7 @@ func (s *Service) execute(ctx *txn.Context) {
 				if err != nil {
 					return err
 				}
-				actual.Set("online_shrink", info)
+				actual.OnlineShrink = info
 			}
 			fresh, err := plan.Install(actual, choices)
 			if err != nil {
@@ -482,8 +466,8 @@ func (s *Service) execute(ctx *txn.Context) {
 		message = message[:2000]
 	}
 	text := string(message)
-	device := mapOf(r.Data["device"])
-	for _, private := range []any{device["serial"], device["cid"], e.password, mapOf(r.Data["secrets"])["wifi_key"]} {
+	device := &r.Device
+	for _, private := range []any{device.Serial, device.CID, e.password, mapOf(r.Data["secrets"])["wifi_key"]} {
 		if p, ok := private.(string); ok && p != "" {
 			text = strings.ReplaceAll(text, p, "[redacted]")
 		}
@@ -611,7 +595,7 @@ func (s *Service) carryOut(ctx *txn.Context) (pending bool, err error) {
 func (s *Service) probeRun(ctx *txn.Context, method string) (probe.Device, error) {
 	e := &s.run
 	r := ctx.Record
-	serial, _ := mapOf(r.Data["device"])["serial"].(string)
+	serial := r.Device.Serial
 	root := r.Package.Path
 	if e.client == nil || e.client.Serial != serial {
 		client, err := s.Client(root)
@@ -626,7 +610,7 @@ func (s *Service) probeRun(ctx *txn.Context, method string) (probe.Device, error
 	if err != nil {
 		return nil, err
 	}
-	if device.Value("readiness") != "ready" {
+	if device.Readiness != "ready" {
 		return device, nil
 	}
 	if err := requireApproval(r, device); err != nil {
@@ -638,8 +622,8 @@ func (s *Service) probeRun(ctx *txn.Context, method string) (probe.Device, error
 func (s *Service) prepareTransport(ctx *txn.Context, device probe.Device) error {
 	e := &s.run
 	r := ctx.Record
-	serial, _ := device.Value("serial").(string)
-	bootID, _ := device.Value("boot_id").(string)
+	serial := device.Serial
+	bootID := device.BootID
 	key := serial + "\x00" + bootID
 	if e.usbPrepared[key] || plan.Truthy(r.Unsafe) {
 		return nil
@@ -651,11 +635,8 @@ func (s *Service) prepareTransport(ctx *txn.Context, device probe.Device) error 
 	if state := mapOf(r.Data["online_shrink"])["state"]; state == "started" || state == "gpt-committed" {
 		return nil
 	}
-	expected := mapOf(r.Data["device"])
-	for _, k := range []string{"cid", "profile", "slot"} {
-		if fmt.Sprint(device.Value(k)) != fmt.Sprint(expected[k]) {
-			return fault.New(fault.Recovery, "Device identity changed before USB preparation / USB 准备前设备身份发生变化，请重新检查")
-		}
+	if expected := &r.Device; device.CID != expected.CID || device.Profile != expected.Profile || device.Slot != expected.Slot {
+		return fault.New(fault.Recovery, "Device identity changed before USB preparation / USB 准备前设备身份发生变化，请重新检查")
 	}
 	err := prepareUSB(e.client, bootID, func(code string) { s.Emit("notice", map[string]any{"code": code}, nil) }, ctx.Boundary)
 	if err != nil {
@@ -683,19 +664,17 @@ func (s *Service) waitAndroid(ctx *txn.Context, requireNewBoot bool) (probe.Devi
 				return nil, err
 			}
 		} else {
-			readiness, _ := device.Value("readiness").(string)
+			readiness := device.Readiness
 			if readiness == "" {
 				readiness = "android_boot"
 			}
 			if readiness == "ready" {
-				saved := mapOf(r.Data["device"])
-				for _, k := range []string{"cid", "profile", "slot"} {
-					if fmt.Sprint(device.Value(k)) != fmt.Sprint(saved[k]) {
-						return nil, fault.New(fault.Recovery, "Device identity or Android slot changed since plan / 设备或 Android 槽位与计划不一致")
-					}
+				saved := &r.Device
+				if device.CID != saved.CID || device.Profile != saved.Profile || device.Slot != saved.Slot {
+					return nil, fault.New(fault.Recovery, "Device identity or Android slot changed since plan / 设备或 Android 槽位与计划不一致")
 				}
-				if requireNewBoot && plan.Truthy(mapOf(r.Data["plan"])["two_stage"]) && plan.Truthy(saved["boot_id"]) &&
-					device.Value("boot_id") == saved["boot_id"] {
+				if requireNewBoot && plan.Truthy(mapOf(r.Data["plan"])["two_stage"]) && plan.Truthy(saved.BootID) &&
+					device.BootID == saved.BootID {
 					if err := ctx.Stage("android_boot", "waiting_device", nil); err != nil {
 						return nil, err
 					}
@@ -787,11 +766,9 @@ func (s *Service) processDeviceReboot(ctx *txn.Context) error {
 		if err != nil {
 			return err
 		}
-		saved := mapOf(r.Data["device"])
-		same := actual.Value("readiness") == "ready" && actual.Value("system") == "Android"
-		for _, k := range []string{"serial", "cid", "profile", "slot"} {
-			same = same && fmt.Sprint(actual.Value(k)) == fmt.Sprint(saved[k])
-		}
+		saved := &r.Device
+		same := actual.Readiness == "ready" && actual.System == "Android" && actual.Serial == saved.Serial &&
+			actual.CID == saved.CID && actual.Profile == saved.Profile && actual.Slot == saved.Slot
 		if !same {
 			return fault.New(fault.Invalid, "The recorded Android device is unavailable; if already restarting, wait, otherwise restart it manually / 无法确认原 Android 设备；若已重启请等待，否则请手动重启")
 		}
@@ -939,8 +916,8 @@ func (s *Service) verifyOnce(ctx *txn.Context, host, password string) (bool, err
 	if err != nil {
 		return false, err
 	}
-	device := mapOf(r.Data["device"])
-	if cid != device["cid"] {
+	device := &r.Device
+	if cid != device.CID {
 		return false, fault.New(fault.Recovery, "Management address belongs to another device / 管理地址对应另一台设备")
 	}
 	if err := ctx.Stage("verify_capacity", "running", nil); err != nil {
@@ -977,7 +954,7 @@ func (s *Service) verifyOnce(ctx *txn.Context, host, password string) (bool, err
 		return false, err
 	}
 	check := omap.Of("device", disk, "filesystem_bytes", capacity, "allocated_bytes", decided["openwrt_bytes"],
-		"expected_bytes", expected, "grow", grow, "adapter", r.Package.Adapter, "model", device["model"],
+		"expected_bytes", expected, "grow", grow, "adapter", r.Package.Adapter, "model", device.Model,
 		"method", method, "status", "checking")
 	r.Data["capacity_check"] = check
 	_, mismatch := plan.Ext4Capacity(raw, expected)
@@ -1000,7 +977,7 @@ func (s *Service) verifyOnce(ctx *txn.Context, host, password string) (bool, err
 		return false, err
 	}
 	result := map[string]any{"filesystem_bytes": capacity, "url": "http://" + host,
-		"backup_directory": filepath.Join(ctx.Directory(), "backup"), "model": device["model"],
+		"backup_directory": filepath.Join(ctx.Directory(), "backup"), "model": device.Model,
 		"temporary": method == "boot"}
 	if hotspot, ok := r.Data["hotspot"]; ok && plan.Truthy(hotspot) {
 		result["hotspot"] = hotspot

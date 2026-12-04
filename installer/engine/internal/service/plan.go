@@ -113,12 +113,17 @@ func modelFingerprint(id txn.Package, device probe.Device, method string) (strin
 	}
 	packaged := map[string]any{"adapter": id.Adapter, "profile": id.Profile, "kernel": id.Kernel, "layout": id.Layout,
 		"payloads": payloads}
-	described := map[string]any{}
-	for _, k := range []string{"serial", "cid", "model", "board", "system", "model_mismatch"} {
-		described[k] = device.Value(k)
+	// what the device's stage of the probe reported (null for what it did not reach)
+	described := map[string]any{"serial": device.Serial, "cid": nil, "model": nil, "board": nil, "system": nil,
+		"model_mismatch": nil}
+	if device.Listed {
+		described["model"], described["board"], described["system"] = device.Model, device.Board, device.System
 	}
-	if platform, ok := device.Get("platform"); ok {
-		described["platform"] = platform
+	if device.Ready() {
+		described["cid"], described["platform"] = device.CID, device.Platform
+	}
+	if device.ModelMismatch != nil {
+		described["model_mismatch"] = device.ModelMismatch
 	}
 	value, err := pyjson.FromGo(map[string]any{"package": packaged, "device": described, "method": method})
 	if err != nil {
@@ -136,7 +141,7 @@ func modelFingerprint(id txn.Package, device probe.Device, method string) (strin
 // when the request carries the confirmation for this exact package, device and method, otherwise the
 // prompt that asks for it.
 func modelDecision(id txn.Package, device probe.Device, method string, params map[string]any) (*omap.Map, *omap.Map, error) {
-	warning := device.Value("model_mismatch")
+	warning := device.ModelMismatch
 	if warning == nil {
 		return nil, nil, nil
 	}
@@ -148,7 +153,7 @@ func modelDecision(id txn.Package, device probe.Device, method string, params ma
 	if params["model_confirmation"] == "yes" && subtle.ConstantTimeCompare([]byte(given), []byte(token)) == 1 {
 		return nil, omap.Of("fingerprint", token, "confirmation", "yes", "confirmed_at", txn.Now()), nil
 	}
-	serial, _ := device.Value("serial").(string)
+	serial := device.Serial
 	runes := []rune(serial)
 	if len(runes) > 4 {
 		runes = runes[len(runes)-4:]
@@ -228,7 +233,7 @@ func (s *Service) Plan(params map[string]any) (any, error) {
 	if err != nil || prompt != nil {
 		return prompt, err
 	}
-	if device.Value("readiness") == "ready" {
+	if device.Readiness == "ready" {
 		recovered, err := s.noPendingMaintenance(client, device, method)
 		if err != nil {
 			return nil, err
@@ -262,7 +267,7 @@ func (s *Service) Plan(params map[string]any) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		device.Set("online_shrink", online)
+		device.OnlineShrink = online
 	}
 	decided, err := plan.Install(device, choices)
 	if err != nil {
@@ -271,7 +276,7 @@ func (s *Service) Plan(params map[string]any) (any, error) {
 	if bootInfo != nil {
 		decided.Set("boot_check", bootInfo)
 	}
-	record, err := s.Store.Create(*s.Package, device, choices, decided)
+	record, err := s.Store.Create(*s.Package, *device, choices, decided)
 	if err != nil {
 		return nil, err
 	}
@@ -298,7 +303,7 @@ func (s *Service) Plan(params map[string]any) (any, error) {
 // noPendingMaintenance refuses a new plan while a removal or expansion of the same storage is armed:
 // in a record here, or staged in the opposite slot's boot command line (even when its record was lost).
 func (s *Service) noPendingMaintenance(client *adb.Client, device probe.Device, method string) (*txn.Record, error) {
-	slot, _ := device.Value("slot").(string)
+	slot := device.Slot
 	if slot != "_a" && slot != "_b" {
 		return nil, fault.New(fault.Invalid, "Cannot identify current Android slot")
 	}
@@ -322,8 +327,8 @@ func (s *Service) noPendingMaintenance(client *adb.Client, device probe.Device, 
 	}
 	pending := false
 	for _, item := range s.Store.List() {
-		itemDevice, _ := item.Data["device"].(map[string]any)
-		if itemDevice["cid"] != device.Value("cid") || item.Status == "completed" {
+		itemDevice := &item.Device
+		if itemDevice.CID != device.CID || item.Status == "completed" {
 			continue
 		}
 		if method != "uninstall" && item.Choices.Method == "uninstall" && effectDone(item, "uninstall-arm") ||
@@ -332,7 +337,7 @@ func (s *Service) noPendingMaintenance(client *adb.Client, device probe.Device, 
 		}
 	}
 	profileName := s.Package.Profile
-	freshNative := method == "uninstall" && (profileName == "u30pro" || profileName == "f50pro") && device.Value("existing") == true
+	freshNative := method == "uninstall" && (profileName == "u30pro" || profileName == "f50pro") && device.Existing == true
 	if pending || uninstallStaged(header) && !freshNative {
 		return nil, fault.New(fault.Recovery, "Storage maintenance is already pending. Resume/import its saved record; do not create another operation. / "+
 			"已有未完成的存储维护，请继续或导入原记录，不要创建新操作。")
