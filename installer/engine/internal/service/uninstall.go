@@ -49,11 +49,11 @@ func (s *Service) planUninstall(params, choices map[string]any, device probe.Dev
 		return nil, err
 	}
 	if approval != nil {
-		record["model_override"] = approval
+		record.Data["model_override"] = approval
 	}
-	directory, _ := s.Store.Directory(record["id"].(string))
-	record["data_directory"] = directory
-	record["secrets"] = map[string]any{"wifi_key": HotspotKey()}
+	directory, _ := s.Store.Directory(record.ID)
+	record.Data["data_directory"] = directory
+	record.Data["secrets"] = map[string]any{"wifi_key": HotspotKey()}
 	if err := s.Store.Save(record); err != nil {
 		return nil, err
 	}
@@ -75,7 +75,7 @@ func (s *Service) planUninstall(params, choices map[string]any, device probe.Dev
 		checksums.Set(f.Name, sha(data))
 	}
 	prepared.Metadata.Set("checksums", checksums)
-	record["uninstall"] = plain(prepared.Metadata)
+	record.Data["uninstall"] = plain(prepared.Metadata)
 	if err := s.Store.Save(record); err != nil {
 		return nil, err
 	}
@@ -85,11 +85,11 @@ func (s *Service) planUninstall(params, choices map[string]any, device probe.Dev
 // pendingRemoval is uninstall.pending_removal: this device's unfinished removal, found without a record
 // picker. Only removal checkpoints count, never installation history; the disk's exact snapshots and the
 // hardware identity must match, so that a stale checkpoint cannot adopt a fresh installation.
-func (s *Service) pendingRemoval(client *adb.Client, device probe.Device, header []byte) (txn.Record, error) {
-	var candidates []txn.Record
+func (s *Service) pendingRemoval(client *adb.Client, device probe.Device, header []byte) (*txn.Record, error) {
+	var candidates []*txn.Record
 	for _, item := range s.Store.List() {
-		itemDevice, itemPackage := mapOf(item["device"]), mapOf(item["package"])
-		if mapOf(item["choices"])["method"] == "uninstall" && item["status"] != "completed" &&
+		itemDevice, itemPackage := mapOf(item.Data["device"]), mapOf(item.Data["package"])
+		if mapOf(item.Data["choices"])["method"] == "uninstall" && item.Status != "completed" &&
 			effectDone(item, "uninstall-arm") && itemPackage["adapter"] == s.Package["adapter"] &&
 			itemPackage["profile"] == s.Package["profile"] && same(itemDevice["cid"], device.Value("cid")) &&
 			same(itemDevice["profile"], device.Value("profile")) && same(itemDevice["slot"], device.Value("slot")) {
@@ -118,7 +118,7 @@ func (s *Service) pendingRemoval(client *adb.Client, device probe.Device, header
 		if err != nil {
 			continue
 		}
-		savedStorage := mapOf(mapOf(r["device"])["storage"])
+		savedStorage := mapOf(mapOf(r.Data["device"])["storage"])
 		savedNode, _ := savedStorage["NODE"].(string)
 		savedDisk, _ := storage.DiskNode(savedNode)
 		if savedDisk != disk || planInt(savedStorage["DISK_SIZE"]) != inventory.Int("DISK_SIZE") {
@@ -129,11 +129,11 @@ func (s *Service) pendingRemoval(client *adb.Client, device probe.Device, header
 		if !(after && device.Value("existing") != true || before && maintenance) {
 			continue
 		}
-		mapOf(r["device"])["serial"] = device.Value("serial")
-		r["package"] = s.Package
-		r["uninstall_recheck"] = true
-		mapOf(r["plan"])["continuing_removal"] = true
-		r["status"], r["stage"], r["error"], r["cancel_requested"] = "ready", "plan", nil, false
+		mapOf(r.Data["device"])["serial"] = device.Value("serial")
+		r.Data["package"] = s.Package
+		r.Data["uninstall_recheck"] = true
+		mapOf(r.Data["plan"])["continuing_removal"] = true
+		r.Status, r.Stage, r.Error, r.CancelRequested = "ready", "plan", nil, false
 		if err := s.Store.Save(r); err != nil {
 			return nil, err
 		}
@@ -144,12 +144,12 @@ func (s *Service) pendingRemoval(client *adb.Client, device probe.Device, header
 
 // rebindMaintenance is service.rebind_maintenance: an explicit choice, while a removal or expansion is
 // paused, of another connection to the same device (USB after wireless, say).
-func (s *Service) rebindMaintenance(r txn.Record, serialValue any, pkgInfo map[string]any) error {
+func (s *Service) rebindMaintenance(r *txn.Record, serialValue any, pkgInfo map[string]any) error {
 	serial, _ := serialValue.(string)
 	if serial == "" || len(serial) > 512 || strings.ContainsRune(serial, 0) {
 		return fault.New(fault.Invalid, "Select a connected device / 请选择已连接的设备")
 	}
-	device := mapOf(r["device"])
+	device := mapOf(r.Data["device"])
 	cid, _ := device["cid"].(string)
 	release, err := s.lockDevices(serial, cid)
 	if err != nil {
@@ -162,7 +162,7 @@ func (s *Service) rebindMaintenance(r txn.Record, serialValue any, pkgInfo map[s
 	if err != nil {
 		return err
 	}
-	method, _ := mapOf(r["choices"])["method"].(string)
+	method, _ := mapOf(r.Data["choices"])["method"].(string)
 	actual, err := probe.Probe(client.For(serial), probe.Package{Path: root, Profile: profileName}, serial, method, method != "expand")
 	if err != nil {
 		return err
@@ -175,8 +175,8 @@ func (s *Service) rebindMaintenance(r txn.Record, serialValue any, pkgInfo map[s
 			return fault.New(fault.Recovery, "Selected connection belongs to another device or Android slot / 所选连接并非原设备或 Android 槽位不符")
 		}
 	}
-	history, _ := r["transport_history"].([]any)
-	r["transport_history"] = append(history, map[string]any{"serial": device["serial"], "changed_at": txn.Now()})
+	history, _ := r.Data["transport_history"].([]any)
+	r.Data["transport_history"] = append(history, map[string]any{"serial": device["serial"], "changed_at": txn.Now()})
 	device["serial"] = serial
 	return s.Store.Save(r)
 }

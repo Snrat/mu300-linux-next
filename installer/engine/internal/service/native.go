@@ -21,8 +21,8 @@ import (
 // copied to the slot the maintenance route used.
 
 // nativeProfile reports whether the record's package writes native boot containers.
-func nativeProfile(r txn.Record) bool {
-	name, _ := mapOf(r["package"])["profile"].(string)
+func nativeProfile(r *txn.Record) bool {
+	name, _ := mapOf(r.Data["package"])["profile"].(string)
 	return name == "u30pro" || name == "f50pro"
 }
 
@@ -30,7 +30,7 @@ func nativeProfile(r txn.Record) bool {
 // on the Android slot of DEVICE.
 func nativeAndroid(ctx *txn.Context, c *adb.Client) (*mu300.Android, *mu300.Package, error) {
 	r := ctx.Record
-	root, _ := mapOf(r["package"])["path"].(string)
+	root, _ := mapOf(r.Data["package"])["path"].(string)
 	p, err := mu300.OpenPackage(root)
 	if err != nil {
 		return nil, nil, err
@@ -287,9 +287,8 @@ func restoreAndroidCompanions(ctx *txn.Context, c *adb.Client, device probe.Devi
 		strings.Join(writes, "\n") + "\ncommitted=1\n" +
 		"for name in vendor_boot init_boot dtbo; do rm -f \"$P/restore-$name-android.img\" \"$P/restore-$name-before.img\" || :; done\n"
 	const key = "uninstall-native-final"
-	effects := mapOf(ctx.Record["effects"])
-	if len(mapOf(effects[key])) > 0 {
-		delete(effects, key)
+	if ctx.Record.Effects[key] != nil {
+		delete(ctx.Record.Effects, key)
 		if err := ctx.Store.Save(ctx.Record); err != nil {
 			return err
 		}

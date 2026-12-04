@@ -34,7 +34,7 @@ type growthWorker struct {
 var shaText = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
 func (g growthWorker) remote() string {
-	return "/data/local/tmp/openwrt-" + g.operation + "-" + stringValue(g.ctx.Record["id"]) + "-android-growth"
+	return "/data/local/tmp/openwrt-" + g.operation + "-" + stringValue(g.ctx.Record.ID) + "-android-growth"
 }
 
 func (g growthWorker) shell(script string, timeout time.Duration) (string, error) {
@@ -45,12 +45,12 @@ func (g growthWorker) shell(script string, timeout time.Duration) (string, error
 // Android's CONTAINER (boot, or init_boot on U30 Pro / F50 Pro).
 func (g growthWorker) files(volume *omap.Map, androidSHA, container string) ([]removal.File, error) {
 	r := g.ctx.Record
-	device := mapOf(r["device"])
+	device := mapOf(r.Data["device"])
 	slot := strings.TrimPrefix(stringValue(device["slot"]), "_")
 	if slot != "a" && slot != "b" || container != "boot" && container != "init_boot" {
 		return nil, fault.New(fault.Invalid, "Invalid Android maintenance target")
 	}
-	id := stringValue(r["id"])
+	id := stringValue(r.ID)
 	if !regexp.MustCompile(`^[a-zA-Z0-9-]{1,80}$`).MatchString(id) {
 		return nil, fault.New(fault.Invalid, "Invalid maintenance transaction ID")
 	}
@@ -59,7 +59,7 @@ func (g growthWorker) files(volume *omap.Map, androidSHA, container string) ([]r
 	if err != nil {
 		return nil, err
 	}
-	target, before := intField(mapOf(r["plan"])["android_bytes"]), intField(volume.Value("filesystem_bytes"))
+	target, before := intField(mapOf(r.Data["plan"])["android_bytes"]), intField(volume.Value("filesystem_bytes"))
 	uuid := stringValue(volume.Value("uuid"))
 	if !regexp.MustCompile(`^[a-f0-9]{32}$`).MatchString(uuid) || target%512 != 0 || before <= 0 || target <= before {
 		return nil, fault.New(fault.Invalid, "Invalid Android growth geometry")
@@ -97,7 +97,7 @@ func (g growthWorker) files(volume *omap.Map, androidSHA, container string) ([]r
 		checks = append(checks, `[ "$(dd if=/dev/block/`+disk+` bs=512 skip=`+strconv.FormatInt(c.offset, 10)+` count=`+strconv.FormatInt(c.count, 10)+
 			` 2>/dev/null | sha256sum | cut -d' ' -f1)" = `+stringValue(checksums[c.name])+` ]`)
 	}
-	source, err := os.ReadFile(filepath.Join(stringValue(mapOf(r["package"])["path"]), "desktop", "storage-lib.sh"))
+	source, err := os.ReadFile(filepath.Join(stringValue(mapOf(r.Data["package"])["path"]), "desktop", "storage-lib.sh"))
 	if err != nil {
 		return nil, err
 	}
@@ -178,7 +178,7 @@ func (g growthWorker) stage(device probe.Device, volume *omap.Map) error {
 	if err != nil {
 		return err
 	}
-	if state != "after" || intField(device.Value("userdata_bytes")) != intField(mapOf(r["plan"])["android_bytes"]) {
+	if state != "after" || intField(device.Value("userdata_bytes")) != intField(mapOf(r.Data["plan"])["android_bytes"]) {
 		return fault.New(fault.Recovery, "Android growth requires the verified restored partition layout")
 	}
 	toolSHA, err := removal.Capability(c)
@@ -238,12 +238,12 @@ func (g growthWorker) stage(device probe.Device, volume *omap.Map) error {
 		return err
 	}
 	patchedSHA := sha(updated)
-	r[op+"_android_growth_sha256"] = patchedSHA
-	r[op+"_android_growth_container"] = container
-	r[op+"_android_growth_source_sha256"] = androidSHA
-	r[op+"_android_growth_attempted"] = true
-	r[op+"_growth_pending"] = true
-	r[op+"_wait_boot_id"] = device.Value("boot_id")
+	r.Data[op+"_android_growth_sha256"] = patchedSHA
+	r.Data[op+"_android_growth_container"] = container
+	r.Data[op+"_android_growth_source_sha256"] = androidSHA
+	r.Data[op+"_android_growth_attempted"] = true
+	r.Data[op+"_growth_pending"] = true
+	r.Data[op+"_wait_boot_id"] = device.Value("boot_id")
 	if err := ctx.Store.Save(r); err != nil {
 		return err
 	}
@@ -271,8 +271,8 @@ func (g growthWorker) stage(device probe.Device, volume *omap.Map) error {
 		return err
 	}
 	key := op + "-android-growth-arm"
-	if effects := mapOf(r["effects"]); effects[key] != nil {
-		delete(effects, key)
+	if r.Effects[key] != nil {
+		delete(r.Effects, key)
 		if err := ctx.Store.Save(r); err != nil {
 			return err
 		}
@@ -310,13 +310,13 @@ func (g growthWorker) report() (string, error) {
 func (g growthWorker) restore(device probe.Device) (bool, error) {
 	c, ctx, r := g.client, g.ctx, g.ctx.Record
 	op := g.operation
-	if !plan.Truthy(r[op+"_android_growth_attempted"]) {
+	if !plan.Truthy(r.Data[op+"_android_growth_attempted"]) {
 		return false, nil
 	}
-	expected, patched := stringValue(r[op+"_android_growth_source_sha256"]), stringValue(r[op+"_android_growth_sha256"])
+	expected, patched := stringValue(r.Data[op+"_android_growth_source_sha256"]), stringValue(r.Data[op+"_android_growth_sha256"])
 	source := filepath.Join(ctx.Directory(), op, "android-growth", "android.img")
 	container := "boot"
-	if v, present := r[op+"_android_growth_container"]; present {
+	if v, present := r.Data[op+"_android_growth_container"]; present {
 		container = stringValue(v)
 	}
 	if container != "boot" && container != "init_boot" {
@@ -334,7 +334,7 @@ func (g growthWorker) restore(device probe.Device) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if !same(device.Value("slot"), mapOf(r["device"])["slot"]) || state != "after" {
+	if !same(device.Value("slot"), mapOf(r.Data["device"])["slot"]) || state != "after" {
 		return false, fault.New(fault.Recovery, "Android growth recovery identity/layout changed")
 	}
 	slot := strings.TrimPrefix(stringValue(device.Value("slot")), "_")
@@ -349,9 +349,9 @@ func (g growthWorker) restore(device probe.Device) (bool, error) {
 	}
 	if fields[0] == expected {
 		// ADB may have disconnected after the device-side commit: the readback proves the step
-		if entry := mapOf(mapOf(r["effects"])[op+"-android-growth-arm"]); len(entry) > 0 {
-			entry["state"], entry["result"] = "done", "original Android restored by readback"
-			r["unsafe"] = false
+		if entry := r.Effects[op+"-android-growth-arm"]; entry != nil {
+			entry.State, entry.Result = "done", "original Android restored by readback"
+			r.Unsafe = false
 			if err := ctx.Store.Save(r); err != nil {
 				return false, err
 			}
@@ -360,12 +360,12 @@ func (g growthWorker) restore(device probe.Device) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		return pystr.Strip(prop) == stringValue(r["id"]), nil
+		return pystr.Strip(prop) == stringValue(r.ID), nil
 	}
 	if fields[0] != patched {
 		return false, fault.New(fault.Recovery, "Android growth boot is neither the backup nor our maintenance image / Android 启动镜像与扩容备份不符，不会覆盖")
 	}
-	remote := "/data/local/tmp/openwrt-" + op + "-" + stringValue(r["id"]) + "-growth-restore"
+	remote := "/data/local/tmp/openwrt-" + op + "-" + stringValue(r.ID) + "-growth-restore"
 	if _, err := g.shell("umask 077; mkdir -p "+remote+"; chown 2000:2000 "+remote+"; chmod 700 "+remote, adb.DefaultTimeout); err != nil {
 		return false, err
 	}
@@ -379,8 +379,8 @@ func (g growthWorker) restore(device probe.Device) (bool, error) {
 		"dd if=" + remote + "/android.img of=" + target + " bs=1048576 conv=fsync; " +
 		"[ " + sum(target) + " = " + expected + " ]"
 	key := op + "-android-growth-restore"
-	if effects := mapOf(r["effects"]); effects[key] != nil {
-		delete(effects, key)
+	if r.Effects[key] != nil {
+		delete(r.Effects, key)
 		if err := ctx.Store.Save(r); err != nil {
 			return false, err
 		}
@@ -395,13 +395,13 @@ func (g growthWorker) restore(device probe.Device) (bool, error) {
 func (g growthWorker) cleanup() error {
 	r := g.ctx.Record
 	op := g.operation
-	if !plan.Truthy(r[op+"_android_growth_attempted"]) {
+	if !plan.Truthy(r.Data[op+"_android_growth_attempted"]) {
 		return nil
 	}
 	if _, err := g.report(); err != nil {
 		return err
 	}
-	prefix := "openwrt-grow-" + stringValue(r["id"])
+	prefix := "openwrt-grow-" + stringValue(r.ID)
 	remote := g.remote()
 	names := []string{"android.img", "maintenance.img", "kernel", "ramdisk.cpio", "header", "dtb", "kernel_dtb", "extra",
 		"second", "recovery_dtbo", "result", "setup.log", "worker.log", prefix + ".rc", prefix + "-setup.sh",
@@ -410,7 +410,7 @@ func (g growthWorker) cleanup() error {
 	for i, n := range names {
 		paths[i] = remote + "/" + n
 	}
-	restoreDir := "/data/local/tmp/openwrt-" + op + "-" + stringValue(r["id"]) + "-growth-restore"
+	restoreDir := "/data/local/tmp/openwrt-" + op + "-" + stringValue(r.ID) + "-growth-restore"
 	_, err := g.shell("rm -f "+strings.Join(paths, " ")+" "+restoreDir+"/android.img; rmdir "+remote+" "+restoreDir+" 2>/dev/null || true", adb.DefaultTimeout)
 	return err
 }

@@ -86,10 +86,10 @@ func TestInstallationGPT(t *testing.T) {
 	}
 	job := map[string]any{"state": "verified", "sectors": json.Number(itoa(sectors)), "new_sectors": json.Number(itoa(newSize)),
 		"files": files}
-	record := txn.Record{"id": id, "online_shrink": job,
+	record := &txn.Record{ID: id, Data: map[string]any{"online_shrink": job,
 		"device": map[string]any{"storage": map[string]any{"NODE": "mmcblk0p75", "DISK_SIZE": json.Number(itoa(sectors)),
 			"SIZE": json.Number(itoa(newSize))}},
-		"plan": map[string]any{"shrink_strategy": "online-f2fs", "gap_start": json.Number(itoa(start + newSize))}}
+		"plan": map[string]any{"shrink_strategy": "online-f2fs", "gap_start": json.Number(itoa(start + newSize))}}}
 	ctx := &txn.Context{Store: store, Record: record}
 	got, err := installationGPT(ctx, [2][]byte{first, last})
 	if err != nil || !bytes.Equal(got[0], newFirst) || !bytes.Equal(got[1], newLast) {
@@ -109,9 +109,9 @@ func TestInstallationGPT(t *testing.T) {
 	job["state"] = "gpt-committed"
 	refused("not verified", "Online resize is not verified")
 	job["state"] = "verified"
-	record["plan"].(map[string]any)["gap_start"] = json.Number(itoa(start + newSize + 2048))
+	record.Data["plan"].(map[string]any)["gap_start"] = json.Number(itoa(start + newSize + 2048))
 	refused("other gap start", "Installation GPT differs from the verified resize")
-	record["plan"].(map[string]any)["gap_start"] = json.Number(itoa(start + newSize))
+	record.Data["plan"].(map[string]any)["gap_start"] = json.Number(itoa(start + newSize))
 	if _, err := installationGPT(ctx, [2][]byte{last, first}); err == nil || !strings.HasPrefix(err.Error(), "Original GPT backup differs") {
 		t.Errorf("other original: %v", err)
 	}

@@ -183,14 +183,14 @@ func (s *Service) trialBoot(ctx *txn.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	device := mapOf(r["device"])
+	device := mapOf(r.Data["device"])
 	if actual.Value("cid") != device["cid"] || actual.Value("slot") != device["slot"] {
 		return false, fault.New(fault.Recovery, "Device or Android slot changed / 设备身份或 Android 槽位发生变化")
 	}
-	info := mapOf(mapOf(r["plan"])["boot_check"])
-	if mapOf(r["plan"])["boot_check"] == nil {
+	info := mapOf(mapOf(r.Data["plan"])["boot_check"])
+	if mapOf(r.Data["plan"])["boot_check"] == nil {
 		// a record planned without a boot check
-		checked, err := bootCheck(e.client, mapOf(r["package"]), actual, false)
+		checked, err := bootCheck(e.client, mapOf(r.Data["package"]), actual, false)
 		if err != nil {
 			return false, err
 		}
@@ -212,7 +212,7 @@ func (s *Service) trialBoot(ctx *txn.Context) (bool, error) {
 	if err := ctx.Stage("prepare", "running", nil); err != nil {
 		return false, err
 	}
-	root, _ := mapOf(r["package"])["path"].(string)
+	root, _ := mapOf(r.Data["package"])["path"].(string)
 	p, err := mu300.OpenPackage(root)
 	if err != nil {
 		return false, err

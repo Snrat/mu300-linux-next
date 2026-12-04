@@ -143,6 +143,14 @@ class GoldenDiff(unittest.TestCase):
         self.assertEqual(self.run_check(new, BASELINE, '--allow', 'added:log'), 1)
         self.assertEqual(self.run_check(new, BASELINE, '--allow', 'kind:log'), 0)
 
+    def test_a_matching_line_may_be_added_or_removed(self):
+        line = compare.dumps({'kind': 'log', 'message': 'Installer runtime: desktop'})
+        other = compare.dumps({'kind': 'log', 'message': 'something else'})
+        self.assertEqual(self.run_check(BASELINE + [line], BASELINE, '--allow', 'removed-match:Installer runtime'), 0)
+        self.assertEqual(self.run_check(BASELINE + [other], BASELINE, '--allow', 'removed-match:Installer runtime'), 1)
+        self.assertEqual(self.run_check(BASELINE, BASELINE + [line], '--allow', 'removed-match:Installer runtime'), 1)
+        self.assertEqual(self.run_check(BASELINE, BASELINE + [line], '--allow', 'added-match:Installer runtime'), 0)
+
     def test_a_device_command_is_never_allowed_by_a_host_rule(self):
         new = changed(BASELINE, 'shell', lambda item: item.update(cmd=item['cmd'] + ' '))
         self.assertEqual(self.run_check(BASELINE, new, '--allow', 'kind:response', '--allow', 'kind:log'), 1)

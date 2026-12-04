@@ -217,9 +217,12 @@
 
 ### 6.1 格式版本
 
-**磁盘上的 `version` 仍为 1**，字段与 `installer/backend/state.py` 相同。Go 与 Python 写出的记录可以互相读取和续装，对照工具用“Python 建立、Go 续装”的场景检验这一点。本节在格式 1 的基础上收紧几条规则（6.4、6.6），它们不改变字段结构，Python 读到这样的记录照常工作。
+**格式 2**（G6b，D32）：磁盘上的 `version` 为 2。格式 1（R2 的 Python 后端写的记录）不再读取。
 
-- 计划里写的“事务格式 v2”指这些规则，不升版本号：升版本会让 R2 的 Python 后端拒绝读取，失去跨实现续装和对照的能力，而计划要求的修订（`revision`、台账、原子替换、锁、抹掉 Wi-Fi 密码）在格式 1 里都放得下。
+- 记录在 Go 里是 `txn.Record` 结构体。外壳字段有类型：`id`、`created`、`updated`、`revision`、`status`、`stage`、`details`、`stage_started_at`、`stage_finished_at`、`completed`、`effects`、`unsafe`、`cancel_requested`、`error`、`result`。各流程的字段暂放在 `Data` 里。
+- 写出时，外壳和 `Data` 摊平成同一个对象，所以字段名和结构与格式 1 相同，只是版本号不同，也去掉了 `installer_environment`。
+- 改写各流程时（G6c），它们的字段逐个从 `Data` 改成有类型的字段，之后可能分组或改名，每次都写进本节。
+- 6.4、6.6 的规则不变。
 
 ### 6.2 位置与写入
 
@@ -230,7 +233,7 @@
 
 ### 6.3 字段
 
-`version`、`id`、`created`、`updated`、`revision`、`status`、`stage`、`device`、`package`、`choices`、`plan`、`completed`、`effects`、`legacy`、`legacy_phase`、`unsafe`、`cancel_requested`、`error`、`result`、`secrets`、`details`、`stage_started_at`、`stage_finished_at`，以及各方法的附加字段（`uninstall`、`expand`、`online_shrink`、`online_fallback`、`nv_recovery`、`model_override`、`transport_history`、`installer_environment`、`data_directory`、`capacity_check`、`android_capacity_check`、`update_boot_id`、`expand_reset_offer`）。
+`version`、`id`、`created`、`updated`、`revision`、`status`、`stage`、`device`、`package`、`choices`、`plan`、`completed`、`effects`、`legacy`、`legacy_phase`、`unsafe`、`cancel_requested`、`error`、`result`、`secrets`、`details`、`stage_started_at`、`stage_finished_at`，以及各方法的附加字段（`uninstall`、`expand`、`online_shrink`、`online_fallback`、`nv_recovery`、`model_override`、`transport_history`、`data_directory`、`capacity_check`、`android_capacity_check`、`update_boot_id`、`expand_reset_offer`）。
 
 - **状态**：`ready`、`running`、`waiting_user`、`waiting_device`、`failed`、`cancelled`（可续的暂停）、`completed`。
 - **阶段**（`stage`）：`backup`、`online_shrink`、`online_fallback`、`root_ready`、`prepare`、`plan`、`transfer_install`、`openwrt_boot`、`verify_capacity`、`uninstall_prepare`、`uninstall_offline`、`uninstall_restore_boot`、`android_boot`、`verify_android`、`resume`、`reinstall`、`recheck`、`nv_recovery`、`firmware_convert`、`expand_prepare`、`expand_offline`、`expand_format`、`expand_android_prepare`、`boot_repair_write`、`boot_repair_backup`、`complete`，以及 Android 准备的等待阶段（`android_setup`、`usb_debugging`、`debug_authorization`、`magisk`、`root_permission`）。
@@ -264,7 +267,7 @@
 
 ### 6.8 旧记录
 
-- 同一数据目录里由 Python 后端写下的记录（格式 1）可以列出、导出和续装，前提是续装用的包与记录的 `package` 身份一致（也就是同一个发行版）。下一个发行版之前图形界面仍用这个后端。
+- Python 后端写下的记录（格式 1）不再读取，也不能导入（D32）。
 - 命令行安装器（`desktop/installer.py`）在 `~/mu300-backups` 写下的续装记录不读取，也没有 `--backup-dir` 选项（D30）。
 
 ## 7. 设备端接口
@@ -377,6 +380,7 @@
 | D29 | 计划接受扩展包（`choices.extensions` 为文件列表，`choices.allow_unsigned_extensions` 只接受 `true`），在探测设备之前照 R2 `desktop/installer.py` 的做法导入：格式、完整性、来源（程序内置的签名者名单，D19）、与包里 OpenWrt 载荷的版本、架构和平台相符、同一 id 只导入一次、每个互斥组最多选一个。记录写 `extensions`（id、版本、清单 SHA-256、文件和它的 SHA-256）；执行时文件必须仍与记录相符，原样上传到暂存目录的 `extensions/`，连同 `extensions.sha256`，由 `android-image.sh`（TF 卡为 `configure.sh`）放进镜像的 `/etc/mu300/extensions/pending/`。命令行的 `--install` 也接受 `--extension`；问题一次问要装的 id（`FUSION_ANS_EXTENSIONS`），R2 交互时按扩展或互斥组逐个问。续装不接受 `--extension`，用记录里的文件，文件不在或已改变就停下（R2 的续装可以重新给 `--extension`）。R2 经后端的路径（图形界面、`fusion_driver`）没有这个选项，Python 后端忽略它 | 用户要求扩展包可在安装器里选择安装（2026-12-03）；D14 让“其他”菜单经引擎，引擎就要接受它。对照工具让参考一侧发同样的请求，Go 多出的上传由 `extra` 规则去掉，镜像里的扩展包单独核对（`image_extensions`） |
 | D30 | 不读取命令行安装器（`desktop/installer.py`）在 `~/mu300-backups` 写下的续装记录，也没有 `--backup-dir` 选项；给出它是用法错误 | R2 没有正式分发，不需要从它的命令行安装器接着装（2026-12-04 用户决定）。这种记录只能用开始时的同一个包续装，有那个包就用它自带的入口 |
 | D31 | 错误不再带 Python 的类名。具体位置：协议失败响应的 `error`、记录的 `error.message`、日志里的异常行、命令行 `done` 的 `message`，现在都只是说明文字。失败的种类另放在协议响应的 `code` 和命令行 `done` 的 `error_code` 里（`internal/fault` 的代码，如 `invalid`、`recovery_required`）。种类与 R2 的异常类一一对应，判断哪些错误可重试、算作连接问题等分支照旧 | Go 原生（2026-12-04 用户决定）。界面不解析错误文字；对照工具第一层只比请求成败和记录的错误代码，第二层的重录用 `golden_diff.py` 证明差异只是去掉了类名前缀、加上了代码字段 |
+| D32 | 记录格式 2：`version` 为 2，格式 1（Python 后端写的记录）不再读取、导入或续装；去掉 `installer_environment` 字段。执行开始时也不再为它多保存一次，所以修订号比 R2 少一，诊断摘要也去掉 `current_installer`、`operation_installer` 两项 | Go 原生（2026-12-04 用户决定），R2 没有真实发布，不需要接着装它留下的记录。图形界面在 R3 也改用 Go 引擎（G7），没有两个后端共用记录的情况 |
 
 ## 10. 对照工具
 

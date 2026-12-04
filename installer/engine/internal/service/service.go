@@ -303,8 +303,7 @@ func (s *Service) handle(line string) {
 // pulled and checked, with identity.json and checksums.json, into the record's backup folder.
 func Backup(ctx *txn.Context, c *adb.Client, device probe.Device) error {
 	destination := filepath.Join(ctx.Directory(), "backup")
-	completed, _ := ctx.Record["completed"].([]any)
-	for _, name := range completed {
+	for _, name := range ctx.Record.Completed {
 		if name == "backup" {
 			return verifyBackup(destination)
 		}
@@ -333,9 +332,9 @@ func Backup(ctx *txn.Context, c *adb.Client, device probe.Device) error {
 		Warn: func(message string) { ctx.Log(message, "warning", "backup") },
 		SaveStaging: func(staging string) error {
 			if staging == "" {
-				delete(ctx.Record, "backup_staging")
+				delete(ctx.Record.Data, "backup_staging")
 			} else {
-				ctx.Record["backup_staging"] = staging
+				ctx.Record.Data["backup_staging"] = staging
 			}
 			return ctx.Store.Save(ctx.Record)
 		}}
@@ -375,7 +374,7 @@ func Backup(ctx *txn.Context, c *adb.Client, device probe.Device) error {
 	if err := txn.AtomicJSON(filepath.Join(destination, "checksums.json"), sums); err != nil {
 		return err
 	}
-	ctx.Record["completed"] = append(completed, "backup")
+	ctx.Record.Complete("backup")
 	return ctx.Store.Save(ctx.Record)
 }
 

@@ -106,7 +106,7 @@ func (e *execution) sleep(d time.Duration) error {
 
 var hostPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$`)
 
-func record(ctx *txn.Context) txn.Record { return ctx.Record }
+func record(ctx *txn.Context) *txn.Record { return ctx.Record }
 
 func mapOf(v any) map[string]any {
 	m, _ := v.(map[string]any)
@@ -127,30 +127,30 @@ func (s *Service) dispatchRun(command string, params map[string]any) (any, bool,
 	case "cancel":
 		if e.ctx != nil && e.alive() {
 			e.ctx.Cancel = true
-			e.ctx.Record["cancel_requested"] = true
+			e.ctx.Record.CancelRequested = true
 			if err := s.Store.Save(e.ctx.Record); err != nil {
 				return nil, true, err
 			}
-			return map[string]any{"accepted": true, "deferred": e.ctx.Record["unsafe"]}, true, nil
+			return map[string]any{"accepted": true, "deferred": e.ctx.Record.Unsafe}, true, nil
 		}
 		return map[string]any{"accepted": false}, true, nil
 	case "can_close":
 		return !e.alive(), true, nil
 	case "reboot_device":
 		ctx := e.ctx
-		if ctx == nil || !e.alive() || params["transaction"] != ctx.Record["id"] || !canRebootDevice(ctx.Record) {
+		if ctx == nil || !e.alive() || params["transaction"] != ctx.Record.ID || !canRebootDevice(ctx.Record) {
 			return nil, true, fault.New(fault.Invalid, "Device restart is unavailable at this stage / 当前阶段不能重启设备")
 		}
 		e.mu.Lock()
-		e.reboot = ctx.Record["id"].(string)
+		e.reboot = ctx.Record.ID
 		e.mu.Unlock()
 		e.signal()
 		return map[string]any{"accepted": true}, true, nil
 	case "verify_openwrt":
 		ctx := e.ctx
-		status, _ := record(ctxOrEmpty(ctx))["status"].(string)
-		if ctx == nil || !e.alive() || params["transaction"] != ctx.Record["id"] || plan.Truthy(ctx.Record["unsafe"]) ||
-			ctx.Record["stage"] != "openwrt_boot" || status != "waiting_user" && status != "waiting_device" {
+		status := record(ctxOrEmpty(ctx)).Status
+		if ctx == nil || !e.alive() || params["transaction"] != ctx.Record.ID || plan.Truthy(ctx.Record.Unsafe) ||
+			ctx.Record.Stage != "openwrt_boot" || status != "waiting_user" && status != "waiting_device" {
 			return nil, true, fault.New(fault.Invalid, "OpenWrt verification is unavailable at this stage / 当前阶段不能确认 OpenWrt 启动")
 		}
 		host, _ := params["host"].(string)
@@ -165,7 +165,7 @@ func (s *Service) dispatchRun(command string, params map[string]any) (any, bool,
 			return nil, true, fault.New(fault.Invalid, "Invalid SSH password / SSH 密码无效")
 		}
 		e.mu.Lock()
-		e.verification = &verification{id: ctx.Record["id"].(string), host: host, password: password}
+		e.verification = &verification{id: ctx.Record.ID, host: host, password: password}
 		e.mu.Unlock()
 		e.signal()
 		return map[string]any{"accepted": true}, true, nil
@@ -185,29 +185,29 @@ func (s *Service) dispatchRun(command string, params map[string]any) (any, bool,
 
 func ctxOrEmpty(ctx *txn.Context) *txn.Context {
 	if ctx == nil {
-		return &txn.Context{Record: txn.Record{}}
+		return &txn.Context{Record: &txn.Record{Data: map[string]any{}}}
 	}
 	return ctx
 }
 
-func canRebootDevice(r txn.Record) bool {
-	method := mapOf(r["choices"])["method"]
-	status, _ := r["status"].(string)
-	return !plan.Truthy(r["unsafe"]) && !plan.Truthy(r["cancel_requested"]) && r["stage"] == "openwrt_boot" &&
+func canRebootDevice(r *txn.Record) bool {
+	method := mapOf(r.Data["choices"])["method"]
+	status := r.Status
+	return !plan.Truthy(r.Unsafe) && !plan.Truthy(r.CancelRequested) && r.Stage == "openwrt_boot" &&
 		(status == "waiting_user" || status == "waiting_device") &&
 		(method == "tf" || method == "part" || method == "reinstall" || method == "image" || method == "boot") &&
-		mapOf(r["details"])["reboot_manually"] == true
+		mapOf(r.Details)["reboot_manually"] == true
 }
 
 // requireApproval is model_compat.require_approval: a model mismatch needs the saved approval for this
 // exact package, device and method.
-func requireApproval(r txn.Record, actual probe.Device) error {
+func requireApproval(r *txn.Record, actual probe.Device) error {
 	if actual.Value("model_mismatch") == nil {
 		return nil
 	}
-	approval := mapOf(r["model_override"])
-	method, _ := mapOf(r["choices"])["method"].(string)
-	wanted, err := modelFingerprint(mapOf(r["package"]), actual, method)
+	approval := mapOf(r.Data["model_override"])
+	method, _ := mapOf(r.Data["choices"])["method"].(string)
+	wanted, err := modelFingerprint(mapOf(r.Data["package"]), actual, method)
 	if err != nil {
 		return err
 	}
@@ -230,24 +230,24 @@ func (s *Service) startRun(command string, params map[string]any) (any, error) {
 	if err := requireApproval(r, deviceOf(r)); err != nil {
 		return nil, err
 	}
-	if mapOf(r["online_fallback"])["state"] == "awaiting" {
+	if mapOf(r.Data["online_fallback"])["state"] == "awaiting" {
 		return nil, fault.New(fault.Invalid, "Choose whether to prepare an erase-data plan / 请先选择是否准备清空数据的后备计划")
 	}
-	if mapOf(r["expand_reset_offer"])["state"] == "awaiting" {
+	if mapOf(r.Data["expand_reset_offer"])["state"] == "awaiting" {
 		return nil, fault.New(fault.Invalid, "Review the expansion reset choice first / 请先确认扩容是否改为清空数据方案")
 	}
-	if mapOf(r["nv_recovery"])["state"] == "awaiting" {
+	if mapOf(r.Data["nv_recovery"])["state"] == "awaiting" {
 		return nil, fault.New(fault.Invalid, "NV recovery is not provided by the Go engine yet / Go 引擎尚未支持 NV 恢复")
 	}
-	if r["status"] == "completed" {
+	if r.Status == "completed" {
 		return txn.Public(r), nil
 	}
 	path, _ := params["path"].(string)
 	if path == "" {
 		path = s.PackageRoot
 	}
-	method, _ := mapOf(r["choices"])["method"].(string)
-	if method == "uninstall" && r["status"] == "ready" && planInt(mapOf(r["uninstall"])["version"]) == 1 &&
+	method, _ := mapOf(r.Data["choices"])["method"].(string)
+	if method == "uninstall" && r.Status == "ready" && planInt(mapOf(r.Data["uninstall"])["version"]) == 1 &&
 		!effectDone(r, "uninstall-arm") {
 		return nil, fault.New(fault.Invalid, "Regenerate the old removal plan to check data preservation / 请重新生成旧版卸载计划，先检查能否保留 Android 数据")
 	}
@@ -255,19 +255,19 @@ func (s *Service) startRun(command string, params map[string]any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := compatible(mapOf(r["package"]), current); err != nil {
+	if err := compatible(mapOf(r.Data["package"]), current); err != nil {
 		return nil, err
 	}
-	r["package"] = current
+	r.Data["package"] = current
 	if command == "start" && params["confirmed"] != true {
 		return nil, fault.New(fault.Invalid, "Confirm the displayed plan / 请确认安装计划")
 	}
-	if command != "start" && r["status"] == "ready" {
+	if command != "start" && r.Status == "ready" {
 		return nil, fault.New(fault.Invalid, "This plan has not been confirmed / 此计划尚未确认")
 	}
 	// an explicit choice of another connection to the same device while a removal or expansion is paused
 	if serial := params["serial"]; command != "start" && (method == "uninstall" || method == "expand") &&
-		plan.Truthy(serial) && serial != mapOf(r["device"])["serial"] {
+		plan.Truthy(serial) && serial != mapOf(r.Data["device"])["serial"] {
 		if err := s.rebindMaintenance(r, serial, current); err != nil {
 			return nil, err
 		}
@@ -278,8 +278,8 @@ func (s *Service) startRun(command string, params map[string]any) (any, error) {
 	password, _ := params["password"].(string)
 	ctx := &txn.Context{Store: s.Store, Record: r, Emit: func(kind string, data any) { s.Emit(kind, data, nil) }}
 	ctx.Private = append(ctx.Private, password)
-	r["cancel_requested"] = false
-	r["error"] = nil
+	r.CancelRequested = false
+	r.Error = nil
 	e := &s.run
 	e.mu.Lock()
 	e.ctx, e.password, e.client, e.usbPrepared = ctx, password, nil, map[string]bool{}
@@ -297,9 +297,9 @@ func (s *Service) startRun(command string, params map[string]any) (any, error) {
 }
 
 // deviceOf is the record's saved device as a probe result (for the model approval check).
-func deviceOf(r txn.Record) probe.Device {
+func deviceOf(r *txn.Record) probe.Device {
 	device := omap.New()
-	saved := mapOf(r["device"])
+	saved := mapOf(r.Data["device"])
 	keys := make([]string, 0, len(saved))
 	for k := range saved {
 		keys = append(keys, k)
@@ -364,12 +364,7 @@ func (s *Service) execute(ctx *txn.Context) {
 	e := &s.run
 	r := ctx.Record
 	err := func() error {
-		r["installer_environment"] = map[string]any{"platform": "desktop"}
-		if err := s.Store.Save(r); err != nil {
-			return err
-		}
-		ctx.Log(`Installer runtime: {"platform": "desktop"}`, "debug", "host")
-		device := mapOf(r["device"])
+		device := mapOf(r.Data["device"])
 		identities := map[string]bool{}
 		for _, key := range []string{"serial", "cid"} {
 			if v, ok := device[key].(string); ok {
@@ -389,7 +384,7 @@ func (s *Service) execute(ctx *txn.Context) {
 			}
 			defer held.Release()
 		}
-		choices := mapOf(r["choices"])
+		choices := mapOf(r.Data["choices"])
 		method, _ := choices["method"].(string)
 		if method == "expand" {
 			x, err := s.newExpander(ctx)
@@ -405,8 +400,8 @@ func (s *Service) execute(ctx *txn.Context) {
 			}
 			return u.run()
 		}
-		decided := mapOf(r["plan"])
-		if decided["shrink_strategy"] == "online-f2fs" && mapOf(r["online_shrink"])["state"] != "verified" {
+		decided := mapOf(r.Data["plan"])
+		if decided["shrink_strategy"] == "online-f2fs" && mapOf(r.Data["online_shrink"])["state"] != "verified" {
 			// Android shrinks its data online first; the committed table needs one reboot
 			err := s.onlineShrink(ctx).run()
 			if fault.Of(err) == fault.Pending {
@@ -419,13 +414,13 @@ func (s *Service) execute(ctx *txn.Context) {
 				return err
 			}
 		}
-		if r["stage"] == "openwrt_boot" || r["stage"] == "verify_capacity" || committed(r) {
+		if r.Stage == "openwrt_boot" || r.Stage == "verify_capacity" || committed(r) {
 			if err := s.openwrtWaitStage(ctx, "", ""); err != nil {
 				return err
 			}
 			return s.waitOpenWrt(ctx)
 		}
-		if plan.Truthy(r["legacy"]) {
+		if plan.Truthy(r.Data["legacy"]) {
 			if _, err := s.waitAndroid(ctx, true); err != nil {
 				return err
 			}
@@ -442,7 +437,7 @@ func (s *Service) execute(ctx *txn.Context) {
 				}
 				actual.Set("online_shrink", info)
 			}
-			fresh, err := plan.Install(mapOf(r["package"]), actual, choices)
+			fresh, err := plan.Install(mapOf(r.Data["package"]), actual, choices)
 			if err != nil {
 				return err
 			}
@@ -459,7 +454,7 @@ func (s *Service) execute(ctx *txn.Context) {
 		if err != nil {
 			return err
 		}
-		if pending && plan.Truthy(r["legacy"]) {
+		if pending && plan.Truthy(r.Data["legacy"]) {
 			// the offline preparation reset Android: wait for it, then resume from the saved transaction
 			if _, err := s.waitAndroid(ctx, true); err != nil {
 				return err
@@ -477,7 +472,7 @@ func (s *Service) execute(ctx *txn.Context) {
 		// a decision the record already holds (online_fallback) waits for the user
 		return
 	}
-	stage, _ := r["stage"].(string)
+	stage := r.Stage
 	if fault.Of(err) == fault.Cancelled {
 		ctx.Stage(stage, "cancelled", nil)
 		return
@@ -489,8 +484,8 @@ func (s *Service) execute(ctx *txn.Context) {
 		message = message[:2000]
 	}
 	text := string(message)
-	device := mapOf(r["device"])
-	for _, private := range []any{device["serial"], device["cid"], e.password, mapOf(r["secrets"])["wifi_key"]} {
+	device := mapOf(r.Data["device"])
+	for _, private := range []any{device["serial"], device["cid"], e.password, mapOf(r.Data["secrets"])["wifi_key"]} {
 		if p, ok := private.(string); ok && p != "" {
 			text = strings.ReplaceAll(text, p, "[redacted]")
 		}
@@ -502,13 +497,12 @@ func (s *Service) execute(ctx *txn.Context) {
 	case fault.CapacityMismatch:
 		code = "capacity_mismatch"
 	}
-	method := mapOf(r["choices"])["method"]
-	effects := mapOf(r["effects"])
-	shrink := mapOf(r["online_shrink"])["state"]
-	retryable := !plan.Truthy(r["unsafe"]) || plan.Truthy(r["legacy"]) ||
+	method := mapOf(r.Data["choices"])["method"]
+	shrink := mapOf(r.Data["online_shrink"])["state"]
+	retryable := !plan.Truthy(r.Unsafe) || plan.Truthy(r.Data["legacy"]) ||
 		shrink == "prepared" || shrink == "started" || shrink == "gpt-committed" || method == "uninstall" || method == "expand" ||
-		method == "reinstall" && plan.Truthy(r["generic_device"]) && mapOf(effects["root-part-write"])["state"] == "done"
-	r["error"] = omap.Of("code", code, "message", text, "retryable", retryable)
+		method == "reinstall" && plan.Truthy(r.Data["generic_device"]) && r.Done("root-part-write")
+	r.Error = map[string]any{"code": code, "message": text, "retryable": retryable}
 	ctx.Stage(stage, "failed", nil)
 }
 
@@ -542,21 +536,21 @@ func jsonValue(v any) any {
 
 // committed is adapter.installation_committed for the MU300 family: final verified effects mean the
 // next restart only verifies, it never replays the installation.
-func committed(r txn.Record) bool {
-	method := mapOf(r["choices"])["method"]
-	if plan.Truthy(r["legacy"]) || mapOf(r["plan"])["method"] != method {
+func committed(r *txn.Record) bool {
+	method := mapOf(r.Data["choices"])["method"]
+	if plan.Truthy(r.Data["legacy"]) || mapOf(r.Data["plan"])["method"] != method {
 		return false
 	}
 	done := map[string]bool{}
-	for name, value := range mapOf(r["effects"]) {
-		if mapOf(value)["state"] == "done" {
+	for name, value := range r.Effects {
+		if value.State == "done" {
 			done[name] = true
 		}
 	}
 	if method == "update" {
 		return done["update-commit"]
 	}
-	if mapOf(r["package"])["adapter"] != "mu300" {
+	if mapOf(r.Data["package"])["adapter"] != "mu300" {
 		return false
 	}
 	switch method {
@@ -579,16 +573,16 @@ func committed(r txn.Record) bool {
 // installation itself. PENDING reports an installation the device continues after a reboot.
 func (s *Service) carryOut(ctx *txn.Context) (pending bool, err error) {
 	r := ctx.Record
-	method, _ := mapOf(r["choices"])["method"].(string)
+	method, _ := mapOf(r.Data["choices"])["method"].(string)
 	switch method {
 	case "tf", "part", "reinstall", "image", "boot", "update":
 	default:
 		return false, fault.New(fault.Recovery, "Installation method differs from the saved plan / 安装方式与已保存计划不一致，已停止")
 	}
-	if mapOf(r["plan"])["method"] != method {
+	if mapOf(r.Data["plan"])["method"] != method {
 		return false, fault.New(fault.Recovery, "Installation method differs from the saved plan / 安装方式与已保存计划不一致，已停止")
 	}
-	decided := mapOf(r["plan"])
+	decided := mapOf(r.Data["plan"])
 	part := decided["gap_start"] != nil || decided["target"] == "userdata shrink"
 	if method != "reinstall" && method != "tf" && method != "boot" && (method != "part" || !part) {
 		return false, fault.New(fault.Invalid, "The Go engine does not carry out %v installations yet / Go 引擎尚未支持执行此安装", method)
@@ -597,7 +591,7 @@ func (s *Service) carryOut(ctx *txn.Context) (pending bool, err error) {
 	if err != nil {
 		return false, err
 	}
-	if legacy, _ := r["legacy"].(string); legacy != "" {
+	if legacy, _ := r.Data["legacy"].(string); legacy != "" {
 		return s.resume(ctx, method, legacy)
 	}
 	if committed(r) {
@@ -615,8 +609,8 @@ func (s *Service) carryOut(ctx *txn.Context) (pending bool, err error) {
 func (s *Service) probeRun(ctx *txn.Context, method string) (probe.Device, error) {
 	e := &s.run
 	r := ctx.Record
-	serial, _ := mapOf(r["device"])["serial"].(string)
-	root, _ := mapOf(r["package"])["path"].(string)
+	serial, _ := mapOf(r.Data["device"])["serial"].(string)
+	root, _ := mapOf(r.Data["package"])["path"].(string)
 	if e.client == nil || e.client.Serial != serial {
 		client, err := s.Client(root)
 		if err != nil {
@@ -625,7 +619,7 @@ func (s *Service) probeRun(ctx *txn.Context, method string) (probe.Device, error
 		e.client = client.For(serial)
 		e.client.Log = func(line string) { ctx.Log(line, "debug", "transport") }
 	}
-	profileName, _ := mapOf(r["package"])["profile"].(string)
+	profileName, _ := mapOf(r.Data["package"])["profile"].(string)
 	device, err := probe.Probe(e.client, probe.Package{Path: root, Profile: profileName}, serial, method, true)
 	if err != nil {
 		return nil, err
@@ -645,17 +639,17 @@ func (s *Service) prepareTransport(ctx *txn.Context, device probe.Device) error 
 	serial, _ := device.Value("serial").(string)
 	bootID, _ := device.Value("boot_id").(string)
 	key := serial + "\x00" + bootID
-	if e.usbPrepared[key] || plan.Truthy(r["unsafe"]) {
+	if e.usbPrepared[key] || plan.Truthy(r.Unsafe) {
 		return nil
 	}
-	switch r["stage"] {
+	switch r.Stage {
 	case "openwrt_boot", "verify_capacity", "uninstall_offline", "expand_offline", "verify_android":
 		return nil
 	}
-	if state := mapOf(r["online_shrink"])["state"]; state == "started" || state == "gpt-committed" {
+	if state := mapOf(r.Data["online_shrink"])["state"]; state == "started" || state == "gpt-committed" {
 		return nil
 	}
-	expected := mapOf(r["device"])
+	expected := mapOf(r.Data["device"])
 	for _, k := range []string{"cid", "profile", "slot"} {
 		if fmt.Sprint(device.Value(k)) != fmt.Sprint(expected[k]) {
 			return fault.New(fault.Recovery, "Device identity changed before USB preparation / USB 准备前设备身份发生变化，请重新检查")
@@ -673,7 +667,7 @@ func (s *Service) prepareTransport(ctx *txn.Context, device probe.Device) error 
 func (s *Service) waitAndroid(ctx *txn.Context, requireNewBoot bool) (probe.Device, error) {
 	e := &s.run
 	r := ctx.Record
-	method, _ := mapOf(r["choices"])["method"].(string)
+	method, _ := mapOf(r.Data["choices"])["method"].(string)
 	for {
 		if err := ctx.Boundary(); err != nil {
 			return nil, err
@@ -692,13 +686,13 @@ func (s *Service) waitAndroid(ctx *txn.Context, requireNewBoot bool) (probe.Devi
 				readiness = "android_boot"
 			}
 			if readiness == "ready" {
-				saved := mapOf(r["device"])
+				saved := mapOf(r.Data["device"])
 				for _, k := range []string{"cid", "profile", "slot"} {
 					if fmt.Sprint(device.Value(k)) != fmt.Sprint(saved[k]) {
 						return nil, fault.New(fault.Recovery, "Device identity or Android slot changed since plan / 设备或 Android 槽位与计划不一致")
 					}
 				}
-				if requireNewBoot && plan.Truthy(mapOf(r["plan"])["two_stage"]) && plan.Truthy(saved["boot_id"]) &&
+				if requireNewBoot && plan.Truthy(mapOf(r.Data["plan"])["two_stage"]) && plan.Truthy(saved["boot_id"]) &&
 					device.Value("boot_id") == saved["boot_id"] {
 					if err := ctx.Stage("android_boot", "waiting_device", nil); err != nil {
 						return nil, err
@@ -729,14 +723,14 @@ func (s *Service) waitAndroid(ctx *txn.Context, requireNewBoot bool) (probe.Devi
 
 func (s *Service) openwrtWaitStage(ctx *txn.Context, problem, connection string) error {
 	r := ctx.Record
-	method := mapOf(r["choices"])["method"]
-	manual := method != "update" && method != "boot" && !plan.Truthy(r["openwrt_confirmed"]) && !plan.Truthy(r["adb_reboot_requested"])
+	method := mapOf(r.Data["choices"])["method"]
+	manual := method != "update" && method != "boot" && !plan.Truthy(r.Data["openwrt_confirmed"]) && !plan.Truthy(r.Data["adb_reboot_requested"])
 	host := managementHost(r)
 	status := "waiting_device"
 	if manual || problem != "" {
 		status = "waiting_user"
 	}
-	details := omap.Of("host", host, "reboot_manually", manual, "boot_confirmed", plan.Truthy(r["openwrt_confirmed"]),
+	details := omap.Of("host", host, "reboot_manually", manual, "boot_confirmed", plan.Truthy(r.Data["openwrt_confirmed"]),
 		"verification_error", nullable(problem), "connection_state", nullable(connection))
 	return ctx.Stage("openwrt_boot", status, detailsMap(details))
 }
@@ -756,8 +750,8 @@ func detailsMap(m *omap.Map) map[string]any {
 	return out
 }
 
-func managementHost(r txn.Record) string {
-	if host, ok := mapOf(r["choices"])["host"].(string); ok && host != "" {
+func managementHost(r *txn.Record) string {
+	if host, ok := mapOf(r.Data["choices"])["host"].(string); ok && host != "" {
 		return host
 	}
 	return "192.168.77.1"
@@ -768,14 +762,14 @@ func (s *Service) processDeviceReboot(ctx *txn.Context) error {
 	e := &s.run
 	r := ctx.Record
 	e.mu.Lock()
-	requested := e.reboot == r["id"]
+	requested := e.reboot == r.ID
 	e.mu.Unlock()
 	if !requested {
 		return nil
 	}
 	defer func() {
 		e.mu.Lock()
-		if e.reboot == r["id"] {
+		if e.reboot == r.ID {
 			e.reboot = ""
 		}
 		e.mu.Unlock()
@@ -792,7 +786,7 @@ func (s *Service) processDeviceReboot(ctx *txn.Context) error {
 		if err != nil {
 			return err
 		}
-		saved := mapOf(r["device"])
+		saved := mapOf(r.Data["device"])
 		same := actual.Value("readiness") == "ready" && actual.Value("system") == "Android"
 		for _, k := range []string{"serial", "cid", "profile", "slot"} {
 			same = same && fmt.Sprint(actual.Value(k)) == fmt.Sprint(saved[k])
@@ -803,7 +797,7 @@ func (s *Service) processDeviceReboot(ctx *txn.Context) error {
 		if err := ctx.Boundary(); err != nil {
 			return err
 		}
-		r["adb_reboot_requested"] = true
+		r.Data["adb_reboot_requested"] = true
 		if err := s.openwrtWaitStage(ctx, "", ""); err != nil {
 			return err
 		}
@@ -822,7 +816,7 @@ func (s *Service) processDeviceReboot(ctx *txn.Context) error {
 		ctx.Log("ADB disconnected after the reboot request; waiting for OpenWrt / 重启请求后 ADB 已断开，等待 OpenWrt", "debug", "reboot")
 		return nil
 	}
-	r["adb_reboot_requested"] = false
+	r.Data["adb_reboot_requested"] = false
 	return s.openwrtWaitStage(ctx, err.Error(), "")
 }
 
@@ -838,8 +832,8 @@ func containsAny(text string, words ...string) bool {
 var rootDevice = regexp.MustCompile(`^/dev/(?:block/)?(?:mmcblk\d+(?:p\d+)?|sd[a-z]+(?:[1-9][0-9]*)?|loop\d+)$`)
 
 // identityScript is storage.runtime_identity_script: the storage identity, read on the running OpenWrt.
-func identityScript(r txn.Record) (string, error) {
-	root, _ := mapOf(r["package"])["path"].(string)
+func identityScript(r *txn.Record) (string, error) {
+	root, _ := mapOf(r.Data["package"])["path"].(string)
 	source, err := os.ReadFile(filepath.Join(root, "desktop", "storage-lib.sh"))
 	if err != nil {
 		return "", err
@@ -869,11 +863,11 @@ func (s *Service) waitOpenWrt(ctx *txn.Context) error {
 		pending := e.verification
 		e.verification = nil
 		e.mu.Unlock()
-		if pending != nil && pending.id == r["id"] {
+		if pending != nil && pending.id == r.ID {
 			host, e.password = pending.host, pending.password
 			ctx.Private = append(ctx.Private, pending.password)
-			mapOf(r["choices"])["host"] = host
-			r["openwrt_confirmed"] = true
+			mapOf(r.Data["choices"])["host"] = host
+			r.Data["openwrt_confirmed"] = true
 			if err := s.openwrtWaitStage(ctx, "", ""); err != nil {
 				return err
 			}
@@ -958,7 +952,7 @@ func (s *Service) verifyOnce(ctx *txn.Context, host, password string) (bool, err
 	if err != nil {
 		return false, err
 	}
-	device := mapOf(r["device"])
+	device := mapOf(r.Data["device"])
 	if cid != device["cid"] {
 		return false, fault.New(fault.Recovery, "Management address belongs to another device / 管理地址对应另一台设备")
 	}
@@ -976,7 +970,7 @@ func (s *Service) verifyOnce(ctx *txn.Context, host, password string) (bool, err
 	if err != nil {
 		return false, err
 	}
-	choices, decided := mapOf(r["choices"]), mapOf(r["plan"])
+	choices, decided := mapOf(r.Data["choices"]), mapOf(r.Data["plan"])
 	method := choices["method"]
 	grow := any(true)
 	if method == "part" || method == "reinstall" {
@@ -996,9 +990,9 @@ func (s *Service) verifyOnce(ctx *txn.Context, host, password string) (bool, err
 		return false, err
 	}
 	check := omap.Of("device", disk, "filesystem_bytes", capacity, "allocated_bytes", decided["openwrt_bytes"],
-		"expected_bytes", expected, "grow", grow, "adapter", mapOf(r["package"])["adapter"], "model", device["model"],
+		"expected_bytes", expected, "grow", grow, "adapter", mapOf(r.Data["package"])["adapter"], "model", device["model"],
 		"method", method, "status", "checking")
-	r["capacity_check"] = check
+	r.Data["capacity_check"] = check
 	_, mismatch := plan.Ext4Capacity(raw, expected)
 	if mismatch != nil {
 		check.Set("status", "mismatch")
@@ -1018,22 +1012,22 @@ func (s *Service) verifyOnce(ctx *txn.Context, host, password string) (bool, err
 	if _, err := read("test -s /etc/openwrt_release && test -x /sbin/init"); err != nil {
 		return false, err
 	}
-	result := omap.Of("filesystem_bytes", capacity, "url", "http://"+host,
-		"backup_directory", filepath.Join(ctx.Directory(), "backup"), "model", device["model"],
-		"temporary", method == "boot")
-	if hotspot, ok := r["hotspot"]; ok && plan.Truthy(hotspot) {
-		result.Set("hotspot", hotspot)
+	result := map[string]any{"filesystem_bytes": capacity, "url": "http://" + host,
+		"backup_directory": filepath.Join(ctx.Directory(), "backup"), "model": device["model"],
+		"temporary": method == "boot"}
+	if hotspot, ok := r.Data["hotspot"]; ok && plan.Truthy(hotspot) {
+		result["hotspot"] = hotspot
 	}
-	r["result"] = result
+	r.Result = result
 	// D6: the hotspot password leaves the record with the save that completes it (an 8-digit fingerprint
 	// stays); a generated one is shown once, in the completion snapshot.
-	secrets := mapOf(r["secrets"])
+	secrets := mapOf(r.Data["secrets"])
 	key, _ := secrets["wifi_key"].(string)
 	if _, present := secrets["wifi_key"]; present {
 		delete(secrets, "wifi_key")
 		sum := sha256.Sum256([]byte(key))
 		secrets["wifi_key_fingerprint"] = hex.EncodeToString(sum[:])[:8]
-		r["secrets"] = secrets
+		r.Data["secrets"] = secrets
 	}
 	ctx.Reveal = key
 	defer func() { ctx.Reveal = "" }()

@@ -1,6 +1,7 @@
-// Package txn keeps the installation records: installer/backend/state.py's Store and Context, format 1
-// (docs/INSTALLER-CONTRACT.zh-CN.md section 6). Records written here and by the Python backend are the
-// same format; either can read and continue the other's.
+// Package txn keeps the installation records (docs/INSTALLER-CONTRACT.zh-CN.md section 6): format 2, a
+// Record whose shell (identity, revision, status and stage, the write ledger, error and result) is typed and
+// whose operation data is kept in Data until each flow has its own types (G6c). Records of format 1, which
+// the Python backend wrote, are not read.
 package txn
 
 import (
@@ -25,11 +26,222 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 )
 
-// Version is the record format.
-const Version = 1
+// Version is the record format: 2 since the Go-native engine (contract D32).
+const Version = 2
 
-// Record is one transaction.json, decoded with numbers kept as written.
-type Record = map[string]any
+// Effect is one entry of the write ledger: a device write "started" (saved before it begins) or "done"
+// (saved once it was verified, with what it returned).
+type Effect struct {
+	State  string
+	Time   float64
+	Result any
+}
+
+// MarshalJSON writes a done entry with its result (also a null one) and a started entry without.
+func (e *Effect) MarshalJSON() ([]byte, error) {
+	m := map[string]any{"state": e.State, "time": e.Time}
+	if e.State == "done" {
+		m["result"] = e.Result
+	}
+	return json.Marshal(m)
+}
+
+// Record is one transaction.json. The shell is typed; Data holds every other key as it is written, and
+// numbers read back as json.Number.
+type Record struct {
+	ID       string
+	Created  float64
+	Updated  float64
+	Revision int64
+	Status   string
+	Stage    string
+	// Details is nil before the first stage change (the key is then absent).
+	Details map[string]any
+	// StageStartedAt and StageFinishedAt are nil while absent.
+	StageStartedAt  *float64
+	StageFinishedAt *float64
+	Completed       []string
+	Effects         map[string]*Effect
+	Unsafe          bool
+	CancelRequested bool
+	// Error and Result are null while nil.
+	Error  map[string]any
+	Result map[string]any
+	Data   map[string]any
+}
+
+// shell are the keys the Record's typed fields hold; Data never holds them.
+var shell = map[string]bool{"version": true, "id": true, "created": true, "updated": true, "revision": true,
+	"status": true, "stage": true, "details": true, "stage_started_at": true, "stage_finished_at": true,
+	"completed": true, "effects": true, "unsafe": true, "cancel_requested": true, "error": true, "result": true}
+
+// MarshalJSON writes the record as one object: the shell and the Data keys side by side.
+func (r *Record) MarshalJSON() ([]byte, error) {
+	m := make(map[string]any, len(r.Data)+len(shell))
+	for k, v := range r.Data {
+		if !shell[k] {
+			m[k] = v
+		}
+	}
+	completed := r.Completed
+	if completed == nil {
+		completed = []string{}
+	}
+	effects := r.Effects
+	if effects == nil {
+		effects = map[string]*Effect{}
+	}
+	m["version"], m["id"], m["created"], m["updated"], m["revision"] = Version, r.ID, r.Created, r.Updated, r.Revision
+	m["status"], m["stage"], m["completed"], m["effects"] = r.Status, r.Stage, completed, effects
+	m["unsafe"], m["cancel_requested"] = r.Unsafe, r.CancelRequested
+	m["error"], m["result"] = nilMap(r.Error), nilMap(r.Result)
+	if r.Details != nil {
+		m["details"] = r.Details
+	}
+	if r.StageStartedAt != nil {
+		m["stage_started_at"] = *r.StageStartedAt
+	}
+	if r.StageFinishedAt != nil {
+		m["stage_finished_at"] = *r.StageFinishedAt
+	}
+	return json.Marshal(m)
+}
+
+// nilMap is M, or a JSON null for a nil map.
+func nilMap(m map[string]any) any {
+	if m == nil {
+		return nil
+	}
+	return m
+}
+
+func number(v any) (float64, bool) {
+	switch n := v.(type) {
+	case json.Number:
+		f, err := n.Float64()
+		return f, err == nil && !math.IsInf(f, 0) && !math.IsNaN(f)
+	case float64:
+		return n, true
+	case int:
+		return float64(n), true
+	case int64:
+		return float64(n), true
+	}
+	return 0, false
+}
+
+// fromMap is the Record of a decoded transaction.json (format 2): an error when its shell is not
+// well formed.
+func fromMap(m map[string]any) (*Record, error) {
+	bad := fault.New(fault.Invalid, "Unsupported or damaged transaction / 事务版本不支持或记录损坏")
+	if v, ok := number(m["version"]); !ok || v != Version {
+		return nil, bad
+	}
+	r := &Record{Data: map[string]any{}, Effects: map[string]*Effect{}}
+	var ok bool
+	if r.ID, ok = m["id"].(string); !ok {
+		return nil, bad
+	}
+	created, ok1 := number(m["created"])
+	updated, ok2 := number(m["updated"])
+	revision, ok3 := number(m["revision"])
+	r.Status, ok = m["status"].(string)
+	stage, ok4 := m["stage"].(string)
+	unsafe, ok5 := m["unsafe"].(bool)
+	cancel, ok6 := m["cancel_requested"].(bool)
+	if !ok || !ok1 || !ok2 || !ok3 || !ok4 || !ok5 || !ok6 || revision != math.Trunc(revision) {
+		return nil, bad
+	}
+	r.Created, r.Updated, r.Revision, r.Stage, r.Unsafe, r.CancelRequested = created, updated, int64(revision), stage,
+		unsafe, cancel
+	if v, present := m["details"]; present {
+		if r.Details, ok = v.(map[string]any); !ok {
+			return nil, bad
+		}
+	}
+	for key, field := range map[string]**float64{"stage_started_at": &r.StageStartedAt, "stage_finished_at": &r.StageFinishedAt} {
+		if v, present := m[key]; present {
+			f, ok := number(v)
+			if !ok {
+				return nil, bad
+			}
+			*field = &f
+		}
+	}
+	completed, ok := m["completed"].([]any)
+	if !ok {
+		return nil, bad
+	}
+	r.Completed = []string{}
+	for _, n := range completed {
+		name, ok := n.(string)
+		if !ok {
+			return nil, bad
+		}
+		r.Completed = append(r.Completed, name)
+	}
+	effects, ok := m["effects"].(map[string]any)
+	if !ok {
+		return nil, bad
+	}
+	for name, v := range effects {
+		entry, ok := v.(map[string]any)
+		if !ok {
+			return nil, bad
+		}
+		state, _ := entry["state"].(string)
+		at, _ := number(entry["time"])
+		r.Effects[name] = &Effect{State: state, Time: at, Result: entry["result"]}
+	}
+	for key, field := range map[string]*map[string]any{"error": &r.Error, "result": &r.Result} {
+		switch v := m[key].(type) {
+		case nil:
+		case map[string]any:
+			*field = v
+		default:
+			return nil, bad
+		}
+	}
+	for k, v := range m {
+		if !shell[k] {
+			r.Data[k] = v
+		}
+	}
+	return r, nil
+}
+
+// Decode reads the Record of a transaction.json's bytes.
+func Decode(data []byte) (*Record, error) {
+	d := json.NewDecoder(bytes.NewReader(data))
+	d.UseNumber()
+	var m map[string]any
+	if err := d.Decode(&m); err != nil || m == nil {
+		return nil, fault.New(fault.Invalid, "Unsupported or damaged transaction / 事务版本不支持或记录损坏")
+	}
+	return fromMap(m)
+}
+
+// Complete adds NAME to the completed writes, once.
+func (r *Record) Complete(name string) {
+	for _, n := range r.Completed {
+		if n == name {
+			return
+		}
+	}
+	r.Completed = append(r.Completed, name)
+}
+
+// Done reports whether the write NAME is recorded as done.
+func (r *Record) Done(name string) bool {
+	e := r.Effects[name]
+	return e != nil && e.State == "done"
+}
+
+// Map is the record as a decoded JSON object (numbers as json.Number), for code that reads it as data.
+func (r *Record) Map() map[string]any {
+	out, _ := clone(r).(map[string]any)
+	return out
+}
 
 // AppDirectory is the per-user application data directory (state.app_directory).
 func AppDirectory() string {
@@ -134,28 +346,18 @@ func AtomicJSON(path string, value any) error {
 }
 
 // Save writes R with the next revision.
-func (s *Store) Save(r Record) error {
-	r["revision"] = intOf(r["revision"]) + 1
-	r["updated"] = Now()
-	directory, err := s.Directory(r["id"].(string))
+func (s *Store) Save(r *Record) error {
+	r.Revision++
+	r.Updated = Now()
+	directory, err := s.Directory(r.ID)
 	if err != nil {
 		return err
 	}
 	return AtomicJSON(filepath.Join(directory, "transaction.json"), r)
 }
 
-func decode(data []byte) (Record, error) {
-	d := json.NewDecoder(bytes.NewReader(data))
-	d.UseNumber()
-	var r Record
-	if err := d.Decode(&r); err != nil {
-		return nil, err
-	}
-	return r, nil
-}
-
 // Load reads transaction ID.
-func (s *Store) Load(id string) (Record, error) {
+func (s *Store) Load(id string) (*Record, error) {
 	directory, err := s.Directory(id)
 	if err != nil {
 		return nil, err
@@ -164,8 +366,8 @@ func (s *Store) Load(id string) (Record, error) {
 	if err != nil {
 		return nil, err
 	}
-	r, err := decode(data)
-	if err != nil || intOf(r["version"]) != Version || r["id"] != id {
+	r, err := Decode(data)
+	if err != nil || r.ID != id {
 		return nil, fault.New(fault.Invalid, "Unsupported or damaged transaction / 事务版本不支持或记录损坏")
 	}
 	return r, nil
@@ -182,45 +384,31 @@ func ReadFile(path string) ([]byte, error) {
 }
 
 // List returns the loadable, well-formed records, newest first.
-func (s *Store) List() []Record {
+func (s *Store) List() []*Record {
 	paths, _ := filepath.Glob(filepath.Join(s.Base, "transactions", "*", "transaction.json"))
-	var records []Record
+	var records []*Record
 	for _, path := range paths {
 		r, err := s.Load(filepath.Base(filepath.Dir(path)))
 		if err != nil {
 			continue
 		}
-		updated, ok := r["updated"].(json.Number)
-		f, ferr := updated.Float64()
-		if !ok || ferr != nil || math.IsInf(f, 0) || math.IsNaN(f) {
-			continue
-		}
 		good := true
-		for _, key := range []string{"device", "package", "choices", "plan", "effects"} {
-			_, isMap := r[key].(map[string]any)
+		for _, key := range []string{"device", "package", "choices", "plan"} {
+			_, isMap := r.Data[key].(map[string]any)
 			good = good && isMap
 		}
-		for _, key := range []string{"status", "stage"} {
-			_, isText := r[key].(string)
-			good = good && isText
-		}
-		_, isList := r["completed"].([]any)
-		if !good || !isList {
+		if !good {
 			continue
 		}
-		if _, ok := r["package"].(map[string]any)["adapter"].(string); !ok {
+		if _, ok := r.Data["package"].(map[string]any)["adapter"].(string); !ok {
 			continue
 		}
-		if _, ok := r["choices"].(map[string]any)["method"].(string); !ok {
+		if _, ok := r.Data["choices"].(map[string]any)["method"].(string); !ok {
 			continue
 		}
 		records = append(records, r)
 	}
-	sort.SliceStable(records, func(i, j int) bool {
-		a, _ := records[i]["updated"].(json.Number).Float64()
-		b, _ := records[j]["updated"].(json.Number).Float64()
-		return a > b
-	})
+	sort.SliceStable(records, func(i, j int) bool { return records[i].Updated > records[j].Updated })
 	return records
 }
 
@@ -235,10 +423,10 @@ func newID() string {
 }
 
 // Create saves a new ready record for a plan.
-func (s *Store) Create(pkg map[string]any, device any, choices map[string]any, plan any) (Record, error) {
-	r := Record{"version": Version, "id": newID(), "created": Now(), "status": "ready", "stage": "plan",
-		"device": device, "package": pkg, "choices": choices, "plan": plan, "completed": []any{}, "effects": map[string]any{},
-		"legacy": nil, "unsafe": false, "cancel_requested": false, "error": nil, "result": nil}
+func (s *Store) Create(pkg map[string]any, device any, choices map[string]any, plan any) (*Record, error) {
+	r := &Record{ID: newID(), Created: Now(), Status: "ready", Stage: "plan", Completed: []string{},
+		Effects: map[string]*Effect{},
+		Data:    map[string]any{"device": device, "package": pkg, "choices": choices, "plan": plan, "legacy": nil}}
 	return r, s.Save(r)
 }
 
@@ -257,7 +445,7 @@ func clone(v any) any {
 
 // Public is the snapshot frontends and events see of a record (or a device): serial, CID and SSH key
 // reduced to their last four characters, the legacy path, the effects and the secrets removed.
-func Public(r any) Record {
+func Public(r any) map[string]any {
 	out, _ := clone(r).(map[string]any)
 	if out == nil {
 		out = map[string]any{}
@@ -294,7 +482,7 @@ func Public(r any) Record {
 // Context is one operation on a record: its stages, log and cancellation (state.Context).
 type Context struct {
 	Store   *Store
-	Record  Record
+	Record  *Record
 	Emit    func(kind string, data any)
 	Private []string
 	Cancel  bool
@@ -306,12 +494,12 @@ type Context struct {
 
 // Directory is the record's folder.
 func (c *Context) Directory() string {
-	d, _ := c.Store.Directory(c.Record["id"].(string))
+	d, _ := c.Store.Directory(c.Record.ID)
 	return d
 }
 
 // Snapshot emits and returns the public record.
-func (c *Context) Snapshot() Record {
+func (c *Context) Snapshot() map[string]any {
 	out := Public(c.Record)
 	if result, ok := out["result"].(map[string]any); ok && c.Reveal != "" {
 		if hotspot, ok := result["hotspot"].(map[string]any); ok && hotspot["source"] == "generated" {
@@ -330,26 +518,26 @@ func (c *Context) Stage(stage, status string, details map[string]any) error {
 		details = map[string]any{}
 	}
 	now := Now()
-	previousDetails, _ := c.Record["details"].(map[string]any)
-	phaseChanged := stage != c.Record["stage"] || details["tool"] != previousDetails["tool"]
-	previousStatus, _ := c.Record["status"].(string)
+	r := c.Record
+	phaseChanged := stage != r.Stage || details["tool"] != r.Details["tool"]
+	previousStatus := r.Status
 	resumed := (previousStatus == "ready" || previousStatus == "failed" || previousStatus == "cancelled") &&
 		(status == "running" || status == "waiting_user" || status == "waiting_device")
 	if phaseChanged && stage != "complete" || resumed {
-		c.Record["stage_started_at"] = now
-	} else if _, ok := c.Record["stage_started_at"]; !ok {
-		if updated, ok := c.Record["updated"]; ok {
-			c.Record["stage_started_at"] = updated
-		} else {
-			c.Record["stage_started_at"] = now
+		r.StageStartedAt = &now
+	} else if r.StageStartedAt == nil {
+		started := r.Updated // when it was last saved; now for a record never saved
+		if started == 0 {
+			started = now
 		}
+		r.StageStartedAt = &started
 	}
 	if status == "completed" || status == "failed" || status == "cancelled" {
-		c.Record["stage_finished_at"] = now
+		r.StageFinishedAt = &now
 	} else {
-		delete(c.Record, "stage_finished_at")
+		r.StageFinishedAt = nil
 	}
-	c.Record["stage"], c.Record["status"], c.Record["details"] = stage, status, details
+	r.Stage, r.Status, r.Details = stage, status, details
 	if err := c.Store.Save(c.Record); err != nil {
 		return err
 	}
@@ -360,7 +548,7 @@ func (c *Context) Stage(stage, status string, details map[string]any) error {
 
 // Boundary is a safe point: it stops a cancelled operation.
 func (c *Context) Boundary() error {
-	if requested, _ := c.Record["cancel_requested"].(bool); c.Cancel || requested {
+	if c.Cancel || c.Record.CancelRequested {
 		return fault.New(fault.Cancelled, "")
 	}
 	return nil
@@ -368,14 +556,14 @@ func (c *Context) Boundary() error {
 
 func (c *Context) secrets() []string {
 	var out []string
-	if device, ok := c.Record["device"].(map[string]any); ok {
+	if device, ok := c.Record.Data["device"].(map[string]any); ok {
 		for _, key := range []string{"serial", "cid", "ssh_key"} {
 			if s, ok := device[key].(string); ok {
 				out = append(out, s)
 			}
 		}
 	}
-	if secrets, ok := c.Record["secrets"].(map[string]any); ok {
+	if secrets, ok := c.Record.Data["secrets"].(map[string]any); ok {
 		for _, v := range secrets {
 			if s, ok := v.(string); ok {
 				out = append(out, s)
@@ -394,7 +582,7 @@ func (c *Context) Log(message, level, scope string) {
 	if r := []rune(text); len(r) > 32768 {
 		text = string(r[:32768])
 	}
-	event := map[string]any{"time": Now(), "level": level, "scope": scope, "stage": c.Record["stage"], "message": text}
+	event := map[string]any{"time": Now(), "level": level, "scope": scope, "stage": c.Record.Stage, "message": text}
 	c.logLock.Lock()
 	func() {
 		defer c.logLock.Unlock()
@@ -473,27 +661,26 @@ func crash(effect, point string) {
 }
 
 func (c *Context) Effect(name string, retrySafe bool, operation func() (any, error)) (any, error) {
-	effects, _ := c.Record["effects"].(map[string]any)
-	if effects == nil {
-		effects = map[string]any{}
-		c.Record["effects"] = effects
+	r := c.Record
+	if r.Effects == nil {
+		r.Effects = map[string]*Effect{}
 	}
-	if entry, ok := effects[name].(map[string]any); ok && len(entry) > 0 {
-		if entry["state"] == "done" {
+	if entry := r.Effects[name]; entry != nil {
+		if entry.State == "done" {
 			c.Log("SKIP verified effect: "+name, "debug", "effect")
-			return entry["result"], nil
+			return entry.Result, nil
 		}
 		if !retrySafe {
-			return nil, fault.New(fault.Recovery, "%s", "Interrupted write requires readback / 写入中断，必须复核: "+name)
+			return nil, fault.New(fault.Recovery, "Interrupted write requires readback / 写入中断，必须复核: %s", name)
 		}
 	}
 	crash(name, "before")
 	if err := c.Boundary(); err != nil {
 		return nil, err
 	}
-	effects[name] = map[string]any{"state": "started", "time": Now()}
-	c.Record["unsafe"] = !retrySafe
-	if err := c.Store.Save(c.Record); err != nil {
+	r.Effects[name] = &Effect{State: "started", Time: Now()}
+	r.Unsafe = !retrySafe
+	if err := c.Store.Save(r); err != nil {
 		return nil, err
 	}
 	c.Snapshot()
@@ -504,16 +691,9 @@ func (c *Context) Effect(name string, retrySafe bool, operation func() (any, err
 		return nil, err
 	}
 	crash(name, "end")
-	effects[name] = map[string]any{"state": "done", "time": Now(), "result": result}
-	c.Record["unsafe"] = false
-	completed, _ := c.Record["completed"].([]any)
-	seen := false
-	for _, n := range completed {
-		seen = seen || n == name
-	}
-	if !seen {
-		c.Record["completed"] = append(completed, name)
-	}
+	r.Effects[name] = &Effect{State: "done", Time: Now(), Result: result}
+	r.Unsafe = false
+	r.Complete(name)
 	if err := c.Store.Save(c.Record); err != nil {
 		return nil, err
 	}

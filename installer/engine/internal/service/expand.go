@@ -54,11 +54,11 @@ func (s *Service) planExpand(params, choices map[string]any, device probe.Device
 		return nil, err
 	}
 	if approval != nil {
-		record["model_override"] = approval
+		record.Data["model_override"] = approval
 	}
-	directory, _ := s.Store.Directory(record["id"].(string))
-	record["data_directory"] = directory
-	record["secrets"] = map[string]any{"wifi_key": HotspotKey()}
+	directory, _ := s.Store.Directory(record.ID)
+	record.Data["data_directory"] = directory
+	record.Data["secrets"] = map[string]any{"wifi_key": HotspotKey()}
 	if err := s.Store.Save(record); err != nil {
 		return nil, err
 	}
@@ -74,7 +74,7 @@ func (s *Service) planExpand(params, choices map[string]any, device probe.Device
 		checksums.Set(f.Name, sha(f.Data))
 	}
 	prepared.Metadata.Set("checksums", checksums)
-	record["expand"] = plain(prepared.Metadata)
+	record.Data["expand"] = plain(prepared.Metadata)
 	if err := s.Store.Save(record); err != nil {
 		return nil, err
 	}
@@ -88,7 +88,7 @@ func formatRequired() error { return fault.New(fault.FormatRequired, "") }
 type expander struct {
 	s      *Service
 	ctx    *txn.Context
-	r      txn.Record
+	r      *txn.Record
 	meta   map[string]any
 	folder string
 	files  map[string][]byte
@@ -96,13 +96,13 @@ type expander struct {
 
 func (s *Service) newExpander(ctx *txn.Context) (*expander, error) {
 	r := ctx.Record
-	x := &expander{s: s, ctx: ctx, r: r, meta: mapOf(r["expand"]), folder: filepath.Join(ctx.Directory(), "expand"),
+	x := &expander{s: s, ctx: ctx, r: r, meta: mapOf(r.Data["expand"]), folder: filepath.Join(ctx.Directory(), "expand"),
 		files: map[string][]byte{}}
-	m, decided := x.meta, mapOf(r["plan"])
+	m, decided := x.meta, mapOf(r.Data["plan"])
 	action := stringValue(m["action"])
 	_, wipeBool := decided["wipe"].(bool)
 	_, resetBool := m["reset_authorized"].(bool)
-	if intField(m["version"]) != 1 || m["version"] == nil || mapOf(r["choices"])["method"] != "expand" || decided["method"] != "expand" ||
+	if intField(m["version"]) != 1 || m["version"] == nil || mapOf(r.Data["choices"])["method"] != "expand" || decided["method"] != "expand" ||
 		action != "reset" && action != "grow-android-f2fs" && action != "grow-online-ext4" || !wipeBool || !resetBool {
 		return nil, fault.New(fault.Recovery, "Invalid expansion record / 扩容记录无效")
 	}
@@ -136,7 +136,7 @@ func (s *Service) newExpander(ctx *txn.Context) (*expander, error) {
 	overheadValue, intErr := overhead.Int64()
 	if intField(m["front"]) != geometry.Front || intField(m["tail"]) != geometry.Tail ||
 		intField(decided["previous_android_bytes"]) != oldBytes ||
-		decided["target"] != mapOf(mapOf(r["device"])["storage"])["NODE"] ||
+		decided["target"] != mapOf(mapOf(r.Data["device"])["storage"])["NODE"] ||
 		intField(decided["reclaimed_bytes"]) != intField(decided["android_bytes"])-oldBytes ||
 		!isInt || intErr != nil || !(0 <= overheadValue && overheadValue < oldBytes) ||
 		!shaText.MatchString(stringValue(m["bcb_sha256"])) {
@@ -157,8 +157,8 @@ func (x *expander) shell(script string, timeout time.Duration) (string, error) {
 func (x *expander) ready() (probe.Device, error) {
 	e := &x.s.run
 	r := x.r
-	serial := stringValue(mapOf(r["device"])["serial"])
-	root := stringValue(mapOf(r["package"])["path"])
+	serial := stringValue(mapOf(r.Data["device"])["serial"])
+	root := stringValue(mapOf(r.Data["package"])["path"])
 	if e.client == nil || e.client.Serial != serial {
 		client, err := x.s.Client(root)
 		if err != nil {
@@ -167,7 +167,7 @@ func (x *expander) ready() (probe.Device, error) {
 		e.client = client.For(serial)
 		e.client.Log = func(line string) { x.ctx.Log(line, "debug", "transport") }
 	}
-	device, err := probe.Probe(e.client, probe.Package{Path: root, Profile: stringValue(mapOf(r["package"])["profile"])},
+	device, err := probe.Probe(e.client, probe.Package{Path: root, Profile: stringValue(mapOf(r.Data["package"])["profile"])},
 		serial, "expand", false)
 	if err != nil {
 		return nil, err
@@ -182,7 +182,7 @@ func (x *expander) ready() (probe.Device, error) {
 		return nil, err
 	}
 	inventory, _ := device.Value("storage").(storage.Inventory)
-	saved := mapOf(r["device"])
+	saved := mapOf(r.Data["device"])
 	if !same(device.Value("cid"), saved["cid"]) || !same(device.Value("slot"), saved["slot"]) ||
 		inventory.String("NODE") != stringValue(mapOf(saved["storage"])["NODE"]) ||
 		inventory.Int("DISK_SIZE") != intField(x.meta["total"]) || inventory.Int("START") != intField(x.meta["userdata_start"]) {
@@ -192,7 +192,7 @@ func (x *expander) ready() (probe.Device, error) {
 }
 
 func (x *expander) disk() string {
-	disk, _ := storage.DiskNode(stringValue(mapOf(mapOf(x.r["device"])["storage"])["NODE"]))
+	disk, _ := storage.DiskNode(stringValue(mapOf(mapOf(x.r.Data["device"])["storage"])["NODE"]))
 	return disk
 }
 
@@ -220,7 +220,7 @@ func (x *expander) layoutState() (string, error) {
 }
 
 func (x *expander) remote() (string, error) {
-	id := stringValue(x.r["id"])
+	id := stringValue(x.r.ID)
 	if !regexp.MustCompile(`^[a-f0-9-]{1,80}$`).MatchString(id) {
 		return "", fault.New(fault.Invalid, "Invalid expansion ID")
 	}
@@ -336,8 +336,8 @@ func (x *expander) commitGPT(device probe.Device) error {
 		return err
 	}
 	if state == "after" {
-		mapOf(r["effects"])["expand-gpt"] = map[string]any{"state": "done", "time": txn.Now(), "result": "GPT verified by readback"}
-		r["expand_committed"], r["unsafe"] = true, false
+		r.Effects["expand-gpt"] = &txn.Effect{State: "done", Time: txn.Now(), Result: "GPT verified by readback"}
+		r.Data["expand_committed"], r.Unsafe = true, false
 		return x.ctx.Store.Save(r)
 	}
 	if err := x.ctx.Stage("expand_prepare", "running", nil); err != nil {
@@ -365,7 +365,7 @@ func (x *expander) commitGPT(device probe.Device) error {
 	if err := x.push(filepath.Join(x.folder, "SHA256SUMS"), remote+"/SHA256SUMS", 30*time.Second); err != nil {
 		return err
 	}
-	source, err := os.ReadFile(filepath.Join(stringValue(mapOf(r["package"])["path"]), "desktop", "storage-lib.sh"))
+	source, err := os.ReadFile(filepath.Join(stringValue(mapOf(r.Data["package"])["path"]), "desktop", "storage-lib.sh"))
 	if err != nil {
 		return err
 	}
@@ -381,7 +381,7 @@ func (x *expander) commitGPT(device probe.Device) error {
 	}
 	disk := "/dev/block/" + x.disk()
 	front, tail, total := intField(m["front"]), intField(m["tail"]), intField(m["total"])
-	saved := mapOf(r["device"])
+	saved := mapOf(r.Data["device"])
 	script := fmt.Sprintf(`#!/system/bin/sh
 set -eu
 set -o pipefail
@@ -430,7 +430,7 @@ echo EXPAND-GPT-VERIFIED
 		} else if !verified || state != "after" {
 			return nil, fault.New(fault.Recovery, "Expansion GPT write is not verified / 扩容 GPT 写入尚未校验完成")
 		}
-		r["expand_committed"] = true
+		r.Data["expand_committed"] = true
 		return nil, x.ctx.Store.Save(r)
 	})
 	return err
@@ -443,7 +443,7 @@ func (x *expander) readBCB() ([]byte, error) {
 // reboot restarts Android into the grown table (a superseded one-shot bootloader command cleared first).
 func (x *expander) reboot(device probe.Device) error {
 	c, r := x.client(), x.r
-	if !plan.Truthy(r["expand_reset_armed"]) {
+	if !plan.Truthy(r.Data["expand_reset_armed"]) {
 		bcb, err := x.readBCB()
 		if err != nil {
 			return err
@@ -476,7 +476,7 @@ func (x *expander) reboot(device probe.Device) error {
 			}
 		}
 	}
-	r["expand_wait_boot_id"] = device.Value("boot_id")
+	r.Data["expand_wait_boot_id"] = device.Value("boot_id")
 	if err := x.ctx.Store.Save(r); err != nil {
 		return err
 	}
@@ -497,7 +497,7 @@ func (x *expander) reboot(device probe.Device) error {
 // reset arms stock recovery's data wipe, explicitly authorized, and restarts.
 func (x *expander) reset(device probe.Device) error {
 	r := x.r
-	if x.meta["reset_authorized"] != true || mapOf(r["plan"])["wipe"] != true {
+	if x.meta["reset_authorized"] != true || mapOf(r.Data["plan"])["wipe"] != true {
 		return fault.New(fault.Recovery, "Android reset has not been explicitly confirmed / 尚未明确确认清空 Android 数据")
 	}
 	misc, err := os.ReadFile(filepath.Join(x.ctx.Directory(), "backup", "misc.bin"))
@@ -534,7 +534,7 @@ func (x *expander) reset(device probe.Device) error {
 		return err
 	}
 	read := `"$(dd if=/dev/block/by-name/misc bs=2048 count=1 2>/dev/null | sha256sum | cut -d" " -f1)"`
-	script := "set -eu; set -o pipefail; [ \"$(getprop ro.boot.slot_suffix)\" = " + stringValue(mapOf(r["device"])["slot"]) + " ]; " +
+	script := "set -eu; set -o pipefail; [ \"$(getprop ro.boot.slot_suffix)\" = " + stringValue(mapOf(r.Data["device"])["slot"]) + " ]; " +
 		`[ "$(sha256sum ` + remote + `/reset-bcb | cut -d" " -f1)" = ` + sha(request) + ` ]; ` +
 		"[ " + read + " = " + sha(current) + " ]; " +
 		"dd if=" + remote + "/reset-bcb of=/dev/block/by-name/misc bs=2048 count=1 conv=notrunc,fsync; " +
@@ -542,7 +542,7 @@ func (x *expander) reset(device probe.Device) error {
 	if _, err := x.ctx.Effect("expand-reset", true, func() (any, error) { return x.shell(script, 30*time.Second) }); err != nil {
 		return err
 	}
-	r["expand_reset_armed"] = true
+	r.Data["expand_reset_armed"] = true
 	if err := x.ctx.Store.Save(r); err != nil {
 		return err
 	}
@@ -553,10 +553,10 @@ func (x *expander) reset(device probe.Device) error {
 func (x *expander) offerReset(reason string) error {
 	r := x.r
 	// an uncertain Android boot write needs restoration, never a reset
-	if plan.Truthy(r["unsafe"]) {
+	if plan.Truthy(r.Unsafe) {
 		return fault.New(fault.Recovery, "Restore the interrupted Android maintenance boot before changing data handling / 请先恢复中断的 Android 维护启动，再选择数据处理方式")
 	}
-	r["expand_reset_offer"] = map[string]any{"state": "awaiting", "nonce": tokenHex16(), "reason": reason}
+	r.Data["expand_reset_offer"] = map[string]any{"state": "awaiting", "nonce": tokenHex16(), "reason": reason}
 	if err := x.ctx.Stage("expand_format", "waiting_user", nil); err != nil {
 		return err
 	}
@@ -588,7 +588,7 @@ func (x *expander) growExt4(device probe.Device, volume *omap.Map) (string, erro
 	if err := x.ensureIdle("ext4.sh"); err != nil {
 		return "", err
 	}
-	tools, err := removal.GrowthTools(stringValue(mapOf(x.r["package"])["path"]), "ext4")
+	tools, err := removal.GrowthTools(stringValue(mapOf(x.r.Data["package"])["path"]), "ext4")
 	if err != nil {
 		return "", err
 	}
@@ -660,7 +660,7 @@ var blockDevice = regexp.MustCompile(`^/dev/(?:block/)?(?:dm-\d+|mmcblk\d+p\d+|s
 // this expansion's own staging files.
 func (x *expander) finish(device probe.Device, volume *omap.Map) error {
 	r, m := x.r, x.meta
-	decided := mapOf(r["plan"])
+	decided := mapOf(r.Data["plan"])
 	expected := intField(decided["android_bytes"])
 	mapped, size := intField(volume.Value("mapped_bytes")), intField(volume.Value("filesystem_bytes"))
 	if intField(device.Value("userdata_bytes")) != expected || mapped != expected-intField(m["mapping_overhead"]) ||
@@ -702,7 +702,7 @@ func (x *expander) finish(device probe.Device, volume *omap.Map) error {
 			return err
 		}
 	}
-	r["result"] = map[string]any{"expanded": true, "filesystem_bytes": size, "android_bytes": expected,
+	r.Result = map[string]any{"expanded": true, "filesystem_bytes": size, "android_bytes": expected,
 		"reclaimed_bytes": decided["reclaimed_bytes"], "backup_directory": filepath.Join(x.ctx.Directory(), "backup"),
 		"url": "", "temporary": false, "data_preserved": !wipe, "reset_verified": resetVerified}
 	return x.ctx.Stage("complete", "completed", nil)
@@ -723,7 +723,7 @@ func (x *expander) cleanup() error {
 	var ordered []string
 	hashes := mapOf(x.meta["tool_hashes"])
 	if len(hashes) > 0 {
-		tools, err := removal.GrowthTools(stringValue(mapOf(x.r["package"])["path"]), "ext4")
+		tools, err := removal.GrowthTools(stringValue(mapOf(x.r.Data["package"])["path"]), "ext4")
 		if err != nil {
 			return err
 		}
@@ -832,12 +832,12 @@ func (x *expander) run() error {
 		}
 		return x.wait()
 	}
-	if mapOf(mapOf(r["effects"])["expand-gpt"])["state"] != "done" {
+	if !r.Done("expand-gpt") {
 		if err := x.commitGPT(device); err != nil {
 			return err
 		}
 	}
-	if action == "reset" && !plan.Truthy(r["expand_reset_armed"]) {
+	if action == "reset" && !plan.Truthy(r.Data["expand_reset_armed"]) {
 		if err := x.backup(device); err != nil {
 			return err
 		}
@@ -852,11 +852,11 @@ func (x *expander) run() error {
 		}
 		return x.wait()
 	}
-	if intField(device.Value("userdata_bytes")) != intField(mapOf(r["plan"])["android_bytes"]) {
+	if intField(device.Value("userdata_bytes")) != intField(mapOf(r.Data["plan"])["android_bytes"]) {
 		return fault.New(fault.Recovery, "Android returned with a different userdata boundary / Android 重启后 userdata 边界仍与扩容计划不符")
 	}
 	growth := x.growth()
-	if plan.Truthy(r["expand_android_growth_attempted"]) && !plan.Truthy(r["expand_android_growth_restored"]) {
+	if plan.Truthy(r.Data["expand_android_growth_attempted"]) && !plan.Truthy(r.Data["expand_android_growth_restored"]) {
 		booted, err := growth.restore(device)
 		if err != nil {
 			return err
@@ -869,7 +869,7 @@ func (x *expander) run() error {
 		}
 		// restoration verified in an ordinary Android boot: a later approved reset may reinstall Magisk, and
 		// that new Android image is never taken for the still-pending hook
-		r["expand_android_growth_restored"] = true
+		r.Data["expand_android_growth_restored"] = true
 		if err := x.ctx.Store.Save(r); err != nil {
 			return err
 		}
@@ -886,13 +886,13 @@ func (x *expander) run() error {
 	if err != nil {
 		return err
 	}
-	if mapOf(r["plan"])["wipe"] != true && !same(volume.Value("uuid"), mapOf(m["volume"])["uuid"]) {
+	if mapOf(r.Data["plan"])["wipe"] != true && !same(volume.Value("uuid"), mapOf(m["volume"])["uuid"]) {
 		return fault.New(fault.Recovery, "Android filesystem identity changed / Android 文件系统身份发生变化")
 	}
 	if intField(volume.Value("mapped_bytes"))-intField(volume.Value("filesystem_bytes")) > 4<<20 {
 		switch action {
 		case "grow-android-f2fs":
-			if plan.Truthy(r["expand_android_growth_attempted"]) {
+			if plan.Truthy(r.Data["expand_android_growth_attempted"]) {
 				report, err := growth.report()
 				if err != nil {
 					return err
@@ -909,7 +909,7 @@ func (x *expander) run() error {
 			}()
 			if err != nil {
 				kind := fault.Of(err)
-				if kind != fault.Invalid && kind != fault.Recovery || plan.Truthy(r["expand_android_growth_attempted"]) {
+				if kind != fault.Invalid && kind != fault.Recovery || plan.Truthy(r.Data["expand_android_growth_attempted"]) {
 					return err
 				}
 				return x.offerReset(err.Error())
@@ -935,10 +935,10 @@ func (x *expander) run() error {
 }
 
 func (x *expander) waitBootID() any {
-	if id, present := x.r["expand_wait_boot_id"]; present {
+	if id, present := x.r.Data["expand_wait_boot_id"]; present {
 		return id
 	}
-	return mapOf(x.r["device"])["boot_id"]
+	return mapOf(x.r.Data["device"])["boot_id"]
 }
 
 // wait waits for Android's next boot; only a disconnected probe is a waiting condition.
@@ -985,28 +985,28 @@ func (s *Service) expandResetCommand(params map[string]any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	device := mapOf(r["device"])
+	device := mapOf(r.Data["device"])
 	release, err := s.lockDevices(stringValue(device["serial"]), stringValue(device["cid"]))
 	if err != nil {
 		return nil, err
 	}
 	defer release()
-	offer := mapOf(r["expand_reset_offer"])
+	offer := mapOf(r.Data["expand_reset_offer"])
 	nonce, _ := params["nonce"].(string)
-	if mapOf(r["choices"])["method"] != "expand" || offer["state"] != "awaiting" || params["confirmation"] != "yes" ||
+	if mapOf(r.Data["choices"])["method"] != "expand" || offer["state"] != "awaiting" || params["confirmation"] != "yes" ||
 		!constantEqual(nonce, stringValue(offer["nonce"])) {
 		return nil, fault.New(fault.Invalid, "Type yes to prepare the reset expansion plan / 输入 yes 后才能准备清空数据扩容计划")
 	}
 	ctx := &txn.Context{Store: s.Store, Record: r, Emit: func(kind string, data any) { s.Emit(kind, data, nil) }}
 	e := &s.run
-	if e.ctx == nil || e.ctx.Record["id"] != id {
+	if e.ctx == nil || e.ctx.Record.ID != id {
 		e.usbPrepared = map[string]bool{}
 	}
 	x, err := s.newExpander(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if plan.Truthy(r["expand_android_growth_attempted"]) && !plan.Truthy(r["expand_android_growth_restored"]) {
+	if plan.Truthy(r.Data["expand_android_growth_attempted"]) && !plan.Truthy(r.Data["expand_android_growth_restored"]) {
 		return nil, fault.New(fault.Recovery, "Restore Android maintenance boot before preparing a reset / 请先完成 Android 维护启动恢复，再准备清空数据方案")
 	}
 	actual, err := x.ready()
@@ -1022,9 +1022,9 @@ func (s *Service) expandResetCommand(params map[string]any) (any, error) {
 	if actual.Value("readiness") != "ready" || state != "after" {
 		return nil, fault.New(fault.Recovery, "Reconnect the same Android and verify the committed GPT first / 请先连接同一 Android 设备并确认已提交的 GPT")
 	}
-	decided := mapOf(r["plan"])
+	decided := mapOf(r.Data["plan"])
 	decided["wipe"], decided["data_action"], decided["preservation_error"], decided["two_stage"] = true, "reset", offer["reason"], true
-	meta := mapOf(r["expand"])
+	meta := mapOf(r.Data["expand"])
 	meta["action"], meta["reset_authorized"] = "reset", true
 	offer["state"], offer["confirmed_at"] = "confirmed", txn.Now()
 	if err := ctx.Stage("plan", "ready", nil); err != nil {
@@ -1060,7 +1060,7 @@ func (x *expander) identityTemplate(fresh probe.Device) probe.Device {
 	for _, k := range fresh.Keys() {
 		template.Set(k, fresh.Value(k))
 	}
-	saved := mapOf(x.r["device"])
+	saved := mapOf(x.r.Data["device"])
 	if value, present := saved["gpt"]; present {
 		var space gpt.Space
 		if data, err := json.Marshal(value); err == nil && json.Unmarshal(data, &space) == nil {

@@ -624,9 +624,7 @@ def run_one(name, scenario_path, root, bundle, fakeadb, reference, check=False, 
                 setup = work / 'go-setup.json'
                 setup.write_text(json.dumps({**scenario, 'reference': {'kind': 'protocol', 'requests': go['setup']}}),
                                  encoding='utf-8')
-                # (with "setup_backend": "python", the Python backend leaves them: a record it made, which the
-                # Go command line then resumes)
-                server = {} if go.get('setup_backend') == 'python' else {'FUSION_PROTOCOL_SERVER': str(engine)}
+                server = {'FUSION_PROTOCOL_SERVER': str(engine)}
                 bounded(wrap + [sys.executable, str(HERE / 'reference.py'), str(setup), str(bundle), str(state),
                                 str(work / 'go-setup.ndjson')], env={**env, **server},
                         check=True, timeout=scenario.get('timeout', 600))

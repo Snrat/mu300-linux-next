@@ -184,9 +184,9 @@ func uninstallStaged(header []byte) bool {
 	return false
 }
 
-func effectDone(record txn.Record, name string) bool {
-	effects, _ := record["effects"].(map[string]any)
-	return plan.Truthy(effects[name])
+// effectDone reports a write the ledger has an entry for, started or done.
+func effectDone(record *txn.Record, name string) bool {
+	return record.Effects[name] != nil
 }
 
 // Plan is the protocol's plan command: probe the device again, decide, and save the plan as a new
@@ -244,7 +244,7 @@ func (s *Service) Plan(params map[string]any) (any, error) {
 		if recovered != nil {
 			// the record of this device's unfinished removal continues; a model approval given now applies
 			if approval != nil {
-				recovered["model_override"] = approval
+				recovered.Data["model_override"] = approval
 				if err := s.Store.Save(recovered); err != nil {
 					return nil, err
 				}
@@ -284,19 +284,19 @@ func (s *Service) Plan(params map[string]any) (any, error) {
 		return nil, err
 	}
 	if approval != nil {
-		record["model_override"] = approval
+		record.Data["model_override"] = approval
 	}
-	directory, _ := s.Store.Directory(record["id"].(string))
-	record["data_directory"] = directory
+	directory, _ := s.Store.Directory(record.ID)
+	record.Data["data_directory"] = directory
 	if extensions != nil {
-		record["extensions"] = extensions
+		record.Data["extensions"] = extensions
 	}
 	// the password of a hotspot the user named, or one the installation may use when it generates the
 	// hotspot; either leaves the record when the installation completes (D6)
 	if hotspotKey == "" {
 		hotspotKey = HotspotKey()
 	}
-	record["secrets"] = map[string]any{"wifi_key": hotspotKey}
+	record.Data["secrets"] = map[string]any{"wifi_key": hotspotKey}
 	if err := s.Store.Save(record); err != nil {
 		return nil, err
 	}
@@ -305,7 +305,7 @@ func (s *Service) Plan(params map[string]any) (any, error) {
 
 // noPendingMaintenance refuses a new plan while a removal or expansion of the same storage is armed:
 // in a record here, or staged in the opposite slot's boot command line (even when its record was lost).
-func (s *Service) noPendingMaintenance(client *adb.Client, device probe.Device, method string) (txn.Record, error) {
+func (s *Service) noPendingMaintenance(client *adb.Client, device probe.Device, method string) (*txn.Record, error) {
 	slot, _ := device.Value("slot").(string)
 	if slot != "_a" && slot != "_b" {
 		return nil, fault.New(fault.Invalid, "Cannot identify current Android slot")
@@ -330,9 +330,9 @@ func (s *Service) noPendingMaintenance(client *adb.Client, device probe.Device, 
 	}
 	pending := false
 	for _, item := range s.Store.List() {
-		itemDevice, _ := item["device"].(map[string]any)
-		itemChoices, _ := item["choices"].(map[string]any)
-		if itemDevice["cid"] != device.Value("cid") || item["status"] == "completed" {
+		itemDevice, _ := item.Data["device"].(map[string]any)
+		itemChoices, _ := item.Data["choices"].(map[string]any)
+		if itemDevice["cid"] != device.Value("cid") || item.Status == "completed" {
 			continue
 		}
 		if method != "uninstall" && itemChoices["method"] == "uninstall" && effectDone(item, "uninstall-arm") ||

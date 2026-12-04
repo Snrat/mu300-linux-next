@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -60,7 +61,7 @@ func (s *Service) lockDevices(identities ...string) (release func(), err error) 
 // recordRunning reports whether the worker is carrying out record ID.
 func (s *Service) recordRunning(id string) bool {
 	e := &s.run
-	return e.alive() && e.ctx != nil && e.ctx.Record["id"] == id
+	return e.alive() && e.ctx != nil && e.ctx.Record.ID == id
 }
 
 // recordDirectory is service.record_directory: the record's own folder in this store, never a link.
@@ -124,7 +125,7 @@ func transactionID(params map[string]any) (string, error) {
 func (s *Service) records() (any, error) {
 	entries := []any{}
 	for _, r := range s.Store.List() {
-		id, _ := r["id"].(string)
+		id := r.ID
 		directory, err := s.Store.Directory(id)
 		if err != nil {
 			return nil, err
@@ -167,12 +168,11 @@ func (s *Service) deleteRecord(params map[string]any) (any, error) {
 	if s.recordRunning(id) {
 		return nil, fault.New(fault.Invalid, "This installation record is in use / 此安装记录正在使用，不能删除")
 	}
-	effects := mapOf(r["effects"])
-	if mapOf(r["choices"])["method"] == "expand" && r["status"] != "completed" &&
-		(plan.Truthy(effects["expand-gpt"]) || plan.Truthy(effects["expand-android-growth-arm"]) || plan.Truthy(effects["expand-reset"])) {
+	if mapOf(r.Data["choices"])["method"] == "expand" && r.Status != "completed" &&
+		(r.Effects["expand-gpt"] != nil || r.Effects["expand-android-growth-arm"] != nil || r.Effects["expand-reset"] != nil) {
 		return nil, fault.New(fault.Recovery, "Finish expansion before deleting its recovery record / 请先完成扩容，再删除所需的恢复记录与备份")
 	}
-	device := mapOf(r["device"])
+	device := mapOf(r.Data["device"])
 	serial, _ := device["serial"].(string)
 	cid, _ := device["cid"].(string)
 	release, err := s.lockDevices(serial, cid)
@@ -183,7 +183,7 @@ func (s *Service) deleteRecord(params map[string]any) (any, error) {
 	if err := os.RemoveAll(directory); err != nil {
 		return nil, err
 	}
-	if e := &s.run; e.ctx != nil && e.ctx.Record["id"] == id {
+	if e := &s.run; e.ctx != nil && e.ctx.Record.ID == id {
 		e.ctx = nil
 	}
 	return map[string]any{"deleted": id}, nil
@@ -227,18 +227,17 @@ func (s *Service) diagnostics(params map[string]any) (any, error) {
 	}
 	ctx := &txn.Context{Store: s.Store, Record: r}
 	header := omap.New()
+	written := r.Map()
 	for _, key := range []string{"version", "revision", "stage", "status", "choices", "plan", "completed", "error",
 		"capacity_check", "android_capacity_check"} {
-		header.Set(key, r[key])
+		header.Set(key, written[key])
 	}
-	device, pkg := mapOf(r["device"]), mapOf(r["package"])
+	device, pkg := mapOf(r.Data["device"]), mapOf(r.Data["package"])
 	header.Set("model", device["model"])
 	header.Set("model_warning", device["model_mismatch"])
-	header.Set("model_override", r["model_override"])
+	header.Set("model_override", r.Data["model_override"])
 	header.Set("package", omap.Of("adapter", pkg["adapter"], "profile", pkg["profile"], "kernel", pkg["kernel"],
 		"layout", pkg["layout"]))
-	header.Set("current_installer", map[string]any{"platform": "desktop"})
-	header.Set("operation_installer", r["installer_environment"])
 	summary, err := indented(header)
 	if err != nil {
 		return nil, err
@@ -287,7 +286,7 @@ func (s *Service) export(params map[string]any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if plan.Truthy(r["unsafe"]) {
+	if plan.Truthy(r.Unsafe) {
 		return nil, fault.New(fault.Invalid, "Wait for the current write before exporting recovery backups / 请等待当前写入结束后再导出恢复备份")
 	}
 	raw, present := params["path"]
@@ -327,7 +326,7 @@ func (s *Service) export(params map[string]any) (any, error) {
 	return map[string]any{"path": target}, nil
 }
 
-func (s *Service) writeExport(output io.Writer, r txn.Record, directory string) error {
+func (s *Service) writeExport(output io.Writer, r *txn.Record, directory string) error {
 	archive := zip.NewWriter(output)
 	record, err := indented(r)
 	if err != nil {
@@ -387,15 +386,16 @@ func (s *Service) writeExport(output io.Writer, r txn.Record, directory string) 
 	if err != nil {
 		return err
 	}
-	id, _ := r["id"].(string)
+	id := r.ID
 	current, err := s.Store.Load(id)
 	if err != nil {
 		return err
 	}
-	changed := plan.Truthy(current["unsafe"])
+	changed := plan.Truthy(current.Unsafe)
+	now, then := current.Map(), r.Map()
 	for _, key := range exportKeys {
-		a, _ := json.Marshal(current[key])
-		b, _ := json.Marshal(r[key])
+		a, _ := json.Marshal(now[key])
+		b, _ := json.Marshal(then[key])
 		changed = changed || !bytes.Equal(a, b)
 	}
 	if changed {
@@ -422,7 +422,7 @@ func (s *Service) importRecord(params map[string]any) (any, error) {
 	if err := d.Decode(&record); err != nil {
 		return nil, fault.New(fault.Invalid, "Invalid transaction JSON / 记录 JSON 无效: %v", err)
 	}
-	if v, ok := record["version"].(json.Number); !ok || v.String() != "1" {
+	if v, ok := record["version"].(json.Number); !ok || v.String() != strconv.Itoa(txn.Version) {
 		return nil, fault.New(fault.Invalid, "Unsupported transaction version")
 	}
 	id, present := record["id"]
@@ -445,15 +445,15 @@ func (s *Service) importRecord(params map[string]any) (any, error) {
 func (s *Service) adbConnect(params map[string]any) (any, error) {
 	e := &s.run
 	if e.alive() {
-		r := txn.Record{}
+		r := &txn.Record{Data: map[string]any{}}
 		if e.ctx != nil {
 			r = e.ctx.Record
 		}
 		switch {
-		case plan.Truthy(r["unsafe"]), r["status"] != "waiting_user" && r["status"] != "waiting_device":
+		case plan.Truthy(r.Unsafe), r.Status != "waiting_user" && r.Status != "waiting_device":
 			return nil, fault.New(fault.Invalid, "Pause before changing ADB connections / 请先暂停任务，再更改 ADB 连接")
 		}
-		switch r["stage"] {
+		switch r.Stage {
 		case "uninstall_offline", "expand_offline", "android_boot", "android_setup", "usb_debugging",
 			"debug_authorization", "magisk", "root_permission":
 		default:
@@ -503,7 +503,7 @@ func (s *Service) onlineFallback(params map[string]any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	device := mapOf(r["device"])
+	device := mapOf(r.Data["device"])
 	serial, _ := device["serial"].(string)
 	cid, _ := device["cid"].(string)
 	release, err := s.lockDevices(serial, cid)
@@ -511,13 +511,13 @@ func (s *Service) onlineFallback(params map[string]any) (any, error) {
 		return nil, err
 	}
 	defer release()
-	prompt := mapOf(r["online_fallback"])
+	prompt := mapOf(r.Data["online_fallback"])
 	nonce, _ := prompt["nonce"].(string)
 	given, _ := params["nonce"].(string)
 	if prompt["state"] != "awaiting" || params["confirmation"] != "yes" || !constantEqual(given, nonce) {
 		return nil, fault.New(fault.Invalid, "Confirm the erase-data fallback / 请确认清空 Android 的后备方案")
 	}
-	pkg := mapOf(r["package"])
+	pkg := mapOf(r.Data["package"])
 	root, _ := pkg["path"].(string)
 	profileName, _ := pkg["profile"].(string)
 	client, err := s.Client(root)
@@ -531,7 +531,7 @@ func (s *Service) onlineFallback(params map[string]any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if e := &s.run; e.ctx != nil && e.ctx.Record["id"] == id && actual.Value("readiness") == "ready" {
+	if e := &s.run; e.ctx != nil && e.ctx.Record.ID == id && actual.Value("readiness") == "ready" {
 		// the adapter of the finished run's context (service.adapter(package, service.active)): a ready probe
 		// also requires the model approval and prepares the USB connection, remembering none from before
 		if err := requireApproval(r, actual); err != nil {
@@ -547,7 +547,7 @@ func (s *Service) onlineFallback(params map[string]any) (any, error) {
 			return nil, fault.New(fault.Recovery, "Device changed before fallback / 后备方案前设备身份已变化")
 		}
 	}
-	if _, present := r["online_shrink"]; present {
+	if _, present := r.Data["online_shrink"]; present {
 		s.run.client = client
 		unchanged, err := s.onlineShrink(ctx).unchanged(actual)
 		if err != nil {
@@ -558,7 +558,7 @@ func (s *Service) onlineFallback(params map[string]any) (any, error) {
 		}
 	}
 	choices := map[string]any{}
-	for k, v := range mapOf(r["choices"]) {
+	for k, v := range mapOf(r.Data["choices"]) {
 		choices[k] = v
 	}
 	choices["wipe"], choices["shrink_strategy"] = true, "format"
@@ -566,12 +566,12 @@ func (s *Service) onlineFallback(params map[string]any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	r["plan"], r["choices"], r["device"], r["unsafe"] = plain(decided), choices, plain(actual), false
+	r.Data["plan"], r.Data["choices"], r.Data["device"], r.Unsafe = plain(decided), choices, plain(actual), false
 	prompt["state"] = "confirmed"
-	if job, ok := r["online_shrink"].(map[string]any); ok {
+	if job, ok := r.Data["online_shrink"].(map[string]any); ok {
 		job["state"] = "declined"
 	}
-	r["error"] = nil
+	r.Error = nil
 	if err := ctx.Stage("plan", "ready", nil); err != nil {
 		return nil, err
 	}

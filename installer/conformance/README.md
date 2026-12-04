@@ -247,9 +247,9 @@
 - [x] G3i-3a 锁、中断与跨实现续装。新增 12 个场景，两侧相同：
   - 写入台账每个节点的中断（`crash-*`，10 个）：安装进空闲区的根写入（`root-free-write`）在开始前、标为开始之后、写完未记完成、记完成之后中断，启动镜像和 misc 的写入（`boot-and-misc-…`）在写完未记完成、记完成之后中断，TF 的根写入、卸载的 `uninstall-arm`、临时启动的 `misc-trial` 记完成之后中断，卸载的 `uninstall-arm` 标为开始之后中断。实现进程被结束后重新启动，`hello` 列出记录、重新选包、`resume`。结果与 R2 相同：开始前中断的继续完成；写入标为开始而没有记完成的拒绝续装（RecoveryRequired，要先读回复核），只有卸载由它自己的恢复读回后继续；记完成之后中断的跳过已完成的写入继续。两处 R2 的行为照原样保留：根写入记完成之后续装，重新检查目标时发现刚写的分区，以“已存在内置分区，请选择更新或重装”失败（可重试）；卸载和临时启动在发出重启之前中断，续装后等用户手动重启（R2 在临时启动这一阶段不接受 `reboot_device`）。
   - `contention-gap`：另一个安装器持有设备锁时开始安装，在写入之前失败（“另一个安装器正在操作此设备”），锁释放后 `retry` 完成。
-  - `cli-resume-python-crash`：Python 后端建立的记录（格式 1）在启动镜像写完后中断，`fusion-install --resume` 用记录里的包继续完成。
+  - `cli-resume-python-crash`：Python 后端建立的记录（格式 1）在启动镜像写完后中断，`fusion-install --resume` 用记录里的包继续完成。G6b-2 删除了这个场景：记录格式 2 起，Go 不再读格式 1（D32）。
 
-  场景可以写 `"crash": "EFFECT:POINT"`：实现在该写入台账节点结束自己的进程（`os._exit(137)`，与被杀死相同），POINT 为 `before`（将要执行，未保存）、`begin`（已保存“开始”，写入前）、`end`（写入返回，未保存“完成”）、`done`（已保存“完成”）。Python 后端由 `crash_backend.py` 包住运行（不改后端代码，只包住 `Context.effect`），Go 引擎在对照构建里读同一个变量（`internal/txn/conformance.go`），发布构建没有这段代码。请求写 `"crashes": true` 时，参考驱动等实现结束、记下 `{"kind": "exit"}`，再不带中断设置重新启动它，继续后面的请求。其他新的步骤：`{"harness": "reboot"}` 经假 adb 重启设备（用户手动重启）；`{"harness": "hold-lock", "identity": …}` 和 `release-lock` 在两种实现取锁的位置各持有设备锁（Python 是记录目录的 `locks/`，Go 是每个用户的应用数据目录，D4）；请求参数里的 `<PACKAGE>` 换成记录里的包路径；命令行场景的 `"setup_backend": "python"` 让 Python 后端运行 `setup` 请求。缺少基线的场景只记这一个失败，不中断整次运行。共 129 个场景。
+  场景可以写 `"crash": "EFFECT:POINT"`：实现在该写入台账节点结束自己的进程（`os._exit(137)`，与被杀死相同），POINT 为 `before`（将要执行，未保存）、`begin`（已保存“开始”，写入前）、`end`（写入返回，未保存“完成”）、`done`（已保存“完成”）。Python 后端由 `crash_backend.py` 包住运行（不改后端代码，只包住 `Context.effect`），Go 引擎在对照构建里读同一个变量（`internal/txn/conformance.go`），发布构建没有这段代码。请求写 `"crashes": true` 时，参考驱动等实现结束、记下 `{"kind": "exit"}`，再不带中断设置重新启动它，继续后面的请求。其他新的步骤：`{"harness": "reboot"}` 经假 adb 重启设备（用户手动重启）；`{"harness": "hold-lock", "identity": …}` 和 `release-lock` 在两种实现取锁的位置各持有设备锁（Python 是记录目录的 `locks/`，Go 是每个用户的应用数据目录，D4）；请求参数里的 `<PACKAGE>` 换成记录里的包路径。缺少基线的场景只记这一个失败，不中断整次运行。共 129 个场景。
 - [x] G6a 两层逐字节保护（见“两层比较”一节）：
   - 现在的 Go 引擎把 129 个场景的全部观察录成 `baselines-go/`，共 40122 条；
   - 再跑一遍，两层都相同；

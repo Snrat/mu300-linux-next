@@ -37,7 +37,7 @@ import (
 type uninstaller struct {
 	s            *Service
 	ctx          *txn.Context
-	r            txn.Record
+	r            *txn.Record
 	meta         map[string]any
 	folder       string
 	files        map[string][]byte
@@ -48,10 +48,10 @@ var snapshotNames = []string{"before-first", "before-last", "after-first", "afte
 
 func (s *Service) newUninstaller(ctx *txn.Context) (*uninstaller, error) {
 	r := ctx.Record
-	u := &uninstaller{s: s, ctx: ctx, r: r, meta: mapOf(r["uninstall"]),
+	u := &uninstaller{s: s, ctx: ctx, r: r, meta: mapOf(r.Data["uninstall"]),
 		folder: filepath.Join(ctx.Directory(), "uninstall"), files: map[string][]byte{}}
-	u.resumeGrowth = plan.Truthy(r["uninstall_recheck"]) ||
-		(r["status"] == "failed" || r["status"] == "cancelled") && plan.Truthy(mapOf(r["effects"])["uninstall-arm"])
+	u.resumeGrowth = plan.Truthy(r.Data["uninstall_recheck"]) ||
+		(r.Status == "failed" || r.Status == "cancelled") && r.Effects["uninstall-arm"] != nil
 	damaged := fault.New(fault.Recovery, "Uninstall snapshot is damaged / 卸载分区快照损坏")
 	checksums := mapOf(u.meta["checksums"])
 	for name, expected := range checksums {
@@ -79,15 +79,15 @@ func intField(v any) int64 { return planInt(v) }
 // validateSnapshots: an imported journal must prove the same limited edits, not just its hashes.
 func (u *uninstaller) validateSnapshots() error {
 	r, meta := u.r, u.meta
-	decided := mapOf(r["plan"])
+	decided := mapOf(r.Data["plan"])
 	version := intField(meta["version"])
 	if len(u.files) != 4 || decided["method"] != "uninstall" || version < 1 || version > 4 || meta["version"] == nil {
 		return fault.New(fault.Recovery, "Incomplete uninstall journal / 卸载记录不完整")
 	}
-	device := mapOf(r["device"])
+	device := mapOf(r.Data["device"])
 	inventory := mapOf(device["storage"])
 	node, _ := inventory["NODE"].(string)
-	adapter := mapOf(r["package"])["adapter"]
+	adapter := mapOf(r.Data["package"])["adapter"]
 	if adapter != "e5" && adapter != "mu300" || !regexp.MustCompile(`^(?:mmcblk[0-9]+p|sd[a-z]+)[1-9][0-9]*$`).MatchString(node) {
 		return fault.New(fault.Recovery, "Invalid uninstall disk node / 卸载记录中的磁盘节点无效")
 	}
@@ -130,7 +130,7 @@ func (u *uninstaller) validateSnapshots() error {
 			paths[n] = true
 		}
 	}
-	profileName, _ := mapOf(r["package"])["profile"].(string)
+	profileName, _ := mapOf(r.Data["package"])["profile"].(string)
 	if plan.Truthy(proof["maintenance"]) {
 		_, upstream := proof["upstream_os"]
 		if profileName != "u30pro" && profileName != "f50pro" || version != 3 || upstream {
@@ -267,7 +267,7 @@ func toOrdered(v any) *omap.Map {
 func (u *uninstaller) client() *adb.Client { return u.s.run.client }
 
 func (u *uninstaller) disk() string {
-	node, _ := mapOf(mapOf(u.r["device"])["storage"])["NODE"].(string)
+	node, _ := mapOf(mapOf(u.r.Data["device"])["storage"])["NODE"].(string)
 	disk, _ := storage.DiskNode(node)
 	return "/dev/block/" + disk
 }
@@ -306,7 +306,7 @@ func (u *uninstaller) ready() (probe.Device, error) {
 		return nil, err
 	}
 	if device.Value("readiness") == "ready" {
-		saved := mapOf(u.r["device"])
+		saved := mapOf(u.r.Data["device"])
 		for _, k := range []string{"cid", "profile", "slot"} {
 			if !same(device.Value(k), saved[k]) {
 				return nil, fault.New(fault.Recovery, "Uninstall device or Android slot changed / 卸载设备身份或 Android 槽位发生变化")
@@ -375,9 +375,9 @@ func (u *uninstaller) arm(device probe.Device) error {
 	other := map[string]string{"a": "b", "b": "a"}[slot]
 	inventory, _ := device.Value("storage").(storage.Inventory)
 	version := intField(meta["version"])
-	profileName, _ := mapOf(r["package"])["profile"].(string)
+	profileName, _ := mapOf(r.Data["package"])["profile"].(string)
 	native := profileName == "u30pro" || profileName == "f50pro"
-	retrySHA, _ := r["uninstall_retry_linux_sha256"].(string)
+	retrySHA, _ := r.Data["uninstall_retry_linux_sha256"].(string)
 	if version == 3 || version == 4 {
 		space, err := gpt.Read(u.files["before-first"], u.files["before-last"], intField(meta["total"]))
 		if err != nil {
@@ -441,7 +441,7 @@ func (u *uninstaller) arm(device probe.Device) error {
 			if jsonText(volume.Value("android_growth")) != jsonText(saved["android_growth"]) {
 				return fault.New(fault.Recovery, "Stock Android resize tools changed; review removal plan / 原厂 Android 扩容程序已变化，请重新核对卸载计划")
 			}
-		} else if tools, err = removal.GrowthTools(stringValue(mapOf(r["package"])["path"]), stringValue(volume.Value("filesystem"))); err != nil {
+		} else if tools, err = removal.GrowthTools(stringValue(mapOf(r.Data["package"])["path"]), stringValue(volume.Value("filesystem"))); err != nil {
 			return err
 		}
 		hashes := map[string]any{}
@@ -536,7 +536,7 @@ func (u *uninstaller) arm(device probe.Device) error {
 		request = append(request, intField(meta[k]))
 	}
 	wipe := 0
-	if mapOf(r["plan"])["wipe"] == true {
+	if mapOf(r.Data["plan"])["wipe"] == true {
 		wipe = 1
 	}
 	request = append(request, wipe, bootBytes, androidSHA)
@@ -546,7 +546,7 @@ func (u *uninstaller) arm(device probe.Device) error {
 		if !present {
 			uuid = strings.Repeat("0", 32)
 		}
-		request = append(request, action, inventory.Int("START"), intField(mapOf(r["plan"])["android_bytes"])/512,
+		request = append(request, action, inventory.Int("START"), intField(mapOf(r.Data["plan"])["android_bytes"])/512,
 			intField(volume["filesystem_bytes"]), uuid)
 	}
 	if version == 4 {
@@ -561,7 +561,7 @@ func (u *uninstaller) arm(device probe.Device) error {
 		files = append(files, removal.File{Name: "openwrt-uninstall/" + name, Data: u.files[name]})
 	}
 	files = append(files, tools...)
-	source, err := os.ReadFile(filepath.Join(stringValue(mapOf(r["package"])["path"]), "desktop", "storage-lib.sh"))
+	source, err := os.ReadFile(filepath.Join(stringValue(mapOf(r.Data["package"])["path"]), "desktop", "storage-lib.sh"))
 	if err != nil {
 		return err
 	}
@@ -586,7 +586,7 @@ func (u *uninstaller) arm(device probe.Device) error {
 	files = append(files, removal.File{Name: "openwrt-uninstall/SHA256SUMS", Data: []byte(sums.String())})
 	// the package's boot components bound to the Android boot just backed up; the write script requires
 	// that exact image to still be the running slot's boot
-	base, err := removal.BaseBoot(mapOf(r["package"]), androidBoot)
+	base, err := removal.BaseBoot(mapOf(r.Data["package"]), androidBoot)
 	if err != nil {
 		return err
 	}
@@ -601,11 +601,11 @@ func (u *uninstaller) arm(device probe.Device) error {
 	if err := os.WriteFile(filepath.Join(u.folder, "trial.bin"), trial, 0o600); err != nil {
 		return err
 	}
-	remote := "/data/local/tmp/openwrt-uninstall-" + stringValue(r["id"])
-	r["uninstall_remote"] = remote
-	r["uninstall_boot_sha256"] = sha(image)
-	r["uninstall_android_sha256"] = androidSHA
-	r["uninstall_trial_sha256"] = sha(trial)
+	remote := "/data/local/tmp/openwrt-uninstall-" + stringValue(r.ID)
+	r.Data["uninstall_remote"] = remote
+	r.Data["uninstall_boot_sha256"] = sha(image)
+	r.Data["uninstall_android_sha256"] = androidSHA
+	r.Data["uninstall_trial_sha256"] = sha(trial)
 	if err := u.ctx.Store.Save(r); err != nil {
 		return err
 	}
@@ -659,11 +659,11 @@ func (u *uninstaller) arm(device probe.Device) error {
 			if planned == nil {
 				return nil, fault.MissingKey("planned")
 			}
-			r["uninstall_boot_sha256"] = planned.Value("boot")
+			r.Data["uninstall_boot_sha256"] = planned.Value("boot")
 		} else if _, err := u.shell(script, noTimeout); err != nil {
 			return nil, err
 		}
-		r["uninstall_armed"] = true
+		r.Data["uninstall_armed"] = true
 		return nil, u.ctx.Store.Save(r)
 	}); err != nil {
 		return err
@@ -690,7 +690,7 @@ func stringValue(v any) string { s, _ := v.(string); return s }
 // rechecks the installation and userdata evidence, keeps the original backups and commits misc last.
 func (u *uninstaller) retryNativeRemoval(device probe.Device) (bool, error) {
 	r := u.r
-	if !nativeProfile(r) || mapOf(r["plan"])["wipe"] == true {
+	if !nativeProfile(r) || mapOf(r.Data["plan"])["wipe"] == true {
 		return false, nil
 	}
 	if state, err := u.layoutState(); err != nil || state != "before" {
@@ -724,7 +724,7 @@ func (u *uninstaller) retryNativeRemoval(device probe.Device) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if actual == "" || actual != r["uninstall_android_sha256"] {
+	if actual == "" || actual != r.Data["uninstall_android_sha256"] {
 		return false, fault.New(fault.Recovery, "Android boot changed after uninstall preparation / 卸载准备后 Android 启动镜像已变化")
 	}
 	for _, name := range mu300.NativeParts {
@@ -737,10 +737,10 @@ func (u *uninstaller) retryNativeRemoval(device probe.Device) (bool, error) {
 		}
 	}
 	u.resumeGrowth = false
-	delete(r, "uninstall_recheck")
-	r["uninstall_retry_linux_sha256"] = planned.Value("boot")
-	r["uninstall_wait_boot_id"] = device.Value("boot_id")
-	delete(mapOf(r["effects"]), "uninstall-arm")
+	delete(r.Data, "uninstall_recheck")
+	r.Data["uninstall_retry_linux_sha256"] = planned.Value("boot")
+	r.Data["uninstall_wait_boot_id"] = device.Value("boot_id")
+	delete(r.Effects, "uninstall-arm")
 	if err := u.ctx.Store.Save(r); err != nil {
 		return false, err
 	}
@@ -760,14 +760,14 @@ func jsonText(v any) string {
 // run is Uninstaller.run: arm once, wait for the maintenance boot to return to Android with the new
 // layout, and finish.
 func (u *uninstaller) run() error {
-	armed := mapOf(mapOf(u.r["effects"])["uninstall-arm"])
-	if len(armed) > 0 && armed["state"] != "done" {
+	armed := u.r.Effects["uninstall-arm"]
+	if armed != nil && armed.State != "done" {
 		var err error
 		if armed, err = u.recoverArm(); err != nil {
 			return err
 		}
 	}
-	if len(armed) == 0 {
+	if armed == nil {
 		device, err := u.waitReady()
 		if err != nil {
 			return err
@@ -781,7 +781,7 @@ func (u *uninstaller) run() error {
 			return err
 		}
 	} else {
-		u.r["uninstall_armed"] = true
+		u.r.Data["uninstall_armed"] = true
 	}
 	var device probe.Device
 	retryBefore := false
@@ -790,8 +790,8 @@ func (u *uninstaller) run() error {
 			return err
 		}
 		found, err := u.ready()
-		wait := mapOf(u.r["device"])["boot_id"]
-		if id, present := u.r["uninstall_wait_boot_id"]; present {
+		wait := mapOf(u.r.Data["device"])["boot_id"]
+		if id, present := u.r.Data["uninstall_wait_boot_id"]; present {
 			wait = id
 		}
 		switch {
@@ -816,7 +816,7 @@ func (u *uninstaller) run() error {
 			}
 			if state == "before" {
 				// an explicit retry of a native removal whose maintenance boot did not run may stage it again
-				if u.resumeGrowth && mapOf(u.r["plan"])["wipe"] != true && nativeProfile(u.r) {
+				if u.resumeGrowth && mapOf(u.r.Data["plan"])["wipe"] != true && nativeProfile(u.r) {
 					retryBefore = true
 					device = found
 					break
@@ -844,14 +844,14 @@ func (u *uninstaller) run() error {
 		return fault.New(fault.Recovery, "Uninstall layout changed before retry / 重试前卸载布局已变化，请重新核对")
 	}
 	growth := u.growth()
-	if plan.Truthy(u.r["uninstall_android_growth_attempted"]) {
+	if plan.Truthy(u.r.Data["uninstall_android_growth_attempted"]) {
 		booted, err := growth.restore(device)
 		if err != nil {
 			return err
 		}
 		if booted {
 			// Android still runs the maintenance boot (its own boot already restored): restart once more
-			u.r["uninstall_wait_boot_id"] = device.Value("boot_id")
+			u.r.Data["uninstall_wait_boot_id"] = device.Value("boot_id")
 			if err := u.ctx.Store.Save(u.r); err != nil {
 				return err
 			}
@@ -871,7 +871,7 @@ func (u *uninstaller) run() error {
 	}
 	if u.resumeGrowth {
 		u.resumeGrowth = false
-		delete(u.r, "uninstall_recheck")
+		delete(u.r.Data, "uninstall_recheck")
 		if strings.HasPrefix(stringValue(u.meta["action"]), "grow-") {
 			again, err := u.rearmGrowth(device)
 			if err != nil {
@@ -882,7 +882,7 @@ func (u *uninstaller) run() error {
 			}
 		}
 	}
-	if u.meta["action"] == "grow-android-f2fs" && !plan.Truthy(u.r["uninstall_android_growth_attempted"]) {
+	if u.meta["action"] == "grow-android-f2fs" && !plan.Truthy(u.r.Data["uninstall_android_growth_attempted"]) {
 		volume, err := removal.Volume(u.client(), device, true)
 		if err != nil {
 			return err
@@ -912,12 +912,12 @@ func (u *uninstaller) growth() growthWorker {
 
 // recoverArm recovers an interrupted boot staging by exact readback; a completed GPT edit is never
 // replayed.
-func (u *uninstaller) recoverArm() (map[string]any, error) {
+func (u *uninstaller) recoverArm() (*txn.Effect, error) {
 	r := u.r
 	native := nativeProfile(r)
 	if native {
 		// a native write that started has its own receipt: the planned maintenance boot it wrote
-		saved := mapOf(r["device"])
+		saved := mapOf(r.Data["device"])
 		receipt, err := nativeReceipt(u.ctx, stringValue(saved["serial"]), stringValue(saved["slot"]), "uninstall/native",
 			filepath.Join(u.folder, "boot-uninstall.img"))
 		if err != nil {
@@ -928,10 +928,10 @@ func (u *uninstaller) recoverArm() (map[string]any, error) {
 			if planned == nil {
 				return nil, fault.MissingKey("planned")
 			}
-			r["uninstall_boot_sha256"] = planned.Value("boot")
+			r.Data["uninstall_boot_sha256"] = planned.Value("boot")
 		}
 	}
-	bootSHA, _ := r["uninstall_boot_sha256"].(string)
+	bootSHA, _ := r.Data["uninstall_boot_sha256"].(string)
 	if _, err := os.Stat(filepath.Join(u.folder, "trial.bin")); err != nil || !regexp.MustCompile(`^[a-f0-9]{64}$`).MatchString(bootSHA) {
 		return nil, fault.New(fault.Recovery, "Uninstall staging was interrupted without sufficient readback evidence / 卸载准备中断且回读证据不足，请保留备份恢复")
 	}
@@ -955,7 +955,7 @@ func (u *uninstaller) recoverArm() (map[string]any, error) {
 		sums := map[string]any{}
 		raw, _ := os.ReadFile(filepath.Join(u.ctx.Directory(), "backup", "checksums.json"))
 		json.Unmarshal(raw, &sums)
-		if len(misc) < 2080 || sha(misc) != sums["misc.bin"] || sha(trial) != r["uninstall_trial_sha256"] {
+		if len(misc) < 2080 || sha(misc) != sums["misc.bin"] || sha(trial) != r.Data["uninstall_trial_sha256"] {
 			return nil, fault.New(fault.Recovery, "Interrupted uninstall backups are damaged / 中断卸载的备份损坏")
 		}
 		original := misc[2048:2080]
@@ -982,14 +982,14 @@ func (u *uninstaller) recoverArm() (map[string]any, error) {
 		if err != nil {
 			return nil, err
 		}
-		if active != r["uninstall_android_sha256"] || !regexp.MustCompile(`^[a-f0-9]{64}$`).MatchString(target) {
+		if active != r.Data["uninstall_android_sha256"] || !regexp.MustCompile(`^[a-f0-9]{64}$`).MatchString(target) {
 			return nil, fault.New(fault.Recovery, "Android boot identity changed during interrupted uninstall / 中断卸载期间 Android 启动身份已变化")
 		}
 		if bytes.Equal(bc, original) {
 			// unchanged GPT, misc and Android: only the inactive boot write is retried
-			r["uninstall_retry_linux_sha256"] = target
-			delete(mapOf(r["effects"]), "uninstall-arm")
-			r["unsafe"] = false
+			r.Data["uninstall_retry_linux_sha256"] = target
+			delete(r.Effects, "uninstall-arm")
+			r.Unsafe = false
 			if err := u.ctx.Store.Save(r); err != nil {
 				return nil, err
 			}
@@ -1007,19 +1007,11 @@ func (u *uninstaller) recoverArm() (map[string]any, error) {
 			}
 		}
 	}
-	entry := map[string]any{"state": "done", "time": txn.Now(), "result": "verified by recovery readback"}
-	mapOf(r["effects"])["uninstall-arm"] = entry
-	completed, _ := r["completed"].([]any)
-	listed := false
-	for _, name := range completed {
-		listed = listed || name == "uninstall-arm"
-	}
-	if !listed {
-		r["completed"] = append(completed, "uninstall-arm")
-	}
-	r["unsafe"] = false
-	r["uninstall_armed"] = true
-	return entry, u.ctx.Store.Save(r)
+	r.Effects["uninstall-arm"] = &txn.Effect{State: "done", Time: txn.Now(), Result: "verified by recovery readback"}
+	r.Complete("uninstall-arm")
+	r.Unsafe = false
+	r.Data["uninstall_armed"] = true
+	return r.Effects["uninstall-arm"], u.ctx.Store.Save(r)
 }
 
 // finish verifies Android after the removal: userdata restored to the planned size, its filesystem
@@ -1030,7 +1022,7 @@ func (u *uninstaller) finish(device probe.Device) error {
 		return err
 	}
 	userdata := intField(device.Value("userdata_bytes"))
-	if device.Value("existing") == true || userdata != intField(mapOf(r["plan"])["android_bytes"]) {
+	if device.Value("existing") == true || userdata != intField(mapOf(r.Data["plan"])["android_bytes"]) {
 		return fault.New(fault.Recovery, "Android partition capacity was not restored / Android 分区容量未恢复")
 	}
 	preserving := strings.HasPrefix(stringValue(meta["action"]), "grow-")
@@ -1046,7 +1038,7 @@ func (u *uninstaller) finish(device probe.Device) error {
 		}
 	}
 	check.Set("expected_mapped_bytes", expected)
-	r["android_capacity_check"] = plain(check)
+	r.Data["android_capacity_check"] = plain(check)
 	text, _ := json.Marshal(check)
 	u.ctx.Log(string(text), "info", "capacity")
 	if preserving {
@@ -1060,18 +1052,18 @@ func (u *uninstaller) finish(device probe.Device) error {
 			return err
 		}
 		baseline := mapOf(meta["volume"])
-		if current, present := r["uninstall_current_volume"]; present {
+		if current, present := r.Data["uninstall_current_volume"]; present {
 			baseline = mapOf(current)
 		}
 		if !same(volume.Value("uuid"), baseline["uuid"]) {
 			return fault.New(fault.Recovery, "Preserved Android filesystem identity differs / 保留的 Android 文件系统身份不符")
 		}
 		if intField(volume.Value("mapped_bytes"))-intField(volume.Value("filesystem_bytes")) > 4<<20 {
-			r["uninstall_growth_pending"] = true
+			r.Data["uninstall_growth_pending"] = true
 			if err := u.ctx.Store.Save(r); err != nil {
 				return err
 			}
-			if action == "grow-android-f2fs" && plan.Truthy(r["uninstall_android_growth_attempted"]) {
+			if action == "grow-android-f2fs" && plan.Truthy(r.Data["uninstall_android_growth_attempted"]) {
 				details, err := u.growth().report()
 				if err != nil {
 					return err
@@ -1098,8 +1090,8 @@ func (u *uninstaller) finish(device probe.Device) error {
 	if err := u.finishBoot(device, bcb); err != nil {
 		return err
 	}
-	r["uninstall_growth_pending"] = false
-	remote := "/data/local/tmp/openwrt-uninstall-" + stringValue(r["id"])
+	r.Data["uninstall_growth_pending"] = false
+	remote := "/data/local/tmp/openwrt-uninstall-" + stringValue(r.ID)
 	// fixed file names in this removal's own staging folders; userdata is never removed recursively
 	if err := u.growth().cleanup(); err != nil {
 		switch fault.Of(err) {
@@ -1118,11 +1110,11 @@ func (u *uninstaller) finish(device probe.Device) error {
 			return err
 		}
 	}
-	decided := mapOf(r["plan"])
-	r["result"] = map[string]any{"uninstalled": true, "filesystem_bytes": size, "android_bytes": userdata,
+	decided := mapOf(r.Data["plan"])
+	r.Result = map[string]any{"uninstalled": true, "filesystem_bytes": size, "android_bytes": userdata,
 		"reclaimed_bytes": decided["reclaimed_bytes"], "released_bytes": decided["openwrt_bytes"],
 		"backup_directory": filepath.Join(u.ctx.Directory(), "backup"), "url": "", "temporary": false,
-		"prior_data_identity_changed": plan.Truthy(r["uninstall_identity_changed"])}
+		"prior_data_identity_changed": plan.Truthy(r.Data["uninstall_identity_changed"])}
 	return u.ctx.Stage("complete", "completed", nil)
 }
 
@@ -1173,7 +1165,7 @@ func (u *uninstaller) finishBoot(device probe.Device, bcb []byte) error {
 		hashes = append(hashes, fields[0])
 	}
 	source, target := hashes[0], hashes[1]
-	if source != r["uninstall_android_sha256"] {
+	if source != r.Data["uninstall_android_sha256"] {
 		// Magisk restored after a reset legitimately changes Android's boot: back that working image up
 		// before copying it to the other slot
 		backupDir := filepath.Join(u.ctx.Directory(), "backup")
@@ -1209,9 +1201,9 @@ func (u *uninstaller) finishBoot(device probe.Device, bcb []byte) error {
 		}
 	}
 	if source == target && bytes.Equal(bc, desired) && bytes.Equal(bcb, normalized) {
-		if entry := mapOf(mapOf(r["effects"])["uninstall-final-boot"]); len(entry) > 0 {
-			entry["state"], entry["result"] = "done", "verified by readback"
-			r["unsafe"] = false
+		if entry := r.Effects["uninstall-final-boot"]; entry != nil {
+			entry.State, entry.Result = "done", "verified by readback"
+			r.Unsafe = false
 			return u.ctx.Store.Save(r)
 		}
 		return nil
@@ -1219,7 +1211,7 @@ func (u *uninstaller) finishBoot(device probe.Device, bcb []byte) error {
 	if err := u.ctx.Stage("uninstall_restore_boot", "running", nil); err != nil {
 		return err
 	}
-	remote := "/data/local/tmp/openwrt-uninstall-" + stringValue(r["id"]) + "-finish"
+	remote := "/data/local/tmp/openwrt-uninstall-" + stringValue(r.ID) + "-finish"
 	if _, err := u.shell("umask 077; mkdir -p "+remote+"; chown 2000:2000 "+remote+"; chmod 700 "+remote, adb.DefaultTimeout); err != nil {
 		return err
 	}
@@ -1230,8 +1222,8 @@ func (u *uninstaller) finishBoot(device probe.Device, bcb []byte) error {
 	if err := pushChunks(u.ctx, c, local, remote+"/android-bc"); err != nil {
 		return err
 	}
-	if len(mapOf(mapOf(r["effects"])["uninstall-final-boot"])) > 0 {
-		delete(mapOf(r["effects"]), "uninstall-final-boot")
+	if r.Effects["uninstall-final-boot"] != nil {
+		delete(r.Effects, "uninstall-final-boot")
 		u.ctx.Log("Retrying verified inactive Android boot restoration; no partition/reset replay", "info", "recovery")
 	}
 	guard, update := "", ""
@@ -1275,25 +1267,25 @@ func (u *uninstaller) rearmGrowth(device probe.Device) (bool, error) {
 		return false, err
 	}
 	baseline := mapOf(meta["volume"])
-	if current, present := r["uninstall_current_volume"]; present {
+	if current, present := r.Data["uninstall_current_volume"]; present {
 		baseline = mapOf(current)
 	}
-	android := intField(mapOf(r["plan"])["android_bytes"])
+	android := intField(mapOf(r.Data["plan"])["android_bytes"])
 	if !same(volume.Value("uuid"), baseline["uuid"]) {
 		// the GPT removal is complete: a new Android filesystem is checked as it is, never against an old
 		// checkpoint forever; a short F2FS gets stock Android's worker for its live identity
 		if intField(volume.Value("filesystem_bytes")) < android-(4<<20) && action != "grow-android-f2fs" {
 			return false, fault.New(fault.Recovery, "Current Android filesystem needs a new offline growth plan / 当前 Android 文件系统需要重新生成离线扩容计划")
 		}
-		r["uninstall_identity_changed"] = true
+		r.Data["uninstall_identity_changed"] = true
 		u.ctx.Log("Android filesystem identity differs from the old checkpoint; verifying the current filesystem. Earlier data preservation cannot be confirmed. / Android 文件系统与旧检查点不同，按当前文件系统继续核验，无法确认此前的数据保留情况。", "warning", "uninstall")
 	}
-	r["uninstall_current_volume"] = plain(volume)
+	r.Data["uninstall_current_volume"] = plain(volume)
 	if err := u.ctx.Store.Save(r); err != nil {
 		return false, err
 	}
 	if intField(volume.Value("filesystem_bytes")) >= android-(4<<20) {
-		r["uninstall_growth_pending"] = false
+		r.Data["uninstall_growth_pending"] = false
 		return false, u.ctx.Store.Save(r)
 	}
 	if action == "grow-android-f2fs" {
@@ -1309,7 +1301,7 @@ func (u *uninstaller) rearmGrowth(device probe.Device) (bool, error) {
 		return false, err
 	}
 	rows := pystr.SplitLines(out)
-	expected := [2]any{r["uninstall_android_sha256"], r["uninstall_boot_sha256"]}
+	expected := [2]any{r.Data["uninstall_android_sha256"], r.Data["uninstall_boot_sha256"]}
 	identity := len(rows) == 2
 	for i := 0; identity && i < 2; i++ {
 		fields := pystr.Split(rows[i])
@@ -1322,21 +1314,20 @@ func (u *uninstaller) rearmGrowth(device probe.Device) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	effects := mapOf(r["effects"])
-	effect := mapOf(effects["uninstall-grow-rearm"])
-	savedTrial, _ := hex.DecodeString(stringValue(r["uninstall_growth_trial"]))
+	effect := r.Effects["uninstall-grow-rearm"]
+	savedTrial, _ := hex.DecodeString(stringValue(r.Data["uninstall_growth_trial"]))
 	var before, trial []byte
-	if len(effect) > 0 && (effect["state"] != "done" || bytes.Equal(current, savedTrial)) {
-		before, _ = hex.DecodeString(stringValue(r["uninstall_growth_before_bc"]))
+	if effect != nil && (effect.State != "done" || bytes.Equal(current, savedTrial)) {
+		before, _ = hex.DecodeString(stringValue(r.Data["uninstall_growth_before_bc"]))
 		trial = savedTrial
 		if bytes.Equal(current, trial) {
-			effect["state"], effect["result"] = "done", "verified by readback"
-			r["unsafe"] = false
+			effect.State, effect.Result = "done", "verified by readback"
+			r.Unsafe = false
 		} else if !bytes.Equal(current, before) {
 			return false, fault.New(fault.Recovery, "Unconfirmed growth boot control; keep backups / 扩容启动控制写入尚未确认，请保留备份恢复")
 		} else {
-			delete(effects, "uninstall-grow-rearm")
-			r["unsafe"] = false
+			delete(r.Effects, "uninstall-grow-rearm")
+			r.Unsafe = false
 			if err := u.ctx.Store.Save(r); err != nil {
 				return false, err
 			}
@@ -1346,14 +1337,14 @@ func (u *uninstaller) rearmGrowth(device probe.Device) (bool, error) {
 		if trial, err = boot.TrialControl(before, slot); err != nil {
 			return false, err
 		}
-		r["uninstall_growth_before_bc"], r["uninstall_growth_trial"] = hex.EncodeToString(before), hex.EncodeToString(trial)
-		delete(effects, "uninstall-grow-rearm")
+		r.Data["uninstall_growth_before_bc"], r.Data["uninstall_growth_trial"] = hex.EncodeToString(before), hex.EncodeToString(trial)
+		delete(r.Effects, "uninstall-grow-rearm")
 		if err := u.ctx.Store.Save(r); err != nil {
 			return false, err
 		}
 	}
 	if !bytes.Equal(current, trial) {
-		remote := "/data/local/tmp/openwrt-uninstall-" + stringValue(r["id"]) + "-grow"
+		remote := "/data/local/tmp/openwrt-uninstall-" + stringValue(r.ID) + "-grow"
 		if _, err := u.shell("umask 077; mkdir -p "+remote+"; chown 2000:2000 "+remote+"; chmod 700 "+remote, adb.DefaultTimeout); err != nil {
 			return false, err
 		}
@@ -1380,7 +1371,7 @@ func (u *uninstaller) rearmGrowth(device probe.Device) (bool, error) {
 			return false, err
 		}
 	}
-	r["uninstall_wait_boot_id"] = device.Value("boot_id")
+	r.Data["uninstall_wait_boot_id"] = device.Value("boot_id")
 	if err := u.ctx.Stage("uninstall_offline", "waiting_device", map[string]any{"reboot_manually": false}); err != nil {
 		return false, err
 	}

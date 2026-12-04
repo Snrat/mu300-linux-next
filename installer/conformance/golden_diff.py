@@ -11,6 +11,8 @@ Every difference between the old and the new files must be allowed:
   --allow kind:K           observations of kind K may change, appear or disappear
   --allow added:K          observations of kind K may appear
   --allow removed:K        observations of kind K may disappear
+  --allow added-match:RE   observations whose line RE finds may appear
+  --allow removed-match:RE observations whose line RE finds may disappear
   --allow path:K:REGEX     in observations of kind K, the values at the JSON paths REGEX matches in full
                            (as compare.paths writes them, e.g. record.plan.target or data.result[0].id)
                            may change, appear or disappear
@@ -35,12 +37,17 @@ import compare  # noqa: E402
 class Rules:
     def __init__(self, allow=(), rename=(), replace=()):
         self.kinds, self.added, self.removed, self.paths = set(), set(), set(), []
+        self.added_match, self.removed_match = [], []
         self.removed_scenario = False
         for spec in allow:
             if spec == 'removed-scenario':
                 self.removed_scenario = True
             elif spec.startswith('kind:'):
                 self.kinds.add(spec[5:])
+            elif spec.startswith('added-match:'):
+                self.added_match.append(re.compile(spec[len('added-match:'):]))
+            elif spec.startswith('removed-match:'):
+                self.removed_match.append(re.compile(spec[len('removed-match:'):]))
             elif spec.startswith('added:'):
                 self.added.add(spec[6:])
             elif spec.startswith('removed:'):
@@ -84,6 +91,12 @@ class Rules:
             line = compare.dumps(self.renamed(json.loads(line)))
         return line
 
+    def may_remove(self, line):
+        return kind_of(line) in self.kinds | self.removed or any(p.search(line) for p in self.removed_match)
+
+    def may_add(self, line):
+        return kind_of(line) in self.kinds | self.added or any(p.search(line) for p in self.added_match)
+
     def change_allowed(self, kind, path):
         return kind in self.kinds or any(k == kind and p.fullmatch(path) for k, p in self.paths)
 
@@ -108,8 +121,11 @@ def check(name, old, new, rules):
         for a, b in zip(before[:paired], after[:paired]):
             ka, kb = kind_of(a), kind_of(b)
             if ka != kb:
-                if not (ka in rules.kinds | rules.removed and kb in rules.kinds | rules.added):
-                    problems.append(f'{name}: observation {i1 + 1} changed kind {ka} -> {kb}')
+                # not one observation changed: one went, another came
+                if not rules.may_remove(a):
+                    problems.append(f'{name}: removed {compare.clip(a, 300)}')
+                if not rules.may_add(b):
+                    problems.append(f'{name}: added {compare.clip(b, 300)}')
                 continue
             differ = compare.paths(json.loads(a), json.loads(b))
             bad = [p for p in differ if not rules.change_allowed(ka, p)]
@@ -117,10 +133,10 @@ def check(name, old, new, rules):
                 problems.append(f'{name}: {ka} observation {i1 + 1} differs at ' + ', '.join(bad[:8]) +
                                 '\n  before ' + compare.clip(a, 300) + '\n  after  ' + compare.clip(b, 300))
         for a in before[paired:]:
-            if kind_of(a) not in rules.kinds | rules.removed:
+            if not rules.may_remove(a):
                 problems.append(f'{name}: removed {compare.clip(a, 300)}')
         for b in after[paired:]:
-            if kind_of(b) not in rules.kinds | rules.added:
+            if not rules.may_add(b):
                 problems.append(f'{name}: added {compare.clip(b, 300)}')
     return problems
 

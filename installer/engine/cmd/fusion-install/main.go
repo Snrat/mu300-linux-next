@@ -627,16 +627,16 @@ func backup(svc *service.Service, out *output, serial string, allowUnsigned bool
 	}}
 	client.Log = func(message string) { ctx.Log(message, "debug", "transport") }
 	if err := service.Backup(ctx, client, device); err != nil {
-		ctx.Record["error"] = map[string]any{"message": err.Error()}
+		ctx.Record.Error = map[string]any{"message": err.Error()}
 		ctx.Stage("backup", "failed", nil)
 		return 0, err
 	}
 	directory := filepath.Join(ctx.Directory(), "backup")
-	ctx.Record["result"] = map[string]any{"backup_directory": directory}
+	ctx.Record.Result = map[string]any{"backup_directory": directory}
 	if err := ctx.Stage("complete", "completed", nil); err != nil {
 		return 0, err
 	}
 	out.say("Backups / 备份: %s", directory)
-	return out.done("completed", exitCompleted, "", map[string]any{"transaction": record["id"],
+	return out.done("completed", exitCompleted, "", map[string]any{"transaction": record.ID,
 		"result": map[string]any{"backup_directory": directory}}), nil
 }

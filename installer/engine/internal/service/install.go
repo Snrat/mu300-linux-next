@@ -36,7 +36,7 @@ func (h installHost) Stage(stage string) error { return h.ctx.Stage(stage, "runn
 // Reboot is adapter.reboot: the record waits for the device before the restart is requested.
 func (h installHost) Reboot() error {
 	stage := "openwrt_boot"
-	if plan.Truthy(mapOf(h.ctx.Record["plan"])["two_stage"]) {
+	if plan.Truthy(mapOf(h.ctx.Record.Data["plan"])["two_stage"]) {
 		stage = "android_boot"
 	}
 	return h.ctx.Stage(stage, "waiting_device", map[string]any{"reboot_manually": false})
@@ -67,7 +67,7 @@ func (h installHost) ApproveModel(model, board, platform, name string, warning *
 }
 
 func (h installHost) ValidatePlan(target string, wipe bool, capacity int64, gapStart *int64) error {
-	decided := mapOf(h.ctx.Record["plan"])
+	decided := mapOf(h.ctx.Record.Data["plan"])
 	if target != decided["target"] || wipe != plan.Truthy(decided["wipe"]) ||
 		fmt.Sprint(capacity) != fmt.Sprint(normalize(decided["openwrt_bytes"])) ||
 		gapStart != nil && fmt.Sprint(*gapStart) != fmt.Sprint(normalize(decided["gap_start"])) {
@@ -80,10 +80,10 @@ func (h installHost) ValidatePlan(target string, wipe bool, capacity int64, gapS
 // is copied, under the installer's names, into legacy-backups/<time>-<CID end> with the storage identity.
 func (h installHost) LegacyBackup(inventory storage.Inventory, serial, slot string) (string, error) {
 	r := h.ctx.Record
-	if serial != mapOf(r["device"])["serial"] {
+	if serial != mapOf(r.Data["device"])["serial"] {
 		return "", fault.New(fault.Invalid, "Backup device differs from the saved transaction")
 	}
-	expected := mapOf(mapOf(r["device"])["storage"])
+	expected := mapOf(mapOf(r.Data["device"])["storage"])
 	for _, k := range []string{"CID", "NODE", "START", "SIZE", "DISK_SIZE"} {
 		if fmt.Sprint(normalize(inventory.Value(k))) != fmt.Sprint(normalize(expected[k])) {
 			return "", fault.New(fault.Invalid, "Storage changed since the verified backup / 分区与已校验备份不一致")
@@ -116,7 +116,7 @@ func (h installHost) LegacyBackup(inventory storage.Inventory, serial, slot stri
 	// After an online resize the installer's preflight needs today's approved GPT; the main backup remains
 	// the pre-resize baseline for recovery and uninstallation.
 	snapshots := map[string][]byte{}
-	if job, ok := r["online_shrink"]; ok && job != nil && len(mapOf(job)) > 0 {
+	if job, ok := r.Data["online_shrink"]; ok && job != nil && len(mapOf(job)) > 0 {
 		var original [2][]byte
 		for i, name := range []string{"gpt-first.bin", "gpt-last.bin"} {
 			data, err := os.ReadFile(filepath.Join(source, name))
@@ -185,11 +185,11 @@ func (h installHost) NoteHotspot(p mu300.Hotspot) error {
 	if p.Source == "generated" {
 		hotspot["ssid_pattern"] = p.SSIDPattern
 	}
-	r["hotspot"] = hotspot
+	r.Data["hotspot"] = hotspot
 	if p.Generated {
-		secrets := mapOf(r["secrets"])
+		secrets := mapOf(r.Data["secrets"])
 		secrets["wifi_key"] = p.Key
-		r["secrets"] = secrets
+		r.Data["secrets"] = secrets
 	}
 	return h.ctx.Store.Save(r)
 }
@@ -205,25 +205,25 @@ func (h installHost) Saved(path, phase, token string) error {
 	if resolved, err := filepath.EvalSymlinks(path); err == nil {
 		path = resolved
 	}
-	h.ctx.Record["legacy"] = path
-	h.ctx.Record["legacy_phase"] = phase
+	h.ctx.Record.Data["legacy"] = path
+	h.ctx.Record.Data["legacy_phase"] = phase
 	return h.ctx.Store.Save(h.ctx.Record)
 }
 
 func (h installHost) GenericDevice() map[string]any {
-	if device, ok := h.ctx.Record["generic_device"].(map[string]any); ok {
+	if device, ok := h.ctx.Record.Data["generic_device"].(map[string]any); ok {
 		return device
 	}
 	return nil
 }
 
 func (h installHost) SetGenericDevice(identity map[string]any) error {
-	h.ctx.Record["generic_device"] = identity
+	h.ctx.Record.Data["generic_device"] = identity
 	return h.ctx.Store.Save(h.ctx.Record)
 }
 
 func (h installHost) EffectDone(name string) bool {
-	return mapOf(mapOf(h.ctx.Record["effects"])[name])["state"] == "done"
+	return h.ctx.Record.Done(name)
 }
 
 func (h installHost) Directory() string { return h.ctx.Directory() }
@@ -278,7 +278,7 @@ func ordered(value, template any) any {
 // recordDevice is the record's saved device (what the backup describes in identity.json), its keys in the
 // order the probe makes them as Python keeps them, and its storage inventory as the probe gives it
 // (numbers as integers). FRESH is this operation's probe of the same device.
-func recordDevice(r txn.Record, fresh probe.Device) (probe.Device, error) {
+func recordDevice(r *txn.Record, fresh probe.Device) (probe.Device, error) {
 	text, err := json.Marshal(fresh)
 	if err != nil {
 		return nil, err
@@ -287,7 +287,7 @@ func recordDevice(r txn.Record, fresh probe.Device) (probe.Device, error) {
 	if err != nil {
 		return nil, err
 	}
-	device, ok := ordered(mapOf(r["device"]), template).(*omap.Map)
+	device, ok := ordered(mapOf(r.Data["device"]), template).(*omap.Map)
 	if !ok {
 		return nil, fault.New(fault.Invalid, "The record has no device")
 	}
@@ -312,11 +312,10 @@ func recordDevice(r txn.Record, fresh probe.Device) (probe.Device, error) {
 func (s *Service) install(ctx *txn.Context, fresh probe.Device) (bool, error) {
 	e := &s.run
 	r := ctx.Record
-	method, _ := mapOf(r["choices"])["method"].(string)
-	effects := mapOf(r["effects"])
-	rootDone := mapOf(effects["root-part-write"])["state"] == "done"
-	resumable := method == "reinstall" && plan.Truthy(mapOf(r["package"])["boot_payload"]) && plan.Truthy(r["generic_device"]) && rootDone
-	for name := range effects {
+	method, _ := mapOf(r.Data["choices"])["method"].(string)
+	rootDone := r.Done("root-part-write")
+	resumable := method == "reinstall" && plan.Truthy(mapOf(r.Data["package"])["boot_payload"]) && plan.Truthy(r.Data["generic_device"]) && rootDone
+	for name := range r.Effects {
 		if !strings.HasPrefix(name, "backup") && !resumable {
 			return false, fault.New(fault.Recovery, "Interrupted installation has no verified resume marker; export backups for recovery / 写入中断且无可验证续装标记，请导出备份进行恢复")
 		}
@@ -331,7 +330,7 @@ func (s *Service) install(ctx *txn.Context, fresh probe.Device) (bool, error) {
 	if err := ctx.Stage("prepare", "running", nil); err != nil {
 		return false, err
 	}
-	root, _ := mapOf(r["package"])["path"].(string)
+	root, _ := mapOf(r.Data["package"])["path"].(string)
 	p, err := mu300.OpenPackage(root)
 	if err != nil {
 		return false, err
@@ -340,21 +339,21 @@ func (s *Service) install(ctx *txn.Context, fresh probe.Device) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	size := float64(planInt(mapOf(r["plan"])["openwrt_bytes"])) / (1 << 30)
+	size := float64(planInt(mapOf(r.Data["plan"])["openwrt_bytes"])) / (1 << 30)
 	return mu300.Install(a, p, method, size)
 }
 
 // installArgs are adapter.args_for's options of RECORD.
-func installArgs(r txn.Record) mu300.Args {
-	choices := mapOf(r["choices"])
+func installArgs(r *txn.Record) mu300.Args {
+	choices := mapOf(r.Data["choices"])
 	grow, present := choices["grow"]
-	args := mu300.Args{GrowFS: !present || plan.Truthy(grow), FormatUserdata: plan.Truthy(mapOf(r["plan"])["wipe"])}
-	args.Serial, _ = mapOf(r["device"])["serial"].(string)
-	args.WifiKey, _ = mapOf(r["secrets"])["wifi_key"].(string)
+	args := mu300.Args{GrowFS: !present || plan.Truthy(grow), FormatUserdata: plan.Truthy(mapOf(r.Data["plan"])["wipe"])}
+	args.Serial, _ = mapOf(r.Data["device"])["serial"].(string)
+	args.WifiKey, _ = mapOf(r.Data["secrets"])["wifi_key"].(string)
 	args.SSID, _ = choices["hotspot_ssid"].(string)
 	args.APN, _ = choices["apn"].(string)
-	args.Extensions = stagedExtensions(r["extensions"])
-	args.Profile, _ = mapOf(r["package"])["profile"].(string)
+	args.Extensions = stagedExtensions(r.Data["extensions"])
+	args.Profile, _ = mapOf(r.Data["package"])["profile"].(string)
 	return args
 }
 
@@ -387,7 +386,7 @@ func (s *Service) resume(ctx *txn.Context, method, path string) (bool, error) {
 		}
 		return false, nil
 	}
-	root, _ := mapOf(r["package"])["path"].(string)
+	root, _ := mapOf(r.Data["package"])["path"].(string)
 	p, err := mu300.OpenPackage(root)
 	if err != nil {
 		return false, err
