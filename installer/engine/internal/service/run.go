@@ -774,7 +774,6 @@ func (s *Service) processDeviceReboot(ctx *txn.Context) error {
 		}
 		e.mu.Unlock()
 	}()
-	submitted := false
 	err := func() error {
 		if err := ctx.Boundary(); err != nil {
 			return err
@@ -802,31 +801,17 @@ func (s *Service) processDeviceReboot(ctx *txn.Context) error {
 			return err
 		}
 		ctx.Log("Requesting ADB reboot of the verified installation device / 正在请求已核验设备通过 ADB 重启", "debug", "reboot")
-		submitted = true
-		_, err = e.client.Call(15*time.Second, true, "reboot")
+		lost, err := e.client.Reboot()
+		if lost {
+			ctx.Log("ADB disconnected after the reboot request; waiting for OpenWrt / 重启请求后 ADB 已断开，等待 OpenWrt", "debug", "reboot")
+		}
 		return err
 	}()
 	if err == nil || fault.Of(err) == fault.Cancelled {
 		return err
 	}
-	text := strings.ToLower(err.Error())
-	lost := submitted && (fault.Of(err) == fault.CommandTimeout || transportError(err) &&
-		containsAny(text, "closed", "offline", "not found", "no devices", "reset", "eof", "disconnected"))
-	if lost {
-		ctx.Log("ADB disconnected after the reboot request; waiting for OpenWrt / 重启请求后 ADB 已断开，等待 OpenWrt", "debug", "reboot")
-		return nil
-	}
 	r.Data["adb_reboot_requested"] = false
 	return s.openwrtWaitStage(ctx, err.Error(), "")
-}
-
-func containsAny(text string, words ...string) bool {
-	for _, w := range words {
-		if strings.Contains(text, w) {
-			return true
-		}
-	}
-	return false
 }
 
 var rootDevice = regexp.MustCompile(`^/dev/(?:block/)?(?:mmcblk\d+(?:p\d+)?|sd[a-z]+(?:[1-9][0-9]*)?|loop\d+)$`)

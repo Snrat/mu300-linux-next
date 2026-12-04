@@ -283,15 +283,8 @@ func (g growthWorker) stage(device probe.Device, volume *omap.Map) error {
 	if err := ctx.Stage(op+"_offline", "waiting_device", map[string]any{"reboot_manually": false}); err != nil {
 		return err
 	}
-	if _, err := c.Call(adb.DefaultTimeout, true, "reboot"); err != nil {
-		switch fault.Of(err) {
-		case fault.Connection, fault.Command, fault.IO, fault.Timeout, fault.CommandTimeout:
-			ctx.Log("Expected ADB loss during one-shot Android pre-mount growth", "info", "uninstall")
-		default:
-			return err
-		}
-	}
-	return nil
+	_, err = c.Reboot()
+	return err
 }
 
 // report is the maintenance boot's result and logs, as Android kept them.

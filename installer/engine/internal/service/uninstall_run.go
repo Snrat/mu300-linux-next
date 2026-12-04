@@ -671,15 +671,8 @@ func (u *uninstaller) arm(device probe.Device) error {
 	if err := u.ctx.Stage("uninstall_offline", "waiting_device", map[string]any{"reboot_manually": false}); err != nil {
 		return err
 	}
-	if _, err := c.Call(adb.DefaultTimeout, true, "reboot"); err != nil {
-		switch fault.Of(err) {
-		case fault.Connection, fault.Command, fault.IO, fault.CommandTimeout:
-			u.ctx.Log("Expected ADB loss after the verified offline uninstall request", "info", "uninstall")
-		default:
-			return err
-		}
-	}
-	return nil
+	_, err = c.Reboot()
+	return err
 }
 
 func stringValue(v any) string { s, _ := v.(string); return s }
@@ -858,13 +851,8 @@ func (u *uninstaller) run() error {
 			if err := u.ctx.Stage("uninstall_offline", "waiting_device", map[string]any{"reboot_manually": false}); err != nil {
 				return err
 			}
-			if _, err := u.client().Call(adb.DefaultTimeout, true, "reboot"); err != nil {
-				switch fault.Of(err) {
-				case fault.Connection, fault.Command, fault.IO, fault.Timeout, fault.CommandTimeout:
-					u.ctx.Log("Expected ADB loss returning from Android growth maintenance", "info", "uninstall")
-				default:
-					return err
-				}
+			if _, err := u.client().Reboot(); err != nil {
+				return err
 			}
 			return u.run()
 		}
@@ -1375,13 +1363,8 @@ func (u *uninstaller) rearmGrowth(device probe.Device) (bool, error) {
 	if err := u.ctx.Stage("uninstall_offline", "waiting_device", map[string]any{"reboot_manually": false}); err != nil {
 		return false, err
 	}
-	if _, err := c.Call(adb.DefaultTimeout, true, "reboot"); err != nil {
-		switch fault.Of(err) {
-		case fault.Connection, fault.Command, fault.IO, fault.CommandTimeout:
-			u.ctx.Log("Expected reconnect after resuming verified offline growth", "info", "uninstall")
-		default:
-			return false, err
-		}
+	if _, err := c.Reboot(); err != nil {
+		return false, err
 	}
 	return true, nil
 }

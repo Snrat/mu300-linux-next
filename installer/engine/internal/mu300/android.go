@@ -81,7 +81,6 @@ type Android struct {
 
 	Serial, Model, Profile, Slot, Linux string
 	P, T, BB                            string // staging directory, its work directory, the staged busybox
-	su                                  bool
 
 	VendorChecksum string
 	GenericBase    []byte
@@ -104,12 +103,12 @@ func tokenHex(n int) string {
 // staging directory (Android.__init__).
 func NewAndroid(client *adb.Client, host Host, root string, args Args) (*Android, error) {
 	a := &Android{Client: client, Host: host, Root: root, Args: args}
-	out, err := client.LegacyCall(adb.LegacyTimeout, "devices", "-l")
+	out, err := client.Call(adb.DefaultTimeout, true, "devices", "-l")
 	if err != nil {
 		return nil, err
 	}
 	var serials []string
-	for _, line := range pystr.SplitLines(adb.Decode(out)) {
+	for _, line := range pystr.SplitLines(out) {
 		if fields := pystr.Split(line); len(fields) >= 2 && fields[1] == "device" {
 			serials = append(serials, fields[0])
 		}
@@ -132,12 +131,21 @@ func NewAndroid(client *adb.Client, host Host, root string, args Args) (*Android
 	if a.Client.Serial != a.Serial {
 		return nil, fault.New(fault.Invalid, "Binary read device differs from the selected device")
 	}
+	// the root shell: the plain one when it is root, su otherwise (unless the probe already verified one)
 	id, err := a.Shell("id -u", false)
 	if err != nil {
 		return nil, err
 	}
-	if pystr.Strip(id) != "0" {
-		a.su = true
+	if pystr.Strip(id) == "0" {
+		if client.Su == nil {
+			plain := ""
+			client.Su = &plain
+		}
+	} else {
+		if client.Su == nil || *client.Su == "" {
+			su := "su"
+			client.Su = &su
+		}
 		if id, err = a.Shell("id -u", true); err != nil {
 			return nil, err
 		}
@@ -197,9 +205,9 @@ func pyList(items []string) string {
 	return "[" + strings.Join(quoted, ", ") + "]"
 }
 
-// Shell runs SCRIPT through su when ROOT (and the plain shell is not root), else the plain shell.
+// Shell runs SCRIPT in the verified root shell when ROOT, else the plain shell; a storage step may take long.
 func (a *Android) Shell(script string, root bool) (string, error) {
-	return a.Client.LegacyShell(script, root, a.su, adb.LegacyTimeout)
+	return a.Client.Shell(script, root, adb.LongTimeout)
 }
 
 func firstField(text string) (string, error) {
@@ -233,83 +241,7 @@ func (a *Android) Push(local, name string) (string, error) {
 }
 
 func (a *Android) pushChunks(local, remote string) error {
-	info, err := os.Stat(local)
-	if err != nil {
-		return err
-	}
-	total, since := info.Size(), time.Now()
-	if _, err := a.Shell("rm -f "+pystr.ShlexQuote(remote), true); err != nil {
-		return err
-	}
-	source, err := os.Open(local)
-	if err != nil {
-		return err
-	}
-	defer source.Close()
-	temp, err := os.MkdirTemp("", "fusion-push-")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(temp)
-	chunkPath := filepath.Join(temp, "chunk")
-	part := remote + ".upload-chunk"
-	buffer := make([]byte, 8<<20)
-	var done int64
-	for {
-		n, err := io.ReadFull(source, buffer)
-		if n == 0 {
-			break
-		}
-		if err != nil && err != io.ErrUnexpectedEOF {
-			return err
-		}
-		if err := a.Host.Boundary(); err != nil {
-			return err
-		}
-		chunk := buffer[:n]
-		if err := os.WriteFile(chunkPath, chunk, 0o600); err != nil {
-			return err
-		}
-		if _, err := a.Client.LegacyCall(adb.LegacyTimeout, "push", chunkPath, part); err != nil {
-			return err
-		}
-		out, err := a.Shell("sha256sum "+pystr.ShlexQuote(part), true)
-		if err != nil {
-			return err
-		}
-		got, err := firstField(out)
-		if err != nil {
-			return err
-		}
-		sum := sha256.Sum256(chunk)
-		if got != hex.EncodeToString(sum[:]) {
-			return fault.New(fault.Invalid, "Transfer chunk checksum failed / 传输块校验失败")
-		}
-		if _, err := a.Shell("cat "+pystr.ShlexQuote(part)+" >> "+pystr.ShlexQuote(remote)+" && rm -f "+pystr.ShlexQuote(part), true); err != nil {
-			return err
-		}
-		done += int64(n)
-		a.Host.Transfer(filepath.Base(local), done, total, since)
-		if n < len(buffer) {
-			break
-		}
-	}
-	out, err := a.Shell("sha256sum "+pystr.ShlexQuote(remote), true)
-	if err != nil {
-		return err
-	}
-	got, err := firstField(out)
-	if err != nil {
-		return err
-	}
-	want, _, err := fileDigest(local)
-	if err != nil {
-		return err
-	}
-	if got != want {
-		return fault.New(fault.Invalid, "Transfer checksum failed / 传输校验失败")
-	}
-	return nil
+	return a.Client.PushChunks(local, remote, adb.LongTimeout, adb.Upload{Boundary: a.Host.Boundary, Progress: a.Host.Transfer})
 }
 
 // Put uploads DATA as NAME (through a temporary file named upload).

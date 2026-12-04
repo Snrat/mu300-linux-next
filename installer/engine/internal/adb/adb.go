@@ -29,8 +29,12 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 )
 
-// DefaultTimeout is transport.Adb.call's.
+// DefaultTimeout bounds an ordinary command.
 const DefaultTimeout = 20 * time.Second
+
+// LongTimeout bounds the installation's own storage work on the device: writing an image, building one,
+// a device script, a chunk of a large upload.
+const LongTimeout = 30 * time.Minute
 
 // Client runs adb for one device (Serial) or, without one, for the commands that need none.
 type Client struct {
@@ -101,8 +105,9 @@ func (c *Client) Command(args ...string) []string {
 	return append(command, args...)
 }
 
-// Call runs adb ARGS and returns its output (decoded, without CR). With check, a nonzero exit is an
-// AdbCommandError carrying the end of stderr (or stdout).
+// Call runs adb ARGS and returns its output (decoded, without CR). With check, a nonzero exit is a
+// fault.Command failure carrying the end of what the command wrote: stderr, then stdout (a device script
+// says why it refused on stdout).
 func (c *Client) Call(timeout time.Duration, check bool, args ...string) (string, error) {
 	argv := c.Command(args...)
 	label := "ADB " + strings.Join(quoteAll(args), " ")
@@ -125,23 +130,29 @@ func (c *Client) Call(timeout time.Duration, check bool, args ...string) (string
 		return "", fault.New(fault.Connection, "ADB could not run / 无法运行 ADB: %v", err)
 	}
 	if check && err != nil {
-		detail := stderr.Bytes()
-		if len(detail) == 0 {
-			detail = stdout.Bytes()
-		}
-		if len(detail) > 4000 {
-			detail = detail[len(detail)-4000:]
-		}
-		text := pystr.Strip(Decode(detail))
+		text := failureText(stderr.Bytes(), stdout.Bytes())
 		c.log("FAILED %s: exit %d %s", label, exit.ExitCode(), text)
 		if text != "" {
 			return "", fault.New(fault.Command, "ADB command failed / ADB 命令失败: %s", text)
 		}
-		return "", fault.New(fault.Command, "ADB command failed / ADB 命令失败")
+		return "", fault.New(fault.Command, "ADB command failed (exit %d); check the device connection / ADB 命令失败（退出码 %d），请检查设备连接",
+			exit.ExitCode(), exit.ExitCode())
 	}
 	out := strings.ReplaceAll(Decode(stdout.Bytes()), "\r", "")
 	c.log("END %s", label)
 	return out, nil
+}
+
+// failureText is what a failed command wrote, stderr then stdout, trimmed, at most its last 4000 bytes.
+func failureText(stderr, stdout []byte) string {
+	text := strings.TrimSpace(strings.TrimSpace(Decode(stderr)) + "\n" + strings.TrimSpace(Decode(stdout)))
+	if len(text) > 4000 {
+		text = text[len(text)-4000:]
+		for len(text) > 0 && !utf8.RuneStart(text[0]) {
+			text = text[1:]
+		}
+	}
+	return strings.ReplaceAll(text, "\r", "")
 }
 
 func quoteAll(args []string) []string {

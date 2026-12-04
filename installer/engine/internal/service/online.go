@@ -911,7 +911,7 @@ func (o *onlineShrink) run() error {
 			if err := o.ctx.Stage("android_boot", "waiting_device", nil); err != nil {
 				return err
 			}
-			if _, err := o.client().Call(adb.DefaultTimeout, true, "reboot"); err != nil {
+			if _, err := o.client().Reboot(); err != nil {
 				return err
 			}
 			return fault.New(fault.Pending, "")

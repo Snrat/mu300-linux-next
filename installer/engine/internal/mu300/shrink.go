@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/boot"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
@@ -97,12 +96,8 @@ func (a *Android) reboot() error {
 	if err := a.Host.Reboot(); err != nil {
 		return err
 	}
-	if _, err := a.Client.LegacyCall(30*time.Second, "reboot"); err != nil {
-		switch fault.Of(err) {
-		case fault.Failed, fault.Connection, fault.EOF:
-		default:
-			return err
-		}
+	if _, err := a.Client.Reboot(); err != nil {
+		return err
 	}
 	a.log("Reboot request sent / 已发送重启请求。")
 	return nil

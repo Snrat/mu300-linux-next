@@ -483,15 +483,8 @@ func (x *expander) reboot(device probe.Device) error {
 	if err := x.ctx.Stage("expand_offline", "waiting_device", map[string]any{"reboot_manually": false}); err != nil {
 		return err
 	}
-	if _, err := c.Call(30*time.Second, true, "reboot"); err != nil {
-		switch fault.Of(err) {
-		case fault.Connection, fault.Command, fault.IO, fault.Timeout, fault.CommandTimeout:
-			x.ctx.Log("Expected ADB loss during expansion restart", "info", "expand")
-		default:
-			return err
-		}
-	}
-	return nil
+	_, err := c.Reboot()
+	return err
 }
 
 // reset arms stock recovery's data wipe, explicitly authorized, and restarts.
