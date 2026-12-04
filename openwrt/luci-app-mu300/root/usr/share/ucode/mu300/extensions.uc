@@ -2,12 +2,15 @@
 // extension commands started in the background. Nothing runs unless the page asks; only fixed commands are started,
 // with an extension id that is checked against what is installed or offered. The one value from the page, the
 // catalog source, is checked and kept in uci (fusion_update.main.extensions_source), where fusion-update reads it.
+// An uploaded file (an extension package or an extension bundle) is checked first (extension-inspect-file); what it
+// offers this system is then installed by id. A switch to another extension of an installed one's group passes
+// --switch: the installed one is removed and its configuration deleted.
 'use strict';
 import * as fs from 'fs';
 import { cursor } from 'uci';
 
 const DEFAULT_SOURCE = 'https://github.com/Snrat/mu300-linux-next/releases/download/extensions/fusion-extensions.json';
-// where the page uploads a package (cgi-io, the ACL allows writing this one file)
+// where the page uploads a package or a bundle (cgi-io, the ACL allows writing this one file)
 const UPLOAD = '/mnt/mu300-disk/.fusion-update/upload-extension.fusion-ext.zip';
 const RE_ID = /^[a-z][a-z0-9_-]{0,31}$/;
 
@@ -76,6 +79,29 @@ function make(options) {
 		return type(list?.extensions) == 'object' ? list : null;
 	}
 
+	// what the uploaded file offers, as extension-inspect-file found it: only while that file is still the one it
+	// checked (same size and time; a new upload must be checked again)
+	function upload_info() {
+		let st = fs.stat(root + UPLOAD);
+		if (st?.type != 'file')
+			return null;
+		let info = read_json(state + '/extensions-upload.json');
+		if (type(info?.extensions) != 'object' || info?.file?.bytes != st.size || info?.file?.mtime != st.mtime)
+			return null;
+		return info;
+	}
+
+	function upload_rows(info) {
+		let rows = [];
+		for (let id in sort(keys(info.extensions))) {
+			let e = info.extensions[id];
+			push(rows, { id: id, name: e.name, group: e.group, version: e.version, bytes: e.bytes,
+				description: e.description, sources: e.sources, installed: e.installed, present: e.present,
+				conflict: e.conflict });
+		}
+		return rows;
+	}
+
 	function status() {
 		let current = read_json(state + '/extensions-status.json') ?? { stage: 'idle', result: '' };
 		let active = running(current);
@@ -107,11 +133,17 @@ function make(options) {
 		let last = read_json(records + '/last-install.json');
 		let tail = fs.readfile(log);
 		let lines = tail ? split(trim(tail), '\n') : [];
+		let info = upload_info();
 		return {
 			status: current, running: active, progress: progress,
 			installed: rows, offered: offered, pending: sort(pending),
 			last: type(last?.results) == 'array' ? last : null,
 			catalog: list ? { published: list.published, signer: list.signer, target: list.target } : null,
+			uploaded: fs.stat(root + UPLOAD)?.type == 'file',
+			upload: info ? { kind: info.kind, published: info.published, signer: info.signer, other: info.other,
+				extensions: upload_rows(info) } : null,
+			// a switch that could not be undone keeps the old extension's package and configuration for repair
+			switch_failed: fs.lstat(records + '/.switch-failed.json') != null,
 			source: source(), default_source: DEFAULT_SOURCE,
 			log: slice(lines, length(lines) > 30 ? length(lines) - 30 : 0)
 		};
@@ -127,11 +159,12 @@ function make(options) {
 			if (busy()) return { ok: false, error: 'busy' };
 			return { ok: start([bin, 'extensions']) };
 		},
-		install: function(id) {
+		// sw === true: replace the installed extension of its group (deleting that one's configuration)
+		install: function(id, sw) {
 			if (!valid_id(id)) return { ok: false, error: 'invalid_id' };
 			if (busy()) return { ok: false, error: 'busy' };
 			if ((catalog()?.extensions ?? {})[id] == null) return { ok: false, error: 'not_offered' };
-			return { ok: start([bin, 'extension-install', id]) };
+			return { ok: start([bin, 'extension-install', id, ...(sw === true ? ['--switch'] : [])]) };
 		},
 		remove: function(id) {
 			if (!valid_id(id)) return { ok: false, error: 'invalid_id' };
@@ -139,10 +172,19 @@ function make(options) {
 			if (installed()[id] == null) return { ok: false, error: 'not_installed' };
 			return { ok: start([bin, 'extension-remove', id]) };
 		},
-		install_upload: function() {
+		inspect_upload: function() {
 			if (busy()) return { ok: false, error: 'busy' };
 			if (fs.stat(root + UPLOAD)?.type != 'file') return { ok: false, error: 'no_upload' };
-			return { ok: start([bin, 'extension-install-file', UPLOAD]) };
+			return { ok: start([bin, 'extension-inspect-file', UPLOAD]) };
+		},
+		install_upload: function(id, sw) {
+			if (!valid_id(id)) return { ok: false, error: 'invalid_id' };
+			if (busy()) return { ok: false, error: 'busy' };
+			if (fs.stat(root + UPLOAD)?.type != 'file') return { ok: false, error: 'no_upload' };
+			let info = upload_info();
+			if (info == null) return { ok: false, error: 'not_inspected' };
+			if (info.extensions[id] == null) return { ok: false, error: 'not_offered' };
+			return { ok: start([bin, 'extension-install-file', UPLOAD, id, ...(sw === true ? ['--switch'] : [])]) };
 		},
 		set_source: function(url) {
 			let c = uci();

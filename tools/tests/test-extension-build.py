@@ -4,6 +4,7 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+import runpy
 import sys
 import tarfile
 import tempfile
@@ -301,6 +302,15 @@ class Packaging(unittest.TestCase):
         recipe = be.load_recipe('openclash')
         self.assertNotIn('patches', be.build_manifest(recipe, self.apks))
         self.assertEqual(be.patch_members(recipe), {})
+
+    def test_output_is_named_as_the_catalog_and_the_bundle_name_it(self):
+        # extensions-index refuses a package of another name, and a bundle holds the packages by these names
+        catalog = runpy.run_path(str(TOP / 'installer/backend/fusion_extensions.py'))
+        for ident in IDS:
+            with self.subTest(ident):
+                recipe = be.load_recipe(ident)
+                self.assertEqual(be.package_filename(recipe), catalog['file_name'](ident, be.recipe_version(recipe)))
+                self.assertNotIn('/', be.package_filename(recipe))
 
     def test_package_is_reproducible(self):
         a, b = self.dir / 'a.fusion-ext.zip', self.dir / 'b.fusion-ext.zip'

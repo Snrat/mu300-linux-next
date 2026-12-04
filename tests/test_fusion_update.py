@@ -823,6 +823,11 @@ class Extensions(Device):
         return serve(self, site).replace('fusion-index.json', 'fusion-extensions.json')
 
     def test_update_hands_the_kept_package_to_the_new_system(self):
+        # what a switch that could not be undone left for repair stays with the old system
+        old = self.disk / 'openwrt/etc/mu300/extensions'
+        (old / '.switch/saved/etc/config').mkdir(parents=True)
+        (old / '.switch/saved/etc/config/beta').write_text('saved\n')
+        (old / '.switch-failed.json').write_text('{}\n')
         # started the way the System update page starts it (rpcd's umask 077)
         result = self.apply(before='umask 077; ')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -830,6 +835,9 @@ class Extensions(Device):
         new = self.disk / 'openwrt'
         for directory in (new, new / 'etc/mu300/extensions/pending', new / 'etc/alpha'):
             self.assertEqual(directory.stat().st_mode & 0o777, 0o755, directory)
+        for stale in ('.switch', '.switch-failed.json'):
+            self.assertFalse((new / 'etc/mu300/extensions' / stale).exists(), stale)
+            self.assertTrue((self.disk / 'openwrt.old/etc/mu300/extensions' / stale).exists(), stale)
         result = self.run_updater('OPERATION=rollback; rollback')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         ext = self.disk / 'openwrt/etc/mu300/extensions'
@@ -871,6 +879,19 @@ class Extensions(Device):
         self.assertFalse((self.disk / 'openwrt.new').exists())
         self.assertEqual(self.boot(), self.installed_boot)
         self.assertEqual(self.status()['result'], 'failed')
+
+    def test_an_interrupted_extension_switch_stops_the_update_before_any_change(self):
+        # until mu300-ext finishes or undoes it, the records do not say which extensions are installed
+        for name in ('.switch.json', '.transaction.json'):
+            with self.subTest(name):
+                marker = self.disk / 'openwrt/etc/mu300/extensions' / name
+                marker.write_text('{}\n')
+                result = self.apply()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('An extension installation or switch was interrupted', result.stdout + result.stderr)
+                self.assertIn('run mu300-ext install-pending first', result.stdout + result.stderr)
+                self.assert_untouched()
+                marker.unlink()
 
     def test_no_package_for_the_new_system_stops_before_any_change(self):
         if not shutil.which('curl'):
@@ -929,6 +950,20 @@ class Extensions(Device):
         result = self.run_updater('OPERATION=extension-install; STATUS=extensions-status.json; extension_install gamma')
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('offers no gamma for this system', result.stderr)
+        # a switch: mu300-ext gets --switch, and the status names the extension it replaced
+        (stub / 'mu300-ext').write_text(
+            '#!/bin/sh\necho "$@" >> "$STUBLOG/mu300-ext"\n'
+            '[ "$2" != --switch ] || rm "$FUSION_ROOT/etc/mu300/extensions/alpha.json"\n')
+        result = self.run_updater(f'OPERATION=extension-install; STATUS=extensions-status.json; BIN="{stub}"; '
+                                  'extension_install --switch beta')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        call = (self.tmp / 'mu300-ext').read_text().splitlines()[-1].split()
+        self.assertEqual(call[:2], ['install', '--switch'])
+        self.assertTrue(call[2].endswith('/extensions/download/beta.fusion-ext.zip'))
+        status = json.loads((self.disk / '.fusion-update/extensions-status.json').read_text())
+        self.assertEqual(status['message'], 'beta 1.0-1 is installed; alpha was removed and its configuration deleted')
+        result = self.run_updater('OPERATION=extension-install; STATUS=extensions-status.json; extension_install beta --force')
+        self.assertIn('unknown option --force', result.stderr)
         # a package that does not match the catalog is not installed
         site = self.tmp / 'site'
         data = (site / beta.name).read_bytes()
@@ -937,36 +972,105 @@ class Extensions(Device):
                                   'extension_install beta')
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('failed its checks', result.stderr)
-        self.assertEqual(len((self.tmp / 'mu300-ext').read_text().splitlines()), 1)
+        self.assertEqual(len((self.tmp / 'mu300-ext').read_text().splitlines()), 2)
 
-    def test_uploaded_package_and_removal(self):
+    def test_uploaded_package_or_bundle_and_removal(self):
+        """The web page's upload: mu300-ext inspect says what the file offers (its checks are test_mu300_ext's), then
+        one extension of it is installed; a file that fails the checks is deleted with mu300-ext's reason."""
+        self.install_extension(self.root)
         stub = self.tmp / 'stub-bin'
         stub.mkdir()
-        (stub / 'mu300-ext').write_text('#!/bin/sh\necho "$@" >> "$STUBLOG/mu300-ext"\n')
+        (stub / 'mu300-ext').write_text(
+            '#!/bin/sh\necho "$@" >> "$STUBLOG/mu300-ext"\n'
+            'case $1 in\n'
+            'inspect) [ ! -s "$STUBLOG/inspect.err" ] || { cat "$STUBLOG/inspect.err" >&2; exit 1; }; cat "$STUBLOG/inspect.json" ;;\n'
+            'install) [ "$2" != --switch ] || rm "$FUSION_ROOT/etc/mu300/extensions/alpha.json" ;;\n'
+            'esac\n')
         (stub / 'mu300-ext').chmod(0o755)
         upload = self.disk / '.fusion-update/upload-extension.fusion-ext.zip'
+        state = self.disk / '.fusion-update'
         upload.parent.mkdir(parents=True, exist_ok=True)
         run = lambda code: self.run_updater(f'STATUS=extensions-status.json; BIN="{stub}"; ' + code)
-        # signed and for this system: installed, the upload removed
-        shutil.copyfile(self.package('1.0-2'), upload)
+        log = lambda: (self.tmp / 'mu300-ext').read_text().splitlines()
+
+        def offers(kind, **versions):
+            upload.write_bytes(b'PK uploaded')
+            (self.tmp / 'inspect.err').write_text('')
+            info = {'kind': kind, 'signer': 'fusion-test', 'other': 0, 'file': {'bytes': 11, 'mtime': 1},
+                    'extensions': {i: {'id': i, 'version': v} for i, v in versions.items()}}
+            (self.tmp / 'inspect.json').write_text(json.dumps(info))
+            return info
+
+        def status():
+            s = json.loads((state / 'extensions-status.json').read_text())
+            return s['stage'], s['result'], s['message']
+        # a package: checked, installed, the upload removed
+        offers('package', alpha='1.0-2')
         result = run(f'OPERATION=extension-install-file; extension_install_file "{upload}"')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual((self.tmp / 'mu300-ext').read_text().split(), ['install', str(upload)])
+        self.assertEqual(log(), [f'inspect --json {upload}', f'install {upload}'])
         self.assertFalse(upload.exists())
-        status = json.loads((self.disk / '.fusion-update/extensions-status.json').read_text())
-        self.assertEqual((status['stage'], status['result'], status['message']), ('installed', 'done', 'alpha 1.0-2 is installed'))
-        # unsigned, or for another OpenWrt: refused and deleted, mu300-ext not run
-        for name, package in (('unsigned', self.package('1.0-3', key=False)), ('other', self.package('2.0-1', openwrt='26.06.0'))):
-            with self.subTest(name):
-                shutil.copyfile(package, upload)
-                result = run(f'OPERATION=extension-install-file; extension_install_file "{upload}"')
+        self.assertEqual(status(), ('installed', 'done', 'alpha 1.0-2 is installed'))
+        result = run(f'OPERATION=extension-install-file; extension_install_file "{upload}"')
+        self.assertIn('no such extension package', result.stderr)
+        # what the page shows before it installs from an upload
+        info = offers('bundle', alpha='1.0-2', beta='1.0-1')
+        result = run(f'OPERATION=extension-inspect-file; extension_inspect_file "{upload}"')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(json.loads((state / 'extensions-upload.json').read_text()), info)
+        self.assertEqual(status(), ('inspected', 'done', 'upload-extension.fusion-ext.zip is checked'))
+        self.assertTrue(upload.exists())
+        # a bundle needs the id of an extension it offers; nothing is installed or deleted without one
+        for args, message in (('', 'name the extension to install from the bundle: alpha beta'),
+                              ('gamma', 'the bundle has no gamma for this system'),
+                              ('--force beta', 'unknown option --force'), ('../x', 'not an extension id')):
+            with self.subTest(args):
+                result = run(f'OPERATION=extension-install-file; extension_install_file "{upload}" {args}')
                 self.assertNotEqual(result.returncode, 0)
-                self.assertIn('not a signed extension package for this system; it was deleted', result.stderr)
+                self.assertIn(message, result.stderr)
+                self.assertTrue(upload.exists())
+        self.assertNotIn('install', [line.split()[0] for line in log()[2:]])
+        # a switch to beta: mu300-ext gets --switch and the id, the status names what was replaced
+        result = run(f'OPERATION=extension-install-file; extension_install_file "{upload}" beta --switch')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(log()[-1], f'install --switch {upload} beta')
+        self.assertEqual(status(), ('installed', 'done', 'beta 1.0-1 is installed; alpha was removed and its configuration deleted'))
+        self.assertFalse(upload.exists() or (state / 'extensions-upload.json').exists())
+        # mu300-ext refuses: its reason is in the status, the upload is gone
+        offers('bundle', alpha='1.0-2', beta='1.0-1')
+        working = (stub / 'mu300-ext').read_text()
+        (stub / 'mu300-ext').write_text(
+            '#!/bin/sh\necho "$@" >> "$STUBLOG/mu300-ext"\n'
+            '[ "$1" != inspect ] || { cat "$STUBLOG/inspect.json"; exit 0; }\n'
+            'echo "Checking"; echo "mu300-ext: Alpha 1.0-1 has no kept package to go back to if the switch fails" >&2; exit 1\n')
+        result = run(f'OPERATION=extension-install-file; extension_install_file "{upload}" beta --switch')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(status()[1:], ('failed', 'mu300-ext could not install beta 1.0-1: '
+                                                  'Alpha 1.0-1 has no kept package to go back to if the switch fails'))
+        self.assertIn('mu300-ext: Alpha 1.0-1 has no kept package', result.stderr)
+        self.assertFalse(upload.exists())
+        (stub / 'mu300-ext').write_text(working)
+        # a package of another id than asked for
+        offers('package', alpha='1.0-2')
+        result = run(f'OPERATION=extension-install-file; extension_install_file "{upload}" beta')
+        self.assertIn('is the package of alpha, not of beta', result.stderr)
+        # a file mu300-ext refuses: deleted, its reason in the status, nothing installed
+        for command in ('extension-inspect-file; extension_inspect_file', 'extension-install-file; extension_install_file'):
+            with self.subTest(command):
+                calls = len(log())
+                offers('package', alpha='1.0-3')
+                (self.tmp / 'inspect.err').write_text(
+                    'Checking\nmu300-ext: This extension package is not signed, so its origin cannot be verified / 此扩展包没有签名\n')
+                result = run(f'OPERATION={command} "{upload}"')
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('upload-extension.fusion-ext.zip is not a signed extension package or bundle for this system; '
+                              'it was deleted: This extension package is not signed', result.stderr)
                 self.assertFalse(upload.exists())
-        self.assertEqual(len((self.tmp / 'mu300-ext').read_text().splitlines()), 1)
+                self.assertEqual(len(log()), calls + 1)
+                self.assertFalse((state / 'extensions-upload.json').exists())
         result = run('OPERATION=extension-remove; extension_remove alpha')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual((self.tmp / 'mu300-ext').read_text().splitlines()[-1], 'remove alpha')
+        self.assertEqual(log()[-1], 'remove alpha')
         result = run('OPERATION=extension-remove; extension_remove "../x"')
         self.assertIn('not an extension id', result.stderr)
 

@@ -1,8 +1,9 @@
 #!/bin/sh /etc/rc.common
 # Extension packages waiting in /etc/mu300/extensions/pending/ (placed there by the installer, or copied there by
 # hand): OpenWrt installs them itself (mu300-ext install-pending), once, after the rest has started. A package that
-# fails is moved to pending/failed/ and not tried again; an interrupted installation is rolled back. The result is
-# in /etc/mu300/extensions/last-install.json and the system log. It runs beside the boot and never holds it up.
+# fails is moved to pending/failed/ and not tried again; an interrupted installation is rolled back, an interrupted
+# switch between two extensions of a group finished or undone. The result is in /etc/mu300/extensions/last-install.json
+# and the system log. It runs beside the boot and never holds it up.
 START=99
 USE_PROCD=1
 
@@ -10,6 +11,7 @@ D=/etc/mu300/extensions
 
 waiting() {
 	[ -e "$D/.transaction.json" ] && return 0
+	[ -e "$D/.switch.json" ] && return 0
 	for f in "$D"/pending/* "$D"/pending/.installing-*; do
 		[ -f "$f" ] && return 0
 	done

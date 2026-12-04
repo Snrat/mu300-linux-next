@@ -11,6 +11,7 @@
 #   sim-error      the simulation cannot resolve        add-fail    the real add installs one package, then fails
 #   script-fail    the real add installs all, then fails del-fail    the real del changes nothing and fails
 #   update-stuck   the first real add that changes a version applies it, then fails; every later one fails at once
+#   <mode>-once    <mode> for the first real add only (add-fail-once, script-fail-once); later adds work
 S=${FAKE_APK:-/fake/state}
 DB=/lib/apk/db/installed
 W=/etc/apk/world
@@ -27,6 +28,10 @@ while [ $# -gt 0 ]; do
 	esac
 	shift
 done
+case $mode in
+*-once)
+	if [ "$cmd" = add ] && [ $sim = 0 ] && [ ! -e "$S/once" ]; then : > "$S/once"; mode=${mode%-once}; else mode=; fi ;;
+esac
 version_of() {
 	awk -v n="$1" '$0 == "P:" n { f = 1; next } f && /^V:/ { print substr($0, 3); exit } /^$/ { f = 0 }' "$DB"
 }

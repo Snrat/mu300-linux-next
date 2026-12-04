@@ -1,11 +1,13 @@
 """The Extensions page (view/mu300/extensions.js) in a real browser with synthetic RPC and upload; no device.
 
 Checks: the page checks the catalog when opened; lists the installed extension with its update and the offered ones
-with size, description, licences and sources in the page language; an extension of an installed one's group cannot
-be installed and says why; install, update and remove ask once; the download progress shows and polling stops when
-the operation ends; an operation whose first state comes late and finished already still shows its result; a package upload goes to the one allowed path, then asks before installing; the first boot's
-failures and waiting packages show; the catalog source is validated; narrow and wide windows fit, and English and
-Turkish show no untranslated text.
+with size, description, licences and sources in the page language; an extension of an installed one's group is a
+switch, and its one confirmation names the extension whose configuration is deleted; install, update and remove ask
+once; the download progress shows and polling stops when the operation ends; an operation whose first state comes
+late and finished already still shows its result; an upload (a package or an extension bundle) goes to the one allowed
+path and is checked, then the extensions it offers this system are listed, each installed (or switched to) by id
+after one confirmation; the first boot's failures and waiting packages show; the catalog source is validated; narrow
+and wide windows fit, and English and Turkish show no untranslated text.
 """
 import argparse
 from pathlib import Path
@@ -35,6 +37,11 @@ def mount(page, lang):
         default_source: 'https://github.com/Snrat/mu300-linux-next/releases/download/extensions/fusion-extensions.json', log: []};
       const offered = [Object.assign(entry('alpha', 'Alpha', '1.0-2', 'proxy', 20971520), {installed: '1.0-1', update: true}),
         entry('beta', 'Beta', '2.0-1', 'proxy', 31457280), entry('gamma', 'Gamma', '1.0-1', null, 5242880)];
+      // what mu300-ext inspect finds in an uploaded extension bundle
+      const upload = {kind: 'bundle', published: '2026-12-10', signer: 'mu300-fusion', other: 1, extensions: [
+        Object.assign(entry('alpha', 'Alpha', '1.0-1', 'proxy', 20971520), {installed: '1.0-1', present: true, conflict: null}),
+        Object.assign(entry('beta', 'Beta', '2.0-1', 'proxy', 31457280), {present: false, conflict: {id: 'alpha', name: 'Alpha', version: '1.0-1'}}),
+        Object.assign(entry('delta', 'Delta', '3.0-1', null, 4194304), {present: false, conflict: null})]};
       // every state record the device writes carries the writer's pid and the time
       let clock = 0;
       window.put = st => { clock += 1; fixture.status = Object.assign({pid: 100 + clock, time: 1000 + clock}, st); };
@@ -53,7 +60,8 @@ def mount(page, lang):
         }
         if (o.method === 'install') { fixture.running = true; put({stage: 'downloading', result: 'running'}); fixture.progress = {done: 1048576, total: 5242880}; return {ok: true}; }
         if (o.method === 'remove') { fixture.running = true; put({stage: 'removing', result: 'running'}); return {ok: true}; }
-        if (o.method === 'install_upload') { fixture.running = true; put({stage: 'verifying', result: 'running'}); return {ok: true}; }
+        if (o.method === 'inspect_upload') { fixture.uploaded = true; fixture.upload = upload; put({stage: 'inspected', result: 'done', message: 'upload-extension.fusion-ext.zip is checked'}); return {ok: true}; }
+        if (o.method === 'install_upload') { fixture.running = true; fixture.uploaded = false; fixture.upload = null; put({stage: 'verifying', result: 'running'}); return {ok: true}; }
         if (o.method === 'set_source') { fixture.source = args[0] || fixture.default_source; return {ok: true, source: fixture.source}; }
         return {};
       }};
@@ -117,10 +125,20 @@ def main():
                     assert not re.search(r'[一-鿿]', text), (lang, re.findall(r'[^\n]*[一-鿿][^\n]*', text))
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), (lang, width)
                 assert methods(page).count('check') == 1
-                # Beta shares the group of the installed Alpha: no install, and the reason is shown
+                # Beta shares the group of the installed Alpha: a switch, whose confirmation names Alpha and what of it
+                # is deleted; cancelling starts nothing
                 beta = page.locator('.fx-offered .fx-item').filter(has_text='Beta')
-                assert beta.locator('button').is_disabled()
+                assert beta.locator('button.warn').is_enabled()
                 assert 'Alpha' in beta.locator('.fx-warn').inner_text()
+                beta.locator('button').click()
+                dialog = page.locator('.mud-dlg-wrap').last
+                dialog.wait_for()
+                said = dialog.inner_text()
+                assert 'Alpha 1.0-1' in said and '/etc/mu300/orphaned-config' in said and 'Beta 2.0-1' in said, said
+                if lang != 'zh':
+                    assert not re.search(r'[一-鿿]', said), (lang, said)
+                confirm(page, accept=False)
+                assert 'install' not in methods(page)
                 # install Gamma: one confirmation; cancelling starts nothing
                 gamma = page.locator('.fx-offered .fx-item').filter(has_text='Gamma')
                 gamma.locator('button').click(); confirm(page, accept=False)
@@ -141,16 +159,33 @@ def main():
                 page.locator('.fx-installed button.warn').click(); confirm(page)
                 page.wait_for_function("calls.some(c => c.method === 'remove' && c.args[0] === 'alpha')")
                 finish(page)
-                # an upload: only *.fusion-ext.zip, to the one allowed path, then one confirmation to install
+                # an upload: only *.zip, to the one allowed path; it is checked, then what it offers this system is
+                # listed: the installed build as such, a switch for Beta, an install for Delta
                 page.set_input_files('.fx-upload input[type=file]', files=[{'name': 'notes.txt', 'mimeType': 'text/plain', 'buffer': b'x'}])
                 page.locator('.fx-upload button').click()
                 assert page.evaluate('uploads.length') == 0
-                page.set_input_files('.fx-upload input[type=file]', files=[{'name': 'gamma-1.0-1.fusion-ext.zip',
-                                     'mimeType': 'application/zip', 'buffer': b'PK fake package'}])
-                page.locator('.fx-upload button').click(); confirm(page)
-                page.wait_for_function("calls.some(c => c.method === 'install_upload')")
+                page.set_input_files('.fx-upload input[type=file]', files=[{'name': 'fusion-extensions-bundle.zip',
+                                     'mimeType': 'application/zip', 'buffer': b'PK fake bundle'}])
+                page.locator('.fx-upload button').click()
+                page.wait_for_function("calls.some(c => c.method === 'inspect_upload')")
                 assert page.evaluate('uploads') == [{'url': '/cgi-bin/cgi-upload', 'filename': UPLOAD, 'sessionid': 'session-1',
-                                                    'name': 'gamma-1.0-1.fusion-ext.zip'}]
+                                                    'name': 'fusion-extensions-bundle.zip'}]
+                page.wait_for_function("document.querySelectorAll('.fx-uploaded .fx-item').length === 3")
+                assert 'install_upload' not in methods(page)
+                uploaded = page.locator('.fx-uploaded')
+                alpha = uploaded.locator('.fx-item').filter(has=page.locator('.fx-head b', has_text='Alpha'))
+                assert alpha.count() == 1 and alpha.locator('button').count() == 0
+                assert '2026-12-10' in uploaded.inner_text()
+                if lang != 'zh':
+                    assert not re.search(r'[一-鿿]', uploaded.inner_text()), (lang, uploaded.inner_text())
+                delta = uploaded.locator('.fx-item').filter(has_text='Delta')
+                delta.locator('button').click(); confirm(page, accept=False)
+                assert 'install_upload' not in methods(page)
+                uploaded.locator('.fx-item').filter(has_text='Beta').locator('button.warn').click()
+                assert 'Alpha 1.0-1' in page.locator('.mud-dlg-wrap').last.inner_text()
+                confirm(page)
+                page.wait_for_function("calls.some(c => c.method === 'install_upload')")
+                assert [c['args'] for c in page.evaluate('calls') if c['method'] == 'install_upload'] == [['beta', True]]
                 finish(page)
                 # an operation that writes its first state late and has already finished then: the page keeps
                 # asking until it appears, with the buttons disabled, then shows the result and stops

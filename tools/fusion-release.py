@@ -22,12 +22,20 @@ Extension packages are released on their own cadence, in the one release `extens
   ssh-keygen -Y sign -f KEY -n mu300-fusion-extensions DIRECTORY/fusion-extensions.json
   fusion-release.py extensions-check DIRECTORY
       the catalog's signature, and every listed package: present, size, digest, its own
-      signature and its manifest as the catalog describes it
+      signature and its manifest as the catalog describes it; and the bundle, when
+      DIRECTORY has one: the same catalog and signature, and the same packages
+  fusion-release.py extensions-bundle DIRECTORY [--out FILE]
+      checks DIRECTORY, then writes the extension bundle (DIRECTORY/fusion-extensions-bundle.zip):
+      the signed catalog and every package it lists in one file, for offline installation.
+      It needs no signature of its own; the catalog's signature covers it
+  fusion-release.py extensions-bundle-check FILE
+      a bundle on its own: the catalog's signature, every listed package present at its size
+      and digest and nothing else, and each package's own signature and manifest
   fusion-release.py extensions-publish DIRECTORY [--repo OWNER/NAME] [--yes]
       checks DIRECTORY, then uploads the new packages to the release `extensions` (created,
-      not marked latest, when missing) and replaces the catalog and its signature there. A
-      published package is never replaced: a file of the same name must be the same size.
-      Without --yes it only prints the commands.
+      not marked latest, when missing) and replaces the catalog, its signature and the
+      bundle (when DIRECTORY has one) there. A published package is never replaced: a file
+      of the same name must be the same size. Without --yes it only prints the commands.
 
 Nothing is overwritten. The device updater reads the same index (installer/backend/fusion_index.py)
 and catalog (installer/backend/fusion_extensions.py).
@@ -38,9 +46,11 @@ import hashlib
 import json
 from pathlib import Path
 import runpy
+import shutil
 import subprocess
 import sys
-from zipfile import ZipFile
+import tempfile
+from zipfile import BadZipFile, LargeZipFile, ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 BACKEND = ROOT / 'installer/backend'
@@ -172,8 +182,20 @@ def write_extensions_index(directory, published, descriptions=None, signers=None
     return target
 
 
+def check_package(path, entry, signers):
+    """A package as its catalog entry describes it: size, digest, its own signature and its manifest."""
+    if path.stat().st_size != entry['bytes'] or digest(path) != entry['sha256']:
+        raise ValueError(f'{entry["file"]} differs from the size or SHA-256 in the catalog')
+    ext, _ = signed_extension(path, signers)
+    described = extension_entry(path, ext, {ext.id: entry['description']})
+    if described != entry:
+        fields = sorted(k for k in entry if described.get(k) != entry[k])
+        raise ValueError(f'The catalog describes {entry["file"]} otherwise than its manifest: ' + ', '.join(fields))
+
+
 def check_extensions(directory, signers=None, now=None):
-    """The checked catalog and its signer; every listed package must agree with it."""
+    """The checked catalog and its signer; every listed package must agree with it, and a bundle in
+    DIRECTORY must hold this catalog, its signature and the same packages."""
     directory = Path(directory)
     signers = signers if signers is not None else SIGNERS_FILE.read_text(encoding='utf-8')
     data = (directory / EXTENSIONS['CATALOG_FILE']).read_bytes()
@@ -188,13 +210,52 @@ def check_extensions(directory, signers=None, now=None):
         path = directory / entry['file']
         if not path.is_file():
             raise ValueError(f'The package the catalog names is missing: {entry["file"]}')
-        if path.stat().st_size != entry['bytes'] or digest(path) != entry['sha256']:
-            raise ValueError(f'{entry["file"]} differs from the size or SHA-256 in the catalog')
-        ext, _ = signed_extension(path, signers)
-        described = extension_entry(path, ext, {ext.id: entry['description']})
-        if described != entry:
-            fields = sorted(k for k in entry if described.get(k) != entry[k])
-            raise ValueError(f'The catalog describes {entry["file"]} otherwise than its manifest: ' + ', '.join(fields))
+        check_package(path, entry, signers)
+    bundle = directory / EXTENSIONS['BUNDLE_FILE']
+    if bundle.exists():
+        # read_bundle checks every member against its catalog: the same catalog bytes and signature here
+        # make it this release's packages, already checked above
+        EXTENSIONS['read_bundle'](bundle, signers, SIGNATURE['verify'], now=now)
+        with ZipFile(bundle) as archive:
+            same = (archive.read(EXTENSIONS['CATALOG_FILE']) == data
+                    and archive.read(EXTENSIONS['SIGNATURE_FILE']).decode('ascii', 'replace') == armored)
+        if not same:
+            raise ValueError(f'{bundle.name} holds another catalog than {directory}; write it again: '
+                             'fusion-release.py extensions-bundle (after removing the old one)')
+    return catalog, signer
+
+
+def write_extensions_bundle(directory, out=None, signers=None, now=None):
+    """The bundle of a checked release directory: its signed catalog and every package the catalog lists."""
+    directory = Path(directory)
+    signers = signers if signers is not None else SIGNERS_FILE.read_text(encoding='utf-8')
+    target = Path(out) if out else directory / EXTENSIONS['BUNDLE_FILE']
+    if target.exists():
+        raise ValueError(f'{target} already exists; remove it to write a new bundle')
+    catalog, _ = check_extensions(directory, signers, now=now)
+    data = (directory / EXTENSIONS['CATALOG_FILE']).read_bytes()
+    armored = (directory / EXTENSIONS['SIGNATURE_FILE']).read_text(encoding='ascii')
+    try:
+        EXTENSIONS['write_bundle'](target, data, armored, {e['file']: directory / e['file'] for e in catalog['extensions']})
+        check_extensions_bundle(target, signers, now=now)
+    except BaseException:
+        target.unlink(missing_ok=True)
+        raise
+    return target
+
+
+def check_extensions_bundle(path, signers=None, now=None):
+    """(catalog, signer) of a bundle on its own: its catalog's signature, every listed package at its size and
+    digest and nothing else, and each package's own signature and manifest as the catalog describes it."""
+    signers = signers if signers is not None else SIGNERS_FILE.read_text(encoding='utf-8')
+    catalog, signer = EXTENSIONS['read_bundle'](path, signers, SIGNATURE['verify'], now=now)
+    with tempfile.TemporaryDirectory(prefix='fusion-bundle-') as temp, ZipFile(path) as archive:
+        for entry in catalog['extensions']:
+            target = Path(temp) / entry['file']
+            with archive.open(entry['file']) as source, target.open('wb') as stream:
+                shutil.copyfileobj(source, stream, 1 << 20)
+            check_package(target, entry, signers)
+            target.unlink()
     return catalog, signer
 
 
@@ -213,6 +274,9 @@ def extensions_commands(directory, catalog, repo, assets):
     """The gh commands that publish a checked directory, given the release's current assets."""
     directory = Path(directory)
     index = [str(directory / EXTENSIONS['CATALOG_FILE']), str(directory / EXTENSIONS['SIGNATURE_FILE'])]
+    if (directory / EXTENSIONS['BUNDLE_FILE']).exists():
+        # replaced with the catalog it holds (check_extensions made sure it is this one)
+        index.append(str(directory / EXTENSIONS['BUNDLE_FILE']))
     packages = []
     for entry in catalog['extensions']:
         if assets is not None and entry['file'] in assets:
@@ -224,8 +288,10 @@ def extensions_commands(directory, catalog, repo, assets):
     tag = EXTENSIONS['TAG']
     if assets is None:
         notes = ('Extension packages for MU300 Fusion, installed from the device page System -> Extensions. '
-                 'The newest list is fusion-extensions.json.\n\n'
-                 '设备网页“系统 → 扩展包”安装的扩展包。最新的列表见 fusion-extensions.json。\n')
+                 'The newest list is fusion-extensions.json; fusion-extensions-bundle.zip holds the list and every '
+                 'package in one file, to upload on that page without internet access.\n\n'
+                 '设备网页“系统 → 扩展包”安装的扩展包。最新的列表见 fusion-extensions.json；'
+                 'fusion-extensions-bundle.zip 把列表和全部扩展包合成一个文件，设备不联网时在同一页面上传安装。\n')
         return [['gh', 'release', 'create', tag, '--repo', repo, '--latest=false', '--title',
                  'MU300 Fusion extensions', '--notes', notes] + packages + index]
     commands = [['gh', 'release', 'upload', tag, '--repo', repo] + packages] if packages else []
@@ -257,15 +323,29 @@ def main(argv=None):
     six.add_argument('directory', type=Path)
     six.add_argument('--repo', default=REPOSITORY)
     six.add_argument('--yes', action='store_true', help='really change the public release')
+    seven = actions.add_parser('extensions-bundle', help='write the bundle of a checked extension directory')
+    seven.add_argument('directory', type=Path)
+    seven.add_argument('--out', type=Path)
+    eight = actions.add_parser('extensions-bundle-check', help='check an extension bundle on its own')
+    eight.add_argument('bundle', type=Path)
     args = parser.parse_args(argv)
+    listing = lambda catalog: ', '.join(f'{e["id"]} {e["version"]} (OpenWrt {e["openwrt"]})' for e in catalog['extensions'])
     try:
         if args.action == 'extensions-index':
             print(write_extensions_index(args.directory, args.published, args.descriptions))
             return 0
+        if args.action == 'extensions-bundle':
+            print(write_extensions_bundle(args.directory, args.out))
+            return 0
+        if args.action == 'extensions-bundle-check':
+            catalog, signer = check_extensions_bundle(args.bundle)
+            print(f'{args.bundle.name}: extensions {catalog["published"]}, catalog signed by {signer}; ' + listing(catalog))
+            return 0
         if args.action in ('extensions-check', 'extensions-publish'):
             catalog, signer = check_extensions(args.directory)
-            print(f'extensions {catalog["published"]}: catalog signed by {signer}; ' + ', '.join(
-                f'{e["id"]} {e["version"]} (OpenWrt {e["openwrt"]})' for e in catalog['extensions']))
+            bundle = args.directory / EXTENSIONS['BUNDLE_FILE']
+            print(f'extensions {catalog["published"]}: catalog signed by {signer}; ' + listing(catalog)
+                  + (f'; {bundle.name} holds them' if bundle.exists() else ''))
             if args.action == 'extensions-publish':
                 commands = extensions_commands(args.directory, catalog, args.repo, published_assets(args.repo))
                 if not args.yes:
@@ -289,7 +369,8 @@ def main(argv=None):
                 print('Would run (add --yes to publish):\n  ' + ' '.join(command[:9]) + ' ...')
                 return 0
             subprocess.run(command, check=True)
-    except (OSError, ValueError, KeyError, subprocess.CalledProcessError, EXTENSION['ExtensionError']) as error:
+    except (OSError, ValueError, KeyError, BadZipFile, LargeZipFile, subprocess.CalledProcessError,
+            EXTENSION['ExtensionError']) as error:
         parser.exit(1, f'Fusion release: {error}\n')
     return 0
 

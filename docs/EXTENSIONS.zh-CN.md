@@ -17,6 +17,12 @@
 8. **扩展有自己的更新节奏**：可以随时发布新版本，不跟系统版本走。系统整包更新时自动保留并重新安装已装的扩展。
 9. **扩展包签名**：扩展包和扩展索引都用发布密钥签名。未签名的扩展包默认拒绝，只有命令行明确允许时才装。
 
+2026-12-03/04 追加（阶段 G，R3 fusion-1.2.0）：
+
+10. **四个代理扩展同属互斥组 `proxy`**：PassWall2、OpenClash、Nikki、HomeProxy 都接管 DNS 和透明代理，同时只能装一个。
+11. **扩展合集**：除了照常发布的单个扩展包，另发一个签名的合集文件，里面是这几个单独签名的扩展包和签名的扩展索引，安装时从中选一个。格式见下文「扩展合集」。
+12. **切换要确认，并删除旧扩展的配置**：同组已装另一个扩展时，确认后先卸载它、删除它的配置（不留备份），再装新的；失败时恢复旧扩展和它的配置。设备网页和电脑安装器都提供选择。设备部分见下文「切换互斥组中的扩展」；电脑安装器的合集导入和选择由重构中的 Go 安装器实现。
+
 ## 扩展包格式
 
 扩展包是一个 ZIP 文件，扩展名为 `.fusion-ext.zip`，根目录放一个 `extension.json`：
@@ -45,6 +51,17 @@
 - `openwrt`、`arch`、`platforms` 和当前载荷不一致时，安装器拒绝导入，并说明原因。
 - **签名**：包里可以有 `extension.json.sig`，是对 `extension.json` 原始字节的 SSH 签名（`ssh-keygen -Y sign`，命名空间 `mu300-fusion-extension`，不超过 64 KiB）。清单列着每个 APK 的 SHA-256，所以签名覆盖整个包，离线拿到的包也能确认来源。校验用发布密钥和 `fusion-signers`，见 [FUSION-SIGNING.zh-CN.md](FUSION-SIGNING.zh-CN.md)。设备上由 `mu300-ext` 解出清单和签名，交给更新器的辅助程序（`/opt/mu300/lib/fusion-update/fusion_update.py verify-extension`）用镜像里的 `fusion_signature.py` 和 `fusion-signers` 校验；电脑上由 `installer/backend/extension.py` 的 `check_origin` 校验。签名不对一律拒绝；没有签名时默认拒绝，只有命令行加 `--allow-unsigned`（设备）或 `--allow-unsigned-extension`（桌面安装器）才装。R1 时构建的两个包没有签名，签名后重新发布。
 
+## 扩展合集
+
+扩展合集是给离线安装用的一个文件，名为 `fusion-extensions-bundle.zip`，由 `tools/fusion-release.py extensions-bundle` 从签好名的发布目录生成。格式和 Python 读写在 `installer/backend/fusion_extensions.py`（`write_bundle`、`read_bundle`），设备上由 `mu300-ext` 读取：
+
+- ZIP 文件，根目录依次是 `fusion-extensions.json`（扩展索引的原样字节）、`fusion-extensions.json.sig`（索引签名，命名空间 `mu300-fusion-extensions`）和索引列出的每个扩展包（`<id>-<版本>.fusion-ext.zip`，按文件名排序）。
+- 只有这些成员：没有目录、子路径、符号链接或设备文件，名字不分大小写也不能重复；索引没列出的文件、索引列出却缺少的扩展包，都使整个合集被拒绝。
+- 成员都不压缩（stored），日期是索引的发布日期，所以同一份发布写出的合集逐字节相同。设备用 busybox `unzip` 读，所以只接受 stored 和 deflate，也不用 ZIP64（合集小于 4 GiB）。
+- 合集自身不另外签名，也没有新的命名空间：索引签名覆盖每个扩展包的大小和 SHA-256，扩展包里还有它自己的签名（`extension.json.sig`）。读取方先验索引签名，再核对每个扩展包的大小和 SHA-256；装哪一个时，这个包再按单个扩展包的规则完整校验（清单、每个 APK 的摘要、包签名、是否适合本机），并核对它的 id 和清单 SHA-256 与索引一致。
+- 索引里可以有多个 OpenWrt 版本、架构和平台的条目；设备只列出适合本机的，其余的只说明还有几个适合其他系统。
+- 合集里的索引就是发布目录里的那一份：`extensions-check` 发现目录里的合集装着另一份索引（例如索引重新生成过）时报错，要删掉旧合集重新生成。
+
 ## 构建
 
 - 由 `tools/build-extension.py` 构建，复用现有的 OpenWrt SDK 容器流水线（编 LPAC 和 hostapd 用的就是它）。所有上游源码都锁定提交，下载的内核程序锁定 SHA-256，和其他构建输入一样受校验。
@@ -72,21 +89,24 @@
   python3 tools/fusion-release.py extensions-index DIR            # 写 DIR/fusion-extensions.json
   ssh-keygen -Y sign -f KEY -n mu300-fusion-extensions DIR/fusion-extensions.json
   python3 tools/fusion-release.py extensions-check DIR            # 索引签名、每个包的大小、摘要、签名和清单
+  python3 tools/fusion-release.py extensions-bundle DIR           # 写 DIR/fusion-extensions-bundle.zip，无需另签名
+  python3 tools/fusion-release.py extensions-bundle-check DIR/fusion-extensions-bundle.zip
   python3 tools/fusion-release.py extensions-publish DIR [--yes]
   ```
-  `extensions-publish` 先上传新的扩展包（发布 `extensions` 不存在时用 `--latest=false` 新建），再用 `--clobber` 替换索引和签名，所以设备不会看到指向缺失文件的索引。已发布的同名文件只能是同样大小，已发布的扩展包从不替换；新构建要换版本号。不加 `--yes` 只打印命令。每次发布前都先问用户。
+  `extensions-bundle` 先做 `extensions-check`，再把签名的索引和它列出的全部扩展包写成合集，写完按设备的规则检查一遍；已有的合集不覆盖。`extensions-bundle-check` 单独检查一个合集：索引签名、每个包的大小和摘要、没有多余的文件，再逐个解出扩展包，核对它自己的签名和清单与索引一致。
+  `extensions-publish` 先上传新的扩展包（发布 `extensions` 不存在时用 `--latest=false` 新建），再用 `--clobber` 替换索引、签名和合集（目录里有合集时），所以设备不会看到指向缺失文件的索引。已发布的同名文件只能是同样大小，已发布的扩展包从不替换；新构建要换版本号。不加 `--yes` 只打印命令。每次发布前都先问用户。
 
 ## 安装方式
 
 扩展包只由 OpenWrt 里的扩展管理工具 `mu300-ext` 安装。它是固件自带的 ucode 程序，几种来源走同一条路径：
 
-- **设备网页“系统 → 扩展包”**：打开页面或点“检查扩展”时，`fusion-update extensions` 取扩展索引并验签，列出适合本机（OpenWrt 版本、架构、平台）的扩展。已装的写版本、签名者、索引里有没有新构建，带“更新”“卸载”；可装的写大小、互斥组、说明、许可和源码出处，带“安装”。与已装扩展同属一个互斥组的不能装，页面说明要先卸载哪一个。安装、更新、卸载各确认一次，下载有进度；后台不轮询，只在操作进行中查询状态。也可以上传签名的扩展包离线安装：文件只能写到 Linux 分区上固定的一个位置，`fusion-update extension-install-file` 校验签名和是否适合本机，未签名的拒绝并删除。页面还显示等待首次启动安装的包和首次启动安装失败的包。中英土三种语言。
-- **命令行**：`fusion-update extensions` 取索引，`fusion-update extension-install ID` 按索引下载（断点续传，核对大小和 SHA-256，再校验包的签名和是否适合本机）后交给 `mu300-ext install`；`fusion-update extension-remove ID` 卸载。也可以直接 `mu300-ext install FILE`。这些操作与系统更新共用一把锁，状态写在 `extensions-status.json`。
+- **设备网页“系统 → 扩展包”**：打开页面或点“检查扩展”时，`fusion-update extensions` 取扩展索引并验签，列出适合本机（OpenWrt 版本、架构、平台）的扩展。已装的写版本、签名者、索引里有没有新构建，带“更新”“卸载”；可装的写大小、互斥组、说明、许可和源码出处，带“安装”。与已装扩展同属一个互斥组的显示为“切换”，并写明会卸载哪个扩展、删除它的配置。安装、更新、切换、卸载各确认一次（切换的确认框写明被卸载的扩展名、版本和要删除的配置，不留备份），下载有进度；后台不轮询，只在操作进行中查询状态。也可以上传签名的扩展包或扩展合集离线安装：文件只能写到 Linux 分区上固定的一个位置，上传后先由 `fusion-update extension-inspect-file` 校验（扩展包：完整校验和签名；合集：索引签名和每个包的大小、摘要），不是签名的、适合本机的包或合集就拒绝并删除，原因写在状态里；通过后页面列出其中适合本机的扩展，每个带“安装”“更新”或“切换”，选中一个后 `fusion-update extension-install-file` 再校验一次并安装，之后删除上传的文件。页面还显示等待首次启动安装的包、首次启动安装失败的包和没能恢复的切换。中英土三种语言。
+- **命令行**：`fusion-update extensions` 取索引，`fusion-update extension-install ID [--switch]` 按索引下载（断点续传，核对大小和 SHA-256，再校验包的签名和是否适合本机）后交给 `mu300-ext install`；`fusion-update extension-remove ID` 卸载。也可以直接 `mu300-ext install [--switch] FILE`，或从合集装一个：`mu300-ext install [--switch] fusion-extensions-bundle.zip ID`；`mu300-ext inspect FILE` 只看包或合集能给本机装什么。这些操作与系统更新共用一把锁，状态写在 `extensions-status.json`。
 - **安装时导入**：安装器命令行 `--extension FILE`（可给多个），默认文本中都不提任何具体扩展。导入时按格式、各文件 SHA-256、签名、OpenWrt 版本、架构、平台、互斥组校验，通过后在安装计划里显示扩展选项和占用空间。默认不选，导入了也不自动勾选。选中的扩展包文件原样放进镜像的 `/etc/mu300/extensions/pending/`，安装器在 Android 侧不解包、不运行 apk。事务记录写明选中扩展的 id、版本和清单 SHA-256。
 
 `mu300-ext install` 依次执行：
 
-1. 校验清单和每个文件的 SHA-256；校验签名；检查 OpenWrt 版本、架构、平台；与设备上已安装扩展的记录比较互斥组，同组已有另一个扩展时拒绝，并说明先卸载哪一个。
+1. 校验清单和每个文件的 SHA-256；校验签名；检查 OpenWrt 版本、架构、平台；与设备上已安装扩展的记录比较互斥组，同组已有另一个扩展时拒绝，并说明先卸载哪一个，或加 `--switch` 替换它（见下文「切换互斥组中的扩展」）。
 2. 只用包内 APK 做一次依赖模拟（`apk add --simulate --no-network`）。新装时会升级、降级、替换或删除已有软件包的，一律拒绝；更新时只允许改动这个扩展自己记录里的软件包。
 3. 一次 `apk add --no-network` 安装 `world` 中的全部软件包。apk 失败时整体回滚，不留下装了一半的扩展；更新失败时用保留的旧版本副本装回去。
 4. 写 `/etc/mu300/extensions/<id>.json`（id、版本、清单 SHA-256、签名者、安装的软件包），把这个扩展包本身保留为 `/etc/mu300/extensions/packages/<id>.fusion-ext.zip`。系统整包更新和以后的更新都靠这份副本。
@@ -104,6 +124,35 @@
 - 会改动已装软件包的更新，需要保留的旧版本副本作为退路。fusion-1.0.0 装的扩展没有副本，先用同一版本的包再 `install` 一次即可补上副本，不改动软件包。只新增软件包的更新不需要副本。
 - 失败或中途断电时，用副本里旧版本的 APK 把改过版本的软件包装回去，再删掉新加的软件包；仍有残留时事务记录改名为 `.transaction-failed.json` 并报告。
 - 配置：apk 遇到与软件包默认内容不同的 `/etc` 文件（用户改过的，或系统更新时带回来的）会保留现有文件，把新默认内容写成 `*.apk-new`。`mu300-ext` 删除这些扩展软件包留下的 `*.apk-new`，配置保持原样，并在输出里列出；别的软件包的 `*.apk-new` 不动。
+
+## 切换互斥组中的扩展
+
+`mu300-ext install --switch FILE`（合集：`install --switch 合集 ID`）在同组已装另一个扩展（下称旧扩展）时替换它；不加 `--switch` 时照旧拒绝。`fusion-update extension-install` 和 `extension-install-file` 把 `--switch` 原样传下去，网页只在用户确认切换后才带上它。同 id 的新版本照常原地更新，与 `--switch` 无关。
+
+先检查，什么都不改（`mu300-ext check --switch` 到此为止，并列出要删除的配置）：
+
+1. 新包按单个扩展包完整校验。
+2. 旧扩展保留的安装包：要有，且清单 SHA-256 与记录一致（完整校验一遍）。它是失败时恢复旧扩展的唯一来源，没有就不切换：fusion-1.0.0 装的扩展先用同一版本再装一次补上副本，或先卸载。
+3. 旧扩展的卸载模拟：只能删它自己的软件包，默认镜像里的保留，同 `remove`。
+4. 新包的依赖模拟：旧扩展还在，允许改动旧扩展的软件包。卸载之后安装时，再按新装的规则（只允许新增）重新模拟。
+5. 要删除的配置，在卸载之前从软件包数据库算出：
+   - 旧扩展要被卸载的软件包在 `/etc/config` 下的文件，以及 apk 留下的 `*.apk-new`；
+   - 只属于这些软件包的 `/etc` 目录或文件，例如 `/etc/openclash`：别的已装软件包在里面有文件的目录不算，`/etc/config`、`/etc/init.d`、`/etc/mu300`、`/etc/uci-defaults` 等系统目录永远不算；目录里用户自己加的文件（订阅、规则、内核）一并删除；
+   - 系统整包更新挪到 `/etc/mu300/orphaned-config/etc/config/` 的同名设置，以及 `/etc/mu300/user-packages/files` 记在这些软件包名下的设置。
+
+   卸载模拟里留下的软件包（仍被别的软件包需要、或属于默认镜像），它们的配置不删。扩展写进共用配置文件（如 `firewall`、`dhcp`）里的设置由它自己的卸载脚本处理，这里不改。
+
+然后切换，事务记录是 `/etc/mu300/extensions/.switch.json`，阶段依次为 saving、removing、installing：
+
+1. 新包复制为保留副本的 `.part`，空间不够时在任何改动之前停下；
+2. 把要删除的配置 `cp -a` 到 `/etc/mu300/extensions/.switch/saved/`，旧扩展的保留安装包挪进 `.switch/`；
+3. `apk del` 旧扩展的软件包，删除它的记录、保留副本和上面的配置；
+4. 按新装的规则安装新扩展（它自己的 `.transaction.json`、模拟、一次 `apk add`）；
+5. 成功后删除 `.switch/` 和 `.switch.json`，旧扩展的配置不留备份。
+
+卸载失败或新扩展安装失败时：新扩展照常整体回滚，再用 `.switch/` 里的安装包重新安装旧扩展（它当初已被接受过，未签名的也接受；签名的仍要校验通过），旧记录里因被依赖而留下的软件包重新记回它名下，最后把保存的配置原样放回（替换重装时写出的默认配置）。中途断电或进程被终止时，下一次加锁的 `mu300-ext` 命令先处理（开机的 `mu300-extensions` 服务看到 `.switch.json` 也会运行）：新扩展的记录已经写好，就只删除保存的配置；否则同样恢复旧扩展和它的配置；还在保存阶段时只把旧安装包放回、丢弃不完整的副本。恢复不了时，记录改名为 `.switch-failed.json`，`.switch/` 里的安装包和配置原样保留，网页显示提示；处理掉之前不再接受新的切换。
+
+系统整包更新遇到未完成的切换或安装（运行中的系统里有 `.switch.json`、`.transaction.json`）时，在改动任何东西之前停下；`.switch-failed.json` 和 `.switch/` 留在旧系统，不带进新系统。
 
 ## 系统整包更新时保留扩展
 
@@ -136,7 +185,9 @@
 - **事务和回滚**：真正安装前，把当时的 world 和已安装软件包列表写进 `/etc/mu300/extensions/.transaction.json`，扩展记录写好后才删除它。apk 失败、结果与模拟不符，或上次在安装中途断电，都按这份记录 `apk del` 掉多出来的包；回滚仍有残留时记录改名为 `.transaction-failed.json` 并报告。同时只能运行一个 `mu300-ext`（`/var/lock/mu300-ext.lock`）。
 - **扩展记录**：`/etc/mu300/extensions/<id>.json` 写 id、名称、版本、互斥组、清单 SHA-256、签名者（未签名为 null）、这个扩展装上的软件包、`world` 和时间。记录读不出来时拒绝再安装扩展（否则互斥组检查不可靠），`list` 照常显示其余记录。`last-install` 不能用作扩展 id。
 - **保留副本**：安装前先把扩展包复制成 `packages/<id>.fusion-ext.zip.part`，空间不够时在动 apk 之前就停下；扩展记录写好以后才改名为正式副本。所以中途断电时，记录还是旧的就按旧副本回滚，记录已是新的就只把副本放到位。
-- **启动脚本**：procd 服务 `/etc/init.d/mu300-extensions`，`START=99`，在其余服务之后、在后台启动一次 `mu300-ext install-pending`，没有待装文件也没有未完成的事务时什么都不做。正在处理的文件先改名为 `pending/.installing-<文件名>`；成功后删除，失败移到 `pending/failed/`，上次被中断的也移过去，都不会自动再试。手动重试：`mu300-ext install /etc/mu300/extensions/pending/failed/<文件>`。
+- **启动脚本**：procd 服务 `/etc/init.d/mu300-extensions`，`START=99`，在其余服务之后、在后台启动一次 `mu300-ext install-pending`，没有待装文件、没有未完成的事务或切换（`.transaction.json`、`.switch.json`）时什么都不做。正在处理的文件先改名为 `pending/.installing-<文件名>`；成功后删除，失败移到 `pending/failed/`，上次被中断的也移过去，都不会自动再试。手动重试：`mu300-ext install /etc/mu300/extensions/pending/failed/<文件>`。
+- **`mu300-ext inspect [--allow-unsigned] [--json] FILE`**（2026-12-04）：只读，说明一个扩展包或合集能给本机装什么。扩展包完整校验（含签名，未签名的要 `--allow-unsigned`）并检查是否适合本机；合集校验索引签名、每个包的大小和 SHA-256（用 `unzip -p` 流式计算，不落盘），只列适合本机的条目。每条写已装版本、是否就是已装的同一构建（`present`）、会替换的同组扩展（`conflict`），以及文件的大小和修改时间（网页据此判断上传的文件是不是校验过的那一个）。`--json` 时标准输出只有 JSON，进度写到标准错误。网页上传和 `fusion-update extension-install-file` 都先用它检查。
+- **合集的读取**：`mu300-ext` 用读扩展包的同一套代码读合集的中央目录并核对本地文件头，再用 busybox `unzip -p` 取出索引和签名，交给更新器的辅助程序 `extensions-catalog`（验签、按本机挑条目、读已装记录）。选中的扩展包解到 `/tmp` 下的工作目录，核对索引里的大小和 SHA-256 后按单个扩展包安装。有 `extension.json` 的文件一律按扩展包处理，只有 `fusion-extensions.json` 而没有清单的才是合集；合集里不允许任何目录。
 - **安装器**：桌面安装器（两套树的 `desktop/installer.py`，以及打包后经 `openwrt-backend --cli` 调用的同一入口）接受 `--extension FILE`，可给多次；只用于新装和重装，与 `--update`、`--boot-openwrt`、各项检查一起给出时报错。只有一个可选时问「是 / 否」，同组两个时问「0 不安装 / 1 / 2」，直接回车都是不安装。选中的文件原样上传，在镜像里命名为 `<id>-<版本>.fusion-ext.zip`，由 `android-image.sh`（TF 卡为 `configure.sh`）复制进 `pending/` 并逐个核对 SHA-256。选择记在 `transaction.json`（需要重置再续装的方式，续装时沿用）或这次安装的备份目录里的 `extensions.json`；TF 卡和 userdata 镜像方式没有记录目录，只在输出里列出。导入时校验签名（安装包里随附 `fusion_signature.py` 和 `fusion-signers`），未签名的包要加 `--allow-unsigned-extension`。图形界面的「导入扩展包…」按钮还没有做。
 
 ## WireGuard
@@ -149,6 +200,7 @@
 - 离线：扩展包构建、清单校验、签名、拒绝不匹配的包、互斥组、默认文本里不出现扩展名（用测试扫描安装器的界面、帮助和翻译）、离线安装到假根目录；原地更新、回滚和断电恢复；扩展索引的生成、校验和发布命令；系统整包更新时的保留（给定文件、副本、索引三种来源，缺包时不改动）；网页的后端和浏览器测试。
 - 真实 apk 3.0.5（B20 的 MU300 根文件系统做容器，离线）：两个 R1 扩展包按系统整包更新的方式重装（软件包不经脚本删除，配置和 `/etc/openclash` 从旧系统带回后再装），改过的 UCI 设置、`/etc/openclash` 里改过和新加的文件都保留，不留 `*.apk-new`；用 SDK 的 `apk mkpkg` 造的两个版本验证原地升级、降级、删除旧版本独有的包和配置保留。
 - 实机：只有 U30 Air / M3。分别验证不选、只选 PassWall2、只选 OpenClash 三种情况；验证系统整包更新之后扩展仍在，以及网页上的安装、更新、卸载和互斥组提示。Pro 只做离线测试。Nikki 和 HomeProxy 至今只有离线结果，见文末。
+- 合集与切换（2026-12-04，只有离线测试，尚未在实机上验证）：`tests/test_fusion_extensions.py` 的 `Bundle`（合集的生成、逐字节可重现、单独检查、过期合集阻止发布、发布命令，以及设备读不了或与索引不符的合集被拒绝）；`tests/test_mu300_ext.py` 的 `Switch`（不加参数时拒绝、`check --switch` 不改动、切换后旧扩展的配置删除而别的配置不动、新扩展安装失败或旧扩展卸载失败时恢复旧扩展和它的配置、没有保留安装包时不切换、三个阶段断电后的恢复、新记录已写好时只清理、损坏的切换记录）和 `Bundle`（合集的 `inspect`、按 id 安装、在合集里切换、篡改的包、多余或缺少的文件、子路径、目录、未签名、别的密钥或命名空间签的索引），在目标 rootfs 容器里运行真实的 `mu300-ext` 和 busybox `unzip`，apk 换成 `tests/fixtures/fake-apk`（新增 `<模式>-once`：只让第一次真正的 `apk add` 失败）；`tests/test_fusion_update.py`（上传的包和合集、`--switch` 的传递、未完成的切换阻止整包更新、`.switch-failed.json` 不带进新系统）；`tests/test_fusion_extensions_page.py`（网页后端和界面）。实机待做：U30 Air 上传合集安装，PassWall2 与 OpenClash 互相切换，以及切换失败时的恢复。
 
 ## 构建方法与锁定版本（2026-11-29）
 
