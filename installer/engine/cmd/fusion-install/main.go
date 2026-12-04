@@ -227,7 +227,6 @@ func execute(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	flags.Var(&given, "extension", "an extension package for an installation, a reinstall or --update (repeatable)")
 	sizeText := flags.String("size", "4", "--install: the OpenWrt partition in GiB")
 	address := flags.String("address", "", "wireless ADB address (host[:port]) for --install and --uninstall")
-	flags.String("backup-dir", "", "(G3i)")
 	flags.Bool("pause", false, "wait for Enter at the end")
 	flags.Bool("no-pause", false, "never wait for Enter at the end")
 	allowUnsignedExtension := flags.Bool("allow-unsigned-extension", false,

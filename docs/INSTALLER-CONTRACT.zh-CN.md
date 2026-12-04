@@ -60,7 +60,6 @@
 | `--host H` | `192.168.77.1` | `--update`、`--rollback` 和安装后 SSH 校验的 OpenWrt 地址 | `--host` |
 | `--size GiB` | `4` | 分区大小。`--install` 直接使用、不提问；`--part` 未给时提问 `FUSION_ANS_SIZE_GIB` | 两处行为不同，照旧 |
 | `--state DIR` | `<包目录>/fusion-state` | 事务记录、备份和组好的产品 | `--state` |
-| `--backup-dir DIR` | `~/mu300-backups` | 只用来查找 R2 及更早由命令行安装器写下的续装记录（格式 1，只读） | `desktop --backup-dir` |
 | `--extension FILE` | — | 可重复。`--update` 时上传给新系统；`--install`、`--tf`、`--part`、`--reinstall-part` 时导入、核对并提问安装哪些（D29）；其他模式（包括 `--resume`，它用记录里的文件）报用法错误 | 两处规则合并（D29） |
 | `--allow-unsigned` | 否 | 接受未签名的包 | 照旧 |
 | `--allow-unsigned-extension` | 否 | 与 `--extension` 一起用于安装：也接受未签名的扩展包（只限自己构建的包） | `desktop` 照旧 |
@@ -255,8 +254,8 @@
 
 ### 6.8 旧记录
 
-- 同一数据目录里由 R2 Python 写下的记录（格式 1）可以列出、导出和续装，前提是续装用的包与记录的 `package` 身份一致（也就是同一个发行版）。
-- R2 及更早由命令行安装器在 `--backup-dir` 写下的续装记录（`desktop` 格式 1，`prepared-request` … `installed`）只用于“续装”，校验规则与 `desktop` 的 `load_resume`、`validate_resume`、`bind_resume_package` 相同。`prepared-request` 不是可续装状态。
+- 同一数据目录里由 Python 后端写下的记录（格式 1）可以列出、导出和续装，前提是续装用的包与记录的 `package` 身份一致（也就是同一个发行版）。下一个发行版之前图形界面仍用这个后端。
+- 命令行安装器（`desktop/installer.py`）在 `~/mu300-backups` 写下的续装记录不读取，也没有 `--backup-dir` 选项（D30）。
 
 ## 7. 设备端接口
 
@@ -366,6 +365,7 @@
 | D27 | `--resume` 也继续已取消（`cancelled`）和可重试的失败（`failed` 且错误不是 `retryable:false`）记录，与图形界面的“重试”相同；不可重试的失败要求保留备份、导出恢复。R2 的 `fusion_driver.resume` 把这两种都当作已结束而拒绝，尽管它自己的失败提示让用户 `--resume` | 第 4 节把 `cancelled` 定为可续的暂停（退出码 3）；R2 两处提示互相矛盾 |
 | D28 | 计划接受用户的热点名称、密码和 APN（`choices.hotspot_ssid`、`choices.apn`、参数 `hotspot_key`），“其他”菜单的安装类流程照 R2 命令行安装器问这三项并写进设备设置；用户给了热点名称时不再查询 Android 热点和 wlan0 MAC（R2 `hotspot_plan` 的做法）。密码与生成的密码一样只在记录的 `secrets` 里，完成后抹掉。R2 的“其他”菜单直接运行 `desktop/installer.py`，会问这三项；经后端的路径（图形界面、`fusion_driver`）没有这些选项，后端忽略它们（`adapter.args_for` 固定 `apn=''`、`ssid=None`）。D14 让“其他”菜单也经引擎，引擎就要接受它们 | 2026-12-03 用户决定（引擎扩展）；Python 后端不改。对照工具让参考一侧发同样的请求，屏蔽设置文件的上传并去掉那两次查询，再单独核对 Go 推送的设置（`go.settings`），并检查密码不出现在输出和状态目录里（`go.secrets`） |
 | D29 | 计划接受扩展包（`choices.extensions` 为文件列表，`choices.allow_unsigned_extensions` 只接受 `true`），在探测设备之前照 R2 `desktop/installer.py` 的做法导入：格式、完整性、来源（程序内置的签名者名单，D19）、与包里 OpenWrt 载荷的版本、架构和平台相符、同一 id 只导入一次、每个互斥组最多选一个。记录写 `extensions`（id、版本、清单 SHA-256、文件和它的 SHA-256）；执行时文件必须仍与记录相符，原样上传到暂存目录的 `extensions/`，连同 `extensions.sha256`，由 `android-image.sh`（TF 卡为 `configure.sh`）放进镜像的 `/etc/mu300/extensions/pending/`。命令行的 `--install` 也接受 `--extension`；问题一次问要装的 id（`FUSION_ANS_EXTENSIONS`），R2 交互时按扩展或互斥组逐个问。续装不接受 `--extension`，用记录里的文件，文件不在或已改变就停下（R2 的续装可以重新给 `--extension`）。R2 经后端的路径（图形界面、`fusion_driver`）没有这个选项，Python 后端忽略它 | 用户要求扩展包可在安装器里选择安装（2026-12-03）；D14 让“其他”菜单经引擎，引擎就要接受它。对照工具让参考一侧发同样的请求，Go 多出的上传由 `extra` 规则去掉，镜像里的扩展包单独核对（`image_extensions`） |
+| D30 | 不读取命令行安装器（`desktop/installer.py`）在 `~/mu300-backups` 写下的续装记录，也没有 `--backup-dir` 选项；给出它是用法错误 | R2 没有正式分发，不需要从它的命令行安装器接着装（2026-12-04 用户决定）。这种记录只能用开始时的同一个包续装，有那个包就用它自带的入口 |
 
 ## 10. 对照工具
 
