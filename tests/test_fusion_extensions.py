@@ -11,6 +11,7 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+import zipfile
 
 TOP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -105,8 +106,9 @@ class CatalogFormat(unittest.TestCase):
             self.assertEqual(text['en'], json.loads(recipes[ident].read_text(encoding='utf-8'))['description'])
 
 
-@unittest.skipUnless(shutil.which('ssh-keygen'), 'needs OpenSSH ssh-keygen')
-class Release(unittest.TestCase):
+class Directory(unittest.TestCase):
+    """A release directory, a test release key, synthetic packages and the catalog signed with that key."""
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix='test-fusion-extensions-')
         self.addCleanup(temp.cleanup)
@@ -128,6 +130,9 @@ class Release(unittest.TestCase):
         ssh_sign(key or self.key, namespace, target)
         return target
 
+
+@unittest.skipUnless(shutil.which('ssh-keygen'), 'needs OpenSSH ssh-keygen')
+class Release(Directory):
     def test_index_sign_and_check(self):
         alpha, beta = self.package(), self.package('beta', group=None)
         self.index()
@@ -219,6 +224,127 @@ class Release(unittest.TestCase):
         self.assertEqual(calls, [['gh', 'release', 'view', 'extensions', '--repo', 'owner/repo', '--json', 'assets']])
         self.assertIn('Would run (add --yes to publish):', out.getvalue())
         self.assertIn('gh release create extensions --repo owner/repo --latest=false', out.getvalue())
+
+
+@unittest.skipUnless(shutil.which('ssh-keygen'), 'needs OpenSSH ssh-keygen')
+class Bundle(Directory):
+    """The extension bundle: the signed catalog of a checked release directory and every package it lists, in one
+    file mu300-ext reads (flat, stored, no ZIP64), with no signature of its own."""
+
+    def release(self):
+        self.package()
+        self.package('beta', group=None)
+        self.index()
+        return RELEASE['write_extensions_bundle'](self.out, signers=self.signers)
+
+    def test_written_from_a_checked_directory_and_checked_on_its_own(self):
+        path = self.release()
+        self.assertEqual(path, self.out / 'fusion-extensions-bundle.zip')
+        with zipfile.ZipFile(path) as z:
+            self.assertEqual(z.namelist(), ['fusion-extensions.json', 'fusion-extensions.json.sig',
+                                            'alpha-1.0-1.fusion-ext.zip', 'beta-1.0-1.fusion-ext.zip'])
+            self.assertEqual({i.compress_type for i in z.infolist()}, {zipfile.ZIP_STORED})
+            self.assertEqual({i.date_time for i in z.infolist()}, {(2026, 12, 2, 0, 0, 0)})
+            self.assertEqual(z.read('fusion-extensions.json'), (self.out / 'fusion-extensions.json').read_bytes())
+            self.assertEqual(z.read('alpha-1.0-1.fusion-ext.zip'), (self.out / 'alpha-1.0-1.fusion-ext.zip').read_bytes())
+        catalog, signer = RELEASE['check_extensions_bundle'](path, self.signers)
+        self.assertEqual((signer, sorted(e['id'] for e in catalog['extensions'])), ('fusion-test', ['alpha', 'beta']))
+        self.assertEqual(CATALOG['read_bundle'](path, self.signers, SIGNATURE['verify'])[0], catalog)
+        # the same release gives the same bytes; nothing is overwritten
+        again = RELEASE['write_extensions_bundle'](self.out, self.root / 'again.zip', signers=self.signers)
+        self.assertEqual(again.read_bytes(), path.read_bytes())
+        with self.assertRaisesRegex(ValueError, 'already exists'):
+            RELEASE['write_extensions_bundle'](self.out, signers=self.signers)
+        # the directory check covers it, and publishing replaces it with the catalog
+        RELEASE['check_extensions'](self.out, self.signers)
+        commands = RELEASE['extensions_commands'](self.out, catalog, 'owner/repo', {})
+        self.assertEqual(commands[-1][-4:], ['--clobber', str(self.out / 'fusion-extensions.json'),
+                                             str(self.out / 'fusion-extensions.json.sig'), str(path)])
+        self.assertNotIn(str(path), commands[0])
+
+    def test_a_bundle_of_another_catalog_stops_the_release(self):
+        path = self.release()
+        for name in ('fusion-extensions.json', 'fusion-extensions.json.sig'):
+            (self.out / name).unlink()
+        self.package('gamma', group=None, version='1.0-2', description='a later build')
+        descriptions = dict(DESCRIPTIONS, gamma={'zh': '丙扩展', 'en': 'Gamma extension'})
+        self.descriptions.write_text(json.dumps(descriptions, ensure_ascii=False), encoding='utf-8')
+        self.index()
+        with self.assertRaisesRegex(ValueError, 'holds another catalog'):
+            RELEASE['check_extensions'](self.out, self.signers)
+        path.unlink()
+        self.assertEqual(sorted(e['file'] for e in RELEASE['check_extensions'](self.out, self.signers)[0]['extensions']),
+                         ['alpha-1.0-1.fusion-ext.zip', 'beta-1.0-1.fusion-ext.zip', 'gamma-1.0-2.fusion-ext.zip'])
+
+    def test_what_mu300_ext_cannot_read_or_the_catalog_does_not_list_is_refused(self):
+        path = self.release()
+        with zipfile.ZipFile(path) as z:
+            members = [(i.filename, z.read(i)) for i in z.infolist()]
+
+        def rewrite(change, compress=zipfile.ZIP_STORED):
+            items = [list(m) for m in members]
+            change(items)
+            target = self.root / 'changed.zip'
+            target.unlink(missing_ok=True)
+            with zipfile.ZipFile(target, 'w') as z:
+                for name, data in items:
+                    info = name if isinstance(name, zipfile.ZipInfo) else zipfile.ZipInfo(name, (2026, 12, 2, 0, 0, 0))
+                    if not isinstance(name, zipfile.ZipInfo):
+                        info.compress_type = compress
+                    z.writestr(info, data)
+            return target
+
+        def symlink(items):
+            info = zipfile.ZipInfo('link', (2026, 12, 2, 0, 0, 0))
+            info.external_attr = 0o120777 << 16
+            items.append([info, b'/etc/shadow'])
+        cases = {
+            'tampered': (lambda m: m[2].__setitem__(1, m[2][1][:-1] + bytes([m[2][1][-1] ^ 1])), 'differs from the size or SHA-256'),
+            'unlisted': (lambda m: m.append(['notes.txt', b'x']), 'does not list: notes.txt'),
+            'missing': (lambda m: m.pop(3), 'missing: beta-1.0-1.fusion-ext.zip'),
+            'nested': (lambda m: m.append(['more/x.zip', b'x']), 'Unexpected entry'),
+            'directory': (lambda m: m.append(['docs/', b'']), 'Unexpected entry'),
+            'case twin': (lambda m: m.append(['ALPHA-1.0-1.fusion-ext.zip', b'x']), 'Unexpected entry'),
+            'symlink': (symlink, 'Unsupported entry'),
+            'unsigned': (lambda m: m.pop(1), 'has no fusion-extensions.json.sig'),
+            'not a signature': (lambda m: m[1].__setitem__(1, b'-----BEGIN SSH SIGNATURE-----\nAAAA\n-----END SSH SIGNATURE-----\n'), ''),
+        }
+        for label, (change, message) in cases.items():
+            with self.subTest(label), self.assertRaisesRegex(ValueError, message):
+                CATALOG['read_bundle'](rewrite(change), self.signers, SIGNATURE['verify'])
+        with self.subTest('bzip2'), self.assertRaisesRegex(ValueError, 'Unsupported entry'):
+            CATALOG['read_bundle'](rewrite(lambda m: None, zipfile.ZIP_BZIP2), self.signers, SIGNATURE['verify'])
+        # a catalog signed for another purpose is not a bundle catalog
+        index = self.out / 'fusion-extensions.json'
+        ssh_sign(self.key, 'mu300-fusion-index', index)
+        resigned = rewrite(lambda m: m[1].__setitem__(1, Path(str(index) + '.sig').read_bytes()))
+        with self.assertRaisesRegex(ValueError, 'another purpose'):
+            CATALOG['read_bundle'](resigned, self.signers, SIGNATURE['verify'])
+        with self.assertRaisesRegex(ValueError, 'not a ZIP'):
+            (self.root / 'plain.zip').write_bytes(b'not an archive' * 10)
+            CATALOG['read_bundle'](self.root / 'plain.zip', self.signers, SIGNATURE['verify'])
+
+    def test_command_line(self):
+        self.package()
+        self.index()
+        out = io.StringIO()
+        with patch.dict(RELEASE['main'].__globals__, {'SIGNERS_FILE': self.root / 'signers'}), contextlib.redirect_stdout(out):
+            (self.root / 'signers').write_text(self.signers)
+            self.assertEqual(RELEASE['main'](['extensions-bundle', str(self.out)]), 0)
+            self.assertEqual(RELEASE['main'](['extensions-bundle-check', str(self.out / 'fusion-extensions-bundle.zip')]), 0)
+            self.assertEqual(RELEASE['main'](['extensions-check', str(self.out)]), 0)
+        lines = out.getvalue().splitlines()
+        self.assertEqual(lines[0], str(self.out / 'fusion-extensions-bundle.zip'))
+        self.assertEqual(lines[1], 'fusion-extensions-bundle.zip: extensions 2026-12-02, catalog signed by fusion-test; '
+                                   'alpha 1.0-1 (OpenWrt 25.12.6)')
+        self.assertTrue(lines[2].endswith('; fusion-extensions-bundle.zip holds them'), lines[2])
+        # against the repository's signers a test key is no release key: nothing is written
+        err = io.StringIO()
+        (self.out / 'fusion-extensions-bundle.zip').unlink()
+        with contextlib.redirect_stderr(err), self.assertRaises(SystemExit):
+            RELEASE['main'](['extensions-bundle', str(self.out)])
+        self.assertIn('not an allowed Fusion release key', err.getvalue())
+        self.assertFalse((self.out / 'fusion-extensions-bundle.zip').exists())
 
 
 @unittest.skipUnless(shutil.which('ssh-keygen'), 'needs OpenSSH ssh-keygen')
