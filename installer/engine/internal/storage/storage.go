@@ -10,8 +10,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 )
 
@@ -21,7 +21,7 @@ var diskNode = regexp.MustCompile(`^(?:(mmcblk[0-9]+)p[1-9][0-9]*|(sd[a-z]+)[1-9
 func DiskNode(node string) (string, error) {
 	m := diskNode.FindStringSubmatch(node)
 	if m == nil {
-		return "", pyerr.Value("Invalid internal partition / 内置分区节点无效: " + node)
+		return "", fault.New(fault.Invalid, "%s", "Invalid internal partition / 内置分区节点无效: "+node)
 	}
 	return m[1] + m[2], nil
 }
@@ -31,7 +31,7 @@ var diskName = regexp.MustCompile(`^(?:mmcblk[0-9]+|sd[a-z]+)$`)
 // PartNode is partition NUMBER of DISK (mmcblk0, 75 -> mmcblk0p75; sda, 12 -> sda12).
 func PartNode(disk string, number int) (string, error) {
 	if !diskName.MatchString(disk) || number < 1 {
-		return "", pyerr.Value("Invalid disk/partition number / 磁盘或分区号无效")
+		return "", fault.New(fault.Invalid, "Invalid disk/partition number / 磁盘或分区号无效")
 	}
 	if strings.HasPrefix(disk, "mmcblk") {
 		return disk + "p" + strconv.Itoa(number), nil
@@ -46,7 +46,7 @@ var functions = []string{"parent", "part", "disk", "identity", "kind", "sector_s
 func Library(source string) (string, error) {
 	for _, name := range functions {
 		if !strings.Contains(source, "mu300_storage_"+name+"()") {
-			return "", pyerr.Value("Storage library does not match the selected family")
+			return "", fault.New(fault.Invalid, "Storage library does not match the selected family")
 		}
 	}
 	lines := make([]string, len(functions))
@@ -120,11 +120,11 @@ func pyInt(text string) (int64, error) {
 	digits := strings.TrimLeft(s, "+-")
 	if len(s)-len(digits) > 1 || digits == "" || strings.Trim(digits, "0123456789_") != "" ||
 		strings.HasPrefix(digits, "_") || strings.HasSuffix(digits, "_") || strings.Contains(digits, "__") {
-		return 0, pyerr.Value("invalid literal for int() with base 10: %s", pystr.Repr(text))
+		return 0, fault.New(fault.Invalid, "invalid literal for int() with base 10: %s", pystr.Repr(text))
 	}
 	n, err := strconv.ParseInt(strings.ReplaceAll(s, "_", ""), 10, 64)
 	if err != nil {
-		return 0, pyerr.Value("invalid literal for int() with base 10: %s", pystr.Repr(text))
+		return 0, fault.New(fault.Invalid, "invalid literal for int() with base 10: %s", pystr.Repr(text))
 	}
 	return n, nil
 }
@@ -139,7 +139,7 @@ func ParseInventory(text string) (Inventory, error) {
 	}
 	node, ok := result.text("NODE")
 	if !ok {
-		return Inventory{}, pyerr.Key("NODE")
+		return Inventory{}, fault.MissingKey("NODE")
 	}
 	disk, err := DiskNode(node)
 	if err != nil {
@@ -147,14 +147,14 @@ func ParseInventory(text string) (Inventory, error) {
 	}
 	cid, _ := result.text("CID")
 	if d, present := result.text("DISK"); present && d != disk || !regexp.MustCompile(`^[a-f0-9]{32}$`).MatchString(cid) {
-		return Inventory{}, pyerr.Value("Cannot establish storage identity / 无法确认存储身份")
+		return Inventory{}, fault.New(fault.Invalid, "Cannot establish storage identity / 无法确认存储身份")
 	}
 	kind := "emmc"
 	if k, present := result.text("STORAGE_KIND"); present {
 		kind = k
 	}
 	if kind != "emmc" && kind != "ufs" || (kind == "emmc") != strings.HasPrefix(disk, "mmcblk") {
-		return Inventory{}, pyerr.Value("Storage type/topology differs / 存储类型与拓扑不匹配")
+		return Inventory{}, fault.New(fault.Invalid, "Storage type/topology differs / 存储类型与拓扑不匹配")
 	}
 	result.Set("DISK", disk)
 	result.Set("STORAGE_KIND", kind)
@@ -163,7 +163,7 @@ func ParseInventory(text string) (Inventory, error) {
 		family = f
 	}
 	if kind == "ufs" && family == "e5" && result.Value("IDENTITY_KIND") != "ufs-descriptor-v1" {
-		return Inventory{}, pyerr.Value("UFS raw descriptor identity is required / UFS 必须使用原始描述符身份")
+		return Inventory{}, fault.New(fault.Invalid, "UFS raw descriptor identity is required / UFS 必须使用原始描述符身份")
 	}
 	sector := int64(512)
 	if s, present := result.text("SECTOR_SIZE"); present {
@@ -173,12 +173,12 @@ func ParseInventory(text string) (Inventory, error) {
 	}
 	result.Set("SECTOR_SIZE", sector)
 	if sector != 512 && sector != 4096 {
-		return Inventory{}, pyerr.Value("Unsupported storage logical block size / 不支持的存储逻辑块大小")
+		return Inventory{}, fault.New(fault.Invalid, "Unsupported storage logical block size / 不支持的存储逻辑块大小")
 	}
 	for _, key := range []string{"START", "SIZE", "DISK_SIZE", "FREE"} {
 		s, present := result.text(key)
 		if !present {
-			return Inventory{}, pyerr.Key(key)
+			return Inventory{}, fault.MissingKey(key)
 		}
 		n, err := pyInt(s)
 		if err != nil {
@@ -186,17 +186,17 @@ func ParseInventory(text string) (Inventory, error) {
 		}
 		result.Set(key, n)
 		if n < 0 {
-			return Inventory{}, pyerr.Value("Invalid storage geometry / 存储范围无效")
+			return Inventory{}, fault.New(fault.Invalid, "Invalid storage geometry / 存储范围无效")
 		}
 	}
 	factor := sector / 512
 	for _, key := range []string{"START", "SIZE", "DISK_SIZE"} {
 		if result.Int(key)%factor != 0 {
-			return Inventory{}, pyerr.Value("Storage alignment differs / 存储对齐不匹配")
+			return Inventory{}, fault.New(fault.Invalid, "Storage alignment differs / 存储对齐不匹配")
 		}
 	}
 	if result.Int("SIZE") == 0 || result.Int("START")+result.Int("SIZE") > result.Int("DISK_SIZE") {
-		return Inventory{}, pyerr.Value("Partition exceeds its disk / 分区超出所在磁盘范围")
+		return Inventory{}, fault.New(fault.Invalid, "Partition exceeds its disk / 分区超出所在磁盘范围")
 	}
 	if root, present := result.text("ROOT"); present && root != "" {
 		rootDisk, err := DiskNode(root)
@@ -204,7 +204,7 @@ func ParseInventory(text string) (Inventory, error) {
 			return Inventory{}, err
 		}
 		if rootDisk != disk {
-			return Inventory{}, pyerr.Value("Root is on another disk / 根分区不在同一磁盘")
+			return Inventory{}, fault.New(fault.Invalid, "Root is on another disk / 根分区不在同一磁盘")
 		}
 	}
 	return result, nil

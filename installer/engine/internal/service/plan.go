@@ -12,10 +12,10 @@ import (
 	"unicode/utf8"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/plan"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyjson"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 )
@@ -53,7 +53,7 @@ func installSettings(method string, choices, params map[string]any) (string, err
 		}
 		text, ok := value.(string)
 		if !ok {
-			return "", pyerr.Value("%s must be text / %s 必须是文本", name, name)
+			return "", fault.New(fault.Invalid, "%s must be text / %s 必须是文本", name, name)
 		}
 		if name == "apn" {
 			apn = text
@@ -65,7 +65,7 @@ func installSettings(method string, choices, params map[string]any) (string, err
 	if value, present := params["hotspot_key"]; present {
 		text, ok := value.(string)
 		if !ok {
-			return "", pyerr.Value("hotspot_key must be text / hotspot_key 必须是文本")
+			return "", fault.New(fault.Invalid, "hotspot_key must be text / hotspot_key 必须是文本")
 		}
 		key, keyGiven = text, true
 	}
@@ -73,21 +73,21 @@ func installSettings(method string, choices, params map[string]any) (string, err
 		return "", nil
 	}
 	if method != "part" && method != "tf" && method != "reinstall" {
-		return "", pyerr.Value("The hotspot and APN apply to installations only / 热点和 APN 只用于安装")
+		return "", fault.New(fault.Invalid, "The hotspot and APN apply to installations only / 热点和 APN 只用于安装")
 	}
 	if ssid == "" && keyGiven {
-		return "", pyerr.Value("A hotspot password needs a hotspot name / 热点密码需要热点名称")
+		return "", fault.New(fault.Invalid, "A hotspot password needs a hotspot name / 热点密码需要热点名称")
 	}
 	if ssid != "" {
 		if !ValidSSID(ssid) {
-			return "", pyerr.Value(SSIDRule)
+			return "", fault.New(fault.Invalid, SSIDRule)
 		}
 		if !ValidHotspotKey(key) {
-			return "", pyerr.Value(HotspotKeyRule)
+			return "", fault.New(fault.Invalid, HotspotKeyRule)
 		}
 	}
 	if apn != "" && !ValidAPN(apn) {
-		return "", pyerr.Value(APNRule)
+		return "", fault.New(fault.Invalid, APNRule)
 	}
 	return key, nil
 }
@@ -193,31 +193,31 @@ func effectDone(record txn.Record, name string) bool {
 // ready record. Nothing is written to the device.
 func (s *Service) Plan(params map[string]any) (any, error) {
 	if s.Package == nil {
-		return nil, pyerr.Value("Verify package first")
+		return nil, fault.New(fault.Invalid, "Verify package first")
 	}
 	rawChoices, present := params["choices"]
 	if !present {
-		return nil, pyerr.Key("choices")
+		return nil, fault.MissingKey("choices")
 	}
 	choices, ok := rawChoices.(map[string]any)
 	if !ok {
-		return nil, pyerr.New("AttributeError", "the choices are not an object")
+		return nil, fault.New(fault.Attribute, "the choices are not an object")
 	}
 	method, _ := choices["method"].(string)
 	if s.Package["boot_payload"] != nil && method == "update" {
-		return nil, pyerr.Value("Use Reinstall with this Fusion release / 此融合版请使用重装入口")
+		return nil, fault.New(fault.Invalid, "Use Reinstall with this Fusion release / 此融合版请使用重装入口")
 	}
 	selected, _ := s.Package["selection_serial"].(string)
 	if serial, _ := params["serial"].(string); selected != "" && method != "update" && selected != serial {
-		return nil, pyerr.Value("Select the Fusion bundle again for this Android device")
+		return nil, fault.New(fault.Invalid, "Select the Fusion bundle again for this Android device")
 	}
 	serialValue, present := params["serial"]
 	if !present {
-		return nil, pyerr.Key("serial")
+		return nil, fault.MissingKey("serial")
 	}
 	serial, _ := serialValue.(string)
 	if _, present := choices["method"]; !present {
-		return nil, pyerr.Key("method")
+		return nil, fault.MissingKey("method")
 	}
 	// the device settings an installation carries (D28) are checked before the device is probed
 	hotspotKey, err := installSettings(method, choices, params)
@@ -308,7 +308,7 @@ func (s *Service) Plan(params map[string]any) (any, error) {
 func (s *Service) noPendingMaintenance(client *adb.Client, device probe.Device, method string) (txn.Record, error) {
 	slot, _ := device.Value("slot").(string)
 	if slot != "_a" && slot != "_b" {
-		return nil, pyerr.Value("Cannot identify current Android slot")
+		return nil, fault.New(fault.Invalid, "Cannot identify current Android slot")
 	}
 	other := "b"
 	if slot == "_b" {
@@ -319,7 +319,7 @@ func (s *Service) noPendingMaintenance(client *adb.Client, device probe.Device, 
 		return nil, err
 	}
 	if len(header) != 4096 {
-		return nil, pyerr.Value("Incomplete opposite boot header / 另一启动槽读取不完整")
+		return nil, fault.New(fault.Invalid, "Incomplete opposite boot header / 另一启动槽读取不完整")
 	}
 	if method == "uninstall" {
 		// pending_removal: a removal of this device armed by an earlier run continues from its record
@@ -343,7 +343,7 @@ func (s *Service) noPendingMaintenance(client *adb.Client, device probe.Device, 
 	profileName, _ := s.Package["profile"].(string)
 	freshNative := method == "uninstall" && (profileName == "u30pro" || profileName == "f50pro") && device.Value("existing") == true
 	if pending || uninstallStaged(header) && !freshNative {
-		return nil, pyerr.Recovery("Storage maintenance is already pending. Resume/import its saved record; do not create another operation. / " +
+		return nil, fault.New(fault.Recovery, "Storage maintenance is already pending. Resume/import its saved record; do not create another operation. / "+
 			"已有未完成的存储维护，请继续或导入原记录，不要创建新操作。")
 	}
 	return nil, nil

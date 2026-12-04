@@ -11,12 +11,12 @@ import (
 	"time"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/mu300"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/plan"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/profile"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyjson"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
@@ -71,7 +71,7 @@ func (h installHost) ValidatePlan(target string, wipe bool, capacity int64, gapS
 	if target != decided["target"] || wipe != plan.Truthy(decided["wipe"]) ||
 		fmt.Sprint(capacity) != fmt.Sprint(normalize(decided["openwrt_bytes"])) ||
 		gapStart != nil && fmt.Sprint(*gapStart) != fmt.Sprint(normalize(decided["gap_start"])) {
-		return pyerr.Value("Actual installation path differs from the confirmed plan; nothing further written / 实际安装路径与已确认计划不一致，已停止后续写入")
+		return fault.New(fault.Invalid, "Actual installation path differs from the confirmed plan; nothing further written / 实际安装路径与已确认计划不一致，已停止后续写入")
 	}
 	return nil
 }
@@ -81,12 +81,12 @@ func (h installHost) ValidatePlan(target string, wipe bool, capacity int64, gapS
 func (h installHost) LegacyBackup(inventory storage.Inventory, serial, slot string) (string, error) {
 	r := h.ctx.Record
 	if serial != mapOf(r["device"])["serial"] {
-		return "", pyerr.Value("Backup device differs from the saved transaction")
+		return "", fault.New(fault.Invalid, "Backup device differs from the saved transaction")
 	}
 	expected := mapOf(mapOf(r["device"])["storage"])
 	for _, k := range []string{"CID", "NODE", "START", "SIZE", "DISK_SIZE"} {
 		if fmt.Sprint(normalize(inventory.Value(k))) != fmt.Sprint(normalize(expected[k])) {
-			return "", pyerr.Value("Storage changed since the verified backup / 分区与已校验备份不一致")
+			return "", fault.New(fault.Invalid, "Storage changed since the verified backup / 分区与已校验备份不一致")
 		}
 	}
 	if err := Backup(h.ctx, h.client, h.device); err != nil {
@@ -99,7 +99,7 @@ func (h installHost) LegacyBackup(inventory storage.Inventory, serial, slot stri
 	}
 	var sums map[string]string
 	if err := json.Unmarshal(data, &sums); err != nil {
-		return "", pyerr.Value("Verified backup is incomplete or damaged / 已校验备份缺失或损坏")
+		return "", fault.New(fault.Invalid, "Verified backup is incomplete or damaged / 已校验备份缺失或损坏")
 	}
 	mapping := [][2]string{{"misc-head.bin", "misc.bin"}, {"gpt-first.bin", "gpt-first.bin"}, {"gpt-last.bin", "gpt-last.bin"}}
 	for _, name := range []string{"boot", "uboot", "sml", "teecfg", "trustos", "vbmeta"} {
@@ -110,7 +110,7 @@ func (h installHost) LegacyBackup(inventory storage.Inventory, serial, slot stri
 	for _, m := range mapping {
 		want, ok := sums[m[1]]
 		if got, err := fileSHA256(filepath.Join(source, m[1])); !ok || err != nil || got != want {
-			return "", pyerr.Value("Verified backup is incomplete or damaged / 已校验备份缺失或损坏")
+			return "", fault.New(fault.Invalid, "Verified backup is incomplete or damaged / 已校验备份缺失或损坏")
 		}
 	}
 	// After an online resize the installer's preflight needs today's approved GPT; the main backup remains
@@ -168,7 +168,7 @@ func (h installHost) LegacyBackup(inventory storage.Inventory, serial, slot stri
 			return "", err
 		}
 		if got, err := fileSHA256(filepath.Join(directory, m[0])); err != nil || got != expected {
-			return "", pyerr.Value("Legacy backup copy checksum mismatch")
+			return "", fault.New(fault.Invalid, "Legacy backup copy checksum mismatch")
 		}
 		listing.WriteString(expected + "  " + m[0] + newline)
 	}
@@ -289,7 +289,7 @@ func recordDevice(r txn.Record, fresh probe.Device) (probe.Device, error) {
 	}
 	device, ok := ordered(mapOf(r["device"]), template).(*omap.Map)
 	if !ok {
-		return nil, pyerr.Value("The record has no device")
+		return nil, fault.New(fault.Invalid, "The record has no device")
 	}
 	if saved, ok := device.Value("storage").(*omap.Map); ok {
 		inventory := storage.NewInventory()
@@ -318,7 +318,7 @@ func (s *Service) install(ctx *txn.Context, fresh probe.Device) (bool, error) {
 	resumable := method == "reinstall" && plan.Truthy(mapOf(r["package"])["boot_payload"]) && plan.Truthy(r["generic_device"]) && rootDone
 	for name := range effects {
 		if !strings.HasPrefix(name, "backup") && !resumable {
-			return false, pyerr.Recovery("Interrupted installation has no verified resume marker; export backups for recovery / 写入中断且无可验证续装标记，请导出备份进行恢复")
+			return false, fault.New(fault.Recovery, "Interrupted installation has no verified resume marker; export backups for recovery / 写入中断且无可验证续装标记，请导出备份进行恢复")
 		}
 	}
 	device, err := recordDevice(r, fresh)
@@ -383,7 +383,7 @@ func (s *Service) resume(ctx *txn.Context, method, path string) (bool, error) {
 			strings.TrimPrefix(slot, "_") != legacy.Record.Value("android_slot") ||
 			current.Int("ROOT_START") != planInt(expected.Value("START"))+planInt(legacy.Record.Value("target")) ||
 			current.Int("ROOT_SIZE") != planInt(legacy.Record.Value("need")) {
-			return false, pyerr.Recovery("Installed partition differs from saved geometry / 已安装分区与记录不一致")
+			return false, fault.New(fault.Recovery, "Installed partition differs from saved geometry / 已安装分区与记录不一致")
 		}
 		return false, nil
 	}

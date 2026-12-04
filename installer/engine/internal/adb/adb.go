@@ -25,7 +25,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 )
 
@@ -60,7 +60,7 @@ func Find(packageRoot string) (string, error) {
 	if path, err := exec.LookPath("adb"); err == nil {
 		return path, nil
 	}
-	return "", pyerr.Value("ADB is missing from tools / 安装包缺少 ADB 工具")
+	return "", fault.New(fault.Invalid, "ADB is missing from tools / 安装包缺少 ADB 工具")
 }
 
 // For is a client of the same adb for SERIAL.
@@ -116,13 +116,13 @@ func (c *Client) Call(timeout time.Duration, check bool, args ...string) (string
 	err := cmd.Run()
 	if ctx.Err() == context.DeadlineExceeded {
 		c.log("FAILED %s: timeout", label)
-		return "", pyerr.Timeout("Command '%s' timed out after %g seconds", strings.Join(append([]string{c.Exe}, argv...), " "),
+		return "", fault.New(fault.CommandTimeout, "Command '%s' timed out after %g seconds", strings.Join(append([]string{c.Exe}, argv...), " "),
 			timeout.Seconds())
 	}
 	var exit *exec.ExitError
 	if err != nil && !errors.As(err, &exit) {
 		c.log("FAILED %s: %v", label, err)
-		return "", pyerr.Connection("ADB could not run / 无法运行 ADB: %v", err)
+		return "", fault.New(fault.Connection, "ADB could not run / 无法运行 ADB: %v", err)
 	}
 	if check && err != nil {
 		detail := stderr.Bytes()
@@ -135,9 +135,9 @@ func (c *Client) Call(timeout time.Duration, check bool, args ...string) (string
 		text := pystr.Strip(Decode(detail))
 		c.log("FAILED %s: exit %d %s", label, exit.ExitCode(), text)
 		if text != "" {
-			return "", pyerr.AdbCommand("ADB command failed / ADB 命令失败: %s", text)
+			return "", fault.New(fault.Command, "ADB command failed / ADB 命令失败: %s", text)
 		}
-		return "", pyerr.AdbCommand("ADB command failed / ADB 命令失败")
+		return "", fault.New(fault.Command, "ADB command failed / ADB 命令失败")
 	}
 	out := strings.ReplaceAll(Decode(stdout.Bytes()), "\r", "")
 	c.log("END %s", label)
@@ -157,7 +157,7 @@ func (c *Client) Shell(script string, root bool, timeout time.Duration) (string,
 	prefix := "sh -c "
 	if root {
 		if c.Su == nil {
-			return "", pyerr.Value("Root has not been verified / 尚未验证 root")
+			return "", fault.New(fault.Invalid, "Root has not been verified / 尚未验证 root")
 		}
 		if *c.Su != "" {
 			prefix = *c.Su + " -c "
@@ -254,8 +254,8 @@ func (c *Client) RootStatus() (string, error) {
 		found = true
 		result, err := c.Shell(name+" -c id", false, 8*time.Second)
 		if err != nil {
-			kind := pyerr.Kind(err)
-			if kind == "AdbCommandError" || kind == "ConnectionError" || kind == "TimeoutExpired" {
+			kind := fault.Of(err)
+			if kind == fault.Command || kind == fault.Connection || kind == fault.CommandTimeout {
 				continue
 			}
 			return "", err
@@ -301,7 +301,7 @@ func (c *Client) free() (int64, error) {
 	}
 	kib, err := strconv.ParseInt(pystr.Strip(out), 10, 64)
 	if err != nil {
-		return 0, pyerr.Value("invalid literal for int() with base 10: %s", pystr.Repr(pystr.Strip(out)))
+		return 0, fault.New(fault.Invalid, "invalid literal for int() with base 10: %s", pystr.Repr(pystr.Strip(out)))
 	}
 	return kib * 1024, nil
 }
@@ -324,14 +324,14 @@ func (c *Client) PullBinaryWithin(command, destination string, expected, limit i
 		return 0, err
 	}
 	if expected == 0 || expected < -1 {
-		return 0, pyerr.Value("Invalid binary read size")
+		return 0, fault.New(fault.Invalid, "Invalid binary read size")
 	}
 	need := limit
 	if expected > 0 {
 		need = expected
 	}
 	if free < need+(32<<20) {
-		return 0, pyerr.Value("Insufficient Android temporary space / Android 临时空间不足")
+		return 0, fault.New(fault.Invalid, "Insufficient Android temporary space / Android 临时空间不足")
 	}
 	if _, err := c.Shell("umask 077; mkdir "+pystr.ShlexQuote(directory), false, DefaultTimeout); err != nil {
 		return 0, err
@@ -347,7 +347,7 @@ func (c *Client) PullBinaryWithin(command, destination string, expected, limit i
 	}
 	metadata := pystr.SplitLines(out)
 	if len(metadata) != 3 || !isDigits(pystr.Strip(metadata[0])) {
-		return 0, pyerr.Value("Invalid binary read verification / 二进制读取校验信息无效")
+		return 0, fault.New(fault.Invalid, "Invalid binary read verification / 二进制读取校验信息无效")
 	}
 	size, _ := strconv.ParseInt(pystr.Strip(metadata[0]), 10, 64)
 	first := func(line string) string {
@@ -358,20 +358,20 @@ func (c *Client) PullBinaryWithin(command, destination string, expected, limit i
 	}
 	staged, source := first(metadata[1]), first(metadata[2])
 	if size <= 0 || expected > 0 && size != expected || expected < 0 && size > limit {
-		return 0, pyerr.Value("Binary read size mismatch / 二进制读取大小不符")
+		return 0, fault.New(fault.Invalid, "Binary read size mismatch / 二进制读取大小不符")
 	}
 	if !sha256Hex.MatchString(staged) || source != staged {
-		return 0, pyerr.Value("Source changed during binary read / 二进制源数据校验不一致")
+		return 0, fault.New(fault.Invalid, "Source changed during binary read / 二进制源数据校验不一致")
 	}
 	if _, err := c.Call(pull, true, "pull", remote, partial); err != nil {
 		return 0, err
 	}
 	digest, got, err := fileSHA256(partial)
 	if err != nil || got != size {
-		return 0, pyerr.Value("Incomplete binary download / 二进制文件下载不完整")
+		return 0, fault.New(fault.Invalid, "Incomplete binary download / 二进制文件下载不完整")
 	}
 	if digest != staged {
-		return 0, pyerr.Value("Binary download checksum mismatch / 二进制文件下载校验失败")
+		return 0, fault.New(fault.Invalid, "Binary download checksum mismatch / 二进制文件下载校验失败")
 	}
 	if err := syncFile(partial); err != nil {
 		return 0, err
@@ -410,7 +410,7 @@ func syncFile(path string) error {
 // EXPECTED, which is then bounded by 16 MiB).
 func (c *Client) Read(command string, expected int64) ([]byte, error) {
 	if c.Su == nil {
-		return nil, pyerr.Value("Root has not been verified / 尚未验证 root")
+		return nil, fault.New(fault.Invalid, "Root has not been verified / 尚未验证 root")
 	}
 	directory, err := os.MkdirTemp("", "fusion-read-")
 	if err != nil {
@@ -432,7 +432,7 @@ var port = regexp.MustCompile(`^[0-9]{1,5}$`)
 // Endpoint validates one TCP endpoint (transport.adb_endpoint): an IPv4 address, a host name or a
 // bracketed IPv6 address, with an optional port that defaults to 5555. Never options or command text.
 func Endpoint(value string) (string, error) {
-	invalid := pyerr.Value("Enter an address such as 192.168.0.1:5555 / 请输入地址，例如 192.168.0.1:5555")
+	invalid := fault.New(fault.Invalid, "Enter an address such as 192.168.0.1:5555 / 请输入地址，例如 192.168.0.1:5555")
 	if utf8.RuneCountInString(value) > 270 {
 		return "", invalid
 	}

@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 )
 
@@ -63,12 +63,12 @@ func PayloadTarget(path string) (Target, error) {
 		arch = pystr.Strip(lines[0])
 	}
 	if release == nil || release[1] == "" || arch == "" {
-		return Target{}, pyerr.Value("The OpenWrt payload has no version or package architecture / OpenWrt 载荷缺少版本或软件包架构")
+		return Target{}, fault.New(fault.Invalid, "The OpenWrt payload has no version or package architecture / OpenWrt 载荷缺少版本或软件包架构")
 	}
 	platform := "ums9620"
 	if marker, present := found["etc/mu300/platform"]; present {
 		if pystr.Strip(marker) != "u30pro" {
-			return Target{}, pyerr.Value("Unknown platform marker in the OpenWrt payload / OpenWrt 载荷的平台标记无法识别: %s", pystr.Strip(marker))
+			return Target{}, fault.New(fault.Invalid, "Unknown platform marker in the OpenWrt payload / OpenWrt 载荷的平台标记无法识别: %s", pystr.Strip(marker))
 		}
 		platform = "ums9632"
 	}

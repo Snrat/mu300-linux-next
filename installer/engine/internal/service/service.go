@@ -16,9 +16,9 @@ import (
 	"time"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pkg"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 )
@@ -123,7 +123,7 @@ func (s *Service) SelectPackage(path, serial string, allowUnsigned bool) (map[st
 		}
 		result, err = pkg.Select(path, filepath.Join(s.Store.Base, "fusion-packages"), client, serial, allowUnsigned, s.Now())
 	} else if info, statErr := os.Stat(path); statErr == nil && info.Mode().IsRegular() {
-		return nil, pyerr.Value("Select a Fusion bundle or an extracted package; a single release ZIP is not supported by this installer / 请选择通用包或已解压的安装包")
+		return nil, fault.New(fault.Invalid, "Select a Fusion bundle or an extracted package; a single release ZIP is not supported by this installer / 请选择通用包或已解压的安装包")
 	} else {
 		result, err = pkg.Inspect(path)
 	}
@@ -138,13 +138,13 @@ func (s *Service) SelectPackage(path, serial string, allowUnsigned bool) (map[st
 // Probe is the protocol's probe command for the selected package.
 func (s *Service) Probe(serial, method string) (probe.Device, *adb.Client, error) {
 	if s.Package == nil {
-		return nil, nil, pyerr.Value("Verify a package first / 请先校验安装包")
+		return nil, nil, fault.New(fault.Invalid, "Verify a package first / 请先校验安装包")
 	}
 	if serial == "" {
-		return nil, nil, pyerr.Value("Select a device / 请选择设备")
+		return nil, nil, fault.New(fault.Invalid, "Select a device / 请选择设备")
 	}
 	if selected, ok := s.Package["selection_serial"].(string); ok && selected != serial {
-		return nil, nil, pyerr.Value("Select the Fusion bundle again for this Android device")
+		return nil, nil, fault.New(fault.Invalid, "Select the Fusion bundle again for this Android device")
 	}
 	root := s.Package["path"].(string)
 	client, err := s.Client(root)
@@ -159,16 +159,16 @@ func (s *Service) Probe(serial, method string) (probe.Device, *adb.Client, error
 // Dispatch runs one protocol request.
 func (s *Service) Dispatch(request map[string]any) (any, error) {
 	if version, ok := request["protocol"].(json.Number); !ok || version.String() != "1" {
-		return nil, pyerr.Value("Protocol version mismatch")
+		return nil, fault.New(fault.Invalid, "Protocol version mismatch")
 	}
 	command, ok := request["command"].(string)
 	if !ok {
-		return nil, pyerr.Value("Command must be a string / 命令格式无效")
+		return nil, fault.New(fault.Invalid, "Command must be a string / 命令格式无效")
 	}
 	params := map[string]any{}
 	if raw, present := request["params"]; present {
 		if params, ok = raw.(map[string]any); !ok {
-			return nil, pyerr.Value("Parameters must be an object")
+			return nil, fault.New(fault.Invalid, "Parameters must be an object")
 		}
 	}
 	if result, handled, err := s.dispatchRun(command, params); handled {
@@ -221,22 +221,22 @@ func (s *Service) Dispatch(request map[string]any) (any, error) {
 		return s.importRecord(params)
 	case "probe":
 		if s.Package == nil {
-			return nil, pyerr.Value("Verify a package first / 请先校验安装包")
+			return nil, fault.New(fault.Invalid, "Verify a package first / 请先校验安装包")
 		}
 		serial, ok := text(params, "serial")
 		if !ok || serial == "" {
-			return nil, pyerr.Value("Select a device / 请选择设备")
+			return nil, fault.New(fault.Invalid, "Select a device / 请选择设备")
 		}
 		method := "part"
 		if m, present := params["method"]; present {
 			if method, ok = m.(string); !ok {
-				return nil, pyerr.Value("Unsupported Android installation method / 不支持的 Android 安装方式")
+				return nil, fault.New(fault.Invalid, "Unsupported Android installation method / 不支持的 Android 安装方式")
 			}
 		}
 		device, _, err := s.Probe(serial, method)
 		return device, err
 	}
-	return nil, pyerr.Value("Unsupported command / 不支持的命令")
+	return nil, fault.New(fault.Invalid, "Unsupported command / 不支持的命令")
 }
 
 // Serve reads one request per line from IN until it ends, answering each in order.
@@ -279,7 +279,7 @@ func (s *Service) handle(line string) {
 			return
 		}
 	} else {
-		err = pyerr.New("JSONDecodeError", err.Error())
+		err = fault.New(fault.BadJSON, "%s", err.Error())
 	}
 	var private []string
 	if isObject {
@@ -291,11 +291,11 @@ func (s *Service) handle(line string) {
 			}
 		}
 	}
-	message := []rune(txn.Redact(pyerr.Format(err), private))
+	message := []rune(txn.Redact(err.Error(), private))
 	if len(message) > 2000 {
 		message = message[:2000]
 	}
-	s.Emit("response", map[string]any{"ok": false, "error": string(message)}, id)
+	s.Emit("response", map[string]any{"ok": false, "error": string(message), "code": fault.Of(err).String()}, id)
 }
 
 // Backup is the backup that precedes every installation (adapter.Adapter.backup): both GPT copies,
@@ -386,7 +386,7 @@ func verifyBackup(destination string) error {
 	}
 	var sums map[string]string
 	if err := json.Unmarshal(data, &sums); err != nil || len(sums) == 0 {
-		return pyerr.Value("Computer backup is damaged / 电脑备份损坏")
+		return fault.New(fault.Invalid, "Computer backup is damaged / 电脑备份损坏")
 	}
 	names := make([]string, 0, len(sums))
 	for n := range sums {
@@ -395,7 +395,7 @@ func verifyBackup(destination string) error {
 	sort.Strings(names)
 	for _, n := range names {
 		if got, err := fileSHA256(filepath.Join(destination, n)); err != nil || got != sums[n] {
-			return pyerr.Value("Computer backup is damaged / 电脑备份损坏")
+			return fault.New(fault.Invalid, "Computer backup is damaged / 电脑备份损坏")
 		}
 	}
 	return nil

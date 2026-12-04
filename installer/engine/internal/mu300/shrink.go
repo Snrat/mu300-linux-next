@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/boot"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
 )
 
@@ -31,7 +31,7 @@ func encryptedData(inventory storage.Inventory) (bool, error) {
 	if state == "unencrypted" && (magic == "1020f5f2" || magic == "53ef") {
 		return false, nil
 	}
-	return false, pyerr.Value("Encryption state is unknown; refusing a preserving shrink")
+	return false, fault.New(fault.Invalid, "Encryption state is unknown; refusing a preserving shrink")
 }
 
 // allocation is the installer's allocation: userdata's new size (aligned down to 1 MiB) and the root's,
@@ -40,7 +40,7 @@ func allocation(before, partMiB int64) (int64, int64, error) {
 	need := partMiB * 2048
 	target := floorDiv(before-need, 2048) * 2048
 	if target < 4194304 || need < 4194304 {
-		return 0, 0, pyerr.Value("At least 2 GiB is required for each system")
+		return 0, 0, fault.New(fault.Invalid, "At least 2 GiB is required for each system")
 	}
 	return target, need, nil
 }
@@ -98,8 +98,8 @@ func (a *Android) reboot() error {
 		return err
 	}
 	if _, err := a.Client.LegacyCall(30*time.Second, "reboot"); err != nil {
-		switch pyerr.Kind(err) {
-		case "RuntimeError", "ConnectionError", "EOFError":
+		switch fault.Of(err) {
+		case fault.Failed, fault.Connection, fault.EOF:
 		default:
 			return err
 		}
@@ -118,7 +118,7 @@ func (a *Android) offlineShrink(p *Package, inventory storage.Inventory) (bool, 
 		return false, err
 	}
 	if inventory.Int("START")%2048 != 0 {
-		return false, pyerr.Value("userdata starts at an unsupported unaligned sector")
+		return false, fault.New(fault.Invalid, "userdata starts at an unsupported unaligned sector")
 	}
 	target, _, err := allocation(inventory.Int("SIZE"), size)
 	if err != nil {
@@ -129,7 +129,7 @@ func (a *Android) offlineShrink(p *Package, inventory storage.Inventory) (bool, 
 		return false, err
 	}
 	if !destructive && floorDiv(target, 2) < floorDiv(inventory.Int("SIZE"), 2)-inventory.Int("FREE")+1048576 {
-		return false, pyerr.Value("Android data + 1 GiB reserve does not fit the selected smaller userdata")
+		return false, fault.New(fault.Invalid, "Android data + 1 GiB reserve does not fit the selected smaller userdata")
 	}
 	// "Shrink userdata offline while preserving Android data" / "Userdata will be formatted"
 	if err := a.Host.Boundary(); err != nil {

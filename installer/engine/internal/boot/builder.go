@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 )
 
 // The parts of boot/build-boot-image.py (the builder a package carries in desktop/files/boot) the host
@@ -137,14 +137,14 @@ type BootControl struct {
 // BootloaderControl is the builder's bootloader_control over the head of misc (its record at 0x800).
 func BootloaderControl(miscHead []byte) (BootControl, error) {
 	if len(miscHead) < miscControlOffset+8 || !bytes.Equal(miscHead[miscControlOffset+4:miscControlOffset+8], []byte("BCAB")) {
-		return BootControl{}, pyerr.New("SystemExit", "misc head has no bootloader_control magic at 0x800")
+		return BootControl{}, fault.New(fault.BadMisc, "misc head has no bootloader_control magic at 0x800")
 	}
 	bc := miscHead[miscControlOffset:min(len(miscHead), miscControlOffset+32)]
 	if len(bc) != 32 {
-		return BootControl{}, pyerr.New("error", "unpack requires a buffer of 4 bytes")
+		return BootControl{}, fault.New(fault.BadData, "unpack requires a buffer of 4 bytes")
 	}
 	if crc32.ChecksumIEEE(bc[:28]) != binary.LittleEndian.Uint32(bc[28:]) {
-		return BootControl{}, pyerr.New("SystemExit", "misc bootloader_control CRC mismatch")
+		return BootControl{}, fault.New(fault.BadMisc, "misc bootloader_control CRC mismatch")
 	}
 	// slot_info: priority (4 bits) | tries_remaining (3 bits) | successful_boot (1 bit). Unisoc LK takes
 	// tries==1 && !successful as a failed boot already, so a trial has tries=2.

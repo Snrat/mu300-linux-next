@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/extension"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/mu300"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/sig"
 )
 
@@ -53,7 +53,7 @@ func resolve(name string) string {
 // only with ALLOW_UNSIGNED.
 func (s *Service) ImportExtensions(paths []string, allowUnsigned bool) ([]Imported, error) {
 	if s.Package == nil {
-		return nil, pyerr.Value("Verify package first")
+		return nil, fault.New(fault.Invalid, "Verify package first")
 	}
 	p, err := mu300.OpenPackage(s.PackageRoot)
 	if err != nil {
@@ -128,12 +128,12 @@ func (s *Service) planExtensions(method string, choices map[string]any) ([]any, 
 		files = append(files, name)
 	}
 	if !ok {
-		return nil, pyerr.Value("extensions must list extension package files / extensions 必须列出扩展包文件")
+		return nil, fault.New(fault.Invalid, "extensions must list extension package files / extensions 必须列出扩展包文件")
 	}
 	allow := false
 	if raw, given := choices["allow_unsigned_extensions"]; given {
 		if raw != true {
-			return nil, pyerr.Value("allow_unsigned_extensions accepts only true / allow_unsigned_extensions 只接受 true")
+			return nil, fault.New(fault.Invalid, "allow_unsigned_extensions accepts only true / allow_unsigned_extensions 只接受 true")
 		}
 		allow = true
 	}
@@ -141,7 +141,7 @@ func (s *Service) planExtensions(method string, choices map[string]any) ([]any, 
 		return nil, nil
 	}
 	if method != "part" && method != "tf" && method != "reinstall" {
-		return nil, pyerr.Value("Extension packages go into a new installation or a reinstall only / 扩展包只能在安装或重装时导入")
+		return nil, fault.New(fault.Invalid, "Extension packages go into a new installation or a reinstall only / 扩展包只能在安装或重装时导入")
 	}
 	imported, err := s.ImportExtensions(files, allow)
 	if err != nil {

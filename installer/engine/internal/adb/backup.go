@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 )
 
@@ -37,7 +37,7 @@ func (b *Backup) directory(total int64) (string, error) {
 		return "", err
 	}
 	if free < total+(64<<20) {
-		return "", pyerr.Value("Insufficient Android staging space for backup / Android 备份临时空间不足")
+		return "", fault.New(fault.Invalid, "Insufficient Android staging space for backup / Android 备份临时空间不足")
 	}
 	if b.Staging == "" {
 		b.Staging = "/data/local/tmp/openwrt-backup-" + token(12)
@@ -63,7 +63,7 @@ func first(text string) string {
 // Partition backs up partition NAME into DESTINATION.
 func (b *Backup) Partition(name, destination string) error {
 	if !backupNames.MatchString(name) {
-		return pyerr.Value("Unsupported backup partition")
+		return fault.New(fault.Invalid, "Unsupported backup partition")
 	}
 	source := "/dev/block/by-name/" + name
 	total := int64(4096)
@@ -73,14 +73,14 @@ func (b *Backup) Partition(name, destination string) error {
 			return err
 		}
 		if total, err = strconv.ParseInt(pystr.Strip(out), 10, 64); err != nil {
-			return pyerr.Value("invalid literal for int() with base 10: %s", pystr.Repr(pystr.Strip(out)))
+			return fault.New(fault.Invalid, "invalid literal for int() with base 10: %s", pystr.Repr(pystr.Strip(out)))
 		}
 	}
 	if total <= 0 {
-		return pyerr.Value("Invalid backup partition size: " + name)
+		return fault.New(fault.Invalid, "%s", "Invalid backup partition size: "+name)
 	}
 	if name == "metadata" && total > 256<<20 {
-		return pyerr.Value("Unexpected metadata partition size")
+		return fault.New(fault.Invalid, "Unexpected metadata partition size")
 	}
 	directory, err := b.directory(total)
 	if err != nil {
@@ -113,13 +113,13 @@ func (b *Backup) Partition(name, destination string) error {
 		return err
 	}
 	if !sha256Hex.MatchString(expected) || expected != first(out) {
-		return pyerr.Value("Device backup checksum mismatch / 设备临时备份校验失败: " + name)
+		return fault.New(fault.Invalid, "%s", "Device backup checksum mismatch / 设备临时备份校验失败: "+name)
 	}
 	if err := b.pull(remote, local, total, name); err != nil {
 		return err
 	}
 	if digest, _, err := fileSHA256(local); err != nil || digest != expected {
-		return pyerr.Value("Computer backup checksum mismatch / 电脑备份校验失败: " + name)
+		return fault.New(fault.Invalid, "%s", "Computer backup checksum mismatch / 电脑备份校验失败: "+name)
 	}
 	if err := syncFile(local); err != nil {
 		return err
@@ -143,7 +143,7 @@ func (b *Backup) pull(remote, local string, total int64, name string) error {
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Start(); err != nil {
-		return pyerr.Connection("ADB pull failed / ADB 拉取失败: %v", err)
+		return fault.New(fault.Connection, "ADB pull failed / ADB 拉取失败: %v", err)
 	}
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
@@ -175,7 +175,7 @@ func (b *Backup) pull(remote, local string, total int64, name string) error {
 			received = info.Size()
 		}
 		if received > total {
-			return pyerr.Value("Backup is larger than the selected partition / 备份大小超出分区范围")
+			return fault.New(fault.Invalid, "Backup is larger than the selected partition / 备份大小超出分区范围")
 		}
 		if received != previous {
 			lastChange, previous = time.Now(), received
@@ -189,16 +189,16 @@ func (b *Backup) pull(remote, local string, total int64, name string) error {
 				if len(detail) > 2000 {
 					detail = detail[len(detail)-2000:]
 				}
-				return pyerr.Connection("ADB pull failed / ADB 拉取失败: " + Decode(detail))
+				return fault.New(fault.Connection, "%s", "ADB pull failed / ADB 拉取失败: "+Decode(detail))
 			}
 			b.log("%s", Decode(stdout.Bytes())+Decode(stderr.Bytes()))
 			if received != total {
-				return pyerr.Value("Incomplete backup / 备份文件不完整: " + name)
+				return fault.New(fault.Invalid, "%s", "Incomplete backup / 备份文件不完整: "+name)
 			}
 			return nil
 		}
 		if time.Since(lastChange) > 45*time.Second {
-			return pyerr.New("TimeoutError", "ADB pull received no data for 45 seconds / ADB 拉取 45 秒未收到数据")
+			return fault.New(fault.Timeout, "ADB pull received no data for 45 seconds / ADB 拉取 45 秒未收到数据")
 		}
 	}
 }

@@ -7,5 +7,5 @@
 {"boot": 0, "by": "exec", "cmd": "getprop ro.crypto.state", "exit": 0, "kind": "shell", "serial": "FUSIONCONF01"}
 {"boot": 0, "by": "exec", "cmd": "getprop ro.crypto.type", "exit": 0, "kind": "shell", "serial": "FUSIONCONF01"}
 {"boot": 0, "by": "exec", "cmd": "getprop sys.boot_completed", "exit": 0, "kind": "shell", "serial": "FUSIONCONF01"}
-{"command": "package", "data": {"error": "ValueError: This Fusion bundle is not signed, so its origin cannot be verified; only for a build you made yourself, add --allow-unsigned / 此通用包没有签名，无法验证来源；只有自己构建的包才可加 --allow-unsigned", "ok": false}, "kind": "response"}
-{"command": "probe", "data": {"error": "ValueError: Verify a package first / 请先校验安装包", "ok": false}, "kind": "response"}
+{"command": "package", "data": {"code": "invalid", "error": "This Fusion bundle is not signed, so its origin cannot be verified; only for a build you made yourself, add --allow-unsigned / 此通用包没有签名，无法验证来源；只有自己构建的包才可加 --allow-unsigned", "ok": false}, "kind": "response"}
+{"command": "probe", "data": {"code": "invalid", "error": "Verify a package first / 请先校验安装包", "ok": false}, "kind": "response"}

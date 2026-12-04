@@ -8,5 +8,5 @@
 {"boot": 0, "by": "exec", "cmd": "getprop ro.crypto.type", "exit": 0, "kind": "shell", "serial": "FUSIONCONF01"}
 {"boot": 0, "by": "exec", "cmd": "getprop sys.boot_completed", "exit": 0, "kind": "shell", "serial": "FUSIONCONF01"}
 {"command": "hello", "data": {"ok": true, "result": {"app_data": "<STATE>", "package_path": "<BUNDLE>", "protocol": 1, "transactions": []}}, "kind": "response"}
-{"command": "package", "data": {"error": "ValueError: Not an SSH signature", "ok": false}, "kind": "response"}
-{"command": "probe", "data": {"error": "ValueError: Verify a package first / 请先校验安装包", "ok": false}, "kind": "response"}
+{"command": "package", "data": {"code": "invalid", "error": "Not an SSH signature", "ok": false}, "kind": "response"}
+{"command": "probe", "data": {"code": "invalid", "error": "Verify a package first / 请先校验安装包", "ok": false}, "kind": "response"}

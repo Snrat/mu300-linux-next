@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 )
 
@@ -33,7 +33,7 @@ func TestPathRelocator(t *testing.T) {
 	for _, c := range cases {
 		got, err := pathRelocator(c.original, target)(c.value)
 		if c.fails {
-			if pyerr.Kind(err) != "ValueError" || !strings.HasPrefix(err.Error(), "Recovery path escapes its record") {
+			if fault.Of(err) != fault.Invalid || !strings.HasPrefix(err.Error(), "Recovery path escapes its record") {
 				t.Errorf("%s in %s: want the escape refusal, got %v %v", c.value, c.original, got, err)
 			}
 			continue

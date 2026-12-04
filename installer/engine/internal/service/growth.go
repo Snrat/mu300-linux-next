@@ -11,10 +11,10 @@ import (
 	"time"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/plan"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/removal"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
@@ -48,11 +48,11 @@ func (g growthWorker) files(volume *omap.Map, androidSHA, container string) ([]r
 	device := mapOf(r["device"])
 	slot := strings.TrimPrefix(stringValue(device["slot"]), "_")
 	if slot != "a" && slot != "b" || container != "boot" && container != "init_boot" {
-		return nil, pyerr.Value("Invalid Android maintenance target")
+		return nil, fault.New(fault.Invalid, "Invalid Android maintenance target")
 	}
 	id := stringValue(r["id"])
 	if !regexp.MustCompile(`^[a-zA-Z0-9-]{1,80}$`).MatchString(id) {
-		return nil, pyerr.Value("Invalid maintenance transaction ID")
+		return nil, fault.New(fault.Invalid, "Invalid maintenance transaction ID")
 	}
 	node := stringValue(mapOf(device["storage"])["NODE"])
 	disk, err := storage.DiskNode(node)
@@ -62,7 +62,7 @@ func (g growthWorker) files(volume *omap.Map, androidSHA, container string) ([]r
 	target, before := intField(mapOf(r["plan"])["android_bytes"]), intField(volume.Value("filesystem_bytes"))
 	uuid := stringValue(volume.Value("uuid"))
 	if !regexp.MustCompile(`^[a-f0-9]{32}$`).MatchString(uuid) || target%512 != 0 || before <= 0 || target <= before {
-		return nil, pyerr.Value("Invalid Android growth geometry")
+		return nil, fault.New(fault.Invalid, "Invalid Android growth geometry")
 	}
 	proof := toOrdered(volume.Value("android_growth"))
 	if m, ok := volume.Value("android_growth").(*omap.Map); ok {
@@ -73,7 +73,7 @@ func (g growthWorker) files(volume *omap.Map, androidSHA, container string) ([]r
 		mapping = stringValue(kind)
 	}
 	if mapping != "raw" && mapping != "dm" {
-		return nil, pyerr.Value("Unknown Android growth mapping")
+		return nil, fault.New(fault.Invalid, "Unknown Android growth mapping")
 	}
 	// both copied from the live stock firmware, never package binaries with other vendor features
 	out, err := g.shell("sha256sum /system/bin/fsck.f2fs", adb.DefaultTimeout)
@@ -82,10 +82,10 @@ func (g growthWorker) files(volume *omap.Map, androidSHA, container string) ([]r
 	}
 	fields := pystr.Split(out)
 	if len(fields) == 0 {
-		return nil, pyerr.New("IndexError", "list index out of range")
+		return nil, fault.New(fault.OutOfRange, "list index out of range")
 	}
 	if !shaText.MatchString(fields[0]) {
-		return nil, pyerr.Value("Cannot verify stock F2FS checker")
+		return nil, fault.New(fault.Invalid, "Cannot verify stock F2FS checker")
 	}
 	checksums := mapOf(g.meta["checksums"])
 	front, tail, total := intField(g.meta["front"]), intField(g.meta["tail"]), intField(g.meta["total"])
@@ -179,7 +179,7 @@ func (g growthWorker) stage(device probe.Device, volume *omap.Map) error {
 		return err
 	}
 	if state != "after" || intField(device.Value("userdata_bytes")) != intField(mapOf(r["plan"])["android_bytes"]) {
-		return pyerr.Recovery("Android growth requires the verified restored partition layout")
+		return fault.New(fault.Recovery, "Android growth requires the verified restored partition layout")
 	}
 	toolSHA, err := removal.Capability(c)
 	if err != nil {
@@ -204,14 +204,14 @@ func (g growthWorker) stage(device probe.Device, volume *omap.Map) error {
 		}
 		if len(header) != 4096 || !bytes.HasPrefix(header, []byte("ANDROID!")) || binary.LittleEndian.Uint32(header[40:]) != 4 ||
 			binary.LittleEndian.Uint32(header[12:]) != 0 {
-			return pyerr.Recovery("Android boot does not use the expected split ramdisk / Android 启动布局不是预期的独立 ramdisk")
+			return fault.New(fault.Recovery, "Android boot does not use the expected split ramdisk / Android 启动布局不是预期的独立 ramdisk")
 		}
 		out, err := g.shell("blockdev --getsize64 "+bootPath, adb.DefaultTimeout)
 		if err != nil {
 			return err
 		}
 		if pystr.Strip(out) != strconv.FormatInt(bootBytes, 10) {
-			return pyerr.Recovery("Android init_boot capacity differs / Android init_boot 容量不符")
+			return fault.New(fault.Recovery, "Android init_boot capacity differs / Android init_boot 容量不符")
 		}
 	}
 	source := filepath.Join(local, "android.img")
@@ -250,7 +250,7 @@ func (g growthWorker) stage(device probe.Device, volume *omap.Map) error {
 	if state, err := g.layout(); err != nil {
 		return err
 	} else if state != "after" {
-		return pyerr.Recovery("Layout changed during Android growth preparation")
+		return fault.New(fault.Recovery, "Layout changed during Android growth preparation")
 	}
 	sum := func(path string) string { return "\"$(sha256sum " + path + " | cut -d' ' -f1)\"" }
 	script := "set -eu; set -o pipefail; [ \"$(getprop ro.boot.slot_suffix)\" = _" + slot + " ]; " +
@@ -284,8 +284,8 @@ func (g growthWorker) stage(device probe.Device, volume *omap.Map) error {
 		return err
 	}
 	if _, err := c.Call(adb.DefaultTimeout, true, "reboot"); err != nil {
-		switch pyerr.Kind(err) {
-		case "ConnectionError", "AdbCommandError", "OSError", "TimeoutError", "TimeoutExpired":
+		switch fault.Of(err) {
+		case fault.Connection, fault.Command, fault.IO, fault.Timeout, fault.CommandTimeout:
 			ctx.Log("Expected ADB loss during one-shot Android pre-mount growth", "info", "uninstall")
 		default:
 			return err
@@ -320,7 +320,7 @@ func (g growthWorker) restore(device probe.Device) (bool, error) {
 		container = stringValue(v)
 	}
 	if container != "boot" && container != "init_boot" {
-		return false, pyerr.Recovery("Unknown Android growth recovery container")
+		return false, fault.New(fault.Recovery, "Unknown Android growth recovery container")
 	}
 	size := int64(64 << 20)
 	if container == "init_boot" {
@@ -328,14 +328,14 @@ func (g growthWorker) restore(device probe.Device) (bool, error) {
 	}
 	data, err := os.ReadFile(source)
 	if !shaText.MatchString(expected) || !shaText.MatchString(patched) || err != nil || int64(len(data)) != size || sha(data) != expected {
-		return false, pyerr.Recovery("Android growth boot backup is damaged / Android 扩容启动备份损坏，请保留备份")
+		return false, fault.New(fault.Recovery, "Android growth boot backup is damaged / Android 扩容启动备份损坏，请保留备份")
 	}
 	state, err := g.layout()
 	if err != nil {
 		return false, err
 	}
 	if !same(device.Value("slot"), mapOf(r["device"])["slot"]) || state != "after" {
-		return false, pyerr.Recovery("Android growth recovery identity/layout changed")
+		return false, fault.New(fault.Recovery, "Android growth recovery identity/layout changed")
 	}
 	slot := strings.TrimPrefix(stringValue(device.Value("slot")), "_")
 	target := "/dev/block/by-name/" + container + "_" + slot
@@ -345,7 +345,7 @@ func (g growthWorker) restore(device probe.Device) (bool, error) {
 	}
 	fields := pystr.Split(out)
 	if len(fields) == 0 {
-		return false, pyerr.New("IndexError", "list index out of range")
+		return false, fault.New(fault.OutOfRange, "list index out of range")
 	}
 	if fields[0] == expected {
 		// ADB may have disconnected after the device-side commit: the readback proves the step
@@ -363,7 +363,7 @@ func (g growthWorker) restore(device probe.Device) (bool, error) {
 		return pystr.Strip(prop) == stringValue(r["id"]), nil
 	}
 	if fields[0] != patched {
-		return false, pyerr.Recovery("Android growth boot is neither the backup nor our maintenance image / Android 启动镜像与扩容备份不符，不会覆盖")
+		return false, fault.New(fault.Recovery, "Android growth boot is neither the backup nor our maintenance image / Android 启动镜像与扩容备份不符，不会覆盖")
 	}
 	remote := "/data/local/tmp/openwrt-" + op + "-" + stringValue(r["id"]) + "-growth-restore"
 	if _, err := g.shell("umask 077; mkdir -p "+remote+"; chown 2000:2000 "+remote+"; chmod 700 "+remote, adb.DefaultTimeout); err != nil {

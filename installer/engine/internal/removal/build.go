@@ -10,7 +10,7 @@ import (
 	"strings"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/boot"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 )
 
 // Worker is backend/uninstall_worker.py's WORKER, the growth functions included: the BusyBox script the
@@ -34,7 +34,7 @@ func Build(base []byte, files []File, androidSlot string) ([]byte, error) {
 	limit := 48 << 20
 	if len(base) != 64<<20 || !bytes.HasPrefix(base, []byte("ANDROID!")) || binary.LittleEndian.Uint32(base[40:]) != 4 ||
 		!bytes.Equal(base[len(base)-64:len(base)-60], []byte("AVBf")) {
-		return nil, pyerr.Value("A verified 64 MiB boot v4 image is required for uninstall")
+		return nil, fault.New(fault.Invalid, "A verified 64 MiB boot v4 image is required for uninstall")
 	}
 	kernel, size := int(binary.LittleEndian.Uint32(base[8:])), int(binary.LittleEndian.Uint32(base[12:]))
 	start := 4096 + (kernel+4095)&^4095
@@ -42,14 +42,14 @@ func Build(base []byte, files []File, androidSlot string) ([]byte, error) {
 	avb, avbSize := binary.BigEndian.Uint64(base[len(base)-44:]), binary.BigEndian.Uint64(base[len(base)-36:])
 	if kernel == 0 || size == 0 || uint64(start+size) > avb || avbSize > uint64(limit) || avb > uint64(limit)-avbSize ||
 		original != avb {
-		return nil, pyerr.Value("Invalid boot payload bounds")
+		return nil, fault.New(fault.Invalid, "Invalid boot payload bounds")
 	}
 	var init []byte
 	found := false
 	err := boot.RamdiskEntries(base[start:start+size], func(e boot.Entry) error {
 		if e.Name == "init" {
 			if e.Mode&0o170000 != 0o100000 {
-				return pyerr.Value("Uninstall requires a regular init script")
+				return fault.New(fault.Invalid, "Uninstall requires a regular init script")
 			}
 			init, found = e.Data, true
 		}
@@ -60,7 +60,7 @@ func Build(base []byte, files []File, androidSlot string) ([]byte, error) {
 	}
 	text := strings.ReplaceAll(string(init), "\r\n", "\n")
 	if !found || !strings.HasPrefix(text, "#!") {
-		return nil, pyerr.Value("Cannot find the packaged init script")
+		return nil, fault.New(fault.Invalid, "Cannot find the packaged init script")
 	}
 	// the model's own drivers and setup run; root mounting, pending installation and update code never do
 	native := strings.Contains(text, "# U30PRO-MU300 storage bootstrap")
@@ -69,11 +69,11 @@ func Build(base []byte, files []File, androidSlot string) ([]byte, error) {
 		anchor = "\nlog 'stage=storage-ready'\n"
 	}
 	if strings.Count(text, anchor) != 1 {
-		return nil, pyerr.Value("Unsupported offline uninstall hook / 此安装包不支持离线卸载，请使用新版安装包")
+		return nil, fault.New(fault.Invalid, "Unsupported offline uninstall hook / 此安装包不支持离线卸载，请使用新版安装包")
 	}
 	if native {
 		if androidSlot != "a" && androidSlot != "b" {
-			return nil, pyerr.Value("Native uninstall requires the verified Android slot")
+			return nil, fault.New(fault.Invalid, "Native uninstall requires the verified Android slot")
 		}
 		// the maintenance boot waits for userdata and misc, never for or on the root it removes
 		files = withFile(files, "etc/mu300-android-slot", []byte(androidSlot+"\n"))
@@ -87,7 +87,7 @@ func Build(base []byte, files []File, androidSlot string) ([]byte, error) {
 			}
 		}
 		if begin < 0 || end < 0 {
-			return nil, pyerr.Value("Cannot disable boot log writes during uninstall")
+			return nil, fault.New(fault.Invalid, "Cannot disable boot log writes during uninstall")
 		}
 		text = text[:begin] + "persist() { :; }" + text[end+2:]
 	}
@@ -113,7 +113,7 @@ func Build(base []byte, files []File, androidSlot string) ([]byte, error) {
 	}
 	command = append(append([]byte(nil), command...), " openwrt.uninstall=1"...)
 	if len(command) >= 1536 {
-		return nil, pyerr.Value("Boot command line has no room for the uninstall guard")
+		return nil, fault.New(fault.Invalid, "Boot command line has no room for the uninstall guard")
 	}
 	copy(header[44:1580], append(command, make([]byte, 1536-len(command))...))
 	body := append(append(header, base[4096:start]...), ram...)
@@ -121,7 +121,7 @@ func Build(base []byte, files []File, androidSlot string) ([]byte, error) {
 	newAVB := len(body)
 	body = append(body, base[avb:avb+avbSize]...)
 	if len(body) > limit {
-		return nil, pyerr.Value("Uninstall request would overlap boot diagnostics; nothing written")
+		return nil, fault.New(fault.Invalid, "Uninstall request would overlap boot diagnostics; nothing written")
 	}
 	footer := append([]byte(nil), base[len(base)-64:]...)
 	binary.BigEndian.PutUint64(footer[12:], uint64(newAVB))

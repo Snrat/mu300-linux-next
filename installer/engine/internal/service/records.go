@@ -14,11 +14,11 @@ import (
 	"unicode/utf8"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/lock"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/plan"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 )
 
@@ -69,7 +69,7 @@ func (s *Service) recordDirectory(id string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	missing := pyerr.Value("Installation record is missing or outside its workspace / 安装记录不存在或不在本机记录目录中")
+	missing := fault.New(fault.Invalid, "Installation record is missing or outside its workspace / 安装记录不存在或不在本机记录目录中")
 	info, err := os.Lstat(directory)
 	if err != nil || info.Mode()&fs.ModeSymlink != 0 || !info.IsDir() {
 		return "", missing
@@ -114,7 +114,7 @@ func within(path, root string) bool {
 func transactionID(params map[string]any) (string, error) {
 	value, present := params["transaction"]
 	if !present {
-		return "", pyerr.Key("transaction")
+		return "", fault.MissingKey("transaction")
 	}
 	id, _ := value.(string)
 	return id, nil
@@ -150,7 +150,7 @@ func (s *Service) records() (any, error) {
 // expansion keeps the record its recovery needs.
 func (s *Service) deleteRecord(params map[string]any) (any, error) {
 	if params["confirmed"] != true {
-		return nil, pyerr.Value("Confirm deletion of the record and its local backups / 请确认删除记录及本地备份")
+		return nil, fault.New(fault.Invalid, "Confirm deletion of the record and its local backups / 请确认删除记录及本地备份")
 	}
 	id, err := transactionID(params)
 	if err != nil {
@@ -165,12 +165,12 @@ func (s *Service) deleteRecord(params map[string]any) (any, error) {
 		return nil, err
 	}
 	if s.recordRunning(id) {
-		return nil, pyerr.Value("This installation record is in use / 此安装记录正在使用，不能删除")
+		return nil, fault.New(fault.Invalid, "This installation record is in use / 此安装记录正在使用，不能删除")
 	}
 	effects := mapOf(r["effects"])
 	if mapOf(r["choices"])["method"] == "expand" && r["status"] != "completed" &&
 		(plan.Truthy(effects["expand-gpt"]) || plan.Truthy(effects["expand-android-growth-arm"]) || plan.Truthy(effects["expand-reset"])) {
-		return nil, pyerr.Recovery("Finish expansion before deleting its recovery record / 请先完成扩容，再删除所需的恢复记录与备份")
+		return nil, fault.New(fault.Recovery, "Finish expansion before deleting its recovery record / 请先完成扩容，再删除所需的恢复记录与备份")
 	}
 	device := mapOf(r["device"])
 	serial, _ := device["serial"].(string)
@@ -288,11 +288,11 @@ func (s *Service) export(params map[string]any) (any, error) {
 		return nil, err
 	}
 	if plan.Truthy(r["unsafe"]) {
-		return nil, pyerr.Value("Wait for the current write before exporting recovery backups / 请等待当前写入结束后再导出恢复备份")
+		return nil, fault.New(fault.Invalid, "Wait for the current write before exporting recovery backups / 请等待当前写入结束后再导出恢复备份")
 	}
 	raw, present := params["path"]
 	if !present {
-		return nil, pyerr.Key("path")
+		return nil, fault.MissingKey("path")
 	}
 	path, _ := raw.(string)
 	if path == "~" || strings.HasPrefix(path, "~/") || strings.HasPrefix(path, "~"+string(filepath.Separator)) {
@@ -302,9 +302,9 @@ func (s *Service) export(params map[string]any) (any, error) {
 	}
 	target := resolveLoose(path)
 	if within(target, resolveLoose(directory)) {
-		return nil, pyerr.Value("Choose an export destination outside the installation record / 请选择记录目录之外的导出位置")
+		return nil, fault.New(fault.Invalid, "Choose an export destination outside the installation record / 请选择记录目录之外的导出位置")
 	}
-	exists := pyerr.Value("Export destination exists / 导出文件已存在")
+	exists := fault.New(fault.Invalid, "Export destination exists / 导出文件已存在")
 	if _, err := os.Lstat(target); err == nil {
 		return nil, exists
 	}
@@ -357,7 +357,7 @@ func (s *Service) writeExport(output io.Writer, r txn.Record, directory string) 
 			return nil
 		}
 		if !within(resolveLoose(path), real) {
-			return pyerr.Value("Backup file is outside the record directory / 备份文件超出记录目录")
+			return fault.New(fault.Invalid, "Backup file is outside the record directory / 备份文件超出记录目录")
 		}
 		rel, _ := filepath.Rel(directory, path)
 		header, err := zip.FileInfoHeader(before)
@@ -380,7 +380,7 @@ func (s *Service) writeExport(output io.Writer, r txn.Record, directory string) 
 		}
 		after, err := os.Stat(path)
 		if err != nil || after.Size() != before.Size() || !after.ModTime().Equal(before.ModTime()) {
-			return pyerr.Value("Backup changed during export; retry at a safe pause / 备份在导出期间变化，请安全暂停后重试")
+			return fault.New(fault.Invalid, "Backup changed during export; retry at a safe pause / 备份在导出期间变化，请安全暂停后重试")
 		}
 		return nil
 	})
@@ -399,7 +399,7 @@ func (s *Service) writeExport(output io.Writer, r txn.Record, directory string) 
 		changed = changed || !bytes.Equal(a, b)
 	}
 	if changed {
-		return pyerr.Value("Installation advanced during export; retry at a safe pause / 安装在导出期间推进，请安全暂停后重试")
+		return fault.New(fault.Invalid, "Installation advanced during export; retry at a safe pause / 安装在导出期间推进，请安全暂停后重试")
 	}
 	return archive.Close()
 }
@@ -408,7 +408,7 @@ func (s *Service) writeExport(output io.Writer, r txn.Record, directory string) 
 func (s *Service) importRecord(params map[string]any) (any, error) {
 	raw, present := params["path"]
 	if !present {
-		return nil, pyerr.Key("path")
+		return nil, fault.MissingKey("path")
 	}
 	path, _ := raw.(string)
 	directory := resolveLoose(path)
@@ -420,14 +420,14 @@ func (s *Service) importRecord(params map[string]any) (any, error) {
 	d.UseNumber()
 	var record map[string]any
 	if err := d.Decode(&record); err != nil {
-		return nil, pyerr.Value("Invalid transaction JSON / 记录 JSON 无效: %v", err)
+		return nil, fault.New(fault.Invalid, "Invalid transaction JSON / 记录 JSON 无效: %v", err)
 	}
 	if v, ok := record["version"].(json.Number); !ok || v.String() != "1" {
-		return nil, pyerr.Value("Unsupported transaction version")
+		return nil, fault.New(fault.Invalid, "Unsupported transaction version")
 	}
 	id, present := record["id"]
 	if !present {
-		return nil, pyerr.Key("id")
+		return nil, fault.MissingKey("id")
 	}
 	text, _ := id.(string)
 	target, err := s.Store.Directory(text)
@@ -451,13 +451,13 @@ func (s *Service) adbConnect(params map[string]any) (any, error) {
 		}
 		switch {
 		case plan.Truthy(r["unsafe"]), r["status"] != "waiting_user" && r["status"] != "waiting_device":
-			return nil, pyerr.Value("Pause before changing ADB connections / 请先暂停任务，再更改 ADB 连接")
+			return nil, fault.New(fault.Invalid, "Pause before changing ADB connections / 请先暂停任务，再更改 ADB 连接")
 		}
 		switch r["stage"] {
 		case "uninstall_offline", "expand_offline", "android_boot", "android_setup", "usb_debugging",
 			"debug_authorization", "magisk", "root_permission":
 		default:
-			return nil, pyerr.Value("Pause before changing ADB connections / 请先暂停任务，再更改 ADB 连接")
+			return nil, fault.New(fault.Invalid, "Pause before changing ADB connections / 请先暂停任务，再更改 ADB 连接")
 		}
 	}
 	client, err := s.Client(s.PackageRoot)
@@ -470,16 +470,16 @@ func (s *Service) adbConnect(params map[string]any) (any, error) {
 // adbDisconnect detaches a wireless device no other installer is using.
 func (s *Service) adbDisconnect(params map[string]any) (any, error) {
 	if s.run.alive() {
-		return nil, pyerr.Value("Pause before disconnecting a device / 请先暂停任务，再断开设备")
+		return nil, fault.New(fault.Invalid, "Pause before disconnecting a device / 请先暂停任务，再断开设备")
 	}
 	serial, _ := params["serial"].(string)
 	if !adb.WirelessSerial(serial) {
-		return nil, pyerr.Value("Select a wireless ADB device / 请选择无线 ADB 设备")
+		return nil, fault.New(fault.Invalid, "Select a wireless ADB device / 请选择无线 ADB 设备")
 	}
 	release, err := s.lockDevices(serial)
 	if err != nil {
-		if pyerr.Kind(err) == "RuntimeError" || pyerr.Kind(err) == "OSError" {
-			return nil, pyerr.Value("Another installer is using this device; pause it first / 另一个安装器正在操作此设备，请先暂停其任务")
+		if fault.Of(err) == fault.Failed || fault.Of(err) == fault.IO {
+			return nil, fault.New(fault.Invalid, "Another installer is using this device; pause it first / 另一个安装器正在操作此设备，请先暂停其任务")
 		}
 		return nil, err
 	}
@@ -515,7 +515,7 @@ func (s *Service) onlineFallback(params map[string]any) (any, error) {
 	nonce, _ := prompt["nonce"].(string)
 	given, _ := params["nonce"].(string)
 	if prompt["state"] != "awaiting" || params["confirmation"] != "yes" || !constantEqual(given, nonce) {
-		return nil, pyerr.Value("Confirm the erase-data fallback / 请确认清空 Android 的后备方案")
+		return nil, fault.New(fault.Invalid, "Confirm the erase-data fallback / 请确认清空 Android 的后备方案")
 	}
 	pkg := mapOf(r["package"])
 	root, _ := pkg["path"].(string)
@@ -544,7 +544,7 @@ func (s *Service) onlineFallback(params map[string]any) (any, error) {
 	}
 	for _, key := range []string{"cid", "slot", "profile"} {
 		if !same(actual.Value(key), device[key]) {
-			return nil, pyerr.Recovery("Device changed before fallback / 后备方案前设备身份已变化")
+			return nil, fault.New(fault.Recovery, "Device changed before fallback / 后备方案前设备身份已变化")
 		}
 	}
 	if _, present := r["online_shrink"]; present {
@@ -554,7 +554,7 @@ func (s *Service) onlineFallback(params map[string]any) (any, error) {
 			return nil, err
 		}
 		if !unchanged {
-			return nil, pyerr.Recovery("Cannot erase an unverified intermediate resize / 无法对未核验的缩容中间状态直接清空")
+			return nil, fault.New(fault.Recovery, "Cannot erase an unverified intermediate resize / 无法对未核验的缩容中间状态直接清空")
 		}
 	}
 	choices := map[string]any{}

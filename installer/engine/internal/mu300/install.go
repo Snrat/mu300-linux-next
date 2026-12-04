@@ -11,10 +11,10 @@ import (
 	"strconv"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/boot"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pkg"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/profile"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
 )
@@ -40,7 +40,7 @@ func OpenPackage(root string) (*Package, error) {
 		return nil, err
 	}
 	if fmt.Sprint(manifest["format"]) != "3" {
-		return nil, pyerr.Value("The Go engine installs generic MU300 packages (manifest format 3) only / Go 引擎只安装通用 MU300 安装包")
+		return nil, fault.New(fault.Invalid, "The Go engine installs generic MU300 packages (manifest format 3) only / Go 引擎只安装通用 MU300 安装包")
 	}
 	return &Package{Root: root, Manifest: manifest}, nil
 }
@@ -122,17 +122,17 @@ func (a *Android) prepareDevicePayload(p *Package) ([]byte, error) {
 	}
 	product, err := profile.Product(props[names[0]], props[names[1]], props[names[2]])
 	if err != nil {
-		return nil, pyerr.Value(err.Error())
+		return nil, fault.New(fault.Invalid, "%s", err.Error())
 	}
 	expected := "mu300"
 	if v, ok := p.Manifest["product"]; ok {
 		expected = fmt.Sprint(v)
 	}
 	if product != expected {
-		return nil, pyerr.Value("Selected Android changed or does not match the generic package")
+		return nil, fault.New(fault.Invalid, "Selected Android changed or does not match the generic package")
 	}
 	if a.Slot != "a" && a.Slot != "b" {
-		return nil, pyerr.Value("Invalid Android slot")
+		return nil, fault.New(fault.Invalid, "Invalid Android slot")
 	}
 	part := "/dev/block/by-name/boot_" + a.Slot
 	size, err := a.Shell("blockdev --getsize64 "+part, true)
@@ -140,14 +140,14 @@ func (a *Android) prepareDevicePayload(p *Package) ([]byte, error) {
 		return nil, err
 	}
 	if pystr.Strip(size) != strconv.Itoa(64<<20) {
-		return nil, pyerr.Value("Unsupported size of target stock boot")
+		return nil, fault.New(fault.Invalid, "Unsupported size of target stock boot")
 	}
 	template, err := a.Read("cat "+part, 64<<20)
 	if err != nil {
 		return nil, err
 	}
 	if len(template) != 64<<20 || string(template[44:55]) == "loglevel=5\x00" {
-		return nil, pyerr.Value("Active Android slot has no verified stock boot template")
+		return nil, fault.New(fault.Invalid, "Active Android slot has no verified stock boot template")
 	}
 	build, err := a.Shell("getprop ro.build.fingerprint", false)
 	if err != nil {
@@ -156,7 +156,7 @@ func (a *Android) prepareDevicePayload(p *Package) ([]byte, error) {
 	sum := sha256.Sum256(template)
 	identity := map[string]any{"stock_sha256": hex.EncodeToString(sum[:]), "build": pystr.Strip(build), "profile": product}
 	if identity["build"] == "" {
-		return nil, pyerr.Value("Missing Android build fingerprint")
+		return nil, fault.New(fault.Invalid, "Missing Android build fingerprint")
 	}
 	member, err := pkg.BootMember(p.Manifest)
 	if err != nil {
@@ -215,7 +215,7 @@ func (a *Android) prepareDevicePayload(p *Package) ([]byte, error) {
 		}
 	}
 	if !sha256Hex.MatchString(checksum) {
-		return nil, pyerr.Value("Target vendor preflight did not produce a checksum")
+		return nil, fault.New(fault.Invalid, "Target vendor preflight did not produce a checksum")
 	}
 	if platform == "u30pro" {
 		for _, name := range []string{"modem_cp_info.xml", "modem_sp_info.xml", "modem_ch_info.xml"} {
@@ -229,17 +229,17 @@ func (a *Android) prepareDevicePayload(p *Package) ([]byte, error) {
 				return nil, err
 			}
 			if size <= 0 || size > 1<<20 {
-				return nil, pyerr.Value("Target modem XML is missing or oversized: " + name)
+				return nil, fault.New(fault.Invalid, "%s", "Target modem XML is missing or oversized: "+name)
 			}
 			content, err := a.Read("cat "+source, size)
 			if err != nil {
 				return nil, err
 			}
 			if int64(len(content)) != size {
-				return nil, pyerr.Value("Incomplete target modem XML: " + name)
+				return nil, fault.New(fault.Invalid, "%s", "Incomplete target modem XML: "+name)
 			}
 			if !wellFormedXML(content) {
-				return nil, pyerr.Value("Invalid target modem XML: " + name)
+				return nil, fault.New(fault.Invalid, "%s", "Invalid target modem XML: "+name)
 			}
 		}
 		a.VendorChecksum, a.GenericBase, a.VendorIdentity = checksum, bound, identity
@@ -252,10 +252,10 @@ func (a *Android) prepareDevicePayload(p *Package) ([]byte, error) {
 	}
 	tarSize, err := strconv.ParseInt(pystr.Strip(out), 10, 64)
 	if err != nil {
-		return nil, pyerr.Value("invalid literal for int() with base 10: %s", pystr.Repr(pystr.Strip(out)))
+		return nil, fault.New(fault.Invalid, "invalid literal for int() with base 10: %s", pystr.Repr(pystr.Strip(out)))
 	}
 	if tarSize <= 0 || tarSize >= 192<<20 {
-		return nil, pyerr.Value("Target vendor archive is missing or oversized")
+		return nil, fault.New(fault.Invalid, "Target vendor archive is missing or oversized")
 	}
 	data, err := a.Read("cat "+source, tarSize)
 	if err != nil {
@@ -295,19 +295,19 @@ func (a *Android) prepareGeneric(p *Package, saved *omap.Map) error {
 	if saved != nil || a.resuming {
 		// a resumed installation: the device the preparation saw
 		if !sameIdentity(omapIdentity(saved), a.VendorIdentity) {
-			return pyerr.Value("Android build or stock boot changed since the preparation step")
+			return fault.New(fault.Invalid, "Android build or stock boot changed since the preparation step")
 		}
 	}
 	approved := a.Host.GenericDevice()
 	if approved != nil && !sameIdentity(approved, a.VendorIdentity) {
-		return pyerr.Value("Android build or stock boot changed since the preparation step")
+		return fault.New(fault.Invalid, "Android build or stock boot changed since the preparation step")
 	}
 	size, err := a.Shell("blockdev --getsize64 /dev/block/by-name/boot_"+a.Linux, true)
 	if err != nil {
 		return err
 	}
 	if pystr.Strip(size) != strconv.Itoa(len(a.GenericBase)) {
-		return pyerr.Value("Linux boot partition size differs from the verified stock template")
+		return fault.New(fault.Invalid, "Linux boot partition size differs from the verified stock template")
 	}
 	if _, err := a.desktopBoot(p, "part", live); err != nil {
 		return err
@@ -473,7 +473,7 @@ rm -rf "$s"
 				return err
 			}
 			if found[s[0]] != want {
-				return pyerr.Value("checksum of " + switchDir + "/" + s[0] + " differs from the package")
+				return fault.New(fault.Invalid, "%s", "checksum of "+switchDir+"/"+s[0]+" differs from the package")
 			}
 		}
 		a.log("On-device switch installed / 设备端切换命令已安装: su -c %s/mu300-linux  (status, --dry-run)", switchDir)
@@ -482,12 +482,12 @@ rm -rf "$s"
 	if err == nil {
 		return nil
 	}
-	if pyerr.Kind(err) == "Cancelled" {
+	if fault.Of(err) == fault.Cancelled {
 		return err
 	}
 	message := pystr.Strip(err.Error())
 	if message == "" {
-		message = pyerr.Kind(err)
+		message = fault.Of(err).String()
 	}
 	a.log("WARNING / 警告: the on-device switch command was NOT installed / 设备端切换命令未安装: %s\nThe OpenWrt installation above is complete and verified; only %s/mu300-linux is missing. Copy tools/android-linux-switch.sh there by hand if you want it. / 上方 OpenWrt 安装已完成并校验，仅缺少该命令。", message, switchDir)
 	return nil
@@ -497,7 +497,7 @@ rm -rf "$s"
 func (a *Android) reinstallPart(p *Package, inventory storage.Inventory) error {
 	node := inventory.String("ROOT")
 	if node == "" {
-		return pyerr.Value("No existing mu300root to reinstall")
+		return fault.New(fault.Invalid, "No existing mu300root to reinstall")
 	}
 	out, err := a.Shell("cat /sys/class/block/"+node+"/size", true)
 	if err != nil {
@@ -505,7 +505,7 @@ func (a *Android) reinstallPart(p *Package, inventory storage.Inventory) error {
 	}
 	capacity, err := strconv.ParseInt(pystr.Strip(out), 10, 64)
 	if err != nil {
-		return pyerr.Value("invalid literal for int() with base 10: %s", pystr.Repr(pystr.Strip(out)))
+		return fault.New(fault.Invalid, "invalid literal for int() with base 10: %s", pystr.Repr(pystr.Strip(out)))
 	}
 	if err := a.Host.ValidatePlan(node, false, capacity*512, nil); err != nil {
 		return err
@@ -530,7 +530,7 @@ func CheckGenericStorage(a *Android, p *Package, cid, slot string) (map[string]a
 		return nil, err
 	}
 	if inventory.String("CID") != cid || "_"+a.Slot != slot {
-		return nil, pyerr.Recovery("Android storage changed before generic payload preparation")
+		return nil, fault.New(fault.Recovery, "Android storage changed before generic payload preparation")
 	}
 	if err := a.prepareGeneric(p, nil); err != nil {
 		return nil, err
@@ -573,7 +573,7 @@ func Install(a *Android, p *Package, method string, sizeGiB float64) (pending bo
 	case "tf":
 		err = a.tfCard(p)
 	default:
-		err = pyerr.Value("The Go engine does not carry out %s installations yet / Go 引擎尚未支持执行此安装", method)
+		err = fault.New(fault.Invalid, "The Go engine does not carry out %s installations yet / Go 引擎尚未支持执行此安装", method)
 	}
 	if err != nil {
 		return false, err

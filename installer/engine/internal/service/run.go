@@ -17,12 +17,12 @@ import (
 	"unicode/utf8"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/lock"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pkg"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/plan"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/remote"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
@@ -98,7 +98,7 @@ func (s *Service) Stop() {
 func (e *execution) sleep(d time.Duration) error {
 	select {
 	case <-e.stopping():
-		return pyerr.New("Cancelled", "")
+		return fault.New(fault.Cancelled, "")
 	case <-time.After(d):
 		return nil
 	}
@@ -139,7 +139,7 @@ func (s *Service) dispatchRun(command string, params map[string]any) (any, bool,
 	case "reboot_device":
 		ctx := e.ctx
 		if ctx == nil || !e.alive() || params["transaction"] != ctx.Record["id"] || !canRebootDevice(ctx.Record) {
-			return nil, true, pyerr.Value("Device restart is unavailable at this stage / 当前阶段不能重启设备")
+			return nil, true, fault.New(fault.Invalid, "Device restart is unavailable at this stage / 当前阶段不能重启设备")
 		}
 		e.mu.Lock()
 		e.reboot = ctx.Record["id"].(string)
@@ -151,7 +151,7 @@ func (s *Service) dispatchRun(command string, params map[string]any) (any, bool,
 		status, _ := record(ctxOrEmpty(ctx))["status"].(string)
 		if ctx == nil || !e.alive() || params["transaction"] != ctx.Record["id"] || plan.Truthy(ctx.Record["unsafe"]) ||
 			ctx.Record["stage"] != "openwrt_boot" || status != "waiting_user" && status != "waiting_device" {
-			return nil, true, pyerr.Value("OpenWrt verification is unavailable at this stage / 当前阶段不能确认 OpenWrt 启动")
+			return nil, true, fault.New(fault.Invalid, "OpenWrt verification is unavailable at this stage / 当前阶段不能确认 OpenWrt 启动")
 		}
 		host, _ := params["host"].(string)
 		password, isText := params["password"].(string)
@@ -159,10 +159,10 @@ func (s *Service) dispatchRun(command string, params map[string]any) (any, bool,
 			isText = true
 		}
 		if !hostPattern.MatchString(host) {
-			return nil, true, pyerr.Value("Enter an IP address or hostname / 请输入 IP 地址或主机名")
+			return nil, true, fault.New(fault.Invalid, "Enter an IP address or hostname / 请输入 IP 地址或主机名")
 		}
 		if !isText || utf8.RuneCountInString(password) > 4096 {
-			return nil, true, pyerr.Value("Invalid SSH password / SSH 密码无效")
+			return nil, true, fault.New(fault.Invalid, "Invalid SSH password / SSH 密码无效")
 		}
 		e.mu.Lock()
 		e.verification = &verification{id: ctx.Record["id"].(string), host: host, password: password}
@@ -173,7 +173,7 @@ func (s *Service) dispatchRun(command string, params map[string]any) (any, bool,
 		return nil, false, nil
 	}
 	if e.alive() && command != "export" {
-		return nil, true, pyerr.Value("An operation is active / 任务正在执行")
+		return nil, true, fault.New(fault.Invalid, "An operation is active / 任务正在执行")
 	}
 	switch command {
 	case "start", "resume", "retry":
@@ -212,7 +212,7 @@ func requireApproval(r txn.Record, actual probe.Device) error {
 		return err
 	}
 	if approval["confirmation"] != "yes" || approval["fingerprint"] != wanted {
-		return pyerr.Value("Model changed or confirmation is missing; review the plan again / 机型发生变化或尚未确认，请重新查看安装计划并输入 yes")
+		return fault.New(fault.Invalid, "Model changed or confirmation is missing; review the plan again / 机型发生变化或尚未确认，请重新查看安装计划并输入 yes")
 	}
 	return nil
 }
@@ -220,7 +220,7 @@ func requireApproval(r txn.Record, actual probe.Device) error {
 func (s *Service) startRun(command string, params map[string]any) (any, error) {
 	id, present := params["transaction"]
 	if !present {
-		return nil, pyerr.Key("transaction")
+		return nil, fault.MissingKey("transaction")
 	}
 	text, _ := id.(string)
 	r, err := s.Store.Load(text)
@@ -231,13 +231,13 @@ func (s *Service) startRun(command string, params map[string]any) (any, error) {
 		return nil, err
 	}
 	if mapOf(r["online_fallback"])["state"] == "awaiting" {
-		return nil, pyerr.Value("Choose whether to prepare an erase-data plan / 请先选择是否准备清空数据的后备计划")
+		return nil, fault.New(fault.Invalid, "Choose whether to prepare an erase-data plan / 请先选择是否准备清空数据的后备计划")
 	}
 	if mapOf(r["expand_reset_offer"])["state"] == "awaiting" {
-		return nil, pyerr.Value("Review the expansion reset choice first / 请先确认扩容是否改为清空数据方案")
+		return nil, fault.New(fault.Invalid, "Review the expansion reset choice first / 请先确认扩容是否改为清空数据方案")
 	}
 	if mapOf(r["nv_recovery"])["state"] == "awaiting" {
-		return nil, pyerr.Value("NV recovery is not provided by the Go engine yet / Go 引擎尚未支持 NV 恢复")
+		return nil, fault.New(fault.Invalid, "NV recovery is not provided by the Go engine yet / Go 引擎尚未支持 NV 恢复")
 	}
 	if r["status"] == "completed" {
 		return txn.Public(r), nil
@@ -249,7 +249,7 @@ func (s *Service) startRun(command string, params map[string]any) (any, error) {
 	method, _ := mapOf(r["choices"])["method"].(string)
 	if method == "uninstall" && r["status"] == "ready" && planInt(mapOf(r["uninstall"])["version"]) == 1 &&
 		!effectDone(r, "uninstall-arm") {
-		return nil, pyerr.Value("Regenerate the old removal plan to check data preservation / 请重新生成旧版卸载计划，先检查能否保留 Android 数据")
+		return nil, fault.New(fault.Invalid, "Regenerate the old removal plan to check data preservation / 请重新生成旧版卸载计划，先检查能否保留 Android 数据")
 	}
 	current, err := pkg.Inspect(path)
 	if err != nil {
@@ -260,10 +260,10 @@ func (s *Service) startRun(command string, params map[string]any) (any, error) {
 	}
 	r["package"] = current
 	if command == "start" && params["confirmed"] != true {
-		return nil, pyerr.Value("Confirm the displayed plan / 请确认安装计划")
+		return nil, fault.New(fault.Invalid, "Confirm the displayed plan / 请确认安装计划")
 	}
 	if command != "start" && r["status"] == "ready" {
-		return nil, pyerr.Value("This plan has not been confirmed / 此计划尚未确认")
+		return nil, fault.New(fault.Invalid, "This plan has not been confirmed / 此计划尚未确认")
 	}
 	// an explicit choice of another connection to the same device while a removal or expansion is paused
 	if serial := params["serial"]; command != "start" && (method == "uninstall" || method == "expand") &&
@@ -339,7 +339,7 @@ func compatible(old, current map[string]any) error {
 		}
 	}
 	if len(reasons) > 0 {
-		return pyerr.Value("Incompatible package / 安装包不兼容: " + strings.Join(reasons, "; "))
+		return fault.New(fault.Invalid, "%s", "Incompatible package / 安装包不兼容: "+strings.Join(reasons, "; "))
 	}
 	return nil
 }
@@ -409,7 +409,7 @@ func (s *Service) execute(ctx *txn.Context) {
 		if decided["shrink_strategy"] == "online-f2fs" && mapOf(r["online_shrink"])["state"] != "verified" {
 			// Android shrinks its data online first; the committed table needs one reboot
 			err := s.onlineShrink(ctx).run()
-			if pyerr.Kind(err) == "Pending" {
+			if fault.Of(err) == fault.Pending {
 				if _, err := s.waitAndroid(ctx, true); err != nil {
 					return err
 				}
@@ -448,7 +448,7 @@ func (s *Service) execute(ctx *txn.Context) {
 			}
 			for _, key := range []string{"wipe", "target", "openwrt_bytes", "android_bytes", "gap_start", "target_identity"} {
 				if !sameJSON(fresh.Value(key), decided[key]) {
-					return pyerr.Value("Installation plan changed; inspect and confirm again / 安装计划发生变化，请重新检查并确认: " + key)
+					return fault.New(fault.Invalid, "%s", "Installation plan changed; inspect and confirm again / 安装计划发生变化，请重新检查并确认: "+key)
 				}
 			}
 		}
@@ -473,18 +473,18 @@ func (s *Service) execute(ctx *txn.Context) {
 		}
 		return s.waitOpenWrt(ctx)
 	}()
-	if err == nil || pyerr.Kind(err) == "OnlineDecision" || pyerr.Kind(err) == "FormatRequired" {
+	if err == nil || fault.Of(err) == fault.DecisionRequired || fault.Of(err) == fault.FormatRequired {
 		// a decision the record already holds (online_fallback) waits for the user
 		return
 	}
 	stage, _ := r["stage"].(string)
-	if pyerr.Kind(err) == "Cancelled" {
+	if fault.Of(err) == fault.Cancelled {
 		ctx.Stage(stage, "cancelled", nil)
 		return
 	}
 	ctx.Private = append(ctx.Private, e.password)
-	ctx.Log(pyerr.Format(err), "error", "exception")
-	message := []rune(ctx.Sanitize(pyerr.Format(err)))
+	ctx.Log(err.Error(), "error", "exception")
+	message := []rune(ctx.Sanitize(err.Error()))
 	if len(message) > 2000 {
 		message = message[:2000]
 	}
@@ -496,10 +496,10 @@ func (s *Service) execute(ctx *txn.Context) {
 		}
 	}
 	code := "operation_failed"
-	switch pyerr.Kind(err) {
-	case "RecoveryRequired":
+	switch fault.Of(err) {
+	case fault.Recovery:
 		code = "recovery_required"
-	case "FilesystemCapacityError":
+	case fault.CapacityMismatch:
 		code = "capacity_mismatch"
 	}
 	method := mapOf(r["choices"])["method"]
@@ -583,15 +583,15 @@ func (s *Service) carryOut(ctx *txn.Context) (pending bool, err error) {
 	switch method {
 	case "tf", "part", "reinstall", "image", "boot", "update":
 	default:
-		return false, pyerr.Recovery("Installation method differs from the saved plan / 安装方式与已保存计划不一致，已停止")
+		return false, fault.New(fault.Recovery, "Installation method differs from the saved plan / 安装方式与已保存计划不一致，已停止")
 	}
 	if mapOf(r["plan"])["method"] != method {
-		return false, pyerr.Recovery("Installation method differs from the saved plan / 安装方式与已保存计划不一致，已停止")
+		return false, fault.New(fault.Recovery, "Installation method differs from the saved plan / 安装方式与已保存计划不一致，已停止")
 	}
 	decided := mapOf(r["plan"])
 	part := decided["gap_start"] != nil || decided["target"] == "userdata shrink"
 	if method != "reinstall" && method != "tf" && method != "boot" && (method != "part" || !part) {
-		return false, pyerr.Value("The Go engine does not carry out %v installations yet / Go 引擎尚未支持执行此安装", method)
+		return false, fault.New(fault.Invalid, "The Go engine does not carry out %v installations yet / Go 引擎尚未支持执行此安装", method)
 	}
 	fresh, err := s.probeRun(ctx, method)
 	if err != nil {
@@ -658,7 +658,7 @@ func (s *Service) prepareTransport(ctx *txn.Context, device probe.Device) error 
 	expected := mapOf(r["device"])
 	for _, k := range []string{"cid", "profile", "slot"} {
 		if fmt.Sprint(device.Value(k)) != fmt.Sprint(expected[k]) {
-			return pyerr.Recovery("Device identity changed before USB preparation / USB 准备前设备身份发生变化，请重新检查")
+			return fault.New(fault.Recovery, "Device identity changed before USB preparation / USB 准备前设备身份发生变化，请重新检查")
 		}
 	}
 	err := prepareUSB(e.client, bootID, func(code string) { s.Emit("notice", map[string]any{"code": code}, nil) }, ctx.Boundary)
@@ -695,7 +695,7 @@ func (s *Service) waitAndroid(ctx *txn.Context, requireNewBoot bool) (probe.Devi
 				saved := mapOf(r["device"])
 				for _, k := range []string{"cid", "profile", "slot"} {
 					if fmt.Sprint(device.Value(k)) != fmt.Sprint(saved[k]) {
-						return nil, pyerr.Recovery("Device identity or Android slot changed since plan / 设备或 Android 槽位与计划不一致")
+						return nil, fault.New(fault.Recovery, "Device identity or Android slot changed since plan / 设备或 Android 槽位与计划不一致")
 					}
 				}
 				if requireNewBoot && plan.Truthy(mapOf(r["plan"])["two_stage"]) && plan.Truthy(saved["boot_id"]) &&
@@ -786,7 +786,7 @@ func (s *Service) processDeviceReboot(ctx *txn.Context) error {
 			return err
 		}
 		if !canRebootDevice(r) {
-			return pyerr.Value("Device restart is no longer available / 当前阶段已不能重启设备")
+			return fault.New(fault.Invalid, "Device restart is no longer available / 当前阶段已不能重启设备")
 		}
 		actual, err := s.probeRun(ctx, "boot")
 		if err != nil {
@@ -798,7 +798,7 @@ func (s *Service) processDeviceReboot(ctx *txn.Context) error {
 			same = same && fmt.Sprint(actual.Value(k)) == fmt.Sprint(saved[k])
 		}
 		if !same {
-			return pyerr.Value("The recorded Android device is unavailable; if already restarting, wait, otherwise restart it manually / 无法确认原 Android 设备；若已重启请等待，否则请手动重启")
+			return fault.New(fault.Invalid, "The recorded Android device is unavailable; if already restarting, wait, otherwise restart it manually / 无法确认原 Android 设备；若已重启请等待，否则请手动重启")
 		}
 		if err := ctx.Boundary(); err != nil {
 			return err
@@ -812,11 +812,11 @@ func (s *Service) processDeviceReboot(ctx *txn.Context) error {
 		_, err = e.client.Call(15*time.Second, true, "reboot")
 		return err
 	}()
-	if err == nil || pyerr.Kind(err) == "Cancelled" {
+	if err == nil || fault.Of(err) == fault.Cancelled {
 		return err
 	}
 	text := strings.ToLower(err.Error())
-	lost := submitted && (pyerr.Kind(err) == "TimeoutExpired" || transportError(err) &&
+	lost := submitted && (fault.Of(err) == fault.CommandTimeout || transportError(err) &&
 		containsAny(text, "closed", "offline", "not found", "no devices", "reset", "eof", "disconnected"))
 	if lost {
 		ctx.Log("ADB disconnected after the reboot request; waiting for OpenWrt / 重启请求后 ADB 已断开，等待 OpenWrt", "debug", "reboot")
@@ -888,16 +888,16 @@ func (s *Service) waitOpenWrt(ctx *txn.Context) error {
 			return nil
 		}
 		if err != nil {
-			switch kind := pyerr.Kind(err); {
-			case kind == "Pending":
+			switch kind := fault.Of(err); {
+			case kind == fault.Pending:
 				err = s.openwrtWaitStage(ctx, "", "")
-			case kind == "RecoveryRequired":
+			case kind == fault.Recovery:
 				err = s.openwrtWaitStage(ctx, err.Error(), "")
-			case kind == "AuthenticationException":
+			case kind == fault.Authentication:
 				err = s.openwrtWaitStage(ctx, "SSH authentication failed; check the root password / SSH 认证失败，请核对 root 密码", "")
-			case kind == "SSHException" || kind == "OSError" || kind == "TimeoutError" || kind == "EOFError" ||
-				kind == "ConnectionError":
-				ctx.Log("Waiting for OpenWrt reconnection: "+pyerr.Format(err), "debug", "reconnect")
+			case kind == fault.SSH || kind == fault.IO || kind == fault.Timeout || kind == fault.EOF ||
+				kind == fault.Connection:
+				ctx.Log("Waiting for OpenWrt reconnection: "+err.Error(), "debug", "reconnect")
 				err = s.openwrtWaitStage(ctx, "", "reconnecting")
 			default:
 				return err
@@ -912,7 +912,7 @@ func (s *Service) waitOpenWrt(ctx *txn.Context) error {
 			case <-e.wake:
 				break wait // a verification or reboot request: handled at the loop's head
 			case <-e.stopping():
-				return pyerr.New("Cancelled", "")
+				return fault.New(fault.Cancelled, "")
 			case <-time.After(100 * time.Millisecond):
 			}
 		}
@@ -933,10 +933,10 @@ func (s *Service) verifyOnce(ctx *txn.Context, host, password string) (bool, err
 			return nil, err
 		}
 		if result.Status < 0 {
-			return nil, pyerr.New("EOFError", "SSH closed before a command exit status was received")
+			return nil, fault.New(fault.EOF, "SSH closed before a command exit status was received")
 		}
 		if result.Status != 0 {
-			return nil, pyerr.Value("Final verification command failed")
+			return nil, fault.New(fault.Invalid, "Final verification command failed")
 		}
 		return result.Stdout, nil
 	}
@@ -946,7 +946,7 @@ func (s *Service) verifyOnce(ctx *txn.Context, host, password string) (bool, err
 			return "", err
 		}
 		if !utf8.Valid(raw) {
-			return "", pyerr.New("UnicodeDecodeError", "'utf-8' codec can't decode the verification output")
+			return "", fault.New(fault.Encoding, "'utf-8' codec can't decode the verification output")
 		}
 		return pystr.Strip(string(raw)), nil
 	}
@@ -960,7 +960,7 @@ func (s *Service) verifyOnce(ctx *txn.Context, host, password string) (bool, err
 	}
 	device := mapOf(r["device"])
 	if cid != device["cid"] {
-		return false, pyerr.Recovery("Management address belongs to another device / 管理地址对应另一台设备")
+		return false, fault.New(fault.Recovery, "Management address belongs to another device / 管理地址对应另一台设备")
 	}
 	if err := ctx.Stage("verify_capacity", "running", nil); err != nil {
 		return false, err
@@ -970,7 +970,7 @@ func (s *Service) verifyOnce(ctx *txn.Context, host, password string) (bool, err
 		return false, err
 	}
 	if !rootDevice.MatchString(disk) {
-		return false, pyerr.Value("Cannot identify installed root block device")
+		return false, fault.New(fault.Invalid, "Cannot identify installed root block device")
 	}
 	raw, err := readBytes("dd if=" + disk + " bs=1024 skip=1 count=1 2>/dev/null")
 	if err != nil {

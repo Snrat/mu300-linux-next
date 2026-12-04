@@ -9,7 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 )
 
 // Lock is one held device lock.
@@ -33,7 +33,7 @@ func Acquire(dir, identity string) (*Lock, error) {
 	// Lock first: on Windows the byte is locked against other processes' writes too.
 	if err := lockFile(f); err != nil {
 		f.Close()
-		return nil, pyerr.Runtime("Another installer owns this device / 另一个安装器正在操作此设备")
+		return nil, fault.New(fault.Failed, "Another installer owns this device / 另一个安装器正在操作此设备")
 	}
 	if _, err := f.WriteAt([]byte{0}, 0); err != nil {
 		unlockFile(f)

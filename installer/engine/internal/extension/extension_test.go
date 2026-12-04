@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/vectortest"
 )
 
@@ -225,12 +225,14 @@ func TestSafeMember(t *testing.T) {
 	}
 }
 
-// The protocol names an extension refusal by its Python class.
-func TestPythonKind(t *testing.T) {
-	for code, kind := range map[string]string{CodeFormat: "ExtensionFormatError", CodeIntegrity: "ExtensionIntegrityError",
-		CodeIncompatible: "ExtensionIncompatible", CodeConflict: "ExtensionConflict", CodeOrigin: "ExtensionOriginError"} {
-		if got := pyerr.Format(&Error{Code: code, Message: "m"}); got != kind+": m" {
-			t.Errorf("%s: %s", code, got)
+// An extension refusal has the fault kind of its code; its message is the text alone.
+func TestFaultKind(t *testing.T) {
+	for code, kind := range map[string]fault.Kind{CodeFormat: fault.ExtensionFormat, CodeIntegrity: fault.ExtensionIntegrity,
+		CodeIncompatible: fault.ExtensionIncompatible, CodeConflict: fault.ExtensionConflict, CodeOrigin: fault.ExtensionOrigin,
+		"other": fault.Extension} {
+		err := error(&Error{Code: code, Message: "m"})
+		if got := fault.Of(err); got != kind || err.Error() != "m" {
+			t.Errorf("%s: %s %q", code, got, err.Error())
 		}
 	}
 }

@@ -7,7 +7,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 )
 
@@ -60,7 +60,7 @@ func hotspotKey() string {
 func hotspotModel(profile, model string) (string, string, error) {
 	name, ok := hotspotModels[profile]
 	if !ok {
-		return "", "", pyerr.Value("No hotspot model name for profile " + profile)
+		return "", "", fault.New(fault.Invalid, "%s", "No hotspot model name for profile "+profile)
 	}
 	if profile == "u30air" {
 		for _, line := range pystr.SplitLines(model) {

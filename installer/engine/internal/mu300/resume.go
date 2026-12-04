@@ -12,8 +12,8 @@ import (
 	"strings"
 	"unicode/utf16"
 
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyjson"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
@@ -117,11 +117,11 @@ func LoadLegacy(path string) (*Legacy, error) {
 	}
 	decoded, err := pyjson.Decode(data)
 	if err != nil {
-		return nil, pyerr.Value("invalid transaction %s: %v", filepath.Base(path), err)
+		return nil, fault.New(fault.Invalid, "invalid transaction %s: %v", filepath.Base(path), err)
 	}
 	record, ok := toOmap(decoded).(*omap.Map)
 	if !ok {
-		return nil, pyerr.Value("invalid transaction " + filepath.Base(path))
+		return nil, fault.New(fault.Invalid, "%s", "invalid transaction "+filepath.Base(path))
 	}
 	return &Legacy{Path: path, Record: record}, nil
 }
@@ -145,7 +145,7 @@ func resumePayloadID(manifest map[string]any) (string, error) {
 		}
 		h, _ := magisk[member].(string)
 		if !hex64.MatchString(h) {
-			return "", pyerr.Value("Incomplete resume payload metadata: " + name)
+			return "", fault.New(fault.Invalid, "%s", "Incomplete resume payload metadata: "+name)
 		}
 		files[name] = h
 	}
@@ -157,7 +157,7 @@ func resumePayloadID(manifest map[string]any) (string, error) {
 		}
 	}
 	if !tools {
-		return "", pyerr.Value("Missing resume filesystem tool checksums")
+		return "", fault.New(fault.Invalid, "Missing resume filesystem tool checksums")
 	}
 	value, err := pyjson.FromGo(map[string]any{"format": 1, "layout": "mu300root-container", "kernel": manifest["kernel"], "files": files})
 	if err != nil {
@@ -206,7 +206,7 @@ func (a *Android) bindResumePackage(p *Package, l *Legacy) error {
 func (a *Android) loadResume(p *Package, inventory storage.Inventory, l *Legacy) (int64, error) {
 	node := inventory.String("ROOT")
 	if node == "" {
-		return 0, pyerr.Value("No prepared mu300root found")
+		return 0, fault.New(fault.Invalid, "No prepared mu300root found")
 	}
 	out, err := a.Shell("cat /sys/class/block/"+node+"/start /sys/class/block/"+node+"/size", true)
 	if err != nil {
@@ -216,7 +216,7 @@ func (a *Android) loadResume(p *Package, inventory storage.Inventory, l *Legacy)
 	for _, field := range pystr.Split(out) {
 		n, err := strconv.ParseInt(field, 10, 64)
 		if err != nil {
-			return 0, pyerr.Value("invalid literal for int() with base 10: %s", pystr.Repr(field))
+			return 0, fault.New(fault.Invalid, "invalid literal for int() with base 10: %s", pystr.Repr(field))
 		}
 		geometry = append(geometry, n)
 	}
@@ -233,14 +233,14 @@ func (a *Android) loadResume(p *Package, inventory storage.Inventory, l *Legacy)
 	text := func(key string) string { s, _ := saved.Value(key).(string); return s }
 	if inventory.String("CID") != text("CID") || inventory.String("NODE") != text("NODE") ||
 		inventory.Int("START") != number(saved.Value("START")) || a.Slot != l.text("android_slot") || a.Serial != l.text("serial") {
-		return 0, pyerr.Value("Resume device/slot differs from the saved transaction")
+		return 0, fault.New(fault.Invalid, "Resume device/slot differs from the saved transaction")
 	}
 	if inventory.Int("SIZE") != l.number("target") || len(geometry) != 2 ||
 		geometry[0] != inventory.Int("START")+l.number("target") || geometry[1] != l.number("need") {
-		return 0, pyerr.Value("Prepared partition geometry differs")
+		return 0, fault.New(fault.Invalid, "Prepared partition geometry differs")
 	}
 	if !verified && !bytes.Equal(bytes.TrimSpace(marker), []byte("MU300-PART-PREPARED-V2 "+l.text("token"))) {
-		return 0, pyerr.Value("Preparation token mismatch; refusing to overwrite a root")
+		return 0, fault.New(fault.Invalid, "Preparation token mismatch; refusing to overwrite a root")
 	}
 	current, err := resumePayloadID(p.Manifest)
 	if err != nil {
@@ -248,10 +248,10 @@ func (a *Android) loadResume(p *Package, inventory storage.Inventory, l *Legacy)
 	}
 	if id := l.text("payload_identity"); id != "" {
 		if id != current {
-			return 0, pyerr.Value("Resume boot/rootfs/tools differ from the prepared installation")
+			return 0, fault.New(fault.Invalid, "Resume boot/rootfs/tools differ from the prepared installation")
 		}
 	} else {
-		return 0, pyerr.Value("Original package metadata is missing; keep its folder or restore package-manifest.json beside the transaction")
+		return 0, fault.New(fault.Invalid, "Original package metadata is missing; keep its folder or restore package-manifest.json beside the transaction")
 	}
 	return geometry[1], nil
 }

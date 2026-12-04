@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/bundle"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 )
 
 func hexsum(data []byte) string {
@@ -159,7 +159,7 @@ func (d *fakeDevice) open(password string) (Conn, error) {
 	}
 	if password != d.password {
 		d.log = append(d.log, "auth-failed")
-		return nil, pyerr.New("AuthenticationException", "Authentication failed.")
+		return nil, fault.New(fault.Authentication, "Authentication failed.")
 	}
 	d.log = append(d.log, "login")
 	return &conn{d}, nil
@@ -415,7 +415,7 @@ func TestPasswordTriesAndOtherLoginErrors(t *testing.T) {
 		t.Fatalf("one try with answers: %v (%d logins)", err, d.logins)
 	}
 	d = newDevice(t, "4000000", "")
-	d.failLogin = pyerr.New("SSHException", "connection refused")
+	d.failLogin = fault.New(fault.SSH, "connection refused")
 	s = newSession(t, d, "root", "root")
 	if err := s.Rollback(nil); err == nil || err.Error() != "cannot log in to 192.168.77.1: connection refused / 无法登录 192.168.77.1" ||
 		d.logins != 1 {
@@ -462,7 +462,7 @@ func TestHostKeyChangeAfterTheRestartStops(t *testing.T) {
 	s.Open = func(password string) (Conn, error) {
 		if d.booted {
 			d.logins++
-			return nil, pyerr.Recovery("The device at 192.168.77.1 presents another SSH host key")
+			return nil, fault.New(fault.Recovery, "The device at 192.168.77.1 presents another SSH host key")
 		}
 		return open(password)
 	}

@@ -7,9 +7,9 @@ import (
 	"strings"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/removal"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
@@ -147,7 +147,7 @@ func (s *Service) pendingRemoval(client *adb.Client, device probe.Device, header
 func (s *Service) rebindMaintenance(r txn.Record, serialValue any, pkgInfo map[string]any) error {
 	serial, _ := serialValue.(string)
 	if serial == "" || len(serial) > 512 || strings.ContainsRune(serial, 0) {
-		return pyerr.Value("Select a connected device / 请选择已连接的设备")
+		return fault.New(fault.Invalid, "Select a connected device / 请选择已连接的设备")
 	}
 	device := mapOf(r["device"])
 	cid, _ := device["cid"].(string)
@@ -168,11 +168,11 @@ func (s *Service) rebindMaintenance(r txn.Record, serialValue any, pkgInfo map[s
 		return err
 	}
 	if actual.Value("readiness") != "ready" {
-		return pyerr.Value("Finish Android setup, debugging and root before selecting the new connection / 请先完成 Android 初始化、调试授权和 root，再选择新连接")
+		return fault.New(fault.Invalid, "Finish Android setup, debugging and root before selecting the new connection / 请先完成 Android 初始化、调试授权和 root，再选择新连接")
 	}
 	for _, key := range []string{"cid", "profile", "slot"} {
 		if !same(actual.Value(key), device[key]) {
-			return pyerr.Recovery("Selected connection belongs to another device or Android slot / 所选连接并非原设备或 Android 槽位不符")
+			return fault.New(fault.Recovery, "Selected connection belongs to another device or Android slot / 所选连接并非原设备或 Android 槽位不符")
 		}
 	}
 	history, _ := r["transport_history"].([]any)

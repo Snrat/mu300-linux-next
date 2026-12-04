@@ -10,10 +10,10 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/boot"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/evidence"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/gpt"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyjson"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
@@ -38,7 +38,7 @@ func GrowLayout(first, last []byte, total, targetBytes int64) ([2][]byte, gpt.Pa
 	}
 	factor := int64(space.SectorSize / 512)
 	if targetBytes%4096 != 0 {
-		return none, gpt.Part{}, pyerr.Value("Android target size must align to 4 KiB / Android 目标容量需按 4 KiB 对齐")
+		return none, gpt.Part{}, fault.New(fault.Invalid, "Android target size must align to 4 KiB / Android 目标容量需按 4 KiB 对齐")
 	}
 	sectors := targetBytes / 512
 	end := data.Start + sectors - 1
@@ -50,7 +50,7 @@ func GrowLayout(first, last []byte, total, targetBytes int64) ([2][]byte, gpt.Pa
 		}
 	}
 	if sectors <= data.End-data.Start+1 || end >= following || end > usableEnd || (end+1)%factor != 0 {
-		return none, gpt.Part{}, pyerr.Recovery("Target is not adjacent unallocated space / 目标不在紧邻 userdata 的未分配空间内")
+		return none, gpt.Part{}, fault.New(fault.Recovery, "Target is not adjacent unallocated space / 目标不在紧邻 userdata 的未分配空间内")
 	}
 	updated, err := gpt.Table(first)
 	if err != nil {
@@ -70,7 +70,7 @@ func GrowLayout(first, last []byte, total, targetBytes int64) ([2][]byte, gpt.Pa
 		return none, gpt.Part{}, err
 	}
 	if result.Start != data.Start || (result.End-result.Start+1)*512 != targetBytes {
-		return none, gpt.Part{}, pyerr.Recovery("Expansion layout verification failed / 扩容布局校验失败")
+		return none, gpt.Part{}, fault.New(fault.Recovery, "Expansion layout verification failed / 扩容布局校验失败")
 	}
 	return [2][]byte{a, b}, result, nil
 }
@@ -90,7 +90,7 @@ func AndroidF2FSProof(c *adb.Client, device probe.Device, volume *omap.Map) (*om
 	}
 	slot := strings.TrimPrefix(stringOf(device.Value("slot")), "_")
 	if slot != "a" && slot != "b" {
-		return nil, pyerr.Value("Android boot slot unavailable / 无法确认 Android 启动槽位")
+		return nil, fault.New(fault.Invalid, "Android boot slot unavailable / 无法确认 Android 启动槽位")
 	}
 	path := "/dev/block/by-name/boot_" + slot
 	out, err := c.Shell("blockdev --getsize64 "+path, true, adb.DefaultTimeout)
@@ -99,7 +99,7 @@ func AndroidF2FSProof(c *adb.Client, device probe.Device, volume *omap.Map) (*om
 	}
 	size, err := strconv.ParseInt(pystr.Strip(out), 10, 64)
 	if err != nil {
-		return nil, pyerr.Value("invalid literal for int() with base 10: %s", pystr.Repr(pystr.Strip(out)))
+		return nil, fault.New(fault.Invalid, "invalid literal for int() with base 10: %s", pystr.Repr(pystr.Strip(out)))
 	}
 	header, err := c.Read("dd if="+path+" bs=4096 count=1 2>/dev/null", -1)
 	if err != nil {
@@ -108,7 +108,7 @@ func AndroidF2FSProof(c *adb.Client, device probe.Device, volume *omap.Map) (*om
 	if size != 64<<20 || len(header) != 4096 || !bytes.HasPrefix(header, []byte("ANDROID!")) ||
 		binary.LittleEndian.Uint32(header[40:]) != 3 && binary.LittleEndian.Uint32(header[40:]) != 4 ||
 		binary.LittleEndian.Uint32(header[8:]) == 0 || binary.LittleEndian.Uint32(header[12:]) == 0 {
-		return nil, pyerr.Value("Current Android boot cannot use verified pre-mount maintenance / 当前 Android 启动格式不支持已核验的挂载前维护")
+		return nil, fault.New(fault.Invalid, "Current Android boot cannot use verified pre-mount maintenance / 当前 Android 启动格式不支持已核验的挂载前维护")
 	}
 	if _, err := Capability(c); err != nil {
 		return nil, err
@@ -135,7 +135,7 @@ func VerifyDataSource(c *adb.Client, device probe.Device, source string) error {
 			return nil
 		}
 	}
-	return pyerr.Recovery("Android /data is not the verified userdata mapping / Android /data 并非已核实的 userdata 映射，不会扩容其他分区")
+	return fault.New(fault.Recovery, "Android /data is not the verified userdata mapping / Android /data 并非已核实的 userdata 映射，不会扩容其他分区")
 }
 
 var blockSource = regexp.MustCompile(`^/dev/(?:block/)?(?:dm-\d+|mmcblk\d+p\d+|sd[a-z]+\d+)$`)
@@ -146,7 +146,7 @@ var blockSource = regexp.MustCompile(`^/dev/(?:block/)?(?:dm-\d+|mmcblk\d+p\d+|s
 func PrepareExpand(r Request) (*Plan, error) {
 	device, c := r.Device, r.Client
 	if device.Value("readiness") != "ready" {
-		return nil, pyerr.Recovery("Rooted Android must be ready / 请先完成 Android 初始化、调试和 root 授权")
+		return nil, fault.New(fault.Recovery, "Rooted Android must be ready / 请先完成 Android 初始化、调试和 root 授权")
 	}
 	inventory, _ := device.Value("storage").(storage.Inventory)
 	read, err := probe.ReadGPT(c, inventory)
@@ -159,7 +159,7 @@ func PrepareExpand(r Request) (*Plan, error) {
 	}
 	available := summary.Value("recoverable_bytes").(int64)
 	if available == 0 {
-		return nil, pyerr.Recovery("No reclaimable space directly after userdata / 没有紧邻 userdata 尾部、可直接回收的未分配空间；不会移动或删除其他分区")
+		return nil, fault.New(fault.Recovery, "No reclaimable space directly after userdata / 没有紧邻 userdata 尾部、可直接回收的未分配空间；不会移动或删除其他分区")
 	}
 	total := inventory.Int("DISK_SIZE")
 	current := [2][]byte{info.First, info.Last}
@@ -169,7 +169,7 @@ func PrepareExpand(r Request) (*Plan, error) {
 	}
 	userdata := intOf(device.Value("userdata_bytes"))
 	if data.Start != inventory.Int("START") || (data.End-data.Start+1)*512 != userdata {
-		return nil, pyerr.Recovery("Kernel userdata boundary differs from GPT; reboot Android / 内核 userdata 边界与 GPT 不一致，请先重启 Android")
+		return nil, fault.New(fault.Recovery, "Kernel userdata boundary differs from GPT; reboot Android / 内核 userdata 边界与 GPT 不一致，请先重启 Android")
 	}
 	target := userdata + available
 	after, grown, err := GrowLayout(current[0], current[1], total, target)
@@ -187,7 +187,7 @@ func PrepareExpand(r Request) (*Plan, error) {
 		return nil, err
 	}
 	if len(control) != 4096 {
-		return nil, pyerr.Recovery("Incomplete misc read / misc 读取不完整")
+		return nil, fault.New(fault.Recovery, "Incomplete misc read / misc 读取不完整")
 	}
 	if _, err := UninstallBCB(control[:2048]); err != nil {
 		return nil, err
@@ -201,7 +201,7 @@ func PrepareExpand(r Request) (*Plan, error) {
 	}
 	source := pystr.Strip(out)
 	if !blockSource.MatchString(source) {
-		return nil, pyerr.Recovery("Android /data source is not a supported block mapping / Android /data 不是可确认的块设备映射")
+		return nil, fault.New(fault.Recovery, "Android /data source is not a supported block mapping / Android /data 不是可确认的块设备映射")
 	}
 	if err := VerifyDataSource(c, device, source); err != nil {
 		return nil, err
@@ -212,10 +212,10 @@ func PrepareExpand(r Request) (*Plan, error) {
 	}
 	mapped, err := strconv.ParseInt(pystr.Strip(out), 10, 64)
 	if err != nil {
-		return nil, pyerr.Value("invalid literal for int() with base 10: %s", pystr.Repr(pystr.Strip(out)))
+		return nil, fault.New(fault.Invalid, "invalid literal for int() with base 10: %s", pystr.Repr(pystr.Strip(out)))
 	}
 	if !(0 < mapped && mapped <= userdata) {
-		return nil, pyerr.Recovery("Android /data mapping exceeds userdata / Android /data 映射超出 userdata")
+		return nil, fault.New(fault.Recovery, "Android /data mapping exceeds userdata / Android /data 映射超出 userdata")
 	}
 	reason, action := "", ""
 	volume := omap.New()
@@ -227,7 +227,7 @@ func PrepareExpand(r Request) (*Plan, error) {
 		}
 		volume = measured
 		if uuid := text(volume, "uuid"); !uuidText.MatchString(uuid) || uuid == strings.Repeat("0", 32) {
-			return pyerr.Value("Android filesystem identity is unavailable / 无法确认 Android 文件系统身份")
+			return fault.New(fault.Invalid, "Android filesystem identity is unavailable / 无法确认 Android 文件系统身份")
 		}
 		switch text(volume, "filesystem") {
 		case "f2fs":
@@ -240,7 +240,7 @@ func PrepareExpand(r Request) (*Plan, error) {
 			// resize2fs delegates mounted growth to ext4's online ioctl, after Android restarts with the
 			// enlarged mapping
 			if intOf(volume.Value("mapped_bytes")) != userdata || text(volume, "uuid") == "" {
-				return pyerr.Value("Ext4 mapping does not cover userdata / ext4 映射未完整覆盖 userdata")
+				return fault.New(fault.Invalid, "Ext4 mapping does not cover userdata / ext4 映射未完整覆盖 userdata")
 			}
 			found, err := GrowthTools(stringOf(r.Package["path"]), "ext4")
 			if err != nil {
@@ -248,13 +248,13 @@ func PrepareExpand(r Request) (*Plan, error) {
 			}
 			tools, action = found, "grow-online-ext4"
 		default:
-			return pyerr.Value("Unsupported Android filesystem / Android 文件系统不受支持")
+			return fault.New(fault.Invalid, "Unsupported Android filesystem / Android 文件系统不受支持")
 		}
 		return nil
 	}()
 	if err != nil {
-		switch pyerr.Kind(err) {
-		case "ValueError", "OSError", "KeyError", "RecoveryRequired":
+		switch fault.Of(err) {
+		case fault.Invalid, fault.IO, fault.Missing, fault.Recovery:
 		default:
 			// a lost connection or a damaged package file says nothing about Android data
 			return nil, err

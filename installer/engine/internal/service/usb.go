@@ -1,12 +1,13 @@
 package service
 
 import (
+	"errors"
 	"regexp"
 	"strings"
 	"time"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 )
 
@@ -15,7 +16,7 @@ import (
 
 var usbFunction = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$`)
 
-func usbError(message string) error { return pyerr.New("UsbPreparationError", message) }
+func usbError(message string) error { return fault.New(fault.USBPreparation, "%s", message) }
 
 func usbFunctions(value string) ([]string, error) {
 	if pystr.Strip(value) == "" || len([]rune(value)) > 255 {
@@ -63,8 +64,8 @@ func withoutMTP(value string) (string, error) {
 }
 
 func transportError(err error) bool {
-	switch pyerr.Kind(err) {
-	case "AdbCommandError", "ConnectionError", "OSError", "TimeoutError", "TimeoutExpired":
+	switch fault.Of(err) {
+	case fault.Command, fault.Connection, fault.IO, fault.Timeout, fault.CommandTimeout:
 		return true
 	}
 	return false
@@ -169,4 +170,4 @@ func prepareUSB(c *adb.Client, bootID string, notify func(string), boundary func
 	return failed(usbError("USB reconnection timed out; reconnect the cable and allow USB/ADB access, then retry / USB 重连超时，请重新插线、允许 USB／ADB 授权后重试"))
 }
 
-var errDone = pyerr.New("done", "")
+var errDone = errors.New("done")

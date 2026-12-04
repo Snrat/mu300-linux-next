@@ -28,7 +28,7 @@ import (
 	"time"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/bundle"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 )
 
@@ -51,7 +51,7 @@ var UpdaterFiles = []string{"fusion-update", "mu300-update", "fusion_update.py",
 var ErrDeclined = errors.New("cancelled; nothing was changed")
 
 func remoteError(format string, args ...any) error {
-	return pyerr.New("RemoteError", fmt.Sprintf(format, args...))
+	return fault.New(fault.Remote, "%s", fmt.Sprintf(format, args...))
 }
 
 // File is one file of the device updater.
@@ -64,18 +64,18 @@ type File struct {
 func LoadUpdater(open bundle.Opener, catalog *bundle.Catalog) ([]File, error) {
 	listed, ok := catalog.Updater()
 	if !ok || len(listed) != len(UpdaterFiles) {
-		return nil, pyerr.Value("this bundle's signed catalog does not list its device updater (fusion-update/); " +
+		return nil, fault.New(fault.Invalid, "this bundle's signed catalog does not list its device updater (fusion-update/); "+
 			"update with a newer Fusion bundle / 包的签名目录没有列出设备端更新程序，请用更新的 Fusion 包")
 	}
 	var files []File
 	for _, name := range UpdaterFiles {
 		want, ok := listed[name]
 		if !ok {
-			return nil, pyerr.Value("this bundle's signed catalog does not list fusion-update/%s / 签名目录缺少 fusion-update/%s", name, name)
+			return nil, fault.New(fault.Invalid, "this bundle's signed catalog does not list fusion-update/%s / 签名目录缺少 fusion-update/%s", name, name)
 		}
 		r, err := open("fusion-update/"+name, 16<<20)
 		if err != nil {
-			return nil, pyerr.Value("fusion-update/%s is missing; extract the whole Fusion ZIP again", name)
+			return nil, fault.New(fault.Invalid, "fusion-update/%s is missing; extract the whole Fusion ZIP again", name)
 		}
 		data, err := io.ReadAll(io.LimitReader(r, 16<<20+1))
 		r.Close()
@@ -83,7 +83,7 @@ func LoadUpdater(open bundle.Opener, catalog *bundle.Catalog) ([]File, error) {
 			return nil, err
 		}
 		if sum := sha256.Sum256(data); hex.EncodeToString(sum[:]) != want {
-			return nil, pyerr.Value("fusion-update/%s differs from the signed catalog; extract the whole Fusion ZIP again / "+
+			return nil, fault.New(fault.Invalid, "fusion-update/%s differs from the signed catalog; extract the whole Fusion ZIP again / "+
 				"fusion-update/%s 与签名目录不符，请重新完整解压", name, name)
 		}
 		files = append(files, File{name, data})
@@ -118,8 +118,8 @@ type Session struct {
 func (s *Session) say(format string, args ...any) { s.Say(fmt.Sprintf(format, args...)) }
 
 func authFailure(err error) bool {
-	kind := pyerr.Kind(err)
-	return kind == "AuthenticationException" || kind == "PermissionError"
+	kind := fault.Of(err)
+	return kind == fault.Authentication || kind == fault.Permission
 }
 
 // connect is fusion_remote.connect: a wrong password is asked again (ATTEMPTS tries), anything else stops.
@@ -201,7 +201,7 @@ func decodeObject(text string) (map[string]any, bool) {
 func firstField(text, what string) (string, error) {
 	fields := pystr.Split(text)
 	if len(fields) == 0 {
-		return "", pyerr.New("IndexError", "list index out of range")
+		return "", fault.New(fault.OutOfRange, "list index out of range")
 	}
 	return fields[0], nil
 }
@@ -209,7 +209,7 @@ func firstField(text, what string) (string, error) {
 func pyInt(text string) (int64, error) {
 	n, err := strconv.ParseInt(strings.ReplaceAll(pystr.Strip(text), "_", ""), 10, 64)
 	if err != nil {
-		return 0, pyerr.Value("invalid literal for int() with base 10: %s", pystr.Repr(text))
+		return 0, fault.New(fault.Invalid, "invalid literal for int() with base 10: %s", pystr.Repr(text))
 	}
 	return n, nil
 }
@@ -222,7 +222,7 @@ func device(c Conn) (any, string, int64, error) {
 	}
 	record, ok := decodeObject(out)
 	if !ok {
-		return nil, "", 0, pyerr.Value("the installed release record is not a JSON object")
+		return nil, "", 0, fault.New(fault.Invalid, "the installed release record is not a JSON object")
 	}
 	if _, err := checked(c, "test -d "+Disk+"/openwrt", "finding the Linux partition"); err != nil {
 		return nil, "", 0, err
@@ -287,7 +287,7 @@ func modelZip(b *Bundle, profile, target string) error {
 		size := b.Catalog.Components[sha]
 		r, err := b.Open("components/"+sha, size)
 		if err != nil {
-			return pyerr.Value("Missing or invalid Fusion bundle member: components/%s", sha)
+			return fault.New(fault.Invalid, "Missing or invalid Fusion bundle member: components/%s", sha)
 		}
 		out, err := member("components/" + sha)
 		if err != nil {
@@ -362,7 +362,7 @@ func uploadUpdater(c Conn, files []File) error {
 		}
 		fields := strings.FieldsFunc(line, pystr.IsSpace)
 		if len(fields) < 2 {
-			return pyerr.New("IndexError", "list index out of range")
+			return fault.New(fault.OutOfRange, "list index out of range")
 		}
 		sum := fields[0]
 		rest := strings.TrimLeftFunc(strings.TrimPrefix(strings.TrimLeftFunc(line, pystr.IsSpace), sum), pystr.IsSpace)
@@ -401,7 +401,7 @@ func start(c Conn, arguments string) error {
 func statusTime(v any) (int64, error) {
 	switch x := v.(type) {
 	case nil:
-		return 0, pyerr.New("TypeError", "int() argument must be a string, a bytes-like object or a real number, not 'NoneType'")
+		return 0, fault.New(fault.WrongType, "int() argument must be a string, a bytes-like object or a real number, not 'NoneType'")
 	case bool:
 		if x {
 			return 1, nil
@@ -413,13 +413,13 @@ func statusTime(v any) (int64, error) {
 		}
 		f, err := x.Float64()
 		if err != nil || math.IsInf(f, 0) || math.IsNaN(f) {
-			return 0, pyerr.Value("invalid status time %s", x)
+			return 0, fault.New(fault.Invalid, "invalid status time %s", x)
 		}
 		return int64(f), nil
 	case string:
 		return pyInt(x)
 	}
-	return 0, pyerr.New("TypeError", "int() argument must be a string, a bytes-like object or a real number")
+	return 0, fault.New(fault.WrongType, "int() argument must be a string, a bytes-like object or a real number")
 }
 
 // follow is fusion_remote.follow: the final status of OPERATION started at SINCE; nil when the device
@@ -479,7 +479,7 @@ func (s *Session) reconnect(password string) (Conn, error) {
 		if err == nil {
 			return c, nil
 		}
-		if pyerr.Kind(err) == "RecoveryRequired" {
+		if fault.Of(err) == fault.Recovery {
 			return nil, remoteError("%s; the device ran the operation and restarted before this, check it with its "+
 				"web page / 设备已执行操作并重启，请用网页检查", err.Error())
 		}

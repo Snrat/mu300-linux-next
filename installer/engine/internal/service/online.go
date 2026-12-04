@@ -17,13 +17,13 @@ import (
 	"time"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/gpt"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/mu300"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/online"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/plan"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
@@ -125,7 +125,7 @@ func readRecoveryFiles(ctx *txn.Context) (recoveryFiles, error) {
 	for _, name := range names {
 		got, err := fileSHA256(filepath.Join(directory, name))
 		if err != nil || got != recorded[name] {
-			return out, pyerr.Recovery("Online resize recovery file changed / 在线缩容恢复文件校验失败: " + name)
+			return out, fault.New(fault.Recovery, "%s", "Online resize recovery file changed / 在线缩容恢复文件校验失败: "+name)
 		}
 		if name != "metadata.bin" {
 			data, err := os.ReadFile(filepath.Join(directory, name))
@@ -163,14 +163,14 @@ func installationGPT(ctx *txn.Context, original [2][]byte) ([2][]byte, error) {
 	r := ctx.Record
 	j := mapOf(r["online_shrink"])
 	if j["state"] != "verified" {
-		return original, pyerr.Recovery("Online resize is not verified / 在线缩容尚未校验完成")
+		return original, fault.New(fault.Recovery, "Online resize is not verified / 在线缩容尚未校验完成")
 	}
 	files, err := readRecoveryFiles(ctx)
 	if err != nil {
 		return original, err
 	}
 	if !bytes.Equal(original[0], files.data["old-first"]) || !bytes.Equal(original[1], files.data["old-last"]) {
-		return original, pyerr.Recovery("Original GPT backup differs from the resize record / 原始 GPT 备份与缩容记录不符")
+		return original, fault.New(fault.Recovery, "Original GPT backup differs from the resize record / 原始 GPT 备份与缩容记录不符")
 	}
 	s := mapOf(mapOf(r["device"])["storage"])
 	space, err := gpt.Read(original[0], original[1], planInt(s["DISK_SIZE"]))
@@ -190,7 +190,7 @@ func installationGPT(ctx *txn.Context, original [2][]byte) ([2][]byte, error) {
 	if !same(j["sectors"], s["DISK_SIZE"]) || !same(j["new_sectors"], s["SIZE"]) || decided["shrink_strategy"] != "online-f2fs" ||
 		!same(decided["gap_start"], data.Start+planInt(s["SIZE"])) ||
 		!bytes.Equal(first, files.data["new-first"]) || !bytes.Equal(last, files.data["new-last"]) {
-		return original, pyerr.Recovery("Installation GPT differs from the verified resize / 安装 GPT 与已校验缩容结果不符")
+		return original, fault.New(fault.Recovery, "Installation GPT differs from the verified resize / 安装 GPT 与已校验缩容结果不符")
 	}
 	return [2][]byte{first, last}, nil
 }
@@ -243,7 +243,7 @@ func (o *onlineShrink) checkGenericStorage() error {
 		return err
 	}
 	if status != "ready" {
-		return pyerr.Value("Root is not available on the selected device / 所选设备的 root 不可用")
+		return fault.New(fault.Invalid, "Root is not available on the selected device / 所选设备的 root 不可用")
 	}
 	root, _ := mapOf(r["package"])["path"].(string)
 	p, err := mu300.OpenPackage(root)
@@ -286,14 +286,14 @@ func (o *onlineShrink) prepare() error {
 		changed = changed || current.Map == nil || !same(current.Value(k), saved[k])
 	}
 	if changed {
-		return pyerr.Recovery("Device changed since online resize planning / 在线缩容计划后的设备身份或几何已变化")
+		return fault.New(fault.Recovery, "Device changed since online resize planning / 在线缩容计划后的设备身份或几何已变化")
 	}
 	decided := mapOf(r["plan"])
 	openwrt := planInt(decided["openwrt_bytes"])
 	if space, ok := actual.Value("gpt").(*gpt.Space); ok {
 		for _, g := range space.SafeGaps {
 			if g[1]*512 >= openwrt {
-				return pyerr.Recovery("Free-space layout changed; review a new plan before shrinking / 空闲区布局已变化，请重新生成计划，不再按旧计划缩容")
+				return fault.New(fault.Recovery, "Free-space layout changed; review a new plan before shrinking / 空闲区布局已变化，请重新生成计划，不再按旧计划缩容")
 			}
 		}
 	}
@@ -312,7 +312,7 @@ func (o *onlineShrink) prepare() error {
 	}
 	for _, k := range []string{"new_sectors", "target_blocks", "gap_start", "android_bytes"} {
 		if !same(target.Value(k), decided[k]) {
-			return pyerr.Recovery("Online resize target changed; review a new plan / 在线缩容目标发生变化，请重新生成计划")
+			return fault.New(fault.Recovery, "Online resize target changed; review a new plan / 在线缩容目标发生变化，请重新生成计划")
 		}
 	}
 	if plan.Truthy(mapOf(r["package"])["boot_payload"]) {
@@ -371,7 +371,7 @@ func (o *onlineShrink) prepare() error {
 			return err
 		}
 		if metadataDisk != dataDisk {
-			return pyerr.Recovery("Metadata partition is not on the selected disk / metadata 不在所选磁盘")
+			return fault.New(fault.Recovery, "Metadata partition is not on the selected disk / metadata 不在所选磁盘")
 		}
 		backup := newBackup(o.ctx, o.client())
 		err = func() error {
@@ -471,14 +471,14 @@ func (o *onlineShrink) stage() error {
 			}
 			fields := pystr.Split(out)
 			if len(fields) == 0 {
-				return pyerr.New("IndexError", "list index out of range")
+				return fault.New(fault.OutOfRange, "list index out of range")
 			}
 			want, err := fileSHA256(l[1])
 			if err != nil {
 				return err
 			}
 			if fields[0] != want {
-				return pyerr.Value("Online resize transfer checksum failed / 在线缩容工具传输校验失败")
+				return fault.New(fault.Invalid, "Online resize transfer checksum failed / 在线缩容工具传输校验失败")
 			}
 			return nil
 		}()
@@ -502,7 +502,7 @@ func (o *onlineShrink) unchanged(actual probe.Device) (bool, error) {
 		}
 	}
 	if _, ok := actual.Value("storage").(storage.Inventory); !ok {
-		return false, pyerr.Key("storage")
+		return false, fault.MissingKey("storage")
 	}
 	info, err := plan.InspectOnline(o.client(), actual)
 	if err != nil {
@@ -537,7 +537,7 @@ func (o *onlineShrink) decision(reason string, beforePrepare bool) error {
 			return err
 		}
 		if !unchanged {
-			return pyerr.Recovery("Resize changed disk state; erasing fallback is unavailable / 缩容已改变磁盘状态，不能直接转为清空流程: " + reason)
+			return fault.New(fault.Recovery, "%s", "Resize changed disk state; erasing fallback is unavailable / 缩容已改变磁盘状态，不能直接转为清空流程: "+reason)
 		}
 	}
 	r["unsafe"] = false
@@ -545,7 +545,7 @@ func (o *onlineShrink) decision(reason string, beforePrepare bool) error {
 	if err := o.ctx.Stage("online_fallback", "waiting_user", nil); err != nil {
 		return err
 	}
-	return pyerr.New("OnlineDecision", "")
+	return fault.New(fault.DecisionRequired, "")
 }
 
 var digits = regexp.MustCompile(`^[0-9]+$`)
@@ -568,12 +568,12 @@ func (o *onlineShrink) prepareReclaimedGap(actual probe.Device) (probe.Device, e
 	d := mapOf(r["device"])
 	for _, k := range []string{"cid", "slot", "profile"} {
 		if !same(actual.Value(k), d[k]) {
-			return nil, pyerr.Recovery("Reclaimed range belongs to a different device / 回收区域设备身份不符")
+			return nil, fault.New(fault.Recovery, "Reclaimed range belongs to a different device / 回收区域设备身份不符")
 		}
 	}
 	space, _ := actual.Value("gpt").(*gpt.Space)
 	if space == nil {
-		return nil, pyerr.Key("gpt")
+		return nil, fault.MissingKey("gpt")
 	}
 	ledger := mapOf(j["reclaimed_headers"])
 	if len(ledger) == 0 {
@@ -605,7 +605,7 @@ func (o *onlineShrink) prepareReclaimedGap(actual probe.Device) (probe.Device, e
 		mismatch = !samePair(pair, after[0], after[1])
 	}
 	if mismatch {
-		return nil, pyerr.Recovery("Reclaimed range does not match the original userdata shrink / 回收范围与原 userdata 缩容记录不符")
+		return nil, fault.New(fault.Recovery, "Reclaimed range does not match the original userdata shrink / 回收范围与原 userdata 缩容记录不符")
 	}
 	oldSpace, err := gpt.Read(before[0], before[1], sectors)
 	if err != nil {
@@ -630,7 +630,7 @@ func (o *onlineShrink) prepareReclaimedGap(actual probe.Device) (probe.Device, e
 	}
 	if start != resized.End+1 || end > old.End+1 || current.Int("START") != resized.Start ||
 		!same(current.Value("SIZE"), j["new_sectors"]) || same(actual.Value("boot_id"), commit) {
-		return nil, pyerr.Recovery("Reclaimed range is not outside the rebooted Android mapping / 回收范围尚未脱离重启后的 Android 映射")
+		return nil, fault.New(fault.Recovery, "Reclaimed range is not outside the rebooted Android mapping / 回收范围尚未脱离重启后的 Android 映射")
 	}
 	var gap *[2]int64
 	for i, g := range space.Gaps {
@@ -665,7 +665,7 @@ func (o *onlineShrink) prepareReclaimedGap(actual probe.Device) (probe.Device, e
 	})
 	for _, key := range keys {
 		if !digits.MatchString(key) {
-			return nil, pyerr.Recovery("Invalid reclaimed header record")
+			return nil, fault.New(fault.Recovery, "Invalid reclaimed header record")
 		}
 		offset, _ := strconv.ParseInt(key, 10, 64)
 		if _, ok := index[offset]; !ok {
@@ -679,7 +679,7 @@ func (o *onlineShrink) prepareReclaimedGap(actual probe.Device) (probe.Device, e
 		outside = outside || h.offset%8 != 0 || !(start <= h.offset) || h.offset+16 > end
 	}
 	if outside {
-		return nil, pyerr.Recovery("Untracked filesystem lies outside the confirmed reclaimed range / 未登记文件系统不在已确认的缩容回收范围内，不会清理")
+		return nil, fault.New(fault.Recovery, "Untracked filesystem lies outside the confirmed reclaimed range / 未登记文件系统不在已确认的缩容回收范围内，不会清理")
 	}
 	folder := filepath.Join(o.directory, "reclaimed-headers")
 	if err := os.Mkdir(folder, 0o700); err != nil && !os.IsExist(err) {
@@ -708,13 +708,13 @@ func (o *onlineShrink) prepareReclaimedGap(actual probe.Device) (probe.Device, e
 			return nil, err
 		}
 		if len(raw) != 8192 {
-			return nil, pyerr.Recovery("Incomplete reclaimed header read / 回收区域文件系统头读取不完整")
+			return nil, fault.New(fault.Recovery, "Incomplete reclaimed header read / 回收区域文件系统头读取不完整")
 		}
 		digest := sha(raw)
 		if entry, ok := ledger[key]; ok {
 			got, err := fileSHA256(path)
 			if err != nil || got != mapOf(entry)["sha256"] {
-				return nil, pyerr.Recovery("Reclaimed header backup changed / 回收区域文件系统头备份已变化")
+				return nil, fault.New(fault.Recovery, "Reclaimed header backup changed / 回收区域文件系统头备份已变化")
 			}
 			saved, err := os.ReadFile(path)
 			if err != nil {
@@ -727,7 +727,7 @@ func (o *onlineShrink) prepareReclaimedGap(actual probe.Device) (probe.Device, e
 				explained = bytes.Equal(raw[n:n+512], saved[n:n+512]) || bytes.Equal(raw[n:n+512], make([]byte, 512))
 			}
 			if !explained {
-				return nil, pyerr.Recovery("Reclaimed header changed since backup / 回收区域文件系统头与备份不符")
+				return nil, fault.New(fault.Recovery, "Reclaimed header changed since backup / 回收区域文件系统头与备份不符")
 			}
 		} else {
 			magic := bytes.Equal(raw[1024:1028], []byte{0x10, 0x20, 0xf5, 0xf2})
@@ -735,7 +735,7 @@ func (o *onlineShrink) prepareReclaimedGap(actual probe.Device) (probe.Device, e
 				magic = bytes.Equal(raw[1080:1082], []byte{0x53, 0xef})
 			}
 			if (h.kind != "ext4" && h.kind != "f2fs") || !magic {
-				return nil, pyerr.Recovery("Reclaimed header changed after probing / 回收区域文件系统头在探测后已变化")
+				return nil, fault.New(fault.Recovery, "Reclaimed header changed after probing / 回收区域文件系统头在探测后已变化")
 			}
 			if err := writeSynced(path, raw); err != nil {
 				return nil, err
@@ -789,7 +789,7 @@ func (o *onlineShrink) prepareReclaimedGap(actual probe.Device) (probe.Device, e
 		failed = !free
 	}
 	if failed {
-		return nil, pyerr.Recovery("Reclaimed range did not pass final checks / 回收区域清理后的复核未通过")
+		return nil, fault.New(fault.Recovery, "Reclaimed range did not pass final checks / 回收区域清理后的复核未通过")
 	}
 	r["unsafe"] = false
 	return verified, o.save()
@@ -813,8 +813,8 @@ func (o *onlineShrink) lockStatus() (map[string]string, error) {
 
 // connectionError is Python's ConnectionError and its subclasses as the transport raises them.
 func connectionError(err error) bool {
-	kind := pyerr.Kind(err)
-	return kind == "ConnectionError" || kind == "AdbCommandError"
+	kind := fault.Of(err)
+	return kind == fault.Connection || kind == fault.Command
 }
 
 // run is OnlineShrink.run: prepare once, then continue from what the device shows. The detached worker
@@ -844,20 +844,20 @@ func (o *onlineShrink) run() error {
 	d := mapOf(r["device"])
 	for _, k := range []string{"cid", "slot", "profile"} {
 		if !same(actual.Value(k), d[k]) {
-			return pyerr.Recovery("Online resize device identity changed / 在线缩容设备身份发生变化")
+			return fault.New(fault.Recovery, "Online resize device identity changed / 在线缩容设备身份发生变化")
 		}
 	}
 	original := mapOf(d["storage"])
 	current, _ := actual.Value("storage").(storage.Inventory)
 	if current.Map == nil {
-		return pyerr.Key("storage")
+		return fault.MissingKey("storage")
 	}
 	geometry := !same(current.Value("SIZE"), original["SIZE"]) && !same(current.Value("SIZE"), j["new_sectors"])
 	for _, k := range []string{"NODE", "START", "DISK_SIZE"} {
 		geometry = geometry || !same(current.Value(k), original[k])
 	}
 	if geometry {
-		return pyerr.Recovery("Online resize kernel partition geometry changed / 在线缩容的内核分区几何不符")
+		return fault.New(fault.Recovery, "Online resize kernel partition geometry changed / 在线缩容的内核分区几何不符")
 	}
 	if j["state"] == "started" {
 		active, err := o.lockStatus()
@@ -878,7 +878,7 @@ func (o *onlineShrink) run() error {
 	}
 	for i, side := range []string{"first", "last"} {
 		if !bytes.Equal(pair[i], files.data["old-"+side]) && !bytes.Equal(pair[i], files.data["new-"+side]) {
-			return pyerr.Recovery("GPT differs from the recorded resize / GPT 与已记录缩容不符")
+			return fault.New(fault.Recovery, "GPT differs from the recorded resize / GPT 与已记录缩容不符")
 		}
 	}
 	info, err := plan.InspectOnline(o.client(), actual)
@@ -886,7 +886,7 @@ func (o *onlineShrink) run() error {
 		return err
 	}
 	if info.Value("available") != true || !same(info.Value("uuid"), j["uuid"]) {
-		return pyerr.Recovery("Online resize filesystem identity cannot be verified / 无法确认在线缩容文件系统身份")
+		return fault.New(fault.Recovery, "Online resize filesystem identity cannot be verified / 无法确认在线缩容文件系统身份")
 	}
 	blocks := planInt(info.Value("blocks"))
 	newSectors := planInt(j["new_sectors"])
@@ -914,11 +914,11 @@ func (o *onlineShrink) run() error {
 			if _, err := o.client().Call(adb.DefaultTimeout, true, "reboot"); err != nil {
 				return err
 			}
-			return pyerr.New("Pending", "")
+			return fault.New(fault.Pending, "")
 		}
 		volume, _ := info.Value("volume").(*omap.Map)
 		if current.Int("SIZE") != newSectors || planInt(volume.Value("mapped_bytes")) != newSectors*512 {
-			return pyerr.Recovery("Android mapping did not adopt the resized partition / Android 未采用缩容后的映射容量")
+			return fault.New(fault.Recovery, "Android mapping did not adopt the resized partition / Android 未采用缩容后的映射容量")
 		}
 		if actual, err = o.s.probeRun(o.ctx, "part"); err != nil {
 			return err
@@ -934,7 +934,7 @@ func (o *onlineShrink) run() error {
 			}
 		}
 		if !free {
-			return pyerr.Recovery("Reclaimed space is not free / 缩容回收范围不是可用空闲区")
+			return fault.New(fault.Recovery, "Reclaimed space is not free / 缩容回收范围不是可用空闲区")
 		}
 		j["state"] = "verified"
 		r["device"] = plain(actual)
@@ -961,7 +961,7 @@ func (o *onlineShrink) run() error {
 		}
 	}
 	if blocks != planInt(j["old_blocks"]) && blocks != planInt(j["target_blocks"]) {
-		return pyerr.Recovery("Unexpected intermediate F2FS capacity / F2FS 处于无法确认的中间容量")
+		return fault.New(fault.Recovery, "Unexpected intermediate F2FS capacity / F2FS 处于无法确认的中间容量")
 	}
 	// a running detached worker must never have its inputs overwritten
 	busy, err := o.lockStatus()
@@ -976,7 +976,7 @@ func (o *onlineShrink) run() error {
 		source, _ := volume.Value("source").(string)
 		if blocks == planInt(j["old_blocks"]) {
 			if _, err := o.client().Shell(o.tool+" probe /data "+pystr.ShlexQuote(source), true, prepareTimeout); err != nil {
-				if pyerr.Kind(err) == "AdbCommandError" {
+				if fault.Of(err) == fault.Command {
 					return o.decision("Kernel online-resize probe failed / 内核在线缩容能力检查失败: "+err.Error(), false)
 				}
 				return err
@@ -1015,7 +1015,7 @@ func (o *onlineShrink) run() error {
 					switch {
 					case failure == nil:
 						unchanged = same
-					case !connectionError(failure) && pyerr.Kind(failure) != "ValueError" && pyerr.Kind(failure) != "OSError":
+					case !connectionError(failure) && fault.Of(failure) != fault.Invalid && fault.Of(failure) != fault.IO:
 						return failure
 					}
 				}
@@ -1027,7 +1027,7 @@ func (o *onlineShrink) run() error {
 			}
 			// ADB may have disconnected after the fork: the saved recipe and the worker lock are
 			// authoritative; an erasing retry never starts
-			return pyerr.Recovery("Online resize launch needs readback; reconnect and resume / 在线缩容启动结果待复核，请重连后继续")
+			return fault.New(fault.Recovery, "Online resize launch needs readback; reconnect and resume / 在线缩容启动结果待复核，请重连后继续")
 		}
 	}
 	return o.wait()
@@ -1070,7 +1070,7 @@ func (o *onlineShrink) wait() error {
 				}
 				return o.decision("Online resize was rejected (errno "+errno+") / 内核拒绝在线缩容，原容量已复核", false)
 			}
-			return pyerr.Recovery("Online worker stopped; resume to verify filesystem/GPT / 在线缩容任务已停止，需继续复核文件系统及 GPT")
+			return fault.New(fault.Recovery, "Online worker stopped; resume to verify filesystem/GPT / 在线缩容任务已停止，需继续复核文件系统及 GPT")
 		}
 		time.Sleep(2 * time.Second)
 	}

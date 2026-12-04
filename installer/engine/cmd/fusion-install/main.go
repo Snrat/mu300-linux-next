@@ -25,9 +25,9 @@ import (
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/bundle"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pkg"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/questions"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/service"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/sig"
@@ -406,7 +406,7 @@ func dispatch(mode string, s session, o options) int {
 			return out.done("unanswered", exitUnanswered, err.Error(), nil)
 		}
 		out.say("Fusion installer: %s", err.Error())
-		return out.done("failed", exitFailed, pyerr.Format(err), nil)
+		return out.done("failed", exitFailed, err.Error(), map[string]any{"error_code": fault.Of(err).String()})
 	}
 	store, err := txn.Open(o.state)
 	if err != nil {
@@ -440,7 +440,7 @@ func dispatch(mode string, s session, o options) int {
 	}
 	if err != nil {
 		out.say("Fusion installer: %s", err.Error())
-		return out.done("failed", exitFailed, pyerr.Format(err), nil)
+		return out.done("failed", exitFailed, err.Error(), map[string]any{"error_code": fault.Of(err).String()})
 	}
 	return code
 }
@@ -540,7 +540,7 @@ func ready(svc *service.Service, out *output, serial string, allowUnsigned bool)
 	public := txn.Public(device)
 	out.event("device", map[string]any{"device": public})
 	if device.Value("readiness") != "ready" {
-		return nil, nil, pyerr.Value("Android is not ready (%v): finish setup, allow USB debugging and grant root, then "+
+		return nil, nil, fault.New(fault.Invalid, "Android is not ready (%v): finish setup, allow USB debugging and grant root, then "+
 			"run again / Android 尚未就绪：请完成初始化、授权调试并授予 root 后重试", device.Value("readiness"))
 	}
 	return device, client, nil

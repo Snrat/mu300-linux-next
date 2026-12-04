@@ -30,6 +30,7 @@ import (
 	"golang.org/x/text/encoding/charmap"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyjson"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/sig"
@@ -79,21 +80,21 @@ type Error struct {
 
 func (e *Error) Error() string { return e.Message }
 
-// PythonKind is the class extension.py raises for the code (the protocol's "<class>: <message>").
-func (e *Error) PythonKind() string {
+// FaultKind is the failure's kind for its code (fault.Of).
+func (e *Error) FaultKind() fault.Kind {
 	switch e.Code {
 	case CodeFormat:
-		return "ExtensionFormatError"
+		return fault.ExtensionFormat
 	case CodeIntegrity:
-		return "ExtensionIntegrityError"
+		return fault.ExtensionIntegrity
 	case CodeIncompatible:
-		return "ExtensionIncompatible"
+		return fault.ExtensionIncompatible
 	case CodeConflict:
-		return "ExtensionConflict"
+		return fault.ExtensionConflict
 	case CodeOrigin:
-		return "ExtensionOriginError"
+		return fault.ExtensionOrigin
 	}
-	return "ExtensionError"
+	return fault.Extension
 }
 
 func fail(code, en, zh string) error { return &Error{Code: code, Message: en + " / " + zh} }

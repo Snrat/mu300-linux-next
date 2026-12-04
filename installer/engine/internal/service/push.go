@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 )
@@ -67,7 +67,7 @@ func pushChunks(ctx *txn.Context, c *adb.Client, local, remote string) error {
 			return err
 		}
 		if firstField(out) != sha(buffer[:n]) {
-			return pyerr.Value("Transfer chunk checksum failed / 传输块校验失败")
+			return fault.New(fault.Invalid, "Transfer chunk checksum failed / 传输块校验失败")
 		}
 		if _, err := shell("cat " + pystr.ShlexQuote(part) + " >> " + pystr.ShlexQuote(remote) + " && rm -f " + pystr.ShlexQuote(part)); err != nil {
 			return err
@@ -89,7 +89,7 @@ func pushChunks(ctx *txn.Context, c *adb.Client, local, remote string) error {
 		return err
 	}
 	if firstField(out) != sha(data) {
-		return pyerr.Value("Transfer checksum failed / 传输校验失败")
+		return fault.New(fault.Invalid, "Transfer checksum failed / 传输校验失败")
 	}
 	return nil
 }

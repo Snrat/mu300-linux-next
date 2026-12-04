@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyjson"
 )
 
@@ -30,7 +30,7 @@ func desktopMode(mode string) error {
 			return nil
 		}
 	}
-	return pyerr.Value("unsupported desktop target")
+	return fault.New(fault.Invalid, "unsupported desktop target")
 }
 
 // DesktopBootControl is boot_image.boot_control: the 32-byte live A/B record of misc with the Linux slot
@@ -38,10 +38,10 @@ func desktopMode(mode string) error {
 func DesktopBootControl(live []byte, androidSlot string) ([]byte, error) {
 	if len(live) != 32 || !bytes.Equal(live[4:8], []byte("BCAB")) || live[8] != 1 || live[9]&7 != 2 ||
 		crc32.ChecksumIEEE(live[:28]) != binary.LittleEndian.Uint32(live[28:]) {
-		return nil, pyerr.Value("invalid live A/B boot control")
+		return nil, fault.New(fault.Invalid, "invalid live A/B boot control")
 	}
 	if androidSlot != "a" && androidSlot != "b" {
-		return nil, pyerr.Value("unknown Android slot")
+		return nil, fault.New(fault.Invalid, "unknown Android slot")
 	}
 	result := append([]byte(nil), live...)
 	linux := "b"
@@ -73,11 +73,11 @@ func DesktopInit(original string) ([]byte, error) {
 	}
 	start := strings.Index(original, "# A TF-only image must never fall through")
 	if start < 0 {
-		return nil, pyerr.Value("substring not found")
+		return nil, fault.New(fault.Invalid, "substring not found")
 	}
 	end := strings.Index(original[start:], "mkdir -p /newroot")
 	if end < 0 {
-		return nil, pyerr.Value("substring not found")
+		return nil, fault.New(fault.Invalid, "substring not found")
 	}
 	end += start
 	normal := original[start:end]
@@ -162,7 +162,7 @@ func DesktopFiles(assets, mode, androidSlot, prepare, identity string) ([]string
 	}
 	decoded, err := pyjson.Decode([]byte(text))
 	if err != nil {
-		return nil, nil, pyerr.Value("invalid repair manifest: %v", err)
+		return nil, nil, fault.New(fault.Invalid, "invalid repair manifest: %v", err)
 	}
 	manifest, ok := decoded.(*pyjson.Object)
 	var expected *pyjson.Object
@@ -171,7 +171,7 @@ func DesktopFiles(assets, mode, androidSlot, prepare, identity string) ([]string
 		expected, ok = value.(*pyjson.Object)
 	}
 	if !ok {
-		return nil, nil, pyerr.Key("sha256")
+		return nil, nil, fault.MissingKey("sha256")
 	}
 	dirs := []string{"etc", "usr", "usr/bin", "usr/share", "usr/lib", "usr/lib/ucode", "lib", "repair"}
 	seen := map[string]bool{}
@@ -186,7 +186,7 @@ func DesktopFiles(assets, mode, androidSlot, prepare, identity string) ([]string
 		}
 		sum := sha256.Sum256(data)
 		if hex.EncodeToString(sum[:]) != want {
-			return nil, nil, pyerr.Value("repair tool checksum: " + name)
+			return nil, nil, fault.New(fault.Invalid, "%s", "repair tool checksum: "+name)
 		}
 		l.set("repair/"+name, data, ModeFile|0o755)
 		l.set(name, data, ModeFile|0o755)
@@ -227,7 +227,7 @@ func ControlFiles(live []byte) ([]OverlayFile, error) {
 func CheckBase(base []byte) error {
 	if len(base) != 64<<20 || !bytes.HasPrefix(base, []byte("ANDROID!")) || !bytes.Equal(base[len(base)-64:len(base)-60], []byte("AVBf")) ||
 		binary.LittleEndian.Uint32(base[40:]) != 4 {
-		return pyerr.Value("64 MiB boot v4 with AVB footer required")
+		return fault.New(fault.Invalid, "64 MiB boot v4 with AVB footer required")
 	}
 	return nil
 }
@@ -241,7 +241,7 @@ func AppendSegment(base, segment []byte) ([]byte, error) {
 	ks, rs := int(binary.LittleEndian.Uint32(base[8:])), int(binary.LittleEndian.Uint32(base[12:]))
 	offset := 4096 + align(ks)
 	if offset+rs > len(base)-64 {
-		return nil, pyerr.Value("invalid boot ramdisk bounds")
+		return nil, fault.New(fault.Invalid, "invalid boot ramdisk bounds")
 	}
 	ram := append(append([]byte(nil), base[offset:offset+rs]...), segment...)
 	header := append([]byte(nil), base[:4096]...)
@@ -251,11 +251,11 @@ func AppendSegment(base, segment []byte) ([]byte, error) {
 	originalSize := len(body)
 	avbOffset, avbSize := binary.BigEndian.Uint64(base[len(base)-44:]), binary.BigEndian.Uint64(base[len(base)-36:])
 	if avbOffset+avbSize > uint64(len(base)-64) {
-		return nil, pyerr.Value("invalid AVB bounds")
+		return nil, fault.New(fault.Invalid, "invalid AVB bounds")
 	}
 	body = append(body, base[avbOffset:avbOffset+avbSize]...)
 	if len(body) > PersistentLog {
-		return nil, pyerr.Value("desktop ramdisk would overlap persistent log; nothing flashed")
+		return nil, fault.New(fault.Invalid, "desktop ramdisk would overlap persistent log; nothing flashed")
 	}
 	body = append(body, make([]byte, len(base)-64-len(body))...)
 	footer := append([]byte(nil), base[len(base)-64:]...)

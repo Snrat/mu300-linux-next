@@ -7,8 +7,8 @@ import (
 	"strconv"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/gpt"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
 )
 
 // backend/mu300_region.py: upstream MU300's ext4 in the unallocated space behind userdata (reference:
@@ -48,14 +48,14 @@ func Geometry(space *gpt.Space, start, size int64) (Root, error) {
 		named = named || p.Name == "mu300root" || p.Name == "e5root"
 	}
 	if len(data) != 1 || start%4096 != 0 || size < 4194304 || size%8 != 0 || named {
-		return Root{}, pyerr.Recovery("Unsupported upstream MU300 region / 不支持的上游 MU300 系统区域")
+		return Root{}, fault.New(fault.Recovery, "Unsupported upstream MU300 region / 不支持的上游 MU300 系统区域")
 	}
 	end := lastEnd(space)
 	factor := int64(space.SectorSize / 512)
 	usable := (int64(binary.LittleEndian.Uint64(space.First[space.SectorSize+48:])) + 1) * factor
 	if data[0].End+1 != end || start != (end/4096+1)*4096 && start != LegacyOffset ||
 		!(end <= start && start+size <= usable) {
-		return Root{}, pyerr.Recovery("MU300 region overlaps partitions or GPT / MU300 系统区域与分区或 GPT 重叠")
+		return Root{}, fault.New(fault.Recovery, "MU300 region overlaps partitions or GPT / MU300 系统区域与分区或 GPT 重叠")
 	}
 	return Root{N: 0, Name: "mu300root", Start: start, End: start + size - 1, Layout: Layout}, nil
 }
@@ -83,7 +83,7 @@ func Headers(c *adb.Client, disk string, space *gpt.Space) ([][2]int64, error) {
 			return nil, err
 		}
 		if len(raw) != 2048 {
-			return nil, pyerr.Recovery("Incomplete MU300 region read / MU300 系统区域读取不完整")
+			return nil, fault.New(fault.Recovery, "Incomplete MU300 region read / MU300 系统区域读取不完整")
 		}
 		sb := raw[1024:]
 		label := sb[120:136]
@@ -99,7 +99,7 @@ func Headers(c *adb.Client, disk string, space *gpt.Space) ([][2]int64, error) {
 			blocks |= int64(binary.LittleEndian.Uint32(sb[336:])) << 32
 		}
 		if shift > 2 {
-			return nil, pyerr.Recovery("Unsupported MU300 filesystem block size / 不支持的 MU300 文件系统块大小")
+			return nil, fault.New(fault.Recovery, "Unsupported MU300 filesystem block size / 不支持的 MU300 文件系统块大小")
 		}
 		found = append(found, [2]int64{start, blocks * (1024 << shift) / 512})
 	}
@@ -121,7 +121,7 @@ func Discover(c *adb.Client, disk string, space *gpt.Space) (*Root, error) {
 		found = append(found, root)
 	}
 	if len(found) > 1 {
-		return nil, pyerr.Recovery("Multiple upstream MU300 roots found / 检测到多个上游 MU300 系统，无法自动选择")
+		return nil, fault.New(fault.Recovery, "Multiple upstream MU300 roots found / 检测到多个上游 MU300 系统，无法自动选择")
 	}
 	if len(found) == 0 {
 		return nil, nil
@@ -163,7 +163,7 @@ func RegionLayout(first, last []byte, total, start, size int64) ([2][]byte, gpt.
 // MarkerPaths are the upstream system's markers for its boot-os value OS.
 func MarkerPaths(os string) ([]string, error) {
 	if os != "openwrt" && os != "openwrt-luci" {
-		return nil, pyerr.Recovery("Unsupported upstream system / 不支持的上游系统身份")
+		return nil, fault.New(fault.Recovery, "Unsupported upstream system / 不支持的上游系统身份")
 	}
 	return []string{".mu300/boot-os", os + "/etc/openwrt_release"}, nil
 }

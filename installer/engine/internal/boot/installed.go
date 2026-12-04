@@ -11,7 +11,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 )
 
@@ -33,14 +33,14 @@ type Reader func(command string) ([]byte, error)
 func InspectLinux(read Reader, size int64, family, slot string, allowUninstall bool) (Installed, error) {
 	var none Installed
 	if family != "e5" && family != "mu300" || slot != "a" && slot != "b" {
-		return none, pyerr.Value("Unsupported boot family or slot")
+		return none, fault.New(fault.Invalid, "Unsupported boot family or slot")
 	}
 	limit := int64(48 << 20)
 	if family == "e5" {
 		limit = 56 << 20
 	}
 	if size < limit || size%512 != 0 {
-		return none, pyerr.Value("Invalid boot partition size / 启动分区大小无效")
+		return none, fault.New(fault.Invalid, "Invalid boot partition size / 启动分区大小无效")
 	}
 	header, err := read("dd if=/dev/block/by-name/boot_" + slot + " bs=512 count=8 2>/dev/null")
 	if err != nil {
@@ -51,20 +51,20 @@ func InspectLinux(read Reader, size int64, family, slot string, allowUninstall b
 		return none, err
 	}
 	if len(header) != 4096 || len(tail) != 512 || !bytes.HasPrefix(header, []byte("ANDROID!")) {
-		return none, pyerr.Value("Installed boot header is missing or incomplete / 已安装启动镜像头缺失或不完整")
+		return none, fault.New(fault.Invalid, "Installed boot header is missing or incomplete / 已安装启动镜像头缺失或不完整")
 	}
 	kernel, ramdisk := int64(le32(header, 8)), int64(le32(header, 12))
 	if le32(header, 40) != 4 || le32(header, 20) != 1584 || kernel == 0 || ramdisk == 0 {
-		return none, pyerr.Value("Unsupported installed boot format / 已安装启动镜像格式不受支持")
+		return none, fault.New(fault.Invalid, "Unsupported installed boot format / 已安装启动镜像格式不受支持")
 	}
 	raw := header[44:1580]
 	end := bytes.IndexByte(raw, 0)
 	if end < 0 {
-		return none, pyerr.Value("Invalid installed boot command line / 已安装启动参数无效")
+		return none, fault.New(fault.Invalid, "Invalid installed boot command line / 已安装启动参数无效")
 	}
 	for _, c := range raw[:end] {
 		if c >= 0x80 {
-			return none, pyerr.Value("Invalid installed boot command line / 已安装启动参数无效")
+			return none, fault.New(fault.Invalid, "Invalid installed boot command line / 已安装启动参数无效")
 		}
 	}
 	// str.split() of the ASCII text: the separators U+001C to U+001F count as whitespace
@@ -90,25 +90,25 @@ func InspectLinux(read Reader, size int64, family, slot string, allowUninstall b
 		recognized = has("loglevel=5") && !prefixed("e5.")
 	}
 	if !recognized {
-		return none, pyerr.Value("No recognized %s Linux boot in slot %s / 目标槽未识别到相应机型系列的 Linux 启动镜像", family, slot)
+		return none, fault.New(fault.Invalid, "No recognized %s Linux boot in slot %s / 目标槽未识别到相应机型系列的 Linux 启动镜像", family, slot)
 	}
 	if prefixed("e5.part_prepare=") {
-		return none, pyerr.Value("Partition preparation is pending; resume the saved installation / 分区准备尚未完成，请从保存记录续装")
+		return none, fault.New(fault.Invalid, "Partition preparation is pending; resume the saved installation / 分区准备尚未完成，请从保存记录续装")
 	}
 	maintenance := has("openwrt.uninstall=1")
 	if maintenance && !allowUninstall {
-		return none, pyerr.Value("Uninstall is pending; resume its saved record instead of booting OpenWrt / 卸载尚未完成，请从保存记录继续，不要临时启动 OpenWrt")
+		return none, fault.New(fault.Invalid, "Uninstall is pending; resume its saved record instead of booting OpenWrt / 卸载尚未完成，请从保存记录继续，不要临时启动 OpenWrt")
 	}
 	payloadEnd := uint64(4096 + (kernel+4095)/4096*4096 + (ramdisk+4095)/4096*4096)
 	footer := tail[len(tail)-64:]
 	if !bytes.Equal(footer[:4], []byte("AVBf")) {
-		return none, pyerr.Value("Installed boot footer is missing / 已安装启动镜像尾部无效")
+		return none, fault.New(fault.Invalid, "Installed boot footer is missing / 已安装启动镜像尾部无效")
 	}
 	original, offset, length := be64(footer, 12), be64(footer, 20), be64(footer, 28)
 	// offset is the payload's end here (below 2^34), so offset+length cannot overflow once length is bounded
 	if original != payloadEnd || offset != payloadEnd || length == 0 || length > uint64(limit) ||
 		offset+length > uint64(limit) || offset+length > uint64(size-64) {
-		return none, pyerr.Value("Installed boot payload bounds are invalid / 已安装启动镜像范围无效")
+		return none, fault.New(fault.Invalid, "Installed boot payload bounds are invalid / 已安装启动镜像范围无效")
 	}
 	sum := sha256.Sum256(header)
 	return Installed{HeaderVersion: 4, KernelBytes: kernel, RamdiskBytes: ramdisk,
@@ -121,17 +121,17 @@ func InspectLinux(read Reader, size int64, family, slot string, allowUninstall b
 func TrialControl(before []byte, slot string) ([]byte, error) {
 	if slot != "a" && slot != "b" || len(before) != 32 || !bytes.Equal(before[4:8], []byte("BCAB")) || before[8] != 1 ||
 		before[9]&7 != 2 || binary.LittleEndian.Uint32(before[28:]) != crc32.ChecksumIEEE(before[:28]) {
-		return nil, pyerr.Value("Invalid current slot or BCAB format/CRC / 当前槽位或 misc 校验无效")
+		return nil, fault.New(fault.Invalid, "Invalid current slot or BCAB format/CRC / 当前槽位或 misc 校验无效")
 	}
 	current, opposite := 12, 14
 	if slot == "b" {
 		current, opposite = 14, 12
 	}
 	if before[current]&0x80 == 0 || before[current]&15 == 0 || before[13]&1 != 0 || before[15]&1 != 0 {
-		return nil, pyerr.Value("Android slot is not healthy; finish Android setup/update first / Android 槽位未就绪，请先完成 Android 初始化或更新")
+		return nil, fault.New(fault.Invalid, "Android slot is not healthy; finish Android setup/update first / Android 槽位未就绪，请先完成 Android 初始化或更新")
 	}
 	if before[opposite]&15 > before[current]&15 {
-		return nil, pyerr.Value("Another slot has higher priority; finish or cancel the pending boot first / 另一槽位优先级较高，请先完成或取消待执行的启动")
+		return nil, fault.New(fault.Invalid, "Another slot has higher priority; finish or cancel the pending boot first / 另一槽位优先级较高，请先完成或取消待执行的启动")
 	}
 	result := append([]byte(nil), before...)
 	if slot == "a" {
@@ -160,7 +160,7 @@ func InstalledFiles(read Reader, size int64, family, slot string) (map[string][]
 		return nil, err
 	}
 	if int64(len(raw)) != count*4096 {
-		return nil, pyerr.Value("Incomplete boot ramdisk / 启动镜像读取不完整")
+		return nil, fault.New(fault.Invalid, "Incomplete boot ramdisk / 启动镜像读取不完整")
 	}
 	files := map[string][]byte{}
 	err = installedArchives(raw[:info.RamdiskBytes], func(archive []byte) error {
@@ -173,7 +173,7 @@ func InstalledFiles(read Reader, size int64, family, slot string) (map[string][]
 		})
 	})
 	if err != nil {
-		return nil, pyerr.Value("Invalid installed ramdisk / 已安装启动脚本损坏: %s", err.Error())
+		return nil, fault.New(fault.Invalid, "Invalid installed ramdisk / 已安装启动脚本损坏: %s", err.Error())
 	}
 	return files, nil
 }

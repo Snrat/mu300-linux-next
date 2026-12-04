@@ -12,9 +12,9 @@ import (
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/boot"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/gpt"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
 )
@@ -52,9 +52,9 @@ func (in Installation) Inspect(root Root) (*omap.Map, error) {
 	if err == nil {
 		return proof, nil
 	}
-	switch pyerr.Kind(err) {
-	case "ValueError", "KeyError", "TypeError":
-		return nil, pyerr.Recovery("Cannot verify the OpenWrt installation on this device / 无法核实设备上的 OpenWrt 安装；分区布局未修改: %s", err.Error())
+	switch fault.Of(err) {
+	case fault.Invalid, fault.Missing, fault.WrongType:
+		return nil, fault.New(fault.Recovery, "Cannot verify the OpenWrt installation on this device / 无法核实设备上的 OpenWrt 安装；分区布局未修改: %s", err.Error())
 	}
 	return nil, err
 }
@@ -75,7 +75,7 @@ func (in Installation) inspect(root Root) (*omap.Map, error) {
 	capacity := (root.End - root.Start + 1) * 512
 	if region {
 		if s.String("ROOT_LAYOUT") != Layout {
-			return nil, pyerr.Value("Raw root is not an upstream MU300 layout")
+			return nil, fault.New(fault.Invalid, "Raw root is not an upstream MU300 layout")
 		}
 		space, err := in.ReadGPT()
 		if err != nil {
@@ -86,7 +86,7 @@ func (in Installation) inspect(root Root) (*omap.Map, error) {
 		}
 	}
 	if s.String("ROOT") != node || s.Int("ROOT_START") != root.Start || s.Int("ROOT_SIZE")*512 != capacity {
-		return nil, pyerr.Value("Kernel OpenWrt node differs from verified GPT; reboot Android / 内核分区节点与 GPT 不符，请重启 Android")
+		return nil, fault.New(fault.Invalid, "Kernel OpenWrt node differs from verified GPT; reboot Android / 内核分区节点与 GPT 不符，请重启 Android")
 	}
 	// Android must not have the target mounted or mapped; only metadata of this partition is read
 	script := IdleScript(disk)
@@ -101,7 +101,7 @@ func (in Installation) inspect(root Root) (*omap.Map, error) {
 		return nil, err
 	}
 	if pystr.Strip(idle) != "IDLE" {
-		return nil, pyerr.Value("OpenWrt partition is mounted or mapped / OpenWrt 分区仍被挂载或映射，请先释放占用")
+		return nil, fault.New(fault.Invalid, "OpenWrt partition is mounted or mapped / OpenWrt 分区仍被挂载或映射，请先释放占用")
 	}
 	slot := strings.TrimPrefix(in.Slot, "_")
 	other := "b"
@@ -116,14 +116,14 @@ func (in Installation) inspect(root Root) (*omap.Map, error) {
 			return nil, err
 		}
 		if bootSize, err = strconv.ParseInt(pystr.Strip(out), 10, 64); err != nil {
-			return nil, pyerr.Value("invalid literal for int() with base 10: %s", pystr.Repr(pystr.Strip(out)))
+			return nil, fault.New(fault.Invalid, "invalid literal for int() with base 10: %s", pystr.Repr(pystr.Strip(out)))
 		}
 	} else {
 		bootSize = int64(len(in.BootBackup))
 		readBoot = func(command string) ([]byte, error) {
 			m := backupRead.FindStringSubmatch(command)
 			if m == nil {
-				return nil, pyerr.Value("Unsupported backup metadata read")
+				return nil, fault.New(fault.Invalid, "Unsupported backup metadata read")
 			}
 			bs, _ := strconv.ParseInt(m[1], 10, 64)
 			skip, _ := strconv.ParseInt("0"+m[2], 10, 64)
@@ -144,7 +144,7 @@ func (in Installation) inspect(root Root) (*omap.Map, error) {
 		return nil, err
 	}
 	if int64(len(ram)) != count*4096 {
-		return nil, pyerr.Value("Incomplete installed ramdisk")
+		return nil, fault.New(fault.Invalid, "Incomplete installed ramdisk")
 	}
 	files := map[string][]byte{}
 	wanted := map[string]bool{"init": true, "etc/mu300-android-slot": true, "etc/mu300-desktop-root-mode": true,
@@ -152,7 +152,7 @@ func (in Installation) inspect(root Root) (*omap.Map, error) {
 	err = boot.RamdiskEntries(ram[:size], func(e boot.Entry) error {
 		if wanted[e.Name] {
 			if e.Mode&0o170000 != 0o100000 || len(e.Data) > 256<<10 {
-				return pyerr.Value("Unsupported installed boot evidence")
+				return fault.New(fault.Invalid, "Unsupported installed boot evidence")
 			}
 			files[e.Name] = e.Data
 		}
@@ -175,7 +175,7 @@ func (in Installation) inspect(root Root) (*omap.Map, error) {
 		if !bytes.Contains(init, []byte("# U30PRO-MU300 storage bootstrap")) ||
 			!bytes.Contains(init, []byte("exec /bin/busybox sh /openwrt-uninstall/worker.sh")) ||
 			string(trim(files["etc/mu300-android-slot"])) != slot {
-			return nil, pyerr.Value("Unrecognized native maintenance boot / 无法识别本机维护启动镜像")
+			return nil, fault.New(fault.Invalid, "Unrecognized native maintenance boot / 无法识别本机维护启动镜像")
 		}
 		paths = []marker{{"openwrt/etc/mu300/desktop-mode", []byte("part")}, {".mu300/boot-os", nil},
 			{"openwrt/etc/openwrt_release", nil}, {"openwrt/etc/mu300/platform", []byte("u30pro")}}
@@ -187,7 +187,7 @@ func (in Installation) inspect(root Root) (*omap.Map, error) {
 		mode := string(trim(files["etc/mu300-desktop-root-mode"]))
 		_, preparing := files["etc/mu300-desktop-prepare"]
 		if mode != "part" && mode != "install-part" || preparing || !bytes.Contains(init, []byte("/etc/mu300-desktop-storage.sh")) {
-			return nil, pyerr.Value("Installed MU300 boot has no completed internal-partition route / 已安装的 MU300 启动镜像未确认完成内置分区安装")
+			return nil, fault.New(fault.Invalid, "Installed MU300 boot has no completed internal-partition route / 已安装的 MU300 启动镜像未确认完成内置分区安装")
 		}
 		paths = []marker{{"openwrt/etc/mu300/desktop-mode", []byte("part")}, {".mu300/boot-os", nil},
 			{"openwrt/etc/openwrt_release", nil}}
@@ -203,7 +203,7 @@ func (in Installation) inspect(root Root) (*omap.Map, error) {
 			return nil, err
 		}
 		if int64(len(raw)) != (end-begin)*512 {
-			return nil, pyerr.Value("Incomplete OpenWrt partition read")
+			return nil, fault.New(fault.Invalid, "Incomplete OpenWrt partition read")
 		}
 		return raw[offset%512 : offset%512+length], nil
 	}
@@ -212,10 +212,10 @@ func (in Installation) inspect(root Root) (*omap.Map, error) {
 		return nil, err
 	}
 	if region && !upstream {
-		return nil, pyerr.Value("Raw region boot does not implement the upstream layout")
+		return nil, fault.New(fault.Invalid, "Raw region boot does not implement the upstream layout")
 	}
 	if region && fs.FilesystemLimit() != capacity {
-		return nil, pyerr.Value("Raw MU300 extent does not match its filesystem size / MU300 裸区域范围与文件系统容量不符")
+		return nil, fault.New(fault.Invalid, "Raw MU300 extent does not match its filesystem size / MU300 裸区域范围与文件系统容量不符")
 	}
 	os := ""
 	if upstream {
@@ -229,11 +229,11 @@ func (in Installation) inspect(root Root) (*omap.Map, error) {
 				return nil, err
 			}
 			if len(found) > 0 {
-				return nil, pyerr.Value("Both an upstream raw root and a GPT root exist / 同时存在上游裸区域系统和 GPT 系统，不能自动选择卸载目标")
+				return nil, fault.New(fault.Invalid, "Both an upstream raw root and a GPT root exist / 同时存在上游裸区域系统和 GPT 系统，不能自动选择卸载目标")
 			}
 		}
 		if string(bytes.TrimRight(fs.Super[120:136], "\x00")) != "mu300root" {
-			return nil, pyerr.Value("Upstream ext4 label is not exactly mu300root")
+			return nil, fault.New(fault.Invalid, "Upstream ext4 label is not exactly mu300root")
 		}
 		value, err := fs.File(".mu300/boot-os", 4096)
 		if err != nil {
@@ -242,7 +242,7 @@ func (in Installation) inspect(root Root) (*omap.Map, error) {
 		value = trim(value)
 		for i, b := range value {
 			if b >= 0x80 { // bytes.decode('ascii'): a UnicodeDecodeError, which is a ValueError
-				return nil, pyerr.Value("'ascii' codec can't decode byte 0x%02x in position %d: ordinal not in range(128)", b, i)
+				return nil, fault.New(fault.Invalid, "'ascii' codec can't decode byte 0x%02x in position %d: ordinal not in range(128)", b, i)
 			}
 		}
 		os = string(value)
@@ -263,10 +263,10 @@ func (in Installation) inspect(root Root) (*omap.Map, error) {
 		}
 		value = trim(value)
 		if m.expected != nil && !bytes.Equal(value, m.expected) {
-			return nil, pyerr.Value("Installed marker differs / 安装标记内容不符: %s", m.path)
+			return nil, fault.New(fault.Invalid, "Installed marker differs / 安装标记内容不符: %s", m.path)
 		}
 		if strings.HasSuffix(m.path, "openwrt_release") && !openwrtIdentity.Match(value) {
-			return nil, pyerr.Value("OpenWrt distribution identity is missing / 缺少 OpenWrt 系统身份信息")
+			return nil, fault.New(fault.Invalid, "OpenWrt distribution identity is missing / 缺少 OpenWrt 系统身份信息")
 		}
 		if m.path == ".mu300/boot-os" {
 			allowed := map[string]bool{"android": true, "openwrt": true}
@@ -274,7 +274,7 @@ func (in Installation) inspect(root Root) (*omap.Map, error) {
 				allowed = map[string]bool{"openwrt": true, "openwrt-luci": true}
 			}
 			if !allowed[string(value)] {
-				return nil, pyerr.Value("MU300 boot selector is unsupported / MU300 启动选择标记不受支持")
+				return nil, fault.New(fault.Invalid, "MU300 boot selector is unsupported / MU300 启动选择标记不受支持")
 			}
 		}
 		markers.Set(m.path, digest(value))
@@ -314,7 +314,7 @@ func (in Installation) replayJournal(root Root, region bool, node, disk string, 
 	if err != nil {
 		return nil, err
 	}
-	changed := pyerr.Value("Partition geometry changed before journal recovery / 日志回放前分区边界发生变化")
+	changed := fault.New(fault.Invalid, "Partition geometry changed before journal recovery / 日志回放前分区边界发生变化")
 	if region {
 		found, err := Geometry(layout, root.Start, capacity/512)
 		if err != nil {
@@ -342,7 +342,7 @@ func (in Installation) replayJournal(root Root, region bool, node, disk string, 
 		return nil, err
 	}
 	if !bytes.Equal(current, fs.Super) {
-		return nil, pyerr.Value("OpenWrt metadata changed before journal recovery / 日志回放前 OpenWrt 元数据发生变化")
+		return nil, fault.New(fault.Invalid, "OpenWrt metadata changed before journal recovery / 日志回放前 OpenWrt 元数据发生变化")
 	}
 	if in.Notice != nil {
 		in.Notice("uninstall_journal_recovery")
@@ -360,9 +360,9 @@ func (in Installation) replayJournal(root Root, region bool, node, disk string, 
 		script = JournalScript(disk, root.Start, capacity)
 	}
 	if _, err := in.Client.Shell(script, true, 120*time.Second); err != nil {
-		switch pyerr.Kind(err) {
-		case "ConnectionError", "AdbCommandError", "OSError":
-			return nil, pyerr.Recovery("OpenWrt journal recovery did not complete; no partition layout was changed / OpenWrt 日志回放未完成，分区布局未修改: %s", err.Error())
+		switch fault.Of(err) {
+		case fault.Connection, fault.Command, fault.IO:
+			return nil, fault.New(fault.Recovery, "OpenWrt journal recovery did not complete; no partition layout was changed / OpenWrt 日志回放未完成，分区布局未修改: %s", err.Error())
 		}
 		return nil, err
 	}
@@ -371,7 +371,7 @@ func (in Installation) replayJournal(root Root, region bool, node, disk string, 
 		return nil, err
 	}
 	if !bytes.Equal(after[104:120], fs.Super[104:120]) {
-		return nil, pyerr.Value("Filesystem identity changed during journal recovery / 日志回放期间文件系统身份变化")
+		return nil, fault.New(fault.Invalid, "Filesystem identity changed during journal recovery / 日志回放期间文件系统身份变化")
 	}
 	again := in
 	again.Recovery = nil

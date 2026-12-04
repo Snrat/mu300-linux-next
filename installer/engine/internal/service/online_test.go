@@ -12,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/online"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 )
 
@@ -102,7 +102,7 @@ func TestInstallationGPT(t *testing.T) {
 	refused := func(what, message string) {
 		t.Helper()
 		_, err := installationGPT(ctx, [2][]byte{first, last})
-		if pyerr.Kind(err) != "RecoveryRequired" || !strings.HasPrefix(err.Error(), message) {
+		if fault.Of(err) != fault.Recovery || !strings.HasPrefix(err.Error(), message) {
 			t.Errorf("%s: %v", what, err)
 		}
 	}

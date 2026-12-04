@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/extension"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/questions"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/service"
 )
@@ -951,5 +951,5 @@ func outcome(out *output, code int, err error) int {
 		return out.done("failed", exitFailed, err.Error(), nil)
 	}
 	out.say("Fusion installer: %s", err.Error())
-	return out.done("failed", exitFailed, pyerr.Format(err), nil)
+	return out.done("failed", exitFailed, err.Error(), map[string]any{"error_code": fault.Of(err).String()})
 }

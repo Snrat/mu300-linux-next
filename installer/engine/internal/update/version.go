@@ -4,7 +4,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 )
 
@@ -25,7 +25,7 @@ type Key struct {
 func VersionKey(version string) (Key, error) {
 	m := versionRE.FindStringSubmatch(version)
 	if m == nil {
-		return Key{}, pyerr.Value("Not a Fusion release version: %s", pystr.Repr(version))
+		return Key{}, fault.New(fault.Invalid, "Not a Fusion release version: %s", pystr.Repr(version))
 	}
 	var numbers []string
 	for _, part := range strings.Split(m[1], ".") {
@@ -62,7 +62,7 @@ func (k Key) Compare(o Key) int {
 func ReleaseVersion(private string) (string, error) {
 	m := privateRE.FindStringSubmatch(private)
 	if m == nil {
-		return "", pyerr.Value("Not a Fusion build version: %s", pystr.Repr(private))
+		return "", fault.New(fault.Invalid, "Not a Fusion build version: %s", pystr.Repr(private))
 	}
 	if _, err := VersionKey(m[1]); err != nil {
 		return "", err

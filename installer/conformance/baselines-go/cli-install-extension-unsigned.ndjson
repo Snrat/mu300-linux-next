@@ -55,7 +55,7 @@
 {"boot": 0, "by": "exec", "cmd": "rm -f /data/local/tmp/openwrt-read-<R6>/data.bin; rmdir /data/local/tmp/openwrt-read-<R6>", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
 {"event": {"engine_commit": "<COMMIT>", "event": "hello", "fusion": 1, "mode": "--install", "program": "fusion-install", "version": "<VERSION>"}, "kind": "stdout"}
 {"event": {"event": "info", "fusion": 1, "key": "signer", "value": null}, "kind": "stdout"}
-{"event": {"event": "done", "exit": 1, "fusion": 1, "message": "ExtensionOriginError: This extension package is not signed, so its origin cannot be verified; only for a package you built yourself, add --allow-unsigned-extension / 此扩展包没有签名，无法验证来源；只有自己构建的包才可加 --allow-unsigned-extension", "status": "failed"}, "kind": "stdout"}
+{"event": {"error_code": "extension_origin", "event": "done", "exit": 1, "fusion": 1, "message": "This extension package is not signed, so its origin cannot be verified; only for a package you built yourself, add --allow-unsigned-extension / 此扩展包没有签名，无法验证来源；只有自己构建的包才可加 --allow-unsigned-extension", "status": "failed"}, "kind": "stdout"}
 {"kind": "stderr", "line": "Records and backups / 记录和备份: <STATE>"}
 {"kind": "stderr", "line": "WARNING: unsigned bundle, its origin is not verified / 警告：未签名的通用包，来源未经验证"}
 {"kind": "stderr", "line": "Fusion installer: This extension package is not signed, so its origin cannot be verified; only for a package you built yourself, add --allow-unsigned-extension / 此扩展包没有签名，无法验证来源；只有自己构建的包才可加 --allow-unsigned-extension"}

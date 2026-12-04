@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/extension"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 )
 
 // StagedExtension is an extension package the installation places in the image (staged_extensions): the
@@ -33,10 +33,10 @@ func (a *Android) pushExtensions() error {
 	var list strings.Builder
 	for _, e := range a.Args.Extensions {
 		if e.File == "" || !stagedName.MatchString(e.Name) || !stagedSHA256.MatchString(e.SHA256) {
-			return pyerr.Value("The record names an extension package it cannot use / 记录里的扩展包信息无效")
+			return fault.New(fault.Invalid, "The record names an extension package it cannot use / 记录里的扩展包信息无效")
 		}
 		if !isFile(e.File) {
-			return pyerr.Value("The extension package chosen for this installation is missing: %s; put it back there and continue / "+
+			return fault.New(fault.Invalid, "The extension package chosen for this installation is missing: %s; put it back there and continue / "+
 				"本次安装所选的扩展包文件不见了: %s，请放回原处后继续", e.File, e.File)
 		}
 		sum, err := extension.FileSHA256(e.File)
@@ -44,7 +44,7 @@ func (a *Android) pushExtensions() error {
 			return err
 		}
 		if sum != e.SHA256 {
-			return pyerr.Value("%s changed after it was imported / 导入后扩展包文件已改变", e.File)
+			return fault.New(fault.Invalid, "%s changed after it was imported / 导入后扩展包文件已改变", e.File)
 		}
 		list.WriteString(e.SHA256 + "  " + e.Name + "\n")
 	}

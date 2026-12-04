@@ -13,7 +13,7 @@ import (
 	"strings"
 	"unicode/utf16"
 
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 )
 
 // Part is one used table entry; Start and End are inclusive 512-byte sectors, N counts from 1.
@@ -53,7 +53,7 @@ func SectorSize(first []byte) (int, error) {
 		}
 	}
 	if len(matches) != 1 {
-		return 0, pyerr.Value("Missing or ambiguous GPT logical sector size")
+		return 0, fault.New(fault.Invalid, "Missing or ambiguous GPT logical sector size")
 	}
 	return matches[0], nil
 }
@@ -65,23 +65,23 @@ type header struct {
 
 func parseHeader(raw []byte, block int, at int64) (header, error) {
 	if len(raw) != block || !bytes.Equal(raw[:8], []byte("EFI PART")) {
-		return header{}, pyerr.Value("Invalid GPT header")
+		return header{}, fault.New(fault.Invalid, "Invalid GPT header")
 	}
 	size := int(binary.LittleEndian.Uint32(raw[12:]))
 	if size < 92 || size > block {
-		return header{}, pyerr.Value("Invalid GPT header size")
+		return header{}, fault.New(fault.Invalid, "Invalid GPT header size")
 	}
 	check := append([]byte(nil), raw[:size]...)
 	expected := binary.LittleEndian.Uint32(check[16:])
 	copy(check[16:20], make([]byte, 4))
 	if crc32.ChecksumIEEE(check) != expected {
-		return header{}, pyerr.Value("GPT header checksum failed")
+		return header{}, fault.New(fault.Invalid, "GPT header checksum failed")
 	}
 	current, alternate := binary.LittleEndian.Uint64(raw[24:]), binary.LittleEndian.Uint64(raw[32:])
 	table := binary.LittleEndian.Uint64(raw[72:])
 	count, entry := binary.LittleEndian.Uint32(raw[80:]), binary.LittleEndian.Uint32(raw[84:])
 	if int64(current) != at || count < 1 || count > 1024 || entry != 128 {
-		return header{}, pyerr.Value("Unsupported GPT geometry")
+		return header{}, fault.New(fault.Invalid, "Unsupported GPT geometry")
 	}
 	return header{alternate: int64(alternate), table: int64(table),
 		tableSectors: (int64(count)*int64(entry) + int64(block) - 1) / int64(block),
@@ -94,7 +94,7 @@ func parseHeader(raw []byte, block int, at int64) (header, error) {
 func BackupLayout(primary, backup []byte, sectors int64) (int64, int64, error) {
 	block := len(primary)
 	if block != 512 && block != 4096 || len(backup) != block || sectors%int64(block/512) != 0 {
-		return 0, 0, pyerr.Value("Unsupported GPT logical sector size")
+		return 0, 0, fault.New(fault.Invalid, "Unsupported GPT logical sector size")
 	}
 	factor := int64(block / 512)
 	logical := sectors / factor
@@ -108,12 +108,12 @@ func BackupLayout(primary, backup []byte, sectors int64) (int64, int64, error) {
 	}
 	if a.alternate != logical-1 || b.alternate != 1 || !bytes.Equal(a.guid, b.guid) ||
 		!bytes.Equal(a.entries, b.entries) || a.tableSectors != b.tableSectors {
-		return 0, 0, pyerr.Value("GPT copies disagree")
+		return 0, 0, fault.New(fault.Invalid, "GPT copies disagree")
 	}
 	front, tail := (a.table+a.tableSectors)*factor, b.table*factor
 	if !(2*factor <= a.table*factor && a.table*factor < front && front <= 4096 && sectors-4096 <= tail &&
 		tail+b.tableSectors*factor == sectors-factor) {
-		return 0, 0, pyerr.Value("GPT backup range is invalid")
+		return 0, 0, fault.New(fault.Invalid, "GPT backup range is invalid")
 	}
 	return front, tail, nil
 }
@@ -129,11 +129,11 @@ func decodeName(raw []byte) (string, error) {
 		switch {
 		case u >= 0xd800 && u < 0xdc00:
 			if i+1 >= len(units) || units[i+1] < 0xdc00 || units[i+1] >= 0xe000 {
-				return "", pyerr.New("UnicodeDecodeError", "'utf-16-le' codec can't decode the GPT name: illegal UTF-16 surrogate")
+				return "", fault.New(fault.Encoding, "'utf-16-le' codec can't decode the GPT name: illegal UTF-16 surrogate")
 			}
 			i++
 		case u >= 0xdc00 && u < 0xe000:
-			return "", pyerr.New("UnicodeDecodeError", "'utf-16-le' codec can't decode the GPT name: illegal encoding")
+			return "", fault.New(fault.Encoding, "'utf-16-le' codec can't decode the GPT name: illegal encoding")
 		}
 	}
 	name, _, _ := strings.Cut(string(utf16.Decode(units)), "\x00")
@@ -166,7 +166,7 @@ func AddRoot(first, last []byte, sectors, offset, need int64, name string, guid 
 	factor := int64(block / 512)
 	for _, p := range space.Parts {
 		if p.Name == name {
-			return nil, nil, pyerr.Value("mu300root already exists")
+			return nil, nil, fault.New(fault.Invalid, "mu300root already exists")
 		}
 	}
 	inside := false
@@ -174,7 +174,7 @@ func AddRoot(first, last []byte, sectors, offset, need int64, name string, guid 
 		inside = inside || offset >= g[0] && offset+need <= g[0]+g[1]
 	}
 	if len(space.Empty) == 0 || need < 4194304 || offset%2048 != 0 || need%2048 != 0 || !inside {
-		return nil, nil, pyerr.Value("Requested root is not in an aligned GPT free range")
+		return nil, nil, fault.New(fault.Invalid, "Requested root is not in an aligned GPT free range")
 	}
 	index := space.Empty[0]
 	entry := make([]byte, 128)
@@ -215,7 +215,7 @@ func (s *Space) Partition(name string) (Part, error) {
 		}
 	}
 	if len(rows) != 1 {
-		return Part{}, pyerr.Recovery("Ambiguous or missing partition / 分区缺失或存在重名: " + name)
+		return Part{}, fault.New(fault.Recovery, "%s", "Ambiguous or missing partition / 分区缺失或存在重名: "+name)
 	}
 	return rows[0], nil
 }
@@ -276,22 +276,22 @@ func Read(first, last []byte, sectors int64) (*Space, error) {
 		return nil, err
 	}
 	if int64(len(first)) != front*512 || int64(len(last)) != (sectors-tail)*512 {
-		return nil, pyerr.Value("Incomplete GPT snapshot")
+		return nil, fault.New(fault.Invalid, "Incomplete GPT snapshot")
 	}
 	startLBA, endLBA := int64(binary.LittleEndian.Uint64(primary[40:])), int64(binary.LittleEndian.Uint64(primary[48:]))
 	start, end := startLBA*factor, (endLBA+1)*factor-1
 	if !bytes.Equal(primary[40:56], backup[40:56]) || !(front <= start && start <= end && end < tail) {
-		return nil, pyerr.Value("GPT usable bounds disagree or overlap metadata")
+		return nil, fault.New(fault.Invalid, "GPT usable bounds disagree or overlap metadata")
 	}
 	table := int64(binary.LittleEndian.Uint64(primary[72:]))
 	count, entry := int64(binary.LittleEndian.Uint32(primary[80:])), int64(binary.LittleEndian.Uint32(primary[84:]))
 	from, to := table*int64(block), table*int64(block)+count*entry
 	if to > int64(len(first)) || count*entry > int64(len(last)) {
-		return nil, pyerr.Value("GPT table checksum/copy mismatch")
+		return nil, fault.New(fault.Invalid, "GPT table checksum/copy mismatch")
 	}
 	data := first[from:to]
 	if !bytes.Equal(data, last[:count*entry]) || crc32.ChecksumIEEE(data) != binary.LittleEndian.Uint32(primary[88:]) {
-		return nil, pyerr.Value("GPT table checksum/copy mismatch")
+		return nil, fault.New(fault.Invalid, "GPT table checksum/copy mismatch")
 	}
 	space := &Space{SectorSize: block, Front: front, Tail: tail, Parts: []Part{}, Empty: []int{}, Gaps: [][2]int64{},
 		SafeGaps: [][2]int64{}, GapSignatures: []Signature{}, First: first, Last: last}
@@ -308,7 +308,7 @@ func Read(first, last []byte, sectors int64) (*Space, error) {
 			return nil, err
 		}
 		if !(start <= a && a <= b && b <= end) {
-			return nil, pyerr.Value("GPT partition outside usable bounds: " + name)
+			return nil, fault.New(fault.Invalid, "%s", "GPT partition outside usable bounds: "+name)
 		}
 		space.Parts = append(space.Parts, Part{N: int(i) + 1, Start: a, End: b, Name: name})
 	}
@@ -318,7 +318,7 @@ func Read(first, last []byte, sectors int64) (*Space, error) {
 	at := start
 	for _, part := range ordered {
 		if part.Start < at {
-			return nil, pyerr.Value("Overlapping GPT partitions")
+			return nil, fault.New(fault.Invalid, "Overlapping GPT partitions")
 		}
 		aligned := (at + 2047) / 2048 * 2048
 		limit := part.Start / 2048 * 2048

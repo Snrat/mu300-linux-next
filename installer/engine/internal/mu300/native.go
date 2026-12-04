@@ -15,8 +15,8 @@ import (
 	"strings"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/boot"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyjson"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 )
@@ -99,7 +99,7 @@ func bytesSHA(data []byte) string {
 func pyInt(text string) (int64, error) {
 	n, err := strconv.ParseInt(pystr.Strip(text), 10, 64)
 	if err != nil {
-		return 0, pyerr.Value("invalid literal for int() with base 10: %s", pystr.Repr(pystr.Strip(text)))
+		return 0, fault.New(fault.Invalid, "invalid literal for int() with base 10: %s", pystr.Repr(pystr.Strip(text)))
 	}
 	return n, nil
 }
@@ -138,11 +138,11 @@ func loadOrdered(path string) (*omap.Map, error) {
 	}
 	decoded, err := pyjson.Decode(data)
 	if err != nil {
-		return nil, pyerr.Value("%s: %v", filepath.Base(path), err)
+		return nil, fault.New(fault.Invalid, "%s: %v", filepath.Base(path), err)
 	}
 	m, ok := toOmap(decoded).(*omap.Map)
 	if !ok {
-		return nil, pyerr.Value("%s is not a JSON object", filepath.Base(path))
+		return nil, fault.New(fault.Invalid, "%s is not a JSON object", filepath.Base(path))
 	}
 	return m, nil
 }
@@ -169,7 +169,7 @@ var nativeWorker = regexp.MustCompile(`^/data/local/tmp/mu300-desktop-[a-f0-9]{1
 // implementations that hide the exit status.
 func NativeWorkerActive(shell func(string) (string, error), busybox, worker string) (bool, error) {
 	if !nativeWorker.MatchString(worker) {
-		return false, pyerr.Value("Invalid native boot worker receipt")
+		return false, fault.New(fault.Invalid, "Invalid native boot worker receipt")
 	}
 	previous := worker[:strings.LastIndex(worker, "/")] + "/busybox"
 	pattern := "^" + pystr.ReEscape(previous) + " (nsenter -t 1 -m " + pystr.ReEscape(previous) + " )?sh " +
@@ -189,7 +189,7 @@ func NativeWorkerActive(shell func(string) (string, error), busybox, worker stri
 	case "NATIVE_IDLE":
 		return false, nil
 	}
-	return false, pyerr.Value("Cannot verify the native writer is idle; no write was started / 无法确认原生写入进程已停止，未启动写入")
+	return false, fault.New(fault.Invalid, "Cannot verify the native writer is idle; no write was started / 无法确认原生写入进程已停止，未启动写入")
 }
 
 // NativeImages is the codec's native_images: the boot, vendor_boot and init_boot containers for this
@@ -212,7 +212,7 @@ func NativeImages(canonical []byte, templates map[string][]byte) (*omap.Map, err
 // checksums.json; an interrupted write is resumed from them. Images are staged in native-boot beside it.
 func (a *Android) NativeFlash(destination string, canonical, bc []byte, o NativeOptions) error {
 	if (a.Slot != "a" && a.Slot != "b") || a.Linux == a.Slot {
-		return pyerr.Value("Unconfirmed Android/Linux slot relation")
+		return fault.New(fault.Invalid, "Unconfirmed Android/Linux slot relation")
 	}
 	if err := os.MkdirAll(destination, 0o700); err != nil {
 		return err
@@ -226,7 +226,7 @@ func (a *Android) NativeFlash(destination string, canonical, bc []byte, o Native
 		record = omap.Of("serial", a.Serial, "android_slot", a.Slot, "files", omap.New(), "planned", omap.New())
 	}
 	if record.Value("serial") != a.Serial || record.Value("android_slot") != a.Slot {
-		return pyerr.Value("Native boot backup belongs to another device or Android slot")
+		return fault.New(fault.Invalid, "Native boot backup belongs to another device or Android slot")
 	}
 	canonicalSHA := bytesSHA(canonical)
 	if worker := record.Value("worker"); truthy(worker) && !truthy(record.Value("committed")) {
@@ -236,14 +236,14 @@ func (a *Android) NativeFlash(destination string, canonical, bc []byte, o Native
 			return err
 		}
 		if busy {
-			return pyerr.Value("Native boot write is still running / 原生启动写入仍在运行，请稍后重新检查")
+			return fault.New(fault.Invalid, "Native boot write is still running / 原生启动写入仍在运行，请稍后重新检查")
 		}
 	}
 	pending := truthy(record.Value("write_started")) && !truthy(record.Value("committed"))
 	retrying := pending && (record.Value("canonical_sha256") == canonicalSHA || o.DryRun)
 	files, ok := record.Value("files").(*omap.Map)
 	if !ok {
-		return pyerr.Key("files")
+		return fault.MissingKey("files")
 	}
 	planned, _ := record.Value("planned").(*omap.Map)
 	writeRecord := func() error {
@@ -284,14 +284,14 @@ func (a *Android) NativeFlash(destination string, canonical, bc []byte, o Native
 				}
 				recorded, present := files.Get(part)
 				if info.Size() != size || present && recorded != local {
-					return pyerr.Value("Damaged native boot recovery backup: " + part)
+					return fault.New(fault.Invalid, "%s", "Damaged native boot recovery backup: "+part)
 				}
 				allowed := remote == local
 				if slot == a.Linux && planned != nil {
 					allowed = allowed || planned.Value(name) == remote
 				}
 				if !allowed && !(slot == a.Linux && retrying) {
-					return pyerr.Value("Boot partition changed outside this transaction: " + part)
+					return fault.New(fault.Invalid, "%s", "Boot partition changed outside this transaction: "+part)
 				}
 			} else if errors.Is(err, os.ErrNotExist) {
 				if err := a.Download("dd if=/dev/block/by-name/"+part+" bs=1048576 2>/dev/null", path, size); err != nil {
@@ -301,7 +301,7 @@ func (a *Android) NativeFlash(destination string, canonical, bc []byte, o Native
 					if err != nil {
 						return err
 					}
-					return pyerr.Value("Boot backup checksum mismatch: " + part)
+					return fault.New(fault.Invalid, "%s", "Boot backup checksum mismatch: "+part)
 				}
 			} else {
 				return err
@@ -331,7 +331,7 @@ func (a *Android) NativeFlash(destination string, canonical, bc []byte, o Native
 	outputs.Set("dtbo", dtbo)
 	for _, name := range outputs.Keys() {
 		if int64(len(outputs.Value(name).([]byte))) != sizes[name+"_"+a.Linux] {
-			return pyerr.Value("Native image/target size mismatch before writing: " + name)
+			return fault.New(fault.Invalid, "%s", "Native image/target size mismatch before writing: "+name)
 		}
 	}
 	if !(o.DryRun && pending) {
@@ -429,7 +429,7 @@ func (a *Android) NativeFlash(destination string, canonical, bc []byte, o Native
 		confirmed = confirmed || line == nativeVerified
 	}
 	if !confirmed {
-		return pyerr.Value("Native boot writer did not confirm completion; keep backups and recheck / 原生启动写入未确认完成，请保留备份并重新检查")
+		return fault.New(fault.Invalid, "Native boot writer did not confirm completion; keep backups and recheck / 原生启动写入未确认完成，请保留备份并重新检查")
 	}
 	record.Set("committed", true)
 	if err := saveRecord(); err != nil {
@@ -470,7 +470,7 @@ func NativeReceipt(destination, serial, slot, canonical string) (*omap.Map, erro
 	if checks == nil {
 		return nil, &os.PathError{Op: "open", Path: filepath.Join(destination, "checksums.json"), Err: os.ErrNotExist}
 	}
-	differs := pyerr.Recovery("Native boot receipt differs / 原生启动写入记录与当前事务不符")
+	differs := fault.New(fault.Recovery, "Native boot receipt differs / 原生启动写入记录与当前事务不符")
 	if record.Value("serial") != serial || record.Value("android_slot") != slot {
 		return nil, differs
 	}
@@ -483,19 +483,19 @@ func NativeReceipt(destination, serial, slot, canonical string) (*omap.Map, erro
 	}
 	files, ok := record.Value("files").(*omap.Map)
 	if !ok {
-		return nil, pyerr.Key("files")
+		return nil, fault.MissingKey("files")
 	}
 	for _, name := range files.Keys() {
 		expected := files.Value(name)
 		if !nativeBackupName.MatchString(name) || checks.Value(name+".bin") != expected {
-			return nil, pyerr.Recovery("Native boot backup differs / 原生启动备份校验失败")
+			return nil, fault.New(fault.Recovery, "Native boot backup differs / 原生启动备份校验失败")
 		}
 		digest, _, err := fileSHA(filepath.Join(destination, name+".bin"))
 		if err != nil {
 			return nil, err
 		}
 		if digest != expected {
-			return nil, pyerr.Recovery("Native boot backup differs / 原生启动备份校验失败")
+			return nil, fault.New(fault.Recovery, "Native boot backup differs / 原生启动备份校验失败")
 		}
 	}
 	androidSlot, _ := record.Value("android_slot").(string)
@@ -520,7 +520,7 @@ func NativeReceipt(destination, serial, slot, canonical string) (*omap.Map, erro
 		same = same && recorded.Value(name) == bytesSHA(planned.Value(name).([]byte))
 	}
 	if !same {
-		return nil, pyerr.Recovery("Native boot plan differs / 原生启动计划与备份不符")
+		return nil, fault.New(fault.Recovery, "Native boot plan differs / 原生启动计划与备份不符")
 	}
 	return record, nil
 }

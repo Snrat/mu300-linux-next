@@ -13,7 +13,7 @@ import (
 	"strings"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/boot"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 )
 
 // posixName is PurePosixPath(name).as_posix() and whether the path is absolute or has a ".." part.
@@ -72,7 +72,7 @@ func CheckedArchive(data []byte) ([]string, []boot.OverlayFile, error) {
 			break
 		}
 		if err != nil {
-			return nil, nil, pyerr.New("ReadError", "invalid vendor archive: "+err.Error())
+			return nil, nil, fault.New(fault.BadArchive, "%s", "invalid vendor archive: "+err.Error())
 		}
 		raw := header.Name
 		kind := header.Typeflag
@@ -89,13 +89,13 @@ func CheckedArchive(data []byte) ([]string, []boot.OverlayFile, error) {
 		}
 		name, unsafe := posixName(strings.TrimPrefix(raw, "./"))
 		if unsafe || seen[name] || !(isDir || isFile || isSym || isLink) {
-			return nil, nil, pyerr.Value("Invalid Android vendor archive entry: " + name)
+			return nil, nil, fault.New(fault.Invalid, "%s", "Invalid Android vendor archive entry: "+name)
 		}
 		seen[name] = true
 		var body []byte
 		if isFile {
 			if body, err = io.ReadAll(reader); err != nil {
-				return nil, nil, pyerr.New("ReadError", "invalid vendor archive: "+err.Error())
+				return nil, nil, fault.New(fault.BadArchive, "%s", "invalid vendor archive: "+err.Error())
 			}
 			contents[path.Clean(raw)] = body
 		}
@@ -112,18 +112,18 @@ func CheckedArchive(data []byte) ([]string, []boot.OverlayFile, error) {
 			directories = append(directories, target)
 		case isSym:
 			if relative != "system/bin/linker64" || header.Linkname != "/apex/com.android.runtime/bin/linker64" {
-				return nil, nil, pyerr.Value("Unexpected link in Android boot runtime: " + relative)
+				return nil, nil, fault.New(fault.Invalid, "%s", "Unexpected link in Android boot runtime: "+relative)
 			}
 			r.set(boot.OverlayFile{Name: target, Data: []byte(header.Linkname), Mode: boot.ModeSymlink | 0o777})
 		default:
 			if isLink {
 				link, unsafe := posixName(strings.TrimPrefix(header.Linkname, "./"))
 				if unsafe || !strings.HasPrefix(link, vendorPrefix) {
-					return nil, nil, pyerr.Value("Invalid Android vendor hardlink")
+					return nil, nil, fault.New(fault.Invalid, "Invalid Android vendor hardlink")
 				}
 				linked, found := contents[path.Clean(header.Linkname)]
 				if !found {
-					return nil, nil, pyerr.New("KeyError", "linkname "+header.Linkname+" not found")
+					return nil, nil, fault.New(fault.Missing, "%s", "linkname "+header.Linkname+" not found")
 				}
 				body = linked
 			}
@@ -132,7 +132,7 @@ func CheckedArchive(data []byte) ([]string, []boot.OverlayFile, error) {
 	}
 	for _, name := range []string{"vendor/bin/modem_control", "apex/com.android.runtime/bin/linker64", "linkerconfig/ld.config.txt"} {
 		if _, ok := r.index["android/"+name]; !ok {
-			return nil, nil, pyerr.Value("Android boot runtime is incomplete: " + name)
+			return nil, nil, fault.New(fault.Invalid, "%s", "Android boot runtime is incomplete: "+name)
 		}
 	}
 	snapshot := false
@@ -140,7 +140,7 @@ func CheckedArchive(data []byte) ([]string, []boot.OverlayFile, error) {
 		snapshot = snapshot || strings.HasPrefix(f.Name, "android/dev/__properties__/")
 	}
 	if !snapshot {
-		return nil, nil, pyerr.Value("Android property snapshot is missing")
+		return nil, nil, fault.New(fault.Invalid, "Android property snapshot is missing")
 	}
 	return directories, r.files, nil
 }

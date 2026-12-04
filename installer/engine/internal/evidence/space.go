@@ -6,9 +6,9 @@ import (
 	"sort"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/gpt"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
 )
 
@@ -102,7 +102,7 @@ func InspectSpace(c *adb.Client, inventory storage.Inventory, space *gpt.Space) 
 			return nil, nil, err
 		}
 		if len(raw) != 2048 {
-			return nil, nil, pyerr.Recovery("Free-space signature read is incomplete / 空闲空间签名读取不完整")
+			return nil, nil, fault.New(fault.Recovery, "Free-space signature read is incomplete / 空闲空间签名读取不完整")
 		}
 		switch {
 		case raw[1080] == 0x53 && raw[1081] == 0xef:

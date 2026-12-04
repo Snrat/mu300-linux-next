@@ -8,10 +8,10 @@ import (
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/evidence"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/gpt"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyjson"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
 )
@@ -53,7 +53,7 @@ func shaHex(data []byte) string { s := sha256.Sum256(data); return hex.EncodeToS
 func Prepare(r Request) (*Plan, error) {
 	device, c := r.Device, r.Client
 	if device.Value("readiness") != "ready" || device.Value("existing") != true {
-		return nil, pyerr.Recovery("Boot rooted Android with an installed internal partition / 请先启动有 root 的 Android，并确认存在内置 OpenWrt 分区")
+		return nil, fault.New(fault.Recovery, "Boot rooted Android with an installed internal partition / 请先启动有 root 的 Android，并确认存在内置 OpenWrt 分区")
 	}
 	inventory, _ := device.Value("storage").(storage.Inventory)
 	total := inventory.Int("DISK_SIZE")
@@ -100,7 +100,7 @@ func Prepare(r Request) (*Plan, error) {
 	}
 	userdata := intOf(device.Value("userdata_bytes"))
 	if inventory.String("ROOT") != expectedRoot || inventory.Int("START") != data.Start || inventory.Int("SIZE")*512 != userdata {
-		return nil, pyerr.Recovery("Kernel partition nodes differ from GPT; reboot Android / 内核分区节点与 GPT 不符，请重启 Android")
+		return nil, fault.New(fault.Recovery, "Kernel partition nodes differ from GPT; reboot Android / 内核分区节点与 GPT 不符，请重启 Android")
 	}
 	for _, bootname := range []string{"boot_a", "boot_b", "misc"} {
 		if _, err := space.Partition(bootname); err != nil {
@@ -111,7 +111,7 @@ func Prepare(r Request) (*Plan, error) {
 	// an unusable stock boot stops here, and says nothing about whether Android data can be kept
 	slot := strings.TrimPrefix(slotText, "_")
 	if r.Package["boot_payload"] == nil {
-		return nil, pyerr.Value("The Go engine removes installations of generic packages only / Go 引擎只卸载通用安装包的安装")
+		return nil, fault.New(fault.Invalid, "The Go engine removes installations of generic packages only / Go 引擎只卸载通用安装包的安装")
 	}
 	template, err := ReadStockBoot(c, slot)
 	if err != nil {
@@ -128,7 +128,7 @@ func Prepare(r Request) (*Plan, error) {
 	reason, action := "", "gap"
 	volume, err := Volume(c, device, false)
 	if err != nil {
-		if pyerr.Kind(err) != "RecoveryRequired" || !expands {
+		if fault.Of(err) != fault.Recovery || !expands {
 			return nil, err
 		}
 		volume = omap.Of("filesystem", "unknown", "mapping_overhead", 0, "filesystem_bytes", 0)
@@ -137,7 +137,7 @@ func Prepare(r Request) (*Plan, error) {
 	if expands {
 		err := func() error {
 			if reason != "" {
-				return pyerr.Value("%s", reason)
+				return fault.New(fault.Invalid, "%s", reason)
 			}
 			if device.Value("encrypted") == true && text(volume, "filesystem") == "f2fs" {
 				if _, err := Capability(c); err != nil {
@@ -164,7 +164,7 @@ func Prepare(r Request) (*Plan, error) {
 		if err != nil {
 			// only a failed preservation check is evidence: a lost connection, a damaged package or a local
 			// error is reported, never turned into an offer to erase Android
-			if pyerr.Kind(err) != "ValueError" {
+			if fault.Of(err) != fault.Invalid {
 				return nil, err
 			}
 			reason = err.Error()

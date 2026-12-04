@@ -17,7 +17,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 )
 
@@ -69,12 +69,12 @@ func Dial(host, password, expected string, timeout time.Duration) (*Client, erro
 	if err != nil {
 		switch {
 		case errors.Is(err, ErrHostKeyChanged):
-			return nil, pyerr.Recovery("The device at %s presents another SSH host key than at the start of this operation / "+
+			return nil, fault.New(fault.Recovery, "The device at %s presents another SSH host key than at the start of this operation / "+
 				"%s 的 SSH 主机密钥与本次操作开始时不同", host, host)
 		case strings.Contains(err.Error(), "unable to authenticate"):
-			return nil, pyerr.New("AuthenticationException", "Authentication failed.")
+			return nil, fault.New(fault.Authentication, "Authentication failed.")
 		}
-		return nil, pyerr.New("SSHException", err.Error())
+		return nil, fault.New(fault.SSH, "%s", err.Error())
 	}
 	c.conn = conn
 	go c.keepalive()
@@ -112,7 +112,7 @@ type Result struct {
 func (c *Client) Run(command string, stdin io.Reader, timeout time.Duration) (Result, error) {
 	session, err := c.conn.NewSession()
 	if err != nil {
-		return Result{Status: -1}, pyerr.New("SSHException", err.Error())
+		return Result{Status: -1}, fault.New(fault.SSH, "%s", err.Error())
 	}
 	defer session.Close()
 	var stdout, stderr bytes.Buffer
@@ -123,7 +123,7 @@ func (c *Client) Run(command string, stdin io.Reader, timeout time.Duration) (Re
 	case err = <-done:
 	case <-time.After(timeout):
 		session.Close()
-		return Result{Stdout: stdout.Bytes(), Stderr: stderr.Bytes(), Status: -1}, pyerr.New("TimeoutError", "timed out")
+		return Result{Stdout: stdout.Bytes(), Stderr: stderr.Bytes(), Status: -1}, fault.New(fault.Timeout, "timed out")
 	}
 	result := Result{Stdout: stdout.Bytes(), Stderr: stderr.Bytes()}
 	var exit *ssh.ExitError
@@ -135,7 +135,7 @@ func (c *Client) Run(command string, stdin io.Reader, timeout time.Duration) (Re
 	case errors.As(err, &missing), errors.Is(err, io.EOF):
 		result.Status = -1
 	default:
-		return result, pyerr.New("SSHException", err.Error())
+		return result, fault.New(fault.SSH, "%s", err.Error())
 	}
 	return result, nil
 }
@@ -164,7 +164,7 @@ func (c *Client) UploadFrom(data io.Reader, remote string, timeout time.Duration
 		if detail == "" {
 			detail = "exit status " + itoa(result.Status)
 		}
-		return pyerr.New("RemoteError", "cannot write "+remote+" on the device: "+detail)
+		return fault.New(fault.Remote, "%s", "cannot write "+remote+" on the device: "+detail)
 	}
 	return nil
 }

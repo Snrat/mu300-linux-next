@@ -10,7 +10,7 @@ import (
 	"strings"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/boot"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 )
 
@@ -58,7 +58,7 @@ func (a *Android) tfCard(p *Package) error {
 	}
 	sd := pystr.Strip(out)
 	if sd == "" {
-		return pyerr.Value("No TF card found; choose an internal-storage method instead")
+		return fault.New(fault.Invalid, "No TF card found; choose an internal-storage method instead")
 	}
 	out, err = a.Shell("cat /sys/class/block/"+sd[strings.LastIndex(sd, "/")+1:]+"/size", true)
 	if err != nil {
@@ -66,7 +66,7 @@ func (a *Android) tfCard(p *Package) error {
 	}
 	sectors, err := strconv.ParseInt(pystr.Strip(out), 10, 64)
 	if err != nil {
-		return pyerr.Value("invalid literal for int() with base 10: %s", pystr.Repr(pystr.Strip(out)))
+		return fault.New(fault.Invalid, "invalid literal for int() with base 10: %s", pystr.Repr(pystr.Strip(out)))
 	}
 	if err := a.Host.ValidatePlan(sd, false, sectors*512, nil); err != nil {
 		return err
@@ -93,7 +93,7 @@ func (a *Android) tfCard(p *Package) error {
 		return err
 	}
 	if strings.Count(original, tfConfigureNeedle) != 1 {
-		return pyerr.Value("Unsupported Android installer version")
+		return fault.New(fault.Invalid, "Unsupported Android installer version")
 	}
 	private := strings.Replace(original, tfConfigureNeedle, tfConfigureHook+tfConfigureNeedle, 1)
 	if _, err := a.Put([]byte(private), "android-install.sh"); err != nil {

@@ -163,7 +163,7 @@
 | `transfer` | `name`、`bytes`、`total`、`bytes_per_second` | 传输进度 |
 | `notice` | `level`、`code`、`message` | 需要用户注意的提示 |
 | `log` | `level`、`scope`、`stage`、`message` | 诊断日志（已脱敏）；`debug` 级别不进事件流，只写记录目录的 `debug.ndjson` |
-| `done` | `status`、`exit`，可选 `transaction`、`message`、`result` | 最后一行。`status` 取 `completed`、`failed`、`paused`、`declined`、`usage`、`unanswered` |
+| `done` | `status`、`exit`，可选 `transaction`、`message`、`result`、`error_code` | 最后一行。`status` 取 `completed`、`failed`、`paused`、`declined`、`usage`、`unanswered`。因错误失败时，`message` 是说明文字，`error_code` 是失败的种类（与协议的 `code` 相同，D31） |
 
 - **生成的热点密码**只出现在一个地方：操作完成时交给调用方的结果里（`done.result.hotspot.password`、文字输出的完成摘要、协议 1 完成时的 `transaction` 事件）。进度事件、`log`、诊断报告、导出文件里都不出现（D6）。
 
@@ -185,8 +185,18 @@
 ## 5. 协议 1 服务模式
 
 - **启动**：`fusion-install --protocol --package-root DIR [--data-dir DIR]`，参数与 `backend_entry.py` 相同，图形界面换后端时只换可执行文件路径。`--data-dir` 默认是按系统的应用数据目录：Windows `%LOCALAPPDATA%\OpenWrt-Installer`，macOS `~/Library/Application Support/OpenWrt-Installer`，Linux `$LOCALAPPDATA` 或 `~/.local/share/OpenWrt-Installer`（与 `state.app_directory` 相同）。
-- **格式**：与 `installer/PROTOCOL.md` 相同。请求 `{"protocol":1,"id":N,"command":"…","params":{…}}`；响应 `{"protocol":1,"type":"response","id":N,"data":{"ok":true,"result":…}}` 或 `{"ok":false,"error":"<类型>: <信息>"}`；事件 `type` 为 `transaction`、`transfer`、`log`、`notice`。超过 1 MiB 的行忽略。
-- **错误文字**：`<类型>: <信息>`，已脱敏（请求里的 `serial`、`password` 和事务中的秘密），最多 2000 字符。类型名沿用 Python 的：`ValueError`、`RecoveryRequired`、`NVConfirmationRequired`、`RuntimeError`、`ConnectionError`、`TimeoutError`、`OSError`。界面不解析错误文字。
+- **格式**：与 `installer/PROTOCOL.md` 相同。请求 `{"protocol":1,"id":N,"command":"…","params":{…}}`；响应 `{"protocol":1,"type":"response","id":N,"data":{"ok":true,"result":…}}` 或 `{"ok":false,"error":"<信息>","code":"<错误代码>"}`；事件 `type` 为 `transaction`、`transfer`、`log`、`notice`。超过 1 MiB 的行忽略。
+- **错误**（G6b，D31）：`error` 只是给人看的中英文说明，已脱敏（请求里的 `serial`、`password` 和事务中的秘密），最多 2000 字符，不再带 Python 的类名。`code` 是失败的种类（`internal/fault`），供程序判断，例如：
+  - `invalid`：请求、包或证据不被接受；
+  - `recovery_required`：中断或不一致的状态，要先读回复核；
+  - `connection`、`command_failed`、`command_timeout`、`timeout`：设备连接或设备命令的问题；
+  - `io`：电脑上的文件；
+  - `missing`：缺少参数；
+  - `cancelled`、`pending`、`decision_required`、`format_required`、`capacity_mismatch`；
+  - SSH 的 `ssh`、`authentication`；
+  - 扩展包的 `extension_format`、`extension_integrity`、`extension_incompatible`、`extension_conflict`、`extension_origin`。
+
+  完整列表见 `internal/fault`。界面不解析错误文字。记录里 `error.code` 的取值（`operation_failed`、`recovery_required`、`capacity_mismatch`）不变。
 - **命令**：与 `Service.dispatch` 相同的 24 条。G2 的 Go 版已提供 `hello`、`snapshot`、`list`、`cancel`、`can_close`、`devices`、`package`、`probe`（`uninstall`、`expand` 两种方式的探测除外），其余命令在 G3 补齐之前返回“Unsupported command / 不支持的命令”，不做近似处理。
 
 | 命令 | 说明 |
@@ -366,6 +376,7 @@
 | D28 | 计划接受用户的热点名称、密码和 APN（`choices.hotspot_ssid`、`choices.apn`、参数 `hotspot_key`），“其他”菜单的安装类流程照 R2 命令行安装器问这三项并写进设备设置；用户给了热点名称时不再查询 Android 热点和 wlan0 MAC（R2 `hotspot_plan` 的做法）。密码与生成的密码一样只在记录的 `secrets` 里，完成后抹掉。R2 的“其他”菜单直接运行 `desktop/installer.py`，会问这三项；经后端的路径（图形界面、`fusion_driver`）没有这些选项，后端忽略它们（`adapter.args_for` 固定 `apn=''`、`ssid=None`）。D14 让“其他”菜单也经引擎，引擎就要接受它们 | 2026-12-03 用户决定（引擎扩展）；Python 后端不改。对照工具让参考一侧发同样的请求，屏蔽设置文件的上传并去掉那两次查询，再单独核对 Go 推送的设置（`go.settings`），并检查密码不出现在输出和状态目录里（`go.secrets`） |
 | D29 | 计划接受扩展包（`choices.extensions` 为文件列表，`choices.allow_unsigned_extensions` 只接受 `true`），在探测设备之前照 R2 `desktop/installer.py` 的做法导入：格式、完整性、来源（程序内置的签名者名单，D19）、与包里 OpenWrt 载荷的版本、架构和平台相符、同一 id 只导入一次、每个互斥组最多选一个。记录写 `extensions`（id、版本、清单 SHA-256、文件和它的 SHA-256）；执行时文件必须仍与记录相符，原样上传到暂存目录的 `extensions/`，连同 `extensions.sha256`，由 `android-image.sh`（TF 卡为 `configure.sh`）放进镜像的 `/etc/mu300/extensions/pending/`。命令行的 `--install` 也接受 `--extension`；问题一次问要装的 id（`FUSION_ANS_EXTENSIONS`），R2 交互时按扩展或互斥组逐个问。续装不接受 `--extension`，用记录里的文件，文件不在或已改变就停下（R2 的续装可以重新给 `--extension`）。R2 经后端的路径（图形界面、`fusion_driver`）没有这个选项，Python 后端忽略它 | 用户要求扩展包可在安装器里选择安装（2026-12-03）；D14 让“其他”菜单经引擎，引擎就要接受它。对照工具让参考一侧发同样的请求，Go 多出的上传由 `extra` 规则去掉，镜像里的扩展包单独核对（`image_extensions`） |
 | D30 | 不读取命令行安装器（`desktop/installer.py`）在 `~/mu300-backups` 写下的续装记录，也没有 `--backup-dir` 选项；给出它是用法错误 | R2 没有正式分发，不需要从它的命令行安装器接着装（2026-12-04 用户决定）。这种记录只能用开始时的同一个包续装，有那个包就用它自带的入口 |
+| D31 | 错误不再带 Python 的类名。具体位置：协议失败响应的 `error`、记录的 `error.message`、日志里的异常行、命令行 `done` 的 `message`，现在都只是说明文字。失败的种类另放在协议响应的 `code` 和命令行 `done` 的 `error_code` 里（`internal/fault` 的代码，如 `invalid`、`recovery_required`）。种类与 R2 的异常类一一对应，判断哪些错误可重试、算作连接问题等分支照旧 | Go 原生（2026-12-04 用户决定）。界面不解析错误文字；对照工具第一层只比请求成败和记录的错误代码，第二层的重录用 `golden_diff.py` 证明差异只是去掉了类名前缀、加上了代码字段 |
 
 ## 10. 对照工具
 

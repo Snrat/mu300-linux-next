@@ -422,7 +422,29 @@ def files(state, normalizer):
 TIMED_LOG_SCOPES = frozenset({'transport', 'transfer', 'reconnect'})
 
 
-def records_and_logs(state, normalizer):
+RANDOM_EFFECT = re.compile(r'boot-and-misc-[0-9a-f]{16}')
+
+
+def random_effects(value):
+    """A record (with random_token) whose boot writes are named after images that hold the random preparation
+    token: each such name becomes boot-and-misc-<RANDOM-BOOT-N>, numbered in the order the record completed them.
+    Masked alike, two of them would be one key of `effects` whose value depends on the random names' order."""
+    effects = value.get('effects') if isinstance(value.get('effects'), dict) else {}
+    done = [n for n in value.get('completed') or [] if isinstance(n, str)]
+    names = [n for n in done + sorted(effects) if RANDOM_EFFECT.fullmatch(n)]
+    labels = {}
+    for name in names:
+        labels.setdefault(name, f'boot-and-misc-<RANDOM-BOOT-{len(labels) + 1}>')
+    if not labels:
+        return value
+    if effects:
+        value['effects'] = {labels.get(k, k): v for k, v in effects.items()}
+    if isinstance(value.get('completed'), list):
+        value['completed'] = [labels.get(n, n) if isinstance(n, str) else n for n in value['completed']]
+    return value
+
+
+def records_and_logs(state, normalizer, random_token=False):
     """Layer 2's view of the records (Go only): each record as it was left, and its logs without times and
     without the scopes that repeat the device trace or depend on timing (TIMED_LOG_SCOPES)."""
     out = []
@@ -435,6 +457,8 @@ def records_and_logs(state, normalizer):
             if isinstance(secrets, dict) and isinstance(secrets.get('wifi_key_fingerprint'), str):
                 # the fingerprint of the hotspot password left once it is wiped: a generated one is random
                 secrets['wifi_key_fingerprint'] = '<FINGERPRINT>'
+            if random_token:
+                value = random_effects(value)
             out.append({'kind': 'record', 'path': normalizer.text(str(record)), 'record': value})
         for log in ('debug.previous.ndjson', 'debug.ndjson'):
             path = folder / log
@@ -716,7 +740,8 @@ def run_one(name, scenario_path, root, bundle, fakeadb, reference, check=False, 
         return status, detail
     # layer 2: the Go engine's own baseline, everything exactly (the records and their logs, and a command
     # line's output, added)
-    extra = records_and_logs(state, normalizer) + (cli_observations(cli_result, normalizer) if cli_result else [])
+    extra = (records_and_logs(state, normalizer, bool(scenario.get('random_token'))) +
+             (cli_observations(cli_result, normalizer) if cli_result else []))
     full = lines + [compare.dumps(item) for item in extra]
     if token:
         for pattern, replacement in RANDOM_BOOT:

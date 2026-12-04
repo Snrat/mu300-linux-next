@@ -16,12 +16,12 @@ import (
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/boot"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/gpt"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pkg"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/plan"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyjson"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
@@ -57,11 +57,11 @@ func DeviceLayout(first, last []byte, sectors int64, name string) ([2][]byte, gp
 	if !bytes.Equal(entry[:16], linuxType) || bytes.Equal(entry[16:32], make([]byte, 16)) ||
 		!bytes.Equal(entry[48:56], make([]byte, 8)) || root.Start%2048 != 0 || (root.End+1)%2048 != 0 ||
 		root.End-root.Start+1 < 4194304 {
-		return none, gpt.Part{}, gpt.Part{}, false, pyerr.Recovery("Unsupported OpenWrt partition type, identity or alignment / OpenWrt 分区类型、身份或对齐方式不受支持")
+		return none, gpt.Part{}, gpt.Part{}, false, fault.New(fault.Recovery, "Unsupported OpenWrt partition type, identity or alignment / OpenWrt 分区类型、身份或对齐方式不受支持")
 	}
 	for _, p := range space.Parts {
 		if p.N != root.N && bytes.Equal(updated[(p.N-1)*128+16:(p.N-1)*128+32], entry[16:32]) {
-			return none, gpt.Part{}, gpt.Part{}, false, pyerr.Recovery("OpenWrt partition GUID is duplicated / OpenWrt 分区 GUID 存在重复")
+			return none, gpt.Part{}, gpt.Part{}, false, fault.New(fault.Recovery, "OpenWrt partition GUID is duplicated / OpenWrt 分区 GUID 存在重复")
 		}
 	}
 	expands := root.Start == data.End+1
@@ -91,7 +91,7 @@ func Volume(c *adb.Client, device probe.Device, allowSmall bool) (*omap.Map, err
 	}
 	source := pystr.Strip(out)
 	if !dataSource.MatchString(source) {
-		return nil, pyerr.Recovery("Cannot identify Android data mapping / 无法确认 Android data 映射设备")
+		return nil, fault.New(fault.Recovery, "Cannot identify Android data mapping / 无法确认 Android data 映射设备")
 	}
 	out, err = c.Shell("cat /sys/class/block/"+path.Base(source)+"/size", true, adb.DefaultTimeout)
 	if err != nil {
@@ -99,7 +99,7 @@ func Volume(c *adb.Client, device probe.Device, allowSmall bool) (*omap.Map, err
 	}
 	sectors, err := strconv.ParseInt(pystr.Strip(out), 10, 64)
 	if err != nil {
-		return nil, pyerr.Value("invalid literal for int() with base 10: %s", pystr.Repr(pystr.Strip(out)))
+		return nil, fault.New(fault.Invalid, "invalid literal for int() with base 10: %s", pystr.Repr(pystr.Strip(out)))
 	}
 	mapped := sectors * 512
 	raw, err := c.Read("dd if="+source+" bs=1024 skip=1 count=1 2>/dev/null", -1)
@@ -107,7 +107,7 @@ func Volume(c *adb.Client, device probe.Device, allowSmall bool) (*omap.Map, err
 		return nil, err
 	}
 	if len(raw) != 1024 {
-		return nil, pyerr.Recovery("Incomplete Android filesystem superblock / Android 文件系统超级块读取不完整")
+		return nil, fault.New(fault.Recovery, "Incomplete Android filesystem superblock / Android 文件系统超级块读取不完整")
 	}
 	var size int64
 	kind := ""
@@ -119,15 +119,15 @@ func Volume(c *adb.Client, device probe.Device, allowSmall bool) (*omap.Map, err
 		kind = "ext4"
 	case bytes.Equal(raw[:4], []byte{0x10, 0x20, 0xf5, 0xf2}):
 		if binary.LittleEndian.Uint32(raw[16:]) != 12 {
-			return nil, pyerr.Recovery("Unsupported Android F2FS block size")
+			return nil, fault.New(fault.Recovery, "Unsupported Android F2FS block size")
 		}
 		size, kind = int64(binary.LittleEndian.Uint64(raw[36:]))<<12, "f2fs"
 	default:
-		return nil, pyerr.Recovery("Android data is not a readable ext4/F2FS filesystem / 无法读取 Android data 的 ext4/F2FS 文件系统")
+		return nil, fault.New(fault.Recovery, "Android data is not a readable ext4/F2FS filesystem / 无法读取 Android data 的 ext4/F2FS 文件系统")
 	}
 	userdata := intOf(device.Value("userdata_bytes"))
 	if !(0 < size && size <= mapped && mapped <= userdata) || !allowSmall && mapped-size > 4<<20 {
-		return nil, pyerr.Recovery("Android filesystem/mapping capacity differs / Android 文件系统或映射容量不符: filesystem=%d, mapped=%d, userdata=%d bytes",
+		return nil, fault.New(fault.Recovery, "Android filesystem/mapping capacity differs / Android 文件系统或映射容量不符: filesystem=%d, mapped=%d, userdata=%d bytes",
 			size, mapped, userdata)
 	}
 	at := 104
@@ -173,14 +173,14 @@ func storageNode(device probe.Device) string {
 func Eligible(device probe.Device, volume *omap.Map) error {
 	if device.Value("encryption_state") != "unencrypted" || device.Value("encrypted") != false ||
 		device.Value("encryption_type") == "file" || device.Value("encryption_type") == "block" {
-		return pyerr.Value("Android data is encrypted or its encryption state is unconfirmed / Android data 已加密或无法确认加密状态")
+		return fault.New(fault.Invalid, "Android data is encrypted or its encryption state is unconfirmed / Android data 已加密或无法确认加密状态")
 	}
 	if path.Base(text(volume, "source")) != storageNode(device) || intOf(volume.Value("mapping_overhead")) != 0 {
-		return pyerr.Value("Android data uses a mapping; direct userdata growth is unproven / Android data 存在映射，无法确认可直接扩容 userdata")
+		return fault.New(fault.Invalid, "Android data uses a mapping; direct userdata growth is unproven / Android data 存在映射，无法确认可直接扩容 userdata")
 	}
 	fs, uuid := text(volume, "filesystem"), text(volume, "uuid")
 	if fs != "ext4" && fs != "f2fs" || uuid == "" || uuid == strings.Repeat("0", 32) {
-		return pyerr.Value("Filesystem type or identity is unsupported / 文件系统类型或身份不受支持")
+		return fault.New(fault.Invalid, "Filesystem type or identity is unsupported / 文件系统类型或身份不受支持")
 	}
 	return nil
 }
@@ -193,7 +193,7 @@ func AndroidShape(device probe.Device, volume *omap.Map) error {
 		device.Value("encryption_type") != "file" || text(volume, "filesystem") != "f2fs" ||
 		intOf(volume.Value("mapping_overhead")) != 0 || intOf(volume.Value("mapped_bytes")) != intOf(device.Value("userdata_bytes")) ||
 		!dmNode.MatchString(text(volume, "source")) || !uuidText.MatchString(uuid) || uuid == strings.Repeat("0", 32) {
-		return pyerr.Value("Encrypted preservation requires FBE F2FS with a complete userdata mapping / 加密保数据扩容要求 FBE F2FS 且解密映射完整覆盖 userdata")
+		return fault.New(fault.Invalid, "Encrypted preservation requires FBE F2FS with a complete userdata mapping / 加密保数据扩容要求 FBE F2FS 且解密映射完整覆盖 userdata")
 	}
 	return nil
 }
@@ -206,7 +206,7 @@ func RawAndroidShape(device probe.Device, volume *omap.Map) error {
 		intOf(volume.Value("mapping_overhead")) != 0 || intOf(volume.Value("mapped_bytes")) != intOf(device.Value("userdata_bytes")) ||
 		source != expected && source != strings.Replace(expected, "/block/", "/", 1) || !uuidText.MatchString(uuid) ||
 		uuid == strings.Repeat("0", 32) {
-		return pyerr.Value("Raw F2FS growth requires the verified userdata mapping / 原始 F2FS 扩容需确认 userdata 映射一致；可包含文件级加密，但不猜测块级加密布局")
+		return fault.New(fault.Invalid, "Raw F2FS growth requires the verified userdata mapping / 原始 F2FS 扩容需确认 userdata 映射一致；可包含文件级加密，但不猜测块级加密布局")
 	}
 	return nil
 }
@@ -228,13 +228,13 @@ func AndroidEligible(device probe.Device, volume *omap.Map) error {
 			return err
 		}
 	default:
-		return pyerr.Value("Unknown Android growth mapping")
+		return fault.New(fault.Invalid, "Unknown Android growth mapping")
 	}
 	manager := text(proof, "manager")
 	if intOf(proof.Value("version")) != 1 || proof.Value("version") == nil || text(proof, "slave") != storageNode(device) ||
 		manager != "/system/lib64/libfs_mgr.so" && manager != "/system/bin/vold" ||
 		!sha256Re.MatchString(text(proof, "manager_sha256")) || !sha256Re.MatchString(text(proof, "resizer_sha256")) {
-		return pyerr.Value("Stock Android pre-mount resize evidence is missing / 缺少原厂 Android 挂载前扩容证据")
+		return fault.New(fault.Invalid, "Stock Android pre-mount resize evidence is missing / 缺少原厂 Android 挂载前扩容证据")
 	}
 	return nil
 }
@@ -268,7 +268,7 @@ func InspectAndroidGrowth(c *adb.Client, device probe.Device, volume *omap.Map, 
 			return nil, err
 		}
 	default:
-		return nil, pyerr.Value("Unknown Android growth mapping")
+		return nil, fault.New(fault.Invalid, "Unknown Android growth mapping")
 	}
 	node := storageNode(device)
 	proof := omap.Of("version", 1, "slave", node)
@@ -280,7 +280,7 @@ func InspectAndroidGrowth(c *adb.Client, device probe.Device, volume *omap.Map, 
 			return nil, err
 		}
 		if slaves := pystr.Split(listed); len(slaves) != 1 || slaves[0] != node {
-			return nil, pyerr.Value("Encrypted userdata mapping is layered or belongs to another partition / 加密映射存在多层或指向其他分区")
+			return nil, fault.New(fault.Invalid, "Encrypted userdata mapping is layered or belongs to another partition / 加密映射存在多层或指向其他分区")
 		}
 	} else {
 		proof.Set("mapping_kind", "raw")
@@ -292,7 +292,7 @@ func InspectAndroidGrowth(c *adb.Client, device probe.Device, volume *omap.Map, 
 	found := false
 	for _, manager := range pystr.Split(listed) {
 		if manager != "/system/lib64/libfs_mgr.so" && manager != "/system/bin/vold" {
-			return nil, pyerr.Value("Invalid Android filesystem manager path")
+			return nil, fault.New(fault.Invalid, "Invalid Android filesystem manager path")
 		}
 		data, err := c.Read("cat "+manager, -1)
 		if err != nil {
@@ -306,14 +306,14 @@ func InspectAndroidGrowth(c *adb.Client, device probe.Device, volume *omap.Map, 
 		}
 	}
 	if !found {
-		return nil, pyerr.Value("Stock Android has no verified F2FS auto-growth route / 未确认原厂 Android 的 F2FS 自动扩容入口")
+		return nil, fault.New(fault.Invalid, "Stock Android has no verified F2FS auto-growth route / 未确认原厂 Android 的 F2FS 自动扩容入口")
 	}
 	resizer, err := c.Read("cat /system/bin/resize.f2fs", -1)
 	if err != nil {
 		return nil, err
 	}
 	if !arm64(resizer) {
-		return nil, pyerr.Value("Stock F2FS resizer is not an ARM64 executable / 原厂 F2FS 扩容程序不是 ARM64 可执行文件")
+		return nil, fault.New(fault.Invalid, "Stock F2FS resizer is not an ARM64 executable / 原厂 F2FS 扩容程序不是 ARM64 可执行文件")
 	}
 	proof.Set("resizer_sha256", digest(resizer))
 	if err := AndroidEligible(device, out); err != nil {
@@ -333,7 +333,7 @@ func Capability(c *adb.Client) (string, error) {
 	}
 	fields := pystr.Split(out)
 	if len(fields) == 0 || !sha256Re.MatchString(fields[0]) {
-		return "", pyerr.Value("Cannot prepare Android pre-mount growth: Magisk boot tools unavailable / 无法准备 Android 挂载前扩容：缺少 Magisk 启动工具")
+		return "", fault.New(fault.Invalid, "Cannot prepare Android pre-mount growth: Magisk boot tools unavailable / 无法准备 Android 挂载前扩容：缺少 Magisk 启动工具")
 	}
 	return fields[0], nil
 }
@@ -341,7 +341,7 @@ func Capability(c *adb.Client) (string, error) {
 // packageFile is PackageFileError: a missing, unsafe or changed package file, never evidence that data
 // cannot be preserved.
 func packageFile(format string, args ...any) error {
-	return pyerr.New("PackageFileError", fmt.Sprintf(format, args...))
+	return fault.New(fault.PackageFile, "%s", fmt.Sprintf(format, args...))
 }
 
 var f2fsVersion = regexp.MustCompile(`(?:^|[^0-9])1\.([0-9]+)\.([0-9]+)(?:$|[^0-9])`)
@@ -404,14 +404,14 @@ func GrowthTools(root, filesystem string) ([]File, error) {
 	}
 	for _, name := range append(required, "lib/ld-musl-aarch64.so.1") {
 		if _, ok := files[name]; !ok {
-			return nil, pyerr.Value("Package lacks compatible filesystem tools / 安装包缺少兼容的文件系统检查与扩容工具")
+			return nil, fault.New(fault.Invalid, "Package lacks compatible filesystem tools / 安装包缺少兼容的文件系统检查与扩容工具")
 		}
 	}
 	for _, name := range libraries {
 		_, a := files["lib/"+name]
 		_, b := files["usr/lib/"+name]
 		if !a && !b {
-			return nil, pyerr.Value("Filesystem maintenance libraries are incomplete / 文件系统维护库不完整")
+			return nil, fault.New(fault.Invalid, "Filesystem maintenance libraries are incomplete / 文件系统维护库不完整")
 		}
 	}
 	// both the lib and usr/lib layouts of the existing bundles are kept
@@ -424,20 +424,20 @@ func GrowthTools(root, filesystem string) ([]File, error) {
 		total += len(files[name])
 	}
 	if total > 32<<20 {
-		return nil, pyerr.Value("Maintenance bundle exceeds ramdisk limit")
+		return nil, fault.New(fault.Invalid, "Maintenance bundle exceeds ramdisk limit")
 	}
 	for _, name := range names {
 		if !arm64(files[name]) {
-			return nil, pyerr.Value("Maintenance tool is not ARM64 ELF: %s", name)
+			return nil, fault.New(fault.Invalid, "Maintenance tool is not ARM64 ELF: %s", name)
 		}
 	}
 	if filesystem == "f2fs" {
 		m := f2fsVersion.FindSubmatch(files["sbin/resize.f2fs"])
 		if m == nil {
-			return nil, pyerr.Value("F2FS growth tool compatibility is unconfirmed / F2FS 扩容工具版本兼容性未经确认")
+			return nil, fault.New(fault.Invalid, "F2FS growth tool compatibility is unconfirmed / F2FS 扩容工具版本兼容性未经确认")
 		}
 		if minor, err := strconv.Atoi(string(m[1])); err != nil || minor < 16 {
-			return nil, pyerr.Value("F2FS growth tool compatibility is unconfirmed / F2FS 扩容工具版本兼容性未经确认")
+			return nil, fault.New(fault.Invalid, "F2FS growth tool compatibility is unconfirmed / F2FS 扩容工具版本兼容性未经确认")
 		}
 	}
 	out := make([]File, 0, len(names))
@@ -461,7 +461,7 @@ func containsDotDot(name string) bool {
 func StockTemplate(template []byte) ([]byte, error) {
 	if len(template) != 64<<20 || !bytes.HasPrefix(template, []byte("ANDROID!")) ||
 		binary.LittleEndian.Uint32(template[40:]) != 4 || bytes.Equal(template[44:55], []byte("loglevel=5\x00")) {
-		return nil, pyerr.Value("Active Android slot has no verified stock boot template / 当前 Android 槽位没有可用的原厂启动镜像模板")
+		return nil, fault.New(fault.Invalid, "Active Android slot has no verified stock boot template / 当前 Android 槽位没有可用的原厂启动镜像模板")
 	}
 	return template, nil
 }
@@ -469,7 +469,7 @@ func StockTemplate(template []byte) ([]byte, error) {
 // ReadStockBoot reads the running Android slot's boot, as installation reads its template.
 func ReadStockBoot(c *adb.Client, slot string) ([]byte, error) {
 	if slot != "a" && slot != "b" {
-		return nil, pyerr.Value("Invalid Android slot")
+		return nil, fault.New(fault.Invalid, "Invalid Android slot")
 	}
 	part := "/dev/block/by-name/boot_" + slot
 	out, err := c.Shell("blockdev --getsize64 "+part, true, adb.DefaultTimeout)
@@ -477,7 +477,7 @@ func ReadStockBoot(c *adb.Client, slot string) ([]byte, error) {
 		return nil, err
 	}
 	if pystr.Strip(out) != strconv.Itoa(64<<20) {
-		return nil, pyerr.Value("Unsupported size of the stock Android boot / 原厂 Android 启动分区大小不受支持")
+		return nil, fault.New(fault.Invalid, "Unsupported size of the stock Android boot / 原厂 Android 启动分区大小不受支持")
 	}
 	template, err := c.Read("cat "+part, 64<<20)
 	if err != nil {
@@ -508,7 +508,7 @@ func BaseBoot(pkgInfo map[string]any, template []byte) ([]byte, error) {
 		return nil, err
 	}
 	if template == nil {
-		return nil, pyerr.Value("Generic boot requires this device's stock Android boot / 通用启动载荷需要本机原厂启动镜像")
+		return nil, fault.New(fault.Invalid, "Generic boot requires this device's stock Android boot / 通用启动载荷需要本机原厂启动镜像")
 	}
 	if _, _, err := boot.GenericParts(data); err != nil {
 		return nil, packageFile("Invalid package boot components / 安装包启动组件无效: %s", member)

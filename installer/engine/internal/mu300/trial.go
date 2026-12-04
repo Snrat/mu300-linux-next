@@ -7,7 +7,7 @@ import (
 	"strconv"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/boot"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 )
 
@@ -18,7 +18,7 @@ import (
 // package rebuilds boot only through Reinstall.)
 func BootInstalled(a *Android, p *Package) error {
 	if a.Slot != "a" && a.Slot != "b" || a.Linux != map[string]string{"a": "b", "b": "a"}[a.Slot] {
-		return pyerr.Value("Invalid Android/Linux slot selection")
+		return fault.New(fault.Invalid, "Invalid Android/Linux slot selection")
 	}
 	target := "/dev/block/by-name/boot_" + a.Linux
 	out, err := a.Shell("blockdev --getsize64 "+target, true)
@@ -27,7 +27,7 @@ func BootInstalled(a *Android, p *Package) error {
 	}
 	size, err := strconv.ParseInt(pystr.Strip(out), 10, 64)
 	if err != nil {
-		return pyerr.Value("invalid literal for int() with base 10: %s", pystr.Repr(pystr.Strip(out)))
+		return fault.New(fault.Invalid, "invalid literal for int() with base 10: %s", pystr.Repr(pystr.Strip(out)))
 	}
 	read := func(command string) ([]byte, error) { return a.Read(command, -1) }
 	installed, err := boot.InspectLinux(read, size, "mu300", a.Linux, false)
@@ -46,11 +46,11 @@ func BootInstalled(a *Android, p *Package) error {
 		return err
 	}
 	if len(current) != 4096 || !bytes.HasPrefix(current, []byte("ANDROID!")) {
-		return pyerr.Value("Current Android boot header is incomplete / 当前 Android 启动镜像头不完整")
+		return fault.New(fault.Invalid, "Current Android boot header is incomplete / 当前 Android 启动镜像头不完整")
 	}
 	sum := sha256.Sum256(current)
 	if hex.EncodeToString(sum[:]) == installed.HeaderSHA256 {
-		return pyerr.Value("Opposite slot has the same Android boot header; no distinct Linux boot identified / 另一槽与当前 Android 启动镜像头相同，未识别到独立 Linux 镜像")
+		return fault.New(fault.Invalid, "Opposite slot has the same Android boot header; no distinct Linux boot identified / 另一槽与当前 Android 启动镜像头相同，未识别到独立 Linux 镜像")
 	}
 	before, err := a.Live()
 	if err != nil {

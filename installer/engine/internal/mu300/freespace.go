@@ -10,8 +10,8 @@ import (
 	"strings"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/boot"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/gpt"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
 )
@@ -70,10 +70,10 @@ func (a *Android) legacyGPT(inventory storage.Inventory) (*gpt.Space, error) {
 		}
 	}
 	if len(userdata) != 1 || userdata[0].Start != inventory.Int("START") || userdata[0].End-userdata[0].Start+1 != inventory.Int("SIZE") {
-		return nil, pyerr.Value("GPT userdata differs from the running kernel; reboot Android first")
+		return nil, fault.New(fault.Invalid, "GPT userdata differs from the running kernel; reboot Android first")
 	}
 	if len(space.Parts) == 0 {
-		return nil, pyerr.Value("max() arg is an empty sequence")
+		return nil, fault.New(fault.Invalid, "max() arg is an empty sequence")
 	}
 	end := space.Parts[0].End
 	for _, p := range space.Parts {
@@ -97,7 +97,7 @@ func (a *Android) legacyGPT(inventory storage.Inventory) (*gpt.Space, error) {
 					return nil, err
 				}
 				if len(raw) != 2048 {
-					return nil, pyerr.Value("Incomplete free-space signature read")
+					return nil, fault.New(fault.Invalid, "Incomplete free-space signature read")
 				}
 				if bytes.Equal(raw[1080:1082], []byte{0x53, 0xef}) || bytes.Equal(raw[1024:1028], []byte{0x10, 0x20, 0xf5, 0xf2}) {
 					blocked[g] = true
@@ -121,7 +121,7 @@ func (a *Android) legacyGPT(inventory storage.Inventory) (*gpt.Space, error) {
 // imageSize is image_size: SIZE GiB, between 2 GiB and MAXIMUM MiB, as MiB rounded down to 4 MiB.
 func imageSize(size float64, maximum int64) (int64, error) {
 	if !(2 <= size && size <= float64(maximum)/1024) {
-		return 0, pyerr.Value(fmt.Sprintf("Choose 2–%.2f GiB", float64(maximum)/1024))
+		return 0, fault.New(fault.Invalid, "%s", fmt.Sprintf("Choose 2–%.2f GiB", float64(maximum)/1024))
 	}
 	return floorDiv(int64(size*1024), 4) * 4, nil
 }
@@ -167,7 +167,7 @@ var errNoFreeRange = errors.New("no free range")
 // errNoFreeRange, with the chosen size kept for the shrink, before anything is written.
 func (a *Android) freeSpace(p *Package, inventory storage.Inventory, sizeGiB float64) (bool, error) {
 	if inventory.String("ROOT") != "" {
-		return false, pyerr.Value("mu300root exists; choose reinstall or update")
+		return false, fault.New(fault.Invalid, "mu300root exists; choose reinstall or update")
 	}
 	space, err := a.legacyGPT(inventory)
 	if err != nil {
@@ -175,11 +175,11 @@ func (a *Android) freeSpace(p *Package, inventory storage.Inventory, sizeGiB flo
 	}
 	for _, part := range space.Parts {
 		if part.Name == "mu300root" {
-			return false, pyerr.Value("GPT already has mu300root; reboot Android to refresh partition nodes, then choose reinstall/update")
+			return false, fault.New(fault.Invalid, "GPT already has mu300root; reboot Android to refresh partition nodes, then choose reinstall/update")
 		}
 	}
 	if len(space.Empty) == 0 {
-		return false, pyerr.Value("GPT has no unused partition entry; nothing was changed")
+		return false, fault.New(fault.Invalid, "GPT has no unused partition entry; nothing was changed")
 	}
 	freeMax := floorDiv(floorDiv(space.Largest, 2048), 4) * 4
 	shrinkMax := floorDiv(floorDiv(inventory.Int("SIZE"), 2048)-2048, 4) * 4
@@ -214,7 +214,7 @@ func (a *Android) freeSpace(p *Package, inventory storage.Inventory, sizeGiB flo
 		return false, err
 	}
 	if !bytes.Equal(first, space.First) || !bytes.Equal(last, space.Last) {
-		return false, pyerr.Value("GPT changed during preflight; nothing was installed")
+		return false, fault.New(fault.Invalid, "GPT changed during preflight; nothing was installed")
 	}
 	if err := a.preparePayload(p, false, true); err != nil {
 		return false, err
@@ -259,7 +259,7 @@ func (a *Android) freeWrite(p *Package, inventory storage.Inventory, space *gpt.
 		return err
 	}
 	if !sha256Hex.MatchString(checksum) {
-		return pyerr.Value("Invalid image checksum")
+		return fault.New(fault.Invalid, "Invalid image checksum")
 	}
 	node, err := storage.DiskNode(inventory.String("NODE"))
 	if err != nil {
@@ -276,14 +276,14 @@ func (a *Android) freeWrite(p *Package, inventory storage.Inventory, space *gpt.
 		return err
 	}
 	if !bytes.Equal(readFirst, first) {
-		return pyerr.Value("GPT readback failed; boot selection was not changed")
+		return fault.New(fault.Invalid, "GPT readback failed; boot selection was not changed")
 	}
 	readLast, err := a.Read(fmt.Sprintf("dd if=%s bs=512 skip=%d count=%d 2>/dev/null", disk, space.Tail, disks-space.Tail), -1)
 	if err != nil {
 		return err
 	}
 	if !bytes.Equal(readLast, last) {
-		return pyerr.Value("GPT readback failed; boot selection was not changed")
+		return fault.New(fault.Invalid, "GPT readback failed; boot selection was not changed")
 	}
 	live, err := a.Live()
 	if err != nil {

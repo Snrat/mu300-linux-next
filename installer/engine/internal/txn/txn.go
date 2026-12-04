@@ -21,7 +21,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 )
 
@@ -66,7 +66,7 @@ var idPattern = regexp.MustCompile(`^[a-f0-9]{32}$`)
 // Directory is the folder of transaction ID.
 func (s *Store) Directory(id string) (string, error) {
 	if !idPattern.MatchString(id) {
-		return "", pyerr.Value("Invalid transaction ID")
+		return "", fault.New(fault.Invalid, "Invalid transaction ID")
 	}
 	return filepath.Join(s.Base, "transactions", id), nil
 }
@@ -166,7 +166,7 @@ func (s *Store) Load(id string) (Record, error) {
 	}
 	r, err := decode(data)
 	if err != nil || intOf(r["version"]) != Version || r["id"] != id {
-		return nil, pyerr.Value("Unsupported or damaged transaction / 事务版本不支持或记录损坏")
+		return nil, fault.New(fault.Invalid, "Unsupported or damaged transaction / 事务版本不支持或记录损坏")
 	}
 	return r, nil
 }
@@ -176,7 +176,7 @@ func (s *Store) Load(id string) (Record, error) {
 func ReadFile(path string) ([]byte, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, pyerr.New("FileNotFoundError", "[Errno 2] No such file or directory: "+pystr.Repr(path))
+		return nil, fault.New(fault.NotFound, "%s", "[Errno 2] No such file or directory: "+pystr.Repr(path))
 	}
 	return data, err
 }
@@ -361,7 +361,7 @@ func (c *Context) Stage(stage, status string, details map[string]any) error {
 // Boundary is a safe point: it stops a cancelled operation.
 func (c *Context) Boundary() error {
 	if requested, _ := c.Record["cancel_requested"].(bool); c.Cancel || requested {
-		return pyerr.New("Cancelled", "")
+		return fault.New(fault.Cancelled, "")
 	}
 	return nil
 }
@@ -484,7 +484,7 @@ func (c *Context) Effect(name string, retrySafe bool, operation func() (any, err
 			return entry["result"], nil
 		}
 		if !retrySafe {
-			return nil, pyerr.Recovery("Interrupted write requires readback / 写入中断，必须复核: " + name)
+			return nil, fault.New(fault.Recovery, "%s", "Interrupted write requires readback / 写入中断，必须复核: "+name)
 		}
 	}
 	crash(name, "before")

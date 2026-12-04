@@ -14,8 +14,8 @@ import (
 	"encoding/json"
 	"strings"
 
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/gpt"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
 )
@@ -43,7 +43,7 @@ func Helper() ([]byte, error) {
 	if info.Protocol != "1" || info.Architecture != "aarch64-static-linux" || hex.EncodeToString(sum[:]) != info.Binary ||
 		len(helper) < 20 || !bytes.Equal(helper[:7], []byte{0x7f, 'E', 'L', 'F', 2, 1, 1}) ||
 		!bytes.Equal(helper[16:20], []byte{2, 0, 0xb7, 0}) {
-		return nil, pyerr.Value("Online resize helper checksum/architecture differs / 在线缩容工具校验或架构不符")
+		return nil, fault.New(fault.Invalid, "Online resize helper checksum/architecture differs / 在线缩容工具校验或架构不符")
 	}
 	return helper, nil
 }
@@ -68,7 +68,7 @@ func Candidate(first, last []byte, sectors int64, node string, oldSize, newSize 
 		return nil, nil, err
 	}
 	if part != node || data.End-data.Start+1 != oldSize || newSize <= 0 || newSize >= oldSize || newSize%2048 != 0 {
-		return nil, nil, pyerr.Recovery("Userdata GPT geometry changed / userdata GPT 几何已变化")
+		return nil, nil, fault.New(fault.Recovery, "Userdata GPT geometry changed / userdata GPT 几何已变化")
 	}
 	table, err := gpt.Table(first)
 	if err != nil {
@@ -76,7 +76,7 @@ func Candidate(first, last []byte, sectors int64, node string, oldSize, newSize 
 	}
 	scale := int64(info.SectorSize / 512)
 	if (data.Start+newSize)%scale != 0 {
-		return nil, nil, pyerr.Value("Target is not aligned to the logical block size")
+		return nil, nil, fault.New(fault.Invalid, "Target is not aligned to the logical block size")
 	}
 	binary.LittleEndian.PutUint64(table[(data.N-1)*128+40:], uint64((data.Start+newSize)/scale-1))
 	newFirst, newLast, err := gpt.WithTable(first, last, table, sectors)
@@ -92,7 +92,7 @@ func Candidate(first, last []byte, sectors int64, node string, oldSize, newSize 
 		return nil, nil, err
 	}
 	if resized.End+1 != data.Start+newSize {
-		return nil, nil, pyerr.Value("GPT candidate size differs")
+		return nil, nil, fault.New(fault.Invalid, "GPT candidate size differs")
 	}
 	return newFirst, newLast, nil
 }

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 )
 
 func elf(tag string) []byte {
@@ -58,22 +58,22 @@ func TestGrowthTools(t *testing.T) {
 	if strings.Join(names, " ") != want || string(files[6].Data) != string(files[2].Data) {
 		t.Errorf("tools: %v", names)
 	}
-	refused := func(what, kind, message string, root, filesystem string) {
+	refused := func(what string, kind fault.Kind, message string, root, filesystem string) {
 		t.Helper()
 		_, err := GrowthTools(root, filesystem)
-		if pyerr.Kind(err) != kind || err == nil || !strings.HasPrefix(err.Error(), message) {
-			t.Errorf("%s: %s %v", what, pyerr.Kind(err), err)
+		if fault.Of(err) != kind || err == nil || !strings.HasPrefix(err.Error(), message) {
+			t.Errorf("%s: %s %v", what, fault.Of(err), err)
 		}
 	}
-	refused("ext4 tools missing", "ValueError", "Package lacks compatible filesystem tools", repairPackage(t, f2fsSet), "ext4")
+	refused("ext4 tools missing", fault.Invalid, "Package lacks compatible filesystem tools", repairPackage(t, f2fsSet), "ext4")
 	old := append([][2]string{{"sbin/resize.f2fs", "resize.f2fs 1.15.0"}}, f2fsSet[1:]...)
-	refused("old resizer", "ValueError", "F2FS growth tool compatibility is unconfirmed", repairPackage(t, old), "f2fs")
-	refused("library missing", "ValueError", "Filesystem maintenance libraries are incomplete", repairPackage(t, f2fsSet[:5]), "f2fs")
+	refused("old resizer", fault.Invalid, "F2FS growth tool compatibility is unconfirmed", repairPackage(t, old), "f2fs")
+	refused("library missing", fault.Invalid, "Filesystem maintenance libraries are incomplete", repairPackage(t, f2fsSet[:5]), "f2fs")
 	changed := repairPackage(t, f2fsSet)
 	os.WriteFile(filepath.Join(changed, "desktop/files/boot/repair/sbin/fsck.f2fs"), elf("other"), 0o644)
-	refused("changed tool", "PackageFileError", "Maintenance checksum differs / 维护工具校验不符: sbin/fsck.f2fs", changed, "f2fs")
+	refused("changed tool", fault.PackageFile, "Maintenance checksum differs / 维护工具校验不符: sbin/fsck.f2fs", changed, "f2fs")
 	missing := repairPackage(t, f2fsSet)
 	os.Remove(filepath.Join(missing, "desktop/files/boot/repair/lib/libgcc_s.so.1"))
-	refused("missing tool", "PackageFileError", "Missing maintenance tool / 维护工具缺失: lib/libgcc_s.so.1", missing, "f2fs")
-	refused("no manifest", "PackageFileError", "Maintenance tool list is missing or invalid", t.TempDir(), "f2fs")
+	refused("missing tool", fault.PackageFile, "Missing maintenance tool / 维护工具缺失: lib/libgcc_s.so.1", missing, "f2fs")
+	refused("no manifest", fault.PackageFile, "Maintenance tool list is missing or invalid", t.TempDir(), "f2fs")
 }

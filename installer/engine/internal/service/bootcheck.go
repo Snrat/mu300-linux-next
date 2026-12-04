@@ -8,11 +8,11 @@ import (
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/boot"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/mu300"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/plan"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 )
@@ -27,7 +27,7 @@ func digestDevice(client *adb.Client, path string) (string, error) {
 	}
 	fields := pystr.Split(out)
 	if len(fields) == 0 || !hexDigest.MatchString(fields[0]) {
-		return "", pyerr.Value("Invalid device checksum / 设备校验值无效")
+		return "", fault.New(fault.Invalid, "Invalid device checksum / 设备校验值无效")
 	}
 	return fields[0], nil
 }
@@ -47,12 +47,12 @@ func asciiFields(b []byte) [][]byte {
 func bootCheck(client *adb.Client, pkg map[string]any, device probe.Device, force bool) (*omap.Map, error) {
 	value, present := device.Get("slot")
 	if !present {
-		return nil, pyerr.Key("slot")
+		return nil, fault.MissingKey("slot")
 	}
 	text, _ := value.(string)
 	slot := strings.TrimPrefix(text, "_")
 	if slot != "a" && slot != "b" {
-		return nil, pyerr.Value("Android slot is unknown / Android 槽位未知")
+		return nil, fault.New(fault.Invalid, "Android slot is unknown / Android 槽位未知")
 	}
 	profileName, _ := pkg["profile"].(string)
 	native := profileName == "u30pro" || profileName == "f50pro"
@@ -67,10 +67,10 @@ func bootCheck(client *adb.Client, pkg map[string]any, device probe.Device, forc
 	}
 	size, err := strconv.ParseInt(pystr.Strip(out), 10, 64)
 	if err != nil {
-		return nil, pyerr.Value("invalid literal for int() with base 10: %s", pystr.Repr(pystr.Strip(out)))
+		return nil, fault.New(fault.Invalid, "invalid literal for int() with base 10: %s", pystr.Repr(pystr.Strip(out)))
 	}
 	if size != 64<<20 {
-		return nil, pyerr.Value("Unsupported boot partition size / 启动分区大小不受支持")
+		return nil, fault.New(fault.Invalid, "Unsupported boot partition size / 启动分区大小不受支持")
 	}
 	before, err := digestDevice(client, target)
 	if err != nil {
@@ -84,22 +84,22 @@ func bootCheck(client *adb.Client, pkg map[string]any, device probe.Device, forc
 		raw := header[min(44, len(header)):min(1580, len(header))]
 		for _, item := range asciiFields(bytes.SplitN(raw, []byte{0}, 2)[0]) {
 			if string(item) == "openwrt.uninstall=1" || bytes.HasPrefix(item, []byte("e5.part_prepare=")) {
-				return nil, pyerr.Recovery("Offline partition work is pending; resume its record / 已有未完成的离线分区操作，请继续原记录")
+				return nil, fault.New(fault.Recovery, "Offline partition work is pending; resume its record / 已有未完成的离线分区操作，请继续原记录")
 			}
 		}
 	}
 	// a staged read that fails its checksum is a transport fault, never evidence that the boot needs replacing
 	readBoot := func(command string) ([]byte, error) {
 		data, err := client.Read(command, -1)
-		if err != nil && pyerr.Kind(err) == "ValueError" {
-			return nil, pyerr.Connection("Boot read could not be verified / 启动镜像读取校验失败: %s", err.Error())
+		if err != nil && fault.Of(err) == fault.Invalid {
+			return nil, fault.New(fault.Connection, "Boot read could not be verified / 启动镜像读取校验失败: %s", err.Error())
 		}
 		return data, err
 	}
 	reason := ""
 	files, err := boot.InstalledFiles(readBoot, size, "mu300", other)
 	if err != nil {
-		if pyerr.Kind(err) != "ValueError" {
+		if fault.Of(err) != fault.Invalid {
 			return nil, err
 		}
 		reason, files = err.Error(), map[string][]byte{}
@@ -118,7 +118,7 @@ func bootCheck(client *adb.Client, pkg map[string]any, device probe.Device, forc
 		}
 		shell := func(command string) (string, error) { return client.Shell(command, true, adb.DefaultTimeout) }
 		if _, err := boot.NativeInspectRoute(boot.Reader(readBoot), shell, other); err != nil {
-			if pyerr.Kind(err) != "ValueError" {
+			if fault.Of(err) != fault.Invalid {
 				return nil, err
 			}
 			reason = err.Error()
@@ -126,7 +126,7 @@ func bootCheck(client *adb.Client, pkg map[string]any, device probe.Device, forc
 	}
 	init := files["init"]
 	if _, prepared := files["etc/mu300-desktop-prepare"]; prepared && bytes.Contains(init, []byte("part_prepare")) {
-		return nil, pyerr.Recovery("Partition preparation is pending; resume the installation / 分区准备尚未完成，请继续原安装流程")
+		return nil, fault.New(fault.Recovery, "Partition preparation is pending; resume the installation / 分区准备尚未完成，请继续原安装流程")
 	}
 	if reason == "" {
 		strip := func(b []byte) string { return string(bytes.Trim(b, " \t\n\r\v\f")) }
@@ -145,16 +145,16 @@ func bootCheck(client *adb.Client, pkg map[string]any, device probe.Device, forc
 	}
 	if reason != "" {
 		if plan.Truthy(pkg["boot_payload"]) {
-			return nil, pyerr.Recovery("Use Reinstall to rebuild boot from the target device / 请使用重装按本机原厂文件重建启动镜像")
+			return nil, fault.New(fault.Recovery, "Use Reinstall to rebuild boot from the target device / 请使用重装按本机原厂文件重建启动镜像")
 		}
-		return nil, pyerr.Value("The Go engine does not rebuild the boot of non-generic packages / Go 引擎不重建非通用安装包的启动镜像")
+		return nil, fault.New(fault.Invalid, "The Go engine does not rebuild the boot of non-generic packages / Go 引擎不重建非通用安装包的启动镜像")
 	}
 	again, err := digestDevice(client, target)
 	if err != nil {
 		return nil, err
 	}
 	if again != before {
-		return nil, pyerr.Recovery("Boot changed during inspection; check again / 检查期间启动分区发生变化，请重新检查")
+		return nil, fault.New(fault.Recovery, "Boot changed during inspection; check again / 检查期间启动分区发生变化，请重新检查")
 	}
 	info := omap.Of("version", 1, "required", false, "target", target, "slot", other, "android_slot", slot,
 		"before_sha256", before)
@@ -165,7 +165,7 @@ func bootCheck(client *adb.Client, pkg map[string]any, device probe.Device, forc
 				return nil, err
 			}
 			if digest != nativeBefore.Value(name) {
-				return nil, pyerr.Recovery("Native boot changed during inspection / 检查期间原生启动分区发生变化")
+				return nil, fault.New(fault.Recovery, "Native boot changed during inspection / 检查期间原生启动分区发生变化")
 			}
 		}
 		info.Set("native_before", nativeBefore)
@@ -185,7 +185,7 @@ func (s *Service) trialBoot(ctx *txn.Context) (bool, error) {
 	}
 	device := mapOf(r["device"])
 	if actual.Value("cid") != device["cid"] || actual.Value("slot") != device["slot"] {
-		return false, pyerr.Recovery("Device or Android slot changed / 设备身份或 Android 槽位发生变化")
+		return false, fault.New(fault.Recovery, "Device or Android slot changed / 设备身份或 Android 槽位发生变化")
 	}
 	info := mapOf(mapOf(r["plan"])["boot_check"])
 	if mapOf(r["plan"])["boot_check"] == nil {
@@ -199,7 +199,7 @@ func (s *Service) trialBoot(ctx *txn.Context) (bool, error) {
 	}
 	if info["required"] == true {
 		// only a package that is not generic plans a repair, and the Go engine installs none of those
-		return false, pyerr.Value("The Go engine does not rebuild the boot of non-generic packages / Go 引擎不重建非通用安装包的启动镜像")
+		return false, fault.New(fault.Invalid, "The Go engine does not rebuild the boot of non-generic packages / Go 引擎不重建非通用安装包的启动镜像")
 	}
 	target, _ := info["target"].(string)
 	digest, err := digestDevice(e.client, target)
@@ -207,7 +207,7 @@ func (s *Service) trialBoot(ctx *txn.Context) (bool, error) {
 		return false, err
 	}
 	if digest != info["before_sha256"] {
-		return false, pyerr.Recovery("Boot changed since review; inspect again / 确认后启动镜像发生变化，请重新检查")
+		return false, fault.New(fault.Recovery, "Boot changed since review; inspect again / 确认后启动镜像发生变化，请重新检查")
 	}
 	if err := ctx.Stage("prepare", "running", nil); err != nil {
 		return false, err

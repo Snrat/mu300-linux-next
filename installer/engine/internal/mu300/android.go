@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/profile"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
 )
@@ -120,17 +120,17 @@ func NewAndroid(client *adb.Client, host Host, root string, args Args) (*Android
 	case len(serials) == 1:
 		a.Serial = serials[0]
 	default:
-		return nil, pyerr.Value("Specify --serial; expected one online Android device: " + pyList(serials))
+		return nil, fault.New(fault.Invalid, "%s", "Specify --serial; expected one online Android device: "+pyList(serials))
 	}
 	online := false
 	for _, s := range serials {
 		online = online || s == a.Serial
 	}
 	if !online {
-		return nil, pyerr.Value("Android is not online: " + a.Serial)
+		return nil, fault.New(fault.Invalid, "%s", "Android is not online: "+a.Serial)
 	}
 	if a.Client.Serial != a.Serial {
-		return nil, pyerr.Value("Binary read device differs from the selected device")
+		return nil, fault.New(fault.Invalid, "Binary read device differs from the selected device")
 	}
 	id, err := a.Shell("id -u", false)
 	if err != nil {
@@ -142,7 +142,7 @@ func NewAndroid(client *adb.Client, host Host, root string, args Args) (*Android
 			return nil, err
 		}
 		if pystr.Strip(id) != "0" {
-			return nil, pyerr.Value("Grant the Android su permission and retry")
+			return nil, fault.New(fault.Invalid, "Grant the Android su permission and retry")
 		}
 	}
 	model, err := a.Shell("getprop ro.product.model; getprop ro.product.device", true)
@@ -179,7 +179,7 @@ func NewAndroid(client *adb.Client, host Host, root string, args Args) (*Android
 	case "b":
 		a.Linux = "a"
 	default:
-		return nil, pyerr.Value("Cannot identify Android slot")
+		return nil, fault.New(fault.Invalid, "Cannot identify Android slot")
 	}
 	a.P = "/data/local/tmp/mu300-desktop-" + tokenHex(6)
 	a.T, a.BB = a.P+"/work", a.P+"/busybox"
@@ -205,7 +205,7 @@ func (a *Android) Shell(script string, root bool) (string, error) {
 func firstField(text string) (string, error) {
 	fields := pystr.Split(text)
 	if len(fields) == 0 {
-		return "", pyerr.New("IndexError", "list index out of range")
+		return "", fault.New(fault.OutOfRange, "list index out of range")
 	}
 	return fields[0], nil
 }
@@ -283,7 +283,7 @@ func (a *Android) pushChunks(local, remote string) error {
 		}
 		sum := sha256.Sum256(chunk)
 		if got != hex.EncodeToString(sum[:]) {
-			return pyerr.Value("Transfer chunk checksum failed / 传输块校验失败")
+			return fault.New(fault.Invalid, "Transfer chunk checksum failed / 传输块校验失败")
 		}
 		if _, err := a.Shell("cat "+pystr.ShlexQuote(part)+" >> "+pystr.ShlexQuote(remote)+" && rm -f "+pystr.ShlexQuote(part), true); err != nil {
 			return err
@@ -307,7 +307,7 @@ func (a *Android) pushChunks(local, remote string) error {
 		return err
 	}
 	if got != want {
-		return pyerr.Value("Transfer checksum failed / 传输校验失败")
+		return fault.New(fault.Invalid, "Transfer checksum failed / 传输校验失败")
 	}
 	return nil
 }
@@ -334,7 +334,7 @@ const transferBudget = 888 * time.Second
 // unknown size, at most 16 MiB).
 func (a *Android) Download(command, destination string, expected int64) error {
 	if a.Client.Su == nil {
-		return pyerr.Value("Root has not been verified / 尚未验证 root")
+		return fault.New(fault.Invalid, "Root has not been verified / 尚未验证 root")
 	}
 	_, err := a.Client.PullBinaryWithin(command, destination, expected, 16<<20, transferBudget)
 	return err
@@ -356,7 +356,7 @@ func (a *Android) Read(command string, expected int64) ([]byte, error) {
 		return nil, err
 	}
 	if expected >= 0 && int64(len(data)) != expected {
-		return nil, pyerr.Value("Binary read size mismatch / 二进制读取大小不符")
+		return nil, fault.New(fault.Invalid, "Binary read size mismatch / 二进制读取大小不符")
 	}
 	return data, nil
 }
@@ -399,7 +399,7 @@ func (a *Android) Live() ([]byte, error) {
 		return nil, err
 	}
 	if len(data) != 32 {
-		return nil, pyerr.Value("Incomplete misc read")
+		return nil, fault.New(fault.Invalid, "Incomplete misc read")
 	}
 	return data, nil
 }

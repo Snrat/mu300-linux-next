@@ -8,10 +8,10 @@ import (
 	"strings"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/mu300"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 )
@@ -57,7 +57,7 @@ func writeAndroid(ctx *txn.Context, c *adb.Client, device probe.Device, image st
 		return nil, err
 	}
 	if a.Slot != strings.TrimPrefix(stringValue(device.Value("slot")), "_") {
-		return nil, pyerr.Value("Native Android slot changed / 原生 Android 槽位发生变化")
+		return nil, fault.New(fault.Invalid, "Native Android slot changed / 原生 Android 槽位发生变化")
 	}
 	if _, err := a.Push(p.PayloadFile("busybox"), "busybox"); err != nil {
 		return nil, err
@@ -78,7 +78,7 @@ func writeAndroid(ctx *txn.Context, c *adb.Client, device probe.Device, image st
 	}
 	record, err := mu300.LoadOrdered(filepath.Join(destination, "native-before.json"))
 	if err == nil && record == nil {
-		err = pyerr.Value("Native boot receipt is missing")
+		err = fault.New(fault.Invalid, "Native boot receipt is missing")
 	}
 	return record, err
 }
@@ -110,7 +110,7 @@ func restoreAndroidCompanions(ctx *txn.Context, c *adb.Client, device probe.Devi
 	serial, _ := device.Value("serial").(string)
 	slot := strings.TrimPrefix(stringValue(device.Value("slot")), "_")
 	if a.Slot != slot {
-		return pyerr.Recovery("Android slot changed during native restoration")
+		return fault.New(fault.Recovery, "Android slot changed during native restoration")
 	}
 	other := a.Linux
 	record, err := mu300.LoadOrdered(recordPath)
@@ -121,23 +121,23 @@ func restoreAndroidCompanions(ctx *txn.Context, c *adb.Client, device probe.Devi
 		record = omap.Of("serial", serial, "slot", slot, "rows", []any{})
 	}
 	if record.Value("serial") != serial || record.Value("slot") != slot {
-		return pyerr.Recovery("Native restoration belongs to another device or slot")
+		return fault.New(fault.Recovery, "Native restoration belongs to another device or slot")
 	}
 	rowList, _ := record.Value("rows").([]any)
 	rows := map[string]*omap.Map{}
 	for _, item := range rowList {
 		row, ok := item.(*omap.Map)
 		if !ok {
-			return pyerr.Recovery("Invalid native restoration receipt")
+			return fault.New(fault.Recovery, "Invalid native restoration receipt")
 		}
 		name, _ := row.Value("name").(string)
 		if rows[name] != nil || name != "vendor_boot" && name != "init_boot" && name != "dtbo" {
-			return pyerr.Recovery("Invalid native restoration receipt")
+			return fault.New(fault.Recovery, "Invalid native restoration receipt")
 		}
 		rows[name] = row
 	}
 	if len(rowList) > 3 {
-		return pyerr.Recovery("Invalid native restoration receipt")
+		return fault.New(fault.Recovery, "Invalid native restoration receipt")
 	}
 	save := func() error { return txn.AtomicJSON(recordPath, record) }
 	shell := func(command string) (string, error) { return a.Shell(command, true) }
@@ -148,7 +148,7 @@ func restoreAndroidCompanions(ctx *txn.Context, c *adb.Client, device probe.Devi
 		}
 		fields := pystr.Split(out)
 		if len(fields) == 0 {
-			return "", pyerr.New("IndexError", "list index out of range")
+			return "", fault.New(fault.OutOfRange, "list index out of range")
 		}
 		return fields[0], nil
 	}
@@ -162,7 +162,7 @@ func restoreAndroidCompanions(ctx *txn.Context, c *adb.Client, device probe.Devi
 			return err
 		}
 		if busy {
-			return pyerr.Recovery("Native restoration still running / 原生启动恢复仍在运行，请稍后重试")
+			return fault.New(fault.Recovery, "Native restoration still running / 原生启动恢复仍在运行，请稍后重试")
 		}
 	}
 	sizeOf := func(path string) (int64, error) {
@@ -172,7 +172,7 @@ func restoreAndroidCompanions(ctx *txn.Context, c *adb.Client, device probe.Devi
 		}
 		n, err := strconv.ParseInt(pystr.Strip(out), 10, 64)
 		if err != nil {
-			return 0, pyerr.Value("invalid literal for int() with base 10: %s", pystr.Repr(pystr.Strip(out)))
+			return 0, fault.New(fault.Invalid, "invalid literal for int() with base 10: %s", pystr.Repr(pystr.Strip(out)))
 		}
 		return n, nil
 	}
@@ -188,12 +188,12 @@ func restoreAndroidCompanions(ctx *txn.Context, c *adb.Client, device probe.Devi
 			return err
 		}
 		if !deviceDigest.MatchString(sourceSHA) || size < 4096 || size > 256<<20 {
-			return pyerr.Recovery("Native Android restoration size/identity differs: " + name)
+			return fault.New(fault.Recovery, "%s", "Native Android restoration size/identity differs: "+name)
 		}
 		if targetSize, err := sizeOf(target); err != nil {
 			return err
 		} else if targetSize != size {
-			return pyerr.Recovery("Native Android restoration size/identity differs: " + name)
+			return fault.New(fault.Recovery, "%s", "Native Android restoration size/identity differs: "+name)
 		}
 		row := rows[name]
 		if row == nil {
@@ -210,7 +210,7 @@ func restoreAndroidCompanions(ctx *txn.Context, c *adb.Client, device probe.Devi
 					if err != nil {
 						return err
 					}
-					return pyerr.Recovery("Native Android backup readback differs: " + name)
+					return fault.New(fault.Recovery, "%s", "Native Android backup readback differs: "+name)
 				}
 			}
 			before, err := fileSHA256(filepath.Join(folder, name+"-before.img"))
@@ -226,7 +226,7 @@ func restoreAndroidCompanions(ctx *txn.Context, c *adb.Client, device probe.Devi
 			}
 		}
 		if !same(row.Value("size"), size) || row.Value("source") != sourceSHA {
-			return pyerr.Recovery("Android companion changed after restoration was prepared: " + name)
+			return fault.New(fault.Recovery, "%s", "Android companion changed after restoration was prepared: "+name)
 		}
 		for _, item := range [][2]string{{"android", "source"}, {"before", "before"}} {
 			path := filepath.Join(folder, name+"-"+item[0]+".img")
@@ -239,7 +239,7 @@ func restoreAndroidCompanions(ctx *txn.Context, c *adb.Client, device probe.Devi
 				return err
 			}
 			if info.Size() != size || digest != row.Value(item[1]) {
-				return pyerr.Recovery("Native Android restoration backup is damaged: " + name)
+				return fault.New(fault.Recovery, "%s", "Native Android restoration backup is damaged: "+name)
 			}
 			if _, err := a.Push(path, "restore-"+name+"-"+item[0]+".img"); err != nil {
 				return err
@@ -258,7 +258,7 @@ func restoreAndroidCompanions(ctx *txn.Context, c *adb.Client, device probe.Devi
 			return err
 		}
 		if actual != row.Value("before") && actual != row.Value("source") && !pending {
-			return pyerr.Recovery("Inactive Android companion changed outside this restoration")
+			return fault.New(fault.Recovery, "Inactive Android companion changed outside this restoration")
 		}
 	}
 	record.Set("started", true)

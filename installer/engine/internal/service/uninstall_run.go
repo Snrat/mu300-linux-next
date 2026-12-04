@@ -19,12 +19,12 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/boot"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/evidence"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/gpt"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/mu300"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/plan"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/removal"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
@@ -52,7 +52,7 @@ func (s *Service) newUninstaller(ctx *txn.Context) (*uninstaller, error) {
 		folder: filepath.Join(ctx.Directory(), "uninstall"), files: map[string][]byte{}}
 	u.resumeGrowth = plan.Truthy(r["uninstall_recheck"]) ||
 		(r["status"] == "failed" || r["status"] == "cancelled") && plan.Truthy(mapOf(r["effects"])["uninstall-arm"])
-	damaged := pyerr.Recovery("Uninstall snapshot is damaged / 卸载分区快照损坏")
+	damaged := fault.New(fault.Recovery, "Uninstall snapshot is damaged / 卸载分区快照损坏")
 	checksums := mapOf(u.meta["checksums"])
 	for name, expected := range checksums {
 		known := false
@@ -64,7 +64,7 @@ func (s *Service) newUninstaller(ctx *txn.Context) (*uninstaller, error) {
 		}
 		data, err := os.ReadFile(filepath.Join(u.folder, name))
 		if err != nil {
-			return nil, pyerr.New("FileNotFoundError", "[Errno 2] No such file or directory: "+pystr.Repr(filepath.Join(u.folder, name)))
+			return nil, fault.New(fault.NotFound, "%s", "[Errno 2] No such file or directory: "+pystr.Repr(filepath.Join(u.folder, name)))
 		}
 		if len(data) == 0 || len(data) > 2<<20 || sha(data) != expected {
 			return nil, damaged
@@ -82,17 +82,17 @@ func (u *uninstaller) validateSnapshots() error {
 	decided := mapOf(r["plan"])
 	version := intField(meta["version"])
 	if len(u.files) != 4 || decided["method"] != "uninstall" || version < 1 || version > 4 || meta["version"] == nil {
-		return pyerr.Recovery("Incomplete uninstall journal / 卸载记录不完整")
+		return fault.New(fault.Recovery, "Incomplete uninstall journal / 卸载记录不完整")
 	}
 	device := mapOf(r["device"])
 	inventory := mapOf(device["storage"])
 	node, _ := inventory["NODE"].(string)
 	adapter := mapOf(r["package"])["adapter"]
 	if adapter != "e5" && adapter != "mu300" || !regexp.MustCompile(`^(?:mmcblk[0-9]+p|sd[a-z]+)[1-9][0-9]*$`).MatchString(node) {
-		return pyerr.Recovery("Invalid uninstall disk node / 卸载记录中的磁盘节点无效")
+		return fault.New(fault.Recovery, "Invalid uninstall disk node / 卸载记录中的磁盘节点无效")
 	}
 	if adapter != "mu300" || version < 3 {
-		return pyerr.Recovery("The Go engine continues MU300 removal records of version 3 or 4 only / Go 引擎只继续第 3、4 版 MU300 卸载记录")
+		return fault.New(fault.Recovery, "The Go engine continues MU300 removal records of version 3 or 4 only / Go 引擎只继续第 3、4 版 MU300 卸载记录")
 	}
 	total := intField(inventory["DISK_SIZE"])
 	before := [2][]byte{u.files["before-first"], u.files["before-last"]}
@@ -105,7 +105,7 @@ func (u *uninstaller) validateSnapshots() error {
 	var err error
 	if version == 4 {
 		if meta["root_layout"] != evidence.Layout || inventory["ROOT_LAYOUT"] != evidence.Layout {
-			return pyerr.Recovery("Raw region is not a MU300 installation")
+			return fault.New(fault.Recovery, "Raw region is not a MU300 installation")
 		}
 		if calculated, prior, root, err = evidence.RegionLayout(before[0], before[1], total, intField(meta["root_start"]), intField(meta["root_size"])); err != nil {
 			return err
@@ -134,7 +134,7 @@ func (u *uninstaller) validateSnapshots() error {
 	if plan.Truthy(proof["maintenance"]) {
 		_, upstream := proof["upstream_os"]
 		if profileName != "u30pro" && profileName != "f50pro" || version != 3 || upstream {
-			return pyerr.Recovery("Maintenance removal profile differs / 维护卸载的机型或布局不符")
+			return fault.New(fault.Recovery, "Maintenance removal profile differs / 维护卸载的机型或布局不符")
 		}
 		paths["openwrt/etc/mu300/platform"] = true
 	}
@@ -144,7 +144,7 @@ func (u *uninstaller) validateSnapshots() error {
 		_, upstream := proof["upstream_os"]
 		if !hexDigest.MatchString(header) || !upstream || intField(inventory["ROOT_START"]) != root.Start ||
 			intField(inventory["ROOT_SIZE"]) != intField(meta["root_size"]) {
-			return pyerr.Recovery("Upstream region evidence differs / 上游区域身份与记录不符")
+			return fault.New(fault.Recovery, "Upstream region evidence differs / 上游区域身份与记录不符")
 		}
 	}
 	markers := mapOf(proof["markers"])
@@ -167,20 +167,20 @@ func (u *uninstaller) validateSnapshots() error {
 	}
 	if decided["layout_source"] != "device" || decided["source_transaction"] != nil || intField(proof["version"]) != 1 ||
 		!valid || intField(decided["released_unallocated_bytes"]) != released {
-		return pyerr.Recovery("Device installation evidence is incomplete / 设备端安装证据不完整")
+		return fault.New(fault.Recovery, "Device installation evidence is incomplete / 设备端安装证据不完整")
 	}
 	action, _ := meta["action"].(string)
 	switch action {
 	case "gap", "reset", "grow-ext4", "grow-f2fs", "grow-android-f2fs":
 	default:
-		return pyerr.Recovery("Uninstall data action differs / 卸载数据处理方式不一致")
+		return fault.New(fault.Recovery, "Uninstall data action differs / 卸载数据处理方式不一致")
 	}
 	if decided["data_action"] != action {
-		return pyerr.Recovery("Uninstall data action differs / 卸载数据处理方式不一致")
+		return fault.New(fault.Recovery, "Uninstall data action differs / 卸载数据处理方式不一致")
 	}
 	wipe := action == "reset"
 	if (action == "gap") != !expands || meta["reset_authorized"] != wipe {
-		return pyerr.Recovery("Uninstall reset was not explicitly authorized / 卸载重置未获得明确授权")
+		return fault.New(fault.Recovery, "Uninstall reset was not explicitly authorized / 卸载重置未获得明确授权")
 	}
 	if strings.HasPrefix(action, "grow-") {
 		volume := toOrdered(meta["volume"])
@@ -190,7 +190,7 @@ func (u *uninstaller) validateSnapshots() error {
 		filesystem, _ := mapOf(meta["volume"])["filesystem"].(string)
 		tools := len(mapOf(meta["tool_hashes"])) > 0
 		if action != "grow-android-f2fs" && (action != "grow-"+filesystem || !tools) || action == "grow-android-f2fs" && tools {
-			return pyerr.Recovery("Uninstall preservation evidence is incomplete / 卸载保数据证据不完整")
+			return fault.New(fault.Recovery, "Uninstall preservation evidence is incomplete / 卸载保数据证据不完整")
 		}
 	}
 	space, err := gpt.Read(before[0], before[1], total)
@@ -241,10 +241,10 @@ func (u *uninstaller) validateSnapshots() error {
 		intField(decided["android_bytes"]) != (prior.End-prior.Start+1)*512 ||
 		intField(decided["reclaimed_bytes"]) != intField(decided["android_bytes"])-size*512 ||
 		intField(decided["openwrt_bytes"]) != rootBytes {
-		return pyerr.Recovery("Uninstall plan/snapshot geometry differs / 卸载计划与分区快照范围不符")
+		return fault.New(fault.Recovery, "Uninstall plan/snapshot geometry differs / 卸载计划与分区快照范围不符")
 	}
 	if version == 4 && (decided["root_layout"] != evidence.Layout || intField(decided["root_offset_bytes"]) != root.Start*512) {
-		return pyerr.Recovery("Raw-region display/plan differs / 裸区域显示信息与卸载计划不符")
+		return fault.New(fault.Recovery, "Raw-region display/plan differs / 裸区域显示信息与卸载计划不符")
 	}
 	return nil
 }
@@ -297,7 +297,7 @@ func (u *uninstaller) layoutState() (string, error) {
 	case bytes.Equal(now[0], u.files["before-first"]) && bytes.Equal(now[1], u.files["before-last"]):
 		return "before", nil
 	}
-	return "", pyerr.Recovery("GPT is changed or partially written. Keep backups; offline recovery is required. / GPT 已变化或写入不完整，请保留备份并进行离线恢复；不会自动重跑卸载。")
+	return "", fault.New(fault.Recovery, "GPT is changed or partially written. Keep backups; offline recovery is required. / GPT 已变化或写入不完整，请保留备份并进行离线恢复；不会自动重跑卸载。")
 }
 
 func (u *uninstaller) ready() (probe.Device, error) {
@@ -309,7 +309,7 @@ func (u *uninstaller) ready() (probe.Device, error) {
 		saved := mapOf(u.r["device"])
 		for _, k := range []string{"cid", "profile", "slot"} {
 			if !same(device.Value(k), saved[k]) {
-				return nil, pyerr.Recovery("Uninstall device or Android slot changed / 卸载设备身份或 Android 槽位发生变化")
+				return nil, fault.New(fault.Recovery, "Uninstall device or Android slot changed / 卸载设备身份或 Android 槽位发生变化")
 			}
 		}
 	}
@@ -403,7 +403,7 @@ func (u *uninstaller) arm(device probe.Device) error {
 			json.Unmarshal(raw, &sums)
 			data, err := os.ReadFile(path)
 			if err != nil || len(data) != 64<<20 || sha(data) != sums[filepath.Base(path)] {
-				return pyerr.Recovery("Original Linux boot backup is damaged / 原 Linux 启动备份已损坏")
+				return fault.New(fault.Recovery, "Original Linux boot backup is damaged / 原 Linux 启动备份已损坏")
 			}
 			original = data
 		}
@@ -413,7 +413,7 @@ func (u *uninstaller) arm(device probe.Device) error {
 			return err
 		}
 		if !same(jsonText(proof), jsonText(meta["installation_evidence"])) {
-			return pyerr.Recovery("Installed OpenWrt changed; create a new removal plan / 设备上的 OpenWrt 已变化，请重新生成卸载计划")
+			return fault.New(fault.Recovery, "Installed OpenWrt changed; create a new removal plan / 设备上的 OpenWrt 已变化，请重新生成卸载计划")
 		}
 	}
 	action, _ := meta["action"].(string)
@@ -434,12 +434,12 @@ func (u *uninstaller) arm(device probe.Device) error {
 		saved := mapOf(meta["volume"])
 		for _, k := range []string{"uuid", "source", "filesystem", "filesystem_bytes"} {
 			if !same(volume.Value(k), saved[k]) {
-				return pyerr.Recovery("Android data changed; create a new removal plan / Android data 已变化，请重新生成卸载计划")
+				return fault.New(fault.Recovery, "Android data changed; create a new removal plan / Android data 已变化，请重新生成卸载计划")
 			}
 		}
 		if action == "grow-android-f2fs" {
 			if jsonText(volume.Value("android_growth")) != jsonText(saved["android_growth"]) {
-				return pyerr.Recovery("Stock Android resize tools changed; review removal plan / 原厂 Android 扩容程序已变化，请重新核对卸载计划")
+				return fault.New(fault.Recovery, "Stock Android resize tools changed; review removal plan / 原厂 Android 扩容程序已变化，请重新核对卸载计划")
 			}
 		} else if tools, err = removal.GrowthTools(stringValue(mapOf(r["package"])["path"]), stringValue(volume.Value("filesystem"))); err != nil {
 			return err
@@ -449,7 +449,7 @@ func (u *uninstaller) arm(device probe.Device) error {
 			hashes[t.Name] = sha(t.Data)
 		}
 		if jsonText(hashes) != jsonText(mapOf(meta["tool_hashes"])) {
-			return pyerr.Recovery("Preservation tools changed; review removal plan / 保数据工具已变化，需重新核对卸载计划")
+			return fault.New(fault.Recovery, "Preservation tools changed; review removal plan / 保数据工具已变化，需重新核对卸载计划")
 		}
 	}
 	if retrySHA == "" {
@@ -459,7 +459,7 @@ func (u *uninstaller) arm(device probe.Device) error {
 		}
 		size, err := strconv.ParseInt(pystr.Strip(out), 10, 64)
 		if err != nil {
-			return pyerr.Value("invalid literal for int() with base 10: %s", pystr.Repr(out))
+			return fault.New(fault.Invalid, "invalid literal for int() with base 10: %s", pystr.Repr(out))
 		}
 		read := func(command string) ([]byte, error) { return c.Read(command, -1) }
 		if _, err := boot.InspectLinux(read, size, "mu300", other, native && plan.Truthy(mapOf(meta["installation_evidence"])["maintenance"])); err != nil {
@@ -475,7 +475,7 @@ func (u *uninstaller) arm(device probe.Device) error {
 	if state, err := u.layoutState(); err != nil {
 		return err
 	} else if state != "before" {
-		return pyerr.Recovery("Layout changed during backup")
+		return fault.New(fault.Recovery, "Layout changed during backup")
 	}
 	backup := filepath.Join(u.ctx.Directory(), "backup")
 	miscBackup, err := os.ReadFile(filepath.Join(backup, "misc.bin"))
@@ -484,7 +484,7 @@ func (u *uninstaller) arm(device probe.Device) error {
 	}
 	before := miscBackup[:min(4096, len(miscBackup))]
 	if len(before) != 4096 {
-		return pyerr.Recovery("Incomplete misc backup / misc 备份不完整")
+		return fault.New(fault.Recovery, "Incomplete misc backup / misc 备份不完整")
 	}
 	beforeBCB, err := removal.UninstallBCB(before[:2048])
 	if err != nil {
@@ -519,14 +519,14 @@ func (u *uninstaller) arm(device probe.Device) error {
 	}
 	bootBytes, androidSHA := int64(len(androidBoot)), sha(androidBoot)
 	if bootBytes != 64<<20 || linuxInfo.Size() != bootBytes {
-		return pyerr.Recovery("Unsupported boot partition sizes")
+		return fault.New(fault.Recovery, "Unsupported boot partition sizes")
 	}
 	linuxBoot, err := os.ReadFile(filepath.Join(backup, "boot_"+other+".bin"))
 	if err != nil {
 		return err
 	}
 	if !bytes.HasPrefix(androidBoot, []byte("ANDROID!")) || bytes.Equal(androidBoot[:4096], linuxBoot[:4096]) {
-		return pyerr.Recovery("Current Android boot cannot be distinguished from Linux / 无法区分当前 Android 与 Linux 启动镜像")
+		return fault.New(fault.Recovery, "Current Android boot cannot be distinguished from Linux / 无法区分当前 Android 与 Linux 启动镜像")
 	}
 	nodes := mapOf(meta["nodes"])
 	disk, _ := storage.DiskNode(inventory.String("NODE"))
@@ -657,7 +657,7 @@ func (u *uninstaller) arm(device probe.Device) error {
 			}
 			planned, _ := record.Value("planned").(*omap.Map)
 			if planned == nil {
-				return nil, pyerr.Key("planned")
+				return nil, fault.MissingKey("planned")
 			}
 			r["uninstall_boot_sha256"] = planned.Value("boot")
 		} else if _, err := u.shell(script, noTimeout); err != nil {
@@ -672,8 +672,8 @@ func (u *uninstaller) arm(device probe.Device) error {
 		return err
 	}
 	if _, err := c.Call(adb.DefaultTimeout, true, "reboot"); err != nil {
-		switch pyerr.Kind(err) {
-		case "ConnectionError", "AdbCommandError", "OSError", "TimeoutExpired":
+		switch fault.Of(err) {
+		case fault.Connection, fault.Command, fault.IO, fault.CommandTimeout:
 			u.ctx.Log("Expected ADB loss after the verified offline uninstall request", "info", "uninstall")
 		default:
 			return err
@@ -702,11 +702,11 @@ func (u *uninstaller) retryNativeRemoval(device probe.Device) (bool, error) {
 		return false, err
 	}
 	if previous == nil || previous.Value("committed") != true {
-		return false, pyerr.Recovery("Native uninstall write is not verified / 原生卸载启动写入未校验，不能重新准备")
+		return false, fault.New(fault.Recovery, "Native uninstall write is not verified / 原生卸载启动写入未校验，不能重新准备")
 	}
 	planned, _ := previous.Value("planned").(*omap.Map)
 	if planned == nil {
-		return false, pyerr.Key("planned")
+		return false, fault.MissingKey("planned")
 	}
 	slot := strings.TrimPrefix(stringValue(device.Value("slot")), "_")
 	other := map[string]string{"a": "b", "b": "a"}[slot]
@@ -725,7 +725,7 @@ func (u *uninstaller) retryNativeRemoval(device probe.Device) (bool, error) {
 		return false, err
 	}
 	if actual == "" || actual != r["uninstall_android_sha256"] {
-		return false, pyerr.Recovery("Android boot changed after uninstall preparation / 卸载准备后 Android 启动镜像已变化")
+		return false, fault.New(fault.Recovery, "Android boot changed after uninstall preparation / 卸载准备后 Android 启动镜像已变化")
 	}
 	for _, name := range mu300.NativeParts {
 		actual, err := digestOf("/dev/block/by-name/" + name + "_" + other)
@@ -733,7 +733,7 @@ func (u *uninstaller) retryNativeRemoval(device probe.Device) (bool, error) {
 			return false, err
 		}
 		if actual == "" || actual != planned.Value(name) {
-			return false, pyerr.Recovery("Pending native uninstall container changed / 待执行原生卸载启动分区已变化: " + name)
+			return false, fault.New(fault.Recovery, "%s", "Pending native uninstall container changed / 待执行原生卸载启动分区已变化: "+name)
 		}
 	}
 	u.resumeGrowth = false
@@ -775,7 +775,7 @@ func (u *uninstaller) run() error {
 		if state, err := u.layoutState(); err != nil {
 			return err
 		} else if state != "before" {
-			return pyerr.Recovery("Unconfirmed layout changed; create a new plan")
+			return fault.New(fault.Recovery, "Unconfirmed layout changed; create a new plan")
 		}
 		if err := u.arm(device); err != nil {
 			return err
@@ -821,7 +821,7 @@ func (u *uninstaller) run() error {
 					device = found
 					break
 				}
-				return pyerr.Recovery("Android returned before offline removal completed. Keep backups and export diagnostics. / Android 已返回但离线卸载未完成，请保留备份并导出诊断。")
+				return fault.New(fault.Recovery, "Android returned before offline removal completed. Keep backups and export diagnostics. / Android 已返回但离线卸载未完成，请保留备份并导出诊断。")
 			}
 			device = found
 		}
@@ -841,7 +841,7 @@ func (u *uninstaller) run() error {
 		if retried {
 			return u.run()
 		}
-		return pyerr.Recovery("Uninstall layout changed before retry / 重试前卸载布局已变化，请重新核对")
+		return fault.New(fault.Recovery, "Uninstall layout changed before retry / 重试前卸载布局已变化，请重新核对")
 	}
 	growth := u.growth()
 	if plan.Truthy(u.r["uninstall_android_growth_attempted"]) {
@@ -859,8 +859,8 @@ func (u *uninstaller) run() error {
 				return err
 			}
 			if _, err := u.client().Call(adb.DefaultTimeout, true, "reboot"); err != nil {
-				switch pyerr.Kind(err) {
-				case "ConnectionError", "AdbCommandError", "OSError", "TimeoutError", "TimeoutExpired":
+				switch fault.Of(err) {
+				case fault.Connection, fault.Command, fault.IO, fault.Timeout, fault.CommandTimeout:
 					u.ctx.Log("Expected ADB loss returning from Android growth maintenance", "info", "uninstall")
 				default:
 					return err
@@ -895,7 +895,7 @@ func (u *uninstaller) run() error {
 				return err
 			}
 			if !same(volume.Value("uuid"), mapOf(u.meta["volume"])["uuid"]) {
-				return pyerr.Recovery("Android filesystem identity changed / Android 文件系统身份已变化")
+				return fault.New(fault.Recovery, "Android filesystem identity changed / Android 文件系统身份已变化")
 			}
 			if err := growth.stage(device, volume); err != nil {
 				return err
@@ -926,17 +926,17 @@ func (u *uninstaller) recoverArm() (map[string]any, error) {
 		if receipt != nil {
 			planned, _ := receipt.Value("planned").(*omap.Map)
 			if planned == nil {
-				return nil, pyerr.Key("planned")
+				return nil, fault.MissingKey("planned")
 			}
 			r["uninstall_boot_sha256"] = planned.Value("boot")
 		}
 	}
 	bootSHA, _ := r["uninstall_boot_sha256"].(string)
 	if _, err := os.Stat(filepath.Join(u.folder, "trial.bin")); err != nil || !regexp.MustCompile(`^[a-f0-9]{64}$`).MatchString(bootSHA) {
-		return nil, pyerr.Recovery("Uninstall staging was interrupted without sufficient readback evidence / 卸载准备中断且回读证据不足，请保留备份恢复")
+		return nil, fault.New(fault.Recovery, "Uninstall staging was interrupted without sufficient readback evidence / 卸载准备中断且回读证据不足，请保留备份恢复")
 	}
 	if _, err := os.Stat(filepath.Join(u.ctx.Directory(), "backup", "misc.bin")); err != nil {
-		return nil, pyerr.Recovery("Uninstall staging was interrupted without sufficient readback evidence / 卸载准备中断且回读证据不足，请保留备份恢复")
+		return nil, fault.New(fault.Recovery, "Uninstall staging was interrupted without sufficient readback evidence / 卸载准备中断且回读证据不足，请保留备份恢复")
 	}
 	device, err := u.waitReady()
 	if err != nil {
@@ -956,7 +956,7 @@ func (u *uninstaller) recoverArm() (map[string]any, error) {
 		raw, _ := os.ReadFile(filepath.Join(u.ctx.Directory(), "backup", "checksums.json"))
 		json.Unmarshal(raw, &sums)
 		if len(misc) < 2080 || sha(misc) != sums["misc.bin"] || sha(trial) != r["uninstall_trial_sha256"] {
-			return nil, pyerr.Recovery("Interrupted uninstall backups are damaged / 中断卸载的备份损坏")
+			return nil, fault.New(fault.Recovery, "Interrupted uninstall backups are damaged / 中断卸载的备份损坏")
 		}
 		original := misc[2048:2080]
 		bc, err := c.Read("dd if=/dev/block/by-name/misc bs=1 skip=2048 count=32 2>/dev/null", -1)
@@ -970,7 +970,7 @@ func (u *uninstaller) recoverArm() (map[string]any, error) {
 			}
 			fields := pystr.Split(out)
 			if len(fields) == 0 {
-				return "", pyerr.New("IndexError", "list index out of range")
+				return "", fault.New(fault.OutOfRange, "list index out of range")
 			}
 			return fields[0], nil
 		}
@@ -983,7 +983,7 @@ func (u *uninstaller) recoverArm() (map[string]any, error) {
 			return nil, err
 		}
 		if active != r["uninstall_android_sha256"] || !regexp.MustCompile(`^[a-f0-9]{64}$`).MatchString(target) {
-			return nil, pyerr.Recovery("Android boot identity changed during interrupted uninstall / 中断卸载期间 Android 启动身份已变化")
+			return nil, fault.New(fault.Recovery, "Android boot identity changed during interrupted uninstall / 中断卸载期间 Android 启动身份已变化")
 		}
 		if bytes.Equal(bc, original) {
 			// unchanged GPT, misc and Android: only the inactive boot write is retried
@@ -997,7 +997,7 @@ func (u *uninstaller) recoverArm() (map[string]any, error) {
 			return nil, nil
 		}
 		if !bytes.Equal(bc, trial) || target != bootSHA {
-			return nil, pyerr.Recovery("Interrupted boot/misc readback is not recognized / 中断的 boot/misc 回读不符合已保存记录，请保留备份恢复")
+			return nil, fault.New(fault.Recovery, "Interrupted boot/misc readback is not recognized / 中断的 boot/misc 回读不符合已保存记录，请保留备份恢复")
 		}
 		if native {
 			read := func(command string) ([]byte, error) { return c.Read(command, -1) }
@@ -1031,7 +1031,7 @@ func (u *uninstaller) finish(device probe.Device) error {
 	}
 	userdata := intField(device.Value("userdata_bytes"))
 	if device.Value("existing") == true || userdata != intField(mapOf(r["plan"])["android_bytes"]) {
-		return pyerr.Recovery("Android partition capacity was not restored / Android 分区容量未恢复")
+		return fault.New(fault.Recovery, "Android partition capacity was not restored / Android 分区容量未恢复")
 	}
 	preserving := strings.HasPrefix(stringValue(meta["action"]), "grow-")
 	volume, err := removal.Volume(u.client(), device, preserving)
@@ -1064,7 +1064,7 @@ func (u *uninstaller) finish(device probe.Device) error {
 			baseline = mapOf(current)
 		}
 		if !same(volume.Value("uuid"), baseline["uuid"]) {
-			return pyerr.Recovery("Preserved Android filesystem identity differs / 保留的 Android 文件系统身份不符")
+			return fault.New(fault.Recovery, "Preserved Android filesystem identity differs / 保留的 Android 文件系统身份不符")
 		}
 		if intField(volume.Value("mapped_bytes"))-intField(volume.Value("filesystem_bytes")) > 4<<20 {
 			r["uninstall_growth_pending"] = true
@@ -1077,14 +1077,14 @@ func (u *uninstaller) finish(device probe.Device) error {
 					return err
 				}
 				runes := []rune(details)
-				return pyerr.Recovery("Android pre-mount F2FS growth did not complete; data was not formatted. / Android 挂载前 F2FS 扩容未完成，未格式化数据。请查看扩容日志: %s", string(runes[max(0, len(runes)-3000):]))
+				return fault.New(fault.Recovery, "Android pre-mount F2FS growth did not complete; data was not formatted. / Android 挂载前 F2FS 扩容未完成，未格式化数据。请查看扩容日志: %s", string(runes[max(0, len(runes)-3000):]))
 			}
-			return pyerr.Recovery("Offline data growth is incomplete. Retry resumes checks/growth only; it never formats. / 离线 data 扩容尚未完成。重试仅继续检查与扩容，不会格式化。")
+			return fault.New(fault.Recovery, "Offline data growth is incomplete. Retry resumes checks/growth only; it never formats. / 离线 data 扩容尚未完成。重试仅继续检查与扩容，不会格式化。")
 		}
 	}
 	mapped, size := intField(volume.Value("mapped_bytes")), intField(volume.Value("filesystem_bytes"))
 	if mapped-expected > 4<<20 || expected-mapped > 4<<20 || !(expected-(4<<20) <= size && size <= expected) {
-		return pyerr.Recovery("Android filesystem has not reached the restored allocation / Android 文件系统尚未达到恢复后的分配容量: %d != %d bytes", size, expected)
+		return fault.New(fault.Recovery, "Android filesystem has not reached the restored allocation / Android 文件系统尚未达到恢复后的分配容量: %d != %d bytes", size, expected)
 	}
 	// the request must have been consumed by stock recovery, not just a GPT enlargement followed by a boot
 	// of the previous smaller filesystem
@@ -1102,8 +1102,8 @@ func (u *uninstaller) finish(device probe.Device) error {
 	remote := "/data/local/tmp/openwrt-uninstall-" + stringValue(r["id"])
 	// fixed file names in this removal's own staging folders; userdata is never removed recursively
 	if err := u.growth().cleanup(); err != nil {
-		switch pyerr.Kind(err) {
-		case "OSError", "ConnectionError", "AdbCommandError", "TimeoutError":
+		switch fault.Of(err) {
+		case fault.IO, fault.Connection, fault.Command, fault.Timeout:
 			u.ctx.Log("Uninstall verified; temporary staging cleanup can be retried: "+err.Error(), "warning", "cleanup")
 		default:
 			return err
@@ -1111,8 +1111,8 @@ func (u *uninstaller) finish(device probe.Device) error {
 	} else if _, err := u.shell("rm -f "+remote+"/boot.img "+remote+"/trial.bin "+remote+"/before-boot.img "+remote+"/before-bc "+
 		remote+"-finish/android-bc "+remote+"-grow/before-bc "+remote+"-grow/trial-bc; rmdir "+
 		remote+" "+remote+"-finish "+remote+"-grow 2>/dev/null || true", adb.DefaultTimeout); err != nil {
-		switch pyerr.Kind(err) {
-		case "OSError", "ConnectionError", "AdbCommandError", "TimeoutError":
+		switch fault.Of(err) {
+		case fault.IO, fault.Connection, fault.Command, fault.Timeout:
 			u.ctx.Log("Uninstall verified; temporary staging cleanup can be retried: "+err.Error(), "warning", "cleanup")
 		default:
 			return err
@@ -1143,12 +1143,12 @@ func (u *uninstaller) finishBoot(device probe.Device, bcb []byte) error {
 	}
 	if len(bc) != 32 || !bytes.Equal(bc[4:8], []byte("BCAB")) || bc[8] != 1 || bc[9]&7 != 2 ||
 		crc32.ChecksumIEEE(bc[:28]) != binary.LittleEndian.Uint32(bc[28:]) || bc[current]&0x80 == 0 || bc[13]&1 != 0 || bc[15]&1 != 0 {
-		return pyerr.Recovery("Android boot control is not healthy / Android 启动控制尚未就绪")
+		return fault.New(fault.Recovery, "Android boot control is not healthy / Android 启动控制尚未就绪")
 	}
 	desired := append([]byte(nil), bc...)
 	copy(desired, "_"+slot+"\x00\x00")
 	if bc[opposite]&15 > bc[current]&15 && ((bc[opposite]>>4)&7 > 1 || bc[opposite]&0x80 != 0) {
-		return pyerr.Recovery("Another Android slot update is pending / 另一 Android 槽位存在待执行更新，请先处理")
+		return fault.New(fault.Recovery, "Another Android slot update is pending / 另一 Android 槽位存在待执行更新，请先处理")
 	}
 	desired[12], desired[14] = 0x9f, 0x1e
 	if slot == "b" {
@@ -1162,13 +1162,13 @@ func (u *uninstaller) finishBoot(device probe.Device, bcb []byte) error {
 	rows := pystr.SplitLines(out)
 	hexDigest := regexp.MustCompile(`^[a-f0-9]{64}$`)
 	if len(rows) != 2 {
-		return pyerr.Recovery("Cannot verify restored Android boot")
+		return fault.New(fault.Recovery, "Cannot verify restored Android boot")
 	}
 	var hashes []string
 	for _, row := range rows {
 		fields := pystr.Split(row)
 		if len(fields) == 0 || !hexDigest.MatchString(fields[0]) {
-			return pyerr.Recovery("Cannot verify restored Android boot")
+			return fault.New(fault.Recovery, "Cannot verify restored Android boot")
 		}
 		hashes = append(hashes, fields[0])
 	}
@@ -1260,7 +1260,7 @@ func (u *uninstaller) rearmGrowth(device probe.Device) (bool, error) {
 		return false, err
 	}
 	if !strings.HasPrefix(action, "grow-") || state != "after" {
-		return false, pyerr.Recovery("No verified pending growth / 没有可复核的待完成扩容")
+		return false, fault.New(fault.Recovery, "No verified pending growth / 没有可复核的待完成扩容")
 	}
 	volume, err := removal.Volume(c, device, true)
 	if err != nil {
@@ -1283,7 +1283,7 @@ func (u *uninstaller) rearmGrowth(device probe.Device) (bool, error) {
 		// the GPT removal is complete: a new Android filesystem is checked as it is, never against an old
 		// checkpoint forever; a short F2FS gets stock Android's worker for its live identity
 		if intField(volume.Value("filesystem_bytes")) < android-(4<<20) && action != "grow-android-f2fs" {
-			return false, pyerr.Recovery("Current Android filesystem needs a new offline growth plan / 当前 Android 文件系统需要重新生成离线扩容计划")
+			return false, fault.New(fault.Recovery, "Current Android filesystem needs a new offline growth plan / 当前 Android 文件系统需要重新生成离线扩容计划")
 		}
 		r["uninstall_identity_changed"] = true
 		u.ctx.Log("Android filesystem identity differs from the old checkpoint; verifying the current filesystem. Earlier data preservation cannot be confirmed. / Android 文件系统与旧检查点不同，按当前文件系统继续核验，无法确认此前的数据保留情况。", "warning", "uninstall")
@@ -1300,7 +1300,7 @@ func (u *uninstaller) rearmGrowth(device probe.Device) (bool, error) {
 		return true, u.growth().stage(device, volume)
 	}
 	if action != "grow-"+stringValue(volume.Value("filesystem")) {
-		return false, pyerr.Recovery("Current filesystem requires different growth tools / 当前文件系统需要不同的扩容工具")
+		return false, fault.New(fault.Recovery, "Current filesystem requires different growth tools / 当前文件系统需要不同的扩容工具")
 	}
 	slot := strings.TrimPrefix(stringValue(device.Value("slot")), "_")
 	other := map[string]string{"a": "b", "b": "a"}[slot]
@@ -1316,7 +1316,7 @@ func (u *uninstaller) rearmGrowth(device probe.Device) (bool, error) {
 		identity = len(fields) > 0 && fields[0] == expected[i]
 	}
 	if !identity {
-		return false, pyerr.Recovery("Pending growth boot identity differs / 待完成扩容的启动镜像身份不符")
+		return false, fault.New(fault.Recovery, "Pending growth boot identity differs / 待完成扩容的启动镜像身份不符")
 	}
 	current, err := c.Read("dd if=/dev/block/by-name/misc bs=1 skip=2048 count=32 2>/dev/null", -1)
 	if err != nil {
@@ -1333,7 +1333,7 @@ func (u *uninstaller) rearmGrowth(device probe.Device) (bool, error) {
 			effect["state"], effect["result"] = "done", "verified by readback"
 			r["unsafe"] = false
 		} else if !bytes.Equal(current, before) {
-			return false, pyerr.Recovery("Unconfirmed growth boot control; keep backups / 扩容启动控制写入尚未确认，请保留备份恢复")
+			return false, fault.New(fault.Recovery, "Unconfirmed growth boot control; keep backups / 扩容启动控制写入尚未确认，请保留备份恢复")
 		} else {
 			delete(effects, "uninstall-grow-rearm")
 			r["unsafe"] = false
@@ -1385,8 +1385,8 @@ func (u *uninstaller) rearmGrowth(device probe.Device) (bool, error) {
 		return false, err
 	}
 	if _, err := c.Call(adb.DefaultTimeout, true, "reboot"); err != nil {
-		switch pyerr.Kind(err) {
-		case "ConnectionError", "AdbCommandError", "OSError", "TimeoutExpired":
+		switch fault.Of(err) {
+		case fault.Connection, fault.Command, fault.IO, fault.CommandTimeout:
 			u.ctx.Log("Expected reconnect after resuming verified offline growth", "info", "uninstall")
 		default:
 			return false, err

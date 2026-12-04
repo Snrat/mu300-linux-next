@@ -15,10 +15,10 @@ import (
 	"strings"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/gpt"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
 )
@@ -103,19 +103,19 @@ func intValue(v any) int64 {
 // SUPERBLOCK; with EXPECTED, it must lie within 4 MiB below it.
 func Ext4Capacity(superblock []byte, expected int64) (int64, error) {
 	if len(superblock) < 340 || !bytes.Equal(superblock[56:58], []byte{0x53, 0xef}) {
-		return 0, pyerr.Value("Installed filesystem is not ext4 / 已安装文件系统不是 ext4")
+		return 0, fault.New(fault.Invalid, "Installed filesystem is not ext4 / 已安装文件系统不是 ext4")
 	}
 	blocks := uint64(binary.LittleEndian.Uint32(superblock[4:])) | uint64(binary.LittleEndian.Uint32(superblock[336:]))<<32
 	shift := binary.LittleEndian.Uint32(superblock[24:])
 	if shift > 6 {
-		return 0, pyerr.Value("Invalid ext4 block size")
+		return 0, fault.New(fault.Invalid, "Invalid ext4 block size")
 	}
 	capacity := int64(blocks * (1024 << shift))
 	if capacity <= 0 {
-		return 0, pyerr.Value("Invalid ext4 filesystem capacity / ext4 文件系统容量无效")
+		return 0, fault.New(fault.Invalid, "Invalid ext4 filesystem capacity / ext4 文件系统容量无效")
 	}
 	if expected != 0 && !(expected-(4<<20) <= capacity && capacity <= expected) {
-		return 0, pyerr.New("FilesystemCapacityError", fmt.Sprintf(
+		return 0, fault.New(fault.CapacityMismatch, "%s", fmt.Sprintf(
 			"Filesystem capacity differs from allocation / 文件系统容量与分配不符: %d != %d. "+
 				"Actual / 实际 %.2f GiB; expected / 预期 %.2f GiB. "+
 				"OpenWrt has started, but capacity verification is incomplete. Keep the system and backups; "+
@@ -131,7 +131,7 @@ var mappingSource = regexp.MustCompile(`^/dev/(?:block/)?(?:mmcblk\d+p\d+|sd[a-z
 func parseInt(text string) (int64, error) {
 	n, err := strconv.ParseInt(pystr.Strip(text), 10, 64)
 	if err != nil {
-		return 0, pyerr.Value("invalid literal for int() with base 10: %s", pystr.Repr(pystr.Strip(text)))
+		return 0, fault.New(fault.Invalid, "invalid literal for int() with base 10: %s", pystr.Repr(pystr.Strip(text)))
 	}
 	return n, nil
 }
@@ -145,7 +145,7 @@ func AndroidVolume(c *adb.Client, device probe.Device, allowSmall bool) (*omap.M
 	}
 	source := pystr.Strip(out)
 	if !mappingSource.MatchString(source) {
-		return nil, pyerr.Recovery("Cannot identify Android data mapping / 无法确认 Android data 映射设备")
+		return nil, fault.New(fault.Recovery, "Cannot identify Android data mapping / 无法确认 Android data 映射设备")
 	}
 	node := source[strings.LastIndex(source, "/")+1:]
 	out, err = c.Shell("cat /sys/class/block/"+node+"/size", true, adb.DefaultTimeout)
@@ -162,7 +162,7 @@ func AndroidVolume(c *adb.Client, device probe.Device, allowSmall bool) (*omap.M
 		return nil, err
 	}
 	if len(raw) != 1024 {
-		return nil, pyerr.Recovery("Incomplete Android filesystem superblock / Android 文件系统超级块读取不完整")
+		return nil, fault.New(fault.Recovery, "Incomplete Android filesystem superblock / Android 文件系统超级块读取不完整")
 	}
 	var size int64
 	kind := ""
@@ -175,15 +175,15 @@ func AndroidVolume(c *adb.Client, device probe.Device, allowSmall bool) (*omap.M
 	case bytes.Equal(raw[:4], []byte{0x10, 0x20, 0xf5, 0xf2}):
 		shift := binary.LittleEndian.Uint32(raw[16:])
 		if shift != 12 {
-			return nil, pyerr.Recovery("Unsupported Android F2FS block size")
+			return nil, fault.New(fault.Recovery, "Unsupported Android F2FS block size")
 		}
 		size, kind = int64(binary.LittleEndian.Uint64(raw[36:])<<shift), "f2fs"
 	default:
-		return nil, pyerr.Recovery("Android data is not a readable ext4/F2FS filesystem / 无法读取 Android data 的 ext4/F2FS 文件系统")
+		return nil, fault.New(fault.Recovery, "Android data is not a readable ext4/F2FS filesystem / 无法读取 Android data 的 ext4/F2FS 文件系统")
 	}
 	userdata := intValue(device.Value("userdata_bytes"))
 	if !(0 < size && size <= mapped && mapped <= userdata) || !allowSmall && mapped-size > 4<<20 {
-		return nil, pyerr.Recovery("Android filesystem/mapping capacity differs / Android 文件系统或映射容量不符: "+
+		return nil, fault.New(fault.Recovery, "Android filesystem/mapping capacity differs / Android 文件系统或映射容量不符: "+
 			"filesystem=%d, mapped=%d, userdata=%d bytes", size, mapped, userdata)
 	}
 	at := 108
@@ -234,26 +234,26 @@ func sameSuperblock(a, b []byte) bool {
 // Superblocks checks both F2FS superblocks of the first 8 KiB of a volume and returns its geometry.
 func Superblocks(raw []byte) (*omap.Map, error) {
 	if len(raw) != 8192 {
-		return nil, pyerr.Value("Incomplete F2FS superblocks / F2FS 超级块读取不完整")
+		return nil, fault.New(fault.Invalid, "Incomplete F2FS superblocks / F2FS 超级块读取不完整")
 	}
 	a, b := raw[1024:4096], raw[5120:8192]
 	if !sameSuperblock(a, b) || !bytes.Equal(a[:4], []byte{0x10, 0x20, 0xf5, 0xf2}) ||
 		binary.LittleEndian.Uint32(a[16:]) != 12 || binary.LittleEndian.Uint32(a[20:]) != 9 {
-		return nil, pyerr.Value("F2FS superblocks disagree or are unsupported / F2FS 主备超级块不一致或格式不支持")
+		return nil, fault.New(fault.Invalid, "F2FS superblocks disagree or are unsupported / F2FS 主备超级块不一致或格式不支持")
 	}
 	sections := int64(binary.LittleEndian.Uint32(a[24:]))
 	blocks := binary.LittleEndian.Uint64(a[36:])
 	uuid := hex.EncodeToString(a[108:124])
 	if !(0 < sections && sections <= 65536) || blocks < uint64(sections*512) || blocks > (math.MaxUint64)/4096 ||
 		uuid == strings.Repeat("0", 32) {
-		return nil, pyerr.Value("Invalid F2FS geometry / F2FS 几何无效")
+		return nil, fault.New(fault.Invalid, "Invalid F2FS geometry / F2FS 几何无效")
 	}
 	return omap.Of("blocks", int64(blocks), "section_blocks", sections*512, "uuid", uuid), nil
 }
 
 func caught(err error) bool {
-	switch pyerr.Kind(err) {
-	case "ValueError", "RecoveryRequired", "UnicodeDecodeError", "FilesystemCapacityError":
+	switch fault.Of(err) {
+	case fault.Invalid, fault.Recovery, fault.Encoding, fault.CapacityMismatch:
 		return true
 	}
 	return false
@@ -274,14 +274,14 @@ func InspectOnline(c *adb.Client, device probe.Device) (*omap.Map, error) {
 
 func inspectOnline(c *adb.Client, device probe.Device) (*omap.Map, error) {
 	if device.Value("encryption_type") == "block" {
-		return nil, pyerr.Value("Legacy block encryption is not verified for online resize / 旧式块加密尚未验证在线缩容")
+		return nil, fault.New(fault.Invalid, "Legacy block encryption is not verified for online resize / 旧式块加密尚未验证在线缩容")
 	}
 	volume, err := AndroidVolume(c, device, true)
 	if err != nil {
 		return nil, err
 	}
 	if volume.Value("filesystem") != "f2fs" || volume.Value("mapping_overhead") != int64(0) {
-		return nil, pyerr.Value("Online resize requires F2FS with a complete userdata mapping / 在线缩容要求 F2FS 且映射完整覆盖 userdata")
+		return nil, fault.New(fault.Invalid, "Online resize requires F2FS with a complete userdata mapping / 在线缩容要求 F2FS 且映射完整覆盖 userdata")
 	}
 	source := volume.Value("source").(string)
 	node := source[strings.LastIndex(source, "/")+1:]
@@ -292,10 +292,10 @@ func inspectOnline(c *adb.Client, device probe.Device) (*omap.Map, error) {
 			return nil, err
 		}
 		if slaves := pystr.Split(out); len(slaves) != 1 || slaves[0] != inventory.String("NODE") {
-			return nil, pyerr.Value("Layered or offset encryption mapping is unsupported / 不支持多层或带偏移的加密映射")
+			return nil, fault.New(fault.Invalid, "Layered or offset encryption mapping is unsupported / 不支持多层或带偏移的加密映射")
 		}
 	} else if node != inventory.String("NODE") {
-		return nil, pyerr.Value("Android mount is not the selected userdata / Android 挂载源不是所选 userdata")
+		return nil, fault.New(fault.Invalid, "Android mount is not the selected userdata / Android 挂载源不是所选 userdata")
 	}
 	raw, err := c.Read("dd if="+pystr.ShlexQuote(source)+" bs=4096 count=2 2>/dev/null", -1)
 	if err != nil {
@@ -306,7 +306,7 @@ func inspectOnline(c *adb.Client, device probe.Device) (*omap.Map, error) {
 		return nil, err
 	}
 	if geometry.Value("uuid") != volume.Value("uuid") {
-		return nil, pyerr.Value("Filesystem identity changed while inspecting / 检查期间文件系统身份发生变化")
+		return nil, fault.New(fault.Invalid, "Filesystem identity changed while inspecting / 检查期间文件系统身份发生变化")
 	}
 	result := omap.Of("available", true, "volume", volume)
 	for _, k := range geometry.Keys() {
@@ -320,7 +320,7 @@ func inspectOnline(c *adb.Client, device probe.Device) (*omap.Map, error) {
 func Allocation(device probe.Device, requested int64) (*omap.Map, error) {
 	info, _ := device.Value("online_shrink").(*omap.Map)
 	if info == nil || info.Value("available") != true {
-		return nil, pyerr.Value("Online resize is unavailable")
+		return nil, fault.New(fault.Invalid, "Online resize is unavailable")
 	}
 	inventory, _ := device.Value("storage").(storage.Inventory)
 	size := inventory.Int("SIZE")
@@ -331,7 +331,7 @@ func Allocation(device probe.Device, requested int64) (*omap.Map, error) {
 	blocks := old - floorDiv(old-budget+section-1, section)*section
 	used := intValue(device.Value("userdata_bytes")) - intValue(device.Value("free_bytes"))
 	if sectors*512 < 2*gib || blocks >= old || blocks*4096 <= used+2*gib {
-		return nil, pyerr.Value("Insufficient free space for preserving Android / 保留 Android 数据的缩容空间不足")
+		return nil, fault.New(fault.Invalid, "Insufficient free space for preserving Android / 保留 Android 数据的缩容空间不足")
 	}
 	return omap.Of("new_sectors", sectors, "target_blocks", blocks, "gap_start", inventory.Int("START")+sectors,
 		"android_bytes", sectors*512), nil
@@ -374,25 +374,25 @@ func NeedsOnlineInspection(device probe.Device, choices map[string]any) bool {
 func Install(pkg map[string]any, device probe.Device, choices map[string]any) (*omap.Map, error) {
 	method, _ := choices["method"].(string)
 	if !known(method) {
-		return nil, pyerr.Value("Unknown installation method")
+		return nil, fault.New(fault.Invalid, "Unknown installation method")
 	}
 	if device.Value("readiness") != "ready" {
-		return nil, pyerr.Value("Device is not ready / 设备尚未就绪")
+		return nil, fault.New(fault.Invalid, "Device is not ready / 设备尚未就绪")
 	}
 	switch method {
 	case "expand":
-		return nil, pyerr.Value("Expansion requires device evidence planning / 扩容需要专用的设备证据检查与扩容计划")
+		return nil, fault.New(fault.Invalid, "Expansion requires device evidence planning / 扩容需要专用的设备证据检查与扩容计划")
 	case "uninstall":
-		return nil, pyerr.Value("Uninstall requires device evidence planning / 卸载需要专用的设备证据检查与卸载计划")
+		return nil, fault.New(fault.Invalid, "Uninstall requires device evidence planning / 卸载需要专用的设备证据检查与卸载计划")
 	case "update":
-		return nil, pyerr.Value("Use Reinstall with this Fusion release / 此融合版请使用重装入口")
+		return nil, fault.New(fault.Invalid, "Use Reinstall with this Fusion release / 此融合版请使用重装入口")
 	case "image":
-		return nil, pyerr.Value("The userdata image installation was removed; choose an independent partition or a TF card / " +
+		return nil, fault.New(fault.Invalid, "The userdata image installation was removed; choose an independent partition or a TF card / "+
 			"userdata 镜像安装方式已移除，请选择独立分区或 TF 卡")
 	}
 	size, ok := Size(choices)
 	if !ok {
-		return nil, pyerr.Value("Size must be a positive number / 容量必须为正数")
+		return nil, fault.New(fault.Invalid, "Size must be a positive number / 容量必须为正数")
 	}
 	sizeBytes := SizeBytes(size)
 	grow := any(true)
@@ -413,30 +413,30 @@ func Install(pkg map[string]any, device probe.Device, choices map[string]any) (*
 	case "tf":
 		tf := device.Value("tf")
 		if !Truthy(tf) {
-			return nil, pyerr.Value("No TF card / 未检测到 TF 卡")
+			return nil, fault.New(fault.Invalid, "No TF card / 未检测到 TF 卡")
 		}
 		plan.Set("target", tf)
 		plan.Set("openwrt_bytes", device.Value("tf_bytes"))
 		plan.Set("target_identity", device.Value("tf_identity"))
 		if intValue(device.Value("tf_bytes")) < 2*gib {
-			return nil, pyerr.Value("TF target is smaller than the system image / TF 分区小于系统镜像")
+			return nil, fault.New(fault.Invalid, "TF target is smaller than the system image / TF 分区小于系统镜像")
 		}
 	case "reinstall":
 		if device.Value("existing") != true {
-			return nil, pyerr.Value("No existing internal partition / 没有可重装的内置分区")
+			return nil, fault.New(fault.Invalid, "No existing internal partition / 没有可重装的内置分区")
 		}
 		plan.Set("target", inventory.Value("ROOT"))
 		plan.Set("openwrt_bytes", inventory.Int("ROOT_SIZE")*512)
 	default:
 		if device.Value("existing") == true {
-			return nil, pyerr.Value("Internal partition exists; choose update or reinstall / 已存在内置分区，请选择更新或重装")
+			return nil, fault.New(fault.Invalid, "Internal partition exists; choose update or reinstall / 已存在内置分区，请选择更新或重装")
 		}
 		if sizeBytes < 2*gib {
-			return nil, pyerr.Value("OpenWrt needs at least 2 GiB / OpenWrt 至少需要 2 GiB")
+			return nil, fault.New(fault.Invalid, "OpenWrt needs at least 2 GiB / OpenWrt 至少需要 2 GiB")
 		}
 		space, _ := device.Value("gpt").(*gpt.Space)
 		if space == nil || len(space.Empty) == 0 {
-			return nil, pyerr.Value("No unused GPT entry / GPT 没有可用分区条目")
+			return nil, fault.New(fault.Invalid, "No unused GPT entry / GPT 没有可用分区条目")
 		}
 		found := false
 		var best [2]int64 // (size, start), Python's max over the tuples
@@ -479,7 +479,7 @@ func Install(pkg map[string]any, device probe.Device, choices map[string]any) (*
 		android := userdata - sizeBytes
 		used := userdata - intValue(device.Value("free_bytes"))
 		if android < 2*gib || !wipe && android < used+2*gib {
-			return nil, pyerr.Value("Insufficient Android retained space / Android 保留空间不足")
+			return nil, fault.New(fault.Invalid, "Insufficient Android retained space / Android 保留空间不足")
 		}
 		plan.Set("wipe", wipe)
 		plan.Set("two_stage", wipe)

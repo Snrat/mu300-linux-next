@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 )
 
@@ -32,12 +32,12 @@ func (c *Client) LegacyCall(timeout time.Duration, args ...string) ([]byte, erro
 	err := cmd.Run()
 	if ctx.Err() == context.DeadlineExceeded {
 		c.log("FAILED %s: timeout", label)
-		return nil, pyerr.New("TimeoutError", "ADB operation timed out; do not retry a storage write blindly")
+		return nil, fault.New(fault.Timeout, "ADB operation timed out; do not retry a storage write blindly")
 	}
 	var exit *exec.ExitError
 	if err != nil && !errors.As(err, &exit) {
 		c.log("FAILED %s: %v", label, err)
-		return nil, pyerr.New("FileNotFoundError", err.Error())
+		return nil, fault.New(fault.NotFound, "%s", err.Error())
 	}
 	if exit != nil {
 		message := pystr.Strip(Decode(stderr.Bytes()) + "\n" + Decode(stdout.Bytes()))
@@ -45,7 +45,7 @@ func (c *Client) LegacyCall(timeout time.Duration, args ...string) ([]byte, erro
 			message = "ADB " + args[0] + " failed, exit " + strconv.Itoa(exit.ExitCode()) + "; check the device connection"
 		}
 		c.log("FAILED %s: %s", label, message)
-		return nil, pyerr.New("RuntimeError", message)
+		return nil, fault.New(fault.Failed, "%s", message)
 	}
 	c.log("END %s", label)
 	return stdout.Bytes(), nil

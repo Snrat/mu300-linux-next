@@ -14,10 +14,10 @@ import (
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/evidence"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/gpt"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/profile"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
 )
@@ -62,7 +62,7 @@ func Probe(c *adb.Client, p Package, serial, method string, gptScan bool) (Devic
 		known = known || m == method
 	}
 	if !known {
-		return nil, pyerr.Value("Unsupported Android installation method / 不支持的 Android 安装方式")
+		return nil, fault.New(fault.Invalid, "Unsupported Android installation method / 不支持的 Android 安装方式")
 	}
 	if c.Serial != serial {
 		c = c.For(serial)
@@ -154,12 +154,12 @@ func Probe(c *adb.Client, p Package, serial, method string, gptScan bool) (Devic
 		}
 		fields := pystr.Split(out)
 		if len(fields) != 2 {
-			return nil, pyerr.Value("not enough values to unpack (expected 2, got %d)", len(fields))
+			return nil, fault.New(fault.Invalid, "not enough values to unpack (expected 2, got %d)", len(fields))
 		}
 		for i, key := range []string{"ROOT_START", "ROOT_SIZE"} {
 			n, err := strconv.ParseInt(fields[i], 10, 64)
 			if err != nil {
-				return nil, pyerr.Value("invalid literal for int() with base 10: %s", pystr.Repr(fields[i]))
+				return nil, fault.New(fault.Invalid, "invalid literal for int() with base 10: %s", pystr.Repr(fields[i]))
 			}
 			inventory.Set(key, n)
 		}
@@ -208,7 +208,7 @@ func tfDetails(c *adb.Client, device Device, tf string) error {
 	}
 	sectors, err := strconv.ParseInt(pystr.Strip(out), 10, 64)
 	if err != nil {
-		return pyerr.Value("invalid literal for int() with base 10: %s", pystr.Repr(pystr.Strip(out)))
+		return fault.New(fault.Invalid, "invalid literal for int() with base 10: %s", pystr.Repr(pystr.Strip(out)))
 	}
 	device.Set("tf_bytes", sectors*512)
 	disk := node
@@ -269,7 +269,7 @@ func ReadGPT(c *adb.Client, inventory storage.Inventory) (*gpt.Space, error) {
 		candidates := map[int64]bool{start: true}
 		// Match Android.gpt: old MU300 roots may sit at a raw offset inside a gap.
 		if len(space.Parts) == 0 {
-			return nil, pyerr.Value("max() arg is an empty sequence")
+			return nil, fault.New(fault.Invalid, "max() arg is an empty sequence")
 		}
 		end := space.Parts[0].End
 		for _, p := range space.Parts {
@@ -292,7 +292,7 @@ func ReadGPT(c *adb.Client, inventory storage.Inventory) (*gpt.Space, error) {
 				return nil, err
 			}
 			if len(raw) != 2048 {
-				return nil, pyerr.Value("Incomplete free-space signature read")
+				return nil, fault.New(fault.Invalid, "Incomplete free-space signature read")
 			}
 			kind := ""
 			if bytes.Equal(raw[1080:1082], []byte{0x53, 0xef}) {

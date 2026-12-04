@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyerr"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 )
 
 // backend/android_growth_boot.py: a one-shot Android pre-mount F2FS maintenance. Android's own slot
@@ -45,7 +45,7 @@ func (v GrowthValues) render(source string) ([]byte, error) {
 		source = strings.ReplaceAll(source, "@"+pair[0]+"@", pair[1])
 	}
 	if unexpanded.MatchString(source) {
-		return nil, pyerr.Value("Unexpanded Android growth template")
+		return nil, fault.New(fault.Invalid, "Unexpanded Android growth template")
 	}
 	return []byte(strings.ReplaceAll(source, "e5_storage_identity", "mu300_storage_identity")), nil
 }
@@ -73,18 +73,18 @@ func GrowthFiles(v GrowthValues) ([]File, error) {
 // ORIGINAL only in its ramdisk (and the ramdisk length and v4 signature size in the header).
 func VerifyImage(original, updated []byte, container string) error {
 	if container != "boot" && container != "init_boot" {
-		return pyerr.Value("Unknown Android maintenance container")
+		return fault.New(fault.Invalid, "Unknown Android maintenance container")
 	}
 	expected := 64 << 20
 	if container == "init_boot" {
 		expected = 8 << 20
 	}
 	if len(original) != expected || len(updated) != len(original) {
-		return pyerr.Value("Android maintenance boot size differs")
+		return fault.New(fault.Invalid, "Android maintenance boot size differs")
 	}
 	for _, data := range [][]byte{original, updated} {
 		if version := binary.LittleEndian.Uint32(data[40:]); !bytes.HasPrefix(data, []byte("ANDROID!")) || version != 3 && version != 4 {
-			return pyerr.Value("Unsupported Android maintenance boot header")
+			return fault.New(fault.Invalid, "Unsupported Android maintenance boot header")
 		}
 	}
 	a, b := append([]byte(nil), original[:4096]...), append([]byte(nil), updated[:4096]...)
@@ -103,10 +103,10 @@ func VerifyImage(original, updated []byte, container string) error {
 	}
 	if !bytes.Equal(a, b) || !validKernel || ramdisk == 0 || !bytes.Equal(original[4096:end], updated[4096:end]) ||
 		end+ramdisk > len(updated)-4096 {
-		return pyerr.Value("Android maintenance boot changed outside its ramdisk")
+		return fault.New(fault.Invalid, "Android maintenance boot changed outside its ramdisk")
 	}
 	if bytes.Equal(original, updated) {
-		return pyerr.Value("Android maintenance hook was not added")
+		return fault.New(fault.Invalid, "Android maintenance hook was not added")
 	}
 	return nil
 }
