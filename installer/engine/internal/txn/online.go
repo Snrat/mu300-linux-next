@@ -6,8 +6,7 @@ package txn
 // "verified" when the reclaimed range was checked, and "declined" when the user chose the erase-data plan
 // instead.
 type OnlineShrink struct {
-	Version int    `json:"version"`
-	State   string `json:"state"`
+	State string `json:"state"`
 	// Front and Tail are where the GPT copies' ranges end and begin, in sectors; Sectors is the disk's size.
 	Front   int64 `json:"front"`
 	Tail    int64 `json:"tail"`
@@ -56,12 +55,14 @@ func (j *OnlineShrink) CommittedIn() string {
 	return j.BootID
 }
 
-// Offer is a choice the operation waits for (the record's "online_fallback"): "awaiting" with its nonce
-// and reason until the user confirms it.
+// Offer is a choice the operation waits for (the record's "online_fallback", an expansion's
+// "reset_offer"): "awaiting" with its nonce and reason until the user confirms it ("confirmed"; an
+// expansion's offer also notes when).
 type Offer struct {
-	State  string `json:"state"`
-	Nonce  string `json:"nonce"`
-	Reason string `json:"reason"`
+	State       string   `json:"state"`
+	Nonce       string   `json:"nonce"`
+	Reason      string   `json:"reason"`
+	ConfirmedAt *float64 `json:"confirmed_at,omitempty"`
 }
 
 // Awaiting reports whether the offer waits for the user.

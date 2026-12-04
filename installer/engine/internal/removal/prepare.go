@@ -38,11 +38,13 @@ type Request struct {
 	Authorize func(fingerprint string) bool
 }
 
-// Plan is a removal plan: the plan, the record's uninstall metadata and the GPT snapshots before and after.
+// Plan is a removal or an expansion plan: the plan, the state the record keeps for it (Uninstall or
+// Expand, its snapshots' checksums filled in when they are saved) and the GPT snapshots before and after.
 type Plan struct {
-	Plan     *txn.Plan
-	Metadata *omap.Map
-	Files    []File // before-first, before-last, after-first, after-last
+	Plan      *txn.Plan
+	Uninstall *txn.Uninstall
+	Expand    *txn.Expand
+	Files     []File // before-first, before-last, after-first, after-last
 }
 
 func shaHex(data []byte) string { s := sha256.Sum256(data); return hex.EncodeToString(s[:]) }
@@ -190,11 +192,11 @@ func Prepare(r Request) (*Plan, error) {
 		Offline: txn.Ref(true), DataAction: action, PreservationError: txn.Ref(reason), OpenWrtBytes: rootBytes,
 		AndroidBytes: androidBytes, PreviousAndroidBytes: txn.Ref(userdata), ReclaimedBytes: txn.Ref(androidBytes - userdata),
 		LayoutSource: "device", ReleasedUnallocatedBytes: txn.Ref(released)}
-	hashes := omap.New()
+	hashes := map[string]string{}
 	for _, t := range tools {
-		hashes.Set(t.Name, shaHex(t.Data))
+		hashes[t.Name] = shaHex(t.Data)
 	}
-	nodes := omap.New()
+	nodes := map[string]string{}
 	for _, p := range space.Parts {
 		switch p.Name {
 		case "userdata", name, "misc", "boot_a", "boot_b":
@@ -202,26 +204,19 @@ func Prepare(r Request) (*Plan, error) {
 			if err != nil {
 				return nil, err
 			}
-			nodes.Set(p.Name, partNode)
+			nodes[p.Name] = partNode
 		}
 	}
-	version := 3
+	state := &txn.Uninstall{Action: action, ResetAuthorized: wipe,
+		Snapshots: txn.Snapshots{Total: total, Front: space.Front, Tail: space.Tail}, RootStart: root.Start,
+		RootSize: root.End - root.Start + 1, Nodes: nodes, Volume: volume, ToolHashes: hashes, InstallationEvidence: proof}
 	if region {
-		version = 4
-	}
-	metadata := omap.Of("version", version, "action", action, "reset_authorized", wipe, "total", total,
-		"front", space.Front, "tail", space.Tail, "tool_hashes", hashes, "root_start", root.Start,
-		"root_size", root.End-root.Start+1, "nodes", nodes, "volume", volume)
-	if proof != nil {
-		metadata.Set("installation_evidence", proof)
-	}
-	if region {
-		nodes.Set(name, node)
-		metadata.Set("root_layout", evidence.Layout)
+		nodes[name] = node
+		state.RootLayout = evidence.Layout
 		decided.RootLayout, decided.RootOffsetBytes = evidence.Layout, txn.Ref(root.Start*512)
 	}
 	files := []File{{"before-first", current[0]}, {"before-last", current[1]}, {"after-first", after[0]}, {"after-last", after[1]}}
-	return &Plan{Plan: decided, Metadata: metadata, Files: files}, nil
+	return &Plan{Plan: decided, Uninstall: state, Files: files}, nil
 }
 
 func stringOf(v any) string { s, _ := v.(string); return s }

@@ -13,7 +13,6 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/plan"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/removal"
@@ -22,12 +21,14 @@ import (
 )
 
 // growthWorker is what the Android pre-mount growth (android_growth_boot) needs of the operation that
-// runs it: its record and folder, the bound transport and the GPT state check.
+// runs it: its record and folder, the bound transport, its GPT snapshots, the progress it shares and the
+// GPT state check.
 type growthWorker struct {
 	ctx       *txn.Context
 	client    *adb.Client
 	operation string // uninstall or expand
-	meta      map[string]any
+	snapshots *txn.Snapshots
+	state     *txn.Growth
 	layout    func() (string, error)
 }
 
@@ -87,15 +88,15 @@ func (g growthWorker) files(volume *omap.Map, androidSHA, container string) ([]r
 	if !shaText.MatchString(fields[0]) {
 		return nil, fault.New(fault.Invalid, "Cannot verify stock F2FS checker")
 	}
-	checksums := mapOf(g.meta["checksums"])
-	front, tail, total := intField(g.meta["front"]), intField(g.meta["tail"]), intField(g.meta["total"])
+	checksums := g.snapshots.Checksums
+	front, tail, total := g.snapshots.Front, g.snapshots.Tail, g.snapshots.Total
 	var checks []string
 	for _, c := range []struct {
 		name          string
 		offset, count int64
 	}{{"after-first", 0, front}, {"after-last", tail, total - tail}} {
 		checks = append(checks, `[ "$(dd if=/dev/block/`+disk+` bs=512 skip=`+strconv.FormatInt(c.offset, 10)+` count=`+strconv.FormatInt(c.count, 10)+
-			` 2>/dev/null | sha256sum | cut -d' ' -f1)" = `+stringValue(checksums[c.name])+` ]`)
+			` 2>/dev/null | sha256sum | cut -d' ' -f1)" = `+checksums[c.name]+` ]`)
 	}
 	source, err := os.ReadFile(filepath.Join(r.Package.Path, "desktop", "storage-lib.sh"))
 	if err != nil {
@@ -238,12 +239,13 @@ func (g growthWorker) stage(device probe.Device, volume *omap.Map) error {
 		return err
 	}
 	patchedSHA := sha(updated)
-	r.Data[op+"_android_growth_sha256"] = patchedSHA
-	r.Data[op+"_android_growth_container"] = container
-	r.Data[op+"_android_growth_source_sha256"] = androidSHA
-	r.Data[op+"_android_growth_attempted"] = true
-	r.Data[op+"_growth_pending"] = true
-	r.Data[op+"_wait_boot_id"] = device.BootID
+	growth := g.state.AndroidGrowth
+	if growth == nil {
+		growth = &txn.AndroidGrowth{}
+		g.state.AndroidGrowth = growth
+	}
+	growth.Container, growth.SourceSHA256, growth.SHA256 = container, androidSHA, patchedSHA
+	g.state.GrowthPending, g.state.WaitBootID = true, device.BootID
 	if err := ctx.Store.Save(r); err != nil {
 		return err
 	}
@@ -303,15 +305,12 @@ func (g growthWorker) report() (string, error) {
 func (g growthWorker) restore(device probe.Device) (bool, error) {
 	c, ctx, r := g.client, g.ctx, g.ctx.Record
 	op := g.operation
-	if !plan.Truthy(r.Data[op+"_android_growth_attempted"]) {
+	growth := g.state.AndroidGrowth
+	if growth == nil {
 		return false, nil
 	}
-	expected, patched := stringValue(r.Data[op+"_android_growth_source_sha256"]), stringValue(r.Data[op+"_android_growth_sha256"])
+	expected, patched, container := growth.SourceSHA256, growth.SHA256, growth.Container
 	source := filepath.Join(ctx.Directory(), op, "android-growth", "android.img")
-	container := "boot"
-	if v, present := r.Data[op+"_android_growth_container"]; present {
-		container = stringValue(v)
-	}
 	if container != "boot" && container != "init_boot" {
 		return false, fault.New(fault.Recovery, "Unknown Android growth recovery container")
 	}
@@ -388,7 +387,7 @@ func (g growthWorker) restore(device probe.Device) (bool, error) {
 func (g growthWorker) cleanup() error {
 	r := g.ctx.Record
 	op := g.operation
-	if !plan.Truthy(r.Data[op+"_android_growth_attempted"]) {
+	if g.state.AndroidGrowth == nil {
 		return nil
 	}
 	if _, err := g.report(); err != nil {

@@ -155,9 +155,11 @@ def protocol(requests, bundle, state, out):
                 continue
             names = {'<TXN>': transaction or '<TXN>', '<WORK>': str(state.parent), '<RESET_TOKEN>': reset_token or ''}
             if transaction and '<NONCE>' in json.dumps(request.get('params', {})):
-                # the decision's random nonce, as the frontend reads it from the record it shows
+                # the decision's random nonce, as the frontend reads it from the record it shows (the Go
+                # engine keeps an expansion's offer in its "expand", the Python backend beside it)
                 saved = json.loads((state / 'transactions' / transaction / 'transaction.json').read_text(encoding='utf-8'))
                 names['<NONCE>'] = (saved.get('online_fallback', {}).get('nonce') or
+                                    saved.get('expand', {}).get('reset_offer', {}).get('nonce') or
                                     saved.get('expand_reset_offer', {}).get('nonce', ''))
             if transaction and '<PACKAGE>' in json.dumps(request.get('params', {})):
                 # the package the record was planned with (its composed product), as the command line's

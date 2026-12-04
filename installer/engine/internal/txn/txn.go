@@ -79,14 +79,17 @@ type Record struct {
 	// the resize was refused; each nil (absent) until there is one.
 	OnlineShrink   *OnlineShrink
 	OnlineFallback *Offer
-	Data           map[string]any
+	// Uninstall and Expand are a removal's and an expansion's state (nil for other operations).
+	Uninstall *Uninstall
+	Expand    *Expand
+	Data      map[string]any
 }
 
 // shell are the keys the Record's typed fields hold; Data never holds them.
 var shell = map[string]bool{"version": true, "id": true, "created": true, "updated": true, "revision": true,
 	"status": true, "stage": true, "details": true, "stage_started_at": true, "stage_finished_at": true,
 	"completed": true, "effects": true, "unsafe": true, "cancel_requested": true, "error": true, "result": true, "choices": true, "package": true, "device": true, "plan": true,
-	"online_shrink": true, "online_fallback": true}
+	"online_shrink": true, "online_fallback": true, "uninstall": true, "expand": true}
 
 // MarshalJSON writes the record as one object: the shell and the Data keys side by side.
 func (r *Record) MarshalJSON() ([]byte, error) {
@@ -117,6 +120,12 @@ func (r *Record) MarshalJSON() ([]byte, error) {
 	}
 	if r.OnlineFallback != nil {
 		m["online_fallback"] = r.OnlineFallback
+	}
+	if r.Uninstall != nil {
+		m["uninstall"] = r.Uninstall
+	}
+	if r.Expand != nil {
+		m["expand"] = r.Expand
 	}
 	if r.Details != nil {
 		m["details"] = r.Details
@@ -160,6 +169,8 @@ type typedParts struct {
 	Plan           json.RawMessage `json:"plan"`
 	OnlineShrink   json.RawMessage `json:"online_shrink"`
 	OnlineFallback json.RawMessage `json:"online_fallback"`
+	Uninstall      json.RawMessage `json:"uninstall"`
+	Expand         json.RawMessage `json:"expand"`
 }
 
 // strict decodes DATA into V: an error for an unknown key or a value of another type.
@@ -262,6 +273,12 @@ func fromMap(m map[string]any, parts typedParts) (*Record, error) {
 		return nil, bad
 	}
 	if len(parts.OnlineFallback) > 0 && strict(parts.OnlineFallback, &r.OnlineFallback) != nil {
+		return nil, bad
+	}
+	if len(parts.Uninstall) > 0 && strict(parts.Uninstall, &r.Uninstall) != nil {
+		return nil, bad
+	}
+	if len(parts.Expand) > 0 && strict(parts.Expand, &r.Expand) != nil {
 		return nil, bad
 	}
 	for k, v := range m {

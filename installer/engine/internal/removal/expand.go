@@ -281,13 +281,13 @@ func PrepareExpand(r Request) (*Plan, error) {
 	decided := &txn.Plan{Method: "expand", Target: inventory.String("NODE"), Wipe: action == "reset",
 		TwoStage: action == "reset", Offline: txn.Ref(false), DataAction: action, PreservationError: txn.Ref(reason),
 		PreviousAndroidBytes: txn.Ref(userdata), AndroidBytes: target, ReclaimedBytes: txn.Ref(available), Space: summary}
-	hashes := omap.New()
+	hashes := map[string]string{}
 	for _, t := range tools {
-		hashes.Set(t.Name, shaHex(t.Data))
+		hashes[t.Name] = shaHex(t.Data)
 	}
-	metadata := omap.Of("version", 1, "action", action, "total", total, "front", info.Front, "tail", info.Tail,
-		"volume", volume, "tool_hashes", hashes, "mapping_overhead", userdata-mapped, "bcb_sha256", shaHex(control[:2048]),
-		"reset_authorized", action == "reset", "userdata_start", grown.Start)
+	state := &txn.Expand{Action: action, ResetAuthorized: action == "reset",
+		Snapshots: txn.Snapshots{Total: total, Front: info.Front, Tail: info.Tail}, UserdataStart: grown.Start,
+		MappingOverhead: userdata - mapped, BCBSHA256: shaHex(control[:2048]), Volume: volume, ToolHashes: hashes}
 	files := []File{{"before-first", current[0]}, {"before-last", current[1]}, {"after-first", after[0]}, {"after-last", after[1]}}
-	return &Plan{Plan: decided, Metadata: metadata, Files: files}, nil
+	return &Plan{Plan: decided, Expand: state, Files: files}, nil
 }

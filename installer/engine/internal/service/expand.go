@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -66,15 +67,15 @@ func (s *Service) planExpand(params map[string]any, choices txn.Choices, device 
 	if err := os.MkdirAll(folder, 0o700); err != nil {
 		return nil, err
 	}
-	checksums := omap.New()
+	checksums := map[string]string{}
 	for _, f := range prepared.Files {
 		if err := os.WriteFile(filepath.Join(folder, f.Name), f.Data, 0o600); err != nil {
 			return nil, err
 		}
-		checksums.Set(f.Name, sha(f.Data))
+		checksums[f.Name] = sha(f.Data)
 	}
-	prepared.Metadata.Set("checksums", checksums)
-	record.Data["expand"] = plain(prepared.Metadata)
+	prepared.Expand.Checksums = checksums
+	record.Expand = prepared.Expand
 	if err := s.Store.Save(record); err != nil {
 		return nil, err
 	}
@@ -89,37 +90,34 @@ type expander struct {
 	s      *Service
 	ctx    *txn.Context
 	r      *txn.Record
-	meta   map[string]any
+	meta   *txn.Expand
 	folder string
 	files  map[string][]byte
 }
 
 func (s *Service) newExpander(ctx *txn.Context) (*expander, error) {
 	r := ctx.Record
-	x := &expander{s: s, ctx: ctx, r: r, meta: mapOf(r.Data["expand"]), folder: filepath.Join(ctx.Directory(), "expand"),
-		files: map[string][]byte{}}
-	m, decided := x.meta, r.Plan
-	action := stringValue(m["action"])
-	_, resetBool := m["reset_authorized"].(bool)
-	if intField(m["version"]) != 1 || m["version"] == nil || r.Choices.Method != "expand" || decided.Method != "expand" ||
-		action != "reset" && action != "grow-android-f2fs" && action != "grow-online-ext4" || !resetBool {
+	m, decided := r.Expand, r.Plan
+	if m == nil || r.Choices.Method != "expand" || decided.Method != "expand" ||
+		m.Action != "reset" && m.Action != "grow-android-f2fs" && m.Action != "grow-online-ext4" {
 		return nil, fault.New(fault.Recovery, "Invalid expansion record / 扩容记录无效")
 	}
-	checksums := mapOf(m["checksums"])
+	x := &expander{s: s, ctx: ctx, r: r, meta: m, folder: filepath.Join(ctx.Directory(), "expand"), files: map[string][]byte{}}
+	action := m.Action
 	for _, name := range snapshotNames {
 		data, err := os.ReadFile(filepath.Join(x.folder, name))
-		if err != nil || len(data) == 0 || len(data) > 2<<20 || sha(data) != checksums[name] {
+		if err != nil || len(data) == 0 || len(data) > 2<<20 || sha(data) != m.Checksums[name] {
 			return nil, fault.New(fault.Recovery, "Expansion GPT backup is missing or damaged / 扩容 GPT 备份缺失或损坏")
 		}
 		x.files[name] = data
 	}
-	total := intField(m["total"])
-	calculated, data, err := removal.GrowLayout(x.files["before-first"], x.files["before-last"], total, intField(decided.AndroidBytes))
+	total := m.Total
+	calculated, data, err := removal.GrowLayout(x.files["before-first"], x.files["before-last"], total, decided.AndroidBytes)
 	if err != nil {
 		return nil, err
 	}
 	if !bytes.Equal(calculated[0], x.files["after-first"]) || !bytes.Equal(calculated[1], x.files["after-last"]) ||
-		data.Start != intField(m["userdata_start"]) {
+		data.Start != m.UserdataStart {
 		return nil, fault.New(fault.Recovery, "Expansion record changes more than userdata / 扩容记录包含 userdata 以外的分区更改")
 	}
 	geometry, err := gpt.Read(x.files["before-first"], x.files["before-last"], total)
@@ -131,17 +129,14 @@ func (s *Service) newExpander(ctx *txn.Context) (*expander, error) {
 		return nil, err
 	}
 	oldBytes := (original.End - original.Start + 1) * 512
-	overhead, isInt := m["mapping_overhead"].(json.Number)
-	overheadValue, intErr := overhead.Int64()
-	if intField(m["front"]) != geometry.Front || intField(m["tail"]) != geometry.Tail ||
+	if m.Front != geometry.Front || m.Tail != geometry.Tail ||
 		decided.PreviousAndroidBytes == nil || *decided.PreviousAndroidBytes != oldBytes ||
 		decided.Target != r.Device.Storage.Value("NODE") ||
 		decided.ReclaimedBytes == nil || *decided.ReclaimedBytes != decided.AndroidBytes-oldBytes ||
-		!isInt || intErr != nil || !(0 <= overheadValue && overheadValue < oldBytes) ||
-		!shaText.MatchString(stringValue(m["bcb_sha256"])) {
+		!(0 <= m.MappingOverhead && m.MappingOverhead < oldBytes) || !shaText.MatchString(m.BCBSHA256) {
 		return nil, fault.New(fault.Recovery, "Expansion record geometry differs from its GPT / 扩容记录容量或备份范围与 GPT 不符")
 	}
-	if m["reset_authorized"] != decided.Wipe || m["reset_authorized"] != (action == "reset") || action != decided.DataAction {
+	if m.ResetAuthorized != decided.Wipe || m.ResetAuthorized != (action == "reset") || action != decided.DataAction {
 		return nil, fault.New(fault.Recovery, "Expansion data choice differs from its reviewed plan / 扩容数据处理方式与确认计划不一致")
 	}
 	return x, nil
@@ -184,7 +179,7 @@ func (x *expander) ready() (probe.Device, error) {
 	saved := &r.Device
 	if !same(device.CID, saved.CID) || !same(device.Slot, saved.Slot) ||
 		inventory.String("NODE") != stringValue(saved.Storage.Value("NODE")) ||
-		inventory.Int("DISK_SIZE") != intField(x.meta["total"]) || inventory.Int("START") != intField(x.meta["userdata_start"]) {
+		inventory.Int("DISK_SIZE") != x.meta.Total || inventory.Int("START") != x.meta.UserdataStart {
 		return nil, fault.New(fault.Recovery, "Expansion device or userdata identity changed / 扩容设备、Android 槽位或 userdata 身份发生变化")
 	}
 	return device, nil
@@ -196,8 +191,7 @@ func (x *expander) disk() string {
 }
 
 func (x *expander) layoutState() (string, error) {
-	m := x.meta
-	front, tail, total := intField(m["front"]), intField(m["tail"]), intField(m["total"])
+	front, tail, total := x.meta.Front, x.meta.Tail, x.meta.Total
 	first, err := x.client().Read(fmt.Sprintf("dd if=/dev/block/%s bs=512 count=%d 2>/dev/null", x.disk(), front), -1)
 	if err != nil {
 		return "", err
@@ -243,7 +237,7 @@ func (x *expander) backup(device probe.Device) error {
 		if err != nil {
 			return nil, err
 		}
-		if sha(misc[:min(2048, len(misc))]) != x.meta["bcb_sha256"] {
+		if sha(misc[:min(2048, len(misc))]) != x.meta.BCBSHA256 {
 			return nil, fault.New(fault.Recovery, "Recovery request changed since review / 确认后恢复或升级请求发生变化，请重新检查")
 		}
 		if err := os.WriteFile(filepath.Join(folder, "gpt-first.bin"), x.files["before-first"], 0o600); err != nil {
@@ -332,7 +326,7 @@ func (x *expander) commitGPT(device probe.Device) error {
 	}
 	if state == "after" {
 		r.Effects["expand-gpt"] = &txn.Effect{State: "done", Time: txn.Now(), Result: "GPT verified by readback"}
-		r.Data["expand_committed"], r.Unsafe = true, false
+		m.Committed, r.Unsafe = true, false
 		return x.ctx.Store.Save(r)
 	}
 	if err := x.ctx.Stage("expand_prepare", "running", nil); err != nil {
@@ -349,10 +343,9 @@ func (x *expander) commitGPT(device probe.Device) error {
 			return err
 		}
 	}
-	checksums := mapOf(m["checksums"])
 	var sums strings.Builder
 	for _, name := range snapshotNames {
-		sums.WriteString(stringValue(checksums[name]) + "  " + name + "\n")
+		sums.WriteString(m.Checksums[name] + "  " + name + "\n")
 	}
 	if err := os.WriteFile(filepath.Join(x.folder, "SHA256SUMS"), []byte(sums.String()), 0o600); err != nil {
 		return err
@@ -375,7 +368,7 @@ func (x *expander) commitGPT(device probe.Device) error {
 		return err
 	}
 	disk := "/dev/block/" + x.disk()
-	front, tail, total := intField(m["front"]), intField(m["tail"]), intField(m["total"])
+	front, tail, total := m.Front, m.Tail, m.Total
 	saved := &r.Device
 	script := fmt.Sprintf(`#!/system/bin/sh
 set -eu
@@ -425,7 +418,7 @@ echo EXPAND-GPT-VERIFIED
 		} else if !verified || state != "after" {
 			return nil, fault.New(fault.Recovery, "Expansion GPT write is not verified / 扩容 GPT 写入尚未校验完成")
 		}
-		r.Data["expand_committed"] = true
+		m.Committed = true
 		return nil, x.ctx.Store.Save(r)
 	})
 	return err
@@ -438,7 +431,7 @@ func (x *expander) readBCB() ([]byte, error) {
 // reboot restarts Android into the grown table (a superseded one-shot bootloader command cleared first).
 func (x *expander) reboot(device probe.Device) error {
 	c, r := x.client(), x.r
-	if !plan.Truthy(r.Data["expand_reset_armed"]) {
+	if !x.meta.ResetArmed {
 		bcb, err := x.readBCB()
 		if err != nil {
 			return err
@@ -471,7 +464,7 @@ func (x *expander) reboot(device probe.Device) error {
 			}
 		}
 	}
-	r.Data["expand_wait_boot_id"] = device.BootID
+	x.meta.WaitBootID = device.BootID
 	if err := x.ctx.Store.Save(r); err != nil {
 		return err
 	}
@@ -485,7 +478,7 @@ func (x *expander) reboot(device probe.Device) error {
 // reset arms stock recovery's data wipe, explicitly authorized, and restarts.
 func (x *expander) reset(device probe.Device) error {
 	r := x.r
-	if x.meta["reset_authorized"] != true || r.Plan.Wipe != true {
+	if !x.meta.ResetAuthorized || !r.Plan.Wipe {
 		return fault.New(fault.Recovery, "Android reset has not been explicitly confirmed / 尚未明确确认清空 Android 数据")
 	}
 	misc, err := os.ReadFile(filepath.Join(x.ctx.Directory(), "backup", "misc.bin"))
@@ -530,7 +523,7 @@ func (x *expander) reset(device probe.Device) error {
 	if _, err := x.ctx.Effect("expand-reset", true, func() (any, error) { return x.shell(script, 30*time.Second) }); err != nil {
 		return err
 	}
-	r.Data["expand_reset_armed"] = true
+	x.meta.ResetArmed = true
 	if err := x.ctx.Store.Save(r); err != nil {
 		return err
 	}
@@ -544,7 +537,7 @@ func (x *expander) offerReset(reason string) error {
 	if plan.Truthy(r.Unsafe) {
 		return fault.New(fault.Recovery, "Restore the interrupted Android maintenance boot before changing data handling / 请先恢复中断的 Android 维护启动，再选择数据处理方式")
 	}
-	r.Data["expand_reset_offer"] = map[string]any{"state": "awaiting", "nonce": tokenHex16(), "reason": reason}
+	x.meta.ResetOffer = &txn.Offer{State: "awaiting", Nonce: tokenHex16(), Reason: reason}
 	if err := x.ctx.Stage("expand_format", "waiting_user", nil); err != nil {
 		return err
 	}
@@ -566,7 +559,7 @@ var ext4Status = regexp.MustCompile(`(?m)^__EXPAND_EXT4_STATUS=(\d+)\s*$`)
 // returns the tool's output when it failed.
 func (x *expander) growExt4(device probe.Device, volume *omap.Map) (string, error) {
 	c := x.client()
-	if volume.Value("filesystem") != "ext4" || !same(volume.Value("uuid"), mapOf(x.meta["volume"])["uuid"]) {
+	if volume.Value("filesystem") != "ext4" || !same(volume.Value("uuid"), x.meta.Volume.Value("uuid")) {
 		return "", fault.New(fault.Recovery, "Android ext4 identity changed / Android ext4 文件系统身份发生变化")
 	}
 	source := stringValue(volume.Value("source"))
@@ -580,11 +573,11 @@ func (x *expander) growExt4(device probe.Device, volume *omap.Map) (string, erro
 	if err != nil {
 		return "", err
 	}
-	hashes := map[string]any{}
+	hashes := map[string]string{}
 	for _, t := range tools {
 		hashes[t.Name] = sha(t.Data)
 	}
-	if jsonText(hashes) != jsonText(mapOf(x.meta["tool_hashes"])) {
+	if !maps.Equal(hashes, x.meta.ToolHashes) {
 		return "", fault.New(fault.Recovery, "Ext4 tools differ from the reviewed package / ext4 工具与确认的安装包不一致")
 	}
 	base, err := x.remote()
@@ -649,20 +642,20 @@ var blockDevice = regexp.MustCompile(`^/dev/(?:block/)?(?:dm-\d+|mmcblk\d+p\d+|s
 func (x *expander) finish(device probe.Device, volume *omap.Map) error {
 	r, m := x.r, x.meta
 	decided := r.Plan
-	expected := intField(decided.AndroidBytes)
+	expected := decided.AndroidBytes
 	mapped, size := intField(volume.Value("mapped_bytes")), intField(volume.Value("filesystem_bytes"))
-	if intField(device.UserdataBytes) != expected || mapped != expected-intField(m["mapping_overhead"]) ||
+	if intField(device.UserdataBytes) != expected || mapped != expected-m.MappingOverhead ||
 		size > mapped || mapped-size > 4<<20 {
 		return fault.New(fault.Recovery, "Android filesystem did not reach its new allocation / Android 文件系统尚未达到新的分配容量")
 	}
 	wipe := decided.Wipe == true
-	if !wipe && !same(volume.Value("uuid"), mapOf(m["volume"])["uuid"]) {
+	if !wipe && !same(volume.Value("uuid"), m.Volume.Value("uuid")) {
 		return fault.New(fault.Recovery, "Preserved Android data identity changed / 保留的 Android 数据身份发生变化")
 	}
 	if err := removal.VerifyDataSource(x.client(), device, stringValue(volume.Value("source"))); err != nil {
 		return err
 	}
-	oldUUID := stringValue(mapOf(m["volume"])["uuid"])
+	oldUUID := stringValue(m.Volume.Value("uuid"))
 	resetVerified := wipe && oldUUID != "" && oldUUID != stringValue(volume.Value("uuid"))
 	if wipe && !resetVerified {
 		x.ctx.Log("Capacity verified; recovery was requested but data reset cannot be established from the old filesystem identity / 容量校验通过，已请求原厂清空，但无法依据原文件系统身份确认清空结果", "warning", "expand")
@@ -709,7 +702,7 @@ func (x *expander) cleanup() error {
 		"ext4.sh", "check-first", "check-last", "reset-bcb", "normal-bcb"}
 	// the tools in the order the plan listed them (growth_tools' order; a record's JSON object has none)
 	var ordered []string
-	hashes := mapOf(x.meta["tool_hashes"])
+	hashes := x.meta.ToolHashes
 	if len(hashes) > 0 {
 		tools, err := removal.GrowthTools(x.r.Package.Path, "ext4")
 		if err != nil {
@@ -775,7 +768,8 @@ func containsDotDot(name string) bool {
 }
 
 func (x *expander) growth() growthWorker {
-	return growthWorker{ctx: x.ctx, client: x.client(), operation: "expand", meta: x.meta, layout: x.layoutState}
+	return growthWorker{ctx: x.ctx, client: x.client(), operation: "expand", snapshots: &x.meta.Snapshots,
+		state: &x.meta.Growth, layout: x.layoutState}
 }
 
 // run is Expander.run: commit the table, then restart into it (or arm the reset); back in Android, grow
@@ -793,16 +787,15 @@ func (x *expander) run() error {
 	if err != nil {
 		return err
 	}
-	action := stringValue(m["action"])
+	action := m.Action
 	if state != "after" {
 		if action != "reset" {
 			volume, err := removal.Volume(x.client(), device, true)
 			if err != nil {
 				return err
 			}
-			saved := mapOf(m["volume"])
 			for _, k := range []string{"uuid", "source", "filesystem", "mapped_bytes"} {
-				if !same(volume.Value(k), saved[k]) {
+				if !same(volume.Value(k), m.Volume.Value(k)) {
 					return fault.New(fault.Recovery, "Android data identity changed since the plan / 确认后 Android 数据身份或映射发生变化")
 				}
 			}
@@ -825,7 +818,7 @@ func (x *expander) run() error {
 			return err
 		}
 	}
-	if action == "reset" && !plan.Truthy(r.Data["expand_reset_armed"]) {
+	if action == "reset" && !m.ResetArmed {
 		if err := x.backup(device); err != nil {
 			return err
 		}
@@ -834,17 +827,17 @@ func (x *expander) run() error {
 		}
 		return x.wait()
 	}
-	if same(device.BootID, x.waitBootID()) {
+	if device.BootID == x.waitBootID() {
 		if err := x.reboot(device); err != nil {
 			return err
 		}
 		return x.wait()
 	}
-	if intField(device.UserdataBytes) != intField(r.Plan.AndroidBytes) {
+	if intField(device.UserdataBytes) != r.Plan.AndroidBytes {
 		return fault.New(fault.Recovery, "Android returned with a different userdata boundary / Android 重启后 userdata 边界仍与扩容计划不符")
 	}
 	growth := x.growth()
-	if plan.Truthy(r.Data["expand_android_growth_attempted"]) && !plan.Truthy(r.Data["expand_android_growth_restored"]) {
+	if m.AndroidGrowth != nil && !m.AndroidGrowth.Restored {
 		booted, err := growth.restore(device)
 		if err != nil {
 			return err
@@ -857,7 +850,7 @@ func (x *expander) run() error {
 		}
 		// restoration verified in an ordinary Android boot: a later approved reset may reinstall Magisk, and
 		// that new Android image is never taken for the still-pending hook
-		r.Data["expand_android_growth_restored"] = true
+		m.AndroidGrowth.Restored = true
 		if err := x.ctx.Store.Save(r); err != nil {
 			return err
 		}
@@ -874,13 +867,13 @@ func (x *expander) run() error {
 	if err != nil {
 		return err
 	}
-	if r.Plan.Wipe != true && !same(volume.Value("uuid"), mapOf(m["volume"])["uuid"]) {
+	if !r.Plan.Wipe && !same(volume.Value("uuid"), m.Volume.Value("uuid")) {
 		return fault.New(fault.Recovery, "Android filesystem identity changed / Android 文件系统身份发生变化")
 	}
 	if intField(volume.Value("mapped_bytes"))-intField(volume.Value("filesystem_bytes")) > 4<<20 {
 		switch action {
 		case "grow-android-f2fs":
-			if plan.Truthy(r.Data["expand_android_growth_attempted"]) {
+			if m.AndroidGrowth != nil {
 				report, err := growth.report()
 				if err != nil {
 					return err
@@ -897,7 +890,7 @@ func (x *expander) run() error {
 			}()
 			if err != nil {
 				kind := fault.Of(err)
-				if kind != fault.Invalid && kind != fault.Recovery || plan.Truthy(r.Data["expand_android_growth_attempted"]) {
+				if kind != fault.Invalid && kind != fault.Recovery || m.AndroidGrowth != nil {
 					return err
 				}
 				return x.offerReset(err.Error())
@@ -922,8 +915,9 @@ func (x *expander) run() error {
 	return x.finish(device, volume)
 }
 
-func (x *expander) waitBootID() any {
-	if id, present := x.r.Data["expand_wait_boot_id"]; present {
+// waitBootID is the Android boot the expansion waits to see replaced (the planning boot until it restarts Android).
+func (x *expander) waitBootID() string {
+	if id := x.meta.WaitBootID; id != "" {
 		return id
 	}
 	return x.r.Device.BootID
@@ -943,7 +937,7 @@ func (x *expander) wait() error {
 		if err == nil {
 			readiness = readinessOf(device)
 		}
-		if err == nil && readiness == "ready" && !same(device.BootID, x.waitBootID()) {
+		if err == nil && readiness == "ready" && device.BootID != x.waitBootID() {
 			return x.run()
 		}
 		stage, status := readiness, "waiting_user"
@@ -979,10 +973,9 @@ func (s *Service) expandResetCommand(params map[string]any) (any, error) {
 		return nil, err
 	}
 	defer release()
-	offer := mapOf(r.Data["expand_reset_offer"])
+	offer := r.Expand.Offer()
 	nonce, _ := params["nonce"].(string)
-	if r.Choices.Method != "expand" || offer["state"] != "awaiting" || params["confirmation"] != "yes" ||
-		!constantEqual(nonce, stringValue(offer["nonce"])) {
+	if r.Choices.Method != "expand" || !offer.Awaiting() || params["confirmation"] != "yes" || !constantEqual(nonce, offer.Nonce) {
 		return nil, fault.New(fault.Invalid, "Type yes to prepare the reset expansion plan / 输入 yes 后才能准备清空数据扩容计划")
 	}
 	ctx := &txn.Context{Store: s.Store, Record: r, Emit: func(kind string, data any) { s.Emit(kind, data, nil) }}
@@ -994,7 +987,7 @@ func (s *Service) expandResetCommand(params map[string]any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if plan.Truthy(r.Data["expand_android_growth_attempted"]) && !plan.Truthy(r.Data["expand_android_growth_restored"]) {
+	if growth := x.meta.AndroidGrowth; growth != nil && !growth.Restored {
 		return nil, fault.New(fault.Recovery, "Restore Android maintenance boot before preparing a reset / 请先完成 Android 维护启动恢复，再准备清空数据方案")
 	}
 	actual, err := x.ready()
@@ -1011,11 +1004,9 @@ func (s *Service) expandResetCommand(params map[string]any) (any, error) {
 		return nil, fault.New(fault.Recovery, "Reconnect the same Android and verify the committed GPT first / 请先连接同一 Android 设备并确认已提交的 GPT")
 	}
 	decided := r.Plan
-	reason, _ := offer["reason"].(string)
-	decided.Wipe, decided.DataAction, decided.PreservationError, decided.TwoStage = true, "reset", txn.Ref(reason), true
-	meta := mapOf(r.Data["expand"])
-	meta["action"], meta["reset_authorized"] = "reset", true
-	offer["state"], offer["confirmed_at"] = "confirmed", txn.Now()
+	decided.Wipe, decided.DataAction, decided.PreservationError, decided.TwoStage = true, "reset", txn.Ref(offer.Reason), true
+	x.meta.Action, x.meta.ResetAuthorized = "reset", true
+	offer.State, offer.ConfirmedAt = "confirmed", txn.Ref(txn.Now())
 	if err := ctx.Stage("plan", "ready", nil); err != nil {
 		return nil, err
 	}

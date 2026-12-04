@@ -224,7 +224,8 @@
 - 改写各流程时（G6c），它们的字段逐个从 `Data` 改成有类型的字段，之后可能分组或改名，每次都写进本节。
 - 已改成有类型的字段（G6c-4）：`choices`（`txn.Choices`，D36）、`package`（`txn.Package`，D37）、`device`（`txn.Device`）、`plan`（`txn.Plan`，D38）。读入时严格检查：未知键、类型不对、缺少必需的键，整条记录按损坏处理。
   - `device` 照探测走到的那一档写出对应的键，键序与探测时相同（备份里的 `identity.json` 要逐字节不变）：只列出或未授权时是 `serial`、`readiness`；读到属性后加 `model`、`board`、`system`、`slot`、`root`、`boot_id`；就绪后再加平台、机型配置、存储清单、加密状态、容量，以及按需的 TF 卡、GPT、可回收空间和在线缩容资格。存储清单读回后保持原来的键序，整数仍是整数。
-  - 在线缩容的 `online_shrink`（`txn.OnlineShrink`）和缩容被拒后提供的清空数据计划 `online_fallback`（`txn.Offer`）也有类型，只在有内容时写，键与原来相同。`online_shrink` 的 `reclaimed_headers` 在登记了第一个旧文件系统头之后才写。
+  - 在线缩容的 `online_shrink`（`txn.OnlineShrink`）和缩容被拒后提供的清空数据计划 `online_fallback`（`txn.Offer`）也有类型，只在有内容时写。`online_shrink` 的 `reclaimed_headers` 在登记了第一个旧文件系统头之后才写。
+  - 卸载的 `uninstall`（`txn.Uninstall`）和扩容的 `expand`（`txn.Expand`）有类型，各自装下整个流程的状态（D39）：计划时的证据和 GPT 快照，以及执行中的进度。两者共用 GPT 快照的几何与校验和（`txn.Snapshots`）和数据扩容的进度（`txn.Growth`：`wait_boot_id`、`growth_pending`、`android_growth`）。
 - 不再检查 `nv_recovery`：Go 引擎从不写这个键，只有 Python 后端写过，而格式 1 的记录已不再读取。
 - 6.4、6.6 的规则不变。
 
@@ -391,6 +392,7 @@
 | D36 | 选择（`choices`）有类型（G6c-4）。计划请求的 `choices` 只接受这些键：`method`、`size_gib`、`wipe`、`grow`、`shrink_strategy`、`repair_boot`、`host`、`hotspot_ssid`、`apn`、`extensions`、`allow_unsigned_extensions`。文字项必须是文本，开关必须是 `true` 或 `false`，`size_gib` 必须是有限的正数；不认识的键（例如 `reset_android`）和类型不对的值整体拒绝，而且在探测设备之前拒绝。原来 `size_gib` 不是正数时，引擎先探测设备再报“容量必须为正数”。记录照旧写用户给的值；没选的文字项和关掉的开关不写，`grow` 关掉时写 `false`。`grow` 的值不再原样抄进计划，计划里是布尔值 | Python 后端把 `choices` 原样存进记录，哪个键都收，类型也不查；引擎再按 Python 的真值判断去读，未知或写错的键会被悄悄忽略。原生实现直接拒绝。对照工具：`plan-size-zero`、`plan-size-text` 两个场景用带 `from` 的 `absent` 规则去掉计划自己的探测，选包时的列设备和型号读取照常比较 |
 | D37 | 包身份有类型（G6c-4）。`package` 命令的结果和记录里的 `package` 只有这些键：`adapter`、`profile`、`layout`、`kernel`、`name`、`path`、`payloads`（文件名到 SHA-256）、`protocol`、`boot_payload`（通用启动载荷，只有格式 3 的包有）、`release_version`，以及通用包产品的 `selection_serial` 和 `signer`。未签名的通用包不再写 `"signer": null`，直接不写这个键；读旧记录时 `null` 当作没有。清单的 `kernel` 必须是文本，`release.json` 的 `image_version` 必须是文本，否则校验失败。记录里的 `package` 有未知键或类型不对时，整条记录按损坏处理。设备上的命令不变 | 原来包身份是无类型的字典，四种形状并存；`signer` 的 `null` 和不写对命令行和界面没有区别（命令行事件里照旧是 `null`）。对照工具：第二层只放行 `signer` 这一个字段的消失 |
 | D38 | 计划有类型（G6c-4）。卸载计划不再写 `source_transaction`：Go 引擎的卸载只按设备上的证据规划，这个键一直是 `null`（Python 用它指向原安装记录）。读记录时带这个键的计划按损坏处理；其余键照旧，只在用到时写（例如移除计划的 `reclaimed_bytes`、`released_unallocated_bytes` 为 0 也写，TF 计划写 `target_identity`）。没有计划的记录（命令行备份）写 `{}`，不能执行 | 一个永远是 `null` 的字段只是 Python 的遗留。对照工具：第二层只放行这一个键的消失 |
+| D39 | 卸载、扩容的状态归组并有类型（G6c-4）。原来散在记录顶层的 `uninstall_*`、`expand_*` 键移进 `uninstall`、`expand` 对象，去掉前缀：例如 `uninstall_armed` 成为 `uninstall.armed`，`expand_reset_offer` 成为 `expand.reset_offer`。Android 挂载前扩容的四个键合成一个 `android_growth` 对象（`container`、`source_sha256`、`sha256`，扩容另有 `restored`），有这个对象就表示已经挂上维护启动，不再写 `android_growth_attempted`。值为假的进度标记不写（原来卸载完成时写 `uninstall_growth_pending: false`）。`uninstall`、`expand`、`online_shrink` 不再写各自的 `version`：卸载原来用 3、4 区分分区和上游裸区域，现在看 `root_layout` 是否存在。因此去掉两处只为旧版本存在的判断：`uninstall.version` 为 1 时要求重新生成计划，以及“只继续第 3、4 版卸载记录”的版本检查（E5 的卸载记录照旧拒绝，文字改为“Go 引擎只继续 MU300 卸载记录”）。读记录时，这三个对象里有未知键或类型不对，整条记录按损坏处理，所以带旧散键或 `version` 的记录不能读。设备上的命令不变 | 散键是 Python 后端逐个追加的结果，同一流程的状态分在十几个顶层键里，还要靠前缀拼出键名（`op+"_android_growth_sha256"`）；嵌套的格式版本在记录有了整体的格式 2 之后不再有用。对照工具：第二层按 D39 改写旧的 Go 基线（散键移入对象、去掉 `version` 和为假的标记）后，与重录的基线逐条相同，不另放行任何路径；`reference.py` 从 `expand.reset_offer` 读取扩容重置的确认码，也兼容 Python 的写法 |
 
 ## 10. 对照工具
 

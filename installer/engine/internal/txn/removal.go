@@ -1,0 +1,107 @@
+package txn
+
+import "github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
+
+// Snapshots are the GPT copies an uninstallation or an expansion saved before and after its edit: the
+// disk's size in sectors, where the copies' ranges end (Front) and begin (Tail), and the four files'
+// SHA-256 by name (before-first, before-last, after-first, after-last).
+type Snapshots struct {
+	Total     int64             `json:"total"`
+	Front     int64             `json:"front"`
+	Tail      int64             `json:"tail"`
+	Checksums map[string]string `json:"checksums"`
+}
+
+// Growth is the progress an uninstallation and an expansion share: the Android boot they wait to see
+// replaced (the planning boot until set), whether Android's data still has to grow, and the stock-Android
+// pre-mount growth once it was armed.
+type Growth struct {
+	WaitBootID    string         `json:"wait_boot_id,omitempty"`
+	GrowthPending bool           `json:"growth_pending,omitempty"`
+	AndroidGrowth *AndroidGrowth `json:"android_growth,omitempty"`
+}
+
+// AndroidGrowth is a pre-mount growth's maintenance boot, armed in Android's own slot for one boot: the
+// container it went into (boot, or init_boot on U30 Pro / F50 Pro), the SHA-256 of Android's own image
+// and of the maintenance image, and (an expansion) whether Android's own image was verified restored.
+type AndroidGrowth struct {
+	Container    string `json:"container"`
+	SourceSHA256 string `json:"source_sha256"`
+	SHA256       string `json:"sha256"`
+	Restored     bool   `json:"restored,omitempty"`
+}
+
+// Uninstall is a removal's state, the record's "uninstall": what its plan found and decided, then the
+// removal's progress.
+type Uninstall struct {
+	// Action is what happens to Android's data: gap, reset, grow-ext4, grow-f2fs or grow-android-f2fs;
+	// ResetAuthorized is the user's confirmation of a reset.
+	Action          string `json:"action"`
+	ResetAuthorized bool   `json:"reset_authorized"`
+	Snapshots
+	// RootStart and RootSize are the root's sectors; RootLayout the layout of an upstream raw region ("" for
+	// a partition).
+	RootStart  int64  `json:"root_start"`
+	RootSize   int64  `json:"root_size"`
+	RootLayout string `json:"root_layout,omitempty"`
+	// Nodes are the block nodes of userdata, the root, misc and both boots, by name.
+	Nodes map[string]string `json:"nodes"`
+	// Volume is Android's data as the plan measured it, ToolHashes the growth tools' SHA-256 by name and
+	// InstallationEvidence the proof that the root is this project's installation.
+	Volume               *omap.Map         `json:"volume"`
+	ToolHashes           map[string]string `json:"tool_hashes"`
+	InstallationEvidence *omap.Map         `json:"installation_evidence,omitempty"`
+
+	// Recheck: an unfinished removal found again on its device, whose growth is checked once more.
+	Recheck bool `json:"recheck,omitempty"`
+	// Remote is the maintenance boot's staging folder; the SHA-256 are of the maintenance boot, Android's
+	// boot and the trial selection the arm wrote, and of the Linux boot an explicit retry expects.
+	Remote           string `json:"remote,omitempty"`
+	BootSHA256       string `json:"boot_sha256,omitempty"`
+	AndroidSHA256    string `json:"android_sha256,omitempty"`
+	TrialSHA256      string `json:"trial_sha256,omitempty"`
+	RetryLinuxSHA256 string `json:"retry_linux_sha256,omitempty"`
+	// Armed: the maintenance boot and its selection were written.
+	Armed bool `json:"armed,omitempty"`
+	Growth
+	// CurrentVolume is Android's data as a retry found it; IdentityChanged that it was another filesystem.
+	CurrentVolume   *omap.Map `json:"current_volume,omitempty"`
+	IdentityChanged bool      `json:"identity_changed,omitempty"`
+	// GrowthBeforeBC and GrowthTrial are a re-armed growth's boot selection before and after (hex).
+	GrowthBeforeBC string `json:"growth_before_bc,omitempty"`
+	GrowthTrial    string `json:"growth_trial,omitempty"`
+}
+
+// Region reports whether the removal releases an upstream raw region (not a partition).
+func (u *Uninstall) Region() bool { return u.RootLayout != "" }
+
+// Expand is an expansion's state, the record's "expand": what its plan found and decided, then its progress.
+type Expand struct {
+	// Action is reset, grow-android-f2fs or grow-online-ext4; ResetAuthorized as for a removal.
+	Action          string `json:"action"`
+	ResetAuthorized bool   `json:"reset_authorized"`
+	Snapshots
+	// UserdataStart is userdata's first sector, MappingOverhead the bytes of userdata its mapping does not
+	// cover, and BCBSHA256 the bootloader message before the expansion.
+	UserdataStart   int64  `json:"userdata_start"`
+	MappingOverhead int64  `json:"mapping_overhead"`
+	BCBSHA256       string `json:"bcb_sha256"`
+	// Volume is Android's data as the plan measured it, ToolHashes the growth tools' SHA-256 by name.
+	Volume     *omap.Map         `json:"volume"`
+	ToolHashes map[string]string `json:"tool_hashes"`
+
+	// Committed: the grown table was written and read back. ResetArmed: stock recovery's data wipe was
+	// requested. ResetOffer: the erase-data choice offered after the growth failed.
+	Committed  bool   `json:"committed,omitempty"`
+	ResetArmed bool   `json:"reset_armed,omitempty"`
+	ResetOffer *Offer `json:"reset_offer,omitempty"`
+	Growth
+}
+
+// Offer is the reset offer of an expansion (nil when there is none).
+func (x *Expand) Offer() *Offer {
+	if x == nil {
+		return nil
+	}
+	return x.ResetOffer
+}

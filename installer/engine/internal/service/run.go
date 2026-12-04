@@ -237,7 +237,7 @@ func (s *Service) startRun(command string, params map[string]any) (any, error) {
 	if r.OnlineFallback.Awaiting() {
 		return nil, fault.New(fault.Invalid, "Choose whether to prepare an erase-data plan / 请先选择是否准备清空数据的后备计划")
 	}
-	if mapOf(r.Data["expand_reset_offer"])["state"] == "awaiting" {
+	if r.Expand.Offer().Awaiting() {
 		return nil, fault.New(fault.Invalid, "Review the expansion reset choice first / 请先确认扩容是否改为清空数据方案")
 	}
 	if r.Status == "completed" {
@@ -248,10 +248,6 @@ func (s *Service) startRun(command string, params map[string]any) (any, error) {
 		path = s.PackageRoot
 	}
 	method := r.Choices.Method
-	if method == "uninstall" && r.Status == "ready" && planInt(mapOf(r.Data["uninstall"])["version"]) == 1 &&
-		!effectDone(r, "uninstall-arm") {
-		return nil, fault.New(fault.Invalid, "Regenerate the old removal plan to check data preservation / 请重新生成旧版卸载计划，先检查能否保留 Android 数据")
-	}
 	current, err := pkg.Inspect(path)
 	if err != nil {
 		return nil, err

@@ -395,7 +395,7 @@ func (o *onlineShrink) prepare() error {
 	}
 	original := *decided
 	uuid, _ := info.Value("uuid").(string)
-	r.OnlineShrink = &txn.OnlineShrink{Version: 1, State: "prepared", Front: space.Front, Tail: space.Tail,
+	r.OnlineShrink = &txn.OnlineShrink{State: "prepared", Front: space.Front, Tail: space.Tail,
 		Sectors: inventory.Int("DISK_SIZE"), OldBlocks: planInt(info.Value("blocks")), UUID: uuid, BootID: d.BootID,
 		OriginalPlan: &original, Files: files, NewSectors: planInt(target.Value("new_sectors")),
 		TargetBlocks: planInt(target.Value("target_blocks")), GapStart: planInt(target.Value("gap_start")),

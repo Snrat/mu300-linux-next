@@ -7,10 +7,10 @@ import (
 
 // A resize writes its keys as the engine reads them back; the reclaimed headers only once there are some.
 func TestOnlineShrinkKeys(t *testing.T) {
-	j := OnlineShrink{Version: 1, State: "prepared", Front: 34, Tail: 990, Sectors: 1024, OldBlocks: 100, UUID: "u",
+	j := OnlineShrink{State: "prepared", Front: 34, Tail: 990, Sectors: 1024, OldBlocks: 100, UUID: "u",
 		BootID: "b1", OriginalPlan: &Plan{Method: "part"}, Files: map[string]string{"old-last": "2", "old-first": "1"},
 		NewSectors: 512, TargetBlocks: 60, GapStart: 600, AndroidBytes: 262144}
-	want := `{"version":1,"state":"prepared","front":34,"tail":990,"sectors":1024,"old_blocks":100,"uuid":"u",` +
+	want := `{"state":"prepared","front":34,"tail":990,"sectors":1024,"old_blocks":100,"uuid":"u",` +
 		`"boot_id":"b1","original_plan":{"method":"part","target":"","wipe":false,"two_stage":false,"openwrt_bytes":0,` +
 		`"android_bytes":0,"grow":false},"files":{"old-first":"1","old-last":"2"},"new_sectors":512,"target_blocks":60,` +
 		`"gap_start":600,"android_bytes":262144}`
@@ -43,7 +43,7 @@ func TestRecordOnlineShrink(t *testing.T) {
 	if written := written(t, s, r.ID); written["online_shrink"] != nil || written["online_fallback"] != nil {
 		t.Errorf("absent state written: %v", written)
 	}
-	r.OnlineShrink = &OnlineShrink{Version: 1, State: "started", Files: map[string]string{"old-first": "1"}}
+	r.OnlineShrink = &OnlineShrink{State: "started", Files: map[string]string{"old-first": "1"}}
 	r.OnlineFallback = &Offer{State: "awaiting", Nonce: "n", Reason: "r"}
 	if err := s.Save(r); err != nil {
 		t.Fatal(err)
@@ -61,7 +61,8 @@ func TestRecordOnlineShrink(t *testing.T) {
 		{"online_shrink": map[string]any{"state": "started", "sectors": "1024"}},
 		{"online_shrink": map[string]any{"reclaimed_headers": map[string]any{"640": map[string]any{"bytes": "8192"}}}},
 		{"online_shrink": []any{}},
-		{"online_fallback": map[string]any{"state": "awaiting", "confirmed_at": 1}},
+		{"online_shrink": map[string]any{"version": 1, "state": "started"}},
+		{"online_fallback": map[string]any{"state": "awaiting", "confirmed_at": "now"}},
 		{"online_fallback": "awaiting"},
 	} {
 		m := written(t, s, r.ID)

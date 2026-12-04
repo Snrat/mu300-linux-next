@@ -57,12 +57,12 @@ func (s *Service) planUninstall(params map[string]any, choices txn.Choices, devi
 	if err := s.Store.Save(record); err != nil {
 		return nil, err
 	}
-	// uninstall.persist: the GPT snapshots, and the metadata with their checksums
+	// the GPT snapshots, and the removal's state with their checksums
 	folder := filepath.Join(directory, "uninstall")
 	if err := os.MkdirAll(folder, 0o700); err != nil {
 		return nil, err
 	}
-	checksums := omap.New()
+	checksums := map[string]string{}
 	for _, f := range prepared.Files {
 		path := filepath.Join(folder, f.Name)
 		if err := os.WriteFile(path, f.Data, 0o600); err != nil {
@@ -72,10 +72,10 @@ func (s *Service) planUninstall(params map[string]any, choices txn.Choices, devi
 		if err != nil {
 			return nil, err
 		}
-		checksums.Set(f.Name, sha(data))
+		checksums[f.Name] = sha(data)
 	}
-	prepared.Metadata.Set("checksums", checksums)
-	record.Data["uninstall"] = plain(prepared.Metadata)
+	prepared.Uninstall.Checksums = checksums
+	record.Uninstall = prepared.Uninstall
 	if err := s.Store.Save(record); err != nil {
 		return nil, err
 	}
@@ -131,7 +131,7 @@ func (s *Service) pendingRemoval(client *adb.Client, device probe.Device, header
 		}
 		r.Device.Serial = device.Serial
 		r.Package = *s.Package
-		r.Data["uninstall_recheck"] = true
+		r.Uninstall.Recheck = true
 		r.Plan.ContinuingRemoval = true
 		r.Status, r.Stage, r.Error, r.CancelRequested = "ready", "plan", nil, false
 		if err := s.Store.Save(r); err != nil {
