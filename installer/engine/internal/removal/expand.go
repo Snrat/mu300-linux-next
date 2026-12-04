@@ -242,7 +242,7 @@ func PrepareExpand(r Request) (*Plan, error) {
 			if intOf(volume.Value("mapped_bytes")) != userdata || text(volume, "uuid") == "" {
 				return fault.New(fault.Invalid, "Ext4 mapping does not cover userdata / ext4 映射未完整覆盖 userdata")
 			}
-			found, err := GrowthTools(stringOf(r.Package["path"]), "ext4")
+			found, err := GrowthTools(r.Package.Path, "ext4")
 			if err != nil {
 				return err
 			}

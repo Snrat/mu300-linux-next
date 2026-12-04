@@ -21,14 +21,14 @@ import (
 
 // nativeProfile reports whether the record's package writes native boot containers.
 func nativeProfile(r *txn.Record) bool {
-	name, _ := mapOf(r.Data["package"])["profile"].(string)
+	name := r.Package.Profile
 	return name == "u30pro" || name == "f50pro"
 }
 
 // nativeAndroid is the Android of native_boot: DEVICE (as just probed) with its own staging directory.
 func nativeAndroid(ctx *txn.Context, c *adb.Client, device probe.Device) (*Android, *Package, error) {
 	r := ctx.Record
-	root, _ := mapOf(r.Data["package"])["path"].(string)
+	root := r.Package.Path
 	p, err := OpenPackage(root)
 	if err != nil {
 		return nil, nil, err

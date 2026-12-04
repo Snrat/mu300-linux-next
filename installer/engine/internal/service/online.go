@@ -244,7 +244,7 @@ func (o *onlineShrink) checkGenericStorage() error {
 	if status != "ready" {
 		return fault.New(fault.Invalid, "Root is not available on the selected device / 所选设备的 root 不可用")
 	}
-	root, _ := mapOf(r.Data["package"])["path"].(string)
+	root := r.Package.Path
 	p, err := OpenPackage(root)
 	if err != nil {
 		return err
@@ -315,7 +315,7 @@ func (o *onlineShrink) prepare() error {
 			return fault.New(fault.Recovery, "Online resize target changed; review a new plan / 在线缩容目标发生变化，请重新生成计划")
 		}
 	}
-	if plan.Truthy(mapOf(r.Data["package"])["boot_payload"]) {
+	if r.Package.Generic() {
 		if err := o.checkGenericStorage(); err != nil {
 			return err
 		}

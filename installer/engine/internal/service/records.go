@@ -232,12 +232,11 @@ func (s *Service) diagnostics(params map[string]any) (any, error) {
 		"capacity_check", "android_capacity_check"} {
 		header.Set(key, written[key])
 	}
-	device, pkg := mapOf(r.Data["device"]), mapOf(r.Data["package"])
+	device, used := mapOf(r.Data["device"]), r.Package
 	header.Set("model", device["model"])
 	header.Set("model_warning", device["model_mismatch"])
 	header.Set("model_override", r.Data["model_override"])
-	header.Set("package", omap.Of("adapter", pkg["adapter"], "profile", pkg["profile"], "kernel", pkg["kernel"],
-		"layout", pkg["layout"]))
+	header.Set("package", omap.Of("adapter", used.Adapter, "profile", used.Profile, "kernel", used.Kernel, "layout", used.Layout))
 	summary, err := indented(header)
 	if err != nil {
 		return nil, err
@@ -517,9 +516,7 @@ func (s *Service) onlineFallback(params map[string]any) (any, error) {
 	if prompt["state"] != "awaiting" || params["confirmation"] != "yes" || !constantEqual(given, nonce) {
 		return nil, fault.New(fault.Invalid, "Confirm the erase-data fallback / 请确认清空 Android 的后备方案")
 	}
-	pkg := mapOf(r.Data["package"])
-	root, _ := pkg["path"].(string)
-	profileName, _ := pkg["profile"].(string)
+	root, profileName := r.Package.Path, r.Package.Profile
 	client, err := s.Client(root)
 	if err != nil {
 		return nil, err
@@ -559,7 +556,7 @@ func (s *Service) onlineFallback(params map[string]any) (any, error) {
 	}
 	choices := r.Choices
 	choices.Wipe, choices.ShrinkStrategy = true, "format"
-	decided, err := plan.Install(pkg, actual, choices)
+	decided, err := plan.Install(actual, choices)
 	if err != nil {
 		return nil, err
 	}

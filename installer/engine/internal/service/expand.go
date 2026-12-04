@@ -33,7 +33,7 @@ func (s *Service) planExpand(params map[string]any, choices txn.Choices, device 
 	approval *omap.Map) (any, error) {
 	serial, _ := device.Value("serial").(string)
 	expected := s.expandReset
-	prepared, err := removal.PrepareExpand(removal.Request{Client: client, Device: device, Package: s.Package,
+	prepared, err := removal.PrepareExpand(removal.Request{Client: client, Device: device, Package: *s.Package,
 		Authorize: func(fingerprint string) bool {
 			return expected != nil && params["reset_confirmation"] == "yes" && params["reset_token"] == expected.token &&
 				fingerprint == expected.fingerprint
@@ -49,7 +49,7 @@ func (s *Service) planExpand(params map[string]any, choices txn.Choices, device 
 		return nil, err
 	}
 	s.expandReset = nil
-	record, err := s.Store.Create(s.Package, device, choices, prepared.Plan)
+	record, err := s.Store.Create(*s.Package, device, choices, prepared.Plan)
 	if err != nil {
 		return nil, err
 	}
@@ -158,7 +158,7 @@ func (x *expander) ready() (probe.Device, error) {
 	e := &x.s.run
 	r := x.r
 	serial := stringValue(mapOf(r.Data["device"])["serial"])
-	root := stringValue(mapOf(r.Data["package"])["path"])
+	root := r.Package.Path
 	if e.client == nil || e.client.Serial != serial {
 		client, err := x.s.Client(root)
 		if err != nil {
@@ -167,7 +167,7 @@ func (x *expander) ready() (probe.Device, error) {
 		e.client = client.For(serial)
 		e.client.Log = func(line string) { x.ctx.Log(line, "debug", "transport") }
 	}
-	device, err := probe.Probe(e.client, probe.Package{Path: root, Profile: stringValue(mapOf(r.Data["package"])["profile"])},
+	device, err := probe.Probe(e.client, probe.Package{Path: root, Profile: r.Package.Profile},
 		serial, "expand", false)
 	if err != nil {
 		return nil, err
@@ -365,7 +365,7 @@ func (x *expander) commitGPT(device probe.Device) error {
 	if err := x.push(filepath.Join(x.folder, "SHA256SUMS"), remote+"/SHA256SUMS", 30*time.Second); err != nil {
 		return err
 	}
-	source, err := os.ReadFile(filepath.Join(stringValue(mapOf(r.Data["package"])["path"]), "desktop", "storage-lib.sh"))
+	source, err := os.ReadFile(filepath.Join(r.Package.Path, "desktop", "storage-lib.sh"))
 	if err != nil {
 		return err
 	}
@@ -581,7 +581,7 @@ func (x *expander) growExt4(device probe.Device, volume *omap.Map) (string, erro
 	if err := x.ensureIdle("ext4.sh"); err != nil {
 		return "", err
 	}
-	tools, err := removal.GrowthTools(stringValue(mapOf(x.r.Data["package"])["path"]), "ext4")
+	tools, err := removal.GrowthTools(x.r.Package.Path, "ext4")
 	if err != nil {
 		return "", err
 	}
@@ -716,7 +716,7 @@ func (x *expander) cleanup() error {
 	var ordered []string
 	hashes := mapOf(x.meta["tool_hashes"])
 	if len(hashes) > 0 {
-		tools, err := removal.GrowthTools(stringValue(mapOf(x.r.Data["package"])["path"]), "ext4")
+		tools, err := removal.GrowthTools(x.r.Package.Path, "ext4")
 		if err != nil {
 			return err
 		}

@@ -27,7 +27,7 @@ import (
 type Service struct {
 	PackageRoot string
 	Store       *txn.Store
-	Package     map[string]any
+	Package     *txn.Package
 	// Adb, when set, is the adb executable (--adb); otherwise the package's own or the one on PATH.
 	Adb string
 	// LockDir is where the device locks are (D4); empty means the per-user application data folder's
@@ -109,12 +109,12 @@ func text(params map[string]any, key string) (string, bool) {
 
 // SelectPackage is the protocol's package command: a Fusion bundle (its product for the device SERIAL
 // composed into the store's cache) or an extracted MU300 package.
-func (s *Service) SelectPackage(path, serial string, allowUnsigned bool) (map[string]any, error) {
+func (s *Service) SelectPackage(path, serial string, allowUnsigned bool) (*txn.Package, error) {
 	s.Package = nil
 	if path == "" {
 		path = s.PackageRoot
 	}
-	var result map[string]any
+	var result *txn.Package
 	var err error
 	if pkg.IsBundle(path) {
 		client, cerr := s.Client(s.PackageRoot)
@@ -131,7 +131,7 @@ func (s *Service) SelectPackage(path, serial string, allowUnsigned bool) (map[st
 		return nil, err
 	}
 	s.Package = result
-	s.PackageRoot = result["path"].(string)
+	s.PackageRoot = result.Path
 	return result, nil
 }
 
@@ -143,16 +143,16 @@ func (s *Service) Probe(serial, method string) (probe.Device, *adb.Client, error
 	if serial == "" {
 		return nil, nil, fault.New(fault.Invalid, "Select a device / 请选择设备")
 	}
-	if selected, ok := s.Package["selection_serial"].(string); ok && selected != serial {
+	if selected := s.Package.SelectionSerial; selected != "" && selected != serial {
 		return nil, nil, fault.New(fault.Invalid, "Select the Fusion bundle again for this Android device")
 	}
-	root := s.Package["path"].(string)
+	root := s.Package.Path
 	client, err := s.Client(root)
 	if err != nil {
 		return nil, nil, err
 	}
 	client = client.For(serial)
-	device, err := probe.Probe(client, probe.Package{Path: root, Profile: s.Package["profile"].(string)}, serial, method, true)
+	device, err := probe.Probe(client, probe.Package{Path: root, Profile: s.Package.Profile}, serial, method, true)
 	return device, client, err
 }
 

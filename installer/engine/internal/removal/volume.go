@@ -25,6 +25,7 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyjson"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 )
 
 func digest(data []byte) string { s := sha256.Sum256(data); return hex.EncodeToString(s[:]) }
@@ -489,9 +490,8 @@ func ReadStockBoot(c *adb.Client, slot string) ([]byte, error) {
 // BaseBoot is uninstall_growth.base_boot for a generic (format 3) package: its verified boot components
 // bound to the device's stock boot TEMPLATE. PACKAGE is the inspected package (its path, payload hashes
 // and boot_payload descriptor).
-func BaseBoot(pkgInfo map[string]any, template []byte) ([]byte, error) {
-	root, _ := pkgInfo["path"].(string)
-	manifest, err := pkg.Manifest(root)
+func BaseBoot(id txn.Package, template []byte) ([]byte, error) {
+	manifest, err := pkg.Manifest(id.Path)
 	if err != nil {
 		return nil, packageFile("Package manifest is missing or invalid / 安装包清单缺失或无效")
 	}
@@ -499,11 +499,11 @@ func BaseBoot(pkgInfo map[string]any, template []byte) ([]byte, error) {
 	if err != nil {
 		return nil, packageFile("Invalid package boot payload descriptor / 安装包启动载荷描述无效")
 	}
-	if fmt.Sprint(manifest["format"]) != "3" || pkgInfo["boot_payload"] == nil ||
-		!sameJSON(manifest["boot_payload"], pkgInfo["boot_payload"]) {
+	// BootMember accepts a format 3 manifest only with the generic components' descriptor
+	if fmt.Sprint(manifest["format"]) != "3" || !id.Generic() || id.BootPayload.Path != member {
 		return nil, packageFile("Package boot payload changed after verification / 安装包启动载荷在校验后已变化")
 	}
-	data, err := packageBytes(pkgInfo, member)
+	data, err := packageBytes(id, member)
 	if err != nil {
 		return nil, err
 	}
@@ -520,22 +520,9 @@ func BaseBoot(pkgInfo map[string]any, template []byte) ([]byte, error) {
 	return boot.GenericImage(stock, data, nil)
 }
 
-func sameJSON(a, b any) bool {
-	x, err1 := pyjson.FromGo(a)
-	y, err2 := pyjson.FromGo(b)
-	if err1 != nil || err2 != nil {
-		return false
-	}
-	p, _ := pyjson.Dumps(x)
-	q, _ := pyjson.Dumps(y)
-	return p == q
-}
-
 // packageBytes is package.package_bytes: one payload exactly as the package inspection verified it.
-func packageBytes(pkgInfo map[string]any, name string) ([]byte, error) {
-	payloads, _ := pkgInfo["payloads"].(map[string]any)
-	expected, _ := payloads[name].(string)
-	root, _ := pkgInfo["path"].(string)
+func packageBytes(id txn.Package, name string) ([]byte, error) {
+	expected, root := id.Payloads[name], id.Path
 	if root == "" || !sha256Re.MatchString(expected) {
 		return nil, packageFile("Package file was not verified / 安装包文件未经校验: %s", name)
 	}

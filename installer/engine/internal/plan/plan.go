@@ -350,7 +350,7 @@ func NeedsOnlineInspection(device probe.Device, choices txn.Choices) bool {
 }
 
 // Install is plan_install for the MU300 family (the userdata image method was removed: D8).
-func Install(pkg map[string]any, device probe.Device, choices txn.Choices) (*omap.Map, error) {
+func Install(device probe.Device, choices txn.Choices) (*omap.Map, error) {
 	method := choices.Method
 	if !known(method) {
 		return nil, fault.New(fault.Invalid, "Unknown installation method")

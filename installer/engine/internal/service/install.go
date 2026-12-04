@@ -239,7 +239,7 @@ func (s *Service) install(ctx *txn.Context, fresh probe.Device) (bool, error) {
 	r := ctx.Record
 	method := r.Choices.Method
 	rootDone := r.Done("root-part-write")
-	resumable := method == "reinstall" && plan.Truthy(mapOf(r.Data["package"])["boot_payload"]) && plan.Truthy(r.Data["generic_device"]) && rootDone
+	resumable := method == "reinstall" && r.Package.Generic() && plan.Truthy(r.Data["generic_device"]) && rootDone
 	for name := range r.Effects {
 		if !strings.HasPrefix(name, "backup") && !resumable {
 			return false, fault.New(fault.Recovery, "Interrupted installation has no verified resume marker; export backups for recovery / 写入中断且无可验证续装标记，请导出备份进行恢复")
@@ -255,7 +255,7 @@ func (s *Service) install(ctx *txn.Context, fresh probe.Device) (bool, error) {
 	if err := ctx.Stage("prepare", "running", nil); err != nil {
 		return false, err
 	}
-	root, _ := mapOf(r.Data["package"])["path"].(string)
+	root := r.Package.Path
 	p, err := OpenPackage(root)
 	if err != nil {
 		return false, err
@@ -275,7 +275,7 @@ func installArgs(r *txn.Record) Args {
 	args.WifiKey, _ = mapOf(r.Data["secrets"])["wifi_key"].(string)
 	args.SSID, args.APN = r.Choices.HotspotSSID, r.Choices.APN
 	args.Extensions = stagedExtensions(r.Data["extensions"])
-	args.Profile, _ = mapOf(r.Data["package"])["profile"].(string)
+	args.Profile = r.Package.Profile
 	return args
 }
 
@@ -303,7 +303,7 @@ func (s *Service) resume(ctx *txn.Context, fresh probe.Device, method string, pr
 		}
 		return false, nil
 	}
-	root, _ := mapOf(r.Data["package"])["path"].(string)
+	root := r.Package.Path
 	p, err := OpenPackage(root)
 	if err != nil {
 		return false, err

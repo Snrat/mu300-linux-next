@@ -106,11 +106,13 @@ func ValidHotspotKey(key string) bool {
 func ValidAPN(apn string) bool { return apnPattern.MatchString(apn) }
 
 // modelFingerprint is model_compat.fingerprint: what a model-mismatch approval is bound to.
-func modelFingerprint(pkg map[string]any, device probe.Device, method string) (string, error) {
-	packaged := map[string]any{}
-	for _, k := range []string{"adapter", "profile", "kernel", "layout", "payloads"} {
-		packaged[k] = pkg[k]
+func modelFingerprint(id txn.Package, device probe.Device, method string) (string, error) {
+	payloads := map[string]any{}
+	for name, sum := range id.Payloads {
+		payloads[name] = sum
 	}
+	packaged := map[string]any{"adapter": id.Adapter, "profile": id.Profile, "kernel": id.Kernel, "layout": id.Layout,
+		"payloads": payloads}
 	described := map[string]any{}
 	for _, k := range []string{"serial", "cid", "model", "board", "system", "model_mismatch"} {
 		described[k] = device.Value(k)
@@ -133,12 +135,12 @@ func modelFingerprint(pkg map[string]any, device probe.Device, method string) (s
 // modelDecision is model_compat.decision: nothing for a matching model; for a mismatch, the approval
 // when the request carries the confirmation for this exact package, device and method, otherwise the
 // prompt that asks for it.
-func modelDecision(pkg map[string]any, device probe.Device, method string, params map[string]any) (*omap.Map, *omap.Map, error) {
+func modelDecision(id txn.Package, device probe.Device, method string, params map[string]any) (*omap.Map, *omap.Map, error) {
 	warning := device.Value("model_mismatch")
 	if warning == nil {
 		return nil, nil, nil
 	}
-	token, err := modelFingerprint(pkg, device, method)
+	token, err := modelFingerprint(id, device, method)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -189,10 +191,10 @@ func (s *Service) Plan(params map[string]any) (any, error) {
 		return nil, fault.New(fault.Attribute, "the choices are not an object")
 	}
 	method, _ := request["method"].(string)
-	if s.Package["boot_payload"] != nil && method == "update" {
+	if s.Package.Generic() && method == "update" {
 		return nil, fault.New(fault.Invalid, "Use Reinstall with this Fusion release / 此融合版请使用重装入口")
 	}
-	selected, _ := s.Package["selection_serial"].(string)
+	selected := s.Package.SelectionSerial
 	if serial, _ := params["serial"].(string); selected != "" && method != "update" && selected != serial {
 		return nil, fault.New(fault.Invalid, "Select the Fusion bundle again for this Android device")
 	}
@@ -222,7 +224,7 @@ func (s *Service) Plan(params map[string]any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	prompt, approval, err := modelDecision(s.Package, device, method, params)
+	prompt, approval, err := modelDecision(*s.Package, device, method, params)
 	if err != nil || prompt != nil {
 		return prompt, err
 	}
@@ -251,7 +253,7 @@ func (s *Service) Plan(params map[string]any) (any, error) {
 	var bootInfo *omap.Map
 	if method == "boot" {
 		// the installed boot is checked now; the reviewed digest binds the later trial selection to it
-		if bootInfo, err = bootCheck(client, s.Package, device, choices.RepairBoot); err != nil {
+		if bootInfo, err = bootCheck(client, *s.Package, device, choices.RepairBoot); err != nil {
 			return nil, err
 		}
 	}
@@ -262,14 +264,14 @@ func (s *Service) Plan(params map[string]any) (any, error) {
 		}
 		device.Set("online_shrink", online)
 	}
-	decided, err := plan.Install(s.Package, device, choices)
+	decided, err := plan.Install(device, choices)
 	if err != nil {
 		return nil, err
 	}
 	if bootInfo != nil {
 		decided.Set("boot_check", bootInfo)
 	}
-	record, err := s.Store.Create(s.Package, device, choices, decided)
+	record, err := s.Store.Create(*s.Package, device, choices, decided)
 	if err != nil {
 		return nil, err
 	}
@@ -329,7 +331,7 @@ func (s *Service) noPendingMaintenance(client *adb.Client, device probe.Device, 
 			pending = true
 		}
 	}
-	profileName, _ := s.Package["profile"].(string)
+	profileName := s.Package.Profile
 	freshNative := method == "uninstall" && (profileName == "u30pro" || profileName == "f50pro") && device.Value("existing") == true
 	if pending || uninstallStaged(header) && !freshNative {
 		return nil, fault.New(fault.Recovery, "Storage maintenance is already pending. Resume/import its saved record; do not create another operation. / "+

@@ -207,7 +207,7 @@ func requireApproval(r *txn.Record, actual probe.Device) error {
 	}
 	approval := mapOf(r.Data["model_override"])
 	method := r.Choices.Method
-	wanted, err := modelFingerprint(mapOf(r.Data["package"]), actual, method)
+	wanted, err := modelFingerprint(r.Package, actual, method)
 	if err != nil {
 		return err
 	}
@@ -255,10 +255,10 @@ func (s *Service) startRun(command string, params map[string]any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := compatible(mapOf(r.Data["package"]), current); err != nil {
+	if err := compatible(r.Package, *current); err != nil {
 		return nil, err
 	}
-	r.Data["package"] = current
+	r.Package = *current
 	if command == "start" && params["confirmed"] != true {
 		return nil, fault.New(fault.Invalid, "Confirm the displayed plan / 请确认安装计划")
 	}
@@ -268,7 +268,7 @@ func (s *Service) startRun(command string, params map[string]any) (any, error) {
 	// an explicit choice of another connection to the same device while a removal or expansion is paused
 	if serial := params["serial"]; command != "start" && (method == "uninstall" || method == "expand") &&
 		plan.Truthy(serial) && serial != mapOf(r.Data["device"])["serial"] {
-		if err := s.rebindMaintenance(r, serial, current); err != nil {
+		if err := s.rebindMaintenance(r, serial, *current); err != nil {
 			return nil, err
 		}
 	}
@@ -312,15 +312,18 @@ func deviceOf(r *txn.Record) probe.Device {
 }
 
 // compatible is state.compatible: the package of a confirmed plan must be the same content.
-func compatible(old, current map[string]any) error {
+func compatible(old, current txn.Package) error {
 	var reasons []string
-	for _, key := range []string{"protocol", "adapter", "profile", "layout", "kernel"} {
-		a, b := fmt.Sprint(normalize(old[key])), fmt.Sprint(normalize(current[key]))
-		if a != b {
-			reasons = append(reasons, fmt.Sprintf("%s: %v -> %v", key, pyValue(old[key]), pyValue(current[key])))
+	for _, field := range []struct {
+		key  string
+		a, b any
+	}{{"protocol", old.Protocol, current.Protocol}, {"adapter", old.Adapter, current.Adapter},
+		{"profile", old.Profile, current.Profile}, {"layout", old.Layout, current.Layout}, {"kernel", old.Kernel, current.Kernel}} {
+		if field.a != field.b {
+			reasons = append(reasons, fmt.Sprintf("%s: %v -> %v", field.key, field.a, field.b))
 		}
 	}
-	oldPayloads, newPayloads := mapOf(old["payloads"]), mapOf(current["payloads"])
+	oldPayloads, newPayloads := old.Payloads, current.Payloads
 	names := map[string]bool{}
 	for n := range oldPayloads {
 		names[n] = true
@@ -334,7 +337,9 @@ func compatible(old, current map[string]any) error {
 	}
 	sort.Strings(sorted)
 	for _, n := range sorted {
-		if fmt.Sprint(oldPayloads[n]) != fmt.Sprint(newPayloads[n]) {
+		a, inOld := oldPayloads[n]
+		b, inNew := newPayloads[n]
+		if inOld != inNew || a != b {
 			reasons = append(reasons, "payload changed: "+n)
 		}
 	}
@@ -349,13 +354,6 @@ func normalize(v any) any {
 		return n.String()
 	}
 	return v
-}
-
-func pyValue(v any) string {
-	if v == nil {
-		return "None"
-	}
-	return fmt.Sprint(normalize(v))
 }
 
 // execute is service.run for the MU300 family: under the device locks, continue a committed
@@ -437,7 +435,7 @@ func (s *Service) execute(ctx *txn.Context) {
 				}
 				actual.Set("online_shrink", info)
 			}
-			fresh, err := plan.Install(mapOf(r.Data["package"]), actual, choices)
+			fresh, err := plan.Install(actual, choices)
 			if err != nil {
 				return err
 			}
@@ -550,7 +548,7 @@ func committed(r *txn.Record) bool {
 	if method == "update" {
 		return done["update-commit"]
 	}
-	if mapOf(r.Data["package"])["adapter"] != "mu300" {
+	if r.Package.Adapter != "mu300" {
 		return false
 	}
 	switch method {
@@ -614,7 +612,7 @@ func (s *Service) probeRun(ctx *txn.Context, method string) (probe.Device, error
 	e := &s.run
 	r := ctx.Record
 	serial, _ := mapOf(r.Data["device"])["serial"].(string)
-	root, _ := mapOf(r.Data["package"])["path"].(string)
+	root := r.Package.Path
 	if e.client == nil || e.client.Serial != serial {
 		client, err := s.Client(root)
 		if err != nil {
@@ -623,7 +621,7 @@ func (s *Service) probeRun(ctx *txn.Context, method string) (probe.Device, error
 		e.client = client.For(serial)
 		e.client.Log = func(line string) { ctx.Log(line, "debug", "transport") }
 	}
-	profileName, _ := mapOf(r.Data["package"])["profile"].(string)
+	profileName := r.Package.Profile
 	device, err := probe.Probe(e.client, probe.Package{Path: root, Profile: profileName}, serial, method, true)
 	if err != nil {
 		return nil, err
@@ -822,7 +820,7 @@ var rootDevice = regexp.MustCompile(`^/dev/(?:block/)?(?:mmcblk\d+(?:p\d+)?|sd[a
 
 // identityScript is storage.runtime_identity_script: the storage identity, read on the running OpenWrt.
 func identityScript(r *txn.Record) (string, error) {
-	root, _ := mapOf(r.Data["package"])["path"].(string)
+	root := r.Package.Path
 	source, err := os.ReadFile(filepath.Join(root, "desktop", "storage-lib.sh"))
 	if err != nil {
 		return "", err
@@ -979,7 +977,7 @@ func (s *Service) verifyOnce(ctx *txn.Context, host, password string) (bool, err
 		return false, err
 	}
 	check := omap.Of("device", disk, "filesystem_bytes", capacity, "allocated_bytes", decided["openwrt_bytes"],
-		"expected_bytes", expected, "grow", grow, "adapter", mapOf(r.Data["package"])["adapter"], "model", device["model"],
+		"expected_bytes", expected, "grow", grow, "adapter", r.Package.Adapter, "model", device["model"],
 		"method", method, "status", "checking")
 	r.Data["capacity_check"] = check
 	_, mismatch := plan.Ext4Capacity(raw, expected)

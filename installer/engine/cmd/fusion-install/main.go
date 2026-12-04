@@ -515,21 +515,29 @@ func devices(svc *service.Service, out *output) (int, error) {
 	return out.done("completed", exitCompleted, "", nil), nil
 }
 
+// orNull is TEXT, or nil for "" (an absent release version or signer: null in an event, "<nil>" in a line).
+func orNull(text string) any {
+	if text == "" {
+		return nil
+	}
+	return text
+}
+
 // ready selects the package and probes the device for METHOD, as the installer does before planning.
 func ready(svc *service.Service, out *output, serial string, allowUnsigned bool) (probe.Device, *adb.Client, error) {
 	result, err := svc.SelectPackage(svc.PackageRoot, serial, allowUnsigned)
 	if err != nil {
 		return nil, nil, err
 	}
-	if signer, _ := result["signer"].(string); signer != "" {
+	if signer := result.Signer; signer != "" {
 		out.say("Signed by %s / 签名者：%s", signer, signer)
 	} else {
 		out.say("WARNING: unsigned bundle, its origin is not verified / 警告：未签名的通用包，来源未经验证")
 	}
-	out.say("Package / 安装包: %v (%v)", result["profile"], result["release_version"])
-	out.event("package", map[string]any{"profile": result["profile"], "release_version": result["release_version"],
-		"signer": result["signer"], "kernel": result["kernel"]})
-	selected, _ := result["selection_serial"].(string)
+	out.say("Package / 安装包: %v (%v)", result.Profile, orNull(result.ReleaseVersion))
+	out.event("package", map[string]any{"profile": result.Profile, "release_version": orNull(result.ReleaseVersion),
+		"signer": orNull(result.Signer), "kernel": result.Kernel})
+	selected := result.SelectionSerial
 	if selected == "" {
 		selected = serial
 	}
@@ -604,8 +612,8 @@ func checkOffline(svc *service.Service, out *output, allowUnsigned bool) (int, e
 		if err != nil {
 			return 0, err
 		}
-		out.say("%-7s %v: verified / 已校验", product, result["release_version"])
-		out.event("product", map[string]any{"product": product, "release_version": result["release_version"]})
+		out.say("%-7s %v: verified / 已校验", product, orNull(result.ReleaseVersion))
+		out.event("product", map[string]any{"product": product, "release_version": orNull(result.ReleaseVersion)})
 	}
 	out.say("Bundle check passed; no device was used / 安装包检查通过，未使用设备")
 	return out.done("completed", exitCompleted, "", nil), nil
@@ -616,7 +624,7 @@ func backup(svc *service.Service, out *output, serial string, allowUnsigned bool
 	if err != nil {
 		return 0, err
 	}
-	record, err := svc.Store.Create(svc.Package, device, txn.Choices{Method: "backup"}, map[string]any{})
+	record, err := svc.Store.Create(*svc.Package, device, txn.Choices{Method: "backup"}, map[string]any{})
 	if err != nil {
 		return 0, err
 	}

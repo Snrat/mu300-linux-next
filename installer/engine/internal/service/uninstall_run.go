@@ -86,7 +86,7 @@ func (u *uninstaller) validateSnapshots() error {
 	device := mapOf(r.Data["device"])
 	inventory := mapOf(device["storage"])
 	node, _ := inventory["NODE"].(string)
-	adapter := mapOf(r.Data["package"])["adapter"]
+	adapter := r.Package.Adapter
 	if adapter != "e5" && adapter != "mu300" || !regexp.MustCompile(`^(?:mmcblk[0-9]+p|sd[a-z]+)[1-9][0-9]*$`).MatchString(node) {
 		return fault.New(fault.Recovery, "Invalid uninstall disk node / 卸载记录中的磁盘节点无效")
 	}
@@ -129,7 +129,7 @@ func (u *uninstaller) validateSnapshots() error {
 			paths[n] = true
 		}
 	}
-	profileName, _ := mapOf(r.Data["package"])["profile"].(string)
+	profileName := r.Package.Profile
 	if plan.Truthy(proof["maintenance"]) {
 		_, upstream := proof["upstream_os"]
 		if profileName != "u30pro" && profileName != "f50pro" || version != 3 || upstream {
@@ -374,7 +374,7 @@ func (u *uninstaller) arm(device probe.Device) error {
 	other := map[string]string{"a": "b", "b": "a"}[slot]
 	inventory, _ := device.Value("storage").(storage.Inventory)
 	version := intField(meta["version"])
-	profileName, _ := mapOf(r.Data["package"])["profile"].(string)
+	profileName := r.Package.Profile
 	native := profileName == "u30pro" || profileName == "f50pro"
 	retrySHA, _ := r.Data["uninstall_retry_linux_sha256"].(string)
 	if version == 3 || version == 4 {
@@ -440,7 +440,7 @@ func (u *uninstaller) arm(device probe.Device) error {
 			if jsonText(volume.Value("android_growth")) != jsonText(saved["android_growth"]) {
 				return fault.New(fault.Recovery, "Stock Android resize tools changed; review removal plan / 原厂 Android 扩容程序已变化，请重新核对卸载计划")
 			}
-		} else if tools, err = removal.GrowthTools(stringValue(mapOf(r.Data["package"])["path"]), stringValue(volume.Value("filesystem"))); err != nil {
+		} else if tools, err = removal.GrowthTools(r.Package.Path, stringValue(volume.Value("filesystem"))); err != nil {
 			return err
 		}
 		hashes := map[string]any{}
@@ -560,7 +560,7 @@ func (u *uninstaller) arm(device probe.Device) error {
 		files = append(files, removal.File{Name: "openwrt-uninstall/" + name, Data: u.files[name]})
 	}
 	files = append(files, tools...)
-	source, err := os.ReadFile(filepath.Join(stringValue(mapOf(r.Data["package"])["path"]), "desktop", "storage-lib.sh"))
+	source, err := os.ReadFile(filepath.Join(r.Package.Path, "desktop", "storage-lib.sh"))
 	if err != nil {
 		return err
 	}
@@ -585,7 +585,7 @@ func (u *uninstaller) arm(device probe.Device) error {
 	files = append(files, removal.File{Name: "openwrt-uninstall/SHA256SUMS", Data: []byte(sums.String())})
 	// the package's boot components bound to the Android boot just backed up; the write script requires
 	// that exact image to still be the running slot's boot
-	base, err := removal.BaseBoot(mapOf(r.Data["package"]), androidBoot)
+	base, err := removal.BaseBoot(r.Package, androidBoot)
 	if err != nil {
 		return err
 	}

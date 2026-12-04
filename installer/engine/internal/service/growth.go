@@ -97,7 +97,7 @@ func (g growthWorker) files(volume *omap.Map, androidSHA, container string) ([]r
 		checks = append(checks, `[ "$(dd if=/dev/block/`+disk+` bs=512 skip=`+strconv.FormatInt(c.offset, 10)+` count=`+strconv.FormatInt(c.count, 10)+
 			` 2>/dev/null | sha256sum | cut -d' ' -f1)" = `+stringValue(checksums[c.name])+` ]`)
 	}
-	source, err := os.ReadFile(filepath.Join(stringValue(mapOf(r.Data["package"])["path"]), "desktop", "storage-lib.sh"))
+	source, err := os.ReadFile(filepath.Join(r.Package.Path, "desktop", "storage-lib.sh"))
 	if err != nil {
 		return nil, err
 	}

@@ -23,6 +23,7 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/profile"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/sig"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 )
 
 const (
@@ -215,7 +216,7 @@ func BootMember(manifest map[string]any) (string, error) {
 }
 
 // Inspect verifies every checksum of a MU300-family package and describes it.
-func Inspect(directory string) (map[string]any, error) {
+func Inspect(directory string) (*txn.Package, error) {
 	root, err := Locate(directory)
 	if err != nil {
 		return nil, err
@@ -307,7 +308,7 @@ func Inspect(directory string) (map[string]any, error) {
 			return nil, fault.New(fault.Invalid, "%s", "Package checksum mismatch / 安装包校验失败: "+name)
 		}
 	}
-	payloads := map[string]any{}
+	payloads := map[string]string{}
 	for _, name := range names {
 		path, err := safeFile(root, name)
 		if err != nil {
@@ -320,26 +321,35 @@ func Inspect(directory string) (map[string]any, error) {
 	if !isFile(filepath.Join(root, "OpenWrt-Installer.py")) {
 		return nil, fault.New(fault.Invalid, "Missing compatible Python entry / 缺少兼容安装入口")
 	}
-	result := map[string]any{"protocol": 1, "adapter": "mu300", "profile": profileName, "layout": "mu300root-container",
-		"kernel": manifest["kernel"], "payloads": payloads, "path": root, "name": filepath.Base(root)}
+	kernel, ok := manifest["kernel"].(string)
+	if !ok {
+		return nil, fault.New(fault.Invalid, "The package manifest names no kernel / 安装包清单没有内核版本")
+	}
+	result := &txn.Package{Protocol: 1, Adapter: "mu300", Profile: profileName, Layout: "mu300root-container",
+		Kernel: kernel, Payloads: payloads, Path: root, Name: filepath.Base(root)}
 	if number(manifest["format"]) == "3" {
-		result["boot_payload"] = manifest["boot_payload"]
+		// BootMember checked the descriptor: the generic components, format 1
+		result.BootPayload = &txn.BootPayload{Format: 1, Path: componentsPath}
 	}
 	if releasePath := filepath.Join(root, "desktop", "release.json"); isFile(releasePath) {
 		release, err := decodeJSON(releasePath)
 		if err != nil {
 			return nil, err
 		}
-		version, ok := release["image_version"]
-		if !ok {
+		value, present := release["image_version"]
+		if !present {
 			return nil, fault.MissingKey("image_version")
 		}
-		result["release_version"] = version
+		version, ok := value.(string)
+		if !ok {
+			return nil, fault.New(fault.Invalid, "The release's image version is not text / 发行说明的镜像版本不是文本")
+		}
+		result.ReleaseVersion = version
 	}
 	return result, nil
 }
 
-func verifySelected(directory string, catalog *bundle.Catalog, product string) (map[string]any, error) {
+func verifySelected(directory string, catalog *bundle.Catalog, product string) (*txn.Package, error) {
 	result, err := Inspect(directory)
 	if err != nil {
 		return nil, err
@@ -348,7 +358,7 @@ func verifySelected(directory string, catalog *bundle.Catalog, product string) (
 	if err != nil {
 		return nil, err
 	}
-	if result["adapter"] != "mu300" || result["profile"] != Profiles[product] || text(release["profile"]) != product ||
+	if result.Adapter != "mu300" || result.Profile != Profiles[product] || text(release["profile"]) != product ||
 		text(release["source_commit"]) != catalog.SourceCommit ||
 		text(release["image_version"]) != catalog.Products[product].ImageVersion {
 		return nil, fault.New(fault.Invalid, "Fusion payload belongs to another product or release")
@@ -463,7 +473,7 @@ func OpenBundle(path string, allowUnsigned bool, now time.Time) (*Bundle, error)
 
 // Product composes PRODUCT's installer into CACHE (once; a cached one is checked again) and returns its
 // inspection.
-func (b *Bundle) Product(product, cache string) (map[string]any, error) {
+func (b *Bundle) Product(product, cache string) (*txn.Package, error) {
 	identity, err := b.Catalog.Identity(product)
 	if err != nil {
 		return nil, err
@@ -500,7 +510,7 @@ func (b *Bundle) Product(product, cache string) (map[string]any, error) {
 
 // Select verifies a Fusion bundle (folder or ZIP) and composes, into CACHE, the installer of the product
 // of the device SERIAL (or of the only authorized device). CLIENT is an adb without a serial.
-func Select(path, cache string, client *adb.Client, serial string, allowUnsigned bool, now time.Time) (map[string]any, error) {
+func Select(path, cache string, client *adb.Client, serial string, allowUnsigned bool, now time.Time) (*txn.Package, error) {
 	path, err := resolve(path)
 	if err != nil {
 		return nil, err
@@ -542,10 +552,6 @@ func Select(path, cache string, client *adb.Client, serial string, allowUnsigned
 	if err != nil {
 		return nil, err
 	}
-	result["selection_serial"] = serial
-	result["signer"] = nil
-	if b.Signer != "" {
-		result["signer"] = b.Signer
-	}
+	result.SelectionSerial, result.Signer = serial, b.Signer
 	return result, nil
 }

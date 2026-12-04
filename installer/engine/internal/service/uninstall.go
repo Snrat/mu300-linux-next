@@ -27,7 +27,7 @@ func (s *Service) planUninstall(params map[string]any, choices txn.Choices, devi
 	serial, _ := device.Value("serial").(string)
 	cid, _ := device.Value("cid").(string)
 	expected := s.uninstallReset
-	prepared, err := removal.Prepare(removal.Request{Client: client, Device: device, Package: s.Package,
+	prepared, err := removal.Prepare(removal.Request{Client: client, Device: device, Package: *s.Package,
 		Recovery: func() (func(), error) { return s.lockDevices(serial, cid) },
 		Notice:   func(code string) { s.Emit("notice", map[string]any{"code": code}, nil) },
 		Authorize: func(fingerprint string) bool {
@@ -44,7 +44,7 @@ func (s *Service) planUninstall(params map[string]any, choices txn.Choices, devi
 		return nil, err
 	}
 	s.uninstallReset = nil
-	record, err := s.Store.Create(s.Package, device, choices, prepared.Plan)
+	record, err := s.Store.Create(*s.Package, device, choices, prepared.Plan)
 	if err != nil {
 		return nil, err
 	}
@@ -88,10 +88,10 @@ func (s *Service) planUninstall(params map[string]any, choices txn.Choices, devi
 func (s *Service) pendingRemoval(client *adb.Client, device probe.Device, header []byte) (*txn.Record, error) {
 	var candidates []*txn.Record
 	for _, item := range s.Store.List() {
-		itemDevice, itemPackage := mapOf(item.Data["device"]), mapOf(item.Data["package"])
+		itemDevice := mapOf(item.Data["device"])
 		if item.Choices.Method == "uninstall" && item.Status != "completed" &&
-			effectDone(item, "uninstall-arm") && itemPackage["adapter"] == s.Package["adapter"] &&
-			itemPackage["profile"] == s.Package["profile"] && same(itemDevice["cid"], device.Value("cid")) &&
+			effectDone(item, "uninstall-arm") && item.Package.Adapter == s.Package.Adapter &&
+			item.Package.Profile == s.Package.Profile && same(itemDevice["cid"], device.Value("cid")) &&
 			same(itemDevice["profile"], device.Value("profile")) && same(itemDevice["slot"], device.Value("slot")) {
 			candidates = append(candidates, item)
 		}
@@ -130,7 +130,7 @@ func (s *Service) pendingRemoval(client *adb.Client, device probe.Device, header
 			continue
 		}
 		mapOf(r.Data["device"])["serial"] = device.Value("serial")
-		r.Data["package"] = s.Package
+		r.Package = *s.Package
 		r.Data["uninstall_recheck"] = true
 		mapOf(r.Data["plan"])["continuing_removal"] = true
 		r.Status, r.Stage, r.Error, r.CancelRequested = "ready", "plan", nil, false
@@ -144,7 +144,7 @@ func (s *Service) pendingRemoval(client *adb.Client, device probe.Device, header
 
 // rebindMaintenance is service.rebind_maintenance: an explicit choice, while a removal or expansion is
 // paused, of another connection to the same device (USB after wireless, say).
-func (s *Service) rebindMaintenance(r *txn.Record, serialValue any, pkgInfo map[string]any) error {
+func (s *Service) rebindMaintenance(r *txn.Record, serialValue any, id txn.Package) error {
 	serial, _ := serialValue.(string)
 	if serial == "" || len(serial) > 512 || strings.ContainsRune(serial, 0) {
 		return fault.New(fault.Invalid, "Select a connected device / 请选择已连接的设备")
@@ -156,8 +156,7 @@ func (s *Service) rebindMaintenance(r *txn.Record, serialValue any, pkgInfo map[
 		return err
 	}
 	defer release()
-	root, _ := pkgInfo["path"].(string)
-	profileName, _ := pkgInfo["profile"].(string)
+	root, profileName := id.Path, id.Profile
 	client, err := s.Client(root)
 	if err != nil {
 		return err

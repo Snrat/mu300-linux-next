@@ -43,7 +43,7 @@ func asciiFields(b []byte) [][]byte {
 // partition or the TF card). Nothing is written. A boot that needs rebuilding, or FORCE, is refused: a
 // generic (Fusion) package rebuilds boot from the device's own stock files only through Reinstall, as in
 // Python. The result is the plan's boot_check.
-func bootCheck(client *adb.Client, pkg map[string]any, device probe.Device, force bool) (*omap.Map, error) {
+func bootCheck(client *adb.Client, id txn.Package, device probe.Device, force bool) (*omap.Map, error) {
 	value, present := device.Get("slot")
 	if !present {
 		return nil, fault.MissingKey("slot")
@@ -53,7 +53,7 @@ func bootCheck(client *adb.Client, pkg map[string]any, device probe.Device, forc
 	if slot != "a" && slot != "b" {
 		return nil, fault.New(fault.Invalid, "Android slot is unknown / Android 槽位未知")
 	}
-	profileName, _ := pkg["profile"].(string)
+	profileName := id.Profile
 	native := profileName == "u30pro" || profileName == "f50pro"
 	other := "b"
 	if slot == "b" {
@@ -143,7 +143,7 @@ func bootCheck(client *adb.Client, pkg map[string]any, device probe.Device, forc
 		reason = "Rebuild requested for a failed boot / 已选择重建启动镜像以处理启动失败"
 	}
 	if reason != "" {
-		if plan.Truthy(pkg["boot_payload"]) {
+		if id.Generic() {
 			return nil, fault.New(fault.Recovery, "Use Reinstall to rebuild boot from the target device / 请使用重装按本机原厂文件重建启动镜像")
 		}
 		return nil, fault.New(fault.Invalid, "The Go engine does not rebuild the boot of non-generic packages / Go 引擎不重建非通用安装包的启动镜像")
@@ -189,7 +189,7 @@ func (s *Service) trialBoot(ctx *txn.Context) (bool, error) {
 	info := mapOf(mapOf(r.Data["plan"])["boot_check"])
 	if mapOf(r.Data["plan"])["boot_check"] == nil {
 		// a record planned without a boot check
-		checked, err := bootCheck(e.client, mapOf(r.Data["package"]), actual, false)
+		checked, err := bootCheck(e.client, r.Package, actual, false)
 		if err != nil {
 			return false, err
 		}
@@ -211,7 +211,7 @@ func (s *Service) trialBoot(ctx *txn.Context) (bool, error) {
 	if err := ctx.Stage("prepare", "running", nil); err != nil {
 		return false, err
 	}
-	root, _ := mapOf(r.Data["package"])["path"].(string)
+	root := r.Package.Path
 	p, err := OpenPackage(root)
 	if err != nil {
 		return false, err

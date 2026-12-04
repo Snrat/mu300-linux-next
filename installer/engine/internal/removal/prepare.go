@@ -14,6 +14,7 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyjson"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 )
 
 // PreservationUnavailable is uninstall_growth.PreservationUnavailable: Android data cannot be kept, and
@@ -29,7 +30,7 @@ func (e *PreservationUnavailable) Error() string { return e.Reason }
 type Request struct {
 	Client  *adb.Client
 	Device  probe.Device
-	Package map[string]any // the inspected package
+	Package txn.Package // the inspected package
 	// Recovery holds the device locks while a proven installation's pending journal is replayed.
 	Recovery func() (func(), error)
 	Notice   func(code string)
@@ -80,7 +81,7 @@ func Prepare(r Request) (*Plan, error) {
 		root = evidence.Root{N: part.N, Name: part.Name, Start: part.Start, End: part.End}
 	}
 	slotText, _ := device.Value("slot").(string)
-	profileName, _ := r.Package["profile"].(string)
+	profileName := r.Package.Profile
 	proof, err := evidence.Installation{Client: c, Storage: inventory, Slot: slotText,
 		Native:  profileName == "u30pro" || profileName == "f50pro",
 		ReadGPT: func() (*gpt.Space, error) { return probe.ReadGPT(c, inventory) }, Recovery: r.Recovery,
@@ -110,7 +111,7 @@ func Prepare(r Request) (*Plan, error) {
 	// every removal, an authorized reset included, boots this one-shot image: a missing package file or
 	// an unusable stock boot stops here, and says nothing about whether Android data can be kept
 	slot := strings.TrimPrefix(slotText, "_")
-	if r.Package["boot_payload"] == nil {
+	if !r.Package.Generic() {
 		return nil, fault.New(fault.Invalid, "The Go engine removes installations of generic packages only / Go 引擎只卸载通用安装包的安装")
 	}
 	template, err := ReadStockBoot(c, slot)
@@ -152,7 +153,7 @@ func Prepare(r Request) (*Plan, error) {
 				if err := Eligible(device, volume); err != nil {
 					return err
 				}
-				found, err := GrowthTools(stringOf(r.Package["path"]), text(volume, "filesystem"))
+				found, err := GrowthTools(r.Package.Path, text(volume, "filesystem"))
 				if err != nil {
 					return err
 				}
