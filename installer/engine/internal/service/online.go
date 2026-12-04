@@ -249,7 +249,7 @@ func (o *onlineShrink) checkGenericStorage() error {
 	if err != nil {
 		return err
 	}
-	a, err := NewAndroid(c, installHost{o.ctx, c, nil}, root, installArgs(r))
+	a, err := NewAndroid(o.ctx, c, nil, root, installArgs(r))
 	if err != nil {
 		return err
 	}

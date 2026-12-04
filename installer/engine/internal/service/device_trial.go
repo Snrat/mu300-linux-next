@@ -97,7 +97,7 @@ else
     exit 1
 fi
 `
-	if _, err := a.Host.Action("misc-trial", func() (any, error) { return a.Run(body, "") }); err != nil {
+	if _, err := a.Action("misc-trial", func() (any, error) { return a.Run(body, "") }); err != nil {
 		return err
 	}
 	// the device restarts into OpenWrt once; the default boot settings are unchanged

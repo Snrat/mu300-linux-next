@@ -34,7 +34,7 @@ func nativeAndroid(ctx *txn.Context, c *adb.Client) (*Android, *Package, error) 
 	if err != nil {
 		return nil, nil, err
 	}
-	a, err := NewAndroid(c, installHost{ctx, c, nil}, root, installArgs(r))
+	a, err := NewAndroid(ctx, c, nil, root, installArgs(r))
 	return a, p, err
 }
 

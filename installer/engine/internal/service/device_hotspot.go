@@ -125,7 +125,7 @@ func (a *Android) settings(imageMiB int, mode, kernel string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := a.Host.NoteHotspot(plan); err != nil {
+	if err := a.NoteHotspot(plan); err != nil {
 		return "", err
 	}
 	ssid, key := plan.SSID, plan.Key

@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/plan"
@@ -21,52 +20,45 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 )
 
-// installHost gives the MU300 installation the operation's record (the backend adapter's GUI hooks).
-type installHost struct {
-	ctx    *txn.Context
-	client *adb.Client
-	device probe.Device // the record's device, for the backup
-}
+func (a *Android) Boundary() error { return a.ctx.Boundary() }
 
-func (h installHost) Boundary() error { return h.ctx.Boundary() }
+func (a *Android) Stage(stage string) error { return a.ctx.Stage(stage, "running", nil) }
 
-func (h installHost) Stage(stage string) error { return h.ctx.Stage(stage, "running", nil) }
-
-// Reboot is adapter.reboot: the record waits for the device before the restart is requested.
-func (h installHost) Reboot() error {
+// recordRestart is adapter.reboot: the record waits for the device before the restart is requested.
+func (a *Android) recordRestart() error {
 	stage := "openwrt_boot"
-	if plan.Truthy(mapOf(h.ctx.Record.Data["plan"])["two_stage"]) {
+	if plan.Truthy(mapOf(a.ctx.Record.Data["plan"])["two_stage"]) {
 		stage = "android_boot"
 	}
-	return h.ctx.Stage(stage, "waiting_device", map[string]any{"reboot_manually": false})
+	return a.ctx.Stage(stage, "waiting_device", map[string]any{"reboot_manually": false})
 }
 
-func (h installHost) Action(name string, op func() (any, error)) (any, error) {
-	return h.ctx.Effect(name, false, op)
+func (a *Android) Action(name string, op func() (any, error)) (any, error) {
+	return a.ctx.Effect(name, false, op)
 }
 
-func (h installHost) Transfer(name string, done, total int64, since time.Time) {
-	h.ctx.Transfer(name, done, total, since)
+func (a *Android) Transfer(name string, done, total int64, since time.Time) {
+	a.ctx.Transfer(name, done, total, since)
 }
 
-func (h installHost) Log(message string) {
+func (a *Android) Log(message string) {
 	if message = strings.TrimRight(message, "\n"); message != "" {
-		h.ctx.Log(message, "info", "installer")
+		a.ctx.Log(message, "info", "installer")
 	}
 }
 
-func (h installHost) ApproveModel(model, board, platform, name string, warning *profile.Warning) error {
-	actual := deviceOf(h.ctx.Record)
+func (a *Android) ApproveModel(model, board, platform, name string, warning *profile.Warning) error {
+	actual := deviceOf(a.ctx.Record)
 	actual.Set("model", model)
 	actual.Set("board", board)
 	actual.Set("platform", platform)
 	actual.Set("profile", name)
 	actual.Set("model_mismatch", warning)
-	return requireApproval(h.ctx.Record, actual)
+	return requireApproval(a.ctx.Record, actual)
 }
 
-func (h installHost) ValidatePlan(target string, wipe bool, capacity int64, gapStart *int64) error {
-	decided := mapOf(h.ctx.Record.Data["plan"])
+func (a *Android) ValidatePlan(target string, wipe bool, capacity int64, gapStart *int64) error {
+	decided := mapOf(a.ctx.Record.Data["plan"])
 	if target != decided["target"] || wipe != plan.Truthy(decided["wipe"]) ||
 		fmt.Sprint(capacity) != fmt.Sprint(normalize(decided["openwrt_bytes"])) ||
 		gapStart != nil && fmt.Sprint(*gapStart) != fmt.Sprint(normalize(decided["gap_start"])) {
@@ -77,8 +69,8 @@ func (h installHost) ValidatePlan(target string, wipe bool, capacity int64, gapS
 
 // LegacyBackup is the adapter's backup_legacy: no second device backup; the operation's verified backup
 // is copied, under the installer's names, into legacy-backups/<time>-<CID end> with the storage identity.
-func (h installHost) LegacyBackup(inventory storage.Inventory, serial, slot string) (string, error) {
-	r := h.ctx.Record
+func (a *Android) LegacyBackup(inventory storage.Inventory, serial, slot string) (string, error) {
+	r := a.ctx.Record
 	if serial != mapOf(r.Data["device"])["serial"] {
 		return "", fault.New(fault.Invalid, "Backup device differs from the saved transaction")
 	}
@@ -88,10 +80,10 @@ func (h installHost) LegacyBackup(inventory storage.Inventory, serial, slot stri
 			return "", fault.New(fault.Invalid, "Storage changed since the verified backup / 分区与已校验备份不一致")
 		}
 	}
-	if err := Backup(h.ctx, h.client, h.device); err != nil {
+	if err := Backup(a.ctx, a.Client, a.device); err != nil {
 		return "", err
 	}
-	source := filepath.Join(h.ctx.Directory(), "backup")
+	source := filepath.Join(a.ctx.Directory(), "backup")
 	data, err := os.ReadFile(filepath.Join(source, "checksums.json"))
 	if err != nil {
 		return "", err
@@ -124,14 +116,14 @@ func (h installHost) LegacyBackup(inventory storage.Inventory, serial, slot stri
 			}
 			original[i] = data
 		}
-		updated, err := installationGPT(h.ctx, original)
+		updated, err := installationGPT(a.ctx, original)
 		if err != nil {
 			return "", err
 		}
 		snapshots["gpt-first.bin"], snapshots["gpt-last.bin"] = updated[0], updated[1]
 	}
 	cid := inventory.String("CID")
-	directory := filepath.Join(h.ctx.Directory(), "legacy-backups", time.Now().Format("20060102-150405")+"-"+cid[max(0, len(cid)-8):])
+	directory := filepath.Join(a.ctx.Directory(), "legacy-backups", time.Now().Format("20060102-150405")+"-"+cid[max(0, len(cid)-8):])
 	if err := os.MkdirAll(filepath.Dir(directory), 0o700); err != nil {
 		return "", err
 	}
@@ -153,7 +145,7 @@ func (h installHost) LegacyBackup(inventory storage.Inventory, serial, slot stri
 		newline = "\r\n" // Path.write_text translates newlines there
 	}
 	for _, m := range mapping {
-		if err := h.ctx.Boundary(); err != nil {
+		if err := a.ctx.Boundary(); err != nil {
 			return "", err
 		}
 		expected := sums[m[1]]
@@ -174,12 +166,12 @@ func (h installHost) LegacyBackup(inventory storage.Inventory, serial, slot stri
 	if err := os.WriteFile(filepath.Join(directory, "SHA256SUMS"), []byte(listing.String()), 0o600); err != nil {
 		return "", err
 	}
-	h.ctx.Log("Reused verified computer backups for the compatible installer; no second device backup", "info", "backup")
+	a.ctx.Log("Reused verified computer backups for the compatible installer; no second device backup", "info", "backup")
 	return directory, nil
 }
 
-func (h installHost) NoteHotspot(p Hotspot) error {
-	r := h.ctx.Record
+func (a *Android) NoteHotspot(p Hotspot) error {
+	r := a.ctx.Record
 	hotspot := map[string]any{"source": p.Source, "ssid": p.SSID, "model": p.Model}
 	if p.Source == "generated" {
 		hotspot["ssid_pattern"] = p.SSIDPattern
@@ -190,13 +182,13 @@ func (h installHost) NoteHotspot(p Hotspot) error {
 		secrets["wifi_key"] = p.Key
 		r.Data["secrets"] = secrets
 	}
-	return h.ctx.Store.Save(r)
+	return a.ctx.Store.Save(r)
 }
 
 // Saved is Context.legacy_record: the operation now resumes from the transaction at PATH.
-func (h installHost) Saved(path, phase, token string) error {
+func (a *Android) Saved(path, phase, token string) error {
 	if token != "" {
-		h.ctx.Private = append(h.ctx.Private, token)
+		a.ctx.Private = append(a.ctx.Private, token)
 	}
 	if absolute, err := filepath.Abs(path); err == nil {
 		path = absolute
@@ -204,28 +196,28 @@ func (h installHost) Saved(path, phase, token string) error {
 	if resolved, err := filepath.EvalSymlinks(path); err == nil {
 		path = resolved
 	}
-	h.ctx.Record.Data["legacy"] = path
-	h.ctx.Record.Data["legacy_phase"] = phase
-	return h.ctx.Store.Save(h.ctx.Record)
+	a.ctx.Record.Data["legacy"] = path
+	a.ctx.Record.Data["legacy_phase"] = phase
+	return a.ctx.Store.Save(a.ctx.Record)
 }
 
-func (h installHost) GenericDevice() map[string]any {
-	if device, ok := h.ctx.Record.Data["generic_device"].(map[string]any); ok {
+func (a *Android) GenericDevice() map[string]any {
+	if device, ok := a.ctx.Record.Data["generic_device"].(map[string]any); ok {
 		return device
 	}
 	return nil
 }
 
-func (h installHost) SetGenericDevice(identity map[string]any) error {
-	h.ctx.Record.Data["generic_device"] = identity
-	return h.ctx.Store.Save(h.ctx.Record)
+func (a *Android) SetGenericDevice(identity map[string]any) error {
+	a.ctx.Record.Data["generic_device"] = identity
+	return a.ctx.Store.Save(a.ctx.Record)
 }
 
-func (h installHost) EffectDone(name string) bool {
-	return h.ctx.Record.Done(name)
+func (a *Android) EffectDone(name string) bool {
+	return a.ctx.Record.Done(name)
 }
 
-func (h installHost) Directory() string { return h.ctx.Directory() }
+func (a *Android) Directory() string { return a.ctx.Directory() }
 
 // ordered is VALUE (a record's JSON) with its objects' keys in the order of TEMPLATE (the same data as
 // pyjson decodes it), keys the template lacks after them, sorted.
@@ -334,7 +326,7 @@ func (s *Service) install(ctx *txn.Context, fresh probe.Device) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	a, err := NewAndroid(e.client, installHost{ctx, e.client, device}, root, installArgs(r))
+	a, err := NewAndroid(ctx, e.client, device, root, installArgs(r))
 	if err != nil {
 		return false, err
 	}
@@ -390,7 +382,7 @@ func (s *Service) resume(ctx *txn.Context, method, path string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	a, err := NewAndroid(e.client, installHost{ctx, e.client, nil}, root, installArgs(r))
+	a, err := NewAndroid(ctx, e.client, nil, root, installArgs(r))
 	if err != nil {
 		return false, err
 	}

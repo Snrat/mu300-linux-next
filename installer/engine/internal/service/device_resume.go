@@ -71,7 +71,7 @@ func pythonIndent(value any) ([]byte, error) {
 }
 
 // save is the installer's transaction(): the file replaced through a .tmp, then reported to the record.
-func (l *Legacy) save(host Host) error {
+func (l *Legacy) save(a *Android) error {
 	data, err := pythonIndent(l.Record)
 	if err != nil {
 		return err
@@ -87,7 +87,7 @@ func (l *Legacy) save(host Host) error {
 	if _, ok := l.Record.Get("phase"); !ok {
 		phase = l.text("state")
 	}
-	return host.Saved(l.Path, phase, l.text("token"))
+	return a.Saved(l.Path, phase, l.text("token"))
 }
 
 // ordered converts a pyjson value into omap trees (objects keep their keys' order).
@@ -198,7 +198,7 @@ func (a *Android) bindResumePackage(p *Package, l *Legacy) error {
 	if err := os.Rename(strings.TrimSuffix(snapshot, ".json")+".tmp", snapshot); err != nil {
 		return err
 	}
-	return l.save(a.Host)
+	return l.save(a)
 }
 
 // loadResume is load_resume and validate_resume: the prepared root of this transaction, on the same
@@ -225,7 +225,7 @@ func (a *Android) loadResume(p *Package, inventory storage.Inventory, l *Legacy)
 		return 0, err
 	}
 	marker, _, _ := bytes.Cut(raw, []byte{0})
-	verified := l.text("state") == "installed" || a.Host.EffectDone("root-part-write")
+	verified := l.text("state") == "installed" || a.EffectDone("root-part-write")
 	saved, _ := l.Record.Value("storage").(*omap.Map)
 	if saved == nil {
 		saved = omap.New()
@@ -281,7 +281,7 @@ func Resume(a *Android, p *Package, l *Legacy) error {
 		}
 	}
 	// "Resume installation into the prepared OpenWrt partition"
-	if err := a.Host.Boundary(); err != nil {
+	if err := a.Boundary(); err != nil {
 		return err
 	}
 	if err := a.bindResumePackage(p, l); err != nil {

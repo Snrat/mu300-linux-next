@@ -186,14 +186,14 @@ func (a *Android) freeSpace(p *Package, inventory storage.Inventory, sizeGiB flo
 		a.shrinkMiB = size
 		return false, errNoFreeRange
 	}
-	if err := a.Host.ValidatePlan("GPT unallocated space", false, size*1048576, &offset); err != nil {
+	if err := a.ValidatePlan("GPT unallocated space", false, size*1048576, &offset); err != nil {
 		return false, err
 	}
 	// "Use the unallocated internal storage; Android userdata is preserved"
-	if err := a.Host.Boundary(); err != nil {
+	if err := a.Boundary(); err != nil {
 		return false, err
 	}
-	directory, err := a.Host.LegacyBackup(inventory, a.Serial, a.Slot)
+	directory, err := a.LegacyBackup(inventory, a.Serial, a.Slot)
 	if err != nil {
 		return false, err
 	}

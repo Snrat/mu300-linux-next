@@ -93,7 +93,7 @@ func (a *Android) prepareErase(p *Package, inventory storage.Inventory, live []b
 // reboot restarts Android into the boot stage the installation armed (Android.reboot under the GUI: the
 // record waits for the device first; a lost connection during the request is expected).
 func (a *Android) reboot() error {
-	if err := a.Host.Reboot(); err != nil {
+	if err := a.recordRestart(); err != nil {
 		return err
 	}
 	if _, err := a.Client.Reboot(); err != nil {
@@ -120,17 +120,17 @@ func (a *Android) offlineShrink(p *Package, inventory storage.Inventory) (bool, 
 		return false, err
 	}
 	destructive := encrypted || a.Args.FormatUserdata
-	if err := a.Host.ValidatePlan("userdata shrink", destructive, size*1048576, nil); err != nil {
+	if err := a.ValidatePlan("userdata shrink", destructive, size*1048576, nil); err != nil {
 		return false, err
 	}
 	if !destructive && floorDiv(target, 2) < floorDiv(inventory.Int("SIZE"), 2)-inventory.Int("FREE")+1048576 {
 		return false, fault.New(fault.Invalid, "Android data + 1 GiB reserve does not fit the selected smaller userdata")
 	}
 	// "Shrink userdata offline while preserving Android data" / "Userdata will be formatted"
-	if err := a.Host.Boundary(); err != nil {
+	if err := a.Boundary(); err != nil {
 		return false, err
 	}
-	backup, err := a.Host.LegacyBackup(inventory, a.Serial, a.Slot)
+	backup, err := a.LegacyBackup(inventory, a.Serial, a.Slot)
 	if err != nil {
 		return false, err
 	}

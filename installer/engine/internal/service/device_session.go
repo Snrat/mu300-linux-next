@@ -13,48 +13,11 @@ import (
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/profile"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 )
-
-// Host is what the installation needs of the operation that runs it (the backend's GUI adapter).
-type Host interface {
-	// Boundary stops at a requested cancellation.
-	Boundary() error
-	// Stage moves the record to a running STAGE.
-	Stage(stage string) error
-	// Reboot records that the device restarts into the stage the installation armed (adapter.reboot).
-	Reboot() error
-	// Action runs one device write under the effect ledger (not repeatable once started); the effect
-	// records the operation's result.
-	Action(name string, op func() (any, error)) (any, error)
-	// Transfer reports upload progress.
-	Transfer(name string, done, total int64, since time.Time)
-	// Log writes the installer's own output to the debug log.
-	Log(message string)
-	// ApproveModel requires the saved approval for a model that differs from the package's.
-	ApproveModel(model, board, platform, name string, warning *profile.Warning) error
-	// ValidatePlan stops when the actual target, data wipe, capacity or free-range start (GAPSTART, nil
-	// when not checked) differs from the confirmed plan.
-	ValidatePlan(target string, wipe bool, capacity int64, gapStart *int64) error
-	// LegacyBackup copies the operation's verified computer backup for this installation (named after the
-	// time and the CID) after checking that STORAGE is still the backed-up one; returns its folder.
-	LegacyBackup(storage storage.Inventory, serial, slot string) (string, error)
-	// NoteHotspot records the hotspot decision (and a generated password among the secrets).
-	NoteHotspot(plan Hotspot) error
-	// Saved records the resumable transaction at PATH in the operation's record (its phase; TOKEN is
-	// kept out of logs).
-	Saved(path, phase, token string) error
-	// GenericDevice is the device identity an earlier preparation approved, nil before the first.
-	GenericDevice() map[string]any
-	// SetGenericDevice records the device identity of a generic payload.
-	SetGenericDevice(identity map[string]any) error
-	// EffectDone reports a verified effect of the record.
-	EffectDone(name string) bool
-	// Directory is the operation's folder (its verified backup is the folder backup in it).
-	Directory() string
-}
 
 // Args are the installation's options (adapter.args_for).
 type Args struct {
@@ -75,8 +38,7 @@ type Args struct {
 // transport, and the run.sh wrapper for the package's device scripts.
 type Android struct {
 	Client *adb.Client // the operation's bound transport, root verified
-	Host   Host
-	Root   string // the package
+	Root   string      // the package
 	Args   Args
 
 	Serial, Model, Profile, Slot, Linux string
@@ -89,6 +51,9 @@ type Android struct {
 
 	shrinkMiB int64 // the root size an offline shrink installs, set when no free range holds it
 	resuming  bool  // a resumed two-stage installation
+
+	ctx    *txn.Context // the operation: its record, ledger, stages and log
+	device probe.Device // the record's device, for the computer backup (nil where none is taken)
 }
 
 func tokenHex(n int) string {
@@ -101,8 +66,8 @@ func tokenHex(n int) string {
 
 // NewAndroid selects the device, verifies su, identifies the model and Android slot and makes the
 // staging directory (Android.__init__).
-func NewAndroid(client *adb.Client, host Host, root string, args Args) (*Android, error) {
-	a := &Android{Client: client, Host: host, Root: root, Args: args}
+func NewAndroid(ctx *txn.Context, client *adb.Client, device probe.Device, root string, args Args) (*Android, error) {
+	a := &Android{Client: client, Root: root, Args: args, ctx: ctx, device: device}
 	out, err := client.Call(adb.DefaultTimeout, true, "devices", "-l")
 	if err != nil {
 		return nil, err
@@ -171,7 +136,7 @@ func NewAndroid(client *adb.Client, host Host, root string, args Args) (*Android
 	}
 	name, warning := profile.Android(first, second, pystr.Strip(platform), args.Profile)
 	if warning != nil {
-		if err := host.ApproveModel(first, second, pystr.Strip(platform), name, warning); err != nil {
+		if err := a.ApproveModel(first, second, pystr.Strip(platform), name, warning); err != nil {
 			return nil, err
 		}
 	}
@@ -241,7 +206,7 @@ func (a *Android) Push(local, name string) (string, error) {
 }
 
 func (a *Android) pushChunks(local, remote string) error {
-	return a.Client.PushChunks(local, remote, adb.LongTimeout, adb.Upload{Boundary: a.Host.Boundary, Progress: a.Host.Transfer})
+	return a.Client.PushChunks(local, remote, adb.LongTimeout, adb.Upload{Boundary: a.Boundary, Progress: a.Transfer})
 }
 
 // Put uploads DATA as NAME (through a temporary file named upload).
@@ -297,10 +262,10 @@ func (a *Android) Read(command string, expected int64) ([]byte, error) {
 // (Android.run). With EFFECT it is that ledger effect, at the transfer_install stage.
 func (a *Android) Run(body, effect string) (string, error) {
 	if effect != "" {
-		if err := a.Host.Stage("transfer_install"); err != nil {
+		if err := a.Stage("transfer_install"); err != nil {
 			return "", err
 		}
-		result, err := a.Host.Action(effect, func() (any, error) { return a.Run(body, "") })
+		result, err := a.Action(effect, func() (any, error) { return a.Run(body, "") })
 		out, _ := result.(string)
 		return out, err
 	}
@@ -320,7 +285,7 @@ func (a *Android) Run(body, effect string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	a.Host.Log(out)
+	a.Log(out)
 	return out, nil
 }
 
@@ -341,9 +306,9 @@ func (a *Android) Live() ([]byte, error) {
 // IMAGE's native containers instead (NativeFlash, with the operation's backup).
 func (a *Android) Flash(image, bc []byte) error {
 	sum := sha256.Sum256(image)
-	_, err := a.Host.Action("boot-and-misc-"+hex.EncodeToString(sum[:])[:16], func() (any, error) {
+	_, err := a.Action("boot-and-misc-"+hex.EncodeToString(sum[:])[:16], func() (any, error) {
 		if a.Native {
-			return nil, a.NativeFlash(filepath.Join(a.Host.Directory(), "backup"), image, bc, NativeOptions{})
+			return nil, a.NativeFlash(filepath.Join(a.Directory(), "backup"), image, bc, NativeOptions{})
 		}
 		if _, err := a.Put(image, "boot-desktop.img"); err != nil {
 			return nil, err

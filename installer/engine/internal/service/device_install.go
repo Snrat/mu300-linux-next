@@ -57,7 +57,7 @@ func (a *Android) bindPackage(p *Package) { a.Native = p.IsNative() }
 // preflightNative is preflight_native: the native writer's dry run with the device-bound canonical boot,
 // which backs up all eight boot containers into the operation's backup and checks that the planned ones fit.
 func (a *Android) preflightNative() error {
-	return a.NativeFlash(filepath.Join(a.Host.Directory(), "backup"), a.GenericBase, nil, NativeOptions{DryRun: true})
+	return a.NativeFlash(filepath.Join(a.Directory(), "backup"), a.GenericBase, nil, NativeOptions{DryRun: true})
 }
 
 // file is payload_file: NAME through the manifest's magisk_layout.
@@ -86,7 +86,7 @@ func isFile(path string) bool {
 	return err == nil && info.Mode().IsRegular()
 }
 
-func (a *Android) log(format string, args ...any) { a.Host.Log(fmt.Sprintf(format, args...)) }
+func (a *Android) log(format string, args ...any) { a.Log(fmt.Sprintf(format, args...)) }
 
 // storage is the device's storage inventory (the package's library, root shell).
 func (a *Android) storage(p *Package) (storage.Inventory, error) {
@@ -298,7 +298,7 @@ func (a *Android) prepareGeneric(p *Package, saved *omap.Map) error {
 			return fault.New(fault.Invalid, "Android build or stock boot changed since the preparation step")
 		}
 	}
-	approved := a.Host.GenericDevice()
+	approved := a.GenericDevice()
 	if approved != nil && !sameIdentity(approved, a.VendorIdentity) {
 		return fault.New(fault.Invalid, "Android build or stock boot changed since the preparation step")
 	}
@@ -313,7 +313,7 @@ func (a *Android) prepareGeneric(p *Package, saved *omap.Map) error {
 		return err
 	}
 	if approved == nil {
-		return a.Host.SetGenericDevice(a.VendorIdentity)
+		return a.SetGenericDevice(a.VendorIdentity)
 	}
 	return nil
 }
@@ -386,7 +386,7 @@ func (a *Android) preparePayload(p *Package, tf, withRootfs bool) error {
 // (direct_write): the root write and the boot selection are ledger effects.
 func (a *Android) directWrite(p *Package, inventory storage.Inventory, sectors int64, legacy *Legacy) error {
 	node := inventory.String("ROOT")
-	if !a.Host.EffectDone("root-part-write") {
+	if !a.EffectDone("root-part-write") {
 		settings, err := a.settings(2048, "part", p.kernel())
 		if err != nil {
 			return err
@@ -427,7 +427,7 @@ func (a *Android) directWrite(p *Package, inventory storage.Inventory, sectors i
 	}
 	if legacy != nil {
 		legacy.Record.Set("state", "installed")
-		if err := legacy.save(a.Host); err != nil {
+		if err := legacy.save(a); err != nil {
 			return err
 		}
 	}
@@ -507,11 +507,11 @@ func (a *Android) reinstallPart(p *Package, inventory storage.Inventory) error {
 	if err != nil {
 		return fault.New(fault.Invalid, "invalid literal for int() with base 10: %s", pystr.Repr(pystr.Strip(out)))
 	}
-	if err := a.Host.ValidatePlan(node, false, capacity*512, nil); err != nil {
+	if err := a.ValidatePlan(node, false, capacity*512, nil); err != nil {
 		return err
 	}
 	// "Reinstall erases only the existing OpenWrt partition, including its settings"
-	if err := a.Host.Boundary(); err != nil {
+	if err := a.Boundary(); err != nil {
 		return err
 	}
 	if err := a.preparePayload(p, false, true); err != nil {

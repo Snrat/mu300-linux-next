@@ -61,11 +61,11 @@ func (a *Android) tfCard(p *Package) error {
 	if err != nil {
 		return fault.New(fault.Invalid, "invalid literal for int() with base 10: %s", pystr.Repr(pystr.Strip(out)))
 	}
-	if err := a.Host.ValidatePlan(sd, false, sectors*512, nil); err != nil {
+	if err := a.ValidatePlan(sd, false, sectors*512, nil); err != nil {
 		return err
 	}
 	// "This formats the selected TF partition; its existing data will be erased"
-	if err := a.Host.Boundary(); err != nil {
+	if err := a.Boundary(); err != nil {
 		return err
 	}
 	if err := a.preparePayload(p, true, true); err != nil {
