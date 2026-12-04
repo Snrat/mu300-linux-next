@@ -75,13 +75,18 @@ type Record struct {
 	Device Device
 	// Plan is what the operation decided; nil for an operation without a plan (written as {}).
 	Plan *Plan
-	Data map[string]any
+	// OnlineShrink is an online resize's progress and OnlineFallback the offer of an erase-data plan after
+	// the resize was refused; each nil (absent) until there is one.
+	OnlineShrink   *OnlineShrink
+	OnlineFallback *Offer
+	Data           map[string]any
 }
 
 // shell are the keys the Record's typed fields hold; Data never holds them.
 var shell = map[string]bool{"version": true, "id": true, "created": true, "updated": true, "revision": true,
 	"status": true, "stage": true, "details": true, "stage_started_at": true, "stage_finished_at": true,
-	"completed": true, "effects": true, "unsafe": true, "cancel_requested": true, "error": true, "result": true, "choices": true, "package": true, "device": true, "plan": true}
+	"completed": true, "effects": true, "unsafe": true, "cancel_requested": true, "error": true, "result": true, "choices": true, "package": true, "device": true, "plan": true,
+	"online_shrink": true, "online_fallback": true}
 
 // MarshalJSON writes the record as one object: the shell and the Data keys side by side.
 func (r *Record) MarshalJSON() ([]byte, error) {
@@ -106,6 +111,12 @@ func (r *Record) MarshalJSON() ([]byte, error) {
 	m["device"], m["plan"] = r.Device, r.Plan
 	if r.Plan == nil {
 		m["plan"] = map[string]any{}
+	}
+	if r.OnlineShrink != nil {
+		m["online_shrink"] = r.OnlineShrink
+	}
+	if r.OnlineFallback != nil {
+		m["online_fallback"] = r.OnlineFallback
 	}
 	if r.Details != nil {
 		m["details"] = r.Details
@@ -142,9 +153,25 @@ func number(v any) (float64, bool) {
 	return 0, false
 }
 
-// fromMap is the Record of a decoded transaction.json (format 2) and its device's text (read on its own,
-// to keep the device's key order): an error when its shell is not well formed.
-func fromMap(m map[string]any, device, plan json.RawMessage) (*Record, error) {
+// typedParts are the parts of a transaction.json read into their own types, from their text (the device
+// keeps its key order).
+type typedParts struct {
+	Device         json.RawMessage `json:"device"`
+	Plan           json.RawMessage `json:"plan"`
+	OnlineShrink   json.RawMessage `json:"online_shrink"`
+	OnlineFallback json.RawMessage `json:"online_fallback"`
+}
+
+// strict decodes DATA into V: an error for an unknown key or a value of another type.
+func strict(data json.RawMessage, v any) error {
+	d := json.NewDecoder(bytes.NewReader(data))
+	d.DisallowUnknownFields()
+	return d.Decode(v)
+}
+
+// fromMap is the Record of a decoded transaction.json (format 2) and its typed parts' text: an error when
+// its shell is not well formed.
+func fromMap(m map[string]any, parts typedParts) (*Record, error) {
 	bad := fault.New(fault.Invalid, "Unsupported or damaged transaction / 事务版本不支持或记录损坏")
 	if v, ok := number(m["version"]); !ok || v != Version {
 		return nil, bad
@@ -222,13 +249,19 @@ func fromMap(m map[string]any, device, plan json.RawMessage) (*Record, error) {
 	if r.Package, err = DecodePackage(m["package"]); err != nil {
 		return nil, bad
 	}
-	if len(device) == 0 || json.Unmarshal(device, &r.Device) != nil {
+	if len(parts.Device) == 0 || json.Unmarshal(parts.Device, &r.Device) != nil {
 		return nil, bad
 	}
-	if len(plan) == 0 {
+	if len(parts.Plan) == 0 {
 		return nil, bad
 	}
-	if r.Plan, err = decodePlan(plan); err != nil {
+	if r.Plan, err = decodePlan(parts.Plan); err != nil {
+		return nil, bad
+	}
+	if len(parts.OnlineShrink) > 0 && strict(parts.OnlineShrink, &r.OnlineShrink) != nil {
+		return nil, bad
+	}
+	if len(parts.OnlineFallback) > 0 && strict(parts.OnlineFallback, &r.OnlineFallback) != nil {
 		return nil, bad
 	}
 	for k, v := range m {
@@ -244,14 +277,11 @@ func Decode(data []byte) (*Record, error) {
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.UseNumber()
 	var m map[string]any
-	var raw struct {
-		Device json.RawMessage `json:"device"`
-		Plan   json.RawMessage `json:"plan"`
-	}
-	if err := d.Decode(&m); err != nil || m == nil || json.Unmarshal(data, &raw) != nil {
+	var parts typedParts
+	if err := d.Decode(&m); err != nil || m == nil || json.Unmarshal(data, &parts) != nil {
 		return nil, fault.New(fault.Invalid, "Unsupported or damaged transaction / 事务版本不支持或记录损坏")
 	}
-	return fromMap(m, raw.Device, raw.Plan)
+	return fromMap(m, parts)
 }
 
 // Complete adds NAME to the completed writes, once.

@@ -234,14 +234,11 @@ func (s *Service) startRun(command string, params map[string]any) (any, error) {
 	if err := requireApproval(r, recordDevice(r)); err != nil {
 		return nil, err
 	}
-	if mapOf(r.Data["online_fallback"])["state"] == "awaiting" {
+	if r.OnlineFallback.Awaiting() {
 		return nil, fault.New(fault.Invalid, "Choose whether to prepare an erase-data plan / 请先选择是否准备清空数据的后备计划")
 	}
 	if mapOf(r.Data["expand_reset_offer"])["state"] == "awaiting" {
 		return nil, fault.New(fault.Invalid, "Review the expansion reset choice first / 请先确认扩容是否改为清空数据方案")
-	}
-	if mapOf(r.Data["nv_recovery"])["state"] == "awaiting" {
-		return nil, fault.New(fault.Invalid, "NV recovery is not provided by the Go engine yet / Go 引擎尚未支持 NV 恢复")
 	}
 	if r.Status == "completed" {
 		return txn.Public(r), nil
@@ -387,7 +384,7 @@ func (s *Service) execute(ctx *txn.Context) {
 			return u.run()
 		}
 		decided := r.Plan
-		if decided.ShrinkStrategy == "online-f2fs" && mapOf(r.Data["online_shrink"])["state"] != "verified" {
+		if decided.ShrinkStrategy == "online-f2fs" && r.OnlineShrink.Phase() != "verified" {
 			// Android shrinks its data online first; the committed table needs one reboot
 			err := s.onlineShrink(ctx).run()
 			if fault.Of(err) == fault.Pending {
@@ -492,7 +489,7 @@ func (s *Service) execute(ctx *txn.Context) {
 		code = "capacity_mismatch"
 	}
 	method := r.Choices.Method
-	shrink := mapOf(r.Data["online_shrink"])["state"]
+	shrink := r.OnlineShrink.Phase()
 	retryable := !plan.Truthy(r.Unsafe) || plan.Truthy(r.Data["prepared"]) ||
 		shrink == "prepared" || shrink == "started" || shrink == "gpt-committed" || method == "uninstall" || method == "expand" ||
 		method == "reinstall" && plan.Truthy(r.Data["generic_device"]) && r.Done("root-part-write")
@@ -644,7 +641,7 @@ func (s *Service) prepareTransport(ctx *txn.Context, device probe.Device) error 
 	case "openwrt_boot", "verify_capacity", "uninstall_offline", "expand_offline", "verify_android":
 		return nil
 	}
-	if state := mapOf(r.Data["online_shrink"])["state"]; state == "started" || state == "gpt-committed" {
+	if state := r.OnlineShrink.Phase(); state == "started" || state == "gpt-committed" {
 		return nil
 	}
 	if expected := &r.Device; device.CID != expected.CID || device.Profile != expected.Profile || device.Slot != expected.Slot {

@@ -224,6 +224,8 @@
 - 改写各流程时（G6c），它们的字段逐个从 `Data` 改成有类型的字段，之后可能分组或改名，每次都写进本节。
 - 已改成有类型的字段（G6c-4）：`choices`（`txn.Choices`，D36）、`package`（`txn.Package`，D37）、`device`（`txn.Device`）、`plan`（`txn.Plan`，D38）。读入时严格检查：未知键、类型不对、缺少必需的键，整条记录按损坏处理。
   - `device` 照探测走到的那一档写出对应的键，键序与探测时相同（备份里的 `identity.json` 要逐字节不变）：只列出或未授权时是 `serial`、`readiness`；读到属性后加 `model`、`board`、`system`、`slot`、`root`、`boot_id`；就绪后再加平台、机型配置、存储清单、加密状态、容量，以及按需的 TF 卡、GPT、可回收空间和在线缩容资格。存储清单读回后保持原来的键序，整数仍是整数。
+  - 在线缩容的 `online_shrink`（`txn.OnlineShrink`）和缩容被拒后提供的清空数据计划 `online_fallback`（`txn.Offer`）也有类型，只在有内容时写，键与原来相同。`online_shrink` 的 `reclaimed_headers` 在登记了第一个旧文件系统头之后才写。
+- 不再检查 `nv_recovery`：Go 引擎从不写这个键，只有 Python 后端写过，而格式 1 的记录已不再读取。
 - 6.4、6.6 的规则不变。
 
 ### 6.2 位置与写入

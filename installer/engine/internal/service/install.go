@@ -107,7 +107,7 @@ func (a *Android) checkBackup(inventory storage.Inventory, serial string) ([2][]
 	}
 	// after an online resize the installation starts from today's approved table; the backup remains the
 	// pre-resize baseline for recovery and removal
-	if job, ok := r.Data["online_shrink"]; ok && job != nil && len(mapOf(job)) > 0 {
+	if r.OnlineShrink != nil {
 		if tables, err = installationGPT(a.ctx, tables); err != nil {
 			return tables, err
 		}

@@ -77,7 +77,7 @@ func TestInstallationGPT(t *testing.T) {
 	if err := os.MkdirAll(folder, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	files := map[string]any{}
+	files := map[string]string{}
 	for name, data := range map[string][]byte{"old-first": first, "old-last": last, "new-first": newFirst, "new-last": newLast,
 		"metadata.bin": []byte("keys")} {
 		if err := os.WriteFile(filepath.Join(folder, name), data, 0o600); err != nil {
@@ -85,15 +85,14 @@ func TestInstallationGPT(t *testing.T) {
 		}
 		files[name] = sha(data)
 	}
-	job := map[string]any{"state": "verified", "sectors": json.Number(itoa(sectors)), "new_sectors": json.Number(itoa(newSize)),
-		"files": files}
+	job := &txn.OnlineShrink{State: "verified", Sectors: sectors, NewSectors: newSize, Files: files}
 	inventory := storage.NewInventory()
 	inventory.Set("NODE", "mmcblk0p75")
 	inventory.Set("DISK_SIZE", sectors)
 	inventory.Set("SIZE", newSize)
 	record := &txn.Record{ID: id, Device: txn.Device{Serial: "S1", Readiness: "ready", Storage: inventory},
-		Plan: &txn.Plan{ShrinkStrategy: "online-f2fs", GapStart: txn.Ref(start + newSize)},
-		Data: map[string]any{"online_shrink": job}}
+		Plan:         &txn.Plan{ShrinkStrategy: "online-f2fs", GapStart: txn.Ref(start + newSize)},
+		OnlineShrink: job}
 	ctx := &txn.Context{Store: store, Record: record}
 	got, err := installationGPT(ctx, [2][]byte{first, last})
 	if err != nil || !bytes.Equal(got[0], newFirst) || !bytes.Equal(got[1], newLast) {
@@ -110,9 +109,9 @@ func TestInstallationGPT(t *testing.T) {
 			t.Errorf("%s: %v", what, err)
 		}
 	}
-	job["state"] = "gpt-committed"
+	job.State = "gpt-committed"
 	refused("not verified", "Online resize is not verified")
-	job["state"] = "verified"
+	job.State = "verified"
 	record.Plan.GapStart = txn.Ref(start + newSize + 2048)
 	refused("other gap start", "Installation GPT differs from the verified resize")
 	record.Plan.GapStart = txn.Ref(start + newSize)

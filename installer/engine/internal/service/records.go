@@ -264,8 +264,8 @@ func (s *Service) diagnostics(params map[string]any) (any, error) {
 }
 
 // exportKeys are the parts of a record whose change during an export makes the archive inconsistent.
-var exportKeys = []string{"device", "package", "choices", "plan", "effects", "prepared", "nv_recovery",
-	"online_shrink", "uninstall", "expand", "expand_reset_offer"}
+var exportKeys = []string{"device", "package", "choices", "plan", "effects", "prepared", "online_shrink",
+	"uninstall", "expand", "expand_reset_offer"}
 
 // export writes the record and every file of its folder into a new ZIP at the chosen path, outside the
 // record. A file or record that changes meanwhile fails the export, which leaves no archive behind.
@@ -505,10 +505,9 @@ func (s *Service) onlineFallback(params map[string]any) (any, error) {
 		return nil, err
 	}
 	defer release()
-	prompt := mapOf(r.Data["online_fallback"])
-	nonce, _ := prompt["nonce"].(string)
+	prompt := r.OnlineFallback
 	given, _ := params["nonce"].(string)
-	if prompt["state"] != "awaiting" || params["confirmation"] != "yes" || !constantEqual(given, nonce) {
+	if !prompt.Awaiting() || params["confirmation"] != "yes" || !constantEqual(given, prompt.Nonce) {
 		return nil, fault.New(fault.Invalid, "Confirm the erase-data fallback / 请确认清空 Android 的后备方案")
 	}
 	root, profileName := r.Package.Path, r.Package.Profile
@@ -537,7 +536,7 @@ func (s *Service) onlineFallback(params map[string]any) (any, error) {
 	if actual.CID != device.CID || actual.Slot != device.Slot || actual.Profile != device.Profile {
 		return nil, fault.New(fault.Recovery, "Device changed before fallback / 后备方案前设备身份已变化")
 	}
-	if _, present := r.Data["online_shrink"]; present {
+	if r.OnlineShrink != nil {
 		s.run.client = client
 		unchanged, err := s.onlineShrink(ctx).unchanged(actual)
 		if err != nil {
@@ -554,9 +553,9 @@ func (s *Service) onlineFallback(params map[string]any) (any, error) {
 		return nil, err
 	}
 	r.Plan, r.Choices, r.Device, r.Unsafe = decided, choices, *actual, false
-	prompt["state"] = "confirmed"
-	if job, ok := r.Data["online_shrink"].(map[string]any); ok {
-		job["state"] = "declined"
+	prompt.State = "confirmed"
+	if job := r.OnlineShrink; job != nil {
+		job.State = "declined"
 	}
 	r.Error = nil
 	if err := ctx.Stage("plan", "ready", nil); err != nil {

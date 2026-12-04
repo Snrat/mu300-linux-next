@@ -57,7 +57,7 @@ func (s *Service) onlineShrink(ctx *txn.Context) *onlineShrink {
 
 func (o *onlineShrink) client() *adb.Client { return o.s.run.client }
 
-func (o *onlineShrink) job() map[string]any { return mapOf(o.ctx.Record.Data["online_shrink"]) }
+func (o *onlineShrink) job() *txn.OnlineShrink { return o.ctx.Record.OnlineShrink }
 
 func (o *onlineShrink) save() error { return o.ctx.Store.Save(o.ctx.Record) }
 
@@ -114,7 +114,10 @@ type recoveryFiles struct {
 // readRecoveryFiles is OnlineShrink.files: each recorded file must still have its recorded SHA-256.
 func readRecoveryFiles(ctx *txn.Context) (recoveryFiles, error) {
 	directory := filepath.Join(ctx.Directory(), "online-shrink")
-	recorded := mapOf(mapOf(ctx.Record.Data["online_shrink"])["files"])
+	var recorded map[string]string
+	if j := ctx.Record.OnlineShrink; j != nil {
+		recorded = j.Files
+	}
 	names := make([]string, 0, len(recorded))
 	for name := range recorded {
 		names = append(names, name)
@@ -160,8 +163,8 @@ func listDirectory(dir string) ([]os.DirEntry, error) {
 // installer's backup must hold, from the pre-resize ORIGINAL the main backup keeps for recovery.
 func installationGPT(ctx *txn.Context, original [2][]byte) ([2][]byte, error) {
 	r := ctx.Record
-	j := mapOf(r.Data["online_shrink"])
-	if j["state"] != "verified" {
+	j := r.OnlineShrink
+	if j.Phase() != "verified" {
 		return original, fault.New(fault.Recovery, "Online resize is not verified / 在线缩容尚未校验完成")
 	}
 	files, err := readRecoveryFiles(ctx)
@@ -186,7 +189,7 @@ func installationGPT(ctx *txn.Context, original [2][]byte) ([2][]byte, error) {
 		return original, err
 	}
 	decided := r.Plan
-	if !same(j["sectors"], s.Value("DISK_SIZE")) || !same(j["new_sectors"], s.Value("SIZE")) || decided.ShrinkStrategy != "online-f2fs" ||
+	if j.Sectors != s.Int("DISK_SIZE") || j.NewSectors != s.Int("SIZE") || decided.ShrinkStrategy != "online-f2fs" ||
 		decided.GapStart == nil || *decided.GapStart != data.Start+planInt(s.Value("SIZE")) ||
 		!bytes.Equal(first, files.data["new-first"]) || !bytes.Equal(last, files.data["new-last"]) {
 		return original, fault.New(fault.Recovery, "Installation GPT differs from the verified resize / 安装 GPT 与已校验缩容结果不符")
@@ -202,7 +205,7 @@ func (o *onlineShrink) pair() ([2][]byte, error) {
 	if err != nil {
 		return [2][]byte{}, err
 	}
-	front, tail, sectors := planInt(j["front"]), planInt(j["tail"]), planInt(j["sectors"])
+	front, tail, sectors := j.Front, j.Tail, j.Sectors
 	first, err := o.client().Read(fmt.Sprintf("dd if=/dev/block/%s bs=512 count=%d 2>/dev/null", disk, front), -1)
 	if err != nil {
 		return [2][]byte{}, err
@@ -287,7 +290,7 @@ func (o *onlineShrink) prepare() error {
 		return fault.New(fault.Recovery, "Device changed since online resize planning / 在线缩容计划后的设备身份或几何已变化")
 	}
 	decided := r.Plan
-	openwrt := planInt(decided.OpenWrtBytes)
+	openwrt := decided.OpenWrtBytes
 	if space := actual.GPT; space != nil {
 		for _, g := range space.SafeGaps {
 			if g[1]*512 >= openwrt {
@@ -380,7 +383,7 @@ func (o *onlineShrink) prepare() error {
 	if err != nil {
 		return err
 	}
-	files := map[string]any{}
+	files := map[string]string{}
 	for _, e := range entries {
 		if e.Type().IsRegular() {
 			sum, err := fileSHA256(filepath.Join(o.directory, e.Name()))
@@ -391,13 +394,12 @@ func (o *onlineShrink) prepare() error {
 		}
 	}
 	original := *decided
-	job := map[string]any{"version": 1, "state": "prepared", "front": space.Front, "tail": space.Tail,
-		"sectors": inventory.Int("DISK_SIZE"), "old_blocks": info.Value("blocks"), "uuid": info.Value("uuid"),
-		"boot_id": d.BootID, "original_plan": original, "files": files}
-	for _, k := range target.Keys() {
-		job[k] = target.Value(k)
-	}
-	r.Data["online_shrink"] = job
+	uuid, _ := info.Value("uuid").(string)
+	r.OnlineShrink = &txn.OnlineShrink{Version: 1, State: "prepared", Front: space.Front, Tail: space.Tail,
+		Sectors: inventory.Int("DISK_SIZE"), OldBlocks: planInt(info.Value("blocks")), UUID: uuid, BootID: d.BootID,
+		OriginalPlan: &original, Files: files, NewSectors: planInt(target.Value("new_sectors")),
+		TargetBlocks: planInt(target.Value("target_blocks")), GapStart: planInt(target.Value("gap_start")),
+		AndroidBytes: planInt(target.Value("android_bytes"))}
 	return o.save()
 }
 
@@ -438,7 +440,7 @@ func (o *onlineShrink) stage() error {
 	id := r.ID
 	staged := "/data/local/tmp/online-upload-" + id
 	for _, l := range locals {
-		if o.job()["state"] == "prepared" {
+		if o.job().Phase() == "prepared" {
 			if err := o.ctx.Boundary(); err != nil {
 				return err
 			}
@@ -499,7 +501,7 @@ func (o *onlineShrink) unchanged(actual probe.Device) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if info.Value("available") != true || !same(info.Value("uuid"), j["uuid"]) || !same(info.Value("blocks"), j["old_blocks"]) {
+	if info.Value("available") != true || info.Value("uuid") != j.UUID || planInt(info.Value("blocks")) != j.OldBlocks {
 		return false, nil
 	}
 	pair, err := o.pair()
@@ -532,7 +534,7 @@ func (o *onlineShrink) decision(reason string, beforePrepare bool) error {
 		}
 	}
 	r.Unsafe = false
-	r.Data["online_fallback"] = map[string]any{"state": "awaiting", "nonce": urlsafeToken(24), "reason": reason}
+	r.OnlineFallback = &txn.Offer{State: "awaiting", Nonce: urlsafeToken(24), Reason: reason}
 	if err := o.ctx.Stage("online_fallback", "waiting_user", nil); err != nil {
 		return err
 	}
@@ -554,8 +556,8 @@ type reclaimedHeader struct {
 func (o *onlineShrink) prepareReclaimedGap(actual probe.Device) (probe.Device, error) {
 	r := o.ctx.Record
 	j := o.job()
-	start := planInt(j["gap_start"])
-	end := start + floorDiv(planInt(r.Plan.OpenWrtBytes), 512)
+	start := j.GapStart
+	end := start + floorDiv(r.Plan.OpenWrtBytes, 512)
 	d := &r.Device
 	if actual.CID != d.CID || actual.Slot != d.Slot || actual.Profile != d.Profile {
 		return nil, fault.New(fault.Recovery, "Reclaimed range belongs to a different device / 回收区域设备身份不符")
@@ -564,7 +566,7 @@ func (o *onlineShrink) prepareReclaimedGap(actual probe.Device) (probe.Device, e
 	if space == nil {
 		return nil, fault.MissingKey("gpt")
 	}
-	ledger := mapOf(j["reclaimed_headers"])
+	ledger := j.ReclaimedHeaders
 	if len(ledger) == 0 {
 		for _, g := range space.SafeGaps {
 			if g[0] <= start && end <= g[0]+g[1] {
@@ -578,10 +580,10 @@ func (o *onlineShrink) prepareReclaimedGap(actual probe.Device) (probe.Device, e
 	}
 	s := d.Storage
 	node, _ := s.Value("NODE").(string)
-	sectors := planInt(j["sectors"])
+	sectors := j.Sectors
 	before := [2][]byte{files.data["old-first"], files.data["old-last"]}
 	after := [2][]byte{files.data["new-first"], files.data["new-last"]}
-	first, last, err := online.Candidate(before[0], before[1], sectors, node, planInt(s.Value("SIZE")), planInt(j["new_sectors"]))
+	first, last, err := online.Candidate(before[0], before[1], sectors, node, planInt(s.Value("SIZE")), j.NewSectors)
 	if err != nil {
 		return nil, err
 	}
@@ -613,12 +615,8 @@ func (o *onlineShrink) prepareReclaimedGap(actual probe.Device) (probe.Device, e
 		return nil, err
 	}
 	current := actual.Storage
-	commit, ok := j["commit_boot_id"]
-	if !ok {
-		commit = j["boot_id"]
-	}
 	if start != resized.End+1 || end > old.End+1 || current.Int("START") != resized.Start ||
-		!same(current.Value("SIZE"), j["new_sectors"]) || same(actual.BootID, commit) {
+		current.Int("SIZE") != j.NewSectors || actual.BootID == j.CommittedIn() {
 		return nil, fault.New(fault.Recovery, "Reclaimed range is not outside the rebooted Android mapping / 回收范围尚未脱离重启后的 Android 映射")
 	}
 	var gap *[2]int64
@@ -658,9 +656,8 @@ func (o *onlineShrink) prepareReclaimedGap(actual probe.Device) (probe.Device, e
 		}
 		offset, _ := strconv.ParseInt(key, 10, 64)
 		if _, ok := index[offset]; !ok {
-			kind, _ := mapOf(ledger[key])["kind"].(string)
 			index[offset] = len(headers)
-			headers = append(headers, reclaimedHeader{offset, kind})
+			headers = append(headers, reclaimedHeader{offset, ledger[key].Kind})
 		}
 	}
 	outside := gap == nil || len(headers) == 0
@@ -680,11 +677,11 @@ func (o *onlineShrink) prepareReclaimedGap(actual probe.Device) (probe.Device, e
 	}
 	disk = "/dev/block/" + disk
 	if len(ledger) == 0 {
-		ledger = map[string]any{}
+		ledger = map[string]txn.ReclaimedHeader{}
 	}
-	j["reclaimed_headers"] = ledger
+	j.ReclaimedHeaders = ledger
 	empty := sha(make([]byte, 8192))
-	front, tail := planInt(j["front"]), planInt(j["tail"])
+	front, tail := j.Front, j.Tail
 	readSum := func(at, count int64) string {
 		return fmt.Sprintf(`[ "$(dd if=%s bs=512 skip=%d count=%d 2>/dev/null | sha256sum | cut -d' ' -f1)" = `, disk, at, count)
 	}
@@ -702,7 +699,7 @@ func (o *onlineShrink) prepareReclaimedGap(actual probe.Device) (probe.Device, e
 		digest := sha(raw)
 		if entry, ok := ledger[key]; ok {
 			got, err := fileSHA256(path)
-			if err != nil || got != mapOf(entry)["sha256"] {
+			if err != nil || got != entry.SHA256 {
 				return nil, fault.New(fault.Recovery, "Reclaimed header backup changed / 回收区域文件系统头备份已变化")
 			}
 			saved, err := os.ReadFile(path)
@@ -729,7 +726,7 @@ func (o *onlineShrink) prepareReclaimedGap(actual probe.Device) (probe.Device, e
 			if err := writeSynced(path, raw); err != nil {
 				return nil, err
 			}
-			ledger[key] = map[string]any{"sha256": digest, "kind": h.kind, "bytes": 8192}
+			ledger[key] = txn.ReclaimedHeader{SHA256: digest, Kind: h.kind, Bytes: 8192}
 			if err := o.save(); err != nil {
 				return nil, err
 			}
@@ -739,7 +736,7 @@ func (o *onlineShrink) prepareReclaimedGap(actual probe.Device) (probe.Device, e
 		}
 		bootID := actual.BootID
 		script := "set -eu; set -o pipefail; [ \"$(cat /proc/sys/kernel/random/boot_id)\" = " + pystr.ShlexQuote(bootID) + " ]; " +
-			"[ \"$(cat /sys/class/block/" + node + "/size)\" = " + fmt.Sprint(planInt(j["new_sectors"])) + " ]; " +
+			"[ \"$(cat /sys/class/block/" + node + "/size)\" = " + fmt.Sprint(j.NewSectors) + " ]; " +
 			readSum(0, front) + sha(after[0]) + " ]; " + readSum(tail, sectors-tail) + sha(after[1]) + " ]; " +
 			readSum(h.offset, 16) + digest + " ]; " +
 			fmt.Sprintf("dd if=/dev/zero of=%s bs=4096 seek=%d count=2 conv=notrunc,fsync; ", disk, floorDiv(h.offset, 8)) +
@@ -810,13 +807,13 @@ func connectionError(err error) bool {
 // and the plan continues into the GPT free space.
 func (o *onlineShrink) run() error {
 	r := o.ctx.Record
-	if _, ok := r.Data["online_shrink"]; !ok {
+	if r.OnlineShrink == nil {
 		if err := o.prepare(); err != nil {
 			return err
 		}
 	}
 	j := o.job()
-	if j["state"] == "verified" {
+	if j.State == "verified" {
 		return nil
 	}
 	if err := o.ctx.Stage("online_shrink", "running", nil); err != nil {
@@ -837,14 +834,14 @@ func (o *onlineShrink) run() error {
 	if current.Map == nil {
 		return fault.MissingKey("storage")
 	}
-	geometry := !same(current.Value("SIZE"), original.Value("SIZE")) && !same(current.Value("SIZE"), j["new_sectors"])
+	geometry := !same(current.Value("SIZE"), original.Value("SIZE")) && current.Int("SIZE") != j.NewSectors
 	for _, k := range []string{"NODE", "START", "DISK_SIZE"} {
 		geometry = geometry || !same(current.Value(k), original.Value(k))
 	}
 	if geometry {
 		return fault.New(fault.Recovery, "Online resize kernel partition geometry changed / 在线缩容的内核分区几何不符")
 	}
-	if j["state"] == "started" {
+	if j.State == "started" {
 		active, err := o.lockStatus()
 		if err != nil {
 			return err
@@ -870,22 +867,18 @@ func (o *onlineShrink) run() error {
 	if err != nil {
 		return err
 	}
-	if info.Value("available") != true || !same(info.Value("uuid"), j["uuid"]) {
+	if info.Value("available") != true || info.Value("uuid") != j.UUID {
 		return fault.New(fault.Recovery, "Online resize filesystem identity cannot be verified / 无法确认在线缩容文件系统身份")
 	}
 	blocks := planInt(info.Value("blocks"))
-	newSectors := planInt(j["new_sectors"])
-	if samePair(pair, files.data["new-first"], files.data["new-last"]) && blocks == planInt(j["target_blocks"]) {
-		commit, ok := j["commit_boot_id"]
-		if !ok {
-			commit = j["boot_id"]
-		}
-		if same(actual.BootID, commit) || current.Int("SIZE") != newSectors {
+	newSectors := j.NewSectors
+	if samePair(pair, files.data["new-first"], files.data["new-last"]) && blocks == j.TargetBlocks {
+		if actual.BootID == j.CommittedIn() || current.Int("SIZE") != newSectors {
 			// a resumed commit may have happened in a later Android boot: wait against that boot, not the
 			// original planning boot
-			j["commit_boot_id"] = actual.BootID
+			j.CommitBootID = actual.BootID
 			d.BootID = actual.BootID
-			j["state"] = "gpt-committed"
+			j.State = "gpt-committed"
 			r.Unsafe = false
 			if err := o.save(); err != nil {
 				return err
@@ -911,7 +904,7 @@ func (o *onlineShrink) run() error {
 		if actual, err = o.prepareReclaimedGap(actual); err != nil {
 			return err
 		}
-		gapStart, need := planInt(j["gap_start"]), floorDiv(planInt(r.Plan.OpenWrtBytes), 512)
+		gapStart, need := j.GapStart, floorDiv(r.Plan.OpenWrtBytes, 512)
 		free := false
 		if space := actual.GPT; space != nil {
 			for _, g := range space.SafeGaps {
@@ -921,7 +914,7 @@ func (o *onlineShrink) run() error {
 		if !free {
 			return fault.New(fault.Recovery, "Reclaimed space is not free / 缩容回收范围不是可用空闲区")
 		}
-		j["state"] = "verified"
+		j.State = "verified"
 		r.Device = *actual
 		r.Unsafe = false
 		decided := r.Plan
@@ -936,7 +929,7 @@ func (o *onlineShrink) run() error {
 	}
 	// If Android rebooted before the GPT commit it may have grown F2FS back: a new explicit plan is offered
 	// only after proving everything is unchanged.
-	if !same(actual.BootID, j["boot_id"]) {
+	if actual.BootID != j.BootID {
 		unchanged, err := o.unchanged(actual)
 		if err != nil {
 			return err
@@ -945,7 +938,7 @@ func (o *onlineShrink) run() error {
 			return o.decision("Android restarted before the resized GPT was committed / Android 在缩容 GPT 提交前重启，当前布局未改变", false)
 		}
 	}
-	if blocks != planInt(j["old_blocks"]) && blocks != planInt(j["target_blocks"]) {
+	if blocks != j.OldBlocks && blocks != j.TargetBlocks {
 		return fault.New(fault.Recovery, "Unexpected intermediate F2FS capacity / F2FS 处于无法确认的中间容量")
 	}
 	// a running detached worker must never have its inputs overwritten
@@ -959,7 +952,7 @@ func (o *onlineShrink) run() error {
 		}
 		volume, _ := info.Value("volume").(*omap.Map)
 		source, _ := volume.Value("source").(string)
-		if blocks == planInt(j["old_blocks"]) {
+		if blocks == j.OldBlocks {
 			if _, err := o.client().Shell(o.tool+" probe /data "+pystr.ShlexQuote(source), true, prepareTimeout); err != nil {
 				if fault.Of(err) == fault.Command {
 					return o.decision("Kernel online-resize probe failed / 内核在线缩容能力检查失败: "+err.Error(), false)
@@ -967,13 +960,13 @@ func (o *onlineShrink) run() error {
 				return err
 			}
 		}
-		if j["state"] == "prepared" {
+		if j.State == "prepared" {
 			if err := o.ctx.Boundary(); err != nil {
 				return err
 			}
 		}
 		r.Unsafe = true
-		j["state"] = "started"
+		j.State = "started"
 		if err := o.save(); err != nil {
 			return err
 		}
@@ -982,9 +975,8 @@ func (o *onlineShrink) run() error {
 		if err != nil {
 			return err
 		}
-		command := []string{o.tool, "start", "/data", source, fmt.Sprint(planInt(j["old_blocks"])), fmt.Sprint(planInt(j["target_blocks"])),
-			"/dev/block/" + disk, fmt.Sprint(planInt(j["tail"]) * 512), fmt.Sprint(planInt(j["sectors"]) * 512),
-			fmt.Sprint(j["uuid"]), o.remote}
+		command := []string{o.tool, "start", "/data", source, fmt.Sprint(j.OldBlocks), fmt.Sprint(j.TargetBlocks),
+			"/dev/block/" + disk, fmt.Sprint(j.Tail * 512), fmt.Sprint(j.Sectors * 512), j.UUID, o.remote}
 		quoted := make([]string, len(command))
 		for i, word := range command {
 			quoted[i] = pystr.ShlexQuote(word)
