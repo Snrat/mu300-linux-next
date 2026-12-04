@@ -616,7 +616,7 @@ func backup(svc *service.Service, out *output, serial string, allowUnsigned bool
 	if err != nil {
 		return 0, err
 	}
-	record, err := svc.Store.Create(svc.Package, device, map[string]any{"method": "backup"}, map[string]any{})
+	record, err := svc.Store.Create(svc.Package, device, txn.Choices{Method: "backup"}, map[string]any{})
 	if err != nil {
 		return 0, err
 	}

@@ -1166,5 +1166,23 @@
       ],
       "note": "The installation's Android session takes the device as the operation's probe just found and checked it; desktop/installer.py listed the devices and read the shell user, model, platform and slot again."
     }
+  ],
+  "plan-size-zero": [
+    {
+      "contract": "D36",
+      "absent": "\"kind\": \"(devices|shell|pull)\"",
+      "from": "\"cmd\": \"-l\", \"exit\": 0, \"kind\": \"devices\"",
+      "occurrence": 2,
+      "note": "The choices are checked as a whole before the device is probed: a size that is not a positive number is refused without the plan's probe (the package request's listing and model reads stay); the reference probed the device first."
+    }
+  ],
+  "plan-size-text": [
+    {
+      "contract": "D36",
+      "absent": "\"kind\": \"(devices|shell|pull)\"",
+      "from": "\"cmd\": \"-l\", \"exit\": 0, \"kind\": \"devices\"",
+      "occurrence": 2,
+      "note": "The choices are checked as a whole before the device is probed: a size that is not a positive number is refused without the plan's probe (the package request's listing and model reads stay); the reference probed the device first."
+    }
   ]
 }

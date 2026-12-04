@@ -34,14 +34,22 @@ def apply_rules(name, rules, expected, lines):
     applied: the baseline text the Go engine replaces (in the lines that contain line_contains, when given),
     a pattern masked on both sides where the Go value is not fixed (the boot-content observation then
     compares what the masked bytes hold), baseline observations the Go engine does not make (absent: the
-    lines a pattern finds), or Go observations the reference does not make (extra; checked on their own,
+    lines a pattern finds, from a given line on), or Go observations the reference does not make (extra; checked on their own,
     e.g. image_extensions)."""
     for rule in rules.get(name, []):
         if not re.fullmatch(r'D\d+', rule.get('contract', '')):
             raise ValueError(f'{name}: a difference must name its contract entry')
         if 'absent' in rule:
+            # with from (and occurrence, 1 by default): only from that occurrence of the from line on, e.g.
+            # the second device listing, where a request's own probe began
             pattern = re.compile(rule['absent'])
-            expected = [line for line in expected if not pattern.search(line)]
+            start = 0
+            if 'from' in rule:
+                begin = re.compile(rule['from'])
+                found = [i for i, line in enumerate(expected) if begin.search(line)]
+                occurrence = rule.get('occurrence', 1)
+                start = found[occurrence - 1] if len(found) >= occurrence else len(expected)
+            expected = expected[:start] + [line for line in expected[start:] if not pattern.search(line)]
             continue
         if 'absent_run' in rule:
             # consecutive baseline observations the Go engine does not make: each run of lines matching the

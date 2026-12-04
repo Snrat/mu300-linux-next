@@ -21,6 +21,7 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 )
 
 // Methods are service.METHODS.
@@ -61,24 +62,6 @@ func Truthy(v any) bool {
 		return len(t) > 0
 	}
 	return true
-}
-
-// Size is choices["size_gib"] as plan_install accepts it: an int or float (not a bool), finite and
-// positive; OK false otherwise. Absent, it is 4.
-func Size(choices map[string]any) (float64, bool) {
-	v, present := choices["size_gib"]
-	if !present {
-		return 4, true
-	}
-	n, ok := v.(json.Number)
-	if !ok {
-		return 0, false
-	}
-	f, err := strconv.ParseFloat(n.String(), 64)
-	if err != nil || math.IsInf(f, 0) || math.IsNaN(f) || f <= 0 {
-		return 0, false
-	}
-	return f, true
 }
 
 // SizeBytes is math.ceil(size*1024/4)*4*(1 << 20).
@@ -348,18 +331,14 @@ func floorDiv(a, b int64) int64 {
 
 // NeedsOnlineInspection is the dispatcher's condition for reading the online eligibility before
 // planning: a new partition with no safe GPT gap large enough, no erase requested.
-func NeedsOnlineInspection(device probe.Device, choices map[string]any) bool {
+func NeedsOnlineInspection(device probe.Device, choices txn.Choices) bool {
 	// The backend inspects before plan_install checks readiness, and fails with KeyError: 'storage' on a
 	// device that is not ready; the engine leaves it to plan_install's "Device is not ready" (D22).
-	if device.Value("readiness") != "ready" || choices["method"] != "part" || device.Value("existing") == true || Truthy(choices["wipe"]) ||
-		choices["shrink_strategy"] == "format" {
+	if device.Value("readiness") != "ready" || choices.Method != "part" || device.Value("existing") == true || choices.Wipe ||
+		choices.ShrinkStrategy == "format" {
 		return false
 	}
-	size, ok := Size(choices)
-	if !ok {
-		return false
-	}
-	need := int64(math.Ceil(size*256)) * 4194304
+	need := int64(math.Ceil(choices.Size()*256)) * 4194304
 	if space, ok := device.Value("gpt").(*gpt.Space); ok {
 		for _, g := range space.SafeGaps {
 			if g[1]*512 >= need {
@@ -371,8 +350,8 @@ func NeedsOnlineInspection(device probe.Device, choices map[string]any) bool {
 }
 
 // Install is plan_install for the MU300 family (the userdata image method was removed: D8).
-func Install(pkg map[string]any, device probe.Device, choices map[string]any) (*omap.Map, error) {
-	method, _ := choices["method"].(string)
+func Install(pkg map[string]any, device probe.Device, choices txn.Choices) (*omap.Map, error) {
+	method := choices.Method
 	if !known(method) {
 		return nil, fault.New(fault.Invalid, "Unknown installation method")
 	}
@@ -390,16 +369,10 @@ func Install(pkg map[string]any, device probe.Device, choices map[string]any) (*
 		return nil, fault.New(fault.Invalid, "The userdata image installation was removed; choose an independent partition or a TF card / "+
 			"userdata 镜像安装方式已移除，请选择独立分区或 TF 卡")
 	}
-	size, ok := Size(choices)
-	if !ok {
-		return nil, fault.New(fault.Invalid, "Size must be a positive number / 容量必须为正数")
-	}
-	sizeBytes := SizeBytes(size)
-	grow := any(true)
+	sizeBytes := SizeBytes(choices.Size())
+	grow := true
 	if method == "part" || method == "reinstall" {
-		if v, present := choices["grow"]; present {
-			grow = v
-		}
+		grow = choices.Grows()
 	}
 	userdata := intValue(device.Value("userdata_bytes"))
 	plan := omap.Of("method", method, "wipe", false, "two_stage", false, "openwrt_bytes", sizeBytes,
@@ -459,7 +432,7 @@ func Install(pkg map[string]any, device probe.Device, choices map[string]any) (*
 		}
 		reason := online.Value("reason")
 		available := Truthy(online.Value("available"))
-		if available && !Truthy(choices["wipe"]) && choices["shrink_strategy"] != "format" {
+		if available && !choices.Wipe && choices.ShrinkStrategy != "format" {
 			geometry, err := Allocation(device, sizeBytes)
 			if err == nil {
 				for _, k := range geometry.Keys() {
@@ -475,7 +448,7 @@ func Install(pkg map[string]any, device probe.Device, choices map[string]any) (*
 			}
 			reason = err.Error()
 		}
-		wipe := device.Value("encrypted") == true || Truthy(choices["wipe"]) || available && Truthy(reason)
+		wipe := device.Value("encrypted") == true || choices.Wipe || available && Truthy(reason)
 		android := userdata - sizeBytes
 		used := userdata - intValue(device.Value("free_bytes"))
 		if android < 2*gib || !wipe && android < used+2*gib {

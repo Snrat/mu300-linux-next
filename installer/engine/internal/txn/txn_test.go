@@ -29,7 +29,7 @@ func TestRecordRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, err := s.Create(map[string]any{"adapter": "mu300"}, map[string]any{"serial": "S1"}, map[string]any{"method": "part"},
+	r, err := s.Create(map[string]any{"adapter": "mu300"}, map[string]any{"serial": "S1"}, Choices{Method: "part"},
 		map[string]any{"method": "part"})
 	if err != nil {
 		t.Fatal(err)
@@ -86,7 +86,7 @@ func TestRecordRoundTrip(t *testing.T) {
 // A started write that is not retry-safe is refused on the next run; a done one is skipped.
 func TestLedger(t *testing.T) {
 	s, _ := Open(t.TempDir())
-	r, _ := s.Create(map[string]any{"adapter": "mu300"}, map[string]any{}, map[string]any{"method": "part"}, map[string]any{})
+	r, _ := s.Create(map[string]any{"adapter": "mu300"}, map[string]any{}, Choices{Method: "part"}, map[string]any{})
 	ctx := &Context{Store: s, Record: r}
 	r.Effects["root"] = &Effect{State: "started", Time: Now()}
 	if _, err := ctx.Effect("root", false, func() (any, error) { t.Fatal("ran"); return nil, nil }); fault.Of(err) != fault.Recovery {

@@ -237,7 +237,7 @@ func recordDevice(r *txn.Record, fresh probe.Device) (probe.Device, error) {
 func (s *Service) install(ctx *txn.Context, fresh probe.Device) (bool, error) {
 	e := &s.run
 	r := ctx.Record
-	method, _ := mapOf(r.Data["choices"])["method"].(string)
+	method := r.Choices.Method
 	rootDone := r.Done("root-part-write")
 	resumable := method == "reinstall" && plan.Truthy(mapOf(r.Data["package"])["boot_payload"]) && plan.Truthy(r.Data["generic_device"]) && rootDone
 	for name := range r.Effects {
@@ -270,13 +270,10 @@ func (s *Service) install(ctx *txn.Context, fresh probe.Device) (bool, error) {
 
 // installArgs are adapter.args_for's options of RECORD.
 func installArgs(r *txn.Record) Args {
-	choices := mapOf(r.Data["choices"])
-	grow, present := choices["grow"]
-	args := Args{GrowFS: !present || plan.Truthy(grow), FormatUserdata: plan.Truthy(mapOf(r.Data["plan"])["wipe"])}
+	args := Args{GrowFS: r.Choices.Grows(), FormatUserdata: plan.Truthy(mapOf(r.Data["plan"])["wipe"])}
 	args.Serial, _ = mapOf(r.Data["device"])["serial"].(string)
 	args.WifiKey, _ = mapOf(r.Data["secrets"])["wifi_key"].(string)
-	args.SSID, _ = choices["hotspot_ssid"].(string)
-	args.APN, _ = choices["apn"].(string)
+	args.SSID, args.APN = r.Choices.HotspotSSID, r.Choices.APN
 	args.Extensions = stagedExtensions(r.Data["extensions"])
 	args.Profile, _ = mapOf(r.Data["package"])["profile"].(string)
 	return args

@@ -168,7 +168,7 @@ func (s *Service) deleteRecord(params map[string]any) (any, error) {
 	if s.recordRunning(id) {
 		return nil, fault.New(fault.Invalid, "This installation record is in use / 此安装记录正在使用，不能删除")
 	}
-	if mapOf(r.Data["choices"])["method"] == "expand" && r.Status != "completed" &&
+	if r.Choices.Method == "expand" && r.Status != "completed" &&
 		(r.Effects["expand-gpt"] != nil || r.Effects["expand-android-growth-arm"] != nil || r.Effects["expand-reset"] != nil) {
 		return nil, fault.New(fault.Recovery, "Finish expansion before deleting its recovery record / 请先完成扩容，再删除所需的恢复记录与备份")
 	}
@@ -557,16 +557,13 @@ func (s *Service) onlineFallback(params map[string]any) (any, error) {
 			return nil, fault.New(fault.Recovery, "Cannot erase an unverified intermediate resize / 无法对未核验的缩容中间状态直接清空")
 		}
 	}
-	choices := map[string]any{}
-	for k, v := range mapOf(r.Data["choices"]) {
-		choices[k] = v
-	}
-	choices["wipe"], choices["shrink_strategy"] = true, "format"
+	choices := r.Choices
+	choices.Wipe, choices.ShrinkStrategy = true, "format"
 	decided, err := plan.Install(pkg, actual, choices)
 	if err != nil {
 		return nil, err
 	}
-	r.Data["plan"], r.Data["choices"], r.Data["device"], r.Unsafe = plain(decided), choices, plain(actual), false
+	r.Data["plan"], r.Choices, r.Data["device"], r.Unsafe = plain(decided), choices, plain(actual), false
 	prompt["state"] = "confirmed"
 	if job, ok := r.Data["online_shrink"].(map[string]any); ok {
 		job["state"] = "declined"

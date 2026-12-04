@@ -42,7 +42,11 @@ func TestInstallSettings(t *testing.T) {
 		{"a number for a key", "part", map[string]any{"hotspot_ssid": "My AP"}, map[string]any{"hotspot_key": json.Number("12345678")},
 			"", "hotspot_key must be text"},
 	} {
-		key, err := installSettings(c.method, c.choices, c.params)
+		choices, err := requestChoices(c.method, c.choices)
+		key := ""
+		if err == nil {
+			key, err = installSettings(choices, c.params)
+		}
 		if c.err == "" && (err != nil || key != c.key) || c.err != "" && (err == nil || !strings.Contains(err.Error(), c.err)) {
 			t.Errorf("%s: %q %v", c.name, key, err)
 		}

@@ -67,13 +67,15 @@ type Record struct {
 	// Error and Result are null while nil.
 	Error  map[string]any
 	Result map[string]any
-	Data   map[string]any
+	// Choices are the user's choices for the operation.
+	Choices Choices
+	Data    map[string]any
 }
 
 // shell are the keys the Record's typed fields hold; Data never holds them.
 var shell = map[string]bool{"version": true, "id": true, "created": true, "updated": true, "revision": true,
 	"status": true, "stage": true, "details": true, "stage_started_at": true, "stage_finished_at": true,
-	"completed": true, "effects": true, "unsafe": true, "cancel_requested": true, "error": true, "result": true}
+	"completed": true, "effects": true, "unsafe": true, "cancel_requested": true, "error": true, "result": true, "choices": true}
 
 // MarshalJSON writes the record as one object: the shell and the Data keys side by side.
 func (r *Record) MarshalJSON() ([]byte, error) {
@@ -94,7 +96,7 @@ func (r *Record) MarshalJSON() ([]byte, error) {
 	m["version"], m["id"], m["created"], m["updated"], m["revision"] = Version, r.ID, r.Created, r.Updated, r.Revision
 	m["status"], m["stage"], m["completed"], m["effects"] = r.Status, r.Stage, completed, effects
 	m["unsafe"], m["cancel_requested"] = r.Unsafe, r.CancelRequested
-	m["error"], m["result"] = nilMap(r.Error), nilMap(r.Result)
+	m["error"], m["result"], m["choices"] = nilMap(r.Error), nilMap(r.Result), r.Choices
 	if r.Details != nil {
 		m["details"] = r.Details
 	}
@@ -202,6 +204,11 @@ func fromMap(m map[string]any) (*Record, error) {
 			return nil, bad
 		}
 	}
+	choices, err := ParseChoices(m["choices"])
+	if err != nil {
+		return nil, bad
+	}
+	r.Choices = choices
 	for k, v := range m {
 		if !shell[k] {
 			r.Data[k] = v
@@ -393,7 +400,7 @@ func (s *Store) List() []*Record {
 			continue
 		}
 		good := true
-		for _, key := range []string{"device", "package", "choices", "plan"} {
+		for _, key := range []string{"device", "package", "plan"} {
 			_, isMap := r.Data[key].(map[string]any)
 			good = good && isMap
 		}
@@ -401,9 +408,6 @@ func (s *Store) List() []*Record {
 			continue
 		}
 		if _, ok := r.Data["package"].(map[string]any)["adapter"].(string); !ok {
-			continue
-		}
-		if _, ok := r.Data["choices"].(map[string]any)["method"].(string); !ok {
 			continue
 		}
 		records = append(records, r)
@@ -423,10 +427,10 @@ func newID() string {
 }
 
 // Create saves a new ready record for a plan.
-func (s *Store) Create(pkg map[string]any, device any, choices map[string]any, plan any) (*Record, error) {
+func (s *Store) Create(pkg map[string]any, device any, choices Choices, plan any) (*Record, error) {
 	r := &Record{ID: newID(), Created: Now(), Status: "ready", Stage: "plan", Completed: []string{},
-		Effects: map[string]*Effect{},
-		Data:    map[string]any{"device": device, "package": pkg, "choices": choices, "plan": plan}}
+		Effects: map[string]*Effect{}, Choices: choices,
+		Data: map[string]any{"device": device, "package": pkg, "plan": plan}}
 	return r, s.Save(r)
 }
 

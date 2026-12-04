@@ -44,23 +44,8 @@ var apnPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.-]{0,99}$`)
 // hotspot_ssid and apn, and the hotspot password as the parameter hotspot_key, which never enters the
 // choices (it is kept among the record's secrets). Returns that password, "" without a hotspot name. The
 // rules are R2's settings(); the Python backend ignores these options.
-func installSettings(method string, choices, params map[string]any) (string, error) {
-	ssid, apn := "", ""
-	for _, name := range []string{"hotspot_ssid", "apn"} {
-		value, present := choices[name]
-		if !present {
-			continue
-		}
-		text, ok := value.(string)
-		if !ok {
-			return "", fault.New(fault.Invalid, "%s must be text / %s 必须是文本", name, name)
-		}
-		if name == "apn" {
-			apn = text
-		} else {
-			ssid = text
-		}
-	}
+func installSettings(choices txn.Choices, params map[string]any) (string, error) {
+	method, ssid, apn := choices.Method, choices.HotspotSSID, choices.APN
 	key, keyGiven := "", false
 	if value, present := params["hotspot_key"]; present {
 		text, ok := value.(string)
@@ -199,11 +184,11 @@ func (s *Service) Plan(params map[string]any) (any, error) {
 	if !present {
 		return nil, fault.MissingKey("choices")
 	}
-	choices, ok := rawChoices.(map[string]any)
+	request, ok := rawChoices.(map[string]any)
 	if !ok {
 		return nil, fault.New(fault.Attribute, "the choices are not an object")
 	}
-	method, _ := choices["method"].(string)
+	method, _ := request["method"].(string)
 	if s.Package["boot_payload"] != nil && method == "update" {
 		return nil, fault.New(fault.Invalid, "Use Reinstall with this Fusion release / 此融合版请使用重装入口")
 	}
@@ -216,15 +201,20 @@ func (s *Service) Plan(params map[string]any) (any, error) {
 		return nil, fault.MissingKey("serial")
 	}
 	serial, _ := serialValue.(string)
-	if _, present := choices["method"]; !present {
+	if _, present := request["method"]; !present {
 		return nil, fault.MissingKey("method")
 	}
-	// the device settings an installation carries (D28) are checked before the device is probed
-	hotspotKey, err := installSettings(method, choices, params)
+	// the choices as a whole (D36), and the device settings an installation carries (D28), are checked
+	// before the device is probed
+	choices, err := txn.ParseChoices(rawChoices)
 	if err != nil {
 		return nil, err
 	}
-	extensions, err := s.planExtensions(method, choices)
+	hotspotKey, err := installSettings(choices, params)
+	if err != nil {
+		return nil, err
+	}
+	extensions, err := s.planExtensions(choices)
 	if err != nil {
 		return nil, err
 	}
@@ -261,7 +251,7 @@ func (s *Service) Plan(params map[string]any) (any, error) {
 	var bootInfo *omap.Map
 	if method == "boot" {
 		// the installed boot is checked now; the reviewed digest binds the later trial selection to it
-		if bootInfo, err = bootCheck(client, s.Package, device, choices["repair_boot"] == true); err != nil {
+		if bootInfo, err = bootCheck(client, s.Package, device, choices.RepairBoot); err != nil {
 			return nil, err
 		}
 	}
@@ -331,12 +321,11 @@ func (s *Service) noPendingMaintenance(client *adb.Client, device probe.Device, 
 	pending := false
 	for _, item := range s.Store.List() {
 		itemDevice, _ := item.Data["device"].(map[string]any)
-		itemChoices, _ := item.Data["choices"].(map[string]any)
 		if itemDevice["cid"] != device.Value("cid") || item.Status == "completed" {
 			continue
 		}
-		if method != "uninstall" && itemChoices["method"] == "uninstall" && effectDone(item, "uninstall-arm") ||
-			itemChoices["method"] == "expand" && effectDone(item, "expand-gpt") {
+		if method != "uninstall" && item.Choices.Method == "uninstall" && effectDone(item, "uninstall-arm") ||
+			item.Choices.Method == "expand" && effectDone(item, "expand-gpt") {
 			pending = true
 		}
 	}

@@ -1,0 +1,97 @@
+package txn
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
+)
+
+func decoded(t *testing.T, text string) map[string]any {
+	t.Helper()
+	d := json.NewDecoder(strings.NewReader(text))
+	d.UseNumber()
+	var m map[string]any
+	if err := d.Decode(&m); err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+// Every choice has a type; an unknown key or a value of another type is refused (D36).
+func TestParseChoices(t *testing.T) {
+	c, err := ParseChoices(decoded(t, `{"method": "part", "size_gib": 2.5, "wipe": true, "grow": false, "apn": "cmnet",
+		"hotspot_ssid": "AP", "host": "10.0.0.1", "shrink_strategy": "format", "repair_boot": false,
+		"extensions": ["a.zip"], "allow_unsigned_extensions": true}`))
+	if err != nil || c.Method != "part" || c.Size() != 2.5 || !c.Wipe || c.Grows() || c.APN != "cmnet" || c.HotspotSSID != "AP" ||
+		c.Host != "10.0.0.1" || c.ShrinkStrategy != "format" || c.RepairBoot || len(c.Extensions) != 1 || !c.AllowUnsignedExtensions {
+		t.Fatalf("%+v %v", c, err)
+	}
+	if c, err := ParseChoices(decoded(t, `{"method": "tf"}`)); err != nil || c.Size() != 4 || !c.Grows() {
+		t.Fatalf("defaults: %+v %v", c, err)
+	}
+	for text, want := range map[string]string{
+		`{"size_gib": 4}`:                                        "'method'",
+		`{"method": 5}`:                                          "method must be text",
+		`{"method": "part", "size_gib": "4"}`:                    "Size must be a positive number",
+		`{"method": "part", "size_gib": 0}`:                      "Size must be a positive number",
+		`{"method": "part", "size_gib": -1}`:                     "Size must be a positive number",
+		`{"method": "part", "size_gib": 1e400}`:                  "Size must be a positive number",
+		`{"method": "part", "wipe": 1}`:                          "wipe must be true or false",
+		`{"method": "part", "grow": "no"}`:                       "grow must be true or false",
+		`{"method": "boot", "repair_boot": null}`:                "repair_boot must be true or false",
+		`{"method": "part", "apn": 5}`:                           "apn must be text",
+		`{"method": "part", "extensions": "a.zip"}`:              "extensions must list",
+		`{"method": "part", "allow_unsigned_extensions": false}`: "accepts only true",
+		`{"method": "part", "reset_android": true}`:              "Unknown choice / 未知的选项: reset_android",
+	} {
+		_, err := ParseChoices(decoded(t, text))
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", text, err)
+		}
+	}
+	if _, err := ParseChoices([]any{}); fault.Of(err) != fault.Attribute {
+		t.Errorf("not an object: %v", err)
+	}
+}
+
+// The record writes the choices as given: an unchosen option left out, grow's explicit false and the
+// size's text kept; a record whose choices do not parse is not read.
+func TestRecordChoices(t *testing.T) {
+	s, _ := Open(t.TempDir())
+	off := false
+	r, err := s.Create(map[string]any{"adapter": "mu300"}, map[string]any{}, Choices{Method: "part", SizeGiB: "4.0", Grow: &off},
+		map[string]any{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	choices := written(t, s, r.ID)["choices"].(map[string]any)
+	if len(choices) != 3 || choices["method"] != "part" || choices["size_gib"] != 4.0 || choices["grow"] != false {
+		t.Fatalf("written: %v", choices)
+	}
+	data, _ := json.Marshal(r)
+	if !strings.Contains(string(data), `"choices":{"grow":false,"method":"part","size_gib":4.0}`) {
+		t.Errorf("text: %s", data)
+	}
+	back, err := s.Load(r.ID)
+	if err != nil || back.Choices.Size() != 4 || back.Choices.Grows() || back.Choices.SizeGiB != "4.0" {
+		t.Fatalf("loaded: %+v %v", back, err)
+	}
+	if _, inData := back.Data["choices"]; inData {
+		t.Error("choices in Data")
+	}
+	dir, _ := s.Directory(r.ID)
+	m := written(t, s, r.ID)
+	m["choices"] = map[string]any{"method": "part", "other": 1}
+	data, _ = json.Marshal(m)
+	if err := AtomicJSON(dir+"/transaction.json", json.RawMessage(data)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Load(r.ID); fault.Of(err) != fault.Invalid {
+		t.Errorf("unknown choice: %v", err)
+	}
+	if len(s.List()) != 0 {
+		t.Error("listed")
+	}
+}

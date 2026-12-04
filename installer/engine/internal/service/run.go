@@ -191,7 +191,7 @@ func ctxOrEmpty(ctx *txn.Context) *txn.Context {
 }
 
 func canRebootDevice(r *txn.Record) bool {
-	method := mapOf(r.Data["choices"])["method"]
+	method := r.Choices.Method
 	status := r.Status
 	return !plan.Truthy(r.Unsafe) && !plan.Truthy(r.CancelRequested) && r.Stage == "openwrt_boot" &&
 		(status == "waiting_user" || status == "waiting_device") &&
@@ -206,7 +206,7 @@ func requireApproval(r *txn.Record, actual probe.Device) error {
 		return nil
 	}
 	approval := mapOf(r.Data["model_override"])
-	method, _ := mapOf(r.Data["choices"])["method"].(string)
+	method := r.Choices.Method
 	wanted, err := modelFingerprint(mapOf(r.Data["package"]), actual, method)
 	if err != nil {
 		return err
@@ -246,7 +246,7 @@ func (s *Service) startRun(command string, params map[string]any) (any, error) {
 	if path == "" {
 		path = s.PackageRoot
 	}
-	method, _ := mapOf(r.Data["choices"])["method"].(string)
+	method := r.Choices.Method
 	if method == "uninstall" && r.Status == "ready" && planInt(mapOf(r.Data["uninstall"])["version"]) == 1 &&
 		!effectDone(r, "uninstall-arm") {
 		return nil, fault.New(fault.Invalid, "Regenerate the old removal plan to check data preservation / 请重新生成旧版卸载计划，先检查能否保留 Android 数据")
@@ -384,8 +384,8 @@ func (s *Service) execute(ctx *txn.Context) {
 			}
 			defer held.Release()
 		}
-		choices := mapOf(r.Data["choices"])
-		method, _ := choices["method"].(string)
+		choices := r.Choices
+		method := choices.Method
 		if method == "expand" {
 			x, err := s.newExpander(ctx)
 			if err != nil {
@@ -497,7 +497,7 @@ func (s *Service) execute(ctx *txn.Context) {
 	case fault.CapacityMismatch:
 		code = "capacity_mismatch"
 	}
-	method := mapOf(r.Data["choices"])["method"]
+	method := r.Choices.Method
 	shrink := mapOf(r.Data["online_shrink"])["state"]
 	retryable := !plan.Truthy(r.Unsafe) || plan.Truthy(r.Data["prepared"]) ||
 		shrink == "prepared" || shrink == "started" || shrink == "gpt-committed" || method == "uninstall" || method == "expand" ||
@@ -537,7 +537,7 @@ func jsonValue(v any) any {
 // committed is adapter.installation_committed for the MU300 family: final verified effects mean the
 // next restart only verifies, it never replays the installation.
 func committed(r *txn.Record) bool {
-	method := mapOf(r.Data["choices"])["method"]
+	method := r.Choices.Method
 	if plan.Truthy(r.Data["prepared"]) || mapOf(r.Data["plan"])["method"] != method {
 		return false
 	}
@@ -573,7 +573,7 @@ func committed(r *txn.Record) bool {
 // installation itself. PENDING reports an installation the device continues after a reboot.
 func (s *Service) carryOut(ctx *txn.Context) (pending bool, err error) {
 	r := ctx.Record
-	method, _ := mapOf(r.Data["choices"])["method"].(string)
+	method := r.Choices.Method
 	switch method {
 	case "tf", "part", "reinstall", "image", "boot", "update":
 	default:
@@ -671,7 +671,7 @@ func (s *Service) prepareTransport(ctx *txn.Context, device probe.Device) error 
 func (s *Service) waitAndroid(ctx *txn.Context, requireNewBoot bool) (probe.Device, error) {
 	e := &s.run
 	r := ctx.Record
-	method, _ := mapOf(r.Data["choices"])["method"].(string)
+	method := r.Choices.Method
 	for {
 		if err := ctx.Boundary(); err != nil {
 			return nil, err
@@ -727,7 +727,7 @@ func (s *Service) waitAndroid(ctx *txn.Context, requireNewBoot bool) (probe.Devi
 
 func (s *Service) openwrtWaitStage(ctx *txn.Context, problem, connection string) error {
 	r := ctx.Record
-	method := mapOf(r.Data["choices"])["method"]
+	method := r.Choices.Method
 	manual := method != "update" && method != "boot" && !plan.Truthy(r.Data["openwrt_confirmed"]) && !plan.Truthy(r.Data["adb_reboot_requested"])
 	host := managementHost(r)
 	status := "waiting_device"
@@ -755,7 +755,7 @@ func detailsMap(m *omap.Map) map[string]any {
 }
 
 func managementHost(r *txn.Record) string {
-	if host, ok := mapOf(r.Data["choices"])["host"].(string); ok && host != "" {
+	if host := r.Choices.Host; host != "" {
 		return host
 	}
 	return "192.168.77.1"
@@ -855,7 +855,7 @@ func (s *Service) waitOpenWrt(ctx *txn.Context) error {
 		if pending != nil && pending.id == r.ID {
 			host, e.password = pending.host, pending.password
 			ctx.Private = append(ctx.Private, pending.password)
-			mapOf(r.Data["choices"])["host"] = host
+			r.Choices.Host = host
 			r.Data["openwrt_confirmed"] = true
 			if err := s.openwrtWaitStage(ctx, "", ""); err != nil {
 				return err
@@ -959,14 +959,14 @@ func (s *Service) verifyOnce(ctx *txn.Context, host, password string) (bool, err
 	if err != nil {
 		return false, err
 	}
-	choices, decided := mapOf(r.Data["choices"]), mapOf(r.Data["plan"])
-	method := choices["method"]
-	grow := any(true)
+	decided := mapOf(r.Data["plan"])
+	method := r.Choices.Method
+	grow := true
 	if method == "part" || method == "reinstall" {
 		if v, ok := decided["grow"]; ok {
-			grow = v
-		} else if v, ok := choices["grow"]; ok {
-			grow = v
+			grow = plan.Truthy(v)
+		} else {
+			grow = r.Choices.Grows()
 		}
 	}
 	allocated := planInt(decided["openwrt_bytes"])

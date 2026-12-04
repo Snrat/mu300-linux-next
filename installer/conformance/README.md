@@ -265,7 +265,7 @@
 差异表的条目有五种：
 - `baseline`/`go`：把基线里的文字换成 Go 的，可以用 `line_contains` 限定只改哪些行；
 - `pattern`/`replacement`：在两侧同时屏蔽 Go 值不固定的字节（D23）；
-- `absent`：去掉基线里匹配的行，即 Go 不做的观察（D28：用户给了热点名称时不查询 Android 热点）；
+- `absent`：去掉基线里匹配的行，即 Go 不做的观察（D28：用户给了热点名称时不查询 Android 热点）；加 `from`（和 `occurrence`，默认 1）时只去掉从那一行的第几次出现起的匹配行（D36：选包时的列设备保留，计划自己的探测去掉）；
 - `absent_run`：一组正则，去掉基线里依次匹配、连续出现的那几行，别处同样的行照常比较（D34：设备会话不再重新探测）；
 - `extra`：去掉 Go 一侧匹配的行，即参考不做的观察，另行核对（D29：扩展包的上传）；可加 `preceding`。
 
@@ -308,7 +308,7 @@ python3 installer/conformance/golden_diff.py /tmp/before --allow 'path:record:re
 ```
 
 - `--record-go`：第一层相同的场景才重写 Go 基线。
-- `golden_diff.py` 的放行方式：`kind:K`、`added:K`、`removed:K`、`path:K:正则`、`--rename 旧=新`（值必须不变）、`--replace 正则=>文字`。没有放行的差异逐条列出，并让检查失败。
+- `golden_diff.py` 的放行方式：`kind:K`、`added:K`、`removed:K`、`added-match:正则`、`removed-match:正则`、`path:K:正则`、`--rename 旧=新`（值必须不变）、`--replace 正则=>文字`；任何一种前面加 `in:场景,场景:` 就只在这些场景里放行（场景名写错会报错）。没有放行的差异逐条列出，并让检查失败。
 - 反例测试 `tests/test_conformance_compare.py`：
   - 改一条设备命令、一个上传字节，或少一次设备调用，两层都报不同；
   - 改主机侧的文字，第一层相同、第二层报不同；

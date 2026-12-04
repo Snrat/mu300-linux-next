@@ -22,7 +22,7 @@ type resetPrompt struct{ token, fingerprint string }
 // planUninstall is the uninstall branch of the plan command: the removal planned from the device
 // (removal.Prepare). When Android data cannot be kept, the answer asks for an explicit erase-data
 // confirmation instead; the same plan request with its reset_token then plans the reset.
-func (s *Service) planUninstall(params, choices map[string]any, device probe.Device, client *adb.Client,
+func (s *Service) planUninstall(params map[string]any, choices txn.Choices, device probe.Device, client *adb.Client,
 	approval *omap.Map) (any, error) {
 	serial, _ := device.Value("serial").(string)
 	cid, _ := device.Value("cid").(string)
@@ -89,7 +89,7 @@ func (s *Service) pendingRemoval(client *adb.Client, device probe.Device, header
 	var candidates []*txn.Record
 	for _, item := range s.Store.List() {
 		itemDevice, itemPackage := mapOf(item.Data["device"]), mapOf(item.Data["package"])
-		if mapOf(item.Data["choices"])["method"] == "uninstall" && item.Status != "completed" &&
+		if item.Choices.Method == "uninstall" && item.Status != "completed" &&
 			effectDone(item, "uninstall-arm") && itemPackage["adapter"] == s.Package["adapter"] &&
 			itemPackage["profile"] == s.Package["profile"] && same(itemDevice["cid"], device.Value("cid")) &&
 			same(itemDevice["profile"], device.Value("profile")) && same(itemDevice["slot"], device.Value("slot")) {
@@ -162,7 +162,7 @@ func (s *Service) rebindMaintenance(r *txn.Record, serialValue any, pkgInfo map[
 	if err != nil {
 		return err
 	}
-	method, _ := mapOf(r.Data["choices"])["method"].(string)
+	method := r.Choices.Method
 	actual, err := probe.Probe(client.For(serial), probe.Package{Path: root, Profile: profileName}, serial, method, method != "expand")
 	if err != nil {
 		return err

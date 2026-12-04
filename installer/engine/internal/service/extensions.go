@@ -10,6 +10,7 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/extension"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/sig"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 )
 
 // UnsignedExtensionFlag is the command line's option that allows unsigned extension packages; a refusal
@@ -111,31 +112,8 @@ func extensionRecords(selected []Imported) []any {
 // choice extensions (the files) and allow_unsigned_extensions (boolean true or absent). Each one is
 // imported again for the selected package, and at most one of each mutually exclusive group is chosen.
 // Returns what the record keeps, nil when there are none. The Python backend ignores these options.
-func (s *Service) planExtensions(method string, choices map[string]any) ([]any, error) {
-	value, present := choices["extensions"]
-	if !present {
-		return nil, nil
-	}
-	list, ok := value.([]any)
-	files := make([]string, 0, len(list))
-	for _, item := range list {
-		name, isText := item.(string)
-		if !isText || name == "" {
-			ok = false
-			break
-		}
-		files = append(files, name)
-	}
-	if !ok {
-		return nil, fault.New(fault.Invalid, "extensions must list extension package files / extensions 必须列出扩展包文件")
-	}
-	allow := false
-	if raw, given := choices["allow_unsigned_extensions"]; given {
-		if raw != true {
-			return nil, fault.New(fault.Invalid, "allow_unsigned_extensions accepts only true / allow_unsigned_extensions 只接受 true")
-		}
-		allow = true
-	}
+func (s *Service) planExtensions(choices txn.Choices) ([]any, error) {
+	files, allow, method := choices.Extensions, choices.AllowUnsignedExtensions, choices.Method
 	if len(files) == 0 {
 		return nil, nil
 	}

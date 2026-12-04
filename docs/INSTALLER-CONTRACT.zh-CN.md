@@ -204,7 +204,7 @@
 | `hello`、`snapshot`、`list`、`records`、`delete_record` | 记录与状态；`delete_record` 要 `confirmed:true`，运行中或扩容未完成的记录拒绝删除 |
 | `package` | 验签并为所选设备组出产品；`allow_unsigned` 只接受布尔 `true` |
 | `devices`、`adb_connect`、`adb_disconnect` | 设备列表和无线 ADB；不运行设备 shell，不配对，不重启 adb |
-| `probe`、`probe_update`、`plan` | 只读探测和规划；`plan` 可能返回 `confirmation_required`（`format_android`、`model_mismatch`）而不建记录。Go 版的 `plan` 对安装（`part`、`tf`、`reinstall`）另外接受 `choices.hotspot_ssid`、`choices.apn` 和顶层参数 `hotspot_key`（D28），在探测设备之前按 2.4 的规则检查；另外接受 `choices.extensions`（扩展包文件）和 `choices.allow_unsigned_extensions`（D29） |
+| `probe`、`probe_update`、`plan` | 只读探测和规划；`plan` 可能返回 `confirmation_required`（`format_android`、`model_mismatch`）而不建记录。Go 版的 `plan` 对安装（`part`、`tf`、`reinstall`）另外接受 `choices.hotspot_ssid`、`choices.apn` 和顶层参数 `hotspot_key`（D28），在探测设备之前按 2.4 的规则检查；另外接受 `choices.extensions`（扩展包文件）和 `choices.allow_unsigned_extensions`（D29）。`choices` 的键和类型在探测设备之前整体检查（D36） |
 | `start`、`resume`、`retry`、`cancel`、`can_close` | 执行与暂停；`start` 要 `confirmed:true`，并绑定已保存的事务 ID |
 | `verify_openwrt`、`reboot_device` | 只在 `openwrt_boot` 等待时可用 |
 | `online_fallback`、`expand_reset` | 生成新的**未确认**计划，仍要再次 `start` |
@@ -384,6 +384,7 @@
 | D33 | 一套 ADB 调用（G6c-1）。命令行安装器那一套（`desktop/installer.py` 的 `Android.call`）并入引擎的主客户端，设备收到的命令不变。具体变化：①安装器的 root 命令改用核实过的 su，以前固定写 `su -c`；②命令失败时，消息含 stderr 和 stdout，最多 4000 字节，设备脚本在 stdout 里给出的拒绝原因不会丢；③分块推送只有一份实现，超时照各流程原来的值；④九处重启请求共用一种判断，超时 15 秒：命令超时，或连接类错误且提示连接已断开，才算请求已发出；其他失败（如设备未授权）照失败处理，不再在部分流程里被当作已重启 | 两套调用的错误种类、超时和容错各不相同，同一种失败在不同流程里处理不一。以前设备未授权时，有的流程会一直等一次没发出去的重启 |
 | D34 | 安装的设备会话不再重新探测设备（G6c-2）。命令行安装器建会话时会再列一遍设备，读 shell 用户、型号、平台和槽位，共五六条命令；现在直接用执行开始时探测并核对过的结果，只创建暂存目录。型号不符的核准照旧按记录核对 | 执行开始时刚探测并核对过序列号、CID、机型和槽位，第二次查询只是重复，而且用的 `su` 不一定是核实过的那个。对照工具用 `absent_run` 规则只去掉这一段连续命令，别处同样的命令照常比较 |
 | D35 | 两段式安装只用一份记录（G6c-3）。不再把已校验的备份另拷一份到 `legacy-backups/<时间>-<CID>`（连同 `identity.json`、`SHA256SUMS`、`package-manifest.json`），安装前直接核对备份完整、存储未变，并从备份取分区表（在线缩容之后取缩容后的那份）。清除数据的两段式安装把准备信息存进主记录的 `prepared` 字段，取代单独的 `transaction.json` 和记录里的 `legacy`、`legacy_phase`：令牌、存储身份、目标大小、包和设备身份；它不出现在公开快照里。导入记录也不再找、不再重写那份文件 | 一次操作不该有两份记录和两份备份。命令行安装器需要单独的续装文件，引擎有自己的记录，第二份文件只会和主记录不一致。设备上的命令不变 |
+| D36 | 选择（`choices`）有类型（G6c-4）。计划请求的 `choices` 只接受这些键：`method`、`size_gib`、`wipe`、`grow`、`shrink_strategy`、`repair_boot`、`host`、`hotspot_ssid`、`apn`、`extensions`、`allow_unsigned_extensions`。文字项必须是文本，开关必须是 `true` 或 `false`，`size_gib` 必须是有限的正数；不认识的键（例如 `reset_android`）和类型不对的值整体拒绝，而且在探测设备之前拒绝。原来 `size_gib` 不是正数时，引擎先探测设备再报“容量必须为正数”。记录照旧写用户给的值；没选的文字项和关掉的开关不写，`grow` 关掉时写 `false`。`grow` 的值不再原样抄进计划，计划里是布尔值 | Python 后端把 `choices` 原样存进记录，哪个键都收，类型也不查；引擎再按 Python 的真值判断去读，未知或写错的键会被悄悄忽略。原生实现直接拒绝。对照工具：`plan-size-zero`、`plan-size-text` 两个场景用带 `from` 的 `absent` 规则去掉计划自己的探测，选包时的列设备和型号读取照常比较 |
 
 ## 10. 对照工具
 

@@ -90,6 +90,16 @@ class LayerOne(unittest.TestCase):
         # the lone id -u stays expected: a Go run without it differs
         self.assertEqual(compare.layer_one('d', rule, baseline, [line('a'), line('b')])[0], 'different')
 
+    def test_an_absent_rule_may_start_at_an_occurrence(self):
+        line = lambda cmd: compare.dumps({'kind': 'shell', 'cmd': cmd})  # noqa: E731
+        baseline = [line('list'), line('a'), line('list'), line('a'), line('b')]
+        rule = {'d': [{'contract': 'D99', 'absent': '"cmd": "(list|a|b)"', 'from': '"cmd": "list"', 'occurrence': 2}]}
+        self.assertEqual(compare.layer_one('d', rule, baseline, [line('list'), line('a')])[0], 'same')
+        self.assertEqual(compare.layer_one('d', rule, baseline, [line('list')])[0], 'different')
+        rule['d'][0]['occurrence'] = 3
+        # no third listing: nothing is taken away
+        self.assertEqual(compare.layer_one('d', rule, baseline, baseline)[0], 'same')
+
     def test_the_go_only_observations_are_layer_twos(self):
         go = BASELINE + [compare.dumps({'kind': 'stdout', 'line': 'done'}),
                          compare.dumps({'kind': 'exit-code', 'status': 0})]
@@ -159,6 +169,25 @@ class GoldenDiff(unittest.TestCase):
         self.assertEqual(self.run_check(BASELINE + [other], BASELINE, '--allow', 'removed-match:Installer runtime'), 1)
         self.assertEqual(self.run_check(BASELINE, BASELINE + [line], '--allow', 'removed-match:Installer runtime'), 1)
         self.assertEqual(self.run_check(BASELINE, BASELINE + [line], '--allow', 'added-match:Installer runtime'), 0)
+
+    def test_a_scoped_rule_applies_to_its_scenarios_only(self):
+        new = [line for line in BASELINE if json.loads(line).get('kind') != 'shell']
+        self.assertNotEqual(new, BASELINE)
+        self.assertEqual(self.run_check(BASELINE, new, '--allow', 'in:install-gap:removed:shell'), 0)
+        self.assertEqual(self.run_check(BASELINE, new, '--allow', 'in:install-gap,install-gap:removed:shell'), 0)
+        with self.assertRaises(ValueError):
+            self.run_check(BASELINE, new, '--allow', 'in:install-tf:removed:shell')
+        with tempfile.TemporaryDirectory() as folder:
+            before, after = Path(folder) / 'before', Path(folder) / 'after'
+            before.mkdir()
+            after.mkdir()
+            for name in ('install-gap', 'install-tf'):
+                (before / f'{name}.ndjson').write_bytes(('\n'.join(BASELINE) + '\n').encode('utf-8'))
+                (after / f'{name}.ndjson').write_bytes(('\n'.join(new) + '\n').encode('utf-8'))
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(golden_diff.main([str(before), str(after), '--allow', 'in:install-gap:removed:shell']), 1)
+                self.assertEqual(golden_diff.main([str(before), str(after), '--allow',
+                                                   'in:install-gap,install-tf:removed:shell']), 0)
 
     def test_a_device_command_is_never_allowed_by_a_host_rule(self):
         new = changed(BASELINE, 'shell', lambda item: item.update(cmd=item['cmd'] + ' '))

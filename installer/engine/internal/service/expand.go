@@ -29,7 +29,7 @@ import (
 // planExpand is the expand branch of the plan command (expand_space.prepare and persist). When Android
 // data cannot follow, the answer asks for an explicit erase-data confirmation (reset_confirmation yes
 // with the reset_token).
-func (s *Service) planExpand(params, choices map[string]any, device probe.Device, client *adb.Client,
+func (s *Service) planExpand(params map[string]any, choices txn.Choices, device probe.Device, client *adb.Client,
 	approval *omap.Map) (any, error) {
 	serial, _ := device.Value("serial").(string)
 	expected := s.expandReset
@@ -102,7 +102,7 @@ func (s *Service) newExpander(ctx *txn.Context) (*expander, error) {
 	action := stringValue(m["action"])
 	_, wipeBool := decided["wipe"].(bool)
 	_, resetBool := m["reset_authorized"].(bool)
-	if intField(m["version"]) != 1 || m["version"] == nil || mapOf(r.Data["choices"])["method"] != "expand" || decided["method"] != "expand" ||
+	if intField(m["version"]) != 1 || m["version"] == nil || r.Choices.Method != "expand" || decided["method"] != "expand" ||
 		action != "reset" && action != "grow-android-f2fs" && action != "grow-online-ext4" || !wipeBool || !resetBool {
 		return nil, fault.New(fault.Recovery, "Invalid expansion record / 扩容记录无效")
 	}
@@ -986,7 +986,7 @@ func (s *Service) expandResetCommand(params map[string]any) (any, error) {
 	defer release()
 	offer := mapOf(r.Data["expand_reset_offer"])
 	nonce, _ := params["nonce"].(string)
-	if mapOf(r.Data["choices"])["method"] != "expand" || offer["state"] != "awaiting" || params["confirmation"] != "yes" ||
+	if r.Choices.Method != "expand" || offer["state"] != "awaiting" || params["confirmation"] != "yes" ||
 		!constantEqual(nonce, stringValue(offer["nonce"])) {
 		return nil, fault.New(fault.Invalid, "Type yes to prepare the reset expansion plan / 输入 yes 后才能准备清空数据扩容计划")
 	}

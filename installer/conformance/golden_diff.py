@@ -16,6 +16,8 @@ Every difference between the old and the new files must be allowed:
   --allow path:K:REGEX     in observations of kind K, the values at the JSON paths REGEX matches in full
                            (as compare.paths writes them, e.g. record.plan.target or data.result[0].id)
                            may change, appear or disappear
+  --allow in:NAMES:SPEC    SPEC (any of the above) only in the scenarios NAMES (comma-separated), e.g.
+                           in:plan-size-zero,plan-size-text:removed:shell
   --rename OLD=NEW         a key renamed at every depth: applied to the old observations first, so the value
                            must stay the same
   --replace REGEX=>TEXT    a substitution applied to the old lines first (a message reworded)
@@ -149,10 +151,20 @@ def main(argv=None):
     parser.add_argument('--rename', action='append', default=[])
     parser.add_argument('--replace', action='append', default=[])
     args = parser.parse_args(argv)
-    rules = Rules(args.allow, args.rename, args.replace)
     names = sorted({p.stem for p in args.old.glob('*.ndjson')} | {p.stem for p in args.new.glob('*.ndjson')})
+    common, scoped = [], {}
+    for spec in args.allow:
+        if spec.startswith('in:') and spec.count(':') >= 2:
+            _, scenarios, inner = spec.split(':', 2)
+            for scenario in scenarios.split(','):
+                if scenario not in names:
+                    raise ValueError(f'--allow {spec!r}: no scenario {scenario!r}')
+                scoped.setdefault(scenario, []).append(inner)
+        else:
+            common.append(spec)
     problems, changed = [], 0
     for name in names:
+        rules = Rules(common + scoped.get(name, []), args.rename, args.replace)
         old, new = args.old / (name + '.ndjson'), args.new / (name + '.ndjson')
         if not old.is_file():
             print(f'new scenario {name}')
