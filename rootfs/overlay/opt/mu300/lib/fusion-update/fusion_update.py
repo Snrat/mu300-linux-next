@@ -215,22 +215,17 @@ def extension_fetched(root, package, ident, sha256, size, rootfs=None):
     return {'id': ext.id, 'version': ext.version, 'signer': signer}
 
 
-def extension_file(root, package):
-    """A package someone uploaded: integrity, a valid signature (an unsigned one is refused here; mu300-ext
-    --allow-unsigned on the command line is the way for one's own build), and this system."""
-    lib = extension_lib()
-    ext = lib.load_extension(package)
-    signer = lib.check_origin(ext, signers(), module('fusion_signature.py')['verify'],
-                              flag='--allow-unsigned (mu300-ext on the command line)')
-    compatible(ext, system_target(root))
-    return {'id': ext.id, 'version': ext.version, 'name': ext.name, 'signer': signer}
-
-
 def extensions_plan(old, rootfs, out, given=()):
     """A package of every extension installed in OLD for the system in ROOTFS, copied to OUT/<id>.fusion-ext.zip:
     a file the user gave (an unsigned one is their choice; a bad signature is refused), else the kept copy. The
     rest are listed as missing (the catalog's then). Nothing of OLD changes."""
     lib, out = extension_lib(), Path(out)
+    for pending in ('.transaction.json', '.switch.json'):
+        # mu300-ext finishes or undoes it under its lock (at boot, or with its next command); until then the records
+        # do not say which extensions are installed
+        if (Path(old) / EXT_DIR / pending).exists():
+            raise ValueError(f'An extension installation or switch was interrupted (/{EXT_DIR}/{pending}); '
+                             'run mu300-ext install-pending first, which finishes or undoes it')
     records = extension_records(old)
     out.mkdir(parents=True, exist_ok=True)
     if not records and not given:
@@ -309,9 +304,10 @@ def extensions_carry(old, new, staged):
         for stale in (folder / (ident + '.json'), folder / 'packages' / (ident + '.fusion-ext.zip'),
                       folder / 'packages' / (ident + '.fusion-ext.zip.part')):
             stale.unlink(missing_ok=True)
-    # a transaction of the old system's database means nothing to the new one
-    for stale in ('.transaction.json', '.transaction-failed.json'):
+    # a transaction or switch of the old system's database means nothing to the new one
+    for stale in ('.transaction.json', '.transaction-failed.json', '.switch.json', '.switch-failed.json'):
         (folder / stale).unlink(missing_ok=True)
+    shutil.rmtree(folder / '.switch', ignore_errors=True)
     names = {n for r in records.values() for n in r['packages']}
     restored = []
     record = new / UPK_DIR
@@ -716,8 +712,6 @@ def main(argv=None):
     nine.add_argument('--sha256', required=True)
     nine.add_argument('--bytes', type=int, required=True)
     nine.add_argument('--rootfs')
-    twelve = actions.add_parser('extension-file', help='an uploaded package (signed, for this system)')
-    twelve.add_argument('package')
     ten = actions.add_parser('extensions-plan', help="packages of the installed extensions for a new system")
     ten.add_argument('--old', required=True)
     ten.add_argument('--rootfs', required=True)
@@ -749,8 +743,6 @@ def main(argv=None):
             result = extensions_catalog(args.root, args.catalog, args.signature, args.rootfs)
         elif args.action == 'extension-fetched':
             result = extension_fetched(args.root, args.package, args.id, args.sha256, args.bytes, args.rootfs)
-        elif args.action == 'extension-file':
-            result = extension_file(args.root, args.package)
         elif args.action == 'extensions-plan':
             result = extensions_plan(args.old, args.rootfs, args.out, args.given)
         elif args.action == 'extensions-carry':

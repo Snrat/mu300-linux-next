@@ -19,6 +19,7 @@ import io
 import json
 import os
 from pathlib import Path
+import runpy
 import shutil
 import subprocess
 import sys
@@ -35,6 +36,8 @@ HELPER = TOP / 'rootfs/overlay/opt/mu300/lib/fusion-update/fusion_update.py'
 sys.path.insert(0, str(TOP / 'installer'))
 from backend import extension as extlib  # noqa: E402
 from backend import fusion_signature  # noqa: E402
+CATALOG = runpy.run_path(str(TOP / 'installer/backend/fusion_extensions.py'))
+STAGE = runpy.run_path(str(TOP / 'tools/stage-fusion-update.py'))
 
 IMAGE = os.environ.get('MU300_TEST_RUNTIME_IMAGE')
 BUSYBOX = os.environ.get('MU300_TEST_BUSYBOX')
@@ -110,6 +113,43 @@ def build(directory, ident='alpha', packages=None, group='proxy', mutate=None, r
     return path
 
 
+def catalog_entry(path):
+    """The extension catalog's entry of a built package, as tools/fusion-release.py writes it."""
+    ext = extlib.load_extension(path)
+    return {'id': ext.id, 'name': ext.name, 'group': ext.group, 'version': ext.version, 'openwrt': ext.openwrt,
+            'arch': ext.arch, 'platforms': list(ext.platforms), 'file': Path(path).name, 'bytes': Path(path).stat().st_size,
+            'sha256': hashlib.sha256(Path(path).read_bytes()).hexdigest(), 'manifest_sha256': ext.manifest_sha256,
+            'payload_bytes': ext.payload_bytes, 'description': {'zh': ext.name + ' 说明', 'en': ext.description},
+            'sources': [{'name': s['name'], 'url': s['url'], 'license': s['license']} for s in ext.sources]}
+
+
+def write_bundle(path, members):
+    """A ZIP of [(name or ZipInfo, bytes)], every member stored (the layout fusion_extensions.write_bundle writes)."""
+    Path(path).unlink(missing_ok=True)
+    with zipfile.ZipFile(path, 'w') as z:
+        for item, content in members:
+            info = item if isinstance(item, zipfile.ZipInfo) else zipfile.ZipInfo(item, (2026, 12, 10, 0, 0, 0))
+            if not isinstance(item, zipfile.ZipInfo):
+                info.external_attr = 0o644 << 16
+            z.writestr(info, content)
+    return Path(path)
+
+
+def bundle(directory, packages, key, namespace=CATALOG['NAMESPACE'], mutate=None, name=CATALOG['BUNDLE_FILE']):
+    """An extension bundle of the built PACKAGES (named <id>-<version>.fusion-ext.zip), its catalog signed with KEY.
+    `mutate(members)` edits the [(name, bytes)] member list before it is written."""
+    data = CATALOG['build']([catalog_entry(p) for p in packages], '2026-12-10')
+    members = [(CATALOG['CATALOG_FILE'], data), (CATALOG['SIGNATURE_FILE'], ssh_sign(key, data, namespace))]
+    members += [(Path(p).name, Path(p).read_bytes()) for p in sorted(packages, key=lambda p: Path(p).name)]
+    if mutate:
+        mutate(members)
+        return write_bundle(Path(directory) / name, members)
+    target = Path(directory) / name
+    target.unlink(missing_ok=True)
+    CATALOG['write_bundle'](target, data, members[1][1].decode('ascii'), {Path(p).name: p for p in packages})
+    return target
+
+
 def engine(*args, **kwargs):
     return subprocess.run(['docker', *args], **kwargs)
 
@@ -131,13 +171,15 @@ class Container(unittest.TestCase):
         helper = cls.host / 'helper'
         helper.mkdir()
         shutil.copyfile(HELPER, helper / HELPER.name)
-        for name in ('fusion_signature.py', 'fusion_index.py', 'fusion_components.py'):
-            shutil.copyfile(TOP / 'installer/backend' / name, helper / name)
+        for name in STAGE['MODULES']:
+            if name.endswith('.py'):
+                shutil.copyfile(TOP / 'installer/backend' / name, helper / name)
         cls.key = cls.other_key = None
         signers = '# test only\n'
         if shutil.which('ssh-keygen'):
             cls.key, cls.other_key = keygen(cls.host / 'release-key'), keygen(cls.host / 'other-key')
-            signers += 'fusion-test namespaces="mu300-fusion-bundle,%s" %s\n' % (extlib.NAMESPACE, public_line(cls.key))
+            signers += 'fusion-test namespaces="mu300-fusion-bundle,%s,%s" %s\n' % (
+                extlib.NAMESPACE, CATALOG['NAMESPACE'], public_line(cls.key))
         (helper / 'fusion-signers').write_text(signers)
         cls.signers = signers
         engine('run', '-d', '--pull=never', '--platform', 'linux/arm64', '--network', 'none', '--name', cls.name,
@@ -735,6 +777,304 @@ class Signed(Container):
                 last = json.loads(self.read(DIR + '/last-install.json'))
                 self.assertIn('The extension signature is not valid', last['results'][0]['message'])
                 self.assertUnchanged()
+
+
+ALPHA = [('alpha', '1.0-r1'), ('alpha-lib', '2.1-r3')]
+BETA = [('beta', '1.0-r1'), ('alpha-lib', '2.1-r3')]   # shares alpha-lib with Alpha
+ORPH = '/etc/mu300/orphaned-config/etc/config'
+SWITCH = DIR + '/.switch.json'
+
+
+@unittest.skipUnless(IMAGE and BUSYBOX, REASON)
+class Switch(Container):
+    """--switch: the installed extension of the group goes with its configuration, then the new one is installed; a
+    failure, or a switch cut short, puts the old one and its configuration back."""
+
+    def setUp(self):
+        super().setUp()
+        self.sh('rm -rf /etc/config/alpha* /etc/config/beta* /etc/config/other /etc/alpha /etc/beta /etc/shared')
+        # what each package ships under /etc (the fake apk records it in the database)
+        self.sh("printf '/etc/config/alpha\\n/etc/alpha/rules\\n/etc/shared/alpha.conf\\n' > /fake/state/files-alpha && "
+                "printf '/etc/config/alpha-lib\\n' > /fake/state/files-alpha-lib && "
+                "printf '/etc/config/beta\\n/etc/beta/rules\\n' > /fake/state/files-beta && "
+                "printf '/etc/config/other\\n/etc/shared/other.conf\\n' > /fake/state/files-other && "
+                "PATH=/fake-bin:$PATH apk add /x/other-1.0-r1.apk >/dev/null && : > /fake/state/calls")
+        self.alpha = self.package('alpha', packages=ALPHA, filename='alpha-1.0-1.fusion-ext.zip')
+        self.beta = self.package('beta', packages=BETA, filename='beta-1.0-1.fusion-ext.zip')
+        r = self.ext('install', '/pkgs/' + self.alpha.name)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        # the user's configuration: edited, added to, and set aside by an earlier full update
+        self.sh("echo 'user alpha' > /etc/config/alpha && echo 'user rules' > /etc/alpha/rules && "
+                "echo 'user data' > /etc/alpha/subscription && mkdir -p %s /etc/mu300/user-packages && "
+                "echo 'set aside' > %s/alpha && echo 'extra' > %s/alpha-extra && echo 'unrelated' > %s/unrelated && "
+                "printf 'alpha-lib etc/config/alpha-extra\\nother etc/config/unrelated\\n' > /etc/mu300/user-packages/files"
+                % (ORPH, ORPH, ORPH, ORPH))
+        self.configuration = self.alpha_configuration()
+        self.sh(': > /fake/state/calls')
+
+    def exists(self, path):
+        return self.sh('[ -e %s ] || [ -L %s ]' % (path, path), check=False).returncode == 0
+
+    def alpha_configuration(self):
+        files = ['/etc/config/alpha', '/etc/config/alpha-lib', '/etc/alpha/rules', '/etc/alpha/subscription',
+                 ORPH + '/alpha', ORPH + '/alpha-extra']
+        return {f: self.read(f) for f in files}
+
+    def assertAlpha(self):
+        """Alpha as it was before the switch: packages, record, kept package and configuration; nothing of Beta."""
+        self.assertEqual({k: v for k, v in self.installed().items() if k.startswith(('alpha', 'beta'))},
+                         {'alpha': '1.0-r1', 'alpha-lib': '2.1-r3'})
+        rec = self.record('alpha')
+        self.assertEqual((rec['version'], rec['packages']), ('1.0-1', ['alpha', 'alpha-lib']))
+        self.assertIsNone(self.record('beta'))
+        self.assertEqual(self.kept('alpha'), hashlib.sha256(self.alpha.read_bytes()).hexdigest())
+        self.assertEqual(self.sh('ls -A %s' % KEPT).stdout.split(), ['alpha.fusion-ext.zip'])
+        self.assertEqual(self.alpha_configuration(), self.configuration)
+        self.assertEqual(self.read(ORPH + '/unrelated'), 'unrelated\n')
+        for left in (SWITCH, DIR + '/.switch', DIR + '/.switch-failed.json', DIR + '/.transaction.json'):
+            self.assertFalse(self.exists(left), left)
+        self.assertEqual(self.sh('find /etc -name "*.apk-new"').stdout.split(), [])
+
+    def test_without_the_flag_a_group_conflict_refuses_and_check_changes_nothing(self):
+        r = self.ext('install', '/pkgs/' + self.beta.name)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn('Beta cannot be installed together with Alpha (group "proxy"); remove it first: mu300-ext remove alpha, '
+                      'or replace it and delete its configuration: mu300-ext install --switch', r.stderr)
+        self.assertIn('或替换它并删除它的配置', r.stderr)
+        r = self.ext('check', '--switch', '/pkgs/' + self.beta.name)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('Switch / 切换: Alpha 1.0-1 -> Beta 1.0-1\n', r.stdout)
+        # the configuration it would delete: /etc/config files, its own directory and what an update set aside; not
+        # /etc/shared (another package has a file there) and not the configuration of other packages
+        self.assertIn('Alpha is removed and its configuration deleted / 将卸载 Alpha 并删除它的配置: /etc/config/alpha '
+                      '%s/alpha %s/alpha-extra /etc/config/alpha-lib /etc/alpha\n' % (ORPH, ORPH), r.stdout)
+        self.assertEqual([c[c.index('del') - 1:c.index('del') + 1] if 'del' in c else c[c.index('add') - 1:c.index('add') + 1]
+                          for c in self.calls()[-2:]], [['--simulate', 'del'], ['--simulate', 'add']])
+        self.assertAlpha()
+
+    def test_switch_removes_the_old_extension_and_its_configuration(self):
+        r = self.ext('install', '--switch', '/pkgs/' + self.beta.name)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('Switched / 已切换: Alpha 1.0-1 -> Beta 1.0-1; the configuration of Alpha was deleted', r.stdout)
+        self.assertEqual({k: v for k, v in self.installed().items() if k.startswith(('alpha', 'beta', 'other'))},
+                         {'alpha-lib': '2.1-r3', 'beta': '1.0-r1', 'other': '1.0-r1'})
+        self.assertIsNone(self.record('alpha'))
+        rec = self.record('beta')
+        self.assertEqual((rec['version'], rec['packages'], rec['group']), ('1.0-1', ['alpha-lib', 'beta'], 'proxy'))
+        self.assertEqual(self.sh('ls -A %s' % KEPT).stdout.split(), ['beta.fusion-ext.zip'])
+        self.assertEqual(self.kept('beta'), hashlib.sha256(self.beta.read_bytes()).hexdigest())
+        # Alpha's configuration is gone (alpha-lib's default came back with Beta), the rest stays
+        for gone in ('/etc/config/alpha', '/etc/alpha', ORPH + '/alpha', ORPH + '/alpha-extra'):
+            self.assertFalse(self.exists(gone), gone)
+        self.assertEqual(self.read('/etc/config/alpha-lib'), 'alpha-lib 2.1-r3 default\n')
+        self.assertEqual(self.read('/etc/config/beta'), 'beta 1.0-r1 default\n')
+        self.assertEqual(self.read('/etc/config/other'), 'other 1.0-r1 default\n')
+        self.assertEqual(self.read('/etc/shared/other.conf'), 'other 1.0-r1 default\n')
+        self.assertEqual(self.read(ORPH + '/unrelated'), 'unrelated\n')
+        for left in (SWITCH, DIR + '/.switch', DIR + '/.transaction.json'):
+            self.assertFalse(self.exists(left), left)
+        # checked first (Alpha's removal and Beta with Alpha there), then Alpha removed, then Beta in one transaction
+        def step(c):
+            return ('--simulate' in c, 'del' if 'del' in c else 'add')
+        self.assertEqual([step(c) for c in self.calls()],
+                         [(True, 'del'), (True, 'add'), (False, 'del'), (True, 'add'), (False, 'add')])
+        self.assertEqual(self.calls()[2][-2:], ['alpha', 'alpha-lib'])
+        # and Beta is removed like any other extension
+        self.assertEqual(self.ext('remove', 'beta').returncode, 0)
+        self.assertNotIn('alpha-lib', self.installed())
+
+    def test_a_failed_installation_puts_the_old_extension_and_its_configuration_back(self):
+        for mode in ('add-fail-once', 'script-fail-once'):
+            with self.subTest(mode=mode):
+                self.setUp()   # the fake apk leaves a removed package's files behind; real apk does not
+                self.mode(mode)
+                r = self.ext('install', '--switch', '/pkgs/' + self.beta.name)
+                self.assertEqual(r.returncode, 1, r.stdout)
+                self.assertIn('apk could not install Beta', r.stderr)
+                self.assertIn('Alpha 1.0-1 and its configuration are back', r.stderr)
+                self.assertIn('已恢复 Alpha 1.0-1 和它的配置', r.stderr)
+                self.assertIn('Restoring / 正在恢复: Alpha 1.0-1', r.stdout)
+                self.assertAlpha()
+
+    def test_a_failed_removal_changes_nothing(self):
+        self.mode('del-fail')
+        r = self.ext('install', '--switch', '/pkgs/' + self.beta.name)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn('apk could not remove Alpha (exit 1); Alpha and its configuration are as they were', r.stderr)
+        self.assertAlpha()
+
+    def test_no_switch_without_a_kept_package_to_go_back_to(self):
+        self.sh('rm %s/alpha.fusion-ext.zip' % KEPT)   # installed by fusion-1.0.0
+        r = self.ext('install', '--switch', '/pkgs/' + self.beta.name)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn('Alpha 1.0-1 has no kept package to go back to if the switch fails (no kept package), so it is not '
+                      'replaced; install the same version again once to keep it, or remove it first: mu300-ext remove alpha',
+                      r.stderr)
+        self.assertNotIn('del', ' '.join(' '.join(c) for c in self.calls()))
+        self.assertEqual(self.record('alpha')['version'], '1.0-1')
+        self.assertEqual(self.alpha_configuration(), self.configuration)
+
+    def cut_short(self, stage):
+        """The state a switch to Beta leaves when the power goes at STAGE."""
+        alpha = self.record('alpha')
+        beta = extlib.load_extension(self.beta)
+        # what the switch saved (configuration() in mu300-ext)
+        saved = ['/etc/config/alpha', ORPH + '/alpha', ORPH + '/alpha-extra', '/etc/config/alpha-lib', '/etc/alpha']
+        self.sh('mkdir -p %s/.switch/saved' % DIR)
+        for path in saved:
+            self.sh('mkdir -p %s/.switch/saved%s && cp -a %s %s/.switch/saved%s' % (DIR, os.path.dirname(path), path, DIR, path))
+        sw = {'format': 1, 'stage': stage, 'from': alpha, 'saved': saved, 'time': 0,
+              'to': {'id': 'beta', 'name': 'Beta', 'version': '1.0-1', 'manifest_sha256': beta.manifest_sha256}}
+        self.sh("cat > %s <<'EOF'\n%s\nEOF" % (SWITCH, json.dumps(sw)))
+        self.sh('mv %s/alpha.fusion-ext.zip %s/.switch/alpha.fusion-ext.zip' % (KEPT, DIR))
+        if stage != 'saving':
+            self.sh('PATH=/fake-bin:$PATH apk del alpha alpha-lib >/dev/null && rm %s/alpha.json && rm -rf %s'
+                    % (DIR, ' '.join(saved)))
+
+    def test_a_switch_cut_short_is_undone_at_the_next_run(self):
+        for stage in ('saving', 'removing', 'installing'):
+            with self.subTest(stage=stage):
+                self.cut_short(stage)
+                self.assertEqual(self.ext('list').returncode, 0)   # list changes nothing
+                self.assertIsNotNone(self.read(SWITCH))
+                r = self.ext('install-pending')
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertIn('An interrupted switch from alpha to beta is undone', r.stdout)
+                self.assertAlpha()
+
+    def test_a_switch_cut_short_after_the_new_record_only_cleans_up(self):
+        self.assertEqual(self.ext('install', '--switch', '/pkgs/' + self.beta.name).returncode, 0)
+        state = (self.read('/lib/apk/db/installed'), self.world())
+        sw = {'format': 1, 'stage': 'installing', 'from': {'id': 'alpha', 'packages': ['alpha']}, 'saved': ['/etc/config/alpha'],
+              'time': 0, 'to': {'id': 'beta', 'manifest_sha256': self.record('beta')['manifest_sha256']}}
+        self.sh("mkdir -p %s/.switch/saved/etc/config && echo old > %s/.switch/saved/etc/config/alpha && "
+                "cat > %s <<'EOF'\n%s\nEOF" % (DIR, DIR, SWITCH, json.dumps(sw)))
+        self.assertEqual(self.ext('install-pending').returncode, 0)
+        self.assertEqual((self.read('/lib/apk/db/installed'), self.world()), state)
+        self.assertIsNone(self.read('/etc/config/alpha'))
+        for left in (SWITCH, DIR + '/.switch'):
+            self.assertFalse(self.exists(left), left)
+
+    def test_an_unreadable_switch_record_is_kept_and_stops_further_switches(self):
+        self.sh("echo '{\"format\": 1, \"from\": {\"id\": \"alpha\", \"packages\": []}, \"to\": {\"id\": \"beta\"}, "
+                "\"saved\": [\"/etc/../root\"]}' > %s" % SWITCH)
+        r = self.ext('install-pending')
+        self.assertIn('unreadable', r.stderr)
+        self.assertIsNotNone(self.read(DIR + '/.switch-failed.json'))
+        self.assertIsNotNone(self.read('/root/installed.orig'))
+        r = self.ext('install', '--switch', '/pkgs/' + self.beta.name)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn('An earlier switch could not be undone', r.stderr)
+        self.assertEqual(self.record('alpha')['version'], '1.0-1')
+
+
+@unittest.skipUnless(IMAGE and BUSYBOX, REASON)
+class Bundle(Container):
+    """An extension bundle: its signed catalog (verified by fusion-update's helper) and the packages it lists; one is
+    chosen by id and installed like any package. inspect says what a package or a bundle offers this system."""
+
+    def setUp(self):
+        if not self.key or not self.python:
+            self.skipTest('needs ssh-keygen on the host and python3 in the image (an image root, not the base)')
+        super().setUp()
+        self.alpha = self.package('alpha', key=self.key, filename='alpha-1.0-1.fusion-ext.zip')
+        self.beta = self.package('beta', key=self.key, filename='beta-1.0-1.fusion-ext.zip')
+        self.gamma = self.package('gamma', group=None, key=self.key, platforms=['ums9632'], filename='gamma-1.0-1.fusion-ext.zip')
+        self.packages = [self.alpha, self.beta, self.gamma]
+
+    def inspect(self, path, *flags):
+        r = self.ext('inspect', '--json', *flags, '/pkgs/' + path.name)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return json.loads(r.stdout)
+
+    def test_inspect_install_and_switch_from_a_bundle(self):
+        path = bundle(self.host / 'pkgs', self.packages, self.key)
+        found = self.inspect(path)
+        self.assertEqual((found['kind'], found['signer'], found['published'], found['other']),
+                         ('bundle', 'fusion-test', '2026-12-10', 1))
+        self.assertEqual(sorted(found['extensions']), ['alpha', 'beta'])
+        self.assertEqual({k: found['extensions']['alpha'][k] for k in ('name', 'version', 'group', 'installed', 'present', 'conflict')},
+                         {'name': 'Alpha', 'version': '1.0-1', 'group': 'proxy', 'installed': None, 'present': False,
+                          'conflict': None})
+        self.assertEqual(found['file']['bytes'], path.stat().st_size)
+        self.assertEqual(found['target'], {'openwrt': '25.12.6', 'arch': 'aarch64_generic', 'platform': 'ums9620'})
+        self.assertIn('alpha\t1.0-1\tAlpha\tgroup proxy\tnew', self.ext('inspect', '/pkgs/' + path.name).stdout)
+        self.assertEqual(self.calls(), [])
+        r = self.ext('install', '/pkgs/' + path.name, 'alpha', unsigned=False)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('catalog signed by / 扩展合集 2026-12-10，索引签名者: fusion-test', r.stdout)
+        self.assertEqual((self.record('alpha')['signer'], self.kept('alpha')),
+                         ('fusion-test', hashlib.sha256(self.alpha.read_bytes()).hexdigest()))
+        found = self.inspect(path)
+        self.assertEqual((found['extensions']['alpha']['present'], found['extensions']['beta']['conflict']),
+                         (True, {'id': 'alpha', 'name': 'Alpha', 'version': '1.0-1'}))
+        r = self.ext('install', '/pkgs/' + path.name, 'beta', unsigned=False)
+        self.assertIn('Beta cannot be installed together with Alpha', r.stderr)
+        r = self.ext('install', '--switch', '/pkgs/' + path.name, 'beta', unsigned=False)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual((self.record('alpha'), self.record('beta')['version']), (None, '1.0-1'))
+        # an id is needed, and it must be one for this system
+        r = self.ext('install', '/pkgs/' + path.name)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn('Name the extension to install from the bundle', r.stderr)
+        r = self.ext('install', '/pkgs/' + path.name, 'gamma')
+        self.assertEqual(r.returncode, 1)
+        self.assertIn('The bundle has no package of gamma for this system (OpenWrt 25.12.6, aarch64_generic, ums9620)', r.stderr)
+        self.sh('mkdir -p /etc/mu300 && echo u30pro > /etc/mu300/platform')
+        self.assertEqual(sorted(self.inspect(path)['extensions']), ['alpha', 'beta', 'gamma'])
+
+    def test_a_bundle_unlike_its_catalog_is_refused(self):
+        def tamper(members):
+            name, data = members[2]
+            members[2] = (name, data[:100] + bytes([data[100] ^ 1]) + data[101:])
+
+        def directory(members):
+            info = zipfile.ZipInfo('docs/', (2026, 12, 10, 0, 0, 0))
+            info.external_attr = 0o40755 << 16
+            members.append((info, b''))
+        cases = {
+            'tampered': (dict(mutate=tamper), 'SHA-256 of alpha-1.0-1.fusion-ext.zip differs from the bundle catalog'),
+            'unlisted': (dict(mutate=lambda m: m.append(('notes.txt', b'x'))), 'Unlisted file in the bundle: notes.txt'),
+            'missing': (dict(mutate=lambda m: m.pop(3)), 'Listed package is missing from the bundle: beta-1.0-1.fusion-ext.zip'),
+            'nested': (dict(mutate=lambda m: m.append(('more/alpha.zip', b'x'))), 'Unexpected path in the bundle'),
+            'directory': (dict(mutate=directory), 'Unexpected directory in the bundle: docs/'),
+            'unsigned': (dict(mutate=lambda m: m.pop(1)), 'The bundle catalog is not signed'),
+            'stranger': (dict(key=self.other_key), 'The bundle catalog is not valid: '),
+            'purpose': (dict(namespace=extlib.NAMESPACE), 'The bundle catalog is not valid: Signature is for another purpose'),
+        }
+        for label, (kwargs, message) in cases.items():
+            with self.subTest(label):
+                self.setUp()
+                options = dict(kwargs)
+                path = bundle(self.host / 'pkgs', self.packages, options.pop('key', self.key), **options)
+                for command in (['install', '/pkgs/' + path.name, 'alpha'], ['inspect', '/pkgs/' + path.name]):
+                    r = self.ext(*command, unsigned=False)
+                    self.assertEqual(r.returncode, 1, r.stdout)
+                    self.assertIn(message, r.stderr)
+                self.assertEqual(self.calls(), [])
+                self.assertUnchanged()
+                # the release tool's reader refuses it too
+                signers = 'fusion-test namespaces="%s" %s\n' % (CATALOG['NAMESPACE'], public_line(self.key))
+                with self.assertRaises(ValueError):
+                    CATALOG['read_bundle'](path, signers, fusion_signature.verify)
+
+    def test_inspect_a_package(self):
+        found = self.inspect(self.alpha)
+        self.assertEqual((found['kind'], found['signer'], sorted(found['extensions'])), ('package', 'fusion-test', ['alpha']))
+        self.assertEqual(found['extensions']['alpha']['description'], {'en': 'test extension'})
+        unsigned = self.package('delta', group=None, filename='delta-1.0-1.fusion-ext.zip')
+        r = self.ext('inspect', '--json', '/pkgs/' + unsigned.name)
+        self.assertEqual((r.returncode, r.stdout), (1, ''))
+        self.assertIn('This extension package is not signed', r.stderr)
+        self.assertEqual(self.inspect(unsigned, '--allow-unsigned')['signer'], None)
+        other = self.package('epsilon', group=None, key=self.key, openwrt='24.10.4', filename='epsilon-1.0-1.fusion-ext.zip')
+        r = self.ext('inspect', '/pkgs/' + other.name)
+        self.assertIn('Epsilon is built for OpenWrt 24.10.4', r.stderr)
+        # a package file named for another id is refused before anything changes
+        r = self.ext('install', '/pkgs/' + self.alpha.name, 'beta', unsigned=False)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn('is not the package of beta that was asked for', r.stderr)
+        self.assertUnchanged()
 
 
 class Delivery(unittest.TestCase):

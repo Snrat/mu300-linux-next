@@ -1,11 +1,28 @@
 #!/usr/bin/ucode
 // mu300-ext: the extension packages (*.fusion-ext.zip) of this OpenWrt system (docs/EXTENSIONS.zh-CN.md).
-//   mu300-ext install [--allow-unsigned] FILE   check FILE, simulate, install or update it in one apk transaction
-//   mu300-ext check [--allow-unsigned] FILE     the same checks and the simulation only: nothing changes
+//   mu300-ext install [--allow-unsigned] [--switch] FILE [ID]
+//                                               check FILE, simulate, install or update it in one apk transaction;
+//                                               FILE may be an extension bundle, ID then names the one to install
+//   mu300-ext check [--allow-unsigned] [--switch] FILE [ID]
+//                                               the same checks and the simulation only: nothing changes
+//   mu300-ext inspect [--allow-unsigned] [--json] FILE
+//                                               what a package or a bundle offers this system: nothing changes
 //   mu300-ext list [--json]                     the installed extensions (their records in /etc/mu300/extensions/)
 //   mu300-ext remove ID                         uninstall the packages that extension installed, and its record
 //   mu300-ext install-pending                   install every file in /etc/mu300/extensions/pending/
 //                                               (init.d/mu300-extensions; their stager decided on unsigned ones)
+//
+// Only one extension of a mutually exclusive group (manifest "group") is installed at a time. --switch replaces
+// the installed one of the new package's group: it is removed and its configuration deleted (the /etc/config files
+// of its packages, the /etc directories only its packages own, their settings in /etc/mu300/orphaned-config), then
+// the new one is installed. That configuration is saved in /etc/mu300/extensions/.switch until the new extension
+// is installed; a failure, or a switch cut short (/etc/mu300/extensions/.switch.json), installs the old one again
+// from its kept package and puts its configuration back.
+//
+// An extension bundle (fusion-extensions-bundle.zip, installer/backend/fusion_extensions.py) holds the signed
+// extension catalog (fusion-extensions.json and its .sig) and every package that lists, by its flat file name.
+// fusion-update's helper verifies the catalog's signature and picks this system's entries; the chosen package must
+// have the catalog's size and SHA-256, and is then checked and installed like any other package.
 //
 // The checks are those of installer/backend/extension.py: the format, every listed file present with its SHA-256 and
 // size, nothing else in the archive (no extra, duplicate, unsafe or special entries), the origin, the OpenWrt version
@@ -38,6 +55,11 @@ const KEPT = DIR + '/packages';
 const LAST = DIR + '/last-install.json';
 const TXN = DIR + '/.transaction.json';
 const TXN_FAILED = DIR + '/.transaction-failed.json';
+const SWITCH = DIR + '/.switch.json';
+const SWITCH_FAILED = DIR + '/.switch-failed.json';
+const SWITCH_DIR = DIR + '/.switch';
+const ORPHANED = '/etc/mu300/orphaned-config';
+const USER_PACKAGE_FILES = '/etc/mu300/user-packages/files';
 const CLAIM = '.installing-';
 const LOCK_DIR = '/var/lock';
 const LOCK = LOCK_DIR + '/mu300-ext.lock';
@@ -65,11 +87,20 @@ const MAX_APK_BYTES = 512 << 20;
 const MAX_TOTAL_BYTES = 1 << 30;
 const MAX_LICENSE_BYTES = 8 << 20;
 const MAX_MEMBERS = 4096;
+const BUNDLE_CATALOG = 'fusion-extensions.json';
+const BUNDLE_SIGNATURE = 'fusion-extensions.json.sig';
+const MAX_CATALOG_BYTES = 512 << 10;
 const RESERVED = ['last-install'];
 // apk's actions on a package another version of which is installed
 const CHANGES = ['Upgrading', 'Downgrading', 'Replacing', 'Reinstalling'];
+// /etc directories the system's own packages share: never an extension's own, whatever the database says
+const SHARED_ETC = ['etc/config', 'etc/mu300', 'etc/apk', 'etc/init.d', 'etc/rc.d', 'etc/uci-defaults', 'etc/hotplug.d',
+	'etc/modules.d', 'etc/modules-boot.d', 'etc/sysctl.d', 'etc/nftables.d', 'etc/crontabs', 'etc/profile.d', 'etc/ssl',
+	'etc/capabilities', 'etc/iproute2', 'etc/rc.button', 'etc/ppp', 'etc/dropbear', 'etc/seccomp', 'etc/ujail',
+	'etc/luci-uploads', 'etc/opkg'];
 
 const RE_ID = /^[a-z][a-z0-9_-]{0,31}$/;
+const RE_ETC_NAME = /^[A-Za-z0-9_][A-Za-z0-9._+-]{0,127}$/;
 const RE_SHA256 = /^[0-9a-f]{64}$/;
 const RE_TOKEN = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
 const RE_APK_NAME = /^[A-Za-z0-9][A-Za-z0-9._+~-]{0,200}\.apk$/;
@@ -79,12 +110,29 @@ const RE_APK_ACTION = /^\([ ]*[0-9]+\/[0-9]+\)[ ]+([A-Za-z]+)[ ]+([^ ]+)[ ]+\((.
 let failure = null;
 let temps = [];
 let lockfile = null;
+let quiet = false;   // inspect --json: stdout is the JSON alone
 
 // ---------------------------------------------------------------- small helpers
 
 function fail(code, en, zh) {
-	failure = { code: code, message: en + ' / ' + zh };
+	failure = { code: code, en: en, zh: zh, message: en + ' / ' + zh };
 	die(failure.message);
+}
+
+// The failure a caught exception stands for (and no failure pending afterwards).
+function caught(e) {
+	let f = failure ?? { code: 'internal', en: 'internal error: ' + e.message, zh: '内部错误: ' + e.message };
+	f.message = f.en + ' / ' + f.zh;
+	failure = null;
+	return f;
+}
+
+function workdir() {
+	let work = fs.mkdtemp('/tmp/mu300-ext-XXXXXX');
+	if (!work)
+		fail('system', 'Cannot create a work directory: ' + fs.error(), '无法创建工作目录: ' + fs.error());
+	push(temps, work);
+	return work;
 }
 
 function cat(a, b) {
@@ -123,6 +171,14 @@ function run(argv) {
 function warn_line(text) {
 	fs.stdout.flush();
 	warn(text + '\n');
+}
+
+// progress for people: on stderr while stdout carries JSON
+function say(text) {
+	if (quiet)
+		warn(text);
+	else
+		print(text);
 }
 
 function tail(text, lines) {
@@ -414,8 +470,6 @@ function zip_members(path) {
 		if (e.method != 0 && e.method != 8)
 			fail('format', 'Unsupported compression in the package: ' + name, '扩展包内的压缩方式不受支持: ' + name);
 		e.dir = substr(name, -1) == '/';
-		if (e.dir && !(key == rtrim(LICENSE_DIR, '/') || starts(key, LICENSE_DIR)))
-			fail('format', 'Unexpected directory in the package: ' + name, '扩展包内有不允许的目录: ' + name);
 		let local = read_at(f, e.offset, 30);
 		let lname = local != null && u32(local, 0) == 0x04034b50 ? read_at(f, e.offset + 30, u16(local, 26)) : null;
 		if (lname != name || (e.method == 0 && e.csize != e.usize)) {
@@ -436,13 +490,22 @@ function zip_members(path) {
 			fail('format', 'Inconsistent entry in the package: ' + e.name, '扩展包内的条目不一致: ' + e.name);
 		limit = e.end;
 	}
-	let order = [], files = {};
+	let order = [], files = {}, dirs = [];
 	for (let e in entries)
-		if (!e.dir) {
+		if (e.dir)
+			push(dirs, e.name);
+		else {
 			push(order, e.name);
 			files[e.name] = e;
 		}
-	return { order: order, files: files };
+	// a bundle has its catalog and no manifest; a package may have LICENSES/ directories, a bundle none at all
+	let bundle = files[BUNDLE_CATALOG] != null && files[MANIFEST] == null;
+	for (let name in dirs)
+		if (bundle)
+			fail('format', 'Unexpected directory in the bundle: ' + name, '扩展合集内有不允许的目录: ' + name);
+		else if (!(rtrim(name, '/') == rtrim(LICENSE_DIR, '/') || starts(name, LICENSE_DIR)))
+			fail('format', 'Unexpected directory in the package: ' + name, '扩展包内有不允许的目录: ' + name);
+	return { order: order, files: files, bundle: bundle };
 }
 
 // One member to `out`, written by the shell's redirection: the archive names no path here.
@@ -631,7 +694,7 @@ function origin(ext, work, allow_unsigned) {
 			fail('origin', 'This extension package is not signed, so its origin cannot be verified; only for a ' +
 					'package you built yourself, add --allow-unsigned',
 				'此扩展包没有签名，无法验证来源；只有自己构建的包才可加 --allow-unsigned');
-		print('  Not signed: integrity was checked, the origin was not / 未签名：只校验了完整性，未校验来源\n');
+		say('  Not signed: integrity was checked, the origin was not / 未签名：只校验了完整性，未校验来源\n');
 		return null;
 	}
 	if (!fs.stat(HELPER))
@@ -649,7 +712,7 @@ function origin(ext, work, allow_unsigned) {
 		let reason = replace(tail(r.out, 1), /^fusion-update: /, '');
 		fail('origin', 'The extension signature is not valid: ' + reason, '扩展包签名无效: ' + reason);
 	}
-	print('  Signed by / 签名者: ' + result.signer + '\n');
+	say('  Signed by / 签名者: ' + result.signer + '\n');
 	return result.signer;
 }
 
@@ -664,6 +727,77 @@ function check_compatibility(ext, t) {
 	if (index(ext.platforms, t.platform) < 0)
 		fail('incompatible', sprintf('%s supports %s, not this platform (%s)', label, join(', ', ext.platforms), t.platform),
 			sprintf('%s 只支持 %s, 不支持当前平台 (%s)', label, join(', ', ext.platforms), t.platform));
+}
+
+// ---------------------------------------------------------------- the extension bundle (fusion_extensions.py)
+
+// A bundle read from `zip` (zip_members): flat names only, its catalog's signature verified by fusion-update's helper
+// (which also picks this system's entries), and every package the catalog lists present at its size, nothing else.
+// Returns the helper's listing: { published, signer, target, extensions: { id: catalog entry } }, and in `other` the
+// number of the catalog's entries for other systems.
+function open_bundle(path, zip, work) {
+	for (let name in zip.order)
+		if (index(name, '/') >= 0)
+			fail('format', 'Unexpected path in the bundle: ' + name, '扩展合集内有不允许的路径: ' + name);
+	let cat = zip.files[BUNDLE_CATALOG], sig = zip.files[BUNDLE_SIGNATURE];
+	if (!sig)
+		fail('origin', 'The bundle catalog is not signed', '扩展合集的索引没有签名');
+	if (cat.usize > MAX_CATALOG_BYTES || sig.usize > MAX_SIGNATURE_BYTES)
+		fail('format', 'Archive member is too large: ' + (cat.usize > MAX_CATALOG_BYTES ? BUNDLE_CATALOG : BUNDLE_SIGNATURE),
+			'压缩包内的文件过大: ' + (cat.usize > MAX_CATALOG_BYTES ? BUNDLE_CATALOG : BUNDLE_SIGNATURE));
+	let cpath = work + '/' + BUNDLE_CATALOG, spath = work + '/' + BUNDLE_SIGNATURE;
+	if (unpack(path, BUNDLE_CATALOG, cpath) != cat.usize || unpack(path, BUNDLE_SIGNATURE, spath) != sig.usize)
+		fail('format', 'Cannot unpack the bundle catalog', '无法从扩展合集解出索引');
+	if (!fs.stat(HELPER))
+		fail('system', 'Cannot check the signature: ' + HELPER + ' is missing', '无法校验签名: 缺少 ' + HELPER);
+	let r = capture(['python3', HELPER, 'extensions-catalog', cpath, spath]);
+	let listing = null;
+	if (r.rc == 0)
+		try {
+			listing = json(trim(r.out));
+		}
+		catch (e) {
+			listing = null;
+		}
+	if (type(listing) != 'object' || type(listing.extensions) != 'object' || type(listing.signer) != 'string') {
+		let reason = replace(tail(r.out, 1), /^fusion-update: /, '');
+		fail('origin', 'The bundle catalog is not valid: ' + reason, '扩展合集的索引无效: ' + reason);
+	}
+	// the catalog's bytes are verified now: every file it names, at its size, and nothing else
+	let all = json(fs.readfile(cpath)).extensions, listed = {};
+	for (let e in all)
+		listed[e.file] = e;
+	for (let name in zip.order)
+		if (name != BUNDLE_CATALOG && name != BUNDLE_SIGNATURE && !listed[name])
+			fail('integrity', 'Unlisted file in the bundle: ' + name, '扩展合集内有索引未列出的文件: ' + name);
+	for (let name in sort(keys(listed))) {
+		if (!zip.files[name])
+			fail('integrity', 'Listed package is missing from the bundle: ' + name, '索引列出的扩展包不在合集内: ' + name);
+		if (zip.files[name].usize != listed[name].bytes)
+			fail('integrity', 'Size of ' + name + ' differs from the bundle catalog', name + ' 的大小与合集索引不一致');
+	}
+	// every package's SHA-256, streamed (nothing of it is written here)
+	for (let name in sort(keys(listed))) {
+		let r = capture(['sh', '-c', 'exec "$0" unzip -p "$1" "$2" | sha256sum', BUSYBOX, path, name]);
+		if (match(r.out, /^[0-9a-f]{64}/)?.[0] != listed[name].sha256)
+			fail('integrity', 'SHA-256 of ' + name + ' differs from the bundle catalog', name + ' 的 SHA-256 与合集索引不一致');
+	}
+	listing.other = length(all) - length(keys(listing.extensions));
+	return listing;
+}
+
+// The package of `id` for this system out of a bundle, at its catalog's size and SHA-256, as a file in `work`.
+function bundle_package(path, listing, id, work) {
+	let entry = listing.extensions[id], t = listing.target ?? {};
+	if (type(entry) != 'object')
+		fail('incompatible', sprintf('The bundle has no package of %s for this system (OpenWrt %s, %s, %s)', id, t.openwrt,
+				t.arch, t.platform),
+			sprintf('扩展合集里没有适合本系统的 %s (OpenWrt %s, %s, %s)', id, t.openwrt, t.arch, t.platform));
+	let out = work + '/' + entry.file;
+	if (unpack(path, entry.file, out) != entry.bytes || sha256([out])[out] != entry.sha256)
+		fail('integrity', 'SHA-256 of ' + entry.file + ' differs from the bundle catalog',
+			entry.file + ' 的 SHA-256 与合集索引不一致');
+	return out;
 }
 
 // ---------------------------------------------------------------- records and kept packages
@@ -867,7 +1001,7 @@ function rollback_or_report(txn) {
 
 // An installation interrupted before its record was written (power loss, a killed process): roll it back. One
 // interrupted after it: only its kept copy is put in place.
-function recover() {
+function recover_transaction() {
 	let txn = read_json(TXN);
 	if (txn == null)
 		return;
@@ -935,51 +1069,212 @@ function clean_apk_new(names, before) {
 	}
 }
 
+// ---------------------------------------------------------------- removal and switching
+
+// What removing an extension (its record `r`) takes away: its packages, less those the default image has (kept) and
+// those already gone from the system and the world.
+function removal_plan(r) {
+	let image = image_packages(), now = installed_map(), in_world = {};
+	for (let e in world_entries(fs.readfile(WORLD)))
+		in_world[entry_name(e)] = true;
+	return {
+		kept: filter(r.packages, n => image[n]),
+		targets: filter(r.packages, n => !image[n] && (now[n] != null || in_world[n]))
+	};
+}
+
+// apk's simulated removal of `targets`, which may take only them away. Returns the packages it removes.
+function simulate_removal(label, targets) {
+	if (!length(targets))
+		return [];
+	let sim = capture(cat(cat(APK, ['--simulate', 'del']), targets));
+	if (sim.rc != 0) {
+		warn_line(tail(sim.out, 12));
+		fail('apk', 'apk cannot remove ' + label + ' (apk output above)', 'apk 无法卸载 ' + label + '（见上方 apk 输出）');
+	}
+	let rows = apk_rows(sim.out);
+	let bad = filter(rows, x => !((x.action == 'Purging' || x.action == 'Removing') && index(targets, x.name) >= 0));
+	if (length(bad))
+		fail('conflict', 'Removing ' + label + ' would also change: ' + describe(bad), '卸载 ' + label + ' 还会改动: ' + describe(bad));
+	return map(rows, x => x.name);
+}
+
+// The configuration a switch deletes with the packages `names`, read from the package database before they go: their
+// /etc/config files (and apk's set-aside defaults of them), the /etc directories and files no other installed package
+// has anything in, and their settings a full update set aside in /etc/mu300/orphaned-config. The paths that exist.
+function configuration(names) {
+	let mine = {}, own = {}, others = {}, configs = {}, name = null, dir = null;
+	for (let n in names)
+		mine[n] = true;
+	for (let line in split(installed_db(), '\n')) {
+		let tag = substr(line, 0, 2), value = substr(line, 2);
+		if (line == '')
+			name = dir = null;
+		else if (tag == 'P:')
+			name = value;
+		else if (tag == 'F:')
+			dir = value;
+		else if (tag == 'R:' && name != null && dir != null && (dir == 'etc' || starts(dir, 'etc/'))) {
+			let parts = split(dir + '/' + value, '/');
+			let top = parts[0] + '/' + parts[1];
+			if (!mine[name])
+				others[top] = true;
+			else {
+				own[top] = true;
+				if (dir == 'etc/config')
+					configs[value] = true;
+			}
+		}
+	}
+	// the user-package record of a full update names the configuration it set aside, by package
+	for (let line in split(fs.readfile(USER_PACKAGE_FILES) ?? '', '\n')) {
+		let m = match(line, /^([^ ]+) etc\/config\/([^\/ ]+)$/);
+		if (m && mine[m[1]])
+			configs[m[2]] = true;
+	}
+	let paths = [];
+	for (let c in sort(keys(configs)))
+		if (full(c, RE_ETC_NAME))
+			push(paths, '/etc/config/' + c, '/etc/config/' + c + '.apk-new', ORPHANED + '/etc/config/' + c);
+	for (let top in sort(keys(own)))
+		if (!others[top] && index(SHARED_ETC, top) < 0 && full(substr(top, 4), RE_ETC_NAME))
+			push(paths, '/' + top);
+	return filter(uniq(paths), p => fs.lstat(p) != null);
+}
+
+// A path a switch record may name: what configuration() returns, nothing else (the record is read back after a
+// power loss, and these paths are deleted or replaced).
+function switch_path(p) {
+	if (type(p) != 'string')
+		return false;
+	for (let prefix in ['/etc/config/', ORPHANED + '/etc/config/'])
+		if (starts(p, prefix) && full(substr(p, length(prefix)), RE_ETC_NAME))
+			return true;
+	let name = substr(p, 5);
+	return starts(p, '/etc/') && full(name, RE_ETC_NAME) && index(SHARED_ETC, 'etc/' + name) < 0;
+}
+
+// The kept package of an installed extension (its record `r`), checked completely: null, or why it cannot be used.
+function kept_problem(r) {
+	let kept = kept_path(r.id), saved = failure;
+	if (!fs.stat(kept))
+		return 'no kept package';
+	try {
+		let work = workdir();
+		let old = load(kept, work);
+		system(['rm', '-rf', work]);
+		return old.manifest_sha256 == r.manifest_sha256 ? null : 'the kept package is another version';
+	}
+	catch (e) {
+		let message = failure ? failure.message : e.message;
+		failure = saved;
+		return message;
+	}
+}
+
+function aside_path(sw) {
+	return SWITCH_DIR + '/' + sw.from.id + SUFFIX;
+}
+
+// install_one, declared here: undo_switch reinstalls through it, and it switches through switch_to
+let install_one;
+
+// Put the extension a switch took away back: its packages from its kept package (set aside in SWITCH_DIR), its record
+// and its saved configuration. Returns null, or what is left to do by hand: the switch record then stays as
+// SWITCH_FAILED and the saved files in SWITCH_DIR.
+function undo_switch(sw) {
+	let from = sw.from, label = from.name ?? from.id, problem = null, aside = aside_path(sw);
+	fs.unlink(kept_path(sw.to.id) + '.part');
+	if (!fs.stat(aside))
+		aside = kept_path(from.id);   // stopped before its kept package was set aside
+	if (sw.stage == 'saving') {
+		// nothing was removed yet: only the copies go
+		if (aside != kept_path(from.id) && !fs.rename(aside, kept_path(from.id)))
+			problem = 'cannot put the kept package of ' + label + ' back: ' + fs.error();
+	}
+	else {
+		print('Restoring / 正在恢复: ' + label + ' ' + from.version + '\n');
+		try {
+			install_one(aside, aside, { dry: false, allow_unsigned: true,
+				expect: { id: from.id, manifest_sha256: from.manifest_sha256 } });
+			// packages that stayed for others belonged to it before: its record says so again
+			let rec = read_json(record_path(from.id)), now = installed_map();
+			let extra = type(rec?.packages) == 'array' ? filter(from.packages, n => now[n] != null && index(rec.packages, n) < 0) : [];
+			if (length(extra)) {
+				rec.packages = sort(cat(rec.packages, extra));
+				write_json(record_path(from.id), rec);
+			}
+		}
+		catch (e) {
+			problem = caught(e).message;
+		}
+		for (let p in (problem == null ? sw.saved : [])) {
+			let copy = SWITCH_DIR + '/saved' + p;
+			if (!fs.lstat(copy))
+				continue;
+			system(['rm', '-rf', p]);
+			mkdirp(fs.dirname(p));
+			if (system(['cp', '-a', copy, p]) != 0) {
+				problem = 'cannot put ' + p + ' back';
+				break;
+			}
+		}
+	}
+	sync();
+	if (problem != null) {
+		fs.rename(SWITCH, SWITCH_FAILED);
+		sync();
+		log('the switch from ' + from.id + ' to ' + sw.to.id + ' could not be undone: ' + problem);
+		return sprintf('%s could not be put back (%s); its package and configuration are kept in %s (%s)', label, problem,
+			SWITCH_DIR, SWITCH_FAILED);
+	}
+	system(['rm', '-rf', SWITCH_DIR]);
+	fs.unlink(SWITCH);
+	sync();
+	log('the switch from ' + from.id + ' to ' + sw.to.id + ' was undone');
+	return null;
+}
+
+// A switch interrupted before the new extension's record was written is undone; one interrupted after it only leaves
+// the saved configuration of the old one to delete.
+function recover_switch() {
+	let sw = read_json(SWITCH);
+	if (sw == null)
+		return;
+	if (sw.unreadable || type(sw.from) != 'object' || !full(sw.from.id, RE_ID) || type(sw.from.packages) != 'array' ||
+	    type(sw.to) != 'object' || !full(sw.to.id, RE_ID) || type(sw.saved) != 'array' ||
+	    length(filter(sw.saved, p => !switch_path(p)))) {
+		fs.rename(SWITCH, SWITCH_FAILED);
+		warn('mu300-ext: unreadable ' + SWITCH + ', kept as ' + SWITCH_FAILED + ' / 无法读取，已另存\n');
+		return;
+	}
+	let rec = read_json(record_path(sw.to.id));
+	if (type(rec) == 'object' && rec.manifest_sha256 == sw.to.manifest_sha256) {
+		system(['rm', '-rf', SWITCH_DIR]);
+		fs.unlink(SWITCH);
+		sync();
+		return;
+	}
+	print(sprintf('An interrupted switch from %s to %s is undone / 撤销中断的切换: %s -> %s\n', sw.from.id, sw.to.id,
+		sw.from.id, sw.to.id));
+	log('undoing the interrupted switch from ' + sw.from.id + ' to ' + sw.to.id);
+	let problem = undo_switch(sw);
+	if (problem)
+		warn_line('mu300-ext: ' + problem);
+}
+
+function recover() {
+	recover_transaction();
+	recover_switch();
+}
+
 // ---------------------------------------------------------------- commands
 
-// Install, update (or with opts.dry: only check) one package.
-// Returns { status: installed|updated|present|checked, ext }.
-function install_one(archive, label, opts) {
-	let path = fs.realpath(archive);
-	if (!path)
-		fail('format', 'Not a readable extension package (' + fs.error() + ')', '不是可读取的扩展包 (' + fs.error() + ')');
-	print('Checking / 正在校验: ' + label + '\n');
-	let work = fs.mkdtemp('/tmp/mu300-ext-XXXXXX');
-	if (!work)
-		fail('system', 'Cannot create a work directory: ' + fs.error(), '无法创建工作目录: ' + fs.error());
-	push(temps, work);
-	let ext = load(path, work);
-	print(sprintf('  %s %s: %d packages, %s / %d 个软件包\n', ext.name, ext.version, length(ext.packages),
-		mib(ext.total), length(ext.packages)));
-	ext.signer = origin(ext, work, opts.allow_unsigned);
-	check_compatibility(ext, target());
-	if (index(RESERVED, ext.id) >= 0)
-		fail('format', 'The extension id "' + ext.id + '" is reserved', '扩展 id "' + ext.id + '" 是保留名称');
-	let recs = records(true), now = installed_map(), previous = [], old = null;
-	for (let id in sort(keys(recs))) {
-		let r = recs[id];
-		if (id == ext.id) {
-			if (r.manifest_sha256 != ext.manifest_sha256) {
-				old = r;
-				continue;
-			}
-			if (length(filter(r.packages, n => now[n] == null)) == 0) {
-				if (!opts.dry && !fs.stat(kept_path(ext.id))) {
-					// installed before packages were kept (fusion-1.0.0): keep this one now
-					stage_copy(path, kept_path(ext.id) + '.part');
-					keep(ext.id);
-				}
-				print('Already installed / 已安装: ' + ext.name + ' ' + ext.version + '\n');
-				return { status: 'present', ext: ext };
-			}
-			// the same package with some of its packages gone (removed by hand): install those again
-			previous = filter(r.packages, n => now[n] != null);
-		}
-		else if (ext.group != null && r.group == ext.group)
-			fail('conflict', sprintf('%s cannot be installed together with %s (group "%s"); remove it first: mu300-ext remove %s',
-					ext.name, r.name ?? id, ext.group, id),
-				sprintf('%s 与已安装的 %s 同属互斥组 "%s"，请先卸载: mu300-ext remove %s', ext.name, r.name ?? id, ext.group, id));
-	}
+// The rest of an installation, once `ext` (from `path`) is checked: the simulation, the apk transaction, the record
+// and the kept package. `old`: the record of the version it updates; `previous`: packages of the same package that are
+// still installed.
+function install_checked(ext, path, old, previous, opts) {
+	let now = installed_map();
 	let all = map(ext.packages, p => p.path);
 	let plan = simulate(ext, all, old);
 	let files = map(plan, p => p.path);
@@ -1013,7 +1308,8 @@ function install_one(archive, label, opts) {
 		return { status: 'checked', ext: ext };
 	mkdirp(DIR);
 	let part = kept_path(ext.id) + '.part';
-	stage_copy(path, part);
+	if (!opts.staged)
+		stage_copy(path, part);
 	let before = installed_map(), world = fs.readfile(WORLD) ?? '', settings = apk_new_files();
 	write_json(TXN, { format: 1, id: ext.id, manifest_sha256: ext.manifest_sha256, file: path, world: world,
 		installed: before, time: time(),
@@ -1065,12 +1361,237 @@ function install_one(archive, label, opts) {
 	return { status: 'installed', ext: ext };
 }
 
-function cmd_install(archive, dry, allow_unsigned) {
-	if (!dry) {
+// Replace `from`, the installed extension of ext's group, with ext. Checked first, nothing changed: from's kept
+// package (the way back), from's removal (only its own packages go), and ext's simulation with from's packages still
+// there and allowed to change. Then from's configuration is copied to SWITCH_DIR and its kept package set aside there,
+// its packages are removed, its record and configuration deleted, and ext is installed. A failure puts from and its
+// configuration back (undo_switch); SWITCH records the switch until it is finished or undone.
+function switch_to(ext, path, from, opts) {
+	let label = from.name ?? from.id;
+	if (fs.lstat(SWITCH_FAILED) || fs.lstat(SWITCH_DIR))
+		fail('system', sprintf('An earlier switch could not be undone: its saved package and configuration are in %s (%s); ' +
+				'put them back or delete them first', SWITCH_DIR, SWITCH_FAILED),
+			sprintf('上次的切换未能撤销，保存的安装包和配置在 %s (%s)；请先恢复或删除它们', SWITCH_DIR, SWITCH_FAILED));
+	let back = kept_problem(from);
+	if (back != null)
+		fail('conflict', sprintf('%s %s has no kept package to go back to if the switch fails (%s), so it is not replaced; ' +
+				'install the same version again once to keep it, or remove it first: mu300-ext remove %s', label, from.version,
+				back, from.id),
+			sprintf('%s %s 没有可用的保留安装包（%s），切换失败时无法恢复，因此不替换；请先用同一版本再安装一次以保留安装包，' +
+				'或先卸载: mu300-ext remove %s', label, from.version, back, from.id));
+	let removal = removal_plan(from);
+	if (length(removal.kept))
+		print('Part of the default image, kept / 属于默认镜像，保留: ' + join(' ', removal.kept) + '\n');
+	let config = configuration(simulate_removal(label, removal.targets));
+	simulate(ext, map(ext.packages, p => p.path), from);
+	print(sprintf('Switch / 切换: %s %s -> %s %s\n', label, from.version, ext.name, ext.version));
+	print(sprintf('  %s is removed and its configuration deleted / 将卸载 %s 并删除它的配置: %s\n', label, label,
+		length(config) ? join(' ', config) : '-'));
+	if (opts.dry)
+		return { status: 'checked', ext: ext };
+	mkdirp(DIR);
+	stage_copy(path, kept_path(ext.id) + '.part');   // room for the new package before anything changes
+	let sw = { format: 1, stage: 'saving', from: from,
+		to: { id: ext.id, name: ext.name, version: ext.version, manifest_sha256: ext.manifest_sha256 },
+		saved: config, time: time() };
+	write_json(SWITCH, sw);
+	sync();
+	mkdirp(SWITCH_DIR + '/saved');
+	let saving = null;
+	for (let p in config) {
+		let copy = SWITCH_DIR + '/saved' + p;
+		mkdirp(fs.dirname(copy));
+		if (system(['cp', '-a', p, copy]) != 0) {
+			saving = 'cannot copy ' + p + ' (no space?)';
+			break;
+		}
+	}
+	if (saving == null && !fs.rename(kept_path(from.id), aside_path(sw)))
+		saving = 'cannot set its kept package aside: ' + fs.error();
+	if (saving != null) {
+		let problem = undo_switch(sw);
+		fail('system', sprintf('The configuration of %s cannot be saved (%s); %s', label, saving, problem ?? 'nothing was changed'),
+			sprintf('无法保存 %s 的配置 (%s)；%s', label, saving, problem ? '撤销未完成' : '未做任何改动'));
+	}
+	sync();
+	sw.stage = 'removing';
+	write_json(SWITCH, sw);
+	sync();
+	print('Removing / 正在卸载: ' + label + ' ' + from.version + '\n');
+	let rc = length(removal.targets) ? run(cat(cat(APK, ['del']), removal.targets)) : 0;
+	if (rc != 0) {
+		let problem = undo_switch(sw);
+		fail('apk', sprintf('apk could not remove %s (exit %d); %s', label, rc,
+				problem ?? label + ' and its configuration are as they were'),
+			sprintf('apk 未能卸载 %s (退出码 %d)；%s', label, rc, problem ? '恢复未完成' : label + ' 和它的配置保持原样'));
+	}
+	fs.unlink(record_path(from.id));
+	fs.unlink(kept_path(from.id) + '.part');
+	for (let p in config)
+		system(['rm', '-rf', p]);
+	sw.stage = 'installing';
+	write_json(SWITCH, sw);
+	sync();
+	log('switching from ' + from.id + ' ' + from.version + ' to ' + ext.id + ' ' + ext.version +
+		'; its configuration deleted: ' + (length(config) ? join(' ', config) : '-'));
+	try {
+		install_checked(ext, path, null, [], { dry: false, staged: true });
+	}
+	catch (e) {
+		let f = caught(e);
+		let problem = undo_switch(sw);
+		fail(f.code, f.en + '; ' + (problem ?? sprintf('%s %s and its configuration are back', label, from.version)),
+			f.zh + '；' + (problem ? '恢复未完成: ' + problem : sprintf('已恢复 %s %s 和它的配置', label, from.version)));
+	}
+	system(['rm', '-rf', SWITCH_DIR]);
+	fs.unlink(SWITCH);
+	sync();
+	log('switched from ' + from.id + ' ' + from.version + ' to ' + ext.id + ' ' + ext.version);
+	print(sprintf('Switched / 已切换: %s %s -> %s %s; the configuration of %s was deleted / %s 的配置已删除\n', label,
+		from.version, ext.name, ext.version, label, label));
+	return { status: 'switched', ext: ext, from: from };
+}
+
+// Install, update or switch to (or with opts.dry: only check) one package. opts: dry, allow_unsigned, switch (replace
+// the installed extension of its group), expect ({ id, manifest_sha256 }: what the caller was told the package is).
+// Returns { status: installed|updated|switched|present|checked, ext }.
+install_one = function(archive, label, opts) {
+	let path = fs.realpath(archive);
+	if (!path)
+		fail('format', 'Not a readable extension package (' + fs.error() + ')', '不是可读取的扩展包 (' + fs.error() + ')');
+	print('Checking / 正在校验: ' + label + '\n');
+	let work = workdir();
+	let ext = load(path, work);
+	print(sprintf('  %s %s: %d packages, %s / %d 个软件包\n', ext.name, ext.version, length(ext.packages),
+		mib(ext.total), length(ext.packages)));
+	let expect = opts.expect;
+	if (expect && (ext.id != expect.id || (expect.manifest_sha256 != null && ext.manifest_sha256 != expect.manifest_sha256)))
+		fail('integrity', sprintf('%s is not the package of %s that was asked for', label, expect.id),
+			sprintf('%s 不是所要的 %s 扩展包', label, expect.id));
+	ext.signer = origin(ext, work, opts.allow_unsigned);
+	check_compatibility(ext, target());
+	if (index(RESERVED, ext.id) >= 0)
+		fail('format', 'The extension id "' + ext.id + '" is reserved', '扩展 id "' + ext.id + '" 是保留名称');
+	let recs = records(true), now = installed_map(), previous = [], old = null, others = [];
+	for (let id in sort(keys(recs))) {
+		let r = recs[id];
+		if (id == ext.id) {
+			if (r.manifest_sha256 != ext.manifest_sha256) {
+				old = r;
+				continue;
+			}
+			if (length(filter(r.packages, n => now[n] == null)) == 0) {
+				if (!opts.dry && !fs.stat(kept_path(ext.id))) {
+					// installed before packages were kept (fusion-1.0.0): keep this one now
+					stage_copy(path, kept_path(ext.id) + '.part');
+					keep(ext.id);
+				}
+				print('Already installed / 已安装: ' + ext.name + ' ' + ext.version + '\n');
+				return { status: 'present', ext: ext };
+			}
+			// the same package with some of its packages gone (removed by hand): install those again
+			previous = filter(r.packages, n => now[n] != null);
+		}
+		else if (ext.group != null && r.group == ext.group)
+			push(others, r);
+	}
+	if (length(others) && (!opts.switch || old != null || length(others) > 1)) {
+		let r = others[0];
+		fail('conflict', sprintf('%s cannot be installed together with %s (group "%s"); remove it first: mu300-ext remove %s, ' +
+				'or replace it and delete its configuration: mu300-ext install --switch', ext.name, r.name ?? r.id, ext.group, r.id),
+			sprintf('%s 与已安装的 %s 同属互斥组 "%s"，请先卸载: mu300-ext remove %s，或替换它并删除它的配置: mu300-ext install --switch',
+				ext.name, r.name ?? r.id, ext.group, r.id));
+	}
+	if (length(others))
+		return switch_to(ext, path, others[0], opts);
+	return install_checked(ext, path, old, previous, opts);
+};
+
+function cmd_install(archive, id, opts) {
+	if (!opts.dry) {
 		lock();
 		recover();
 	}
-	install_one(archive, archive, { dry: dry, allow_unsigned: allow_unsigned });
+	let path = fs.realpath(archive);
+	if (!path)
+		fail('format', 'Not a readable extension package (' + fs.error() + ')', '不是可读取的扩展包 (' + fs.error() + ')');
+	let zip = zip_members(path);
+	if (!zip.bundle) {
+		install_one(archive, archive, { dry: opts.dry, allow_unsigned: opts.allow_unsigned, switch: opts.switch,
+			expect: id != null ? { id: id } : null });
+		return 0;
+	}
+	if (id == null)
+		fail('usage', 'Name the extension to install from the bundle: mu300-ext install BUNDLE ID',
+			'请指定要从扩展合集安装的扩展: mu300-ext install 合集 ID');
+	print('Checking / 正在校验: ' + archive + '\n');
+	let work = workdir();
+	let listing = open_bundle(path, zip, work);
+	print(sprintf('  extension bundle of %s, catalog signed by / 扩展合集 %s，索引签名者: %s\n', listing.published,
+		listing.published, listing.signer));
+	let file = bundle_package(path, listing, id, work);
+	install_one(file, archive + ': ' + listing.extensions[id].file, { dry: opts.dry, allow_unsigned: opts.allow_unsigned,
+		switch: opts.switch, expect: { id: id, manifest_sha256: listing.extensions[id].manifest_sha256 } });
+	return 0;
+}
+
+// What FILE offers this system: a package (checked completely: integrity, origin, this system) or a bundle (its
+// signed catalog and the packages in it; the one chosen is checked completely when it is installed). For each: what
+// is installed of it, and the installed extension of its group it would replace. Nothing changes.
+function cmd_inspect(file, allow_unsigned, as_json) {
+	quiet = as_json;
+	let path = fs.realpath(file);
+	if (!path)
+		fail('format', 'Not a readable extension package (' + fs.error() + ')', '不是可读取的扩展包 (' + fs.error() + ')');
+	let st = fs.stat(path), zip = zip_members(path), work = workdir();
+	let recs = records(true), t = target(), rows = {}, out;
+	if (zip.bundle) {
+		let listing = open_bundle(path, zip, work);
+		out = { kind: 'bundle', published: listing.published, signer: listing.signer, other: listing.other };
+		for (let id in keys(listing.extensions)) {
+			let e = listing.extensions[id];
+			rows[id] = { id: id, name: e.name, version: e.version, group: e.group, bytes: e.bytes,
+				payload_bytes: e.payload_bytes, description: e.description, sources: e.sources,
+				manifest_sha256: e.manifest_sha256 };
+		}
+	}
+	else {
+		let ext = load(path, work);
+		let signer = origin(ext, work, allow_unsigned);
+		check_compatibility(ext, t);
+		out = { kind: 'package', published: null, signer: signer, other: 0 };
+		rows[ext.id] = { id: ext.id, name: ext.name, version: ext.version, group: ext.group, bytes: st.size,
+			payload_bytes: ext.total, description: { en: ext.description }, sources: null,
+			manifest_sha256: ext.manifest_sha256 };
+	}
+	for (let id in keys(rows)) {
+		let row = rows[id], mine = recs[id];
+		row.installed = mine ? mine.version : null;
+		row.present = mine != null && mine.manifest_sha256 == row.manifest_sha256;
+		row.conflict = null;
+		for (let other in sort(keys(recs)))
+			if (other != id && row.group != null && recs[other].group == row.group)
+				row.conflict = { id: other, name: recs[other].name ?? other, version: recs[other].version };
+	}
+	out.file = { bytes: st.size, mtime: st.mtime };
+	out.target = t;
+	out.extensions = rows;
+	if (as_json) {
+		print(sprintf('%J\n', out));
+		return 0;
+	}
+	print(sprintf('%s: %s%s\n', file, out.kind == 'bundle' ? 'extension bundle of ' + out.published : 'extension package',
+		out.signer ? ', signed by ' + out.signer : ', not signed'));
+	if (!length(keys(rows)))
+		print('No extension for this system / 没有适合本系统的扩展\n');
+	for (let id in sort(keys(rows))) {
+		let r = rows[id];
+		print(sprintf('%s\t%s\t%s\tgroup %s\t%s\n', id, r.version, r.name, r.group ?? '-',
+			r.present ? 'installed / 已安装' : r.installed ? 'update of / 更新 ' + r.installed :
+			r.conflict ? 'replaces / 替换 ' + r.conflict.id + ' (--switch)' : 'new / 新装'));
+	}
+	if (out.other)
+		print(sprintf('%d more for other systems / 另有 %d 个适合其他系统\n', out.other, out.other));
 	return 0;
 }
 
@@ -1102,31 +1623,18 @@ function cmd_remove(id) {
 	let r = records(false)[id];
 	if (!r)
 		fail('missing', id + ' is not installed', '未安装扩展 ' + id);
-	let image = image_packages(), now = installed_map(), in_world = {};
-	for (let e in world_entries(fs.readfile(WORLD)))
-		in_world[entry_name(e)] = true;
-	let kept = filter(r.packages, n => image[n]);
-	let targets = filter(r.packages, n => !image[n] && (now[n] != null || in_world[n]));
-	if (length(kept))
-		print('Part of the default image, kept / 属于默认镜像，保留: ' + join(' ', kept) + '\n');
+	let removal = removal_plan(r), targets = removal.targets;
+	if (length(removal.kept))
+		print('Part of the default image, kept / 属于默认镜像，保留: ' + join(' ', removal.kept) + '\n');
 	let label = r.name ?? id;
 	if (length(targets)) {
-		let sim = capture(cat(cat(APK, ['--simulate', 'del']), targets));
-		if (sim.rc != 0) {
-			warn_line(tail(sim.out, 12));
-			fail('apk', 'apk cannot remove ' + label + ' (apk output above)', 'apk 无法卸载 ' + label + '（见上方 apk 输出）');
-		}
-		let bad = filter(apk_rows(sim.out), x => !((x.action == 'Purging' || x.action == 'Removing') &&
-			index(targets, x.name) >= 0));
-		if (length(bad))
-			fail('conflict', 'Removing ' + label + ' would also change: ' + describe(bad),
-				'卸载 ' + label + ' 还会改动: ' + describe(bad));
+		simulate_removal(label, targets);
 		print('Removing / 正在卸载: ' + label + ' ' + r.version + '\n');
 		let rc = run(cat(cat(APK, ['del']), targets));
 		if (rc != 0)
 			fail('apk', sprintf('apk could not remove %s (exit %d); its record is kept', label, rc),
 				sprintf('apk 未能卸载 %s (退出码 %d)，记录保留', label, rc));
-		now = installed_map();
+		let now = installed_map();
 		let staying = filter(targets, n => now[n] != null);
 		if (length(staying))
 			print('Still needed by other packages, kept / 其他软件包仍需要，保留: ' + join(' ', staying) + '\n');
@@ -1229,20 +1737,44 @@ function cmd_pending() {
 
 function usage() {
 	warn('usage / 用法:\n' +
-		'  mu300-ext install [--allow-unsigned] FILE.fusion-ext.zip\n' +
-		'  mu300-ext check [--allow-unsigned] FILE.fusion-ext.zip\n' +
+		'  mu300-ext install [--allow-unsigned] [--switch] FILE.fusion-ext.zip\n' +
+		'  mu300-ext install [--allow-unsigned] [--switch] BUNDLE.zip ID\n' +
+		'  mu300-ext check [--allow-unsigned] [--switch] FILE [ID]\n' +
+		'  mu300-ext inspect [--allow-unsigned] [--json] FILE\n' +
 		'  mu300-ext list [--json]\n' +
 		'  mu300-ext remove ID\n' +
-		'  mu300-ext install-pending\n');
+		'  mu300-ext install-pending\n' +
+		'--switch: replace the installed extension of the same group, deleting its configuration\n' +
+		'          替换同一互斥组中已安装的扩展，并删除它的配置\n');
+}
+
+// the options of a command (each at most once, any order) and its other arguments; null for an unknown option
+function options(args, known) {
+	let set = {}, rest = [];
+	for (let a in args)
+		if (substr(a, 0, 2) != '--')
+			push(rest, a);
+		else if (index(known, a) < 0 || set[a])
+			return null;
+		else
+			set[a] = true;
+	return { set: set, rest: rest };
 }
 
 let cmd = ARGV[0], args = slice(ARGV, 1), rc = 2;
 try {
 	if (cmd == 'install' || cmd == 'check') {
-		let allow = index(args, '--allow-unsigned') >= 0;
-		args = filter(args, a => a != '--allow-unsigned');
-		if (length(args) == 1 && substr(args[0], 0, 2) != '--')
-			rc = cmd_install(args[0], cmd == 'check', allow);
+		let o = options(args, ['--allow-unsigned', '--switch']);
+		if (o && (length(o.rest) == 1 || length(o.rest) == 2) && (length(o.rest) == 1 || full(o.rest[1], RE_ID)))
+			rc = cmd_install(o.rest[0], o.rest[1], { dry: cmd == 'check', allow_unsigned: o.set['--allow-unsigned'] == true,
+				switch: o.set['--switch'] == true });
+		else
+			usage();
+	}
+	else if (cmd == 'inspect') {
+		let o = options(args, ['--allow-unsigned', '--json']);
+		if (o && length(o.rest) == 1)
+			rc = cmd_inspect(o.rest[0], o.set['--allow-unsigned'] == true, o.set['--json'] == true);
 		else
 			usage();
 	}
