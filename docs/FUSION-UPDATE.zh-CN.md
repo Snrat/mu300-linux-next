@@ -13,8 +13,9 @@
 | `fusion-update status` | 当前或上一次操作的状态（JSON，给网页用） |
 | `fusion-update clean` | 删除保留的旧版本、下载和残留 |
 | `fusion-update extensions [--source URL]` | 下载并校验签名的扩展索引，列出适合本机的扩展、已装版本和可更新的版本 |
-| `fusion-update extension-install ID` | 按扩展索引下载 ID 的包（可断点续传），核对后交给 `mu300-ext install` 安装或更新 |
-| `fusion-update extension-install-file 文件` | 网页上传的扩展包：必须签名且适合本机，再交给 `mu300-ext install` |
+| `fusion-update extension-install ID [--switch]` | 按扩展索引下载 ID 的包（可断点续传），核对后交给 `mu300-ext install` 安装或更新；`--switch` 替换同一互斥组里已装的扩展并删除它的配置 |
+| `fusion-update extension-inspect-file 文件` | 网页上传的扩展包或扩展合集：`mu300-ext inspect` 校验后，把其中适合本机的扩展写进 `extensions-upload.json`；不是签名的、适合本机的包或合集就删除 |
+| `fusion-update extension-install-file 文件 [ID] [--switch]` | 网页上传的扩展包，或上传的扩展合集里的扩展 ID：同样校验后交给 `mu300-ext install`，之后删除上传的文件 |
 | `fusion-update extension-remove ID` | `mu300-ext remove ID` |
 | `fusion-update extension-status` | 当前或上一次扩展操作的状态（JSON） |
 
@@ -47,7 +48,7 @@ LuCI 的“系统 → 系统更新”（`luci-app-mu300` 的 `view/mu300/update.
 
 后端是 rpcd 的 ucode 插件 `fusionupdate`（`usr/share/rpcd/ucode/fusionupdate.uc`，逻辑在 `usr/share/ucode/mu300/update.uc`）。读取权限只有 `status`，写入权限只有 `check`、`upgrade`、`rollback`、`set_source`；后台启动的命令都是固定的，`set_source` 只接受 http(s) 地址并写进 uci。
 
-“系统 → 扩展包”（`view/mu300/extensions.js`，rpcd 插件 `fusionextensions`，逻辑在 `usr/share/ucode/mu300/extensions.uc`）按同样的规则调用上面的扩展命令，见 [扩展包设计](EXTENSIONS.zh-CN.md)。写入权限是 `check`、`install`、`remove`、`install_upload`、`set_source`，扩展 id 要在已装或索引提供的范围内；上传只允许写 Linux 分区上固定的一个文件。
+“系统 → 扩展包”（`view/mu300/extensions.js`，rpcd 插件 `fusionextensions`，逻辑在 `usr/share/ucode/mu300/extensions.uc`）按同样的规则调用上面的扩展命令，见 [扩展包设计](EXTENSIONS.zh-CN.md)。写入权限是 `check`、`install`、`remove`、`inspect_upload`、`install_upload`、`set_source`，扩展 id 要在已装、索引提供或上传文件校验后提供的范围内；`install` 和 `install_upload` 的 `confirm_switch` 只有为 `true` 时才加 `--switch`；上传只允许写 Linux 分区上固定的一个文件（扩展包或扩展合集都写这个位置）。
 
 ## 信任
 
@@ -64,7 +65,7 @@ LuCI 的“系统 → 系统更新”（`luci-app-mu300` 的 `view/mu300/update.
    - 本机安装信息（存储模式、安装身份、四个 boot-control 记录）从当前 boot 原样带过去。存储模式是 `install-part`、`prepare` 这类未完成状态时停止，交给电脑端安装器；
    - 桌面段用新版本的 `desktop/boot_image.py` 和 `desktop/files/boot` 生成。设备上没有 LZ4 压缩工具，所以这一段用只含字面量的 LZ4 帧（`build-boot-image.py` 的 `lz4_literal`），比压缩版大约多 3 MB，仍在 48 MiB 之前结束；
    - 生成后先用编解码器读回核对：内核、init、带过来的文件和 Android 运行库都在。当前 boot 留作备份。
-3. **已装扩展**：为每个已装扩展找一个适合新系统的包，依次取 `--extension` 给的包、保留的副本、扩展索引里的包（下载后核对大小、SHA-256、签名和是否适合新系统）。有扩展找不到包时在这里停止，系统不变。
+3. **已装扩展**：为每个已装扩展找一个适合新系统的包，依次取 `--extension` 给的包、保留的副本、扩展索引里的包（下载后核对大小、SHA-256、签名和是否适合新系统）。有扩展找不到包时在这里停止，系统不变。扩展的安装或切换中途中断、还没被 `mu300-ext` 收尾或撤销（运行中的系统里有 `/etc/mu300/extensions/.transaction.json` 或 `.switch.json`）时也在这里停止：这时扩展记录说不清装了哪些扩展，先运行 `mu300-ext install-pending`（或重启）。
 4. 用 `mu300-update` 的 `apply_one` 把新系统解到 `openwrt.new`，带过设置（`etc/config`、`etc/mu300`、蜂窝、蓝牙、dropbear、crontab、`root/` 等）、账号、厂商文件和启用的服务，记录用户自装的软件包。切换之前，`apply_one` 调用 `fusion-update` 的 `new_system_hook`：扩展包放进新系统的 `/etc/mu300/extensions/pending/`（首次启动重新安装），去掉带过去的扩展记录和副本，把扩展的软件包从用户自装包名单里去掉，把挪开的扩展配置放回原处，复制只属于扩展的 `/etc` 目录（如 `/etc/openclash`）。然后交换目录：`openwrt` → `openwrt.old`，`openwrt.new` → `openwrt`。旧的 OTA 插件和 `/etc/unisoc-ota` 不在保留清单里，不会带进新系统。
 5. 写入新 boot 并回读。写入失败时换回旧系统，恢复旧 boot。
 6. 用 `mu300-next-boot --trial` 安排一次 OpenWrt 试启动，不改默认启动选择；连续启动失败会回到 Android。

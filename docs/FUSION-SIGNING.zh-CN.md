@@ -123,11 +123,13 @@ python tools\fusion-sign.py extension-attach <扩展包.fusion-ext.zip> $env:USE
 python tools\fusion-release.py extensions-index <发布目录>
 ssh-keygen -Y sign -f <私钥文件> -n mu300-fusion-extensions <发布目录>\fusion-extensions.json
 python tools\fusion-release.py extensions-check <发布目录>
+python tools\fusion-release.py extensions-bundle <发布目录>
 python tools\fusion-release.py extensions-publish <发布目录>
 ```
 
 - `extension-attach` 先用仓库的 `fusion-signers` 校验签名，再写出带签名的新包；已签名的包和已存在的输出都拒绝。
 - `extensions-index` 只收录签名正确的扩展包；`extensions-check` 核对索引签名，以及每个包的大小、SHA-256、自身签名和清单。
+- 扩展合集（`fusion-release.py extensions-bundle <发布目录>` 写出 `fusion-extensions-bundle.zip`）不需要再签名，也没有新的命名空间：它装的就是签好名的 `fusion-extensions.json` 和 `fusion-extensions.json.sig`，加上索引列出的、各自签了名的扩展包。读取方先用 `mu300-fusion-extensions` 验索引签名，再核对每个包的大小和 SHA-256。格式见 [扩展包设计](EXTENSIONS.zh-CN.md) 的「扩展合集」。
 - `extensions-publish` 上传到固定发布 `extensions`（不标记为最新），已发布的扩展包从不替换。不加 `--yes` 只打印命令，发布前要确认内容。
 - 设备上 `mu300-ext` 交给更新器的辅助程序校验扩展包签名，`fusion-update` 校验扩展索引签名，都用镜像里的 `fusion-signers`；桌面安装器用安装包里随附的同一份文件。细节见 [扩展包设计](EXTENSIONS.zh-CN.md)。
 
@@ -140,6 +142,8 @@ ssh-keygen -Y verify -f fusion-signers -I mu300-fusion -n mu300-fusion-extension
 ssh-keygen -Y verify -f fusion-signers -I mu300-fusion -n mu300-fusion-extensions \
   -s fusion-extensions.json.sig < fusion-extensions.json
 ```
+
+扩展合集里的索引同样验证：先 `unzip -p fusion-extensions-bundle.zip fusion-extensions.json > fusion-extensions.json`（签名文件同理），再用上面最后一条命令；索引里每个扩展包的 SHA-256 再和 `unzip -p fusion-extensions-bundle.zip <包名> | sha256sum` 对一下。
 
 ## 换钥
 
