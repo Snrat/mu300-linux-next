@@ -1,7 +1,8 @@
 """The device's Extensions page: its ucode backend on a fixture root, its RPC surface and its view.
 
 The catalog is checked when the page is opened or asked; the page polls only while an operation runs. Commands are
-fixed fusion-update commands with an id checked against what is installed or offered.
+fixed fusion-update commands with an id checked against what is installed, offered or in the checked upload (a
+package or an extension bundle); a switch within a group adds --switch only when the page confirmed it.
 """
 import json
 from pathlib import Path
@@ -78,26 +79,44 @@ class Backend(unittest.TestCase):
         self.assertEqual(first['source'], self.out['default'])
         self.assertEqual(first['log'], [f'line {i}' for i in range(10, 40)])
         self.assertEqual((first['status']['stage'], first['running']), ('idle', False))
+        self.assertEqual((first['uploaded'], first['upload'], first['switch_failed']), (False, None, False))
 
     def test_fixed_commands_with_checked_ids_only(self):
         self.assertEqual(self.out['check'], {'ok': True})
         self.assertEqual(self.out['install'], [{'ok': True}, {'ok': True}, {'ok': False, 'error': 'not_offered'},
-                                               {'ok': False, 'error': 'invalid_id'}, {'ok': False, 'error': 'invalid_id'}])
+                                               {'ok': False, 'error': 'invalid_id'}, {'ok': False, 'error': 'invalid_id'},
+                                               {'ok': True}, {'ok': True}])
         self.assertEqual(self.out['remove'], [{'ok': True}, {'ok': False, 'error': 'not_installed'},
                                               {'ok': False, 'error': 'invalid_id'}])
-        self.assertEqual(self.out['upload_missing'], {'ok': False, 'error': 'no_upload'})
-        self.assertEqual(self.out['upload'], {'ok': True})
-        bin_ = '/opt/mu300/bin/fusion-update'
+        self.assertEqual(self.out['upload_missing'], [{'ok': False, 'error': 'no_upload'}] * 2)
+        self.assertEqual(self.out['not_inspected'], {'ok': False, 'error': 'not_inspected'})
+        self.assertEqual(self.out['inspect'], {'ok': True})
+        self.assertEqual(self.out['upload'], [{'ok': True}, {'ok': True}, {'ok': False, 'error': 'not_offered'},
+                                              {'ok': False, 'error': 'invalid_id'}, {'ok': False, 'error': 'invalid_id'}])
+        bin_, upload = '/opt/mu300/bin/fusion-update', '/mnt/mu300-disk/.fusion-update/upload-extension.fusion-ext.zip'
+        # --switch only when the page passes exactly true
         self.assertEqual(self.out['started'], [
             [bin_, 'extensions'], [bin_, 'extension-install', 'beta'], [bin_, 'extension-install', 'alpha'],
-            [bin_, 'extension-remove', 'alpha'],
-            [bin_, 'extension-install-file', '/mnt/mu300-disk/.fusion-update/upload-extension.fusion-ext.zip']])
+            [bin_, 'extension-install', 'beta', '--switch'], [bin_, 'extension-install', 'beta'],
+            [bin_, 'extension-remove', 'alpha'], [bin_, 'extension-inspect-file', upload],
+            [bin_, 'extension-install-file', upload, 'beta', '--switch'], [bin_, 'extension-install-file', upload, 'alpha']])
+
+    def test_an_uploaded_file_is_offered_only_as_checked(self):
+        self.assertEqual((self.out['uploaded']['uploaded'], self.out['uploaded']['upload']), (True, None))
+        upload = self.out['inspected']['upload']
+        self.assertEqual({k: upload[k] for k in ('kind', 'published', 'signer', 'other')},
+                         {'kind': 'bundle', 'published': '2026-12-10', 'signer': 'mu300-fusion', 'other': 1})
+        self.assertEqual([(e['id'], e['present'], e['conflict']) for e in upload['extensions']],
+                         [('alpha', True, None), ('beta', False, {'id': 'alpha', 'name': 'Alpha', 'version': '1.0-1'})])
+        # a file uploaded after the check is not what was checked
+        self.assertEqual(self.out['stale'], [None, {'ok': False, 'error': 'not_inspected'}])
+        self.assertTrue(self.out['switch_failed'])
 
     def test_running_operations_refuse_commands_and_show_progress(self):
         running = self.out['running']
         self.assertTrue(running['running'])
         self.assertEqual(running['progress'], {'done': 400, 'total': 1000})
-        self.assertEqual(self.out['busy'], [{'ok': False, 'error': 'busy'}] * 4)
+        self.assertEqual(self.out['busy'], [{'ok': False, 'error': 'busy'}] * 5)
         gone = self.out['gone']
         self.assertEqual((gone['running'], gone['status']['result'], gone['status']['message']), (False, 'failed', 'stopped'))
         self.assertEqual(self.out['system_busy'], {'ok': False, 'error': 'busy'})
@@ -115,14 +134,16 @@ class Surface(unittest.TestCase):
     def test_acl_rpc_and_module(self):
         acl = json.loads((APP / 'root/usr/share/rpcd/acl.d/fusion-extensions.json').read_text())['luci-app-mu300']
         self.assertEqual(acl['read'], {'ubus': {'fusionextensions': ['status']}})
-        self.assertEqual(acl['write']['ubus'], {'fusionextensions': ['check', 'install', 'remove', 'install_upload', 'set_source']})
+        self.assertEqual(acl['write']['ubus'], {'fusionextensions': ['check', 'install', 'remove', 'inspect_upload',
+                                                                     'install_upload', 'set_source']})
         # uploads: one fixed file on the Linux partition, nothing else
         self.assertEqual(acl['write']['cgi-io'], ['upload'])
         self.assertEqual(acl['write']['file'], {'/mnt/mu300-disk/.fusion-update/upload-extension.fusion-ext.zip': ['write']})
         plugin = PLUGIN.read_text()
         self.assertEqual(re.findall(r'^\t\t(\w+): \{', plugin, re.M),
-                         ['status', 'check', 'install', 'remove', 'install_upload', 'set_source'])
-        self.assertEqual(re.findall(r'args: \{ (\w+): \'\' \}', plugin), ['id', 'id', 'url'])
+                         ['status', 'check', 'install', 'remove', 'inspect_upload', 'install_upload', 'set_source'])
+        self.assertEqual(re.findall(r'args: \{ ([^}]*) \}', plugin),
+                         ["id: '', confirm_switch: false", "id: ''", "id: '', confirm_switch: false", "url: ''"])
         module = MODULE.read_text()
         self.assertNotIn('popen', module)
         self.assertEqual(module.count('system('), 1)
@@ -132,7 +153,8 @@ class Surface(unittest.TestCase):
         updater = UPDATER.read_text()
         self.assertIn('DEFAULT_EXTENSIONS=https://github.com/Snrat/mu300-linux-next/releases/download/extensions/'
                       'fusion-extensions.json', updater)
-        for command in ('extensions)', 'extension-install)', 'extension-install-file)', 'extension-remove)'):
+        for command in ('extensions)', 'extension-install)', 'extension-inspect-file)', 'extension-install-file)',
+                        'extension-remove)'):
             self.assertIn('    ' + command, updater)
         self.assertIn("var UPLOAD = '/mnt/mu300-disk/.fusion-update/upload-extension.fusion-ext.zip';",
                       VIEW.read_text(encoding='utf-8'))
@@ -155,8 +177,21 @@ class Surface(unittest.TestCase):
         self.assertEqual(set(re.findall(r"object: '([\w-]+)'", source)), {'fusionextensions'})
         self.assertIn('self.start(callCheck, true)', source)
         self.assertIn('if (s.running) self.timer = setTimeout', source)
-        # one confirmation each: install or update, remove, an uploaded package
-        self.assertEqual(source.count('M.confirmBox('), 3)
+        # one confirmation for every way to install (install, update, switch; catalog or upload), one to remove
+        self.assertEqual(source.count('M.confirmBox('), 2)
+        # an upload is checked first and installed by the id the page offers; a switch says --switch is meant
+        self.assertIn("request.onload", source)
+        self.assertIn('self.start(callInspectUpload)', source.split('request.onload')[1].split('request.onerror')[0])
+        self.assertIn("self.start(upload ? callInstallUpload : callInstall, false, [entry.id, mode === 'switch'])", source)
+        self.assertEqual(set(re.findall(r"params: \[([^\]]*)\]", source)),
+                         {"'id', 'confirm_switch'", "'id'", "'url'"})
+        # the switch's confirmation names the extension whose configuration is deleted, in all three languages
+        switch = [k for k in re.findall(r"'(将卸载 \{from\}[^']*)'", source)]
+        self.assertEqual(len(set(switch)), 2)
+        for text in set(switch):
+            entry = source.split("'" + text + "':")[1].split(']')[0]
+            self.assertEqual(entry.count('{from}'), 4, entry)
+            self.assertIn('/etc/mu300/orphaned-config', entry)
         for text in re.findall(r"el\('\w+', '([^']+)'", source) + re.findall(r"t\('([^']+)'\)", source):
             if re.search(r'[一-鿿]', text):
                 self.assertIn(f"'{text}':", source, 'untranslated: ' + text)

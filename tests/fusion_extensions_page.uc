@@ -12,20 +12,44 @@ let out = {};
 
 function write_status(name, object) { fs.writefile(state + '/' + name, sprintf('%J', object)); }
 
+// what extension-inspect-file found in the upload (mu300-ext inspect --json), for the file as it is now
+function inspected(file) {
+	let st = fs.stat(file);
+	write_status('extensions-upload.json', { kind: 'bundle', published: '2026-12-10', signer: 'mu300-fusion', other: 1,
+		file: { bytes: st.size, mtime: st.mtime }, target: { openwrt: '25.12.6', arch: 'aarch64_generic', platform: 'ums9620' },
+		extensions: {
+			beta: { id: 'beta', name: 'Beta', version: '1.0-1', group: 'proxy', bytes: 3000, description: { zh: '乙', en: 'B' },
+				sources: [], manifest_sha256: 'e', installed: null, present: false,
+				conflict: { id: 'alpha', name: 'Alpha', version: '1.0-1' } },
+			alpha: { id: 'alpha', name: 'Alpha', version: '1.0-1', group: 'proxy', bytes: 2000, description: { zh: '甲', en: 'A' },
+				sources: [], manifest_sha256: 'b', installed: '1.0-1', present: true, conflict: null }
+		} });
+}
+
 out.first = page.status();
 out.check = page.check();
-out.install = [page.install('beta'), page.install('alpha'), page.install('gamma'), page.install('../x'), page.install(null)];
+out.install = [page.install('beta'), page.install('alpha'), page.install('gamma'), page.install('../x'), page.install(null),
+	page.install('beta', true), page.install('beta', 'yes')];
 out.remove = [page.remove('alpha'), page.remove('beta'), page.remove('Bad')];
-out.upload_missing = page.install_upload();
+out.upload_missing = [page.inspect_upload(), page.install_upload('beta')];
 fs.writefile(root + UPLOAD, 'package');
-out.upload = page.install_upload();
+out.uploaded = page.status();
+out.not_inspected = page.install_upload('beta');
+out.inspect = page.inspect_upload();
+inspected(root + UPLOAD);
+out.inspected = page.status();
+out.upload = [page.install_upload('beta', true), page.install_upload('alpha'), page.install_upload('zeta'),
+	page.install_upload('../x'), page.install_upload(null)];
+// another file uploaded since the check: it must be checked again
+fs.writefile(root + UPLOAD, 'another, longer package');
+out.stale = [page.status().upload, page.install_upload('beta', true)];
 out.started = started;
 
 // an extension download in progress: commands are refused and the progress is reported
 write_status('extensions-status.json', { operation: 'extension-install', stage: 'downloading', result: 'running',
 	pid: 4242, total: 1000, file: state + '/extensions/download/beta-1.0-1.fusion-ext.zip.part' });
 out.running = page.status();
-out.busy = [page.check(), page.install('beta'), page.remove('alpha'), page.install_upload()];
+out.busy = [page.check(), page.install('beta'), page.remove('alpha'), page.inspect_upload(), page.install_upload('beta')];
 fs.unlink(root + '/proc/4242/cmdline');
 out.gone = page.status();
 // a system update running blocks extension commands too
@@ -33,6 +57,10 @@ write_status('extensions-status.json', { operation: 'extensions', stage: 'checke
 write_status('status.json', { operation: 'apply', stage: 'migrating', result: 'running', pid: 4343 });
 out.system_busy = page.check();
 fs.unlink(state + '/status.json');
+
+// a switch that could not be undone is reported
+fs.writefile(root + '/etc/mu300/extensions/.switch-failed.json', '{}');
+out.switch_failed = page.status().switch_failed;
 
 out.sources = [page.set_source('https://mirror.example.test/ext/fusion-extensions.json')];
 out.stored = page.status().source;
