@@ -1,4 +1,4 @@
-package mu300
+package service
 
 import (
 	"bytes"

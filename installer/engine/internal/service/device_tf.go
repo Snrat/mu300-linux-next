@@ -1,8 +1,6 @@
-package mu300
+package service
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"os"
 	"regexp"
@@ -22,11 +20,6 @@ func readText(path string) (string, error) {
 	}
 	text := strings.ReplaceAll(string(data), "\r\n", "\n")
 	return strings.ReplaceAll(text, "\r", "\n"), nil
-}
-
-func hexDigest(data []byte) string {
-	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:])
 }
 
 const (
@@ -110,7 +103,7 @@ func (a *Android) tfCard(p *Package) error {
 	if _, err := a.Put(image, "boot-linux.img"); err != nil {
 		return err
 	}
-	if _, err := a.Put([]byte(hexDigest(image)+"\n"), "boot-linux.sha256"); err != nil {
+	if _, err := a.Put([]byte(sha(image)+"\n"), "boot-linux.sha256"); err != nil {
 		return err
 	}
 	bootchain, _, err := fileDigest(p.desktop("android-bootchain.sh"))
@@ -125,8 +118,8 @@ func (a *Android) tfCard(p *Package) error {
 	if err != nil {
 		return err
 	}
-	payload = tfPayload(payload, [][2]string{{"android-install.sh", hexDigest([]byte(private))},
-		{"boot-linux.img", hexDigest(image)}, {"android-bootchain.sh", bootchain}, {"bootchain.sh", chain}})
+	payload = tfPayload(payload, [][2]string{{"android-install.sh", sha([]byte(private))},
+		{"boot-linux.img", sha(image)}, {"android-bootchain.sh", bootchain}, {"bootchain.sh", chain}})
 	if _, err := a.Put([]byte(payload), "payload.sha256"); err != nil {
 		return err
 	}

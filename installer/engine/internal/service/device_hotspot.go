@@ -1,4 +1,4 @@
-package mu300
+package service
 
 import (
 	"crypto/rand"
@@ -15,8 +15,6 @@ import (
 // read; otherwise <ModelName>-<last 4 hex digits of the wlan0 MAC> and a random 12-character password.
 
 // HotspotKeyChars is hotspot-start's alphabet, without I O l 0 1.
-const HotspotKeyChars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
-
 var hotspotModels = map[string]string{"f50": "F50", "v50": "V50", "u30air": "U30Air", "u30pro": "U30Pro", "f50pro": "F50Pro"}
 
 // androidSoftAP prints Android's hotspot name when the device-side import can use it (a name and a

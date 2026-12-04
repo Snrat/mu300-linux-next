@@ -1,4 +1,4 @@
-package mu300
+package service
 
 import (
 	"bytes"
@@ -167,7 +167,7 @@ func resumePayloadID(manifest map[string]any) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return hexDigest([]byte(text)), nil
+	return sha([]byte(text)), nil
 }
 
 // bindResumePackage is bind_resume_package: the transaction bound to this package's payload, with a
@@ -189,7 +189,7 @@ func (a *Android) bindResumePackage(p *Package, l *Legacy) error {
 		root = resolved
 	}
 	l.Record.Set("payload_identity", id)
-	l.Record.Set("package", hexDigest(manifest))
+	l.Record.Set("package", sha(manifest))
 	l.Record.Set("package_dir", root)
 	snapshot := filepath.Join(filepath.Dir(l.Path), "package-manifest.json")
 	if err := os.WriteFile(strings.TrimSuffix(snapshot, ".json")+".tmp", manifest, 0o600); err != nil {

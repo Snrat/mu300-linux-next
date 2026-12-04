@@ -978,7 +978,7 @@ BUILDER = runpy.run_path(str(TOP / 'boot/build-boot-image.py'))
 DESKTOP = runpy.run_path(str(TOP / 'desktop/boot_image.py'))
 DEVICE_PAYLOAD = runpy.run_path(str(TOP / 'installer/backend/device_payload.py'))
 DESKTOP_VECTORS = BOOT_DIR / 'desktop.json'
-MU300_VECTORS = TOP / 'installer/engine/internal/mu300/testdata/vectors.json'
+MU300_VECTORS = TOP / 'installer/engine/internal/service/testdata/device-vectors.json'
 
 
 def desktop_assets():

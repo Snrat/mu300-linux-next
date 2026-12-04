@@ -19,7 +19,6 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/gpt"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/mu300"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/online"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/plan"
@@ -246,18 +245,18 @@ func (o *onlineShrink) checkGenericStorage() error {
 		return fault.New(fault.Invalid, "Root is not available on the selected device / 所选设备的 root 不可用")
 	}
 	root, _ := mapOf(r.Data["package"])["path"].(string)
-	p, err := mu300.OpenPackage(root)
+	p, err := OpenPackage(root)
 	if err != nil {
 		return err
 	}
-	a, err := mu300.NewAndroid(c, installHost{o.ctx, c, nil}, root, installArgs(r))
+	a, err := NewAndroid(c, installHost{o.ctx, c, nil}, root, installArgs(r))
 	if err != nil {
 		return err
 	}
 	device := mapOf(r.Data["device"])
 	cid, _ := device["cid"].(string)
 	slot, _ := device["slot"].(string)
-	identity, err := mu300.CheckGenericStorage(a, p, cid, slot)
+	identity, err := CheckGenericStorage(a, p, cid, slot)
 	if err != nil {
 		return err
 	}

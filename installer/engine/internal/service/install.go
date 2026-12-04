@@ -12,7 +12,6 @@ import (
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/mu300"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/plan"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
@@ -179,7 +178,7 @@ func (h installHost) LegacyBackup(inventory storage.Inventory, serial, slot stri
 	return directory, nil
 }
 
-func (h installHost) NoteHotspot(p mu300.Hotspot) error {
+func (h installHost) NoteHotspot(p Hotspot) error {
 	r := h.ctx.Record
 	hotspot := map[string]any{"source": p.Source, "ssid": p.SSID, "model": p.Model}
 	if p.Source == "generated" {
@@ -308,7 +307,7 @@ func recordDevice(r *txn.Record, fresh probe.Device) (probe.Device, error) {
 }
 
 // install runs an internal installation after the probe: refused when an earlier run left writes
-// without a resume marker, the computer backup, then mu300.Install.
+// without a resume marker, the computer backup, then Install.
 func (s *Service) install(ctx *txn.Context, fresh probe.Device) (bool, error) {
 	e := &s.run
 	r := ctx.Record
@@ -331,23 +330,23 @@ func (s *Service) install(ctx *txn.Context, fresh probe.Device) (bool, error) {
 		return false, err
 	}
 	root, _ := mapOf(r.Data["package"])["path"].(string)
-	p, err := mu300.OpenPackage(root)
+	p, err := OpenPackage(root)
 	if err != nil {
 		return false, err
 	}
-	a, err := mu300.NewAndroid(e.client, installHost{ctx, e.client, device}, root, installArgs(r))
+	a, err := NewAndroid(e.client, installHost{ctx, e.client, device}, root, installArgs(r))
 	if err != nil {
 		return false, err
 	}
 	size := float64(planInt(mapOf(r.Data["plan"])["openwrt_bytes"])) / (1 << 30)
-	return mu300.Install(a, p, method, size)
+	return Install(a, p, method, size)
 }
 
 // installArgs are adapter.args_for's options of RECORD.
-func installArgs(r *txn.Record) mu300.Args {
+func installArgs(r *txn.Record) Args {
 	choices := mapOf(r.Data["choices"])
 	grow, present := choices["grow"]
-	args := mu300.Args{GrowFS: !present || plan.Truthy(grow), FormatUserdata: plan.Truthy(mapOf(r.Data["plan"])["wipe"])}
+	args := Args{GrowFS: !present || plan.Truthy(grow), FormatUserdata: plan.Truthy(mapOf(r.Data["plan"])["wipe"])}
 	args.Serial, _ = mapOf(r.Data["device"])["serial"].(string)
 	args.WifiKey, _ = mapOf(r.Data["secrets"])["wifi_key"].(string)
 	args.SSID, _ = choices["hotspot_ssid"].(string)
@@ -358,14 +357,14 @@ func installArgs(r *txn.Record) mu300.Args {
 }
 
 // resume is the legacy branch of adapter.execute: an installed transaction only has its geometry
-// checked; a prepared one continues with mu300.Resume.
+// checked; a prepared one continues with Resume.
 func (s *Service) resume(ctx *txn.Context, method, path string) (bool, error) {
 	e := &s.run
 	r := ctx.Record
 	if err := ctx.Stage("recheck", "running", nil); err != nil {
 		return false, err
 	}
-	legacy, err := mu300.LoadLegacy(path)
+	legacy, err := LoadLegacy(path)
 	if err != nil {
 		return false, err
 	}
@@ -387,13 +386,13 @@ func (s *Service) resume(ctx *txn.Context, method, path string) (bool, error) {
 		return false, nil
 	}
 	root, _ := mapOf(r.Data["package"])["path"].(string)
-	p, err := mu300.OpenPackage(root)
+	p, err := OpenPackage(root)
 	if err != nil {
 		return false, err
 	}
-	a, err := mu300.NewAndroid(e.client, installHost{ctx, e.client, nil}, root, installArgs(r))
+	a, err := NewAndroid(e.client, installHost{ctx, e.client, nil}, root, installArgs(r))
 	if err != nil {
 		return false, err
 	}
-	return false, mu300.Resume(a, p, legacy)
+	return false, Resume(a, p, legacy)
 }

@@ -14,7 +14,7 @@
 - [x] 假 SSH（`cmd/fakessh`，与假 adb 共用设备目录和轨迹）。设备有 `openwrt` 一节的场景在私有的用户和网络命名空间里运行（`netns.sh`）：`192.168.77.1` 只在其中存在，由假 SSH 监听 22 端口，两种实现都连同一个地址。
 - [x] G3b 执行框架（部分）5 个场景，两侧相同：未确认就 `start`、对未确认的计划 `resume`、空闲时 `cancel`；写入已完成、等待 OpenWrt 启动的重装经 `resume` 完成 SSH 校验（同一 CID、根分区 ext4 容量、系统可用），以及容量少 16 MiB 时以 `capacity_mismatch` 失败。记录的这种中间状态由参考驱动的 `{"harness": "set-record"}` 一步写入，两种实现相同。共 51 个场景。
 - [x] G3c 参考一侧：`install-reinstall` 由 Python 从头跑到完成（备份、厂商导入、推送载荷、生成映像、写分区、启动链同步、刷写 boot 与 misc、安装切换命令、SSH 校验），617 条观察结果，从全新组包重跑完全相同。场景可以写 `expect_final`，参考运行没有到达这个状态就不记录基线。
-- [x] G3c Go 一侧（重装）：`internal/mu300` 移植了 `desktop/installer.py` 的重装路径，依次是：选择设备并验证 su、存储清单、设备载荷与厂商文件导入、推送、`run.sh`、热点与设置、在设备上生成并写入映像、刷写 boot 与 misc、安装切换命令。`internal/boot` 加上了构建器的 CPIO、A/B 控制记录、桌面段和引擎自己的 LZ4 压缩器。`install-reinstall` 两侧的 618 条观察结果相同，只差两处登记的差异：D23（启动镜像的压缩字节和以它命名的效果，改由解开后的 boot 内容比较）和 D6（完成后的 `list` 不再带生成的热点密码）。共 52 个场景。
+- [x] G3c Go 一侧（重装）：`internal/mu300`（G6c-2 起并入 `internal/service` 的 `device_*.go`）移植了 `desktop/installer.py` 的重装路径，依次是：选择设备并验证 su、存储清单、设备载荷与厂商文件导入、推送、`run.sh`、热点与设置、在设备上生成并写入映像、刷写 boot 与 misc、安装切换命令。`internal/boot` 加上了构建器的 CPIO、A/B 控制记录、桌面段和引擎自己的 LZ4 压缩器。`install-reinstall` 两侧的 618 条观察结果相同，只差两处登记的差异：D23（启动镜像的压缩字节和以它命名的效果，改由解开后的 boot 内容比较）和 D6（完成后的 `list` 不再带生成的热点密码）。共 52 个场景。
 - [x] G3c GPT 空闲区安装：`install-gap` 把 4 GiB 装进 userdata 后面的 4 GiB 未分配空间，Android 不动，然后经 SSH 校验。两侧的 715 条观察结果相同，同样只差 D23 和 D6。这一步包括：
   - 安装器自己读两份 GPT，并检查空闲区起点和早期 MU300 原始偏移处有没有旧文件系统；
   - 把已校验的电脑备份按安装器的文件名复制到 `legacy-backups/<时间>-<CID 末 8 位>`；

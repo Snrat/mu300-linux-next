@@ -21,7 +21,6 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/evidence"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/gpt"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/mu300"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/plan"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
@@ -648,7 +647,7 @@ func (u *uninstaller) arm(device probe.Device) error {
 		if native {
 			// the maintenance boot as native containers, the same guards before the first write and the
 			// BCB handover before misc; the whole bootloader message kept for a restore
-			record, err := writeAndroid(u.ctx, c, device, imagePath, trial, "uninstall/native", mu300.NativeOptions{
+			record, err := writeAndroid(u.ctx, c, device, imagePath, trial, "uninstall/native", NativeOptions{
 				BeforeWrite: layoutChecks + bcbGuard +
 					`[ "$(sha256sum /dev/block/by-name/boot_` + slot + ` | cut -d" " -f1)" = ` + androidSHA + ` ]; `,
 				BeforeMisc: bcbUpdate, PreserveBCB: true})
@@ -720,7 +719,7 @@ func (u *uninstaller) retryNativeRemoval(device probe.Device) (bool, error) {
 	if actual == "" || actual != r.Data["uninstall_android_sha256"] {
 		return false, fault.New(fault.Recovery, "Android boot changed after uninstall preparation / 卸载准备后 Android 启动镜像已变化")
 	}
-	for _, name := range mu300.NativeParts {
+	for _, name := range NativeParts {
 		actual, err := digestOf("/dev/block/by-name/" + name + "_" + other)
 		if err != nil {
 			return false, err

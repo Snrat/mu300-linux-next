@@ -1,4 +1,4 @@
-package mu300
+package service
 
 import (
 	"bytes"
@@ -17,14 +17,6 @@ import (
 )
 
 // floorDiv is Python's // for integers.
-func floorDiv(a, b int64) int64 {
-	q := a / b
-	if (a%b != 0) && ((a < 0) != (b < 0)) {
-		q--
-	}
-	return q
-}
-
 // legacyGPT is Android.gpt: both copies of the partition table, checked against the running kernel's
 // userdata, with every unallocated range left out whose start, or an old MU300 root's raw offset inside
 // it, holds an ext4 or F2FS superblock.

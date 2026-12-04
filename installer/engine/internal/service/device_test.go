@@ -1,4 +1,4 @@
-package mu300
+package service
 
 import (
 	"crypto/sha256"
@@ -18,7 +18,7 @@ import (
 // testdata/vectors.json: device_payload.checked_archive over tars Python's tarfile wrote
 // (installer/engine/vectors/generate.py mu300).
 func TestCheckedArchive(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("testdata", "vectors.json"))
+	data, err := os.ReadFile(filepath.Join("testdata", "device-vectors.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +143,7 @@ func TestEnv(t *testing.T) {
 
 // testdata/vectors.json: image_size, free_root_range and env_args of desktop/installer.py.
 func TestFreeSpaceHelpers(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("testdata", "vectors.json"))
+	data, err := os.ReadFile(filepath.Join("testdata", "device-vectors.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

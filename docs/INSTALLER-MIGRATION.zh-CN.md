@@ -51,7 +51,7 @@ sadpig/OpenF50` 的 10 个 Release 一一对应。它们因此归入第 4 节（
   0..2047 是 BCB（恢复模式命令区），普通安装不写。
 - **启动链同步**：安装器把 Linux 槽的 uboot、sml、teecfg、trustos、vbmeta 换成 Android 槽的同名分区
   （`android-bootchain.sh sync`），先备份再回读。所以装过的设备上两槽启动链相同，Android 本身不受影响。
-  Fusion 现在的安装也照样同步（`installer/engine/internal/mu300/android.go:423`）。
+  Fusion 现在的安装也照样同步（`installer/engine/internal/service/device_session.go`，G6c-2 前在 `internal/mu300/android.go`）。
 - **容器布局**：一个 ext4，系统放在子目录 `/openwrt`、`/openwrt-luci`、`/ubuntu`，
   `/.mu300/boot-os` 选择启动哪个。
 - **裸区域起点**（以 512 字节扇区计）：最后一个分区结束之后的下一个 4096 扇区边界

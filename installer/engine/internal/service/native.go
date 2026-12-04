@@ -9,7 +9,6 @@ import (
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/mu300"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
@@ -28,18 +27,18 @@ func nativeProfile(r *txn.Record) bool {
 
 // nativeAndroid is the legacy Android of native_boot: the record's device with its own staging directory,
 // on the Android slot of DEVICE.
-func nativeAndroid(ctx *txn.Context, c *adb.Client) (*mu300.Android, *mu300.Package, error) {
+func nativeAndroid(ctx *txn.Context, c *adb.Client) (*Android, *Package, error) {
 	r := ctx.Record
 	root, _ := mapOf(r.Data["package"])["path"].(string)
-	p, err := mu300.OpenPackage(root)
+	p, err := OpenPackage(root)
 	if err != nil {
 		return nil, nil, err
 	}
-	a, err := mu300.NewAndroid(c, installHost{ctx, c, nil}, root, installArgs(r))
+	a, err := NewAndroid(c, installHost{ctx, c, nil}, root, installArgs(r))
 	return a, p, err
 }
 
-func stagedBusybox(a *mu300.Android, p *mu300.Package) error {
+func stagedBusybox(a *Android, p *Package) error {
 	if _, err := a.Push(p.PayloadFile("busybox"), "busybox"); err != nil {
 		return err
 	}
@@ -51,7 +50,7 @@ func stagedBusybox(a *mu300.Android, p *mu300.Package) error {
 // CONTROL for misc by the installer's native writer, its backups and receipt in FOLDER (relative to the
 // operation's directory)/backup. Returns the receipt.
 func writeAndroid(ctx *txn.Context, c *adb.Client, device probe.Device, image string, control []byte, folder string,
-	o mu300.NativeOptions) (*omap.Map, error) {
+	o NativeOptions) (*omap.Map, error) {
 	a, p, err := nativeAndroid(ctx, c)
 	if err != nil {
 		return nil, err
@@ -76,7 +75,7 @@ func writeAndroid(ctx *txn.Context, c *adb.Client, device probe.Device, image st
 	if err := a.NativeFlash(destination, data, control, o); err != nil {
 		return nil, err
 	}
-	record, err := mu300.LoadOrdered(filepath.Join(destination, "native-before.json"))
+	record, err := LoadOrdered(filepath.Join(destination, "native-before.json"))
 	if err == nil && record == nil {
 		err = fault.New(fault.Invalid, "Native boot receipt is missing")
 	}
@@ -86,7 +85,7 @@ func writeAndroid(ctx *txn.Context, c *adb.Client, device probe.Device, image st
 // nativeReceipt is native_receipt for the writer's FOLDER of this operation, the device SERIAL and SLOT
 // ("_a" or "_b") and the canonical boot IMAGE.
 func nativeReceipt(ctx *txn.Context, serial, slot, folder, image string) (*omap.Map, error) {
-	return mu300.NativeReceipt(filepath.Join(ctx.Directory(), filepath.FromSlash(folder), "backup"), serial,
+	return NativeReceipt(filepath.Join(ctx.Directory(), filepath.FromSlash(folder), "backup"), serial,
 		strings.TrimPrefix(slot, "_"), image)
 }
 
@@ -113,7 +112,7 @@ func restoreAndroidCompanions(ctx *txn.Context, c *adb.Client, device probe.Devi
 		return fault.New(fault.Recovery, "Android slot changed during native restoration")
 	}
 	other := a.Linux
-	record, err := mu300.LoadOrdered(recordPath)
+	record, err := LoadOrdered(recordPath)
 	if err != nil {
 		return err
 	}
@@ -157,7 +156,7 @@ func restoreAndroidCompanions(ctx *txn.Context, c *adb.Client, device probe.Devi
 		if err := stagedBusybox(a, p); err != nil {
 			return err
 		}
-		busy, err := mu300.NativeWorkerActive(shell, a.BB, worker)
+		busy, err := NativeWorkerActive(shell, a.BB, worker)
 		if err != nil {
 			return err
 		}

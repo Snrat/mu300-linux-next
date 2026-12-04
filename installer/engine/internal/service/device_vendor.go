@@ -2,7 +2,7 @@
 // desktop/installer.py, installer/backend/device_payload.py and desktop/boot_image.py the backend runs,
 // with the device-side scripts of the package unchanged. Every command it sends to the device is the
 // Python installer's, byte for byte (the conformance traces compare them).
-package mu300
+package service
 
 import (
 	"archive/tar"

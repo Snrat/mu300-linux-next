@@ -9,7 +9,6 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/boot"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/mu300"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/plan"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
@@ -175,7 +174,7 @@ func bootCheck(client *adb.Client, pkg map[string]any, device probe.Device, forc
 }
 
 // trialBoot is the boot branch of adapter.execute: the device and Android slot probed again, the reviewed
-// boot unchanged since the plan, then mu300.BootInstalled.
+// boot unchanged since the plan, then BootInstalled.
 func (s *Service) trialBoot(ctx *txn.Context) (bool, error) {
 	e := &s.run
 	r := ctx.Record
@@ -213,13 +212,13 @@ func (s *Service) trialBoot(ctx *txn.Context) (bool, error) {
 		return false, err
 	}
 	root, _ := mapOf(r.Data["package"])["path"].(string)
-	p, err := mu300.OpenPackage(root)
+	p, err := OpenPackage(root)
 	if err != nil {
 		return false, err
 	}
-	a, err := mu300.NewAndroid(e.client, installHost{ctx, e.client, nil}, root, installArgs(r))
+	a, err := NewAndroid(e.client, installHost{ctx, e.client, nil}, root, installArgs(r))
 	if err != nil {
 		return false, err
 	}
-	return false, mu300.BootInstalled(a, p)
+	return false, BootInstalled(a, p)
 }

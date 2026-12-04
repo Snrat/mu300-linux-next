@@ -9,7 +9,6 @@ import (
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/extension"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/mu300"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/sig"
 )
 
@@ -55,7 +54,7 @@ func (s *Service) ImportExtensions(paths []string, allowUnsigned bool) ([]Import
 	if s.Package == nil {
 		return nil, fault.New(fault.Invalid, "Verify package first")
 	}
-	p, err := mu300.OpenPackage(s.PackageRoot)
+	p, err := OpenPackage(s.PackageRoot)
 	if err != nil {
 		return nil, err
 	}
@@ -158,16 +157,16 @@ func (s *Service) planExtensions(method string, choices map[string]any) ([]any, 
 }
 
 // stagedExtensions are the record's extension packages as the installation uploads them.
-func stagedExtensions(records any) []mu300.StagedExtension {
+func stagedExtensions(records any) []StagedExtension {
 	list, _ := records.([]any)
-	var out []mu300.StagedExtension
+	var out []StagedExtension
 	for _, item := range list {
 		r, _ := item.(map[string]any)
 		id, _ := r["id"].(string)
 		version, _ := r["version"].(string)
 		file, _ := r["file"].(string)
 		sum, _ := r["sha256"].(string)
-		out = append(out, mu300.StagedExtension{File: file, Name: id + "-" + version + extension.Suffix, SHA256: sum})
+		out = append(out, StagedExtension{File: file, Name: id + "-" + version + extension.Suffix, SHA256: sum})
 	}
 	return out
 }

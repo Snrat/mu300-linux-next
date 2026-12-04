@@ -1,4 +1,4 @@
-package mu300
+package service
 
 import (
 	"encoding/binary"
@@ -64,7 +64,7 @@ func (a *Android) prepareErase(p *Package, inventory storage.Inventory, live []b
 		return err
 	}
 	record := omap.Of("format", 1, "state", "prepared-request", "serial", a.Serial, "android_slot", a.Slot,
-		"storage", inventory, "target", target, "need", need, "token", token, "package", hexDigest(manifest))
+		"storage", inventory, "target", target, "need", need, "token", token, "package", sha(manifest))
 	record.Set("vendor_identity", omap.Of("stock_sha256", a.VendorIdentity["stock_sha256"], "build", a.VendorIdentity["build"],
 		"profile", a.VendorIdentity["profile"]))
 	legacy := &Legacy{Path: filepath.Join(backup, "transaction.json"), Record: record}
