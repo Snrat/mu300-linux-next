@@ -1,0 +1,8 @@
+{"boot": 0, "cmd": "root", "exit": 0, "kind": "ssh-auth"}
+{"boot": 0, "by": "release", "cmd": "cat /etc/mu300/release.json", "exit": 0, "kind": "ssh"}
+{"boot": 0, "by": "exec", "cmd": "test -d /mnt/mu300-disk/openwrt", "exit": 0, "kind": "ssh"}
+{"boot": 0, "by": "free-space", "cmd": "df -k /mnt/mu300-disk | awk 'NR==2 {print $4}'", "exit": 0, "kind": "ssh"}
+{"kind": "stdout", "line": "SSH password of root@192.168.77.1 / 192.168.77.1 的 root 密码:"}
+{"kind": "stdout", "line": "Preparing the mu300 files of fusion-0.0.0 / 正在准备本机型文件…"}
+{"kind": "stdout", "line": "Fusion installer: not enough free space on the Linux partition (the upload plus about 1.5 GB)"}
+{"kind": "exit-code", "status": 1}

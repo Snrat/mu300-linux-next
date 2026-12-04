@@ -376,3 +376,7 @@
 - 签名包的场景用对照工具自己的测试密钥签名（由固定种子派生，签名确定，绝不是发行密钥）：参考实现经包里扩展过的 `fusion-signers` 信任它；Go 版只在 `-tags conformance` 的构建里经环境变量 `FUSION_CONFORMANCE_SIGNERS` 信任它（`internal/sig/conformance.go`），发行构建不含这个文件。
 - U30 Pro、F50 Pro 的假设备在两槽的 vendor_boot、init_boot、dtbo 里放 v4 容器（与编解码器向量同一套构建函数）。vendor_boot 按解开后的内容比较（头、ramdisk 各段的文件、DTB、片段表、bootconfig、AVB），`native-before.json` 比较时屏蔽随 LZ4 字节变化的规范 boot 与计划容器的 SHA-256（D23），其余字段原样比较。
 - 每个场景先用参考实现跑一遍，规范化后的轨迹作为基线提交；Go 版跑同一场景比对。命令顺序、写入内容和确认点都要一致，差异只能是第 9 节登记过的。
+- G6a 起 Go 版分两层比较：
+  - 第一层与 Python 基线比较：设备侧逐字节（调用的全文、顺序、次数，推送内容，文件，分区和启动内容）；主机侧只比结论（请求成败，状态、阶段、错误代码、能否重试的序列）。
+  - 第二层与重构前的 Go 基线（`baselines-go/`）逐字节比较，覆盖全部输出：协议全文、记录全文和日志、命令行的输出和退出码。
+  - 有意的改动重录第二层时，用 `golden_diff.py` 限定范围。

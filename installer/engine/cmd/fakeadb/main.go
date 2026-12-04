@@ -1,7 +1,7 @@
 // Command fakeadb is the conformance harness's adb: it answers as the Android device described by the
 // directory FUSION_FAKEADB_STATE and records every call there (see internal/fakedev). Started through a
-// link named getprop, setprop, blockdev, su or nsenter it is that program inside the storage level's
-// sandbox. A test tool; it is never part of a release.
+// link named after one of fakedev.ToolNames (getprop, setprop, blockdev, su, nsenter, df, tar, find, sync)
+// it is that program inside the storage level's sandbox. A test tool; it is never part of a release.
 package main
 
 import (

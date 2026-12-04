@@ -63,8 +63,10 @@ class Conformance(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_go_engine_matches_the_baselines(self):
-        """Every scenario with a "go" section, run by the Go engine, gives the reference's baseline (the
-        others are reported as pending)."""
+        """Every scenario with a "go" section, run by the Go engine, is the same in both layers
+        (installer/conformance/compare.py): the reference's baseline on the device side and by its
+        conclusions, and the Go engine's own baseline (baselines-go/) in everything. The others are reported
+        as pending."""
         go, version = go_version()
         if not sys.platform.startswith('linux') or not shutil.which('bwrap'):
             self.skipTest('the storage level needs Linux with bubblewrap')

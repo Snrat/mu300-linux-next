@@ -272,6 +272,11 @@ func TestStorageLevel(t *testing.T) {
 	if out, errs, code := run(`df -Pk /data/local/tmp | tail -n1 | awk '{print $4, $6}'`); code != 0 || out != "600 /data\n" {
 		t.Errorf("df: %d %q %s", code, out, errs)
 	}
+	// a device script's sync is the fake's own (it flushes only the device's file system) and is not traced
+	if out, errs, code := run(`su -c 'sync; sync /dev/block/by-name/misc; command -v sync'`); code != 0 ||
+		!strings.HasSuffix(out, "/tools/sync\n") {
+		t.Errorf("sync: %d %q %s", code, out, errs)
+	}
 	if _, errs, code := run(`su -c 'dd if=/dev/zero of=/dev/block/by-name/misc bs=4096 count=1 conv=notrunc 2>/dev/null'`); code != 0 {
 		t.Fatalf("write: %d %s", code, errs)
 	}

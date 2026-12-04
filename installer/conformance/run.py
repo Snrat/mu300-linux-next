@@ -4,9 +4,12 @@ engine to compare with them.
 
     python3 installer/conformance/run.py --reference [SCENARIO...]   run Python, rewrite the baselines
     python3 installer/conformance/run.py --reference --compare ...   run Python, compare with the baselines
-    python3 installer/conformance/run.py [SCENARIO...]               run Go, compare with the baselines
+    python3 installer/conformance/run.py [SCENARIO...]               run Go, compare in both layers
+    python3 installer/conformance/run.py --record-go [SCENARIO...]   run Go, rewrite its own baselines
 
-Without names every scenario in scenarios/ runs. Needs Linux with bubblewrap (the storage level), Go
+A Go run is compared in two layers (compare.py): with the Python baselines (the device side exactly, the
+host side by its conclusions) and with the Go engine's own baselines (everything exactly). Without names
+every scenario in scenarios/ runs. Needs Linux with bubblewrap (the storage level), Go
 (the fake adb is built from installer/engine) and, for --reference, Python's lz4 and paramiko where the
 scenario uses them. A scenario whose Go side is not written yet is reported as pending.
 """
@@ -31,8 +34,10 @@ TOP = HERE.parents[1]
 ENGINE = TOP / 'installer/engine'
 SCENARIOS = HERE / 'scenarios'
 BASELINES = HERE / 'baselines'
+BASELINES_GO = HERE / 'baselines-go'
 DIFFERENCES = HERE / 'differences.json'
 sys.path.insert(0, str(HERE))
+import compare  # noqa: E402
 import device as fake_device  # noqa: E402
 import make_bundle  # noqa: E402
 
@@ -90,6 +95,8 @@ TIME_KEYS = {'created', 'updated', 'time', 'stage_started_at', 'stage_finished_a
 
 
 DIAGNOSTICS = 'OpenWrt Installer diagnostics (redacted)' + chr(10)
+# the command line's clock in its stage lines ("[15:04:05] …")
+CLOCK = re.compile(r'\[\d{2}:\d{2}:\d{2}\]')
 
 
 def created(folder):
@@ -410,6 +417,61 @@ def files(state, normalizer):
     return out
 
 
+# Log scopes layer 2 leaves out: the transport's calls are the device trace; a transfer's rate and the
+# attempts to reach a restarting OpenWrt (with their port numbers) depend on timing.
+TIMED_LOG_SCOPES = frozenset({'transport', 'transfer', 'reconnect'})
+
+
+def records_and_logs(state, normalizer):
+    """Layer 2's view of the records (Go only): each record as it was left, and its logs without times and
+    without the scopes that repeat the device trace or depend on timing (TIMED_LOG_SCOPES)."""
+    out = []
+    folders = sorted((state / 'transactions').iterdir()) if (state / 'transactions').is_dir() else []
+    for folder in sorted(folders, key=lambda p: normalizer.text(str(p))):
+        record = folder / 'transaction.json'
+        if record.is_file():
+            value = normalizer.value(json.loads(record.read_text(encoding='utf-8')))
+            secrets = value.get('secrets')
+            if isinstance(secrets, dict) and isinstance(secrets.get('wifi_key_fingerprint'), str):
+                # the fingerprint of the hotspot password left once it is wiped: a generated one is random
+                secrets['wifi_key_fingerprint'] = '<FINGERPRINT>'
+            out.append({'kind': 'record', 'path': normalizer.text(str(record)), 'record': value})
+        for log in ('debug.previous.ndjson', 'debug.ndjson'):
+            path = folder / log
+            if not path.is_file():
+                continue
+            for line in path.read_text(encoding='utf-8').splitlines():
+                entry = json.loads(line)
+                if entry.get('scope') in TIMED_LOG_SCOPES:
+                    continue
+                out.append({'kind': 'log', 'path': normalizer.text(str(path)),
+                            **{k: normalizer.value(v, k) for k, v in entry.items() if k != 'time'}})
+    return out
+
+
+def cli_observations(result, normalizer):
+    """Layer 2's view of a command-line run (Go only): its output lines with the clock masked, its JSON
+    events (a transfer's are left out: how many there are depends on timing; hello's build identity
+    changes with every commit), and its exit code."""
+    out = []
+    for stream, text in (('stdout', result.stdout), ('stderr', result.stderr)):
+        for line in text.splitlines():
+            try:
+                event = json.loads(line)
+            except ValueError:
+                event = None
+            if isinstance(event, dict) and 'event' in event:
+                if event['event'] == 'transfer':
+                    continue
+                if event['event'] == 'hello':
+                    event = {**event, 'version': '<VERSION>', 'engine_commit': '<COMMIT>'}
+                out.append({'kind': stream, 'event': normalizer.value(event)})
+            else:
+                out.append({'kind': stream, 'line': CLOCK.sub('[<CLOCK>]', normalizer.text(line.rstrip()))})
+    out.append({'kind': 'exit-code', 'status': result.returncode})
+    return out
+
+
 def boot_content(device_dir, partition, token=None, path=None):
     """What a boot partition (or the image at PATH) holds once its LZ4 segments are decoded (contract D23):
     the header without its ramdisk size, the kernel, every ramdisk archive as its files (TOKEN, the random
@@ -479,8 +541,10 @@ def bounded(command, *, timeout, check=False, input=None, capture=False, **kwarg
     return result
 
 
-def run_one(name, scenario_path, root, bundle, fakeadb, reference, compare=False, engine=None, fakessh=None):
+def run_one(name, scenario_path, root, bundle, fakeadb, reference, check=False, engine=None, fakessh=None,
+            record_go=False):
     scenario = json.loads(scenario_path.read_text(encoding='utf-8'))
+    cli_result = None
     work = root / name
     if work.exists():
         shutil.rmtree(work)
@@ -556,10 +620,10 @@ def run_one(name, scenario_path, root, bundle, fakeadb, reference, compare=False
                        image_extensions(device_dir, work, scenario, go.get('image_extensions')))
             if problem:
                 return 'different', problem
-            # with "text" compared, the output lines, as the reference records what its entry says
-            text = [json.dumps({'kind': 'text', 'line': line.rstrip()}, ensure_ascii=False)
-                    for line in result.stdout.splitlines()] if 'text' in go.get('compare', []) else []
-            observed.write_text(''.join(line + chr(10) for line in text), encoding='utf-8')
+            # the command line's output and exit code are layer 2's (cli_observations); layer 1 compares the
+            # device traffic and the files, and the reference's entry text only by its conclusions
+            cli_result = result
+            observed.write_text('', encoding='utf-8')
     normalizer = Normalizer(work, bundle, state)
     # a record deleted during the scenario is no longer in the state folder: its ID comes from the plan's answer
     for line in observed.read_text(encoding='utf-8').splitlines():
@@ -634,63 +698,39 @@ def run_one(name, scenario_path, root, bundle, fakeadb, reference, compare=False
         unknown = [line for line in lines if '"by": "unknown"' in line]
         if unknown:
             return 'failed', 'the scenario lacks rules for: ' + unknown[0]
-        if not compare:
+        if not check:
             BASELINES.mkdir(exist_ok=True)
             baseline.write_text('\n'.join(lines) + '\n', encoding='utf-8')
             return 'recorded', f'{len(lines)} observations'
     if not baseline.is_file():
         return 'failed', 'no baseline: record it with --reference'
     expected = baseline.read_text(encoding='utf-8').splitlines()
-    if not reference:
-        # differences the contract registers (section 9): the baseline text the Go engine replaces (in the
-        # lines that contain line_contains, when given), a pattern masked on both sides where the Go
-        # value is not fixed (the boot-content observation then compares what the masked bytes hold),
-        # baseline observations the Go engine does not make (absent: the lines a pattern finds), or Go
-        # observations the reference does not make (extra; checked on their own, e.g. image_extensions)
-        for rule in json.loads(DIFFERENCES.read_text(encoding='utf-8')).get(name, []):
-            if not re.fullmatch(r'D\d+', rule.get('contract', '')):
-                raise ValueError(f'{name}: a difference must name its contract entry')
-            if 'absent' in rule:
-                pattern = re.compile(rule['absent'])
-                expected = [line for line in expected if not pattern.search(line)]
-                continue
-            if 'extra' in rule:
-                # with preceding: also the line right before an extra one when it matches (an upload's mkdir
-                # of a parent folder whose text does not name the extra file)
-                pattern = re.compile(rule['extra'])
-                before = re.compile(rule['preceding']) if 'preceding' in rule else None
-                kept = []
-                for line in lines:
-                    if not pattern.search(line):
-                        kept.append(line)
-                    elif before is not None and kept and before.search(kept[-1]):
-                        kept.pop()
-                lines = kept
-                continue
-            if 'pattern' in rule:
-                pattern = re.compile(rule['pattern'])
-                expected = [pattern.sub(rule['replacement'], line) for line in expected]
-                lines = [pattern.sub(rule['replacement'], line) for line in lines]
-                continue
-            only = rule.get('line_contains')
-            expected = [line.replace(rule['baseline'], rule['go']) if only is None or only in line else line
-                        for line in expected]
-    if compared and not reference:
-        # a command-line scenario: the device traffic and the files, not the reference's protocol answers
-        host_kinds = ('response', 'event', 'result', 'error', 'file', 'exit')
-
-        def keep(line):
-            kind = json.loads(line).get('kind')
-            # device trace lines carry the adb command's kind (shell, push, pull, devices, ...)
-            return kind in compared or 'adb' in compared and kind not in host_kinds
-        expected, lines = [l for l in expected if keep(l)], [l for l in lines if keep(l)]
-    if lines == expected:
-        return 'same', f'{len(lines)} observations'
-    for i, (a, b) in enumerate(zip(expected + [''] * len(lines), lines + [''] * len(expected))):
-        if a != b:
-            side = 'python' if reference else 'go'
-            return 'different', f'first difference at observation {i + 1}:\n  baseline {a}\n  {side:8} {b}'
-    return 'different', 'lengths differ'
+    if reference:
+        # the reference against its own baselines: everything exactly
+        problem = compare.first_difference(expected, lines, 'python')
+        return ('same', f'{len(lines)} observations') if problem is None else ('different', problem)
+    # layer 1: the Python baseline, the device side exactly and the host side by its conclusions
+    status, detail = compare.layer_one(name, json.loads(DIFFERENCES.read_text(encoding='utf-8')), expected, lines,
+                                       compared)
+    if status != 'same':
+        return status, detail
+    # layer 2: the Go engine's own baseline, everything exactly (the records and their logs, and a command
+    # line's output, added)
+    extra = records_and_logs(state, normalizer) + (cli_observations(cli_result, normalizer) if cli_result else [])
+    full = lines + [compare.dumps(item) for item in extra]
+    if token:
+        for pattern, replacement in RANDOM_BOOT:
+            full = [pattern.sub(replacement, line) for line in full]
+    (work / 'normalized-go.ndjson').write_text(''.join(line + chr(10) for line in full), encoding='utf-8')
+    golden = BASELINES_GO / (name + '.ndjson')
+    if record_go:
+        BASELINES_GO.mkdir(exist_ok=True)
+        golden.write_text('\n'.join(full) + '\n', encoding='utf-8')
+        return 'recorded', f'layer 1 {detail}; layer 2 {len(full)} observations'
+    if not golden.is_file():
+        return 'failed', 'no Go baseline: record it with --record-go'
+    status, second = compare.layer_two(golden.read_text(encoding='utf-8').splitlines(), full)
+    return status, (f'layer 1 {detail}; layer 2 {second}' if status == 'same' else second)
 
 
 def main(argv=None):
@@ -699,9 +739,14 @@ def main(argv=None):
     parser.add_argument('--reference', action='store_true', help='run the Python reference and rewrite baselines')
     parser.add_argument('--compare', action='store_true',
                         help='with --reference: compare with the baselines instead of rewriting them')
+    parser.add_argument('--record-go', action='store_true',
+                        help='run Go and rewrite its own baselines (layer 2) where layer 1 is the same; check the '
+                             'change with golden_diff.py')
     parser.add_argument('--work', type=Path, help='keep the runs here (default: a temporary directory)')
     parser.add_argument('--bundle', type=Path, help='an extracted bundle of make_bundle.py to reuse')
     args = parser.parse_args(argv)
+    if args.record_go and args.reference:
+        parser.error('--record-go runs the Go engine; it does not go with --reference')
     names = args.scenarios or sorted(p.stem for p in SCENARIOS.glob('*.json'))
     temporary = None
     if args.work:
@@ -719,7 +764,7 @@ def main(argv=None):
         for name in names:
             try:
                 status, detail = run_one(name, SCENARIOS / (name + '.json'), root, bundle, fakeadb, args.reference,
-                                         args.compare, engine, fakessh)
+                                         args.compare, engine, fakessh, args.record_go)
             except subprocess.TimeoutExpired as error:
                 # one scenario that does not end (bounded() has ended its process group) fails alone; the
                 # others still run

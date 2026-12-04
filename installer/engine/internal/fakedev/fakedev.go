@@ -8,7 +8,8 @@
 //	root/         the device's files: dev/block/, sys/, proc/, data/local/tmp/ ...
 //	runtime.json  what changed while it ran: boots, connected wireless endpoints, properties set
 //	trace.ndjson  one line per call (Entry)
-//	tools/        getprop, setprop, blockdev, su, nsenter: links to the fake adb itself (storage level)
+//	tools/        getprop, setprop, blockdev, su, nsenter, df, tar, find, sync: links to the fake adb itself
+//	              (storage level)
 //
 // Two levels. "scripted": every shell command is answered by the first matching rule or a built-in
 // (getprop, sha256sum of a file in root/, the push preparation), anything else is "unknown" and exits

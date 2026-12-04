@@ -1,0 +1,15 @@
+{"boot": 0, "cmd": "192.168.77.9:5555", "exit": 1, "kind": "connect"}
+{"boot": 0, "cmd": "192.168.77.5:5555", "exit": 0, "kind": "connect"}
+{"boot": 0, "cmd": "-l", "exit": 0, "kind": "devices"}
+{"boot": 0, "cmd": "-l", "exit": 0, "kind": "devices"}
+{"boot": 0, "cmd": "-l", "exit": 0, "kind": "devices"}
+{"boot": 0, "cmd": "192.168.77.5:5555", "exit": 0, "kind": "disconnect"}
+{"boot": 0, "cmd": "-l", "exit": 0, "kind": "devices"}
+{"boot": 0, "cmd": "-l", "exit": 0, "kind": "devices"}
+{"command": "adb_connect", "data": {"error": "ValueError: Enter an address such as 192.168.0.1:5555 / 请输入地址，例如 192.168.0.1:5555", "ok": false}, "kind": "response"}
+{"command": "adb_connect", "data": {"error": "AdbCommandError: ADB command failed / ADB 命令失败: failed to connect to '192.168.77.9:5555': Connection refused", "ok": false}, "kind": "response"}
+{"command": "adb_connect", "data": {"ok": true, "result": {"devices": [{"label": "U30_Air", "serial": "FUSIONCONF01", "state": "device", "wireless": false}, {"label": "U30_Air", "serial": "192.168.77.5:5555", "state": "device", "wireless": true}], "endpoint": "192.168.77.5:5555", "state": "device"}}, "kind": "response"}
+{"command": "devices", "data": {"ok": true, "result": [{"label": "U30_Air", "serial": "FUSIONCONF01", "state": "device", "wireless": false}, {"label": "U30_Air", "serial": "192.168.77.5:5555", "state": "device", "wireless": true}]}, "kind": "response"}
+{"command": "adb_disconnect", "data": {"ok": true, "result": {"devices": [{"label": "U30_Air", "serial": "FUSIONCONF01", "state": "device", "wireless": false}], "endpoint": "192.168.77.5:5555"}}, "kind": "response"}
+{"command": "adb_disconnect", "data": {"error": "ValueError: Select a connected wireless ADB device / 请选择列表中已连接的无线 ADB 设备", "ok": false}, "kind": "response"}
+{"command": "adb_disconnect", "data": {"error": "ValueError: Select a wireless ADB device / 请选择无线 ADB 设备", "ok": false}, "kind": "response"}

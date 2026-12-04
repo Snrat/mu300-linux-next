@@ -1,0 +1,3 @@
+{"boot": 0, "cmd": "-l", "exit": 0, "kind": "devices"}
+{"kind": "stdout", "line": "FUSIONCONF01             device         U30_Air      USB"}
+{"kind": "exit-code", "status": 0}

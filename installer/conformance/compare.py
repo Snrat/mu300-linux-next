@@ -1,0 +1,161 @@
+"""How run.py compares a Go run (README.md, "Two layers").
+
+Layer 1 compares the Go engine with the Python reference's baselines (baselines/). Every device
+observation is compared exactly: the adb and SSH calls with their full text, order and count, what was
+pushed and pulled, the files a run leaves in its records, and partition and boot contents. The host side
+is compared by its conclusions: which requests succeeded, each record's sequence of status and stage with
+its error code and whether it may be retried, the notices, and an implementation's restarts. The
+differences the contract registers (differences.json, section 9) are applied first.
+
+Layer 2 compares the Go engine with its own baselines (baselines-go/). They were recorded before the
+Go-native refactor and are only re-recorded together with a scoped check (golden_diff.py). Every
+observation is compared exactly, the host side included, with the records' logs and the command line's
+output and exit code.
+"""
+import json
+import re
+
+# Observations of the host side (the protocol's answers and events, an entry's text, an implementation's
+# restart, a check's result, an export's members): layer 1 compares only their conclusions.
+HOST_KINDS = frozenset({'response', 'event', 'text', 'exit', 'result', 'archive'})
+# Observations only the Go side records, for layer 2: the records' logs and the command line's output.
+GO_ONLY_KINDS = frozenset({'log', 'stdout', 'stderr', 'exit-code'})
+# What a command-line scenario's layer 1 leaves out unless its "compare" names it: the protocol answers the
+# reference made (the Go command line makes none) and their conclusions.
+CLI_HOST_KINDS = frozenset({'response', 'event', 'result', 'error', 'file', 'exit', 'transaction', 'notice', 'text'})
+
+
+def dumps(item):
+    return json.dumps(item, ensure_ascii=False, sort_keys=True)
+
+
+def apply_rules(name, rules, expected, lines):
+    """EXPECTED (baseline lines) and LINES (Go lines) with the registered differences of scenario NAME
+    applied: the baseline text the Go engine replaces (in the lines that contain line_contains, when given),
+    a pattern masked on both sides where the Go value is not fixed (the boot-content observation then
+    compares what the masked bytes hold), baseline observations the Go engine does not make (absent: the
+    lines a pattern finds), or Go observations the reference does not make (extra; checked on their own,
+    e.g. image_extensions)."""
+    for rule in rules.get(name, []):
+        if not re.fullmatch(r'D\d+', rule.get('contract', '')):
+            raise ValueError(f'{name}: a difference must name its contract entry')
+        if 'absent' in rule:
+            pattern = re.compile(rule['absent'])
+            expected = [line for line in expected if not pattern.search(line)]
+            continue
+        if 'extra' in rule:
+            # with preceding: also the line right before an extra one when it matches (an upload's mkdir of a
+            # parent folder whose text does not name the extra file)
+            pattern = re.compile(rule['extra'])
+            before = re.compile(rule['preceding']) if 'preceding' in rule else None
+            kept = []
+            for line in lines:
+                if not pattern.search(line):
+                    kept.append(line)
+                elif before is not None and kept and before.search(kept[-1]):
+                    kept.pop()
+            lines = kept
+            continue
+        if 'pattern' in rule:
+            pattern = re.compile(rule['pattern'])
+            expected = [pattern.sub(rule['replacement'], line) for line in expected]
+            lines = [pattern.sub(rule['replacement'], line) for line in lines]
+            continue
+        only = rule.get('line_contains')
+        expected = [line.replace(rule['baseline'], rule['go']) if only is None or only in line else line
+                    for line in expected]
+    return expected, lines
+
+
+def conclusions(lines):
+    """LINES with the host side reduced to its conclusions; device observations unchanged.
+
+    A response becomes its command and whether it succeeded. Transaction events become each record's
+    changes of status, stage, error code and retryability (an event that changes none of them is left
+    out). A notice becomes its code. An implementation's restart stays. Text, results, export members
+    and the Go-only observations are left to layer 2."""
+    out, last = [], {}
+    for line in lines:
+        item = json.loads(line)
+        kind = item.get('kind')
+        if kind in GO_ONLY_KINDS:
+            continue
+        if kind not in HOST_KINDS:
+            out.append(line)
+            continue
+        data = item.get('data') if isinstance(item.get('data'), dict) else {}
+        if kind == 'response':
+            out.append(dumps({'kind': 'response', 'command': item.get('command'), 'ok': data.get('ok') is True}))
+        elif kind == 'event' and item.get('type') == 'transaction':
+            error = data.get('error') if isinstance(data.get('error'), dict) else {}
+            state = {'kind': 'transaction', 'id': data.get('id'), 'status': data.get('status'),
+                     'stage': data.get('stage'), 'error_code': error.get('code'), 'retryable': error.get('retryable')}
+            if last.get(state['id']) != state:
+                out.append(dumps(state))
+                last[state['id']] = state
+        elif kind == 'event' and item.get('type') == 'notice':
+            out.append(dumps({'kind': 'notice', 'code': data.get('code')}))
+        elif kind == 'exit':
+            out.append(line)
+    return out
+
+
+def paths(a, b, at=''):
+    """The JSON paths where values A and B differ."""
+    if isinstance(a, dict) and isinstance(b, dict):
+        out = []
+        for key in sorted(set(a) | set(b)):
+            out += paths(a.get(key, '<absent>'), b.get(key, '<absent>'), f'{at}.{key}' if at else key)
+        return out
+    if isinstance(a, list) and isinstance(b, list) and len(a) == len(b):
+        out = []
+        for i, (x, y) in enumerate(zip(a, b)):
+            out += paths(x, y, f'{at}[{i}]')
+        return out
+    return [] if a == b else [at or '<value>']
+
+
+def clip(text, limit=600):
+    return text if len(text) <= limit else text[:limit] + f'… ({len(text)} characters)'
+
+
+def first_difference(expected, lines, side='go'):
+    """None when LINES equal EXPECTED, else where they first differ (for JSON lines, also the paths of the
+    values that differ)."""
+    if lines == expected:
+        return None
+    for i, (a, b) in enumerate(zip(expected + [''] * len(lines), lines + [''] * len(expected))):
+        if a != b:
+            where = ''
+            try:
+                differ = paths(json.loads(a), json.loads(b))
+                where = '\n  differs at ' + ', '.join(differ[:12]) + (' …' if len(differ) > 12 else '')
+            except ValueError:
+                pass
+            return f'first difference at observation {i + 1}:{where}\n  baseline {clip(a)}\n  {side:8} {clip(b)}'
+    return 'lengths differ'
+
+
+def layer_one(name, rules, expected, lines, compared=None):
+    """Layer 1: (status, detail) of Go LINES against the Python baseline EXPECTED. A command-line scenario
+    (COMPARED, its "compare" list) keeps the device traffic and the kinds it names."""
+    expected, lines = apply_rules(name, rules, expected, lines)
+    expected, lines = conclusions(expected), conclusions(lines)
+    if compared:
+        def keep(line):
+            kind = json.loads(line).get('kind')
+            # device trace lines carry the adb command's kind (shell, push, pull, devices, ...)
+            return kind in compared or 'adb' in compared and kind not in CLI_HOST_KINDS
+        expected, lines = [line for line in expected if keep(line)], [line for line in lines if keep(line)]
+    problem = first_difference(expected, lines)
+    if problem is None:
+        return 'same', f'{len(lines)} observations'
+    return 'different', 'layer 1 (Python baseline): ' + problem
+
+
+def layer_two(expected, lines):
+    """Layer 2: (status, detail) of Go LINES against the Go baseline EXPECTED, exactly."""
+    problem = first_difference(expected, lines)
+    if problem is None:
+        return 'same', f'{len(lines)} observations'
+    return 'different', 'layer 2 (Go baseline): ' + problem

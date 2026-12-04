@@ -1,6 +1,6 @@
 # 对照工具：Go 引擎与 Python 参考实现逐场景比对
 
-`docs/INSTALLER-CONTRACT.zh-CN.md` 定下的接口，在这里落实成可重复运行的比对。每个场景先让 Python 参考实现跑一遍，把规范化后的轨迹作为基线提交；之后 Go 版跑同一个场景，轨迹必须相同，差异只能是契约第 9 节登记过的（D1…）。
+`docs/INSTALLER-CONTRACT.zh-CN.md` 定下的接口，在这里落实成可重复运行的比对。每个场景先让 Python 参考实现跑一遍，把规范化后的轨迹作为基线提交；之后 Go 版跑同一个场景，轨迹必须相同，差异只能是契约第 9 节登记过的（D1…）。G6a 起 Go 版分两层比较，见“两层比较”一节。
 
 状态：G1。下面的“组成”一节按实现顺序排列。
 
@@ -250,6 +250,11 @@
   - `cli-resume-python-crash`：Python 后端建立的记录（格式 1）在启动镜像写完后中断，`fusion-install --resume` 用记录里的包继续完成。
 
   场景可以写 `"crash": "EFFECT:POINT"`：实现在该写入台账节点结束自己的进程（`os._exit(137)`，与被杀死相同），POINT 为 `before`（将要执行，未保存）、`begin`（已保存“开始”，写入前）、`end`（写入返回，未保存“完成”）、`done`（已保存“完成”）。Python 后端由 `crash_backend.py` 包住运行（不改后端代码，只包住 `Context.effect`），Go 引擎在对照构建里读同一个变量（`internal/txn/conformance.go`），发布构建没有这段代码。请求写 `"crashes": true` 时，参考驱动等实现结束、记下 `{"kind": "exit"}`，再不带中断设置重新启动它，继续后面的请求。其他新的步骤：`{"harness": "reboot"}` 经假 adb 重启设备（用户手动重启）；`{"harness": "hold-lock", "identity": …}` 和 `release-lock` 在两种实现取锁的位置各持有设备锁（Python 是记录目录的 `locks/`，Go 是每个用户的应用数据目录，D4）；请求参数里的 `<PACKAGE>` 换成记录里的包路径；命令行场景的 `"setup_backend": "python"` 让 Python 后端运行 `setup` 请求。缺少基线的场景只记这一个失败，不中断整次运行。共 129 个场景。
+- [x] G6a 两层逐字节保护（见“两层比较”一节）：
+  - 现在的 Go 引擎把 129 个场景的全部观察录成 `baselines-go/`，共 40122 条；
+  - 再跑一遍，两层都相同；
+  - 记录日志里只有随时机变化的三类行不比较；
+  - 反例测试 `tests/test_conformance_compare.py`，16 个。
 
 场景可以写 `"boot_content": ["boot_b"]`：运行结束后用参考编解码器解开该分区，记一条观察，两侧都比较这一条。观察包括：去掉 ramdisk 长度的头部、内核、每段 ramdisk 的文件、AVB 数据、去掉长度字段的尾部，以及其余部分是否全零。
 
@@ -262,6 +267,50 @@
 - `pattern`/`replacement`：在两侧同时屏蔽 Go 值不固定的字节（D23）；
 - `absent`：去掉基线里匹配的行，即 Go 不做的观察（D28：用户给了热点名称时不查询 Android 热点）；
 - `extra`：去掉 Go 一侧匹配的行，即参考不做的观察，另行核对（D29：扩展包的上传）；可加 `preceding`。
+
+## 两层比较（G6a）
+
+Go 引擎要改成 Go 原生的写法（阶段 G6）。重构期间比较不放宽，Go 的每次运行分两层比较（`compare.py`），两层都相同才算“same”。
+
+**第一层：与 Python 基线（`baselines/`）比较。**
+- 设备侧逐字节比较，规则与以前相同：
+  - 每一条 adb 和 SSH 调用的完整文字、顺序和次数；
+  - 推送和读回内容的哈希；
+  - 记录目录里的文件；
+  - 分区的最终字节和启动镜像解开后的内容。
+- 重构造成的设备侧差异，只能在 `differences.json` 里逐条登记，并写明契约编号。
+- 主机侧只比较结论：
+  - 每个请求成功与否；
+  - 每条记录的状态、阶段、错误代码、能否重试的变化序列（不改变这几项的事务事件不计）；
+  - notice 的代码；
+  - 实现进程的重启。
+- 文字、结果内容和导出成员留给第二层。
+
+**第二层：与 Go 自己的基线（`baselines-go/`）逐字节比较。** 基线是重构开始前由当时的 Go 引擎录下的，覆盖：
+- 第一层的全部观察（不套用差异表），包括协议的响应和事件的全文；
+- 每条记录最后的全文（`record`；生成的热点密码只留下随机的指纹，规范化为 `<FINGERPRINT>`）；
+- 记录的日志（`log`）：`debug.ndjson`，去掉时间，也去掉三类行：与设备轨迹重复的 `transport`，以及随时机变化的 `transfer`（传输速率）和 `reconnect`（等待 OpenWrt 重连的次数和端口）；
+- 命令行场景的标准输出和标准错误逐行比较（`stdout`、`stderr`），只有三处规范化：
+  - 阶段行的时钟换成 `[<CLOCK>]`；
+  - `hello` 的版本和提交换成占位符；
+  - 去掉 `transfer` 事件（条数随时间变化）；
+- 命令行场景的退出码（`exit-code`）。
+
+**重录与范围检查。** 有意的改动（例如记录格式 2、错误代码、文字）要在同一个提交里重录第二层，并用 `golden_diff.py` 证明差异只在这一步声明的范围内：
+
+```sh
+cp -r installer/conformance/baselines-go /tmp/before
+python3 installer/conformance/run.py --record-go [SCENARIO...]
+python3 installer/conformance/golden_diff.py /tmp/before --allow 'path:record:record\.version' --rename OLD=NEW ...
+```
+
+- `--record-go`：第一层相同的场景才重写 Go 基线。
+- `golden_diff.py` 的放行方式：`kind:K`、`added:K`、`removed:K`、`path:K:正则`、`--rename 旧=新`（值必须不变）、`--replace 正则=>文字`。没有放行的差异逐条列出，并让检查失败。
+- 反例测试 `tests/test_conformance_compare.py`：
+  - 改一条设备命令、一个上传字节，或少一次设备调用，两层都报不同；
+  - 改主机侧的文字，第一层相同、第二层报不同；
+  - 改请求的成败或状态，第一层也报不同；
+  - 范围检查只放行声明过的路径；改名后值也必须相同；主机侧的放行规则不能放过设备命令。
 
 ## 组成
 
@@ -293,7 +342,7 @@
 两个层次，场景自己选：
 
 1. **脚本层**（所有平台）：按 `device.json` 的规则（正则 → 输出、退出码）回答。`getprop`、`devices -l`、`get-state`、`connect`、`reboot` 和执行推送脚本（`run.sh`、`android-install.sh` 等）都在这一层；执行推送脚本时不真正运行它，只按规则给出 `MU300-INSTALL-OK`、`BOOTCHAIN-PLAN …` 这类标记。设备端脚本在两种实现之间完全相同，对照的是主机端发出了什么、按什么顺序、推送了什么内容。
-2. **存储层**（只在 Linux，需要 bubblewrap）：规则没有回答的命令在一个“设备形状”的沙箱里用 `bash` 真正执行：根目录是空的 tmpfs，主机的程序目录只读挂入，设备目录的 `root/` 按设备自己的路径挂上（`/data`、`/dev/block`、`/sys`、`/proc` 等），所以命令和它们调用的脚本都直接用设备路径，不做任何改写。没有网络、私有的 `/tmp`，只有设备目录可写，出错的命令（变量为空的 `rm -rf`、`reboot`）碰不到构建机。`push`、`pull` 复制文件。GPT、boot、misc 的读写和回读都作用在真实字节上。Android 专有的程序（`getprop`、`setprop`、`blockdev`、`su`、`nsenter`、`df`）由假 adb 自己扮演（复制到 `tools/` 并建链接）；`tar` 和 `find` 也由它代为调用主机程序，名称排序、时间和属主固定，同样的文件在任何机器上得到同样的字节。
+2. **存储层**（只在 Linux，需要 bubblewrap）：规则没有回答的命令在一个“设备形状”的沙箱里用 `bash` 真正执行：根目录是空的 tmpfs，主机的程序目录只读挂入，设备目录的 `root/` 按设备自己的路径挂上（`/data`、`/dev/block`、`/sys`、`/proc` 等），所以命令和它们调用的脚本都直接用设备路径，不做任何改写。没有网络、私有的 `/tmp`，只有设备目录可写，出错的命令（变量为空的 `rm -rf`、`reboot`）碰不到构建机。`push`、`pull` 复制文件。GPT、boot、misc 的读写和回读都作用在真实字节上。Android 专有的程序（`getprop`、`setprop`、`blockdev`、`su`、`nsenter`、`df`）由假 adb 自己扮演（复制到 `tools/` 并建链接）；`tar` 和 `find` 也由它代为调用主机程序，名称排序、时间和属主固定，同样的文件在任何机器上得到同样的字节。设备脚本里的 `sync` 也由它扮演，不计入轨迹：只刷写设备目录所在的文件系统（syncfs），不再同步主机上的所有文件系统。2026-12-04 曾有一个与本项目无关的 FUSE 文件系统在 WSL 虚拟机里停止应答，主机上的每个 `sync` 因此永久卡住，带 `sync` 的场景（在线缩容、原生卸载）只能超时。
    - 测试包里的 busybox 是调用主机 busybox 的小脚本（`make_bundle.py` 的 `BUSYBOX`）：`nsenter -t 1 -m CMD` 直接运行 CMD；`--install -s DIR` 之后把假设备的工具链接覆盖进 DIR。
    - 替身（`device.json` 的 `stand_ins`）：生成 ext4 映像（需要 loop 设备和 Android 的 `mke2fs`）和整块写分区的设备端脚本，只在执行 `run.sh` 时把替身只读挂到推送的真脚本上；安装器推送后核对哈希时看到的仍是真脚本。替身检查同样的输入、生成大小正确的稀疏映像，不写入数 GB。
    - 规则的 `replace`：执行前替换命令里的一段文字（`{{DIR}}` 是设备目录），例如厂商文件导入换成设备目录里的替身；轨迹记录原命令。
@@ -373,7 +422,9 @@
 ```sh
 python3 installer/conformance/run.py --reference SCENARIO...            # 用参考实现跑，重写基线（审阅差异后提交）
 python3 installer/conformance/run.py --reference --compare SCENARIO...  # 用参考实现跑，与基线比对
-python3 installer/conformance/run.py SCENARIO...                        # 用 Go 版跑，与基线比对
+python3 installer/conformance/run.py SCENARIO...                        # 用 Go 版跑，两层比较
+python3 installer/conformance/run.py --record-go SCENARIO...            # 用 Go 版跑，重写 Go 基线（第一层相同时）
+python3 installer/conformance/golden_diff.py OLD [NEW] --allow ...      # 检查重录的 Go 基线只在声明的范围内改变
 ```
 
 - 不写场景名就跑 `scenarios/` 里的全部。`--work DIR` 保留每个场景的设备目录、状态目录和观察结果；`--bundle DIR` 复用已组好的测试包。

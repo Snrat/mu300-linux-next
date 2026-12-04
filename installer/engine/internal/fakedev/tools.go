@@ -14,7 +14,7 @@ import (
 
 // ToolNames are the Android programs the storage level provides; the fake adb runs as each of them
 // through a link named after it in tools/.
-var ToolNames = []string{"getprop", "setprop", "blockdev", "su", "nsenter", "df", "tar", "find"}
+var ToolNames = []string{"getprop", "setprop", "blockdev", "su", "nsenter", "df", "tar", "find", "sync"}
 
 // IsTool reports whether the fake adb was started as one of the tools.
 func IsTool(name string) bool {
@@ -107,6 +107,15 @@ func (f *Fake) Tool(name string, args []string, stdin io.Reader, stdout, stderr 
 		return deterministicTar(args, stdin, stdout, stderr)
 	case "find":
 		return sortedFind(args, stdout, stderr)
+	case "sync":
+		// `sync` and `sync FILE...` alike flush the file system that holds the device's files, not every file
+		// system of the computer the harness runs on: an unrelated mount that stops answering (a stalled FUSE
+		// file system elsewhere in the same VM) would otherwise hang the device script forever.
+		if err := syncDevice(f.Dir); err != nil {
+			fmt.Fprintln(stderr, "sync:", err)
+			return 1
+		}
+		return 0
 	case "su":
 		if len(args) == 2 && args[0] == "-c" {
 			return run(exec.Command("bash", "-c", args[1]), stdin, stdout, stderr)

@@ -1,0 +1,29 @@
+{"boot": 0, "cmd": "-l", "exit": 0, "kind": "devices"}
+{"boot": 0, "cmd": "-l", "exit": 0, "kind": "devices"}
+{"boot": 0, "by": "exec", "cmd": "getprop ro.product.model", "exit": 0, "kind": "shell", "serial": "FUSIONCONF01"}
+{"boot": 0, "by": "exec", "cmd": "getprop ro.product.device", "exit": 0, "kind": "shell", "serial": "FUSIONCONF01"}
+{"boot": 0, "by": "exec", "cmd": "getprop ro.board.platform", "exit": 0, "kind": "shell", "serial": "FUSIONCONF01"}
+{"boot": 0, "by": "exec", "cmd": "getprop ro.boot.slot_suffix", "exit": 0, "kind": "shell", "serial": "FUSIONCONF01"}
+{"boot": 0, "by": "exec", "cmd": "getprop ro.boot.verifiedbootstate", "exit": 0, "kind": "shell", "serial": "FUSIONCONF01"}
+{"boot": 0, "by": "exec", "cmd": "getprop ro.crypto.state", "exit": 0, "kind": "shell", "serial": "FUSIONCONF01"}
+{"boot": 0, "by": "exec", "cmd": "getprop ro.crypto.type", "exit": 0, "kind": "shell", "serial": "FUSIONCONF01"}
+{"boot": 0, "by": "exec", "cmd": "getprop sys.boot_completed", "exit": 0, "kind": "shell", "serial": "FUSIONCONF01"}
+{"boot": 0, "cmd": "-l", "exit": 0, "kind": "devices"}
+{"boot": 0, "by": "exec", "cmd": "getprop ro.product.model", "exit": 0, "kind": "shell", "serial": "FUSIONCONF01"}
+{"boot": 0, "by": "exec", "cmd": "getprop ro.product.device", "exit": 0, "kind": "shell", "serial": "FUSIONCONF01"}
+{"boot": 0, "by": "exec", "cmd": "getprop ro.board.platform", "exit": 0, "kind": "shell", "serial": "FUSIONCONF01"}
+{"boot": 0, "by": "exec", "cmd": "getprop ro.boot.slot_suffix", "exit": 0, "kind": "shell", "serial": "FUSIONCONF01"}
+{"boot": 0, "by": "exec", "cmd": "getprop ro.boot.verifiedbootstate", "exit": 0, "kind": "shell", "serial": "FUSIONCONF01"}
+{"boot": 0, "by": "exec", "cmd": "getprop ro.crypto.state", "exit": 0, "kind": "shell", "serial": "FUSIONCONF01"}
+{"boot": 0, "by": "exec", "cmd": "getprop ro.crypto.type", "exit": 0, "kind": "shell", "serial": "FUSIONCONF01"}
+{"boot": 0, "by": "exec", "cmd": "getprop sys.boot_completed", "exit": 0, "kind": "shell", "serial": "FUSIONCONF01"}
+{"boot": 0, "by": "exec", "cmd": "cat /proc/sys/kernel/random/boot_id", "exit": 0, "kind": "shell", "serial": "FUSIONCONF01"}
+{"boot": 0, "by": "setup-complete", "cmd": "settings get secure user_setup_complete", "exit": 0, "kind": "shell", "serial": "FUSIONCONF01"}
+{"boot": 0, "by": "shell-uid", "cmd": "id -u", "exit": 0, "kind": "shell", "serial": "FUSIONCONF01"}
+{"boot": 0, "by": "no-su", "cmd": "command -v su >/dev/null 2>&1; echo $?", "exit": 0, "kind": "shell", "serial": "FUSIONCONF01"}
+{"boot": 0, "by": "no-su", "cmd": "command -v /debug_ramdisk/su >/dev/null 2>&1; echo $?", "exit": 0, "kind": "shell", "serial": "FUSIONCONF01"}
+{"boot": 0, "by": "no-su", "cmd": "command -v /sbin/su >/dev/null 2>&1; echo $?", "exit": 0, "kind": "shell", "serial": "FUSIONCONF01"}
+{"kind": "stdout", "line": "WARNING: unsigned bundle, its origin is not verified / 警告：未签名的通用包，来源未经验证"}
+{"kind": "stdout", "line": "Package / 安装包: mu300-family (mu300-fusion-0.0.0-r20261202.000000-g01234567-sconform)"}
+{"kind": "stdout", "line": "Fusion installer: Android is not ready (magisk): finish setup, allow USB debugging and grant root, then run again / Android 尚未就绪：请完成初始化、授权调试并授予 root 后重试"}
+{"kind": "exit-code", "status": 1}

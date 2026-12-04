@@ -1,0 +1,13 @@
+{"boot": 0, "cmd": "root", "exit": 0, "kind": "ssh-auth"}
+{"boot": 0, "by": "release", "cmd": "cat /etc/mu300/release.json", "exit": 0, "kind": "ssh"}
+{"boot": 0, "by": "exec", "cmd": "test -d /mnt/mu300-disk/openwrt", "exit": 0, "kind": "ssh"}
+{"boot": 0, "by": "free-space", "cmd": "df -k /mnt/mu300-disk | awk 'NR==2 {print $4}'", "exit": 0, "kind": "ssh"}
+{"kind": "stdout", "line": "SSH password of root@192.168.77.1 / 192.168.77.1 的 root 密码:"}
+{"kind": "stdout", "line": "Preparing the mu300 files of fusion-0.0.0 / 正在准备本机型文件…"}
+{"kind": "stdout", "line": "Device / 设备: root@192.168.77.1 · mu300"}
+{"kind": "stdout", "line": "Installed / 当前版本: fusion-0.0.0-pre"}
+{"kind": "stdout", "line": "Update to / 升级到: fusion-0.0.0 (signed by conformance, upload 0 MiB)"}
+{"kind": "stdout", "line": "Settings, accounts, vendor files and your packages are kept, installed extensions are installed again; the old system stays for --rollback. The device restarts when it is done. / 设置、账号、厂商文件和自装软件包会保留，已装扩展会重新安装；旧系统保留可回退；完成后设备会重启。"}
+{"kind": "stdout", "line": "Type yes to start / 输入 yes 开始:"}
+{"kind": "stdout", "line": "Cancelled; nothing was changed / 已取消，设备未改动"}
+{"kind": "exit-code", "status": 130}
