@@ -592,7 +592,7 @@ func (s *Service) carryOut(ctx *txn.Context) (pending bool, err error) {
 		return false, err
 	}
 	if legacy, _ := r.Data["legacy"].(string); legacy != "" {
-		return s.resume(ctx, method, legacy)
+		return s.resume(ctx, fresh, method, legacy)
 	}
 	if committed(r) {
 		// the final selection follows the image and root readback: only the boot remains to be verified

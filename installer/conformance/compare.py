@@ -43,6 +43,20 @@ def apply_rules(name, rules, expected, lines):
             pattern = re.compile(rule['absent'])
             expected = [line for line in expected if not pattern.search(line)]
             continue
+        if 'absent_run' in rule:
+            # consecutive baseline observations the Go engine does not make: each run of lines matching the
+            # patterns in order goes, the same lines elsewhere stay (a query repeated only at that point)
+            patterns = [re.compile(p) for p in rule['absent_run']]
+            kept, i = [], 0
+            while i < len(expected):
+                window = expected[i:i + len(patterns)]
+                if len(window) == len(patterns) and all(p.search(line) for p, line in zip(patterns, window)):
+                    i += len(patterns)
+                    continue
+                kept.append(expected[i])
+                i += 1
+            expected = kept
+            continue
         if 'extra' in rule:
             # with preceding: also the line right before an extra one when it matches (an upload's mkdir of a
             # parent folder whose text does not name the extra file)

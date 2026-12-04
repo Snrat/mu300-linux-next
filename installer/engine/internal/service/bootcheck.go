@@ -216,7 +216,7 @@ func (s *Service) trialBoot(ctx *txn.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	a, err := NewAndroid(ctx, e.client, nil, root, installArgs(r))
+	a, err := NewAndroid(ctx, e.client, actual, root, installArgs(r))
 	if err != nil {
 		return false, err
 	}

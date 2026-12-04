@@ -81,6 +81,15 @@ class LayerOne(unittest.TestCase):
         self.assertRaises(ValueError, compare.layer_one, 'install-gap', {'install-gap': [{'pattern': 'x'}]},
                           BASELINE, BASELINE)
 
+    def test_an_absent_run_removes_only_that_sequence(self):
+        line = lambda cmd: compare.dumps({'kind': 'shell', 'cmd': cmd})  # noqa: E731
+        baseline = [line('id -u'), line('a'), line('id -u'), line('getprop x'), line('b')]
+        rule = {'d': [{'contract': 'D99', 'absent_run': ['"cmd": "id -u"', '"cmd": "getprop x"']}]}
+        go = [line('id -u'), line('a'), line('b')]
+        self.assertEqual(compare.layer_one('d', rule, baseline, go)[0], 'same')
+        # the lone id -u stays expected: a Go run without it differs
+        self.assertEqual(compare.layer_one('d', rule, baseline, [line('a'), line('b')])[0], 'different')
+
     def test_the_go_only_observations_are_layer_twos(self):
         go = BASELINE + [compare.dumps({'kind': 'stdout', 'line': 'done'}),
                          compare.dumps({'kind': 'exit-code', 'status': 0})]

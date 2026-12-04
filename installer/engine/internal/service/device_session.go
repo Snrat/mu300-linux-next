@@ -68,84 +68,30 @@ func tokenHex(n int) string {
 // staging directory (Android.__init__).
 func NewAndroid(ctx *txn.Context, client *adb.Client, device probe.Device, root string, args Args) (*Android, error) {
 	a := &Android{Client: client, Root: root, Args: args, ctx: ctx, device: device}
-	out, err := client.Call(adb.DefaultTimeout, true, "devices", "-l")
-	if err != nil {
-		return nil, err
+	// the device as the operation's probe just found and checked it: no second round of queries
+	if device == nil {
+		return nil, fault.New(fault.Invalid, "No probed Android device / 没有已探测的 Android 设备")
 	}
-	var serials []string
-	for _, line := range pystr.SplitLines(out) {
-		if fields := pystr.Split(line); len(fields) >= 2 && fields[1] == "device" {
-			serials = append(serials, fields[0])
-		}
-	}
-	switch {
-	case args.Serial != "":
-		a.Serial = args.Serial
-	case len(serials) == 1:
-		a.Serial = serials[0]
-	default:
-		return nil, fault.New(fault.Invalid, "%s", "Specify --serial; expected one online Android device: "+pyList(serials))
-	}
-	online := false
-	for _, s := range serials {
-		online = online || s == a.Serial
-	}
-	if !online {
-		return nil, fault.New(fault.Invalid, "%s", "Android is not online: "+a.Serial)
+	text := func(key string) string { s, _ := device.Value(key).(string); return strings.TrimSpace(s) }
+	a.Serial = text("serial")
+	if args.Serial != "" && args.Serial != a.Serial {
+		return nil, fault.New(fault.Invalid, "Android is not online: %s", args.Serial)
 	}
 	if a.Client.Serial != a.Serial {
 		return nil, fault.New(fault.Invalid, "Binary read device differs from the selected device")
 	}
-	// the root shell: the plain one when it is root, su otherwise (unless the probe already verified one)
-	id, err := a.Shell("id -u", false)
-	if err != nil {
-		return nil, err
+	if client.Su == nil {
+		return nil, fault.New(fault.Invalid, "Grant the Android su permission and retry")
 	}
-	if pystr.Strip(id) == "0" {
-		if client.Su == nil {
-			plain := ""
-			client.Su = &plain
-		}
-	} else {
-		if client.Su == nil || *client.Su == "" {
-			su := "su"
-			client.Su = &su
-		}
-		if id, err = a.Shell("id -u", true); err != nil {
-			return nil, err
-		}
-		if pystr.Strip(id) != "0" {
-			return nil, fault.New(fault.Invalid, "Grant the Android su permission and retry")
-		}
-	}
-	model, err := a.Shell("getprop ro.product.model; getprop ro.product.device", true)
-	if err != nil {
-		return nil, err
-	}
-	platform, err := a.Shell("getprop ro.board.platform", true)
-	if err != nil {
-		return nil, err
-	}
-	names := pystr.SplitLines(pystr.Strip(model))
-	first, second := "", ""
-	if len(names) > 0 {
-		first = names[0]
-	}
-	if len(names) > 1 {
-		second = names[1]
-	}
-	name, warning := profile.Android(first, second, pystr.Strip(platform), args.Profile)
+	model, board, platform := text("model"), text("board"), text("platform")
+	name, warning := profile.Android(model, board, platform, args.Profile)
 	if warning != nil {
-		if err := a.ApproveModel(first, second, pystr.Strip(platform), name, warning); err != nil {
+		if err := a.ApproveModel(model, board, platform, name, warning); err != nil {
 			return nil, err
 		}
 	}
-	a.Profile, a.Model = name, pystr.Strip(model)
-	slot, err := a.Shell("getprop ro.boot.slot_suffix", true)
-	if err != nil {
-		return nil, err
-	}
-	a.Slot = strings.TrimPrefix(pystr.Strip(slot), "_")
+	a.Profile, a.Model = name, strings.TrimSpace(model+"\n"+board)
+	a.Slot = strings.TrimPrefix(text("slot"), "_")
 	switch a.Slot {
 	case "a":
 		a.Linux = "b"

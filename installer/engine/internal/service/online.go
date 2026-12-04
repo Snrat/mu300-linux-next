@@ -249,7 +249,8 @@ func (o *onlineShrink) checkGenericStorage() error {
 	if err != nil {
 		return err
 	}
-	a, err := NewAndroid(o.ctx, c, nil, root, installArgs(r))
+	// the record's device: the operation checked it against the live one before the resize began
+	a, err := NewAndroid(o.ctx, c, deviceOf(r), root, installArgs(r))
 	if err != nil {
 		return err
 	}

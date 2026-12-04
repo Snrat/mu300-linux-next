@@ -25,16 +25,15 @@ func nativeProfile(r *txn.Record) bool {
 	return name == "u30pro" || name == "f50pro"
 }
 
-// nativeAndroid is the legacy Android of native_boot: the record's device with its own staging directory,
-// on the Android slot of DEVICE.
-func nativeAndroid(ctx *txn.Context, c *adb.Client) (*Android, *Package, error) {
+// nativeAndroid is the Android of native_boot: DEVICE (as just probed) with its own staging directory.
+func nativeAndroid(ctx *txn.Context, c *adb.Client, device probe.Device) (*Android, *Package, error) {
 	r := ctx.Record
 	root, _ := mapOf(r.Data["package"])["path"].(string)
 	p, err := OpenPackage(root)
 	if err != nil {
 		return nil, nil, err
 	}
-	a, err := NewAndroid(ctx, c, nil, root, installArgs(r))
+	a, err := NewAndroid(ctx, c, device, root, installArgs(r))
 	return a, p, err
 }
 
@@ -51,7 +50,7 @@ func stagedBusybox(a *Android, p *Package) error {
 // operation's directory)/backup. Returns the receipt.
 func writeAndroid(ctx *txn.Context, c *adb.Client, device probe.Device, image string, control []byte, folder string,
 	o NativeOptions) (*omap.Map, error) {
-	a, p, err := nativeAndroid(ctx, c)
+	a, p, err := nativeAndroid(ctx, c, device)
 	if err != nil {
 		return nil, err
 	}
@@ -102,7 +101,7 @@ func restoreAndroidCompanions(ctx *txn.Context, c *adb.Client, device probe.Devi
 		return err
 	}
 	recordPath := filepath.Join(folder, "restore.json")
-	a, p, err := nativeAndroid(ctx, c)
+	a, p, err := nativeAndroid(ctx, c, device)
 	if err != nil {
 		return err
 	}

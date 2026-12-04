@@ -6,6 +6,18 @@
       "baseline": "\"password\": \"<GENERATED_KEY>\", ",
       "go": "",
       "note": "The generated hotspot password is shown once, in the completion event; later snapshots no longer carry it."
+    },
+    {
+      "contract": "D34",
+      "absent_run": [
+        "\"cmd\": \"-l\", \"exit\": 0, \"kind\": \"devices\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"serial\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.product\\.model; getprop ro\\.product\\.device\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.board\\.platform\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.boot\\.slot_suffix\", \"exit\": 0, \"kind\": \"shell\", \"root\": true"
+      ],
+      "note": "The installation's Android session takes the device as the operation's probe just found and checked it; desktop/installer.py listed the devices and read the shell user, model, platform and slot again."
     }
   ],
   "install-offline-keep": [
@@ -27,6 +39,18 @@
       "baseline": "\"password\": \"<GENERATED_KEY>\", ",
       "go": "",
       "note": "The generated hotspot password is shown once, in the completion event; later snapshots no longer carry it."
+    },
+    {
+      "contract": "D34",
+      "absent_run": [
+        "\"cmd\": \"-l\", \"exit\": 0, \"kind\": \"devices\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"serial\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.product\\.model; getprop ro\\.product\\.device\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.board\\.platform\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.boot\\.slot_suffix\", \"exit\": 0, \"kind\": \"shell\", \"root\": true"
+      ],
+      "note": "The installation's Android session takes the device as the operation's probe just found and checked it; desktop/installer.py listed the devices and read the shell user, model, platform and slot again."
     }
   ],
   "install-tf": [
@@ -42,6 +66,18 @@
       "baseline": "\"password\": \"<GENERATED_KEY>\", ",
       "go": "",
       "note": "The generated hotspot password is shown once, in the completion event; later snapshots no longer carry it."
+    },
+    {
+      "contract": "D34",
+      "absent_run": [
+        "\"cmd\": \"-l\", \"exit\": 0, \"kind\": \"devices\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"serial\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.product\\.model; getprop ro\\.product\\.device\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.board\\.platform\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.boot\\.slot_suffix\", \"exit\": 0, \"kind\": \"shell\", \"root\": true"
+      ],
+      "note": "The installation's Android session takes the device as the operation's probe just found and checked it; desktop/installer.py listed the devices and read the shell user, model, platform and slot again."
     }
   ],
   "install-gap": [
@@ -63,6 +99,18 @@
       "baseline": "\"password\": \"<GENERATED_KEY>\", ",
       "go": "",
       "note": "The generated hotspot password is shown once, in the completion event; later snapshots no longer carry it."
+    },
+    {
+      "contract": "D34",
+      "absent_run": [
+        "\"cmd\": \"-l\", \"exit\": 0, \"kind\": \"devices\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"serial\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.product\\.model; getprop ro\\.product\\.device\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.board\\.platform\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.boot\\.slot_suffix\", \"exit\": 0, \"kind\": \"shell\", \"root\": true"
+      ],
+      "note": "The installation's Android session takes the device as the operation's probe just found and checked it; desktop/installer.py listed the devices and read the shell user, model, platform and slot again."
     }
   ],
   "install-reinstall": [
@@ -84,6 +132,18 @@
       "baseline": "\"password\": \"<GENERATED_KEY>\", ",
       "go": "",
       "note": "The generated hotspot password is shown once, in the completion event; later snapshots no longer carry it."
+    },
+    {
+      "contract": "D34",
+      "absent_run": [
+        "\"cmd\": \"-l\", \"exit\": 0, \"kind\": \"devices\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"serial\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.product\\.model; getprop ro\\.product\\.device\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.board\\.platform\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.boot\\.slot_suffix\", \"exit\": 0, \"kind\": \"shell\", \"root\": true"
+      ],
+      "note": "The installation's Android session takes the device as the operation's probe just found and checked it; desktop/installer.py listed the devices and read the shell user, model, platform and slot again."
     }
   ],
   "plan-not-ready": [
@@ -113,6 +173,18 @@
       "baseline": "\"password\": \"<GENERATED_KEY>\", ",
       "go": "",
       "note": "The generated hotspot password is shown once, in the completion event; later snapshots no longer carry it."
+    },
+    {
+      "contract": "D34",
+      "absent_run": [
+        "\"cmd\": \"-l\", \"exit\": 0, \"kind\": \"devices\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"serial\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.product\\.model; getprop ro\\.product\\.device\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.board\\.platform\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.boot\\.slot_suffix\", \"exit\": 0, \"kind\": \"shell\", \"root\": true"
+      ],
+      "note": "The installation's Android session takes the device as the operation's probe just found and checked it; desktop/installer.py listed the devices and read the shell user, model, platform and slot again."
     }
   ],
   "run-uninstall-gap": [
@@ -186,6 +258,18 @@
       "pattern": "(\"remote\": \"[^\"]*/native-SHA256SUMS\\.upload-chunk\", \"serial\": \"[^\"]*\", \"sha256\": \")(?:normalized:)?[0-9a-f]{64}",
       "replacement": "\\1<D23>",
       "note": "The device checks the uploaded native containers against their SHA-256 listed in native-SHA256SUMS, which follow from the compressed bytes."
+    },
+    {
+      "contract": "D34",
+      "absent_run": [
+        "\"cmd\": \"-l\", \"exit\": 0, \"kind\": \"devices\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"serial\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.product\\.model; getprop ro\\.product\\.device\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.board\\.platform\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.boot\\.slot_suffix\", \"exit\": 0, \"kind\": \"shell\", \"root\": true"
+      ],
+      "note": "The installation's Android session takes the device as the operation's probe just found and checked it; desktop/installer.py listed the devices and read the shell user, model, platform and slot again."
     }
   ],
   "install-reinstall-f50pro": [
@@ -219,6 +303,18 @@
       "pattern": "(\"remote\": \"[^\"]*/native-SHA256SUMS\\.upload-chunk\", \"serial\": \"[^\"]*\", \"sha256\": \")(?:normalized:)?[0-9a-f]{64}",
       "replacement": "\\1<D23>",
       "note": "The device checks the uploaded native containers against their SHA-256 listed in native-SHA256SUMS, which follow from the compressed bytes."
+    },
+    {
+      "contract": "D34",
+      "absent_run": [
+        "\"cmd\": \"-l\", \"exit\": 0, \"kind\": \"devices\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"serial\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.product\\.model; getprop ro\\.product\\.device\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.board\\.platform\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.boot\\.slot_suffix\", \"exit\": 0, \"kind\": \"shell\", \"root\": true"
+      ],
+      "note": "The installation's Android session takes the device as the operation's probe just found and checked it; desktop/installer.py listed the devices and read the shell user, model, platform and slot again."
     }
   ],
   "install-online-u30pro": [
@@ -252,6 +348,18 @@
       "pattern": "(\"remote\": \"[^\"]*/native-SHA256SUMS\\.upload-chunk\", \"serial\": \"[^\"]*\", \"sha256\": \")(?:normalized:)?[0-9a-f]{64}",
       "replacement": "\\1<D23>",
       "note": "The device checks the uploaded native containers against their SHA-256 listed in native-SHA256SUMS, which follow from the compressed bytes."
+    },
+    {
+      "contract": "D34",
+      "absent_run": [
+        "\"cmd\": \"-l\", \"exit\": 0, \"kind\": \"devices\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"serial\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.product\\.model; getprop ro\\.product\\.device\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.board\\.platform\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.boot\\.slot_suffix\", \"exit\": 0, \"kind\": \"shell\", \"root\": true"
+      ],
+      "note": "The installation's Android session takes the device as the operation's probe just found and checked it; desktop/installer.py listed the devices and read the shell user, model, platform and slot again."
     }
   ],
   "install-tf-f50pro": [
@@ -285,6 +393,18 @@
       "pattern": "(\"remote\": \"[^\"]*/native-SHA256SUMS\\.upload-chunk\", \"serial\": \"[^\"]*\", \"sha256\": \")(?:normalized:)?[0-9a-f]{64}",
       "replacement": "\\1<D23>",
       "note": "The device checks the uploaded native containers against their SHA-256 listed in native-SHA256SUMS, which follow from the compressed bytes."
+    },
+    {
+      "contract": "D34",
+      "absent_run": [
+        "\"cmd\": \"-l\", \"exit\": 0, \"kind\": \"devices\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"serial\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.product\\.model; getprop ro\\.product\\.device\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.board\\.platform\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.boot\\.slot_suffix\", \"exit\": 0, \"kind\": \"shell\", \"root\": true"
+      ],
+      "note": "The installation's Android session takes the device as the operation's probe just found and checked it; desktop/installer.py listed the devices and read the shell user, model, platform and slot again."
     }
   ],
   "run-uninstall-gap-u30pro": [
@@ -311,6 +431,18 @@
       "pattern": "(\"remote\": \"[^\"]*/restore-vendor_boot-before\\.img\\.upload-chunk\", \"serial\": \"[^\"]*\", \"sha256\": \")[0-9a-f]{64}",
       "replacement": "\\1<D23>",
       "note": "The Linux slot's maintenance vendor_boot carries the maintenance ramdisk the engine's own LZ4 compressor built, so the restoration's copy of it is uploaded with other bytes; its own SHA-256 is normalized (image_hash) and the copy is compared decoded."
+    },
+    {
+      "contract": "D34",
+      "absent_run": [
+        "\"cmd\": \"-l\", \"exit\": 0, \"kind\": \"devices\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"serial\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.product\\.model; getprop ro\\.product\\.device\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.board\\.platform\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.boot\\.slot_suffix\", \"exit\": 0, \"kind\": \"shell\", \"root\": true"
+      ],
+      "note": "The installation's Android session takes the device as the operation's probe just found and checked it; desktop/installer.py listed the devices and read the shell user, model, platform and slot again."
     }
   ],
   "run-uninstall-android-f50pro": [
@@ -337,6 +469,18 @@
       "pattern": "(\"remote\": \"[^\"]*/restore-vendor_boot-before\\.img\\.upload-chunk\", \"serial\": \"[^\"]*\", \"sha256\": \")[0-9a-f]{64}",
       "replacement": "\\1<D23>",
       "note": "The Linux slot's maintenance vendor_boot carries the maintenance ramdisk the engine's own LZ4 compressor built, so the restoration's copy of it is uploaded with other bytes; its own SHA-256 is normalized (image_hash) and the copy is compared decoded."
+    },
+    {
+      "contract": "D34",
+      "absent_run": [
+        "\"cmd\": \"-l\", \"exit\": 0, \"kind\": \"devices\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"serial\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.product\\.model; getprop ro\\.product\\.device\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.board\\.platform\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.boot\\.slot_suffix\", \"exit\": 0, \"kind\": \"shell\", \"root\": true"
+      ],
+      "note": "The installation's Android session takes the device as the operation's probe just found and checked it; desktop/installer.py listed the devices and read the shell user, model, platform and slot again."
     }
   ],
   "cli-install-gap": [
@@ -351,6 +495,18 @@
       "pattern": "boot-and-misc-[0-9a-f]{16}",
       "replacement": "boot-and-misc-<D23>",
       "note": "The boot selection effect is named after the image's SHA-256, which differs with the compressed bytes."
+    },
+    {
+      "contract": "D34",
+      "absent_run": [
+        "\"cmd\": \"-l\", \"exit\": 0, \"kind\": \"devices\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"serial\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.product\\.model; getprop ro\\.product\\.device\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.board\\.platform\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.boot\\.slot_suffix\", \"exit\": 0, \"kind\": \"shell\", \"root\": true"
+      ],
+      "note": "The installation's Android session takes the device as the operation's probe just found and checked it; desktop/installer.py listed the devices and read the shell user, model, platform and slot again."
     }
   ],
   "cli-uninstall-gap": [
@@ -367,6 +523,18 @@
       "pattern": "(\"remote\": \"[^\"]*/boot-linux\\.img\\.upload-chunk\", \"serial\": \"[^\"]*\", \"sha256\": \")[0-9a-f]{64}",
       "replacement": "\\1<D23>",
       "note": "The TF boot image the worker writes comes from the engine's own LZ4 compressor, so its uploaded bytes differ; its own SHA-256 in boot-linux.sha256 and payload.sha256 is normalised (boot_hash) and the boot-content observation compares what the partition holds once decoded."
+    },
+    {
+      "contract": "D34",
+      "absent_run": [
+        "\"cmd\": \"-l\", \"exit\": 0, \"kind\": \"devices\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"serial\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.product\\.model; getprop ro\\.product\\.device\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.board\\.platform\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.boot\\.slot_suffix\", \"exit\": 0, \"kind\": \"shell\", \"root\": true"
+      ],
+      "note": "The installation's Android session takes the device as the operation's probe just found and checked it; desktop/installer.py listed the devices and read the shell user, model, platform and slot again."
     }
   ],
   "cli-part-gap": [
@@ -381,6 +549,18 @@
       "pattern": "boot-and-misc-[0-9a-f]{16}",
       "replacement": "boot-and-misc-<D23>",
       "note": "The boot selection effect is named after the image's SHA-256, which differs with the compressed bytes."
+    },
+    {
+      "contract": "D34",
+      "absent_run": [
+        "\"cmd\": \"-l\", \"exit\": 0, \"kind\": \"devices\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"serial\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.product\\.model; getprop ro\\.product\\.device\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.board\\.platform\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.boot\\.slot_suffix\", \"exit\": 0, \"kind\": \"shell\", \"root\": true"
+      ],
+      "note": "The installation's Android session takes the device as the operation's probe just found and checked it; desktop/installer.py listed the devices and read the shell user, model, platform and slot again."
     }
   ],
   "cli-reinstall": [
@@ -395,6 +575,18 @@
       "pattern": "boot-and-misc-[0-9a-f]{16}",
       "replacement": "boot-and-misc-<D23>",
       "note": "The boot selection effect is named after the image's SHA-256, which differs with the compressed bytes."
+    },
+    {
+      "contract": "D34",
+      "absent_run": [
+        "\"cmd\": \"-l\", \"exit\": 0, \"kind\": \"devices\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"serial\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.product\\.model; getprop ro\\.product\\.device\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.board\\.platform\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.boot\\.slot_suffix\", \"exit\": 0, \"kind\": \"shell\", \"root\": true"
+      ],
+      "note": "The installation's Android session takes the device as the operation's probe just found and checked it; desktop/installer.py listed the devices and read the shell user, model, platform and slot again."
     }
   ],
   "cli-tf-hotspot": [
@@ -414,6 +606,18 @@
       "contract": "D28",
       "absent": "WifiConfigStoreSoftAp\\.xml|/sys/class/net/wlan0/address",
       "note": "With a hotspot name from the user the engine queries neither Android's hotspot nor the wlan0 MAC (hotspot_plan's user branch); the Python backend, which ignores the name, does."
+    },
+    {
+      "contract": "D34",
+      "absent_run": [
+        "\"cmd\": \"-l\", \"exit\": 0, \"kind\": \"devices\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"serial\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.product\\.model; getprop ro\\.product\\.device\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.board\\.platform\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.boot\\.slot_suffix\", \"exit\": 0, \"kind\": \"shell\", \"root\": true"
+      ],
+      "note": "The installation's Android session takes the device as the operation's probe just found and checked it; desktop/installer.py listed the devices and read the shell user, model, platform and slot again."
     }
   ],
   "cli-reinstall-apn": [
@@ -434,6 +638,18 @@
       "pattern": "(\"remote\": \"[^\"]*/desktop-settings\\.env\\.upload-chunk\", \"serial\": \"[^\"]*\", \"sha256\": \")[^\"]*(\", \"size\": )\\d+",
       "replacement": "\\1<D28>\\2\"<D28>\"",
       "note": "The device settings carry the hotspot name, password and APN the answers gave; the Python backend ignores these options. The settings the Go engine pushed are checked against the answers (go.settings)."
+    },
+    {
+      "contract": "D34",
+      "absent_run": [
+        "\"cmd\": \"-l\", \"exit\": 0, \"kind\": \"devices\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"serial\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.product\\.model; getprop ro\\.product\\.device\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.board\\.platform\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.boot\\.slot_suffix\", \"exit\": 0, \"kind\": \"shell\", \"root\": true"
+      ],
+      "note": "The installation's Android session takes the device as the operation's probe just found and checked it; desktop/installer.py listed the devices and read the shell user, model, platform and slot again."
     }
   ],
   "cli-part-gap-extension": [
@@ -454,6 +670,18 @@
       "extra": "/mu300-desktop-<P[0-9]+>/extensions(/|\\.sha256|;)",
       "preceding": "\"cmd\": \"mkdir -p /data/local/tmp/mu300-desktop-<P[0-9]+>; chown",
       "note": "The engine uploads the chosen extension packages and their checksums into the staging folder; the Python backend ignores the choice. The image's pending folder is checked on its own (go.image_extensions)."
+    },
+    {
+      "contract": "D34",
+      "absent_run": [
+        "\"cmd\": \"-l\", \"exit\": 0, \"kind\": \"devices\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"serial\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.product\\.model; getprop ro\\.product\\.device\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.board\\.platform\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.boot\\.slot_suffix\", \"exit\": 0, \"kind\": \"shell\", \"root\": true"
+      ],
+      "note": "The installation's Android session takes the device as the operation's probe just found and checked it; desktop/installer.py listed the devices and read the shell user, model, platform and slot again."
     }
   ],
   "cli-tf-extension": [
@@ -468,6 +696,18 @@
       "extra": "/mu300-desktop-<P[0-9]+>/extensions(/|\\.sha256|;)",
       "preceding": "\"cmd\": \"mkdir -p /data/local/tmp/mu300-desktop-<P[0-9]+>; chown",
       "note": "The engine uploads the chosen extension packages and their checksums into the staging folder; the Python backend ignores the choice. The image's pending folder is checked on its own (go.image_extensions)."
+    },
+    {
+      "contract": "D34",
+      "absent_run": [
+        "\"cmd\": \"-l\", \"exit\": 0, \"kind\": \"devices\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"serial\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.product\\.model; getprop ro\\.product\\.device\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.board\\.platform\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.boot\\.slot_suffix\", \"exit\": 0, \"kind\": \"shell\", \"root\": true"
+      ],
+      "note": "The installation's Android session takes the device as the operation's probe just found and checked it; desktop/installer.py listed the devices and read the shell user, model, platform and slot again."
     }
   ],
   "crash-gap-write-before": [
@@ -489,6 +729,18 @@
       "baseline": "\"password\": \"<GENERATED_KEY>\", ",
       "go": "",
       "note": "The generated hotspot password is shown once, in the completion event; later snapshots no longer carry it."
+    },
+    {
+      "contract": "D34",
+      "absent_run": [
+        "\"cmd\": \"-l\", \"exit\": 0, \"kind\": \"devices\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"serial\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.product\\.model; getprop ro\\.product\\.device\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.board\\.platform\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.boot\\.slot_suffix\", \"exit\": 0, \"kind\": \"shell\", \"root\": true"
+      ],
+      "note": "The installation's Android session takes the device as the operation's probe just found and checked it; desktop/installer.py listed the devices and read the shell user, model, platform and slot again."
     }
   ],
   "crash-gap-write-begin": [
@@ -510,6 +762,18 @@
       "baseline": "\"password\": \"<GENERATED_KEY>\", ",
       "go": "",
       "note": "The generated hotspot password is shown once, in the completion event; later snapshots no longer carry it."
+    },
+    {
+      "contract": "D34",
+      "absent_run": [
+        "\"cmd\": \"-l\", \"exit\": 0, \"kind\": \"devices\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"serial\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.product\\.model; getprop ro\\.product\\.device\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.board\\.platform\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.boot\\.slot_suffix\", \"exit\": 0, \"kind\": \"shell\", \"root\": true"
+      ],
+      "note": "The installation's Android session takes the device as the operation's probe just found and checked it; desktop/installer.py listed the devices and read the shell user, model, platform and slot again."
     }
   ],
   "crash-gap-write-end": [
@@ -531,6 +795,18 @@
       "baseline": "\"password\": \"<GENERATED_KEY>\", ",
       "go": "",
       "note": "The generated hotspot password is shown once, in the completion event; later snapshots no longer carry it."
+    },
+    {
+      "contract": "D34",
+      "absent_run": [
+        "\"cmd\": \"-l\", \"exit\": 0, \"kind\": \"devices\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"serial\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.product\\.model; getprop ro\\.product\\.device\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.board\\.platform\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.boot\\.slot_suffix\", \"exit\": 0, \"kind\": \"shell\", \"root\": true"
+      ],
+      "note": "The installation's Android session takes the device as the operation's probe just found and checked it; desktop/installer.py listed the devices and read the shell user, model, platform and slot again."
     }
   ],
   "crash-gap-write-done": [
@@ -552,6 +828,18 @@
       "baseline": "\"password\": \"<GENERATED_KEY>\", ",
       "go": "",
       "note": "The generated hotspot password is shown once, in the completion event; later snapshots no longer carry it."
+    },
+    {
+      "contract": "D34",
+      "absent_run": [
+        "\"cmd\": \"-l\", \"exit\": 0, \"kind\": \"devices\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"serial\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.product\\.model; getprop ro\\.product\\.device\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.board\\.platform\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.boot\\.slot_suffix\", \"exit\": 0, \"kind\": \"shell\", \"root\": true"
+      ],
+      "note": "The installation's Android session takes the device as the operation's probe just found and checked it; desktop/installer.py listed the devices and read the shell user, model, platform and slot again."
     }
   ],
   "crash-gap-boot-end": [
@@ -573,6 +861,18 @@
       "baseline": "\"password\": \"<GENERATED_KEY>\", ",
       "go": "",
       "note": "The generated hotspot password is shown once, in the completion event; later snapshots no longer carry it."
+    },
+    {
+      "contract": "D34",
+      "absent_run": [
+        "\"cmd\": \"-l\", \"exit\": 0, \"kind\": \"devices\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"serial\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.product\\.model; getprop ro\\.product\\.device\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.board\\.platform\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.boot\\.slot_suffix\", \"exit\": 0, \"kind\": \"shell\", \"root\": true"
+      ],
+      "note": "The installation's Android session takes the device as the operation's probe just found and checked it; desktop/installer.py listed the devices and read the shell user, model, platform and slot again."
     }
   ],
   "crash-gap-boot-done": [
@@ -594,6 +894,18 @@
       "baseline": "\"password\": \"<GENERATED_KEY>\", ",
       "go": "",
       "note": "The generated hotspot password is shown once, in the completion event; later snapshots no longer carry it."
+    },
+    {
+      "contract": "D34",
+      "absent_run": [
+        "\"cmd\": \"-l\", \"exit\": 0, \"kind\": \"devices\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"serial\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.product\\.model; getprop ro\\.product\\.device\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.board\\.platform\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.boot\\.slot_suffix\", \"exit\": 0, \"kind\": \"shell\", \"root\": true"
+      ],
+      "note": "The installation's Android session takes the device as the operation's probe just found and checked it; desktop/installer.py listed the devices and read the shell user, model, platform and slot again."
     }
   ],
   "crash-tf-write-done": [
@@ -609,6 +921,18 @@
       "baseline": "\"password\": \"<GENERATED_KEY>\", ",
       "go": "",
       "note": "The generated hotspot password is shown once, in the completion event; later snapshots no longer carry it."
+    },
+    {
+      "contract": "D34",
+      "absent_run": [
+        "\"cmd\": \"-l\", \"exit\": 0, \"kind\": \"devices\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"serial\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.product\\.model; getprop ro\\.product\\.device\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.board\\.platform\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.boot\\.slot_suffix\", \"exit\": 0, \"kind\": \"shell\", \"root\": true"
+      ],
+      "note": "The installation's Android session takes the device as the operation's probe just found and checked it; desktop/installer.py listed the devices and read the shell user, model, platform and slot again."
     }
   ],
   "crash-uninstall-arm-begin": [
@@ -646,6 +970,116 @@
       "baseline": "\"password\": \"<GENERATED_KEY>\", ",
       "go": "",
       "note": "The generated hotspot password is shown once, in the completion event; later snapshots no longer carry it."
+    },
+    {
+      "contract": "D34",
+      "absent_run": [
+        "\"cmd\": \"-l\", \"exit\": 0, \"kind\": \"devices\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"serial\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.product\\.model; getprop ro\\.product\\.device\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.board\\.platform\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.boot\\.slot_suffix\", \"exit\": 0, \"kind\": \"shell\", \"root\": true"
+      ],
+      "note": "The installation's Android session takes the device as the operation's probe just found and checked it; desktop/installer.py listed the devices and read the shell user, model, platform and slot again."
+    }
+  ],
+  "cli-boot": [
+    {
+      "contract": "D34",
+      "absent_run": [
+        "\"cmd\": \"-l\", \"exit\": 0, \"kind\": \"devices\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"serial\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.product\\.model; getprop ro\\.product\\.device\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.board\\.platform\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.boot\\.slot_suffix\", \"exit\": 0, \"kind\": \"shell\", \"root\": true"
+      ],
+      "note": "The installation's Android session takes the device as the operation's probe just found and checked it; desktop/installer.py listed the devices and read the shell user, model, platform and slot again."
+    }
+  ],
+  "cli-part-erase": [
+    {
+      "contract": "D34",
+      "absent_run": [
+        "\"cmd\": \"-l\", \"exit\": 0, \"kind\": \"devices\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"serial\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.product\\.model; getprop ro\\.product\\.device\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.board\\.platform\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.boot\\.slot_suffix\", \"exit\": 0, \"kind\": \"shell\", \"root\": true"
+      ],
+      "note": "The installation's Android session takes the device as the operation's probe just found and checked it; desktop/installer.py listed the devices and read the shell user, model, platform and slot again."
+    }
+  ],
+  "crash-boot-trial-done": [
+    {
+      "contract": "D34",
+      "absent_run": [
+        "\"cmd\": \"-l\", \"exit\": 0, \"kind\": \"devices\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"serial\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.product\\.model; getprop ro\\.product\\.device\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.board\\.platform\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.boot\\.slot_suffix\", \"exit\": 0, \"kind\": \"shell\", \"root\": true"
+      ],
+      "note": "The installation's Android session takes the device as the operation's probe just found and checked it; desktop/installer.py listed the devices and read the shell user, model, platform and slot again."
+    }
+  ],
+  "install-boot-u30pro": [
+    {
+      "contract": "D34",
+      "absent_run": [
+        "\"cmd\": \"-l\", \"exit\": 0, \"kind\": \"devices\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"serial\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.product\\.model; getprop ro\\.product\\.device\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.board\\.platform\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.boot\\.slot_suffix\", \"exit\": 0, \"kind\": \"shell\", \"root\": true"
+      ],
+      "note": "The installation's Android session takes the device as the operation's probe just found and checked it; desktop/installer.py listed the devices and read the shell user, model, platform and slot again."
+    }
+  ],
+  "install-boot": [
+    {
+      "contract": "D34",
+      "absent_run": [
+        "\"cmd\": \"-l\", \"exit\": 0, \"kind\": \"devices\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"serial\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.product\\.model; getprop ro\\.product\\.device\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.board\\.platform\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.boot\\.slot_suffix\", \"exit\": 0, \"kind\": \"shell\", \"root\": true"
+      ],
+      "note": "The installation's Android session takes the device as the operation's probe just found and checked it; desktop/installer.py listed the devices and read the shell user, model, platform and slot again."
+    }
+  ],
+  "install-online-refused": [
+    {
+      "contract": "D34",
+      "absent_run": [
+        "\"cmd\": \"-l\", \"exit\": 0, \"kind\": \"devices\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"serial\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.product\\.model; getprop ro\\.product\\.device\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.board\\.platform\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.boot\\.slot_suffix\", \"exit\": 0, \"kind\": \"shell\", \"root\": true"
+      ],
+      "note": "The installation's Android session takes the device as the operation's probe just found and checked it; desktop/installer.py listed the devices and read the shell user, model, platform and slot again."
+    }
+  ],
+  "online-fallback": [
+    {
+      "contract": "D34",
+      "absent_run": [
+        "\"cmd\": \"-l\", \"exit\": 0, \"kind\": \"devices\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"serial\"",
+        "\"cmd\": \"id -u\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.product\\.model; getprop ro\\.product\\.device\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.board\\.platform\", \"exit\": 0, \"kind\": \"shell\", \"root\": true",
+        "\"cmd\": \"getprop ro\\.boot\\.slot_suffix\", \"exit\": 0, \"kind\": \"shell\", \"root\": true"
+      ],
+      "note": "The installation's Android session takes the device as the operation's probe just found and checked it; desktop/installer.py listed the devices and read the shell user, model, platform and slot again."
     }
   ]
 }

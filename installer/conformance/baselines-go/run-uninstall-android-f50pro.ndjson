@@ -559,12 +559,6 @@
 {"boot": 0, "by": "exec", "cmd": "sha256sum /data/local/tmp/openwrt-uninstall-<TXN1>/trial.bin.upload-chunk", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
 {"boot": 0, "by": "exec", "cmd": "cat /data/local/tmp/openwrt-uninstall-<TXN1>/trial.bin.upload-chunk >> /data/local/tmp/openwrt-uninstall-<TXN1>/trial.bin && rm -f /data/local/tmp/openwrt-uninstall-<TXN1>/trial.bin.upload-chunk", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
 {"boot": 0, "by": "exec", "cmd": "sha256sum /data/local/tmp/openwrt-uninstall-<TXN1>/trial.bin", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
-{"boot": 0, "cmd": "-l", "exit": 0, "kind": "devices"}
-{"boot": 0, "by": "shell-uid", "cmd": "id -u", "exit": 0, "kind": "shell", "serial": "FUSIONCONF01"}
-{"boot": 0, "by": "root-uid", "cmd": "id -u", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
-{"boot": 0, "by": "exec", "cmd": "getprop ro.product.model; getprop ro.product.device", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
-{"boot": 0, "by": "exec", "cmd": "getprop ro.board.platform", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
-{"boot": 0, "by": "exec", "cmd": "getprop ro.boot.slot_suffix", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
 {"boot": 0, "by": "staging-owner", "cmd": "mkdir -p /data/local/tmp/mu300-desktop-<P1>/work; chown 2000:2000 /data/local/tmp/mu300-desktop-<P1> /data/local/tmp/mu300-desktop-<P1>/work; chmod 700 /data/local/tmp/mu300-desktop-<P1>", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
 {"boot": 0, "by": "staging-owner", "cmd": "mkdir -p /data/local/tmp/mu300-desktop-<P1>; chown 2000:2000 /data/local/tmp/mu300-desktop-<P1>; chmod 700 /data/local/tmp/mu300-desktop-<P1>", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
 {"boot": 0, "by": "exec", "cmd": "rm -f /data/local/tmp/mu300-desktop-<P1>/busybox", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
@@ -1061,12 +1055,6 @@
 {"boot": 2, "exit": 0, "kind": "pull", "remote": "/data/local/tmp/openwrt-read-<R117>/data.bin", "serial": "FUSIONCONF01", "sha256": "4c834879532c7a6cc442994ade68497720830ae1d9e83533d02e35be94923b1e", "size": 32}
 {"boot": 2, "by": "exec", "cmd": "rm -f /data/local/tmp/openwrt-read-<R117>/data.bin; rmdir /data/local/tmp/openwrt-read-<R117>", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
 {"boot": 2, "by": "exec", "cmd": "sha256sum /dev/block/by-name/boot_a /dev/block/by-name/boot_b", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
-{"boot": 2, "cmd": "-l", "exit": 0, "kind": "devices"}
-{"boot": 2, "by": "shell-uid", "cmd": "id -u", "exit": 0, "kind": "shell", "serial": "FUSIONCONF01"}
-{"boot": 2, "by": "root-uid", "cmd": "id -u", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
-{"boot": 2, "by": "exec", "cmd": "getprop ro.product.model; getprop ro.product.device", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
-{"boot": 2, "by": "exec", "cmd": "getprop ro.board.platform", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
-{"boot": 2, "by": "exec", "cmd": "getprop ro.boot.slot_suffix", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
 {"boot": 2, "by": "staging-owner", "cmd": "mkdir -p /data/local/tmp/mu300-desktop-<P2>/work; chown 2000:2000 /data/local/tmp/mu300-desktop-<P2> /data/local/tmp/mu300-desktop-<P2>/work; chmod 700 /data/local/tmp/mu300-desktop-<P2>", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
 {"boot": 2, "by": "exec", "cmd": "sha256sum /dev/block/by-name/vendor_boot_a", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
 {"boot": 2, "by": "exec", "cmd": "blockdev --getsize64 /dev/block/by-name/vendor_boot_a", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}

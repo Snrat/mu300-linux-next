@@ -350,7 +350,7 @@ func installArgs(r *txn.Record) Args {
 
 // resume is the legacy branch of adapter.execute: an installed transaction only has its geometry
 // checked; a prepared one continues with Resume.
-func (s *Service) resume(ctx *txn.Context, method, path string) (bool, error) {
+func (s *Service) resume(ctx *txn.Context, fresh probe.Device, method, path string) (bool, error) {
 	e := &s.run
 	r := ctx.Record
 	if err := ctx.Stage("recheck", "running", nil); err != nil {
@@ -382,7 +382,7 @@ func (s *Service) resume(ctx *txn.Context, method, path string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	a, err := NewAndroid(ctx, e.client, nil, root, installArgs(r))
+	a, err := NewAndroid(ctx, e.client, fresh, root, installArgs(r))
 	if err != nil {
 		return false, err
 	}
