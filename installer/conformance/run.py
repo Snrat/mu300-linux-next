@@ -678,6 +678,12 @@ def run_one(name, scenario_path, root, bundle, fakeadb, reference, check=False, 
         # its resume: random in both implementations
         saved = sorted(state.glob('transactions/*/legacy-backups/*/transaction.json'))
         token = json.loads(saved[0].read_text(encoding='utf-8'))['token'] if saved else None
+        for record in ([] if token else sorted(state.glob('transactions/*/transaction.json'))):
+            # the Go engine keeps the preparation in the record itself (contract D35)
+            prepared = json.loads(record.read_text(encoding='utf-8')).get('prepared') or {}
+            if prepared.get('token'):
+                token = prepared['token']
+                break
         if token:
             normalizer.fixed.append((token, '<TOKEN>'))
     host = [settled(normalizer.value(json.loads(line))) for line in observed.read_text(encoding='utf-8').splitlines()]

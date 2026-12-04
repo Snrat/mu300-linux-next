@@ -36,7 +36,7 @@ func TestRecordRoundTrip(t *testing.T) {
 	}
 	m := written(t, s, r.ID)
 	if m["version"] != float64(2) || m["revision"] != float64(1) || m["status"] != "ready" || m["stage"] != "plan" ||
-		m["legacy"] != nil || m["error"] != nil || m["result"] != nil || m["unsafe"] != false {
+		m["error"] != nil || m["result"] != nil || m["unsafe"] != false {
 		t.Fatalf("written: %v", m)
 	}
 	if _, present := m["details"]; present {

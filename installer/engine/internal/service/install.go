@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -67,107 +66,58 @@ func (a *Android) ValidatePlan(target string, wipe bool, capacity int64, gapStar
 	return nil
 }
 
-// LegacyBackup is the adapter's backup_legacy: no second device backup; the operation's verified backup
-// is copied, under the installer's names, into legacy-backups/<time>-<CID end> with the storage identity.
-func (a *Android) LegacyBackup(inventory storage.Inventory, serial, slot string) (string, error) {
+// checkBackup is what an installation needs of the operation's computer backup before it writes: the
+// storage is still the backed-up one, the verified backup is complete, and the result is the partition table
+// the installation starts from (the backed-up one, or after an online resize the one it committed). No
+// second device backup and no copy of it are made.
+func (a *Android) checkBackup(inventory storage.Inventory, serial string) ([2][]byte, error) {
+	var tables [2][]byte
 	r := a.ctx.Record
 	if serial != mapOf(r.Data["device"])["serial"] {
-		return "", fault.New(fault.Invalid, "Backup device differs from the saved transaction")
+		return tables, fault.New(fault.Invalid, "Backup device differs from the saved transaction")
 	}
 	expected := mapOf(mapOf(r.Data["device"])["storage"])
 	for _, k := range []string{"CID", "NODE", "START", "SIZE", "DISK_SIZE"} {
 		if fmt.Sprint(normalize(inventory.Value(k))) != fmt.Sprint(normalize(expected[k])) {
-			return "", fault.New(fault.Invalid, "Storage changed since the verified backup / 分区与已校验备份不一致")
+			return tables, fault.New(fault.Invalid, "Storage changed since the verified backup / 分区与已校验备份不一致")
 		}
 	}
 	if err := Backup(a.ctx, a.Client, a.device); err != nil {
-		return "", err
+		return tables, err
 	}
 	source := filepath.Join(a.ctx.Directory(), "backup")
 	data, err := os.ReadFile(filepath.Join(source, "checksums.json"))
 	if err != nil {
-		return "", err
+		return tables, err
 	}
 	var sums map[string]string
 	if err := json.Unmarshal(data, &sums); err != nil {
-		return "", fault.New(fault.Invalid, "Verified backup is incomplete or damaged / 已校验备份缺失或损坏")
+		return tables, fault.New(fault.Invalid, "Verified backup is incomplete or damaged / 已校验备份缺失或损坏")
 	}
-	mapping := [][2]string{{"misc-head.bin", "misc.bin"}, {"gpt-first.bin", "gpt-first.bin"}, {"gpt-last.bin", "gpt-last.bin"}}
+	names := []string{"misc.bin", "gpt-first.bin", "gpt-last.bin"}
 	for _, name := range []string{"boot", "uboot", "sml", "teecfg", "trustos", "vbmeta"} {
-		for _, slot := range []string{"a", "b"} {
-			mapping = append(mapping, [2]string{name + "_" + slot + ".img", name + "_" + slot + ".bin"})
+		names = append(names, name+"_a.bin", name+"_b.bin")
+	}
+	for _, name := range names {
+		want, ok := sums[name]
+		if got, err := fileSHA256(filepath.Join(source, name)); !ok || err != nil || got != want {
+			return tables, fault.New(fault.Invalid, "Verified backup is incomplete or damaged / 已校验备份缺失或损坏")
 		}
 	}
-	for _, m := range mapping {
-		want, ok := sums[m[1]]
-		if got, err := fileSHA256(filepath.Join(source, m[1])); !ok || err != nil || got != want {
-			return "", fault.New(fault.Invalid, "Verified backup is incomplete or damaged / 已校验备份缺失或损坏")
+	for i, name := range []string{"gpt-first.bin", "gpt-last.bin"} {
+		if tables[i], err = os.ReadFile(filepath.Join(source, name)); err != nil {
+			return tables, err
 		}
 	}
-	// After an online resize the installer's preflight needs today's approved GPT; the main backup remains
-	// the pre-resize baseline for recovery and uninstallation.
-	snapshots := map[string][]byte{}
+	// after an online resize the installation starts from today's approved table; the backup remains the
+	// pre-resize baseline for recovery and removal
 	if job, ok := r.Data["online_shrink"]; ok && job != nil && len(mapOf(job)) > 0 {
-		var original [2][]byte
-		for i, name := range []string{"gpt-first.bin", "gpt-last.bin"} {
-			data, err := os.ReadFile(filepath.Join(source, name))
-			if err != nil {
-				return "", err
-			}
-			original[i] = data
+		if tables, err = installationGPT(a.ctx, tables); err != nil {
+			return tables, err
 		}
-		updated, err := installationGPT(a.ctx, original)
-		if err != nil {
-			return "", err
-		}
-		snapshots["gpt-first.bin"], snapshots["gpt-last.bin"] = updated[0], updated[1]
 	}
-	cid := inventory.String("CID")
-	directory := filepath.Join(a.ctx.Directory(), "legacy-backups", time.Now().Format("20060102-150405")+"-"+cid[max(0, len(cid)-8):])
-	if err := os.MkdirAll(filepath.Dir(directory), 0o700); err != nil {
-		return "", err
-	}
-	if err := os.Mkdir(directory, 0o700); err != nil {
-		return "", err
-	}
-	identity := omap.New()
-	for _, k := range inventory.Keys() {
-		identity.Set(k, inventory.Value(k))
-	}
-	identity.Set("serial", serial)
-	identity.Set("android_slot", slot)
-	if err := txn.AtomicJSON(filepath.Join(directory, "identity.json"), identity); err != nil {
-		return "", err
-	}
-	var listing strings.Builder
-	newline := "\n"
-	if runtime.GOOS == "windows" {
-		newline = "\r\n" // Path.write_text translates newlines there
-	}
-	for _, m := range mapping {
-		if err := a.ctx.Boundary(); err != nil {
-			return "", err
-		}
-		expected := sums[m[1]]
-		content, snapshot := snapshots[m[1]]
-		if snapshot {
-			expected = sha(content)
-		} else if content, err = os.ReadFile(filepath.Join(source, m[1])); err != nil {
-			return "", err
-		}
-		if err := os.WriteFile(filepath.Join(directory, m[0]), content, 0o600); err != nil {
-			return "", err
-		}
-		if got, err := fileSHA256(filepath.Join(directory, m[0])); err != nil || got != expected {
-			return "", fault.New(fault.Invalid, "Legacy backup copy checksum mismatch")
-		}
-		listing.WriteString(expected + "  " + m[0] + newline)
-	}
-	if err := os.WriteFile(filepath.Join(directory, "SHA256SUMS"), []byte(listing.String()), 0o600); err != nil {
-		return "", err
-	}
-	a.ctx.Log("Reused verified computer backups for the compatible installer; no second device backup", "info", "backup")
-	return directory, nil
+	a.ctx.Log("Verified the operation's computer backup; no second device backup / 已校验本次操作的电脑端备份，不再备份设备", "info", "backup")
+	return tables, nil
 }
 
 func (a *Android) NoteHotspot(p Hotspot) error {
@@ -183,22 +133,6 @@ func (a *Android) NoteHotspot(p Hotspot) error {
 		r.Data["secrets"] = secrets
 	}
 	return a.ctx.Store.Save(r)
-}
-
-// Saved is Context.legacy_record: the operation now resumes from the transaction at PATH.
-func (a *Android) Saved(path, phase, token string) error {
-	if token != "" {
-		a.ctx.Private = append(a.ctx.Private, token)
-	}
-	if absolute, err := filepath.Abs(path); err == nil {
-		path = absolute
-	}
-	if resolved, err := filepath.EvalSymlinks(path); err == nil {
-		path = resolved
-	}
-	a.ctx.Record.Data["legacy"] = path
-	a.ctx.Record.Data["legacy_phase"] = phase
-	return a.ctx.Store.Save(a.ctx.Record)
 }
 
 func (a *Android) GenericDevice() map[string]any {
@@ -350,29 +284,24 @@ func installArgs(r *txn.Record) Args {
 
 // resume is the legacy branch of adapter.execute: an installed transaction only has its geometry
 // checked; a prepared one continues with Resume.
-func (s *Service) resume(ctx *txn.Context, fresh probe.Device, method, path string) (bool, error) {
+func (s *Service) resume(ctx *txn.Context, fresh probe.Device, method string, prep *Preparation) (bool, error) {
 	e := &s.run
 	r := ctx.Record
 	if err := ctx.Stage("recheck", "running", nil); err != nil {
 		return false, err
 	}
-	legacy, err := LoadLegacy(path)
-	if err != nil {
-		return false, err
-	}
-	if legacy.Record.Value("state") == "installed" {
+	if prep.State == "installed" {
 		// the root, boot and misc were verified before the checkpoint: wait for the installed system
 		actual, err := s.probeRun(ctx, method)
 		if err != nil {
 			return false, err
 		}
-		expected, _ := legacy.Record.Value("storage").(*omap.Map)
+		expected := prep.Storage
 		current, _ := actual.Value("storage").(storage.Inventory)
 		slot, _ := actual.Value("slot").(string)
-		if expected == nil || current.Map == nil || actual.Value("cid") != expected.Value("CID") ||
-			strings.TrimPrefix(slot, "_") != legacy.Record.Value("android_slot") ||
-			current.Int("ROOT_START") != planInt(expected.Value("START"))+planInt(legacy.Record.Value("target")) ||
-			current.Int("ROOT_SIZE") != planInt(legacy.Record.Value("need")) {
+		if expected == nil || current.Map == nil || actual.Value("cid") != expected["CID"] ||
+			strings.TrimPrefix(slot, "_") != prep.AndroidSlot ||
+			current.Int("ROOT_START") != planInt(expected["START"])+prep.Target || current.Int("ROOT_SIZE") != prep.Need {
 			return false, fault.New(fault.Recovery, "Installed partition differs from saved geometry / 已安装分区与记录不一致")
 		}
 		return false, nil
@@ -386,5 +315,5 @@ func (s *Service) resume(ctx *txn.Context, fresh probe.Device, method, path stri
 	if err != nil {
 		return false, err
 	}
-	return false, Resume(a, p, legacy)
+	return false, Resume(a, p, prep)
 }

@@ -233,7 +233,7 @@
 
 ### 6.3 字段
 
-`version`、`id`、`created`、`updated`、`revision`、`status`、`stage`、`device`、`package`、`choices`、`plan`、`completed`、`effects`、`legacy`、`legacy_phase`、`unsafe`、`cancel_requested`、`error`、`result`、`secrets`、`details`、`stage_started_at`、`stage_finished_at`，以及各方法的附加字段（`uninstall`、`expand`、`online_shrink`、`online_fallback`、`nv_recovery`、`model_override`、`transport_history`、`data_directory`、`capacity_check`、`android_capacity_check`、`update_boot_id`、`expand_reset_offer`）。
+`version`、`id`、`created`、`updated`、`revision`、`status`、`stage`、`device`、`package`、`choices`、`plan`、`completed`、`effects`、`prepared`、`unsafe`、`cancel_requested`、`error`、`result`、`secrets`、`details`、`stage_started_at`、`stage_finished_at`，以及各方法的附加字段（`uninstall`、`expand`、`online_shrink`、`online_fallback`、`nv_recovery`、`model_override`、`transport_history`、`data_directory`、`capacity_check`、`android_capacity_check`、`update_boot_id`、`expand_reset_offer`）。
 
 - **状态**：`ready`、`running`、`waiting_user`、`waiting_device`、`failed`、`cancelled`（可续的暂停）、`completed`。
 - **阶段**（`stage`）：`backup`、`online_shrink`、`online_fallback`、`root_ready`、`prepare`、`plan`、`transfer_install`、`openwrt_boot`、`verify_capacity`、`uninstall_prepare`、`uninstall_offline`、`uninstall_restore_boot`、`android_boot`、`verify_android`、`resume`、`reinstall`、`recheck`、`nv_recovery`、`firmware_convert`、`expand_prepare`、`expand_offline`、`expand_format`、`expand_android_prepare`、`boot_repair_write`、`boot_repair_backup`、`complete`，以及 Android 准备的等待阶段（`android_setup`、`usb_debugging`、`debug_authorization`、`magisk`、`root_permission`）。
@@ -249,7 +249,7 @@
 
 ### 6.5 公开快照
 
-事件和响应里的记录是脱敏副本：任何层级名为 `serial`、`cid`、`ssh_key` 的字符串只留后四位（`••••1234`）；去掉 `legacy`、`effects`、`secrets`。生成的热点密码只在完成时的那一次结果里加上（见 3.2、6.6）。
+事件和响应里的记录是脱敏副本：任何层级名为 `serial`、`cid`、`ssh_key` 的字符串只留后四位（`••••1234`）；去掉 `prepared`、`effects`、`secrets`。生成的热点密码只在完成时的那一次结果里加上（见 3.2、6.6）。
 
 ### 6.6 秘密与热点密码（D6）
 
@@ -383,6 +383,7 @@
 | D32 | 记录格式 2：`version` 为 2，格式 1（Python 后端写的记录）不再读取、导入或续装；去掉 `installer_environment` 字段。执行开始时也不再为它多保存一次，所以修订号比 R2 少一，诊断摘要也去掉 `current_installer`、`operation_installer` 两项 | Go 原生（2026-12-04 用户决定），R2 没有真实发布，不需要接着装它留下的记录。图形界面在 R3 也改用 Go 引擎（G7），没有两个后端共用记录的情况 |
 | D33 | 一套 ADB 调用（G6c-1）。命令行安装器那一套（`desktop/installer.py` 的 `Android.call`）并入引擎的主客户端，设备收到的命令不变。具体变化：①安装器的 root 命令改用核实过的 su，以前固定写 `su -c`；②命令失败时，消息含 stderr 和 stdout，最多 4000 字节，设备脚本在 stdout 里给出的拒绝原因不会丢；③分块推送只有一份实现，超时照各流程原来的值；④九处重启请求共用一种判断，超时 15 秒：命令超时，或连接类错误且提示连接已断开，才算请求已发出；其他失败（如设备未授权）照失败处理，不再在部分流程里被当作已重启 | 两套调用的错误种类、超时和容错各不相同，同一种失败在不同流程里处理不一。以前设备未授权时，有的流程会一直等一次没发出去的重启 |
 | D34 | 安装的设备会话不再重新探测设备（G6c-2）。命令行安装器建会话时会再列一遍设备，读 shell 用户、型号、平台和槽位，共五六条命令；现在直接用执行开始时探测并核对过的结果，只创建暂存目录。型号不符的核准照旧按记录核对 | 执行开始时刚探测并核对过序列号、CID、机型和槽位，第二次查询只是重复，而且用的 `su` 不一定是核实过的那个。对照工具用 `absent_run` 规则只去掉这一段连续命令，别处同样的命令照常比较 |
+| D35 | 两段式安装只用一份记录（G6c-3）。不再把已校验的备份另拷一份到 `legacy-backups/<时间>-<CID>`（连同 `identity.json`、`SHA256SUMS`、`package-manifest.json`），安装前直接核对备份完整、存储未变，并从备份取分区表（在线缩容之后取缩容后的那份）。清除数据的两段式安装把准备信息存进主记录的 `prepared` 字段，取代单独的 `transaction.json` 和记录里的 `legacy`、`legacy_phase`：令牌、存储身份、目标大小、包和设备身份；它不出现在公开快照里。导入记录也不再找、不再重写那份文件 | 一次操作不该有两份记录和两份备份。命令行安装器需要单独的续装文件，引擎有自己的记录，第二份文件只会和主记录不一致。设备上的命令不变 |
 
 ## 10. 对照工具
 

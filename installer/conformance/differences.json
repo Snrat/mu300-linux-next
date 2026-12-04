@@ -18,6 +18,11 @@
         "\"cmd\": \"getprop ro\\.boot\\.slot_suffix\", \"exit\": 0, \"kind\": \"shell\", \"root\": true"
       ],
       "note": "The installation's Android session takes the device as the operation's probe just found and checked it; desktop/installer.py listed the devices and read the shell user, model, platform and slot again."
+    },
+    {
+      "contract": "D35",
+      "absent": "\"kind\": \"file\", \"path\": \"<STATE>/transactions/<TXN\\d+>/legacy-backups/",
+      "note": "The Go engine makes no copy of the verified backup for the installation (legacy-backups/<time>-<CID>, with identity.json, SHA256SUMS and package-manifest.json): it checks the backup and reads the partition tables from it, and a two-stage installation keeps its preparation in the record."
     }
   ],
   "install-offline-keep": [
@@ -51,6 +56,11 @@
         "\"cmd\": \"getprop ro\\.boot\\.slot_suffix\", \"exit\": 0, \"kind\": \"shell\", \"root\": true"
       ],
       "note": "The installation's Android session takes the device as the operation's probe just found and checked it; desktop/installer.py listed the devices and read the shell user, model, platform and slot again."
+    },
+    {
+      "contract": "D35",
+      "absent": "\"kind\": \"file\", \"path\": \"<STATE>/transactions/<TXN\\d+>/legacy-backups/",
+      "note": "The Go engine makes no copy of the verified backup for the installation (legacy-backups/<time>-<CID>, with identity.json, SHA256SUMS and package-manifest.json): it checks the backup and reads the partition tables from it, and a two-stage installation keeps its preparation in the record."
     }
   ],
   "install-tf": [
@@ -111,6 +121,11 @@
         "\"cmd\": \"getprop ro\\.boot\\.slot_suffix\", \"exit\": 0, \"kind\": \"shell\", \"root\": true"
       ],
       "note": "The installation's Android session takes the device as the operation's probe just found and checked it; desktop/installer.py listed the devices and read the shell user, model, platform and slot again."
+    },
+    {
+      "contract": "D35",
+      "absent": "\"kind\": \"file\", \"path\": \"<STATE>/transactions/<TXN\\d+>/legacy-backups/",
+      "note": "The Go engine makes no copy of the verified backup for the installation (legacy-backups/<time>-<CID>, with identity.json, SHA256SUMS and package-manifest.json): it checks the backup and reads the partition tables from it, and a two-stage installation keeps its preparation in the record."
     }
   ],
   "install-reinstall": [
@@ -185,6 +200,11 @@
         "\"cmd\": \"getprop ro\\.boot\\.slot_suffix\", \"exit\": 0, \"kind\": \"shell\", \"root\": true"
       ],
       "note": "The installation's Android session takes the device as the operation's probe just found and checked it; desktop/installer.py listed the devices and read the shell user, model, platform and slot again."
+    },
+    {
+      "contract": "D35",
+      "absent": "\"kind\": \"file\", \"path\": \"<STATE>/transactions/<TXN\\d+>/legacy-backups/",
+      "note": "The Go engine makes no copy of the verified backup for the installation (legacy-backups/<time>-<CID>, with identity.json, SHA256SUMS and package-manifest.json): it checks the backup and reads the partition tables from it, and a two-stage installation keeps its preparation in the record."
     }
   ],
   "run-uninstall-gap": [
@@ -270,6 +290,11 @@
         "\"cmd\": \"getprop ro\\.boot\\.slot_suffix\", \"exit\": 0, \"kind\": \"shell\", \"root\": true"
       ],
       "note": "The installation's Android session takes the device as the operation's probe just found and checked it; desktop/installer.py listed the devices and read the shell user, model, platform and slot again."
+    },
+    {
+      "contract": "D35",
+      "absent": "\"kind\": \"file\", \"path\": \"<STATE>/transactions/<TXN\\d+>/legacy-backups/",
+      "note": "The Go engine makes no copy of the verified backup for the installation (legacy-backups/<time>-<CID>, with identity.json, SHA256SUMS and package-manifest.json): it checks the backup and reads the partition tables from it, and a two-stage installation keeps its preparation in the record."
     }
   ],
   "install-reinstall-f50pro": [
@@ -360,6 +385,11 @@
         "\"cmd\": \"getprop ro\\.boot\\.slot_suffix\", \"exit\": 0, \"kind\": \"shell\", \"root\": true"
       ],
       "note": "The installation's Android session takes the device as the operation's probe just found and checked it; desktop/installer.py listed the devices and read the shell user, model, platform and slot again."
+    },
+    {
+      "contract": "D35",
+      "absent": "\"kind\": \"file\", \"path\": \"<STATE>/transactions/<TXN\\d+>/legacy-backups/",
+      "note": "The Go engine makes no copy of the verified backup for the installation (legacy-backups/<time>-<CID>, with identity.json, SHA256SUMS and package-manifest.json): it checks the backup and reads the partition tables from it, and a two-stage installation keeps its preparation in the record."
     }
   ],
   "install-tf-f50pro": [
@@ -507,6 +537,11 @@
         "\"cmd\": \"getprop ro\\.boot\\.slot_suffix\", \"exit\": 0, \"kind\": \"shell\", \"root\": true"
       ],
       "note": "The installation's Android session takes the device as the operation's probe just found and checked it; desktop/installer.py listed the devices and read the shell user, model, platform and slot again."
+    },
+    {
+      "contract": "D35",
+      "absent": "\"kind\": \"file\", \"path\": \"<STATE>/transactions/<TXN\\d+>/legacy-backups/",
+      "note": "The Go engine makes no copy of the verified backup for the installation (legacy-backups/<time>-<CID>, with identity.json, SHA256SUMS and package-manifest.json): it checks the backup and reads the partition tables from it, and a two-stage installation keeps its preparation in the record."
     }
   ],
   "cli-uninstall-gap": [
@@ -561,6 +596,11 @@
         "\"cmd\": \"getprop ro\\.boot\\.slot_suffix\", \"exit\": 0, \"kind\": \"shell\", \"root\": true"
       ],
       "note": "The installation's Android session takes the device as the operation's probe just found and checked it; desktop/installer.py listed the devices and read the shell user, model, platform and slot again."
+    },
+    {
+      "contract": "D35",
+      "absent": "\"kind\": \"file\", \"path\": \"<STATE>/transactions/<TXN\\d+>/legacy-backups/",
+      "note": "The Go engine makes no copy of the verified backup for the installation (legacy-backups/<time>-<CID>, with identity.json, SHA256SUMS and package-manifest.json): it checks the backup and reads the partition tables from it, and a two-stage installation keeps its preparation in the record."
     }
   ],
   "cli-reinstall": [
@@ -682,6 +722,11 @@
         "\"cmd\": \"getprop ro\\.boot\\.slot_suffix\", \"exit\": 0, \"kind\": \"shell\", \"root\": true"
       ],
       "note": "The installation's Android session takes the device as the operation's probe just found and checked it; desktop/installer.py listed the devices and read the shell user, model, platform and slot again."
+    },
+    {
+      "contract": "D35",
+      "absent": "\"kind\": \"file\", \"path\": \"<STATE>/transactions/<TXN\\d+>/legacy-backups/",
+      "note": "The Go engine makes no copy of the verified backup for the installation (legacy-backups/<time>-<CID>, with identity.json, SHA256SUMS and package-manifest.json): it checks the backup and reads the partition tables from it, and a two-stage installation keeps its preparation in the record."
     }
   ],
   "cli-tf-extension": [
@@ -741,6 +786,11 @@
         "\"cmd\": \"getprop ro\\.boot\\.slot_suffix\", \"exit\": 0, \"kind\": \"shell\", \"root\": true"
       ],
       "note": "The installation's Android session takes the device as the operation's probe just found and checked it; desktop/installer.py listed the devices and read the shell user, model, platform and slot again."
+    },
+    {
+      "contract": "D35",
+      "absent": "\"kind\": \"file\", \"path\": \"<STATE>/transactions/<TXN\\d+>/legacy-backups/",
+      "note": "The Go engine makes no copy of the verified backup for the installation (legacy-backups/<time>-<CID>, with identity.json, SHA256SUMS and package-manifest.json): it checks the backup and reads the partition tables from it, and a two-stage installation keeps its preparation in the record."
     }
   ],
   "crash-gap-write-begin": [
@@ -774,6 +824,11 @@
         "\"cmd\": \"getprop ro\\.boot\\.slot_suffix\", \"exit\": 0, \"kind\": \"shell\", \"root\": true"
       ],
       "note": "The installation's Android session takes the device as the operation's probe just found and checked it; desktop/installer.py listed the devices and read the shell user, model, platform and slot again."
+    },
+    {
+      "contract": "D35",
+      "absent": "\"kind\": \"file\", \"path\": \"<STATE>/transactions/<TXN\\d+>/legacy-backups/",
+      "note": "The Go engine makes no copy of the verified backup for the installation (legacy-backups/<time>-<CID>, with identity.json, SHA256SUMS and package-manifest.json): it checks the backup and reads the partition tables from it, and a two-stage installation keeps its preparation in the record."
     }
   ],
   "crash-gap-write-end": [
@@ -807,6 +862,11 @@
         "\"cmd\": \"getprop ro\\.boot\\.slot_suffix\", \"exit\": 0, \"kind\": \"shell\", \"root\": true"
       ],
       "note": "The installation's Android session takes the device as the operation's probe just found and checked it; desktop/installer.py listed the devices and read the shell user, model, platform and slot again."
+    },
+    {
+      "contract": "D35",
+      "absent": "\"kind\": \"file\", \"path\": \"<STATE>/transactions/<TXN\\d+>/legacy-backups/",
+      "note": "The Go engine makes no copy of the verified backup for the installation (legacy-backups/<time>-<CID>, with identity.json, SHA256SUMS and package-manifest.json): it checks the backup and reads the partition tables from it, and a two-stage installation keeps its preparation in the record."
     }
   ],
   "crash-gap-write-done": [
@@ -840,6 +900,11 @@
         "\"cmd\": \"getprop ro\\.boot\\.slot_suffix\", \"exit\": 0, \"kind\": \"shell\", \"root\": true"
       ],
       "note": "The installation's Android session takes the device as the operation's probe just found and checked it; desktop/installer.py listed the devices and read the shell user, model, platform and slot again."
+    },
+    {
+      "contract": "D35",
+      "absent": "\"kind\": \"file\", \"path\": \"<STATE>/transactions/<TXN\\d+>/legacy-backups/",
+      "note": "The Go engine makes no copy of the verified backup for the installation (legacy-backups/<time>-<CID>, with identity.json, SHA256SUMS and package-manifest.json): it checks the backup and reads the partition tables from it, and a two-stage installation keeps its preparation in the record."
     }
   ],
   "crash-gap-boot-end": [
@@ -873,6 +938,11 @@
         "\"cmd\": \"getprop ro\\.boot\\.slot_suffix\", \"exit\": 0, \"kind\": \"shell\", \"root\": true"
       ],
       "note": "The installation's Android session takes the device as the operation's probe just found and checked it; desktop/installer.py listed the devices and read the shell user, model, platform and slot again."
+    },
+    {
+      "contract": "D35",
+      "absent": "\"kind\": \"file\", \"path\": \"<STATE>/transactions/<TXN\\d+>/legacy-backups/",
+      "note": "The Go engine makes no copy of the verified backup for the installation (legacy-backups/<time>-<CID>, with identity.json, SHA256SUMS and package-manifest.json): it checks the backup and reads the partition tables from it, and a two-stage installation keeps its preparation in the record."
     }
   ],
   "crash-gap-boot-done": [
@@ -906,6 +976,11 @@
         "\"cmd\": \"getprop ro\\.boot\\.slot_suffix\", \"exit\": 0, \"kind\": \"shell\", \"root\": true"
       ],
       "note": "The installation's Android session takes the device as the operation's probe just found and checked it; desktop/installer.py listed the devices and read the shell user, model, platform and slot again."
+    },
+    {
+      "contract": "D35",
+      "absent": "\"kind\": \"file\", \"path\": \"<STATE>/transactions/<TXN\\d+>/legacy-backups/",
+      "note": "The Go engine makes no copy of the verified backup for the installation (legacy-backups/<time>-<CID>, with identity.json, SHA256SUMS and package-manifest.json): it checks the backup and reads the partition tables from it, and a two-stage installation keeps its preparation in the record."
     }
   ],
   "crash-tf-write-done": [
@@ -982,6 +1057,11 @@
         "\"cmd\": \"getprop ro\\.boot\\.slot_suffix\", \"exit\": 0, \"kind\": \"shell\", \"root\": true"
       ],
       "note": "The installation's Android session takes the device as the operation's probe just found and checked it; desktop/installer.py listed the devices and read the shell user, model, platform and slot again."
+    },
+    {
+      "contract": "D35",
+      "absent": "\"kind\": \"file\", \"path\": \"<STATE>/transactions/<TXN\\d+>/legacy-backups/",
+      "note": "The Go engine makes no copy of the verified backup for the installation (legacy-backups/<time>-<CID>, with identity.json, SHA256SUMS and package-manifest.json): it checks the backup and reads the partition tables from it, and a two-stage installation keeps its preparation in the record."
     }
   ],
   "cli-boot": [
@@ -1010,6 +1090,11 @@
         "\"cmd\": \"getprop ro\\.boot\\.slot_suffix\", \"exit\": 0, \"kind\": \"shell\", \"root\": true"
       ],
       "note": "The installation's Android session takes the device as the operation's probe just found and checked it; desktop/installer.py listed the devices and read the shell user, model, platform and slot again."
+    },
+    {
+      "contract": "D35",
+      "absent": "\"kind\": \"file\", \"path\": \"<STATE>/transactions/<TXN\\d+>/legacy-backups/",
+      "note": "The Go engine makes no copy of the verified backup for the installation (legacy-backups/<time>-<CID>, with identity.json, SHA256SUMS and package-manifest.json): it checks the backup and reads the partition tables from it, and a two-stage installation keeps its preparation in the record."
     }
   ],
   "crash-boot-trial-done": [

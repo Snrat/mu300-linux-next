@@ -12,7 +12,6 @@ import (
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/boot"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pkg"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/profile"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
@@ -287,14 +286,14 @@ func sameIdentity(a, b map[string]any) bool {
 
 // prepareGeneric is the installer's prepare_generic: the device payload, the identity checked against
 // the one approved before, the Linux boot partition's size and a trial build of the desktop boot.
-func (a *Android) prepareGeneric(p *Package, saved *omap.Map) error {
+func (a *Android) prepareGeneric(p *Package, saved map[string]any) error {
 	live, err := a.prepareDevicePayload(p)
 	if err != nil {
 		return err
 	}
 	if saved != nil || a.resuming {
 		// a resumed installation: the device the preparation saw
-		if !sameIdentity(omapIdentity(saved), a.VendorIdentity) {
+		if !sameIdentity(saved, a.VendorIdentity) {
 			return fault.New(fault.Invalid, "Android build or stock boot changed since the preparation step")
 		}
 	}
@@ -384,7 +383,7 @@ func (a *Android) preparePayload(p *Package, tf, withRootfs bool) error {
 
 // directWrite builds the image on the device, writes it to the existing partition and selects it
 // (direct_write): the root write and the boot selection are ledger effects.
-func (a *Android) directWrite(p *Package, inventory storage.Inventory, sectors int64, legacy *Legacy) error {
+func (a *Android) directWrite(p *Package, inventory storage.Inventory, sectors int64, prep *Preparation) error {
 	node := inventory.String("ROOT")
 	if !a.EffectDone("root-part-write") {
 		settings, err := a.settings(2048, "part", p.kernel())
@@ -425,9 +424,9 @@ func (a *Android) directWrite(p *Package, inventory storage.Inventory, sectors i
 	if err := a.Flash(image, bc); err != nil {
 		return err
 	}
-	if legacy != nil {
-		legacy.Record.Set("state", "installed")
-		if err := legacy.save(a); err != nil {
+	if prep != nil {
+		prep.State = "installed"
+		if err := a.savePreparation(prep); err != nil {
 			return err
 		}
 	}

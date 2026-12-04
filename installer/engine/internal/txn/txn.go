@@ -426,7 +426,7 @@ func newID() string {
 func (s *Store) Create(pkg map[string]any, device any, choices map[string]any, plan any) (*Record, error) {
 	r := &Record{ID: newID(), Created: Now(), Status: "ready", Stage: "plan", Completed: []string{},
 		Effects: map[string]*Effect{},
-		Data:    map[string]any{"device": device, "package": pkg, "choices": choices, "plan": plan, "legacy": nil}}
+		Data:    map[string]any{"device": device, "package": pkg, "choices": choices, "plan": plan}}
 	return r, s.Save(r)
 }
 
@@ -444,7 +444,7 @@ func clone(v any) any {
 }
 
 // Public is the snapshot frontends and events see of a record (or a device): serial, CID and SSH key
-// reduced to their last four characters, the legacy path, the effects and the secrets removed.
+// reduced to their last four characters, the effects, the secrets and a preparation (its token) removed.
 func Public(r any) map[string]any {
 	out, _ := clone(r).(map[string]any)
 	if out == nil {
@@ -473,7 +473,7 @@ func Public(r any) map[string]any {
 		}
 	}
 	redact(out)
-	delete(out, "legacy")
+	delete(out, "prepared")
 	delete(out, "effects")
 	delete(out, "secrets")
 	return out

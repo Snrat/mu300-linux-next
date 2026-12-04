@@ -5,9 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 	"unicode/utf16"
@@ -17,23 +15,56 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyjson"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 )
 
-// Legacy is the resumable transaction of a two-stage installation (desktop/installer.py's transaction
-// file, transaction.json beside the copied backup): what the offline preparation was asked to do, bound
-// to the package's boot, rootfs and tools. Its keys keep their order.
-type Legacy struct {
-	Path   string
-	Record *omap.Map
+// Preparation is the first stage of an installation that erases Android data, kept in the record (its
+// "prepared" key) until the second stage has written the root: what the offline preparation was asked to
+// do (the storage identity, userdata's new size, the root's, the token the prepared root carries), and what
+// binds the second stage to it (the package's payload and manifest, the device's build and stock boot).
+type Preparation struct {
+	// State is "prepared-request" until the root is written and verified, then "installed".
+	State           string         `json:"state"`
+	Serial          string         `json:"serial"`
+	AndroidSlot     string         `json:"android_slot"`
+	Storage         map[string]any `json:"storage"`
+	Target          int64          `json:"target"`
+	Need            int64          `json:"need"`
+	Token           string         `json:"token"`
+	Package         string         `json:"package"`
+	PayloadIdentity string         `json:"payload_identity"`
+	VendorIdentity  map[string]any `json:"vendor_identity"`
 }
 
-func (l *Legacy) text(key string) string {
-	s, _ := l.Record.Value(key).(string)
-	return s
+// preparation is the record's Preparation, nil when it has none.
+func preparation(r *txn.Record) (*Preparation, error) {
+	saved, present := r.Data["prepared"]
+	if !present || saved == nil {
+		return nil, nil
+	}
+	data, err := json.Marshal(saved)
+	if err != nil {
+		return nil, err
+	}
+	d := json.NewDecoder(bytes.NewReader(data))
+	d.UseNumber()
+	var prep Preparation
+	if err := d.Decode(&prep); err != nil {
+		return nil, fault.New(fault.Recovery, "The record's preparation is damaged / 记录中的准备信息已损坏: %v", err)
+	}
+	return &prep, nil
 }
 
-func (l *Legacy) number(key string) int64 { return number(l.Record.Value(key)) }
+// savePreparation keeps PREP in the record (its token out of every log).
+func (a *Android) savePreparation(prep *Preparation) error {
+	if prep.Token != "" {
+		a.ctx.Private = append(a.ctx.Private, prep.Token)
+	}
+	a.ctx.Record.Data["prepared"] = prep
+	return a.ctx.Store.Save(a.ctx.Record)
+}
 
+// number is a recorded integer (a JSON number, or one the engine set), -1 for anything else.
 func number(v any) int64 {
 	switch n := v.(type) {
 	case json.Number:
@@ -70,26 +101,6 @@ func pythonIndent(value any) ([]byte, error) {
 	return []byte(out.String()), nil
 }
 
-// save is the installer's transaction(): the file replaced through a .tmp, then reported to the record.
-func (l *Legacy) save(a *Android) error {
-	data, err := pythonIndent(l.Record)
-	if err != nil {
-		return err
-	}
-	temp := strings.TrimSuffix(l.Path, filepath.Ext(l.Path)) + ".tmp"
-	if err := os.WriteFile(temp, data, 0o600); err != nil {
-		return err
-	}
-	if err := os.Rename(temp, l.Path); err != nil {
-		return err
-	}
-	phase := l.text("phase")
-	if _, ok := l.Record.Get("phase"); !ok {
-		phase = l.text("state")
-	}
-	return a.Saved(l.Path, phase, l.text("token"))
-}
-
 // ordered converts a pyjson value into omap trees (objects keep their keys' order).
 func toOmap(v any) any {
 	switch t := v.(type) {
@@ -107,23 +118,6 @@ func toOmap(v any) any {
 		return out
 	}
 	return v
-}
-
-// LoadLegacy reads a saved transaction.
-func LoadLegacy(path string) (*Legacy, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	decoded, err := pyjson.Decode(data)
-	if err != nil {
-		return nil, fault.New(fault.Invalid, "invalid transaction %s: %v", filepath.Base(path), err)
-	}
-	record, ok := toOmap(decoded).(*omap.Map)
-	if !ok {
-		return nil, fault.New(fault.Invalid, "%s", "invalid transaction "+filepath.Base(path))
-	}
-	return &Legacy{Path: path, Record: record}, nil
 }
 
 var hex64 = regexp.MustCompile(`^[a-f0-9]{64}$`)
@@ -170,9 +164,8 @@ func resumePayloadID(manifest map[string]any) (string, error) {
 	return sha([]byte(text)), nil
 }
 
-// bindResumePackage is bind_resume_package: the transaction bound to this package's payload, with a
-// snapshot of its manifest beside it, saved.
-func (a *Android) bindResumePackage(p *Package, l *Legacy) error {
+// bindResumePackage binds the preparation to this package's payload and manifest, and saves it.
+func (a *Android) bindResumePackage(p *Package, prep *Preparation) error {
 	id, err := resumePayloadID(p.Manifest)
 	if err != nil {
 		return err
@@ -181,29 +174,13 @@ func (a *Android) bindResumePackage(p *Package, l *Legacy) error {
 	if err != nil {
 		return err
 	}
-	root, err := filepath.Abs(p.Root)
-	if err != nil {
-		return err
-	}
-	if resolved, err := filepath.EvalSymlinks(root); err == nil {
-		root = resolved
-	}
-	l.Record.Set("payload_identity", id)
-	l.Record.Set("package", sha(manifest))
-	l.Record.Set("package_dir", root)
-	snapshot := filepath.Join(filepath.Dir(l.Path), "package-manifest.json")
-	if err := os.WriteFile(strings.TrimSuffix(snapshot, ".json")+".tmp", manifest, 0o600); err != nil {
-		return err
-	}
-	if err := os.Rename(strings.TrimSuffix(snapshot, ".json")+".tmp", snapshot); err != nil {
-		return err
-	}
-	return l.save(a)
+	prep.PayloadIdentity, prep.Package = id, sha(manifest)
+	return a.savePreparation(prep)
 }
 
 // loadResume is load_resume and validate_resume: the prepared root of this transaction, on the same
 // device, slot and storage, with the preparation's token (unless the root was already written).
-func (a *Android) loadResume(p *Package, inventory storage.Inventory, l *Legacy) (int64, error) {
+func (a *Android) loadResume(p *Package, inventory storage.Inventory, prep *Preparation) (int64, error) {
 	node := inventory.String("ROOT")
 	if node == "" {
 		return 0, fault.New(fault.Invalid, "No prepared mu300root found")
@@ -225,33 +202,29 @@ func (a *Android) loadResume(p *Package, inventory storage.Inventory, l *Legacy)
 		return 0, err
 	}
 	marker, _, _ := bytes.Cut(raw, []byte{0})
-	verified := l.text("state") == "installed" || a.EffectDone("root-part-write")
-	saved, _ := l.Record.Value("storage").(*omap.Map)
-	if saved == nil {
-		saved = omap.New()
-	}
-	text := func(key string) string { s, _ := saved.Value(key).(string); return s }
+	verified := prep.State == "installed" || a.EffectDone("root-part-write")
+	saved := prep.Storage
+	text := func(key string) string { s, _ := saved[key].(string); return s }
 	if inventory.String("CID") != text("CID") || inventory.String("NODE") != text("NODE") ||
-		inventory.Int("START") != number(saved.Value("START")) || a.Slot != l.text("android_slot") || a.Serial != l.text("serial") {
+		inventory.Int("START") != number(saved["START"]) || a.Slot != prep.AndroidSlot || a.Serial != prep.Serial {
 		return 0, fault.New(fault.Invalid, "Resume device/slot differs from the saved transaction")
 	}
-	if inventory.Int("SIZE") != l.number("target") || len(geometry) != 2 ||
-		geometry[0] != inventory.Int("START")+l.number("target") || geometry[1] != l.number("need") {
+	if inventory.Int("SIZE") != prep.Target || len(geometry) != 2 ||
+		geometry[0] != inventory.Int("START")+prep.Target || geometry[1] != prep.Need {
 		return 0, fault.New(fault.Invalid, "Prepared partition geometry differs")
 	}
-	if !verified && !bytes.Equal(bytes.TrimSpace(marker), []byte("MU300-PART-PREPARED-V2 "+l.text("token"))) {
+	if !verified && !bytes.Equal(bytes.TrimSpace(marker), []byte("MU300-PART-PREPARED-V2 "+prep.Token)) {
 		return 0, fault.New(fault.Invalid, "Preparation token mismatch; refusing to overwrite a root")
 	}
 	current, err := resumePayloadID(p.Manifest)
 	if err != nil {
 		return 0, err
 	}
-	if id := l.text("payload_identity"); id != "" {
-		if id != current {
-			return 0, fault.New(fault.Invalid, "Resume boot/rootfs/tools differ from the prepared installation")
-		}
-	} else {
-		return 0, fault.New(fault.Invalid, "Original package metadata is missing; keep its folder or restore package-manifest.json beside the transaction")
+	if prep.PayloadIdentity == "" {
+		return 0, fault.New(fault.Invalid, "The preparation is not bound to a package / 准备信息未绑定安装包")
+	}
+	if prep.PayloadIdentity != current {
+		return 0, fault.New(fault.Invalid, "Resume boot/rootfs/tools differ from the prepared installation")
 	}
 	return geometry[1], nil
 }
@@ -259,7 +232,7 @@ func (a *Android) loadResume(p *Package, inventory storage.Inventory, l *Legacy)
 // Resume continues a two-stage installation after the offline preparation and Android's reset (install()
 // with --resume): the prepared root checked against its transaction, the generic boot bound to the
 // device again (the identity the preparation saved), the image written to the root and OpenWrt selected.
-func Resume(a *Android, p *Package, l *Legacy) error {
+func Resume(a *Android, p *Package, prep *Preparation) error {
 	a.resuming = true
 	a.bindPackage(p)
 	a.log("Device / 设备: %s Android %s Linux %s", a.Model, a.Slot, a.Linux)
@@ -267,12 +240,11 @@ func Resume(a *Android, p *Package, l *Legacy) error {
 	if err != nil {
 		return err
 	}
-	sectors, err := a.loadResume(p, inventory, l)
+	sectors, err := a.loadResume(p, inventory, prep)
 	if err != nil {
 		return err
 	}
-	saved, _ := l.Record.Value("vendor_identity").(*omap.Map)
-	if err := a.prepareGeneric(p, saved); err != nil {
+	if err := a.prepareGeneric(p, prep.VendorIdentity); err != nil {
 		return err
 	}
 	if a.Native {
@@ -284,28 +256,14 @@ func Resume(a *Android, p *Package, l *Legacy) error {
 	if err := a.Boundary(); err != nil {
 		return err
 	}
-	if err := a.bindResumePackage(p, l); err != nil {
+	if err := a.bindResumePackage(p, prep); err != nil {
 		return err
 	}
 	if err := a.preparePayload(p, false, true); err != nil {
 		return err
 	}
-	if err := a.directWrite(p, inventory, sectors, l); err != nil {
+	if err := a.directWrite(p, inventory, sectors, prep); err != nil {
 		return err
 	}
 	return a.InstallLinuxSwitch(p)
-}
-
-// omapIdentity is a saved vendor identity as a plain map, for comparing it with the current one.
-func omapIdentity(m *omap.Map) map[string]any {
-	if m == nil {
-		return nil
-	}
-	out := map[string]any{}
-	keys := m.Keys()
-	sort.Strings(keys)
-	for _, k := range keys {
-		out[k] = m.Value(k)
-	}
-	return out
 }

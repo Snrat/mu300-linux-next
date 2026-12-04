@@ -1,7 +1,6 @@
 package service
 
 import (
-	"bytes"
 	"crypto/subtle"
 	"encoding/json"
 	"io"
@@ -190,32 +189,6 @@ func importRecord(source, target string, record map[string]any) (map[string]any,
 	}
 	restored := moved.(map[string]any)
 	restored["data_directory"] = target
-	var relative string
-	var legacyData any
-	if legacy, _ := restored["legacy"].(string); legacy != "" {
-		rel, err := filepath.Rel(target, resolveLoose(legacy))
-		if err != nil || !within(filepath.Join(target, rel), target) {
-			return nil, fault.New(fault.Invalid, "%s is not in the subpath of %s", pyRepr(resolveLoose(legacy)), pyRepr(target))
-		}
-		relative = rel
-		path := resolveLoose(filepath.Join(source, relative))
-		if info, err := os.Stat(path); !within(path, source) || err != nil || !info.Mode().IsRegular() {
-			return nil, fault.New(fault.Invalid, "Recovery legacy record is missing / 恢复备份缺少旧安装记录")
-		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return nil, err
-		}
-		d := json.NewDecoder(bytes.NewReader(data))
-		d.UseNumber()
-		var value any
-		if err := d.Decode(&value); err != nil {
-			return nil, fault.New(fault.Invalid, "Invalid legacy record JSON: %v", err)
-		}
-		if legacyData, err = relocate(value); err != nil {
-			return nil, err
-		}
-	}
 	staging := filepath.Join(filepath.Dir(target), filepath.Base(target)+".importing")
 	if within(resolveLoose(staging), source) || within(source, resolveLoose(staging)) {
 		return nil, fault.New(fault.Invalid, "Recovery source overlaps its destination / 恢复源与目标记录目录重叠")
@@ -246,11 +219,6 @@ func importRecord(source, target string, record map[string]any) (map[string]any,
 	}
 	if err := copyTree(source, staging); err != nil {
 		return nil, err
-	}
-	if relative != "" {
-		if err := txn.AtomicJSON(filepath.Join(staging, relative), legacyData); err != nil {
-			return nil, err
-		}
 	}
 	restored["revision"] = intValue(restored["revision"]) + 1
 	restored["updated"] = txn.Now()

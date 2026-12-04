@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 
@@ -193,19 +191,11 @@ func (a *Android) freeSpace(p *Package, inventory storage.Inventory, sizeGiB flo
 	if err := a.Boundary(); err != nil {
 		return false, err
 	}
-	directory, err := a.LegacyBackup(inventory, a.Serial, a.Slot)
+	tables, err := a.checkBackup(inventory, a.Serial)
 	if err != nil {
 		return false, err
 	}
-	first, err := os.ReadFile(filepath.Join(directory, "gpt-first.bin"))
-	if err != nil {
-		return false, err
-	}
-	last, err := os.ReadFile(filepath.Join(directory, "gpt-last.bin"))
-	if err != nil {
-		return false, err
-	}
-	if !bytes.Equal(first, space.First) || !bytes.Equal(last, space.Last) {
+	if !bytes.Equal(tables[0], space.First) || !bytes.Equal(tables[1], space.Last) {
 		return false, fault.New(fault.Invalid, "GPT changed during preflight; nothing was installed")
 	}
 	if err := a.preparePayload(p, false, true); err != nil {

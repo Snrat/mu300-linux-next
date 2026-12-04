@@ -268,7 +268,7 @@ func (s *Service) diagnostics(params map[string]any) (any, error) {
 }
 
 // exportKeys are the parts of a record whose change during an export makes the archive inconsistent.
-var exportKeys = []string{"device", "package", "choices", "plan", "effects", "legacy", "legacy_phase", "nv_recovery",
+var exportKeys = []string{"device", "package", "choices", "plan", "effects", "prepared", "nv_recovery",
 	"online_shrink", "uninstall", "expand", "expand_reset_offer"}
 
 // export writes the record and every file of its folder into a new ZIP at the chosen path, outside the

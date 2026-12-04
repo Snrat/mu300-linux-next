@@ -60,29 +60,20 @@ func TestImportRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	os.WriteFile(filepath.Join(source, "backup.bin"), []byte("image"), 0o600)
-	legacy := map[string]any{"backup": old + "/backup.bin", "phase": "prepared"}
-	data, _ := json.Marshal(legacy)
-	os.WriteFile(filepath.Join(source, "legacy-backups", "x", "transaction.json"), data, 0o600)
 	target := filepath.Join(base, "state", "transactions", strings.Repeat("ab", 16))
 	os.MkdirAll(filepath.Dir(target), 0o700)
 	record := map[string]any{"id": strings.Repeat("ab", 16), "version": json.Number("1"), "revision": json.Number("4"),
-		"data_directory": old, "legacy": old + "/legacy-backups/x/transaction.json"}
+		"data_directory": old, "prepared": map[string]any{"state": "prepared-request", "token": "t"}}
 	restored, err := importRecord(source, target, record)
 	if err != nil {
 		t.Fatal(err)
 	}
 	real := resolveLoose(target)
-	if restored["data_directory"] != real || restored["legacy"] != filepath.Join(real, "legacy-backups", "x", "transaction.json") ||
-		intValue(restored["revision"]) != 5 {
+	if restored["data_directory"] != real || mapOf(restored["prepared"])["token"] != "t" || intValue(restored["revision"]) != 5 {
 		t.Errorf("record: %v", restored)
 	}
 	if copied, _ := os.ReadFile(filepath.Join(target, "backup.bin")); string(copied) != "image" {
 		t.Errorf("backup not copied: %q", copied)
-	}
-	var moved map[string]any
-	saved, _ := os.ReadFile(filepath.Join(target, "legacy-backups", "x", "transaction.json"))
-	if json.Unmarshal(saved, &moved) != nil || moved["backup"] != filepath.Join(real, "backup.bin") || moved["phase"] != "prepared" {
-		t.Errorf("legacy record: %s", saved)
 	}
 	if _, err := os.Stat(target + ".importing"); !os.IsNotExist(err) {
 		t.Errorf("staging left behind: %v", err)

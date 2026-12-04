@@ -420,7 +420,7 @@ func (s *Service) execute(ctx *txn.Context) {
 			}
 			return s.waitOpenWrt(ctx)
 		}
-		if plan.Truthy(r.Data["legacy"]) {
+		if plan.Truthy(r.Data["prepared"]) {
 			if _, err := s.waitAndroid(ctx, true); err != nil {
 				return err
 			}
@@ -454,7 +454,7 @@ func (s *Service) execute(ctx *txn.Context) {
 		if err != nil {
 			return err
 		}
-		if pending && plan.Truthy(r.Data["legacy"]) {
+		if pending && plan.Truthy(r.Data["prepared"]) {
 			// the offline preparation reset Android: wait for it, then resume from the saved transaction
 			if _, err := s.waitAndroid(ctx, true); err != nil {
 				return err
@@ -499,7 +499,7 @@ func (s *Service) execute(ctx *txn.Context) {
 	}
 	method := mapOf(r.Data["choices"])["method"]
 	shrink := mapOf(r.Data["online_shrink"])["state"]
-	retryable := !plan.Truthy(r.Unsafe) || plan.Truthy(r.Data["legacy"]) ||
+	retryable := !plan.Truthy(r.Unsafe) || plan.Truthy(r.Data["prepared"]) ||
 		shrink == "prepared" || shrink == "started" || shrink == "gpt-committed" || method == "uninstall" || method == "expand" ||
 		method == "reinstall" && plan.Truthy(r.Data["generic_device"]) && r.Done("root-part-write")
 	r.Error = map[string]any{"code": code, "message": text, "retryable": retryable}
@@ -538,7 +538,7 @@ func jsonValue(v any) any {
 // next restart only verifies, it never replays the installation.
 func committed(r *txn.Record) bool {
 	method := mapOf(r.Data["choices"])["method"]
-	if plan.Truthy(r.Data["legacy"]) || mapOf(r.Data["plan"])["method"] != method {
+	if plan.Truthy(r.Data["prepared"]) || mapOf(r.Data["plan"])["method"] != method {
 		return false
 	}
 	done := map[string]bool{}
@@ -591,8 +591,12 @@ func (s *Service) carryOut(ctx *txn.Context) (pending bool, err error) {
 	if err != nil {
 		return false, err
 	}
-	if legacy, _ := r.Data["legacy"].(string); legacy != "" {
-		return s.resume(ctx, fresh, method, legacy)
+	prep, err := preparation(r)
+	if err != nil {
+		return false, err
+	}
+	if prep != nil {
+		return s.resume(ctx, fresh, method, prep)
 	}
 	if committed(r) {
 		// the final selection follows the image and root readback: only the boot remains to be verified

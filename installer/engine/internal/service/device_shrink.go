@@ -5,13 +5,10 @@ import (
 	"encoding/hex"
 	"fmt"
 	"hash/crc32"
-	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/boot"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
 )
 
@@ -47,8 +44,8 @@ func allocation(before, partMiB int64) (int64, int64, error) {
 // prepareErase is the first stage of an installation that erases Android data: the desktop boot in
 // prepare mode carries the request (a fresh token, the storage identity and geometry, userdata's new size,
 // the root's, and the A/B record that selects Android again); offline it shrinks and resets userdata and
-// prepares the root with the token. The resumable transaction is saved beside the copied backup first.
-func (a *Android) prepareErase(p *Package, inventory storage.Inventory, live []byte, backup string, target, need int64) error {
+// prepares the root with the token. The preparation is saved in the record first.
+func (a *Android) prepareErase(p *Package, inventory storage.Inventory, live []byte, target, need int64) error {
 	token := tokenHex(16)
 	android := append([]byte(nil), live...)
 	copy(android[:4], []byte{'_', a.Slot[0], 0, 0})
@@ -59,16 +56,15 @@ func (a *Android) prepareErase(p *Package, inventory storage.Inventory, live []b
 	binary.LittleEndian.PutUint32(android[28:], crc32.ChecksumIEEE(android[:28]))
 	request := fmt.Sprintf("%s:%s:%s:%d:%d:%d:%d:%s", token, inventory.String("CID"), inventory.String("NODE"),
 		inventory.Int("START"), inventory.Int("SIZE"), target, need, hex.EncodeToString(android))
-	manifest, err := os.ReadFile(p.desktop("manifest.json"))
-	if err != nil {
-		return err
+	storageIdentity := map[string]any{}
+	for _, k := range inventory.Keys() {
+		storageIdentity[k] = inventory.Value(k)
 	}
-	record := omap.Of("format", 1, "state", "prepared-request", "serial", a.Serial, "android_slot", a.Slot,
-		"storage", inventory, "target", target, "need", need, "token", token, "package", sha(manifest))
-	record.Set("vendor_identity", omap.Of("stock_sha256", a.VendorIdentity["stock_sha256"], "build", a.VendorIdentity["build"],
-		"profile", a.VendorIdentity["profile"]))
-	legacy := &Legacy{Path: filepath.Join(backup, "transaction.json"), Record: record}
-	if err := a.bindResumePackage(p, legacy); err != nil {
+	prep := &Preparation{State: "prepared-request", Serial: a.Serial, AndroidSlot: a.Slot, Storage: storageIdentity,
+		Target: target, Need: need, Token: token,
+		VendorIdentity: map[string]any{"stock_sha256": a.VendorIdentity["stock_sha256"], "build": a.VendorIdentity["build"],
+			"profile": a.VendorIdentity["profile"]}}
+	if err := a.bindResumePackage(p, prep); err != nil {
 		return err
 	}
 	if err := a.preparePayload(p, false, false); err != nil {
@@ -85,7 +81,7 @@ func (a *Android) prepareErase(p *Package, inventory storage.Inventory, live []b
 	if err := a.Flash(image, bc); err != nil {
 		return err
 	}
-	a.log("Saved resume transaction / 续装记录: %s", legacy.Path)
+	a.log("Saved the preparation in the record / 准备信息已存入记录")
 	a.log("Rebooting to offline partition preparation and stock recovery. Complete Android setup, USB debugging and su; then resume / 重置后重新启用 USB 调试和 root，再续装。")
 	return a.reboot()
 }
@@ -130,8 +126,7 @@ func (a *Android) offlineShrink(p *Package, inventory storage.Inventory) (bool, 
 	if err := a.Boundary(); err != nil {
 		return false, err
 	}
-	backup, err := a.LegacyBackup(inventory, a.Serial, a.Slot)
-	if err != nil {
+	if _, err := a.checkBackup(inventory, a.Serial); err != nil {
 		return false, err
 	}
 	live, err := a.Live()
@@ -139,7 +134,7 @@ func (a *Android) offlineShrink(p *Package, inventory storage.Inventory) (bool, 
 		return false, err
 	}
 	if destructive {
-		return false, a.prepareErase(p, inventory, live, backup, target, size*2048)
+		return false, a.prepareErase(p, inventory, live, target, size*2048)
 	}
 	// a small, fully verified initial image; the offline resize fills all of the space
 	if err := a.preparePayload(p, false, true); err != nil {
