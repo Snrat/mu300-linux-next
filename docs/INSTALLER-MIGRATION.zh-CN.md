@@ -15,6 +15,7 @@
 - 文中“已确认”只指代码或文档里能直接看到的事实；没有一条经过实机验证。
   “推测”“需要样本”另外标出。
 - 真实 CID、序列号、磁盘 GUID 不写进本文和仓库；样本也一样（见第 8 节）。
+- 2026-12-04 补充了 4.3（33333s 现行的 U30 Pro 固件），依据是 33333s 的三个公开仓库，同样只读查看，没有下载文件。
 
 ### 0.1 标签更正
 
@@ -208,9 +209,57 @@ init 没有 `is_mu300root()` 且没有桌面模式文件被拒绝。
 | maybe-kefka/mu3350s-openwrt | F50 MU3350S、U30 Air | F50：TF `mu300sd`；U30 Air：收缩 userdata 出 8 GiB 内置 `mu300root` 区域（清 Android）；锁 BL 机型用离线生成的 TrustOS AVB 补丁，U30 Air 经 BROM 刷第三方 root 包 | TF 不认；区域可能被当作 B；启动链被改过，需要样本 |
 | Ximingyue200/mu300-1t-ufs | U30 Air 1 TB（UFS） | 改包后的本项目 Fusion 前安装包；UFS 上最后分区之后的裸区域，经 loop 挂载，按 `part` 处理 | 4096 字节扇区上的区域，boot 和区域关系不明，需要样本 |
 | dikeckaan/mu5358-linux | U30 Pro（MU5358） | 上游的姊妹项目：`boot_b` + `init_boot_b` 单次试启动；OpenWrt 在 userdata 后的空间，或按 zz2543 的指南装进 2 GiB 的原厂分区 `fulldumpdb`；`/data` 里有 U 盘镜像 | 完全不认；`fulldumpdb` 是原厂分区，卸载不能删条目 |
-| 33333s/U30pro-openwrt | U30 Pro | U30 Pro 端口的参考仓库（现已 404）：固定 LBA、userdata 前 8 GiB、A/B 更新窗口、reserve2 设置存储、u30prodata（`platforms/ums9632/docs/U30PRO-PORT.zh-CN.md`） | 完全不认；风险最高 |
+| 33333s/U30pro-openwrt | U30 Pro | U30 Pro 端口的参考仓库（现已 404）：固定 LBA、userdata 前 8 GiB、A/B 更新窗口、reserve2 设置存储、u30prodata（`platforms/ums9632/docs/U30PRO-PORT.zh-CN.md`）。现在发布的固件见 4.3 | 完全不认；现行固件的布局见 4.3 |
 
 其中前四个在磁盘上就是上游安装，只是 rootfs 内容不同；后四个各有自己的布局或启动链改动。
+
+### 4.3 33333s 的 U30 Pro 原生固件（2026-12-04 补充）
+
+本仓库 U30 Pro 硬件适配的原始作者 33333s 仍在发布自己的 U30 Pro（MU5358）OpenWrt 固件，
+它和本项目的 U30 Pro 支持是两套系统。依据都是公开仓库，只读查看，没有下载任何文件：
+
+- `33333s/firmware`：固件发布仓库。`mu5358/` 下是 `mu5358-openwrt-<版本>-a.enc`、`-b.enc`
+  （p559-s145 到 p563-s149，每个约 17 MB；`-a` 给正在运行 B 槽的设备，`-b` 给运行 A 槽的），
+  以及设备在线更新读取的 `index.enc`。文件全部加密，README 写明保留一切权利，所以内容没有分析，也不能使用。
+- `33333s/u30pro-store`（MIT；内核模块按 GPL-2.0）：这套固件的 apk 软件源。README 写明内核是
+  kernel.org 的 Linux 6.12.94 加 U30 Pro 移植补丁，并按固件版本列出每次内核构建的 build id
+  （p540 到 p564）。
+- `33333s/openwrt-tools`（MIT，kanoqwq/openwrt-tools 的分支）：提交 2c896c46（2026-11-02）
+  新增 `backend/u30pro.py`，就是这套固件的电脑端安装器。下面的布局都出自它的说明和常量（已确认，代码阅读）。
+
+**布局：**
+- OpenWrt 只在一个 A/B 槽的三个启动分区里：`boot`（64 MiB）、`init_boot`（8 MiB）、`vendor_boot`（100 MiB），
+  根文件系统在内存里。
+- 不改分区表，不动 userdata，没有 TF 卡，没有 Magisk 模块，也没有本项目的 `mu300root` 或上游的裸区域。
+- 写入的是设备当时没在用的那个槽，原厂 Android 留在另一个槽。
+- 设备地址是 `192.168.25.1`。
+- 设置保存在哪里没有核对：旧参考仓库用 `reserve2` 和 `u30prodata`（见上表），现行固件的根在内存里，
+  设置一定另有存放处，需要样本确认（推测）。
+
+**安装方式：**
+- `spd`：Unisoc 下载模式，经 `spd_dump`，分两次会话：
+  - 第一次备份除 userdata、cache、blackbox 以外的所有分区，在电脑上核对分区表和 A/B 控制块；
+  - 第二次写入三个镜像，回读后设为启动槽，再重启。
+- `adb`：已 root 的原厂 Android 经 ADB 备份，用 `dd` 写入三个分区并回读，把 misc 里的 BCAB 切到那个槽，再重启。
+- `restore`：经 SPD 用它自己做的备份恢复两槽的启动分区和 misc。备份按刷机包的格式（`partition.xml`、`check.json`）
+  只保存在电脑上，设备上没有。
+- 它的“NV 修复”会写 `nr_downloadnv_a/b`。迁移不做任何 NV 操作。
+
+**现有卸载器：** 完全不认。它没有 `mu300root` 条目，也没有可证明的裸区域；那个槽的 boot 既不是本项目的，也不是上游的。
+
+**迁移建议：**
+- 这一类比 4.1 的 OpenF50 简单：系统只占另一个槽的三个启动分区，恢复不需要改分区表、不需要维护启动、也没有离线阶段。
+- **恢复：** 把 Android 槽的 `boot`、`init_boot`、`vendor_boot` 复制到另一个槽并回读，再把 misc 设回 Android 槽。
+  这与现有原生卸载“把当前槽的 vendor_boot、init_boot、dtbo 复制到另一槽”的做法同类。这套安装器不写 `dtbo`，
+  所以也不用改它。
+- **之后：** 按全新安装装 Fusion。Fusion 的 U30 Pro 安装同样写那个槽的三个启动分区，另加 `mu300root` 分区。
+- **识别和证明（需要样本，之前不处理）：**
+  - 要确认的特征：那个槽三个分区的头、命令行、ramdisk 里的文件和标记；
+  - Android 槽是否完好：三个分区是原厂 Android，AVB 尾部完整；
+  - misc 的 A/B 控制块状态；
+  - 设置分区是否要恢复原状。
+- **确认：** 按 7.3 第三方的规则，另设确认词。
+- **设备正在运行这套 OpenWrt 时：** 要先回到 Android 才能经 ADB 操作。安装器不替用户改 misc。
 
 ## 5. Fusion R1/R2（基线）
 
@@ -300,7 +349,8 @@ U30 Air 上已实测（REFACTOR-RECONCILE、FUSION-HANDOFF）。Fusion 自己仍
 | C4 | maybe-kefka（TF、8 GiB 区域、TrustOS 补丁） | 部分可能当作上游 | 启动链被改，Fusion 装后能否在锁 BL 机型上启动不明 | 需要样本，之前不处理 |
 | C5 | 1 TB UFS 区域（Ximingyue200） | 不明 | 4096 字节扇区的区域 | 需要样本，之前不处理 |
 | C6 | dikeckaan/mu5358-linux（U30 Pro） | 不接受 | 三容器和 `fulldumpdb` | 需要源码复查和样本，之前不处理 |
-| C7 | U30 Pro 参考移植（reserve2、固定 LBA） | 不接受 | 布局与 Fusion 规则冲突 | 不处理 |
+| C7 | U30 Pro 参考移植（旧仓库：reserve2、固定 LBA） | 不接受 | 布局与 Fusion 规则冲突 | 不处理 |
+| C8 | 33333s 现行 U30 Pro 固件（另一槽三个启动分区，根在内存，4.3） | 不接受 | 识别、证明和恢复路线都没有 | 新的小路线：Android 槽三个启动分区复制回去 + misc；识别规则等样本 |
 
 ### 7.1 识别（只读）
 
@@ -345,7 +395,7 @@ U30 Air 上已实测（REFACTOR-RECONCILE、FUSION-HANDOFF）。Fusion 自己仍
 
 ### 7.4 迁移执行（G9c）
 
-1. 卸载：A1–A3、B1–B3 用现有事务；A4/A5/B4、C1/C2 需要新的小路线（只改 Linux 槽 boot、misc 和对应文件或区域）。
+1. 卸载：A1–A3、B1–B3 用现有事务；A4/A5/B4、C1/C2 需要新的小路线（只改 Linux 槽 boot、misc 和对应文件或区域）；C8 的路线最小，只把 Android 槽的三个启动分区复制回另一个槽，再设 misc（4.3）。
 2. 回到 Android 并核验后，按普通的全新安装做 Fusion，不导入旧根里的任何配置（热点仍按现有规则从 Android 导入）。
 3. 证明通过并卸载成功后，只清理第 2.4、3.2、4.1 节列出的确切路径。Magisk 模块建议在模块目录里建 `remove`
    标记，让 Magisk 下次启动时自己删，不直接 `rm -rf`；这一点也请用户决定。
@@ -363,9 +413,10 @@ U30 Air 上已实测（REFACTOR-RECONCILE、FUSION-HANDOFF）。Fusion 自己仍
 | 1 TB UFS（C5） | 同上（4096 字节扇区） | 该项目作者或用户 | 不到 1 MiB |
 | mu5358-linux（C6） | 源码复查（安装器、init、`fulldumpdb` 路线）；之后同上，另加三容器头 | GitHub 公开源码；用户设备 | 源码数 MiB |
 | U30 Pro 参考移植（C7） | 若要处理：其安装器源码或说明 | 仓库已 404 | — |
+| 33333s 现行 U30 Pro 固件（C8） | 已装设备另一槽 `boot`、`init_boot`、`vendor_boot` 的头和 ramdisk 文件清单、两槽 misc 2048..2080、分区表（看设置分区），以及设置存在哪里 | 有这类设备的用户自行导出；固件文件加密且保留一切权利，不从发布仓库下载分析 | 每台不到 1 MiB |
 
 ## 9. 本次没有做的事
 
-- 没有连接设备，没有下载固件、rootfs 或 Release 附件；第三方候选只读了公开说明。
+- 没有连接设备，没有下载固件、rootfs 或 Release 附件；第三方候选只读了公开说明。4.3 也一样：33333s 的固件文件是加密的，没有下载，也没有分析。
 - 没有修改 `installer/` 下的代码（6.3 的发现留给引擎重构的会话决定）。
 - 上游在快照之后（2026-11-28 起）的变化没有核对，留给 R3 前的上游复查。
