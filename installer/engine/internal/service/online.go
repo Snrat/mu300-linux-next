@@ -185,9 +185,9 @@ func installationGPT(ctx *txn.Context, original [2][]byte) ([2][]byte, error) {
 	if err != nil {
 		return original, err
 	}
-	decided := mapOf(r.Data["plan"])
-	if !same(j["sectors"], s.Value("DISK_SIZE")) || !same(j["new_sectors"], s.Value("SIZE")) || decided["shrink_strategy"] != "online-f2fs" ||
-		!same(decided["gap_start"], data.Start+planInt(s.Value("SIZE"))) ||
+	decided := r.Plan
+	if !same(j["sectors"], s.Value("DISK_SIZE")) || !same(j["new_sectors"], s.Value("SIZE")) || decided.ShrinkStrategy != "online-f2fs" ||
+		decided.GapStart == nil || *decided.GapStart != data.Start+planInt(s.Value("SIZE")) ||
 		!bytes.Equal(first, files.data["new-first"]) || !bytes.Equal(last, files.data["new-last"]) {
 		return original, fault.New(fault.Recovery, "Installation GPT differs from the verified resize / 安装 GPT 与已校验缩容结果不符")
 	}
@@ -286,8 +286,8 @@ func (o *onlineShrink) prepare() error {
 	if changed {
 		return fault.New(fault.Recovery, "Device changed since online resize planning / 在线缩容计划后的设备身份或几何已变化")
 	}
-	decided := mapOf(r.Data["plan"])
-	openwrt := planInt(decided["openwrt_bytes"])
+	decided := r.Plan
+	openwrt := planInt(decided.OpenWrtBytes)
 	if space := actual.GPT; space != nil {
 		for _, g := range space.SafeGaps {
 			if g[1]*512 >= openwrt {
@@ -308,10 +308,10 @@ func (o *onlineShrink) prepare() error {
 	if err != nil {
 		return err
 	}
-	for _, k := range []string{"new_sectors", "target_blocks", "gap_start", "android_bytes"} {
-		if !same(target.Value(k), decided[k]) {
-			return fault.New(fault.Recovery, "Online resize target changed; review a new plan / 在线缩容目标发生变化，请重新生成计划")
-		}
+	if planInt(target.Value("new_sectors")) != decided.NewSectors || planInt(target.Value("target_blocks")) != decided.TargetBlocks ||
+		decided.GapStart == nil || planInt(target.Value("gap_start")) != *decided.GapStart ||
+		planInt(target.Value("android_bytes")) != decided.AndroidBytes {
+		return fault.New(fault.Recovery, "Online resize target changed; review a new plan / 在线缩容目标发生变化，请重新生成计划")
 	}
 	if r.Package.Generic() {
 		if err := o.checkGenericStorage(); err != nil {
@@ -390,10 +390,7 @@ func (o *onlineShrink) prepare() error {
 			files[e.Name()] = sum
 		}
 	}
-	original := map[string]any{}
-	for k, v := range decided {
-		original[k] = v
-	}
+	original := *decided
 	job := map[string]any{"version": 1, "state": "prepared", "front": space.Front, "tail": space.Tail,
 		"sectors": inventory.Int("DISK_SIZE"), "old_blocks": info.Value("blocks"), "uuid": info.Value("uuid"),
 		"boot_id": d.BootID, "original_plan": original, "files": files}
@@ -558,7 +555,7 @@ func (o *onlineShrink) prepareReclaimedGap(actual probe.Device) (probe.Device, e
 	r := o.ctx.Record
 	j := o.job()
 	start := planInt(j["gap_start"])
-	end := start + floorDiv(planInt(mapOf(r.Data["plan"])["openwrt_bytes"]), 512)
+	end := start + floorDiv(planInt(r.Plan.OpenWrtBytes), 512)
 	d := &r.Device
 	if actual.CID != d.CID || actual.Slot != d.Slot || actual.Profile != d.Profile {
 		return nil, fault.New(fault.Recovery, "Reclaimed range belongs to a different device / 回收区域设备身份不符")
@@ -914,7 +911,7 @@ func (o *onlineShrink) run() error {
 		if actual, err = o.prepareReclaimedGap(actual); err != nil {
 			return err
 		}
-		gapStart, need := planInt(j["gap_start"]), floorDiv(planInt(mapOf(r.Data["plan"])["openwrt_bytes"]), 512)
+		gapStart, need := planInt(j["gap_start"]), floorDiv(planInt(r.Plan.OpenWrtBytes), 512)
 		free := false
 		if space := actual.GPT; space != nil {
 			for _, g := range space.SafeGaps {
@@ -927,10 +924,10 @@ func (o *onlineShrink) run() error {
 		j["state"] = "verified"
 		r.Device = *actual
 		r.Unsafe = false
-		decided := mapOf(r.Data["plan"])
-		decided["target"] = "GPT unallocated space"
-		decided["two_stage"] = false // only E5 installs into free space in two stages
-		decided["offline"] = false
+		decided := r.Plan
+		decided.Target = "GPT unallocated space"
+		decided.TwoStage = false // only E5 installs into free space in two stages
+		decided.Offline = txn.Ref(false)
 		if err := o.save(); err != nil {
 			return err
 		}

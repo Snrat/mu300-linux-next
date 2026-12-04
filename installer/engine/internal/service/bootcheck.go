@@ -184,26 +184,25 @@ func (s *Service) trialBoot(ctx *txn.Context) (bool, error) {
 	if actual.CID != device.CID || actual.Slot != device.Slot {
 		return false, fault.New(fault.Recovery, "Device or Android slot changed / 设备身份或 Android 槽位发生变化")
 	}
-	info := mapOf(mapOf(r.Data["plan"])["boot_check"])
-	if mapOf(r.Data["plan"])["boot_check"] == nil {
+	info := r.Plan.BootCheck
+	if info == nil {
 		// a record planned without a boot check
 		checked, err := bootCheck(e.client, r.Package, actual, false)
 		if err != nil {
 			return false, err
 		}
-		info = map[string]any{"required": checked.Value("required"), "target": checked.Value("target"),
-			"before_sha256": checked.Value("before_sha256")}
+		info = checked
 	}
-	if info["required"] == true {
+	if info.Value("required") == true {
 		// only a package that is not generic plans a repair, and the Go engine installs none of those
 		return false, fault.New(fault.Invalid, "The Go engine does not rebuild the boot of non-generic packages / Go 引擎不重建非通用安装包的启动镜像")
 	}
-	target, _ := info["target"].(string)
+	target, _ := info.Value("target").(string)
 	digest, err := digestDevice(e.client, target)
 	if err != nil {
 		return false, err
 	}
-	if digest != info["before_sha256"] {
+	if digest != info.Value("before_sha256") {
 		return false, fault.New(fault.Recovery, "Boot changed since review; inspect again / 确认后启动镜像发生变化，请重新检查")
 	}
 	if err := ctx.Stage("prepare", "running", nil); err != nil {

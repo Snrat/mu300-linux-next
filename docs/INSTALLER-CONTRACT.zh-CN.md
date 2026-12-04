@@ -222,7 +222,7 @@
 - 记录在 Go 里是 `txn.Record` 结构体。外壳字段有类型：`id`、`created`、`updated`、`revision`、`status`、`stage`、`details`、`stage_started_at`、`stage_finished_at`、`completed`、`effects`、`unsafe`、`cancel_requested`、`error`、`result`。各流程的字段暂放在 `Data` 里。
 - 写出时，外壳和 `Data` 摊平成同一个对象，所以字段名和结构与格式 1 相同，只是版本号不同，也去掉了 `installer_environment`。
 - 改写各流程时（G6c），它们的字段逐个从 `Data` 改成有类型的字段，之后可能分组或改名，每次都写进本节。
-- 已改成有类型的字段（G6c-4）：`choices`（`txn.Choices`，D36）、`package`（`txn.Package`，D37）、`device`（`txn.Device`）。读入时严格检查：未知键、类型不对、缺少必需的键，整条记录按损坏处理。
+- 已改成有类型的字段（G6c-4）：`choices`（`txn.Choices`，D36）、`package`（`txn.Package`，D37）、`device`（`txn.Device`）、`plan`（`txn.Plan`，D38）。读入时严格检查：未知键、类型不对、缺少必需的键，整条记录按损坏处理。
   - `device` 照探测走到的那一档写出对应的键，键序与探测时相同（备份里的 `identity.json` 要逐字节不变）：只列出或未授权时是 `serial`、`readiness`；读到属性后加 `model`、`board`、`system`、`slot`、`root`、`boot_id`；就绪后再加平台、机型配置、存储清单、加密状态、容量，以及按需的 TF 卡、GPT、可回收空间和在线缩容资格。存储清单读回后保持原来的键序，整数仍是整数。
 - 6.4、6.6 的规则不变。
 
@@ -388,6 +388,7 @@
 | D35 | 两段式安装只用一份记录（G6c-3）。不再把已校验的备份另拷一份到 `legacy-backups/<时间>-<CID>`（连同 `identity.json`、`SHA256SUMS`、`package-manifest.json`），安装前直接核对备份完整、存储未变，并从备份取分区表（在线缩容之后取缩容后的那份）。清除数据的两段式安装把准备信息存进主记录的 `prepared` 字段，取代单独的 `transaction.json` 和记录里的 `legacy`、`legacy_phase`：令牌、存储身份、目标大小、包和设备身份；它不出现在公开快照里。导入记录也不再找、不再重写那份文件 | 一次操作不该有两份记录和两份备份。命令行安装器需要单独的续装文件，引擎有自己的记录，第二份文件只会和主记录不一致。设备上的命令不变 |
 | D36 | 选择（`choices`）有类型（G6c-4）。计划请求的 `choices` 只接受这些键：`method`、`size_gib`、`wipe`、`grow`、`shrink_strategy`、`repair_boot`、`host`、`hotspot_ssid`、`apn`、`extensions`、`allow_unsigned_extensions`。文字项必须是文本，开关必须是 `true` 或 `false`，`size_gib` 必须是有限的正数；不认识的键（例如 `reset_android`）和类型不对的值整体拒绝，而且在探测设备之前拒绝。原来 `size_gib` 不是正数时，引擎先探测设备再报“容量必须为正数”。记录照旧写用户给的值；没选的文字项和关掉的开关不写，`grow` 关掉时写 `false`。`grow` 的值不再原样抄进计划，计划里是布尔值 | Python 后端把 `choices` 原样存进记录，哪个键都收，类型也不查；引擎再按 Python 的真值判断去读，未知或写错的键会被悄悄忽略。原生实现直接拒绝。对照工具：`plan-size-zero`、`plan-size-text` 两个场景用带 `from` 的 `absent` 规则去掉计划自己的探测，选包时的列设备和型号读取照常比较 |
 | D37 | 包身份有类型（G6c-4）。`package` 命令的结果和记录里的 `package` 只有这些键：`adapter`、`profile`、`layout`、`kernel`、`name`、`path`、`payloads`（文件名到 SHA-256）、`protocol`、`boot_payload`（通用启动载荷，只有格式 3 的包有）、`release_version`，以及通用包产品的 `selection_serial` 和 `signer`。未签名的通用包不再写 `"signer": null`，直接不写这个键；读旧记录时 `null` 当作没有。清单的 `kernel` 必须是文本，`release.json` 的 `image_version` 必须是文本，否则校验失败。记录里的 `package` 有未知键或类型不对时，整条记录按损坏处理。设备上的命令不变 | 原来包身份是无类型的字典，四种形状并存；`signer` 的 `null` 和不写对命令行和界面没有区别（命令行事件里照旧是 `null`）。对照工具：第二层只放行 `signer` 这一个字段的消失 |
+| D38 | 计划有类型（G6c-4）。卸载计划不再写 `source_transaction`：Go 引擎的卸载只按设备上的证据规划，这个键一直是 `null`（Python 用它指向原安装记录）。读记录时带这个键的计划按损坏处理；其余键照旧，只在用到时写（例如移除计划的 `reclaimed_bytes`、`released_unallocated_bytes` 为 0 也写，TF 计划写 `target_identity`）。没有计划的记录（命令行备份）写 `{}`，不能执行 | 一个永远是 `null` 的字段只是 Python 的遗留。对照工具：第二层只放行这一个键的消失 |
 
 ## 10. 对照工具
 

@@ -274,7 +274,7 @@ func (s *Service) Plan(params map[string]any) (any, error) {
 		return nil, err
 	}
 	if bootInfo != nil {
-		decided.Set("boot_check", bootInfo)
+		decided.BootCheck = bootInfo
 	}
 	record, err := s.Store.Create(*s.Package, *device, choices, decided)
 	if err != nil {

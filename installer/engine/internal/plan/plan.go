@@ -348,7 +348,7 @@ func NeedsOnlineInspection(device probe.Device, choices txn.Choices) bool {
 }
 
 // Install is plan_install for the MU300 family (the userdata image method was removed: D8).
-func Install(device probe.Device, choices txn.Choices) (*omap.Map, error) {
+func Install(device probe.Device, choices txn.Choices) (*txn.Plan, error) {
 	method := choices.Method
 	if !known(method) {
 		return nil, fault.New(fault.Invalid, "Unknown installation method")
@@ -373,31 +373,24 @@ func Install(device probe.Device, choices txn.Choices) (*omap.Map, error) {
 		grow = choices.Grows()
 	}
 	userdata := intValue(device.UserdataBytes)
-	plan := omap.Of("method", method, "wipe", false, "two_stage", false, "openwrt_bytes", sizeBytes,
-		"android_bytes", userdata, "grow", grow, "target", nil, "data_impact", method)
+	plan := &txn.Plan{Method: method, OpenWrtBytes: sizeBytes, AndroidBytes: userdata, Grow: grow, DataImpact: method}
 	inventory := device.Storage
 	switch method {
 	case "boot":
-		plan.Set("openwrt_bytes", int64(0))
-		plan.Set("target", "misc")
-		plan.Set("temporary", true)
+		plan.OpenWrtBytes, plan.Target, plan.Temporary = 0, "misc", true
 	case "tf":
-		tf := device.TF
-		if !Truthy(tf) {
+		if device.TF == "" {
 			return nil, fault.New(fault.Invalid, "No TF card / 未检测到 TF 卡")
 		}
-		plan.Set("target", tf)
-		plan.Set("openwrt_bytes", device.TFBytes)
-		plan.Set("target_identity", device.TFIdentity)
-		if intValue(device.TFBytes) < 2*gib {
+		plan.Target, plan.OpenWrtBytes, plan.TargetIdentity = device.TF, device.TFBytes, device.TFIdentity
+		if device.TFBytes < 2*gib {
 			return nil, fault.New(fault.Invalid, "TF target is smaller than the system image / TF 分区小于系统镜像")
 		}
 	case "reinstall":
 		if device.Existing != true {
 			return nil, fault.New(fault.Invalid, "No existing internal partition / 没有可重装的内置分区")
 		}
-		plan.Set("target", inventory.Value("ROOT"))
-		plan.Set("openwrt_bytes", inventory.Int("ROOT_SIZE")*512)
+		plan.Target, plan.OpenWrtBytes = inventory.String("ROOT"), inventory.Int("ROOT_SIZE")*512
 	default:
 		if device.Existing == true {
 			return nil, fault.New(fault.Invalid, "Internal partition exists; choose update or reinstall / 已存在内置分区，请选择更新或重装")
@@ -419,9 +412,7 @@ func Install(device probe.Device, choices txn.Choices) (*omap.Map, error) {
 			}
 		}
 		if found {
-			plan.Set("gap_start", best[1])
-			plan.Set("target", "GPT unallocated space")
-			plan.Set("two_stage", false)
+			plan.GapStart, plan.Target, plan.TwoStage = txn.Ref(best[1]), "GPT unallocated space", false
 			return plan, nil
 		}
 		online := device.OnlineShrink
@@ -433,12 +424,9 @@ func Install(device probe.Device, choices txn.Choices) (*omap.Map, error) {
 		if available && !choices.Wipe && choices.ShrinkStrategy != "format" {
 			geometry, err := Allocation(device, sizeBytes)
 			if err == nil {
-				for _, k := range geometry.Keys() {
-					plan.Set(k, geometry.Value(k))
-				}
-				plan.Set("shrink_strategy", "online-f2fs")
-				plan.Set("target", "Android online F2FS shrink")
-				plan.Set("two_stage", true)
+				plan.NewSectors, plan.TargetBlocks = intValue(geometry.Value("new_sectors")), intValue(geometry.Value("target_blocks"))
+				plan.GapStart, plan.AndroidBytes = txn.Ref(intValue(geometry.Value("gap_start"))), intValue(geometry.Value("android_bytes"))
+				plan.ShrinkStrategy, plan.Target, plan.TwoStage = "online-f2fs", "Android online F2FS shrink", true
 				return plan, nil
 			}
 			if !caught(err) {
@@ -452,13 +440,9 @@ func Install(device probe.Device, choices txn.Choices) (*omap.Map, error) {
 		if android < 2*gib || !wipe && android < used+2*gib {
 			return nil, fault.New(fault.Invalid, "Insufficient Android retained space / Android 保留空间不足")
 		}
-		plan.Set("wipe", wipe)
-		plan.Set("two_stage", wipe)
-		plan.Set("android_bytes", android)
-		plan.Set("target", "userdata shrink")
-		plan.Set("offline", true)
+		plan.Wipe, plan.TwoStage, plan.AndroidBytes, plan.Target, plan.Offline = wipe, wipe, android, "userdata shrink", txn.Ref(true)
 		if Truthy(reason) {
-			plan.Set("online_unavailable", reason)
+			plan.OnlineUnavailable = fmt.Sprint(reason)
 		}
 	}
 	return plan, nil

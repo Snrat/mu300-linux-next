@@ -40,7 +40,7 @@ type Request struct {
 
 // Plan is a removal plan: the plan, the record's uninstall metadata and the GPT snapshots before and after.
 type Plan struct {
-	Plan     *omap.Map
+	Plan     *txn.Plan
 	Metadata *omap.Map
 	Files    []File // before-first, before-last, after-first, after-last
 }
@@ -186,10 +186,10 @@ func Prepare(r Request) (*Plan, error) {
 	if !expands {
 		released = rootBytes
 	}
-	decided := omap.Of("method", "uninstall", "target", inventory.String("ROOT"), "wipe", wipe, "two_stage", true,
-		"offline", true, "data_action", action, "preservation_error", reason, "grow", false, "openwrt_bytes", rootBytes,
-		"android_bytes", androidBytes, "previous_android_bytes", userdata, "reclaimed_bytes", androidBytes-userdata,
-		"source_transaction", nil, "layout_source", "device", "released_unallocated_bytes", released)
+	decided := &txn.Plan{Method: "uninstall", Target: inventory.String("ROOT"), Wipe: wipe, TwoStage: true,
+		Offline: txn.Ref(true), DataAction: action, PreservationError: txn.Ref(reason), OpenWrtBytes: rootBytes,
+		AndroidBytes: androidBytes, PreviousAndroidBytes: txn.Ref(userdata), ReclaimedBytes: txn.Ref(androidBytes - userdata),
+		LayoutSource: "device", ReleasedUnallocatedBytes: txn.Ref(released)}
 	hashes := omap.New()
 	for _, t := range tools {
 		hashes.Set(t.Name, shaHex(t.Data))
@@ -218,8 +218,7 @@ func Prepare(r Request) (*Plan, error) {
 	if region {
 		nodes.Set(name, node)
 		metadata.Set("root_layout", evidence.Layout)
-		decided.Set("root_layout", evidence.Layout)
-		decided.Set("root_offset_bytes", root.Start*512)
+		decided.RootLayout, decided.RootOffsetBytes = evidence.Layout, txn.Ref(root.Start*512)
 	}
 	files := []File{{"before-first", current[0]}, {"before-last", current[1]}, {"after-first", after[0]}, {"after-last", after[1]}}
 	return &Plan{Plan: decided, Metadata: metadata, Files: files}, nil

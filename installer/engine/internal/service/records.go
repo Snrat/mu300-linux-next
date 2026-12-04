@@ -553,7 +553,7 @@ func (s *Service) onlineFallback(params map[string]any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	r.Data["plan"], r.Choices, r.Device, r.Unsafe = plain(decided), choices, *actual, false
+	r.Plan, r.Choices, r.Device, r.Unsafe = decided, choices, *actual, false
 	prompt["state"] = "confirmed"
 	if job, ok := r.Data["online_shrink"].(map[string]any); ok {
 		job["state"] = "declined"

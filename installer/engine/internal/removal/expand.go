@@ -16,6 +16,7 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyjson"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 )
 
 // backend/expand_space.py: Android grown into the unallocated space right after userdata, without moving
@@ -277,10 +278,9 @@ func PrepareExpand(r Request) (*Plan, error) {
 		}
 		action, tools = "reset", nil
 	}
-	decided := omap.Of("method", "expand", "target", inventory.String("NODE"), "wipe", action == "reset",
-		"two_stage", action == "reset", "offline", false, "data_action", action, "preservation_error", reason,
-		"openwrt_bytes", 0, "grow", false, "previous_android_bytes", userdata, "android_bytes", target,
-		"reclaimed_bytes", available, "space", summary)
+	decided := &txn.Plan{Method: "expand", Target: inventory.String("NODE"), Wipe: action == "reset",
+		TwoStage: action == "reset", Offline: txn.Ref(false), DataAction: action, PreservationError: txn.Ref(reason),
+		PreviousAndroidBytes: txn.Ref(userdata), AndroidBytes: target, ReclaimedBytes: txn.Ref(available), Space: summary}
 	hashes := omap.New()
 	for _, t := range tools {
 		hashes.Set(t.Name, shaHex(t.Data))

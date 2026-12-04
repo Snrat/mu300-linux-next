@@ -132,7 +132,7 @@ func (s *Service) pendingRemoval(client *adb.Client, device probe.Device, header
 		r.Device.Serial = device.Serial
 		r.Package = *s.Package
 		r.Data["uninstall_recheck"] = true
-		mapOf(r.Data["plan"])["continuing_removal"] = true
+		r.Plan.ContinuingRemoval = true
 		r.Status, r.Stage, r.Error, r.CancelRequested = "ready", "plan", nil, false
 		if err := s.Store.Save(r); err != nil {
 			return nil, err

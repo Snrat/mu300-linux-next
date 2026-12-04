@@ -73,13 +73,15 @@ type Record struct {
 	Package Package
 	// Device is the device as the plan's probe found it (an operation may update it).
 	Device Device
-	Data   map[string]any
+	// Plan is what the operation decided; nil for an operation without a plan (written as {}).
+	Plan *Plan
+	Data map[string]any
 }
 
 // shell are the keys the Record's typed fields hold; Data never holds them.
 var shell = map[string]bool{"version": true, "id": true, "created": true, "updated": true, "revision": true,
 	"status": true, "stage": true, "details": true, "stage_started_at": true, "stage_finished_at": true,
-	"completed": true, "effects": true, "unsafe": true, "cancel_requested": true, "error": true, "result": true, "choices": true, "package": true, "device": true}
+	"completed": true, "effects": true, "unsafe": true, "cancel_requested": true, "error": true, "result": true, "choices": true, "package": true, "device": true, "plan": true}
 
 // MarshalJSON writes the record as one object: the shell and the Data keys side by side.
 func (r *Record) MarshalJSON() ([]byte, error) {
@@ -101,7 +103,10 @@ func (r *Record) MarshalJSON() ([]byte, error) {
 	m["status"], m["stage"], m["completed"], m["effects"] = r.Status, r.Stage, completed, effects
 	m["unsafe"], m["cancel_requested"] = r.Unsafe, r.CancelRequested
 	m["error"], m["result"], m["choices"], m["package"] = nilMap(r.Error), nilMap(r.Result), r.Choices, r.Package
-	m["device"] = r.Device
+	m["device"], m["plan"] = r.Device, r.Plan
+	if r.Plan == nil {
+		m["plan"] = map[string]any{}
+	}
 	if r.Details != nil {
 		m["details"] = r.Details
 	}
@@ -139,7 +144,7 @@ func number(v any) (float64, bool) {
 
 // fromMap is the Record of a decoded transaction.json (format 2) and its device's text (read on its own,
 // to keep the device's key order): an error when its shell is not well formed.
-func fromMap(m map[string]any, device json.RawMessage) (*Record, error) {
+func fromMap(m map[string]any, device, plan json.RawMessage) (*Record, error) {
 	bad := fault.New(fault.Invalid, "Unsupported or damaged transaction / 事务版本不支持或记录损坏")
 	if v, ok := number(m["version"]); !ok || v != Version {
 		return nil, bad
@@ -220,6 +225,12 @@ func fromMap(m map[string]any, device json.RawMessage) (*Record, error) {
 	if len(device) == 0 || json.Unmarshal(device, &r.Device) != nil {
 		return nil, bad
 	}
+	if len(plan) == 0 {
+		return nil, bad
+	}
+	if r.Plan, err = decodePlan(plan); err != nil {
+		return nil, bad
+	}
 	for k, v := range m {
 		if !shell[k] {
 			r.Data[k] = v
@@ -235,11 +246,12 @@ func Decode(data []byte) (*Record, error) {
 	var m map[string]any
 	var raw struct {
 		Device json.RawMessage `json:"device"`
+		Plan   json.RawMessage `json:"plan"`
 	}
 	if err := d.Decode(&m); err != nil || m == nil || json.Unmarshal(data, &raw) != nil {
 		return nil, fault.New(fault.Invalid, "Unsupported or damaged transaction / 事务版本不支持或记录损坏")
 	}
-	return fromMap(m, raw.Device)
+	return fromMap(m, raw.Device, raw.Plan)
 }
 
 // Complete adds NAME to the completed writes, once.
@@ -413,14 +425,6 @@ func (s *Store) List() []*Record {
 		if err != nil {
 			continue
 		}
-		good := true
-		for _, key := range []string{"plan"} {
-			_, isMap := r.Data[key].(map[string]any)
-			good = good && isMap
-		}
-		if !good {
-			continue
-		}
 		records = append(records, r)
 	}
 	sort.SliceStable(records, func(i, j int) bool { return records[i].Updated > records[j].Updated })
@@ -438,10 +442,10 @@ func newID() string {
 }
 
 // Create saves a new ready record for a plan.
-func (s *Store) Create(identity Package, device Device, choices Choices, plan any) (*Record, error) {
+func (s *Store) Create(identity Package, device Device, choices Choices, plan *Plan) (*Record, error) {
 	r := &Record{ID: newID(), Created: Now(), Status: "ready", Stage: "plan", Completed: []string{},
-		Effects: map[string]*Effect{}, Choices: choices, Package: identity, Device: device,
-		Data: map[string]any{"plan": plan}}
+		Effects: map[string]*Effect{}, Choices: choices, Package: identity, Device: device, Plan: plan,
+		Data: map[string]any{}}
 	return r, s.Save(r)
 }
 

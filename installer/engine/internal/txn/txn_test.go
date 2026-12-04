@@ -30,7 +30,7 @@ func TestRecordRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	r, err := s.Create(Package{Adapter: "mu300"}, Device{Serial: "S1", Readiness: "android_boot"}, Choices{Method: "part"},
-		map[string]any{"method": "part"})
+		&Plan{Method: "part"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +86,7 @@ func TestRecordRoundTrip(t *testing.T) {
 // A started write that is not retry-safe is refused on the next run; a done one is skipped.
 func TestLedger(t *testing.T) {
 	s, _ := Open(t.TempDir())
-	r, _ := s.Create(Package{Adapter: "mu300"}, Device{Serial: "S1", Readiness: "android_boot"}, Choices{Method: "part"}, map[string]any{})
+	r, _ := s.Create(Package{Adapter: "mu300"}, Device{Serial: "S1", Readiness: "android_boot"}, Choices{Method: "part"}, nil)
 	ctx := &Context{Store: s, Record: r}
 	r.Effects["root"] = &Effect{State: "started", Time: Now()}
 	if _, err := ctx.Effect("root", false, func() (any, error) { t.Fatal("ran"); return nil, nil }); fault.Of(err) != fault.Recovery {

@@ -61,8 +61,7 @@ func TestParseChoices(t *testing.T) {
 func TestRecordChoices(t *testing.T) {
 	s, _ := Open(t.TempDir())
 	off := false
-	r, err := s.Create(Package{Adapter: "mu300"}, Device{Serial: "S1", Readiness: "android_boot"}, Choices{Method: "part", SizeGiB: "4.0", Grow: &off},
-		map[string]any{})
+	r, err := s.Create(Package{Adapter: "mu300"}, Device{Serial: "S1", Readiness: "android_boot"}, Choices{Method: "part", SizeGiB: "4.0", Grow: &off}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

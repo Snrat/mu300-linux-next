@@ -14,7 +14,7 @@ func settingsContext(t *testing.T) *txn.Context {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, err := store.Create(txn.Package{Adapter: "mu300"}, txn.Device{Serial: "S1", Readiness: "android_boot"}, txn.Choices{Method: "tf"}, map[string]any{})
+	r, err := store.Create(txn.Package{Adapter: "mu300"}, txn.Device{Serial: "S1", Readiness: "android_boot"}, txn.Choices{Method: "tf"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

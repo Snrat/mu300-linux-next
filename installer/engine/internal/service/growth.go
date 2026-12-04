@@ -59,7 +59,7 @@ func (g growthWorker) files(volume *omap.Map, androidSHA, container string) ([]r
 	if err != nil {
 		return nil, err
 	}
-	target, before := intField(mapOf(r.Data["plan"])["android_bytes"]), intField(volume.Value("filesystem_bytes"))
+	target, before := intField(r.Plan.AndroidBytes), intField(volume.Value("filesystem_bytes"))
 	uuid := stringValue(volume.Value("uuid"))
 	if !regexp.MustCompile(`^[a-f0-9]{32}$`).MatchString(uuid) || target%512 != 0 || before <= 0 || target <= before {
 		return nil, fault.New(fault.Invalid, "Invalid Android growth geometry")
@@ -178,7 +178,7 @@ func (g growthWorker) stage(device probe.Device, volume *omap.Map) error {
 	if err != nil {
 		return err
 	}
-	if state != "after" || intField(device.UserdataBytes) != intField(mapOf(r.Data["plan"])["android_bytes"]) {
+	if state != "after" || intField(device.UserdataBytes) != intField(r.Plan.AndroidBytes) {
 		return fault.New(fault.Recovery, "Android growth requires the verified restored partition layout")
 	}
 	toolSHA, err := removal.Capability(c)

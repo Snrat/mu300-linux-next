@@ -92,8 +92,8 @@ func TestInstallationGPT(t *testing.T) {
 	inventory.Set("DISK_SIZE", sectors)
 	inventory.Set("SIZE", newSize)
 	record := &txn.Record{ID: id, Device: txn.Device{Serial: "S1", Readiness: "ready", Storage: inventory},
-		Data: map[string]any{"online_shrink": job,
-			"plan": map[string]any{"shrink_strategy": "online-f2fs", "gap_start": json.Number(itoa(start + newSize))}}}
+		Plan: &txn.Plan{ShrinkStrategy: "online-f2fs", GapStart: txn.Ref(start + newSize)},
+		Data: map[string]any{"online_shrink": job}}
 	ctx := &txn.Context{Store: store, Record: record}
 	got, err := installationGPT(ctx, [2][]byte{first, last})
 	if err != nil || !bytes.Equal(got[0], newFirst) || !bytes.Equal(got[1], newLast) {
@@ -113,9 +113,9 @@ func TestInstallationGPT(t *testing.T) {
 	job["state"] = "gpt-committed"
 	refused("not verified", "Online resize is not verified")
 	job["state"] = "verified"
-	record.Data["plan"].(map[string]any)["gap_start"] = json.Number(itoa(start + newSize + 2048))
+	record.Plan.GapStart = txn.Ref(start + newSize + 2048)
 	refused("other gap start", "Installation GPT differs from the verified resize")
-	record.Data["plan"].(map[string]any)["gap_start"] = json.Number(itoa(start + newSize))
+	record.Plan.GapStart = txn.Ref(start + newSize)
 	if _, err := installationGPT(ctx, [2][]byte{last, first}); err == nil || !strings.HasPrefix(err.Error(), "Original GPT backup differs") {
 		t.Errorf("other original: %v", err)
 	}

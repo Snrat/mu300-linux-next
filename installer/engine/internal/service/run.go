@@ -227,6 +227,10 @@ func (s *Service) startRun(command string, params map[string]any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if r.Plan == nil {
+		// a record without a plan (the command line's backup) has nothing to run
+		return nil, fault.New(fault.Invalid, "This record has no plan to run / 此记录没有可执行的计划")
+	}
 	if err := requireApproval(r, recordDevice(r)); err != nil {
 		return nil, err
 	}
@@ -382,8 +386,8 @@ func (s *Service) execute(ctx *txn.Context) {
 			}
 			return u.run()
 		}
-		decided := mapOf(r.Data["plan"])
-		if decided["shrink_strategy"] == "online-f2fs" && mapOf(r.Data["online_shrink"])["state"] != "verified" {
+		decided := r.Plan
+		if decided.ShrinkStrategy == "online-f2fs" && mapOf(r.Data["online_shrink"])["state"] != "verified" {
 			// Android shrinks its data online first; the committed table needs one reboot
 			err := s.onlineShrink(ctx).run()
 			if fault.Of(err) == fault.Pending {
@@ -412,7 +416,7 @@ func (s *Service) execute(ctx *txn.Context) {
 				return err
 			}
 			// the plan is computed again right before execution: stale TF geometry or GPT gaps never pass
-			if decided["shrink_strategy"] == "online-f2fs" {
+			if decided.ShrinkStrategy == "online-f2fs" {
 				info, err := plan.InspectOnline(e.client, actual)
 				if err != nil {
 					return err
@@ -423,9 +427,17 @@ func (s *Service) execute(ctx *txn.Context) {
 			if err != nil {
 				return err
 			}
-			for _, key := range []string{"wipe", "target", "openwrt_bytes", "android_bytes", "gap_start", "target_identity"} {
-				if !sameJSON(fresh.Value(key), decided[key]) {
-					return fault.New(fault.Invalid, "%s", "Installation plan changed; inspect and confirm again / 安装计划发生变化，请重新检查并确认: "+key)
+			sameGap := (fresh.GapStart == nil) == (decided.GapStart == nil) && txn.Deref(fresh.GapStart) == txn.Deref(decided.GapStart)
+			sameCard := (fresh.TargetIdentity == nil) == (decided.TargetIdentity == nil) &&
+				txn.Deref(fresh.TargetIdentity) == txn.Deref(decided.TargetIdentity)
+			for _, c := range []struct {
+				key  string
+				same bool
+			}{{"wipe", fresh.Wipe == decided.Wipe}, {"target", fresh.Target == decided.Target},
+				{"openwrt_bytes", fresh.OpenWrtBytes == decided.OpenWrtBytes}, {"android_bytes", fresh.AndroidBytes == decided.AndroidBytes},
+				{"gap_start", sameGap}, {"target_identity", sameCard}} {
+				if !c.same {
+					return fault.New(fault.Invalid, "%s", "Installation plan changed; inspect and confirm again / 安装计划发生变化，请重新检查并确认: "+c.key)
 				}
 			}
 		}
@@ -520,7 +532,7 @@ func jsonValue(v any) any {
 // next restart only verifies, it never replays the installation.
 func committed(r *txn.Record) bool {
 	method := r.Choices.Method
-	if plan.Truthy(r.Data["prepared"]) || mapOf(r.Data["plan"])["method"] != method {
+	if plan.Truthy(r.Data["prepared"]) || r.Plan.Method != method {
 		return false
 	}
 	done := map[string]bool{}
@@ -561,11 +573,11 @@ func (s *Service) carryOut(ctx *txn.Context) (pending bool, err error) {
 	default:
 		return false, fault.New(fault.Recovery, "Installation method differs from the saved plan / 安装方式与已保存计划不一致，已停止")
 	}
-	if mapOf(r.Data["plan"])["method"] != method {
+	if r.Plan.Method != method {
 		return false, fault.New(fault.Recovery, "Installation method differs from the saved plan / 安装方式与已保存计划不一致，已停止")
 	}
-	decided := mapOf(r.Data["plan"])
-	part := decided["gap_start"] != nil || decided["target"] == "userdata shrink"
+	decided := r.Plan
+	part := decided.GapStart != nil || decided.Target == "userdata shrink"
 	if method != "reinstall" && method != "tf" && method != "boot" && (method != "part" || !part) {
 		return false, fault.New(fault.Invalid, "The Go engine does not carry out %v installations yet / Go 引擎尚未支持执行此安装", method)
 	}
@@ -673,7 +685,7 @@ func (s *Service) waitAndroid(ctx *txn.Context, requireNewBoot bool) (probe.Devi
 				if device.CID != saved.CID || device.Profile != saved.Profile || device.Slot != saved.Slot {
 					return nil, fault.New(fault.Recovery, "Device identity or Android slot changed since plan / 设备或 Android 槽位与计划不一致")
 				}
-				if requireNewBoot && plan.Truthy(mapOf(r.Data["plan"])["two_stage"]) && plan.Truthy(saved.BootID) &&
+				if requireNewBoot && plan.Truthy(r.Plan.TwoStage) && plan.Truthy(saved.BootID) &&
 					device.BootID == saved.BootID {
 					if err := ctx.Stage("android_boot", "waiting_device", nil); err != nil {
 						return nil, err
@@ -934,17 +946,13 @@ func (s *Service) verifyOnce(ctx *txn.Context, host, password string) (bool, err
 	if err != nil {
 		return false, err
 	}
-	decided := mapOf(r.Data["plan"])
+	decided := r.Plan
 	method := r.Choices.Method
 	grow := true
 	if method == "part" || method == "reinstall" {
-		if v, ok := decided["grow"]; ok {
-			grow = plan.Truthy(v)
-		} else {
-			grow = r.Choices.Grows()
-		}
+		grow = decided.Grow
 	}
-	allocated := planInt(decided["openwrt_bytes"])
+	allocated := planInt(decided.OpenWrtBytes)
 	expected := int64(0)
 	if plan.Truthy(grow) {
 		expected = allocated
@@ -953,7 +961,7 @@ func (s *Service) verifyOnce(ctx *txn.Context, host, password string) (bool, err
 	if err != nil {
 		return false, err
 	}
-	check := omap.Of("device", disk, "filesystem_bytes", capacity, "allocated_bytes", decided["openwrt_bytes"],
+	check := omap.Of("device", disk, "filesystem_bytes", capacity, "allocated_bytes", decided.OpenWrtBytes,
 		"expected_bytes", expected, "grow", grow, "adapter", r.Package.Adapter, "model", device.Model,
 		"method", method, "status", "checking")
 	r.Data["capacity_check"] = check

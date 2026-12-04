@@ -78,9 +78,9 @@ func intField(v any) int64 { return planInt(v) }
 // validateSnapshots: an imported journal must prove the same limited edits, not just its hashes.
 func (u *uninstaller) validateSnapshots() error {
 	r, meta := u.r, u.meta
-	decided := mapOf(r.Data["plan"])
+	decided := r.Plan
 	version := intField(meta["version"])
-	if len(u.files) != 4 || decided["method"] != "uninstall" || version < 1 || version > 4 || meta["version"] == nil {
+	if len(u.files) != 4 || decided.Method != "uninstall" || version < 1 || version > 4 || meta["version"] == nil {
 		return fault.New(fault.Recovery, "Incomplete uninstall journal / 卸载记录不完整")
 	}
 	inventory := r.Device.Storage
@@ -163,8 +163,8 @@ func (u *uninstaller) validateSnapshots() error {
 	if !expands {
 		released = rootBytes
 	}
-	if decided["layout_source"] != "device" || decided["source_transaction"] != nil || intField(proof["version"]) != 1 ||
-		!valid || intField(decided["released_unallocated_bytes"]) != released {
+	if decided.LayoutSource != "device" || intField(proof["version"]) != 1 || !valid ||
+		decided.ReleasedUnallocatedBytes == nil || *decided.ReleasedUnallocatedBytes != released {
 		return fault.New(fault.Recovery, "Device installation evidence is incomplete / 设备端安装证据不完整")
 	}
 	action, _ := meta["action"].(string)
@@ -173,7 +173,7 @@ func (u *uninstaller) validateSnapshots() error {
 	default:
 		return fault.New(fault.Recovery, "Uninstall data action differs / 卸载数据处理方式不一致")
 	}
-	if decided["data_action"] != action {
+	if decided.DataAction != action {
 		return fault.New(fault.Recovery, "Uninstall data action differs / 卸载数据处理方式不一致")
 	}
 	wipe := action == "reset"
@@ -234,14 +234,13 @@ func (u *uninstaller) validateSnapshots() error {
 		intField(meta["front"]) != space.Front || intField(meta["tail"]) != space.Tail || !sameNodes ||
 		intField(meta["root_start"]) != root.Start || intField(meta["root_size"]) != root.End-root.Start+1 ||
 		node != expected["userdata"] || intField(inventory.Value("START")) != data.Start || size != data.End-data.Start+1 ||
-		intField(r.Device.UserdataBytes) != size*512 || intField(decided["previous_android_bytes"]) != size*512 ||
-		decided["target"] != expected[name] || decided["wipe"] != wipe ||
-		intField(decided["android_bytes"]) != (prior.End-prior.Start+1)*512 ||
-		intField(decided["reclaimed_bytes"]) != intField(decided["android_bytes"])-size*512 ||
-		intField(decided["openwrt_bytes"]) != rootBytes {
+		intField(r.Device.UserdataBytes) != size*512 || txn.Deref(decided.PreviousAndroidBytes) != size*512 ||
+		decided.Target != expected[name] || decided.Wipe != wipe ||
+		decided.AndroidBytes != (prior.End-prior.Start+1)*512 || decided.ReclaimedBytes == nil ||
+		*decided.ReclaimedBytes != decided.AndroidBytes-size*512 || decided.OpenWrtBytes != rootBytes {
 		return fault.New(fault.Recovery, "Uninstall plan/snapshot geometry differs / 卸载计划与分区快照范围不符")
 	}
-	if version == 4 && (decided["root_layout"] != evidence.Layout || intField(decided["root_offset_bytes"]) != root.Start*512) {
+	if version == 4 && (decided.RootLayout != evidence.Layout || decided.RootOffsetBytes == nil || *decided.RootOffsetBytes != root.Start*512) {
 		return fault.New(fault.Recovery, "Raw-region display/plan differs / 裸区域显示信息与卸载计划不符")
 	}
 	return nil
@@ -530,7 +529,7 @@ func (u *uninstaller) arm(device probe.Device) error {
 		request = append(request, intField(meta[k]))
 	}
 	wipe := 0
-	if mapOf(r.Data["plan"])["wipe"] == true {
+	if r.Plan.Wipe == true {
 		wipe = 1
 	}
 	request = append(request, wipe, bootBytes, androidSHA)
@@ -540,7 +539,7 @@ func (u *uninstaller) arm(device probe.Device) error {
 		if !present {
 			uuid = strings.Repeat("0", 32)
 		}
-		request = append(request, action, inventory.Int("START"), intField(mapOf(r.Data["plan"])["android_bytes"])/512,
+		request = append(request, action, inventory.Int("START"), intField(r.Plan.AndroidBytes)/512,
 			intField(volume["filesystem_bytes"]), uuid)
 	}
 	if version == 4 {
@@ -677,7 +676,7 @@ func stringValue(v any) string { s, _ := v.(string); return s }
 // rechecks the installation and userdata evidence, keeps the original backups and commits misc last.
 func (u *uninstaller) retryNativeRemoval(device probe.Device) (bool, error) {
 	r := u.r
-	if !nativeProfile(r) || mapOf(r.Data["plan"])["wipe"] == true {
+	if !nativeProfile(r) || r.Plan.Wipe == true {
 		return false, nil
 	}
 	if state, err := u.layoutState(); err != nil || state != "before" {
@@ -803,7 +802,7 @@ func (u *uninstaller) run() error {
 			}
 			if state == "before" {
 				// an explicit retry of a native removal whose maintenance boot did not run may stage it again
-				if u.resumeGrowth && mapOf(u.r.Data["plan"])["wipe"] != true && nativeProfile(u.r) {
+				if u.resumeGrowth && u.r.Plan.Wipe != true && nativeProfile(u.r) {
 					retryBefore = true
 					device = found
 					break
@@ -1004,7 +1003,7 @@ func (u *uninstaller) finish(device probe.Device) error {
 		return err
 	}
 	userdata := intField(device.UserdataBytes)
-	if device.Existing == true || userdata != intField(mapOf(r.Data["plan"])["android_bytes"]) {
+	if device.Existing == true || userdata != intField(r.Plan.AndroidBytes) {
 		return fault.New(fault.Recovery, "Android partition capacity was not restored / Android 分区容量未恢复")
 	}
 	preserving := strings.HasPrefix(stringValue(meta["action"]), "grow-")
@@ -1092,9 +1091,9 @@ func (u *uninstaller) finish(device probe.Device) error {
 			return err
 		}
 	}
-	decided := mapOf(r.Data["plan"])
+	decided := r.Plan
 	r.Result = map[string]any{"uninstalled": true, "filesystem_bytes": size, "android_bytes": userdata,
-		"reclaimed_bytes": decided["reclaimed_bytes"], "released_bytes": decided["openwrt_bytes"],
+		"reclaimed_bytes": txn.Deref(decided.ReclaimedBytes), "released_bytes": decided.OpenWrtBytes,
 		"backup_directory": filepath.Join(u.ctx.Directory(), "backup"), "url": "", "temporary": false,
 		"prior_data_identity_changed": plan.Truthy(r.Data["uninstall_identity_changed"])}
 	return u.ctx.Stage("complete", "completed", nil)
@@ -1252,7 +1251,7 @@ func (u *uninstaller) rearmGrowth(device probe.Device) (bool, error) {
 	if current, present := r.Data["uninstall_current_volume"]; present {
 		baseline = mapOf(current)
 	}
-	android := intField(mapOf(r.Data["plan"])["android_bytes"])
+	android := intField(r.Plan.AndroidBytes)
 	if !same(volume.Value("uuid"), baseline["uuid"]) {
 		// the GPT removal is complete: a new Android filesystem is checked as it is, never against an old
 		// checkpoint forever; a short F2FS gets stock Android's worker for its live identity

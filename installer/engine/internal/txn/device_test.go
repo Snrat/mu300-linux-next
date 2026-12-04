@@ -86,7 +86,7 @@ func TestDeviceStages(t *testing.T) {
 // A record keeps its device typed: saved and loaded again, the storage keeps its order and integers.
 func TestRecordDevice(t *testing.T) {
 	s, _ := Open(t.TempDir())
-	r, err := s.Create(Package{Adapter: "mu300"}, readyDevice(), Choices{Method: "part"}, map[string]any{})
+	r, err := s.Create(Package{Adapter: "mu300"}, readyDevice(), Choices{Method: "part"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

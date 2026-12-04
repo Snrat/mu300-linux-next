@@ -23,7 +23,7 @@ func (a *Android) Stage(stage string) error { return a.ctx.Stage(stage, "running
 // recordRestart is adapter.reboot: the record waits for the device before the restart is requested.
 func (a *Android) recordRestart() error {
 	stage := "openwrt_boot"
-	if plan.Truthy(mapOf(a.ctx.Record.Data["plan"])["two_stage"]) {
+	if plan.Truthy(a.ctx.Record.Plan.TwoStage) {
 		stage = "android_boot"
 	}
 	return a.ctx.Stage(stage, "waiting_device", map[string]any{"reboot_manually": false})
@@ -54,10 +54,9 @@ func (a *Android) ApproveModel(model, board, platform, name string, warning *pro
 }
 
 func (a *Android) ValidatePlan(target string, wipe bool, capacity int64, gapStart *int64) error {
-	decided := mapOf(a.ctx.Record.Data["plan"])
-	if target != decided["target"] || wipe != plan.Truthy(decided["wipe"]) ||
-		fmt.Sprint(capacity) != fmt.Sprint(normalize(decided["openwrt_bytes"])) ||
-		gapStart != nil && fmt.Sprint(*gapStart) != fmt.Sprint(normalize(decided["gap_start"])) {
+	decided := a.ctx.Record.Plan
+	if target != decided.Target || wipe != decided.Wipe || capacity != decided.OpenWrtBytes ||
+		gapStart != nil && (decided.GapStart == nil || *gapStart != *decided.GapStart) {
 		return fault.New(fault.Invalid, "Actual installation path differs from the confirmed plan; nothing further written / 实际安装路径与已确认计划不一致，已停止后续写入")
 	}
 	return nil
@@ -185,13 +184,13 @@ func (s *Service) install(ctx *txn.Context, fresh probe.Device) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	size := float64(planInt(mapOf(r.Data["plan"])["openwrt_bytes"])) / (1 << 30)
+	size := float64(planInt(r.Plan.OpenWrtBytes)) / (1 << 30)
 	return Install(a, p, method, size)
 }
 
 // installArgs are adapter.args_for's options of RECORD.
 func installArgs(r *txn.Record) Args {
-	args := Args{GrowFS: r.Choices.Grows(), FormatUserdata: plan.Truthy(mapOf(r.Data["plan"])["wipe"])}
+	args := Args{GrowFS: r.Choices.Grows(), FormatUserdata: plan.Truthy(r.Plan.Wipe)}
 	args.Serial = r.Device.Serial
 	args.WifiKey, _ = mapOf(r.Data["secrets"])["wifi_key"].(string)
 	args.SSID, args.APN = r.Choices.HotspotSSID, r.Choices.APN
