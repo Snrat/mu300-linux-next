@@ -49,6 +49,10 @@ type Plan struct {
 	ReleasedUnallocatedBytes *int64 `json:"released_unallocated_bytes,omitempty"`
 	RootLayout               string `json:"root_layout,omitempty"`
 	RootOffsetBytes          *int64 `json:"root_offset_bytes,omitempty"`
+	// Container is where a removal's root lies when it is outside the disk's partition table: "tf" (the
+	// TF card) or "image" (the userdata image); EraseCard that the card is erased too (G9c-3).
+	Container string `json:"container,omitempty"`
+	EraseCard bool   `json:"erase_card,omitempty"`
 	// ContinuingRemoval: the plan continues a removal an earlier run armed.
 	ContinuingRemoval bool `json:"continuing_removal,omitempty"`
 	// Leftovers are what earlier installers left on Android that a removal clears once Android is verified

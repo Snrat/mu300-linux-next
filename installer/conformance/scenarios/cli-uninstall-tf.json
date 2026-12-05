@@ -1,0 +1,54 @@
+{
+  "mode": "--uninstall",
+  "comment": "fusion-install --uninstall of this project's TF installation (A5): the card holds the ext4 mu300sd, the other slot's boot starts it (root mode sd). Asked whether the card is kept or erased, the user keeps it: from Android, after the proof and the backup, the Linux slot gets Android's boot back and misc selects Android; the card is not touched, nothing restarts, and the TF deploy module of an earlier installer gets Magisk's remove marker (INSTALLER-MIGRATION 7.6, G9c-3).",
+  "go_only": {
+    "contract": "D65",
+    "reason": "the reference has no removal of a root on the TF card or in the userdata image"
+  },
+  "device": {
+    "profile": "u30air",
+    "linux_boot": "sd",
+    "uninstall": true,
+    "tf": {
+      "sectors": 4194304,
+      "root": {}
+    },
+    "magisk_modules": [
+      "mu300_linux_tf_deploy"
+    ]
+  },
+  "expect_final": "completed",
+  "partition_hash": [
+    "misc",
+    "boot_a",
+    "boot_b"
+  ],
+  "block_head_hash": [
+    "mmcblk1p1"
+  ],
+  "device_paths": [
+    "/data/adb/modules/mu300_linux_tf_deploy/remove"
+  ],
+  "go": {
+    "kind": "cli",
+    "args": [
+      "--uninstall",
+      "--bundle",
+      "<BUNDLE>",
+      "--state",
+      "<STATE>",
+      "--serial",
+      "<SERIAL>",
+      "--allow-unsigned"
+    ],
+    "stdin": [
+      "keep",
+      "yes"
+    ],
+    "exit": 0,
+    "compare": [
+      "adb",
+      "file"
+    ]
+  }
+}

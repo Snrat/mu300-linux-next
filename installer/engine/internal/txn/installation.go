@@ -117,6 +117,8 @@ type InstallationProof struct {
 	// LeftoverHeader is the sector of an old ext4 header inside an upstream region's filesystem, left by
 	// upstream's making room (INSTALLER-MIGRATION 7.6, M2); 0 for none.
 	LeftoverHeader int64 `json:"leftover_header,omitempty"`
+	// Outside is a root outside the disk's partition table: the TF card or the userdata image (G9c-3).
+	Outside *Outside `json:"outside,omitempty"`
 }
 
 // SystemProof is a system the root holds: its directory ("/" for the root itself, else "/name"), the

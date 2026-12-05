@@ -30,8 +30,9 @@ func (s *Service) planUninstall(req PlanRequest, device probe.Device, client *ad
 	asked := s.uninstallQuestions
 	answers := map[string]string{"erase_systems": req.SystemsToken, "migrate_third_party": req.MigrateToken}
 	prepared, err := removal.Prepare(removal.Request{Client: client, Device: device, Package: *s.Package,
-		Recovery: func() (func(), error) { return s.lockDevices(serial, cid) },
-		Notice:   func(code string) { s.Emit("notice", map[string]any{"code": code}, nil) },
+		EraseCard: choices.EraseCard,
+		Recovery:  func() (func(), error) { return s.lockDevices(serial, cid) },
+		Notice:    func(code string) { s.Emit("notice", map[string]any{"code": code}, nil) },
 		Authorize: func(fingerprint string) bool {
 			return expected != nil && req.ResetToken == expected.token && fingerprint == expected.fingerprint
 		},
@@ -44,6 +45,11 @@ func (s *Service) planUninstall(req PlanRequest, device probe.Device, client *ad
 		s.uninstallReset = &resetPrompt{token, unavailable.Fingerprint}
 		return &Planned{Confirm: &Confirmation{Kind: "format_android", Reason: unavailable.Reason, Token: token,
 			Model: device.Model, SerialHint: serialHint(serial)}}, nil
+	}
+	if question, ok := removal.IsNeedsConfirmation(err); ok && question.Kind == "tf_card" {
+		// a choice, not a confirmation: the same plan request with erase_card answers it (G9c-3)
+		return &Planned{Confirm: &Confirmation{Kind: question.Kind, Systems: question.Systems,
+			Container: question.Container, Model: device.Model, SerialHint: serialHint(serial)}}, nil
 	}
 	if question, ok := removal.IsNeedsConfirmation(err); ok {
 		// each question's token is kept until the plan is saved: the next question asks for its own

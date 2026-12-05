@@ -1,0 +1,40 @@
+{
+  "mode": "--uninstall",
+  "comment": "This project's TF boot in the other slot, but no card in the device: no container is found, and the refusal says to insert the card it starts from (INSTALLER-MIGRATION 7.6, G9c-3).",
+  "go_only": {
+    "contract": "D65",
+    "reason": "the reference has no removal of a root on the TF card or in the userdata image"
+  },
+  "device": {
+    "profile": "u30air",
+    "linux_boot": "sd"
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "uninstall"
+          }
+        }
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "go": {
+    "kind": "protocol"
+  }
+}

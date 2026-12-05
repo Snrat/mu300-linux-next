@@ -28,8 +28,12 @@ func TestParseChoices(t *testing.T) {
 		c.Host != "10.0.0.1" || c.ShrinkStrategy != "format" || c.RepairBoot || len(c.Extensions) != 1 || !c.AllowUnsignedExtensions {
 		t.Fatalf("%+v %v", c, err)
 	}
-	if c, err := ParseChoices(decoded(t, `{"method": "tf"}`)); err != nil || c.Size() != 4 || !c.Grows() {
+	if c, err := ParseChoices(decoded(t, `{"method": "tf"}`)); err != nil || c.Size() != 4 || !c.Grows() || c.EraseCard != nil {
 		t.Fatalf("defaults: %+v %v", c, err)
+	}
+	// a removal's decision about the TF card, kept also when it is false (G9c-3)
+	if c, err := ParseChoices(decoded(t, `{"method": "uninstall", "erase_card": false}`)); err != nil || c.EraseCard == nil || *c.EraseCard {
+		t.Fatalf("erase_card: %+v %v", c, err)
 	}
 	for text, want := range map[string]string{
 		`{"size_gib": 4}`:                                        "'method'",
@@ -45,6 +49,8 @@ func TestParseChoices(t *testing.T) {
 		`{"method": "part", "extensions": "a.zip"}`:              "extensions must list",
 		`{"method": "part", "allow_unsigned_extensions": false}`: "accepts only true",
 		`{"method": "part", "reset_android": true}`:              "Unknown choice / 未知的选项: reset_android",
+		`{"method": "uninstall", "erase_card": "yes"}`:           "erase_card must be true or false",
+		`{"method": "tf", "erase_card": true}`:                   "erase_card applies to a removal only",
 	} {
 		_, err := ParseChoices(decoded(t, text))
 		if err == nil || !strings.Contains(err.Error(), want) {

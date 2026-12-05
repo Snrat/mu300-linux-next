@@ -11,7 +11,7 @@ import (
 
 // Choices are what the user chose for an operation: the plan request's "choices", kept in the record.
 // A text option is "" and a switch false while it is not chosen, and the record then leaves it out; only
-// grow, which is on unless switched off, keeps an explicit false.
+// grow, which is on unless switched off, and erase_card, a decision once made, keep an explicit false.
 type Choices struct {
 	// AllowUnsignedExtensions accepts unsigned extension packages (D29).
 	AllowUnsignedExtensions bool `json:"allow_unsigned_extensions,omitempty"`
@@ -19,6 +19,9 @@ type Choices struct {
 	APN string `json:"apn,omitempty"`
 	// Extensions are the extension package files the image gets (D29).
 	Extensions []string `json:"extensions,omitempty"`
+	// EraseCard is nil until the user chose, for a removal whose root is on the TF card, whether the card
+	// is erased too (INSTALLER-MIGRATION 7.6, G9c-3); erasing it is confirmed with ERASE (D3).
+	EraseCard *bool `json:"erase_card,omitempty"`
 	// Grow is nil (on) unless the user chose whether OpenWrt grows its filesystem over the partition.
 	Grow *bool `json:"grow,omitempty"`
 	// Host is the address of the installed OpenWrt, when the user gave one.
@@ -76,7 +79,14 @@ func (c Choices) Check() error {
 			return errExtensions()
 		}
 	}
+	if c.EraseCard != nil && c.Method != "uninstall" {
+		return errEraseCard()
+	}
 	return nil
+}
+
+func errEraseCard() error {
+	return fault.New(fault.Invalid, "erase_card applies to a removal only / erase_card 只用于卸载")
 }
 
 // ParseChoices is the Choices of a decoded JSON object (numbers as json.Number), checked as a whole: an
@@ -115,7 +125,7 @@ func ParseChoices(v any) (Choices, error) {
 			default:
 				c.ShrinkStrategy = text
 			}
-		case "wipe", "repair_boot", "grow":
+		case "wipe", "repair_boot", "grow", "erase_card":
 			flag, ok := value.(bool)
 			if !ok {
 				return Choices{}, fault.New(fault.Invalid, "%s must be true or false / %s 必须是 true 或 false", key, key)
@@ -125,6 +135,8 @@ func ParseChoices(v any) (Choices, error) {
 				c.Wipe = flag
 			case "repair_boot":
 				c.RepairBoot = flag
+			case "erase_card":
+				c.EraseCard = &flag
 			default:
 				c.Grow = &flag
 			}
@@ -157,6 +169,9 @@ func ParseChoices(v any) (Choices, error) {
 		default:
 			return Choices{}, fault.New(fault.Invalid, "Unknown choice / 未知的选项: %s", key)
 		}
+	}
+	if c.EraseCard != nil && c.Method != "uninstall" {
+		return Choices{}, errEraseCard()
 	}
 	return c, nil
 }

@@ -337,6 +337,69 @@ func TestThirdPartyRemovalNeedsMigrateThenErase(t *testing.T) {
 	h.screen(ScreenPlan)
 }
 
+// A removal whose root is on the TF card asks whether the card is kept or erased; the choice goes back with
+// the same plan request, and an erase is confirmed with ERASE on the plan (G9c-3, D3).
+func TestTFRemovalKeepsOrErasesTheCard(t *testing.T) {
+	where := &removal.Container{Kind: "tf", Name: "/dev/block/mmcblk1p1", Bytes: 8 << 30}
+	systems := []txn.SystemProof{{Directory: "/openwrt", Name: "OpenWrt", ID: "openwrt", Version: "25.12.6"}}
+	for _, erase := range []bool{false, true} {
+		f := newFake()
+		plan := &txn.Plan{Method: "uninstall", Target: where.Name, OpenWrtBytes: where.Bytes, AndroidBytes: 20 << 30,
+			Container: "tf", EraseCard: erase}
+		f.planned = []*service.Planned{{Confirm: &service.Confirmation{Kind: "tf_card", Container: where, Systems: systems}},
+			{Record: planRecord("rec1", "uninstall", plan)}}
+		h := newHarness(t, f)
+		h.act("purpose:uninstall")
+		h.act("plan")
+		if h.m.Dialog() != "card" {
+			t.Fatalf("dialog %q", h.m.Dialog())
+		}
+		h.cannot("question-accept", "plan", "back", "home")
+		action := "card-keep"
+		if erase {
+			action = "card-erase"
+		}
+		h.act(action)
+		if len(f.planReqs) != 2 || f.planReqs[0].Choices.EraseCard != nil || f.planReqs[1].Choices.EraseCard == nil ||
+			*f.planReqs[1].Choices.EraseCard != erase {
+			t.Fatalf("plan requests %+v", f.planReqs)
+		}
+		h.screen(ScreenPlan)
+		want := map[bool]string{false: "yes", true: "ERASE"}[erase]
+		if h.m.Word != want || len(h.m.Lines) != 3 || !strings.Contains(h.m.Lines[0], "/dev/block/mmcblk1p1") {
+			t.Fatalf("erase %v: word %q, lines %q", erase, h.m.Word, h.m.Lines)
+		}
+	}
+	// cancelled: nothing planned again, nothing written
+	f := newFake()
+	f.planned = []*service.Planned{{Confirm: &service.Confirmation{Kind: "tf_card", Container: where, Systems: systems}}}
+	h := newHarness(t, f)
+	h.act("purpose:uninstall")
+	h.act("plan")
+	h.act("question-cancel")
+	h.banner("info", "nothing was written")
+	if h.m.Dialog() != "" || len(f.planReqs) != 1 {
+		t.Fatalf("dialog %q, plans %d", h.m.Dialog(), len(f.planReqs))
+	}
+}
+
+// A removal of the userdata image says the image is deleted and nothing restarts (G9c-3).
+func TestImageRemovalPlan(t *testing.T) {
+	f := newFake()
+	plan := &txn.Plan{Method: "uninstall", Target: "/data/mu300linux/openwrt.ext4", OpenWrtBytes: 2 << 30,
+		AndroidBytes: 20 << 30, Container: "image", Leftovers: []txn.Leftover{{Kind: "module", Path: "mu300_linux_switch"}}}
+	f.planned = []*service.Planned{{Record: planRecord("rec1", "uninstall", plan)}}
+	h := newHarness(t, f)
+	h.act("purpose:uninstall")
+	h.act("plan")
+	h.screen(ScreenPlan)
+	text := strings.Join(h.m.Lines, " | ")
+	if h.m.Word != "yes" || len(h.m.Lines) != 4 || !strings.Contains(text, "openwrt.ext4") ||
+		strings.Contains(text, h.m.Lang.T("plan.restarts")) || !strings.Contains(text, "mu300_linux_switch") {
+		t.Fatalf("word %q, lines %q", h.m.Word, h.m.Lines)
+	}
+}
+
 func TestMainEntriesNeverFormatAndroid(t *testing.T) {
 	f := newFake()
 	f.planned = []*service.Planned{{Confirm: &service.Confirmation{Kind: "format_android", Reason: "encrypted userdata"}}}

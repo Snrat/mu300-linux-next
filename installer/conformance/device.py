@@ -1151,6 +1151,30 @@ def build(directory, spec):
         write(card_dir / 'mmcblk1p1' / 'uevent', 'MAJOR=179\nMINOR=129\nDEVNAME=mmcblk1p1\nDEVTYPE=partition\nPARTN=1\n')
         link(root / 'sys/class/block/mmcblk1p1', '../../' + SD_HOST + '/block/mmcblk1/mmcblk1p1')
         sparse(block / 'mmcblk1p1', (card - 2048) * SECTOR)
+        installed = tf.get('root')
+        if installed is not None:
+            # an installation on the card (INSTALLER-MIGRATION 7.6, G9c-3): its ext4 over the whole partition, with
+            # this project's markers for a TF installation (desktop-mode sd) unless the scenario's files replace them;
+            # the partition idle (its node, no holders, not mounted)
+            files = {'openwrt/etc/mu300/desktop-mode': 'sd' + chr(10), **installed.get('files', {})}
+            openwrt_root(block / 'mmcblk1p1', (card - 2048) * SECTOR // 4096, serial, files, installed.get('links'),
+                         installed.get('label', 'mu300sd'), installed.get('defaults', True))
+            write(card_dir / 'mmcblk1p1' / 'dev', '179:129' + chr(10))
+            (card_dir / 'mmcblk1p1' / 'holders').mkdir(parents=True, exist_ok=True)
+            write(root / 'proc/self/mountinfo', '30 1 253:45 / /data rw,nosuid,nodev - f2fs /dev/block/dm-45 rw' + chr(10))
+    image = spec.get('image')
+    if image is not None:
+        # this project's userdata image (INSTALLER-MIGRATION 2.1, A4): an ext4 file labelled mu300root with the
+        # markers of a data-image installation, and the copy of an earlier one a reinstallation keeps
+        path = root / 'data/mu300linux/openwrt.ext4'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        size = image.get('bytes', 2 << 30)
+        sparse(path, size)
+        files = {'openwrt/etc/mu300/desktop-mode': 'data-image' + chr(10), **image.get('files', {})}
+        openwrt_root(path, size // 4096, serial, files, None, 'mu300root', True)
+        if image.get('backup'):
+            sparse(root / 'data/mu300linux/openwrt.ext4.backup', 1 << 20, b'an earlier image' + bytes([10]))
+        write(root / 'proc/self/mountinfo', '30 1 253:45 / /data rw,nosuid,nodev - f2fs /dev/block/dm-45 rw' + chr(10))
     userdata = next(n for n, (name, _, _) in enumerate(partitions, 1) if name == 'userdata')
     userdata_size = next(size for name, _, size in partitions if name == 'userdata')
     source = '/dev/block/dm-45' if encryption == 'fbe' else f'/dev/block/mmcblk0p{userdata}'

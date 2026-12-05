@@ -86,6 +86,7 @@ func FindLeftovers(c *adb.Client) ([]txn.Leftover, error) {
 // gets Magisk's remove marker, a regular file is removed, the mount point only while empty and unmounted.
 func CleanupScript(leftovers []txn.Leftover) string {
 	var parts []string
+	installerFolder := false
 	for _, l := range leftovers {
 		switch l.Kind {
 		case "module":
@@ -94,10 +95,15 @@ func CleanupScript(leftovers []txn.Leftover) string {
 		case "file":
 			f := sh.Quote(l.Path)
 			parts = append(parts, "{ [ ! -f "+f+" ] || [ -L "+f+" ] || rm -f "+f+"; }")
+			installerFolder = installerFolder || strings.HasPrefix(l.Path, "/data/mu300linux/")
 		case "dir":
 			d := sh.Quote(l.Path)
 			parts = append(parts, "{ grep -q \" "+l.Path+" \" /proc/mounts || rmdir "+d+" 2>/dev/null || true; }")
 		}
+	}
+	if installerFolder {
+		// this project's installer folder, once nothing is left in it (a userdata image goes with its own route)
+		parts = append(parts, "{ rmdir /data/mu300linux 2>/dev/null || true; }")
 	}
 	return "set -e; " + strings.Join(parts, "; ")
 }

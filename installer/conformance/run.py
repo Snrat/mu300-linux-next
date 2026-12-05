@@ -709,6 +709,11 @@ def run_one(name, scenario_path, root, bundle, fakeadb, reference, check=False, 
     # partitions whose final bytes are compared whole (a misc selection, a boot that must stay unchanged)
     content += [{'kind': 'partition', 'partition': p, 'sha256': hashlib.sha256(
         (device_dir / 'root/dev/block/by-name' / p).read_bytes()).hexdigest()} for p in scenario.get('partition_hash', [])]
+    # block nodes whose first 64 MiB are compared (a TF card kept as it was, or erased; G9c-3)
+    for node in scenario.get('block_head_hash', []):
+        with (device_dir / 'root/dev/block' / node).open('rb') as stream:
+            head = stream.read(64 << 20)
+        content.append({'kind': 'block-head', 'node': node, 'sha256': hashlib.sha256(head).hexdigest()})
     # device paths whose presence afterwards is compared (an earlier installer's leftovers, G9c-1)
     content += [{'kind': 'device-path', 'path': p, 'exists': os.path.lexists(device_dir / 'root' / p.lstrip('/'))}
                 for p in scenario.get('device_paths', [])]

@@ -411,6 +411,10 @@ func (s *Service) execute(ctx *txn.Context) {
 			return x.run()
 		}
 		if method == "uninstall" {
+			if r.Uninstall != nil && r.Uninstall.Outside != nil {
+				// a root outside the partition table: removed from Android, no maintenance boot (G9c-3)
+				return s.removeOutside(ctx)
+			}
 			u, err := s.newUninstaller(ctx)
 			if err != nil {
 				return err

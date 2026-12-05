@@ -110,3 +110,17 @@ func TestLeftoverScripts(t *testing.T) {
 		t.Fatalf("a second run: %v: %s", err, out)
 	}
 }
+
+// The installer's folder /data/mu300linux goes only once a cleanup removed files in it, and only if empty.
+func TestCleanupInstallerFolder(t *testing.T) {
+	inside := CleanupScript([]txn.Leftover{{Kind: "file", Path: "/data/mu300linux/part-install.conf"}})
+	if !strings.HasSuffix(inside, "{ rmdir /data/mu300linux 2>/dev/null || true; }") {
+		t.Errorf("a file in the folder: %s", inside)
+	}
+	for _, other := range [][]txn.Leftover{{{Kind: "module", Path: "mu300_linux_switch"}},
+		{{Kind: "file", Path: "/data/adb/mu300-install.conf"}}} {
+		if script := CleanupScript(other); strings.Contains(script, "rmdir /data/mu300linux") {
+			t.Errorf("%v: %s", other, script)
+		}
+	}
+}

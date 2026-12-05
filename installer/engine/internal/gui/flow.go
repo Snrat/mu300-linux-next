@@ -270,7 +270,8 @@ func (m *Model) planned(req service.PlanRequest, planned *service.Planned, err e
 			return
 		}
 		if m.Mode == "uninstall" && (confirm.Kind == "migrate_third_party" && req.MigrateToken == "" ||
-			confirm.Kind == "erase_systems" && req.SystemsToken == "") {
+			confirm.Kind == "erase_systems" && req.SystemsToken == "" ||
+			confirm.Kind == "tf_card" && req.Choices.EraseCard == nil) {
 			// a third-party installation is removed only with a typed MIGRATE, systems other than OpenWrt
 			// only with ERASE (INSTALLER-MIGRATION 7.6); a question asked again after its answer is refused
 			m.Question, m.QuestionTyped, m.pendingPlan = confirm, "", &req
@@ -317,6 +318,18 @@ func (m *Model) acceptModel() {
 	req := *m.pendingPlan
 	req.ModelConfirmed, req.ModelToken = true, m.ModelPrompt.Token
 	m.ModelPrompt, m.pendingPlan, m.ModelTyped = nil, nil, ""
+	m.do(func() func() {
+		planned, err := m.B.Plan(req)
+		return func() { m.planned(req, planned, err) }
+	})
+}
+
+// answerCard sends the plan request again with the choice for a root on the TF card: kept as it is, or
+// erased (then confirmed with ERASE on the plan, D3).
+func (m *Model) answerCard(erase bool) {
+	req := *m.pendingPlan
+	req.Choices.EraseCard = &erase
+	m.Question, m.pendingPlan, m.QuestionTyped = nil, nil, ""
 	m.do(func() func() {
 		planned, err := m.B.Plan(req)
 		return func() { m.planned(req, planned, err) }

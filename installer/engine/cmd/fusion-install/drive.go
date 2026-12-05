@@ -38,18 +38,21 @@ const reconnectEvery = 20 * time.Second
 
 // stageTitles are the driver's stage lines; other stages show their name.
 var stageTitles = map[string]string{
-	"backup":            "Backing up partitions / 备份分区",
-	"online_shrink":     "Shrinking Android data while Android runs / Android 运行中在线缩小数据分区",
-	"root_ready":        "Checking the reclaimed space / 检查腾出的空间",
-	"prepare":           "Preparing the installation / 准备安装",
-	"transfer_install":  "Writing and verifying OpenWrt / 写入并校验 OpenWrt",
-	"openwrt_boot":      "Waiting for OpenWrt to start / 等待 OpenWrt 启动",
-	"verify_capacity":   "Verifying OpenWrt / 校验 OpenWrt",
-	"uninstall_prepare": "Preparing the removal / 准备卸载",
-	"uninstall_offline": "Device restarts for the offline removal / 设备重启进行离线卸载",
-	"android_boot":      "Waiting for Android to start / 等待 Android 启动",
-	"verify_android":    "Verifying Android / 校验 Android",
-	"complete":          "Done / 完成",
+	"backup":                 "Backing up partitions / 备份分区",
+	"online_shrink":          "Shrinking Android data while Android runs / Android 运行中在线缩小数据分区",
+	"root_ready":             "Checking the reclaimed space / 检查腾出的空间",
+	"prepare":                "Preparing the installation / 准备安装",
+	"transfer_install":       "Writing and verifying OpenWrt / 写入并校验 OpenWrt",
+	"openwrt_boot":           "Waiting for OpenWrt to start / 等待 OpenWrt 启动",
+	"verify_capacity":        "Verifying OpenWrt / 校验 OpenWrt",
+	"uninstall_prepare":      "Preparing the removal / 准备卸载",
+	"uninstall_check":        "Checking the installation again / 再次核对安装",
+	"uninstall_restore_boot": "Restoring Android's boot / 恢复 Android 启动",
+	"uninstall_clear":        "Deleting the userdata image or erasing the TF card / 删除 userdata 镜像或清空 TF 卡",
+	"uninstall_offline":      "Device restarts for the offline removal / 设备重启进行离线卸载",
+	"android_boot":           "Waiting for Android to start / 等待 Android 启动",
+	"verify_android":         "Verifying Android / 校验 Android",
+	"complete":               "Done / 完成",
 }
 
 // driverError is a refusal of the driver (exit 1); nothing was written unless it says so.
@@ -222,6 +225,9 @@ func (d *driver) chooseDevice(serial, address string) (string, error) {
 // summary is the plan's lines for the confirmation.
 func summary(method string, device probe.Device, plan *txn.Plan) []string {
 	before := device.UserdataBytes
+	if method == "uninstall" && plan.Container != "" {
+		return outsideSummary(plan)
+	}
 	if method == "uninstall" {
 		previous := before
 		if plan.PreviousAndroidBytes != nil {
@@ -252,6 +258,35 @@ func summary(method string, device probe.Device, plan *txn.Plan) []string {
 		lines = append(lines, fmt.Sprintf("Android data is kept; its partition stays %s / 保留 Android 数据", size(before)))
 	}
 	return append(lines, "Android restarts once, then you restart the device into OpenWrt / Android 会重启一次，之后重启进入 OpenWrt")
+}
+
+// outsideSummary is the plan's lines of a removal whose root is on the TF card or in the userdata image
+// (G9c-3): nothing restarts, Android's boot and boot selection come back, and the image goes or the card is
+// kept or erased.
+func outsideSummary(plan *txn.Plan) []string {
+	var lines []string
+	switch {
+	case plan.Container == "image":
+		lines = append(lines, fmt.Sprintf("Delete the userdata image %v (%s) / 删除 userdata 镜像", plan.Target, size(plan.OpenWrtBytes)))
+	case plan.EraseCard:
+		lines = append(lines, fmt.Sprintf("Erase the TF card's installation %v (%s); Android then offers to format the card / "+
+			"清空 TF 卡上的安装，之后 Android 会提示格式化这张卡", plan.Target, size(plan.OpenWrtBytes)))
+	default:
+		lines = append(lines, fmt.Sprintf("Keep the TF card %v as it is; it no longer starts / 保留 TF 卡原样，它不会再被启动",
+			plan.Target))
+	}
+	lines = append(lines, "The Linux slot gets Android's boot back and Android stays the default; Android's data is not changed / "+
+		"Linux 槽恢复为 Android 的启动镜像，默认启动 Android；Android 数据不变",
+		"Done from Android; the device does not restart / 在 Android 里完成，设备不重启")
+	for _, left := range plan.Leftovers {
+		if left.Kind == "module" {
+			lines = append(lines, fmt.Sprintf("Mark the old Magisk module %s for removal / 标记旧的 Magisk 模块 %s，Magisk 下次启动时删除",
+				left.Path, left.Path))
+		} else {
+			lines = append(lines, fmt.Sprintf("Remove %s, left by an earlier installer / 删除旧安装器留下的 %s", left.Path, left.Path))
+		}
+	}
+	return lines
 }
 
 // refusal says why a plan that needs another confirmation is not carried out here.
@@ -347,12 +382,43 @@ func (d *driver) plan(serial string, choices txn.Choices) (*service.Planned, err
 				return nil, err
 			}
 			req.SystemsToken = confirm.Token
+		case confirm.Kind == "tf_card" && req.Choices.EraseCard == nil:
+			erase, err := d.tfCard(confirm)
+			if err != nil {
+				return nil, err
+			}
+			req.Choices.EraseCard = &erase
 		default:
 			return planned, nil
 		}
 		planned, err = d.svc.Plan(req)
 	}
 	return planned, err
+}
+
+// tfCard shows an installation on the TF card and takes FUSION_ANS_TF_CARD: keep the card as it is (the
+// default) or erase it; erasing is confirmed with ERASE on the plan (D3).
+func (d *driver) tfCard(confirm *service.Confirmation) (bool, error) {
+	where := confirm.Container
+	if where == nil {
+		return false, refuse("The plan names no TF card / 计划没有给出 TF 卡")
+	}
+	d.out.say("The installation is on the TF card %s (%s); the removal gives the Linux slot Android's boot back. "+
+		"The card can be kept as it is, or erased / 安装在 TF 卡 %s 上：卸载会把 Linux 槽恢复为 Android 的启动镜像，TF 卡可以原样保留，也可以清空:",
+		where.Name, size(where.Bytes), where.Name)
+	d.out.event("info", map[string]any{"key": "container", "value": where})
+	d.systems(confirm)
+	answer, err := d.ask.Ask("FUSION_ANS_TF_CARD", "TF card: keep or erase / TF 卡保留（keep）还是清空（erase） [keep]: ", "keep")
+	if err != nil {
+		return false, err
+	}
+	switch strings.TrimSpace(answer) {
+	case "", "keep":
+		return false, nil
+	case "erase":
+		return true, nil
+	}
+	return false, &questions.Unanswered{Name: "FUSION_ANS_TF_CARD", Message: "Answer keep or erase / 请回答 keep 或 erase"}
 }
 
 // systems lists a removal's systems.
@@ -370,8 +436,11 @@ func (d *driver) migrate(confirm *service.Confirmation) error {
 		return refuse("The plan names no third-party container / 计划没有给出第三方容器的位置")
 	}
 	place := "raw region of the disk / 磁盘裸区域"
-	if where.Kind == "partition" {
+	switch where.Kind {
+	case "partition":
 		place = "partition / 分区 " + where.Name
+	case "tf":
+		place = "TF card / TF 卡 " + where.Name
 	}
 	d.out.say("A third-party installation was recognized; this removal deletes it and does not keep its settings. " +
 		"Install Fusion afterwards as a new installation / 识别到第三方安装：卸载会删除它，不保留旧配置，之后按全新安装装 Fusion:")
@@ -463,7 +532,12 @@ func (d *driver) operate(method string, o options) (int, error) {
 		return 0, refuse("The backend planned to format Android data; not accepted, nothing was written / " +
 			"计划会格式化 Android 数据，已拒绝，设备未做改动")
 	}
-	return d.run(serial, device, planned.Record, summary(method, device, steps), "yes")
+	word := "yes"
+	if steps.EraseCard {
+		// erasing the TF card is confirmed with ERASE (D3)
+		word = "ERASE"
+	}
+	return d.run(serial, device, planned.Record, summary(method, device, steps), word)
 }
 
 // size is the OpenWrt partition's size in GiB for --install and --part alike (D54): --size when given,

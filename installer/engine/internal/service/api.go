@@ -90,6 +90,15 @@ func (c *Confirmation) MarshalJSON() ([]byte, error) {
 			Model      string             `json:"model"`
 			SerialHint string             `json:"serial_hint"`
 		}{c.Kind, c.Container, c.Systems, c.Token, c.Model, c.SerialHint}
+	case "tf_card":
+		// a choice, not a confirmation: the plan request is sent again with erase_card (G9c-3)
+		v = struct {
+			Kind       string             `json:"confirmation_required"`
+			Container  *removal.Container `json:"container"`
+			Systems    []txn.SystemProof  `json:"systems"`
+			Model      string             `json:"model"`
+			SerialHint string             `json:"serial_hint"`
+		}{c.Kind, c.Container, c.Systems, c.Model, c.SerialHint}
 	case "erase_systems":
 		v = struct {
 			Kind       string            `json:"confirmation_required"`

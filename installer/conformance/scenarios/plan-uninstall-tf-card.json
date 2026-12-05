@@ -1,0 +1,59 @@
+{
+  "mode": "--uninstall",
+  "comment": "The plan of a removal whose root is on the TF card asks first whether the card is kept or erased (the tf_card choice, no token); with erase_card true, the card's systems other than OpenWrt need ERASE (upstream's SD installation with an Ubuntu beside OpenWrt). (INSTALLER-MIGRATION 7.6, G9c-3).",
+  "go_only": {
+    "contract": "D65",
+    "reason": "the reference has no removal of a root on the TF card or in the userdata image"
+  },
+  "device": {
+    "profile": "u30air",
+    "linux_boot": "upstream",
+    "bootchain_synced": true,
+    "tf": {
+      "sectors": 4194304,
+      "root": {
+        "files": {
+          "ubuntu/etc/os-release": "NAME=\"Ubuntu\"\nID=ubuntu\nVERSION_ID=\"24.04\"\n"
+        }
+      }
+    }
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "uninstall"
+          }
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "uninstall",
+            "erase_card": true
+          }
+        }
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "go": {
+    "kind": "protocol"
+  }
+}

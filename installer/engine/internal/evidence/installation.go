@@ -43,13 +43,57 @@ func digest(data []byte) string { s := sha256.Sum256(data); return hex.EncodeToS
 var openwrtIdentity = regexp.MustCompile(`(?m)^DISTRIB_ID=['"]OpenWrt['"]$`)
 var backupRead = regexp.MustCompile(`^dd if=/dev/block/by-name/boot_[ab] bs=(\d+)(?: skip=(\d+))? count=(\d+) 2>/dev/null$`)
 
+// cardNode is a TF card's kernel node: the card or its first partition (probe's TF).
+var cardNode = regexp.MustCompile(`^mmcblk[0-9]+(?:p1)?$`)
+
+// ImagePath is this project's userdata image (INSTALLER-MIGRATION 2.1, A4), and ImageBackup the copy of
+// an earlier one its reinstallation keeps.
+const (
+	ImagePath   = "/data/mu300linux/openwrt.ext4"
+	ImageBackup = ImagePath + ".backup"
+)
+
+// target is what a proof reads: a partition or a raw region of the disk (root), or a root outside the
+// partition table (outside: the TF card's node, or the userdata image's file).
+type target struct {
+	root     Root
+	outside  *txn.Outside
+	region   bool
+	node     string // the partition, the disk of a region, the card; "" for the image
+	disk     string
+	capacity int64
+}
+
+// card reports a root on the TF card, image one in the userdata image.
+func (t target) card() bool  { return t.outside != nil && t.outside.Kind == "tf" }
+func (t target) image() bool { return t.outside != nil && t.outside.Kind == "image" }
+
+// source is the file a read of the root opens.
+func (t target) source() string {
+	if t.image() {
+		return t.outside.Path
+	}
+	return "/dev/block/" + t.node
+}
+
 // Inspect is install_evidence.inspect_installation: fresh, device-bound proof of a completed OpenWrt
 // installation in ROOT (both GPT copies already validated by the caller): the partition idle, the
 // installed Linux boot in the other slot with a completed internal-partition route, and the system's
 // marker files in its ext4. Any doubt is RecoveryRequired; nothing is changed, except that a pending
 // journal of a proven installation is replayed when Recovery is given.
 func (in Installation) Inspect(root Root) (*txn.InstallationProof, error) {
-	proof, err := in.inspect(root)
+	return checked(in.inspect(root))
+}
+
+// InspectOutside is Inspect for a root outside the disk's partition table (INSTALLER-MIGRATION 7.6, G9c-3):
+// this project's or upstream's installation on the TF card (or a third party's, OpenF50's openf50sd), or
+// this project's userdata image. The card or the image must be idle, and the other slot's Linux boot must
+// be the one that starts from it.
+func (in Installation) InspectOutside(o txn.Outside) (*txn.InstallationProof, error) {
+	return checked(in.inspectOutside(o))
+}
+
+func checked(proof *txn.InstallationProof, err error) (*txn.InstallationProof, error) {
 	if err == nil {
 		return proof, nil
 	}
@@ -61,7 +105,7 @@ func (in Installation) Inspect(root Root) (*txn.InstallationProof, error) {
 }
 
 func (in Installation) inspect(root Root) (*txn.InstallationProof, error) {
-	c, s := in.Client, in.Storage
+	s := in.Storage
 	disk, err := storage.DiskNode(s.String("NODE"))
 	if err != nil {
 		return nil, err
@@ -92,18 +136,78 @@ func (in Installation) inspect(root Root) (*txn.InstallationProof, error) {
 	// Android must not have the target mounted or mapped; only metadata of this partition is read
 	script := IdleScript(disk)
 	if !region {
-		script = "set -e; n=" + node + "; h=$(ls -A /sys/class/block/$n/holders); " +
-			"d=$(cat /sys/class/block/$n/dev); " +
-			"m=$(awk -v n=\"$d\" '$3==n {print \"BUSY\"}' /proc/self/mountinfo); " +
-			"if [ -z \"$h$m\" ]; then echo IDLE; else echo BUSY; fi"
+		script = partitionIdle(node)
 	}
-	idle, err := c.Shell(script, true, adb.DefaultTimeout)
-	if err != nil {
+	if err := in.idle(script); err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(idle) != "IDLE" {
-		return nil, fault.New(fault.Invalid, "OpenWrt partition is mounted or mapped / OpenWrt 分区仍被挂载或映射，请先释放占用")
+	return in.prove(target{root: root, region: region, node: node, disk: disk, capacity: capacity})
+}
+
+func (in Installation) inspectOutside(o txn.Outside) (*txn.InstallationProof, error) {
+	if in.Native {
+		return nil, Unsupported("Removing a TF or userdata-image installation on U30 Pro / F50 Pro is not supported yet / 暂不支持卸载 U30 Pro / F50 Pro 上的 TF 或 userdata 镜像安装")
 	}
+	t := target{outside: &o, capacity: o.Bytes}
+	if o.Bytes <= 0 || o.Bytes%512 != 0 {
+		return nil, fault.New(fault.Invalid, "Invalid OpenWrt container size")
+	}
+	switch o.Kind {
+	case "tf":
+		t.node = strings.TrimPrefix(o.Path, "/dev/block/")
+		if !strings.HasPrefix(o.Path, "/dev/block/") || !cardNode.MatchString(t.node) {
+			return nil, fault.New(fault.Invalid, "Unsupported TF card node")
+		}
+		if err := in.idle(partitionIdle(t.node)); err != nil {
+			return nil, err
+		}
+	case "image":
+		if o.Path != ImagePath {
+			return nil, fault.New(fault.Invalid, "Unsupported userdata image")
+		}
+		if err := in.idle(ImageIdleScript(o.Path, o.Bytes)); err != nil {
+			return nil, err
+		}
+	default:
+		return nil, fault.New(fault.Invalid, "Unsupported OpenWrt container")
+	}
+	return in.prove(t)
+}
+
+// BlockIdleScript prints IDLE when nothing holds the block NODE and it is not mounted.
+func BlockIdleScript(node string) string { return partitionIdle(node) }
+
+// partitionIdle prints IDLE when nothing holds the block NODE and it is not mounted.
+func partitionIdle(node string) string {
+	return "set -e; n=" + node + "; h=$(ls -A /sys/class/block/$n/holders); " +
+		"d=$(cat /sys/class/block/$n/dev); " +
+		"m=$(awk -v n=\"$d\" '$3==n {print \"BUSY\"}' /proc/self/mountinfo); " +
+		"if [ -z \"$h$m\" ]; then echo IDLE; else echo BUSY; fi"
+}
+
+// ImageIdleScript prints IDLE when the userdata image PATH is a regular file of SIZE bytes that no loop
+// device is backed by.
+func ImageIdleScript(path string, size int64) string {
+	return "set -e; f=" + path + "; [ -f \"$f\" ] && [ ! -L \"$f\" ]; " +
+		"[ \"$(stat -c %s \"$f\")\" = " + strconv.FormatInt(size, 10) + " ]; " +
+		"for b in /sys/class/block/loop*/loop/backing_file; do [ -r \"$b\" ] || continue; " +
+		"case \"$(cat \"$b\")\" in \"$f\"|\"$f (deleted)\") echo BUSY; exit 0;; esac; done; echo IDLE"
+}
+
+func (in Installation) idle(script string) error {
+	idle, err := in.Client.Shell(script, true, adb.DefaultTimeout)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(idle) != "IDLE" {
+		return fault.New(fault.Invalid, "OpenWrt partition is mounted or mapped / OpenWrt 分区仍被挂载或映射，请先释放占用")
+	}
+	return nil
+}
+
+func (in Installation) prove(t target) (*txn.InstallationProof, error) {
+	c, s := in.Client, in.Storage
+	root, region, capacity := t.root, t.region, t.capacity
 	slot := strings.TrimPrefix(in.Slot, "_")
 	other := "b"
 	if slot == "b" {
@@ -133,7 +237,7 @@ func (in Installation) inspect(root Root) (*txn.InstallationProof, error) {
 			return in.BootBackup[from:to], nil
 		}
 	}
-	native := in.Native && !region
+	native := in.Native && !region && t.outside == nil
 	info, err := boot.InspectLinux(readBoot, bootSize, "mu300", other, native)
 	if err != nil {
 		return nil, err
@@ -187,6 +291,9 @@ func (in Installation) inspect(root Root) (*txn.InstallationProof, error) {
 		bytes.Contains(init, []byte("is_mu300root()")) && bytes.Contains(init, []byte("find_root_offset()")):
 		// upstream MU300's boot: its device segment without this project's root mode (INSTALLER-MIGRATION
 		// 7.6); this project's desktop boots keep upstream's two functions in their init (6.3)
+		if t.image() {
+			return nil, fault.New(fault.Invalid, "Upstream's boot does not start a userdata image / 上游的启动镜像不从 userdata 镜像启动")
+		}
 		upstream, source = true, "upstream"
 		paths = []marker{{".mu300/boot-os", nil}}
 	case !present("etc/mu300-desktop-root-mode"):
@@ -198,19 +305,36 @@ func (in Installation) inspect(root Root) (*txn.InstallationProof, error) {
 		if !bytes.HasPrefix(init, []byte("#!")) {
 			return nil, Unsupported("The other slot's boot runs no Linux init script / 另一槽启动镜像的 init 不是 Linux 启动脚本")
 		}
+		if t.image() {
+			return nil, fault.New(fault.Invalid, "Another system's boot does not start this project's userdata image / 别的系统的启动镜像不从本项目的 userdata 镜像启动")
+		}
 		source = "third-party"
 	default:
-		// install-part boots keep their mode after a successful install; the root's markers tell them apart
+		// install-part boots keep their mode after a successful install; the root's markers tell them apart.
+		// A root outside the partition table has its own mode: sd for the TF card, data-image for the image
 		mode := string(trim(files["etc/mu300-desktop-root-mode"]))
 		_, preparing := files["etc/mu300-desktop-prepare"]
-		if mode != "part" && mode != "install-part" || preparing || !bytes.Contains(init, []byte("/etc/mu300-desktop-storage.sh")) {
+		storageInit := bytes.Contains(init, []byte("/etc/mu300-desktop-storage.sh"))
+		marked := "part"
+		switch {
+		case t.card():
+			marked = "sd"
+			if mode != marked || !storageInit {
+				return nil, fault.New(fault.Invalid, "Installed MU300 boot does not start from the TF card / 已安装的 MU300 启动镜像不从 TF 卡启动")
+			}
+		case t.image():
+			marked = "data-image"
+			if mode != marked || !storageInit {
+				return nil, fault.New(fault.Invalid, "Installed MU300 boot does not start the userdata image / 已安装的 MU300 启动镜像不从 userdata 镜像启动")
+			}
+		case mode != "part" && mode != "install-part" || preparing || !storageInit:
 			return nil, fault.New(fault.Invalid, "Installed MU300 boot has no completed internal-partition route / 已安装的 MU300 启动镜像未确认完成内置分区安装")
 		}
-		if s.String("ROOT_NAME") != "" {
+		if t.outside == nil && s.String("ROOT_NAME") != "" {
 			// this project's partition is named mu300root (or e5root); another container is not its own
 			return nil, fault.New(fault.Invalid, "This project's boot with another installation's partition / 本项目的启动镜像配的是别的分区")
 		}
-		paths = []marker{{"openwrt/etc/mu300/desktop-mode", []byte("part")}, {".mu300/boot-os", nil},
+		paths = []marker{{"openwrt/etc/mu300/desktop-mode", []byte(marked)}, {".mu300/boot-os", nil},
 			{"openwrt/etc/openwrt_release", nil}}
 	}
 	thirdParty := source == "third-party"
@@ -220,7 +344,7 @@ func (in Installation) inspect(root Root) (*txn.InstallationProof, error) {
 			base = root.Start * 512
 		}
 		begin, end := (base+offset)/512, (base+offset+length+511)/512
-		raw, err := c.Read(fmt.Sprintf("dd if=/dev/block/%s bs=512 skip=%d count=%d 2>/dev/null", node, begin, end-begin), -1)
+		raw, err := c.Read(fmt.Sprintf("dd if=%s bs=512 skip=%d count=%d 2>/dev/null", t.source(), begin, end-begin), -1)
 		if err != nil {
 			return nil, err
 		}
@@ -236,7 +360,7 @@ func (in Installation) inspect(root Root) (*txn.InstallationProof, error) {
 	if region && source == "fusion" {
 		return nil, fault.New(fault.Invalid, "Raw region boot does not implement the upstream layout")
 	}
-	if (region || thirdParty) && fs.FilesystemLimit() != capacity {
+	if (region || thirdParty && t.outside == nil) && fs.FilesystemLimit() != capacity {
 		return nil, fault.New(fault.Invalid, "Raw MU300 extent does not match its filesystem size / MU300 裸区域范围与文件系统容量不符")
 	}
 	label := string(bytes.TrimRight(fs.Super[120:136], "\x00"))
@@ -248,14 +372,19 @@ func (in Installation) inspect(root Root) (*txn.InstallationProof, error) {
 			return nil, Unsupported("The other slot's Linux boot does not name the container's label / 另一槽的 Linux 启动镜像没有引用容器的标签: %s", label)
 		}
 	}
+	// the label each boot looks for: mu300sd on the TF card (this project's and upstream's), mu300root in the
+	// userdata image; an internal partition's is not checked (its GPT entry is the evidence)
+	if t.card() && !thirdParty && label != "mu300sd" || t.image() && label != "mu300root" {
+		return nil, fault.New(fault.Invalid, "The container's ext4 label is not the installation's / 容器的 ext4 标签与安装不符: %s", label)
+	}
 	os := ""
 	if upstream {
-		if !region {
+		if !region && t.outside == nil {
 			space, err := in.ReadGPT()
 			if err != nil {
 				return nil, err
 			}
-			found, err := Headers(c, disk, space)
+			found, err := Headers(c, t.disk, space)
 			if err != nil {
 				return nil, err
 			}
@@ -263,7 +392,7 @@ func (in Installation) inspect(root Root) (*txn.InstallationProof, error) {
 				return nil, fault.New(fault.Invalid, "Both an upstream raw root and a GPT root exist / 同时存在上游裸区域系统和 GPT 系统，不能自动选择卸载目标")
 			}
 		}
-		if label != "mu300root" {
+		if label != "mu300root" && !t.card() {
 			return nil, fault.New(fault.Invalid, "Upstream ext4 label is not exactly mu300root")
 		}
 		value, err := fs.File(".mu300/boot-os", 4096)
@@ -311,7 +440,7 @@ func (in Installation) inspect(root Root) (*txn.InstallationProof, error) {
 		markers[m.path] = digest(value)
 	}
 	if fs.NeedsRecovery {
-		return in.replayJournal(root, region, node, disk, capacity, fs, read)
+		return in.replayJournal(t, fs, read)
 	}
 	// every system the root holds is listed (its markers' blocks are read already); the booted one must be
 	// among them
@@ -363,6 +492,10 @@ func (in Installation) inspect(root Root) (*txn.InstallationProof, error) {
 	if thirdParty {
 		proof.Label, proof.MarkerDirs = label, marked
 	}
+	if t.outside != nil {
+		where := *t.outside
+		proof.Outside = &where
+	}
 	if region {
 		// upstream's leftover header inside this region's filesystem (INSTALLER-MIGRATION 7.6, M2)
 		proof.LeftoverHeader = s.Int("ROOT_LEFTOVER")
@@ -380,38 +513,40 @@ func (in Installation) inspect(root Root) (*txn.InstallationProof, error) {
 // replayJournal lets Android's e2fsck replay only the journal of the proven installation, under the
 // device locks, then reads everything again. The stable markers, Linux boot and GPT ownership were
 // checked before; a partition is never replayed merely for its name.
-func (in Installation) replayJournal(root Root, region bool, node, disk string, capacity int64, fs *Ext4,
-	read func(offset, length int64) ([]byte, error)) (*txn.InstallationProof, error) {
+func (in Installation) replayJournal(t target, fs *Ext4, read func(offset, length int64) ([]byte, error)) (*txn.InstallationProof, error) {
+	root, region, capacity, node := t.root, t.region, t.capacity, t.node
 	release, err := in.Recovery()
 	if err != nil {
 		return nil, err
 	}
 	defer release()
-	layout, err := in.ReadGPT()
-	if err != nil {
-		return nil, err
-	}
-	changed := fault.New(fault.Invalid, "Partition geometry changed before journal recovery / 日志回放前分区边界发生变化")
-	if region {
-		found, err := Geometry(layout, root.Start, capacity/512)
+	if t.outside == nil {
+		layout, err := in.ReadGPT()
 		if err != nil {
 			return nil, err
 		}
-		if found.Start != root.Start || found.End != root.End || found.Name != root.Name {
-			return nil, changed
-		}
-	} else {
-		matching := 0
-		for _, p := range layout.Parts {
-			if p.N == root.N {
-				matching++
-				if p.Start != root.Start || p.End != root.End || p.Name != root.Name {
-					return nil, changed
+		changed := fault.New(fault.Invalid, "Partition geometry changed before journal recovery / 日志回放前分区边界发生变化")
+		if region {
+			found, err := Geometry(layout, root.Start, capacity/512)
+			if err != nil {
+				return nil, err
+			}
+			if found.Start != root.Start || found.End != root.End || found.Name != root.Name {
+				return nil, changed
+			}
+		} else {
+			matching := 0
+			for _, p := range layout.Parts {
+				if p.N == root.N {
+					matching++
+					if p.Start != root.Start || p.End != root.End || p.Name != root.Name {
+						return nil, changed
+					}
 				}
 			}
-		}
-		if matching != 1 {
-			return nil, changed
+			if matching != 1 {
+				return nil, changed
+			}
 		}
 	}
 	current, err := read(1024, 1024)
@@ -424,17 +559,27 @@ func (in Installation) replayJournal(root Root, region bool, node, disk string, 
 	if in.Notice != nil {
 		in.Notice("uninstall_journal_recovery")
 	}
-	script := "set -eu; n=" + node + "; " +
-		"[ \"$(readlink -f /dev/block/by-name/" + sh.Quote(root.Name) + " 2>/dev/null || true)\" = /dev/block/$n ]" +
-		"; [ -z \"$(ls -A /sys/class/block/$n/holders)\" ]; " +
-		"d=$(cat /sys/class/block/$n/dev); " +
-		"! awk -v n=\"$d\" '$3==n {found=1} END {exit !found}' /proc/self/mountinfo; " +
-		"[ \"$(blockdev --getsize64 /dev/block/$n)\" = " + strconv.FormatInt(capacity, 10) + " ]; " +
-		"[ -x /system/bin/e2fsck ]; " +
-		"rc=0; /system/bin/e2fsck -p -E journal_only /dev/block/$n </dev/null || rc=$?; " +
-		"[ \"$rc\" = 0 ] || [ \"$rc\" = 1 ]; sync"
-	if region {
-		script = JournalScript(disk, root.Start, capacity)
+	e2fsck := func(device string) string {
+		return "[ -x /system/bin/e2fsck ]; " +
+			"rc=0; /system/bin/e2fsck -p -E journal_only " + device + " </dev/null || rc=$?; " +
+			"[ \"$rc\" = 0 ] || [ \"$rc\" = 1 ]; sync"
+	}
+	var script string
+	switch {
+	case region:
+		script = JournalScript(t.disk, root.Start, capacity)
+	case t.image():
+		script = "set -eu; [ \"$(" + ImageIdleScript(t.outside.Path, capacity) + ")\" = IDLE ]; " + e2fsck(t.outside.Path)
+	default:
+		script = "set -eu; n=" + node + "; "
+		if t.outside == nil {
+			script += "[ \"$(readlink -f /dev/block/by-name/" + sh.Quote(root.Name) + " 2>/dev/null || true)\" = /dev/block/$n ]; "
+		}
+		script += "[ -z \"$(ls -A /sys/class/block/$n/holders)\" ]; " +
+			"d=$(cat /sys/class/block/$n/dev); " +
+			"! awk -v n=\"$d\" '$3==n {found=1} END {exit !found}' /proc/self/mountinfo; " +
+			"[ \"$(blockdev --getsize64 /dev/block/$n)\" = " + strconv.FormatInt(capacity, 10) + " ]; " +
+			e2fsck("/dev/block/$n")
 	}
 	if _, err := in.Client.Shell(script, true, 120*time.Second); err != nil {
 		switch fault.Of(err) {
@@ -452,5 +597,8 @@ func (in Installation) replayJournal(root Root, region bool, node, disk string, 
 	}
 	again := in
 	again.Recovery = nil
+	if t.outside != nil {
+		return again.inspectOutside(*t.outside)
+	}
 	return again.Inspect(root)
 }

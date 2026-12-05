@@ -334,19 +334,19 @@ U30 Air 上已实测（REFACTOR-RECONCILE、FUSION-HANDOFF）。Fusion 自己仍
 | A1 | 本项目 `part`（UMS9620，GPT `mu300root`） | 接受（实际走上游分支） | 分类不准（6.3） | A 类，沿用现有事务 |
 | A2 | 本项目 U30 Pro / F50 Pro `part` | 接受 | — | A 类 |
 | A3 | 本项目 `install.sh` 裸区域 | 接受（与上游相同） | 无法和上游区分（boot 也是上游式的） | 并入 B 的证明，显示为“MU300 裸区域” |
-| A4 | userdata 镜像（Fusion 前和 Fusion） | 不接受 | 没有路线 | 新路线：删文件、还原 boot 和 misc，无 GPT 改动 |
-| A5 | TF `mu300sd`（Fusion 前和 Fusion） | 不接受 | 没有路线 | 新路线：还原 boot 和 misc；清卡单独问，用 `ERASE` |
+| A4 | userdata 镜像（Fusion 前和 Fusion） | 不接受 | 没有路线 | 新路线：删文件、还原 boot 和 misc，无 GPT 改动（G9c-3 已做） |
+| A5 | TF `mu300sd`（Fusion 前和 Fusion） | 不接受 | 没有路线 | 新路线：还原 boot 和 misc；清卡单独问，用 `ERASE`（G9c-3 已做） |
 | A6 | 未完成的 `prepare` / `install-part` | 拒绝 | — | 保持拒绝，提示先续装 |
 | B1 | 上游裸区域（当前起点 / 旧固定偏移） | 接受（版本 4） | — | B 类 |
 | B2 | 上游腾空间后的区域 | 接受（userdata 为最后分区时） | userdata 不是最后分区的设备未见过 | B 类 |
 | B3 | 上游装进 GPT `mu300root` | 接受 | — | B 类 |
-| B4 | 上游 SD `mu300sd` | 不接受 | 同 A5 | 与 A5 共用路线 |
+| B4 | 上游 SD `mu300sd` | 不接受 | 同 A5 | 与 A5 共用路线（G9c-3 已做） |
 | B5 | `boot-os` = `ubuntu`，或只有 Ubuntu | 拒绝 | 不是 OpenWrt | 接受（7.5）：列出系统，删 Ubuntu 要输入 `ERASE` |
 | B6 | `/ubuntu` 与 `/openwrt` 并存，启动 OpenWrt | 接受 | 卸载会连 Ubuntu 一起删，确认页没有说 | 列出容器里所有系统目录；有 Ubuntu 时要输入 `ERASE`（7.5） |
 | B7 | Magisk 模块、`/data/adb` 配置、`/data/local/tmp` 残留 | 不处理 | 卸载后仍在 | 迁移时按第 7.4 节清理 |
 | B8 | 快照之后的上游版本、UFS 上的区域 | 2026-12-05 复查：快照之后没有新版本；UFS 4K 上的区域布局已知（v2026.11.01.1 起） | 4K 上的卸载路线没有实机验证 | R3 拒绝（7.6 G9b-3），提示先用上游自己的卸载器 |
 | C1 | OpenF50 区域 `openf50root` | 不接受 | 识别和证明都没有 | 第三方通用路线（7.5），不另写专门识别器 |
-| C2 | OpenF50 SD `openf50sd` | 不接受 | 同上 | 第三方通用路线，与 A5 共用 TF 路线 |
+| C2 | OpenF50 SD `openf50sd` | 不接受 | 同上 | 第三方通用路线，与 A5 共用 TF 路线（G9c-3 已做） |
 | C3 | 装在上游容器里的第三方 rootfs | 当作上游接受 | 用户看不出是第三方 | 照 B 处理，确认页说明“内容未验证” |
 | C4 | maybe-kefka（TF、8 GiB 区域、TrustOS 补丁） | 部分可能当作上游 | 启动链被改，Fusion 装后能否在锁 BL 机型上启动不明 | R3 拒绝并说明原因（7.5）；有样本后再支持 |
 | C5 | 1 TB UFS 区域（Ximingyue200） | 不明 | 4096 字节扇区的区域 | R3 拒绝并说明原因（7.5）；有样本后再支持 |
@@ -508,7 +508,30 @@ U30 Air 上已实测（REFACTOR-RECONCILE、FUSION-HANDOFF）。Fusion 自己仍
     放弃由上游安装器自己做。以后需要的话可以再加“确认放弃并使用这块空间”。
   - 迁移的后半：上游或第三方的卸载完成后，命令行提示接着运行安装，图形界面的完成页给出“接着安装 Fusion”按钮；
     新安装不导入旧系统的任何设置（热点仍按现有规则从 Android 导入）。
-- G9c-3 TF 和 userdata 镜像两条卸载路线（A4、A5、B4、C2）。
+- G9c-3 TF 和 userdata 镜像两条卸载路线（A4、A5、B4、C2；D65）：
+  - 什么时候找：盘上找不到任何容器、另一槽的命令行有 `loglevel=5` 时（原来这里直接按 C6/C8 拒绝）。一条只读命令列出
+    `/data/mu300linux/openwrt.ext4` 和它的旧副本 `openwrt.ext4.backup`（只认普通文件），探测找到 TF 卡时一并读卡的扇区数、
+    起点和 CID；卡上有 ext4 才算候选。先试卡，再试镜像，证明成立的那个就是要卸的根；都不成立时报第一个的原因；
+    一个也没有时拒绝，并说明“如果它从 TF 卡启动，请插入那张卡；否则根可能在内存或原厂分区里”。
+  - 证明（`evidence.InspectOutside`，与内置分区共用同一套检查，只是读的是卡或镜像文件）：卡要没有 holder、不在
+    mountinfo；镜像要是普通文件、大小与计划相同、没有 loop 设备以它为后端。另一槽的 boot 照旧（v4、AVB、`loglevel=5`），
+    按 ramdisk 分来源：本项目的根模式必须是 `sd`（卡）或 `data-image`（镜像），容器里的 `desktop-mode` 与之相同；
+    上游的 boot 只配卡；第三方的 boot 只配卡，init 要引用卡的标签。标签：本项目和上游的卡是 `mu300sd`，镜像是
+    `mu300root`，第三方按第三方规则（OpenF50 的 `openf50sd`）。卡的文件系统可以小于分区（不要求范围相等）。
+    日志需要回放时，照旧在设备锁下用 Android 的 `e2fsck -E journal_only` 只回放日志（卡用块节点，镜像用文件）。
+    证明记录加 `outside`（种类、路径、字节数、卡的身份）。U30 Pro / F50 Pro 上的这两种安装拒绝（原生容器的恢复和
+    证明没有样本，Pro 实机轮次之后再做）。
+  - 确认：第三方先 `MIGRATE`；卡的去留是一个选择，不是确认（`tf_card`，没有令牌，协议用 `choices.erase_card` 回答，
+    命令行 `FUSION_ANS_TF_CARD` 答 `keep` 或 `erase`，图形界面三个按钮）；清卡时卡上 OpenWrt 以外的系统要输入 `ERASE`，
+    计划本身也要输入 `ERASE` 确认（D3）。镜像总是删除，有别的系统时同样先问 `ERASE`。计划时还读 misc 的 A/B 控制块：
+    Linux 槽仍优先于 Android 启动（OpenF50 的“锁定 Linux”）就拒绝，提示先用它自己的开关切回 Android（7.4 第 5 条）。
+  - 执行（没有维护启动、不重启，全部在 Android 里、设备锁下）：再找一次卡或镜像（身份必须与计划相同）、再证明一次、
+    再比较一次两槽启动链（上游和第三方）、misc 和 Linux 槽 boot 的 SHA-256；照常备份；然后用卸载收尾的同一段代码把
+    Android 的 boot 复制到 Linux 槽并回读、misc 设回 Android 并回读；最后删除镜像（再核对一次空闲和超级块，连同旧副本，
+    再删空的 `/data/mu300linux`），或清掉卡的前 64 MiB（与上游自己的卸载相同；再核对一次卡的身份、空闲和超级块，写零后回读）。
+    每一步都能重跑：boot 已恢复就只核对，镜像不在就算删过，卡的前 64 MiB 已是零就算清过。之后清理 Android 侧残留（G9c-1）。
+  - 保留：卡默认保留，不会再被启动（Linux 槽已是 Android 的 boot）；用户之后可以在 Android 里格式化它；卡上是 `mu300sd`
+    时也可以直接用 Fusion 的 TF 安装覆盖（TF 安装只肯格式化 `mu300sd` 或不是 ext4 的分区）。
 
 每一步都有 Go 单元测试和假设备场景；Python 参考没有这些行为，场景的差异逐条登记 D 规则。
 

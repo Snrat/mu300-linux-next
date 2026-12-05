@@ -136,6 +136,9 @@ func TestEveryPageAndDialogLaysOut(t *testing.T) {
 	m.Question.Kind = "migrate_third_party"
 	m.Question.Container = &removal.Container{Kind: "partition", Name: "linux", Label: "openf50root", Offset: 1 << 30, Bytes: 4 << 30}
 	frame(t, "migrate dialog", m)
+	m.Question.Kind, m.QuestionTyped = "tf_card", ""
+	m.Question.Container = &removal.Container{Kind: "tf", Name: "/dev/block/mmcblk1p1", Bytes: 8 << 30}
+	frame(t, "card dialog", m)
 	m.Question, m.QuestionTyped = nil, ""
 
 	backend.running = true

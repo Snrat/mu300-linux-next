@@ -146,6 +146,8 @@ type PlanInfo struct {
 	LayoutSource             string `json:"layout_source"`
 	ReleasedUnallocatedBytes *int64 `json:"released_unallocated_bytes"`
 	RootLayout               string `json:"root_layout"`
+	Container                string `json:"container"`
+	EraseCard                bool   `json:"erase_card"`
 	ContinuingRemoval        bool   `json:"continuing_removal"`
 	Leftovers                []struct {
 		Kind string `json:"kind"`

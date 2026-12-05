@@ -29,7 +29,8 @@ func (e *PreservationUnavailable) Error() string { return e.Reason }
 // NeedsConfirmation is a question a removal plan needs answered first (INSTALLER-MIGRATION 7.6), bound to
 // the evidence FINGERPRINT: KIND "migrate_third_party" for a third-party installation (its CONTAINER and
 // all its SYSTEMS are shown), "erase_systems" when the root holds systems other than OpenWrt (all its
-// SYSTEMS are shown). Nothing was written.
+// SYSTEMS are shown). KIND "tf_card" is a choice, not bound to evidence: whether a root on the TF card
+// (CONTAINER, its SYSTEMS shown) is erased too (G9c-3). Nothing was written.
 type NeedsConfirmation struct {
 	Kind        string
 	Fingerprint string
@@ -37,8 +38,9 @@ type NeedsConfirmation struct {
 	Systems     []txn.SystemProof
 }
 
-// Container is where a third-party installation lies: a raw region of the disk ("region") or a GPT entry
-// ("partition", NAME), its ext4 LABEL, its offset and size in bytes.
+// Container is where an installation a question is about lies: a raw region of the disk ("region"), a GPT
+// entry ("partition", NAME), the TF card ("tf", NAME its node) or the userdata image ("image", NAME its
+// file); its ext4 LABEL (a third party's), its offset and size in bytes.
 type Container struct {
 	Kind   string `json:"kind"`
 	Name   string `json:"name,omitempty"`
@@ -70,6 +72,8 @@ type Request struct {
 	// Confirmed reports whether the user answered the question KIND (a NeedsConfirmation) for the
 	// evidence FINGERPRINT.
 	Confirmed func(kind, fingerprint string) bool
+	// EraseCard is the user's choice for a root on the TF card: nil until made (the question "tf_card").
+	EraseCard *bool
 }
 
 // Plan is a removal or an expansion plan: the plan, the state the record keeps for it (Uninstall or
@@ -91,11 +95,19 @@ func Prepare(r Request) (*Plan, error) {
 	device, c := r.Device, r.Client
 	if device.Readiness != "ready" || device.Existing != true {
 		if device.Readiness == "ready" {
-			if err := LinuxWithoutContainer(c, device.Slot); err != nil {
+			// no container on the disk: a root outside its partition table, if the other slot boots Linux (G9c-3)
+			linux, err := OtherSlotLinux(c, device.Slot)
+			if err != nil {
 				return nil, err
+			}
+			if linux {
+				return prepareOutside(r)
 			}
 		}
 		return nil, fault.New(fault.Recovery, "Boot rooted Android with an installed internal partition / 请先启动有 root 的 Android，并确认存在内置 OpenWrt 分区")
+	}
+	if r.EraseCard != nil {
+		return nil, fault.New(fault.Invalid, "This removal has no TF card to erase / 这次卸载没有要清空的 TF 卡")
 	}
 	inventory := device.Storage
 	total := inventory.Int("DISK_SIZE")
@@ -368,27 +380,6 @@ func SameBootchain(c *adb.Client) error {
 	}
 	if sums["trustos_a"] != sums["trustos_b"] || sums["vbmeta_a"] != sums["vbmeta_b"] {
 		return evidence.Unsupported("The two slots' trustos or vbmeta differ: the boot chain may have been patched / 两槽的 trustos 或 vbmeta 不同，启动链可能被改过")
-	}
-	return nil
-}
-
-// LinuxWithoutContainer refuses a removal on a device without a recognized container whose other slot (of
-// Android's SLOT) boots a Linux of this lineage (its command line has loglevel=5): its root is in RAM or
-// in a stock partition (INSTALLER-MIGRATION 7.5, C6, C8).
-func LinuxWithoutContainer(c *adb.Client, slot string) error {
-	other := "b"
-	if strings.TrimPrefix(slot, "_") == "b" {
-		other = "a"
-	}
-	out, err := c.Shell("dd if=/dev/block/by-name/boot_"+other+" bs=1 skip=44 count=1536 2>/dev/null | tr '\\000' '\\n' | head -n 1",
-		true, adb.DefaultTimeout)
-	if err != nil {
-		return err
-	}
-	for _, word := range strings.Fields(out) {
-		if word == "loglevel=5" {
-			return evidence.Unsupported("The other slot boots Linux, but no installation container was found; its root may be in RAM or in a stock partition / 另一槽是 Linux 启动镜像，但找不到它的安装容器，根可能在内存或原厂分区里")
-		}
 	}
 	return nil
 }

@@ -335,6 +335,8 @@ func (m *Model) Act(action string) {
 		m.Say("info", "plan.declined")
 	case "question-accept":
 		m.acceptQuestion()
+	case "card-keep", "card-erase":
+		m.answerCard(name == "card-erase")
 	case "question-cancel":
 		m.Question, m.pendingPlan, m.QuestionTyped = nil, nil, ""
 		m.Say("info", "plan.declined")
@@ -422,6 +424,8 @@ func (m *Model) Dialog() string {
 		return "model"
 	case m.Question != nil && m.Question.Kind == "migrate_third_party":
 		return "migrate"
+	case m.Question != nil && m.Question.Kind == "tf_card":
+		return "card"
 	case m.Question != nil:
 		return "systems"
 	case m.Screen == ScreenProgress && m.decisionShown():
@@ -460,7 +464,9 @@ func (m *Model) Can(action string) bool {
 	case "question-accept":
 		return (dialog == "systems" || dialog == "migrate") && idle && strings.TrimSpace(m.QuestionTyped) == m.QuestionWord()
 	case "question-cancel":
-		return (dialog == "systems" || dialog == "migrate") && idle
+		return (dialog == "systems" || dialog == "migrate" || dialog == "card") && idle
+	case "card-keep", "card-erase":
+		return dialog == "card" && idle
 	case "decision-accept":
 		return dialog == "decision" && idle && m.DecisionTyped == "yes"
 	case "decision-later":

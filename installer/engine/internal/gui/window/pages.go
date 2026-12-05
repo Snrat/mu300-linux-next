@@ -753,7 +753,10 @@ func (u *window) result(gtx C) D {
 		}
 		if r != nil {
 			if method == "uninstall" || method == "expand" {
-				fact(l.T("done.android"), m.GiB(r.FilesystemBytes))
+				// a removal from the TF card or the userdata image leaves Android's capacity as it was (G9c-3)
+				if r.FilesystemBytes > 0 {
+					fact(l.T("done.android"), m.GiB(r.FilesystemBytes))
+				}
 			} else {
 				if r.FilesystemBytes > 0 {
 					fact(l.T("done.actual"), m.GiB(r.FilesystemBytes))
@@ -1112,8 +1115,11 @@ func (u *window) dialogItems(gtx C) []layout.Widget {
 		items := []layout.Widget{head("warning", l.T(kind+".title")), text(l.T(kind + ".desc"))}
 		if where := m.Question.Container; kind == "migrate" && where != nil {
 			place := l.T("migrate.region")
-			if where.Kind == "partition" {
+			switch where.Kind {
+			case "partition":
 				place = l.T("migrate.part", where.Name)
+			case "tf":
+				place = l.T("migrate.tf", where.Name)
 			}
 			items = append(items, text(l.T("migrate.where", place, where.Label, where.Offset, m.GiB(where.Bytes))))
 		}
@@ -1123,6 +1129,18 @@ func (u *window) dialogItems(gtx C) []layout.Widget {
 		return append(items,
 			func(gtx C) D { return u.field(gtx, "question-typed", &m.QuestionTyped, l.T(kind+".typed"), false) },
 			buttons([3]string{"question-cancel", l.T(kind + ".cancel"), ""}, [3]string{"question-accept", l.T(kind + ".continue"), "danger"}))
+	case "card":
+		// a root on the TF card (G9c-3): kept as it is, or erased (confirmed with ERASE on the plan)
+		items := []layout.Widget{head("info", l.T("card.title"))}
+		if where := m.Question.Container; where != nil {
+			items = append(items, text(l.T("card.desc", where.Name, m.GiB(where.Bytes))))
+		}
+		for _, s := range m.Question.Systems {
+			items = append(items, text(strings.TrimSpace(s.Directory+"  "+s.Name+" "+s.Version)))
+		}
+		return append(items, text(l.T("card.erase.note")),
+			buttons([3]string{"question-cancel", l.T("card.cancel"), ""}, [3]string{"card-keep", l.T("card.keep"), "primary"},
+				[3]string{"card-erase", l.T("card.erase"), "danger"}))
 	case "decision":
 		kind := "online"
 		if m.DecisionKind() == "expand_reset" {

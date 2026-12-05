@@ -73,6 +73,29 @@ type Uninstall struct {
 	// GrowthBeforeBC and GrowthTrial are a re-armed growth's boot selection before and after (hex).
 	GrowthBeforeBC string `json:"growth_before_bc,omitempty"`
 	GrowthTrial    string `json:"growth_trial,omitempty"`
+
+	// Outside is a removal whose root is outside the disk's partition table (the TF card or the userdata
+	// image): no maintenance boot, all of it done from Android (INSTALLER-MIGRATION 7.6, G9c-3).
+	Outside *OutsideRemoval `json:"outside,omitempty"`
+}
+
+// Outside is a root outside the disk's partition table (INSTALLER-MIGRATION 7.6, G9c-3): Kind "tf", the
+// TF card's node (Card its identity), or "image", this project's userdata image file; its size in bytes.
+type Outside struct {
+	Kind  string      `json:"kind"`
+	Path  string      `json:"path"`
+	Bytes int64       `json:"bytes"`
+	Card  *TFIdentity `json:"card,omitempty"`
+}
+
+// OutsideRemoval is the removal of an Outside root: the Linux slot's boot as the plan proved it
+// (LinuxSHA256), whether the card is erased (the user's ERASE), and an image's earlier copy (Extra) that
+// goes with it.
+type OutsideRemoval struct {
+	Outside
+	LinuxSHA256 string   `json:"linux_sha256"`
+	Erase       bool     `json:"erase,omitempty"`
+	Extra       []string `json:"extra,omitempty"`
 }
 
 // Region reports whether the removal releases an upstream raw region (not a partition).

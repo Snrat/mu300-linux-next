@@ -1,0 +1,48 @@
+{
+  "mode": "--uninstall",
+  "comment": "fusion-install --uninstall of this project's userdata image (A4): /data/mu300linux/openwrt.ext4 (ext4 mu300root, desktop-mode data-image) and the copy of an earlier one, the other slot's boot with root mode data-image. From Android the boot and misc are restored, then the idle image is deleted with its earlier copy and the empty folder (INSTALLER-MIGRATION 7.6, G9c-3).",
+  "go_only": {
+    "contract": "D65",
+    "reason": "the reference has no removal of a root on the TF card or in the userdata image"
+  },
+  "device": {
+    "profile": "u30air",
+    "linux_boot": "data-image",
+    "uninstall": true,
+    "image": {
+      "backup": true
+    }
+  },
+  "expect_final": "completed",
+  "partition_hash": [
+    "misc",
+    "boot_a",
+    "boot_b"
+  ],
+  "device_paths": [
+    "/data/mu300linux/openwrt.ext4",
+    "/data/mu300linux/openwrt.ext4.backup",
+    "/data/mu300linux"
+  ],
+  "go": {
+    "kind": "cli",
+    "args": [
+      "--uninstall",
+      "--bundle",
+      "<BUNDLE>",
+      "--state",
+      "<STATE>",
+      "--serial",
+      "<SERIAL>",
+      "--allow-unsigned"
+    ],
+    "stdin": [
+      "yes"
+    ],
+    "exit": 0,
+    "compare": [
+      "adb",
+      "file"
+    ]
+  }
+}

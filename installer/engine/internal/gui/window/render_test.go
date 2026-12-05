@@ -153,6 +153,10 @@ func TestRenderScreens(t *testing.T) {
 			Label: "openf50root", Offset: 26637004800, Bytes: 4 << 30}, Systems: m.Question.Systems}
 		m.QuestionTyped = "MIG"
 		draw("migrate", m)
+		m.Question = &service.Confirmation{Kind: "tf_card", Container: &removal.Container{Kind: "tf",
+			Name: "/dev/block/mmcblk1p1", Bytes: 8 << 30}, Systems: m.Question.Systems[:1]}
+		m.QuestionTyped = ""
+		draw("card", m)
 
 		m = demo(t, lang)
 		m.B = &stub{running: true}

@@ -1,0 +1,61 @@
+{
+  "mode": "--uninstall",
+  "comment": "fusion-install --uninstall of a third party's SD installation of the same lineage (C2, OpenF50's openf50sd): its init names the card's label, every system has an os-release. The removal needs MIGRATE first, then the card's choice (kept), then yes (INSTALLER-MIGRATION 7.6, G9c-3).",
+  "go_only": {
+    "contract": "D65",
+    "reason": "the reference has no removal of a root on the TF card or in the userdata image"
+  },
+  "device": {
+    "profile": "u30air",
+    "linux_boot": "third-party:openf50sd",
+    "uninstall": true,
+    "bootchain_synced": true,
+    "tf": {
+      "sectors": 4194304,
+      "root": {
+        "label": "openf50sd",
+        "defaults": false,
+        "files": {
+          ".openf50/boot-os": "openwrt\n",
+          "openwrt/etc/openwrt_release": "DISTRIB_ID='OpenWrt'\nDISTRIB_RELEASE='23.05.5'\n",
+          "openwrt/usr/lib/os-release": "NAME=\"OpenWrt\"\nID=\"openwrt\"\nVERSION_ID=\"23.05.5\"\n"
+        },
+        "links": {
+          "openwrt/etc/os-release": "../usr/lib/os-release"
+        }
+      }
+    }
+  },
+  "expect_final": "completed",
+  "partition_hash": [
+    "misc",
+    "boot_a",
+    "boot_b"
+  ],
+  "block_head_hash": [
+    "mmcblk1p1"
+  ],
+  "go": {
+    "kind": "cli",
+    "args": [
+      "--uninstall",
+      "--bundle",
+      "<BUNDLE>",
+      "--state",
+      "<STATE>",
+      "--serial",
+      "<SERIAL>",
+      "--allow-unsigned"
+    ],
+    "stdin": [
+      "MIGRATE",
+      "keep",
+      "yes"
+    ],
+    "exit": 0,
+    "compare": [
+      "adb",
+      "file"
+    ]
+  }
+}

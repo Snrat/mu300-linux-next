@@ -34,6 +34,18 @@ func (m *Model) summary(s *Snapshot) ([]string, string) {
 		}
 		lines = []string{l.T("plan.uninstall.remove", plan.Target, m.GiB(plan.OpenWrtBytes)),
 			l.T("plan.uninstall.keep", m.GiB(previous), m.GiB(plan.AndroidBytes)), l.T("plan.restarts")}
+		// a root on the TF card or in the userdata image: removed from Android, nothing restarts (G9c-3)
+		switch {
+		case plan.Container == "image":
+			lines = []string{l.T("plan.outside.image", plan.Target, m.GiB(plan.OpenWrtBytes))}
+		case plan.Container == "tf" && plan.EraseCard:
+			lines, word = []string{l.T("plan.outside.erase", plan.Target, m.GiB(plan.OpenWrtBytes))}, "ERASE"
+		case plan.Container == "tf":
+			lines = []string{l.T("plan.outside.keep", plan.Target)}
+		}
+		if plan.Container != "" {
+			lines = append(lines, l.T("plan.outside.boot"), l.T("plan.outside.android"))
+		}
 		// what earlier installers left on Android, cleared once Android is verified (G9c-1)
 		for _, left := range plan.Leftovers {
 			key := "plan.leftover.file"
@@ -176,13 +188,13 @@ func Phase(stage string) int {
 	case "plan", "package", "device", "environment":
 		return 0
 	case "online_shrink", "online_fallback", "backup", "boot_repair_backup", "expand_prepare", "prepare",
-		"uninstall_prepare", "firmware_extract", "firmware_convert":
+		"uninstall_prepare", "uninstall_check", "firmware_extract", "firmware_convert":
 		return 1
 	case "expand_offline", "expand_android_prepare", "uninstall_offline", "android_boot", "android_setup",
 		"usb_debugging", "debug_authorization", "magisk", "root_permission", "root_ready", "recheck":
 		return 2
 	case "expand_format", "boot_repair_write", "transfer_install", "verify_capacity", "verify_android",
-		"uninstall_restore_boot", "openwrt_boot":
+		"uninstall_restore_boot", "uninstall_clear", "openwrt_boot":
 		return 3
 	}
 	return 4

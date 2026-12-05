@@ -1,0 +1,49 @@
+{
+  "mode": "--uninstall",
+  "comment": "fusion-install --uninstall of upstream's SD installation (B4): the card's ext4 mu300sd, upstream's boot in the other slot. The user chooses to erase the card and confirms the plan with ERASE (D3): the boot and misc are restored as for a kept card, then the card's first 64 MiB are cleared and read back (INSTALLER-MIGRATION 7.6, G9c-3).",
+  "go_only": {
+    "contract": "D65",
+    "reason": "the reference has no removal of a root on the TF card or in the userdata image"
+  },
+  "device": {
+    "profile": "u30air",
+    "linux_boot": "upstream",
+    "uninstall": true,
+    "bootchain_synced": true,
+    "tf": {
+      "sectors": 4194304,
+      "root": {}
+    }
+  },
+  "expect_final": "completed",
+  "partition_hash": [
+    "misc",
+    "boot_a",
+    "boot_b"
+  ],
+  "block_head_hash": [
+    "mmcblk1p1"
+  ],
+  "go": {
+    "kind": "cli",
+    "args": [
+      "--uninstall",
+      "--bundle",
+      "<BUNDLE>",
+      "--state",
+      "<STATE>",
+      "--serial",
+      "<SERIAL>",
+      "--allow-unsigned"
+    ],
+    "stdin": [
+      "erase",
+      "ERASE"
+    ],
+    "exit": 0,
+    "compare": [
+      "adb",
+      "file"
+    ]
+  }
+}
