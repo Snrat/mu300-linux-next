@@ -20,8 +20,8 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 )
 
-// Methods are service.METHODS.
-var Methods = []string{"tf", "part", "reinstall", "image", "boot", "update", "uninstall", "expand"}
+// Methods are the methods a plan is made for.
+var Methods = []string{"tf", "part", "reinstall", "boot", "uninstall", "expand"}
 
 const gib = int64(1) << 30
 
@@ -301,7 +301,7 @@ func NeedsOnlineInspection(device probe.Device, choices txn.Choices) bool {
 	return true
 }
 
-// Install is plan_install for the MU300 family (the userdata image method was removed: D8).
+// Install is the plan of an installation for the MU300 family.
 func Install(device probe.Device, choices txn.Choices) (*txn.Plan, error) {
 	method := choices.Method
 	if !known(method) {
@@ -315,11 +315,6 @@ func Install(device probe.Device, choices txn.Choices) (*txn.Plan, error) {
 		return nil, fault.New(fault.Invalid, "Expansion requires device evidence planning / 扩容需要专用的设备证据检查与扩容计划")
 	case "uninstall":
 		return nil, fault.New(fault.Invalid, "Uninstall requires device evidence planning / 卸载需要专用的设备证据检查与卸载计划")
-	case "update":
-		return nil, fault.New(fault.Invalid, "Use Reinstall with this Fusion release / 此融合版请使用重装入口")
-	case "image":
-		return nil, fault.New(fault.Invalid, "The userdata image installation was removed; choose an independent partition or a TF card / "+
-			"userdata 镜像安装方式已移除，请选择独立分区或 TF 卡")
 	}
 	sizeBytes := SizeBytes(choices.Size())
 	grow := true

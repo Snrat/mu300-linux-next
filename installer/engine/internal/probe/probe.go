@@ -22,7 +22,7 @@ import (
 )
 
 // Methods are the installation methods a probe prepares for.
-var Methods = []string{"tf", "part", "reinstall", "image", "boot", "uninstall", "expand"}
+var Methods = []string{"tf", "part", "reinstall", "boot", "uninstall", "expand"}
 
 // tfScript finds a single removable card (the adapter appends it to the inventory).
 const tfScript = `

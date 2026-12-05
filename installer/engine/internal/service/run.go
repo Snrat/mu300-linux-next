@@ -231,7 +231,7 @@ func canRebootDevice(r *txn.Record) bool {
 	status := r.Status
 	return !r.Unsafe && !r.CancelRequested && r.Stage == "openwrt_boot" &&
 		(status == "waiting_user" || status == "waiting_device") &&
-		(method == "tf" || method == "part" || method == "reinstall" || method == "image" || method == "boot") &&
+		(method == "tf" || method == "part" || method == "reinstall" || method == "boot") &&
 		r.Details["reboot_manually"] == true
 }
 
@@ -440,7 +440,7 @@ func (s *Service) execute(ctx *txn.Context) {
 			if _, err := s.waitAndroid(ctx, true); err != nil {
 				return err
 			}
-		} else if method != "update" {
+		} else {
 			actual, err := s.waitAndroid(ctx, false)
 			if err != nil {
 				return err
@@ -547,18 +547,12 @@ func committed(r *txn.Record) bool {
 			done[name] = true
 		}
 	}
-	if method == "update" {
-		return done["update-commit"]
-	}
-	if r.Package.Adapter != "mu300" {
-		return false
-	}
 	switch method {
 	case "boot":
 		return done["misc-trial"]
 	case "tf":
 		return done["root-tf-write"]
-	case "part", "reinstall", "image":
+	case "part", "reinstall":
 		for name := range done {
 			if strings.HasPrefix(name, "boot-and-misc-") {
 				return true
@@ -575,7 +569,7 @@ func (s *Service) carryOut(ctx *txn.Context) (pending bool, err error) {
 	r := ctx.Record
 	method := r.Choices.Method
 	switch method {
-	case "tf", "part", "reinstall", "image", "boot", "update":
+	case "tf", "part", "reinstall", "boot":
 	default:
 		return false, fault.New(fault.Recovery, "Installation method differs from the saved plan / 安装方式与已保存计划不一致，已停止")
 	}
@@ -719,7 +713,7 @@ func (s *Service) waitAndroid(ctx *txn.Context, requireNewBoot bool) (probe.Devi
 func (s *Service) openwrtWaitStage(ctx *txn.Context, problem, connection string) error {
 	r := ctx.Record
 	method := r.Choices.Method
-	manual := method != "update" && method != "boot" && !r.OpenWrtConfirmed && !r.ADBRebootRequested
+	manual := method != "boot" && !r.OpenWrtConfirmed && !r.ADBRebootRequested
 	host := managementHost(r)
 	status := "waiting_device"
 	if manual || problem != "" {

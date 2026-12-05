@@ -19,7 +19,7 @@ func TestParse(t *testing.T) {
 	for text, want := range map[string]string{
 		"FUSION_ANS_CONFIRM\n":                  "line 1 is not NAME=value",
 		"\nFUSION_ANS_NOPE=1\n":                 "line 2 names an unknown variable",
-		"MU300_ANS_CONFIRM=yes\n":               "line 1 uses an R2 variable",
+		"MU300_ANS_CONFIRM=yes\n":               "line 1 names an unknown variable",
 		"FUSION_ANS_APN=a\nFUSION_ANS_APN=b\n":  "line 2 repeats a variable",
 		"FUSION_ANS_APN=\xff\n":                 "line 1 is not UTF-8",
 		" FUSION_ANS_CONFIRM=yes\n":             "line 1 names an unknown variable",

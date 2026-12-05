@@ -179,9 +179,8 @@ func (s *Service) planCommand(params map[string]any) (any, error) {
 	if !ok {
 		return nil, fault.New(fault.Attribute, "the choices are not an object")
 	}
-	method, _ := request["method"].(string)
 	serial, _ := params["serial"].(string)
-	if err := s.planTarget(method, serial); err != nil {
+	if err := s.planTarget(serial); err != nil {
 		return nil, err
 	}
 	if _, present := params["serial"]; !present {
@@ -225,13 +224,10 @@ func hotspotKeyParam(params map[string]any) (*string, error) {
 	return &key, nil
 }
 
-// planTarget refuses a plan the selected package cannot make: an update with a Fusion release, or a
-// device other than the one the bundle's product was composed for.
-func (s *Service) planTarget(method, serial string) error {
-	if s.Package.Generic() && method == "update" {
-		return fault.New(fault.Invalid, "Use Reinstall with this Fusion release / 此融合版请使用重装入口")
-	}
-	if selected := s.Package.SelectionSerial; selected != "" && method != "update" && selected != serial {
+// planTarget refuses a plan the selected package cannot make: one for a device other than the one the
+// bundle's product was composed for.
+func (s *Service) planTarget(serial string) error {
+	if selected := s.Package.SelectionSerial; selected != "" && selected != serial {
 		return fault.New(fault.Invalid, "Select the Fusion bundle again for this Android device")
 	}
 	return nil
@@ -249,7 +245,7 @@ func (s *Service) Plan(req PlanRequest) (*Planned, error) {
 	}
 	choices := req.Choices
 	method := choices.Method
-	if err := s.planTarget(method, req.Serial); err != nil {
+	if err := s.planTarget(req.Serial); err != nil {
 		return nil, err
 	}
 	// the choices, and the device settings an installation carries (D28), are checked before the device is

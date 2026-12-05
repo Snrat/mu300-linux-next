@@ -131,9 +131,6 @@ func Parse(data []byte) (map[string]string, error) {
 		switch {
 		case !ok:
 			return nil, &UsageError{fmt.Sprintf("--answers: line %d is not NAME=value / 答案文件第 %d 行不是 名字=值", number, number)}
-		case strings.HasPrefix(name, "MU300_ANS_"):
-			return nil, &UsageError{fmt.Sprintf("--answers: line %d uses an R2 variable (MU300_ANS_*); the questions are "+
-				"FUSION_ANS_* / 答案文件第 %d 行用了 R2 的变量，请改用 FUSION_ANS_*", number, number)}
 		case !known(name) && name != noninteractive:
 			return nil, &UsageError{fmt.Sprintf("--answers: line %d names an unknown variable / 答案文件第 %d 行的变量名未知", number, number)}
 		}

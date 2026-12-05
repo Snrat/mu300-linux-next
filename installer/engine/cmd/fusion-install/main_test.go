@@ -39,7 +39,7 @@ func TestUsageErrors(t *testing.T) {
 		{[]string{"--boot-openwrt", "--extension", "x.apk"}, "--extension gives packages to an installation"},
 		{[]string{"--resume", "--extension", "x.apk"}, "--extension gives packages to an installation"},
 		{[]string{"--check", "--extension", "x.apk"}, "--extension gives packages to an installation"},
-		{[]string{"--update", "--answers", answers}, "line 3 uses an R2 variable"},
+		{[]string{"--update", "--answers", answers}, "line 3 names an unknown variable"},
 		// the command-line installer's resume records are not read (D30)
 		{[]string{"--resume", "--backup-dir", t.TempDir()}, "flag provided but not defined: -backup-dir"},
 	} {
