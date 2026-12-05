@@ -11,7 +11,6 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/evidence"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/gpt"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
@@ -223,7 +222,7 @@ func stringOf(v any) string { s, _ := v.(string); return s }
 
 // Fingerprint is the evidence a reset authorization is bound to: the device, both GPT copies, the
 // installation proof, the encryption, the data volume and the reason, as canonical JSON.
-func Fingerprint(device probe.Device, layout [2][]byte, proof *omap.Map, volume *txn.Volume, reason string) (string, error) {
+func Fingerprint(device probe.Device, layout [2][]byte, proof *txn.InstallationProof, volume *txn.Volume, reason string) (string, error) {
 	evidenceMap := map[string]any{"cid": device.CID, "slot": device.Slot, "profile": device.Profile,
 		"layout": []string{shaHex(layout[0]), shaHex(layout[1])}, "installation": proof,
 		"encryption": []any{device.Encrypted, device.EncryptionState, device.EncryptionType},

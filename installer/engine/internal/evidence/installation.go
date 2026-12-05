@@ -15,8 +15,8 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/decimal"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/gpt"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 )
 
 // Installation is what inspect_installation needs of the operation (the adapter).
@@ -47,7 +47,7 @@ var backupRead = regexp.MustCompile(`^dd if=/dev/block/by-name/boot_[ab] bs=(\d+
 // installed Linux boot in the other slot with a completed internal-partition route, and the system's
 // marker files in its ext4. Any doubt is RecoveryRequired; nothing is changed, except that a pending
 // journal of a proven installation is replayed when Recovery is given.
-func (in Installation) Inspect(root Root) (*omap.Map, error) {
+func (in Installation) Inspect(root Root) (*txn.InstallationProof, error) {
 	proof, err := in.inspect(root)
 	if err == nil {
 		return proof, nil
@@ -59,7 +59,7 @@ func (in Installation) Inspect(root Root) (*omap.Map, error) {
 	return nil, err
 }
 
-func (in Installation) inspect(root Root) (*omap.Map, error) {
+func (in Installation) inspect(root Root) (*txn.InstallationProof, error) {
 	c, s := in.Client, in.Storage
 	disk, err := storage.DiskNode(s.String("NODE"))
 	if err != nil {
@@ -255,7 +255,7 @@ func (in Installation) inspect(root Root) (*omap.Map, error) {
 			paths = append(paths, marker{name, nil})
 		}
 	}
-	markers := omap.New()
+	markers := map[string]string{}
 	for _, m := range paths {
 		value, err := fs.File(m.path, 4096)
 		if err != nil {
@@ -277,25 +277,22 @@ func (in Installation) inspect(root Root) (*omap.Map, error) {
 				return nil, fault.New(fault.Invalid, "MU300 boot selector is unsupported / MU300 启动选择标记不受支持")
 			}
 		}
-		markers.Set(m.path, digest(value))
+		markers[m.path] = digest(value)
 	}
 	if fs.NeedsRecovery {
 		return in.replayJournal(root, region, node, disk, capacity, fs, read)
 	}
-	proof := omap.Of("version", 1, "boot_header_sha256", info.HeaderSHA256, "ramdisk_sha256", digest(ram[:size]),
-		"superblock_sha256", digest(fs.Super), "markers", markers)
-	if info.Maintenance {
-		proof.Set("maintenance", true)
-	}
+	proof := &txn.InstallationProof{Version: 1, BootHeaderSHA256: info.HeaderSHA256, RamdiskSHA256: digest(ram[:size]),
+		SuperblockSHA256: digest(fs.Super), Markers: markers, Maintenance: info.Maintenance}
 	if upstream {
-		proof.Set("upstream_os", os)
+		proof.UpstreamOS = os
 	}
 	if region {
 		header, err := read(0, 4096)
 		if err != nil {
 			return nil, err
 		}
-		proof.Set("region_header_sha256", digest(header))
+		proof.RegionHeaderSHA256 = digest(header)
 	}
 	return proof, nil
 }
@@ -304,7 +301,7 @@ func (in Installation) inspect(root Root) (*omap.Map, error) {
 // device locks, then reads everything again. The stable markers, Linux boot and GPT ownership were
 // checked before; a partition is never replayed merely for its name.
 func (in Installation) replayJournal(root Root, region bool, node, disk string, capacity int64, fs *Ext4,
-	read func(offset, length int64) ([]byte, error)) (*omap.Map, error) {
+	read func(offset, length int64) ([]byte, error)) (*txn.InstallationProof, error) {
 	release, err := in.Recovery()
 	if err != nil {
 		return nil, err

@@ -93,3 +93,18 @@ type TransportChange struct {
 	Serial    string  `json:"serial"`
 	ChangedAt float64 `json:"changed_at"`
 }
+
+// InstallationProof is the proof that a root is a completed OpenWrt installation, read before a removal is
+// planned and again before it writes: the Linux boot's header and ramdisk, the root's superblock and its
+// marker files (path to SHA-256), whether the boot was a native removal's maintenance boot, the upstream
+// system the selector chose, and an upstream region's first 4 KiB.
+type InstallationProof struct {
+	Version            int               `json:"version"`
+	BootHeaderSHA256   string            `json:"boot_header_sha256"`
+	RamdiskSHA256      string            `json:"ramdisk_sha256"`
+	SuperblockSHA256   string            `json:"superblock_sha256"`
+	Markers            map[string]string `json:"markers"`
+	Maintenance        bool              `json:"maintenance,omitempty"`
+	UpstreamOS         string            `json:"upstream_os,omitempty"`
+	RegionHeaderSHA256 string            `json:"region_header_sha256,omitempty"`
+}

@@ -1,7 +1,5 @@
 package txn
 
-import "github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
-
 // Snapshots are the GPT copies an uninstallation or an expansion saved before and after its edit: the
 // disk's size in sectors, where the copies' ranges end (Front) and begin (Tail), and the four files'
 // SHA-256 by name (before-first, before-last, after-first, after-last).
@@ -48,9 +46,9 @@ type Uninstall struct {
 	Nodes map[string]string `json:"nodes"`
 	// Volume is Android's data as the plan measured it, ToolHashes the growth tools' SHA-256 by name and
 	// InstallationEvidence the proof that the root is this project's installation.
-	Volume               *Volume           `json:"volume"`
-	ToolHashes           map[string]string `json:"tool_hashes"`
-	InstallationEvidence *omap.Map         `json:"installation_evidence,omitempty"`
+	Volume               *Volume            `json:"volume"`
+	ToolHashes           map[string]string  `json:"tool_hashes"`
+	InstallationEvidence *InstallationProof `json:"installation_evidence,omitempty"`
 
 	// Recheck: an unfinished removal found again on its device, whose growth is checked once more.
 	Recheck bool `json:"recheck,omitempty"`

@@ -115,10 +115,13 @@ func (u *uninstaller) validateSnapshots() error {
 		root = evidence.Root{N: part.N, Name: part.Name, Start: part.Start, End: part.End}
 	}
 	proof := meta.InstallationEvidence
+	if proof == nil {
+		proof = &txn.InstallationProof{}
+	}
+	upstream := proof.UpstreamOS != ""
 	paths := map[string]bool{"openwrt/etc/mu300/desktop-mode": true, ".mu300/boot-os": true, "openwrt/etc/openwrt_release": true}
-	if os, present := proof.Get("upstream_os"); present {
-		text, _ := os.(string)
-		names, err := evidence.MarkerPaths(text)
+	if upstream {
+		names, err := evidence.MarkerPaths(proof.UpstreamOS)
 		if err != nil {
 			return err
 		}
@@ -128,8 +131,7 @@ func (u *uninstaller) validateSnapshots() error {
 		}
 	}
 	profileName := r.Package.Profile
-	if proof.Value("maintenance") == true {
-		_, upstream := proof.Get("upstream_os")
+	if proof.Maintenance {
 		if profileName != "u30pro" && profileName != "f50pro" || region || upstream {
 			return fault.New(fault.Recovery, "Maintenance removal profile differs / 维护卸载的机型或布局不符")
 		}
@@ -137,32 +139,26 @@ func (u *uninstaller) validateSnapshots() error {
 	}
 	hexDigest := regexp.MustCompile(`^[a-f0-9]{64}$`)
 	if region {
-		header, _ := proof.Value("region_header_sha256").(string)
-		_, upstream := proof.Get("upstream_os")
-		if !hexDigest.MatchString(header) || !upstream || inventory.Int("ROOT_START") != root.Start ||
+		if !hexDigest.MatchString(proof.RegionHeaderSHA256) || !upstream || inventory.Int("ROOT_START") != root.Start ||
 			inventory.Int("ROOT_SIZE") != meta.RootSize {
 			return fault.New(fault.Recovery, "Upstream region evidence differs / 上游区域身份与记录不符")
 		}
 	}
-	markers, _ := proof.Value("markers").(*omap.Map)
-	valid := markers.Len() == len(paths)
-	for _, k := range markers.Keys() {
-		valid = valid && paths[k]
-	}
-	hashes := []any{proof.Value("boot_header_sha256"), proof.Value("ramdisk_sha256"), proof.Value("superblock_sha256")}
-	for _, k := range markers.Keys() {
-		hashes = append(hashes, markers.Value(k))
+	valid := len(proof.Markers) == len(paths)
+	hashes := []string{proof.BootHeaderSHA256, proof.RamdiskSHA256, proof.SuperblockSHA256}
+	for path, sum := range proof.Markers {
+		valid = valid && paths[path]
+		hashes = append(hashes, sum)
 	}
 	for _, h := range hashes {
-		text, ok := h.(string)
-		valid = valid && ok && hexDigest.MatchString(text)
+		valid = valid && hexDigest.MatchString(h)
 	}
 	rootBytes := (root.End - root.Start + 1) * 512
 	released := int64(0)
 	if !expands {
 		released = rootBytes
 	}
-	if decided.LayoutSource != "device" || proof.Int("version") != 1 || !valid ||
+	if decided.LayoutSource != "device" || proof.Version != 1 || !valid ||
 		decided.ReleasedUnallocatedBytes == nil || *decided.ReleasedUnallocatedBytes != released {
 		return fault.New(fault.Recovery, "Device installation evidence is incomplete / 设备端安装证据不完整")
 	}
@@ -435,7 +431,7 @@ func (u *uninstaller) arm(device probe.Device) error {
 			return err
 		}
 		read := func(command string) ([]byte, error) { return c.Read(command, -1) }
-		if _, err := boot.InspectLinux(read, size, "mu300", other, native && meta.InstallationEvidence.Value("maintenance") == true); err != nil {
+		if _, err := boot.InspectLinux(read, size, "mu300", other, native && meta.InstallationEvidence != nil && meta.InstallationEvidence.Maintenance); err != nil {
 			return err
 		}
 	}
@@ -516,7 +512,7 @@ func (u *uninstaller) arm(device probe.Device) error {
 	request = append(request, wipe, bootBytes, androidSHA, action, inventory.Int("START"), r.Plan.AndroidBytes/512,
 		meta.Volume.FilesystemBytes, uuid)
 	if meta.Region() {
-		request = append(request, "region", meta.InstallationEvidence.Value("region_header_sha256"))
+		request = append(request, "region", meta.InstallationEvidence.RegionHeaderSHA256)
 	}
 	parts := make([]string, len(request))
 	for i, v := range request {

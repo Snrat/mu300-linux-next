@@ -123,3 +123,41 @@ func TestInstallationParts(t *testing.T) {
 		}
 	}
 }
+
+// An installation proof writes its optional parts only when they are there, and a removal holding a proof
+// with an unknown key or a value of another type is a damaged record.
+func TestInstallationProof(t *testing.T) {
+	proof := &InstallationProof{Version: 1, BootHeaderSHA256: "b", RamdiskSHA256: "r", SuperblockSHA256: "s",
+		Markers: map[string]string{"openwrt/etc/openwrt_release": "o", ".mu300/boot-os": "m"}}
+	want := `{"version":1,"boot_header_sha256":"b","ramdisk_sha256":"r","superblock_sha256":"s",` +
+		`"markers":{".mu300/boot-os":"m","openwrt/etc/openwrt_release":"o"}}`
+	if data, _ := json.Marshal(proof); string(data) != want {
+		t.Errorf("written %s\nwant    %s", data, want)
+	}
+	proof.Maintenance, proof.UpstreamOS, proof.RegionHeaderSHA256 = true, "openwrt-luci", "h"
+	if data, _ := json.Marshal(proof); !strings.HasSuffix(string(data), `"maintenance":true,"upstream_os":"openwrt-luci","region_header_sha256":"h"}`) {
+		t.Errorf("optional parts: %s", data)
+	}
+	s, _ := Open(t.TempDir())
+	r, err := s.Create(Package{Adapter: "mu300"}, readyDevice(), Choices{Method: "uninstall"}, &Plan{Method: "uninstall"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Uninstall = &Uninstall{Action: "gap", Volume: &Volume{}, Nodes: map[string]string{}, InstallationEvidence: proof}
+	if err := s.Save(r); err != nil {
+		t.Fatal(err)
+	}
+	if back, err := s.Load(r.ID); err != nil || back.Uninstall.InstallationEvidence.Markers[".mu300/boot-os"] != "m" ||
+		!back.Uninstall.InstallationEvidence.Maintenance {
+		t.Fatalf("loaded %v", err)
+	}
+	for _, evidence := range []map[string]any{{"version": 1, "markers": map[string]any{"a": 5}},
+		{"version": 1, "partition": "mmcblk0p76"}, {"version": "1"}} {
+		m := written(t, s, r.ID)
+		m["uninstall"].(map[string]any)["installation_evidence"] = evidence
+		data, _ := json.Marshal(m)
+		if _, err := Decode(data); err == nil {
+			t.Errorf("%v: read", evidence)
+		}
+	}
+}
