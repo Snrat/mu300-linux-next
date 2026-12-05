@@ -49,6 +49,7 @@
       "<EXTENSIONS>/alpha.fusion-ext.zip"
     ],
     "env": {
+      "FUSION_ANS_SIZE_GIB": "4",
       "FUSION_ANS_CONFIRM": "yes",
       "FUSION_ANS_REBOOT": "no"
     },

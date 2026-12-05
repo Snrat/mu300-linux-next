@@ -54,6 +54,7 @@
       "--allow-unsigned"
     ],
     "stdin": [
+      "",
       "no"
     ],
     "exit": 130,

@@ -745,6 +745,7 @@
 {"kind": "log", "level": "debug", "message": "STAGE complete / completed", "path": "<STATE>/transactions/<TXN1>/debug.ndjson", "scope": "state", "stage": "complete"}
 {"event": {"engine_commit": "<COMMIT>", "event": "hello", "fusion": 1, "mode": "--install", "program": "fusion-install", "version": "<VERSION>"}, "kind": "stdout"}
 {"event": {"event": "info", "fusion": 1, "key": "signer", "value": null}, "kind": "stdout"}
+{"event": {"answer": "4", "default": "4", "event": "question", "fusion": 1, "id": "FUSION_ANS_SIZE_GIB", "text": "OpenWrt partition GiB / 分区大小 [4]:"}, "kind": "stdout"}
 {"event": {"event": "info", "fusion": 1, "key": "device", "value": {"model": "U30 Air", "profile": "u30air", "slot": "_a"}}, "kind": "stdout"}
 {"event": {"event": "info", "fusion": 1, "key": "plan", "value": ["Install OpenWrt into a new 4.00 GiB partition / 新建 OpenWrt 独立分区", "Android data is kept; its partition stays 18.95 GiB / 保留 Android 数据", "Android restarts once, then you restart the device into OpenWrt / Android 会重启一次，之后重启进入 OpenWrt"]}, "kind": "stdout"}
 {"event": {"answer": "yes", "default": "", "event": "question", "fusion": 1, "id": "FUSION_ANS_CONFIRM", "text": "Type yes to continue / 输入 yes 继续:"}, "kind": "stdout"}
@@ -781,6 +782,7 @@
 {"event": {"event": "done", "exit": 0, "fusion": 1, "result": {"backup_directory": "<STATE>/transactions/<TXN1>/backup", "filesystem_bytes": 4294967296, "hotspot": {"model": "U30Air", "password": "<GENERATED_KEY>", "source": "generated", "ssid": "", "ssid_pattern": "U30Air-<MAC4>"}, "model": "U30 Air", "temporary": false, "url": "http://192.168.77.1"}, "status": "completed", "transaction": "<TXN1>"}, "kind": "stdout"}
 {"kind": "stderr", "line": "Records and backups / 记录和备份: <STATE>"}
 {"kind": "stderr", "line": "WARNING: unsigned bundle, its origin is not verified / 警告：未签名的通用包，来源未经验证"}
+{"kind": "stderr", "line": "OpenWrt partition GiB / 分区大小 [4]: 4"}
 {"kind": "stderr", "line": "Device / 设备: U30 Air (u30air), Android slot _a"}
 {"kind": "stderr", "line": "  Install OpenWrt into a new 4.00 GiB partition / 新建 OpenWrt 独立分区"}
 {"kind": "stderr", "line": "  Android data is kept; its partition stays 18.95 GiB / 保留 Android 数据"}

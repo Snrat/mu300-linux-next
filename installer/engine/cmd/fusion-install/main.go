@@ -224,7 +224,7 @@ func execute(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	answersFile := flags.String("answers", "", "answer the questions from this file (FUSION_ANS_* lines)")
 	var given extensions
 	flags.Var(&given, "extension", "an extension package for an installation, a reinstall or --update (repeatable)")
-	sizeText := flags.String("size", "4", "--install: the OpenWrt partition in GiB")
+	sizeText := flags.String("size", "4", "--install, --part: the OpenWrt partition in GiB (asked when not given)")
 	address := flags.String("address", "", "wireless ADB address (host[:port]) for --install and --uninstall")
 	flags.Bool("pause", false, "wait for Enter at the end")
 	flags.Bool("no-pause", false, "never wait for Enter at the end")
@@ -360,7 +360,7 @@ type session struct {
 type options struct {
 	root, state, adb, serial, address, host string
 	size                                    float64
-	sizeGiven                               bool // --size was given: --part does not ask it
+	sizeGiven                               bool // --size was given: --install and --part do not ask it
 	allowUnsigned                           bool
 	extensions                              []string
 	allowUnsignedExtension                  bool   // --allow-unsigned-extension

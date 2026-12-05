@@ -364,7 +364,11 @@ func (d *driver) operate(method string, o options) (int, error) {
 		if err := d.chooseExtensions(&choices, o); err != nil {
 			return 0, err
 		}
-		choices.SizeGiB = txn.SizeChoice(o.size)
+		size, err := d.size(o)
+		if err != nil {
+			return 0, err
+		}
+		choices.SizeGiB = txn.SizeChoice(size)
 	}
 	planned, err := d.plan(serial, choices)
 	if err != nil {
@@ -379,6 +383,27 @@ func (d *driver) operate(method string, o options) (int, error) {
 			"计划会格式化 Android 数据，已拒绝，设备未做改动")
 	}
 	return d.run(serial, device, planned.Record, summary(method, device, steps), "yes")
+}
+
+// size is the OpenWrt partition's size in GiB for --install and --part alike (D54): --size when given,
+// otherwise asked (FUSION_ANS_SIZE_GIB), 4 by default.
+func (d *driver) size(o options) (float64, error) {
+	if o.sizeGiven {
+		return o.size, nil
+	}
+	answer, err := d.ask.Ask("FUSION_ANS_SIZE_GIB", "OpenWrt partition GiB / 分区大小 [4]: ", "4")
+	if err != nil {
+		return 0, err
+	}
+	if answer = strings.TrimSpace(answer); answer == "" {
+		answer = "4"
+	}
+	size, err := strconv.ParseFloat(answer, 64)
+	if err != nil || math.IsNaN(size) || math.IsInf(size, 0) || size <= 0 {
+		return 0, &questions.Unanswered{Name: "FUSION_ANS_SIZE_GIB", Message: "The size must be a positive number of GiB: " +
+			answer + " / 分区大小必须是正数（GiB）"}
+	}
+	return size, nil
 }
 
 // otherMethods are the engine's methods of the "Other" menu's modes (D14: through the transaction engine).
@@ -401,19 +426,9 @@ func (d *driver) other(mode string, o options) (int, error) {
 		}
 	}
 	if method == "part" {
-		size := o.size
-		if !o.sizeGiven {
-			answer, err := d.ask.Ask("FUSION_ANS_SIZE_GIB", "OpenWrt partition GiB / 分区大小 [4]: ", "4")
-			if err != nil {
-				return 0, err
-			}
-			if answer = strings.TrimSpace(answer); answer == "" {
-				answer = "4"
-			}
-			if size, err = strconv.ParseFloat(answer, 64); err != nil || math.IsNaN(size) || math.IsInf(size, 0) || size <= 0 {
-				return 0, &questions.Unanswered{Name: "FUSION_ANS_SIZE_GIB", Message: "The size must be a positive number of GiB: " +
-					answer + " / 分区大小必须是正数（GiB）"}
-			}
+		size, err := d.size(o)
+		if err != nil {
+			return 0, err
 		}
 		choices.SizeGiB = txn.SizeChoice(size)
 	}
