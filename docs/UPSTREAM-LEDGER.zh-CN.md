@@ -1,0 +1,254 @@
+# 上游变更对照（台账）
+
+本页由 `tools/upstream-triage.py render` 从 [`docs/upstream/ledger.json`](upstream/ledger.json) 生成，请改 JSON，不要直接改本页。
+收纳上游更新的做法：先运行 `python3 tools/upstream-triage.py scan --repo <仓库>`，按路径关系逐项判断，再把结论写进 JSON 的 `items`，更新该仓库的水位，最后运行 `check` 和 `render`。
+
+## 水位
+
+每个上游已经复查到哪里。之后的提交、Release、PR 和 Issue 都还没有看过。
+
+| 仓库 | 提交 | 复查日期 | Release | PR 到 | Issue 到 | 报告 |
+| --- | --- | --- | --- | --- | --- | --- |
+| [dikeckaan/mu300-linux](https://github.com/dikeckaan/mu300-linux) | [833616a6c0](https://github.com/dikeckaan/mu300-linux/commit/833616a6c03a7c0245300c5946d98ec98b09bb94) | 2026-12-05 | v2026.11.02.1 | #512 | #511 | `work/upstream-review-2026-12/REPORT.zh-CN.md` |
+| [kanoqwq/mu300-linux](https://github.com/kanoqwq/mu300-linux) | [47a96b3289](https://github.com/kanoqwq/mu300-linux/commit/47a96b3289bdbf6386fc9010ab43731bc98a7410) | 2026-12-05 | — | #8 | — | `work/upstream-review-2026-12/REPORT.zh-CN.md` |
+| [kanoqwq/u30pro_openwrt](https://github.com/kanoqwq/u30pro_openwrt) | [d35114fa20](https://github.com/kanoqwq/u30pro_openwrt/commit/d35114fa20611b9692da5ef5a491f9083d49f973) | 2026-12-05 | — | #7 | #9 | `work/upstream-review-2026-12/REPORT.zh-CN.md` |
+| [kanoqwq/openwrt-tools](https://github.com/kanoqwq/openwrt-tools) | [117e6b716c](https://github.com/kanoqwq/openwrt-tools/commit/117e6b716c015f7a910f44e09885d2c30627b4f8) | 2026-12-05 | build-tools-e59c3f3 | #7 | #6 | `work/upstream-review-2026-12/REPORT.zh-CN.md` |
+
+## 路径对照
+
+关系的含义：
+
+- **同源跟踪**（`same`）：文件从上游复制而来，上游改动要逐个跟进。
+- **已改写**（`ported`）：我们改写过（例如 Go 引擎），上游改动要人工对照后移植。
+- **各自设计**（`diverged`）：我们自己的设计，上游只作参考。
+- **不适用**（`unused`）：本项目不用，例如上游的网页安装器。
+
+同一仓库内按顺序匹配，取第一条匹配的规则。
+
+### dikeckaan/mu300-linux
+
+| 上游路径 | 本仓库 | 关系 | 说明 |
+| --- | --- | --- | --- |
+| `upstream/modules/*` | `upstream/modules/` | 同源跟踪 | 主线内核模块源码；2026-12-05 时 789 个文件里 732 个与我们相同，其余 43 个是我们的修正，跟进前逐个比较 |
+| `upstream/patches/*` | `upstream/patches/` | 同源跟踪 | 主线内核补丁；32 个里 14 个相同，16 个我们没有 |
+| `upstream/port/*` | `upstream/port/` | 同源跟踪 | 内核源码准备脚本；58 个里 30 个相同 |
+| `upstream/parity/*` | — | 不适用 | 上游的内核对齐检查清单 |
+| `upstream/keys/*` | — | 不适用 | 上游自己的签名密钥 |
+| `upstream/*` | `upstream/` | 各自设计 | 构建入口和机型配置（mu300-mainline.config、build*.sh、make-bundle.sh）是我们自己的；stub、tools、debug、dts 目前与上游相同 |
+| `kernel/patches/*` | `kernel/patches/` | 同源跟踪 | 5.4 厂商内核补丁；38 个里 17 个相同 |
+| `kernel/*` | `kernel/` | 同源跟踪 | 5.4 内核构建脚本和配置 |
+| `tools/storage.sh` | `installer/engine/internal/evidence/region.go`、`installer/engine/internal/probe/probe.go`、`installer/backend/mu300_region.py`、`docs/INSTALLER-MIGRATION.zh-CN.md` | 已改写 | 上游裸区域的起点、标签、查找顺序和 4K 盘的 GPT 头尾；一有变化就要复核 G9 迁移识别 |
+| `tools/resume.*` | `installer/engine/internal/evidence/`、`docs/INSTALLER-MIGRATION.zh-CN.md` | 已改写 | 腾空间事务和区域开头的 MU300-PREPARED-V1 标记 |
+| `tools/android-online-shrink.sh` | `installer/engine/internal/online/`、`installer/backend/online_shrink.py` | 已改写 | 在线缩容 userdata 的设备端 |
+| `tools/f2fs-online/*` | `installer/engine/internal/online/` | 已改写 | 在线缩容的 F2FS 工具 |
+| `tools/resize-last-partition.py` | `tools/resize-last-partition.py`、`installer/engine/internal/gpt/` | 已改写 | 改 GPT 最后一个分区；4K 盘按逻辑块写 |
+| `boot/init` | `boot/init`、`installer/engine/internal/evidence/installation.go` | 各自设计 | Linux 槽的 init；is_mu300root()、find_root_offset() 等函数和 ramdisk 文件是迁移识别的特征 |
+| `boot/*` | `boot/` | 同源跟踪 | 启动辅助文件 |
+| `install.*` | `install.sh`、`install.ps1`、`install.cmd`、`installer/engine/` | 各自设计 | 上游安装入口；它决定迁移要认的布局、标记和 Android 侧文件。我们根目录的同名脚本来自旧分支，Fusion 用 Go 引擎 |
+| `uninstall.*` | `uninstall.sh`、`uninstall.ps1`、`uninstall.cmd`、`installer/engine/internal/removal/`、`installer/docs/MU300-UPSTREAM-UNINSTALL.zh-CN.md` | 各自设计 | 上游卸载，迁移文档 3.3 节对照用 |
+| `tools/android-*` | `tools/`、`installer/engine/internal/service/` | 各自设计 | 设备端安装脚本：标记文件、Android 侧路径、启动链同步、USB 模式 |
+| `tools/usb-adb.*` | `installer/engine/internal/service/usb.go` | 各自设计 | 安装期间只开 adb（关 MTP） |
+| `tools/answers.*` | `installer/engine/internal/questions/` | 各自设计 | 上游的答案文件；我们用 FUSION_ANS_* 变量 |
+| `android/magisk/*` | `docs/INSTALLER-MIGRATION.zh-CN.md` | 各自设计 | Fusion 不装 Magisk 模块；上游模块 id 和 Android 侧路径决定 G9c 要清理什么 |
+| `gui/*` | — | 不适用 | 上游 Python/Tk 图形安装器 |
+| `site/*` | — | 不适用 | 上游网站和网页安装器 |
+| `wiki/*` | — | 不适用 | 上游 wiki，可作资料 |
+| `.github/*` | — | 不适用 | 上游 CI |
+| `docs/superpowers/*` | — | 不适用 | 上游的 AI 工作说明 |
+| `rootfs/panel/*` | — | 不适用 | 上游 Ubuntu 的面板 |
+| `tests/web/*` | — | 不适用 | 网页安装器测试 |
+| `tests/update-experiment/*` | — | 不适用 | 上游已取消的增量更新实验 |
+| `openwrt/luci-app-mu300/*` | `openwrt/luci-app-mu300/` | 各自设计 | LuCI 面板；95 个文件里只有 1 个相同 |
+| `openwrt/overlay/*` | `openwrt/overlay/` | 各自设计 | OpenWrt 叠加层；46 个里 7 个相同 |
+| `openwrt/*` | `openwrt/` | 各自设计 | build-rootfs.sh、补丁和 luci-overlay |
+| `rootfs/overlay/*` | `rootfs/overlay/`、`platforms/ums9632/rootfs/` | 各自设计 | 设备脚本（/opt/mu300）；147 个里 26 个相同 |
+| `rootfs/*` | `rootfs/` | 各自设计 | — |
+| `tools/display/*` | `tools/display/` | 同源跟踪 | — |
+| `tools/gpu/*` | `tools/gpu/` | 同源跟踪 | — |
+| `tools/logdw/*` | `tools/logdw/` | 同源跟踪 | — |
+| `tools/bt-init/*` | `tools/bt-init/` | 同源跟踪 | — |
+| `tools/mu300-peek/*` | `tools/mu300-peek/` | 同源跟踪 | — |
+| `tools/vbc-profile/*` | `tools/vbc-profile/` | 同源跟踪 | — |
+| `tools/*` | `tools/` | 各自设计 | 其余电脑端和构建工具 |
+| `android-vendor/*` | `android-vendor/` | 同源跟踪 | 原厂 vendor 文件提取 |
+| `i18n/*` | `i18n/` | 各自设计 | — |
+| `stock/*` | `stock/` | 各自设计 | — |
+| `arch/*` | `arch/` | 各自设计 | — |
+| `tests/*` | `tests/` | 各自设计 | — |
+| `docs/*` | `docs/` | 各自设计 | 上游 FINDINGS 的编号常被我们当证据引用 |
+| `README.md` | `README.md` | 各自设计 | — |
+| `LICENSE` | `LICENSE` | 同源跟踪 | — |
+| `.git*` | — | 不适用 | — |
+| `.imgbotconfig` | — | 不适用 | — |
+
+### kanoqwq/mu300-linux
+
+| 上游路径 | 本仓库 | 关系 | 说明 |
+| --- | --- | --- | --- |
+| `upstream/*` | `upstream/` | 同源跟踪 | Fusion 根目录的直接来源；主线内核源码几乎全同 |
+| `kernel/*` | `kernel/` | 同源跟踪 | — |
+| `openwrt/luci-app-unisoc-ota/*` | — | 不适用 | Fusion 的更新改用 tools/stage-fusion-update.py |
+| `openwrt/*` | `openwrt/` | 同源跟踪 | luci-app-mu300 里 169 个文件有 41 个已被 Fusion 改过 |
+| `rootfs/*` | `rootfs/` | 同源跟踪 | — |
+| `boot/*` | `boot/` | 同源跟踪 | — |
+| `desktop/*` | `desktop/`、`docs/INSTALLER-MIGRATION.zh-CN.md` | 同源跟踪 | 桌面安装路径将退役；A 类迁移识别依赖它生成的 boot（etc/mu300-desktop-root-mode） |
+| `android/magisk/*` | `docs/INSTALLER-MIGRATION.zh-CN.md` | 各自设计 | Fusion 不再装 Magisk 模块；模块 id 决定迁移清理 |
+| `installer` | `installer/` | 不适用 | 子模块指针；内容按 kanoqwq/openwrt-tools 跟踪 |
+| `tools/*` | `tools/` | 同源跟踪 | — |
+| `tests/*` | `tests/` | 同源跟踪 | 304 个里 116 个已被 Fusion 改过 |
+| `docs/*` | `docs/` | 同源跟踪 | — |
+| `android-vendor/*` | `android-vendor/` | 同源跟踪 | — |
+| `stock/*` | `stock/` | 同源跟踪 | — |
+| `arch/*` | `arch/` | 同源跟踪 | — |
+| `i18n/*` | `i18n/` | 同源跟踪 | — |
+| `install.*` | `install.sh`、`install.ps1`、`install.cmd` | 同源跟踪 | — |
+| `uninstall.*` | `uninstall.sh`、`uninstall.ps1`、`uninstall.cmd` | 同源跟踪 | — |
+| `.github/*` | `.github/` | 各自设计 | — |
+| `*.md` | `README.md`、`AGENTS.md`、`CHANGELOG.md` | 各自设计 | — |
+| `.git*` | — | 不适用 | — |
+| `LICENSE` | `LICENSE` | 同源跟踪 | — |
+
+### kanoqwq/u30pro_openwrt
+
+| 上游路径 | 本仓库 | 关系 | 说明 |
+| --- | --- | --- | --- |
+| `devices/*` | `platforms/ums9632/devices/` | 同源跟踪 | U30 Pro / F50 Pro 机型文件；634 个里 590 个相同 |
+| `desktop/*` | `platforms/ums9632/desktop/`、`desktop/` | 各自设计 | Pro 的桌面安装辅助 |
+| `openwrt/luci-app-unisoc-ota/*` | — | 不适用 | Fusion 的更新改用 tools/stage-fusion-update.py |
+| `openwrt/luci-app-mu300/*` | `openwrt/luci-app-mu300/` | 同源跟踪 | 与 MU300 共用的 LuCI 面板 |
+| `openwrt/overlay/*` | `openwrt/overlay/` | 同源跟踪 | 与 MU300 共用 |
+| `openwrt/tests/*` | `openwrt/tests/` | 同源跟踪 | — |
+| `openwrt/*` | `platforms/ums9632/openwrt/`、`openwrt/` | 各自设计 | Pro 的 rootfs 构建 |
+| `rootfs/*` | `rootfs/`、`platforms/ums9632/rootfs/` | 同源跟踪 | — |
+| `tools/*` | `platforms/ums9632/tools/`、`tools/` | 各自设计 | — |
+| `tests/*` | `platforms/ums9632/tests/`、`tests/` | 各自设计 | — |
+| `docs/*` | `docs/`、`platforms/ums9632/docs/` | 同源跟踪 | — |
+| `upstream/*` | `upstream/` | 同源跟踪 | — |
+| `kernel/*` | `kernel/` | 同源跟踪 | — |
+| `boot/*` | `boot/` | 同源跟踪 | — |
+| `android-vendor/*` | `android-vendor/` | 同源跟踪 | — |
+| `stock/*` | `stock/` | 同源跟踪 | — |
+| `arch/*` | `arch/` | 同源跟踪 | — |
+| `i18n/*` | `i18n/` | 同源跟踪 | — |
+| `android/magisk/*` | `docs/INSTALLER-MIGRATION.zh-CN.md` | 各自设计 | Fusion 不再装 Magisk 模块 |
+| `installer` | `installer/` | 不适用 | 子模块指针；内容按 kanoqwq/openwrt-tools 跟踪 |
+| `install.*` | `install.sh`、`install.ps1`、`install.cmd` | 同源跟踪 | — |
+| `uninstall.*` | `uninstall.sh`、`uninstall.ps1`、`uninstall.cmd` | 同源跟踪 | — |
+| `.github/*` | `.github/` | 各自设计 | — |
+| `*.md` | `README.md`、`AGENTS.md`、`CHANGELOG.md`、`platforms/ums9632/` | 各自设计 | — |
+| `.git*` | — | 不适用 | — |
+| `LICENSE` | `LICENSE` | 同源跟踪 | — |
+
+### kanoqwq/openwrt-tools
+
+| 上游路径 | 本仓库 | 关系 | 说明 |
+| --- | --- | --- | --- |
+| `backend/*` | `installer/backend/`、`installer/engine/` | 已改写 | Fusion 的实现是 Go 引擎；Python 后端保留作参考和一致性测试（installer/conformance） |
+| `device/*` | `installer/device/` | 同源跟踪 | — |
+| `ota-native/*` | `installer/ota-native/` | 同源跟踪 | — |
+| `runtime/luci-app-unisoc-ota/*` | — | 不适用 | Fusion 的更新改用 tools/stage-fusion-update.py |
+| `runtime/*` | `installer/runtime/` | 同源跟踪 | — |
+| `mobile/*` | — | 不适用 | Fusion 的 installer/ 不含移动端 App |
+| `ui/*` | `installer/ui/`、`installer/engine/internal/gui/` | 各自设计 | R3 用 Gio 原生图形界面（G7） |
+| `docs/*` | `installer/docs/` | 同源跟踪 | — |
+| `tests/*` | `installer/tests/` | 各自设计 | — |
+| `screenshots/*` | `installer/screenshots/` | 同源跟踪 | — |
+| `tools/*` | `installer/tools/` | 各自设计 | — |
+| `.github/*` | `installer/.github/` | 各自设计 | — |
+| `*.md` | `installer/` | 各自设计 | PROTOCOL、GUIDE、VERIFICATION 等说明 |
+| `*.py` | `installer/`、`tools/fusion-build.py`、`tools/fusion-release.py` | 各自设计 | 构建和发布入口；Fusion 用 tools/fusion-*.py |
+| `*.json` | `installer/` | 各自设计 | platform-tools 等清单 |
+| `*.txt` | `installer/` | 各自设计 | — |
+| `.git*` | `installer/` | 各自设计 | — |
+| `LICENSE` | `installer/LICENSE` | 同源跟踪 | — |
+
+## 条目
+
+按结论分组，待决定和观察排在前面。
+
+共 60 条：待决定 24, 观察 21, 改写后采用 5, 直接采用 4, 不采用 6。
+
+### 待决定（`pending`）
+
+| 仓库 | 类型 | 引用 | 标题 | 本仓库 | 阶段 | 理由 |
+| --- | --- | --- | --- | --- | --- | --- |
+| dikeckaan/mu300-linux | PR | [#341](https://github.com/dikeckaan/mu300-linux/pull/341) | USB 3 lanes follow the plug: TCA flip and PTN38003A redriver at every attach (#54) | — | — | 草稿；与 #355 改同一个 PHY，需要 Type-C 两个方向、冷启动和持续传输的实机对照，之前不改默认 USB 路径 |
+| dikeckaan/mu300-linux | PR | [#355](https://github.com/dikeckaan/mu300-linux/pull/355) | phy-sprd-ums9620: do not flip the TCA when there is no redriver to follow it (draft, #341/#54) | — | — | 草稿；与 #341 做同一组实机对照 |
+| dikeckaan/mu300-linux | PR | [#451](https://github.com/dikeckaan/mu300-linux/pull/451) | installer: an OpenClash option, on by default, installed as an extra at OpenWrt's first boot | — | — | 部分集成：已接入独立的 OpenClash extra 构建；安装器的默认选项和依赖补齐留待验收（扩展机制已改为签名扩展包，需重新评估） |
+| dikeckaan/mu300-linux | PR | [#454](https://github.com/dikeckaan/mu300-linux/pull/454) | Mainline: DDR frequency scaling (sprd_ddr_dfs) and the unused MM and DPU/VSP power domains off (FINDINGS 238) | — | — | 涉及 DDR 和电源域，需在具体 UMS9620 机型上确认功耗和稳定性 |
+| dikeckaan/mu300-linux | Issue | [#220](https://github.com/dikeckaan/mu300-linux/issues/220) | Both mainline kernels (7.2.10 AND 6.18.56) hard-hang at ~17 s on this ZTE F50 (B09) | — | R3 前 | X1：R3 前单独处理一轮。用户 2026-12-05 按复查建议决定 |
+| dikeckaan/mu300-linux | Issue | [#459](https://github.com/dikeckaan/mu300-linux/issues/459) | U30 Air: USB host mode breaks charging after reboot; peripheral detection fails after hot-unplug charger | — | — | 分诊优先级中，只有计划文档（USB3-ROLE-SYNC-PLAN-20261112） |
+| dikeckaan/mu300-linux | Issue | [#472](https://github.com/dikeckaan/mu300-linux/issues/472) | [Feature Request] Add an option to update without keeping user configurations/packages | — | — | 功能请求，优先级低 |
+| dikeckaan/mu300-linux | Issue | [#497](https://github.com/dikeckaan/mu300-linux/issues/497) | Proposal: list UU Linker as a community companion app in the README | — | — | 上游 README 的提议，优先级低 |
+| dikeckaan/mu300-linux | Issue | [#498](https://github.com/dikeckaan/mu300-linux/issues/498) | SIPA receive ring overflow on the downlink endpoint stalls the downlink | — | R3 前 | X1：R3 前单独处理一轮。用户 2026-12-05 按复查建议决定 |
+| dikeckaan/mu300-linux | Issue | [#500](https://github.com/dikeckaan/mu300-linux/issues/500) | [Bug] 面板蜂窝遥测永久停在 Modem busy：采集器在身份阶段阻塞于 /dev/sdiag_nr | `openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/cell` | — | 分诊优先级中，未见处理 |
+| dikeckaan/mu300-linux | Issue | [#501](https://github.com/dikeckaan/mu300-linux/issues/501) | Clock is wrong after every power cycle (no RTC backup): hostname-only NTP cannot recover when DNS goes through a proxy | `44ca96c2`、`a9f0f951` | R3 前 | X1：R3 前单独处理一轮（分诊记为“可能已处理”，要核实）。用户 2026-12-05 按复查建议决定 |
+| dikeckaan/mu300-linux | Issue | [#502](https://github.com/dikeckaan/mu300-linux/issues/502) | PHY CP assert twice in 12.7 days; each reset costs 2 min of mobile data because the 300 s CP dump blocks it | — | — | 分诊优先级中，未见处理；参见 docs/MU300-ISSUES-501-502-WCN-PR8.zh-CN.md |
+| dikeckaan/mu300-linux | Issue | [#505](https://github.com/dikeckaan/mu300-linux/issues/505) | Wi-Fi Direct (P2P GO) on the SC2355: two hostap fixes make a phone join | — | — | 功能请求，优先级低 |
+| dikeckaan/mu300-linux | Issue | [#506](https://github.com/dikeckaan/mu300-linux/issues/506) | 提示引导已锁定 F50 存储版256GB 已经root安装了面具，F50SPV1.0.0B08 | — | — | 使用问题，优先级中；与安装器的启动链检查有关 |
+| dikeckaan/mu300-linux | Issue | [#507](https://github.com/dikeckaan/mu300-linux/issues/507) | SMS: emoji (characters above U+FFFF) are garbled on receive and silently lost on send (sms-pdu.awk UCS-2) | — | R3 前 | X1：R3 前单独处理一轮。用户 2026-12-05 按复查建议决定 |
+| dikeckaan/mu300-linux | Issue | [#508](https://github.com/dikeckaan/mu300-linux/issues/508) | F50 (5.4, OpenWrt): Wi-Fi LED (keyboard-backlight) never appears — leds-sc27xx-keypad is not autoloaded | — | — | 优先级低，未见处理 |
+| kanoqwq/mu300-linux | PR | [#1](https://github.com/kanoqwq/mu300-linux/pull/1) | fix(v50): 可选的启动前内置 SIM1 路由修正与失败保护 | — | — | 草稿，只适用于确认过的特定 V50 板型，缺少整理后版本的实机证据 |
+| kanoqwq/mu300-linux | PR | [#7](https://github.com/kanoqwq/mu300-linux/pull/7) | Bring back "Lock Linux" on the F50 home page | — | — | 锁定 Linux 会改变自动回 Android 的约定（默认 5 次回退），待实机；迁移侧已有规则：锁定的设备先手动切回 Android |
+| kanoqwq/u30pro_openwrt | 提交 | [32a943ab8a](https://github.com/kanoqwq/u30pro_openwrt/commit/32a943ab8a714c02d48b05a4804983dd0deae041) | fix(pro): persist runtime NV notifications by default | `platforms/ums9632/devices/u30pro/overlay/etc/init.d/mu300-vendor` | Pro 实机 | A2：对齐原厂，改成默认写回；先做一次 Pro 实机轮次（nr_runtimenv1/2 前后哈希、拔电重启、核对双副本），在那之前保持关。用户 2026-12-05 按复查建议决定 |
+| kanoqwq/u30pro_openwrt | PR | [#7](https://github.com/kanoqwq/u30pro_openwrt/pull/7) | feat(sim): add PIN/PUK unlock panel to SIM management | — | — | 现有通用 AT 接口会记录解锁命令；需要专用的 PIN/PUK 接口和端到端日志脱敏 |
+| kanoqwq/u30pro_openwrt | Issue | [#4](https://github.com/kanoqwq/u30pro_openwrt/issues/4) | [MU5358] U30ProV1.0.0B24 初装兼容性、ADB 与恢复方式 | — | — | 分诊优先级高，未见 B24 的 USB 调试流程或恢复说明 |
+| kanoqwq/u30pro_openwrt | Issue | [#6](https://github.com/kanoqwq/u30pro_openwrt/issues/6) | U30 Pro 插卡版 切上网卡异常 | — | — | 分诊优先级高：切卡事务中断后回滚不彻底，后续切卡被拒 |
+| kanoqwq/u30pro_openwrt | Issue | [#8](https://github.com/kanoqwq/u30pro_openwrt/issues/8) | [U30 Pro] AIC8800 SDIO 总线挂死：AP 仍在广播但无法关联，需重启 Wi-Fi 才恢复 | `platforms/ums9632/devices/u30pro/native/kernel/ums9632/overlay/drivers/unisoc_platform/aic8800/` | R3 | 2026-11-30 新开：bus_if stopped 后 16 分钟不自愈，关开 Wi-Fi 才恢复。报告的内核 6.12.94-u30pro-p1 可能不是本项目的构建（推测）；我们的 Pro 也用 aic8800_fdrv SDIO，需要判断是否相同 |
+| kanoqwq/u30pro_openwrt | Issue | [#9](https://github.com/kanoqwq/u30pro_openwrt/issues/9) | MU5353 版支持吗？ | — | — | 2026-12-04 新开的机型询问，正文为空；没有设备资料前不处理 |
+
+### 观察（`watch`）
+
+| 仓库 | 类型 | 引用 | 标题 | 本仓库 | 阶段 | 理由 |
+| --- | --- | --- | --- | --- | --- | --- |
+| dikeckaan/mu300-linux | 提交 | [29b4c81a64](https://github.com/dikeckaan/mu300-linux/commit/29b4c81a6461470054977b6f3361673d12c2e9e9) | Disable the U30 Air firmware SAE offload in every layer: WPA2-PSK only (FINDINGS 80, 163) | — | — | 用户要求在找到可信的密钥通道之前不改认证策略，保留我们的 WPA3 实现；上游关于 PMK 来源的疑问未证实（PR #237、#257 已关闭） |
+| dikeckaan/mu300-linux | 提交 | [3429264f36](https://github.com/dikeckaan/mu300-linux/commit/3429264f36381b7910c9653e719cbfdde3139dd9) | Online shrink on a board: 64-bit byte offsets in Android's sh, a settled device after the restart, gib for a resume | `installer/engine/internal/service/online.go` | G5 | 我们的偏移在电脑上算，不受 mksh 32 位运算影响；重启后“连续 6 次检查才算稳定”这一点在 G5 实机上观察，有掉线再对齐 |
+| dikeckaan/mu300-linux | 提交 | [3435100dc3](https://github.com/dikeckaan/mu300-linux/commit/3435100dc3e457d471c6450666285f404efd710c) | sprd_wlan_combo: WoWLAN "any" by default, so a system sleep leaves the interfaces open | — | — | 连同上游的休眠和功耗策略系列，需要单独做端到端的系统休眠评估后再定 |
+| dikeckaan/mu300-linux | 提交 | [4c47e53eec](https://github.com/dikeckaan/mu300-linux/commit/4c47e53eecc2b8501bf1b695bb4597250df5d17f) | mu300_thermal: a trend step_wise can throttle by; thermal-guard backstop; stress stops at 95 C (FINDINGS 166) | — | — | 新的温控数值策略，没有各板原厂对照证据，按硬件修复原则暂不采用 |
+| dikeckaan/mu300-linux | 提交 | [6d2796e6aa](https://github.com/dikeckaan/mu300-linux/commit/6d2796e6aaf37ca80c27918864628be63011ae15) | IPA, WCN and Wi-Fi TX lines at debug level (5.4 patches and mainline); OpenWrt's logd 1 MiB (FINDINGS 191) | — | — | 需要先区分正常的频繁日志和真实的传输失败，不能把我们的发送路径日志整体压成 debug |
+| dikeckaan/mu300-linux | PR | [#509](https://github.com/dikeckaan/mu300-linux/pull/509) | fix(openwrt): propagate modem IPv6 DNS to downstream routers | `a949f668` | — | WAN 部分已移植（运营商额外的 IPv6 DNS 报给 netifd）；上游可选的 DHCPv6 直接下发仍待适配和实机验证 |
+| dikeckaan/mu300-linux | PR | [#512](https://github.com/dikeckaan/mu300-linux/pull/512) | openwrt: spread network RX softirqs to the big cores | — | R3 之后 | H4：不原样合并；先读原厂的 RPS 和中断亲和设置作依据，要做就用事件驱动加 ucode。用户 2026-12-05 按复查建议决定 |
+| dikeckaan/mu300-linux | Issue | [#54](https://github.com/dikeckaan/mu300-linux/issues/54) | OpenWrt, it is limited to USB 2.0 (480 Mbps) | `af6acce2`、`2059b638` | — | 可能已处理，但 Issue 仍开，评论称 USB 3 线缆仍无法枚举；与 PR #341、#355 一起看 |
+| dikeckaan/mu300-linux | Issue | [#455](https://github.com/dikeckaan/mu300-linux/issues/455) | Installer: one guided first-install package for non-technical users | `installer/engine/internal/gui/` | — | 部分可能已由图形安装器覆盖 |
+| dikeckaan/mu300-linux | Issue | [#461](https://github.com/dikeckaan/mu300-linux/issues/461) | USB charging is slow | — | — | 只有分析文档（U30AIR-CHARGE-AUDIT-20261108 等）；以原厂充电行为为准 |
+| dikeckaan/mu300-linux | Issue | [#470](https://github.com/dikeckaan/mu300-linux/issues/470) | OpenWrt: false-positive "missing kmod-nft-socket / kmod-nft-tproxy" | — | — | 报告基于已退役的 7.2；与 APK 元数据政策相关，按 AGENTS.md 不为对齐记录而改包元数据 |
+| dikeckaan/mu300-linux | Issue | [#490](https://github.com/dikeckaan/mu300-linux/issues/490) | U30 Air: charging starts only when the cable is attached at boot; a replug afterwards never resumes it | `a1eb65f2`、`db9c6230` | G5 | 可能已处理；G5 的 U30 Air 轮次顺带确认开机后插线能否开始充电 |
+| dikeckaan/mu300-linux | Issue | [#491](https://github.com/dikeckaan/mu300-linux/issues/491) | U30 Air: saved "boot on SIM2" preference reverts to SIM1 after a charger boot | `rootfs/overlay/opt/mu300/bin/mu300-charge-mode`、`rootfs/overlay/opt/mu300/bin/mu300-modem-coldboot` | G5 | H3：不适用于 Fusion（没有 sim-pending 路径），G5 的 U30 Air 轮次加“关机→插电→开机”的 SIM2 用例。用户 2026-12-05 按复查建议决定 |
+| dikeckaan/mu300-linux | Issue | [#495](https://github.com/dikeckaan/mu300-linux/issues/495) | OpenWrt: no mobile data on IPv6-only carriers (464XLAT) | `rootfs/overlay/opt/mu300/lib/pdp-address.sh`、`ad7296c6` | — | 纯 IPv6 承载已于 2026-11-14 处理（11-29 分诊误记为未见处理）；CLAT/464XLAT 的 IPv4 服务没有做 |
+| dikeckaan/mu300-linux | Issue | [#496](https://github.com/dikeckaan/mu300-linux/issues/496) | 5G TX: TLS bad_record_mac when two skbs go to the IPA back to back | — | G5 | H2：不采用延时补丁；G5 在 U30 Air 上按 5G SA 和 LTE 复现并对照原厂 Android。用户 2026-12-05 按复查建议决定 |
+| dikeckaan/mu300-linux | Issue | [#499](https://github.com/dikeckaan/mu300-linux/issues/499) | 新问题 | — | — | 正文只有一行（standalone v5 在 300 秒后回 Android），信息不足 |
+| dikeckaan/mu300-linux | Issue | [#510](https://github.com/dikeckaan/mu300-linux/issues/510) | U30 Air: a charger-started boot brings the access point back up | `a1eb65f2`、`3cd8f97b` | G5 | 可能已处理；G5 的充电启动用例顺带确认热点不会被拉起 |
+| dikeckaan/mu300-linux | Issue | [#511](https://github.com/dikeckaan/mu300-linux/issues/511) | IPV6 isn't available on certain devices and with certain settings | `upstream/modules/sprd_wlan_combo/sc2355/tx.c`、`kernel/patches/` | G5 | H1：SC2355 AP 模式的 IPv6 门槛（代码阅读确认）；G5 先复现，复现了再改主线模块和 5.4 补丁。用户 2026-12-05 按复查建议决定 |
+| kanoqwq/mu300-linux | PR | [#4](https://github.com/kanoqwq/mu300-linux/pull/4) | mu300: recognize M3 MU5352 on the U30 Air hardware path | — | — | 已用现有实现；运行时的 M3 标签和 NFC 差异待验证 |
+| kanoqwq/mu300-linux | PR | [#5](https://github.com/kanoqwq/mu300-linux/pull/5) | feat(luci): add opt-in call notifications | — | — | 来电转发已用 NR0 事件和现有 AT owner；接听、结束、未接的额外事件可以另行适配，原定时 CLCC 轮询不采用 |
+| kanoqwq/u30pro_openwrt | Issue | [#3](https://github.com/kanoqwq/u30pro_openwrt/issues/3) | [F50 Pro] sprd-shell-thm 每 5 秒刷屏 reading wcn-thmzone failed | `platforms/ums9632/devices/u30pro/native/` | — | 可能已处理（WCN 读错误只在 debug 级输出），需确认 |
+
+### 改写后采用（`adapted`）
+
+| 仓库 | 类型 | 引用 | 标题 | 本仓库 | 阶段 | 理由 |
+| --- | --- | --- | --- | --- | --- | --- |
+| dikeckaan/mu300-linux | 提交 | [c3519e829e](https://github.com/dikeckaan/mu300-linux/commit/c3519e829ee29fd091a3566fd20240142d220fb5) | Online shrink with #473: adb alone again after the restart; a resumed run takes the transaction's region only | `installer/engine/internal/evidence/region.go`、`installer/engine/internal/probe/probe.go` | G9b-4 | M2：计算起点处的上游区域盖住旧固定偏移时，那里的残留头不算第二个候选，记进证明的 leftover_header（D62）。用户 2026-12-05 按复查建议决定 |
+| dikeckaan/mu300-linux | PR | [#467](https://github.com/dikeckaan/mu300-linux/pull/467) | UFS units on the 5.4 kernel: the make-room path on 4096-byte blocks (#396, step 2) | `installer/engine/internal/evidence/region.go`、`docs/INSTALLER-MIGRATION.zh-CN.md` | G9b-3 | M1：4K 逻辑块上的裸区域（含上游）在 R3 拒绝并给出下一步（D60，5537f98b）；支持要等 UFS 实机轮次。用户 2026-12-05 按复查建议决定 |
+| dikeckaan/mu300-linux | PR | [#468](https://github.com/dikeckaan/mu300-linux/pull/468) | Make room while Android keeps its data: online F2FS shrink of userdata (method: dikeckaan; implementation: kanoqwq) | `installer/engine/internal/evidence/region.go`、`installer/engine/internal/probe/probe.go` | G9b-4 | M3：卸载识别出 MU300-PREPARED-V1 标记就整次拒绝，提示用上游安装器续装或放弃（D62）；全新安装的提醒放 G9c。用户 2026-12-05 按复查建议决定 |
+| dikeckaan/mu300-linux | Issue | [#396](https://github.com/dikeckaan/mu300-linux/issues/396) | U30 Air with UFS storage (1 TB, Samsung KLUGGARHGB-B0E1): internal storage not detected | `upstream/mu300-mainline.config`、`installer/engine/internal/evidence/region.go` | G9b-3 | M1：UFS 4K 上的上游区域在 R3 拒绝并提示先用上游卸载器（D60）。用户 2026-12-05 按复查建议决定 |
+| dikeckaan/mu300-linux | Issue | [#471](https://github.com/dikeckaan/mu300-linux/issues/471) | Dashboard shows no signal (RSRP/RSRQ null) on 5G SA: stat=8 not treated as registered | `openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/cell` | — | 2026-11-14 已处理：九字段 CESQ，状态 8 且有有效 NR 小区时只放行只读查询。11-29 的分诊误记为未见处理 |
+
+### 直接采用（`adopted`）
+
+| 仓库 | 类型 | 引用 | 标题 | 本仓库 | 阶段 | 理由 |
+| --- | --- | --- | --- | --- | --- | --- |
+| dikeckaan/mu300-linux | 提交 | [833616a6c0](https://github.com/dikeckaan/mu300-linux/commit/833616a6c03a7c0245300c5946d98ec98b09bb94) | Merge pull request #486 from dikeckaan/parity-54-snd-loops（main 的最新提交） | `docs/INSTALLER-MIGRATION.zh-CN.md`、`installer/docs/MU300-UPSTREAM-UNINSTALL.zh-CN.md` | G9b-4 | M4：文档已更正（迁移文档第 3 节基线、B8，上游卸载文档补 56f3c1c8..833616a6 的差异）。用户 2026-12-05 按复查建议决定 |
+| dikeckaan/mu300-linux | PR | [#488](https://github.com/dikeckaan/mu300-linux/pull/488) | ndp-learn: publish the router's own address on the LAN | `docs/FUSION-PR-STATUS.md` | R3 | P1：作者 2026-12-01 关闭、未合并；我们保留已有集成，已记入 docs/FUSION-PR-STATUS.md。用户 2026-12-05 按复查建议决定 |
+| kanoqwq/openwrt-tools | Issue | [#5](https://github.com/kanoqwq/openwrt-tools/issues/5) | 在线收缩：推送 f2fs-online-arm64 到 /data/local/tmp 时 60 秒读取超时 | `328c62da`、`installer/backend/online_shrink.py` | — | 安装器提交 328c62da：PREPARE_TIMEOUT 为 888 秒；上游 Issue 仍开 |
+| kanoqwq/openwrt-tools | Issue | [#6](https://github.com/kanoqwq/openwrt-tools/issues/6) | Android 17（targetSdk 37）未声明 ACCESS_LOCAL_NETWORK，局域网 ADB 被系统默认阻断 | `328c62da` | — | 安装器提交 328c62da 已声明；Fusion 的 installer/ 已不含移动端 App，R3 的界面是 Go 原生 |
+
+### 不采用（`ignored`）
+
+| 仓库 | 类型 | 引用 | 标题 | 本仓库 | 阶段 | 理由 |
+| --- | --- | --- | --- | --- | --- | --- |
+| dikeckaan/mu300-linux | 提交 | [3c2235983f](https://github.com/dikeckaan/mu300-linux/commit/3c2235983f5971b6ff830f1659451816848bbc25) | Installers: Android's USB set to adb alone for the run (MTP off) | `installer/engine/internal/service/usb.go` | — | 已有等价实现：安装期间检查 MTP、切换 sys.usb.config 并在结束时恢复 |
+| dikeckaan/mu300-linux | PR | [#494](https://github.com/dikeckaan/mu300-linux/pull/494) | sim: preserve the selected SIM across charging-only boots | `tests/test_u30air_integration.py` | — | 评论指出上游在充电启动被唤醒后仍会退回 SIM1；Fusion 没有 sim-pending 回滚路径，评论里的两行补丁无处可落（见 #491） |
+| kanoqwq/mu300-linux | 提交 | [47a96b3289](https://github.com/kanoqwq/mu300-linux/commit/47a96b3289bdbf6386fc9010ab43731bc98a7410) | fix(luci): preserve official VPN menus and allow untrusted APK installs | `tools/release-ui-policy.py` | R3 | A1：网页安装默认跳过 APK 签名检查，与我们靠签名保证扩展来源的做法相反，不采用。用户 2026-12-05 按复查建议决定 |
+| kanoqwq/openwrt-tools | PR | [#7](https://github.com/kanoqwq/openwrt-tools/pull/7) | fix(android): 声明并申请 ACCESS_LOCAL_NETWORK（Android 17 局域网被默认阻断） | `328c62da` | — | 已有对应实现，不引入重复初始化 |
+| kanoqwq/openwrt-tools | Release | [build-tools-e59c3f3](https://github.com/kanoqwq/openwrt-tools/releases/tag/build-tools-e59c3f3) | Installer build inputs e59c3f3 | — | — | 2026-11-25 发布，只是旧提交 e59c3f3 的构建输入，用不上 |
+| kanoqwq/u30pro_openwrt | 提交 | [d35114fa20](https://github.com/kanoqwq/u30pro_openwrt/commit/d35114fa20611b9692da5ef5a491f9083d49f973) | fix(luci): preserve official VPN menus and allow untrusted APK installs | `tools/release-ui-policy.py` | R3 | A1：同上，不采用。用户 2026-12-05 按复查建议决定 |
