@@ -8,14 +8,14 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/gpt"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 )
 
 // DescribeSpace is expand_space.describe: every unallocated range of the disk (unaligned GPT holes too)
 // and how much of the one right after userdata an expansion can take. A range holding an old filesystem,
 // one not adjacent to userdata, or one too small after alignment is not recoverable.
-func DescribeSpace(space *gpt.Space, inventory storage.Inventory) (*omap.Map, error) {
+func DescribeSpace(space *gpt.Space, inventory storage.Inventory) (*txn.Space, error) {
 	data, err := space.Partition("userdata")
 	if err != nil {
 		return nil, err
@@ -28,7 +28,7 @@ func DescribeSpace(space *gpt.Space, inventory storage.Inventory) (*omap.Map, er
 	sort.SliceStable(parts, func(i, j int) bool { return parts[i].Start < parts[j].Start })
 	parts = append(parts, gpt.Part{Start: last, End: last - 1})
 	unit := max(8, factor)
-	rows := []any{}
+	rows := []txn.SpaceGap{}
 	var unallocated, recoverableTotal int64
 	at := first
 	for _, item := range parts {
@@ -53,26 +53,22 @@ func DescribeSpace(space *gpt.Space, inventory storage.Inventory) (*omap.Map, er
 			case recoverable == 0:
 				reason = "alignment"
 			}
-			rows = append(rows, omap.Of("start", at, "sectors", end-at, "start_bytes", at*512, "bytes", (end-at)*512,
-				"recoverable_bytes", recoverable, "reason", reason))
+			rows = append(rows, txn.SpaceGap{Start: at, Sectors: end - at, StartBytes: at * 512, Bytes: (end - at) * 512,
+				RecoverableBytes: recoverable, Reason: reason})
 			unallocated += (end - at) * 512
 			recoverableTotal += recoverable
 		}
 		at = item.End + 1
 	}
-	kind, _ := inventory.Get("STORAGE_KIND")
-	if kind == nil {
-		kind = ""
-	}
-	return omap.Of("disk_bytes", inventory.Int("DISK_SIZE")*512, "userdata_bytes", (data.End-data.Start+1)*512,
-		"unallocated_bytes", unallocated, "recoverable_bytes", recoverableTotal, "gaps", rows,
-		"userdata_node", inventory.String("NODE"), "storage_kind", kind), nil
+	return &txn.Space{DiskBytes: inventory.Int("DISK_SIZE") * 512, UserdataBytes: (data.End - data.Start + 1) * 512,
+		UnallocatedBytes: unallocated, RecoverableBytes: recoverableTotal, Gaps: rows,
+		UserdataNode: inventory.String("NODE"), StorageKind: inventory.String("STORAGE_KIND")}, nil
 }
 
 // InspectSpace is expand_space.inspect_space: SPACE with the old filesystems an expansion must not
 // swallow added to its signatures (upstream MU300 roots, and a filesystem at each unaligned gap start),
 // and its description.
-func InspectSpace(c *adb.Client, inventory storage.Inventory, space *gpt.Space) (*gpt.Space, *omap.Map, error) {
+func InspectSpace(c *adb.Client, inventory storage.Inventory, space *gpt.Space) (*gpt.Space, *txn.Space, error) {
 	info := *space
 	info.GapSignatures = append([]gpt.Signature{}, space.GapSignatures...)
 	disk, err := storage.DiskNode(inventory.String("NODE"))
@@ -91,9 +87,8 @@ func InspectSpace(c *adb.Client, inventory storage.Inventory, space *gpt.Space) 
 	if err != nil {
 		return nil, nil, err
 	}
-	for _, row := range summary.Value("gaps").([]any) {
-		r := row.(*omap.Map)
-		at, sectors := r.Value("start").(int64), r.Value("sectors").(int64)
+	for _, row := range summary.Gaps {
+		at, sectors := row.Start, row.Sectors
 		if at%2048 == 0 || sectors < 4 {
 			continue
 		}

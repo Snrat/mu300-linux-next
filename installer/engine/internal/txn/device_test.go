@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/gpt"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/profile"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
 )
@@ -57,12 +56,12 @@ func TestDeviceStages(t *testing.T) {
 		ExpectedBoard: &board, ActualModel: "X"}
 	d.TF, d.TFBytes, d.TFIdentity = "/dev/block/mmcblk1p1", 1024, &TFIdentity{CID: "t", Sectors: 2, Start: "0"}
 	d.GPT = &gpt.Space{SectorSize: 512, Parts: []gpt.Part{}, Empty: []int{3}}
-	d.Space = omap.Of("disk_bytes", json.Number("10"), "gaps", []any{omap.Of("start", json.Number("1"))})
+	d.Space = &Space{DiskBytes: 10, Gaps: []SpaceGap{{Start: 1, Sectors: 2}}, StorageKind: "emmc"}
 	d.OnlineShrink = &OnlineEligibility{Available: true, Volume: &Volume{Source: "/dev/block/dm-5", Filesystem: "f2fs"},
 		Blocks: 100, SectionBlocks: 512, UUID: "u"}
 	data, _ := json.Marshal(d)
 	order := []string{`"profile"`, `"model_mismatch"`, `"cid"`, `"tf":"/dev/block/mmcblk1p1"`, `"free_bytes"`, `"tf_bytes"`,
-		`"tf_identity":{"cid":"t","sectors":2,"start":"0"}`, `"gpt"`, `"space":{"disk_bytes":10,"gaps":[{"start":1}]}`,
+		`"tf_identity":{"cid":"t","sectors":2,"start":"0"}`, `"gpt"`, `"space":{"disk_bytes":10,"userdata_bytes":0`, `"gaps":[{"start":1,"sectors":2,`, `"storage_kind":"emmc"}`,
 		`"online_shrink"`}
 	at := 0
 	for _, key := range order {

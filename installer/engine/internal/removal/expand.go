@@ -156,7 +156,7 @@ func PrepareExpand(r Request) (*Plan, error) {
 	if err != nil {
 		return nil, err
 	}
-	available := summary.Value("recoverable_bytes").(int64)
+	available := summary.RecoverableBytes
 	if available == 0 {
 		return nil, fault.New(fault.Recovery, "No reclaimable space directly after userdata / 没有紧邻 userdata 尾部、可直接回收的未分配空间；不会移动或删除其他分区")
 	}

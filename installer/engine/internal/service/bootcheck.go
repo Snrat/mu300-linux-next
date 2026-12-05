@@ -9,7 +9,6 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/boot"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/decimal"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/sh"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
@@ -42,7 +41,7 @@ func asciiFields(b []byte) [][]byte {
 // partition or the TF card). Nothing is written. A boot that needs rebuilding, or FORCE, is refused: a
 // generic (Fusion) package rebuilds boot from the device's own stock files only through Reinstall, as in
 // Python. The result is the plan's boot_check.
-func bootCheck(client *adb.Client, id txn.Package, device probe.Device, force bool) (*omap.Map, error) {
+func bootCheck(client *adb.Client, id txn.Package, device probe.Device, force bool) (*txn.BootCheck, error) {
 	if !device.Listed {
 		return nil, fault.MissingKey("slot")
 	}
@@ -102,15 +101,15 @@ func bootCheck(client *adb.Client, id txn.Package, device probe.Device, force bo
 	}
 	// U30 Pro / F50 Pro: the native route (boot, vendor_boot, init_boot) of the Linux slot must be intact too;
 	// vendor_boot, init_boot and dtbo are bound by their digests
-	var nativeBefore *omap.Map
+	nativeNames := []string{"vendor_boot", "init_boot", "dtbo"}
+	nativeBefore := map[string]string{}
 	if native {
-		nativeBefore = omap.New()
-		for _, name := range []string{"vendor_boot", "init_boot", "dtbo"} {
+		for _, name := range nativeNames {
 			digest, err := digestDevice(client, "/dev/block/by-name/"+name+"_"+other)
 			if err != nil {
 				return nil, err
 			}
-			nativeBefore.Set(name, digest)
+			nativeBefore[name] = digest
 		}
 		shell := func(command string) (string, error) { return client.Shell(command, true, adb.DefaultTimeout) }
 		if _, err := boot.NativeInspectRoute(boot.Reader(readBoot), shell, other); err != nil {
@@ -152,20 +151,20 @@ func bootCheck(client *adb.Client, id txn.Package, device probe.Device, force bo
 	if again != before {
 		return nil, fault.New(fault.Recovery, "Boot changed during inspection; check again / 检查期间启动分区发生变化，请重新检查")
 	}
-	info := omap.Of("version", 1, "required", false, "target", target, "slot", other, "android_slot", slot,
-		"before_sha256", before)
-	if nativeBefore != nil {
-		for _, name := range nativeBefore.Keys() {
+	info := &txn.BootCheck{Version: 1, Target: target, Slot: other, AndroidSlot: slot, BeforeSHA256: before}
+	if native {
+		for _, name := range nativeNames {
 			digest, err := digestDevice(client, "/dev/block/by-name/"+name+"_"+other)
 			if err != nil {
 				return nil, err
 			}
-			if digest != nativeBefore.Value(name) {
+			if digest != nativeBefore[name] {
 				return nil, fault.New(fault.Recovery, "Native boot changed during inspection / 检查期间原生启动分区发生变化")
 			}
 		}
-		info.Set("native_before", nativeBefore)
-		info.Set("targets", []any{"boot_" + other, "vendor_boot_" + other, "init_boot_" + other, "dtbo_" + other})
+		info.NativeBefore = &txn.NativeBoot{VendorBoot: nativeBefore["vendor_boot"], InitBoot: nativeBefore["init_boot"],
+			DTBO: nativeBefore["dtbo"]}
+		info.Targets = []string{"boot_" + other, "vendor_boot_" + other, "init_boot_" + other, "dtbo_" + other}
 	}
 	return info, nil
 }
@@ -192,16 +191,16 @@ func (s *Service) trialBoot(ctx *txn.Context) (bool, error) {
 		}
 		info = checked
 	}
-	if info.Value("required") == true {
+	if info.Required {
 		// only a package that is not generic plans a repair, and the Go engine installs none of those
 		return false, fault.New(fault.Invalid, "The Go engine does not rebuild the boot of non-generic packages / Go 引擎不重建非通用安装包的启动镜像")
 	}
-	target, _ := info.Value("target").(string)
+	target := info.Target
 	digest, err := digestDevice(e.client, target)
 	if err != nil {
 		return false, err
 	}
-	if digest != info.Value("before_sha256") {
+	if digest != info.BeforeSHA256 {
 		return false, fault.New(fault.Recovery, "Boot changed since review; inspect again / 确认后启动镜像发生变化，请重新检查")
 	}
 	if err := ctx.Stage("prepare", "running", nil); err != nil {

@@ -14,7 +14,6 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/canon"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/plan"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
@@ -299,7 +298,7 @@ func (s *Service) Plan(req PlanRequest) (*Planned, error) {
 	if method == "expand" {
 		return s.planExpand(req, device, client, approval)
 	}
-	var bootInfo *omap.Map
+	var bootInfo *txn.BootCheck
 	if method == "boot" {
 		// the installed boot is checked now; the reviewed digest binds the later trial selection to it
 		if bootInfo, err = bootCheck(client, *s.Package, device, choices.RepairBoot); err != nil {

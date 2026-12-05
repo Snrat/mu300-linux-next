@@ -48,7 +48,7 @@ type Device struct {
 	TFBytes      int64
 	TFIdentity   *TFIdentity
 	GPT          *gpt.Space
-	Space        *omap.Map
+	Space        *Space
 	OnlineShrink *OnlineEligibility
 }
 
@@ -163,7 +163,8 @@ func (d *Device) UnmarshalJSON(data []byte) error {
 				}
 			}
 		case key == "space":
-			read.Space, ok = value.(*omap.Map)
+			read.Space = &Space{}
+			ok = typed(value, read.Space)
 		case key == "online_shrink":
 			read.OnlineShrink = &OnlineEligibility{}
 			ok = typed(value, read.OnlineShrink)

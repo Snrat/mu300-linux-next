@@ -4,8 +4,6 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
-
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 )
 
 // A plan writes the keys of its kind: the pointer fields also as zero (a removal that reclaims nothing),
@@ -25,9 +23,10 @@ func TestPlanKeys(t *testing.T) {
 			`{"method":"uninstall","target":"mmcblk0p76","wipe":false,"two_stage":true,"openwrt_bytes":0,"android_bytes":0,` +
 				`"grow":false,"offline":true,"data_action":"keep","preservation_error":"","previous_android_bytes":8,` +
 				`"reclaimed_bytes":0,"layout_source":"device","released_unallocated_bytes":0}`},
-		{Plan{Method: "expand", Offline: Ref(false), Space: omap.Of("gaps", []any{})},
+		{Plan{Method: "expand", Offline: Ref(false), Space: &Space{Gaps: []SpaceGap{}, UserdataNode: "mmcblk0p75"}},
 			`{"method":"expand","target":"","wipe":false,"two_stage":false,"openwrt_bytes":0,"android_bytes":0,"grow":false,` +
-				`"offline":false,"space":{"gaps":[]}}`},
+				`"offline":false,"space":{"disk_bytes":0,"userdata_bytes":0,"unallocated_bytes":0,"recoverable_bytes":0,` +
+				`"gaps":[],"userdata_node":"mmcblk0p75","storage_kind":""}}`},
 	} {
 		data, err := json.Marshal(c.plan)
 		if err != nil || string(data) != c.want {

@@ -3,8 +3,6 @@ package txn
 import (
 	"bytes"
 	"encoding/json"
-
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 )
 
 // Plan is what an operation decided before it writes anything: the record's "plan". Every plan has the
@@ -39,7 +37,7 @@ type Plan struct {
 	// OnlineUnavailable is why an online shrink was not possible (the shrink then erases Android's data).
 	OnlineUnavailable string `json:"online_unavailable,omitempty"`
 	// BootCheck is a temporary boot's check of the installed boot.
-	BootCheck *omap.Map `json:"boot_check,omitempty"`
+	BootCheck *BootCheck `json:"boot_check,omitempty"`
 
 	// A removal's data action and why Android's data could not be kept ("" when it is).
 	DataAction           string  `json:"data_action,omitempty"`
@@ -54,7 +52,7 @@ type Plan struct {
 	// ContinuingRemoval: the plan continues a removal an earlier run armed.
 	ContinuingRemoval bool `json:"continuing_removal,omitempty"`
 	// Space is an expansion's reclaimable space.
-	Space *omap.Map `json:"space,omitempty"`
+	Space *Space `json:"space,omitempty"`
 }
 
 // Ref is a pointer to V, for the plan's fields that are written also as zero.
