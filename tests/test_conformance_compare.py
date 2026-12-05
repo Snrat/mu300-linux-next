@@ -105,6 +105,19 @@ class LayerOne(unittest.TestCase):
                          compare.dumps({'kind': 'exit-code', 'status': 0})]
         self.assertEqual(compare.layer_one('install-gap', {}, BASELINE, go)[0], 'same')
 
+    def test_an_extra_run_goes_only_right_before_its_line(self):
+        line = lambda cmd: compare.dumps({'boot': 0, 'kind': 'shell', 'cmd': cmd})  # noqa: E731
+        reboot = compare.dumps({'boot': 0, 'kind': 'reboot'})
+        rule = {'d': [{'contract': 'D99', 'extra_run': ['"cmd": "probe"', '"cmd": "id"'], 'followed_by': '"kind": "reboot"'}]}
+        baseline = [line('probe'), line('id'), line('write'), reboot]
+        go = [line('probe'), line('id'), line('write'), line('probe'), line('id'), reboot]
+        self.assertEqual(compare.layer_one('d', rule, baseline, go)[0], 'same')
+        # the same run elsewhere stays: only the one before the restart goes
+        self.assertEqual(compare.layer_one('d', rule, baseline, go[2:])[0], 'different')
+        # another run before the restart is not removed
+        self.assertEqual(compare.layer_one('d', rule, baseline, go[:3] + [line('probe'), line('su'), reboot])[0], 'different')
+        self.assertEqual(compare.layer_one('d', {}, baseline, go)[0], 'different')
+
     def test_a_continuation_keeps_the_device_prefix_and_lists_the_new_conclusions(self):
         device = lambda cmd: compare.dumps({'boot': 0, 'kind': 'shell', 'cmd': cmd})  # noqa: E731
 

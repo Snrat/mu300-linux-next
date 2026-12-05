@@ -229,10 +229,11 @@ func (s *Service) verifyOpenWrt(id, host, password string, text bool) error {
 func canRebootDevice(r *txn.Record) bool {
 	method := r.Choices.Method
 	status := r.Status
+	// a temporary boot restarts into its trial OpenWrt whenever it waits for it (D55); an installation only
+	// while it waits for the user's restart
 	return !r.Unsafe && !r.CancelRequested && r.Stage == "openwrt_boot" &&
 		(status == "waiting_user" || status == "waiting_device") &&
-		(method == "tf" || method == "part" || method == "reinstall" || method == "boot") &&
-		r.Details["reboot_manually"] == true
+		(method == "boot" || (method == "tf" || method == "part" || method == "reinstall") && r.Details["reboot_manually"] == true)
 }
 
 // requireApproval is model_compat.require_approval: a model mismatch needs the saved approval for this
@@ -431,6 +432,11 @@ func (s *Service) execute(ctx *txn.Context) {
 			}
 		}
 		if r.Stage == "openwrt_boot" || r.Stage == "verify_capacity" || committed(r) {
+			if method == "boot" && r.Done("misc-trial") && !r.OpenWrtConfirmed {
+				if err := s.restartTrial(ctx); err != nil {
+					return err
+				}
+			}
 			if err := s.openwrtWaitStage(ctx, "", ""); err != nil {
 				return err
 			}
@@ -749,6 +755,29 @@ func managementHost(r *txn.Record) string {
 		return host
 	}
 	return "192.168.77.1"
+}
+
+// restartTrial asks the recorded Android device to restart into its temporary OpenWrt boot when a resumed
+// temporary boot finds it still on the boot the operation recorded: the trial is written and verified, and
+// the restart request was lost (an interruption between the two). Anywhere else, in OpenWrt, restarting,
+// on another boot, it only waits (D55).
+func (s *Service) restartTrial(ctx *txn.Context) error {
+	r := ctx.Record
+	actual, err := s.probeRun(ctx, "boot")
+	if err != nil {
+		return err
+	}
+	saved := &r.Device
+	if actual.Readiness != "ready" || actual.System != "Android" || actual.Serial != saved.Serial ||
+		actual.CID != saved.CID || actual.Slot != saved.Slot || actual.BootID == "" || actual.BootID != saved.BootID {
+		return nil
+	}
+	if err := s.openwrtWaitStage(ctx, "", ""); err != nil {
+		return err
+	}
+	ctx.Log("The device did not restart into the temporary boot; requesting the restart / 设备没有重启进入临时启动，正在请求重启", "info", "reboot")
+	_, err = s.run.client.Reboot()
+	return err
 }
 
 // processDeviceReboot carries out a pending reboot_device request on this worker, never during a write.

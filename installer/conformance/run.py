@@ -610,8 +610,15 @@ def run_one(name, scenario_path, root, bundle, fakeadb, reference, check=False, 
         if go is None:
             return 'pending', 'the Go engine has no ' + scenario.get('mode', name) + ' yet'
         if go['kind'] == 'protocol':
-            # the scenario's own requests, sent to the Go engine's protocol server
-            bounded(wrap + [sys.executable, str(HERE / 'reference.py'), str(scenario_path), str(bundle),
+            # the scenario's own requests, sent to the Go engine's protocol server; "requests" in the go section
+            # replaces them where the Go engine deliberately behaves otherwise (a restart it asks for itself
+            # instead of the harness's, D55), with a registered difference for what that changes
+            path = scenario_path
+            if go.get('requests'):
+                path = work / 'go-scenario.json'
+                path.write_text(json.dumps({**scenario, 'reference': {**scenario['reference'], 'requests': go['requests']}}),
+                                encoding='utf-8')
+            bounded(wrap + [sys.executable, str(HERE / 'reference.py'), str(path), str(bundle),
                             str(state), str(observed)], env={**env, 'FUSION_PROTOCOL_SERVER': str(engine)},
                     check=True, timeout=scenario.get('timeout', 600))
         else:

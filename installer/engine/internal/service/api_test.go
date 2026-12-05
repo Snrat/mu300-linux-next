@@ -93,3 +93,40 @@ func TestOperationCommandsWhenIdle(t *testing.T) {
 		t.Errorf("start without a transaction: %v", err)
 	}
 }
+
+// A temporary boot accepts the device restart whenever it waits for its trial OpenWrt (D55); an
+// installation only while it waits for the user's restart; nothing else, and never an unsafe or cancelled
+// operation.
+func TestCanRebootDevice(t *testing.T) {
+	record := func(method, status string, manual bool) *txn.Record {
+		return &txn.Record{Choices: txn.Choices{Method: method}, Stage: "openwrt_boot", Status: status,
+			Details: map[string]any{"reboot_manually": manual}}
+	}
+	for _, c := range []struct {
+		r    *txn.Record
+		want bool
+	}{
+		{record("boot", "waiting_device", false), true},
+		{record("boot", "waiting_user", false), true},
+		{record("part", "waiting_user", true), true},
+		{record("part", "waiting_device", false), false},
+		{record("tf", "waiting_user", true), true},
+		{record("uninstall", "waiting_user", true), false},
+		{record("boot", "running", false), false},
+	} {
+		if got := canRebootDevice(c.r); got != c.want {
+			t.Errorf("%s %s manual=%v: %v", c.r.Choices.Method, c.r.Status, c.r.Details["reboot_manually"], got)
+		}
+	}
+	unsafe := record("boot", "waiting_device", false)
+	unsafe.Unsafe = true
+	cancelled := record("boot", "waiting_device", false)
+	cancelled.CancelRequested = true
+	elsewhere := record("boot", "waiting_device", false)
+	elsewhere.Stage = "prepare"
+	for _, r := range []*txn.Record{unsafe, cancelled, elsewhere} {
+		if canRebootDevice(r) {
+			t.Errorf("accepted: %+v", r)
+		}
+	}
+}

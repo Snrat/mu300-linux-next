@@ -1081,6 +1081,22 @@
       "pattern": "(\"remote\": \"[^\"]*/openwrt-uninstall-[^\"]*/boot\\.img\\.upload-chunk\", \"serial\": \"[^\"]*\", \"sha256\": \")[0-9a-f]{64}",
       "replacement": "\\1<D23>",
       "note": "The maintenance boot's overlay is compressed by the engine's own LZ4 compressor, so its upload chunks have other bytes; the staged image (uninstall/boot-uninstall.img) is compared decoded, and its own SHA-256 is normalized on both sides (image_hash)."
+    },
+    {
+      "contract": "D55",
+      "continues": {
+        "conclusions": [
+          [
+            [
+              "{\"error_code\": null, \"id\": \"<TXN1>\", \"kind\": \"transaction\", \"retryable\": null, \"stage\": \"uninstall_offline\", \"status\": \"waiting_user\"}"
+            ],
+            [
+              "{\"error_code\": null, \"id\": \"<TXN1>\", \"kind\": \"transaction\", \"retryable\": null, \"stage\": \"uninstall_offline\", \"status\": \"waiting_device\"}"
+            ]
+          ]
+        ]
+      },
+      "note": "The uninstall was armed and recorded, the restart request never sent. R2 found the device on the boot it was armed in and waited for the user to restart it (waiting_user); the Go engine sends the restart itself (the same restart the harness made for the reference) and waits for the device. The Go scenario has no harness restart."
     }
   ],
   "contention-gap": [
@@ -1166,6 +1182,30 @@
         "\"cmd\": \"getprop ro\\.boot\\.slot_suffix\", \"exit\": 0, \"kind\": \"shell\", \"root\": true"
       ],
       "note": "The installation's Android session takes the device as the operation's probe just found and checked it; desktop/installer.py listed the devices and read the shell user, model, platform and slot again."
+    },
+    {
+      "contract": "D55",
+      "extra_run": [
+        "\"cmd\": \"-l\", \"exit\": 0, \"kind\": \"devices\"",
+        "\"cmd\": \"getprop ro\\.product\\.model\"",
+        "\"cmd\": \"getprop ro\\.product\\.device\"",
+        "\"cmd\": \"getprop ro\\.board\\.platform\"",
+        "\"cmd\": \"getprop ro\\.boot\\.slot_suffix\"",
+        "\"cmd\": \"getprop ro\\.boot\\.verifiedbootstate\"",
+        "\"cmd\": \"getprop ro\\.crypto\\.state\"",
+        "\"cmd\": \"getprop ro\\.crypto\\.type\"",
+        "\"cmd\": \"getprop sys\\.boot_completed\"",
+        "\"cmd\": \"cat /proc/sys/kernel/random/boot_id\"",
+        "\"cmd\": \"settings get secure user_setup_complete\"",
+        "\"by\": \"shell-uid\", \"cmd\": \"id -u\"",
+        "\"by\": \"su-present\"",
+        "\"by\": \"su-id\", \"cmd\": \"su -c id\"",
+        "\"cmd\": \"# Shared eMMC/UFS topology",
+        "\"cmd\": \"cat /sys/class/block/mmcblk0p76/start ",
+        "\"cmd\": \"getprop sys\\.usb\\.config\""
+      ],
+      "followed_by": "\"kind\": \"reboot\"",
+      "note": "The temporary boot's misc trial was written and recorded, the restart request never sent. R2 waited for the user to restart the device; the Go engine probes the recorded device (read-only: identity, boot id, root, storage, USB), finds it on the recorded boot and restarts it itself. The Go scenario has no harness restart."
     }
   ],
   "install-boot-u30pro": [

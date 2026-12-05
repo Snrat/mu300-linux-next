@@ -40,7 +40,12 @@ type uninstaller struct {
 	folder       string
 	files        map[string][]byte
 	resumeGrowth bool
+	rebootSent   bool // this process asked the armed device to restart (arm, the growth's second restart)
 }
+
+// rebootPolls is how many more times the device is found on the boot it was armed in after the engine's
+// own restart request before the user is asked to restart it (D55).
+const rebootPolls = 10
 
 var snapshotNames = []string{"before-first", "before-last", "after-first", "after-last"}
 
@@ -628,6 +633,7 @@ func (u *uninstaller) arm(device probe.Device) error {
 	if err := u.ctx.Stage("uninstall_offline", "waiting_device", map[string]any{"reboot_manually": false}); err != nil {
 		return err
 	}
+	u.rebootSent = true
 	_, err = c.Reboot()
 	return err
 }
@@ -725,6 +731,10 @@ func (u *uninstaller) run() error {
 	}
 	var device probe.Device
 	retryBefore := false
+	// the armed device found on the boot it was armed in: the reboot request was lost (an interruption
+	// between the arm and the request). The engine asks for the restart itself, once; a device still on that
+	// boot after rebootPolls polls waits for the user's restart (D55)
+	rebootAsked, sameBoot := u.rebootSent, 0
 	for {
 		if err := u.ctx.Boundary(); err != nil {
 			return err
@@ -745,6 +755,17 @@ func (u *uninstaller) run() error {
 			if err := u.ctx.Stage(readinessOf(found), waitingStatus(readinessOf(found)), nil); err != nil {
 				return err
 			}
+		case found.BootID == wait && !rebootAsked:
+			rebootAsked = true
+			if err := u.ctx.Stage("uninstall_offline", "waiting_device", map[string]any{"reboot_manually": false}); err != nil {
+				return err
+			}
+			u.ctx.Log("The armed device did not restart; requesting the restart / 已准备卸载的设备没有重启，正在请求重启", "info", "uninstall")
+			if _, err := u.client().Reboot(); err != nil {
+				return err
+			}
+		case found.BootID == wait && sameBoot < rebootPolls:
+			sameBoot++
 		case found.BootID == wait:
 			if err := u.ctx.Stage("uninstall_offline", "waiting_user", map[string]any{"reboot_manually": true}); err != nil {
 				return err
@@ -798,6 +819,7 @@ func (u *uninstaller) run() error {
 			if err := u.ctx.Stage("uninstall_offline", "waiting_device", map[string]any{"reboot_manually": false}); err != nil {
 				return err
 			}
+			u.rebootSent = true
 			if _, err := u.client().Reboot(); err != nil {
 				return err
 			}
@@ -1307,6 +1329,7 @@ func (u *uninstaller) rearmGrowth(device probe.Device) (bool, error) {
 	if err := u.ctx.Stage("uninstall_offline", "waiting_device", map[string]any{"reboot_manually": false}); err != nil {
 		return false, err
 	}
+	u.rebootSent = true
 	if _, err := c.Reboot(); err != nil {
 		return false, err
 	}

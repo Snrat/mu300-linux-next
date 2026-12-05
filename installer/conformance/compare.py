@@ -67,6 +67,18 @@ def apply_rules(name, rules, expected, lines):
                 i += 1
             expected = kept
             continue
+        if 'extra_run' in rule:
+            # consecutive Go observations the reference does not make, matching the patterns in order right
+            # before the line followed_by finds (the probe before a restart the Go engine asks for itself,
+            # D55): that one run goes, the same lines elsewhere stay
+            patterns = [re.compile(p) for p in rule['extra_run']]
+            after = re.compile(rule['followed_by'])
+            for i in range(len(lines) - len(patterns)):
+                window = lines[i:i + len(patterns)]
+                if all(p.search(line) for p, line in zip(patterns, window)) and after.search(lines[i + len(patterns)]):
+                    lines = lines[:i] + lines[i + len(patterns):]
+                    break
+            continue
         if 'extra' in rule:
             # with preceding: also the line right before an extra one when it matches (an upload's mkdir of a
             # parent folder whose text does not name the extra file)
