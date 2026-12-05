@@ -4,11 +4,14 @@ package window
 
 import (
 	"fmt"
+	"image"
 	"strings"
 	"time"
 
 	"gioui.org/font"
 	"gioui.org/layout"
+	"gioui.org/op/clip"
+	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"gioui.org/widget/material"
 
@@ -16,48 +19,47 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/service"
 )
 
-// The pages: each is a list of blocks (pageItems) and the footer's buttons.
+// The pages: each is a list of cards (pageItems) and the footer's buttons; the section header above them
+// says where the user is.
 
 func (u *window) pageItems() []layout.Widget {
-	m := u.m
-	title := func(gtx C) D { return u.heading(gtx, m.Title()) }
-	switch m.Screen {
+	switch u.m.Screen {
 	case gui.ScreenOptions:
-		return u.optionsPage(title)
+		return u.optionsPage()
 	case gui.ScreenPlan:
-		return u.planPage(title)
+		return u.planPage()
 	case gui.ScreenProgress:
-		return u.progressPage(title)
+		return u.progressPage()
 	case gui.ScreenResume:
-		return u.resumePage(title)
+		return u.resumePage()
 	case gui.ScreenRemote:
-		return u.remotePage(title)
+		return u.remotePage()
 	case gui.ScreenRecords:
-		return u.recordsPage(title)
+		return u.recordsPage()
 	}
-	return u.homePage(title)
+	return u.homePage()
 }
 
-func (u *window) footerButtons() []layout.FlexChild {
+// footerButtons are the page's buttons: going back on the left, going on on the right.
+func (u *window) footerButtons() (back, forward []layout.FlexChild) {
 	m := u.m
 	l := m.Lang
-	var children []layout.FlexChild
-	add := func(action, label string, style int) {
-		if len(children) > 0 {
-			children = append(children, layout.Rigid(layout.Spacer{Width: unit.Dp(10)}.Layout))
+	add := func(list *[]layout.FlexChild, action, label string, style int) {
+		if len(*list) > 0 {
+			*list = append(*list, layout.Rigid(layout.Spacer{Width: unit.Dp(10)}.Layout))
 		}
-		children = append(children, layout.Rigid(func(gtx C) D { return u.button(gtx, action, label, style) }))
+		*list = append(*list, layout.Rigid(func(gtx C) D { return u.button(gtx, action, label, style) }))
 	}
 	switch m.Screen {
 	case gui.ScreenOptions:
-		add("back", l.T("back"), secondary)
+		add(&back, "back", l.T("back"), secondary)
 		label := l.T("options.plan")
 		if m.Method == "uninstall" {
 			label = l.T("options.plan.uninstall")
 		}
-		add("plan", label, primary)
+		add(&forward, "plan", label, primary)
 	case gui.ScreenPlan:
-		add("back", l.T("back"), secondary)
+		add(&back, "back", l.T("back"), secondary)
 		style, label := primary, l.T("plan.start")
 		if m.Word == "ERASE" || (m.Tx != nil && m.Tx.Choices.Method == "uninstall") {
 			style = danger
@@ -65,45 +67,67 @@ func (u *window) footerButtons() []layout.FlexChild {
 		if m.Tx != nil && m.Tx.Choices.Method == "uninstall" {
 			label = l.T("plan.start.uninstall")
 		}
-		add("start", label, style)
+		add(&forward, "start", label, style)
 	case gui.ScreenProgress:
 		if m.Can("home") {
-			add("home", l.T("home"), secondary)
+			add(&back, "home", l.T("home"), secondary)
 		}
 		if m.Can("decision-reopen") {
-			add("decision-reopen", l.T("decision.reopen"), secondary)
+			add(&forward, "decision-reopen", l.T("decision.reopen"), secondary)
 		}
 		if m.OperationActive() {
-			add("pause", l.T("progress.pause"), secondary)
-		} else if m.Tx != nil && m.Tx.Status != "completed" && m.Offer() == nil {
-			add("retry", l.T("progress.retry"), primary)
+			add(&forward, "pause", l.T("progress.pause"), secondary)
+		} else if m.Tx != nil && m.Tx.Status != "completed" && m.Can("retry") {
+			add(&forward, "retry", l.T("progress.retry"), primary)
 		}
-	case gui.ScreenResume, gui.ScreenRemote, gui.ScreenRecords:
-		add("home", l.T("home"), secondary)
 	}
-	return children
+	return back, forward
 }
 
-// home
+func maskSerial(serial string, wireless bool) string {
+	if wireless || len(serial) <= 4 {
+		return serial
+	}
+	return "••••" + serial[len(serial)-4:]
+}
 
-func (u *window) homePage(title layout.Widget) []layout.Widget {
+// overview
+
+func (u *window) homePage() []layout.Widget {
 	m := u.m
 	l := m.Lang
 	items := []layout.Widget{
 		func(gtx C) D {
-			return column(gtx, 4, title, func(gtx C) D { return u.caption(gtx, l.T("home.intro"), colorMuted) })
+			if gtx.Constraints.Max.X < gtx.Dp(760) {
+				return column(gtx, 16, u.packageCard, u.devicesCard)
+			}
+			return layout.Flex{}.Layout(gtx,
+				layout.Flexed(0.42, u.packageCard),
+				layout.Rigid(layout.Spacer{Width: unit.Dp(16)}.Layout),
+				layout.Flexed(0.58, u.devicesCard))
 		},
-		u.packageCard,
-		u.devicesCard,
-		u.unfinishedCard,
 	}
-	for _, p := range gui.Purposes {
-		items = append(items, func(gtx C) D { return u.purpose(gtx, p) })
+	if len(m.Unfinished()) > 0 {
+		items = append(items, u.unfinishedCard)
 	}
+	items = append(items, func(gtx C) D {
+		var tiles []layout.Widget
+		for _, p := range []string{"install", "uninstall", "other", "update", "rollback", "resume", "records"} {
+			tiles = append(tiles, func(gtx C) D { return u.tile(gtx, p) })
+		}
+		cols := 2
+		if gtx.Constraints.Max.X > gtx.Dp(900) {
+			cols = 3
+		}
+		return column(gtx, 12,
+			func(gtx C) D { return u.label(gtx, 15, l.T("home.quick"), colorText, font.SemiBold) },
+			func(gtx C) D { return grid(gtx, cols, 12, tiles...) })
+	})
 	return items
 }
 
-func (u *window) purpose(gtx C, p string) D {
+// tile is a purpose of the overview: its icon, name and description; a click opens its section.
+func (u *window) tile(gtx C, p string) D {
 	m := u.m
 	action := "purpose:" + p
 	c := u.click(action)
@@ -118,11 +142,17 @@ func (u *window) purpose(gtx C, p string) D {
 		if c.Hovered() && gtx.Enabled() {
 			border = colorAccent
 		}
-		return u.box(gtx, colorCard, border, func(gtx C) D {
-			gtx.Constraints.Min.X = gtx.Constraints.Max.X
-			return column(gtx, 3,
-				func(gtx C) D { return u.subheading(gtx, m.Lang.T("purpose."+p)) },
-				func(gtx C) D { return u.caption(gtx, m.Lang.T("purpose."+p+".desc"), colorMuted) })
+		return u.box(gtx, colorCard, border, 16, func(gtx C) D {
+			return layout.Flex{}.Layout(gtx,
+				layout.Rigid(func(gtx C) D {
+					return layout.Inset{Right: unit.Dp(12)}.Layout(gtx, func(gtx C) D { return u.iconTile(gtx, p, 36, 20) })
+				}),
+				layout.Flexed(1, func(gtx C) D {
+					return column(gtx, 4,
+						func(gtx C) D { return u.label(gtx, 14.5, m.Lang.T("nav."+p), colorText, font.SemiBold) },
+						func(gtx C) D { return u.caption(gtx, m.Lang.T("purpose."+p+".desc"), colorMuted) })
+				}),
+			)
 		})
 	})
 }
@@ -131,16 +161,12 @@ func (u *window) packageCard(gtx C) D {
 	m := u.m
 	l := m.Lang
 	info := m.Info
-	return u.card(gtx, func(gtx C) D {
-		gtx.Constraints.Min.X = gtx.Constraints.Max.X
+	return u.card(gtx, "package", l.T("package.title"), nil, func(gtx C) D {
 		kind := l.T("package.extracted")
 		if info.Bundle {
 			kind = l.T("package.bundle")
 		}
-		blocks := []layout.Widget{
-			func(gtx C) D { return u.subheading(gtx, l.T("package.title")) },
-			func(gtx C) D { return u.caption(gtx, kind+" · "+info.Path, colorMuted) },
-		}
+		blocks := []layout.Widget{func(gtx C) D { return u.caption(gtx, kind+" · "+info.Path, colorMuted) }}
 		if info.Version != "" {
 			blocks = append(blocks, func(gtx C) D { return u.body(gtx, l.T("package.version", info.Version)) })
 		}
@@ -151,19 +177,21 @@ func (u *window) packageCard(gtx C) D {
 		case info.Err != "":
 			blocks = append(blocks, func(gtx C) D { return u.alert(gtx, "error", info.Err) })
 		case info.Signer != "":
-			blocks = append(blocks, func(gtx C) D { return u.label(gtx, 14, l.T("package.signed", info.Signer), colorSuccess, font.Medium) })
+			blocks = append(blocks, func(gtx C) D { return u.signed(gtx, info.Signer) })
 		case info.Path != "":
 			blocks = append(blocks, func(gtx C) D { return u.alert(gtx, "warning", l.T("package.unsigned")) })
 		}
-		return column(gtx, 6, blocks...)
+		return column(gtx, 8, blocks...)
 	})
 }
 
-func maskSerial(serial string, wireless bool) string {
-	if wireless || len(serial) <= 4 {
-		return serial
-	}
-	return "••••" + serial[len(serial)-4:]
+func (u *window) signed(gtx C, signer string) D {
+	return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+		layout.Rigid(func(gtx C) D { return u.icon(gtx, "signed", 18, colorSuccess) }),
+		layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+		layout.Flexed(1, func(gtx C) D {
+			return u.label(gtx, 14, u.m.Lang.T("package.signed", signer), colorSuccess, font.Medium)
+		}))
 }
 
 // deviceRows are the listed devices with their select buttons.
@@ -192,34 +220,51 @@ func (u *window) deviceRows(gtx C) D {
 			if name == "" {
 				name = l.T("unknown")
 			}
-			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-				layout.Flexed(1, func(gtx C) D {
-					return u.body(gtx, fmt.Sprintf("%s · %s · %s · %s", name, maskSerial(d.Serial, d.Wireless), state, kind))
-				}),
-				layout.Rigid(func(gtx C) D {
-					if d.Serial == m.Serial {
-						return u.label(gtx, 14, l.T("devices.selected"), colorSuccess, font.Medium)
-					}
-					return u.button(gtx, "select:"+d.Serial, l.T("devices.select"), secondary)
-				}),
-			)
+			selected := d.Serial == m.Serial
+			bg, border := colorCard, colorBorder
+			if selected {
+				bg, border = colorAccentBg, colorAccent
+			}
+			return u.box(gtx, bg, border, 10, func(gtx C) D {
+				return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx C) D {
+						return layout.Inset{Right: unit.Dp(10)}.Layout(gtx, func(gtx C) D { return u.icon(gtx, "device", 20, colorMuted) })
+					}),
+					layout.Flexed(1, func(gtx C) D {
+						return column(gtx, 2,
+							func(gtx C) D { return u.label(gtx, 14, name, colorText, font.Medium) },
+							func(gtx C) D {
+								return u.caption(gtx, fmt.Sprintf("%s · %s · %s", maskSerial(d.Serial, d.Wireless), state, kind), colorMuted)
+							})
+					}),
+					layout.Rigid(func(gtx C) D {
+						if selected {
+							return row(gtx,
+								func(gtx C) D { return u.icon(gtx, "check", 18, colorAccent) },
+								func(gtx C) D { return u.label(gtx, 13.5, l.T("devices.selected"), colorAccent, font.SemiBold) })
+						}
+						return u.button(gtx, "select:"+d.Serial, l.T("devices.select"), secondary)
+					}),
+				)
+			})
 		})
 	}
-	return column(gtx, 6, rows...)
+	return column(gtx, 8, rows...)
 }
 
 func (u *window) wirelessControls(gtx C, disconnect bool) D {
 	m := u.m
 	l := m.Lang
-	return column(gtx, 6,
-		func(gtx C) D { return u.label(gtx, 14, l.T("wireless.title"), colorText, font.Medium) },
+	return column(gtx, 8,
 		func(gtx C) D {
 			return layout.Flex{Alignment: layout.End}.Layout(gtx,
-				layout.Flexed(1, func(gtx C) D { return u.field(gtx, "address", &m.Address, l.T("wireless.address"), false) }),
+				layout.Flexed(1, func(gtx C) D {
+					return u.field(gtx, "address", &m.Address, l.T("wireless.title")+" · "+l.T("wireless.address"), false)
+				}),
 				layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
 				layout.Rigid(func(gtx C) D { return u.button(gtx, "connect", l.T("wireless.connect"), secondary) }),
 				layout.Rigid(func(gtx C) D {
-					if !disconnect {
+					if !disconnect || !m.Can("disconnect") {
 						return D{}
 					}
 					return layout.Inset{Left: unit.Dp(8)}.Layout(gtx, func(gtx C) D {
@@ -235,34 +280,21 @@ func (u *window) wirelessControls(gtx C, disconnect bool) D {
 func (u *window) devicesCard(gtx C) D {
 	m := u.m
 	l := m.Lang
-	return u.card(gtx, func(gtx C) D {
-		gtx.Constraints.Min.X = gtx.Constraints.Max.X
-		return column(gtx, 10,
-			func(gtx C) D {
-				return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-					layout.Flexed(1, func(gtx C) D { return u.subheading(gtx, l.T("devices.title")) }),
-					layout.Rigid(func(gtx C) D { return u.button(gtx, "refresh", l.T("devices.refresh"), secondary) }))
-			},
-			u.deviceRows,
-			func(gtx C) D { return u.wirelessControls(gtx, m.Screen == gui.ScreenHome) },
-		)
+	refresh := func(gtx C) D { return u.button(gtx, "refresh", l.T("devices.refresh"), secondary) }
+	return u.card(gtx, "device", l.T("devices.title"), refresh, func(gtx C) D {
+		return column(gtx, 14, u.deviceRows, func(gtx C) D { return u.wirelessControls(gtx, m.Screen == gui.ScreenHome) })
 	})
 }
 
 func (u *window) unfinishedCard(gtx C) D {
 	m := u.m
 	l := m.Lang
-	pending := m.Unfinished()
-	return u.card(gtx, func(gtx C) D {
-		gtx.Constraints.Min.X = gtx.Constraints.Max.X
-		blocks := []layout.Widget{func(gtx C) D { return u.subheading(gtx, l.T("unfinished.title")) }}
-		if len(pending) == 0 {
-			blocks = append(blocks, func(gtx C) D { return u.caption(gtx, l.T("unfinished.none"), colorMuted) })
-		}
-		for _, r := range pending {
+	return u.card(gtx, "resume", l.T("unfinished.title"), nil, func(gtx C) D {
+		var blocks []layout.Widget
+		for _, r := range m.Unfinished() {
 			blocks = append(blocks, func(gtx C) D { return u.recordRow(gtx, r, "continue:"+r.ID, l.T("unfinished.continue")) })
 		}
-		return column(gtx, 8, blocks...)
+		return column(gtx, 10, blocks...)
 	})
 }
 
@@ -271,8 +303,8 @@ func (u *window) recordRow(gtx C, r *gui.Snapshot, action, label string) D {
 	when := time.Unix(int64(r.Updated), 0).Format("2006-01-02 15:04")
 	return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 		layout.Flexed(1, func(gtx C) D {
-			return column(gtx, 2,
-				func(gtx C) D { return u.body(gtx, m.RecordLine(r)) },
+			return column(gtx, 3,
+				func(gtx C) D { return u.label(gtx, 14, m.RecordLine(r), colorText, font.Medium) },
 				func(gtx C) D { return u.caption(gtx, when+" · "+r.Short()+" · "+r.Device.Serial, colorMuted) })
 		}),
 		layout.Rigid(func(gtx C) D { return u.button(gtx, action, label, primary) }),
@@ -281,18 +313,15 @@ func (u *window) recordRow(gtx C, r *gui.Snapshot, action, label string) D {
 
 // options
 
-func (u *window) optionsPage(title layout.Widget) []layout.Widget {
+func (u *window) optionsPage() []layout.Widget {
 	m := u.m
 	l := m.Lang
-	items := []layout.Widget{
-		func(gtx C) D {
-			return column(gtx, 4, title, func(gtx C) D { return u.caption(gtx, l.T("purpose."+m.Mode+".desc"), colorMuted) })
-		},
-		u.devicesCard,
-	}
+	items := []layout.Widget{u.devicesCard}
 	if m.Package != nil {
 		items = append(items, func(gtx C) D {
-			return u.packageLine(gtx, m.Package.Profile, m.Package.ReleaseVersion, m.Package.Signer)
+			return u.card(gtx, "package", l.T("package.title"), nil, func(gtx C) D {
+				return u.packageLine(gtx, m.Package.Profile, m.Package.ReleaseVersion, m.Package.Signer)
+			})
 		})
 	}
 	if m.Mode == "other" {
@@ -300,7 +329,7 @@ func (u *window) optionsPage(title layout.Widget) []layout.Widget {
 	}
 	if m.SizeOffered() || m.FormatOffered() || m.Method == "boot" {
 		items = append(items, func(gtx C) D {
-			return u.card(gtx, func(gtx C) D {
+			return u.card(gtx, "storage", l.T("method."+m.Method), nil, func(gtx C) D {
 				var blocks []layout.Widget
 				if m.SizeOffered() {
 					blocks = append(blocks, func(gtx C) D { return u.field(gtx, "size", &m.Size, l.T("options.size"), false) })
@@ -313,7 +342,7 @@ func (u *window) optionsPage(title layout.Widget) []layout.Widget {
 						func(gtx C) D { return u.check(gtx, "repair", &m.RepairBoot, l.T("options.repair")) },
 						func(gtx C) D { return u.caption(gtx, l.T("options.repair.desc"), colorMuted) })
 				}
-				return column(gtx, 10, blocks...)
+				return column(gtx, 12, blocks...)
 			})
 		})
 	}
@@ -331,12 +360,11 @@ func (u *window) optionsPage(title layout.Widget) []layout.Widget {
 
 func (u *window) packageLine(gtx C, profile, version, signer string) D {
 	l := u.m.Lang
-	line := l.T("package.selected", profile, version)
-	return column(gtx, 4,
-		func(gtx C) D { return u.body(gtx, line) },
+	return column(gtx, 6,
+		func(gtx C) D { return u.body(gtx, l.T("package.selected", profile, version)) },
 		func(gtx C) D {
 			if signer != "" {
-				return u.label(gtx, 14, l.T("package.signed", signer), colorSuccess, font.Medium)
+				return u.signed(gtx, signer)
 			}
 			return u.alert(gtx, "warning", l.T("package.unsigned"))
 		})
@@ -347,29 +375,35 @@ func (u *window) methodCard(gtx C) D {
 	l := m.Lang
 	e := u.enum("method")
 	e.Value = m.Method
-	return u.card(gtx, func(gtx C) D {
-		gtx.Constraints.Min.X = gtx.Constraints.Max.X
-		blocks := []layout.Widget{func(gtx C) D { return u.subheading(gtx, l.T("method.title")) }}
+	return u.card(gtx, "other", l.T("method.title"), nil, func(gtx C) D {
+		var options []layout.Widget
 		for _, method := range gui.OtherMethods {
-			blocks = append(blocks, func(gtx C) D {
+			options = append(options, func(gtx C) D {
 				g := gtx
 				if !m.Can("method:" + method) {
 					g = gtx.Disabled()
 				}
-				return column(g, 2,
-					func(gtx C) D {
-						r := material.RadioButton(u.th, e, method, l.T("method."+method))
-						r.TextSize = unit.Sp(14)
-						return r.Layout(gtx)
-					},
-					func(gtx C) D {
-						return layout.Inset{Left: unit.Dp(32)}.Layout(gtx, func(gtx C) D {
-							return u.caption(gtx, l.T("method."+method+".desc"), colorMuted)
+				selected := m.Method == method
+				bg, border := colorCard, colorBorder
+				if selected {
+					bg, border = colorAccentBg, colorAccent
+				}
+				return u.box(g, bg, border, 12, func(gtx C) D {
+					return column(gtx, 2,
+						func(gtx C) D {
+							r := material.RadioButton(u.th, e, method, l.T("method."+method))
+							r.TextSize, r.IconColor = unit.Sp(14.5), colorAccent
+							return r.Layout(gtx)
+						},
+						func(gtx C) D {
+							return layout.Inset{Left: unit.Dp(32)}.Layout(gtx, func(gtx C) D {
+								return u.caption(gtx, l.T("method."+method+".desc"), colorMuted)
+							})
 						})
-					})
+				})
 			})
 		}
-		d := column(gtx, 8, blocks...)
+		d := grid(gtx, 2, 10, options...)
 		if e.Value != m.Method {
 			m.Act("method:" + e.Value)
 		}
@@ -380,11 +414,14 @@ func (u *window) methodCard(gtx C) D {
 func (u *window) settingsCard(gtx C) D {
 	m := u.m
 	l := m.Lang
-	return u.card(gtx, func(gtx C) D {
-		return column(gtx, 10,
-			func(gtx C) D { return u.subheading(gtx, l.T("settings.title")) },
-			func(gtx C) D { return u.field(gtx, "ssid", &m.SSID, l.T("settings.ssid"), false) },
-			func(gtx C) D { return u.field(gtx, "key", &m.Key, l.T("settings.key"), false) },
+	return u.card(gtx, "settings", l.T("settings.title"), nil, func(gtx C) D {
+		return column(gtx, 12,
+			func(gtx C) D {
+				return layout.Flex{}.Layout(gtx,
+					layout.Flexed(1, func(gtx C) D { return u.field(gtx, "ssid", &m.SSID, l.T("settings.ssid"), false) }),
+					layout.Rigid(layout.Spacer{Width: unit.Dp(12)}.Layout),
+					layout.Flexed(1, func(gtx C) D { return u.field(gtx, "key", &m.Key, l.T("settings.key"), false) }))
+			},
 			func(gtx C) D { return u.field(gtx, "apn", &m.APN, l.T("settings.apn"), false) },
 		)
 	})
@@ -393,10 +430,8 @@ func (u *window) settingsCard(gtx C) D {
 func (u *window) extensionsCard(gtx C) D {
 	m := u.m
 	l := m.Lang
-	return u.card(gtx, func(gtx C) D {
-		gtx.Constraints.Min.X = gtx.Constraints.Max.X
+	return u.card(gtx, "package", l.T("ext.title"), nil, func(gtx C) D {
 		blocks := []layout.Widget{
-			func(gtx C) D { return u.subheading(gtx, l.T("ext.title")) },
 			func(gtx C) D { return u.caption(gtx, l.T("ext.hint"), colorMuted) },
 			func(gtx C) D {
 				return layout.Flex{Alignment: layout.End}.Layout(gtx,
@@ -415,76 +450,83 @@ func (u *window) extensionsCard(gtx C) D {
 		if len(m.Imported) > 0 {
 			blocks = append(blocks, func(gtx C) D { return u.button(gtx, "clear-ext", l.T("ext.clear"), secondary) })
 		}
-		return column(gtx, 8, blocks...)
+		return column(gtx, 10, blocks...)
 	})
 }
 
 func (u *window) extensionGroup(gtx C, group string, members []service.Imported) D {
 	m := u.m
 	l := m.Lang
-	var blocks []layout.Widget
-	if group != "" {
-		blocks = append(blocks, func(gtx C) D {
-			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-				layout.Flexed(1, func(gtx C) D { return u.label(gtx, 14, l.T("ext.group", group), colorText, font.Medium) }),
-				layout.Rigid(func(gtx C) D { return u.button(gtx, "ext-none:"+group, l.T("ext.group.none"), secondary) }))
-		})
-	}
-	for _, i := range members {
-		blocks = append(blocks, func(gtx C) D {
-			id := i.Ext.ID
-			selected := m.Selected[id]
-			was := selected
-			origin := l.T("ext.signed", i.Signer)
-			if i.Signer == "" {
-				origin = l.T("ext.unsigned.label")
-			}
-			d := column(gtx, 2,
-				func(gtx C) D { return u.check(gtx, "ext:"+id, &selected, id+" — "+i.Label()) },
-				func(gtx C) D {
-					return layout.Inset{Left: unit.Dp(32)}.Layout(gtx, func(gtx C) D { return u.caption(gtx, origin, colorMuted) })
-				})
-			if selected != was {
-				m.Act("ext:" + id)
-			}
-			return d
-		})
-	}
-	return column(gtx, 6, blocks...)
+	return u.box(gtx, colorBg, colorBorder, 12, func(gtx C) D {
+		var blocks []layout.Widget
+		if group != "" {
+			blocks = append(blocks, func(gtx C) D {
+				return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+					layout.Flexed(1, func(gtx C) D { return u.label(gtx, 14, l.T("ext.group", group), colorText, font.SemiBold) }),
+					layout.Rigid(func(gtx C) D { return u.button(gtx, "ext-none:"+group, l.T("ext.group.none"), secondary) }))
+			})
+		}
+		for _, i := range members {
+			blocks = append(blocks, func(gtx C) D {
+				id := i.Ext.ID
+				selected := m.Selected[id]
+				was := selected
+				origin := l.T("ext.signed", i.Signer)
+				if i.Signer == "" {
+					origin = l.T("ext.unsigned.label")
+				}
+				d := column(gtx, 2,
+					func(gtx C) D { return u.check(gtx, "ext:"+id, &selected, id+" — "+i.Label()) },
+					func(gtx C) D {
+						return layout.Inset{Left: unit.Dp(32)}.Layout(gtx, func(gtx C) D { return u.caption(gtx, origin, colorMuted) })
+					})
+				if selected != was {
+					m.Act("ext:" + id)
+				}
+				return d
+			})
+		}
+		return column(gtx, 6, blocks...)
+	})
 }
 
 // plan
 
-func (u *window) planPage(title layout.Widget) []layout.Widget {
+func (u *window) planPage() []layout.Widget {
 	m := u.m
 	l := m.Lang
 	s := m.Tx
 	if s == nil {
 		return nil
 	}
-	items := []layout.Widget{title}
+	device := s.Device.Model + " · " + s.Device.Serial
 	if m.Device != nil {
-		items = append(items, func(gtx C) D {
-			return u.body(gtx, l.T("plan.device", m.Device.Model, m.Device.Profile, m.Device.Slot))
-		})
-	} else {
-		items = append(items, func(gtx C) D { return u.body(gtx, s.Device.Model+" · "+s.Device.Serial) })
+		device = l.T("plan.device", m.Device.Model, m.Device.Profile, m.Device.Slot)
 	}
 	version := s.Package.ReleaseVersion
 	if version == "" {
 		version = s.Package.Name
 	}
-	items = append(items, func(gtx C) D { return u.packageLine(gtx, s.Package.Profile, version, s.Package.Signer) })
-	items = append(items, func(gtx C) D {
-		return u.card(gtx, func(gtx C) D {
-			gtx.Constraints.Min.X = gtx.Constraints.Max.X
-			var blocks []layout.Widget
-			for _, line := range m.Lines {
-				blocks = append(blocks, func(gtx C) D { return u.body(gtx, "•  "+line) })
-			}
-			return column(gtx, 8, blocks...)
-		})
-	})
+	items := []layout.Widget{
+		func(gtx C) D {
+			return u.card(gtx, "plan", m.Title(), nil, func(gtx C) D {
+				blocks := []layout.Widget{
+					func(gtx C) D { return u.label(gtx, 14, device, colorText, font.Medium) },
+					func(gtx C) D { return u.packageLine(gtx, s.Package.Profile, version, s.Package.Signer) },
+				}
+				for _, line := range m.Lines {
+					blocks = append(blocks, func(gtx C) D {
+						return layout.Flex{}.Layout(gtx,
+							layout.Rigid(func(gtx C) D {
+								return layout.Inset{Right: unit.Dp(8), Top: unit.Dp(1)}.Layout(gtx, func(gtx C) D { return u.icon(gtx, "check", 17, colorAccent) })
+							}),
+							layout.Flexed(1, func(gtx C) D { return u.body(gtx, line) }))
+					})
+				}
+				return column(gtx, 10, blocks...)
+			})
+		},
+	}
 	if s.ModelOverride != nil {
 		items = append(items, func(gtx C) D { return u.alert(gtx, "error", l.T("plan.model")) })
 	}
@@ -492,7 +534,7 @@ func (u *window) planPage(title layout.Widget) []layout.Widget {
 		items = append(items, func(gtx C) D { return u.alert(gtx, "error", strings.Join(m.Lines[:min(2, len(m.Lines))], "\n")) })
 	}
 	items = append(items, func(gtx C) D {
-		return u.card(gtx, func(gtx C) D {
+		return u.card(gtx, "lock", l.T("plan.confirm.title"), nil, func(gtx C) D {
 			return u.field(gtx, "typed", &m.Typed, l.T("plan.confirm", m.Word), false)
 		})
 	})
@@ -501,32 +543,24 @@ func (u *window) planPage(title layout.Widget) []layout.Widget {
 
 // progress
 
-func (u *window) progressPage(title layout.Widget) []layout.Widget {
+func (u *window) progressPage() []layout.Widget {
 	m := u.m
 	l := m.Lang
 	s := m.Tx
 	if s == nil {
 		return nil
 	}
-	items := []layout.Widget{func(gtx C) D {
-		return column(gtx, 4,
-			func(gtx C) D { return u.caption(gtx, l.T("progress.eyebrow", s.Device.Model), colorMuted) },
-			title,
-			func(gtx C) D {
-				return u.caption(gtx, m.StatusLabel(s.Status)+" · "+l.T("progress.elapsed", m.Elapsed(time.Now())), colorMuted)
-			})
-	}, u.steps}
+	items := []layout.Widget{u.activity}
 	if s.Status == "completed" {
 		items = append(items, u.result)
 	} else {
-		items = append(items, u.activity)
 		if help := m.WaitingHelp(); help != "" {
 			items = append(items, func(gtx C) D { return u.alert(gtx, "info", help) })
 		}
 		if m.WaitingForAndroid() {
 			items = append(items, func(gtx C) D {
-				return u.card(gtx, func(gtx C) D {
-					return column(gtx, 6,
+				return u.card(gtx, "wireless", l.T("wireless.title"), nil, func(gtx C) D {
+					return column(gtx, 8,
 						func(gtx C) D { return u.caption(gtx, l.T("progress.reconnect"), colorMuted) },
 						func(gtx C) D { return u.wirelessControls(gtx, false) })
 				})
@@ -540,7 +574,7 @@ func (u *window) progressPage(title layout.Widget) []layout.Widget {
 		}
 		if s.Error != nil && s.Error.Message != "" {
 			items = append(items, func(gtx C) D {
-				return column(gtx, 6,
+				return column(gtx, 8,
 					func(gtx C) D { return u.alert(gtx, "error", s.Error.Message) },
 					func(gtx C) D { return u.button(gtx, "copy-diagnostics", l.T("progress.copy.diagnostics"), secondary) })
 			})
@@ -554,8 +588,7 @@ func (u *window) progressPage(title layout.Widget) []layout.Widget {
 			items = append(items, func(gtx C) D { return u.alert(gtx, "warning", l.T("progress.stopped")) })
 		}
 	}
-	items = append(items, u.logPanel)
-	return items
+	return append(items, u.logPanel)
 }
 
 func (u *window) progressWarnings() []string {
@@ -579,74 +612,83 @@ func (u *window) progressWarnings() []string {
 	return out
 }
 
-func (u *window) steps(gtx C) D {
+// engineSteps are the engine's five phases of the followed operation.
+func (u *window) engineSteps(gtx C) D {
 	m := u.m
 	current := gui.Phase(m.Tx.Stage)
 	if m.Tx.Status == "completed" {
 		current = 5
 	}
-	names := m.Steps()
 	var children []layout.FlexChild
-	for i, name := range names {
+	for i, name := range m.Steps() {
 		children = append(children, layout.Flexed(1, func(gtx C) D {
-			c, weight := colorMuted, font.Normal
+			c, bar, weight := colorMuted, colorBorder, font.Normal
 			switch {
 			case i < current:
-				c = colorSuccess
+				c, bar = colorSuccess, colorSuccess
 			case i == current:
-				c, weight = colorAccent, font.SemiBold
+				c, bar, weight = colorAccent, colorAccent, font.SemiBold
 			}
-			mark := fmt.Sprintf("%d", i+1)
-			if i < current {
-				mark = "✓"
-			}
-			return layout.Inset{Right: unit.Dp(6)}.Layout(gtx, func(gtx C) D {
-				return u.label(gtx, 13, mark+"  "+name, c, weight)
+			return layout.Inset{Right: unit.Dp(8)}.Layout(gtx, func(gtx C) D {
+				return column(gtx, 6,
+					func(gtx C) D {
+						height, width := gtx.Dp(4), gtx.Constraints.Max.X
+						paint.FillShape(gtx.Ops, bar, clip.UniformRRect(image.Rectangle{Max: image.Pt(width, height)}, height/2).Op(gtx.Ops))
+						return D{Size: image.Pt(width, height)}
+					},
+					func(gtx C) D { return u.label(gtx, 12.5, name, c, weight) })
 			})
 		}))
 	}
-	return u.card(gtx, func(gtx C) D { return layout.Flex{}.Layout(gtx, children...) })
+	return layout.Flex{}.Layout(gtx, children...)
 }
 
 func (u *window) activity(gtx C) D {
 	m := u.m
 	l := m.Lang
 	s := m.Tx
-	return u.card(gtx, func(gtx C) D {
-		gtx.Constraints.Min.X = gtx.Constraints.Max.X
+	icon := "info"
+	switch {
+	case s.Status == "completed":
+		icon = "success"
+	case s.Status == "failed":
+		icon = "error"
+	case s.Waiting():
+		icon = "device"
+	}
+	status := m.StatusLabel(s.Status) + " · " + l.T("progress.elapsed", m.Duration(m.Elapsed(time.Now())))
+	return u.card(gtx, icon, m.Title(), func(gtx C) D { return u.caption(gtx, status, colorMuted) }, func(gtx C) D {
 		blocks := []layout.Widget{
+			u.engineSteps,
 			func(gtx C) D {
-				tool := s.Package.ReleaseVersion
-				if tool == "" {
-					tool = s.Package.Name
-				}
+				tool := s.Device.Model + " · " + s.Package.ReleaseVersion
 				if s.Details.Tool != "" {
 					tool += " · " + s.Details.Tool
 				}
 				return u.caption(gtx, tool, colorMuted)
 			},
-			func(gtx C) D {
-				return u.caption(gtx, l.T("progress.phase", min(5, gui.Phase(s.Stage)+1), m.StatusLabel(s.Status)), colorMuted)
-			},
 		}
 		if t := m.Transfer; t != nil && s.Status == "running" && t.Total > 0 {
 			blocks = append(blocks,
+				func(gtx C) D { return u.body(gtx, fmt.Sprintf("%s  %d%%", t.Name, t.Bytes*100/t.Total)) },
 				func(gtx C) D {
-					return u.body(gtx, fmt.Sprintf("%s  %d%%", t.Name, t.Bytes*100/t.Total))
+					bar := material.ProgressBar(u.th, float32(t.Bytes)/float32(t.Total))
+					bar.Color, bar.TrackColor, bar.Height, bar.Radius = colorAccent, colorAccentBg, unit.Dp(8), unit.Dp(4)
+					return bar.Layout(gtx)
 				},
-				func(gtx C) D { return material.ProgressBar(u.th, float32(t.Bytes)/float32(t.Total)).Layout(gtx) },
 				func(gtx C) D { return u.caption(gtx, m.TransferLine(), colorMuted) })
 		} else if s.Status == "running" {
 			blocks = append(blocks, func(gtx C) D {
 				return row(gtx,
 					func(gtx C) D {
-						gtx.Constraints.Max.X, gtx.Constraints.Max.Y = gtx.Dp(20), gtx.Dp(20)
+						px := gtx.Dp(20)
+						gtx.Constraints = layout.Exact(image.Pt(px, px))
 						return material.Loader(u.th).Layout(gtx)
 					},
 					func(gtx C) D { return u.caption(gtx, l.T("progress.working"), colorMuted) })
 			})
 		}
-		return column(gtx, 8, blocks...)
+		return column(gtx, 12, blocks...)
 	})
 }
 
@@ -654,12 +696,12 @@ func (u *window) verification(gtx C) D {
 	m := u.m
 	l := m.Lang
 	s := m.Tx
-	return u.card(gtx, func(gtx C) D {
+	return u.card(gtx, "power", l.T("stage.openwrt_boot"), nil, func(gtx C) D {
 		blocks := []layout.Widget{
 			func(gtx C) D {
 				return layout.Flex{}.Layout(gtx,
 					layout.Flexed(1, func(gtx C) D { return u.field(gtx, "verify-host", &m.VerifyHost, l.T("progress.verify.host"), false) }),
-					layout.Rigid(layout.Spacer{Width: unit.Dp(10)}.Layout),
+					layout.Rigid(layout.Spacer{Width: unit.Dp(12)}.Layout),
 					layout.Flexed(1, func(gtx C) D {
 						return u.field(gtx, "verify-password", &m.VerifyPassword, l.T("progress.verify.password"), true)
 					}))
@@ -687,7 +729,7 @@ func (u *window) verification(gtx C) D {
 				},
 				func(gtx C) D { return u.button(gtx, "verify", l.T("progress.verify"), secondary) })
 		})
-		return column(gtx, 10, blocks...)
+		return column(gtx, 12, blocks...)
 	})
 }
 
@@ -697,14 +739,13 @@ func (u *window) result(gtx C) D {
 	s := m.Tx
 	r := s.Result
 	method := s.Choices.Method
-	return u.card(gtx, func(gtx C) D {
-		gtx.Constraints.Min.X = gtx.Constraints.Max.X
+	return u.card(gtx, "success", l.T("done.result"), nil, func(gtx C) D {
 		var blocks []layout.Widget
 		fact := func(name, value string) {
 			blocks = append(blocks, func(gtx C) D {
 				return layout.Flex{}.Layout(gtx,
 					layout.Rigid(func(gtx C) D {
-						gtx.Constraints.Min.X = gtx.Dp(220)
+						gtx.Constraints.Min.X = gtx.Dp(230)
 						return u.caption(gtx, name, colorMuted)
 					}),
 					layout.Flexed(1, func(gtx C) D { return u.label(gtx, 14, value, colorText, font.Medium) }))
@@ -737,11 +778,21 @@ func (u *window) result(gtx C) D {
 				fact(l.T("done.hotspot"), name)
 			}
 			if m.Revealed != "" {
-				fact(l.T("done.password"), m.Revealed)
 				blocks = append(blocks, func(gtx C) D {
-					return u.local(gtx, "copy-password", l.T("copy"), true, func() {
-						m.Clipboard = m.Revealed
-						m.Say("success", "copied")
+					colors := alertColors["warning"]
+					return u.box(gtx, colors[1], colors[0], 14, func(gtx C) D {
+						return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+							layout.Flexed(1, func(gtx C) D {
+								return column(gtx, 4,
+									func(gtx C) D { return u.label(gtx, 13, l.T("done.password.title"), colors[0], font.SemiBold) },
+									func(gtx C) D { return u.label(gtx, 22, m.Revealed, colorText, font.Bold) })
+							}),
+							layout.Rigid(func(gtx C) D {
+								return u.local(gtx, "copy-password", l.T("copy"), true, func() {
+									m.Clipboard = m.Revealed
+									m.Say("success", "copied")
+								})
+							}))
 					})
 				})
 			}
@@ -759,8 +810,7 @@ func (u *window) result(gtx C) D {
 		case "expand":
 			next = l.T("done.next.expand")
 		}
-		blocks = append(blocks,
-			func(gtx C) D { return u.subheading(gtx, l.T("done.next")) },
+		blocks = append(blocks, func(gtx C) D { return u.subheading(gtx, l.T("done.next")) },
 			func(gtx C) D { return u.body(gtx, next) })
 		if method != "uninstall" && method != "expand" {
 			login := l.T("done.login.default")
@@ -769,70 +819,67 @@ func (u *window) result(gtx C) D {
 			}
 			blocks = append(blocks, func(gtx C) D { return u.caption(gtx, login, colorMuted) })
 		}
-		return column(gtx, 8, blocks...)
+		return column(gtx, 10, blocks...)
 	})
 }
 
 func (u *window) logPanel(gtx C) D {
 	m := u.m
 	l := m.Lang
-	return u.card(gtx, func(gtx C) D {
-		gtx.Constraints.Min.X = gtx.Constraints.Max.X
-		lines := m.Log
-		return column(gtx, 6,
-			func(gtx C) D {
-				return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-					layout.Flexed(1, func(gtx C) D { return u.subheading(gtx, l.T("progress.log")) }),
-					layout.Rigid(func(gtx C) D {
-						return u.local(gtx, "copy-log", l.T("copy"), len(lines) > 0, func() {
-							m.Clipboard = strings.Join(lines, "\n")
-							m.Say("success", "copied")
-						})
-					}))
-			},
-			func(gtx C) D {
-				if len(lines) == 0 {
-					return u.caption(gtx, l.T("progress.log.empty"), colorMuted)
-				}
-				gtx.Constraints.Max.Y = gtx.Dp(260)
-				list := material.List(u.th, &u.log)
-				return list.Layout(gtx, len(lines), func(gtx C, i int) D {
-					return u.caption(gtx, lines[len(lines)-1-i], colorText)
-				})
-			})
+	lines := m.Log
+	copyLog := func(gtx C) D {
+		return u.local(gtx, "copy-log", l.T("copy"), len(lines) > 0, func() {
+			m.Clipboard = strings.Join(lines, "\n")
+			m.Say("success", "copied")
+		})
+	}
+	return u.card(gtx, "log", l.T("progress.log"), copyLog, func(gtx C) D {
+		if len(lines) == 0 {
+			return u.caption(gtx, l.T("progress.log.empty"), colorMuted)
+		}
+		gtx.Constraints.Max.Y = gtx.Dp(240)
+		list := material.List(u.th, &u.log)
+		return list.Layout(gtx, len(lines), func(gtx C, i int) D {
+			return u.caption(gtx, lines[len(lines)-1-i], colorText)
+		})
 	})
 }
 
 // resume
 
-func (u *window) resumePage(title layout.Widget) []layout.Widget {
+func (u *window) resumePage() []layout.Widget {
 	m := u.m
 	l := m.Lang
-	items := []layout.Widget{func(gtx C) D {
-		return column(gtx, 4, title, func(gtx C) D { return u.caption(gtx, l.T("resume.intro"), colorMuted) })
-	}}
 	records := m.Resumable()
 	maintenance := false
 	for _, r := range records {
 		maintenance = maintenance || r.Choices.Method == "uninstall" || r.Choices.Method == "expand"
 	}
+	items := []layout.Widget{func(gtx C) D {
+		return u.card(gtx, "resume", l.T("resume.title"), nil, func(gtx C) D {
+			blocks := []layout.Widget{func(gtx C) D { return u.caption(gtx, l.T("resume.intro"), colorMuted) }}
+			if len(records) == 0 {
+				blocks = append(blocks, func(gtx C) D { return u.alert(gtx, "info", l.T("resume.none")) })
+			}
+			for _, r := range records {
+				blocks = append(blocks, func(gtx C) D {
+					label := l.T("resume.continue")
+					if kind, _ := r.PendingOffer(); kind != "" {
+						label = l.T("resume.decision")
+					}
+					return u.box(gtx, colorBg, colorBorder, 12, func(gtx C) D { return u.recordRow(gtx, r, "continue:"+r.ID, label) })
+				})
+			}
+			return column(gtx, 10, blocks...)
+		})
+	}}
+	items = append(items, func(gtx C) D {
+		return u.card(gtx, "lock", l.T("resume.password"), nil, func(gtx C) D {
+			return u.field(gtx, "resume-password", &m.ResumePassword, l.T("resume.password"), true)
+		})
+	})
 	if maintenance {
 		items = append(items, u.reconnectCard)
-	}
-	items = append(items, func(gtx C) D {
-		return u.card(gtx, func(gtx C) D { return u.field(gtx, "resume-password", &m.ResumePassword, l.T("resume.password"), true) })
-	})
-	if len(records) == 0 {
-		items = append(items, func(gtx C) D { return u.caption(gtx, l.T("resume.none"), colorMuted) })
-	}
-	for _, r := range records {
-		items = append(items, func(gtx C) D {
-			label := l.T("resume.continue")
-			if kind, _ := r.PendingOffer(); kind != "" {
-				label = l.T("resume.decision")
-			}
-			return u.card(gtx, func(gtx C) D { return u.recordRow(gtx, r, "continue:"+r.ID, label) })
-		})
 	}
 	return items
 }
@@ -842,14 +889,9 @@ func (u *window) reconnectCard(gtx C) D {
 	l := m.Lang
 	e := u.enum("reconnect")
 	e.Value = m.ReconnectSerial
-	return u.card(gtx, func(gtx C) D {
-		gtx.Constraints.Min.X = gtx.Constraints.Max.X
+	refresh := func(gtx C) D { return u.button(gtx, "refresh", l.T("devices.refresh"), secondary) }
+	return u.card(gtx, "wireless", l.T("resume.reconnect"), refresh, func(gtx C) D {
 		blocks := []layout.Widget{
-			func(gtx C) D {
-				return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-					layout.Flexed(1, func(gtx C) D { return u.subheading(gtx, l.T("resume.reconnect")) }),
-					layout.Rigid(func(gtx C) D { return u.button(gtx, "refresh", l.T("devices.refresh"), secondary) }))
-			},
 			func(gtx C) D { return u.caption(gtx, l.T("resume.reconnect.help"), colorMuted) },
 			func(gtx C) D { return material.RadioButton(u.th, e, "", l.T("resume.keep")).Layout(gtx) },
 		}
@@ -859,7 +901,7 @@ func (u *window) reconnectCard(gtx C) D {
 			})
 		}
 		blocks = append(blocks, func(gtx C) D { return u.wirelessControls(gtx, false) })
-		d := column(gtx, 6, blocks...)
+		d := column(gtx, 8, blocks...)
 		m.ReconnectSerial = e.Value
 		return d
 	})
@@ -867,21 +909,18 @@ func (u *window) reconnectCard(gtx C) D {
 
 // remote
 
-func (u *window) remotePage(title layout.Widget) []layout.Widget {
+func (u *window) remotePage() []layout.Widget {
 	m := u.m
 	l := m.Lang
 	r := &m.Remote
 	items := []layout.Widget{
 		func(gtx C) D {
-			return column(gtx, 4, title, func(gtx C) D { return u.caption(gtx, l.T("remote.intro"), colorMuted) })
-		},
-		func(gtx C) D {
-			return u.card(gtx, func(gtx C) D {
+			return u.card(gtx, "lock", l.T("remote.connect"), nil, func(gtx C) D {
 				blocks := []layout.Widget{
 					func(gtx C) D {
 						return layout.Flex{}.Layout(gtx,
 							layout.Flexed(1, func(gtx C) D { return u.field(gtx, "remote-host", &r.Host, l.T("remote.host"), false) }),
-							layout.Rigid(layout.Spacer{Width: unit.Dp(10)}.Layout),
+							layout.Rigid(layout.Spacer{Width: unit.Dp(12)}.Layout),
 							layout.Flexed(1, func(gtx C) D {
 								return u.field(gtx, "remote-password", &r.Password, l.T("remote.password"), true)
 							}))
@@ -889,14 +928,13 @@ func (u *window) remotePage(title layout.Widget) []layout.Widget {
 					func(gtx C) D { return u.caption(gtx, l.T("done.login.existing"), colorMuted) },
 				}
 				if r.Mode == "update" {
-					blocks = append(blocks,
-						func(gtx C) D {
-							return layout.Flex{Alignment: layout.End}.Layout(gtx,
-								layout.Flexed(1, func(gtx C) D { return u.field(gtx, "remote-ext", &r.ExtPath, l.T("remote.extensions"), false) }),
-								layout.Rigid(func(gtx C) D { return u.browse(gtx, "remote-ext", &r.ExtPath, pickOpen, "*.zip") }),
-								layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
-								layout.Rigid(func(gtx C) D { return u.button(gtx, "remote-ext-add", l.T("remote.ext.add"), secondary) }))
-						})
+					blocks = append(blocks, func(gtx C) D {
+						return layout.Flex{Alignment: layout.End}.Layout(gtx,
+							layout.Flexed(1, func(gtx C) D { return u.field(gtx, "remote-ext", &r.ExtPath, l.T("remote.extensions"), false) }),
+							layout.Rigid(func(gtx C) D { return u.browse(gtx, "remote-ext", &r.ExtPath, pickOpen, "*.zip") }),
+							layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
+							layout.Rigid(func(gtx C) D { return u.button(gtx, "remote-ext-add", l.T("remote.ext.add"), secondary) }))
+					})
 					for _, path := range r.Extensions {
 						blocks = append(blocks, func(gtx C) D { return u.body(gtx, "•  "+path) })
 					}
@@ -905,13 +943,13 @@ func (u *window) remotePage(title layout.Widget) []layout.Widget {
 					}
 				}
 				blocks = append(blocks, func(gtx C) D { return u.button(gtx, "remote-connect", l.T("remote.connect"), primary) })
-				return column(gtx, 10, blocks...)
+				return column(gtx, 12, blocks...)
 			})
 		},
 	}
 	switch r.Phase {
 	case "reading":
-		items = append(items, func(gtx C) D { return u.caption(gtx, l.T("remote.reading"), colorMuted) })
+		items = append(items, func(gtx C) D { return u.alert(gtx, "info", l.T("remote.reading")) })
 	case "running":
 		items = append(items, func(gtx C) D { return u.alert(gtx, "info", l.T("remote.running")) })
 	case "done":
@@ -923,8 +961,7 @@ func (u *window) remotePage(title layout.Widget) []layout.Widget {
 	}
 	if len(r.Lines) > 0 {
 		items = append(items, func(gtx C) D {
-			return u.card(gtx, func(gtx C) D {
-				gtx.Constraints.Min.X = gtx.Constraints.Max.X
+			return u.card(gtx, "log", l.T("progress.log"), nil, func(gtx C) D {
 				var blocks []layout.Widget
 				for _, line := range r.Lines {
 					blocks = append(blocks, func(gtx C) D { return u.caption(gtx, line, colorText) })
@@ -938,16 +975,15 @@ func (u *window) remotePage(title layout.Widget) []layout.Widget {
 
 // records
 
-func (u *window) recordsPage(title layout.Widget) []layout.Widget {
+func (u *window) recordsPage() []layout.Widget {
 	m := u.m
 	l := m.Lang
+	refresh := func(gtx C) D { return u.button(gtx, "records-refresh", l.T("records.refresh"), secondary) }
 	items := []layout.Widget{
 		func(gtx C) D {
-			return column(gtx, 4, title, func(gtx C) D { return u.caption(gtx, l.T("records.intro"), colorMuted) })
-		},
-		func(gtx C) D {
-			return u.card(gtx, func(gtx C) D {
-				return column(gtx, 8,
+			return u.card(gtx, "records", l.T("records.summary", len(m.Entries), gui.ByteSize(m.TotalBytes())), refresh, func(gtx C) D {
+				return column(gtx, 10,
+					func(gtx C) D { return u.caption(gtx, l.T("records.intro"), colorMuted) },
 					func(gtx C) D {
 						return layout.Flex{Alignment: layout.End}.Layout(gtx,
 							layout.Flexed(1, func(gtx C) D { return u.field(gtx, "import", &m.ImportPath, l.T("records.import.path"), false) }),
@@ -958,16 +994,9 @@ func (u *window) recordsPage(title layout.Widget) []layout.Widget {
 					func(gtx C) D { return u.caption(gtx, l.T("records.import.hint"), colorMuted) })
 			})
 		},
-		func(gtx C) D {
-			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-				layout.Flexed(1, func(gtx C) D {
-					return u.body(gtx, l.T("records.summary", len(m.Entries), gui.ByteSize(m.TotalBytes())))
-				}),
-				layout.Rigid(func(gtx C) D { return u.button(gtx, "records-refresh", l.T("records.refresh"), secondary) }))
-		},
 	}
 	if m.EntriesLoaded && len(m.Entries) == 0 {
-		items = append(items, func(gtx C) D { return u.caption(gtx, l.T("records.none"), colorMuted) })
+		items = append(items, func(gtx C) D { return u.alert(gtx, "info", l.T("records.none")) })
 	}
 	for _, e := range m.Entries {
 		items = append(items, func(gtx C) D { return u.entry(gtx, e) })
@@ -979,27 +1008,22 @@ func (u *window) entry(gtx C, e gui.RecordEntry) D {
 	m := u.m
 	l := m.Lang
 	r := e.Record
-	return u.card(gtx, func(gtx C) D {
-		gtx.Constraints.Min.X = gtx.Constraints.Max.X
-		state := m.StatusLabel(r.Status)
-		if e.Running {
-			state = l.T("records.inuse")
-		}
-		version := r.Package.ReleaseVersion
-		if version == "" {
-			version = r.Package.Name
-		}
-		model := r.Device.Model
-		if model == "" {
-			model = r.Package.Profile
-		}
-		id := r.ID
+	state := m.StatusLabel(r.Status)
+	if e.Running {
+		state = l.T("records.inuse")
+	}
+	version := r.Package.ReleaseVersion
+	if version == "" {
+		version = r.Package.Name
+	}
+	model := r.Device.Model
+	if model == "" {
+		model = r.Package.Profile
+	}
+	id := r.ID
+	badge := func(gtx C) D { return u.label(gtx, 13, state, colorAccent, font.SemiBold) }
+	return u.card(gtx, "device", model, badge, func(gtx C) D {
 		return column(gtx, 6,
-			func(gtx C) D {
-				return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-					layout.Flexed(1, func(gtx C) D { return u.subheading(gtx, model) }),
-					layout.Rigid(func(gtx C) D { return u.label(gtx, 13, state, colorAccent, font.Medium) }))
-			},
 			func(gtx C) D {
 				when := time.Unix(int64(r.Updated), 0).Format("2006-01-02 15:04")
 				return u.caption(gtx, m.MethodLabel(r.Choices.Method)+" · "+when+" · "+version, colorMuted)
@@ -1025,7 +1049,9 @@ func (u *window) dialogItems(gtx C) []layout.Widget {
 	m := u.m
 	l := m.Lang
 	text := func(t string) layout.Widget { return func(gtx C) D { return u.body(gtx, t) } }
-	head := func(t string) layout.Widget { return func(gtx C) D { return u.subheading(gtx, t) } }
+	head := func(icon, t string) layout.Widget {
+		return func(gtx C) D { return u.cardTitle(gtx, icon, t, nil) }
+	}
 	buttons := func(actions ...[3]string) layout.Widget {
 		return func(gtx C) D {
 			var ws []layout.Widget
@@ -1044,13 +1070,13 @@ func (u *window) dialogItems(gtx C) []layout.Widget {
 	}
 	switch m.Dialog() {
 	case "close-operation":
-		items := []layout.Widget{head(l.T("close.title")), text(l.T("close.desc"))}
+		items := []layout.Widget{head("warning", l.T("close.title")), text(l.T("close.desc"))}
 		if m.Tx != nil && m.Tx.Unsafe {
 			items = append(items, func(gtx C) D { return u.alert(gtx, "warning", l.T("progress.unsafe")) })
 		}
 		return append(items, buttons([3]string{"close-keep", l.T("close.keep"), ""}, [3]string{"close-safe", l.T("close.safe"), "danger"}))
 	case "close-remote":
-		return []layout.Widget{head(l.T("close.title")), text(l.T("close.remote.desc")),
+		return []layout.Widget{head("warning", l.T("close.title")), text(l.T("close.remote.desc")),
 			buttons([3]string{"close-keep", l.T("close.keep"), ""}, [3]string{"close-remote", l.T("close.remote.close"), "danger"})}
 	case "model":
 		w := m.ModelPrompt.Warning
@@ -1067,7 +1093,7 @@ func (u *window) dialogItems(gtx C) []layout.Widget {
 			desc = l.T("model.desc", w.ActualModel, w.ActualBoard, w.ActualPlatform, w.ExpectedProfile, models)
 		}
 		u.focus(gtx, "model-typed")
-		return []layout.Widget{head(l.T("model.title")), text(desc + " ••••" + m.ModelPrompt.SerialHint),
+		return []layout.Widget{head("warning", l.T("model.title")), text(desc + " ••••" + m.ModelPrompt.SerialHint),
 			func(gtx C) D { return u.alert(gtx, "error", l.T("model.risk")) },
 			func(gtx C) D { return u.field(gtx, "model-typed", &m.ModelTyped, l.T("model.typed"), false) },
 			buttons([3]string{"model-cancel", l.T("model.cancel"), ""}, [3]string{"model-accept", l.T("model.continue"), "danger"})}
@@ -1077,17 +1103,17 @@ func (u *window) dialogItems(gtx C) []layout.Widget {
 			kind = "expand"
 		}
 		u.focus(gtx, "decision-typed")
-		return []layout.Widget{head(l.T("decision." + kind + ".title")), text(l.T("decision." + kind + ".desc")),
+		return []layout.Widget{head("warning", l.T("decision."+kind+".title")), text(l.T("decision." + kind + ".desc")),
 			func(gtx C) D { return u.alert(gtx, "warning", m.Offer().Reason) },
 			func(gtx C) D { return u.field(gtx, "decision-typed", &m.DecisionTyped, l.T("decision.typed"), false) },
 			buttons([3]string{"decision-later", l.T("decision." + kind + ".later"), ""},
 				[3]string{"decision-accept", l.T("decision." + kind + ".accept"), "danger"})}
 	case "delete":
-		return []layout.Widget{head(l.T("records.delete.title")), text(l.T("records.delete.desc", gui.ByteSize(m.Deleting.Bytes))),
+		return []layout.Widget{head("warning", l.T("records.delete.title")), text(l.T("records.delete.desc", gui.ByteSize(m.Deleting.Bytes))),
 			func(gtx C) D { return u.check(gtx, "delete-check", &m.DeleteChecked, l.T("records.delete.check")) },
 			buttons([3]string{"delete-cancel", l.T("cancel"), ""}, [3]string{"delete-confirm", l.T("records.delete.confirm"), "danger"})}
 	case "export":
-		return []layout.Widget{head(l.T("records.export")),
+		return []layout.Widget{head("records", l.T("records.export")),
 			func(gtx C) D {
 				return layout.Flex{Alignment: layout.End}.Layout(gtx,
 					layout.Flexed(1, func(gtx C) D { return u.field(gtx, "export-path", &m.ExportPath, l.T("records.export.path"), false) }),
@@ -1096,15 +1122,20 @@ func (u *window) dialogItems(gtx C) []layout.Widget {
 			buttons([3]string{"export-cancel", l.T("cancel"), ""}, [3]string{"export-confirm", l.T("records.export"), "primary"})}
 	case "remote-key":
 		r := &m.Remote
-		return []layout.Widget{head(l.T("remote.key.title")), text(l.T("remote.key.desc", r.Host, r.Key.Type)),
-			func(gtx C) D { return u.label(gtx, 15, r.Key.OpenSSH, colorText, font.SemiBold) },
-			func(gtx C) D { return u.caption(gtx, r.Key.Fingerprint, colorMuted) },
+		return []layout.Widget{head("lock", l.T("remote.key.title")), text(l.T("remote.key.desc", r.Host, r.Key.Type)),
+			func(gtx C) D {
+				return u.box(gtx, colorBg, colorBorder, 12, func(gtx C) D {
+					return column(gtx, 4,
+						func(gtx C) D { return u.label(gtx, 15, r.Key.OpenSSH, colorText, font.SemiBold) },
+						func(gtx C) D { return u.caption(gtx, r.Key.Fingerprint, colorMuted) })
+				})
+			},
 			func(gtx C) D {
 				return u.local(gtx, "copy-key", l.T("copy"), true, func() { m.Clipboard = r.Key.OpenSSH; m.Say("success", "copied") })
 			},
 			buttons([3]string{"remote-reject", l.T("remote.key.reject"), ""}, [3]string{"remote-trust", l.T("remote.key.trust"), "primary"})}
 	case "remote-confirm":
-		items := []layout.Widget{head(l.T("remote.confirm.title"))}
+		items := []layout.Widget{head("warning", l.T("remote.confirm.title"))}
 		for _, line := range m.Remote.Lines {
 			items = append(items, func(gtx C) D { return u.caption(gtx, line, colorText) })
 		}
@@ -1116,7 +1147,7 @@ func (u *window) dialogItems(gtx C) []layout.Widget {
 			buttons([3]string{"remote-cancel", l.T("cancel"), ""}, [3]string{"remote-start", l.T("remote.confirm.start"), "danger"}))
 	case "remote-password":
 		u.focus(gtx, "remote-password-again")
-		return []layout.Widget{head(l.T("remote.password.again")),
+		return []layout.Widget{head("lock", l.T("remote.password.again")),
 			func(gtx C) D {
 				return u.field(gtx, "remote-password-again", &m.Remote.Password, l.T("remote.password"), true)
 			},

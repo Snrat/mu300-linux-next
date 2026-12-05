@@ -389,6 +389,7 @@ func (m *Model) retry() {
 // retried is refused.
 func (m *Model) continueRecord(id string) {
 	r := m.record(id)
+	m.Mode = "resume"
 	if kind, _ := r.PendingOffer(); kind != "" {
 		m.follow(r)
 		m.Stopped = true

@@ -1,0 +1,237 @@
+//go:build windows || cgo
+
+package window
+
+import (
+	"fmt"
+	"image"
+	"image/png"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"gioui.org/gpu/headless"
+	"gioui.org/io/input"
+	"gioui.org/io/key"
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/unit"
+
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/extension"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/gui"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/service"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
+)
+
+// screen is a window over a model with an input router: frames are laid out as the real window lays them
+// out, without a window on the desktop.
+type screen struct {
+	t      *testing.T
+	m      *gui.Model
+	u      *window
+	router input.Router
+	size   image.Point
+	scale  float32
+}
+
+func newScreen(t *testing.T, m *gui.Model) *screen {
+	return &screen{t: t, m: m, u: newWindow(nil, m), size: image.Pt(1180, 780), scale: 1.25}
+}
+
+// frame lays one frame out (running BEFORE with its context first) and lets the router take its input
+// handlers and commands.
+func (s *screen) frame(before func(gtx C)) *op.Ops {
+	s.t.Helper()
+	gtx := layout.Context{Ops: new(op.Ops), Source: s.router.Source(), Now: time.Now(),
+		Constraints: layout.Exact(image.Pt(int(float32(s.size.X)*s.scale), int(float32(s.size.Y)*s.scale))),
+		Metric:      unit.Metric{PxPerDp: s.scale, PxPerSp: s.scale}}
+	if before != nil {
+		before(gtx)
+	}
+	func() {
+		defer func() {
+			if failure := recover(); failure != nil {
+				s.t.Fatalf("layout panicked: %v", failure)
+			}
+		}()
+		s.u.frame(gtx)
+	}()
+	s.router.Frame(gtx.Ops)
+	return gtx.Ops
+}
+
+// demo is the model with a device, a package and records, as the pictures show it.
+func demo(t *testing.T, lang gui.Lang) *gui.Model {
+	m := gui.NewModel(&stub{}, lang, gui.Config{})
+	m.Info = gui.BundleInfo{Path: `D:\Fusion\fusion-1.2.0`, Bundle: true, Signer: "MU300 Fusion release", Version: "fusion-1.2.0",
+		Products: []string{"mu300", "u30pro", "f50pro"}}
+	m.Devices = []adb.Device{{Serial: "SER0001234", State: "device", Label: "U30_Air"},
+		{Serial: "192.168.0.1:5555", State: "unauthorized", Wireless: true, Label: "U30_Air"}}
+	m.DevicesLoaded, m.Serial = true, "SER0001234"
+	m.Records = []*gui.Snapshot{snapshot(t, "cancelled", "transfer_install", "part", nil)}
+	return m
+}
+
+// TestRenderScreens draws every section to PNG files in FUSION_GUI_RENDER (a folder) with the GPU's
+// offscreen renderer, for looking at the window without opening it.
+func TestRenderScreens(t *testing.T) {
+	dir := os.Getenv("FUSION_GUI_RENDER")
+	if dir == "" {
+		t.Skip("set FUSION_GUI_RENDER to a folder to draw the screens")
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, lang := range []gui.Lang{gui.Chinese, gui.English} {
+		n := 0
+		draw := func(name string, m *gui.Model) {
+			t.Helper()
+			n++
+			s := newScreen(t, m)
+			s.frame(nil)
+			ops := s.frame(nil) // the editors exist from the first frame
+			w, err := headless.NewWindow(int(float32(s.size.X)*s.scale), int(float32(s.size.Y)*s.scale))
+			if err != nil {
+				t.Skipf("no offscreen GPU renderer: %v", err)
+			}
+			defer w.Release()
+			if err := w.Frame(ops); err != nil {
+				t.Fatal(err)
+			}
+			img := image.NewRGBA(image.Rectangle{Max: w.Size()})
+			if err := w.Screenshot(img); err != nil {
+				t.Fatal(err)
+			}
+			f, err := os.Create(filepath.Join(dir, fmt.Sprintf("%s-%02d-%s.png", lang, n, name)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			if err := png.Encode(f, img); err != nil {
+				t.Fatal(err)
+			}
+		}
+		m := demo(t, lang)
+		m.Banner = &gui.Banner{Kind: "success", Key: "devices.refreshed"}
+		draw("home", m)
+
+		m = demo(t, lang)
+		m.Screen, m.Mode, m.Method = gui.ScreenOptions, "install", "part"
+		draw("install", m)
+
+		m = demo(t, lang)
+		m.Screen, m.Mode, m.Method = gui.ScreenOptions, "other", "part"
+		m.SSID, m.Key, m.APN, m.Format = "我的热点", "Fusion2026!", "cmnet", ""
+		m.Imported = []service.Imported{
+			{Ext: &extension.Extension{ID: "proxy-a", Name: "Proxy A", Version: "1.0", Group: "proxy", Path: "/a.zip"}, Signer: "MU300 Fusion release"},
+			{Ext: &extension.Extension{ID: "proxy-b", Name: "Proxy B", Version: "2.1", Group: "proxy", Path: "/b.zip"}, Signer: "MU300 Fusion release"},
+			{Ext: &extension.Extension{ID: "tool", Name: "Tool", Version: "0.3", Path: "/c.zip"}}}
+		m.Selected = map[string]bool{"proxy-b": true}
+		draw("other", m)
+
+		m = demo(t, lang)
+		m.Screen, m.Mode = gui.ScreenPlan, "install"
+		m.Tx = snapshot(t, "ready", "plan", "part", nil)
+		m.Device = &txn.Device{Model: "U30 Air", Profile: "mu300-family", Slot: "a", UserdataBytes: 20 << 30}
+		m.Word = "yes"
+		m.Lines = []string{m.Lang.T("plan.install.new", "4.00 GiB"), m.Lang.T("plan.install.online", "20.00 GiB", "16.00 GiB"),
+			m.Lang.T("plan.install.restart")}
+		m.Typed = "ye"
+		draw("plan", m)
+
+		m = demo(t, lang)
+		m.B = &stub{running: true}
+		m.Screen, m.Mode, m.Following = gui.ScreenProgress, "install", "rec-0123456789"
+		m.Tx = snapshot(t, "running", "transfer_install", "part", nil)
+		m.Transfer = &gui.Transfer{Name: "mu300-openwrt.img", Bytes: 412 << 20, Total: 1024 << 20, BytesPerSec: 18 << 20}
+		m.Log = []string{"15:01:02  " + m.Lang.T("stage.backup"), "15:03:40  " + m.Lang.T("stage.transfer_install")}
+		draw("progress", m)
+
+		m.Tx = snapshot(t, "waiting_user", "openwrt_boot", "part", func(r *txn.Record) {
+			r.Details = map[string]any{"host": "192.168.77.1", "reboot_manually": true}
+		})
+		m.VerifyHost = "192.168.77.1"
+		draw("openwrt", m)
+
+		m.CloseDialog = "operation"
+		draw("close", m)
+		m.CloseDialog = ""
+
+		m = demo(t, lang)
+		m.Screen, m.Mode, m.Following = gui.ScreenProgress, "install", "rec-0123456789"
+		m.Tx = snapshot(t, "completed", "complete", "part", func(r *txn.Record) {
+			r.Result = map[string]any{"filesystem_bytes": int64(4 << 30), "url": "http://192.168.77.1",
+				"backup_directory": `D:\Fusion\fusion-state\rec\backup`,
+				"hotspot":          map[string]any{"source": "generated", "ssid": "Fusion-1A2B"}}
+		})
+		m.Revealed = "Kq7mR2xV9pLs"
+		draw("done", m)
+
+		m = demo(t, lang)
+		m.Screen = gui.ScreenRemote
+		m.Remote = gui.RemoteState{Mode: "update", Host: "192.168.77.1", Phase: "key",
+			Key: gui.HostKey{Type: "ssh-ed25519", Fingerprint: "6f1c0e5b2a9d4c7e8f30b1a2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f50",
+				OpenSSH: "SHA256:bxwOWyqdTH6PMLGiw9Tl9gcYKTpLXG1+j5oLHC09T1A"}}
+		draw("update-key", m)
+
+		m = demo(t, lang)
+		m.Screen = gui.ScreenRecords
+		e := m.Records[0]
+		m.Entries = []gui.RecordEntry{{Record: e, Bytes: 38 << 20, Files: 19}}
+		m.EntriesLoaded = true
+		draw("records", m)
+	}
+}
+
+// typeIME plays an input method into the focused editor ID: the composition (pinyin), then the chosen
+// characters replacing it, as Gio's platform layer reports an IME's work (key.EditEvent).
+func (s *screen) typeIME(id, composing, chosen string) {
+	s.t.Helper()
+	ed := &s.u.editors[id].ed
+	s.frame(func(gtx C) { gtx.Execute(key.FocusCmd{Tag: ed}) })
+	s.frame(nil)
+	if !s.router.Source().Focused(ed) {
+		s.t.Fatalf("%s is not focused", id)
+	}
+	start := ed.Len()
+	s.router.Queue(key.EditEvent{Range: key.Range{Start: start, End: start}, Text: composing})
+	s.frame(nil)
+	s.router.Queue(key.EditEvent{Range: key.Range{Start: start, End: start + len([]rune(composing))}, Text: chosen})
+	s.frame(nil)
+}
+
+// The input method's text reaches the hotspot name and key, the APN and the SSH password (masked): the
+// toolkit's editor takes the composition and its replacement, and the model's fields follow.
+func TestInputMethodReachesTheFields(t *testing.T) {
+	m := demo(t, gui.Chinese)
+	m.Screen, m.Mode, m.Method = gui.ScreenOptions, "other", "tf"
+	s := newScreen(t, m)
+	s.frame(nil)
+	s.typeIME("ssid", "ce'shi", "测试")
+	if m.SSID != "测试" {
+		t.Fatalf("hotspot name %q", m.SSID)
+	}
+	s.typeIME("key", "mi'ma", "密码")
+	if m.Key != "密码" {
+		t.Fatalf("hotspot key %q", m.Key)
+	}
+	if problem := m.OptionsProblem(); problem != m.Lang.T("settings.key.rule") {
+		t.Fatalf("a key that is not ASCII is refused before the plan: %q", problem)
+	}
+	s.typeIME("apn", "ce'shi", "cmnet")
+	if m.APN != "cmnet" {
+		t.Fatalf("APN %q", m.APN)
+	}
+
+	m.Screen, m.Remote = gui.ScreenRemote, gui.RemoteState{Mode: "update", Host: "192.168.77.1"}
+	s.frame(nil)
+	s.typeIME("remote-password", "mi'ma", "密码")
+	if m.Remote.Password != "密码" {
+		t.Fatalf("SSH password %q", m.Remote.Password)
+	}
+	if ed := &s.u.editors["remote-password"].ed; ed.Mask != '•' {
+		t.Fatal("the SSH password is masked")
+	}
+}

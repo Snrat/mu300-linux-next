@@ -310,6 +310,8 @@ func (m *Model) Act(action string) {
 		m.Serial, m.Device, m.Package = arg, nil, nil
 	case "purpose":
 		m.choose(arg)
+	case "nav":
+		m.navigate(arg)
 	case "method":
 		m.Method = arg
 	case "ext":
@@ -480,6 +482,8 @@ func (m *Model) Can(action string) bool {
 		return idle && (m.Screen == ScreenHome || m.Screen == ScreenOptions) && m.hasDevice(arg)
 	case "purpose":
 		return idle && m.Screen == ScreenHome && !m.OperationActive()
+	case "nav":
+		return m.canNavigate() && arg != m.Current()
 	case "method":
 		return idle && m.Screen == ScreenOptions && m.Mode == "other" && contains(OtherMethods, arg)
 	case "ext", "ext-none":
@@ -538,6 +542,9 @@ func (m *Model) Actions() []string {
 		"records-refresh", "records-import"}
 	for _, p := range Purposes {
 		candidates = append(candidates, "purpose:"+p)
+	}
+	for _, s := range Sections {
+		candidates = append(candidates, "nav:"+s.ID)
 	}
 	for _, method := range OtherMethods {
 		candidates = append(candidates, "method:"+method)
@@ -616,8 +623,12 @@ func (m *Model) back() {
 		m.Screen = ScreenHome
 	case ScreenPlan:
 		m.Screen, m.Tx, m.Lines, m.Typed = ScreenOptions, nil, nil, ""
-		if m.Mode == "" || m.Mode == "resume" {
+		switch m.Mode {
+		case "":
 			m.Screen = ScreenHome
+		case "resume":
+			m.Screen = ScreenResume
+			m.loadRecords()
 		}
 	}
 }

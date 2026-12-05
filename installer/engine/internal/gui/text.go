@@ -209,6 +209,17 @@ func (m *Model) Elapsed(now time.Time) int {
 	return max(0, int(end-*s.StageStartedAt))
 }
 
+// Duration is SECONDS as the progress page shows them.
+func (m *Model) Duration(seconds int) string {
+	switch {
+	case seconds < 60:
+		return m.Lang.T("duration.s", seconds)
+	case seconds < 3600:
+		return m.Lang.T("duration.ms", seconds/60, seconds%60)
+	}
+	return m.Lang.T("duration.hm", seconds/3600, seconds%3600/60)
+}
+
 // WaitingHelp is the progress page's guidance while the operation waits.
 func (m *Model) WaitingHelp() string {
 	s := m.Tx

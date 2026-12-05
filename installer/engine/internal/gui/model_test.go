@@ -877,3 +877,12 @@ func TestEngineErrorsAreShownNotHidden(t *testing.T) {
 		t.Fatal("dismissed")
 	}
 }
+
+func TestDurations(t *testing.T) {
+	m := NewModel(newFake(), Chinese, Config{})
+	for seconds, want := range map[int]string{5: "5 秒", 75: "1 分 15 秒", 3720: "1 小时 2 分"} {
+		if got := m.Duration(seconds); got != want {
+			t.Errorf("%d: %q, want %q", seconds, got, want)
+		}
+	}
+}

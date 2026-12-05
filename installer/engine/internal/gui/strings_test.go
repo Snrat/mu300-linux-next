@@ -1,7 +1,10 @@
 package gui
 
 import (
+	"os"
+	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 )
 
@@ -61,5 +64,33 @@ func TestDerivedKeys(t *testing.T) {
 	}
 	if Chinese.T("no.such.key") != "no.such.key" {
 		t.Error("a missing text shows its key")
+	}
+}
+
+// usedKey is a text key written literally in the source: l.T("key"), Lang.T("key"), m.Say(kind, "key"),
+// m.refuse("key") and the like.
+var usedKey = regexp.MustCompile(`(?:(?:\.T|refuse)\(|Say\("[a-z]+", )"([a-z][a-z0-9_.]*)"`)
+
+// Every key the code writes literally has a text in both languages (a missing one would show itself).
+func TestUsedKeysHaveTexts(t *testing.T) {
+	files, _ := filepath.Glob("*.go")
+	more, _ := filepath.Glob("window/*.go")
+	for _, name := range append(files, more...) {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		data, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, match := range usedKey.FindAllStringSubmatch(string(data), -1) {
+			key := match[1]
+			if strings.HasSuffix(key, ".") {
+				continue // a prefix the code completes
+			}
+			if _, ok := zh[key]; !ok {
+				t.Errorf("%s uses %q, which has no text", name, key)
+			}
+		}
 	}
 }

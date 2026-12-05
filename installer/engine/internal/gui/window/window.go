@@ -3,6 +3,10 @@
 // Package window draws the graphical installer's model (package gui) with Gio and turns the user's input
 // into its actions. Gio is pure Go on Windows; macOS and Linux need cgo, so without cgo there this package
 // is left out of the build.
+//
+// The window is divided by function: the navigation on the left (the overview, the device operations over
+// ADB, the installed system over SSH, the records), the current device and package under it, and on the
+// right the section's title, its steps, the page and the page's buttons.
 package window
 
 import (
@@ -38,23 +42,33 @@ type (
 	D = layout.Dimensions
 )
 
-// The palette: light, with one accent and the alert colours.
+func rgb(v uint32) color.NRGBA {
+	return color.NRGBA{R: uint8(v >> 16), G: uint8(v >> 8), B: uint8(v), A: 0xff}
+}
+
+// The palette: a dark navigation, a light page, one accent and the alert colours.
 var (
-	colorBg      = color.NRGBA{R: 0xf4, G: 0xf6, B: 0xf8, A: 0xff}
-	colorCard    = color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}
-	colorText    = color.NRGBA{R: 0x1f, G: 0x23, B: 0x28, A: 0xff}
-	colorMuted   = color.NRGBA{R: 0x57, G: 0x60, B: 0x6a, A: 0xff}
-	colorBorder  = color.NRGBA{R: 0xd0, G: 0xd7, B: 0xde, A: 0xff}
-	colorAccent  = color.NRGBA{R: 0x1d, G: 0x5f, B: 0xd1, A: 0xff}
-	colorDanger  = color.NRGBA{R: 0xc6, G: 0x28, B: 0x28, A: 0xff}
-	colorWarning = color.NRGBA{R: 0xa3, G: 0x5c, B: 0x00, A: 0xff}
-	colorSuccess = color.NRGBA{R: 0x2e, G: 0x7d, B: 0x32, A: 0xff}
-	colorDim     = color.NRGBA{A: 0x88}
-	colorTint    = map[string]color.NRGBA{
-		"error":   {R: 0xfd, G: 0xec, B: 0xec, A: 0xff},
-		"warning": {R: 0xff, G: 0xf4, B: 0xe0, A: 0xff},
-		"info":    {R: 0xe8, G: 0xf0, B: 0xfe, A: 0xff},
-		"success": {R: 0xe8, G: 0xf5, B: 0xe9, A: 0xff},
+	colorBg       = rgb(0xf3f5f9)
+	colorCard     = rgb(0xffffff)
+	colorText     = rgb(0x1b2330)
+	colorMuted    = rgb(0x5b6675)
+	colorBorder   = rgb(0xe1e6ee)
+	colorAccent   = rgb(0x2563eb)
+	colorAccentBg = rgb(0xeaf1fe)
+	colorDanger   = rgb(0xc62828)
+	colorWarning  = rgb(0xa35c00)
+	colorSuccess  = rgb(0x2e7d32)
+	colorNav      = rgb(0x111c30)
+	colorNavHover = rgb(0x1c2a44)
+	colorNavText  = rgb(0xd6deea)
+	colorNavMuted = rgb(0x7f8ea6)
+	colorShadow   = color.NRGBA{A: 0x10}
+	colorDim      = color.NRGBA{R: 0x0b, G: 0x14, B: 0x24, A: 0x99}
+	alertColors   = map[string][2]color.NRGBA{
+		"error":   {colorDanger, rgb(0xfdecec)},
+		"warning": {colorWarning, rgb(0xfff4e0)},
+		"info":    {colorAccent, colorAccentBg},
+		"success": {colorSuccess, rgb(0xe8f5e9)},
 	}
 )
 
@@ -82,6 +96,7 @@ type window struct {
 	page    widget.List
 	log     widget.List
 	dialogs widget.List
+	nav     widget.List
 	overlay int // the dialog overlay's input tag
 	focused string
 	closing bool
@@ -99,8 +114,8 @@ type boundEditor struct {
 func Run(m *gui.Model, instance *gui.Instance) int {
 	app.ID = gui.WindowClass // the window's class, by which a second start finds it on Windows
 	w := new(app.Window)
-	w.Option(app.Title(m.Lang.T("app.title")), app.Size(unit.Dp(1040), unit.Dp(760)),
-		app.MinSize(unit.Dp(760), unit.Dp(560)))
+	w.Option(app.Title(m.Lang.T("app.title")), app.Size(unit.Dp(1180), unit.Dp(780)),
+		app.MinSize(unit.Dp(900), unit.Dp(580)))
 	ui := newWindow(w, m)
 	m.SetWake(w.Invalidate)
 	if instance != nil {
@@ -119,7 +134,7 @@ func newWindow(w *app.Window, m *gui.Model) *window {
 	th.Palette = material.Palette{Bg: colorBg, Fg: colorText, ContrastBg: colorAccent, ContrastFg: colorCard}
 	ui := &window{w: w, m: m, th: th, clicks: map[string]*widget.Clickable{}, editors: map[string]*boundEditor{},
 		bools: map[string]*widget.Bool{}, enums: map[string]*widget.Enum{}}
-	ui.page.Axis, ui.log.Axis, ui.dialogs.Axis = layout.Vertical, layout.Vertical, layout.Vertical
+	ui.page.Axis, ui.log.Axis, ui.dialogs.Axis, ui.nav.Axis = layout.Vertical, layout.Vertical, layout.Vertical, layout.Vertical
 	return ui
 }
 
@@ -163,11 +178,16 @@ func (u *window) frame(gtx C) {
 		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(time.Second)})
 	}
 	paint.Fill(gtx.Ops, colorBg)
-	layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(u.header),
-		layout.Rigid(u.banner),
-		layout.Flexed(1, u.content),
-		layout.Rigid(u.footer),
+	layout.Flex{}.Layout(gtx,
+		layout.Rigid(u.sidebar),
+		layout.Flexed(1, func(gtx C) D {
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+				layout.Rigid(u.sectionHeader),
+				layout.Rigid(u.banner),
+				layout.Flexed(1, u.content),
+				layout.Rigid(u.footer),
+			)
+		}),
 	)
 	if m.Dialog() != "" {
 		u.dialog(gtx)
@@ -221,16 +241,16 @@ func (u *window) styled(gtx C, c *widget.Clickable, label string, style int) D {
 	gtx.Constraints.Min.X = 0
 	b := material.Button(u.th, c, label)
 	b.TextSize = unit.Sp(14)
-	b.Inset = layout.Inset{Top: unit.Dp(8), Bottom: unit.Dp(8), Left: unit.Dp(14), Right: unit.Dp(14)}
-	b.CornerRadius = unit.Dp(6)
+	b.Inset = layout.Inset{Top: unit.Dp(9), Bottom: unit.Dp(9), Left: unit.Dp(16), Right: unit.Dp(16)}
+	b.CornerRadius = unit.Dp(8)
 	switch style {
 	case secondary:
-		b.Background, b.Color = color.NRGBA{R: 0xe6, G: 0xea, B: 0xef, A: 0xff}, colorText
+		b.Background, b.Color = rgb(0xe8ecf2), colorText
 	case danger:
 		b.Background = colorDanger
 	}
 	if !gtx.Enabled() {
-		b.Background, b.Color = color.NRGBA{R: 0xf0, G: 0xf2, B: 0xf4, A: 0xff}, color.NRGBA{R: 0xa8, G: 0xae, B: 0xb4, A: 0xff}
+		b.Background, b.Color = rgb(0xeff2f6), rgb(0xa6aeb9)
 	}
 	return b.Layout(gtx)
 }
@@ -256,18 +276,29 @@ func (u *window) field(gtx C, id string, target *string, label string, mask bool
 		gtx = gtx.Disabled()
 	}
 	gtx.Constraints.Min.X = gtx.Constraints.Max.X
+	focused := gtx.Focused(&b.ed)
 	d := layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx C) D { return u.caption(gtx, label, colorMuted) }),
-		layout.Rigid(layout.Spacer{Height: unit.Dp(4)}.Layout),
+		layout.Rigid(layout.Spacer{Height: unit.Dp(5)}.Layout),
 		layout.Rigid(func(gtx C) D {
-			return widget.Border{Color: colorBorder, CornerRadius: unit.Dp(6), Width: unit.Dp(1)}.Layout(gtx, func(gtx C) D {
-				return layout.UniformInset(unit.Dp(8)).Layout(gtx, func(gtx C) D {
-					gtx.Constraints.Min.X = gtx.Constraints.Max.X
-					e := material.Editor(u.th, &b.ed, "")
-					e.TextSize = unit.Sp(14)
-					return e.Layout(gtx)
-				})
-			})
+			border := colorBorder
+			if focused {
+				border = colorAccent
+			}
+			return layout.Stack{}.Layout(gtx,
+				layout.Expanded(func(gtx C) D { return fill(gtx, colorCard, gtx.Dp(8)) }),
+				layout.Stacked(func(gtx C) D {
+					return widget.Border{Color: border, CornerRadius: unit.Dp(8), Width: unit.Dp(1)}.Layout(gtx, func(gtx C) D {
+						return layout.Inset{Top: unit.Dp(9), Bottom: unit.Dp(9), Left: unit.Dp(11), Right: unit.Dp(11)}.Layout(gtx,
+							func(gtx C) D {
+								gtx.Constraints.Min.X = gtx.Constraints.Max.X
+								e := material.Editor(u.th, &b.ed, "")
+								e.TextSize = unit.Sp(14)
+								return e.Layout(gtx)
+							})
+					})
+				}),
+			)
 		}),
 	)
 	if text := b.ed.Text(); text != b.last {
@@ -296,7 +327,7 @@ func (u *window) check(gtx C, id string, target *bool, label string) D {
 		gtx = gtx.Disabled()
 	}
 	c := material.CheckBox(u.th, b, label)
-	c.TextSize = unit.Sp(14)
+	c.TextSize, c.Color, c.IconColor = unit.Sp(14), colorText, colorAccent
 	d := c.Layout(gtx)
 	*target = b.Value
 	return d
@@ -321,9 +352,8 @@ func (u *window) body(gtx C, txt string) D { return u.label(gtx, 14, txt, colorT
 func (u *window) caption(gtx C, txt string, c color.NRGBA) D {
 	return u.label(gtx, 12.5, txt, c, font.Normal)
 }
-func (u *window) heading(gtx C, txt string) D { return u.label(gtx, 22, txt, colorText, font.SemiBold) }
 func (u *window) subheading(gtx C, txt string) D {
-	return u.label(gtx, 16, txt, colorText, font.SemiBold)
+	return u.label(gtx, 15, txt, colorText, font.SemiBold)
 }
 
 func fill(gtx C, c color.NRGBA, radius int) D {
@@ -332,18 +362,14 @@ func fill(gtx C, c color.NRGBA, radius int) D {
 	return D{Size: size}
 }
 
-// card is a white box around W.
-func (u *window) card(gtx C, w layout.Widget) D {
-	return u.box(gtx, colorCard, colorBorder, w)
-}
-
-func (u *window) box(gtx C, bg, border color.NRGBA, w layout.Widget) D {
+// box is a rounded box with a border and padding, as wide as it may be.
+func (u *window) box(gtx C, bg, border color.NRGBA, pad unit.Dp, w layout.Widget) D {
 	return layout.Stack{}.Layout(gtx,
-		layout.Expanded(func(gtx C) D { return fill(gtx, bg, gtx.Dp(8)) }),
+		layout.Expanded(func(gtx C) D { return fill(gtx, bg, gtx.Dp(10)) }),
 		layout.Stacked(func(gtx C) D {
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
-			return widget.Border{Color: border, CornerRadius: unit.Dp(8), Width: unit.Dp(1)}.Layout(gtx, func(gtx C) D {
-				return layout.UniformInset(unit.Dp(14)).Layout(gtx, func(gtx C) D {
+			return widget.Border{Color: border, CornerRadius: unit.Dp(10), Width: unit.Dp(1)}.Layout(gtx, func(gtx C) D {
+				return layout.UniformInset(pad).Layout(gtx, func(gtx C) D {
 					gtx.Constraints.Min.X = gtx.Constraints.Max.X
 					return w(gtx)
 				})
@@ -352,19 +378,71 @@ func (u *window) box(gtx C, bg, border color.NRGBA, w layout.Widget) D {
 	)
 }
 
+// card is a white panel with a soft shadow; TITLE and ICON head it when given, TRAILING sits at its right.
+func (u *window) card(gtx C, icon, title string, trailing layout.Widget, w layout.Widget) D {
+	return layout.Stack{}.Layout(gtx,
+		layout.Expanded(func(gtx C) D {
+			defer op.Offset(image.Pt(0, gtx.Dp(2))).Push(gtx.Ops).Pop()
+			return fill(gtx, colorShadow, gtx.Dp(12))
+		}),
+		layout.Stacked(func(gtx C) D {
+			gtx.Constraints.Min.X = gtx.Constraints.Max.X
+			return layout.Stack{}.Layout(gtx,
+				layout.Expanded(func(gtx C) D { return fill(gtx, colorCard, gtx.Dp(12)) }),
+				layout.Stacked(func(gtx C) D {
+					return widget.Border{Color: colorBorder, CornerRadius: unit.Dp(12), Width: unit.Dp(1)}.Layout(gtx, func(gtx C) D {
+						return layout.UniformInset(unit.Dp(18)).Layout(gtx, func(gtx C) D {
+							gtx.Constraints.Min.X = gtx.Constraints.Max.X
+							if title == "" {
+								return w(gtx)
+							}
+							return column(gtx, 14, func(gtx C) D { return u.cardTitle(gtx, icon, title, trailing) }, w)
+						})
+					})
+				}),
+			)
+		}),
+	)
+}
+
+func (u *window) cardTitle(gtx C, icon, title string, trailing layout.Widget) D {
+	return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+		layout.Rigid(func(gtx C) D {
+			if icon == "" {
+				return D{}
+			}
+			return layout.Inset{Right: unit.Dp(10)}.Layout(gtx, func(gtx C) D { return u.iconTile(gtx, icon, 30, 18) })
+		}),
+		layout.Flexed(1, func(gtx C) D { return u.subheading(gtx, title) }),
+		layout.Rigid(func(gtx C) D {
+			if trailing == nil {
+				return D{}
+			}
+			return trailing(gtx)
+		}),
+	)
+}
+
 // alert is a tinted box with TEXT: KIND "error", "warning", "info" or "success".
 func (u *window) alert(gtx C, kind, txt string) D {
-	fg := map[string]color.NRGBA{"error": colorDanger, "warning": colorWarning, "info": colorAccent, "success": colorSuccess}[kind]
-	return u.box(gtx, colorTint[kind], fg, func(gtx C) D { return u.label(gtx, 14, txt, fg, font.Medium) })
+	colors := alertColors[kind]
+	return u.box(gtx, colors[1], colors[1], 12, func(gtx C) D {
+		return layout.Flex{}.Layout(gtx,
+			layout.Rigid(func(gtx C) D {
+				return layout.Inset{Right: unit.Dp(10)}.Layout(gtx, func(gtx C) D { return u.icon(gtx, alertIcon(kind), 18, colors[0]) })
+			}),
+			layout.Flexed(1, func(gtx C) D { return u.label(gtx, 14, txt, colors[0], font.Medium) }),
+		)
+	})
 }
 
 func column(gtx C, gap unit.Dp, widgets ...layout.Widget) D {
 	var children []layout.FlexChild
-	for i, w := range widgets {
+	for _, w := range widgets {
 		if w == nil {
 			continue
 		}
-		if i > 0 && len(children) > 0 {
+		if len(children) > 0 {
 			children = append(children, layout.Rigid(layout.Spacer{Height: gap}.Layout))
 		}
 		children = append(children, layout.Rigid(w))
@@ -374,11 +452,11 @@ func column(gtx C, gap unit.Dp, widgets ...layout.Widget) D {
 
 func row(gtx C, widgets ...layout.Widget) D {
 	var children []layout.FlexChild
-	for i, w := range widgets {
+	for _, w := range widgets {
 		if w == nil {
 			continue
 		}
-		if i > 0 && len(children) > 0 {
+		if len(children) > 0 {
 			children = append(children, layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout))
 		}
 		children = append(children, layout.Rigid(w))
@@ -386,34 +464,138 @@ func row(gtx C, widgets ...layout.Widget) D {
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
 }
 
-// header, banner, content, footer
+// grid lays WIDGETS out in COLS equal columns, row by row.
+func grid(gtx C, cols int, gap unit.Dp, widgets ...layout.Widget) D {
+	var rows []layout.Widget
+	for start := 0; start < len(widgets); start += cols {
+		cells := widgets[start:min(start+cols, len(widgets))]
+		rows = append(rows, func(gtx C) D {
+			var children []layout.FlexChild
+			for i := range cols {
+				if i > 0 {
+					children = append(children, layout.Rigid(layout.Spacer{Width: gap}.Layout))
+				}
+				var cell layout.Widget = func(gtx C) D { return D{} }
+				if i < len(cells) {
+					cell = cells[i]
+				}
+				children = append(children, layout.Flexed(1, cell))
+			}
+			return layout.Flex{}.Layout(gtx, children...)
+		})
+	}
+	return column(gtx, gap, rows...)
+}
 
-func (u *window) header(gtx C) D {
+// the right side: the section's header, the message line, the page and its buttons
+
+func (u *window) sectionHeader(gtx C) D {
 	m := u.m
+	l := m.Lang
+	section := m.Current()
+	headline, desc := l.T("section.home"), l.T("home.intro")
+	if section != "home" {
+		headline, desc = l.T("purpose."+section), l.T("purpose."+section+".desc")
+	}
+	steps, step := m.Flow()
 	return layout.Stack{}.Layout(gtx,
 		layout.Expanded(func(gtx C) D { return fill(gtx, colorCard, 0) }),
 		layout.Stacked(func(gtx C) D {
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
-			return layout.Inset{Top: unit.Dp(12), Bottom: unit.Dp(12), Left: unit.Dp(20), Right: unit.Dp(20)}.Layout(gtx, func(gtx C) D {
-				return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-					layout.Flexed(1, func(gtx C) D {
-						return column(gtx, 2,
-							func(gtx C) D { return u.label(gtx, 17, m.Lang.T("app.title"), colorText, font.SemiBold) },
-							func(gtx C) D { return u.caption(gtx, m.Lang.T("app.subtitle"), colorMuted) })
-					}),
-					layout.Rigid(func(gtx C) D {
-						if m.Busy == 0 && !m.Remote.Running() {
-							return D{}
-						}
-						gtx.Constraints.Max = image.Pt(gtx.Dp(22), gtx.Dp(22))
-						return material.Loader(u.th).Layout(gtx)
-					}),
-					layout.Rigid(layout.Spacer{Width: unit.Dp(12)}.Layout),
-					layout.Rigid(func(gtx C) D { return u.button(gtx, "lang", m.Lang.T("lang.switch"), secondary) }),
-				)
+			return layout.Inset{Top: unit.Dp(18), Bottom: unit.Dp(16), Left: unit.Dp(28), Right: unit.Dp(24)}.Layout(gtx, func(gtx C) D {
+				head := func(gtx C) D {
+					return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+						layout.Rigid(func(gtx C) D {
+							return layout.Inset{Right: unit.Dp(14)}.Layout(gtx, func(gtx C) D { return u.iconTile(gtx, section, 44, 24) })
+						}),
+						layout.Flexed(1, func(gtx C) D {
+							return column(gtx, 3,
+								func(gtx C) D { return u.label(gtx, 21, headline, colorText, font.SemiBold) },
+								func(gtx C) D { return u.caption(gtx, desc, colorMuted) })
+						}),
+						layout.Rigid(func(gtx C) D {
+							return layout.Inset{Left: unit.Dp(12)}.Layout(gtx, func(gtx C) D {
+								return u.button(gtx, "lang", l.T("lang.switch"), secondary)
+							})
+						}),
+					)
+				}
+				if step < 0 {
+					return head(gtx)
+				}
+				return column(gtx, 16, head, func(gtx C) D { return u.stepper(gtx, steps, step) })
 			})
 		}),
+		layout.Expanded(func(gtx C) D {
+			// the header's bottom edge
+			size := gtx.Constraints.Min
+			paint.FillShape(gtx.Ops, colorBorder, clip.Rect{Min: image.Pt(0, size.Y-1), Max: size}.Op())
+			return D{Size: size}
+		}),
 	)
+}
+
+// stepper shows the flow's STEPS, the CURRENT one highlighted, the ones before it done.
+func (u *window) stepper(gtx C, steps []string, current int) D {
+	l := u.m.Lang
+	var children []layout.FlexChild
+	for i, key := range steps {
+		if i > 0 {
+			done := i <= current
+			children = append(children, layout.Flexed(1, func(gtx C) D {
+				height := gtx.Dp(2)
+				width := gtx.Constraints.Max.X
+				c := colorBorder
+				if done {
+					c = colorAccent
+				}
+				return layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx C) D {
+					width = gtx.Constraints.Max.X
+					paint.FillShape(gtx.Ops, c, clip.Rect{Max: image.Pt(width, height)}.Op())
+					return D{Size: image.Pt(width, height)}
+				})
+			}))
+		}
+		children = append(children, layout.Rigid(func(gtx C) D {
+			return row(gtx,
+				func(gtx C) D { return u.stepMark(gtx, i, current) },
+				func(gtx C) D {
+					c, weight := colorMuted, font.Normal
+					if i == current {
+						c, weight = colorText, font.SemiBold
+					}
+					return u.label(gtx, 13.5, l.T(key), c, weight)
+				})
+		}))
+	}
+	return layout.Flex{Alignment: layout.Middle}.Layout(gtx, children...)
+}
+
+func (u *window) stepMark(gtx C, i, current int) D {
+	size := gtx.Dp(24)
+	gtx.Constraints = layout.Exact(image.Pt(size, size))
+	circle := clip.Ellipse{Max: image.Pt(size, size)}
+	switch {
+	case i < current:
+		paint.FillShape(gtx.Ops, colorAccent, circle.Op(gtx.Ops))
+		layout.Center.Layout(gtx, func(gtx C) D { return u.icon(gtx, "check", 15, colorCard) })
+	case i == current:
+		paint.FillShape(gtx.Ops, colorAccent, circle.Op(gtx.Ops))
+		layout.Center.Layout(gtx, func(gtx C) D { return u.label(gtx, 12.5, itoa(i+1), colorCard, font.Bold) })
+	default:
+		paint.FillShape(gtx.Ops, colorBorder, circle.Op(gtx.Ops))
+		inner := gtx.Dp(2)
+		paint.FillShape(gtx.Ops, colorCard, clip.Ellipse{Min: image.Pt(inner, inner), Max: image.Pt(size-inner, size-inner)}.Op(gtx.Ops))
+		layout.Center.Layout(gtx, func(gtx C) D { return u.label(gtx, 12.5, itoa(i+1), colorMuted, font.Medium) })
+	}
+	return D{Size: image.Pt(size, size)}
+}
+
+func itoa(n int) string {
+	if n < 10 {
+		return string(rune('0' + n))
+	}
+	return string(rune('0'+n/10)) + string(rune('0'+n%10))
 }
 
 func (u *window) banner(gtx C) D {
@@ -425,12 +607,18 @@ func (u *window) banner(gtx C) D {
 	if b == nil {
 		return D{}
 	}
-	return layout.Inset{Top: unit.Dp(10), Left: unit.Dp(20), Right: unit.Dp(20)}.Layout(gtx, func(gtx C) D {
-		gtx.Constraints.Min.X = gtx.Constraints.Max.X
-		fg := map[string]color.NRGBA{"error": colorDanger, "warning": colorWarning, "info": colorAccent, "success": colorSuccess}[b.Kind]
-		return u.box(gtx, colorTint[b.Kind], fg, func(gtx C) D {
+	colors := alertColors[b.Kind]
+	return layout.Inset{Top: unit.Dp(14), Left: unit.Dp(28), Right: unit.Dp(28)}.Layout(gtx, func(gtx C) D {
+		maxWidth := gtx.Dp(980)
+		if gtx.Constraints.Max.X > maxWidth {
+			gtx.Constraints.Max.X = maxWidth
+		}
+		return u.box(gtx, colors[1], colors[1], 12, func(gtx C) D {
 			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-				layout.Flexed(1, func(gtx C) D { return u.label(gtx, 14, b.In(m.Lang), fg, font.Medium) }),
+				layout.Rigid(func(gtx C) D {
+					return layout.Inset{Right: unit.Dp(10)}.Layout(gtx, func(gtx C) D { return u.icon(gtx, alertIcon(b.Kind), 20, colors[0]) })
+				}),
+				layout.Flexed(1, func(gtx C) D { return u.label(gtx, 14, b.In(m.Lang), colors[0], font.Medium) }),
 				layout.Rigid(func(gtx C) D {
 					if m.Closing {
 						return D{}
@@ -444,17 +632,17 @@ func (u *window) banner(gtx C) D {
 	})
 }
 
-// content is the page, centred, scrolling.
+// content is the page, scrolling, at most 980 dp wide.
 func (u *window) content(gtx C) D {
 	if u.m.Screen != u.shown {
 		u.shown, u.page.Position = u.m.Screen, layout.Position{}
 	}
 	items := u.pageItems()
-	return layout.Inset{Top: unit.Dp(14), Left: unit.Dp(20), Right: unit.Dp(8)}.Layout(gtx, func(gtx C) D {
+	return layout.Inset{Top: unit.Dp(18), Left: unit.Dp(28), Right: unit.Dp(12)}.Layout(gtx, func(gtx C) D {
 		list := material.List(u.th, &u.page)
 		return list.Layout(gtx, len(items), func(gtx C, i int) D {
-			return layout.Inset{Bottom: unit.Dp(12), Right: unit.Dp(12)}.Layout(gtx, func(gtx C) D {
-				maxWidth := gtx.Dp(920)
+			return layout.Inset{Bottom: unit.Dp(16), Right: unit.Dp(16)}.Layout(gtx, func(gtx C) D {
+				maxWidth := gtx.Dp(980)
 				if gtx.Constraints.Max.X > maxWidth {
 					gtx.Constraints.Max.X = maxWidth
 				}
@@ -466,22 +654,28 @@ func (u *window) content(gtx C) D {
 }
 
 func (u *window) footer(gtx C) D {
-	buttons := u.footerButtons()
-	if len(buttons) == 0 {
+	back, forward := u.footerButtons()
+	if len(back) == 0 && len(forward) == 0 {
 		return D{}
 	}
 	return layout.Stack{}.Layout(gtx,
-		layout.Expanded(func(gtx C) D { return fill(gtx, colorCard, 0) }),
+		layout.Expanded(func(gtx C) D {
+			size := gtx.Constraints.Min
+			paint.FillShape(gtx.Ops, colorCard, clip.Rect{Max: size}.Op())
+			paint.FillShape(gtx.Ops, colorBorder, clip.Rect{Max: image.Pt(size.X, 1)}.Op())
+			return D{Size: size}
+		}),
 		layout.Stacked(func(gtx C) D {
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
-			return layout.Inset{Top: unit.Dp(10), Bottom: unit.Dp(10), Left: unit.Dp(20), Right: unit.Dp(20)}.Layout(gtx, func(gtx C) D {
-				return layout.Flex{Alignment: layout.Middle, Spacing: layout.SpaceStart}.Layout(gtx, buttons...)
+			return layout.Inset{Top: unit.Dp(12), Bottom: unit.Dp(12), Left: unit.Dp(28), Right: unit.Dp(28)}.Layout(gtx, func(gtx C) D {
+				children := append(back, layout.Flexed(1, func(gtx C) D { return D{Size: image.Pt(gtx.Constraints.Min.X, 0)} }))
+				return layout.Flex{Alignment: layout.Middle}.Layout(gtx, append(children, forward...)...)
 			})
 		}),
 	)
 }
 
-// dialog draws the model's dialog over a dimmed page that takes no input.
+// dialog draws the model's dialog over a dimmed window that takes no input.
 func (u *window) dialog(gtx C) {
 	size := gtx.Constraints.Max
 	paint.FillShape(gtx.Ops, colorDim, clip.Rect{Max: size}.Op())
@@ -494,14 +688,14 @@ func (u *window) dialog(gtx C) {
 	}
 	area.Pop()
 	layout.Center.Layout(gtx, func(gtx C) D {
-		width := min(gtx.Dp(600), size.X-gtx.Dp(40))
+		width := min(gtx.Dp(620), size.X-gtx.Dp(40))
 		gtx.Constraints = layout.Exact(image.Pt(width, 0))
 		gtx.Constraints.Max.Y = size.Y - gtx.Dp(60)
-		return u.card(gtx, func(gtx C) D {
+		return u.card(gtx, "", "", nil, func(gtx C) D {
 			items := u.dialogItems(gtx)
 			list := material.List(u.th, &u.dialogs)
 			return list.Layout(gtx, len(items), func(gtx C, i int) D {
-				return layout.Inset{Bottom: unit.Dp(10)}.Layout(gtx, items[i])
+				return layout.Inset{Bottom: unit.Dp(12)}.Layout(gtx, items[i])
 			})
 		})
 	})
@@ -524,7 +718,7 @@ func RunError(lang gui.Lang, message string) int {
 			paint.Fill(gtx.Ops, colorBg)
 			layout.UniformInset(unit.Dp(24)).Layout(gtx, func(gtx C) D {
 				return column(gtx, 12,
-					func(gtx C) D { return u.heading(gtx, lang.T("error")) },
+					func(gtx C) D { return u.label(gtx, 21, lang.T("error"), colorText, font.SemiBold) },
 					func(gtx C) D { return u.alert(gtx, "error", message) },
 					func(gtx C) D {
 						return u.local(gtx, "close", lang.T("dismiss"), true, func() { w.Perform(system.ActionClose) })
