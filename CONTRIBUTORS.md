@@ -45,6 +45,10 @@ GitHub 的 Contributors 侧栏只统计默认分支上的提交作者，而且�
 | [nothings/stb](https://github.com/nothings/stb) | U30 Pro 屏幕程序使用的 `stb_image.h` |
 | [XTLS/Xray-core](https://github.com/XTLS/Xray-core)、[heiher/hev-socks5-tunnel](https://github.com/heiher/hev-socks5-tunnel) | 上游 VPN 模块使用的引擎（也可改用 sing-box）。Fusion 的默认镜像不带这类代理应用，Xray-core 只进入单独分发的 PassWall2 扩展包 |
 | [Go](https://go.dev/) 标准库、[golang.org/x/text](https://pkg.go.dev/golang.org/x/text)、[golang.org/x/crypto](https://pkg.go.dev/golang.org/x/crypto)、[golang.org/x/term](https://pkg.go.dev/golang.org/x/term) | 安装引擎 `installer/engine`（BSD-3-Clause）；`x/text` 提供与 Python `str.casefold` 对应的 Unicode case folding；`x/crypto/ssh` 是经 SSH 校验安装、升级和回退的客户端，也是对照工具的假 SSH 服务器（它依赖的 `golang.org/x/sys` 随之引入，Windows 上的设备锁也直接用它）；`x/term` 在终端上不回显地读入 SSH 口令（`x/crypto` 原本就依赖它的同一版本）。依赖版本见 `installer/engine/go.mod` 和 `go.sum` |
+| [Gio](https://gioui.org) v0.10.3、[gioui.org/shader](https://pkg.go.dev/gioui.org/shader) v1.0.9 | 图形安装器 `Fusion-Installer`（`installer/engine/internal/gui/window`）的窗口、GPU 绘制、控件和输入法（Unlicense 或 MIT，任选其一） |
+| [go-text/typesetting](https://github.com/go-text/typesetting) v0.3.5 | Gio 的文字排版和系统字体查找，中文用系统字体显示（Unlicense 或 BSD-3-Clause，任选其一） |
+| [golang.org/x/image](https://pkg.go.dev/golang.org/x/image) v0.26.0、[golang.org/x/exp/shiny](https://pkg.go.dev/golang.org/x/exp/shiny)、[golang.org/x/net](https://pkg.go.dev/golang.org/x/net) v0.62.0 | Gio 的依赖：Go 字体和字形处理、Material 图标数据、`idna`（BSD-3-Clause） |
+| [godbus/dbus](https://github.com/godbus/dbus) v5.2.2 | 只链接进 Linux 版图形安装器：Gio 经 D-Bus 与桌面服务通信（BSD-2-Clause）。`go.sum` 里的 `eliasnaur.com/font` 和 `go-text/typesetting-utils` 只是 Gio 与 typesetting 自身测试用的校验和，不进入任何程序 |
 
 ## 提交作者
 
