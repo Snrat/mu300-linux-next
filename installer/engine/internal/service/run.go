@@ -21,7 +21,6 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pkg"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/plan"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/remote"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
@@ -922,7 +921,7 @@ func (s *Service) verifyOnce(ctx *txn.Context, host, password string) (bool, err
 		if !utf8.Valid(raw) {
 			return "", fault.New(fault.Encoding, "'utf-8' codec can't decode the verification output")
 		}
-		return pystr.Strip(string(raw)), nil
+		return strings.TrimSpace(string(raw)), nil
 	}
 	script, err := identityScript(r)
 	if err != nil {

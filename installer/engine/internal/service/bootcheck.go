@@ -11,7 +11,7 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/sh"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 )
 
@@ -19,11 +19,11 @@ var hexDigest = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
 // digestDevice is boot_recovery.digest_device: the SHA-256 of PATH on the device, as root.
 func digestDevice(client *adb.Client, path string) (string, error) {
-	out, err := client.Shell("sha256sum "+pystr.ShlexQuote(path), true, adb.DefaultTimeout)
+	out, err := client.Shell("sha256sum "+sh.Quote(path), true, adb.DefaultTimeout)
 	if err != nil {
 		return "", err
 	}
-	fields := pystr.Split(out)
+	fields := strings.Fields(out)
 	if len(fields) == 0 || !hexDigest.MatchString(fields[0]) {
 		return "", fault.New(fault.Invalid, "Invalid device checksum / 设备校验值无效")
 	}

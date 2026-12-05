@@ -10,7 +10,7 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/boot"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/gpt"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/sh"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
 )
 
@@ -135,7 +135,7 @@ func freeRootRange(space *gpt.Space, need int64) int64 {
 func envArgs(values ...any) string {
 	quoted := make([]string, len(values))
 	for i, v := range values {
-		quoted[i] = pystr.ShlexQuote(fmt.Sprint(v))
+		quoted[i] = sh.Quote(fmt.Sprint(v))
 	}
 	return strings.Join(quoted, " ")
 }

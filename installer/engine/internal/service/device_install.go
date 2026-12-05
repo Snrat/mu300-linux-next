@@ -8,13 +8,14 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/boot"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/decimal"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pkg"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/profile"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/sh"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 )
@@ -115,7 +116,7 @@ func (a *Android) prepareDevicePayload(p *Package) ([]byte, error) {
 		return nil, err
 	}
 	props := map[string]string{}
-	for i, line := range pystr.SplitLines(out) {
+	for i, line := range sh.Lines(out) {
 		if i < len(names) {
 			props[names[i]] = line
 		}
@@ -139,7 +140,7 @@ func (a *Android) prepareDevicePayload(p *Package) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if pystr.Strip(size) != strconv.Itoa(64<<20) {
+	if strings.TrimSpace(size) != strconv.Itoa(64<<20) {
 		return nil, fault.New(fault.Invalid, "Unsupported size of target stock boot")
 	}
 	template, err := a.Read("cat "+part, 64<<20)
@@ -154,7 +155,7 @@ func (a *Android) prepareDevicePayload(p *Package) ([]byte, error) {
 		return nil, err
 	}
 	sum := sha256.Sum256(template)
-	identity := &txn.VendorIdentity{StockSHA256: hex.EncodeToString(sum[:]), Build: pystr.Strip(build), Profile: product}
+	identity := &txn.VendorIdentity{StockSHA256: hex.EncodeToString(sum[:]), Build: strings.TrimSpace(build), Profile: product}
 	if identity.Build == "" {
 		return nil, fault.New(fault.Invalid, "Missing Android build fingerprint")
 	}
@@ -190,7 +191,7 @@ func (a *Android) prepareDevicePayload(p *Package) ([]byte, error) {
 	if _, err := a.Push(p.file(vendorScript), vendorScript); err != nil {
 		return nil, err
 	}
-	stage := pystr.ShlexQuote(a.P)
+	stage := sh.Quote(a.P)
 	// The 0700 stage directories are the private boundary. The tree inside is merged into the rootfs as
 	// it is, so it is built with the umask of a direct installation.
 	prepared := "set -eu; umask 077; stage=" + stage + "; " +
@@ -209,7 +210,7 @@ func (a *Android) prepareDevicePayload(p *Package) ([]byte, error) {
 		return nil, err
 	}
 	checksum := ""
-	if lines := pystr.SplitLines(out); len(lines) > 0 {
+	if lines := sh.Lines(out); len(lines) > 0 {
 		if checksum, err = firstField(lines[len(lines)-1]); err != nil {
 			return nil, err
 		}
@@ -305,7 +306,7 @@ func (a *Android) prepareGeneric(p *Package, saved *txn.VendorIdentity) error {
 	if err != nil {
 		return err
 	}
-	if pystr.Strip(size) != strconv.Itoa(len(a.GenericBase)) {
+	if strings.TrimSpace(size) != strconv.Itoa(len(a.GenericBase)) {
 		return fault.New(fault.Invalid, "Linux boot partition size differs from the verified stock template")
 	}
 	if _, err := a.desktopBoot(p, "part", live); err != nil {
@@ -462,8 +463,8 @@ rm -rf "$s"
 			return err
 		}
 		found := map[string]string{}
-		for _, line := range pystr.SplitLines(out) {
-			if fields := pystr.Split(line); len(fields) == 2 {
+		for _, line := range sh.Lines(out) {
+			if fields := strings.Fields(line); len(fields) == 2 {
 				found[fields[1]] = fields[0]
 			}
 		}
@@ -485,7 +486,7 @@ rm -rf "$s"
 	if fault.Of(err) == fault.Cancelled {
 		return err
 	}
-	message := pystr.Strip(err.Error())
+	message := strings.TrimSpace(err.Error())
 	if message == "" {
 		message = fault.Of(err).String()
 	}

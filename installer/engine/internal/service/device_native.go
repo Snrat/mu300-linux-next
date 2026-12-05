@@ -18,7 +18,7 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyjson"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/sh"
 )
 
 // The U30 Pro / F50 Pro (UMS9632) boot containers, desktop/native_u30pro.py. The canonical MU300 boot
@@ -133,6 +133,20 @@ func replaceText(path, text string) error {
 	return os.Rename(temporary, path)
 }
 
+// pgrepLiteral is TEXT as literal characters of NativeWorkerActive's pgrep -x pattern: a backslash before
+// each of ()[]{}?*+-|^$\.&~# and the ASCII whitespace characters. This is the escaping the device command has
+// always been written with, so it stays byte for byte the same.
+func pgrepLiteral(text string) string {
+	var b strings.Builder
+	for _, r := range text {
+		if r < 0x80 && strings.IndexByte("()[]{}?*+-|^$\\.&~# \t\n\r\v\f", byte(r)) >= 0 {
+			b.WriteByte('\\')
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
 var nativeWorker = regexp.MustCompile(`^/data/local/tmp/mu300-desktop-[a-f0-9]{12}/run\.sh$`)
 
 // NativeWorkerActive is the codec's native_worker_active: whether exactly our native writer's run.sh
@@ -144,10 +158,10 @@ func NativeWorkerActive(shell func(string) (string, error), busybox, worker stri
 		return false, fault.New(fault.Invalid, "Invalid native boot worker receipt")
 	}
 	previous := worker[:strings.LastIndex(worker, "/")] + "/busybox"
-	pattern := "^" + pystr.ReEscape(previous) + " (nsenter -t 1 -m " + pystr.ReEscape(previous) + " )?sh " +
-		pystr.ReEscape(worker) + "$"
-	bb := pystr.ShlexQuote(busybox)
-	out, err := shell("rc=0; found=$(" + bb + " timeout -s KILL 5 " + bb + " pgrep -f -x " + pystr.ShlexQuote(pattern) +
+	pattern := "^" + pgrepLiteral(previous) + " (nsenter -t 1 -m " + pgrepLiteral(previous) + " )?sh " +
+		pgrepLiteral(worker) + "$"
+	bb := sh.Quote(busybox)
+	out, err := shell("rc=0; found=$(" + bb + " timeout -s KILL 5 " + bb + " pgrep -f -x " + sh.Quote(pattern) +
 		" 2>/dev/null) || rc=$?; case \"$rc\" in " +
 		"0) [ -n \"$found\" ] && echo NATIVE_BUSY ;; " +
 		"1) echo NATIVE_IDLE ;; " +
@@ -155,7 +169,7 @@ func NativeWorkerActive(shell func(string) (string, error), busybox, worker stri
 	if err != nil {
 		return false, err
 	}
-	switch pystr.Strip(out) {
+	switch strings.TrimSpace(out) {
 	case "NATIVE_BUSY":
 		return true, nil
 	case "NATIVE_IDLE":
@@ -397,7 +411,7 @@ func (a *Android) NativeFlash(destination string, canonical, bc []byte, o Native
 		return err
 	}
 	confirmed := false
-	for _, line := range pystr.SplitLines(out) {
+	for _, line := range sh.Lines(out) {
 		confirmed = confirmed || line == nativeVerified
 	}
 	if !confirmed {

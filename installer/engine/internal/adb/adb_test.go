@@ -3,7 +3,7 @@ package adb
 import (
 	"testing"
 
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/sh"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/vectortest"
 )
@@ -33,7 +33,7 @@ func TestTransportVectors(t *testing.T) {
 		vectortest.Check(t, "wireless "+c.Name, c.Expect, WirelessSerial(c.Value), nil)
 	}
 	for _, c := range v["quote"] {
-		vectortest.Check(t, "quote "+c.Name, c.Expect, pystr.ShlexQuote(c.Value), nil)
+		vectortest.Check(t, "quote "+c.Name, c.Expect, sh.Quote(c.Value), nil)
 	}
 	for _, c := range v["redact"] {
 		vectortest.Check(t, "redact "+c.Name, c.Expect, txn.Redact(c.Value, c.Secrets), nil)

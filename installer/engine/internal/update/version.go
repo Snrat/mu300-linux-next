@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 )
 
 // The release version rules of installer/backend/fusion_index.py.
@@ -25,7 +24,7 @@ type Key struct {
 func VersionKey(version string) (Key, error) {
 	m := versionRE.FindStringSubmatch(version)
 	if m == nil {
-		return Key{}, fault.New(fault.Invalid, "Not a Fusion release version: %s", pystr.Repr(version))
+		return Key{}, fault.New(fault.Invalid, "Not a Fusion release version: %q", version)
 	}
 	var numbers []string
 	for _, part := range strings.Split(m[1], ".") {
@@ -62,7 +61,7 @@ func (k Key) Compare(o Key) int {
 func ReleaseVersion(private string) (string, error) {
 	m := privateRE.FindStringSubmatch(private)
 	if m == nil {
-		return "", fault.New(fault.Invalid, "Not a Fusion build version: %s", pystr.Repr(private))
+		return "", fault.New(fault.Invalid, "Not a Fusion build version: %q", private)
 	}
 	if _, err := VersionKey(m[1]); err != nil {
 		return "", err

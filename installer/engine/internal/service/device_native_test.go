@@ -189,3 +189,17 @@ func TestNativeScriptOptions(t *testing.T) {
 		}
 	}
 }
+
+// The native worker's pgrep pattern escapes its paths as the device command always has (Python 3.12's
+// re.escape gave these texts).
+func TestPgrepLiteral(t *testing.T) {
+	for in, want := range map[string]string{
+		"/data/local/tmp/mu300-desktop-0123456789ab/run.sh": `/data/local/tmp/mu300\-desktop\-0123456789ab/run\.sh`,
+		"a b\tc()[]{}?*+-|^$" + `\` + ".&~#":                `a\ b\` + "\t" + `c\(\)\[\]\{\}\?\*\+\-\|\^\$\\\.\&\~\#`,
+		"x\n\r\v\f!\"%',/:;<=>@_`中":                         `x\` + "\n" + `\` + "\r" + `\` + "\v" + `\` + "\f" + "!\"%',/:;<=>@_`中",
+	} {
+		if got := pgrepLiteral(in); got != want {
+			t.Errorf("%q: got %q, want %q", in, got, want)
+		}
+	}
+}

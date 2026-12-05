@@ -65,4 +65,4 @@
 {"command": "delete_record", "data": {"ok": true, "result": {"deleted": "<TXN1>"}}, "kind": "response"}
 {"command": "list", "data": {"ok": true, "result": []}, "kind": "response"}
 {"command": "records", "data": {"ok": true, "result": []}, "kind": "response"}
-{"command": "diagnostics", "data": {"code": "not_found", "error": "[Errno 2] No such file or directory: '<STATE>/transactions/[redacted-id]/transaction.json'", "ok": false}, "kind": "response"}
+{"command": "diagnostics", "data": {"code": "not_found", "error": "File not found / 文件不存在: <STATE>/transactions/[redacted-id]/transaction.json", "ok": false}, "kind": "response"}

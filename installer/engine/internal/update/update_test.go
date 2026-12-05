@@ -105,7 +105,7 @@ func TestVersionOrder(t *testing.T) {
 			t.Fatalf("%s should sort before %s", order[i-1], order[i])
 		}
 	}
-	if _, err := VersionKey("fusion-1.2"); err == nil || err.Error() != "Not a Fusion release version: 'fusion-1.2'" {
+	if _, err := VersionKey("fusion-1.2"); err == nil || err.Error() != `Not a Fusion release version: "fusion-1.2"` {
 		t.Fatalf("%v", err)
 	}
 	for private, want := range map[string]string{
@@ -117,7 +117,7 @@ func TestVersionOrder(t *testing.T) {
 			t.Fatalf("%s: %q %v", private, got, err)
 		}
 	}
-	if _, err := ReleaseVersion("mu300-1.0"); err == nil || err.Error() != "Not a Fusion build version: 'mu300-1.0'" {
+	if _, err := ReleaseVersion("mu300-1.0"); err == nil || err.Error() != `Not a Fusion build version: "mu300-1.0"` {
 		t.Fatalf("%v", err)
 	}
 }

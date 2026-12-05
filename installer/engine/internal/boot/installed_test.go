@@ -97,10 +97,20 @@ func sameCommands(t *testing.T, name string, want, got []string) {
 	}
 }
 
+// pythonOnlyWhitespace are the vectors whose command line Python's str.split() breaks at U+001C to U+001F.
+// The kernel does not, and neither does the engine (contract D43): such a boot is still refused.
+var pythonOnlyWhitespace = map[string]bool{"file separator splits": true}
+
 func TestInspectLinux(t *testing.T) {
 	for _, v := range loadInstalled(t).InspectLinux {
 		read, commands := fakeReader(v.Header.bytes(t), v.Tail.bytes(t), nil)
 		info, err := InspectLinux(read, v.Size, v.Family, v.Slot, v.AllowUninstall)
+		if pythonOnlyWhitespace[v.Name] {
+			if err == nil {
+				t.Errorf("%s: accepted %+v", v.Name, info)
+			}
+			continue
+		}
 		check(t, v.Name, v.Expect.expect, nil, info, err)
 		sameCommands(t, v.Name, v.Expect.Commands, *commands)
 	}

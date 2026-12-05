@@ -22,7 +22,7 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/online"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/plan"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/sh"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 )
@@ -334,7 +334,7 @@ func (o *onlineShrink) prepare() error {
 		if err != nil {
 			return err
 		}
-		node := pystr.Strip(out)
+		node := strings.TrimSpace(out)
 		node = node[strings.LastIndex(node, "/")+1:]
 		metadataDisk, err := storage.DiskNode(node)
 		if err != nil {
@@ -439,7 +439,7 @@ func (o *onlineShrink) stage() error {
 			if err != nil {
 				return err
 			}
-			fields := pystr.Split(out)
+			fields := strings.Fields(out)
 			if len(fields) == 0 {
 				return fault.New(fault.OutOfRange, "list index out of range")
 			}
@@ -712,7 +712,7 @@ func (o *onlineShrink) prepareReclaimedGap(actual probe.Device) (probe.Device, e
 			continue
 		}
 		bootID := actual.BootID
-		script := "set -eu; set -o pipefail; [ \"$(cat /proc/sys/kernel/random/boot_id)\" = " + pystr.ShlexQuote(bootID) + " ]; " +
+		script := "set -eu; set -o pipefail; [ \"$(cat /proc/sys/kernel/random/boot_id)\" = " + sh.Quote(bootID) + " ]; " +
 			"[ \"$(cat /sys/class/block/" + node + "/size)\" = " + fmt.Sprint(j.NewSectors) + " ]; " +
 			readSum(0, front) + sha(after[0]) + " ]; " + readSum(tail, sectors-tail) + sha(after[1]) + " ]; " +
 			readSum(h.offset, 16) + digest + " ]; " +
@@ -922,7 +922,7 @@ func (o *onlineShrink) run() error {
 		volume, _ := info.Value("volume").(*omap.Map)
 		source, _ := volume.Value("source").(string)
 		if blocks == j.OldBlocks {
-			if _, err := o.client().Shell(o.tool+" probe /data "+pystr.ShlexQuote(source), true, prepareTimeout); err != nil {
+			if _, err := o.client().Shell(o.tool+" probe /data "+sh.Quote(source), true, prepareTimeout); err != nil {
 				if fault.Of(err) == fault.Command {
 					return o.decision("Kernel online-resize probe failed / 内核在线缩容能力检查失败: "+err.Error(), false)
 				}
@@ -948,7 +948,7 @@ func (o *onlineShrink) run() error {
 			"/dev/block/" + disk, fmt.Sprint(j.Tail * 512), fmt.Sprint(j.Sectors * 512), j.UUID, o.remote}
 		quoted := make([]string, len(command))
 		for i, word := range command {
-			quoted[i] = pystr.ShlexQuote(word)
+			quoted[i] = sh.Quote(word)
 		}
 		if _, err := o.client().Shell(strings.Join(quoted, " "), true, adb.DefaultTimeout); err != nil {
 			if !connectionError(err) {

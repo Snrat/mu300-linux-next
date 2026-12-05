@@ -13,7 +13,6 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyjson"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 )
@@ -139,7 +138,7 @@ func (a *Android) loadResume(p *Package, inventory storage.Inventory, prep *txn.
 		return 0, err
 	}
 	var geometry []int64
-	for _, field := range pystr.Split(out) {
+	for _, field := range strings.Fields(out) {
 		n, err := decimal.Int(field)
 		if err != nil {
 			return 0, err

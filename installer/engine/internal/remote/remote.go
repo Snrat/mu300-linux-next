@@ -15,10 +15,9 @@ import (
 	"sync"
 	"time"
 
-	"golang.org/x/crypto/ssh"
-
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/sh"
+	"golang.org/x/crypto/ssh"
 )
 
 // Client is one SSH connection.
@@ -152,7 +151,7 @@ func (c *Client) Upload(local, remote string, timeout time.Duration) error {
 
 // UploadFrom streams DATA into REMOTE through `cat`.
 func (c *Client) UploadFrom(data io.Reader, remote string, timeout time.Duration) error {
-	result, err := c.Run("cat > "+pystr.ShlexQuote(remote), data, timeout)
+	result, err := c.Run("cat > "+sh.Quote(remote), data, timeout)
 	if err != nil {
 		return err
 	}

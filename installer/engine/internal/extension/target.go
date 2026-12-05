@@ -10,7 +10,7 @@ import (
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/sh"
 )
 
 // Target is what an extension package must match: the OpenWrt payload's release, apk architecture and
@@ -59,16 +59,16 @@ func PayloadTarget(path string) (Target, error) {
 	}
 	release := releasePattern.FindStringSubmatch(found["etc/openwrt_release"])
 	arch := ""
-	if lines := pystr.SplitLines(found["etc/apk/arch"]); len(lines) > 0 {
-		arch = pystr.Strip(lines[0])
+	if lines := sh.Lines(found["etc/apk/arch"]); len(lines) > 0 {
+		arch = strings.TrimSpace(lines[0])
 	}
 	if release == nil || release[1] == "" || arch == "" {
 		return Target{}, fault.New(fault.Invalid, "The OpenWrt payload has no version or package architecture / OpenWrt 载荷缺少版本或软件包架构")
 	}
 	platform := "ums9620"
 	if marker, present := found["etc/mu300/platform"]; present {
-		if pystr.Strip(marker) != "u30pro" {
-			return Target{}, fault.New(fault.Invalid, "Unknown platform marker in the OpenWrt payload / OpenWrt 载荷的平台标记无法识别: %s", pystr.Strip(marker))
+		if strings.TrimSpace(marker) != "u30pro" {
+			return Target{}, fault.New(fault.Invalid, "Unknown platform marker in the OpenWrt payload / OpenWrt 载荷的平台标记无法识别: %s", strings.TrimSpace(marker))
 		}
 		platform = "ums9632"
 	}

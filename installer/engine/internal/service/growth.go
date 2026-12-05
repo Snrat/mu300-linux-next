@@ -14,8 +14,8 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/removal"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/sh"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 )
@@ -81,7 +81,7 @@ func (g growthWorker) files(volume *omap.Map, androidSHA, container string) ([]r
 	if err != nil {
 		return nil, err
 	}
-	fields := pystr.Split(out)
+	fields := strings.Fields(out)
 	if len(fields) == 0 {
 		return nil, fault.New(fault.OutOfRange, "list index out of range")
 	}
@@ -137,7 +137,7 @@ func (g growthWorker) prepareImage(local, source string, files []removal.File, t
 	if err != nil {
 		return nil, err
 	}
-	if current := pystr.Split(out); len(current) == 0 || current[0] != sha(original) {
+	if current := strings.Fields(out); len(current) == 0 || current[0] != sha(original) {
 		if err := pushChunks(g.ctx, c, source, remote+"/android.img"); err != nil {
 			return nil, err
 		}
@@ -151,7 +151,7 @@ func (g growthWorker) prepareImage(local, source string, files []removal.File, t
 		if strings.HasSuffix(f.Name, ".rc") {
 			dest, mode = "overlay.d/"+f.Name, "0644"
 		}
-		build += mb + " cpio ramdisk.cpio " + pystr.ShlexQuote("add "+mode+" "+dest+" "+f.Name) + "; "
+		build += mb + " cpio ramdisk.cpio " + sh.Quote("add "+mode+" "+dest+" "+f.Name) + "; "
 	}
 	build += mb + " repack android.img maintenance.img; chmod 644 maintenance.img"
 	if _, err := g.shell(build, noTimeout); err != nil {
@@ -211,7 +211,7 @@ func (g growthWorker) stage(device probe.Device, volume *omap.Map) error {
 		if err != nil {
 			return err
 		}
-		if pystr.Strip(out) != strconv.FormatInt(bootBytes, 10) {
+		if strings.TrimSpace(out) != strconv.FormatInt(bootBytes, 10) {
 			return fault.New(fault.Recovery, "Android init_boot capacity differs / Android init_boot 容量不符")
 		}
 	}
@@ -335,7 +335,7 @@ func (g growthWorker) restore(device probe.Device) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	fields := pystr.Split(out)
+	fields := strings.Fields(out)
 	if len(fields) == 0 {
 		return false, fault.New(fault.OutOfRange, "list index out of range")
 	}
@@ -352,7 +352,7 @@ func (g growthWorker) restore(device probe.Device) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		return pystr.Strip(prop) == stringValue(r.ID), nil
+		return strings.TrimSpace(prop) == stringValue(r.ID), nil
 	}
 	if fields[0] != patched {
 		return false, fault.New(fault.Recovery, "Android growth boot is neither the backup nor our maintenance image / Android 启动镜像与扩容备份不符，不会覆盖")

@@ -11,7 +11,6 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 )
 
@@ -144,7 +143,7 @@ func restoreAndroidCompanions(ctx *txn.Context, c *adb.Client, device probe.Devi
 		if err != nil {
 			return "", err
 		}
-		fields := pystr.Split(out)
+		fields := strings.Fields(out)
 		if len(fields) == 0 {
 			return "", fault.New(fault.OutOfRange, "list index out of range")
 		}

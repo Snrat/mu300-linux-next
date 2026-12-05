@@ -17,7 +17,6 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/gpt"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/profile"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 )
@@ -99,14 +98,14 @@ func Probe(c *adb.Client, p Package, serial, method string, gptScan bool) (Devic
 	if err != nil {
 		return nil, err
 	}
-	device.BootID = pystr.Strip(out)
+	device.BootID = strings.TrimSpace(out)
 	if props["sys.boot_completed"] != "1" {
 		return device, nil
 	}
 	if out, err = c.Shell("settings get secure user_setup_complete", false, adb.DefaultTimeout); err != nil {
 		return nil, err
 	}
-	if pystr.Strip(out) == "0" {
+	if strings.TrimSpace(out) == "0" {
 		device.Readiness = "android_setup"
 		return device, nil
 	}
@@ -142,7 +141,7 @@ func Probe(c *adb.Client, p Package, serial, method string, gptScan bool) (Devic
 		if err != nil {
 			return nil, err
 		}
-		fields := pystr.Split(out)
+		fields := strings.Fields(out)
 		if len(fields) != 2 {
 			return nil, fault.New(fault.Invalid, "not enough values to unpack (expected 2, got %d)", len(fields))
 		}
@@ -213,7 +212,7 @@ func tfDetails(c *adb.Client, device Device, tf string) error {
 	if err != nil {
 		return err
 	}
-	device.TFIdentity = &txn.TFIdentity{CID: pystr.Strip(cid), Sectors: sectors, Start: pystr.Strip(start)}
+	device.TFIdentity = &txn.TFIdentity{CID: strings.TrimSpace(cid), Sectors: sectors, Start: strings.TrimSpace(start)}
 	return nil
 }
 

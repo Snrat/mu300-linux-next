@@ -16,7 +16,6 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/gpt"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
 )
 
@@ -101,7 +100,7 @@ func (in Installation) inspect(root Root) (*omap.Map, error) {
 	if err != nil {
 		return nil, err
 	}
-	if pystr.Strip(idle) != "IDLE" {
+	if strings.TrimSpace(idle) != "IDLE" {
 		return nil, fault.New(fault.Invalid, "OpenWrt partition is mounted or mapped / OpenWrt 分区仍被挂载或映射，请先释放占用")
 	}
 	slot := strings.TrimPrefix(in.Slot, "_")

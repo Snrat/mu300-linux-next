@@ -5,6 +5,8 @@ package txn
 
 import (
 	"bytes"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -18,11 +20,7 @@ import (
 	"sync"
 	"time"
 
-	"crypto/rand"
-	"encoding/hex"
-
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 )
 
 // Version is the record format: 2 since the Go-native engine (contract D32).
@@ -498,12 +496,11 @@ func (s *Store) Load(id string) (*Record, error) {
 	return r, nil
 }
 
-// ReadFile is os.ReadFile with a missing file reported as Python reports it (FileNotFoundError and its
-// message), which the protocol passes on.
+// ReadFile is os.ReadFile with a missing file reported as NotFound, naming the path.
 func ReadFile(path string) ([]byte, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, fault.New(fault.NotFound, "%s", "[Errno 2] No such file or directory: "+pystr.Repr(path))
+		return nil, fault.New(fault.NotFound, "File not found / 文件不存在: %s", path)
 	}
 	return data, err
 }

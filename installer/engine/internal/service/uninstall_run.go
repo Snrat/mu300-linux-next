@@ -23,8 +23,8 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/gpt"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/removal"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/sh"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 )
@@ -63,7 +63,7 @@ func (s *Service) newUninstaller(ctx *txn.Context) (*uninstaller, error) {
 		}
 		data, err := os.ReadFile(filepath.Join(u.folder, name))
 		if err != nil {
-			return nil, fault.New(fault.NotFound, "%s", "[Errno 2] No such file or directory: "+pystr.Repr(filepath.Join(u.folder, name)))
+			return nil, fault.New(fault.NotFound, "File not found / 文件不存在: %s", filepath.Join(u.folder, name))
 		}
 		if len(data) == 0 || len(data) > 2<<20 || sha(data) != expected {
 			return nil, damaged
@@ -670,7 +670,7 @@ func (u *uninstaller) retryNativeRemoval(device probe.Device) (bool, error) {
 		if err != nil {
 			return "", err
 		}
-		if fields := pystr.Split(out); len(fields) > 0 {
+		if fields := strings.Fields(out); len(fields) > 0 {
 			return fields[0], nil
 		}
 		return "", nil
@@ -917,7 +917,7 @@ func (u *uninstaller) recoverArm() (*txn.Effect, error) {
 			if err != nil {
 				return "", err
 			}
-			fields := pystr.Split(out)
+			fields := strings.Fields(out)
 			if len(fields) == 0 {
 				return "", fault.New(fault.OutOfRange, "list index out of range")
 			}
@@ -1098,14 +1098,14 @@ func (u *uninstaller) finishBoot(device probe.Device, bcb []byte) error {
 	if err != nil {
 		return err
 	}
-	rows := pystr.SplitLines(out)
+	rows := sh.Lines(out)
 	hexDigest := regexp.MustCompile(`^[a-f0-9]{64}$`)
 	if len(rows) != 2 {
 		return fault.New(fault.Recovery, "Cannot verify restored Android boot")
 	}
 	var hashes []string
 	for _, row := range rows {
-		fields := pystr.Split(row)
+		fields := strings.Fields(row)
 		if len(fields) == 0 || !hexDigest.MatchString(fields[0]) {
 			return fault.New(fault.Recovery, "Cannot verify restored Android boot")
 		}
@@ -1247,11 +1247,11 @@ func (u *uninstaller) rearmGrowth(device probe.Device) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	rows := pystr.SplitLines(out)
+	rows := sh.Lines(out)
 	expected := [2]string{meta.AndroidSHA256, meta.BootSHA256}
 	identity := len(rows) == 2
 	for i := 0; identity && i < 2; i++ {
-		fields := pystr.Split(rows[i])
+		fields := strings.Fields(rows[i])
 		identity = len(fields) > 0 && fields[0] == expected[i]
 	}
 	if !identity {

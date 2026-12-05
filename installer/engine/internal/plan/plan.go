@@ -17,7 +17,7 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/sh"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 )
 
@@ -72,11 +72,11 @@ var mappingSource = regexp.MustCompile(`^/dev/(?:block/)?(?:mmcblk\d+p\d+|sd[a-z
 // AndroidVolume is uninstall.android_volume: the filesystem Android mounts on /data and its mapping.
 func AndroidVolume(c *adb.Client, device probe.Device, allowSmall bool) (*omap.Map, error) {
 	inventory := device.Storage
-	out, err := c.Shell("readlink -f "+pystr.ShlexQuote(inventory.String("SOURCE")), true, adb.DefaultTimeout)
+	out, err := c.Shell("readlink -f "+sh.Quote(inventory.String("SOURCE")), true, adb.DefaultTimeout)
 	if err != nil {
 		return nil, err
 	}
-	source := pystr.Strip(out)
+	source := strings.TrimSpace(out)
 	if !mappingSource.MatchString(source) {
 		return nil, fault.New(fault.Recovery, "Cannot identify Android data mapping / 无法确认 Android data 映射设备")
 	}
@@ -224,13 +224,13 @@ func inspectOnline(c *adb.Client, device probe.Device) (*omap.Map, error) {
 		if err != nil {
 			return nil, err
 		}
-		if slaves := pystr.Split(out); len(slaves) != 1 || slaves[0] != inventory.String("NODE") {
+		if slaves := strings.Fields(out); len(slaves) != 1 || slaves[0] != inventory.String("NODE") {
 			return nil, fault.New(fault.Invalid, "Layered or offset encryption mapping is unsupported / 不支持多层或带偏移的加密映射")
 		}
 	} else if node != inventory.String("NODE") {
 		return nil, fault.New(fault.Invalid, "Android mount is not the selected userdata / Android 挂载源不是所选 userdata")
 	}
-	raw, err := c.Read("dd if="+pystr.ShlexQuote(source)+" bs=4096 count=2 2>/dev/null", -1)
+	raw, err := c.Read("dd if="+sh.Quote(source)+" bs=4096 count=2 2>/dev/null", -1)
 	if err != nil {
 		return nil, err
 	}

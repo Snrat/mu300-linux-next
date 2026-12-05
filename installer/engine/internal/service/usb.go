@@ -8,7 +8,7 @@ import (
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/sh"
 )
 
 // usb_config.py: before a confirmed task's backups and writes, a wired device leaves MTP (a stuck MTP has
@@ -19,12 +19,12 @@ var usbFunction = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$`)
 func usbError(message string) error { return fault.New(fault.USBPreparation, "%s", message) }
 
 func usbFunctions(value string) ([]string, error) {
-	if pystr.Strip(value) == "" || len([]rune(value)) > 255 {
+	if strings.TrimSpace(value) == "" || len([]rune(value)) > 255 {
 		return nil, usbError("Cannot read the current USB composition / 无法读取当前 USB 组合，请重新连接设备后重试")
 	}
-	parts := strings.Split(pystr.Strip(value), ",")
+	parts := strings.Split(strings.TrimSpace(value), ",")
 	for i := range parts {
-		parts[i] = pystr.Strip(parts[i])
+		parts[i] = strings.TrimSpace(parts[i])
 		if !usbFunction.MatchString(parts[i]) {
 			return nil, usbError("Invalid USB composition; no change was made / USB 组合格式异常，未执行更改")
 		}
@@ -86,7 +86,7 @@ func prepareUSB(c *adb.Client, bootID string, notify func(string), boundary func
 	if err != nil {
 		return err
 	}
-	target, err := withoutMTP(pystr.Strip(out))
+	target, err := withoutMTP(strings.TrimSpace(out))
 	if err != nil || target == "" {
 		return err
 	}
@@ -103,7 +103,7 @@ func prepareUSB(c *adb.Client, bootID string, notify func(string), boundary func
 	if err := boundary(); err != nil {
 		return failed(err)
 	}
-	if _, err := c.Shell("setprop sys.usb.config "+pystr.ShlexQuote(target), true, 10*time.Second); err != nil && !transportError(err) {
+	if _, err := c.Shell("setprop sys.usb.config "+sh.Quote(target), true, 10*time.Second); err != nil && !transportError(err) {
 		return failed(err)
 	}
 	for time.Now().Before(deadline) {
@@ -131,7 +131,7 @@ func prepareUSB(c *adb.Client, bootID string, notify func(string), boundary func
 				return err
 			}
 			fields := map[string]string{}
-			for _, line := range pystr.SplitLines(state) {
+			for _, line := range sh.Lines(state) {
 				if k, v, ok := strings.Cut(line, "="); ok {
 					fields[k] = v
 				}
@@ -149,7 +149,7 @@ func prepareUSB(c *adb.Client, bootID string, notify func(string), boundary func
 				if err != nil {
 					return err
 				}
-				if pystr.Strip(id) != "0" {
+				if strings.TrimSpace(id) != "0" {
 					return usbError("Root is unavailable after USB reconnection / USB 重连后 root 不可用，请重新授权")
 				}
 				notify("usb_ready")

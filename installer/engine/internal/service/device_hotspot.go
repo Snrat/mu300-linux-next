@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/sh"
 )
 
 // The default hotspot (desktop/installer.py): Android's own hotspot name and password when they can be
@@ -61,8 +61,8 @@ func hotspotModel(profile, model string) (string, string, error) {
 		return "", "", fault.New(fault.Invalid, "%s", "No hotspot model name for profile "+profile)
 	}
 	if profile == "u30air" {
-		for _, line := range pystr.SplitLines(model) {
-			if strings.ToUpper(pystr.Strip(line)) == "MU5352" {
+		for _, line := range sh.Lines(model) {
+			if strings.ToUpper(strings.TrimSpace(line)) == "MU5352" {
 				return "M3", "m3", nil
 			}
 		}
@@ -85,14 +85,14 @@ func (a *Android) hotspotPlan() (Hotspot, error) {
 	if err != nil {
 		return Hotspot{}, err
 	}
-	if imported = pystr.Strip(imported); imported != "" {
+	if imported = strings.TrimSpace(imported); imported != "" {
 		return Hotspot{Source: "android", SSID: imported, Model: name, Marker: marker}, nil
 	}
 	mac, err := a.Shell("cat /sys/class/net/wlan0/address 2>/dev/null; true", true)
 	if err != nil {
 		return Hotspot{}, err
 	}
-	mac, mac4 := strings.ToLower(pystr.Strip(mac)), ""
+	mac, mac4 := strings.ToLower(strings.TrimSpace(mac)), ""
 	if macPattern.MatchString(mac) {
 		digits := strings.ReplaceAll(mac, ":", "")
 		mac4 = strings.ToUpper(digits[len(digits)-4:])
@@ -113,7 +113,7 @@ func (a *Android) hotspotPlan() (Hotspot, error) {
 func env(pairs [][2]string) string {
 	var b strings.Builder
 	for _, p := range pairs {
-		b.WriteString(p[0] + "=" + pystr.ShlexQuote(p[1]) + "\n")
+		b.WriteString(p[0] + "=" + sh.Quote(p[1]) + "\n")
 	}
 	return b.String()
 }

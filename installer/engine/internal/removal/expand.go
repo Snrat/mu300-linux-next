@@ -15,7 +15,7 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyjson"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/sh"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 )
 
@@ -131,7 +131,7 @@ func VerifyDataSource(c *adb.Client, device probe.Device, source string) error {
 		if err != nil {
 			return err
 		}
-		if slaves := pystr.Split(out); len(slaves) == 1 && slaves[0] == node {
+		if slaves := strings.Fields(out); len(slaves) == 1 && slaves[0] == node {
 			return nil
 		}
 	}
@@ -195,11 +195,11 @@ func PrepareExpand(r Request) (*Plan, error) {
 	if _, err := boot.TrialControl(control[2048:2080], strings.TrimPrefix(stringOf(device.Slot), "_")); err != nil {
 		return nil, err
 	}
-	out, err := c.Shell("readlink -f "+pystr.ShlexQuote(inventory.String("SOURCE")), true, adb.DefaultTimeout)
+	out, err := c.Shell("readlink -f "+sh.Quote(inventory.String("SOURCE")), true, adb.DefaultTimeout)
 	if err != nil {
 		return nil, err
 	}
-	source := pystr.Strip(out)
+	source := strings.TrimSpace(out)
 	if !blockSource.MatchString(source) {
 		return nil, fault.New(fault.Recovery, "Android /data source is not a supported block mapping / Android /data 不是可确认的块设备映射")
 	}

@@ -20,8 +20,9 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/sh"
 )
 
 // Namespaces of the release key (installer/backend/fusion-signers lists the ones each key may sign).
@@ -136,8 +137,8 @@ type Signature struct {
 // ParseSignature parses an armored SSH signature (OpenSSH PROTOCOL.sshsig, version 1, ssh-ed25519).
 func ParseSignature(armored string) (*Signature, error) {
 	var lines []string
-	for _, line := range pystr.SplitLines(pystr.Strip(armored)) {
-		lines = append(lines, pystr.Strip(line))
+	for _, line := range sh.Lines(strings.TrimSpace(armored)) {
+		lines = append(lines, strings.TrimSpace(line))
 	}
 	if len(lines) < 3 || lines[0] != armorBegin || lines[len(lines)-1] != armorEnd {
 		return nil, fail("Not an SSH signature")
@@ -264,7 +265,7 @@ func fields(line string, number int) ([]string, error) {
 		if c == '"' {
 			quoted = !quoted
 		}
-		if pystr.IsSpace(c) && !quoted {
+		if unicode.IsSpace(c) && !quoted {
 			if current.Len() > 0 {
 				out = append(out, current.String())
 				current.Reset()
@@ -340,9 +341,9 @@ type Signer struct {
 // AllowedSigners parses an allowed-signers file. A line ssh-keygen would not read is refused.
 func AllowedSigners(text string) ([]Signer, error) {
 	var entries []Signer
-	for i, line := range pystr.SplitLines(text) {
+	for i, line := range sh.Lines(text) {
 		number := i + 1
-		line = pystr.Strip(line)
+		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}

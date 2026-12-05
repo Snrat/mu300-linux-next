@@ -24,7 +24,7 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/plan"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyjson"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/sh"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 )
 
@@ -86,11 +86,11 @@ var dataSource = regexp.MustCompile(`^/dev/(?:block/)?(?:mmcblk\d+p\d+|sd[a-z]+[
 // (within 4 MiB unless ALLOWSMALL).
 func Volume(c *adb.Client, device probe.Device, allowSmall bool) (*omap.Map, error) {
 	inventory := device.Storage
-	out, err := c.Shell("readlink -f "+pystr.ShlexQuote(inventory.String("SOURCE")), true, adb.DefaultTimeout)
+	out, err := c.Shell("readlink -f "+sh.Quote(inventory.String("SOURCE")), true, adb.DefaultTimeout)
 	if err != nil {
 		return nil, err
 	}
-	source := pystr.Strip(out)
+	source := strings.TrimSpace(out)
 	if !dataSource.MatchString(source) {
 		return nil, fault.New(fault.Recovery, "Cannot identify Android data mapping / 无法确认 Android data 映射设备")
 	}
@@ -260,7 +260,7 @@ func InspectAndroidGrowth(c *adb.Client, device probe.Device, volume *omap.Map, 
 		if err != nil {
 			return nil, err
 		}
-		if slaves := pystr.Split(listed); len(slaves) != 1 || slaves[0] != node {
+		if slaves := strings.Fields(listed); len(slaves) != 1 || slaves[0] != node {
 			return nil, fault.New(fault.Invalid, "Encrypted userdata mapping is layered or belongs to another partition / 加密映射存在多层或指向其他分区")
 		}
 	} else {
@@ -271,7 +271,7 @@ func InspectAndroidGrowth(c *adb.Client, device probe.Device, volume *omap.Map, 
 		return nil, err
 	}
 	found := false
-	for _, manager := range pystr.Split(listed) {
+	for _, manager := range strings.Fields(listed) {
 		if manager != "/system/lib64/libfs_mgr.so" && manager != "/system/bin/vold" {
 			return nil, fault.New(fault.Invalid, "Invalid Android filesystem manager path")
 		}
@@ -312,7 +312,7 @@ func Capability(c *adb.Client) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	fields := pystr.Split(out)
+	fields := strings.Fields(out)
 	if len(fields) == 0 || !sha256Re.MatchString(fields[0]) {
 		return "", fault.New(fault.Invalid, "Cannot prepare Android pre-mount growth: Magisk boot tools unavailable / 无法准备 Android 挂载前扩容：缺少 Magisk 启动工具")
 	}
@@ -457,7 +457,7 @@ func ReadStockBoot(c *adb.Client, slot string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if pystr.Strip(out) != strconv.Itoa(64<<20) {
+	if strings.TrimSpace(out) != strconv.Itoa(64<<20) {
 		return nil, fault.New(fault.Invalid, "Unsupported size of the stock Android boot / 原厂 Android 启动分区大小不受支持")
 	}
 	template, err := c.Read("cat "+part, 64<<20)

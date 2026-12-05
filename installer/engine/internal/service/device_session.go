@@ -15,7 +15,7 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/profile"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/sh"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 )
 
@@ -107,21 +107,13 @@ func NewAndroid(ctx *txn.Context, client *adb.Client, device probe.Device, root 
 	return a, nil
 }
 
-func pyList(items []string) string {
-	quoted := make([]string, len(items))
-	for i, s := range items {
-		quoted[i] = pystr.Repr(s)
-	}
-	return "[" + strings.Join(quoted, ", ") + "]"
-}
-
 // Shell runs SCRIPT in the verified root shell when ROOT, else the plain shell; a storage step may take long.
 func (a *Android) Shell(script string, root bool) (string, error) {
 	return a.Client.Shell(script, root, adb.LongTimeout)
 }
 
 func firstField(text string) (string, error) {
-	fields := pystr.Split(text)
+	fields := strings.Fields(text)
 	if len(fields) == 0 {
 		return "", fault.New(fault.OutOfRange, "list index out of range")
 	}
@@ -143,7 +135,7 @@ func fileDigest(name string) (string, int64, error) {
 // the parent made private to the shell user, the file sent in verified 8 MiB chunks and checked whole.
 func (a *Android) Push(local, name string) (string, error) {
 	remote := a.P + "/" + name
-	parent := pystr.ShlexQuote(path.Dir(remote))
+	parent := sh.Quote(path.Dir(remote))
 	if _, err := a.Shell("mkdir -p "+parent+"; chown 2000:2000 "+parent+"; chmod 700 "+parent, true); err != nil {
 		return "", err
 	}

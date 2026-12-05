@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/sh"
 )
 
 // Upload are the hooks of one PushChunks: Boundary is asked before each chunk (an operation's
@@ -39,7 +39,7 @@ func (c *Client) PushChunks(local, remote string, timeout time.Duration, hooks U
 		}
 		return ""
 	}
-	if _, err := shell("rm -f " + pystr.ShlexQuote(remote)); err != nil {
+	if _, err := shell("rm -f " + sh.Quote(remote)); err != nil {
 		return err
 	}
 	source, err := os.Open(local)
@@ -75,7 +75,7 @@ func (c *Client) PushChunks(local, remote string, timeout time.Duration, hooks U
 		if _, err := c.Call(timeout, true, "push", chunkPath, part); err != nil {
 			return err
 		}
-		out, err := shell("sha256sum " + pystr.ShlexQuote(part))
+		out, err := shell("sha256sum " + sh.Quote(part))
 		if err != nil {
 			return err
 		}
@@ -83,7 +83,7 @@ func (c *Client) PushChunks(local, remote string, timeout time.Duration, hooks U
 		if digest(out) != hex.EncodeToString(sum[:]) {
 			return fault.New(fault.Invalid, "Transfer chunk checksum failed / 传输块校验失败")
 		}
-		if _, err := shell("cat " + pystr.ShlexQuote(part) + " >> " + pystr.ShlexQuote(remote) + " && rm -f " + pystr.ShlexQuote(part)); err != nil {
+		if _, err := shell("cat " + sh.Quote(part) + " >> " + sh.Quote(remote) + " && rm -f " + sh.Quote(part)); err != nil {
 			return err
 		}
 		done += int64(n)
@@ -94,7 +94,7 @@ func (c *Client) PushChunks(local, remote string, timeout time.Duration, hooks U
 			break
 		}
 	}
-	out, err := shell("sha256sum " + pystr.ShlexQuote(remote))
+	out, err := shell("sha256sum " + sh.Quote(remote))
 	if err != nil {
 		return err
 	}

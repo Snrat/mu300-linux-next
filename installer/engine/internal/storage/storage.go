@@ -13,7 +13,7 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/decimal"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/sh"
 )
 
 var diskNode = regexp.MustCompile(`^(?:(mmcblk[0-9]+)p[1-9][0-9]*|(sd[a-z]+)[1-9][0-9]*)$`)
@@ -106,7 +106,7 @@ func (i Inventory) text(key string) (string, bool) {
 // ParseInventory checks an inventory's output: its identity, topology and geometry.
 func ParseInventory(text string) (Inventory, error) {
 	result := NewInventory()
-	for _, line := range pystr.SplitLines(text) {
+	for _, line := range sh.Lines(text) {
 		if key, value, ok := strings.Cut(line, "="); ok {
 			result.Set(key, value)
 		}

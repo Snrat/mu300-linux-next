@@ -12,8 +12,6 @@ import (
 	"errors"
 	"regexp"
 	"strings"
-
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 )
 
 //go:embed models.json
@@ -129,9 +127,9 @@ func (r *rule) matches(names []string, platform string) bool {
 // Android returns the profile of an Android identity and, when it is not the expected one, a Warning.
 // expected is "mu300-family" (any UMS9620 MU300 model) or a native profile ("u30pro", "f50pro").
 func Android(model, board, platform, expected string) (string, *Warning) {
-	names := []string{strings.ToUpper(pystr.Strip(model)), strings.ToUpper(pystr.Strip(board))}
+	names := []string{strings.ToUpper(strings.TrimSpace(model)), strings.ToUpper(strings.TrimSpace(board))}
 	text := model + "\n" + board
-	stripped := pystr.Strip(platform) // the warning keeps the platform as reported, like model_compat
+	stripped := strings.TrimSpace(platform) // the warning keeps the platform as reported, like model_compat
 	profile, matched := data.UnmatchedProfile, false
 	var expectedBoard *string
 	for _, r := range data.Rules {
@@ -162,7 +160,7 @@ var ErrUnknown = errors.New("Device does not uniquely match a Fusion profile / æ
 // Product returns the Fusion payload ("mu300", "u30pro" or "f50pro") for ro.product.model,
 // ro.product.device and ro.board.platform.
 func Product(model, board, platform string) (string, error) {
-	model, board, platform = pystr.Strip(model), pystr.Strip(board), pystr.Strip(platform)
+	model, board, platform = strings.TrimSpace(model), strings.TrimSpace(board), strings.TrimSpace(platform)
 	if model == "" || board == "" || platform == "" {
 		return "", errors.New("Android did not report the model, board and SoC")
 	}

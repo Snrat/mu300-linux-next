@@ -16,7 +16,7 @@ import (
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/gpt"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/sh"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
 )
 
@@ -100,7 +100,7 @@ func Candidate(first, last []byte, sectors int64, node string, oldSize, newSize 
 // Values is online_shrink.values: the key=value lines of the helper's reports.
 func Values(text string) map[string]string {
 	out := map[string]string{}
-	for _, line := range pystr.SplitLines(text) {
+	for _, line := range sh.Lines(text) {
 		if key, value, ok := strings.Cut(line, "="); ok {
 			out[key] = value
 		}

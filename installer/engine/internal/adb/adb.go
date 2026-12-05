@@ -27,7 +27,7 @@ import (
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/decimal"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/sh"
 )
 
 // DefaultTimeout bounds an ordinary command.
@@ -159,7 +159,7 @@ func failureText(stderr, stdout []byte) string {
 func quoteAll(args []string) []string {
 	out := make([]string, len(args))
 	for i, a := range args {
-		out[i] = pystr.ShlexQuote(a)
+		out[i] = sh.Quote(a)
 	}
 	return out
 }
@@ -175,7 +175,7 @@ func (c *Client) Shell(script string, root bool, timeout time.Duration) (string,
 			prefix = *c.Su + " -c "
 		}
 	}
-	return c.Call(timeout, true, "shell", prefix+pystr.ShlexQuote(script))
+	return c.Call(timeout, true, "shell", prefix+sh.Quote(script))
 }
 
 // Device is one line of `adb devices -l`, as the backend reports it.
@@ -193,12 +193,12 @@ func (c *Client) Devices() ([]Device, error) {
 		return nil, err
 	}
 	devices := []Device{}
-	lines := pystr.SplitLines(out)
+	lines := sh.Lines(out)
 	if len(lines) > 0 {
 		lines = lines[1:]
 	}
 	for _, line := range lines {
-		values := pystr.Split(line)
+		values := strings.Fields(line)
 		if len(values) < 2 {
 			continue
 		}
@@ -235,7 +235,7 @@ func (c *Client) Properties() (map[string]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		result[name] = pystr.Strip(out)
+		result[name] = strings.TrimSpace(out)
 	}
 	return result, nil
 }
@@ -249,7 +249,7 @@ func (c *Client) RootStatus() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if pystr.Strip(out) == "0" {
+	if strings.TrimSpace(out) == "0" {
 		empty := ""
 		c.Su = &empty
 		return "ready", nil
@@ -260,7 +260,7 @@ func (c *Client) RootStatus() (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if pystr.Strip(out) != "0" {
+		if strings.TrimSpace(out) != "0" {
 			continue
 		}
 		found = true
@@ -345,7 +345,7 @@ func (c *Client) PullBinaryWithin(command, destination string, expected, limit i
 	if free < need+(32<<20) {
 		return 0, fault.New(fault.Invalid, "Insufficient Android temporary space / Android 临时空间不足")
 	}
-	if _, err := c.Shell("umask 077; mkdir "+pystr.ShlexQuote(directory), false, DefaultTimeout); err != nil {
+	if _, err := c.Shell("umask 077; mkdir "+sh.Quote(directory), false, DefaultTimeout); err != nil {
 		return 0, err
 	}
 	defer func() {
@@ -357,13 +357,13 @@ func (c *Client) PullBinaryWithin(command, destination string, expected, limit i
 	if err != nil {
 		return 0, err
 	}
-	metadata := pystr.SplitLines(out)
-	if len(metadata) != 3 || !isDigits(pystr.Strip(metadata[0])) {
+	metadata := sh.Lines(out)
+	if len(metadata) != 3 || !isDigits(strings.TrimSpace(metadata[0])) {
 		return 0, fault.New(fault.Invalid, "Invalid binary read verification / 二进制读取校验信息无效")
 	}
-	size, _ := strconv.ParseInt(pystr.Strip(metadata[0]), 10, 64)
+	size, _ := strconv.ParseInt(strings.TrimSpace(metadata[0]), 10, 64)
 	first := func(line string) string {
-		if f := pystr.Split(line); len(f) > 0 {
+		if f := strings.Fields(line); len(f) > 0 {
 			return f[0]
 		}
 		return ""
@@ -448,7 +448,7 @@ func Endpoint(value string) (string, error) {
 	if utf8.RuneCountInString(value) > 270 {
 		return "", invalid
 	}
-	value = pystr.Strip(value)
+	value = strings.TrimSpace(value)
 	p := "5555"
 	var host string
 	switch {

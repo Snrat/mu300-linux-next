@@ -24,11 +24,12 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/bundle"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/decimal"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/sh"
 )
 
 const (
@@ -159,7 +160,7 @@ func checked(c Conn, command, what string) (string, error) {
 		if detail == "" {
 			detail = out
 		}
-		return "", remoteError("%s failed on the device: %s", what, clip(pystr.Strip(detail), 400))
+		return "", remoteError("%s failed on the device: %s", what, clip(strings.TrimSpace(detail), 400))
 	}
 	return out, nil
 }
@@ -198,7 +199,7 @@ func decodeObject(text string) (map[string]any, bool) {
 }
 
 func firstField(text, what string) (string, error) {
-	fields := pystr.Split(text)
+	fields := strings.Fields(text)
 	if len(fields) == 0 {
 		return "", fault.New(fault.OutOfRange, "list index out of range")
 	}
@@ -340,24 +341,24 @@ func uploadUpdater(c Conn, files []File) error {
 	}
 	paths := make([]string, len(files))
 	for i, f := range files {
-		paths[i] = pystr.ShlexQuote(UpdaterDir + "/" + f.Name)
+		paths[i] = sh.Quote(UpdaterDir + "/" + f.Name)
 	}
 	sums, err := checked(c, "sha256sum "+strings.Join(paths, " "), "checking the updater upload")
 	if err != nil {
 		return err
 	}
 	found := map[string]string{}
-	for _, line := range pystr.SplitLines(sums) {
-		if pystr.Strip(line) == "" {
+	for _, line := range sh.Lines(sums) {
+		if strings.TrimSpace(line) == "" {
 			continue
 		}
-		fields := strings.FieldsFunc(line, pystr.IsSpace)
+		fields := strings.FieldsFunc(line, unicode.IsSpace)
 		if len(fields) < 2 {
 			return fault.New(fault.OutOfRange, "list index out of range")
 		}
 		sum := fields[0]
-		rest := strings.TrimLeftFunc(strings.TrimPrefix(strings.TrimLeftFunc(line, pystr.IsSpace), sum), pystr.IsSpace)
-		found[pystr.Strip(rest)] = sum
+		rest := strings.TrimLeftFunc(strings.TrimPrefix(strings.TrimLeftFunc(line, unicode.IsSpace), sum), unicode.IsSpace)
+		found[strings.TrimSpace(rest)] = sum
 	}
 	for _, f := range files {
 		if found[UpdaterDir+"/"+f.Name] != sha256Hex(f.Data) {
@@ -384,7 +385,7 @@ func deviceTime(c Conn) (int64, error) {
 func start(c Conn, arguments string) error {
 	environment := "FUSION_UPDATE_LIB=" + UpdaterDir + " MU300_UPDATE_LIB=" + UpdaterDir + "/mu300-update"
 	inner := "exec </dev/null >>" + Log + " 2>&1; " + environment + " sh " + UpdaterDir + "/fusion-update " + arguments
-	_, err := checked(c, "setsid sh -c "+pystr.ShlexQuote(inner)+" >/dev/null 2>&1 &", "starting fusion-update")
+	_, err := checked(c, "setsid sh -c "+sh.Quote(inner)+" >/dev/null 2>&1 &", "starting fusion-update")
 	return err
 }
 
@@ -410,7 +411,7 @@ func (s *Session) follow(c Conn, operation string, since int64) (map[string]any,
 			return nil, nil // the connection drops when the device restarts
 		}
 		state := map[string]any{}
-		if status == 0 && pystr.Strip(out) != "" {
+		if status == 0 && strings.TrimSpace(out) != "" {
 			if parsed, ok := decodeObject(out); ok {
 				state = parsed
 			}
@@ -472,7 +473,7 @@ func (s *Session) confirm(lines []string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return pystr.Strip(answer) == "yes", nil
+	return strings.TrimSpace(answer) == "yes", nil
 }
 
 // Update is fusion_remote.update. EXTENSIONS are extension package files for the new system (the device
@@ -592,7 +593,7 @@ func (s *Session) Update(b *Bundle, updater []File, extensions []string) error {
 			if err := putFile(c, path, Extensions+"/"+names[i]); err != nil {
 				return err
 			}
-			out, err := checked(c, "sha256sum "+Extensions+"/"+pystr.ShlexQuote(names[i]), "checking the upload")
+			out, err := checked(c, "sha256sum "+Extensions+"/"+sh.Quote(names[i]), "checking the upload")
 			if err != nil {
 				return err
 			}
@@ -605,7 +606,7 @@ func (s *Session) Update(b *Bundle, updater []File, extensions []string) error {
 			} else if field != local {
 				return remoteError("the upload arrived damaged; run --update again")
 			}
-			arguments += " --extension " + pystr.ShlexQuote(Extensions+"/"+names[i])
+			arguments += " --extension " + sh.Quote(Extensions+"/"+names[i])
 		}
 		since, err := deviceTime(c)
 		if err != nil {
@@ -673,7 +674,7 @@ func (s *Session) Rollback(updater []File) error {
 		if status != 0 {
 			return remoteError("this device keeps no previous version to go back to / 设备没有可回退的上一版本")
 		}
-		previous := pystr.Strip(out)
+		previous := strings.TrimSpace(out)
 		ok, err := s.confirm([]string{fmt.Sprintf("Device / 设备: root@%s", s.Host),
 			fmt.Sprintf("Installed / 当前版本: %s", private), fmt.Sprintf("Roll back to / 回退到: %s", previous),
 			"The previous system and its boot are restored, then the device restarts. / 将恢复上一版本的系统和启动镜像，然后重启。"})

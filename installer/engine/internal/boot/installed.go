@@ -12,7 +12,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 )
 
 // Installed is what inspect_linux_boot reports of the Linux boot an installation left in a slot.
@@ -67,8 +66,9 @@ func InspectLinux(read Reader, size int64, family, slot string, allowUninstall b
 			return none, fault.New(fault.Invalid, "Invalid installed boot command line / 已安装启动参数无效")
 		}
 	}
-	// str.split() of the ASCII text: the separators U+001C to U+001F count as whitespace
-	command := pystr.Split(string(raw[:end]))
+	// the words as the kernel's command line parser splits them: at ASCII space and the control characters
+	// tab, line feed, vertical tab, form feed and carriage return
+	command := strings.Fields(string(raw[:end]))
 	has := func(item string) bool {
 		for _, c := range command {
 			if c == item {

@@ -5,11 +5,11 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/decimal"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 )
 
 // Backup copies whole partitions to this computer through one shell-owned staging directory per
@@ -54,7 +54,7 @@ func (b *Backup) directory(total int64) (string, error) {
 }
 
 func first(text string) string {
-	if fields := pystr.Split(text); len(fields) > 0 {
+	if fields := strings.Fields(text); len(fields) > 0 {
 		return fields[0]
 	}
 	return ""

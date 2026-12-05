@@ -27,13 +27,12 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"golang.org/x/text/encoding/charmap"
-
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyjson"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/sig"
+	"golang.org/x/text/encoding/charmap"
 )
 
 // The package format (extension.py).
@@ -432,7 +431,7 @@ func text(o *pyjson.Object, key string, pattern *regexp.Regexp, limit int, optio
 		return "", false, nil
 	}
 	s, ok := value.(string)
-	if !ok || pystr.Strip(s) == "" || utf8.RuneCountInString(s) > limit || strings.Contains(s, "\x00") {
+	if !ok || strings.TrimSpace(s) == "" || utf8.RuneCountInString(s) > limit || strings.Contains(s, "\x00") {
 		return "", false, fail(CodeFormat, fmt.Sprintf(`Manifest field "%s" is missing or invalid`, key),
 			fmt.Sprintf(`清单字段 "%s" 缺失或无效`, key))
 	}

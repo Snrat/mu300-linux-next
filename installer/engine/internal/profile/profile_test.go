@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -38,10 +39,13 @@ func str(t *testing.T, raw json.RawMessage) string {
 }
 
 // installer/backend/model_compat.py mu300_android decided every vector: [model, board, platform,
-// expected, profile, warning or null].
+// expected, profile, warning or null], except for the whitespace Python alone counts (pythonSeparators).
 func TestAndroidAgreesWithPython(t *testing.T) {
 	for _, v := range load(t).Android {
 		model, board, platform, expected := str(t, v[0]), str(t, v[1]), str(t, v[2]), str(t, v[3])
+		if pythonSeparators(model, board, platform) {
+			continue
+		}
 		want := str(t, v[4])
 		var wantWarning map[string]any
 		if err := json.Unmarshal(v[5], &wantWarning); err != nil {
@@ -62,10 +66,26 @@ func TestAndroidAgreesWithPython(t *testing.T) {
 	}
 }
 
-// fusion_profile decided every vector: [model, board, platform, {"product"} or {"error"}].
+// pythonSeparators reports a text with the characters U+001C to U+001F, which Python's str.strip() and splitlines() treat as
+// whitespace and line breaks and Go does not. The engine reads getprop with Go's whitespace (contract D43);
+// the vectors with these characters exist only for Python's rule.
+func pythonSeparators(texts ...string) bool {
+	for _, s := range texts {
+		if strings.ContainsAny(s, "\x1c\x1d\x1e\x1f") {
+			return true
+		}
+	}
+	return false
+}
+
+// fusion_profile decided every vector: [model, board, platform, {"product"} or {"error"}], except for the
+// whitespace Python alone counts (pythonSeparators).
 func TestProductAgreesWithPython(t *testing.T) {
 	for _, v := range load(t).Products {
 		model, board, platform := str(t, v[0]), str(t, v[1]), str(t, v[2])
+		if pythonSeparators(model, board, platform) {
+			continue
+		}
 		var want struct {
 			Product *string `json:"product"`
 			Error   *string `json:"error"`

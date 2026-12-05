@@ -4,10 +4,10 @@ import (
 	"bytes"
 	"fmt"
 	"regexp"
+	"strings"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/decimal"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 )
 
 var routeDigest = regexp.MustCompile(`^[a-f0-9]{64}$`)
@@ -102,7 +102,7 @@ func NativeInspectRoute(read Reader, shell func(string) (string, error), slot st
 		if err != nil {
 			return "", err
 		}
-		fields := pystr.Split(out)
+		fields := strings.Fields(out)
 		if len(fields) == 0 || !routeDigest.MatchString(fields[0]) {
 			return "", fault.New(fault.Invalid, "Native ramdisk digest unavailable")
 		}

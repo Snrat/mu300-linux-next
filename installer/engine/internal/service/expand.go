@@ -20,8 +20,8 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/gpt"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/removal"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/sh"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 )
@@ -285,14 +285,14 @@ func (x *expander) ensureIdle(name string) error {
 	}
 	orphan := ""
 	if name == "ext4.sh" {
-		orphan = `tr "\000" "\n" < "$p" 2>/dev/null | grep -Fxq ` + pystr.ShlexQuote(remote+"/tools/usr/sbin/resize2fs") + " && echo BUSY; "
+		orphan = `tr "\000" "\n" < "$p" 2>/dev/null | grep -Fxq ` + sh.Quote(remote+"/tools/usr/sbin/resize2fs") + " && echo BUSY; "
 	}
 	out, err := x.shell(`for p in /proc/[0-9]*/cmdline; do [ -r "$p" ] || continue; s=$(tr "\000" "\n" < "$p" 2>/dev/null | sed -n "2p"); `+
-		`[ "$s" != `+pystr.ShlexQuote(remote+"/"+name)+` ] || echo BUSY; `+orphan+"done; true", adb.DefaultTimeout)
+		`[ "$s" != `+sh.Quote(remote+"/"+name)+` ] || echo BUSY; `+orphan+"done; true", adb.DefaultTimeout)
 	if err != nil {
 		return err
 	}
-	for _, line := range pystr.SplitLines(pystr.Strip(out)) {
+	for _, line := range sh.Lines(strings.TrimSpace(out)) {
 		if line == "BUSY" {
 			return fault.New(fault.Recovery, "Expansion worker is still active; reconnect to check again / 扩容写入仍在执行，请稍后重新检查")
 		}
@@ -406,7 +406,7 @@ echo EXPAND-GPT-VERIFIED
 			return nil, err
 		}
 		verified := false
-		for _, line := range pystr.SplitLines(out) {
+		for _, line := range sh.Lines(out) {
 			verified = verified || line == "EXPAND-GPT-VERIFIED"
 		}
 		if state, err := x.layoutState(); err != nil {
@@ -583,7 +583,7 @@ func (x *expander) growExt4(device probe.Device, volume *omap.Map) (string, erro
 	remote := base + "/tools"
 	for _, t := range tools {
 		target := remote + "/" + strings.TrimPrefix(t.Name, "openwrt-uninstall/tools/")
-		if _, err := c.Shell("umask 077; mkdir -p "+pystr.ShlexQuote(path.Dir(target)), false, adb.DefaultTimeout); err != nil {
+		if _, err := c.Shell("umask 077; mkdir -p "+sh.Quote(path.Dir(target)), false, adb.DefaultTimeout); err != nil {
 			return "", err
 		}
 		local := filepath.Join(x.folder, "tool-"+sha([]byte(t.Name))[:16])
@@ -597,7 +597,7 @@ func (x *expander) growExt4(device probe.Device, volume *omap.Map) (string, erro
 		if err != nil {
 			return "", err
 		}
-		if fields := pystr.Split(out); len(fields) == 0 || fields[0] != sha(t.Data) {
+		if fields := strings.Fields(out); len(fields) == 0 || fields[0] != sha(t.Data) {
 			return "", fault.New(fault.Recovery, "Ext4 tool upload failed verification / ext4 工具上传校验失败")
 		}
 	}
@@ -727,7 +727,7 @@ func (x *expander) cleanup() error {
 	}
 	var files []string
 	for _, n := range append(names, toolNames...) {
-		files = append(files, pystr.ShlexQuote(remote+"/"+n))
+		files = append(files, sh.Quote(remote+"/"+n))
 	}
 	dirs := make([]string, 0, len(directories))
 	for d := range directories {
@@ -740,7 +740,7 @@ func (x *expander) cleanup() error {
 		return dirs[i] < dirs[j]
 	})
 	for i := range dirs {
-		dirs[i] = pystr.ShlexQuote(dirs[i])
+		dirs[i] = sh.Quote(dirs[i])
 	}
 	if _, err := x.shell("rm -f "+strings.Join(files, " ")+"; rmdir "+strings.Join(dirs, " ")+" 2>/dev/null || true", adb.DefaultTimeout); err != nil {
 		return err

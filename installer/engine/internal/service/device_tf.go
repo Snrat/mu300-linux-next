@@ -9,7 +9,6 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/boot"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/decimal"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 )
 
 // readText is Path.read_text: the file as text with universal newlines.
@@ -49,7 +48,7 @@ func (a *Android) tfCard(p *Package) error {
 	if err != nil {
 		return err
 	}
-	sd := pystr.Strip(out)
+	sd := strings.TrimSpace(out)
 	if sd == "" {
 		return fault.New(fault.Invalid, "No TF card found; choose an internal-storage method instead")
 	}
