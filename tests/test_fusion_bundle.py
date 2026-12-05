@@ -118,9 +118,6 @@ class UniversalBundle(unittest.TestCase):
             archive.writestr('shared.txt', 'the same in every release')
             archive.writestr(ROOTFS, archive_bytes)
             archive.writestr('payload/payload.sha256', listing)
-            if portable:
-                archive.writestr('OpenWrt-Installer.py', 'print("portable installer fixture")\n')
-                archive.writestr('desktop/installer.py', '')
             for name, data in adb.items():
                 archive.writestr(name, data)
             if extra:
@@ -285,9 +282,11 @@ esac
                 self.assertEqual(args[0], [sys.executable, str(selected/'OpenWrt-Installer.py'),
                                            '--adb', '/fixture/adb', '--serial', 'fixture'])
                 self.assertEqual(kwargs['env']['ANDROID_SERIAL'], 'fixture')
-        inputs['f50pro'] = self.fixture('f50pro', label='incomplete')
-        with self.assertRaisesRegex(ValueError, 'Python installer entry missing'):
-            BUNDLE['assemble'](inputs, self.root/'incomplete.zip', VERSION, lambda *_: None, portable=True)
+        # a product still carrying the host Python installer (before G6f) is refused
+        for old in ('OpenWrt-Installer.py', 'desktop/installer.py', 'launchers/start-installer.cmd'):
+            inputs['f50pro'] = self.fixture('f50pro', label='old', portable=True, extra=old)
+            with self.assertRaisesRegex(ValueError, 'still carries the host Python installer'):
+                BUNDLE['assemble'](inputs, self.root/'old.zip', VERSION, lambda *_: None, portable=True)
         inputs['f50pro'] = self.fixture('f50pro', label='mixed', portable=True, extra='OpenWrt-Installer.exe')
         with self.assertRaisesRegex(ValueError, 'contains a native installer'):
             BUNDLE['assemble'](inputs, self.root/'mixed.zip', VERSION, lambda *_: None, portable=True)

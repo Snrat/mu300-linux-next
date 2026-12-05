@@ -55,7 +55,9 @@ NATIVE_FILES = ('OpenWrt-Installer.exe', 'OpenWrt-Installer-macOS.command',
                 'tools/backend/openwrt-backend.exe',
                 'tools/macos/backend/openwrt-backend')
 NATIVE_TREES = ('OpenWrt-Installer.app/', 'tools/backend/', 'tools/macos/backend/')
-PORTABLE_ENTRIES = {'OpenWrt-Installer.py', 'desktop/installer.py', 'desktop/release.json'}
+# a product carries its release description; the host Python installer is no longer part of it (G6f)
+PORTABLE_ENTRIES = {'desktop/release.json'}
+HOST_INSTALLER = {'OpenWrt-Installer.py', 'desktop/installer.py'}
 # Windows entry: the py launcher is missing on many Python installs (python.org without the launcher,
 # Microsoft Store, embedded), so try it first and then python itself, both required to be 3.11+.
 # ASCII only: cmd.exe reads the file in the console code page.
@@ -358,7 +360,9 @@ def assemble(inputs, destination, version, verify, *, windows_only=False, portab
             if portable:
                 names = set(archive.namelist())
                 if not PORTABLE_ENTRIES.issubset(names):
-                    raise ValueError(f'Python installer entry missing in {path}')
+                    raise ValueError(f'Release description missing in {path}')
+                if names & HOST_INSTALLER or any(n.startswith('launchers/') for n in names):
+                    raise ValueError(f'Product still carries the host Python installer: {path}')
                 if (names.intersection(NATIVE_FILES) or
                         any(n.startswith((*NATIVE_TREES, 'OpenWrt-Diff-Studio', 'tools/legacy/installer.exe'))
                             for n in names)):

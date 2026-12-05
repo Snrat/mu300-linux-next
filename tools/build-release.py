@@ -190,8 +190,11 @@ def verify_archive(path, *, windows_only=False, portable=False):
             raise ValueError('ZIP duplicate entries or CRC failure: ' + str(path))
         if windows_only:
             runpy.run_path(str(TOP/'installer/package_gui.py'))['verify_windows_members'](names)
-        if portable and not {'OpenWrt-Installer.py', 'desktop/installer.py', 'desktop/release.json'}.issubset(names):
-            raise ValueError('Portable installer sources are missing')
+        if portable and 'desktop/release.json' not in names:
+            raise ValueError('Portable release description is missing')
+        if portable and ({'OpenWrt-Installer.py', 'desktop/installer.py'} & set(names)
+                         or any(n.startswith('launchers/') for n in names)):
+            raise ValueError('Portable product still carries the host Python installer')
         manifest = json.loads(archive.read('desktop/manifest.json'))
         shared_root = manifest['magisk_layout']['mu300-openwrt.tar.gz']
         boot_spec = runpy.run_path(str(TOP/'installer/backend/boot_payload.py'))

@@ -532,13 +532,23 @@ desktop_free_loop
                 manifest=package.assemble(stage,tools,'7.2')
             self.assertEqual({n:package.sha(stage/manifest['magisk_layout'][n]) for n in original},original)
             self.assertEqual([p.relative_to(stage).as_posix() for p in stage.rglob('*.tar.gz')],['payload/mu300-openwrt.tar.gz'])
-            self.assertEqual({p.name for p in stage.iterdir() if p.is_file()}, {'OpenWrt-Installer.py','START-HERE.md','customize.sh','module.prop'})
+            # G6f: no host Python installer, launchers or host-only helpers in the product; what the Go
+            # installer runs on Android and the boot modules the device's fusion-update loads stay
+            self.assertEqual({p.name for p in stage.iterdir() if p.is_file()}, {'START-HERE.md','customize.sh','module.prop'})
+            self.assertFalse((stage/'launchers').exists())
+            self.assertFalse((stage/'tools/legacy').exists())
+            for gone in ('installer.py','binary_io.py','boot_control.py','update_control.py','local-update.sh',
+                         'mu300-update-library.sh','windows_mtp.py','storage.py','gpt.py','extension.py',
+                         'fusion_signature.py','fusion-signers','model-compat.py','device-payload.py','native_u30pro.py'):
+                self.assertFalse((stage/'desktop'/gone).exists(), gone)
+            for kept in ('boot_image.py','configure.sh','android-image.sh','android-write-part.sh','android-write-free.sh',
+                         'android-loop.sh','android-bootchain.sh','bootchain.sh','storage-lib.sh','PORT-SOURCES.json',
+                         'files/boot/build-boot-image.py','files/boot/storage-lib.sh'):
+                self.assertTrue((stage/'desktop'/kept).is_file(), kept)
+            self.assertEqual(manifest['source'], {'boot_image.py': package.sha(TOP/'desktop/boot_image.py')})
             guide=(stage/'START-HERE.md').read_text(encoding='utf-8')
             self.assertIn('START-HERE.md',manifest['desktop'])
-            self.assertIn('OpenWrt-Installer.exe',guide)
-            self.assertIn('OpenWrt-Installer.py',guide)
             self.assertIn('EXPERIMENTAL',guide)
-            self.assertTrue((stage/'launchers/start-installer.cmd').is_file())
             self.assertTrue((stage/'docs/DESKTOP-INSTALL.md').is_file())
             self.assertEqual(installer.payload_file(stage,'boot-linux.img'),stage/'payload/boot-linux.img')
             import shutil, shlex
@@ -549,8 +559,6 @@ desktop_free_loop
                 self.assertEqual(result.returncode,0,result.stderr)
                 self.assertEqual(result.stdout.splitlines(),[(stage/'payload').as_posix(),stage.as_posix()])
             installer.verify(stage)
-            result=subprocess.run([sys.executable,'-X','utf8',str(stage/'OpenWrt-Installer.py'),'--check'],capture_output=True,text=True,encoding='utf-8')
-            self.assertEqual(result.returncode,0,result.stderr)
             (stage/'desktop/configure.sh').write_text('tampered')
             with self.assertRaises(ValueError):installer.verify(stage)
 

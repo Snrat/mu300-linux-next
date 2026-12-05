@@ -390,10 +390,11 @@ class Neutral(unittest.TestCase):
             self.assertNotIn(word, text.lower())
 
     def test_packaged_installer_finds_the_validator_beside_itself(self):
-        for tree in (TOP,):
-            text = (tree / 'desktop/package.py').read_text(encoding='utf-8')
-            for name in ('extension.py', 'fusion_signature.py', 'fusion-signers'):
-                self.assertRegex(text, r"shutil.copyfile\((TOP|REPO)/'installer/backend/%s', dest/'%s'\)" % (name, name))
+        # since G6f the products no longer carry the Python installer or its validator copies; the layout
+        # below is the one it still finds them in when run from a package folder of its own
+        text = (TOP / 'desktop/package.py').read_text(encoding='utf-8')
+        for name in ('extension.py', 'fusion_signature.py', 'fusion-signers'):
+            self.assertNotIn("'installer/backend/%s', dest" % name, text)
         with tempfile.TemporaryDirectory(prefix='installer package ') as temp:
             root = Path(temp)
             support = root / 'desktop'
@@ -414,7 +415,7 @@ class Neutral(unittest.TestCase):
 
     def test_one_desktop_serves_both_platforms(self):
         # The extension code above is the only copy: the UMS9632 packages assemble the
-        # shared desktop/ (platform='u30pro' adds only its native boot adapter).
+        # shared desktop/ (platform='u30pro' adds the boot codec and its native boot marker).
         pro = TOP / 'platforms/ums9632'
         if not pro.is_dir():
             self.skipTest('the repository tree checks the platform packaging')
