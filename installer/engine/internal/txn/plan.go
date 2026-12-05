@@ -51,6 +51,9 @@ type Plan struct {
 	RootOffsetBytes          *int64 `json:"root_offset_bytes,omitempty"`
 	// ContinuingRemoval: the plan continues a removal an earlier run armed.
 	ContinuingRemoval bool `json:"continuing_removal,omitempty"`
+	// Leftovers are what earlier installers left on Android that a removal clears once Android is verified
+	// (INSTALLER-MIGRATION 7.4, G9c-1): the exact items the plan found.
+	Leftovers []Leftover `json:"leftovers,omitempty"`
 	// Space is an expansion's reclaimable space.
 	Space *Space `json:"space,omitempty"`
 }
@@ -84,4 +87,11 @@ func decodePlan(data json.RawMessage) (*Plan, error) {
 		return nil, err
 	}
 	return &p, nil
+}
+
+// Leftover is one item an earlier installer left on Android: a Magisk module ("module", its id: marked
+// for Magisk to remove at its next boot), a file ("file") or an empty mount point ("dir"), by path.
+type Leftover struct {
+	Kind string `json:"kind"`
+	Path string `json:"path"`
 }

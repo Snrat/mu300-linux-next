@@ -34,6 +34,14 @@ func (m *Model) summary(s *Snapshot) ([]string, string) {
 		}
 		lines = []string{l.T("plan.uninstall.remove", plan.Target, m.GiB(plan.OpenWrtBytes)),
 			l.T("plan.uninstall.keep", m.GiB(previous), m.GiB(plan.AndroidBytes)), l.T("plan.restarts")}
+		// what earlier installers left on Android, cleared once Android is verified (G9c-1)
+		for _, left := range plan.Leftovers {
+			key := "plan.leftover.file"
+			if left.Kind == "module" {
+				key = "plan.leftover.module"
+			}
+			lines = append(lines, l.T(key, left.Path))
+		}
 		if plan.Wipe {
 			lines[1] = l.T("plan.wipe", m.GiB(plan.AndroidBytes))
 			word = "ERASE"

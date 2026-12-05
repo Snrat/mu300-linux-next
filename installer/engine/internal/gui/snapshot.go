@@ -144,7 +144,11 @@ type PlanInfo struct {
 	ReleasedUnallocatedBytes *int64 `json:"released_unallocated_bytes"`
 	RootLayout               string `json:"root_layout"`
 	ContinuingRemoval        bool   `json:"continuing_removal"`
-	BootCheck                *struct {
+	Leftovers                []struct {
+		Kind string `json:"kind"`
+		Path string `json:"path"`
+	} `json:"leftovers"`
+	BootCheck *struct {
 		Required bool     `json:"required"`
 		Reason   string   `json:"reason"`
 		Target   string   `json:"target"`

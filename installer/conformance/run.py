@@ -709,6 +709,9 @@ def run_one(name, scenario_path, root, bundle, fakeadb, reference, check=False, 
     # partitions whose final bytes are compared whole (a misc selection, a boot that must stay unchanged)
     content += [{'kind': 'partition', 'partition': p, 'sha256': hashlib.sha256(
         (device_dir / 'root/dev/block/by-name' / p).read_bytes()).hexdigest()} for p in scenario.get('partition_hash', [])]
+    # device paths whose presence afterwards is compared (an earlier installer's leftovers, G9c-1)
+    content += [{'kind': 'device-path', 'path': p, 'exists': os.path.lexists(device_dir / 'root' / p.lstrip('/'))}
+                for p in scenario.get('device_paths', [])]
     if token:
         # the boots the installation staged (the prepare boot holds the token), decoded
         for staged in sorted(device_dir.glob('root/data/local/tmp/mu300-desktop-*/boot-desktop.img'),

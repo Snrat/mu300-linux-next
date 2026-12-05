@@ -227,11 +227,22 @@ func summary(method string, device probe.Device, plan *txn.Plan) []string {
 		if plan.PreviousAndroidBytes != nil {
 			previous = *plan.PreviousAndroidBytes
 		}
-		return []string{
+		lines := []string{
 			fmt.Sprintf("Remove OpenWrt partition %v (%s) / 删除 OpenWrt 分区", plan.Target, size(plan.OpenWrtBytes)),
 			fmt.Sprintf("Android data is kept; its partition grows %s -> %s / 保留 Android 数据，数据分区扩回",
 				size(previous), size(plan.AndroidBytes)),
 			"The device restarts several times; keep it powered / 设备会重启几次，请保持供电"}
+		// what earlier installers left on Android, cleared once Android is verified (G9c-1)
+		for _, left := range plan.Leftovers {
+			if left.Kind == "module" {
+				lines = append(lines, fmt.Sprintf("Back in Android, mark the old Magisk module %s for removal / "+
+					"回到 Android 后标记旧的 Magisk 模块 %s，Magisk 下次启动时删除", left.Path, left.Path))
+			} else {
+				lines = append(lines, fmt.Sprintf("Back in Android, remove %s, left by an earlier installer / "+
+					"回到 Android 后删除旧安装器留下的 %s", left.Path, left.Path))
+			}
+		}
+		return lines
 	}
 	lines := []string{fmt.Sprintf("Install OpenWrt into a new %s partition / 新建 OpenWrt 独立分区", size(plan.OpenWrtBytes))}
 	if plan.ShrinkStrategy == "online-f2fs" {

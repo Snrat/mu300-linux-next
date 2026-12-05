@@ -1118,6 +1118,11 @@ def build(directory, spec):
         (sysdisk / node / 'holders').mkdir(parents=True, exist_ok=True)
         write(sysdisk / node / 'dev', f'259:{number}' + chr(10))
         write(root / 'proc/self/mountinfo', '30 1 253:45 / /data rw,nosuid,nodev - f2fs /dev/block/dm-45 rw' + chr(10))
+    # what earlier installers left on Android (INSTALLER-MIGRATION 2.4, 3.2, 4.1): files, and Magisk modules
+    for name in spec.get('android_files', []):
+        write(root / name.lstrip('/'), 'left by an earlier installer' + chr(10))
+    for module in spec.get('magisk_modules', []):
+        write(root / 'data/adb/modules' / module / 'module.prop', 'id=' + module + chr(10))
     if spec.get('android_growth'):
         # what Android's pre-mount F2FS growth needs: Magisk's boot tools, the stock resizer and the
         # filesystem manager that runs it

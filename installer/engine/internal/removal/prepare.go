@@ -230,6 +230,11 @@ func Prepare(r Request) (*Plan, error) {
 			action, tools = "reset", nil
 		}
 	}
+	// what earlier installers left on Android, cleared once Android is verified (G9c-1); read only here
+	leftovers, err := FindLeftovers(c)
+	if err != nil {
+		return nil, err
+	}
 	// a third-party installation is removed only with the user's MIGRATE, the root's systems other than
 	// OpenWrt only with ERASE (INSTALLER-MIGRATION 7.6); both are asked before a reset of Android's data
 	migrateAuthorized := false
@@ -273,7 +278,7 @@ func Prepare(r Request) (*Plan, error) {
 	decided := &txn.Plan{Method: "uninstall", Target: inventory.String("ROOT"), Wipe: wipe, TwoStage: true,
 		Offline: txn.Ref(true), DataAction: action, PreservationError: txn.Ref(reason), OpenWrtBytes: rootBytes,
 		AndroidBytes: androidBytes, PreviousAndroidBytes: txn.Ref(userdata), ReclaimedBytes: txn.Ref(androidBytes - userdata),
-		LayoutSource: "device", ReleasedUnallocatedBytes: txn.Ref(released)}
+		LayoutSource: "device", ReleasedUnallocatedBytes: txn.Ref(released), Leftovers: leftovers}
 	hashes := map[string]string{}
 	for _, t := range tools {
 		hashes[t.Name] = shaHex(t.Data)

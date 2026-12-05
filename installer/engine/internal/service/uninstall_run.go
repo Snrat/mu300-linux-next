@@ -1098,6 +1098,21 @@ func (u *uninstaller) finish(device probe.Device) error {
 		}
 	}
 	decided := r.Plan
+	if len(decided.Leftovers) > 0 {
+		// what earlier installers left on Android, now that Android is verified (G9c-1): checked again item by
+		// item; the removal itself is complete, so a failure here is reported and can be cleared by hand
+		if err := removal.CheckLeftovers(decided.Leftovers); err != nil {
+			return err
+		}
+		if _, err := u.shell(removal.CleanupScript(decided.Leftovers), adb.DefaultTimeout); err != nil {
+			switch fault.Of(err) {
+			case fault.IO, fault.Connection, fault.Command, fault.Timeout:
+				u.ctx.Log("Uninstall verified; the earlier installers' leftovers were not all cleared: "+err.Error(), "warning", "cleanup")
+			default:
+				return err
+			}
+		}
+	}
 	r.Result = map[string]any{"uninstalled": true, "filesystem_bytes": size, "android_bytes": userdata,
 		"reclaimed_bytes": txn.Deref(decided.ReclaimedBytes), "released_bytes": decided.OpenWrtBytes,
 		"backup_directory": filepath.Join(u.ctx.Directory(), "backup"), "url": "", "temporary": false,

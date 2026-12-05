@@ -185,6 +185,9 @@ var zh = map[string]string{
 	"model.continue": "仍然使用此安装包",
 	"model.cancel":   "取消，设备未做改动",
 
+	"plan.leftover.module": "回到 Android 后，标记旧的 Magisk 模块 %s，Magisk 下次启动时删除",
+	"plan.leftover.file":   "回到 Android 后，删除旧安装器留下的 %s",
+
 	"systems.title":    "卸载会删除下列系统",
 	"systems.desc":     "这个安装里有 OpenWrt 以外的系统。卸载会删除容器里的全部系统，其中的个人文件和设置不迁移。需要的内容请先用 SSH 自行备份。",
 	"systems.typed":    "输入大写 ERASE 删除这些系统",
@@ -593,6 +596,9 @@ var en = map[string]string{
 	"model.typed":    "Type lowercase yes to use this package anyway",
 	"model.continue": "Use this package anyway",
 	"model.cancel":   "Cancel; nothing was written",
+
+	"plan.leftover.module": "Back in Android, mark the old Magisk module %s; Magisk removes it at its next boot",
+	"plan.leftover.file":   "Back in Android, remove %s, left by an earlier installer",
 
 	"systems.title":    "Removal deletes these systems",
 	"systems.desc":     "This installation holds systems other than OpenWrt. Removing it deletes every system in its container; their personal files and settings are not migrated. Back up what you need over SSH first.",

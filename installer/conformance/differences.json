@@ -213,6 +213,11 @@
       "pattern": "(\"remote\": \"[^\"]*/openwrt-uninstall-[^\"]*/boot\\.img\\.upload-chunk\", \"serial\": \"[^\"]*\", \"sha256\": \")[0-9a-f]{64}",
       "replacement": "\\1<D23>",
       "note": "The maintenance boot's overlay is compressed by the engine's own LZ4 compressor, so its upload chunks have other bytes; the staged image (uninstall/boot-uninstall.img) is compared decoded, and its own SHA-256 is normalized on both sides (image_hash)."
+    },
+    {
+      "contract": "D63",
+      "extra": "\"cmd\": \"for m in mu300_linux_switch mu300_linux_tf_deploy openf50_linux_switch; do d=/data/adb/modules/\\$m; ",
+      "note": "The removal plan lists what earlier installers left on Android (Magisk modules, installer files, the empty mount point), read only; they are cleared once Android is verified (INSTALLER-MIGRATION 7.4, G9c-1). The reference does not look."
     }
   ],
   "run-uninstall-reset": [
@@ -221,6 +226,11 @@
       "pattern": "(\"remote\": \"[^\"]*/openwrt-uninstall-[^\"]*/boot\\.img\\.upload-chunk\", \"serial\": \"[^\"]*\", \"sha256\": \")[0-9a-f]{64}",
       "replacement": "\\1<D23>",
       "note": "The maintenance boot's overlay is compressed by the engine's own LZ4 compressor, so its upload chunks have other bytes; the staged image (uninstall/boot-uninstall.img) is compared decoded, and its own SHA-256 is normalized on both sides (image_hash)."
+    },
+    {
+      "contract": "D63",
+      "extra": "\"cmd\": \"for m in mu300_linux_switch mu300_linux_tf_deploy openf50_linux_switch; do d=/data/adb/modules/\\$m; ",
+      "note": "The removal plan lists what earlier installers left on Android (Magisk modules, installer files, the empty mount point), read only; they are cleared once Android is verified (INSTALLER-MIGRATION 7.4, G9c-1). The reference does not look."
     }
   ],
   "run-uninstall-android": [
@@ -229,6 +239,11 @@
       "pattern": "(\"remote\": \"[^\"]*/openwrt-uninstall-[^\"]*/boot\\.img\\.upload-chunk\", \"serial\": \"[^\"]*\", \"sha256\": \")[0-9a-f]{64}",
       "replacement": "\\1<D23>",
       "note": "The maintenance boot's overlay is compressed by the engine's own LZ4 compressor, so its upload chunks have other bytes; the staged image (uninstall/boot-uninstall.img) is compared decoded, and its own SHA-256 is normalized on both sides (image_hash)."
+    },
+    {
+      "contract": "D63",
+      "extra": "\"cmd\": \"for m in mu300_linux_switch mu300_linux_tf_deploy openf50_linux_switch; do d=/data/adb/modules/\\$m; ",
+      "note": "The removal plan lists what earlier installers left on Android (Magisk modules, installer files, the empty mount point), read only; they are cleared once Android is verified (INSTALLER-MIGRATION 7.4, G9c-1). The reference does not look."
     }
   ],
   "run-uninstall-android-retry": [
@@ -237,6 +252,11 @@
       "pattern": "(\"remote\": \"[^\"]*/openwrt-uninstall-[^\"]*/boot\\.img\\.upload-chunk\", \"serial\": \"[^\"]*\", \"sha256\": \")[0-9a-f]{64}",
       "replacement": "\\1<D23>",
       "note": "The maintenance boot's overlay is compressed by the engine's own LZ4 compressor, so its upload chunks have other bytes; the staged image (uninstall/boot-uninstall.img) is compared decoded, and its own SHA-256 is normalized on both sides (image_hash)."
+    },
+    {
+      "contract": "D63",
+      "extra": "\"cmd\": \"for m in mu300_linux_switch mu300_linux_tf_deploy openf50_linux_switch; do d=/data/adb/modules/\\$m; ",
+      "note": "The removal plan lists what earlier installers left on Android (Magisk modules, installer files, the empty mount point), read only; they are cleared once Android is verified (INSTALLER-MIGRATION 7.4, G9c-1). The reference does not look."
     }
   ],
   "run-uninstall-ext4": [
@@ -245,6 +265,11 @@
       "pattern": "(\"remote\": \"[^\"]*/openwrt-uninstall-[^\"]*/boot\\.img\\.upload-chunk\", \"serial\": \"[^\"]*\", \"sha256\": \")[0-9a-f]{64}",
       "replacement": "\\1<D23>",
       "note": "The maintenance boot's overlay is compressed by the engine's own LZ4 compressor, so its upload chunks have other bytes; the staged image (uninstall/boot-uninstall.img) is compared decoded, and its own SHA-256 is normalized on both sides (image_hash)."
+    },
+    {
+      "contract": "D63",
+      "extra": "\"cmd\": \"for m in mu300_linux_switch mu300_linux_tf_deploy openf50_linux_switch; do d=/data/adb/modules/\\$m; ",
+      "note": "The removal plan lists what earlier installers left on Android (Magisk modules, installer files, the empty mount point), read only; they are cleared once Android is verified (INSTALLER-MIGRATION 7.4, G9c-1). The reference does not look."
     }
   ],
   "install-gap-u30pro": [
@@ -473,6 +498,11 @@
         "\"cmd\": \"getprop ro\\.boot\\.slot_suffix\", \"exit\": 0, \"kind\": \"shell\", \"root\": true"
       ],
       "note": "The installation's Android session takes the device as the operation's probe just found and checked it; desktop/installer.py listed the devices and read the shell user, model, platform and slot again."
+    },
+    {
+      "contract": "D63",
+      "extra": "\"cmd\": \"for m in mu300_linux_switch mu300_linux_tf_deploy openf50_linux_switch; do d=/data/adb/modules/\\$m; ",
+      "note": "The removal plan lists what earlier installers left on Android (Magisk modules, installer files, the empty mount point), read only; they are cleared once Android is verified (INSTALLER-MIGRATION 7.4, G9c-1). The reference does not look."
     }
   ],
   "run-uninstall-android-f50pro": [
@@ -511,6 +541,11 @@
         "\"cmd\": \"getprop ro\\.boot\\.slot_suffix\", \"exit\": 0, \"kind\": \"shell\", \"root\": true"
       ],
       "note": "The installation's Android session takes the device as the operation's probe just found and checked it; desktop/installer.py listed the devices and read the shell user, model, platform and slot again."
+    },
+    {
+      "contract": "D63",
+      "extra": "\"cmd\": \"for m in mu300_linux_switch mu300_linux_tf_deploy openf50_linux_switch; do d=/data/adb/modules/\\$m; ",
+      "note": "The removal plan lists what earlier installers left on Android (Magisk modules, installer files, the empty mount point), read only; they are cleared once Android is verified (INSTALLER-MIGRATION 7.4, G9c-1). The reference does not look."
     }
   ],
   "cli-install-gap": [
@@ -550,6 +585,11 @@
       "pattern": "(\"remote\": \"[^\"]*/openwrt-uninstall-[^\"]*/boot\\.img\\.upload-chunk\", \"serial\": \"[^\"]*\", \"sha256\": \")[0-9a-f]{64}",
       "replacement": "\\1<D23>",
       "note": "The maintenance boot's overlay is compressed by the engine's own LZ4 compressor, so its upload chunks have other bytes; the staged image (uninstall/boot-uninstall.img) is compared decoded, and its own SHA-256 is normalized on both sides (image_hash)."
+    },
+    {
+      "contract": "D63",
+      "extra": "\"cmd\": \"for m in mu300_linux_switch mu300_linux_tf_deploy openf50_linux_switch; do d=/data/adb/modules/\\$m; ",
+      "note": "The removal plan lists what earlier installers left on Android (Magisk modules, installer files, the empty mount point), read only; they are cleared once Android is verified (INSTALLER-MIGRATION 7.4, G9c-1). The reference does not look."
     }
   ],
   "cli-tf": [
@@ -1073,6 +1113,11 @@
       "pattern": "(\"remote\": \"[^\"]*/openwrt-uninstall-[^\"]*/boot\\.img\\.upload-chunk\", \"serial\": \"[^\"]*\", \"sha256\": \")[0-9a-f]{64}",
       "replacement": "\\1<D23>",
       "note": "The maintenance boot's overlay is compressed by the engine's own LZ4 compressor, so its upload chunks have other bytes; the staged image (uninstall/boot-uninstall.img) is compared decoded, and its own SHA-256 is normalized on both sides (image_hash)."
+    },
+    {
+      "contract": "D63",
+      "extra": "\"cmd\": \"for m in mu300_linux_switch mu300_linux_tf_deploy openf50_linux_switch; do d=/data/adb/modules/\\$m; ",
+      "note": "The removal plan lists what earlier installers left on Android (Magisk modules, installer files, the empty mount point), read only; they are cleared once Android is verified (INSTALLER-MIGRATION 7.4, G9c-1). The reference does not look."
     }
   ],
   "crash-uninstall-arm-done": [
@@ -1097,6 +1142,11 @@
         ]
       },
       "note": "The uninstall was armed and recorded, the restart request never sent. R2 found the device on the boot it was armed in and waited for the user to restart it (waiting_user); the Go engine sends the restart itself (the same restart the harness made for the reference) and waits for the device. The Go scenario has no harness restart."
+    },
+    {
+      "contract": "D63",
+      "extra": "\"cmd\": \"for m in mu300_linux_switch mu300_linux_tf_deploy openf50_linux_switch; do d=/data/adb/modules/\\$m; ",
+      "note": "The removal plan lists what earlier installers left on Android (Magisk modules, installer files, the empty mount point), read only; they are cleared once Android is verified (INSTALLER-MIGRATION 7.4, G9c-1). The reference does not look."
     }
   ],
   "contention-gap": [
@@ -1287,6 +1337,11 @@
       "contract": "D60",
       "extra": "\"cmd\": \"sha256sum /dev/block/by-name/trustos_a /dev/block/by-name/trustos_b /dev/block/by-name/vbmeta_a /dev/block/by-name/vbmeta_b\"",
       "note": "An upstream or third-party removal compares the two slots' trustos and vbmeta, and refuses when they differ (INSTALLER-MIGRATION 7.5, C4); the reference does not look."
+    },
+    {
+      "contract": "D63",
+      "extra": "\"cmd\": \"for m in mu300_linux_switch mu300_linux_tf_deploy openf50_linux_switch; do d=/data/adb/modules/\\$m; ",
+      "note": "The removal plan lists what earlier installers left on Android (Magisk modules, installer files, the empty mount point), read only; they are cleared once Android is verified (INSTALLER-MIGRATION 7.4, G9c-1). The reference does not look."
     }
   ],
   "plan-uninstall-not-installed": [
@@ -1301,6 +1356,46 @@
       "contract": "D60",
       "extra": "\"cmd\": \"sha256sum /dev/block/by-name/trustos_a /dev/block/by-name/trustos_b /dev/block/by-name/vbmeta_a /dev/block/by-name/vbmeta_b\"",
       "note": "An upstream or third-party removal compares the two slots' trustos and vbmeta, and refuses when they differ (INSTALLER-MIGRATION 7.5, C4); the reference does not look."
+    },
+    {
+      "contract": "D63",
+      "extra": "\"cmd\": \"for m in mu300_linux_switch mu300_linux_tf_deploy openf50_linux_switch; do d=/data/adb/modules/\\$m; ",
+      "note": "The removal plan lists what earlier installers left on Android (Magisk modules, installer files, the empty mount point), read only; they are cleared once Android is verified (INSTALLER-MIGRATION 7.4, G9c-1). The reference does not look."
+    }
+  ],
+  "cli-uninstall-reset-refused": [
+    {
+      "contract": "D63",
+      "extra": "\"cmd\": \"for m in mu300_linux_switch mu300_linux_tf_deploy openf50_linux_switch; do d=/data/adb/modules/\\$m; ",
+      "note": "The removal plan lists what earlier installers left on Android (Magisk modules, installer files, the empty mount point), read only; they are cleared once Android is verified (INSTALLER-MIGRATION 7.4, G9c-1). The reference does not look."
+    }
+  ],
+  "plan-uninstall-android": [
+    {
+      "contract": "D63",
+      "extra": "\"cmd\": \"for m in mu300_linux_switch mu300_linux_tf_deploy openf50_linux_switch; do d=/data/adb/modules/\\$m; ",
+      "note": "The removal plan lists what earlier installers left on Android (Magisk modules, installer files, the empty mount point), read only; they are cleared once Android is verified (INSTALLER-MIGRATION 7.4, G9c-1). The reference does not look."
+    }
+  ],
+  "plan-uninstall-gap": [
+    {
+      "contract": "D63",
+      "extra": "\"cmd\": \"for m in mu300_linux_switch mu300_linux_tf_deploy openf50_linux_switch; do d=/data/adb/modules/\\$m; ",
+      "note": "The removal plan lists what earlier installers left on Android (Magisk modules, installer files, the empty mount point), read only; they are cleared once Android is verified (INSTALLER-MIGRATION 7.4, G9c-1). The reference does not look."
+    }
+  ],
+  "plan-uninstall-reset": [
+    {
+      "contract": "D63",
+      "extra": "\"cmd\": \"for m in mu300_linux_switch mu300_linux_tf_deploy openf50_linux_switch; do d=/data/adb/modules/\\$m; ",
+      "note": "The removal plan lists what earlier installers left on Android (Magisk modules, installer files, the empty mount point), read only; they are cleared once Android is verified (INSTALLER-MIGRATION 7.4, G9c-1). The reference does not look."
+    }
+  ],
+  "plan-uninstall-unencrypted": [
+    {
+      "contract": "D63",
+      "extra": "\"cmd\": \"for m in mu300_linux_switch mu300_linux_tf_deploy openf50_linux_switch; do d=/data/adb/modules/\\$m; ",
+      "note": "The removal plan lists what earlier installers left on Android (Magisk modules, installer files, the empty mount point), read only; they are cleared once Android is verified (INSTALLER-MIGRATION 7.4, G9c-1). The reference does not look."
     }
   ]
 }

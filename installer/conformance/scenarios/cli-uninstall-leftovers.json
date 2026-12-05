@@ -1,0 +1,67 @@
+{
+  "mode": "--uninstall",
+  "comment": "fusion-install --uninstall of an upstream installation whose installer left its Magisk switch module, its configuration (with a password) and files in /data/local/tmp: the plan lists them, and once Android is verified the module gets Magisk's remove marker and the files go. Another module, a boot-chain backup and the user's own file in /sdcard stay (INSTALLER-MIGRATION 7.4, G9c-1).",
+  "go_only": {
+    "contract": "D63",
+    "reason": "the reference leaves every earlier installer's leftover on Android"
+  },
+  "device": {
+    "profile": "u30air",
+    "linux_boot": "upstream",
+    "root_fs": true,
+    "uninstall": true,
+    "layout": "installed-gap",
+    "bootchain_synced": true,
+    "magisk_modules": [
+      "mu300_linux_switch",
+      "other_module"
+    ],
+    "android_files": [
+      "/data/adb/mu300-install.conf",
+      "/data/adb/mu300-linux-password.txt",
+      "/data/local/tmp/mu300-install.env",
+      "/data/local/tmp/mu300-bootchain-backup/trustos_b.img",
+      "/sdcard/mu300-install.conf"
+    ]
+  },
+  "expect_final": "completed",
+  "partition_hash": [
+    "misc",
+    "boot_a",
+    "boot_b"
+  ],
+  "image_hash": [
+    "uninstall/boot-uninstall.img"
+  ],
+  "device_paths": [
+    "/data/adb/modules/mu300_linux_switch/remove",
+    "/data/adb/modules/mu300_linux_switch/module.prop",
+    "/data/adb/modules/other_module/remove",
+    "/data/adb/mu300-install.conf",
+    "/data/adb/mu300-linux-password.txt",
+    "/data/local/tmp/mu300-install.env",
+    "/data/local/tmp/mu300-bootchain-backup/trustos_b.img",
+    "/sdcard/mu300-install.conf"
+  ],
+  "go": {
+    "kind": "cli",
+    "args": [
+      "--uninstall",
+      "--bundle",
+      "<BUNDLE>",
+      "--state",
+      "<STATE>",
+      "--serial",
+      "<SERIAL>",
+      "--allow-unsigned"
+    ],
+    "stdin": [
+      "yes"
+    ],
+    "exit": 0,
+    "compare": [
+      "adb",
+      "file"
+    ]
+  }
+}

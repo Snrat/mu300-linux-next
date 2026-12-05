@@ -972,3 +972,22 @@ func TestDurations(t *testing.T) {
 		}
 	}
 }
+
+// A removal's plan lists what earlier installers left on Android, cleared once Android is verified
+// (INSTALLER-MIGRATION 7.4, G9c-1).
+func TestRemovalPlanListsLeftovers(t *testing.T) {
+	f := newFake()
+	plan := &txn.Plan{Method: "uninstall", Target: "mmcblk0p76", OpenWrtBytes: 4 << 30, AndroidBytes: 20 << 30,
+		Leftovers: []txn.Leftover{{Kind: "module", Path: "mu300_linux_switch"},
+			{Kind: "file", Path: "/data/adb/mu300-linux-password.txt"}}}
+	f.planned = []*service.Planned{{Record: planRecord("rec1", "uninstall", plan)}}
+	h := newHarness(t, f)
+	h.act("purpose:uninstall")
+	h.act("plan")
+	h.screen(ScreenPlan)
+	text := strings.Join(h.m.Lines, "\n")
+	if !strings.Contains(text, "mu300_linux_switch") || !strings.Contains(text, "/data/adb/mu300-linux-password.txt") ||
+		len(h.m.Lines) != 5 {
+		t.Fatalf("plan lines %q", h.m.Lines)
+	}
+}

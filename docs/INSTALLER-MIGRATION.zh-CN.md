@@ -487,6 +487,21 @@ U30 Air 上已实测（REFACTOR-RECONCILE、FUSION-HANDOFF）。Fusion 自己仍
   全新安装遇到这个标记时的提醒放在 G9c。
 - 依据：上游 `tools/storage.sh` 的 `region_find_existing()`（c3519e82）和 `tools/resume.py` 的 `MARKER`（833616a6）。
 
+**G9c 迁移执行（分三小步）。**
+- G9c-1 Android 侧残留（D63）：卸载计划只读列出实际存在的确切项（`removal.LeftoverScript`），写进计划的 `leftovers`，
+  确认页逐项列出；卸载核验完 Android 之后逐项再查再清（可重复执行）。失败只记警告，卸载本身已经完成。
+  - 清理：Magisk 模块 `mu300_linux_switch`、`mu300_linux_tf_deploy`、`openf50_linux_switch` 建 `remove` 标记
+    （Magisk 下次启动时删，用户 2026-12-05 决定）；`/data/adb/mu300-install.conf`、`/data/adb/mu300-linux-password.txt`、
+    `/data/adb/openf50-install.conf`；`/data/local/tmp` 下 `mu300-*` 的文件、`android-install.sh`、`android-mount-mu300root.sh`
+    （与上游自己的卸载器相同）；空且没有挂载的 `/data/local/tmp/mu300root`；`/data/mu300linux` 下缩容安装的中间文件
+    （`part-install.conf`、`part-install.img.gz`、`device-files.tar`）。只删普通文件，符号链接不跟。
+  - 保留：启动链备份（`/data/adb/mu300-bootchain`、`/data/adb/openf50-bootchain`、`/data/local/tmp/mu300-bootchain-backup`、
+    桌面安装器的 `/data/local/tmp/mu300-desktop-*`），`/sdcard` 里用户自己的配置文件，上游网页安装器的
+    `/data/local/tmp/mu300-web`，userdata 镜像（G9c-3 的路线）。
+  - 对每次卸载都做，不分来源；Fusion 自己（2026-11-29 起）不再留下这些，所以通常什么也找不到。
+- G9c-2 安装那一侧：遇到上游腾空间标记时提醒；迁移卸载完成后引导全新安装 Fusion。
+- G9c-3 TF 和 userdata 镜像两条卸载路线（A4、A5、B4、C2）。
+
 每一步都有 Go 单元测试和假设备场景；Python 参考没有这些行为，场景的差异逐条登记 D 规则。
 
 ## 8. 需要的样本（下载或采集前先问用户）
