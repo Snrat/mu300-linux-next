@@ -8,13 +8,13 @@ import (
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/boot"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/canon"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/decimal"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/evidence"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/gpt"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyjson"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/sh"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 )
@@ -264,15 +264,11 @@ func PrepareExpand(r Request) (*Plan, error) {
 			"layout", []string{shaHex(current[0]), shaHex(current[1])}, "volume", volume,
 			"encryption", []any{device.Encrypted, device.EncryptionState, device.EncryptionType},
 			"reason", reason)
-		value, err := pyjson.FromGo(evidenceMap)
+		encoded, err := canon.JSON(evidenceMap)
 		if err != nil {
 			return nil, err
 		}
-		encoded, err := pyjson.DumpsSpaced(value)
-		if err != nil {
-			return nil, err
-		}
-		fingerprint := shaHex([]byte(encoded))
+		fingerprint := shaHex(encoded)
 		if r.Authorize == nil || !r.Authorize(fingerprint) {
 			return nil, &PreservationUnavailable{Reason: reason, Fingerprint: fingerprint}
 		}

@@ -1,0 +1,30 @@
+package canon
+
+import (
+	"encoding/json"
+	"testing"
+)
+
+type ordered struct {
+	B string `json:"b"`
+	A int64  `json:"a"`
+}
+
+// Keys are sorted at every level, numbers keep their text, nothing is escaped for HTML; for ASCII text this
+// is also what Python's json.dumps(sort_keys=True, separators=(',', ':')) writes.
+func TestJSON(t *testing.T) {
+	v := map[string]any{"z": []any{ordered{"x<y&z", 2}, json.Number("1.50")}, "a": map[string]any{"d": nil, "c": true},
+		"format": 1}
+	got, err := JSON(v)
+	want := `{"a":{"c":true,"d":null},"format":1,"z":[{"a":2,"b":"x<y&z"},1.50]}`
+	if err != nil || string(got) != want {
+		t.Fatalf("%s %v\nwant %s", got, err, want)
+	}
+	if !Equal(map[string]any{"a": int64(5), "b": "t"}, map[string]any{"b": "t", "a": json.Number("5")}) ||
+		Equal(map[string]any{"a": 1}, map[string]any{"a": 2}) {
+		t.Error("equal")
+	}
+	if _, err := JSON(func() {}); err == nil || Equal(func() {}, func() {}) {
+		t.Error("a value JSON cannot hold")
+	}
+}

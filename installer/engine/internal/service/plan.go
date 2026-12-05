@@ -12,11 +12,11 @@ import (
 	"unicode/utf8"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/canon"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/plan"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyjson"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 )
 
@@ -121,15 +121,11 @@ func modelFingerprint(id txn.Package, device probe.Device, method string) (strin
 	if device.ModelMismatch != nil {
 		described["model_mismatch"] = device.ModelMismatch
 	}
-	value, err := pyjson.FromGo(map[string]any{"package": packaged, "device": described, "method": method})
+	text, err := canon.JSON(map[string]any{"package": packaged, "device": described, "method": method})
 	if err != nil {
 		return "", err
 	}
-	text, err := pyjson.DumpsSpaced(value)
-	if err != nil {
-		return "", err
-	}
-	sum := sha256.Sum256([]byte(text))
+	sum := sha256.Sum256(text)
 	return hex.EncodeToString(sum[:]), nil
 }
 

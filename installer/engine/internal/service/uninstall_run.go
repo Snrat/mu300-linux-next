@@ -17,6 +17,7 @@ import (
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/boot"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/canon"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/decimal"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/evidence"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
@@ -385,7 +386,7 @@ func (u *uninstaller) arm(device probe.Device) error {
 	if err != nil {
 		return err
 	}
-	if jsonText(proof) != jsonText(meta.InstallationEvidence) {
+	if !canon.Equal(proof, meta.InstallationEvidence) {
 		return fault.New(fault.Recovery, "Installed OpenWrt changed; create a new removal plan / 设备上的 OpenWrt 已变化，请重新生成卸载计划")
 	}
 	action := meta.Action
@@ -410,7 +411,7 @@ func (u *uninstaller) arm(device probe.Device) error {
 			return fault.New(fault.Recovery, "Android data changed; create a new removal plan / Android data 已变化，请重新生成卸载计划")
 		}
 		if action == "grow-android-f2fs" {
-			if jsonText(volume.Value("android_growth")) != jsonText(saved.Value("android_growth")) {
+			if !canon.Equal(volume.Value("android_growth"), saved.Value("android_growth")) {
 				return fault.New(fault.Recovery, "Stock Android resize tools changed; review removal plan / 原厂 Android 扩容程序已变化，请重新核对卸载计划")
 			}
 		} else if tools, err = removal.GrowthTools(r.Package.Path, stringValue(volume.Value("filesystem"))); err != nil {
@@ -700,15 +701,6 @@ func (u *uninstaller) retryNativeRemoval(device probe.Device) (bool, error) {
 	}
 	u.ctx.Log("Confirmed unchanged GPT, Android and native boot containers; rebuilding the offline uninstall request for this explicit retry / 已核实分区表、Android 和原生启动分区未变化，正在为本次重试重新准备离线卸载", "info", "uninstall")
 	return true, u.arm(device)
-}
-
-// jsonText is V's JSON with sorted keys, for comparing a fresh proof with the record's.
-func jsonText(v any) string {
-	data, _ := json.Marshal(v)
-	var decoded any
-	json.Unmarshal(data, &decoded)
-	out, _ := json.Marshal(decoded)
-	return string(out)
 }
 
 // run is Uninstaller.run: arm once, wait for the maintenance boot to return to Android with the new

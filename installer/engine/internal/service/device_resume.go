@@ -9,10 +9,9 @@ import (
 	"strings"
 	"unicode/utf16"
 
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/canon"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/decimal"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyjson"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 )
@@ -49,25 +48,6 @@ func pythonIndent(value any) ([]byte, error) {
 	return []byte(out.String()), nil
 }
 
-// ordered converts a pyjson value into omap trees (objects keep their keys' order).
-func toOmap(v any) any {
-	switch t := v.(type) {
-	case *pyjson.Object:
-		m := omap.New()
-		for _, k := range t.Keys {
-			m.Set(k, toOmap(t.Values[k]))
-		}
-		return m
-	case []any:
-		out := make([]any, len(t))
-		for i := range t {
-			out[i] = toOmap(t[i])
-		}
-		return out
-	}
-	return v
-}
-
 var hex64 = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
 // resumePayloadID is resume_payload_id: what a resumed installation must find unchanged in the package
@@ -101,15 +81,11 @@ func resumePayloadID(manifest map[string]any) (string, error) {
 	if !tools {
 		return "", fault.New(fault.Invalid, "Missing resume filesystem tool checksums")
 	}
-	value, err := pyjson.FromGo(map[string]any{"format": 1, "layout": "mu300root-container", "kernel": manifest["kernel"], "files": files})
+	text, err := canon.JSON(map[string]any{"format": 1, "layout": "mu300root-container", "kernel": manifest["kernel"], "files": files})
 	if err != nil {
 		return "", err
 	}
-	text, err := pyjson.Dumps(value)
-	if err != nil {
-		return "", err
-	}
-	return sha([]byte(text)), nil
+	return sha(text), nil
 }
 
 // bindResumePackage binds the preparation to this package's payload and manifest, and saves it.

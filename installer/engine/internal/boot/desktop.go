@@ -5,13 +5,13 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"hash/crc32"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyjson"
 )
 
 // The installer's desktop boot (desktop/boot_image.py): a segment appended to the ramdisk of a generic
@@ -160,26 +160,20 @@ func DesktopFiles(assets, mode, androidSlot, prepare, identity string) ([]string
 	if err != nil {
 		return nil, nil, err
 	}
-	decoded, err := pyjson.Decode([]byte(text))
+	tools, err := RepairTools([]byte(text))
+	if errors.Is(err, ErrNoRepairTools) {
+		return nil, nil, fault.MissingKey("sha256")
+	}
 	if err != nil {
 		return nil, nil, fault.New(fault.Invalid, "invalid repair manifest: %v", err)
-	}
-	manifest, ok := decoded.(*pyjson.Object)
-	var expected *pyjson.Object
-	if ok {
-		value, _ := manifest.Get("sha256")
-		expected, ok = value.(*pyjson.Object)
-	}
-	if !ok {
-		return nil, nil, fault.MissingKey("sha256")
 	}
 	dirs := []string{"etc", "usr", "usr/bin", "usr/share", "usr/lib", "usr/lib/ucode", "lib", "repair"}
 	seen := map[string]bool{}
 	for _, d := range dirs {
 		seen[d] = true
 	}
-	for _, name := range expected.Keys {
-		want, _ := expected.Values[name].(string)
+	for _, tool := range tools {
+		name, want := tool.Name, tool.SHA256
 		data, err := read("repair/" + name)
 		if err != nil {
 			return nil, nil, err

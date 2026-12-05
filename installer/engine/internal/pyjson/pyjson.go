@@ -1,6 +1,6 @@
-// Package pyjson decodes JSON the way Python's json module does where it matters to the ported modules,
-// and encodes values exactly like json.dumps(value, sort_keys=True, separators=(',', ':')) with the
-// default ensure_ascii=True, so hashes taken over that text agree with the Python implementation.
+// Package pyjson decodes and encodes JSON the way Python's json module does, for the bundle catalog and the
+// extension manifests whose Python test vectors still fix that behaviour (their hashes, number kinds and
+// duplicate keys). It goes with those vectors (G6d-4, G6d-5).
 package pyjson
 
 import (
@@ -126,25 +126,6 @@ func Dumps(v any) (string, error) {
 		return "", err
 	}
 	return b.String(), nil
-}
-
-// DumpsSpaced encodes like json.dumps(v, sort_keys=True, ensure_ascii=True): the default separators.
-func DumpsSpaced(v any) (string, error) {
-	var b strings.Builder
-	if err := encode(&b, v, ", ", ": "); err != nil {
-		return "", err
-	}
-	return b.String(), nil
-}
-
-// FromGo converts a Go value (maps, slices, numbers, ordered maps: anything encoding/json writes) to the
-// values Dumps takes.
-func FromGo(v any) (any, error) {
-	data, err := json.Marshal(v)
-	if err != nil {
-		return nil, err
-	}
-	return Decode(data)
 }
 
 func encode(b *strings.Builder, v any, item, key string) error {

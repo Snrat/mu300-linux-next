@@ -23,7 +23,6 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pkg"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/plan"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyjson"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/sh"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 )
@@ -333,23 +332,18 @@ var f2fsVersion = regexp.MustCompile(`(?:^|[^0-9])1\.([0-9]+)\.([0-9]+)(?:$|[^0-
 func GrowthTools(root, filesystem string) ([]File, error) {
 	folder := filepath.Join(root, "desktop", "files", "boot", "repair")
 	data, err := os.ReadFile(filepath.Join(folder, "manifest.json"))
-	var rows *pyjson.Object
+	var rows []boot.RepairTool
 	if err == nil {
-		var decoded any
-		if decoded, err = pyjson.Decode(data); err == nil {
-			if object, ok := decoded.(*pyjson.Object); ok {
-				rows, _ = object.Values["sha256"].(*pyjson.Object)
-			}
-		}
+		rows, err = boot.RepairTools(data)
 	}
-	if err != nil || rows == nil {
+	if err != nil {
 		return nil, packageFile("Maintenance tool list is missing or invalid / 维护工具清单缺失或无效")
 	}
 	real, _ := filepath.EvalSymlinks(folder)
 	var names []string
 	files := map[string][]byte{}
-	for _, name := range rows.Keys {
-		expected, _ := rows.Values[name].(string)
+	for _, row := range rows {
+		name, expected := row.Name, row.SHA256
 		if strings.HasPrefix(name, "/") || containsDotDot(name) {
 			return nil, packageFile("Unsafe maintenance tool path / 维护工具路径不安全: %s", name)
 		}

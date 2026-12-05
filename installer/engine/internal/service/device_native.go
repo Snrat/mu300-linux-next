@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"encoding/xml"
 	"errors"
 	"io"
@@ -17,7 +18,6 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/decimal"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyjson"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/sh"
 )
 
@@ -108,12 +108,11 @@ func loadOrdered(path string) (*omap.Map, error) {
 	if err != nil {
 		return nil, err
 	}
-	decoded, err := pyjson.Decode(data)
-	if err != nil {
-		return nil, fault.New(fault.Invalid, "%s: %v", filepath.Base(path), err)
+	if !json.Valid(data) {
+		return nil, fault.New(fault.Invalid, "%s is not valid JSON", filepath.Base(path))
 	}
-	m, ok := toOmap(decoded).(*omap.Map)
-	if !ok {
+	m := omap.New()
+	if err := json.Unmarshal(data, m); err != nil {
 		return nil, fault.New(fault.Invalid, "%s is not a JSON object", filepath.Base(path))
 	}
 	return m, nil
