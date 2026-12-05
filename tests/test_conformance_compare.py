@@ -105,6 +105,35 @@ class LayerOne(unittest.TestCase):
                          compare.dumps({'kind': 'exit-code', 'status': 0})]
         self.assertEqual(compare.layer_one('install-gap', {}, BASELINE, go)[0], 'same')
 
+    def test_a_continuation_keeps_the_device_prefix_and_lists_the_new_conclusions(self):
+        device = lambda cmd: compare.dumps({'boot': 0, 'kind': 'shell', 'cmd': cmd})  # noqa: E731
+
+        def state(status, code=None):
+            return compare.dumps({'kind': 'event', 'type': 'transaction',
+                                  'data': {'id': 'T', 'status': status, 'stage': 's', 'error': {'code': code} if code else None}})
+        part = lambda digest: compare.dumps({'kind': 'partition', 'partition': 'misc', 'sha256': digest})  # noqa: E731
+        listing = compare.dumps({'kind': 'response', 'command': 'list', 'data': {'ok': True}})
+        failed = compare.conclusions([state('failed', 'operation_failed')])
+        completed = compare.conclusions([state('running'), state('completed')])
+        rule = {'d': [{'contract': 'D99', 'continues': {'conclusions': [[[failed[0]], completed]],
+                                                        'partitions': {'misc': 'b'}}}]}
+        baseline = [device('probe'), device('plan'), state('failed', 'operation_failed'), listing, part('a')]
+        go = [device('probe'), device('plan'), device('write'), device('boot'), state('running'), state('completed'),
+              listing, part('b')]
+        self.assertEqual(compare.layer_one('d', rule, baseline, go)[0], 'same')
+        # the reference's device observations stay exact
+        self.assertEqual(compare.layer_one('d', rule, baseline, [device('probe'), device('other')] + go[2:])[0], 'different')
+        # so do the conclusions and partitions the rule does not name
+        self.assertEqual(compare.layer_one('d', rule, baseline, go[:4] + [state('running'), state('failed', 'x')] + go[6:])[0],
+                         'different')
+        self.assertEqual(compare.layer_one('d', rule, baseline, go[:-1] + [part('c')])[0], 'different')
+        # without the rule the continuation differs
+        self.assertEqual(compare.layer_one('d', {}, baseline, go)[0], 'different')
+        # the baseline conclusions must occur exactly once
+        twice = baseline[:2] + [state('failed', 'operation_failed'), state('running'), state('failed', 'operation_failed')] + baseline[3:]
+        with self.assertRaises(ValueError):
+            compare.layer_one('d', rule, twice, go)
+
 
 class LayerTwo(unittest.TestCase):
     def test_every_change_differs(self):

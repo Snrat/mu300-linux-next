@@ -22,6 +22,7 @@ type Part struct {
 	Start int64  `json:"start"`
 	End   int64  `json:"end"`
 	Name  string `json:"name"`
+	GUID  []byte `json:"-"` // the entry's unique GUID as stored (not written in records)
 }
 
 // Signature is an old filesystem found at the start of an unallocated range.
@@ -206,6 +207,28 @@ func AddRoot(first, last []byte, sectors, offset, need int64, name string, guid 
 	return copies[0], copies[1], nil
 }
 
+// RootAdded checks that FIRST and LAST, the partition tables read back from a disk of SECTORS sectors,
+// are BEFORE's tables with exactly the root NAME added at OFFSET for NEED sectors, as AddRoot writes it
+// (with the GUID the read-back entry holds): nothing else of the tables changed.
+func RootAdded(beforeFirst, beforeLast, first, last []byte, sectors, offset, need int64, name string) error {
+	space, err := Read(first, last, sectors)
+	if err != nil {
+		return err
+	}
+	root, err := space.Partition(name)
+	if err != nil {
+		return err
+	}
+	wantFirst, wantLast, err := AddRoot(beforeFirst, beforeLast, sectors, offset, need, name, root.GUID)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(wantFirst, first) || !bytes.Equal(wantLast, last) {
+		return fault.New(fault.Recovery, "The partition table is not the backed-up one with this installation's root / 分区表不是备份的分区表加上本次安装的根分区")
+	}
+	return nil
+}
+
 // Partition is uninstall.partition: the one used entry called NAME.
 func (s *Space) Partition(name string) (Part, error) {
 	var rows []Part
@@ -310,7 +333,7 @@ func Read(first, last []byte, sectors int64) (*Space, error) {
 		if !(start <= a && a <= b && b <= end) {
 			return nil, fault.New(fault.Invalid, "%s", "GPT partition outside usable bounds: "+name)
 		}
-		space.Parts = append(space.Parts, Part{N: int(i) + 1, Start: a, End: b, Name: name})
+		space.Parts = append(space.Parts, Part{N: int(i) + 1, Start: a, End: b, Name: name, GUID: append([]byte(nil), raw[16:32]...)})
 	}
 	ordered := append([]Part(nil), space.Parts...)
 	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].Start < ordered[j].Start })

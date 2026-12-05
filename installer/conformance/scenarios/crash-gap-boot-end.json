@@ -1,6 +1,6 @@
 {
   "mode": "--install",
-  "comment": "install-gap ended at the ledger node boot-and-misc, after the write, before \"done\" is saved (crash_backend.py; the Go engine's conformance build); the implementation is started again on the same records, hello lists the operation, the package is selected again, and resume: the resume refuses: an interrupted write requires readback (RecoveryRequired).",
+  "comment": "install-gap ended at the ledger node boot-and-misc, after the write, before \"done\" is saved (crash_backend.py; the Go engine's conformance build); the implementation is started again on the same records, hello lists the operation, the package is selected again, and resume: the resume refuses the half-recorded boot write (RecoveryRequired; D53). The Python reference failed earlier, on the recomputed plan (\"internal partition exists\").",
   "device": {
     "profile": "u30air",
     "layout": "gap-4g",

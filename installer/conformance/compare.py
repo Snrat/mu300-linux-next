@@ -39,6 +39,8 @@ def apply_rules(name, rules, expected, lines):
     for rule in rules.get(name, []):
         if not re.fullmatch(r'D\d+', rule.get('contract', '')):
             raise ValueError(f'{name}: a difference must name its contract entry')
+        if 'continues' in rule:
+            continue  # applied to the conclusions (continuations)
         if 'absent' in rule:
             # with from (and occurrence, 1 by default): only from that occurrence of the from line on, e.g.
             # the second device listing, where a request's own probe began
@@ -158,11 +160,55 @@ def first_difference(expected, lines, side='go'):
     return 'lengths differ'
 
 
+def device_count(lines):
+    """How many of LINES lead as device observations (the trace's lines carry its boot counter; they come
+    before the host side, the files and the partition contents)."""
+    count = 0
+    for line in lines:
+        if 'boot' not in json.loads(line):
+            break
+        count += 1
+    return count
+
+
+def continuations(name, rules, expected, lines):
+    """EXPECTED and LINES (conclusions) with the registered continuations of scenario NAME applied: where
+    the Go engine goes on after the point at which the reference stopped (an R2 behaviour corrected, e.g.
+    D53), the reference's device observations must be the Go run's first ones, exactly, and the Go run's
+    further device observations are left to layer 2; the conclusions the rule lists for the baseline are
+    replaced by the ones it lists for the Go run (that run of lines must occur exactly once), and a
+    partition's hash by the one it names. Everything else is still compared exactly."""
+    for rule in rules.get(name, []):
+        c = rule.get('continues')
+        if c is None:
+            continue
+        if not re.fullmatch(r'D\d+', rule.get('contract', '')):
+            raise ValueError(f'{name}: a difference must name its contract entry')
+        n, m = device_count(expected), device_count(lines)
+        if m > n and lines[:n] == expected[:n]:
+            lines = lines[:n] + lines[m:]
+        for before, after in c.get('conclusions', []):
+            at = [i for i in range(len(expected) - len(before) + 1) if expected[i:i + len(before)] == before]
+            if len(at) != 1:
+                raise ValueError(f'{name}: the continuation\'s baseline conclusions occur {len(at)} times')
+            expected = expected[:at[0]] + list(after) + expected[at[0] + len(before):]
+        for partition, digest in c.get('partitions', {}).items():
+            replaced = []
+            for line in expected:
+                item = json.loads(line)
+                if item.get('kind') == 'partition' and item.get('partition') == partition:
+                    line = dumps({**item, 'sha256': digest})
+                replaced.append(line)
+            expected = replaced
+    return expected, lines
+
+
 def layer_one(name, rules, expected, lines, compared=None):
     """Layer 1: (status, detail) of Go LINES against the Python baseline EXPECTED. A command-line scenario
     (COMPARED, its "compare" list) keeps the device traffic and the kinds it names."""
     expected, lines = apply_rules(name, rules, expected, lines)
     expected, lines = conclusions(expected), conclusions(lines)
+    expected, lines = continuations(name, rules, expected, lines)
     if compared:
         def keep(line):
             kind = json.loads(line).get('kind')

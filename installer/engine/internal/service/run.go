@@ -445,29 +445,12 @@ func (s *Service) execute(ctx *txn.Context) {
 			if err != nil {
 				return err
 			}
-			// the plan is computed again right before execution: stale TF geometry or GPT gaps never pass
-			if decided.ShrinkStrategy == "online-f2fs" {
-				info, err := plan.InspectOnline(e.client, actual)
-				if err != nil {
+			// the plan is computed again right before execution: stale TF geometry or GPT gaps never pass. Once
+			// the root write into unallocated space has begun the table holds that root, and the ledger and
+			// the readback decide instead (D53)
+			if r.Effects["root-free-write"] == nil {
+				if err := planAgain(e, actual, choices, decided); err != nil {
 					return err
-				}
-				actual.OnlineShrink = info
-			}
-			fresh, err := plan.Install(actual, choices)
-			if err != nil {
-				return err
-			}
-			sameGap := (fresh.GapStart == nil) == (decided.GapStart == nil) && txn.Deref(fresh.GapStart) == txn.Deref(decided.GapStart)
-			sameCard := (fresh.TargetIdentity == nil) == (decided.TargetIdentity == nil) &&
-				txn.Deref(fresh.TargetIdentity) == txn.Deref(decided.TargetIdentity)
-			for _, c := range []struct {
-				key  string
-				same bool
-			}{{"wipe", fresh.Wipe == decided.Wipe}, {"target", fresh.Target == decided.Target},
-				{"openwrt_bytes", fresh.OpenWrtBytes == decided.OpenWrtBytes}, {"android_bytes", fresh.AndroidBytes == decided.AndroidBytes},
-				{"gap_start", sameGap}, {"target_identity", sameCard}} {
-				if !c.same {
-					return fault.New(fault.Invalid, "%s", "Installation plan changed; inspect and confirm again / 安装计划发生变化，请重新检查并确认: "+c.key)
 				}
 			}
 		}
@@ -532,6 +515,36 @@ func (s *Service) execute(ctx *txn.Context) {
 		method == "reinstall" && r.GenericDevice != nil && r.Done("root-part-write")
 	r.Error = map[string]any{"code": code, "message": text, "retryable": retryable}
 	ctx.Stage(stage, "failed", nil)
+}
+
+// planAgain computes the plan again for the device as it is now (ACTUAL) and refuses one that differs
+// from the confirmed plan DECIDED.
+func planAgain(e *execution, actual probe.Device, choices txn.Choices, decided *txn.Plan) error {
+	if decided.ShrinkStrategy == "online-f2fs" {
+		info, err := plan.InspectOnline(e.client, actual)
+		if err != nil {
+			return err
+		}
+		actual.OnlineShrink = info
+	}
+	fresh, err := plan.Install(actual, choices)
+	if err != nil {
+		return err
+	}
+	sameGap := (fresh.GapStart == nil) == (decided.GapStart == nil) && txn.Deref(fresh.GapStart) == txn.Deref(decided.GapStart)
+	sameCard := (fresh.TargetIdentity == nil) == (decided.TargetIdentity == nil) &&
+		txn.Deref(fresh.TargetIdentity) == txn.Deref(decided.TargetIdentity)
+	for _, c := range []struct {
+		key  string
+		same bool
+	}{{"wipe", fresh.Wipe == decided.Wipe}, {"target", fresh.Target == decided.Target},
+		{"openwrt_bytes", fresh.OpenWrtBytes == decided.OpenWrtBytes}, {"android_bytes", fresh.AndroidBytes == decided.AndroidBytes},
+		{"gap_start", sameGap}, {"target_identity", sameCard}} {
+		if !c.same {
+			return fault.New(fault.Invalid, "%s", "Installation plan changed; inspect and confirm again / 安装计划发生变化，请重新检查并确认: "+c.key)
+		}
+	}
+	return nil
 }
 
 // committed is adapter.installation_committed for the MU300 family: final verified effects mean the

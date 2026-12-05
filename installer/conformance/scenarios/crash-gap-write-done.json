@@ -1,6 +1,6 @@
 {
   "mode": "--install",
-  "comment": "install-gap ended at the ledger node root-free-write, once \"done\" is saved (crash_backend.py; the Go engine's conformance build); the implementation is started again on the same records, hello lists the operation, the package is selected again, and resume: the resume refuses: an interrupted write requires readback (RecoveryRequired).",
+  "comment": "install-gap ended at the ledger node root-free-write, once \"done\" is saved (crash_backend.py; the Go engine's conformance build); the implementation is started again on the same records, hello lists the operation, the package is selected again, and resume: the resume continues (D53): the partition table read back is the backup's with exactly the planned root, the boot selection is made and the installation completes. The Python reference recomputed the plan and failed on the partition it had just written (\"internal partition exists\").",
   "device": {
     "profile": "u30air",
     "layout": "gap-4g",

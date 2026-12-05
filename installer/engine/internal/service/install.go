@@ -150,8 +150,14 @@ func (s *Service) install(ctx *txn.Context, fresh probe.Device) (bool, error) {
 	method := r.Choices.Method
 	rootDone := r.Done("root-part-write")
 	resumable := method == "reinstall" && r.Package.Generic() && r.GenericDevice != nil && rootDone
-	for name := range r.Effects {
-		if !strings.HasPrefix(name, "backup") && !resumable {
+	// an installation into unallocated space continues once its root write is recorded done and nothing
+	// else was left half written (D53)
+	freeDone := method == "part" && r.Done("root-free-write")
+	for name, effect := range r.Effects {
+		if strings.HasPrefix(name, "backup") {
+			continue
+		}
+		if !(resumable || freeDone && effect.State == "done") {
 			return false, fault.New(fault.Recovery, "Interrupted installation has no verified resume marker; export backups for recovery / 写入中断且无可验证续装标记，请导出备份进行恢复")
 		}
 	}

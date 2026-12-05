@@ -89,3 +89,60 @@ func TestAddRoot(t *testing.T) {
 		t.Errorf("NewGUID %x is not a version 4 GUID in its on-disk form", guid)
 	}
 }
+
+// RootAdded accepts exactly the tables AddRoot writes (any GUID) and nothing else: another range, another
+// size, another change of the tables, or tables without the root.
+func TestRootAdded(t *testing.T) {
+	var v struct {
+		AddRoot []struct {
+			First   string            `json:"first"`
+			Last    string            `json:"last"`
+			Sectors int64             `json:"sectors"`
+			Offset  int64             `json:"offset"`
+			Need    int64             `json:"need"`
+			Expect  vectortest.Expect `json:"expect"`
+		} `json:"add_root"`
+	}
+	vectortest.Load(t, "../storage/testdata/vectors.json", &v)
+	checked := 0
+	for _, c := range v.AddRoot {
+		if c.Expect.Error != nil {
+			continue
+		}
+		before, beforeLast := unpack(t, c.First), unpack(t, c.Last)
+		first, last, err := AddRoot(before, beforeLast, c.Sectors, c.Offset, c.Need, "mu300root", NewGUID())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := RootAdded(before, beforeLast, first, last, c.Sectors, c.Offset, c.Need, "mu300root"); err != nil {
+			t.Errorf("the written tables: %v", err)
+		}
+		space, err := Read(first, last, c.Sectors)
+		if err != nil {
+			t.Fatal(err)
+		}
+		root, _ := space.Partition("mu300root")
+		if len(root.GUID) != 16 {
+			t.Errorf("the root's GUID was not read: %x", root.GUID)
+		}
+		for name, bad := range map[string]error{
+			"another offset": RootAdded(before, beforeLast, first, last, c.Sectors, c.Offset+2048, c.Need, "mu300root"),
+			"another size":   RootAdded(before, beforeLast, first, last, c.Sectors, c.Offset, c.Need-2048, "mu300root"),
+			"no root":        RootAdded(before, beforeLast, before, beforeLast, c.Sectors, c.Offset, c.Need, "mu300root"),
+		} {
+			if bad == nil {
+				t.Errorf("%s accepted", name)
+			}
+		}
+		// any other change of the tables (here: the protective MBR's first byte)
+		changed := append([]byte(nil), first...)
+		changed[0] ^= 1
+		if err := RootAdded(before, beforeLast, changed, last, c.Sectors, c.Offset, c.Need, "mu300root"); err == nil {
+			t.Error("a changed protective MBR accepted")
+		}
+		checked++
+	}
+	if checked == 0 {
+		t.Fatal("no successful add_root vector")
+	}
+}

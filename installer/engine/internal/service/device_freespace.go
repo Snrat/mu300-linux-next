@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -19,36 +21,12 @@ import (
 // userdata, with every unallocated range left out whose start, or an old MU300 root's raw offset inside
 // it, holds an ext4 or F2FS superblock.
 func (a *Android) legacyGPT(inventory storage.Inventory) (*gpt.Space, error) {
-	node, err := storage.DiskNode(inventory.String("NODE"))
+	first, last, err := a.readTables(inventory)
 	if err != nil {
 		return nil, err
 	}
-	disk := "/dev/block/" + node
-	primaryCommand, backupCommand, err := storage.HeaderCommands(inventory)
-	if err != nil {
-		return nil, err
-	}
-	primary, err := a.Read(primaryCommand, -1)
-	if err != nil {
-		return nil, err
-	}
-	backup, err := a.Read(backupCommand, -1)
-	if err != nil {
-		return nil, err
-	}
+	disk, _ := a.diskPath(inventory)
 	sectors := inventory.Int("DISK_SIZE")
-	front, tail, err := gpt.BackupLayout(primary, backup, sectors)
-	if err != nil {
-		return nil, err
-	}
-	first, err := a.Read(fmt.Sprintf("dd if=%s bs=512 count=%d 2>/dev/null", disk, front), -1)
-	if err != nil {
-		return nil, err
-	}
-	last, err := a.Read(fmt.Sprintf("dd if=%s bs=512 skip=%d count=%d 2>/dev/null", disk, tail, sectors-tail), -1)
-	if err != nil {
-		return nil, err
-	}
 	space, err := gpt.Read(first, last, sectors)
 	if err != nil {
 		return nil, err
@@ -108,6 +86,48 @@ func (a *Android) legacyGPT(inventory storage.Inventory) (*gpt.Space, error) {
 	return space, nil
 }
 
+// diskPath is the block device of the inventory's disk.
+func (a *Android) diskPath(inventory storage.Inventory) (string, error) {
+	node, err := storage.DiskNode(inventory.String("NODE"))
+	if err != nil {
+		return "", err
+	}
+	return "/dev/block/" + node, nil
+}
+
+// readTables reads both copies of the partition table: the front (protective MBR, header and entries) and
+// the tail (the backup entries and header), their extent taken from the two headers.
+func (a *Android) readTables(inventory storage.Inventory) (first, last []byte, err error) {
+	disk, err := a.diskPath(inventory)
+	if err != nil {
+		return nil, nil, err
+	}
+	primaryCommand, backupCommand, err := storage.HeaderCommands(inventory)
+	if err != nil {
+		return nil, nil, err
+	}
+	primary, err := a.Read(primaryCommand, -1)
+	if err != nil {
+		return nil, nil, err
+	}
+	backup, err := a.Read(backupCommand, -1)
+	if err != nil {
+		return nil, nil, err
+	}
+	sectors := inventory.Int("DISK_SIZE")
+	front, tail, err := gpt.BackupLayout(primary, backup, sectors)
+	if err != nil {
+		return nil, nil, err
+	}
+	if first, err = a.Read(fmt.Sprintf("dd if=%s bs=512 count=%d 2>/dev/null", disk, front), -1); err != nil {
+		return nil, nil, err
+	}
+	if last, err = a.Read(fmt.Sprintf("dd if=%s bs=512 skip=%d count=%d 2>/dev/null", disk, tail, sectors-tail), -1); err != nil {
+		return nil, nil, err
+	}
+	return first, last, nil
+}
+
 // imageSize is image_size: SIZE GiB, between 2 GiB and MAXIMUM MiB, as MiB rounded down to 4 MiB.
 func imageSize(size float64, maximum int64) (int64, error) {
 	if !(2 <= size && size <= float64(maximum)/1024) {
@@ -144,6 +164,9 @@ func envArgs(values ...any) string {
 // (Android's userdata is not touched), otherwise by shrinking userdata offline. It reports whether the
 // installation is complete; an offline one finishes on the device after the reboot.
 func (a *Android) partInstall(p *Package, inventory storage.Inventory, sizeGiB float64) (bool, error) {
+	if a.EffectDone("root-free-write") {
+		return true, a.resumeFreeWrite(p, inventory)
+	}
 	complete, err := a.freeSpace(p, inventory, sizeGiB)
 	if errors.Is(err, errNoFreeRange) {
 		return a.offlineShrink(p, inventory)
@@ -268,6 +291,12 @@ func (a *Android) freeWrite(p *Package, inventory storage.Inventory, space *gpt.
 	if !bytes.Equal(readLast, last) {
 		return fault.New(fault.Invalid, "GPT readback failed; boot selection was not changed")
 	}
+	return a.freeBoot(p, sectors)
+}
+
+// freeBoot selects the installed root for the next boot (the boot image and misc) once the root in
+// unallocated space and the partition table are verified.
+func (a *Android) freeBoot(p *Package, sectors int64) error {
 	live, err := a.Live()
 	if err != nil {
 		return err
@@ -285,4 +314,37 @@ func (a *Android) freeWrite(p *Package, inventory storage.Inventory, space *gpt.
 	}
 	a.log("Installed in unallocated internal storage: %.2f GiB; Android preserved / 未分配空间安装完成，Android 数据保留。", float64(sectors)/2097152)
 	return nil
+}
+
+// resumeFreeWrite continues an installation into unallocated space whose root write was recorded done
+// (D53): the partition table read back must be the computer backup's with exactly the plan's root added
+// (the device verified the root's content before the write was recorded), then the helpers are staged
+// again and the boot selection follows as after a fresh write.
+func (a *Android) resumeFreeWrite(p *Package, inventory storage.Inventory) error {
+	decided := a.ctx.Record.Plan
+	if decided.GapStart == nil || decided.OpenWrtBytes <= 0 || decided.OpenWrtBytes%512 != 0 {
+		return fault.New(fault.Recovery, "The saved plan has no root range to continue / 已保存的计划没有可续装的根分区范围")
+	}
+	offset, sectors := *decided.GapStart, decided.OpenWrtBytes/512
+	backup := filepath.Join(a.Directory(), "backup")
+	beforeFirst, err := os.ReadFile(filepath.Join(backup, "gpt-first.bin"))
+	if err != nil {
+		return err
+	}
+	beforeLast, err := os.ReadFile(filepath.Join(backup, "gpt-last.bin"))
+	if err != nil {
+		return err
+	}
+	first, last, err := a.readTables(inventory)
+	if err != nil {
+		return err
+	}
+	if err := gpt.RootAdded(beforeFirst, beforeLast, first, last, inventory.Int("DISK_SIZE"), offset, sectors, "mu300root"); err != nil {
+		return err
+	}
+	a.log("Root written before the interruption; continuing with the boot selection / 中断前根分区已写完，继续设置启动")
+	if err := a.preparePayload(p, false, false); err != nil {
+		return err
+	}
+	return a.freeBoot(p, sectors)
 }
