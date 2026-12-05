@@ -70,8 +70,8 @@ func TestRecordPlan(t *testing.T) {
 			t.Errorf("%s: read", text)
 		}
 	}
-	if _, inData := back.Data["plan"]; inData || strings.Contains(string(mustJSON(t, back)), "source_transaction") {
-		t.Error("plan in Data")
+	if strings.Contains(string(mustJSON(t, back)), "source_transaction") {
+		t.Error("source_transaction written")
 	}
 }
 

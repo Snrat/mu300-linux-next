@@ -53,9 +53,6 @@ func TestRecordOnlineShrink(t *testing.T) {
 		!back.OnlineFallback.Awaiting() || back.OnlineFallback.Nonce != "n" {
 		t.Fatalf("loaded %+v %+v %v", back.OnlineShrink, back.OnlineFallback, err)
 	}
-	if _, inData := back.Data["online_shrink"]; inData {
-		t.Error("resize in Data")
-	}
 	for _, damaged := range []map[string]any{
 		{"online_shrink": map[string]any{"state": "started", "other": 1}},
 		{"online_shrink": map[string]any{"state": "started", "sectors": "1024"}},

@@ -219,14 +219,21 @@
 
 **格式 2**（G6b，D32）：磁盘上的 `version` 为 2。格式 1（R2 的 Python 后端写的记录）不再读取。
 
-- 记录在 Go 里是 `txn.Record` 结构体。外壳字段有类型：`id`、`created`、`updated`、`revision`、`status`、`stage`、`details`、`stage_started_at`、`stage_finished_at`、`completed`、`effects`、`unsafe`、`cancel_requested`、`error`、`result`。各流程的字段暂放在 `Data` 里。
-- 写出时，外壳和 `Data` 摊平成同一个对象，所以字段名和结构与格式 1 相同，只是版本号不同，也去掉了 `installer_environment`。
-- 改写各流程时（G6c），它们的字段逐个从 `Data` 改成有类型的字段，之后可能分组或改名，每次都写进本节。
-- 已改成有类型的字段（G6c-4）：`choices`（`txn.Choices`，D36）、`package`（`txn.Package`，D37）、`device`（`txn.Device`）、`plan`（`txn.Plan`，D38）。读入时严格检查：未知键、类型不对、缺少必需的键，整条记录按损坏处理。
+- 记录在 Go 里是 `txn.Record` 结构体，每个键都有类型（G6c-4 完成，D40）。外壳字段：`id`、`created`、`updated`、`revision`、`status`、`stage`、`details`、`stage_started_at`、`stage_finished_at`、`completed`、`effects`、`unsafe`、`cancel_requested`、`error`、`result`。
+- G6b-2 时各流程的字段先放在 `Data` 里，写出时与外壳摊平成同一个对象，字段名和结构与格式 1 相同，只是版本号不同，也去掉了 `installer_environment`。G6c 改写各流程时，这些字段逐个改成有类型的字段，有的分组或改名，都记在本节；全部改完后 `Data` 去掉。
+- 读入时严格检查：记录里有不认识的键，或者某个字段类型不对、缺少必需的键，整条记录按损坏处理。
+- 已改成有类型的字段（G6c-4）：`choices`（`txn.Choices`，D36）、`package`（`txn.Package`，D37）、`device`（`txn.Device`）、`plan`（`txn.Plan`，D38）。
   - `device` 照探测走到的那一档写出对应的键，键序与探测时相同（备份里的 `identity.json` 要逐字节不变）：只列出或未授权时是 `serial`、`readiness`；读到属性后加 `model`、`board`、`system`、`slot`、`root`、`boot_id`；就绪后再加平台、机型配置、存储清单、加密状态、容量，以及按需的 TF 卡、GPT、可回收空间和在线缩容资格。存储清单读回后保持原来的键序，整数仍是整数。
   - 在线缩容的 `online_shrink`（`txn.OnlineShrink`）和缩容被拒后提供的清空数据计划 `online_fallback`（`txn.Offer`）也有类型，只在有内容时写。`online_shrink` 的 `reclaimed_headers` 在登记了第一个旧文件系统头之后才写。
   - 卸载的 `uninstall`（`txn.Uninstall`）和扩容的 `expand`（`txn.Expand`）有类型，各自装下整个流程的状态（D39）：计划时的证据和 GPT 快照，以及执行中的进度。两者共用 GPT 快照的几何与校验和（`txn.Snapshots`）和数据扩容的进度（`txn.Growth`：`wait_boot_id`、`growth_pending`、`android_growth`）。
 - 不再检查 `nv_recovery`：Go 引擎从不写这个键，只有 Python 后端写过，而格式 1 的记录已不再读取。
+- 其余字段（D40），键名和内容不变，只在有内容时写：
+  - 两段式安装的准备 `prepared`（`txn.Preparation`）；存储清单 `storage` 按探测时的键序写出。
+  - 通用启动绑定的设备身份 `generic_device`，以及 `prepared.vendor_identity`（`txn.VendorIdentity`：`stock_sha256`、`build`、`profile`）。
+  - 热点 `hotspot`（`txn.Hotspot`）和秘密 `secrets`（`txn.Secrets`：完成前是 `wifi_key`，完成后只留 `wifi_key_fingerprint`）。只有安装记录有 `secrets`；卸载、扩容的记录不再带一个用不到的随机热点密码。
+  - 机型不符的确认 `model_override`（`txn.ModelApproval`）、记录目录 `data_directory`、扩展包 `extensions`（`txn.Extension` 列表）、备份暂存目录 `backup_staging`。
+  - 等待 OpenWrt 时的 `openwrt_confirmed`、`adb_reboot_requested`：只在为真时写。ADB 重启请求失败后去掉这个键，不再写 `false`。
+  - 最后的容量检查 `capacity_check`（`txn.CapacityCheck`）、卸载的 `android_capacity_check`（`txn.AndroidCapacityCheck`），以及卸载换过的连接 `transport_history`（`txn.TransportChange` 列表）。
 - 6.4、6.6 的规则不变。
 
 ### 6.2 位置与写入
@@ -238,7 +245,7 @@
 
 ### 6.3 字段
 
-`version`、`id`、`created`、`updated`、`revision`、`status`、`stage`、`device`、`package`、`choices`、`plan`、`completed`、`effects`、`prepared`、`unsafe`、`cancel_requested`、`error`、`result`、`secrets`、`details`、`stage_started_at`、`stage_finished_at`，以及各方法的附加字段（`uninstall`、`expand`、`online_shrink`、`online_fallback`、`nv_recovery`、`model_override`、`transport_history`、`data_directory`、`capacity_check`、`android_capacity_check`、`update_boot_id`、`expand_reset_offer`）。
+`version`、`id`、`created`、`updated`、`revision`、`status`、`stage`、`device`、`package`、`choices`、`plan`、`completed`、`effects`、`unsafe`、`cancel_requested`、`error`、`result`、`details`、`stage_started_at`、`stage_finished_at`，以及按操作和进度出现的字段（`prepared`、`secrets`、`hotspot`、`uninstall`、`expand`、`online_shrink`、`online_fallback`、`model_override`、`transport_history`、`data_directory`、`extensions`、`generic_device`、`backup_staging`、`openwrt_confirmed`、`adb_reboot_requested`、`capacity_check`、`android_capacity_check`）。Go 引擎的记录只有这些键（6.1，D40）；Python 后端另写过 `nv_recovery`、`update_boot_id` 和散键 `expand_reset_offer` 等，格式 1 已不再读取。
 
 - **状态**：`ready`、`running`、`waiting_user`、`waiting_device`、`failed`、`cancelled`（可续的暂停）、`completed`。
 - **阶段**（`stage`）：`backup`、`online_shrink`、`online_fallback`、`root_ready`、`prepare`、`plan`、`transfer_install`、`openwrt_boot`、`verify_capacity`、`uninstall_prepare`、`uninstall_offline`、`uninstall_restore_boot`、`android_boot`、`verify_android`、`resume`、`reinstall`、`recheck`、`nv_recovery`、`firmware_convert`、`expand_prepare`、`expand_offline`、`expand_format`、`expand_android_prepare`、`boot_repair_write`、`boot_repair_backup`、`complete`，以及 Android 准备的等待阶段（`android_setup`、`usb_debugging`、`debug_authorization`、`magisk`、`root_permission`）。
@@ -258,7 +265,7 @@
 
 ### 6.6 秘密与热点密码（D6）
 
-- 规划时生成 MU300 默认热点密码（12 个字符，字母表与设备上 `hotspot-start` 相同），存为 `secrets.wifi_key`，只在设备没有可导入的 Android 热点时使用。
+- 规划安装时生成 MU300 默认热点密码（12 个字符，字母表与设备上 `hotspot-start` 相同），存为 `secrets.wifi_key`，只在设备没有可导入的 Android 热点时使用。卸载、扩容不装热点，Go 版的这两种记录没有 `secrets`（D40）。
 - **状态变为 `completed` 时**：先组好完成结果（含生成的密码，如果用了的话），再在同一次保存里删去 `secrets.wifi_key`，改记 `secrets.wifi_key_fingerprint` = 密码 SHA-256 的前 8 个十六进制字符，然后把结果交给调用方。之后的快照（`list`、`hello`）不再含密码。
 - 进程恰好在保存之后、输出之前退出时，生成的密码不会再从电脑端出现；它仍在设备的热点设置里，可在 OpenWrt 网页上查看。说明里写明。
 - 未完成的记录保留 `secrets.wifi_key`，续装需要它；记录目录只有本用户可读（6.2）。
@@ -393,6 +400,7 @@
 | D37 | 包身份有类型（G6c-4）。`package` 命令的结果和记录里的 `package` 只有这些键：`adapter`、`profile`、`layout`、`kernel`、`name`、`path`、`payloads`（文件名到 SHA-256）、`protocol`、`boot_payload`（通用启动载荷，只有格式 3 的包有）、`release_version`，以及通用包产品的 `selection_serial` 和 `signer`。未签名的通用包不再写 `"signer": null`，直接不写这个键；读旧记录时 `null` 当作没有。清单的 `kernel` 必须是文本，`release.json` 的 `image_version` 必须是文本，否则校验失败。记录里的 `package` 有未知键或类型不对时，整条记录按损坏处理。设备上的命令不变 | 原来包身份是无类型的字典，四种形状并存；`signer` 的 `null` 和不写对命令行和界面没有区别（命令行事件里照旧是 `null`）。对照工具：第二层只放行 `signer` 这一个字段的消失 |
 | D38 | 计划有类型（G6c-4）。卸载计划不再写 `source_transaction`：Go 引擎的卸载只按设备上的证据规划，这个键一直是 `null`（Python 用它指向原安装记录）。读记录时带这个键的计划按损坏处理；其余键照旧，只在用到时写（例如移除计划的 `reclaimed_bytes`、`released_unallocated_bytes` 为 0 也写，TF 计划写 `target_identity`）。没有计划的记录（命令行备份）写 `{}`，不能执行 | 一个永远是 `null` 的字段只是 Python 的遗留。对照工具：第二层只放行这一个键的消失 |
 | D39 | 卸载、扩容的状态归组并有类型（G6c-4）。原来散在记录顶层的 `uninstall_*`、`expand_*` 键移进 `uninstall`、`expand` 对象，去掉前缀：例如 `uninstall_armed` 成为 `uninstall.armed`，`expand_reset_offer` 成为 `expand.reset_offer`。Android 挂载前扩容的四个键合成一个 `android_growth` 对象（`container`、`source_sha256`、`sha256`，扩容另有 `restored`），有这个对象就表示已经挂上维护启动，不再写 `android_growth_attempted`。值为假的进度标记不写（原来卸载完成时写 `uninstall_growth_pending: false`）。`uninstall`、`expand`、`online_shrink` 不再写各自的 `version`：卸载原来用 3、4 区分分区和上游裸区域，现在看 `root_layout` 是否存在。因此去掉两处只为旧版本存在的判断：`uninstall.version` 为 1 时要求重新生成计划，以及“只继续第 3、4 版卸载记录”的版本检查（E5 的卸载记录照旧拒绝，文字改为“Go 引擎只继续 MU300 卸载记录”）。读记录时，这三个对象里有未知键或类型不对，整条记录按损坏处理，所以带旧散键或 `version` 的记录不能读。设备上的命令不变 | 散键是 Python 后端逐个追加的结果，同一流程的状态分在十几个顶层键里，还要靠前缀拼出键名（`op+"_android_growth_sha256"`）；嵌套的格式版本在记录有了整体的格式 2 之后不再有用。对照工具：第二层按 D39 改写旧的 Go 基线（散键移入对象、去掉 `version` 和为假的标记）后，与重录的基线逐条相同，不另放行任何路径；`reference.py` 从 `expand.reset_offer` 读取扩容重置的确认码，也兼容 Python 的写法 |
+| D40 | 记录的其余字段有类型，`Data` 去掉（G6c-4）。剩下的 13 个键：`prepared`、`hotspot`、`secrets`、`model_override`、`data_directory`、`extensions`、`generic_device`、`backup_staging`、`openwrt_confirmed`、`adb_reboot_requested`、`capacity_check`、`android_capacity_check`、`transport_history`，改成 `txn.Record` 上有类型的字段（见 6.1），键名和内容不变，只在有内容时写。看得到的变化有四处：（1）`adb_reboot_requested` 只在为真时写，ADB 重启请求失败后去掉这个键，原来写 `false`；（2）卸载、扩容的记录不再有 `secrets`，原来规划时也给它们生成一个随机热点密码，而这两种操作不装热点，从不使用它，完成时也不抹掉；（3）记录里有不认识的顶层键时整条记录按损坏处理，原来这样的键放进 `Data` 原样写回；（4）`prepared` 损坏（类型不对或有未知键）在读记录时就按损坏处理，原来记录能读，执行时才报“记录中的准备信息已损坏”。设备上的命令和推送的内容不变；容量检查的日志行照旧按原来的键序写出 | `Data` 是 G6b-2 为逐步加类型留的过渡，G6c-4 全部改完后不再需要；所有键都有类型，读写只有一处定义，`Truthy` 这类按 Python 真值读 map 的写法随之去掉（G6c-4.5 清理剩下的辅助函数）。卸载、扩容的随机密码是从 Python 后端照搬的，只会让记录多存一个秘密。对照工具：第二层按 D40 改写旧的 Go 基线（去掉为假的 `adb_reboot_requested`、卸载和扩容记录的 `secrets`）后，与重录的基线逐条相同，不另放行任何路径 |
 
 ## 10. 对照工具
 

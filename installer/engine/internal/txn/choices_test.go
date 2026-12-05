@@ -77,9 +77,6 @@ func TestRecordChoices(t *testing.T) {
 	if err != nil || back.Choices.Size() != 4 || back.Choices.Grows() || back.Choices.SizeGiB != "4.0" {
 		t.Fatalf("loaded: %+v %v", back, err)
 	}
-	if _, inData := back.Data["choices"]; inData {
-		t.Error("choices in Data")
-	}
 	dir, _ := s.Directory(r.ID)
 	m := written(t, s, r.ID)
 	m["choices"] = map[string]any{"method": "part", "other": 1}

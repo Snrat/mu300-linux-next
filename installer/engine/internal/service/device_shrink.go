@@ -9,7 +9,9 @@ import (
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/boot"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 )
 
 // encryptedData is the installer's encrypted(): whether Android's userdata is encrypted (file- or
@@ -56,14 +58,13 @@ func (a *Android) prepareErase(p *Package, inventory storage.Inventory, live []b
 	binary.LittleEndian.PutUint32(android[28:], crc32.ChecksumIEEE(android[:28]))
 	request := fmt.Sprintf("%s:%s:%s:%d:%d:%d:%d:%s", token, inventory.String("CID"), inventory.String("NODE"),
 		inventory.Int("START"), inventory.Int("SIZE"), target, need, hex.EncodeToString(android))
-	storageIdentity := map[string]any{}
+	storageIdentity := omap.New()
 	for _, k := range inventory.Keys() {
-		storageIdentity[k] = inventory.Value(k)
+		storageIdentity.Set(k, inventory.Value(k))
 	}
-	prep := &Preparation{State: "prepared-request", Serial: a.Serial, AndroidSlot: a.Slot, Storage: storageIdentity,
-		Target: target, Need: need, Token: token,
-		VendorIdentity: map[string]any{"stock_sha256": a.VendorIdentity["stock_sha256"], "build": a.VendorIdentity["build"],
-			"profile": a.VendorIdentity["profile"]}}
+	identity := *a.VendorIdentity
+	prep := &txn.Preparation{State: "prepared-request", Serial: a.Serial, AndroidSlot: a.Slot, Storage: storageIdentity,
+		Target: target, Need: need, Token: token, VendorIdentity: &identity}
 	if err := a.bindResumePackage(p, prep); err != nil {
 		return err
 	}

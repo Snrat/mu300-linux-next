@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -65,21 +64,6 @@ func (o *onlineShrink) log(message string) { o.ctx.Log(message, "info", "online-
 
 // same is Python's == between a probed value and one read back from the record.
 func same(a, b any) bool { return fmt.Sprint(normalize(a)) == fmt.Sprint(normalize(b)) }
-
-// plain is a probe result as the record keeps it (JSON types, numbers as json.Number).
-func plain(v any) map[string]any {
-	data, err := json.Marshal(v)
-	if err != nil {
-		return map[string]any{}
-	}
-	d := json.NewDecoder(bytes.NewReader(data))
-	d.UseNumber()
-	var out map[string]any
-	if d.Decode(&out) != nil || out == nil {
-		return map[string]any{}
-	}
-	return out
-}
 
 func sha(data []byte) string {
 	sum := sha256.Sum256(data)
@@ -226,11 +210,7 @@ func newBackup(ctx *txn.Context, c *adb.Client) *adb.Backup {
 	return &adb.Backup{Client: c, Boundary: ctx.Boundary, Transfer: ctx.Transfer,
 		Warn: func(message string) { ctx.Log(message, "warning", "backup") },
 		SaveStaging: func(staging string) error {
-			if staging == "" {
-				delete(ctx.Record.Data, "backup_staging")
-			} else {
-				ctx.Record.Data["backup_staging"] = staging
-			}
+			ctx.Record.BackupStaging = staging
 			return ctx.Store.Save(ctx.Record)
 		}}
 }
@@ -264,7 +244,7 @@ func (o *onlineShrink) checkGenericStorage() error {
 	if err != nil {
 		return err
 	}
-	r.Data["generic_device"] = identity
+	r.GenericDevice = identity
 	return o.save()
 }
 

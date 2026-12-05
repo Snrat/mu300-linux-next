@@ -330,11 +330,7 @@ func Backup(ctx *txn.Context, c *adb.Client, device probe.Device) error {
 	backup := &adb.Backup{Client: c, Boundary: ctx.Boundary, Transfer: ctx.Transfer,
 		Warn: func(message string) { ctx.Log(message, "warning", "backup") },
 		SaveStaging: func(staging string) error {
-			if staging == "" {
-				delete(ctx.Record.Data, "backup_staging")
-			} else {
-				ctx.Record.Data["backup_staging"] = staging
-			}
+			ctx.Record.BackupStaging = staging
 			return ctx.Store.Save(ctx.Record)
 		}}
 	err = func() error {

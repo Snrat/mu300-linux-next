@@ -3,7 +3,6 @@ package service
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -16,6 +15,7 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/profile"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 )
 
 const (
@@ -153,8 +153,8 @@ func (a *Android) prepareDevicePayload(p *Package) ([]byte, error) {
 		return nil, err
 	}
 	sum := sha256.Sum256(template)
-	identity := map[string]any{"stock_sha256": hex.EncodeToString(sum[:]), "build": pystr.Strip(build), "profile": product}
-	if identity["build"] == "" {
+	identity := &txn.VendorIdentity{StockSHA256: hex.EncodeToString(sum[:]), Build: pystr.Strip(build), Profile: product}
+	if identity.Build == "" {
 		return nil, fault.New(fault.Invalid, "Missing Android build fingerprint")
 	}
 	member, err := pkg.BootMember(p.Manifest)
@@ -278,15 +278,13 @@ func (a *Android) prepareDevicePayload(p *Package) ([]byte, error) {
 	return live, nil
 }
 
-func sameIdentity(a, b map[string]any) bool {
-	x, _ := json.Marshal(a)
-	y, _ := json.Marshal(b)
-	return string(x) == string(y)
+func sameIdentity(a, b *txn.VendorIdentity) bool {
+	return a == nil && b == nil || a != nil && b != nil && *a == *b
 }
 
 // prepareGeneric is the installer's prepare_generic: the device payload, the identity checked against
 // the one approved before, the Linux boot partition's size and a trial build of the desktop boot.
-func (a *Android) prepareGeneric(p *Package, saved map[string]any) error {
+func (a *Android) prepareGeneric(p *Package, saved *txn.VendorIdentity) error {
 	live, err := a.prepareDevicePayload(p)
 	if err != nil {
 		return err
@@ -297,7 +295,8 @@ func (a *Android) prepareGeneric(p *Package, saved map[string]any) error {
 			return fault.New(fault.Invalid, "Android build or stock boot changed since the preparation step")
 		}
 	}
-	approved := a.GenericDevice()
+	r := a.ctx.Record
+	approved := r.GenericDevice
 	if approved != nil && !sameIdentity(approved, a.VendorIdentity) {
 		return fault.New(fault.Invalid, "Android build or stock boot changed since the preparation step")
 	}
@@ -312,7 +311,8 @@ func (a *Android) prepareGeneric(p *Package, saved map[string]any) error {
 		return err
 	}
 	if approved == nil {
-		return a.SetGenericDevice(a.VendorIdentity)
+		r.GenericDevice = a.VendorIdentity
+		return a.ctx.Store.Save(r)
 	}
 	return nil
 }
@@ -383,7 +383,7 @@ func (a *Android) preparePayload(p *Package, tf, withRootfs bool) error {
 
 // directWrite builds the image on the device, writes it to the existing partition and selects it
 // (direct_write): the root write and the boot selection are ledger effects.
-func (a *Android) directWrite(p *Package, inventory storage.Inventory, sectors int64, prep *Preparation) error {
+func (a *Android) directWrite(p *Package, inventory storage.Inventory, sectors int64, prep *txn.Preparation) error {
 	node := inventory.String("ROOT")
 	if !a.EffectDone("root-part-write") {
 		settings, err := a.settings(2048, "part", p.kernel())
@@ -522,7 +522,7 @@ func (a *Android) reinstallPart(p *Package, inventory storage.Inventory) error {
 // CheckGenericStorage is the adapter's check_generic_storage: before the online resize worker may start,
 // the generic boot is bound to this device (prepare_generic) on the storage and slot of the plan (CID and
 // SLOT, e.g. "_a"). Returns the approved vendor identity.
-func CheckGenericStorage(a *Android, p *Package, cid, slot string) (map[string]any, error) {
+func CheckGenericStorage(a *Android, p *Package, cid, slot string) (*txn.VendorIdentity, error) {
 	a.bindPackage(p)
 	inventory, err := a.storage(p)
 	if err != nil {

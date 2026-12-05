@@ -1,0 +1,95 @@
+package txn
+
+import "github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
+
+// Preparation is the first stage of an installation that erases Android data, kept in the record
+// ("prepared") until the second stage has written the root: what the offline preparation was asked to do
+// (the storage identity, userdata's new size, the root's, the token the prepared root carries), and what
+// binds the second stage to it (the package's payload and manifest, the device's build and stock boot).
+type Preparation struct {
+	// State is "prepared-request" until the root is written and verified, then "installed".
+	State       string `json:"state"`
+	Serial      string `json:"serial"`
+	AndroidSlot string `json:"android_slot"`
+	// Storage is the storage inventory the preparation saw, in its keys' order.
+	Storage         *omap.Map       `json:"storage"`
+	Target          int64           `json:"target"`
+	Need            int64           `json:"need"`
+	Token           string          `json:"token"`
+	Package         string          `json:"package"`
+	PayloadIdentity string          `json:"payload_identity"`
+	VendorIdentity  *VendorIdentity `json:"vendor_identity"`
+}
+
+// VendorIdentity is the Android a generic boot was bound to: its stock boot, build fingerprint and
+// product profile. An installation keeps the one it approved ("generic_device"), a preparation the one it saw.
+type VendorIdentity struct {
+	StockSHA256 string `json:"stock_sha256"`
+	Build       string `json:"build"`
+	Profile     string `json:"profile"`
+}
+
+// Hotspot is the hotspot an installation set up: where its name came from ("user", "android" or
+// "generated"), the name, the model and, for a generated one, how the first boot names it.
+type Hotspot struct {
+	Source      string `json:"source"`
+	SSID        string `json:"ssid"`
+	Model       string `json:"model"`
+	SSIDPattern string `json:"ssid_pattern,omitempty"`
+}
+
+// Secrets are an installation's hotspot password until it completes, then the password's fingerprint (the
+// first 8 hex digits of its SHA-256; contract D6).
+type Secrets struct {
+	WifiKey            string `json:"wifi_key,omitempty"`
+	WifiKeyFingerprint string `json:"wifi_key_fingerprint,omitempty"`
+}
+
+// ModelApproval is the user's "yes" to a model mismatch, bound to the package, device and method by
+// Fingerprint.
+type ModelApproval struct {
+	Fingerprint  string  `json:"fingerprint"`
+	Confirmation string  `json:"confirmation"`
+	ConfirmedAt  float64 `json:"confirmed_at"`
+}
+
+// Extension is an extension package the installation places in the image: its id, version and manifest
+// digest, and the file it was imported from with that file's SHA-256.
+type Extension struct {
+	ID             string `json:"id"`
+	Version        string `json:"version"`
+	ManifestSHA256 string `json:"manifest_sha256"`
+	File           string `json:"file"`
+	SHA256         string `json:"sha256"`
+}
+
+// CapacityCheck is the final check of the installed root's ext4 capacity on the running OpenWrt.
+type CapacityCheck struct {
+	Device          string `json:"device"`
+	FilesystemBytes int64  `json:"filesystem_bytes"`
+	AllocatedBytes  int64  `json:"allocated_bytes"`
+	ExpectedBytes   int64  `json:"expected_bytes"`
+	Grow            bool   `json:"grow"`
+	Adapter         string `json:"adapter"`
+	Model           string `json:"model"`
+	Method          string `json:"method"`
+	// Status is "checking", then "verified" or "mismatch".
+	Status string `json:"status"`
+}
+
+// AndroidCapacityCheck is a removal's final check of Android's data volume: what the volume reads (its
+// mapping, filesystem and their sizes) and the mapped size it must have.
+type AndroidCapacityCheck struct {
+	Source              string `json:"source"`
+	MappedBytes         int64  `json:"mapped_bytes"`
+	FilesystemBytes     int64  `json:"filesystem_bytes"`
+	Filesystem          string `json:"filesystem"`
+	MappingOverhead     int64  `json:"mapping_overhead"`
+	ExpectedMappedBytes int64  `json:"expected_mapped_bytes"`
+}
+
+// TransportChange is a removal moved to another connection of the same device: the serial it had until then.
+type TransportChange struct {
+	Serial    string  `json:"serial"`
+	ChangedAt float64 `json:"changed_at"`
+}

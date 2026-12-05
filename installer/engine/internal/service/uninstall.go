@@ -23,7 +23,7 @@ type resetPrompt struct{ token, fingerprint string }
 // (removal.Prepare). When Android data cannot be kept, the answer asks for an explicit erase-data
 // confirmation instead; the same plan request with its reset_token then plans the reset.
 func (s *Service) planUninstall(params map[string]any, choices txn.Choices, device probe.Device, client *adb.Client,
-	approval *omap.Map) (any, error) {
+	approval *txn.ModelApproval) (any, error) {
 	serial := device.Serial
 	cid := device.CID
 	expected := s.uninstallReset
@@ -48,12 +48,9 @@ func (s *Service) planUninstall(params map[string]any, choices txn.Choices, devi
 	if err != nil {
 		return nil, err
 	}
-	if approval != nil {
-		record.Data["model_override"] = approval
-	}
+	record.ModelOverride = approval
 	directory, _ := s.Store.Directory(record.ID)
-	record.Data["data_directory"] = directory
-	record.Data["secrets"] = map[string]any{"wifi_key": HotspotKey()}
+	record.DataDirectory = directory
 	if err := s.Store.Save(record); err != nil {
 		return nil, err
 	}
@@ -171,8 +168,7 @@ func (s *Service) rebindMaintenance(r *txn.Record, serialValue any, id txn.Packa
 	if actual.CID != device.CID || actual.Profile != device.Profile || actual.Slot != device.Slot {
 		return fault.New(fault.Recovery, "Selected connection belongs to another device or Android slot / 所选连接并非原设备或 Android 槽位不符")
 	}
-	history, _ := r.Data["transport_history"].([]any)
-	r.Data["transport_history"] = append(history, map[string]any{"serial": device.Serial, "changed_at": txn.Now()})
+	r.TransportHistory = append(r.TransportHistory, txn.TransportChange{Serial: device.Serial, ChangedAt: txn.Now()})
 	device.Serial = serial
 	return s.Store.Save(r)
 }

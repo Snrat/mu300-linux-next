@@ -18,49 +18,12 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 )
 
-// Preparation is the first stage of an installation that erases Android data, kept in the record (its
-// "prepared" key) until the second stage has written the root: what the offline preparation was asked to
-// do (the storage identity, userdata's new size, the root's, the token the prepared root carries), and what
-// binds the second stage to it (the package's payload and manifest, the device's build and stock boot).
-type Preparation struct {
-	// State is "prepared-request" until the root is written and verified, then "installed".
-	State           string         `json:"state"`
-	Serial          string         `json:"serial"`
-	AndroidSlot     string         `json:"android_slot"`
-	Storage         map[string]any `json:"storage"`
-	Target          int64          `json:"target"`
-	Need            int64          `json:"need"`
-	Token           string         `json:"token"`
-	Package         string         `json:"package"`
-	PayloadIdentity string         `json:"payload_identity"`
-	VendorIdentity  map[string]any `json:"vendor_identity"`
-}
-
-// preparation is the record's Preparation, nil when it has none.
-func preparation(r *txn.Record) (*Preparation, error) {
-	saved, present := r.Data["prepared"]
-	if !present || saved == nil {
-		return nil, nil
-	}
-	data, err := json.Marshal(saved)
-	if err != nil {
-		return nil, err
-	}
-	d := json.NewDecoder(bytes.NewReader(data))
-	d.UseNumber()
-	var prep Preparation
-	if err := d.Decode(&prep); err != nil {
-		return nil, fault.New(fault.Recovery, "The record's preparation is damaged / 记录中的准备信息已损坏: %v", err)
-	}
-	return &prep, nil
-}
-
 // savePreparation keeps PREP in the record (its token out of every log).
-func (a *Android) savePreparation(prep *Preparation) error {
+func (a *Android) savePreparation(prep *txn.Preparation) error {
 	if prep.Token != "" {
 		a.ctx.Private = append(a.ctx.Private, prep.Token)
 	}
-	a.ctx.Record.Data["prepared"] = prep
+	a.ctx.Record.Prepared = prep
 	return a.ctx.Store.Save(a.ctx.Record)
 }
 
@@ -165,7 +128,7 @@ func resumePayloadID(manifest map[string]any) (string, error) {
 }
 
 // bindResumePackage binds the preparation to this package's payload and manifest, and saves it.
-func (a *Android) bindResumePackage(p *Package, prep *Preparation) error {
+func (a *Android) bindResumePackage(p *Package, prep *txn.Preparation) error {
 	id, err := resumePayloadID(p.Manifest)
 	if err != nil {
 		return err
@@ -180,7 +143,7 @@ func (a *Android) bindResumePackage(p *Package, prep *Preparation) error {
 
 // loadResume is load_resume and validate_resume: the prepared root of this transaction, on the same
 // device, slot and storage, with the preparation's token (unless the root was already written).
-func (a *Android) loadResume(p *Package, inventory storage.Inventory, prep *Preparation) (int64, error) {
+func (a *Android) loadResume(p *Package, inventory storage.Inventory, prep *txn.Preparation) (int64, error) {
 	node := inventory.String("ROOT")
 	if node == "" {
 		return 0, fault.New(fault.Invalid, "No prepared mu300root found")
@@ -204,9 +167,9 @@ func (a *Android) loadResume(p *Package, inventory storage.Inventory, prep *Prep
 	marker, _, _ := bytes.Cut(raw, []byte{0})
 	verified := prep.State == "installed" || a.EffectDone("root-part-write")
 	saved := prep.Storage
-	text := func(key string) string { s, _ := saved[key].(string); return s }
+	text := func(key string) string { s, _ := saved.Value(key).(string); return s }
 	if inventory.String("CID") != text("CID") || inventory.String("NODE") != text("NODE") ||
-		inventory.Int("START") != number(saved["START"]) || a.Slot != prep.AndroidSlot || a.Serial != prep.Serial {
+		inventory.Int("START") != number(saved.Value("START")) || a.Slot != prep.AndroidSlot || a.Serial != prep.Serial {
 		return 0, fault.New(fault.Invalid, "Resume device/slot differs from the saved transaction")
 	}
 	if inventory.Int("SIZE") != prep.Target || len(geometry) != 2 ||
@@ -232,7 +195,7 @@ func (a *Android) loadResume(p *Package, inventory storage.Inventory, prep *Prep
 // Resume continues a two-stage installation after the offline preparation and Android's reset (install()
 // with --resume): the prepared root checked against its transaction, the generic boot bound to the
 // device again (the identity the preparation saved), the image written to the root and OpenWrt selected.
-func Resume(a *Android, p *Package, prep *Preparation) error {
+func Resume(a *Android, p *Package, prep *txn.Preparation) error {
 	a.resuming = true
 	a.bindPackage(p)
 	a.log("Device / 设备: %s Android %s Linux %s", a.Model, a.Slot, a.Linux)

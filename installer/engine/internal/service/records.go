@@ -232,7 +232,7 @@ func (s *Service) diagnostics(params map[string]any) (any, error) {
 	device, used := &r.Device, r.Package
 	header.Set("model", device.Model)
 	header.Set("model_warning", device.ModelMismatch)
-	header.Set("model_override", r.Data["model_override"])
+	header.Set("model_override", r.ModelOverride)
 	header.Set("package", omap.Of("adapter", used.Adapter, "profile", used.Profile, "kernel", used.Kernel, "layout", used.Layout))
 	summary, err := indented(header)
 	if err != nil {
@@ -441,7 +441,7 @@ func (s *Service) importRecord(params map[string]any) (any, error) {
 func (s *Service) adbConnect(params map[string]any) (any, error) {
 	e := &s.run
 	if e.alive() {
-		r := &txn.Record{Data: map[string]any{}}
+		r := &txn.Record{}
 		if e.ctx != nil {
 			r = e.ctx.Record
 		}

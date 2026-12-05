@@ -36,7 +36,7 @@ func TestPlanExtensionOptions(t *testing.T) {
 		{"tf", map[string]any{"extensions": []any{"a.zip"}}, "Verify package first"},
 	} {
 		choices, err := requestChoices(c.method, c.choices)
-		var records []any
+		var records []txn.Extension
 		if err == nil {
 			records, err = s.planExtensions(choices)
 		}
@@ -49,8 +49,8 @@ func TestPlanExtensionOptions(t *testing.T) {
 // The record keeps id, version, manifest hash, file and its SHA-256; the installation names the file in the
 // image <id>-<version>.fusion-ext.zip.
 func TestStagedExtensions(t *testing.T) {
-	staged := stagedExtensions([]any{map[string]any{"id": "alpha", "version": "1.0-1", "manifest_sha256": "m",
-		"file": "/x/alpha.fusion-ext.zip", "sha256": "s"}})
+	staged := stagedExtensions([]txn.Extension{{ID: "alpha", Version: "1.0-1", ManifestSHA256: "m",
+		File: "/x/alpha.fusion-ext.zip", SHA256: "s"}})
 	if len(staged) != 1 || staged[0].Name != "alpha-1.0-1.fusion-ext.zip" || staged[0].File != "/x/alpha.fusion-ext.zip" ||
 		staged[0].SHA256 != "s" {
 		t.Fatalf("%+v", staged)

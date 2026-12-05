@@ -82,11 +82,6 @@ func TestRecordRemoval(t *testing.T) {
 		!back.Expand.Offer().Awaiting() {
 		t.Fatalf("loaded %+v %+v %v", back.Uninstall, back.Expand, err)
 	}
-	for _, key := range []string{"uninstall", "expand"} {
-		if _, inData := back.Data[key]; inData {
-			t.Errorf("%s in Data", key)
-		}
-	}
 	for _, damaged := range []map[string]any{
 		{"uninstall": map[string]any{"version": 3, "action": "gap"}},
 		{"uninstall": map[string]any{"action": "gap", "armed": "yes"}},

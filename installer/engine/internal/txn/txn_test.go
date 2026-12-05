@@ -52,10 +52,6 @@ func TestRecordRoundTrip(t *testing.T) {
 	if _, err := ctx.Effect("none", true, func() (any, error) { return nil, nil }); err != nil {
 		t.Fatal(err)
 	}
-	r.Data["extra"] = "kept"
-	if err := s.Save(r); err != nil {
-		t.Fatal(err)
-	}
 	m = written(t, s, r.ID)
 	effects := m["effects"].(map[string]any)
 	if done := effects["write"].(map[string]any); done["state"] != "done" || done["result"] != "OK" {
@@ -70,13 +66,8 @@ func TestRecordRoundTrip(t *testing.T) {
 	}
 	if back.Revision != r.Revision || back.Stage != "prepare" || back.Status != "running" || back.Details["tool"] != "x" ||
 		back.StageStartedAt == nil || back.StageFinishedAt != nil || len(back.Completed) != 2 || !back.Done("write") ||
-		back.Data["extra"] != "kept" || back.Device.Serial != "S1" {
+		back.Device.Serial != "S1" {
 		t.Errorf("loaded: %+v", back)
-	}
-	for key := range shell {
-		if _, inData := back.Data[key]; inData {
-			t.Errorf("shell key %s in Data", key)
-		}
 	}
 	if list := s.List(); len(list) != 1 || list[0].ID != r.ID {
 		t.Errorf("list: %v", list)
@@ -102,7 +93,8 @@ func TestLedger(t *testing.T) {
 	}
 }
 
-// Records of format 1 (the Python backend's) and damaged shells are not read.
+// Records of format 1 (the Python backend's), damaged shells and records with a key the record does not
+// know are not read.
 func TestRefused(t *testing.T) {
 	s, _ := Open(t.TempDir())
 	id := "0123456789abcdef0123456789abcdef"
@@ -121,6 +113,7 @@ func TestRefused(t *testing.T) {
 		"completed object": `{"version": 2, "id": "` + id + `", "created": 1, "updated": 2, "revision": 1, "status": "ready", "stage": "plan", "completed": {}, "effects": {}, "unsafe": false, "cancel_requested": false}`,
 		"other id":         `{"version": 2, "id": "fedcba9876543210fedcba9876543210", "created": 1, "updated": 2, "revision": 1, "status": "ready", "stage": "plan", "completed": [], "effects": {}, "unsafe": false, "cancel_requested": false}`,
 		"not json":         `{`,
+		"unknown key":      good[:len(good)-1] + `, "extra": "kept"}`,
 	} {
 		os.WriteFile(filepath.Join(dir, "transaction.json"), []byte(text), 0o600)
 		if _, err := s.Load(id); fault.Of(err) != fault.Invalid {

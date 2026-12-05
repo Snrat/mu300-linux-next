@@ -31,7 +31,7 @@ import (
 // data cannot follow, the answer asks for an explicit erase-data confirmation (reset_confirmation yes
 // with the reset_token).
 func (s *Service) planExpand(params map[string]any, choices txn.Choices, device probe.Device, client *adb.Client,
-	approval *omap.Map) (any, error) {
+	approval *txn.ModelApproval) (any, error) {
 	serial := device.Serial
 	expected := s.expandReset
 	prepared, err := removal.PrepareExpand(removal.Request{Client: client, Device: device, Package: *s.Package,
@@ -54,12 +54,9 @@ func (s *Service) planExpand(params map[string]any, choices txn.Choices, device 
 	if err != nil {
 		return nil, err
 	}
-	if approval != nil {
-		record.Data["model_override"] = approval
-	}
+	record.ModelOverride = approval
 	directory, _ := s.Store.Directory(record.ID)
-	record.Data["data_directory"] = directory
-	record.Data["secrets"] = map[string]any{"wifi_key": HotspotKey()}
+	record.DataDirectory = directory
 	if err := s.Store.Save(record); err != nil {
 		return nil, err
 	}

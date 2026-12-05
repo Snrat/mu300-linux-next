@@ -46,7 +46,7 @@ type Android struct {
 
 	VendorChecksum string
 	GenericBase    []byte
-	VendorIdentity map[string]any
+	VendorIdentity *txn.VendorIdentity
 	Native         bool // the package writes U30 Pro / F50 Pro native boot containers
 
 	shrinkMiB int64 // the root size an offline shrink installs, set when no free range holds it

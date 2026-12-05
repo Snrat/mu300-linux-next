@@ -185,7 +185,7 @@ func (s *Service) dispatchRun(command string, params map[string]any) (any, bool,
 
 func ctxOrEmpty(ctx *txn.Context) *txn.Context {
 	if ctx == nil {
-		return &txn.Context{Record: &txn.Record{Data: map[string]any{}}}
+		return &txn.Context{Record: &txn.Record{}}
 	}
 	return ctx
 }
@@ -205,13 +205,13 @@ func requireApproval(r *txn.Record, actual probe.Device) error {
 	if actual.ModelMismatch == nil {
 		return nil
 	}
-	approval := mapOf(r.Data["model_override"])
+	approval := r.ModelOverride
 	method := r.Choices.Method
 	wanted, err := modelFingerprint(r.Package, actual, method)
 	if err != nil {
 		return err
 	}
-	if approval["confirmation"] != "yes" || approval["fingerprint"] != wanted {
+	if approval == nil || approval.Confirmation != "yes" || approval.Fingerprint != wanted {
 		return fault.New(fault.Invalid, "Model changed or confirmation is missing; review the plan again / 机型发生变化或尚未确认，请重新查看安装计划并输入 yes")
 	}
 	return nil
@@ -399,7 +399,7 @@ func (s *Service) execute(ctx *txn.Context) {
 			}
 			return s.waitOpenWrt(ctx)
 		}
-		if plan.Truthy(r.Data["prepared"]) {
+		if r.Prepared != nil {
 			if _, err := s.waitAndroid(ctx, true); err != nil {
 				return err
 			}
@@ -441,7 +441,7 @@ func (s *Service) execute(ctx *txn.Context) {
 		if err != nil {
 			return err
 		}
-		if pending && plan.Truthy(r.Data["prepared"]) {
+		if pending && r.Prepared != nil {
 			// the offline preparation reset Android: wait for it, then resume from the saved transaction
 			if _, err := s.waitAndroid(ctx, true); err != nil {
 				return err
@@ -472,8 +472,12 @@ func (s *Service) execute(ctx *txn.Context) {
 	}
 	text := string(message)
 	device := &r.Device
-	for _, private := range []any{device.Serial, device.CID, e.password, mapOf(r.Data["secrets"])["wifi_key"]} {
-		if p, ok := private.(string); ok && p != "" {
+	private := []string{device.Serial, device.CID, e.password}
+	if r.Secrets != nil {
+		private = append(private, r.Secrets.WifiKey)
+	}
+	for _, p := range private {
+		if p != "" {
 			text = strings.ReplaceAll(text, p, "[redacted]")
 		}
 	}
@@ -486,9 +490,9 @@ func (s *Service) execute(ctx *txn.Context) {
 	}
 	method := r.Choices.Method
 	shrink := r.OnlineShrink.Phase()
-	retryable := !plan.Truthy(r.Unsafe) || plan.Truthy(r.Data["prepared"]) ||
+	retryable := !r.Unsafe || r.Prepared != nil ||
 		shrink == "prepared" || shrink == "started" || shrink == "gpt-committed" || method == "uninstall" || method == "expand" ||
-		method == "reinstall" && plan.Truthy(r.Data["generic_device"]) && r.Done("root-part-write")
+		method == "reinstall" && r.GenericDevice != nil && r.Done("root-part-write")
 	r.Error = map[string]any{"code": code, "message": text, "retryable": retryable}
 	ctx.Stage(stage, "failed", nil)
 }
@@ -525,7 +529,7 @@ func jsonValue(v any) any {
 // next restart only verifies, it never replays the installation.
 func committed(r *txn.Record) bool {
 	method := r.Choices.Method
-	if plan.Truthy(r.Data["prepared"]) || r.Plan.Method != method {
+	if r.Prepared != nil || r.Plan.Method != method {
 		return false
 	}
 	done := map[string]bool{}
@@ -578,12 +582,8 @@ func (s *Service) carryOut(ctx *txn.Context) (pending bool, err error) {
 	if err != nil {
 		return false, err
 	}
-	prep, err := preparation(r)
-	if err != nil {
-		return false, err
-	}
-	if prep != nil {
-		return s.resume(ctx, fresh, method, prep)
+	if r.Prepared != nil {
+		return s.resume(ctx, fresh, method, r.Prepared)
 	}
 	if committed(r) {
 		// the final selection follows the image and root readback: only the boot remains to be verified
@@ -710,13 +710,13 @@ func (s *Service) waitAndroid(ctx *txn.Context, requireNewBoot bool) (probe.Devi
 func (s *Service) openwrtWaitStage(ctx *txn.Context, problem, connection string) error {
 	r := ctx.Record
 	method := r.Choices.Method
-	manual := method != "update" && method != "boot" && !plan.Truthy(r.Data["openwrt_confirmed"]) && !plan.Truthy(r.Data["adb_reboot_requested"])
+	manual := method != "update" && method != "boot" && !r.OpenWrtConfirmed && !r.ADBRebootRequested
 	host := managementHost(r)
 	status := "waiting_device"
 	if manual || problem != "" {
 		status = "waiting_user"
 	}
-	details := omap.Of("host", host, "reboot_manually", manual, "boot_confirmed", plan.Truthy(r.Data["openwrt_confirmed"]),
+	details := omap.Of("host", host, "reboot_manually", manual, "boot_confirmed", r.OpenWrtConfirmed,
 		"verification_error", nullable(problem), "connection_state", nullable(connection))
 	return ctx.Stage("openwrt_boot", status, detailsMap(details))
 }
@@ -780,7 +780,7 @@ func (s *Service) processDeviceReboot(ctx *txn.Context) error {
 		if err := ctx.Boundary(); err != nil {
 			return err
 		}
-		r.Data["adb_reboot_requested"] = true
+		r.ADBRebootRequested = true
 		if err := s.openwrtWaitStage(ctx, "", ""); err != nil {
 			return err
 		}
@@ -794,7 +794,7 @@ func (s *Service) processDeviceReboot(ctx *txn.Context) error {
 	if err == nil || fault.Of(err) == fault.Cancelled {
 		return err
 	}
-	r.Data["adb_reboot_requested"] = false
+	r.ADBRebootRequested = false
 	return s.openwrtWaitStage(ctx, err.Error(), "")
 }
 
@@ -836,7 +836,7 @@ func (s *Service) waitOpenWrt(ctx *txn.Context) error {
 			host, e.password = pending.host, pending.password
 			ctx.Private = append(ctx.Private, pending.password)
 			r.Choices.Host = host
-			r.Data["openwrt_confirmed"] = true
+			r.OpenWrtConfirmed = true
 			if err := s.openwrtWaitStage(ctx, "", ""); err != nil {
 				return err
 			}
@@ -954,20 +954,17 @@ func (s *Service) verifyOnce(ctx *txn.Context, host, password string) (bool, err
 	if err != nil {
 		return false, err
 	}
-	check := omap.Of("device", disk, "filesystem_bytes", capacity, "allocated_bytes", decided.OpenWrtBytes,
-		"expected_bytes", expected, "grow", grow, "adapter", r.Package.Adapter, "model", device.Model,
-		"method", method, "status", "checking")
-	r.Data["capacity_check"] = check
+	check := &txn.CapacityCheck{Device: disk, FilesystemBytes: capacity, AllocatedBytes: decided.OpenWrtBytes,
+		ExpectedBytes: expected, Grow: grow, Adapter: r.Package.Adapter, Model: device.Model, Method: method,
+		Status: "verified"}
+	r.CapacityCheck = check
 	_, mismatch := plan.Ext4Capacity(raw, expected)
 	if mismatch != nil {
-		check.Set("status", "mismatch")
-	} else {
-		check.Set("status", "verified")
+		check.Status = "mismatch"
 	}
 	saveErr := s.Store.Save(r)
-	if text, err := json.Marshal(check); err == nil {
-		ctx.Log(string(text), "debug", "capacity")
-	}
+	text, _ := json.Marshal(check)
+	ctx.Log(string(text), "debug", "capacity")
 	if mismatch != nil {
 		return false, mismatch
 	}
@@ -980,19 +977,17 @@ func (s *Service) verifyOnce(ctx *txn.Context, host, password string) (bool, err
 	result := map[string]any{"filesystem_bytes": capacity, "url": "http://" + host,
 		"backup_directory": filepath.Join(ctx.Directory(), "backup"), "model": device.Model,
 		"temporary": method == "boot"}
-	if hotspot, ok := r.Data["hotspot"]; ok && plan.Truthy(hotspot) {
-		result["hotspot"] = hotspot
+	if r.Hotspot != nil {
+		result["hotspot"] = r.Hotspot
 	}
 	r.Result = result
 	// D6: the hotspot password leaves the record with the save that completes it (an 8-digit fingerprint
 	// stays); a generated one is shown once, in the completion snapshot.
-	secrets := mapOf(r.Data["secrets"])
-	key, _ := secrets["wifi_key"].(string)
-	if _, present := secrets["wifi_key"]; present {
-		delete(secrets, "wifi_key")
+	key := ""
+	if secrets := r.Secrets; secrets != nil && secrets.WifiKey != "" {
+		key = secrets.WifiKey
 		sum := sha256.Sum256([]byte(key))
-		secrets["wifi_key_fingerprint"] = hex.EncodeToString(sum[:])[:8]
-		r.Data["secrets"] = secrets
+		secrets.WifiKey, secrets.WifiKeyFingerprint = "", hex.EncodeToString(sum[:])[:8]
 	}
 	ctx.Reveal = key
 	defer func() { ctx.Reveal = "" }()

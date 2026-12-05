@@ -998,14 +998,12 @@ func (u *uninstaller) finish(device probe.Device) error {
 		return err
 	}
 	expected := userdata - intField(meta.Volume.Value("mapping_overhead"))
-	check := omap.New()
-	for _, k := range volume.Keys() {
-		if k != "uuid" {
-			check.Set(k, volume.Value(k))
-		}
-	}
-	check.Set("expected_mapped_bytes", expected)
-	r.Data["android_capacity_check"] = plain(check)
+	source, _ := volume.Value("source").(string)
+	filesystem, _ := volume.Value("filesystem").(string)
+	check := &txn.AndroidCapacityCheck{Source: source, MappedBytes: intField(volume.Value("mapped_bytes")),
+		FilesystemBytes: intField(volume.Value("filesystem_bytes")), Filesystem: filesystem,
+		MappingOverhead: intField(volume.Value("mapping_overhead")), ExpectedMappedBytes: expected}
+	r.AndroidCapacityCheck = check
 	text, _ := json.Marshal(check)
 	u.ctx.Log(string(text), "info", "capacity")
 	if preserving {

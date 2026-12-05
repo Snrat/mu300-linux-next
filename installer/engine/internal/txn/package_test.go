@@ -31,9 +31,6 @@ func TestRecordPackage(t *testing.T) {
 		back.Package.Signer != "" {
 		t.Fatalf("loaded: %+v %v", back, err)
 	}
-	if _, inData := back.Data["package"]; inData {
-		t.Error("package in Data")
-	}
 }
 
 // A record's package decodes strictly; the null signer an earlier record wrote reads as none.

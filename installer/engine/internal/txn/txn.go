@@ -1,7 +1,6 @@
 // Package txn keeps the installation records (docs/INSTALLER-CONTRACT.zh-CN.md section 6): format 2, a
-// Record whose shell (identity, revision, status and stage, the write ledger, error and result) is typed and
-// whose operation data is kept in Data until each flow has its own types (G6c). Records of format 1, which
-// the Python backend wrote, are not read.
+// Record whose every key is typed: the shell (identity, revision, status and stage, the write ledger, error
+// and result) and each operation's state. Records of format 1, which the Python backend wrote, are not read.
 package txn
 
 import (
@@ -46,8 +45,8 @@ func (e *Effect) MarshalJSON() ([]byte, error) {
 	return json.Marshal(m)
 }
 
-// Record is one transaction.json. The shell is typed; Data holds every other key as it is written, and
-// numbers read back as json.Number.
+// Record is one transaction.json. A key the record does not know makes it damaged; the optional parts are
+// written only when set.
 type Record struct {
 	ID       string
 	Created  float64
@@ -82,23 +81,45 @@ type Record struct {
 	// Uninstall and Expand are a removal's and an expansion's state (nil for other operations).
 	Uninstall *Uninstall
 	Expand    *Expand
-	Data      map[string]any
+	// Prepared is the first stage of a two-stage installation (nil for a record without one).
+	Prepared *Preparation
+	// Hotspot is the hotspot an installation set up, Secrets its password (or the fingerprint left of it).
+	Hotspot *Hotspot
+	Secrets *Secrets
+	// ModelOverride is the user's approval of a model mismatch.
+	ModelOverride *ModelApproval
+	// DataDirectory is the record's folder when it was planned (an import moves the record's paths from it).
+	DataDirectory string
+	// Extensions are the extension packages an installation places in the image.
+	Extensions []Extension
+	// GenericDevice is the Android the installation's generic boot was bound to.
+	GenericDevice *VendorIdentity
+	// BackupStaging is the device folder a partition backup is staged in while it runs.
+	BackupStaging string
+	// OpenWrtConfirmed: the user confirmed OpenWrt booted; ADBRebootRequested: the engine asked the device
+	// to restart over ADB (cleared when that failed).
+	OpenWrtConfirmed   bool
+	ADBRebootRequested bool
+	// CapacityCheck is an installation's final capacity check, AndroidCapacityCheck a removal's.
+	CapacityCheck        *CapacityCheck
+	AndroidCapacityCheck *AndroidCapacityCheck
+	// TransportHistory are the connections a removal moved away from.
+	TransportHistory []TransportChange
 }
 
-// shell are the keys the Record's typed fields hold; Data never holds them.
-var shell = map[string]bool{"version": true, "id": true, "created": true, "updated": true, "revision": true,
+// keys are the keys of a record; any other makes it damaged.
+var keys = map[string]bool{"version": true, "id": true, "created": true, "updated": true, "revision": true,
 	"status": true, "stage": true, "details": true, "stage_started_at": true, "stage_finished_at": true,
-	"completed": true, "effects": true, "unsafe": true, "cancel_requested": true, "error": true, "result": true, "choices": true, "package": true, "device": true, "plan": true,
-	"online_shrink": true, "online_fallback": true, "uninstall": true, "expand": true}
+	"completed": true, "effects": true, "unsafe": true, "cancel_requested": true, "error": true, "result": true,
+	"choices": true, "package": true, "device": true, "plan": true, "online_shrink": true, "online_fallback": true,
+	"uninstall": true, "expand": true, "prepared": true, "hotspot": true, "secrets": true, "model_override": true,
+	"data_directory": true, "extensions": true, "generic_device": true, "backup_staging": true,
+	"openwrt_confirmed": true, "adb_reboot_requested": true, "capacity_check": true, "android_capacity_check": true,
+	"transport_history": true}
 
-// MarshalJSON writes the record as one object: the shell and the Data keys side by side.
+// MarshalJSON writes the record as one object.
 func (r *Record) MarshalJSON() ([]byte, error) {
-	m := make(map[string]any, len(r.Data)+len(shell))
-	for k, v := range r.Data {
-		if !shell[k] {
-			m[k] = v
-		}
-	}
+	m := make(map[string]any, len(keys))
 	completed := r.Completed
 	if completed == nil {
 		completed = []string{}
@@ -115,17 +136,34 @@ func (r *Record) MarshalJSON() ([]byte, error) {
 	if r.Plan == nil {
 		m["plan"] = map[string]any{}
 	}
-	if r.OnlineShrink != nil {
-		m["online_shrink"] = r.OnlineShrink
+	optional(m, "online_shrink", r.OnlineShrink)
+	optional(m, "online_fallback", r.OnlineFallback)
+	optional(m, "uninstall", r.Uninstall)
+	optional(m, "expand", r.Expand)
+	optional(m, "prepared", r.Prepared)
+	optional(m, "hotspot", r.Hotspot)
+	optional(m, "secrets", r.Secrets)
+	optional(m, "model_override", r.ModelOverride)
+	optional(m, "generic_device", r.GenericDevice)
+	optional(m, "capacity_check", r.CapacityCheck)
+	optional(m, "android_capacity_check", r.AndroidCapacityCheck)
+	if r.DataDirectory != "" {
+		m["data_directory"] = r.DataDirectory
 	}
-	if r.OnlineFallback != nil {
-		m["online_fallback"] = r.OnlineFallback
+	if len(r.Extensions) > 0 {
+		m["extensions"] = r.Extensions
 	}
-	if r.Uninstall != nil {
-		m["uninstall"] = r.Uninstall
+	if r.BackupStaging != "" {
+		m["backup_staging"] = r.BackupStaging
 	}
-	if r.Expand != nil {
-		m["expand"] = r.Expand
+	if r.OpenWrtConfirmed {
+		m["openwrt_confirmed"] = true
+	}
+	if r.ADBRebootRequested {
+		m["adb_reboot_requested"] = true
+	}
+	if len(r.TransportHistory) > 0 {
+		m["transport_history"] = r.TransportHistory
 	}
 	if r.Details != nil {
 		m["details"] = r.Details
@@ -137,6 +175,13 @@ func (r *Record) MarshalJSON() ([]byte, error) {
 		m["stage_finished_at"] = *r.StageFinishedAt
 	}
 	return json.Marshal(m)
+}
+
+// optional puts PART into M under KEY when it is set.
+func optional[T any](m map[string]any, key string, part *T) {
+	if part != nil {
+		m[key] = part
+	}
 }
 
 // nilMap is M, or a JSON null for a nil map.
@@ -165,12 +210,25 @@ func number(v any) (float64, bool) {
 // typedParts are the parts of a transaction.json read into their own types, from their text (the device
 // keeps its key order).
 type typedParts struct {
-	Device         json.RawMessage `json:"device"`
-	Plan           json.RawMessage `json:"plan"`
-	OnlineShrink   json.RawMessage `json:"online_shrink"`
-	OnlineFallback json.RawMessage `json:"online_fallback"`
-	Uninstall      json.RawMessage `json:"uninstall"`
-	Expand         json.RawMessage `json:"expand"`
+	Device               json.RawMessage `json:"device"`
+	Plan                 json.RawMessage `json:"plan"`
+	OnlineShrink         json.RawMessage `json:"online_shrink"`
+	OnlineFallback       json.RawMessage `json:"online_fallback"`
+	Uninstall            json.RawMessage `json:"uninstall"`
+	Expand               json.RawMessage `json:"expand"`
+	Prepared             json.RawMessage `json:"prepared"`
+	Hotspot              json.RawMessage `json:"hotspot"`
+	Secrets              json.RawMessage `json:"secrets"`
+	ModelOverride        json.RawMessage `json:"model_override"`
+	DataDirectory        json.RawMessage `json:"data_directory"`
+	Extensions           json.RawMessage `json:"extensions"`
+	GenericDevice        json.RawMessage `json:"generic_device"`
+	BackupStaging        json.RawMessage `json:"backup_staging"`
+	OpenWrtConfirmed     json.RawMessage `json:"openwrt_confirmed"`
+	ADBRebootRequested   json.RawMessage `json:"adb_reboot_requested"`
+	CapacityCheck        json.RawMessage `json:"capacity_check"`
+	AndroidCapacityCheck json.RawMessage `json:"android_capacity_check"`
+	TransportHistory     json.RawMessage `json:"transport_history"`
 }
 
 // strict decodes DATA into V: an error for an unknown key or a value of another type.
@@ -187,7 +245,12 @@ func fromMap(m map[string]any, parts typedParts) (*Record, error) {
 	if v, ok := number(m["version"]); !ok || v != Version {
 		return nil, bad
 	}
-	r := &Record{Data: map[string]any{}, Effects: map[string]*Effect{}}
+	for k := range m {
+		if !keys[k] {
+			return nil, bad
+		}
+	}
+	r := &Record{Effects: map[string]*Effect{}}
 	var ok bool
 	if r.ID, ok = m["id"].(string); !ok {
 		return nil, bad
@@ -269,21 +332,18 @@ func fromMap(m map[string]any, parts typedParts) (*Record, error) {
 	if r.Plan, err = decodePlan(parts.Plan); err != nil {
 		return nil, bad
 	}
-	if len(parts.OnlineShrink) > 0 && strict(parts.OnlineShrink, &r.OnlineShrink) != nil {
-		return nil, bad
-	}
-	if len(parts.OnlineFallback) > 0 && strict(parts.OnlineFallback, &r.OnlineFallback) != nil {
-		return nil, bad
-	}
-	if len(parts.Uninstall) > 0 && strict(parts.Uninstall, &r.Uninstall) != nil {
-		return nil, bad
-	}
-	if len(parts.Expand) > 0 && strict(parts.Expand, &r.Expand) != nil {
-		return nil, bad
-	}
-	for k, v := range m {
-		if !shell[k] {
-			r.Data[k] = v
+	for _, part := range []struct {
+		data json.RawMessage
+		into any
+	}{{parts.OnlineShrink, &r.OnlineShrink}, {parts.OnlineFallback, &r.OnlineFallback}, {parts.Uninstall, &r.Uninstall},
+		{parts.Expand, &r.Expand}, {parts.Prepared, &r.Prepared}, {parts.Hotspot, &r.Hotspot}, {parts.Secrets, &r.Secrets},
+		{parts.ModelOverride, &r.ModelOverride}, {parts.DataDirectory, &r.DataDirectory}, {parts.Extensions, &r.Extensions},
+		{parts.GenericDevice, &r.GenericDevice}, {parts.BackupStaging, &r.BackupStaging},
+		{parts.OpenWrtConfirmed, &r.OpenWrtConfirmed}, {parts.ADBRebootRequested, &r.ADBRebootRequested},
+		{parts.CapacityCheck, &r.CapacityCheck}, {parts.AndroidCapacityCheck, &r.AndroidCapacityCheck},
+		{parts.TransportHistory, &r.TransportHistory}} {
+		if len(part.data) > 0 && strict(part.data, part.into) != nil {
+			return nil, bad
 		}
 	}
 	return r, nil
@@ -491,8 +551,7 @@ func newID() string {
 // Create saves a new ready record for a plan.
 func (s *Store) Create(identity Package, device Device, choices Choices, plan *Plan) (*Record, error) {
 	r := &Record{ID: newID(), Created: Now(), Status: "ready", Stage: "plan", Completed: []string{},
-		Effects: map[string]*Effect{}, Choices: choices, Package: identity, Device: device, Plan: plan,
-		Data: map[string]any{}}
+		Effects: map[string]*Effect{}, Choices: choices, Package: identity, Device: device, Plan: plan}
 	return r, s.Save(r)
 }
 
@@ -627,9 +686,9 @@ func (c *Context) secrets() []string {
 			out = append(out, s)
 		}
 	}
-	if secrets, ok := c.Record.Data["secrets"].(map[string]any); ok {
-		for _, v := range secrets {
-			if s, ok := v.(string); ok {
+	if secrets := c.Record.Secrets; secrets != nil {
+		for _, s := range []string{secrets.WifiKey, secrets.WifiKeyFingerprint} {
+			if s != "" {
 				out = append(out, s)
 			}
 		}

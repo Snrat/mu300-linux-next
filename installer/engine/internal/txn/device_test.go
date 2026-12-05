@@ -101,9 +101,6 @@ func TestRecordDevice(t *testing.T) {
 	if keys := r.Device.Storage.Keys(); strings.Join(keys, ",") != "NODE,CID,START,SIZE" || r.Device.Storage.Int("SIZE") != 4096 {
 		t.Errorf("storage: %v", keys)
 	}
-	if _, inData := r.Data["device"]; inData {
-		t.Error("device in Data")
-	}
 }
 
 // A device that does not read back exactly is refused.

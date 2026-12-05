@@ -1,7 +1,6 @@
 package service
 
 import (
-	"reflect"
 	"testing"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
@@ -36,9 +35,9 @@ func TestSettingsOfAUserHotspot(t *testing.T) {
 	if got != want {
 		t.Fatalf("%q", got)
 	}
-	noted := map[string]any{"source": "user", "ssid": "Café net", "model": "U30Air"}
-	if !reflect.DeepEqual(ctx.Record.Data["hotspot"], noted) || ctx.Record.Data["secrets"] != nil {
-		t.Fatalf("%+v %+v", ctx.Record.Data["hotspot"], ctx.Record.Data["secrets"])
+	noted := txn.Hotspot{Source: "user", SSID: "Café net", Model: "U30Air"}
+	if r := ctx.Record; r.Hotspot == nil || *r.Hotspot != noted || r.Secrets != nil {
+		t.Fatalf("%+v %+v", r.Hotspot, r.Secrets)
 	}
 	// the M3 variant keeps its marker with a named hotspot
 	a.Model, a.Args.APN, a.Args.GrowFS = "MU5352", "", false
@@ -47,8 +46,7 @@ func TestSettingsOfAUserHotspot(t *testing.T) {
 	}
 	want = "IMAGE_MIB=2048\nDESKTOP_MODE=part\nKERNEL=6.18.54\nSSID='Café net'\nWIFI_KEY='it'\"'\"'s a key'\n" +
 		"DEVICE_MODEL=m3\nAPN=''\nPWHASH=''\nGROW_FS=0\n"
-	if hotspot := ctx.Record.Data["hotspot"].(map[string]any); got != want || hotspot["model"] != "M3" ||
-		ctx.Record.Data["secrets"] != nil {
+	if hotspot := ctx.Record.Hotspot; got != want || hotspot.Model != "M3" || ctx.Record.Secrets != nil {
 		t.Fatalf("%q %+v", got, hotspot)
 	}
 }

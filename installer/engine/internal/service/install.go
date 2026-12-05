@@ -116,31 +116,20 @@ func (a *Android) checkBackup(inventory storage.Inventory, serial string) ([2][]
 	return tables, nil
 }
 
+// NoteHotspot keeps the installation's hotspot in the record, and a generated password with its secrets.
 func (a *Android) NoteHotspot(p Hotspot) error {
 	r := a.ctx.Record
-	hotspot := map[string]any{"source": p.Source, "ssid": p.SSID, "model": p.Model}
+	r.Hotspot = &txn.Hotspot{Source: p.Source, SSID: p.SSID, Model: p.Model}
 	if p.Source == "generated" {
-		hotspot["ssid_pattern"] = p.SSIDPattern
+		r.Hotspot.SSIDPattern = p.SSIDPattern
 	}
-	r.Data["hotspot"] = hotspot
 	if p.Generated {
-		secrets := mapOf(r.Data["secrets"])
-		secrets["wifi_key"] = p.Key
-		r.Data["secrets"] = secrets
+		if r.Secrets == nil {
+			r.Secrets = &txn.Secrets{}
+		}
+		r.Secrets.WifiKey = p.Key
 	}
 	return a.ctx.Store.Save(r)
-}
-
-func (a *Android) GenericDevice() map[string]any {
-	if device, ok := a.ctx.Record.Data["generic_device"].(map[string]any); ok {
-		return device
-	}
-	return nil
-}
-
-func (a *Android) SetGenericDevice(identity map[string]any) error {
-	a.ctx.Record.Data["generic_device"] = identity
-	return a.ctx.Store.Save(a.ctx.Record)
 }
 
 func (a *Android) EffectDone(name string) bool {
@@ -162,7 +151,7 @@ func (s *Service) install(ctx *txn.Context, fresh probe.Device) (bool, error) {
 	r := ctx.Record
 	method := r.Choices.Method
 	rootDone := r.Done("root-part-write")
-	resumable := method == "reinstall" && r.Package.Generic() && plan.Truthy(r.Data["generic_device"]) && rootDone
+	resumable := method == "reinstall" && r.Package.Generic() && r.GenericDevice != nil && rootDone
 	for name := range r.Effects {
 		if !strings.HasPrefix(name, "backup") && !resumable {
 			return false, fault.New(fault.Recovery, "Interrupted installation has no verified resume marker; export backups for recovery / 写入中断且无可验证续装标记，请导出备份进行恢复")
@@ -192,16 +181,18 @@ func (s *Service) install(ctx *txn.Context, fresh probe.Device) (bool, error) {
 func installArgs(r *txn.Record) Args {
 	args := Args{GrowFS: r.Choices.Grows(), FormatUserdata: plan.Truthy(r.Plan.Wipe)}
 	args.Serial = r.Device.Serial
-	args.WifiKey, _ = mapOf(r.Data["secrets"])["wifi_key"].(string)
+	if r.Secrets != nil {
+		args.WifiKey = r.Secrets.WifiKey
+	}
 	args.SSID, args.APN = r.Choices.HotspotSSID, r.Choices.APN
-	args.Extensions = stagedExtensions(r.Data["extensions"])
+	args.Extensions = stagedExtensions(r.Extensions)
 	args.Profile = r.Package.Profile
 	return args
 }
 
 // resume is the legacy branch of adapter.execute: an installed transaction only has its geometry
 // checked; a prepared one continues with Resume.
-func (s *Service) resume(ctx *txn.Context, fresh probe.Device, method string, prep *Preparation) (bool, error) {
+func (s *Service) resume(ctx *txn.Context, fresh probe.Device, method string, prep *txn.Preparation) (bool, error) {
 	e := &s.run
 	r := ctx.Record
 	if err := ctx.Stage("recheck", "running", nil); err != nil {
@@ -216,9 +207,9 @@ func (s *Service) resume(ctx *txn.Context, fresh probe.Device, method string, pr
 		expected := prep.Storage
 		current := actual.Storage
 		slot := actual.Slot
-		if expected == nil || current.Map == nil || actual.CID != expected["CID"] ||
+		if expected == nil || current.Map == nil || expected.Value("CID") != actual.CID ||
 			strings.TrimPrefix(slot, "_") != prep.AndroidSlot ||
-			current.Int("ROOT_START") != planInt(expected["START"])+prep.Target || current.Int("ROOT_SIZE") != prep.Need {
+			current.Int("ROOT_START") != planInt(expected.Value("START"))+prep.Target || current.Int("ROOT_SIZE") != prep.Need {
 			return false, fault.New(fault.Recovery, "Installed partition differs from saved geometry / 已安装分区与记录不一致")
 		}
 		return false, nil

@@ -140,7 +140,7 @@ func modelFingerprint(id txn.Package, device probe.Device, method string) (strin
 // modelDecision is model_compat.decision: nothing for a matching model; for a mismatch, the approval
 // when the request carries the confirmation for this exact package, device and method, otherwise the
 // prompt that asks for it.
-func modelDecision(id txn.Package, device probe.Device, method string, params map[string]any) (*omap.Map, *omap.Map, error) {
+func modelDecision(id txn.Package, device probe.Device, method string, params map[string]any) (*omap.Map, *txn.ModelApproval, error) {
 	warning := device.ModelMismatch
 	if warning == nil {
 		return nil, nil, nil
@@ -151,7 +151,7 @@ func modelDecision(id txn.Package, device probe.Device, method string, params ma
 	}
 	given, _ := params["model_token"].(string)
 	if params["model_confirmation"] == "yes" && subtle.ConstantTimeCompare([]byte(given), []byte(token)) == 1 {
-		return nil, omap.Of("fingerprint", token, "confirmation", "yes", "confirmed_at", txn.Now()), nil
+		return nil, &txn.ModelApproval{Fingerprint: token, Confirmation: "yes", ConfirmedAt: txn.Now()}, nil
 	}
 	serial := device.Serial
 	runes := []rune(serial)
@@ -241,7 +241,7 @@ func (s *Service) Plan(params map[string]any) (any, error) {
 		if recovered != nil {
 			// the record of this device's unfinished removal continues; a model approval given now applies
 			if approval != nil {
-				recovered.Data["model_override"] = approval
+				recovered.ModelOverride = approval
 				if err := s.Store.Save(recovered); err != nil {
 					return nil, err
 				}
@@ -280,20 +280,15 @@ func (s *Service) Plan(params map[string]any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if approval != nil {
-		record.Data["model_override"] = approval
-	}
-	directory, _ := s.Store.Directory(record.ID)
-	record.Data["data_directory"] = directory
-	if extensions != nil {
-		record.Data["extensions"] = extensions
-	}
+	record.ModelOverride = approval
+	record.DataDirectory, _ = s.Store.Directory(record.ID)
+	record.Extensions = extensions
 	// the password of a hotspot the user named, or one the installation may use when it generates the
 	// hotspot; either leaves the record when the installation completes (D6)
 	if hotspotKey == "" {
 		hotspotKey = HotspotKey()
 	}
-	record.Data["secrets"] = map[string]any{"wifi_key": hotspotKey}
+	record.Secrets = &txn.Secrets{WifiKey: hotspotKey}
 	if err := s.Store.Save(record); err != nil {
 		return nil, err
 	}

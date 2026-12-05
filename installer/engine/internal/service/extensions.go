@@ -97,13 +97,12 @@ func (s *Service) ImportExtensions(paths []string, allowUnsigned bool) ([]Import
 	return loaded, nil
 }
 
-// extensionRecords is extension_records: what the record keeps of the selection.
-func extensionRecords(selected []Imported) []any {
-	out := []any{}
+// extensionRecords is what the record keeps of the selection.
+func extensionRecords(selected []Imported) []txn.Extension {
+	var out []txn.Extension
 	for _, i := range selected {
-		r := i.Ext.Record()
-		r["file"], r["sha256"] = i.Ext.Path, i.SHA256
-		out = append(out, r)
+		out = append(out, txn.Extension{ID: i.Ext.ID, Version: i.Ext.Version, ManifestSHA256: i.Ext.ManifestSHA256,
+			File: i.Ext.Path, SHA256: i.SHA256})
 	}
 	return out
 }
@@ -112,7 +111,7 @@ func extensionRecords(selected []Imported) []any {
 // choice extensions (the files) and allow_unsigned_extensions (boolean true or absent). Each one is
 // imported again for the selected package, and at most one of each mutually exclusive group is chosen.
 // Returns what the record keeps, nil when there are none. The Python backend ignores these options.
-func (s *Service) planExtensions(choices txn.Choices) ([]any, error) {
+func (s *Service) planExtensions(choices txn.Choices) ([]txn.Extension, error) {
 	files, allow, method := choices.Extensions, choices.AllowUnsignedExtensions, choices.Method
 	if len(files) == 0 {
 		return nil, nil
@@ -135,16 +134,10 @@ func (s *Service) planExtensions(choices txn.Choices) ([]any, error) {
 }
 
 // stagedExtensions are the record's extension packages as the installation uploads them.
-func stagedExtensions(records any) []StagedExtension {
-	list, _ := records.([]any)
+func stagedExtensions(records []txn.Extension) []StagedExtension {
 	var out []StagedExtension
-	for _, item := range list {
-		r, _ := item.(map[string]any)
-		id, _ := r["id"].(string)
-		version, _ := r["version"].(string)
-		file, _ := r["file"].(string)
-		sum, _ := r["sha256"].(string)
-		out = append(out, StagedExtension{File: file, Name: id + "-" + version + extension.Suffix, SHA256: sum})
+	for _, r := range records {
+		out = append(out, StagedExtension{File: r.File, Name: r.ID + "-" + r.Version + extension.Suffix, SHA256: r.SHA256})
 	}
 	return out
 }
