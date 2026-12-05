@@ -9,7 +9,6 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/decimal"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 )
@@ -48,7 +47,7 @@ func stagedBusybox(a *Android, p *Package) error {
 // CONTROL for misc by the installer's native writer, its backups and receipt in FOLDER (relative to the
 // operation's directory)/backup. Returns the receipt.
 func writeAndroid(ctx *txn.Context, c *adb.Client, device probe.Device, image string, control []byte, folder string,
-	o NativeOptions) (*omap.Map, error) {
+	o NativeOptions) (*NativeRecord, error) {
 	a, p, err := nativeAndroid(ctx, c, device)
 	if err != nil {
 		return nil, err
@@ -73,21 +72,47 @@ func writeAndroid(ctx *txn.Context, c *adb.Client, device probe.Device, image st
 	if err := a.NativeFlash(destination, data, control, o); err != nil {
 		return nil, err
 	}
-	record, err := LoadOrdered(filepath.Join(destination, "native-before.json"))
-	if err == nil && record == nil {
+	record := &NativeRecord{}
+	found, err := readReceipt(filepath.Join(destination, "native-before.json"), record)
+	if err == nil && !found {
 		err = fault.New(fault.Invalid, "Native boot receipt is missing")
 	}
-	return record, err
+	if err != nil {
+		return nil, err
+	}
+	return record, nil
 }
 
 // nativeReceipt is native_receipt for the writer's FOLDER of this operation, the device SERIAL and SLOT
 // ("_a" or "_b") and the canonical boot IMAGE.
-func nativeReceipt(ctx *txn.Context, serial, slot, folder, image string) (*omap.Map, error) {
+func nativeReceipt(ctx *txn.Context, serial, slot, folder, image string) (*NativeRecord, error) {
 	return NativeReceipt(filepath.Join(ctx.Directory(), filepath.FromSlash(folder), "backup"), serial,
 		strings.TrimPrefix(slot, "_"), image)
 }
 
 var deviceDigest = regexp.MustCompile(`^[a-f0-9]{64}$`)
+
+// restoreRecord is the native restoration's receipt, restore.json: the device and its Android slot, each
+// container's backups (its size and the SHA-256 of the working slot's and the inactive slot's copies), and
+// once the write started its progress and worker.
+type restoreRecord struct {
+	Serial   string       `json:"serial"`
+	Slot     string       `json:"slot"`
+	Rows     []restoreRow `json:"rows"`
+	Started  bool         `json:"started,omitempty"`
+	Complete *bool        `json:"complete,omitempty"`
+	Worker   string       `json:"worker,omitempty"`
+}
+
+type restoreRow struct {
+	Name   string `json:"name"`
+	Size   int64  `json:"size"`
+	Source string `json:"source"`
+	Before string `json:"before"`
+}
+
+// complete reports a restoration whose write finished.
+func (r *restoreRecord) complete() bool { return r.Complete != nil && *r.Complete }
 
 // restoreAndroidCompanions is native_boot.restore_android_companions: the inactive slot's vendor_boot,
 // init_boot and dtbo become the working Android slot's again. Both sides are first backed up on the computer
@@ -110,30 +135,26 @@ func restoreAndroidCompanions(ctx *txn.Context, c *adb.Client, device probe.Devi
 		return fault.New(fault.Recovery, "Android slot changed during native restoration")
 	}
 	other := a.Linux
-	record, err := LoadOrdered(recordPath)
+	record := &restoreRecord{}
+	found, err := readReceipt(recordPath, record)
 	if err != nil {
 		return err
 	}
-	if record == nil {
-		record = omap.Of("serial", serial, "slot", slot, "rows", []any{})
+	if !found {
+		record = &restoreRecord{Serial: serial, Slot: slot, Rows: []restoreRow{}}
 	}
-	if record.Value("serial") != serial || record.Value("slot") != slot {
+	if record.Serial != serial || record.Slot != slot {
 		return fault.New(fault.Recovery, "Native restoration belongs to another device or slot")
 	}
-	rowList, _ := record.Value("rows").([]any)
-	rows := map[string]*omap.Map{}
-	for _, item := range rowList {
-		row, ok := item.(*omap.Map)
-		if !ok {
-			return fault.New(fault.Recovery, "Invalid native restoration receipt")
-		}
-		name, _ := row.Value("name").(string)
-		if rows[name] != nil || name != "vendor_boot" && name != "init_boot" && name != "dtbo" {
+	rows := map[string]restoreRow{}
+	for _, row := range record.Rows {
+		name := row.Name
+		if _, seen := rows[name]; seen || name != "vendor_boot" && name != "init_boot" && name != "dtbo" {
 			return fault.New(fault.Recovery, "Invalid native restoration receipt")
 		}
 		rows[name] = row
 	}
-	if len(rowList) > 3 {
+	if len(record.Rows) > 3 {
 		return fault.New(fault.Recovery, "Invalid native restoration receipt")
 	}
 	save := func() error { return txn.AtomicJSON(recordPath, record) }
@@ -149,7 +170,7 @@ func restoreAndroidCompanions(ctx *txn.Context, c *adb.Client, device probe.Devi
 		}
 		return fields[0], nil
 	}
-	if worker := stringValue(record.Value("worker")); worker != "" && record.Value("complete") != true {
+	if worker := record.Worker; worker != "" && !record.complete() {
 		// the shared checker uses the verified packaged busybox
 		if err := stagedBusybox(a, p); err != nil {
 			return err
@@ -192,8 +213,8 @@ func restoreAndroidCompanions(ctx *txn.Context, c *adb.Client, device probe.Devi
 		} else if targetSize != size {
 			return fault.New(fault.Recovery, "%s", "Native Android restoration size/identity differs: "+name)
 		}
-		row := rows[name]
-		if row == nil {
+		row, prepared := rows[name]
+		if !prepared {
 			for _, item := range [][2]string{{name + "-android.img", source}, {name + "-before.img", target}} {
 				path := filepath.Join(folder, item[0])
 				if err := a.Download("dd if="+item[1]+" bs=1048576 2>/dev/null", path, size); err != nil {
@@ -214,18 +235,17 @@ func restoreAndroidCompanions(ctx *txn.Context, c *adb.Client, device probe.Devi
 			if err != nil {
 				return err
 			}
-			row = omap.Of("name", name, "size", size, "source", sourceSHA, "before", before)
+			row = restoreRow{Name: name, Size: size, Source: sourceSHA, Before: before}
 			rows[name] = row
-			rowList = append(rowList, row)
-			record.Set("rows", rowList)
+			record.Rows = append(record.Rows, row)
 			if err := save(); err != nil {
 				return err
 			}
 		}
-		if row.Int("size") != size || row.Value("source") != sourceSHA {
+		if row.Size != size || row.Source != sourceSHA {
 			return fault.New(fault.Recovery, "%s", "Android companion changed after restoration was prepared: "+name)
 		}
-		for _, item := range [][2]string{{"android", "source"}, {"before", "before"}} {
+		for _, item := range [][2]string{{"android", row.Source}, {"before", row.Before}} {
 			path := filepath.Join(folder, name+"-"+item[0]+".img")
 			info, err := os.Stat(path)
 			if err != nil {
@@ -235,7 +255,7 @@ func restoreAndroidCompanions(ctx *txn.Context, c *adb.Client, device probe.Devi
 			if err != nil {
 				return err
 			}
-			if info.Size() != size || digest != row.Value(item[1]) {
+			if info.Size() != size || digest != item[1] {
 				return fault.New(fault.Recovery, "%s", "Native Android restoration backup is damaged: "+name)
 			}
 			if _, err := a.Push(path, "restore-"+name+"-"+item[0]+".img"); err != nil {
@@ -247,29 +267,25 @@ func restoreAndroidCompanions(ctx *txn.Context, c *adb.Client, device probe.Devi
 		return err
 	}
 	// persisted before starting, so that a disconnected host resumes the same cohort
-	pending := record.Value("started") == true && record.Value("complete") != true
-	for _, item := range rowList {
-		row := item.(*omap.Map)
-		actual, err := first("sha256sum /dev/block/by-name/" + stringValue(row.Value("name")) + "_" + other)
+	pending := record.Started && !record.complete()
+	for _, row := range record.Rows {
+		actual, err := first("sha256sum /dev/block/by-name/" + row.Name + "_" + other)
 		if err != nil {
 			return err
 		}
-		if actual != row.Value("before") && actual != row.Value("source") && !pending {
+		if actual != row.Before && actual != row.Source && !pending {
 			return fault.New(fault.Recovery, "Inactive Android companion changed outside this restoration")
 		}
 	}
-	record.Set("started", true)
-	record.Set("complete", false)
-	record.Set("worker", a.P+"/run.sh")
+	record.Started, record.Complete, record.Worker = true, txn.Ref(false), a.P+"/run.sh"
 	if err := save(); err != nil {
 		return err
 	}
 	var guards, writes, restores []string
-	for _, item := range rowList {
-		row := item.(*omap.Map)
-		name := stringValue(row.Value("name"))
+	for _, row := range record.Rows {
+		name := row.Name
 		source, target := "/dev/block/by-name/"+name+"_"+slot, "/dev/block/by-name/"+name+"_"+other
-		sourceSHA, before := stringValue(row.Value("source")), stringValue(row.Value("before"))
+		sourceSHA, before := row.Source, row.Before
 		guards = append(guards, `[ "$(sha256sum `+source+` | cut -d" " -f1)" = `+sourceSHA+` ]`,
 			`[ "$(sha256sum "$P/restore-`+name+`-android.img" | cut -d" " -f1)" = `+sourceSHA+` ]`,
 			`[ "$(sha256sum "$P/restore-`+name+`-before.img" | cut -d" " -f1)" = `+before+` ]`)
@@ -293,6 +309,6 @@ func restoreAndroidCompanions(ctx *txn.Context, c *adb.Client, device probe.Devi
 	if _, err := ctx.Effect(key, true, func() (any, error) { return a.Run(script, "") }); err != nil {
 		return err
 	}
-	record.Set("complete", true)
+	record.Complete = txn.Ref(true)
 	return save()
 }

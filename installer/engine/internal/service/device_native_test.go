@@ -2,7 +2,6 @@ package service
 
 import (
 	"compress/gzip"
-	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
@@ -10,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/boot"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 )
 
 // codecTemplate is one of the boot codec's stored templates (internal/boot/testdata).
@@ -44,43 +43,44 @@ func TestNativeReceipt(t *testing.T) {
 	backups := map[string][]byte{"boot_a": codecTemplate(t, "native-boot.img.gz"), "vendor_boot_a": codecTemplate(t, "native-vendor-boot.img.gz"),
 		"init_boot_a": codecTemplate(t, "native-init-boot.img.gz"), "dtbo_a": []byte("dtbo a"),
 		"boot_b": []byte("linux boot"), "vendor_boot_b": []byte("linux vendor"), "init_boot_b": []byte("linux init"), "dtbo_b": []byte("dtbo b")}
-	write := func(dir string, mutate func(record, checks *omap.Map)) string {
+	write := func(dir string, mutate func(record *NativeRecord, checks map[string]string)) string {
 		canonicalPath := filepath.Join(dir, "boot-uninstall.img")
 		os.WriteFile(canonicalPath, canonical, 0o600)
 		destination := filepath.Join(dir, "backup")
 		os.MkdirAll(destination, 0o700)
-		files, checks := omap.New(), omap.New()
+		files, checks := map[string]string{}, map[string]string{}
 		for _, part := range []string{"boot_a", "boot_b", "vendor_boot_a", "vendor_boot_b", "init_boot_a", "init_boot_b", "dtbo_a", "dtbo_b"} {
 			os.WriteFile(filepath.Join(destination, part+".bin"), backups[part], 0o600)
-			files.Set(part, bytesSHA(backups[part]))
-			checks.Set(part+".bin", bytesSHA(backups[part]))
+			files[part] = bytesSHA(backups[part])
+			checks[part+".bin"] = bytesSHA(backups[part])
 		}
 		images, err := NativeImages(canonical, map[string][]byte{"boot": backups["boot_a"], "vendor_boot": backups["vendor_boot_a"],
 			"init_boot": backups["init_boot_a"]})
 		if err != nil {
 			t.Fatal(err)
 		}
-		planned := omap.New()
-		for _, name := range images.Keys() {
-			planned.Set(name, bytesSHA(images.Value(name).([]byte)))
+		planned := map[string]string{"dtbo": bytesSHA(backups["dtbo_a"])}
+		for _, image := range images {
+			planned[image.Name] = bytesSHA(image.Data)
 		}
-		planned.Set("dtbo", bytesSHA(backups["dtbo_a"]))
-		record := omap.Of("serial", "FUSIONCONF01", "android_slot", "a", "files", files, "planned", planned,
-			"canonical_sha256", bytesSHA(canonical), "write_started", true, "committed", false, "worker",
-			"/data/local/tmp/mu300-desktop-0123456789ab/run.sh")
+		record := &NativeRecord{Serial: "FUSIONCONF01", AndroidSlot: "a", Files: files, Planned: planned,
+			CanonicalSHA256: bytesSHA(canonical), WriteStarted: true, Committed: txn.Ref(false),
+			Worker: "/data/local/tmp/mu300-desktop-0123456789ab/run.sh"}
 		if mutate != nil {
 			mutate(record, checks)
 		}
-		for name, value := range map[string]*omap.Map{"native-before.json": record, "checksums.json": checks} {
-			text, _ := json.Marshal(value)
-			os.WriteFile(filepath.Join(destination, name), text, 0o600)
+		if err := writeReceipt(filepath.Join(destination, "native-before.json"), record, false); err != nil {
+			t.Fatal(err)
+		}
+		if err := writeReceipt(filepath.Join(destination, "checksums.json"), checks, true); err != nil {
+			t.Fatal(err)
 		}
 		return canonicalPath
 	}
 	dir := t.TempDir()
 	canonicalPath := write(dir, nil)
 	got, err := NativeReceipt(filepath.Join(dir, "backup"), "FUSIONCONF01", "a", canonicalPath)
-	if err != nil || got == nil || got.Value("committed") != false {
+	if err != nil || got == nil || got.committed() || got.Worker == "" {
 		t.Fatalf("%v %v", got, err)
 	}
 	if got, err := NativeReceipt(filepath.Join(t.TempDir(), "backup"), "FUSIONCONF01", "a", canonicalPath); got != nil || err != nil {
@@ -88,16 +88,17 @@ func TestNativeReceipt(t *testing.T) {
 	}
 	for _, c := range []struct {
 		name   string
-		mutate func(record, checks *omap.Map)
+		mutate func(record *NativeRecord, checks map[string]string)
 		serial string
 		want   string
 	}{
-		{"not started", func(r, _ *omap.Map) { r.Set("write_started", false) }, "FUSIONCONF01", ""},
+		{"not started", func(r *NativeRecord, _ map[string]string) { r.WriteStarted = false }, "FUSIONCONF01", ""},
 		{"another device", nil, "OTHER", "Native boot receipt differs"},
-		{"another canonical boot", func(r, _ *omap.Map) { r.Set("canonical_sha256", strings.Repeat("0", 64)) }, "FUSIONCONF01", "Native boot receipt differs"},
-		{"a stale check", func(_, c *omap.Map) { c.Set("dtbo_b.bin", strings.Repeat("0", 64)) }, "FUSIONCONF01", "Native boot backup differs"},
-		{"an unknown backup", func(r, _ *omap.Map) { r.Value("files").(*omap.Map).Set("super_a", "x") }, "FUSIONCONF01", "Native boot backup differs"},
-		{"another plan", func(r, _ *omap.Map) { r.Value("planned").(*omap.Map).Set("init_boot", strings.Repeat("0", 64)) }, "FUSIONCONF01", "Native boot plan differs"},
+		{"another canonical boot", func(r *NativeRecord, _ map[string]string) { r.CanonicalSHA256 = strings.Repeat("0", 64) }, "FUSIONCONF01", "Native boot receipt differs"},
+		{"a stale check", func(_ *NativeRecord, c map[string]string) { c["dtbo_b.bin"] = strings.Repeat("0", 64) }, "FUSIONCONF01", "Native boot backup differs"},
+		{"an unknown backup", func(r *NativeRecord, _ map[string]string) { r.Files["super_a"] = "x" }, "FUSIONCONF01", "Native boot backup differs"},
+		{"another plan", func(r *NativeRecord, _ map[string]string) { r.Planned["init_boot"] = strings.Repeat("0", 64) }, "FUSIONCONF01", "Native boot plan differs"},
+		{"no files", func(r *NativeRecord, _ map[string]string) { r.Files = nil }, "FUSIONCONF01", "'files'"},
 	} {
 		dir := t.TempDir()
 		canonicalPath := write(dir, c.mutate)
@@ -109,6 +110,36 @@ func TestNativeReceipt(t *testing.T) {
 		} else if err == nil || !strings.HasPrefix(err.Error(), c.want) {
 			t.Errorf("%s: %v", c.name, err)
 		}
+	}
+	// a receipt with a key it does not have, or a value of another type, is damaged
+	for _, text := range []string{`{"serial": "S", "android_slot": "a", "files": {}, "planned": {}, "write_started": true, "extra": 1}`,
+		`{"serial": "S", "android_slot": "a", "files": {"boot_a": 5}, "planned": {}, "write_started": true}`} {
+		dir := filepath.Join(t.TempDir(), "backup")
+		os.MkdirAll(dir, 0o700)
+		os.WriteFile(filepath.Join(dir, "native-before.json"), []byte(text), 0o600)
+		if _, err := NativeReceipt(dir, "S", "a", canonicalPath); err == nil || !strings.Contains(err.Error(), "damaged") {
+			t.Errorf("%s: %v", text, err)
+		}
+	}
+}
+
+// The receipts are written as indented JSON with a final newline, the format they always had.
+func TestWriteReceipt(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "checksums.json")
+	if err := writeReceipt(path, map[string]string{"b.bin": "2", "a.bin": "1"}, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeReceipt(path, &restoreRecord{Serial: "S", Slot: "a", Rows: []restoreRow{}, Started: true,
+		Complete: txn.Ref(false), Worker: "w"}, true); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(path)
+	want := "{\n  \"serial\": \"S\",\n  \"slot\": \"a\",\n  \"rows\": [],\n  \"started\": true,\n  \"complete\": false,\n  \"worker\": \"w\"\n}\n"
+	if string(data) != want {
+		t.Errorf("%q\nwant %q", data, want)
+	}
+	if _, err := os.Stat(strings.TrimSuffix(path, ".json") + ".new"); !os.IsNotExist(err) {
+		t.Errorf("the temporary file is left: %v", err)
 	}
 }
 

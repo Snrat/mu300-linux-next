@@ -22,7 +22,6 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/evidence"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/gpt"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/removal"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/sh"
@@ -614,11 +613,10 @@ func (u *uninstaller) arm(device probe.Device) error {
 			if err != nil {
 				return nil, err
 			}
-			planned, _ := record.Value("planned").(*omap.Map)
-			if planned == nil {
+			if record.Planned == nil {
 				return nil, fault.MissingKey("planned")
 			}
-			meta.BootSHA256, _ = planned.Value("boot").(string)
+			meta.BootSHA256 = record.Planned["boot"]
 		} else if _, err := u.shell(script, noTimeout); err != nil {
 			return nil, err
 		}
@@ -653,10 +651,10 @@ func (u *uninstaller) retryNativeRemoval(device probe.Device) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if previous == nil || previous.Value("committed") != true {
+	if previous == nil || !previous.committed() {
 		return false, fault.New(fault.Recovery, "Native uninstall write is not verified / 原生卸载启动写入未校验，不能重新准备")
 	}
-	planned, _ := previous.Value("planned").(*omap.Map)
+	planned := previous.Planned
 	if planned == nil {
 		return false, fault.MissingKey("planned")
 	}
@@ -684,12 +682,12 @@ func (u *uninstaller) retryNativeRemoval(device probe.Device) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		if actual == "" || actual != planned.Value(name) {
+		if actual == "" || actual != planned[name] {
 			return false, fault.New(fault.Recovery, "%s", "Pending native uninstall container changed / 待执行原生卸载启动分区已变化: "+name)
 		}
 	}
 	u.resumeGrowth, u.meta.Recheck = false, false
-	u.meta.RetryLinuxSHA256, _ = planned.Value("boot").(string)
+	u.meta.RetryLinuxSHA256 = planned["boot"]
 	u.meta.WaitBootID = device.BootID
 	delete(r.Effects, "uninstall-arm")
 	if err := u.ctx.Store.Save(r); err != nil {
@@ -861,11 +859,10 @@ func (u *uninstaller) recoverArm() (*txn.Effect, error) {
 			return nil, err
 		}
 		if receipt != nil {
-			planned, _ := receipt.Value("planned").(*omap.Map)
-			if planned == nil {
+			if receipt.Planned == nil {
 				return nil, fault.MissingKey("planned")
 			}
-			u.meta.BootSHA256, _ = planned.Value("boot").(string)
+			u.meta.BootSHA256 = receipt.Planned["boot"]
 		}
 	}
 	bootSHA := u.meta.BootSHA256

@@ -2,12 +2,10 @@ package service
 
 import (
 	"bytes"
-	"encoding/json"
 	"fmt"
 	"os"
 	"regexp"
 	"strings"
-	"unicode/utf16"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/canon"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/decimal"
@@ -23,29 +21,6 @@ func (a *Android) savePreparation(prep *txn.Preparation) error {
 	}
 	a.ctx.Record.Prepared = prep
 	return a.ctx.Store.Save(a.ctx.Record)
-}
-
-// pythonIndent is json.dumps(VALUE, indent=2): the ASCII-only text the installer writes its transactions as.
-func pythonIndent(value any) ([]byte, error) {
-	var b bytes.Buffer
-	e := json.NewEncoder(&b)
-	e.SetEscapeHTML(false)
-	e.SetIndent("", "  ")
-	if err := e.Encode(value); err != nil {
-		return nil, err
-	}
-	var out strings.Builder
-	for _, r := range strings.TrimSuffix(b.String(), "\n") {
-		if r < 0x80 {
-			out.WriteRune(r)
-			continue
-		}
-		for _, unit := range utf16.Encode([]rune{r}) {
-			fmt.Fprintf(&out, `\u%04x`, unit)
-		}
-	}
-	out.WriteString("\n")
-	return []byte(out.String()), nil
 }
 
 var hex64 = regexp.MustCompile(`^[a-f0-9]{64}$`)
