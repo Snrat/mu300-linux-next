@@ -85,6 +85,8 @@ type window struct {
 	overlay int // the dialog overlay's input tag
 	focused string
 	closing bool
+	shown   gui.Screen // the page of the last frame
+	titled  gui.Lang   // the language of the window's title
 }
 
 type boundEditor struct {
@@ -95,6 +97,7 @@ type boundEditor struct {
 // Run opens the installer's window over MODEL and runs it until it closes; INSTANCE (may be nil) brings it
 // to the front when the installer is started again. It returns the process's exit code.
 func Run(m *gui.Model, instance *gui.Instance) int {
+	app.ID = gui.WindowClass // the window's class, by which a second start finds it on Windows
 	w := new(app.Window)
 	w.Option(app.Title(m.Lang.T("app.title")), app.Size(unit.Dp(1040), unit.Dp(760)),
 		app.MinSize(unit.Dp(760), unit.Dp(560)))
@@ -148,6 +151,10 @@ func (u *window) loop() {
 
 func (u *window) frame(gtx C) {
 	m := u.m
+	if u.titled != m.Lang && u.w != nil {
+		u.titled = m.Lang
+		u.w.Option(app.Title(m.Lang.T("app.title")))
+	}
 	if m.Clipboard != "" {
 		gtx.Execute(clipboard.WriteCmd{Type: "application/text", Data: io.NopCloser(strings.NewReader(m.Clipboard))})
 		m.Clipboard = ""
@@ -211,6 +218,7 @@ func (u *window) local(gtx C, id, label string, enabled bool, do func()) D {
 }
 
 func (u *window) styled(gtx C, c *widget.Clickable, label string, style int) D {
+	gtx.Constraints.Min.X = 0
 	b := material.Button(u.th, c, label)
 	b.TextSize = unit.Sp(14)
 	b.Inset = layout.Inset{Top: unit.Dp(8), Bottom: unit.Dp(8), Left: unit.Dp(14), Right: unit.Dp(14)}
@@ -220,6 +228,9 @@ func (u *window) styled(gtx C, c *widget.Clickable, label string, style int) D {
 		b.Background, b.Color = color.NRGBA{R: 0xe6, G: 0xea, B: 0xef, A: 0xff}, colorText
 	case danger:
 		b.Background = colorDanger
+	}
+	if !gtx.Enabled() {
+		b.Background, b.Color = color.NRGBA{R: 0xf0, G: 0xf2, B: 0xf4, A: 0xff}, color.NRGBA{R: 0xa8, G: 0xae, B: 0xb4, A: 0xff}
 	}
 	return b.Layout(gtx)
 }
@@ -244,12 +255,14 @@ func (u *window) field(gtx C, id string, target *string, label string, mask bool
 	if u.m.Busy > 0 && u.m.Dialog() == "" {
 		gtx = gtx.Disabled()
 	}
+	gtx.Constraints.Min.X = gtx.Constraints.Max.X
 	d := layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx C) D { return u.caption(gtx, label, colorMuted) }),
 		layout.Rigid(layout.Spacer{Height: unit.Dp(4)}.Layout),
 		layout.Rigid(func(gtx C) D {
 			return widget.Border{Color: colorBorder, CornerRadius: unit.Dp(6), Width: unit.Dp(1)}.Layout(gtx, func(gtx C) D {
 				return layout.UniformInset(unit.Dp(8)).Layout(gtx, func(gtx C) D {
+					gtx.Constraints.Min.X = gtx.Constraints.Max.X
 					e := material.Editor(u.th, &b.ed, "")
 					e.TextSize = unit.Sp(14)
 					return e.Layout(gtx)
@@ -328,8 +341,12 @@ func (u *window) box(gtx C, bg, border color.NRGBA, w layout.Widget) D {
 	return layout.Stack{}.Layout(gtx,
 		layout.Expanded(func(gtx C) D { return fill(gtx, bg, gtx.Dp(8)) }),
 		layout.Stacked(func(gtx C) D {
+			gtx.Constraints.Min.X = gtx.Constraints.Max.X
 			return widget.Border{Color: border, CornerRadius: unit.Dp(8), Width: unit.Dp(1)}.Layout(gtx, func(gtx C) D {
-				return layout.UniformInset(unit.Dp(14)).Layout(gtx, w)
+				return layout.UniformInset(unit.Dp(14)).Layout(gtx, func(gtx C) D {
+					gtx.Constraints.Min.X = gtx.Constraints.Max.X
+					return w(gtx)
+				})
 			})
 		}),
 	)
@@ -403,7 +420,7 @@ func (u *window) banner(gtx C) D {
 	m := u.m
 	b := m.Banner
 	if m.Closing {
-		b = &gui.Banner{Kind: "warning", Text: m.Lang.T("close.waiting")}
+		b = &gui.Banner{Kind: "warning", Key: "close.waiting"}
 	}
 	if b == nil {
 		return D{}
@@ -413,7 +430,7 @@ func (u *window) banner(gtx C) D {
 		fg := map[string]color.NRGBA{"error": colorDanger, "warning": colorWarning, "info": colorAccent, "success": colorSuccess}[b.Kind]
 		return u.box(gtx, colorTint[b.Kind], fg, func(gtx C) D {
 			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-				layout.Flexed(1, func(gtx C) D { return u.label(gtx, 14, b.Text, fg, font.Medium) }),
+				layout.Flexed(1, func(gtx C) D { return u.label(gtx, 14, b.In(m.Lang), fg, font.Medium) }),
 				layout.Rigid(func(gtx C) D {
 					if m.Closing {
 						return D{}
@@ -429,6 +446,9 @@ func (u *window) banner(gtx C) D {
 
 // content is the page, centred, scrolling.
 func (u *window) content(gtx C) D {
+	if u.m.Screen != u.shown {
+		u.shown, u.page.Position = u.m.Screen, layout.Position{}
+	}
 	items := u.pageItems()
 	return layout.Inset{Top: unit.Dp(14), Left: unit.Dp(20), Right: unit.Dp(8)}.Layout(gtx, func(gtx C) D {
 		list := material.List(u.th, &u.page)
@@ -490,6 +510,7 @@ func (u *window) dialog(gtx C) {
 // RunError shows MESSAGE in a window until it is closed: a start that cannot open the engine. It returns
 // the command line's failure code.
 func RunError(lang gui.Lang, message string) int {
+	app.ID = gui.WindowClass
 	w := new(app.Window)
 	w.Option(app.Title(lang.T("app.title")), app.Size(unit.Dp(640), unit.Dp(320)))
 	u := newWindow(w, gui.NewModel(nil, lang, gui.Config{}))

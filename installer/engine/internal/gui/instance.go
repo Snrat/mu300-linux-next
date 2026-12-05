@@ -1,14 +1,9 @@
 package gui
 
 import (
-	"bufio"
 	"errors"
-	"net"
 	"os"
-	"path/filepath"
-	"strings"
 	"sync"
-	"time"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/lock"
 )
@@ -17,21 +12,24 @@ import (
 // to the front.
 var ErrRunning = errors.New("the installer is already running")
 
-const (
-	instanceIdentity = "fusion-installer-gui"
-	instanceSocket   = "fusion-installer.sock"
-)
+// WindowClass is the installer window's class (Gio's app.ID): on Windows a second start finds the running
+// installer's window by it.
+const WindowClass = "MU300.Fusion.Installer"
 
-// Instance is this process's claim to be the user's only graphical installer: an OS lock (released by the
-// kernel when the process ends) and a local socket on which a later start asks for the window.
+const instanceIdentity = "fusion-installer-gui"
+
+// Instance is this process's claim to be the user's only graphical installer: an OS lock in the user's
+// application folder, which the kernel releases when the process ends. Outside Windows it also listens on a
+// local socket on which a later start asks for the window (instance_unix.go); on Windows the later start
+// raises the window itself (instance_windows.go).
 type Instance struct {
-	lock *lock.Lock
-	ln   net.Listener
-	once sync.Once
+	lock   *lock.Lock
+	listen listener
+	once   sync.Once
 }
 
 // Claim makes this process the graphical installer of DIR (the user's application folder). When another
-// process holds the claim, it is told to raise its window and Claim returns ErrRunning.
+// process holds the claim, its window is brought to the front and Claim returns ErrRunning.
 func Claim(dir string) (*Instance, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
@@ -43,52 +41,22 @@ func Claim(dir string) (*Instance, error) {
 		}
 		return nil, ErrRunning
 	}
-	path := filepath.Join(dir, instanceSocket)
-	// a socket left by a process that ended is stale: the lock proves no installer listens on it
-	os.Remove(path)
-	ln, err := net.Listen("unix", path)
-	if err != nil {
+	i := &Instance{lock: held}
+	if i.listen, err = listen(dir); err != nil {
 		held.Release()
 		return nil, err
 	}
-	return &Instance{lock: held, ln: ln}, nil
+	return i, nil
 }
 
-// Serve calls RAISE for every later start until Close; it returns when the listener closes.
-func (i *Instance) Serve(raise func()) {
-	for {
-		c, err := i.ln.Accept()
-		if err != nil {
-			return
-		}
-		go func() {
-			defer c.Close()
-			c.SetDeadline(time.Now().Add(2 * time.Second))
-			line, _ := bufio.NewReader(c).ReadString('\n')
-			if strings.TrimSpace(line) == "raise" {
-				raise()
-			}
-		}()
-	}
-}
+// Serve calls RAISE for every later start that asks over the socket, until Close (on Windows the later
+// start raises the window itself and Serve returns at once).
+func (i *Instance) Serve(raise func()) { i.listen.serve(raise) }
 
 // Close gives the claim up.
 func (i *Instance) Close() {
 	i.once.Do(func() {
-		i.ln.Close()
+		i.listen.close()
 		i.lock.Release()
 	})
-}
-
-// Raise asks the installer that holds DIR's claim to bring its window to the front.
-func Raise(dir string) error {
-	allowForeground()
-	c, err := net.DialTimeout("unix", filepath.Join(dir, instanceSocket), 2*time.Second)
-	if err != nil {
-		return err
-	}
-	defer c.Close()
-	c.SetDeadline(time.Now().Add(2 * time.Second))
-	_, err = c.Write([]byte("raise\n"))
-	return err
 }

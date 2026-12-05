@@ -33,10 +33,22 @@ const (
 	ScreenRecords  Screen = "records"
 )
 
-// Banner is the message line under the header: Kind "error", "warning", "info" or "success".
+// Banner is the message line under the header: Kind "error", "warning", "info" or "success". A message
+// of the installer itself keeps its text's key, so it follows a change of language; an engine message is
+// its Text.
 type Banner struct {
 	Kind string
 	Text string
+	Key  string
+	Args []any
+}
+
+// In is the banner's text in LANG.
+func (b *Banner) In(lang Lang) string {
+	if b.Key != "" {
+		return lang.T(b.Key, b.Args...)
+	}
+	return b.Text
 }
 
 // Transfer is the running transfer's progress.
@@ -261,7 +273,7 @@ func (m *Model) fail(err error) {
 }
 
 func (m *Model) Say(kind, key string, args ...any) {
-	m.Banner = &Banner{Kind: kind, Text: m.Lang.T(key, args...)}
+	m.Banner = &Banner{Kind: kind, Text: m.Lang.T(key, args...), Key: key, Args: args}
 }
 
 // refusal is a refusal of the installer itself (the command line's driverError): nothing was written.
@@ -828,7 +840,7 @@ func (m *Model) event(kind string, data any) {
 			case "usb_ready":
 				kind = "success"
 			}
-			m.Banner = &Banner{Kind: kind, Text: text}
+			m.Banner = &Banner{Kind: kind, Text: text, Key: key}
 			m.log(text)
 		}
 	}

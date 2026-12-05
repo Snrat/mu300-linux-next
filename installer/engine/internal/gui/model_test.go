@@ -843,9 +843,19 @@ func TestLanguageSwitchAndSystemLocales(t *testing.T) {
 	if h.m.Title() != "What would you like to do?" {
 		t.Fatalf("title %q", h.m.Title())
 	}
+	if got := h.m.Banner.In(h.m.Lang); got != "Device list refreshed" {
+		t.Fatalf("banner %q", got)
+	}
 	h.act("lang")
 	if h.m.Title() != "你想做什么？" || h.m.Lang != Chinese {
 		t.Fatalf("title %q", h.m.Title())
+	}
+	if got := h.m.Banner.In(h.m.Lang); got != "设备列表已刷新" {
+		t.Fatalf("the installer's own message follows the language: %q", got)
+	}
+	engine := &Banner{Kind: "error", Text: "Incompatible package / 安装包不兼容"}
+	if engine.In(English) != engine.Text {
+		t.Fatal("an engine message stays as the engine wrote it")
 	}
 	for locale, want := range map[string]Lang{"zh-CN": Chinese, "zh_TW.UTF-8": Chinese, "en-US": English, "de_DE": English, "": English} {
 		if got := languageOf(locale); got != want {
