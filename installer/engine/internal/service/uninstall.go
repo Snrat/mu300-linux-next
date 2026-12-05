@@ -27,11 +27,17 @@ func (s *Service) planUninstall(req PlanRequest, device probe.Device, client *ad
 	serial := device.Serial
 	cid := device.CID
 	expected := s.uninstallReset
+	asked := s.uninstallQuestions
+	answers := map[string]string{"erase_systems": req.SystemsToken}
 	prepared, err := removal.Prepare(removal.Request{Client: client, Device: device, Package: *s.Package,
 		Recovery: func() (func(), error) { return s.lockDevices(serial, cid) },
 		Notice:   func(code string) { s.Emit("notice", map[string]any{"code": code}, nil) },
 		Authorize: func(fingerprint string) bool {
 			return expected != nil && req.ResetToken == expected.token && fingerprint == expected.fingerprint
+		},
+		Confirmed: func(kind, fingerprint string) bool {
+			prompt, ok := asked[kind]
+			return ok && answers[kind] != "" && answers[kind] == prompt.token && fingerprint == prompt.fingerprint
 		}})
 	if unavailable, ok := removal.IsPreservationUnavailable(err); ok {
 		token := urlsafeToken(24)
@@ -39,10 +45,20 @@ func (s *Service) planUninstall(req PlanRequest, device probe.Device, client *ad
 		return &Planned{Confirm: &Confirmation{Kind: "format_android", Reason: unavailable.Reason, Token: token,
 			Model: device.Model, SerialHint: serialHint(serial)}}, nil
 	}
+	if question, ok := removal.IsNeedsConfirmation(err); ok {
+		// each question's token is kept until the plan is saved: the next question asks for its own
+		token := urlsafeToken(24)
+		if s.uninstallQuestions == nil {
+			s.uninstallQuestions = map[string]resetPrompt{}
+		}
+		s.uninstallQuestions[question.Kind] = resetPrompt{token, question.Fingerprint}
+		return &Planned{Confirm: &Confirmation{Kind: question.Kind, Token: token, Systems: question.Systems,
+			Model: device.Model, SerialHint: serialHint(serial)}}, nil
+	}
 	if err != nil {
 		return nil, err
 	}
-	s.uninstallReset = nil
+	s.uninstallReset, s.uninstallQuestions = nil, nil
 	record, err := s.Store.Create(*s.Package, *device, choices, prepared.Plan)
 	if err != nil {
 		return nil, err

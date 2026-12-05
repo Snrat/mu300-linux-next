@@ -251,6 +251,54 @@ func TestModelMismatchNeedsTypedYes(t *testing.T) {
 	}
 }
 
+// A removal whose root holds systems other than OpenWrt lists them and needs a typed ERASE; the question's
+// token goes back with the same plan request (INSTALLER-MIGRATION 7.6).
+func TestRemovalErasesSystemsOnlyWithTypedErase(t *testing.T) {
+	f := newFake()
+	systems := []txn.SystemProof{{Directory: "/openwrt", Name: "OpenWrt", ID: "openwrt", Version: "25.12.6"},
+		{Directory: "/ubuntu", Name: "Ubuntu", ID: "ubuntu", Version: "24.04"}}
+	removal := planRecord("rec1", "uninstall", &txn.Plan{Method: "uninstall"})
+	f.planned = []*service.Planned{{Confirm: &service.Confirmation{Kind: "erase_systems", Token: "sys", Systems: systems,
+		SerialHint: "1234"}}, {Record: removal}}
+	h := newHarness(t, f)
+	h.act("purpose:uninstall")
+	h.act("plan")
+	if h.m.Dialog() != "systems" || len(h.m.SystemsPrompt.Systems) != 2 {
+		t.Fatalf("dialog %q", h.m.Dialog())
+	}
+	h.cannot("systems-accept", "plan", "back", "home")
+	for _, typed := range []string{"erase", "yes", "ERASE!"} {
+		h.m.SystemsTyped = typed
+		h.cannot("systems-accept")
+	}
+	h.m.SystemsTyped = "ERASE"
+	h.act("systems-accept")
+	if len(f.planReqs) != 2 || f.planReqs[1].SystemsToken != "sys" || f.planReqs[0].SystemsToken != "" {
+		t.Fatalf("plan requests %+v", f.planReqs)
+	}
+	h.screen(ScreenPlan)
+
+	// declined: nothing planned, nothing written
+	f.planned = []*service.Planned{{Confirm: &service.Confirmation{Kind: "erase_systems", Token: "sys", Systems: systems}}}
+	h.act("back")
+	h.act("plan")
+	h.act("systems-cancel")
+	h.banner("info", "nothing was written")
+	if h.m.Dialog() != "" || len(f.planReqs) != 3 {
+		t.Fatalf("dialog %q, plans %d", h.m.Dialog(), len(f.planReqs))
+	}
+
+	// the question asked again after its answer is a refusal, never a loop
+	f.planned = []*service.Planned{{Confirm: &service.Confirmation{Kind: "erase_systems", Token: "sys", Systems: systems}},
+		{Confirm: &service.Confirmation{Kind: "erase_systems", Token: "sys2", Systems: systems}}}
+	h.act("plan")
+	h.m.SystemsTyped = "ERASE"
+	h.act("systems-accept")
+	if h.m.Dialog() != "" || len(f.planReqs) != 5 {
+		t.Fatalf("dialog %q, plans %d", h.m.Dialog(), len(f.planReqs))
+	}
+}
+
 func TestMainEntriesNeverFormatAndroid(t *testing.T) {
 	f := newFake()
 	f.planned = []*service.Planned{{Confirm: &service.Confirmation{Kind: "format_android", Reason: "encrypted userdata"}}}

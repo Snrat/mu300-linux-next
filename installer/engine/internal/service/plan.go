@@ -198,6 +198,7 @@ func (s *Service) planCommand(params map[string]any) (any, error) {
 		ResetConfirmed: params["reset_confirmation"] == "yes"}
 	req.ModelToken, _ = params["model_token"].(string)
 	req.ResetToken, _ = params["reset_token"].(string)
+	req.SystemsToken, _ = params["systems_token"].(string)
 	if req.HotspotKey, err = hotspotKeyParam(params); err != nil {
 		return nil, err
 	}

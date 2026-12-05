@@ -210,14 +210,32 @@ def native_container(name, size):
 def linux_boot(mode):
     """The Linux boot an installation leaves in the other slot, as a temporary boot reads it: a 64 MiB boot v4
     whose command line is loglevel=5, its ramdisk the stock archive followed by the desktop segment (the
-    desktop init, which sources the storage library, and the root MODE)."""
+    desktop init, which sources the storage library, and the root MODE). MODE "upstream" is upstream MU300's
+    segment instead (its init with is_mu300root() and find_root_offset(), the device's boot-control records,
+    no root mode); "part+upstream-init" a desktop segment whose init keeps upstream's two functions and
+    which has the boot-control records, as this project's real boots do (INSTALLER-MIGRATION 6.3)."""
     g = generator()
-    init = chr(10).join(['#!/bin/sh', '# conformance stand-in for the desktop init',
-                         '. /etc/mu300-desktop-storage.sh', 'DESKTOP_MODE=$(cat /etc/mu300-desktop-root-mode)',
-                         'exec /sbin/init', ''])
-    ram = g['BOOT']['overlay']({'init': (b'android init' + bytes([10]), 0o100755)}) + g['BOOT']['overlay']({
-        'init': (init.encode(), 0o100755), 'etc/mu300-desktop-root-mode': ((mode + chr(10)).encode(), 0o100644),
-        'etc/mu300-desktop-storage.sh': (b'desktop_storage_start() { :; }' + bytes([10]), 0o100644)})
+    nl = chr(10)
+    functions = ['is_mu300root() { :; }', 'find_root_offset() { :; }']
+    records = {'etc/misc-bc-slot-a.bin': (b'BCAB-a' + bytes(26), 0o100644),
+               'etc/misc-bc-slot-b.bin': (b'BCAB-b' + bytes(26), 0o100644)}
+    if mode == 'upstream':
+        init = nl.join(['#!/bin/sh', '# conformance stand-in for upstream MU300 init', *functions,
+                        'exec /sbin/init', ''])
+        segment = {'init': (init.encode(), 0o100755), 'etc/mu300-device': (b'mu300' + bytes([10]), 0o100644),
+                   **records}
+    else:
+        extra = []
+        if mode == 'part+upstream-init':
+            mode, extra = 'part', functions
+        init = nl.join(['#!/bin/sh', '# conformance stand-in for the desktop init', *extra,
+                        '. /etc/mu300-desktop-storage.sh', 'DESKTOP_MODE=$(cat /etc/mu300-desktop-root-mode)',
+                        'exec /sbin/init', ''])
+        segment = {'init': (init.encode(), 0o100755), 'etc/mu300-desktop-root-mode': ((mode + nl).encode(), 0o100644),
+                   'etc/mu300-desktop-storage.sh': (b'desktop_storage_start() { :; }' + bytes([10]), 0o100644)}
+        if extra:
+            segment.update(records)
+    ram = g['BOOT']['overlay']({'init': (b'android init' + bytes([10]), 0o100755)}) + g['BOOT']['overlay'](segment)
     return g['android_v4'](64 << 20, g['xorshift'](32, 20000), ram, cmdline=b'loglevel=5')
 
 
@@ -805,20 +823,26 @@ else:
 """
 
 
-def openwrt_root(path, blocks, serial):
+def openwrt_root(path, blocks, serial, extra=None, links=None):
     """The installed system's ext4 in the root partition PATH: BLOCKS of 4 KiB, made by mke2fs from the markers a
-    removal proves (install_evidence.inspect_installation), with fixed identity and times."""
+    removal proves (install_evidence.inspect_installation), with fixed identity and times. EXTRA files (path to
+    text, replacing a marker's) and symlinks LINKS (path to target) are added, e.g. another system."""
     import subprocess
     import tempfile
     nl = chr(10)
     files = {'openwrt/etc/mu300/desktop-mode': 'part' + nl, '.mu300/boot-os': 'openwrt' + nl,
-             'openwrt/etc/openwrt_release': "DISTRIB_ID='OpenWrt'" + nl + "DISTRIB_RELEASE='25.12.6'" + nl}
+             'openwrt/etc/openwrt_release': "DISTRIB_ID='OpenWrt'" + nl + "DISTRIB_RELEASE='25.12.6'" + nl,
+             **(extra or {})}
     with tempfile.TemporaryDirectory() as temp:
         tree = Path(temp)
         for name, text in files.items():
             write(tree / name, text)
+        for name, target in (links or {}).items():
+            (tree / name).parent.mkdir(parents=True, exist_ok=True)
+            os.symlink(target, tree / name)
         for item in sorted(tree.rglob('*'), reverse=True) + [tree]:
-            os.utime(item, (1796169600, 1796169600))
+            # a symlink's own times: its target may be outside the tree (an absolute path on this host)
+            os.utime(item, (1796169600, 1796169600), follow_symlinks=False)
         mke2fs = shutil.which('mke2fs') or shutil.which('mke2fs', path='/usr/sbin:/sbin') or 'mke2fs'
         subprocess.run([mke2fs, '-q', '-F', '-t', 'ext4', '-b', '4096', '-U', str(guid(serial + '/openwrt-fs')),
                         '-E', 'hash_seed=' + str(guid(serial + '/openwrt-hash')) +
@@ -1020,7 +1044,8 @@ def build(directory, spec):
         number, (_, _, size) = installed_root
         node = f'mmcblk0p{number}'
         if spec.get('root_fs'):
-            openwrt_root(block / node, spec.get('root_blocks', size * SECTOR // 4096), serial)
+            openwrt_root(block / node, spec.get('root_blocks', size * SECTOR // 4096), serial,
+                         spec.get('root_files'), spec.get('root_links'))
         (sysdisk / node / 'holders').mkdir(parents=True, exist_ok=True)
         write(sysdisk / node / 'dev', f'259:{number}' + chr(10))
         write(root / 'proc/self/mountinfo', '30 1 253:45 / /data rw,nosuid,nodev - f2fs /dev/block/dm-45 rw' + chr(10))

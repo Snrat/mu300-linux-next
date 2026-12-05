@@ -426,6 +426,46 @@ U30 Air 上已实测（REFACTOR-RECONCILE、FUSION-HANDOFF）。Fusion 自己仍
   4. 盘上找不到容器，而另一槽的启动分区不是原厂 Android（C8，根在内存）。
 - 2026-12-05 用户决定：第三方专用的确认词是 `MIGRATE`、答案变量 `FUSION_ANS_MIGRATE`（7.3）；Magisk 模块建 `remove` 标记，由 Magisk 下次启动时删除（7.4）。
 
+### 7.6 G9b 的实现细则（2026-12-05）
+
+识别和证明都放在卸载计划里（`removal.Prepare`、`evidence.Installation`），只读。迁移就是“按来源证明后卸载，
+再全新安装”（7.4）；TF、userdata 镜像两条新路线和 Android 侧残留的清理属于 G9c。分三小步：
+
+**G9b-1 来源分类与系统清单。**
+- 分类只看另一槽 boot 的 ramdisk 文件（6.3 的发现）：
+  - 原生维护镜像：A（不变）；
+  - 有 `etc/mu300-desktop-root-mode`：A，按“桌面”规则核对，不再因为 init 里有上游的两个函数而走上游分支；
+  - 否则有 `etc/misc-bc-slot-a.bin` 或 `etc/misc-bc-slot-b.bin`，且 init 同时有 `is_mu300root()`、`find_root_offset()`：B；
+  - 其余拒绝（G9b-2 起交给第三方通用证明）。裸区域只接受 B（A3 的 boot 是上游式的，也是 B）。
+- 系统清单：容器根本身和根下每个目录（`lost+found` 除外）里，有 `etc/os-release` 或 `etc/openwrt_release` 的算一个系统。
+  读 os-release 的 `NAME`、`ID`、`VERSION_ID`；它常是符号链接（`../usr/lib/os-release`），只在这个系统目录之内解析，
+  最多 8 次。没有 os-release 时用 openwrt_release 的 `DISTRIB_ID`、`DISTRIB_RELEASE`。`ID` 为 `openwrt`
+  或 `DISTRIB_ID` 为 `OpenWrt` 的才算 OpenWrt。
+- B 的 `.mu300/boot-os` 可以是 `ubuntu`（B5），它必须是清单里的一个系统。
+- 证明记录加 `source`（`fusion` 或 `upstream`，G9b-2 加 `third-party`）和 `systems`（目录、名称、ID、版本、所读文件的 SHA-256）。
+- 清单里有 OpenWrt 以外的系统时，计划先要确认 `erase_systems`：确认页列出每个系统，要求输入 `ERASE`；
+  命令行的答案变量是 `FUSION_ANS_ERASE_SYSTEMS`，协议参数是 `systems_token`。令牌绑定设备、两份 GPT 和安装证明。
+
+**G9b-2 第三方通用识别。**
+- 候选（方式为卸载、GPT 里没有 `mu300root`/`e5root` 时）：两个上游起点处任何标签的 ext4（只在 GPT 空隙里读），
+  以及 userdata 之后的每个 GPT 条目里的 ext4。多于一个就拒绝。
+- 标签恰为 `mu300root` 照 A/B 走；以 `mu300root`、`mu300sd`、`e5root` 开头但不相等的拒绝；其余是 C 的候选。
+- C 的 boot：另一槽 boot（UMS9632 看 init_boot）生效的 `init` 是脚本（`#!` 开头），不是 Android 的 ELF；
+  且 `init` 里出现容器的 ext4 标签（标签为空就拒绝），用它把 boot 和容器对上。
+- C 的容器：裸区域照上游几何规则、大小等于文件系统；GPT 条目的类型是 Linux 文件系统、范围等于文件系统；
+  每个系统都要有 `etc/os-release`，至少一个系统。标签和标记目录（`.mu300/`、`.openf50/` 等）记进证明。
+- 确认 `migrate_third_party`：确认页写位置、范围、偏移、全部系统和“旧配置不保留”，要求输入 `MIGRATE`
+  （`FUSION_ANS_MIGRATE`，协议参数 `migrate_token`）。三个确认的顺序是 `MIGRATE` → 系统的 `ERASE` → 清 Android 的 `ERASE`。
+- 执行沿用现有卸载事务（裸区域版本 4、GPT 删条目），运行前的复核按记录里的 `source` 分别检查。
+
+**G9b-3 四种说不清的情况。**
+- B、C：只读比较两槽 `trustos`、`vbmeta` 的 SHA-256，不同就拒绝（A 由本项目安装器同步过，不查）；
+- 裸区域和 C：存储逻辑块不是 512 字节就拒绝（UFS 4K 上的区域，C5）；
+- 找不到容器，而另一槽 boot（或 init_boot）生效的 `init` 是脚本：拒绝并说明“根在内存或原厂分区里”（C6、C8）；
+  是 Android 的 ELF 时照旧报“没有安装”。
+
+每一步都有 Go 单元测试和假设备场景；Python 参考没有这些行为，场景的差异逐条登记 D 规则。
+
 ## 8. 需要的样本（下载或采集前先问用户）
 
 R3 不需要这些样本（7.5）；只有以后要支持 C4、C5、C6、C8 时才需要。每份样本都只在本机分析，不进仓库；

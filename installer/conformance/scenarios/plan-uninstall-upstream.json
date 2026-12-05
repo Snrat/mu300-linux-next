@@ -1,0 +1,38 @@
+{
+  "mode": "--uninstall",
+  "comment": "An upstream MU300 installation in a GPT mu300root (B3): the Linux boot is upstream's (its init's two functions, the device's boot-control records, no root mode). Both implementations prove it from the same reads; the Go proof names its source upstream and lists the root's one system (INSTALLER-MIGRATION 7.6).",
+  "device": {
+    "profile": "u30air",
+    "layout": "installed-gap",
+    "linux_boot": "upstream",
+    "root_fs": true
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "uninstall"
+          }
+        }
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "go": {
+    "kind": "protocol"
+  }
+}

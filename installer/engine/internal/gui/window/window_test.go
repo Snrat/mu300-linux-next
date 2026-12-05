@@ -127,6 +127,12 @@ func TestEveryPageAndDialogLaysOut(t *testing.T) {
 	m.ModelPrompt = &service.Confirmation{Kind: "model_mismatch", Warning: &profile.Warning{ExpectedModels: []string{"U30 Pro"}}}
 	frame(t, "model dialog", m)
 	m.ModelPrompt = nil
+	m.SystemsPrompt = &service.Confirmation{Kind: "erase_systems", Systems: []txn.SystemProof{
+		{Directory: "/openwrt", Name: "OpenWrt", ID: "openwrt", Version: "25.12.6"},
+		{Directory: "/ubuntu", Name: "Ubuntu", ID: "ubuntu", Version: "24.04"}}}
+	m.SystemsTyped = "ERA"
+	frame(t, "systems dialog", m)
+	m.SystemsPrompt, m.SystemsTyped = nil, ""
 
 	backend.running = true
 	m.Screen, m.Following = gui.ScreenProgress, "rec-0123456789"

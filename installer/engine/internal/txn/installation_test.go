@@ -124,15 +124,28 @@ func TestInstallationParts(t *testing.T) {
 	}
 }
 
-// An installation proof writes its optional parts only when they are there, and a removal holding a proof
-// with an unknown key or a value of another type is a damaged record.
+// An installation proof writes its source and systems, and its optional parts only when they are there; a
+// removal holding a proof with an unknown key or a value of another type is a damaged record. Systems
+// other than OpenWrt are the ones a removal erases only with the user's ERASE.
 func TestInstallationProof(t *testing.T) {
-	proof := &InstallationProof{Version: 1, BootHeaderSHA256: "b", RamdiskSHA256: "r", SuperblockSHA256: "s",
-		Markers: map[string]string{"openwrt/etc/openwrt_release": "o", ".mu300/boot-os": "m"}}
-	want := `{"version":1,"boot_header_sha256":"b","ramdisk_sha256":"r","superblock_sha256":"s",` +
-		`"markers":{".mu300/boot-os":"m","openwrt/etc/openwrt_release":"o"}}`
+	proof := &InstallationProof{Version: 2, Source: "upstream", BootHeaderSHA256: "b", RamdiskSHA256: "r",
+		SuperblockSHA256: "s", Markers: map[string]string{"openwrt/etc/openwrt_release": "o", ".mu300/boot-os": "m"},
+		Systems: []SystemProof{{Directory: "/openwrt", Name: "OpenWrt", ID: "openwrt", Version: "25.12.6",
+			File: "etc/openwrt_release", SHA256: "o"}}}
+	want := `{"version":2,"source":"upstream","boot_header_sha256":"b","ramdisk_sha256":"r","superblock_sha256":"s",` +
+		`"markers":{".mu300/boot-os":"m","openwrt/etc/openwrt_release":"o"},"systems":[{"directory":"/openwrt",` +
+		`"name":"OpenWrt","id":"openwrt","version":"25.12.6","file":"etc/openwrt_release","sha256":"o"}]}`
 	if data, _ := json.Marshal(proof); string(data) != want {
 		t.Errorf("written %s\nwant    %s", data, want)
+	}
+	if others := proof.Others(); len(others) != 0 {
+		t.Errorf("others %v", others)
+	}
+	ubuntu := SystemProof{Directory: "/ubuntu", Name: "Ubuntu", ID: "ubuntu", Version: "24.04", File: "usr/lib/os-release", SHA256: "u"}
+	withUbuntu := *proof
+	withUbuntu.Systems = append(append([]SystemProof{}, proof.Systems...), ubuntu, SystemProof{Directory: "/", Name: "Other"})
+	if others := withUbuntu.Others(); len(others) != 2 || others[0] != ubuntu || others[1].Directory != "/" {
+		t.Errorf("others %v", others)
 	}
 	proof.Maintenance, proof.UpstreamOS, proof.RegionHeaderSHA256 = true, "openwrt-luci", "h"
 	if data, _ := json.Marshal(proof); !strings.HasSuffix(string(data), `"maintenance":true,"upstream_os":"openwrt-luci","region_header_sha256":"h"}`) {
@@ -151,8 +164,9 @@ func TestInstallationProof(t *testing.T) {
 		!back.Uninstall.InstallationEvidence.Maintenance {
 		t.Fatalf("loaded %v", err)
 	}
-	for _, evidence := range []map[string]any{{"version": 1, "markers": map[string]any{"a": 5}},
-		{"version": 1, "partition": "mmcblk0p76"}, {"version": "1"}} {
+	for _, evidence := range []map[string]any{{"version": 2, "markers": map[string]any{"a": 5}},
+		{"version": 2, "partition": "mmcblk0p76"}, {"version": "2"}, {"version": 2, "systems": []any{map[string]any{"os": "x"}}},
+		{"version": 2, "systems": "openwrt"}} {
 		m := written(t, s, r.ID)
 		m["uninstall"].(map[string]any)["installation_evidence"] = evidence
 		data, _ := json.Marshal(m)

@@ -148,7 +148,8 @@ func (in Installation) inspect(root Root) (*txn.InstallationProof, error) {
 	}
 	files := map[string][]byte{}
 	wanted := map[string]bool{"init": true, "etc/mu300-android-slot": true, "etc/mu300-desktop-root-mode": true,
-		"etc/mu300-desktop-identity": true, "etc/mu300-desktop-prepare": true}
+		"etc/mu300-desktop-identity": true, "etc/mu300-desktop-prepare": true, "etc/misc-bc-slot-a.bin": true,
+		"etc/misc-bc-slot-b.bin": true}
 	err = boot.RamdiskEntries(ram[:size], func(e boot.Entry) error {
 		if wanted[e.Name] {
 			if e.Mode&0o170000 != 0o100000 || len(e.Data) > 256<<10 {
@@ -164,11 +165,13 @@ func (in Installation) inspect(root Root) (*txn.InstallationProof, error) {
 	trim := func(b []byte) []byte { return bytes.Trim(b, " \t\n\r\v\f") }
 	init := files["init"]
 	upstream := false
+	source := "fusion"
 	type marker struct {
 		path     string
 		expected []byte // nil: any value
 	}
 	var paths []marker
+	present := func(name string) bool { _, ok := files[name]; return ok }
 	switch {
 	case info.Maintenance:
 		// a new removal backs up today's state; the old maintenance image identifies only the inactive boot
@@ -179,8 +182,11 @@ func (in Installation) inspect(root Root) (*txn.InstallationProof, error) {
 		}
 		paths = []marker{{"openwrt/etc/mu300/desktop-mode", []byte("part")}, {".mu300/boot-os", nil},
 			{"openwrt/etc/openwrt_release", nil}, {"openwrt/etc/mu300/platform", []byte("u30pro")}}
-	case bytes.Contains(init, []byte("is_mu300root()")) && bytes.Contains(init, []byte("find_root_offset()")):
-		upstream = true
+	case !present("etc/mu300-desktop-root-mode") && (present("etc/misc-bc-slot-a.bin") || present("etc/misc-bc-slot-b.bin")) &&
+		bytes.Contains(init, []byte("is_mu300root()")) && bytes.Contains(init, []byte("find_root_offset()")):
+		// upstream MU300's boot: its device segment without this project's root mode (INSTALLER-MIGRATION
+		// 7.6); this project's desktop boots keep upstream's two functions in their init (6.3)
+		upstream, source = true, "upstream"
 		paths = []marker{{".mu300/boot-os", nil}}
 	default:
 		// install-part boots keep their mode after a successful install; the root's markers tell them apart
@@ -271,7 +277,7 @@ func (in Installation) inspect(root Root) (*txn.InstallationProof, error) {
 		if m.path == ".mu300/boot-os" {
 			allowed := map[string]bool{"android": true, "openwrt": true}
 			if upstream {
-				allowed = map[string]bool{"openwrt": true, "openwrt-luci": true}
+				allowed = map[string]bool{"openwrt": true, "openwrt-luci": true, "ubuntu": true}
 			}
 			if !allowed[string(value)] {
 				return nil, fault.New(fault.Invalid, "MU300 boot selector is unsupported / MU300 启动选择标记不受支持")
@@ -282,8 +288,26 @@ func (in Installation) inspect(root Root) (*txn.InstallationProof, error) {
 	if fs.NeedsRecovery {
 		return in.replayJournal(root, region, node, disk, capacity, fs, read)
 	}
-	proof := &txn.InstallationProof{Version: 1, BootHeaderSHA256: info.HeaderSHA256, RamdiskSHA256: digest(ram[:size]),
-		SuperblockSHA256: digest(fs.Super), Markers: markers, Maintenance: info.Maintenance}
+	// every system the root holds is listed (its markers' blocks are read already); the booted one must be
+	// among them
+	systems, err := fs.Systems()
+	if err != nil {
+		return nil, err
+	}
+	booted := "/openwrt"
+	if upstream {
+		booted = "/" + os
+	}
+	listed := false
+	for _, s := range systems {
+		listed = listed || s.Directory == booted
+	}
+	if !listed {
+		return nil, fault.New(fault.Invalid, "The booted system has no identity / 启动的系统缺少身份信息: %s", booted)
+	}
+	proof := &txn.InstallationProof{Version: 2, Source: source, BootHeaderSHA256: info.HeaderSHA256,
+		RamdiskSHA256: digest(ram[:size]), SuperblockSHA256: digest(fs.Super), Markers: markers, Systems: systems,
+		Maintenance: info.Maintenance}
 	if upstream {
 		proof.UpstreamOS = os
 	}

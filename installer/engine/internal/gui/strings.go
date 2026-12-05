@@ -185,6 +185,12 @@ var zh = map[string]string{
 	"model.continue": "仍然使用此安装包",
 	"model.cancel":   "取消，设备未做改动",
 
+	"systems.title":    "卸载会删除下列系统",
+	"systems.desc":     "这个安装里有 OpenWrt 以外的系统。卸载会删除容器里的全部系统，其中的个人文件和设置不迁移。需要的内容请先用 SSH 自行备份。",
+	"systems.typed":    "输入大写 ERASE 删除这些系统",
+	"systems.continue": "删除这些系统并继续",
+	"systems.cancel":   "取消，设备未做改动",
+
 	"plan.review":           "确认安装计划",
 	"plan.review.uninstall": "确认卸载计划",
 	"plan.device":           "设备：%s（%s），Android 槽 %s",
@@ -578,6 +584,12 @@ var en = map[string]string{
 	"model.typed":    "Type lowercase yes to use this package anyway",
 	"model.continue": "Use this package anyway",
 	"model.cancel":   "Cancel; nothing was written",
+
+	"systems.title":    "Removal deletes these systems",
+	"systems.desc":     "This installation holds systems other than OpenWrt. Removing it deletes every system in its container; their personal files and settings are not migrated. Back up what you need over SSH first.",
+	"systems.typed":    "Type ERASE in capitals to delete these systems",
+	"systems.continue": "Delete these systems and continue",
+	"systems.cancel":   "Cancel; nothing was written",
 
 	"plan.review":           "Confirm the installation plan",
 	"plan.review.uninstall": "Confirm the removal plan",

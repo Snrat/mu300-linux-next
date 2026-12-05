@@ -148,9 +148,11 @@ func (e *Ext4) inode(number uint32) ([]byte, error) {
 const (
 	typeDirectory = 0o040000
 	typeRegular   = 0o100000
+	typeSymlink   = 0o120000
 )
 
-// contents is the data of a regular file or directory (KIND), at most LIMIT bytes and never empty.
+// contents is the data of a regular file, directory or symlink (KIND), at most LIMIT bytes and never
+// empty. A short symlink's target is the inode's own block map (a fast symlink).
 func (e *Ext4) contents(inode []byte, kind uint32, limit int64) ([]byte, error) {
 	if le16(inode, 0)&0o170000 != kind || le16(inode, 26) == 0 {
 		return nil, fault.New(fault.Invalid, "Installation evidence must use regular files and directories, without symlinks / 安装标记路径必须是普通目录和文件，不能是符号链接")
@@ -158,6 +160,9 @@ func (e *Ext4) contents(inode []byte, kind uint32, limit int64) ([]byte, error) 
 	size := int64(le32(inode, 4)) | int64(le32(inode, 108))<<32
 	if size <= 0 || size > limit {
 		return nil, fault.New(fault.Invalid, "Installation evidence file is empty or too large")
+	}
+	if kind == typeSymlink && size < 60 && le32(inode, 32)&(0x80000|0x10000000) == 0 && le32(inode, 28) == 0 {
+		return append([]byte(nil), inode[40:40+size]...), nil
 	}
 	count := (size + e.BlockSize - 1) / e.BlockSize
 	pointers := map[int64]uint64{}

@@ -160,12 +160,16 @@ func RegionLayout(first, last []byte, total, start, size int64) ([2][]byte, gpt.
 	return [2][]byte{a, b}, target, root, nil
 }
 
-// MarkerPaths are the upstream system's markers for its boot-os value OS.
+// MarkerPaths are the upstream system's markers for its boot-os value OS. Ubuntu's identity is its entry
+// among the proof's systems (INSTALLER-MIGRATION 7.6, B5).
 func MarkerPaths(os string) ([]string, error) {
-	if os != "openwrt" && os != "openwrt-luci" {
-		return nil, fault.New(fault.Recovery, "Unsupported upstream system / 不支持的上游系统身份")
+	switch os {
+	case "openwrt", "openwrt-luci":
+		return []string{".mu300/boot-os", os + "/etc/openwrt_release"}, nil
+	case "ubuntu":
+		return []string{".mu300/boot-os"}, nil
 	}
-	return []string{".mu300/boot-os", os + "/etc/openwrt_release"}, nil
+	return nil, fault.New(fault.Recovery, "Unsupported upstream system / 不支持的上游系统身份")
 }
 
 // IdleScript prints IDLE when no loop device is backed by DISK (upstream's normal root) and nothing holds it.

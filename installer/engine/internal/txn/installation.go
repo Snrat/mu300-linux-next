@@ -94,17 +94,47 @@ type TransportChange struct {
 	ChangedAt float64 `json:"changed_at"`
 }
 
-// InstallationProof is the proof that a root is a completed OpenWrt installation, read before a removal is
-// planned and again before it writes: the Linux boot's header and ramdisk, the root's superblock and its
-// marker files (path to SHA-256), whether the boot was a native removal's maintenance boot, the upstream
-// system the selector chose, and an upstream region's first 4 KiB.
+// InstallationProof is the proof that a root is a completed installation, read before a removal is
+// planned and again before it writes: where it came from (Source: "fusion" for this project's
+// installations, "upstream" for upstream MU300's; INSTALLER-MIGRATION 7.6), the Linux boot's header and
+// ramdisk, the root's superblock and its marker files (path to SHA-256), the systems the root holds,
+// whether the boot was a native removal's maintenance boot, the upstream system the selector chose, and
+// an upstream region's first 4 KiB.
 type InstallationProof struct {
 	Version            int               `json:"version"`
+	Source             string            `json:"source"`
 	BootHeaderSHA256   string            `json:"boot_header_sha256"`
 	RamdiskSHA256      string            `json:"ramdisk_sha256"`
 	SuperblockSHA256   string            `json:"superblock_sha256"`
 	Markers            map[string]string `json:"markers"`
+	Systems            []SystemProof     `json:"systems"`
 	Maintenance        bool              `json:"maintenance,omitempty"`
 	UpstreamOS         string            `json:"upstream_os,omitempty"`
 	RegionHeaderSHA256 string            `json:"region_header_sha256,omitempty"`
+}
+
+// SystemProof is a system the root holds: its directory ("/" for the root itself, else "/name"), the
+// identity its os-release (or, without one, its openwrt_release) gives, and that file's path below the
+// directory, symlinks followed, and SHA-256.
+type SystemProof struct {
+	Directory string `json:"directory"`
+	Name      string `json:"name"`
+	ID        string `json:"id"`
+	Version   string `json:"version"`
+	File      string `json:"file"`
+	SHA256    string `json:"sha256"`
+}
+
+// OpenWrt reports whether the system is OpenWrt.
+func (s SystemProof) OpenWrt() bool { return s.ID == "openwrt" }
+
+// Others are the systems the proof lists that are not OpenWrt: removing them needs the user's ERASE.
+func (p *InstallationProof) Others() []SystemProof {
+	var others []SystemProof
+	for _, s := range p.Systems {
+		if !s.OpenWrt() {
+			others = append(others, s)
+		}
+	}
+	return others
 }

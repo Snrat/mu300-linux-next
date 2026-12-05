@@ -301,25 +301,45 @@ func mismatch(w *profile.Warning) string {
 }
 
 // plan plans CHOICES for SERIAL. A model that differs from the package's is an explicit decision bound
-// to this device (D18): FUSION_ANS_MODEL_MISMATCH, then the same plan with its token.
+// to this device (D18): FUSION_ANS_MODEL_MISMATCH, then the same plan with its token. A removal whose root
+// holds systems other than OpenWrt erases them only with ERASE (INSTALLER-MIGRATION 7.6:
+// FUSION_ANS_ERASE_SYSTEMS), then the same plan with its token.
 func (d *driver) plan(serial string, choices txn.Choices) (*service.Planned, error) {
 	req := service.PlanRequest{Serial: serial, Choices: choices}
 	if d.hotspotKey != "" {
 		req.HotspotKey = &d.hotspotKey
 	}
 	planned, err := d.svc.Plan(req)
-	if err != nil || planned.Confirm == nil || planned.Confirm.Kind != "model_mismatch" {
+	if err == nil && planned.Confirm != nil && planned.Confirm.Kind == "model_mismatch" {
+		d.out.say("WARNING: the device's model differs from this package: %s / 警告：设备型号与安装包不符", mismatch(planned.Confirm.Warning))
+		answer, err := d.ask.Ask("FUSION_ANS_MODEL_MISMATCH", "Type yes to install this package anyway / 输入 yes 仍然安装 [no]: ", "no")
+		if err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(answer) != "yes" {
+			return nil, errDeclined
+		}
+		req.ModelConfirmed, req.ModelToken = true, planned.Confirm.Token
+		planned, err = d.svc.Plan(req)
+	}
+	if err != nil || planned.Confirm == nil || planned.Confirm.Kind != "erase_systems" {
 		return planned, err
 	}
-	d.out.say("WARNING: the device's model differs from this package: %s / 警告：设备型号与安装包不符", mismatch(planned.Confirm.Warning))
-	answer, err := d.ask.Ask("FUSION_ANS_MODEL_MISMATCH", "Type yes to install this package anyway / 输入 yes 仍然安装 [no]: ", "no")
+	d.out.say("The installation holds these systems; removing it deletes all of them with their files and settings. " +
+		"Nothing is migrated: back up what you need over SSH first / 该安装里有下列系统，卸载会全部删除，" +
+		"其中的个人文件和设置不迁移，需要的请先用 SSH 自行备份:")
+	for _, s := range planned.Confirm.Systems {
+		d.out.say("  %s: %s %s", s.Directory, s.Name, s.Version)
+	}
+	d.out.event("info", map[string]any{"key": "systems", "value": planned.Confirm.Systems})
+	answer, err := d.ask.Ask("FUSION_ANS_ERASE_SYSTEMS", "Type ERASE to delete these systems / 输入 ERASE 删除这些系统 [no]: ", "no")
 	if err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(answer) != "yes" {
+	if strings.TrimSpace(answer) != "ERASE" {
 		return nil, errDeclined
 	}
-	req.ModelConfirmed, req.ModelToken = true, planned.Confirm.Token
+	req.SystemsToken = planned.Confirm.Token
 	return d.svc.Plan(req)
 }
 

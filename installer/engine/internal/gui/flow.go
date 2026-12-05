@@ -269,6 +269,11 @@ func (m *Model) planned(req service.PlanRequest, planned *service.Planned, err e
 			m.ModelPrompt, m.ModelTyped, m.pendingPlan = confirm, "", &req
 			return
 		}
+		if confirm.Kind == "erase_systems" && m.Mode == "uninstall" && req.SystemsToken == "" {
+			// systems other than OpenWrt are erased only with a typed ERASE (INSTALLER-MIGRATION 7.6)
+			m.SystemsPrompt, m.SystemsTyped, m.pendingPlan = confirm, "", &req
+			return
+		}
 		if m.Mode == "install" || m.Mode == "uninstall" {
 			if confirm.Kind == "format_android" {
 				m.fail(m.refuse("refuse.format", confirm.Reason))
@@ -310,6 +315,16 @@ func (m *Model) acceptModel() {
 	req := *m.pendingPlan
 	req.ModelConfirmed, req.ModelToken = true, m.ModelPrompt.Token
 	m.ModelPrompt, m.pendingPlan, m.ModelTyped = nil, nil, ""
+	m.do(func() func() {
+		planned, err := m.B.Plan(req)
+		return func() { m.planned(req, planned, err) }
+	})
+}
+
+func (m *Model) acceptSystems() {
+	req := *m.pendingPlan
+	req.SystemsToken = m.SystemsPrompt.Token
+	m.SystemsPrompt, m.pendingPlan, m.SystemsTyped = nil, nil, ""
 	m.do(func() func() {
 		planned, err := m.B.Plan(req)
 		return func() { m.planned(req, planned, err) }

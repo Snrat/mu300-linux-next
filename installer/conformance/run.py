@@ -135,8 +135,8 @@ class Normalizer:
             return '<TIME>'
         if key in ('password', 'wifi_key') and isinstance(value, str) and GENERATED_KEY.fullmatch(value):
             return '<GENERATED_KEY>'  # the hotspot password the plan generated, in a completed result
-        if key in ('nonce', 'reset_token') and isinstance(value, str) and NONCE.fullmatch(value):
-            return '<NONCE>'  # a decision's random confirmation nonce (secrets.token_urlsafe(24))
+        if key in ('nonce', 'reset_token', 'systems_token') and isinstance(value, str) and NONCE.fullmatch(value):
+            return '<NONCE>'  # a decision's or question's random confirmation token (secrets.token_urlsafe(24))
         if key == 'text' and isinstance(value, str) and value.startswith(DIAGNOSTICS):
             # a diagnostics text: its record summary as parsed JSON (key order is not compared, D24) and
             # which debug logs follow (each implementation writes its own log lines)
@@ -569,6 +569,15 @@ def run_one(name, scenario_path, root, bundle, fakeadb, reference, check=False, 
             record_go=False):
     scenario = json.loads(scenario_path.read_text(encoding='utf-8'))
     cli_result = None
+    # a scenario of behaviour the reference does not have (a new Go feature, e.g. migration's questions) names
+    # its contract entry; it has no Python baseline, and only layer 2 compares it
+    go_only = scenario.get('go_only')
+    if go_only is not None:
+        if not (isinstance(go_only, dict) and re.fullmatch(r'D\d+', go_only.get('contract', '')) and
+                go_only.get('reason')):
+            return 'failed', 'a Go-only scenario names its contract entry and reason'
+        if reference:
+            return 'skipped', 'Go only (' + go_only['contract'] + '): the reference has no such behaviour'
     work = root / name
     if work.exists():
         shutil.rmtree(work)
@@ -737,16 +746,22 @@ def run_one(name, scenario_path, root, bundle, fakeadb, reference, check=False, 
             BASELINES.mkdir(exist_ok=True)
             baseline.write_text('\n'.join(lines) + '\n', encoding='utf-8')
             return 'recorded', f'{len(lines)} observations'
-    if not baseline.is_file():
+    if go_only is not None:
+        expected = None
+    elif not baseline.is_file():
         return 'failed', 'no baseline: record it with --reference'
-    expected = baseline.read_text(encoding='utf-8').splitlines()
+    else:
+        expected = baseline.read_text(encoding='utf-8').splitlines()
     if reference:
         # the reference against its own baselines: everything exactly
         problem = compare.first_difference(expected, lines, 'python')
         return ('same', f'{len(lines)} observations') if problem is None else ('different', problem)
     # layer 1: the Python baseline, the device side exactly and the host side by its conclusions
-    status, detail = compare.layer_one(name, json.loads(DIFFERENCES.read_text(encoding='utf-8')), expected, lines,
-                                       compared)
+    if go_only is not None:
+        status, detail = 'same', 'Go only (' + go_only['contract'] + ')'
+    else:
+        status, detail = compare.layer_one(name, json.loads(DIFFERENCES.read_text(encoding='utf-8')), expected,
+                                           lines, compared)
     if status != 'same':
         return status, detail
     # layer 2: the Go engine's own baseline, everything exactly (the records and their logs, and a command

@@ -154,6 +154,20 @@ func (u *uninstaller) validateSnapshots() error {
 		valid = valid && paths[path]
 		hashes = append(hashes, sum)
 	}
+	// the source and the systems (INSTALLER-MIGRATION 7.6): the booted one listed, and any system but OpenWrt
+	// erased only with the user's ERASE
+	source := "fusion"
+	booted := "/openwrt"
+	if upstream {
+		source, booted = "upstream", "/"+proof.UpstreamOS
+	}
+	valid = valid && proof.Source == source && len(proof.Systems) > 0
+	listed := false
+	for _, s := range proof.Systems {
+		listed = listed || s.Directory == booted
+		hashes = append(hashes, s.SHA256)
+	}
+	valid = valid && listed && (len(proof.Others()) == 0 || meta.SystemsAuthorized)
 	for _, h := range hashes {
 		valid = valid && hexDigest.MatchString(h)
 	}
@@ -162,7 +176,7 @@ func (u *uninstaller) validateSnapshots() error {
 	if !expands {
 		released = rootBytes
 	}
-	if decided.LayoutSource != "device" || proof.Version != 1 || !valid ||
+	if decided.LayoutSource != "device" || proof.Version != 2 || !valid ||
 		decided.ReleasedUnallocatedBytes == nil || *decided.ReleasedUnallocatedBytes != released {
 		return fault.New(fault.Recovery, "Device installation evidence is incomplete / 设备端安装证据不完整")
 	}

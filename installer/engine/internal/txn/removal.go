@@ -36,6 +36,9 @@ type Uninstall struct {
 	// ResetAuthorized is the user's confirmation of a reset.
 	Action          string `json:"action"`
 	ResetAuthorized bool   `json:"reset_authorized"`
+	// SystemsAuthorized is the user's ERASE of the systems other than OpenWrt the root holds
+	// (INSTALLER-MIGRATION 7.6).
+	SystemsAuthorized bool `json:"systems_erase_authorized,omitempty"`
 	Snapshots
 	// RootStart and RootSize are the root's sectors; RootLayout the layout of an upstream raw region ("" for
 	// a partition).

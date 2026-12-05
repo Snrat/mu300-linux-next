@@ -1,0 +1,70 @@
+{
+  "mode": "--uninstall",
+  "comment": "An upstream installation that boots Ubuntu (B5): its selector names ubuntu, whose os-release is a symlink inside its directory. The plan lists the root's systems and asks for ERASE (erase_systems) before anything is saved; a wrong token asks again, the question's own token plans the removal with the systems' erase authorized (INSTALLER-MIGRATION 7.6).",
+  "go_only": {
+    "contract": "D58",
+    "reason": "the reference refuses any upstream system but OpenWrt and never asks about systems"
+  },
+  "device": {
+    "profile": "u30air",
+    "layout": "installed-gap",
+    "linux_boot": "upstream",
+    "root_fs": true,
+    "root_files": {
+      ".mu300/boot-os": "ubuntu\n",
+      "ubuntu/usr/lib/os-release": "PRETTY_NAME=\"Ubuntu 24.04.1 LTS\"\nNAME=\"Ubuntu\"\nVERSION_ID=\"24.04\"\nID=ubuntu\n",
+      "ubuntu/home/user/notes.txt": "personal files\n"
+    },
+    "root_links": {
+      "ubuntu/etc/os-release": "../usr/lib/os-release"
+    }
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "uninstall"
+          }
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "uninstall"
+          },
+          "systems_token": "wrong"
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "uninstall"
+          },
+          "systems_token": "<SYSTEMS_TOKEN>"
+        }
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "go": {
+    "kind": "protocol"
+  }
+}

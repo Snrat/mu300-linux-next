@@ -1,0 +1,42 @@
+{
+  "mode": "--uninstall",
+  "comment": "This project's own installation whose desktop init keeps upstream's two functions, as real boots do (INSTALLER-MIGRATION 6.3). The Go engine tells the sources apart by the ramdisk's files and proves it as this project's, reading its desktop mode marker (D58).",
+  "go_only": {
+    "contract": "D58",
+    "reason": "the reference proves this boot as upstream's: it looks for an upstream region instead of reading the desktop mode marker"
+  },
+  "device": {
+    "profile": "u30air",
+    "layout": "installed-gap",
+    "linux_boot": "part+upstream-init",
+    "root_fs": true
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "uninstall"
+          }
+        }
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "go": {
+    "kind": "protocol"
+  }
+}

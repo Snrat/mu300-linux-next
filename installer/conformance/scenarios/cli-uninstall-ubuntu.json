@@ -1,0 +1,53 @@
+{
+  "mode": "--uninstall",
+  "comment": "fusion-install --uninstall of an upstream installation that boots OpenWrt beside an Ubuntu directory (B6): the command line lists both systems and asks FUSION_ANS_ERASE_SYSTEMS, then the plan's yes; the removal runs until Android is verified, its proof rechecked with the systems' erase authorized (INSTALLER-MIGRATION 7.6).",
+  "go_only": {
+    "contract": "D58",
+    "reason": "the reference removes the Ubuntu directory without saying so"
+  },
+  "device": {
+    "profile": "u30air",
+    "linux_boot": "upstream",
+    "root_fs": true,
+    "uninstall": true,
+    "layout": "installed-gap",
+    "root_files": {
+      "ubuntu/usr/lib/os-release": "PRETTY_NAME=\"Ubuntu 24.04.1 LTS\"\nNAME=\"Ubuntu\"\nVERSION_ID=\"24.04\"\nID=ubuntu\n",
+      "ubuntu/home/user/notes.txt": "personal files\n"
+    },
+    "root_links": {
+      "ubuntu/etc/os-release": "../usr/lib/os-release"
+    }
+  },
+  "expect_final": "completed",
+  "partition_hash": [
+    "misc",
+    "boot_a",
+    "boot_b"
+  ],
+  "image_hash": [
+    "uninstall/boot-uninstall.img"
+  ],
+  "go": {
+    "kind": "cli",
+    "args": [
+      "--uninstall",
+      "--bundle",
+      "<BUNDLE>",
+      "--state",
+      "<STATE>",
+      "--serial",
+      "<SERIAL>",
+      "--allow-unsigned"
+    ],
+    "stdin": [
+      "ERASE",
+      "yes"
+    ],
+    "exit": 0,
+    "compare": [
+      "adb",
+      "file"
+    ]
+  }
+}

@@ -142,6 +142,14 @@ func TestRenderScreens(t *testing.T) {
 		draw("plan", m)
 
 		m = demo(t, lang)
+		m.Screen, m.Mode, m.Method = gui.ScreenOptions, "uninstall", "uninstall"
+		m.SystemsPrompt = &service.Confirmation{Kind: "erase_systems", Systems: []txn.SystemProof{
+			{Directory: "/openwrt", Name: "OpenWrt", ID: "openwrt", Version: "25.12.6"},
+			{Directory: "/ubuntu", Name: "Ubuntu", ID: "ubuntu", Version: "24.04"}}}
+		m.SystemsTyped = "ERA"
+		draw("systems", m)
+
+		m = demo(t, lang)
 		m.B = &stub{running: true}
 		m.Screen, m.Mode, m.Following = gui.ScreenProgress, "install", "rec-0123456789"
 		m.Tx = snapshot(t, "running", "transfer_install", "part", nil)

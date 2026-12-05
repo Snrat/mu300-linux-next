@@ -43,6 +43,9 @@ type Service struct {
 	run    execution // the worker of start/resume/retry (run.go)
 	// uninstallReset is the erase-data confirmation the last removal plan offered (uninstall.go)
 	uninstallReset *resetPrompt
+	// uninstallQuestions are the other confirmations removal plans asked since the last saved one, by kind
+	// (erase_systems; uninstall.go)
+	uninstallQuestions map[string]resetPrompt
 	// expandReset is the erase-data confirmation the last expansion plan offered (expand.go)
 	expandReset *resetPrompt
 }

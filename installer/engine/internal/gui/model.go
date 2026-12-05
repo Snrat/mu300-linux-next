@@ -136,7 +136,11 @@ type Model struct {
 	Typed       string
 	ModelPrompt *service.Confirmation
 	ModelTyped  string
-	pendingPlan *service.PlanRequest
+	// SystemsPrompt is a removal's erase_systems question (INSTALLER-MIGRATION 7.6): the systems its root
+	// holds, erased only when ERASE is typed
+	SystemsPrompt *service.Confirmation
+	SystemsTyped  string
+	pendingPlan   *service.PlanRequest
 
 	Following       string
 	FollowSerial    string
@@ -329,6 +333,11 @@ func (m *Model) Act(action string) {
 	case "model-cancel":
 		m.ModelPrompt, m.pendingPlan, m.ModelTyped = nil, nil, ""
 		m.Say("info", "plan.declined")
+	case "systems-accept":
+		m.acceptSystems()
+	case "systems-cancel":
+		m.SystemsPrompt, m.pendingPlan, m.SystemsTyped = nil, nil, ""
+		m.Say("info", "plan.declined")
 	case "back":
 		m.back()
 	case "start":
@@ -403,6 +412,8 @@ func (m *Model) Dialog() string {
 		return "close-" + m.CloseDialog
 	case m.ModelPrompt != nil:
 		return "model"
+	case m.SystemsPrompt != nil:
+		return "systems"
 	case m.Screen == ScreenProgress && m.decisionShown():
 		return "decision"
 	case m.Deleting != nil:
@@ -436,6 +447,10 @@ func (m *Model) Can(action string) bool {
 		return dialog == "model" && idle && strings.TrimSpace(m.ModelTyped) == "yes"
 	case "model-cancel":
 		return dialog == "model" && idle
+	case "systems-accept":
+		return dialog == "systems" && idle && strings.TrimSpace(m.SystemsTyped) == "ERASE"
+	case "systems-cancel":
+		return dialog == "systems" && idle
 	case "decision-accept":
 		return dialog == "decision" && idle && m.DecisionTyped == "yes"
 	case "decision-later":
