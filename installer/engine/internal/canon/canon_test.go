@@ -28,3 +28,16 @@ func TestJSON(t *testing.T) {
 		t.Error("a value JSON cannot hold")
 	}
 }
+
+// Every character above U+007E becomes an escape, as json.dumps writes it with ensure_ascii.
+func TestASCII(t *testing.T) {
+	got, err := ASCII(map[string]any{"p": "donn\u00e9es \u2028\U0001f600~\x7f<", "n": json.Number("420")})
+	u := func(hex string) string { return string(rune(92)) + "u" + hex } // a JSON escape
+	want := `{"n":420,"p":"donn` + u("00e9") + `es ` + u("2028") + u("d83d") + u("de00") + `~` + u("007f") + `<"}`
+	if err != nil || string(got) != want {
+		t.Fatalf("%s %v\nwant %s", got, err, want)
+	}
+	if _, err := ASCII(func() {}); err == nil {
+		t.Error("a value JSON cannot hold")
+	}
+}

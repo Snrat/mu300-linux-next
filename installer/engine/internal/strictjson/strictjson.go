@@ -1,4 +1,7 @@
-package extension
+// Package strictjson decodes the JSON documents the engine reads from packages (an extension's manifest, a
+// bundle's catalog) strictly: valid UTF-8, exactly one value, and no key twice in any object, where
+// encoding/json would silently keep the last one. Numbers stay as written (json.Number).
+package strictjson
 
 import (
 	"bytes"
@@ -10,10 +13,8 @@ import (
 	"unicode/utf8"
 )
 
-// decodeManifest reads the manifest's JSON into nil, bool, json.Number, string, []any and map[string]any:
-// valid UTF-8, exactly one JSON value, and no key twice in any object (encoding/json would keep the last
-// one silently; a manifest that names a field twice is refused instead).
-func decodeManifest(raw []byte) (any, error) {
+// Decode reads RAW into nil, bool, json.Number, string, []any and map[string]any.
+func Decode(raw []byte) (any, error) {
 	if !utf8.Valid(raw) {
 		return nil, errors.New("not UTF-8")
 	}
@@ -69,8 +70,8 @@ func decodeValue(d *json.Decoder) (any, error) {
 	return t, nil
 }
 
-// shown is a manifest value as a refusal names it: its JSON, a number as the manifest writes it.
-func shown(v any) string {
+// Shown is a decoded value as a refusal names it: its JSON, nothing escaped for HTML, a number as written.
+func Shown(v any) string {
 	var b bytes.Buffer
 	e := json.NewEncoder(&b)
 	e.SetEscapeHTML(false)
@@ -80,9 +81,9 @@ func shown(v any) string {
 	return strings.TrimSuffix(b.String(), "\n")
 }
 
-// wholeNumber is an integer JSON number (no fraction or exponent) that fits in an int64: not a boolean, a
+// WholeNumber is an integer JSON number (no fraction or exponent) that fits in an int64: not a boolean, a
 // float or text.
-func wholeNumber(v any) (int64, bool) {
+func WholeNumber(v any) (int64, bool) {
 	n, ok := v.(json.Number)
 	if !ok || strings.ContainsAny(string(n), ".eE") {
 		return 0, false
@@ -90,3 +91,6 @@ func wholeNumber(v any) (int64, bool) {
 	i, err := strconv.ParseInt(string(n), 10, 64)
 	return i, err == nil
 }
+
+// Number is N as the decoder gives a whole number.
+func Number(n int64) json.Number { return json.Number(strconv.FormatInt(n, 10)) }

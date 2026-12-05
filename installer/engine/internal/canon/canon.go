@@ -5,6 +5,8 @@ package canon
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"unicode/utf16"
 )
 
 // JSON is V as canonical JSON: object keys sorted (by their bytes) at every level, no spaces, numbers as
@@ -27,6 +29,30 @@ func JSON(v any) ([]byte, error) {
 		return nil, err
 	}
 	return bytes.TrimSuffix(b.Bytes(), []byte{'\n'}), nil
+}
+
+// ASCII is V's canonical JSON in ASCII alone: every character above U+007E is written as a \uXXXX escape
+// (lower-case hex, a UTF-16 surrogate pair above U+FFFF), so the text does not depend on how a reader
+// handles non-ASCII. It is the form a bundle product's identity is hashed in; the release tooling's
+// json.dumps(..., sort_keys=True, separators=(',', ':')) writes the same text for the same value.
+func ASCII(v any) ([]byte, error) {
+	data, err := JSON(v)
+	if err != nil {
+		return nil, err
+	}
+	var b bytes.Buffer
+	for _, r := range string(data) { // valid UTF-8: the encoder wrote it
+		switch {
+		case r < 0x7f:
+			b.WriteRune(r)
+		case r < 0x10000:
+			fmt.Fprintf(&b, `\u%04x`, r)
+		default:
+			hi, lo := utf16.EncodeRune(r)
+			fmt.Fprintf(&b, `\u%04x\u%04x`, hi, lo)
+		}
+	}
+	return b.Bytes(), nil
 }
 
 // Equal reports whether A and B have the same canonical JSON (neither failing to encode).

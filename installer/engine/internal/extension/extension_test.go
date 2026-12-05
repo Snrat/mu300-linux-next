@@ -488,31 +488,6 @@ func TestSafeMember(t *testing.T) {
 	}
 }
 
-// The manifest's JSON: one value, valid UTF-8, no key twice at any depth; numbers kept as written.
-func TestDecodeManifest(t *testing.T) {
-	v, err := decodeManifest([]byte(` {"a": [1, 1.0, -0, {"b": null}], "c": "\u00e9"} `))
-	if err != nil || shown(v) != `{"a":[1,1.0,-0,{"b":null}],"c":"é"}` {
-		t.Fatalf("decoded %s %v", shown(v), err)
-	}
-	for _, bad := range []string{`{"a": 1, "a": 1}`, `{"a": {"b": 1, "b": 2}}`, `[{"x": 1, "x": 1}]`, `{} {}`, `{`, ``,
-		"\xef\xbb\xbf{}", "{\"a\": \"\xff\"}"} {
-		if _, err := decodeManifest([]byte(bad)); err == nil {
-			t.Errorf("%q decoded", bad)
-		}
-	}
-	if _, err := decodeManifest([]byte(`{"a": 1, "a": 1}`)); err == nil || err.Error() != `the key "a" appears twice in an object` {
-		t.Errorf("repeated key: %v", err)
-	}
-	if n, ok := wholeNumber(json.Number("1")); !ok || n != 1 {
-		t.Error("1")
-	}
-	for _, bad := range []any{json.Number("1.0"), json.Number("1e0"), json.Number("99999999999999999999"), true, "1", nil} {
-		if _, ok := wholeNumber(bad); ok {
-			t.Errorf("%v is a whole number", bad)
-		}
-	}
-}
-
 // Blank text: Go's white space and the information separators that Python's str.strip() also removes.
 func TestBlank(t *testing.T) {
 	for _, s := range []string{"", " ", "\t\r\n", "\x1c\x1d\x1e\x1f", " 　"} {

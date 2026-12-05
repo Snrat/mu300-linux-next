@@ -23,6 +23,7 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/sig"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/strictjson"
 )
 
 // The package format.
@@ -147,7 +148,7 @@ func Load(path string) (*Extension, error) {
 	if err != nil {
 		return nil, err
 	}
-	manifest, err := decodeManifest(raw)
+	manifest, err := strictjson.Decode(raw)
 	if err != nil {
 		return nil, fail(CodeFormat, "The manifest is not valid JSON ("+err.Error()+")", "清单不是有效的 JSON ("+err.Error()+")")
 	}
@@ -230,9 +231,9 @@ func parseManifest(manifest any, path, manifestSHA256 string) (*Extension, error
 		return nil, fail(CodeFormat, "The manifest must be a JSON object", "清单必须是 JSON 对象")
 	}
 	format := o["format"]
-	if n, ok := wholeNumber(format); !ok || n != Format {
-		return nil, fail(CodeFormat, fmt.Sprintf("Unsupported package format %s (this installer reads format %d)", shown(format), Format),
-			fmt.Sprintf("不支持的扩展包格式 %s (本安装器只读取格式 %d)", shown(format), Format))
+	if n, ok := strictjson.WholeNumber(format); !ok || n != Format {
+		return nil, fail(CodeFormat, fmt.Sprintf("Unsupported package format %s (this installer reads format %d)", strictjson.Shown(format), Format),
+			fmt.Sprintf("不支持的扩展包格式 %s (本安装器只读取格式 %d)", strictjson.Shown(format), Format))
 	}
 	id, _, err := text(o, "id", idPattern, 32, false)
 	if err != nil {
@@ -256,14 +257,14 @@ func parseManifest(manifest any, path, manifestSHA256 string) (*Extension, error
 		}
 		name, isText := e["file"].(string)
 		if !isText || !strings.HasPrefix(name, APKDir) || !apkNamePattern.MatchString(name[len(APKDir):]) || !safeMember(name) {
-			return nil, fail(CodeFormat, fmt.Sprintf("Package file %s must be an .apk directly under apk/", shown(e["file"])),
-				fmt.Sprintf("软件包文件 %s 必须是 apk/ 目录下的 .apk", shown(e["file"])))
+			return nil, fail(CodeFormat, fmt.Sprintf("Package file %s must be an .apk directly under apk/", strictjson.Shown(e["file"])),
+				fmt.Sprintf("软件包文件 %s 必须是 apk/ 目录下的 .apk", strictjson.Shown(e["file"])))
 		}
 		digest, isText := e["sha256"].(string)
 		if !isText || !sha256Pattern.MatchString(digest) {
 			return nil, fail(CodeFormat, "Package "+name+" has an invalid sha256", "软件包 "+name+" 的 sha256 无效")
 		}
-		size, isNumber := wholeNumber(e["bytes"])
+		size, isNumber := strictjson.WholeNumber(e["bytes"])
 		if !isNumber || size <= 0 || size > maxAPKBytes {
 			return nil, fail(CodeFormat, "Package "+name+" has an invalid size", "软件包 "+name+" 的大小无效")
 		}

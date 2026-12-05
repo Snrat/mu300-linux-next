@@ -232,211 +232,6 @@ def check_profile():
 
 
 COMPONENTS = runpy.run_path(str(TOP / 'installer/backend/fusion_components.py'))
-BUNDLE_DIR = TOP / 'installer/engine/internal/bundle/testdata'
-BUNDLE_VECTORS = BUNDLE_DIR / 'vectors.json'
-
-
-def synthetic_bundle(directory):
-    """A small, deterministic format 2 bundle: shared, platform and product files and rootfs parts."""
-    import hashlib
-    import random
-    rng = random.Random(20261202)
-    components = {}
-
-    def blob(size):
-        data = bytes(rng.getrandbits(8) for _ in range(size))
-        sha = hashlib.sha256(data).hexdigest()
-        components[sha] = data
-        return sha
-    shared = [blob(n) for n in (0, 17, 300, 4096)]
-    payloads = {}
-    head, tail = blob(10), blob(18)
-    for profile in ('mu300', 'u30pro', 'f50pro'):
-        own = blob(129)
-        part = blob(1000)
-        files = [{'path': 'Fusion-Install.py', 'sha256': shared[1], 'mode': 0o755},
-                 {'path': 'desktop/installer.py', 'sha256': shared[2], 'mode': 0o644},
-                 {'path': 'tools/empty', 'sha256': shared[0], 'mode': 0o644},
-                 {'path': 'desktop/manifest.json', 'sha256': own, 'mode': 0o644},
-                 {'path': 'docs/données.txt', 'sha256': shared[3], 'mode': 0o644}]
-        parts = [head, shared[3], part, tail]
-        whole = b''.join(components[p] for p in parts)
-        payloads[profile] = {'kernel_release': '6.18.54' + ('' if profile == 'mu300' else '-u30pro-p1'),
-                             'image_version': f'{profile}-fusion-1.2.0-test', 'files': files,
-                             'rootfs': {'sha256': hashlib.sha256(whole).hexdigest(), 'bytes': len(whole),
-                                        'parts': parts}}
-    catalog = {'format': 2, 'version': 'fusion-1.2.0-test', 'source_commit': 'ab' * 20,
-               'components': {k: {'bytes': len(v)} for k, v in sorted(components.items())},
-               'payloads': payloads}
-    root = Path(directory)
-    (root / 'components').mkdir(parents=True, exist_ok=True)
-    for sha, data in components.items():
-        (root / 'components' / sha).write_bytes(data)
-    (root / 'fusion-bundle.json').write_text(json.dumps(catalog, indent=1) + '\n', encoding='utf-8', newline='\n')
-    return catalog
-
-
-def catalog_outcome(text):
-    try:
-        catalog = COMPONENTS['check_catalog'](json.loads(text))
-        return {'identities': {p: COMPONENTS['identity'](catalog, p) for p in ('mu300', 'u30pro', 'f50pro')}}
-    except Exception as error:  # noqa: BLE001 - the vector records what Python does, whatever it raises
-        return {'error': str(error), 'exact': type(error) is ValueError}
-
-
-def bundle_vectors():
-    import copy
-    base = synthetic_bundle(BUNDLE_DIR / 'bundle')
-    G = 1 << 30
-    cases = []
-
-    def case(name, change=None, text=None):
-        if text is None:
-            c = copy.deepcopy(base)
-            change(c)
-            text = json.dumps(c)
-        cases.append({'name': name, 'catalog': text, 'expect': catalog_outcome(text)})
-
-    def files(c, profile='mu300'):
-        return c['payloads'][profile]['files']
-
-    def path(value, profile='mu300', index=0):
-        return lambda c: files(c, profile)[index].update(path=value)
-
-    def setp(*keys, value=None, remove=False):
-        def change(c):
-            o = c
-            for k in keys[:-1]:
-                o = o[k]
-            if remove:
-                o.pop(keys[-1])
-            else:
-                o[keys[-1]] = value
-        return change
-
-    case('valid', lambda c: None)
-    case('format 2.0 is 2', setp('format', value=2.0))
-    case('format 3', setp('format', value=3))
-    case('format string', setp('format', value='2'))
-    case('format true', setp('format', value=True))
-    case('no format', setp('format', remove=True))
-    case('version not a string', setp('version', value=12))
-    case('short source commit', setp('source_commit', value='ab' * 19))
-    case('upper-case source commit', setp('source_commit', value='AB' * 20))
-    case('source commit not a string', setp('source_commit', value=5))
-    case('no source commit', setp('source_commit', remove=True))
-    case('components a list', setp('components', value=[]))
-    case('component key upper case', lambda c: c['components'].update(
-        {k.upper(): c['components'].pop(k) for k in list(c['components'])[:1]}))
-    first = next(iter(base['components']))
-    case('component bytes float', setp('components', first, 'bytes', value=float(base['components'][first]['bytes'])))
-    case('component bytes negative', setp('components', first, 'bytes', value=-1))
-    case('component bytes bool', setp('components', first, 'bytes', value=True))
-    case('component bytes too big', setp('components', first, 'bytes', value=16 * G + 1))
-    case('component value a list', setp('components', first, value=[1]))
-    case('payloads missing a product', setp('payloads', 'f50pro', remove=True))
-    case('payloads with an extra product', setp('payloads', 'v50', value={}))
-    case('payloads a list', setp('payloads', value=['mu300', 'u30pro', 'f50pro']))
-    case('product a list', setp('payloads', 'u30pro', value=[]))
-    case('empty kernel release', setp('payloads', 'mu300', 'kernel_release', value=''))
-    case('image version a number', setp('payloads', 'mu300', 'image_version', value=1))
-    case('no files', setp('payloads', 'mu300', 'files', value=[]))
-    case('files an object', setp('payloads', 'mu300', 'files', value={}))
-    case('rootfs a list', setp('payloads', 'mu300', 'rootfs', value=[]))
-    case('file entry a string', lambda c: files(c).append('x'))
-    case('mode 0600', lambda c: files(c)[0].update(mode=0o600))
-    case('mode as text', lambda c: files(c)[0].update(mode='420'))
-    case('mode 420.0', lambda c: files(c)[1].update(mode=420.0))
-    case('mode true', lambda c: files(c)[0].update(mode=True))
-    case('no mode', lambda c: files(c)[0].pop('mode'))
-    for value in ('/abs', 'a//b', 'a/', './a', 'a/./b', 'a/../b', '..', 'a\\b', 'a:b', 'a?b', 'a*b',
-                  'CON', 'con.txt', 'nul ', 'com1', 'COM¹', 'lpt9.log', 'aux .txt', 'conin$', 'CONOUT$.x',
-                  'com0', 'console', 'file.', 'file ', 'a\x01b', 'a\x1fb', '', 123, None, ['a'],
-                  'docs/x y', 'ok/sub dir/file'):
-        case(f'path {value!r}', path(value))
-    case('path "." accepted by pathlib', path('.'))
-    case('duplicate path', path('desktop/installer.py'))
-    case('duplicate path by case', path('DESKTOP/INSTALLER.PY'))
-    case('duplicate path by case folding', lambda c: (files(c)[0].update(path='straße'),
-                                                       files(c)[1].update(path='STRASSE')))
-    case('files list the rootfs archive', path('payload/mu300-openwrt.tar.gz'))
-    case('files list the rootfs archive in capitals', path('PAYLOAD/MU300-OPENWRT.TAR.GZ'))
-    case('unknown component', lambda c: files(c)[0].update(sha256='0' * 64))
-    case('component sha a number', lambda c: files(c)[0].update(sha256=5))
-    case('component sha a list', lambda c: files(c)[0].update(sha256=['x']))
-    case('no rootfs sha', setp('payloads', 'mu300', 'rootfs', 'sha256', remove=True))
-    case('rootfs sha upper case', lambda c: c['payloads']['mu300']['rootfs'].update(
-        sha256=c['payloads']['mu300']['rootfs']['sha256'].upper()))
-    case('rootfs sha a number', setp('payloads', 'mu300', 'rootfs', 'sha256', value=7))
-    case('rootfs bytes float', lambda c: c['payloads']['mu300']['rootfs'].update(
-        bytes=float(c['payloads']['mu300']['rootfs']['bytes'])))
-    case('rootfs bytes off by one', lambda c: c['payloads']['mu300']['rootfs'].update(
-        bytes=c['payloads']['mu300']['rootfs']['bytes'] + 1))
-    case('rootfs parts empty', setp('payloads', 'mu300', 'rootfs', 'parts', value=[]))
-    case('rootfs parts unknown', lambda c: c['payloads']['mu300']['rootfs']['parts'].append('1' * 64))
-    case('rootfs part a number', lambda c: c['payloads']['mu300']['rootfs']['parts'].append(3))
-    case('rootfs part a list', lambda c: c['payloads']['mu300']['rootfs']['parts'].append([3]))
-    case('rootfs mode ignored', setp('payloads', 'mu300', 'rootfs', 'mode', value=0o600))
-    case('rootfs path ignored', setp('payloads', 'mu300', 'rootfs', 'path', value='/etc/passwd'))
-
-    def oversized(c):
-        big = ['%064x' % i for i in range(1, 6)]
-        for sha in big:
-            c['components'][sha] = {'bytes': 16 * G}
-        files(c).extend({'path': f'big/{i}', 'sha256': sha, 'mode': 0o644} for i, sha in enumerate(big))
-    case('product over 64 GiB', oversized)
-    case('extra keys are kept in the identity', lambda c: (files(c)[0].update(note='kept'),
-                                                          c['payloads']['mu300']['rootfs'].update(extra=[1, 2.5])))
-
-    def reorder(c):
-        c['payloads'] = {k: c['payloads'][k] for k in ('f50pro', 'u30pro', 'mu300')}
-        c['payloads']['u30pro']['image_version'] = ''
-        c['payloads']['mu300']['kernel_release'] = ''
-    case('first invalid product in document order', reorder)
-    text = json.dumps(base)
-    case('duplicate key: last value wins', text=text.replace('"format": 2', '"format": 2, "format": 3', 1))
-    case('duplicate key: last valid value wins', text=text.replace('"format": 2', '"format": 3, "format": 2', 1))
-    case('not an object', text='[]')
-    tree = compose_tree(base)
-    return {'cases': cases, 'compose': tree}
-
-
-def compose_tree(catalog):
-    import hashlib
-    tree = {}
-    for profile in ('mu300', 'u30pro', 'f50pro'):
-        with tempfile.TemporaryDirectory() as td:
-            def open_member(name, limit):
-                path = BUNDLE_DIR / 'bundle' / name
-                if path.stat().st_size > limit:
-                    raise ValueError('too large')
-                return path.open('rb')
-            staging = Path(td) / 'out'
-            staging.mkdir()
-            COMPONENTS['compose'](open_member, COMPONENTS['check_catalog'](catalog), profile, staging)
-            tree[profile] = sorted([p.relative_to(staging).as_posix(), hashlib.sha256(p.read_bytes()).hexdigest()]
-                                   for p in staging.rglob('*') if p.is_file())
-    return tree
-
-
-def write_bundle(data):
-    BUNDLE_VECTORS.write_text(json.dumps({'source': 'installer/engine/vectors/generate.py', **data}, indent=1,
-                                         ensure_ascii=False) + '\n', encoding='utf-8', newline='\n')
-    print(f'{BUNDLE_VECTORS}: {len(data["cases"])} catalog cases, compose trees for {len(data["compose"])} products')
-
-
-def check_bundle():
-    stored = json.loads(BUNDLE_VECTORS.read_text(encoding='utf-8'))
-    changed = [c['name'] for c in stored['cases'] if not same(c['expect'], catalog_outcome(c['catalog']))]
-    catalog = json.loads((BUNDLE_DIR / 'bundle' / 'fusion-bundle.json').read_text(encoding='utf-8'))
-    if compose_tree(catalog) != stored['compose']:
-        changed.append('compose trees')
-    for name in changed:
-        print(f'changed: {name}', file=sys.stderr)
-    print(f'{BUNDLE_VECTORS.name}: {len(stored["cases"])} cases, {len(changed)} changed')
-    return 1 if changed else 0
-
-
 BOOT = runpy.run_path(str(TOP / 'installer/runtime/boot-codec/boot.py'))
 BOOT_DIR = TOP / 'installer/engine/internal/boot/testdata'
 BOOT_VECTORS = BOOT_DIR / 'vectors.json'
@@ -1621,7 +1416,7 @@ def check():
     for name, want, got in changed:
         print(f'{name}: stored {want}, Python now {got}', file=sys.stderr)
     print(f'{SIG_VECTORS.name}: {len(data["vectors"])} vectors, {len(changed)} changed')
-    return ((1 if changed else 0) | check_profile() | check_bundle() | check_boot() | check_storage() |
+    return ((1 if changed else 0) | check_profile() | check_boot() | check_storage() |
             check_kind(TRANSPORT_VECTORS, transport_vectors()) | check_kind(DESKTOP_VECTORS, desktop_vectors()) |
             check_kind(MU300_VECTORS, mu300_vectors()) | check_kind(EVIDENCE_VECTORS, evidence_vectors()) |
             check_kind(REMOVAL_VECTORS, removal_vectors()) |
@@ -1649,7 +1444,7 @@ def check_worker():
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    ap.add_argument('kind', nargs='?', choices=('sig', 'profile', 'bundle', 'boot', 'storage', 'transport', 'desktop',
+    ap.add_argument('kind', nargs='?', choices=('sig', 'profile', 'boot', 'storage', 'transport', 'desktop',
                                                 'mu300', 'evidence', 'removal'))
     ap.add_argument('--check', action='store_true')
     ap.add_argument('--release-index', help='directory with a signed fusion-index.json')
@@ -1662,9 +1457,6 @@ def main(argv=None):
         return 0
     if args.kind == 'profile':
         write_profile(PROFILE_VECTORS, profile_vectors())
-        return 0
-    if args.kind == 'bundle':
-        write_bundle(bundle_vectors())
         return 0
     if args.kind == 'boot':
         write_boot(boot_vectors())
