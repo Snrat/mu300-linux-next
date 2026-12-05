@@ -150,7 +150,7 @@ func Probe(c *adb.Client, p Package, serial, method string, gptScan bool) (Devic
 			if err != nil {
 				return nil, err
 			}
-			inventory.Set(key, n)
+			inventory.SetInt(key, n)
 		}
 	}
 	if method != "boot" && gptScan {
@@ -170,10 +170,10 @@ func Probe(c *adb.Client, p Package, serial, method string, gptScan bool) (Devic
 				return nil, err
 			}
 			if region != nil {
-				inventory.Set("ROOT", disk)
-				inventory.Set("ROOT_LAYOUT", evidence.Layout)
-				inventory.Set("ROOT_START", region.Start)
-				inventory.Set("ROOT_SIZE", region.End-region.Start+1)
+				inventory.SetText("ROOT", disk)
+				inventory.SetText("ROOT_LAYOUT", evidence.Layout)
+				inventory.SetInt("ROOT_START", region.Start)
+				inventory.SetInt("ROOT_SIZE", region.End-region.Start+1)
 				device.Existing = true
 			}
 		}

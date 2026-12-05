@@ -103,8 +103,7 @@ func (a *Android) loadResume(p *Package, inventory storage.Inventory, prep *txn.
 	marker, _, _ := bytes.Cut(raw, []byte{0})
 	verified := prep.State == "installed" || a.EffectDone("root-part-write")
 	saved := prep.Storage
-	text := func(key string) string { s, _ := saved.Value(key).(string); return s }
-	if inventory.String("CID") != text("CID") || inventory.String("NODE") != text("NODE") ||
+	if inventory.String("CID") != saved.String("CID") || inventory.String("NODE") != saved.String("NODE") ||
 		inventory.Int("START") != saved.Int("START") || a.Slot != prep.AndroidSlot || a.Serial != prep.Serial {
 		return 0, fault.New(fault.Invalid, "Resume device/slot differs from the saved transaction")
 	}

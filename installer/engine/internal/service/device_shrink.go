@@ -9,7 +9,6 @@ import (
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/boot"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 )
@@ -58,12 +57,8 @@ func (a *Android) prepareErase(p *Package, inventory storage.Inventory, live []b
 	binary.LittleEndian.PutUint32(android[28:], crc32.ChecksumIEEE(android[:28]))
 	request := fmt.Sprintf("%s:%s:%s:%d:%d:%d:%d:%s", token, inventory.String("CID"), inventory.String("NODE"),
 		inventory.Int("START"), inventory.Int("SIZE"), target, need, hex.EncodeToString(android))
-	storageIdentity := omap.New()
-	for _, k := range inventory.Keys() {
-		storageIdentity.Set(k, inventory.Value(k))
-	}
 	identity := *a.VendorIdentity
-	prep := &txn.Preparation{State: "prepared-request", Serial: a.Serial, AndroidSlot: a.Slot, Storage: storageIdentity,
+	prep := &txn.Preparation{State: "prepared-request", Serial: a.Serial, AndroidSlot: a.Slot, Storage: inventory.Clone(),
 		Target: target, Need: need, Token: token, VendorIdentity: &identity}
 	if err := a.bindResumePackage(p, prep); err != nil {
 		return err

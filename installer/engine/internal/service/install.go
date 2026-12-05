@@ -205,7 +205,7 @@ func (s *Service) resume(ctx *txn.Context, fresh probe.Device, method string, pr
 		expected := prep.Storage
 		current := actual.Storage
 		slot := actual.Slot
-		if expected == nil || current.Map == nil || expected.Value("CID") != actual.CID ||
+		if expected.IsZero() || current.IsZero() || expected.String("CID") != actual.CID ||
 			strings.TrimPrefix(slot, "_") != prep.AndroidSlot ||
 			current.Int("ROOT_START") != expected.Int("START")+prep.Target || current.Int("ROOT_SIZE") != prep.Need {
 			return false, fault.New(fault.Recovery, "Installed partition differs from saved geometry / 已安装分区与记录不一致")

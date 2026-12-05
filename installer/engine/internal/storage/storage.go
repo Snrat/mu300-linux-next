@@ -12,7 +12,6 @@ import (
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/decimal"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/sh"
 )
 
@@ -92,12 +91,6 @@ func InventoryScript(library string) string {
 	return library + "\necho FAMILY=mu300\n" + inventoryBody
 }
 
-// Inventory is parse_inventory's result: every KEY=VALUE line in order, the geometry as integers.
-type Inventory struct{ *omap.Map }
-
-// NewInventory is an empty inventory.
-func NewInventory() Inventory { return Inventory{omap.New()} }
-
 func (i Inventory) text(key string) (string, bool) {
 	s, ok := i.Value(key).(string)
 	return s, ok
@@ -108,7 +101,7 @@ func ParseInventory(text string) (Inventory, error) {
 	result := NewInventory()
 	for _, line := range sh.Lines(text) {
 		if key, value, ok := strings.Cut(line, "="); ok {
-			result.Set(key, value)
+			result.SetText(key, value)
 		}
 	}
 	node, ok := result.text("NODE")
@@ -130,8 +123,8 @@ func ParseInventory(text string) (Inventory, error) {
 	if kind != "emmc" && kind != "ufs" || (kind == "emmc") != strings.HasPrefix(disk, "mmcblk") {
 		return Inventory{}, fault.New(fault.Invalid, "Storage type/topology differs / 存储类型与拓扑不匹配")
 	}
-	result.Set("DISK", disk)
-	result.Set("STORAGE_KIND", kind)
+	result.SetText("DISK", disk)
+	result.SetText("STORAGE_KIND", kind)
 	family := "e5"
 	if f, present := result.text("FAMILY"); present {
 		family = f
@@ -145,7 +138,7 @@ func ParseInventory(text string) (Inventory, error) {
 			return Inventory{}, err
 		}
 	}
-	result.Set("SECTOR_SIZE", sector)
+	result.SetInt("SECTOR_SIZE", sector)
 	if sector != 512 && sector != 4096 {
 		return Inventory{}, fault.New(fault.Invalid, "Unsupported storage logical block size / 不支持的存储逻辑块大小")
 	}
@@ -158,7 +151,7 @@ func ParseInventory(text string) (Inventory, error) {
 		if err != nil {
 			return Inventory{}, err
 		}
-		result.Set(key, n)
+		result.SetInt(key, n)
 		if n < 0 {
 			return Inventory{}, fault.New(fault.Invalid, "Invalid storage geometry / 存储范围无效")
 		}

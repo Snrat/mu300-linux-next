@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
 )
 
 // The optional parts of a record are absent until they are set; a flag is written only while it is true.
@@ -39,7 +39,7 @@ func TestInstallationParts(t *testing.T) {
 	}
 	identity := VendorIdentity{StockSHA256: "s", Build: "b", Profile: "mu300"}
 	r.Prepared = &Preparation{State: "prepared-request", Serial: "S1", AndroidSlot: "a",
-		Storage: omap.Of("NODE", "mmcblk0", "CID", "c", "START", int64(4096)), Target: 10, Need: 20, Token: "t",
+		Storage: preparedStorage(), Target: 10, Need: 20, Token: "t",
 		Package: "p", PayloadIdentity: "i", VendorIdentity: &identity}
 	r.Hotspot = &Hotspot{Source: "generated", SSID: "", Model: "U30Air", SSIDPattern: "U30Air-<MAC4>"}
 	r.Secrets = &Secrets{WifiKey: "abcdefghjkmn"}
@@ -84,7 +84,7 @@ func TestInstallationParts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if back.Prepared.Storage.Value("START") != json.Number("4096") || strings.Join(back.Prepared.Storage.Keys(), ",") != "NODE,CID,START" ||
+	if back.Prepared.Storage.Int("START") != 4096 || strings.Join(back.Prepared.Storage.Keys(), ",") != "NODE,CID,START" ||
 		*back.Prepared.VendorIdentity != identity || *back.GenericDevice != identity || back.Hotspot.SSIDPattern == "" ||
 		back.Secrets.WifiKey != "abcdefghjkmn" || back.ModelOverride.ConfirmedAt != 1.5 || back.Extensions[0].File != "/x/nikki.zip" ||
 		!back.OpenWrtConfirmed || !back.ADBRebootRequested || back.CapacityCheck.Status != "verified" ||
@@ -160,4 +160,13 @@ func TestInstallationProof(t *testing.T) {
 			t.Errorf("%v: read", evidence)
 		}
 	}
+}
+
+// preparedStorage is the inventory a preparation keeps in the tests.
+func preparedStorage() storage.Inventory {
+	inventory := storage.NewInventory()
+	inventory.SetText("NODE", "mmcblk0")
+	inventory.SetText("CID", "c")
+	inventory.SetInt("START", 4096)
+	return inventory
 }

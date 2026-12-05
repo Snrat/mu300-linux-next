@@ -5,9 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/gpt"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/profile"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
 )
@@ -63,64 +63,84 @@ type TFIdentity struct {
 // Ready reports a rooted device whose storage was read.
 func (d *Device) Ready() bool { return d.Readiness == "ready" }
 
-// ordered is the device as written.
-func (d Device) ordered() *omap.Map {
-	m := omap.Of("serial", d.Serial)
-	if d.Listed {
-		for _, kv := range [][2]any{{"model", d.Model}, {"board", d.Board}, {"system", d.System}, {"slot", d.Slot},
-			{"root", d.Root}} {
-			m.Set(kv[0].(string), kv[1])
-		}
-	}
-	m.Set("readiness", d.Readiness)
-	if d.Listed {
-		m.Set("boot_id", d.BootID)
-	}
-	if !d.Ready() {
-		return m
-	}
-	m.Set("platform", d.Platform)
-	m.Set("profile", d.Profile)
-	if d.ModelMismatch != nil {
-		m.Set("model_mismatch", d.ModelMismatch)
-	}
-	m.Set("cid", d.CID)
-	m.Set("storage", d.Storage)
-	m.Set("encrypted", d.Encrypted)
-	m.Set("encryption_state", d.EncryptionState)
-	m.Set("encryption_type", d.EncryptionType)
-	m.Set("existing", d.Existing)
-	if d.TF == "" {
-		m.Set("tf", nil)
-	} else {
-		m.Set("tf", d.TF)
-	}
-	m.Set("userdata_bytes", d.UserdataBytes)
-	m.Set("free_bytes", d.FreeBytes)
-	if d.TFIdentity != nil {
-		m.Set("tf_bytes", d.TFBytes)
-		m.Set("tf_identity", d.TFIdentity)
-	}
-	if d.GPT != nil {
-		m.Set("gpt", d.GPT)
-	}
-	if d.Space != nil {
-		m.Set("space", d.Space)
-	}
-	if d.OnlineShrink != nil {
-		m.Set("online_shrink", d.OnlineShrink)
-	}
-	return m
+// field is one key of the device as written.
+type field struct {
+	key   string
+	value any
 }
 
-// MarshalJSON writes the device's keys in their order (the encoder that writes the record decides the
-// escaping, as for any ordered map).
-func (d Device) MarshalJSON() ([]byte, error) { return d.ordered().MarshalJSON() }
+// fields are the device's keys as written, in the order the probe learns them.
+func (d Device) fields() []field {
+	f := []field{{"serial", d.Serial}}
+	if d.Listed {
+		f = append(f, field{"model", d.Model}, field{"board", d.Board}, field{"system", d.System}, field{"slot", d.Slot},
+			field{"root", d.Root})
+	}
+	f = append(f, field{"readiness", d.Readiness})
+	if d.Listed {
+		f = append(f, field{"boot_id", d.BootID})
+	}
+	if !d.Ready() {
+		return f
+	}
+	f = append(f, field{"platform", d.Platform}, field{"profile", d.Profile})
+	if d.ModelMismatch != nil {
+		f = append(f, field{"model_mismatch", d.ModelMismatch})
+	}
+	var tf any
+	if d.TF != "" {
+		tf = d.TF
+	}
+	f = append(f, field{"cid", d.CID}, field{"storage", d.Storage}, field{"encrypted", d.Encrypted},
+		field{"encryption_state", d.EncryptionState}, field{"encryption_type", d.EncryptionType},
+		field{"existing", d.Existing}, field{"tf", tf}, field{"userdata_bytes", d.UserdataBytes},
+		field{"free_bytes", d.FreeBytes})
+	if d.TFIdentity != nil {
+		f = append(f, field{"tf_bytes", d.TFBytes}, field{"tf_identity", d.TFIdentity})
+	}
+	if d.GPT != nil {
+		f = append(f, field{"gpt", d.GPT})
+	}
+	if d.Space != nil {
+		f = append(f, field{"space", d.Space})
+	}
+	if d.OnlineShrink != nil {
+		f = append(f, field{"online_shrink", d.OnlineShrink})
+	}
+	return f
+}
 
-// UnmarshalJSON reads a device as MarshalJSON writes it; an unknown key or a value of another type is an
-// error. The storage inventory keeps its order and its integers.
+// MarshalJSON writes the device's keys in their order, nothing escaped for HTML (the encoder that writes
+// the record decides).
+func (d Device) MarshalJSON() ([]byte, error) {
+	var b bytes.Buffer
+	b.WriteByte('{')
+	for n, f := range d.fields() {
+		if n > 0 {
+			b.WriteByte(',')
+		}
+		key, err := json.Marshal(f.key)
+		if err != nil {
+			return nil, err
+		}
+		var value bytes.Buffer
+		e := json.NewEncoder(&value)
+		e.SetEscapeHTML(false)
+		if err := e.Encode(f.value); err != nil {
+			return nil, err
+		}
+		b.Write(key)
+		b.WriteByte(':')
+		b.Write(bytes.TrimSuffix(value.Bytes(), []byte{'\n'}))
+	}
+	b.WriteByte('}')
+	return b.Bytes(), nil
+}
+
+// UnmarshalJSON reads a device as MarshalJSON writes it; an unknown key, a null or a value of another type
+// is an error.
 func (d *Device) UnmarshalJSON(data []byte) error {
-	var m omap.Map
+	var m map[string]json.RawMessage
 	if err := json.Unmarshal(data, &m); err != nil {
 		return err
 	}
@@ -132,55 +152,49 @@ func (d *Device) UnmarshalJSON(data []byte) error {
 	flags := map[string]*bool{"root": &read.Root, "encrypted": &read.Encrypted, "existing": &read.Existing}
 	sizes := map[string]*int64{"userdata_bytes": &read.UserdataBytes, "free_bytes": &read.FreeBytes,
 		"tf_bytes": &read.TFBytes}
-	for _, key := range m.Keys() {
-		value := m.Value(key)
-		ok := true
+	keys := make([]string, 0, len(m))
+	for key := range m {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		raw := m[key]
+		null := bytes.Equal(bytes.TrimSpace(raw), []byte("null"))
+		var err error
 		switch {
-		case text[key] != nil:
-			*text[key], ok = value.(string)
-		case flags[key] != nil:
-			*flags[key], ok = value.(bool)
-		case sizes[key] != nil:
-			n, isNumber := value.(json.Number)
-			size, err := n.Int64()
-			*sizes[key], ok = size, isNumber && err == nil
 		case key == "tf":
-			if value != nil {
-				read.TF, ok = value.(string)
+			if !null {
+				err = json.Unmarshal(raw, &read.TF)
 			}
+		case null:
+			err = errors.New("null")
+		case text[key] != nil:
+			err = json.Unmarshal(raw, text[key])
+		case flags[key] != nil:
+			err = json.Unmarshal(raw, flags[key])
+		case sizes[key] != nil:
+			err = json.Unmarshal(raw, sizes[key])
 		case key == "storage":
-			var inventory *omap.Map
-			if inventory, ok = value.(*omap.Map); ok {
-				read.Storage = storage.NewInventory()
-				for _, k := range inventory.Keys() {
-					item := inventory.Value(k)
-					// the inventory's integers are int64, as the probe set them
-					if n, isNumber := item.(json.Number); isNumber {
-						i, err := n.Int64()
-						item, ok = i, ok && err == nil
-					}
-					read.Storage.Set(k, item)
-				}
-			}
+			err = json.Unmarshal(raw, &read.Storage)
 		case key == "space":
 			read.Space = &Space{}
-			ok = typed(value, read.Space)
+			err = strict(raw, read.Space)
 		case key == "online_shrink":
 			read.OnlineShrink = &OnlineEligibility{}
-			ok = typed(value, read.OnlineShrink)
+			err = strict(raw, read.OnlineShrink)
 		case key == "model_mismatch":
 			read.ModelMismatch = &profile.Warning{}
-			ok = typed(value, read.ModelMismatch)
+			err = strict(raw, read.ModelMismatch)
 		case key == "tf_identity":
 			read.TFIdentity = &TFIdentity{}
-			ok = typed(value, read.TFIdentity)
+			err = strict(raw, read.TFIdentity)
 		case key == "gpt":
 			read.GPT = &gpt.Space{}
-			ok = typed(value, read.GPT)
+			err = strict(raw, read.GPT)
 		default:
 			return fmt.Errorf("device: unknown key %q", key)
 		}
-		if !ok {
+		if err != nil {
 			return fmt.Errorf("device: %s is not of its type", key)
 		}
 		if key == "model" {
@@ -192,19 +206,4 @@ func (d *Device) UnmarshalJSON(data []byte) error {
 	}
 	*d = read
 	return nil
-}
-
-// typed decodes VALUE (an ordered map read back) into TARGET, strictly.
-func typed(value any, target any) bool {
-	object, ok := value.(*omap.Map)
-	if !ok {
-		return false
-	}
-	data, err := object.MarshalJSON()
-	if err != nil {
-		return false
-	}
-	d := json.NewDecoder(bytes.NewReader(data))
-	d.DisallowUnknownFields()
-	return d.Decode(target) == nil
 }

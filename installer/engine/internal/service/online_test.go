@@ -87,9 +87,9 @@ func TestInstallationGPT(t *testing.T) {
 	}
 	job := &txn.OnlineShrink{State: "verified", Sectors: sectors, NewSectors: newSize, Files: files}
 	inventory := storage.NewInventory()
-	inventory.Set("NODE", "mmcblk0p75")
-	inventory.Set("DISK_SIZE", sectors)
-	inventory.Set("SIZE", newSize)
+	inventory.SetText("NODE", "mmcblk0p75")
+	inventory.SetInt("DISK_SIZE", sectors)
+	inventory.SetInt("SIZE", newSize)
 	record := &txn.Record{ID: id, Device: txn.Device{Serial: "S1", Readiness: "ready", Storage: inventory},
 		Plan:         &txn.Plan{ShrinkStrategy: "online-f2fs", GapStart: txn.Ref(start + newSize)},
 		OnlineShrink: job}

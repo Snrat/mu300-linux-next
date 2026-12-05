@@ -260,7 +260,7 @@ func (o *onlineShrink) prepare() error {
 	saved := d.Storage
 	current := actual.Storage
 	for _, k := range []string{"NODE", "CID", "START", "SIZE", "DISK_SIZE", "SOURCE"} {
-		changed = changed || current.Map == nil || current.Value(k) != saved.Value(k)
+		changed = changed || current.IsZero() || current.Value(k) != saved.Value(k)
 	}
 	if changed {
 		return fault.New(fault.Recovery, "Device changed since online resize planning / 在线缩容计划后的设备身份或几何已变化")
@@ -470,7 +470,7 @@ func (o *onlineShrink) unchanged(actual probe.Device) (bool, error) {
 			return false, err
 		}
 	}
-	if actual.Storage.Map == nil {
+	if actual.Storage.IsZero() {
 		return false, fault.MissingKey("storage")
 	}
 	info, err := plan.InspectOnline(o.client(), actual)
@@ -799,7 +799,7 @@ func (o *onlineShrink) run() error {
 	}
 	original := d.Storage
 	current := actual.Storage
-	if current.Map == nil {
+	if current.IsZero() {
 		return fault.MissingKey("storage")
 	}
 	geometry := current.Int("SIZE") != original.Int("SIZE") && current.Int("SIZE") != j.NewSectors

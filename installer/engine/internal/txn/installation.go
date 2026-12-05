@@ -1,6 +1,6 @@
 package txn
 
-import "github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
+import "github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
 
 // Preparation is the first stage of an installation that erases Android data, kept in the record
 // ("prepared") until the second stage has written the root: what the offline preparation was asked to do
@@ -12,13 +12,13 @@ type Preparation struct {
 	Serial      string `json:"serial"`
 	AndroidSlot string `json:"android_slot"`
 	// Storage is the storage inventory the preparation saw, in its keys' order.
-	Storage         *omap.Map       `json:"storage"`
-	Target          int64           `json:"target"`
-	Need            int64           `json:"need"`
-	Token           string          `json:"token"`
-	Package         string          `json:"package"`
-	PayloadIdentity string          `json:"payload_identity"`
-	VendorIdentity  *VendorIdentity `json:"vendor_identity"`
+	Storage         storage.Inventory `json:"storage"`
+	Target          int64             `json:"target"`
+	Need            int64             `json:"need"`
+	Token           string            `json:"token"`
+	Package         string            `json:"package"`
+	PayloadIdentity string            `json:"payload_identity"`
+	VendorIdentity  *VendorIdentity   `json:"vendor_identity"`
 }
 
 // VendorIdentity is the Android a generic boot was bound to: its stock boot, build fingerprint and

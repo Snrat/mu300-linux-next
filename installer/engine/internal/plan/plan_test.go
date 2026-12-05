@@ -30,8 +30,8 @@ func r2Allocation(size, requested, section, old, used int64) (bool, int64, int64
 
 func onlineDevice(size, start, userdata, free, old, section int64) *txn.Device {
 	inventory := storage.NewInventory()
-	inventory.Set("SIZE", size)
-	inventory.Set("START", start)
+	inventory.SetInt("SIZE", size)
+	inventory.SetInt("START", start)
 	return &txn.Device{Storage: inventory, UserdataBytes: userdata, FreeBytes: free,
 		OnlineShrink: &txn.OnlineEligibility{Available: true, Blocks: old, SectionBlocks: section}}
 }

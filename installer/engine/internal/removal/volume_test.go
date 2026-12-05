@@ -120,7 +120,18 @@ func vectorDevice(t *testing.T, m map[string]any) *txn.Device {
 	n, err := size.Int64()
 	d.UserdataBytes, ok[3] = n, isNumber && err == nil
 	for name, value := range m["storage"].(map[string]any) {
-		d.Storage.Set(name, value)
+		switch v := value.(type) {
+		case string:
+			d.Storage.SetText(name, v)
+		case json.Number:
+			n, err := v.Int64()
+			if err != nil {
+				t.Fatalf("storage %s: %v", name, err)
+			}
+			d.Storage.SetInt(name, n)
+		default:
+			t.Fatalf("storage %s is %T", name, value)
+		}
 	}
 	if ok != [4]bool{true, true, true, true} {
 		t.Fatalf("vector device: %v", m)

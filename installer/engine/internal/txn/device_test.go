@@ -12,10 +12,10 @@ import (
 
 func readyDevice() Device {
 	inventory := storage.NewInventory()
-	inventory.Set("NODE", "mmcblk0p75")
-	inventory.Set("CID", "c1")
-	inventory.Set("START", int64(2048))
-	inventory.Set("SIZE", int64(4096))
+	inventory.SetText("NODE", "mmcblk0p75")
+	inventory.SetText("CID", "c1")
+	inventory.SetInt("START", 2048)
+	inventory.SetInt("SIZE", 4096)
 	return Device{Serial: "S1", Listed: true, Model: "U30Air", Board: "U30Air", System: "Android", Slot: "_a", Root: true,
 		Readiness: "ready", BootID: "b1", Platform: "ums9230", Profile: "mu300-family", CID: "c1", Storage: inventory,
 		EncryptionState: "unencrypted", UserdataBytes: 4096 * 512, FreeBytes: 1024}

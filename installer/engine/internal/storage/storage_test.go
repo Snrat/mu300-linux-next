@@ -92,10 +92,10 @@ func TestPartNode(t *testing.T) {
 func TestHeaderCommands(t *testing.T) {
 	for _, v := range load(t).HeaderCommands {
 		inventory := NewInventory()
-		inventory.Set("NODE", v.Info.Node)
-		inventory.Set("DISK_SIZE", v.Info.DiskSize)
+		inventory.SetText("NODE", v.Info.Node)
+		inventory.SetInt("DISK_SIZE", v.Info.DiskSize)
 		if v.Info.SectorSize != nil {
-			inventory.Set("SECTOR_SIZE", *v.Info.SectorSize)
+			inventory.SetInt("SECTOR_SIZE", *v.Info.SectorSize)
 		}
 		primary, backup, err := HeaderCommands(inventory)
 		vectortest.Check(t, v.Name, v.Expect, []string{primary, backup}, err)
