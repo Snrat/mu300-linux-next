@@ -1,7 +1,9 @@
 """The Go installer engine (installer/engine) against the Python implementation it replaces.
 
 The vectors under installer/engine/internal/*/testdata were decided by the Python modules; if one of those
-modules changes, --check fails here until the vectors are regenerated and the Go port follows. The Go tests
+modules changes, --check fails here until the vectors are regenerated and the Go port follows. The
+extension reader's vectors (internal/extension/testdata) are that Go package's own golden file since G6d-4
+(D50): its rules are no longer the Python module's. The Go tests
 run where Go 1.27 or newer is installed (the WSL build host); elsewhere they are skipped, never downloaded.
 """
 import os
