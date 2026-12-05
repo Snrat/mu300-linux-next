@@ -9,7 +9,7 @@
 #   u30air                /etc/mu300/device-model=m3                  M3
 #   u30pro                /etc/mu300/model=u30pro                     U30Pro
 #   u30pro                /etc/mu300/model=f50pro                     F50Pro
-#   u30pro                /etc/mu300/model=u30pro, device-model=m3pro M3Pro (reserved: nothing writes it yet)
+#   u30pro                /etc/mu300/model=u30pro, device-model=m3pro M3Pro (the installer marks MU5358E)
 #
 # Anything else is an unknown model. It never becomes another model's name:
 #   mu300_model_name        prints nothing, says why on stderr and returns 1;

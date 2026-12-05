@@ -116,6 +116,16 @@ exit 0
         self.assertEqual(rows[0], 'rearm --rearm')
         self.assertFalse(any('poweroff' in row for row in rows))
 
+    def test_m3pro_has_no_charging_display_but_keeps_the_power_key(self):
+        # M3 Pro is the U30 Pro board without a screen: the gate never starts the renderer
+        (self.root/'etc/mu300/device-model').write_text('m3pro\n')
+        p = self.call(); self.assertEqual(p.returncode, 0, p.stderr)
+        rows = self.events()
+        self.assertFalse(any(row.startswith('display') for row in rows), rows)
+        self.assertIn('keys -c -p /fixture/sys/class/power_supply/u30pro-charger-master/online -a /fixture/sys/class/extcon/extcon7/cable.3/state -l 2000', rows)
+        self.assertFalse((self.root/'run/mu300/charging-boot').exists())
+        self.assertFalse(any('poweroff' in row for row in rows))
+
     def test_unplug_stops_children_flushes_root_then_backing_and_powers_off(self):
         self.stub('usr/sbin/mu300-keys', 'sleep 1; exit 3')
         p = self.call(); self.assertNotEqual(p.returncode, 0)

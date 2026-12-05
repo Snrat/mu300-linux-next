@@ -318,6 +318,9 @@ def main():
     is_mu = Path('/opt/mu300/bin/mu300-modemd').exists()
     is_pro = Path('/etc/mu300/platform').read_text().strip() == 'u30pro' if Path('/etc/mu300/platform').exists() else False
     owner = ModemOwner(is_pro)
+    # the screen shows calls; M3 Pro is the U30 Pro board without one (the modem owner stays the Pro one)
+    variant = Path('/etc/mu300/device-model')
+    screen = is_pro and not (variant.exists() and variant.read_text().strip() == 'm3pro')
 
     def send(item):
         if not notification_enabled(item['card']):
@@ -340,7 +343,7 @@ def main():
     def publish(calls):
         # Event-only; no timer, inbox polling, nor AT commands from the screen.
         ubus('send', 'unisoc.call', {'calls': calls})
-        if is_pro and Path('/etc/mu300/model').read_text().strip() == 'u30pro':
+        if screen and Path('/etc/mu300/model').read_text().strip() == 'u30pro':
             try:
                 call('u30pro.panel', 'incoming', {'calls': calls})
             except (OSError, ValueError, subprocess.SubprocessError):
@@ -365,7 +368,7 @@ def main():
         temporary.replace(RUN / 'state.json')
     state = Calls(send, publish, physical if is_mu else lambda: {}, saved, persist)
     def hangup_result(identifier, ok):
-        if is_pro:
+        if screen:
             try:
                 call('u30pro.panel', 'incoming_result', {'id': identifier, 'ok': ok})
             except (OSError, ValueError, subprocess.SubprocessError):
@@ -453,7 +456,7 @@ def main():
             hangups.expire()
         except (OSError, ValueError, csv.Error, RuntimeError, subprocess.SubprocessError):
             print('call-notify: call observation or action failed', file=sys.stderr)
-            if is_pro and kind == 'ubus' and message.get('u30pro.panel.request', {}).get('request') == 'call_hangup':
+            if screen and kind == 'ubus' and message.get('u30pro.panel.request', {}).get('request') == 'call_hangup':
                 try:
                     hangups.finish(message['u30pro.panel.request'].get('id', ''), False)
                 except (OSError, ValueError, subprocess.SubprocessError):

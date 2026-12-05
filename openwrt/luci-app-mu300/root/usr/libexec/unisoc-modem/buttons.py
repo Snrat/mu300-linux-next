@@ -22,6 +22,10 @@ def call(argv, **kwargs):
 def model():
     marker = ROOT / 'etc/mu300/model'
     product = marker.read_text().strip() if marker.exists() else ''
+    variant = ROOT / 'etc/mu300/device-model'
+    if product == 'u30pro' and variant.exists() and variant.read_text().strip() == 'm3pro':
+        # the U30 Pro board without a screen: mu300-sysd reads its keys (the U30 Pro's codes), no page to turn
+        return 'm3pro'
     return product if product in ('u30pro', 'f50pro') else call([BIN / 'mu300-device'])
 
 
@@ -38,7 +42,7 @@ def keys(product):
     mapping = {name: base + name for name in
             ('short', 'long', 'double', 'short_command', 'long_command', 'double_command',
              'power_short', 'power_command', 'power_double', 'power_double_command')}
-    if product == 'f50pro':
+    if product in ('f50pro', 'm3pro'):
         mapping['cycle'] = base + 'cycle'
     return mapping
 
@@ -49,8 +53,8 @@ def read_setting(key, default):
 
 
 def settings(product):
-    defaults = dict(short='none' if product in ('f50pro', 'v50') else 'page-next' if product == 'u30pro' else 'default',
-                    long='none' if product in ('f50pro', 'u30pro', 'v50') else 'default',
+    defaults = dict(short='none' if product in ('f50pro', 'v50', 'm3pro') else 'page-next' if product == 'u30pro' else 'default',
+                    long='none' if product in ('f50pro', 'u30pro', 'v50', 'm3pro') else 'default',
                     double='wifi-band' if product == 'u30air' else 'none', double_command='',
                     short_command='', long_command='', power_short='default', power_command='',
                     power_double='data-switch' if product == 'u30air' else 'none', power_double_command='', cycle='pair')
@@ -60,7 +64,7 @@ def settings(product):
 
 
 def validate(product, values):
-    if product in ('f50pro', 'u30pro') and values['cycle'] not in ('pair', 'list'):
+    if product in ('f50pro', 'u30pro', 'm3pro') and values['cycle'] not in ('pair', 'list'):
         raise ValueError('invalid_button_cycle')
     for kind, command in (('short', 'short_command'), ('long', 'long_command'),
                           ('double', 'double_command'), ('power_short', 'power_command'),
@@ -75,7 +79,7 @@ def validate(product, values):
             raise ValueError('invalid_button_command')
         if values[kind] == 'custom' and not text.strip():
             raise ValueError('empty_button_command')
-    if product not in ('u30pro', 'u30air') and (values['power_short'] != 'default' or values['power_double'] not in ('none', 'default')):
+    if product not in ('u30pro', 'u30air', 'm3pro') and (values['power_short'] != 'default' or values['power_double'] not in ('none', 'default')):
         raise ValueError('power_button_unavailable')
 
 
@@ -112,10 +116,10 @@ def next_data_target(product):
     actual = call([BIN / 'mu300-data-sim', 'current'])
     if actual not in ('0', '1'):
         raise ValueError('sim_read_failed')
-    if product in ('u30pro', 'f50pro', 'v50'):
+    if product in ('u30pro', 'f50pro', 'v50', 'm3pro'):
         owner = 'mu300-v50-sim' if product == 'v50' else 'mu300-physical-sim'
         state = json.loads(call([BIN / owner, 'status']))
-        if product in ('f50pro', 'u30pro'):
+        if product in ('f50pro', 'u30pro', 'm3pro'):
             # Selection policy is ucode; this existing dispatcher only passes
             # the owner's current snapshot and applies its selected target.
             reply = json.loads(call(['ucode', LIB / 'button-cycle.uc',
@@ -185,7 +189,7 @@ def execute(product, action, command):
 
 def main():
     product = model()
-    supported = product in ('u30pro', 'f50pro', 'u30air', 'v50')
+    supported = product in ('u30pro', 'f50pro', 'u30air', 'v50', 'm3pro')
     operation = sys.argv[1] if len(sys.argv) > 1 else 'get'
     if operation in ('run', 'worker'):
         if not supported or len(sys.argv) != 4:
@@ -193,7 +197,7 @@ def main():
         button, kind = sys.argv[2:]
         if button not in ('function', 'power') or kind not in ('short', 'long', 'double'):
             return 2
-        if button == 'power' and (kind == 'long' or product not in ('u30pro', 'u30air')):
+        if button == 'power' and (kind == 'long' or product not in ('u30pro', 'u30air', 'm3pro')):
             return 2  # held power stays with the existing shutdown owner
         if kind == 'short':
             return 3  # fixed immediate action belongs to the native input owner
@@ -202,7 +206,7 @@ def main():
         action = values[kind if button == 'function' else 'power_' + kind]
         command = values[kind + '_command' if button == 'function' else
                          'power_command' if kind == 'short' else 'power_double_command']
-        if action == 'default' and product == 'v50':
+        if action == 'default' and product in ('v50', 'm3pro'):
             action = 'none'
         if action == 'default' and kind == 'double':
             # U30 Air: the function key switches the Wi-Fi band, the power key the data SIM.
@@ -228,7 +232,7 @@ def main():
     if operation == 'set':
         save(product, values, json.load(sys.stdin))
     print(json.dumps(dict(ok=1, supported=True, model=product,
-                         power=product in ('u30pro', 'u30air'), **values)))
+                         power=product in ('u30pro', 'u30air', 'm3pro'), **values)))
     return 0
 
 

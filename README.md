@@ -32,7 +32,7 @@ Fusion 把三个原本分开维护的项目合到一起：dikeckaan 的 MU300 �
 | | ZTE M3（U30 Air 的变体，无 NFC） | MU5352 | `mu300` | Fusion 验收进行中 |
 | | ZTE V50 | MU3351 | `mu300` | 部分验证 |
 | UMS9632 | ZTE U30 Pro | MU5358 / MU5358D | `u30pro` | 多数改动只做过离线验证 |
-| | ZTE M3 Pro（U30 Pro 的变体，无触摸屏） | MU5358E | `u30pro` | 未验证，独立的机型配置尚待加入 |
+| | ZTE M3 Pro（U30 Pro 的变体，没有屏幕） | MU5358E | `u30pro` | 未验证。安装时标记为 M3Pro；不启动屏幕程序，按键按 U30 Pro 的键码处理 |
 | | ZTE F50 Pro | MU3356 | `f50pro` | 只做过首轮试启动 |
 
 两个平台都使用 **Linux 6.18.54** 和 **OpenWrt 25.12.6**。安装器读取 Android 上报的型号、板型和 SoC 来选择载荷，不需要手动指定机型。

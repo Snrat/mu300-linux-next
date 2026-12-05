@@ -54,16 +54,18 @@ func hotspotKey() string {
 	return b.String()
 }
 
-// hotspotModel is the device's model name and marker: M3 is the MU5352 variant of the U30 Air board.
+// hotspotModel is the device's model name and marker: M3 is the MU5352 variant of the U30 Air board, M3 Pro
+// the MU5358E variant of the U30 Pro board (without a screen: its marker keeps the screen services off).
 func hotspotModel(profile, model string) (string, string, error) {
 	name, ok := hotspotModels[profile]
 	if !ok {
 		return "", "", fault.New(fault.Invalid, "%s", "No hotspot model name for profile "+profile)
 	}
-	if profile == "u30air" {
+	variants := map[string][3]string{"u30air": {"MU5352", "M3", "m3"}, "u30pro": {"MU5358E", "M3Pro", "m3pro"}}
+	if v, ok := variants[profile]; ok {
 		for _, line := range sh.Lines(model) {
-			if strings.ToUpper(strings.TrimSpace(line)) == "MU5352" {
-				return "M3", "m3", nil
+			if strings.ToUpper(strings.TrimSpace(line)) == v[0] {
+				return v[1], v[2], nil
 			}
 		}
 	}

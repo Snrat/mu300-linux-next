@@ -86,6 +86,26 @@ else:sys.exit(2)
         self.set_model('f50')
         self.assertFalse(self.get()['supported'])
 
+    def test_m3pro_keys_without_a_screen(self):
+        # M3 Pro is the U30 Pro board without a screen: no page to turn, the holds and doubles of the function
+        # and power keys configurable, the power hold fixed to shutting down; the U30 Pro itself is unchanged
+        self.set_model('u30pro')
+        (self.root/'etc/mu300/device-model').write_text('m3pro')
+        r=self.get()
+        self.assertTrue(r['supported'] and r['power'])
+        self.assertEqual((r['model'], r['short'], r['long'], r['double'], r['power_double'], r['cycle']),
+                         ('m3pro', 'none', 'none', 'none', 'none', 'pair'))
+        self.assertEqual(self.save(long='toggle-wifi', power_double='data-switch', cycle='list')['ok'], 1)
+        r=self.get()
+        self.assertEqual((r['long'], r['power_double'], r['cycle']), ('toggle-wifi', 'data-switch', 'list'))
+        self.assertNotEqual(self.save(short='page-next').get('ok'), 1)
+        self.assertNotEqual(self.save(long='page-next').get('ok'), 1)
+        self.assertEqual(self.invoke('run', 'power', 'long').returncode, 2)
+        self.save(double='default')
+        self.assertEqual(self.invoke('run', 'function', 'double').returncode, 0)  # its default does nothing
+        (self.root/'etc/mu300/device-model').write_text('u30pro')
+        self.assertEqual(self.get()['short'], 'page-next')
+
     def test_shell_text_roundtrip_save_does_not_execute_then_key_executes(self):
         marker=self.root/'ran'
         command="printf '%s' \"quoted $ ; & text\" > "+shlex.quote(str(marker))

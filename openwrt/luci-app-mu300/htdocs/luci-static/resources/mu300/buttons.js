@@ -93,7 +93,7 @@ return baseclass.extend({mount:function(root){
  function paint(reply){
   if(!reply||!reply.ok)throw replyError(reply);
   card.hidden=!reply.supported;if(!reply.supported)return;
-  cycleField.hidden=reply.model!=='f50pro'&&reply.model!=='u30pro';cycle.value=reply.cycle||'pair';
+  cycleField.hidden=reply.model!=='f50pro'&&reply.model!=='u30pro'&&reply.model!=='m3pro';cycle.value=reply.cycle||'pair';
   cycleNote.textContent=t(reply.model==='f50pro'?'切卡按列表序号闪灯：内置绿、外置白，失败红。保存不切卡。':'仅影响切卡快捷键，保存不切卡。');
   fields.style.marginBottom=cycleField.hidden?'':'8px';
   if(!cycleField.hidden&&!cycle.value)throw replyError({error:'invalid_button_cycle'});

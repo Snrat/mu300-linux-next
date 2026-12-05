@@ -101,8 +101,10 @@ if ((!charge?.ok && requested) || (charge?.ok && !charge.paused && (charge.enabl
         [exe('/usr/libexec/unisoc-modem/charge-watch.uc')], ENV,
         code => { limits = null; if (!ending) log('charging-limit watcher ended: ' + code); complete(); });
 }
-display = uloop.process(exe('/opt/u30pro/bin/u30pro-panel'), ['charger'], ENV,
-    code => { display = null; if (!ending) log('charging display ended: ' + code); complete(); });
+// M3 Pro is the U30 Pro board without a screen: no charging display, the power key still starts OpenWrt
+if (read('/etc/mu300/device-model') != 'm3pro')
+    display = uloop.process(exe('/opt/u30pro/bin/u30pro-panel'), ['charger'], ENV,
+        code => { display = null; if (!ending) log('charging display ended: ' + code); complete(); });
 // Supply is selected by hardware profile, never by an image/version/hash.
 waiter = uloop.process(exe('/usr/sbin/mu300-keys'),
     ['-c', '-p', ROOT + '/sys/class/power_supply/u30pro-charger-master/online',

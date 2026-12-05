@@ -201,7 +201,11 @@ function chain(argv) {
 // ------------------------------------------------------------------ the keys (mu300-buttons)
 const KEY_POWER = 116;
 const F50PRO_KEYS = trim(readfile(R+'/etc/mu300/model') ?? '') == 'f50pro';
-const KEY_WIFI = F50PRO_KEYS ? 102 : 138; // actual MU3356 KEY_HOME, U30 Air KEY_HELP
+// M3 Pro is the U30 Pro board without a screen: no screen program reads its keys, so this owner does, with
+// the U30 Pro's codes (KEY_POWER, and the Wi-Fi key KEY_HOME)
+const M3PRO_KEYS = !F50PRO_KEYS && trim(readfile(R+'/etc/mu300/model') ?? '') == 'u30pro' &&
+    trim(readfile(R+'/etc/mu300/device-model') ?? '') == 'm3pro';
+const KEY_WIFI = F50PRO_KEYS || M3PRO_KEYS ? 102 : 138; // actual MU3356 / MU5358 KEY_HOME, U30 Air KEY_HELP
 const DEADLINE = num('MU300_BUTTONS_DEADLINE', 150);   // a toggle in the background (the LED sync after wifi up: 120 s)
 const PROBE_DEADLINE = num('MU300_BUTTONS_PROBE_DEADLINE', 5);
 function is_openwrt() { return exists(R + '/etc/openwrt_release'); }
@@ -236,6 +240,7 @@ function button_model() {
     // mu300-device identifies the shared platform as u30pro; MU3356's
     // button settings belong to its product, like its native input key.
     if (F50PRO_KEYS) { key_model = 'f50pro'; return key_model; }
+    if (M3PRO_KEYS) { key_model = 'm3pro'; return key_model; }
     let exe = which('mu300-device');
     let p = exe ? popen(shq(exe) + ' 2>/dev/null', 'r') : null;
     key_model = p ? trim(p.read('all') ?? '') : '';
@@ -275,7 +280,8 @@ function press_rest(code, kind) {
         });
         return;
     }
-    if (is_openwrt() && (button_model() == 'v50' || button_model() == 'u30air')) { press_next(); return; }
+    // M3 Pro's single press has nothing to do without a screen (no band toggle, unlike the inherited path)
+    if (is_openwrt() && (button_model() == 'v50' || button_model() == 'u30air' || button_model() == 'm3pro')) { press_next(); return; }
     if (button_model() != 'u30air') { band_toggle(); return; }
     // The non-OpenWrt path keeps its original double-click owner.
     let stamp = rd(R + '/proc/uptime'), fields = stamp ? split(split(stamp, ' ')[0], '.') : [];
@@ -304,9 +310,10 @@ press_next = function() {
             catch(e) { log('mu300-sysd','a press failed: '+e); press_next(); }
         });
     };
-    let configurable = button_model() == 'u30air' || button_model() == 'v50';
+    let configurable = button_model() == 'u30air' || button_model() == 'v50' || button_model() == 'm3pro';
+    let power = button_model() == 'u30air' || button_model() == 'm3pro';
     if (is_openwrt() && configurable && p[1] != 'short' && !(p[0] == KEY_POWER && p[1] == 'long') &&
-        (function_key(p[0]) || (button_model() == 'u30air' && p[0] == KEY_POWER))) {
+        (function_key(p[0]) || (power && p[0] == KEY_POWER))) {
         button_done(['/usr/libexec/unisoc-modem/buttons','run',p[0] == KEY_POWER ? 'power' : 'function',p[1]], (code) => {
             if (code == 3) original();
             else { if (code != 0) log('mu300-buttons','configured action failed'); press_next(); }
@@ -338,7 +345,8 @@ function button_click_cancel() {
 }
 function press(code, kind) {
     let configurable = F50PRO_KEYS ? code == KEY_WIFI :
-        (button_model() == 'u30air' && (function_key(code) || code == KEY_POWER)) || (button_model() == 'v50' && function_key(code));
+        ((button_model() == 'u30air' || button_model() == 'm3pro') && (function_key(code) || code == KEY_POWER)) ||
+        (button_model() == 'v50' && function_key(code));
     if (!is_openwrt() || !configurable) { press_enqueue(code, kind); return; }
     if (kind == 'long') {
         button_clicks[code]?.cancel(); button_clicks[code] = null;

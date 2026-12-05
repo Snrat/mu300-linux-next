@@ -105,6 +105,46 @@ settings.f50pro_button_double='none';button_click_cancel();calls=[];press(KEY_WI
 check(length(calls)==0,'disabled double still dispatched');
 print('PASS F50 Pro fixed single and mapped double/hold');
 """),
+# M3 Pro: the U30 Pro board without a screen; no screen program reads its keys, so this owner does with the
+# U30 Pro's codes (KEY_POWER 116, the Wi-Fi key KEY_HOME 102)
+'m3pro':("""
+const R='', BIN='/opt/mu300/bin',parts={};
+let calls=[],custom_result=0,timers=[],settings={};
+const uloop={timer:(ms,cb)=>{let t={ms:ms,run:cb,cancelled:false};t.cancel=()=>{t.cancelled=true;};push(timers,t);return t;}};
+function flush(){let pending=timers;timers=[];for(let t in pending)if(!t.cancelled)t.run();}
+function require(name){if(name!='uci')die('unexpected module');return {cursor:p=>({get:(config,section,key)=>settings[key],unload:()=>{}})};}
+function num(k,v){return v;}
+function readfile(p){return p=='/etc/mu300/model'?'u30pro':p=='/etc/mu300/device-model'?'m3pro':null;}
+function which(name){return '/opt/mu300/bin/'+name;}
+function shq(s){return s;}
+function popen(cmd,mode){return {read:()=> 'u30pro',close:()=>{}};}
+function exists(p){return p=='/etc/openwrt_release';}
+function rd(p){return '10.00';}
+function digits(s){return true;}
+function deadline(s,p){return null;}
+function idle_check(){}
+function log(tag,text){}
+function spawn(argv,cb){
+ push(calls,argv);if(cb)cb(argv[0]=='/usr/libexec/unisoc-modem/buttons'?custom_result:0);
+ return null;
+}
+""","""
+function check(yes,msg){if(!yes)die(msg);}
+check(button_model()=='m3pro'&&KEY_WIFI==102,'M3 Pro not told from the U30 Pro');
+press(102,'short');
+check(length(calls)==1&&calls[0][0]=='mu300-led'&&calls[0][1]=='wake','M3 Pro single did more than wake (band toggle?)');
+flush();calls=[];press(102,'long');
+check(length(calls)==1&&calls[0][0]=='/usr/libexec/unisoc-modem/buttons'&&calls[0][2]=='function'&&calls[0][3]=='long','hold not configurable');
+settings.m3pro_button_double='data-switch';calls=[];press(102,'short');press(102,'short');
+check(calls[1][0]=='/usr/libexec/unisoc-modem/buttons'&&calls[1][2]=='function'&&calls[1][3]=='double','double lost');
+flush();button_click_cancel();settings.m3pro_button_power_double='toggle-wifi';calls=[];press(KEY_POWER,'short');press(KEY_POWER,'short');
+check(calls[1][0]=='/usr/libexec/unisoc-modem/buttons'&&calls[1][2]=='power'&&calls[1][3]=='double','power double lost');
+flush();button_click_cancel();calls=[];press(KEY_POWER,'long');
+check(length(filter(calls,x=>x[0]=='poweroff'))==1,'power hold lost');
+check(length(filter(calls,x=>x[0]=='/usr/libexec/unisoc-modem/buttons'))==0,'power hold customized');
+check(length(filter(calls,x=>x[0]=='mu300-led'&&x[1]=='shutdown'))==0,'U30 Air shutdown indication on M3 Pro');
+print('PASS M3 Pro keys with the U30 Pro codes, no single action, mapped holds and doubles, power hold shutdown');
+"""),
 }
 
 

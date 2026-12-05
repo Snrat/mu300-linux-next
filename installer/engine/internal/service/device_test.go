@@ -113,6 +113,10 @@ func TestHotspotModel(t *testing.T) {
 	for _, c := range []struct{ profile, model, name, marker, err string }{
 		{"u30air", "ZTE U30 Air\nU30Air", "U30Air", "", ""},
 		{"u30air", "MU5352\nMU5352", "M3", "m3", ""},
+		{"u30pro", "U30 Pro\nMU5358", "U30Pro", "", ""},
+		{"u30pro", "MU5358E\nMU5358E", "M3Pro", "m3pro", ""},
+		{"u30pro", "MU5352\nMU5352", "U30Pro", "", ""},
+		{"u30air", "MU5358E", "U30Air", "", ""},
 		{"f50", "MU300\nF50", "F50", "", ""},
 		{"unknown", "x", "", "", "No hotspot model name for profile unknown"},
 	} {
