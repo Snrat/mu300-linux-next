@@ -24,7 +24,8 @@
       "openwrt/etc/os-release": "../usr/lib/os-release"
     },
     "uninstall": true,
-    "android_growth": true
+    "android_growth": true,
+    "bootchain_synced": true
   },
   "expect_final": "completed",
   "partition_hash": [

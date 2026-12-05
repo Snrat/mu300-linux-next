@@ -201,14 +201,14 @@ var reserved = []string{"mu300root", "mu300sd", "e5root"}
 // this project's or upstream's own, or one that only begins like them (INSTALLER-MIGRATION 7.6).
 func ThirdPartyLabel(label string) error {
 	if label == "" {
-		return fault.New(fault.Recovery, "The container's filesystem has no label / 候选系统的文件系统没有标签，无法与启动镜像对应")
+		return Unsupported("The container's filesystem has no label / 候选系统的文件系统没有标签，无法与启动镜像对应")
 	}
 	for _, r := range reserved {
 		if label == r {
-			return fault.New(fault.Recovery, "The container is labelled %s but its boot is not that installation's / 容器标签为 %s，但启动镜像与之不符", r, r)
+			return Unsupported("The container is labelled %s but is not that installation's / 容器标签为 %s，但不是那种安装", r, r)
 		}
 		if strings.HasPrefix(label, r) {
-			return fault.New(fault.Recovery, "The container's label only begins like %s: %s / 容器标签只是以 %s 开头，无法确认来源", r, label, r)
+			return Unsupported("The container's label only begins like %s: %s / 容器标签只是以 %s 开头，无法确认来源: %s", r, label, r, label)
 		}
 	}
 	return nil
@@ -278,4 +278,27 @@ func JournalScript(disk string, start, capacity int64) string {
 		"case \"$(cat /sys/class/block/$n/loop/backing_file)\" in /dev/" + disk + "|/dev/block/" + disk + ") ;; *) exit 1;; esac; " +
 		"rc=0; /system/bin/e2fsck -p -E journal_only \"$loop\" </dev/null || rc=$?; " +
 		"[ \"$rc\" = 0 ] || [ \"$rc\" = 1 ]; sync"
+}
+
+// guidance is what a user does with an installation migration cannot remove (INSTALLER-MIGRATION 7.5).
+const guidance = "Fusion cannot remove it safely; uninstall it with its own tool, or restore stock firmware, then install Fusion / " +
+	"Fusion 无法安全卸载它：请先用它自己的卸载工具卸载，或恢复原厂系统，再安装 Fusion"
+
+// Unsupported refuses an installation migration cannot remove: what was seen, then what the user does.
+func Unsupported(format string, args ...any) error {
+	return fault.New(fault.Recovery, "%s. %s", fmt.Sprintf(format, args...), guidance)
+}
+
+// CheckContainer refuses a container this release does not remove (INSTALLER-MIGRATION 7.5–7.6): a raw
+// region or a third-party container on storage whose logical block is not 512 bytes (C5), and a label a
+// third party cannot have (ThirdPartyLabel; upstream's own mu300root region passes).
+func CheckContainer(sector int64, f Candidate) error {
+	upstream := f.N == 0 && f.Label == "mu300root"
+	if sector != 512 {
+		return Unsupported("A raw region or third-party container on %d-byte logical blocks / %d 字节逻辑块存储上的裸区域或第三方容器", sector, sector)
+	}
+	if !upstream {
+		return ThirdPartyLabel(f.Label)
+	}
+	return nil
 }

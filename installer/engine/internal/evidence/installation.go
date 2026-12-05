@@ -193,10 +193,10 @@ func (in Installation) inspect(root Root) (*txn.InstallationProof, error) {
 		// neither this project's boot nor upstream's: a third-party installation (INSTALLER-MIGRATION 7.6),
 		// whose effective init must be a script (Android's is a program) naming the container's label
 		if in.Native {
-			return nil, fault.New(fault.Invalid, "Third-party installations on U30 Pro / F50 Pro are not supported / 暂不支持 U30 Pro / F50 Pro 上的第三方安装")
+			return nil, Unsupported("Third-party installations on U30 Pro / F50 Pro are not supported / 暂不支持 U30 Pro / F50 Pro 上的第三方安装")
 		}
 		if !bytes.HasPrefix(init, []byte("#!")) {
-			return nil, fault.New(fault.Invalid, "The other slot's boot runs no Linux init script / 另一槽启动镜像的 init 不是 Linux 启动脚本")
+			return nil, Unsupported("The other slot's boot runs no Linux init script / 另一槽启动镜像的 init 不是 Linux 启动脚本")
 		}
 		source = "third-party"
 	default:
@@ -245,7 +245,7 @@ func (in Installation) inspect(root Root) (*txn.InstallationProof, error) {
 			return nil, err
 		}
 		if !bytes.Contains(init, []byte(label)) {
-			return nil, fault.New(fault.Invalid, "The other slot's Linux boot does not name the container's label / 另一槽的 Linux 启动镜像没有引用容器的标签: %s", label)
+			return nil, Unsupported("The other slot's Linux boot does not name the container's label / 另一槽的 Linux 启动镜像没有引用容器的标签: %s", label)
 		}
 	}
 	os := ""
@@ -323,7 +323,7 @@ func (in Installation) inspect(root Root) (*txn.InstallationProof, error) {
 	if thirdParty {
 		// a third party's every system has an os-release; its marker folders are recorded, never required
 		if len(systems) == 0 {
-			return nil, fault.New(fault.Invalid, "The container holds no Linux system (etc/os-release) / 容器里没有可识别的 Linux 系统（etc/os-release）")
+			return nil, Unsupported("The container holds no Linux system (etc/os-release) / 容器里没有可识别的 Linux 系统（etc/os-release）")
 		}
 		for _, system := range systems {
 			var base []string
@@ -335,7 +335,7 @@ func (in Installation) inspect(root Root) (*txn.InstallationProof, error) {
 				return nil, err
 			}
 			if found == nil {
-				return nil, fault.New(fault.Invalid, "A system in the container has no etc/os-release / 容器里的系统缺少 etc/os-release: %s", system.Directory)
+				return nil, Unsupported("A system in the container has no etc/os-release / 容器里的系统缺少 etc/os-release: %s", system.Directory)
 			}
 		}
 		if marked, err = fs.MarkerDirs(); err != nil {

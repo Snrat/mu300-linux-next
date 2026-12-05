@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/boot"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/profile"
@@ -165,6 +166,11 @@ func (s *Service) install(ctx *txn.Context, fresh probe.Device) (bool, error) {
 	if err := Backup(ctx, e.client, device); err != nil {
 		return false, err
 	}
+	if (method == "part" || method == "tf") && !freeDone {
+		if err := foreignBoot(ctx, device); err != nil {
+			return false, err
+		}
+	}
 	if err := ctx.Stage("prepare", "running", nil); err != nil {
 		return false, err
 	}
@@ -228,4 +234,36 @@ func (s *Service) resume(ctx *txn.Context, fresh probe.Device, method string, pr
 		return false, err
 	}
 	return false, Resume(a, p, prep)
+}
+
+// foreignBoot stops a new installation, before anything is written, when the backup shows another
+// installation's Linux boot in the slot it would replace (INSTALLER-MIGRATION 7.6): overwriting it would
+// leave that system unbootable, its space beyond any proof. The user removes it first. A boot that cannot
+// be read this way is only logged: this is a protection, never a proof. U30 Pro / F50 Pro keep their
+// ramdisk elsewhere and are not checked.
+func foreignBoot(ctx *txn.Context, device probe.Device) error {
+	if p := ctx.Record.Package.Profile; p == "u30pro" || p == "f50pro" {
+		return nil
+	}
+	other := "b"
+	if strings.TrimPrefix(device.Slot, "_") == "b" {
+		other = "a"
+	}
+	image, err := os.ReadFile(filepath.Join(ctx.Directory(), "backup", "boot_"+other+".bin"))
+	if err != nil {
+		return err
+	}
+	files, err := boot.LinuxFiles(image)
+	if err != nil {
+		ctx.Log("The other slot's boot was not inspected: "+err.Error(), "warning", "backup")
+		return nil
+	}
+	if boot.ForeignLinux(files) {
+		return fault.New(fault.Invalid, "The other slot holds another installation's Linux boot; installing would leave that system "+
+			"unbootable and its space unrecoverable. Nothing was written. Remove it first with Uninstall (it recognizes "+
+			"this project's, upstream and third-party installations), or with its own tool, or restore stock firmware / "+
+			"另一槽装着别的 Linux 系统的启动镜像，直接安装会让那套系统无法启动、它占用的空间也无法收回。设备未做改动。"+
+			"请先用“卸载”迁移它（能识别本项目、上游和第三方安装），或用它自己的卸载工具，或恢复原厂系统")
+	}
+	return nil
 }

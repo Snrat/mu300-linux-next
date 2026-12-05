@@ -5,7 +5,8 @@
     "profile": "u30air",
     "layout": "installed-gap",
     "linux_boot": "upstream",
-    "root_fs": true
+    "root_fs": true,
+    "bootchain_synced": true
   },
   "reference": {
     "kind": "protocol",

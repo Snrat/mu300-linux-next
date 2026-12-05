@@ -65,6 +65,8 @@ LAYOUTS = {
     # a third-party installation in its own 4 GiB GPT entry behind userdata (INSTALLER-MIGRATION 7.6)
     'third-party-part': [('userdata', USERDATA_START, 39747584), ('linux', 52023296, 8388608)],
 }
+# The boot chain an installer synchronizes from Android's slot into the Linux slot (android-bootchain.sh).
+BOOTCHAIN = ('uboot', 'sml', 'teecfg', 'trustos', 'vbmeta')
 # The partitions whose first bytes the installers read or back up get deterministic contents there.
 CONTENT = ('misc', 'boot_a', 'boot_b', 'uboot_a', 'uboot_b', 'sml_a', 'sml_b', 'teecfg_a', 'teecfg_b',
            'trustos_a', 'trustos_b', 'vbmeta_a', 'vbmeta_b', 'metadata')
@@ -1004,6 +1006,7 @@ def build(directory, spec):
         route['dtbo_' + other] = native_container('dtbo_' + slot, sizes['dtbo_' + other])
 
     root_name = spec.get('root_partition', 'mu300root')
+    other_slot = 'b' if slot == 'a' else 'a'
     first, last = gpt(partitions, serial, ('mu300root', root_name))
     block = root / 'dev/block'
     disk = block / 'mmcblk0'
@@ -1038,7 +1041,11 @@ def build(directory, spec):
         node = f'mmcblk0p{number}'
         head = b''
         if name in CONTENT:
-            head = xorshift(seed_of(serial + '/' + name), min(size * SECTOR, 64 << 10))
+            seed = name
+            if spec.get('bootchain_synced') and name.rsplit('_', 1)[0] in BOOTCHAIN and name.endswith('_' + other_slot):
+                # the Linux slot's boot chain as an installer's sync left it: a copy of Android's
+                seed = name.rsplit('_', 1)[0] + '_' + slot
+            head = xorshift(seed_of(serial + '/' + seed), min(size * SECTOR, 64 << 10))
         if name in ('boot_a', 'boot_b') and size * SECTOR == 64 << 20:
             head = stock_boot(split=profile in NATIVE_PROFILES)
             # the installed Linux boot in the slot Android does not run from

@@ -1,0 +1,41 @@
+{
+  "mode": "--uninstall",
+  "comment": "No container on the disk, but the other slot boots a Linux of this lineage (a root in RAM or in a stock partition, C6/C8): the removal says so and what to do instead, rather than only that nothing is installed (INSTALLER-MIGRATION 7.5, G9b-3).",
+  "go_only": {
+    "contract": "D60",
+    "reason": "the reference has none of these refusals"
+  },
+  "device": {
+    "profile": "u30air",
+    "layout": "gap-4g",
+    "linux_boot": "third-party:ramroot"
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "uninstall"
+          }
+        }
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "go": {
+    "kind": "protocol"
+  }
+}

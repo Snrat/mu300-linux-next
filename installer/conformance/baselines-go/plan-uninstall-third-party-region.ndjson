@@ -234,6 +234,7 @@
 {"boot": 0, "by": "exec", "cmd": "set -e; set -o pipefail; (dd if=/dev/block/mmcblk0 bs=512 skip=52027392 count=8 2>/dev/null) > /data/local/tmp/openwrt-read-<R42>/data.bin; chmod 644 /data/local/tmp/openwrt-read-<R42>/data.bin; wc -c < /data/local/tmp/openwrt-read-<R42>/data.bin; sha256sum /data/local/tmp/openwrt-read-<R42>/data.bin; (dd if=/dev/block/mmcblk0 bs=512 skip=52027392 count=8 2>/dev/null) | sha256sum", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
 {"boot": 0, "exit": 0, "kind": "pull", "remote": "/data/local/tmp/openwrt-read-<R42>/data.bin", "serial": "FUSIONCONF01", "sha256": "59f89f8f1d0162214a8c6e7490e935ccff32463de8cf4e11f9515ecb9e60caed", "size": 4096}
 {"boot": 0, "by": "exec", "cmd": "rm -f /data/local/tmp/openwrt-read-<R42>/data.bin; rmdir /data/local/tmp/openwrt-read-<R42>", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
+{"boot": 0, "by": "exec", "cmd": "sha256sum /dev/block/by-name/trustos_a /dev/block/by-name/trustos_b /dev/block/by-name/vbmeta_a /dev/block/by-name/vbmeta_b", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
 {"boot": 0, "by": "exec", "cmd": "blockdev --getsize64 /dev/block/by-name/boot_a", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
 {"boot": 0, "by": "exec", "cmd": "df -Pk /data/local/tmp | tail -n1 | awk '{print $4}'", "exit": 0, "kind": "shell", "serial": "FUSIONCONF01"}
 {"boot": 0, "by": "exec", "cmd": "umask 077; mkdir /data/local/tmp/openwrt-read-<R43>", "exit": 0, "kind": "shell", "serial": "FUSIONCONF01"}
@@ -487,6 +488,7 @@
 {"boot": 0, "by": "exec", "cmd": "set -e; set -o pipefail; (dd if=/dev/block/mmcblk0 bs=512 skip=52027392 count=8 2>/dev/null) > /data/local/tmp/openwrt-read-<R88>/data.bin; chmod 644 /data/local/tmp/openwrt-read-<R88>/data.bin; wc -c < /data/local/tmp/openwrt-read-<R88>/data.bin; sha256sum /data/local/tmp/openwrt-read-<R88>/data.bin; (dd if=/dev/block/mmcblk0 bs=512 skip=52027392 count=8 2>/dev/null) | sha256sum", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
 {"boot": 0, "exit": 0, "kind": "pull", "remote": "/data/local/tmp/openwrt-read-<R88>/data.bin", "serial": "FUSIONCONF01", "sha256": "59f89f8f1d0162214a8c6e7490e935ccff32463de8cf4e11f9515ecb9e60caed", "size": 4096}
 {"boot": 0, "by": "exec", "cmd": "rm -f /data/local/tmp/openwrt-read-<R88>/data.bin; rmdir /data/local/tmp/openwrt-read-<R88>", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
+{"boot": 0, "by": "exec", "cmd": "sha256sum /dev/block/by-name/trustos_a /dev/block/by-name/trustos_b /dev/block/by-name/vbmeta_a /dev/block/by-name/vbmeta_b", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
 {"boot": 0, "by": "exec", "cmd": "blockdev --getsize64 /dev/block/by-name/boot_a", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
 {"boot": 0, "by": "exec", "cmd": "df -Pk /data/local/tmp | tail -n1 | awk '{print $4}'", "exit": 0, "kind": "shell", "serial": "FUSIONCONF01"}
 {"boot": 0, "by": "exec", "cmd": "umask 077; mkdir /data/local/tmp/openwrt-read-<R89>", "exit": 0, "kind": "shell", "serial": "FUSIONCONF01"}
@@ -740,6 +742,7 @@
 {"boot": 0, "by": "exec", "cmd": "set -e; set -o pipefail; (dd if=/dev/block/mmcblk0 bs=512 skip=52027392 count=8 2>/dev/null) > /data/local/tmp/openwrt-read-<R134>/data.bin; chmod 644 /data/local/tmp/openwrt-read-<R134>/data.bin; wc -c < /data/local/tmp/openwrt-read-<R134>/data.bin; sha256sum /data/local/tmp/openwrt-read-<R134>/data.bin; (dd if=/dev/block/mmcblk0 bs=512 skip=52027392 count=8 2>/dev/null) | sha256sum", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
 {"boot": 0, "exit": 0, "kind": "pull", "remote": "/data/local/tmp/openwrt-read-<R134>/data.bin", "serial": "FUSIONCONF01", "sha256": "59f89f8f1d0162214a8c6e7490e935ccff32463de8cf4e11f9515ecb9e60caed", "size": 4096}
 {"boot": 0, "by": "exec", "cmd": "rm -f /data/local/tmp/openwrt-read-<R134>/data.bin; rmdir /data/local/tmp/openwrt-read-<R134>", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
+{"boot": 0, "by": "exec", "cmd": "sha256sum /dev/block/by-name/trustos_a /dev/block/by-name/trustos_b /dev/block/by-name/vbmeta_a /dev/block/by-name/vbmeta_b", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
 {"boot": 0, "by": "exec", "cmd": "blockdev --getsize64 /dev/block/by-name/boot_a", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
 {"boot": 0, "by": "exec", "cmd": "df -Pk /data/local/tmp | tail -n1 | awk '{print $4}'", "exit": 0, "kind": "shell", "serial": "FUSIONCONF01"}
 {"boot": 0, "by": "exec", "cmd": "umask 077; mkdir /data/local/tmp/openwrt-read-<R135>", "exit": 0, "kind": "shell", "serial": "FUSIONCONF01"}

@@ -24,7 +24,8 @@
       "openwrt/etc/os-release": "../usr/lib/os-release",
       "ubuntu/etc/os-release": "../usr/lib/os-release"
     },
-    "android_growth": true
+    "android_growth": true,
+    "bootchain_synced": true
   },
   "reference": {
     "kind": "protocol",

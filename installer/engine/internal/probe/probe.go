@@ -321,17 +321,15 @@ func container(c *adb.Client, inventory storage.Inventory, space *gpt.Space) err
 		for _, f := range found {
 			names = append(names, fmt.Sprintf("%s@%d", f.Label, f.Start))
 		}
-		return fault.New(fault.Recovery, "Several possible systems were found; none is chosen automatically / "+
+		return evidence.Unsupported("Several possible systems were found; none is chosen automatically / "+
 			"检测到多个可能的系统，无法自动选择: %s", strings.Join(names, ", "))
 	}
 	if len(found) == 0 {
 		return nil
 	}
 	f := found[0]
-	if f.Label != "mu300root" || f.N != 0 {
-		if err := evidence.ThirdPartyLabel(f.Label); err != nil {
-			return err
-		}
+	if err := evidence.CheckContainer(inventory.Int("SECTOR_SIZE"), f); err != nil {
+		return err
 	}
 	if f.N == 0 {
 		region, err := evidence.Geometry(space, f.Start, f.Sectors)

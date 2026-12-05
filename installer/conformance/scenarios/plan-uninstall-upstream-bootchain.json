@@ -1,0 +1,42 @@
+{
+  "mode": "--uninstall",
+  "comment": "An upstream installation whose Linux slot kept its own trustos and vbmeta (installed without the boot-chain sync, or patched for a locked bootloader, C4): the two cannot be told apart, so the removal is refused with what to do instead (INSTALLER-MIGRATION 7.5, G9b-3).",
+  "go_only": {
+    "contract": "D60",
+    "reason": "the reference has none of these refusals"
+  },
+  "device": {
+    "profile": "u30air",
+    "layout": "installed-gap",
+    "linux_boot": "upstream",
+    "root_fs": true
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "uninstall"
+          }
+        }
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "go": {
+    "kind": "protocol"
+  }
+}

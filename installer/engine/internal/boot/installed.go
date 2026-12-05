@@ -302,3 +302,38 @@ func UninstallOverlay(files []OverlayFile) ([]byte, error) {
 	data = append(data, record("TRAILER!!!", nil, 0, index)...)
 	return LZ4Legacy(data)
 }
+
+// LinuxFiles are the regular files init and etc/mu300-desktop-root-mode of a boot v4 IMAGE's ramdisk (a
+// later archive's replacing an earlier one): what tells another installation's Linux boot from Android's
+// and from this project's. An image that is not a boot v4, or has no ramdisk, has none.
+func LinuxFiles(image []byte) (map[string][]byte, error) {
+	files := map[string][]byte{}
+	if len(image) < 4096 || !bytes.HasPrefix(image, []byte("ANDROID!")) || le32(image, 40) != 4 {
+		return files, nil
+	}
+	kernel, ramdisk := int64(le32(image, 8)), int64(le32(image, 12))
+	start := 4096 + (kernel+4095)&^4095
+	if ramdisk == 0 {
+		return files, nil
+	}
+	if start+ramdisk > int64(len(image)) {
+		return nil, fault.New(fault.Invalid, "Boot ramdisk exceeds the image / 启动镜像的 ramdisk 超出镜像")
+	}
+	err := RamdiskEntries(image[start:start+ramdisk], func(e Entry) error {
+		if (e.Name == "init" || e.Name == "etc/mu300-desktop-root-mode") && e.Mode&0o170000 == 0o100000 {
+			files[e.Name] = e.Data
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return files, nil
+}
+
+// ForeignLinux reports whether FILES (LinuxFiles) are another installation's Linux boot: its init a
+// script (Android's is a program), without this project's root mode.
+func ForeignLinux(files map[string][]byte) bool {
+	_, ours := files["etc/mu300-desktop-root-mode"]
+	return bytes.HasPrefix(files["init"], []byte("#!")) && !ours
+}

@@ -17,7 +17,8 @@
     },
     "root_links": {
       "ubuntu/etc/os-release": "../usr/lib/os-release"
-    }
+    },
+    "bootchain_synced": true
   },
   "reference": {
     "kind": "protocol",

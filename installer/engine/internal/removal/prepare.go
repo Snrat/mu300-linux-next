@@ -12,6 +12,7 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/gpt"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/sh"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 )
@@ -89,6 +90,11 @@ func shaHex(data []byte) string { s := sha256.Sum256(data); return hex.EncodeToS
 func Prepare(r Request) (*Plan, error) {
 	device, c := r.Device, r.Client
 	if device.Readiness != "ready" || device.Existing != true {
+		if device.Readiness == "ready" {
+			if err := LinuxWithoutContainer(c, device.Slot); err != nil {
+				return nil, err
+			}
+		}
 		return nil, fault.New(fault.Recovery, "Boot rooted Android with an installed internal partition / 请先启动有 root 的 Android，并确认存在内置 OpenWrt 分区")
 	}
 	inventory := device.Storage
@@ -127,6 +133,11 @@ func Prepare(r Request) (*Plan, error) {
 		Notice: r.Notice}.Inspect(root)
 	if err != nil {
 		return nil, err
+	}
+	if proof.Source != "fusion" {
+		if err := SameBootchain(c); err != nil {
+			return nil, err
+		}
 	}
 	node, err := storage.DiskNode(inventory.String("NODE"))
 	if err != nil {
@@ -325,4 +336,54 @@ func Question(device probe.Device, layout [2][]byte, proof *txn.InstallationProo
 func IsPreservationUnavailable(err error) (*PreservationUnavailable, bool) {
 	var p *PreservationUnavailable
 	return p, errors.As(err, &p)
+}
+
+// SameBootchain refuses an upstream or third-party removal whose slots' trustos or vbmeta differ
+// (INSTALLER-MIGRATION 7.5, C4): a boot chain patched for a locked bootloader, or one an Android update left
+// apart, which this release cannot tell from each other. This project's installer synchronizes them.
+func SameBootchain(c *adb.Client) error {
+	names := []string{"trustos_a", "trustos_b", "vbmeta_a", "vbmeta_b"}
+	command := "sha256sum"
+	for _, n := range names {
+		command += " /dev/block/by-name/" + n
+	}
+	out, err := c.Shell(command, true, adb.DefaultTimeout)
+	if err != nil {
+		return err
+	}
+	sums := map[string]string{}
+	for _, line := range sh.Lines(out) {
+		fields := strings.Fields(line)
+		if len(fields) == 2 && len(fields[0]) == 64 {
+			sums[strings.TrimPrefix(fields[1], "/dev/block/by-name/")] = fields[0]
+		}
+	}
+	if len(sums) != len(names) {
+		return fault.New(fault.Invalid, "Cannot read the boot chain's digests / 无法读取启动链摘要")
+	}
+	if sums["trustos_a"] != sums["trustos_b"] || sums["vbmeta_a"] != sums["vbmeta_b"] {
+		return evidence.Unsupported("The two slots' trustos or vbmeta differ: the boot chain may have been patched / 两槽的 trustos 或 vbmeta 不同，启动链可能被改过")
+	}
+	return nil
+}
+
+// LinuxWithoutContainer refuses a removal on a device without a recognized container whose other slot (of
+// Android's SLOT) boots a Linux of this lineage (its command line has loglevel=5): its root is in RAM or
+// in a stock partition (INSTALLER-MIGRATION 7.5, C6, C8).
+func LinuxWithoutContainer(c *adb.Client, slot string) error {
+	other := "b"
+	if strings.TrimPrefix(slot, "_") == "b" {
+		other = "a"
+	}
+	out, err := c.Shell("dd if=/dev/block/by-name/boot_"+other+" bs=1 skip=44 count=1536 2>/dev/null | tr '\\000' '\\n' | head -n 1",
+		true, adb.DefaultTimeout)
+	if err != nil {
+		return err
+	}
+	for _, word := range strings.Fields(out) {
+		if word == "loglevel=5" {
+			return evidence.Unsupported("The other slot boots Linux, but no installation container was found; its root may be in RAM or in a stock partition / 另一槽是 Linux 启动镜像，但找不到它的安装容器，根可能在内存或原厂分区里")
+		}
+	}
+	return nil
 }

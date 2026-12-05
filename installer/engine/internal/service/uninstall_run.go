@@ -416,6 +416,12 @@ func (u *uninstaller) arm(device probe.Device) error {
 	if !canon.Equal(proof, meta.InstallationEvidence) {
 		return fault.New(fault.Recovery, "Installed OpenWrt changed; create a new removal plan / 设备上的 OpenWrt 已变化，请重新生成卸载计划")
 	}
+	if proof.Source != "fusion" {
+		// an upstream or third-party removal: the slots' boot chains are compared again before anything is written
+		if err := removal.SameBootchain(c); err != nil {
+			return err
+		}
+	}
 	action := meta.Action
 	var tools []removal.File
 	if strings.HasPrefix(action, "grow-") {

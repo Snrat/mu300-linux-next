@@ -111,3 +111,33 @@ func TestThirdPartyLabel(t *testing.T) {
 		}
 	}
 }
+
+// This release removes raw regions and third-party containers only on 512-byte logical blocks, and a
+// third party's container only with a label of its own (INSTALLER-MIGRATION 7.5–7.6).
+func TestCheckContainer(t *testing.T) {
+	region := func(label string) Candidate { return Candidate{Root: Root{Layout: Layout}, Label: label} }
+	part := func(label string) Candidate { return Candidate{Root: Root{N: 77, Name: "linux"}, Label: label} }
+	for _, c := range []struct {
+		name   string
+		sector int64
+		f      Candidate
+		ok     bool
+	}{
+		{"upstream region", 512, region("mu300root"), true},
+		{"third-party region", 512, region("openf50root"), true},
+		{"third-party partition", 512, part("openf50root"), true},
+		{"mu300root in another partition", 512, part("mu300root"), false},
+		{"prefix", 512, region("mu300root2"), false},
+		{"no label", 512, region(""), false},
+		{"upstream region on 4K", 4096, region("mu300root"), false},
+		{"third-party partition on 4K", 4096, part("openf50root"), false},
+	} {
+		err := CheckContainer(c.sector, c.f)
+		if (err == nil) != c.ok {
+			t.Errorf("%s: %v", c.name, err)
+		}
+		if err != nil && !strings.Contains(err.Error(), "its own tool") {
+			t.Errorf("%s: no guidance: %v", c.name, err)
+		}
+	}
+}

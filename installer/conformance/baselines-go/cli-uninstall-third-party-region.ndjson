@@ -290,6 +290,7 @@
 {"boot": 0, "by": "exec", "cmd": "set -e; set -o pipefail; (dd if=/dev/block/mmcblk0 bs=512 skip=52027392 count=8 2>/dev/null) > /data/local/tmp/openwrt-read-<R50>/data.bin; chmod 644 /data/local/tmp/openwrt-read-<R50>/data.bin; wc -c < /data/local/tmp/openwrt-read-<R50>/data.bin; sha256sum /data/local/tmp/openwrt-read-<R50>/data.bin; (dd if=/dev/block/mmcblk0 bs=512 skip=52027392 count=8 2>/dev/null) | sha256sum", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
 {"boot": 0, "exit": 0, "kind": "pull", "remote": "/data/local/tmp/openwrt-read-<R50>/data.bin", "serial": "FUSIONCONF01", "sha256": "59f89f8f1d0162214a8c6e7490e935ccff32463de8cf4e11f9515ecb9e60caed", "size": 4096}
 {"boot": 0, "by": "exec", "cmd": "rm -f /data/local/tmp/openwrt-read-<R50>/data.bin; rmdir /data/local/tmp/openwrt-read-<R50>", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
+{"boot": 0, "by": "exec", "cmd": "sha256sum /dev/block/by-name/trustos_a /dev/block/by-name/trustos_b /dev/block/by-name/vbmeta_a /dev/block/by-name/vbmeta_b", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
 {"boot": 0, "by": "exec", "cmd": "blockdev --getsize64 /dev/block/by-name/boot_a", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
 {"boot": 0, "by": "exec", "cmd": "df -Pk /data/local/tmp | tail -n1 | awk '{print $4}'", "exit": 0, "kind": "shell", "serial": "FUSIONCONF01"}
 {"boot": 0, "by": "exec", "cmd": "umask 077; mkdir /data/local/tmp/openwrt-read-<R51>", "exit": 0, "kind": "shell", "serial": "FUSIONCONF01"}
@@ -543,6 +544,7 @@
 {"boot": 0, "by": "exec", "cmd": "set -e; set -o pipefail; (dd if=/dev/block/mmcblk0 bs=512 skip=52027392 count=8 2>/dev/null) > /data/local/tmp/openwrt-read-<R96>/data.bin; chmod 644 /data/local/tmp/openwrt-read-<R96>/data.bin; wc -c < /data/local/tmp/openwrt-read-<R96>/data.bin; sha256sum /data/local/tmp/openwrt-read-<R96>/data.bin; (dd if=/dev/block/mmcblk0 bs=512 skip=52027392 count=8 2>/dev/null) | sha256sum", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
 {"boot": 0, "exit": 0, "kind": "pull", "remote": "/data/local/tmp/openwrt-read-<R96>/data.bin", "serial": "FUSIONCONF01", "sha256": "59f89f8f1d0162214a8c6e7490e935ccff32463de8cf4e11f9515ecb9e60caed", "size": 4096}
 {"boot": 0, "by": "exec", "cmd": "rm -f /data/local/tmp/openwrt-read-<R96>/data.bin; rmdir /data/local/tmp/openwrt-read-<R96>", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
+{"boot": 0, "by": "exec", "cmd": "sha256sum /dev/block/by-name/trustos_a /dev/block/by-name/trustos_b /dev/block/by-name/vbmeta_a /dev/block/by-name/vbmeta_b", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
 {"boot": 0, "by": "exec", "cmd": "blockdev --getsize64 /dev/block/by-name/boot_a", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
 {"boot": 0, "by": "exec", "cmd": "df -Pk /data/local/tmp | tail -n1 | awk '{print $4}'", "exit": 0, "kind": "shell", "serial": "FUSIONCONF01"}
 {"boot": 0, "by": "exec", "cmd": "umask 077; mkdir /data/local/tmp/openwrt-read-<R97>", "exit": 0, "kind": "shell", "serial": "FUSIONCONF01"}
@@ -772,6 +774,7 @@
 {"boot": 0, "by": "exec", "cmd": "set -e; set -o pipefail; (dd if=/dev/block/mmcblk0 bs=512 skip=52027392 count=8 2>/dev/null) > /data/local/tmp/openwrt-read-<R137>/data.bin; chmod 644 /data/local/tmp/openwrt-read-<R137>/data.bin; wc -c < /data/local/tmp/openwrt-read-<R137>/data.bin; sha256sum /data/local/tmp/openwrt-read-<R137>/data.bin; (dd if=/dev/block/mmcblk0 bs=512 skip=52027392 count=8 2>/dev/null) | sha256sum", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
 {"boot": 0, "exit": 0, "kind": "pull", "remote": "/data/local/tmp/openwrt-read-<R137>/data.bin", "serial": "FUSIONCONF01", "sha256": "59f89f8f1d0162214a8c6e7490e935ccff32463de8cf4e11f9515ecb9e60caed", "size": 4096}
 {"boot": 0, "by": "exec", "cmd": "rm -f /data/local/tmp/openwrt-read-<R137>/data.bin; rmdir /data/local/tmp/openwrt-read-<R137>", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
+{"boot": 0, "by": "exec", "cmd": "sha256sum /dev/block/by-name/trustos_a /dev/block/by-name/trustos_b /dev/block/by-name/vbmeta_a /dev/block/by-name/vbmeta_b", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
 {"boot": 0, "by": "exec", "cmd": "readlink -f /dev/block/dm-45", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
 {"boot": 0, "by": "exec", "cmd": "cat /sys/class/block/dm-45/size", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
 {"boot": 0, "by": "exec", "cmd": "df -Pk /data/local/tmp | tail -n1 | awk '{print $4}'", "exit": 0, "kind": "shell", "serial": "FUSIONCONF01"}
@@ -865,7 +868,7 @@
 {"boot": 0, "by": "exec", "cmd": "set -e; umask 077; dd if=/dev/block/by-name/uboot_b of=/data/local/tmp/openwrt-backup-<B1>/uboot_b.img bs=4M; chmod 644 /data/local/tmp/openwrt-backup-<B1>/uboot_b.img", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
 {"boot": 0, "by": "exec", "cmd": "sha256sum /data/local/tmp/openwrt-backup-<B1>/uboot_b.img", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
 {"boot": 0, "by": "exec", "cmd": "(set -o pipefail; cat /dev/block/by-name/uboot_b) | sha256sum", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
-{"boot": 0, "exit": 0, "kind": "pull", "remote": "/data/local/tmp/openwrt-backup-<B1>/uboot_b.img", "serial": "FUSIONCONF01", "sha256": "7483e6d8831134281664397c3c3d75f2c5dcb1c8f0987427c4083fdfe6191eda", "size": 5242880}
+{"boot": 0, "exit": 0, "kind": "pull", "remote": "/data/local/tmp/openwrt-backup-<B1>/uboot_b.img", "serial": "FUSIONCONF01", "sha256": "7b4effa41227e56fe8d02707a4fe045f35bda7827bb77c0340ff0f9fd1980d3c", "size": 5242880}
 {"boot": 0, "by": "exec", "cmd": "rm -f /data/local/tmp/openwrt-backup-<B1>/uboot_b.img", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
 {"boot": 0, "by": "exec", "cmd": "blockdev --getsize64 /dev/block/by-name/sml_a", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
 {"boot": 0, "by": "exec", "cmd": "df -Pk /data/local/tmp | tail -n1 | awk '{print $4}'", "exit": 0, "kind": "shell", "serial": "FUSIONCONF01"}
@@ -879,7 +882,7 @@
 {"boot": 0, "by": "exec", "cmd": "set -e; umask 077; dd if=/dev/block/by-name/sml_b of=/data/local/tmp/openwrt-backup-<B1>/sml_b.img bs=4M; chmod 644 /data/local/tmp/openwrt-backup-<B1>/sml_b.img", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
 {"boot": 0, "by": "exec", "cmd": "sha256sum /data/local/tmp/openwrt-backup-<B1>/sml_b.img", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
 {"boot": 0, "by": "exec", "cmd": "(set -o pipefail; cat /dev/block/by-name/sml_b) | sha256sum", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
-{"boot": 0, "exit": 0, "kind": "pull", "remote": "/data/local/tmp/openwrt-backup-<B1>/sml_b.img", "serial": "FUSIONCONF01", "sha256": "d058ce3e39ce7bd6762c068b107af1a29de181a98856f58f75ca88799105a45a", "size": 1048576}
+{"boot": 0, "exit": 0, "kind": "pull", "remote": "/data/local/tmp/openwrt-backup-<B1>/sml_b.img", "serial": "FUSIONCONF01", "sha256": "e5180daaf9fdee7b59673b9f1ecc14a83c9f8eeb2fedde71a2b1b43a0e1f9118", "size": 1048576}
 {"boot": 0, "by": "exec", "cmd": "rm -f /data/local/tmp/openwrt-backup-<B1>/sml_b.img", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
 {"boot": 0, "by": "exec", "cmd": "blockdev --getsize64 /dev/block/by-name/teecfg_a", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
 {"boot": 0, "by": "exec", "cmd": "df -Pk /data/local/tmp | tail -n1 | awk '{print $4}'", "exit": 0, "kind": "shell", "serial": "FUSIONCONF01"}
@@ -893,7 +896,7 @@
 {"boot": 0, "by": "exec", "cmd": "set -e; umask 077; dd if=/dev/block/by-name/teecfg_b of=/data/local/tmp/openwrt-backup-<B1>/teecfg_b.img bs=4M; chmod 644 /data/local/tmp/openwrt-backup-<B1>/teecfg_b.img", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
 {"boot": 0, "by": "exec", "cmd": "sha256sum /data/local/tmp/openwrt-backup-<B1>/teecfg_b.img", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
 {"boot": 0, "by": "exec", "cmd": "(set -o pipefail; cat /dev/block/by-name/teecfg_b) | sha256sum", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
-{"boot": 0, "exit": 0, "kind": "pull", "remote": "/data/local/tmp/openwrt-backup-<B1>/teecfg_b.img", "serial": "FUSIONCONF01", "sha256": "578dc7e293ef398ba5d5a036a85a33d8a8df12d5cc793b548c24a4b2f59402e8", "size": 1048576}
+{"boot": 0, "exit": 0, "kind": "pull", "remote": "/data/local/tmp/openwrt-backup-<B1>/teecfg_b.img", "serial": "FUSIONCONF01", "sha256": "abd4f78aee3143a446b753dfd609a4b21ffbd9afa10ff83bbd61ab8a674897a1", "size": 1048576}
 {"boot": 0, "by": "exec", "cmd": "rm -f /data/local/tmp/openwrt-backup-<B1>/teecfg_b.img", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
 {"boot": 0, "by": "exec", "cmd": "blockdev --getsize64 /dev/block/by-name/trustos_a", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
 {"boot": 0, "by": "exec", "cmd": "df -Pk /data/local/tmp | tail -n1 | awk '{print $4}'", "exit": 0, "kind": "shell", "serial": "FUSIONCONF01"}
@@ -907,7 +910,7 @@
 {"boot": 0, "by": "exec", "cmd": "set -e; umask 077; dd if=/dev/block/by-name/trustos_b of=/data/local/tmp/openwrt-backup-<B1>/trustos_b.img bs=4M; chmod 644 /data/local/tmp/openwrt-backup-<B1>/trustos_b.img", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
 {"boot": 0, "by": "exec", "cmd": "sha256sum /data/local/tmp/openwrt-backup-<B1>/trustos_b.img", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
 {"boot": 0, "by": "exec", "cmd": "(set -o pipefail; cat /dev/block/by-name/trustos_b) | sha256sum", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
-{"boot": 0, "exit": 0, "kind": "pull", "remote": "/data/local/tmp/openwrt-backup-<B1>/trustos_b.img", "serial": "FUSIONCONF01", "sha256": "b658c5f6566cf18a7132f3198147dad8c7996f5fedf8e9b888faaf4bfca1f547", "size": 6291456}
+{"boot": 0, "exit": 0, "kind": "pull", "remote": "/data/local/tmp/openwrt-backup-<B1>/trustos_b.img", "serial": "FUSIONCONF01", "sha256": "240289bb5f9e00937ee2f6a1dcbc0ea633048719d0ca53c1d589ecbabebef9e3", "size": 6291456}
 {"boot": 0, "by": "exec", "cmd": "rm -f /data/local/tmp/openwrt-backup-<B1>/trustos_b.img", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
 {"boot": 0, "by": "exec", "cmd": "blockdev --getsize64 /dev/block/by-name/vbmeta_a", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
 {"boot": 0, "by": "exec", "cmd": "df -Pk /data/local/tmp | tail -n1 | awk '{print $4}'", "exit": 0, "kind": "shell", "serial": "FUSIONCONF01"}
@@ -921,7 +924,7 @@
 {"boot": 0, "by": "exec", "cmd": "set -e; umask 077; dd if=/dev/block/by-name/vbmeta_b of=/data/local/tmp/openwrt-backup-<B1>/vbmeta_b.img bs=4M; chmod 644 /data/local/tmp/openwrt-backup-<B1>/vbmeta_b.img", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
 {"boot": 0, "by": "exec", "cmd": "sha256sum /data/local/tmp/openwrt-backup-<B1>/vbmeta_b.img", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
 {"boot": 0, "by": "exec", "cmd": "(set -o pipefail; cat /dev/block/by-name/vbmeta_b) | sha256sum", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
-{"boot": 0, "exit": 0, "kind": "pull", "remote": "/data/local/tmp/openwrt-backup-<B1>/vbmeta_b.img", "serial": "FUSIONCONF01", "sha256": "e115909a042dc71cc521fe68ec89dd281c476394ca38cb87565697e7b7031b4b", "size": 1048576}
+{"boot": 0, "exit": 0, "kind": "pull", "remote": "/data/local/tmp/openwrt-backup-<B1>/vbmeta_b.img", "serial": "FUSIONCONF01", "sha256": "2e1974a3a7ae995b82a579e806f05198716efe3fcf7a3c617ca8089221b36910", "size": 1048576}
 {"boot": 0, "by": "exec", "cmd": "rm -f /data/local/tmp/openwrt-backup-<B1>/vbmeta_b.img", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
 {"boot": 0, "by": "exec", "cmd": "rmdir /data/local/tmp/openwrt-backup-<B1>", "exit": 0, "kind": "shell", "serial": "FUSIONCONF01"}
 {"boot": 0, "by": "exec", "cmd": "df -Pk /data/local/tmp | tail -n1 | awk '{print $4}'", "exit": 0, "kind": "shell", "serial": "FUSIONCONF01"}
@@ -1227,21 +1230,21 @@
 {"boot": 2, "by": "exec", "cmd": "rm -f /data/local/tmp/openwrt-uninstall-<TXN1>/boot.img /data/local/tmp/openwrt-uninstall-<TXN1>/trial.bin /data/local/tmp/openwrt-uninstall-<TXN1>/before-boot.img /data/local/tmp/openwrt-uninstall-<TXN1>/before-bc /data/local/tmp/openwrt-uninstall-<TXN1>-finish/android-bc /data/local/tmp/openwrt-uninstall-<TXN1>-grow/before-bc /data/local/tmp/openwrt-uninstall-<TXN1>-grow/trial-bc; rmdir /data/local/tmp/openwrt-uninstall-<TXN1> /data/local/tmp/openwrt-uninstall-<TXN1>-finish /data/local/tmp/openwrt-uninstall-<TXN1>-grow 2>/dev/null || true", "exit": 0, "kind": "shell", "root": true, "serial": "FUSIONCONF01"}
 {"bytes": 67108864, "kind": "file", "path": "<STATE>/transactions/<TXN1>/backup/boot_a.bin", "sha256": "1e468ce885a8768fe7192d62f76a18be92fb1cbf31f810c98ff16147119f759d"}
 {"bytes": 67108864, "kind": "file", "path": "<STATE>/transactions/<TXN1>/backup/boot_b.bin", "sha256": "49a73426bfd4877ea253d69e65e02b84a5aaff9c8347da0b966b5f2444b2e30f"}
-{"bytes": 1366, "kind": "file", "path": "<STATE>/transactions/<TXN1>/backup/checksums.json", "sha256": "json:2bdbc2e680e08754e1747cace45d00e23500c3f6ca66003e9bbb1b671b48dd8f"}
+{"bytes": 1366, "kind": "file", "path": "<STATE>/transactions/<TXN1>/backup/checksums.json", "sha256": "json:279fe14ffd2e8ffbcbbe1c223daa11c87f1becd8d838c9c4b6e8639c6341847a"}
 {"bytes": 17408, "kind": "file", "path": "<STATE>/transactions/<TXN1>/backup/gpt-first.bin", "sha256": "140c78ffc449e1ee5f351f590221a78ae6a4bec23d0c74b22101fd7f126085fb"}
 {"bytes": 16896, "kind": "file", "path": "<STATE>/transactions/<TXN1>/backup/gpt-last.bin", "sha256": "556b9bf988bc8f430ea7f61ff85a117a2d1ce6d8f232e6b144855c11633fbfc6"}
 {"bytes": 10347, "kind": "file", "path": "<STATE>/transactions/<TXN1>/backup/identity.json", "sha256": "json:c05d6b2c781baefb18c9e30e58f782769897fe0f3db65776c49402f9819e6c31"}
 {"bytes": 4096, "kind": "file", "path": "<STATE>/transactions/<TXN1>/backup/misc.bin", "sha256": "887f12a2ffbf9953b4217906f28f2582fab2e736c7a470b5e9eabbb14e103da7"}
 {"bytes": 1048576, "kind": "file", "path": "<STATE>/transactions/<TXN1>/backup/sml_a.bin", "sha256": "e5180daaf9fdee7b59673b9f1ecc14a83c9f8eeb2fedde71a2b1b43a0e1f9118"}
-{"bytes": 1048576, "kind": "file", "path": "<STATE>/transactions/<TXN1>/backup/sml_b.bin", "sha256": "d058ce3e39ce7bd6762c068b107af1a29de181a98856f58f75ca88799105a45a"}
+{"bytes": 1048576, "kind": "file", "path": "<STATE>/transactions/<TXN1>/backup/sml_b.bin", "sha256": "e5180daaf9fdee7b59673b9f1ecc14a83c9f8eeb2fedde71a2b1b43a0e1f9118"}
 {"bytes": 1048576, "kind": "file", "path": "<STATE>/transactions/<TXN1>/backup/teecfg_a.bin", "sha256": "abd4f78aee3143a446b753dfd609a4b21ffbd9afa10ff83bbd61ab8a674897a1"}
-{"bytes": 1048576, "kind": "file", "path": "<STATE>/transactions/<TXN1>/backup/teecfg_b.bin", "sha256": "578dc7e293ef398ba5d5a036a85a33d8a8df12d5cc793b548c24a4b2f59402e8"}
+{"bytes": 1048576, "kind": "file", "path": "<STATE>/transactions/<TXN1>/backup/teecfg_b.bin", "sha256": "abd4f78aee3143a446b753dfd609a4b21ffbd9afa10ff83bbd61ab8a674897a1"}
 {"bytes": 6291456, "kind": "file", "path": "<STATE>/transactions/<TXN1>/backup/trustos_a.bin", "sha256": "240289bb5f9e00937ee2f6a1dcbc0ea633048719d0ca53c1d589ecbabebef9e3"}
-{"bytes": 6291456, "kind": "file", "path": "<STATE>/transactions/<TXN1>/backup/trustos_b.bin", "sha256": "b658c5f6566cf18a7132f3198147dad8c7996f5fedf8e9b888faaf4bfca1f547"}
+{"bytes": 6291456, "kind": "file", "path": "<STATE>/transactions/<TXN1>/backup/trustos_b.bin", "sha256": "240289bb5f9e00937ee2f6a1dcbc0ea633048719d0ca53c1d589ecbabebef9e3"}
 {"bytes": 5242880, "kind": "file", "path": "<STATE>/transactions/<TXN1>/backup/uboot_a.bin", "sha256": "7b4effa41227e56fe8d02707a4fe045f35bda7827bb77c0340ff0f9fd1980d3c"}
-{"bytes": 5242880, "kind": "file", "path": "<STATE>/transactions/<TXN1>/backup/uboot_b.bin", "sha256": "7483e6d8831134281664397c3c3d75f2c5dcb1c8f0987427c4083fdfe6191eda"}
+{"bytes": 5242880, "kind": "file", "path": "<STATE>/transactions/<TXN1>/backup/uboot_b.bin", "sha256": "7b4effa41227e56fe8d02707a4fe045f35bda7827bb77c0340ff0f9fd1980d3c"}
 {"bytes": 1048576, "kind": "file", "path": "<STATE>/transactions/<TXN1>/backup/vbmeta_a.bin", "sha256": "2e1974a3a7ae995b82a579e806f05198716efe3fcf7a3c617ca8089221b36910"}
-{"bytes": 1048576, "kind": "file", "path": "<STATE>/transactions/<TXN1>/backup/vbmeta_b.bin", "sha256": "e115909a042dc71cc521fe68ec89dd281c476394ca38cb87565697e7b7031b4b"}
+{"bytes": 1048576, "kind": "file", "path": "<STATE>/transactions/<TXN1>/backup/vbmeta_b.bin", "sha256": "2e1974a3a7ae995b82a579e806f05198716efe3fcf7a3c617ca8089221b36910"}
 {"bytes": 17408, "kind": "file", "path": "<STATE>/transactions/<TXN1>/uninstall/after-first", "sha256": "4a575a6f072ed2e5e1a0bacda6aa0de0f7a06029a422a6c9eb39d6816d0d7eec"}
 {"bytes": 16896, "kind": "file", "path": "<STATE>/transactions/<TXN1>/uninstall/after-last", "sha256": "1242783f995ff8b88e80b78d3b7ad3b44a4acf5f160a8a1683a1f64ee24b8ef8"}
 {"bytes": 67108864, "kind": "file", "path": "<STATE>/transactions/<TXN1>/uninstall/android-growth/android.img", "sha256": "1e468ce885a8768fe7192d62f76a18be92fb1cbf31f810c98ff16147119f759d"}

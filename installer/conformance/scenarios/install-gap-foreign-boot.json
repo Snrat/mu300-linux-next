@@ -1,0 +1,55 @@
+{
+  "mode": "--install",
+  "comment": "A new installation into unallocated space on a device whose other slot holds another installation's Linux boot: the backup shows it, and the installation stops before anything is written, asking for that system to be removed first (INSTALLER-MIGRATION 7.6, G9b-3).",
+  "go_only": {
+    "contract": "D60",
+    "reason": "the reference has none of these refusals"
+  },
+  "device": {
+    "profile": "u30air",
+    "layout": "gap-4g",
+    "linux_boot": "third-party:ramroot"
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "part",
+            "size_gib": 4
+          }
+        }
+      },
+      {
+        "command": "start",
+        "params": {
+          "transaction": "<TXN>",
+          "confirmed": true
+        },
+        "wait": "terminal"
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "partition_hash": [
+    "misc",
+    "boot_a",
+    "boot_b"
+  ],
+  "go": {
+    "kind": "protocol"
+  }
+}
