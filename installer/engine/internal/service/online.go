@@ -18,7 +18,6 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/gpt"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/online"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/plan"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
@@ -280,17 +279,17 @@ func (o *onlineShrink) prepare() error {
 		return err
 	}
 	actual.OnlineShrink = info
-	if info.Value("available") != true {
-		reason, _ := info.Value("reason").(string)
+	if !info.Available {
+		reason := info.Reason
 		return o.decision(reason, true)
 	}
 	target, err := plan.Allocation(actual, openwrt)
 	if err != nil {
 		return err
 	}
-	if target.Int("new_sectors") != decided.NewSectors || target.Int("target_blocks") != decided.TargetBlocks ||
-		decided.GapStart == nil || target.Int("gap_start") != *decided.GapStart ||
-		target.Int("android_bytes") != decided.AndroidBytes {
+	if target.NewSectors != decided.NewSectors || target.TargetBlocks != decided.TargetBlocks ||
+		decided.GapStart == nil || target.GapStart != *decided.GapStart ||
+		target.AndroidBytes != decided.AndroidBytes {
 		return fault.New(fault.Recovery, "Online resize target changed; review a new plan / 在线缩容目标发生变化，请重新生成计划")
 	}
 	if r.Package.Generic() {
@@ -313,7 +312,7 @@ func (o *onlineShrink) prepare() error {
 		return err
 	}
 	newFirst, newLast, err := online.Candidate(space.First, space.Last, inventory.Int("DISK_SIZE"), inventory.String("NODE"),
-		inventory.Int("SIZE"), target.Int("new_sectors"))
+		inventory.Int("SIZE"), target.NewSectors)
 	if err != nil {
 		return err
 	}
@@ -327,8 +326,8 @@ func (o *onlineShrink) prepare() error {
 	}
 	// Metadata-encryption keys are a separate bounded recovery input; userdata or a whole device is never
 	// backed up for this operation.
-	volume, _ := info.Value("volume").(*omap.Map)
-	source, _ := volume.Value("source").(string)
+	volume := info.Volume
+	source := volume.Source
 	if strings.HasPrefix(source[strings.LastIndex(source, "/")+1:], "dm-") {
 		out, err := o.client().Shell("readlink -f /dev/block/by-name/metadata", true, adb.DefaultTimeout)
 		if err != nil {
@@ -371,12 +370,12 @@ func (o *onlineShrink) prepare() error {
 		}
 	}
 	original := *decided
-	uuid, _ := info.Value("uuid").(string)
+	uuid := info.UUID
 	r.OnlineShrink = &txn.OnlineShrink{State: "prepared", Front: space.Front, Tail: space.Tail,
-		Sectors: inventory.Int("DISK_SIZE"), OldBlocks: info.Int("blocks"), UUID: uuid, BootID: d.BootID,
-		OriginalPlan: &original, Files: files, NewSectors: target.Int("new_sectors"),
-		TargetBlocks: target.Int("target_blocks"), GapStart: target.Int("gap_start"),
-		AndroidBytes: target.Int("android_bytes")}
+		Sectors: inventory.Int("DISK_SIZE"), OldBlocks: info.Blocks, UUID: uuid, BootID: d.BootID,
+		OriginalPlan: &original, Files: files, NewSectors: target.NewSectors,
+		TargetBlocks: target.TargetBlocks, GapStart: target.GapStart,
+		AndroidBytes: target.AndroidBytes}
 	return o.save()
 }
 
@@ -478,7 +477,7 @@ func (o *onlineShrink) unchanged(actual probe.Device) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if info.Value("available") != true || info.Value("uuid") != j.UUID || info.Int("blocks") != j.OldBlocks {
+	if !info.Available || info.UUID != j.UUID || info.Blocks != j.OldBlocks {
 		return false, nil
 	}
 	pair, err := o.pair()
@@ -836,10 +835,10 @@ func (o *onlineShrink) run() error {
 	if err != nil {
 		return err
 	}
-	if info.Value("available") != true || info.Value("uuid") != j.UUID {
+	if !info.Available || info.UUID != j.UUID {
 		return fault.New(fault.Recovery, "Online resize filesystem identity cannot be verified / 无法确认在线缩容文件系统身份")
 	}
-	blocks := info.Int("blocks")
+	blocks := info.Blocks
 	newSectors := j.NewSectors
 	if samePair(pair, files.data["new-first"], files.data["new-last"]) && blocks == j.TargetBlocks {
 		if actual.BootID == j.CommittedIn() || current.Int("SIZE") != newSectors {
@@ -863,8 +862,8 @@ func (o *onlineShrink) run() error {
 			}
 			return fault.New(fault.Pending, "")
 		}
-		volume, _ := info.Value("volume").(*omap.Map)
-		if current.Int("SIZE") != newSectors || volume.Int("mapped_bytes") != newSectors*512 {
+		volume := info.Volume
+		if current.Int("SIZE") != newSectors || volume.MappedBytes != newSectors*512 {
 			return fault.New(fault.Recovery, "Android mapping did not adopt the resized partition / Android 未采用缩容后的映射容量")
 		}
 		if actual, err = o.s.probeRun(o.ctx, "part"); err != nil {
@@ -919,8 +918,8 @@ func (o *onlineShrink) run() error {
 		if err := o.stage(); err != nil {
 			return err
 		}
-		volume, _ := info.Value("volume").(*omap.Map)
-		source, _ := volume.Value("source").(string)
+		volume := info.Volume
+		source := volume.Source
 		if blocks == j.OldBlocks {
 			if _, err := o.client().Shell(o.tool+" probe /data "+sh.Quote(source), true, prepareTimeout); err != nil {
 				if fault.Of(err) == fault.Command {

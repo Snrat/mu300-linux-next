@@ -17,7 +17,6 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/lock"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pkg"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/plan"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
@@ -726,9 +725,9 @@ func (s *Service) openwrtWaitStage(ctx *txn.Context, problem, connection string)
 	if manual || problem != "" {
 		status = "waiting_user"
 	}
-	details := omap.Of("host", host, "reboot_manually", manual, "boot_confirmed", r.OpenWrtConfirmed,
-		"verification_error", nullable(problem), "connection_state", nullable(connection))
-	return ctx.Stage("openwrt_boot", status, detailsMap(details))
+	details := map[string]any{"host": host, "reboot_manually": manual, "boot_confirmed": r.OpenWrtConfirmed,
+		"verification_error": nullable(problem), "connection_state": nullable(connection)}
+	return ctx.Stage("openwrt_boot", status, details)
 }
 
 func nullable(s string) any {
@@ -736,14 +735,6 @@ func nullable(s string) any {
 		return nil
 	}
 	return s
-}
-
-func detailsMap(m *omap.Map) map[string]any {
-	out := map[string]any{}
-	for _, k := range m.Keys() {
-		out[k] = m.Value(k)
-	}
-	return out
 }
 
 func managementHost(r *txn.Record) string {

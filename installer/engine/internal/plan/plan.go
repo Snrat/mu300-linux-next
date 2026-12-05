@@ -15,7 +15,6 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/decimal"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/sh"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
@@ -70,7 +69,7 @@ func Ext4Capacity(superblock []byte, expected int64) (int64, error) {
 var mappingSource = regexp.MustCompile(`^/dev/(?:block/)?(?:mmcblk\d+p\d+|sd[a-z]+[1-9][0-9]*|dm-\d+)$`)
 
 // AndroidVolume is uninstall.android_volume: the filesystem Android mounts on /data and its mapping.
-func AndroidVolume(c *adb.Client, device probe.Device, allowSmall bool) (*omap.Map, error) {
+func AndroidVolume(c *adb.Client, device probe.Device, allowSmall bool) (*txn.Volume, error) {
 	inventory := device.Storage
 	out, err := c.Shell("readlink -f "+sh.Quote(inventory.String("SOURCE")), true, adb.DefaultTimeout)
 	if err != nil {
@@ -123,8 +122,8 @@ func AndroidVolume(c *adb.Client, device probe.Device, allowSmall bool) (*omap.M
 	if kind == "ext4" {
 		at = 104
 	}
-	return omap.Of("source", source, "mapped_bytes", mapped, "filesystem_bytes", size, "filesystem", kind,
-		"uuid", hex.EncodeToString(raw[at:at+16]), "mapping_overhead", userdata-mapped), nil
+	return &txn.Volume{Source: source, MappedBytes: mapped, FilesystemBytes: size, Filesystem: kind,
+		UUID: hex.EncodeToString(raw[at : at+16]), MappingOverhead: userdata - mapped}, nil
 }
 
 // F2FS superblock layout (online_shrink.py).
@@ -164,24 +163,30 @@ func sameSuperblock(a, b []byte) bool {
 		bytes.Equal(a[sbVersionEnd:sbCRC], b[sbVersionEnd:sbCRC]) && validChecksum(a) && validChecksum(b)
 }
 
+// F2FS is an F2FS volume's geometry: its blocks of 4 KiB, the blocks of one section, and its UUID.
+type F2FS struct {
+	Blocks, SectionBlocks int64
+	UUID                  string
+}
+
 // Superblocks checks both F2FS superblocks of the first 8 KiB of a volume and returns its geometry.
-func Superblocks(raw []byte) (*omap.Map, error) {
+func Superblocks(raw []byte) (F2FS, error) {
 	if len(raw) != 8192 {
-		return nil, fault.New(fault.Invalid, "Incomplete F2FS superblocks / F2FS 超级块读取不完整")
+		return F2FS{}, fault.New(fault.Invalid, "Incomplete F2FS superblocks / F2FS 超级块读取不完整")
 	}
 	a, b := raw[1024:4096], raw[5120:8192]
 	if !sameSuperblock(a, b) || !bytes.Equal(a[:4], []byte{0x10, 0x20, 0xf5, 0xf2}) ||
 		binary.LittleEndian.Uint32(a[16:]) != 12 || binary.LittleEndian.Uint32(a[20:]) != 9 {
-		return nil, fault.New(fault.Invalid, "F2FS superblocks disagree or are unsupported / F2FS 主备超级块不一致或格式不支持")
+		return F2FS{}, fault.New(fault.Invalid, "F2FS superblocks disagree or are unsupported / F2FS 主备超级块不一致或格式不支持")
 	}
 	sections := int64(binary.LittleEndian.Uint32(a[24:]))
 	blocks := binary.LittleEndian.Uint64(a[36:])
 	uuid := hex.EncodeToString(a[108:124])
 	if !(0 < sections && sections <= 65536) || blocks < uint64(sections*512) || blocks > (math.MaxUint64)/4096 ||
 		uuid == strings.Repeat("0", 32) {
-		return nil, fault.New(fault.Invalid, "Invalid F2FS geometry / F2FS 几何无效")
+		return F2FS{}, fault.New(fault.Invalid, "Invalid F2FS geometry / F2FS 几何无效")
 	}
-	return omap.Of("blocks", int64(blocks), "section_blocks", sections*512, "uuid", uuid), nil
+	return F2FS{Blocks: int64(blocks), SectionBlocks: sections * 512, UUID: uuid}, nil
 }
 
 func caught(err error) bool {
@@ -194,18 +199,18 @@ func caught(err error) bool {
 
 // InspectOnline is online_shrink.inspect: whether Android can shrink its mounted F2FS online. A
 // refusal is a reason, not an error; transport failures are errors.
-func InspectOnline(c *adb.Client, device probe.Device) (*omap.Map, error) {
+func InspectOnline(c *adb.Client, device probe.Device) (*txn.OnlineEligibility, error) {
 	result, err := inspectOnline(c, device)
 	if err != nil {
 		if caught(err) {
-			return omap.Of("available", false, "reason", err.Error()), nil
+			return &txn.OnlineEligibility{Available: false, Reason: err.Error()}, nil
 		}
 		return nil, err
 	}
 	return result, nil
 }
 
-func inspectOnline(c *adb.Client, device probe.Device) (*omap.Map, error) {
+func inspectOnline(c *adb.Client, device probe.Device) (*txn.OnlineEligibility, error) {
 	if device.EncryptionType == "block" {
 		return nil, fault.New(fault.Invalid, "Legacy block encryption is not verified for online resize / 旧式块加密尚未验证在线缩容")
 	}
@@ -213,10 +218,10 @@ func inspectOnline(c *adb.Client, device probe.Device) (*omap.Map, error) {
 	if err != nil {
 		return nil, err
 	}
-	if volume.Value("filesystem") != "f2fs" || volume.Value("mapping_overhead") != int64(0) {
+	if volume.Filesystem != "f2fs" || volume.MappingOverhead != 0 {
 		return nil, fault.New(fault.Invalid, "Online resize requires F2FS with a complete userdata mapping / 在线缩容要求 F2FS 且映射完整覆盖 userdata")
 	}
-	source := volume.Value("source").(string)
+	source := volume.Source
 	node := source[strings.LastIndex(source, "/")+1:]
 	inventory := device.Storage
 	if strings.HasPrefix(node, "dm-") {
@@ -238,39 +243,42 @@ func inspectOnline(c *adb.Client, device probe.Device) (*omap.Map, error) {
 	if err != nil {
 		return nil, err
 	}
-	if geometry.Value("uuid") != volume.Value("uuid") {
+	if geometry.UUID != volume.UUID {
 		return nil, fault.New(fault.Invalid, "Filesystem identity changed while inspecting / 检查期间文件系统身份发生变化")
 	}
-	result := omap.Of("available", true, "volume", volume)
-	for _, k := range geometry.Keys() {
-		result.Set(k, geometry.Value(k))
-	}
-	return result, nil
+	return &txn.OnlineEligibility{Available: true, Volume: volume, Blocks: geometry.Blocks,
+		SectionBlocks: geometry.SectionBlocks, UUID: geometry.UUID}, nil
+}
+
+// Shrink is an online shrink's target: userdata's new size in sectors, the F2FS's new block count, the
+// first sector of the space it leaves behind userdata, and Android's new size in bytes.
+type Shrink struct {
+	NewSectors, TargetBlocks, GapStart, AndroidBytes int64
 }
 
 // Allocation is online_shrink.allocation: the userdata size and F2FS block count that leave REQUESTED
 // bytes behind userdata, Android keeping its data and 2 GiB to spare.
-func Allocation(device probe.Device, requested int64) (*omap.Map, error) {
+func Allocation(device probe.Device, requested int64) (Shrink, error) {
 	info := device.OnlineShrink
-	if info == nil || info.Value("available") != true {
-		return nil, fault.New(fault.Invalid, "Online resize is unavailable")
+	if info == nil || !info.Available {
+		return Shrink{}, fault.New(fault.Invalid, "Online resize is unavailable")
 	}
 	inventory := device.Storage
 	insufficient := fault.New(fault.Invalid, "Insufficient free space for preserving Android / 保留 Android 数据的缩容空间不足")
 	// userdata's new size in whole MiB; Android keeps at least 2 GiB, and its filesystem must shrink
 	sectors := (inventory.Int("SIZE") - requested/512) / 2048 * 2048
 	budget := sectors * 512 / 4096
-	old, section := info.Int("blocks"), info.Int("section_blocks")
+	old, section := info.Blocks, info.SectionBlocks
 	if sectors*512 < 2*gib || budget >= old || section <= 0 {
-		return nil, insufficient
+		return Shrink{}, insufficient
 	}
 	// the filesystem shrinks by whole sections, enough to fit the budget
 	blocks := old - (old-budget+section-1)/section*section
 	if blocks*4096 <= device.UserdataBytes-device.FreeBytes+2*gib {
-		return nil, insufficient
+		return Shrink{}, insufficient
 	}
-	return omap.Of("new_sectors", sectors, "target_blocks", blocks, "gap_start", inventory.Int("START")+sectors,
-		"android_bytes", sectors*512), nil
+	return Shrink{NewSectors: sectors, TargetBlocks: blocks, GapStart: inventory.Int("START") + sectors,
+		AndroidBytes: sectors * 512}, nil
 }
 
 // NeedsOnlineInspection is the dispatcher's condition for reading the online eligibility before
@@ -363,15 +371,14 @@ func Install(device probe.Device, choices txn.Choices) (*txn.Plan, error) {
 		}
 		online := device.OnlineShrink
 		if online == nil {
-			online = omap.New()
+			online = &txn.OnlineEligibility{}
 		}
-		reason := online.String("reason")
-		available := online.Value("available") == true
+		reason, available := online.Reason, online.Available
 		if available && !choices.Wipe && choices.ShrinkStrategy != "format" {
 			geometry, err := Allocation(device, sizeBytes)
 			if err == nil {
-				plan.NewSectors, plan.TargetBlocks = geometry.Int("new_sectors"), geometry.Int("target_blocks")
-				plan.GapStart, plan.AndroidBytes = txn.Ref(geometry.Int("gap_start")), geometry.Int("android_bytes")
+				plan.NewSectors, plan.TargetBlocks = geometry.NewSectors, geometry.TargetBlocks
+				plan.GapStart, plan.AndroidBytes = txn.Ref(geometry.GapStart), geometry.AndroidBytes
 				plan.ShrinkStrategy, plan.Target, plan.TwoStage = "online-f2fs", "Android online F2FS shrink", true
 				return plan, nil
 			}

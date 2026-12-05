@@ -134,7 +134,7 @@ func Prepare(r Request) (*Plan, error) {
 		if fault.Of(err) != fault.Recovery || !expands {
 			return nil, err
 		}
-		volume = omap.Of("filesystem", "unknown", "mapping_overhead", 0, "filesystem_bytes", 0)
+		volume = &txn.Volume{Filesystem: "unknown"}
 		reason = err.Error()
 	}
 	if expands {
@@ -142,7 +142,7 @@ func Prepare(r Request) (*Plan, error) {
 			if reason != "" {
 				return fault.New(fault.Invalid, "%s", reason)
 			}
-			if device.Encrypted == true && text(volume, "filesystem") == "f2fs" {
+			if device.Encrypted == true && volume.Filesystem == "f2fs" {
 				if _, err := Capability(c); err != nil {
 					return err
 				}
@@ -155,11 +155,11 @@ func Prepare(r Request) (*Plan, error) {
 				if err := Eligible(device, volume); err != nil {
 					return err
 				}
-				found, err := GrowthTools(r.Package.Path, text(volume, "filesystem"))
+				found, err := GrowthTools(r.Package.Path, volume.Filesystem)
 				if err != nil {
 					return err
 				}
-				tools, action = found, "grow-"+text(volume, "filesystem")
+				tools, action = found, "grow-"+volume.Filesystem
 			}
 			_, err := Build(base, tools, slot)
 			return err
@@ -223,11 +223,11 @@ func stringOf(v any) string { s, _ := v.(string); return s }
 
 // Fingerprint is the evidence a reset authorization is bound to: the device, both GPT copies, the
 // installation proof, the encryption, the data volume and the reason, as canonical JSON.
-func Fingerprint(device probe.Device, layout [2][]byte, proof, volume *omap.Map, reason string) (string, error) {
-	evidenceMap := omap.Of("cid", device.CID, "slot", device.Slot, "profile", device.Profile,
-		"layout", []string{shaHex(layout[0]), shaHex(layout[1])}, "installation", proof,
-		"encryption", []any{device.Encrypted, device.EncryptionState, device.EncryptionType},
-		"volume", volume, "reason", reason)
+func Fingerprint(device probe.Device, layout [2][]byte, proof *omap.Map, volume *txn.Volume, reason string) (string, error) {
+	evidenceMap := map[string]any{"cid": device.CID, "slot": device.Slot, "profile": device.Profile,
+		"layout": []string{shaHex(layout[0]), shaHex(layout[1])}, "installation": proof,
+		"encryption": []any{device.Encrypted, device.EncryptionState, device.EncryptionType},
+		"volume":     volume, "reason": reason}
 	text, err := canon.JSON(evidenceMap)
 	if err != nil {
 		return "", err

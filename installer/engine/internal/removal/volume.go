@@ -10,7 +10,6 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -19,7 +18,6 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/decimal"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/gpt"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pkg"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/plan"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
@@ -83,7 +81,7 @@ var dataSource = regexp.MustCompile(`^/dev/(?:block/)?(?:mmcblk\d+p\d+|sd[a-z]+[
 
 // Volume is uninstall.android_volume: Android data's mapping and its ext4 or F2FS, which must fill it
 // (within 4 MiB unless ALLOWSMALL).
-func Volume(c *adb.Client, device probe.Device, allowSmall bool) (*omap.Map, error) {
+func Volume(c *adb.Client, device probe.Device, allowSmall bool) (*txn.Volume, error) {
 	inventory := device.Storage
 	out, err := c.Shell("readlink -f "+sh.Quote(inventory.String("SOURCE")), true, adb.DefaultTimeout)
 	if err != nil {
@@ -134,8 +132,8 @@ func Volume(c *adb.Client, device probe.Device, allowSmall bool) (*omap.Map, err
 	if kind == "f2fs" {
 		at = 108
 	}
-	return omap.Of("source", source, "mapped_bytes", mapped, "filesystem_bytes", size, "filesystem", kind,
-		"uuid", hex.EncodeToString(raw[at:at+16]), "mapping_overhead", userdata-mapped), nil
+	return &txn.Volume{Source: source, MappedBytes: mapped, FilesystemBytes: size, Filesystem: kind,
+		UUID: hex.EncodeToString(raw[at : at+16]), MappingOverhead: userdata - mapped}, nil
 }
 
 var (
@@ -144,21 +142,19 @@ var (
 	sha256Re = regexp.MustCompile(`^[a-f0-9]{64}$`)
 )
 
-func text(m *omap.Map, key string) string { s, _ := m.Value(key).(string); return s }
-
 // storageNode is the storage inventory's NODE.
 func storageNode(device probe.Device) string { return device.Storage.String("NODE") }
 
 // Eligible is uninstall_growth.eligible: an unencrypted, unmapped ext4 or F2FS the worker may grow.
-func Eligible(device probe.Device, volume *omap.Map) error {
+func Eligible(device probe.Device, volume *txn.Volume) error {
 	if device.EncryptionState != "unencrypted" || device.Encrypted != false ||
 		device.EncryptionType == "file" || device.EncryptionType == "block" {
 		return fault.New(fault.Invalid, "Android data is encrypted or its encryption state is unconfirmed / Android data 已加密或无法确认加密状态")
 	}
-	if path.Base(text(volume, "source")) != storageNode(device) || volume.Int("mapping_overhead") != 0 {
+	if path.Base(volume.Source) != storageNode(device) || volume.MappingOverhead != 0 {
 		return fault.New(fault.Invalid, "Android data uses a mapping; direct userdata growth is unproven / Android data 存在映射，无法确认可直接扩容 userdata")
 	}
-	fs, uuid := text(volume, "filesystem"), text(volume, "uuid")
+	fs, uuid := volume.Filesystem, volume.UUID
 	if fs != "ext4" && fs != "f2fs" || uuid == "" || uuid == strings.Repeat("0", 32) {
 		return fault.New(fault.Invalid, "Filesystem type or identity is unsupported / 文件系统类型或身份不受支持")
 	}
@@ -167,23 +163,23 @@ func Eligible(device probe.Device, volume *omap.Map) error {
 
 // AndroidShape is android_shape: Android owns the key and the pre-mount F2FS resize; ciphertext is
 // never resized.
-func AndroidShape(device probe.Device, volume *omap.Map) error {
-	uuid := text(volume, "uuid")
+func AndroidShape(device probe.Device, volume *txn.Volume) error {
+	uuid := volume.UUID
 	if device.Encrypted != true || device.EncryptionState != "encrypted" ||
-		device.EncryptionType != "file" || text(volume, "filesystem") != "f2fs" ||
-		volume.Int("mapping_overhead") != 0 || volume.Int("mapped_bytes") != device.UserdataBytes ||
-		!dmNode.MatchString(text(volume, "source")) || !uuidText.MatchString(uuid) || uuid == strings.Repeat("0", 32) {
+		device.EncryptionType != "file" || volume.Filesystem != "f2fs" ||
+		volume.MappingOverhead != 0 || volume.MappedBytes != device.UserdataBytes ||
+		!dmNode.MatchString(volume.Source) || !uuidText.MatchString(uuid) || uuid == strings.Repeat("0", 32) {
 		return fault.New(fault.Invalid, "Encrypted preservation requires FBE F2FS with a complete userdata mapping / 加密保数据扩容要求 FBE F2FS 且解密映射完整覆盖 userdata")
 	}
 	return nil
 }
 
 // RawAndroidShape is raw_android_shape: an F2FS directly on userdata (file contents may be encrypted).
-func RawAndroidShape(device probe.Device, volume *omap.Map) error {
+func RawAndroidShape(device probe.Device, volume *txn.Volume) error {
 	expected := "/dev/block/" + storageNode(device)
-	source, uuid := text(volume, "source"), text(volume, "uuid")
-	if device.EncryptionType == "block" || text(volume, "filesystem") != "f2fs" ||
-		volume.Int("mapping_overhead") != 0 || volume.Int("mapped_bytes") != device.UserdataBytes ||
+	source, uuid := volume.Source, volume.UUID
+	if device.EncryptionType == "block" || volume.Filesystem != "f2fs" ||
+		volume.MappingOverhead != 0 || volume.MappedBytes != device.UserdataBytes ||
 		source != expected && source != strings.Replace(expected, "/block/", "/", 1) || !uuidText.MatchString(uuid) ||
 		uuid == strings.Repeat("0", 32) {
 		return fault.New(fault.Invalid, "Raw F2FS growth requires the verified userdata mapping / 原始 F2FS 扩容需确认 userdata 映射一致；可包含文件级加密，但不猜测块级加密布局")
@@ -192,11 +188,14 @@ func RawAndroidShape(device probe.Device, volume *omap.Map) error {
 }
 
 // AndroidEligible is android_eligible: the mapping shape and the stock pre-mount resize evidence.
-func AndroidEligible(device probe.Device, volume *omap.Map) error {
-	proof := toMap(volume.Value("android_growth"))
-	kind, present := proof.Get("mapping_kind")
-	if !present {
-		kind = "dm"
+func AndroidEligible(device probe.Device, volume *txn.Volume) error {
+	proof := volume.AndroidGrowth
+	if proof == nil {
+		proof = &txn.GrowthProof{}
+	}
+	kind := "dm"
+	if proof.MappingKind != "" {
+		kind = proof.MappingKind
 	}
 	switch kind {
 	case "raw":
@@ -210,17 +209,17 @@ func AndroidEligible(device probe.Device, volume *omap.Map) error {
 	default:
 		return fault.New(fault.Invalid, "Unknown Android growth mapping")
 	}
-	manager := text(proof, "manager")
-	if proof.Int("version") != 1 || text(proof, "slave") != storageNode(device) ||
+	manager := proof.Manager
+	if proof.Version != 1 || proof.Slave != storageNode(device) ||
 		manager != "/system/lib64/libfs_mgr.so" && manager != "/system/bin/vold" ||
-		!sha256Re.MatchString(text(proof, "manager_sha256")) || !sha256Re.MatchString(text(proof, "resizer_sha256")) {
+		!sha256Re.MatchString(proof.ManagerSHA256) || !sha256Re.MatchString(proof.ResizerSHA256) {
 		return fault.New(fault.Invalid, "Stock Android pre-mount resize evidence is missing / 缺少原厂 Android 挂载前扩容证据")
 	}
 	return nil
 }
 
 // PreservationEligible checks the evidence of the planned growth ACTION.
-func PreservationEligible(device probe.Device, volume *omap.Map, action string) error {
+func PreservationEligible(device probe.Device, volume *txn.Volume, action string) error {
 	if action == "grow-android-f2fs" {
 		return AndroidEligible(device, volume)
 	}
@@ -233,11 +232,9 @@ func arm64(data []byte) bool {
 
 // InspectAndroidGrowth is inspect_android_growth (read only): the live decrypted mapping over exactly
 // userdata, and this firmware's F2FS resizer with the filesystem manager that runs it before mounting.
-func InspectAndroidGrowth(c *adb.Client, device probe.Device, volume *omap.Map, mapping string) (*omap.Map, error) {
-	out := omap.New()
-	for _, k := range volume.Keys() {
-		out.Set(k, volume.Value(k))
-	}
+func InspectAndroidGrowth(c *adb.Client, device probe.Device, volume *txn.Volume, mapping string) (*txn.Volume, error) {
+	copied := *volume
+	out := &copied
 	switch mapping {
 	case "dm":
 		if err := AndroidShape(device, out); err != nil {
@@ -251,9 +248,9 @@ func InspectAndroidGrowth(c *adb.Client, device probe.Device, volume *omap.Map, 
 		return nil, fault.New(fault.Invalid, "Unknown Android growth mapping")
 	}
 	node := storageNode(device)
-	proof := omap.Of("version", 1, "slave", node)
-	out.Set("android_growth", proof)
-	source := path.Base(text(out, "source"))
+	proof := &txn.GrowthProof{Version: 1, Slave: node}
+	out.AndroidGrowth = proof
+	source := path.Base(out.Source)
 	if mapping == "dm" {
 		listed, err := c.Shell("for p in /sys/class/block/"+source+"/slaves/*; do [ ! -e \"$p\" ] || echo \"${p##*/}\"; done", true, adb.DefaultTimeout)
 		if err != nil {
@@ -263,7 +260,7 @@ func InspectAndroidGrowth(c *adb.Client, device probe.Device, volume *omap.Map, 
 			return nil, fault.New(fault.Invalid, "Encrypted userdata mapping is layered or belongs to another partition / 加密映射存在多层或指向其他分区")
 		}
 	} else {
-		proof.Set("mapping_kind", "raw")
+		proof.MappingKind = "raw"
 	}
 	listed, err := c.Shell("if [ -x /system/bin/resize.f2fs ]; then for p in /system/lib64/libfs_mgr.so /system/bin/vold; do [ ! -f \"$p\" ] || echo \"$p\"; done; fi", true, adb.DefaultTimeout)
 	if err != nil {
@@ -279,8 +276,7 @@ func InspectAndroidGrowth(c *adb.Client, device probe.Device, volume *omap.Map, 
 			return nil, err
 		}
 		if arm64(data) && bytes.Contains(data, []byte("/system/bin/resize.f2fs\x00")) {
-			proof.Set("manager", manager)
-			proof.Set("manager_sha256", digest(data))
+			proof.Manager, proof.ManagerSHA256 = manager, digest(data)
 			found = true
 			break
 		}
@@ -295,7 +291,7 @@ func InspectAndroidGrowth(c *adb.Client, device probe.Device, volume *omap.Map, 
 	if !arm64(resizer) {
 		return nil, fault.New(fault.Invalid, "Stock F2FS resizer is not an ARM64 executable / 原厂 F2FS 扩容程序不是 ARM64 可执行文件")
 	}
-	proof.Set("resizer_sha256", digest(resizer))
+	proof.ResizerSHA256 = digest(resizer)
 	if err := AndroidEligible(device, out); err != nil {
 		return nil, err
 	}
@@ -508,24 +504,4 @@ func packageBytes(id txn.Package, name string) ([]byte, error) {
 		return nil, packageFile("Package file changed after verification / 安装包文件在校验后已变化: %s", name)
 	}
 	return data, nil
-}
-
-// toMap is V as an ordered map: a record's JSON object (keys sorted) or the map itself; empty otherwise.
-func toMap(v any) *omap.Map {
-	switch t := v.(type) {
-	case *omap.Map:
-		return t
-	case map[string]any:
-		keys := make([]string, 0, len(t))
-		for k := range t {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		out := omap.New()
-		for _, k := range keys {
-			out.Set(k, t[k])
-		}
-		return out
-	}
-	return omap.New()
 }

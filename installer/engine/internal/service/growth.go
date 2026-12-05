@@ -12,7 +12,6 @@ import (
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/removal"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/sh"
@@ -44,7 +43,7 @@ func (g growthWorker) shell(script string, timeout time.Duration) (string, error
 
 // files is android_growth_boot.scripts: the overlay files rendered for this device and volume, the hook in
 // Android's CONTAINER (boot, or init_boot on U30 Pro / F50 Pro).
-func (g growthWorker) files(volume *omap.Map, androidSHA, container string) ([]removal.File, error) {
+func (g growthWorker) files(volume *txn.Volume, androidSHA, container string) ([]removal.File, error) {
 	r := g.ctx.Record
 	device := &r.Device
 	slot := strings.TrimPrefix(stringValue(device.Slot), "_")
@@ -60,18 +59,18 @@ func (g growthWorker) files(volume *omap.Map, androidSHA, container string) ([]r
 	if err != nil {
 		return nil, err
 	}
-	target, before := r.Plan.AndroidBytes, volume.Int("filesystem_bytes")
-	uuid := stringValue(volume.Value("uuid"))
+	target, before := r.Plan.AndroidBytes, volume.FilesystemBytes
+	uuid := volume.UUID
 	if !regexp.MustCompile(`^[a-f0-9]{32}$`).MatchString(uuid) || target%512 != 0 || before <= 0 || target <= before {
 		return nil, fault.New(fault.Invalid, "Invalid Android growth geometry")
 	}
-	proof, _ := volume.Value("android_growth").(*omap.Map)
+	proof := volume.AndroidGrowth
 	if proof == nil {
-		proof = omap.New()
+		proof = &txn.GrowthProof{}
 	}
 	mapping := "dm"
-	if kind, present := proof.Get("mapping_kind"); present {
-		mapping = stringValue(kind)
+	if proof.MappingKind != "" {
+		mapping = proof.MappingKind
 	}
 	if mapping != "raw" && mapping != "dm" {
 		return nil, fault.New(fault.Invalid, "Unknown Android growth mapping")
@@ -110,7 +109,7 @@ func (g growthWorker) files(volume *omap.Map, androidSHA, container string) ([]r
 	return removal.GrowthFiles(removal.GrowthValues{Base: "/dev/openwrt-grow-" + id, Node: node, Disk: disk, ID: id,
 		Operation: g.operation, Mapping: mapping, Slot: slot, BootPart: container + "_" + slot, Other: other, Target: target,
 		Before: before, UUID: uuid, CID: stringValue(device.CID), AndroidSHA: androidSHA, FsckSHA: fields[0],
-		ResizeSHA: stringValue(proof.Value("resizer_sha256")), GPTChecks: strings.Join(checks, "\n"), Storage: library})
+		ResizeSHA: proof.ResizerSHA256, GPTChecks: strings.Join(checks, "\n"), Storage: library})
 }
 
 // prepareImage is android_growth_boot.prepare_image: Magisk's boot tools add the overlay files to a
@@ -171,7 +170,7 @@ func (g growthWorker) prepareImage(local, source string, files []removal.File, t
 // stage is android_growth_boot.stage: the maintenance boot built and checked, then armed in Android's own
 // slot within a journal effect (restored from the verified copy if the write does not read back), and
 // Android restarted.
-func (g growthWorker) stage(device probe.Device, volume *omap.Map) error {
+func (g growthWorker) stage(device probe.Device, volume *txn.Volume) error {
 	c, ctx, r := g.client, g.ctx, g.ctx.Record
 	op := g.operation
 	ctx.Log("正在准备 Android 挂载前扩容，完成后恢复原启动镜像 / Preparing stock Android pre-mount growth with boot restoration", "info", "android-growth")

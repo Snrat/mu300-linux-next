@@ -17,9 +17,9 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/lock"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/plan"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/profile"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 )
 
@@ -141,8 +141,7 @@ func (s *Service) records() (any, error) {
 			}
 			return nil
 		})
-		entries = append(entries, omap.Of("record", txn.Public(r), "bytes", total, "files", count,
-			"running", s.recordRunning(id)))
+		entries = append(entries, recordEntry{Record: txn.Public(r), Bytes: total, Files: count, Running: s.recordRunning(id)})
 	}
 	return entries, nil
 }
@@ -212,6 +211,39 @@ func decodeReplace(data []byte) string {
 	return b.String()
 }
 
+// recordEntry is one record of the records command: its public snapshot, the size and number of the
+// files in its folder, and whether its operation runs.
+type recordEntry struct {
+	Record  map[string]any `json:"record"`
+	Bytes   int64          `json:"bytes"`
+	Files   int64          `json:"files"`
+	Running bool           `json:"running"`
+}
+
+// diagnosticsHeader is the summary that starts the diagnostics: the record's state as written, the model
+// and its approval, and the package's identity.
+type diagnosticsHeader struct {
+	Version              any                `json:"version"`
+	Revision             any                `json:"revision"`
+	Stage                any                `json:"stage"`
+	Status               any                `json:"status"`
+	Choices              any                `json:"choices"`
+	Plan                 any                `json:"plan"`
+	Completed            any                `json:"completed"`
+	Error                any                `json:"error"`
+	CapacityCheck        any                `json:"capacity_check"`
+	AndroidCapacityCheck any                `json:"android_capacity_check"`
+	Model                string             `json:"model"`
+	ModelWarning         *profile.Warning   `json:"model_warning"`
+	ModelOverride        *txn.ModelApproval `json:"model_override"`
+	Package              struct {
+		Adapter string `json:"adapter"`
+		Profile string `json:"profile"`
+		Kernel  string `json:"kernel"`
+		Layout  string `json:"layout"`
+	} `json:"package"`
+}
+
 // diagnostics is the record's redacted summary and the end (512 KiB) of each debug log.
 func (s *Service) diagnostics(params map[string]any) (any, error) {
 	id, err := transactionID(params)
@@ -223,17 +255,13 @@ func (s *Service) diagnostics(params map[string]any) (any, error) {
 		return nil, err
 	}
 	ctx := &txn.Context{Store: s.Store, Record: r}
-	header := omap.New()
-	written := r.Map()
-	for _, key := range []string{"version", "revision", "stage", "status", "choices", "plan", "completed", "error",
-		"capacity_check", "android_capacity_check"} {
-		header.Set(key, written[key])
-	}
-	device, used := &r.Device, r.Package
-	header.Set("model", device.Model)
-	header.Set("model_warning", device.ModelMismatch)
-	header.Set("model_override", r.ModelOverride)
-	header.Set("package", omap.Of("adapter", used.Adapter, "profile", used.Profile, "kernel", used.Kernel, "layout", used.Layout))
+	written, used := r.Map(), r.Package
+	header := diagnosticsHeader{Version: written["version"], Revision: written["revision"], Stage: written["stage"],
+		Status: written["status"], Choices: written["choices"], Plan: written["plan"], Completed: written["completed"],
+		Error: written["error"], CapacityCheck: written["capacity_check"], AndroidCapacityCheck: written["android_capacity_check"],
+		Model: r.Device.Model, ModelWarning: r.Device.ModelMismatch, ModelOverride: r.ModelOverride}
+	header.Package.Adapter, header.Package.Profile, header.Package.Kernel, header.Package.Layout =
+		used.Adapter, used.Profile, used.Kernel, used.Layout
 	summary, err := indented(header)
 	if err != nil {
 		return nil, err

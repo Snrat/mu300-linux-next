@@ -9,10 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"sort"
 	"testing"
 
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 )
@@ -96,27 +94,18 @@ func TestDeviceLayout(t *testing.T) {
 	}
 }
 
-// ordered is a vector's JSON object as the probe would hold it: keys in sorted order, the storage
-// inventory typed.
-func ordered(m map[string]any) *omap.Map {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
+// vectorVolume is a vector's volume as the engine holds it.
+func vectorVolume(t *testing.T, m map[string]any) *txn.Volume {
+	t.Helper()
+	data, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
 	}
-	sort.Strings(keys)
-	out := omap.New()
-	for _, k := range keys {
-		value := m[k]
-		if k == "storage" {
-			inventory := storage.NewInventory()
-			for name, v := range value.(map[string]any) {
-				inventory.Set(name, v)
-			}
-			value = inventory
-		}
-		out.Set(k, value)
+	var volume txn.Volume
+	if err := json.Unmarshal(data, &volume); err != nil {
+		t.Fatalf("volume %s: %v", data, err)
 	}
-	return out
+	return &volume
 }
 
 // vectorDevice is a vector's device (its encryption, userdata size and storage node) as the probe types it.
@@ -160,7 +149,7 @@ func TestEligibility(t *testing.T) {
 			// a probe always reports encrypted as true or false: the unconfirmed state has no typed form
 			continue
 		}
-		device, volume := vectorDevice(t, v.Device), ordered(v.Volume)
+		device, volume := vectorDevice(t, v.Device), vectorVolume(t, v.Volume)
 		var err error
 		if v.Check == "eligible" {
 			err = Eligible(device, volume)

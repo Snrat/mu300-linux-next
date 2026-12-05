@@ -3,7 +3,6 @@ package plan
 import (
 	"testing"
 
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 )
@@ -34,7 +33,7 @@ func onlineDevice(size, start, userdata, free, old, section int64) *txn.Device {
 	inventory.Set("SIZE", size)
 	inventory.Set("START", start)
 	return &txn.Device{Storage: inventory, UserdataBytes: userdata, FreeBytes: free,
-		OnlineShrink: omap.Of("available", true, "blocks", old, "section_blocks", section)}
+		OnlineShrink: &txn.OnlineEligibility{Available: true, Blocks: old, SectionBlocks: section}}
 }
 
 // The allocation, written with plain division and its limits checked first, decides as the R2 formula does
@@ -60,10 +59,9 @@ func TestAllocationMatchesR2(t *testing.T) {
 						continue
 					}
 					fitting++
-					if got.Int("new_sectors") != sectors || got.Int("target_blocks") != blocks ||
-						got.Int("gap_start") != 4096+sectors || got.Int("android_bytes") != sectors*512 {
-						t.Fatalf("requested %d old %d section %d free %d: %v, want %d %d", requested, old, section, free,
-							got.Keys(), sectors, blocks)
+					if got != (Shrink{NewSectors: sectors, TargetBlocks: blocks, GapStart: 4096 + sectors, AndroidBytes: sectors * 512}) {
+						t.Fatalf("requested %d old %d section %d free %d: %+v, want %d %d", requested, old, section, free,
+							got, sectors, blocks)
 					}
 				}
 			}

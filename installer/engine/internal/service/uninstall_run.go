@@ -183,7 +183,7 @@ func (u *uninstaller) validateSnapshots() error {
 		if err := removal.PreservationEligible(recordDevice(r), meta.Volume, action); err != nil {
 			return err
 		}
-		filesystem, _ := meta.Volume.Value("filesystem").(string)
+		filesystem := meta.Volume.Filesystem
 		tools := len(meta.ToolHashes) > 0
 		if action != "grow-android-f2fs" && (action != "grow-"+filesystem || !tools) || action == "grow-android-f2fs" && tools {
 			return fault.New(fault.Recovery, "Uninstall preservation evidence is incomplete / 卸载保数据证据不完整")
@@ -405,16 +405,16 @@ func (u *uninstaller) arm(device probe.Device) error {
 			return err
 		}
 		saved := meta.Volume
-		if volume.String("uuid") != saved.String("uuid") || volume.String("source") != saved.String("source") ||
-			volume.String("filesystem") != saved.String("filesystem") ||
-			volume.Int("filesystem_bytes") != saved.Int("filesystem_bytes") {
+		if volume.UUID != saved.UUID || volume.Source != saved.Source ||
+			volume.Filesystem != saved.Filesystem ||
+			volume.FilesystemBytes != saved.FilesystemBytes {
 			return fault.New(fault.Recovery, "Android data changed; create a new removal plan / Android data 已变化，请重新生成卸载计划")
 		}
 		if action == "grow-android-f2fs" {
-			if !canon.Equal(volume.Value("android_growth"), saved.Value("android_growth")) {
+			if !txn.SameGrowth(volume.AndroidGrowth, saved.AndroidGrowth) {
 				return fault.New(fault.Recovery, "Stock Android resize tools changed; review removal plan / 原厂 Android 扩容程序已变化，请重新核对卸载计划")
 			}
-		} else if tools, err = removal.GrowthTools(r.Package.Path, stringValue(volume.Value("filesystem"))); err != nil {
+		} else if tools, err = removal.GrowthTools(r.Package.Path, volume.Filesystem); err != nil {
 			return err
 		}
 		hashes := map[string]string{}
@@ -509,12 +509,12 @@ func (u *uninstaller) arm(device probe.Device) error {
 	if r.Plan.Wipe {
 		wipe = 1
 	}
-	uuid, present := meta.Volume.Get("uuid")
-	if !present {
+	uuid := meta.Volume.UUID
+	if uuid == "" {
 		uuid = strings.Repeat("0", 32)
 	}
 	request = append(request, wipe, bootBytes, androidSHA, action, inventory.Int("START"), r.Plan.AndroidBytes/512,
-		meta.Volume.Int("filesystem_bytes"), uuid)
+		meta.Volume.FilesystemBytes, uuid)
 	if meta.Region() {
 		request = append(request, "region", meta.InstallationEvidence.Value("region_header_sha256"))
 	}
@@ -827,14 +827,14 @@ func (u *uninstaller) run() error {
 		if err != nil {
 			return err
 		}
-		if volume.Int("mapped_bytes")-volume.Int("filesystem_bytes") > 4<<20 {
+		if volume.MappedBytes-volume.FilesystemBytes > 4<<20 {
 			if volume, err = removal.InspectAndroidGrowth(u.client(), device, volume, "dm"); err != nil {
 				return err
 			}
 			if err := removal.PreservationEligible(device, volume, "grow-android-f2fs"); err != nil {
 				return err
 			}
-			if volume.String("uuid") != u.meta.Volume.String("uuid") {
+			if volume.UUID != u.meta.Volume.UUID {
 				return fault.New(fault.Recovery, "Android filesystem identity changed / Android 文件系统身份已变化")
 			}
 			if err := growth.stage(device, volume); err != nil {
@@ -971,12 +971,12 @@ func (u *uninstaller) finish(device probe.Device) error {
 	if err != nil {
 		return err
 	}
-	expected := userdata - meta.Volume.Int("mapping_overhead")
-	source, _ := volume.Value("source").(string)
-	filesystem, _ := volume.Value("filesystem").(string)
-	check := &txn.AndroidCapacityCheck{Source: source, MappedBytes: volume.Int("mapped_bytes"),
-		FilesystemBytes: volume.Int("filesystem_bytes"), Filesystem: filesystem,
-		MappingOverhead: volume.Int("mapping_overhead"), ExpectedMappedBytes: expected}
+	expected := userdata - meta.Volume.MappingOverhead
+	source := volume.Source
+	filesystem := volume.Filesystem
+	check := &txn.AndroidCapacityCheck{Source: source, MappedBytes: volume.MappedBytes,
+		FilesystemBytes: volume.FilesystemBytes, Filesystem: filesystem,
+		MappingOverhead: volume.MappingOverhead, ExpectedMappedBytes: expected}
 	r.AndroidCapacityCheck = check
 	text, _ := json.Marshal(check)
 	u.ctx.Log(string(text), "info", "capacity")
@@ -994,10 +994,10 @@ func (u *uninstaller) finish(device probe.Device) error {
 		if meta.CurrentVolume != nil {
 			baseline = meta.CurrentVolume
 		}
-		if volume.String("uuid") != baseline.String("uuid") {
+		if volume.UUID != baseline.UUID {
 			return fault.New(fault.Recovery, "Preserved Android filesystem identity differs / 保留的 Android 文件系统身份不符")
 		}
-		if volume.Int("mapped_bytes")-volume.Int("filesystem_bytes") > 4<<20 {
+		if volume.MappedBytes-volume.FilesystemBytes > 4<<20 {
 			meta.GrowthPending = true
 			if err := u.ctx.Store.Save(r); err != nil {
 				return err
@@ -1013,7 +1013,7 @@ func (u *uninstaller) finish(device probe.Device) error {
 			return fault.New(fault.Recovery, "Offline data growth is incomplete. Retry resumes checks/growth only; it never formats. / 离线 data 扩容尚未完成。重试仅继续检查与扩容，不会格式化。")
 		}
 	}
-	mapped, size := volume.Int("mapped_bytes"), volume.Int("filesystem_bytes")
+	mapped, size := volume.MappedBytes, volume.FilesystemBytes
 	if mapped-expected > 4<<20 || expected-mapped > 4<<20 || !(expected-(4<<20) <= size && size <= expected) {
 		return fault.New(fault.Recovery, "Android filesystem has not reached the restored allocation / Android 文件系统尚未达到恢复后的分配容量: %d != %d bytes", size, expected)
 	}
@@ -1210,10 +1210,10 @@ func (u *uninstaller) rearmGrowth(device probe.Device) (bool, error) {
 		baseline = meta.CurrentVolume
 	}
 	android := r.Plan.AndroidBytes
-	if volume.String("uuid") != baseline.String("uuid") {
+	if volume.UUID != baseline.UUID {
 		// the GPT removal is complete: a new Android filesystem is checked as it is, never against an old
 		// checkpoint forever; a short F2FS gets stock Android's worker for its live identity
-		if volume.Int("filesystem_bytes") < android-(4<<20) && action != "grow-android-f2fs" {
+		if volume.FilesystemBytes < android-(4<<20) && action != "grow-android-f2fs" {
 			return false, fault.New(fault.Recovery, "Current Android filesystem needs a new offline growth plan / 当前 Android 文件系统需要重新生成离线扩容计划")
 		}
 		meta.IdentityChanged = true
@@ -1223,14 +1223,14 @@ func (u *uninstaller) rearmGrowth(device probe.Device) (bool, error) {
 	if err := u.ctx.Store.Save(r); err != nil {
 		return false, err
 	}
-	if volume.Int("filesystem_bytes") >= android-(4<<20) {
+	if volume.FilesystemBytes >= android-(4<<20) {
 		meta.GrowthPending = false
 		return false, u.ctx.Store.Save(r)
 	}
 	if action == "grow-android-f2fs" {
 		return true, u.growth().stage(device, volume)
 	}
-	if action != "grow-"+stringValue(volume.Value("filesystem")) {
+	if action != "grow-"+volume.Filesystem {
 		return false, fault.New(fault.Recovery, "Current filesystem requires different growth tools / 当前文件系统需要不同的扩容工具")
 	}
 	slot := strings.TrimPrefix(stringValue(device.Slot), "_")

@@ -58,7 +58,8 @@ func TestDeviceStages(t *testing.T) {
 	d.TF, d.TFBytes, d.TFIdentity = "/dev/block/mmcblk1p1", 1024, &TFIdentity{CID: "t", Sectors: 2, Start: "0"}
 	d.GPT = &gpt.Space{SectorSize: 512, Parts: []gpt.Part{}, Empty: []int{3}}
 	d.Space = omap.Of("disk_bytes", json.Number("10"), "gaps", []any{omap.Of("start", json.Number("1"))})
-	d.OnlineShrink = omap.Of("available", true, "reason", nil)
+	d.OnlineShrink = &OnlineEligibility{Available: true, Volume: &Volume{Source: "/dev/block/dm-5", Filesystem: "f2fs"},
+		Blocks: 100, SectionBlocks: 512, UUID: "u"}
 	data, _ := json.Marshal(d)
 	order := []string{`"profile"`, `"model_mismatch"`, `"cid"`, `"tf":"/dev/block/mmcblk1p1"`, `"free_bytes"`, `"tf_bytes"`,
 		`"tf_identity":{"cid":"t","sectors":2,"start":"0"}`, `"gpt"`, `"space":{"disk_bytes":10,"gaps":[{"start":1}]}`,

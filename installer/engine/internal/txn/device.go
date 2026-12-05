@@ -49,7 +49,7 @@ type Device struct {
 	TFIdentity   *TFIdentity
 	GPT          *gpt.Space
 	Space        *omap.Map
-	OnlineShrink *omap.Map
+	OnlineShrink *OnlineEligibility
 }
 
 // TFIdentity is what binds a TF installation to its card: the card's CID, the partition's size in
@@ -162,15 +162,11 @@ func (d *Device) UnmarshalJSON(data []byte) error {
 					read.Storage.Set(k, item)
 				}
 			}
-		case key == "space" || key == "online_shrink":
-			var object *omap.Map
-			if object, ok = value.(*omap.Map); ok {
-				if key == "space" {
-					read.Space = object
-				} else {
-					read.OnlineShrink = object
-				}
-			}
+		case key == "space":
+			read.Space, ok = value.(*omap.Map)
+		case key == "online_shrink":
+			read.OnlineShrink = &OnlineEligibility{}
+			ok = typed(value, read.OnlineShrink)
 		case key == "model_mismatch":
 			read.ModelMismatch = &profile.Warning{}
 			ok = typed(value, read.ModelMismatch)

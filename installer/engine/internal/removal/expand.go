@@ -13,7 +13,6 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/evidence"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/gpt"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/sh"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
@@ -77,11 +76,11 @@ func GrowLayout(first, last []byte, total, targetBytes int64) ([2][]byte, gpt.Pa
 
 // AndroidF2FSProof is expand_space.android_f2fs_proof: the stock pre-mount growth evidence (on the
 // decrypted mapper, or on userdata itself), an Android boot the maintenance hook can use, and Magisk.
-func AndroidF2FSProof(c *adb.Client, device probe.Device, volume *omap.Map) (*omap.Map, error) {
+func AndroidF2FSProof(c *adb.Client, device probe.Device, volume *txn.Volume) (*txn.Volume, error) {
 	node := storageNode(device)
 	raw := "/dev/block/" + node
 	mapping := "dm"
-	if source := text(volume, "source"); source == raw || source == strings.Replace(raw, "/block/", "/", 1) {
+	if source := volume.Source; source == raw || source == strings.Replace(raw, "/block/", "/", 1) {
 		mapping = "raw"
 	}
 	proof, err := InspectAndroidGrowth(c, device, volume, mapping)
@@ -218,7 +217,7 @@ func PrepareExpand(r Request) (*Plan, error) {
 		return nil, fault.New(fault.Recovery, "Android /data mapping exceeds userdata / Android /data 映射超出 userdata")
 	}
 	reason, action := "", ""
-	volume := omap.New()
+	volume := &txn.Volume{}
 	var tools []File
 	err = func() error {
 		measured, err := Volume(c, device, true)
@@ -226,10 +225,10 @@ func PrepareExpand(r Request) (*Plan, error) {
 			return err
 		}
 		volume = measured
-		if uuid := text(volume, "uuid"); !uuidText.MatchString(uuid) || uuid == strings.Repeat("0", 32) {
+		if uuid := volume.UUID; !uuidText.MatchString(uuid) || uuid == strings.Repeat("0", 32) {
 			return fault.New(fault.Invalid, "Android filesystem identity is unavailable / 无法确认 Android 文件系统身份")
 		}
-		switch text(volume, "filesystem") {
+		switch volume.Filesystem {
 		case "f2fs":
 			proven, err := AndroidF2FSProof(c, device, volume)
 			if err != nil {
@@ -239,7 +238,7 @@ func PrepareExpand(r Request) (*Plan, error) {
 		case "ext4":
 			// resize2fs delegates mounted growth to ext4's online ioctl, after Android restarts with the
 			// enlarged mapping
-			if volume.Int("mapped_bytes") != userdata || text(volume, "uuid") == "" {
+			if volume.MappedBytes != userdata || volume.UUID == "" {
 				return fault.New(fault.Invalid, "Ext4 mapping does not cover userdata / ext4 映射未完整覆盖 userdata")
 			}
 			found, err := GrowthTools(r.Package.Path, "ext4")
@@ -260,10 +259,10 @@ func PrepareExpand(r Request) (*Plan, error) {
 			return nil, err
 		}
 		reason = err.Error()
-		evidenceMap := omap.Of("cid", device.CID, "slot", device.Slot,
-			"layout", []string{shaHex(current[0]), shaHex(current[1])}, "volume", volume,
-			"encryption", []any{device.Encrypted, device.EncryptionState, device.EncryptionType},
-			"reason", reason)
+		evidenceMap := map[string]any{"cid": device.CID, "slot": device.Slot,
+			"layout": []string{shaHex(current[0]), shaHex(current[1])}, "volume": volume,
+			"encryption": []any{device.Encrypted, device.EncryptionState, device.EncryptionType},
+			"reason":     reason}
 		encoded, err := canon.JSON(evidenceMap)
 		if err != nil {
 			return nil, err

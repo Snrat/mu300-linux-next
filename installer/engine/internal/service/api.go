@@ -1,9 +1,11 @@
 package service
 
 import (
+	"bytes"
+	"encoding/json"
+
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/profile"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 )
@@ -58,22 +60,33 @@ type Confirmation struct {
 	SerialHint string           // the serial's last four characters
 }
 
-// MarshalJSON writes the protocol's answer: the keys of its kind, in their order.
+// MarshalJSON writes the protocol's answer: the keys of its kind, in their order, nothing escaped for HTML.
 func (c *Confirmation) MarshalJSON() ([]byte, error) {
-	m := omap.Of("confirmation_required", c.Kind)
+	var v any
 	if c.Kind == "model_mismatch" {
-		m.Set("model_token", c.Token)
-		m.Set("warning", c.Warning)
+		v = struct {
+			Kind       string           `json:"confirmation_required"`
+			Token      string           `json:"model_token"`
+			Warning    *profile.Warning `json:"warning"`
+			SerialHint string           `json:"serial_hint"`
+		}{c.Kind, c.Token, c.Warning, c.SerialHint}
 	} else {
-		if c.Operation != "" {
-			m.Set("operation", c.Operation)
-		}
-		m.Set("reason", c.Reason)
-		m.Set("reset_token", c.Token)
-		m.Set("model", c.Model)
+		v = struct {
+			Kind       string `json:"confirmation_required"`
+			Operation  string `json:"operation,omitempty"`
+			Reason     string `json:"reason"`
+			Token      string `json:"reset_token"`
+			Model      string `json:"model"`
+			SerialHint string `json:"serial_hint"`
+		}{c.Kind, c.Operation, c.Reason, c.Token, c.Model, c.SerialHint}
 	}
-	m.Set("serial_hint", c.SerialHint)
-	return m.MarshalJSON()
+	var b bytes.Buffer
+	e := json.NewEncoder(&b)
+	e.SetEscapeHTML(false)
+	if err := e.Encode(v); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(b.Bytes(), []byte{'\n'}), nil
 }
 
 // serialHint is the last four characters of SERIAL.

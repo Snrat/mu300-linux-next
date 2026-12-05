@@ -4,8 +4,6 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
-
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 )
 
 // A removal writes its plan's evidence and its progress in one object; the shared snapshots and growth
@@ -13,11 +11,11 @@ import (
 func TestUninstallKeys(t *testing.T) {
 	u := Uninstall{Action: "grow-android-f2fs", Snapshots: Snapshots{Total: 1024, Front: 34, Tail: 990,
 		Checksums: map[string]string{"before-first": "b"}}, RootStart: 600, RootSize: 200,
-		Nodes: map[string]string{"userdata": "mmcblk0p75"}, Volume: omap.Of("uuid", "u", "filesystem_bytes", int64(8)),
+		Nodes: map[string]string{"userdata": "mmcblk0p75"}, Volume: &Volume{UUID: "u", FilesystemBytes: 8},
 		ToolHashes: map[string]string{}}
 	want := `{"action":"grow-android-f2fs","reset_authorized":false,"total":1024,"front":34,"tail":990,` +
 		`"checksums":{"before-first":"b"},"root_start":600,"root_size":200,"nodes":{"userdata":"mmcblk0p75"},` +
-		`"volume":{"uuid":"u","filesystem_bytes":8},"tool_hashes":{}}`
+		`"volume":{"source":"","mapped_bytes":0,"filesystem_bytes":8,"filesystem":"","uuid":"u","mapping_overhead":0},"tool_hashes":{}}`
 	if data, _ := json.Marshal(u); string(data) != want {
 		t.Errorf("written %s\nwant    %s", data, want)
 	}
@@ -34,7 +32,7 @@ func TestUninstallKeys(t *testing.T) {
 		}
 	}
 	var back *Uninstall
-	if err := strict(data, &back); err != nil || !back.Region() || back.Volume.Value("filesystem_bytes") != json.Number("8") ||
+	if err := strict(data, &back); err != nil || !back.Region() || back.Volume.FilesystemBytes != 8 ||
 		back.AndroidGrowth.SHA256 != "p" || back.Front != 34 {
 		t.Fatalf("read back %+v %v", back, err)
 	}
@@ -43,7 +41,7 @@ func TestUninstallKeys(t *testing.T) {
 // An expansion keeps its reset offer inside its own state; a confirmed offer notes when.
 func TestExpandKeys(t *testing.T) {
 	x := &Expand{Action: "grow-online-ext4", Snapshots: Snapshots{Total: 10}, UserdataStart: 5, MappingOverhead: 0,
-		BCBSHA256: "c", Volume: omap.New(), ToolHashes: map[string]string{"tools/x": "h"}}
+		BCBSHA256: "c", Volume: &Volume{}, ToolHashes: map[string]string{"tools/x": "h"}}
 	if x.Offer().Awaiting() || (*Expand)(nil).Offer() != nil {
 		t.Error("no offer")
 	}
@@ -71,14 +69,14 @@ func TestRecordRemoval(t *testing.T) {
 	if m := written(t, s, r.ID); m["uninstall"] != nil || m["expand"] != nil {
 		t.Errorf("absent state written: %v", m)
 	}
-	r.Uninstall = &Uninstall{Action: "gap", Volume: omap.Of("filesystem", "f2fs"), Nodes: map[string]string{}}
+	r.Uninstall = &Uninstall{Action: "gap", Volume: &Volume{Filesystem: "f2fs"}, Nodes: map[string]string{}}
 	r.Uninstall.Recheck = true
 	r.Expand = &Expand{Action: "reset", ResetOffer: &Offer{State: "awaiting", Nonce: "n"}}
 	if err := s.Save(r); err != nil {
 		t.Fatal(err)
 	}
 	back, err := s.Load(r.ID)
-	if err != nil || !back.Uninstall.Recheck || back.Uninstall.Volume.Value("filesystem") != "f2fs" ||
+	if err != nil || !back.Uninstall.Recheck || back.Uninstall.Volume.Filesystem != "f2fs" ||
 		!back.Expand.Offer().Awaiting() {
 		t.Fatalf("loaded %+v %+v %v", back.Uninstall, back.Expand, err)
 	}

@@ -48,7 +48,7 @@ type Uninstall struct {
 	Nodes map[string]string `json:"nodes"`
 	// Volume is Android's data as the plan measured it, ToolHashes the growth tools' SHA-256 by name and
 	// InstallationEvidence the proof that the root is this project's installation.
-	Volume               *omap.Map         `json:"volume"`
+	Volume               *Volume           `json:"volume"`
 	ToolHashes           map[string]string `json:"tool_hashes"`
 	InstallationEvidence *omap.Map         `json:"installation_evidence,omitempty"`
 
@@ -65,8 +65,8 @@ type Uninstall struct {
 	Armed bool `json:"armed,omitempty"`
 	Growth
 	// CurrentVolume is Android's data as a retry found it; IdentityChanged that it was another filesystem.
-	CurrentVolume   *omap.Map `json:"current_volume,omitempty"`
-	IdentityChanged bool      `json:"identity_changed,omitempty"`
+	CurrentVolume   *Volume `json:"current_volume,omitempty"`
+	IdentityChanged bool    `json:"identity_changed,omitempty"`
 	// GrowthBeforeBC and GrowthTrial are a re-armed growth's boot selection before and after (hex).
 	GrowthBeforeBC string `json:"growth_before_bc,omitempty"`
 	GrowthTrial    string `json:"growth_trial,omitempty"`
@@ -87,7 +87,7 @@ type Expand struct {
 	MappingOverhead int64  `json:"mapping_overhead"`
 	BCBSHA256       string `json:"bcb_sha256"`
 	// Volume is Android's data as the plan measured it, ToolHashes the growth tools' SHA-256 by name.
-	Volume     *omap.Map         `json:"volume"`
+	Volume     *Volume           `json:"volume"`
 	ToolHashes map[string]string `json:"tool_hashes"`
 
 	// Committed: the grown table was written and read back. ResetArmed: stock recovery's data wipe was
