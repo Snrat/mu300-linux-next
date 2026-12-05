@@ -41,18 +41,14 @@ func HotspotKey() string {
 var apnPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.-]{0,99}$`)
 
 // installSettings checks the device settings an installation's plan may carry (D28): the choices
-// hotspot_ssid and apn, and the hotspot password as the parameter hotspot_key, which never enters the
-// choices (it is kept among the record's secrets). Returns that password, "" without a hotspot name. The
-// rules are R2's settings(); the Python backend ignores these options.
-func installSettings(choices txn.Choices, params map[string]any) (string, error) {
+// hotspot_ssid and apn, and the hotspot password GIVEN (nil when none was), which never enters the choices
+// (it is kept among the record's secrets). Returns that password, "" without a hotspot name. The rules are
+// R2's settings().
+func installSettings(choices txn.Choices, given *string) (string, error) {
 	method, ssid, apn := choices.Method, choices.HotspotSSID, choices.APN
-	key, keyGiven := "", false
-	if value, present := params["hotspot_key"]; present {
-		text, ok := value.(string)
-		if !ok {
-			return "", fault.New(fault.Invalid, "hotspot_key must be text / hotspot_key 必须是文本")
-		}
-		key, keyGiven = text, true
+	key, keyGiven := "", given != nil
+	if keyGiven {
+		key = *given
 	}
 	if ssid == "" && apn == "" && !keyGiven {
 		return "", nil
@@ -139,8 +135,8 @@ func modelFingerprint(id txn.Package, device probe.Device, method string) (strin
 
 // modelDecision is model_compat.decision: nothing for a matching model; for a mismatch, the approval
 // when the request carries the confirmation for this exact package, device and method, otherwise the
-// prompt that asks for it.
-func modelDecision(id txn.Package, device probe.Device, method string, params map[string]any) (*omap.Map, *txn.ModelApproval, error) {
+// confirmation that asks for it.
+func modelDecision(id txn.Package, device probe.Device, method string, req PlanRequest) (*Confirmation, *txn.ModelApproval, error) {
 	warning := device.ModelMismatch
 	if warning == nil {
 		return nil, nil, nil
@@ -149,17 +145,10 @@ func modelDecision(id txn.Package, device probe.Device, method string, params ma
 	if err != nil {
 		return nil, nil, err
 	}
-	given, _ := params["model_token"].(string)
-	if params["model_confirmation"] == "yes" && subtle.ConstantTimeCompare([]byte(given), []byte(token)) == 1 {
+	if req.ModelConfirmed && subtle.ConstantTimeCompare([]byte(req.ModelToken), []byte(token)) == 1 {
 		return nil, &txn.ModelApproval{Fingerprint: token, Confirmation: "yes", ConfirmedAt: txn.Now()}, nil
 	}
-	serial := device.Serial
-	runes := []rune(serial)
-	if len(runes) > 4 {
-		runes = runes[len(runes)-4:]
-	}
-	return omap.Of("confirmation_required", "model_mismatch", "model_token", token, "warning", warning,
-		"serial_hint", string(runes)), nil, nil
+	return &Confirmation{Kind: "model_mismatch", Token: token, Warning: warning, SerialHint: serialHint(device.Serial)}, nil, nil
 }
 
 // uninstallStaged reports the boot marker of a staged removal in a boot image header's command line.
@@ -181,9 +170,9 @@ func effectDone(record *txn.Record, name string) bool {
 	return record.Effects[name] != nil
 }
 
-// Plan is the protocol's plan command: probe the device again, decide, and save the plan as a new
-// ready record. Nothing is written to the device.
-func (s *Service) Plan(params map[string]any) (any, error) {
+// planCommand is the protocol's plan command: its parameters checked in the protocol's order, then Plan.
+// The answer is the confirmation the plan needs, or the saved record's public snapshot.
+func (s *Service) planCommand(params map[string]any) (any, error) {
 	if s.Package == nil {
 		return nil, fault.New(fault.Invalid, "Verify package first")
 	}
@@ -196,28 +185,84 @@ func (s *Service) Plan(params map[string]any) (any, error) {
 		return nil, fault.New(fault.Attribute, "the choices are not an object")
 	}
 	method, _ := request["method"].(string)
-	if s.Package.Generic() && method == "update" {
-		return nil, fault.New(fault.Invalid, "Use Reinstall with this Fusion release / 此融合版请使用重装入口")
+	serial, _ := params["serial"].(string)
+	if err := s.planTarget(method, serial); err != nil {
+		return nil, err
 	}
-	selected := s.Package.SelectionSerial
-	if serial, _ := params["serial"].(string); selected != "" && method != "update" && selected != serial {
-		return nil, fault.New(fault.Invalid, "Select the Fusion bundle again for this Android device")
-	}
-	serialValue, present := params["serial"]
-	if !present {
+	if _, present := params["serial"]; !present {
 		return nil, fault.MissingKey("serial")
 	}
-	serial, _ := serialValue.(string)
 	if _, present := request["method"]; !present {
 		return nil, fault.MissingKey("method")
 	}
-	// the choices as a whole (D36), and the device settings an installation carries (D28), are checked
-	// before the device is probed
+	// the choices as a whole are checked before the device is probed (D36)
 	choices, err := txn.ParseChoices(rawChoices)
 	if err != nil {
 		return nil, err
 	}
-	hotspotKey, err := installSettings(choices, params)
+	req := PlanRequest{Serial: serial, Choices: choices, ModelConfirmed: params["model_confirmation"] == "yes",
+		ResetConfirmed: params["reset_confirmation"] == "yes"}
+	req.ModelToken, _ = params["model_token"].(string)
+	req.ResetToken, _ = params["reset_token"].(string)
+	if req.HotspotKey, err = hotspotKeyParam(params); err != nil {
+		return nil, err
+	}
+	planned, err := s.Plan(req)
+	if err != nil {
+		return nil, err
+	}
+	if planned.Confirm != nil {
+		return planned.Confirm, nil
+	}
+	return txn.Public(planned.Record), nil
+}
+
+// hotspotKeyParam is the plan request's hotspot_key: nil when it is absent, refused when it is not text.
+func hotspotKeyParam(params map[string]any) (*string, error) {
+	value, present := params["hotspot_key"]
+	if !present {
+		return nil, nil
+	}
+	key, ok := value.(string)
+	if !ok {
+		return nil, fault.New(fault.Invalid, "hotspot_key must be text / hotspot_key 必须是文本")
+	}
+	return &key, nil
+}
+
+// planTarget refuses a plan the selected package cannot make: an update with a Fusion release, or a
+// device other than the one the bundle's product was composed for.
+func (s *Service) planTarget(method, serial string) error {
+	if s.Package.Generic() && method == "update" {
+		return fault.New(fault.Invalid, "Use Reinstall with this Fusion release / 此融合版请使用重装入口")
+	}
+	if selected := s.Package.SelectionSerial; selected != "" && method != "update" && selected != serial {
+		return fault.New(fault.Invalid, "Select the Fusion bundle again for this Android device")
+	}
+	return nil
+}
+
+// Plan probes the device again, decides and saves the plan as a new ready record (or continues the record
+// of this device's unfinished removal), unless the plan needs a confirmation first. Nothing is written to
+// the device.
+func (s *Service) Plan(req PlanRequest) (*Planned, error) {
+	if err := s.idle(); err != nil {
+		return nil, err
+	}
+	if s.Package == nil {
+		return nil, fault.New(fault.Invalid, "Verify package first")
+	}
+	choices := req.Choices
+	method := choices.Method
+	if err := s.planTarget(method, req.Serial); err != nil {
+		return nil, err
+	}
+	// the choices, and the device settings an installation carries (D28), are checked before the device is
+	// probed
+	if err := choices.Check(); err != nil {
+		return nil, err
+	}
+	hotspotKey, err := installSettings(choices, req.HotspotKey)
 	if err != nil {
 		return nil, err
 	}
@@ -225,13 +270,16 @@ func (s *Service) Plan(params map[string]any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	device, client, err := s.Probe(serial, method)
+	device, client, err := s.Probe(req.Serial, method)
 	if err != nil {
 		return nil, err
 	}
-	prompt, approval, err := modelDecision(*s.Package, device, method, params)
-	if err != nil || prompt != nil {
-		return prompt, err
+	confirm, approval, err := modelDecision(*s.Package, device, method, req)
+	if err != nil {
+		return nil, err
+	}
+	if confirm != nil {
+		return &Planned{Confirm: confirm}, nil
 	}
 	if device.Readiness == "ready" {
 		recovered, err := s.noPendingMaintenance(client, device, method)
@@ -246,14 +294,14 @@ func (s *Service) Plan(params map[string]any) (any, error) {
 					return nil, err
 				}
 			}
-			return txn.Public(recovered), nil
+			return &Planned{Record: recovered}, nil
 		}
 	}
 	if method == "uninstall" {
-		return s.planUninstall(params, choices, device, client, approval)
+		return s.planUninstall(req, device, client, approval)
 	}
 	if method == "expand" {
-		return s.planExpand(params, choices, device, client, approval)
+		return s.planExpand(req, device, client, approval)
 	}
 	var bootInfo *omap.Map
 	if method == "boot" {
@@ -292,7 +340,7 @@ func (s *Service) Plan(params map[string]any) (any, error) {
 	if err := s.Store.Save(record); err != nil {
 		return nil, err
 	}
-	return txn.Public(record), nil
+	return &Planned{Record: record}, nil
 }
 
 // noPendingMaintenance refuses a new plan while a removal or expansion of the same storage is armed:

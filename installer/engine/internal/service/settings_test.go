@@ -44,8 +44,12 @@ func TestInstallSettings(t *testing.T) {
 	} {
 		choices, err := requestChoices(c.method, c.choices)
 		key := ""
+		var given *string
 		if err == nil {
-			key, err = installSettings(choices, c.params)
+			given, err = hotspotKeyParam(c.params)
+		}
+		if err == nil {
+			key, err = installSettings(choices, given)
 		}
 		if c.err == "" && (err != nil || key != c.key) || c.err != "" && (err == nil || !strings.Contains(err.Error(), c.err)) {
 			t.Errorf("%s: %q %v", c.name, key, err)

@@ -1,8 +1,6 @@
 package main
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -14,16 +12,21 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/extension"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/profile"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/questions"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/service"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 )
 
 // The console front end of the engine for the main menu's two paths (tools/fusion_driver.py): an internal
 // installation or an OpenWrt removal, Android's data kept. The reviewed plan is shown and started only
 // after a typed "yes"; the transaction is then followed, wireless ADB reconnected while the device
-// restarts. A plan that formats Android data is never accepted here. The engine runs in this process.
+// restarts. A plan that formats Android data is never accepted here. The engine runs in this process: the
+// driver calls its operations directly and follows the operation through its events.
 
 var (
 	terminal = []string{"completed", "failed", "cancelled"}
@@ -59,7 +62,8 @@ func refuse(format string, args ...any) error { return &driverError{fmt.Sprintf(
 // declined is a confirmation the user did not give (exit 130); nothing was written.
 var errDeclined = errors.New("Cancelled; nothing was written / 已取消，设备未做改动")
 
-// message is one event of the engine: its kind and its data as plain JSON values.
+// message is one event of the engine: its kind and its data (the record's public snapshot, a log line, a
+// transfer's progress or a notice).
 type message struct {
 	kind string
 	data map[string]any
@@ -75,9 +79,8 @@ type queue struct {
 func newQueue() *queue { return &queue{ready: make(chan struct{}, 1)} }
 
 func (q *queue) push(kind string, data any) {
-	plain, err := plainJSON(data)
-	fields, _ := plain.(map[string]any)
-	if err != nil || fields == nil {
+	fields, _ := data.(map[string]any)
+	if fields == nil {
 		return
 	}
 	q.mu.Lock()
@@ -95,19 +98,6 @@ func (q *queue) take() []message {
 	items := q.items
 	q.items = nil
 	return items
-}
-
-// plainJSON is V as the protocol carries it: decoded JSON with numbers as json.Number.
-func plainJSON(v any) (any, error) {
-	data, err := json.Marshal(v)
-	if err != nil {
-		return nil, err
-	}
-	d := json.NewDecoder(bytes.NewReader(data))
-	d.UseNumber()
-	var out any
-	err = d.Decode(&out)
-	return out, err
 }
 
 func has(list []string, item any) bool {
@@ -130,20 +120,8 @@ func mapOf(v any) map[string]any {
 
 func stringOf(v any) string { s, _ := v.(string); return s }
 
-func anyList(v any) []any { list, _ := v.([]any); return list }
-
-// size is the driver's size(): bytes as GiB with two decimals, ? for anything else.
-func size(v any) string {
-	n, ok := v.(json.Number)
-	if !ok {
-		return "?"
-	}
-	i, err := strconv.ParseInt(string(n), 10, 64)
-	if err != nil {
-		return "?"
-	}
-	return fmt.Sprintf("%.2f GiB", float64(i)/(1<<30))
-}
+// size is BYTES as GiB with two decimals.
+func size(bytes int64) string { return fmt.Sprintf("%.2f GiB", float64(bytes)/(1<<30)) }
 
 // driver runs one operation of the engine in this process for the console.
 type driver struct {
@@ -154,8 +132,8 @@ type driver struct {
 	interrupt chan struct{} // Ctrl-C while an operation runs
 	following atomic.Bool   // the operation has been started: Ctrl-C no longer ends the program
 	now       func() time.Time
-	// hotspotKey is the password of the hotspot the user named, sent with every plan request (never a
-	// choice: the engine keeps it among the record's secrets, D28)
+	// hotspotKey is the password of the hotspot the user named, given with every plan (never a choice: the
+	// engine keeps it among the record's secrets, D28)
 	hotspotKey string
 }
 
@@ -165,66 +143,37 @@ func newDriver(svc *service.Service, out *output, ask *questions.Asker) *driver 
 	return d
 }
 
-// request is one protocol request answered by the engine in process; the result as plain JSON values.
-func (d *driver) request(command string, params map[string]any) (any, error) {
-	if params == nil {
-		params = map[string]any{}
-	}
-	body, err := json.Marshal(map[string]any{"protocol": 1, "command": command, "params": params})
-	if err != nil {
-		return nil, err
-	}
-	dec := json.NewDecoder(bytes.NewReader(body))
-	dec.UseNumber()
-	var request map[string]any
-	if err := dec.Decode(&request); err != nil {
-		return nil, err
-	}
-	result, err := d.svc.Dispatch(request)
-	if err != nil {
-		return nil, err
-	}
-	return plainJSON(result)
-}
-
-func (d *driver) unfinished() ([]map[string]any, error) {
-	result, err := d.request("hello", nil)
-	if err != nil {
-		return nil, err
-	}
-	var pending []map[string]any
-	records, _ := mapOf(result)["transactions"].([]any)
-	for _, item := range records {
-		record := mapOf(item)
-		if !has(finished, record["status"]) {
-			pending = append(pending, record)
+// unfinished are the records of this state folder whose operation is not finished.
+func (d *driver) unfinished() []*txn.Record {
+	var pending []*txn.Record
+	for _, r := range d.svc.Store.List() {
+		if !has(finished, r.Status) {
+			pending = append(pending, r)
 		}
 	}
-	return pending, nil
+	return pending
 }
 
 // chooseDevice is choose_device; with several devices the user selects one (D2, FUSION_ANS_DEVICE: a
 // serial, or the number shown).
 func (d *driver) chooseDevice(serial, address string) (string, error) {
-	var listed any
+	var listed []adb.Device
 	var err error
 	if address != "" {
-		var result any
-		if result, err = d.request("adb_connect", map[string]any{"address": address}); err == nil {
-			listed = mapOf(result)["devices"]
+		var connected adb.Connected
+		if connected, err = d.svc.ConnectADB(address); err == nil {
+			listed = connected.Devices
 		}
 	} else {
-		listed, err = d.request("devices", nil)
+		listed, err = d.svc.Devices()
 	}
 	if err != nil {
 		return "", err
 	}
-	items, _ := listed.([]any)
 	var ready []string
-	for _, item := range items {
-		device := mapOf(item)
-		if device["state"] == "device" {
-			ready = append(ready, stringOf(device["serial"]))
+	for _, device := range listed {
+		if device.State == "device" {
+			ready = append(ready, device.Serial)
 		}
 	}
 	if serial != "" {
@@ -271,23 +220,23 @@ func (d *driver) chooseDevice(serial, address string) (string, error) {
 }
 
 // summary is the plan's lines for the confirmation.
-func summary(method string, device, plan map[string]any) []string {
-	before := device["userdata_bytes"]
+func summary(method string, device probe.Device, plan *txn.Plan) []string {
+	before := device.UserdataBytes
 	if method == "uninstall" {
-		previous, ok := plan["previous_android_bytes"]
-		if !ok {
-			previous = before
+		previous := before
+		if plan.PreviousAndroidBytes != nil {
+			previous = *plan.PreviousAndroidBytes
 		}
 		return []string{
-			fmt.Sprintf("Remove OpenWrt partition %v (%s) / 删除 OpenWrt 分区", plan["target"], size(plan["openwrt_bytes"])),
+			fmt.Sprintf("Remove OpenWrt partition %v (%s) / 删除 OpenWrt 分区", plan.Target, size(plan.OpenWrtBytes)),
 			fmt.Sprintf("Android data is kept; its partition grows %s -> %s / 保留 Android 数据，数据分区扩回",
-				size(previous), size(plan["android_bytes"])),
+				size(previous), size(plan.AndroidBytes)),
 			"The device restarts several times; keep it powered / 设备会重启几次，请保持供电"}
 	}
-	lines := []string{fmt.Sprintf("Install OpenWrt into a new %s partition / 新建 OpenWrt 独立分区", size(plan["openwrt_bytes"]))}
-	if plan["shrink_strategy"] == "online-f2fs" {
+	lines := []string{fmt.Sprintf("Install OpenWrt into a new %s partition / 新建 OpenWrt 独立分区", size(plan.OpenWrtBytes))}
+	if plan.ShrinkStrategy == "online-f2fs" {
 		lines = append(lines, fmt.Sprintf("Android data is kept; Android shrinks its data partition %s -> %s while it runs / "+
-			"保留 Android 数据，在线缩小数据分区", size(before), size(plan["android_bytes"])))
+			"保留 Android 数据，在线缩小数据分区", size(before), size(plan.AndroidBytes)))
 	} else {
 		lines = append(lines, fmt.Sprintf("Android data is kept; its partition stays %s / 保留 Android 数据", size(before)))
 	}
@@ -295,8 +244,8 @@ func summary(method string, device, plan map[string]any) []string {
 }
 
 // refusal says why a plan that needs another confirmation is not carried out here.
-func refusal(plan map[string]any) error {
-	kind, reason := plan["confirmation_required"], stringOf(plan["reason"])
+func refusal(confirm *service.Confirmation) error {
+	kind, reason := confirm.Kind, confirm.Reason
 	if kind == "format_android" {
 		return refuse("Keeping Android data is not possible on this device, and this entry never formats it. "+
 			"Nothing was written. Reason: %s / 此设备无法保留 Android 数据，本入口不会格式化，"+
@@ -307,61 +256,62 @@ func refusal(plan map[string]any) error {
 
 // prepare is what every new operation does first: no unfinished operation, the device, the package for
 // it and the probe for METHOD, which must find Android ready. Returns the serial and the probe.
-func (d *driver) prepare(method, serial, address string, allowUnsigned bool) (string, map[string]any, error) {
-	pending, err := d.unfinished()
-	if err != nil {
-		return "", nil, err
-	}
-	if len(pending) > 0 {
+func (d *driver) prepare(method, serial, address string, allowUnsigned bool) (string, probe.Device, error) {
+	if pending := d.unfinished(); len(pending) > 0 {
 		var ids []string
 		for _, r := range pending {
-			ids = append(ids, fmt.Sprintf("%v (%v, %v/%v)", r["id"], mapOf(r["choices"])["method"], r["status"], r["stage"]))
+			ids = append(ids, fmt.Sprintf("%v (%v, %v/%v)", r.ID, r.Choices.Method, r.Status, r.Stage))
 		}
 		return "", nil, refuse("An earlier operation is not finished: %s. Continue it with --resume ID / 有未完成的操作，请用 --resume 继续",
 			strings.Join(ids, ", "))
 	}
-	if serial, err = d.chooseDevice(serial, address); err != nil {
-		return "", nil, err
-	}
-	result, err := d.request("package", map[string]any{"path": d.svc.PackageRoot, "serial": serial, "allow_unsigned": allowUnsigned})
+	serial, err := d.chooseDevice(serial, address)
 	if err != nil {
 		return "", nil, err
 	}
-	if signer := stringOf(mapOf(result)["signer"]); signer != "" {
+	selected, err := d.svc.SelectPackage(d.svc.PackageRoot, serial, allowUnsigned)
+	if err != nil {
+		return "", nil, err
+	}
+	if signer := selected.Signer; signer != "" {
 		d.out.say("Signed by %s / 签名者：%s", signer, signer)
 		d.out.event("info", map[string]any{"key": "signer", "value": signer})
 	} else {
 		d.out.say("WARNING: unsigned bundle, its origin is not verified / 警告：未签名的通用包，来源未经验证")
 		d.out.event("info", map[string]any{"key": "signer", "value": nil})
 	}
-	probed, err := d.request("probe", map[string]any{"serial": serial, "method": method})
+	device, _, err := d.svc.Probe(serial, method)
 	if err != nil {
 		return "", nil, err
 	}
-	device := mapOf(probed)
-	if device["readiness"] != "ready" {
+	if device.Readiness != "ready" {
 		return "", nil, refuse("Android is not ready (%v): finish setup, allow USB debugging and grant root, then run again / "+
-			"Android 尚未就绪：请完成初始化、授权调试并授予 root 后重试", device["readiness"])
+			"Android 尚未就绪：请完成初始化、授权调试并授予 root 后重试", device.Readiness)
 	}
 	return serial, device, nil
 }
 
+// mismatch is how the device's model differs from the package's.
+func mismatch(w *profile.Warning) string {
+	if w == nil {
+		return "?"
+	}
+	return fmt.Sprintf("the device is %s (board %s, platform %s), the package is for %s (%s)", w.ActualModel, w.ActualBoard,
+		w.ActualPlatform, w.ExpectedProfile, strings.Join(w.ExpectedModels, ", "))
+}
+
 // plan plans CHOICES for SERIAL. A model that differs from the package's is an explicit decision bound
 // to this device (D18): FUSION_ANS_MODEL_MISMATCH, then the same plan with its token.
-func (d *driver) plan(serial string, choices map[string]any) (map[string]any, error) {
-	params := map[string]any{"serial": serial, "choices": choices}
+func (d *driver) plan(serial string, choices txn.Choices) (*service.Planned, error) {
+	req := service.PlanRequest{Serial: serial, Choices: choices}
 	if d.hotspotKey != "" {
-		params["hotspot_key"] = d.hotspotKey
+		req.HotspotKey = &d.hotspotKey
 	}
-	planned, err := d.request("plan", params)
-	if err != nil {
-		return nil, err
+	planned, err := d.svc.Plan(req)
+	if err != nil || planned.Confirm == nil || planned.Confirm.Kind != "model_mismatch" {
+		return planned, err
 	}
-	plan := mapOf(planned)
-	if plan["confirmation_required"] != "model_mismatch" {
-		return plan, nil
-	}
-	d.out.say("WARNING: the device's model differs from this package: %v / 警告：设备型号与安装包不符", plan["warning"])
+	d.out.say("WARNING: the device's model differs from this package: %s / 警告：设备型号与安装包不符", mismatch(planned.Confirm.Warning))
 	answer, err := d.ask.Ask("FUSION_ANS_MODEL_MISMATCH", "Type yes to install this package anyway / 输入 yes 仍然安装 [no]: ", "no")
 	if err != nil {
 		return nil, err
@@ -369,23 +319,19 @@ func (d *driver) plan(serial string, choices map[string]any) (map[string]any, er
 	if strings.TrimSpace(answer) != "yes" {
 		return nil, errDeclined
 	}
-	params["model_confirmation"], params["model_token"] = "yes", plan["model_token"]
-	if planned, err = d.request("plan", params); err != nil {
-		return nil, err
-	}
-	return mapOf(planned), nil
+	req.ModelConfirmed, req.ModelToken = true, planned.Confirm.Token
+	return d.svc.Plan(req)
 }
 
 // run shows the device and the plan's LINES, takes the confirmation (WORD: yes, or ERASE for a plan that
 // erases Android data or a TF card, D3), starts the plan and follows it.
-func (d *driver) run(serial string, device, plan map[string]any, lines []string, word string) (int, error) {
-	d.out.say("Device / 设备: %v (%v), Android slot %v", device["model"], device["profile"], device["slot"])
-	d.out.event("info", map[string]any{"key": "device", "value": map[string]any{"model": device["model"],
-		"profile": device["profile"], "slot": device["slot"]}})
-	for _, item := range anyList(plan["extensions"]) {
-		r := mapOf(item)
+func (d *driver) run(serial string, device probe.Device, record *txn.Record, lines []string, word string) (int, error) {
+	d.out.say("Device / 设备: %v (%v), Android slot %v", device.Model, device.Profile, device.Slot)
+	d.out.event("info", map[string]any{"key": "device", "value": map[string]any{"model": device.Model,
+		"profile": device.Profile, "slot": device.Slot}})
+	for _, r := range record.Extensions {
 		lines = append(lines, fmt.Sprintf("Extension placed in the image; OpenWrt installs it at first boot / "+
-			"放进镜像的扩展包，OpenWrt 首次开机时安装: %v %v", r["id"], r["version"]))
+			"放进镜像的扩展包，OpenWrt 首次开机时安装: %v %v", r.ID, r.Version))
 	}
 	for _, line := range lines {
 		d.out.say("  %s", line)
@@ -398,9 +344,9 @@ func (d *driver) run(serial string, device, plan map[string]any, lines []string,
 	if strings.TrimSpace(answer) != word {
 		return 0, errDeclined
 	}
-	id := stringOf(plan["id"])
+	id := record.ID
 	d.following.Store(true)
-	if _, err := d.request("start", map[string]any{"transaction": id, "confirmed": true}); err != nil {
+	if err := d.svc.Run(service.RunRequest{ID: id, Start: true, Confirmed: true}); err != nil {
 		d.following.Store(false)
 		return 0, err
 	}
@@ -413,26 +359,26 @@ func (d *driver) operate(method string, o options) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	choices := map[string]any{"method": method}
+	choices := txn.Choices{Method: method}
 	if method != "uninstall" {
-		if err := d.chooseExtensions(choices, o); err != nil {
+		if err := d.chooseExtensions(&choices, o); err != nil {
 			return 0, err
 		}
-		choices["size_gib"] = o.size
+		choices.SizeGiB = txn.SizeChoice(o.size)
 	}
-	plan, err := d.plan(serial, choices)
+	planned, err := d.plan(serial, choices)
 	if err != nil {
 		return 0, err
 	}
-	if plan["confirmation_required"] != nil {
-		return 0, refusal(plan)
+	if planned.Confirm != nil {
+		return 0, refusal(planned.Confirm)
 	}
-	steps := mapOf(plan["plan"])
-	if steps["wipe"] != false || steps["method"] != method {
+	steps := planned.Record.Plan
+	if steps == nil || steps.Wipe || steps.Method != method {
 		return 0, refuse("The backend planned to format Android data; not accepted, nothing was written / " +
 			"计划会格式化 Android 数据，已拒绝，设备未做改动")
 	}
-	return d.run(serial, device, plan, summary(method, device, steps), "yes")
+	return d.run(serial, device, planned.Record, summary(method, device, steps), "yes")
 }
 
 // otherMethods are the engine's methods of the "Other" menu's modes (D14: through the transaction engine).
@@ -448,9 +394,9 @@ func (d *driver) other(mode string, o options) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	choices := map[string]any{"method": method}
+	choices := txn.Choices{Method: method}
 	if method != "boot" {
-		if err := d.chooseExtensions(choices, o); err != nil {
+		if err := d.chooseExtensions(&choices, o); err != nil {
 			return 0, err
 		}
 	}
@@ -469,19 +415,18 @@ func (d *driver) other(mode string, o options) (int, error) {
 					answer + " / 分区大小必须是正数（GiB）"}
 			}
 		}
-		choices["size_gib"] = size
+		choices.SizeGiB = txn.SizeChoice(size)
 	}
 	if method != "boot" {
-		if err := d.settings(choices); err != nil {
+		if err := d.settings(&choices); err != nil {
 			return 0, err
 		}
 	}
-	plan, err := d.plan(serial, choices)
+	planned, err := d.plan(serial, choices)
 	if err != nil {
 		return 0, err
 	}
-	steps := mapOf(plan["plan"])
-	if method == "part" && steps["wipe"] == false {
+	if method == "part" && planned.Confirm == nil && planned.Record.Plan != nil && !planned.Record.Plan.Wipe {
 		// Android's data can be kept; formatting it instead is an explicit choice
 		answer, err := d.ask.Ask("FUSION_ANS_FORMAT_ANDROID", "Format Android userdata instead of preserving it? Type ERASE to format / "+
 			"是否改为格式化 Android 数据？输入 ERASE 格式化 [no]: ", "no")
@@ -491,31 +436,31 @@ func (d *driver) other(mode string, o options) (int, error) {
 		switch strings.TrimSpace(answer) {
 		case "", "no":
 		case "ERASE":
-			choices["wipe"] = true
-			if plan, err = d.plan(serial, choices); err != nil {
+			choices.Wipe = true
+			if planned, err = d.plan(serial, choices); err != nil {
 				return 0, err
 			}
-			steps = mapOf(plan["plan"])
 		default:
 			return 0, &questions.Unanswered{Name: "FUSION_ANS_FORMAT_ANDROID", Message: "Answer no or ERASE / 请回答 no 或 ERASE"}
 		}
 	}
-	if plan["confirmation_required"] != nil {
+	if confirm := planned.Confirm; confirm != nil {
 		return 0, refuse("The plan needs a confirmation this entry does not give (%v): %s / 计划需要额外确认，未执行",
-			plan["confirmation_required"], stringOf(plan["reason"]))
+			confirm.Kind, confirm.Reason)
 	}
-	if steps["method"] != method {
+	steps := planned.Record.Plan
+	if steps == nil || steps.Method != method {
 		return 0, refuse("The plan differs from the chosen method; nothing was written / 计划与所选方式不符，设备未做改动")
 	}
 	lines, word := otherSummary(method, device, steps)
-	return d.run(serial, device, plan, lines, word)
+	return d.run(serial, device, planned.Record, lines, word)
 }
 
 // chooseExtensions imports the --extension files for the selected package and asks which of them the image
 // gets (R2's choose_extensions, through the engine: D29). FUSION_ANS_EXTENSIONS is their ids separated by
 // commas; empty, the default, installs none. At most one of each mutually exclusive group. The chosen files
 // become the plan's choice extensions; a file the engine refuses ends the program before anything is written.
-func (d *driver) chooseExtensions(choices map[string]any, o options) error {
+func (d *driver) chooseExtensions(choices *txn.Choices, o options) error {
 	if len(o.extensions) == 0 {
 		return nil
 	}
@@ -572,23 +517,21 @@ func (d *driver) chooseExtensions(choices map[string]any, o options) error {
 		d.out.say("No extension selected / 未选择扩展包")
 		return nil
 	}
-	files := []any{}
+	files := []string{}
 	for _, i := range selected {
 		d.out.say("Extension selected; OpenWrt installs it at first boot / 已选扩展，OpenWrt 首次开机时安装: %s", i.Label())
 		files = append(files, i.Ext.Path)
 	}
-	choices["extensions"] = files
-	if o.allowUnsignedExtension {
-		choices["allow_unsigned_extensions"] = true
-	}
+	choices.Extensions = files
+	choices.AllowUnsignedExtensions = o.allowUnsignedExtension
 	return nil
 }
 
 // settings asks the device settings of an "Other" installation (R2's settings(), D28): the hotspot name
 // (empty: Android's hotspot, or a generated one), its password when a name was given, and the APN (empty:
-// the SIM's default). The name and the APN become choices; the password goes with the plan requests only.
-// An answer the engine would refuse ends the program before the plan (exit 4).
-func (d *driver) settings(choices map[string]any) error {
+// the SIM's default). The name and the APN become choices; the password goes with the plans only. An answer
+// the engine would refuse ends the program before the plan (exit 4).
+func (d *driver) settings(choices *txn.Choices) error {
 	ssid, err := d.ask.Ask("FUSION_ANS_HOTSPOT_SSID", "Hotspot name / 热点名称 [import Android]: ", "")
 	if err != nil {
 		return err
@@ -604,7 +547,7 @@ func (d *driver) settings(choices map[string]any) error {
 		if !service.ValidHotspotKey(key) {
 			return &questions.Unanswered{Name: "FUSION_ANS_HOTSPOT_KEY", Message: service.HotspotKeyRule}
 		}
-		choices["hotspot_ssid"], d.hotspotKey = ssid, key
+		choices.HotspotSSID, d.hotspotKey = ssid, key
 	}
 	apn, err := d.ask.Ask("FUSION_ANS_APN", "APN [SIM default / SIM 默认]: ", "")
 	if err != nil {
@@ -614,32 +557,32 @@ func (d *driver) settings(choices map[string]any) error {
 		if !service.ValidAPN(apn) {
 			return &questions.Unanswered{Name: "FUSION_ANS_APN", Message: service.APNRule + ": " + apn}
 		}
-		choices["apn"] = apn
+		choices.APN = apn
 	}
 	return nil
 }
 
 // otherSummary is the plan's lines of an "Other" mode and its confirmation word: ERASE when Android's data
 // or the TF card is erased (D3).
-func otherSummary(method string, device, plan map[string]any) ([]string, string) {
+func otherSummary(method string, device probe.Device, plan *txn.Plan) ([]string, string) {
 	switch method {
 	case "tf":
-		return []string{fmt.Sprintf("This formats %v; its existing data will be erased / 会清空所选 TF 分区", plan["target"]),
+		return []string{fmt.Sprintf("This formats %v; its existing data will be erased / 会清空所选 TF 分区", plan.Target),
 			"OpenWrt starts from the TF card through this device's Linux boot slot / OpenWrt 经本机 Linux 启动槽从 TF 卡启动"}, "ERASE"
 	case "reinstall":
 		return []string{fmt.Sprintf("Reinstall erases only the existing OpenWrt partition %v, including its settings / "+
-			"会清空原 OpenWrt 分区及设置", plan["target"]), "Android and its data are not changed / Android 及其数据不变"}, "yes"
+			"会清空原 OpenWrt 分区及设置", plan.Target), "Android and its data are not changed / Android 及其数据不变"}, "yes"
 	case "boot":
 		return []string{"Boot the installed OpenWrt once; only misc's boot selection changes / 临时启动已安装的 OpenWrt，仅修改 misc 的启动选择",
 			"The default boot stays Android; the device restarts now / 默认启动仍为 Android，设备随即重启"}, "yes"
 	}
-	lines := []string{fmt.Sprintf("Install OpenWrt into a new %s partition / 新建 OpenWrt 独立分区", size(plan["openwrt_bytes"]))}
+	lines := []string{fmt.Sprintf("Install OpenWrt into a new %s partition / 新建 OpenWrt 独立分区", size(plan.OpenWrtBytes))}
 	switch {
-	case plan["wipe"] == true:
+	case plan.Wipe:
 		return append(lines, fmt.Sprintf("Userdata will be formatted and Android reset; its partition becomes %s / "+
-			"userdata 将格式化，Android 数据全部清空", size(plan["android_bytes"])),
+			"userdata 将格式化，Android 数据全部清空", size(plan.AndroidBytes)),
 			"The device restarts several times; keep it powered / 设备会重启几次，请保持供电"), "ERASE"
-	case plan["gap_start"] != nil:
+	case plan.GapStart != nil:
 		return append(lines, "Uses unallocated internal storage; Android userdata is preserved / 使用未分配空间，不缩容、不格式化 Android",
 			"The selected raw range will be overwritten / 所选空闲区域原始内容将被覆盖"), "yes"
 	}
@@ -648,22 +591,18 @@ func otherSummary(method string, device, plan map[string]any) ([]string, string)
 
 // resumable reports whether RECORD can be continued: everything but a completed operation and an
 // unconfirmed plan (a cancelled or failed one too, as the GUI's retry; fusion_driver refused those).
-func resumable(record map[string]any) bool {
-	return record["status"] != "completed" && record["status"] != "ready"
+func resumable(record *txn.Record) bool {
+	return record.Status != "completed" && record.Status != "ready"
 }
 
 // resume continues an unfinished operation from its record (ID, or the only unfinished one, or the one
 // FUSION_ANS_RESUME names). The package is the one the record was planned with.
 func (d *driver) resume(id, serial string) (int, error) {
-	listed, err := d.request("list", nil)
-	if err != nil {
-		return 0, err
-	}
-	records, _ := listed.([]any)
+	records := d.svc.Store.List()
 	if id == "" {
-		var pending []map[string]any
-		for _, item := range records {
-			if r := mapOf(item); resumable(r) {
+		var pending []*txn.Record
+		for _, r := range records {
+			if resumable(r) {
 				pending = append(pending, r)
 			}
 		}
@@ -671,13 +610,13 @@ func (d *driver) resume(id, serial string) (int, error) {
 		case 0:
 			return 0, refuse("No unfinished operation in this state folder / 状态目录中没有未完成的操作")
 		case 1:
-			id = stringOf(pending[0]["id"])
+			id = pending[0].ID
 		default:
 			var ids []string
 			for i, r := range pending {
-				ids = append(ids, stringOf(r["id"]))
+				ids = append(ids, r.ID)
 				if d.ask.Interactive() {
-					d.out.say("  %d. %v (%v, %v/%v)", i+1, r["id"], mapOf(r["choices"])["method"], r["status"], r["stage"])
+					d.out.say("  %d. %v (%v, %v/%v)", i+1, r.ID, r.Choices.Method, r.Status, r.Stage)
 				}
 			}
 			answer, err := d.ask.Ask("FUSION_ANS_RESUME", "Operation to continue / 要继续的操作: ", "")
@@ -695,9 +634,9 @@ func (d *driver) resume(id, serial string) (int, error) {
 			id = answer
 		}
 	}
-	var record map[string]any
-	for _, item := range records {
-		if r := mapOf(item); r["id"] == id {
+	var record *txn.Record
+	for _, r := range records {
+		if r.ID == id {
 			record = r
 		}
 	}
@@ -705,19 +644,15 @@ func (d *driver) resume(id, serial string) (int, error) {
 		return 0, refuse("No record %s in this state folder / 状态目录中没有这条记录", id)
 	}
 	if !resumable(record) {
-		return 0, refuse("Record %s is %v; nothing to continue / 该记录无需继续", id, record["status"])
+		return 0, refuse("Record %s is %v; nothing to continue / 该记录无需继续", id, record.Status)
 	}
-	if problem := mapOf(record["error"]); record["status"] == "failed" && problem["retryable"] == false {
+	if problem := record.Error; record.Status == "failed" && problem["retryable"] == false {
 		return 0, refuse("Record %s failed in a way that cannot be retried: %v. Keep its backups and export it for "+
 			"recovery / 该记录的失败不能重试，请保留备份并导出恢复", id, problem["message"])
 	}
-	params := map[string]any{"transaction": id, "path": mapOf(record["package"])["path"]}
-	if serial != "" {
-		params["serial"] = serial
-	}
-	d.out.say("Continuing / 继续: %s (%v, %v/%v)", id, mapOf(record["choices"])["method"], record["status"], record["stage"])
+	d.out.say("Continuing / 继续: %s (%v, %v/%v)", id, record.Choices.Method, record.Status, record.Stage)
 	d.following.Store(true)
-	if _, err := d.request("resume", params); err != nil {
+	if err := d.svc.Run(service.RunRequest{ID: id, Path: record.Package.Path, Serial: serial}); err != nil {
 		d.following.Store(false)
 		return 0, err
 	}
@@ -748,11 +683,11 @@ func (d *driver) follow(id, serial string) (int, error) {
 		case <-d.interrupt:
 			if !cancelling {
 				cancelling = true
-				result, err := d.request("cancel", nil)
+				requested, _, err := d.svc.Cancel()
 				if err != nil {
 					return 0, err
 				}
-				if mapOf(result)["accepted"] == true {
+				if requested {
 					d.out.say("Cancellation requested; the operation stops at its next safe point. Keep the device " +
 						"powered / 已请求取消，将在下一个安全点停止，请保持供电")
 				} else {
@@ -808,11 +743,11 @@ func (d *driver) follow(id, serial string) (int, error) {
 				if err != nil {
 					return pause(err), nil
 				}
-				host := details["host"]
-				if host == nil || host == "" {
+				host := stringOf(details["host"])
+				if host == "" {
 					host = "192.168.77.1"
 				}
-				if _, err := d.request("verify_openwrt", map[string]any{"transaction": id, "host": host, "password": password}); err != nil {
+				if err := d.svc.VerifyOpenWrt(id, host, password); err != nil {
 					return 0, err
 				}
 			} else if details["reboot_manually"] == true && !rebootOffered {
@@ -823,13 +758,13 @@ func (d *driver) follow(id, serial string) (int, error) {
 					return pause(err), nil
 				}
 				if strings.TrimSpace(answer) == "yes" {
-					if _, err := d.request("reboot_device", map[string]any{"transaction": id}); err != nil {
+					if err := d.svc.RebootDevice(id); err != nil {
 						return 0, err
 					}
 				}
 			}
 		}
-		if closable, err := d.request("can_close", nil); err == nil && closable == true {
+		if d.svc.CanClose() {
 			// the engine's worker ended without a final state of this transaction
 			for _, m := range d.events.take() {
 				if m.kind == "transaction" && m.data["id"] == id && has(terminal, m.data["status"]) {
@@ -840,7 +775,7 @@ func (d *driver) follow(id, serial string) (int, error) {
 		}
 		if status == "waiting_device" && strings.Contains(serial, ":") && d.now().Sub(lastConnect) > reconnectEvery {
 			lastConnect = d.now()
-			d.request("adb_connect", map[string]any{"address": serial})
+			d.svc.ConnectADB(serial)
 		}
 	}
 }

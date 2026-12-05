@@ -437,32 +437,6 @@ func (s *Service) importRecord(params map[string]any) (any, error) {
 	return txn.Public(restored), nil
 }
 
-// adbConnect attaches a wireless device, only while no operation runs or one waits for Android.
-func (s *Service) adbConnect(params map[string]any) (any, error) {
-	e := &s.run
-	if e.alive() {
-		r := &txn.Record{}
-		if e.ctx != nil {
-			r = e.ctx.Record
-		}
-		switch {
-		case r.Unsafe, r.Status != "waiting_user" && r.Status != "waiting_device":
-			return nil, fault.New(fault.Invalid, "Pause before changing ADB connections / 请先暂停任务，再更改 ADB 连接")
-		}
-		switch r.Stage {
-		case "uninstall_offline", "expand_offline", "android_boot", "android_setup", "usb_debugging",
-			"debug_authorization", "magisk", "root_permission":
-		default:
-			return nil, fault.New(fault.Invalid, "Pause before changing ADB connections / 请先暂停任务，再更改 ADB 连接")
-		}
-	}
-	client, err := s.Client(s.PackageRoot)
-	if err != nil {
-		return nil, err
-	}
-	return client.Connect(params["address"])
-}
-
 // adbDisconnect detaches a wireless device no other installer is using.
 func (s *Service) adbDisconnect(params map[string]any) (any, error) {
 	if s.run.alive() {

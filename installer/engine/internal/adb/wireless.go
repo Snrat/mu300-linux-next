@@ -13,14 +13,10 @@ type Connected struct {
 	Devices  []Device `json:"devices"`
 }
 
-// Connect attaches the wireless ADB device at ADDRESS (validated by Endpoint; nil or another type is not
-// an address) and requires it in the device list afterwards.
-func (c *Client) Connect(address any) (Connected, error) {
-	text, ok := address.(string)
-	if !ok {
-		return Connected{}, fault.New(fault.Invalid, "Enter an address such as 192.168.0.1:5555 / 请输入地址，例如 192.168.0.1:5555")
-	}
-	endpoint, err := Endpoint(text)
+// Connect attaches the wireless ADB device at ADDRESS (validated by Endpoint) and requires it in the device
+// list afterwards.
+func (c *Client) Connect(address string) (Connected, error) {
+	endpoint, err := Endpoint(address)
 	if err != nil {
 		return Connected{}, err
 	}

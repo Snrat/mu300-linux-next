@@ -4,10 +4,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/profile"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/questions"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 )
 
 func runCLI(args ...string) (int, string, string) {
@@ -137,25 +140,25 @@ func TestUpdateNeedsASignedBundleWithItsUpdater(t *testing.T) {
 }
 
 // The "Other" installations ask the hotspot and the APN (R2's settings(), D28): the name and the APN
-// become choices, the password stays with the driver for the plan requests and is never shown; an
-// answer the engine would refuse ends the program (exit 4) before the plan.
+// become choices, the password stays with the driver for the plans and is never shown; an answer the
+// engine would refuse ends the program (exit 4) before the plan.
 func TestSettingsQuestions(t *testing.T) {
-	ask := func(answers map[string]string) (*driver, map[string]any, string, error) {
+	ask := func(answers map[string]string) (*driver, txn.Choices, string, error) {
 		var out strings.Builder
 		d := &driver{ask: questions.New(answers, strings.NewReader(""), &out, nil)}
-		choices := map[string]any{"method": "tf"}
-		err := d.settings(choices)
+		choices := txn.Choices{Method: "tf"}
+		err := d.settings(&choices)
 		return d, choices, out.String(), err
 	}
 	d, choices, said, err := ask(map[string]string{"FUSION_ANS_HOTSPOT_SSID": "", "FUSION_ANS_APN": ""})
-	if err != nil || len(choices) != 1 || d.hotspotKey != "" || strings.Contains(said, "Hotspot key") {
-		t.Fatalf("defaults: %v %v %q", err, choices, said)
+	if err != nil || !reflect.DeepEqual(choices, txn.Choices{Method: "tf"}) || d.hotspotKey != "" || strings.Contains(said, "Hotspot key") {
+		t.Fatalf("defaults: %v %+v %q", err, choices, said)
 	}
 	d, choices, said, err = ask(map[string]string{"FUSION_ANS_HOTSPOT_SSID": " My AP ", "FUSION_ANS_HOTSPOT_KEY": "secret key",
 		"FUSION_ANS_APN": " cmnet "})
-	if err != nil || choices["hotspot_ssid"] != "My AP" || choices["apn"] != "cmnet" || d.hotspotKey != "secret key" ||
-		choices["hotspot_key"] != nil || strings.Contains(said, "secret key") {
-		t.Fatalf("given: %v %v %q", err, choices, said)
+	if err != nil || choices.HotspotSSID != "My AP" || choices.APN != "cmnet" || d.hotspotKey != "secret key" ||
+		strings.Contains(said, "secret key") {
+		t.Fatalf("given: %v %+v %q", err, choices, said)
 	}
 	for _, c := range []struct {
 		answers map[string]string
@@ -183,5 +186,17 @@ func TestMenuExtensionUsage(t *testing.T) {
 		"--adb", filepath.Join(t.TempDir(), "missing-adb"))
 	if code != exitUsage || !strings.Contains(stdout, `"status":"usage"`) || !strings.Contains(stdout, "--extension gives packages") {
 		t.Fatalf("%d %q", code, stdout)
+	}
+}
+
+// A model mismatch is told in one line: the device's model, board and platform, and the package's models.
+func TestMismatchLine(t *testing.T) {
+	w := &profile.Warning{ExpectedProfile: "u30air", ExpectedModels: []string{"MU300", "MU5352"}, ActualModel: "F50",
+		ActualBoard: "F50", ActualPlatform: "ums9230"}
+	if got := mismatch(w); got != "the device is F50 (board F50, platform ums9230), the package is for u30air (MU300, MU5352)" {
+		t.Errorf("%q", got)
+	}
+	if mismatch(nil) != "?" {
+		t.Error("no warning")
 	}
 }

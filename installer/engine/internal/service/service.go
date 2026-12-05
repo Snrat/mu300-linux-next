@@ -1,6 +1,7 @@
-// Package service is the engine's coordinator: protocol 1 (installer/PROTOCOL.md, contract section 5)
-// over the packages, probes and records, and the operations the command line runs. A port of
-// installer/backend/service.py; commands it does not provide yet are refused, never approximated.
+// Package service is the engine's coordinator: the operations over the packages, probes and records that
+// the command line calls in process (api.go), and protocol 1 (installer/PROTOCOL.md, contract section 5),
+// which reads its requests into the same operations. Commands it does not provide are refused, never
+// approximated.
 package service
 
 import (
@@ -188,18 +189,14 @@ func (s *Service) Dispatch(request map[string]any) (any, error) {
 		}
 		return records, nil
 	case "devices":
-		client, err := s.Client(s.PackageRoot)
-		if err != nil {
-			return nil, err
-		}
-		return client.Devices()
+		return s.Devices()
 	case "package":
 		path, _ := text(params, "path")
 		serial, _ := text(params, "serial")
 		allow, _ := params["allow_unsigned"].(bool)
 		return s.SelectPackage(path, serial, allow)
 	case "plan":
-		return s.Plan(params)
+		return s.planCommand(params)
 	case "records":
 		return s.records()
 	case "delete_record":
@@ -207,7 +204,8 @@ func (s *Service) Dispatch(request map[string]any) (any, error) {
 	case "diagnostics":
 		return s.diagnostics(params)
 	case "adb_connect":
-		return s.adbConnect(params)
+		address, _ := params["address"].(string)
+		return s.ConnectADB(address)
 	case "adb_disconnect":
 		return s.adbDisconnect(params)
 	case "online_fallback":

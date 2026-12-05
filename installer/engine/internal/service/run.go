@@ -104,10 +104,12 @@ func (e *execution) sleep(d time.Duration) error {
 
 var hostPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$`)
 
-func record(ctx *txn.Context) *txn.Record { return ctx.Record }
-
+// dispatchRun answers the protocol's commands of the running operation (and refuses the others while it
+// runs), each through its typed operation.
 func (s *Service) dispatchRun(command string, params map[string]any) (any, bool, error) {
 	e := &s.run
+	id, _ := params["transaction"].(string)
+	accepted := map[string]any{"accepted": true}
 	switch command {
 	case "snapshot":
 		if e.ctx == nil {
@@ -115,69 +117,115 @@ func (s *Service) dispatchRun(command string, params map[string]any) (any, bool,
 		}
 		return e.ctx.Snapshot(), true, nil
 	case "cancel":
-		if e.ctx != nil && e.alive() {
-			e.ctx.Cancel = true
-			e.ctx.Record.CancelRequested = true
-			if err := s.Store.Save(e.ctx.Record); err != nil {
-				return nil, true, err
-			}
-			return map[string]any{"accepted": true, "deferred": e.ctx.Record.Unsafe}, true, nil
+		requested, deferred, err := s.Cancel()
+		if err != nil {
+			return nil, true, err
 		}
-		return map[string]any{"accepted": false}, true, nil
+		if !requested {
+			return map[string]any{"accepted": false}, true, nil
+		}
+		return map[string]any{"accepted": true, "deferred": deferred}, true, nil
 	case "can_close":
-		return !e.alive(), true, nil
+		return s.CanClose(), true, nil
 	case "reboot_device":
-		ctx := e.ctx
-		if ctx == nil || !e.alive() || params["transaction"] != ctx.Record.ID || !canRebootDevice(ctx.Record) {
-			return nil, true, fault.New(fault.Invalid, "Device restart is unavailable at this stage / 当前阶段不能重启设备")
+		if err := s.RebootDevice(id); err != nil {
+			return nil, true, err
 		}
-		e.mu.Lock()
-		e.reboot = ctx.Record.ID
-		e.mu.Unlock()
-		e.signal()
-		return map[string]any{"accepted": true}, true, nil
+		return accepted, true, nil
 	case "verify_openwrt":
-		ctx := e.ctx
-		status := record(ctxOrEmpty(ctx)).Status
-		if ctx == nil || !e.alive() || params["transaction"] != ctx.Record.ID || ctx.Record.Unsafe ||
-			ctx.Record.Stage != "openwrt_boot" || status != "waiting_user" && status != "waiting_device" {
-			return nil, true, fault.New(fault.Invalid, "OpenWrt verification is unavailable at this stage / 当前阶段不能确认 OpenWrt 启动")
-		}
 		host, _ := params["host"].(string)
 		password, isText := params["password"].(string)
 		if _, present := params["password"]; !present {
 			isText = true
 		}
-		if !hostPattern.MatchString(host) {
-			return nil, true, fault.New(fault.Invalid, "Enter an IP address or hostname / 请输入 IP 地址或主机名")
+		if err := s.verifyOpenWrt(id, host, password, isText); err != nil {
+			return nil, true, err
 		}
-		if !isText || utf8.RuneCountInString(password) > 4096 {
-			return nil, true, fault.New(fault.Invalid, "Invalid SSH password / SSH 密码无效")
-		}
-		e.mu.Lock()
-		e.verification = &verification{id: ctx.Record.ID, host: host, password: password}
-		e.mu.Unlock()
-		e.signal()
-		return map[string]any{"accepted": true}, true, nil
+		return accepted, true, nil
 	case "hello", "list", "records", "delete_record", "diagnostics", "adb_connect", "adb_disconnect":
 		return nil, false, nil
 	}
-	if e.alive() && command != "export" {
-		return nil, true, fault.New(fault.Invalid, "An operation is active / 任务正在执行")
+	if command != "export" {
+		if err := s.idle(); err != nil {
+			return nil, true, err
+		}
 	}
 	switch command {
 	case "start", "resume", "retry":
-		result, err := s.startRun(command, params)
+		raw, present := params["transaction"]
+		if !present {
+			return nil, true, fault.MissingKey("transaction")
+		}
+		id, _ = raw.(string)
+		req := RunRequest{ID: id, Start: command == "start", Confirmed: params["confirmed"] == true}
+		req.Path, _ = params["path"].(string)
+		req.Password, _ = params["password"].(string)
+		serial, isText := params["serial"].(string)
+		req.Serial = serial
+		result, err := s.startOperation(req, params["serial"] == nil || isText)
 		return result, true, err
 	}
 	return nil, false, nil
 }
 
-func ctxOrEmpty(ctx *txn.Context) *txn.Context {
-	if ctx == nil {
-		return &txn.Context{Record: &txn.Record{}}
+// Cancel asks the running operation to stop at its next safe point: REQUESTED when one runs, DEFERRED
+// when it is inside a write that finishes first.
+func (s *Service) Cancel() (requested, deferred bool, err error) {
+	e := &s.run
+	if e.ctx == nil || !e.alive() {
+		return false, false, nil
 	}
-	return ctx
+	e.ctx.Cancel = true
+	e.ctx.Record.CancelRequested = true
+	if err := s.Store.Save(e.ctx.Record); err != nil {
+		return false, false, err
+	}
+	return true, e.ctx.Record.Unsafe, nil
+}
+
+// CanClose reports that no operation runs: the installer may close.
+func (s *Service) CanClose() bool { return !s.run.alive() }
+
+// RebootDevice asks the running operation ID, waiting for the user to restart the device into OpenWrt, to
+// restart it over ADB.
+func (s *Service) RebootDevice(id string) error {
+	e := &s.run
+	ctx := e.ctx
+	if ctx == nil || !e.alive() || id != ctx.Record.ID || !canRebootDevice(ctx.Record) {
+		return fault.New(fault.Invalid, "Device restart is unavailable at this stage / 当前阶段不能重启设备")
+	}
+	e.mu.Lock()
+	e.reboot = ctx.Record.ID
+	e.mu.Unlock()
+	e.signal()
+	return nil
+}
+
+// VerifyOpenWrt has the running operation ID, waiting for OpenWrt, verify it at HOST with PASSWORD (root's
+// password, "" for none): the user confirmed it started.
+func (s *Service) VerifyOpenWrt(id, host, password string) error {
+	return s.verifyOpenWrt(id, host, password, true)
+}
+
+// verifyOpenWrt is VerifyOpenWrt; a protocol password that was not text (TEXT false) is refused in turn.
+func (s *Service) verifyOpenWrt(id, host, password string, text bool) error {
+	e := &s.run
+	ctx := e.ctx
+	if ctx == nil || !e.alive() || id != ctx.Record.ID || ctx.Record.Unsafe || ctx.Record.Stage != "openwrt_boot" ||
+		ctx.Record.Status != "waiting_user" && ctx.Record.Status != "waiting_device" {
+		return fault.New(fault.Invalid, "OpenWrt verification is unavailable at this stage / 当前阶段不能确认 OpenWrt 启动")
+	}
+	if !hostPattern.MatchString(host) {
+		return fault.New(fault.Invalid, "Enter an IP address or hostname / 请输入 IP 地址或主机名")
+	}
+	if !text || utf8.RuneCountInString(password) > 4096 {
+		return fault.New(fault.Invalid, "Invalid SSH password / SSH 密码无效")
+	}
+	e.mu.Lock()
+	e.verification = &verification{id: ctx.Record.ID, host: host, password: password}
+	e.mu.Unlock()
+	e.signal()
+	return nil
 }
 
 func canRebootDevice(r *txn.Record) bool {
@@ -207,13 +255,20 @@ func requireApproval(r *txn.Record, actual probe.Device) error {
 	return nil
 }
 
-func (s *Service) startRun(command string, params map[string]any) (any, error) {
-	id, present := params["transaction"]
-	if !present {
-		return nil, fault.MissingKey("transaction")
+// Run starts or continues the operation of record REQ.ID in a worker of its own; it is followed through
+// the events (Events) and the record.
+func (s *Service) Run(req RunRequest) error {
+	_, err := s.startOperation(req, true)
+	return err
+}
+
+// startOperation is Run; it returns the record's public snapshot as the worker starts (the protocol's
+// answer). A protocol serial that was not text (SERIALTEXT false) is refused where the serial is used.
+func (s *Service) startOperation(req RunRequest, serialText bool) (map[string]any, error) {
+	if err := s.idle(); err != nil {
+		return nil, err
 	}
-	text, _ := id.(string)
-	r, err := s.Store.Load(text)
+	r, err := s.Store.Load(req.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -233,7 +288,7 @@ func (s *Service) startRun(command string, params map[string]any) (any, error) {
 	if r.Status == "completed" {
 		return txn.Public(r), nil
 	}
-	path, _ := params["path"].(string)
+	path := req.Path
 	if path == "" {
 		path = s.PackageRoot
 	}
@@ -246,25 +301,24 @@ func (s *Service) startRun(command string, params map[string]any) (any, error) {
 		return nil, err
 	}
 	r.Package = *current
-	if command == "start" && params["confirmed"] != true {
+	if req.Start && !req.Confirmed {
 		return nil, fault.New(fault.Invalid, "Confirm the displayed plan / 请确认安装计划")
 	}
-	if command != "start" && r.Status == "ready" {
+	if !req.Start && r.Status == "ready" {
 		return nil, fault.New(fault.Invalid, "This plan has not been confirmed / 此计划尚未确认")
 	}
 	// an explicit choice of another connection to the same device while a removal or expansion is paused
 	// (a serial that is not text is refused)
-	if raw := params["serial"]; command != "start" && (method == "uninstall" || method == "expand") && raw != nil &&
-		raw != "" && raw != r.Device.Serial {
-		serial, _ := raw.(string)
-		if err := s.rebindMaintenance(r, serial, *current); err != nil {
+	if !req.Start && (method == "uninstall" || method == "expand") &&
+		(!serialText || req.Serial != "" && req.Serial != r.Device.Serial) {
+		if err := s.rebindMaintenance(r, req.Serial, *current); err != nil {
 			return nil, err
 		}
 	}
 	if err := s.Store.Save(r); err != nil {
 		return nil, err
 	}
-	password, _ := params["password"].(string)
+	password := req.Password
 	ctx := &txn.Context{Store: s.Store, Record: r, Emit: func(kind string, data any) { s.Emit(kind, data, nil) }}
 	ctx.Private = append(ctx.Private, password)
 	r.CancelRequested = false

@@ -29,21 +29,21 @@ import (
 // planExpand is the expand branch of the plan command (expand_space.prepare and persist). When Android
 // data cannot follow, the answer asks for an explicit erase-data confirmation (reset_confirmation yes
 // with the reset_token).
-func (s *Service) planExpand(params map[string]any, choices txn.Choices, device probe.Device, client *adb.Client,
-	approval *txn.ModelApproval) (any, error) {
+func (s *Service) planExpand(req PlanRequest, device probe.Device, client *adb.Client,
+	approval *txn.ModelApproval) (*Planned, error) {
+	choices := req.Choices
 	serial := device.Serial
 	expected := s.expandReset
 	prepared, err := removal.PrepareExpand(removal.Request{Client: client, Device: device, Package: *s.Package,
 		Authorize: func(fingerprint string) bool {
-			return expected != nil && params["reset_confirmation"] == "yes" && params["reset_token"] == expected.token &&
+			return expected != nil && req.ResetConfirmed && req.ResetToken == expected.token &&
 				fingerprint == expected.fingerprint
 		}})
 	if unavailable, ok := removal.IsPreservationUnavailable(err); ok {
 		token := urlsafeToken(24)
 		s.expandReset = &resetPrompt{token, unavailable.Fingerprint}
-		runes := []rune(serial)
-		return omap.Of("confirmation_required", "format_android", "operation", "expand", "reason", unavailable.Reason,
-			"reset_token", token, "model", device.Model, "serial_hint", string(runes[max(0, len(runes)-4):])), nil
+		return &Planned{Confirm: &Confirmation{Kind: "format_android", Operation: "expand", Reason: unavailable.Reason,
+			Token: token, Model: device.Model, SerialHint: serialHint(serial)}}, nil
 	}
 	if err != nil {
 		return nil, err
@@ -75,7 +75,7 @@ func (s *Service) planExpand(params map[string]any, choices txn.Choices, device 
 	if err := s.Store.Save(record); err != nil {
 		return nil, err
 	}
-	return txn.Public(record), nil
+	return &Planned{Record: record}, nil
 }
 
 // formatRequired is FormatRequired: the expansion paused for a separately reviewed reset decision.

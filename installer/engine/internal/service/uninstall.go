@@ -8,7 +8,6 @@ import (
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/removal"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
@@ -22,8 +21,9 @@ type resetPrompt struct{ token, fingerprint string }
 // planUninstall is the uninstall branch of the plan command: the removal planned from the device
 // (removal.Prepare). When Android data cannot be kept, the answer asks for an explicit erase-data
 // confirmation instead; the same plan request with its reset_token then plans the reset.
-func (s *Service) planUninstall(params map[string]any, choices txn.Choices, device probe.Device, client *adb.Client,
-	approval *txn.ModelApproval) (any, error) {
+func (s *Service) planUninstall(req PlanRequest, device probe.Device, client *adb.Client,
+	approval *txn.ModelApproval) (*Planned, error) {
+	choices := req.Choices
 	serial := device.Serial
 	cid := device.CID
 	expected := s.uninstallReset
@@ -31,14 +31,13 @@ func (s *Service) planUninstall(params map[string]any, choices txn.Choices, devi
 		Recovery: func() (func(), error) { return s.lockDevices(serial, cid) },
 		Notice:   func(code string) { s.Emit("notice", map[string]any{"code": code}, nil) },
 		Authorize: func(fingerprint string) bool {
-			return expected != nil && params["reset_token"] == expected.token && fingerprint == expected.fingerprint
+			return expected != nil && req.ResetToken == expected.token && fingerprint == expected.fingerprint
 		}})
 	if unavailable, ok := removal.IsPreservationUnavailable(err); ok {
 		token := urlsafeToken(24)
 		s.uninstallReset = &resetPrompt{token, unavailable.Fingerprint}
-		runes := []rune(serial)
-		return omap.Of("confirmation_required", "format_android", "reason", unavailable.Reason, "reset_token", token,
-			"model", device.Model, "serial_hint", string(runes[max(0, len(runes)-4):])), nil
+		return &Planned{Confirm: &Confirmation{Kind: "format_android", Reason: unavailable.Reason, Token: token,
+			Model: device.Model, SerialHint: serialHint(serial)}}, nil
 	}
 	if err != nil {
 		return nil, err
@@ -76,7 +75,7 @@ func (s *Service) planUninstall(params map[string]any, choices txn.Choices, devi
 	if err := s.Store.Save(record); err != nil {
 		return nil, err
 	}
-	return txn.Public(record), nil
+	return &Planned{Record: record}, nil
 }
 
 // pendingRemoval is uninstall.pending_removal: this device's unfinished removal, found without a record

@@ -48,6 +48,37 @@ func (c Choices) Size() float64 {
 // Grows reports whether OpenWrt grows its filesystem over the whole partition.
 func (c Choices) Grows() bool { return c.Grow == nil || *c.Grow }
 
+// SizeChoice is SIZE GiB as the size_gib choice: the number as JSON writes it (for the sizes a plan accepts).
+func SizeChoice(size float64) json.Number { return json.Number(strconv.FormatFloat(size, 'f', -1, 64)) }
+
+func errSize() error {
+	return fault.New(fault.Invalid, "Size must be a positive number / 容量必须为正数")
+}
+
+func errExtensions() error {
+	return fault.New(fault.Invalid, "extensions must list extension package files / extensions 必须列出扩展包文件")
+}
+
+// positiveSize reports a size that is a finite positive number.
+func positiveSize(n json.Number) bool {
+	size, err := strconv.ParseFloat(n.String(), 64)
+	return err == nil && !math.IsInf(size, 0) && !math.IsNaN(size) && size > 0
+}
+
+// Check refuses choices no plan can use: a size that is not a positive number, or an extension without
+// its file. (ParseChoices checks the same, with the types of the request's values.)
+func (c Choices) Check() error {
+	if c.SizeGiB != "" && !positiveSize(c.SizeGiB) {
+		return errSize()
+	}
+	for _, name := range c.Extensions {
+		if name == "" {
+			return errExtensions()
+		}
+	}
+	return nil
+}
+
 // ParseChoices is the Choices of a decoded JSON object (numbers as json.Number), checked as a whole: an
 // unknown key or a value of the wrong type is refused (contract D36).
 func ParseChoices(v any) (Choices, error) {
@@ -114,14 +145,13 @@ func ParseChoices(v any) (Choices, error) {
 				files = append(files, name)
 			}
 			if !ok {
-				return Choices{}, fault.New(fault.Invalid, "extensions must list extension package files / extensions 必须列出扩展包文件")
+				return Choices{}, errExtensions()
 			}
 			c.Extensions = files
 		case "size_gib":
 			n, ok := value.(json.Number)
-			size, err := strconv.ParseFloat(n.String(), 64)
-			if !ok || err != nil || math.IsInf(size, 0) || math.IsNaN(size) || size <= 0 {
-				return Choices{}, fault.New(fault.Invalid, "Size must be a positive number / 容量必须为正数")
+			if !ok || !positiveSize(n) {
+				return Choices{}, errSize()
 			}
 			c.SizeGiB = n
 		default:
