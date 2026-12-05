@@ -7,6 +7,7 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/profile"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/removal"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 )
 
@@ -39,8 +40,10 @@ type PlanRequest struct {
 	ResetToken     string
 	ResetConfirmed bool
 	// SystemsToken (the erase_systems confirmation's token) accepts erasing the systems other than OpenWrt
-	// a removal's root holds (INSTALLER-MIGRATION 7.6).
+	// a removal's root holds; MigrateToken (the migrate_third_party confirmation's) removing a third-party
+	// installation (INSTALLER-MIGRATION 7.6).
 	SystemsToken string
+	MigrateToken string
 }
 
 // Planned is a plan's answer: the saved ready record, or the confirmation the plan needs first.
@@ -52,17 +55,19 @@ type Planned struct {
 // Confirmation is what a plan needs the user to confirm before it is saved: a model that differs from the
 // package's ("model_mismatch", its Token the model_token to send back with the plan request), or erasing
 // Android's data ("format_android", its Token the reset_token) for a removal or an expansion (Operation
-// "expand"), or erasing the systems other than OpenWrt a removal's root holds ("erase_systems", its Token
-// the systems_token; INSTALLER-MIGRATION 7.6). Nothing was written.
+// "expand"), erasing the systems other than OpenWrt a removal's root holds ("erase_systems", its Token
+// the systems_token), or removing a third-party installation ("migrate_third_party", its Token the
+// migrate_token; INSTALLER-MIGRATION 7.6). Nothing was written.
 type Confirmation struct {
 	Kind       string
 	Token      string
-	Warning    *profile.Warning  // model_mismatch: how the model differs
-	Operation  string            // format_android: "expand" for an expansion
-	Reason     string            // format_android: why Android's data cannot be kept
-	Systems    []txn.SystemProof // erase_systems: every system the root holds
-	Model      string            // format_android, erase_systems
-	SerialHint string            // the serial's last four characters
+	Warning    *profile.Warning   // model_mismatch: how the model differs
+	Operation  string             // format_android: "expand" for an expansion
+	Reason     string             // format_android: why Android's data cannot be kept
+	Systems    []txn.SystemProof  // erase_systems, migrate_third_party: every system the root holds
+	Container  *removal.Container // migrate_third_party: where the installation lies
+	Model      string             // format_android, erase_systems, migrate_third_party
+	SerialHint string             // the serial's last four characters
 }
 
 // MarshalJSON writes the protocol's answer: the keys of its kind, in their order, nothing escaped for HTML.
@@ -76,6 +81,15 @@ func (c *Confirmation) MarshalJSON() ([]byte, error) {
 			Warning    *profile.Warning `json:"warning"`
 			SerialHint string           `json:"serial_hint"`
 		}{c.Kind, c.Token, c.Warning, c.SerialHint}
+	case "migrate_third_party":
+		v = struct {
+			Kind       string             `json:"confirmation_required"`
+			Container  *removal.Container `json:"container"`
+			Systems    []txn.SystemProof  `json:"systems"`
+			Token      string             `json:"migrate_token"`
+			Model      string             `json:"model"`
+			SerialHint string             `json:"serial_hint"`
+		}{c.Kind, c.Container, c.Systems, c.Token, c.Model, c.SerialHint}
 	case "erase_systems":
 		v = struct {
 			Kind       string            `json:"confirmation_required"`

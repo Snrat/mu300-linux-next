@@ -21,6 +21,7 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/extension"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/gui"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/removal"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/service"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 )
@@ -143,11 +144,15 @@ func TestRenderScreens(t *testing.T) {
 
 		m = demo(t, lang)
 		m.Screen, m.Mode, m.Method = gui.ScreenOptions, "uninstall", "uninstall"
-		m.SystemsPrompt = &service.Confirmation{Kind: "erase_systems", Systems: []txn.SystemProof{
+		m.Question = &service.Confirmation{Kind: "erase_systems", Systems: []txn.SystemProof{
 			{Directory: "/openwrt", Name: "OpenWrt", ID: "openwrt", Version: "25.12.6"},
 			{Directory: "/ubuntu", Name: "Ubuntu", ID: "ubuntu", Version: "24.04"}}}
-		m.SystemsTyped = "ERA"
+		m.QuestionTyped = "ERA"
 		draw("systems", m)
+		m.Question = &service.Confirmation{Kind: "migrate_third_party", Container: &removal.Container{Kind: "region",
+			Label: "openf50root", Offset: 26637004800, Bytes: 4 << 30}, Systems: m.Question.Systems}
+		m.QuestionTyped = "MIG"
+		draw("migrate", m)
 
 		m = demo(t, lang)
 		m.B = &stub{running: true}

@@ -28,7 +28,7 @@ func (s *Service) planUninstall(req PlanRequest, device probe.Device, client *ad
 	cid := device.CID
 	expected := s.uninstallReset
 	asked := s.uninstallQuestions
-	answers := map[string]string{"erase_systems": req.SystemsToken}
+	answers := map[string]string{"erase_systems": req.SystemsToken, "migrate_third_party": req.MigrateToken}
 	prepared, err := removal.Prepare(removal.Request{Client: client, Device: device, Package: *s.Package,
 		Recovery: func() (func(), error) { return s.lockDevices(serial, cid) },
 		Notice:   func(code string) { s.Emit("notice", map[string]any{"code": code}, nil) },
@@ -53,7 +53,7 @@ func (s *Service) planUninstall(req PlanRequest, device probe.Device, client *ad
 		}
 		s.uninstallQuestions[question.Kind] = resetPrompt{token, question.Fingerprint}
 		return &Planned{Confirm: &Confirmation{Kind: question.Kind, Token: token, Systems: question.Systems,
-			Model: device.Model, SerialHint: serialHint(serial)}}, nil
+			Container: question.Container, Model: device.Model, SerialHint: serialHint(serial)}}, nil
 	}
 	if err != nil {
 		return nil, err

@@ -16,6 +16,7 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/extension"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/gui"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/profile"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/removal"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/service"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 )
@@ -127,12 +128,15 @@ func TestEveryPageAndDialogLaysOut(t *testing.T) {
 	m.ModelPrompt = &service.Confirmation{Kind: "model_mismatch", Warning: &profile.Warning{ExpectedModels: []string{"U30 Pro"}}}
 	frame(t, "model dialog", m)
 	m.ModelPrompt = nil
-	m.SystemsPrompt = &service.Confirmation{Kind: "erase_systems", Systems: []txn.SystemProof{
+	m.Question = &service.Confirmation{Kind: "erase_systems", Systems: []txn.SystemProof{
 		{Directory: "/openwrt", Name: "OpenWrt", ID: "openwrt", Version: "25.12.6"},
 		{Directory: "/ubuntu", Name: "Ubuntu", ID: "ubuntu", Version: "24.04"}}}
-	m.SystemsTyped = "ERA"
+	m.QuestionTyped = "ERA"
 	frame(t, "systems dialog", m)
-	m.SystemsPrompt, m.SystemsTyped = nil, ""
+	m.Question.Kind = "migrate_third_party"
+	m.Question.Container = &removal.Container{Kind: "partition", Name: "linux", Label: "openf50root", Offset: 1 << 30, Bytes: 4 << 30}
+	frame(t, "migrate dialog", m)
+	m.Question, m.QuestionTyped = nil, ""
 
 	backend.running = true
 	m.Screen, m.Following = gui.ScreenProgress, "rec-0123456789"

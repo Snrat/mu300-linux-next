@@ -1,0 +1,53 @@
+{
+  "mode": "--uninstall",
+  "comment": "A third-party container whose Linux boot does not name its label: the boot and the container cannot be tied together, so the plan is refused (INSTALLER-MIGRATION 7.6).",
+  "go_only": {
+    "contract": "D59",
+    "reason": "the reference recognizes no third-party installation"
+  },
+  "device": {
+    "profile": "u30air",
+    "layout": "third-party-part",
+    "root_partition": "linux",
+    "root_label": "openf50root",
+    "linux_boot": "third-party:otherroot",
+    "root_fs": true,
+    "root_defaults": false,
+    "root_files": {
+      ".openf50/boot-os": "openwrt\n",
+      "openwrt/etc/openwrt_release": "DISTRIB_ID='OpenWrt'\nDISTRIB_RELEASE='23.05.5'\n",
+      "openwrt/usr/lib/os-release": "NAME=\"OpenWrt\"\nID=\"openwrt\"\nVERSION_ID=\"23.05.5\"\n"
+    },
+    "root_links": {
+      "openwrt/etc/os-release": "../usr/lib/os-release"
+    }
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "uninstall"
+          }
+        }
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "go": {
+    "kind": "protocol"
+  }
+}

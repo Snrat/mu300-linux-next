@@ -1,0 +1,76 @@
+{
+  "mode": "--uninstall",
+  "comment": "A third-party port's raw region behind userdata (OpenF50's shape: label openf50root, its own init naming it, marker folder .openf50). The plan proves it by the generic third-party rules and asks migrate_third_party with the region's place and systems; a wrong token asks again, the question's own token plans the removal (INSTALLER-MIGRATION 7.6, G9b-2).",
+  "go_only": {
+    "contract": "D59",
+    "reason": "the reference recognizes no third-party installation"
+  },
+  "device": {
+    "profile": "u30air",
+    "layout": "gap-4g",
+    "linux_boot": "third-party:openf50root",
+    "region": {
+      "start": 52027392,
+      "sectors": 8384512,
+      "label": "openf50root"
+    },
+    "root_defaults": false,
+    "root_files": {
+      ".openf50/boot-os": "openwrt\n",
+      "openwrt/etc/openwrt_release": "DISTRIB_ID='OpenWrt'\nDISTRIB_RELEASE='23.05.5'\n",
+      "openwrt/usr/lib/os-release": "NAME=\"OpenWrt\"\nID=\"openwrt\"\nVERSION_ID=\"23.05.5\"\n"
+    },
+    "root_links": {
+      "openwrt/etc/os-release": "../usr/lib/os-release"
+    },
+    "android_growth": true
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "uninstall"
+          }
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "uninstall"
+          },
+          "migrate_token": "wrong"
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "uninstall"
+          },
+          "migrate_token": "<MIGRATE_TOKEN>"
+        }
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "go": {
+    "kind": "protocol"
+  }
+}

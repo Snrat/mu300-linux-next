@@ -1,0 +1,59 @@
+{
+  "mode": "--uninstall",
+  "comment": "fusion-install --uninstall of a third-party port in its own GPT entry behind userdata: the command line shows the container and its system, takes FUSION_ANS_MIGRATE and the plan's yes; the removal deletes the entry, grows userdata over it and runs until Android is verified, its proof rechecked with MIGRATE authorized (INSTALLER-MIGRATION 7.6, G9b-2).",
+  "go_only": {
+    "contract": "D59",
+    "reason": "the reference recognizes no third-party installation"
+  },
+  "device": {
+    "profile": "u30air",
+    "layout": "third-party-part",
+    "root_partition": "linux",
+    "root_label": "openf50root",
+    "linux_boot": "third-party:openf50root",
+    "root_fs": true,
+    "root_defaults": false,
+    "root_files": {
+      ".openf50/boot-os": "openwrt\n",
+      "openwrt/etc/openwrt_release": "DISTRIB_ID='OpenWrt'\nDISTRIB_RELEASE='23.05.5'\n",
+      "openwrt/usr/lib/os-release": "NAME=\"OpenWrt\"\nID=\"openwrt\"\nVERSION_ID=\"23.05.5\"\n"
+    },
+    "root_links": {
+      "openwrt/etc/os-release": "../usr/lib/os-release"
+    },
+    "uninstall": true,
+    "android_growth": true
+  },
+  "expect_final": "completed",
+  "partition_hash": [
+    "misc",
+    "boot_a",
+    "boot_b"
+  ],
+  "image_hash": [
+    "uninstall/boot-uninstall.img",
+    "uninstall/android-growth/maintenance.img"
+  ],
+  "go": {
+    "kind": "cli",
+    "args": [
+      "--uninstall",
+      "--bundle",
+      "<BUNDLE>",
+      "--state",
+      "<STATE>",
+      "--serial",
+      "<SERIAL>",
+      "--allow-unsigned"
+    ],
+    "stdin": [
+      "MIGRATE",
+      "yes"
+    ],
+    "exit": 0,
+    "compare": [
+      "adb",
+      "file"
+    ]
+  }
+}

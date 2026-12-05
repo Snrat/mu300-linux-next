@@ -269,9 +269,11 @@ func (m *Model) planned(req service.PlanRequest, planned *service.Planned, err e
 			m.ModelPrompt, m.ModelTyped, m.pendingPlan = confirm, "", &req
 			return
 		}
-		if confirm.Kind == "erase_systems" && m.Mode == "uninstall" && req.SystemsToken == "" {
-			// systems other than OpenWrt are erased only with a typed ERASE (INSTALLER-MIGRATION 7.6)
-			m.SystemsPrompt, m.SystemsTyped, m.pendingPlan = confirm, "", &req
+		if m.Mode == "uninstall" && (confirm.Kind == "migrate_third_party" && req.MigrateToken == "" ||
+			confirm.Kind == "erase_systems" && req.SystemsToken == "") {
+			// a third-party installation is removed only with a typed MIGRATE, systems other than OpenWrt
+			// only with ERASE (INSTALLER-MIGRATION 7.6); a question asked again after its answer is refused
+			m.Question, m.QuestionTyped, m.pendingPlan = confirm, "", &req
 			return
 		}
 		if m.Mode == "install" || m.Mode == "uninstall" {
@@ -321,10 +323,15 @@ func (m *Model) acceptModel() {
 	})
 }
 
-func (m *Model) acceptSystems() {
+// acceptQuestion sends the plan request again with the removal question's token.
+func (m *Model) acceptQuestion() {
 	req := *m.pendingPlan
-	req.SystemsToken = m.SystemsPrompt.Token
-	m.SystemsPrompt, m.pendingPlan, m.SystemsTyped = nil, nil, ""
+	if m.Question.Kind == "migrate_third_party" {
+		req.MigrateToken = m.Question.Token
+	} else {
+		req.SystemsToken = m.Question.Token
+	}
+	m.Question, m.pendingPlan, m.QuestionTyped = nil, nil, ""
 	m.do(func() func() {
 		planned, err := m.B.Plan(req)
 		return func() { m.planned(req, planned, err) }

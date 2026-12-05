@@ -96,10 +96,10 @@ type TransportChange struct {
 
 // InstallationProof is the proof that a root is a completed installation, read before a removal is
 // planned and again before it writes: where it came from (Source: "fusion" for this project's
-// installations, "upstream" for upstream MU300's; INSTALLER-MIGRATION 7.6), the Linux boot's header and
-// ramdisk, the root's superblock and its marker files (path to SHA-256), the systems the root holds,
-// whether the boot was a native removal's maintenance boot, the upstream system the selector chose, and
-// an upstream region's first 4 KiB.
+// installations, "upstream" for upstream MU300's, "third-party" for another; INSTALLER-MIGRATION 7.6), the
+// Linux boot's header and ramdisk, the root's superblock and its marker files (path to SHA-256), the
+// systems the root holds, whether the boot was a native removal's maintenance boot, the upstream system the
+// selector chose, an upstream region's first 4 KiB, and a third-party container's label and folders.
 type InstallationProof struct {
 	Version            int               `json:"version"`
 	Source             string            `json:"source"`
@@ -111,6 +111,9 @@ type InstallationProof struct {
 	Maintenance        bool              `json:"maintenance,omitempty"`
 	UpstreamOS         string            `json:"upstream_os,omitempty"`
 	RegionHeaderSHA256 string            `json:"region_header_sha256,omitempty"`
+	// Label and MarkerDirs are a third-party container's ext4 label and hidden folders.
+	Label      string   `json:"label,omitempty"`
+	MarkerDirs []string `json:"marker_dirs,omitempty"`
 }
 
 // SystemProof is a system the root holds: its directory ("/" for the root itself, else "/name"), the

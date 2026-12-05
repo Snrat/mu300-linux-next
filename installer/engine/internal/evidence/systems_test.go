@@ -99,3 +99,15 @@ func TestAssignments(t *testing.T) {
 		t.Errorf("%v", got)
 	}
 }
+
+// A third-party container's label must be its own: not empty, not this project's or upstream's, and not
+// one that only begins like them (INSTALLER-MIGRATION 7.6).
+func TestThirdPartyLabel(t *testing.T) {
+	for label, ok := range map[string]bool{"openf50root": true, "linux": true, "OpenWrt-root": true, "": false,
+		"mu300root": false, "mu300sd": false, "e5root": false, "mu300root2": false, "mu300sd-old": false,
+		"e5rootfs": false, "mu300": true} {
+		if err := ThirdPartyLabel(label); (err == nil) != ok {
+			t.Errorf("%q: %v", label, err)
+		}
+	}
+}

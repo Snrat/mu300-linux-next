@@ -446,17 +446,23 @@ U30 Air 上已实测（REFACTOR-RECONCILE、FUSION-HANDOFF）。Fusion 自己仍
 - 清单里有 OpenWrt 以外的系统时，计划先要确认 `erase_systems`：确认页列出每个系统，要求输入 `ERASE`；
   命令行的答案变量是 `FUSION_ANS_ERASE_SYSTEMS`，协议参数是 `systems_token`。令牌绑定设备、两份 GPT 和安装证明。
 
-**G9b-2 第三方通用识别。**
-- 候选（方式为卸载、GPT 里没有 `mu300root`/`e5root` 时）：两个上游起点处任何标签的 ext4（只在 GPT 空隙里读），
-  以及 userdata 之后的每个 GPT 条目里的 ext4。多于一个就拒绝。
-- 标签恰为 `mu300root` 照 A/B 走；以 `mu300root`、`mu300sd`、`e5root` 开头但不相等的拒绝；其余是 C 的候选。
-- C 的 boot：另一槽 boot（UMS9632 看 init_boot）生效的 `init` 是脚本（`#!` 开头），不是 Android 的 ELF；
-  且 `init` 里出现容器的 ext4 标签（标签为空就拒绝），用它把 boot 和容器对上。
-- C 的容器：裸区域照上游几何规则、大小等于文件系统；GPT 条目的类型是 Linux 文件系统、范围等于文件系统；
-  每个系统都要有 `etc/os-release`，至少一个系统。标签和标记目录（`.mu300/`、`.openf50/` 等）记进证明。
-- 确认 `migrate_third_party`：确认页写位置、范围、偏移、全部系统和“旧配置不保留”，要求输入 `MIGRATE`
+**G9b-2 第三方通用识别（D59）。**
+- 候选（方式为卸载、GPT 里没有 `mu300root`/`e5root` 时，`evidence.Candidates`）：两个上游起点处任何标签的 ext4
+  （只在 GPT 空隙里读，读法与原来找上游裸区域相同），以及起点在 userdata 之后的每个 GPT 条目里的 ext4（经它自己的节点读超级块）。
+  多于一个就拒绝，并列出看到的标签和起点。
+- 标签：裸区域恰为 `mu300root` 照 A/B 走；为空、等于或只是以 `mu300root`、`mu300sd`、`e5root` 开头的，在探测时就拒绝；
+  其余是 C 的候选。GPT 条目的名字记成 `ROOT_NAME`，计划和记录里的 `root_name`；本项目的启动镜像配上这样的条目算不一致，拒绝。
+- C 的 boot：另一槽 boot 先过所有来源共用的检查（v4、AVB、`loglevel=5`，7.2）；ramdisk 生效的 `init`
+  （最后一段里的）必须是脚本（`#!` 开头，Android 的是程序），并且出现容器的 ext4 标签，用它把 boot 和容器对上。
+  R3 只认 MU300 系列（UMS9620）上的第三方安装；U30 Pro / F50 Pro 上的（C6、C8）一律拒绝。
+- C 的容器：裸区域照上游几何规则；裸区域和 GPT 条目的范围都必须等于文件系统大小，GPT 条目的类型必须是 Linux 文件系统
+  （删条目时的现有检查）；至少一个系统，每个系统都要有 `etc/os-release`。证明记下标签（`label`）和根下的隐藏目录
+  （`marker_dirs`，如 `.openf50`），不作为必需条件；`markers` 为空。
+- 确认 `migrate_third_party`：确认页写位置（裸区域或分区名）、标签、偏移和大小、全部系统和“旧配置不保留”，要求输入 `MIGRATE`
   （`FUSION_ANS_MIGRATE`，协议参数 `migrate_token`）。三个确认的顺序是 `MIGRATE` → 系统的 `ERASE` → 清 Android 的 `ERASE`。
-- 执行沿用现有卸载事务（裸区域版本 4、GPT 删条目），运行前的复核按记录里的 `source` 分别检查。
+  记录写 `migrate_authorized`。
+- 执行沿用现有卸载事务（裸区域版本 4、GPT 删条目，维护启动里的工作程序不看分区名），运行前的复核按记录里的 `source`
+  分别检查：第三方要有 `migrate_authorized`、标签，没有标记文件；按 `root_name` 找回分区。
 
 **G9b-3 四种说不清的情况。**
 - B、C：只读比较两槽 `trustos`、`vbmeta` 的 SHA-256，不同就拒绝（A 由本项目安装器同步过，不查）；

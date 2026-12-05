@@ -1,0 +1,78 @@
+{
+  "mode": "--uninstall",
+  "comment": "A third-party port in its own GPT entry (linux) behind userdata, holding OpenWrt and Ubuntu: the plan asks MIGRATE first, then ERASE for the systems; both tokens plan the removal (INSTALLER-MIGRATION 7.6, G9b-2).",
+  "go_only": {
+    "contract": "D59",
+    "reason": "the reference recognizes no third-party installation"
+  },
+  "device": {
+    "profile": "u30air",
+    "layout": "third-party-part",
+    "root_partition": "linux",
+    "root_label": "openf50root",
+    "linux_boot": "third-party:openf50root",
+    "root_fs": true,
+    "root_defaults": false,
+    "root_files": {
+      ".openf50/boot-os": "openwrt\n",
+      "openwrt/etc/openwrt_release": "DISTRIB_ID='OpenWrt'\nDISTRIB_RELEASE='23.05.5'\n",
+      "openwrt/usr/lib/os-release": "NAME=\"OpenWrt\"\nID=\"openwrt\"\nVERSION_ID=\"23.05.5\"\n",
+      "ubuntu/usr/lib/os-release": "NAME=\"Ubuntu\"\nVERSION_ID=\"22.04\"\nID=ubuntu\n",
+      "ubuntu/home/user/notes.txt": "personal files\n"
+    },
+    "root_links": {
+      "openwrt/etc/os-release": "../usr/lib/os-release",
+      "ubuntu/etc/os-release": "../usr/lib/os-release"
+    },
+    "android_growth": true
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "uninstall"
+          }
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "uninstall"
+          },
+          "migrate_token": "<MIGRATE_TOKEN>"
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "uninstall"
+          },
+          "migrate_token": "<MIGRATE_TOKEN>",
+          "systems_token": "<SYSTEMS_TOKEN>"
+        }
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "go": {
+    "kind": "protocol"
+  }
+}

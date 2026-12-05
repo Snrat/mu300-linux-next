@@ -36,15 +36,17 @@ type Uninstall struct {
 	// ResetAuthorized is the user's confirmation of a reset.
 	Action          string `json:"action"`
 	ResetAuthorized bool   `json:"reset_authorized"`
-	// SystemsAuthorized is the user's ERASE of the systems other than OpenWrt the root holds
-	// (INSTALLER-MIGRATION 7.6).
+	// SystemsAuthorized is the user's ERASE of the systems other than OpenWrt the root holds, and
+	// MigrateAuthorized the user's MIGRATE of a third-party installation (INSTALLER-MIGRATION 7.6).
 	SystemsAuthorized bool `json:"systems_erase_authorized,omitempty"`
+	MigrateAuthorized bool `json:"migrate_authorized,omitempty"`
 	Snapshots
-	// RootStart and RootSize are the root's sectors; RootLayout the layout of an upstream raw region ("" for
-	// a partition).
+	// RootStart and RootSize are the root's sectors; RootLayout the layout of a raw region ("" for a
+	// partition); RootName a third-party partition's GPT name ("" for mu300root).
 	RootStart  int64  `json:"root_start"`
 	RootSize   int64  `json:"root_size"`
 	RootLayout string `json:"root_layout,omitempty"`
+	RootName   string `json:"root_name,omitempty"`
 	// Nodes are the block nodes of userdata, the root, misc and both boots, by name.
 	Nodes map[string]string `json:"nodes"`
 	// Volume is Android's data as the plan measured it, ToolHashes the growth tools' SHA-256 by name and
@@ -75,6 +77,14 @@ type Uninstall struct {
 
 // Region reports whether the removal releases an upstream raw region (not a partition).
 func (u *Uninstall) Region() bool { return u.RootLayout != "" }
+
+// RootPartition is the GPT name of a partition root: a third party's own name, else mu300root.
+func (u *Uninstall) RootPartition() string {
+	if u.RootName != "" {
+		return u.RootName
+	}
+	return "mu300root"
+}
 
 // Expand is an expansion's state, the record's "expand": what its plan found and decided, then its progress.
 type Expand struct {

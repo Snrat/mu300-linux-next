@@ -98,7 +98,10 @@ func (u *uninstaller) validateSnapshots() error {
 	total := inventory.Int("DISK_SIZE")
 	before := [2][]byte{u.files["before-first"], u.files["before-last"]}
 	after := [2][]byte{u.files["after-first"], u.files["after-last"]}
-	const name = "mu300root"
+	name := meta.RootPartition()
+	if meta.RootName != "" && (region || inventory.String("ROOT_NAME") != meta.RootName) {
+		return fault.New(fault.Recovery, "The third-party partition differs from the plan / 第三方分区与计划不符")
+	}
 	var calculated [2][]byte
 	var prior gpt.Part
 	var root evidence.Root
@@ -123,7 +126,12 @@ func (u *uninstaller) validateSnapshots() error {
 		proof = &txn.InstallationProof{}
 	}
 	upstream := proof.UpstreamOS != ""
+	thirdParty := proof.Source == "third-party"
 	paths := map[string]bool{"openwrt/etc/mu300/desktop-mode": true, ".mu300/boot-os": true, "openwrt/etc/openwrt_release": true}
+	if thirdParty {
+		// a third-party proof has no markers: its label, systems and boot are the evidence
+		paths = map[string]bool{}
+	}
 	if upstream {
 		names, err := evidence.MarkerPaths(proof.UpstreamOS)
 		if err != nil {
@@ -143,7 +151,7 @@ func (u *uninstaller) validateSnapshots() error {
 	}
 	hexDigest := regexp.MustCompile(`^[a-f0-9]{64}$`)
 	if region {
-		if !hexDigest.MatchString(proof.RegionHeaderSHA256) || !upstream || inventory.Int("ROOT_START") != root.Start ||
+		if !hexDigest.MatchString(proof.RegionHeaderSHA256) || !upstream && !thirdParty || inventory.Int("ROOT_START") != root.Start ||
 			inventory.Int("ROOT_SIZE") != meta.RootSize {
 			return fault.New(fault.Recovery, "Upstream region evidence differs / 上游区域身份与记录不符")
 		}
@@ -158,11 +166,16 @@ func (u *uninstaller) validateSnapshots() error {
 	// erased only with the user's ERASE
 	source := "fusion"
 	booted := "/openwrt"
-	if upstream {
+	switch {
+	case upstream:
 		source, booted = "upstream", "/"+proof.UpstreamOS
+	case thirdParty:
+		// a third-party installation is removed only with the user's MIGRATE; it names no booted system
+		source, booted = "third-party", ""
+		valid = valid && meta.MigrateAuthorized && proof.Label != "" && !proof.Maintenance
 	}
-	valid = valid && proof.Source == source && len(proof.Systems) > 0
-	listed := false
+	valid = valid && proof.Source == source && len(proof.Systems) > 0 && (proof.Label == "") == !thirdParty
+	listed := booted == ""
 	for _, s := range proof.Systems {
 		listed = listed || s.Directory == booted
 		hashes = append(hashes, s.SHA256)
@@ -377,7 +390,7 @@ func (u *uninstaller) arm(device probe.Device) error {
 			return err
 		}
 	} else {
-		part, err := space.Partition("mu300root")
+		part, err := space.Partition(meta.RootPartition())
 		if err != nil {
 			return err
 		}
@@ -517,7 +530,7 @@ func (u *uninstaller) arm(device probe.Device) error {
 	}
 	nodes := meta.Nodes
 	disk, _ := storage.DiskNode(inventory.String("NODE"))
-	request := []any{device.CID, disk, nodes["userdata"], nodes["mu300root"], nodes["misc"], nodes["boot_"+slot],
+	request := []any{device.CID, disk, nodes["userdata"], nodes[meta.RootPartition()], nodes["misc"], nodes["boot_"+slot],
 		nodes["boot_"+other], meta.Total, meta.Front, meta.Tail, meta.RootStart, meta.RootSize}
 	wipe := 0
 	if r.Plan.Wipe {

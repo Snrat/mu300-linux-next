@@ -136,10 +136,10 @@ type Model struct {
 	Typed       string
 	ModelPrompt *service.Confirmation
 	ModelTyped  string
-	// SystemsPrompt is a removal's erase_systems question (INSTALLER-MIGRATION 7.6): the systems its root
-	// holds, erased only when ERASE is typed
-	SystemsPrompt *service.Confirmation
-	SystemsTyped  string
+	// Question is a removal's migrate_third_party or erase_systems question (INSTALLER-MIGRATION 7.6),
+	// answered with its typed word (QuestionWord)
+	Question      *service.Confirmation
+	QuestionTyped string
 	pendingPlan   *service.PlanRequest
 
 	Following       string
@@ -333,10 +333,10 @@ func (m *Model) Act(action string) {
 	case "model-cancel":
 		m.ModelPrompt, m.pendingPlan, m.ModelTyped = nil, nil, ""
 		m.Say("info", "plan.declined")
-	case "systems-accept":
-		m.acceptSystems()
-	case "systems-cancel":
-		m.SystemsPrompt, m.pendingPlan, m.SystemsTyped = nil, nil, ""
+	case "question-accept":
+		m.acceptQuestion()
+	case "question-cancel":
+		m.Question, m.pendingPlan, m.QuestionTyped = nil, nil, ""
 		m.Say("info", "plan.declined")
 	case "back":
 		m.back()
@@ -405,6 +405,14 @@ func (m *Model) Act(action string) {
 	}
 }
 
+// QuestionWord is what the user types to answer the removal question: MIGRATE or ERASE.
+func (m *Model) QuestionWord() string {
+	if m.Question != nil && m.Question.Kind == "migrate_third_party" {
+		return "MIGRATE"
+	}
+	return "ERASE"
+}
+
 // Dialog is the dialog shown over the page, "" for none.
 func (m *Model) Dialog() string {
 	switch {
@@ -412,7 +420,9 @@ func (m *Model) Dialog() string {
 		return "close-" + m.CloseDialog
 	case m.ModelPrompt != nil:
 		return "model"
-	case m.SystemsPrompt != nil:
+	case m.Question != nil && m.Question.Kind == "migrate_third_party":
+		return "migrate"
+	case m.Question != nil:
 		return "systems"
 	case m.Screen == ScreenProgress && m.decisionShown():
 		return "decision"
@@ -447,10 +457,10 @@ func (m *Model) Can(action string) bool {
 		return dialog == "model" && idle && strings.TrimSpace(m.ModelTyped) == "yes"
 	case "model-cancel":
 		return dialog == "model" && idle
-	case "systems-accept":
-		return dialog == "systems" && idle && strings.TrimSpace(m.SystemsTyped) == "ERASE"
-	case "systems-cancel":
-		return dialog == "systems" && idle
+	case "question-accept":
+		return (dialog == "systems" || dialog == "migrate") && idle && strings.TrimSpace(m.QuestionTyped) == m.QuestionWord()
+	case "question-cancel":
+		return (dialog == "systems" || dialog == "migrate") && idle
 	case "decision-accept":
 		return dialog == "decision" && idle && m.DecisionTyped == "yes"
 	case "decision-later":

@@ -25,13 +25,25 @@ type PreservationUnavailable struct {
 
 func (e *PreservationUnavailable) Error() string { return e.Reason }
 
-// NeedsConfirmation is a question a removal plan needs answered first (INSTALLER-MIGRATION 7.6): KIND
-// "erase_systems" when the root holds systems other than OpenWrt (all its SYSTEMS are shown), bound to
-// the evidence FINGERPRINT. Nothing was written.
+// NeedsConfirmation is a question a removal plan needs answered first (INSTALLER-MIGRATION 7.6), bound to
+// the evidence FINGERPRINT: KIND "migrate_third_party" for a third-party installation (its CONTAINER and
+// all its SYSTEMS are shown), "erase_systems" when the root holds systems other than OpenWrt (all its
+// SYSTEMS are shown). Nothing was written.
 type NeedsConfirmation struct {
 	Kind        string
 	Fingerprint string
+	Container   *Container
 	Systems     []txn.SystemProof
+}
+
+// Container is where a third-party installation lies: a raw region of the disk ("region") or a GPT entry
+// ("partition", NAME), its ext4 LABEL, its offset and size in bytes.
+type Container struct {
+	Kind   string `json:"kind"`
+	Name   string `json:"name,omitempty"`
+	Label  string `json:"label"`
+	Offset int64  `json:"offset_bytes"`
+	Bytes  int64  `json:"bytes"`
 }
 
 func (e *NeedsConfirmation) Error() string {
@@ -86,7 +98,11 @@ func Prepare(r Request) (*Plan, error) {
 		return nil, err
 	}
 	current := [2][]byte{space.First, space.Last}
-	const name = "mu300root"
+	// this project's and upstream's partition is mu300root; a third-party one keeps its own name
+	name := "mu300root"
+	if n := inventory.String("ROOT_NAME"); n != "" {
+		name = n
+	}
 	region := inventory.String("ROOT_LAYOUT") == evidence.Layout
 	var after [2][]byte
 	var data gpt.Part
@@ -203,8 +219,25 @@ func Prepare(r Request) (*Plan, error) {
 			action, tools = "reset", nil
 		}
 	}
-	// the root's systems other than OpenWrt are erased only with the user's ERASE (INSTALLER-MIGRATION 7.6),
-	// asked before a reset of Android's data
+	// a third-party installation is removed only with the user's MIGRATE, the root's systems other than
+	// OpenWrt only with ERASE (INSTALLER-MIGRATION 7.6); both are asked before a reset of Android's data
+	migrateAuthorized := false
+	if proof.Source == "third-party" {
+		fingerprint, err := Question(device, current, proof, "migrate_third_party")
+		if err != nil {
+			return nil, err
+		}
+		if r.Confirmed == nil || !r.Confirmed("migrate_third_party", fingerprint) {
+			where := &Container{Kind: "partition", Name: root.Name, Label: proof.Label, Offset: root.Start * 512,
+				Bytes: (root.End - root.Start + 1) * 512}
+			if region {
+				where.Kind, where.Name = "region", ""
+			}
+			return nil, &NeedsConfirmation{Kind: "migrate_third_party", Fingerprint: fingerprint, Container: where,
+				Systems: proof.Systems}
+		}
+		migrateAuthorized = true
+	}
 	systemsAuthorized := false
 	if len(proof.Others()) > 0 {
 		fingerprint, err := Question(device, current, proof, "erase_systems")
@@ -246,8 +279,12 @@ func Prepare(r Request) (*Plan, error) {
 		}
 	}
 	state := &txn.Uninstall{Action: action, ResetAuthorized: wipe, SystemsAuthorized: systemsAuthorized,
-		Snapshots: txn.Snapshots{Total: total, Front: space.Front, Tail: space.Tail}, RootStart: root.Start,
+		MigrateAuthorized: migrateAuthorized,
+		Snapshots:         txn.Snapshots{Total: total, Front: space.Front, Tail: space.Tail}, RootStart: root.Start,
 		RootSize: root.End - root.Start + 1, Nodes: nodes, Volume: volume, ToolHashes: hashes, InstallationEvidence: proof}
+	if name != "mu300root" {
+		state.RootName = name
+	}
 	if region {
 		nodes[name] = node
 		state.RootLayout = evidence.Layout

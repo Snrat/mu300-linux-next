@@ -8,6 +8,7 @@ import (
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/profile"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/removal"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/service"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/update"
@@ -263,16 +264,16 @@ func TestRemovalErasesSystemsOnlyWithTypedErase(t *testing.T) {
 	h := newHarness(t, f)
 	h.act("purpose:uninstall")
 	h.act("plan")
-	if h.m.Dialog() != "systems" || len(h.m.SystemsPrompt.Systems) != 2 {
+	if h.m.Dialog() != "systems" || len(h.m.Question.Systems) != 2 {
 		t.Fatalf("dialog %q", h.m.Dialog())
 	}
-	h.cannot("systems-accept", "plan", "back", "home")
+	h.cannot("question-accept", "plan", "back", "home")
 	for _, typed := range []string{"erase", "yes", "ERASE!"} {
-		h.m.SystemsTyped = typed
-		h.cannot("systems-accept")
+		h.m.QuestionTyped = typed
+		h.cannot("question-accept")
 	}
-	h.m.SystemsTyped = "ERASE"
-	h.act("systems-accept")
+	h.m.QuestionTyped = "ERASE"
+	h.act("question-accept")
 	if len(f.planReqs) != 2 || f.planReqs[1].SystemsToken != "sys" || f.planReqs[0].SystemsToken != "" {
 		t.Fatalf("plan requests %+v", f.planReqs)
 	}
@@ -282,7 +283,7 @@ func TestRemovalErasesSystemsOnlyWithTypedErase(t *testing.T) {
 	f.planned = []*service.Planned{{Confirm: &service.Confirmation{Kind: "erase_systems", Token: "sys", Systems: systems}}}
 	h.act("back")
 	h.act("plan")
-	h.act("systems-cancel")
+	h.act("question-cancel")
 	h.banner("info", "nothing was written")
 	if h.m.Dialog() != "" || len(f.planReqs) != 3 {
 		t.Fatalf("dialog %q, plans %d", h.m.Dialog(), len(f.planReqs))
@@ -292,11 +293,48 @@ func TestRemovalErasesSystemsOnlyWithTypedErase(t *testing.T) {
 	f.planned = []*service.Planned{{Confirm: &service.Confirmation{Kind: "erase_systems", Token: "sys", Systems: systems}},
 		{Confirm: &service.Confirmation{Kind: "erase_systems", Token: "sys2", Systems: systems}}}
 	h.act("plan")
-	h.m.SystemsTyped = "ERASE"
-	h.act("systems-accept")
+	h.m.QuestionTyped = "ERASE"
+	h.act("question-accept")
 	if h.m.Dialog() != "" || len(f.planReqs) != 5 {
 		t.Fatalf("dialog %q, plans %d", h.m.Dialog(), len(f.planReqs))
 	}
+}
+
+// A third-party installation is removed only after a typed MIGRATE, then its systems other than OpenWrt
+// after a typed ERASE; each token goes back with the same plan request (INSTALLER-MIGRATION 7.6).
+func TestThirdPartyRemovalNeedsMigrateThenErase(t *testing.T) {
+	f := newFake()
+	systems := []txn.SystemProof{{Directory: "/openwrt", Name: "OpenWrt", ID: "openwrt", Version: "23.05"},
+		{Directory: "/ubuntu", Name: "Ubuntu", ID: "ubuntu", Version: "22.04"}}
+	where := &removal.Container{Kind: "region", Label: "openf50root", Offset: 26637004800, Bytes: 4 << 30}
+	f.planned = []*service.Planned{
+		{Confirm: &service.Confirmation{Kind: "migrate_third_party", Token: "mig", Container: where, Systems: systems}},
+		{Confirm: &service.Confirmation{Kind: "erase_systems", Token: "sys", Systems: systems}},
+		{Record: planRecord("rec1", "uninstall", &txn.Plan{Method: "uninstall"})}}
+	h := newHarness(t, f)
+	h.act("purpose:uninstall")
+	h.act("plan")
+	if h.m.Dialog() != "migrate" || h.m.QuestionWord() != "MIGRATE" {
+		t.Fatalf("dialog %q", h.m.Dialog())
+	}
+	for _, typed := range []string{"ERASE", "migrate", "yes"} {
+		h.m.QuestionTyped = typed
+		h.cannot("question-accept")
+	}
+	h.m.QuestionTyped = "MIGRATE"
+	h.act("question-accept")
+	if h.m.Dialog() != "systems" || h.m.QuestionWord() != "ERASE" || h.m.QuestionTyped != "" {
+		t.Fatalf("dialog %q, typed %q", h.m.Dialog(), h.m.QuestionTyped)
+	}
+	h.m.QuestionTyped = "MIGRATE"
+	h.cannot("question-accept")
+	h.m.QuestionTyped = "ERASE"
+	h.act("question-accept")
+	if len(f.planReqs) != 3 || f.planReqs[1].MigrateToken != "mig" || f.planReqs[1].SystemsToken != "" ||
+		f.planReqs[2].MigrateToken != "mig" || f.planReqs[2].SystemsToken != "sys" {
+		t.Fatalf("plan requests %+v", f.planReqs)
+	}
+	h.screen(ScreenPlan)
 }
 
 func TestMainEntriesNeverFormatAndroid(t *testing.T) {

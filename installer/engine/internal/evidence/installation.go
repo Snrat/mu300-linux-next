@@ -15,6 +15,7 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/decimal"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/gpt"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/sh"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
 )
@@ -188,6 +189,16 @@ func (in Installation) inspect(root Root) (*txn.InstallationProof, error) {
 		// 7.6); this project's desktop boots keep upstream's two functions in their init (6.3)
 		upstream, source = true, "upstream"
 		paths = []marker{{".mu300/boot-os", nil}}
+	case !present("etc/mu300-desktop-root-mode"):
+		// neither this project's boot nor upstream's: a third-party installation (INSTALLER-MIGRATION 7.6),
+		// whose effective init must be a script (Android's is a program) naming the container's label
+		if in.Native {
+			return nil, fault.New(fault.Invalid, "Third-party installations on U30 Pro / F50 Pro are not supported / 暂不支持 U30 Pro / F50 Pro 上的第三方安装")
+		}
+		if !bytes.HasPrefix(init, []byte("#!")) {
+			return nil, fault.New(fault.Invalid, "The other slot's boot runs no Linux init script / 另一槽启动镜像的 init 不是 Linux 启动脚本")
+		}
+		source = "third-party"
 	default:
 		// install-part boots keep their mode after a successful install; the root's markers tell them apart
 		mode := string(trim(files["etc/mu300-desktop-root-mode"]))
@@ -195,9 +206,14 @@ func (in Installation) inspect(root Root) (*txn.InstallationProof, error) {
 		if mode != "part" && mode != "install-part" || preparing || !bytes.Contains(init, []byte("/etc/mu300-desktop-storage.sh")) {
 			return nil, fault.New(fault.Invalid, "Installed MU300 boot has no completed internal-partition route / 已安装的 MU300 启动镜像未确认完成内置分区安装")
 		}
+		if s.String("ROOT_NAME") != "" {
+			// this project's partition is named mu300root (or e5root); another container is not its own
+			return nil, fault.New(fault.Invalid, "This project's boot with another installation's partition / 本项目的启动镜像配的是别的分区")
+		}
 		paths = []marker{{"openwrt/etc/mu300/desktop-mode", []byte("part")}, {".mu300/boot-os", nil},
 			{"openwrt/etc/openwrt_release", nil}}
 	}
+	thirdParty := source == "third-party"
 	read := func(offset, length int64) ([]byte, error) {
 		base := int64(0)
 		if region {
@@ -217,11 +233,20 @@ func (in Installation) inspect(root Root) (*txn.InstallationProof, error) {
 	if err != nil {
 		return nil, err
 	}
-	if region && !upstream {
+	if region && source == "fusion" {
 		return nil, fault.New(fault.Invalid, "Raw region boot does not implement the upstream layout")
 	}
-	if region && fs.FilesystemLimit() != capacity {
+	if (region || thirdParty) && fs.FilesystemLimit() != capacity {
 		return nil, fault.New(fault.Invalid, "Raw MU300 extent does not match its filesystem size / MU300 裸区域范围与文件系统容量不符")
+	}
+	label := string(bytes.TrimRight(fs.Super[120:136], "\x00"))
+	if thirdParty {
+		if err := ThirdPartyLabel(label); err != nil {
+			return nil, err
+		}
+		if !bytes.Contains(init, []byte(label)) {
+			return nil, fault.New(fault.Invalid, "The other slot's Linux boot does not name the container's label / 另一槽的 Linux 启动镜像没有引用容器的标签: %s", label)
+		}
 	}
 	os := ""
 	if upstream {
@@ -238,7 +263,7 @@ func (in Installation) inspect(root Root) (*txn.InstallationProof, error) {
 				return nil, fault.New(fault.Invalid, "Both an upstream raw root and a GPT root exist / 同时存在上游裸区域系统和 GPT 系统，不能自动选择卸载目标")
 			}
 		}
-		if string(bytes.TrimRight(fs.Super[120:136], "\x00")) != "mu300root" {
+		if label != "mu300root" {
 			return nil, fault.New(fault.Invalid, "Upstream ext4 label is not exactly mu300root")
 		}
 		value, err := fs.File(".mu300/boot-os", 4096)
@@ -294,22 +319,49 @@ func (in Installation) inspect(root Root) (*txn.InstallationProof, error) {
 	if err != nil {
 		return nil, err
 	}
-	booted := "/openwrt"
-	if upstream {
-		booted = "/" + os
-	}
-	listed := false
-	for _, s := range systems {
-		listed = listed || s.Directory == booted
-	}
-	if !listed {
-		return nil, fault.New(fault.Invalid, "The booted system has no identity / 启动的系统缺少身份信息: %s", booted)
+	var marked []string
+	if thirdParty {
+		// a third party's every system has an os-release; its marker folders are recorded, never required
+		if len(systems) == 0 {
+			return nil, fault.New(fault.Invalid, "The container holds no Linux system (etc/os-release) / 容器里没有可识别的 Linux 系统（etc/os-release）")
+		}
+		for _, system := range systems {
+			var base []string
+			if system.Directory != "/" {
+				base = []string{strings.TrimPrefix(system.Directory, "/")}
+			}
+			found, _, err := fs.within(base, "etc/os-release")
+			if err != nil {
+				return nil, err
+			}
+			if found == nil {
+				return nil, fault.New(fault.Invalid, "A system in the container has no etc/os-release / 容器里的系统缺少 etc/os-release: %s", system.Directory)
+			}
+		}
+		if marked, err = fs.MarkerDirs(); err != nil {
+			return nil, err
+		}
+	} else {
+		booted := "/openwrt"
+		if upstream {
+			booted = "/" + os
+		}
+		listed := false
+		for _, s := range systems {
+			listed = listed || s.Directory == booted
+		}
+		if !listed {
+			return nil, fault.New(fault.Invalid, "The booted system has no identity / 启动的系统缺少身份信息: %s", booted)
+		}
 	}
 	proof := &txn.InstallationProof{Version: 2, Source: source, BootHeaderSHA256: info.HeaderSHA256,
 		RamdiskSHA256: digest(ram[:size]), SuperblockSHA256: digest(fs.Super), Markers: markers, Systems: systems,
 		Maintenance: info.Maintenance}
 	if upstream {
 		proof.UpstreamOS = os
+	}
+	if thirdParty {
+		proof.Label, proof.MarkerDirs = label, marked
 	}
 	if region {
 		header, err := read(0, 4096)
@@ -369,7 +421,7 @@ func (in Installation) replayJournal(root Root, region bool, node, disk string, 
 		in.Notice("uninstall_journal_recovery")
 	}
 	script := "set -eu; n=" + node + "; " +
-		"[ \"$(readlink -f /dev/block/by-name/mu300root 2>/dev/null || true)\" = /dev/block/$n ]" +
+		"[ \"$(readlink -f /dev/block/by-name/" + sh.Quote(root.Name) + " 2>/dev/null || true)\" = /dev/block/$n ]" +
 		"; [ -z \"$(ls -A /sys/class/block/$n/holders)\" ]; " +
 		"d=$(cat /sys/class/block/$n/dev); " +
 		"! awk -v n=\"$d\" '$3==n {found=1} END {exit !found}' /proc/self/mountinfo; " +

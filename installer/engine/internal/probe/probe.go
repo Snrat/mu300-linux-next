@@ -137,20 +137,8 @@ func Probe(c *adb.Client, p Package, serial, method string, gptScan bool) (Devic
 		}
 	}
 	if node := inventory.String("ROOT"); node != "" {
-		out, err := c.Shell("cat /sys/class/block/"+node+"/start /sys/class/block/"+node+"/size", true, adb.DefaultTimeout)
-		if err != nil {
+		if err := rootExtent(c, inventory, node); err != nil {
 			return nil, err
-		}
-		fields := strings.Fields(out)
-		if len(fields) != 2 {
-			return nil, fault.New(fault.Invalid, "not enough values to unpack (expected 2, got %d)", len(fields))
-		}
-		for i, key := range []string{"ROOT_START", "ROOT_SIZE"} {
-			n, err := decimal.Int(fields[i])
-			if err != nil {
-				return nil, err
-			}
-			inventory.SetInt(key, n)
 		}
 	}
 	if method != "boot" && gptScan {
@@ -160,22 +148,10 @@ func Probe(c *adb.Client, p Package, serial, method string, gptScan bool) (Devic
 		}
 		device.GPT = space
 		if method == "uninstall" && inventory.String("ROOT") == "" {
-			// upstream MU300's ext4 behind userdata, without a GPT entry
-			disk, err := storage.DiskNode(inventory.String("NODE"))
-			if err != nil {
+			if err := container(c, inventory, space); err != nil {
 				return nil, err
 			}
-			region, err := evidence.Discover(c, disk, space)
-			if err != nil {
-				return nil, err
-			}
-			if region != nil {
-				inventory.SetText("ROOT", disk)
-				inventory.SetText("ROOT_LAYOUT", evidence.Layout)
-				inventory.SetInt("ROOT_START", region.Start)
-				inventory.SetInt("ROOT_SIZE", region.End-region.Start+1)
-				device.Existing = true
-			}
+			device.Existing = inventory.String("ROOT") != ""
 		}
 		if method == "expand" {
 			// the reclaimable space right after userdata, which the expansion plan offers
@@ -305,4 +281,74 @@ func ReadGPT(c *adb.Client, inventory storage.Inventory) (*gpt.Space, error) {
 		}
 	}
 	return space, nil
+}
+
+// rootExtent is the kernel's view of the root partition NODE: ROOT_START and ROOT_SIZE.
+func rootExtent(c *adb.Client, inventory storage.Inventory, node string) error {
+	out, err := c.Shell("cat /sys/class/block/"+node+"/start /sys/class/block/"+node+"/size", true, adb.DefaultTimeout)
+	if err != nil {
+		return err
+	}
+	fields := strings.Fields(out)
+	if len(fields) != 2 {
+		return fault.New(fault.Invalid, "not enough values to unpack (expected 2, got %d)", len(fields))
+	}
+	for i, key := range []string{"ROOT_START", "ROOT_SIZE"} {
+		n, err := decimal.Int(fields[i])
+		if err != nil {
+			return err
+		}
+		inventory.SetInt(key, n)
+	}
+	return nil
+}
+
+// container finds the root of a removal on a disk without a mu300root or e5root entry (INSTALLER-MIGRATION
+// 7.6): upstream MU300's raw region, or a third-party container (a raw region of another label, or an ext4
+// in a GPT entry behind userdata). More than one is refused; a region's extent must be upstream's. The
+// installation proof then decides what it is.
+func container(c *adb.Client, inventory storage.Inventory, space *gpt.Space) error {
+	disk, err := storage.DiskNode(inventory.String("NODE"))
+	if err != nil {
+		return err
+	}
+	found, err := evidence.Candidates(c, disk, space)
+	if err != nil {
+		return err
+	}
+	if len(found) > 1 {
+		var names []string
+		for _, f := range found {
+			names = append(names, fmt.Sprintf("%s@%d", f.Label, f.Start))
+		}
+		return fault.New(fault.Recovery, "Several possible systems were found; none is chosen automatically / "+
+			"检测到多个可能的系统，无法自动选择: %s", strings.Join(names, ", "))
+	}
+	if len(found) == 0 {
+		return nil
+	}
+	f := found[0]
+	if f.Label != "mu300root" || f.N != 0 {
+		if err := evidence.ThirdPartyLabel(f.Label); err != nil {
+			return err
+		}
+	}
+	if f.N == 0 {
+		region, err := evidence.Geometry(space, f.Start, f.Sectors)
+		if err != nil {
+			return err
+		}
+		inventory.SetText("ROOT", disk)
+		inventory.SetText("ROOT_LAYOUT", evidence.Layout)
+		inventory.SetInt("ROOT_START", region.Start)
+		inventory.SetInt("ROOT_SIZE", region.End-region.Start+1)
+		return nil
+	}
+	node, err := storage.PartNode(disk, f.N)
+	if err != nil {
+		return err
+	}
+	inventory.SetText("ROOT", node)
+	inventory.SetText("ROOT_NAME", f.Name)
+	return rootExtent(c, inventory, node)
 }

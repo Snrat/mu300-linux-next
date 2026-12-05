@@ -191,6 +191,15 @@ var zh = map[string]string{
 	"systems.continue": "删除这些系统并继续",
 	"systems.cancel":   "取消，设备未做改动",
 
+	"migrate.title":    "识别到第三方安装",
+	"migrate.desc":     "卸载会删除这个第三方安装和它的全部系统，不保留旧配置；卸载完成后按全新安装装 Fusion。需要的内容请先用 SSH 自行备份。",
+	"migrate.where":    "%s，标签 %s，偏移 %d 字节，大小 %s",
+	"migrate.region":   "磁盘裸区域",
+	"migrate.part":     "分区 %s",
+	"migrate.typed":    "输入大写 MIGRATE 卸载这个安装",
+	"migrate.continue": "卸载这个第三方安装",
+	"migrate.cancel":   "取消，设备未做改动",
+
 	"plan.review":           "确认安装计划",
 	"plan.review.uninstall": "确认卸载计划",
 	"plan.device":           "设备：%s（%s），Android 槽 %s",
@@ -590,6 +599,15 @@ var en = map[string]string{
 	"systems.typed":    "Type ERASE in capitals to delete these systems",
 	"systems.continue": "Delete these systems and continue",
 	"systems.cancel":   "Cancel; nothing was written",
+
+	"migrate.title":    "Third-party installation recognized",
+	"migrate.desc":     "Removing it deletes this third-party installation and all its systems; its settings are not kept. Install Fusion afterwards as a new installation. Back up what you need over SSH first.",
+	"migrate.where":    "%s, label %s, offset %d bytes, size %s",
+	"migrate.region":   "Raw region of the disk",
+	"migrate.part":     "Partition %s",
+	"migrate.typed":    "Type MIGRATE in capitals to remove this installation",
+	"migrate.continue": "Remove this third-party installation",
+	"migrate.cancel":   "Cancel; nothing was written",
 
 	"plan.review":           "Confirm the installation plan",
 	"plan.review.uninstall": "Confirm the removal plan",

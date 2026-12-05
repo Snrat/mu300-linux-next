@@ -1,0 +1,55 @@
+{
+  "mode": "--uninstall",
+  "comment": "A raw region whose label only begins like upstream's (mu300root2): refused at the probe, nothing planned (INSTALLER-MIGRATION 7.6).",
+  "go_only": {
+    "contract": "D59",
+    "reason": "the reference recognizes no third-party installation"
+  },
+  "device": {
+    "profile": "u30air",
+    "layout": "gap-4g",
+    "linux_boot": "third-party:mu300root2",
+    "region": {
+      "start": 52027392,
+      "sectors": 8384512,
+      "label": "mu300root2"
+    },
+    "root_defaults": false,
+    "root_files": {
+      ".openf50/boot-os": "openwrt\n",
+      "openwrt/etc/openwrt_release": "DISTRIB_ID='OpenWrt'\nDISTRIB_RELEASE='23.05.5'\n",
+      "openwrt/usr/lib/os-release": "NAME=\"OpenWrt\"\nID=\"openwrt\"\nVERSION_ID=\"23.05.5\"\n"
+    },
+    "root_links": {
+      "openwrt/etc/os-release": "../usr/lib/os-release"
+    }
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "uninstall"
+          }
+        }
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "go": {
+    "kind": "protocol"
+  }
+}

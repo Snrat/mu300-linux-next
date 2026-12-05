@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"sort"
 	"strconv"
+	"strings"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/gpt"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
 )
 
 // backend/mu300_region.py: upstream MU300's ext4 in the unallocated space behind userdata (reference:
@@ -60,16 +62,44 @@ func Geometry(space *gpt.Space, start, size int64) (Root, error) {
 	return Root{N: 0, Name: "mu300root", Start: start, End: start + size - 1, Layout: Layout}, nil
 }
 
-// Headers reads only upstream's two possible starts that lie inside unallocated ranges, and returns the
-// (start, sectors) of each ext4 labelled exactly mu300root.
-func Headers(c *adb.Client, disk string, space *gpt.Space) ([][2]int64, error) {
+// header is an ext4 superblock read where a container may start: its label, and its size in 512-byte
+// sectors.
+type header struct {
+	start, sectors int64
+	label          string
+}
+
+// superblock is the ext4 superblock SB's label and size, ok false when SB is not ext4. LABELLED, when set,
+// is the only label whose block size is checked (upstream's root).
+func superblock(sb []byte, labelled string) (header, bool, error) {
+	label := sb[120:136]
+	for len(label) > 0 && label[len(label)-1] == 0 {
+		label = label[:len(label)-1]
+	}
+	if sb[56] != 0x53 || sb[57] != 0xef || labelled != "" && string(label) != labelled {
+		return header{}, false, nil
+	}
+	shift := binary.LittleEndian.Uint32(sb[24:])
+	blocks := int64(binary.LittleEndian.Uint32(sb[4:]))
+	if binary.LittleEndian.Uint32(sb[96:])&0x80 != 0 {
+		blocks |= int64(binary.LittleEndian.Uint32(sb[336:])) << 32
+	}
+	if shift > 2 {
+		return header{}, false, fault.New(fault.Recovery, "Unsupported MU300 filesystem block size / 不支持的 MU300 文件系统块大小")
+	}
+	return header{sectors: blocks * (1024 << shift) / 512, label: string(label)}, true, nil
+}
+
+// regionHeaders reads only upstream's two possible starts that lie inside unallocated ranges, and returns
+// each ext4 there (with LABELLED, only that label's).
+func regionHeaders(c *adb.Client, disk string, space *gpt.Space, labelled string) ([]header, error) {
 	end := lastEnd(space)
 	starts := []int64{(end/4096 + 1) * 4096, LegacyOffset}
 	if starts[0] == starts[1] {
 		starts = starts[:1]
 	}
 	sort.Slice(starts, func(i, j int) bool { return starts[i] < starts[j] })
-	var found [][2]int64
+	var found []header
 	for _, start := range starts {
 		inside := false
 		for _, g := range space.Gaps {
@@ -85,48 +115,103 @@ func Headers(c *adb.Client, disk string, space *gpt.Space) ([][2]int64, error) {
 		if len(raw) != 2048 {
 			return nil, fault.New(fault.Recovery, "Incomplete MU300 region read / MU300 系统区域读取不完整")
 		}
-		sb := raw[1024:]
-		label := sb[120:136]
-		for len(label) > 0 && label[len(label)-1] == 0 {
-			label = label[:len(label)-1]
+		h, ok, err := superblock(raw[1024:], labelled)
+		if err != nil {
+			return nil, err
 		}
-		if sb[56] != 0x53 || sb[57] != 0xef || string(label) != "mu300root" {
-			continue
+		if ok {
+			h.start = start
+			found = append(found, h)
 		}
-		shift := binary.LittleEndian.Uint32(sb[24:])
-		blocks := int64(binary.LittleEndian.Uint32(sb[4:]))
-		if binary.LittleEndian.Uint32(sb[96:])&0x80 != 0 {
-			blocks |= int64(binary.LittleEndian.Uint32(sb[336:])) << 32
-		}
-		if shift > 2 {
-			return nil, fault.New(fault.Recovery, "Unsupported MU300 filesystem block size / 不支持的 MU300 文件系统块大小")
-		}
-		found = append(found, [2]int64{start, blocks * (1024 << shift) / 512})
 	}
 	return found, nil
 }
 
-// Discover is the upstream root of a disk without a mu300root entry, or nil.
-func Discover(c *adb.Client, disk string, space *gpt.Space) (*Root, error) {
-	headers, err := Headers(c, disk, space)
+// Headers returns the (start, sectors) of each ext4 labelled exactly mu300root at upstream's two possible
+// starts inside unallocated ranges.
+func Headers(c *adb.Client, disk string, space *gpt.Space) ([][2]int64, error) {
+	found, err := regionHeaders(c, disk, space, "mu300root")
 	if err != nil {
 		return nil, err
 	}
-	var found []Root
-	for _, h := range headers {
-		root, err := Geometry(space, h[0], h[1])
+	var out [][2]int64
+	for _, h := range found {
+		out = append(out, [2]int64{h.start, h.sectors})
+	}
+	return out, nil
+}
+
+// Candidate is a container a removal may prove on a disk without a mu300root or e5root entry
+// (INSTALLER-MIGRATION 7.6): an ext4 of any label at one of upstream's raw-region starts (N 0), or in a
+// GPT entry behind userdata, with its label and filesystem size in sectors.
+type Candidate struct {
+	Root
+	Label   string
+	Sectors int64
+}
+
+// Candidates are the disk's containers: every ext4 at upstream's two starts inside unallocated ranges,
+// then every ext4 in a GPT entry that starts behind userdata (read through its own node). Nothing else is
+// read.
+func Candidates(c *adb.Client, disk string, space *gpt.Space) ([]Candidate, error) {
+	regions, err := regionHeaders(c, disk, space, "")
+	if err != nil {
+		return nil, err
+	}
+	var found []Candidate
+	for _, h := range regions {
+		found = append(found, Candidate{Root: Root{Name: h.label, Start: h.start, End: h.start + h.sectors - 1,
+			Layout: Layout}, Label: h.label, Sectors: h.sectors})
+	}
+	data, err := space.Partition("userdata")
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range space.Parts {
+		if p.Start <= data.End {
+			continue
+		}
+		node, err := storage.PartNode(disk, p.N)
 		if err != nil {
 			return nil, err
 		}
-		found = append(found, root)
+		raw, err := c.Read(fmt.Sprintf("dd if=/dev/block/%s bs=512 skip=2 count=2 2>/dev/null", node), -1)
+		if err != nil {
+			return nil, err
+		}
+		if len(raw) != 1024 {
+			return nil, fault.New(fault.Recovery, "Incomplete partition read / 分区读取不完整: %s", p.Name)
+		}
+		h, ok, err := superblock(raw, "")
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			found = append(found, Candidate{Root: Root{N: p.N, Name: p.Name, Start: p.Start, End: p.End},
+				Label: h.label, Sectors: h.sectors})
+		}
 	}
-	if len(found) > 1 {
-		return nil, fault.New(fault.Recovery, "Multiple upstream MU300 roots found / 检测到多个上游 MU300 系统，无法自动选择")
+	return found, nil
+}
+
+// reserved are the labels of this project's and upstream's own containers.
+var reserved = []string{"mu300root", "mu300sd", "e5root"}
+
+// ThirdPartyLabel refuses a container label a third-party installation cannot have: empty, one of
+// this project's or upstream's own, or one that only begins like them (INSTALLER-MIGRATION 7.6).
+func ThirdPartyLabel(label string) error {
+	if label == "" {
+		return fault.New(fault.Recovery, "The container's filesystem has no label / 候选系统的文件系统没有标签，无法与启动镜像对应")
 	}
-	if len(found) == 0 {
-		return nil, nil
+	for _, r := range reserved {
+		if label == r {
+			return fault.New(fault.Recovery, "The container is labelled %s but its boot is not that installation's / 容器标签为 %s，但启动镜像与之不符", r, r)
+		}
+		if strings.HasPrefix(label, r) {
+			return fault.New(fault.Recovery, "The container's label only begins like %s: %s / 容器标签只是以 %s 开头，无法确认来源", r, label, r)
+		}
 	}
-	return &found[0], nil
+	return nil
 }
 
 // RegionLayout is mu300_region.layout: userdata extended up to the proven filesystem's end, nothing more.

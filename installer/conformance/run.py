@@ -135,7 +135,8 @@ class Normalizer:
             return '<TIME>'
         if key in ('password', 'wifi_key') and isinstance(value, str) and GENERATED_KEY.fullmatch(value):
             return '<GENERATED_KEY>'  # the hotspot password the plan generated, in a completed result
-        if key in ('nonce', 'reset_token', 'systems_token') and isinstance(value, str) and NONCE.fullmatch(value):
+        if key in ('nonce', 'reset_token', 'systems_token', 'migrate_token') and isinstance(value, str) and (
+                NONCE.fullmatch(value)):
             return '<NONCE>'  # a decision's or question's random confirmation token (secrets.token_urlsafe(24))
         if key == 'text' and isinstance(value, str) and value.startswith(DIAGNOSTICS):
             # a diagnostics text: its record summary as parsed JSON (key order is not compared, D24) and

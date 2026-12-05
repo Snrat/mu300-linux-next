@@ -62,6 +62,8 @@ LAYOUTS = {
     'installed': [('userdata', USERDATA_START, 39747584), ('mu300root', 52023296, 8388608)],
     # the same partition with 1 GiB unallocated between userdata and it (an installation into free space)
     'installed-gap': [('userdata', USERDATA_START, 39747584 - 2097152), ('mu300root', 52023296, 8388608)],
+    # a third-party installation in its own 4 GiB GPT entry behind userdata (INSTALLER-MIGRATION 7.6)
+    'third-party-part': [('userdata', USERDATA_START, 39747584), ('linux', 52023296, 8388608)],
 }
 # The partitions whose first bytes the installers read or back up get deterministic contents there.
 CONTENT = ('misc', 'boot_a', 'boot_b', 'uboot_a', 'uboot_b', 'sml_a', 'sml_b', 'teecfg_a', 'teecfg_b',
@@ -131,11 +133,12 @@ def f2fs_superblocks(blocks, serial):
     return bytes(head)
 
 
-def gpt(partitions, serial):
-    """The primary (LBA 0-33) and backup (the last 33 sectors) GPT of PARTITIONS."""
+def gpt(partitions, serial, linux=('mu300root',)):
+    """The primary (LBA 0-33) and backup (the last 33 sectors) GPT of PARTITIONS; the LINUX ones are Linux
+    filesystem entries."""
     entries = bytearray(128 * 128)
     for index, (name, first, size) in enumerate(partitions):
-        kind = LINUX_DATA if name == 'mu300root' else BASIC_DATA
+        kind = LINUX_DATA if name in linux else BASIC_DATA
         struct.pack_into('<16s16sQQQ72s', entries, index * 128, kind.bytes_le, guid(serial + '/' + name).bytes_le,
                          first, first + size - 1, 0, name.encode('utf-16-le'))
     entries_crc = zlib.crc32(entries)
@@ -219,7 +222,13 @@ def linux_boot(mode):
     functions = ['is_mu300root() { :; }', 'find_root_offset() { :; }']
     records = {'etc/misc-bc-slot-a.bin': (b'BCAB-a' + bytes(26), 0o100644),
                'etc/misc-bc-slot-b.bin': (b'BCAB-b' + bytes(26), 0o100644)}
-    if mode == 'upstream':
+    if mode.startswith('third-party:'):
+        # a third-party port of the same lineage (OpenF50's shape): its own init, finding its root by LABEL
+        label = mode.split(':', 1)[1]
+        init = nl.join(['#!/bin/sh', '# conformance stand-in for a third-party port\'s init',
+                        'is_' + label + '() { :; }', 'find_root_offset() { :; }', 'exec /sbin/init', ''])
+        segment = {'init': (init.encode(), 0o100755), 'etc/port-device': (b'f50' + bytes([10]), 0o100644), **records}
+    elif mode == 'upstream':
         init = nl.join(['#!/bin/sh', '# conformance stand-in for upstream MU300 init', *functions,
                         'exec /sbin/init', ''])
         segment = {'init': (init.encode(), 0o100755), 'etc/mu300-device': (b'mu300' + bytes([10]), 0o100644),
@@ -580,7 +589,8 @@ TF_WORKER_STAND_IN = chr(10).join([
 # maintenance boot (installer/backend/uninstall_worker.py), as the device's next boots show its result. Its
 # request, GPT snapshots and boot-control records are read from the Linux slot's boot with the reference
 # codec and checked against SHA256SUMS; the disk must still hold the snapshot before. Then, as the worker:
-# gap zeroes the root's first 4 KiB, reset arms recovery's data wipe in misc; the new table is written,
+# gap zeroes the root's first 4 KiB, a raw region (root kind "region") always has its first 4 KiB checked
+# against the proven digest and zeroed, reset arms recovery's data wipe in misc; the new table is written,
 # Android's boot is copied to the Linux slot and misc selects Android. The kernel then maps userdata as the
 # new table says and the root disappears; recovery formats a reset userdata and clears its boot message.
 UNINSTALL_STAND_IN = r"""
@@ -690,6 +700,7 @@ fields = files['request'].decode().strip().split(':')
 cid, disk_node, data_node, root_node, misc_node, android_node, linux_node = fields[:7]
 total, front, tail, root_start, root_size, wipe, boot_bytes = map(int, fields[7:14])
 boot_sha, action = fields[14], fields[15]
+root_kind, root_sha = (fields[20], fields[21]) if len(fields) > 21 else ('', '')
 assert Path('/sys/class/block/%s/device/cid' % disk_node).read_text().strip() == cid
 assert hashlib.sha256((by_name / ('boot_' + android)).read_bytes()).hexdigest() == boot_sha
 with open('/dev/block/' + disk_node, 'r+b') as disk:
@@ -697,6 +708,10 @@ with open('/dev/block/' + disk_node, 'r+b') as disk:
     disk.seek(tail * 512); last = disk.read((total - tail) * 512)
     if (first, last) != (files['after-first'], files['after-last']):
         assert (first, last) == (files['before-first'], files['before-last']), 'unexpected table'
+        if root_kind == 'region':
+            disk.seek(root_start * 512)
+            assert hashlib.sha256(disk.read(4096)).hexdigest() == root_sha, 'region header'
+            disk.seek(root_start * 512); disk.write(bytes(4096))
         if wipe:
             misc[:2048] = files['recovery-bcb']
         elif action == 'gap':
@@ -729,14 +744,16 @@ Path('/sys/class/block/%s/size' % data_node).write_text('%d\n' % sectors)
 mapped = Path('/sys/class/block/dm-45/size')
 if mapped.exists():
     mapped.write_text('%d\n' % sectors)
-link = Path('/sys/class/block/' + root_node)
-if link.is_symlink():
-    shutil.rmtree(link.resolve())
-    link.unlink()
-for name in ('mu300root', ):
-    if (by_name / name).is_symlink():
-        (by_name / name).unlink()
-Path('/dev/block/' + root_node).unlink(missing_ok=True)
+if root_kind != 'region':
+    # a partition root disappears with its entry; a raw region's node is the disk itself
+    link = Path('/sys/class/block/' + root_node)
+    if link.is_symlink():
+        shutil.rmtree(link.resolve())
+        link.unlink()
+    for name in ('mu300root', ):
+        if (by_name / name).is_symlink():
+            (by_name / name).unlink()
+    Path('/dev/block/' + root_node).unlink(missing_ok=True)
 if wipe:
     # recovery formats userdata at its new size, then clears its boot message
     volume = '/dev/block/dm-45' if mapped.exists() else '/dev/block/' + data_node
@@ -823,16 +840,17 @@ else:
 """
 
 
-def openwrt_root(path, blocks, serial, extra=None, links=None):
+def openwrt_root(path, blocks, serial, extra=None, links=None, label='mu300root', defaults=True):
     """The installed system's ext4 in the root partition PATH: BLOCKS of 4 KiB, made by mke2fs from the markers a
     removal proves (install_evidence.inspect_installation), with fixed identity and times. EXTRA files (path to
-    text, replacing a marker's) and symlinks LINKS (path to target) are added, e.g. another system."""
+    text, replacing a marker's) and symlinks LINKS (path to target) are added, e.g. another system; without
+    DEFAULTS only they are there (a third party's root). LABEL is the filesystem's."""
     import subprocess
     import tempfile
     nl = chr(10)
     files = {'openwrt/etc/mu300/desktop-mode': 'part' + nl, '.mu300/boot-os': 'openwrt' + nl,
-             'openwrt/etc/openwrt_release': "DISTRIB_ID='OpenWrt'" + nl + "DISTRIB_RELEASE='25.12.6'" + nl,
-             **(extra or {})}
+             'openwrt/etc/openwrt_release': "DISTRIB_ID='OpenWrt'" + nl + "DISTRIB_RELEASE='25.12.6'" + nl}
+    files = {**(files if defaults else {}), **(extra or {})}
     with tempfile.TemporaryDirectory() as temp:
         tree = Path(temp)
         for name, text in files.items():
@@ -847,7 +865,7 @@ def openwrt_root(path, blocks, serial, extra=None, links=None):
         subprocess.run([mke2fs, '-q', '-F', '-t', 'ext4', '-b', '4096', '-U', str(guid(serial + '/openwrt-fs')),
                         '-E', 'hash_seed=' + str(guid(serial + '/openwrt-hash')) +
                         ',root_owner=0:0,lazy_itable_init=1,lazy_journal_init=1,nodiscard',
-                        '-L', 'mu300root', '-d', str(tree), str(path), str(blocks)], check=True,
+                        '-L', label, '-d', str(tree), str(path), str(blocks)], check=True,
                        env={**os.environ, 'E2FSPROGS_FAKE_TIME': '1796169600'}, stdout=subprocess.DEVNULL)
         # mke2fs -d takes each inode's ctime from the source file, which cannot be set: fix every inode's times
         # (debugfs recomputes the checksums), so that every build of the device is the same
@@ -857,6 +875,33 @@ def openwrt_root(path, blocks, serial, extra=None, links=None):
                          for field in ('ctime', 'atime', 'mtime', 'crtime'))
         subprocess.run([debugfs, '-w', '-f', '-', str(path)], input=script, text=True, check=True,
                        env={**os.environ, 'E2FSPROGS_FAKE_TIME': '1796169600'}, capture_output=True)
+
+
+def region_root(disk, spec, serial):
+    """A raw-region installation (INSTALLER-MIGRATION 7.6): the root ext4 (openwrt_root, spec "region": its
+    start and sectors, its label) written into the disk image at its start, only its data ranges."""
+    import tempfile
+    region = spec['region']
+    with tempfile.TemporaryDirectory() as temp:
+        image = Path(temp) / 'region.img'
+        sparse(image, region['sectors'] * SECTOR)
+        openwrt_root(image, region['sectors'] * SECTOR // 4096, serial, spec.get('root_files'), spec.get('root_links'),
+                     region.get('label', 'mu300root'), spec.get('root_defaults', True))
+        with image.open('rb') as source, disk.open('r+b') as target:
+            fd, at, end = source.fileno(), 0, image.stat().st_size
+            while at < end:
+                try:
+                    data = os.lseek(fd, at, os.SEEK_DATA)
+                except OSError:
+                    break
+                hole = os.lseek(fd, data, os.SEEK_HOLE)
+                source.seek(data)
+                target.seek(region['start'] * SECTOR + data)
+                while data < hole:
+                    chunk = source.read(min(hole - data, 1 << 20))
+                    target.write(chunk)
+                    data += len(chunk)
+                at = hole
 
 
 def elf_stand_in(tag):
@@ -958,7 +1003,8 @@ def build(directory, spec):
         route = {name + '_' + other: built[name] for name in names}
         route['dtbo_' + other] = native_container('dtbo_' + slot, sizes['dtbo_' + other])
 
-    first, last = gpt(partitions, serial)
+    root_name = spec.get('root_partition', 'mu300root')
+    first, last = gpt(partitions, serial, ('mu300root', root_name))
     block = root / 'dev/block'
     disk = block / 'mmcblk0'
     sparse(disk, DISK_SECTORS * SECTOR, first)
@@ -982,6 +1028,12 @@ def build(directory, spec):
     write(sysdisk / 'uevent', 'MAJOR=179\nMINOR=0\nDEVNAME=mmcblk0\nDEVTYPE=disk\n')
     link(sysdisk / 'device', '../../../mmc0:0001')
     link(root / 'sys/class/block/mmcblk0', '../../' + SYSFS_HOST + '/block/mmcblk0')
+    if spec.get('region'):
+        # a raw-region installation behind userdata: its ext4 in the disk image; the disk idle (no holders,
+        # no loop device backed by it) and Android's data mounted as usual
+        region_root(disk, spec, serial)
+        (sysdisk / 'holders').mkdir(parents=True, exist_ok=True)
+        write(root / 'proc/self/mountinfo', '30 1 253:45 / /data rw,nosuid,nodev - f2fs /dev/block/dm-45 rw' + chr(10))
     for number, (name, start, size) in enumerate(partitions, 1):
         node = f'mmcblk0p{number}'
         head = b''
@@ -1005,7 +1057,7 @@ def build(directory, spec):
             # a boot image command line (header bytes 44 on), e.g. a removal staged in the opposite slot
             text = staged['text'].encode() + b'\0'
             head = head[:44] + text + head[44 + len(text):]
-        if name == 'mu300root':
+        if name == root_name:
             # the installed system's ext4: its superblock at 1 KiB (4 KiB blocks), the whole partition
             # unless the scenario says otherwise
             sb = bytearray(1024)
@@ -1037,7 +1089,7 @@ def build(directory, spec):
         write(sysdisk / node / 'uevent', f'MAJOR=259\nMINOR={number}\nDEVNAME={node}\nDEVTYPE=partition\n'
                                          f'PARTN={number}\nPARTNAME={name}\n')
         link(root / 'sys/class/block' / node, '../../' + SYSFS_HOST + '/block/mmcblk0/' + node)
-    installed_root = next(((n, p) for n, p in enumerate(partitions, 1) if p[0] == 'mu300root'), None)
+    installed_root = next(((n, p) for n, p in enumerate(partitions, 1) if p[0] == root_name), None)
     if installed_root:
         # the installed root is idle: its kernel node, no holders, not in the mount table; with root_fs a real
         # installed system's ext4
@@ -1045,7 +1097,8 @@ def build(directory, spec):
         node = f'mmcblk0p{number}'
         if spec.get('root_fs'):
             openwrt_root(block / node, spec.get('root_blocks', size * SECTOR // 4096), serial,
-                         spec.get('root_files'), spec.get('root_links'))
+                         spec.get('root_files'), spec.get('root_links'), spec.get('root_label', 'mu300root'),
+                         spec.get('root_defaults', True))
         (sysdisk / node / 'holders').mkdir(parents=True, exist_ok=True)
         write(sysdisk / node / 'dev', f'259:{number}' + chr(10))
         write(root / 'proc/self/mountinfo', '30 1 253:45 / /data rw,nosuid,nodev - f2fs /dev/block/dm-45 rw' + chr(10))

@@ -199,6 +199,7 @@ func (s *Service) planCommand(params map[string]any) (any, error) {
 	req.ModelToken, _ = params["model_token"].(string)
 	req.ResetToken, _ = params["reset_token"].(string)
 	req.SystemsToken, _ = params["systems_token"].(string)
+	req.MigrateToken, _ = params["migrate_token"].(string)
 	if req.HotspotKey, err = hotspotKeyParam(params); err != nil {
 		return nil, err
 	}

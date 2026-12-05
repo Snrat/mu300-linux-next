@@ -174,3 +174,31 @@ func (e *Ext4) Systems() ([]txn.SystemProof, error) {
 	}
 	return systems, nil
 }
+
+// MarkerDirs are the root's hidden folders (.mu300, .openf50 or another installation's), sorted: a
+// third-party proof records them, never requires them.
+func (e *Ext4) MarkerDirs() ([]string, error) {
+	root, err := e.inode(2)
+	if err != nil {
+		return nil, err
+	}
+	found, err := e.children(root)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for name, number := range found {
+		if !strings.HasPrefix(name, ".") || name == "." || name == ".." {
+			continue
+		}
+		node, err := e.inode(number)
+		if err != nil {
+			return nil, err
+		}
+		if kind(node) == typeDirectory {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	return names, nil
+}

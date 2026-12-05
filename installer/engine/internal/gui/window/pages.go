@@ -1097,15 +1097,24 @@ func (u *window) dialogItems(gtx C) []layout.Widget {
 			func(gtx C) D { return u.alert(gtx, "error", l.T("model.risk")) },
 			func(gtx C) D { return u.field(gtx, "model-typed", &m.ModelTyped, l.T("model.typed"), false) },
 			buttons([3]string{"model-cancel", l.T("model.cancel"), ""}, [3]string{"model-accept", l.T("model.continue"), "danger"})}
-	case "systems":
-		u.focus(gtx, "systems-typed")
-		items := []layout.Widget{head("warning", l.T("systems.title")), text(l.T("systems.desc"))}
-		for _, s := range m.SystemsPrompt.Systems {
+	case "systems", "migrate":
+		// a removal's question (INSTALLER-MIGRATION 7.6): the third-party container, then every system
+		kind := m.Dialog()
+		u.focus(gtx, "question-typed")
+		items := []layout.Widget{head("warning", l.T(kind+".title")), text(l.T(kind + ".desc"))}
+		if where := m.Question.Container; kind == "migrate" && where != nil {
+			place := l.T("migrate.region")
+			if where.Kind == "partition" {
+				place = l.T("migrate.part", where.Name)
+			}
+			items = append(items, text(l.T("migrate.where", place, where.Label, where.Offset, m.GiB(where.Bytes))))
+		}
+		for _, s := range m.Question.Systems {
 			items = append(items, text(strings.TrimSpace(s.Directory+"  "+s.Name+" "+s.Version)))
 		}
 		return append(items,
-			func(gtx C) D { return u.field(gtx, "systems-typed", &m.SystemsTyped, l.T("systems.typed"), false) },
-			buttons([3]string{"systems-cancel", l.T("systems.cancel"), ""}, [3]string{"systems-accept", l.T("systems.continue"), "danger"}))
+			func(gtx C) D { return u.field(gtx, "question-typed", &m.QuestionTyped, l.T(kind+".typed"), false) },
+			buttons([3]string{"question-cancel", l.T(kind + ".cancel"), ""}, [3]string{"question-accept", l.T(kind + ".continue"), "danger"}))
 	case "decision":
 		kind := "online"
 		if m.DecisionKind() == "expand_reset" {

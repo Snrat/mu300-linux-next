@@ -71,7 +71,7 @@ def protocol(requests, bundle, state, out):
     proc = launch(bool(os.environ.get('FUSION_CONFORMANCE_CRASH')))
     held_locks = []
     try:
-        transaction = reset_token = systems_token = None
+        transaction = reset_token = systems_token = migrate_token = None
         for ident, request in enumerate(requests, 1):
             if request.get('harness') == 'idle':
                 # wait until the worker has ended (can_close), unobserved: a request right after a decision
@@ -154,7 +154,7 @@ def protocol(requests, bundle, state, out):
                 path.write_text(json.dumps(saved, ensure_ascii=False, indent=2), encoding='utf-8')
                 continue
             names = {'<TXN>': transaction or '<TXN>', '<WORK>': str(state.parent), '<RESET_TOKEN>': reset_token or '',
-                     '<SYSTEMS_TOKEN>': systems_token or ''}
+                     '<SYSTEMS_TOKEN>': systems_token or '', '<MIGRATE_TOKEN>': migrate_token or ''}
             if transaction and '<NONCE>' in json.dumps(request.get('params', {})):
                 # the decision's random nonce, as the frontend reads it from the record it shows (the Go
                 # engine keeps an expansion's offer in its "expand", the Python backend beside it)
@@ -201,6 +201,9 @@ def protocol(requests, bundle, state, out):
                     if isinstance(result, dict) and isinstance(result.get('systems_token'), str):
                         # the Go engine's question about systems other than OpenWrt (<SYSTEMS_TOKEN>)
                         systems_token = result['systems_token']
+                    if isinstance(result, dict) and isinstance(result.get('migrate_token'), str):
+                        # the Go engine's question about a third-party installation (<MIGRATE_TOKEN>)
+                        migrate_token = result['migrate_token']
                     continue
                 seen = observe(message)
                 if seen:
