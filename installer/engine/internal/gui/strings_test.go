@@ -32,3 +32,34 @@ func TestTextsInBothLanguages(t *testing.T) {
 		}
 	}
 }
+
+// The keys the code derives (status., stage., method., notice., purpose.) exist.
+func TestDerivedKeys(t *testing.T) {
+	for _, status := range []string{"running", "waiting_user", "waiting_device", "failed", "completed", "cancelled", "ready"} {
+		if _, ok := zh["status."+status]; !ok {
+			t.Errorf("status %s has no text", status)
+		}
+	}
+	for _, p := range Purposes {
+		for _, key := range []string{"purpose." + p, "purpose." + p + ".desc"} {
+			if _, ok := zh[key]; !ok {
+				t.Errorf("%s has no text", key)
+			}
+		}
+	}
+	for _, method := range OtherMethods {
+		for _, key := range []string{"method." + method, "method." + method + ".desc"} {
+			if _, ok := zh[key]; !ok {
+				t.Errorf("%s has no text", key)
+			}
+		}
+	}
+	for _, mode := range []string{"update", "rollback"} {
+		if _, ok := zh["remote."+mode+".title"]; !ok {
+			t.Errorf("remote %s has no title", mode)
+		}
+	}
+	if Chinese.T("no.such.key") != "no.such.key" {
+		t.Error("a missing text shows its key")
+	}
+}
