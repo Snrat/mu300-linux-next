@@ -804,14 +804,22 @@ func (u *window) result(gtx C) D {
 			}
 		}
 		next := l.T("done.next.install")
+		migrated := method == "uninstall" && s.Migrated()
 		switch method {
 		case "uninstall":
 			next = l.T("done.next.uninstall")
+			if migrated {
+				next = l.T("done.next.migrate")
+			}
 		case "expand":
 			next = l.T("done.next.expand")
 		}
 		blocks = append(blocks, func(gtx C) D { return u.subheading(gtx, l.T("done.next")) },
 			func(gtx C) D { return u.body(gtx, next) })
+		if migrated {
+			// the second half of a migration: a new installation, nothing imported from the old system
+			blocks = append(blocks, func(gtx C) D { return u.button(gtx, "nav:install", l.T("done.install.next"), primary) })
+		}
 		if method != "uninstall" && method != "expand" {
 			login := l.T("done.login.default")
 			if method == "boot" {

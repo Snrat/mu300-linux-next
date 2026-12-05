@@ -991,3 +991,22 @@ func TestRemovalPlanListsLeftovers(t *testing.T) {
 		t.Fatalf("plan lines %q", h.m.Lines)
 	}
 }
+
+// A completed removal of upstream's or a third party's installation is the first half of a migration:
+// its snapshot says so, and the install page is one step away; this project's own removal is not one.
+func TestMigrationRemovalLeadsToInstall(t *testing.T) {
+	for source, migrated := range map[string]bool{"upstream": true, "third-party": true, "fusion": false} {
+		r := record("rec1", "completed", "complete", "uninstall")
+		r.Uninstall = &txn.Uninstall{InstallationEvidence: &txn.InstallationProof{Version: 2, Source: source}}
+		s, err := DecodeSnapshot(txn.Public(r))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s.Migrated() != migrated {
+			t.Errorf("%s: migrated %v", source, s.Migrated())
+		}
+	}
+	if (&Snapshot{}).Migrated() {
+		t.Error("a snapshot without a removal migrated")
+	}
+}

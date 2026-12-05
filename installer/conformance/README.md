@@ -251,6 +251,7 @@
   - 说不清的情况与安装前保护（G9b-3，D60）：假设备的 `bootchain_synced` 让 Linux 槽的 uboot、sml、teecfg、trustos、vbmeta 与 Android 槽相同（安装器同步过的样子），上游和第三方的卸载场景都用它。`plan-uninstall-upstream` 多出的 `sha256sum`、`plan-uninstall-not-installed` 多出的读命令行各登记一条 `extra`。3 个 Go 专有场景：`plan-uninstall-upstream-bootchain`（两槽启动链不同，拒绝）、`plan-uninstall-linux-only`（没有容器、另一槽是 Linux 启动）、`install-gap-foreign-boot`（安装备份之后发现另一槽是别的 Linux 启动，写入之前停下）。共 142 个场景（128 个两侧比较，14 个 Go 专有）。
   - 上游复查后的两种情况（G9b-4，D62）：假设备的 `gap_filesystem` 可以带 `label`（例如旧固定偏移处残留的 `mu300root`），`region_prepared`（`start`、`token`）在区域开头写上游的 `MU300-PREPARED-V1` 标记。新增两侧比较的 `plan-uninstall-upstream-region`（上游裸区域，多一条 D60 的 `sha256sum`），Go 专有的 `plan-uninstall-upstream-region-leftover`、`plan-uninstall-upstream-prepared`。共 145 个场景（129 个两侧比较，16 个 Go 专有）。
   - Android 侧残留（G9c-1，D63）：假设备的 `android_files` 放旧安装器留下的文件，`magisk_modules` 放 Magisk 模块；场景的 `device_paths` 在运行后记录这些设备路径还在不在（观察类型 `device-path`）。每次卸载计划多一条只读检测命令，17 个两侧比较的场景各登记一条 `extra`。Go 专有场景 `cli-uninstall-leftovers`：上游开关模块建 `remove` 标记、配置和口令文件删除，另一个模块、启动链备份和 `/sdcard` 里的文件保留。共 146 个场景（129 个两侧比较，17 个 Go 专有）。
+  - 安装一侧（G9c-2，D64）：空闲区扫描补读上游自己的区域起点（一条 `od` 文本命令，放在原有读取之后），59 个两侧比较的场景各登记一条 `extra`。Go 专有场景 `install-gap-upstream-prepared`：上游腾空间没做完时，新的内置安装在计划前就拒绝。迁移卸载的命令行场景多一行“接着安装 Fusion”的提示。共 147 个场景（129 个两侧比较，18 个 Go 专有）。
   - `contention-gap`：另一个安装器持有设备锁时开始安装，在写入之前失败（“另一个安装器正在操作此设备”），锁释放后 `retry` 完成。
   - `cli-resume-python-crash`：Python 后端建立的记录（格式 1）在启动镜像写完后中断，`fusion-install --resume` 用记录里的包继续完成。G6b-2 删除了这个场景：记录格式 2 起，Go 不再读格式 1（D32）。
 

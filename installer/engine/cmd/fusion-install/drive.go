@@ -901,6 +901,13 @@ func (d *driver) finish(data map[string]any) int {
 		if backup := stringOf(result["backup_directory"]); backup != "" {
 			d.out.say("Backups / 备份: %s", backup)
 		}
+		// the first half of a migration (INSTALLER-MIGRATION 7.4, G9c-2): a new installation follows
+		switch stringOf(mapOf(mapOf(data["uninstall"])["installation_evidence"])["source"]) {
+		case "upstream", "third-party":
+			d.out.say("The old system is removed. Install Fusion now: fusion-install --install (or Install in the menu); " +
+				"none of its settings are imported / 旧系统已卸载。现在可以安装 Fusion：运行 fusion-install --install（或菜单里的“安装”），" +
+				"旧系统的设置不会导入")
+		}
 		return d.out.done("completed", exitCompleted, "", map[string]any{"transaction": id, "result": result})
 	}
 	message := ""

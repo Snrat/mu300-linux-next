@@ -126,6 +126,11 @@
       "contract": "D35",
       "absent": "\"kind\": \"file\", \"path\": \"<STATE>/transactions/<TXN\\d+>/legacy-backups/",
       "note": "The Go engine makes no copy of the verified backup for the installation (legacy-backups/<time>-<CID>, with identity.json, SHA256SUMS and package-manifest.json): it checks the backup and reads the partition tables from it, and a two-stage installation keeps its preparation in the record."
+    },
+    {
+      "contract": "D64",
+      "extra": "\"cmd\": \"dd if=/dev/block/mmcblk0 bs=512 skip=[0-9]+ count=4 2>/dev/null \\| od -An -tx1 -v\"",
+      "note": "The free-space scan also reads upstream's own region start (counted from the last partition's end; R2 counted from its last sector and missed it on a 4096-aligned end), as text after the other reads: a raw region there is not free space and upstream's unfinished making of room is refused (INSTALLER-MIGRATION 7.6, G9c-2). The reference does not read it."
     }
   ],
   "install-reinstall": [
@@ -159,6 +164,11 @@
         "\"cmd\": \"getprop ro\\.boot\\.slot_suffix\", \"exit\": 0, \"kind\": \"shell\", \"root\": true"
       ],
       "note": "The installation's Android session takes the device as the operation's probe just found and checked it; desktop/installer.py listed the devices and read the shell user, model, platform and slot again."
+    },
+    {
+      "contract": "D64",
+      "extra": "\"cmd\": \"dd if=/dev/block/mmcblk0 bs=512 skip=[0-9]+ count=4 2>/dev/null \\| od -An -tx1 -v\"",
+      "note": "The free-space scan also reads upstream's own region start (counted from the last partition's end; R2 counted from its last sector and missed it on a 4096-aligned end), as text after the other reads: a raw region there is not free space and upstream's unfinished making of room is refused (INSTALLER-MIGRATION 7.6, G9c-2). The reference does not read it."
     }
   ],
   "plan-not-ready": [
@@ -205,6 +215,11 @@
       "contract": "D35",
       "absent": "\"kind\": \"file\", \"path\": \"<STATE>/transactions/<TXN\\d+>/legacy-backups/",
       "note": "The Go engine makes no copy of the verified backup for the installation (legacy-backups/<time>-<CID>, with identity.json, SHA256SUMS and package-manifest.json): it checks the backup and reads the partition tables from it, and a two-stage installation keeps its preparation in the record."
+    },
+    {
+      "contract": "D64",
+      "extra": "\"cmd\": \"dd if=/dev/block/mmcblk0 bs=512 skip=[0-9]+ count=4 2>/dev/null \\| od -An -tx1 -v\"",
+      "note": "The free-space scan also reads upstream's own region start (counted from the last partition's end; R2 counted from its last sector and missed it on a 4096-aligned end), as text after the other reads: a raw region there is not free space and upstream's unfinished making of room is refused (INSTALLER-MIGRATION 7.6, G9c-2). The reference does not read it."
     }
   ],
   "run-uninstall-gap": [
@@ -218,6 +233,11 @@
       "contract": "D63",
       "extra": "\"cmd\": \"for m in mu300_linux_switch mu300_linux_tf_deploy openf50_linux_switch; do d=/data/adb/modules/\\$m; ",
       "note": "The removal plan lists what earlier installers left on Android (Magisk modules, installer files, the empty mount point), read only; they are cleared once Android is verified (INSTALLER-MIGRATION 7.4, G9c-1). The reference does not look."
+    },
+    {
+      "contract": "D64",
+      "extra": "\"cmd\": \"dd if=/dev/block/mmcblk0 bs=512 skip=[0-9]+ count=4 2>/dev/null \\| od -An -tx1 -v\"",
+      "note": "The free-space scan also reads upstream's own region start (counted from the last partition's end; R2 counted from its last sector and missed it on a 4096-aligned end), as text after the other reads: a raw region there is not free space and upstream's unfinished making of room is refused (INSTALLER-MIGRATION 7.6, G9c-2). The reference does not read it."
     }
   ],
   "run-uninstall-reset": [
@@ -231,6 +251,11 @@
       "contract": "D63",
       "extra": "\"cmd\": \"for m in mu300_linux_switch mu300_linux_tf_deploy openf50_linux_switch; do d=/data/adb/modules/\\$m; ",
       "note": "The removal plan lists what earlier installers left on Android (Magisk modules, installer files, the empty mount point), read only; they are cleared once Android is verified (INSTALLER-MIGRATION 7.4, G9c-1). The reference does not look."
+    },
+    {
+      "contract": "D64",
+      "extra": "\"cmd\": \"dd if=/dev/block/mmcblk0 bs=512 skip=[0-9]+ count=4 2>/dev/null \\| od -An -tx1 -v\"",
+      "note": "The free-space scan also reads upstream's own region start (counted from the last partition's end; R2 counted from its last sector and missed it on a 4096-aligned end), as text after the other reads: a raw region there is not free space and upstream's unfinished making of room is refused (INSTALLER-MIGRATION 7.6, G9c-2). The reference does not read it."
     }
   ],
   "run-uninstall-android": [
@@ -244,6 +269,11 @@
       "contract": "D63",
       "extra": "\"cmd\": \"for m in mu300_linux_switch mu300_linux_tf_deploy openf50_linux_switch; do d=/data/adb/modules/\\$m; ",
       "note": "The removal plan lists what earlier installers left on Android (Magisk modules, installer files, the empty mount point), read only; they are cleared once Android is verified (INSTALLER-MIGRATION 7.4, G9c-1). The reference does not look."
+    },
+    {
+      "contract": "D64",
+      "extra": "\"cmd\": \"dd if=/dev/block/mmcblk0 bs=512 skip=[0-9]+ count=4 2>/dev/null \\| od -An -tx1 -v\"",
+      "note": "The free-space scan also reads upstream's own region start (counted from the last partition's end; R2 counted from its last sector and missed it on a 4096-aligned end), as text after the other reads: a raw region there is not free space and upstream's unfinished making of room is refused (INSTALLER-MIGRATION 7.6, G9c-2). The reference does not read it."
     }
   ],
   "run-uninstall-android-retry": [
@@ -257,6 +287,11 @@
       "contract": "D63",
       "extra": "\"cmd\": \"for m in mu300_linux_switch mu300_linux_tf_deploy openf50_linux_switch; do d=/data/adb/modules/\\$m; ",
       "note": "The removal plan lists what earlier installers left on Android (Magisk modules, installer files, the empty mount point), read only; they are cleared once Android is verified (INSTALLER-MIGRATION 7.4, G9c-1). The reference does not look."
+    },
+    {
+      "contract": "D64",
+      "extra": "\"cmd\": \"dd if=/dev/block/mmcblk0 bs=512 skip=[0-9]+ count=4 2>/dev/null \\| od -An -tx1 -v\"",
+      "note": "The free-space scan also reads upstream's own region start (counted from the last partition's end; R2 counted from its last sector and missed it on a 4096-aligned end), as text after the other reads: a raw region there is not free space and upstream's unfinished making of room is refused (INSTALLER-MIGRATION 7.6, G9c-2). The reference does not read it."
     }
   ],
   "run-uninstall-ext4": [
@@ -270,6 +305,11 @@
       "contract": "D63",
       "extra": "\"cmd\": \"for m in mu300_linux_switch mu300_linux_tf_deploy openf50_linux_switch; do d=/data/adb/modules/\\$m; ",
       "note": "The removal plan lists what earlier installers left on Android (Magisk modules, installer files, the empty mount point), read only; they are cleared once Android is verified (INSTALLER-MIGRATION 7.4, G9c-1). The reference does not look."
+    },
+    {
+      "contract": "D64",
+      "extra": "\"cmd\": \"dd if=/dev/block/mmcblk0 bs=512 skip=[0-9]+ count=4 2>/dev/null \\| od -An -tx1 -v\"",
+      "note": "The free-space scan also reads upstream's own region start (counted from the last partition's end; R2 counted from its last sector and missed it on a 4096-aligned end), as text after the other reads: a raw region there is not free space and upstream's unfinished making of room is refused (INSTALLER-MIGRATION 7.6, G9c-2). The reference does not read it."
     }
   ],
   "install-gap-u30pro": [
@@ -320,6 +360,11 @@
       "contract": "D35",
       "absent": "\"kind\": \"file\", \"path\": \"<STATE>/transactions/<TXN\\d+>/legacy-backups/",
       "note": "The Go engine makes no copy of the verified backup for the installation (legacy-backups/<time>-<CID>, with identity.json, SHA256SUMS and package-manifest.json): it checks the backup and reads the partition tables from it, and a two-stage installation keeps its preparation in the record."
+    },
+    {
+      "contract": "D64",
+      "extra": "\"cmd\": \"dd if=/dev/block/mmcblk0 bs=512 skip=[0-9]+ count=4 2>/dev/null \\| od -An -tx1 -v\"",
+      "note": "The free-space scan also reads upstream's own region start (counted from the last partition's end; R2 counted from its last sector and missed it on a 4096-aligned end), as text after the other reads: a raw region there is not free space and upstream's unfinished making of room is refused (INSTALLER-MIGRATION 7.6, G9c-2). The reference does not read it."
     }
   ],
   "install-reinstall-f50pro": [
@@ -365,6 +410,11 @@
         "\"cmd\": \"getprop ro\\.boot\\.slot_suffix\", \"exit\": 0, \"kind\": \"shell\", \"root\": true"
       ],
       "note": "The installation's Android session takes the device as the operation's probe just found and checked it; desktop/installer.py listed the devices and read the shell user, model, platform and slot again."
+    },
+    {
+      "contract": "D64",
+      "extra": "\"cmd\": \"dd if=/dev/block/mmcblk0 bs=512 skip=[0-9]+ count=4 2>/dev/null \\| od -An -tx1 -v\"",
+      "note": "The free-space scan also reads upstream's own region start (counted from the last partition's end; R2 counted from its last sector and missed it on a 4096-aligned end), as text after the other reads: a raw region there is not free space and upstream's unfinished making of room is refused (INSTALLER-MIGRATION 7.6, G9c-2). The reference does not read it."
     }
   ],
   "install-online-u30pro": [
@@ -415,6 +465,11 @@
       "contract": "D35",
       "absent": "\"kind\": \"file\", \"path\": \"<STATE>/transactions/<TXN\\d+>/legacy-backups/",
       "note": "The Go engine makes no copy of the verified backup for the installation (legacy-backups/<time>-<CID>, with identity.json, SHA256SUMS and package-manifest.json): it checks the backup and reads the partition tables from it, and a two-stage installation keeps its preparation in the record."
+    },
+    {
+      "contract": "D64",
+      "extra": "\"cmd\": \"dd if=/dev/block/mmcblk0 bs=512 skip=[0-9]+ count=4 2>/dev/null \\| od -An -tx1 -v\"",
+      "note": "The free-space scan also reads upstream's own region start (counted from the last partition's end; R2 counted from its last sector and missed it on a 4096-aligned end), as text after the other reads: a raw region there is not free space and upstream's unfinished making of room is refused (INSTALLER-MIGRATION 7.6, G9c-2). The reference does not read it."
     }
   ],
   "install-tf-f50pro": [
@@ -503,6 +558,11 @@
       "contract": "D63",
       "extra": "\"cmd\": \"for m in mu300_linux_switch mu300_linux_tf_deploy openf50_linux_switch; do d=/data/adb/modules/\\$m; ",
       "note": "The removal plan lists what earlier installers left on Android (Magisk modules, installer files, the empty mount point), read only; they are cleared once Android is verified (INSTALLER-MIGRATION 7.4, G9c-1). The reference does not look."
+    },
+    {
+      "contract": "D64",
+      "extra": "\"cmd\": \"dd if=/dev/block/mmcblk0 bs=512 skip=[0-9]+ count=4 2>/dev/null \\| od -An -tx1 -v\"",
+      "note": "The free-space scan also reads upstream's own region start (counted from the last partition's end; R2 counted from its last sector and missed it on a 4096-aligned end), as text after the other reads: a raw region there is not free space and upstream's unfinished making of room is refused (INSTALLER-MIGRATION 7.6, G9c-2). The reference does not read it."
     }
   ],
   "run-uninstall-android-f50pro": [
@@ -546,6 +606,11 @@
       "contract": "D63",
       "extra": "\"cmd\": \"for m in mu300_linux_switch mu300_linux_tf_deploy openf50_linux_switch; do d=/data/adb/modules/\\$m; ",
       "note": "The removal plan lists what earlier installers left on Android (Magisk modules, installer files, the empty mount point), read only; they are cleared once Android is verified (INSTALLER-MIGRATION 7.4, G9c-1). The reference does not look."
+    },
+    {
+      "contract": "D64",
+      "extra": "\"cmd\": \"dd if=/dev/block/mmcblk0 bs=512 skip=[0-9]+ count=4 2>/dev/null \\| od -An -tx1 -v\"",
+      "note": "The free-space scan also reads upstream's own region start (counted from the last partition's end; R2 counted from its last sector and missed it on a 4096-aligned end), as text after the other reads: a raw region there is not free space and upstream's unfinished making of room is refused (INSTALLER-MIGRATION 7.6, G9c-2). The reference does not read it."
     }
   ],
   "cli-install-gap": [
@@ -577,6 +642,11 @@
       "contract": "D35",
       "absent": "\"kind\": \"file\", \"path\": \"<STATE>/transactions/<TXN\\d+>/legacy-backups/",
       "note": "The Go engine makes no copy of the verified backup for the installation (legacy-backups/<time>-<CID>, with identity.json, SHA256SUMS and package-manifest.json): it checks the backup and reads the partition tables from it, and a two-stage installation keeps its preparation in the record."
+    },
+    {
+      "contract": "D64",
+      "extra": "\"cmd\": \"dd if=/dev/block/mmcblk0 bs=512 skip=[0-9]+ count=4 2>/dev/null \\| od -An -tx1 -v\"",
+      "note": "The free-space scan also reads upstream's own region start (counted from the last partition's end; R2 counted from its last sector and missed it on a 4096-aligned end), as text after the other reads: a raw region there is not free space and upstream's unfinished making of room is refused (INSTALLER-MIGRATION 7.6, G9c-2). The reference does not read it."
     }
   ],
   "cli-uninstall-gap": [
@@ -590,6 +660,11 @@
       "contract": "D63",
       "extra": "\"cmd\": \"for m in mu300_linux_switch mu300_linux_tf_deploy openf50_linux_switch; do d=/data/adb/modules/\\$m; ",
       "note": "The removal plan lists what earlier installers left on Android (Magisk modules, installer files, the empty mount point), read only; they are cleared once Android is verified (INSTALLER-MIGRATION 7.4, G9c-1). The reference does not look."
+    },
+    {
+      "contract": "D64",
+      "extra": "\"cmd\": \"dd if=/dev/block/mmcblk0 bs=512 skip=[0-9]+ count=4 2>/dev/null \\| od -An -tx1 -v\"",
+      "note": "The free-space scan also reads upstream's own region start (counted from the last partition's end; R2 counted from its last sector and missed it on a 4096-aligned end), as text after the other reads: a raw region there is not free space and upstream's unfinished making of room is refused (INSTALLER-MIGRATION 7.6, G9c-2). The reference does not read it."
     }
   ],
   "cli-tf": [
@@ -641,6 +716,11 @@
       "contract": "D35",
       "absent": "\"kind\": \"file\", \"path\": \"<STATE>/transactions/<TXN\\d+>/legacy-backups/",
       "note": "The Go engine makes no copy of the verified backup for the installation (legacy-backups/<time>-<CID>, with identity.json, SHA256SUMS and package-manifest.json): it checks the backup and reads the partition tables from it, and a two-stage installation keeps its preparation in the record."
+    },
+    {
+      "contract": "D64",
+      "extra": "\"cmd\": \"dd if=/dev/block/mmcblk0 bs=512 skip=[0-9]+ count=4 2>/dev/null \\| od -An -tx1 -v\"",
+      "note": "The free-space scan also reads upstream's own region start (counted from the last partition's end; R2 counted from its last sector and missed it on a 4096-aligned end), as text after the other reads: a raw region there is not free space and upstream's unfinished making of room is refused (INSTALLER-MIGRATION 7.6, G9c-2). The reference does not read it."
     }
   ],
   "cli-reinstall": [
@@ -667,6 +747,11 @@
         "\"cmd\": \"getprop ro\\.boot\\.slot_suffix\", \"exit\": 0, \"kind\": \"shell\", \"root\": true"
       ],
       "note": "The installation's Android session takes the device as the operation's probe just found and checked it; desktop/installer.py listed the devices and read the shell user, model, platform and slot again."
+    },
+    {
+      "contract": "D64",
+      "extra": "\"cmd\": \"dd if=/dev/block/mmcblk0 bs=512 skip=[0-9]+ count=4 2>/dev/null \\| od -An -tx1 -v\"",
+      "note": "The free-space scan also reads upstream's own region start (counted from the last partition's end; R2 counted from its last sector and missed it on a 4096-aligned end), as text after the other reads: a raw region there is not free space and upstream's unfinished making of room is refused (INSTALLER-MIGRATION 7.6, G9c-2). The reference does not read it."
     }
   ],
   "cli-tf-hotspot": [
@@ -730,6 +815,11 @@
         "\"cmd\": \"getprop ro\\.boot\\.slot_suffix\", \"exit\": 0, \"kind\": \"shell\", \"root\": true"
       ],
       "note": "The installation's Android session takes the device as the operation's probe just found and checked it; desktop/installer.py listed the devices and read the shell user, model, platform and slot again."
+    },
+    {
+      "contract": "D64",
+      "extra": "\"cmd\": \"dd if=/dev/block/mmcblk0 bs=512 skip=[0-9]+ count=4 2>/dev/null \\| od -An -tx1 -v\"",
+      "note": "The free-space scan also reads upstream's own region start (counted from the last partition's end; R2 counted from its last sector and missed it on a 4096-aligned end), as text after the other reads: a raw region there is not free space and upstream's unfinished making of room is refused (INSTALLER-MIGRATION 7.6, G9c-2). The reference does not read it."
     }
   ],
   "cli-part-gap-extension": [
@@ -767,6 +857,11 @@
       "contract": "D35",
       "absent": "\"kind\": \"file\", \"path\": \"<STATE>/transactions/<TXN\\d+>/legacy-backups/",
       "note": "The Go engine makes no copy of the verified backup for the installation (legacy-backups/<time>-<CID>, with identity.json, SHA256SUMS and package-manifest.json): it checks the backup and reads the partition tables from it, and a two-stage installation keeps its preparation in the record."
+    },
+    {
+      "contract": "D64",
+      "extra": "\"cmd\": \"dd if=/dev/block/mmcblk0 bs=512 skip=[0-9]+ count=4 2>/dev/null \\| od -An -tx1 -v\"",
+      "note": "The free-space scan also reads upstream's own region start (counted from the last partition's end; R2 counted from its last sector and missed it on a 4096-aligned end), as text after the other reads: a raw region there is not free space and upstream's unfinished making of room is refused (INSTALLER-MIGRATION 7.6, G9c-2). The reference does not read it."
     }
   ],
   "cli-tf-extension": [
@@ -831,6 +926,11 @@
       "contract": "D35",
       "absent": "\"kind\": \"file\", \"path\": \"<STATE>/transactions/<TXN\\d+>/legacy-backups/",
       "note": "The Go engine makes no copy of the verified backup for the installation (legacy-backups/<time>-<CID>, with identity.json, SHA256SUMS and package-manifest.json): it checks the backup and reads the partition tables from it, and a two-stage installation keeps its preparation in the record."
+    },
+    {
+      "contract": "D64",
+      "extra": "\"cmd\": \"dd if=/dev/block/mmcblk0 bs=512 skip=[0-9]+ count=4 2>/dev/null \\| od -An -tx1 -v\"",
+      "note": "The free-space scan also reads upstream's own region start (counted from the last partition's end; R2 counted from its last sector and missed it on a 4096-aligned end), as text after the other reads: a raw region there is not free space and upstream's unfinished making of room is refused (INSTALLER-MIGRATION 7.6, G9c-2). The reference does not read it."
     }
   ],
   "crash-gap-write-begin": [
@@ -869,6 +969,11 @@
       "contract": "D35",
       "absent": "\"kind\": \"file\", \"path\": \"<STATE>/transactions/<TXN\\d+>/legacy-backups/",
       "note": "The Go engine makes no copy of the verified backup for the installation (legacy-backups/<time>-<CID>, with identity.json, SHA256SUMS and package-manifest.json): it checks the backup and reads the partition tables from it, and a two-stage installation keeps its preparation in the record."
+    },
+    {
+      "contract": "D64",
+      "extra": "\"cmd\": \"dd if=/dev/block/mmcblk0 bs=512 skip=[0-9]+ count=4 2>/dev/null \\| od -An -tx1 -v\"",
+      "note": "The free-space scan also reads upstream's own region start (counted from the last partition's end; R2 counted from its last sector and missed it on a 4096-aligned end), as text after the other reads: a raw region there is not free space and upstream's unfinished making of room is refused (INSTALLER-MIGRATION 7.6, G9c-2). The reference does not read it."
     }
   ],
   "crash-gap-write-end": [
@@ -924,6 +1029,11 @@
         ]
       },
       "note": "The root write ended but was not recorded done. R2 failed on the recomputed plan (\"internal partition exists\"); the Go engine no longer recomputes the plan once the root write has begun, probes the device for the operation and refuses the half-recorded write (recovery_required, not retryable): the backups must be exported for recovery."
+    },
+    {
+      "contract": "D64",
+      "extra": "\"cmd\": \"dd if=/dev/block/mmcblk0 bs=512 skip=[0-9]+ count=4 2>/dev/null \\| od -An -tx1 -v\"",
+      "note": "The free-space scan also reads upstream's own region start (counted from the last partition's end; R2 counted from its last sector and missed it on a 4096-aligned end), as text after the other reads: a raw region there is not free space and upstream's unfinished making of room is refused (INSTALLER-MIGRATION 7.6, G9c-2). The reference does not read it."
     }
   ],
   "crash-gap-write-done": [
@@ -985,6 +1095,11 @@
         }
       },
       "note": "The root write into unallocated space was recorded done before the interruption. R2 computed the plan again, found the partition it had just written and failed (\"internal partition exists\"); the Go engine checks that the partition table read back is the computer backup's with exactly the planned root added, stages the helpers again and makes the boot selection, then waits for OpenWrt as usual and completes. The reference's device observations are the Go run's first ones; the continuation is held by layer 2. The boot_b it leaves decodes to the boot content of the uninterrupted installation (install-gap's Python baseline); boot_b and misc hold the installed boot selection."
+    },
+    {
+      "contract": "D64",
+      "extra": "\"cmd\": \"dd if=/dev/block/mmcblk0 bs=512 skip=[0-9]+ count=4 2>/dev/null \\| od -An -tx1 -v\"",
+      "note": "The free-space scan also reads upstream's own region start (counted from the last partition's end; R2 counted from its last sector and missed it on a 4096-aligned end), as text after the other reads: a raw region there is not free space and upstream's unfinished making of room is refused (INSTALLER-MIGRATION 7.6, G9c-2). The reference does not read it."
     }
   ],
   "crash-gap-boot-end": [
@@ -1040,6 +1155,11 @@
         ]
       },
       "note": "The root write was recorded done, the boot selection ended without being recorded. R2 failed on the recomputed plan; the Go engine probes the device for the operation and refuses the half-recorded boot write (recovery_required, not retryable)."
+    },
+    {
+      "contract": "D64",
+      "extra": "\"cmd\": \"dd if=/dev/block/mmcblk0 bs=512 skip=[0-9]+ count=4 2>/dev/null \\| od -An -tx1 -v\"",
+      "note": "The free-space scan also reads upstream's own region start (counted from the last partition's end; R2 counted from its last sector and missed it on a 4096-aligned end), as text after the other reads: a raw region there is not free space and upstream's unfinished making of room is refused (INSTALLER-MIGRATION 7.6, G9c-2). The reference does not read it."
     }
   ],
   "crash-gap-boot-done": [
@@ -1078,6 +1198,11 @@
       "contract": "D35",
       "absent": "\"kind\": \"file\", \"path\": \"<STATE>/transactions/<TXN\\d+>/legacy-backups/",
       "note": "The Go engine makes no copy of the verified backup for the installation (legacy-backups/<time>-<CID>, with identity.json, SHA256SUMS and package-manifest.json): it checks the backup and reads the partition tables from it, and a two-stage installation keeps its preparation in the record."
+    },
+    {
+      "contract": "D64",
+      "extra": "\"cmd\": \"dd if=/dev/block/mmcblk0 bs=512 skip=[0-9]+ count=4 2>/dev/null \\| od -An -tx1 -v\"",
+      "note": "The free-space scan also reads upstream's own region start (counted from the last partition's end; R2 counted from its last sector and missed it on a 4096-aligned end), as text after the other reads: a raw region there is not free space and upstream's unfinished making of room is refused (INSTALLER-MIGRATION 7.6, G9c-2). The reference does not read it."
     }
   ],
   "crash-tf-write-done": [
@@ -1118,6 +1243,11 @@
       "contract": "D63",
       "extra": "\"cmd\": \"for m in mu300_linux_switch mu300_linux_tf_deploy openf50_linux_switch; do d=/data/adb/modules/\\$m; ",
       "note": "The removal plan lists what earlier installers left on Android (Magisk modules, installer files, the empty mount point), read only; they are cleared once Android is verified (INSTALLER-MIGRATION 7.4, G9c-1). The reference does not look."
+    },
+    {
+      "contract": "D64",
+      "extra": "\"cmd\": \"dd if=/dev/block/mmcblk0 bs=512 skip=[0-9]+ count=4 2>/dev/null \\| od -An -tx1 -v\"",
+      "note": "The free-space scan also reads upstream's own region start (counted from the last partition's end; R2 counted from its last sector and missed it on a 4096-aligned end), as text after the other reads: a raw region there is not free space and upstream's unfinished making of room is refused (INSTALLER-MIGRATION 7.6, G9c-2). The reference does not read it."
     }
   ],
   "crash-uninstall-arm-done": [
@@ -1147,6 +1277,11 @@
       "contract": "D63",
       "extra": "\"cmd\": \"for m in mu300_linux_switch mu300_linux_tf_deploy openf50_linux_switch; do d=/data/adb/modules/\\$m; ",
       "note": "The removal plan lists what earlier installers left on Android (Magisk modules, installer files, the empty mount point), read only; they are cleared once Android is verified (INSTALLER-MIGRATION 7.4, G9c-1). The reference does not look."
+    },
+    {
+      "contract": "D64",
+      "extra": "\"cmd\": \"dd if=/dev/block/mmcblk0 bs=512 skip=[0-9]+ count=4 2>/dev/null \\| od -An -tx1 -v\"",
+      "note": "The free-space scan also reads upstream's own region start (counted from the last partition's end; R2 counted from its last sector and missed it on a 4096-aligned end), as text after the other reads: a raw region there is not free space and upstream's unfinished making of room is refused (INSTALLER-MIGRATION 7.6, G9c-2). The reference does not read it."
     }
   ],
   "contention-gap": [
@@ -1185,6 +1320,11 @@
       "contract": "D35",
       "absent": "\"kind\": \"file\", \"path\": \"<STATE>/transactions/<TXN\\d+>/legacy-backups/",
       "note": "The Go engine makes no copy of the verified backup for the installation (legacy-backups/<time>-<CID>, with identity.json, SHA256SUMS and package-manifest.json): it checks the backup and reads the partition tables from it, and a two-stage installation keeps its preparation in the record."
+    },
+    {
+      "contract": "D64",
+      "extra": "\"cmd\": \"dd if=/dev/block/mmcblk0 bs=512 skip=[0-9]+ count=4 2>/dev/null \\| od -An -tx1 -v\"",
+      "note": "The free-space scan also reads upstream's own region start (counted from the last partition's end; R2 counted from its last sector and missed it on a 4096-aligned end), as text after the other reads: a raw region there is not free space and upstream's unfinished making of room is refused (INSTALLER-MIGRATION 7.6, G9c-2). The reference does not read it."
     }
   ],
   "cli-boot": [
@@ -1342,6 +1482,11 @@
       "contract": "D63",
       "extra": "\"cmd\": \"for m in mu300_linux_switch mu300_linux_tf_deploy openf50_linux_switch; do d=/data/adb/modules/\\$m; ",
       "note": "The removal plan lists what earlier installers left on Android (Magisk modules, installer files, the empty mount point), read only; they are cleared once Android is verified (INSTALLER-MIGRATION 7.4, G9c-1). The reference does not look."
+    },
+    {
+      "contract": "D64",
+      "extra": "\"cmd\": \"dd if=/dev/block/mmcblk0 bs=512 skip=[0-9]+ count=4 2>/dev/null \\| od -An -tx1 -v\"",
+      "note": "The free-space scan also reads upstream's own region start (counted from the last partition's end; R2 counted from its last sector and missed it on a 4096-aligned end), as text after the other reads: a raw region there is not free space and upstream's unfinished making of room is refused (INSTALLER-MIGRATION 7.6, G9c-2). The reference does not read it."
     }
   ],
   "plan-uninstall-not-installed": [
@@ -1361,6 +1506,11 @@
       "contract": "D63",
       "extra": "\"cmd\": \"for m in mu300_linux_switch mu300_linux_tf_deploy openf50_linux_switch; do d=/data/adb/modules/\\$m; ",
       "note": "The removal plan lists what earlier installers left on Android (Magisk modules, installer files, the empty mount point), read only; they are cleared once Android is verified (INSTALLER-MIGRATION 7.4, G9c-1). The reference does not look."
+    },
+    {
+      "contract": "D64",
+      "extra": "\"cmd\": \"dd if=/dev/block/mmcblk0 bs=512 skip=[0-9]+ count=4 2>/dev/null \\| od -An -tx1 -v\"",
+      "note": "The free-space scan also reads upstream's own region start (counted from the last partition's end; R2 counted from its last sector and missed it on a 4096-aligned end), as text after the other reads: a raw region there is not free space and upstream's unfinished making of room is refused (INSTALLER-MIGRATION 7.6, G9c-2). The reference does not read it."
     }
   ],
   "cli-uninstall-reset-refused": [
@@ -1368,6 +1518,11 @@
       "contract": "D63",
       "extra": "\"cmd\": \"for m in mu300_linux_switch mu300_linux_tf_deploy openf50_linux_switch; do d=/data/adb/modules/\\$m; ",
       "note": "The removal plan lists what earlier installers left on Android (Magisk modules, installer files, the empty mount point), read only; they are cleared once Android is verified (INSTALLER-MIGRATION 7.4, G9c-1). The reference does not look."
+    },
+    {
+      "contract": "D64",
+      "extra": "\"cmd\": \"dd if=/dev/block/mmcblk0 bs=512 skip=[0-9]+ count=4 2>/dev/null \\| od -An -tx1 -v\"",
+      "note": "The free-space scan also reads upstream's own region start (counted from the last partition's end; R2 counted from its last sector and missed it on a 4096-aligned end), as text after the other reads: a raw region there is not free space and upstream's unfinished making of room is refused (INSTALLER-MIGRATION 7.6, G9c-2). The reference does not read it."
     }
   ],
   "plan-uninstall-android": [
@@ -1375,6 +1530,11 @@
       "contract": "D63",
       "extra": "\"cmd\": \"for m in mu300_linux_switch mu300_linux_tf_deploy openf50_linux_switch; do d=/data/adb/modules/\\$m; ",
       "note": "The removal plan lists what earlier installers left on Android (Magisk modules, installer files, the empty mount point), read only; they are cleared once Android is verified (INSTALLER-MIGRATION 7.4, G9c-1). The reference does not look."
+    },
+    {
+      "contract": "D64",
+      "extra": "\"cmd\": \"dd if=/dev/block/mmcblk0 bs=512 skip=[0-9]+ count=4 2>/dev/null \\| od -An -tx1 -v\"",
+      "note": "The free-space scan also reads upstream's own region start (counted from the last partition's end; R2 counted from its last sector and missed it on a 4096-aligned end), as text after the other reads: a raw region there is not free space and upstream's unfinished making of room is refused (INSTALLER-MIGRATION 7.6, G9c-2). The reference does not read it."
     }
   ],
   "plan-uninstall-gap": [
@@ -1382,6 +1542,11 @@
       "contract": "D63",
       "extra": "\"cmd\": \"for m in mu300_linux_switch mu300_linux_tf_deploy openf50_linux_switch; do d=/data/adb/modules/\\$m; ",
       "note": "The removal plan lists what earlier installers left on Android (Magisk modules, installer files, the empty mount point), read only; they are cleared once Android is verified (INSTALLER-MIGRATION 7.4, G9c-1). The reference does not look."
+    },
+    {
+      "contract": "D64",
+      "extra": "\"cmd\": \"dd if=/dev/block/mmcblk0 bs=512 skip=[0-9]+ count=4 2>/dev/null \\| od -An -tx1 -v\"",
+      "note": "The free-space scan also reads upstream's own region start (counted from the last partition's end; R2 counted from its last sector and missed it on a 4096-aligned end), as text after the other reads: a raw region there is not free space and upstream's unfinished making of room is refused (INSTALLER-MIGRATION 7.6, G9c-2). The reference does not read it."
     }
   ],
   "plan-uninstall-reset": [
@@ -1389,6 +1554,11 @@
       "contract": "D63",
       "extra": "\"cmd\": \"for m in mu300_linux_switch mu300_linux_tf_deploy openf50_linux_switch; do d=/data/adb/modules/\\$m; ",
       "note": "The removal plan lists what earlier installers left on Android (Magisk modules, installer files, the empty mount point), read only; they are cleared once Android is verified (INSTALLER-MIGRATION 7.4, G9c-1). The reference does not look."
+    },
+    {
+      "contract": "D64",
+      "extra": "\"cmd\": \"dd if=/dev/block/mmcblk0 bs=512 skip=[0-9]+ count=4 2>/dev/null \\| od -An -tx1 -v\"",
+      "note": "The free-space scan also reads upstream's own region start (counted from the last partition's end; R2 counted from its last sector and missed it on a 4096-aligned end), as text after the other reads: a raw region there is not free space and upstream's unfinished making of room is refused (INSTALLER-MIGRATION 7.6, G9c-2). The reference does not read it."
     }
   ],
   "plan-uninstall-unencrypted": [
@@ -1396,6 +1566,179 @@
       "contract": "D63",
       "extra": "\"cmd\": \"for m in mu300_linux_switch mu300_linux_tf_deploy openf50_linux_switch; do d=/data/adb/modules/\\$m; ",
       "note": "The removal plan lists what earlier installers left on Android (Magisk modules, installer files, the empty mount point), read only; they are cleared once Android is verified (INSTALLER-MIGRATION 7.4, G9c-1). The reference does not look."
+    },
+    {
+      "contract": "D64",
+      "extra": "\"cmd\": \"dd if=/dev/block/mmcblk0 bs=512 skip=[0-9]+ count=4 2>/dev/null \\| od -An -tx1 -v\"",
+      "note": "The free-space scan also reads upstream's own region start (counted from the last partition's end; R2 counted from its last sector and missed it on a 4096-aligned end), as text after the other reads: a raw region there is not free space and upstream's unfinished making of room is refused (INSTALLER-MIGRATION 7.6, G9c-2). The reference does not read it."
+    }
+  ],
+  "check-gap-old-ext4": [
+    {
+      "contract": "D64",
+      "extra": "\"cmd\": \"dd if=/dev/block/mmcblk0 bs=512 skip=[0-9]+ count=4 2>/dev/null \\| od -An -tx1 -v\"",
+      "note": "The free-space scan also reads upstream's own region start (counted from the last partition's end; R2 counted from its last sector and missed it on a 4096-aligned end), as text after the other reads: a raw region there is not free space and upstream's unfinished making of room is refused (INSTALLER-MIGRATION 7.6, G9c-2). The reference does not read it."
+    }
+  ],
+  "check-gap-old-f2fs-raw-offset": [
+    {
+      "contract": "D64",
+      "extra": "\"cmd\": \"dd if=/dev/block/mmcblk0 bs=512 skip=[0-9]+ count=4 2>/dev/null \\| od -An -tx1 -v\"",
+      "note": "The free-space scan also reads upstream's own region start (counted from the last partition's end; R2 counted from its last sector and missed it on a 4096-aligned end), as text after the other reads: a raw region there is not free space and upstream's unfinished making of room is refused (INSTALLER-MIGRATION 7.6, G9c-2). The reference does not read it."
+    }
+  ],
+  "check-u30air-gap-unencrypted": [
+    {
+      "contract": "D64",
+      "extra": "\"cmd\": \"dd if=/dev/block/mmcblk0 bs=512 skip=[0-9]+ count=4 2>/dev/null \\| od -An -tx1 -v\"",
+      "note": "The free-space scan also reads upstream's own region start (counted from the last partition's end; R2 counted from its last sector and missed it on a 4096-aligned end), as text after the other reads: a raw region there is not free space and upstream's unfinished making of room is refused (INSTALLER-MIGRATION 7.6, G9c-2). The reference does not read it."
+    }
+  ],
+  "check-u30air-installed": [
+    {
+      "contract": "D64",
+      "extra": "\"cmd\": \"dd if=/dev/block/mmcblk0 bs=512 skip=[0-9]+ count=4 2>/dev/null \\| od -An -tx1 -v\"",
+      "note": "The free-space scan also reads upstream's own region start (counted from the last partition's end; R2 counted from its last sector and missed it on a 4096-aligned end), as text after the other reads: a raw region there is not free space and upstream's unfinished making of room is refused (INSTALLER-MIGRATION 7.6, G9c-2). The reference does not read it."
+    }
+  ],
+  "cli-install-declined": [
+    {
+      "contract": "D64",
+      "extra": "\"cmd\": \"dd if=/dev/block/mmcblk0 bs=512 skip=[0-9]+ count=4 2>/dev/null \\| od -An -tx1 -v\"",
+      "note": "The free-space scan also reads upstream's own region start (counted from the last partition's end; R2 counted from its last sector and missed it on a 4096-aligned end), as text after the other reads: a raw region there is not free space and upstream's unfinished making of room is refused (INSTALLER-MIGRATION 7.6, G9c-2). The reference does not read it."
+    }
+  ],
+  "cli-install-extension-unsigned": [
+    {
+      "contract": "D64",
+      "extra": "\"cmd\": \"dd if=/dev/block/mmcblk0 bs=512 skip=[0-9]+ count=4 2>/dev/null \\| od -An -tx1 -v\"",
+      "note": "The free-space scan also reads upstream's own region start (counted from the last partition's end; R2 counted from its last sector and missed it on a 4096-aligned end), as text after the other reads: a raw region there is not free space and upstream's unfinished making of room is refused (INSTALLER-MIGRATION 7.6, G9c-2). The reference does not read it."
+    }
+  ],
+  "cli-resume": [
+    {
+      "contract": "D64",
+      "extra": "\"cmd\": \"dd if=/dev/block/mmcblk0 bs=512 skip=[0-9]+ count=4 2>/dev/null \\| od -An -tx1 -v\"",
+      "note": "The free-space scan also reads upstream's own region start (counted from the last partition's end; R2 counted from its last sector and missed it on a 4096-aligned end), as text after the other reads: a raw region there is not free space and upstream's unfinished making of room is refused (INSTALLER-MIGRATION 7.6, G9c-2). The reference does not read it."
+    }
+  ],
+  "plan-expand-android": [
+    {
+      "contract": "D64",
+      "extra": "\"cmd\": \"dd if=/dev/block/mmcblk0 bs=512 skip=[0-9]+ count=4 2>/dev/null \\| od -An -tx1 -v\"",
+      "note": "The free-space scan also reads upstream's own region start (counted from the last partition's end; R2 counted from its last sector and missed it on a 4096-aligned end), as text after the other reads: a raw region there is not free space and upstream's unfinished making of room is refused (INSTALLER-MIGRATION 7.6, G9c-2). The reference does not read it."
+    }
+  ],
+  "plan-expand-ext4": [
+    {
+      "contract": "D64",
+      "extra": "\"cmd\": \"dd if=/dev/block/mmcblk0 bs=512 skip=[0-9]+ count=4 2>/dev/null \\| od -An -tx1 -v\"",
+      "note": "The free-space scan also reads upstream's own region start (counted from the last partition's end; R2 counted from its last sector and missed it on a 4096-aligned end), as text after the other reads: a raw region there is not free space and upstream's unfinished making of room is refused (INSTALLER-MIGRATION 7.6, G9c-2). The reference does not read it."
+    }
+  ],
+  "plan-part-existing": [
+    {
+      "contract": "D64",
+      "extra": "\"cmd\": \"dd if=/dev/block/mmcblk0 bs=512 skip=[0-9]+ count=4 2>/dev/null \\| od -An -tx1 -v\"",
+      "note": "The free-space scan also reads upstream's own region start (counted from the last partition's end; R2 counted from its last sector and missed it on a 4096-aligned end), as text after the other reads: a raw region there is not free space and upstream's unfinished making of room is refused (INSTALLER-MIGRATION 7.6, G9c-2). The reference does not read it."
+    }
+  ],
+  "plan-part-gap": [
+    {
+      "contract": "D64",
+      "extra": "\"cmd\": \"dd if=/dev/block/mmcblk0 bs=512 skip=[0-9]+ count=4 2>/dev/null \\| od -An -tx1 -v\"",
+      "note": "The free-space scan also reads upstream's own region start (counted from the last partition's end; R2 counted from its last sector and missed it on a 4096-aligned end), as text after the other reads: a raw region there is not free space and upstream's unfinished making of room is refused (INSTALLER-MIGRATION 7.6, G9c-2). The reference does not read it."
+    }
+  ],
+  "plan-part-gap-too-small": [
+    {
+      "contract": "D64",
+      "extra": "\"cmd\": \"dd if=/dev/block/mmcblk0 bs=512 skip=[0-9]+ count=4 2>/dev/null \\| od -An -tx1 -v\"",
+      "note": "The free-space scan also reads upstream's own region start (counted from the last partition's end; R2 counted from its last sector and missed it on a 4096-aligned end), as text after the other reads: a raw region there is not free space and upstream's unfinished making of room is refused (INSTALLER-MIGRATION 7.6, G9c-2). The reference does not read it."
+    }
+  ],
+  "plan-part-half-gib": [
+    {
+      "contract": "D64",
+      "extra": "\"cmd\": \"dd if=/dev/block/mmcblk0 bs=512 skip=[0-9]+ count=4 2>/dev/null \\| od -An -tx1 -v\"",
+      "note": "The free-space scan also reads upstream's own region start (counted from the last partition's end; R2 counted from its last sector and missed it on a 4096-aligned end), as text after the other reads: a raw region there is not free space and upstream's unfinished making of room is refused (INSTALLER-MIGRATION 7.6, G9c-2). The reference does not read it."
+    }
+  ],
+  "plan-reinstall": [
+    {
+      "contract": "D64",
+      "extra": "\"cmd\": \"dd if=/dev/block/mmcblk0 bs=512 skip=[0-9]+ count=4 2>/dev/null \\| od -An -tx1 -v\"",
+      "note": "The free-space scan also reads upstream's own region start (counted from the last partition's end; R2 counted from its last sector and missed it on a 4096-aligned end), as text after the other reads: a raw region there is not free space and upstream's unfinished making of room is refused (INSTALLER-MIGRATION 7.6, G9c-2). The reference does not read it."
+    }
+  ],
+  "plan-uninstall-no-markers": [
+    {
+      "contract": "D64",
+      "extra": "\"cmd\": \"dd if=/dev/block/mmcblk0 bs=512 skip=[0-9]+ count=4 2>/dev/null \\| od -An -tx1 -v\"",
+      "note": "The free-space scan also reads upstream's own region start (counted from the last partition's end; R2 counted from its last sector and missed it on a 4096-aligned end), as text after the other reads: a raw region there is not free space and upstream's unfinished making of room is refused (INSTALLER-MIGRATION 7.6, G9c-2). The reference does not read it."
+    }
+  ],
+  "record-diagnostics-delete": [
+    {
+      "contract": "D64",
+      "extra": "\"cmd\": \"dd if=/dev/block/mmcblk0 bs=512 skip=[0-9]+ count=4 2>/dev/null \\| od -An -tx1 -v\"",
+      "note": "The free-space scan also reads upstream's own region start (counted from the last partition's end; R2 counted from its last sector and missed it on a 4096-aligned end), as text after the other reads: a raw region there is not free space and upstream's unfinished making of room is refused (INSTALLER-MIGRATION 7.6, G9c-2). The reference does not read it."
+    }
+  ],
+  "record-export-import": [
+    {
+      "contract": "D64",
+      "extra": "\"cmd\": \"dd if=/dev/block/mmcblk0 bs=512 skip=[0-9]+ count=4 2>/dev/null \\| od -An -tx1 -v\"",
+      "note": "The free-space scan also reads upstream's own region start (counted from the last partition's end; R2 counted from its last sector and missed it on a 4096-aligned end), as text after the other reads: a raw region there is not free space and upstream's unfinished making of room is refused (INSTALLER-MIGRATION 7.6, G9c-2). The reference does not read it."
+    }
+  ],
+  "run-expand-android": [
+    {
+      "contract": "D64",
+      "extra": "\"cmd\": \"dd if=/dev/block/mmcblk0 bs=512 skip=[0-9]+ count=4 2>/dev/null \\| od -An -tx1 -v\"",
+      "note": "The free-space scan also reads upstream's own region start (counted from the last partition's end; R2 counted from its last sector and missed it on a 4096-aligned end), as text after the other reads: a raw region there is not free space and upstream's unfinished making of room is refused (INSTALLER-MIGRATION 7.6, G9c-2). The reference does not read it."
+    }
+  ],
+  "run-expand-android-fallback": [
+    {
+      "contract": "D64",
+      "extra": "\"cmd\": \"dd if=/dev/block/mmcblk0 bs=512 skip=[0-9]+ count=4 2>/dev/null \\| od -An -tx1 -v\"",
+      "note": "The free-space scan also reads upstream's own region start (counted from the last partition's end; R2 counted from its last sector and missed it on a 4096-aligned end), as text after the other reads: a raw region there is not free space and upstream's unfinished making of room is refused (INSTALLER-MIGRATION 7.6, G9c-2). The reference does not read it."
+    }
+  ],
+  "run-expand-reset": [
+    {
+      "contract": "D64",
+      "extra": "\"cmd\": \"dd if=/dev/block/mmcblk0 bs=512 skip=[0-9]+ count=4 2>/dev/null \\| od -An -tx1 -v\"",
+      "note": "The free-space scan also reads upstream's own region start (counted from the last partition's end; R2 counted from its last sector and missed it on a 4096-aligned end), as text after the other reads: a raw region there is not free space and upstream's unfinished making of room is refused (INSTALLER-MIGRATION 7.6, G9c-2). The reference does not read it."
+    }
+  ],
+  "run-resume-unconfirmed": [
+    {
+      "contract": "D64",
+      "extra": "\"cmd\": \"dd if=/dev/block/mmcblk0 bs=512 skip=[0-9]+ count=4 2>/dev/null \\| od -An -tx1 -v\"",
+      "note": "The free-space scan also reads upstream's own region start (counted from the last partition's end; R2 counted from its last sector and missed it on a 4096-aligned end), as text after the other reads: a raw region there is not free space and upstream's unfinished making of room is refused (INSTALLER-MIGRATION 7.6, G9c-2). The reference does not read it."
+    }
+  ],
+  "run-start-unconfirmed": [
+    {
+      "contract": "D64",
+      "extra": "\"cmd\": \"dd if=/dev/block/mmcblk0 bs=512 skip=[0-9]+ count=4 2>/dev/null \\| od -An -tx1 -v\"",
+      "note": "The free-space scan also reads upstream's own region start (counted from the last partition's end; R2 counted from its last sector and missed it on a 4096-aligned end), as text after the other reads: a raw region there is not free space and upstream's unfinished making of room is refused (INSTALLER-MIGRATION 7.6, G9c-2). The reference does not read it."
+    }
+  ],
+  "run-verify-capacity-mismatch": [
+    {
+      "contract": "D64",
+      "extra": "\"cmd\": \"dd if=/dev/block/mmcblk0 bs=512 skip=[0-9]+ count=4 2>/dev/null \\| od -An -tx1 -v\"",
+      "note": "The free-space scan also reads upstream's own region start (counted from the last partition's end; R2 counted from its last sector and missed it on a 4096-aligned end), as text after the other reads: a raw region there is not free space and upstream's unfinished making of room is refused (INSTALLER-MIGRATION 7.6, G9c-2). The reference does not read it."
+    }
+  ],
+  "run-verify-reinstall": [
+    {
+      "contract": "D64",
+      "extra": "\"cmd\": \"dd if=/dev/block/mmcblk0 bs=512 skip=[0-9]+ count=4 2>/dev/null \\| od -An -tx1 -v\"",
+      "note": "The free-space scan also reads upstream's own region start (counted from the last partition's end; R2 counted from its last sector and missed it on a 4096-aligned end), as text after the other reads: a raw region there is not free space and upstream's unfinished making of room is refused (INSTALLER-MIGRATION 7.6, G9c-2). The reference does not read it."
     }
   ]
 }

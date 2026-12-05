@@ -152,6 +152,14 @@ func TestEveryPageAndDialogLaysOut(t *testing.T) {
 		r.Uninstall = &txn.Uninstall{Armed: true}
 	})
 	frame(t, "progress uninstall", m)
+	m.Tx = snapshot(t, "completed", "complete", "uninstall", func(r *txn.Record) {
+		r.Uninstall = &txn.Uninstall{InstallationEvidence: &txn.InstallationProof{Version: 2, Source: "upstream"}}
+		r.Result = map[string]any{"uninstalled": true, "filesystem_bytes": 20 << 30}
+	})
+	frame(t, "migration done", m)
+	m.Tx = snapshot(t, "waiting_device", "uninstall_offline", "uninstall", func(r *txn.Record) {
+		r.Uninstall = &txn.Uninstall{Armed: true}
+	})
 	m.CloseDialog = "operation"
 	frame(t, "close dialog", m)
 	m.CloseDialog = ""

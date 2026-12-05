@@ -1,0 +1,45 @@
+{
+  "mode": "--install",
+  "comment": "A new installation on a device where upstream's installer stopped while making room: the free-space scan reads upstream's own region start (counted from the last partition's end, which R2's scan missed when that end is 4096-aligned), finds its MU300-PREPARED-V1 marker, and refuses before anything is planned (INSTALLER-MIGRATION 7.6, M3, G9c-2).",
+  "go_only": {
+    "contract": "D64",
+    "reason": "the reference does not read upstream's region start and would install over upstream's unfinished transaction"
+  },
+  "device": {
+    "profile": "u30air",
+    "layout": "gap-4g",
+    "region_prepared": {
+      "start": 52027392,
+      "token": "0123456789abcdef"
+    }
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "part",
+            "size_gib": 4
+          }
+        }
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "go": {
+    "kind": "protocol"
+  }
+}

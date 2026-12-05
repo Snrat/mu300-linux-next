@@ -5,6 +5,7 @@ package probe
 
 import (
 	"bytes"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -147,6 +148,11 @@ func Probe(c *adb.Client, p Package, serial, method string, gptScan bool) (Devic
 			return nil, err
 		}
 		device.GPT = space
+		if method == "part" || method == "expand" {
+			if err := UnfinishedPreparation(space); err != nil {
+				return nil, err
+			}
+		}
 		if method == "uninstall" && inventory.String("ROOT") == "" {
 			if err := container(c, inventory, space); err != nil {
 				return nil, err
@@ -251,6 +257,12 @@ func ReadGPT(c *adb.Client, inventory storage.Inventory) (*gpt.Space, error) {
 		}
 		sort.Slice(offsets, func(i, j int) bool { return offsets[i] < offsets[j] })
 		occupied := false
+		note := func(offset int64, raw []byte) {
+			if kind := signature(raw); kind != "" {
+				space.GapSignatures = append(space.GapSignatures, gpt.Signature{Offset: offset, Kind: kind})
+				occupied = true
+			}
+		}
 		for _, offset := range offsets {
 			raw, err := c.Read(fmt.Sprintf("dd if=%s bs=512 skip=%d count=4 2>/dev/null", path, offset), -1)
 			if err != nil {
@@ -259,16 +271,22 @@ func ReadGPT(c *adb.Client, inventory storage.Inventory) (*gpt.Space, error) {
 			if len(raw) != 2048 {
 				return nil, fault.New(fault.Invalid, "Incomplete free-space signature read")
 			}
-			kind := ""
-			if bytes.Equal(raw[1080:1082], []byte{0x53, 0xef}) {
-				kind = "ext4"
-			} else if bytes.Equal(raw[1024:1028], []byte{0x10, 0x20, 0xf5, 0xf2}) {
-				kind = "f2fs"
+			note(offset, raw)
+		}
+		// upstream's own region start counts from the last partition's end, its start plus size
+		// (tools/storage.sh: (last_end/4096+1)*4096); the starts above, as R2's, count from its last sector and
+		// miss it whenever that end is 4096-aligned. It is read as text, after the others (INSTALLER-MIGRATION
+		// 7.6, G9c-2): a raw region there is not free space, and upstream's unfinished making of room is seen
+		if region := ((end+1)/4096 + 1) * 4096; !candidates[region] && start <= region && region+4 <= start+size {
+			out, err := c.Shell(fmt.Sprintf("dd if=%s bs=512 skip=%d count=4 2>/dev/null | od -An -tx1 -v", path, region), true, adb.DefaultTimeout)
+			if err != nil {
+				return nil, err
 			}
-			if kind != "" {
-				space.GapSignatures = append(space.GapSignatures, gpt.Signature{Offset: offset, Kind: kind})
-				occupied = true
+			raw, err := hex.DecodeString(strings.Join(strings.Fields(out), ""))
+			if err != nil || len(raw) != 2048 {
+				return nil, fault.New(fault.Invalid, "Incomplete free-space signature read")
 			}
+			note(region, raw)
 		}
 		if !occupied {
 			space.SafeGaps = append(space.SafeGaps, g)
@@ -360,4 +378,32 @@ func container(c *adb.Client, inventory storage.Inventory, space *gpt.Space) err
 	inventory.SetText("ROOT", node)
 	inventory.SetText("ROOT_NAME", f.Name)
 	return rootExtent(c, inventory, node)
+}
+
+// signature is what an unallocated range's start RAW (2 KiB) holds: upstream's unfinished making of room
+// ("upstream-prepared", evidence.PreparedMarker), an old ext4 or F2FS superblock, or nothing ("").
+func signature(raw []byte) string {
+	switch {
+	case bytes.HasPrefix(raw, []byte(evidence.PreparedMarker)):
+		return "upstream-prepared"
+	case bytes.Equal(raw[1080:1082], []byte{0x53, 0xef}):
+		return "ext4"
+	case bytes.Equal(raw[1024:1028], []byte{0x10, 0x20, 0xf5, 0xf2}):
+		return "f2fs"
+	}
+	return ""
+}
+
+// UnfinishedPreparation refuses a new internal installation or an expansion over upstream's unfinished
+// making of room (INSTALLER-MIGRATION 7.6, M3, G9c-2): both could write or clear that space.
+func UnfinishedPreparation(space *gpt.Space) error {
+	for _, s := range space.GapSignatures {
+		if s.Kind == "upstream-prepared" {
+			return fault.New(fault.Recovery, "Upstream's installer has not finished making room for its system (MU300-PREPARED-V1 at sector %d); "+
+				"nothing was written. Resume it with upstream's installer, or abandon it there, then install Fusion / "+
+				"上游安装器的腾空间还没完成（第 %d 扇区有 MU300-PREPARED-V1 标记），设备未做改动。请先用上游安装器续装，或在上游安装器里放弃，再安装 Fusion",
+				s.Offset, s.Offset)
+		}
+	}
+	return nil
 }

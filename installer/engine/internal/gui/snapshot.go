@@ -28,7 +28,10 @@ type Snapshot struct {
 	Plan            *PlanInfo  `json:"plan"`
 	OnlineFallback  *Offer     `json:"online_fallback"`
 	Uninstall       *struct {
-		Armed bool `json:"armed"`
+		Armed                bool `json:"armed"`
+		InstallationEvidence *struct {
+			Source string `json:"source"`
+		} `json:"installation_evidence"`
 	} `json:"uninstall"`
 	Expand        *ExpandInfo `json:"expand"`
 	ModelOverride *struct {
@@ -241,4 +244,14 @@ func (s *Snapshot) Short() string {
 		return s.ID[:8]
 	}
 	return s.ID
+}
+
+// Migrated reports a removal of upstream's or a third party's installation: the first half of a
+// migration, after which a new Fusion installation follows (INSTALLER-MIGRATION 7.4, G9c-2).
+func (s *Snapshot) Migrated() bool {
+	if s == nil || s.Uninstall == nil || s.Uninstall.InstallationEvidence == nil {
+		return false
+	}
+	source := s.Uninstall.InstallationEvidence.Source
+	return source == "upstream" || source == "third-party"
 }
