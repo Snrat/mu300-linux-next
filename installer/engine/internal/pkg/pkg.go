@@ -70,7 +70,7 @@ func Locate(directory string) (string, error) {
 	hasLayout := func(root string) bool {
 		return isFile(filepath.Join(root, "desktop", "manifest.json")) || isFile(filepath.Join(root, "files", "device-profile.json"))
 	}
-	isPackage := func(root string) bool { return hasLayout(root) || isFile(filepath.Join(root, "OpenWrt-Installer.py")) }
+	isPackage := hasLayout // the host Python entry (OpenWrt-Installer.py) no longer marks a package (D56)
 	if isPackage(selected) {
 		return selected, nil
 	}
@@ -109,7 +109,7 @@ func Locate(directory string) (string, error) {
 	if len(candidates) > 1 {
 		return "", fault.New(fault.Invalid, "Multiple OpenWrt packages found; select the exact release folder / 此目录包含多个安装包，请明确选择其中一个安装包目录")
 	}
-	return "", fault.New(fault.Invalid, "%s", "No extracted OpenWrt package found; select the folder containing OpenWrt-Installer.py and files or desktop / 未找到解压后的安装包，请选择包含 OpenWrt-Installer.py 和 files 或 desktop 的目录: "+selected)
+	return "", fault.New(fault.Invalid, "%s", "No extracted OpenWrt package found; select the package folder (it holds desktop/manifest.json) / 未找到解压后的安装包，请选择安装包目录（其中有 desktop/manifest.json）: "+selected)
 }
 
 // safeFile is package.safe_file: NAME inside ROOT (after links) and a regular file.
@@ -255,7 +255,7 @@ func Inspect(directory string) (*txn.Package, error) {
 		if profileName != "u30pro" && profileName != "f50pro" {
 			return nil, fault.New(fault.Invalid, "Unknown native product profile / 未知原生机型配置")
 		}
-		for _, item := range []string{"desktop/native_u30pro.py", "desktop/boot-runtime.py"} {
+		for _, item := range []string{"desktop/boot-runtime.py"} {
 			if _, ok := checks[item]; !ok {
 				return nil, fault.New(fault.Invalid, "Native boot adapter is not covered by package checksums / 原生启动适配文件未纳入安装包校验")
 			}
@@ -270,8 +270,9 @@ func Inspect(directory string) (*txn.Package, error) {
 	}
 	names := []string{member}
 	if number(manifest["format"]) == "3" {
-		for _, item := range []string{"desktop/boot-payload.py", "desktop/model-compat.py", "desktop/device-payload.py",
-			"desktop/boot-runtime.py"} {
+		// the helpers fusion-update runs on the device; the host Python installer's own files are no part of
+		// the package's identity (D56)
+		for _, item := range []string{"desktop/boot-payload.py", "desktop/boot-runtime.py"} {
 			if _, ok := checks[item]; !ok {
 				return nil, fault.New(fault.Invalid, "%s", "Generic installer helper lacks checksums: "+item)
 			}
@@ -291,7 +292,7 @@ func Inspect(directory string) (*txn.Package, error) {
 		}
 	}
 	if platform == "u30pro" {
-		names = append(names, "desktop/native_u30pro.py", "desktop/boot-runtime.py")
+		names = append(names, "desktop/boot-runtime.py")
 	}
 	sums := hasher{}
 	for _, name := range order {
@@ -317,9 +318,6 @@ func Inspect(directory string) (*txn.Package, error) {
 		if payloads[name], err = sums.sum(path); err != nil {
 			return nil, err
 		}
-	}
-	if !isFile(filepath.Join(root, "OpenWrt-Installer.py")) {
-		return nil, fault.New(fault.Invalid, "Missing compatible Python entry / 缺少兼容安装入口")
 	}
 	kernel, ok := manifest["kernel"].(string)
 	if !ok {
