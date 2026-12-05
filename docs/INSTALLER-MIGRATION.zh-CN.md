@@ -2,7 +2,8 @@
 
 2026-12-04。计划步骤 G9a 的调查结果：安装器要先卸掉设备上的其他 OpenWrt，再装 Fusion，
 不保留旧配置。本文只记录三类来源在磁盘和 Android 侧留下的痕迹、现有卸载器已经接受的证明，
-以及给 G9b（识别与证明）、G9c（卸载后安装）的建议。
+以及给 G9b（识别与证明）、G9c（卸载后安装）的建议。2026-12-05 用户定下的做法见 7.5，
+第 7 节已按它改写。
 
 ## 0. 依据与边界
 
@@ -339,18 +340,18 @@ U30 Air 上已实测（REFACTOR-RECONCILE、FUSION-HANDOFF）。Fusion 自己仍
 | B2 | 上游腾空间后的区域 | 接受（userdata 为最后分区时） | userdata 不是最后分区的设备未见过 | B 类 |
 | B3 | 上游装进 GPT `mu300root` | 接受 | — | B 类 |
 | B4 | 上游 SD `mu300sd` | 不接受 | 同 A5 | 与 A5 共用路线 |
-| B5 | `boot-os` = `ubuntu`，或只有 Ubuntu | 拒绝 | 不是 OpenWrt | 默认不处理，由用户决定 |
-| B6 | `/ubuntu` 与 `/openwrt` 并存，启动 OpenWrt | 接受 | 卸载会连 Ubuntu 一起删，确认页没有说 | 计划列出容器里所有系统目录 |
+| B5 | `boot-os` = `ubuntu`，或只有 Ubuntu | 拒绝 | 不是 OpenWrt | 接受（7.5）：列出系统，删 Ubuntu 要输入 `ERASE` |
+| B6 | `/ubuntu` 与 `/openwrt` 并存，启动 OpenWrt | 接受 | 卸载会连 Ubuntu 一起删，确认页没有说 | 列出容器里所有系统目录；有 Ubuntu 时要输入 `ERASE`（7.5） |
 | B7 | Magisk 模块、`/data/adb` 配置、`/data/local/tmp` 残留 | 不处理 | 卸载后仍在 | 迁移时按第 7.4 节清理 |
 | B8 | 快照之后的上游版本、UFS 上的区域 | 未知 | 布局可能已变 | R3 前的上游复查里再核对 |
-| C1 | OpenF50 区域 `openf50root` | 不接受 | 识别和证明都没有 | 新识别器 + 第二种证明 + 确认词 |
-| C2 | OpenF50 SD `openf50sd` | 不接受 | 同上 | 与 A5 共用路线 + 确认词 |
+| C1 | OpenF50 区域 `openf50root` | 不接受 | 识别和证明都没有 | 第三方通用路线（7.5），不另写专门识别器 |
+| C2 | OpenF50 SD `openf50sd` | 不接受 | 同上 | 第三方通用路线，与 A5 共用 TF 路线 |
 | C3 | 装在上游容器里的第三方 rootfs | 当作上游接受 | 用户看不出是第三方 | 照 B 处理，确认页说明“内容未验证” |
-| C4 | maybe-kefka（TF、8 GiB 区域、TrustOS 补丁） | 部分可能当作上游 | 启动链被改，Fusion 装后能否在锁 BL 机型上启动不明 | 需要样本，之前不处理 |
-| C5 | 1 TB UFS 区域（Ximingyue200） | 不明 | 4096 字节扇区的区域 | 需要样本，之前不处理 |
-| C6 | dikeckaan/mu5358-linux（U30 Pro） | 不接受 | 三容器和 `fulldumpdb` | 需要源码复查和样本，之前不处理 |
+| C4 | maybe-kefka（TF、8 GiB 区域、TrustOS 补丁） | 部分可能当作上游 | 启动链被改，Fusion 装后能否在锁 BL 机型上启动不明 | R3 拒绝并说明原因（7.5）；有样本后再支持 |
+| C5 | 1 TB UFS 区域（Ximingyue200） | 不明 | 4096 字节扇区的区域 | R3 拒绝并说明原因（7.5）；有样本后再支持 |
+| C6 | dikeckaan/mu5358-linux（U30 Pro） | 不接受 | 三容器和 `fulldumpdb` | R3 拒绝并说明原因（7.5）；有源码复查和样本后再支持 |
 | C7 | U30 Pro 参考移植（旧仓库：reserve2、固定 LBA） | 不接受 | 布局与 Fusion 规则冲突 | 不处理 |
-| C8 | 33333s 现行 U30 Pro 固件（另一槽三个启动分区，根在内存，4.3） | 不接受 | 识别、证明和恢复路线都没有 | 新的小路线：Android 槽三个启动分区复制回去 + misc；识别规则等样本 |
+| C8 | 33333s 现行 U30 Pro 固件（另一槽三个启动分区，根在内存，4.3） | 不接受 | 识别、证明和恢复路线都没有 | R3 拒绝并说明原因（7.5）；有样本后再做 4.3 的小路线 |
 
 ### 7.1 识别（只读）
 
@@ -363,10 +364,11 @@ U30 Air 上已实测（REFACTOR-RECONCILE、FUSION-HANDOFF）。Fusion 自己仍
    | --- | --- | --- |
    | A 本项目 | GPT `mu300root`、`/data/mu300linux/openwrt.ext4`、TF `mu300sd`；`openwrt/etc/mu300/desktop-mode` 与 boot 的模式一致 | ramdisk 有 `etc/mu300-desktop-root-mode`；或 U30 Pro 存储引导 init |
    | B 上游 | 裸区域或 GPT `mu300root` 中标签 `mu300root`，或 TF `mu300sd`；`.mu300/boot-os` ∈ {`openwrt`, `openwrt-luci`} | ramdisk 有设备专用段的 `etc/misc-bc-slot-*.bin`，没有 `etc/mu300-desktop-root-mode`；init 同时有 `is_mu300root()`、`find_root_offset()` |
-   | C 第三方 | 只限有专门识别器的项目，目前只有 OpenF50：标签 `openf50root` / `openf50sd`，`.openf50/boot-os` | ramdisk 有 `etc/openf50-linux-slot`；init 有 `is_openf50root()` |
+   | C 第三方（通用，7.5） | 按位置找：上游几何规则下的裸区域（任意 ext4 标签）、userdata 之后的 GPT 条目、TF 第一个分区或整卡；里面至少有一个 Linux 根（`etc/os-release`）。OpenF50 的 `openf50root` / `openf50sd` 就属于这一类 | Linux 槽 boot 不是 Android 的（判断细则在 G9b 实现时定，只用只读检查） |
 
 3. 以下都不处理，只报告看到了什么：两边特征不一致（例如 A 的 boot 配 C 的容器）、多个候选、标签只是前缀相同、
-   系统目录不是 OpenWrt、没有识别器的第三方、找不到任何特征。不按分区名或单个文件下结论。
+   容器里没有可识别的 Linux 根（没有 `etc/os-release`）、7.5 列出的四种情况、找不到任何特征。
+   不按分区名或单个文件下结论。容器里是 OpenWrt、Ubuntu 还是两者都有，都不影响分类（7.5）。
 4. A 和 B 的区分只看 ramdisk 文件，不看 init 里的函数名（6.3）。
 
 ### 7.2 证明
@@ -375,22 +377,26 @@ U30 Air 上已实测（REFACTOR-RECONCILE、FUSION-HANDOFF）。Fusion 自己仍
   只在证明之后经限定 loop 回放日志、Linux 槽 boot v4 + AVB + `loglevel=5`、Android 槽健康、BCB 无待执行命令。
 - A：加上模式相关的标记（`desktop-mode` 与 ramdisk 模式一致；镜像路线还要核对镜像文件的超级块、大小、未被 loop 占用）。
 - B：现有规则不变；证明记录写明 `source: upstream`，并列出容器里的系统目录。
-- C（第二种证明）：下面全部满足才算，缺一项就拒绝：
-  1. 标签恰为该项目的名字（`openf50root` / `openf50sd`），块大小不大于 4 KiB；
-  2. 区域几何与上游规则相同（GPT 空隙内、userdata 为最后分区、起点为两个之一、大小等于文件系统大小）；
-  3. 该项目的标记目录存在，`boot-os` 属于它的取值，`<系统>/etc/openwrt_release` 有 `DISTRIB_ID='OpenWrt'`；
-  4. Linux 槽 ramdisk 有该项目自己的文件，`etc/openf50-linux-slot` 的内容等于 Linux 槽，
-     `etc/misc-bc-slot-*.bin` 四个都在；init 有它的查找函数；
-  5. 记录 Magisk 模块 id（`openf50_linux_switch`）作旁证，但不能单独作为证据；
-  6. 证明记录写 `source: third-party/openf50` 和上述各项的 SHA-256，执行前和离线阶段都要复核。
+- C（第三方通用证明，7.5）：下面全部满足才算，缺一项就拒绝：
+  1. 位置：裸区域符合上游的几何规则（GPT 空隙内、userdata 为最后分区、起点为两个之一、大小等于文件系统大小）；
+     或是 userdata 之后的 GPT 条目，条目范围等于文件系统大小；或是 TF 卡第一个分区、整卡。
+     块大小不大于 4 KiB，存储的逻辑块是 512 字节；
+  2. 内容：每个系统目录（容器根本身或其子目录）都有 `etc/os-release`，记下 `NAME`、`VERSION_ID`；
+     标签和标记目录（`.mu300/`、`.openf50/` 或别的）记进证明，但不作为必需条件；
+  3. Linux 槽 boot 不是 Android 的，判断细则在 G9b 实现时定，只用只读检查；共同部分（Android 槽健康、
+     BCB 无待执行命令等）照旧；
+  4. 7.5 列出的四种情况都不成立；
+  5. Magisk 模块 id 记作旁证，但不能单独作为证据；
+  6. 证明记录写 `source: third-party` 和上述各项的 SHA-256，执行前和离线阶段都要复核。
 
 ### 7.3 确认
 
 - A、B 保留 Android 数据的内置卸载：沿用现有计划摘要和 `yes`。
 - 计划要清 Android 数据或 TF 卡：`ERASE`（D3），不变。
-- C：计划写明识别出的项目名、范围和偏移、会删除的全部系统目录，以及旧配置不保留；用户还要输入一个
-  按来源区分的确认词。建议用项目名的大写（OpenF50 为 `OPENF50`），与 `yes` / `ERASE` 分开问，
-  答案模式另设一个变量。确认词和变量名由用户决定。
+- 不论来源，容器里只要有 OpenWrt 以外的系统（例如上游的 Ubuntu），就要输入 `ERASE`（7.5）。确认页列出
+  每个系统目录和它的 `NAME`、`VERSION_ID`，写明其中的个人文件和设置全部删除、不迁移，建议用户先用 SSH 自己备份。
+- C：计划写明识别出的位置、范围和偏移、会删除的全部系统目录，以及旧配置不保留；用户还要输入一个
+  第三方专用的确认词，与 `yes` / `ERASE` 分开问，答案模式另设一个变量。确认词和变量名由用户决定（未定）。
 - 每个确认只对应这一份证据指纹，不沿用之前的回答。
 
 ### 7.4 迁移执行（G9c）
@@ -402,9 +408,28 @@ U30 Air 上已实测（REFACTOR-RECONCILE、FUSION-HANDOFF）。Fusion 自己仍
 4. 启动链不还原：Fusion 安装本来就会从 Android 槽重新同步。例外是 C4 这类改过 TrustOS 的设备，样本确认之前不处理。
 5. OpenF50 锁定 Linux 的设备：提示用户先切回 Android；不由安装器改 misc 去“解锁”。
 
+### 7.5 决定（2026-12-05，用户确认）
+
+- **按容器识别，不按里面的系统。** A、B 两类和第三方都先按容器和 Linux 槽的特征判断是不是 MU300 一系的安装；
+  容器里是 OpenWrt、Ubuntu 还是两者都有，都按同一条路线处理。B5（只有 Ubuntu）因此不再拒绝。
+- **第三方走通用路线，不写逐个项目的识别器。** 位置、内容和 Linux 槽的证明见 7.1、7.2；证明成立就照上游的办法
+  清掉容器，把 userdata 扩回去，再按全新安装装 Fusion。迁移本来就是“清掉旧系统占的地方”，难的只是证明哪些字节
+  属于旧系统，所以证明不放松。
+- **删除 Ubuntu 要输入 `ERASE`。** 它可能有用户的个人文件，比 OpenWrt 的配置重要，和清 Android 数据同一级确认（D3）。
+  确认页列出容器里的每个系统。现有卸载器在 B6 会不说明就把 Ubuntu 一起删掉，这一点随迁移一起改。
+- **不保留 Ubuntu。** Fusion 的启动只认自己的 OpenWrt 根；装上 Fusion 后 Ubuntu 也启动不了，留着没有用。
+- **R3 不需要样本。** 下面四种情况说不清，R3 识别出来就拒绝并说明原因，以后有人提供样本再支持：
+  1. 启动链被第三方改过（C4：锁 BL 机型的 TrustOS 补丁）。识别方法在 G9b 定：只读比较两槽的 `trustos`、`vbmeta`，
+     无法确认差异来自原厂 OTA 时一律拒绝；
+  2. 逻辑块为 4096 字节的存储上的区域（C5）；
+  3. 根在原厂分区里，或有不止一个候选容器（C6 的 `fulldumpdb` 和三容器）；
+  4. 盘上找不到容器，而另一槽的启动分区不是原厂 Android（C8，根在内存）。
+- 仍待用户决定：第三方专用的确认词和答案变量名（7.3）；Magisk 模块是建 `remove` 标记还是直接删（7.4）。
+
 ## 8. 需要的样本（下载或采集前先问用户）
 
-每份样本都只在本机分析，不进仓库；CID、序列号、磁盘 GUID 在任何记录里都要去掉。
+R3 不需要这些样本（7.5）；只有以后要支持 C4、C5、C6、C8 时才需要。每份样本都只在本机分析，不进仓库；
+CID、序列号、磁盘 GUID 在任何记录里都要去掉。
 
 | 候选 | 需要什么 | 来源 | 大小估计 |
 | --- | --- | --- | --- |
