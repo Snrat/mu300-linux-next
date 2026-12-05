@@ -1023,6 +1023,15 @@ def build(directory, spec):
             magic = {'ext4': (1080, bytes.fromhex('53ef')), 'f2fs': (1024, bytes.fromhex('1020f5f2'))}[old['kind']]
             stream.seek(sector * SECTOR + magic[0])
             stream.write(magic[1])
+            if old.get('label'):
+                # an old ext4's label (s_volume_name), e.g. upstream's mu300root left behind (INSTALLER-MIGRATION 7.6, M2)
+                stream.seek(sector * SECTOR + 1024 + 120)
+                stream.write(old['label'].encode())
+        # upstream's unfinished making of room: its marker and token at the region's start (M3)
+        prepared = spec.get('region_prepared')
+        if prepared:
+            stream.seek(prepared['start'] * SECTOR)
+            stream.write(('MU300-PREPARED-V1 ' + prepared['token'] + chr(10)).encode())
     sysdisk = root / 'sys' / SYSFS_HOST / 'block/mmcblk0'
     write(root / 'sys' / SYSFS_HOST / 'type', 'MMC\n')
     write(root / 'sys' / SYSFS_HOST / 'cid', cid + '\n')

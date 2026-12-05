@@ -1,0 +1,45 @@
+{
+  "mode": "--uninstall",
+  "comment": "Upstream MU300's raw region at the computed start behind userdata (B1): both implementations prove it from the same reads; the Go engine also compares the slots' boot chains (D60) and names the source upstream.",
+  "device": {
+    "profile": "u30air",
+    "layout": "gap-4g",
+    "linux_boot": "upstream",
+    "region": {
+      "start": 52027392,
+      "sectors": 8384512,
+      "label": "mu300root"
+    },
+    "root_defaults": true,
+    "bootchain_synced": true,
+    "android_growth": true
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "uninstall"
+          }
+        }
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "go": {
+    "kind": "protocol"
+  }
+}

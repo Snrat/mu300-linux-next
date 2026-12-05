@@ -1,0 +1,45 @@
+{
+  "mode": "--uninstall",
+  "comment": "Upstream's installer stopped while making room: the region's first bytes are its MU300-PREPARED-V1 marker, not an ext4. The removal proves nothing else and refuses, asking to resume or abandon it with upstream's installer (INSTALLER-MIGRATION 7.6, M3).",
+  "go_only": {
+    "contract": "D62",
+    "reason": "the reference refuses a second mu300root header and does not know upstream's preparation marker"
+  },
+  "device": {
+    "profile": "u30air",
+    "layout": "gap-4g",
+    "linux_boot": "upstream",
+    "region_prepared": {
+      "start": 52027392,
+      "token": "0123456789abcdef"
+    }
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "uninstall"
+          }
+        }
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "go": {
+    "kind": "protocol"
+  }
+}

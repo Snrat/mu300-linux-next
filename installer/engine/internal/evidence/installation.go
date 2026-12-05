@@ -364,6 +364,10 @@ func (in Installation) inspect(root Root) (*txn.InstallationProof, error) {
 		proof.Label, proof.MarkerDirs = label, marked
 	}
 	if region {
+		// upstream's leftover header inside this region's filesystem (INSTALLER-MIGRATION 7.6, M2)
+		proof.LeftoverHeader = s.Int("ROOT_LEFTOVER")
+	}
+	if region {
 		header, err := read(0, 4096)
 		if err != nil {
 			return nil, err

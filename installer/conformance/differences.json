@@ -1295,5 +1295,12 @@
       "extra": "\"cmd\": \"dd if=/dev/block/by-name/boot_[ab] bs=1 skip=44 count=1536 2>/dev/null \\| tr ",
       "note": "Without a container the removal reads the other slot's boot command line: a Linux of this lineage (loglevel=5) there is refused with what to do instead (INSTALLER-MIGRATION 7.5, C6/C8); a stock boot keeps the reference's answer."
     }
+  ],
+  "plan-uninstall-upstream-region": [
+    {
+      "contract": "D60",
+      "extra": "\"cmd\": \"sha256sum /dev/block/by-name/trustos_a /dev/block/by-name/trustos_b /dev/block/by-name/vbmeta_a /dev/block/by-name/vbmeta_b\"",
+      "note": "An upstream or third-party removal compares the two slots' trustos and vbmeta, and refuses when they differ (INSTALLER-MIGRATION 7.5, C4); the reference does not look."
+    }
   ]
 }

@@ -11,7 +11,7 @@
 | [dikeckaan/mu300-linux#493](https://github.com/dikeckaan/mu300-linux/pull/493) | `8ced84850f` | 上游树已合入 | 保留排查文档、隔离复现和目标温度模块补丁。 |
 | [dikeckaan/mu300-linux#492](https://github.com/dikeckaan/mu300-linux/pull/492) | `4e8647691d` | 上游树已合入 | 只读 F50 音频／ABI 诊断工具。 |
 | [dikeckaan/mu300-linux#489](https://github.com/dikeckaan/mu300-linux/pull/489) | `89a30d2033` | 上游树已合入 | 独立测速软件包和许可文件，保留 Passwall2 的目录检查。 |
-| [dikeckaan/mu300-linux#488](https://github.com/dikeckaan/mu300-linux/pull/488) | `21efdaec44` | 三棵树已集成 | 上游修正新地址添加失败的处理，MU300 和 Pro 使用各自已有的事件监视器。 |
+| [dikeckaan/mu300-linux#488](https://github.com/dikeckaan/mu300-linux/pull/488) | `21efdaec44` | 三棵树已集成 | 上游修正新地址添加失败的处理，MU300 和 Pro 使用各自已有的事件监视器。2026-12-01 作者关闭了这个 PR，没有合并；我们保留已有的集成（2026-12-05 上游复查）。 |
 | [dikeckaan/mu300-linux#487](https://github.com/dikeckaan/mu300-linux/pull/487) | `5b0667ddc9` | 上游树已合入 | 包含与 C 源一致的已校验 ARM64 helper。两条默认构建线的共用安装器已有逐副本 CRC 校验。 |
 | [dikeckaan/mu300-linux#484](https://github.com/dikeckaan/mu300-linux/pull/484) | `da2cbb1cb5` | 上游树已合入 | 保留可选 Passwall2 extra 和桌面安装选项。 |
 | [dikeckaan/mu300-linux#476](https://github.com/dikeckaan/mu300-linux/pull/476) | `82ccd7afab` | 上游树已合入 | 原能力 APK 方案保留在上游树，维护版和 Pro 沿用当前 APK 政策。 |

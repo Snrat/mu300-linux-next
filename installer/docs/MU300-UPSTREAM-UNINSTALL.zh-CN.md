@@ -16,6 +16,17 @@
 
 这通常是文件系统标签，不是新添了一个叫 rootfs 的 GPT 分区。
 
+2026-12-05 复查（`work/upstream-review-2026-12/REPORT.zh-CN.md` 的 M4）：上游 main 停在 `833616a6`，
+最新正式版仍是 `v2026.11.02.1`。卸载器在 `56f3c1c8..833616a6` 之间只多了下面几处，上面的结论不变
+（不还原启动链、不删 Magisk 模块、要输入 `ERASE` 才把空间还给 userdata）：
+- `uninstall.sh` / `uninstall.ps1` 运行期间把 Android 的 USB 设为只用 adb（关闭 MTP），结束时设回；
+- `storage.sh` 加了续装判断：腾空间后的新区域里，旧固定偏移处可能残留旧 `mu300root` 超级块，上游按
+  计算起点、`PART_OFF`、旧固定偏移的顺序取第一个（我们的处理见 INSTALLER-MIGRATION 7.6 的 M2）；
+- 4K 逻辑块盘的 GPT 头尾（`GPT_HEAD=48`、`GPT_TAIL=40`，按 512 字节扇区计；v2026.11.01.1 起能在 UFS 上建区域，
+  我们在 R3 拒绝，见 7.6 的 G9b-3）。
+- 新的设备端脚本（`android-online-shrink.sh`、`android-usb.sh`）只用 `/dev/mu300-online-*` 和 `/data/local/tmp/mu300-*`，
+  没有新的常驻 Android 侧路径。
+
 ## 本次范围
 
 仅 `Adapter.probe(..., 'uninstall')` 启用新的裸区域发现。

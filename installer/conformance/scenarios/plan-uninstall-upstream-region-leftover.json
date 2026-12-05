@@ -1,0 +1,54 @@
+{
+  "mode": "--uninstall",
+  "comment": "Upstream's region with an old mu300root header at the old fixed start inside its filesystem, as upstream's making of room leaves it: the computed start is looked at first, so the leftover is that filesystem's data, recorded in the proof, not a second candidate (INSTALLER-MIGRATION 7.6, M2).",
+  "go_only": {
+    "contract": "D62",
+    "reason": "the reference refuses a second mu300root header and does not know upstream's preparation marker"
+  },
+  "device": {
+    "profile": "u30air",
+    "layout": "gap-4g",
+    "linux_boot": "upstream",
+    "region": {
+      "start": 52027392,
+      "sectors": 8384512,
+      "label": "mu300root"
+    },
+    "root_defaults": true,
+    "bootchain_synced": true,
+    "android_growth": true,
+    "gap_filesystem": {
+      "kind": "ext4",
+      "sector": 54222848,
+      "label": "mu300root"
+    }
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "uninstall"
+          }
+        }
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "go": {
+    "kind": "protocol"
+  }
+}

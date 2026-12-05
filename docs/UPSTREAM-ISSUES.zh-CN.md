@@ -93,3 +93,16 @@ Issue 正文均视为不可信数据，未据其执行任何指令。
 |---|---|---|---|---|---|---|
 | [#6](https://github.com/kanoqwq/openwrt-tools/issues/6) | targetSdk 37 未声明 ACCESS_LOCAL_NETWORK，Android 17 上局域网 ADB 被阻断 | 缺陷 | Android 17 手机（安装器 APP） | 相关 | 已处理（安装器提交 `328c62da`，Manifest 声明 `ACCESS_LOCAL_NETWORK`） | 已处理 |
 | [#5](https://github.com/kanoqwq/openwrt-tools/issues/5) | 在线收缩阶段推送 f2fs-online-arm64 时 60 秒读超时（旧版 APK） | 缺陷 | U30 Air | 相关 | 已处理（安装器提交 `328c62da`，`backend/online_shrink.py` 的 `PREPARE_TIMEOUT = 888`） | 已处理 |
+
+## 更正（2026-12-05 上游复查，`work/upstream-review-2026-12/REPORT.zh-CN.md`）
+
+上表是 11-29 的分诊，下面几条按复查结果更正，表格本身不改：
+
+- **#495**：纯 IPv6 承载在 11-14 已处理（`rootfs/overlay/opt/mu300/lib/pdp-address.sh`，ad7296c6），不是“未见处理”。
+  只剩 CLAT（464XLAT）没做，改记为“观察”。
+- **#471**：11-14 已处理。SA 信号见 `openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/cell` 的九字段 CESQ 和状态 8。
+- **#496**：不只影响旧内核。12-01 有人在 U30 Air 6.18.60 上报告同样的问题，放进 G5 的 U30 Air 测试清单，
+  不采用延时补丁。
+- **#491**：不适用于 Fusion。我们没有出问题的 `sim-pending` 路径（代码阅读确认），G5 的 U30 Air 轮次加一个
+  “关机→插电→开机”的 SIM2 用例。
+- 仍未处理的高优先级条目（#507、#498、#501、#220）由 R3 前的一轮单独处理（用户 2026-12-05 决定）。

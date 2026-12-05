@@ -114,6 +114,9 @@ type InstallationProof struct {
 	// Label and MarkerDirs are a third-party container's ext4 label and hidden folders.
 	Label      string   `json:"label,omitempty"`
 	MarkerDirs []string `json:"marker_dirs,omitempty"`
+	// LeftoverHeader is the sector of an old ext4 header inside an upstream region's filesystem, left by
+	// upstream's making room (INSTALLER-MIGRATION 7.6, M2); 0 for none.
+	LeftoverHeader int64 `json:"leftover_header,omitempty"`
 }
 
 // SystemProof is a system the root holds: its directory ("/" for the root itself, else "/name"), the

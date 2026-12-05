@@ -90,9 +90,14 @@ func superblock(sb []byte, labelled string) (header, bool, error) {
 	return header{sectors: blocks * (1024 << shift) / 512, label: string(label)}, true, nil
 }
 
+// PreparedMarker begins the first 4 KiB of a region upstream's installer is still making room for (its
+// resume.py MARKER; INSTALLER-MIGRATION 7.6, M3).
+const PreparedMarker = "MU300-PREPARED-V1 "
+
 // regionHeaders reads only upstream's two possible starts that lie inside unallocated ranges, and returns
-// each ext4 there (with LABELLED, only that label's).
-func regionHeaders(c *adb.Client, disk string, space *gpt.Space, labelled string) ([]header, error) {
+// each ext4 there (with LABELLED, only that label's) and each start that holds upstream's unfinished
+// preparation (PreparedMarker).
+func regionHeaders(c *adb.Client, disk string, space *gpt.Space, labelled string) ([]header, []int64, error) {
 	end := lastEnd(space)
 	starts := []int64{(end/4096 + 1) * 4096, LegacyOffset}
 	if starts[0] == starts[1] {
@@ -100,6 +105,7 @@ func regionHeaders(c *adb.Client, disk string, space *gpt.Space, labelled string
 	}
 	sort.Slice(starts, func(i, j int) bool { return starts[i] < starts[j] })
 	var found []header
+	var prepared []int64
 	for _, start := range starts {
 		inside := false
 		for _, g := range space.Gaps {
@@ -110,27 +116,31 @@ func regionHeaders(c *adb.Client, disk string, space *gpt.Space, labelled string
 		}
 		raw, err := c.Read(fmt.Sprintf("dd if=/dev/block/%s bs=512 skip=%d count=4 2>/dev/null", disk, start), -1)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if len(raw) != 2048 {
-			return nil, fault.New(fault.Recovery, "Incomplete MU300 region read / MU300 系统区域读取不完整")
+			return nil, nil, fault.New(fault.Recovery, "Incomplete MU300 region read / MU300 系统区域读取不完整")
+		}
+		if strings.HasPrefix(string(raw), PreparedMarker) {
+			prepared = append(prepared, start)
+			continue
 		}
 		h, ok, err := superblock(raw[1024:], labelled)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if ok {
 			h.start = start
 			found = append(found, h)
 		}
 	}
-	return found, nil
+	return found, prepared, nil
 }
 
 // Headers returns the (start, sectors) of each ext4 labelled exactly mu300root at upstream's two possible
 // starts inside unallocated ranges.
 func Headers(c *adb.Client, disk string, space *gpt.Space) ([][2]int64, error) {
-	found, err := regionHeaders(c, disk, space, "mu300root")
+	found, _, err := regionHeaders(c, disk, space, "mu300root")
 	if err != nil {
 		return nil, err
 	}
@@ -150,22 +160,48 @@ type Candidate struct {
 	Sectors int64
 }
 
+// Containers are what the disk holds where a container may lie (Candidates): the candidates, the region
+// starts upstream's unfinished preparation holds (Prepared), and the start of a leftover ext4 header that
+// lies inside upstream's region at the computed start (Leftover, 0 for none: INSTALLER-MIGRATION 7.6, M2).
+type Containers struct {
+	Candidates []Candidate
+	Prepared   []int64
+	Leftover   int64
+}
+
 // Candidates are the disk's containers: every ext4 at upstream's two starts inside unallocated ranges,
 // then every ext4 in a GPT entry that starts behind userdata (read through its own node). Nothing else is
-// read.
-func Candidates(c *adb.Client, disk string, space *gpt.Space) ([]Candidate, error) {
-	regions, err := regionHeaders(c, disk, space, "")
+// read. Upstream looks at the computed start first: an ext4 header at the old fixed start that lies inside
+// the mu300root filesystem found there is that filesystem's data (a leftover of upstream's making room),
+// not a second candidate. The reverse, and any other label, stays two candidates.
+func Candidates(c *adb.Client, disk string, space *gpt.Space) (Containers, error) {
+	var none Containers
+	regions, prepared, err := regionHeaders(c, disk, space, "")
 	if err != nil {
-		return nil, err
+		return none, err
 	}
-	var found []Candidate
+	computed := (lastEnd(space)/4096 + 1) * 4096
+	leftover := int64(0)
 	for _, h := range regions {
-		found = append(found, Candidate{Root: Root{Name: h.label, Start: h.start, End: h.start + h.sectors - 1,
-			Layout: Layout}, Label: h.label, Sectors: h.sectors})
+		if h.start == computed && h.label == "mu300root" && computed < LegacyOffset && LegacyOffset+4 <= computed+h.sectors {
+			for _, inner := range regions {
+				if inner.start == LegacyOffset {
+					leftover = LegacyOffset
+				}
+			}
+		}
+	}
+	found := Containers{Prepared: prepared, Leftover: leftover}
+	for _, h := range regions {
+		if h.start == leftover {
+			continue
+		}
+		found.Candidates = append(found.Candidates, Candidate{Root: Root{Name: h.label, Start: h.start,
+			End: h.start + h.sectors - 1, Layout: Layout}, Label: h.label, Sectors: h.sectors})
 	}
 	data, err := space.Partition("userdata")
 	if err != nil {
-		return nil, err
+		return none, err
 	}
 	for _, p := range space.Parts {
 		if p.Start <= data.End {
@@ -173,22 +209,22 @@ func Candidates(c *adb.Client, disk string, space *gpt.Space) ([]Candidate, erro
 		}
 		node, err := storage.PartNode(disk, p.N)
 		if err != nil {
-			return nil, err
+			return none, err
 		}
 		raw, err := c.Read(fmt.Sprintf("dd if=/dev/block/%s bs=512 skip=2 count=2 2>/dev/null", node), -1)
 		if err != nil {
-			return nil, err
+			return none, err
 		}
 		if len(raw) != 1024 {
-			return nil, fault.New(fault.Recovery, "Incomplete partition read / 分区读取不完整: %s", p.Name)
+			return none, fault.New(fault.Recovery, "Incomplete partition read / 分区读取不完整: %s", p.Name)
 		}
 		h, ok, err := superblock(raw, "")
 		if err != nil {
-			return nil, err
+			return none, err
 		}
 		if ok {
-			found = append(found, Candidate{Root: Root{N: p.N, Name: p.Name, Start: p.Start, End: p.End},
-				Label: h.label, Sectors: h.sectors})
+			found.Candidates = append(found.Candidates, Candidate{Root: Root{N: p.N, Name: p.Name, Start: p.Start,
+				End: p.End}, Label: h.label, Sectors: h.sectors})
 		}
 	}
 	return found, nil

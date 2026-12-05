@@ -312,10 +312,17 @@ func container(c *adb.Client, inventory storage.Inventory, space *gpt.Space) err
 	if err != nil {
 		return err
 	}
-	found, err := evidence.Candidates(c, disk, space)
+	all, err := evidence.Candidates(c, disk, space)
 	if err != nil {
 		return err
 	}
+	if len(all.Prepared) > 0 {
+		// upstream's installer is still making room there: nothing else is proven (INSTALLER-MIGRATION 7.6, M3)
+		return fault.New(fault.Recovery, "Upstream's installer has not finished making room for its system (MU300-PREPARED-V1 at sector %d). "+
+			"Resume it with upstream's installer, or abandon it there, then migrate / 上游安装器的腾空间还没完成（第 %d 扇区有 MU300-PREPARED-V1 标记）。"+
+			"请先用上游安装器续装，或在上游安装器里放弃，再来迁移", all.Prepared[0], all.Prepared[0])
+	}
+	found := all.Candidates
 	if len(found) > 1 {
 		var names []string
 		for _, f := range found {
@@ -340,6 +347,10 @@ func container(c *adb.Client, inventory storage.Inventory, space *gpt.Space) err
 		inventory.SetText("ROOT_LAYOUT", evidence.Layout)
 		inventory.SetInt("ROOT_START", region.Start)
 		inventory.SetInt("ROOT_SIZE", region.End-region.Start+1)
+		if all.Leftover != 0 {
+			// an old header inside this region's filesystem (M2): recorded with the proof, never a candidate
+			inventory.SetInt("ROOT_LEFTOVER", all.Leftover)
+		}
 		return nil
 	}
 	node, err := storage.PartNode(disk, f.N)
