@@ -19,7 +19,6 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/gpt"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/plan"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/removal"
@@ -174,7 +173,7 @@ func (x *expander) ready() (probe.Device, error) {
 	}
 	inventory := device.Storage
 	saved := &r.Device
-	if !same(device.CID, saved.CID) || !same(device.Slot, saved.Slot) ||
+	if device.CID != saved.CID || device.Slot != saved.Slot ||
 		inventory.String("NODE") != stringValue(saved.Storage.Value("NODE")) ||
 		inventory.Int("DISK_SIZE") != x.meta.Total || inventory.Int("START") != x.meta.UserdataStart {
 		return nil, fault.New(fault.Recovery, "Expansion device or userdata identity changed / 扩容设备、Android 槽位或 userdata 身份发生变化")
@@ -531,7 +530,7 @@ func (x *expander) reset(device probe.Device) error {
 func (x *expander) offerReset(reason string) error {
 	r := x.r
 	// an uncertain Android boot write needs restoration, never a reset
-	if plan.Truthy(r.Unsafe) {
+	if r.Unsafe {
 		return fault.New(fault.Recovery, "Restore the interrupted Android maintenance boot before changing data handling / 请先恢复中断的 Android 维护启动，再选择数据处理方式")
 	}
 	x.meta.ResetOffer = &txn.Offer{State: "awaiting", Nonce: tokenHex16(), Reason: reason}
@@ -556,7 +555,7 @@ var ext4Status = regexp.MustCompile(`(?m)^__EXPAND_EXT4_STATUS=(\d+)\s*$`)
 // returns the tool's output when it failed.
 func (x *expander) growExt4(device probe.Device, volume *omap.Map) (string, error) {
 	c := x.client()
-	if volume.Value("filesystem") != "ext4" || !same(volume.Value("uuid"), x.meta.Volume.Value("uuid")) {
+	if volume.String("filesystem") != "ext4" || volume.String("uuid") != x.meta.Volume.String("uuid") {
 		return "", fault.New(fault.Recovery, "Android ext4 identity changed / Android ext4 文件系统身份发生变化")
 	}
 	source := stringValue(volume.Value("source"))
@@ -605,7 +604,7 @@ func (x *expander) growExt4(device probe.Device, volume *omap.Map) (string, erro
 	if !blockDevice.MatchString(source) {
 		return "", fault.New(fault.Recovery, "Android ext4 source is invalid")
 	}
-	command := "set -eu; [ \"$(blockdev --getsize64 " + source + ")\" = " + fmt.Sprint(intField(volume.Value("mapped_bytes"))) + " ]; " +
+	command := "set -eu; [ \"$(blockdev --getsize64 " + source + ")\" = " + fmt.Sprint(volume.Int("mapped_bytes")) + " ]; " +
 		"chmod 755 " + remote + "/lib/ld-musl-aarch64.so.1 " + remote + "/usr/sbin/resize2fs; " +
 		remote + "/lib/ld-musl-aarch64.so.1 --library-path " + remote + "/lib:" + remote + "/usr/lib " + remote + "/usr/sbin/resize2fs " + source
 	worker := filepath.Join(x.folder, "ext4.sh")
@@ -640,13 +639,13 @@ func (x *expander) finish(device probe.Device, volume *omap.Map) error {
 	r, m := x.r, x.meta
 	decided := r.Plan
 	expected := decided.AndroidBytes
-	mapped, size := intField(volume.Value("mapped_bytes")), intField(volume.Value("filesystem_bytes"))
-	if intField(device.UserdataBytes) != expected || mapped != expected-m.MappingOverhead ||
+	mapped, size := volume.Int("mapped_bytes"), volume.Int("filesystem_bytes")
+	if device.UserdataBytes != expected || mapped != expected-m.MappingOverhead ||
 		size > mapped || mapped-size > 4<<20 {
 		return fault.New(fault.Recovery, "Android filesystem did not reach its new allocation / Android 文件系统尚未达到新的分配容量")
 	}
 	wipe := decided.Wipe == true
-	if !wipe && !same(volume.Value("uuid"), m.Volume.Value("uuid")) {
+	if !wipe && volume.String("uuid") != m.Volume.String("uuid") {
 		return fault.New(fault.Recovery, "Preserved Android data identity changed / 保留的 Android 数据身份发生变化")
 	}
 	if err := removal.VerifyDataSource(x.client(), device, stringValue(volume.Value("source"))); err != nil {
@@ -791,10 +790,10 @@ func (x *expander) run() error {
 			if err != nil {
 				return err
 			}
-			for _, k := range []string{"uuid", "source", "filesystem", "mapped_bytes"} {
-				if !same(volume.Value(k), m.Volume.Value(k)) {
-					return fault.New(fault.Recovery, "Android data identity changed since the plan / 确认后 Android 数据身份或映射发生变化")
-				}
+			if volume.String("uuid") != m.Volume.String("uuid") || volume.String("source") != m.Volume.String("source") ||
+				volume.String("filesystem") != m.Volume.String("filesystem") ||
+				volume.Int("mapped_bytes") != m.Volume.Int("mapped_bytes") {
+				return fault.New(fault.Recovery, "Android data identity changed since the plan / 确认后 Android 数据身份或映射发生变化")
 			}
 		}
 		if err := x.commitGPT(device); err != nil {
@@ -830,7 +829,7 @@ func (x *expander) run() error {
 		}
 		return x.wait()
 	}
-	if intField(device.UserdataBytes) != r.Plan.AndroidBytes {
+	if device.UserdataBytes != r.Plan.AndroidBytes {
 		return fault.New(fault.Recovery, "Android returned with a different userdata boundary / Android 重启后 userdata 边界仍与扩容计划不符")
 	}
 	growth := x.growth()
@@ -864,10 +863,10 @@ func (x *expander) run() error {
 	if err != nil {
 		return err
 	}
-	if !r.Plan.Wipe && !same(volume.Value("uuid"), m.Volume.Value("uuid")) {
+	if !r.Plan.Wipe && volume.String("uuid") != m.Volume.String("uuid") {
 		return fault.New(fault.Recovery, "Android filesystem identity changed / Android 文件系统身份发生变化")
 	}
-	if intField(volume.Value("mapped_bytes"))-intField(volume.Value("filesystem_bytes")) > 4<<20 {
+	if volume.Int("mapped_bytes")-volume.Int("filesystem_bytes") > 4<<20 {
 		switch action {
 		case "grow-android-f2fs":
 			if m.AndroidGrowth != nil {
@@ -901,7 +900,7 @@ func (x *expander) run() error {
 			if volume, err = removal.Volume(x.client(), device, true); err != nil {
 				return err
 			}
-			if intField(volume.Value("mapped_bytes"))-intField(volume.Value("filesystem_bytes")) > 4<<20 {
+			if volume.Int("mapped_bytes")-volume.Int("filesystem_bytes") > 4<<20 {
 				if failure == "" {
 					failure = "Online ext4 growth did not reach the target / 在线 ext4 扩容未达到目标容量"
 				}

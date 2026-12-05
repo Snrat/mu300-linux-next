@@ -3,14 +3,13 @@ package service
 import (
 	"bytes"
 	"regexp"
-	"strconv"
 	"strings"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/boot"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/decimal"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/plan"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/txn"
@@ -62,9 +61,9 @@ func bootCheck(client *adb.Client, id txn.Package, device probe.Device, force bo
 	if err != nil {
 		return nil, err
 	}
-	size, err := strconv.ParseInt(pystr.Strip(out), 10, 64)
+	size, err := decimal.Int(out)
 	if err != nil {
-		return nil, fault.New(fault.Invalid, "invalid literal for int() with base 10: %s", pystr.Repr(pystr.Strip(out)))
+		return nil, err
 	}
 	if size != 64<<20 {
 		return nil, fault.New(fault.Invalid, "Unsupported boot partition size / 启动分区大小不受支持")
@@ -128,11 +127,11 @@ func bootCheck(client *adb.Client, id txn.Package, device probe.Device, force bo
 	if reason == "" {
 		strip := func(b []byte) string { return string(bytes.Trim(b, " \t\n\r\v\f")) }
 		mode, root := strip(files["etc/mu300-desktop-root-mode"]), strip(files["etc/mu300-root-target"])
-		healthy := (mode == "part" || mode == "install-part") && plan.Truthy(device.Existing) &&
+		healthy := (mode == "part" || mode == "install-part") && device.Existing &&
 			bytes.Contains(init, []byte("/etc/mu300-desktop-storage.sh")) ||
 			(mode == "legacy" || mode == "data-image") && len(init) > 0 ||
 			root == "auto" && bytes.Contains(init, []byte("ROOT_OFFSET=")) ||
-			(mode == "sd" || root == "sd") && plan.Truthy(device.TF)
+			(mode == "sd" || root == "sd") && device.TF != ""
 		if !healthy {
 			reason = "Installed boot does not match the available system disk / 当前启动镜像与现有系统盘布局不匹配"
 		}

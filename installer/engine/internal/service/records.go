@@ -282,7 +282,7 @@ func (s *Service) export(params map[string]any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if plan.Truthy(r.Unsafe) {
+	if r.Unsafe {
 		return nil, fault.New(fault.Invalid, "Wait for the current write before exporting recovery backups / 请等待当前写入结束后再导出恢复备份")
 	}
 	raw, present := params["path"]
@@ -387,7 +387,7 @@ func (s *Service) writeExport(output io.Writer, r *txn.Record, directory string)
 	if err != nil {
 		return err
 	}
-	changed := plan.Truthy(current.Unsafe)
+	changed := current.Unsafe
 	now, then := current.Map(), r.Map()
 	for _, key := range exportKeys {
 		a, _ := json.Marshal(now[key])
@@ -446,7 +446,7 @@ func (s *Service) adbConnect(params map[string]any) (any, error) {
 			r = e.ctx.Record
 		}
 		switch {
-		case plan.Truthy(r.Unsafe), r.Status != "waiting_user" && r.Status != "waiting_device":
+		case r.Unsafe, r.Status != "waiting_user" && r.Status != "waiting_device":
 			return nil, fault.New(fault.Invalid, "Pause before changing ADB connections / 请先暂停任务，再更改 ADB 连接")
 		}
 		switch r.Stage {

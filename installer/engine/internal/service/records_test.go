@@ -69,7 +69,8 @@ func TestImportRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	real := resolveLoose(target)
-	if restored["data_directory"] != real || mapOf(restored["prepared"])["token"] != "t" || intValue(restored["revision"]) != 5 {
+	if prepared, _ := restored["prepared"].(map[string]any); restored["data_directory"] != real || prepared["token"] != "t" ||
+		restored["revision"] != int64(5) {
 		t.Errorf("record: %v", restored)
 	}
 	if copied, _ := os.ReadFile(filepath.Join(target, "backup.bin")); string(copied) != "image" {

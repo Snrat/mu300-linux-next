@@ -1,14 +1,12 @@
 package service
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
-	"reflect"
 	"regexp"
 	"sort"
 	"strings"
@@ -108,14 +106,6 @@ var hostPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$`)
 
 func record(ctx *txn.Context) *txn.Record { return ctx.Record }
 
-func mapOf(v any) map[string]any {
-	m, _ := v.(map[string]any)
-	if m == nil {
-		return map[string]any{}
-	}
-	return m
-}
-
 func (s *Service) dispatchRun(command string, params map[string]any) (any, bool, error) {
 	e := &s.run
 	switch command {
@@ -149,7 +139,7 @@ func (s *Service) dispatchRun(command string, params map[string]any) (any, bool,
 	case "verify_openwrt":
 		ctx := e.ctx
 		status := record(ctxOrEmpty(ctx)).Status
-		if ctx == nil || !e.alive() || params["transaction"] != ctx.Record.ID || plan.Truthy(ctx.Record.Unsafe) ||
+		if ctx == nil || !e.alive() || params["transaction"] != ctx.Record.ID || ctx.Record.Unsafe ||
 			ctx.Record.Stage != "openwrt_boot" || status != "waiting_user" && status != "waiting_device" {
 			return nil, true, fault.New(fault.Invalid, "OpenWrt verification is unavailable at this stage / 当前阶段不能确认 OpenWrt 启动")
 		}
@@ -193,10 +183,10 @@ func ctxOrEmpty(ctx *txn.Context) *txn.Context {
 func canRebootDevice(r *txn.Record) bool {
 	method := r.Choices.Method
 	status := r.Status
-	return !plan.Truthy(r.Unsafe) && !plan.Truthy(r.CancelRequested) && r.Stage == "openwrt_boot" &&
+	return !r.Unsafe && !r.CancelRequested && r.Stage == "openwrt_boot" &&
 		(status == "waiting_user" || status == "waiting_device") &&
 		(method == "tf" || method == "part" || method == "reinstall" || method == "image" || method == "boot") &&
-		mapOf(r.Details)["reboot_manually"] == true
+		r.Details["reboot_manually"] == true
 }
 
 // requireApproval is model_compat.require_approval: a model mismatch needs the saved approval for this
@@ -263,8 +253,10 @@ func (s *Service) startRun(command string, params map[string]any) (any, error) {
 		return nil, fault.New(fault.Invalid, "This plan has not been confirmed / 此计划尚未确认")
 	}
 	// an explicit choice of another connection to the same device while a removal or expansion is paused
-	if serial := params["serial"]; command != "start" && (method == "uninstall" || method == "expand") &&
-		plan.Truthy(serial) && serial != r.Device.Serial {
+	// (a serial that is not text is refused)
+	if raw := params["serial"]; command != "start" && (method == "uninstall" || method == "expand") && raw != nil &&
+		raw != "" && raw != r.Device.Serial {
+		serial, _ := raw.(string)
 		if err := s.rebindMaintenance(r, serial, *current); err != nil {
 			return nil, err
 		}
@@ -329,13 +321,6 @@ func compatible(old, current txn.Package) error {
 		return fault.New(fault.Invalid, "%s", "Incompatible package / 安装包不兼容: "+strings.Join(reasons, "; "))
 	}
 	return nil
-}
-
-func normalize(v any) any {
-	if n, ok := v.(json.Number); ok {
-		return n.String()
-	}
-	return v
 }
 
 // execute is service.run for the MU300 family: under the device locks, continue a committed
@@ -497,34 +482,6 @@ func (s *Service) execute(ctx *txn.Context) {
 	ctx.Stage(stage, "failed", nil)
 }
 
-// sameJSON is Python's == between a value the engine made and one read back from a record: both as JSON,
-// objects by their keys, numbers by their text.
-func sameJSON(a, b any) bool {
-	decode := func(v any) (any, bool) {
-		text, err := json.Marshal(v)
-		if err != nil {
-			return nil, false
-		}
-		d := json.NewDecoder(bytes.NewReader(text))
-		d.UseNumber()
-		var out any
-		return out, d.Decode(&out) == nil
-	}
-	x, okA := decode(a)
-	y, okB := decode(b)
-	return okA && okB && reflect.DeepEqual(x, y)
-}
-
-func jsonValue(v any) any {
-	switch t := v.(type) {
-	case int64:
-		return json.Number(fmt.Sprint(t))
-	case int:
-		return json.Number(fmt.Sprint(t))
-	}
-	return v
-}
-
 // committed is adapter.installation_committed for the MU300 family: final verified effects mean the
 // next restart only verifies, it never replays the installation.
 func committed(r *txn.Record) bool {
@@ -630,7 +587,7 @@ func (s *Service) prepareTransport(ctx *txn.Context, device probe.Device) error 
 	serial := device.Serial
 	bootID := device.BootID
 	key := serial + "\x00" + bootID
-	if e.usbPrepared[key] || plan.Truthy(r.Unsafe) {
+	if e.usbPrepared[key] || r.Unsafe {
 		return nil
 	}
 	switch r.Stage {
@@ -678,7 +635,7 @@ func (s *Service) waitAndroid(ctx *txn.Context, requireNewBoot bool) (probe.Devi
 				if device.CID != saved.CID || device.Profile != saved.Profile || device.Slot != saved.Slot {
 					return nil, fault.New(fault.Recovery, "Device identity or Android slot changed since plan / 设备或 Android 槽位与计划不一致")
 				}
-				if requireNewBoot && plan.Truthy(r.Plan.TwoStage) && plan.Truthy(saved.BootID) &&
+				if requireNewBoot && r.Plan.TwoStage && saved.BootID != "" &&
 					device.BootID == saved.BootID {
 					if err := ctx.Stage("android_boot", "waiting_device", nil); err != nil {
 						return nil, err
@@ -945,9 +902,9 @@ func (s *Service) verifyOnce(ctx *txn.Context, host, password string) (bool, err
 	if method == "part" || method == "reinstall" {
 		grow = decided.Grow
 	}
-	allocated := planInt(decided.OpenWrtBytes)
+	allocated := decided.OpenWrtBytes
 	expected := int64(0)
-	if plan.Truthy(grow) {
+	if grow {
 		expected = allocated
 	}
 	capacity, err := plan.Ext4Capacity(raw, 0)
@@ -992,15 +949,4 @@ func (s *Service) verifyOnce(ctx *txn.Context, host, password string) (bool, err
 	ctx.Reveal = key
 	defer func() { ctx.Reveal = "" }()
 	return true, ctx.Stage("complete", "completed", nil)
-}
-
-func planInt(v any) int64 {
-	switch t := v.(type) {
-	case json.Number:
-		n, _ := t.Int64()
-		return n
-	case int64:
-		return t
-	}
-	return 0
 }

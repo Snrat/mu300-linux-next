@@ -7,14 +7,13 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"math"
 	"regexp"
-	"strconv"
 	"strings"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/decimal"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
@@ -36,48 +35,9 @@ func known(method string) bool {
 	return false
 }
 
-// Truthy is Python's bool() of a JSON value.
-func Truthy(v any) bool {
-	switch t := v.(type) {
-	case nil:
-		return false
-	case bool:
-		return t
-	case string:
-		return t != ""
-	case json.Number:
-		f, err := t.Float64()
-		return err != nil || f != 0
-	case float64:
-		return t != 0
-	case int64:
-		return t != 0
-	case int:
-		return t != 0
-	case []any:
-		return len(t) > 0
-	case map[string]any:
-		return len(t) > 0
-	}
-	return true
-}
-
 // SizeBytes is math.ceil(size*1024/4)*4*(1 << 20).
 func SizeBytes(size float64) int64 {
 	return int64(math.Ceil(size*1024/4)) * 4 * (1 << 20)
-}
-
-func intValue(v any) int64 {
-	switch t := v.(type) {
-	case int64:
-		return t
-	case int:
-		return int64(t)
-	case json.Number:
-		n, _ := t.Int64()
-		return n
-	}
-	return 0
 }
 
 // Ext4Capacity is service.verify_ext4_capacity: the size of the ext4 filesystem whose superblock is
@@ -109,14 +69,6 @@ func Ext4Capacity(superblock []byte, expected int64) (int64, error) {
 
 var mappingSource = regexp.MustCompile(`^/dev/(?:block/)?(?:mmcblk\d+p\d+|sd[a-z]+[1-9][0-9]*|dm-\d+)$`)
 
-func parseInt(text string) (int64, error) {
-	n, err := strconv.ParseInt(pystr.Strip(text), 10, 64)
-	if err != nil {
-		return 0, fault.New(fault.Invalid, "invalid literal for int() with base 10: %s", pystr.Repr(pystr.Strip(text)))
-	}
-	return n, nil
-}
-
 // AndroidVolume is uninstall.android_volume: the filesystem Android mounts on /data and its mapping.
 func AndroidVolume(c *adb.Client, device probe.Device, allowSmall bool) (*omap.Map, error) {
 	inventory := device.Storage
@@ -133,7 +85,7 @@ func AndroidVolume(c *adb.Client, device probe.Device, allowSmall bool) (*omap.M
 	if err != nil {
 		return nil, err
 	}
-	sectors, err := parseInt(out)
+	sectors, err := decimal.Int(out)
 	if err != nil {
 		return nil, err
 	}
@@ -162,7 +114,7 @@ func AndroidVolume(c *adb.Client, device probe.Device, allowSmall bool) (*omap.M
 	default:
 		return nil, fault.New(fault.Recovery, "Android data is not a readable ext4/F2FS filesystem / 无法读取 Android data 的 ext4/F2FS 文件系统")
 	}
-	userdata := intValue(device.UserdataBytes)
+	userdata := device.UserdataBytes
 	if !(0 < size && size <= mapped && mapped <= userdata) || !allowSmall && mapped-size > 4<<20 {
 		return nil, fault.New(fault.Recovery, "Android filesystem/mapping capacity differs / Android 文件系统或映射容量不符: "+
 			"filesystem=%d, mapped=%d, userdata=%d bytes", size, mapped, userdata)
@@ -304,27 +256,21 @@ func Allocation(device probe.Device, requested int64) (*omap.Map, error) {
 		return nil, fault.New(fault.Invalid, "Online resize is unavailable")
 	}
 	inventory := device.Storage
-	size := inventory.Int("SIZE")
-	sectors := floorDiv(size-floorDiv(requested, 512), 2048) * 2048
-	section := intValue(info.Value("section_blocks"))
-	budget := floorDiv(sectors*512, 4096)
-	old := intValue(info.Value("blocks"))
-	blocks := old - floorDiv(old-budget+section-1, section)*section
-	used := intValue(device.UserdataBytes) - intValue(device.FreeBytes)
-	if sectors*512 < 2*gib || blocks >= old || blocks*4096 <= used+2*gib {
-		return nil, fault.New(fault.Invalid, "Insufficient free space for preserving Android / 保留 Android 数据的缩容空间不足")
+	insufficient := fault.New(fault.Invalid, "Insufficient free space for preserving Android / 保留 Android 数据的缩容空间不足")
+	// userdata's new size in whole MiB; Android keeps at least 2 GiB, and its filesystem must shrink
+	sectors := (inventory.Int("SIZE") - requested/512) / 2048 * 2048
+	budget := sectors * 512 / 4096
+	old, section := info.Int("blocks"), info.Int("section_blocks")
+	if sectors*512 < 2*gib || budget >= old || section <= 0 {
+		return nil, insufficient
+	}
+	// the filesystem shrinks by whole sections, enough to fit the budget
+	blocks := old - (old-budget+section-1)/section*section
+	if blocks*4096 <= device.UserdataBytes-device.FreeBytes+2*gib {
+		return nil, insufficient
 	}
 	return omap.Of("new_sectors", sectors, "target_blocks", blocks, "gap_start", inventory.Int("START")+sectors,
 		"android_bytes", sectors*512), nil
-}
-
-// floorDiv is Python's //.
-func floorDiv(a, b int64) int64 {
-	q := a / b
-	if (a%b != 0) && ((a < 0) != (b < 0)) {
-		q--
-	}
-	return q
 }
 
 // NeedsOnlineInspection is the dispatcher's condition for reading the online eligibility before
@@ -372,7 +318,7 @@ func Install(device probe.Device, choices txn.Choices) (*txn.Plan, error) {
 	if method == "part" || method == "reinstall" {
 		grow = choices.Grows()
 	}
-	userdata := intValue(device.UserdataBytes)
+	userdata := device.UserdataBytes
 	plan := &txn.Plan{Method: method, OpenWrtBytes: sizeBytes, AndroidBytes: userdata, Grow: grow, DataImpact: method}
 	inventory := device.Storage
 	switch method {
@@ -419,13 +365,13 @@ func Install(device probe.Device, choices txn.Choices) (*txn.Plan, error) {
 		if online == nil {
 			online = omap.New()
 		}
-		reason := online.Value("reason")
-		available := Truthy(online.Value("available"))
+		reason := online.String("reason")
+		available := online.Value("available") == true
 		if available && !choices.Wipe && choices.ShrinkStrategy != "format" {
 			geometry, err := Allocation(device, sizeBytes)
 			if err == nil {
-				plan.NewSectors, plan.TargetBlocks = intValue(geometry.Value("new_sectors")), intValue(geometry.Value("target_blocks"))
-				plan.GapStart, plan.AndroidBytes = txn.Ref(intValue(geometry.Value("gap_start"))), intValue(geometry.Value("android_bytes"))
+				plan.NewSectors, plan.TargetBlocks = geometry.Int("new_sectors"), geometry.Int("target_blocks")
+				plan.GapStart, plan.AndroidBytes = txn.Ref(geometry.Int("gap_start")), geometry.Int("android_bytes")
 				plan.ShrinkStrategy, plan.Target, plan.TwoStage = "online-f2fs", "Android online F2FS shrink", true
 				return plan, nil
 			}
@@ -434,16 +380,14 @@ func Install(device probe.Device, choices txn.Choices) (*txn.Plan, error) {
 			}
 			reason = err.Error()
 		}
-		wipe := device.Encrypted == true || choices.Wipe || available && Truthy(reason)
+		wipe := device.Encrypted || choices.Wipe || available && reason != ""
 		android := userdata - sizeBytes
-		used := userdata - intValue(device.FreeBytes)
+		used := userdata - device.FreeBytes
 		if android < 2*gib || !wipe && android < used+2*gib {
 			return nil, fault.New(fault.Invalid, "Insufficient Android retained space / Android 保留空间不足")
 		}
 		plan.Wipe, plan.TwoStage, plan.AndroidBytes, plan.Target, plan.Offline = wipe, wipe, android, "userdata shrink", txn.Ref(true)
-		if Truthy(reason) {
-			plan.OnlineUnavailable = fmt.Sprint(reason)
-		}
+		plan.OnlineUnavailable = reason
 	}
 	return plan, nil
 }

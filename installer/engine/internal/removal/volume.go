@@ -16,6 +16,7 @@ import (
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/boot"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/decimal"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/gpt"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
@@ -97,9 +98,9 @@ func Volume(c *adb.Client, device probe.Device, allowSmall bool) (*omap.Map, err
 	if err != nil {
 		return nil, err
 	}
-	sectors, err := strconv.ParseInt(pystr.Strip(out), 10, 64)
+	sectors, err := decimal.Int(out)
 	if err != nil {
-		return nil, fault.New(fault.Invalid, "invalid literal for int() with base 10: %s", pystr.Repr(pystr.Strip(out)))
+		return nil, err
 	}
 	mapped := sectors * 512
 	raw, err := c.Read("dd if="+source+" bs=1024 skip=1 count=1 2>/dev/null", -1)
@@ -125,7 +126,7 @@ func Volume(c *adb.Client, device probe.Device, allowSmall bool) (*omap.Map, err
 	default:
 		return nil, fault.New(fault.Recovery, "Android data is not a readable ext4/F2FS filesystem / 无法读取 Android data 的 ext4/F2FS 文件系统")
 	}
-	userdata := intOf(device.UserdataBytes)
+	userdata := device.UserdataBytes
 	if !(0 < size && size <= mapped && mapped <= userdata) || !allowSmall && mapped-size > 4<<20 {
 		return nil, fault.New(fault.Recovery, "Android filesystem/mapping capacity differs / Android 文件系统或映射容量不符: filesystem=%d, mapped=%d, userdata=%d bytes",
 			size, mapped, userdata)
@@ -136,17 +137,6 @@ func Volume(c *adb.Client, device probe.Device, allowSmall bool) (*omap.Map, err
 	}
 	return omap.Of("source", source, "mapped_bytes", mapped, "filesystem_bytes", size, "filesystem", kind,
 		"uuid", hex.EncodeToString(raw[at:at+16]), "mapping_overhead", userdata-mapped), nil
-}
-
-func intOf(v any) int64 {
-	n, _ := pyjson.Int(v)
-	switch t := v.(type) {
-	case int:
-		return int64(t)
-	case int64:
-		return t
-	}
-	return n
 }
 
 var (
@@ -166,7 +156,7 @@ func Eligible(device probe.Device, volume *omap.Map) error {
 		device.EncryptionType == "file" || device.EncryptionType == "block" {
 		return fault.New(fault.Invalid, "Android data is encrypted or its encryption state is unconfirmed / Android data 已加密或无法确认加密状态")
 	}
-	if path.Base(text(volume, "source")) != storageNode(device) || intOf(volume.Value("mapping_overhead")) != 0 {
+	if path.Base(text(volume, "source")) != storageNode(device) || volume.Int("mapping_overhead") != 0 {
 		return fault.New(fault.Invalid, "Android data uses a mapping; direct userdata growth is unproven / Android data 存在映射，无法确认可直接扩容 userdata")
 	}
 	fs, uuid := text(volume, "filesystem"), text(volume, "uuid")
@@ -182,7 +172,7 @@ func AndroidShape(device probe.Device, volume *omap.Map) error {
 	uuid := text(volume, "uuid")
 	if device.Encrypted != true || device.EncryptionState != "encrypted" ||
 		device.EncryptionType != "file" || text(volume, "filesystem") != "f2fs" ||
-		intOf(volume.Value("mapping_overhead")) != 0 || intOf(volume.Value("mapped_bytes")) != intOf(device.UserdataBytes) ||
+		volume.Int("mapping_overhead") != 0 || volume.Int("mapped_bytes") != device.UserdataBytes ||
 		!dmNode.MatchString(text(volume, "source")) || !uuidText.MatchString(uuid) || uuid == strings.Repeat("0", 32) {
 		return fault.New(fault.Invalid, "Encrypted preservation requires FBE F2FS with a complete userdata mapping / 加密保数据扩容要求 FBE F2FS 且解密映射完整覆盖 userdata")
 	}
@@ -194,7 +184,7 @@ func RawAndroidShape(device probe.Device, volume *omap.Map) error {
 	expected := "/dev/block/" + storageNode(device)
 	source, uuid := text(volume, "source"), text(volume, "uuid")
 	if device.EncryptionType == "block" || text(volume, "filesystem") != "f2fs" ||
-		intOf(volume.Value("mapping_overhead")) != 0 || intOf(volume.Value("mapped_bytes")) != intOf(device.UserdataBytes) ||
+		volume.Int("mapping_overhead") != 0 || volume.Int("mapped_bytes") != device.UserdataBytes ||
 		source != expected && source != strings.Replace(expected, "/block/", "/", 1) || !uuidText.MatchString(uuid) ||
 		uuid == strings.Repeat("0", 32) {
 		return fault.New(fault.Invalid, "Raw F2FS growth requires the verified userdata mapping / 原始 F2FS 扩容需确认 userdata 映射一致；可包含文件级加密，但不猜测块级加密布局")
@@ -222,7 +212,7 @@ func AndroidEligible(device probe.Device, volume *omap.Map) error {
 		return fault.New(fault.Invalid, "Unknown Android growth mapping")
 	}
 	manager := text(proof, "manager")
-	if intOf(proof.Value("version")) != 1 || proof.Value("version") == nil || text(proof, "slave") != storageNode(device) ||
+	if proof.Int("version") != 1 || text(proof, "slave") != storageNode(device) ||
 		manager != "/system/lib64/libfs_mgr.so" && manager != "/system/bin/vold" ||
 		!sha256Re.MatchString(text(proof, "manager_sha256")) || !sha256Re.MatchString(text(proof, "resizer_sha256")) {
 		return fault.New(fault.Invalid, "Stock Android pre-mount resize evidence is missing / 缺少原厂 Android 挂载前扩容证据")

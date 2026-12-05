@@ -11,10 +11,10 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"strconv"
 	"strings"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/boot"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/decimal"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyjson"
@@ -94,34 +94,6 @@ func fileSHA(path string) (string, []byte, error) {
 func bytesSHA(data []byte) string {
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
-}
-
-func pyInt(text string) (int64, error) {
-	n, err := strconv.ParseInt(pystr.Strip(text), 10, 64)
-	if err != nil {
-		return 0, fault.New(fault.Invalid, "invalid literal for int() with base 10: %s", pystr.Repr(pystr.Strip(text)))
-	}
-	return n, nil
-}
-
-// truthy is Python's truth value of a decoded JSON value.
-func truthy(v any) bool {
-	switch t := v.(type) {
-	case nil:
-		return false
-	case bool:
-		return t
-	case string:
-		return t != ""
-	case *omap.Map:
-		return t.Len() > 0
-	case []any:
-		return len(t) > 0
-	}
-	if n, ok := pyjson.Int(v); ok {
-		return n != 0
-	}
-	return true
 }
 
 // LoadOrdered reads a JSON object file keeping its keys' order (nil when the file is absent).
@@ -229,9 +201,9 @@ func (a *Android) NativeFlash(destination string, canonical, bc []byte, o Native
 		return fault.New(fault.Invalid, "Native boot backup belongs to another device or Android slot")
 	}
 	canonicalSHA := bytesSHA(canonical)
-	if worker := record.Value("worker"); truthy(worker) && !truthy(record.Value("committed")) {
-		text, _ := worker.(string)
-		busy, err := NativeWorkerActive(func(command string) (string, error) { return a.Shell(command, true) }, a.BB, text)
+	committed := record.Value("committed") == true
+	if worker := record.String("worker"); worker != "" && !committed {
+		busy, err := NativeWorkerActive(func(command string) (string, error) { return a.Shell(command, true) }, a.BB, worker)
 		if err != nil {
 			return err
 		}
@@ -239,7 +211,7 @@ func (a *Android) NativeFlash(destination string, canonical, bc []byte, o Native
 			return fault.New(fault.Invalid, "Native boot write is still running / 原生启动写入仍在运行，请稍后重新检查")
 		}
 	}
-	pending := truthy(record.Value("write_started")) && !truthy(record.Value("committed"))
+	pending := record.Value("write_started") == true && !committed
 	retrying := pending && (record.Value("canonical_sha256") == canonicalSHA || o.DryRun)
 	files, ok := record.Value("files").(*omap.Map)
 	if !ok {
@@ -264,7 +236,7 @@ func (a *Android) NativeFlash(destination string, canonical, bc []byte, o Native
 			if err != nil {
 				return err
 			}
-			size, err := pyInt(out)
+			size, err := decimal.Int(out)
 			if err != nil {
 				return err
 			}
@@ -460,7 +432,7 @@ var nativeBackupName = regexp.MustCompile(`^(?:boot|vendor_boot|init_boot|dtbo)_
 // receipt's own checksum stale).
 func NativeReceipt(destination, serial, slot, canonical string) (*omap.Map, error) {
 	record, err := loadOrdered(filepath.Join(destination, "native-before.json"))
-	if err != nil || record == nil || !truthy(record.Value("write_started")) {
+	if err != nil || record == nil || record.Value("write_started") != true {
 		return nil, err
 	}
 	checks, err := loadOrdered(filepath.Join(destination, "checksums.json"))

@@ -5,9 +5,9 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
-	"strconv"
 	"time"
 
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/decimal"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 )
@@ -72,8 +72,8 @@ func (b *Backup) Partition(name, destination string) error {
 		if err != nil {
 			return err
 		}
-		if total, err = strconv.ParseInt(pystr.Strip(out), 10, 64); err != nil {
-			return fault.New(fault.Invalid, "invalid literal for int() with base 10: %s", pystr.Repr(pystr.Strip(out)))
+		if total, err = decimal.Int(out); err != nil {
+			return err
 		}
 	}
 	if total <= 0 {

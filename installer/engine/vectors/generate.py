@@ -769,11 +769,15 @@ def check_boot():
 STORAGE_VECTORS = TOP / 'installer/engine/internal/storage/testdata/vectors.json'
 
 
+# Python's own int() message, which the Go engine does not copy (contract D41): compared as an error only
+PYTHON_INT = 'invalid literal for int() with base 10'
+
+
 def value_outcome(fn):
     try:
         return {'value': fn()}
     except Exception as error:  # noqa: BLE001 - the vector records what Python does, whatever it raises
-        return {'error': str(error), 'exact': type(error) is ValueError}
+        return {'error': str(error), 'exact': type(error) is ValueError and not str(error).startswith(PYTHON_INT)}
 
 
 def inventory_text(**values):

@@ -4,11 +4,11 @@ import (
 	"bytes"
 	"encoding/binary"
 	"regexp"
-	"strconv"
 	"strings"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/boot"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/decimal"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/evidence"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/gpt"
@@ -97,9 +97,9 @@ func AndroidF2FSProof(c *adb.Client, device probe.Device, volume *omap.Map) (*om
 	if err != nil {
 		return nil, err
 	}
-	size, err := strconv.ParseInt(pystr.Strip(out), 10, 64)
+	size, err := decimal.Int(out)
 	if err != nil {
-		return nil, fault.New(fault.Invalid, "invalid literal for int() with base 10: %s", pystr.Repr(pystr.Strip(out)))
+		return nil, err
 	}
 	header, err := c.Read("dd if="+path+" bs=4096 count=1 2>/dev/null", -1)
 	if err != nil {
@@ -167,7 +167,7 @@ func PrepareExpand(r Request) (*Plan, error) {
 	if err != nil {
 		return nil, err
 	}
-	userdata := intOf(device.UserdataBytes)
+	userdata := device.UserdataBytes
 	if data.Start != inventory.Int("START") || (data.End-data.Start+1)*512 != userdata {
 		return nil, fault.New(fault.Recovery, "Kernel userdata boundary differs from GPT; reboot Android / 内核 userdata 边界与 GPT 不一致，请先重启 Android")
 	}
@@ -210,9 +210,9 @@ func PrepareExpand(r Request) (*Plan, error) {
 	if err != nil {
 		return nil, err
 	}
-	mapped, err := strconv.ParseInt(pystr.Strip(out), 10, 64)
+	mapped, err := decimal.Int(out)
 	if err != nil {
-		return nil, fault.New(fault.Invalid, "invalid literal for int() with base 10: %s", pystr.Repr(pystr.Strip(out)))
+		return nil, err
 	}
 	if !(0 < mapped && mapped <= userdata) {
 		return nil, fault.New(fault.Recovery, "Android /data mapping exceeds userdata / Android /data 映射超出 userdata")
@@ -239,7 +239,7 @@ func PrepareExpand(r Request) (*Plan, error) {
 		case "ext4":
 			// resize2fs delegates mounted growth to ext4's online ioctl, after Android restarts with the
 			// enlarged mapping
-			if intOf(volume.Value("mapped_bytes")) != userdata || text(volume, "uuid") == "" {
+			if volume.Int("mapped_bytes") != userdata || text(volume, "uuid") == "" {
 				return fault.New(fault.Invalid, "Ext4 mapping does not cover userdata / ext4 映射未完整覆盖 userdata")
 			}
 			found, err := GrowthTools(r.Package.Path, "ext4")

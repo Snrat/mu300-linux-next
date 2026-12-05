@@ -12,13 +12,12 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/boot"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/decimal"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/evidence"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/gpt"
@@ -74,8 +73,6 @@ func (s *Service) newUninstaller(ctx *txn.Context) (*uninstaller, error) {
 	return u, u.validateSnapshots()
 }
 
-func intField(v any) int64 { return planInt(v) }
-
 // validateSnapshots: an imported journal must prove the same limited edits, not just its hashes.
 func (u *uninstaller) validateSnapshots() error {
 	r, meta := u.r, u.meta
@@ -93,7 +90,7 @@ func (u *uninstaller) validateSnapshots() error {
 	if adapter != "mu300" {
 		return fault.New(fault.Recovery, "The Go engine continues MU300 removal records only / Go 引擎只继续 MU300 卸载记录")
 	}
-	total := intField(inventory.Value("DISK_SIZE"))
+	total := inventory.Int("DISK_SIZE")
 	before := [2][]byte{u.files["before-first"], u.files["before-last"]}
 	after := [2][]byte{u.files["after-first"], u.files["after-last"]}
 	const name = "mu300root"
@@ -141,8 +138,8 @@ func (u *uninstaller) validateSnapshots() error {
 	if region {
 		header, _ := proof.Value("region_header_sha256").(string)
 		_, upstream := proof.Get("upstream_os")
-		if !hexDigest.MatchString(header) || !upstream || intField(inventory.Value("ROOT_START")) != root.Start ||
-			intField(inventory.Value("ROOT_SIZE")) != meta.RootSize {
+		if !hexDigest.MatchString(header) || !upstream || inventory.Int("ROOT_START") != root.Start ||
+			inventory.Int("ROOT_SIZE") != meta.RootSize {
 			return fault.New(fault.Recovery, "Upstream region evidence differs / 上游区域身份与记录不符")
 		}
 	}
@@ -164,7 +161,7 @@ func (u *uninstaller) validateSnapshots() error {
 	if !expands {
 		released = rootBytes
 	}
-	if decided.LayoutSource != "device" || intField(proof.Value("version")) != 1 || !valid ||
+	if decided.LayoutSource != "device" || proof.Int("version") != 1 || !valid ||
 		decided.ReleasedUnallocatedBytes == nil || *decided.ReleasedUnallocatedBytes != released {
 		return fault.New(fault.Recovery, "Device installation evidence is incomplete / 设备端安装证据不完整")
 	}
@@ -229,12 +226,12 @@ func (u *uninstaller) validateSnapshots() error {
 	for k, v := range expected {
 		sameNodes = sameNodes && nodes[k] == v
 	}
-	size := intField(inventory.Value("SIZE"))
+	size := inventory.Int("SIZE")
 	if !bytes.Equal(calculated[0], after[0]) || !bytes.Equal(calculated[1], after[1]) || meta.Total != total ||
 		meta.Front != space.Front || meta.Tail != space.Tail || !sameNodes ||
 		meta.RootStart != root.Start || meta.RootSize != root.End-root.Start+1 ||
-		node != expected["userdata"] || intField(inventory.Value("START")) != data.Start || size != data.End-data.Start+1 ||
-		intField(r.Device.UserdataBytes) != size*512 || txn.Deref(decided.PreviousAndroidBytes) != size*512 ||
+		node != expected["userdata"] || inventory.Int("START") != data.Start || size != data.End-data.Start+1 ||
+		r.Device.UserdataBytes != size*512 || txn.Deref(decided.PreviousAndroidBytes) != size*512 ||
 		decided.Target != expected[name] || decided.Wipe != wipe ||
 		decided.AndroidBytes != (prior.End-prior.Start+1)*512 || decided.ReclaimedBytes == nil ||
 		*decided.ReclaimedBytes != decided.AndroidBytes-size*512 || decided.OpenWrtBytes != rootBytes {
@@ -244,21 +241,6 @@ func (u *uninstaller) validateSnapshots() error {
 		return fault.New(fault.Recovery, "Raw-region display/plan differs / 裸区域显示信息与卸载计划不符")
 	}
 	return nil
-}
-
-// toOrdered is a record's JSON object as an ordered map (keys sorted; nested objects kept as maps).
-func toOrdered(v any) *omap.Map {
-	m := mapOf(v)
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	out := omap.New()
-	for _, k := range keys {
-		out.Set(k, m[k])
-	}
-	return out
 }
 
 func (u *uninstaller) client() *adb.Client { return u.s.run.client }
@@ -422,10 +404,10 @@ func (u *uninstaller) arm(device probe.Device) error {
 			return err
 		}
 		saved := meta.Volume
-		for _, k := range []string{"uuid", "source", "filesystem", "filesystem_bytes"} {
-			if !same(volume.Value(k), saved.Value(k)) {
-				return fault.New(fault.Recovery, "Android data changed; create a new removal plan / Android data 已变化，请重新生成卸载计划")
-			}
+		if volume.String("uuid") != saved.String("uuid") || volume.String("source") != saved.String("source") ||
+			volume.String("filesystem") != saved.String("filesystem") ||
+			volume.Int("filesystem_bytes") != saved.Int("filesystem_bytes") {
+			return fault.New(fault.Recovery, "Android data changed; create a new removal plan / Android data 已变化，请重新生成卸载计划")
 		}
 		if action == "grow-android-f2fs" {
 			if jsonText(volume.Value("android_growth")) != jsonText(saved.Value("android_growth")) {
@@ -447,9 +429,9 @@ func (u *uninstaller) arm(device probe.Device) error {
 		if err != nil {
 			return err
 		}
-		size, err := strconv.ParseInt(pystr.Strip(out), 10, 64)
+		size, err := decimal.Int(out)
 		if err != nil {
-			return fault.New(fault.Invalid, "invalid literal for int() with base 10: %s", pystr.Repr(out))
+			return err
 		}
 		read := func(command string) ([]byte, error) { return c.Read(command, -1) }
 		if _, err := boot.InspectLinux(read, size, "mu300", other, native && meta.InstallationEvidence.Value("maintenance") == true); err != nil {
@@ -523,7 +505,7 @@ func (u *uninstaller) arm(device probe.Device) error {
 	request := []any{device.CID, disk, nodes["userdata"], nodes["mu300root"], nodes["misc"], nodes["boot_"+slot],
 		nodes["boot_"+other], meta.Total, meta.Front, meta.Tail, meta.RootStart, meta.RootSize}
 	wipe := 0
-	if r.Plan.Wipe == true {
+	if r.Plan.Wipe {
 		wipe = 1
 	}
 	uuid, present := meta.Volume.Get("uuid")
@@ -531,13 +513,13 @@ func (u *uninstaller) arm(device probe.Device) error {
 		uuid = strings.Repeat("0", 32)
 	}
 	request = append(request, wipe, bootBytes, androidSHA, action, inventory.Int("START"), r.Plan.AndroidBytes/512,
-		intField(meta.Volume.Value("filesystem_bytes")), uuid)
+		meta.Volume.Int("filesystem_bytes"), uuid)
 	if meta.Region() {
 		request = append(request, "region", meta.InstallationEvidence.Value("region_header_sha256"))
 	}
 	parts := make([]string, len(request))
 	for i, v := range request {
-		parts[i] = fmt.Sprint(normalize(v))
+		parts[i] = fmt.Sprint(v)
 	}
 	var files []removal.File
 	for _, name := range snapshotNames {
@@ -663,7 +645,7 @@ func stringValue(v any) string { s, _ := v.(string); return s }
 // rechecks the installation and userdata evidence, keeps the original backups and commits misc last.
 func (u *uninstaller) retryNativeRemoval(device probe.Device) (bool, error) {
 	r := u.r
-	if !nativeProfile(r) || r.Plan.Wipe == true {
+	if !nativeProfile(r) || r.Plan.Wipe {
 		return false, nil
 	}
 	if state, err := u.layoutState(); err != nil || state != "before" {
@@ -853,14 +835,14 @@ func (u *uninstaller) run() error {
 		if err != nil {
 			return err
 		}
-		if intField(volume.Value("mapped_bytes"))-intField(volume.Value("filesystem_bytes")) > 4<<20 {
+		if volume.Int("mapped_bytes")-volume.Int("filesystem_bytes") > 4<<20 {
 			if volume, err = removal.InspectAndroidGrowth(u.client(), device, volume, "dm"); err != nil {
 				return err
 			}
 			if err := removal.PreservationEligible(device, volume, "grow-android-f2fs"); err != nil {
 				return err
 			}
-			if !same(volume.Value("uuid"), u.meta.Volume.Value("uuid")) {
+			if volume.String("uuid") != u.meta.Volume.String("uuid") {
 				return fault.New(fault.Recovery, "Android filesystem identity changed / Android 文件系统身份已变化")
 			}
 			if err := growth.stage(device, volume); err != nil {
@@ -988,8 +970,8 @@ func (u *uninstaller) finish(device probe.Device) error {
 	if err := u.ctx.Stage("verify_android", "running", nil); err != nil {
 		return err
 	}
-	userdata := intField(device.UserdataBytes)
-	if device.Existing == true || userdata != intField(r.Plan.AndroidBytes) {
+	userdata := device.UserdataBytes
+	if device.Existing || userdata != r.Plan.AndroidBytes {
 		return fault.New(fault.Recovery, "Android partition capacity was not restored / Android 分区容量未恢复")
 	}
 	preserving := strings.HasPrefix(meta.Action, "grow-")
@@ -997,12 +979,12 @@ func (u *uninstaller) finish(device probe.Device) error {
 	if err != nil {
 		return err
 	}
-	expected := userdata - intField(meta.Volume.Value("mapping_overhead"))
+	expected := userdata - meta.Volume.Int("mapping_overhead")
 	source, _ := volume.Value("source").(string)
 	filesystem, _ := volume.Value("filesystem").(string)
-	check := &txn.AndroidCapacityCheck{Source: source, MappedBytes: intField(volume.Value("mapped_bytes")),
-		FilesystemBytes: intField(volume.Value("filesystem_bytes")), Filesystem: filesystem,
-		MappingOverhead: intField(volume.Value("mapping_overhead")), ExpectedMappedBytes: expected}
+	check := &txn.AndroidCapacityCheck{Source: source, MappedBytes: volume.Int("mapped_bytes"),
+		FilesystemBytes: volume.Int("filesystem_bytes"), Filesystem: filesystem,
+		MappingOverhead: volume.Int("mapping_overhead"), ExpectedMappedBytes: expected}
 	r.AndroidCapacityCheck = check
 	text, _ := json.Marshal(check)
 	u.ctx.Log(string(text), "info", "capacity")
@@ -1020,10 +1002,10 @@ func (u *uninstaller) finish(device probe.Device) error {
 		if meta.CurrentVolume != nil {
 			baseline = meta.CurrentVolume
 		}
-		if !same(volume.Value("uuid"), baseline.Value("uuid")) {
+		if volume.String("uuid") != baseline.String("uuid") {
 			return fault.New(fault.Recovery, "Preserved Android filesystem identity differs / 保留的 Android 文件系统身份不符")
 		}
-		if intField(volume.Value("mapped_bytes"))-intField(volume.Value("filesystem_bytes")) > 4<<20 {
+		if volume.Int("mapped_bytes")-volume.Int("filesystem_bytes") > 4<<20 {
 			meta.GrowthPending = true
 			if err := u.ctx.Store.Save(r); err != nil {
 				return err
@@ -1039,7 +1021,7 @@ func (u *uninstaller) finish(device probe.Device) error {
 			return fault.New(fault.Recovery, "Offline data growth is incomplete. Retry resumes checks/growth only; it never formats. / 离线 data 扩容尚未完成。重试仅继续检查与扩容，不会格式化。")
 		}
 	}
-	mapped, size := intField(volume.Value("mapped_bytes")), intField(volume.Value("filesystem_bytes"))
+	mapped, size := volume.Int("mapped_bytes"), volume.Int("filesystem_bytes")
 	if mapped-expected > 4<<20 || expected-mapped > 4<<20 || !(expected-(4<<20) <= size && size <= expected) {
 		return fault.New(fault.Recovery, "Android filesystem has not reached the restored allocation / Android 文件系统尚未达到恢复后的分配容量: %d != %d bytes", size, expected)
 	}
@@ -1236,10 +1218,10 @@ func (u *uninstaller) rearmGrowth(device probe.Device) (bool, error) {
 		baseline = meta.CurrentVolume
 	}
 	android := r.Plan.AndroidBytes
-	if !same(volume.Value("uuid"), baseline.Value("uuid")) {
+	if volume.String("uuid") != baseline.String("uuid") {
 		// the GPT removal is complete: a new Android filesystem is checked as it is, never against an old
 		// checkpoint forever; a short F2FS gets stock Android's worker for its live identity
-		if intField(volume.Value("filesystem_bytes")) < android-(4<<20) && action != "grow-android-f2fs" {
+		if volume.Int("filesystem_bytes") < android-(4<<20) && action != "grow-android-f2fs" {
 			return false, fault.New(fault.Recovery, "Current Android filesystem needs a new offline growth plan / 当前 Android 文件系统需要重新生成离线扩容计划")
 		}
 		meta.IdentityChanged = true
@@ -1249,7 +1231,7 @@ func (u *uninstaller) rearmGrowth(device probe.Device) (bool, error) {
 	if err := u.ctx.Store.Save(r); err != nil {
 		return false, err
 	}
-	if intField(volume.Value("filesystem_bytes")) >= android-(4<<20) {
+	if volume.Int("filesystem_bytes") >= android-(4<<20) {
 		meta.GrowthPending = false
 		return false, u.ctx.Store.Save(r)
 	}

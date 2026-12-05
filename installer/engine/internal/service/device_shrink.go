@@ -36,7 +36,7 @@ func encryptedData(inventory storage.Inventory) (bool, error) {
 // in sectors, each at least 2 GiB.
 func allocation(before, partMiB int64) (int64, int64, error) {
 	need := partMiB * 2048
-	target := floorDiv(before-need, 2048) * 2048
+	target := (before - need) / 2048 * 2048
 	if target < 4194304 || need < 4194304 {
 		return 0, 0, fault.New(fault.Invalid, "At least 2 GiB is required for each system")
 	}
@@ -120,7 +120,7 @@ func (a *Android) offlineShrink(p *Package, inventory storage.Inventory) (bool, 
 	if err := a.ValidatePlan("userdata shrink", destructive, size*1048576, nil); err != nil {
 		return false, err
 	}
-	if !destructive && floorDiv(target, 2) < floorDiv(inventory.Int("SIZE"), 2)-inventory.Int("FREE")+1048576 {
+	if !destructive && target/2 < inventory.Int("SIZE")/2-inventory.Int("FREE")+1048576 {
 		return false, fault.New(fault.Invalid, "Android data + 1 GiB reserve does not fit the selected smaller userdata")
 	}
 	// "Shrink userdata offline while preserving Android data" / "Userdata will be formatted"
@@ -156,7 +156,7 @@ func (a *Android) offlineShrink(p *Package, inventory storage.Inventory) (bool, 
 		grow = 1
 	}
 	if _, err := a.Run(fmt.Sprintf(`printf "PART_MIB=%d\nDATA_MIB=%d\nGROW_FS=%d\nFORMAT_DATA=0\n" > /data/mu300linux/part-install.conf`+"\nsync",
-		size, floorDiv(target, 2048), grow), ""); err != nil {
+		size, target/2048, grow), ""); err != nil {
 		return false, err
 	}
 	identity := fmt.Sprintf("%s:%s:%d:%d:%d", inventory.String("CID"), inventory.String("NODE"), inventory.Int("START"),

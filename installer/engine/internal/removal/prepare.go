@@ -101,7 +101,7 @@ func Prepare(r Request) (*Plan, error) {
 			return nil, err
 		}
 	}
-	userdata := intOf(device.UserdataBytes)
+	userdata := device.UserdataBytes
 	if inventory.String("ROOT") != expectedRoot || inventory.Int("START") != data.Start || inventory.Int("SIZE")*512 != userdata {
 		return nil, fault.New(fault.Recovery, "Kernel partition nodes differ from GPT; reboot Android / 内核分区节点与 GPT 不符，请重启 Android")
 	}

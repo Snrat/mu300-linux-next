@@ -220,7 +220,9 @@ func importRecord(source, target string, record map[string]any) (map[string]any,
 	if err := copyTree(source, staging); err != nil {
 		return nil, err
 	}
-	restored["revision"] = intValue(restored["revision"]) + 1
+	revision, _ := restored["revision"].(json.Number)
+	n, _ := revision.Int64()
+	restored["revision"] = n + 1
 	restored["updated"] = txn.Now()
 	if err := txn.AtomicJSON(filepath.Join(staging, "transaction.json"), restored); err != nil {
 		return nil, err
@@ -233,18 +235,3 @@ func importRecord(source, target string, record map[string]any) (map[string]any,
 
 // pyRepr is repr() of a path's text, for the one message that quotes paths.
 func pyRepr(text string) string { return "'" + text + "'" }
-
-func intValue(v any) int64 {
-	switch n := v.(type) {
-	case json.Number:
-		i, _ := n.Int64()
-		return i
-	case int64:
-		return n
-	case int:
-		return int64(n)
-	case float64:
-		return int64(n)
-	}
-	return 0
-}

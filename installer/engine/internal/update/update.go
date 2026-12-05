@@ -19,15 +19,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/bundle"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/decimal"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 )
@@ -206,14 +205,6 @@ func firstField(text, what string) (string, error) {
 	return fields[0], nil
 }
 
-func pyInt(text string) (int64, error) {
-	n, err := strconv.ParseInt(strings.ReplaceAll(pystr.Strip(text), "_", ""), 10, 64)
-	if err != nil {
-		return 0, fault.New(fault.Invalid, "invalid literal for int() with base 10: %s", pystr.Repr(text))
-	}
-	return n, nil
-}
-
 // device is fusion_remote.device: the profile, private version and free KiB of the running Fusion system.
 func device(c Conn) (any, string, int64, error) {
 	out, err := checked(c, "cat /etc/mu300/release.json", "reading the installed release")
@@ -235,7 +226,7 @@ func device(c Conn) (any, string, int64, error) {
 	if err != nil {
 		return nil, "", 0, err
 	}
-	free, err := pyInt(field)
+	free, err := decimal.Int(field)
 	if err != nil {
 		return nil, "", 0, err
 	}
@@ -387,7 +378,7 @@ func deviceTime(c Conn) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	return pyInt(field)
+	return decimal.Int(field)
 }
 
 func start(c Conn, arguments string) error {
@@ -397,29 +388,14 @@ func start(c Conn, arguments string) error {
 	return err
 }
 
-// statusTime is int(state.get('time', 0)).
+// statusTime is the status's "time": the whole seconds fusion-update wrote ($(date +%s)).
 func statusTime(v any) (int64, error) {
-	switch x := v.(type) {
-	case nil:
-		return 0, fault.New(fault.WrongType, "int() argument must be a string, a bytes-like object or a real number, not 'NoneType'")
-	case bool:
-		if x {
-			return 1, nil
-		}
-		return 0, nil
-	case json.Number:
-		if n, err := x.Int64(); err == nil {
-			return n, nil
-		}
-		f, err := x.Float64()
-		if err != nil || math.IsInf(f, 0) || math.IsNaN(f) {
-			return 0, fault.New(fault.Invalid, "invalid status time %s", x)
-		}
-		return int64(f), nil
-	case string:
-		return pyInt(x)
+	n, _ := v.(json.Number)
+	at, err := n.Int64()
+	if err != nil {
+		return 0, fault.New(fault.Invalid, "The update status has no valid time / 更新状态的时间无效: %v", v)
 	}
-	return 0, fault.New(fault.WrongType, "int() argument must be a string, a bytes-like object or a real number")
+	return at, nil
 }
 
 // follow is fusion_remote.follow: the final status of OPERATION started at SINCE; nil when the device

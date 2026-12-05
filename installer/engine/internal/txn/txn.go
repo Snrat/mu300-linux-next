@@ -426,21 +426,6 @@ func (s *Store) Directory(id string) (string, error) {
 // Now is time.time().
 func Now() float64 { return float64(time.Now().UnixNano()) / 1e9 }
 
-func intOf(v any) int64 {
-	switch n := v.(type) {
-	case json.Number:
-		i, _ := n.Int64()
-		return i
-	case int:
-		return int64(n)
-	case int64:
-		return n
-	case float64:
-		return int64(n)
-	}
-	return 0
-}
-
 // AtomicJSON writes VALUE as state.atomic_json does: a temporary file in the same folder, flushed and
 // synced, then renamed over the old one, which is never truncated. The folder is synced too where the
 // system allows it (D5), and is created private.

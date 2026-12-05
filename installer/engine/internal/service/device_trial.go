@@ -4,11 +4,10 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
-	"strconv"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/boot"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/decimal"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 )
 
 // BootInstalled is backend/boot_image.py's boot_installed_mu300 without a repair: the installed Linux boot
@@ -25,9 +24,9 @@ func BootInstalled(a *Android, p *Package) error {
 	if err != nil {
 		return err
 	}
-	size, err := strconv.ParseInt(pystr.Strip(out), 10, 64)
+	size, err := decimal.Int(out)
 	if err != nil {
-		return fault.New(fault.Invalid, "invalid literal for int() with base 10: %s", pystr.Repr(pystr.Strip(out)))
+		return err
 	}
 	read := func(command string) ([]byte, error) { return a.Read(command, -1) }
 	installed, err := boot.InspectLinux(read, size, "mu300", a.Linux, false)

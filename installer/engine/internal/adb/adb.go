@@ -25,6 +25,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/decimal"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 )
@@ -310,9 +311,9 @@ func (c *Client) free() (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	kib, err := strconv.ParseInt(pystr.Strip(out), 10, 64)
+	kib, err := decimal.Int(out)
 	if err != nil {
-		return 0, fault.New(fault.Invalid, "invalid literal for int() with base 10: %s", pystr.Repr(pystr.Strip(out)))
+		return 0, err
 	}
 	return kib * 1024, nil
 }

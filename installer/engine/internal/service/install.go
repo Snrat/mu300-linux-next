@@ -2,14 +2,12 @@ package service
 
 import (
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
-	"github.com/Snrat/mu300-linux-next/installer/engine/internal/plan"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/profile"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/storage"
@@ -23,7 +21,7 @@ func (a *Android) Stage(stage string) error { return a.ctx.Stage(stage, "running
 // recordRestart is adapter.reboot: the record waits for the device before the restart is requested.
 func (a *Android) recordRestart() error {
 	stage := "openwrt_boot"
-	if plan.Truthy(a.ctx.Record.Plan.TwoStage) {
+	if a.ctx.Record.Plan.TwoStage {
 		stage = "android_boot"
 	}
 	return a.ctx.Stage(stage, "waiting_device", map[string]any{"reboot_manually": false})
@@ -74,7 +72,7 @@ func (a *Android) checkBackup(inventory storage.Inventory, serial string) ([2][]
 	}
 	expected := r.Device.Storage
 	for _, k := range []string{"CID", "NODE", "START", "SIZE", "DISK_SIZE"} {
-		if fmt.Sprint(normalize(inventory.Value(k))) != fmt.Sprint(normalize(expected.Value(k))) {
+		if inventory.Value(k) != expected.Value(k) {
 			return tables, fault.New(fault.Invalid, "Storage changed since the verified backup / 分区与已校验备份不一致")
 		}
 	}
@@ -173,13 +171,13 @@ func (s *Service) install(ctx *txn.Context, fresh probe.Device) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	size := float64(planInt(r.Plan.OpenWrtBytes)) / (1 << 30)
+	size := float64(r.Plan.OpenWrtBytes) / (1 << 30)
 	return Install(a, p, method, size)
 }
 
 // installArgs are adapter.args_for's options of RECORD.
 func installArgs(r *txn.Record) Args {
-	args := Args{GrowFS: r.Choices.Grows(), FormatUserdata: plan.Truthy(r.Plan.Wipe)}
+	args := Args{GrowFS: r.Choices.Grows(), FormatUserdata: r.Plan.Wipe}
 	args.Serial = r.Device.Serial
 	if r.Secrets != nil {
 		args.WifiKey = r.Secrets.WifiKey
@@ -209,7 +207,7 @@ func (s *Service) resume(ctx *txn.Context, fresh probe.Device, method string, pr
 		slot := actual.Slot
 		if expected == nil || current.Map == nil || expected.Value("CID") != actual.CID ||
 			strings.TrimPrefix(slot, "_") != prep.AndroidSlot ||
-			current.Int("ROOT_START") != planInt(expected.Value("START"))+prep.Target || current.Int("ROOT_SIZE") != prep.Need {
+			current.Int("ROOT_START") != expected.Int("START")+prep.Target || current.Int("ROOT_SIZE") != prep.Need {
 			return false, fault.New(fault.Recovery, "Installed partition differs from saved geometry / 已安装分区与记录不一致")
 		}
 		return false, nil

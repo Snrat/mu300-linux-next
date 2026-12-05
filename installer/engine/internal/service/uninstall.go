@@ -88,8 +88,8 @@ func (s *Service) pendingRemoval(client *adb.Client, device probe.Device, header
 		itemDevice := &item.Device
 		if item.Choices.Method == "uninstall" && item.Status != "completed" &&
 			effectDone(item, "uninstall-arm") && item.Package.Adapter == s.Package.Adapter &&
-			item.Package.Profile == s.Package.Profile && same(itemDevice.CID, device.CID) &&
-			same(itemDevice.Profile, device.Profile) && same(itemDevice.Slot, device.Slot) {
+			item.Package.Profile == s.Package.Profile && itemDevice.CID == device.CID &&
+			itemDevice.Profile == device.Profile && itemDevice.Slot == device.Slot {
 			candidates = append(candidates, item)
 		}
 	}
@@ -118,7 +118,7 @@ func (s *Service) pendingRemoval(client *adb.Client, device probe.Device, header
 		savedStorage := r.Device.Storage
 		savedNode, _ := savedStorage.Value("NODE").(string)
 		savedDisk, _ := storage.DiskNode(savedNode)
-		if savedDisk != disk || planInt(savedStorage.Value("DISK_SIZE")) != inventory.Int("DISK_SIZE") {
+		if savedDisk != disk || savedStorage.Int("DISK_SIZE") != inventory.Int("DISK_SIZE") {
 			continue
 		}
 		after := bytes.Equal(space.First, u.files["after-first"]) && bytes.Equal(space.Last, u.files["after-last"])
@@ -141,8 +141,7 @@ func (s *Service) pendingRemoval(client *adb.Client, device probe.Device, header
 
 // rebindMaintenance is service.rebind_maintenance: an explicit choice, while a removal or expansion is
 // paused, of another connection to the same device (USB after wireless, say).
-func (s *Service) rebindMaintenance(r *txn.Record, serialValue any, id txn.Package) error {
-	serial, _ := serialValue.(string)
+func (s *Service) rebindMaintenance(r *txn.Record, serial string, id txn.Package) error {
 	if serial == "" || len(serial) > 512 || strings.ContainsRune(serial, 0) {
 		return fault.New(fault.Invalid, "Select a connected device / 请选择已连接的设备")
 	}

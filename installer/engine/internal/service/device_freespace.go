@@ -69,7 +69,7 @@ func (a *Android) legacyGPT(inventory storage.Inventory) (*gpt.Space, error) {
 	for _, p := range space.Parts {
 		end = max(end, p.End)
 	}
-	set := map[int64]bool{27762098176 / 512: true, (floorDiv(end, 4096) + 1) * 4096: true}
+	set := map[int64]bool{27762098176 / 512: true, (end/4096 + 1) * 4096: true}
 	for _, g := range space.Gaps {
 		set[g[0]] = true
 	}
@@ -113,7 +113,7 @@ func imageSize(size float64, maximum int64) (int64, error) {
 	if !(2 <= size && size <= float64(maximum)/1024) {
 		return 0, fault.New(fault.Invalid, "%s", fmt.Sprintf("Choose 2–%.2f GiB", float64(maximum)/1024))
 	}
-	return floorDiv(int64(size*1024), 4) * 4, nil
+	return int64(size*1024) / 4 * 4, nil
 }
 
 // freeRootRange is free_root_range: the start of the largest usable unallocated range of NEED sectors
@@ -171,8 +171,9 @@ func (a *Android) freeSpace(p *Package, inventory storage.Inventory, sizeGiB flo
 	if len(space.Empty) == 0 {
 		return false, fault.New(fault.Invalid, "GPT has no unused partition entry; nothing was changed")
 	}
-	freeMax := floorDiv(floorDiv(space.Largest, 2048), 4) * 4
-	shrinkMax := floorDiv(floorDiv(inventory.Int("SIZE"), 2048)-2048, 4) * 4
+	// in MiB, rounded down to 4 MiB; shrinking keeps 2 GiB of userdata (no room below that)
+	freeMax := space.Largest / 2048 / 4 * 4
+	shrinkMax := max(0, inventory.Int("SIZE")/2048-2048) / 4 * 4
 	a.log("Internal storage / 内置存储: %.2f GiB; GPT unused / 未分配可用: %.2f GiB", float64(inventory.Int("DISK_SIZE"))/2097152,
 		float64(freeMax)/1024)
 	size, err := imageSize(sizeGiB, max(freeMax, shrinkMax))

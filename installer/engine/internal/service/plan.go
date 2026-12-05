@@ -332,7 +332,7 @@ func (s *Service) noPendingMaintenance(client *adb.Client, device probe.Device, 
 		}
 	}
 	profileName := s.Package.Profile
-	freshNative := method == "uninstall" && (profileName == "u30pro" || profileName == "f50pro") && device.Existing == true
+	freshNative := method == "uninstall" && (profileName == "u30pro" || profileName == "f50pro") && device.Existing
 	if pending || uninstallStaged(header) && !freshNative {
 		return nil, fault.New(fault.Recovery, "Storage maintenance is already pending. Resume/import its saved record; do not create another operation. / "+
 			"已有未完成的存储维护，请继续或导入原记录，不要创建新操作。")

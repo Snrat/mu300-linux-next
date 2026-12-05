@@ -9,10 +9,10 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/decimal"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/evidence"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/gpt"
@@ -147,9 +147,9 @@ func Probe(c *adb.Client, p Package, serial, method string, gptScan bool) (Devic
 			return nil, fault.New(fault.Invalid, "not enough values to unpack (expected 2, got %d)", len(fields))
 		}
 		for i, key := range []string{"ROOT_START", "ROOT_SIZE"} {
-			n, err := strconv.ParseInt(fields[i], 10, 64)
+			n, err := decimal.Int(fields[i])
 			if err != nil {
-				return nil, fault.New(fault.Invalid, "invalid literal for int() with base 10: %s", pystr.Repr(fields[i]))
+				return nil, err
 			}
 			inventory.Set(key, n)
 		}
@@ -196,9 +196,9 @@ func tfDetails(c *adb.Client, device Device, tf string) error {
 	if err != nil {
 		return err
 	}
-	sectors, err := strconv.ParseInt(pystr.Strip(out), 10, 64)
+	sectors, err := decimal.Int(out)
 	if err != nil {
-		return fault.New(fault.Invalid, "invalid literal for int() with base 10: %s", pystr.Repr(pystr.Strip(out)))
+		return err
 	}
 	device.TFBytes = sectors * 512
 	disk := node

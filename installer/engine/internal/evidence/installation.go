@@ -12,6 +12,7 @@ import (
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/boot"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/decimal"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/gpt"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
@@ -115,8 +116,8 @@ func (in Installation) inspect(root Root) (*omap.Map, error) {
 		if err != nil {
 			return nil, err
 		}
-		if bootSize, err = strconv.ParseInt(pystr.Strip(out), 10, 64); err != nil {
-			return nil, fault.New(fault.Invalid, "invalid literal for int() with base 10: %s", pystr.Repr(pystr.Strip(out)))
+		if bootSize, err = decimal.Int(out); err != nil {
+			return nil, err
 		}
 	} else {
 		bootSize = int64(len(in.BootBackup))

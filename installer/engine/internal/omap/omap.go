@@ -51,6 +51,28 @@ func (m *Map) Value(key string) any {
 	return m.values[key]
 }
 
+// Int is KEY's whole number: a json.Number read from JSON, or an int64 or int the engine set. It is 0 when
+// KEY is absent or holds anything else.
+func (m *Map) Int(key string) int64 {
+	switch n := m.Value(key).(type) {
+	case int64:
+		return n
+	case int:
+		return int64(n)
+	case json.Number:
+		if i, err := n.Int64(); err == nil {
+			return i
+		}
+	}
+	return 0
+}
+
+// String is KEY's text, "" when KEY is absent or holds anything else.
+func (m *Map) String(key string) string {
+	s, _ := m.Value(key).(string)
+	return s
+}
+
 // Delete removes KEY.
 func (m *Map) Delete(key string) {
 	if _, ok := m.values[key]; !ok {

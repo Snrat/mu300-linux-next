@@ -60,14 +60,14 @@ func (g growthWorker) files(volume *omap.Map, androidSHA, container string) ([]r
 	if err != nil {
 		return nil, err
 	}
-	target, before := intField(r.Plan.AndroidBytes), intField(volume.Value("filesystem_bytes"))
+	target, before := r.Plan.AndroidBytes, volume.Int("filesystem_bytes")
 	uuid := stringValue(volume.Value("uuid"))
 	if !regexp.MustCompile(`^[a-f0-9]{32}$`).MatchString(uuid) || target%512 != 0 || before <= 0 || target <= before {
 		return nil, fault.New(fault.Invalid, "Invalid Android growth geometry")
 	}
-	proof := toOrdered(volume.Value("android_growth"))
-	if m, ok := volume.Value("android_growth").(*omap.Map); ok {
-		proof = m
+	proof, _ := volume.Value("android_growth").(*omap.Map)
+	if proof == nil {
+		proof = omap.New()
 	}
 	mapping := "dm"
 	if kind, present := proof.Get("mapping_kind"); present {
@@ -179,7 +179,7 @@ func (g growthWorker) stage(device probe.Device, volume *omap.Map) error {
 	if err != nil {
 		return err
 	}
-	if state != "after" || intField(device.UserdataBytes) != intField(r.Plan.AndroidBytes) {
+	if state != "after" || device.UserdataBytes != r.Plan.AndroidBytes {
 		return fault.New(fault.Recovery, "Android growth requires the verified restored partition layout")
 	}
 	toolSHA, err := removal.Capability(c)
@@ -326,7 +326,7 @@ func (g growthWorker) restore(device probe.Device) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if !same(device.Slot, r.Device.Slot) || state != "after" {
+	if device.Slot != r.Device.Slot || state != "after" {
 		return false, fault.New(fault.Recovery, "Android growth recovery identity/layout changed")
 	}
 	slot := strings.TrimPrefix(stringValue(device.Slot), "_")

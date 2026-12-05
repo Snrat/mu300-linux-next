@@ -61,3 +61,26 @@ func TestUnmarshalKeepsOrder(t *testing.T) {
 		}
 	}
 }
+
+// Int reads a whole number whether the engine set it or it was read from JSON; String reads text. Anything
+// else, and an absent key, is the zero value; a nil map has no keys.
+func TestTypedValues(t *testing.T) {
+	var m Map
+	if err := json.Unmarshal([]byte(`{"read": 4096, "big": 99999999999999999999, "half": 1.5, "text": "a", "flag": true}`), &m); err != nil {
+		t.Fatal(err)
+	}
+	m.Set("set", int64(-7))
+	m.Set("small", 3)
+	for key, want := range map[string]int64{"read": 4096, "set": -7, "small": 3, "big": 0, "half": 0, "text": 0, "flag": 0, "none": 0} {
+		if got := m.Int(key); got != want {
+			t.Errorf("Int(%s) = %d, want %d", key, got, want)
+		}
+	}
+	if m.String("text") != "a" || m.String("read") != "" || m.String("none") != "" {
+		t.Error("String")
+	}
+	var none *Map
+	if none.Int("read") != 0 || none.String("text") != "" {
+		t.Error("nil map")
+	}
+}

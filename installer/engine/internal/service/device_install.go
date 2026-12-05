@@ -10,6 +10,7 @@ import (
 	"strconv"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/boot"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/decimal"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pkg"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/profile"
@@ -223,7 +224,7 @@ func (a *Android) prepareDevicePayload(p *Package) ([]byte, error) {
 			if err != nil {
 				return nil, err
 			}
-			size, err := pyInt(out)
+			size, err := decimal.Int(out)
 			if err != nil {
 				return nil, err
 			}
@@ -249,9 +250,9 @@ func (a *Android) prepareDevicePayload(p *Package) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	tarSize, err := strconv.ParseInt(pystr.Strip(out), 10, 64)
+	tarSize, err := decimal.Int(out)
 	if err != nil {
-		return nil, fault.New(fault.Invalid, "invalid literal for int() with base 10: %s", pystr.Repr(pystr.Strip(out)))
+		return nil, err
 	}
 	if tarSize <= 0 || tarSize >= 192<<20 {
 		return nil, fault.New(fault.Invalid, "Target vendor archive is missing or oversized")
@@ -502,9 +503,9 @@ func (a *Android) reinstallPart(p *Package, inventory storage.Inventory) error {
 	if err != nil {
 		return err
 	}
-	capacity, err := strconv.ParseInt(pystr.Strip(out), 10, 64)
+	capacity, err := decimal.Int(out)
 	if err != nil {
-		return fault.New(fault.Invalid, "invalid literal for int() with base 10: %s", pystr.Repr(pystr.Strip(out)))
+		return err
 	}
 	if err := a.ValidatePlan(node, false, capacity*512, nil); err != nil {
 		return err

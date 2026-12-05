@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"os"
 	"regexp"
-	"strconv"
 	"strings"
 	"unicode/utf16"
 
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/decimal"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pyjson"
@@ -25,20 +25,6 @@ func (a *Android) savePreparation(prep *txn.Preparation) error {
 	}
 	a.ctx.Record.Prepared = prep
 	return a.ctx.Store.Save(a.ctx.Record)
-}
-
-// number is a recorded integer (a JSON number, or one the engine set), -1 for anything else.
-func number(v any) int64 {
-	switch n := v.(type) {
-	case json.Number:
-		i, _ := n.Int64()
-		return i
-	case int64:
-		return n
-	case int:
-		return int64(n)
-	}
-	return -1
 }
 
 // pythonIndent is json.dumps(VALUE, indent=2): the ASCII-only text the installer writes its transactions as.
@@ -154,9 +140,9 @@ func (a *Android) loadResume(p *Package, inventory storage.Inventory, prep *txn.
 	}
 	var geometry []int64
 	for _, field := range pystr.Split(out) {
-		n, err := strconv.ParseInt(field, 10, 64)
+		n, err := decimal.Int(field)
 		if err != nil {
-			return 0, fault.New(fault.Invalid, "invalid literal for int() with base 10: %s", pystr.Repr(field))
+			return 0, err
 		}
 		geometry = append(geometry, n)
 	}
@@ -169,7 +155,7 @@ func (a *Android) loadResume(p *Package, inventory storage.Inventory, prep *txn.
 	saved := prep.Storage
 	text := func(key string) string { s, _ := saved.Value(key).(string); return s }
 	if inventory.String("CID") != text("CID") || inventory.String("NODE") != text("NODE") ||
-		inventory.Int("START") != number(saved.Value("START")) || a.Slot != prep.AndroidSlot || a.Serial != prep.Serial {
+		inventory.Int("START") != saved.Int("START") || a.Slot != prep.AndroidSlot || a.Serial != prep.Serial {
 		return 0, fault.New(fault.Invalid, "Resume device/slot differs from the saved transaction")
 	}
 	if inventory.Int("SIZE") != prep.Target || len(geometry) != 2 ||

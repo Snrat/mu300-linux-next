@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/decimal"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
@@ -97,36 +98,9 @@ type Inventory struct{ *omap.Map }
 // NewInventory is an empty inventory.
 func NewInventory() Inventory { return Inventory{omap.New()} }
 
-// String returns the text value of KEY ("" when absent or not text).
-func (i Inventory) String(key string) string {
-	s, _ := i.Value(key).(string)
-	return s
-}
-
-// Int returns the integer value of KEY.
-func (i Inventory) Int(key string) int64 {
-	n, _ := i.Value(key).(int64)
-	return n
-}
-
 func (i Inventory) text(key string) (string, bool) {
 	s, ok := i.Value(key).(string)
 	return s, ok
-}
-
-// pyInt is int(text) of a str: surrounding whitespace allowed, an optional sign, decimal digits.
-func pyInt(text string) (int64, error) {
-	s := pystr.Strip(text)
-	digits := strings.TrimLeft(s, "+-")
-	if len(s)-len(digits) > 1 || digits == "" || strings.Trim(digits, "0123456789_") != "" ||
-		strings.HasPrefix(digits, "_") || strings.HasSuffix(digits, "_") || strings.Contains(digits, "__") {
-		return 0, fault.New(fault.Invalid, "invalid literal for int() with base 10: %s", pystr.Repr(text))
-	}
-	n, err := strconv.ParseInt(strings.ReplaceAll(s, "_", ""), 10, 64)
-	if err != nil {
-		return 0, fault.New(fault.Invalid, "invalid literal for int() with base 10: %s", pystr.Repr(text))
-	}
-	return n, nil
 }
 
 // ParseInventory checks an inventory's output: its identity, topology and geometry.
@@ -167,7 +141,7 @@ func ParseInventory(text string) (Inventory, error) {
 	}
 	sector := int64(512)
 	if s, present := result.text("SECTOR_SIZE"); present {
-		if sector, err = pyInt(s); err != nil {
+		if sector, err = decimal.Int(s); err != nil {
 			return Inventory{}, err
 		}
 	}
@@ -180,7 +154,7 @@ func ParseInventory(text string) (Inventory, error) {
 		if !present {
 			return Inventory{}, fault.MissingKey(key)
 		}
-		n, err := pyInt(s)
+		n, err := decimal.Int(s)
 		if err != nil {
 			return Inventory{}, err
 		}

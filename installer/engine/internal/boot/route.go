@@ -4,8 +4,8 @@ import (
 	"bytes"
 	"fmt"
 	"regexp"
-	"strconv"
 
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/decimal"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 )
@@ -43,9 +43,9 @@ func NativeInspectRoute(read Reader, shell func(string) (string, error), slot st
 		if err != nil {
 			return NativeRoute{}, err
 		}
-		size, err := strconv.ParseInt(pystr.Strip(out), 10, 64)
+		size, err := decimal.Int(out)
 		if err != nil {
-			return NativeRoute{}, fault.New(fault.Invalid, "invalid literal for int() with base 10: %s", pystr.Repr(pystr.Strip(out)))
+			return NativeRoute{}, err
 		}
 		if size < 4096 || size%4096 != 0 {
 			return NativeRoute{}, fault.New(fault.Invalid, "Invalid native boot capacity")

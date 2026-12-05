@@ -471,3 +471,16 @@ func TestHostKeyChangeAfterTheRestartStops(t *testing.T) {
 		t.Fatalf("%v (%d logins)", err, d.logins)
 	}
 }
+
+// The status's time is the whole seconds fusion-update writes; anything else is refused rather than read
+// as Python's int() would (a float truncated, a bool as 0 or 1, a numeric string).
+func TestStatusTime(t *testing.T) {
+	if at, err := statusTime(json.Number("1764720005")); err != nil || at != 1764720005 {
+		t.Errorf("whole seconds: %d %v", at, err)
+	}
+	for _, v := range []any{json.Number("1.5"), true, "1764720005", nil, json.Number("1e3")} {
+		if _, err := statusTime(v); fault.Of(err) != fault.Invalid {
+			t.Errorf("%#v: %v", v, err)
+		}
+	}
+}

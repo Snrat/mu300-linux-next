@@ -4,10 +4,10 @@ import (
 	"fmt"
 	"os"
 	"regexp"
-	"strconv"
 	"strings"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/boot"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/decimal"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/pystr"
 )
@@ -57,9 +57,9 @@ func (a *Android) tfCard(p *Package) error {
 	if err != nil {
 		return err
 	}
-	sectors, err := strconv.ParseInt(pystr.Strip(out), 10, 64)
+	sectors, err := decimal.Int(out)
 	if err != nil {
-		return fault.New(fault.Invalid, "invalid literal for int() with base 10: %s", pystr.Repr(pystr.Strip(out)))
+		return err
 	}
 	if err := a.ValidatePlan(sd, false, sectors*512, nil); err != nil {
 		return err

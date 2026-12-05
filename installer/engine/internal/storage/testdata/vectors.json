@@ -248,7 +248,7 @@
     "text": "FAMILY=mu300\nNODE=mmcblk0p75\nDISK=mmcblk0\nSTORAGE_KIND=emmc\nIDENTITY_KIND=mmc-cid\nCID=0123456789abcdef0123456789abcdef\nSECTOR_SIZE=big\nSTART=12275712\nSIZE=39747584\nDISK_SIZE=60424192\nFREE=15060292\nSTATE=encrypted\nTYPE=file\nSOURCE=/dev/block/dm-45\nMAGIC=7e2250ae\nEXT=7cd7\n",
     "expect": {
      "error": "invalid literal for int() with base 10: 'big'",
-     "exact": true
+     "exact": false
     }
    },
    {
@@ -264,7 +264,7 @@
     "text": "FAMILY=mu300\nNODE=mmcblk0p75\nDISK=mmcblk0\nSTORAGE_KIND=emmc\nIDENTITY_KIND=mmc-cid\nCID=0123456789abcdef0123456789abcdef\nSECTOR_SIZE=512\nSTART=12x\nSIZE=39747584\nDISK_SIZE=60424192\nFREE=15060292\nSTATE=encrypted\nTYPE=file\nSOURCE=/dev/block/dm-45\nMAGIC=7e2250ae\nEXT=7cd7\n",
     "expect": {
      "error": "invalid literal for int() with base 10: '12x'",
-     "exact": true
+     "exact": false
     }
    },
    {

@@ -4,10 +4,10 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/decimal"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/omap"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
@@ -168,9 +168,9 @@ func restoreAndroidCompanions(ctx *txn.Context, c *adb.Client, device probe.Devi
 		if err != nil {
 			return 0, err
 		}
-		n, err := strconv.ParseInt(pystr.Strip(out), 10, 64)
+		n, err := decimal.Int(out)
 		if err != nil {
-			return 0, fault.New(fault.Invalid, "invalid literal for int() with base 10: %s", pystr.Repr(pystr.Strip(out)))
+			return 0, err
 		}
 		return n, nil
 	}
@@ -223,7 +223,7 @@ func restoreAndroidCompanions(ctx *txn.Context, c *adb.Client, device probe.Devi
 				return err
 			}
 		}
-		if !same(row.Value("size"), size) || row.Value("source") != sourceSHA {
+		if row.Int("size") != size || row.Value("source") != sourceSHA {
 			return fault.New(fault.Recovery, "%s", "Android companion changed after restoration was prepared: "+name)
 		}
 		for _, item := range [][2]string{{"android", "source"}, {"before", "before"}} {
