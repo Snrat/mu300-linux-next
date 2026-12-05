@@ -2,7 +2,8 @@
 """A synthetic Fusion bundle for the conformance harness.
 
 The three model releases are assembled the way the release build does it (the Magisk stage of
-tools/build-openwrt-tf-magisk.sh and platforms/ums9632/tools/u30pro-package.py, desktop/package.py,
+tools/build-openwrt-tf-magisk.sh and platforms/ums9632/tools/u30pro-package.py, desktop/package.py as
+it was before G6f (r2_package.py: the Python reference needs the host installer it shipped),
 tools/tf-payload-manifest.py), then joined by tools/fusion-bundle.py into a portable bundle. Every
 script, installer and check is the repository's own; only the large build products are small
 synthetic stand-ins: the root filesystem (the files the payload checks require), the kernel and
@@ -186,7 +187,8 @@ def model_release(work, profile, repair):
     previous = os.environ.get('OPENWRT_GUI_OPTIONAL')
     os.environ['OPENWRT_GUI_OPTIONAL'] = '1'  # the portable edition: no native installer attached
     try:
-        runpy.run_path(str(TOP / 'desktop/package.py'))['assemble'](
+        # the packager before G6f: the Python reference runs from the host installer it ships (D57)
+        runpy.run_path(str(Path(__file__).resolve().parent / 'r2_package.py'))['assemble'](
             stage, repair, KERNELS[profile], platform=None if profile == 'mu300' else 'u30pro')
     finally:
         if previous is None:

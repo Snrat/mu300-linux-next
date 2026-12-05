@@ -101,23 +101,30 @@ def inspect_package(directory):
             profile = manifest.get('product', 'u30pro')
             if profile not in ('u30pro', 'f50pro'):
                 raise ValueError('Unknown native product profile / 未知原生机型配置')
-            for item in ('desktop/native_u30pro.py', 'desktop/boot-runtime.py'):
+            # since G6f a product no longer carries the host Python adapter native_u30pro.py (D57); one that
+            # does (the conformance bundle the reference runs from) keeps it in its payloads
+            for item in ('desktop/boot-runtime.py',):
                 if item not in checks:
                     raise ValueError('Native boot adapter is not covered by package checksums / 原生启动适配文件未纳入安装包校验')
                 safe_file(root, item)
         mapping = manifest.get('magisk_layout', {})
         names = [boot_member(manifest)]
         if manifest.get('format') == 3:
+            # the host Python installer's own helpers (model-compat.py, device-payload.py) only while a
+            # product still carries them (before G6f, D57); the order is the one the payloads always had
             for item in ('desktop/boot-payload.py', 'desktop/model-compat.py',
                          'desktop/device-payload.py', 'desktop/boot-runtime.py'):
+                host_helper = item in ('desktop/model-compat.py', 'desktop/device-payload.py')
                 if item not in checks:
+                    if host_helper:
+                        continue
                     raise ValueError('Generic installer helper lacks checksums: ' + item)
                 names.append(item)
         names += [mapping.get(n, n) for n in ('mu300-openwrt.tar.gz', 'busybox',
                                               'rootfs-critical.sha256', 'rootfs.requirements')]
         names += [n for n in checks if n.startswith('desktop/files/boot/repair/')]
         if manifest.get('platform') == 'u30pro':
-            names += ['desktop/native_u30pro.py', 'desktop/boot-runtime.py']
+            names += [n for n in ('desktop/native_u30pro.py',) if n in checks] + ['desktop/boot-runtime.py']
     else:
         profile_data = e5_profile(root)
         adapter, profile, layout, kernel = 'e5', profile_data['profile'], 'e5root-ext4', 'e5-boot-v2'
@@ -130,8 +137,6 @@ def inspect_package(directory):
         if not re.fullmatch('[a-f0-9]{64}', expected) or sha(safe_file(root, name)) != expected:
             raise ValueError('Package checksum mismatch / 安装包校验失败: ' + name)
     payloads = {name: sha(safe_file(root, name)) for name in names}
-    if not (root/'OpenWrt-Installer.py').is_file():
-        raise ValueError('Missing compatible Python entry / 缺少兼容安装入口')
     package = {'protocol': 1, 'adapter': adapter, 'profile': profile, 'layout': layout, 'kernel': kernel,
                'payloads': payloads, 'path': str(root), 'name': root.name}
     if mu.is_file() and manifest.get('format') == 3:

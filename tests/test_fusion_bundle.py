@@ -282,11 +282,16 @@ esac
                 self.assertEqual(args[0], [sys.executable, str(selected/'OpenWrt-Installer.py'),
                                            '--adb', '/fixture/adb', '--serial', 'fixture'])
                 self.assertEqual(kwargs['env']['ANDROID_SERIAL'], 'fixture')
-        # a product still carrying the host Python installer (before G6f) is refused
-        for old in ('OpenWrt-Installer.py', 'desktop/installer.py', 'launchers/start-installer.cmd'):
-            inputs['f50pro'] = self.fixture('f50pro', label='old', portable=True, extra=old)
-            with self.assertRaisesRegex(ValueError, 'still carries the host Python installer'):
-                BUNDLE['assemble'](inputs, self.root/'old.zip', VERSION, lambda *_: None, portable=True)
+        # a product needs its release description
+        complete = self.fixture('f50pro', label='complete', portable=True)
+        incomplete = complete.with_name('incomplete-f50pro.zip')
+        with ZipFile(complete) as source, ZipFile(incomplete, 'w') as target:
+            for info in source.infolist():
+                if info.filename != 'desktop/release.json':
+                    target.writestr(info, source.read(info))
+        inputs['f50pro'] = incomplete
+        with self.assertRaisesRegex(ValueError, 'Release description missing'):
+            BUNDLE['assemble'](inputs, self.root/'incomplete.zip', VERSION, lambda *_: None, portable=True)
         inputs['f50pro'] = self.fixture('f50pro', label='mixed', portable=True, extra='OpenWrt-Installer.exe')
         with self.assertRaisesRegex(ValueError, 'contains a native installer'):
             BUNDLE['assemble'](inputs, self.root/'mixed.zip', VERSION, lambda *_: None, portable=True)
