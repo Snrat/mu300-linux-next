@@ -1,0 +1,122 @@
+name: Native graphical installer
+
+# Fusion-Installer, the Gio graphical installer (installer/engine/cmd/fusion-installer), for the platforms the
+# Windows build host cannot make: macOS (amd64 and arm64) and Linux x86_64 need cgo. Windows is built in
+# WSL without cgo; the Windows job here only checks the same source on a real Windows runner. Every job runs
+# the GUI's unit tests (a fake device and service, never an adb) and uploads the program with its SHA-256;
+# the packaging step downloads the artifacts and checks the hashes before it bundles them.
+on:
+  workflow_dispatch:
+  push:
+    branches: [refactor/b-extensions]
+    paths: ['installer/engine/**', '.github/workflows/gui-native.yml']
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: installer/engine
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: installer/engine/go.mod
+          cache-dependency-path: installer/engine/go.sum
+      - name: Gio build dependencies (X11, Wayland, EGL, Vulkan headers)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc pkg-config libwayland-dev libx11-dev libx11-xcb-dev libxkbcommon-x11-dev \
+            libgles-dev libegl-dev libffi-dev libxcursor-dev libxfixes-dev libvulkan-dev fonts-noto-cjk
+      - name: Vet
+        run: go vet ./internal/gui/... ./cmd/fusion-installer/
+      - name: GUI tests
+        run: go test -count=1 ./internal/gui/...
+      - name: GUI tests with the race detector
+        run: go test -race -count=1 ./internal/gui/
+      - name: Draw the screens offscreen (skipped where the runner has no GPU renderer)
+        run: FUSION_GUI_RENDER="$PWD/screens" go test -count=1 -run TestRenderScreens -v ./internal/gui/window/
+      - name: Build
+        env:
+          CGO_ENABLED: '1'
+        run: |
+          mkdir -p dist
+          go build -trimpath -o dist/Fusion-Installer ./cmd/fusion-installer
+          cd dist && sha256sum Fusion-Installer > SHA256SUMS && cat SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fusion-installer-linux-amd64
+          path: installer/engine/dist/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fusion-installer-screens-linux
+          path: installer/engine/screens/
+          if-no-files-found: ignore
+
+  macos:
+    runs-on: macos-latest
+    strategy:
+      matrix:
+        arch: [arm64, amd64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: installer/engine/go.mod
+          cache-dependency-path: installer/engine/go.sum
+      - name: Vet
+        env:
+          GOARCH: ${{ matrix.arch }}
+          CGO_ENABLED: '1'
+        run: go vet ./internal/gui/... ./cmd/fusion-installer/
+      - name: GUI tests (the runner's own architecture)
+        if: matrix.arch == 'arm64'
+        run: go test -count=1 ./internal/gui/...
+      - name: Draw the screens offscreen
+        if: matrix.arch == 'arm64'
+        run: FUSION_GUI_RENDER="$PWD/screens" go test -count=1 -run TestRenderScreens -v ./internal/gui/window/
+      - uses: actions/upload-artifact@v4
+        if: matrix.arch == 'arm64'
+        with:
+          name: fusion-installer-screens-macos
+          path: installer/engine/screens/
+          if-no-files-found: ignore
+      - name: Build
+        env:
+          GOARCH: ${{ matrix.arch }}
+          CGO_ENABLED: '1'
+        run: |
+          mkdir -p dist
+          go build -trimpath -o dist/Fusion-Installer ./cmd/fusion-installer
+          file dist/Fusion-Installer
+          cd dist && shasum -a 256 Fusion-Installer > SHA256SUMS && cat SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fusion-installer-macos-${{ matrix.arch }}
+          path: installer/engine/dist/
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: installer/engine/go.mod
+          cache-dependency-path: installer/engine/go.sum
+      - name: Vet
+        shell: bash
+        run: go vet ./internal/gui/... ./cmd/fusion-installer/
+      - name: GUI tests
+        shell: bash
+        run: go test -count=1 ./internal/gui/...
+      - name: Build (no console window)
+        shell: bash
+        env:
+          CGO_ENABLED: '0'
+        run: go build -trimpath -ldflags "-H windowsgui" -o Fusion-Installer.exe ./cmd/fusion-installer
