@@ -144,8 +144,6 @@ func (u *window) loop() {
 		switch e := u.w.Event().(type) {
 		case app.DestroyEvent:
 			return
-		case app.Win32ViewEvent:
-			u.hwnd = e.HWND
 		case *app.ClosingEvent:
 			if !u.m.RequestClose() {
 				e.Abort()
@@ -160,6 +158,8 @@ func (u *window) loop() {
 				u.closing = true
 				u.w.Perform(system.ActionClose)
 			}
+		default:
+			u.viewEvent(e) // the native window handle, where the platform gives one (view_*.go)
 		}
 	}
 }
