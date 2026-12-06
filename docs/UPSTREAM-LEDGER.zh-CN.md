@@ -166,7 +166,7 @@
 
 按结论分组，待决定和观察排在前面。
 
-共 60 条：待决定 24, 观察 21, 改写后采用 5, 直接采用 4, 不采用 6。
+共 60 条：待决定 20, 观察 22, 改写后采用 7, 直接采用 5, 不采用 6。
 
 ### 待决定（`pending`）
 
@@ -176,17 +176,13 @@
 | dikeckaan/mu300-linux | PR | [#355](https://github.com/dikeckaan/mu300-linux/pull/355) | phy-sprd-ums9620: do not flip the TCA when there is no redriver to follow it (draft, #341/#54) | — | — | 草稿；与 #341 做同一组实机对照 |
 | dikeckaan/mu300-linux | PR | [#451](https://github.com/dikeckaan/mu300-linux/pull/451) | installer: an OpenClash option, on by default, installed as an extra at OpenWrt's first boot | — | — | 部分集成：已接入独立的 OpenClash extra 构建；安装器的默认选项和依赖补齐留待验收（扩展机制已改为签名扩展包，需重新评估） |
 | dikeckaan/mu300-linux | PR | [#454](https://github.com/dikeckaan/mu300-linux/pull/454) | Mainline: DDR frequency scaling (sprd_ddr_dfs) and the unused MM and DPU/VSP power domains off (FINDINGS 238) | — | — | 涉及 DDR 和电源域，需在具体 UMS9620 机型上确认功耗和稳定性 |
-| dikeckaan/mu300-linux | Issue | [#220](https://github.com/dikeckaan/mu300-linux/issues/220) | Both mainline kernels (7.2.10 AND 6.18.56) hard-hang at ~17 s on this ZTE F50 (B09) | — | R3 前 | X1：R3 前单独处理一轮。用户 2026-12-05 按复查建议决定 |
 | dikeckaan/mu300-linux | Issue | [#459](https://github.com/dikeckaan/mu300-linux/issues/459) | U30 Air: USB host mode breaks charging after reboot; peripheral detection fails after hot-unplug charger | — | — | 分诊优先级中，只有计划文档（USB3-ROLE-SYNC-PLAN-20261112） |
 | dikeckaan/mu300-linux | Issue | [#472](https://github.com/dikeckaan/mu300-linux/issues/472) | [Feature Request] Add an option to update without keeping user configurations/packages | — | — | 功能请求，优先级低 |
 | dikeckaan/mu300-linux | Issue | [#497](https://github.com/dikeckaan/mu300-linux/issues/497) | Proposal: list UU Linker as a community companion app in the README | — | — | 上游 README 的提议，优先级低 |
-| dikeckaan/mu300-linux | Issue | [#498](https://github.com/dikeckaan/mu300-linux/issues/498) | SIPA receive ring overflow on the downlink endpoint stalls the downlink | — | R3 前 | X1：R3 前单独处理一轮。用户 2026-12-05 按复查建议决定 |
 | dikeckaan/mu300-linux | Issue | [#500](https://github.com/dikeckaan/mu300-linux/issues/500) | [Bug] 面板蜂窝遥测永久停在 Modem busy：采集器在身份阶段阻塞于 /dev/sdiag_nr | `openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/cell` | — | 分诊优先级中，未见处理 |
-| dikeckaan/mu300-linux | Issue | [#501](https://github.com/dikeckaan/mu300-linux/issues/501) | Clock is wrong after every power cycle (no RTC backup): hostname-only NTP cannot recover when DNS goes through a proxy | `44ca96c2`、`a9f0f951` | R3 前 | X1：R3 前单独处理一轮（分诊记为“可能已处理”，要核实）。用户 2026-12-05 按复查建议决定 |
 | dikeckaan/mu300-linux | Issue | [#502](https://github.com/dikeckaan/mu300-linux/issues/502) | PHY CP assert twice in 12.7 days; each reset costs 2 min of mobile data because the 300 s CP dump blocks it | — | — | 分诊优先级中，未见处理；参见 docs/MU300-ISSUES-501-502-WCN-PR8.zh-CN.md |
 | dikeckaan/mu300-linux | Issue | [#505](https://github.com/dikeckaan/mu300-linux/issues/505) | Wi-Fi Direct (P2P GO) on the SC2355: two hostap fixes make a phone join | — | — | 功能请求，优先级低 |
 | dikeckaan/mu300-linux | Issue | [#506](https://github.com/dikeckaan/mu300-linux/issues/506) | 提示引导已锁定 F50 存储版256GB 已经root安装了面具，F50SPV1.0.0B08 | — | — | 使用问题，优先级中；与安装器的启动链检查有关 |
-| dikeckaan/mu300-linux | Issue | [#507](https://github.com/dikeckaan/mu300-linux/issues/507) | SMS: emoji (characters above U+FFFF) are garbled on receive and silently lost on send (sms-pdu.awk UCS-2) | — | R3 前 | X1：R3 前单独处理一轮。用户 2026-12-05 按复查建议决定 |
 | dikeckaan/mu300-linux | Issue | [#508](https://github.com/dikeckaan/mu300-linux/issues/508) | F50 (5.4, OpenWrt): Wi-Fi LED (keyboard-backlight) never appears — leds-sc27xx-keypad is not autoloaded | — | — | 优先级低，未见处理 |
 | kanoqwq/mu300-linux | PR | [#1](https://github.com/kanoqwq/mu300-linux/pull/1) | fix(v50): 可选的启动前内置 SIM1 路由修正与失败保护 | — | — | 草稿，只适用于确认过的特定 V50 板型，缺少整理后版本的实机证据 |
 | kanoqwq/mu300-linux | PR | [#7](https://github.com/kanoqwq/mu300-linux/pull/7) | Bring back "Lock Linux" on the F50 home page | — | — | 锁定 Linux 会改变自动回 Android 的约定（默认 5 次回退），待实机；迁移侧已有规则：锁定的设备先手动切回 Android |
@@ -214,8 +210,9 @@
 | dikeckaan/mu300-linux | Issue | [#470](https://github.com/dikeckaan/mu300-linux/issues/470) | OpenWrt: false-positive "missing kmod-nft-socket / kmod-nft-tproxy" | — | — | 报告基于已退役的 7.2；与 APK 元数据政策相关，按 AGENTS.md 不为对齐记录而改包元数据 |
 | dikeckaan/mu300-linux | Issue | [#490](https://github.com/dikeckaan/mu300-linux/issues/490) | U30 Air: charging starts only when the cable is attached at boot; a replug afterwards never resumes it | `a1eb65f2`、`db9c6230` | G5 | 可能已处理；G5 的 U30 Air 轮次顺带确认开机后插线能否开始充电 |
 | dikeckaan/mu300-linux | Issue | [#491](https://github.com/dikeckaan/mu300-linux/issues/491) | U30 Air: saved "boot on SIM2" preference reverts to SIM1 after a charger boot | `rootfs/overlay/opt/mu300/bin/mu300-charge-mode`、`rootfs/overlay/opt/mu300/bin/mu300-modem-coldboot` | G5 | H3：不适用于 Fusion（没有 sim-pending 路径），G5 的 U30 Air 轮次加“关机→插电→开机”的 SIM2 用例。用户 2026-12-05 按复查建议决定 |
-| dikeckaan/mu300-linux | Issue | [#495](https://github.com/dikeckaan/mu300-linux/issues/495) | OpenWrt: no mobile data on IPv6-only carriers (464XLAT) | `rootfs/overlay/opt/mu300/lib/pdp-address.sh`、`ad7296c6` | — | 纯 IPv6 承载已于 2026-11-14 处理（11-29 分诊误记为未见处理）；CLAT/464XLAT 的 IPv4 服务没有做 |
+| dikeckaan/mu300-linux | Issue | [#495](https://github.com/dikeckaan/mu300-linux/issues/495) | OpenWrt: no mobile data on IPv6-only carriers (464XLAT) | `rootfs/overlay/opt/mu300/lib/pdp-address.sh`、`ad7296c6` | — | X1（2026-12-06）：纯 IPv6 承载 11-14 起可用，掉线检测也认它；CLAT/464XLAT 要加 tayga，只有 464XLAT 运营商能测，国内三家都是双栈，R3 不做，继续观察 |
 | dikeckaan/mu300-linux | Issue | [#496](https://github.com/dikeckaan/mu300-linux/issues/496) | 5G TX: TLS bad_record_mac when two skbs go to the IPA back to back | — | G5 | H2：不采用延时补丁；G5 在 U30 Air 上按 5G SA 和 LTE 复现并对照原厂 Android。用户 2026-12-05 按复查建议决定 |
+| dikeckaan/mu300-linux | Issue | [#498](https://github.com/dikeckaan/mu300-linux/issues/498) | SIPA receive ring overflow on the downlink endpoint stalls the downlink | — | — | X1（2026-12-06）：根因在驱动或基带，上游没有修复；mobile-data 已能恢复断流。G5 长时间运行时统计 sipa overflow 和断流次数 |
 | dikeckaan/mu300-linux | Issue | [#499](https://github.com/dikeckaan/mu300-linux/issues/499) | 新问题 | — | — | 正文只有一行（standalone v5 在 300 秒后回 Android），信息不足 |
 | dikeckaan/mu300-linux | Issue | [#510](https://github.com/dikeckaan/mu300-linux/issues/510) | U30 Air: a charger-started boot brings the access point back up | `a1eb65f2`、`3cd8f97b` | G5 | 可能已处理；G5 的充电启动用例顺带确认热点不会被拉起 |
 | dikeckaan/mu300-linux | Issue | [#511](https://github.com/dikeckaan/mu300-linux/issues/511) | IPV6 isn't available on certain devices and with certain settings | `upstream/modules/sprd_wlan_combo/sc2355/tx.c`、`kernel/patches/` | G5 | H1：SC2355 AP 模式的 IPv6 门槛（代码阅读确认）；G5 先复现，复现了再改主线模块和 5.4 补丁。用户 2026-12-05 按复查建议决定 |
@@ -232,6 +229,8 @@
 | dikeckaan/mu300-linux | PR | [#468](https://github.com/dikeckaan/mu300-linux/pull/468) | Make room while Android keeps its data: online F2FS shrink of userdata (method: dikeckaan; implementation: kanoqwq) | `installer/engine/internal/evidence/region.go`、`installer/engine/internal/probe/probe.go` | G9b-4 | M3：卸载识别出 MU300-PREPARED-V1 标记就整次拒绝，提示用上游安装器续装或放弃（D62）；全新安装的提醒放 G9c。用户 2026-12-05 按复查建议决定 |
 | dikeckaan/mu300-linux | Issue | [#396](https://github.com/dikeckaan/mu300-linux/issues/396) | U30 Air with UFS storage (1 TB, Samsung KLUGGARHGB-B0E1): internal storage not detected | `upstream/mu300-mainline.config`、`installer/engine/internal/evidence/region.go` | G9b-3 | M1：UFS 4K 上的上游区域在 R3 拒绝并提示先用上游卸载器（D60）。用户 2026-12-05 按复查建议决定 |
 | dikeckaan/mu300-linux | Issue | [#471](https://github.com/dikeckaan/mu300-linux/issues/471) | Dashboard shows no signal (RSRP/RSRQ null) on 5G SA: stat=8 not treated as registered | `openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/cell` | — | 2026-11-14 已处理：九字段 CESQ，状态 8 且有有效 NR 小区时只放行只读查询。11-29 的分诊误记为未见处理 |
+| dikeckaan/mu300-linux | Issue | [#501](https://github.com/dikeckaan/mu300-linux/issues/501) | Clock is wrong after every power cycle (no RTC backup): hostname-only NTP cannot recover when DNS goes through a proxy | `44ca96c2`、`a9f0f951` | X1 | X1（2026-12-06）：11-17 起开机先试一次不用 DNS 的数字 NTP 地址（44ca96c2、a9f0f951），死循环已解；不改 AT+CTZU（报告者测到 NITZ 不带时间）。G5 上机做断电后不联网开机的校时测试，Cloudflare 地址在国内不通再加国内的 |
+| dikeckaan/mu300-linux | Issue | [#507](https://github.com/dikeckaan/mu300-linux/issues/507) | SMS: emoji (characters above U+FFFF) are garbled on receive and silently lost on send (sms-pdu.awk UCS-2) | `rootfs/overlay/opt/mu300/lib/sms-pdu.awk`、`tests/test_sms_pdu_emoji.py` | X1 | X1（2026-12-06）：按 issue 里的补丁改收发两端（UTF-16 代理对、四字节 UTF-8），另把落单的代理项和超出 U+10FFFF 的值写成 U+FFFD；USSD 同一解码；网页、转发、运营商名的计数和解码原本就处理代理对。G5 上机收发一条带 emoji 的短信 |
 
 ### 直接采用（`adopted`）
 
@@ -239,6 +238,7 @@
 | --- | --- | --- | --- | --- | --- | --- |
 | dikeckaan/mu300-linux | 提交 | [833616a6c0](https://github.com/dikeckaan/mu300-linux/commit/833616a6c03a7c0245300c5946d98ec98b09bb94) | Merge pull request #486 from dikeckaan/parity-54-snd-loops（main 的最新提交） | `docs/INSTALLER-MIGRATION.zh-CN.md`、`installer/docs/MU300-UPSTREAM-UNINSTALL.zh-CN.md` | G9b-4 | M4：文档已更正（迁移文档第 3 节基线、B8，上游卸载文档补 56f3c1c8..833616a6 的差异）。用户 2026-12-05 按复查建议决定 |
 | dikeckaan/mu300-linux | PR | [#488](https://github.com/dikeckaan/mu300-linux/pull/488) | ndp-learn: publish the router's own address on the LAN | `docs/FUSION-PR-STATUS.md` | R3 | P1：作者 2026-12-01 关闭、未合并；我们保留已有集成，已记入 docs/FUSION-PR-STATUS.md。用户 2026-12-05 按复查建议决定 |
+| dikeckaan/mu300-linux | Issue | [#220](https://github.com/dikeckaan/mu300-linux/issues/220) | Both mainline kernels (7.2.10 AND 6.18.56) hard-hang at ~17 s on this ZTE F50 (B09) | `上游 10-23 至 10-28 的 100 个提交（v2026.10.28.1）` | X1 | X1（2026-12-06）：报告者 linkzero64 在 v2026.10.28.1（6.18.59）确认修好；那段时间的 100 个上游提交都是 HEAD 的祖先。没有装 2025-01-20 LK 的 F50，无法复现 |
 | kanoqwq/openwrt-tools | Issue | [#5](https://github.com/kanoqwq/openwrt-tools/issues/5) | 在线收缩：推送 f2fs-online-arm64 到 /data/local/tmp 时 60 秒读取超时 | `328c62da`、`installer/backend/online_shrink.py` | — | 安装器提交 328c62da：PREPARE_TIMEOUT 为 888 秒；上游 Issue 仍开 |
 | kanoqwq/openwrt-tools | Issue | [#6](https://github.com/kanoqwq/openwrt-tools/issues/6) | Android 17（targetSdk 37）未声明 ACCESS_LOCAL_NETWORK，局域网 ADB 被系统默认阻断 | `328c62da` | — | 安装器提交 328c62da 已声明；Fusion 的 installer/ 已不含移动端 App，R3 的界面是 Go 原生 |
 
