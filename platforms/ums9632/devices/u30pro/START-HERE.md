@@ -45,6 +45,6 @@ Android，首次 Linux 为试启动。
 U30 Pro 的三镜像启动容器更新仍需要单独硬件验收，首轮请使用完整安装器。
 CPU 调频和核心开关使用标准内核接口，电压偏移已接本机 SML 两域接口，非零偏移仍需实际验证。
 
-通用操作细节见 docs/GUI-GUIDE.md。
+通用操作见 Fusion 通用安装包顶层的 START-HERE.md。
 
 三镜像和公共安装器的具体边界见 docs/U30PRO-INSTALLER-20261102.zh-CN.md。

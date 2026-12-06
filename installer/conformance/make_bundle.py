@@ -4,7 +4,8 @@
 The three model releases are assembled the way the release build does it (the Magisk stage of
 tools/build-openwrt-tf-magisk.sh and platforms/ums9632/tools/u30pro-package.py, desktop/package.py as
 it was before G6f (r2_package.py: the Python reference needs the host installer it shipped),
-tools/tf-payload-manifest.py), then joined by tools/fusion-bundle.py into a portable bundle. Every
+tools/tf-payload-manifest.py), then joined by tools/fusion-bundle.py's core into the portable edition the
+Python reference runs from (reference_bundle; a release bundle carries the Go host programs instead). Every
 script, installer and check is the repository's own; only the large build products are small
 synthetic stand-ins: the root filesystem (the files the payload checks require), the kernel and
 ramdisk of boot-components.bin (built by the boot codec) and the ARM64 binaries (busybox, the
@@ -42,6 +43,107 @@ KERNELS = {'mu300': '6.18.54', 'u30pro': '6.18.54-u30pro-p1', 'f50pro': '6.18.54
 ANDROID_MODELS = {'u30pro': ['MU5358', 'MU5358D', 'MU5358E'], 'f50pro': ['MU3356']}
 SCRIPTS = ('android-install.sh', 'android-bootchain.sh', 'mu300-vendor-from-device.sh', 'tf-storage.sh',
            'tf-stage.sh', 'tf-install-worker.sh')
+
+
+# The portable edition before G4, which the Python reference runs from: the bundle's Python entry, its
+# installer backend and the guide that went with them. tools/fusion-bundle.py wrote it until G4; a release
+# bundle now carries the Go host programs (tools/fusion-host-set.py) instead.
+INSTALLER = TOP / 'installer'
+# Windows entry: the py launcher is missing on many Python installs (python.org without the launcher,
+# Microsoft Store, embedded), so try it first and then python itself, both required to be 3.11+.
+# ASCII only: cmd.exe reads the file in the console code page.
+START_FUSION_CMD = b'\r\n'.join([
+    b'@echo off',
+    b'setlocal',
+    b'set "FUSION_PY="',
+    b'py -3 -c "import sys; sys.exit(sys.version_info < (3, 11))" >nul 2>&1 && set "FUSION_PY=py -3"',
+    b'if not defined FUSION_PY python -c "import sys; sys.exit(sys.version_info < (3, 11))" >nul 2>&1 && set "FUSION_PY=python"',
+    b'if not defined FUSION_PY (',
+    b'    echo Python 3.11 or newer was not found. Install it from https://www.python.org/ and run this again.',
+    b'    pause',
+    b'    exit /b 1',
+    b')',
+    b'%FUSION_PY% "%~dp0Fusion-Install.py" %*',
+    b'if errorlevel 1 pause',
+    b''])
+REFERENCE_GUIDE = """# MU300 Fusion 通用安装包
+
+先解压本 ZIP。连接 Android 设备并在设备上授权 ADB，再运行：
+
+{host_instructions}
+
+入口先读取设备型号、板型和 SoC，再校验通用包里的组件，拼出匹配机型的安装目录。
+{entry_points}
+实际写入、备份、分区及修复仍由原安装器确认和执行。
+
+已有独立 OpenWrt 分区时，在安装器选择“重装”，核对目标分区和容量后再确认。
+重装会替换该分区的 OpenWrt 和设置。开始前请导出需要保留的配置和插件数据。
+若安装中断，请使用原设备、原安装包及原事务继续。
+
+只准备选中的内层安装包可加 --extract-only。连了多台设备时使用
+--serial 指定一台；无线 ADB 已连接的设备也可从同一列表选择。
+
+如果已经在 Fusion-机型-installer 目录准备好安装包，直接打开该目录的
+安装器。重新准备到另一目录可用 --output。
+"""
+REFERENCE_HOST = ('安装 Python 3.11 或更新版本及 Android platform-tools。\n'
+                  '- Windows 运行 Start-Fusion.cmd。\n'
+                  '- macOS 和 Linux 运行 python3 Fusion-Install.py。\n')
+REFERENCE_ENTRY = ('运行后先选择：\n\n'
+                   '1. 安装 OpenWrt 并保留 Android 数据（推荐）：Android 运行时在线缩小数据分区，'
+                   '再把 OpenWrt 装进新分区；\n'
+                   '2. 卸载 OpenWrt：删除它的分区，空间还给 Android，数据保留；\n'
+                   '3. 升级 OpenWrt：经 SSH 把本包的新版本装到已安装 Fusion 的设备上，设置保留；\n'
+                   '4. 回退：回到设备保留的上一版本；\n'
+                   '5. 其他：TF 卡、重装、续装，以及会格式化 Android 数据的安装方式，进入命令行安装器。\n\n'
+                   '1 和 2 由安装器后端执行，先显示计划，输入 yes 后才开始；记录和备份在 fusion-state 目录，'
+                   '中断后用 --resume 记录号继续。也可以直接用 --install、--uninstall 运行。\n'
+                   '3 和 4 连接 OpenWrt 的 SSH（默认 root@192.168.77.1，可用 --host 指定），先显示计划，'
+                   '输入 yes 后才开始；也可以直接用 --update、--rollback 运行。\n'
+                   '有多套 ADB 时可用 --adb 指定可执行文件。'
+                   '需要为同一 Python 环境安装 lz4 和 paramiko：'
+                   'python -m pip install --user lz4 paramiko。\n')
+
+
+def backend_files():
+    """installer/ files that Fusion-Install.py --install/--uninstall run from source: the backend
+    package and its entry, the online F2FS resize helper, the MU300 storage library, and the boot
+    codec the backend loads through installer/resources.py."""
+    names = ['backend_entry.py', 'resources.py', 'device/f2fs-online-arm64', 'device/build.json',
+             'device/f2fs-online.c', 'runtime/storage-mu300.sh']
+    for top in ('backend', 'runtime/boot-codec'):
+        names += sorted(path.relative_to(INSTALLER).as_posix() for path in (INSTALLER / top).rglob('*')
+                        if path.is_file() and '__pycache__' not in path.parts and path.suffix != '.pyc')
+    return names
+
+
+def reference_top(bundler):
+    """The portable edition's top-level files, in the order the bundle held them; the allowed signers are the
+    file BUNDLER (tools/fusion-bundle.py, loaded) checks a signature against."""
+    signers = bundler['write_bundle'].__globals__['SIGNERS_FILE']  # the module's own, as sign() reads it
+    guide = REFERENCE_GUIDE.format(host_instructions=REFERENCE_HOST, entry_points=REFERENCE_ENTRY)
+    top = [('START-HERE.md', guide.encode()),
+           ('Fusion-Install.py', (TOP / 'tools/fusion-install.py').read_bytes()),
+           ('fusion_model_compat.py', (INSTALLER / 'backend/model_compat.py').read_bytes()),
+           ('fusion_components.py', (INSTALLER / 'backend/fusion_components.py').read_bytes()),
+           ('fusion_signature.py', (INSTALLER / 'backend/fusion_signature.py').read_bytes()),
+           (bundler['SIGNATURE']['SIGNERS_FILE'], signers.read_bytes()),
+           ('LICENSE-OpenWrt-Tools', (INSTALLER / 'LICENSE').read_bytes()),
+           ('Start-Fusion.cmd', START_FUSION_CMD),
+           ('fusion_driver.py', (TOP / 'tools/fusion_driver.py').read_bytes())]
+    top += [('installer/' + name, (INSTALLER / name).read_bytes()) for name in backend_files()]
+    # --update / --rollback: the SSH side and the index's version order
+    top += [('fusion_remote.py', (TOP / 'tools/fusion_remote.py').read_bytes()),
+            ('fusion_index.py', (INSTALLER / 'backend/fusion_index.py').read_bytes())]
+    return [(name, data, False) for name, data in top]
+
+
+def reference_bundle(inputs, destination, version, verify=lambda target, path: None, signing_key=None, bundler=None):
+    """A bundle of the model releases INPUTS in the portable edition, with tools/fusion-bundle.py's core
+    (BUNDLER: that module, already loaded)."""
+    bundler = bundler or runpy.run_path(str(TOP / 'tools/fusion-bundle.py'))
+    return bundler['write_bundle'](inputs, destination, version, verify, top=reference_top(bundler),
+                                   catalog_extra={'installer_set': 'portable', 'adb': {}}, signing_key=signing_key)
 
 
 def sha(data):
@@ -230,13 +332,13 @@ def build(output):
     tree = output / 'bundle'
     if archive.exists() or tree.exists():
         raise ValueError(f'{output} already holds a conformance bundle')
-    bundler = runpy.run_path(str(TOP / 'tools/fusion-bundle.py'))
+    targets = tuple(runpy.run_path(str(TOP / 'tools/fusion-bundle.py'))['TARGETS'])
     with tempfile.TemporaryDirectory(prefix='fusion-conformance-') as temp:
         work = Path(temp)
         repair = work / 'repair-root'
         repair_root(repair)
-        inputs = {profile: model_release(work, profile, repair) for profile in bundler['TARGETS']}
-        bundler['assemble'](inputs, archive, VERSION, lambda target, path: None, portable=True)
+        inputs = {profile: model_release(work, profile, repair) for profile in targets}
+        reference_bundle(inputs, archive, VERSION)
     with zipfile.ZipFile(archive) as bundle:
         bundle.extractall(tree)
         for info in bundle.infolist():

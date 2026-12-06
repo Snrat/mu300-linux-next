@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Combine verified model releases into one downloadable Fusion ZIP (bundle format 2).
+"""Combine verified model releases and the host programs into one downloadable Fusion ZIP (bundle format 2).
 
 Every file of the three installers is stored once under components/<sha256>
 (installer/backend/fusion_components.py describes the format). Each root filesystem
@@ -9,6 +9,12 @@ the product's own, and the tar end (tools/rootfs-archive.py makes identical file
 identical members). The two records that hold the archive's hash
 (payload/payload.sha256 and desktop/manifest.json) are updated to the new archive,
 and every product is recomposed from the written bundle and verified again.
+
+The bundle's top level holds the host programs (G4): the Go installers for Windows, macOS and Linux and a
+pinned ADB for each, from a host set of this checkout's installer/engine (tools/fusion-host-set.py). The
+signed catalog lists every one of them with its SHA-256 (host). The model releases carry no host program.
+The conformance harness writes its reference bundle with the same core (write_bundle) and the Python entry
+the reference runs (installer/conformance/make_bundle.py).
 """
 import argparse
 import hashlib
@@ -37,63 +43,68 @@ COMPONENTS = runpy.run_path(str(COMPONENTS_FILE))
 SIGNATURE_FILE = SHARED / 'backend/fusion_signature.py'
 SIGNATURE = runpy.run_path(str(SIGNATURE_FILE))
 SIGNERS_FILE = SHARED / 'backend' / SIGNATURE['SIGNERS_FILE']
-DRIVER = ROOT / 'tools/fusion_driver.py'
+# the allowed signers the Go programs embed (a copy of SIGNERS_FILE, internal/sig TestSignersAreTheRepositorys);
+# a release ships it so that tools/fusion-sign.py can tell whether its own installer accepts a signature
+ENGINE_SIGNERS = SHARED / 'engine/internal/sig' / SIGNATURE['SIGNERS_FILE']
 REMOTE = ROOT / 'tools/fusion_remote.py'
+HOST = runpy.run_path(str(ROOT / 'tools/fusion-host-set.py'))
 
 
 def updater_files():
-    """The device updater the portable entry uploads (name in fusion-update/ -> repository source)."""
+    """The device updater an update over SSH uploads (name in fusion-update/ -> repository source)."""
     return runpy.run_path(str(REMOTE))['UPDATER_FILES']
 ROOTFS = COMPONENTS['ROOTFS']
 PLATFORM_OF = {'mu300': 'ums9620', 'u30pro': 'ums9632', 'f50pro': 'ums9632'}
 GZIP_HEADER = bytes.fromhex('1f8b08000000000000ff')  # deflate, no name, no time, unknown OS
 TAR_END = bytes(1024)
 TARGETS = tuple(API['PROFILES'])
-ADB_FILES = tuple(name for group in API['HOST_ADB'].values() for name in group)
-NATIVE_FILES = ('OpenWrt-Installer.exe', 'OpenWrt-Installer-macOS.command',
-                'OpenWrt-Installer.app/Contents/MacOS/openwrt-installer',
-                'tools/backend/openwrt-backend.exe',
-                'tools/macos/backend/openwrt-backend')
-NATIVE_TREES = ('OpenWrt-Installer.app/', 'tools/backend/', 'tools/macos/backend/')
-# a product carries its release description; since G6f no longer the host Python installer (the release
-# build refuses one that does, tools/build-release.py; the conformance bundle keeps it for the reference)
-PORTABLE_ENTRIES = {'desktop/release.json'}
-# Windows entry: the py launcher is missing on many Python installs (python.org without the launcher,
-# Microsoft Store, embedded), so try it first and then python itself, both required to be 3.11+.
-# ASCII only: cmd.exe reads the file in the console code page.
-START_FUSION_CMD = b'\r\n'.join([
-    b'@echo off',
-    b'setlocal',
-    b'set "FUSION_PY="',
-    b'py -3 -c "import sys; sys.exit(sys.version_info < (3, 11))" >nul 2>&1 && set "FUSION_PY=py -3"',
-    b'if not defined FUSION_PY python -c "import sys; sys.exit(sys.version_info < (3, 11))" >nul 2>&1 && set "FUSION_PY=python"',
-    b'if not defined FUSION_PY (',
-    b'    echo Python 3.11 or newer was not found. Install it from https://www.python.org/ and run this again.',
-    b'    pause',
-    b'    exit /b 1',
-    b')',
-    b'%FUSION_PY% "%~dp0Fusion-Install.py" %*',
-    b'if errorlevel 1 pause',
-    b''])
+# a product carries its release description and no host program: the bundle has them once (G4)
+RELEASE_ENTRIES = {'desktop/release.json'}
+HOST_FILES = ('OpenWrt-Installer.exe', 'OpenWrt-Installer-macOS.command', *HOST['files']())
+HOST_TREES = ('OpenWrt-Installer.app/', 'tools/backend/', 'tools/macos/', 'tools/linux/', 'OpenWrt-Diff-Studio',
+              'tools/legacy/installer.exe')
+UPDATER_EXECUTABLE = ('fusion-update', 'mu300-update', 'fusion_update.py')
 GUIDE = """# MU300 Fusion 通用安装包
 
-先解压本 ZIP。连接 Android 设备并在设备上授权 ADB，再运行：
+先完整解压本 ZIP。用数据线连接设备，在设备上允许 USB 调试；也可以用无线 ADB。然后打开这台电脑对应的安装器：
 
-{host_instructions}
+- Windows x64：双击 Fusion-Installer.exe（图形界面）。命令行用 fusion-install.exe。
+- macOS（Apple 芯片和 Intel）：Fusion-Installer-macos，命令行用 fusion-install-macos。程序没有经过 Apple 公证，
+  第一次打开时在访达里按住 Control 点按它，选“打开”；或者在终端里对解压目录运行
+  xattr -dr com.apple.quarantine 目录。
+- Linux x86_64：Fusion-Installer-linux，命令行用 fusion-install-linux。当前用户要能访问 USB 设备
+  （Android 的 udev 规则，或用 sudo 运行）；WSL 里只能用无线 ADB。
 
-入口先读取设备型号、板型和 SoC，再校验通用包里的组件，拼出匹配机型的安装目录。
-{entry_points}
-实际写入、备份、分区及修复仍由原安装器确认和执行。
+安装器自带 ADB（tools/），不需要另装 Python 或 platform-tools。它先读取设备型号，核对本包的签名和组件，
+再为这个机型准备安装文件。写入、备份和分区之前都会先显示计划，确认后才开始。记录和备份放在 fusion-state 目录，
+中断后从“续装”继续。
 
-已有独立 OpenWrt 分区时，在安装器选择“重装”，核对目标分区和容量后再确认。
-重装会替换该分区的 OpenWrt 和设置。开始前请导出需要保留的配置和插件数据。
-若安装中断，请使用原设备、原安装包及原事务继续。
+已经装好 Fusion 的设备，用“升级”经 SSH（默认 root@192.168.77.1）升到本包的版本，设置保留；“回退”回到设备保留的
+上一版本。命令行的全部选项见 fusion-install --help。
 
-只准备选中的内层安装包可加 --extract-only。连了多台设备时使用
---serial 指定一台；无线 ADB 已连接的设备也可从同一列表选择。
+已有独立 OpenWrt 分区时，在“其他方式”里选“重装”，核对目标分区和容量后再确认。重装会替换该分区的 OpenWrt 和设置，
+开始前请导出需要保留的配置和插件数据。
 
-如果已经在 Fusion-机型-installer 目录准备好安装包，直接打开该目录的
-安装器。重新准备到另一目录可用 --output。
+## English
+
+Extract the whole ZIP first. Connect the device by USB and allow USB debugging on it, or use wireless ADB. Then
+open the installer for this computer:
+
+- Windows x64: Fusion-Installer.exe (graphical); fusion-install.exe on the command line.
+- macOS (Apple silicon and Intel): Fusion-Installer-macos; fusion-install-macos on the command line. The programs
+  are not notarized by Apple: the first time, Control-click the program in Finder and choose Open, or run
+  xattr -dr com.apple.quarantine on the extracted folder.
+- Linux x86_64: Fusion-Installer-linux; fusion-install-linux on the command line. Your user needs access to the
+  USB device (Android udev rules, or sudo); under WSL only wireless ADB works.
+
+The installer brings its own ADB (tools/); Python and platform-tools are not needed. It reads the device model,
+checks this package's signature and components and prepares the files for that model. It shows the plan before
+anything is written, backed up or repartitioned, and starts only after you confirm. Records and backups are kept
+in the fusion-state folder; after an interruption, continue with Resume.
+
+On a device that already runs Fusion, Update moves it to this package's release over SSH (root@192.168.77.1 by
+default) and keeps the settings; Roll back returns to the release the device kept. fusion-install --help lists
+every command-line option.
 """
 
 
@@ -102,39 +113,6 @@ def add_bytes(archive, name, data, executable=False):
     member.create_system = 3
     member.external_attr = (0o100755 if executable else 0o100644) << 16
     archive.writestr(member, data, compress_type=ZIP_DEFLATED)
-
-
-def backend_files():
-    """installer/ files that Fusion-Install.py --install/--uninstall run from source: the backend
-    package and its entry, the online F2FS resize helper, the MU300 storage library, and the boot
-    codec the backend loads through installer/resources.py."""
-    names = ['backend_entry.py', 'resources.py', 'device/f2fs-online-arm64', 'device/build.json',
-             'device/f2fs-online.c', 'runtime/storage-mu300.sh']
-    for top in ('backend', 'runtime/boot-codec'):
-        names += sorted(path.relative_to(SHARED).as_posix() for path in (SHARED / top).rglob('*')
-                        if path.is_file() and '__pycache__' not in path.parts and path.suffix != '.pyc')
-    return names
-
-
-def add_native(archive, original, hashes, windows_only):
-    files = ('OpenWrt-Installer.exe', 'tools/backend/openwrt-backend.exe') if windows_only else NATIVE_FILES
-    trees = ('tools/backend/',) if windows_only else NATIVE_TREES
-    missing = set(files) - hashes.keys()
-    if missing:
-        raise ValueError('Missing native Fusion entry: ' + ', '.join(sorted(missing)))
-    for name, wanted in sorted(hashes.items()):
-        if name not in files and not name.startswith(trees):
-            continue
-        member = original.getinfo(name)
-        copy = ZipInfo(name)
-        copy.create_system = member.create_system
-        copy.external_attr = member.external_attr
-        copy.compress_type = ZIP_DEFLATED
-        with original.open(member) as source:
-            if hashlib.file_digest(source, 'sha256').hexdigest() != wanted:
-                raise ValueError('Native Fusion entry checksum mismatch: ' + name)
-        with original.open(member) as source, archive.open(copy, 'w') as dest:
-            shutil.copyfileobj(source, dest, 1 << 20)
 
 
 def sha(data):
@@ -312,59 +290,29 @@ def sign(catalog, key):
     return armored.encode('ascii')
 
 
-def assemble(inputs, destination, version, verify, *, windows_only=False, portable=False, signing_key=None):
+def check_product(path, names):
+    """A model release carries its release description and no host program."""
+    if not RELEASE_ENTRIES.issubset(names):
+        raise ValueError(f'Release description missing in {path}')
+    if names.intersection(HOST_FILES) or any(n.startswith(HOST_TREES) for n in names):
+        raise ValueError(f'The release {path} carries a host program; the bundle has them once')
+
+
+def write_bundle(inputs, destination, version, verify, *, top, catalog_extra, signing_key=None):
+    """Writes DESTINATION (and its .sha256) from the verified model releases INPUTS: the files TOP
+    ([(name, bytes, executable)]) first, the device updater, the catalog (CATALOG_EXTRA after the identity)
+    and its signature, then the components; every product is composed from the written bundle and checked."""
     if set(inputs) != set(TARGETS):
         raise ValueError('All three model profiles are required for a universal bundle')
     if not re.fullmatch(r'fusion-[A-Za-z0-9.-]+', version):
         raise ValueError('Invalid Fusion version')
     records = {}
     commit = None
-    if windows_only and portable:
-        raise ValueError('Choose one Fusion installer edition')
-    win_instructions = '- Windows 打开 OpenWrt-Installer.exe。\n'
-    linux_instructions = '- Linux 安装 ADB 后运行 python3 Fusion-Install.py。\n'
-    host_instructions = (win_instructions + linux_instructions
-        + '- Apple Silicon Mac 打开 OpenWrt-Installer-macOS.command。\n')
-    entry_points = 'Windows 和 Apple Silicon Mac 打开原生安装器，Linux 和 Intel Mac 打开命令行安装器。'
-    adb_files = ADB_FILES
-    if windows_only:
-        host_instructions = win_instructions + linux_instructions
-        entry_points = 'Windows 打开原生安装器，Linux 打开命令行安装器。'
-        adb_files = API['HOST_ADB']['win32']
-        verify_windows = runpy.run_path(str(SHARED/'package_gui.py'))['verify_windows_members']
-    if portable:
-        host_instructions = ('安装 Python 3.11 或更新版本及 Android platform-tools。\n'
-                             '- Windows 运行 Start-Fusion.cmd。\n'
-                             '- macOS 和 Linux 运行 python3 Fusion-Install.py。\n')
-        entry_points = ('运行后先选择：\n\n'
-                        '1. 安装 OpenWrt 并保留 Android 数据（推荐）：Android 运行时在线缩小数据分区，'
-                        '再把 OpenWrt 装进新分区；\n'
-                        '2. 卸载 OpenWrt：删除它的分区，空间还给 Android，数据保留；\n'
-                        '3. 升级 OpenWrt：经 SSH 把本包的新版本装到已安装 Fusion 的设备上，设置保留；\n'
-                        '4. 回退：回到设备保留的上一版本；\n'
-                        '5. 其他：TF 卡、重装、续装，以及会格式化 Android 数据的安装方式，进入命令行安装器。\n\n'
-                        '1 和 2 由安装器后端执行，先显示计划，输入 yes 后才开始；记录和备份在 fusion-state 目录，'
-                        '中断后用 --resume 记录号继续。也可以直接用 --install、--uninstall 运行。\n'
-                        '3 和 4 连接 OpenWrt 的 SSH（默认 root@192.168.77.1，可用 --host 指定），先显示计划，'
-                        '输入 yes 后才开始；也可以直接用 --update、--rollback 运行。\n'
-                        '有多套 ADB 时可用 --adb 指定可执行文件。'
-                        '需要为同一 Python 环境安装 lz4 和 paramiko：'
-                        'python -m pip install --user lz4 paramiko。\n')
-    guide = GUIDE.format(host_instructions=host_instructions, entry_points=entry_points)
     for target in TARGETS:
         path = inputs[target]
         verify(target, path)
         with ZipFile(path) as archive:
-            if windows_only:
-                verify_windows(archive.namelist())
-            if portable:
-                names = set(archive.namelist())
-                if not PORTABLE_ENTRIES.issubset(names):
-                    raise ValueError(f'Release description missing in {path}')
-                if (names.intersection(NATIVE_FILES) or
-                        any(n.startswith((*NATIVE_TREES, 'OpenWrt-Diff-Studio', 'tools/legacy/installer.exe'))
-                            for n in names)):
-                    raise ValueError(f'Portable release contains a native installer or Diff Studio: {path}')
+            check_product(path, set(archive.namelist()))
             profile, release = API['payload_identity'](archive.read)
         source = release['source_commit']
         if (profile != target or release['source_dirty'] is not False
@@ -401,42 +349,18 @@ def assemble(inputs, destination, version, verify, *, windows_only=False, portab
     with tempfile.TemporaryDirectory(prefix='.fusion-build-', dir=destination.parent) as temp:
         pending = Path(temp) / 'bundle.zip'
         with ZipFile(pending, 'x') as archive:
-            add_bytes(archive, 'START-HERE.md', guide.encode())
-            add_bytes(archive, 'Fusion-Install.py', INSTALL.read_bytes())
-            add_bytes(archive, 'fusion_model_compat.py', (SHARED / 'backend/model_compat.py').read_bytes())
-            add_bytes(archive, 'fusion_components.py', COMPONENTS_FILE.read_bytes())
-            add_bytes(archive, 'fusion_signature.py', SIGNATURE_FILE.read_bytes())
-            add_bytes(archive, SIGNATURE['SIGNERS_FILE'], SIGNERS_FILE.read_bytes())
-            add_bytes(archive, 'LICENSE-OpenWrt-Tools', (SHARED / 'LICENSE').read_bytes())
-            add_bytes(archive, 'Start-Fusion.cmd', START_FUSION_CMD)
-            add_bytes(archive, 'fusion_driver.py', DRIVER.read_bytes())
-            for name in backend_files():
-                add_bytes(archive, 'installer/' + name, (SHARED / name).read_bytes())
-            # --update / --rollback: the SSH side, the index's version order, and the device updater it uploads
-            add_bytes(archive, 'fusion_remote.py', REMOTE.read_bytes())
-            add_bytes(archive, 'fusion_index.py', (SHARED / 'backend/fusion_index.py').read_bytes())
-            # the signed catalog lists the updater's digests: the Go engine uploads only files that match
+            for name, data, executable in top:
+                add_bytes(archive, name, data, executable=executable)
+            # --update / --rollback: the device updater an update uploads; the signed catalog lists its digests,
+            # and the engine uploads only files that match
             updater = {}
             for name, source in updater_files().items():
                 data = (ROOT / source).read_bytes()
                 updater[name] = hashlib.sha256(data).hexdigest()
-                add_bytes(archive, 'fusion-update/' + name, data,
-                          executable=name in ('fusion-update', 'mu300-update', 'fusion_update.py'))
-            adb = {}
-            if not portable:
-                with ZipFile(inputs['mu300']) as native:
-                    expected = json.loads(native.read('desktop/manifest.json'))['desktop']
-                    add_native(archive, native, expected, windows_only)
-                    for name in adb_files:
-                        data = native.read(name)
-                        adb[name] = hashlib.sha256(data).hexdigest()
-                        if adb[name] != expected[name]:
-                            raise ValueError(f'Bundled ADB file differs from the native manifest: {name}')
-                        add_bytes(archive, name, data, executable=name == 'tools/macos/adb')
+                add_bytes(archive, 'fusion-update/' + name, data, executable=name in UPDATER_EXECUTABLE)
             catalog = COMPONENTS['check_catalog'](
-                {'format': COMPONENTS['FORMAT'], 'version': version, 'source_commit': commit,
-                 'installer_set': 'portable' if portable else 'windows' if windows_only else 'all',
-                 'adb': adb, 'updater': updater,
+                {'format': COMPONENTS['FORMAT'], 'version': version, 'source_commit': commit, **catalog_extra,
+                 'updater': updater,
                  'components': {key: {'bytes': len(data)} for key, data in sorted(components.items())},
                  'payloads': records})
             catalog_bytes = json.dumps(catalog, indent=2).encode() + b'\n'
@@ -462,29 +386,44 @@ def assemble(inputs, destination, version, verify, *, windows_only=False, portab
     return destination
 
 
+def host_top(host, identity=None):
+    """The top-level files of a release: the guide, the installer's licence and the host set HOST, checked
+    against this checkout's installer/engine tree and platform-tools pins (IDENTITY: (tree, pins) instead);
+    with the catalog's list of the host files."""
+    tree, pins = identity or (HOST['engine_identity']()[0], HOST['pins']())
+    record = HOST['check'](host, tree, pins)
+    top = [('START-HERE.md', GUIDE.encode(), False), ('LICENSE-OpenWrt-Tools', (SHARED / 'LICENSE').read_bytes(), False),
+           (SIGNATURE['SIGNERS_FILE'], ENGINE_SIGNERS.read_bytes(), False)]
+    top += [(name, (Path(host) / name).read_bytes(), name in HOST['EXECUTABLE']) for name in HOST['files']()]
+    return top, {'host': record['files']}
+
+
+def assemble(inputs, destination, version, verify, *, host, signing_key=None, identity=None):
+    """The release bundle of the model releases INPUTS with the host set HOST."""
+    top, extra = host_top(host, identity)
+    return write_bundle(inputs, destination, version, verify, top=top, catalog_extra=extra, signing_key=signing_key)
+
+
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     for target in TARGETS:
         parser.add_argument(f'--{target}-zip', type=Path, required=True)
+    parser.add_argument('--host-set', type=Path, required=True,
+                        help='the host programs of this checkout (tools/fusion-host-set.py build)')
     parser.add_argument('--output', type=Path)
-    editions = parser.add_mutually_exclusive_group()
-    editions.add_argument('--windows-only', action='store_true', help='Bundle Windows edition payloads')
-    editions.add_argument('--portable', action='store_true', help='Bundle the Python and host ADB edition')
     parser.add_argument('--sign', type=Path, metavar='PUBLIC_KEY',
                         help='Sign the catalog with this key through ssh-agent (docs/FUSION-SIGNING.zh-CN.md)')
     opts = parser.parse_args(argv)
     version = (ROOT / 'release-version').read_text(encoding='utf-8').strip()
-    edition = '-portable' if opts.portable else '-windows' if opts.windows_only else ''
-    output = opts.output or ROOT / 'release' / f'MU300-{version}-universal{edition}.zip'
+    output = opts.output or ROOT / 'release' / f'MU300-{version}-universal.zip'
 
     def verify(target, path):
         # One build-release.py verifies every profile's archive.
-        checker = runpy.run_path(str(ROOT / 'tools/build-release.py'))['verify_archive']
-        checker(path, windows_only=opts.windows_only, portable=opts.portable)
+        runpy.run_path(str(ROOT / 'tools/build-release.py'))['verify_archive'](path)
 
     try:
         print(assemble({t: getattr(opts, f'{t}_zip') for t in TARGETS}, output, version, verify,
-                       windows_only=opts.windows_only, portable=opts.portable, signing_key=opts.sign))
+                       host=opts.host_set, signing_key=opts.sign))
     except (KeyError, ValueError, OSError, BadZipFile, subprocess.CalledProcessError) as error:
         parser.exit(1, f'Fusion bundle: {error}\n')
     return 0

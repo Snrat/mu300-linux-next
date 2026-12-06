@@ -130,12 +130,6 @@ class FamilyIntegration(unittest.TestCase):
             (root/'files/device-profile.json').write_text('{"profile":"bad/profile"}')
             with self.assertRaises(ValueError):e5_profile(root)
 
-    def test_source_fingerprints_are_inside_the_independent_repository(self):
-        manifest=runpy.run_path(str(HERE/'package_gui.py'))['sources']()
-        self.assertIn('runtime/storage-e5.sh',manifest)
-        self.assertIn('runtime/storage-mu300.sh',manifest)
-        self.assertFalse(any(name.startswith('../') for name in manifest))
-
     def test_core_imports_work_without_any_firmware_parent_checkout(self):
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp)

@@ -20,15 +20,6 @@ build = importlib.util.module_from_spec(spec); spec.loader.exec_module(build)
 
 
 class Layout(unittest.TestCase):
-    def test_installer_defaults_match_native_builder_directories(self):
-        with patch.dict(os.environ, {}, clear=True):
-            self.assertEqual(build.installer_artifact('windows-x64'), TOP / 'installer/artifacts/windows')
-            self.assertEqual(build.installer_artifact('macos-arm64'), TOP / 'installer/artifacts/macos-arm64')
-        with patch.dict(os.environ, {'OPENWRT_GUI_ARTIFACT': '/verified/windows',
-                                    'OPENWRT_GUI_MACOS_ARTIFACT': '/verified/mac'}):
-            self.assertEqual(build.installer_artifact('windows-x64'), Path('/verified/windows'))
-            self.assertEqual(build.installer_artifact('macos-arm64'), Path('/verified/mac'))
-
     def test_registry_covers_every_model_without_copying_or_creating(self):
         with tempfile.TemporaryDirectory() as folder:
             workspace = Path(folder).resolve() / 'not-created'
@@ -103,17 +94,11 @@ class Ownership(unittest.TestCase):
 
 
 class Archives(unittest.TestCase):
-    def fixture(self, path, *, corrupt=False, extra=None, windows=False, release=None):
-        files = {'payload/boot-linux.img': b'boot', 'payload/mu300-openwrt.tar.gz': b'root', 'OpenWrt-Installer.py': b'cli'}
-        runtime={'tools/backend/openwrt-backend.exe':b'windows backend','tools/macos/backend/openwrt-backend':b'mac backend'}
-        if windows:
-            runtime = {name: data for name, data in runtime.items()
-                       if '.app/' not in name and not name.startswith('tools/macos/')}
-            files.update({'OpenWrt-Installer.exe': b'installer', 'tools/adb.exe': b'adb',
-                          'tools/AdbWinApi.dll': b'api', 'tools/AdbWinUsbApi.dll': b'usb'})
-        files.update(runtime)
-        if release:
-            files['desktop/release.json'] = json.dumps(release).encode()
+    def fixture(self, path, *, corrupt=False, extra=None, release=None, described=True):
+        files = {'payload/boot-linux.img': b'boot', 'payload/mu300-openwrt.tar.gz': b'root',
+                 'desktop/android-image.sh': b'#!/system/bin/sh\n'}
+        if described:
+            files['desktop/release.json'] = json.dumps(release or {'package_name': 'fixture'}).encode()
         if extra:files[extra] = b'duplicate root'
         manifest = {'magisk_layout': {'boot-linux.img':'payload/boot-linux.img', 'mu300-openwrt.tar.gz':'payload/mu300-openwrt.tar.gz'},
                     'magisk': {k:hashlib.sha256(v).hexdigest() for k,v in files.items() if k.startswith('payload/')},
@@ -128,6 +113,21 @@ class Archives(unittest.TestCase):
             path = Path(folder).resolve() / 'test.zip'; self.fixture(path); build.verify_archive(path)
             self.fixture(path, corrupt=True)
             with self.assertRaisesRegex(ValueError, 'checksum mismatch'):build.verify_archive(path)
+
+    def test_a_release_carries_its_description_and_no_host_program(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder).resolve() / 'test.zip'
+            # the Fusion bundle carries the installers and ADB once (G4)
+            for extra in ['Fusion-Installer.exe', 'fusion-install-linux', 'tools/adb.exe', 'tools/macos/adb',
+                          'tools/linux/ADB-NOTICE.txt', 'OpenWrt-Installer.exe', 'OpenWrt-Installer.py',
+                          'tools/backend/openwrt-backend.exe', 'OpenWrt-Installer.app/Contents/Info.plist',
+                          'launchers/install.cmd']:
+                with self.subTest(extra=extra):
+                    self.fixture(path, extra=extra)
+                    with self.assertRaisesRegex(ValueError, 'host programs: ' + extra.replace('.', r'\.')):
+                        build.verify_archive(path)
+            self.fixture(path, described=False)
+            with self.assertRaisesRegex(ValueError, 'Release description is missing'):build.verify_archive(path)
 
     def test_duplicate_payloads_and_missing_checksum_coverage(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -193,38 +193,35 @@ class TaskState(unittest.TestCase):
                 self.assertFalse((Path(folder).resolve() / 'release' / task.id).exists())
                 self.assertTrue((Path(folder).resolve() / 'release' / ('.building-' + task.id)).exists())
 
-    def test_publish_completed_keeps_the_original_windows_installer_set(self):
+    def test_publish_completed_publishes_the_verified_archives(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder).resolve()
             (root/'installer/backend').mkdir(parents=True)
-            for helper in ('package_gui.py', 'backend/boot_payload.py'):
-                (root/'installer'/helper).write_bytes((TOP/'installer'/helper).read_bytes())
+            (root/'tools').mkdir()
+            for helper in ('installer/backend/boot_payload.py', 'tools/fusion-host-set.py'):
+                (root/helper).write_bytes((TOP/helper).read_bytes())
             workspace = root/'work'
             pending = root/'release/.building-old'
             pending.mkdir(parents=True)
             status = root/'out/build-logs/old/status.json'
             status.parent.mkdir(parents=True)
             status.write_text(json.dumps({'state': 'failed', 'task': 'old',
-                'pending_output': str(pending), 'workspace': str(workspace), 'installer_set': 'windows',
+                'pending_output': str(pending), 'workspace': str(workspace),
                 'steps': [{'stage': 'mu300-6.18-package', 'state': 'complete'}]}))
             tree = b'current git tree\n'
             record = {'kernel_release': '6.18.54', 'package_name': 'mu300-test', 'source_commit': 'a'*40,
                       'private_version': 'fixture', 'source_fingerprint': hashlib.sha256(tree).hexdigest()}
             archive = pending/'mu300-test.zip'
-            Archives().fixture(archive, windows=True, release=record)
+            Archives().fixture(archive, release=record)
             (pending/(archive.name+'.sha256')).write_text(build.digest(archive)+'  '+archive.name+'\n')
             with patch.object(build, 'TOP', root), patch.object(build.subprocess, 'check_output', return_value=tree):
                 task = build.Task(workspace, 'fixture')
                 args = (task, self.package_inputs(), {'mu300-6.18': {}}, pending)
-                with patch.object(build, 'input_check', return_value=False), \
-                        self.assertRaisesRegex(ValueError, 'original installer set'):
-                    build.publish_completed(*args)
-                self.assertTrue(archive.is_file())
-                with patch.object(build, 'input_check', return_value=True):
+                with patch.object(build, 'input_check', return_value=None):
                     build.publish_completed(*args)
                 published = root/'release'/task.id
                 self.assertTrue((published/archive.name).is_file())
-                self.assertEqual(json.loads((published/'BUILD-RUN.json').read_text())['installer_set'], 'windows')
+                self.assertNotIn('installer_set', json.loads((published/'BUILD-RUN.json').read_text()))
 
     def test_real_child_logs_and_failure_status(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(build, 'TOP', Path(folder).resolve()):
@@ -258,9 +255,9 @@ class TaskState(unittest.TestCase):
     def test_preflight_failure_creates_no_root_staging_or_release(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(build, 'TOP', Path(folder).resolve()), \
              patch.object(build.os, 'geteuid', return_value=0), \
-             patch.object(build, 'input_check', side_effect=ValueError('stale GUI')):
+             patch.object(build, 'input_check', side_effect=ValueError('stale input')):
             task = build.Task(Path(folder).resolve() / 'native', 'fixture')
-            with self.assertRaisesRegex(ValueError, 'stale GUI'):build.package(task, self.package_inputs(), {'mu300-7.2': {'kernel':Path('/kernel')}})
+            with self.assertRaisesRegex(ValueError, 'stale input'):build.package(task, self.package_inputs(), {'mu300-7.2': {'kernel':Path('/kernel')}})
             self.assertFalse((Path(folder).resolve() / 'native/package-work').exists())
             self.assertFalse((Path(folder).resolve() / 'release').exists())
 

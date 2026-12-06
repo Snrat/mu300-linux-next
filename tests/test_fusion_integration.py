@@ -48,10 +48,10 @@ class FusionBuild(unittest.TestCase):
                 (tree / 'release').mkdir(parents=True)
             (pro / 'release/u30pro-openwrt-old.zip').touch()
             events = []
-            native = {'OPENWRT_GUI_ARTIFACT': '/fixture/native'}
+            host = root / 'work/artifacts/fusion-host/fixture'
 
             def build_step(tree, python, script, action, *args, env):
-                self.assertEqual(env, native)
+                self.assertFalse(any(name.startswith('OPENWRT_GUI') for name in env))
                 events.append(action)
                 if action == 'build':
                     self.assertEqual((tree, script), (root, 'tools/build-release.py'))
@@ -64,48 +64,47 @@ class FusionBuild(unittest.TestCase):
                     (root / 'release/mu300-openwrt-new.zip').touch()
                 else:
                     self.assertEqual((tree, script), (root, 'tools/fusion-build.py'))
-                    self.assertEqual(args[0], '--windows-only')
-                    self.assertEqual([path.name for path in args[2::2]], [
+                    self.assertEqual(args[:2], ('--host-set', host))
+                    self.assertEqual([path.name for path in args[3::2]], [
                         'mu300-openwrt-new.zip', 'u30pro-openwrt-new.zip', 'f50pro-openwrt-new.zip'])
 
             def build_mu300(work, env, jobs):
                 self.assertEqual(work, root / 'work')
-                self.assertEqual(env, native)
                 self.assertEqual(jobs, 3)
                 events.append('mu300')
 
             with patch.dict(source['main'].__globals__, ROOT=root, PRO=pro, call=build_step,
-                            build_mu300=build_mu300, native_env=lambda work, windows: native,
+                            build_mu300=build_mu300, host_set=lambda work, selected: host,
                             require_linux_builder=lambda: None, rootfs_helper_env=lambda _: {}), \
                     patch('shutil.which', return_value='/mock/docker'), \
                     patch('subprocess.check_output', return_value=''):
                 self.assertEqual(source['main'](['--workspace', str(root / 'work'), '--jobs', '3']), 0)
             self.assertEqual(events, ['build', 'mu300', 'package', 'bundle'])
 
-    def test_compile_continues_without_installers_and_binds_package_to_revision(self):
+    def test_compile_continues_without_host_programs_and_binds_package_to_revision(self):
         source = runpy.run_path(str(ROOT/'tools/fusion-source-build.py'))
         with tempfile.TemporaryDirectory() as directory:
             work = Path(directory).resolve()
             revision = 'a' * 40
             events = []
             editions = []
+            hosts = []
 
             def run(tree, python, script, action, *args, env):
                 events.append(action)
                 if action == 'bundle':
-                    editions.append(args[0])
-                    if args[0] == '--portable':
-                        self.assertEqual(env['OPENWRT_GUI_OPTIONAL'], '1')
+                    editions.append(args[:2])
 
-            def native_env(workspace, windows):
-                self.assertEqual(events, ['compile', 'mu300'])
+            def host_set(workspace, selected):
+                # checked before anything is packaged
+                self.assertEqual(events[-2:], ['compile', 'mu300'] if len(hosts) == 0 else ['package', 'bundle'])
                 self.assertEqual(workspace, work)
-                self.assertFalse(windows)
-                return {'OPENWRT_INSTALLER_SET': 'all'}
+                hosts.append(selected)
+                return work/'host'
 
             with patch.dict(source['main'].__globals__, clean_source_revision=lambda: revision,
                             call=run, build_mu300=lambda *args: events.append('mu300'),
-                            native_env=native_env, outputs=lambda *args: work/'verified.zip',
+                            host_set=host_set, outputs=lambda *args: work/'verified.zip',
                             require_linux_builder=lambda: None, rootfs_helper_env=lambda _: {}), \
                     patch('shutil.which', side_effect=lambda engine: '/mock/'+engine):
                 args = ['--workspace', str(work)]
@@ -113,11 +112,17 @@ class FusionBuild(unittest.TestCase):
                 self.assertEqual(events, ['compile', 'mu300'])
                 self.assertEqual(json.loads((work/'fusion-build/prepared-source.json').read_text()),
                                  {'source_commit': revision, 'container_engine': 'docker'})
-                self.assertEqual(source['main']([*args, '--package-only', '--all-installers']), 0)
+                self.assertEqual(hosts, [])
+                self.assertEqual(source['main']([*args, '--package-only']), 0)
                 self.assertEqual(events, ['compile', 'mu300', 'package', 'bundle'])
-                self.assertEqual(source['main']([*args, '--package-only', '--portable']), 0)
+                self.assertEqual(source['main']([*args, '--package-only', '--host-set', str(work/'other')]), 0)
                 self.assertEqual(events[-2:], ['package', 'bundle'])
-                self.assertEqual(editions, ['--mu300-zip', '--portable'])
+                self.assertEqual(hosts, [None, work/'other'])
+                self.assertEqual(editions, [('--host-set', work/'host')] * 2)
+                errors = io.StringIO()
+                with contextlib.redirect_stderr(errors), self.assertRaises(SystemExit):
+                    source['main']([*args, '--compile-only', '--host-set', str(work/'other')])
+                self.assertIn('--compile-only does not create', errors.getvalue())
                 errors = io.StringIO()
                 with contextlib.redirect_stderr(errors), self.assertRaises(SystemExit):
                     source['main']([*args, '--package-only', '--container-engine', 'podman'])

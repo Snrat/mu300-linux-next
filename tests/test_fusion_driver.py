@@ -2,7 +2,7 @@
 
 The driver talks protocol 1 to the installer backend. These cases use a scripted backend
 for the console flow, one real subprocess for the line protocol, and the real backend
-entry for the files the bundle ships (tools/fusion-bundle.py backend_files()).
+entry for the files the portable bundle ships (installer/conformance/make_bundle.py backend_files()).
 """
 import json
 import os
@@ -255,11 +255,10 @@ class LineProtocol(unittest.TestCase):
 
 
 class ShippedBackend(unittest.TestCase):
-    """The files fusion-bundle.py ships are enough to run the backend outside the source tree."""
+    """The files the portable bundle ships are enough to run the backend outside the source tree."""
 
     def test_the_shipped_files_start_the_backend_and_load_its_install_resources(self):
-        bundle = runpy.run_path(str(ROOT / 'tools/fusion-bundle.py'))
-        names = bundle['backend_files']()
+        names = runpy.run_path(str(ROOT / 'installer/conformance/make_bundle.py'))['backend_files']()
         self.assertIn('backend/fusion-signers', names)
         self.assertFalse([n for n in names if n.endswith('.pyc') or '__pycache__' in n])
         with tempfile.TemporaryDirectory() as directory:

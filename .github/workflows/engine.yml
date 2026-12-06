@@ -1,0 +1,44 @@
+name: Installer engine
+
+# installer/engine (Go) on Linux, Windows and macOS: go vet (with and without the conformance tag) and go test,
+# without cgo, and the command line built for every computer the bundle supports. The graphical installer's
+# packages need cgo outside Windows; gui-native.yml tests and builds them. The tests never reach a real adb.
+on:
+  push:
+    branches: [main, refactor/b-extensions]
+    paths: ['installer/engine/**', '.github/workflows/engine.yml']
+  pull_request:
+    paths: ['installer/engine/**', '.github/workflows/engine.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: installer/engine
+        shell: bash
+    env:
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: installer/engine/go.mod
+          cache-dependency-path: installer/engine/go.sum
+      - name: Vet
+        run: go vet ./... && go vet -tags conformance ./...
+      - name: Tests
+        run: go test -count=1 ./...
+      - name: The command line for every computer
+        run: |
+          for target in windows/amd64 linux/amd64 darwin/amd64 darwin/arm64; do
+            GOOS=${target%/*} GOARCH=${target#*/} go build -trimpath -o /dev/null ./cmd/fusion-install
+          done

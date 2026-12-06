@@ -37,10 +37,11 @@ class SignBuiltBundle(unittest.TestCase):
         return signers
 
     def built(self, signers):
-        inputs = {target: self.fixture(target, portable=True) for target in fixtures.BUNDLE['TARGETS']}
-        with patch.dict(fixtures.BUNDLE['assemble'].__globals__, {'SIGNERS_FILE': signers}):
-            return fixtures.BUNDLE['assemble'](inputs, self.root / 'unsigned.zip', fixtures.VERSION,
-                                               lambda *_: None, portable=True)
+        # the portable edition: its Python entry checks the signed bundle below
+        inputs = {target: self.fixture(target) for target in fixtures.BUNDLE['TARGETS']}
+        with patch.dict(fixtures.BUNDLE['sign'].__globals__, {'SIGNERS_FILE': signers}):
+            return fixtures.REFERENCE['reference_bundle'](inputs, self.root / 'unsigned.zip', fixtures.VERSION,
+                                                          bundler=fixtures.BUNDLE)
 
     def sign(self, bundle, key, folder):
         catalog = SIGN['extract'](bundle, self.root / folder)

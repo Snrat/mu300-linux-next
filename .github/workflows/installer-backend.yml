@@ -1,0 +1,29 @@
+name: Installer backend (Python)
+
+# installer/tests: the Python installer backend, which the conformance harness still runs as its reference until
+# G5 retires it, on Windows and macOS (no device writes). The former GUI workflows (gui.yml, gui-macos.yml) ran
+# these before they built the Tauri interface; like them, this runs when asked.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Python dependencies
+        run: python -m pip install paramiko lz4
+      - name: Installer backend tests (no device writes)
+        run: python -m unittest discover -s installer/tests -v

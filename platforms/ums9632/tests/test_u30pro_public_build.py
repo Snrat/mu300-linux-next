@@ -29,48 +29,29 @@ class PublicInputs(unittest.TestCase):
         return {'url': 'https://downloads.example.test/pinned.tar',
                 'sha256': hashlib.sha256(content).hexdigest()}
 
-    def test_explicit_native_inputs_do_not_require_an_unused_default_cache(self):
+    def test_check_inputs_reads_every_registered_input(self):
         build=runpy.run_path(str(TOP/'tools/u30pro-build.py'))
-        fields={'windows':'OPENWRT_GUI_ARTIFACT','macos-arm64':'OPENWRT_GUI_MACOS_ARTIFACT'}
-        roots={name:self.root/name for name in fields}
-        inputs = {variable: str(roots[name]) for name, variable in fields.items()}
-        with mock.patch.dict(os.environ, dict(inputs, OPENWRT_GUI_OPTIONAL='0', OPENWRT_INSTALLER_SET='all')):
-            self.assertEqual(build['installer_paths']({'installer_artifacts':self.root/'unused'}),roots)
-            for path in roots.values():path.mkdir()
-            lpac=self.root/'lpac';lpac.mkdir()
-            inspect=mock.Mock()
-            original=runpy.run_path
+        # the bundle carries the host programs (G4): no native installer input is registered
+        self.assertNotIn('installer_paths', build)
+        lpac=self.root/'lpac';lpac.mkdir()
+        inspect=mock.Mock()
+        original=runpy.run_path
 
-            def load(path,*args,**kwargs):
-                if Path(path)==REPO/'openwrt/lpac-state.py':
-                    return {'inspect':inspect}
-                if Path(path)==TOP/'openwrt/wifi-sae-state.py':
-                    return {'inspect':mock.Mock()}
-                if Path(path)==REPO/'tools/ble-decoder/build.py':
-                    return {'check':mock.Mock()}
-                return original(path,*args,**kwargs)
+        def load(path,*args,**kwargs):
+            if Path(path)==REPO/'openwrt/lpac-state.py':
+                return {'inspect':inspect}
+            if Path(path)==TOP/'openwrt/wifi-sae-state.py':
+                return {'inspect':mock.Mock()}
+            if Path(path)==REPO/'tools/ble-decoder/build.py':
+                return {'check':mock.Mock()}
+            return original(path,*args,**kwargs)
 
-            # The unused default must not reject otherwise selected inputs.
-            with mock.patch.object(runpy,'run_path',side_effect=load), \
-                    self.assertRaisesRegex(FileNotFoundError,'Makefile'):
-                build['check_inputs']({'installer_artifacts':self.root/'unused',
-                                      'kernel_source':self.root,'lpac_apks':lpac,
-                                      'wifi_apks':self.root,'bluetooth_decoder':self.root})
-            inspect.assert_called_once_with(lpac)
-
-    def test_missing_explicit_native_input_cannot_use_an_available_default(self):
-        build=runpy.run_path(str(TOP/'tools/u30pro-build.py'))
-        base=self.root/'defaults'
-        for name in ('windows','macos-arm64'):(base/name).mkdir(parents=True)
-        with mock.patch.dict(os.environ, {'OPENWRT_GUI_ARTIFACT': str(self.root/'explicit-missing'),
-                                         'OPENWRT_GUI_OPTIONAL': '0', 'OPENWRT_INSTALLER_SET': 'all'}):
-            with self.assertRaisesRegex(ValueError,'explicit-missing'):
-                build['check_inputs']({'installer_artifacts':base})
-
-    def test_portable_installer_does_not_require_native_artifacts(self):
-        build = runpy.run_path(str(TOP/'tools/u30pro-build.py'))
-        with mock.patch.dict(os.environ, {'OPENWRT_GUI_OPTIONAL': '1'}):
-            self.assertEqual(build['installer_paths']({}), {})
+        with mock.patch.object(runpy,'run_path',side_effect=load),                 self.assertRaisesRegex(FileNotFoundError,'Makefile'):
+            build['check_inputs']({'kernel_source':self.root,'lpac_apks':lpac,
+                                  'wifi_apks':self.root,'bluetooth_decoder':self.root})
+        inspect.assert_called_once_with(lpac)
+        with self.assertRaisesRegex(ValueError,'missing-input'):
+            build['check_inputs']({'kernel_source':self.root/'missing-input'})
 
     def archive(self, members):
         path = self.root/'input.tar'
@@ -182,21 +163,14 @@ class PublicInputs(unittest.TestCase):
         for value in ('/mnt/d/', '/home/kano', 'd:/git', 'e5-linux', 'e5-openwrt-src', 'stock_capture', 'partition_reference'):
             self.assertNotIn(value, text)
         self.assertEqual(config['compiler']['kind'], 'toolchain')
-        self.assertEqual(config['installer_artifacts_kind'], 'registered')
+        self.assertNotIn('installer_artifacts', config)
 
-    def test_installer_cache_path_is_derived_from_the_installer_tree(self):
-        build_settings = runpy.run_path(str(TOP/'tools/build-settings.py'))
-        _, _, layout = build_settings['settings'](workspace=TOP/'out/test-installer-lock-workspace')
-        tree = build_settings['installer_tree']()
-        self.assertEqual(Path(layout['installer_artifacts']).name, tree[:7])
+    def test_installer_is_an_ordinary_directory(self):
         repo = TOP.parents[1]
-        actual = subprocess.check_output(['git', '-C', str(repo), 'rev-parse', 'HEAD:installer'], text=True).strip()
-        self.assertEqual(tree, actual)
         # installer/ is an ordinary directory of this repository, not a submodule gitlink.
         entry = subprocess.check_output(['git', '-C', str(repo), 'ls-tree', 'HEAD', 'installer'], text=True).split()
         self.assertEqual(entry[:2], ['040000', 'tree'])
         self.assertNotIn('installer_commit', bootstrap.LOCK)
-        self.assertEqual(layout['installer_artifacts_kind'], 'registered')
 
     def test_public_lock_has_only_repository_files_or_anonymous_https_and_sha256(self):
         for name, entry in bootstrap.LOCK['assets'].items():

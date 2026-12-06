@@ -73,24 +73,13 @@ def outputs(before, location, profile):
     return paths[0]
 
 
-def native_env(work, windows):
-    # Same key as platforms/ums9632/tools/build-settings.py: one native build serves both platforms.
-    revision = subprocess.check_output(['git','-C',str(ROOT),'rev-parse','HEAD:installer'], text=True).strip()
-    folder = work/'artifacts/openwrt-tools'/revision[:7]
-    env = os.environ.copy()
-    env['OPENWRT_INSTALLER_SET'] = 'windows' if windows else 'all'
-    env['OPENWRT_GUI_OPTIONAL'] = '0'
-    desktop = [('OPENWRT_GUI_ARTIFACT', 'windows', 'windows-x64')]
-    if not windows:
-        desktop.append(('OPENWRT_GUI_MACOS_ARTIFACT', 'macos-arm64', 'macos-arm64'))
-    for name, directory, _ in desktop:
-        env.setdefault(name, str(folder/directory))
-    sys.path.insert(0, str(ROOT/'installer'))
-    gui = runpy.run_path(str(ROOT/'installer/package_gui.py'))
-    source = gui['sources']()
-    for key, _, platform in desktop:
-        gui['validate_artifact'](env[key], platform, source)
-    return env
+def host_set(work, selected):
+    """The host programs of this checkout (tools/fusion-host-set.py), checked before anything is built."""
+    host = runpy.run_path(str(ROOT/'tools/fusion-host-set.py'))
+    tree, _ = host['engine_identity'](ROOT)
+    path = Path(selected).resolve() if selected else work/'artifacts/fusion-host'/tree[:7]
+    host['check'](path, tree, host['pins'](ROOT))
+    return path
 
 
 def rootfs_helper_env(work):
@@ -141,16 +130,14 @@ def main(argv=None):
                       help='Build firmware inputs on Linux without native installer binaries')
     mode.add_argument('--package-only', action='store_true',
                       help='Package firmware inputs prepared by --compile-only for this revision')
-    editions = parser.add_mutually_exclusive_group()
-    editions.add_argument('--all-installers', action='store_true',
-                        help='Include the Windows and Apple Silicon installers (default: Windows)')
-    editions.add_argument('--portable', action='store_true',
-                         help='Use the cross-platform Python installer and host ADB')
+    parser.add_argument('--host-set', type=Path,
+                        help='the host programs of this checkout (default: WORKSPACE/artifacts/fusion-host/<installer/engine '
+                             'tree>, written by tools/fusion-host-set.py build)')
     args = parser.parse_args(argv)
     work = args.workspace.expanduser().resolve()
     if not 1 <= args.jobs <= 256:
         parser.error('--jobs must be between 1 and 256')
-    if args.compile_only and args.output:
+    if args.compile_only and (args.output or args.host_set):
         parser.error('--compile-only does not create a release ZIP')
     if work in (Path('/'), Path.home()):
         parser.error('Choose a dedicated build workspace')
@@ -166,10 +153,8 @@ def main(argv=None):
                                       json.loads(prepared.read_text()) != build_identity):
                 raise ValueError('Run --compile-only in this workspace at the current source revision '
                                  'with the same container engine first')
-            windows = not args.all_installers
-            env = os.environ.copy() if args.compile_only or args.portable else native_env(work, windows)
-            if args.portable:
-                env['OPENWRT_GUI_OPTIONAL'] = '1'
+            host = None if args.compile_only else host_set(work, args.host_set)
+            env = os.environ.copy()
             env.update(container_env)
             prior = {p for tree in (ROOT,PRO) for p in (tree/'release').rglob('*.zip')}
             if args.package_only:
@@ -186,14 +171,15 @@ def main(argv=None):
                     if clean_source_revision() != revision:
                         raise ValueError('Sources changed during firmware compilation')
                     release['write_json'](prepared, build_identity)
-                    print('Firmware inputs ready; use --package-only --portable or supply native installers')
+                    print('Firmware inputs ready; build the host programs (tools/fusion-host-set.py build), '
+                          'then use --package-only')
                     return 0
                 env.update(rootfs_helper_env(work))
                 call(ROOT, PYTHON, 'tools/build-release.py', 'package', '--workspace', work,
                      '--profiles', MU300, '--label', 'fusion-mu300-release', env=env)
             if clean_source_revision() != revision:
                 raise ValueError('Sources changed during release packaging')
-            command = ['--portable'] if args.portable else ['--windows-only'] if windows else []
+            command = ['--host-set', host]
             for name, tree in (('mu300',ROOT), ('u30pro',PRO), ('f50pro',PRO)):
                 command.extend(['--'+name+'-zip', outputs(prior, tree, name)])
             if args.output:

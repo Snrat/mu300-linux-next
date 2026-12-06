@@ -12,7 +12,7 @@ TOP=Path(__file__).resolve().parents[1]
 spec=importlib.util.spec_from_file_location('desktop_package',TOP/'desktop/package.py')
 pkg=importlib.util.module_from_spec(spec);spec.loader.exec_module(pkg)
 
-def augment(source,out,tools,kernel,exe=None):
+def augment(source,out,tools,kernel):
     if source.resolve()==out.resolve():raise ValueError('input and output must differ')
     if out.exists():raise ValueError('output exists; do not overwrite a release')
     with tempfile.TemporaryDirectory(prefix='mu300-desktop-') as temp:
@@ -27,7 +27,7 @@ def augment(source,out,tools,kernel,exe=None):
                 if info.is_dir():continue
                 data=old.read(info);p=stage/info.filename;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(data)
                 original[info.filename]=info
-        manifest=pkg.assemble(stage,tools,kernel,exe)
+        manifest=pkg.assemble(stage,tools,kernel)
         manifest['origin']={'archive':source.name,'sha256':pkg.sha(source),'runtime':'unchanged original archive'}
         (stage/'desktop/manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
         out.parent.mkdir(parents=True,exist_ok=True)
@@ -54,5 +54,5 @@ def augment(source,out,tools,kernel,exe=None):
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('source',type=Path);p.add_argument('out',type=Path)
-    p.add_argument('--tools',type=Path,required=True);p.add_argument('--kernel',choices=('6.18','7.2'),required=True);p.add_argument('--exe',type=Path)
-    a=p.parse_args();augment(a.source,a.out,a.tools,a.kernel,a.exe)
+    p.add_argument('--tools',type=Path,required=True);p.add_argument('--kernel',choices=('6.18','7.2'),required=True)
+    a=p.parse_args();augment(a.source,a.out,a.tools,a.kernel)

@@ -4,10 +4,8 @@ import argparse
 import hashlib
 import importlib.util
 import json
-import os
 from pathlib import Path
 import shutil
-import runpy
 
 TOP = Path(__file__).resolve().parents[1]
 UMS9632 = TOP/'platforms/ums9632'  # its native boot adapter and init
@@ -21,7 +19,7 @@ def sha(path):
 def original_files(stage):
     return {p.relative_to(stage).as_posix(): sha(p) for p in stage.rglob('*') if p.is_file()}
 
-def assemble(stage, repair, kernel, exe=None, *, platform=None):
+def assemble(stage, repair, kernel, *, platform=None):
     # platform: None for UMS9620 (MU300 family), 'u30pro' for the UMS9632 products.
     if platform not in (None, 'u30pro'): raise ValueError('unknown desktop platform: '+str(platform))
     stage = Path(stage)
@@ -82,15 +80,7 @@ unset MU300_DEPLOY_ROOT
     shutil.copyfile(TOP/'desktop/START-HERE.md',stage/'START-HERE.md')
     extras=stage/'extras/android';extras.mkdir(parents=True,exist_ok=True)
     shutil.copyfile(TOP/'android/ufi-tools/mu300-system-switch.js',extras/'openwrt-system-switch-plugin.js')
-    portable = os.environ.get('OPENWRT_GUI_OPTIONAL') == '1'
-    adb_dir=os.environ.get('MU300_DESKTOP_ADB_DIR')
-    if not portable and adb_dir:
-        (stage/'tools').mkdir(exist_ok=True)
-        for n in ('adb.exe','AdbWinApi.dll','AdbWinUsbApi.dll'):
-            shutil.copyfile(Path(adb_dir)/n,stage/'tools'/n)
-    if not portable:
-        runpy.run_path(str(TOP/'installer/package_gui.py'))['attach'](stage,exe if exe and Path(exe).is_dir() else None)
-    # This guide is packaged per firmware; keep the shared GUI sources unchanged.
+    # No host program: the Fusion bundle carries the installers and ADB once (G4, tools/fusion-host-set.py).
     guide = stage/'START-HERE.md'
     login = ('**MU300 / F50 / V50 / U30Air initial login:** username `root`, password `root`. '
              'Updates that preserve settings retain your existing password.\n\n'
@@ -113,5 +103,5 @@ unset MU300_DEPLOY_ROOT
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--stage',type=Path,required=True);p.add_argument('--tools',type=Path,required=True)
-    p.add_argument('--kernel',choices=('6.18','7.2'),required=True);p.add_argument('--exe',type=Path)
-    a=p.parse_args();assemble(a.stage,a.tools,a.kernel,a.exe)
+    p.add_argument('--kernel',choices=('6.18','7.2'),required=True)
+    a=p.parse_args();assemble(a.stage,a.tools,a.kernel)

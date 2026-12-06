@@ -30,12 +30,7 @@ WRAPPED=$PACKAGE_WORK/Image-$KERNEL.lk
 # desktop code is not added to the Magisk boot image.
 DESKTOP=${MU300_DESKTOP_INSTALLER:-1}
 DESKTOP_TOOLS=${MU300_DESKTOP_TOOLS:-$TOP/work/desktop-tools}
-# Desktop releases require both native platforms. Resolve the default Mac
-# artifact here; package_gui rejects missing/stale artifacts before attachment.
-if [ "${OPENWRT_INSTALLER_SET:-all}" != windows ] && [ -z "${OPENWRT_GUI_MACOS_ARTIFACT:-}" ] &&
-   [ -f "$TOP/installer/artifacts/macos-arm64/build.json" ]; then
-    export OPENWRT_GUI_MACOS_ARTIFACT="$TOP/installer/artifacts/macos-arm64"
-fi
+# A release carries no host program: the Fusion bundle has the installers and ADB once (G4).
 if [ "$DESKTOP" = 1 ]; then
     [ -s "$DESKTOP_TOOLS/lib/ld-musl-aarch64.so.1" ] || {
         echo "desktop maintenance tools missing: $DESKTOP_TOOLS (set MU300_DESKTOP_TOOLS or MU300_DESKTOP_INSTALLER=0)" >&2; exit 1;
@@ -229,11 +224,7 @@ cp "$UO/kernel.config" "$UO/modules.in-tree" "$UO/kernel.sha256" "$UO/modules.sh
 python3 "$TOP/tools/tf-payload-manifest.py" "$STAGE"
 chmod 755 "$STAGE"/*.sh "$STAGE/busybox"
 if [ "$DESKTOP" = 1 ]; then
-    if [ -n "${MU300_DESKTOP_EXE:-}" ]; then
-        python3 "$TOP/desktop/package.py" --stage "$STAGE" --tools "$DESKTOP_TOOLS" --kernel "$KERNEL" --exe "$MU300_DESKTOP_EXE"
-    else
-        python3 "$TOP/desktop/package.py" --stage "$STAGE" --tools "$DESKTOP_TOOLS" --kernel "$KERNEL"
-    fi
+    python3 "$TOP/desktop/package.py" --stage "$STAGE" --tools "$DESKTOP_TOOLS" --kernel "$KERNEL"
     cp "$RELEASE_JSON" "$STAGE/desktop/release.json"
     # Include release metadata in the desktop checksum envelope.
     python3 - "$STAGE" <<'PY_RELEASE'

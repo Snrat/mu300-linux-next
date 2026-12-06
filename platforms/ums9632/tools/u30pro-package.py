@@ -668,26 +668,12 @@ def package():
     package_root = STAGE/'package'
     if package_root.exists():
         raise ValueError('Package staging already exists; inspect it before clean-staging')
-    # Validate source-pinned shared installers before assembling anything.
-    sys.path.insert(0,str(REPO/'installer'))
-    gui = runpy.run_path(str(REPO/'installer/package_gui.py'))
-    windows = gui['windows_only']()
-    portable = os.environ.get('OPENWRT_GUI_OPTIONAL') == '1'
-    artifacts = Path(LAYOUT['installer_artifacts'])
-    # Select explicit native inputs exactly as the shared E5/MU300 packagers do.
-    # Validate before assembly; a stale artifact never selects another cache.
-    platforms = [] if portable else [('windows-x64', 'OPENWRT_GUI_ARTIFACT', 'windows')]
-    if not (windows or portable):
-        platforms.append(('macos-arm64', 'OPENWRT_GUI_MACOS_ARTIFACT', 'macos-arm64'))
-    selected = {key:Path(os.environ.get(key,str(artifacts/name))) for _,key,name in platforms}
-    for platform,key,_ in platforms:
-        gui['validate_artifact'](selected[key],platform,gui['sources']())
-    os.environ.update({key:str(path) for key,path in selected.items()})
+    # No host program: the Fusion bundle carries the installers and ADB once (G4, tools/fusion-host-set.py).
     canonical_boot()
     if (ROOT/'etc/mu300/model').read_text().strip()!=MODEL['id']:
         raise ValueError('Prepared root product differs from requested release')
     release['android_models']=MODEL['android_models']
-    release['distribution'] = 'portable-installer' if portable else 'full-installer'
+    release['distribution'] = 'portable-installer'
     release['storage_layout'] = 'mu300root-container'
     release['hardware_reference'] = json.loads((TOP/'devices/u30pro/profile.json').read_text())['hardware_reference']['commit']
     (ROOT/'etc/mu300/release.json').write_text(json.dumps(release,indent=2)+'\n')

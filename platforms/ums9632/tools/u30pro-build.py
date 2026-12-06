@@ -92,7 +92,7 @@ def load_layout(config, workspace=None, product=None):
     _, workspace, data = runpy.run_path(str(TOP/'tools/build-settings.py'))['settings'](config, workspace, product)
     paths = {}
     for key in ('kernel_source', 'kernel_objects', 'busybox', 'at_transport',
-                'maintenance', 'theme', 'installer_artifacts', 'lpac_apks','wifi_apks','bluetooth_decoder'):
+                'maintenance', 'theme', 'lpac_apks','wifi_apks','bluetooth_decoder'):
         path = Path(data[key]).expanduser()
         if not path.is_absolute():
             raise ValueError('Registered path must be absolute: ' + key)
@@ -106,17 +106,6 @@ def load_layout(config, workspace=None, product=None):
     return workspace, paths
 
 
-def installer_paths(paths):
-    """Use the same explicit native inputs as release assembly, without copies."""
-    if os.environ.get('OPENWRT_GUI_OPTIONAL') == '1':
-        return {}
-    selected = {'windows': 'OPENWRT_GUI_ARTIFACT'}
-    if not runpy.run_path(str(REPO/'installer/package_gui.py'))['windows_only']():
-        selected['macos-arm64'] = 'OPENWRT_GUI_MACOS_ARTIFACT'
-    return {name: Path(os.environ.get(variable, str(Path(paths['installer_artifacts'])/name)))
-            for name, variable in selected.items()}
-
-
 def check_kernel_source(source):
     makefile = (source / 'Makefile').read_text(encoding='utf-8')
     version = [re.search(r'^' + key + r'\s*=\s*(\d+)\s*$', makefile, re.M) for key in ('VERSION', 'PATCHLEVEL', 'SUBLEVEL')]
@@ -125,8 +114,7 @@ def check_kernel_source(source):
 
 
 def check_inputs(paths):
-    required = [path for key,path in paths.items() if key != 'installer_artifacts']
-    required += list(installer_paths(paths).values())
+    required = list(paths.values())
     missing = [str(path) for path in required if not path.exists()]
     if missing:
         raise ValueError('Missing registered inputs (nothing downloaded/copied):\n' + '\n'.join(missing))

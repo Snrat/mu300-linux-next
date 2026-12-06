@@ -246,31 +246,6 @@ def provision(layout, work):
     for name in ('json-c', 'libubox', 'ubus', 'uci'):
         materialize(get(name), work/'sources/u30pro-libs'/name, LOCK['assets'][name])
     materialize(get('busybox'), work/'sources/u30pro-busybox', LOCK['assets']['busybox'])
-    if layout.get('installer_artifacts_kind') == 'published':
-        for name, asset, override in (
-                ('windows', 'installer_windows', 'OPENWRT_GUI_ARTIFACT'),
-                ('macos-arm64', 'installer_macos', 'OPENWRT_GUI_MACOS_ARTIFACT')):
-            # Explicit, already-built native artifacts are validated by the
-            # release builder. Do not fetch their not-yet-published lock URLs.
-            if os.environ.get(override):
-                continue
-            root = Path(layout['installer_artifacts'])/name
-            # Installers validate their complete file set, so keep bootstrap
-            # ownership receipts next to each artifact directory, not inside it.
-            receipt = root.with_name(root.name+'.input.json')
-            identity = LOCK['assets'][asset]
-            if root.exists():
-                if not receipt.is_file() or json.loads(receipt.read_text()) != identity:
-                    raise ValueError('Installer input is unowned or stale: '+name)
-            else:
-                archive = get(asset)
-                root.parent.mkdir(parents=True, exist_ok=True)
-                pending = root.with_name(root.name+'.extracting')
-                extract(archive, pending)
-                pending.rename(root)
-                receipt.write_text(json.dumps(identity)+'\n')
-    elif layout.get('installer_artifacts_kind') != 'registered':
-        raise ValueError('Select published or explicitly registered installer artifacts')
     print('Pinned public inputs prepared; no device or adjacent firmware checkout accessed', flush=True)
 
 

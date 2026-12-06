@@ -165,9 +165,6 @@ def main():
     missing = [name for name in required if shutil.which(name) is None]
     if missing:
         raise ValueError('Install the documented Linux build dependencies: '+', '.join(missing))
-    # installer/ is part of this source tree; the clean-tree checks of the release runner cover it.
-    if not (REPO/'installer/package_gui.py').is_file():
-        raise ValueError('installer/ is missing from this checkout')
     load('u30pro-bootstrap.py')['provision'](layout, work)
     root_image(work, layout)
     call('sh', REPO/'openwrt/build-lpac.sh', layout['lpac_apks'])
@@ -193,13 +190,6 @@ def main():
     compiler['static_tools'](layout, work, args.jobs)
     compiler['development_libraries'](layout, work, args.jobs)
     if not args.compile_only:
-        sys.path.insert(0, str(REPO/'installer'))
-        gui = runpy.run_path(str(REPO/'installer/package_gui.py'))
-        selected = load('u30pro-build.py')['installer_paths'](layout)
-        source = gui['sources']()
-        for name, platform in (('windows','windows-x64'), ('macos-arm64','macos-arm64')):
-            if name in selected:
-                gui['validate_artifact'](selected[name], platform, source)
         call(sys.executable, TOP/'tools/u30pro-build.py', 'check')
     if args.prepare_only:
         print('Public dependencies and static tools ready; no kernel/firmware package built', flush=True)
