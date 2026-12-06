@@ -66,7 +66,7 @@ LuCI 的“系统 → 系统更新”（`luci-app-mu300` 的 `view/mu300/update.
    - 桌面段用新版本的 `desktop/boot_image.py` 和 `desktop/files/boot` 生成。设备上没有 LZ4 压缩工具，所以这一段用只含字面量的 LZ4 帧（`build-boot-image.py` 的 `lz4_literal`），比压缩版大约多 3 MB，仍在 48 MiB 之前结束；
    - 生成后先用编解码器读回核对：内核、init、带过来的文件和 Android 运行库都在。当前 boot 留作备份。
 3. **已装扩展**：为每个已装扩展找一个适合新系统的包，依次取 `--extension` 给的包、保留的副本、扩展索引里的包（下载后核对大小、SHA-256、签名和是否适合新系统）。有扩展找不到包时在这里停止，系统不变。扩展的安装或切换中途中断、还没被 `mu300-ext` 收尾或撤销（运行中的系统里有 `/etc/mu300/extensions/.transaction.json` 或 `.switch.json`）时也在这里停止：这时扩展记录说不清装了哪些扩展，先运行 `mu300-ext install-pending`（或重启）。
-4. 用 `mu300-update` 的 `apply_one` 把新系统解到 `openwrt.new`，带过设置（`etc/config`、`etc/mu300`、蜂窝、蓝牙、dropbear、crontab、`root/` 等）、账号、厂商文件和启用的服务，记录用户自装的软件包。切换之前，`apply_one` 调用 `fusion-update` 的 `new_system_hook`：扩展包放进新系统的 `/etc/mu300/extensions/pending/`（首次启动重新安装），去掉带过去的扩展记录和副本，把扩展的软件包从用户自装包名单里去掉，把挪开的扩展配置放回原处，复制只属于扩展的 `/etc` 目录（如 `/etc/openclash`）。然后交换目录：`openwrt` → `openwrt.old`，`openwrt.new` → `openwrt`。旧的 OTA 插件和 `/etc/unisoc-ota` 不在保留清单里，不会带进新系统。
+4. 用 `mu300-update` 的 `apply_one` 把新系统解到 `openwrt.new`，带过设置（`etc/config`、`etc/mu300`、蜂窝、蓝牙、dropbear、crontab、`root/` 等）、账号、厂商文件和启用的服务，记录用户自装的软件包。另外按原生 `sysupgrade` 的规则保留：已装软件包里设备改过的配置文件（新镜像也有这个包、并且新镜像的文件就是软件包原样时）、`/etc/sysupgrade.conf` 列出的路径、设备上另加的软件源（如 Aurora 设置程序加的 `customfeeds.list`）；保留了软件源时，`/etc/apk/keys` 里新镜像没有的公钥一起保留，否则源会验签失败。切换之前，`apply_one` 调用 `fusion-update` 的 `new_system_hook`：扩展包放进新系统的 `/etc/mu300/extensions/pending/`（首次启动重新安装），去掉带过去的扩展记录和副本，把扩展的软件包从用户自装包名单里去掉，把挪开的扩展配置放回原处，复制只属于扩展的 `/etc` 目录（如 `/etc/openclash`）。然后交换目录：`openwrt` → `openwrt.old`，`openwrt.new` → `openwrt`。旧的 OTA 插件和 `/etc/unisoc-ota` 不在保留清单里，不会带进新系统。
 5. 写入新 boot 并回读。写入失败时换回旧系统，恢复旧 boot。
 6. 用 `mu300-next-boot --trial` 安排一次 OpenWrt 试启动，不改默认启动选择；连续启动失败会回到 Android。
 

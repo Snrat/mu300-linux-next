@@ -221,6 +221,78 @@ copy_missing() {
     }
 }
 
+# OpenWrt: what stock sysupgrade keeps beyond keep_list. sysupgrade restores every package configuration file the
+# device changed (its SHA-256 differs from the package's own in lib/apk/packages/*.conffiles_static) and the paths
+# /etc/sysupgrade.conf lists. A changed file is taken here when the new image has the package and ships its file
+# unchanged; a file this build customizes (hosts, shells: they differ from the package's own) stays the image's, and
+# keep_list and the accounts have their own steps. Stock drops the signing keys added on the device, after which a
+# kept package feed fails its signature check: when a feed of the device is kept, the keys of /etc/apk/keys the new
+# image lacks come along. Before this step an update lost e.g. the feed Aurora's settings app adds (G5, 2026-12-06).
+owrt_kept_path() {  # owrt_kept_path PATH: PATH is handled by keep_list or merge_accounts
+    case $1 in etc/passwd|etc/group|etc/shadow|etc/gshadow) return 0 ;; esac
+    for _kk in $(keep_list openwrt); do
+        case $1 in "$_kk"|"$_kk"/*) return 0 ;; esac
+    done
+    return 1
+}
+owrt_sum() { sha256sum "$1" 2>/dev/null | cut -d' ' -f1; }
+owrt_keep_changed() {  # owrt_keep_changed OLD NEW
+    _ko=$1 _kn=$2 _kfeed=
+    for _ks in "$_ko"/lib/apk/packages/*.conffiles_static; do
+        [ -f "$_ks" ] || continue
+        _kns=$_kn/lib/apk/packages/${_ks##*/}
+        [ -f "$_kns" ] || continue
+        while read -r _kf _kc; do
+            _kr=${_kf#/}
+            case $_kr in ''|*..*) continue ;; esac
+            owrt_kept_path "$_kr" && continue
+            { [ -f "$_ko/$_kr" ] && [ ! -L "$_ko/$_kr" ]; } || continue
+            _kos=$(owrt_sum "$_ko/$_kr")
+            [ "$_kos" != "$_kc" ] || continue
+            _knc=$(awk -v f="$_kf" '$1 == f { print $2; exit }' "$_kns")
+            [ -n "$_knc" ] && [ "$(owrt_sum "$_kn/$_kr")" = "$_knc" ] || continue
+            [ "$_kos" != "$_knc" ] || continue
+            mkdir -p "$_kn/${_kr%/*}" && cp -p "$_ko/$_kr" "$_kn/$_kr" || return 1
+            echo "  kept /$_kr (changed on this device)"
+            case $_kr in etc/apk/repositories.d/*) _kfeed=1 ;; esac
+        done < "$_ks"
+    done
+    # the paths /etc/sysupgrade.conf lists (shell patterns, as sysupgrade expands them)
+    if [ -f "$_ko/etc/sysupgrade.conf" ]; then
+        sed -e 's/#.*//' "$_ko/etc/sysupgrade.conf" | while read -r _ke; do
+            case $_ke in /*) ;; *) continue ;; esac
+            case $_ke in *..*) echo "  /etc/sysupgrade.conf: $_ke skipped (..)"; continue ;; esac
+            ( cd "$_ko" && for _kg in ./${_ke#/}; do { [ -e "$_kg" ] || [ -L "$_kg" ]; } && echo "${_kg#./}"; done ) |
+            while read -r _kr; do
+                _kr=${_kr%/}
+                owrt_kept_path "$_kr" && continue
+                if [ -d "$_ko/$_kr" ] && [ ! -L "$_ko/$_kr" ]; then
+                    mkdir -p "$_kn/$_kr" && cp -a "$_ko/$_kr/." "$_kn/$_kr/" || exit 1
+                else
+                    mkdir -p "$_kn/${_kr%/*}" && rm -rf "$_kn/$_kr" && cp -a "$_ko/$_kr" "$_kn/$_kr" || exit 1
+                fi
+                echo "  kept /$_kr (/etc/sysupgrade.conf)"
+            done || exit 1
+        done || return 1
+    fi
+    # package feeds added as files of their own
+    for _kl in "$_ko"/etc/apk/repositories.d/*.list "$_ko"/etc/apk/repositories; do
+        [ -f "$_kl" ] || continue
+        _kr=${_kl#"$_ko"/}
+        { [ -e "$_kn/$_kr" ] || [ -L "$_kn/$_kr" ]; } && continue
+        mkdir -p "$_kn/${_kr%/*}" && cp -p "$_kl" "$_kn/$_kr" || return 1
+        echo "  kept /$_kr (a package feed added on this device)"
+        _kfeed=1
+    done
+    [ -n "$_kfeed" ] || return 0
+    for _kk in "$_ko"/etc/apk/keys/*; do
+        [ -f "$_kk" ] || continue
+        [ -e "$_kn/etc/apk/keys/${_kk##*/}" ] && continue
+        mkdir -p "$_kn/etc/apk/keys" && cp -p "$_kk" "$_kn/etc/apk/keys/" || return 1
+        echo "  kept /etc/apk/keys/${_kk##*/} (a signing key for the kept feeds)"
+    done
+}
+
 # Accounts are settings too, and /etc/shadow is not in keep_list: an update used to leave the image's own password
 # (the well-known ubuntu/ubuntu, or OpenWrt's empty root) and drop the users added on the device. Take the old
 # entry of every account both systems have (password hashes, group memberships merged), and bring over the users
@@ -558,6 +630,9 @@ apply_one() {  # apply_one OS TAG
         fi
     done
     merge_accounts "$old" "$new" || echo "$os: could not carry the accounts over; the image's default password applies" >&2
+    if [ "$os" = openwrt ]; then
+        owrt_keep_changed "$old" "$new" || { rm -rf "$new"; die "$os: keeping the changed configuration files failed, nothing was changed"; }
+    fi
     image_own_restore "$new" || { rm -rf "$new"; die "$os: could not restore image metadata"; }
     # firmware and the Android userspace come from this device, never from the release
     for v in $(vendor_list "$os"); do

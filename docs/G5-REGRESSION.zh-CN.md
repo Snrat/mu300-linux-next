@@ -166,4 +166,42 @@ R2 之后的用户改动：12-02 19:37 用 Aurora 主题设置程序的“添加
    原生 OpenWrt 的 `sysupgrade` 会保留所有已装软件包里改动过的配置文件（`customfeeds.list` 是 `apk-mbedtls` 的配置文件）、
    `/lib/upgrade/keep.d` 和 `/etc/sysupgrade.conf` 列出的文件，但不保留 `/etc/apk/keys` 里另加的公钥。
    从自定义源装的软件包也因此无法在更新后装回。
-2. 观察：登录页的控制台有一条 `"%s/%s.js%s".format is not a function`（`luci.js`），登录和之后的页面都正常；R2 上是否也有，回退到 R2 时对照。
+2. 观察：登录页的控制台有一条 `"%s/%s.js%s".format is not a function`（`luci.js`），登录和之后的页面都正常；
+   回退到 R2 后登录页同样有这一条，所以是 R2 就有的（同一版 LuCI），不是 B25 引入的。
+
+**第 3 步：命令行回退到 R2**（16:01，`fusion-install.exe --rollback`）：50 秒完成（含重启），设备回到
+`mu300-fusion-1.1.0-r20261202…-g2751b2ed`。`/etc/config`、扩展记录、`etc/apk/world` 和 `/root` 与起点全部相同（28 个文件）；
+PassWall2 36/36、htop 都在；Aurora 软件源和公钥也在（回退恢复的是升级前的旧系统）。
+
+**问题 1 的修复**（维护者 2026-12-06 同意“按原生 sysupgrade 的规则修，并带上源用到的公钥”）：`mu300-update` 新增 `owrt_keep_changed`，
+在 OpenWrt 的保留清单和账户合并之后执行：
+
+- 已装软件包里改动过的配置文件（与 `lib/apk/packages/*.conffiles_static` 里软件包自己的 SHA-256 不同），在新镜像也有这个包、
+  并且新镜像的这个文件就是软件包原样时保留设备上的版本；本构建改过的文件（如 `hosts`、`shells`，与软件包原样不同）仍用镜像的；
+  保留清单和账户文件各有自己的步骤，不重复处理；新镜像已没有的包不处理（自装软件包的配置由原来的步骤负责）。
+- `/etc/sysupgrade.conf` 列出的路径（按 sysupgrade 的方式展开通配符；含 `..` 的条目跳过）。
+- 设备上另加的软件源文件（`etc/apk/repositories.d/` 下新镜像没有的 `.list`、`etc/apk/repositories`）；保留了任何设备的软件源时，
+  `etc/apk/keys` 里新镜像没有的公钥一起保留（原生 sysupgrade 不保留公钥，源会验签失败）。
+
+测试：`tests/test_update_kept_conffiles.py`（bash、busybox 下 5 个用例），连同更新器相关的 `test_user_packages`、`test_update`、
+`test_update_layouts`、`test_update_lock`、`test_fusion_update` 共 94 个通过。上机复测放在下一个构建。
+
+对照：对照总包带着 `mu300-update`，改动后第一层有 4 个 SSH 升级、回退场景不同（上传的 `mu300-update` 的 SHA-256 和大小），
+第二层 132 个场景不同（机型包名即包的哈希）。两层在同一提交里重录（`run.py --reference`、`--record-go`），`golden_diff.py` 只放行
+六处替换，两层都是 0 处未放行的差异：三个机型包的哈希、`mu300-update` 的哈希和大小、机型包清单的哈希（`da09c385…` → `d231ac94…`，
+也就是记录里的 `prepared.package`）、升级时上传的机型包 zip 的哈希。逐项核对过：新清单里把更新器哈希换回旧值后就是旧清单的哈希；
+新旧对照总包相差的组件，换回旧的更新器哈希后都与旧组件相同，目录里其余的差异只是三个机型包的哈希和更新器的大小。
+用新基线比较 156 个场景全部相同；基线文件逐行替换（+1754 −1754）。
+
+**第 4 步：设备网页在线升级 R2 → B25**（16:36，维护者登录后由内置浏览器操作）：电脑上用 `python -m http.server` 在
+192.168.77.200:18080 放签名的设备升级包、本地索引和签名（8000 在 Windows 的保留端口段里，绑定被拒）。网页“更新源”改成本地索引并保存，
+“检查更新”显示 fusion-1.2.0-g5、77.8 MB 和更新说明，“下载并升级”两次确认后开始；设备下载、校验、生成启动镜像后自动重启，
+从点击到 SSH 回到新系统约 2 分钟。结果与第 2 步相同：`/etc/config` 只有 `fusion_update`（这次改的更新源）变化，其余 21 个文件和标记文件相同；
+PassWall2 36/36、htop 装回；系统文件 2544/2585，“其他”类同样 4 项；整套检查各节返回码与起点相同；Aurora 软件源和公钥同样丢失（问题 1，B25 的更新器还没修）。
+重新登录后更新页显示当前 fusion-1.2.0-g5、已是最新、可回退到 R2；点“恢复默认”后设备上的 `fusion_update.main.source` 已删除，
+`/etc/config/fusion_update` 回到起点的内容，电脑上的下载服务随后关闭。
+
+观察：
+- 打开更新页时页面自动用默认地址（GitHub）检查一次，比保存新地址早；设备当时连不上 github.com（15 秒超时，资源域名能连上），
+  这次检查约 90 秒后失败，期间“检查更新”按钮不可用。之后用新地址检查正常。
+- 状态行在重启之后仍显示上一操作的“正在重启”或“reboot to start it”（回退后和升级后各一次），容易误解为还没完成。
