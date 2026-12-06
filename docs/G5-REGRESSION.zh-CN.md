@@ -58,6 +58,34 @@ Windows 部分：28 个引擎测试程序在 Windows 上全部通过；离屏画
 
 第一轮结论：一处真问题（Pro 打包的发布一步）已修，三处测试问题已改，一处偶发的对照差异待观察；其余与基线相同。
 
+## 第二轮（r2，2026-12-06/07，78703da0）
+
+内容：第一次上机问题 1、3、4、5 的修复（mu300-update 保留软件源和改过的配置文件、换装删除声明的配置文件、主机密钥优先 ed25519、只填 ASCII 的输入框关输入法）。
+从这一轮起，`round.sh` 和 `windows.sh` 都在已推送提交的独立检出上运行（构建机 `/srv/fusion/wt-b3`，Windows 的 `mu300-g5-round`），
+不再读正在修改的工作目录；`windows.sh` 可以指定这一轮的提交。
+
+| 部分 | 结果 |
+|---|---|
+| 引擎 | 全部通过：27 个包，竞态检测无报告，28 个 Windows 测试程序 |
+| 对照 | 156 个场景两层全部相同；对照总包 `10bbe383…`（问题 1 的修复改了 `mu300-update`，已在 662dc657 重录并证明范围） |
+| 后端 | 505 个测试通过 |
+| 设备端 | 补跑后与基线相同，见下 |
+| Windows | 28 个引擎测试程序通过；离屏 30 张界面截图；浏览器检查 26 个通过（`browser_wifi_ciphers` 照旧要构建出的根目录） |
+
+两次环境问题，都已查明并排除，不是代码问题：
+
+1. **`docker` 不在**：为腾出磁盘删除旧对照工作目录时（维护者同意），一并删掉了 `/tmp/fusion-docker-shim`，快速运行器把它放在 PATH 上。
+   设备端因此新增 15 条失败（`test_mu300_ext` 7 个类、`test_nfc_wifi_encoding`、`test_button_events` 5 条、`test_ntp_start`、Pro 的
+   `test_u30pro_nfc`）。快速运行器改用 `/srv/fusion/dockershim`（同样是 `exec podman`）后，在同一提交上补跑这些模块全部通过；
+   基线里“`test_mu300_ext` 没跑完”这一轮也跑完了。剩下的 `test_desktop_installer` 一条是基线里已知的。
+2. **`sync` 全部挂住**：约 23:42 起，另一个 WSL 发行版的磁盘（`sdd`）停用后没卸载干净，构建机上每个 `sync` 都卡在 `iterate_supers`。
+   后端部分（`installer/tests`）卡在一个测试脚本最后的 `sync` 上 30 多分钟；同一时段别的测试里 `android-bootchain.sh` 超时、假 adb 的
+   `getprop` 返回 1 也是它。重启 WSL 后补跑后端，505 个全部通过。
+
+Pro 发布检查 34 个，失败的仍是构建锁外本来就失败的 `u30pro_battery_history.py`、`u30pro_uninstall_storage.py`。
+
+第二轮结论：与基线相同，没有新的代码问题。
+
 ## 上机构建 B25（2026-12-06，c72a10f2）
 
 测试构建的版本号改为 `fusion-1.2.0-g5`（c72a10f2）：设备上是 R2（fusion-1.1.0），SSH 升级只接受更新的版本；
