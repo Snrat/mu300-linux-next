@@ -11,7 +11,7 @@ def run(repo, browser, out, luci):
     res = package / 'htdocs/luci-static/resources'
     sources = [(res / f).read_text(encoding='utf-8') for f in (
         'mu300/common.js', 'mu300/boot-controls.js', 'view/mu300/boot.js', 'view/mu300/home.js')]
-    menu = json.loads((package / 'root/usr/share/luci/menu.d/luci-app-mu300.json').read_text())
+    menu = json.loads((package / 'root/usr/share/luci/menu.d/luci-app-mu300.json').read_text(encoding='utf-8'))
     assert menu['admin/system/android']['action']['path'] == 'mu300/boot'
     if luci:
         page = browser.new_page()

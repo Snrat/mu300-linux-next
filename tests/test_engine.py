@@ -12,6 +12,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 
 TOP = Path(__file__).resolve().parents[1]
@@ -74,10 +75,15 @@ class Conformance(unittest.TestCase):
             self.skipTest('the storage level needs Linux with bubblewrap')
         if not go or not version or version < (1, 27):
             self.skipTest('Go 1.27 or newer is not installed')
-        result = subprocess.run([sys.executable, str(TOP / 'installer/conformance/run.py')],
+        # the runs are kept when a scenario differs, so an intermittent difference can be read afterwards
+        # (G5 round 1 saw cli-reinstall-apn differ once under load, and never again)
+        work = Path(tempfile.mkdtemp(prefix='fusion-conformance-'))
+        result = subprocess.run([sys.executable, str(TOP / 'installer/conformance/run.py'), '--work', str(work)],
                                 capture_output=True, text=True, timeout=1800)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertNotIn('different', result.stdout)
+        if result.returncode == 0 and 'different' not in result.stdout:
+            shutil.rmtree(work, ignore_errors=True)
+            return
+        self.fail(f'the runs are kept in {work}: ' + result.stdout + result.stderr)
 
 
 class RealBoot(unittest.TestCase):
