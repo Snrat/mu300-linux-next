@@ -14,7 +14,8 @@ and host-set.json, which records the installer/engine tree the programs were bui
 pins and the SHA-256 of every file. The programs find their bundle in their own folder and ADB under tools/
 (installer/engine/internal/adb).
 
-The Windows programs are built here, without cgo, from a clean installer/engine. The macOS and Linux
+The Windows programs are built here, without cgo, from a clean installer/engine; every program is linked
+without its symbol table and DWARF (LDFLAGS). The macOS and Linux
 programs need cgo, so .github/workflows/gui-native.yml builds them; `fetch-ci` downloads the artifacts of a
 successful run of the same installer/engine tree, and `build` checks their source record and hashes. ADB comes
 from the platform-tools archives pinned in installer/platform-tools*.json; nothing is downloaded here.
@@ -58,6 +59,9 @@ PINS = {'windows': 'installer/platform-tools.json', 'macos': 'installer/platform
 # the platforms gui-native.yml builds, by artifact name
 CI = {'macos': 'fusion-installer-macos', 'linux': 'fusion-installer-linux'}
 WORKFLOW = 'gui-native.yml'
+# every release program is built without the symbol table and DWARF (the user's choice, 2026-12-06); a panic still
+# names its functions. gui-native.yml uses the same flags and records them in source.json.
+LDFLAGS = '-s -w'
 EXECUTABLE = {name for platform in ('macos', 'linux') for name in PROGRAMS[platform]} | {'tools/macos/adb', 'tools/linux/adb'}
 SHA = re.compile(r'[0-9a-f]{64}')
 COMMIT = re.compile(r'[0-9a-f]{40}')
@@ -140,11 +144,13 @@ def ci_programs(directory, tree):
         if not source.is_file():
             raise ValueError(f'The CI artifact {artifact} is missing from {directory}; run fetch-ci')
         record = json.loads(source.read_text(encoding='utf-8'))
-        if (set(record) != {'commit', 'engine_tree', 'go'} or not COMMIT.fullmatch(str(record['commit']))
+        if (set(record) != {'commit', 'engine_tree', 'go', 'ldflags'} or not COMMIT.fullmatch(str(record['commit']))
                 or not isinstance(record['go'], str)):
-            raise ValueError(f'{source} is not a source record')
+            raise ValueError(f'{source} is not a source record (an artifact from before {LDFLAGS!r}?)')
         if record['engine_tree'] != tree:
             raise ValueError(f'{artifact} was built from installer/engine {record["engine_tree"]}, not {tree}')
+        if record['ldflags'] != LDFLAGS:
+            raise ValueError(f'{artifact} was linked with {record["ldflags"]!r}, not {LDFLAGS!r}')
         listed = {}
         for line in (folder / 'SHA256SUMS').read_text(encoding='ascii').splitlines():
             match = re.fullmatch(r'([0-9a-f]{64}) [ *]?(\S+)', line)
@@ -180,10 +186,12 @@ def adb_files(directory, expected_pins):
 
 
 def go_build(engine, output, goos, package, gui=False):
-    """Builds PACKAGE of ENGINE for GOOS/amd64 without cgo into OUTPUT."""
+    """Builds PACKAGE of ENGINE for GOOS/amd64 without cgo into OUTPUT, linked with LDFLAGS (and as a windowed
+    program for GUI)."""
     env = dict(os.environ, GOOS=goos, GOARCH='amd64', CGO_ENABLED='0', GOFLAGS='-mod=readonly')
-    flags = ['-ldflags', '-H windowsgui'] if gui else []
-    subprocess.run(['go', 'build', '-trimpath', *flags, '-o', str(output), package], cwd=engine, env=env, check=True)
+    flags = LDFLAGS + (' -H windowsgui' if gui else '')
+    subprocess.run(['go', 'build', '-trimpath', '-ldflags', flags, '-o', str(output), package], cwd=engine, env=env,
+                   check=True)
 
 
 def build(workspace, ci, platform_tools, *, root=ROOT, identity=None, compile=go_build):
@@ -212,8 +220,8 @@ def build(workspace, ci, platform_tools, *, root=ROOT, identity=None, compile=go
             (staging / name).chmod(0o755 if name in EXECUTABLE else 0o644)
         if identity is None and engine_identity(root) != (tree, commit):
             raise ValueError('installer/engine changed while the host programs were built')
-        record = {'format': FORMAT, 'engine_tree': tree, 'engine_commit': commit, 'platform_tools': expected_pins,
-                  'ci': sources, 'files': {name: digest(staging / name) for name in files()}}
+        record = {'format': FORMAT, 'engine_tree': tree, 'engine_commit': commit, 'ldflags': LDFLAGS,
+                  'platform_tools': expected_pins, 'ci': sources, 'files': {name: digest(staging / name) for name in files()}}
         (staging / RECORD).write_text(json.dumps(record, indent=2) + '\n', encoding='utf-8', newline='\n')
         check(staging, tree, expected_pins)
         staging.rename(target)

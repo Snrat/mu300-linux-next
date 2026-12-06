@@ -16,6 +16,10 @@ on:
 permissions:
   contents: read
 
+env:
+  # the release programs carry no symbol table or DWARF (tools/fusion-host-set.py LDFLAGS, checked in source.json)
+  LDFLAGS: '-s -w'
+
 defaults:
   run:
     working-directory: installer/engine
@@ -45,10 +49,10 @@ jobs:
       - name: Build
         run: |
           mkdir -p dist
-          CGO_ENABLED=1 go build -trimpath -o dist/Fusion-Installer-linux ./cmd/fusion-installer
-          CGO_ENABLED=0 go build -trimpath -o dist/fusion-install-linux ./cmd/fusion-install
-          printf '{"commit": "%s", "engine_tree": "%s", "go": "%s"}\n' \
-            "$GITHUB_SHA" "$(git rev-parse HEAD:installer/engine)" "$(go env GOVERSION)" > dist/source.json
+          CGO_ENABLED=1 go build -trimpath -ldflags "$LDFLAGS" -o dist/Fusion-Installer-linux ./cmd/fusion-installer
+          CGO_ENABLED=0 go build -trimpath -ldflags "$LDFLAGS" -o dist/fusion-install-linux ./cmd/fusion-install
+          printf '{"commit": "%s", "engine_tree": "%s", "go": "%s", "ldflags": "%s"}\n' \
+            "$GITHUB_SHA" "$(git rev-parse HEAD:installer/engine)" "$(go env GOVERSION)" "$LDFLAGS" > dist/source.json
           cd dist && sha256sum Fusion-Installer-linux fusion-install-linux > SHA256SUMS && cat SHA256SUMS source.json
       - uses: actions/upload-artifact@v4
         with:
@@ -88,8 +92,8 @@ jobs:
         run: |
           mkdir -p build dist
           for arch in arm64 amd64; do
-            GOARCH=$arch CGO_ENABLED=1 go build -trimpath -o build/Fusion-Installer-$arch ./cmd/fusion-installer
-            GOARCH=$arch CGO_ENABLED=0 go build -trimpath -o build/fusion-install-$arch ./cmd/fusion-install
+            GOARCH=$arch CGO_ENABLED=1 go build -trimpath -ldflags "$LDFLAGS" -o build/Fusion-Installer-$arch ./cmd/fusion-installer
+            GOARCH=$arch CGO_ENABLED=0 go build -trimpath -ldflags "$LDFLAGS" -o build/fusion-install-$arch ./cmd/fusion-install
           done
           lipo -create -output dist/Fusion-Installer-macos build/Fusion-Installer-arm64 build/Fusion-Installer-amd64
           lipo -create -output dist/fusion-install-macos build/fusion-install-arm64 build/fusion-install-amd64
@@ -100,8 +104,8 @@ jobs:
             codesign --verify --strict "$program"
             file "$program"
           done
-          printf '{"commit": "%s", "engine_tree": "%s", "go": "%s"}\n' \
-            "$GITHUB_SHA" "$(git rev-parse HEAD:installer/engine)" "$(go env GOVERSION)" > dist/source.json
+          printf '{"commit": "%s", "engine_tree": "%s", "go": "%s", "ldflags": "%s"}\n' \
+            "$GITHUB_SHA" "$(git rev-parse HEAD:installer/engine)" "$(go env GOVERSION)" "$LDFLAGS" > dist/source.json
           cd dist && shasum -a 256 Fusion-Installer-macos fusion-install-macos > SHA256SUMS && cat SHA256SUMS source.json
       - uses: actions/upload-artifact@v4
         with:
@@ -127,4 +131,4 @@ jobs:
         shell: bash
         env:
           CGO_ENABLED: '0'
-        run: go build -trimpath -ldflags "-H windowsgui" -o Fusion-Installer.exe ./cmd/fusion-installer
+        run: go build -trimpath -ldflags "$LDFLAGS -H windowsgui" -o Fusion-Installer.exe ./cmd/fusion-installer

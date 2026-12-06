@@ -26,8 +26,8 @@ Go 版本见 `engine/go.mod`。Windows 版不需要 cgo，可以在 Linux/WSL �
 ```sh
 cd engine
 go vet ./... && go test ./...
-GOOS=windows CGO_ENABLED=0 go build -trimpath -ldflags "-H windowsgui" -o Fusion-Installer.exe ./cmd/fusion-installer
-GOOS=windows CGO_ENABLED=0 go build -trimpath -o fusion-install.exe ./cmd/fusion-install
+GOOS=windows CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -H windowsgui" -o Fusion-Installer.exe ./cmd/fusion-installer
+GOOS=windows CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o fusion-install.exe ./cmd/fusion-install
 ```
 
 通用包里的主机程序（三个系统各两个程序和各自的 ADB）由仓库根目录的 `tools/fusion-host-set.py` 准备，组包工具

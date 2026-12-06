@@ -6,6 +6,7 @@ from pathlib import Path
 import runpy
 import tempfile
 import unittest
+from unittest.mock import patch
 from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -49,7 +50,7 @@ class HostSet(unittest.TestCase):
             self.artifact(platform, artifact)
         self.compiled = []
 
-    def artifact(self, platform, artifact, tree=TREE):
+    def artifact(self, platform, artifact, tree=TREE, ldflags='-s -w'):
         folder = self.ci / artifact
         folder.mkdir(parents=True, exist_ok=True)
         sums = []
@@ -58,7 +59,10 @@ class HostSet(unittest.TestCase):
             (folder / name).write_bytes(data)
             sums.append(f'{sha(data)}  {name}\n')
         (folder / 'SHA256SUMS').write_text(''.join(sums), encoding='ascii')
-        (folder / 'source.json').write_text(json.dumps({'commit': COMMIT, 'engine_tree': tree, 'go': 'go1.25.0'}))
+        source = {'commit': COMMIT, 'engine_tree': tree, 'go': 'go1.25.0', 'ldflags': ldflags}
+        if ldflags is None:
+            del source['ldflags']
+        (folder / 'source.json').write_text(json.dumps(source))
 
     def compile(self, engine, output, goos, package, gui=False):
         self.assertEqual((goos, engine), ('windows', self.root / 'installer/engine'))
@@ -76,7 +80,7 @@ class HostSet(unittest.TestCase):
         self.assertEqual(self.compiled, [('./cmd/fusion-installer', True), ('./cmd/fusion-install', False)])
         record = HOST['check'](target, TREE, HOST['pins'](self.root))
         self.assertEqual(sorted(record['files']), sorted(HOST['files']()))
-        self.assertEqual(record['engine_commit'], COMMIT)
+        self.assertEqual((record['engine_commit'], record['ldflags']), (COMMIT, '-s -w'))
         self.assertEqual(set(record['ci']), {'macos', 'linux'})
         self.assertEqual((target / 'tools/linux/adb').read_bytes(), b'adb bytes')
         self.assertEqual((target / 'tools/ADB-NOTICE.txt').read_bytes(), b'NOTICE.txt bytes')
@@ -120,6 +124,14 @@ class HostSet(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'does not hold exactly'):
             self.build()
         (self.ci / 'fusion-installer-macos/notes.txt').unlink()
+        # the release programs are linked without symbols: an artifact linked otherwise, or from before the flags
+        # were recorded, is refused
+        self.artifact('linux', 'fusion-installer-linux', ldflags='')
+        with self.assertRaisesRegex(ValueError, "linked with '', not '-s -w'"):
+            self.build()
+        self.artifact('linux', 'fusion-installer-linux', ldflags=None)
+        with self.assertRaisesRegex(ValueError, 'not a source record'):
+            self.build()
         (self.ci / 'fusion-installer-linux/source.json').unlink()
         with self.assertRaisesRegex(ValueError, 'run fetch-ci'):
             self.build()
@@ -139,6 +151,16 @@ class HostSet(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'compiler failed'):
             self.build(compile=broken)
         self.assertEqual(list((self.temp / 'work/artifacts/fusion-host').iterdir()), [])
+
+    def test_go_build_links_without_symbols(self):
+        calls = []
+        with patch.object(HOST['subprocess'], 'run', side_effect=lambda args, **kw: calls.append((args, kw))):
+            HOST['go_build'](Path('/engine'), Path('/out/Fusion-Installer.exe'), 'windows', './cmd/fusion-installer', gui=True)
+            HOST['go_build'](Path('/engine'), Path('/out/fusion-install.exe'), 'windows', './cmd/fusion-install')
+        self.assertEqual([args[:5] for args, _ in calls], [['go', 'build', '-trimpath', '-ldflags', '-s -w -H windowsgui'],
+                                                            ['go', 'build', '-trimpath', '-ldflags', '-s -w']])
+        self.assertEqual({(kw['env']['GOOS'], kw['env']['CGO_ENABLED'], kw['cwd']) for _, kw in calls},
+                         {('windows', '0', Path('/engine'))})
 
     def test_repository_pins(self):
         pins = HOST['pins']()

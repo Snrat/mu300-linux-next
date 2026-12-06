@@ -23,7 +23,7 @@ go test ./...
 
 ## 主机程序集
 
-通用包顶层的安装器和 ADB 由 `tools/fusion-host-set.py` 准备，按 installer/engine 的 tree 哈希命名：
+通用包顶层的安装器和 ADB 由 `tools/fusion-host-set.py` 准备，按 installer/engine 的 tree 哈希命名。发行用的程序都不带符号表和调试信息（`-ldflags "-s -w"`，用户 2026-12-06 决定；崩溃时的调用栈仍有函数名），Windows 两个程序因此从 33.0 MiB 降到 23.3 MiB；CI 把所用参数写进 source.json，程序集工具核对：
 
 - **Windows x64**：`Fusion-Installer.exe`（`-H windowsgui`，不弹控制台）和 `fusion-install.exe`，在构建机上不用 cgo 编译。
 - **macOS**：`gui-native.yml` 在 macOS 运行器上分别编出 arm64 和 amd64，用 `lipo` 合成通用程序并做 ad hoc 签名。
