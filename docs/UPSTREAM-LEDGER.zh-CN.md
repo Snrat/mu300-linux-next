@@ -149,12 +149,12 @@
 | `runtime/luci-app-unisoc-ota/*` | — | 不适用 | Fusion 的更新改用 tools/stage-fusion-update.py |
 | `runtime/*` | `installer/runtime/` | 同源跟踪 | — |
 | `mobile/*` | — | 不适用 | Fusion 的 installer/ 不含移动端 App |
-| `ui/*` | `installer/ui/`、`installer/engine/internal/gui/` | 各自设计 | R3 用 Gio 原生图形界面（G7） |
+| `ui/*` | `installer/engine/internal/gui/` | 各自设计 | R3 用 Gio 原生图形界面（G7）；React/Tauri 界面在 G4 删除，只保留署名（gui.Credits） |
 | `docs/*` | `installer/docs/` | 同源跟踪 | — |
 | `tests/*` | `installer/tests/` | 各自设计 | — |
 | `screenshots/*` | `installer/screenshots/` | 同源跟踪 | — |
 | `tools/*` | `installer/tools/` | 各自设计 | — |
-| `.github/*` | `installer/.github/` | 各自设计 | — |
+| `.github/*` | `.github/workflows/` | 各自设计 | 安装器的 CI 在仓库根目录：engine.yml、gui-native.yml、installer-backend.yml（G4） |
 | `*.md` | `installer/` | 各自设计 | PROTOCOL、GUIDE、VERIFICATION 等说明 |
 | `*.py` | `installer/`、`tools/fusion-build.py`、`tools/fusion-release.py` | 各自设计 | 构建和发布入口；Fusion 用 tools/fusion-*.py |
 | `*.json` | `installer/` | 各自设计 | platform-tools 等清单 |

@@ -60,32 +60,35 @@ Fusion 把三个原本分开维护的项目合到一起：dikeckaan 的 MU300 �
 
 ### 需要准备
 
-- 一台电脑：Windows、macOS 或 Linux，装有 **Python 3.11 或更新版本**和 Android **platform-tools（ADB）**。
+- 一台电脑：Windows x64、macOS（Apple 芯片或 Intel）或 Linux x86_64。安装包自带安装器和 ADB，不需要另装 Python 或 platform-tools。
 - 设备运行原厂 Android，已经 **root**（Magisk、KernelSU 或 APatch 均可），并且开启了 USB 调试、授权了这台电脑。
 
 ### 步骤
 
-1. 下载通用安装包 `MU300-fusion-<版本>-universal-portable.zip` 和同名的 `.sha256` 文件，先核对校验值。
-2. 完整解压，用 USB 连接设备。
-3. 运行安装入口：
-   - Windows：双击 `Start-Fusion.cmd`，或运行 `python Fusion-Install.py`；
-   - macOS / Linux：运行 `python3 Fusion-Install.py`。
-4. 入口程序会读取设备身份，校验并解压匹配的载荷，然后打开安装器。安装器在分区、格式化或任何写入之前，都会先显示计划并要求确认。
+1. 下载通用安装包 `MU300-fusion-<版本>-universal.zip` 和同名的 `.sha256` 文件，先核对校验值。
+2. 完整解压，用 USB 连接设备（也可以用无线 ADB）。
+3. 打开这台电脑对应的安装器：
+   - Windows：双击 `Fusion-Installer.exe`（图形界面），命令行用 `fusion-install.exe`；
+   - macOS：`Fusion-Installer-macos`，命令行用 `fusion-install-macos`。程序没有经过 Apple 公证，第一次在访达里按住 Control 点按它、选「打开」；
+   - Linux：`Fusion-Installer-linux`，命令行用 `fusion-install-linux`。当前用户要能访问 USB 设备（Android 的 udev 规则，或用 sudo）；WSL 里只能用无线 ADB。
+4. 安装器读取设备身份，核对安装包的签名和组件，再为这个机型准备安装文件。分区、格式化或任何写入之前，都会先显示计划并要求确认。
 
-常用参数：
+命令行的常用参数（全部见 `fusion-install --help`）：
 
 | 参数 | 作用 |
 |---|---|
+| `--install`、`--uninstall`、`--update`、`--rollback` | 直接进入对应操作，不显示菜单 |
 | `--serial SERIAL` | 连接了多台设备时，指定要操作的那一台 |
-| `--extract-only` | 只校验并解压匹配的载荷，不打开安装器 |
-| `--adb PATH` | 指定要使用的 ADB 可执行文件 |
-| `--output DIR` | 指定载荷解压到哪个目录 |
+| `--address HOST[:PORT]` | 用无线 ADB 连接设备 |
+| `--resume [ID]` | 继续中断的操作 |
+| `--adb PATH` | 指定要使用的 ADB（默认用安装包自带的） |
+| `--extension FILE` | 安装时一起装入扩展包或扩展合集 |
 
 首次安装的默认账号和密码都是 `root`，更新时会保留原有密码。
 
 **Wi‑Fi 热点的默认值**：安装时优先导入 Android 的热点名称和密码；读不到时，使用 `机型名-MAC末四位`（机型名为 F50、V50、U30Air、M3、U30Pro、F50Pro 或 M3Pro，MAC 为 wlan0 的最后 4 位十六进制，大写）和一个 12 位随机密码。随机密码永远不是固定值，安装器会在结束时的输出（命令行）和结果页（图形界面）里显示名称和密码，请当场记下。在安装器里手动填写的名称和密码优先；重装、更新保留的原有配置不会被改动。主机名与机型名相同，所有机型的 LAN 地址都是 `192.168.77.1`。
 
-**重装和续装**：已经有 OpenWrt 独立分区时，可以在安装器里选择「重装」，它会替换该分区里的 OpenWrt 和全部设置，开始前请先导出要保留的配置。安装中途被打断时，请用原设备、原安装包和原事务记录继续，安装器会显示对应的 `--resume --transaction` 命令。
+**重装和续装**：已经有 OpenWrt 独立分区时，可以在安装器的「其他方式」里选择「重装」，它会替换该分区里的 OpenWrt 和全部设置，开始前请先导出要保留的配置。安装中途被打断时，用原设备和原安装包在「续装」里继续（命令行用 `--resume`），记录和备份在安装包目录的 `fusion-state` 里。
 
 ## 日常使用
 
@@ -100,7 +103,8 @@ Fusion 把三个原本分开维护的项目合到一起：dikeckaan 的 MU300 �
 
 - 容器引擎 **Podman**（推荐）或 Docker。构建脚本按 Docker 的命令行接口编写，使用 Podman 时由 `tools/fusion-podman/docker` 转接；
 - 用 QEMU 用户态和 `binfmt_misc` 来运行 ARM64 程序；
-- Python 3.11 或更新版本、Clang/LLVM/LLD、GCC、cmake、dtc、lz4 等，完整清单见 [docs/FUSION-DELIVERY.zh-CN.md](docs/FUSION-DELIVERY.zh-CN.md)。
+- Python 3.11 或更新版本、Clang/LLVM/LLD、GCC、cmake、dtc、lz4 等，完整清单见 [docs/FUSION-DELIVERY.zh-CN.md](docs/FUSION-DELIVERY.zh-CN.md)；
+- 组包时还要 Go（版本见 `installer/engine/go.mod`，编译 Windows 版安装器）和 GitHub CLI `gh`（下载 CI 编好的 macOS、Linux 版）。
 
 ```sh
 git clone https://github.com/Snrat/mu300-linux-next.git
@@ -108,10 +112,13 @@ cd mu300-linux-next
 ws=/srv/fusion/ws   # 专用工作区，放在 Linux 文件系统上
 python3 tools/fusion-build.py plan --workspace "$ws"
 sudo python3 tools/fusion-build.py build --workspace "$ws" --container-engine podman --jobs 24 --compile-only
-sudo python3 tools/fusion-build.py build --workspace "$ws" --container-engine podman --package-only --portable
+# 主机程序：Windows 版在本机编译，macOS、Linux 版取同一源码的 CI 产物（gui-native.yml），ADB 按固定清单
+python3 tools/fusion-host-set.py fetch-ci --output "$ws/cache/fusion-host-ci"
+python3 tools/fusion-host-set.py build --workspace "$ws" --ci "$ws/cache/fusion-host-ci" --platform-tools "$ws/cache/platform-tools"
+sudo python3 tools/fusion-build.py build --workspace "$ws" --container-engine podman --package-only
 ```
 
-所有下载的输入都锁定了来源地址和 SHA-256，见 [`platforms/ums9632/tools/public-inputs.lock.json`](platforms/ums9632/tools/public-inputs.lock.json)。构建只接受已经提交、工作区干净的源码。最终的通用 ZIP 和 `.sha256` 放在 `release/` 下，各阶段的日志在 `out/build-logs/`。
+`--platform-tools` 目录里要预先放好 `installer/platform-tools*.json` 固定的三个 platform-tools 压缩包，工具只核对、不下载。所有下载的输入都锁定了来源地址和 SHA-256，见 [`platforms/ums9632/tools/public-inputs.lock.json`](platforms/ums9632/tools/public-inputs.lock.json)。构建只接受已经提交、工作区干净的源码。最终的通用 ZIP 和 `.sha256` 放在 `release/` 下，各阶段的日志在 `out/build-logs/`。
 
 ## 项目结构
 
@@ -120,7 +127,7 @@ sudo python3 tools/fusion-build.py build --workspace "$ws" --container-engine po
 | 仓库根目录 | UMS9620 平台（F50、V50、U30 Air、M3）：OpenWrt 覆盖层、设备端脚本、构建与打包工具、测试 |
 | `upstream/` | UMS9620 主线内核移植：设备树、驱动、补丁 |
 | `platforms/ums9632/` | UMS9632 平台（U30 Pro、F50 Pro）独有的内容：设备配置与原生驱动源码（`devices/`）、构建工具、测试和产品文档；共享源码只在仓库根目录 |
-| `installer/` | 安装器：Python 后端、Tauri 界面和启动编解码器（已并入本仓库，不再是子模块；差分 OTA、Diff Studio 和 Android 应用已在阶段 F 删除） |
+| `installer/` | 安装器：Go 引擎、命令行和 Gio 图形界面（`installer/engine`）、启动编解码器，以及 G5 退役前作为对照参考的 Python 后端（已并入本仓库，不再是子模块） |
 | `desktop/` | 安装包里的电脑端部署脚本 |
 | `openwrt/`、`rootfs/` | LuCI 设备面板、系统覆盖层和根文件系统构建 |
 | `tools/` | 统一构建入口 `fusion-build.py`，以及设备端安装脚本 |

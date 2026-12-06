@@ -1,62 +1,45 @@
-# Agent 本机构建指导
+# 安装器构建指导
 
 ## 工作区与边界
 
-本机 Windows 固件仓库为 D:\Git\e5-linux 与 D:\Git\mu300-linux-clean-tf-7.2；两边 installer/ 都是本仓库子模块。已有 Node/Cargo/Gradle/Python/SDK 缓存不复制、不迁移。优先在已有缓存的 E5 installer/ 子模块构建一次，两边复用同一份经 sources() 校验的桌面交付件。
+安装器是本仓库的普通目录 `installer/`，和固件一起提交。Linux/WSL 构建用仓库登记的唯一工作区（`tools/build-layout.json`），
+任务日志和互斥锁走 `tools/build-release.py run`。已有的 Go 模块缓存不复制、不迁移；不要另建带时间戳的源码树。
 
-Linux/WSL 唯一工作区 /home/kano/openwrt-build。独立仓库通过 tools/build-release.py run 使用同一个 locks/openwrt-release.lock；从固件根目录构建时也可沿用父仓库工具。不要同时嵌套调用两个 runner。产物 artifacts/，正式独立工具发布 out/releases/，日志和状态 out/build-logs/ 与 out/build-state/。
+## 引擎和测试
 
-## 离线验证
-
-有线 Android ADB 的确认执行流程在设备身份和 root 检查后读取
-`sys.usb.config`，只移除其中的 `mtp`，保留现有 USB 网络、ADB 及其他功能；
-必要时补上 `adb`。例如 `ecm,mtp,adb` 变为 `ecm,adb`，不会强制改成 RNDIS。
-没有 MTP 时不写属性。仅修改当前组合，不写持久属性。
-切换后最多等待 120 秒让 ADB 恢复，核对原序列号、同次启动身份和 root，
-再开始备份／安装。MTP 仍保留、USB 属性未更新或顺序不同均不阻塞，不等待
-属性与请求组合完全相等。现有 ECM／NCM／RNDIS 或厂商网络功能原样保留，
-不会固定选择 RNDIS。Android 控制端同时丢弃旧 USB 句柄，按系统要求重新授权。
-无线 ADB、设备枚举和查看计划不改变 USB 配置；续接进行中的离线写入或
-已启动的在线缩容时跳过此步骤，避免干扰维护进程。
-旧 `windows_mtp.py` 仅保留为空兼容入口，不再禁用 Windows 的 MTP 设备节点。
-
-```powershell
-$env:OPENWRT_E5_SOURCE='D:/Git/e5-linux'
-$env:OPENWRT_MU300_SOURCE='D:/Git/mu300-linux-clean-tf-7.2'
-C:\Python312\python.exe -X utf8 -m unittest discover -s tests -v
-npm --prefix ui run build
-```
-
-省略两个源码变量时，核心测试仍可运行；需要对应固件入口的集成测试会明确跳过。不要把 skip 数量算成通过。POSIX 设备脚本和临时文件系统测试在 WSL 执行，不连接真实设备。
-
-## Windows
-
-在 WSL 仓库目录用固定 runner 调用本机 PowerShell。已有本机 Python C:\Python312\python.exe、Node/Rust 环境；ADB 输入使用已有 platform-tools，不重复下载。
+Go 版本见 `engine/go.mod`。在 `installer/engine` 里：
 
 ```sh
-python3 tools/build-release.py run --workspace /home/kano/openwrt-build --label windows -- /mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe -NoProfile -Command 'Set-Location D:\Git\e5-linux\installer; $env:OPENWRT_TOOLS_WORK="D:/Git/e5-linux/work"; & C:\Python312\python.exe build.py --adb-dir D:/Git/e5-linux/work/installer-platform-tools/platform-tools; exit $LASTEXITCODE'
+go vet ./... && go vet -tags conformance ./...
+go test ./...
 ```
 
-仅当已核实当前 UI/Rust 源码与现有二进制一致才能使用 --skip-ui。sources()、二进制摘要和运行资源必须匹配，不得手改 build.json 冒充重编。
+单元测试从不连接真实的 adb 或设备。Windows 上的行为用 `GOOS=windows go test -c` 编出的测试程序在 Windows 本机运行。
+图形界面的单元测试用假设备和假服务；界面截图用离屏渲染（`FUSION_GUI_RENDER=<目录> go test -run TestRenderScreens ./internal/gui/window/`），
+不在用户桌面上点按。
 
-## Android 应用（已删除）
+对照工具（`installer/conformance/run.py`）对 Python 参考逐字节比较设备效果，并对录下的 Go 基线比较全部主机侧输出；
+有意的差异按 `docs/INSTALLER-CONTRACT.zh-CN.md` 登记 D 规则。
 
-Android 控制端应用（OpenWrt-Tools.apk）在 Fusion 阶段 F（2026-12-02）删除，不再构建或附带。
+## 主机程序集
 
-## Apple Silicon macOS
+通用包顶层的安装器和 ADB 由 `tools/fusion-host-set.py` 准备，按 installer/engine 的 tree 哈希命名：
 
-正式包附带 OpenWrt-Installer-macOS.command。用户完整解压并确认来源可信后双击，
-只修复该 App 和相邻 tools/macos 的权限、移除 com.apple.quarantine，
-再打开 App。脚本不改全局 Gatekeeper、不使用 sudo、不重签或修改二进制内容。
-ZIP 生成器强制保留这些入口的执行位，Windows 组包也相同。
-这不是 Apple Developer ID 签名或公证；系统若连脚本也拦截，仍需用户在
-“隐私与安全性”允许此入口一次，不能承诺无证书时自动获得系统信任。
+- **Windows x64**：`Fusion-Installer.exe`（`-H windowsgui`，不弹控制台）和 `fusion-install.exe`，在构建机上不用 cgo 编译。
+- **macOS**：`gui-native.yml` 在 macOS 运行器上分别编出 arm64 和 amd64，用 `lipo` 合成通用程序并做 ad hoc 签名。
+  没有 Apple Developer ID 签名和公证；用户第一次打开要在访达里按住 Control 点按并选“打开”，或对解压目录运行
+  `xattr -dr com.apple.quarantine`。没有实机，只有 CI 上的构建和测试。
+- **Linux x86_64**：`gui-native.yml` 在 Ubuntu 运行器上编出（图形界面需要 X11/Wayland 开发库）。WSL 没有 USB，只能用无线 ADB。
+- **ADB**：`installer/platform-tools.json`、`platform-tools-macos.json`、`platform-tools-linux.json` 固定版本和 SHA-256，
+  macOS 的 adb 本身是通用程序。压缩包要事先放进构建机的目录，工具只核对、不下载；更换版本前先问用户。
 
-用户没有本地 Mac Agent。macOS App 只能使用真实 Apple Silicon 原生环境；按用户授权可使用本仓库的 macOS GitHub Actions。不能用旧 App 冒充新源码，也不能要求用户恢复不存在的 Mac 连接。下载产物后核验 sources()、架构及文件摘要，再接入父仓库打包。
+每个 CI 产物带 SHA256SUMS 和 source.json（提交与 installer/engine tree）。`fetch-ci` 下载同一 tree 的产物，`build` 核对来源和哈希、
+编译 Windows 版、取出 ADB，写出 `host-set.json`；组包时再核对一次，tree 或固定清单不符就拒绝，不能手改记录冒充重编。
 
-## 两边接入
+## Python 后端（G5 前）
 
-子模块固定到本仓库提交，构建后更新父仓库的 gitlink。package_gui.attach 允许通过 OPENWRT_GUI_ARTIFACT 与 OPENWRT_GUI_MACOS_ARTIFACT 指向同一份已校验交付件，避免两边重复编译。旧 artifact 指纹包含父目录资源路径，提取后必须第一次重编；以后只有相关源码变化才重编。
+`installer/backend` 的主机侧部分只作对照参考，测试：`python -m unittest discover -s installer/tests -v`
+（CI 上手动运行 `installer-backend.yml`）。设备上 `fusion-update` 载入的模块和 `fusion-signers` 随镜像发布，G5 后仍保留。
 
-固件刷新/热补命令显式设置 OPENWRT_FIRMWARE_SOURCE。installer 本身无需固件源码即可构建；不得用相邻旧仓库文件兜底补缺输入。
-
+React/Tauri 界面、PyInstaller 后端、`build.py`、`package_gui.py`、`release.py` 和热补工具已在 G4 删除，
+`OPENWRT_GUI_*`、`OPENWRT_INSTALLER_SET` 环境变量不再有作用。Android 控制端应用在阶段 F 删除。

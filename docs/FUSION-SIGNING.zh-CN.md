@@ -8,18 +8,17 @@
 
 | 入口 | 行为 |
 |---|---|
-| `Fusion-Install.py`（便携版） | 签名正确时显示签名者。未签名的包默认拒绝，加 `--allow-unsigned` 才继续，并提示“来源未经验证”。签名不符一律拒绝，加了这个参数也一样 |
-| 电脑端图形安装器导入通用 ZIP（后端 `universal.py`） | 同样校验。协议的 `package` 命令只有带 `allow_unsigned: true` 才接受未签名的包；目前界面不提供这个选项，所以只能导入签名正确的包。原生安装器要用新后端重新构建后才有这项校验 |
+| 包里的 Go 安装器（`Fusion-Installer*`、`fusion-install*`，G4 起） | 用内置的允许签名者列表校验。签名正确时显示签名者。未签名的包默认拒绝，命令行加 `--allow-unsigned` 才继续，并提示“来源未经验证”。签名不符一律拒绝，加了这个参数也一样 |
 | 设备上 OpenWrt 的 `apk` 软件包 | 不受影响 |
 | 扩展包（`*.fusion-ext.zip`）和扩展索引 | 同一把发布密钥，另用两个命名空间，见下面“扩展包和扩展索引” |
 
 Android 应用（OpenWrt-Tools.apk）、Diff Studio 差异包和系统内差分 OTA 已在阶段 F 删除。全量更新沿用这里的包签名；版本索引 `fusion-index.json` 由同一把发布密钥另用命名空间 `mu300-fusion-index` 签名，见下面“版本索引”。
 
-签名检查的是 `fusion-bundle.json` 的原始字节，校验通过后才解析它，再逐个校验组件。校验器用纯 Python 实现（`installer/backend/fusion_signature.py`），按 RFC 8032 校验 Ed25519，不依赖系统里 OpenSSH 的版本。
+签名检查的是 `fusion-bundle.json` 的原始字节，校验通过后才解析它，再逐个校验组件。电脑端的校验器在 Go 引擎里（`installer/engine/internal/sig`），设备上的更新器用纯 Python 实现（`installer/backend/fusion_signature.py`），都按 RFC 8032 校验 Ed25519，不依赖系统里 OpenSSH 的版本。签名者列表是同一份：引擎内嵌的 `installer/engine/internal/sig/fusion-signers` 由测试保证与 `installer/backend/fusion-signers` 相同，通用包顶层另附一份，供 `tools/fusion-sign.py` 核对。
 
 ## 能防什么、不能防什么
 
-- 便携版的校验器 `Fusion-Install.py` 和允许签名者列表 `fusion-signers` 都在同一个 ZIP 里，所以它能发现下载损坏、被改动的组件和非官方的重新打包，但防不住连同校验器一起被替换的包。
+- 包里的安装器和它内置的允许签名者列表都在同一个 ZIP 里，所以它能发现下载损坏、被改动的组件和非官方的重新打包，但防不住连同安装器一起被替换的包。签名目录还列出了每个主机程序和 ADB 的 SHA-256（`host` 字段），可以对照着手动验证。
 - 来源要可信，校验器必须来自包外：
   - 之前已经装好的电脑端安装器，内置了允许签名者列表；
   - 阶段 F 起，设备上的更新器 `fusion-update`（用镜像里自带的签名者列表）；
@@ -76,8 +75,8 @@ python tools\fusion-sign.py attach <未签名的通用包.zip> $env:USERPROFILE\
 ```sh
 ssh-agent -a ~/.ssh/mu300-signing.agent -t 8h
 SSH_AUTH_SOCK=~/.ssh/mu300-signing.agent ssh-add ~/.config/mu300-fusion/release-signing
-SSH_AUTH_SOCK=~/.ssh/mu300-signing.agent python3 tools/fusion-bundle.py --portable \
-  --mu300-zip … --u30pro-zip … --f50pro-zip … \
+SSH_AUTH_SOCK=~/.ssh/mu300-signing.agent python3 tools/fusion-bundle.py \
+  --mu300-zip … --u30pro-zip … --f50pro-zip … --host-set <主机程序集> \
   --sign ~/.config/mu300-fusion/release-signing.pub
 ```
 

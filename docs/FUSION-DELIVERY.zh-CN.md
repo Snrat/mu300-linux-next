@@ -9,7 +9,7 @@
 - U30 Pro 和 F50 Pro 使用 Linux 6.18.54。两款共用已编译内核和只读依赖缓存，分别准备根文件系统。设备的三个启动容器、DTB、基带 XML 和 AIC8800 固件在安装期验证。F50 Pro 的卡位映射及初始化仍走原生适配器。
 - 两条内核线使用同一版本的 Linux 源码归档，分别应用 UMS9620 和 UMS9632 的板级适配。用户空间基于 OpenWrt 25.12.6 `armsr/armv8`。软件源中的官方 `kmod` 依赖保持该发行版的记录，设备实际加载同次构建生成的原生模块。
 - Pro 的 `u30pro-nodes` 和 `u30pro-watchdog-keeper` 由同次编译的 `kernel.release` 决定，组包会核对辅助程序的内核版本。
-- 本版提供全新安装、指定已有 OpenWrt 独立分区重装、可验证的断点续装。重装按确认的范围替换 OpenWrt 文件系统及其配置。阶段 F 起，升级一律用签名的完整发行包：设备网页“系统更新”、设备命令 `fusion-update` 和便携入口 `--update`/`--rollback`，见 [设备端全量更新](FUSION-UPDATE.zh-CN.md)。
+- 本版提供全新安装、指定已有 OpenWrt 独立分区重装、可验证的断点续装。重装按确认的范围替换 OpenWrt 文件系统及其配置。阶段 F 起，升级一律用签名的完整发行包：设备网页“系统更新”、设备命令 `fusion-update` 和电脑端安装器的 `--update`/`--rollback`，见 [设备端全量更新](FUSION-UPDATE.zh-CN.md)。
 
 ## 准备构建环境
 
@@ -41,13 +41,16 @@ sudo dnf install git python3 gcc make cmake clang llvm lld bison flex m4 \
   cpio patch xz zstd lz4 kmod curl ca-certificates
 ```
 
-默认发行只要求用当前源码在 Windows x64 的 `installer/` 下运行 `python build.py`，产物登记到 `<workspace>/artifacts/openwrt-tools/<installer 目录 tree 哈希前 7 位>/windows`，即 `git rev-parse HEAD:installer` 的前 7 位。也可通过 `OPENWRT_GUI_ARTIFACT` 显式登记，使用 `sudo --preserve-env=OPENWRT_GUI_ARTIFACT` 传入。
+通用包顶层放各系统的安装器和 ADB（G4 起）：Windows x64 的 `Fusion-Installer.exe`（图形界面，默认）和
+`fusion-install.exe`（命令行），macOS 通用程序 `Fusion-Installer-macos`、`fusion-install-macos`，Linux x86_64 的
+`Fusion-Installer-linux`、`fusion-install-linux`，以及 `tools/` 下各系统一套固定版本的 ADB。它们来自主机程序集
+（`tools/fusion-host-set.py`）：Windows 版在构建机上不用 cgo 编译，macOS、Linux 版取 `gui-native.yml` 对同一
+installer/engine tree 编好的 CI 产物，ADB 从 `installer/platform-tools*.json` 固定的压缩包取出。各机型的发行包不带主机程序。
+用户不需要 Python 或 platform-tools。设备内执行的 ARM64 工具和固件仍走固件构建与校验流程。
 
-传入 `--portable` 可生成便携版。Windows、Linux、macOS 共用 Python 3.11 命令行入口和本机 ADB，组包无需编译桌面安装器，也无需登记原生安装器产物。设备内执行的 ARM64 工具和固件仍走固件构建与校验流程。便携版包含整套设备识别、备份、安装、重装和续装流程。
+**R1（`fusion-1.0.0`）只发便携版。**电脑端原生安装器和 OpenWrt-Tools.apk 不在 R1 内，由阶段 G 的 Go 安装器取代。
 
-**R1（`fusion-1.0.0`）只发便携版。**电脑端原生安装器和 OpenWrt-Tools.apk 不在 R1 内，由阶段 G 的 Rust 安装器取代。
-
-便携入口 `Fusion-Install.py` 运行后先给菜单：
+命令行安装器 `fusion-install` 运行后先给菜单（图形界面的分区相同）：
 
 1. 安装 OpenWrt 并保留 Android 数据，也可用 `--install` 直接进入；
 2. 卸载 OpenWrt，空间还给 Android，也可用 `--uninstall` 直接进入；
@@ -57,21 +60,21 @@ sudo dnf install git python3 gcc make cmake clang llvm lld bison flex m4 \
 
 3 和 4 不需要 ADB，只连 OpenWrt 的 SSH（默认 `root@192.168.77.1`，`--host` 可改），过程见 [设备端全量更新](FUSION-UPDATE.zh-CN.md)。升级时已装的扩展包会在新系统里重新安装；设备取不到扩展索引时，可以用 `--extension FILE` 一起提供，见 [扩展包设计](EXTENSIONS.zh-CN.md)。
 
-1 和 2 由包内 `installer/` 下的安装器后端执行，驱动是 `fusion_driver.py`，按协议 1 运行：
+1 和 2 由安装器的 Go 引擎直接执行（R2 的便携版用 Python 后端和 `fusion_driver.py`，G4 起不再随包发布，只留作对照参考）：
 
 - **加密 F2FS 设备**：安装时由 Android 内核在线缩小数据分区，卸载时把空间扩回。原厂 U30 Air 等机型都是这种情况。
 - **确认**：先显示计划，输入 yes 后才开始。
 - **拒绝格式化**：后端提议格式化 Android 时，这条路径一律停止，设备不做改动。
 - **记录和续接**：记录和备份放在 `fusion-state/`，中断后用 `--resume 记录号` 继续。
-- **依赖**：需要 Python 的 `paramiko` 和 `lz4`，缺少时入口给出 pip 命令并退出。
 
 命令行安装器在 userdata 加密时只能格式化 Android 后安装，保留数据要用 1。
 
-使用 `--all-installers` 同时组入 Windows 和 Apple Silicon macOS 安装器。Apple Silicon macOS 在对应构建机运行 `python build.py`，产物登记到同一安装器版本下的 `macos-arm64`，或显式设置 `OPENWRT_GUI_MACOS_ARTIFACT`。平台依赖见 [共享安装器构建说明](../installer/docs/BUILD.zh-CN.md)。
+主机程序集的做法见 [本地构建](LOCAL-BUILD.zh-CN.md) 的“安装器”一节和 [代理构建](AGENT-BUILD.zh-CN.md) 第 2 节。
+CI 和构建机用同一提交，`git rev-parse HEAD:installer/engine` 一致；组包时程序集的 tree 或 platform-tools 清单与
+当前检出不符就拒绝。
 
-原生宿主检出本仓库的同一提交即可，安装器源码就在 `installer/`。各宿主上 `git rev-parse HEAD:installer` 应一致。
-
-在 Linux x86_64 源码根目录执行。可以在 Windows 安装器准备好之前先编译，准备完成后使用相同源码提交和工作区组包。最终 ZIP 和 SHA-256 位于 `release/`。
+在 Linux x86_64 源码根目录执行。可以在主机程序集准备好之前先编译，准备好后使用相同源码提交和工作区组包
+（`--package-only` 默认取 `<工作区>/artifacts/fusion-host/<tree 前 7 位>`，也可用 `--host-set` 指定）。最终 ZIP 和 SHA-256 位于 `release/`。
 
 ```sh
 fusion_workspace="$PWD/out/fusion-build-workspace"
@@ -79,7 +82,7 @@ sudo python3 tools/fusion-build.py build --workspace "$fusion_workspace" --conta
 sudo python3 tools/fusion-build.py build --workspace "$fusion_workspace" --container-engine podman --package-only
 ```
 
-便携版在组包命令中加入 `--portable --package-only`。也可只传 `--portable` 一次完成编译和组包。已登记所需安装器时，原生版同样可省略阶段选项。已有三款同一源码提交的内层安装 ZIP 时，可用 `bundle` 组装外层包，Windows 版使用 `bundle --windows-only`，便携版使用 `bundle --portable`。见 [整合说明](FUSION-INTEGRATED.zh-CN.md)。
+主机程序集已准备好时也可省略阶段选项，一次完成编译和组包。已有三款同一源码提交的内层安装 ZIP 时，可用 `bundle --host-set <程序集>` 组装外层包。见 [整合说明](FUSION-INTEGRATED.zh-CN.md)。
 
 默认工作区中的 OpenWrt SDK 提供 ARM64 C/C++ 工具链。Fusion 用它编译 BLE 解码器和 MU300 根文件系统的静态辅助程序。已有 Linux 6.18.54 源码缓存在工作区时，可在 Pro 子树运行内核构建，独立核对 Image 和模块。
 
@@ -107,16 +110,13 @@ PYTHONPATH=tests python3 -m unittest test_fusion_integration test_fusion_bundle 
   test_generic_device_payload test_tf_reliability test_build_release
 OPENWRT_MU300_SOURCE="$PWD" python3 -m unittest discover -s installer/tests -p test_fusion_native.py
 python3 platforms/ums9632/tests/u30pro_boot_adapter.py
-test_binary=$(mktemp)
-rustc --edition=2021 --test installer/ui/src-tauri/src/distribution.rs -o "$test_binary"
-"$test_binary"
-rm -f "$test_binary"
+PYTHONPATH=tests python3 -m unittest test_fusion_host_set test_fusion_sign
 ```
 
 ## 统一上机验收
 
 1. 在原厂 Android 留存当前槽、设备型号、分区布局和起始容量。备份需要保留的 OpenWrt 配置与插件数据。每台设备选择自己的文件，保存设备指纹和备份校验。
-2. 从 Windows 原生安装入口打开通用 ZIP，或从 Linux 运行 `python3 Fusion-Install.py`。使用完整发行选项出包时也验收 macOS 和 Android 原生入口。校验型号、目标磁盘和容量。分别验证单设备、两台在线设备、无线 ADB 及未授权 ADB 的处理。
+2. 解压通用 ZIP，在 Windows 上打开 `Fusion-Installer.exe`，命令行 `fusion-install.exe` 也走一遍；Linux 版在 WSL 里走无线 ADB 和 SSH。macOS 版只有 CI 上的构建和测试，没有实机。校验型号、目标磁盘和容量。分别验证单设备、两台在线设备、无线 ADB 及未授权 ADB 的处理。
 3. 首先用可替换的 TF 卡验证对应产品。先用缺失或不可读取的原厂输入验证安装中止，比较 GPT、boot 和 misc 的前后读数。恢复正常输入后再运行实际写入，在安装日志中核对写入和回读。
 4. 在独立的 OpenWrt 分区测试首次安装及重装。重装前导出所需配置，核对确认页只指向已有 OpenWrt 区域。观察 OpenWrt 首次启动、Wi‑Fi、USB 网络、卡位和持久配置。核对 Android 数据及原槽可启动。
 5. 用可恢复的测试方法中断各个阶段。校验错机、错槽、变更 Android 构建、改包及改变分区边界会中止。验证已回读确认的 OpenWrt 根写入可从原事务继续，尚未确认的写入需要人工检查恢复记录。

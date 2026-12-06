@@ -35,53 +35,33 @@ python3 tools/build-release.py check --workspace /home/kano/openwrt-build --prof
 编译通过 `tools/build-release.py run --label <组件> -- <真实构建命令>`
 记录日志并获取互斥锁。内核沿用 upstream/build.sh 和 upstream/build-modules.sh，复用既有 Docker volume。用 tools/build-layout.json 中匹配的两套 Image/模块，不能跨内核混搭；具体规则见 LOCAL-BUILD。
 
-## 2. Windows 安装器，只编一次
+## 2. 主机程序集，每个 installer/engine 版本做一次
 
-在 Windows 本机运行下面的实际命令，但用 WSL 的 `build-release.py run`
-调用 PowerShell，以保留任务日志和互斥。不要用 PowerShell 双引号提前展开
-传给内层 shell 的 `$LASTEXITCODE`。
+通用包顶层的安装器和 ADB（G4）由 `tools/fusion-host-set.py` 准备，各机型的发行包不带主机程序。
+程序集按 installer/engine 的 tree 哈希放在 `<workspace>/artifacts/fusion-host/<前 7 位>`，已有的不覆盖。
 
-```powershell
-Set-Location D:\Git\mu300-linux-clean-tf-7.2
-C:\Python312\python.exe installer/build.py --adb-dir D:/Git/e5-linux/work/installer-platform-tools/platform-tools
-```
+1. 提交并推送安装器改动，等 `.github/workflows/gui-native.yml` 成功：它在 CI 上编译要 cgo 的
+   `Fusion-Installer-linux`、`fusion-install-linux` 和 macOS 通用程序（arm64 与 amd64 合成，ad hoc 签名），
+   每个产物带 SHA256SUMS 和 source.json。CI 失败或没跑时如实报告，不拿旧产物改记录冒充。
+2. 在已登录 gh 的环境下载同一 tree 的产物：
 
-`--skip-ui` 仅允许在已确认现有 Rust GUI 和前端与当前源码匹配时使用；
-它仍重编 Python 后端。输出实际为 `installer/artifacts/windows/`，
-不是 `windows-x64/`。检查命令退出码和 `build.json`，不能只看 exe 存在。
+   ```sh
+   python3 tools/fusion-host-set.py fetch-ci --output <空目录>
+   ```
 
+3. 在构建机上（要有 Go，版本见 `installer/engine/go.mod`）组装：
 
-本机 PowerShell 可直接使用下面的带日志入口（外层单引号不可改成双引号）：
+   ```sh
+   python3 tools/build-release.py run --workspace <工作区> --label host-set --      python3 tools/fusion-host-set.py build --workspace <工作区> --ci <上一步的目录> --platform-tools <目录>
+   ```
 
-```powershell
-wsl -d Ubuntu-22.04 --cd /mnt/d/Git/mu300-linux-clean-tf-7.2 --exec python3 tools/build-release.py run --workspace /home/kano/openwrt-build --label windows -- /mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe -NoProfile -Command 'Set-Location -LiteralPath D:\Git\mu300-linux-clean-tf-7.2; & C:\Python312\python.exe installer/build.py --adb-dir D:/Git/e5-linux/work/installer-platform-tools/platform-tools; exit $LASTEXITCODE'
-```
+   Windows 版（`Fusion-Installer.exe`、`fusion-install.exe`）在这里不用 cgo 编译；`--platform-tools` 目录要事先放好
+   `installer/platform-tools*.json` 固定的三个压缩包（下载前先问用户），工具只核对哈希、不下载。
+   installer/engine 或固定清单有未提交改动时拒绝。
+4. `python3 tools/fusion-host-set.py check <程序集目录>` 复核；组包时还会再核对一次。
 
-## 3. Apple Silicon App：上游 CI 原生重编
-
-现有 workflow 是 `.github/workflows/gui-macos.yml`，运行器 `macos-15`，
-Rust 1.90.0、Node 22、Python 3.12。它检查 ARM64、运行安装器测试、
-重编 GUI/冻结后端、签名，并运行 `macos_frozen_smoke.py`。
-
-必须让远程构建提交包含本地所有安装器相关修改。使用独立
-`build/macos-*` 分支可以触发构建；不要强推或改上游 main 来触发。
-同一提交不要同时 push 触发和手动 dispatch，避免双重构建。
-
-```sh
-gh workflow run gui-macos.yml --repo sprd-linux-devs/e5-linux --ref <含当前源码的分支> -f runner=macos-15
-gh run list --repo sprd-linux-devs/e5-linux --workflow gui-macos.yml
-gh run view <run-id> --repo sprd-linux-devs/e5-linux --log-failed
-gh run download <run-id> --repo sprd-linux-devs/e5-linux --name openwrt-installer-macos-arm64 --dir <独立下载目录>
-```
-
-2026-10-25 个人 fork 虽显示 workflow active，dispatch 仍返回 HTTP 422
-“Actions has been disabled for this repository”；不能把它当成已在编译。
-当时经用户许可使用 E5 组织仓库的独立 build/macos-mu300-* 构建分支承载 MU300 的完整提交；本地维护分支和两个上游 main 均未修改。必须构建 MU300 自己的源码，不能直接复用 E5 App。无权限或运行额度问题必须如实报告。
-
-将 artifact 中的 `openwrt-installer-macos-arm64.tar.gz` 解压到
-`installer/artifacts/macos-arm64`，保留执行权限和 framework 链接。
-替换前检查目的目录，避免覆盖非构建文件。最后由 check 验证源码指纹及所有哈希。
-不得拿旧 App 改 build.json 冒充重编，也不用 Python 入口替代 Mac App。
+React/Tauri 界面、PyInstaller 后端、`installer/build.py` 和 `gui.yml`、`gui-macos.yml` 已在 G4 删除，
+`OPENWRT_GUI_*`、`OPENWRT_INSTALLER_SET` 不再有作用。
 
 ## 4. 最终组包
 
@@ -95,13 +75,19 @@ python3 tools/build-release.py status --workspace /home/kano/openwrt-build
 ```
 
 两条内核发行线串行组包。成功的正式目录必须有 `BUILD-RUN.json`，校验 ZIP、
-manifest、SHA-256 和单份 boot/rootfs。`.building-*` 不是正式包。
+manifest、SHA-256、单份 boot/rootfs，以及不含任何主机程序。`.building-*` 不是正式包。
+
+三款机型的发行包和主机程序集合成通用包（`fusion-build.py build --package-only` 默认取第 2 节的位置）：
+
+```sh
+python3 tools/fusion-build.py bundle --mu300-zip <...> --u30pro-zip <...> --f50pro-zip <...>   --host-set <工作区>/artifacts/fusion-host/<前 7 位>
+```
 失败保留现场，按 LOCAL-BUILD 的 `clean-staging` 规则处理，禁止另写 worker。
 打包期间不改源码；与 MU300 共用锁，不并行修改共享构建缓存。
 
 ## 交付标准
 
-报告每个包的完整路径、构建提交、校验结果及失败项。原生 Mac 冒烟通过不等于
+报告每个包的完整路径、构建提交、校验结果及失败项。CI 上的 macOS、Linux 构建和测试通过不等于
 设备硬件验证；本次本地构建不得擅自连接或刷入用户机器。
 
 
@@ -116,8 +102,8 @@ python3 tools/build-release.py run --workspace /home/kano/openwrt-build \
 ```
 
 构建器先跑原生 C 回归，再生成 installer/device/f2fs-online-arm64 和 build.json。
-Windows/macOS 原生打包消费同一受源码哈希绑定的工具，不另找 Android Python，
-不为此重编内核或复制 rootfs。源变化必须重编工具及两个原生安装器；禁止修改
+Go 引擎内嵌它的副本（installer/engine/internal/online/helper/），不另找 Android Python，
+不为此重编内核或复制 rootfs。源变化必须重编工具、更新引擎里的副本，再重做主机程序集；禁止修改
 指纹绕过。工作流、证据及硬件验收边界见 ONLINE-F2FS-INSTALL-20261029.zh-CN.md。
 
 
@@ -125,26 +111,13 @@ Windows/macOS 原生打包消费同一受源码哈希绑定的工具，不另找
 
 installer/ 是本仓库的普通目录，历史由 openwrt-tools 合并而来，不再是子模块。构建方法见 installer/docs/BUILD.zh-CN.md；E5/MU300 的 NV、UFS 身份和启动流程继续分开处理。安装器改动和用到它的固件改动一起提交，不要重新复制一整份安装器。
 
-两个平台可通过 OPENWRT_GUI_ARTIFACT 与 OPENWRT_GUI_MACOS_ARTIFACT 复用同一份已校验交付件，无需各编译一次；交付件目录按 installer/ 的 tree 哈希命名，旧 GUI 指纹应正常拒绝，不能修改旧 build.json 绕过。
-
-
-### 本机共用安装器交付件
-
-当前统一的原生交付件在 D:/Git/e5-linux/installer/artifacts/windows 与 macos-arm64；MU300 原目录的旧交付件仅保留，不用于本轮打包。Windows/WSL 打包前显式设置下面两项（Windows 对应使用 D:/Git/e5-linux/... 路径）：
-
-```sh
-export OPENWRT_GUI_ARTIFACT=/mnt/d/Git/e5-linux/installer/artifacts/windows
-export OPENWRT_GUI_MACOS_ARTIFACT=/mnt/d/Git/e5-linux/installer/artifacts/macos-arm64
-```
-
-这是已选定的共享输入，不是失败后寻找旧缓存；指纹不匹配仍应停止并重编真正变化的组件。两个子模块提交一致，原生交付件的 sources() 必须与各自检出内容一致。不要复制同一份 SDK、源码、Cargo target 或完整 runtime 到另一个构建目录凑路径。
+主机程序集见第 2 节：一个程序集供同一 installer/engine 版本的所有发行共用，tree 或 platform-tools 清单不符就拒绝，
+重做程序集而不是改 `host-set.json`。不要复制 Go 模块缓存或整份源码到另一个构建目录凑路径。
 
 
 ## Android 应用
 
 Android 应用（OpenWrt-Tools.apk）在阶段 F 删除，发布包不再附带，构建也不再读取 OPENWRT_GUI_ANDROID_ARTIFACT。
-
-Mac 原生构建使用公共安装器仓库的 macos.yml，手动 dispatch 即可；不再在 E5 仓库新建 build/macos-* 快照分支。下载后仍核对公共 sources()。
 
 ## UMS9632 产品（U30 Pro、F50 Pro）
 

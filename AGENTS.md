@@ -152,7 +152,7 @@
 # Installer ownership
 
 - installer/ is an ordinary directory of this repository. Its history was merged from openwrt-tools (https://github.com/kanoqwq/openwrt-tools, through the former installer-source branch). E5 changes to that project are ported by hand after review, keeping their authors. Read installer/AGENTS.md and installer/docs/BUILD.zh-CN.md before installer work.
-- Commit installer UI/backend/Android/runtime changes together with the firmware changes that need them. Never reintroduce a submodule or a generated installer mirror.
-- Native installer artifacts are keyed by the installer/ tree id (`git rev-parse HEAD:installer`, first 7 characters), so one verified build serves both platforms.
+- Commit installer engine/GUI/backend/runtime changes together with the firmware changes that need them. Never reintroduce a submodule or a generated installer mirror.
+- The Fusion bundle carries the host programs (the Go installers for Windows, macOS and Linux and a pinned ADB for each) once; model releases carry none. A host set is keyed by the installer/engine tree id (`git rev-parse HEAD:installer/engine`, first 7 characters) and built with `tools/fusion-host-set.py`: Windows programs compiled locally without cgo, macOS and Linux programs from the gui-native.yml artifacts of the same tree, ADB from the archives pinned in installer/platform-tools*.json (ask before downloading another version). Never edit host-set.json to pass a stale set.
 - E5, MU300 and the UMS9632 products keep distinct NV, storage identity and boot adapters. Both support eMMC/UFS. A model-name mismatch is a typed yes decision, not a hardcoded allowlist; other integrity and partition checks remain in effect.
-- Reuse one verified native installer build across both parents with the existing artifact environment variables; do not duplicate SDK, node_modules, Cargo targets or rootfs caches.
+- Reuse one verified host set for every release of the same installer/engine tree; do not duplicate Go module caches, source trees or rootfs caches.

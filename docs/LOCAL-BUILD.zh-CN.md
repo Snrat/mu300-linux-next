@@ -52,8 +52,8 @@ python3 tools/build-release.py run --label block -- sh openwrt/build-block-mount
 ```
 
 内核继续复用现有 Docker volume 和 `upstream/build.sh` / `build-modules.sh`，
-禁止临时克隆或导出另一份内核树。Windows 和 Apple Silicon 安装器在对应原生
-平台运行 `python installer/build.py`，各编译一次供两条内核发行线共用。
+禁止临时克隆或导出另一份内核树。主机程序（各系统的安装器和 ADB）不进各机型的发行包，
+只在组通用包时由 `tools/fusion-host-set.py` 准备一次（见下面“安装器”一节）。
 
 ## 组装与清理边界
 
@@ -111,11 +111,21 @@ BUILD-RUN.json 明确列出已完成的所选发行线。未完成的 staging �
 
 installer/ 是本仓库的普通目录，历史由 openwrt-tools 合并而来，不再是子模块。构建方法见 installer/docs/BUILD.zh-CN.md；E5/MU300 的 NV、UFS 身份和启动流程继续分开处理。安装器改动和用到它的固件改动一起提交，不要重新复制一整份安装器。
 
-两个平台可通过 OPENWRT_GUI_ARTIFACT 与 OPENWRT_GUI_MACOS_ARTIFACT 复用同一份已校验交付件，无需各编译一次；交付件目录按 installer/ 的 tree 哈希命名，旧 GUI 指纹应正常拒绝，不能修改旧 build.json 绕过。
+通用包的主机程序集（G4）按 installer/engine 的 tree 哈希命名，放在 `<workspace>/artifacts/fusion-host/<前 7 位>`，
+一个程序集供同一源码的所有发行共用：
 
-Android 应用（OpenWrt-Tools.apk）在阶段 F 删除，发布包不再附带，构建也不再读取 OPENWRT_GUI_ANDROID_ARTIFACT。
+1. 推送提交，等 `.github/workflows/gui-native.yml` 跑完：它在 CI 上编译需要 cgo 的 macOS（通用程序）和 Linux 版，
+   每个产物带 SHA256SUMS 和 source.json（提交与 installer/engine tree）。
+2. `python3 tools/fusion-host-set.py fetch-ci --output DIR`：用 gh 下载同一 installer/engine tree 的 CI 产物。
+3. `python3 tools/fusion-host-set.py build --workspace W --ci DIR --platform-tools DIR`：在本机不用 cgo 编译 Windows 版
+   （`Fusion-Installer.exe` 和 `fusion-install.exe`），核对 CI 产物的来源和哈希，从 `installer/platform-tools*.json`
+   固定的压缩包取出各系统的 ADB（压缩包要事先放进该目录，工具不下载），写出 `host-set.json`。已有的程序集不覆盖。
+4. 组包（`tools/fusion-build.py bundle --host-set ...`，或 `fusion-build.py build` 默认取上面的位置）时再次核对
+   程序集和当前检出的 tree、platform-tools 清单是否一致，不一致就拒绝，不能改 `host-set.json` 绕过。
 
-Mac 原生构建使用公共安装器仓库的 macos.yml，手动 dispatch 即可；不再在 E5 仓库新建 build/macos-* 快照分支。下载后仍核对公共 sources()。
+React/Tauri 界面、PyInstaller 后端和 `installer/build.py` 已在 G4 删除；`OPENWRT_GUI_ARTIFACT`、
+`OPENWRT_GUI_MACOS_ARTIFACT`、`OPENWRT_GUI_OPTIONAL`、`OPENWRT_INSTALLER_SET` 不再有作用。
+Android 应用（OpenWrt-Tools.apk）在阶段 F 删除，发布包不再附带。
 
 ## UMS9632 产品（U30 Pro、F50 Pro）
 
