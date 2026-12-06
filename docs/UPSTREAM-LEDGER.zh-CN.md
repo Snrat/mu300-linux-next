@@ -166,7 +166,7 @@
 
 按结论分组，待决定和观察排在前面。
 
-共 61 条：待决定 22, 观察 21, 改写后采用 7, 直接采用 5, 不采用 6。
+共 61 条：待决定 20, 观察 21, 改写后采用 8, 直接采用 5, 不采用 7。
 
 ### 待决定（`pending`）
 
@@ -184,7 +184,6 @@
 | dikeckaan/mu300-linux | Issue | [#505](https://github.com/dikeckaan/mu300-linux/issues/505) | Wi-Fi Direct (P2P GO) on the SC2355: two hostap fixes make a phone join | — | — | 功能请求，优先级低 |
 | dikeckaan/mu300-linux | Issue | [#506](https://github.com/dikeckaan/mu300-linux/issues/506) | 提示引导已锁定 F50 存储版256GB 已经root安装了面具，F50SPV1.0.0B08 | — | — | 使用问题，优先级中；与安装器的启动链检查有关 |
 | dikeckaan/mu300-linux | Issue | [#508](https://github.com/dikeckaan/mu300-linux/issues/508) | F50 (5.4, OpenWrt): Wi-Fi LED (keyboard-backlight) never appears — leds-sc27xx-keypad is not autoloaded | — | — | 优先级低，未见处理 |
-| dikeckaan/mu300-linux | Issue | [#511](https://github.com/dikeckaan/mu300-linux/issues/511) | IPV6 isn't available on certain devices and with certain settings | `upstream/modules/sprd_wlan_combo/sc2355/tx.c`、`docs/G5-REGRESSION.zh-CN.md` | R3 RC | U1（2026-12-06，待决定）：12-05 的新评论在 F50（6.18.60）上抓包实测，确认 AP 模式的 ip_acquired 门槛是唯一原因，并贴了把 cbnz 改成 b 的二进制补丁（等于删掉门槛）。建议移植：不用二进制补丁，改主线模块 tx.c，在“AP/GO 下删掉门槛”（倾向，与实测一致）和“首个数据帧置位”中二选一，放进 RC，第二轮 U30 Air 的 H1 用例改为验收。R3 只用 6.18，5.4 补丁不需要；Pro 用 AIC8800 不受影响。影响 G5 已测的 Wi-Fi 驱动 |
 | kanoqwq/mu300-linux | PR | [#1](https://github.com/kanoqwq/mu300-linux/pull/1) | fix(v50): 可选的启动前内置 SIM1 路由修正与失败保护 | — | — | 草稿，只适用于确认过的特定 V50 板型，缺少整理后版本的实机证据 |
 | kanoqwq/mu300-linux | PR | [#7](https://github.com/kanoqwq/mu300-linux/pull/7) | Bring back "Lock Linux" on the F50 home page | — | — | 锁定 Linux 会改变自动回 Android 的约定（默认 5 次回退），待实机；迁移侧已有规则：锁定的设备先手动切回 Android |
 | kanoqwq/u30pro_openwrt | 提交 | [32a943ab8a](https://github.com/kanoqwq/u30pro_openwrt/commit/32a943ab8a714c02d48b05a4804983dd0deae041) | fix(pro): persist runtime NV notifications by default | `platforms/ums9632/devices/u30pro/overlay/etc/init.d/mu300-vendor` | Pro 实机 | A2：对齐原厂，改成默认写回；先做一次 Pro 实机轮次（nr_runtimenv1/2 前后哈希、拔电重启、核对双副本），在那之前保持关。用户 2026-12-05 按复查建议决定 |
@@ -193,7 +192,6 @@
 | kanoqwq/u30pro_openwrt | Issue | [#6](https://github.com/kanoqwq/u30pro_openwrt/issues/6) | U30 Pro 插卡版 切上网卡异常 | — | — | 分诊优先级高：切卡事务中断后回滚不彻底，后续切卡被拒 |
 | kanoqwq/u30pro_openwrt | Issue | [#8](https://github.com/kanoqwq/u30pro_openwrt/issues/8) | [U30 Pro] AIC8800 SDIO 总线挂死：AP 仍在广播但无法关联，需重启 Wi-Fi 才恢复 | `platforms/ums9632/devices/u30pro/native/kernel/ums9632/overlay/drivers/unisoc_platform/aic8800/` | R3 | 2026-11-30 新开：bus_if stopped 后 16 分钟不自愈，关开 Wi-Fi 才恢复。报告的内核 6.12.94-u30pro-p1 可能不是本项目的构建（推测）；我们的 Pro 也用 aic8800_fdrv SDIO，需要判断是否相同 |
 | kanoqwq/u30pro_openwrt | Issue | [#9](https://github.com/kanoqwq/u30pro_openwrt/issues/9) | MU5353 版支持吗？ | — | — | 2026-12-04 新开的机型询问，正文为空；没有设备资料前不处理 |
-| kanoqwq/u30pro_openwrt | Release | [build-tools-78cfdd3](https://github.com/kanoqwq/u30pro_openwrt/releases/tag/build-tools-78cfdd3) | Native installer build inputs 78cfdd3（及 11-04 至 11-07 的其余 6 个 build-tools-* Release） | — | — | U2（2026-12-06，待决定）：旧 openwrt-tools 安装器的 Windows、macOS、Android 主机程序；Fusion 的主机程序由 installer/engine 构建（tools/fusion-host-set.py）。建议不采用，只记录 |
 
 ### 观察（`watch`）
 
@@ -232,6 +230,7 @@
 | dikeckaan/mu300-linux | Issue | [#471](https://github.com/dikeckaan/mu300-linux/issues/471) | Dashboard shows no signal (RSRP/RSRQ null) on 5G SA: stat=8 not treated as registered | `openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/cell` | — | 2026-11-14 已处理：九字段 CESQ，状态 8 且有有效 NR 小区时只放行只读查询。11-29 的分诊误记为未见处理 |
 | dikeckaan/mu300-linux | Issue | [#501](https://github.com/dikeckaan/mu300-linux/issues/501) | Clock is wrong after every power cycle (no RTC backup): hostname-only NTP cannot recover when DNS goes through a proxy | `44ca96c2`、`a9f0f951` | X1 | X1（2026-12-06）：11-17 起开机先试一次不用 DNS 的数字 NTP 地址（44ca96c2、a9f0f951），死循环已解；不改 AT+CTZU（报告者测到 NITZ 不带时间）。G5 上机做断电后不联网开机的校时测试，Cloudflare 地址在国内不通再加国内的 |
 | dikeckaan/mu300-linux | Issue | [#507](https://github.com/dikeckaan/mu300-linux/issues/507) | SMS: emoji (characters above U+FFFF) are garbled on receive and silently lost on send (sms-pdu.awk UCS-2) | `rootfs/overlay/opt/mu300/lib/sms-pdu.awk`、`tests/test_sms_pdu_emoji.py` | X1 | X1（2026-12-06）：按 issue 里的补丁改收发两端（UTF-16 代理对、四字节 UTF-8），另把落单的代理项和超出 U+10FFFF 的值写成 U+FFFD；USSD 同一解码；网页、转发、运营商名的计数和解码原本就处理代理对。G5 上机收发一条带 emoji 的短信 |
+| dikeckaan/mu300-linux | Issue | [#511](https://github.com/dikeckaan/mu300-linux/issues/511) | IPV6 isn't available on certain devices and with certain settings | `upstream/modules/sprd_wlan_combo/sc2355/tx.c`、`tests/test_wifi_multicast_queue.py`、`docs/G5-REGRESSION.zh-CN.md` | R3 RC | U1（2026-12-06，用户按复查建议决定）：12-05 的新评论在 F50（6.18.60）上抓包实测，确认 AP 模式的 ip_acquired 门槛是唯一原因。不用评论里的二进制补丁，改主线模块：AP/GO 模式下不再按 ip_acquired 丢 IPv6（08aca79d），测试桩覆盖 AP、GO、STA 和 PCIe、SDIO。R3 只用 6.18；Pro 用 AIC8800 不受影响。第二次上机按 H1 用例验收，影响 G5 已测的 Wi-Fi 驱动 |
 
 ### 直接采用（`adopted`）
 
@@ -253,3 +252,4 @@
 | kanoqwq/openwrt-tools | PR | [#7](https://github.com/kanoqwq/openwrt-tools/pull/7) | fix(android): 声明并申请 ACCESS_LOCAL_NETWORK（Android 17 局域网被默认阻断） | `328c62da` | — | 已有对应实现，不引入重复初始化 |
 | kanoqwq/openwrt-tools | Release | [build-tools-e59c3f3](https://github.com/kanoqwq/openwrt-tools/releases/tag/build-tools-e59c3f3) | Installer build inputs e59c3f3 | — | — | 2026-11-25 发布，只是旧提交 e59c3f3 的构建输入，用不上 |
 | kanoqwq/u30pro_openwrt | 提交 | [d35114fa20](https://github.com/kanoqwq/u30pro_openwrt/commit/d35114fa20611b9692da5ef5a491f9083d49f973) | fix(luci): preserve official VPN menus and allow untrusted APK installs | `tools/release-ui-policy.py` | R3 | A1：同上，不采用。用户 2026-12-05 按复查建议决定 |
+| kanoqwq/u30pro_openwrt | Release | [build-tools-78cfdd3](https://github.com/kanoqwq/u30pro_openwrt/releases/tag/build-tools-78cfdd3) | Native installer build inputs 78cfdd3（及 11-04 至 11-07 的其余 6 个 build-tools-* Release） | — | — | U2（2026-12-06，用户按复查建议决定）：旧 openwrt-tools 安装器的 Windows、macOS、Android 主机程序；Fusion 的主机程序由 installer/engine 构建（tools/fusion-host-set.py），不采用 |
