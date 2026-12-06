@@ -452,3 +452,7 @@ python3 installer/conformance/golden_diff.py OLD [NEW] --allow ...      # 检查
 - **测试工具**：假设备和 `installer/engine/vectors/generate.py` 用 `frozen.py` 的 `backend()` 导入后端：仓库里还在的模块用仓库的，已删除的从冻结副本里取。`generate.py --check` 仍逐条核对向量。
 - **驱动**：`reference.py` 改名为 `driver.py`，只保留发往 Go 引擎协议服务器的客户端和对照工具自己的步骤（两个锁目录照旧都建，观察结果不变）；`crash_backend.py` 删除，Go 的对照构建本来就自己读中断设置。
 - 冻结副本只能整体保留或整体删除，不能修改：改了就不再是录基线时的字节。
+- **测试包里的设备文件变了**（例如 `desktop/boot/` 的脚本、`rootfs` 里的 `mu300-update`）：测试包照旧跟着仓库变，第一层里的哈希
+  （机型包的名字、清单、上传文件和启动镜像里归档的 SHA-256）随之变化。先跑一次对照，从各场景的差异找出每个旧哈希对应的新哈希；
+  `rehash.py --replace 旧=>新 …` 只按这些字面替换改写第一层（替换落空就失败），第二层用 `--record-go` 重录，两层都用
+  `golden_diff.py` 加同样的替换证明没有别的差异，再跑一次对照确认全部场景两层相同。
