@@ -104,17 +104,26 @@ int main(void) {
                             os.environ.get('U30PRO_ROOTFS_IMAGE', 'u30pro-rootfs:25.12.6'),
                             '/bin/sleep','180'],check=True,stdout=subprocess.DEVNULL)
             try:
-                signature = json.loads(subprocess.check_output(
-                    ['docker','exec',name,'/bin/sh','/fixture/rpc-wrapper','list'],text=True))
+                # replies through files under /fixture, see rpc() below
+                subprocess.run(['docker','exec',name,'/bin/sh','-c','/bin/sh /fixture/rpc-wrapper list > /fixture/signature'],
+                               check=True)
+                signature = json.loads((base/'signature').read_text())
                 self.assertIn('pages',signature['set'])
                 self.assertIn('live',signature['set'])
                 self.assertIn('fast_panel',signature['set'])
+                reply = base/'reply'
                 def rpc(method, values=None, ok=True):
-                    result = subprocess.run(['docker','exec','-i',name,'/usr/bin/ucode',
-                                             '/fixture/wallpaper.uc',method],
+                    # The module's reply goes to a file under /fixture, not through the exec's stdout: under heavy disk
+                    # writeback Podman 6.1 sometimes delivers no stdout for an exec it reports as exit 0, although the
+                    # module wrote its reply (seen in the release checks right after the root is assembled).
+                    reply.unlink(missing_ok=True)
+                    result = subprocess.run(['docker','exec','-i',name,'/bin/sh','-c',
+                                             '/usr/bin/ucode /fixture/wallpaper.uc "$1" > /fixture/reply','rpc',method],
                                             input=json.dumps(values or {}),text=True,capture_output=True,timeout=10)
-                    self.assertEqual(result.returncode==0,ok,result.stdout+result.stderr)
-                    return json.loads(result.stdout)
+                    text = reply.read_text() if reply.exists() else ''
+                    self.assertEqual(result.returncode==0,ok,text+result.stderr)
+                    self.assertTrue(text.strip(), f'{method}: exit {result.returncode} without a reply; stderr {result.stderr!r}')
+                    return json.loads(text)
                 self.assertEqual(rpc('get')['settings']['pages'],3)
                 self.assertEqual(rpc('get')['settings']['fast_panel'],0)
                 self.assertEqual(rpc('set',dict(fast_panel=1))['settings']['fast_panel'],1)
