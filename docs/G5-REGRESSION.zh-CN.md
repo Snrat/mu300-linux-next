@@ -80,11 +80,27 @@ Windows 部分：28 个引擎测试程序在 Windows 上全部通过；离屏画
 - `browser_wifi_ciphers`：从 B25 的 mu300 根文件系统取出 LuCI 的 `wireless.js` 和 `ui.js`，用镜像自己的 ucode（构建机经 qemu-user）
   对副本运行 `filter-wifi-ciphers --remove` 还原后检查，通过。第一轮的 Windows 浏览器检查至此 26 个全部通过。
 
+签名（2026-12-06，维护者同意）：四个包和一份只在本地上机用的版本索引，用发布密钥 `mu300-fusion`（`SHA256:79gukGbu…`）签名，
+在 `/srv/fusion/t-ext/release/g5-b25-c72a10f2-signed/`；未签名的原包不变。签名版只多了 `fusion-bundle.json.sig`。
+
+| 文件 | 字节 | SHA-256 |
+|---|---|---|
+| `MU300-fusion-1.2.0-g5-windows-x64.zip` | 96,269,711 | `d11ed7ac694fef2104cd68f10c29b12117ca462a9c4f1aa9f2ee056bfe43548d` |
+| `MU300-fusion-1.2.0-g5-macos-arm64.zip` | 99,569,925 | `325d34bac93bba9306fe9f321f4c2be6a8a1f369e8f47653e170a9ba016ea3e9` |
+| `MU300-fusion-1.2.0-g5-linux-x64.zip` | 96,699,452 | `1b804aea5748511d483e18a1470ca625d55b5c037e3aac2e423a63a1aef4e232` |
+| `MU300-fusion-1.2.0-g5-device-update.zip` | 81,551,865 | `0b0e07543cacfce3f314b7550b563667fe041b73bd06de048dbb64c8e6bd8d37` |
+| `fusion-index.json`（说明写明只用于本地上机、不发布） | 1,050 | `d724d90c7cec7cd558cd48ce327fd44afa8a3484e2da2e132cb143ad2d2a21f2` |
+| `fusion-index.json.sig` | 314 | `c387573b8f9c89b36cd3ad0581d57eac2f916c61a4dbedb8bc601b2c3b0c72a9` |
+
+- `fusion-sign.py attach` 用仓库的 `fusion-signers` 核对每个签名；`fusion-release.py check` 对整个目录（四个包、索引、扩展合集）通过；
+  OpenSSH 的 `ssh-keygen -Y verify` 对四个包（`mu300-fusion-bundle`）和索引（`mu300-fusion-index`）都报告签名正确。
+- 签名版 Windows 包解开后，`fusion-install.exe --check` 在没有设备时只检查包：签名者 mu300-fusion，三个机型的镜像都已校验。
+  程序自报的引擎提交是 92127791（建主机程序集时的提交），它的 `installer/engine` 目录树 d500493 与 c72a10f2 相同。
+
 ## U30 Air 第一次上机（计划）
 
 与第一至三轮回归一起做，包是 B25。设备端 `fusion-update` 只装签名的包，没有跳过签名的选项；电脑端程序默认也拒绝未签名的包。
-所以上机前要用发布密钥给四个包签名（每次签名先征得维护者同意）；第 4 步的设备网页在线升级另要一份只在本地使用的签名版本索引。
-签名不改包里的其他内容，签名后重新核对 SHA-256 并记录。
+所以上机用上面的签名版；第 4 步的设备网页在线升级用同一目录里只在本地使用的签名版本索引。
 
 起点：设备上的 R2（fusion-1.1.0），先只读确认版本、扩展和数据卡。用户状态和 R2 那一轮相同：主机名、时区、指示灯亮度、
 PassWall2 和一处配置、htop、标记文件、数据卡 SIM2。每次升级、回退、重装之后都和起点比较：`/etc/config` 全部文件、
