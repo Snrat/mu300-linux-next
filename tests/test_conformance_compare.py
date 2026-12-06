@@ -236,5 +236,30 @@ class GoldenDiff(unittest.TestCase):
         self.assertEqual(self.run_check(BASELINE, new, '--allow', 'kind:response', '--allow', 'kind:log'), 1)
 
 
+class Rehash(unittest.TestCase):
+    """rehash.py: the frozen layer 1 changes only by the declared hash substitutions, which golden_diff then proves;
+    a substitution that matches nothing fails."""
+
+    def test_only_the_declared_hashes_change_and_an_unused_one_fails(self):
+        import rehash
+        old_hash = 'a' * 64
+        lines = [compare.dumps({'kind': 'file', 'path': 'p', 'sha256': old_hash}),
+                 compare.dumps({'kind': 'shell', 'cmd': 'echo ' + old_hash}), compare.dumps({'kind': 'shell', 'cmd': 'true'})]
+        with tempfile.TemporaryDirectory() as tmp:
+            before, after = Path(tmp) / 'before', Path(tmp) / 'after'
+            for d in (before, after):
+                d.mkdir()
+                (d / 's.ndjson').write_text('\n'.join(lines) + '\n', encoding='utf-8')
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(rehash.main(['--dir', str(after), '--replace', old_hash + '=>' + 'b' * 64]), 0)
+                rewritten = (after / 's.ndjson').read_text(encoding='utf-8')
+                self.assertEqual(rewritten.count('b' * 64), 2)
+                self.assertNotIn(old_hash, rewritten)
+                self.assertEqual(golden_diff.main([str(before), str(after), '--replace', old_hash + '=>' + 'b' * 64]), 0)
+                self.assertEqual(golden_diff.main([str(before), str(after)]), 1)
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(rehash.main(['--dir', str(after), '--replace', 'c' * 64 + '=>' + 'd' * 64]), 1)
+
+
 if __name__ == '__main__':
     unittest.main()
