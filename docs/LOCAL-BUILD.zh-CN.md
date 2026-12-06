@@ -113,10 +113,10 @@ SDK/源码缓存；staging 与日志按仓库分开。旧脚本直接执行无�
   发行说明里的软件包表格从发布包生成：
 
   ```sh
-  python3 tools/package-upgrades.py notes --lang zh <各机型的发布 ZIP>
+  python3 tools/package-upgrades.py notes --lang zh <发布里任意一个 ZIP>
   ```
 
-  `--lang en` 生成英文版。
+  Fusion 发行包（第 2 版）的每个 ZIP 都带全部机型的根文件系统，按机型分列；`--lang en` 生成英文版。
 - UMS9632 的依赖记录包含清单的哈希，清单一变，预备根就要用 `u30pro-package.py rebuild-root` 显式重建。
 
 ## 已移除的重打包入口

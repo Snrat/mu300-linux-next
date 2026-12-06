@@ -23,7 +23,8 @@ every day. Refresh the list from what the build left (`refresh --plan PLAN... [-
 the changes, commit, build again.
 
   package-upgrades.py notes [--lang zh|en] RECEIPT|ROOTFS.tar.gz|RELEASE.zip ...
-      the images' upgrades as a Markdown table, for the release notes (fusion-release.py index --notes-zh/-en)
+      the images' upgrades as a Markdown table, for the release notes (fusion-release.py index --notes-zh/-en);
+      any one ZIP of a Fusion release holds every product's image
 
 Python standard library only; it runs with the image's python3 inside the build container as well.
 """
@@ -236,17 +237,32 @@ def refresh(lock, plans, db_text=None):
     return data, changes
 
 
-def read_receipt(path):
+def read_receipts(path):
+    """[(label, receipt)] of a source: a receipt, a root filesystem archive, or a release ZIP. A Fusion bundle
+    (fusion-bundle.json; tools/fusion-bundle.py) gives one per product, whose root filesystem is the concatenation of
+    its parts under components/; an older per-model release gives the receipt of its mu300-openwrt.tar.gz."""
     path = Path(path)
     if path.suffix == '.json':
-        return json.loads(path.read_text(encoding='utf-8'))
+        return [(path.name, json.loads(path.read_text(encoding='utf-8')))]
     if path.suffix == '.zip':
         with zipfile.ZipFile(path) as z:
-            name = next(n for n in z.namelist() if n.endswith('mu300-openwrt.tar.gz'))
-            data = z.read(name)
-        return _tar_receipt(io.BytesIO(data))
+            names = set(z.namelist())
+            if 'fusion-bundle.json' in names:
+                bundle = json.loads(z.read('fusion-bundle.json'))
+                receipts = []
+                for product, payload in sorted(bundle['payloads'].items()):
+                    rootfs = payload['rootfs']
+                    data = b''.join(z.read('components/' + part) for part in rootfs['parts'])
+                    if hashlib.sha256(data).hexdigest() != rootfs['sha256']:
+                        raise Stop(f'{path.name}: the root filesystem of {product} does not match its checksum')
+                    receipts.append((product, _tar_receipt(io.BytesIO(data))))
+                return receipts
+            name = next((n for n in sorted(names) if n.endswith('mu300-openwrt.tar.gz')), None)
+            if name is None:
+                raise Stop(f'{path.name}: neither a Fusion bundle nor a release with mu300-openwrt.tar.gz')
+            return [(path.name, _tar_receipt(io.BytesIO(z.read(name))))]
     with open(path, 'rb') as f:
-        return _tar_receipt(f)
+        return [(path.name, _tar_receipt(f))]
 
 
 def _tar_receipt(stream):
@@ -307,7 +323,7 @@ def main(argv=None):
         sys.stdout.reconfigure(encoding='utf-8')
     try:
         if args.command == 'notes':
-            print(notes([(Path(s).name, read_receipt(s)) for s in args.source], args.lang), end='')
+            print(notes([r for s in args.source for r in read_receipts(s)], args.lang), end='')
             return 0
         lock = load_lock(args.lock)
         if args.command == 'ignore':

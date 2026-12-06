@@ -1,4 +1,5 @@
 """tools/package-upgrades.py: the images' packages move only to reviewed versions, and nothing else moves."""
+import hashlib
 import importlib.util
 import io
 import json
@@ -142,23 +143,59 @@ class Upgrades(unittest.TestCase):
         return {'format': 1, 'distribution': 'OpenWrt 25.12.6', 'held': ['ucode'],
                 'upgrades': [{'name': n, 'from': '1', 'to': '2'} for n in names]}
 
-    def test_notes_and_receipt_sources(self):
-        data = json.dumps(self.receipt('ca-bundle', 'owut')).encode()
+    def image(self, *names):
+        data = json.dumps(self.receipt(*names)).encode()
         tar = io.BytesIO()
         with tarfile.open(fileobj=tar, mode='w:gz') as t:
             info = tarfile.TarInfo('./' + pu.RECEIPT)
             info.size = len(data)
             t.addfile(info, io.BytesIO(data))
+        return tar.getvalue()
+
+    def test_notes_and_receipt_sources(self):
         (self.root / 'pro.zip').unlink(missing_ok=True)
         with zipfile.ZipFile(self.root / 'pro.zip', 'w') as z:
-            z.writestr('payload/mu300-openwrt.tar.gz', tar.getvalue())
+            z.writestr('payload/mu300-openwrt.tar.gz', self.image('ca-bundle', 'owut'))
         (self.root / 'mu300.json').write_text(json.dumps(self.receipt('ca-bundle')))
-        receipts = [('mu300', pu.read_receipt(self.root / 'mu300.json')), ('pro', pu.read_receipt(self.root / 'pro.zip'))]
+        receipts = pu.read_receipts(self.root / 'mu300.json') + pu.read_receipts(self.root / 'pro.zip')
+        self.assertEqual([label for label, _ in receipts], ['mu300.json', 'pro.zip'])
         zh = pu.notes(receipts, 'zh')
         self.assertIn('| ca-bundle | 1 | 2 | 全部 |', zh)
-        self.assertIn('| owut | 1 | 2 | pro |', zh)
+        self.assertIn('| owut | 1 | 2 | pro.zip |', zh)
         self.assertIn('暂不更新', zh)
         self.assertIn('| ca-bundle | 1 | 2 | all |', pu.notes(receipts, 'en'))
+
+    def test_notes_from_a_fusion_bundle(self):
+        """A release ZIP of format 2 (tools/fusion-bundle.py) holds every product's root filesystem as parts under
+        components/, which may be shared between products."""
+        images = {'mu300': self.image('ca-bundle'), 'u30pro': self.image('ca-bundle', 'owut')}
+        payloads, components = {}, {}
+        for product, data in images.items():
+            parts = [data[:20], data[20:]]
+            for part in parts:
+                components[hashlib.sha256(part).hexdigest()] = part
+            payloads[product] = {'rootfs': {'sha256': hashlib.sha256(data).hexdigest(), 'bytes': len(data),
+                                            'parts': [hashlib.sha256(part).hexdigest() for part in parts]}}
+        def bundle(path, payloads):
+            with zipfile.ZipFile(path, 'w') as z:
+                z.writestr('fusion-bundle.json', json.dumps({'format': 2, 'payloads': payloads}))
+                for key, part in components.items():
+                    z.writestr('components/' + key, part)
+        bundle(self.root / 'bundle.zip', payloads)
+        receipts = pu.read_receipts(self.root / 'bundle.zip')
+        self.assertEqual([label for label, _ in receipts], ['mu300', 'u30pro'])
+        zh = pu.notes(receipts, 'zh')
+        self.assertIn('| ca-bundle | 1 | 2 | 全部 |', zh)
+        self.assertIn('| owut | 1 | 2 | u30pro |', zh)
+        broken = json.loads(json.dumps(payloads))
+        broken['u30pro']['rootfs']['parts'].reverse()
+        bundle(self.root / 'broken.zip', broken)
+        with self.assertRaisesRegex(pu.Stop, 'u30pro does not match its checksum'):
+            pu.read_receipts(self.root / 'broken.zip')
+        with zipfile.ZipFile(self.root / 'other.zip', 'w') as z:
+            z.writestr('README', 'x')
+        with self.assertRaisesRegex(pu.Stop, 'neither a Fusion bundle'):
+            pu.read_receipts(self.root / 'other.zip')
 
 
 class ReviewedList(unittest.TestCase):
