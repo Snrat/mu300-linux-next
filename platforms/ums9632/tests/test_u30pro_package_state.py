@@ -88,6 +88,7 @@ class RetainedRoot(unittest.TestCase):
             (dict(listed, root_image='localhost/other-root:1'), 'root image localhost/other-root:1 -> '),
             (dict(listed, base='0'*64), 'different OpenWrt base'),
             (dict(listed, packages=list(reversed(listed['packages']))), 'package order changed'),
+            (dict(listed, package_upgrades='0'*64), 'reviewed package upgrades changed'),
         ]
         for inputs, reason in cases:
             self.record(inputs)
@@ -111,16 +112,53 @@ class RetainedRoot(unittest.TestCase):
         db.parent.mkdir(parents=True)
         db.write_text('P:dnsmasq-full\nV:2.91-r1\n\n')
         failed = package.subprocess.CalledProcessError(1, ['apk', 'add'])
-        with mock.patch.object(package.subprocess, 'run', side_effect=[mock.Mock(), failed]):
+        upgrade = mock.patch.object(package, 'upgrade_packages')
+        with mock.patch.object(package.subprocess, 'run', side_effect=[mock.Mock(), failed]), upgrade as upgraded:
             with self.assertRaises(package.subprocess.CalledProcessError):
                 package.dependencies()
+        upgraded.assert_not_called()
         self.assertFalse((self.stage/package.DEPENDENCIES).exists())
-        with mock.patch.object(package.subprocess, 'run') as run:
+        with mock.patch.object(package.subprocess, 'run') as run, upgrade as upgraded:
             package.dependencies()
         self.assertIn('wireguard-tools', run.call_args_list[1].args[0])
+        upgraded.assert_called_once_with(run.call_args_list[0].args[0][:-1])
         self.assertEqual(json.loads((self.stage/package.DEPENDENCIES).read_text()), package.dependency_inputs())
         self.assertEqual(json.loads((self.stage/'state.json').read_text())['step'], 'dependencies-installed')
         package.check_dependencies()
+
+    def test_upgrade_packages_follows_the_reviewed_list(self):
+        db = self.root/'lib/apk/db/installed'
+        db.parent.mkdir(parents=True)
+        (self.root/'etc/apk').mkdir(parents=True)
+        (self.root/'etc/apk/world').write_text('ca-bundle kernel=6.12.112-r1 lpac><Q1abc= ucode\n')
+        (self.root/'etc/openwrt_release').write_text("DISTRIB_ID='OpenWrt'\nDISTRIB_RELEASE='25.12.6'\n")
+        entries = {'ca-bundle': '20260816-r1', 'kernel': '6.12.112-r1', 'lpac': '2.3.0-r1001', 'ucode': '2026.01.16-r2'}
+        db.write_text(''.join('P:%s\nV:%s\n\n' % e for e in entries.items()))
+        reviewed = json.loads((REPO/'openwrt/package-upgrades.json').read_text())['upgrades']['ca-bundle']
+        good = '( 1/1) Upgrading ca-bundle (20260816-r1 -> %s)\nOK: 1 MiB in 4 packages\n' % reviewed
+
+        def apply(argv, **kwargs):
+            if '--simulate' in argv:
+                return mock.Mock(stdout=good, stderr='')
+            db.write_text(db.read_text().replace('V:20260816-r1', 'V:' + reviewed))
+            return mock.Mock(returncode=0)
+
+        with mock.patch.object(package.subprocess, 'run', side_effect=apply) as run:
+            package.upgrade_packages(['apk'])
+        self.assertEqual(run.call_args_list[1].args[0],
+                         ['apk', 'upgrade', '--scripts=no', '--commit-hooks=no', '--ignore', 'kernel', 'lpac', 'ucode'])
+        receipt = json.loads((self.root/'usr/share/mu300/package-upgrades.json').read_text())
+        self.assertEqual(receipt['upgrades'], [{'name': 'ca-bundle', 'from': '20260816-r1', 'to': reviewed}])
+        self.assertEqual(receipt['held'], ['ucode'])
+        # an upgrade the list does not name stops before anything is installed, with the plan kept for a refresh
+        db.write_text(''.join('P:%s\nV:%s\n\n' % e for e in entries.items()))
+        bad = '( 1/1) Upgrading ca-bundle (20260816-r1 -> 20991231-r1)\nOK: 1 MiB in 4 packages\n'
+        with mock.patch.object(package.subprocess, 'run', return_value=mock.Mock(stdout=bad, stderr='')) as run:
+            with self.assertRaisesRegex(ValueError, 'ca-bundle 20260816-r1 -> 20991231-r1: not reviewed'):
+                package.upgrade_packages(['apk'])
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual((self.stage/'package-upgrades.plan').read_text(), bad)
+        self.assertTrue((self.stage/'package-upgrades.apk-installed').is_file())
 
     def test_missing_packages_reads_the_database_and_the_world(self):
         db = self.root/'lib/apk/db/installed'

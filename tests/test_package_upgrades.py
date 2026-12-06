@@ -1,0 +1,204 @@
+"""tools/package-upgrades.py: the images' packages move only to reviewed versions, and nothing else moves."""
+import importlib.util
+import io
+import json
+import re
+import tarfile
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+from helpers import TOP
+
+spec = importlib.util.spec_from_file_location('package_upgrades', TOP / 'tools/package-upgrades.py')
+pu = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(pu)
+
+LOCK = {'format': 1, 'distribution': 'OpenWrt 25.12.6', 'reviewed': '2026-12-06', 'review': 'test',
+        'hold': [{'names': ['ucode', 'libucode*', 'ucode-mod-*'], 'reason': 'regexp anchors'}],
+        'upgrades': {'ca-bundle': '20260816-r2', 'luci-base': '26.339.1~abc', 'luci-i18n-base-zh-cn': '26.339.1~abc'}}
+# even a reviewed upgrade stops when it would separate a package from the pinned local build of its source
+SIBLING_LOCK = dict(LOCK, upgrades=dict(LOCK['upgrades'], iwinfo='2026.11.28~x-r1'))
+DB = {  # name: (version, origin)
+    'ca-bundle': ('20260816-r1', 'feeds/base/system/ca-certificates'),
+    'luci-base': ('26.288.1~old', 'feeds/luci/modules/luci-base'),
+    'luci-i18n-base-zh-cn': ('26.339.1~abc', 'feeds/luci/modules/luci-base'),
+    'kernel': ('6.12.112~k-r1', 'feeds/base/kernel/linux'),
+    'kmod-nft-core': ('6.12.112-r1', 'feeds/base/kernel/linux'),
+    'ucode': ('2026.01.16~a-r2', 'feeds/base/utils/ucode'),
+    'libucode20230711': ('2026.01.16~a-r2', 'feeds/base/utils/ucode'),
+    'ucode-mod-rtnl': ('2026.07.09~b-r3', 'feeds/base/utils/ucode'),
+    'libiwinfo20230701': ('2026.05.26~6-r1001', 'feeds/base/network/utils/iwinfo'),
+    'iwinfo': ('2026.05.26~6-r1', 'feeds/base/network/utils/iwinfo'),
+    'base-files': ('1718~981c', 'feeds/base/package/base-files'),
+    'dropbear': ('2025.88-r1', 'feeds/base/network/services/dropbear'),
+}
+WORLD = 'base-files=1718~981c ca-bundle dropbear iwinfo kernel=6.12.112~k-r1 libiwinfo20230701><Q1abc= luci-base ucode\n'
+
+
+def db_text(entries):
+    return ''.join(f'P:{n}\nV:{v}\no:{o}\n\n' for n, (v, o) in entries.items())
+
+
+def plan(*rows, ok=True):
+    lines = [f'({i + 1:2d}/{len(rows)}) {a} {n} ({d})' for i, (a, n, d) in enumerate(rows)]
+    return '\n'.join(lines + (['OK: 64.0 MiB in 254 packages'] if ok else [])) + '\n'
+
+
+GOOD = plan(('Upgrading', 'ca-bundle', '20260816-r1 -> 20260816-r2'),
+            ('Upgrading', 'luci-base', '26.288.1~old -> 26.339.1~abc'))
+
+
+class Upgrades(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        (self.root / 'lib/apk/db').mkdir(parents=True)
+        (self.root / 'etc/apk').mkdir(parents=True)
+        self.write(DB)
+        (self.root / 'etc/apk/world').write_text(WORLD)
+        (self.root / 'etc/openwrt_release').write_text("DISTRIB_ID='OpenWrt'\nDISTRIB_RELEASE='25.12.6'\n")
+
+    def write(self, entries):
+        (self.root / 'lib/apk/db/installed').write_text(db_text(entries))
+
+    def test_ignore_keeps_kernel_pinned_and_held(self):
+        self.assertEqual(pu.ignore_names(self.root, LOCK),
+                         ['base-files', 'kernel', 'kmod-nft-core', 'libiwinfo20230701', 'libucode20230711', 'ucode',
+                          'ucode-mod-rtnl'])
+
+    def test_reviewed_plan_passes(self):
+        self.assertEqual(pu.check_plan(self.root, LOCK, GOOD),
+                         {'ca-bundle': ('20260816-r1', '20260816-r2'), 'luci-base': ('26.288.1~old', '26.339.1~abc')})
+
+    def test_plans_that_stop(self):
+        cases = {
+            'not reviewed': plan(('Upgrading', 'dropbear', '2025.88-r1 -> 2025.88-r2')),
+            'the list has 20260816-r2': plan(('Upgrading', 'ca-bundle', '20260816-r1 -> 20260816-r3')),
+            'an upgrade only upgrades': plan(('Installing', 'libfoo', '1.0')),
+            'held (regexp anchors)': plan(('Upgrading', 'ucode', '2026.01.16~a-r2 -> 2026.07.09~b-r3')),
+            'kernel records stay': plan(('Upgrading', 'kmod-nft-core', '6.12.112-r1 -> 6.12.113-r1')),
+            'pinned in world': plan(('Upgrading', 'base-files', '1718~981c -> 1719~1')),
+            'same source as the local libiwinfo20230701': plan(('Upgrading', 'iwinfo', '2026.05.26~6-r1 -> 2026.11.28~x-r1')),
+            'no OK line': plan(('Upgrading', 'ca-bundle', '20260816-r1 -> 20260816-r2'), ok=False),
+        }
+        for why, text in cases.items():
+            with self.subTest(why), self.assertRaisesRegex(pu.Stop, re.escape(why)):
+                pu.check_plan(self.root, SIBLING_LOCK, text)
+        with self.assertRaisesRegex(pu.Stop, 'apk did not finish'):
+            pu.check_plan(self.root, LOCK, 'ERROR: unable to select packages:\n  foo (no such package)\n')
+
+    def test_another_distribution_stops(self):
+        (self.root / 'etc/openwrt_release').write_text("DISTRIB_ID='ImmortalWrt'\nDISTRIB_RELEASE='25.12.2'\n")
+        with self.assertRaisesRegex(pu.Stop, 'for OpenWrt 25.12.6, this root is ImmortalWrt 25.12.2'):
+            pu.ignore_names(self.root, LOCK)
+
+    def upgraded(self, **changes):
+        entries = dict(DB, **{n: (v, DB[n][1] if n in DB else 'x') for n, v in changes.items()})
+        self.write(entries)
+
+    def test_record_verifies_the_result(self):
+        before = db_text(DB)
+        self.upgraded(**{'ca-bundle': '20260816-r2', 'luci-base': '26.339.1~abc'})
+        receipt = pu.record(self.root, LOCK, GOOD, before, 'f' * 64)
+        self.assertEqual(receipt['upgrades'], [
+            {'name': 'ca-bundle', 'from': '20260816-r1', 'to': '20260816-r2'},
+            {'name': 'luci-base', 'from': '26.288.1~old', 'to': '26.339.1~abc'}])
+        self.assertEqual(receipt['held'], ['libucode20230711', 'ucode', 'ucode-mod-rtnl'])
+        self.assertEqual((receipt['distribution'], receipt['list_sha256']), ('OpenWrt 25.12.6', 'f' * 64))
+        cases = {
+            'installed, 26.339.1~abc planned': {'ca-bundle': '20260816-r2'},
+            'changed from 2025.88-r1 to 2025.88-r9 outside the plan':
+                {'ca-bundle': '20260816-r2', 'luci-base': '26.339.1~abc', 'dropbear': '2025.88-r9'},
+            'libnew: installed by the upgrade':
+                {'ca-bundle': '20260816-r2', 'luci-base': '26.339.1~abc', 'libnew': '1'},
+        }
+        for why, changes in cases.items():
+            self.write(DB)
+            self.upgraded(**changes)
+            with self.subTest(why), self.assertRaisesRegex(pu.Stop, re.escape(why)):
+                pu.record(self.root, LOCK, GOOD, before)
+
+    def test_a_package_added_at_another_version_stops(self):
+        before = db_text(dict(DB, **{'luci-i18n-base-zh-cn': ('26.345.0~new', 'x')}))
+        self.write(dict(DB, **{'ca-bundle': ('20260816-r2', 'x'), 'luci-base': ('26.339.1~abc', 'x'),
+                               'luci-i18n-base-zh-cn': ('26.345.0~new', 'x')}))
+        with self.assertRaisesRegex(pu.Stop, 'luci-i18n-base-zh-cn: the image has 26.345.0~new, the reviewed list'):
+            pu.record(self.root, LOCK, GOOD, before)
+
+    def test_refresh_takes_plans_and_the_database(self):
+        text = plan(('Upgrading', 'dropbear', '2025.88-r1 -> 2025.88-r2'),
+                    ('Upgrading', 'ca-bundle', '20260816-r1 -> 20260816-r2'))
+        data, changes = pu.refresh(LOCK, [text], db_text({'luci-i18n-base-zh-cn': ('26.345.0~new', 'x')}))
+        self.assertEqual(changes, ['luci-i18n-base-zh-cn: 26.339.1~abc -> 26.345.0~new', 'dropbear: (new) -> 2025.88-r2'])
+        self.assertEqual(data['upgrades']['dropbear'], '2025.88-r2')
+        self.assertEqual(data['hold'], LOCK['hold'])
+        with self.assertRaisesRegex(pu.Stop, 'only upgrades'):
+            pu.refresh(LOCK, [plan(('Purging', 'foo', '1'))])
+
+    def receipt(self, *names):
+        return {'format': 1, 'distribution': 'OpenWrt 25.12.6', 'held': ['ucode'],
+                'upgrades': [{'name': n, 'from': '1', 'to': '2'} for n in names]}
+
+    def test_notes_and_receipt_sources(self):
+        data = json.dumps(self.receipt('ca-bundle', 'owut')).encode()
+        tar = io.BytesIO()
+        with tarfile.open(fileobj=tar, mode='w:gz') as t:
+            info = tarfile.TarInfo('./' + pu.RECEIPT)
+            info.size = len(data)
+            t.addfile(info, io.BytesIO(data))
+        (self.root / 'pro.zip').unlink(missing_ok=True)
+        with zipfile.ZipFile(self.root / 'pro.zip', 'w') as z:
+            z.writestr('payload/mu300-openwrt.tar.gz', tar.getvalue())
+        (self.root / 'mu300.json').write_text(json.dumps(self.receipt('ca-bundle')))
+        receipts = [('mu300', pu.read_receipt(self.root / 'mu300.json')), ('pro', pu.read_receipt(self.root / 'pro.zip'))]
+        zh = pu.notes(receipts, 'zh')
+        self.assertIn('| ca-bundle | 1 | 2 | 全部 |', zh)
+        self.assertIn('| owut | 1 | 2 | pro |', zh)
+        self.assertIn('暂不更新', zh)
+        self.assertIn('| ca-bundle | 1 | 2 | all |', pu.notes(receipts, 'en'))
+
+
+class ReviewedList(unittest.TestCase):
+    """The committed list and how the two builders use it."""
+
+    def test_list(self):
+        lock = pu.load_lock()
+        version = re.search(r'openwrt\)\s+VER=\$\{MU300_WRT_VER:-([0-9.]+)\}',
+                            (TOP / 'openwrt/build-rootfs.sh').read_text()).group(1)
+        pro = json.loads((TOP / 'platforms/ums9632/tools/public-inputs.lock.json').read_text())['openwrt']
+        self.assertEqual(lock['distribution'], f'OpenWrt {version}')
+        self.assertEqual(pro, version)
+        for name in lock['upgrades']:
+            self.assertFalse(pu.held(name, lock), name)
+            self.assertFalse(name == 'kernel' or name.startswith('kmod-'), name)
+        self.assertTrue(any('ucode' in h['names'] for h in lock['hold']))
+
+    def test_build_rootfs_upgrades_before_editing_installed_files(self):
+        text = (TOP / 'openwrt/build-rootfs.sh').read_text()
+        body = text[text.index("/bin/sh -eu -c '"):]
+        self.assertIn('/in/package-upgrades.py:ro', text)
+        self.assertIn('/in/package-upgrades.json:ro', text)
+        upgrade = body.index('apk_retry upgrade --ignore $keep')
+        # every package of the image is added first (patch, the build's own tool, comes after)
+        last_add = max(m.start() for m in re.finditer(r'apk_retry add (?!patch )', body))
+        for later in ('apk del procd-ujail', 'cp -a "$e" $R/', 'wifi-scripts-no-dfs.patch',
+                      'limit-wifi-widths', 'disable-stock-upgrade $R'):
+            self.assertLess(upgrade, body.index(later), later)
+        self.assertLess(last_add, upgrade)
+        self.assertLess(body.index('$pu check'), upgrade)
+        self.assertLess(upgrade, body.index('$pu record'))
+        self.assertIn('--out /usr/share/mu300/package-upgrades.json', body)
+
+    def test_pro_dependencies_upgrade_after_local_packages(self):
+        text = (TOP / 'platforms/ums9632/tools/u30pro-package.py').read_text()
+        deps = text[text.index('def dependencies():'):text.index('def upgrade_packages(')]
+        self.assertLess(deps.index('stage-wifi.py'), deps.index('upgrade_packages(command)'))
+        self.assertLess(deps.index('upgrade_packages(command)'), deps.index('DEPENDENCIES).write_text'))
+        self.assertIn("'package_upgrades'", text[text.index('def dependency_inputs():'):])
+
+
+if __name__ == '__main__':
+    unittest.main()

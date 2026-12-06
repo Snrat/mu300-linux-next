@@ -56,6 +56,7 @@ BASE_SHA = INPUTS['assets']['rootfs']['sha256']
 RUNTIME = WORK / 'artifacts/u30pro-runtime'
 KERNEL = Path(LAYOUT['kernel_objects'])
 ROOT_IMAGE = LAYOUT['rootfs_image']
+PACKAGE_UPGRADES = REPO / 'openwrt/package-upgrades.json'
 PACKAGES = ('dnsmasq-full', 'wireguard-tools', 'luci-proto-wireguard', 'luci', 'luci-i18n-base-zh-cn', 'luci-i18n-firewall-zh-cn',
             'luci-i18n-package-manager-zh-cn', 'bash', 'ip-full', 'iw-full',
             'iwinfo', 'wireless-regdb', 'wifi-scripts', 'wpad-basic-mbedtls', 'openssl-util',
@@ -191,6 +192,7 @@ def dependencies():
     # Materialize only package user declarations; never start target services.
     runpy.run_path(str(REPO/'openwrt/stage-lpac.py'))['install'](ROOT, LAYOUT['lpac_apks'], ROOT_IMAGE)
     runpy.run_path(str(TOP/'openwrt/stage-wifi.py'))['install'](ROOT, LAYOUT['wifi_apks'], ROOT_IMAGE)
+    upgrade_packages(command)
     subprocess.run(['docker', 'run', '--rm', '--platform', 'linux/arm64',
                     '-v', str(ROOT) + ':/target', '--entrypoint', '/bin/sh',
                     ROOT_IMAGE, '-ec',
@@ -200,9 +202,35 @@ def dependencies():
     (STAGE / 'state.json').write_text(json.dumps({'base': BASE_SHA, 'step': 'dependencies-installed'}))
 
 
+def upgrade_packages(command):
+    """Bring the official base up to the reviewed versions of its feeds, as openwrt/build-rootfs.sh does for the
+    MU300 images (tools/package-upgrades.py, openwrt/package-upgrades.json). Kernel records, the pinned local builds
+    (lpac, wpad) and the held packages stay; a plan or result the list does not name stops here, with the plan and
+    the database kept in the staging directory for `package-upgrades.py refresh`."""
+    upgrades = runpy.run_path(str(REPO/'tools/package-upgrades.py'))
+    lock = upgrades['load_lock'](PACKAGE_UPGRADES)
+    keep = upgrades['ignore_names'](ROOT, lock)
+    before = (ROOT/'lib/apk/db/installed').read_text()
+    simulated = subprocess.run(command + ['upgrade', '--simulate', '--ignore', *keep], capture_output=True, text=True)
+    plan = simulated.stdout + simulated.stderr
+    try:
+        upgrades['check_plan'](ROOT, lock, plan)
+        subprocess.run(command + ['upgrade', '--scripts=no', '--commit-hooks=no', '--ignore', *keep], check=True)
+        receipt = upgrades['record'](ROOT, lock, plan, before, upgrades['lock_digest'](PACKAGE_UPGRADES))
+    except upgrades['Stop'] as e:
+        (STAGE/'package-upgrades.plan').write_text(plan)
+        shutil.copyfile(ROOT/'lib/apk/db/installed', STAGE/'package-upgrades.apk-installed')
+        raise ValueError(str(e) + ' (plan and database: ' + str(STAGE) + '/package-upgrades.*)')
+    target = ROOT/upgrades['RECEIPT']
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(receipt, indent=1, ensure_ascii=False) + '\n')
+
+
 def dependency_inputs():
-    """What dependencies() installs from: the official base, the image that runs apk and the package list."""
-    return {'base': BASE_SHA, 'root_image': ROOT_IMAGE, 'packages': list(PACKAGES)}
+    """What dependencies() installs from: the official base, the image that runs apk, the package list and the
+    reviewed package upgrades."""
+    return {'base': BASE_SHA, 'root_image': ROOT_IMAGE, 'packages': list(PACKAGES),
+            'package_upgrades': hashlib.sha256(PACKAGE_UPGRADES.read_bytes()).hexdigest()}
 
 
 def check_dependencies():
@@ -227,6 +255,8 @@ def check_dependencies():
             'root image ' + str(recorded.get('root_image')) + ' -> ' + current['root_image']
             if recorded.get('root_image') != current['root_image'] else '',
             'different OpenWrt base' if recorded.get('base') != current['base'] else '',
+            'reviewed package upgrades changed' if recorded.get('package_upgrades') != current['package_upgrades']
+            else '',
         ) if part) or 'package order changed'
     raise ValueError('Prepared root was installed from other dependency inputs (' + why + '). Rebuild it in the '
                      'runner with tools/u30pro-package.py rebuild-root, then build again')

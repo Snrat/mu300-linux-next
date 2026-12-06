@@ -1,0 +1,52 @@
+{
+ "format": 1,
+ "distribution": "OpenWrt 25.12.6",
+ "reviewed": "2026-12-06",
+ "review": "Upgrades: the security and bug fixes of the 25.12.6 feeds since the 2026-10-18 rootfs (libubox blobmsg_json out-of-bounds read; uhttpd unauthenticated DoS GHSA-p2hf-3hpj-hfpc and request parsing; px5g subjectAltName; ca-bundle distrust of emSign ECC Root CA - G3; LuCI 26.339 with feature detection that works with either libucode). The LuCI policy scripts (Wi-Fi widths and ciphers, channel analysis, stock upgrade) were run on LuCI 26.339 with libucode 2026.01.16.",
+ "hold": [
+  {
+   "names": [
+    "ucode",
+    "libucode*",
+    "ucode-mod-*"
+   ],
+   "reason": "libucode 2026.07.09 (25.12 feed since 2026-11-11) compiles a pattern without the s flag with REG_NEWLINE, so ^ and $ also match at line breaks and anchored validations accept a value whose first line matches (OpenWrt's own included). ucode fixed it upstream on 2026-11-27 (PR #526, bbf56302); lift this hold once the 25.12 feed carries that fix and the ucode and LuCI tests pass on it. The modules added at build time (nl80211, rtnl, socket, digest) come from the feed as before."
+  }
+ ],
+ "upgrades": {
+  "ca-bundle": "20260816-r2",
+  "dnsmasq-full": "2.93-r4",
+  "jshn": "2026.11.02~ff13b89e-r1",
+  "libblobmsg-json20260213": "2026.11.02~ff13b89e-r1",
+  "libjson-script20260213": "2026.11.02~ff13b89e-r1",
+  "libubox20260213": "2026.11.02~ff13b89e-r1",
+  "luci": "26.339.72443~397a3fe",
+  "luci-app-attendedsysupgrade": "26.339.72443~397a3fe",
+  "luci-app-firewall": "26.339.72443~397a3fe",
+  "luci-app-package-manager": "26.339.72443~397a3fe",
+  "luci-app-ttyd": "26.339.72443~397a3fe",
+  "luci-base": "26.339.72443~397a3fe",
+  "luci-i18n-base-zh-cn": "26.339.72443~397a3fe",
+  "luci-i18n-firewall-zh-cn": "26.339.72443~397a3fe",
+  "luci-i18n-package-manager-zh-cn": "26.339.72443~397a3fe",
+  "luci-i18n-ttyd-tr": "26.339.72443~397a3fe",
+  "luci-i18n-ttyd-zh-cn": "26.339.72443~397a3fe",
+  "luci-lib-uqr": "26.339.72443~397a3fe",
+  "luci-light": "26.339.72443~397a3fe",
+  "luci-mod-admin-full": "26.339.72443~397a3fe",
+  "luci-mod-network": "26.339.72443~397a3fe",
+  "luci-mod-status": "26.339.72443~397a3fe",
+  "luci-mod-system": "26.339.72443~397a3fe",
+  "luci-proto-ipv6": "26.339.72443~397a3fe",
+  "luci-proto-ppp": "26.339.72443~397a3fe",
+  "luci-proto-wireguard": "26.339.72443~397a3fe",
+  "luci-ssl": "26.339.72443~397a3fe",
+  "luci-theme-bootstrap": "26.339.72443~397a3fe",
+  "owut": "2026.11.26~66b7fee4-r1",
+  "ppp": "2.5.2-r5",
+  "ppp-mod-pppoe": "2.5.2-r5",
+  "px5g-mbedtls": "13",
+  "uhttpd": "2026.11.05~93b05e0b-r1",
+  "uhttpd-mod-ubus": "2026.11.05~93b05e0b-r1"
+ }
+}

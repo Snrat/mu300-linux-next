@@ -148,6 +148,7 @@ docker run --rm --platform linux/arm64 \
   -v "$TOP/tools/stage-flow-offload.py":/in/stage-flow-offload.py:ro \
   -v "$TOP/tools/stage-ra-renew.py":/in/stage-ra-renew.py:ro \
   -v "$TOP/tools/stage-ntp.py":/in/stage-ntp.py:ro \
+  -v "$TOP/tools/package-upgrades.py":/in/package-upgrades.py:ro -v "$TOP/openwrt/package-upgrades.json":/in/package-upgrades.json:ro \
   -v "$TOP/tools/stage-fusion-update.py":/in/stage-fusion-update.py:ro -v "$TOP/installer/backend":/in/fusion-backend:ro \
   -v "$TOP/tools/stage-bluetooth.py":/in/stage-bluetooth.py:ro \
   -v "$TOP/tools/ble-decoder":/in/ble-decoder-source:ro \
@@ -170,7 +171,7 @@ docker run --rm --platform linux/arm64 \
   -v "$TOP/work/luci-app-aurora-config-1.2.5-r20260920.apk":/in/luci-app-aurora-config.apk:ro \
   -v "$TOP/work/luci-i18n-aurora-config-zh-cn-26.262.58276.362887a.apk":/in/aurora-config-zh-cn.apk:ro \
   -v "$TOP/work/luci-i18n-aurora-config-tr-26.262.58276.362887a.apk":/in/aurora-config-tr.apk:ro \
-  -e KREL=$KREL -e OUT="$(basename "$OUT")" -e MU300_VERSION="${MU300_VERSION:-dev}" mu300-$FLAVOUR-base:$VER /bin/sh -eu -c '
+  -e FLAVOUR="$FLAVOUR" -e KREL=$KREL -e OUT="$(basename "$OUT")" -e MU300_VERSION="${MU300_VERSION:-dev}" mu300-$FLAVOUR-base:$VER /bin/sh -eu -c '
 mkdir -p /var/lock /var/run /tmp
 apk_retry() {
     apk_attempt=1
@@ -197,6 +198,31 @@ apk_retry add --allow-untrusted /in/block-mount-mu300.apk >/dev/null
 apk_retry add --allow-untrusted /in/lpac/lpac-2.3.0-r1001.apk >/dev/null
 apk_retry add --allow-untrusted /in/luci-theme-aurora.apk >/dev/null
 apk_retry add --allow-untrusted /in/luci-app-aurora-config.apk /in/aurora-config-zh-cn.apk /in/aurora-config-tr.apk >/dev/null
+# apk add leaves what the base rootfs carried at its release versions: bring those up to the reviewed versions of
+# the feeds (tools/package-upgrades.py, openwrt/package-upgrades.json) before anything below edits installed files.
+# Kernel records, pinned local builds and the held packages stay. A plan or result the list does not name stops the
+# build and leaves the plan and the database in the output directory for "package-upgrades.py refresh".
+if [ "$FLAVOUR" = openwrt ]; then
+    pu="python3 /in/package-upgrades.py"
+    keep=$($pu ignore --lock /in/package-upgrades.json --root /)
+    cp /lib/apk/db/installed /tmp/apk-installed.before
+    apk upgrade --simulate --ignore $keep > /tmp/package-upgrades.plan 2>&1 || true
+    if ! $pu check --lock /in/package-upgrades.json --root / --plan /tmp/package-upgrades.plan; then
+        cp /tmp/package-upgrades.plan "/out/$OUT.package-upgrades.plan"
+        cp /lib/apk/db/installed "/out/$OUT.apk-installed"
+        exit 1
+    fi
+    apk_retry upgrade --ignore $keep >/dev/null
+    mkdir -p /usr/share/mu300
+    if ! $pu record --lock /in/package-upgrades.json --root / --plan /tmp/package-upgrades.plan \
+            --before /tmp/apk-installed.before --out /usr/share/mu300/package-upgrades.json; then
+        cp /tmp/package-upgrades.plan "/out/$OUT.package-upgrades.plan"
+        cp /lib/apk/db/installed "/out/$OUT.apk-installed"
+        exit 1
+    fi
+else
+    echo "$FLAVOUR has no reviewed package upgrade list: its packages stay at the release versions" >&2
+fi
 # ujail drops CAP_PERFMON (38), which this 5.4 kernel does not know: jailed services (dnsmasq, ntpd) crash-loop
 apk del procd-ujail procd-seccomp >/dev/null 2>&1 || true
 # online firmware upgrades flash whole-disk armsr images: that would overwrite the eMMC, so remove them

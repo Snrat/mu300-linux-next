@@ -85,6 +85,40 @@ E5 与 MU300 工具共用工作区 `locks/openwrt-release.lock`，防止同时�
 SDK/源码缓存；staging 与日志按仓库分开。旧脚本直接执行无法受此锁保护，
 所以本地构建必须经过固定入口。CI 的独立 runner 不受本规范改变。
 
+## 镜像软件包升级
+
+两条组包路径用同一套规则，把官方底包里旧的软件包升到审阅过的版本：
+`openwrt/build-rootfs.sh` 在构建容器里做，UMS9632 的 `u30pro-package.py dependencies()` 在预备根上做。
+工具是 `tools/package-upgrades.py`，审阅清单是 `openwrt/package-upgrades.json`（2026-12-06 起，R3）。
+
+- 时机：所有 `apk add`（包括本地构建的包）之后，任何改已装文件的步骤之前。
+  改文件的步骤有 wifi-scripts 补丁、LuCI 策略脚本、`stage-flow-offload.py`；先改后升级的话，升级会把改过的文件覆盖回去。
+- 不升级的包：
+  - `kernel` 和 `kmod-*`：保留基础系统的内核记录，见 [自编内核的 APK 配套](NATIVE-KERNEL-APK.zh-CN.md)。
+  - world 里锁定的包：本地构建的 hostapd/wpad、wifi-scripts、libiwinfo、block-mount、lpac 和 Aurora 按校验和锁定，base-files、libc 按版本锁定。
+  - 清单 `hold` 里的包，每项写明原因。目前是 ucode 一组：libucode 2026.07.09 的正则锚点按行匹配，见 `tests/test_ucode_whole_match.py`。
+- 遇到下面几种情况，构建停下来：
+  - 计划里出现清单没写的包，或版本和清单不同。官方源每天在变。
+  - 新加的包装成了别的版本。
+  - 要升级的包和本地构建的包同源，例如官方 `iwinfo` 动了、而我们自编的 libiwinfo 没动。这时应先用新源码重编本地包。
+- 停下时，计划和数据库留在输出目录（MU300：`<rootfs>.package-upgrades.plan`、`.apk-installed`；
+  UMS9632：staging 里的 `package-upgrades.*`）。按下面的命令刷新清单，审阅改动、提交后再构建：
+
+  ```sh
+  python3 tools/package-upgrades.py refresh --plan <计划> [--db <数据库>] --write
+  ```
+
+- 只有 OpenWrt 有审阅清单；`MU300_FLAVOUR=immortalwrt` 不做升级，构建时会打印说明。
+- 每个镜像把实际升级记在 `/usr/share/mu300/package-upgrades.json`（包、原版本、新版本、清单哈希、暂缓的包）。
+  发行说明里的软件包表格从发布包生成：
+
+  ```sh
+  python3 tools/package-upgrades.py notes --lang zh <各机型的发布 ZIP>
+  ```
+
+  `--lang en` 生成英文版。
+- UMS9632 的依赖记录包含清单的哈希，清单一变，预备根就要用 `u30pro-package.py rebuild-root` 显式重建。
+
 ## 已移除的重打包入口
 
 阶段 F（2026-12-02）去掉了差分 OTA、Diff Studio 和 Android 应用。原来给已发布包补工具或
