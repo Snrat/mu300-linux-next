@@ -140,7 +140,9 @@
 3. 旧扩展的卸载模拟：只能删它自己的软件包，默认镜像里的保留，同 `remove`。
 4. 新包的依赖模拟：旧扩展还在，允许改动旧扩展的软件包。卸载之后安装时，再按新装的规则（只允许新增）重新模拟。
 5. 要删除的配置，在卸载之前从软件包数据库算出：
-   - 旧扩展要被卸载的软件包在 `/etc/config` 下的文件，以及 apk 留下的 `*.apk-new`；
+   - 旧扩展要被卸载的软件包在 `/etc/config` 下的文件，以及 apk 留下的 `*.apk-new`：包括软件包自带的，也包括它们的配置文件清单
+     （软件包自带的 `/lib/apk/packages/<包名>.conffiles`）声明、但由软件包自己生成的，例如 PassWall2 的 uci-defaults 从默认配置复制出的
+     `/etc/config/passwall2`。还装着的别的软件包自带或声明的同名文件不删（例如 base-files 声明、系统生成的 `/etc/config/network`）；
    - 只属于这些软件包的 `/etc` 目录或文件，例如 `/etc/openclash`：别的已装软件包在里面有文件的目录不算，`/etc/config`、`/etc/init.d`、`/etc/mu300`、`/etc/uci-defaults` 等系统目录永远不算；目录里用户自己加的文件（订阅、规则、内核）一并删除；
    - 系统整包更新挪到 `/etc/mu300/orphaned-config/etc/config/` 的同名设置，以及 `/etc/mu300/user-packages/files` 记在这些软件包名下的设置。
 

@@ -792,9 +792,15 @@ class Switch(Container):
 
     def setUp(self):
         super().setUp()
-        self.sh('rm -rf /etc/config/alpha* /etc/config/beta* /etc/config/other /etc/alpha /etc/beta /etc/shared')
-        # what each package ships under /etc (the fake apk records it in the database)
-        self.sh("printf '/etc/config/alpha\\n/etc/alpha/rules\\n/etc/shared/alpha.conf\\n' > /fake/state/files-alpha && "
+        self.sh('rm -rf /etc/config/alpha* /etc/config/beta* /etc/config/other /etc/config/net /etc/alpha /etc/beta '
+                '/etc/shared /lib/apk/packages/alpha*.conffiles /lib/apk/packages/other.conffiles')
+        # what each package ships under /etc (the fake apk records it in the database); the conffiles lists of Alpha
+        # and Other also declare files they do not ship: alpha-made (Alpha makes it, as PassWall2's uci-defaults makes
+        # /etc/config/passwall2), and net and other, which Other ships or declares (base-files declares network)
+        self.sh("printf '/etc/config/alpha\\n/etc/config/alpha-made\\n/etc/config/net\\n/etc/config/other\\n/etc/alpha/\\n"
+                "/usr/share/alpha/list\\n' > /fake/state/conffiles-alpha && "
+                "printf '/etc/config/other\\n/etc/config/net\\n' > /fake/state/conffiles-other && "
+                "printf '/etc/config/alpha\\n/etc/alpha/rules\\n/etc/shared/alpha.conf\\n' > /fake/state/files-alpha && "
                 "printf '/etc/config/alpha-lib\\n' > /fake/state/files-alpha-lib && "
                 "printf '/etc/config/beta\\n/etc/beta/rules\\n' > /fake/state/files-beta && "
                 "printf '/etc/config/other\\n/etc/shared/other.conf\\n' > /fake/state/files-other && "
@@ -803,8 +809,10 @@ class Switch(Container):
         self.beta = self.package('beta', packages=BETA, filename='beta-1.0-1.fusion-ext.zip')
         r = self.ext('install', '/pkgs/' + self.alpha.name)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        # the user's configuration: edited, added to, and set aside by an earlier full update
+        # the user's configuration: edited, added to, and set aside by an earlier full update; alpha-made as Alpha made
+        # it and the user edited it, net as the system generated it
         self.sh("echo 'user alpha' > /etc/config/alpha && echo 'user rules' > /etc/alpha/rules && "
+                "echo 'user made' > /etc/config/alpha-made && echo 'generated' > /etc/config/net && "
                 "echo 'user data' > /etc/alpha/subscription && mkdir -p %s /etc/mu300/user-packages && "
                 "echo 'set aside' > %s/alpha && echo 'extra' > %s/alpha-extra && echo 'unrelated' > %s/unrelated && "
                 "printf 'alpha-lib etc/config/alpha-extra\\nother etc/config/unrelated\\n' > /etc/mu300/user-packages/files"
@@ -816,8 +824,8 @@ class Switch(Container):
         return self.sh('[ -e %s ] || [ -L %s ]' % (path, path), check=False).returncode == 0
 
     def alpha_configuration(self):
-        files = ['/etc/config/alpha', '/etc/config/alpha-lib', '/etc/alpha/rules', '/etc/alpha/subscription',
-                 ORPH + '/alpha', ORPH + '/alpha-extra']
+        files = ['/etc/config/alpha', '/etc/config/alpha-lib', '/etc/config/alpha-made', '/etc/alpha/rules',
+                 '/etc/alpha/subscription', ORPH + '/alpha', ORPH + '/alpha-extra']
         return {f: self.read(f) for f in files}
 
     def assertAlpha(self):
@@ -844,10 +852,12 @@ class Switch(Container):
         r = self.ext('check', '--switch', '/pkgs/' + self.beta.name)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn('Switch / 切换: Alpha 1.0-1 -> Beta 1.0-1\n', r.stdout)
-        # the configuration it would delete: /etc/config files, its own directory and what an update set aside; not
-        # /etc/shared (another package has a file there) and not the configuration of other packages
+        # the configuration it would delete: /etc/config files (shipped or declared), its own directory and what an
+        # update set aside; not /etc/shared (another package has a file there) and not the configuration other
+        # packages ship or declare (other, net)
         self.assertIn('Alpha is removed and its configuration deleted / 将卸载 Alpha 并删除它的配置: /etc/config/alpha '
-                      '%s/alpha %s/alpha-extra /etc/config/alpha-lib /etc/alpha\n' % (ORPH, ORPH), r.stdout)
+                      '%s/alpha %s/alpha-extra /etc/config/alpha-lib /etc/config/alpha-made /etc/alpha\n' % (ORPH, ORPH),
+                      r.stdout)
         self.assertEqual([c[c.index('del') - 1:c.index('del') + 1] if 'del' in c else c[c.index('add') - 1:c.index('add') + 1]
                           for c in self.calls()[-2:]], [['--simulate', 'del'], ['--simulate', 'add']])
         self.assertAlpha()
@@ -864,8 +874,9 @@ class Switch(Container):
         self.assertEqual(self.sh('ls -A %s' % KEPT).stdout.split(), ['beta.fusion-ext.zip'])
         self.assertEqual(self.kept('beta'), hashlib.sha256(self.beta.read_bytes()).hexdigest())
         # Alpha's configuration is gone (alpha-lib's default came back with Beta), the rest stays
-        for gone in ('/etc/config/alpha', '/etc/alpha', ORPH + '/alpha', ORPH + '/alpha-extra'):
+        for gone in ('/etc/config/alpha', '/etc/config/alpha-made', '/etc/alpha', ORPH + '/alpha', ORPH + '/alpha-extra'):
             self.assertFalse(self.exists(gone), gone)
+        self.assertEqual(self.read('/etc/config/net'), 'generated\n')
         self.assertEqual(self.read('/etc/config/alpha-lib'), 'alpha-lib 2.1-r3 default\n')
         self.assertEqual(self.read('/etc/config/beta'), 'beta 1.0-r1 default\n')
         self.assertEqual(self.read('/etc/config/other'), 'other 1.0-r1 default\n')

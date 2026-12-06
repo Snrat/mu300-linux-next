@@ -14,8 +14,8 @@
 //
 // Only one extension of a mutually exclusive group (manifest "group") is installed at a time. --switch replaces
 // the installed one of the new package's group: it is removed and its configuration deleted (the /etc/config files
-// of its packages, the /etc directories only its packages own, their settings in /etc/mu300/orphaned-config), then
-// the new one is installed. That configuration is saved in /etc/mu300/extensions/.switch until the new extension
+// its packages ship or declare as conffiles, the /etc directories only its packages own, their settings in
+// /etc/mu300/orphaned-config), then the new one is installed. That configuration is saved in /etc/mu300/extensions/.switch until the new extension
 // is installed; a failure, or a switch cut short (/etc/mu300/extensions/.switch.json), installs the old one again
 // from its kept package and puts its configuration back.
 //
@@ -1102,8 +1102,12 @@ function simulate_removal(label, targets) {
 // The configuration a switch deletes with the packages `names`, read from the package database before they go: their
 // /etc/config files (and apk's set-aside defaults of them), the /etc directories and files no other installed package
 // has anything in, and their settings a full update set aside in /etc/mu300/orphaned-config. The paths that exist.
+// Their /etc/config files are the ones they ship and the ones their conffiles list declares
+// (lib/apk/packages/<name>.conffiles, shipped by each package): a package may make a declared file itself, as
+// PassWall2's uci-defaults copies /etc/config/passwall2 from its default. A declared file another installed package
+// ships or declares too (base-files declares the generated /etc/config/network) stays.
 function configuration(names) {
-	let mine = {}, own = {}, others = {}, configs = {}, name = null, dir = null;
+	let mine = {}, own = {}, others = {}, configs = {}, lists = {}, claimed = {}, name = null, dir = null;
 	for (let n in names)
 		mine[n] = true;
 	for (let line in split(installed_db(), '\n')) {
@@ -1114,11 +1118,16 @@ function configuration(names) {
 			name = value;
 		else if (tag == 'F:')
 			dir = value;
+		else if (tag == 'R:' && name != null && dir == 'lib/apk/packages' && value == name + '.conffiles')
+			lists[name] = '/' + dir + '/' + value;
 		else if (tag == 'R:' && name != null && dir != null && (dir == 'etc' || starts(dir, 'etc/'))) {
 			let parts = split(dir + '/' + value, '/');
 			let top = parts[0] + '/' + parts[1];
-			if (!mine[name])
+			if (!mine[name]) {
 				others[top] = true;
+				if (dir == 'etc/config')
+					claimed[value] = true;
+			}
 			else {
 				own[top] = true;
 				if (dir == 'etc/config')
@@ -1126,6 +1135,20 @@ function configuration(names) {
 			}
 		}
 	}
+	let declared = {};
+	for (let n in sort(keys(lists)))
+		for (let entry in split(fs.readfile(lists[n]) ?? '', '\n')) {
+			let m = match(trim(entry), /^\/etc\/config\/([^\/]+)$/);
+			if (!m)
+				continue;
+			if (mine[n])
+				declared[m[1]] = true;
+			else
+				claimed[m[1]] = true;
+		}
+	for (let c in keys(declared))
+		if (!claimed[c])
+			configs[c] = true;
 	// the user-package record of a full update names the configuration it set aside, by package
 	for (let line in split(fs.readfile(USER_PACKAGE_FILES) ?? '', '\n')) {
 		let m = match(line, /^([^ ]+) etc\/config\/([^\/ ]+)$/);

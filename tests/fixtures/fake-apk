@@ -7,6 +7,8 @@
 # entry to that file ("name><Q1fake<version>"), as apk pins it to the package's hash.
 # $FAKE_APK/files-<name> lists files under /etc the package ships: the database records them (F:/R:), and a file
 # that already exists is kept, with the package's default written next to it as <file>.apk-new, as apk does.
+# $FAKE_APK/conffiles-<name> is the package's conffiles list: it is shipped as /lib/apk/packages/<name>.conffiles
+# (recorded in the database, deleted again by del), as OpenWrt's packages ship theirs.
 # $FAKE_APK/mode picks a failure:
 #   sim-error      the simulation cannot resolve        add-fail    the real add installs one package, then fails
 #   script-fail    the real add installs all, then fails del-fail    the real del changes nothing and fails
@@ -43,9 +45,14 @@ block() {
 	if [ -f "$S/files-$1" ]; then
 		while read -r f; do printf 'F:%s\nR:%s\n' "$(dirname "${f#/}")" "$(basename "$f")"; done < "$S/files-$1"
 	fi
+	[ -f "$S/conffiles-$1" ] && printf 'F:lib/apk/packages\nR:%s.conffiles\n' "$1"
 	printf '\n'
 }
 place_files() {
+	if [ -f "$S/conffiles-$1" ]; then
+		mkdir -p /lib/apk/packages
+		cp "$S/conffiles-$1" "/lib/apk/packages/$1.conffiles"
+	fi
 	[ -f "$S/files-$1" ] || return 0
 	while read -r f; do
 		mkdir -p "$(dirname "$f")"
@@ -78,6 +85,8 @@ change() {
 uninstall() {
 	drop "$1"
 	unworld "$1"
+	[ -f "$S/conffiles-$1" ] && rm -f "/lib/apk/packages/$1.conffiles"
+	return 0
 }
 : > "$S/plan"
 case $cmd in
