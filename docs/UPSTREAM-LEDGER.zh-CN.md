@@ -197,7 +197,7 @@
 
 | 仓库 | 类型 | 引用 | 标题 | 本仓库 | 阶段 | 理由 |
 | --- | --- | --- | --- | --- | --- | --- |
-| dikeckaan/mu300-linux | 提交 | [29b4c81a64](https://github.com/dikeckaan/mu300-linux/commit/29b4c81a6461470054977b6f3361673d12c2e9e9) | Disable the U30 Air firmware SAE offload in every layer: WPA2-PSK only (FINDINGS 80, 163) | — | — | 用户要求在找到可信的密钥通道之前不改认证策略，保留我们的 WPA3 实现；上游关于 PMK 来源的疑问未证实（PR #237、#257 已关闭） |
+| dikeckaan/mu300-linux | 提交 | [29b4c81a64](https://github.com/dikeckaan/mu300-linux/commit/29b4c81a6461470054977b6f3361673d12c2e9e9) | Disable the U30 Air firmware SAE offload in every layer: WPA2-PSK only (FINDINGS 80, 163) | — | — | 用户 2026-12-06 决定保留 WPA3（“原厂就是这样，我们保留就好了”）：原厂展锐 Android 的 hostapd 用同一条固件密钥交接，我们的实现由它移植并多了唯一记录、长度、SAE+PMF 检查；上游关于 PMK 来源的疑问未证实也未排除（PR #237、#257 已关闭），默认仍是 WPA2-PSK。此前 10-18 已决定在找到可信的密钥通道之前不改认证策略 |
 | dikeckaan/mu300-linux | 提交 | [3429264f36](https://github.com/dikeckaan/mu300-linux/commit/3429264f36381b7910c9653e719cbfdde3139dd9) | Online shrink on a board: 64-bit byte offsets in Android's sh, a settled device after the restart, gib for a resume | `installer/engine/internal/service/online.go` | G5 | 我们的偏移在电脑上算，不受 mksh 32 位运算影响；重启后“连续 6 次检查才算稳定”这一点在 G5 实机上观察，有掉线再对齐 |
 | dikeckaan/mu300-linux | 提交 | [3435100dc3](https://github.com/dikeckaan/mu300-linux/commit/3435100dc3e457d471c6450666285f404efd710c) | sprd_wlan_combo: WoWLAN "any" by default, so a system sleep leaves the interfaces open | — | — | 连同上游的休眠和功耗策略系列，需要单独做端到端的系统休眠评估后再定 |
 | dikeckaan/mu300-linux | 提交 | [4c47e53eec](https://github.com/dikeckaan/mu300-linux/commit/4c47e53eecc2b8501bf1b695bb4597250df5d17f) | mu300_thermal: a trend step_wise can throttle by; thermal-guard backstop; stress stops at 95 C (FINDINGS 166) | — | — | 新的温控数值策略，没有各板原厂对照证据，按硬件修复原则暂不采用 |
