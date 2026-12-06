@@ -43,6 +43,10 @@ EXEMPT = {
     'platforms/ums9632/devices/u30pro/overlay/usr/libexec/u30pro-charge-mode': 'a sysfs flag',
     'platforms/ums9632/devices/f50pro/overlay/usr/share/ucode/mu300/f50pro-led.uc':
         'the configured brightness, converted with int() before use',
+    # The conformance bundle carries it (desktop/boot/), so any byte of it changes every model package hash the
+    # frozen layer 1 holds: it stays as recorded for R3 (G5); whole() can follow with a rehash.py re-record.
+    'desktop/boot/mu300-gpt': 'partition names and sizes from the installer\'s own scripts (install-part.sh, '
+                              'part-prepare.sh), never from a user, the network or the modem',
 }
 ANCHORED = re.compile(r'^/\^(?:\\.|\[(?:\\.|[^\]])*\]|[^/\\\n])*\$/[a-z]*$')
 BS = '\\'
@@ -141,7 +145,7 @@ class WholeMatch(unittest.TestCase):
                 loose[name] = lines
         self.assertEqual(loose, {}, 'anchored match() outside the reviewed exemptions: use whole(), or add the '
                          'file to EXEMPT with the reason a line-wise match cannot let a value through')
-        self.assertGreaterEqual(len(helpers), 35)
+        self.assertGreaterEqual(len(helpers), 34)  # 35 converted, mu300-gpt kept as recorded for R3 (EXEMPT)
 
     def test_exemptions_are_current(self):
         for name, why in EXEMPT.items():
