@@ -268,3 +268,8 @@ PassWall2 36/36、htop 装回；系统文件 2544/2585，“其他”类同样 4
   B25 镜像里 22 个软件包带清单，`block-mount` 声明而不自带 `/etc/config/fstab`，是同一种情况。测试：假 apk 随软件包装上清单；换装删除声明的
   `alpha-made`，留下另一个包也声明的 `net` 和另一个包自带的 `other`；安装失败时声明的文件随旧扩展一起放回。设备上 PassWall2 清单的实际内容
   在下一轮核对。
+
+验证：Windows 上引擎全部包的 go vet 和 go test 通过；构建机上 `test_mu300_ext`、`test_fusion_extensions`、`test_fusion_update`、
+`test_update_kept_conffiles` 共 84 个通过（8 个跳过，与之前相同）；对照总包 `10bbe383…`（与问题 1 修复后相同，`mu300-ext` 不在对照总包里），
+156 个场景两层全部相同。第一次跑时构建机磁盘已满（可用 0），`test_fusion_update` 的 12 个用例因“空间不足”失败；维护者同意后删除了 83 个
+G3–G6 的旧对照工作目录（约 800G），重跑全部通过。
