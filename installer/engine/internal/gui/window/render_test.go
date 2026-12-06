@@ -87,12 +87,15 @@ func TestRenderScreens(t *testing.T) {
 	}
 	for _, lang := range []gui.Lang{gui.Chinese, gui.English} {
 		n := 0
-		// drawAt draws the page scrolled to its item FIRST
+		// drawAt draws the page scrolled to its item FIRST, to its last item for -1
 		drawAt := func(name string, m *gui.Model, first int) {
 			t.Helper()
 			n++
 			s := newScreen(t, m)
 			s.frame(nil)
+			if first < 0 {
+				first = len(s.u.pageItems()) - 1
+			}
 			s.u.page.Position.First = first
 			ops := s.frame(nil) // the editors exist from the first frame
 			w, err := headless.NewWindow(int(float32(s.size.X)*s.scale), int(float32(s.size.Y)*s.scale))
@@ -120,6 +123,7 @@ func TestRenderScreens(t *testing.T) {
 		m := demo(t, lang)
 		m.Banner = &gui.Banner{Kind: "success", Key: "devices.refreshed"}
 		draw("home", m)
+		drawAt("home-credits", m, -1)
 
 		m = demo(t, lang)
 		m.Screen, m.Mode, m.Method = gui.ScreenOptions, "install", "part"

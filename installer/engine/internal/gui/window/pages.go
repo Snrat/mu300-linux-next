@@ -124,7 +124,21 @@ func (u *window) homePage() []layout.Widget {
 			func(gtx C) D { return u.label(gtx, 15, l.T("home.quick"), colorText, font.SemiBold) },
 			func(gtx C) D { return grid(gtx, cols, 12, tiles...) })
 	})
-	return items
+	return append(items, u.creditsCard)
+}
+
+// creditsCard names the author of the installer this one comes from and the projects it builds on.
+func (u *window) creditsCard(gtx C) D {
+	l := u.m.Lang
+	rows := []layout.Widget{func(gtx C) D { return u.body(gtx, l.T("credits.author", gui.InstallerAuthor)) }}
+	for _, c := range gui.Credits {
+		rows = append(rows, func(gtx C) D {
+			return column(gtx, 2,
+				func(gtx C) D { return u.label(gtx, 14, c.Name, colorText, font.SemiBold) },
+				func(gtx C) D { return u.caption(gtx, l.T("credits.authors", c.Authors)+" · "+c.URL, colorMuted) })
+		})
+	}
+	return u.card(gtx, "info", l.T("credits.title"), nil, func(gtx C) D { return column(gtx, 10, rows...) })
 }
 
 // tile is a purpose of the overview: its icon, name and description; a click opens its section.

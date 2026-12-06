@@ -477,6 +477,9 @@ var zh = map[string]string{
 	"done.password.title": "无线密码只显示这一次，请记下",
 	"home.quick":          "快速开始",
 	"home.status":         "安装包与设备",
+	"credits.title":       "致谢",
+	"credits.author":      "安装器作者：%s",
+	"credits.authors":     "作者：%s",
 }
 
 var en = map[string]string{
@@ -907,4 +910,7 @@ var en = map[string]string{
 	"done.password.title": "The Wi-Fi password is shown only this once — note it",
 	"home.quick":          "Get started",
 	"home.status":         "Package and devices",
+	"credits.title":       "Credits",
+	"credits.author":      "Installer author: %s",
+	"credits.authors":     "Authors: %s",
 }
