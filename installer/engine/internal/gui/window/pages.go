@@ -186,7 +186,7 @@ func (u *window) packageCard(gtx C) D {
 			blocks = append(blocks, func(gtx C) D { return u.body(gtx, l.T("package.version", info.Version)) })
 		}
 		if len(info.Products) > 0 {
-			blocks = append(blocks, func(gtx C) D { return u.body(gtx, l.T("package.products", strings.Join(info.Products, ", "))) })
+			blocks = append(blocks, func(gtx C) D { return u.body(gtx, l.T("package.products", l.BundleModels(info.Products))) })
 		}
 		switch {
 		case info.Err != "":
@@ -375,8 +375,13 @@ func (u *window) optionsPage() []layout.Widget {
 
 func (u *window) packageLine(gtx C, profile, version, signer string) D {
 	l := u.m.Lang
+	// the device's own model once it is known, else every model the package installs on
+	name := l.ProductModels(profile)
+	if model := l.DeviceModel(u.m.Device); model != "" {
+		name = model
+	}
 	return column(gtx, 6,
-		func(gtx C) D { return u.body(gtx, l.T("package.selected", profile, version)) },
+		func(gtx C) D { return u.body(gtx, l.T("package.selected", name, version)) },
 		func(gtx C) D {
 			if signer != "" {
 				return u.signed(gtx, signer)
@@ -519,7 +524,7 @@ func (u *window) planPage() []layout.Widget {
 	}
 	device := s.Device.Model + " · " + s.Device.Serial
 	if m.Device != nil {
-		device = l.T("plan.device", m.Device.Model, m.Device.Profile, m.Device.Slot)
+		device = l.T("plan.device", l.DeviceModel(m.Device), m.Device.Model, m.Device.Slot)
 	}
 	version := s.Package.ReleaseVersion
 	if version == "" {
@@ -1047,7 +1052,7 @@ func (u *window) entry(gtx C, e gui.RecordEntry) D {
 	}
 	model := r.Device.Model
 	if model == "" {
-		model = r.Package.Profile
+		model = l.ProductModels(r.Package.Profile)
 	}
 	id := r.ID
 	badge := func(gtx C) D { return u.label(gtx, 13, state, colorAccent, font.SemiBold) }
@@ -1059,7 +1064,7 @@ func (u *window) entry(gtx C, e gui.RecordEntry) D {
 			},
 			func(gtx C) D { return u.caption(gtx, l.T("records.files", gui.ByteSize(e.Bytes), e.Files), colorMuted) },
 			func(gtx C) D {
-				return u.caption(gtx, l.T("records.details", r.ID, r.Device.Serial, strings.ToUpper(r.Package.Adapter)+" · "+r.Package.Profile,
+				return u.caption(gtx, l.T("records.details", r.ID, r.Device.Serial, l.ProductModels(r.Package.Profile),
 					r.Package.Kernel), colorMuted)
 			},
 			func(gtx C) D {

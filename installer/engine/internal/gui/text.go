@@ -293,7 +293,7 @@ func ByteSize(n int64) string {
 func (m *Model) RecordLine(r *Snapshot) string {
 	model := r.Device.Model
 	if model == "" {
-		model = r.Package.Profile
+		model = m.Lang.ProductModels(r.Package.Profile)
 	}
 	return m.Lang.T("record.line", model, m.methodLabel(r.Choices.Method),
 		m.stageLabel(r.Stage, r.Choices.Method)+" · "+m.statusLabel(r.Status))

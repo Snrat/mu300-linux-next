@@ -48,7 +48,7 @@ func (m *Model) defaultExportPath(id string) string {
 	}
 	name := e.Record.Device.Model
 	if name == "" {
-		name = e.Record.Package.Profile
+		name = m.Lang.ProductModels(e.Record.Package.Profile)
 	}
 	name = strings.Map(func(r rune) rune {
 		if r < 0x20 || strings.ContainsRune(`<>:"/\|?*`, r) {
