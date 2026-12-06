@@ -113,8 +113,8 @@ PassWall2 和一处配置、htop、标记文件、数据卡 SIM2。每次升级�
 | 3 | 回退到 R2 | 命令行 `fusion-install`（SSH） |
 | 4 | 设备网页在线升级 R2 → B25：电脑上用本地 HTTP 服务放设备升级包和签名索引，升级完恢复默认地址 | 设备网页 |
 | 5 | 再回退到 R2，然后命令行升级到 B25 | 命令行（SSH） |
-| 6 | 扩展换装：PassWall2 → OpenClash（网页扩展页，在线索引），OpenClash → PassWall2（图形界面，离线合集）；旧插件和它的配置删除 | 设备网页、图形界面 |
-| 7 | 保留数据重装 B25：只清空 OpenWrt 分区，从 Android 经 USB ADB；在写 OpenWrt 分区数据的阶段断开一次 USB（不在写启动分区时断开），重新连上后续装 | 图形界面 |
+| 6 | 扩展换装：PassWall2 → OpenClash（网页扩展页，在线索引），OpenClash → PassWall2（网页扩展页上传离线合集；图形界面在已装系统上没有换装入口）；旧插件和它的配置删除 | 设备网页 |
+| 7 | 保留数据重装 B25：只清空 OpenWrt 分区，从 Android 经 USB ADB，安装时导入离线扩展合集；在写 OpenWrt 分区数据的阶段断开一次 USB（不在写启动分区时断开），重新连上后续装 | 图形界面 |
 | 8 | 无线 ADB：只读检查、计划；Linux 版在 WSL 里经无线 ADB 和 SSH 只读检查 | 命令行（Windows、Linux） |
 | 9 | 卸载 B25 再全新安装（先看计划；任何会清空 Android 数据或有变砖风险的选项都先停下来问） | 命令行 |
 
@@ -223,3 +223,30 @@ PassWall2 36/36、htop 装回；系统文件 2544/2585，“其他”类同样 4
    密码、OpenWrt 地址、无线 ADB 地址、确认词（yes、ERASE、MIGRATE）、分区大小、热点密码、APN 这些框都会用当前输入法，
    中文输入法下可能打出全角或中文而被拒绝。建议：Windows 上焦点进入这些框时关闭输入法（浏览器对密码框也这样做），
    所有系统上把全角字母数字转成半角、其余非 ASCII 字符提示；热点名称允许中文，保留输入法。
+
+**第 6 步：扩展换装**（18:14–21:37，设备网页，维护者登录后由内置浏览器操作）：
+
+| 项 | 结果 |
+|---|---|
+| PassWall2 → OpenClash（在线索引） | 电脑上 18080 放签名的扩展索引、签名和两个扩展包；“扩展索引地址”改成本地索引并保存，“检查扩展”验签通过；点 OpenClash 的“切换”，确认框写明卸载 PassWall2、删除它的配置、不保留备份，约 30 秒完成。OpenClash 0.48.002-1 29/29 个软件包，服务已启用，`/etc/config/openclash` 归 `luci-app-openclash`；PassWall2 的软件包（含 xray-core、sing-box）和 `/usr/share/passwall2` 删除，记录的删除配置是 `/etc/config/passwall2_server`、`/etc/config/sing-box`、`/etc/sing-box` |
+| OpenClash → PassWall2（上传离线合集） | 图形界面只在安装时导入扩展合集，所以这一程改在扩展页上传，图形界面导入合集放到第 7 步。上传、校验和安装走页面原来的代码（`cgi-upload`、`inspect_upload`、`install_upload`），只有选文件这一下由测试代办（见下）。第一次点上传时 LuCI 登录会话已过期，重新登录后上传 67 MB，校验列出合集里的两个扩展（OpenClash“已安装此版本”，PassWall2 可切换），确认框是上传版的说明，约 20 秒完成。PassWall2 26.11.23-3 36/36，保留的副本换成 PassWall2 的；OpenClash 的软件包、`/etc/config/openclash`、`/etc/openclash`、`/usr/share/openclash` 都删除，`/etc/rc.d` 只剩 PassWall2 的服务；上传的文件装完后删除 |
+| 收尾 | “恢复默认”后设备上的 `fusion_update.main.extensions_source` 已删除；电脑上的服务关闭 |
+
+选文件的代办：内置浏览器不能操作系统的文件选择框，也不允许访问电脑的地址（192.168.77.200 被拒）。于是让设备从电脑的本地服务取合集放到内存
+（`/tmp`，SHA-256 `218e331c…` 与签名的合集相同），临时链接到网页根目录；页面同源读出后放进“选择文件”框。用完链接和副本都已删除。
+
+发现的问题：
+
+5. **换装没有删除 PassWall2 的主配置**（确认的缺陷，G8 的换装）：`/etc/config/passwall2` 不归任何软件包（`apk info -W` 找不到属主），
+   是 PassWall2 安装时由它的 uci-defaults 从 `/usr/share/passwall2/0_default_config` 复制出来的；`mu300-ext` 换装时只按软件包数据库的归属
+   和自装软件包记录找要删的配置，所以漏了它。PassWall2 → OpenClash 后它还在（6350 字节，12-02，`remote_dns` 9.9.9.9）；
+   换回 PassWall2 后它原样被用上（前后 SHA-256 都是 `59d79add…`，而软件包自带的默认配置是 `remote_dns` 1.1.1.1）。
+   确认框说“删除它的配置……不保留备份”，实际旧设置在下次装回时回来。修法待定：安装扩展时记下 `/etc/config` 里新出现、
+   不归任何软件包的文件（安装脚本生成的配置），写进扩展记录，换装时一起删除；卸载仍按“修改过的配置文件会保留”。
+
+观察：
+- 扩展页的状态行在中文页面里显示英文（`upload-extension.fusion-ext.zip is checked`、`passwall2 26.11.23-3 is installed; openclash was removed
+  and its configuration deleted`），与更新页的 “up to date” 同类。
+- 打开扩展页时也先用默认地址（GitHub）检查一次，与第 4 步更新页的现象相同。
+- 点“恢复默认”（重复点了一次）后设备上的设置已删除，但输入框仍显示本地地址，也没看到“扩展索引地址已保存”的提示；刷新页面后显示默认地址。
+  页面代码在保存成功后会提示并重新取状态；排查时内置浏览器的脚本工具自身也超时，原因没有查清，不算确认的缺陷，下一轮换一个浏览器复核。
