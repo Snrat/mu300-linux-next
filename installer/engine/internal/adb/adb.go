@@ -47,9 +47,10 @@ type Client struct {
 	Log func(string)
 }
 
-// Find is the adb a package root implies (transport.Adb.__init__): its own tools, then PATH.
+// Find is the adb a package root implies (transport.Adb.__init__): its own tools, then PATH. A Fusion bundle
+// carries one for each computer (tools/fusion-host-set.py): tools/adb.exe, tools/macos/adb, tools/linux/adb.
 func Find(packageRoot string) (string, error) {
-	names := []string{"tools/adb", "platform-tools/adb"}
+	names := []string{"tools/linux/adb", "tools/adb", "platform-tools/adb"}
 	switch runtime.GOOS {
 	case "windows":
 		names = []string{"tools/adb.exe", "platform-tools/adb.exe"}

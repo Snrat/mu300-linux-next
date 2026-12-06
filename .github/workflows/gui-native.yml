@@ -1,10 +1,12 @@
-name: Native graphical installer
+name: Native installer programs
 
-# Fusion-Installer, the Gio graphical installer (installer/engine/cmd/fusion-installer), for the platforms the
-# Windows build host cannot make: macOS (amd64 and arm64) and Linux x86_64 need cgo. Windows is built in
-# WSL without cgo; the Windows job here only checks the same source on a real Windows runner. Every job runs
-# the GUI's unit tests (a fake device and service, never an adb) and uploads the program with its SHA-256;
-# the packaging step downloads the artifacts and checks the hashes before it bundles them.
+# The host programs of a Fusion bundle that need cgo (tools/fusion-host-set.py): Fusion-Installer, the Gio
+# graphical installer (installer/engine/cmd/fusion-installer), and fusion-install, the command line, for
+# Linux x86_64 and for macOS as universal programs (Apple Silicon and Intel). The Windows programs are built
+# in WSL without cgo; the Windows job here checks the same source on a real Windows runner. Every job runs the
+# GUI's unit tests (a fake device and service, never an adb). Each artifact holds the programs, their
+# SHA256SUMS and source.json (the commit and its installer/engine tree): fetch-ci downloads the artifacts of
+# the installer/engine tree being released and build checks both before the programs enter a host set.
 on:
   workflow_dispatch:
   push:
@@ -41,15 +43,16 @@ jobs:
       - name: Draw the screens offscreen (skipped where the runner has no GPU renderer)
         run: FUSION_GUI_RENDER="$PWD/screens" go test -count=1 -run TestRenderScreens -v ./internal/gui/window/
       - name: Build
-        env:
-          CGO_ENABLED: '1'
         run: |
           mkdir -p dist
-          go build -trimpath -o dist/Fusion-Installer ./cmd/fusion-installer
-          cd dist && sha256sum Fusion-Installer > SHA256SUMS && cat SHA256SUMS
+          CGO_ENABLED=1 go build -trimpath -o dist/Fusion-Installer-linux ./cmd/fusion-installer
+          CGO_ENABLED=0 go build -trimpath -o dist/fusion-install-linux ./cmd/fusion-install
+          printf '{"commit": "%s", "engine_tree": "%s", "go": "%s"}\n' \
+            "$GITHUB_SHA" "$(git rev-parse HEAD:installer/engine)" "$(go env GOVERSION)" > dist/source.json
+          cd dist && sha256sum Fusion-Installer-linux fusion-install-linux > SHA256SUMS && cat SHA256SUMS source.json
       - uses: actions/upload-artifact@v4
         with:
-          name: fusion-installer-linux-amd64
+          name: fusion-installer-linux
           path: installer/engine/dist/
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
@@ -60,44 +63,49 @@ jobs:
 
   macos:
     runs-on: macos-latest
-    strategy:
-      matrix:
-        arch: [arm64, amd64]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: installer/engine/go.mod
           cache-dependency-path: installer/engine/go.sum
-      - name: Vet
+      - name: Vet (both architectures)
         env:
-          GOARCH: ${{ matrix.arch }}
           CGO_ENABLED: '1'
-        run: go vet ./internal/gui/... ./cmd/fusion-installer/
+        run: |
+          GOARCH=arm64 go vet ./internal/gui/... ./cmd/fusion-installer/
+          GOARCH=amd64 go vet ./internal/gui/... ./cmd/fusion-installer/
       - name: GUI tests (the runner's own architecture)
-        if: matrix.arch == 'arm64'
         run: go test -count=1 ./internal/gui/...
       - name: Draw the screens offscreen
-        if: matrix.arch == 'arm64'
         run: FUSION_GUI_RENDER="$PWD/screens" go test -count=1 -run TestRenderScreens -v ./internal/gui/window/
       - uses: actions/upload-artifact@v4
-        if: matrix.arch == 'arm64'
         with:
           name: fusion-installer-screens-macos
           path: installer/engine/screens/
           if-no-files-found: ignore
-      - name: Build
-        env:
-          GOARCH: ${{ matrix.arch }}
-          CGO_ENABLED: '1'
+      - name: Build universal programs
         run: |
-          mkdir -p dist
-          go build -trimpath -o dist/Fusion-Installer ./cmd/fusion-installer
-          file dist/Fusion-Installer
-          cd dist && shasum -a 256 Fusion-Installer > SHA256SUMS && cat SHA256SUMS
+          mkdir -p build dist
+          for arch in arm64 amd64; do
+            GOARCH=$arch CGO_ENABLED=1 go build -trimpath -o build/Fusion-Installer-$arch ./cmd/fusion-installer
+            GOARCH=$arch CGO_ENABLED=0 go build -trimpath -o build/fusion-install-$arch ./cmd/fusion-install
+          done
+          lipo -create -output dist/Fusion-Installer-macos build/Fusion-Installer-arm64 build/Fusion-Installer-amd64
+          lipo -create -output dist/fusion-install-macos build/fusion-install-arm64 build/fusion-install-amd64
+          for program in dist/Fusion-Installer-macos dist/fusion-install-macos; do
+            for arch in arm64 x86_64; do lipo -archs "$program" | tr ' ' '\n' | grep -qx "$arch"; done
+            # an ad hoc signature for both architectures (Apple Silicon runs only signed code)
+            codesign --force --sign - "$program"
+            codesign --verify --strict "$program"
+            file "$program"
+          done
+          printf '{"commit": "%s", "engine_tree": "%s", "go": "%s"}\n' \
+            "$GITHUB_SHA" "$(git rev-parse HEAD:installer/engine)" "$(go env GOVERSION)" > dist/source.json
+          cd dist && shasum -a 256 Fusion-Installer-macos fusion-install-macos > SHA256SUMS && cat SHA256SUMS source.json
       - uses: actions/upload-artifact@v4
         with:
-          name: fusion-installer-macos-${{ matrix.arch }}
+          name: fusion-installer-macos
           path: installer/engine/dist/
           if-no-files-found: error
 

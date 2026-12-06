@@ -154,6 +154,23 @@ func defaultBundle() string {
 	return filepath.Dir(exe)
 }
 
+// bundledADB is the adb ROOT carries for this computer (tools/), or "" when it has none and the one on PATH
+// is found again for every command.
+func bundledADB(root string) string {
+	exe, err := adb.Find(root)
+	if err != nil {
+		return ""
+	}
+	if rel, err := filepath.Rel(root, exe); err != nil || filepath.IsAbs(rel) || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return ""
+	}
+	abs, err := filepath.Abs(exe)
+	if err != nil {
+		return ""
+	}
+	return abs
+}
+
 type extensions []string
 
 func (e *extensions) String() string     { return strings.Join(*e, ",") }
@@ -424,6 +441,10 @@ func dispatch(mode string, s session, o options) int {
 			fmt.Fprintln(s.stderr, "fusion-install: ADB executable not found: "+o.adb)
 			return out.done("usage", exitUsage, "ADB executable not found: "+o.adb, nil)
 		}
+		svc.Adb = exe
+	} else if exe := bundledADB(svc.PackageRoot); exe != "" {
+		// a bundle's product is composed into the state folder, which has no adb: keep the bundle's own, as
+		// the graphical installer does
 		svc.Adb = exe
 	}
 	var code int
