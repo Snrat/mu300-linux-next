@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Combine verified model releases and the host programs into one downloadable Fusion ZIP (bundle format 2).
+"""Combine verified model releases and the host programs into the downloadable Fusion ZIPs (bundle format 2).
 
 Every file of the three installers is stored once under components/<sha256>
 (installer/backend/fusion_components.py describes the format). Each root filesystem
@@ -10,11 +10,18 @@ identical members). The two records that hold the archive's hash
 (payload/payload.sha256 and desktop/manifest.json) are updated to the new archive,
 and every product is recomposed from the written bundle and verified again.
 
-The bundle's top level holds the host programs (G4): the Go installers for Windows, macOS and Linux and a
-pinned ADB for each, from a host set of this checkout's installer/engine (tools/fusion-host-set.py). The
-signed catalog lists every one of them with its SHA-256 (host). The model releases carry no host program.
-The conformance harness writes its reference bundle with the same core (write_bundle) and the Python entry
-the reference runs (installer/conformance/make_bundle.py).
+A release is four bundles of the same firmware (G4, the user's choice of 2026-12-06): one for each computer,
+with its Go installers and pinned ADB from a host set of this checkout's installer/engine
+(tools/fusion-host-set.py) at the top level, and the device update, with no host program, which the release
+index names because a device's online update downloads it whole:
+
+    MU300-<version>-windows-x64.zip    MU300-<version>-macos-arm64.zip    MU300-<version>-linux-x64.zip
+    MU300-<version>-device-update.zip
+
+Each catalog says which one it is (installer_set: windows, macos, linux or device; the release index copies it,
+and the devices' updaters require the field) and lists the host files with their SHA-256 (host); each is signed
+on its own. The model releases carry no host program. The conformance harness writes its reference bundle with
+the same core (write_bundle) and the Python entry the reference runs (installer/conformance/make_bundle.py).
 """
 import argparse
 import hashlib
@@ -58,22 +65,36 @@ PLATFORM_OF = {'mu300': 'ums9620', 'u30pro': 'ums9632', 'f50pro': 'ums9632'}
 GZIP_HEADER = bytes.fromhex('1f8b08000000000000ff')  # deflate, no name, no time, unknown OS
 TAR_END = bytes(1024)
 TARGETS = tuple(API['PROFILES'])
-# a product carries its release description and no host program: the bundle has them once (G4)
+# a product carries its release description and no host program: the bundles have them (G4)
 RELEASE_ENTRIES = {'desktop/release.json'}
-HOST_FILES = ('OpenWrt-Installer.exe', 'OpenWrt-Installer-macOS.command', *HOST['files']())
+HOST_FILES = ('OpenWrt-Installer.exe', 'OpenWrt-Installer-macOS.command', *sorted(HOST['host_names']()))
 HOST_TREES = ('OpenWrt-Installer.app/', 'tools/backend/', 'tools/macos/', 'tools/linux/', 'OpenWrt-Diff-Studio',
               'tools/legacy/installer.exe')
 UPDATER_EXECUTABLE = ('fusion-update', 'mu300-update', 'fusion_update.py')
-GUIDE = """# MU300 Fusion 通用安装包
+SYSTEMS = tuple(HOST['SYSTEM_FILES'])
+# the four bundles of a release and their names
+EDITIONS = {'windows': 'windows-x64', 'macos': 'macos-arm64', 'linux': 'linux-x64', 'device': 'device-update'}
+# how each computer opens the installer, in Chinese and English
+OPEN = {
+    'windows': ('双击 Fusion-Installer.exe（图形界面）；命令行用 fusion-install.exe。',
+                'Open Fusion-Installer.exe (graphical); fusion-install.exe on the command line.'),
+    'macos': ('打开 Fusion-Installer；命令行用 fusion-install。只支持 Apple 芯片的 Mac。程序没有经过 Apple 公证，第一次打开时在访达里'
+              '按住 Control 点按它，选“打开”；或者在终端里对解压目录运行 xattr -dr com.apple.quarantine 目录。',
+              'Open Fusion-Installer; fusion-install on the command line. Only Macs with Apple silicon are supported. '
+              'The programs are not notarized by Apple: the first time, Control-click the program in Finder and choose '
+              'Open, or run xattr -dr com.apple.quarantine on the extracted folder.'),
+    'linux': ('运行 Fusion-Installer（图形界面，需要 X11 或 Wayland）；命令行用 fusion-install。当前用户要能访问 USB 设备'
+              '（Android 的 udev 规则，或用 sudo 运行）；WSL 里只能用无线 ADB。',
+              'Run Fusion-Installer (graphical, needs X11 or Wayland); fusion-install on the command line. Your user '
+              'needs access to the USB device (Android udev rules, or sudo); under WSL only wireless ADB works.'),
+}
+COMPUTER = {'windows': ('Windows x64', 'Windows x64'), 'macos': ('macOS（Apple 芯片）', 'macOS (Apple silicon)'),
+            'linux': ('Linux x86_64', 'Linux x86_64')}
+GUIDE = """# MU300 Fusion 安装包（{computer_zh}）
 
-先完整解压本 ZIP。用数据线连接设备，在设备上允许 USB 调试；也可以用无线 ADB。然后打开这台电脑对应的安装器：
+本包给 {computer_zh} 电脑用；其他电脑请下载对应的安装包，设备在线升级用的是 device-update 包。
 
-- Windows x64：双击 Fusion-Installer.exe（图形界面）。命令行用 fusion-install.exe。
-- macOS（Apple 芯片和 Intel）：Fusion-Installer-macos，命令行用 fusion-install-macos。程序没有经过 Apple 公证，
-  第一次打开时在访达里按住 Control 点按它，选“打开”；或者在终端里对解压目录运行
-  xattr -dr com.apple.quarantine 目录。
-- Linux x86_64：Fusion-Installer-linux，命令行用 fusion-install-linux。当前用户要能访问 USB 设备
-  （Android 的 udev 规则，或用 sudo 运行）；WSL 里只能用无线 ADB。
+先完整解压本 ZIP。用数据线连接设备，在设备上允许 USB 调试；也可以用无线 ADB。然后{open_zh}
 
 安装器自带 ADB（tools/），不需要另装 Python 或 platform-tools。它先读取设备型号，核对本包的签名和组件，
 再为这个机型准备安装文件。写入、备份和分区之前都会先显示计划，确认后才开始。记录和备份放在 fusion-state 目录，
@@ -87,15 +108,11 @@ GUIDE = """# MU300 Fusion 通用安装包
 
 ## English
 
-Extract the whole ZIP first. Connect the device by USB and allow USB debugging on it, or use wireless ADB. Then
-open the installer for this computer:
+This package is for {computer_en} computers; others have packages of their own, and a device's online update
+uses the device-update package.
 
-- Windows x64: Fusion-Installer.exe (graphical); fusion-install.exe on the command line.
-- macOS (Apple silicon and Intel): Fusion-Installer-macos; fusion-install-macos on the command line. The programs
-  are not notarized by Apple: the first time, Control-click the program in Finder and choose Open, or run
-  xattr -dr com.apple.quarantine on the extracted folder.
-- Linux x86_64: Fusion-Installer-linux; fusion-install-linux on the command line. Your user needs access to the
-  USB device (Android udev rules, or sudo); under WSL only wireless ADB works.
+Extract the whole ZIP first. Connect the device by USB and allow USB debugging on it, or use wireless ADB.
+{open_en}
 
 The installer brings its own ADB (tools/); Python and platform-tools are not needed. It reads the device model,
 checks this package's signature and components and prepares the files for that model. It shows the plan before
@@ -106,6 +123,25 @@ On a device that already runs Fusion, Update moves it to this package's release 
 default) and keeps the settings; Roll back returns to the release the device kept. fusion-install --help lists
 every command-line option.
 """
+DEVICE_GUIDE = """# MU300 Fusion 设备升级包
+
+本包没有电脑端安装器：它给已经装好 Fusion 的设备在线升级用（设备网页“系统更新”或设备上的 fusion-update），
+也可以在同一页面上传。在电脑上安装、卸载或经 SSH 升级，请下载对应系统的安装包（windows-x64、macos-arm64、linux-x64）。
+
+## English
+
+This package has no installer for a computer: a device that runs Fusion updates from it online (the device page
+System Update, or fusion-update on the device), or from an upload on the same page. To install, remove or update
+over SSH from a computer, download the package for that computer (windows-x64, macos-arm64, linux-x64).
+"""
+
+
+def guide(edition):
+    """START-HERE.md of EDITION."""
+    if edition == 'device':
+        return DEVICE_GUIDE
+    (computer_zh, computer_en), (open_zh, open_en) = COMPUTER[edition], OPEN[edition]
+    return GUIDE.format(computer_zh=computer_zh, computer_en=computer_en, open_zh=open_zh, open_en=open_en)
 
 
 def add_bytes(archive, name, data, executable=False):
@@ -290,18 +326,17 @@ def sign(catalog, key):
     return armored.encode('ascii')
 
 
+
 def check_product(path, names):
     """A model release carries its release description and no host program."""
     if not RELEASE_ENTRIES.issubset(names):
         raise ValueError(f'Release description missing in {path}')
     if names.intersection(HOST_FILES) or any(n.startswith(HOST_TREES) for n in names):
-        raise ValueError(f'The release {path} carries a host program; the bundle has them once')
+        raise ValueError(f'The release {path} carries a host program; the bundles have them')
 
 
-def write_bundle(inputs, destination, version, verify, *, top, catalog_extra, signing_key=None):
-    """Writes DESTINATION (and its .sha256) from the verified model releases INPUTS: the files TOP
-    ([(name, bytes, executable)]) first, the device updater, the catalog (CATALOG_EXTRA after the identity)
-    and its signature, then the components; every product is composed from the written bundle and checked."""
+def prepare(inputs, version, verify):
+    """The verified model releases INPUTS, layered once for every bundle written from them (write)."""
     if set(inputs) != set(TARGETS):
         raise ValueError('All three model profiles are required for a universal bundle')
     if not re.fullmatch(r'fusion-[A-Za-z0-9.-]+', version):
@@ -340,7 +375,15 @@ def write_bundle(inputs, destination, version, verify, *, top, catalog_extra, si
         records[target].update(files=listed, rootfs={'sha256': sha(releases[target][ROOTFS][0]),
                                                      'bytes': len(releases[target][ROOTFS][0]),
                                                      'parts': [sha(part) for part in parts[target]]})
-    rootfs_parts = {sha(part) for target in TARGETS for part in parts[target]}
+    return {'version': version, 'commit': commit, 'records': records, 'releases': releases, 'rootfs': rootfs,
+            'components': components, 'rootfs_parts': {sha(part) for target in TARGETS for part in parts[target]}}
+
+
+def write(prepared, destination, verify, *, top, catalog_extra, signing_key=None):
+    """Writes DESTINATION (and its .sha256) from PREPARED: the files TOP ([(name, bytes, executable)]) first, the
+    device updater, the catalog (CATALOG_EXTRA after the identity) and its signature, then the components; every
+    product is composed from the written bundle and checked."""
+    components = prepared['components']
     destination = Path(destination).absolute()
     checksum = destination.with_name(destination.name + '.sha256')
     if destination.exists() or destination.is_symlink() or checksum.exists() or checksum.is_symlink():
@@ -359,10 +402,10 @@ def write_bundle(inputs, destination, version, verify, *, top, catalog_extra, si
                 updater[name] = hashlib.sha256(data).hexdigest()
                 add_bytes(archive, 'fusion-update/' + name, data, executable=name in UPDATER_EXECUTABLE)
             catalog = COMPONENTS['check_catalog'](
-                {'format': COMPONENTS['FORMAT'], 'version': version, 'source_commit': commit, **catalog_extra,
-                 'updater': updater,
+                {'format': COMPONENTS['FORMAT'], 'version': prepared['version'], 'source_commit': prepared['commit'],
+                 **catalog_extra, 'updater': updater,
                  'components': {key: {'bytes': len(data)} for key, data in sorted(components.items())},
-                 'payloads': records})
+                 'payloads': prepared['records']})
             catalog_bytes = json.dumps(catalog, indent=2).encode() + b'\n'
             add_bytes(archive, COMPONENTS['CATALOG'], catalog_bytes)
             if signing_key is not None:
@@ -372,8 +415,8 @@ def write_bundle(inputs, destination, version, verify, *, top, catalog_extra, si
                 member.create_system = 3
                 member.external_attr = 0o100644 << 16
                 # Root filesystem parts are deflate data already.
-                archive.writestr(member, data, compress_type=ZIP_STORED if key in rootfs_parts else ZIP_DEFLATED)
-        self_check(pending, releases, rootfs, verify)
+                archive.writestr(member, data, compress_type=ZIP_STORED if key in prepared['rootfs_parts'] else ZIP_DEFLATED)
+        self_check(pending, prepared['releases'], prepared['rootfs'], verify)
         pending_hash = API['digest'](pending)
         # Hard-link from the same filesystem so a concurrent release cannot be overwritten.
         os.link(pending, destination)
@@ -386,44 +429,82 @@ def write_bundle(inputs, destination, version, verify, *, top, catalog_extra, si
     return destination
 
 
-def host_top(host, identity=None):
-    """The top-level files of a release: the guide, the installer's licence and the host set HOST, checked
-    against this checkout's installer/engine tree and platform-tools pins (IDENTITY: (tree, pins) instead);
-    with the catalog's list of the host files."""
-    tree, pins = identity or (HOST['engine_identity']()[0], HOST['pins']())
-    record = HOST['check'](host, tree, pins)
-    top = [('START-HERE.md', GUIDE.encode(), False), ('LICENSE-OpenWrt-Tools', (SHARED / 'LICENSE').read_bytes(), False),
+def write_bundle(inputs, destination, version, verify, *, top, catalog_extra, signing_key=None):
+    """One bundle of the model releases INPUTS (prepare, then write)."""
+    return write(prepare(inputs, version, verify), destination, verify, top=top, catalog_extra=catalog_extra,
+                 signing_key=signing_key)
+
+
+def edition_top(edition, host=None, record=None):
+    """The top-level files and catalog fields of EDITION: the guide, the installer's licence, the allowed signers
+    the programs embed, and a computer's host files from the checked host set HOST (RECORD) under its bundle names."""
+    top = [('START-HERE.md', guide(edition).encode(), False),
+           ('LICENSE-OpenWrt-Tools', (SHARED / 'LICENSE').read_bytes(), False),
            (SIGNATURE['SIGNERS_FILE'], ENGINE_SIGNERS.read_bytes(), False)]
-    top += [(name, (Path(host) / name).read_bytes(), name in HOST['EXECUTABLE']) for name in HOST['files']()]
-    return top, {'host': record['files']}
+    if edition == 'device':
+        return top, {'installer_set': 'device'}
+    mapping = HOST['SYSTEM_FILES'][edition]
+    top += [(name, (Path(host) / source).read_bytes(), source in HOST['EXECUTABLE']) for name, source in mapping.items()]
+    return top, {'installer_set': edition,
+                 'host': {name: record['files'][source] for name, source in mapping.items()}}
 
 
-def assemble(inputs, destination, version, verify, *, host, signing_key=None, identity=None):
-    """The release bundle of the model releases INPUTS with the host set HOST."""
-    top, extra = host_top(host, identity)
-    return write_bundle(inputs, destination, version, verify, top=top, catalog_extra=extra, signing_key=signing_key)
+def names(version, editions=tuple(EDITIONS)):
+    """{edition: file name} of a release's bundles."""
+    return {edition: f'MU300-{version}-{EDITIONS[edition]}.zip' for edition in editions}
+
+
+def assemble(inputs, directory, version, verify, *, host=None, editions=tuple(EDITIONS), signing_key=None,
+             identity=None):
+    """The release bundles EDITIONS of the model releases INPUTS in DIRECTORY, each with its .sha256: the computers'
+    with the host set HOST, checked against this checkout's installer/engine tree and platform-tools pins
+    (IDENTITY: (tree, pins) instead), and the device update. Returns {edition: path}."""
+    unknown = set(editions) - set(EDITIONS)
+    if unknown or not editions or len(set(editions)) != len(editions):
+        raise ValueError('Choose the bundles among ' + ', '.join(EDITIONS))
+    record = None
+    if set(editions) & set(SYSTEMS):
+        if host is None:
+            raise ValueError('The bundles for a computer need a host set (--host-set)')
+        tree, pins = identity or (HOST['engine_identity']()[0], HOST['pins']())
+        record = HOST['check'](host, tree, pins)
+    targets = {edition: Path(directory).absolute() / name for edition, name in names(version, editions).items()}
+    for path in targets.values():
+        if path.exists() or path.is_symlink() or path.with_name(path.name + '.sha256').exists():
+            raise ValueError(f'An existing release will not be overwritten: {path}')
+    prepared = prepare(inputs, version, verify)
+    out = {}
+    for edition, path in targets.items():
+        top, extra = edition_top(edition, host, record)
+        out[edition] = write(prepared, path, verify, top=top, catalog_extra=extra, signing_key=signing_key)
+    return out
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     for target in TARGETS:
         parser.add_argument(f'--{target}-zip', type=Path, required=True)
-    parser.add_argument('--host-set', type=Path, required=True,
-                        help='the host programs of this checkout (tools/fusion-host-set.py build)')
-    parser.add_argument('--output', type=Path)
+    parser.add_argument('--host-set', type=Path,
+                        help='the host programs of this checkout (tools/fusion-host-set.py build); needed for the '
+                             'computers\' bundles')
+    parser.add_argument('--bundles', default=','.join(EDITIONS),
+                        help='which bundles to write (default: all of ' + ', '.join(EDITIONS) + ')')
+    parser.add_argument('--output-dir', type=Path, default=ROOT / 'release')
     parser.add_argument('--sign', type=Path, metavar='PUBLIC_KEY',
-                        help='Sign the catalog with this key through ssh-agent (docs/FUSION-SIGNING.zh-CN.md)')
+                        help='Sign each catalog with this key through ssh-agent (docs/FUSION-SIGNING.zh-CN.md)')
     opts = parser.parse_args(argv)
     version = (ROOT / 'release-version').read_text(encoding='utf-8').strip()
-    output = opts.output or ROOT / 'release' / f'MU300-{version}-universal.zip'
 
     def verify(target, path):
         # One build-release.py verifies every profile's archive.
         runpy.run_path(str(ROOT / 'tools/build-release.py'))['verify_archive'](path)
 
     try:
-        print(assemble({t: getattr(opts, f'{t}_zip') for t in TARGETS}, output, version, verify,
-                       host=opts.host_set, signing_key=opts.sign))
+        written = assemble({t: getattr(opts, f'{t}_zip') for t in TARGETS}, opts.output_dir, version, verify,
+                           host=opts.host_set, editions=tuple(e for e in opts.bundles.split(',') if e),
+                           signing_key=opts.sign)
+        for path in written.values():
+            print(path)
     except (KeyError, ValueError, OSError, BadZipFile, subprocess.CalledProcessError) as error:
         parser.exit(1, f'Fusion bundle: {error}\n')
     return 0

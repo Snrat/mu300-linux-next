@@ -41,9 +41,10 @@ sudo dnf install git python3 gcc make cmake clang llvm lld bison flex m4 \
   cpio patch xz zstd lz4 kmod curl ca-certificates
 ```
 
-通用包顶层放各系统的安装器和 ADB（G4 起）：Windows x64 的 `Fusion-Installer.exe`（图形界面，默认）和
-`fusion-install.exe`（命令行），macOS 通用程序 `Fusion-Installer-macos`、`fusion-install-macos`，Linux x86_64 的
-`Fusion-Installer-linux`、`fusion-install-linux`，以及 `tools/` 下各系统一套固定版本的 ADB。它们来自主机程序集
+一次发布有同一固件的四个包（G4 起，按系统分包）：`MU300-<版本>-windows-x64.zip` 顶层放 `Fusion-Installer.exe`
+（图形界面，默认）和 `fusion-install.exe`（命令行），`-macos-arm64.zip`（只支持 Apple 芯片）和 `-linux-x64.zip`
+顶层放 `Fusion-Installer` 和 `fusion-install`，各带 `tools/` 下本系统一套固定版本的 ADB；`-device-update.zip`
+不带电脑端程序，版本索引指向它，设备在线升级整个下载这个包。发布里还附一份扩展合集 `fusion-extensions-bundle.zip`。它们来自主机程序集
 （`tools/fusion-host-set.py`）：Windows 版在构建机上不用 cgo 编译，macOS、Linux 版取 `gui-native.yml` 对同一
 installer/engine tree 编好的 CI 产物，ADB 从 `installer/platform-tools*.json` 固定的压缩包取出。各机型的发行包不带主机程序。
 用户不需要 Python 或 platform-tools。设备内执行的 ARM64 工具和固件仍走固件构建与校验流程。
@@ -82,7 +83,7 @@ sudo python3 tools/fusion-build.py build --workspace "$fusion_workspace" --conta
 sudo python3 tools/fusion-build.py build --workspace "$fusion_workspace" --container-engine podman --package-only
 ```
 
-主机程序集已准备好时也可省略阶段选项，一次完成编译和组包。已有三款同一源码提交的内层安装 ZIP 时，可用 `bundle --host-set <程序集>` 组装外层包。见 [整合说明](FUSION-INTEGRATED.zh-CN.md)。
+主机程序集已准备好时也可省略阶段选项，一次完成编译和组包。已有三款同一源码提交的内层安装 ZIP 时，可用 `bundle --host-set <程序集>` 组装这四个包。见 [整合说明](FUSION-INTEGRATED.zh-CN.md)。
 
 默认工作区中的 OpenWrt SDK 提供 ARM64 C/C++ 工具链。Fusion 用它编译 BLE 解码器和 MU300 根文件系统的静态辅助程序。已有 Linux 6.18.54 源码缓存在工作区时，可在 Pro 子树运行内核构建，独立核对 Image 和模块。
 

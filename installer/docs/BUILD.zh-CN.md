@@ -26,12 +26,12 @@ go test ./...
 通用包顶层的安装器和 ADB 由 `tools/fusion-host-set.py` 准备，按 installer/engine 的 tree 哈希命名。发行用的程序都不带符号表和调试信息（`-ldflags "-s -w"`，用户 2026-12-06 决定；崩溃时的调用栈仍有函数名），Windows 两个程序因此从 33.0 MiB 降到 23.3 MiB；CI 把所用参数写进 source.json，程序集工具核对：
 
 - **Windows x64**：`Fusion-Installer.exe`（`-H windowsgui`，不弹控制台）和 `fusion-install.exe`，在构建机上不用 cgo 编译。
-- **macOS**：`gui-native.yml` 在 macOS 运行器上分别编出 arm64 和 amd64，用 `lipo` 合成通用程序并做 ad hoc 签名。
+- **macOS**：`gui-native.yml` 在 macOS 运行器上编出 Apple 芯片（arm64）版并做 ad hoc 签名；不支持 Intel Mac（用户 2026-12-06 决定）。
   没有 Apple Developer ID 签名和公证；用户第一次打开要在访达里按住 Control 点按并选“打开”，或对解压目录运行
   `xattr -dr com.apple.quarantine`。没有实机，只有 CI 上的构建和测试。
 - **Linux x86_64**：`gui-native.yml` 在 Ubuntu 运行器上编出（图形界面需要 X11/Wayland 开发库）。WSL 没有 USB，只能用无线 ADB。
 - **ADB**：`installer/platform-tools.json`、`platform-tools-macos.json`、`platform-tools-linux.json` 固定版本和 SHA-256，
-  macOS 的 adb 本身是通用程序。压缩包要事先放进构建机的目录，工具只核对、不下载；更换版本前先问用户。
+  macOS 的 adb 是 platform-tools 原样的通用程序。压缩包要事先放进构建机的目录，工具只核对、不下载；更换版本前先问用户。
 
 每个 CI 产物带 SHA256SUMS 和 source.json（提交与 installer/engine tree）。`fetch-ci` 下载同一 tree 的产物，`build` 核对来源和哈希、
 编译 Windows 版、取出 ADB，写出 `host-set.json`；组包时再核对一次，tree 或固定清单不符就拒绝，不能手改记录冒充重编。

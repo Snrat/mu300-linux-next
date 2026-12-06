@@ -39,6 +39,6 @@ jobs:
         run: go test -count=1 ./...
       - name: The command line for every computer
         run: |
-          for target in windows/amd64 linux/amd64 darwin/amd64 darwin/arm64; do
+          for target in windows/amd64 linux/amd64 darwin/arm64; do
             GOOS=${target%/*} GOARCH=${target#*/} go build -trimpath -o /dev/null ./cmd/fusion-install
           done

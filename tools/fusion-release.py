@@ -1,17 +1,23 @@
 #!/usr/bin/env python3
-"""Write, check and publish the signed release index of a Fusion universal bundle, and the
-signed catalog of the extension packages.
+"""Write, check and publish the signed release index of a Fusion release, and the signed catalog of the
+extension packages.
+
+A release (G4) is the four bundles tools/fusion-bundle.py writes, each signed: one for each computer
+(MU300-<version>-windows-x64.zip, -macos-arm64.zip, -linux-x64.zip) and the device update
+(MU300-<version>-device-update.zip), which the index names because a device's online update downloads it whole;
+with a copy of the extension bundle (fusion-extensions-bundle.zip) as it stands in the release `extensions`.
 
   fusion-release.py index BUNDLE --notes-zh FILE --notes-en FILE [--published YYYY-MM-DD] --out DIRECTORY
-      checks the bundle's signature, then writes DIRECTORY/fusion-index.json (the bytes to sign)
+      checks that BUNDLE is the signed device update, then writes DIRECTORY/fusion-index.json (the bytes to sign)
   ssh-keygen -Y sign -f KEY -n mu300-fusion-index DIRECTORY/fusion-index.json
-      run by the key holder, as for the bundle (docs/FUSION-SIGNING.zh-CN.md)
+      run by the key holder, as for the bundles (docs/FUSION-SIGNING.zh-CN.md)
   fusion-release.py check DIRECTORY
-      DIRECTORY holds the bundle, its .sha256, fusion-index.json and fusion-index.json.sig:
-      both signatures, the bundle's size and digest and the versions must agree
+      DIRECTORY holds the four bundles and their .sha256, fusion-index.json and fusion-index.json.sig, and the
+      extension bundle: every signature, the device bundle's size and digest, the versions, the same firmware
+      in all four bundles, and the extension bundle's catalog and packages must agree
   fusion-release.py publish DIRECTORY [--repo OWNER/NAME] [--yes]
       checks DIRECTORY, then creates the GitHub release of the existing tag named by the
-      index version with those four files (gh release create --verify-tag). Without --yes
+      index version with those files (gh release create --verify-tag). Without --yes
       it only prints the command: a release of a public repository is visible to everyone.
 
 Extension packages are released on their own cadence, in the one release `extensions`:
@@ -62,6 +68,11 @@ CATALOG = runpy.run_path(str(BACKEND / 'fusion_components.py'))['CATALOG']
 SIGNERS_FILE = BACKEND / SIGNATURE['SIGNERS_FILE']
 DESCRIPTIONS = ROOT / 'openwrt/extensions/catalog-descriptions.json'
 REPOSITORY = 'Snrat/mu300-linux-next'
+# the computers' bundles of a release and the suffix of their names (tools/fusion-bundle.py EDITIONS)
+COMPUTERS = {'windows': 'windows-x64', 'macos': 'macos-arm64', 'linux': 'linux-x64'}
+DEVICE_SUFFIX = '-device-update.zip'
+# what every bundle of a release holds the same (the firmware and the device updater)
+FIRMWARE = ('version', 'source_commit', 'components', 'payloads', 'updater')
 
 
 def digest(path):
@@ -92,6 +103,9 @@ def write_index(bundle, notes, published, directory, signers=None):
     bundle, directory = Path(bundle), Path(directory)
     signers = signers if signers is not None else SIGNERS_FILE.read_text(encoding='utf-8')
     catalog, _ = signed_catalog(bundle, signers)
+    if catalog.get('installer_set') != 'device' or not bundle.name.endswith(DEVICE_SUFFIX):
+        raise ValueError(f'{bundle.name} is not the device update bundle (MU300-<version>{DEVICE_SUFFIX}); the index '
+                         'names it because a device downloads that bundle whole, with no program for a computer')
     target = directory / INDEX['INDEX_FILE']
     if target.exists() or target.with_name(INDEX['SIGNATURE_FILE']).exists():
         raise ValueError(f'{target} or its signature already exists; use an empty directory')
@@ -124,7 +138,33 @@ def check(directory, signers=None, now=None):
     if {p: m['image_version'] for p, m in index['models'].items()} != {
             p: v['image_version'] for p, v in catalog['payloads'].items()}:
         raise ValueError('The index lists other model images than the bundle')
+    if catalog.get('installer_set') != 'device' or not bundle.name.endswith(DEVICE_SUFFIX):
+        raise ValueError(f'The index names {bundle.name}, not the device update bundle')
+    for path in computer_bundles(directory, bundle.name).values():
+        other, _ = signed_catalog(path, signers)
+        listed = path.with_name(path.name + '.sha256')
+        if not listed.is_file() or listed.read_text(encoding='ascii').split() != [digest(path), path.name]:
+            raise ValueError(f'{listed.name} does not match the bundle')
+        system = next(s for s, suffix in COMPUTERS.items() if path.name.endswith('-' + suffix + '.zip'))
+        if other.get('installer_set') != system or not other.get('host'):
+            raise ValueError(f'{path.name} is not the bundle for {system}')
+        if any(other.get(key) != catalog.get(key) for key in FIRMWARE):
+            raise ValueError(f'{path.name} holds other firmware than {bundle.name}')
+    extensions = directory / EXTENSIONS['BUNDLE_FILE']
+    if not extensions.is_file():
+        raise ValueError(f'{extensions.name} is missing: a release carries a copy of the extension bundle')
+    check_extensions_bundle(extensions, signers, now=now)
     return index, signer, bundle_signer
+
+
+def computer_bundles(directory, device_name):
+    """{system: path} of the computers' bundles next to the device bundle DEVICE_NAME; each must be there."""
+    stem = device_name[:-len(DEVICE_SUFFIX)]
+    paths = {system: Path(directory) / f'{stem}-{suffix}.zip' for system, suffix in COMPUTERS.items()}
+    missing = [p.name for p in paths.values() if not p.is_file()]
+    if missing:
+        raise ValueError('The bundles for the computers are missing: ' + ', '.join(missing))
+    return paths
 
 
 def release_command(directory, index, repo):
@@ -132,6 +172,9 @@ def release_command(directory, index, repo):
     name = index['bundle']['name']
     files = [directory / name, directory / (name + '.sha256'), directory / INDEX['INDEX_FILE'],
              directory / INDEX['SIGNATURE_FILE']]
+    for path in computer_bundles(directory, name).values():
+        files += [path, path.with_name(path.name + '.sha256')]
+    files.append(directory / EXTENSIONS['BUNDLE_FILE'])
     notes = index['notes']['zh'] + '\n\n---\n\n' + index['notes']['en'] + '\n'
     return (['gh', 'release', 'create', index['version'], '--repo', repo, '--verify-tag', '--latest',
              '--title', 'MU300 Fusion ' + index['version'].removeprefix('fusion-'), '--notes', notes]
@@ -361,8 +404,9 @@ def main(argv=None):
             print(write_index(args.bundle, notes, args.published, args.out))
             return 0
         index, signer, bundle_signer = check(args.directory)
-        print(f'{index["version"]}: index signed by {signer}, bundle signed by {bundle_signer}, '
-              f'{index["bundle"]["name"]} {index["bundle"]["bytes"]} bytes')
+        print(f'{index["version"]}: index signed by {signer}, bundles signed by {bundle_signer}, '
+              f'{index["bundle"]["name"]} {index["bundle"]["bytes"]} bytes; the bundles for '
+              + ', '.join(COMPUTERS) + f' and {EXTENSIONS["BUNDLE_FILE"]} agree')
         if args.action == 'publish':
             command = release_command(args.directory, index, args.repo)
             if not args.yes:

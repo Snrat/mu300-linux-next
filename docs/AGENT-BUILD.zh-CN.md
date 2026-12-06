@@ -41,7 +41,7 @@ python3 tools/build-release.py check --workspace /home/kano/openwrt-build --prof
 程序集按 installer/engine 的 tree 哈希放在 `<workspace>/artifacts/fusion-host/<前 7 位>`，已有的不覆盖。
 
 1. 提交并推送安装器改动，等 `.github/workflows/gui-native.yml` 成功：它在 CI 上编译要 cgo 的
-   `Fusion-Installer-linux`、`fusion-install-linux` 和 macOS 通用程序（arm64 与 amd64 合成，ad hoc 签名），
+   `Fusion-Installer-linux`、`fusion-install-linux` 和 macOS（只有 Apple 芯片，ad hoc 签名）的两个程序，
    每个产物带 SHA256SUMS 和 source.json。CI 失败或没跑时如实报告，不拿旧产物改记录冒充。
 2. 在已登录 gh 的环境下载同一 tree 的产物：
 

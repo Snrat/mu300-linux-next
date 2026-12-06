@@ -135,9 +135,11 @@ class UniversalBundle(unittest.TestCase):
             (folder / 'host-set.json').write_text(json.dumps(record))
         return folder, (TREE, HOST['pins']())
 
-    def assemble(self, inputs, output, verify=lambda *_: None, **options):
+    def assemble(self, inputs, directory, verify=lambda *_: None, editions=('windows',), **options):
+        """{edition: path} of the release bundles EDITIONS (one computer's by default) in DIRECTORY."""
         host, identity = self.host_set()
-        return BUNDLE['assemble'](inputs, output, VERSION, verify, host=host, identity=identity, **options)
+        return BUNDLE['assemble'](inputs, directory, VERSION, verify, host=host, identity=identity,
+                                  editions=editions, **options)
 
     def extract(self, archive, name):
         directory = self.root / name
@@ -148,7 +150,9 @@ class UniversalBundle(unittest.TestCase):
     def build(self):
         inputs = {target: self.fixture(target) for target in BUNDLE['TARGETS']}
         checked = []
-        archive = self.assemble(inputs, self.root / 'Universal.zip', lambda target, path: checked.append((target, Path(path))))
+        archive = self.assemble(inputs, self.root / 'release',
+                                lambda target, path: checked.append((target, Path(path))))['windows']
+        self.assertEqual(archive.name, f'MU300-{VERSION}-windows-x64.zip')
         self.assertEqual(checked[:3], list(inputs.items()))
         # Every product is recomposed from the written bundle and verified again.
         self.assertEqual([t for t, _ in checked[3:]], list(BUNDLE['TARGETS']))
@@ -239,23 +243,74 @@ esac
             self.assertLess(names.index('etc/mu300/model'), names.index('etc/model-link'))
             self.assertLess(names.index('usr/bin/tool'), names.index('usr/bin/tool-link'))
 
-    def test_release_bundle_carries_the_host_programs_once(self):
-        inputs, output, directory = self.build()
+    def test_a_release_is_a_bundle_per_computer_and_the_device_update(self):
+        inputs = {target: self.fixture(target) for target in BUNDLE['TARGETS']}
+        checked = []
+        written = self.assemble(inputs, self.root / 'release', lambda target, path: checked.append(target),
+                                editions=tuple(BUNDLE['EDITIONS']))
+        self.assertEqual({e: p.name for e, p in written.items()}, {
+            'windows': f'MU300-{VERSION}-windows-x64.zip', 'macos': f'MU300-{VERSION}-macos-arm64.zip',
+            'linux': f'MU300-{VERSION}-linux-x64.zip', 'device': f'MU300-{VERSION}-device-update.zip'})
+        # the releases are checked and layered once, and every bundle's products are composed and checked again
+        self.assertEqual(checked, list(BUNDLE['TARGETS']) * 5)
         host, _ = self.host_set()
+        record = json.loads((host / 'host-set.json').read_text())
+        catalogs = {}
+        for edition, path in written.items():
+            self.assertTrue(path.with_name(path.name + '.sha256').is_file())
+            with ZipFile(path) as archive:
+                names = set(archive.namelist())
+                catalog = catalogs[edition] = json.loads(archive.read('fusion-bundle.json'))
+                self.assertEqual(catalog['installer_set'], edition)
+                guide = archive.read('START-HERE.md').decode()
+                # the allowed signers the programs embed, for tools/fusion-sign.py
+                self.assertEqual(archive.read('fusion-signers'),
+                                 (ROOT / 'installer/engine/internal/sig/fusion-signers').read_bytes())
+                if edition == 'device':
+                    # no host program: a device's online update downloads this bundle whole
+                    self.assertNotIn('host', catalog)
+                    self.assertFalse(names & HOST['host_names']())
+                    self.assertFalse(any(n.startswith('tools/') for n in names))
+                    self.assertIn('windows-x64', guide)
+                    continue
+                # this computer's programs and ADB under their bundle names, listed in the signed catalog
+                mapping = HOST['SYSTEM_FILES'][edition]
+                self.assertEqual(catalog['host'], {n: record['files'][s] for n, s in mapping.items()})
+                for name, source in mapping.items():
+                    member = archive.getinfo(name)
+                    self.assertEqual(archive.read(member), (host / source).read_bytes())
+                    self.assertEqual(bool(member.external_attr >> 16 & 0o111), source in HOST['EXECUTABLE'], name)
+                others = set().union(*(HOST['SYSTEM_FILES'][s] for s in BUNDLE['SYSTEMS'] if s != edition))
+                self.assertFalse((names & others) - set(mapping), edition)
+                self.assertNotIn('host-set.json', names)
+        self.assertEqual(set(catalogs['windows']['host']), {
+            'Fusion-Installer.exe', 'fusion-install.exe', 'tools/adb.exe', 'tools/AdbWinApi.dll',
+            'tools/AdbWinUsbApi.dll', 'tools/ADB-NOTICE.txt'})
+        self.assertEqual(set(catalogs['macos']['host']), {
+            'Fusion-Installer', 'fusion-install', 'tools/macos/adb', 'tools/macos/ADB-NOTICE.txt'})
+        self.assertEqual(set(catalogs['linux']['host']), {
+            'Fusion-Installer', 'fusion-install', 'tools/linux/adb', 'tools/linux/ADB-NOTICE.txt'})
+        # the same firmware in all four
+        firmware = {e: {k: c[k] for k in ('version', 'source_commit', 'components', 'payloads', 'updater')}
+                    for e, c in catalogs.items()}
+        self.assertEqual(len({json.dumps(f, sort_keys=True) for f in firmware.values()}), 1)
+        # an existing bundle is never replaced, and nothing is written then
+        with self.assertRaisesRegex(ValueError, 'will not be overwritten'):
+            self.assemble(inputs, self.root / 'release', editions=('linux', 'device'))
+        # the device update needs no host set
+        device = BUNDLE['assemble'](inputs, self.root / 'device-only', VERSION, lambda *_: None, editions=('device',))
+        self.assertEqual(list(device), ['device'])
+        with self.assertRaisesRegex(ValueError, 'need a host set'):
+            BUNDLE['assemble'](inputs, self.root / 'no-host', VERSION, lambda *_: None, editions=('macos',))
+        with self.assertRaisesRegex(ValueError, 'Choose the bundles'):
+            BUNDLE['assemble'](inputs, self.root / 'other', VERSION, lambda *_: None, editions=('android',))
+
+    def test_a_computers_bundle_carries_its_programs_and_the_updater(self):
+        inputs, output, directory = self.build()
         with ZipFile(output) as archive:
             names = archive.namelist()
             catalog = json.loads(archive.read('fusion-bundle.json'))
-            # the signed catalog lists every host program and ADB with its SHA-256
-            self.assertEqual(catalog['host'], json.loads((host / 'host-set.json').read_text())['files'])
-            self.assertNotIn('installer_set', catalog)
-            for name in HOST['files']():
-                member = archive.getinfo(name)
-                self.assertEqual(archive.read(member), (host / name).read_bytes())
-                self.assertEqual(bool(member.external_attr >> 16 & 0o111), name in HOST['EXECUTABLE'], name)
-            self.assertNotIn('host-set.json', names)
-            # the allowed signers the programs embed, for tools/fusion-sign.py
-            self.assertEqual(archive.read('fusion-signers'),
-                             (ROOT / 'installer/engine/internal/sig/fusion-signers').read_bytes())
+            self.assertEqual(catalog['installer_set'], 'windows')
             # no Python entry or installer backend: the Go programs replace them
             for name in ('Fusion-Install.py', 'Start-Fusion.cmd', 'fusion_driver.py', 'fusion_remote.py'):
                 self.assertNotIn(name, names)
@@ -269,30 +324,34 @@ esac
                 executable = name in ('fusion-update', 'mu300-update', 'fusion_update.py')
                 self.assertEqual(bool(member.external_attr >> 16 & 0o111), executable, name)
             guide = archive.read('START-HERE.md').decode()
-            for program in ('Fusion-Installer.exe', 'fusion-install.exe', 'Fusion-Installer-macos',
-                            'Fusion-Installer-linux', 'xattr -dr com.apple.quarantine'):
-                self.assertIn(program, guide)
+            for text in ('Windows x64', 'Fusion-Installer.exe', 'fusion-install.exe', 'device-update'):
+                self.assertIn(text, guide)
+            self.assertNotIn('xattr', guide)
+        for edition, text in (('macos', 'xattr -dr com.apple.quarantine'), ('macos', 'Apple 芯片'),
+                              ('linux', 'udev')):
+            self.assertIn(text, BUNDLE['guide'](edition))
         # the products composed from it are the releases, with no host program
         for target in BUNDLE['TARGETS']:
             with ZipFile(inputs[target]) as release:
-                self.assertFalse(set(release.namelist()) & set(HOST['files']()))
+                self.assertFalse(set(release.namelist()) & HOST['host_names']())
 
     def test_release_bundle_refuses_a_stale_host_set_and_products_with_host_programs(self):
         inputs = {target: self.fixture(target) for target in BUNDLE['TARGETS']}
         host, (tree, pins) = self.host_set()
         with self.assertRaisesRegex(ValueError, 'built from installer/engine'):
-            BUNDLE['assemble'](inputs, self.root / 'stale.zip', VERSION, lambda *_: None, host=host,
-                               identity=('f' * 40, pins))
+            BUNDLE['assemble'](inputs, self.root / 'stale', VERSION, lambda *_: None, host=host,
+                               identity=('f' * 40, pins), editions=('linux',))
         (host / 'fusion-install.exe').write_bytes(b'changed')
         with self.assertRaisesRegex(ValueError, 'differs from its record'):
-            self.assemble(inputs, self.root / 'changed.zip')
-        self.assertFalse((self.root / 'stale.zip').exists() or (self.root / 'changed.zip').exists())
+            self.assemble(inputs, self.root / 'changed', editions=('macos',))
+        self.assertFalse((self.root / 'stale').exists() or (self.root / 'changed').exists())
         shutil.rmtree(host)
-        for extra in ('OpenWrt-Installer.exe', 'tools/adb.exe', 'Fusion-Installer-linux', 'tools/backend/x.exe'):
+        for extra in ('OpenWrt-Installer.exe', 'tools/adb.exe', 'Fusion-Installer-linux', 'Fusion-Installer',
+                      'fusion-install', 'tools/backend/x.exe'):
             with self.subTest(extra=extra):
                 inputs['f50pro'] = self.fixture('f50pro', label='mixed', extra=extra)
                 with self.assertRaisesRegex(ValueError, 'carries a host program'):
-                    self.assemble(inputs, self.root / 'mixed.zip')
+                    self.assemble(inputs, self.root / 'mixed')
         # a product needs its release description
         complete = self.fixture('f50pro', label='complete')
         incomplete = complete.with_name('incomplete-f50pro.zip')
@@ -302,7 +361,7 @@ esac
                     target.writestr(info, source.read(info))
         inputs['f50pro'] = incomplete
         with self.assertRaisesRegex(ValueError, 'Release description missing'):
-            self.assemble(inputs, self.root / 'incomplete.zip')
+            self.assemble(inputs, self.root / 'incomplete')
 
     def test_reference_bundle_runs_the_python_entry_with_host_adb(self):
         inputs, output, directory = self.build_reference()
@@ -350,7 +409,7 @@ esac
                 self.assertEqual(kwargs['env']['ANDROID_SERIAL'], 'fixture')
 
     def test_rejects_mixed_builds_swapped_products_and_traversal(self):
-        outputs = self.root / 'release.zip'
+        outputs = self.root / 'release'
         inputs = {target: self.fixture(target) for target in BUNDLE['TARGETS']}
         cases = [
             (inputs['f50pro'], 'Wrong profile'),

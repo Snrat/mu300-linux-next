@@ -118,7 +118,8 @@ class Archives(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder).resolve() / 'test.zip'
             # the Fusion bundle carries the installers and ADB once (G4)
-            for extra in ['Fusion-Installer.exe', 'fusion-install-linux', 'tools/adb.exe', 'tools/macos/adb',
+            for extra in ['Fusion-Installer.exe', 'fusion-install-linux', 'Fusion-Installer', 'fusion-install',
+                          'tools/adb.exe', 'tools/macos/adb',
                           'tools/linux/ADB-NOTICE.txt', 'OpenWrt-Installer.exe', 'OpenWrt-Installer.py',
                           'tools/backend/openwrt-backend.exe', 'OpenWrt-Installer.app/Contents/Info.plist',
                           'launchers/install.cmd']:

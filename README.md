@@ -60,17 +60,17 @@ Fusion 把三个原本分开维护的项目合到一起：dikeckaan 的 MU300 �
 
 ### 需要准备
 
-- 一台电脑：Windows x64、macOS（Apple 芯片或 Intel）或 Linux x86_64。安装包自带安装器和 ADB，不需要另装 Python 或 platform-tools。
+- 一台电脑：Windows x64、macOS（只支持 Apple 芯片）或 Linux x86_64。安装包自带安装器和 ADB，不需要另装 Python 或 platform-tools。
 - 设备运行原厂 Android，已经 **root**（Magisk、KernelSU 或 APatch 均可），并且开启了 USB 调试、授权了这台电脑。
 
 ### 步骤
 
-1. 下载通用安装包 `MU300-fusion-<版本>-universal.zip` 和同名的 `.sha256` 文件，先核对校验值。
+1. 下载这台电脑对应的安装包和同名的 `.sha256` 文件，先核对校验值：`MU300-fusion-<版本>-windows-x64.zip`、`-macos-arm64.zip` 或 `-linux-x64.zip`。同一发布里的 `-device-update.zip` 是给设备在线升级用的，没有电脑端程序；`fusion-extensions-bundle.zip` 是扩展合集，安装时可以一起导入。
 2. 完整解压，用 USB 连接设备（也可以用无线 ADB）。
 3. 打开这台电脑对应的安装器：
    - Windows：双击 `Fusion-Installer.exe`（图形界面），命令行用 `fusion-install.exe`；
-   - macOS：`Fusion-Installer-macos`，命令行用 `fusion-install-macos`。程序没有经过 Apple 公证，第一次在访达里按住 Control 点按它、选「打开」；
-   - Linux：`Fusion-Installer-linux`，命令行用 `fusion-install-linux`。当前用户要能访问 USB 设备（Android 的 udev 规则，或用 sudo）；WSL 里只能用无线 ADB。
+   - macOS：`Fusion-Installer`，命令行用 `fusion-install`。程序没有经过 Apple 公证，第一次在访达里按住 Control 点按它、选「打开」；
+   - Linux：`Fusion-Installer`（需要 X11 或 Wayland），命令行用 `fusion-install`。当前用户要能访问 USB 设备（Android 的 udev 规则，或用 sudo）；WSL 里只能用无线 ADB。
 4. 安装器读取设备身份，核对安装包的签名和组件，再为这个机型准备安装文件。分区、格式化或任何写入之前，都会先显示计划并要求确认。
 
 命令行的常用参数（全部见 `fusion-install --help`）：

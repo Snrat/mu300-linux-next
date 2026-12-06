@@ -122,7 +122,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--workspace', type=Path, required=True)
     parser.add_argument('--jobs', type=int, default=4)
-    parser.add_argument('--output', type=Path)
+    parser.add_argument('--output', type=Path, help='the folder for the release bundles (default: release/)')
     parser.add_argument('--container-engine', choices=('auto', 'podman', 'docker'), default='auto',
                         help='Container CLI for firmware builds (auto uses Docker if available, otherwise Podman)')
     mode = parser.add_mutually_exclusive_group()
@@ -183,7 +183,7 @@ def main(argv=None):
             for name, tree in (('mu300',ROOT), ('u30pro',PRO), ('f50pro',PRO)):
                 command.extend(['--'+name+'-zip', outputs(prior, tree, name)])
             if args.output:
-                command.extend(['--output', args.output.resolve()])
+                command.extend(['--output-dir', args.output.resolve()])
             call(ROOT, PYTHON, 'tools/fusion-build.py', 'bundle', *command, env=env)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         parser.exit(1, 'Fusion source build stopped: '+str(error)+'\n')

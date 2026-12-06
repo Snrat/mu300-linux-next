@@ -4,15 +4,16 @@
 A host set is a folder that holds, at the paths the bundle uses:
 
     Fusion-Installer.exe, fusion-install.exe        Windows x64: graphical (default) and command line
-    Fusion-Installer-macos, fusion-install-macos    macOS, universal (Apple Silicon and Intel)
+    Fusion-Installer-macos, fusion-install-macos    macOS on Apple silicon (no Intel Macs)
     Fusion-Installer-linux, fusion-install-linux    Linux x86_64
     tools/adb.exe, AdbWinApi.dll, AdbWinUsbApi.dll, ADB-NOTICE.txt
     tools/macos/adb, ADB-NOTICE.txt
     tools/linux/adb, ADB-NOTICE.txt
 
 and host-set.json, which records the installer/engine tree the programs were built from, the platform-tools
-pins and the SHA-256 of every file. The programs find their bundle in their own folder and ADB under tools/
-(installer/engine/internal/adb).
+pins and the SHA-256 of every file. Each system gets a bundle of its own (tools/fusion-bundle.py), which holds
+that system's files under the names SYSTEM_FILES gives (the programs without the system's suffix). The
+programs find their bundle in their own folder and ADB under tools/ (installer/engine/internal/adb).
 
 The Windows programs are built here, without cgo, from a clean installer/engine; every program is linked
 without its symbol table and DWARF (LDFLAGS). The macOS and Linux
@@ -63,6 +64,14 @@ WORKFLOW = 'gui-native.yml'
 # names its functions. gui-native.yml uses the same flags and records them in source.json.
 LDFLAGS = '-s -w'
 EXECUTABLE = {name for platform in ('macos', 'linux') for name in PROGRAMS[platform]} | {'tools/macos/adb', 'tools/linux/adb'}
+# what each system's bundle holds: bundle path -> host set file
+SYSTEM_FILES = {
+    'windows': {name: name for name in (*PROGRAMS['windows'], *ADB['windows'])},
+    'macos': {'Fusion-Installer': 'Fusion-Installer-macos', 'fusion-install': 'fusion-install-macos',
+              **{name: name for name in ADB['macos']}},
+    'linux': {'Fusion-Installer': 'Fusion-Installer-linux', 'fusion-install': 'fusion-install-linux',
+              **{name: name for name in ADB['linux']}},
+}
 SHA = re.compile(r'[0-9a-f]{64}')
 COMMIT = re.compile(r'[0-9a-f]{40}')
 
@@ -71,6 +80,11 @@ def files():
     """Every file of a host set, in order."""
     return [name for platform in PROGRAMS for name in PROGRAMS[platform]] + [
         name for platform in ADB for name in ADB[platform]]
+
+
+def host_names():
+    """Every name a host program has in a host set or a bundle: a model release carries none of them."""
+    return set(files()) | {name for system in SYSTEM_FILES.values() for name in system}
 
 
 def digest(path):

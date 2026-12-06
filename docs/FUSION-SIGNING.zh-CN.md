@@ -1,6 +1,6 @@
 # 通用安装包的签名
 
-通用安装包（`MU300-fusion-…-universal*.zip`）里的 `fusion-bundle.json` 记录了每个组件的 SHA-256。维护者用 Ed25519 密钥对这个文件做 SSH 签名，签名文件是 `fusion-bundle.json.sig`，命名空间为 `mu300-fusion-bundle`。签名覆盖整个包：任何组件被改动，它的哈希就对不上目录；目录被改动，签名就对不上。
+每个安装包（`MU300-fusion-…-windows-x64.zip`、`-macos-arm64.zip`、`-linux-x64.zip` 和设备升级用的 `-device-update.zip`）里的 `fusion-bundle.json` 记录了每个组件的 SHA-256，四个包各自签名。维护者用 Ed25519 密钥对这个文件做 SSH 签名，签名文件是 `fusion-bundle.json.sig`，命名空间为 `mu300-fusion-bundle`。签名覆盖整个包：任何组件被改动，它的哈希就对不上目录；目录被改动，签名就对不上。
 
 允许签名的公钥列在 `installer/backend/fusion-signers`，格式同 `ssh-keygen` 的 ALLOWED SIGNERS。私钥只在维护者的构建机上，不进仓库，不进 CI。
 
@@ -80,23 +80,23 @@ SSH_AUTH_SOCK=~/.ssh/mu300-signing.agent python3 tools/fusion-bundle.py \
   --sign ~/.config/mu300-fusion/release-signing.pub
 ```
 
-`fusion-bundle.py` 签名后立即用仓库里的 `fusion-signers` 校验。公钥没有列入就停止，不会发布。不加 `--sign` 时产出未签名的开发构建。
+`fusion-bundle.py` 写出四个包，各签一次，每次签名后立即用仓库里的 `fusion-signers` 校验。公钥没有列入就停止，不会发布。不加 `--sign` 时产出未签名的开发构建。
 
 ## 版本索引（阶段 F）
 
-设备的“检查更新”读取 `fusion-index.json`：版本、发布日期、通用包的文件名、大小和 SHA-256、各机型的镜像版本，以及中英文更新说明。索引不写下载地址，设备从索引所在的目录取同名的通用包，所以换镜像或本地测试服务时不用改索引；包的完整性由索引里的大小和 SHA-256 保证。格式和校验在 `installer/backend/fusion_index.py`，设备端更新器用同一个文件。
+设备的“检查更新”读取 `fusion-index.json`：版本、发布日期、设备升级包（`-device-update.zip`，不带电脑端程序，G4 起）的文件名、大小和 SHA-256、各机型的镜像版本，以及中英文更新说明。索引不写下载地址，设备从索引所在的目录取同名的包，所以换镜像或本地测试服务时不用改索引；包的完整性由索引里的大小和 SHA-256 保证。格式和校验在 `installer/backend/fusion_index.py`，设备端更新器用同一个文件。
 
 ```powershell
-python tools\fusion-release.py index <签名版通用包.zip> --notes-zh 说明.zh.md --notes-en notes.en.md --out <发布目录>
+python tools\fusion-release.py index <签名版 MU300-…-device-update.zip> --notes-zh 说明.zh.md --notes-en notes.en.md --out <发布目录>
 ssh-keygen -Y sign -f <私钥文件> -n mu300-fusion-index <发布目录>\fusion-index.json
 python tools\fusion-release.py check <发布目录>
 python tools\fusion-release.py publish <发布目录>
 ```
 
-- `index` 只接受签名正确的通用包，已有文件不覆盖。
+- `index` 只接受签名正确的设备升级包（电脑用的包会被拒绝：设备会整个下载索引指向的包），已有文件不覆盖。
 - 第二步由密钥持有人运行。命名空间必须是 `mu300-fusion-index`：通用包的签名不能拿来当索引签名，反过来也不行。
-- `check` 要求发布目录里有通用包、它的 `.sha256`、索引和索引签名，并核对两个签名、包的大小和 SHA-256、版本和各机型镜像。
-- `publish` 先做同样的检查，再用 `gh release create --verify-tag` 在 `Snrat/mu300-linux-next` 上为已有标签创建 Release。不加 `--yes` 只打印命令；仓库是公开的，发布前要确认内容。
+- `check` 要求发布目录里有四个包和各自的 `.sha256`、索引和索引签名，以及一份扩展合集 `fusion-extensions-bundle.zip`（从发布 `extensions` 复制），并核对所有签名、设备升级包的大小和 SHA-256、版本和各机型镜像、四个包的固件相同，以及合集的索引签名和每个扩展包。
+- `publish` 先做同样的检查，再用 `gh release create --verify-tag` 在 `Snrat/mu300-linux-next` 上为已有标签创建 Release，上传上面这些文件。不加 `--yes` 只打印命令；仓库是公开的，发布前要确认内容。
 
 手动验证索引：
 

@@ -2,7 +2,8 @@ name: Native installer programs
 
 # The host programs of a Fusion bundle that need cgo (tools/fusion-host-set.py): Fusion-Installer, the Gio
 # graphical installer (installer/engine/cmd/fusion-installer), and fusion-install, the command line, for
-# Linux x86_64 and for macOS as universal programs (Apple Silicon and Intel). The Windows programs are built
+# Linux x86_64 and for macOS on Apple silicon (Intel Macs are not supported, the user's choice of 2026-12-06).
+# The Windows programs are built
 # in WSL without cgo; the Windows job here checks the same source on a real Windows runner. Every job runs the
 # GUI's unit tests (a fake device and service, never an adb). Each artifact holds the programs, their
 # SHA256SUMS and source.json (the commit and its installer/engine tree): fetch-ci downloads the artifacts of
@@ -73,13 +74,11 @@ jobs:
         with:
           go-version-file: installer/engine/go.mod
           cache-dependency-path: installer/engine/go.sum
-      - name: Vet (both architectures)
+      - name: Vet
         env:
           CGO_ENABLED: '1'
-        run: |
-          GOARCH=arm64 go vet ./internal/gui/... ./cmd/fusion-installer/
-          GOARCH=amd64 go vet ./internal/gui/... ./cmd/fusion-installer/
-      - name: GUI tests (the runner's own architecture)
+        run: go vet ./internal/gui/... ./cmd/fusion-installer/
+      - name: GUI tests
         run: go test -count=1 ./internal/gui/...
       - name: Draw the screens offscreen
         run: FUSION_GUI_RENDER="$PWD/screens" go test -count=1 -run TestRenderScreens -v ./internal/gui/window/
@@ -88,18 +87,14 @@ jobs:
           name: fusion-installer-screens-macos
           path: installer/engine/screens/
           if-no-files-found: ignore
-      - name: Build universal programs
+      - name: Build (Apple silicon)
         run: |
-          mkdir -p build dist
-          for arch in arm64 amd64; do
-            GOARCH=$arch CGO_ENABLED=1 go build -trimpath -ldflags "$LDFLAGS" -o build/Fusion-Installer-$arch ./cmd/fusion-installer
-            GOARCH=$arch CGO_ENABLED=0 go build -trimpath -ldflags "$LDFLAGS" -o build/fusion-install-$arch ./cmd/fusion-install
-          done
-          lipo -create -output dist/Fusion-Installer-macos build/Fusion-Installer-arm64 build/Fusion-Installer-amd64
-          lipo -create -output dist/fusion-install-macos build/fusion-install-arm64 build/fusion-install-amd64
+          mkdir -p dist
+          GOARCH=arm64 CGO_ENABLED=1 go build -trimpath -ldflags "$LDFLAGS" -o dist/Fusion-Installer-macos ./cmd/fusion-installer
+          GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags "$LDFLAGS" -o dist/fusion-install-macos ./cmd/fusion-install
           for program in dist/Fusion-Installer-macos dist/fusion-install-macos; do
-            for arch in arm64 x86_64; do lipo -archs "$program" | tr ' ' '\n' | grep -qx "$arch"; done
-            # an ad hoc signature for both architectures (Apple Silicon runs only signed code)
+            test "$(lipo -archs "$program")" = arm64
+            # an ad hoc signature (Apple silicon runs only signed code)
             codesign --force --sign - "$program"
             codesign --verify --strict "$program"
             file "$program"

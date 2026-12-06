@@ -1,7 +1,8 @@
 """The signed release index (fusion-index.json) and tools/fusion-release.py, with real ssh-keygen keys.
 
 The index is what the device updater trusts: only the release key, for the index namespace,
-may sign it, and every byte of the bundle it names must match it.
+may sign it, and every byte of the bundle it names (the device update) must match it. A release also holds
+the bundles for the computers, with the same firmware, and a copy of the extension bundle.
 """
 from datetime import datetime, timezone
 import hashlib
@@ -51,11 +52,22 @@ class ReleaseIndex(unittest.TestCase):
                         + self.public + '\n')
         self.out = self.root / 'release'
         self.out.mkdir()
-        self.bundle = self.signed_bundle(self.out / 'MU300-fusion-1.1.0-universal-portable.zip')
+        self.bundle = self.signed_bundle(self.out / 'MU300-fusion-1.1.0-device-update.zip')
+        self.computers = {system: self.signed_bundle(self.out / f'MU300-fusion-1.1.0-{suffix}.zip',
+                                                     self.catalog(installer_set=system, host={'program': 'e' * 64}))
+                          for system, suffix in RELEASE['COMPUTERS'].items()}
+        # the extension bundle's own checks are tested with tools/fusion-release.py's extension commands
+        self.extensions = self.out / 'fusion-extensions-bundle.zip'
+        self.extensions.write_bytes(b'extension bundle')
+        self.checked_extensions = []
+        stub = lambda path, signers, now=None: self.checked_extensions.append(Path(path).name)
+        patcher = patch.dict(RELEASE['check'].__globals__, {'check_extensions_bundle': stub})
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
-    def catalog(self, version=VERSION):
+    def catalog(self, version=VERSION, installer_set='device', **extra):
         build = version + '-r20261210.120000-g' + COMMIT[:8] + '-s' + 'b' * 8
-        return {'format': 2, 'version': version, 'source_commit': COMMIT, 'installer_set': 'portable', 'adb': {},
+        return {'format': 2, 'version': version, 'source_commit': COMMIT, 'installer_set': installer_set, **extra,
                 'components': [], 'payloads': {
                     profile: {'kernel_release': kernel, 'image_version': profile + '-' + build,
                               'release_sha256': 'c' * 64, 'files': []}
@@ -65,6 +77,7 @@ class ReleaseIndex(unittest.TestCase):
         data = json.dumps(catalog or self.catalog(), sort_keys=True).encode()
         catalog_file = self.root / ('catalog-' + path.stem + '.json')
         catalog_file.write_bytes(data)
+        catalog_file.with_name(catalog_file.name + '.sig').unlink(missing_ok=True)
         with ZipFile(path, 'x') as archive:
             archive.writestr('fusion-bundle.json', data)
             archive.writestr('payload.bin', b'fixture payload')
@@ -83,12 +96,13 @@ class ReleaseIndex(unittest.TestCase):
         self.assertEqual(index['version'], VERSION)
         self.assertEqual(index['bundle'], {'name': self.bundle.name, 'bytes': self.bundle.stat().st_size,
                                            'sha256': hashlib.sha256(self.bundle.read_bytes()).hexdigest(),
-                                           'installer_set': 'portable'})
+                                           'installer_set': 'device'})
         self.assertEqual(set(index['models']), {'mu300', 'u30pro', 'f50pro'})
         self.assertEqual(index['notes'], NOTES)
         ssh_sign(self.key, 'mu300-fusion-index', index_file)
         checked, signer, bundle_signer = RELEASE['check'](self.out, signers=self.signers)
         self.assertEqual((checked['version'], signer, bundle_signer), (VERSION, 'fusion-test', 'fusion-test'))
+        self.assertEqual(self.checked_extensions, ['fusion-extensions-bundle.zip'])
         # OpenSSH itself accepts the same signature and signers line.
         signers = self.root / 'allowed'
         signers.write_text(self.signers)
@@ -135,8 +149,49 @@ class ReleaseIndex(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'does not match the bundle'):
             RELEASE['check'](self.out, signers=self.signers)
 
+    def test_the_index_names_the_device_update(self):
+        with self.assertRaisesRegex(ValueError, 'not the device update bundle'):
+            RELEASE['write_index'](self.computers['linux'], NOTES, '2026-12-10', self.root / 'x', signers=self.signers)
+        self.assertFalse((self.root / 'x').exists())
+
+    def test_the_computers_bundles_and_the_extension_bundle_must_agree(self):
+        ssh_sign(self.key, 'mu300-fusion-index', self.write())
+        linux = self.computers['linux']
+        data = linux.read_bytes()
+        linux.unlink()
+        with self.assertRaisesRegex(ValueError, 'bundles for the computers are missing: MU300-fusion-1.1.0-linux-x64.zip'):
+            RELEASE['check'](self.out, signers=self.signers)
+        # other firmware, another computer's bundle under this name, an unsigned one, a wrong checksum
+        catalog = self.catalog(installer_set='linux', host={'program': 'e' * 64})
+        catalog['payloads']['mu300']['release_sha256'] = 'd' * 64
+        cases = [(catalog, True, 'other firmware'),
+                 (self.catalog(installer_set='macos', host={'p': 'e' * 64}), True, 'not the bundle for linux'),
+                 (self.catalog(installer_set='linux'), True, 'not the bundle for linux'),
+                 (self.catalog(installer_set='linux', host={'p': 'e' * 64}), False, 'not signed')]
+        for catalog, sign, error in cases:
+            with self.subTest(error=error):
+                linux.unlink(missing_ok=True)
+                self.signed_bundle(linux, catalog, sign=sign)
+                with self.assertRaisesRegex(ValueError, error):
+                    RELEASE['check'](self.out, signers=self.signers)
+        linux.write_bytes(data)
+        checksum = hashlib.sha256(data).hexdigest() + '  ' + linux.name + chr(10)
+        linux.with_name(linux.name + '.sha256').write_text(checksum)
+        RELEASE['check'](self.out, signers=self.signers)
+        linux.with_name(linux.name + '.sha256').write_text('0' * 64 + '  ' + linux.name + '\n')
+        with self.assertRaisesRegex(ValueError, 'does not match the bundle'):
+            RELEASE['check'](self.out, signers=self.signers)
+        linux.with_name(linux.name + '.sha256').write_text(hashlib.sha256(data).hexdigest() + '  ' + linux.name + '\n')
+        self.extensions.unlink()
+        with self.assertRaisesRegex(ValueError, 'fusion-extensions-bundle.zip is missing'):
+            RELEASE['check'](self.out, signers=self.signers)
+
+    def test_names_match_the_bundle_tool(self):
+        bundle = runpy.run_path(str(ROOT / 'tools/fusion-bundle.py'))
+        self.assertEqual({**RELEASE['COMPUTERS'], 'device': RELEASE['DEVICE_SUFFIX'][1:-4]}, bundle['EDITIONS'])
+
     def test_unsigned_bundle_or_index_and_existing_files_are_refused(self):
-        unsigned = self.signed_bundle(self.root / 'unsigned.zip', sign=False)
+        unsigned = self.signed_bundle(self.root / 'MU300-fusion-1.1.0-device-update.zip', sign=False)
         with self.assertRaisesRegex(ValueError, 'not signed'):
             RELEASE['write_index'](unsigned, NOTES, '2026-12-10', self.root / 'u', signers=self.signers)
         self.assertFalse((self.root / 'u').exists())
@@ -158,14 +213,18 @@ class ReleaseIndex(unittest.TestCase):
         self.assertIn('add --yes', output.getvalue())
         command = RELEASE['release_command'](self.out, INDEX['parse'](index_file.read_bytes()), 'owner/repo')
         self.assertEqual(command[:8], ['gh', 'release', 'create', VERSION, '--repo', 'owner/repo', '--verify-tag', '--latest'])
-        self.assertEqual([Path(p).name for p in command[-4:]],
-                         [self.bundle.name, self.bundle.name + '.sha256', 'fusion-index.json', 'fusion-index.json.sig'])
+        self.assertEqual([Path(p).name for p in command[command.index('--notes') + 2:]],
+                         [self.bundle.name, self.bundle.name + '.sha256', 'fusion-index.json', 'fusion-index.json.sig',
+                          'MU300-fusion-1.1.0-windows-x64.zip', 'MU300-fusion-1.1.0-windows-x64.zip.sha256',
+                          'MU300-fusion-1.1.0-macos-arm64.zip', 'MU300-fusion-1.1.0-macos-arm64.zip.sha256',
+                          'MU300-fusion-1.1.0-linux-x64.zip', 'MU300-fusion-1.1.0-linux-x64.zip.sha256',
+                          'fusion-extensions-bundle.zip'])
 
 
 class IndexFormat(unittest.TestCase):
     def index(self, **change):
         catalog = ReleaseIndex.catalog(None)
-        data = json.loads(INDEX['build'](catalog, 'MU300-fusion-1.1.0-universal-portable.zip', 100, 'd' * 64,
+        data = json.loads(INDEX['build'](catalog, 'MU300-fusion-1.1.0-device-update.zip', 100, 'd' * 64,
                                          NOTES, '2026-12-10'))
         data.update(change)
         return json.dumps(data).encode()

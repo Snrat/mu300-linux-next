@@ -1,13 +1,13 @@
 # 设备端全量更新：fusion-update
 
-阶段 F 起，MU300 Fusion 只用全量包更新，差分 OTA 已删除。设备上的 `fusion-update` 负责检查、下载、安装和回退；之后的设备网页“系统更新”和便携入口 `Fusion-Install.py --update` 都调用它。
+阶段 F 起，MU300 Fusion 只用全量包更新，差分 OTA 已删除。设备上的 `fusion-update` 负责检查、下载、安装和回退；之后的设备网页“系统更新”和电脑端安装器的 `--update` 都调用它。
 
 ## 命令
 
 | 命令 | 作用 |
 |---|---|
 | `fusion-update check [--source URL]` | 下载并校验签名的版本索引 `fusion-index.json`，比较已装版本 |
-| `fusion-update download` | 下载上次检查到的通用包，可断点续传；核对大小、SHA-256 和包签名，不对就删掉 |
+| `fusion-update download` | 下载上次检查到的设备升级包（`-device-update.zip`，不带电脑端程序），可断点续传；核对大小、SHA-256 和包签名，不对就删掉 |
 | `fusion-update apply [--bundle 文件] [--extension 文件]... [--reboot]` | 安装已下载的包，或电脑传上来的包；已装扩展在新系统首次启动时重新安装 |
 | `fusion-update rollback [--reboot]` | 回到保留的上一版本和它的 boot |
 | `fusion-update status` | 当前或上一次操作的状态（JSON，给网页用） |
@@ -19,7 +19,7 @@
 | `fusion-update extension-remove ID` | `mu300-ext remove ID` |
 | `fusion-update extension-status` | 当前或上一次扩展操作的状态（JSON） |
 
-只有执行 `check` 和 `extensions` 时才联网取索引，后台不轮询。扩展操作与系统更新共用一把锁，状态写在 `extensions-status.json`，不覆盖系统更新的 `status.json`。扩展的细节见 [扩展包设计](EXTENSIONS.zh-CN.md)。索引地址默认是 `https://github.com/Snrat/mu300-linux-next/releases/latest/download/fusion-index.json`，可以用 uci 选项 `fusion_update.main.source` 改成镜像。通用包从索引所在的目录下载（跟随跳转后的地址），所以镜像只要同时放索引、签名和包即可。扩展索引默认是 `https://github.com/Snrat/mu300-linux-next/releases/download/extensions/fusion-extensions.json`（固定发布 `extensions`），uci 选项是 `fusion_update.main.extensions_source`。
+只有执行 `check` 和 `extensions` 时才联网取索引，后台不轮询。扩展操作与系统更新共用一把锁，状态写在 `extensions-status.json`，不覆盖系统更新的 `status.json`。扩展的细节见 [扩展包设计](EXTENSIONS.zh-CN.md)。索引地址默认是 `https://github.com/Snrat/mu300-linux-next/releases/latest/download/fusion-index.json`，可以用 uci 选项 `fusion_update.main.source` 改成镜像。设备升级包从索引所在的目录下载（跟随跳转后的地址），所以镜像只要同时放索引、签名和这个包即可。扩展索引默认是 `https://github.com/Snrat/mu300-linux-next/releases/download/extensions/fusion-extensions.json`（固定发布 `extensions`），uci 选项是 `fusion_update.main.extensions_source`。
 
 原项目的 `mu300-update` 仍是函数库（`mu300-user-packages`、构建脚本和账号迁移服务会加载它）。在 Fusion 镜像上，它的 `check` 转给 `fusion-update`，`apply`、`boot`、`rollback`、`rollback-boot`、`clean` 拒绝执行并提示改用 `fusion-update`，不会再装上原项目的系统。
 

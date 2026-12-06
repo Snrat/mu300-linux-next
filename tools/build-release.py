@@ -169,7 +169,7 @@ def digest(path):
 
 def host_programs(names):
     """The host programs among a release's NAMES: the Fusion bundle carries them once (G4), a release none."""
-    host = set(runpy.run_path(str(TOP / 'tools/fusion-host-set.py'))['files']())
+    host = set(runpy.run_path(str(TOP / 'tools/fusion-host-set.py'))['host_names']())
     host |= {'OpenWrt-Installer.exe', 'OpenWrt-Installer-macOS.command', 'OpenWrt-Installer.py', 'desktop/installer.py'}
     trees = ('OpenWrt-Installer.app/', 'tools/backend/', 'tools/macos/', 'tools/linux/', 'launchers/')
     return sorted(n for n in names if n in host or n.startswith(trees))
