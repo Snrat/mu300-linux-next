@@ -1,7 +1,10 @@
-"""The Go installer engine (installer/engine) against the Python implementation it replaces.
+"""The Go installer engine (installer/engine) against the Python implementation it replaced.
 
-The vectors under installer/engine/internal/*/testdata were decided by the Python modules; if one of those
-modules changes, --check fails here until the vectors are regenerated and the Go port follows. The
+The vectors under installer/engine/internal/*/testdata were decided by the Python modules. G5 retired the
+host Python installer; the modules the vectors were decided by are frozen (installer/conformance/frozen-r2,
+frozen.py), and --check still asks them, so a stored vector cannot drift from them. The modules that stay
+in the repository (the signature and catalog code the device's fusion-update runs) are asked as they are:
+if one of them changes, --check fails here until the vectors are regenerated and the Go port follows. The
 extension reader's vectors (internal/extension/testdata) are that Go package's own golden file since G6d-4
 (D50): its rules are no longer the Python module's. The Go tests
 run where Go 1.27 or newer is installed (the WSL build host); elsewhere they are skipped, never downloaded.
@@ -50,24 +53,14 @@ class GoTests(unittest.TestCase):
 
 
 class Conformance(unittest.TestCase):
-    """installer/conformance: the Python reference, run again on the fake devices from a freshly built
-    synthetic bundle, still gives the committed baselines. A change of the reference's device traffic
-    must come with new baselines (run.py --reference) in the same commit. Needs Linux with bubblewrap and
-    Go 1.27 (the fake adb); skipped elsewhere."""
-
-    def test_reference_still_matches_the_baselines(self):
-        go, version = go_version()
-        if not sys.platform.startswith('linux') or not shutil.which('bwrap'):
-            self.skipTest('the storage level needs Linux with bubblewrap')
-        if not go or not version or version < (1, 27):
-            self.skipTest('Go 1.27 or newer is not installed')
-        result = subprocess.run([sys.executable, str(TOP / 'installer/conformance/run.py'), '--reference',
-                                 '--compare'], capture_output=True, text=True, timeout=1800)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+    """installer/conformance: the Go engine, run on the fake devices from a freshly built synthetic bundle,
+    still gives the committed baselines. The Python reference that recorded the first layer was retired in
+    G5; that layer is a frozen golden file. Needs Linux with bubblewrap and Go 1.27 (the fake adb); skipped
+    elsewhere."""
 
     def test_go_engine_matches_the_baselines(self):
         """Every scenario with a "go" section, run by the Go engine, is the same in both layers
-        (installer/conformance/compare.py): the reference's baseline on the device side and by its
+        (installer/conformance/compare.py): the frozen Python baseline on the device side and by its
         conclusions, and the Go engine's own baseline (baselines-go/) in everything. The others are reported
         as pending."""
         go, version = go_version()

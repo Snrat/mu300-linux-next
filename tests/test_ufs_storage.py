@@ -14,7 +14,11 @@ import zlib
 
 from helpers import TOP, ShellTest
 sys.path.insert(0,str(TOP))
-from installer.backend import gpt, storage, uninstall
+# the host installer's GPT and storage modules, which G5 retired: frozen at their last bytes
+# (installer/conformance/frozen.py); StorageLibrary below tests the device's own storage.sh
+import runpy  # noqa: E402
+runpy.run_path(str(TOP / 'installer/conformance/frozen.py'))['backend']()
+from backend import gpt, storage, uninstall  # noqa: E402
 
 
 def snapshot(block, sectors=64*2097152):

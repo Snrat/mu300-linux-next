@@ -75,7 +75,9 @@ class SelectDevice(ShellTest):
 class AndroidProfile(ShellTest):
     def test_f50_v50_and_u30air_match_the_desktop_installer(self):
         import runpy
-        desktop=runpy.run_path(str(TOP/'desktop/installer.py'))
+        # the host Python installer G5 retired, frozen at its last bytes (installer/conformance/frozen.py)
+        frozen=runpy.run_path(str(TOP/'installer/conformance/frozen.py'))
+        desktop=runpy.run_path(str(frozen['src']('desktop/installer.py')))
         cases=[('F50','MU300','ums9620','f50'),('V50','MU3351','ums9620','v50'),
                ('V50','MU3351','other',None),('V50','MU300','ums9620',None),
                ('F50','MU3351','ums9620',None),('U30_Air','U30Air','ums9620','u30air'),

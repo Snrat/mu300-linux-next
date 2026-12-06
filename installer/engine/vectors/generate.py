@@ -23,7 +23,11 @@ import sys
 import tempfile
 
 TOP = Path(__file__).resolve().parents[3]
-SIGNATURE = runpy.run_path(str(TOP / 'installer/backend/fusion_signature.py'))
+# The host installer G5 retired decided these vectors; its modules are frozen at the bytes the vectors were
+# made with (installer/conformance/frozen.py): src() of a repository path, backend() for its package.
+FROZEN = runpy.run_path(str(TOP / 'installer/conformance/frozen.py'))
+src = FROZEN['src']
+SIGNATURE = runpy.run_path(str(src('installer/backend/fusion_signature.py')))
 SIG_VECTORS = TOP / 'installer/engine/internal/sig/testdata/vectors.json'
 NOW = '2026-12-02T00:00:00Z'
 
@@ -168,7 +172,7 @@ def sig_vectors(release_index=None, extension_catalog=None):
             add('crafted key: ' + label, msg, forged,
                 'mu300-fusion ssh-ed25519 ' + base64.b64encode(blob).decode() + '\n')
 
-    signers = (TOP / 'installer/backend/fusion-signers').read_text(encoding='utf-8')
+    signers = (src('installer/backend/fusion-signers')).read_text(encoding='utf-8')
     for directory, file, namespace in ((release_index, 'fusion-index.json', 'mu300-fusion-index'),
                                        (extension_catalog, 'fusion-extensions.json', 'mu300-fusion-extensions')):
         if directory:
@@ -180,7 +184,7 @@ def sig_vectors(release_index=None, extension_catalog=None):
     return vectors
 
 
-MODELS = runpy.run_path(str(TOP / 'installer/backend/model_compat.py'))
+MODELS = runpy.run_path(str(src('installer/backend/model_compat.py')))
 PROFILE_VECTORS = TOP / 'installer/engine/internal/profile/testdata/vectors.json'
 PROFILE_MODELS = ['MU300', 'mu300', 'F50', 'F50 PRO', 'F50PRO', 'F50-Pro', 'F50 PRO X', 'MU3356', 'MU5358',
                   'MU5358D', 'MU5358E', 'MU5358F', 'U30PRO', 'U30 Pro', 'U30 Air', 'U30Air', 'u30_air', 'MU5352',
@@ -231,7 +235,7 @@ def check_profile():
     return 1 if changed else 0
 
 
-COMPONENTS = runpy.run_path(str(TOP / 'installer/backend/fusion_components.py'))
+COMPONENTS = runpy.run_path(str(src('installer/backend/fusion_components.py')))
 BOOT = runpy.run_path(str(TOP / 'installer/runtime/boot-codec/boot.py'))
 BOOT_DIR = TOP / 'installer/engine/internal/boot/testdata'
 BOOT_VECTORS = BOOT_DIR / 'vectors.json'
@@ -586,8 +590,8 @@ def inventory_text(**values):
 
 
 def storage_vectors():
-    storage = runpy.run_path(str(TOP / 'installer/backend/storage.py'))
-    gpt = runpy.run_path(str(TOP / 'installer/backend/gpt.py'))
+    storage = runpy.run_path(str(src('installer/backend/storage.py')))
+    gpt = runpy.run_path(str(src('installer/backend/gpt.py')))
     device = runpy.run_path(str(TOP / 'installer/conformance/device.py'))
     import zlib
 
@@ -690,8 +694,8 @@ def storage_vectors():
     class RecoveryRequired(RuntimeError):
         pass
 
-    uninstall_source = (TOP / 'installer/backend/uninstall.py').read_text(encoding='utf-8')
-    online_source = (TOP / 'installer/backend/online_shrink.py').read_text(encoding='utf-8')
+    uninstall_source = (src('installer/backend/uninstall.py')).read_text(encoding='utf-8')
+    online_source = (src('installer/backend/online_shrink.py')).read_text(encoding='utf-8')
     shrink = {'struct': struct, 'zlib': zlib, 'RecoveryRequired': RecoveryRequired,
               'gpt': types.SimpleNamespace(gpt_space=gpt['gpt_space'], sector_size=gpt['sector_size']),
               'storage': types.SimpleNamespace(disk_node=storage['disk_node'], part_node=storage['part_node'])}
@@ -743,10 +747,10 @@ def transport_vectors():
     """adb_endpoint, wireless_serial, shlex.quote and diagnostics.redact, decided by the backend."""
     import shlex
     # transport.py imports its siblings relatively; only its two pure functions are needed here
-    source = (TOP / 'installer/backend/transport.py').read_text(encoding='utf-8')
+    source = (src('installer/backend/transport.py')).read_text(encoding='utf-8')
     namespace = {}
     exec('import ipaddress, re\n' + source[source.index('def adb_endpoint'):source.index('class Adb:')], namespace)
-    redact = runpy.run_path(str(TOP / 'installer/backend/diagnostics.py'))['redact']
+    redact = runpy.run_path(str(src('installer/backend/diagnostics.py')))['redact']
     endpoints = ['192.168.77.1', '192.168.77.1:5555', '192.168.77.1:40123', '192.168.077.1', '256.1.1.1',
                  '192.168.77.1:0', '192.168.77.1:65536', '192.168.77.1:-1', ' 10.0.0.2:5555 ', 'Phone.Local',
                  'phone-1.lan:7000', '-phone', 'a..b', 'a' * 64, '[fe80::1]', '[FE80::1]:5555', 'fe80::1',
@@ -775,7 +779,7 @@ def transport_vectors():
 
 BUILDER = runpy.run_path(str(TOP / 'boot/build-boot-image.py'))
 DESKTOP = runpy.run_path(str(TOP / 'desktop/boot_image.py'))
-DEVICE_PAYLOAD = runpy.run_path(str(TOP / 'installer/backend/device_payload.py'))
+DEVICE_PAYLOAD = runpy.run_path(str(src('installer/backend/device_payload.py')))
 DESKTOP_VECTORS = BOOT_DIR / 'desktop.json'
 MU300_VECTORS = TOP / 'installer/engine/internal/service/testdata/device-vectors.json'
 
@@ -924,8 +928,7 @@ def installed_vectors():
     import hashlib
     import struct
     import zlib
-    if str(TOP / 'installer') not in sys.path:
-        sys.path.insert(0, str(TOP / 'installer'))
+    FROZEN['backend']()
     from backend import boot_image, boot_recovery
     size = 64 << 20
 
@@ -1116,7 +1119,7 @@ def mu300_vectors():
             dirs, files = DEVICE_PAYLOAD['checked_archive'](data)
             return {'dirs': sorted(dirs), 'files': [[n, hashlib.sha256(v[0]).hexdigest(), v[1]] for n, v in files.items()]}
         vectors.append({'name': name, 'tar': data.hex(), 'expect': value_outcome(run)})
-    installer = runpy.run_path(str(TOP / 'desktop/installer.py'))
+    installer = runpy.run_path(str(src('desktop/installer.py')))
     sizes = [{'name': f'{text} of {maximum} MiB', 'text': text, 'maximum': maximum,
               'expect': value_outcome(lambda t=text, m=maximum: installer['image_size'](t, m))}
              for text, maximum in (('4.0', 8196), ('2', 4096), ('1.99', 8196), ('4.004', 8196), ('8.01', 8196),
@@ -1211,8 +1214,7 @@ def evidence_vectors():
     """backend/install_evidence.py's Ext4Evidence on stored ext4 images, some with a patched superblock."""
     import hashlib
     import struct
-    if str(TOP / 'installer') not in sys.path:
-        sys.path.insert(0, str(TOP / 'installer'))
+    FROZEN['backend']()
     from backend.install_evidence import Ext4Evidence
     images = ext4_images()
     ops = [['super'], ['file', 'openwrt/etc/mu300/desktop-mode', 4096], ['file', '.mu300/boot-os', 4096],
@@ -1282,8 +1284,7 @@ REMOVAL_VECTORS = REMOVAL_DIR / 'testdata/vectors.json'
 def removal_worker():
     """backend/uninstall_worker.py's WORKER (the growth functions included): the device worker the Go engine
     embeds as internal/removal/worker.sh."""
-    if str(TOP / 'installer') not in sys.path:
-        sys.path.insert(0, str(TOP / 'installer'))
+    FROZEN['backend']()
     from backend.uninstall_worker import WORKER
     return WORKER
 
@@ -1291,8 +1292,7 @@ def removal_worker():
 def removal_vectors():
     """backend/uninstall_boot.py's build: the one-shot maintenance boot of a removal, described once decoded
     (its LZ4 bytes differ, contract D23)."""
-    if str(TOP / 'installer') not in sys.path:
-        sys.path.insert(0, str(TOP / 'installer'))
+    FROZEN['backend']()
     from backend.uninstall_boot import build
     template = load_gz('generic-template.img.gz')
     nl = chr(10)
@@ -1425,8 +1425,7 @@ def check():
 
 def growth_templates():
     """backend/android_growth_boot.py's device templates, which the Go engine embeds as internal/removal/growth/."""
-    if str(TOP / 'installer') not in sys.path:
-        sys.path.insert(0, str(TOP / 'installer'))
+    FROZEN['backend']()
     from backend import android_growth_boot
     return {'wrapper.sh': android_growth_boot.WRAPPER, 'setup.sh': android_growth_boot.SETUP,
             'finish.sh': android_growth_boot.FINISH}

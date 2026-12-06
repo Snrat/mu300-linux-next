@@ -8,6 +8,9 @@ import tempfile
 import unittest
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+# G5 retired the host installer: its modules come from the frozen copy (installer/conformance/frozen.py)
+import runpy
+runpy.run_path(str(Path(__file__).resolve().parents[1]/'conformance/frozen.py'))['backend']()
 from backend.native_boot import codec
 
 WORKER='/data/local/tmp/mu300-desktop-012345abcdef/run.sh'

@@ -108,7 +108,6 @@ class Rules(unittest.TestCase):
     def test_tf_boot_and_package_stay_wired_to_mainline(self):
         init = (TOP / 'boot' / 'init').read_text()
         builder = (TOP / 'tools' / 'build-openwrt-tf-magisk.sh').read_text()
-        installer = (TOP / 'desktop' / 'installer.py').read_text()
         port = (TOP / 'upstream' / 'port' / 'install.py').read_text()
         self.assertIn('/dev/mmcblk[1-9]p1', init)
         self.assertIn('mu300sd', init)
@@ -119,9 +118,12 @@ class Rules(unittest.TestCase):
         self.assertIn('MU300_KERNEL', builder)
         self.assertIn('6.18) DEFAULT_UO=$TOP/upstream/out', builder)
         self.assertIn('7.2) DEFAULT_UO=$TOP/upstream/out-7.2', builder)
-        # the TF boot device is the slot opposite Android (the retired Magisk customize.sh decided this before)
-        self.assertIn("export MU300_TF_BOOTDEV=/dev/block/by-name/boot_'+a.linux", installer)
-        self.assertIn("self.linux='b' if self.slot=='a' else 'a'", installer)
+        # the TF boot device is the slot opposite Android (the retired Magisk customize.sh and then the host
+        # Python installer decided this before; the Go engine's TF installation does now)
+        service = TOP / 'installer' / 'engine' / 'internal' / 'service'
+        self.assertIn('export MU300_TF_BOOTDEV=/dev/block/by-name/boot_%s', (service / 'device_tf.go').read_text(encoding='utf-8'))
+        session = (service / 'device_session.go').read_text(encoding='utf-8')
+        self.assertIn('case "a":\n\t\ta.Linux = "b"\n\tcase "b":\n\t\ta.Linux = "a"', session)
         worker = (TOP / 'tools' / 'tf-install-worker.sh').read_text()
         self.assertIn('--no-reboot', worker)
         self.assertIn('lazy_itable_init=1,lazy_journal_init=1,nodiscard',

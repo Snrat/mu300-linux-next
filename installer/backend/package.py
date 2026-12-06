@@ -4,8 +4,16 @@ import json
 from pathlib import Path
 import re
 
-from .state import sha
 from .boot_payload import boot_member
+
+
+def sha(path):
+    """SHA-256 of the file at PATH (state.sha until G5 retired the host installer's record module)."""
+    h = hashlib.sha256()
+    with open(path, 'rb') as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+            h.update(chunk)
+    return h.hexdigest()
 
 
 class PackageFileError(Exception):

@@ -226,7 +226,8 @@ class NativeBoot(unittest.TestCase):
     def test_native_receipt_recovers_atomic_publication_gap_but_rejects_changed_plan(self):
         import sys
         from types import SimpleNamespace
-        sys.path.insert(0,str(REPO/'installer'))
+        # G5 retired the host installer: its modules come from the frozen copy (installer/conformance/frozen.py)
+        runpy.run_path(str(REPO/'installer/conformance/frozen.py'))['backend']()
         from backend.native_boot import native_receipt
         android=AndroidFiles(self.root)
         canonical=self.root/'canonical.img';canonical.write_bytes(boot(b'NEW',b'RAM',True))
@@ -242,7 +243,8 @@ class NativeBoot(unittest.TestCase):
     def test_uninstall_restores_android_companions_in_both_directions_and_retries_failed_write(self):
         import sys
         from types import SimpleNamespace
-        sys.path.insert(0,str(REPO/'installer'))
+        # G5 retired the host installer: its modules come from the frozen copy (installer/conformance/frozen.py)
+        runpy.run_path(str(REPO/'installer/conformance/frozen.py'))['backend']()
         from backend.native_boot import restore_android_companions
         for slot in ('a','b'):
             directory=self.root/('restore-'+slot);directory.mkdir()

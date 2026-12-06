@@ -515,17 +515,10 @@ class Installers(unittest.TestCase):
         ai = (TOP / 'tools/android-install.sh').read_text()
         self.assertLess(ai.index('"$P/android-bootchain.sh" check'), ai.index('tf_release "$R"'))
         self.assertLess(ai.index('# --- bootchain begin'), ai.index('for os in $OSES'))
-        # the retired Magisk customize.sh used to set this; the desktop installer's TF env does now
-        self.assertIn("'SYNC_BOOTCHAIN':1", (TOP / 'desktop/installer.py').read_text())
-
-    def test_desktop_plans_before_install(self):
-        for file, plan, install in (
-                ('install.sh', 'BC_LINE=$(su_do', 'say "$(t \'Ready to install\')"'),
-                ('install.ps1', '$BC_LINE = SuDo', "Say (T 'Ready to install')")):
-            src = (TOP / file).read_text()
-            self.assertLess(src.index(plan), src.index(install))
-            self.assertIn('SYNC_BOOTCHAIN', src)
-            self.assertIn('mu300-bootchain-backup', src)
+        # the retired Magisk customize.sh and then the host Python installer used to set this; the Go engine's
+        # TF installation does now (G5 retired the Python installer and the root install scripts)
+        self.assertIn('{"SYNC_BOOTCHAIN", "1"}',
+                      (TOP / 'installer/engine/internal/service/device_tf.go').read_text(encoding='utf-8'))
 
     def test_switch_command_subcommand(self):
         sw = (TOP / 'tools/android-linux-switch.sh').read_text()

@@ -1,17 +1,15 @@
 #!/usr/bin/env python3
-"""Run conformance scenarios (README.md): the reference implementation to make baselines, or the Go
-engine to compare with them.
+"""Run conformance scenarios (README.md): the Go engine, compared with the baselines.
 
-    python3 installer/conformance/run.py --reference [SCENARIO...]   run Python, rewrite the baselines
-    python3 installer/conformance/run.py --reference --compare ...   run Python, compare with the baselines
     python3 installer/conformance/run.py [SCENARIO...]               run Go, compare in both layers
     python3 installer/conformance/run.py --record-go [SCENARIO...]   run Go, rewrite its own baselines
 
-A Go run is compared in two layers (compare.py): with the Python baselines (the device side exactly, the
-host side by its conclusions) and with the Go engine's own baselines (everything exactly). Without names
-every scenario in scenarios/ runs. Needs Linux with bubblewrap (the storage level), Go
-(the fake adb is built from installer/engine) and, for --reference, Python's lz4 and paramiko where the
-scenario uses them. A scenario whose Go side is not written yet is reported as pending.
+A run is compared in two layers (compare.py): with the Python baselines (the device side exactly, the
+host side by its conclusions) and with the Go engine's own baselines (everything exactly). The Python
+baselines were recorded with the Python reference implementation, which G5 retired: they are frozen golden
+files now, and a scenario added since is Go only (go_only). Without names every scenario in scenarios/
+runs. Needs Linux with bubblewrap (the storage level) and Go (the fake adb is built from installer/engine).
+A scenario whose Go side is not written yet is reported as pending.
 """
 import argparse
 import hashlib
@@ -22,7 +20,6 @@ import re
 import runpy
 import shutil
 import signal
-import site
 import struct
 import subprocess
 import sys
@@ -612,7 +609,7 @@ def boot_content(device_dir, partition, token=None, path=None):
 
 
 def bounded(command, *, timeout, check=False, input=None, capture=False, **kwargs):
-    """subprocess.run in a process group of its own: a timeout ends the whole group (the reference's backend
+    """subprocess.run in a process group of its own: a timeout ends the whole group (the driver, the engine
     and the fake SSH too), so nothing is left behind holding the harness's pipes."""
     stdio = {'stdout': subprocess.PIPE, 'stderr': subprocess.PIPE} if capture else {}
     text = capture or input is not None
@@ -630,19 +627,17 @@ def bounded(command, *, timeout, check=False, input=None, capture=False, **kwarg
     return result
 
 
-def run_one(name, scenario_path, root, bundle, fakeadb, reference, check=False, engine=None, fakessh=None,
-            record_go=False):
+def run_one(name, scenario_path, root, bundle, fakeadb, engine=None, fakessh=None, record_go=False):
     scenario = json.loads(scenario_path.read_text(encoding='utf-8'))
     cli_result = None
-    # a scenario of behaviour the reference does not have (a new Go feature, e.g. migration's questions) names
-    # its contract entry; it has no Python baseline, and only layer 2 compares it
+    # a scenario of behaviour the retired Python reference did not have (a Go feature, e.g. migration's
+    # questions) names its contract entry; it has no layer 1 baseline, and only layer 2 compares it. Since G5
+    # every new scenario is one: layer 1 is frozen.
     go_only = scenario.get('go_only')
     if go_only is not None:
         if not (isinstance(go_only, dict) and re.fullmatch(r'D\d+', go_only.get('contract', '')) and
                 go_only.get('reason')):
             return 'failed', 'a Go-only scenario names its contract entry and reason'
-        if reference:
-            return 'skipped', 'Go only (' + go_only['contract'] + '): the reference has no such behaviour'
     work = root / name
     if work.exists():
         shutil.rmtree(work)
@@ -667,72 +662,66 @@ def run_one(name, scenario_path, root, bundle, fakeadb, reference, check=False, 
     env = {'PATH': f'{work / "bin"}:/usr/local/bin:/usr/bin:/bin', 'HOME': str(home),
            'LOCALAPPDATA': str(home / 'appdata'), 'FUSION_FAKEADB_STATE': str(device_dir), 'LC_ALL': 'C.UTF-8',
            'PYTHONDONTWRITEBYTECODE': '1', 'TMPDIR': str(work),
-           # HOME is the scenario's; the reference still needs the user's own paramiko and lz4
-           'PYTHONUSERBASE': site.getuserbase(),
            # the Go engine's conformance build also trusts the harness's key (a signed bundle variant)
            'FUSION_CONFORMANCE_SIGNERS': conformance_signer()}
     if scenario.get('extension_bundles'):
         # and, for extension packages and catalogs only, the same key for their namespaces
         env['FUSION_CONFORMANCE_EXTENSION_SIGNERS'] = conformance_extension_signer()
     if scenario.get('crash'):
-        # where the implementation ends itself, EFFECT:POINT (crash_backend.py, the Go engine's conformance
-        # build); the request marked "crashes" observes the end and reference.py starts it again
+        # where the engine ends itself, EFFECT:POINT (its conformance build); the request marked "crashes"
+        # observes the end and driver.py starts it again
         env['FUSION_CONFORMANCE_CRASH'] = scenario['crash']
     observed = work / 'observations.ndjson'
     # a scenario whose device runs OpenWrt over SSH runs in a private network namespace (netns.sh)
     wrap = (['unshare', '--user', '--map-root-user', '--net', '--', 'bash', str(HERE / 'netns.sh'), str(fakessh)]
             if 'openwrt' in scenario['device'] else [])
-    if reference:
-        bounded(wrap + [sys.executable, str(HERE / 'reference.py'), str(scenario_path), str(bundle), str(state),
-                        str(observed)], env=env, check=True, timeout=scenario.get('timeout', 600))
+    go = scenario.get('go')
+    if go is None:
+        return 'pending', 'the Go engine has no ' + scenario.get('mode', name) + ' yet'
+    if go['kind'] == 'protocol':
+        # the scenario's own requests, sent to the Go engine's protocol server; "requests" in the go section
+        # replaces them where the Go engine deliberately behaves otherwise (a restart it asks for itself
+        # instead of the harness's, D55), with a registered difference for what that changes
+        path = scenario_path
+        if go.get('requests'):
+            path = work / 'go-scenario.json'
+            path.write_text(json.dumps({**scenario, 'reference': {**scenario['reference'], 'requests': go['requests']}}),
+                            encoding='utf-8')
+        bounded(wrap + [sys.executable, str(HERE / 'driver.py'), str(path), str(bundle),
+                        str(state), str(observed)], env={**env, 'FUSION_PROTOCOL_SERVER': str(engine)},
+                check=True, timeout=scenario.get('timeout', 600))
     else:
-        go = scenario.get('go')
-        if go is None:
-            return 'pending', 'the Go engine has no ' + scenario.get('mode', name) + ' yet'
-        if go['kind'] == 'protocol':
-            # the scenario's own requests, sent to the Go engine's protocol server; "requests" in the go section
-            # replaces them where the Go engine deliberately behaves otherwise (a restart it asks for itself
-            # instead of the harness's, D55), with a registered difference for what that changes
-            path = scenario_path
-            if go.get('requests'):
-                path = work / 'go-scenario.json'
-                path.write_text(json.dumps({**scenario, 'reference': {**scenario['reference'], 'requests': go['requests']}}),
-                                encoding='utf-8')
-            bounded(wrap + [sys.executable, str(HERE / 'reference.py'), str(path), str(bundle),
-                            str(state), str(observed)], env={**env, 'FUSION_PROTOCOL_SERVER': str(engine)},
+        serial = scenario['device'].get('serial', 'FUSIONCONF01')
+        args = [a.replace('<BUNDLE>', str(bundle)).replace('<STATE>', str(state)).replace('<SERIAL>', serial)
+                .replace('<EXTENSIONS>', str(work / 'extensions')) for a in go['args']]
+        if go.get('setup'):
+            # the protocol requests that leave the records the command line then works on (a paused
+            # operation to resume), sent to the Go engine's protocol server as the reference sends them
+            setup = work / 'go-setup.json'
+            setup.write_text(json.dumps({**scenario, 'reference': {'kind': 'protocol', 'requests': go['setup']}}),
+                             encoding='utf-8')
+            server = {'FUSION_PROTOCOL_SERVER': str(engine)}
+            bounded(wrap + [sys.executable, str(HERE / 'driver.py'), str(setup), str(bundle), str(state),
+                            str(work / 'go-setup.ndjson')], env={**env, **server},
                     check=True, timeout=scenario.get('timeout', 600))
-        else:
-            serial = scenario['device'].get('serial', 'FUSIONCONF01')
-            args = [a.replace('<BUNDLE>', str(bundle)).replace('<STATE>', str(state)).replace('<SERIAL>', serial)
-                    .replace('<EXTENSIONS>', str(work / 'extensions')) for a in go['args']]
-            if go.get('setup'):
-                # the protocol requests that leave the records the command line then works on (a paused
-                # operation to resume), sent to the Go engine's protocol server as the reference sends them
-                setup = work / 'go-setup.json'
-                setup.write_text(json.dumps({**scenario, 'reference': {'kind': 'protocol', 'requests': go['setup']}}),
-                                 encoding='utf-8')
-                server = {'FUSION_PROTOCOL_SERVER': str(engine)}
-                bounded(wrap + [sys.executable, str(HERE / 'reference.py'), str(setup), str(bundle), str(state),
-                                str(work / 'go-setup.ndjson')], env={**env, **server},
-                        check=True, timeout=scenario.get('timeout', 600))
-            # the answers typed in turn (interactive mode, from a pipe), or given as variables (answers mode)
-            typed = ''.join(answer + chr(10) for answer in go.get('stdin', []))
-            calm = {k: v for k, v in env.items() if k != 'FUSION_CONFORMANCE_CRASH'}  # the crash is the setup's
-            result = bounded(wrap + [str(engine), *args], env={**calm, **go.get('env', {})}, capture=True, input=typed,
-                             timeout=scenario.get('timeout', 600))
-            (work / 'go-stdout.txt').write_text(result.stdout, encoding='utf-8')
-            (work / 'go-stderr.txt').write_text(result.stderr, encoding='utf-8')
-            if result.returncode != go.get('exit', 0):
-                return 'different', (f'exit {result.returncode}, expected {go.get("exit", 0)}\n'
-                                     + (result.stderr or result.stdout)[-1500:])
-            problem = (leaked(go.get('secrets', []), result, state) or pushed_settings(device_dir, go.get('settings')) or
-                       image_extensions(device_dir, work, scenario, go.get('image_extensions')))
-            if problem:
-                return 'different', problem
-            # the command line's output and exit code are layer 2's (cli_observations); layer 1 compares the
-            # device traffic and the files, and the reference's entry text only by its conclusions
-            cli_result = result
-            observed.write_text('', encoding='utf-8')
+        # the answers typed in turn (interactive mode, from a pipe), or given as variables (answers mode)
+        typed = ''.join(answer + chr(10) for answer in go.get('stdin', []))
+        calm = {k: v for k, v in env.items() if k != 'FUSION_CONFORMANCE_CRASH'}  # the crash is the setup's
+        result = bounded(wrap + [str(engine), *args], env={**calm, **go.get('env', {})}, capture=True, input=typed,
+                         timeout=scenario.get('timeout', 600))
+        (work / 'go-stdout.txt').write_text(result.stdout, encoding='utf-8')
+        (work / 'go-stderr.txt').write_text(result.stderr, encoding='utf-8')
+        if result.returncode != go.get('exit', 0):
+            return 'different', (f'exit {result.returncode}, expected {go.get("exit", 0)}\n'
+                                 + (result.stderr or result.stdout)[-1500:])
+        problem = (leaked(go.get('secrets', []), result, state) or pushed_settings(device_dir, go.get('settings')) or
+                   image_extensions(device_dir, work, scenario, go.get('image_extensions')))
+        if problem:
+            return 'different', problem
+        # the command line's output and exit code are layer 2's (cli_observations); layer 1 compares the
+        # device traffic and the files, and the reference's entry text only by its conclusions
+        cli_result = result
+        observed.write_text('', encoding='utf-8')
     normalizer = Normalizer(work, bundle, state)
     # a record deleted during the scenario is no longer in the state folder: its ID comes from the plan's answer
     for line in observed.read_text(encoding='utf-8').splitlines():
@@ -801,41 +790,13 @@ def run_one(name, scenario_path, root, bundle, fakeadb, reference, check=False, 
     (work / 'normalized.ndjson').write_text(''.join(line + chr(10) for line in lines), encoding='utf-8')
     compared = (scenario.get('go') or {}).get('compare')
     baseline = BASELINES / (name + '.ndjson')
-    if reference:
-        errors = [item for item in host if item.get('kind') == 'error' or
-                  item.get('kind') == 'response' and not (item.get('data') or {}).get('ok')]
-        final = [item['data'].get('status') for item in host if item.get('kind') == 'event' and
-                 item.get('type') == 'transaction' and isinstance(item.get('data'), dict)]
-        if scenario.get('expect_final') and (not final or final[-1] != scenario['expect_final']):
-            return 'failed', f'the reference ended {final[-1] if final else "without a transaction"}, '                              f'not {scenario["expect_final"]}'
-        broken = [item for item in host if item.get('kind') == 'event' and
-                  ((item.get('data') or {}).get('error') or {}).get('code') == 'host_runtime_unavailable']
-        if broken:
-            return 'failed', 'the reference could not load its SSH runtime (paramiko): ' + json.dumps(broken[0])[:300]
-        if errors and not scenario.get('expect_error'):
-            return 'failed', 'the reference failed: ' + json.dumps(errors[0], ensure_ascii=False)
-        said = [item['line'] for item in host if item.get('kind') == 'text']
-        if scenario.get('expect_text') and not any(scenario['expect_text'] in line for line in said):
-            return 'failed', 'the reference did not say ' + json.dumps(scenario['expect_text'], ensure_ascii=False) + \
-                ': ' + json.dumps(said[-3:], ensure_ascii=False)
-        unknown = [line for line in lines if '"by": "unknown"' in line]
-        if unknown:
-            return 'failed', 'the scenario lacks rules for: ' + unknown[0]
-        if not check:
-            BASELINES.mkdir(exist_ok=True)
-            baseline.write_text('\n'.join(lines) + '\n', encoding='utf-8')
-            return 'recorded', f'{len(lines)} observations'
     if go_only is not None:
         expected = None
     elif not baseline.is_file():
-        return 'failed', 'no baseline: record it with --reference'
+        return 'failed', 'no layer 1 baseline: it is frozen since G5, so a new scenario is Go only (go_only)'
     else:
         expected = baseline.read_text(encoding='utf-8').splitlines()
-    if reference:
-        # the reference against its own baselines: everything exactly
-        problem = compare.first_difference(expected, lines, 'python')
-        return ('same', f'{len(lines)} observations') if problem is None else ('different', problem)
-    # layer 1: the Python baseline, the device side exactly and the host side by its conclusions
+    # layer 1: the Python baseline (frozen since G5), the device side exactly and the host side by its conclusions
     if go_only is not None:
         status, detail = 'same', 'Go only (' + go_only['contract'] + ')'
     else:
@@ -866,17 +827,12 @@ def run_one(name, scenario_path, root, bundle, fakeadb, reference, check=False, 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     parser.add_argument('scenarios', nargs='*')
-    parser.add_argument('--reference', action='store_true', help='run the Python reference and rewrite baselines')
-    parser.add_argument('--compare', action='store_true',
-                        help='with --reference: compare with the baselines instead of rewriting them')
     parser.add_argument('--record-go', action='store_true',
                         help='run Go and rewrite its own baselines (layer 2) where layer 1 is the same; check the '
                              'change with golden_diff.py')
     parser.add_argument('--work', type=Path, help='keep the runs here (default: a temporary directory)')
     parser.add_argument('--bundle', type=Path, help='an extracted bundle of make_bundle.py to reuse')
     args = parser.parse_args(argv)
-    if args.record_go and args.reference:
-        parser.error('--record-go runs the Go engine; it does not go with --reference')
     names = args.scenarios or sorted(p.stem for p in SCENARIOS.glob('*.json'))
     temporary = None
     if args.work:
@@ -888,13 +844,13 @@ def main(argv=None):
     try:
         fakeadb = build_fakeadb(root)
         fakessh = build_go(root, 'fakessh')
-        engine = None if args.reference else build_go(root, 'fusion-install', tags=('conformance',))
+        engine = build_go(root, 'fusion-install', tags=('conformance',))
         bundle = args.bundle.absolute() if args.bundle else make_bundle.build(root / 'bundle-build')[1]
         results = {}
         for name in names:
             try:
-                status, detail = run_one(name, SCENARIOS / (name + '.json'), root, bundle, fakeadb, args.reference,
-                                         args.compare, engine, fakessh, args.record_go)
+                status, detail = run_one(name, SCENARIOS / (name + '.json'), root, bundle, fakeadb, engine, fakessh,
+                                         args.record_go)
             except subprocess.TimeoutExpired as error:
                 # one scenario that does not end (bounded() has ended its process group) fails alone; the
                 # others still run

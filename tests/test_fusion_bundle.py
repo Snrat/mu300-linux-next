@@ -19,10 +19,13 @@ ROOT = Path(__file__).resolve().parents[1]
 BUNDLE = runpy.run_path(str(ROOT / 'tools/fusion-bundle.py'))
 HOST = BUNDLE['HOST']
 REFERENCE = runpy.run_path(str(ROOT / 'installer/conformance/make_bundle.py'))
-INSTALL = BUNDLE['API']
+# the portable edition's Python entry, which reads these bundles: G5 retired it, the conformance bundle keeps it
+# frozen (installer/conformance/frozen.py), and these tests still read the bundles with it
+FROZEN = runpy.run_path(str(ROOT / 'installer/conformance/frozen.py'))
+INSTALL = runpy.run_path(str(FROZEN['src']('tools/fusion-install.py')))
 COMPONENTS = BUNDLE['COMPONENTS']
 CANONICAL = runpy.run_path(str(ROOT / 'tools/rootfs-archive.py'))
-MATCH = runpy.run_path(str(ROOT / 'installer/backend/model_compat.py'))['mu300_android']
+MATCH = runpy.run_path(str(FROZEN['src']('installer/backend/model_compat.py')))['mu300_android']
 VERSION = 'fusion-0.1.0-fixture'
 COMMIT = 'a' * 40
 TREE = 'e' * 40
@@ -377,9 +380,9 @@ esac
             # The data-keeping install and removal run the installer backend from these files.
             self.assertIn('fusion_driver.py', archive.namelist())
             for name in REFERENCE['backend_files']():
-                self.assertEqual(archive.read('installer/' + name), (ROOT / 'installer' / name).read_bytes())
+                self.assertEqual(archive.read('installer/' + name), FROZEN['src']('installer/' + name).read_bytes())
             # --update/--rollback: the SSH side and the device updater it uploads (phase F)
-            self.assertEqual(archive.read('fusion_remote.py'), (ROOT / 'tools/fusion_remote.py').read_bytes())
+            self.assertEqual(archive.read('fusion_remote.py'), FROZEN['src']('tools/fusion_remote.py').read_bytes())
             self.assertIn('fusion_index.py', archive.namelist())
             self.assertEqual(set(catalog['updater']), set(BUNDLE['updater_files']()))
             guide = archive.read('START-HERE.md').decode()

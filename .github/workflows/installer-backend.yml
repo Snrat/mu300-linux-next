@@ -1,8 +1,10 @@
 name: Installer backend (Python)
 
-# installer/tests: the Python installer backend, which the conformance harness still runs as its reference until
-# G5 retires it, on Windows and macOS (no device writes). The former GUI workflows (gui.yml, gui-macos.yml) ran
-# these before they built the Tauri interface; like them, this runs when asked.
+# installer/tests on Windows and macOS (no device writes): the Python modules that stay after G5 retired the host
+# installer (the signature, catalog and extension code the device's fusion-update runs, the release tools'
+# package checks), and the few tests the U30 Pro release checks still run against the frozen backend
+# (installer/conformance/frozen.py). The former GUI workflows (gui.yml, gui-macos.yml) ran these before they
+# built the Tauri interface; like them, this runs when asked.
 on:
   workflow_dispatch:
 

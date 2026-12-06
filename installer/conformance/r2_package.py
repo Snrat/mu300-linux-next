@@ -17,6 +17,8 @@ import runpy
 
 TOP = Path(__file__).resolve().parents[2]  # the repository (this file is installer/conformance/)
 UMS9632 = TOP/'platforms/ums9632'  # its native boot adapter and init
+# the host installer G5 retired, at its recorded bytes (frozen.py): src() of a repository path
+src = runpy.run_path(str(Path(__file__).resolve().parent/'frozen.py'))['src']
 
 def sha(path):
     h = hashlib.sha256()
@@ -58,25 +60,25 @@ unset MU300_DEPLOY_ROOT
     dest = stage/'desktop'; assets = dest/'files/boot'; assets.mkdir(parents=True)
     for n in ('installer.py', 'binary_io.py', 'boot_control.py', 'update_control.py', 'boot_image.py', 'android-image.sh', 'android-write-part.sh', 'android-write-free.sh', 'android-loop.sh', 'local-update.sh', 'configure.sh', 'PORT-SOURCES.json'):
         shared={'binary_io.py':'binary_io.py','boot_control.py':'boot_image.py','update_control.py':'mu300_update.py'}
-        shutil.copyfile(TOP/'installer/backend'/shared[n] if n in shared else TOP/'desktop'/n, dest/n)
+        shutil.copyfile(src('installer/backend/'+shared[n]) if n in shared else src('desktop/'+n), dest/n)
     if platform == 'u30pro':
         shutil.copyfile(UMS9632/'desktop/native_u30pro.py',dest/'native_u30pro.py')
         shutil.copyfile(TOP/'installer/runtime/boot-codec/boot.py',dest/'boot-runtime.py')
     if generic:
         for name, target in [('boot_payload.py', 'boot-payload.py'), ('model_compat.py', 'model-compat.py'),
                              ('device_payload.py', 'device-payload.py')]:
-            shutil.copyfile(TOP/'installer/backend'/name, dest/target)
+            shutil.copyfile(src('installer/backend/'+name), dest/target)
         shutil.copyfile(TOP/'installer/runtime/boot-codec/boot.py', dest/'boot-runtime.py')
     # Desktop fixes must apply even when augmenting an older Magisk archive;
     # its original scripts stay byte-for-byte unchanged.
     shutil.copyfile(TOP/'tools/android-bootchain.sh', dest/'android-bootchain.sh')
-    shutil.copyfile(TOP/'installer/backend/windows_mtp.py', dest/'windows_mtp.py')
-    shutil.copyfile(TOP/'installer/backend/storage.py', dest/'storage.py')
-    shutil.copyfile(TOP/'installer/backend/gpt.py', dest/'gpt.py')
+    shutil.copyfile(src('installer/backend/windows_mtp.py'), dest/'windows_mtp.py')
+    shutil.copyfile(src('installer/backend/storage.py'), dest/'storage.py')
+    shutil.copyfile(src('installer/backend/gpt.py'), dest/'gpt.py')
     # read only when an extension package is imported (--extension): the format, and its signature's check
-    shutil.copyfile(TOP/'installer/backend/extension.py', dest/'extension.py')
-    shutil.copyfile(TOP/'installer/backend/fusion_signature.py', dest/'fusion_signature.py')
-    shutil.copyfile(TOP/'installer/backend/fusion-signers', dest/'fusion-signers')
+    shutil.copyfile(src('installer/backend/extension.py'), dest/'extension.py')
+    shutil.copyfile(src('installer/backend/fusion_signature.py'), dest/'fusion_signature.py')
+    shutil.copyfile(src('installer/backend/fusion-signers'), dest/'fusion-signers')
     shutil.copyfile(TOP/'rootfs/overlay/opt/mu300/lib/storage.sh', dest/'storage-lib.sh')
     shutil.copyfile(TOP/'rootfs/overlay/opt/mu300/lib/storage.sh', assets/'storage-lib.sh')
     shutil.copyfile(TOP/'tools/android-bootchain.sh', dest/'bootchain.sh')
@@ -92,16 +94,16 @@ unset MU300_DEPLOY_ROOT
     mod=importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
     (assets/'repair').mkdir(); mod.prepare(Path(repair),assets/'repair')
     (stage/'docs').mkdir()
-    shutil.copyfile(TOP/'desktop/README.md',stage/'docs/DESKTOP-INSTALL.md')
-    shutil.copyfile(TOP/'desktop/START-HERE.md',stage/'START-HERE.md')
-    shutil.copyfile(TOP/'desktop/installer.py',stage/'OpenWrt-Installer.py')
+    shutil.copyfile(src('desktop/README.md'),stage/'docs/DESKTOP-INSTALL.md')
+    shutil.copyfile(src('desktop/START-HERE.md'),stage/'START-HERE.md')
+    shutil.copyfile(src('desktop/installer.py'),stage/'OpenWrt-Installer.py')
     extras=stage/'extras/android';extras.mkdir(parents=True,exist_ok=True)
     shutil.copyfile(TOP/'android/ufi-tools/mu300-system-switch.js',extras/'openwrt-system-switch-plugin.js')
     # Python source runs from the archive root, so resolve its support files there.
     portable = os.environ.get('OPENWRT_GUI_OPTIONAL') == '1'
     if not portable and exe and not Path(exe).is_dir():
         fingerprint=json.loads(Path(str(exe)+'.json').read_text())
-        current={n:sha(TOP/'desktop'/n) for n in ('installer.py','boot_image.py')}
+        current={n:sha(src('desktop/'+n)) for n in ('installer.py','boot_image.py')}
         if fingerprint['source'] != current: raise ValueError('desktop EXE is stale; rebuild it')
         (stage/'tools/legacy').mkdir(parents=True,exist_ok=True)
         shutil.copyfile(exe,stage/'tools/legacy/installer.exe')
@@ -136,7 +138,7 @@ unset MU300_DEPLOY_ROOT
     relocated={layout[n]:h for n,h in before.items()}
     manifest={'format':2,'kernel':kernel,'magisk':relocated,'magisk_layout':layout,
               'desktop':{p.relative_to(stage).as_posix():sha(p) for p in stage.rglob('*') if p.is_file() and p.relative_to(stage).as_posix() not in relocated},
-              'source':{n:sha(TOP/'desktop'/n) for n in ('installer.py','boot_image.py')}}
+              'source':{n:sha(src('desktop/'+n)) for n in ('installer.py','boot_image.py')}}
     if platform == 'u30pro':
         manifest['platform']='u30pro'
     if generic:

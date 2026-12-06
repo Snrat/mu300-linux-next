@@ -41,9 +41,10 @@ import zlib
 from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED, ZIP_STORED, BadZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
-INSTALL = ROOT / 'tools/fusion-install.py'
 SHARED = ROOT / 'installer'
-API = runpy.run_path(str(INSTALL))
+# the model releases a bundle holds: profile -> the inner installer's folder name (tools/fusion-install.py's
+# until G5 retired the Python host installer; the Go engine's profiles are internal/profile)
+PROFILES = {'mu300': 'mu300-family', 'u30pro': 'u30pro', 'f50pro': 'f50pro'}
 COMPONENTS_FILE = SHARED / 'backend/fusion_components.py'
 COMPONENTS = runpy.run_path(str(COMPONENTS_FILE))
 SIGNATURE_FILE = SHARED / 'backend/fusion_signature.py'
@@ -52,18 +53,59 @@ SIGNERS_FILE = SHARED / 'backend' / SIGNATURE['SIGNERS_FILE']
 # the allowed signers the Go programs embed (a copy of SIGNERS_FILE, internal/sig TestSignersAreTheRepositorys);
 # a release ships it so that tools/fusion-sign.py can tell whether its own installer accepts a signature
 ENGINE_SIGNERS = SHARED / 'engine/internal/sig' / SIGNATURE['SIGNERS_FILE']
-REMOTE = ROOT / 'tools/fusion_remote.py'
 HOST = runpy.run_path(str(ROOT / 'tools/fusion-host-set.py'))
+# The device updater an update over SSH uploads, in upload order: its name in the bundle's fusion-update/
+# folder -> its source in this repository. The Go engine uploads them in this order (internal/update
+# UpdaterFiles); the table was tools/fusion_remote.py's until G5 retired the Python host installer.
+UPDATER_FILES = {
+    'fusion-update': 'rootfs/overlay/opt/mu300/bin/fusion-update',
+    'mu300-update': 'rootfs/overlay/opt/mu300/bin/mu300-update',
+    'fusion_update.py': 'rootfs/overlay/opt/mu300/lib/fusion-update/fusion_update.py',
+    'fusion_signature.py': 'installer/backend/fusion_signature.py',
+    'fusion_index.py': 'installer/backend/fusion_index.py',
+    'fusion_components.py': 'installer/backend/fusion_components.py',
+    'fusion_extensions.py': 'installer/backend/fusion_extensions.py',
+    'extension.py': 'installer/backend/extension.py',
+    'fusion-signers': 'installer/backend/fusion-signers',
+}
 
 
 def updater_files():
     """The device updater an update over SSH uploads (name in fusion-update/ -> repository source)."""
-    return runpy.run_path(str(REMOTE))['UPDATER_FILES']
+    return dict(UPDATER_FILES)
+
+
+# digest and payload_identity were tools/fusion-install.py's until G5 retired the Python host installer
+def digest(path):
+    with path.open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def payload_identity(read):
+    """Model and release of an installer, given read(name) -> bytes for its files."""
+    manifest = json.loads(read('desktop/manifest.json'))
+    release = json.loads(read('desktop/release.json'))
+    platform, product = manifest.get('platform'), manifest.get('product')
+    if platform == 'u30pro' and product in ('u30pro', 'f50pro'):
+        target = product
+    elif platform in (None, 'mu300') and product in (None, 'mu300'):
+        target = 'mu300'
+    else:
+        raise ValueError('Unrecognized model metadata in native package')
+    if release.get('profile') != target:
+        raise ValueError('Native manifest and release profile disagree')
+    kernel = release.get('kernel_release', '')
+    required = '6.18.'
+    if not isinstance(kernel, str) or not kernel.startswith(required):
+        raise ValueError(f'{target} requires Linux {required[:-1]} on this release line')
+    return target, release
+
+
 ROOTFS = COMPONENTS['ROOTFS']
 PLATFORM_OF = {'mu300': 'ums9620', 'u30pro': 'ums9632', 'f50pro': 'ums9632'}
 GZIP_HEADER = bytes.fromhex('1f8b08000000000000ff')  # deflate, no name, no time, unknown OS
 TAR_END = bytes(1024)
-TARGETS = tuple(API['PROFILES'])
+TARGETS = tuple(PROFILES)
 # a product carries its release description and no host program: the bundles have them (G4)
 RELEASE_ENTRIES = {'desktop/release.json'}
 HOST_FILES = ('OpenWrt-Installer.exe', 'OpenWrt-Installer-macOS.command', *sorted(HOST['host_names']()))
@@ -347,7 +389,7 @@ def prepare(inputs, version, verify):
         verify(target, path)
         with ZipFile(path) as archive:
             check_product(path, set(archive.namelist()))
-            profile, release = API['payload_identity'](archive.read)
+            profile, release = payload_identity(archive.read)
         source = release['source_commit']
         if (profile != target or release['source_dirty'] is not False
                 or not release['private_version'].startswith(version + '-r')
@@ -357,7 +399,7 @@ def prepare(inputs, version, verify):
         commit = source
         records[target] = {'kernel_release': release['kernel_release'],
                            'image_version': release['image_version'],
-                           'release_sha256': API['digest'](path)}
+                           'release_sha256': digest(path)}
     files = {target: inner_files(inputs[target]) for target in TARGETS}
     rootfs = {target: tar_members(files[target][ROOTFS][0]) for target in TARGETS}
     parts = layered_rootfs(rootfs)
@@ -416,7 +458,7 @@ def write(prepared, destination, verify, *, top, catalog_extra, signing_key=None
                 # Root filesystem parts are deflate data already.
                 archive.writestr(member, data, compress_type=ZIP_STORED if key in prepared['rootfs_parts'] else ZIP_DEFLATED)
         self_check(pending, prepared['releases'], prepared['rootfs'], verify)
-        pending_hash = API['digest'](pending)
+        pending_hash = digest(pending)
         # Hard-link from the same filesystem so a concurrent release cannot be overwritten.
         os.link(pending, destination)
         try:

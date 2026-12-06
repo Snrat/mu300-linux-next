@@ -6,6 +6,10 @@ import unittest
 from types import SimpleNamespace
 import zlib
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+# G5 retired the host installer: its modules come from the frozen copy (installer/conformance/frozen.py)
+import runpy
+runpy.run_path(str(Path(__file__).resolve().parents[1]/'conformance/frozen.py'))['backend']()
 from backend.boot_image import boot_installed_mu300,trial_control
 from backend.adapter import installation_committed
 from test_boot_switch import fixture

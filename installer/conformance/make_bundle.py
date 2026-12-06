@@ -34,6 +34,9 @@ import zipfile
 TOP = Path(__file__).resolve().parents[2]
 PRO = TOP / 'platforms/ums9632'
 CODEC = runpy.run_path(str(TOP / 'installer/runtime/boot-codec/boot.py'))
+# the retired host installer's files, at their recorded bytes (frozen.py): src() of a repository path
+FROZEN = runpy.run_path(str(Path(__file__).resolve().parent / 'frozen.py'))
+src = FROZEN['src']
 REPAIR_FILES = runpy.run_path(str(TOP / 'desktop/prepare-tools.py'))['FILES']
 VERSION = 'fusion-0.0.0'
 COMMIT = '0123456789abcdef0123456789abcdef01234567'
@@ -45,10 +48,10 @@ SCRIPTS = ('android-install.sh', 'android-bootchain.sh', 'mu300-vendor-from-devi
            'tf-stage.sh', 'tf-install-worker.sh')
 
 
-# The portable edition before G4, which the Python reference runs from: the bundle's Python entry, its
+# The portable edition before G4, which the Python reference ran from: the bundle's Python entry, its
 # installer backend and the guide that went with them. tools/fusion-bundle.py wrote it until G4; a release
-# bundle now carries the Go host programs (tools/fusion-host-set.py) instead.
-INSTALLER = TOP / 'installer'
+# bundle now carries the Go host programs (tools/fusion-host-set.py) instead. G5 retired that installer:
+# its files come from frozen-r2/ (frozen.py), so the bundle is the one the baselines were recorded with.
 # Windows entry: the py launcher is missing on many Python installs (python.org without the launcher,
 # Microsoft Store, embedded), so try it first and then python itself, both required to be 3.11+.
 # ASCII only: cmd.exe reads the file in the console code page.
@@ -112,8 +115,7 @@ def backend_files():
     names = ['backend_entry.py', 'resources.py', 'device/f2fs-online-arm64', 'device/build.json',
              'device/f2fs-online.c', 'runtime/storage-mu300.sh']
     for top in ('backend', 'runtime/boot-codec'):
-        names += sorted(path.relative_to(INSTALLER).as_posix() for path in (INSTALLER / top).rglob('*')
-                        if path.is_file() and '__pycache__' not in path.parts and path.suffix != '.pyc')
+        names += [top + '/' + name for name in FROZEN['listing']('installer/' + top)]
     return names
 
 
@@ -123,18 +125,18 @@ def reference_top(bundler):
     signers = bundler['write_bundle'].__globals__['SIGNERS_FILE']  # the module's own, as sign() reads it
     guide = REFERENCE_GUIDE.format(host_instructions=REFERENCE_HOST, entry_points=REFERENCE_ENTRY)
     top = [('START-HERE.md', guide.encode()),
-           ('Fusion-Install.py', (TOP / 'tools/fusion-install.py').read_bytes()),
-           ('fusion_model_compat.py', (INSTALLER / 'backend/model_compat.py').read_bytes()),
-           ('fusion_components.py', (INSTALLER / 'backend/fusion_components.py').read_bytes()),
-           ('fusion_signature.py', (INSTALLER / 'backend/fusion_signature.py').read_bytes()),
+           ('Fusion-Install.py', src('tools/fusion-install.py').read_bytes()),
+           ('fusion_model_compat.py', src('installer/backend/model_compat.py').read_bytes()),
+           ('fusion_components.py', src('installer/backend/fusion_components.py').read_bytes()),
+           ('fusion_signature.py', src('installer/backend/fusion_signature.py').read_bytes()),
            (bundler['SIGNATURE']['SIGNERS_FILE'], signers.read_bytes()),
-           ('LICENSE-OpenWrt-Tools', (INSTALLER / 'LICENSE').read_bytes()),
+           ('LICENSE-OpenWrt-Tools', src('installer/LICENSE').read_bytes()),
            ('Start-Fusion.cmd', START_FUSION_CMD),
-           ('fusion_driver.py', (TOP / 'tools/fusion_driver.py').read_bytes())]
-    top += [('installer/' + name, (INSTALLER / name).read_bytes()) for name in backend_files()]
+           ('fusion_driver.py', src('tools/fusion_driver.py').read_bytes())]
+    top += [('installer/' + name, src('installer/' + name).read_bytes()) for name in backend_files()]
     # --update / --rollback: the SSH side and the index's version order
-    top += [('fusion_remote.py', (TOP / 'tools/fusion_remote.py').read_bytes()),
-            ('fusion_index.py', (INSTALLER / 'backend/fusion_index.py').read_bytes())]
+    top += [('fusion_remote.py', src('tools/fusion_remote.py').read_bytes()),
+            ('fusion_index.py', src('installer/backend/fusion_index.py').read_bytes())]
     return [(name, data, False) for name, data in top]
 
 
@@ -307,12 +309,14 @@ def model_release(work, profile, repair):
         if path.is_file() and path != manifest_path and name not in manifest['magisk']:
             manifest['desktop'][name] = sha(path.read_bytes())
     manifest_path.write_text(json.dumps(manifest, indent=2) + '\n', newline='\n')
-    sys.path.insert(0, str(TOP / 'installer'))
+    added = str(TOP / 'installer') not in sys.path
+    FROZEN['backend']()
     try:
         from backend.package import inspect_package
         inspect_package(stage)
     finally:
-        sys.path.remove(str(TOP / 'installer'))
+        if added:
+            sys.path.remove(str(TOP / 'installer'))
     output = work / f'{profile}.zip'
     with zipfile.ZipFile(output, 'x', zipfile.ZIP_DEFLATED) as archive:
         for path in sorted(stage.rglob('*')):

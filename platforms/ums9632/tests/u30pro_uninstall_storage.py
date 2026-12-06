@@ -13,6 +13,8 @@ import unittest
 TOP=Path(__file__).resolve().parents[1]
 REPO = TOP.parents[1]  # repository root: shared sources
 sys.path[:0]=[str(REPO/'installer'),str(REPO/'installer/tests')]
+# G5 retired the host installer: its modules come from the frozen copy (installer/conformance/frozen.py)
+runpy.run_path(str(REPO/'installer/conformance/frozen.py'))['backend']()
 from test_u30pro_boot import image,boot
 from backend.uninstall_boot import build,archives,entries
 

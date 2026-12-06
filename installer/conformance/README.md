@@ -331,10 +331,11 @@ python3 installer/conformance/golden_diff.py /tmp/before --allow 'path:record:re
 | 假 SSH | `installer/engine/cmd/fakessh`（Go，`golang.org/x/crypto/ssh`） | 扮演已安装 Fusion 的 OpenWrt：口令登录、`cat >` 上传、`sha256sum`、`status.json` 序列、重启断线 |
 | 测试包 | `installer/conformance/make_bundle.py` | 三个机型的发行包按发行构建的步骤组装（Magisk 暂存、`desktop/package.py`、`tools/tf-payload-manifest.py`），再由 `tools/fusion-bundle.py` 合成便携包；脚本、安装器和检查都是仓库自己的，只有根文件系统、内核与 ramdisk、ARM64 程序换成很小的合成数据。未签名，场景用 `allow_unsigned`；升级、回退场景用对照工具密钥签名的变体 |
 | 假设备 | `installer/conformance/device.py` | 按 U30 Air 的真实分区表（名称、起点、大小）生成整盘稀疏映像和两份 GPT、每个分区的稀疏文件、sysfs 块设备树、`/proc/mounts`、属性和 `df`；CID、序列号、GUID、启动 ID 全是合成的。布局：`stock`（userdata 占满）、`gap-4g`、`installed` |
-| 参考驱动 | `installer/conformance/reference.py` | `protocol`：经协议 1 逐条请求包内后端；`backup`：`package`、`probe` 后执行 `Adapter.backup`（与 `--backup` 相同，不做 USB 准备）；`remote`：包里 `Fusion-Install.py` 的 `--update`、`--rollback`（`fusion_remote`，paramiko） |
+| 驱动 | `installer/conformance/driver.py` | 协议 1 场景的客户端：逐条把请求发给 Go 引擎的协议服务器，中间执行对照工具自己的步骤（`idle`、`hold-lock`、`reboot`、`archive`、`set-record`）。G5 之前是 `reference.py`，也用来运行 Python 参考实现（见“G5 退役”） |
+| 冻结的参考实现 | `installer/conformance/frozen-r2/`、`frozen.py` | G5 退役的主机侧 Python 安装器，按仓库路径原样保存：测试包仍带着它（字节不变，基线就是用这个包录的），假设备和引擎的测试向量把其中的模块当作测试工具用。不再作为安装器运行 |
 | 场景 | `installer/conformance/scenarios/<名字>.json` | 设备描述、运行的模式和参数、答案、预期退出码 |
-| 基线 | `installer/conformance/baselines/<名字>.ndjson` | 参考实现的规范化轨迹 |
-| 运行器 | `installer/conformance/run.py` | 组设备、跑参考或 Go 版、规范化、比对或更新基线 |
+| 基线 | `installer/conformance/baselines/<名字>.ndjson` | 参考实现的规范化轨迹；G5 起是冻结的黄金文件 |
+| 运行器 | `installer/conformance/run.py` | 组设备、跑 Go 版、规范化、两层比对或重录 Go 基线 |
 | 差异表 | `installer/conformance/differences.json` | 场景 → 允许的差异条目（每条引用契约的 D 编号和说明） |
 
 与计划的不同：升级、回退的逐条轨迹用假 SSH 而不是 OpenWrt 容器。容器里跑的是上传上去的真实 `fusion-update`，它要真的改分区，轨迹也不确定；假 SSH 可以精确控制 `status.json` 和重启时机，Windows 上也能跑。原计划另加一个 dropbear 容器的冒烟测试（只登录、`cat >` 上传、`sha256sum`、无 SFTP），证明 Go 的 SSH 客户端与真实 dropbear 兼容；WSL 构建机上没有 dropbear，安装要下载软件包，尚未加入。在那之前，Go 的 SSH 客户端只对过假 SSH（`golang.org/x/crypto/ssh` 的服务器），与真实 dropbear 的兼容由 G3 之后的 U30 Air 上机一轮验证。
@@ -431,15 +432,23 @@ python3 installer/conformance/golden_diff.py /tmp/before --allow 'path:record:re
 ## 运行
 
 ```sh
-python3 installer/conformance/run.py --reference SCENARIO...            # 用参考实现跑，重写基线（审阅差异后提交）
-python3 installer/conformance/run.py --reference --compare SCENARIO...  # 用参考实现跑，与基线比对
 python3 installer/conformance/run.py SCENARIO...                        # 用 Go 版跑，两层比较
 python3 installer/conformance/run.py --record-go SCENARIO...            # 用 Go 版跑，重写 Go 基线（第一层相同时）
 python3 installer/conformance/golden_diff.py OLD [NEW] --allow ...      # 检查重录的 Go 基线只在声明的范围内改变
 ```
 
 - 不写场景名就跑 `scenarios/` 里的全部。`--work DIR` 保留每个场景的设备目录、状态目录和观察结果；`--bundle DIR` 复用已组好的测试包。
-- 参考实现：只读和协议 1 场景用包内的 `installer/backend_entry.py`；之后主菜单的写入路径用 `tools/fusion-install.py`，“其他”路径用包里的 `OpenWrt-Installer.py`。
+- 参考实现（G5 退役前）：只读和协议 1 场景用包内的 `installer/backend_entry.py`；之后主菜单的写入路径用 `tools/fusion-install.py`，“其他”路径用包里的 `OpenWrt-Installer.py`。这些文件现在只在 `frozen-r2/` 里，测试包照旧带着它们。
 - 观察结果的顺序：设备轨迹，参考实现的响应和事件，最后是记录目录里的文件（大小和哈希）。基线里的协议响应用于协议 1 场景的对照；命令行场景比对轨迹、退出码和文件。
 - Go 版：WSL 里 `go build` 出 `fusion-install` 和 `fakeadb`；Windows 上用交叉编出的可执行文件，只跑脚本层场景。
-- `tests/test_engine.py` 的 `Conformance` 在 Linux（bubblewrap、Go 1.27）上用参考实现重跑全部场景并与基线比对，所以参考实现的设备通信一变，就要在同一个提交里更新基线。当前的场景不需要 lz4 和 paramiko；写入和升级场景加入时，运行它们的环境要装上这两个模块。
+- `tests/test_engine.py` 的 `Conformance` 在 Linux（bubblewrap、Go 1.27）上用 Go 版重跑全部场景并做两层比较。G5 之前它还用参考实现重跑、与第一层基线比对；参考实现退役后第一层是冻结的黄金文件，这一项随之删除。
+
+## G5 退役（2026-12-06）
+
+按 AGENTS.md 完成六轮回归之后，主机侧 Python 安装器退役（产品自 G6f 起已不带它，D57）。对照工具这样处理：
+
+- **第一层基线冻结**：`baselines/` 不再能用参考实现重录。`run.py` 去掉了 `--reference`、`--compare`；之后新加的场景都是 Go 专有的（`go_only`，写明契约条目），只有第二层。第二层照旧可以用 `--record-go` 重录，并用 `golden_diff.py` 证明范围。
+- **测试包不变**：`make_bundle.py`、`r2_package.py` 经 `frozen.py` 的 `src()` 取文件：`frozen-r2/` 里有冻结副本的用副本（退役删除的文件，以及 G5 改了仓库版本的 `installer/backend/package.py`、`desktop/README.md`、`desktop/START-HERE.md`），其余照旧取仓库里的。退役后测试包仍是 `10bbe383…`，与退役前逐字节相同。
+- **测试工具**：假设备和 `installer/engine/vectors/generate.py` 用 `frozen.py` 的 `backend()` 导入后端：仓库里还在的模块用仓库的，已删除的从冻结副本里取。`generate.py --check` 仍逐条核对向量。
+- **驱动**：`reference.py` 改名为 `driver.py`，只保留发往 Go 引擎协议服务器的客户端和对照工具自己的步骤（两个锁目录照旧都建，观察结果不变）；`crash_backend.py` 删除，Go 的对照构建本来就自己读中断设置。
+- 冻结副本只能整体保留或整体删除，不能修改：改了就不再是录基线时的字节。
