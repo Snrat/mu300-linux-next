@@ -109,7 +109,9 @@ int main(int argc,char **argv) {
 class Feeder(unittest.TestCase):
     def test_real_feeder_marks_only_opened_card_and_counts_after_ack(self):
         src=(TOP/'devices/u30pro/overlay/usr/sbin/u30pro-ui-feed').read_text()
-        helpers=src[src.index('function clean('):src.index('function run()')]
+        # the request checks match through whole() (tests/test_ucode_whole_match.py), defined near the top
+        whole=next(line for line in src.splitlines() if line.startswith('function whole('))
+        helpers=whole+'\n'+src[src.index('function clean('):src.index('function run()')]
         listener=src[src.index('const panel_events='):src.index('const modem_events=')]
         program=r'''
 let requested={},sms_reads={},sms_open=null,sms_text=null,receive,shows=0,lists=0,fail=false;
