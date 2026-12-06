@@ -8,6 +8,9 @@
 'use strict';
 import * as fs from 'fs';
 import { cursor } from 'uci';
+// Whole-subject match. From libucode 2026.07.09 a pattern without the s flag is multi-line: ^ and $ also
+// anchor at line breaks, so a match must cover the entire value for the value to be valid.
+function whole(s, re) { let m = match(s, re); return m && m[0] === '' + s ? m : null; }
 
 const DEFAULT_SOURCE = 'https://github.com/Snrat/mu300-linux-next/releases/download/extensions/fusion-extensions.json';
 // where the page uploads a package or a bundle (cgi-io, the ACL allows writing this one file)
@@ -23,11 +26,11 @@ function read_json(path) {
 
 // POSIX bracket expressions: [:space:], not \s (inside brackets a backslash is taken literally)
 function valid_source(url) {
-	return type(url) == 'string' && length(url) <= 512 && match(url, /^https?:\/\/[^[:space:]"'<>\\]+$/) != null;
+	return type(url) == 'string' && length(url) <= 512 && whole(url, /^https?:\/\/[^[:space:]"'<>\\]+$/) != null;
 }
 
 function valid_id(id) {
-	return type(id) == 'string' && match(id, RE_ID) != null;
+	return type(id) == 'string' && whole(id, RE_ID) != null;
 }
 
 // make({root, confdir, bin, start}): root prefixes every device path (tests), start(argv) runs a detached command
@@ -61,7 +64,7 @@ function make(options) {
 	function installed() {
 		let found = {};
 		for (let n in sort(fs.lsdir(records) ?? [])) {
-			let m = match(n, /^([a-z][a-z0-9_-]{0,31})\.json$/);
+			let m = whole(n, /^([a-z][a-z0-9_-]{0,31})\.json$/);
 			if (!m || m[1] == 'last-install')
 				continue;
 			let r = read_json(records + '/' + n);

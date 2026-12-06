@@ -1,6 +1,9 @@
 // MU5358 banks provide independent owners; firmware still needs SPACTCARD. No I/O.
+// Whole-subject match. From libucode 2026.07.09 a pattern without the s flag is multi-line: ^ and $ also
+// anchor at line breaks, so a match must cover the entire value for the value to be valid.
+function whole(s, re) { let m = match(s, re); return m && m[0] === '' + s ? m : null; }
 export function slot(device) {
-    let m=match(device || '',/^\/dev\/stty_nr([0-5])$/);
+    let m=whole(device || '',/^\/dev\/stty_nr([0-5])$/);
     return m?int(int(m[1])/3):null;
 };
 export function wire(device,command) {

@@ -3,6 +3,9 @@
  * returned by any rpc method. */
 import { cursor } from 'uci';
 import { connect } from 'ubus';
+// Whole-subject match. From libucode 2026.07.09 a pattern without the s flag is multi-line: ^ and $ also
+// anchor at line breaks, so a match must cover the entire value for the value to be valid.
+function whole(s, re) { let m = match(s, re); return m && m[0] === '' + s ? m : null; }
 
 function text_ok(s, max) {
 	return type(s) == 'string' && length(s) <= max && !match(s, /[^ -~]/) && index(s, '"') < 0 && index(s, '\\') < 0;
@@ -10,7 +13,7 @@ function text_ok(s, max) {
 
 /* returns an error string or null */
 function validate(c) {
-	if (type(c.apn) != 'string' || !match(c.apn, /^[A-Za-z0-9_.-]{1,63}$/)) return 'The APN may contain only letters, digits, dots, underscores and hyphens (up to 63 characters)';
+	if (type(c.apn) != 'string' || !whole(c.apn, /^[A-Za-z0-9_.-]{1,63}$/)) return 'The APN may contain only letters, digits, dots, underscores and hyphens (up to 63 characters)';
 	if (c.auth != 'none' && c.auth != 'pap' && c.auth != 'chap') return 'Authentication must be none / PAP / CHAP';
 	if (c.pdp != 'ipv4' && c.pdp != 'ipv4v6') return 'IP type must be IPv4 or IPv4/IPv6';
 	if (!text_ok(c.username || '', 40)) return 'The username contains disallowed characters (no quotes or backslashes, up to 40 characters)';
@@ -57,7 +60,7 @@ function pdn_validate(list) {
 	let names = {}, cids = {};
 	for (let p in list) {
 		if (type(p) != 'object') return 'Invalid list of additional APNs';
-		if (type(p.name) != 'string' || !match(p.name, /^[a-z0-9_]{1,10}$/))
+		if (type(p.name) != 'string' || !whole(p.name, /^[a-z0-9_]{1,10}$/))
 			return 'The name of an additional APN may contain only lower-case letters, digits and underscores (up to 10 characters)';
 		if (names[p.name]) return sprintf('Additional APN %s: %s', p.name, 'The name is used twice');
 		names[p.name] = true;

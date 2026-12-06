@@ -7,6 +7,9 @@ import { cursor } from 'uci';
 import { info, status } from 'mu300.dash';
 import * as client from 'mu300.wifi-native';
 import { carrier_name } from 'mu300.carrier';
+// Whole-subject match. From libucode 2026.07.09 a pattern without the s flag is multi-line: ^ and $ also
+// anchor at line breaks, so a match must cover the entire value for the value to be valid.
+function whole(s, re) { let m = match(s, re); return m && m[0] === '' + s ? m : null; }
 
 uloop.init();
 const bus=connect(null,3), config=cursor();
@@ -154,7 +157,7 @@ function run() {
 timer=uloop.timer(100,run);
 const panel_events=bus.listener('u30pro.panel.request',(event,msg)=>{
     if(msg?.request=='sms_ack')requested.sms_ack=true;
-    if(msg?.request=='sms_read' && type(msg.id)=='string' && match(msg.id,/^[0-9]{1,20}$/) && msg.slot in ['0','1']) {
+    if(msg?.request=='sms_read' && type(msg.id)=='string' && whole(msg.id,/^[0-9]{1,20}$/) && msg.slot in ['0','1']) {
         let key=msg.slot+':'+msg.id;
         if(length(keys(sms_reads))>=16 && sms_reads[key]==null)delete sms_reads[keys(sms_reads)[0]];
         sms_reads[key]={id:msg.id,slot:msg.slot};

@@ -3,6 +3,9 @@
  * The AT reference with the response formats is docs/MODEM_AT.md. */
 import { popen, readfile, writefile, mkdir, stat, unlink } from 'fs';
 import { connect } from 'ubus';
+// Whole-subject match. From libucode 2026.07.09 a pattern without the s flag is multi-line: ^ and $ also
+// anchor at line breaks, so a match must cover the entire value for the value to be valid.
+function whole(s, re) { let m = match(s, re); return m && m[0] === '' + s ? m : null; }
 
 export const RUN = '/run/u30pro-modem';
 /* the command-line client (for jobs that run in the background) */
@@ -52,7 +55,7 @@ function at(cmd, timeout) {
 
 /* one SMS-SUBMIT PDU through the broker (AT+CMGS prompt handling lives in u30pro-atd) */
 function sms_send(len, pdu, timeout) {
-	if (type(len) != 'int' || type(pdu) != 'string' || !match(pdu, /^[0-9A-Fa-f]+$/) || length(pdu) < 14 || length(pdu) > 400)
+	if (type(len) != 'int' || type(pdu) != 'string' || !whole(pdu, /^[0-9A-Fa-f]+$/) || length(pdu) < 14 || length(pdu) > 400)
 		return { ok: false, status: 'invalid', error: 'invalid PDU', lines: [] };
 	let j = broker('sms', { len: len, pdu: pdu, timeout: int(timeout || 60000) }, timeout || 60000);
 	if (!j.lines) j.lines = [];
@@ -89,7 +92,7 @@ function csv(s) {
 	return out;
 }
 
-function num(s) { return (s != null && match(s, /^-?[0-9]+$/)) ? int(s) : null; }
+function num(s) { return (s != null && whole(s, /^-?[0-9]+$/)) ? int(s) : null; }
 
 /* ------------------------------------------------------------- band / freq maths */
 
@@ -218,8 +221,8 @@ function serving() {
 	if (e) {
 		let v = csv(e);
 		r.eps = { stat: num(v[1]), stat_text: REG[v[1]] ?? '', tac: v[2], ci: v[3], act: num(v[4]), act_text: ACT[v[4]] ?? '' };
-		if (v[2] && match(v[2], /^[0-9A-Fa-f]+$/)) r.eps.tac_dec = hex(v[2]);
-		if (v[3] && match(v[3], /^[0-9A-Fa-f]+$/)) {
+		if (v[2] && whole(v[2], /^[0-9A-Fa-f]+$/)) r.eps.tac_dec = hex(v[2]);
+		if (v[3] && whole(v[3], /^[0-9A-Fa-f]+$/)) {
 			let ci = hex(v[3]);
 			r.eps.eci = ci; r.eps.enb = ci >> 8; r.eps.cell = ci & 255;
 		}

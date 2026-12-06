@@ -47,6 +47,9 @@
 'use strict';
 
 import * as fs from 'fs';
+// Whole-subject match. From libucode 2026.07.09 a pattern without the s flag is multi-line: ^ and $ also
+// anchor at line breaks, so a match must cover the entire value for the value to be valid.
+function whole(s, re) { let m = match(s, re); return m && m[0] === '' + s ? m : null; }
 
 const DIR = '/etc/mu300/extensions';
 const PENDING = DIR + '/pending';
@@ -143,10 +146,7 @@ function cat(a, b) {
 }
 
 function full(value, re) {
-	if (type(value) != 'string')
-		return false;
-	let m = match(value, re);
-	return m != null && m[0] == value;
+	return type(value) == 'string' && whole(value, re) != null;
 }
 
 function quote(s) {
@@ -521,7 +521,7 @@ function sha256(paths) {
 	let r = capture(cat(['sha256sum'], paths));
 	let sums = {};
 	for (let line in split(r.out, '\n')) {
-		let m = match(line, /^([0-9a-f]{64})[ ][ *](.+)$/);
+		let m = whole(line, /^([0-9a-f]{64})[ ][ *](.+)$/);
 		if (m)
 			sums[m[2]] = m[1];
 	}
@@ -814,7 +814,7 @@ function kept_path(id) {
 function records(strict) {
 	let found = {};
 	for (let n in sort(fs.lsdir(DIR) ?? [])) {
-		let m = match(n, /^([a-z][a-z0-9_-]{0,31})\.json$/);
+		let m = whole(n, /^([a-z][a-z0-9_-]{0,31})\.json$/);
 		if (!m || index(RESERVED, m[1]) >= 0)
 			continue;
 		let r = read_json(DIR + '/' + n);
@@ -1138,7 +1138,7 @@ function configuration(names) {
 	let declared = {};
 	for (let n in sort(keys(lists)))
 		for (let entry in split(fs.readfile(lists[n]) ?? '', '\n')) {
-			let m = match(trim(entry), /^\/etc\/config\/([^\/]+)$/);
+			let m = whole(trim(entry), /^\/etc\/config\/([^\/]+)$/);
 			if (!m)
 				continue;
 			if (mine[n])
@@ -1151,7 +1151,7 @@ function configuration(names) {
 			configs[c] = true;
 	// the user-package record of a full update names the configuration it set aside, by package
 	for (let line in split(fs.readfile(USER_PACKAGE_FILES) ?? '', '\n')) {
-		let m = match(line, /^([^ ]+) etc\/config\/([^\/ ]+)$/);
+		let m = whole(line, /^([^ ]+) etc\/config\/([^\/ ]+)$/);
 		if (m && mine[m[1]])
 			configs[m[2]] = true;
 	}

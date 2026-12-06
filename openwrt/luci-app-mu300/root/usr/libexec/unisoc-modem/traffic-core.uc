@@ -1,4 +1,7 @@
 // Pure accounting rules shared by the daemon and deterministic boundary tests.
+// Whole-subject match. From libucode 2026.07.09 a pattern without the s flag is multi-line: ^ and $ also
+// anchor at line breaks, so a match must cover the entire value for the value to be valid.
+function whole(s, re) { let m = match(s, re); return m && m[0] === '' + s ? m : null; }
 const BACKUP_FORMAT = 'mu300-traffic-pool';
 const MAX_BACKUP_NUMBER = 9007199254740991;
 
@@ -12,7 +15,7 @@ export function config(input) {
     if (type(c.plan_name) != 'string' || length(c.plan_name) > 128 ||
         match(c.plan_name, /[[:cntrl:]]/)) die('invalid_config');
     if (type(c.device) != 'string' || (c.device != '' &&
-        !match(c.device, /^[a-zA-Z0-9_.:-]{1,15}$/))) die('invalid_config');
+        !whole(c.device, /^[a-zA-Z0-9_.:-]{1,15}$/))) die('invalid_config');
     for (let k in ['monthly_gb', 'daily_gb']) {
         if ((type(c[k]) != 'int' && type(c[k]) != 'double') ||
             !(c[k] >= 0 && c[k] <= 100000)) die('invalid_config');
@@ -166,7 +169,7 @@ function integer_between(value, minimum, maximum) {
 };
 
 function valid_day(value) {
-    if (type(value) != 'string' || !match(value, /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/)) return false;
+    if (type(value) != 'string' || !whole(value, /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/)) return false;
     let year = int(substr(value, 0, 4)), month = int(substr(value, 5, 2)), day = int(substr(value, 8, 2));
     if (year < 2000 || month < 1 || month > 12 || day < 1 || day > 31) return false;
     let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
@@ -178,7 +181,7 @@ function validate_records(records, limit, is_day) {
     if (type(records) != 'object' || length(keys(records)) > limit) die('invalid_backup');
     for (let date, row in records) {
         if ((is_day && !valid_day(date)) ||
-            (!is_day && (!match(date, /^[0-9]{4}-[0-9]{2}$/) || int(substr(date, 0, 4)) < 2000 ||
+            (!is_day && (!whole(date, /^[0-9]{4}-[0-9]{2}$/) || int(substr(date, 0, 4)) < 2000 ||
                 int(substr(date, 5, 2)) < 1 || int(substr(date, 5, 2)) > 12)) ||
             !exact_keys(row, ['rx', 'tx']) ||
             !integer_between(row.rx, 0, MAX_BACKUP_NUMBER) || !integer_between(row.tx, 0, MAX_BACKUP_NUMBER))

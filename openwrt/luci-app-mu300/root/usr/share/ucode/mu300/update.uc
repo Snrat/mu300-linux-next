@@ -4,6 +4,9 @@
 'use strict';
 import * as fs from 'fs';
 import { cursor } from 'uci';
+// Whole-subject match. From libucode 2026.07.09 a pattern without the s flag is multi-line: ^ and $ also
+// anchor at line breaks, so a match must cover the entire value for the value to be valid.
+function whole(s, re) { let m = match(s, re); return m && m[0] === '' + s ? m : null; }
 
 const DEFAULT_SOURCE = 'https://github.com/Snrat/mu300-linux-next/releases/latest/download/fusion-index.json';
 const VERSION = /^(fusion-[0-9]+\.[0-9]+\.[0-9]+(-[a-z0-9][a-z0-9.]*)?)-r[0-9]{8}\.[0-9]{6}/;
@@ -28,7 +31,7 @@ function release_version(record) {
 
 // POSIX bracket expressions: [:space:], not \s (inside brackets a backslash is taken literally)
 function valid_source(url) {
-	return type(url) == 'string' && length(url) <= 512 && match(url, /^https?:\/\/[^[:space:]"'<>\\]+$/) != null;
+	return type(url) == 'string' && length(url) <= 512 && whole(url, /^https?:\/\/[^[:space:]"'<>\\]+$/) != null;
 }
 
 // make({root, confdir, start}): root prefixes every device path (tests), start(argv) runs a detached command

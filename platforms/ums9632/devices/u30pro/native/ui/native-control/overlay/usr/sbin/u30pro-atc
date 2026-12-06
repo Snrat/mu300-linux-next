@@ -4,6 +4,9 @@
  * Prints the broker's reply as one line of JSON (-p: the response lines only).  Exit 0 when the command returned OK, 1 when not,
  * 2 on a usage error, 3 when the broker cannot be reached. */
 import { connect } from 'ubus';
+// Whole-subject match. From libucode 2026.07.09 a pattern without the s flag is multi-line: ^ and $ also
+// anchor at line breaks, so a match must cover the entire value for the value to be valid.
+function whole(s, re) { let m = match(s, re); return m && m[0] === '' + s ? m : null; }
 
 let timeout = 0, plain = false, args = [ ...ARGV ];
 while (length(args) && substr(args[0], 0, 1) == '-' && length(args[0]) == 2) {
@@ -18,7 +21,7 @@ if (length(args) != 1 || length(args[0]) > 900)
 let req = args[0], method = 'command', msg = null, m;
 if (req == '!status') method = 'status';
 else if (req == '!urc') method = 'urc';
-else if ((m = match(req, /^!sms +T([0-9]+) +([0-9]+) +([0-9A-Fa-f]+)$/))) {
+else if ((m = whole(req, /^!sms +T([0-9]+) +([0-9]+) +([0-9A-Fa-f]+)$/))) {
 	method = 'sms';
 	msg = { timeout: int(m[1]), len: int(m[2]), pdu: m[3] };
 	timeout = int(m[1]);

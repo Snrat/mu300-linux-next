@@ -1,6 +1,9 @@
 // U30 Pro STA integration. netifd/wpad own interfaces, DHCP, DNS and routing.
 // No direct wpa_supplicant process, SC2355 workaround or second setting store.
 import { error as bus_error } from 'ubus';
+// Whole-subject match. From libucode 2026.07.09 a pattern without the s flag is multi-line: ^ and $ also
+// anchor at line breaks, so a match must cover the entire value for the value to be valid.
+function whole(s, re) { let m = match(s, re); return m && m[0] === '' + s ? m : null; }
 function interfaces(c) {
     let rows=[];
     c.foreach('wireless','wifi-iface',s=>{if(s.mode=='sta')push(rows,s);});
@@ -28,7 +31,7 @@ export function status(c,bus) {
     if(type(network)=='array')network=network[0];
     let association=bus.call('iwinfo','info',{device:result.device});
     if(association?.ssid!=s.ssid || !association.bssid || association.bssid=='00:00:00:00:00:00')return result;
-    if(type(network)=='string' && match(network,/^[A-Za-z0-9_]+$/)) {
+    if(type(network)=='string' && whole(network,/^[A-Za-z0-9_]+$/)) {
         let link=bus.call('network.interface.'+network,'status',{}) || {};
         let addresses=[...(link['ipv4-address'] || []),...(link['ipv6-address'] || [])];
         if(link.up && length(addresses)) {
@@ -61,11 +64,11 @@ export function dispatch(c,bus,action,args) {
     let s=selected(c);
     check_pending(c);
     if(action=='connect') {
-        let ssid=args[0], password=args[1] || '', encryption=args[2] || (password==''?'none':match(password,/^[0-9A-Fa-f]{64}$/)?'psk2':'sae-mixed');
+        let ssid=args[0], password=args[1] || '', encryption=args[2] || (password==''?'none':whole(password,/^[0-9A-Fa-f]{64}$/)?'psk2':'sae-mixed');
         if(type(ssid)!='string' || length(ssid)<1 || length(ssid)>32 || index(ssid,'\x00')>=0 || match(ssid,/[\r\n]/))
             die('Invalid SSID / 热点名称无效');
         if(type(password)!='string' || (password!='' &&
-            !((length(password)>=8 && length(password)<=63 && index(password,'\x00')<0 && !match(password,/[\r\n]/)) || match(password,/^[0-9A-Fa-f]{64}$/))))
+            !((length(password)>=8 && length(password)<=63 && index(password,'\x00')<0 && !match(password,/[\r\n]/)) || whole(password,/^[0-9A-Fa-f]{64}$/))))
             die('Invalid Wi-Fi key / Wi-Fi 密码无效');
         if(!(encryption in ['none','psk2','sae','sae-mixed','owe']) ||
             ((encryption=='none' || encryption=='owe') && password!='') ||

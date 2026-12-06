@@ -1,6 +1,9 @@
 // U30 Pro source selection only; the existing RF owner performs each route.
 import * as fs from 'fs';
 import * as uloop from 'uloop';
+// Whole-subject match. From libucode 2026.07.09 a pattern without the s flag is multi-line: ^ and $ also
+// anchor at line breaks, so a match must cover the entire value for the value to be valid.
+function whole(s, re) { let m = match(s, re); return m && m[0] === '' + s ? m : null; }
 
 const BIN=getenv('MU300_BIN') || '/opt/mu300/bin';
 const RUN=getenv('MU300_U30PRO_RUN') || '/run';
@@ -62,7 +65,7 @@ let result=0,disrupted=false,marked=false,autostart=false,wan=null,previous=null
 try {
     if(text((getenv('MU300_SYSROOT') || '')+'/etc/mu300/model')!='u30pro')die('physical_card_unsupported');
     if(!(ARGV[0] in ['validate','apply']) || length(ARGV)!=3 ||
-       !match(ARGV[1],/^[0-3]$/) || !match(ARGV[2],/^[0-3]$/))die('physical_card_unavailable');
+       !whole(ARGV[1],/^[0-3]$/) || !whole(ARGV[2],/^[0-3]$/))die('physical_card_unavailable');
     let first=int(ARGV[1]),second=int(ARGV[2]),state=status();
     valid(state,first,second);
     checked([CONTROL,'validate',''+first],'physical_mux_unavailable');
@@ -75,7 +78,7 @@ try {
         let saved=cfg('data_sim'),actual=read([BIN+'/mu300-data-sim','current']);
         if(!(saved in ['0','1']) || !(actual in ['0','1']))die('sim_read_failed');
         wan=cfg('data_interface') || 'wan';
-        if(!match(wan,/^[A-Za-z0-9_]+$/))die('sim_read_failed');
+        if(!whole(wan,/^[A-Za-z0-9_]+$/))die('sim_read_failed');
         old={u30pro_route0:cfg('u30pro_route0'),u30pro_route1:cfg('u30pro_route1'),u30pro_card:cfg('u30pro_card')};
         let requested=[first,second];
         if(previous[int(actual)]!=requested[int(actual)]) {

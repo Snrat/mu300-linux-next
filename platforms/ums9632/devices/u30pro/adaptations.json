@@ -41,8 +41,8 @@
   },
   "ui/native-control/overlay/usr/share/u30pro/wallpaper.uc": {
     "source_sha256": "6c91885b7fa813829fac86ac9d0d1f64b36098788a88263f9ffbbcdfe65963a7",
-    "sha256": "28a35f0017a49804f2874272986a7d83a646bcb811be6e929003d6118be36c2a",
-    "reason": "Retain native wallpaper RPC and file format, persistent MU300 root path; use shared LuCI theme tokens, responsive controls, zh/en/tr translations and themed confirmation. Guard concurrent operations and release browser video resources. Backport scene-selectable live wallpaper from 33333s/U30pro-openwrt c0d52d26d71509868c6bd3c3802475cc54f50cb9; preserve legacy wp_live, native plugin/RPC, local theme/i18n/transient notifications and MU300 paths. Web scene masks, backend persistence and native pause/preset behavior stay in sync. Backport 33333s/U30pro-openwrt 3c2759ea98ab9292f8849136cc637fe8d067bd6f and 302d1d120e9a34de440000d22b579a6041e3b957: lossless U3LW v2 tile deltas, tracked background regrounding and pipelined presentation. Preserve v1 JPEG clips, web theme protocol, local i18n, power/charge actions and gesture behavior. Validate malformed streams and allocation retry; regression tests compare actual decoded frames and rendered pixels. Backport optional high refresh from 33333s/U30pro-openwrt 791ca4e20c45b5c5d4e66f18be1b10d580cd74d2: default-off adaptive 96 MHz/TE window, asynchronous double-buffered writes, 50 fps export and 60 fps decode. Retain local MU300 integration, zh/en/tr themed controls and browser window.Response fix. Wait for DMA ownership before reuse/teardown, finish first frame before backlight; drop fast clock on sleep/exit."
+    "sha256": "5c42f31114792c3bb196fb38fb6b3f9a0300bc77010ac5f9f7cfc59af346951d",
+    "reason": "Retain native wallpaper RPC and file format, persistent MU300 root path; use shared LuCI theme tokens, responsive controls, zh/en/tr translations and themed confirmation. Guard concurrent operations and release browser video resources. Backport scene-selectable live wallpaper from 33333s/U30pro-openwrt c0d52d26d71509868c6bd3c3802475cc54f50cb9; preserve legacy wp_live, native plugin/RPC, local theme/i18n/transient notifications and MU300 paths. Web scene masks, backend persistence and native pause/preset behavior stay in sync. Backport 33333s/U30pro-openwrt 3c2759ea98ab9292f8849136cc637fe8d067bd6f and 302d1d120e9a34de440000d22b579a6041e3b957: lossless U3LW v2 tile deltas, tracked background regrounding and pipelined presentation. Preserve v1 JPEG clips, web theme protocol, local i18n, power/charge actions and gesture behavior. Validate malformed streams and allocation retry; regression tests compare actual decoded frames and rendered pixels. Backport optional high refresh from 33333s/U30pro-openwrt 791ca4e20c45b5c5d4e66f18be1b10d580cd74d2: default-off adaptive 96 MHz/TE window, asynchronous double-buffered writes, 50 fps export and 60 fps decode. Retain local MU300 integration, zh/en/tr themed controls and browser window.Response fix. Wait for DMA ownership before reuse/teardown, finish first frame before backlight; drop fast clock on sleep/exit. Validate with whole(): an anchored pattern must match the entire value. libucode 2026.07.09 compiles patterns without the s flag as multi-line, so ^ and $ alone would accept a value whose first line matches (for example an AT argument followed by a line break). Same result as match() on the shipped libucode 2026.01.16."
   },
   "ui/native-control/overlay/usr/share/rpcd/acl.d/u30pro-wallpaper.json": {
     "source_sha256": "150f57004aefc80a5f77056d85ba747d43055b38272503427bfff701567456c4",
@@ -453,5 +453,25 @@
     "source_sha256": "8e3f824f671c1d416eaf88aa59b074a449432901986a454cfd371c3122324180",
     "sha256": "028d4c93417fbb266df5dd01f1be28e29b6bce8d2331a5fbf6dcdf1eabae29df",
     "reason": "Wait for the URC the ring test checks instead of a fixed 0.4 s sleep; the release checks run four at a time on the build host, where the daemon had not read the line yet."
+  },
+  "ui/native-control/overlay/usr/share/u30pro/dial.uc": {
+    "source_sha256": "890b1510a559229953235b6799e091ab3c189a2e549683d7294efb2113d6334b",
+    "sha256": "07602b04ecffddb9db6a41eec2330b99624564e18d47c9b710eddb5075ae4518",
+    "reason": "Validate with whole(): an anchored pattern must match the entire value. libucode 2026.07.09 compiles patterns without the s flag as multi-line, so ^ and $ alone would accept a value whose first line matches (for example an AT argument followed by a line break). Same result as match() on the shipped libucode 2026.01.16."
+  },
+  "ui/native-control/overlay/usr/share/u30pro/modem.uc": {
+    "source_sha256": "df4ae08fd3b0dcf0206528364172510ec7b2efc8709b76259c8de3bcb3a8ba64",
+    "sha256": "8e925b6862a6cc9e8f982adc17c32794dbfb40fec0a62f496c9896fe16a62205",
+    "reason": "Validate with whole(): an anchored pattern must match the entire value. libucode 2026.07.09 compiles patterns without the s flag as multi-line, so ^ and $ alone would accept a value whose first line matches (for example an AT argument followed by a line break). Same result as match() on the shipped libucode 2026.01.16."
+  },
+  "ui/native-control/overlay/usr/share/u30pro/sms.uc": {
+    "source_sha256": "a199f1e86e1c98c9b20987b09195c56ef1ff7c20bd9f80e958140d7ee41c3154",
+    "sha256": "6b7ad2045013098212cdf943fbacf2a81e8fb693baa27a862d19e2d7e04bf3a8",
+    "reason": "Validate with whole(): an anchored pattern must match the entire value. libucode 2026.07.09 compiles patterns without the s flag as multi-line, so ^ and $ alone would accept a value whose first line matches (for example an AT argument followed by a line break). Same result as match() on the shipped libucode 2026.01.16."
+  },
+  "ui/native-control/overlay/usr/sbin/u30pro-atc": {
+    "source_sha256": "06e3ecf1ea9c020a6f54e09a3f136f0031efa703eb9d37d6070709bcce567137",
+    "sha256": "c7e763d7d94de993dd6800e7c69b3b637d4f04f8df71248728af8c37b29a5c1b",
+    "reason": "Validate with whole(): an anchored pattern must match the entire value. libucode 2026.07.09 compiles patterns without the s flag as multi-line, so ^ and $ alone would accept a value whose first line matches (for example an AT argument followed by a line break). Same result as match() on the shipped libucode 2026.01.16."
   }
 }

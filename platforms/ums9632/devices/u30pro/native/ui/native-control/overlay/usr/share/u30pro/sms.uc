@@ -6,6 +6,9 @@
  * The device never reads or writes the subscriber number (no +CNUM here); the PDUs only carry the
  * correspondent's address. */
 import * as m from '/usr/share/u30pro/modem.uc';
+// Whole-subject match. From libucode 2026.07.09 a pattern without the s flag is multi-line: ^ and $ also
+// anchor at line breaks, so a match must cover the entire value for the value to be valid.
+function whole(s, re) { let m = match(s, re); return m && m[0] === '' + s ? m : null; }
 
 /* GSM 03.38 default alphabet as Unicode code points, index = septet value */
 const GSM7 = [
@@ -118,7 +121,7 @@ function bytes_hex(b) {
 }
 
 function hex_bytes(h) {
-	if (type(h) != 'string' || length(h) % 2 || !match(h, /^[0-9A-Fa-f]*$/)) return null;
+	if (type(h) != 'string' || length(h) % 2 || !whole(h, /^[0-9A-Fa-f]*$/)) return null;
 	let r = [];
 	for (let i = 0; i < length(h); i += 2) push(r, hex(substr(h, i, 2)));
 	return r;
@@ -168,7 +171,7 @@ function build_submit(num, dcs, udl, ud, udh) {
 }
 
 function encode_submit(number, text, ref) {
-	if (type(number) != 'string' || !match(number, /^\+?[0-9]{3,20}$/)) return { ok: false, error: 'Invalid number format (digits only, optional leading +)' };
+	if (type(number) != 'string' || !whole(number, /^\+?[0-9]{3,20}$/)) return { ok: false, error: 'Invalid number format (digits only, optional leading +)' };
 	if (type(text) != 'string' || !length(text)) return { ok: false, error: 'Message text is empty' };
 	let cps = utf8_to_cps(text);
 	if (!cps) return { ok: false, error: 'Message text is not valid UTF-8' };
@@ -349,7 +352,7 @@ function parse_cmgl(lines) {
 		let mm = match(lines[i], /^\+CMGL: *([0-9]+),([0-9]+)/);
 		if (!mm) continue;
 		let pdu = lines[i + 1];
-		if (type(pdu) == 'string' && match(pdu, /^[0-9A-Fa-f]+$/)) { push(r, { index: int(mm[1]), stat: int(mm[2]), pdu: pdu }); i++; }
+		if (type(pdu) == 'string' && whole(pdu, /^[0-9A-Fa-f]+$/)) { push(r, { index: int(mm[1]), stat: int(mm[2]), pdu: pdu }); i++; }
 	}
 	return r;
 }
@@ -398,7 +401,7 @@ function list(storage) {
 	if (!r.ok) return { ok: false, error: sprintf('Cannot switch to PDU mode: %s', r.status || r.error) };
 	let cap = null;
 	if (storage) {
-		if (!match(storage, /^(SM|ME|MT)$/)) return { ok: false, error: 'Invalid storage' };
+		if (!whole(storage, /^(SM|ME|MT)$/)) return { ok: false, error: 'Invalid storage' };
 		let s = m.at('AT+CPMS="' + storage + '","' + storage + '","' + storage + '"', 8000);
 		if (!s.ok) return { ok: false, error: sprintf('Cannot select SMS storage %s: %s', storage, s.status) };
 	}
@@ -432,7 +435,7 @@ function remove(indexes) {
 	if (type(indexes) != 'array' || !length(indexes) || length(indexes) > 40) return { ok: false, error: 'Invalid index' };
 	let done = 0;
 	for (let i in indexes) {
-		if (type(i) == 'string' && match(i, /^[0-9]+$/)) i = int(i);
+		if (type(i) == 'string' && whole(i, /^[0-9]+$/)) i = int(i);
 		if (type(i) != 'int' || i < 0 || i > 4096) return { ok: false, error: 'Invalid index', deleted: done };
 		let r = m.at('AT+CMGD=' + i, 8000);
 		if (!r.ok) return { ok: false, error: sprintf('Delete failed: %s', r.status || r.error), deleted: done };
@@ -445,7 +448,7 @@ function remove(indexes) {
 
 function ussd_decode(text, dcs) {
 	if (type(text) != 'string') return '';
-	if (type(dcs) == 'int' && ((dcs & 0xF0) == 0x70 || (dcs & 0x0C) == 0x08) && match(text, /^[0-9A-Fa-f]+$/) && length(text) % 4 == 0) {
+	if (type(dcs) == 'int' && ((dcs & 0xF0) == 0x70 || (dcs & 0x0C) == 0x08) && whole(text, /^[0-9A-Fa-f]+$/) && length(text) % 4 == 0) {
 		let b = hex_bytes(text);
 		if (b) return cps_to_utf8(ucs2_to_cps(b));
 	}
@@ -457,9 +460,9 @@ function ussd_parse(urc, since) {
 	let found = null;
 	for (let u in urc) {
 		if (u.t < since) continue;
-		let mm = match(u.line, /^\+CUSD: *([0-9]),"(.*)"(,([0-9]+))?$/);
+		let mm = whole(u.line, /^\+CUSD: *([0-9]),"(.*)"(,([0-9]+))?$/);
 		if (mm) found = { n: int(mm[1]), text: ussd_decode(mm[2], mm[4] != null ? int(mm[4]) : null), raw: mm[2] };
-		else if ((mm = match(u.line, /^\+CUSD: *([0-9])$/))) found = { n: int(mm[1]), text: '' };
+		else if ((mm = whole(u.line, /^\+CUSD: *([0-9])$/))) found = { n: int(mm[1]), text: '' };
 	}
 	return found;
 }
@@ -468,7 +471,7 @@ const USSD_N = ['No further action needed', 'Reply needed', 'Network ended the s
 
 function ussd(code, cancel) {
 	if (cancel) { let r = m.at('AT+CUSD=2', 8000); return { ok: r.ok, status: r.status }; }
-	if (type(code) != 'string' || !match(code, /^[0-9*#+]{1,40}$/)) return { ok: false, error: 'Invalid USSD code (only digits, * # + allowed)' };
+	if (type(code) != 'string' || !whole(code, /^[0-9*#+]{1,40}$/)) return { ok: false, error: 'Invalid USSD code (only digits, * # + allowed)' };
 	let t0 = time();
 	let r = m.at('AT+CUSD=1,"' + code + '",15', 20000);
 	if (!r.ok) return { ok: false, error: sprintf('USSD request rejected: %s', r.status || r.error) };

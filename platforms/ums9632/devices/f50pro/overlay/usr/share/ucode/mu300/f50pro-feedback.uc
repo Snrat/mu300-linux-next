@@ -1,4 +1,7 @@
 // The existing LED owner alone writes emitters. Timers run only for a burst.
+// Whole-subject match. From libucode 2026.07.09 a pattern without the s flag is multi-line: ^ and $ also
+// anchor at line breaks, so a match must cover the entire value for the value to be valid.
+function whole(s, re) { let m = match(s, re); return m && m[0] === '' + s ? m : null; }
 export function feedback(timer,paint,restore) {
     let job=null,burst=null,clock=null;
     function tick() {
@@ -22,7 +25,7 @@ export function feedback(timer,paint,restore) {
         active:()=>burst!=null,
         event:(message)=>{
             if(type(message)!='object' || type(message.id)!='string' ||
-               !match(message.id,/^[a-zA-Z0-9:-]{1,80}$/))return;
+               !whole(message.id,/^[a-zA-Z0-9:-]{1,80}$/))return;
             if(message.stage=='start') {
                 if(job?.id==message.id || type(message.ordinal)!='int' ||
                    message.ordinal<1 || message.ordinal>5 ||
