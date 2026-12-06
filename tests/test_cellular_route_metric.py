@@ -9,6 +9,9 @@ import uuid
 
 TOP = Path(__file__).resolve().parents[1]
 PROTO = TOP/'openwrt/overlay/lib/netifd/proto'
+# An OpenWrt rootfs image that runs natively on this host (MU300_ROUTE_TEST_PLATFORM names its platform, arm64 by default):
+# under qemu-user emulation netifd blocks for good in a recvmsg on its rtnetlink socket after the bearer's first update,
+# while the same steps pass in seconds on docker.io/openwrt/rootfs:x86-64-25.12.6 with MU300_ROUTE_TEST_PLATFORM=linux/amd64.
 IMAGE = os.environ.get('MU300_ROUTE_TEST_IMAGE')
 
 

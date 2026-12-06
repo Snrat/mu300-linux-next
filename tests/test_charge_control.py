@@ -24,16 +24,25 @@ class ChargeControl(unittest.TestCase):
     def setUpClass(cls):
         cls.temp = tempfile.TemporaryDirectory(prefix='mu300-charge-')
         cls.fixture = Path(cls.temp.name)
+        # The scripts as the image has them: git keeps most of them 0644, and the build makes every file of this
+        # directory 0755 (openwrt/build-rootfs.sh), so the watcher's own call of `charge apply` runs as on a device.
+        cls.scripts_temp = tempfile.TemporaryDirectory(prefix='mu300-charge-libexec-')
+        cls.scripts = Path(cls.scripts_temp.name)/'unisoc-modem'
+        shutil.copytree(ROOT/'usr/libexec/unisoc-modem', cls.scripts)
+        for path in cls.scripts.rglob('*'):
+            if path.is_file():
+                path.chmod(0o755)
         cls.container = 'mu300-charge-test-'+uuid.uuid4().hex[:8]
         subprocess.run(['docker','run','-d','--name',cls.container,'--network','none','--platform','linux/arm64',
                         '-v',str(ROOT)+':/feature:ro','-v',str(cls.fixture)+':/fixture',
-                        '-v',str(ROOT/'usr/libexec/unisoc-modem')+':/usr/libexec/unisoc-modem:ro',
+                        '-v',str(cls.scripts)+':/usr/libexec/unisoc-modem:ro',
                         IMAGE,'/bin/sleep','3600'],check=True,stdout=subprocess.DEVNULL)
 
     @classmethod
     def tearDownClass(cls):
         subprocess.run(['docker','rm','-f',cls.container],check=True,stdout=subprocess.DEVNULL)
         cls.temp.cleanup()
+        cls.scripts_temp.cleanup()
 
     def setUp(self):
         for path in self.fixture.iterdir():

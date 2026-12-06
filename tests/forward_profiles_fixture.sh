@@ -9,6 +9,8 @@ export MU300_FORWARD_BATTERY=$base/battery MU300_SMS_BIN=/bin/false
 export MU300_FORWARD_RUNTIME=$base
 export MU300_FORWARD_RENDERER=${source%/*}/forward-template.uc
 export MU300_FORWARD_ANSWER=${source%/*}/forward-answer.uc
+# the device's SMS pool library from this checkout (rootfs/overlay): the plain OpenWrt image has no /opt/mu300
+export MU300_SMS_POOL_LIB=${source%/openwrt/*}/rootfs/overlay/opt/mu300/lib/sms-pool.sh
 mkdir -p "$base/config" "$base/pool/msg" "$base/pool/sim1/msg"
 printf '0\n' > "$base/pool/next_id"
 printf '0\n' > "$base/pool/sim1/next_id"
