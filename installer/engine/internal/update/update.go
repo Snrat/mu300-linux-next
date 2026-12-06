@@ -28,6 +28,7 @@ import (
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/bundle"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/decimal"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/extension"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/sh"
 )
@@ -477,12 +478,18 @@ func (s *Session) confirm(lines []string) (bool, error) {
 }
 
 // Update is fusion_remote.update. EXTENSIONS are extension package files for the new system (the device
-// checks them).
+// checks them). A bundle is refused before anything is read from the device (D66): the device takes a
+// package of each extension it has, so a bundle is for installations, where one of its packages is chosen.
 func (s *Session) Update(b *Bundle, updater []File, extensions []string) error {
 	names := make([]string, len(extensions))
 	seen := map[string]bool{}
 	for i, path := range extensions {
 		names[i] = filepath.Base(path)
+		if extension.IsBundle(path) {
+			return remoteError("%s is an extension bundle; --update takes extension packages (*.fusion-ext.zip): the device "+
+				"installs its extensions again, and fetches a package it lacks from the catalog / %s 是扩展合集，--update 只接受"+
+				"单个扩展包：设备会重新安装已装的扩展，缺少的包从扩展索引下载", names[i], names[i])
+		}
 		if seen[names[i]] {
 			return remoteError("two extension packages have the same file name")
 		}

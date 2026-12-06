@@ -516,7 +516,7 @@ func TestExtensionsOneOfEachGroupAndNoNameBeforeImport(t *testing.T) {
 	h.act("ext:proxy-a")
 	h.act("plan")
 	got := f.planReqs[0].Choices
-	if strings.Join(got.Extensions, ",") != "/ext/proxy-a.zip,/ext/tool.zip" || !got.AllowUnsignedExtensions {
+	if strings.Join(got.Extensions, ",") != "/ext/proxy-a.zip,/ext/tool.zip" || len(got.ExtensionIDs) != 0 || !got.AllowUnsignedExtensions {
 		t.Fatalf("plan extensions %+v", got)
 	}
 	// texts name no extension: names come only from imported packages
@@ -528,6 +528,33 @@ func TestExtensionsOneOfEachGroupAndNoNameBeforeImport(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// A bundle's packages are offered like package files (D66); the plan names the bundle once and the ids
+// chosen from it, and a later import sends the bundle again, not each of its packages.
+func TestBundlePackagesAreChosenByID(t *testing.T) {
+	const bundle = "/downloads/fusion-extensions-bundle.zip"
+	f := newFake()
+	f.imported = []service.Imported{bundled("proxy-a", "proxy", bundle), bundled("proxy-b", "proxy", bundle)}
+	f.planned = []*service.Planned{{Record: installPlan("rec6")}}
+	h := newHarness(t, f)
+	h.act("purpose:install")
+	h.m.ExtPath = bundle
+	h.act("import-ext")
+	f.imported = append(f.imported, imported("tool", ""))
+	h.m.ExtPath = "/ext/tool.zip"
+	h.act("import-ext")
+	if got := f.called("ImportExtensions"); len(got) != 2 || got[1] != "ImportExtensions "+bundle+",/ext/tool.zip false" {
+		t.Fatalf("import %v", got)
+	}
+	h.act("ext:proxy-b")
+	h.act("ext:tool")
+	h.act("plan")
+	got := f.planReqs[0].Choices
+	if strings.Join(got.Extensions, ",") != bundle+",/ext/tool.zip" || strings.Join(got.ExtensionIDs, ",") != "proxy-b" ||
+		got.AllowUnsignedExtensions {
+		t.Fatalf("plan extensions %+v", got)
 	}
 }
 

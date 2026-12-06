@@ -2,6 +2,7 @@ package update
 
 import (
 	"archive/zip"
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -404,6 +405,28 @@ func TestUpdateRefusals(t *testing.T) {
 				t.Fatalf("uploads %v", d.log)
 			}
 		})
+	}
+}
+
+// An extension bundle is refused before the device is reached (D66): --update takes packages only.
+func TestUpdateRefusesAnExtensionBundle(t *testing.T) {
+	_, b := testBundle(t, true)
+	updater, _ := LoadUpdater(b.Open, b.Catalog)
+	path := filepath.Join(t.TempDir(), "fusion-extensions-bundle.zip")
+	var data bytes.Buffer
+	w := zip.NewWriter(&data)
+	f, _ := w.Create("fusion-extensions.json")
+	f.Write([]byte("{}"))
+	w.Close()
+	os.WriteFile(path, data.Bytes(), 0o644)
+	d := newDevice(t, "4000000", "fusion-1.2.0-r20261203.000000-g0123456")
+	s := newSession(t, d, "root")
+	err := s.Update(b, updater, []string{path})
+	if err == nil || !strings.Contains(err.Error(), "fusion-extensions-bundle.zip is an extension bundle; --update takes extension packages") {
+		t.Fatalf("got %v", err)
+	}
+	if len(d.log) != 0 {
+		t.Fatalf("the device was reached: %v", d.log)
 	}
 }
 

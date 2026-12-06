@@ -1,0 +1,73 @@
+{
+  "mode": "--tf",
+  "comment": "fusion-install --tf in answers mode with a signed extension bundle (G8): the bundle's catalog signature and every package's size and SHA-256 are checked, its packages for this payload (alpha and beta of the group proxy, not gamma, which is for ums9632 only) are offered, each one checked in full with its own signature; beta is chosen (FUSION_ANS_EXTENSIONS). The plan names the bundle and the id; the upload takes beta out of the bundle again, unchanged, and configure.sh copies it into the card's image (D66).",
+  "go_only": {
+    "contract": "D66",
+    "reason": "the reference has no extension bundle"
+  },
+  "device": {
+    "profile": "u30air",
+    "tf": {},
+    "openwrt": {
+      "root": "tf"
+    }
+  },
+  "expect_final": "completed",
+  "boot_content": [
+    "boot_b"
+  ],
+  "boot_hash": "boot_b",
+  "go": {
+    "kind": "cli",
+    "args": [
+      "--tf",
+      "--bundle",
+      "<BUNDLE>",
+      "--state",
+      "<STATE>",
+      "--serial",
+      "<SERIAL>",
+      "--allow-unsigned",
+      "--json",
+      "--extension",
+      "<EXTENSIONS>/fusion-extensions-bundle.zip"
+    ],
+    "env": {
+      "FUSION_ANS_CONFIRM": "ERASE",
+      "FUSION_ANS_REBOOT": "no",
+      "FUSION_ANS_HOTSPOT_SSID": "",
+      "FUSION_ANS_APN": "",
+      "FUSION_ANS_EXTENSIONS": "beta"
+    },
+    "exit": 0,
+    "compare": [
+      "adb",
+      "file"
+    ],
+    "image_extensions": [
+      "beta"
+    ]
+  },
+  "extension_bundles": [
+    {
+      "name": "fusion-extensions-bundle.zip",
+      "packages": [
+        {
+          "id": "alpha",
+          "group": "proxy"
+        },
+        {
+          "id": "beta",
+          "group": "proxy",
+          "version": "2.0-3"
+        },
+        {
+          "id": "gamma",
+          "platforms": [
+            "ums9632"
+          ]
+        }
+      ]
+    }
+  ]
+}

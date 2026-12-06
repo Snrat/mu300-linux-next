@@ -21,7 +21,7 @@
 
 10. **四个代理扩展同属互斥组 `proxy`**：PassWall2、OpenClash、Nikki、HomeProxy 都接管 DNS 和透明代理，同时只能装一个。
 11. **扩展合集**：除了照常发布的单个扩展包，另发一个签名的合集文件，里面是这几个单独签名的扩展包和签名的扩展索引，安装时从中选一个。格式见下文「扩展合集」。
-12. **切换要确认，并删除旧扩展的配置**：同组已装另一个扩展时，确认后先卸载它、删除它的配置（不留备份），再装新的；失败时恢复旧扩展和它的配置。设备网页和电脑安装器都提供选择。设备部分见下文「切换互斥组中的扩展」；电脑安装器的合集导入和选择由重构中的 Go 安装器实现。
+12. **切换要确认，并删除旧扩展的配置**：同组已装另一个扩展时，确认后先卸载它、删除它的配置（不留备份），再装新的；失败时恢复旧扩展和它的配置。设备网页和电脑安装器都提供选择。设备部分见下文「切换互斥组中的扩展」；电脑安装器的合集导入和选择见下文「安装时导入」（G8，2026-12-06）。电脑安装器只往新装或重装的镜像里放扩展，镜像里还没有已装的扩展，所以那里没有切换。
 
 ## 扩展包格式
 
@@ -103,6 +103,10 @@
 - **设备网页“系统 → 扩展包”**：打开页面或点“检查扩展”时，`fusion-update extensions` 取扩展索引并验签，列出适合本机（OpenWrt 版本、架构、平台）的扩展。已装的写版本、签名者、索引里有没有新构建，带“更新”“卸载”；可装的写大小、互斥组、说明、许可和源码出处，带“安装”。与已装扩展同属一个互斥组的显示为“切换”，并写明会卸载哪个扩展、删除它的配置。安装、更新、切换、卸载各确认一次（切换的确认框写明被卸载的扩展名、版本和要删除的配置，不留备份），下载有进度；后台不轮询，只在操作进行中查询状态。也可以上传签名的扩展包或扩展合集离线安装：文件只能写到 Linux 分区上固定的一个位置，上传后先由 `fusion-update extension-inspect-file` 校验（扩展包：完整校验和签名；合集：索引签名和每个包的大小、摘要），不是签名的、适合本机的包或合集就拒绝并删除，原因写在状态里；通过后页面列出其中适合本机的扩展，每个带“安装”“更新”或“切换”，选中一个后 `fusion-update extension-install-file` 再校验一次并安装，之后删除上传的文件。页面还显示等待首次启动安装的包、首次启动安装失败的包和没能恢复的切换。中英土三种语言。
 - **命令行**：`fusion-update extensions` 取索引，`fusion-update extension-install ID [--switch]` 按索引下载（断点续传，核对大小和 SHA-256，再校验包的签名和是否适合本机）后交给 `mu300-ext install`；`fusion-update extension-remove ID` 卸载。也可以直接 `mu300-ext install [--switch] FILE`，或从合集装一个：`mu300-ext install [--switch] fusion-extensions-bundle.zip ID`；`mu300-ext inspect FILE` 只看包或合集能给本机装什么。这些操作与系统更新共用一把锁，状态写在 `extensions-status.json`。
 - **安装时导入**：安装器命令行 `--extension FILE`（可给多个），默认文本中都不提任何具体扩展。导入时按格式、各文件 SHA-256、签名、OpenWrt 版本、架构、平台、互斥组校验，通过后在安装计划里显示扩展选项和占用空间。默认不选，导入了也不自动勾选。选中的扩展包文件原样放进镜像的 `/etc/mu300/extensions/pending/`，安装器在 Android 侧不解包、不运行 apk。事务记录写明选中扩展的 id、版本和清单 SHA-256。
+  - **合集**（G8，2026-12-06，契约 D66）：`--extension` 也可以给扩展合集，图形界面的「导入」同样接受。安装器按设备的规则检查合集（只有顶层的普通文件、索引签名、每个包的大小和 SHA-256、没有多余或缺少的文件，两边不同时取更严的一条），再把适合当前载荷（OpenWrt 版本、架构、平台）的每个包取到临时目录，按单个扩展包完整校验，并核对 id、版本和清单 SHA-256 与索引一致。合集里的包必须有自己的签名，`--allow-unsigned-extension` 对它们不适用。这些包和单独导入的包一起列出（来自合集的注明合集文件名），照常由用户选，同组只能选一个，默认不选。
+  - 计划选项里，`extensions` 列出选中的扩展包文件和合集文件，`extension_ids` 是从合集里选的 id。给了合集却一个都没选、选了合集里没有（或不适合当前载荷）的 id、合集里没有适合当前载荷的扩展，都在计划时拒绝，设备不做改动。
+  - 记录里，来自合集的包 `file` 是合集，`member` 是包在合集里的名字，`sha256` 是包本身的。上传前再从合集里取出这个包，SHA-256 与记录一致才原样上传，镜像里与单独的包没有区别。
+  - 经 SSH 的 `--update` 不收合集，在连接设备之前就说明原因：设备只要已装扩展的包，缺的从扩展索引下载。
 
 `mu300-ext install` 依次执行：
 
@@ -189,7 +193,7 @@
 - **启动脚本**：procd 服务 `/etc/init.d/mu300-extensions`，`START=99`，在其余服务之后、在后台启动一次 `mu300-ext install-pending`，没有待装文件、没有未完成的事务或切换（`.transaction.json`、`.switch.json`）时什么都不做。正在处理的文件先改名为 `pending/.installing-<文件名>`；成功后删除，失败移到 `pending/failed/`，上次被中断的也移过去，都不会自动再试。手动重试：`mu300-ext install /etc/mu300/extensions/pending/failed/<文件>`。
 - **`mu300-ext inspect [--allow-unsigned] [--json] FILE`**（2026-12-04）：只读，说明一个扩展包或合集能给本机装什么。扩展包完整校验（含签名，未签名的要 `--allow-unsigned`）并检查是否适合本机；合集校验索引签名、每个包的大小和 SHA-256（用 `unzip -p` 流式计算，不落盘），只列适合本机的条目。每条写已装版本、是否就是已装的同一构建（`present`）、会替换的同组扩展（`conflict`），以及文件的大小和修改时间（网页据此判断上传的文件是不是校验过的那一个）。`--json` 时标准输出只有 JSON，进度写到标准错误。网页上传和 `fusion-update extension-install-file` 都先用它检查。
 - **合集的读取**：`mu300-ext` 用读扩展包的同一套代码读合集的中央目录并核对本地文件头，再用 busybox `unzip -p` 取出索引和签名，交给更新器的辅助程序 `extensions-catalog`（验签、按本机挑条目、读已装记录）。选中的扩展包解到 `/tmp` 下的工作目录，核对索引里的大小和 SHA-256 后按单个扩展包安装。有 `extension.json` 的文件一律按扩展包处理，只有 `fusion-extensions.json` 而没有清单的才是合集；合集里不允许任何目录。
-- **安装器**：桌面安装器（两套树的 `desktop/installer.py`，以及打包后经 `openwrt-backend --cli` 调用的同一入口）接受 `--extension FILE`，可给多次；只用于新装和重装，与 `--update`、`--boot-openwrt`、各项检查一起给出时报错。只有一个可选时问「是 / 否」，同组两个时问「0 不安装 / 1 / 2」，直接回车都是不安装。选中的文件原样上传，在镜像里命名为 `<id>-<版本>.fusion-ext.zip`，由 `android-image.sh`（TF 卡为 `configure.sh`）复制进 `pending/` 并逐个核对 SHA-256。选择记在 `transaction.json`（需要重置再续装的方式，续装时沿用）或这次安装的备份目录里的 `extensions.json`；TF 卡和 userdata 镜像方式没有记录目录，只在输出里列出。导入时校验签名（安装包里随附 `fusion_signature.py` 和 `fusion-signers`），未签名的包要加 `--allow-unsigned-extension`。图形界面的「导入扩展包…」按钮还没有做。
+- **安装器**：桌面安装器（两套树的 `desktop/installer.py`，以及打包后经 `openwrt-backend --cli` 调用的同一入口）接受 `--extension FILE`，可给多次；只用于新装和重装，与 `--update`、`--boot-openwrt`、各项检查一起给出时报错。只有一个可选时问「是 / 否」，同组两个时问「0 不安装 / 1 / 2」，直接回车都是不安装。选中的文件原样上传，在镜像里命名为 `<id>-<版本>.fusion-ext.zip`，由 `android-image.sh`（TF 卡为 `configure.sh`）复制进 `pending/` 并逐个核对 SHA-256。选择记在 `transaction.json`（需要重置再续装的方式，续装时沿用）或这次安装的备份目录里的 `extensions.json`；TF 卡和 userdata 镜像方式没有记录目录，只在输出里列出。导入时校验签名（安装包里随附 `fusion_signature.py` 和 `fusion-signers`），未签名的包要加 `--allow-unsigned-extension`。图形界面的「导入扩展包…」按钮还没有做。（这一条是 R2 Python 安装器的情况；Go 安装器的命令行和图形界面见上文「安装时导入」。）
 
 ## WireGuard
 
@@ -202,12 +206,15 @@
 - 真实 apk 3.0.5（B20 的 MU300 根文件系统做容器，离线）：两个 R1 扩展包按系统整包更新的方式重装（软件包不经脚本删除，配置和 `/etc/openclash` 从旧系统带回后再装），改过的 UCI 设置、`/etc/openclash` 里改过和新加的文件都保留，不留 `*.apk-new`；用 SDK 的 `apk mkpkg` 造的两个版本验证原地升级、降级、删除旧版本独有的包和配置保留。
 - 实机：只有 U30 Air / M3。分别验证不选、只选 PassWall2、只选 OpenClash 三种情况；验证系统整包更新之后扩展仍在，以及网页上的安装、更新、卸载和互斥组提示。Pro 只做离线测试。Nikki 和 HomeProxy 至今只有离线结果，见文末。
 - 合集与切换（2026-12-04，只有离线测试，尚未在实机上验证）：`tests/test_fusion_extensions.py` 的 `Bundle`（合集的生成、逐字节可重现、单独检查、过期合集阻止发布、发布命令，以及设备读不了或与索引不符的合集被拒绝）；`tests/test_mu300_ext.py` 的 `Switch`（不加参数时拒绝、`check --switch` 不改动、切换后旧扩展的配置删除而别的配置不动、新扩展安装失败或旧扩展卸载失败时恢复旧扩展和它的配置、没有保留安装包时不切换、三个阶段断电后的恢复、新记录已写好时只清理、损坏的切换记录）和 `Bundle`（合集的 `inspect`、按 id 安装、在合集里切换、篡改的包、多余或缺少的文件、子路径、目录、未签名、别的密钥或命名空间签的索引），在目标 rootfs 容器里运行真实的 `mu300-ext` 和 busybox `unzip`，apk 换成 `tests/fixtures/fake-apk`（新增 `<模式>-once`：只让第一次真正的 `apk add` 失败）；`tests/test_fusion_update.py`（上传的包和合集、`--switch` 的传递、未完成的切换阻止整包更新、`.switch-failed.json` 不带进新系统）；`tests/test_fusion_extensions_page.py`（网页后端和界面）。实机待做：U30 Air 上传合集安装，PassWall2 与 OpenClash 互相切换，以及切换失败时的恢复。
+- 安装器导入合集（2026-12-06，G8，只有离线测试）：Go 测试 `internal/extension/bundle_test.go`（合集的读取、按载荷挑选、取出包，以及没有签名、别的密钥或命名空间、改过的索引、多余或缺少的文件、改过或变长的包、目录、子路径、重名、不安全的名字、设备读不了的压缩方式、索引字段各种错误的拒绝）、`internal/service/extensions_test.go`（`extension_ids` 的选择规则）、`internal/txn/choices_test.go`、`internal/update/update_test.go`（`--update` 拒绝合集，不连接设备）、`internal/gui/model_test.go`（图形界面导入合集后按 id 选）。对照工具新增 3 个 Go 专有场景（合集用 `installer/backend/fusion_extensions.py` 生成，由对照用的测试密钥签名）：`cli-tf-extension-bundle`（TF 安装从合集选一个，镜像里是合集里的那份字节）、`plan-extension-bundle`（计划的拒绝和成功）、`cli-update-extension-bundle`。
 
 ## 构建方法与锁定版本（2026-11-29）
 
 ```sh
-python3 tools/build-extension.py passwall2 --workspace WS --output release/extensions --default-rootfs MU300_ROOTFS \n    --check-rootfs U30PRO_ROOTFS --check-rootfs F50PRO_ROOTFS
-python3 tools/build-extension.py openclash --workspace WS --output release/extensions --default-rootfs MU300_ROOTFS \n    --check-rootfs U30PRO_ROOTFS --check-rootfs F50PRO_ROOTFS
+python3 tools/build-extension.py passwall2 --workspace WS --output release/extensions --default-rootfs MU300_ROOTFS \
+    --check-rootfs U30PRO_ROOTFS --check-rootfs F50PRO_ROOTFS
+python3 tools/build-extension.py openclash --workspace WS --output release/extensions --default-rootfs MU300_ROOTFS \
+    --check-rootfs U30PRO_ROOTFS --check-rootfs F50PRO_ROOTFS
 ```
 
 `nikki` 和 `homeproxy` 用同样的参数构建。

@@ -223,7 +223,7 @@ func execute(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	host := flags.String("host", update.DefaultHost, "the OpenWrt address for --update and --rollback")
 	answersFile := flags.String("answers", "", "answer the questions from this file (FUSION_ANS_* lines)")
 	var given extensions
-	flags.Var(&given, "extension", "an extension package for an installation, a reinstall or --update (repeatable)")
+	flags.Var(&given, "extension", "an extension package or bundle for an installation or a reinstall, a package for --update (repeatable)")
 	sizeText := flags.String("size", "4", "--install, --part: the OpenWrt partition in GiB (asked when not given)")
 	address := flags.String("address", "", "wireless ADB address (host[:port]) for --install and --uninstall")
 	flags.Bool("pause", false, "wait for Enter at the end")
@@ -379,7 +379,7 @@ func opts(root, state, adb, serial, address, host string, size float64, allowUns
 }
 
 // extensionModes take --extension: an installation or a reinstall places the packages in the image
-// (D29), --update uploads them for the new system.
+// (D29; a bundle offers its packages, D66), --update uploads them for the new system.
 var extensionModes = []string{"install", "tf", "part", "reinstall-part", "update"}
 
 const extensionUsage = "--extension gives packages to an installation, a reinstall or --update / " +

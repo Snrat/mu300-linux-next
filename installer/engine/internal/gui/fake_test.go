@@ -233,7 +233,13 @@ func planRecord(id, method string, plan *txn.Plan) *txn.Record {
 
 func imported(id, group string) service.Imported {
 	return service.Imported{Ext: &extension.Extension{ID: id, Name: "Ext " + id, Version: "1.0", Group: group,
-		Path: "/ext/" + id + ".zip"}, Signer: "Fusion release"}
+		Path: "/ext/" + id + ".zip"}, Signer: "Fusion release", File: "/ext/" + id + ".zip"}
+}
+
+// bundled is a package the engine took from the bundle BUNDLE (D66).
+func bundled(id, group, bundle string) service.Imported {
+	return service.Imported{Ext: &extension.Extension{ID: id, Name: "Ext " + id, Version: "1.0", Group: group},
+		Signer: "Fusion release", File: bundle, Member: id + "-1.0.fusion-ext.zip"}
 }
 
 // harness is a model over a fake, its clock and its settle loop.

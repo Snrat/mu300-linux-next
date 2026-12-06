@@ -54,12 +54,14 @@ type ModelApproval struct {
 }
 
 // Extension is an extension package the installation places in the image: its id, version and manifest
-// digest, and the file it was imported from with that file's SHA-256.
+// digest, and the file it was imported from with that file's SHA-256. A package taken from a bundle (D66)
+// names the bundle as its file and its own name there as Member; SHA256 is then the package's.
 type Extension struct {
 	ID             string `json:"id"`
 	Version        string `json:"version"`
 	ManifestSHA256 string `json:"manifest_sha256"`
 	File           string `json:"file"`
+	Member         string `json:"member,omitempty"`
 	SHA256         string `json:"sha256"`
 }
 

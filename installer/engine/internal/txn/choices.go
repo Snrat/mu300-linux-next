@@ -3,6 +3,7 @@ package txn
 import (
 	"encoding/json"
 	"math"
+	"regexp"
 	"sort"
 	"strconv"
 
@@ -17,8 +18,11 @@ type Choices struct {
 	AllowUnsignedExtensions bool `json:"allow_unsigned_extensions,omitempty"`
 	// APN is the mobile data APN the installation sets (D28).
 	APN string `json:"apn,omitempty"`
-	// Extensions are the extension package files the image gets (D29).
+	// Extensions are the extension package files the image gets (D29), and the bundles ExtensionIDs choose
+	// from (D66).
 	Extensions []string `json:"extensions,omitempty"`
+	// ExtensionIDs are the packages the image gets from the bundles in Extensions (G8, D66).
+	ExtensionIDs []string `json:"extension_ids,omitempty"`
 	// EraseCard is nil until the user chose, for a removal whose root is on the TF card, whether the card
 	// is erased too (INSTALLER-MIGRATION 7.6, G9c-3); erasing it is confirmed with ERASE (D3).
 	EraseCard *bool `json:"erase_card,omitempty"`
@@ -62,6 +66,25 @@ func errExtensions() error {
 	return fault.New(fault.Invalid, "extensions must list extension package files / extensions 必须列出扩展包文件")
 }
 
+func errExtensionIDs() error {
+	return fault.New(fault.Invalid, "extension_ids must list different extension ids / extension_ids 必须列出互不相同的扩展 id")
+}
+
+// extensionID is an extension's id as a package's manifest and the catalog write it.
+var extensionID = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
+
+// validIDs reports a list of different extension ids.
+func validIDs(ids []string) bool {
+	seen := map[string]bool{}
+	for _, id := range ids {
+		if !extensionID.MatchString(id) || seen[id] {
+			return false
+		}
+		seen[id] = true
+	}
+	return true
+}
+
 // positiveSize reports a size that is a finite positive number.
 func positiveSize(n json.Number) bool {
 	size, err := strconv.ParseFloat(n.String(), 64)
@@ -78,6 +101,9 @@ func (c Choices) Check() error {
 		if name == "" {
 			return errExtensions()
 		}
+	}
+	if !validIDs(c.ExtensionIDs) {
+		return errExtensionIDs()
 	}
 	if c.EraseCard != nil && c.Method != "uninstall" {
 		return errEraseCard()
@@ -160,6 +186,21 @@ func ParseChoices(v any) (Choices, error) {
 				return Choices{}, errExtensions()
 			}
 			c.Extensions = files
+		case "extension_ids":
+			list, ok := value.([]any)
+			ids := make([]string, 0, len(list))
+			for _, item := range list {
+				id, isText := item.(string)
+				if !isText {
+					ok = false
+					break
+				}
+				ids = append(ids, id)
+			}
+			if !ok || !validIDs(ids) {
+				return Choices{}, errExtensionIDs()
+			}
+			c.ExtensionIDs = ids
 		case "size_gib":
 			n, ok := value.(json.Number)
 			if !ok || !positiveSize(n) {

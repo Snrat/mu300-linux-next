@@ -126,12 +126,15 @@ func (m *Model) ExtensionGroups() (groups []string, members map[string][]service
 }
 
 // importExtensions imports the file at ExtPath with the ones imported before, for the package selected for
-// the device (the engine checks each against the package's OpenWrt payload and its signer).
+// the device (the engine checks each against the package's OpenWrt payload and its signer). A bundle gives
+// every package of it that fits (D66).
 func (m *Model) importExtensions() {
 	serial, allow, allowExt := m.chosenSerial(), m.Cfg.AllowUnsigned, m.AllowUnsignedExt
 	var paths []string
 	for _, i := range m.Imported {
-		paths = append(paths, i.Ext.Path)
+		if !contains(paths, i.File) {
+			paths = append(paths, i.File)
+		}
 	}
 	paths = append(paths, strings.TrimSpace(m.ExtPath))
 	m.do(func() func() {
@@ -173,11 +176,17 @@ func (m *Model) choices() (txn.Choices, *string, error) {
 		choices.Wipe = true
 	}
 	if m.ExtensionsOffered() {
+		// a package file is listed itself; a package of a bundle by the bundle and its id (D66)
 		var selected []*extension.Extension
 		for _, i := range m.Imported {
 			if m.Selected[i.Ext.ID] {
 				selected = append(selected, i.Ext)
-				choices.Extensions = append(choices.Extensions, i.Ext.Path)
+				if !contains(choices.Extensions, i.File) {
+					choices.Extensions = append(choices.Extensions, i.File)
+				}
+				if i.Member != "" {
+					choices.ExtensionIDs = append(choices.ExtensionIDs, i.Ext.ID)
+				}
 			}
 		}
 		if err := extension.CheckGroups(selected); err != nil {

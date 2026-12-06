@@ -1,0 +1,61 @@
+{
+  "mode": "--update",
+  "comment": "fusion-install --update with an extension bundle: refused before the device is reached, since the device takes a package of each extension it has (D66); exit 1, nothing uploaded.",
+  "go_only": {
+    "contract": "D66",
+    "reason": "the reference has no extension bundle"
+  },
+  "device": {
+    "profile": "u30air",
+    "layout": "installed",
+    "openwrt": {
+      "fusion": {
+        "installed": "fusion-0.0.0-pre-r20261101.000000-g0123456-sconform",
+        "after": "fusion-0.0.0-r20261202.000000-g01234567-sconform"
+      }
+    }
+  },
+  "bundle": {
+    "signature": "conformance"
+  },
+  "go": {
+    "kind": "cli",
+    "args": [
+      "--update",
+      "--bundle",
+      "<BUNDLE>",
+      "--host",
+      "192.168.77.1",
+      "--extension",
+      "<EXTENSIONS>/fusion-extensions-bundle.zip"
+    ],
+    "stdin": [],
+    "exit": 1,
+    "compare": [
+      "adb",
+      "text"
+    ]
+  },
+  "extension_bundles": [
+    {
+      "name": "fusion-extensions-bundle.zip",
+      "packages": [
+        {
+          "id": "alpha",
+          "group": "proxy"
+        },
+        {
+          "id": "beta",
+          "group": "proxy",
+          "version": "2.0-3"
+        },
+        {
+          "id": "gamma",
+          "platforms": [
+            "ums9632"
+          ]
+        }
+      ]
+    }
+  ]
+}

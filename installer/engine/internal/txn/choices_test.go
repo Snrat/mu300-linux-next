@@ -23,10 +23,17 @@ func decoded(t *testing.T, text string) map[string]any {
 func TestParseChoices(t *testing.T) {
 	c, err := ParseChoices(decoded(t, `{"method": "part", "size_gib": 2.5, "wipe": true, "grow": false, "apn": "cmnet",
 		"hotspot_ssid": "AP", "host": "10.0.0.1", "shrink_strategy": "format", "repair_boot": false,
-		"extensions": ["a.zip"], "allow_unsigned_extensions": true}`))
+		"extensions": ["a.zip"], "allow_unsigned_extensions": true, "extension_ids": ["proxy-a", "tool_2"]}`))
 	if err != nil || c.Method != "part" || c.Size() != 2.5 || !c.Wipe || c.Grows() || c.APN != "cmnet" || c.HotspotSSID != "AP" ||
-		c.Host != "10.0.0.1" || c.ShrinkStrategy != "format" || c.RepairBoot || len(c.Extensions) != 1 || !c.AllowUnsignedExtensions {
+		c.Host != "10.0.0.1" || c.ShrinkStrategy != "format" || c.RepairBoot || len(c.Extensions) != 1 || !c.AllowUnsignedExtensions ||
+		strings.Join(c.ExtensionIDs, ",") != "proxy-a,tool_2" {
 		t.Fatalf("%+v %v", c, err)
+	}
+	if err := c.Check(); err != nil {
+		t.Fatal(err)
+	}
+	if err := (Choices{Method: "part", ExtensionIDs: []string{"a", "a"}}).Check(); err == nil {
+		t.Error("an id twice")
 	}
 	if c, err := ParseChoices(decoded(t, `{"method": "tf"}`)); err != nil || c.Size() != 4 || !c.Grows() || c.EraseCard != nil {
 		t.Fatalf("defaults: %+v %v", c, err)
@@ -48,6 +55,11 @@ func TestParseChoices(t *testing.T) {
 		`{"method": "part", "apn": 5}`:                           "apn must be text",
 		`{"method": "part", "extensions": "a.zip"}`:              "extensions must list",
 		`{"method": "part", "allow_unsigned_extensions": false}`: "accepts only true",
+		`{"method": "part", "extension_ids": "a"}`:               "extension_ids must list different extension ids",
+		`{"method": "part", "extension_ids": [1]}`:               "extension_ids must list different extension ids",
+		`{"method": "part", "extension_ids": ["A"]}`:             "extension_ids must list different extension ids",
+		`{"method": "part", "extension_ids": ["a", "a"]}`:        "extension_ids must list different extension ids",
+		`{"method": "part", "extension_ids": [""]}`:              "extension_ids must list different extension ids",
 		`{"method": "part", "reset_android": true}`:              "Unknown choice / 未知的选项: reset_android",
 		`{"method": "uninstall", "erase_card": "yes"}`:           "erase_card must be true or false",
 		`{"method": "tf", "erase_card": true}`:                   "erase_card applies to a removal only",

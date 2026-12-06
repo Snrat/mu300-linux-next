@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -627,9 +628,11 @@ func (d *driver) other(mode string, o options) (int, error) {
 }
 
 // chooseExtensions imports the --extension files for the selected package and asks which of them the image
-// gets (R2's choose_extensions, through the engine: D29). FUSION_ANS_EXTENSIONS is their ids separated by
-// commas; empty, the default, installs none. At most one of each mutually exclusive group. The chosen files
-// become the plan's choice extensions; a file the engine refuses ends the program before anything is written.
+// gets (R2's choose_extensions, through the engine: D29). A bundle offers each of its packages that fits
+// (D66). FUSION_ANS_EXTENSIONS is their ids separated by commas; empty, the default, installs none. At most
+// one of each mutually exclusive group. The chosen package files, and the bundles of the chosen bundle
+// packages with their ids, become the plan's choices extensions and extension_ids; a file the engine
+// refuses ends the program before anything is written.
 func (d *driver) chooseExtensions(choices *txn.Choices, o options) error {
 	if len(o.extensions) == 0 {
 		return nil
@@ -649,9 +652,17 @@ func (d *driver) chooseExtensions(choices *txn.Choices, o options) error {
 		if i.Ext.Group != "" {
 			group = "; one of the group / 互斥组 " + i.Ext.Group
 		}
-		d.out.say("  %s: %s, %s%s", i.Ext.ID, i.Label(), origin, group)
-		listed = append(listed, map[string]any{"id": i.Ext.ID, "name": i.Ext.Name, "version": i.Ext.Version,
-			"group": i.Ext.Group, "bytes": i.Ext.PayloadBytes(), "signer": i.Signer})
+		from := ""
+		if i.Member != "" {
+			from = "; from the bundle / 来自合集 " + filepath.Base(i.File)
+		}
+		d.out.say("  %s: %s, %s%s%s", i.Ext.ID, i.Label(), origin, group, from)
+		item := map[string]any{"id": i.Ext.ID, "name": i.Ext.Name, "version": i.Ext.Version,
+			"group": i.Ext.Group, "bytes": i.Ext.PayloadBytes(), "signer": i.Signer}
+		if i.Member != "" {
+			item["bundle"] = i.File
+		}
+		listed = append(listed, item)
 	}
 	d.out.event("info", map[string]any{"key": "extensions", "value": listed})
 	answer, err := d.ask.Ask("FUSION_ANS_EXTENSIONS", "Extensions to install, their ids separated by commas (empty: none) / "+
@@ -687,12 +698,17 @@ func (d *driver) chooseExtensions(choices *txn.Choices, o options) error {
 		d.out.say("No extension selected / 未选择扩展包")
 		return nil
 	}
-	files := []string{}
+	files, ids := []string{}, []string(nil)
 	for _, i := range selected {
 		d.out.say("Extension selected; OpenWrt installs it at first boot / 已选扩展，OpenWrt 首次开机时安装: %s", i.Label())
-		files = append(files, i.Ext.Path)
+		if i.Member != "" {
+			ids = append(ids, i.Ext.ID)
+		}
+		if !contains(files, i.File) {
+			files = append(files, i.File)
+		}
 	}
-	choices.Extensions = files
+	choices.Extensions, choices.ExtensionIDs = files, ids
 	choices.AllowUnsignedExtensions = o.allowUnsignedExtension
 	return nil
 }

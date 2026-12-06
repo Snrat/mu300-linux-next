@@ -1,0 +1,144 @@
+{
+  "mode": "--install",
+  "comment": "The plan's extension_ids choose the packages of the bundles in extensions (G8, D66): a bundle without an id is refused (a bundle is a choice among its packages), as are two packages of one group, an id the bundle has for another platform only, and a bundle with nothing for this payload; a bundle's package and an unsigned package file together are planned, the record naming the bundle and the package's name in it.",
+  "go_only": {
+    "contract": "D66",
+    "reason": "the reference has no extension bundle"
+  },
+  "device": {
+    "profile": "u30air",
+    "layout": "gap-4g"
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "part",
+            "extensions": [
+              "<EXTENSIONS>/fusion-extensions-bundle.zip"
+            ]
+          }
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "part",
+            "extensions": [
+              "<EXTENSIONS>/fusion-extensions-bundle.zip"
+            ],
+            "extension_ids": [
+              "alpha",
+              "beta"
+            ]
+          }
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "part",
+            "extensions": [
+              "<EXTENSIONS>/fusion-extensions-bundle.zip"
+            ],
+            "extension_ids": [
+              "gamma"
+            ]
+          }
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "part",
+            "extensions": [
+              "<EXTENSIONS>/other-bundle.zip"
+            ],
+            "extension_ids": [
+              "gamma"
+            ]
+          }
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "part",
+            "extensions": [
+              "<EXTENSIONS>/fusion-extensions-bundle.zip",
+              "<EXTENSIONS>/delta.fusion-ext.zip"
+            ],
+            "extension_ids": [
+              "beta"
+            ],
+            "allow_unsigned_extensions": true
+          }
+        }
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "go": {
+    "kind": "protocol"
+  },
+  "extension_packages": [
+    {
+      "id": "delta"
+    }
+  ],
+  "extension_bundles": [
+    {
+      "name": "fusion-extensions-bundle.zip",
+      "packages": [
+        {
+          "id": "alpha",
+          "group": "proxy"
+        },
+        {
+          "id": "beta",
+          "group": "proxy",
+          "version": "2.0-3"
+        },
+        {
+          "id": "gamma",
+          "platforms": [
+            "ums9632"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "other-bundle.zip",
+      "packages": [
+        {
+          "id": "gamma",
+          "platforms": [
+            "ums9632"
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -293,9 +293,10 @@ def trace(device_dir, normalizer, random_gpt=False, token=None):
 EXTENSION_APK = b'conformance extension apk ' * 16
 
 
-def extension_package(spec):
+def extension_package(spec, sign=None):
     """An unsigned extension package (docs/EXTENSIONS.zh-CN.md) for the test bundle's OpenWrt payload, every
-    byte fixed: SPEC gives its id and optionally group, version and platforms."""
+    byte fixed: SPEC gives its id and optionally group, version and platforms. With SIGN (NAMESPACE, DATA ->
+    armored signature), the manifest is signed too (extension.json.sig)."""
     import io
     ident = spec['id']
     apk = EXTENSION_APK + ident.encode()
@@ -308,25 +309,88 @@ def extension_package(spec):
     if spec.get('group'):
         manifest['group'] = spec['group']
     raw = io.BytesIO()
+    members = [('extension.json', json.dumps(manifest).encode()), (f'apk/{ident}-1.0-r1.apk', apk),
+               (f'LICENSES/{ident}.txt', b'MIT')]
+    if sign is not None:
+        members.append(('extension.json.sig', sign('mu300-fusion-extension', members[0][1])))
     with zipfile.ZipFile(raw, 'w') as z:
-        for name, data in (('extension.json', json.dumps(manifest).encode()), (f'apk/{ident}-1.0-r1.apk', apk),
-                           (f'LICENSES/{ident}.txt', b'MIT')):
+        for name, data in members:
             info = zipfile.ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0))
             info.compress_type, info.external_attr, info.create_system = zipfile.ZIP_DEFLATED, 0o100644 << 16, 3
             z.writestr(info, data)
     return raw.getvalue()
 
 
+def conformance_extension_signer():
+    """The signer line of the harness's key for the extension namespaces: FUSION_CONFORMANCE_EXTENSION_SIGNERS,
+    which the Go engine's conformance build adds to the signers of extension packages and catalogs only."""
+    return conformance_signer().replace('namespaces="mu300-fusion-bundle"',
+                                        'namespaces="mu300-fusion-extensions,mu300-fusion-extension"')
+
+
+def extension_bundle(work, spec):
+    """The signed extension bundle SPEC describes, written to <EXTENSIONS>/NAME with installer/backend/
+    fusion_extensions.py (the catalog's bytes and the bundle's layout as tools/fusion-release.py writes
+    them): SPEC's packages, each signed, listed in a catalog published 2026-12-06 and signed by the harness's
+    key (Ed25519 signatures are deterministic, so every run writes the same bytes). The packages stay in
+    work/bundle-packages/NAME/ID.fusion-ext.zip for the image check."""
+    import importlib.util
+    import io
+    module = importlib.util.spec_from_file_location('conformance_fusion_extensions', TOP / 'installer/backend/fusion_extensions.py')
+    catalog_lib = importlib.util.module_from_spec(module)
+    module.loader.exec_module(catalog_lib)
+    keys = Path(tempfile.mkdtemp(prefix='fusion-conformance-key-', dir=work))
+    _, key = conformance_signer(keys)
+
+    def sign(namespace, data):
+        message = Path(tempfile.mkdtemp(dir=keys)) / 'message'
+        message.write_bytes(data)
+        subprocess.run(['ssh-keygen', '-q', '-Y', 'sign', '-f', str(key), '-n', namespace, str(message)],
+                       check=True, stdin=subprocess.DEVNULL, capture_output=True)
+        return Path(str(message) + '.sig').read_bytes()
+
+    staging = work / 'bundle-packages' / spec['name']
+    staging.mkdir(parents=True)
+    entries, packages = [], {}
+    for package in spec['packages']:
+        data = extension_package(package, sign)
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            manifest = z.read('extension.json')
+        ident, version = package['id'], package.get('version', '1.0-1')
+        path = staging / (ident + '.fusion-ext.zip')
+        path.write_bytes(data)
+        entry = {'id': ident, 'name': ident.title(), 'version': version, 'openwrt': '25.12.6',
+                 'arch': 'aarch64_generic', 'platforms': package.get('platforms', ['ums9620', 'ums9632']),
+                 'file': catalog_lib.file_name(ident, version), 'bytes': len(data),
+                 'payload_bytes': len(EXTENSION_APK) + len(ident), 'sha256': hashlib.sha256(data).hexdigest(),
+                 'manifest_sha256': hashlib.sha256(manifest).hexdigest(),
+                 'description': {'zh': '对照扩展', 'en': 'conformance extension'},
+                 'sources': [{'name': ident, 'url': 'https://example.invalid/' + ident, 'license': 'MIT'}]}
+        if package.get('group'):
+            entry['group'] = package['group']
+        entries.append(entry)
+        packages[entry['file']] = path
+    catalog = catalog_lib.build(entries, '2026-12-06')
+    (work / 'extensions').mkdir(exist_ok=True)
+    catalog_lib.write_bundle(work / 'extensions' / spec['name'], catalog,
+                             sign('mu300-fusion-extensions', catalog).decode('ascii'), packages)
+    shutil.rmtree(keys)
+
+
 def image_extensions(device_dir, work, scenario, expected):
     """With EXPECTED (go.image_extensions, a list of ids), what differs in the extension packages the device
     scripts placed in the image's pending folder: exactly those packages, unchanged, named
-    <id>-<version>.fusion-ext.zip (contract D29: the Python reference ignores the choice). None when they
-    match."""
+    <id>-<version>.fusion-ext.zip (contract D29: the Python reference ignores the choice). A package of a
+    bundle (D66) is compared with the bytes the bundle holds. None when they match."""
     if expected is None:
         return None
-    specs = {spec['id']: spec for spec in scenario.get('extension_packages', [])}
-    want = {f'{ident}-{specs[ident].get("version", "1.0-1")}.fusion-ext.zip':
-            hashlib.sha256((work / 'extensions' / (ident + '.fusion-ext.zip')).read_bytes()).hexdigest() for ident in expected}
+    specs = {spec['id']: (spec, work / 'extensions' / (spec['id'] + '.fusion-ext.zip'))
+             for spec in scenario.get('extension_packages', [])}
+    for bundle in scenario.get('extension_bundles', []):
+        for spec in bundle['packages']:
+            specs.setdefault(spec['id'], (spec, work / 'bundle-packages' / bundle['name'] / (spec['id'] + '.fusion-ext.zip')))
+    want = {f'{ident}-{specs[ident][0].get("version", "1.0-1")}.fusion-ext.zip':
+            hashlib.sha256(specs[ident][1].read_bytes()).hexdigest() for ident in expected}
     pending = device_dir / 'root/data/local/tmp/conformance-image/etc/mu300/extensions/pending'
     got = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in pending.iterdir()} if pending.is_dir() else {}
     if got != want:
@@ -597,6 +661,9 @@ def run_one(name, scenario_path, root, bundle, fakeadb, reference, check=False, 
         # valid unsigned extension packages for the test bundle's payload (<EXTENSIONS>/ID.fusion-ext.zip)
         (work / 'extensions').mkdir(exist_ok=True)
         (work / 'extensions' / (spec['id'] + '.fusion-ext.zip')).write_bytes(extension_package(spec))
+    for spec in scenario.get('extension_bundles', []):
+        # signed extension bundles for the test bundle's payload (<EXTENSIONS>/NAME, D66)
+        extension_bundle(work, spec)
     env = {'PATH': f'{work / "bin"}:/usr/local/bin:/usr/bin:/bin', 'HOME': str(home),
            'LOCALAPPDATA': str(home / 'appdata'), 'FUSION_FAKEADB_STATE': str(device_dir), 'LC_ALL': 'C.UTF-8',
            'PYTHONDONTWRITEBYTECODE': '1', 'TMPDIR': str(work),
@@ -604,6 +671,9 @@ def run_one(name, scenario_path, root, bundle, fakeadb, reference, check=False, 
            'PYTHONUSERBASE': site.getuserbase(),
            # the Go engine's conformance build also trusts the harness's key (a signed bundle variant)
            'FUSION_CONFORMANCE_SIGNERS': conformance_signer()}
+    if scenario.get('extension_bundles'):
+        # and, for extension packages and catalogs only, the same key for their namespaces
+        env['FUSION_CONFORMANCE_EXTENSION_SIGNERS'] = conformance_extension_signer()
     if scenario.get('crash'):
         # where the implementation ends itself, EFFECT:POINT (crash_backend.py, the Go engine's conformance
         # build); the request marked "crashes" observes the end and reference.py starts it again

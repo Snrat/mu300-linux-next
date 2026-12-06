@@ -5,6 +5,7 @@ package window
 import (
 	"fmt"
 	"image"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -474,6 +475,9 @@ func (u *window) extensionGroup(gtx C, group string, members []service.Imported)
 				origin := l.T("ext.signed", i.Signer)
 				if i.Signer == "" {
 					origin = l.T("ext.unsigned.label")
+				}
+				if i.Member != "" {
+					origin += l.T("ext.bundle", filepath.Base(i.File))
 				}
 				d := column(gtx, 2,
 					func(gtx C) D { return u.check(gtx, "ext:"+id, &selected, id+" — "+i.Label()) },

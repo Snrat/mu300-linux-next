@@ -87,11 +87,13 @@ func TestRenderScreens(t *testing.T) {
 	}
 	for _, lang := range []gui.Lang{gui.Chinese, gui.English} {
 		n := 0
-		draw := func(name string, m *gui.Model) {
+		// drawAt draws the page scrolled to its item FIRST
+		drawAt := func(name string, m *gui.Model, first int) {
 			t.Helper()
 			n++
 			s := newScreen(t, m)
 			s.frame(nil)
+			s.u.page.Position.First = first
 			ops := s.frame(nil) // the editors exist from the first frame
 			w, err := headless.NewWindow(int(float32(s.size.X)*s.scale), int(float32(s.size.Y)*s.scale))
 			if err != nil {
@@ -114,6 +116,7 @@ func TestRenderScreens(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+		draw := func(name string, m *gui.Model) { t.Helper(); drawAt(name, m, 0) }
 		m := demo(t, lang)
 		m.Banner = &gui.Banner{Kind: "success", Key: "devices.refreshed"}
 		draw("home", m)
@@ -126,11 +129,14 @@ func TestRenderScreens(t *testing.T) {
 		m.Screen, m.Mode, m.Method = gui.ScreenOptions, "other", "part"
 		m.SSID, m.Key, m.APN, m.Format = "我的热点", "Fusion2026!", "cmnet", ""
 		m.Imported = []service.Imported{
-			{Ext: &extension.Extension{ID: "proxy-a", Name: "Proxy A", Version: "1.0", Group: "proxy", Path: "/a.zip"}, Signer: "MU300 Fusion release"},
-			{Ext: &extension.Extension{ID: "proxy-b", Name: "Proxy B", Version: "2.1", Group: "proxy", Path: "/b.zip"}, Signer: "MU300 Fusion release"},
-			{Ext: &extension.Extension{ID: "tool", Name: "Tool", Version: "0.3", Path: "/c.zip"}}}
+			{Ext: &extension.Extension{ID: "proxy-a", Name: "Proxy A", Version: "1.0", Group: "proxy"}, Signer: "MU300 Fusion release",
+				File: "/downloads/fusion-extensions-bundle.zip", Member: "proxy-a-1.0.fusion-ext.zip"},
+			{Ext: &extension.Extension{ID: "proxy-b", Name: "Proxy B", Version: "2.1", Group: "proxy"}, Signer: "MU300 Fusion release",
+				File: "/downloads/fusion-extensions-bundle.zip", Member: "proxy-b-2.1.fusion-ext.zip"},
+			{Ext: &extension.Extension{ID: "tool", Name: "Tool", Version: "0.3", Path: "/c.zip"}, File: "/c.zip"}}
 		m.Selected = map[string]bool{"proxy-b": true}
 		draw("other", m)
+		drawAt("other-extensions", m, 3)
 
 		m = demo(t, lang)
 		m.Screen, m.Mode = gui.ScreenPlan, "install"

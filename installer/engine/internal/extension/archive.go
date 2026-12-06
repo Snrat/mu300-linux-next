@@ -31,8 +31,17 @@ const (
 // members' data (decompression, sizes and CRC).
 type archive struct {
 	file    *os.File
+	kind    noun
 	entries []entry // the central directory's members, in its order
 }
+
+// noun is what an archive is called in its refusals: an extension package, or a bundle of them.
+type noun struct{ en, zh string }
+
+var (
+	packageNoun = noun{"package", "扩展包"}
+	bundleNoun  = noun{"bundle", "扩展合集"}
+)
 
 // entry is one member of the central directory.
 type entry struct {
@@ -49,13 +58,13 @@ type entry struct {
 
 func (a *archive) Close() error { return a.file.Close() }
 
-// unreadable is a package that is not a ZIP file the device could read.
-func unreadable(detail string) error {
-	return fail(CodeFormat, "Not a readable extension package ("+detail+")", "不是可读取的扩展包 ("+detail+")")
+// unreadable is an archive that is not a ZIP file the device could read.
+func (k noun) unreadable(detail string) error {
+	return fail(CodeFormat, "Not a readable extension "+k.en+" ("+detail+")", "不是可读取的"+k.zh+" ("+detail+")")
 }
 
-func inconsistent(name string) error {
-	return fail(CodeFormat, "Inconsistent entry in the package: "+name, "扩展包内的条目不一致: "+name)
+func (k noun) inconsistent(name string) error {
+	return fail(CodeFormat, "Inconsistent entry in the "+k.en+": "+name, k.zh+"内的条目不一致: "+name)
 }
 
 // quoted is a member name as the messages show it (Go quoting, so a control or non-ASCII byte is visible).
@@ -94,20 +103,24 @@ func readAt(f *os.File, offset, size int64) []byte {
 	return buf
 }
 
-// openArchive opens and checks PATH (mu300-ext's zip_members, with printable-ASCII names).
-func openArchive(path string) (*archive, error) {
+// openArchive opens and checks the package PATH (mu300-ext's zip_members, with printable-ASCII names).
+func openArchive(path string) (*archive, error) { return openKind(path, packageNoun) }
+
+// openKind is openArchive for an archive of KIND: a bundle's members are all plain files at its top
+// level, so it may hold no directory and no sub-path.
+func openKind(path string, kind noun) (*archive, error) {
 	info, err := os.Stat(path)
 	if err != nil {
-		return nil, unreadable(err.Error())
+		return nil, kind.unreadable(err.Error())
 	}
 	if !info.Mode().IsRegular() {
-		return nil, unreadable("not a regular file")
+		return nil, kind.unreadable("not a regular file")
 	}
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, unreadable(err.Error())
+		return nil, kind.unreadable(err.Error())
 	}
-	a := &archive{file: f}
+	a := &archive{file: f, kind: kind}
 	if err := a.read(info.Size()); err != nil {
 		f.Close()
 		return nil, err
@@ -117,6 +130,7 @@ func openArchive(path string) (*archive, error) {
 
 func (a *archive) read(size int64) error {
 	le := binary.LittleEndian
+	unreadable := a.kind.unreadable
 	if size < endLength {
 		return unreadable("File is not a zip file")
 	}
@@ -146,7 +160,7 @@ func (a *archive) read(size int64) error {
 		return unreadable("ZIP64 is not supported")
 	}
 	if count > maxMembers {
-		return fail(CodeFormat, "Too many files in the package", "扩展包内的文件过多")
+		return fail(CodeFormat, "Too many files in the "+a.kind.en, a.kind.zh+"内的文件过多")
 	}
 	var cd []byte
 	if cdOffset+cdSize == end {
@@ -182,13 +196,13 @@ func (a *archive) read(size int64) error {
 	limit := int64(0)
 	for _, e := range byOffset {
 		if e.offset < limit || e.dataEnd > cdOffset {
-			return inconsistent(e.name)
+			return a.kind.inconsistent(e.name)
 		}
 		limit = e.dataEnd
 	}
 	for _, e := range a.entries {
 		if e.dir && !(strings.TrimRight(e.name, "/") == strings.TrimRight(LicenseDir, "/") || strings.HasPrefix(e.name, LicenseDir)) {
-			return fail(CodeFormat, "Unexpected directory in the package: "+e.name, "扩展包内有不允许的目录: "+e.name)
+			return fail(CodeFormat, "Unexpected directory in the "+a.kind.en+": "+e.name, a.kind.zh+"内有不允许的目录: "+e.name)
 		}
 	}
 	// the data: archive/zip sees the same central directory (it lies right before the end record)
@@ -210,35 +224,38 @@ func (a *archive) read(size int64) error {
 
 // check is one central-directory member's checks, in mu300-ext's order.
 func (a *archive) check(e *entry, seen map[string]bool) error {
-	name := e.name
+	name, k := e.name, a.kind
 	if !safeMember(name) {
-		return fail(CodeFormat, "Unsafe path in the package: "+quoted(name), "扩展包内含不安全的路径: "+quoted(name))
+		return fail(CodeFormat, "Unsafe path in the "+k.en+": "+quoted(name), k.zh+"内含不安全的路径: "+quoted(name))
+	}
+	if k == bundleNoun && strings.Contains(name, "/") {
+		return fail(CodeFormat, "Unexpected entry in the bundle: "+quoted(name), "扩展合集内不允许目录或子路径: "+quoted(name))
 	}
 	key := strings.ToLower(strings.TrimRight(name, "/"))
 	if seen[key] {
-		return fail(CodeFormat, "Duplicate entry in the package: "+name, "扩展包内有重复条目: "+name)
+		return fail(CodeFormat, "Duplicate entry in the "+k.en+": "+name, k.zh+"内有重复条目: "+name)
 	}
 	seen[key] = true
 	if e.flags&0x1 != 0 {
-		return fail(CodeFormat, "Encrypted entry in the package: "+name, "扩展包内有加密条目: "+name)
+		return fail(CodeFormat, "Encrypted entry in the "+k.en+": "+name, k.zh+"内有加密条目: "+name)
 	}
 	kind := e.mode & 0o170000
 	if e.mode != 0 && (kind == 0o120000 || kind == 0o020000 || kind == 0o060000 || kind == 0o010000 || kind == 0o140000) {
-		return fail(CodeFormat, "Special file in the package: "+name, "扩展包内有符号链接或设备文件: "+name)
+		return fail(CodeFormat, "Special file in the "+k.en+": "+name, k.zh+"内有符号链接或设备文件: "+name)
 	}
 	// busybox unzip, which takes the members out on the device, knows stored and deflated data only
 	if e.method != zip.Store && e.method != zip.Deflate {
-		return fail(CodeFormat, "Unsupported compression in the package: "+name, "扩展包内的压缩方式不受支持: "+name)
+		return fail(CodeFormat, "Unsupported compression in the "+k.en+": "+name, k.zh+"内的压缩方式不受支持: "+name)
 	}
 	e.dir = strings.HasSuffix(name, "/")
 	le := binary.LittleEndian
 	local := readAt(a.file, e.offset, localLength)
 	if local == nil || le.Uint32(local) != localRecord {
-		return inconsistent(name)
+		return k.inconsistent(name)
 	}
 	localName := readAt(a.file, e.offset+localLength, int64(le.Uint16(local[26:])))
 	if localName == nil || string(localName) != name || e.method == zip.Store && e.compressed != e.size {
-		return inconsistent(name)
+		return k.inconsistent(name)
 	}
 	e.dataEnd = e.offset + localLength + int64(le.Uint16(local[26:])) + int64(le.Uint16(local[28:])) + e.compressed
 	return nil
@@ -258,9 +275,9 @@ func (a *archive) files() (map[string]*entry, []string) {
 }
 
 // cannotUnpack is a member whose data archive/zip refuses (bad deflate data, a size or CRC that differs).
-func cannotUnpack(name string, err error) error {
-	return fail(CodeFormat, "Cannot unpack "+name+" from the package ("+err.Error()+")",
-		"无法从扩展包解出 "+name+" ("+err.Error()+")")
+func (k noun) cannotUnpack(name string, err error) error {
+	return fail(CodeFormat, "Cannot unpack "+name+" from the "+k.en+" ("+err.Error()+")",
+		"无法从"+k.zh+"解出 "+name+" ("+err.Error()+")")
 }
 
 // readLimited is a member's data, refused when the member is larger than LIMIT.
@@ -270,12 +287,12 @@ func (a *archive) readLimited(e *entry, limit int64) ([]byte, error) {
 	}
 	r, err := e.file.Open()
 	if err != nil {
-		return nil, cannotUnpack(e.name, err)
+		return nil, a.kind.cannotUnpack(e.name, err)
 	}
 	defer r.Close()
 	data, err := io.ReadAll(r)
 	if err != nil {
-		return nil, cannotUnpack(e.name, err)
+		return nil, a.kind.cannotUnpack(e.name, err)
 	}
 	return data, nil
 }
@@ -284,12 +301,12 @@ func (a *archive) readLimited(e *entry, limit int64) ([]byte, error) {
 func (a *archive) digest(e *entry) (string, error) {
 	r, err := e.file.Open()
 	if err != nil {
-		return "", cannotUnpack(e.name, err)
+		return "", a.kind.cannotUnpack(e.name, err)
 	}
 	defer r.Close()
 	h := sha256.New()
 	if _, err := io.Copy(h, r); err != nil {
-		return "", cannotUnpack(e.name, err)
+		return "", a.kind.cannotUnpack(e.name, err)
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
