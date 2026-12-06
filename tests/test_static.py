@@ -152,7 +152,7 @@ class Rules(unittest.TestCase):
     def test_aurora_is_baked_into_openwrt_and_default(self):
         rootfs = (TOP / 'openwrt' / 'build-rootfs.sh').read_text()
         builder = (TOP / 'tools' / 'build-openwrt-tf-magisk.sh').read_text()
-        self.assertIn('luci-theme-aurora-1.4.0-r20260920.apk', rootfs)
+        self.assertIn('luci-theme-aurora-1.4.3-r20261104.apk', rootfs)
         self.assertRegex(rootfs, r'apk(?:_retry)? add --allow-untrusted /in/luci-theme-aurora\.apk')
         self.assertIn('Aurora theme is not the LuCI default', rootfs)
         self.assertIn('./www/luci-static/aurora/main.css', builder)

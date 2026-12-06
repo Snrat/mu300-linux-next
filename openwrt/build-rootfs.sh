@@ -43,15 +43,16 @@ fi
 # Keep the upstream Aurora theme reproducible. Its APK is installed while
 # assembling the rootfs, so the theme is present on first boot without a
 # network-dependent uci-defaults install step. Bootstrap remains available.
-THEME_APK=${MU300_LUCI_THEME_APK:-$TOP/work/luci-theme-aurora-1.4.0-r20260920.apk}
-THEME_SHA=${MU300_LUCI_THEME_SHA256:-05f9015e0a4e2859f6a153f69e472f2984481490d4ce6db19b8a41bba7264f1e}
+# 1.4.3 is published in the author's own feed only (no GitHub release); see openwrt/AURORA.md.
+THEME_APK=${MU300_LUCI_THEME_APK:-$TOP/work/luci-theme-aurora-1.4.3-r20261104.apk}
+THEME_SHA=${MU300_LUCI_THEME_SHA256:-cbd8044c36c3cd475e2fc9c26433e8fc9440ba9fb469d181afa490ae1fa1a831}
 if [ ! -s "$THEME_APK" ]; then
     [ -z "${MU300_LUCI_THEME_APK:-}" ] || {
         echo "theme package missing: $THEME_APK" >&2; exit 1;
     }
     mkdir -p "$TOP/work"
     curl -fL -o "$THEME_APK.part" \
-      https://github.com/eamonxg/luci-theme-aurora/releases/download/v1.4.0/luci-theme-aurora-1.4.0-r20260920.apk
+      https://openwrt.eamonxg.fun/snapshots/apk/luci-theme-aurora-1.4.3-r20261104.apk
     mv "$THEME_APK.part" "$THEME_APK"
 fi
 theme_hash=$(sha256sum "$THEME_APK" | cut -d' ' -f1)

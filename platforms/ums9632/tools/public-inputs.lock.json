@@ -45,8 +45,8 @@
       "sha256": "ff23a9825aeac8da14a7142e985d598043c0287a463279f24863c580622bf18d"
     },
     "theme": {
-      "url": "https://github.com/eamonxg/luci-theme-aurora/releases/download/v1.4.0/luci-theme-aurora-1.4.0-r20260920.apk",
-      "sha256": "05f9015e0a4e2859f6a153f69e472f2984481490d4ce6db19b8a41bba7264f1e"
+      "url": "https://openwrt.eamonxg.fun/snapshots/apk/luci-theme-aurora-1.4.3-r20261104.apk",
+      "sha256": "cbd8044c36c3cd475e2fc9c26433e8fc9440ba9fb469d181afa490ae1fa1a831"
     }
   }
 }
