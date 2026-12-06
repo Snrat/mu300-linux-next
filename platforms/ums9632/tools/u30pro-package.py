@@ -635,9 +635,9 @@ def root_archive_member(member):
     return member
 
 
-def publish_archive(candidate, output, *, windows, portable=False):
-    runpy.run_path(str(REPO/'tools/build-release.py'))['verify_archive'](
-        candidate, windows_only=windows and not portable, portable=portable)
+def publish_archive(candidate, output):
+    # the release check every model release passes: its description, no host program (G4)
+    runpy.run_path(str(REPO/'tools/build-release.py'))['verify_archive'](candidate)
     sha = digest(candidate)
     os.link(candidate, output)
     checksum = Path(str(output)+'.sha256')
@@ -668,7 +668,9 @@ def package():
     package_root = STAGE/'package'
     if package_root.exists():
         raise ValueError('Package staging already exists; inspect it before clean-staging')
-    # No host program: the Fusion bundle carries the installers and ADB once (G4, tools/fusion-host-set.py).
+    # backend.package and archive_tools below
+    sys.path.insert(0,str(REPO/'installer'))
+    # No host program: the Fusion bundles carry the installers and ADB (G4, tools/fusion-host-set.py).
     canonical_boot()
     if (ROOT/'etc/mu300/model').read_text().strip()!=MODEL['id']:
         raise ValueError('Prepared root product differs from requested release')
@@ -734,7 +736,7 @@ def package():
     from backend.package import inspect_package
     inspect_package(package_root)
     output_dir=TOP/'release'; output_dir.mkdir(exist_ok=True)
-    output=output_dir/(release['package_name']+('-portable' if portable else '')+'.zip')
+    output=output_dir/(release['package_name']+'.zip')
     if output.exists(): raise ValueError('Existing release will not be overwritten')
     from archive_tools import write_member
     candidate=output.with_suffix('.zip.pending')
@@ -743,7 +745,7 @@ def package():
             if path.is_file():
                 normalize_zip_timestamp(path)
                 write_member(archive,path,path.relative_to(package_root).as_posix())
-    sha = publish_archive(candidate, output, windows=windows, portable=portable)
+    sha = publish_archive(candidate, output)
     (STAGE/'state.json').write_text(json.dumps({'base':BASE_SHA, 'step':'packaged', 'release':str(output),
         'sha256':sha, 'source_fingerprint':release['source_fingerprint']}))
     if package_root.is_symlink() or package_root.resolve().parent != STAGE.resolve():

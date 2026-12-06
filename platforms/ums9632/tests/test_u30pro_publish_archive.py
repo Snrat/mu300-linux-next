@@ -19,20 +19,20 @@ class Publish(unittest.TestCase):
         self.candidate = self.root/'u30pro.zip.pending'
         self.output = self.root/'u30pro.zip'
         self.checksum = self.root/'u30pro.zip.sha256'
-        fixtures.Archives().fixture(self.candidate, windows=True)
+        fixtures.Archives().fixture(self.candidate)
 
     def test_publishes_verified_archive_with_matching_checksum(self):
         before = self.candidate.read_bytes()
         wanted = hashlib.sha256(before).hexdigest()
-        self.assertEqual(publish(self.candidate, self.output, windows=True), wanted)
+        self.assertEqual(publish(self.candidate, self.output), wanted)
         self.assertEqual(self.output.read_bytes(), before)
         self.assertEqual(self.checksum.read_text(), wanted+'  u30pro.zip\n')
         self.assertFalse(self.candidate.exists())
 
     def test_corrupt_candidate_is_kept_for_diagnosis(self):
-        fixtures.Archives().fixture(self.candidate, windows=True, corrupt=True)
+        fixtures.Archives().fixture(self.candidate, corrupt=True)
         with self.assertRaisesRegex(ValueError, 'checksum mismatch'):
-            publish(self.candidate, self.output, windows=True)
+            publish(self.candidate, self.output)
         self.assertTrue(self.candidate.exists())
         self.assertFalse(self.output.exists())
 
@@ -40,13 +40,13 @@ class Publish(unittest.TestCase):
         with zipfile.ZipFile(self.candidate, 'a') as archive:
             archive.writestr('unrecorded.txt', b'extra')
         with self.assertRaisesRegex(ValueError, 'Incomplete ZIP checksums'):
-            publish(self.candidate, self.output, windows=True)
+            publish(self.candidate, self.output)
         self.assertFalse(self.output.exists())
 
     def test_existing_checksum_is_preserved_and_candidate_remains_pending(self):
         self.checksum.write_text('existing\n')
         with self.assertRaises(FileExistsError):
-            publish(self.candidate, self.output, windows=True)
+            publish(self.candidate, self.output)
         self.assertEqual(self.checksum.read_text(), 'existing\n')
         self.assertTrue(self.candidate.exists())
         self.assertFalse(self.output.exists())

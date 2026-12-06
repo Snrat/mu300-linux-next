@@ -32,7 +32,6 @@ from pathlib import Path
 from posixpath import dirname
 import re
 import runpy
-import shutil
 import stat
 import struct
 import subprocess

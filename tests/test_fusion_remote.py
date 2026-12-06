@@ -322,9 +322,11 @@ class Entry(unittest.TestCase):
         self.assertEqual(bundle['updater_files'](), REMOTE['UPDATER_FILES'])
         for source in REMOTE['UPDATER_FILES'].values():
             self.assertTrue((TOP / source).is_file(), source)
-        text = (TOP / 'tools/fusion-bundle.py').read_text(encoding='utf-8')
-        self.assertIn("add_bytes(archive, 'fusion_remote.py'", text)
-        self.assertIn("'fusion-update/' + name", text)
+        # every bundle carries the device updater; the Python remote side only the portable edition the
+        # conformance reference runs from (G4: a release's computers run the Go installer's --update)
+        self.assertIn("'fusion-update/' + name", (TOP / 'tools/fusion-bundle.py').read_text(encoding='utf-8'))
+        self.assertIn("('fusion_remote.py', (TOP / 'tools/fusion_remote.py').read_bytes())",
+                      (TOP / 'installer/conformance/make_bundle.py').read_text(encoding='utf-8'))
 
 
 if __name__ == '__main__':
