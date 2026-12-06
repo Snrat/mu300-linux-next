@@ -16,6 +16,7 @@ import (
 	"runtime"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"gioui.org/app"
 	"gioui.org/font"
@@ -102,6 +103,18 @@ type window struct {
 	closing bool
 	shown   gui.Screen // the page of the last frame
 	titled  gui.Lang   // the language of the window's title
+	// asciiFocus: an ASCII-only field has the keyboard in this frame; imeOff: the input method is off (setIME)
+	asciiFocus, imeOff bool
+}
+
+// asciiFields are the fields that take only printable ASCII (gui.ASCIIOnly): passwords, addresses, the partition
+// size, typed confirmations, the hotspot key and the APN. The input method is off while they have the keyboard
+// (Windows). The hotspot name and file paths keep it: they may be Chinese.
+var asciiFields = map[string]bool{
+	"address": true, "apn": true, "key": true, "size": true, "format": true,
+	"decision-typed": true, "model-typed": true, "remote-typed": true,
+	"remote-host": true, "remote-password": true, "remote-password-again": true,
+	"resume-password": true, "verify-host": true, "verify-password": true,
 }
 
 type boundEditor struct {
@@ -174,6 +187,13 @@ func (u *window) frame(gtx C) {
 		gtx.Execute(clipboard.WriteCmd{Type: "application/text", Data: io.NopCloser(strings.NewReader(m.Clipboard))})
 		m.Clipboard = ""
 	}
+	u.asciiFocus = false
+	defer func() {
+		if u.asciiFocus != u.imeOff {
+			u.imeOff = u.asciiFocus
+			u.setIME(!u.asciiFocus)
+		}
+	}()
 	if m.Following != "" || m.Remote.Running() || m.Closing || m.Busy > 0 {
 		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(time.Second)})
 	}
@@ -277,6 +297,9 @@ func (u *window) field(gtx C, id string, target *string, label string, mask bool
 	}
 	gtx.Constraints.Min.X = gtx.Constraints.Max.X
 	focused := gtx.Focused(&b.ed)
+	if focused && asciiFields[id] {
+		u.asciiFocus = true
+	}
 	d := layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx C) D { return u.caption(gtx, label, colorMuted) }),
 		layout.Rigid(layout.Spacer{Height: unit.Dp(5)}.Layout),
@@ -302,6 +325,24 @@ func (u *window) field(gtx C, id string, target *string, label string, mask bool
 		}),
 	)
 	if text := b.ed.Text(); text != b.last {
+		if asciiFields[id] {
+			if clean, dropped := gui.ASCIIOnly(text); clean != text {
+				// the caret stays after what was typed: the clean form of the text before it
+				caret, _ := b.ed.Selection()
+				runes := []rune(text)
+				if caret > len(runes) {
+					caret = len(runes)
+				}
+				before, _ := gui.ASCIIOnly(string(runes[:caret]))
+				b.ed.SetText(clean)
+				n := utf8.RuneCountInString(before)
+				b.ed.SetCaret(n, n)
+				text = clean
+				if dropped {
+					u.m.Say("info", "input.ascii")
+				}
+			}
+		}
 		*target, b.last = text, text
 		gtx.Execute(op.InvalidateCmd{})
 	}

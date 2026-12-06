@@ -221,6 +221,19 @@ func (e *Engine) snapshot(command string, params map[string]any) (*Snapshot, err
 // errKeyRead ends the host key probe once the key is known, before any authentication.
 var errKeyRead = errors.New("host key read")
 
+// HostKeyCommand is the command that prints, on the device, the fingerprint of the dropbear host key of TYPE (the
+// type the probe reports); for a type dropbear has no file name for, every host key's.
+func HostKeyCommand(keyType string) string {
+	name := map[string]string{
+		"ssh-ed25519": "ed25519", "ssh-rsa": "rsa",
+		"ecdsa-sha2-nistp256": "ecdsa", "ecdsa-sha2-nistp384": "ecdsa", "ecdsa-sha2-nistp521": "ecdsa",
+	}[keyType]
+	if name == "" {
+		return `for f in /etc/dropbear/dropbear_*_host_key; do dropbearkey -y -f "$f"; done`
+	}
+	return "dropbearkey -y -f /etc/dropbear/dropbear_" + name + "_host_key"
+}
+
 func (e *Engine) HostKey(host string) (HostKey, error) { return ReadHostKey(host, 15*time.Second) }
 
 // ReadHostKey connects to HOST's SSH server (port 22 unless HOST names one) and returns its host key
@@ -239,7 +252,8 @@ func ReadHostKey(host string, timeout time.Duration) (HostKey, error) {
 				OpenSSH: "SHA256:" + base64.RawStdEncoding.EncodeToString(sum[:])}
 			return errKeyRead
 		},
-		Timeout: timeout,
+		HostKeyAlgorithms: remote.HostKeyAlgorithms,
+		Timeout:           timeout,
 	}
 	conn, err := ssh.Dial("tcp", address, config)
 	if conn != nil {

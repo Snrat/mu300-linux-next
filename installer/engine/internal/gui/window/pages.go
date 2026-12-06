@@ -1184,7 +1184,7 @@ func (u *window) dialogItems(gtx C) []layout.Widget {
 			buttons([3]string{"export-cancel", l.T("cancel"), ""}, [3]string{"export-confirm", l.T("records.export"), "primary"})}
 	case "remote-key":
 		r := &m.Remote
-		return []layout.Widget{head("lock", l.T("remote.key.title")), text(l.T("remote.key.desc", r.Host, r.Key.Type)),
+		return []layout.Widget{head("lock", l.T("remote.key.title")), text(l.T("remote.key.desc", r.Host, r.Key.Type, gui.HostKeyCommand(r.Key.Type))),
 			func(gtx C) D {
 				return u.box(gtx, colorBg, colorBorder, 12, func(gtx C) D {
 					return column(gtx, 4,

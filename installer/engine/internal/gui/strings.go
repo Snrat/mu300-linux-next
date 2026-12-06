@@ -62,6 +62,7 @@ var zh = map[string]string{
 	"browse":       "浏览…",
 	"copy":         "复制",
 	"copied":       "已复制到剪贴板",
+	"input.ascii":  "这里只能输入英文字母、数字和符号，其他字符已去掉",
 	"unknown":      "未知",
 	"gib":          "%.2f GiB",
 
@@ -400,7 +401,7 @@ var zh = map[string]string{
 	"remote.connect":        "连接并检查",
 	"remote.reading":        "正在读取主机密钥…",
 	"remote.key.title":      "核对 SSH 主机密钥",
-	"remote.key.desc":       "root@%s 的主机密钥（%s）：请与设备上的指纹核对，例如在 OpenWrt 上运行 dropbearkey -y -f /etc/dropbear/dropbear_ed25519_host_key。本次操作之后的每次登录（包括设备重启后）都必须出示同一密钥。",
+	"remote.key.desc":       "root@%s 的主机密钥（%s）：请与设备上的指纹核对，例如在 OpenWrt 上运行 %s。本次操作之后的每次登录（包括设备重启后）都必须出示同一密钥。",
 	"remote.key.trust":      "指纹一致，继续",
 	"remote.key.reject":     "不一致，取消",
 	"remote.confirm.title":  "确认开始",
@@ -495,6 +496,7 @@ var en = map[string]string{
 	"browse":       "Browse…",
 	"copy":         "Copy",
 	"copied":       "Copied to the clipboard",
+	"input.ascii":  "Only letters, digits and symbols (ASCII) can be entered here; the other characters were removed",
 	"unknown":      "unknown",
 	"gib":          "%.2f GiB",
 
@@ -833,7 +835,7 @@ var en = map[string]string{
 	"remote.connect":        "Connect and check",
 	"remote.reading":        "Reading the host key…",
 	"remote.key.title":      "Check the SSH host key",
-	"remote.key.desc":       "Host key of root@%s (%s): compare it with the device's, for example by running dropbearkey -y -f /etc/dropbear/dropbear_ed25519_host_key on OpenWrt. Every later login of this operation, including the one after the device restarts, must present the same key.",
+	"remote.key.desc":       "Host key of root@%s (%s): compare it with the device's, for example by running %s on OpenWrt. Every later login of this operation, including the one after the device restarts, must present the same key.",
 	"remote.key.trust":      "The fingerprint matches — continue",
 	"remote.key.reject":     "It differs — cancel",
 	"remote.confirm.title":  "Confirm the start",

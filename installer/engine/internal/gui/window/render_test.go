@@ -8,6 +8,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -229,36 +230,70 @@ func (s *screen) typeIME(id, composing, chosen string) {
 	s.frame(nil)
 }
 
-// The input method's text reaches the hotspot name and key, the APN and the SSH password (masked): the
-// toolkit's editor takes the composition and its replacement, and the model's fields follow.
-func TestInputMethodReachesTheFields(t *testing.T) {
+// The input method's text reaches the hotspot name, which may be Chinese: the toolkit's editor takes the
+// composition and its replacement, and the model's field follows. The fields that take only ASCII (G5 issue 4:
+// the hotspot key, the APN, the SSH password) turn the input method off while they have the keyboard (on Windows)
+// and keep only ASCII whatever arrives: full-width forms become ASCII, the rest is dropped with a notice.
+func TestInputMethodAndASCIIOnlyFields(t *testing.T) {
 	m := demo(t, gui.Chinese)
 	m.Screen, m.Mode, m.Method = gui.ScreenOptions, "other", "tf"
 	s := newScreen(t, m)
 	s.frame(nil)
 	s.typeIME("ssid", "ce'shi", "测试")
-	if m.SSID != "测试" {
-		t.Fatalf("hotspot name %q", m.SSID)
+	if m.SSID != "测试" || s.u.imeOff {
+		t.Fatalf("hotspot name %q, input method off %v", m.SSID, s.u.imeOff)
 	}
+	m.Banner = nil
 	s.typeIME("key", "mi'ma", "密码")
-	if m.Key != "密码" {
-		t.Fatalf("hotspot key %q", m.Key)
+	if m.Key != "" || !s.u.imeOff {
+		t.Fatalf("hotspot key %q, input method off %v", m.Key, s.u.imeOff)
 	}
-	if problem := m.OptionsProblem(); problem != m.Lang.T("settings.key.rule") {
-		t.Fatalf("a key that is not ASCII is refused before the plan: %q", problem)
+	if m.Banner == nil || m.Banner.Key != "input.ascii" {
+		t.Fatalf("no notice for the dropped characters: %+v", m.Banner)
 	}
-	s.typeIME("apn", "ce'shi", "cmnet")
+	s.typeIME("key", "", "ｐａｓｓ　ｗｏｒｄ１２")
+	if m.Key != "pass word12" {
+		t.Fatalf("full-width forms become ASCII: %q", m.Key)
+	}
+	s.typeIME("apn", "", "ｃｍｎｅｔ")
 	if m.APN != "cmnet" {
 		t.Fatalf("APN %q", m.APN)
+	}
+	s.typeIME("ssid", "", "Fusion")
+	if m.SSID != "测试Fusion" || s.u.imeOff {
+		t.Fatalf("back in the hotspot name: %q, input method off %v", m.SSID, s.u.imeOff)
 	}
 
 	m.Screen, m.Remote = gui.ScreenRemote, gui.RemoteState{Mode: "update", Host: "192.168.77.1"}
 	s.frame(nil)
 	s.typeIME("remote-password", "mi'ma", "密码")
-	if m.Remote.Password != "密码" {
+	if m.Remote.Password != "" || !s.u.imeOff {
+		t.Fatalf("SSH password %q, input method off %v", m.Remote.Password, s.u.imeOff)
+	}
+	s.typeIME("remote-password", "", "ｒｏｏｔ")
+	if m.Remote.Password != "root" {
 		t.Fatalf("SSH password %q", m.Remote.Password)
 	}
 	if ed := &s.u.editors["remote-password"].ed; ed.Mask != '•' {
 		t.Fatal("the SSH password is masked")
+	}
+}
+
+// Every ASCII-only field is one the pages draw, and the fields that may hold Chinese (the hotspot name, file
+// paths) keep the input method.
+func TestASCIIOnlyFieldsAreFieldsOfThePages(t *testing.T) {
+	source, err := os.ReadFile("pages.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id := range asciiFields {
+		if !strings.Contains(string(source), `u.field(gtx, "`+id+`"`) {
+			t.Errorf("%s is not a field of the pages", id)
+		}
+	}
+	for _, id := range []string{"ssid", "export-path", "extpath", "import", "remote-ext"} {
+		if asciiFields[id] {
+			t.Errorf("%s may hold Chinese", id)
+		}
 	}
 }

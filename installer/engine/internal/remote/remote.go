@@ -31,6 +31,15 @@ type Client struct {
 // ErrHostKeyChanged is returned when the device presents another host key than the bound one.
 var ErrHostKeyChanged = errors.New("host key changed")
 
+// HostKeyAlgorithms is the order the engine asks for the device's host key, the reference's (paramiko's) order:
+// dropbear has an ed25519 and an RSA key, and x/crypto/ssh's default order would pick RSA. The key the user is
+// shown (the graphical installer's probe) and every login of the operation use this same order.
+var HostKeyAlgorithms = []string{
+	ssh.KeyAlgoED25519,
+	ssh.KeyAlgoECDSA256, ssh.KeyAlgoECDSA384, ssh.KeyAlgoECDSA521,
+	ssh.KeyAlgoRSASHA512, ssh.KeyAlgoRSASHA256, ssh.KeyAlgoRSA,
+}
+
 // Fingerprint is the SHA-256 of a host key's wire form (hashlib.sha256(key.asbytes()) in the backend).
 func Fingerprint(key ssh.PublicKey) string {
 	sum := sha256.Sum256(key.Marshal())
@@ -62,7 +71,8 @@ func Dial(host, password, expected string, timeout time.Duration) (*Client, erro
 			}
 			return nil
 		},
-		Timeout: timeout,
+		HostKeyAlgorithms: HostKeyAlgorithms,
+		Timeout:           timeout,
 	}
 	conn, err := ssh.Dial("tcp", address, config)
 	if err != nil {
