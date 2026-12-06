@@ -9,10 +9,10 @@
 
 | 仓库 | 提交 | 复查日期 | Release | PR 到 | Issue 到 | 报告 |
 | --- | --- | --- | --- | --- | --- | --- |
-| [dikeckaan/mu300-linux](https://github.com/dikeckaan/mu300-linux) | [833616a6c0](https://github.com/dikeckaan/mu300-linux/commit/833616a6c03a7c0245300c5946d98ec98b09bb94) | 2026-12-05 | v2026.11.02.1 | #512 | #511 | `work/upstream-review-2026-12/REPORT.zh-CN.md` |
-| [kanoqwq/mu300-linux](https://github.com/kanoqwq/mu300-linux) | [47a96b3289](https://github.com/kanoqwq/mu300-linux/commit/47a96b3289bdbf6386fc9010ab43731bc98a7410) | 2026-12-05 | — | #8 | — | `work/upstream-review-2026-12/REPORT.zh-CN.md` |
-| [kanoqwq/u30pro_openwrt](https://github.com/kanoqwq/u30pro_openwrt) | [d35114fa20](https://github.com/kanoqwq/u30pro_openwrt/commit/d35114fa20611b9692da5ef5a491f9083d49f973) | 2026-12-05 | — | #7 | #9 | `work/upstream-review-2026-12/REPORT.zh-CN.md` |
-| [kanoqwq/openwrt-tools](https://github.com/kanoqwq/openwrt-tools) | [117e6b716c](https://github.com/kanoqwq/openwrt-tools/commit/117e6b716c015f7a910f44e09885d2c30627b4f8) | 2026-12-05 | build-tools-e59c3f3 | #7 | #6 | `work/upstream-review-2026-12/REPORT.zh-CN.md` |
+| [dikeckaan/mu300-linux](https://github.com/dikeckaan/mu300-linux) | [833616a6c0](https://github.com/dikeckaan/mu300-linux/commit/833616a6c03a7c0245300c5946d98ec98b09bb94) | 2026-12-06 | v2026.11.02.1 | #512 | #511 | `work/upstream-review-r3/REPORT.zh-CN.md` |
+| [kanoqwq/mu300-linux](https://github.com/kanoqwq/mu300-linux) | [47a96b3289](https://github.com/kanoqwq/mu300-linux/commit/47a96b3289bdbf6386fc9010ab43731bc98a7410) | 2026-12-06 | — | #8 | — | `work/upstream-review-r3/REPORT.zh-CN.md` |
+| [kanoqwq/u30pro_openwrt](https://github.com/kanoqwq/u30pro_openwrt) | [d35114fa20](https://github.com/kanoqwq/u30pro_openwrt/commit/d35114fa20611b9692da5ef5a491f9083d49f973) | 2026-12-06 | build-tools-78cfdd3 | #7 | #9 | `work/upstream-review-r3/REPORT.zh-CN.md` |
+| [kanoqwq/openwrt-tools](https://github.com/kanoqwq/openwrt-tools) | [117e6b716c](https://github.com/kanoqwq/openwrt-tools/commit/117e6b716c015f7a910f44e09885d2c30627b4f8) | 2026-12-06 | build-tools-e59c3f3 | #7 | #6 | `work/upstream-review-r3/REPORT.zh-CN.md` |
 
 ## 路径对照
 
@@ -166,7 +166,7 @@
 
 按结论分组，待决定和观察排在前面。
 
-共 60 条：待决定 20, 观察 22, 改写后采用 7, 直接采用 5, 不采用 6。
+共 61 条：待决定 22, 观察 21, 改写后采用 7, 直接采用 5, 不采用 6。
 
 ### 待决定（`pending`）
 
@@ -184,6 +184,7 @@
 | dikeckaan/mu300-linux | Issue | [#505](https://github.com/dikeckaan/mu300-linux/issues/505) | Wi-Fi Direct (P2P GO) on the SC2355: two hostap fixes make a phone join | — | — | 功能请求，优先级低 |
 | dikeckaan/mu300-linux | Issue | [#506](https://github.com/dikeckaan/mu300-linux/issues/506) | 提示引导已锁定 F50 存储版256GB 已经root安装了面具，F50SPV1.0.0B08 | — | — | 使用问题，优先级中；与安装器的启动链检查有关 |
 | dikeckaan/mu300-linux | Issue | [#508](https://github.com/dikeckaan/mu300-linux/issues/508) | F50 (5.4, OpenWrt): Wi-Fi LED (keyboard-backlight) never appears — leds-sc27xx-keypad is not autoloaded | — | — | 优先级低，未见处理 |
+| dikeckaan/mu300-linux | Issue | [#511](https://github.com/dikeckaan/mu300-linux/issues/511) | IPV6 isn't available on certain devices and with certain settings | `upstream/modules/sprd_wlan_combo/sc2355/tx.c`、`docs/G5-REGRESSION.zh-CN.md` | R3 RC | U1（2026-12-06，待决定）：12-05 的新评论在 F50（6.18.60）上抓包实测，确认 AP 模式的 ip_acquired 门槛是唯一原因，并贴了把 cbnz 改成 b 的二进制补丁（等于删掉门槛）。建议移植：不用二进制补丁，改主线模块 tx.c，在“AP/GO 下删掉门槛”（倾向，与实测一致）和“首个数据帧置位”中二选一，放进 RC，第二轮 U30 Air 的 H1 用例改为验收。R3 只用 6.18，5.4 补丁不需要；Pro 用 AIC8800 不受影响。影响 G5 已测的 Wi-Fi 驱动 |
 | kanoqwq/mu300-linux | PR | [#1](https://github.com/kanoqwq/mu300-linux/pull/1) | fix(v50): 可选的启动前内置 SIM1 路由修正与失败保护 | — | — | 草稿，只适用于确认过的特定 V50 板型，缺少整理后版本的实机证据 |
 | kanoqwq/mu300-linux | PR | [#7](https://github.com/kanoqwq/mu300-linux/pull/7) | Bring back "Lock Linux" on the F50 home page | — | — | 锁定 Linux 会改变自动回 Android 的约定（默认 5 次回退），待实机；迁移侧已有规则：锁定的设备先手动切回 Android |
 | kanoqwq/u30pro_openwrt | 提交 | [32a943ab8a](https://github.com/kanoqwq/u30pro_openwrt/commit/32a943ab8a714c02d48b05a4804983dd0deae041) | fix(pro): persist runtime NV notifications by default | `platforms/ums9632/devices/u30pro/overlay/etc/init.d/mu300-vendor` | Pro 实机 | A2：对齐原厂，改成默认写回；先做一次 Pro 实机轮次（nr_runtimenv1/2 前后哈希、拔电重启、核对双副本），在那之前保持关。用户 2026-12-05 按复查建议决定 |
@@ -192,6 +193,7 @@
 | kanoqwq/u30pro_openwrt | Issue | [#6](https://github.com/kanoqwq/u30pro_openwrt/issues/6) | U30 Pro 插卡版 切上网卡异常 | — | — | 分诊优先级高：切卡事务中断后回滚不彻底，后续切卡被拒 |
 | kanoqwq/u30pro_openwrt | Issue | [#8](https://github.com/kanoqwq/u30pro_openwrt/issues/8) | [U30 Pro] AIC8800 SDIO 总线挂死：AP 仍在广播但无法关联，需重启 Wi-Fi 才恢复 | `platforms/ums9632/devices/u30pro/native/kernel/ums9632/overlay/drivers/unisoc_platform/aic8800/` | R3 | 2026-11-30 新开：bus_if stopped 后 16 分钟不自愈，关开 Wi-Fi 才恢复。报告的内核 6.12.94-u30pro-p1 可能不是本项目的构建（推测）；我们的 Pro 也用 aic8800_fdrv SDIO，需要判断是否相同 |
 | kanoqwq/u30pro_openwrt | Issue | [#9](https://github.com/kanoqwq/u30pro_openwrt/issues/9) | MU5353 版支持吗？ | — | — | 2026-12-04 新开的机型询问，正文为空；没有设备资料前不处理 |
+| kanoqwq/u30pro_openwrt | Release | [build-tools-78cfdd3](https://github.com/kanoqwq/u30pro_openwrt/releases/tag/build-tools-78cfdd3) | Native installer build inputs 78cfdd3（及 11-04 至 11-07 的其余 6 个 build-tools-* Release） | — | — | U2（2026-12-06，待决定）：旧 openwrt-tools 安装器的 Windows、macOS、Android 主机程序；Fusion 的主机程序由 installer/engine 构建（tools/fusion-host-set.py）。建议不采用，只记录 |
 
 ### 观察（`watch`）
 
@@ -215,7 +217,6 @@
 | dikeckaan/mu300-linux | Issue | [#498](https://github.com/dikeckaan/mu300-linux/issues/498) | SIPA receive ring overflow on the downlink endpoint stalls the downlink | — | — | X1（2026-12-06）：根因在驱动或基带，上游没有修复；mobile-data 已能恢复断流。G5 长时间运行时统计 sipa overflow 和断流次数 |
 | dikeckaan/mu300-linux | Issue | [#499](https://github.com/dikeckaan/mu300-linux/issues/499) | 新问题 | — | — | 正文只有一行（standalone v5 在 300 秒后回 Android），信息不足 |
 | dikeckaan/mu300-linux | Issue | [#510](https://github.com/dikeckaan/mu300-linux/issues/510) | U30 Air: a charger-started boot brings the access point back up | `a1eb65f2`、`3cd8f97b` | G5 | 可能已处理；G5 的充电启动用例顺带确认热点不会被拉起 |
-| dikeckaan/mu300-linux | Issue | [#511](https://github.com/dikeckaan/mu300-linux/issues/511) | IPV6 isn't available on certain devices and with certain settings | `upstream/modules/sprd_wlan_combo/sc2355/tx.c`、`kernel/patches/` | G5 | H1：SC2355 AP 模式的 IPv6 门槛（代码阅读确认）；G5 先复现，复现了再改主线模块和 5.4 补丁。用户 2026-12-05 按复查建议决定 |
 | kanoqwq/mu300-linux | PR | [#4](https://github.com/kanoqwq/mu300-linux/pull/4) | mu300: recognize M3 MU5352 on the U30 Air hardware path | — | — | 已用现有实现；运行时的 M3 标签和 NFC 差异待验证 |
 | kanoqwq/mu300-linux | PR | [#5](https://github.com/kanoqwq/mu300-linux/pull/5) | feat(luci): add opt-in call notifications | — | — | 来电转发已用 NR0 事件和现有 AT owner；接听、结束、未接的额外事件可以另行适配，原定时 CLCC 轮询不采用 |
 | kanoqwq/u30pro_openwrt | Issue | [#3](https://github.com/kanoqwq/u30pro_openwrt/issues/3) | [F50 Pro] sprd-shell-thm 每 5 秒刷屏 reading wcn-thmzone failed | `platforms/ums9632/devices/u30pro/native/` | — | 可能已处理（WCN 读错误只在 debug 级输出），需确认 |
