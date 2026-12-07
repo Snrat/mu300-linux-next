@@ -63,7 +63,11 @@ class Backend(unittest.TestCase):
         self.assertEqual(self.out['started'], [
             ['/opt/mu300/bin/fusion-update', 'check'],
             ['/bin/sh', '-c', '"$0" download && "$0" apply --reboot', '/opt/mu300/bin/fusion-update'],
-            ['/opt/mu300/bin/fusion-update', 'rollback', '--reboot']])
+            ['/opt/mu300/bin/fusion-update', 'rollback', '--reboot'],
+            # the upload scenarios below: only the one fixed upload path, never a name from the page
+            ['/opt/mu300/bin/fusion-update', 'inspect-file', '/mnt/mu300-disk/.fusion-update/upload-system.zip'],
+            ['/opt/mu300/bin/fusion-update', 'apply-file', '/mnt/mu300-disk/.fusion-update/upload-system.zip',
+             '--reboot']])
 
     def test_running_operation_refuses_commands_and_shows_progress(self):
         running = self.out['running']
