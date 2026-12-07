@@ -894,6 +894,30 @@ class Switch(Container):
         self.assertEqual(self.ext('remove', 'beta').returncode, 0)
         self.assertNotIn('alpha-lib', self.installed())
 
+    def test_switch_and_remove_delete_what_the_removal_scripts_leave_in_tmp(self):
+        # OpenClash's pre-deinstall copies its settings and data to /tmp for an upgrade and nothing deletes them: the
+        # removal scripts here do the same; what was in /tmp before, hidden entries and pipes stay
+        self.addCleanup(self.sh, 'rm -rf /tmp/keep-me /tmp/.alpha-hidden /tmp/alpha.fifo /tmp/alpha.bak /tmp/alpha-data '
+                        '/tmp/beta.bak /fake/state/remove-alpha /fake/state/remove-beta', False)
+        self.sh("echo before > /tmp/keep-me && "
+                "printf 'cp /etc/config/alpha /tmp/alpha.bak; cp -r /etc/alpha /tmp/alpha-data; : > /tmp/.alpha-hidden; "
+                "mkfifo /tmp/alpha.fifo\\n' > /fake/state/remove-alpha && "
+                "printf 'cp /etc/config/beta /tmp/beta.bak\\n' > /fake/state/remove-beta")
+        r = self.ext('install', '--switch', '/pkgs/' + self.beta.name)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('Deleted what the removal of Alpha left in /tmp / 已删除卸载 Alpha 时留在 /tmp 的文件: '
+                      '/tmp/alpha-data /tmp/alpha.bak\n', r.stdout)
+        for gone in ('/tmp/alpha.bak', '/tmp/alpha-data'):
+            self.assertFalse(self.exists(gone), gone)
+        self.assertEqual(self.read('/tmp/keep-me'), 'before\n')
+        for stays in ('/tmp/.alpha-hidden', '/tmp/alpha.fifo'):
+            self.assertTrue(self.exists(stays), stays)
+        r = self.ext('remove', 'beta')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('/tmp/beta.bak\n', r.stdout)
+        self.assertFalse(self.exists('/tmp/beta.bak'))
+        self.assertEqual(self.read('/tmp/keep-me'), 'before\n')
+
     def test_a_failed_installation_puts_the_old_extension_and_its_configuration_back(self):
         for mode in ('add-fail-once', 'script-fail-once'):
             with self.subTest(mode=mode):

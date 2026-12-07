@@ -152,7 +152,11 @@
 
 1. 新包复制为保留副本的 `.part`，空间不够时在任何改动之前停下；
 2. 把要删除的配置 `cp -a` 到 `/etc/mu300/extensions/.switch/saved/`，旧扩展的保留安装包挪进 `.switch/`；
-3. `apk del` 旧扩展的软件包，删除它的记录、保留副本和上面的配置；
+3. `apk del` 旧扩展的软件包，删除它的记录、保留副本和上面的配置；卸载脚本在内存盘 `/tmp` 里新留下的东西也删除
+   （卸载前记下 `/tmp` 顶层已有的条目，之后新出现的文件、目录和链接都删，隐藏条目如 `.uci` 和管道、套接字不动）。
+   例如 OpenClash 的卸载前脚本把配置、`/etc/openclash` 和网页界面复制到 `/tmp/openclash.bak`、`/tmp/openclash`、
+   `/tmp/openclash_ui`、`/tmp/pac`，供升级后恢复，卸载后脚本却不删它们：会占约 75 MB 内存到重启，而重启前再装回时会把已删除的设置
+   恢复回来（G5 第二次上机）。`mu300-ext remove` 同样处理；
 4. 按新装的规则安装新扩展（它自己的 `.transaction.json`、模拟、一次 `apk add`）；
 5. 成功后删除 `.switch/` 和 `.switch.json`，旧扩展的配置不留备份。
 

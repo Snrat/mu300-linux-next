@@ -9,6 +9,8 @@
 # that already exists is kept, with the package's default written next to it as <file>.apk-new, as apk does.
 # $FAKE_APK/conffiles-<name> is the package's conffiles list: it is shipped as /lib/apk/packages/<name>.conffiles
 # (recorded in the database, deleted again by del), as OpenWrt's packages ship theirs.
+# $FAKE_APK/remove-<name> is the package's removal script: a real del runs it with sh before the package goes, as
+# apk runs pre-deinstall (OpenClash's copies its settings to /tmp there).
 # $FAKE_APK/mode picks a failure:
 #   sim-error      the simulation cannot resolve        add-fail    the real add installs one package, then fails
 #   script-fail    the real add installs all, then fails del-fail    the real del changes nothing and fails
@@ -144,7 +146,10 @@ del)
 	done < "$S/plan"
 	[ $sim = 1 ] && exit 0
 	[ "$mode" = del-fail ] && { echo 'ERROR: del failed'; exit 1; }
-	for a in $targets; do uninstall "$a"; done
+	for a in $targets; do
+		[ -f "$S/remove-$a" ] && sh "$S/remove-$a"
+		uninstall "$a"
+	done
 	echo OK ;;
 *)
 	echo "fake apk: $cmd is not modelled" >&2

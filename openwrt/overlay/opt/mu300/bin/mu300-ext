@@ -17,7 +17,8 @@
 // its packages ship or declare as conffiles, the /etc directories only its packages own, their settings in
 // /etc/mu300/orphaned-config), then the new one is installed. That configuration is saved in /etc/mu300/extensions/.switch until the new extension
 // is installed; a failure, or a switch cut short (/etc/mu300/extensions/.switch.json), installs the old one again
-// from its kept package and puts its configuration back.
+// from its kept package and puts its configuration back. A switch and `remove` also delete what the removal scripts of
+// its packages leave in /tmp (drop_removal_leftovers).
 //
 // An extension bundle (fusion-extensions-bundle.zip, installer/backend/fusion_extensions.py) holds the signed
 // extension catalog (fusion-extensions.json and its .sig) and every package that lists, by its flat file name.
@@ -62,6 +63,7 @@ const SWITCH = DIR + '/.switch.json';
 const SWITCH_FAILED = DIR + '/.switch-failed.json';
 const SWITCH_DIR = DIR + '/.switch';
 const ORPHANED = '/etc/mu300/orphaned-config';
+const TMP = '/tmp';
 const USER_PACKAGE_FILES = '/etc/mu300/user-packages/files';
 const CLAIM = '.installing-';
 const LOCK_DIR = '/var/lock';
@@ -1165,6 +1167,35 @@ function configuration(names) {
 	return filter(uniq(paths), p => fs.lstat(p) != null);
 }
 
+// What the removal scripts of an extension's packages leave in memory. OpenClash's pre-deinstall copies its settings,
+// its /etc directory and its web UI to /tmp (/tmp/openclash.bak, /tmp/openclash, ...) for an upgrade to restore, and
+// its post-deinstall leaves them: they would stay until the next boot, and an install before that would bring the
+// deleted settings back. tmp_names() is taken just before `apk del`; afterwards the entries that are new in /tmp go,
+// except hidden ones (.uci holds staged settings) and anything that is not a file, directory or link.
+function tmp_names() {
+	let names = {};
+	for (let n in fs.lsdir(TMP) ?? [])
+		names[n] = true;
+	return names;
+}
+
+function drop_removal_leftovers(before, label) {
+	let gone = [];
+	for (let n in sort(fs.lsdir(TMP) ?? [])) {
+		let p = TMP + '/' + n, t = fs.lstat(p)?.type;
+		if (before[n] || substr(n, 0, 1) == '.' || (t != 'file' && t != 'directory' && t != 'link'))
+			continue;
+		if (system(['rm', '-rf', p]) == 0)
+			push(gone, p);
+	}
+	if (length(gone)) {
+		print('Deleted what the removal of ' + label + ' left in /tmp / 已删除卸载 ' + label + ' 时留在 /tmp 的文件: ' +
+			join(' ', gone) + '\n');
+		log('deleted what the removal of ' + label + ' left in /tmp: ' + join(' ', gone));
+	}
+	return gone;
+}
+
 // A path a switch record may name: what configuration() returns, nothing else (the record is read back after a
 // power loss, and these paths are deleted or replaced).
 function switch_path(p) {
@@ -1441,7 +1472,9 @@ function switch_to(ext, path, from, opts) {
 	write_json(SWITCH, sw);
 	sync();
 	print('Removing / 正在卸载: ' + label + ' ' + from.version + '\n');
+	let in_tmp = tmp_names();
 	let rc = length(removal.targets) ? run(cat(cat(APK, ['del']), removal.targets)) : 0;
+	drop_removal_leftovers(in_tmp, label);
 	if (rc != 0) {
 		let problem = undo_switch(sw);
 		fail('apk', sprintf('apk could not remove %s (exit %d); %s', label, rc,
@@ -1653,7 +1686,9 @@ function cmd_remove(id) {
 	if (length(targets)) {
 		simulate_removal(label, targets);
 		print('Removing / 正在卸载: ' + label + ' ' + r.version + '\n');
+		let in_tmp = tmp_names();
 		let rc = run(cat(cat(APK, ['del']), targets));
+		drop_removal_leftovers(in_tmp, label);
 		if (rc != 0)
 			fail('apk', sprintf('apk could not remove %s (exit %d); its record is kept', label, rc),
 				sprintf('apk 未能卸载 %s (退出码 %d)，记录保留', label, rc));
