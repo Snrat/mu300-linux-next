@@ -84,7 +84,7 @@ fs.writefile(root + '/etc/mu300/release.json', sprintf('%J', { profile: 'mu300',
 	image_version: 'mu300-fusion-0.9.0-r20261101.000000-gaaaaaaaa-sbbbbbbbb',
 	private_version: 'fusion-0.9.0-r20261101.000000-gaaaaaaaa-sbbbbbbbb' }));
 let started_before_rollback = length(started);
-out.rolled_back = { status: page.status(), upgrade: page.upgrade() };
+out.other_release = { status: page.status(), upgrade: page.upgrade() };
 let old_check = json(fs.readfile(state + '/index/check.json'));
 delete old_check.installed;
 fs.writefile(state + '/index/check.json', sprintf('%J', old_check));

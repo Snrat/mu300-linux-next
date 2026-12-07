@@ -60,10 +60,10 @@ class Backend(unittest.TestCase):
 
     def test_a_check_for_another_release_is_not_shown_or_used(self):
         # G5 observation 14: after a rollback the page showed the check made before it ("fusion-1.2.0 · up to date")
-        rolled_back = self.out['rolled_back']
-        self.assertEqual(rolled_back['status']['installed'], 'fusion-0.9.0')
-        self.assertIsNone(rolled_back['status']['check'])
-        self.assertEqual(rolled_back['upgrade'], {'ok': False, 'error': 'no_update'})
+        other = self.out['other_release']
+        self.assertEqual(other['status']['installed'], 'fusion-0.9.0')
+        self.assertIsNone(other['status']['check'])
+        self.assertEqual(other['upgrade'], {'ok': False, 'error': 'no_update'})
         no_installed = self.out['no_installed']
         self.assertIsNone(no_installed['status']['check'])
         self.assertEqual(no_installed['upgrade'], {'ok': False, 'error': 'no_update'})
