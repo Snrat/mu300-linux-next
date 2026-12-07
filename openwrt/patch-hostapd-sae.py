@@ -44,6 +44,8 @@ def patch_source(root):
             '\t/* If SAE offload is enabled, provide password to lower layer for',
             '''	/* This BSP ABI has no H2E/group negotiation fields. Fail clearly
 	 * rather than advertise mechanisms the firmware cannot be configured for.
+	 * sae_groups ends with -1 (hostapd_parse_intlist): only a second group
+	 * greater than 0 is one the firmware cannot do.
 	 */
 	if (hapd->conf->unisoc_sae &&
 	    (hapd->conf->wpa_key_mgmt & WPA_KEY_MGMT_SAE) &&
@@ -51,7 +53,7 @@ def patch_source(root):
 	     (hapd->conf->sae_pwe != SAE_PWE_HUNT_AND_PECK &&
 	      hapd->conf->sae_pwe != SAE_PWE_FORCE_HUNT_AND_PECK) ||
 	     (hapd->conf->sae_groups &&
-	      (hapd->conf->sae_groups[0] != 19 || hapd->conf->sae_groups[1])))) {
+	      (hapd->conf->sae_groups[0] != 19 || hapd->conf->sae_groups[1] > 0)))) {
 		wpa_printf(MSG_ERROR, "Unisoc SAE: requires firmware offload, hunting-and-pecking and group 19");
 		return -1;
 	}

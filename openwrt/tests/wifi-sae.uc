@@ -17,4 +17,16 @@ check({auth_type: 'psk-sae', ieee80211w: 2, sae_pwe: 1}, native, 2, 1, 1);
 check({auth_type: 'psk', ieee80211w: 0}, native, 0, null, null);
 check({auth_type: 'sae', ieee80211w: 0}, '/sys/module/mt76', 2, null, null);
 check({auth_type: 'psk-sae', ieee80211w: 0}, null, 1, null, null);
+// Group 19 by default on the SC2355 (the firmware's only group); an explicit setting is kept; other drivers and
+// WPA2 are left to OpenWrt's defaults.
+function groups(c, module, want) {
+	configure(c, module);
+	if (c.sae_groups != want)
+		die('Unisoc SAE group mismatch: ' + sprintf('%J', c));
+}
+groups({auth_type: 'sae'}, native, '19');
+groups({auth_type: 'psk-sae'}, native, '19');
+groups({auth_type: 'sae', sae_groups: '19 20'}, native, '19 20');
+groups({auth_type: 'sae'}, '/sys/module/mt76', null);
+groups({auth_type: 'psk'}, native, null);
 print('PASS: actual ucode SAE/PMF generation policy\n');
