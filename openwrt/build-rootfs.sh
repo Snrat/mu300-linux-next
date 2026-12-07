@@ -199,6 +199,9 @@ apk_retry add --allow-untrusted /in/block-mount-mu300.apk >/dev/null
 apk_retry add --allow-untrusted /in/lpac/lpac-2.3.0-r1001.apk >/dev/null
 apk_retry add --allow-untrusted /in/luci-theme-aurora.apk >/dev/null
 apk_retry add --allow-untrusted /in/luci-app-aurora-config.apk /in/aurora-config-zh-cn.apk /in/aurora-config-tr.apk >/dev/null
+# online firmware upgrades flash whole-disk armsr images: that would overwrite the eMMC, so remove them. Before the
+# package upgrades below, whose record (/usr/share/mu300/package-upgrades.json) then names only packages the image has.
+apk del luci-app-attendedsysupgrade attendedsysupgrade-common owut >/dev/null 2>&1 || true
 # apk add leaves what the base rootfs carried at its release versions: bring those up to the reviewed versions of
 # the feeds (tools/package-upgrades.py, openwrt/package-upgrades.json) before anything below edits installed files.
 # Kernel records, pinned local builds and the held packages stay. A plan or result the list does not name stops the
@@ -226,8 +229,6 @@ else
 fi
 # ujail drops CAP_PERFMON (38), which this 5.4 kernel does not know: jailed services (dnsmasq, ntpd) crash-loop
 apk del procd-ujail procd-seccomp >/dev/null 2>&1 || true
-# online firmware upgrades flash whole-disk armsr images: that would overwrite the eMMC, so remove them
-apk del luci-app-attendedsysupgrade attendedsysupgrade-common owut >/dev/null 2>&1 || true
 R=/build/root; mkdir -p $R
 # copy the live filesystem of this container (the OpenWrt rootfs plus packages), without runtime mounts.
 # /run belongs to the container engine, not to OpenWrt: Podman puts .containerenv and secrets there,

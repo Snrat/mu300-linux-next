@@ -225,6 +225,11 @@ class ReviewedList(unittest.TestCase):
                       'limit-wifi-widths', 'disable-stock-upgrade $R'):
             self.assertLess(upgrade, body.index(later), later)
         self.assertLess(last_add, upgrade)
+        # the whole-disk upgrade packages go before the plan: the record names only packages the image has (the G5
+        # round on rc1 found owut and luci-app-attendedsysupgrade recorded, then removed)
+        self.assertLess(last_add, body.index('apk del luci-app-attendedsysupgrade attendedsysupgrade-common owut'))
+        self.assertLess(body.index('apk del luci-app-attendedsysupgrade'), body.index('apk upgrade --simulate'))
+        self.assertEqual(body.count('apk del luci-app-attendedsysupgrade'), 1)
         self.assertLess(body.index('$pu check'), upgrade)
         self.assertLess(upgrade, body.index('$pu record'))
         self.assertIn('--out /usr/share/mu300/package-upgrades.json', body)
