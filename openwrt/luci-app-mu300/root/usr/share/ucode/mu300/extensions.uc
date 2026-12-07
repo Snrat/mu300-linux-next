@@ -111,6 +111,7 @@ function make(options) {
 		if (current.result == 'running' && !active) {
 			current.result = 'failed';
 			current.message = 'stopped';
+			current.message_zh = '已中断';
 		}
 		let progress = null;
 		if (active && current.stage == 'downloading' && type(current.total) == 'int' && type(current.file) == 'string'

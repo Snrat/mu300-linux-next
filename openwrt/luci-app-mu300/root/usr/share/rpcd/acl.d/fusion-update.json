@@ -1,6 +1,10 @@
 {
   "luci-app-mu300": {
     "read": {"ubus": {"fusionupdate": ["status"]}},
-    "write": {"ubus": {"fusionupdate": ["check", "upgrade", "rollback", "set_source"]}}
+    "write": {
+      "ubus": {"fusionupdate": ["check", "upgrade", "rollback", "inspect_upload", "apply_upload", "set_source"]},
+      "cgi-io": ["upload"],
+      "file": {"/mnt/mu300-disk/.fusion-update/upload-system.zip": ["write"]}
+    }
   }
 }

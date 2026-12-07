@@ -73,7 +73,42 @@ class Backend(unittest.TestCase):
         gone = self.out['gone']
         self.assertFalse(gone['running'])
         self.assertEqual((gone['status']['result'], gone['status']['message']), ('failed', 'stopped'))
+        self.assertEqual(gone['status']['message_zh'], '已中断')
         self.assertIsNone(gone['progress'])
+
+    def test_a_finished_update_after_its_reboot_says_it_runs(self):
+        # G5: after the reboot the line still read "reboot to start it"
+        self.assertIs(self.out['rebooted'].get('rebooted'), True)
+        self.assertEqual(self.out['rebooted']['message_zh'], 'fusion-1.0.0 已安装，重启后生效')
+        self.assertNotIn('rebooted', self.out['not_yet'])
+        self.assertIs(self.out['rolled_back'].get('rebooted'), True)
+        self.assertNotIn('rebooted', self.out['other_version'])
+
+    def test_an_uploaded_release_is_checked_before_it_can_be_installed(self):
+        no = {'ok': False, 'error': 'no_upload'}
+        self.assertEqual(self.out['no_upload'], [no, no])
+        unchecked = self.out['unchecked']
+        self.assertIs(unchecked['status']['uploaded'], True)
+        self.assertIsNone(unchecked['status']['upload'])
+        self.assertEqual(unchecked['apply'], {'ok': False, 'error': 'not_inspected'})
+        self.assertEqual(self.out['inspect'], {'ok': True})
+        checked = self.out['checked']
+        self.assertEqual(checked['status']['upload'], {
+            'version': 'fusion-1.1.0', 'installed': 'fusion-1.0.0', 'signer': 'mu300-fusion',
+            'image_version': 'mu300-fusion-1.1.0-r20261210.000000-gcccccccc-sdddddddd', 'bytes': 3})
+        self.assertEqual(checked['apply'], {'ok': True})
+        replaced = self.out['replaced']
+        self.assertIsNone(replaced['status']['upload'])
+        self.assertEqual(replaced['apply'], {'ok': False, 'error': 'not_inspected'})
+        upload = '/mnt/mu300-disk/.fusion-update/upload-system.zip'
+        self.assertEqual(self.out['upload_started'], [['/opt/mu300/bin/fusion-update', 'inspect-file', upload],
+                                                      ['/opt/mu300/bin/fusion-update', 'apply-file', upload, '--reboot']])
+
+    def test_view_shows_the_chinese_message_and_the_reboot(self):
+        source = VIEW.read_text(encoding='utf-8')
+        self.assertIn("if (M.uiLanguage() === 'zh' && status.message_zh) return status.message_zh;", source)
+        self.assertIn('if (status.rebooted) text = ', source)
+        self.assertIn(r"/^stopped( during |$)/.test(status.message || '')", source)
 
     def test_source_is_a_checked_http_url_kept_in_uci(self):
         self.assertEqual([r['ok'] for r in self.out['sources']], [True, True])
@@ -86,15 +121,20 @@ class Backend(unittest.TestCase):
 
 
 class Surface(unittest.TestCase):
-    def test_acl_exposes_status_for_reading_and_four_fixed_commands(self):
+    def test_acl_exposes_status_for_reading_and_fixed_commands(self):
         acl = json.loads((APP / 'root/usr/share/rpcd/acl.d/fusion-update.json').read_text())['luci-app-mu300']
         self.assertEqual(acl['read']['ubus'], {'fusionupdate': ['status']})
-        self.assertEqual(acl['write']['ubus'], {'fusionupdate': ['check', 'upgrade', 'rollback', 'set_source']})
+        self.assertEqual(acl['write']['ubus'], {'fusionupdate': ['check', 'upgrade', 'rollback', 'inspect_upload',
+                                                                 'apply_upload', 'set_source']})
+        # the page may write the one upload file and nothing else
+        self.assertEqual(acl['write']['cgi-io'], ['upload'])
+        self.assertEqual(acl['write']['file'], {'/mnt/mu300-disk/.fusion-update/upload-system.zip': ['write']})
         plugin = PLUGIN.read_text()
-        self.assertEqual(re.findall(r'^\t\t(\w+): \{', plugin, re.M), ['status', 'check', 'upgrade', 'rollback', 'set_source'])
+        self.assertEqual(re.findall(r'^\t\t(\w+): \{', plugin, re.M),
+                         ['status', 'check', 'upgrade', 'rollback', 'inspect_upload', 'apply_upload', 'set_source'])
         self.assertEqual(plugin.count('args:'), 1)
         self.assertIn("args: { url: '' }", plugin)
-        module = MODULE.read_text()
+        module = MODULE.read_text(encoding='utf-8')
         self.assertNotIn('popen', module)
         self.assertEqual(module.count('system('), 1)
         self.assertIn("'https://github.com/Snrat/mu300-linux-next/releases/latest/download/fusion-index.json'", module)
@@ -118,8 +158,11 @@ class Surface(unittest.TestCase):
         self.assertEqual(set(re.findall(r"object: '([\w-]+)'", source)), {'fusionupdate'})
         self.assertIn('self.start(callCheck, true)', source)
         self.assertIn('if (s.running) self.timer = setTimeout', source)
-        # two confirmations before an update, one before a rollback
-        self.assertEqual(source.count('M.confirmBox('), 3)
+        # two confirmations before an update and before installing an upload, one before a rollback
+        self.assertEqual(source.count('M.confirmBox('), 5)
+        self.assertIn("var UPLOAD = '/mnt/mu300-disk/.fusion-update/upload-system.zip';", source)
+        self.assertIn("if (call === callUpgrade || call === callRollback || call === callApplyUpload) self.restarting = true;",
+                      source)
         for text in re.findall(r"el\('\w+', '([^']+)'", source) + re.findall(r"t\('([^']+)'\)", source):
             if re.search(r'[一-鿿]', text):
                 self.assertIn(f"'{text}':", source, 'untranslated: ' + text)

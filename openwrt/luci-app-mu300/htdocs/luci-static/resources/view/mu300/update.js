@@ -10,6 +10,11 @@ var callCheck = rpc.declare({object: 'fusionupdate', method: 'check', expect: {'
 var callUpgrade = rpc.declare({object: 'fusionupdate', method: 'upgrade', expect: {'': {}}});
 var callRollback = rpc.declare({object: 'fusionupdate', method: 'rollback', expect: {'': {}}});
 var callSetSource = rpc.declare({object: 'fusionupdate', method: 'set_source', params: ['url'], expect: {'': {}}});
+var callInspectUpload = rpc.declare({object: 'fusionupdate', method: 'inspect_upload', expect: {'': {}}});
+var callApplyUpload = rpc.declare({object: 'fusionupdate', method: 'apply_upload', expect: {'': {}}});
+// where an uploaded release goes (the ACL allows the page to write this one file); fusion-update checks it before
+// the page offers to install it, and deletes it once it is installed or refused
+var UPLOAD = '/mnt/mu300-disk/.fusion-update/upload-system.zip';
 
 var words = {
 	'系统更新': ['System update', 'Sistem güncellemesi'],
@@ -74,14 +79,36 @@ var words = {
 	'已回退，正在重启': ['Rolled back; restarting', 'Geri dönüldü; yeniden başlatılıyor'],
 	'已清理': ['Cleaned up', 'Temizlendi'],
 	'失败': ['Failed', 'Başarısız'],
-	'已中断': ['Stopped', 'Durdu']
+	'已中断': ['Stopped', 'Durdu'],
+	'上传系统包': ['Upload a release', 'Sürüm yükle'],
+	'可以上传签名的 Fusion 发行包（例如 MU300-fusion-版本-device-update.zip）离线升级。上传后先校验签名、机型和版本，再确认安装；只装比当前版本新的发行包。':
+		['A signed Fusion release (such as MU300-fusion-version-device-update.zip) can be uploaded to update offline. It is checked first (signature, model, version), then installed once you confirm; only a release newer than the installed one is accepted.',
+		 'İmzalı bir Fusion sürümü (ör. MU300-fusion-sürüm-device-update.zip) çevrimdışı güncelleme için yüklenebilir. Önce denetlenir (imza, model, sürüm), onaylayınca kurulur; yalnızca yüklü olandan yeni bir sürüm kabul edilir.'],
+	'正在上传': ['Uploading', 'Yükleniyor'],
+	'上传失败': ['The upload failed', 'Yükleme başarısız'],
+	'文件名必须以 .zip 结尾': ['The file name must end in .zip', 'Dosya adı .zip ile bitmelidir'],
+	'上传的系统包': ['Uploaded release', 'Yüklenen sürüm'],
+	'签名者': ['Signer', 'İmzalayan'],
+	'大小': ['Size', 'Boyut'],
+	'安装上传的系统包': ['Install the uploaded release', 'Yüklenen sürümü kur'],
+	'上传的文件尚未校验': ['The uploaded file has not been checked yet', 'Yüklenen dosya henüz denetlenmedi'],
+	'校验上传的文件': ['Check the uploaded file', 'Yüklenen dosyayı denetle'],
+	'没有上传的系统包': ['No uploaded release', 'Yüklenmiş sürüm yok'],
+	'上传的文件已校验': ['Uploaded file checked', 'Yüklenen dosya denetlendi'],
+	'安装上传的 ': ['Install the uploaded ', 'Yüklenen sürümü kur: '],
+	'将校验上传文件的签名，然后安装新系统和启动镜像。设置、账号和自装软件包会保留；装完后上传的文件会删除。':
+		['The upload’s signature is checked again, then the new system and boot image are installed. Settings, accounts and your packages are kept; the uploaded file is deleted afterwards.',
+		 'Yüklenen dosyanın imzası yeniden denetlenir, ardından yeni sistem ve önyükleme görüntüsü kurulur. Ayarlar, hesaplar ve paketleriniz korunur; yüklenen dosya sonra silinir.'],
+	'已安装并重启': ['Installed and restarted', 'Kuruldu ve yeniden başladı'],
+	'已回退并重启': ['Rolled back and restarted', 'Geri dönüldü ve yeniden başladı'],
+	'正在运行 ': ['Running ', 'Çalışan: ']
 };
 var STAGES = {idle: '空闲', fetching: '正在获取版本信息', verifying: '正在校验', checked: '检查完成', downloading: '正在下载',
 	downloaded: '下载完成', preparing: '正在准备新系统', boot: '正在生成启动镜像', extensions: '正在准备扩展包', migrating: '正在安装新系统并迁移设置',
 	writing: '正在写入启动分区', installed: '安装完成，正在重启', switching: '正在切换系统', 'rolled-back': '已回退，正在重启',
-	cleaned: '已清理'};
+	cleaned: '已清理', inspected: '上传的文件已校验'};
 var ERRORS = {busy: '另一个更新操作正在进行', no_update: '没有可安装的新版本', no_rollback: '没有可回退的上一版本',
-	invalid_source: '地址必须以 http:// 或 https:// 开头'};
+	invalid_source: '地址必须以 http:// 或 https:// 开头', no_upload: '没有上传的系统包', not_inspected: '上传的文件尚未校验'};
 
 // The device's last state record: an operation started from the page writes a new one (its own pid and time) a moment
 // after the call returns, once its shell and Python are up.
@@ -91,6 +118,12 @@ function record(s) {
 function t(text) {
 	var lang = M.uiLanguage();
 	return lang === 'zh' ? text : (words[text] || [text, text])[lang === 'tr' ? 1 : 0];
+}
+// fusion-update's message of a finished or failed operation: its Chinese text on a Chinese page, else the English one
+function message(status) {
+	if (M.uiLanguage() === 'zh' && status.message_zh) return status.message_zh;
+	if (/^stopped( during |$)/.test(status.message || '')) return t('已中断');
+	return status.message || '';
 }
 function el(tag, text, cls) {
 	var node = document.createElement(tag);
@@ -111,7 +144,8 @@ var CSS = '.fu-row{display:flex;gap:1em;flex-wrap:wrap;align-items:baseline;marg
 	'.fu-row b{min-width:8em}.fu-notes{white-space:pre-wrap;margin:.5em 0}' +
 	'.fu-actions{display:flex;gap:.6em;flex-wrap:wrap;margin-top:.8em}' +
 	'.fu-progress{width:100%;height:.6em}.fu-source{display:flex;gap:.6em;flex-wrap:wrap}' +
-	'.fu-source input{flex:1 1 24em;min-width:0}.fu-log{white-space:pre-wrap;font-family:monospace;font-size:.85em;max-height:18em;overflow:auto}';
+	'.fu-source input{flex:1 1 24em;min-width:0}.fu-log{white-space:pre-wrap;font-family:monospace;font-size:.85em;max-height:18em;overflow:auto}' +
+	'.fu-upload{display:flex;gap:.6em;flex-wrap:wrap;align-items:center}.fu-uploaded{margin-top:.8em}';
 
 return view.extend({
 	load: function() {
@@ -140,6 +174,17 @@ return view.extend({
 		actions.append(self.checkButton, self.upgradeButton, self.rollbackButton);
 		self.versions.append(actions, self.state, self.progress);
 		self.notes = el('section', null, 'mud-card fu-notes-card');
+		var upload = el('section', null, 'mud-card fu-upload-card');
+		upload.append(el('h3', '上传系统包'), el('p',
+			'可以上传签名的 Fusion 发行包（例如 MU300-fusion-版本-device-update.zip）离线升级。上传后先校验签名、机型和版本，再确认安装；只装比当前版本新的发行包。', 'mud-note'));
+		var uploadRow = el('div', null, 'fu-upload');
+		self.fileInput = document.createElement('input'); self.fileInput.type = 'file'; self.fileInput.accept = '.zip';
+		self.fileInput.setAttribute('aria-label', t('上传系统包'));
+		self.uploadButton = el('button', '上传系统包', 'mud-btn');
+		self.uploadButton.onclick = function() { self.upload(); };
+		uploadRow.append(self.fileInput, self.uploadButton);
+		self.uploadedBox = el('div', null, 'fu-uploaded');
+		upload.append(uploadRow, self.uploadedBox);
 		var source = el('section', null, 'mud-card');
 		source.append(el('h3', '更新源'), el('p', '默认：本项目的 GitHub Releases。可以改成镜像地址，镜像需同时提供版本索引、签名和安装包。', 'mud-note'));
 		var row = el('div', null, 'fu-source');
@@ -151,7 +196,7 @@ return view.extend({
 		row.append(self.sourceInput, save, reset); source.append(row);
 		self.logBox = document.createElement('details'); self.logBox.className = 'mud-card';
 		self.logBox.append(el('summary', '运行记录')); self.logText = raw('div', '', 'fu-log'); self.logBox.append(self.logText);
-		self.root.append(style, heading, self.versions, self.notes, source, self.logBox);
+		self.root.append(style, heading, self.versions, self.notes, upload, source, self.logBox);
 		self.paint(state || {});
 		// Checking happens when the page is opened (and on request), never in the background.
 		if (!state || !state.running) setTimeout(function() { if (!self.disposed && self.root.isConnected) self.start(callCheck, true); }, 0);
@@ -178,9 +223,11 @@ return view.extend({
 		var old = self.versions.querySelector('.fu-table'); if (old) old.remove();
 		table.className = 'fu-table'; self.versions.prepend(table);
 		var stage = STAGES[status.stage] || status.stage || '空闲';
-		var text = t(stage);
-		if (status.result === 'failed') text = t('失败') + ' · ' + t(stage) + (status.message === 'stopped' ? ' · ' + t('已中断') : status.message ? ' · ' + status.message : '');
-		else if (status.result === 'done' && status.message) text = t(stage) + ' · ' + status.message;
+		var text = t(stage), detail = message(status);
+		// an update or rollback that asked for a reboot, from before this boot: what runs now
+		if (status.rebooted) text = t(status.stage === 'rolled-back' ? '已回退并重启' : '已安装并重启') + ' · ' + t('正在运行 ') + (s.installed || status.version);
+		else if (status.result === 'failed') text = t('失败') + ' · ' + t(stage) + (detail ? ' · ' + detail : '');
+		else if (status.result === 'done' && detail) text = t(stage) + ' · ' + detail;
 		self.state.textContent = text;
 		if (s.progress && s.progress.total > 0) {
 			self.progress.hidden = false; self.progress.max = s.progress.total; self.progress.value = Math.min(s.progress.done, s.progress.total);
@@ -198,7 +245,61 @@ return view.extend({
 		} else self.notes.hidden = true;
 		if (document.activeElement !== self.sourceInput) self.sourceInput.value = s.source || '';
 		self.sourceInput.placeholder = s.default_source || '';
+		self.paintUpload(s, running);
 		self.logText.textContent = (s.log || []).join('\n');
+	},
+	// the uploaded release: what the check found and its install button, or the button to check it
+	paintUpload: function(s, running) {
+		var self = this, box = self.uploadedBox, up = s.upload;
+		self.uploadButton.disabled = running;
+		box.replaceChildren();
+		if (up) {
+			var rows = [['上传的系统包', up.version], ['签名者', up.signer || ''], ['大小', size(up.bytes)]];
+			rows.forEach(function(r) { var line = el('div', null, 'fu-row'); line.append(el('b', r[0]), raw('span', r[1])); box.append(line); });
+			var install = el('button', '安装上传的系统包', 'mud-btn primary');
+			install.disabled = running;
+			install.onclick = function() { self.confirmApplyUpload(up); };
+			box.append(install);
+		} else if (s.uploaded) {
+			var check = el('button', '校验上传的文件', 'mud-btn');
+			check.disabled = running;
+			check.onclick = function() { self.start(callInspectUpload); };
+			box.append(el('p', '上传的文件尚未校验', 'mud-note'), check);
+		}
+	},
+	upload: function() {
+		var self = this, file = self.fileInput.files && self.fileInput.files[0];
+		if (!file) return;
+		if (!/\.zip$/i.test(file.name)) { M.toast(t('文件名必须以 .zip 结尾'), {type: 'error'}); return; }
+		var form = new FormData();
+		form.append('sessionid', L.env.sessionid);
+		form.append('filename', UPLOAD);
+		form.append('filedata', file);
+		self.uploadButton.disabled = true;
+		self.state.textContent = t('正在上传') + ' · ' + file.name;
+		self.progress.hidden = false; self.progress.max = file.size; self.progress.value = 0;
+		var request = new XMLHttpRequest();
+		request.open('POST', L.env.cgi_base + '/cgi-upload');
+		request.upload.onprogress = function(event) { if (event.lengthComputable) self.progress.value = event.loaded; };
+		request.onload = function() {
+			self.progress.hidden = true;
+			if (request.status !== 200) { M.toast(t('上传失败'), {type: 'error'}); self.watch(); return; }
+			self.start(callInspectUpload);
+		};
+		request.onerror = function() { self.progress.hidden = true; M.toast(t('上传失败'), {type: 'error'}); self.watch(); };
+		request.send(form);
+	},
+	confirmApplyUpload: function(up) {
+		var self = this;
+		M.confirmBox(t('安装上传的 ') + up.version + t('？'),
+			t('将校验上传文件的签名，然后安装新系统和启动镜像。设置、账号和自装软件包会保留；装完后上传的文件会删除。'),
+			{okText: t('继续')}).then(function(first) {
+			if (!first) return;
+			return M.confirmBox(t('确认开始升级'), t('升级完成后设备会自动重启，期间网络会断开。请保持供电，不要拔电或重复操作。'),
+				{okText: t('开始升级'), danger: true}).then(function(second) {
+				if (second) self.start(callApplyUpload);
+			});
+		});
 	},
 	refresh: function() {
 		var self = this;
@@ -230,7 +331,7 @@ return view.extend({
 		self.checkButton.disabled = self.upgradeButton.disabled = self.rollbackButton.disabled = true;
 		return call().then(function(reply) {
 			if (reply && reply.ok) {
-				if (call === callUpgrade || call === callRollback) self.restarting = true;
+				if (call === callUpgrade || call === callRollback || call === callApplyUpload) self.restarting = true;
 				self.started = {record: record(self.data), tries: 0};
 				self.timer = setTimeout(function() { self.watch(); }, 500);
 			} else {

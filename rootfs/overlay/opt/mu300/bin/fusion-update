@@ -11,6 +11,11 @@
 #                                       Installed extensions are installed again at the new system's first boot,
 #                                       from a package given here, the kept copy or the extension catalog; without
 #                                       one for every extension nothing is changed
+#   fusion-update inspect-file FILE     an uploaded release (a Fusion bundle, e.g. the -device-update.zip): signed,
+#                                       for this model and newer than the installed one, into upload.json for the
+#                                       web page; a file that is not is deleted
+#   fusion-update apply-file FILE [--reboot]
+#                                       apply --bundle FILE for an uploaded release, which is deleted afterwards
 #   fusion-update rollback [--reboot]   go back to openwrt.old and the boot it ran with
 #   fusion-update status                the current or last operation, as JSON (the web page reads it)
 #   fusion-update clean                 delete the kept old version, downloads and leftovers
@@ -61,19 +66,23 @@ quote() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
 next_boot_trial() { "$BIN/mu300-next-boot" --trial; }
 lock_busy() { echo 'another fusion-update is running' >&2; exit 1; }
 
-# status STAGE RESULT [MESSAGE]: the state the web page shows, replaced atomically
+# status STAGE RESULT [MESSAGE [MESSAGE_ZH]]: the state the web page shows, replaced atomically; the pages show
+# MESSAGE_ZH on a Chinese page and MESSAGE otherwise
 status() {
     mkdir -p "$STATE" || return 1
     _total=; [ -z "${TOTAL:-}" ] || _total=",\"total\":$TOTAL,\"file\":\"$(json_str "$PART")\""
-    printf '{"operation":"%s","stage":"%s","result":"%s","version":"%s","from":"%s","message":"%s","pid":%s,"time":%s%s}\n' \
-        "$OPERATION" "$1" "$2" "$(json_str "$VERSION")" "$(json_str "$FROM")" "$(json_str "${3:-}")" "$$" \
+    printf '{"operation":"%s","stage":"%s","result":"%s","version":"%s","from":"%s","message":"%s","message_zh":"%s","pid":%s,"time":%s%s}\n' \
+        "$OPERATION" "$1" "$2" "$(json_str "$VERSION")" "$(json_str "$FROM")" "$(json_str "${3:-}")" "$(json_str "${4:-}")" "$$" \
         "$(date +%s)" "$_total" > "$STATE/$STATUS.new" && mv -f "$STATE/$STATUS.new" "$STATE/$STATUS"
 }
 step() { STEP=$1; say "$2"; status "$1" running "$2"; }
-fail() { RESULT=failed; status "${STEP:-start}" failed "$*"; die "$*"; }
+# fail MESSAGE MESSAGE_ZH
+fail() { RESULT=failed; status "${STEP:-start}" failed "$1" "${2:-}"; die "$1"; }
 finish() {
     # every way out of a locked operation leaves a final state behind
-    if [ -n "$OPERATION" ] && [ -z "$RESULT" ]; then status "${STEP:-start}" failed "stopped during ${STEP:-start}"; fi
+    if [ -n "$OPERATION" ] && [ -z "$RESULT" ]; then status "${STEP:-start}" failed "stopped during ${STEP:-start}" '已中断'; fi
+    # an uploaded release is used once: what apply-file did not install goes too
+    [ -z "${UPLOADED:-}" ] || [ "$RESULT" = done ] || rm -f "$UPLOADED" "$STATE/upload.json"
     lock_drop
 }
 
@@ -105,54 +114,54 @@ installed_release() { py get "$ROOT/etc/mu300/release.json" private_version 2>/d
 
 check() {
     url=$(source_url "${1:-}")
-    case $url in https://*|http://*) ;; *) fail "the release index source must be an http(s) URL: $url" ;; esac
+    case $url in https://*|http://*) ;; *) fail "the release index source must be an http(s) URL: $url" "更新源必须是 http(s) 地址：$url" ;; esac
     step fetching "checking $url"
     work=$STATE/index.new
-    rm -rf "$work"; mkdir -p "$work" || fail "cannot write $STATE"
-    effective=$(fetch "$url" "$work/fusion-index.json") || fail "cannot download the release index from $url"
-    fetch "$url.sig" "$work/fusion-index.json.sig" >/dev/null || fail "cannot download the index signature $url.sig"
+    rm -rf "$work"; mkdir -p "$work" || fail "cannot write $STATE" "无法写入 $STATE"
+    effective=$(fetch "$url" "$work/fusion-index.json") || fail "cannot download the release index from $url" "无法从 $url 下载版本索引"
+    fetch "$url.sig" "$work/fusion-index.json.sig" >/dev/null || fail "cannot download the index signature $url.sig" "无法下载索引签名 $url.sig"
     step verifying 'verifying the release index signature'
     py verify-index "$work/fusion-index.json" "$work/fusion-index.json.sig" > "$work/check.json" ||
-        fail 'the release index is not signed by an allowed release key, or it is not valid'
+        fail 'the release index is not signed by an allowed release key, or it is not valid' "版本索引不是由允许的发布密钥签名的，或者内容无效"
     # the bundle is fetched from the directory the index came from (after redirects: a pinned release)
     printf '%s\n' "${effective%/*}" > "$work/base"
-    rm -rf "$STATE/index"; mv "$work" "$STATE/index" || fail "cannot write $STATE/index"
+    rm -rf "$STATE/index"; mv "$work" "$STATE/index" || fail "cannot write $STATE/index" "无法写入 $STATE/index"
     VERSION=$(py get "$STATE/index/check.json" version)
     FROM=$(py get "$STATE/index/check.json" installed)
     RESULT=done
     if [ "$(py get "$STATE/index/check.json" newer)" = true ]; then
-        status checked done "$VERSION is available"
+        status checked done "$VERSION is available" "有新版本 $VERSION"
         printf 'installed %s; available %s: run fusion-update download, then fusion-update apply\n' "$FROM" "$VERSION"
     else
-        status checked done 'up to date'
+        status checked done 'up to date' '已是最新版本'
         printf 'installed %s; the newest release is %s: up to date\n' "$FROM" "$VERSION"
     fi
 }
 
 download() {
-    [ -s "$STATE/index/check.json" ] || fail 'run fusion-update check first'
+    [ -s "$STATE/index/check.json" ] || fail 'run fusion-update check first' "请先检查更新（fusion-update check）"
     VERSION=$(py get "$STATE/index/check.json" version)
     FROM=$(py get "$STATE/index/check.json" installed)
-    [ "$(py get "$STATE/index/check.json" newer)" = true ] || fail "$VERSION is not newer than the installed $FROM"
+    [ "$(py get "$STATE/index/check.json" newer)" = true ] || fail "$VERSION is not newer than the installed $FROM" "$VERSION 不比已安装的 $FROM 新"
     name=$(py get "$STATE/index/check.json" bundle.name)
     TOTAL=$(py get "$STATE/index/check.json" bundle.bytes)
-    case $name in */*|.*|'') fail 'invalid bundle name in the index' ;; esac
-    mkdir -p "$STATE/download" || fail "cannot write $STATE/download"
+    case $name in */*|.*|'') fail 'invalid bundle name in the index' "版本索引里的安装包名称无效" ;; esac
+    mkdir -p "$STATE/download" || fail "cannot write $STATE/download" "无法写入 $STATE/download"
     for f in "$STATE"/download/*; do [ "$f" = "$STATE/download/$name" ] || [ "$f" = "$STATE/download/$name.part" ] || rm -f "$f"; done
     target=$STATE/download/$name PART=$STATE/download/$name.part
     if [ ! -s "$target" ]; then
         free=$(df -k "$DISK" | awk 'NR==2 {print $4}')
-        [ "$free" -gt $(( TOTAL / 1024 + 65536 )) ] || fail 'not enough free space on the Linux partition for the download'
+        [ "$free" -gt $(( TOTAL / 1024 + 65536 )) ] || fail 'not enough free space on the Linux partition for the download' "Linux 分区的空间不够下载"
         step downloading "downloading $name ($TOTAL bytes)"
-        fetch_resume "$(cat "$STATE/index/base")/$name" "$PART" || fail 'the download stopped; run fusion-update download again to continue'
-        [ "$(wc -c < "$PART" | tr -d ' ')" = "$TOTAL" ] || { rm -f "$PART"; fail 'the downloaded file has the wrong size; it was deleted'; }
-        mv -f "$PART" "$target" || fail "cannot keep $target"
+        fetch_resume "$(cat "$STATE/index/base")/$name" "$PART" || fail 'the download stopped; run fusion-update download again to continue' "下载中断了；再运行一次 fusion-update download 会接着下载"
+        [ "$(wc -c < "$PART" | tr -d ' ')" = "$TOTAL" ] || { rm -f "$PART"; fail 'the downloaded file has the wrong size; it was deleted' "下载的文件大小不对，已删除"; }
+        mv -f "$PART" "$target" || fail "cannot keep $target" "无法保存 $target"
     fi
     TOTAL=
     step verifying "verifying $name"
     py verify-bundle "$target" --index "$STATE/index/fusion-index.json" --signature "$STATE/index/fusion-index.json.sig" >/dev/null ||
-        { rm -f "$target"; fail 'the downloaded bundle failed verification and was deleted'; }
-    RESULT=done; status downloaded done "$name is verified"
+        { rm -f "$target"; fail 'the downloaded bundle failed verification and was deleted' "下载的安装包没有通过校验，已删除"; }
+    RESULT=done; status downloaded done "$name is verified" "$name 已通过校验"
     echo "verified $name: run fusion-update apply"
 }
 
@@ -160,10 +169,10 @@ download() {
 # fetch_catalog URL DIR: the signed extension catalog and its signature into DIR, and the directory its packages
 # come from (after redirects: the release that holds them)
 fetch_catalog() {
-    case $1 in https://*|http://*) ;; *) fail "the extension catalog source must be an http(s) URL: $1" ;; esac
-    rm -rf "$2"; mkdir -p "$2" || fail "cannot write $2"
-    _e=$(fetch "$1" "$2/fusion-extensions.json") || fail "cannot download the extension catalog from $1"
-    fetch "$1.sig" "$2/fusion-extensions.json.sig" >/dev/null || fail "cannot download the catalog signature $1.sig"
+    case $1 in https://*|http://*) ;; *) fail "the extension catalog source must be an http(s) URL: $1" "扩展索引地址必须是 http(s) 地址：$1" ;; esac
+    rm -rf "$2"; mkdir -p "$2" || fail "cannot write $2" "无法写入 $2"
+    _e=$(fetch "$1" "$2/fusion-extensions.json") || fail "cannot download the extension catalog from $1" "无法从 $1 下载扩展索引"
+    fetch "$1.sig" "$2/fusion-extensions.json.sig" >/dev/null || fail "cannot download the catalog signature $1.sig" "无法下载扩展索引签名 $1.sig"
     printf '%s\n' "${_e%/*}" > "$2/base"
 }
 # fetch_extension LIST ID DIR [--rootfs TAR]: the package LIST (extensions-catalog's output, next to the catalog's
@@ -190,9 +199,9 @@ extensions_check() {
     fetch_catalog "$url" "$STATE/extensions.new"
     step verifying 'verifying the extension catalog signature'
     py extensions-catalog "$STATE/extensions.new/fusion-extensions.json" "$STATE/extensions.new/fusion-extensions.json.sig" \
-        > "$STATE/extensions.new/list.json" || fail 'the extension catalog is not signed by an allowed release key, or it is not valid'
-    rm -rf "$STATE/extensions"; mv "$STATE/extensions.new" "$STATE/extensions" || fail "cannot write $STATE/extensions"
-    RESULT=done; status checked done 'the extension catalog is verified'
+        > "$STATE/extensions.new/list.json" || fail 'the extension catalog is not signed by an allowed release key, or it is not valid' "扩展索引不是由允许的发布密钥签名的，或者内容无效"
+    rm -rf "$STATE/extensions"; mv "$STATE/extensions.new" "$STATE/extensions" || fail "cannot write $STATE/extensions" "无法写入 $STATE/extensions"
+    RESULT=done; status checked done 'the extension catalog is verified' '扩展索引已通过校验'
     cat "$STATE/extensions/list.json"
 }
 
@@ -202,8 +211,8 @@ install_args() {
     while [ $# -gt 0 ]; do
         case $1 in
             --switch) SWITCH=--switch ;;
-            -*) fail "unknown option $1" ;;
-            *) [ -z "$ARG" ] || fail "unexpected argument $1"; ARG=$1 ;;
+            -*) fail "unknown option $1" "未知选项 $1" ;;
+            *) [ -z "$ARG" ] || fail "unexpected argument $1" "多余的参数 $1"; ARG=$1 ;;
         esac
         shift
     done
@@ -226,33 +235,36 @@ install_ext() {
     rm -f "$STATE/mu300-ext.err"
     return "$_rc"
 }
-# installed_message WHAT BEFORE: the status message of an installation; BEFORE lists the extensions installed before
-# it, and one gone since was replaced by a switch
+# installed_message WHAT BEFORE [zh]: the status message of an installation; BEFORE lists the extensions installed
+# before it, and one gone since was replaced by a switch
 installed_message() {
     _gone=
     for _x in $2; do installed_extensions | grep -qx "$_x" || _gone="$_gone $_x"; done
-    if [ -n "$_gone" ]; then printf '%s is installed;%s was removed and its configuration deleted' "$1" "$_gone"
+    if [ "${3:-}" = zh ]; then
+        if [ -n "$_gone" ]; then printf '%s 已安装；%s 已卸载，它的配置已删除' "$1" "${_gone# }"
+        else printf '%s 已安装' "$1"; fi
+    elif [ -n "$_gone" ]; then printf '%s is installed;%s was removed and its configuration deleted' "$1" "$_gone"
     else printf '%s is installed' "$1"; fi
 }
 
 extension_install() {
     install_args "$@"; id=$ARG
-    case $id in ''|*[!a-z0-9_-]*) fail "not an extension id: $id" ;; esac
+    case $id in ''|*[!a-z0-9_-]*) fail "not an extension id: $id" "不是扩展 id：$id" ;; esac
     list=$STATE/extensions/list.json
-    [ -s "$list" ] || fail 'run fusion-update extensions first'
-    py get "$list" "extensions.$id.file" >/dev/null 2>&1 || fail "the extension catalog offers no $id for this system"
+    [ -s "$list" ] || fail 'run fusion-update extensions first' "请先检查扩展（fusion-update extensions）"
+    py get "$list" "extensions.$id.file" >/dev/null 2>&1 || fail "the extension catalog offers no $id for this system" "扩展索引里没有适合本机的 $id"
     VERSION=$(py get "$list" "extensions.$id.version")
     FROM=$(py get "$list" "extensions.$id.installed"); [ "$FROM" != null ] || FROM=
     step downloading "downloading $id $VERSION"
     fetch_extension "$list" "$id" "$STATE/extensions/download" ||
-        fail "the package of $id could not be downloaded or failed its checks; run it again to continue"
+        fail "the package of $id could not be downloaded or failed its checks; run it again to continue" "$id 的扩展包没能下载或没有通过校验；再运行一次会接着下载"
     step installing "installing $id $VERSION"
     before=$(installed_extensions)
     install_ext $SWITCH "$STATE/extensions/download/$id.fusion-ext.zip" ||
-        fail "mu300-ext could not install $id $VERSION${WHY:+: $WHY}"
+        fail "mu300-ext could not install $id $VERSION${WHY:+: $WHY}" "mu300-ext 未能安装 $id $VERSION${WHY:+：$WHY}"
     rm -rf "$STATE/extensions/download"
     refresh_list
-    RESULT=done; status installed done "$(installed_message "$id $VERSION" "$before")"
+    RESULT=done; status installed done "$(installed_message "$id $VERSION" "$before")" "$(installed_message "$id $VERSION" "$before" zh)"
 }
 # the catalog list again, from the catalog already checked: what is installed now
 refresh_list() {
@@ -267,7 +279,7 @@ inspect_file() {
     _err=$("$BIN/mu300-ext" inspect --json "$1" 2>&1 >"$2.new") && mv -f "$2.new" "$2" && return 0
     rm -f "$1" "$2" "$2.new"
     _why=$(printf '%s\n' "$_err" | grep . | tail -n 1 | sed 's/^mu300-ext: //')
-    fail "${1##*/} is not a signed extension package or bundle for this system; it was deleted${_why:+: $_why}"
+    fail "${1##*/} is not a signed extension package or bundle for this system; it was deleted${_why:+: $_why}" "${1##*/} 不是适合本机的签名扩展包或扩展合集，已删除${_why:+：$_why}"
 }
 # the ids a checked file offers (inspect_file's output), sorted, on one line
 offered_ids() {
@@ -277,12 +289,12 @@ offered_ids() {
 # extension-inspect-file FILE: what an uploaded file offers, for the web page to choose from (extensions-upload.json)
 extension_inspect_file() {
     file=${1:-}
-    [ -f "$file" ] || fail "no such file: $file"
+    [ -f "$file" ] || fail "no such file: $file" "没有这个文件：$file"
     rm -f "$STATE/extensions-upload.json"
     step verifying "checking ${file##*/}"
     inspect_file "$file" "$STATE/extensions-upload.json"
     VERSION=$(offered_ids "$STATE/extensions-upload.json")
-    RESULT=done; status inspected done "${file##*/} is checked"
+    RESULT=done; status inspected done "${file##*/} is checked" "${file##*/} 已通过校验"
 }
 
 # extension-install-file FILE [ID] [--switch]: a package someone uploaded (the web page), or ID of an uploaded
@@ -290,38 +302,38 @@ extension_inspect_file() {
 extension_install_file() {
     file=${1:-}; [ $# -eq 0 ] || shift
     install_args "$@"; id=$ARG
-    case $id in *[!a-z0-9_-]*) fail "not an extension id: $id" ;; esac
-    [ -f "$file" ] || fail "no such extension package: $file"
+    case $id in *[!a-z0-9_-]*) fail "not an extension id: $id" "不是扩展 id：$id" ;; esac
+    [ -f "$file" ] || fail "no such extension package: $file" "没有这个扩展包：$file"
     info=$STATE/extensions-file.json
     step verifying "checking ${file##*/}"
     inspect_file "$file" "$info"
     kind=$(py get "$info" kind)
     ids=$(offered_ids "$info")
     if [ "$kind" = package ]; then
-        [ -z "$id" ] || [ "$id" = "$ids" ] || fail "${file##*/} is the package of $ids, not of $id"
+        [ -z "$id" ] || [ "$id" = "$ids" ] || fail "${file##*/} is the package of $ids, not of $id" "${file##*/} 是 $ids 的扩展包，不是 $id 的"
         id=$ids
     else
-        [ -n "$id" ] || fail "name the extension to install from the bundle:${ids:+ $ids}"
-        py get "$info" "extensions.$id.version" >/dev/null 2>&1 || fail "the bundle has no $id for this system"
+        [ -n "$id" ] || fail "name the extension to install from the bundle:${ids:+ $ids}" "请指定要从合集里安装的扩展：${ids:+ $ids}"
+        py get "$info" "extensions.$id.version" >/dev/null 2>&1 || fail "the bundle has no $id for this system" "合集里没有适合本机的 $id"
     fi
     VERSION="$id $(py get "$info" "extensions.$id.version")"
     step installing "installing $VERSION"
     before=$(installed_extensions)
     if [ "$kind" = bundle ]; then install_ext $SWITCH "$file" "$id"; else install_ext $SWITCH "$file"; fi ||
-        { rm -f "$file" "$info" "$STATE/extensions-upload.json"; fail "mu300-ext could not install $VERSION${WHY:+: $WHY}"; }
+        { rm -f "$file" "$info" "$STATE/extensions-upload.json"; fail "mu300-ext could not install $VERSION${WHY:+: $WHY}" "mu300-ext 未能安装 $VERSION${WHY:+：$WHY}"; }
     rm -f "$file" "$info" "$STATE/extensions-upload.json"
     refresh_list
-    RESULT=done; status installed done "$(installed_message "$VERSION" "$before")"
+    RESULT=done; status installed done "$(installed_message "$VERSION" "$before")" "$(installed_message "$VERSION" "$before" zh)"
 }
 
 extension_remove() {
     id=${1:-}
-    case $id in ''|*[!a-z0-9_-]*) fail "not an extension id: $id" ;; esac
+    case $id in ''|*[!a-z0-9_-]*) fail "not an extension id: $id" "不是扩展 id：$id" ;; esac
     VERSION=$id
     step removing "removing $id"
-    "$BIN/mu300-ext" remove "$id" || fail "mu300-ext could not remove $id"
+    "$BIN/mu300-ext" remove "$id" || fail "mu300-ext could not remove $id" "mu300-ext 未能卸载 $id"
     refresh_list
-    RESULT=done; status removed done "$id is removed"
+    RESULT=done; status removed done "$id is removed" "$id 已卸载"
 }
 
 # extensions_for_new_system TARBALL GIVEN...: a package of every installed extension for the system in TARBALL,
@@ -332,22 +344,22 @@ extensions_for_new_system() {
     _g=
     for _x in "$@"; do _g="$_g --given $(quote "$_x")"; done
     eval "py extensions-plan --old \"\$DISK/\$OS\" --rootfs \"\$_t\" --out \"\$EXT\" $_g" >/dev/null ||
-        fail 'the installed extensions or the given packages could not be checked; nothing was changed'
+        fail 'the installed extensions or the given packages could not be checked; nothing was changed' "无法检查已装的扩展或给出的扩展包；没有做任何改动"
     missing=$(py get "$EXT/plan.json" missing_ids)
     if [ -n "$missing" ]; then
         step fetching "fetching the extension catalog for:$(printf ' %s' $missing)"
         fetch_catalog "$(extensions_url)" "$EXT/catalog"
         py extensions-catalog "$EXT/catalog/fusion-extensions.json" "$EXT/catalog/fusion-extensions.json.sig" \
             --rootfs "$_t" > "$EXT/catalog/list.json" ||
-            fail 'the extension catalog is not signed by an allowed release key, or it is not valid; nothing was changed'
+            fail 'the extension catalog is not signed by an allowed release key, or it is not valid; nothing was changed' "扩展索引不是由允许的发布密钥签名的，或者内容无效；没有做任何改动"
         absent=
         for _x in $missing; do
             step downloading "downloading the package of $_x for the new system"
             _rc=0; fetch_extension "$EXT/catalog/list.json" "$_x" "$EXT" --rootfs "$_t" || _rc=$?
             [ "$_rc" != 2 ] || { absent="$absent $_x"; continue; }
-            [ "$_rc" = 0 ] || fail "the package of $_x for the new system could not be downloaded or failed its checks; nothing was changed"
+            [ "$_rc" = 0 ] || fail "the package of $_x for the new system could not be downloaded or failed its checks; nothing was changed" "没能下载适合新系统的 $_x 扩展包，或者它没有通过校验；没有做任何改动"
         done
-        [ -z "$absent" ] || fail "no package of these installed extensions fits the new system:$absent. Nothing was changed; remove them first (mu300-ext remove ID) or give their packages (--extension FILE)"
+        [ -z "$absent" ] || fail "no package of these installed extensions fits the new system:$absent. Nothing was changed; remove them first (mu300-ext remove ID) or give their packages (--extension FILE)" "这些已装扩展没有适合新系统的扩展包：$absent。没有做任何改动；请先卸载它们（mu300-ext remove ID），或者提供它们的扩展包（--extension FILE）"
     fi
     EXT_STAGED=$EXT
 }
@@ -373,81 +385,122 @@ apply() {
     while [ $# -gt 0 ]; do
         case $1 in
             --bundle) bundle=$2; shift 2 ;;
-            --extension) [ -f "${2:-}" ] || fail "no such extension package: ${2:-}"; given="$given $(quote "$2")"; shift 2 ;;
+            --extension) [ -f "${2:-}" ] || fail "no such extension package: ${2:-}" "没有这个扩展包：${2:-}"; given="$given $(quote "$2")"; shift 2 ;;
             --reboot) reboot_after=1; shift ;;
-            *) fail "unknown option $1" ;;
+            *) fail "unknown option $1" "未知选项 $1" ;;
         esac
     done
     mounted_disk
     FROM=$(installed_release)
     if [ -n "$bundle" ]; then
         step verifying "verifying $bundle"
-        info=$(py verify-bundle "$bundle") || fail "$bundle is not a signed, newer release for this device"
+        info=$(py verify-bundle "$bundle") || fail "$bundle is not a signed, newer release for this device" "$bundle 不是适合本机的、更新的签名发行包"
     else
-        [ -s "$STATE/index/check.json" ] || fail 'run fusion-update check and download first'
+        [ -s "$STATE/index/check.json" ] || fail 'run fusion-update check and download first' "请先检查更新并下载（fusion-update check、download）"
         bundle=$STATE/download/$(py get "$STATE/index/check.json" bundle.name)
-        [ -s "$bundle" ] || fail 'run fusion-update download first'
+        [ -s "$bundle" ] || fail 'run fusion-update download first' "请先下载（fusion-update download）"
         step verifying "verifying $bundle"
         info=$(py verify-bundle "$bundle" --index "$STATE/index/fusion-index.json" --signature "$STATE/index/fusion-index.json.sig") ||
-            fail 'the downloaded bundle failed verification'
+            fail 'the downloaded bundle failed verification' "下载的安装包没有通过校验"
     fi
     VERSION=$(printf '%s' "$info" | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')
-    is_root "$DISK/$OS.old" && fail "$OS was updated already and is still running the old copy: reboot first"
+    is_root "$DISK/$OS.old" && fail "$OS was updated already and is still running the old copy: reboot first" "$OS 已经更新过，但仍在运行旧系统：请先重启"
     step preparing "composing $VERSION for this model"
     rm -rf "$STATE/release" "$STATE/stage"
     free=$(df -k "$DISK" | awk 'NR==2 {print $4}')
-    [ "$free" -gt 1500000 ] || fail 'not enough free space on the Linux partition (about 1.5 GB is needed)'
-    py compose "$bundle" --out "$STATE/release" >/dev/null || fail 'the bundle could not be composed for this model'
+    [ "$free" -gt 1500000 ] || fail 'not enough free space on the Linux partition (about 1.5 GB is needed)' "Linux 分区的空间不够（大约需要 1.5 GB）"
+    py compose "$bundle" --out "$STATE/release" >/dev/null || fail 'the bundle could not be composed for this model' "无法为本机型组装这个安装包"
     step boot "building the new Linux boot"
-    py boot-prepare --release "$STATE/release" --state "$STATE" >/dev/null || fail 'the new Linux boot could not be built; nothing was changed'
+    py boot-prepare --release "$STATE/release" --state "$STATE" >/dev/null || fail 'the new Linux boot could not be built; nothing was changed' "无法生成新的 Linux 启动镜像；没有做任何改动"
     # apply_one (mu300-update) unpacks, carries the settings over and swaps the directories
     STAGE=$STATE/stage
     mkdir -p "$STAGE" && mv "$STATE/release/payload/mu300-openwrt.tar.gz" "$STAGE/$(rootfs_asset "$OS")" ||
-        fail 'cannot stage the new root filesystem'
+        fail 'cannot stage the new root filesystem' "无法准备新的根文件系统"
     rm -rf "$STATE/release"
     step extensions 'finding packages of the installed extensions for the new system'
     eval "extensions_for_new_system \"\$STAGE/\$(rootfs_asset \"\$OS\")\" $given"
     step migrating 'installing the new system and carrying the settings over'
-    ( apply_one "$OS" "$VERSION" ) || fail 'installing the new system failed; the running system was not changed'
+    ( apply_one "$OS" "$VERSION" ) || fail 'installing the new system failed; the running system was not changed' "安装新系统失败；正在运行的系统没有改动"
     step writing 'writing the Linux boot'
     if ! py boot-write --state "$STATE" --image new >/dev/null; then
-        undo_switch || fail 'writing the new boot failed and restoring the previous one failed too: do not reboot, use the desktop installer'
-        fail 'writing the new boot failed; the previous system and boot were restored'
+        undo_switch || fail 'writing the new boot failed and restoring the previous one failed too: do not reboot, use the desktop installer' "写入新的启动镜像失败，恢复上一版本也失败：不要重启，请用电脑端安装器处理"
+        fail 'writing the new boot failed; the previous system and boot were restored' "写入新的启动镜像失败；已恢复上一版本的系统和启动镜像"
     fi
     rm -rf "$STATE/rollback" "$STATE/stage"
     mv "$STATE/boot" "$STATE/rollback" || say 'the kept boot backup could not be renamed; rollback is unavailable'
     rm -rf "$STATE/download" "$STATE/index"
     sync
     next_boot_trial || say 'the next boot could not be armed for OpenWrt; choose it with mu300-next-boot'
-    RESULT=done; status installed done "$VERSION is installed; reboot to start it"
+    [ -z "${UPLOADED:-}" ] || rm -f "$UPLOADED" "$STATE/upload.json"
+    RESULT=done; status installed done "$VERSION is installed; reboot to start it" "$VERSION 已安装，重启后生效"
     printf '\n%s is installed; the previous version is kept (fusion-update rollback). Reboot to start it.\n' "$VERSION"
     [ -z "$reboot_after" ] || { sync; reboot; }
+}
+
+# inspect-file FILE: an uploaded release, checked as apply --bundle checks it (signed by a release key, an image for
+# this model, newer than the installed system); upload.json gets what it is and the file's size and time, which the
+# web page compares before it offers to install it. A file that fails is deleted.
+inspect_release_file() {
+    file=${1:-}
+    [ -f "$file" ] || fail "no such file: $file" "没有这个文件：$file"
+    rm -f "$STATE/upload.json"
+    step verifying "checking ${file##*/}"
+    if ! _why=$(py verify-bundle "$file" 2>&1 >"$STATE/upload.json.new"); then
+        rm -f "$file" "$STATE/upload.json.new"
+        _why=$(printf '%s\n' "$_why" | grep . | tail -n 1 | sed 's/^fusion-update: //')
+        case $_why in
+            *'is not newer than'*) _zh='版本不比已安装的新（旧版本只能通过回退安装）' ;;
+            *'no image for this model'*) _zh='里面没有本机型的系统' ;;
+            *'not signed'*) _zh='没有签名' ;;
+            *signature*|*signer*|*'release key'*) _zh='签名不是允许的发布密钥' ;;
+            *) _zh=$_why ;;
+        esac
+        fail "${file##*/} is not a signed, newer Fusion release for this device; it was deleted${_why:+: $_why}" "${file##*/} 不是适合本机的、更新的签名 Fusion 发行包，已删除${_zh:+：$_zh}"
+    fi
+    python3 -c 'import json, os, sys
+info = json.load(open(sys.argv[1])); st = os.stat(sys.argv[2])
+info["file"] = {"name": os.path.basename(sys.argv[2]), "bytes": st.st_size, "mtime": int(st.st_mtime)}
+json.dump(info, open(sys.argv[3], "w"))' "$STATE/upload.json.new" "$file" "$STATE/upload.json" ||
+        fail "cannot write $STATE/upload.json" "无法写入 $STATE/upload.json"
+    rm -f "$STATE/upload.json.new"
+    VERSION=$(py get "$STATE/upload.json" version)
+    RESULT=done; status inspected done "${file##*/} is checked: $VERSION can be installed" "${file##*/} 已通过校验：可以安装 $VERSION"
+}
+
+# apply-file FILE [--reboot]: install an uploaded release (apply --bundle FILE); the file is deleted afterwards,
+# installed or not
+apply_release_file() {
+    file=${1:-}
+    [ -f "$file" ] || fail "no such file: $file" "没有这个文件：$file"
+    shift
+    UPLOADED=$file
+    apply --bundle "$file" "$@"
 }
 
 rollback() {
     reboot_after=
     [ "${1:-}" != --reboot ] || reboot_after=1
     mounted_disk
-    [ -d "$DISK/$OS.old" ] || fail 'no previous version is kept'
-    [ -s "$STATE/rollback/plan.json" ] || fail 'the boot of the previous version is not kept; use the desktop installer'
-    is_root "$DISK/$OS.old" && fail 'the previous version is the one running now: reboot first'
+    [ -d "$DISK/$OS.old" ] || fail 'no previous version is kept' "没有保留上一版本"
+    [ -s "$STATE/rollback/plan.json" ] || fail 'the boot of the previous version is not kept; use the desktop installer' "上一版本的启动镜像没有保留；请用电脑端安装器"
+    is_root "$DISK/$OS.old" && fail 'the previous version is the one running now: reboot first' "正在运行的就是上一版本：请先重启"
     VERSION=$(cat "$DISK/$OS.old$VERSION_FILE" 2>/dev/null || echo unknown)
     FROM=$(installed_release)
     step writing 'writing the boot of the previous version'
-    py boot-write --state "$STATE" --folder rollback --image previous >/dev/null || fail 'the previous boot could not be written; nothing else was changed'
+    py boot-write --state "$STATE" --folder rollback --image previous >/dev/null || fail 'the previous boot could not be written; nothing else was changed' "无法写入上一版本的启动镜像；其他都没有改动"
     step switching 'switching to the previous system'
     sync
     is_root "$DISK/$OS.broken" || rm -rf "$DISK/$OS.broken"
     if ! { mv "$DISK/$OS" "$DISK/$OS.broken" && mv "$DISK/$OS.old" "$DISK/$OS"; }; then
         [ -d "$DISK/$OS" ] || mv "$DISK/$OS.broken" "$DISK/$OS"
         py boot-write --state "$STATE" --folder rollback --image new >/dev/null
-        fail 'the systems could not be swapped; the current system and boot were kept'
+        fail 'the systems could not be swapped; the current system and boot were kept' "无法切换系统；当前的系统和启动镜像保持不变"
     fi
     is_root "$DISK/$OS.broken" || rm -rf "$DISK/$OS.broken"
     rm -rf "$STATE/rollback"
     sync
     next_boot_trial || say 'the next boot could not be armed for OpenWrt; choose it with mu300-next-boot'
-    RESULT=done; status rolled-back done "rolled back to $VERSION; reboot to start it"
+    RESULT=done; status rolled-back done "rolled back to $VERSION; reboot to start it" "已回退到 $VERSION，重启后生效"
     printf '\nrolled back to %s. Reboot to start it.\n' "$VERSION"
     [ -z "$reboot_after" ] || { sync; reboot; }
 }
@@ -458,7 +511,7 @@ clean() {
     elif [ -d "$DISK/$OS.old" ]; then rm -rf "$DISK/$OS.old" "$STATE/rollback" && echo 'previous version deleted'; fi
     is_root "$DISK/$OS.broken" || rm -rf "$DISK/$OS.broken"
     rm -rf "$STATE/download" "$STATE/release" "$STATE/stage" "$STATE/boot" "$STATE/index.new"
-    RESULT=done; status cleaned done 'cleaned'
+    RESULT=done; status cleaned done 'cleaned' '已清理'
     sync
 }
 
@@ -472,27 +525,29 @@ case $command in
     extensions|extension-*) STATUS=extensions-status.json ;;
 esac
 case $command in
-    check|download|apply|rollback|clean|extensions|extension-install|extension-inspect-file|extension-install-file|extension-remove)
+    check|download|apply|apply-file|inspect-file|rollback|clean|extensions|extension-install|extension-inspect-file|extension-install-file|extension-remove)
         OPERATION=$command
         lock_take; trap 'finish' EXIT; trap 'exit 130' INT TERM HUP ;;
 esac
 case $command in
     check)
-        [ "${1:-}" != --source ] || { [ -n "${2:-}" ] || fail '--source needs a URL'; check "$2"; exit; }
+        [ "${1:-}" != --source ] || { [ -n "${2:-}" ] || fail '--source needs a URL' "--source 需要一个地址"; check "$2"; exit; }
         check ;;
     download) download ;;
     apply) apply "$@" ;;
+    inspect-file) inspect_release_file "${1:-}" ;;
+    apply-file) apply_release_file "$@" ;;
     rollback) rollback "$@" ;;
     clean) clean ;;
     status) cat "$STATE/status.json" 2>/dev/null || echo '{"stage":"idle","result":""}' ;;
     extensions)
-        [ "${1:-}" != --source ] || { [ -n "${2:-}" ] || fail '--source needs a URL'; extensions_check "$2"; exit; }
+        [ "${1:-}" != --source ] || { [ -n "${2:-}" ] || fail '--source needs a URL' "--source 需要一个地址"; extensions_check "$2"; exit; }
         extensions_check ;;
     extension-install) extension_install "$@" ;;
     extension-inspect-file) extension_inspect_file "${1:-}" ;;
     extension-install-file) extension_install_file "$@" ;;
     extension-remove) extension_remove "${1:-}" ;;
     extension-status) cat "$STATE/extensions-status.json" 2>/dev/null || echo '{"stage":"idle","result":""}' ;;
-    -h|--help|help) sed -n '2,35s/^# \{0,1\}//p' "$0" ;;
-    *) echo 'usage: fusion-update check [--source URL]|download|apply [--bundle FILE] [--extension FILE]... [--reboot]|rollback [--reboot]|status|clean|extensions [--source URL]|extension-install ID [--switch]|extension-inspect-file FILE|extension-install-file FILE [ID] [--switch]|extension-remove ID|extension-status' >&2; exit 2 ;;
+    -h|--help|help) sed -n '2,40s/^# \{0,1\}//p' "$0" ;;
+    *) echo 'usage: fusion-update check [--source URL]|download|apply [--bundle FILE] [--extension FILE]... [--reboot]|inspect-file FILE|apply-file FILE [--reboot]|rollback [--reboot]|status|clean|extensions [--source URL]|extension-install ID [--switch]|extension-inspect-file FILE|extension-install-file FILE [ID] [--switch]|extension-remove ID|extension-status' >&2; exit 2 ;;
 esac

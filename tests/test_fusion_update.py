@@ -12,6 +12,7 @@ import http.server
 import io
 import json
 import os
+import re
 from pathlib import Path
 import runpy
 import shutil
@@ -515,6 +516,58 @@ class Update(Device):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('no previous version', result.stderr)
 
+    def test_an_uploaded_release_is_checked_then_installed_and_deleted(self):
+        # the System update page uploads a release to one file; inspect-file checks it, apply-file installs it
+        state = self.disk / '.fusion-update'
+        state.mkdir(parents=True, exist_ok=True)
+        path, _ = self.signed_bundle()
+        upload = state / 'upload-system.zip'
+        shutil.copyfile(path, upload)
+        result = self.run_updater(f'OPERATION=inspect-file; inspect_release_file "{upload}"')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        info = json.loads((state / 'upload.json').read_text(encoding='utf-8'))
+        self.assertEqual((info['version'], info['installed'], info['file']['bytes'], info['file']['name']),
+                         (NEW, OLD, upload.stat().st_size, 'upload-system.zip'))
+        self.assertEqual(info['file']['mtime'], int(upload.stat().st_mtime))
+        status = self.status()
+        self.assertEqual((status['stage'], status['result']), ('inspected', 'done'))
+        self.assertEqual(status['message_zh'], f'upload-system.zip 已通过校验：可以安装 {NEW}')
+        result = self.run_updater(f'OPERATION=apply-file; trap finish EXIT; apply_release_file "{upload}"')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        status = self.status()
+        self.assertEqual((status['operation'], status['stage'], status['result'], status['version']),
+                         ('apply-file', 'installed', 'done', NEW))
+        self.assertEqual((self.disk / 'openwrt/etc/mu300/release.json').read_bytes(),
+                         image_files(NEW)['etc/mu300/release.json'])
+        self.assertFalse(upload.exists())
+        self.assertFalse((state / 'upload.json').exists())
+
+    def test_an_uploaded_file_that_is_not_a_newer_signed_release_is_deleted(self):
+        state = self.disk / '.fusion-update'
+        state.mkdir(parents=True, exist_ok=True)
+        upload = state / 'upload-system.zip'
+        for case, sign, version, zh in (('unsigned', False, NEW, '没有签名'),
+                                        ('same', True, OLD, '版本不比已安装的新（旧版本只能通过回退安装）')):
+            with self.subTest(case=case):
+                path, _ = self.signed_bundle(version, sign=sign, name=case + '.zip')
+                shutil.copyfile(path, upload)
+                result = self.run_updater(f'OPERATION=inspect-file; inspect_release_file "{upload}"')
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(upload.exists())
+                self.assertFalse((state / 'upload.json').exists())
+                status = self.status()
+                self.assertEqual(status['result'], 'failed')
+                self.assertIn('is not a signed, newer Fusion release for this device; it was deleted', status['message'])
+                self.assertEqual(status['message_zh'],
+                                 f'upload-system.zip 不是适合本机的、更新的签名 Fusion 发行包，已删除：{zh}')
+        # installing a file that fails its check deletes it as well
+        path, _ = self.signed_bundle(sign=False, name='unsigned-again.zip')
+        shutil.copyfile(path, upload)
+        result = self.run_updater(f'OPERATION=apply-file; trap finish EXIT; apply_release_file "{upload}"')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(upload.exists())
+        self.assertEqual((self.disk / 'openwrt/etc/mu300/release.json').read_text(), json.dumps(release_record(OLD)))
+
     def test_apply_started_with_umask_077_makes_the_new_system_like_the_image(self):
         # the web pages' backend (rpcd) starts fusion-update with umask 077; the new root came out 0700 and the
         # U30 Air's first boot of the new system stopped before any service (ubusd runs as user ubus)
@@ -960,8 +1013,9 @@ class Extensions(Device):
         call = (self.tmp / 'mu300-ext').read_text().splitlines()[-1].split()
         self.assertEqual(call[:2], ['install', '--switch'])
         self.assertTrue(call[2].endswith('/extensions/download/beta.fusion-ext.zip'))
-        status = json.loads((self.disk / '.fusion-update/extensions-status.json').read_text())
+        status = json.loads((self.disk / '.fusion-update/extensions-status.json').read_text(encoding='utf-8'))
         self.assertEqual(status['message'], 'beta 1.0-1 is installed; alpha was removed and its configuration deleted')
+        self.assertEqual(status['message_zh'], 'beta 1.0-1 已安装；alpha 已卸载，它的配置已删除')
         result = self.run_updater('OPERATION=extension-install; STATUS=extensions-status.json; extension_install beta --force')
         self.assertIn('unknown option --force', result.stderr)
         # a package that does not match the catalog is not installed
@@ -1119,13 +1173,39 @@ class Commands(ShellTest):
             disk = self.tmp / ('disk-' + shell[0])
             (disk / 'openwrt').mkdir(parents=True)
             code = (f'FUSION_UPDATE_SOURCED=1 . "{BIN}/fusion-update"; OPERATION=check VERSION=fusion-1.1.0; '
-                    'status fetching running "a \\"quoted\\" \\\\ path$(printf "\\t")tab"')
+                    'status fetching running "a \\"quoted\\" \\\\ path$(printf "\\t")tab" "中文 \\"引号\\""')
             result = self.sh(shell, code, MU300_DISK=disk, MU300_BIN=BIN)
             self.assertEqual(result.returncode, 0, result.stderr)
-            status = json.loads((disk / '.fusion-update/status.json').read_text())
+            status = json.loads((disk / '.fusion-update/status.json').read_text(encoding='utf-8'))
             self.assertEqual((status['operation'], status['stage'], status['result'], status['version']),
                              ('check', 'fetching', 'running', 'fusion-1.1.0'))
             self.assertEqual(status['message'], 'a "quoted" \\ pathtab')
+            self.assertEqual(status['message_zh'], '中文 "引号"')
+
+    def test_a_failure_reports_its_chinese_message(self):
+        for shell in self.each_shell():
+            disk = self.tmp / ('disk-fail-' + shell[0])
+            (disk / 'openwrt').mkdir(parents=True)
+            code = (f'FUSION_UPDATE_SOURCED=1 . "{BIN}/fusion-update"; OPERATION=rollback STEP=writing; '
+                    'fail "no previous version is kept" "没有保留上一版本"')
+            result = self.sh(shell, code, MU300_DISK=disk, MU300_BIN=BIN)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('no previous version is kept', result.stderr)
+            status = json.loads((disk / '.fusion-update/status.json').read_text(encoding='utf-8'))
+            self.assertEqual((status['stage'], status['result'], status['message'], status['message_zh']),
+                             ('writing', 'failed', 'no previous version is kept', '没有保留上一版本'))
+
+    def test_every_message_the_pages_show_has_a_chinese_text(self):
+        # the pages show a finished or failed operation's message: Chinese pages showed fusion-update's English
+        # (G5 round on rc1); each fail and each final status carries its Chinese text as well
+        source = (BIN / 'fusion-update').read_text(encoding='utf-8')
+        fails = re.findall(r'''\bfail ("[^"]*"|'[^']*')( ("[^"]*"|'[^']*'))?''', source)
+        self.assertGreater(len(fails), 60)
+        self.assertEqual([f[0] for f in fails if not re.search(r'[一-鿿]', f[2])], [])
+        done = re.findall(r'''\bstatus [\w${}:-]+ done (.*)$''', source, re.M)
+        self.assertGreater(len(done), 9)
+        self.assertEqual([d for d in done if not re.search(r'[一-鿿]|installed_message .* zh\)', d)], [])
+        self.assertIn('"message_zh":"%s"', source)
 
     def test_mu300_update_hands_fusion_images_to_fusion_update(self):
         text = (BIN / 'mu300-update').read_text()
@@ -1135,7 +1215,7 @@ class Commands(ShellTest):
         self.assertIn('fusion-update', (BIN / 'mu300-toolkit').read_text())
 
     def test_default_source_is_this_projects_releases(self):
-        text = (BIN / 'fusion-update').read_text()
+        text = (BIN / 'fusion-update').read_text(encoding='utf-8')
         self.assertIn('DEFAULT_SOURCE=https://github.com/Snrat/mu300-linux-next/releases/latest/download/fusion-index.json', text)
         self.assertNotIn('dikeckaan', text)
 

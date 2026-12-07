@@ -9,6 +9,8 @@ return {
 		check: { call: function() { return updater.check(); } },
 		upgrade: { call: function() { return updater.upgrade(); } },
 		rollback: { call: function() { return updater.rollback(); } },
+		inspect_upload: { call: function() { return updater.inspect_upload(); } },
+		apply_upload: { call: function() { return updater.apply_upload(); } },
 		set_source: { args: { url: '' }, call: function(request) { return updater.set_source(request.args.url); } }
 	}
 };

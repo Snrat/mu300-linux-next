@@ -144,13 +144,13 @@ class Surface(unittest.TestCase):
                          ['status', 'check', 'install', 'remove', 'inspect_upload', 'install_upload', 'set_source'])
         self.assertEqual(re.findall(r'args: \{ ([^}]*) \}', plugin),
                          ["id: '', confirm_switch: false", "id: ''", "id: '', confirm_switch: false", "url: ''"])
-        module = MODULE.read_text()
+        module = MODULE.read_text(encoding='utf-8')
         self.assertNotIn('popen', module)
         self.assertEqual(module.count('system('), 1)
         self.assertIn("'https://github.com/Snrat/mu300-linux-next/releases/download/extensions/fusion-extensions.json'", module)
         self.assertIn("const UPLOAD = '/mnt/mu300-disk/.fusion-update/upload-extension.fusion-ext.zip';", module)
         # the same defaults and upload path as fusion-update and the view
-        updater = UPDATER.read_text()
+        updater = UPDATER.read_text(encoding='utf-8')
         self.assertIn('DEFAULT_EXTENSIONS=https://github.com/Snrat/mu300-linux-next/releases/download/extensions/'
                       'fusion-extensions.json', updater)
         for command in ('extensions)', 'extension-install)', 'extension-inspect-file)', 'extension-install-file)',

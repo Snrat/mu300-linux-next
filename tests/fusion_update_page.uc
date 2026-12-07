@@ -26,6 +26,40 @@ out.busy = [page.check(), page.upgrade(), page.rollback()];
 // the process is gone: the state says it stopped instead of running for ever
 fs.unlink(root + '/proc/4242/cmdline');
 out.gone = page.status();
+// an update or rollback that asked for a reboot: after it the record is from before this boot (booted 100 s ago)
+fs.writefile(root + '/proc/uptime', '100.00 50.00\n');
+let now = time();
+let done = { operation: 'apply', stage: 'installed', result: 'done', pid: 1, version: 'fusion-1.0.0', time: now - 3600,
+             message: 'fusion-1.0.0 is installed; reboot to start it', message_zh: 'fusion-1.0.0 已安装，重启后生效' };
+write_status(done);
+out.rebooted = page.status().status;
+// the same record written in this boot: still waiting for the reboot
+done.time = now - 10;
+write_status(done);
+out.not_yet = page.status().status;
+// a rollback records the image version it went back to
+write_status({ operation: 'rollback', stage: 'rolled-back', result: 'done', pid: 1, time: now - 3600,
+               version: 'mu300-fusion-1.0.0-r20261201.153726-g97a7d641-sd28a11b7' });
+out.rolled_back = page.status().status;
+// another version than the running one (that update never started): no claim
+write_status({ operation: 'apply', stage: 'installed', result: 'done', pid: 1, version: 'fusion-1.1.0', time: now - 3600 });
+out.other_version = page.status().status;
+// an uploaded release: nothing to install until inspect-file has checked this very file
+let upload = root + '/mnt/mu300-disk/.fusion-update/upload-system.zip';
+out.no_upload = [page.inspect_upload(), page.apply_upload()];
+fs.writefile(upload, 'zip');
+let before = length(started);
+out.unchecked = { status: page.status(), apply: page.apply_upload() };
+out.inspect = page.inspect_upload();
+let st = fs.stat(upload);
+fs.writefile(state + '/upload.json', sprintf('%J', { version: 'fusion-1.1.0', installed: 'fusion-1.0.0', signer: 'mu300-fusion',
+	image_version: 'mu300-fusion-1.1.0-r20261210.000000-gcccccccc-sdddddddd',
+	file: { name: 'upload-system.zip', bytes: st.size, mtime: st.mtime } }));
+out.checked = { status: page.status(), apply: page.apply_upload() };
+// another upload over it (another size): checked again before it can be installed
+fs.writefile(upload, 'another zip');
+out.replaced = { status: page.status(), apply: page.apply_upload() };
+out.upload_started = slice(started, before);
 write_status({ operation: 'check', stage: 'checked', result: 'done', pid: 1, message: 'up to date' });
 
 out.sources = [];

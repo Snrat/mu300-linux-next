@@ -241,8 +241,11 @@ return view.extend({
 		var status = s.status || {}, running = !!s.running || !!self.started;
 		var stage = STAGES[status.stage] || status.stage || '空闲';
 		var text = t(stage);
-		if (status.result === 'failed') text = t('失败') + ' · ' + t(stage) + (status.message === 'stopped' ? ' · ' + t('已中断') : status.message ? ' · ' + status.message : '');
-		else if (status.result === 'done' && status.message) text = t(stage) + ' · ' + status.message;
+		// fusion-update's message: its Chinese text on a Chinese page, else the English one
+		var detail = M.uiLanguage() === 'zh' && status.message_zh ? status.message_zh
+			: /^stopped( during |$)/.test(status.message || '') ? t('已中断') : status.message || '';
+		if (status.result === 'failed') text = t('失败') + ' · ' + t(stage) + (detail ? ' · ' + detail : '');
+		else if (status.result === 'done' && detail) text = t(stage) + ' · ' + detail;
 		self.state.textContent = text;
 		if (s.progress && s.progress.total > 0) {
 			self.progress.hidden = false; self.progress.max = s.progress.total; self.progress.value = Math.min(s.progress.done, s.progress.total);

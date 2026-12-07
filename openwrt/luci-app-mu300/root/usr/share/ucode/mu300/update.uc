@@ -1,6 +1,8 @@
 // The "System update" page's backend: what fusion-update reports, and its commands started in the background.
 // Nothing runs unless the page asks; only fixed commands are started. The one value from the page, the
 // release index source, is checked and kept in uci (fusion_update.main.source), where fusion-update reads it.
+// A release can also be uploaded (to UPLOAD, the one file the ACL lets the page write): fusion-update inspect-file
+// checks it, and apply-file installs it while it is still the file that was checked.
 'use strict';
 import * as fs from 'fs';
 import { cursor } from 'uci';
@@ -9,6 +11,8 @@ import { cursor } from 'uci';
 function whole(s, re) { let m = match(s, re); return m && m[0] === '' + s ? m : null; }
 
 const DEFAULT_SOURCE = 'https://github.com/Snrat/mu300-linux-next/releases/latest/download/fusion-index.json';
+// where the page uploads a release (cgi-io; the ACL allows writing this one file)
+const UPLOAD = '/mnt/mu300-disk/.fusion-update/upload-system.zip';
 const VERSION = /^(fusion-[0-9]+\.[0-9]+\.[0-9]+(-[a-z0-9][a-z0-9.]*)?)-r[0-9]{8}\.[0-9]{6}/;
 
 function read_json(path) {
@@ -62,6 +66,24 @@ function make(options) {
 		return valid_source(value) ? value : DEFAULT_SOURCE;
 	}
 
+	// when this boot started (seconds since the epoch), from /proc/uptime
+	function booted() {
+		let up = split(trim_text(root + '/proc/uptime') ?? '', ' ')[0];
+		return up ? time() - int(+up) : null;
+	}
+
+	// the uploaded release as inspect-file found it: only while that file is still the one it checked (same size and
+	// time; a new upload must be checked again)
+	function upload_info() {
+		let st = fs.stat(root + UPLOAD);
+		if (st?.type != 'file')
+			return null;
+		let info = read_json(state + '/upload.json');
+		if (type(info?.version) != 'string' || info?.file?.bytes != st.size || info?.file?.mtime != st.mtime)
+			return null;
+		return info;
+	}
+
 	function status() {
 		let record = read_json(root + '/etc/mu300/release.json');
 		let current = read_json(state + '/status.json') ?? { stage: 'idle', result: '' };
@@ -69,13 +91,23 @@ function make(options) {
 		if (current.result == 'running' && !active) {
 			current.result = 'failed';
 			current.message = 'stopped';
+			current.message_zh = '已中断';
 		}
+		// An update or a rollback says "reboot to start it"; after that reboot it is the running system, and the page
+		// shows so rather than the old request (G5: the line kept "reboot to start it" after the restart). An update
+		// records the release (fusion-1.2.0), a rollback the image version of the system it went back to.
+		let since = booted(), version = current.version;
+		if (current.result == 'done' && current.operation in ['apply', 'apply-file', 'rollback'] && type(current.time) == 'int'
+		    && since != null && current.time < since && type(version) == 'string' && version != ''
+		    && (version == record?.image_version || version == release_version(record)))
+			current.rebooted = true;
 		let check = read_json(state + '/index/check.json');
 		let progress = null;
 		if (active && current.stage == 'downloading' && type(current.total) == 'int' && type(current.file) == 'string'
 		    && index(current.file, state + '/download/') == 0 && index(current.file, '/../') < 0)
 			progress = { done: fs.stat(current.file)?.size ?? 0, total: current.total };
 		let previous = fs.stat(disk + '/openwrt.old')?.type == 'directory' && fs.access(state + '/rollback/plan.json');
+		let upload = upload_info();
 		let tail = fs.readfile(log);
 		let lines = tail ? split(trim(tail), '\n') : [];
 		return {
@@ -84,6 +116,9 @@ function make(options) {
 			check: check ? { version: check.version, newer: check.newer, published: check.published,
 			                 bundle: check.bundle, notes: check.notes } : null,
 			rollback: previous ? { version: trim_text(disk + '/openwrt.old/etc/mu300/image-version') } : null,
+			uploaded: fs.stat(root + UPLOAD)?.type == 'file',
+			upload: upload ? { version: upload.version, installed: upload.installed, signer: upload.signer,
+			                   image_version: upload.image_version, bytes: upload.file.bytes } : null,
 			source: source(), default_source: DEFAULT_SOURCE,
 			log: slice(lines, length(lines) > 30 ? length(lines) - 30 : 0)
 		};
@@ -108,6 +143,17 @@ function make(options) {
 			if (status().rollback == null) return { ok: false, error: 'no_rollback' };
 			return { ok: start([bin, 'rollback', '--reboot']) };
 		},
+		inspect_upload: function() {
+			if (busy()) return { ok: false, error: 'busy' };
+			if (fs.stat(root + UPLOAD)?.type != 'file') return { ok: false, error: 'no_upload' };
+			return { ok: start([bin, 'inspect-file', UPLOAD]) };
+		},
+		apply_upload: function() {
+			if (busy()) return { ok: false, error: 'busy' };
+			if (fs.stat(root + UPLOAD)?.type != 'file') return { ok: false, error: 'no_upload' };
+			if (upload_info() == null) return { ok: false, error: 'not_inspected' };
+			return { ok: start([bin, 'apply-file', UPLOAD, '--reboot']) };
+		},
 		set_source: function(url) {
 			let c = uci();
 			if (url == null || url == '' || url == DEFAULT_SOURCE)
@@ -124,4 +170,4 @@ function make(options) {
 }
 
 // a plain export list: this ucode wants a semicolon after "export function ... {}"
-export { DEFAULT_SOURCE, valid_source, make };
+export { DEFAULT_SOURCE, UPLOAD, valid_source, make };
