@@ -746,3 +746,4 @@ U30 Air 实机（经 USB，电脑的上网改走有线网络后）：
 | 第 9 轮离线总回归（1f92c7a7） | 主树 1667 个通过（跳过 44）；Pro 231 个通过（跳过 9）；Pro 发布检查 34 个脚本全部通过 |
 | 索引 | 发布说明定稿（b249bf16）后生成 `fusion-index.json`（发布日期 2026-12-08，`145d4ec6…`），维护者同意后在内存中签名（mu300-fusion-index）；`fusion-release.py check` 通过，`ssh-keygen -Y verify` 五个签名都正确 |
 | 发布 | 维护者同意后：附注标签 `fusion-1.2.0` 指向 1f92c7a7；`fusion-release.py publish --yes` 建发布（不是预发布，设为最新），11 个文件；`releases/latest` 指向 fusion-1.2.0，从 latest 地址下载的索引与签名的那份一致；`main` 快进到本记录所在提交 |
+| 发布后在线检查 | U30 Air（正式版）对 GitHub 的在线检查：第一次 curl 56（连接被断开），之后 3 次连接超时；00:18 页面自动检查时还能连上，是设备移动网络到 GitHub 时通时不通。改用 `fusion-update check --source` 从电脑提供与 GitHub 发布相同的索引和签名（`145d4ec6…`）：签名校验通过，“installed fusion-1.2.0; the newest release is fusion-1.2.0: up to date”，更新源设置仍是默认 |
