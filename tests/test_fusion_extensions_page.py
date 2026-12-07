@@ -198,6 +198,23 @@ class Surface(unittest.TestCase):
         for text in re.findall(r"'([^']*[一-鿿][^']*)'", source.split('var STAGES')[1]):
             self.assertIn(f"'{text}':", source, 'untranslated: ' + text)
 
+    def test_view_drops_the_cached_menu_when_the_installed_extensions_change(self):
+        # LuCI keeps the menu in the browser session: an installed extension's pages stayed out of the navigation
+        # until the next login (Nikki on the U30 Air). The page drops that copy as LuCI's package manager does.
+        source = VIEW.read_text(encoding='utf-8')
+        self.assertIn("'require ui';", source)
+        self.assertIn('if (ui.menu && ui.menu.flushCache) ui.menu.flushCache();', source)
+        render = source.split('render: function(state) {')[1].split('\n\t},')[0]
+        self.assertIn('freshMenu();', render)
+        paint = source.split('paint: function(s) {')[1].split('\n\t},')[0]
+        # a change of the installed extensions (by id and version) drops it again and says so; a state without the
+        # list (a failed status call) is no change
+        self.assertIn('var key = Array.isArray(s.installed) ? installedKey(s) : null;', paint)
+        self.assertIn('if (key != null && self.installedKey != null && key !== self.installedKey) '
+                      '{ freshMenu(); self.menuChanged = true; }', paint)
+        self.assertIn("if (self.menuChanged) self.notice.append(el('div', '扩展的菜单入口已更新，打开其他页面后显示'", paint)
+        self.assertIn("return r.id + ' ' + r.version;", source)
+
 
 if __name__ == '__main__':
     unittest.main()

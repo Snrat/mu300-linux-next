@@ -1,6 +1,7 @@
 'use strict';
 'require view';
 'require rpc';
+'require ui';
 'require mu300.common as M';
 
 /* Extensions: signed extension packages through fusion-update and mu300-ext. The page checks the extension catalog
@@ -16,6 +17,15 @@ var callInspectUpload = rpc.declare({object: 'fusionextensions', method: 'inspec
 var callInstallUpload = rpc.declare({object: 'fusionextensions', method: 'install_upload', params: ['id', 'confirm_switch'], expect: {'': {}}});
 var callSetSource = rpc.declare({object: 'fusionextensions', method: 'set_source', params: ['url'], expect: {'': {}}});
 var UPLOAD = '/mnt/mu300-disk/.fusion-update/upload-extension.fusion-ext.zip';
+// LuCI keeps the menu in the browser session, so an extension's pages stayed out of the navigation until the next
+// login (found on the U30 Air with Nikki). Like LuCI's own package manager, drop that copy: the next page asks for
+// the menu again.
+function freshMenu() {
+	if (ui.menu && ui.menu.flushCache) ui.menu.flushCache();
+}
+function installedKey(s) {
+	return (s.installed || []).map(function(r) { return r.id + ' ' + r.version; }).sort().join(',');
+}
 
 var words = {
 	'扩展包': ['Extensions', 'Eklentiler'],
@@ -23,6 +33,7 @@ var words = {
 		['Extensions come from this project’s signed extension catalog; every package’s signature is checked before it is installed. Only one extension of a mutually exclusive group can be installed; switching removes the installed one and deletes its configuration. A full system update keeps the installed extensions and installs them again.',
 		 'Eklentiler projenin imzalı eklenti kataloğundan gelir; her paketin imzası kurulmadan önce denetlenir. Birbirini dışlayan bir gruptan yalnızca bir eklenti kurulabilir; geçiş kurulu olanı kaldırır ve yapılandırmasını siler. Tam sistem güncellemesi kurulu eklentileri korur ve yeniden kurar.'],
 	'已安装': ['Installed', 'Kurulu'],
+	'扩展的菜单入口已更新，打开其他页面后显示': ['The extensions’ menu entries are updated; they show once another page is opened', 'Eklentilerin menü girişleri güncellendi; başka bir sayfa açılınca görünür'],
 	'可安装': ['Available', 'Kurulabilir'],
 	'未安装扩展包': ['No extensions installed', 'Kurulu eklenti yok'],
 	'没有适合本机的扩展包': ['No extensions for this system', 'Bu sistem için eklenti yok'],
@@ -176,6 +187,8 @@ return view.extend({
 		var self = this;
 		M.injectCss(); M.localizeMenu();
 		self.disposed = false;
+		// extensions installed elsewhere (another tab, the first boot) may not be in the menu this session keeps
+		freshMenu(); self.installedKey = null; self.menuChanged = false;
 		self.root = el('div', null, 'mud mud-extensions');
 		var style = document.createElement('style'); style.textContent = CSS;
 		var heading = el('div');
@@ -239,6 +252,10 @@ return view.extend({
 		var self = this;
 		self.data = s;
 		var status = s.status || {}, running = !!s.running || !!self.started;
+		// only a state that lists the installed extensions counts (a failed status call has no list)
+		var key = Array.isArray(s.installed) ? installedKey(s) : null;
+		if (key != null && self.installedKey != null && key !== self.installedKey) { freshMenu(); self.menuChanged = true; }
+		if (key != null) self.installedKey = key;
 		var stage = STAGES[status.stage] || status.stage || '空闲';
 		var text = t(stage);
 		// fusion-update's message: its Chinese text on a Chinese page, else the English one
@@ -251,6 +268,7 @@ return view.extend({
 			self.progress.hidden = false; self.progress.max = s.progress.total; self.progress.value = Math.min(s.progress.done, s.progress.total);
 		} else self.progress.hidden = true;
 		self.notice.replaceChildren();
+		if (self.menuChanged) self.notice.append(el('div', '扩展的菜单入口已更新，打开其他页面后显示', 'mud-note'));
 		if (s.switch_failed) self.notice.append(el('div', '上次切换未能恢复原来的扩展：它的安装包和配置保存在 /etc/mu300/extensions/.switch（见 .switch-failed.json）', 'fx-warn'));
 		if (s.pending && s.pending.length) self.notice.append(raw('div', t('等待首次启动安装：') + s.pending.join(', ')));
 		var failed = ((s.last || {}).results || []).filter(function(r) { return r.status === 'failed' || r.status === 'interrupted'; });
