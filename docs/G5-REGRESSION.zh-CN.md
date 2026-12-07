@@ -547,3 +547,34 @@ OpenWrt 分区 mmcblk0p76 的文件系统建于 12-02 18:26（R2 安装），最
 
 Windows 上引擎全部包 go vet、go test 通过；构建机上 `test_mu300_ext`、`test_package_upgrades`、`test_fusion_extensions`、
 `test_update_kept_conffiles`、`test_stock_upgrade_disabled` 共 75 个通过（9 个跳过：需要真实扩展包和镜像的几组）。
+
+## 候选版 rc2（2026-12-07，1ac4e4f3）
+
+构建机 `work/g5/rc-build.sh 1ac4e4f3 rc2 <CI 产物> keep`：CI 运行 47779982902 的 macOS、Linux 程序（`fusion-host-set.py fetch-ci`），
+新的主机程序集 421172a（installer/engine 的 tree），U30 Pro、F50 Pro 的预备根沿用，16:27–16:42。签名（维护者 2026-12-07 同意）：
+
+| 文件（`/srv/fusion/t-ext/release/rc2-signed/`） | 字节 | SHA-256 |
+|---|---|---|
+| `MU300-fusion-1.2.0-windows-x64.zip` | 94,278,153 | `13ceafd41674051e21548743ec32a23a7e8bf3662f66a6e70de9a2fe89c0273c` |
+| `MU300-fusion-1.2.0-macos-arm64.zip` | 97,575,374 | `182077bbe2a951cfeadb95adb06f78129da1cd993b3289473ffa56f4fddb3cc6` |
+| `MU300-fusion-1.2.0-linux-x64.zip` | 94,704,346 | `dfef4c0480e0dc9bb3b79f92d0882b6c8646f99b21256daed71ca9dc1638f32b` |
+| `MU300-fusion-1.2.0-device-update.zip` | 79,552,098 | `6523df2108202383704a3bdf28246d061f529452c7b071afa4766057ac4a6724` |
+| `fusion-index.json`（只用于本地上机） | 1,042 | `d22f4dae3348c92a3e8870e71159b50a2f0741aaa323edc622a68d5025f9284e` |
+
+- `fusion-release.py check` 通过，`ssh-keygen -Y verify` 五个签名都正确；Windows 包 `--check`：三个机型镜像已校验
+  （mu300 `mu300-fusion-1.2.0-r20261207.083725-g1ac4e4f3-sbb3a267a`）。
+- 与 rc1 比较 MU300 根文件系统（2583 个文件）：只有 `opt/mu300/bin/mu300-ext`、`usr/share/mu300/package-upgrades.json`、
+  `etc/mu300/image-version`、`etc/mu300/release.json` 和构建日志 `tmp/log/apk.log` 不同，软件包数据库相同。
+- 软件包表（`package-upgrades.py notes`）只变两行：`luci-app-attendedsysupgrade`、`owut` 只属于 U30 Pro、F50 Pro（这两款镜像保留它们，
+  网页入口由 `disable-stock-upgrade` 停用；命令行仍可用，MU300 则删除。两款机型都有 OpenWrt 自带的 sysupgrade，这次没有变化，以后统一处理）。
+
+上机复测（U30 Air）：
+
+| 项 | 结果 |
+|---|---|
+| 装上 rc2 | 版本号与 rc1 相同，不能升级；维护者用 rc2 图形界面经无线 ADB“重装已有内置分区”（只清空 OpenWrt 分区及设置，Android 数据不变），16:49–16:55，版本 `…-g1ac4e4f3-sbb3a267a`。没有导入扩展合集（记录里没有扩展），PassWall2 改在设备上用 `mu300-ext install` 装 |
+| 6 升级记录 | `/usr/share/mu300/package-upgrades.json` 24 个包，没有 `owut`、`luci-app-attendedsysupgrade`，设备上也没有这两个包 |
+| 10 `/tmp` 残留 | 签名扩展包经 SSH 放到 Linux 分区。PassWall2 → OpenClash：`/tmp` 没有新增；OpenClash → PassWall2：输出和系统日志都写“已删除卸载 OpenClash 时留在 /tmp 的文件: /tmp/openclash /tmp/openclash.bak /tmp/openclash_ui”，换完 `/tmp` 没有新增、共 252K（rc1 时留下约 75 MB）。测试文件已删 |
+| 12 日志控制字符 | 维护者没有留意界面；从这次重装记录（debug.ndjson）取出 mke2fs 的原文，用 rc2 的 `gui.TerminalText` 处理后没有控制字符，离屏渲染进度页：原样显示是方块（与第二次上机的截图相同），处理后是 `done` 和缩进 |
+
+另：重装后数据卡回到 SIM1，`mu300-data-sim apply 1` 后 SIM2 联网。
