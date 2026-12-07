@@ -17,7 +17,7 @@ from the catalog; a release does not carry them.
       DIRECTORY holds the four bundles and their .sha256, fusion-index.json and fusion-index.json.sig, and the
       extension bundle, and no single extension package: every signature, the device bundle's size and digest, the
       versions, the same firmware in all four bundles, and the extension bundle's catalog and packages must agree
-  fusion-release.py publish DIRECTORY [--repo OWNER/NAME] [--yes]
+  fusion-release.py publish DIRECTORY [--repo OWNER/NAME] [--as-latest] [--yes]
       checks DIRECTORY, then creates the GitHub release of the existing tag named by the
       index version with those files (gh release create --verify-tag). Without --yes
       it only prints the command: a release of a public repository is visible to everyone.
@@ -172,7 +172,7 @@ def computer_bundles(directory, device_name):
     return paths
 
 
-def release_command(directory, index, repo):
+def release_command(directory, index, repo, as_latest=False):
     directory = Path(directory)
     name = index['bundle']['name']
     files = [directory / name, directory / (name + '.sha256'), directory / INDEX['INDEX_FILE'],
@@ -182,8 +182,9 @@ def release_command(directory, index, repo):
     files.append(directory / EXTENSIONS['BUNDLE_FILE'])
     notes = index['notes']['zh'] + '\n\n---\n\n' + index['notes']['en'] + '\n'
     # A pre-release (fusion-1.2.0-beta) is marked so and never becomes the latest release: releases/latest, where
-    # devices look for updates by default, stays on the last full release.
-    prerelease = INDEX['version_key'](index['version'])[1] == 0
+    # devices look for updates by default, stays on the last full release. AS_LATEST publishes such a version as
+    # the latest release anyway (the first public release, 1.2.0 Beta, had no full release to stay on).
+    prerelease = INDEX['version_key'](index['version'])[1] == 0 and not as_latest
     return (['gh', 'release', 'create', index['version'], '--repo', repo, '--verify-tag']
             + (['--prerelease', '--latest=false'] if prerelease else ['--latest'])
             + ['--title', 'MU300 Fusion ' + index['version'].removeprefix('fusion-'), '--notes', notes]
@@ -365,6 +366,8 @@ def main(argv=None):
     three.add_argument('directory', type=Path)
     three.add_argument('--repo', default=REPOSITORY)
     three.add_argument('--yes', action='store_true', help='really create the public release')
+    three.add_argument('--as-latest', action='store_true',
+                       help='publish a version with a suffix (fusion-1.2.0-beta) as the latest release, not a pre-release')
     four = actions.add_parser('extensions-index', help='write the catalog of the signed packages in a directory')
     four.add_argument('directory', type=Path)
     four.add_argument('--descriptions', type=Path, default=DESCRIPTIONS)
@@ -417,7 +420,7 @@ def main(argv=None):
               f'{index["bundle"]["name"]} {index["bundle"]["bytes"]} bytes; the bundles for '
               + ', '.join(COMPUTERS) + f' and {EXTENSIONS["BUNDLE_FILE"]} agree')
         if args.action == 'publish':
-            command = release_command(args.directory, index, args.repo)
+            command = release_command(args.directory, index, args.repo, args.as_latest)
             if not args.yes:
                 print('Would run (add --yes to publish):\n  ' + ' '.join(command[:9]) + ' ...')
                 return 0

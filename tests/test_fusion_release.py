@@ -239,6 +239,10 @@ class ReleaseIndex(unittest.TestCase):
                                      '--verify-tag', '--prerelease', '--latest=false', '--title'])
         self.assertEqual(beta[10], 'MU300 Fusion 1.1.0-beta')
         self.assertNotIn('--latest', beta)
+        # unless it is published as the latest release on purpose (the first public release, 1.2.0 Beta)
+        latest = RELEASE['release_command'](self.out, dict(index, version='fusion-1.1.0-beta'), 'owner/repo', as_latest=True)
+        self.assertEqual(latest[7:10], ['--latest', '--title', 'MU300 Fusion 1.1.0-beta'])
+        self.assertNotIn('--prerelease', latest)
 
 
 class IndexFormat(unittest.TestCase):

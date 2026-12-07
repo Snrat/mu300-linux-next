@@ -1,6 +1,6 @@
 MU300 Fusion 1.2.0 Beta
 
-这是 1.2.0 的测试版（fusion-1.2.0-beta），在 GitHub 上标为预发布：设备网页默认查找的“最新版本”仍是 1.1.0，在线更新不会自动给出这一版。需要时用电脑端安装器升级，或在 1.2.0 Beta 及以后的设备网页上传系统包。之后的正式版 fusion-1.2.0 可以直接覆盖升级本版。
+这是 MU300 Fusion 第一个对外发布的版本，目前为 Beta（fusion-1.2.0-beta）。之后的正式版 fusion-1.2.0 可以在设备网页或电脑端安装器上直接覆盖升级本版。
 
 电脑端安装器
 
@@ -38,7 +38,6 @@ MU300 Fusion 1.2.0 Beta
 - 设备网页“系统 → 系统更新”可以上传系统包离线升级：上传后先校验（签名、适合本机、比已装的新），不合格的拒绝并删除；校验通过后确认两次才安装，装完删除上传的文件。
 - 更新和扩展页的完成、失败消息在中文页面上显示中文。更新或回退后重启，页面显示“已安装并重启”和正在运行的版本，不再停在“重启后生效”。
 - 更新会保留用户加的软件源和它们用到的公钥、改过的软件包配置文件，以及 /etc/sysupgrade.conf 列出的文件，规则与 OpenWrt 原生的 sysupgrade 相同。
-- 注意：设备网页的在线升级用的是正在运行的系统自带的更新器。从 1.1.0 在网页上升级到 1.2.0 时，自己加的软件源、公钥和改过的软件包配置文件仍会按 1.1.0 的规则丢失，升级后请重新添加；用电脑端安装器升级会保留。1.2.0 之后的网页升级不受影响。
 
 镜像里的软件包已更新到 OpenWrt 25.12.6 官方软件源审阅过的版本：
 
@@ -73,4 +72,4 @@ MU300 Fusion 1.2.0 Beta
 
 暂不更新（原因见 openwrt/package-upgrades.json）：iwinfo, libiwinfo-data, libiwinfo20230701, libmbedtls21, zlib, libucode20230711, ucode, ucode-mod-digest, ucode-mod-fs, ucode-mod-html, ucode-mod-log, ucode-mod-math, ucode-mod-nl80211, ucode-mod-rtnl, ucode-mod-socket, ucode-mod-ubus, ucode-mod-uci, ucode-mod-uclient, ucode-mod-uloop.
 
-本版与 U30 Air 上验证过的候选版 rc3 只差电脑端安装器的两处修正（计划页输入 yes 或 ERASE 时关闭输入法；Windows 上合成镜像缓存时改名被拒的短暂重试）和版本号，以及构建当天（12 月 7 日）官方软件源的变化：iwinfo、liblzma、r8152-firmware 是新版，curl、OpenSSL、ttyd 等由官方源按 zlib 1.3.2 重新编译（版本号不变）；libmbedtls21、zlib 和 libiwinfo 保持 rc3 的版本（见下面“暂不更新”）。这些程序和库在三个机型的镜像里都能正常加载。U30 Air 已实机验证：电脑端图形界面和命令行经 SSH 升级、回退，设备网页在线升级，扩展在线和离线换装，Windows 和 Linux 版经无线 ADB 检查，重装、卸载和在线缩小 Android 数据分区的全新安装，以及热点 IPv6（#511）。rc3 上另验证了设备网页上传系统包并升级、更新页的中文消息和无线页的 DFS 中文；扩展包的新构建、网页回退和这两处安装器修正还没有实机验证（扩展包在 rc3 和 1.1.0 的镜像上做了真实 apk 模拟）。V50、F50、M3、U30 Pro、M3 Pro、F50 Pro 和 macOS 版只有离线验证；从其他安装迁移和短信 emoji（#507）也只有离线验证。
+本版与 U30 Air 上验证过的候选版 rc3 只差电脑端安装器的两处修正（计划页输入 yes 或 ERASE 时关闭输入法；Windows 上合成镜像缓存时改名被拒的短暂重试）和版本号，以及构建当天（12 月 7 日）官方软件源的变化：iwinfo、liblzma、r8152-firmware 是新版，curl、OpenSSL、ttyd 等由官方源按 zlib 1.3.2 重新编译（版本号不变）；libmbedtls21、zlib 和 libiwinfo 保持 rc3 的版本（见下面“暂不更新”）。这些程序和库在三个机型的镜像里都能正常加载。U30 Air 已实机验证：电脑端图形界面和命令行经 SSH 升级、回退，设备网页在线升级，扩展在线和离线换装，Windows 和 Linux 版经无线 ADB 检查，重装、卸载和在线缩小 Android 数据分区的全新安装，以及热点 IPv6（#511）。rc3 上另验证了设备网页上传系统包并升级、更新页的中文消息和无线页的 DFS 中文；扩展包的新构建、网页回退和这两处安装器修正还没有实机验证（扩展包在 rc3 和 rc3 的镜像上做了真实 apk 模拟）。V50、F50、M3、U30 Pro、M3 Pro、F50 Pro 和 macOS 版只有离线验证；从其他安装迁移和短信 emoji（#507）也只有离线验证。
