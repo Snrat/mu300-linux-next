@@ -196,6 +196,47 @@ class U30ProCards(fixtures.PhysicalCardsFixture):
             self.assertNotIn('AT+SPACTCARD=2;',calls)
             self.assertFalse((self.run/'mu300/u30pro-switch-incomplete').exists())
 
+    def test_a_failed_rollback_keeps_the_old_choice_and_another_switch_repairs_it(self):
+        # kanoqwq/u30pro_openwrt#6: the switch and its rollback both fail (here the radio of stack 0 never turns on)
+        marker=self.run/'mu300/u30pro-switch-incomplete'
+        for shell in self.each_shell():
+            self.state.write_text(json.dumps(self.initial));marker.unlink(missing_ok=True)
+            for name in ('chip_select','psim_select'):(self.hw/name).write_text('0\n')
+            (self.tmp/'commands').unlink(missing_ok=True)
+            r=self.call(shell,'apply','3',FAIL_RF_SLOT='0')
+            self.assertNotEqual(r.returncode,0);self.assertIn('sim_rollback_failed',r.stderr)
+            state=json.loads(self.state.read_text())
+            # a restart selects the card that worked, and the WAN intent is back (scenario A: it stayed down)
+            self.assertEqual((state['u30pro_card'],state['data_sim']),(0,0))
+            self.assertTrue(state['up'])
+            self.assertTrue(marker.exists())
+            status=json.loads(self.call(shell,'status').stdout)
+            self.assertEqual((status['ready'],status['incomplete']),(False,True))
+            # scenario B: switching back to the old card is allowed, routes it again although the selector already
+            # shows it, turns the radio on and clears the mark
+            (self.tmp/'commands').unlink(missing_ok=True)
+            r=self.call(shell,'apply','0')
+            self.assertEqual(r.returncode,0,r.stderr)
+            calls=(self.tmp/'commands').read_text()
+            self.assertIn('AT+SPACTCARD=0;+SFUN=2',calls);self.assertIn('AT+SPACTCARD=0;+SFUN=4',calls)
+            self.assertFalse(marker.exists())
+            status=json.loads(self.call(shell,'status').stdout)
+            self.assertEqual((status['ready'],status['incomplete']),(True,False))
+            self.assertEqual(json.loads(self.state.read_text())['u30pro_card'],0)
+
+    def test_a_complete_rollback_clears_the_mark(self):
+        marker=self.run/'mu300/u30pro-switch-incomplete'
+        for shell in self.each_shell():
+            self.state.write_text(json.dumps(self.initial));marker.unlink(missing_ok=True)
+            for name in ('chip_select','psim_select'):(self.hw/name).write_text('0\n')
+            (self.tmp/'failed-logical-once').unlink(missing_ok=True)
+            r=self.call(shell,'apply','3',FAIL_LOGICAL='1')
+            self.assertIn('sim_switch_failed_restored',r.stderr)
+            self.assertFalse(marker.exists())
+            state=json.loads(self.state.read_text())
+            self.assertEqual((state['u30pro_card'],state['up']),(0,True))
+            self.assertEqual((self.hw/'psim_select').read_text().strip(),'0')
+
     def test_factory_board6_boot_routes_chip3_and_never_raises_rf(self):
         for shell in self.each_shell():
             self.args.write_bytes(b'zteboot.zte_boardid=6\0')

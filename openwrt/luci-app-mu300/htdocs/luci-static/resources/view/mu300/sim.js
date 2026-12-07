@@ -9,9 +9,10 @@ var get=rpc.declare({object:'mu300dash',method:'data_sim_get',nobatch:true,expec
 var getPhysical=rpc.declare({object:'mu300dash',method:'physical_sim_get',nobatch:true,expect:{'':{}}});
 var start=rpc.declare({object:'mu300dash',method:'data_sim_set',params:['target'],nobatch:true,expect:{'':{}}});
 var status=rpc.declare({object:'mu300dash',method:'data_sim_status',params:['id'],nobatch:true,expect:{'':{}}});
-var errors={dual_sim_unavailable:'当前配置不支持双卡切换',invalid_sim:'SIM 卡槽无效',modem_busy:'另一项模组操作正在执行',sim_read_failed:'无法核验当前上网卡',sim_not_ready:'目标 SIM 尚未就绪',data_disconnect_failed:'旧数据连接未停止，已取消切换',sim_switch_failed_restored:'切换失败，已恢复原上网卡',sim_rollback_failed:'切换失败且恢复不完整，请检查 SIM 和信号',storage_failed:'设置保存失败'};
+var errors={dual_sim_unavailable:'当前配置不支持双卡切换',invalid_sim:'SIM 卡槽无效',modem_busy:'另一项模组操作正在执行',sim_read_failed:'无法核验当前上网卡',sim_not_ready:'目标 SIM 尚未就绪',data_disconnect_failed:'旧数据连接未停止，已取消切换',sim_switch_failed_restored:'切换失败，已恢复原上网卡',sim_rollback_failed:'切换失败，没能完全恢复原来的卡；可以重新选择上网卡再切换，或重启设备回到原来的卡',storage_failed:'设置保存失败'};
 errors['Enable the target SIM radio before switching']='请先开启目标 SIM 的射频，再切换上网卡';
 errors.dual_boot_required='双卡尚未共同初始化，请重启后检查状态';
+errors.physical_switch_incomplete='上次切换上网卡没有完成；可以重新选择上网卡（包括原来的卡）再切换';
 Object.assign(errors,{physical_board_unknown:'无法识别硬件卡槽版本，未更改选卡',physical_card_unsupported:'此功能不适用于当前机型',physical_card_unavailable:'此硬件版本没有所选 SIM',physical_mux_unavailable:'SIM 选择驱动尚未就绪，请更新内核并重启',physical_card_power_failed:'SIM 电源切换未完成',physical_mux_write_failed:'SIM 硬件选择失败'});
 Object.assign(errors,{v50_board_unknown:'无法识别 V50 硬件版本，未更改选卡',v50_card_unsupported:'此功能仅适用于 V50',v50_card_unavailable:'此硬件版本没有所选 SIM',v50_mux_unavailable:'SIM 选择驱动尚未就绪，请更新内核并重启',v50_card_power_failed:'SIM 电源切换未完成',v50_mux_write_failed:'SIM 硬件选择失败'});
 function message(s){return M.translate(errors[s]||s);}
@@ -77,8 +78,11 @@ return view.extend({
         function paintPhysical(r,initial) {
             physical=r;
             if(!physicalButton)return;
-            physicalButton.disabled=!r.ready||!!self.busy;
-            physicalSelect.disabled=!r.ready||!!self.busy;
+            // A switch that could not finish or roll back may be repaired by another one, back to the old card
+            // included (u30pro_openwrt#6); the card pair keeps waiting for a ready engine.
+            var open=r.ready||r.incomplete===true;
+            physicalButton.disabled=!open||!!self.busy;
+            physicalSelect.disabled=!open||!!self.busy;
             if(pairButton) {
                 pairButton.disabled=!r.ready||!!self.busy;
                 pairSelects.forEach(function(select,slot){
@@ -97,7 +101,10 @@ return view.extend({
             var layouts=r.model==='f50pro'?{0:'3内置卡',1:'2内置卡',2:'2内置卡',3:'2内置卡 + 2插拔卡',4:'2内置卡 + 2插拔卡',5:'2插拔卡'}:r.model==='u30pro'?{0:'3内置卡 + 1插拔卡',1:'3内置卡',2:'2内置卡',3:'2内置卡 + 1插拔卡',4:'3内置卡 + 1插拔卡',5:'1插拔卡',6:'2内置卡'}:{0:'3内置卡',1:'3内置卡 + 1插拔卡',2:'2内置卡 + 1插拔卡',3:'2内置卡'};
             physicalNote.textContent=M.translate(layouts[r.board_id]||'SIM')+' · '+M.translate('当前上网卡')+'：'+
                 (r.active_card==null?M.translate('未连接'):physicalName(r.active_card));
-            if(!r.ready)physicalNote.textContent+=' · '+message('physical_mux_unavailable');
+            // Only a selector driver that cannot be read asks for a new kernel; a dual radio not yet started asks for
+            // a restart, an unfinished switch for another one.
+            if(r.incomplete===true)physicalNote.textContent+=' · '+message('physical_switch_incomplete');
+            else if(!r.ready)physicalNote.textContent+=' · '+message(r.chip_select==null?'physical_mux_unavailable':'dual_boot_required');
         }
         if(physical.supported) {
             // Physical card IDs must never be sent to SPACTCARD or used as

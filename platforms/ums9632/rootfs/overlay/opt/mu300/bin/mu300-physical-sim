@@ -65,7 +65,9 @@ status)
         card_map "$board" "$actual" >/dev/null || actual=null
         [ ! -e "$R/mu300-dual-radio-ready" ] || ready=true
     fi
-    [ ! -e "$R/mu300/${model}-switch-incomplete" ] || ready=false
+    # A switch that could not finish or roll back: not ready, but another switch may repair it (u30pro_openwrt#6)
+    incomplete=false
+    [ ! -e "$R/mu300/${model}-switch-incomplete" ] || { ready=false; incomplete=true; }
     value=$(cfg "${model}_card")
     if card_map "$board" "$value" >/dev/null; then saved=$value; fi
     cards=$(cards "$board" | tr ' ' ',')
@@ -82,8 +84,8 @@ status)
             extra="$extra,\"saved_routes\":[$(cfg f50pro_route0 | grep -x '[0-4]' || echo null),$(cfg f50pro_route1 | grep -x '[0-4]' || echo null)]"
         fi
     fi
-    printf '{"ok":1,"supported":true,"ready":%s,"board_id":%s,"cards":[%s],"active_card":%s,"saved_card":%s,"chip_select":%s,"psim_select":%s,"model":"%s"%s}\n' \
-        "$ready" "$board" "$cards" "$actual" "$saved" "$chip" "$psim" "$model" "$extra"
+    printf '{"ok":1,"supported":true,"ready":%s,"incomplete":%s,"board_id":%s,"cards":[%s],"active_card":%s,"saved_card":%s,"chip_select":%s,"psim_select":%s,"model":"%s"%s}\n' \
+        "$ready" "$incomplete" "$board" "$cards" "$actual" "$saved" "$chip" "$psim" "$model" "$extra"
     exit 0;;
 validate) validate "${2:-}"; hw_ready || fail physical_mux_unavailable; exit 0;;
 boot)
@@ -271,7 +273,10 @@ esac
 
 [ "${1:-}" = apply ] || exit 2
 target=${2:-}; validate "$target"; hw_ready || fail physical_mux_unavailable
-[ -e "$R/mu300-dual-radio-ready" ] && [ ! -e "$R/mu300/${model}-switch-incomplete" ] || fail dual_boot_required
+[ -e "$R/mu300-dual-radio-ready" ] || fail dual_boot_required
+# An earlier switch that neither finished nor rolled back left its mark: allow another switch (back to the old card
+# included), which routes the target again even when the selector already shows it (u30pro_openwrt#6, scenario B).
+incomplete=0; [ ! -e "$R/mu300/${model}-switch-incomplete" ] || incomplete=1
 mapping=$(card_map "$board" "$target"); set -- $mapping
 stack=$1; attribute=$2; value=$3
 permission=0; "$BIN/mu300-radio-allowed" "$stack" || permission=$?
@@ -320,7 +325,7 @@ remember() {
 }
 # No physical change: let the existing transaction handle same-card no-op,
 # SIM2 opt-in, WAN intent and rollback. Do not add a gratuitous ifdown.
-if [ "$previous" = "$target" ]; then
+if [ "$previous" = "$target" ] && [ "$incomplete" = 0 ]; then
     logical "$stack" || exit 1
     remember || fail storage_failed
     exit 0
@@ -342,8 +347,8 @@ if ! wait_down; then
 fi
 mkdir -p "$R/mu300"; : > "$R/mu300/${model}-switch-incomplete"
 route() { "$BIN/mobile-data" radio-locked "$SELF" --route "$1"; }
-restore() {
-    route "$previous" && logical "$old_actual" || return 1
+# The saved choice from before the switch.
+restore_saved() {
     uci -q set "unisoc_modem.main.data_sim=$old_data" || return 1
     if [ -n "$old_pref" ]; then uci -q set "unisoc_modem.main.${model}_card=$old_pref" || return 1;
     else uci -q delete unisoc_modem.main.${model}_card || true; fi
@@ -353,9 +358,23 @@ restore() {
         if [ -n "$old_route1" ]; then uci -q set "unisoc_modem.main.${model}_route1=$old_route1" || return 1;
         else uci -q delete "unisoc_modem.main.${model}_route1" || true; fi
     fi
-    uci -q commit unisoc_modem || return 1
-    rm -f "$R/mu300/${model}-switch-incomplete"
-    [ "$autostart" = false ] || ifup "$wan"
+    uci -q commit unisoc_modem
+}
+# u30pro_openwrt#6: a rollback that failed half-way used to return before anything else, leaving the mark, the WAN
+# down and, when the new choice was already saved, a restart on the card that did not work. Now the saved choice is
+# the old one before the card is routed back (a restart selects the card that worked), the WAN intent comes back
+# whether the modem did or not (mobile-data connects once the card answers), and only a complete rollback clears the
+# mark; with the mark left, another switch may repair it.
+restore() {
+    local done=0
+    restore_saved || true
+    if route "$previous" && logical "$old_actual"; then
+        # the logical switch may write data_sim itself: the saved choice once more, then the rollback is complete
+        restore_saved && done=1
+    fi
+    [ "$done" = 0 ] || rm -f "$R/mu300/${model}-switch-incomplete"
+    [ "$autostart" = false ] || ifup "$wan" || logger -t "mu300-$model-sim" 'Rollback: netifd start failed'
+    [ "$done" = 1 ]
 }
 trap 'restore || echo sim_rollback_failed >&2; exit 143' INT TERM
 if route "$target" && logical "$stack" && remember; then
