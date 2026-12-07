@@ -207,4 +207,4 @@ U30 Pro 原生驱动、屏幕与硬件服务逐文件的来源和本地改动记
 
 ## 许可
 
-仓库根目录的代码使用 [MIT 许可](LICENSE)（Copyright © 2026 dikeckaan；Copyright © 2026 Snrat，MU300 Fusion）；内核补丁修改的是 GPL-2.0 的内核代码，按 GPL-2.0 发布。合并进来的各部分沿用原项目的许可，许可文件保留在对应目录中，例如 Theengs Decoder 为 GPL-3.0-or-later，U30 Pro 原生适配为 MIT（Copyright © 2026 33333s）。
+仓库根目录的代码使用 [MIT 许可](LICENSE)（Copyright © 2026 dikeckaan；Copyright © 2026 kanoqwq；Copyright © 2026 Snrat，MU300 Fusion）；内核补丁修改的是 GPL-2.0 的内核代码，按 GPL-2.0 发布。合并进来的各部分沿用原项目的许可，许可文件保留在对应目录中，例如安装器为 [MIT](installer/LICENSE)（Copyright © 2026 Enceka、dikeckaan、minikano／kanoqwq），Theengs Decoder 为 GPL-3.0-or-later，U30 Pro 原生适配为 MIT（Copyright © 2026 33333s）。
