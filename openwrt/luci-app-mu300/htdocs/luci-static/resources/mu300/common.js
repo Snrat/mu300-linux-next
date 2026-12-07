@@ -818,7 +818,7 @@ var DASH_I18N = {
 	'目标 SIM 尚未就绪': ['The target SIM is not ready', 'Hedef SIM hazır değil'],
 	'旧数据连接未停止，已取消切换': ['The old data connection did not stop; switch cancelled', 'Eski veri bağlantısı durmadı; geçiş iptal edildi'],
 	'切换失败，已恢复原上网卡': ['Switch failed; the original SIM was restored', 'Geçiş başarısız; önceki SIM geri yüklendi'],
-	'切换失败，没能完全恢复原来的卡；可以重新选择上网卡再切换，或重启设备回到原来的卡': ['Switch failed and the old card could not be fully restored; choose a card and switch again, or restart to return to the old card', 'Geçiş başarısız ve eski kart tam geri yüklenemedi; bir kart seçip yeniden geçin ya da eski karta dönmek için yeniden başlatın'],
+	'切换失败，没能完全恢复原来的卡；可以重新选择上网卡再切换': ['Switch failed and the old card could not be fully restored; choose a card and switch again', 'Geçiş başarısız ve eski kart tam geri yüklenemedi; bir kart seçip yeniden geçin'],
 	'上次切换上网卡没有完成；可以重新选择上网卡（包括原来的卡）再切换': ['The last card switch did not finish; choose a card (the old one included) and switch again', 'Son kart geçişi tamamlanmadı; bir kart seçin (eskisi dahil) ve yeniden geçin'],
 	'上网卡切换适配器': ['Data SIM switch adapter', 'Veri SIM geçiş bağdaştırıcısı'],
 	'分卡网卡映射': ['Per-SIM network device mapping', 'SIM başına ağ aygıtı eşlemesi'],
