@@ -76,4 +76,20 @@ out.after_invalid = page.status().source;
 out.reset = page.set_source('');
 out.default = DEFAULT_SOURCE;
 out.valid = [valid_source(DEFAULT_SOURCE), valid_source(null), valid_source(42)];
+
+// after a rollback another release runs: the last check (made for fusion-1.0.0) is not shown and cannot start an
+// update, until a new check (G5 observation 14); a check without "installed" counts for no release
+write_status({ stage: 'idle', result: '' });
+fs.writefile(root + '/etc/mu300/release.json', sprintf('%J', { profile: 'mu300',
+	image_version: 'mu300-fusion-0.9.0-r20261101.000000-gaaaaaaaa-sbbbbbbbb',
+	private_version: 'fusion-0.9.0-r20261101.000000-gaaaaaaaa-sbbbbbbbb' }));
+let before = length(started);
+out.rolled_back = { status: page.status(), upgrade: page.upgrade() };
+let check = json(fs.readfile(state + '/index/check.json'));
+delete check.installed;
+fs.writefile(state + '/index/check.json', sprintf('%J', check));
+fs.writefile(root + '/etc/mu300/release.json', sprintf('%J', { profile: 'mu300',
+	image_version: 'mu300-fusion-1.0.0-r20261201.153726-g97a7d641-sd28a11b7',
+	private_version: 'fusion-1.0.0-r20261201.153726-g97a7d641-sd28a11b7' }));
+out.no_installed = { status: page.status(), upgrade: page.upgrade(), started: length(started) - before };
 print(sprintf('%J\n', out));
