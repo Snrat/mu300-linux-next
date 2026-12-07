@@ -534,3 +534,16 @@ OpenWrt 分区 mmcblk0p76 的文件系统建于 12-02 18:26（R2 安装），最
 经无线 ADB 的检查（Windows、Linux）、保留数据重装、卸载和在线缩容的全新安装。第一次上机的问题 1、3、4、5 都已修好；#511 的驱动修复、
 #496、#491/#494、#501 和 I1 验收通过；X1-507 只有离线验证。新发现两个确认的缺陷（6：升级记录多列两个包；12：图形界面日志显示控制字符），
 都不影响设备运行；另有设计限制 7（从旧版本网页升级仍丢自加软件源，写进发布说明）和观察 8–11。V50、U30 Pro、F50 Pro 和 macOS 仍只有离线验证。
+
+## rc2 的修复（2026-12-07）
+
+维护者 2026-12-07 决定“修好出 rc2”，并要求扩展卸载后不留多余文件（观察 10 改为缺陷）：
+
+| 问题 | 修复 | 测试 |
+|---|---|---|
+| 6 升级记录多列两个包 | `build-rootfs.sh` 删除整盘刷机的 `luci-app-attendedsysupgrade`、`attendedsysupgrade-common`、`owut` 挪到最后一次 `apk add` 之后、升级计划之前，记录只写镜像留下的包（9157cb43） | `test_package_upgrades` 检查顺序且只删一次 |
+| 10 OpenClash 卸载后在 `/tmp` 留副本 | `mu300-ext` 换装和 `remove` 在 `apk del` 前记下 `/tmp` 顶层已有的条目，之后删掉新出现的文件、目录和链接（隐藏条目、管道、套接字不动），删了什么写进输出和系统日志；不针对某个扩展。OpenClash 的 pre-deinstall 把配置、`/etc/openclash`、界面和 PAC 复制到 `/tmp`，post-deinstall 不删：占约 75 MB 内存到重启，重启前再装回会恢复已删除的设置（80584c1d） | fake apk 加卸载脚本钩子；`test_mu300_ext.Switch` 新用例：换装和卸载删掉脚本留下的副本，原有的、隐藏的和管道留下 |
+| 12 图形界面日志显示控制字符 | `gui.TerminalText`：退格左移、回车回到行首后覆盖，制表符到 8 的倍数，转义序列和其他控制字符去掉，行尾空格去掉；`Model.log` 统一经过它（19765148） | `TestTerminalText`（mke2fs 实际输出等 14 例）、`TestLogShowsWhatATerminalShows` |
+
+Windows 上引擎全部包 go vet、go test 通过；构建机上 `test_mu300_ext`、`test_package_upgrades`、`test_fusion_extensions`、
+`test_update_kept_conffiles`、`test_stock_upgrade_disabled` 共 75 个通过（9 个跳过：需要真实扩展包和镜像的几组）。
