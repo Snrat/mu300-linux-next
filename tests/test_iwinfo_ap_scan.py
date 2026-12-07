@@ -124,6 +124,10 @@ class Patch(unittest.TestCase):
                          new.replace('4b14c2df', 'ffffffff')):
                 makefile.write_text(text, newline='\n')
                 self.assertNotEqual(run().returncode, 0, text)
+        # the output keeps one library (iwinfo-ap-scan-state.py refuses any other): the one an earlier source
+        # version built is removed before the new one is copied there
+        copy = script.index('cp "$apk" /out/')
+        self.assertLess(script.index('rm -f /out/libiwinfo20230701-*.apk'), copy)
 
     def test_dispatch_is_explicit_and_idempotent(self):
         original = '''static int nl80211_get_scanlist(const char *ifname, char *buf, int *len)

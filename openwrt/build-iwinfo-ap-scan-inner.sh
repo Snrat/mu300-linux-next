@@ -33,6 +33,8 @@ done
 make -j"$JOBS" "$P/compile" V=s
 apk=$(find bin -type f -name 'libiwinfo20230701-2026.11.28~c67b30a5-r1001.apk')
 [ -n "$apk" ] && [ "$(printf '%s\n' "$apk" | wc -l)" = 1 ]
+# /out holds this step's one library: the one an earlier source version left there is replaced, not kept beside it
+rm -f /out/libiwinfo20230701-*.apk
 cp "$apk" /out/
 (cd /out && sha256sum libiwinfo20230701-2026.11.28~c67b30a5-r1001.apk > SHA256SUMS)
 printf '%s\n' "$BUILD_ID" > /out/build-id
