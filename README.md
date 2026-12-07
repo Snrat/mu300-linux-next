@@ -4,9 +4,8 @@
 
 Fusion 把三个原本分开维护的项目合到一起：dikeckaan 的 MU300 原项目、kanoqwq 的 MU300 维护版和 U30 Pro 移植。它们共用一套构建入口和一个通用安装包，安装时按机型自动选用对应的载荷。
 
-> **当前状态：`fusion-1.1.0`（R2），见 [Releases](https://github.com/Snrat/mu300-linux-next/releases)。**
-> U30 Air 已通过实机验收：保留 Android 数据的全新安装和卸载、重装、Android 与 OpenWrt 互相切换（R1）；从 1.0.0 经电脑升级、在设备网页在线升级和回退、扩展包的安装和更新（R2）。U30 Pro、F50 Pro、V50 只做过离线验证，没有在实机上安装过，请不要用在需要稳定工作的设备上。
-> 代码正在按[重构路线图](#路线图)整理，详细进度见 [docs/FUSION-HANDOFF.zh-CN.md](docs/FUSION-HANDOFF.zh-CN.md)。
+> **当前版本：`fusion-1.2.0-beta`，第一个对外发布的版本，见 [Releases](https://github.com/Snrat/mu300-linux-next/releases)。**
+> U30 Air 已通过实机验收：全新安装、重装、卸载、Android 与 OpenWrt 互相切换，电脑端和设备网页的升级、回退和上传系统包，以及功能拓展包的安装、换装和卸载。F50、V50、M3、U30 Pro、M3 Pro、F50 Pro 只做过离线验证，没有在实机上安装过，请不要用在需要稳定工作的设备上。
 
 ## 目录
 
@@ -18,7 +17,6 @@ Fusion 把三个原本分开维护的项目合到一起：dikeckaan 的 MU300 �
 - [从源码构建](#从源码构建)
 - [项目结构](#项目结构)
 - [代码来源](#代码来源)
-- [路线图](#路线图)
 - [文档](#文档)
 - [贡献者](#贡献者)
 - [许可](#许可)
@@ -27,9 +25,9 @@ Fusion 把三个原本分开维护的项目合到一起：dikeckaan 的 MU300 �
 
 | 处理器 | 机型 | Android 型号 | 安装载荷 | 实机验证 |
 |---|---|---|---|---|
-| UMS9620（紫光展锐 T760） | ZTE F50 | MU300 | `mu300` | 来源项目在旧内核上验证较完整；Fusion 尚未验证 |
-| | ZTE U30 Air | MU5352 | `mu300` | 来源项目在 5.4、6.18、7.2 上验证过；Fusion 验收进行中 |
-| | ZTE M3（U30 Air 的变体，无 NFC） | MU5352 | `mu300` | Fusion 验收进行中 |
+| UMS9620（紫光展锐 T760） | ZTE F50 | MU300 | `mu300` | 来源项目在旧内核上验证较完整；Fusion 只做过离线验证 |
+| | ZTE U30 Air | MU5352 | `mu300` | Fusion 已实机验收 |
+| | ZTE M3（U30 Air 的变体，无 NFC） | MU5352 | `mu300` | 按 U30 Air 安装；Fusion 只做过离线验证 |
 | | ZTE V50 | MU3351 | `mu300` | 部分验证 |
 | UMS9632 | ZTE U30 Pro | MU5358 / MU5358D | `u30pro` | 多数改动只做过离线验证 |
 | | ZTE M3 Pro（U30 Pro 的变体，没有屏幕） | MU5358E | `u30pro` | 未验证。安装时标记为 M3Pro；不启动屏幕程序，按键按 U30 Pro 的键码处理 |
@@ -44,7 +42,7 @@ Fusion 把三个原本分开维护的项目合到一起：dikeckaan 的 MU300 �
 - **Wi‑Fi 热点**（2.4 GHz / 5 GHz）和 **USB 网络**：插到电脑上会显示为一块网卡。
 - **SSH 和串口控制台**：管理地址默认 `192.168.77.1`。
 - **短信、蓝牙**，以及电池、充电、指示灯、按键、NFC 等硬件功能（视机型而定）。
-- **VPN 和代理的内核支持**：两套内核都内置了 WireGuard、TUN、nft TPROXY 和 nft socket。默认镜像不附带 VPN 或代理应用（见 `openwrt/no-vpn-payload.py`）。PassWall2（Xray 和 sing-box 内核）和 OpenClash（mihomo 内核）不在通用安装包里，作为签名扩展包在本仓库 Release `extensions` 单独发布，在设备网页“系统 → 扩展包”安装和更新，两者只能选一个。
+- **功能拓展包**：两套内核都内置了 WireGuard、TUN、nft TPROXY 和 nft socket，默认镜像不附带额外的网络应用（见 `openwrt/no-vpn-payload.py`）。需要的话可以装签名的功能拓展包：安装器安装时导入，或在设备网页“系统 → 扩展包”在线安装、上传安装；同一组的扩展一次只装一个。
 - **Android 不受影响**：Linux 装在独立分区或 TF 卡上，启动失败时引导程序会自动回到 Android。
 - **U30 Pro 机身屏幕**：状态与网络信息、触摸操作、电源菜单、壁纸、电池历史和 NFC 开关。
 
@@ -54,6 +52,7 @@ Fusion 把三个原本分开维护的项目合到一起：dikeckaan 的 MU300 �
 - **没有屏幕输出**：通过 USB‑C 输出 HDMI 不可用，这是一台通过 SSH 或网页管理的无头设备。
 - **安装会写入启动分区和 misc 分区**。严重出错时，可能需要用 SPD/BROM 工具救砖。
 - **32 GB 版本没有空闲空间**：安装器会提出缩小 userdata 来腾出空间，这会改写分区表，并可能清空 Android 数据，执行前会明确询问。走这条路之前，请先做完整备份。
+- **只支持 OpenWrt**：不再提供 Ubuntu 和双系统；切换 Android 与 OpenWrt 用不依赖 Magisk 的 root 命令。
 - 本项目与中兴、紫光展锐都没有关系，使用风险自负。
 
 ## 安装
@@ -65,7 +64,7 @@ Fusion 把三个原本分开维护的项目合到一起：dikeckaan 的 MU300 �
 
 ### 步骤
 
-1. 下载这台电脑对应的安装包和同名的 `.sha256` 文件，先核对校验值：`MU300-fusion-<版本>-windows-x64.zip`、`-macos-arm64.zip` 或 `-linux-x64.zip`。同一发布里的 `-device-update.zip` 是给设备在线升级用的，没有电脑端程序；`fusion-extensions-bundle.zip` 是扩展合集，安装时可以一起导入。
+1. 下载这台电脑对应的安装包和同名的 `.sha256` 文件，先核对校验值：`MU300-fusion-<版本>-windows-x64.zip`、`-macos-arm64.zip` 或 `-linux-x64.zip`。同一发布里的 `-device-update.zip` 是系统包，给设备在线升级或在设备网页上传升级用，没有电脑端程序；`fusion-extensions-bundle.zip` 是功能拓展包，安装时可以一起导入。
 2. 完整解压，用 USB 连接设备（也可以用无线 ADB）。
 3. 打开这台电脑对应的安装器：
    - Windows：双击 `Fusion-Installer.exe`（图形界面），命令行用 `fusion-install.exe`；
@@ -152,26 +151,10 @@ U30 Pro 原生驱动、屏幕与硬件服务逐文件的来源和本地改动记
 
 三个主要来源的 Git 历史在提交 `d344fe53` 合并，原作者和原始提交都保留在历史中。
 
-## 路线图
-
-| 阶段 | 内容 | 状态 |
-|---|---|---|
-| R0 | 用未重构的代码做基线：完整构建、离线测试、U30 Air 实机验收 | 已完成 |
-| A | 安装器并入主仓库，不再使用子模块 | 已完成 |
-| B | 合并两棵平台树，消除重复代码 | 已完成 |
-| C | 统一构建入口，并固定构建环境 | 已完成 |
-| D | 组件化安装包：共享的根文件系统只放一份，按机型选择组件；安装包签名 | 已完成 |
-| E | 第一个完整发行版 R1，作为 OTA 的起点 | 已完成 |
-| F | 全量更新：签名的版本索引，设备网页在线升级和回退，便携入口从电脑升级；OpenWrt 扩展包。R2 `fusion-1.1.0` | 已完成 |
-| G | 用 Rust 重写安装器：单一引擎，跨平台原生 | 设计中 |
-
-已经确定的范围：只支持 OpenWrt，不再支持 Ubuntu 和双系统；Magisk 的 TF 部署和切换模块已经退役，改用不依赖 Magisk 的 root 切换命令。
-
 ## 文档
 
-- [交接与当前状态](docs/FUSION-HANDOFF.zh-CN.md)、[交付与验收](docs/FUSION-DELIVERY.zh-CN.md)、[源码布局](docs/FUSION-INTEGRATED.zh-CN.md)
-- 重构：[差异归类](docs/REFACTOR-RECONCILE.zh-CN.md)、[需人工判断文件的合并方案](docs/REFACTOR-F-DECISIONS.zh-CN.md)
-- 安装器：[重构设计](docs/INSTALLER-REFACTOR.zh-CN.md)、[五条安装路径的功能测绘](docs/INSTALLER-FEATURE-MAP.zh-CN.md)
+- [交付与验收](docs/FUSION-DELIVERY.zh-CN.md)、[源码布局](docs/FUSION-INTEGRATED.zh-CN.md)、[签名与发布](docs/FUSION-SIGNING.zh-CN.md)、[功能拓展包](docs/EXTENSIONS.zh-CN.md)
+- 安装器：[接口约定](docs/INSTALLER-CONTRACT.zh-CN.md)、[五条安装路径的功能测绘](docs/INSTALLER-FEATURE-MAP.zh-CN.md)
 - UMS9632 平台：[U30 Pro 移植与验证](platforms/ums9632/docs/U30PRO-PORT.zh-CN.md)、[F50 Pro 适配](platforms/ums9632/docs/F50PRO-PORTING.zh-CN.md)、[安装器接入](platforms/ums9632/docs/U30PRO-INSTALLER-20261102.zh-CN.md)、[双卡与硬件版本](platforms/ums9632/docs/U30PRO-SIM-TOPOLOGY-20261103.zh-CN.md)、[电池历史](platforms/ums9632/docs/U30PRO-BATTERY-HISTORY.zh-CN.md)、[本地构建](platforms/ums9632/docs/UMS9632-BUILD.zh-CN.md)
 - 审查：[PR 集成结果](docs/FUSION-PR-STATUS.md)、[未合入 PR 复审](docs/FUSION-PR-REVIEW.zh-CN.md)、[上游 Issue 分诊](docs/UPSTREAM-ISSUES.zh-CN.md)
 
