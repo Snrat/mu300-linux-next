@@ -1,4 +1,6 @@
-MU300 Fusion 1.2.0
+MU300 Fusion 1.2.0 Beta
+
+这是 1.2.0 的测试版（fusion-1.2.0-beta），在 GitHub 上标为预发布：设备网页默认查找的“最新版本”仍是 1.1.0，在线更新不会自动给出这一版。需要时用电脑端安装器升级，或在 1.2.0 Beta 及以后的设备网页上传系统包。之后的正式版 fusion-1.2.0 可以直接覆盖升级本版。
 
 电脑端安装器
 
@@ -71,4 +73,4 @@ MU300 Fusion 1.2.0
 
 暂不更新（原因见 openwrt/package-upgrades.json）：libucode20230711, ucode, ucode-mod-digest, ucode-mod-fs, ucode-mod-html, ucode-mod-log, ucode-mod-math, ucode-mod-nl80211, ucode-mod-rtnl, ucode-mod-socket, ucode-mod-ubus, ucode-mod-uci, ucode-mod-uclient, ucode-mod-uloop.
 
-U30 Air 已实机验证：电脑端图形界面和命令行经 SSH 升级、回退，设备网页在线升级，扩展在线和离线换装，Windows 和 Linux 版经无线 ADB 检查，重装、卸载和在线缩小 Android 数据分区的全新安装，以及热点 IPv6（#511）。V50、F50、M3、U30 Pro、M3 Pro、F50 Pro 和 macOS 版只有离线验证；从其他安装迁移和短信 emoji（#507）也只有离线验证。
+本版与 U30 Air 上验证过的候选版 rc3 只差电脑端安装器的两处修正（计划页输入 yes 或 ERASE 时关闭输入法；Windows 上合成镜像缓存时改名被拒的短暂重试），以及版本号。U30 Air 已实机验证：电脑端图形界面和命令行经 SSH 升级、回退，设备网页在线升级，扩展在线和离线换装，Windows 和 Linux 版经无线 ADB 检查，重装、卸载和在线缩小 Android 数据分区的全新安装，以及热点 IPv6（#511）。rc3 上另验证了设备网页上传系统包并升级、更新页的中文消息和无线页的 DFS 中文；扩展包的新构建、网页回退和这两处安装器修正还没有实机验证（扩展包在 rc3 和 1.1.0 的镜像上做了真实 apk 模拟）。V50、F50、M3、U30 Pro、M3 Pro、F50 Pro 和 macOS 版只有离线验证；从其他安装迁移和短信 emoji（#507）也只有离线验证。

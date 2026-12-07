@@ -249,6 +249,13 @@ class ReleaseIndex(unittest.TestCase):
                           'MU300-fusion-1.1.0-macos-arm64.zip', 'MU300-fusion-1.1.0-macos-arm64.zip.sha256',
                           'MU300-fusion-1.1.0-linux-x64.zip', 'MU300-fusion-1.1.0-linux-x64.zip.sha256',
                           'fusion-extensions-bundle.zip', 'alpha-1.0-1.fusion-ext.zip', 'beta-2.0-3.fusion-ext.zip'])
+        # a pre-release (fusion-1.1.0-beta) is marked so and does not become releases/latest, where devices look
+        index = INDEX['parse'](index_file.read_bytes())
+        beta = RELEASE['release_command'](self.out, dict(index, version='fusion-1.1.0-beta'), 'owner/repo')
+        self.assertEqual(beta[:10], ['gh', 'release', 'create', 'fusion-1.1.0-beta', '--repo', 'owner/repo',
+                                     '--verify-tag', '--prerelease', '--latest=false', '--title'])
+        self.assertEqual(beta[10], 'MU300 Fusion 1.1.0-beta')
+        self.assertNotIn('--latest', beta)
 
 
 class IndexFormat(unittest.TestCase):

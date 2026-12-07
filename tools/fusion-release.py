@@ -197,8 +197,12 @@ def release_command(directory, index, repo):
     files.append(directory / EXTENSIONS['BUNDLE_FILE'])
     files += packages_in(directory)  # check(): the packages of that bundle, no others
     notes = index['notes']['zh'] + '\n\n---\n\n' + index['notes']['en'] + '\n'
-    return (['gh', 'release', 'create', index['version'], '--repo', repo, '--verify-tag', '--latest',
-             '--title', 'MU300 Fusion ' + index['version'].removeprefix('fusion-'), '--notes', notes]
+    # A pre-release (fusion-1.2.0-beta) is marked so and never becomes the latest release: releases/latest, where
+    # devices look for updates by default, stays on the last full release.
+    prerelease = INDEX['version_key'](index['version'])[1] == 0
+    return (['gh', 'release', 'create', index['version'], '--repo', repo, '--verify-tag']
+            + (['--prerelease', '--latest=false'] if prerelease else ['--latest'])
+            + ['--title', 'MU300 Fusion ' + index['version'].removeprefix('fusion-'), '--notes', notes]
             + [str(path) for path in files])
 
 
