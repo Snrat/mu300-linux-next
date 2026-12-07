@@ -3,16 +3,22 @@ MU300 Fusion 1.2.0
 Desktop installer
 
 - The desktop installer is now a native program; the computer no longer needs Python. There is one package per system: Windows x64, macOS (Apple silicon) and Linux x64, each with the graphical Fusion-Installer, the command-line fusion-install and a pinned ADB.
-- The graphical installer is divided by function: install, uninstall, other methods (TF card, own partition, reinstall, temporary boot), update, roll back, resume and records. It names the models (U30 Air, V50, U30 Pro, F50 Pro).
+- The graphical installer is divided by function: install, uninstall, other methods (TF card, own partition, reinstall, temporary boot), update, roll back, resume and records. It names the models (F50, V50, U30 Air, M3, U30 Pro, M3 Pro, F50 Pro).
 - Fields that take only ASCII (passwords, addresses, confirmation words, partition size, hotspot password, APN) switch the input method off on Windows; full-width letters and digits become half-width.
 - The device's host key is checked by its ed25519 key first, and the command the instructions give matches the key shown.
-- An uninstallation recognizes systems other installers put on the device, and back in Android removes the Magisk modules and installer files they left.
+- Moving to Fusion from an earlier Fusion, upstream mu300-linux or another third-party port: the installer recognizes the installation on the device, proves the space belongs to the old system, removes it and then installs Fusion as new; old settings are not carried over. A container that also holds another system such as Ubuntu asks for ERASE, a third-party port also for MIGRATE; unclear cases (a changed boot chain, a region on 4K-sector storage, no container found) are refused with the reason.
+- Removal also handles systems on a TF card and in an image on Android's data partition; back in Android it clears the Magisk modules and installer files earlier installers left.
 - A device update package without desktop programs (-device-update.zip) is what the device's web update downloads.
 
 Extension packages
 
+- Four proxy extensions: PassWall2 26.11.23-4, OpenClash 0.48.002-2, Nikki 1.26.2-2 and HomeProxy 26.275.28698-2, one mutually exclusive group, one installed at a time. All are rebuilt against the 1.2.0 images and today's official feeds; the LuCI libraries they bring are 26.339 like the image's, and the Software page no longer lists them as upgradable. The release offers each package on its own and the bundle of all four.
 - Extension bundle: one file with the signed extension catalog and every package it lists. The desktop installer can import a bundle when it installs or reinstalls and offers its extensions to tick (none by default); the new system installs them at its first boot. The device's page System → Extensions can also upload a bundle and install from it offline.
 - Another extension of the same mutually exclusive group can replace the installed one: after confirmation the old one is removed and its configuration deleted (no backup), then the new one is installed; a failure puts the old one and its configuration back. The configuration includes files the packages' conffiles lists declare and the packages make themselves (such as PassWall2's /etc/config/passwall2), and the copies their removal scripts leave in /tmp (such as OpenClash's /tmp/openclash). A plain removal clears /tmp the same way.
+
+Models
+
+- New: the M3 Pro (MU5358E), installed as a U30 Pro without a screen with the U30 Pro's system; hostname and default hotspot name M3Pro. The screen program and the charging screen do not start and calls are not shown on a screen. Holding power shuts down; the Home key's hold and double press and the power double press can be set on the Buttons page and do nothing by default.
 
 System
 
@@ -22,9 +28,13 @@ System
 - Aurora theme 1.4.3.
 - Hotspot fix (#511): clients that never made an IPv4 DHCP exchange (static IPv4, IPv6 only) now receive unicast IPv6; neighbour discovery and ping6 work.
 - Emoji in SMS and USSD text are no longer garbled (#507).
+- The U30 Pro, M3 Pro and F50 Pro images no longer carry Attended Sysupgrade and owut either, like the other models: they upgrade by whole-disk images and would bypass Fusion's update and rollback.
+- The wireless page's "Exclude DFS channels" option for automatic 5 GHz channels and its description are translated into Chinese.
 
 System updates
 
+- The device's page System → System update can upload a release package and update offline: the upload is checked first (signed, for this model, newer than the installed system) and refused and deleted otherwise; a checked package installs after two confirmations, and the uploaded file is deleted afterwards.
+- The update and extension pages show their finished and failed messages in Chinese on a Chinese page. After an update or rollback and its reboot the page says it is installed and rebooted with the running version, instead of still asking for the reboot.
 - An update keeps the package feeds the user added with the keys they use, edited package configuration files and the files /etc/sysupgrade.conf lists, by the rules of OpenWrt's own sysupgrade.
 - Note: the device's web update runs the updater of the system that is running. Updating from 1.1.0 to 1.2.0 on the web page still loses added feeds, their keys and edited package configuration files by 1.1.0's rules; add them again afterwards, or update with the desktop installer, which keeps them. Web updates from 1.2.0 on are not affected.
 
@@ -61,4 +71,4 @@ The packages of the images are updated to the reviewed versions of the OpenWrt 2
 
 Held back (reasons in openwrt/package-upgrades.json): libucode20230711, ucode, ucode-mod-digest, ucode-mod-fs, ucode-mod-html, ucode-mod-log, ucode-mod-math, ucode-mod-nl80211, ucode-mod-rtnl, ucode-mod-socket, ucode-mod-ubus, ucode-mod-uci, ucode-mod-uclient, ucode-mod-uloop.
 
-<!-- verification: filled in after the rc2 hardware check -->
+Checked on a U30 Air: update and rollback over SSH from the graphical and command-line installers, the device's web update, switching extensions from the online catalog and an uploaded bundle, the Windows and Linux installers over wireless ADB, reinstallation, removal, a new installation that shrinks Android's data partition online, and IPv6 on the hotspot (#511). V50, F50, M3, U30 Pro, M3 Pro, F50 Pro and the macOS installer are checked offline only, as are moving from other installations and emoji in SMS (#507).
