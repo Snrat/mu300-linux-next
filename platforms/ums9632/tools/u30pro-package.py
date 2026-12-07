@@ -625,6 +625,7 @@ def finish():
         '-v',str(theme)+':/theme.apk:ro','--entrypoint','/usr/bin/apk',
         ROOT_IMAGE,'--root','/target','--no-network','add','--allow-untrusted',
         '--scripts=no','--commit-hooks=no','/theme.apk'],check=True)
+    stage_theme_patch(ROOT)
     target('ucode /target/usr/libexec/unisoc-modem/limit-wifi-widths /target')
     patched=STAGE/'shared-patches.json'
     applied=json.loads(patched.read_text()) if patched.is_file() else {}
@@ -642,6 +643,25 @@ def finish():
     if bad: raise ValueError('Unexpected bundled VPN engine')
     (STAGE/'state.json').write_text(json.dumps({'base':BASE_SHA,'step':'root-ready'}))
     print(MODEL['label']+' root ready; shared modem/USB, screen='+str(MODEL['screen'])+', battery='+str(MODEL['battery']))
+
+
+THEME_PATCH = REPO/'openwrt/patches/aurora-login-cbi.patch'
+THEME_HEADER = 'usr/share/ucode/luci/template/themes/aurora/header.ut'
+THEME_MARK = "Fusion: LuCI's header creates"
+
+
+def stage_theme_patch(root):
+    """Aurora 1.4.3 leaves cbi.js out of its login page, where luci.js (LuCI 26.339) needs String.prototype.format
+    (G5 observation 15): the shared patch of openwrt/build-rootfs.sh, applied once (a prepared root may be staged
+    again over an installed theme) and checked."""
+    header = Path(root)/THEME_HEADER
+    if THEME_MARK not in header.read_text(encoding='utf-8'):
+        argv = ['patch','--batch','--fuzz=0','-d',str(root),'-p1','-i',str(THEME_PATCH)]
+        subprocess.run(argv+['--dry-run'],check=True,capture_output=True,text=True)
+        subprocess.run(argv,check=True,capture_output=True,text=True)
+    text = header.read_text(encoding='utf-8')
+    if THEME_MARK not in text or text.count('cbi.js?v=') != 1:
+        raise ValueError('Aurora login patch missing or applied twice: '+THEME_HEADER)
 
 
 def canonical_boot():
