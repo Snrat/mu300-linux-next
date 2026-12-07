@@ -889,7 +889,7 @@ func (m *Model) event(kind string, data any) {
 }
 
 func (m *Model) log(line string) {
-	m.Log = append(m.Log, m.now().Format("15:04:05")+"  "+line)
+	m.Log = append(m.Log, m.now().Format("15:04:05")+"  "+TerminalText(line))
 	if len(m.Log) > 500 {
 		m.Log = m.Log[len(m.Log)-500:]
 	}
