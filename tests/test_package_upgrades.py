@@ -91,6 +91,28 @@ class Upgrades(unittest.TestCase):
         with self.assertRaisesRegex(pu.Stop, 'apk did not finish'):
             pu.check_plan(self.root, LOCK, 'ERROR: unable to select packages:\n  foo (no such package)\n')
 
+    def test_siblings_of_a_local_build_follow_the_source_it_was_rebuilt_from(self):
+        # the MU300 libiwinfo (AP scan patch) rebuilt from iwinfo 2026.11.28: the feed's iwinfo of that source may follow
+        self.write(dict(DB, libiwinfo20230701=('2026.11.28~x-r1001', DB['libiwinfo20230701'][1])))
+        sibling = plan(('Upgrading', 'iwinfo', '2026.05.26~6-r1 -> 2026.11.28~x-r1'))
+        self.assertEqual(pu.check_plan(self.root, SIBLING_LOCK, sibling), {'iwinfo': ('2026.05.26~6-r1', '2026.11.28~x-r1')})
+        # another source than the local build's still stops
+        other = plan(('Upgrading', 'iwinfo', '2026.05.26~6-r1 -> 2026.12.01~y-r1'))
+        with self.assertRaisesRegex(pu.Stop, 'same source as the local libiwinfo20230701'):
+            pu.check_plan(self.root, dict(LOCK, upgrades=dict(LOCK['upgrades'], iwinfo='2026.12.01~y-r1')), other)
+
+    def test_record_compares_only_the_source_of_a_pinned_local_build(self):
+        lock = dict(LOCK, upgrades=dict(LOCK['upgrades'], libiwinfo20230701='2026.11.28~x-r1'))
+        # the local build is installed before the upgrade step: same in the database before and after
+        before = db_text(dict(DB, libiwinfo20230701=('2026.11.28~x-r1001', DB['libiwinfo20230701'][1])))
+        self.upgraded(**{'ca-bundle': '20260816-r2', 'luci-base': '26.339.1~abc', 'libiwinfo20230701': '2026.11.28~x-r1001'})
+        pu.record(self.root, lock, GOOD, before, 'f' * 64)
+        # a local build of another source than the list names stops
+        older = db_text(DB)
+        self.upgraded(**{'ca-bundle': '20260816-r2', 'luci-base': '26.339.1~abc'})
+        with self.assertRaisesRegex(pu.Stop, 'libiwinfo20230701: the image has 2026.05.26~6-r1001'):
+            pu.record(self.root, lock, GOOD, older, 'f' * 64)
+
     def test_another_distribution_stops(self):
         (self.root / 'etc/openwrt_release').write_text("DISTRIB_ID='ImmortalWrt'\nDISTRIB_RELEASE='25.12.2'\n")
         with self.assertRaisesRegex(pu.Stop, 'for OpenWrt 25.12.6, this root is ImmortalWrt 25.12.2'):

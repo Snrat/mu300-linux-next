@@ -364,18 +364,23 @@ restore_saved() {
 # down and, when the new choice was already saved, a restart on the card that did not work. Now the saved choice is
 # the old one before the card is routed back (a restart selects the card that worked), the WAN intent comes back
 # whether the modem did or not (mobile-data connects once the card answers), and only a complete rollback clears the
-# mark; with the mark left, another switch may repair it.
+# mark; with the mark left, another switch may repair it. The WAN comes back once the old card is routed again: not
+# onto a card left unpowered or off the radio, where mobile-data would only wait (the report's stuck "mobile-data up").
 restore() {
-    local done=0
+    local done=0 routed=0
     restore_saved || true
-    if route "$previous" && logical "$old_actual"; then
+    if route "$previous"; then
+        routed=1
         # the logical switch may write data_sim itself: the saved choice once more, then the rollback is complete
-        restore_saved && done=1
+        if logical "$old_actual" && restore_saved; then done=1; fi
     fi
     [ "$done" = 0 ] || rm -f "$R/mu300/${model}-switch-incomplete"
-    [ "$autostart" = false ] || ifup "$wan" || logger -t "mu300-$model-sim" 'Rollback: netifd start failed'
+    [ "$autostart" = false ] || [ "$routed" = 0 ] || ifup "$wan" || logger -t "mu300-$model-sim" 'Rollback: netifd start failed'
     [ "$done" = 1 ]
 }
+# A repair switch powers the target card and turns its radio on again, even when the selector already shows it and
+# no route of the failed switch is still pending.
+[ "$incomplete" = 0 ] || : > "$R/mu300/${model}-route-pending-$stack"
 trap 'restore || echo sim_rollback_failed >&2; exit 143' INT TERM
 if route "$target" && logical "$stack" && remember; then
     rm -f "$R/mu300/${model}-switch-incomplete"

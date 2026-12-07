@@ -206,9 +206,10 @@ class U30ProCards(fixtures.PhysicalCardsFixture):
             r=self.call(shell,'apply','3',FAIL_RF_SLOT='0')
             self.assertNotEqual(r.returncode,0);self.assertIn('sim_rollback_failed',r.stderr)
             state=json.loads(self.state.read_text())
-            # a restart selects the card that worked, and the WAN intent is back (scenario A: it stayed down)
+            # a restart selects the card that worked; the WAN waits for a card that is routed again, not started onto
+            # one left off the radio (the report's stuck mobile-data up)
             self.assertEqual((state['u30pro_card'],state['data_sim']),(0,0))
-            self.assertTrue(state['up'])
+            self.assertFalse(state['up'])
             self.assertTrue(marker.exists())
             status=json.loads(self.call(shell,'status').stdout)
             self.assertEqual((status['ready'],status['incomplete']),(False,True))
@@ -222,7 +223,25 @@ class U30ProCards(fixtures.PhysicalCardsFixture):
             self.assertFalse(marker.exists())
             status=json.loads(self.call(shell,'status').stdout)
             self.assertEqual((status['ready'],status['incomplete']),(True,False))
-            self.assertEqual(json.loads(self.state.read_text())['u30pro_card'],0)
+            state=json.loads(self.state.read_text())
+            self.assertEqual((state['u30pro_card'],state['up']),(0,True))
+
+    def test_a_repair_switch_powers_the_card_even_without_a_pending_route(self):
+        # the mark of an earlier switch, no route left pending, the radio of the shown card off
+        marker=self.run/'mu300/u30pro-switch-incomplete'
+        for shell in self.each_shell():
+            state=dict(self.initial,cfun=[0,1]);self.state.write_text(json.dumps(state))
+            for name in ('chip_select','psim_select'):(self.hw/name).write_text('0
+')
+            for pending in (self.run/'mu300').glob('u30pro-route-pending-*'):pending.unlink()
+            marker.touch();(self.tmp/'commands').unlink(missing_ok=True)
+            r=self.call(shell,'apply','0')
+            self.assertEqual(r.returncode,0,r.stderr)
+            calls=(self.tmp/'commands').read_text()
+            self.assertIn('AT+SPACTCARD=0;+SFUN=2',calls);self.assertIn('AT+SPACTCARD=0;+SFUN=4',calls)
+            self.assertNotIn('+SFUN=5',calls)
+            self.assertFalse(marker.exists())
+            self.assertEqual(json.loads(self.state.read_text())['cfun'][0],1)
 
     def test_a_complete_rollback_clears_the_mark(self):
         marker=self.run/'mu300/u30pro-switch-incomplete'

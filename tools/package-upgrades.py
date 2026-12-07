@@ -131,6 +131,11 @@ def parse_plan(text):
     return actions, ok, errors
 
 
+def source_version(version):
+    """2026.11.28~c67b30a5 of 2026.11.28~c67b30a5-r1001: the upstream source, without the package release."""
+    return re.sub(r'-r[0-9]+$', '', version or '')
+
+
 def check_plan(root, lock, text):
     """The planned upgrades as {name: (from, to)}; raises Stop with every problem found."""
     check_distribution(root, lock)
@@ -151,7 +156,10 @@ def check_plan(root, lock, text):
             problems.append(f'{name} {old} -> {new}: pinned in world')
         elif held(name, lock):
             problems.append(f'{name} {old} -> {new}: held ({held(name, lock)})')
-        elif db.get(name, {}).get('origin') in local_origins:
+        elif (db.get(name, {}).get('origin') in local_origins and
+              source_version(db[local_origins[db[name]['origin']]]['version']) != source_version(new)):
+            # a local build pinned in world (the MU300 libiwinfo with its AP scan patch): its siblings move only to
+            # the source it was rebuilt from
             problems.append(f'{name} {old} -> {new}: built from the same source as the local {local_origins[db[name]["origin"]]}; '
                             f'rebuild that package from the new source first')
         elif lock['upgrades'].get(name) != new:
@@ -182,8 +190,12 @@ def record(root, lock, text, before_db, lock_sha=None):
             problems.append(f'{name}: changed from {info["version"]} to {now} outside the plan')
     for name in sorted(set(after) - set(before)):
         problems.append(f'{name}: installed by the upgrade')
+    pins = pinned(root)
     for name, want in lock['upgrades'].items():
         have = after.get(name, {}).get('version')
+        # a local build pinned in world has its own package release (r1001): the source is what must match
+        if have is not None and name in pins and source_version(have) == source_version(want):
+            continue
         if have is not None and have != want:
             problems.append(f'{name}: the image has {have}, the reviewed list {want}')
     if problems:
