@@ -599,6 +599,42 @@ Windows 上引擎全部包 go vet、go test 通过；构建机上 `test_mu300_ex
 补上后（0b59af62）与 `test_fusion_release` 一起重跑 23 个通过。Windows 上浏览器测试 `fusion-update-browser.py`、`fusion-extensions-browser.py`
 各 6 轮（中英土，360/1280 px）通过，`test-extension-build` 37 个通过。
 
+## 候选版 rc3（2026-12-07，370839ef）
+
+构建机 `work/g5/rc-build.sh 370839ef rc3 <CI 产物>`（主机程序集 421172a 沿用，installer/engine 没变；U30 Pro、F50 Pro 的预备根按新的
+`removed` 重建），18:05–18:24。三份镜像（`work/g5/bundle-rootfs.py` 用安装器的 `fusion_components.compose` 从设备升级包还原）：
+MU300 254 个软件包，U30 Pro、F50 Pro 各 253 个，都没有 `owut`、`luci-app-attendedsysupgrade`、`attendedsysupgrade-common`，LuCI 都是
+26.339.72443~397a3fe。rc3-pre（本地分支 `rc3-pre`，c864f229，只改 `release-version`）18:27–18:36。
+
+四个扩展按 rc3 的 MU300 镜像构建、U30 Pro 和 F50 Pro 镜像离线核对（`work/g5/rc3-ext-build.sh`），18:36–18:50，SDK 编译结果复用缓存。
+PassWall2 和 OpenClash 带的 6 个 LuCI Lua 库从 26.331.75246~a3a5e96 变为 26.339.72443~397a3fe；Nikki、HomeProxy 不带 LuCI 库。
+真实 apk 模拟（`RealPackages`、`RealReinstall`，`work/g5/rc3-ext-real.sh`）在 rc3 和 1.1.0 各三份镜像上都通过：四个扩展都能装，系统整包
+重装后配置保留（HomeProxy 2 份配置和 /etc/homeproxy、/etc/sing-box，Nikki、OpenClash 各 1 份，PassWall2 2 份），所以还在 1.1.0
+的设备也能从新的扩展索引安装。
+
+签名（维护者 2026-12-07 同意）：
+
+| 文件 | 字节 | SHA-256 |
+|---|---|---|
+| `MU300-fusion-1.2.0-windows-x64.zip` | 94,252,372 | `39017cafed11dc7268061546d09933c0764a95d736cc7d208254856ea72c5e70` |
+| `MU300-fusion-1.2.0-macos-arm64.zip` | 97,549,592 | `38a10576d69360779ff50a64dae2778df0f1e723ad3b21fe2950a1c87018274d` |
+| `MU300-fusion-1.2.0-linux-x64.zip` | 94,678,567 | `ceb544fe55452f919cae5fe46e5a331e2868b862ae29843196fe3a117251e379` |
+| `MU300-fusion-1.2.0-device-update.zip` | 79,526,318 | `6e0c498c241cf1cf00791068ff40b4953499ccd9342668dd3f8f50f215138f96` |
+| `fusion-index.json`（只用于本地上机） | 1,042 | `2d2304742d61b44139e1f68651db69b2fc459b8ba1a336cb7a6b2c105cf157bd` |
+| `passwall2-26.11.23-4.fusion-ext.zip` | 36,059,191 | `1fc7ea274236ee3c93ff494d22390ead58a3fb448309fd653eb07c4f32c70188` |
+| `openclash-0.48.002-2.fusion-ext.zip` | 31,101,265 | `98ecb993d77cb3f4d65e597b5bb28f1f57ef3a4f874770038bbefd55916c9130` |
+| `nikki-1.26.2-2.fusion-ext.zip` | 25,646,562 | `45188790d398c2d2a576fde0003f94f4861eaf6787b382ee365d6beef3997840` |
+| `homeproxy-26.275.28698-2.fusion-ext.zip` | 16,244,996 | `1a177bdee64e7769c12f2cfe1081f0ee52ea8ca40ffa2852730dcdcada7cb210` |
+| `fusion-extensions.json`（2026-12-07） | 5,092 | `8ac8deef6bf560867e32bf7e042e8470b5b55bb5c40e1b942d1e782fa9728dbe` |
+| `fusion-extensions-bundle.zip` | 109,058,278 | `30f73c1e9ca7b55680d025896715eb20ee40404ff1555f83f51a8581e804bf67` |
+| `MU300-fusion-1.2.0-rc3-windows-x64.zip`（rc3-pre，只用于上机） | 94,252,324 | `1bcdab422abc88658c883dff12c7517091e13905d9cebda5ce920ddd9b21f5b2` |
+
+- `fusion-release.py extensions-check`、`extensions-bundle-check` 和整个发布目录的 `check`（含新加的单独扩展包）通过，`ssh-keygen -Y verify`
+  七个签名都正确。rc3-pre 的 Windows 包 `--check`：三个机型镜像已校验。
+- 观察 13：rc3-pre 的 Windows 包刚解开时第一次 `--check`，校验完 mu300、u30pro 后合成 f50pro 时把暂存目录改名为缓存目录失败
+  （`rename …\fusion-packages\fusion-100006052\package …: Access is denied.`）；立即重试和另用三个全新的状态目录都通过，没能复现。
+  推测是杀毒软件在扫描刚写出的文件（未证实）。安装时同一处失败会在动设备之前停止，重试即可。
+
 ## U30 Air 第三次上机（rc3，计划）
 
 rc3 的版本号仍是 fusion-1.2.0。为了在设备上走一遍上传升级，另构建一份只改版本号的 rc3-pre（fusion-1.2.0-rc3，本地分支 `rc3-pre`，
