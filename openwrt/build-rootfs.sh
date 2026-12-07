@@ -155,7 +155,6 @@ docker run --rm --platform linux/arm64 \
   -v "$TOP/tools/ble-decoder":/in/ble-decoder-source:ro \
   -v "$BT_DECODER":/in/ble-decoder-artifacts:ro \
   -v "$TOP/openwrt/patches/wifi-scripts-no-dfs.patch":/in/wifi-scripts-no-dfs.patch:ro \
-  -v "$TOP/openwrt/patches/aurora-login-cbi.patch":/in/aurora-login-cbi.patch:ro \
   -v "$TOP/boot/module-order.txt":/in/module-order.txt:ro $(private_opt out/modules modules) \
   $(private_opt out/modules.builtin modules.builtin) $(private_opt out/modules.builtin.modinfo modules.builtin.modinfo) \
   $(private_opt firmware firmware) $(private_opt android-subset android-subset) $(private_opt android-gpu-subset android-gpu-subset) \
@@ -312,10 +311,6 @@ apk_retry add patch >/dev/null
 patch --batch --fuzz=0 -d $R -p1 -i /in/wifi-scripts-no-dfs.patch
 grep -q "device_no_dfs(config);" $R/usr/share/ucode/wifi/hostapd.uc || { echo "wifi-scripts DFS patch not applied" >&2; exit 1; }
 grep -q "device_chanlist_band(config);" $R/usr/share/ucode/wifi/hostapd.uc || { echo "wifi-scripts channel-list band patch not applied" >&2; exit 1; }
-# Aurora 1.4.3 leaves cbi.js out of its login page, where luci.js (LuCI 26.339) needs String.prototype.format
-# (G5 observation 15); the same patch is applied to the U30 Pro and F50 Pro roots
-patch --batch --fuzz=0 -d $R -p1 -i /in/aurora-login-cbi.patch
-[ "$(grep -c "cbi.js?v=" $R/usr/share/ucode/luci/template/themes/aurora/header.ut)" = 1 ] && grep -q "Fusion: LuCI.s header creates" $R/usr/share/ucode/luci/template/themes/aurora/header.ut || { echo "Aurora login patch not applied" >&2; exit 1; }
 if [ -d /in/luci-plugin ]; then
     cp -a /in/luci-plugin/root/. $R/
     cp -a /in/luci-plugin/htdocs/. $R/www/
