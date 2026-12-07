@@ -699,3 +699,12 @@ rc3 逐字节相同。构建：主机程序集 96a36aa（CI 运行 47816841837�
 
 Beta 之后继续：用 Beta 图形界面重装验证输入法、经 USB 的整套检查；正式版前处理观察 14、15、17、18（mbedtls、zlib、iwinfo 的审阅），
 第 7 轮离线总回归。
+
+## Beta 之后（2026-12-07）
+
+| 项 | 结果 |
+|---|---|
+| Beta 重装（实机） | 维护者让我直接检查：用 Beta 的 `fusion-install.exe --reinstall-part --address 192.168.0.1:5555 --answers …`（只答 `CONFIRM=yes`、`REBOOT=yes`，热点、APN、扩展留空）经无线 ADB 重装，21:09–21:12，校验通过，运行 `mu300-fusion-1.2.0-beta-r20261207.124639-g7c426dc6-s1e08732b`，热点名和密码从安卓导入。答案文件要回答每个被问到的问题（空值表示默认），第一次少了热点名，在动设备之前就停下。图形界面与命令行同一引擎；输入法的修复由窗口测试（离屏、输入路由）覆盖，没有在维护者的桌面上操作界面 |
+| 观察 14 修复 | `update.uc` 只给出为正在运行的版本做的检查（`check.installed` 等于运行的版本），否则视为尚未检查，“下载并升级”按没有检查拒绝（f3df494a，测试 452fbcf0、860fcfb5）；构建机 `test_fusion_update_page` 12 个通过 |
+| 观察 15 结论 | 原因：LuCI 核心的头部在每个页面（含登录页）加载 `luci.js` 并创建 `L = new LuCI()`；Aurora 1.4.3 登录页不加载 `cbi.js`，而 `luci.js`（26.339）要用其中的 `String.prototype.format`。在 Beta 上临时让登录页加载 `cbi.js`，这条错误消失，但随后 `luci.js` 初始化时在未登录状态下调用 `luci/getFeatures`、`file/list`、`uci/get` 被拒绝，控制台出现 `RPCError … Access denied`；临时切到 LuCI 自带的 Bootstrap 主题，登录页有同样的 `uci/get` 拒绝。登录页上只有 `cbi.js`、`luci.js` 和两段内联脚本，没有我们的插件。所以要让控制台完全干净只能改 LuCI 核心；补丁（cc43d6a2）只是把一条报错换成默认主题也有的另一条，已撤回（c95e8664），设备上的主题文件已恢复原样。登录不受影响，记为上游问题（Aurora 与 LuCI 26.339） |
+| 观察 18 审阅 | Mbed TLS 3.6.8（2026-11-16）修 21 个安全公告，含 TLS 1.3 HelloRetryRequest 的 SNI 认证绕过（高危）和 TLS 1.2 重新协商的内存泄露；zlib 1.3.2 带 2026 年安全审计的修复（gzprintf 堆溢出、crc32_combine64 死循环、inflateCopy/deflateCopy 未初始化内存），1.3.2 仍有已公布未修的问题。正式版升级这两个（6bc4ef23），同时消除 Beta 里“按 zlib 1.3.2 编译、运行 1.3.1”的不一致。iwinfo、libiwinfo 仍暂不更新：MU300 镜像的 libiwinfo 是在 OpenWrt v25.12.6 标签的源码（66bdd1a0）上加 SC2355 扫描补丁自编的，新版来自标签之后的 25.12 分支，要一起升级就得改这个软件包的源码版本、确认补丁、实机测周边热点扫描 |
