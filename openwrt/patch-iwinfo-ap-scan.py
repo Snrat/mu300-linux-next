@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Use a private STA scan context for SC2355 APs; preserve the running AP.
 
-Applies to OpenWrt iwinfo 66bdd1a0 (GPL-2.0). Its generic MASTER fast path
+Applies to OpenWrt iwinfo c67b30a5 (GPL-2.0; 66bdd1a0 before: upstream changed only devices.txt between them). Its generic MASTER fast path
 requests ACS from SC2355 firmware, not discovery of nearby BSSes.
 """
 from pathlib import Path
