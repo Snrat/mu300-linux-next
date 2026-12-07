@@ -43,12 +43,7 @@ this default; an update that preserves `/etc/config` keeps the user's existing t
 ```sh
 docker build -t mu300-mainline-build upstream
 docker volume create mu300-mainline
-docker run --rm -e KV=7.2.8 -e OUTDIR=out-7.2 \
-  -v mu300-mainline:/src -v "$PWD/upstream":/work mu300-mainline-build bash /work/build.sh
-docker run --rm -e KV=7.2.8 -e OUTDIR=out-7.2 \
-  -v mu300-mainline:/src -v "$PWD/upstream":/work mu300-mainline-build bash /work/build-modules.sh
-MU300_KERNEL=7.2 MU300_INPUTS=/path/to/private-build-inputs \
-  tools/build-openwrt-tf-magisk.sh mu300-linux-openwrt-tf-7.2.zip
+# Kernel 7.x is set aside for now (2026-12-07): the payload is Linux 6.18 LTS.
 # Build 6.18 with upstream/build.sh and build-modules.sh (their defaults), then:
 MU300_KERNEL=6.18 MU300_INPUTS=/path/to/private-build-inputs \
   tools/build-openwrt-tf-magisk.sh mu300-linux-openwrt-tf-6.18.zip

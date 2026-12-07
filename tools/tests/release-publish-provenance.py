@@ -21,7 +21,7 @@ class Publication(unittest.TestCase):
             source=top/'release/.building-old'
             source.mkdir(parents=True)
             tree=b'0123456789abcdef\n'
-            record=dict(kernel_release='7.2.8',package_name='mu300-fixture',
+            record=dict(kernel_release='6.18.54',package_name='mu300-fixture',
                         source_dirty=dirty,source_commit='a'*40,
                         source_fingerprint=hashlib.sha256(tree).hexdigest(),private_version='fixture')
             if changed_source:record['source_fingerprint']='b'*64
@@ -32,7 +32,7 @@ class Publication(unittest.TestCase):
             archive.with_name(archive.name+'.sha256').write_text(checksum+'  '+archive.name+'\n')
             runner.write_json(top/'out/build-logs/old/status.json',dict(
                 state='failed',task='old',pending_output=str(source),workspace=str(workspace),
-                steps=[dict(stage='mu300-7.2-package',state='complete')]))
+                steps=[dict(stage='mu300-6.18-package',state='complete')]))
             class Task:
                 id='completed'
                 data={}
@@ -41,7 +41,7 @@ class Publication(unittest.TestCase):
             task.workspace=workspace
             with patch.object(runner,'TOP',top), patch.object(runner.subprocess,'check_output',return_value=tree), \
                  patch.object(runner,'verify_archive') as verify, patch.object(runner,'input_check',return_value=False) as inputs:
-                runner.publish_completed(task,{}, {'mu300-7.2':{}},source)
+                runner.publish_completed(task,{}, {'mu300-6.18':{}},source)
                 verify.assert_called_once_with(archive, windows_only=False, portable=False)
                 inputs.assert_called_once()
                 published=json.loads((top/'release/completed/BUILD-RUN.json').read_text())

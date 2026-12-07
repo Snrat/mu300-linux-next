@@ -25,7 +25,7 @@ class Layout(unittest.TestCase):
             workspace = Path(folder).resolve() / 'not-created'
             common, rows = build.layout(TOP / 'tools/build-layout.json', workspace, build.PROFILES)
             self.assertEqual(set(rows), set(build.PROFILES))
-            self.assertEqual(rows['mu300-7.2']['kernel'], workspace / 'kernels/mu300-7.2.8')
+            self.assertEqual(rows['mu300-6.18']['kernel'], workspace / 'kernels/mu300-6.18.54')
             self.assertEqual(common['inputs'], workspace / 'artifacts/mu300-tools')
             self.assertFalse(workspace.exists())
 
@@ -40,9 +40,9 @@ class Layout(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Unknown'):
             build.layout(TOP / 'tools/build-layout.json', Path('/tmp/e5-build'), ['other'])
         with self.assertRaisesRegex(ValueError, 'dedicated'):
-            build.layout(TOP / 'tools/build-layout.json', Path('/'), ['mu300-7.2'])
+            build.layout(TOP / 'tools/build-layout.json', Path('/'), ['mu300-6.18'])
         with self.assertRaisesRegex(ValueError, 'C:'):
-            build.layout(TOP / 'tools/build-layout.json', Path('/mnt/c/build'), ['mu300-7.2'])
+            build.layout(TOP / 'tools/build-layout.json', Path('/mnt/c/build'), ['mu300-6.18'])
 
 
 @unittest.skipIf(os.name == 'nt', 'Linux workspace lock and mount checks')
@@ -63,13 +63,13 @@ class Ownership(unittest.TestCase):
             root = Path(folder).resolve()
             for name in ['sources/kernel', 'objects/e5', 'cache/input', 'backups/boot.img']:
                 path = root / name; path.parent.mkdir(parents=True, exist_ok=True); path.write_text('keep')
-            stage = build.stage_path(root, 'mu300-7.2'); stage.mkdir(parents=True)
+            stage = build.stage_path(root, 'mu300-6.18'); stage.mkdir(parents=True)
             (stage / 'root').mkdir()
-            with self.assertRaises(FileNotFoundError):build.clean_stage(root, 'mu300-7.2')
+            with self.assertRaises(FileNotFoundError):build.clean_stage(root, 'mu300-6.18')
             build.write_json(stage / '.build-owner.json', {'owner': build.OWNER, 'profile': 'invalid'})
-            with self.assertRaisesRegex(ValueError, 'unowned'):build.clean_stage(root, 'mu300-7.2')
-            build.write_json(stage / '.build-owner.json', {'owner': build.OWNER, 'profile': 'mu300-7.2'})
-            build.clean_stage(root, 'mu300-7.2')
+            with self.assertRaisesRegex(ValueError, 'unowned'):build.clean_stage(root, 'mu300-6.18')
+            build.write_json(stage / '.build-owner.json', {'owner': build.OWNER, 'profile': 'mu300-6.18'})
+            build.clean_stage(root, 'mu300-6.18')
             self.assertFalse(stage.exists())
             self.assertTrue(all((root / n).exists() for n in
                 ['sources/kernel', 'objects/e5', 'cache/input', 'backups/boot.img']))
@@ -79,17 +79,17 @@ class Ownership(unittest.TestCase):
             root = Path(folder).resolve(); outside = root / 'outside'; outside.mkdir()
             workspace = root / 'workspace'; parent = workspace / 'package-work/mu300-release'
             parent.mkdir(parents=True)
-            target = parent / 'mu300-7.2'; target.symlink_to(outside, target_is_directory=True)
-            with self.assertRaisesRegex(ValueError, 'symlinks'):build.clean_stage(workspace, 'mu300-7.2')
+            target = parent / 'mu300-6.18'; target.symlink_to(outside, target_is_directory=True)
+            with self.assertRaisesRegex(ValueError, 'symlinks'):build.clean_stage(workspace, 'mu300-6.18')
             target.unlink(); target.mkdir()
-            build.write_json(target / '.build-owner.json', {'owner': build.OWNER, 'profile': 'mu300-7.2'})
+            build.write_json(target / '.build-owner.json', {'owner': build.OWNER, 'profile': 'mu300-6.18'})
             read_text = Path.read_text
             def read(path, *args, **kwargs):
                 if str(path) == '/proc/self/mountinfo':
                     return '1 2 3 / ' + str(target / 'assembly/root') + ' rw - ext4 /dev/loop0 rw\n'
                 return read_text(path, *args, **kwargs)
             with patch.object(Path, 'read_text', read):
-                with self.assertRaisesRegex(ValueError, 'Unmount'):build.clean_stage(workspace, 'mu300-7.2')
+                with self.assertRaisesRegex(ValueError, 'Unmount'):build.clean_stage(workspace, 'mu300-6.18')
             self.assertTrue(target.exists()); self.assertTrue(outside.exists())
 
 
@@ -168,12 +168,11 @@ class TaskState(unittest.TestCase):
                 'verify_archive': lambda archive: None}):
             task = build.Task(Path(folder).resolve() / 'native', 'fixture')
             with patch.object(task, 'run', side_effect=lambda model,args,**kw:self.fake_assembly(task,model,args,**kw)):
-                build.package(task, self.package_inputs(), {'mu300-7.2': {'kernel':Path('/kernel')}, 'mu300-6.18': {'kernel':Path('/kernel2')}})
+                build.package(task, self.package_inputs(), {'mu300-6.18': {'kernel':Path('/kernel')}})
             destination = Path(folder).resolve() / 'release' / task.id
             self.assertTrue(destination.is_dir())
             self.assertFalse(destination.with_name('.building-' + task.id).exists())
-            self.assertEqual(len(list(destination.glob('*.zip'))), 2)
-            self.assertFalse(build.stage_path(task.workspace, 'mu300-7.2').exists())
+            self.assertEqual(len(list(destination.glob('*.zip'))), 1)
             self.assertFalse(build.stage_path(task.workspace, 'mu300-6.18').exists())
             self.assertEqual(task.data['state'], 'complete')
 
@@ -190,7 +189,7 @@ class TaskState(unittest.TestCase):
                 task = build.Task(Path(folder).resolve() / 'native', 'fixture')
                 with patch.object(task, 'run', side_effect=lambda model,args,**kw:self.fake_assembly(task,model,args,**kw)):
                     with self.assertRaisesRegex(ValueError, 'sources changed'):
-                        build.package(task, self.package_inputs(), {'mu300-7.2': {'kernel':Path('/kernel')}})
+                        build.package(task, self.package_inputs(), {'mu300-6.18': {'kernel':Path('/kernel')}})
                 self.assertFalse((Path(folder).resolve() / 'release' / task.id).exists())
                 self.assertTrue((Path(folder).resolve() / 'release' / ('.building-' + task.id)).exists())
 
@@ -248,8 +247,8 @@ class TaskState(unittest.TestCase):
                 def fail(*args, **kwargs):raise RuntimeError('assembler failed')
                 with patch.object(task, 'run', side_effect=fail):
                     with self.assertRaisesRegex(RuntimeError, 'assembler failed'):
-                        build.package(task, self.package_inputs(), {'mu300-7.2': {'kernel':Path('/kernel')}})
-                stage = build.stage_path(workspace, 'mu300-7.2')
+                        build.package(task, self.package_inputs(), {'mu300-6.18': {'kernel':Path('/kernel')}})
+                stage = build.stage_path(workspace, 'mu300-6.18')
                 self.assertTrue((stage / '.build-owner.json').exists())
                 self.assertEqual([p.name for p in (root / 'release').iterdir()], ['.building-' + task.id])
 
@@ -258,7 +257,7 @@ class TaskState(unittest.TestCase):
              patch.object(build.os, 'geteuid', return_value=0), \
              patch.object(build, 'input_check', side_effect=ValueError('stale input')):
             task = build.Task(Path(folder).resolve() / 'native', 'fixture')
-            with self.assertRaisesRegex(ValueError, 'stale input'):build.package(task, self.package_inputs(), {'mu300-7.2': {'kernel':Path('/kernel')}})
+            with self.assertRaisesRegex(ValueError, 'stale input'):build.package(task, self.package_inputs(), {'mu300-6.18': {'kernel':Path('/kernel')}})
             self.assertFalse((Path(folder).resolve() / 'native/package-work').exists())
             self.assertFalse((Path(folder).resolve() / 'release').exists())
 

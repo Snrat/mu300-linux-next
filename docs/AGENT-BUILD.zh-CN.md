@@ -10,7 +10,7 @@ Windows 和固件在本机编译；Apple Silicon 安装器可以使用 GitHub ma
 - WSL：`Ubuntu-22.04`，用户 `kano`，仓库 `/mnt/d/Git/mu300-linux-clean-tf-7.2`。
 - 唯一 Linux 工作区：`/home/kano/openwrt-build`。
 - Windows Python：`C:\Python312\python.exe`，Node/Rust 使用本机已有环境。
-- 两条发行线：`mu300-7.2 mu300-6.18`；各自运行时区分 MU300/F50/V50/U30 Air。
+- 发行线：`mu300-6.18`（7.x 内核 2026-12-07 起暂时拿掉）；运行时区分 MU300/F50/V50/U30 Air。
 - 输入路径由 `tools/build-layout.json` 登记。缺输入先报告，不随意换旧包。
 - 正式包：`release/<task>/`；日志：`out/build-logs/<task>/`。
 - 不复制整份源码/rootfs，不导出 Docker volume，不迁往 C 盘，不删除缓存或旧包。

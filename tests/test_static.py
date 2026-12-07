@@ -117,7 +117,7 @@ class Rules(unittest.TestCase):
         self.assertNotIn('--stock-boot', builder)
         self.assertIn('MU300_KERNEL', builder)
         self.assertIn('6.18) DEFAULT_UO=$TOP/upstream/out', builder)
-        self.assertIn('7.2) DEFAULT_UO=$TOP/upstream/out-7.2', builder)
+        self.assertNotIn('7.2', builder)  # kernel 7.x is set aside for now
         # the TF boot device is the slot opposite Android (the retired Magisk customize.sh and then the host
         # Python installer decided this before; the Go engine's TF installation does now)
         service = TOP / 'installer' / 'engine' / 'internal' / 'service'

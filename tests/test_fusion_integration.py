@@ -237,7 +237,7 @@ class FusionOTA(unittest.TestCase):
                 script = temp / 'updater'
                 script.write_text(path.read_text().replace('CONF=/etc/mu300', f'CONF="{temp}"'))
                 for verb in ('check', 'apply', 'boot', 'kernel', 'rollback', 'rollback-boot', 'clean'):
-                    args = [verb, '7.2'] if verb == 'kernel' else [verb]
+                    args = [verb, '6.18'] if verb == 'kernel' else [verb]
                     result = subprocess.run(['sh', str(script), *args], env=env,
                                             capture_output=True, text=True, timeout=5)
                     self.assertEqual(result.returncode, int(verb != 'check'), verb)

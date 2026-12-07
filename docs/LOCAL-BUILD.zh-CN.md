@@ -27,8 +27,8 @@ Windows/固件在本机完成；Apple Silicon App 可按用户授权使用上游
 ## 使用方式
 
 在 WSL 内进入当前仓库，使用当前 Linux 用户的 `~/openwrt-build`；sudo 时必须
-明确 `--workspace /home/kano/openwrt-build`。当前支持两条内核发行线：
-`mu300-7.2`、`mu300-6.18`；共享固件继续在运行时区分 MU300/F50/V50/U30 Air，
+明确 `--workspace /home/kano/openwrt-build`。当前只有一条内核发行线
+`mu300-6.18`（Linux 6.18 LTS；7.x 内核 2026-12-07 起暂时拿掉，以后再议）；共享固件继续在运行时区分 MU300/F50/V50/U30 Air，
 不为每台机器重复构建同一份镜像。
 
 ```sh
@@ -74,7 +74,7 @@ AP 扫描库也必须通过 `iwinfo_apks` 登记路径的源码指纹和校验�
 失败保留现场，状态为 failed；隐藏目录不是发布包。确认不再需要现场后：
 
 ```sh
-python3 tools/build-release.py clean-staging --profiles mu300-7.2
+python3 tools/build-release.py clean-staging --profiles mu300-6.18
 ```
 
 只删除固定目录内带匹配所有权标记的 staging，拒绝符号链接、越界和仍有挂载
@@ -131,7 +131,7 @@ SDK/源码缓存；staging 与日志按仓库分开。旧脚本直接执行无�
 
 ```sh
 python3 tools/build-release.py publish-completed --workspace /home/kano/openwrt-build \
-  --profiles mu300-7.2 --source-release /absolute/repo/release/.building-<old-task> \
+  --profiles mu300-6.18 --source-release /absolute/repo/release/.building-<old-task> \
   --label publish-completed
 ```
 

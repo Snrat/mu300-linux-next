@@ -18,7 +18,7 @@ class Publish(unittest.TestCase):
         workspace=root/'workspace';workspace.mkdir()
         pending=root/'release/.building-old';pending.mkdir(parents=True)
         tree=b'a'*40+b'\n'
-        record={'profile':'mu300','kernel_release':'7.2.8','package_name':'mu300-fixture',
+        record={'profile':'mu300','kernel_release':'6.18.54','package_name':'mu300-fixture',
                 'source_commit':'b'*40,'source_fingerprint':hashlib.sha256(tree).hexdigest(),
                 'private_version':'fixture','source_dirty':False}
         archive=pending/'mu300-fixture.zip'
@@ -26,7 +26,7 @@ class Publish(unittest.TestCase):
         checksum=build.digest(archive)
         (pending/(archive.name+'.sha256')).write_text(checksum+'  '+archive.name+'\n')
         state={'task':'old','state':'failed','pending_output':str(pending),'workspace':str(workspace),
-               'steps':[{'stage':'mu300-7.2-package','state':'complete'},
+               'steps':[{'stage':'mu300-6.18-package','state':'complete'},
                         {'stage':'mu300-6.18-package','state':'failed'}]}
         path=root/'out/build-logs/old/status.json';path.parent.mkdir(parents=True)
         path.write_text(json.dumps(state))
@@ -44,15 +44,15 @@ class Publish(unittest.TestCase):
                 task=build.Task(workspace,'publish')
                 if fault:
                     with self.assertRaises(ValueError):
-                        build.publish_completed(task,{}, {'mu300-7.2':{}},pending)
+                        build.publish_completed(task,{}, {'mu300-6.18':{}},pending)
                     self.assertTrue(archive.exists())
                     self.assertEqual(state['state'],'failed')
                 else:
-                    build.publish_completed(task,{}, {'mu300-7.2':{}},pending)
+                    build.publish_completed(task,{}, {'mu300-6.18':{}},pending)
                     published=root/'release'/task.id
                     result=json.loads((published/'BUILD-RUN.json').read_text())
                     self.assertEqual(result['state'],'verified')
-                    self.assertEqual(result['selected_profiles'],['mu300-7.2'])
+                    self.assertEqual(result['selected_profiles'],['mu300-6.18'])
                     self.assertEqual(result['source']['source_commit'],'b'*40)
                     self.assertEqual(result['assets'][0]['file'],archive.name)
                     self.assertFalse(pending.exists())

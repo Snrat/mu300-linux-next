@@ -26,7 +26,8 @@ import zipfile
 TOP = Path(__file__).resolve().parents[1]
 sys.dont_write_bytecode = True
 OWNER = 'mu300-build-release-v1'
-PROFILES = ('mu300-7.2', 'mu300-6.18')
+# Kernel 7.x is set aside for now (2026-12-07): the MU300 line is Linux 6.18 LTS only
+PROFILES = ('mu300-6.18',)
 UMS9632 = ('u30pro-6.18', 'f50pro-6.18')
 PRO = TOP / 'platforms/ums9632'
 # add-diff, repair-installer and refresh-installers repacked Diff Studio and the
@@ -262,7 +263,7 @@ def package(task, common, rows):
         if stage_path(task.workspace, model).exists():
             raise ValueError('Prior staging retained; inspect it then run clean-staging: ' + model)
     identify = runpy.run_path(str(TOP / 'tools/release-identity.py'))['identify']
-    before = identify(TOP, 'mu300', '7.2.8')
+    before = identify(TOP, 'mu300', '6.18')
     version = before['private_version']
     parent = TOP / 'release'
     pending = parent / ('.building-' + task.id)
@@ -294,7 +295,7 @@ def package(task, common, rows):
         (pending / (target.name + '.sha256')).write_text(checksum + '  ' + target.name + '\n')
         assets.append({'profile': model, 'file': target.name, 'bytes': target.stat().st_size, 'sha256': checksum})
         clean_stage(task.workspace, model)
-    after = identify(TOP, 'mu300', '7.2.8')
+    after = identify(TOP, 'mu300', '6.18')
     if after['source_fingerprint'] != before['source_fingerprint']:
         raise ValueError('Repository sources changed during release; output stays unpublished')
     write_json(pending / 'BUILD-RUN.json', {**task.data, 'state': 'verified',

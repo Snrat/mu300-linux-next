@@ -8,9 +8,6 @@
   "wifi_apks": "{workspace}/artifacts/mu300-apks/wifi-sae",
   "iwinfo_apks": "{workspace}/artifacts/mu300-apks/iwinfo-ap-scan",
   "profiles": {
-    "mu300-7.2": {
-      "kernel": "{workspace}/kernels/mu300-7.2.8"
-    },
     "mu300-6.18": {
       "kernel": "{workspace}/kernels/mu300-6.18.54"
     }

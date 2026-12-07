@@ -156,7 +156,7 @@ when packaging; the adjacent source fingerprint is required and stale EXEs are
 rejected. Python source is always included.
 
 An existing Magisk staging tree can be augmented with
-`python desktop/package.py --stage DIR --tools TOOL_ROOT --kernel 7.2`.
+`python desktop/package.py --stage DIR --tools TOOL_ROOT --kernel 6.18`.
 All original deployment file contents remain identical; `magisk_layout` maps
 their original names to the new locations. `desktop/manifest.json` records
 these hashes and every addition, including the Magisk path wrapper.

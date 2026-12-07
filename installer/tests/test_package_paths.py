@@ -36,7 +36,7 @@ class PackagePathTest(unittest.TestCase):
         if family == 'e5':
             (root/'files/SHA256SUMS').write_text(''.join(f'{h}  {name}\n' for name, h in checks.items()))
         else:
-            (root/'desktop/manifest.json').write_text(json.dumps({'kernel': '7.2', 'magisk': checks, 'desktop': {}}))
+            (root/'desktop/manifest.json').write_text(json.dumps({'kernel': '6.18', 'magisk': checks, 'desktop': {}}))
         return root
 
     def test_actual_hash_verification_from_app_payload_and_wrapper(self):
