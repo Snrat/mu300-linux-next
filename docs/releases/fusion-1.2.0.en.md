@@ -27,7 +27,7 @@ System
 - The image's packages are updated to the reviewed versions of the OpenWrt 25.12.6 feeds, with fixes such as libubox's blobmsg_json out-of-bounds read, uhttpd's unauthenticated denial of service (GHSA-p2hf-3hpj-hfpc), px5g, ca-bundle and LuCI 26.339; see the table below.
 - The ucode packages stay as they were: libucode 2026.07.09 in the feed makes anchored validations accept a multi-line value whose first line matches, fixed upstream only on 2026-11-27. Please do not upgrade ucode on its own on the Software page.
 - The device's scripts validate input against the whole value, unaffected by that ucode behaviour.
-- Aurora theme 1.4.3.
+- Aurora theme 1.4.3. The theme author's update source is built in: the first boot adds the author's snapshots feed and the key that ships with the theme, so the theme design page no longer asks for it; the image stays on the reviewed 1.4.3, and upgrading from that feed is the user's choice on the Software page.
 - Hotspot fix (#511): clients that never made an IPv4 DHCP exchange (static IPv4, IPv6 only) now receive unicast IPv6; neighbour discovery and ping6 work.
 - Emoji in SMS and USSD text are no longer garbled (#507).
 - The U30 Pro, M3 Pro and F50 Pro images no longer carry Attended Sysupgrade and owut either, like the other models: they upgrade by whole-disk images and would bypass Fusion's update and rollback.

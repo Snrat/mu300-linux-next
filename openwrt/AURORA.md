@@ -31,6 +31,15 @@ Official source and pinned release:
 - https://github.com/eamonxg/luci-app-aurora-config/releases/tag/v1.2.5
 - `aurora-config-packages.sha256` pins the three official release assets.
 
+The author's update source is built in (2026-12-07): `etc/uci-defaults/96-aurora-feed` does on the first boot
+what the "Add" button of System → Aurora Theme Design does, so the page no longer asks on a new installation.
+It installs the signing key that ships with the configuration app (`/usr/share/aurora/feed/eamonxg.pem`) into
+`/etc/apk/keys` and adds `https://openwrt.eamonxg.fun/snapshots/apk/packages.adb` to
+`/etc/apk/repositories.d/customfeeds.list` unless a line of that host is already there. The image keeps the
+package's own `customfeeds.list`, so the build's reviewed package list is not affected and a system update keeps
+the device's file (its own feeds and this line); a removed line comes back after the next system update. The
+image stays on the pinned 1.4.3; upgrading from the author's feed is the user's choice on the Software page.
+
 Downloads are cached under `work/` and verified before installation. To update,
 review the upstream theme/config compatibility, update the release URL, package
 mounts and checksum manifest together, then rebuild. Missing UI, menu, ACL or

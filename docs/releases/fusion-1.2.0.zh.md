@@ -27,7 +27,7 @@ MU300 Fusion 1.2.0 Beta
 - 镜像里的软件包更新到 OpenWrt 25.12.6 官方软件源审阅过的版本，包括 libubox 的 blobmsg_json 越界读、uhttpd 的未认证拒绝服务（GHSA-p2hf-3hpj-hfpc）、px5g、ca-bundle 和 LuCI 26.339 等修正，清单见下表。
 - ucode 一组暂不更新：feed 里的 libucode 2026.07.09 会让带锚点的校验接受第一行合法的多行值，上游 2026-11-27 才修。请不要在“软件包”页面单独升级 ucode。
 - 设备端脚本的输入校验改为按整个值匹配，不受上面的 ucode 行为影响。
-- Aurora 主题 1.4.3。
+- Aurora 主题 1.4.3。主题作者的更新源已内置：首次开机时加入作者的 snapshots 源和随主题提供的公钥，主题设计页不再提醒添加；镜像仍是审阅过的 1.4.3，是否从该源升级由用户在“软件包”页决定。
 - 热点修正（#511）：没有经过 IPv4 DHCP 的客户端（静态 IPv4、只用 IPv6）现在能收到 IPv6 单播，邻居发现和 ping6 正常。
 - 短信和 USSD 里的 emoji 不再乱码（#507）。
 - U30 Pro、M3 Pro、F50 Pro 的镜像也不再带 Attended Sysupgrade 和 owut，与其他机型一致：它们按整盘镜像升级，会绕过 Fusion 的更新和回退。

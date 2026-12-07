@@ -1,0 +1,18 @@
+#!/bin/sh
+# Aurora's update source, built in (maintainer, 2026-12-07): what the "Add" button of System -> Aurora Theme Design
+# does, so that the page stops asking on every new installation. The signing key ships with luci-app-aurora-config
+# (/usr/share/aurora/feed); the feed is the author's snapshots channel, the line the app writes and looks for.
+# Done on the first boot, not in the image: the image's customfeeds.list stays the package's own, so a system update
+# keeps the device's file as it is (the feeds added on it and this line). A line the user removed comes back after
+# the next system update. The image itself stays on the reviewed Aurora; upgrades from the feed are the user's choice
+# on the Software page.
+R=${IPKG_INSTROOT:-}
+key=$R/usr/share/aurora/feed/eamonxg.pem
+list=$R/etc/apk/repositories.d/customfeeds.list
+[ -f "$key" ] || exit 0
+mkdir -p "$R/etc/apk/keys" "$R/etc/apk/repositories.d" || exit 1
+[ -f "$R/etc/apk/keys/eamonxg.pem" ] || cp "$key" "$R/etc/apk/keys/eamonxg.pem" || exit 1
+# any channel of the author's feed already listed (the app may have added "releases") stays as it is
+grep -qF 'https://openwrt.eamonxg.fun/' "$list" 2>/dev/null ||
+	echo 'https://openwrt.eamonxg.fun/snapshots/apk/packages.adb' >> "$list" || exit 1
+exit 0
