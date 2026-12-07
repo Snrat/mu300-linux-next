@@ -3,23 +3,23 @@
  "sources": [
   {
    "repo": "dikeckaan/mu300-linux",
-   "watermark": {"commit": "833616a6c03a7c0245300c5946d98ec98b09bb94", "date": "2026-12-06", "release": "v2026.11.02.1", "prs_through": 512, "issues_through": 511},
-   "report": "work/upstream-review-r3/REPORT.zh-CN.md"
+   "watermark": {"commit": "833616a6c03a7c0245300c5946d98ec98b09bb94", "date": "2026-12-07", "release": "v2026.11.02.1", "prs_through": 512, "issues_through": 513},
+   "report": "work/upstream-review-final/REPORT.zh-CN.md"
   },
   {
    "repo": "kanoqwq/mu300-linux",
-   "watermark": {"commit": "47a96b3289bdbf6386fc9010ab43731bc98a7410", "date": "2026-12-06", "release": null, "prs_through": 8, "issues_through": null},
-   "report": "work/upstream-review-r3/REPORT.zh-CN.md"
+   "watermark": {"commit": "47a96b3289bdbf6386fc9010ab43731bc98a7410", "date": "2026-12-07", "release": null, "prs_through": 8, "issues_through": null},
+   "report": "work/upstream-review-final/REPORT.zh-CN.md"
   },
   {
    "repo": "kanoqwq/u30pro_openwrt",
-   "watermark": {"commit": "d35114fa20611b9692da5ef5a491f9083d49f973", "date": "2026-12-06", "release": "build-tools-78cfdd3", "prs_through": 7, "issues_through": 9},
-   "report": "work/upstream-review-r3/REPORT.zh-CN.md"
+   "watermark": {"commit": "d35114fa20611b9692da5ef5a491f9083d49f973", "date": "2026-12-07", "release": "build-tools-78cfdd3", "prs_through": 7, "issues_through": 9},
+   "report": "work/upstream-review-final/REPORT.zh-CN.md"
   },
   {
    "repo": "kanoqwq/openwrt-tools",
-   "watermark": {"commit": "117e6b716c015f7a910f44e09885d2c30627b4f8", "date": "2026-12-06", "release": "build-tools-e59c3f3", "prs_through": 7, "issues_through": 6},
-   "report": "work/upstream-review-r3/REPORT.zh-CN.md"
+   "watermark": {"commit": "117e6b716c015f7a910f44e09885d2c30627b4f8", "date": "2026-12-07", "release": "build-tools-e59c3f3", "prs_through": 7, "issues_through": 6},
+   "report": "work/upstream-review-final/REPORT.zh-CN.md"
   }
  ],
  "paths": [
@@ -202,6 +202,8 @@
   {"repo": "kanoqwq/openwrt-tools", "kind": "issue", "ref": "6", "url": "https://github.com/kanoqwq/openwrt-tools/issues/6", "title": "Android 17（targetSdk 37）未声明 ACCESS_LOCAL_NETWORK，局域网 ADB 被系统默认阻断", "decision": "adopted", "ours": ["328c62da"], "phase": null, "reason": "安装器提交 328c62da 已声明；Fusion 的 installer/ 已不含移动端 App，R3 的界面是 Go 原生", "report": "docs/UPSTREAM-ISSUES.zh-CN.md"},
   {"repo": "kanoqwq/openwrt-tools", "kind": "pr", "ref": "7", "url": "https://github.com/kanoqwq/openwrt-tools/pull/7", "title": "fix(android): 声明并申请 ACCESS_LOCAL_NETWORK（Android 17 局域网被默认阻断）", "decision": "ignored", "ours": ["328c62da"], "phase": null, "reason": "已有对应实现，不引入重复初始化", "report": "docs/FUSION-PR-STATUS.md"},
   {"repo": "kanoqwq/openwrt-tools", "kind": "release", "ref": "build-tools-e59c3f3", "url": "https://github.com/kanoqwq/openwrt-tools/releases/tag/build-tools-e59c3f3", "title": "Installer build inputs e59c3f3", "decision": "ignored", "ours": [], "phase": null, "reason": "2026-11-25 发布，只是旧提交 e59c3f3 的构建输入，用不上", "report": "work/upstream-review-2026-12/REPORT.zh-CN.md"},
-  {"repo": "kanoqwq/u30pro_openwrt", "kind": "release", "ref": "build-tools-78cfdd3", "url": "https://github.com/kanoqwq/u30pro_openwrt/releases/tag/build-tools-78cfdd3", "title": "Native installer build inputs 78cfdd3（及 11-04 至 11-07 的其余 6 个 build-tools-* Release）", "decision": "ignored", "ours": [], "phase": null, "reason": "U2（2026-12-06，用户按复查建议决定）：旧 openwrt-tools 安装器的 Windows、macOS、Android 主机程序；Fusion 的主机程序由 installer/engine 构建（tools/fusion-host-set.py），不采用", "report": "work/upstream-review-r3/REPORT.zh-CN.md"}
+  {"repo": "kanoqwq/u30pro_openwrt", "kind": "release", "ref": "build-tools-78cfdd3", "url": "https://github.com/kanoqwq/u30pro_openwrt/releases/tag/build-tools-78cfdd3", "title": "Native installer build inputs 78cfdd3（及 11-04 至 11-07 的其余 6 个 build-tools-* Release）", "decision": "ignored", "ours": [], "phase": null, "reason": "U2（2026-12-06，用户按复查建议决定）：旧 openwrt-tools 安装器的 Windows、macOS、Android 主机程序；Fusion 的主机程序由 installer/engine 构建（tools/fusion-host-set.py），不采用", "report": "work/upstream-review-r3/REPORT.zh-CN.md"},
+  {"repo": "dikeckaan/mu300-linux", "kind": "pr", "ref": "456", "url": "https://github.com/dikeckaan/mu300-linux/pull/456", "title": "Add ZTE M3 (MU5352) support using the existing U30 Air hardware path", "decision": "watch", "ours": [], "phase": null, "reason": "与 kanoqwq/mu300-linux#4 同一项；2026-12-07 只有两条想测试的评论，最后的提交仍是 11-01，上游未合并。合并后再按 M3 的标签和 NFC 处理复核", "report": "work/upstream-review-final/REPORT.zh-CN.md"},
+  {"repo": "dikeckaan/mu300-linux", "kind": "issue", "ref": "513", "url": "https://github.com/dikeckaan/mu300-linux/issues/513", "title": "V50 (MU3351): download-mode entry / U1TXD test point location — device has no power button", "decision": "watch", "ours": [], "phase": null, "reason": "硬件资料问题（V50 没有电源键时怎么进下载模式、测试点位置），不涉及代码；有答复时可补进 V50 的恢复资料", "report": "work/upstream-review-final/REPORT.zh-CN.md"}
  ]
 }

@@ -9,10 +9,10 @@
 
 | 仓库 | 提交 | 复查日期 | Release | PR 到 | Issue 到 | 报告 |
 | --- | --- | --- | --- | --- | --- | --- |
-| [dikeckaan/mu300-linux](https://github.com/dikeckaan/mu300-linux) | [833616a6c0](https://github.com/dikeckaan/mu300-linux/commit/833616a6c03a7c0245300c5946d98ec98b09bb94) | 2026-12-06 | v2026.11.02.1 | #512 | #511 | `work/upstream-review-r3/REPORT.zh-CN.md` |
-| [kanoqwq/mu300-linux](https://github.com/kanoqwq/mu300-linux) | [47a96b3289](https://github.com/kanoqwq/mu300-linux/commit/47a96b3289bdbf6386fc9010ab43731bc98a7410) | 2026-12-06 | — | #8 | — | `work/upstream-review-r3/REPORT.zh-CN.md` |
-| [kanoqwq/u30pro_openwrt](https://github.com/kanoqwq/u30pro_openwrt) | [d35114fa20](https://github.com/kanoqwq/u30pro_openwrt/commit/d35114fa20611b9692da5ef5a491f9083d49f973) | 2026-12-06 | build-tools-78cfdd3 | #7 | #9 | `work/upstream-review-r3/REPORT.zh-CN.md` |
-| [kanoqwq/openwrt-tools](https://github.com/kanoqwq/openwrt-tools) | [117e6b716c](https://github.com/kanoqwq/openwrt-tools/commit/117e6b716c015f7a910f44e09885d2c30627b4f8) | 2026-12-06 | build-tools-e59c3f3 | #7 | #6 | `work/upstream-review-r3/REPORT.zh-CN.md` |
+| [dikeckaan/mu300-linux](https://github.com/dikeckaan/mu300-linux) | [833616a6c0](https://github.com/dikeckaan/mu300-linux/commit/833616a6c03a7c0245300c5946d98ec98b09bb94) | 2026-12-07 | v2026.11.02.1 | #512 | #513 | `work/upstream-review-final/REPORT.zh-CN.md` |
+| [kanoqwq/mu300-linux](https://github.com/kanoqwq/mu300-linux) | [47a96b3289](https://github.com/kanoqwq/mu300-linux/commit/47a96b3289bdbf6386fc9010ab43731bc98a7410) | 2026-12-07 | — | #8 | — | `work/upstream-review-final/REPORT.zh-CN.md` |
+| [kanoqwq/u30pro_openwrt](https://github.com/kanoqwq/u30pro_openwrt) | [d35114fa20](https://github.com/kanoqwq/u30pro_openwrt/commit/d35114fa20611b9692da5ef5a491f9083d49f973) | 2026-12-07 | build-tools-78cfdd3 | #7 | #9 | `work/upstream-review-final/REPORT.zh-CN.md` |
+| [kanoqwq/openwrt-tools](https://github.com/kanoqwq/openwrt-tools) | [117e6b716c](https://github.com/kanoqwq/openwrt-tools/commit/117e6b716c015f7a910f44e09885d2c30627b4f8) | 2026-12-07 | build-tools-e59c3f3 | #7 | #6 | `work/upstream-review-final/REPORT.zh-CN.md` |
 
 ## 路径对照
 
@@ -166,7 +166,7 @@
 
 按结论分组，待决定和观察排在前面。
 
-共 61 条：待决定 20, 观察 21, 改写后采用 8, 直接采用 5, 不采用 7。
+共 63 条：待决定 20, 观察 23, 改写后采用 8, 直接采用 5, 不采用 7。
 
 ### 待决定（`pending`）
 
@@ -202,6 +202,7 @@
 | dikeckaan/mu300-linux | 提交 | [3435100dc3](https://github.com/dikeckaan/mu300-linux/commit/3435100dc3e457d471c6450666285f404efd710c) | sprd_wlan_combo: WoWLAN "any" by default, so a system sleep leaves the interfaces open | — | — | 连同上游的休眠和功耗策略系列，需要单独做端到端的系统休眠评估后再定 |
 | dikeckaan/mu300-linux | 提交 | [4c47e53eec](https://github.com/dikeckaan/mu300-linux/commit/4c47e53eecc2b8501bf1b695bb4597250df5d17f) | mu300_thermal: a trend step_wise can throttle by; thermal-guard backstop; stress stops at 95 C (FINDINGS 166) | — | — | 新的温控数值策略，没有各板原厂对照证据，按硬件修复原则暂不采用 |
 | dikeckaan/mu300-linux | 提交 | [6d2796e6aa](https://github.com/dikeckaan/mu300-linux/commit/6d2796e6aaf37ca80c27918864628be63011ae15) | IPA, WCN and Wi-Fi TX lines at debug level (5.4 patches and mainline); OpenWrt's logd 1 MiB (FINDINGS 191) | — | — | 需要先区分正常的频繁日志和真实的传输失败，不能把我们的发送路径日志整体压成 debug |
+| dikeckaan/mu300-linux | PR | [#456](https://github.com/dikeckaan/mu300-linux/pull/456) | Add ZTE M3 (MU5352) support using the existing U30 Air hardware path | — | — | 与 kanoqwq/mu300-linux#4 同一项；2026-12-07 只有两条想测试的评论，最后的提交仍是 11-01，上游未合并。合并后再按 M3 的标签和 NFC 处理复核 |
 | dikeckaan/mu300-linux | PR | [#509](https://github.com/dikeckaan/mu300-linux/pull/509) | fix(openwrt): propagate modem IPv6 DNS to downstream routers | `a949f668` | — | WAN 部分已移植（运营商额外的 IPv6 DNS 报给 netifd）；上游可选的 DHCPv6 直接下发仍待适配和实机验证 |
 | dikeckaan/mu300-linux | PR | [#512](https://github.com/dikeckaan/mu300-linux/pull/512) | openwrt: spread network RX softirqs to the big cores | — | R3 之后 | H4：不原样合并；先读原厂的 RPS 和中断亲和设置作依据，要做就用事件驱动加 ucode。用户 2026-12-05 按复查建议决定 |
 | dikeckaan/mu300-linux | Issue | [#54](https://github.com/dikeckaan/mu300-linux/issues/54) | OpenWrt, it is limited to USB 2.0 (480 Mbps) | `af6acce2`、`2059b638` | — | 可能已处理，但 Issue 仍开，评论称 USB 3 线缆仍无法枚举；与 PR #341、#355 一起看 |
@@ -215,6 +216,7 @@
 | dikeckaan/mu300-linux | Issue | [#498](https://github.com/dikeckaan/mu300-linux/issues/498) | SIPA receive ring overflow on the downlink endpoint stalls the downlink | — | — | X1（2026-12-06）：根因在驱动或基带，上游没有修复；mobile-data 已能恢复断流。G5 长时间运行时统计 sipa overflow 和断流次数 |
 | dikeckaan/mu300-linux | Issue | [#499](https://github.com/dikeckaan/mu300-linux/issues/499) | 新问题 | — | — | 正文只有一行（standalone v5 在 300 秒后回 Android），信息不足 |
 | dikeckaan/mu300-linux | Issue | [#510](https://github.com/dikeckaan/mu300-linux/issues/510) | U30 Air: a charger-started boot brings the access point back up | `a1eb65f2`、`3cd8f97b` | G5 | 可能已处理；G5 的充电启动用例顺带确认热点不会被拉起 |
+| dikeckaan/mu300-linux | Issue | [#513](https://github.com/dikeckaan/mu300-linux/issues/513) | V50 (MU3351): download-mode entry / U1TXD test point location — device has no power button | — | — | 硬件资料问题（V50 没有电源键时怎么进下载模式、测试点位置），不涉及代码；有答复时可补进 V50 的恢复资料 |
 | kanoqwq/mu300-linux | PR | [#4](https://github.com/kanoqwq/mu300-linux/pull/4) | mu300: recognize M3 MU5352 on the U30 Air hardware path | — | — | 已用现有实现；运行时的 M3 标签和 NFC 差异待验证 |
 | kanoqwq/mu300-linux | PR | [#5](https://github.com/kanoqwq/mu300-linux/pull/5) | feat(luci): add opt-in call notifications | — | — | 来电转发已用 NR0 事件和现有 AT owner；接听、结束、未接的额外事件可以另行适配，原定时 CLCC 轮询不采用 |
 | kanoqwq/u30pro_openwrt | Issue | [#3](https://github.com/kanoqwq/u30pro_openwrt/issues/3) | [F50 Pro] sprd-shell-thm 每 5 秒刷屏 reading wcn-thmzone failed | `platforms/ums9632/devices/u30pro/native/` | — | 可能已处理（WCN 读错误只在 debug 级输出），需确认 |
