@@ -166,7 +166,7 @@
 
 按结论分组，待决定和观察排在前面。
 
-共 63 条：待决定 20, 观察 23, 改写后采用 8, 直接采用 5, 不采用 7。
+共 63 条：待决定 15, 观察 22, 改写后采用 11, 直接采用 5, 不采用 10。
 
 ### 待决定（`pending`）
 
@@ -174,22 +174,17 @@
 | --- | --- | --- | --- | --- | --- | --- |
 | dikeckaan/mu300-linux | PR | [#341](https://github.com/dikeckaan/mu300-linux/pull/341) | USB 3 lanes follow the plug: TCA flip and PTN38003A redriver at every attach (#54) | — | — | 草稿；与 #355 改同一个 PHY，需要 Type-C 两个方向、冷启动和持续传输的实机对照，之前不改默认 USB 路径 |
 | dikeckaan/mu300-linux | PR | [#355](https://github.com/dikeckaan/mu300-linux/pull/355) | phy-sprd-ums9620: do not flip the TCA when there is no redriver to follow it (draft, #341/#54) | — | — | 草稿；与 #341 做同一组实机对照 |
-| dikeckaan/mu300-linux | PR | [#451](https://github.com/dikeckaan/mu300-linux/pull/451) | installer: an OpenClash option, on by default, installed as an extra at OpenWrt's first boot | — | — | 部分集成：已接入独立的 OpenClash extra 构建；安装器的默认选项和依赖补齐留待验收（扩展机制已改为签名扩展包，需重新评估） |
 | dikeckaan/mu300-linux | PR | [#454](https://github.com/dikeckaan/mu300-linux/pull/454) | Mainline: DDR frequency scaling (sprd_ddr_dfs) and the unused MM and DPU/VSP power domains off (FINDINGS 238) | — | — | 涉及 DDR 和电源域，需在具体 UMS9620 机型上确认功耗和稳定性 |
 | dikeckaan/mu300-linux | Issue | [#459](https://github.com/dikeckaan/mu300-linux/issues/459) | U30 Air: USB host mode breaks charging after reboot; peripheral detection fails after hot-unplug charger | — | — | 分诊优先级中，只有计划文档（USB3-ROLE-SYNC-PLAN-20261112） |
-| dikeckaan/mu300-linux | Issue | [#472](https://github.com/dikeckaan/mu300-linux/issues/472) | [Feature Request] Add an option to update without keeping user configurations/packages | — | — | 功能请求，优先级低 |
 | dikeckaan/mu300-linux | Issue | [#497](https://github.com/dikeckaan/mu300-linux/issues/497) | Proposal: list UU Linker as a community companion app in the README | — | — | 上游 README 的提议，优先级低 |
-| dikeckaan/mu300-linux | Issue | [#500](https://github.com/dikeckaan/mu300-linux/issues/500) | [Bug] 面板蜂窝遥测永久停在 Modem busy：采集器在身份阶段阻塞于 /dev/sdiag_nr | `openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/cell` | — | 分诊优先级中，未见处理 |
 | dikeckaan/mu300-linux | Issue | [#502](https://github.com/dikeckaan/mu300-linux/issues/502) | PHY CP assert twice in 12.7 days; each reset costs 2 min of mobile data because the 300 s CP dump blocks it | — | — | 分诊优先级中，未见处理；参见 docs/MU300-ISSUES-501-502-WCN-PR8.zh-CN.md |
 | dikeckaan/mu300-linux | Issue | [#505](https://github.com/dikeckaan/mu300-linux/issues/505) | Wi-Fi Direct (P2P GO) on the SC2355: two hostap fixes make a phone join | — | — | 功能请求，优先级低 |
 | dikeckaan/mu300-linux | Issue | [#506](https://github.com/dikeckaan/mu300-linux/issues/506) | 提示引导已锁定 F50 存储版256GB 已经root安装了面具，F50SPV1.0.0B08 | — | — | 使用问题，优先级中；与安装器的启动链检查有关 |
-| dikeckaan/mu300-linux | Issue | [#508](https://github.com/dikeckaan/mu300-linux/issues/508) | F50 (5.4, OpenWrt): Wi-Fi LED (keyboard-backlight) never appears — leds-sc27xx-keypad is not autoloaded | — | — | 优先级低，未见处理 |
 | kanoqwq/mu300-linux | PR | [#1](https://github.com/kanoqwq/mu300-linux/pull/1) | fix(v50): 可选的启动前内置 SIM1 路由修正与失败保护 | — | — | 草稿，只适用于确认过的特定 V50 板型，缺少整理后版本的实机证据 |
 | kanoqwq/mu300-linux | PR | [#7](https://github.com/kanoqwq/mu300-linux/pull/7) | Bring back "Lock Linux" on the F50 home page | — | — | 锁定 Linux 会改变自动回 Android 的约定（默认 5 次回退），待实机；迁移侧已有规则：锁定的设备先手动切回 Android |
 | kanoqwq/u30pro_openwrt | 提交 | [32a943ab8a](https://github.com/kanoqwq/u30pro_openwrt/commit/32a943ab8a714c02d48b05a4804983dd0deae041) | fix(pro): persist runtime NV notifications by default | `platforms/ums9632/devices/u30pro/overlay/etc/init.d/mu300-vendor` | Pro 实机 | A2：对齐原厂，改成默认写回；先做一次 Pro 实机轮次（nr_runtimenv1/2 前后哈希、拔电重启、核对双副本），在那之前保持关。用户 2026-12-05 按复查建议决定 |
 | kanoqwq/u30pro_openwrt | PR | [#7](https://github.com/kanoqwq/u30pro_openwrt/pull/7) | feat(sim): add PIN/PUK unlock panel to SIM management | — | — | 现有通用 AT 接口会记录解锁命令；需要专用的 PIN/PUK 接口和端到端日志脱敏 |
 | kanoqwq/u30pro_openwrt | Issue | [#4](https://github.com/kanoqwq/u30pro_openwrt/issues/4) | [MU5358] U30ProV1.0.0B24 初装兼容性、ADB 与恢复方式 | — | — | 分诊优先级高，未见 B24 的 USB 调试流程或恢复说明 |
-| kanoqwq/u30pro_openwrt | Issue | [#6](https://github.com/kanoqwq/u30pro_openwrt/issues/6) | U30 Pro 插卡版 切上网卡异常 | — | — | 分诊优先级高：切卡事务中断后回滚不彻底，后续切卡被拒 |
 | kanoqwq/u30pro_openwrt | Issue | [#8](https://github.com/kanoqwq/u30pro_openwrt/issues/8) | [U30 Pro] AIC8800 SDIO 总线挂死：AP 仍在广播但无法关联，需重启 Wi-Fi 才恢复 | `platforms/ums9632/devices/u30pro/native/kernel/ums9632/overlay/drivers/unisoc_platform/aic8800/` | R3 | 2026-11-30 新开：bus_if stopped 后 16 分钟不自愈，关开 Wi-Fi 才恢复。报告的内核 6.12.94-u30pro-p1 可能不是本项目的构建（推测）；我们的 Pro 也用 aic8800_fdrv SDIO，需要判断是否相同 |
 | kanoqwq/u30pro_openwrt | Issue | [#9](https://github.com/kanoqwq/u30pro_openwrt/issues/9) | MU5353 版支持吗？ | — | — | 2026-12-04 新开的机型询问，正文为空；没有设备资料前不处理 |
 
@@ -206,7 +201,6 @@
 | dikeckaan/mu300-linux | PR | [#509](https://github.com/dikeckaan/mu300-linux/pull/509) | fix(openwrt): propagate modem IPv6 DNS to downstream routers | `a949f668` | — | WAN 部分已移植（运营商额外的 IPv6 DNS 报给 netifd）；上游可选的 DHCPv6 直接下发仍待适配和实机验证 |
 | dikeckaan/mu300-linux | PR | [#512](https://github.com/dikeckaan/mu300-linux/pull/512) | openwrt: spread network RX softirqs to the big cores | — | R3 之后 | H4：不原样合并；先读原厂的 RPS 和中断亲和设置作依据，要做就用事件驱动加 ucode。用户 2026-12-05 按复查建议决定 |
 | dikeckaan/mu300-linux | Issue | [#54](https://github.com/dikeckaan/mu300-linux/issues/54) | OpenWrt, it is limited to USB 2.0 (480 Mbps) | `af6acce2`、`2059b638` | — | 可能已处理，但 Issue 仍开，评论称 USB 3 线缆仍无法枚举；与 PR #341、#355 一起看 |
-| dikeckaan/mu300-linux | Issue | [#455](https://github.com/dikeckaan/mu300-linux/issues/455) | Installer: one guided first-install package for non-technical users | `installer/engine/internal/gui/` | — | 部分可能已由图形安装器覆盖 |
 | dikeckaan/mu300-linux | Issue | [#461](https://github.com/dikeckaan/mu300-linux/issues/461) | USB charging is slow | — | — | 只有分析文档（U30AIR-CHARGE-AUDIT-20261108 等）；以原厂充电行为为准 |
 | dikeckaan/mu300-linux | Issue | [#470](https://github.com/dikeckaan/mu300-linux/issues/470) | OpenWrt: false-positive "missing kmod-nft-socket / kmod-nft-tproxy" | — | — | 报告基于已退役的 7.2；与 APK 元数据政策相关，按 AGENTS.md 不为对齐记录而改包元数据 |
 | dikeckaan/mu300-linux | Issue | [#490](https://github.com/dikeckaan/mu300-linux/issues/490) | U30 Air: charging starts only when the cable is attached at boot; a replug afterwards never resumes it | `a1eb65f2`、`db9c6230` | G5 | 可能已处理；G5 的 U30 Air 轮次顺带确认开机后插线能否开始充电 |
@@ -226,13 +220,16 @@
 | 仓库 | 类型 | 引用 | 标题 | 本仓库 | 阶段 | 理由 |
 | --- | --- | --- | --- | --- | --- | --- |
 | dikeckaan/mu300-linux | 提交 | [c3519e829e](https://github.com/dikeckaan/mu300-linux/commit/c3519e829ee29fd091a3566fd20240142d220fb5) | Online shrink with #473: adb alone again after the restart; a resumed run takes the transaction's region only | `installer/engine/internal/evidence/region.go`、`installer/engine/internal/probe/probe.go` | G9b-4 | M2：计算起点处的上游区域盖住旧固定偏移时，那里的残留头不算第二个候选，记进证明的 leftover_header（D62）。用户 2026-12-05 按复查建议决定 |
+| dikeckaan/mu300-linux | PR | [#451](https://github.com/dikeckaan/mu300-linux/pull/451) | installer: an OpenClash option, on by default, installed as an extra at OpenWrt's first boot | — | — | 1.2.0：由签名的功能拓展包（扩展合集）提供，安装器导入后勾选安装，默认不装；不再做安装器里的 OpenClash 默认选项 |
 | dikeckaan/mu300-linux | PR | [#467](https://github.com/dikeckaan/mu300-linux/pull/467) | UFS units on the 5.4 kernel: the make-room path on 4096-byte blocks (#396, step 2) | `installer/engine/internal/evidence/region.go`、`docs/INSTALLER-MIGRATION.zh-CN.md` | G9b-3 | M1：4K 逻辑块上的裸区域（含上游）在 R3 拒绝并给出下一步（D60，5537f98b）；支持要等 UFS 实机轮次。用户 2026-12-05 按复查建议决定 |
 | dikeckaan/mu300-linux | PR | [#468](https://github.com/dikeckaan/mu300-linux/pull/468) | Make room while Android keeps its data: online F2FS shrink of userdata (method: dikeckaan; implementation: kanoqwq) | `installer/engine/internal/evidence/region.go`、`installer/engine/internal/probe/probe.go` | G9b-4 | M3：卸载识别出 MU300-PREPARED-V1 标记就整次拒绝，提示用上游安装器续装或放弃（D62）；全新安装的提醒放 G9c。用户 2026-12-05 按复查建议决定 |
 | dikeckaan/mu300-linux | Issue | [#396](https://github.com/dikeckaan/mu300-linux/issues/396) | U30 Air with UFS storage (1 TB, Samsung KLUGGARHGB-B0E1): internal storage not detected | `upstream/mu300-mainline.config`、`installer/engine/internal/evidence/region.go` | G9b-3 | M1：UFS 4K 上的上游区域在 R3 拒绝并提示先用上游卸载器（D60）。用户 2026-12-05 按复查建议决定 |
+| dikeckaan/mu300-linux | Issue | [#455](https://github.com/dikeckaan/mu300-linux/issues/455) | Installer: one guided first-install package for non-technical users | `installer/engine/internal/gui/` | — | 1.2.0：各系统独立的图形安装器（不需要 Python），按功能分区，写具体机型 |
 | dikeckaan/mu300-linux | Issue | [#471](https://github.com/dikeckaan/mu300-linux/issues/471) | Dashboard shows no signal (RSRP/RSRQ null) on 5G SA: stat=8 not treated as registered | `openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/cell` | — | 2026-11-14 已处理：九字段 CESQ，状态 8 且有有效 NR 小区时只放行只读查询。11-29 的分诊误记为未见处理 |
 | dikeckaan/mu300-linux | Issue | [#501](https://github.com/dikeckaan/mu300-linux/issues/501) | Clock is wrong after every power cycle (no RTC backup): hostname-only NTP cannot recover when DNS goes through a proxy | `44ca96c2`、`a9f0f951` | X1 | X1（2026-12-06）：11-17 起开机先试一次不用 DNS 的数字 NTP 地址（44ca96c2、a9f0f951），死循环已解；不改 AT+CTZU（报告者测到 NITZ 不带时间）。G5 上机做断电后不联网开机的校时测试，Cloudflare 地址在国内不通再加国内的 |
 | dikeckaan/mu300-linux | Issue | [#507](https://github.com/dikeckaan/mu300-linux/issues/507) | SMS: emoji (characters above U+FFFF) are garbled on receive and silently lost on send (sms-pdu.awk UCS-2) | `rootfs/overlay/opt/mu300/lib/sms-pdu.awk`、`tests/test_sms_pdu_emoji.py` | X1 | X1（2026-12-06）：按 issue 里的补丁改收发两端（UTF-16 代理对、四字节 UTF-8），另把落单的代理项和超出 U+10FFFF 的值写成 U+FFFD；USSD 同一解码；网页、转发、运营商名的计数和解码原本就处理代理对。G5 上机收发一条带 emoji 的短信 |
 | dikeckaan/mu300-linux | Issue | [#511](https://github.com/dikeckaan/mu300-linux/issues/511) | IPV6 isn't available on certain devices and with certain settings | `upstream/modules/sprd_wlan_combo/sc2355/tx.c`、`tests/test_wifi_multicast_queue.py`、`docs/G5-REGRESSION.zh-CN.md` | R3 RC | U1（2026-12-06，用户按复查建议决定）：12-05 的新评论在 F50（6.18.60）上抓包实测，确认 AP 模式的 ip_acquired 门槛是唯一原因。不用评论里的二进制补丁，改主线模块：AP/GO 模式下不再按 ip_acquired 丢 IPv6（提交“Send unicast IPv6 to stations that had no DHCPv4 exchange”），测试桩覆盖 AP、GO、STA 和 PCIe、SDIO。R3 只用 6.18；Pro 用 AIC8800 不受影响。第二次上机按 H1 用例验收，影响 G5 已测的 Wi-Fi 驱动 |
+| kanoqwq/u30pro_openwrt | Issue | [#6](https://github.com/kanoqwq/u30pro_openwrt/issues/6) | U30 Pro 插卡版 切上网卡异常 | `platforms/ums9632/rootfs/overlay/opt/mu300/bin/mu300-physical-sim`、`openwrt/luci-app-mu300/htdocs/luci-static/resources/view/mu300/sim.js` | — | 1.2.0（8d5d3dcd，只有离线测试）：回滚先恢复保存的选卡（重启回到能用的卡），无论成败都按原意图恢复 WAN，只有完整回滚才清标记；标记残留时允许再切卡（含切回原卡，会重新给 SIM 上电、开射频），网页写明原因。路由在 SIM 断电后失败时自动重新上电涉及基带时序，留到 Pro 实机轮次 |
 
 ### 直接采用（`adopted`）
 
@@ -250,6 +247,9 @@
 | --- | --- | --- | --- | --- | --- | --- |
 | dikeckaan/mu300-linux | 提交 | [3c2235983f](https://github.com/dikeckaan/mu300-linux/commit/3c2235983f5971b6ff830f1659451816848bbc25) | Installers: Android's USB set to adb alone for the run (MTP off) | `installer/engine/internal/service/usb.go` | — | 已有等价实现：安装期间检查 MTP、切换 sys.usb.config 并在结束时恢复 |
 | dikeckaan/mu300-linux | PR | [#494](https://github.com/dikeckaan/mu300-linux/pull/494) | sim: preserve the selected SIM across charging-only boots | `tests/test_u30air_integration.py` | — | 评论指出上游在充电启动被唤醒后仍会退回 SIM1；Fusion 没有 sim-pending 回滚路径，评论里的两行补丁无处可落（见 #491） |
+| dikeckaan/mu300-linux | Issue | [#472](https://github.com/dikeckaan/mu300-linux/issues/472) | [Feature Request] Add an option to update without keeping user configurations/packages | — | — | 1.2.0 复查：安装器的“重装”就是不保留 OpenWrt 设置和软件包的更新（Android 数据不动），不另加选项 |
+| dikeckaan/mu300-linux | Issue | [#500](https://github.com/dikeckaan/mu300-linux/issues/500) | [Bug] 面板蜂窝遥测永久停在 Modem busy：采集器在身份阶段阻塞于 /dev/sdiag_nr | `openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/cell` | — | 1.2.0 复查（2026-12-07）：不受影响。上游后来给 IMEI 加了读 /dev/sdiag_nr 的后备（imei-diag），会卡在不可中断读；我们的采集器只用带超时的 AT+CGSN，没有这条后备 |
+| dikeckaan/mu300-linux | Issue | [#508](https://github.com/dikeckaan/mu300-linux/issues/508) | F50 (5.4, OpenWrt): Wi-Fi LED (keyboard-backlight) never appears — leds-sc27xx-keypad is not autoloaded | — | — | 1.2.0 复查：只在上游的 5.4 厂商内核。我们的 6.18 用移植的 leds-sc27xx-kpled，按设备树（sprd,ump9620-keypad-led）自动绑定，U30 Air 上已确认；F50 没有实机验证 |
 | kanoqwq/mu300-linux | 提交 | [47a96b3289](https://github.com/kanoqwq/mu300-linux/commit/47a96b3289bdbf6386fc9010ab43731bc98a7410) | fix(luci): preserve official VPN menus and allow untrusted APK installs | `tools/release-ui-policy.py` | R3 | A1：网页安装默认跳过 APK 签名检查，与我们靠签名保证扩展来源的做法相反，不采用。用户 2026-12-05 按复查建议决定 |
 | kanoqwq/openwrt-tools | PR | [#7](https://github.com/kanoqwq/openwrt-tools/pull/7) | fix(android): 声明并申请 ACCESS_LOCAL_NETWORK（Android 17 局域网被默认阻断） | `328c62da` | — | 已有对应实现，不引入重复初始化 |
 | kanoqwq/openwrt-tools | Release | [build-tools-e59c3f3](https://github.com/kanoqwq/openwrt-tools/releases/tag/build-tools-e59c3f3) | Installer build inputs e59c3f3 | — | — | 2026-11-25 发布，只是旧提交 e59c3f3 的构建输入，用不上 |
