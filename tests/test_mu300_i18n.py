@@ -45,6 +45,22 @@ class DashboardI18n(unittest.TestCase):
             self.assertTrue(all(translated.values()))
             self.assertTrue((PACKAGE / f'lmo/mu300.{lang}.lmo').is_file())
 
+    def test_zh_cn_catalog_translates_the_upstream_luci_strings_its_own_catalog_lacks(self):
+        # LuCI 26.339's wireless page added "Exclude DFS channels" (5 GHz, automatic channel) and its description;
+        # luci-i18n-base-zh-cn 26.339 does not translate them, so the Chinese page showed English (G5 round on rc1).
+        # LuCI loads every *.zh-cn.lmo, so this app's zh-cn catalog carries them.
+        import struct
+        po = (PACKAGE / 'po/zh-cn/mu300.po').read_text(encoding='utf-8')
+        pairs = dict(re.findall(r'^msgid "(.+)"\nmsgstr "(.+)"$', po, re.M))
+        self.assertEqual(pairs['Exclude DFS channels'], '排除 DFS 信道')
+        self.assertTrue(any(k.startswith('Automatic channel selection skips the DFS channels.') for k in pairs))
+        data = (PACKAGE / 'lmo/mu300.zh-cn.lmo').read_bytes()
+        index = struct.unpack('>I', data[-4:])[0]
+        texts = {data[o:o + n].decode() for _, _, o, n in
+                 (struct.unpack('>IIII', data[at:at + 16]) for at in range(index, len(data) - 4, 16))}
+        self.assertEqual(texts, set(pairs.values()))
+        self.assertIn('lmo/mu300.zh-cn.lmo', (TOP / 'openwrt/build-rootfs.sh').read_text())
+
     @unittest.skipUnless(shutil.which('po2lmo'), 'po2lmo is needed to verify bundled catalogs')
     def test_global_menu_catalogs_match_po_sources(self):
         with tempfile.TemporaryDirectory() as tmp:

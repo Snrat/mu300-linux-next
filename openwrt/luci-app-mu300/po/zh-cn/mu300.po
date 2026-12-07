@@ -1,0 +1,13 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh-cn\n"
+
+# Strings of the pinned upstream LuCI that its own zh-cn catalog (luci-i18n-base-zh-cn 26.339) does not translate yet.
+# This app's own pages are written in Chinese and need no entry here.
+# view/network/wireless.js, 5 GHz with automatic channel selection
+msgid "Exclude DFS channels"
+msgstr "排除 DFS 信道"
+
+msgid "Automatic channel selection skips the DFS channels. These need a radar check of 1 to 10 minutes before the access point starts, and the access point has to leave the channel when a radar is detected. Where all 5 GHz channels are DFS channels, no channel is found then."
+msgstr "自动选择信道时跳过 DFS 信道。这类信道在热点启动前要做 1 到 10 分钟的雷达检测，检测到雷达时热点必须离开该信道。如果所有 5 GHz 信道都是 DFS 信道，就选不到信道。"

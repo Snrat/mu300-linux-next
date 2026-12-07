@@ -20,6 +20,7 @@ FILES={
  'www/luci-static/resources/mu300/common.js':'openwrt/luci-app-mu300/htdocs/luci-static/resources/mu300/common.js',
  'usr/lib/lua/luci/i18n/mu300.en.lmo':'openwrt/luci-app-mu300/lmo/mu300.en.lmo',
  'usr/lib/lua/luci/i18n/mu300.tr.lmo':'openwrt/luci-app-mu300/lmo/mu300.tr.lmo',
+ 'usr/lib/lua/luci/i18n/mu300.zh-cn.lmo':'openwrt/luci-app-mu300/lmo/mu300.zh-cn.lmo',
 }
 
 def source_path(rel):
