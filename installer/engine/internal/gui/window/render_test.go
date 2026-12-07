@@ -8,7 +8,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
-	"strings"
+	"regexp"
 	"testing"
 	"time"
 
@@ -277,23 +277,58 @@ func TestInputMethodAndASCIIOnlyFields(t *testing.T) {
 	if ed := &s.u.editors["remote-password"].ed; ed.Mask != '•' {
 		t.Fatal("the SSH password is masked")
 	}
+
+	// the plan's typed confirmation (yes, ERASE): the input method was left on there (U30 Air, rc3-pre reinstall)
+	m.Screen, m.Mode = gui.ScreenPlan, "install"
+	m.Tx = snapshot(t, "ready", "plan", "part", nil)
+	m.Device = &txn.Device{Model: "U30 Air", Profile: "mu300-family", Slot: "a", UserdataBytes: 20 << 30}
+	m.Word, m.Lines, m.Banner = "yes", []string{m.Lang.T("plan.install.restart")}, nil
+	s.frame(nil)
+	s.typeIME("typed", "", "ｙｅｓ")
+	if m.Typed != "yes" || !s.u.imeOff {
+		t.Fatalf("plan confirmation %q, input method off %v", m.Typed, s.u.imeOff)
+	}
+	s.typeIME("typed", "shi", "是")
+	if m.Typed != "yes" || m.Banner == nil || m.Banner.Key != "input.ascii" {
+		t.Fatalf("plan confirmation %q, notice %+v", m.Typed, m.Banner)
+	}
+
+	// the removal question's typed word (MIGRATE, ERASE) before another installation is removed
+	m.Screen, m.Mode, m.Method, m.Banner = gui.ScreenOptions, "uninstall", "uninstall", nil
+	m.Question = &service.Confirmation{Kind: "erase_systems", Systems: []txn.SystemProof{
+		{Directory: "/openwrt", Name: "OpenWrt", ID: "openwrt", Version: "25.12.6"},
+		{Directory: "/ubuntu", Name: "Ubuntu", ID: "ubuntu", Version: "24.04"}}}
+	s.frame(nil)
+	s.typeIME("question-typed", "", "ＥＲＡＳＥ")
+	if m.QuestionTyped != "ERASE" || !s.u.imeOff {
+		t.Fatalf("removal confirmation %q, input method off %v", m.QuestionTyped, s.u.imeOff)
+	}
 }
 
-// Every ASCII-only field is one the pages draw, and the fields that may hold Chinese (the hotspot name, file
-// paths) keep the input method.
+// Every field the pages draw is classified: ASCII-only (the input method off) or one that may hold Chinese (the
+// hotspot name, file paths), which keeps it. A new field has to be put on one side; the plan's and the removal
+// question's typed confirmations were once on neither and kept the input method.
 func TestASCIIOnlyFieldsAreFieldsOfThePages(t *testing.T) {
 	source, err := os.ReadFile("pages.go")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for id := range asciiFields {
-		if !strings.Contains(string(source), `u.field(gtx, "`+id+`"`) {
-			t.Errorf("%s is not a field of the pages", id)
+	mayHoldChinese := map[string]bool{"ssid": true, "export-path": true, "extpath": true, "import": true, "remote-ext": true}
+	drawn := map[string]bool{}
+	for _, match := range regexp.MustCompile(`u\.field\(gtx, "([a-z-]+)"`).FindAllStringSubmatch(string(source), -1) {
+		drawn[match[1]] = true
+	}
+	if len(drawn) < len(asciiFields)+len(mayHoldChinese) {
+		t.Errorf("found only %d fields in pages.go", len(drawn))
+	}
+	for id := range drawn {
+		if asciiFields[id] == mayHoldChinese[id] {
+			t.Errorf("%s: ASCII-only %v, may hold Chinese %v", id, asciiFields[id], mayHoldChinese[id])
 		}
 	}
-	for _, id := range []string{"ssid", "export-path", "extpath", "import", "remote-ext"} {
-		if asciiFields[id] {
-			t.Errorf("%s may hold Chinese", id)
+	for id := range asciiFields {
+		if !drawn[id] {
+			t.Errorf("%s is not a field of the pages", id)
 		}
 	}
 }

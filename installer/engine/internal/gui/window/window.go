@@ -112,7 +112,7 @@ type window struct {
 // (Windows). The hotspot name and file paths keep it: they may be Chinese.
 var asciiFields = map[string]bool{
 	"address": true, "apn": true, "key": true, "size": true, "format": true,
-	"decision-typed": true, "model-typed": true, "remote-typed": true,
+	"typed": true, "question-typed": true, "decision-typed": true, "model-typed": true, "remote-typed": true,
 	"remote-host": true, "remote-password": true, "remote-password-again": true,
 	"resume-password": true, "verify-host": true, "verify-password": true,
 }
