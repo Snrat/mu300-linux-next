@@ -578,3 +578,37 @@ Windows 上引擎全部包 go vet、go test 通过；构建机上 `test_mu300_ex
 | 12 日志控制字符 | 维护者没有留意界面；从这次重装记录（debug.ndjson）取出 mke2fs 的原文，用 rc2 的 `gui.TerminalText` 处理后没有控制字符，离屏渲染进度页：原样显示是方块（与第二次上机的截图相同），处理后是 `done` 和缩进 |
 
 另：重装后数据卡回到 SIM1，`mu300-data-sim apply 1` 后 SIM2 联网。
+
+## rc3 的修改（2026-12-07）
+
+维护者 2026-12-07 要求第一版正式包尽可能完善，选了全部四项（中文状态和 DFS 翻译、重启后的状态、Pro 镜像去掉整盘升级、按新 LuCI 依赖重建扩展），
+四个代理扩展都发；发布形式为各系统的安装工具、系统包、扩展合集和每个扩展的单独包，并要求设备网页能上传系统包更新：
+
+| 项 | 修改 | 测试 |
+|---|---|---|
+| 更新和扩展页显示英文消息（第二次上机） | `fusion-update` 每条完成和失败消息另写中文 `message_zh`（63 处 `fail`、各 `status ... done`），中文页面显示它；停止的操作两边都写“已中断”（002ecdcd） | `test_fusion_update`：失败消息带中文、页面显示的每条消息都有中文；`test_fusion_update_page`、`test_fusion_extensions_page`；浏览器测试 |
+| 重启后仍显示“重启后生效” | `update.uc`：升级、上传升级或回退已完成，记录时间早于本次开机，且版本就是正在运行的系统时加 `rebooted`，页面写“已安装并重启 · 正在运行 版本”（回退写“已回退并重启”）（002ecdcd） | `test_fusion_update_page` 的重启前、重启后、回退、别的版本四种；浏览器测试 |
+| 网页上传系统包 | 系统更新页新增“上传系统包”：文件经 cgi-io 只能写到 Linux 分区上固定的 `/mnt/mu300-disk/.fusion-update/upload-system.zip`；`fusion-update inspect-file` 按 `apply --bundle` 的规则校验（签名、本机型、比已装的新），不合格的删除并写明原因；通过后列出版本、签名者、大小，确认两次后 `apply-file` 安装（大小和修改时间须与校验时相同），装完或失败都删除上传的文件（002ecdcd）；命令开始时上传区的按钮也立即停用（370839ef） | `test_fusion_update`：校验后安装并删除、不是更新的签名包被拒绝并删除；`test_fusion_update_page`：ACL 只开放 6 个方法和这一个文件，没上传、没校验、换了文件都拒绝；浏览器测试：只写固定位置、校验、两次确认、未校验的文件只能再校验 |
+| 无线页“Exclude DFS channels”未翻译 | 应用自带的 `mu300.zh-cn.lmo` 补这两条（luci-i18n-base-zh-cn 26.339 没有），LuCI 加载所有 `*.zh-cn.lmo`（b891095f） | `test_mu300_i18n` 新用例 |
+| U30 Pro、F50 Pro 镜像保留整盘升级 | `u30pro-package.py` 在升级软件包前删除 `luci-app-attendedsysupgrade`、`attendedsysupgrade-common`、`owut`（不跑卸载脚本），并检查确实删掉；依赖记录写 `removed`，所以预备根要重建（1cc9411d） | `test_package_upgrades` 新用例；rc3 构建的 Pro 发布检查 |
+| 扩展带的 LuCI 库落后（第二次上机：6 个可升级） | 四个扩展按 1.2.0 镜像和当前软件源重建，上游锁定不变：PassWall2 build 4，OpenClash、Nikki、HomeProxy build 2（551439d4） | `test-extension-build` |
+| 发布只带扩展合集 | `fusion-release.py check` 还要求合集里的每个扩展包放在旁边（同样字节，不多不少），`publish` 一起上传（e627a8e3） | `test_fusion_release` 新用例 |
+
+构建机上 `test_fusion_update`、`test_fusion_update_page`、`test_fusion_extensions_page`、`test_fusion_extensions`、`test_mu300_ext`、
+`test_mu300_i18n`、`test_package_upgrades`、`test_stock_upgrade_disabled` 共 136 个，1 个失败：`test_fixed_commands_only` 的期望里少了两个上传命令，
+补上后（0b59af62）与 `test_fusion_release` 一起重跑 23 个通过。Windows 上浏览器测试 `fusion-update-browser.py`、`fusion-extensions-browser.py`
+各 6 轮（中英土，360/1280 px）通过，`test-extension-build` 37 个通过。
+
+## U30 Air 第三次上机（rc3，计划）
+
+rc3 的版本号仍是 fusion-1.2.0。为了在设备上走一遍上传升级，另构建一份只改版本号的 rc3-pre（fusion-1.2.0-rc3，本地分支 `rc3-pre`，
+不推送；按版本排序低于 fusion-1.2.0），先装它，再从网页上传真正的 rc3，这样设备最后运行的就是要发布的那份 rc3。
+
+1. 维护者用 rc3-pre 的图形界面“重装已有内置分区”（只清空 OpenWrt 分区及设置），之后 `mu300-data-sim apply 1`。
+2. 网页上传：`.txt` 在页面上拒绝；上传 rc3-pre 自己的设备升级包，校验拒绝（版本不比已装的新）并删除；上传 rc3 的设备升级包，
+   校验通过后列出版本、签名者和大小，确认两次安装，重启后页面写“已安装并重启 · 正在运行 fusion-1.2.0”，设置保留。
+3. 网页回退到 rc3-pre，重启后写“已回退并重启”；再上传 rc3 升回。
+4. 中文：更新页和扩展页的完成、失败消息，无线页“排除 DFS 信道”。
+5. 扩展：四个扩展的单独包和扩展合集都从网页上传；安装、换装（PassWall2 → OpenClash → Nikki → HomeProxy → PassWall2）、卸载；
+   每次看 `/tmp` 没有残留，“软件包”页不再把扩展带的 LuCI 库列为可升级；在线索引（电脑上的本地索引）换装一次。
+6. 最后的整套检查经 USB。U30 Pro、F50 Pro（去掉整盘升级）、V50、F50、M3、M3 Pro 和 macOS 版仍只有离线验证。
