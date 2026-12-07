@@ -71,6 +71,10 @@ PACKAGES = ('dnsmasq-full', 'wireguard-tools', 'luci-proto-wireguard', 'luci', '
             # Only the empty base package here: coreutils-stty would take /bin/stty (alternative 300) from BusyBox
             # on the AT setup path (mu300-at, mu300-atd), which no U30 Pro hardware has verified.
             'coreutils')
+# The official base carries OpenWrt's online firmware upgrade: it flashes whole-disk armsr images, which would
+# overwrite the eMMC. Removed before the package upgrades, as openwrt/build-rootfs.sh removes them from the MU300
+# images (the Pro images kept them with only their web pages disabled until rc3; G5).
+WHOLE_DISK_UPGRADES = ('luci-app-attendedsysupgrade', 'attendedsysupgrade-common', 'owut')
 # The prepared root is retained: later builds only reapply the sources, so dependencies() records what it installed
 # from, and every reuse compares that record with the current inputs. A root prepared before 44ba4868 added WireGuard
 # to PACKAGES was reused by later builds, and the U30 Pro and F50 Pro images shipped without it.
@@ -192,6 +196,7 @@ def dependencies():
     # Materialize only package user declarations; never start target services.
     runpy.run_path(str(REPO/'openwrt/stage-lpac.py'))['install'](ROOT, LAYOUT['lpac_apks'], ROOT_IMAGE)
     runpy.run_path(str(TOP/'openwrt/stage-wifi.py'))['install'](ROOT, LAYOUT['wifi_apks'], ROOT_IMAGE)
+    remove_whole_disk_upgrades(command)
     upgrade_packages(command)
     subprocess.run(['docker', 'run', '--rm', '--platform', 'linux/arm64',
                     '-v', str(ROOT) + ':/target', '--entrypoint', '/bin/sh',
@@ -200,6 +205,18 @@ def dependencies():
                     'for f in /target/lib/apk/packages/*.rusers; do [ ! -f "$f" ] || add_group_and_user "$f"; done'], check=True)
     (STAGE / DEPENDENCIES).write_text(json.dumps(dependency_inputs(), indent=1) + '\n')
     (STAGE / 'state.json').write_text(json.dumps({'base': BASE_SHA, 'step': 'dependencies-installed'}))
+
+
+def remove_whole_disk_upgrades(command):
+    """Remove the online firmware upgrade the official base carries (WHOLE_DISK_UPGRADES) and check it is gone."""
+    packages = (ROOT/'lib/apk/db/installed').read_text()
+    present = [p for p in WHOLE_DISK_UPGRADES if re.search(r'^P:' + re.escape(p) + r'$', packages, re.M)]
+    if present:
+        subprocess.run(command + ['del', '--scripts=no', '--commit-hooks=no', *present], check=True)
+    packages = (ROOT/'lib/apk/db/installed').read_text()
+    left = [p for p in WHOLE_DISK_UPGRADES if re.search(r'^P:' + re.escape(p) + r'$', packages, re.M)]
+    if left:
+        raise ValueError('The online firmware upgrade is still installed: ' + ' '.join(left))
 
 
 def upgrade_packages(command):
@@ -230,6 +247,7 @@ def dependency_inputs():
     """What dependencies() installs from: the official base, the image that runs apk, the package list and the
     reviewed package upgrades."""
     return {'base': BASE_SHA, 'root_image': ROOT_IMAGE, 'packages': list(PACKAGES),
+            'removed': list(WHOLE_DISK_UPGRADES),
             'package_upgrades': hashlib.sha256(PACKAGE_UPGRADES.read_bytes()).hexdigest()}
 
 
@@ -257,6 +275,8 @@ def check_dependencies():
             'different OpenWrt base' if recorded.get('base') != current['base'] else '',
             'reviewed package upgrades changed' if recorded.get('package_upgrades') != current['package_upgrades']
             else '',
+            'removed packages changed: ' + ' '.join(current['removed'])
+            if recorded.get('removed') != current['removed'] else '',
         ) if part) or 'package order changed'
     raise ValueError('Prepared root was installed from other dependency inputs (' + why + '). Rebuild it in the '
                      'runner with tools/u30pro-package.py rebuild-root, then build again')

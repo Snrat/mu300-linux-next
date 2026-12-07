@@ -241,6 +241,21 @@ class ReviewedList(unittest.TestCase):
         self.assertLess(deps.index('upgrade_packages(command)'), deps.index('DEPENDENCIES).write_text'))
         self.assertIn("'package_upgrades'", text[text.index('def dependency_inputs():'):])
 
+    def test_pro_roots_remove_the_whole_disk_upgrade_like_the_mu300_images(self):
+        # rc3: the U30 Pro and F50 Pro roots kept owut and luci-app-attendedsysupgrade (the base carries them) with
+        # only their web pages disabled; they flash whole-disk armsr images
+        text = (TOP / 'platforms/ums9632/tools/u30pro-package.py').read_text()
+        deps = text[text.index('def dependencies():'):text.index('def remove_whole_disk_upgrades(')]
+        self.assertLess(deps.index('stage-wifi.py'), deps.index('remove_whole_disk_upgrades(command)'))
+        self.assertLess(deps.index('remove_whole_disk_upgrades(command)'), deps.index('upgrade_packages(command)'))
+        pro = re.search(r"^WHOLE_DISK_UPGRADES = \(([^)]*)\)", text, re.M).group(1)
+        mu300 = re.search(r'^apk del (luci-app-attendedsysupgrade [^>]*?) >/dev/null',
+                          (TOP / 'openwrt/build-rootfs.sh').read_text(), re.M).group(1)
+        self.assertEqual(re.findall(r"'([^']+)'", pro), mu300.split())
+        # a root prepared before the removal is stale: its record has no 'removed'
+        self.assertIn("'removed': list(WHOLE_DISK_UPGRADES)", text[text.index('def dependency_inputs():'):])
+        self.assertIn("recorded.get('removed') != current['removed']", text)
+
 
 if __name__ == '__main__':
     unittest.main()
