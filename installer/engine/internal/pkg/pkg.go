@@ -499,11 +499,31 @@ func (b *Bundle) Product(product, cache string) (*txn.Package, error) {
 		if _, err := verifySelected(staging, b.Catalog, product); err != nil {
 			return nil, err
 		}
-		if err := os.Rename(staging, output); err != nil && !isDir(output) {
+		if err := renameDir(staging, output); err != nil && !isDir(output) {
 			return nil, err
 		}
 	}
 	return verifySelected(output, b.Catalog, product)
+}
+
+// renameWaits are the pauses before renameDir tries again (3.1 s in all).
+var renameWaits = []time.Duration{100 * time.Millisecond, 200 * time.Millisecond, 400 * time.Millisecond,
+	800 * time.Millisecond, 1600 * time.Millisecond}
+
+// renameDir moves the composed directory STAGING to OUTPUT. Windows refuses to rename a directory while another
+// process has one of its files open; a virus scanner reading the files just composed does so for a moment
+// (G5 observation 13: "Access is denied" once, right after the bundle was unpacked, not again). Only that
+// refusal is tried again, for a few seconds; any other error, or the same one after the last pause, is returned.
+func renameDir(staging, output string) error {
+	err := os.Rename(staging, output)
+	for _, wait := range renameWaits {
+		if err == nil || !transientRename(err) {
+			break
+		}
+		time.Sleep(wait)
+		err = os.Rename(staging, output)
+	}
+	return err
 }
 
 // Select verifies a Fusion bundle (folder or ZIP) and composes, into CACHE, the installer of the product
