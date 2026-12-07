@@ -747,3 +747,12 @@ U30 Air 实机（经 USB，电脑的上网改走有线网络后）：
 | 索引 | 发布说明定稿（b249bf16）后生成 `fusion-index.json`（发布日期 2026-12-08，`145d4ec6…`），维护者同意后在内存中签名（mu300-fusion-index）；`fusion-release.py check` 通过，`ssh-keygen -Y verify` 五个签名都正确 |
 | 发布 | 维护者同意后：附注标签 `fusion-1.2.0` 指向 1f92c7a7；`fusion-release.py publish --yes` 建发布（不是预发布，设为最新），11 个文件；`releases/latest` 指向 fusion-1.2.0，从 latest 地址下载的索引与签名的那份一致；`main` 快进到本记录所在提交 |
 | 发布后在线检查 | U30 Air（正式版）对 GitHub 的在线检查：第一次 curl 56（连接被断开），之后 3 次连接超时；00:18 页面自动检查时还能连上，是设备移动网络到 GitHub 时通时不通。改用 `fusion-update check --source` 从电脑提供与 GitHub 发布相同的索引和签名（`145d4ec6…`）：签名校验通过，“installed fusion-1.2.0; the newest release is fusion-1.2.0: up to date”，更新源设置仍是默认 |
+
+## 正式版之后（2026-12-08）
+
+| 项 | 结果 |
+|---|---|
+| 扩展包装好后没有菜单入口 | LuCI 把菜单缓存在浏览器会话里，装扩展前打开的标签页一直用旧菜单（Nikki）。扩展包页面打开时和已装扩展变化时调用 `ui.menu.flushCache()`，与 LuCI 的软件包页相同（47b69c62）；U30 Air 上用旧缓存的标签页验证，打开扩展包页后再进其他页面就有 Nikki |
+| Nikki 连不上节点 | 不是 Fusion 的问题：订阅的 `proxy-server-nameserver: udp://127.0.0.1:7874` 是给 OpenClash／手机客户端的写法，路由器上没有这个端口。打开 Nikki 的“覆盖 DNS 服务器”并启用 `proxy-server-nameserver` 一行后正常（节点约 50 ms，Google 200）。开“遵循规则”而不启用这一行时，mihomo 拒绝配置、Nikki 退出 |
+| WPA3 热点起不来 | OpenWrt 25.12.6 的 wifi-scripts（2e905e0ca5）默认 `sae_groups=19 20 21`，SC2355 的固件 SAE 只做组 19，hostapd 里的 Unisoc 检查拒绝；检查本身还把 hostapd 以 -1 结尾的组列表读成“有第二个组”，只写 19 也被拒。纯 WPA3 和混合模式都起不来，自动信道时显示为“ACS 失败”。25.12.5 不写组，所以 10 月 19 日 U30 Air 的混合模式实测（一加 11 走 SAE）能用。修复：钩子默认组 19（明确写的保留），检查只把大于 0 的第二项当第二个组（93251009，测试 `test_wifi_sae_policy`）|
+| WPA3 实机 | U30 Air 装上 93251009 编出的 wpad／hostapd-common／wifi-scripts（原文件备份在设备 `/root/wifi-sae-before.tar.gz`）：自动信道选 149、80 MHz，纯 WPA3，组 19、PMF 必需、信标保护开，hostapd 6 秒内启用；手机 `auth_alg=sae`、四次握手完成、`mfp: true`，DHCP 和 ping 正常。混合模式和修改密码后重连还没有在这一版上测 |
