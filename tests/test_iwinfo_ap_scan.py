@@ -99,6 +99,32 @@ class Patch(unittest.TestCase):
         self.assertNotEqual(subprocess.run(['sh','-n'], input=body(broken), text=True,
                                           capture_output=True).returncode, 0)
 
+    @unittest.skipUnless(shutil.which('sh') and shutil.which('sed'), 'Requires a POSIX shell and sed')
+    def test_source_edit_runs_again_in_the_reused_buildroot(self):
+        # The buildroot volume keeps the Makefile edit: a second build must find it done, not fail.
+        script = (TOP/'openwrt/build-iwinfo-ap-scan-inner.sh').read_text()
+        edit = script[script.index('P=package/network/utils/iwinfo'):script.index("sed -i 's/^PKG_RELEASE")]
+        tag = ('PKG_SOURCE_DATE:=2026-05-26\nPKG_SOURCE_VERSION:=66bdd1a071895d91babc9b9228bb84626bbce226\n'
+               'PKG_MIRROR_HASH:=e58dab2e33c52b0c217134e81b3ba5376b7a3b57dc1885edf62826573d9f6292\n')
+        new = ('PKG_SOURCE_DATE:=2026-11-28\nPKG_SOURCE_VERSION:=c67b30a5bcc2c57ba2d7c6ade3b45f63a562fe10\n'
+               'PKG_MIRROR_HASH:=4b14c2df1e273acf187558ac847a7327da7a1be895b685c04adb9dcaf44ae7cf\n')
+        with tempfile.TemporaryDirectory() as d:
+            makefile = Path(d)/'package/network/utils/iwinfo/Makefile'
+            makefile.parent.mkdir(parents=True)
+            def run():
+                return subprocess.run(['sh', '-eu', '-c', edit], cwd=d, capture_output=True, text=True)
+            makefile.write_text('PKG_NAME:=iwinfo\n' + tag + 'PKG_RELEASE:=1\n', newline='\n')
+            for attempt in (1, 2):
+                result = run()
+                self.assertEqual(result.returncode, 0, (attempt, result.stderr))
+                self.assertEqual(makefile.read_text(), 'PKG_NAME:=iwinfo\n' + new + 'PKG_RELEASE:=1\n')
+            # a source that is neither the tag's nor the reviewed one, or a tag whose hash differs, stops the build
+            for text in (tag.replace('66bdd1a0', '0123abcd'),
+                         tag.replace('e58dab2e', 'ffffffff'),
+                         new.replace('4b14c2df', 'ffffffff')):
+                makefile.write_text(text, newline='\n')
+                self.assertNotEqual(run().returncode, 0, text)
+
     def test_dispatch_is_explicit_and_idempotent(self):
         original = '''static int nl80211_get_scanlist(const char *ifname, char *buf, int *len)
 {
