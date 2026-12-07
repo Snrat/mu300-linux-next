@@ -1,6 +1,15 @@
-MU300 Fusion 1.2.0 Beta
+MU300 Fusion 1.2.0
 
-This is the first public release of MU300 Fusion, a Beta for now (fusion-1.2.0-beta). The full release fusion-1.2.0 will update over it, from the device page or with the desktop installer.
+This is the first full release of MU300 Fusion. A device with fusion-1.2.0-beta updates to it directly, from the device's page System → System update or with the desktop installer; its settings and installed extensions are kept.
+
+Changes since the Beta
+
+- The update page shows and uses only a check made for the running release: after a rollback or an update it no longer carries over the previous system's "up to date" or "update available", and asks for a new check.
+- On the U30 Pro, M3 Pro and F50 Pro, a physical card switch that failed and could not fully go back to the old card no longer locks the switch: the old card's settings are restored first, the network starts again once the old card is routed back, and the page says a card (the old one included) can be chosen and switched to again (kanoqwq/u30pro_openwrt#6).
+- Mbed TLS 3.6.8 (21 security advisories, among them a TLS 1.3 SNI authentication bypass) and zlib 1.3.2 (with the fixes of its 2026 security audit); iwinfo 2026-11-28, and the MU300 image's libiwinfo with the nearby hotspot scan patch is rebuilt from that version. Only the ucode packages are held back now.
+- The Aurora theme author's update source is built in (see System below).
+- Kernel 7.x is set aside for now; the MU300 line uses Linux 6.18 LTS only.
+- A disclaimer is added (at the end).
 
 Desktop installer
 
@@ -24,10 +33,10 @@ Models
 
 System
 
-- The image's packages are updated to the reviewed versions of the OpenWrt 25.12.6 feeds, with fixes such as libubox's blobmsg_json out-of-bounds read, uhttpd's unauthenticated denial of service (GHSA-p2hf-3hpj-hfpc), px5g, ca-bundle and LuCI 26.339; see the table below.
+- The image's packages are updated to the reviewed versions of the OpenWrt 25.12.6 feeds, with fixes such as libubox's blobmsg_json out-of-bounds read, uhttpd's unauthenticated denial of service (GHSA-p2hf-3hpj-hfpc), Mbed TLS, zlib, px5g, ca-bundle and LuCI 26.339; see the table below.
 - The ucode packages stay as they were: libucode 2026.07.09 in the feed makes anchored validations accept a multi-line value whose first line matches, fixed upstream only on 2026-11-27. Please do not upgrade ucode on its own on the Software page.
 - The device's scripts validate input against the whole value, unaffected by that ucode behaviour.
-- Aurora theme 1.4.3. The theme author's update source is built in: the first boot adds the author's snapshots feed and the key that ships with the theme, so the theme design page no longer asks for it; the image stays on the reviewed 1.4.3, and upgrading from that feed is the user's choice on the Software page.
+- Aurora theme 1.4.3. On the F50, V50, U30 Air and M3, which have the theme design page, the theme author's update source is built in: the first boot adds the author's snapshots feed and the key that ships with the theme, so the theme design page no longer asks for it; the image stays on the reviewed 1.4.3, and upgrading from that feed is the user's choice on the Software page.
 - Hotspot fix (#511): clients that never made an IPv4 DHCP exchange (static IPv4, IPv6 only) now receive unicast IPv6; neighbour discovery and ping6 work.
 - Emoji in SMS and USSD text are no longer garbled (#507).
 - The U30 Pro, M3 Pro and F50 Pro images no longer carry Attended Sysupgrade and owut either, like the other models: they upgrade by whole-disk images and would bypass Fusion's update and rollback.
@@ -46,10 +55,12 @@ The packages of the images are updated to the reviewed versions of the OpenWrt 2
 | ca-bundle | 20260816-r1 | 20260816-r2 | all |
 | jshn | 2026.06.19~7dd12784-r1 | 2026.11.02~ff13b89e-r1 | all |
 | libblobmsg-json20260213 | 2026.06.19~7dd12784-r1 | 2026.11.02~ff13b89e-r1 | all |
+| libiwinfo-data | 2026.05.26~66bdd1a0-r1 | 2026.11.28~c67b30a5-r1 | all |
+| libiwinfo20230701 | 2026.05.26~66bdd1a0-r1 | 2026.11.28~c67b30a5-r1 | f50pro, u30pro |
 | libjson-script20260213 | 2026.06.19~7dd12784-r1 | 2026.11.02~ff13b89e-r1 | all |
+| libmbedtls21 | 3.6.7-r1 | 3.6.8-r1 | all |
 | libubox20260213 | 2026.06.19~7dd12784-r1 | 2026.11.02~ff13b89e-r1 | all |
 | luci | 26.288.56989~75a306d | 26.339.72443~397a3fe | all |
-| luci-app-attendedsysupgrade | 26.288.56989~75a306d | 26.339.72443~397a3fe | f50pro, u30pro |
 | luci-app-firewall | 26.288.56989~75a306d | 26.339.72443~397a3fe | all |
 | luci-app-package-manager | 26.288.56989~75a306d | 26.339.72443~397a3fe | all |
 | luci-base | 26.288.56989~75a306d | 26.339.72443~397a3fe | all |
@@ -63,16 +74,16 @@ The packages of the images are updated to the reviewed versions of the OpenWrt 2
 | luci-proto-ppp | 26.288.56989~75a306d | 26.339.72443~397a3fe | all |
 | luci-ssl | 26.288.56989~75a306d | 26.339.72443~397a3fe | all |
 | luci-theme-bootstrap | 26.288.56989~75a306d | 26.339.72443~397a3fe | all |
-| owut | 2026.08.30~9b51eeec-r1 | 2026.11.26~66b7fee4-r1 | f50pro, u30pro |
 | ppp | 2.5.2-r4 | 2.5.2-r5 | all |
 | ppp-mod-pppoe | 2.5.2-r4 | 2.5.2-r5 | all |
 | px5g-mbedtls | 11 | 13 | all |
 | uhttpd | 2026.08.24~373145f7-r1 | 2026.11.05~93b05e0b-r1 | all |
 | uhttpd-mod-ubus | 2026.08.24~373145f7-r1 | 2026.11.05~93b05e0b-r1 | all |
+| zlib | 1.3.1-r1 | 1.3.2-r2 | all |
 
-Held back (reasons in openwrt/package-upgrades.json): iwinfo, libiwinfo-data, libiwinfo20230701, libmbedtls21, zlib, libucode20230711, ucode, ucode-mod-digest, ucode-mod-fs, ucode-mod-html, ucode-mod-log, ucode-mod-math, ucode-mod-nl80211, ucode-mod-rtnl, ucode-mod-socket, ucode-mod-ubus, ucode-mod-uci, ucode-mod-uclient, ucode-mod-uloop.
+Held back (reasons in openwrt/package-upgrades.json): libucode20230711, ucode, ucode-mod-digest, ucode-mod-fs, ucode-mod-html, ucode-mod-log, ucode-mod-math, ucode-mod-nl80211, ucode-mod-rtnl, ucode-mod-socket, ucode-mod-ubus, ucode-mod-uci, ucode-mod-uclient, ucode-mod-uloop.
 
-This release differs from the candidate rc3 verified on the U30 Air only by two desktop installer fixes (the input method is off where the plan asks for yes or ERASE; a short retry when Windows refuses the cache rename while composing an image), its version, and the official feeds of the build day (December 7): iwinfo, liblzma and r8152-firmware are newer, and the feed rebuilt curl, OpenSSL, ttyd and others against zlib 1.3.2 (same versions); libmbedtls21, zlib and libiwinfo stay at rc3's versions (held back, below). These programs and libraries load normally in the images of all three models. Checked on a U30 Air: update and rollback over SSH from the graphical and command-line installers, the device's web update, switching extensions from the online catalog and an uploaded bundle, the Windows and Linux installers over wireless ADB, reinstallation, removal, a new installation that shrinks Android's data partition online, and IPv6 on the hotspot (#511). Also checked on rc3: the upload of a release on the device page and the update from it, the Chinese messages of the update page and the Chinese DFS option; the new extension builds, the rollback on the page and the two installer fixes are not yet verified on hardware (the extensions were installed with real apk on the rc3 images). V50, F50, M3, U30 Pro, M3 Pro, F50 Pro and the macOS installer are checked offline only, as are moving from other installations and emoji in SMS (#507).
+Checked on a U30 Air: an update from fusion-1.2.0-beta by uploading this release on the device page, with the check, both confirmations, installation and reboot; afterwards it runs fusion-1.2.0, the upload is deleted and the update page does not carry over the check made before the update; the Aurora author's update source and key are added at the first boot; the nearby hotspot scan works with the hotspot running (the new libiwinfo); and the full hardware check over USB (27 items) matches the Beta's. The desktop installers are built from the same sources as the Beta's, on which (and on its candidates) a new installation, reinstallation, removal, and update and rollback from the desktop were checked on hardware. The extensions were installed and reinstalled with real apk on this release's images of all three models. The Pro physical card switch fix, the V50, F50, M3, U30 Pro, M3 Pro, F50 Pro and the macOS installer are checked offline only.
 
 Disclaimer
 

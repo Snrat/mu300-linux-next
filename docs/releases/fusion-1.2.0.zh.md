@@ -1,6 +1,15 @@
-MU300 Fusion 1.2.0 Beta
+MU300 Fusion 1.2.0
 
-这是 MU300 Fusion 第一个对外发布的版本，目前为 Beta（fusion-1.2.0-beta）。之后的正式版 fusion-1.2.0 可以在设备网页或电脑端安装器上直接覆盖升级本版。
+这是 MU300 Fusion 的第一个正式版。装了 fusion-1.2.0-beta 的设备，可以在设备网页“系统 → 系统更新”或电脑端安装器上直接升级到本版，设置和装好的扩展都会保留。
+
+相对 Beta 的变化
+
+- 更新页只显示、只使用为正在运行的版本做的检查：回退或升级之后，页面不再沿用上一个系统的“已是最新”或“有新版本”，要重新检查一次。
+- U30 Pro、M3 Pro、F50 Pro 切换物理上网卡时，如果切换失败、换回原来的卡也没有完成，切换不再被锁住：先恢复原来的上网卡设置，原来的卡接回后重新启动网络，页面提示可以重新选择上网卡（包括原来的卡）再切换（kanoqwq/u30pro_openwrt#6）。
+- Mbed TLS 升到 3.6.8（修 21 个安全公告，含 TLS 1.3 的 SNI 认证绕过），zlib 升到 1.3.2（含 2026 年安全审计的修复）；iwinfo 升到 2026-11-28，MU300 镜像里带周边热点扫描补丁的 libiwinfo 也按这个版本重新编译。现在只有 ucode 一组暂不更新。
+- Aurora 主题作者的更新源已内置（见下面“系统”）。
+- 内核 7.x 的支持暂时拿掉，MU300 一线只用 Linux 6.18 LTS。
+- 加了免责声明（见文末）。
 
 电脑端安装器
 
@@ -24,10 +33,10 @@ MU300 Fusion 1.2.0 Beta
 
 系统
 
-- 镜像里的软件包更新到 OpenWrt 25.12.6 官方软件源审阅过的版本，包括 libubox 的 blobmsg_json 越界读、uhttpd 的未认证拒绝服务（GHSA-p2hf-3hpj-hfpc）、px5g、ca-bundle 和 LuCI 26.339 等修正，清单见下表。
+- 镜像里的软件包更新到 OpenWrt 25.12.6 官方软件源审阅过的版本，包括 libubox 的 blobmsg_json 越界读、uhttpd 的未认证拒绝服务（GHSA-p2hf-3hpj-hfpc）、Mbed TLS、zlib、px5g、ca-bundle 和 LuCI 26.339 等修正，清单见下表。
 - ucode 一组暂不更新：feed 里的 libucode 2026.07.09 会让带锚点的校验接受第一行合法的多行值，上游 2026-11-27 才修。请不要在“软件包”页面单独升级 ucode。
 - 设备端脚本的输入校验改为按整个值匹配，不受上面的 ucode 行为影响。
-- Aurora 主题 1.4.3。主题作者的更新源已内置：首次开机时加入作者的 snapshots 源和随主题提供的公钥，主题设计页不再提醒添加；镜像仍是审阅过的 1.4.3，是否从该源升级由用户在“软件包”页决定。
+- Aurora 主题 1.4.3。F50、V50、U30 Air、M3 带主题设计页，主题作者的更新源已内置：首次开机时加入作者的 snapshots 源和随主题提供的公钥，主题设计页不再提醒添加；镜像仍是审阅过的 1.4.3，是否从该源升级由用户在“软件包”页决定。
 - 热点修正（#511）：没有经过 IPv4 DHCP 的客户端（静态 IPv4、只用 IPv6）现在能收到 IPv6 单播，邻居发现和 ping6 正常。
 - 短信和 USSD 里的 emoji 不再乱码（#507）。
 - U30 Pro、M3 Pro、F50 Pro 的镜像也不再带 Attended Sysupgrade 和 owut，与其他机型一致：它们按整盘镜像升级，会绕过 Fusion 的更新和回退。
@@ -46,10 +55,12 @@ MU300 Fusion 1.2.0 Beta
 | ca-bundle | 20260816-r1 | 20260816-r2 | 全部 |
 | jshn | 2026.06.19~7dd12784-r1 | 2026.11.02~ff13b89e-r1 | 全部 |
 | libblobmsg-json20260213 | 2026.06.19~7dd12784-r1 | 2026.11.02~ff13b89e-r1 | 全部 |
+| libiwinfo-data | 2026.05.26~66bdd1a0-r1 | 2026.11.28~c67b30a5-r1 | 全部 |
+| libiwinfo20230701 | 2026.05.26~66bdd1a0-r1 | 2026.11.28~c67b30a5-r1 | f50pro, u30pro |
 | libjson-script20260213 | 2026.06.19~7dd12784-r1 | 2026.11.02~ff13b89e-r1 | 全部 |
+| libmbedtls21 | 3.6.7-r1 | 3.6.8-r1 | 全部 |
 | libubox20260213 | 2026.06.19~7dd12784-r1 | 2026.11.02~ff13b89e-r1 | 全部 |
 | luci | 26.288.56989~75a306d | 26.339.72443~397a3fe | 全部 |
-| luci-app-attendedsysupgrade | 26.288.56989~75a306d | 26.339.72443~397a3fe | f50pro, u30pro |
 | luci-app-firewall | 26.288.56989~75a306d | 26.339.72443~397a3fe | 全部 |
 | luci-app-package-manager | 26.288.56989~75a306d | 26.339.72443~397a3fe | 全部 |
 | luci-base | 26.288.56989~75a306d | 26.339.72443~397a3fe | 全部 |
@@ -63,16 +74,16 @@ MU300 Fusion 1.2.0 Beta
 | luci-proto-ppp | 26.288.56989~75a306d | 26.339.72443~397a3fe | 全部 |
 | luci-ssl | 26.288.56989~75a306d | 26.339.72443~397a3fe | 全部 |
 | luci-theme-bootstrap | 26.288.56989~75a306d | 26.339.72443~397a3fe | 全部 |
-| owut | 2026.08.30~9b51eeec-r1 | 2026.11.26~66b7fee4-r1 | f50pro, u30pro |
 | ppp | 2.5.2-r4 | 2.5.2-r5 | 全部 |
 | ppp-mod-pppoe | 2.5.2-r4 | 2.5.2-r5 | 全部 |
 | px5g-mbedtls | 11 | 13 | 全部 |
 | uhttpd | 2026.08.24~373145f7-r1 | 2026.11.05~93b05e0b-r1 | 全部 |
 | uhttpd-mod-ubus | 2026.08.24~373145f7-r1 | 2026.11.05~93b05e0b-r1 | 全部 |
+| zlib | 1.3.1-r1 | 1.3.2-r2 | 全部 |
 
-暂不更新（原因见 openwrt/package-upgrades.json）：iwinfo, libiwinfo-data, libiwinfo20230701, libmbedtls21, zlib, libucode20230711, ucode, ucode-mod-digest, ucode-mod-fs, ucode-mod-html, ucode-mod-log, ucode-mod-math, ucode-mod-nl80211, ucode-mod-rtnl, ucode-mod-socket, ucode-mod-ubus, ucode-mod-uci, ucode-mod-uclient, ucode-mod-uloop.
+暂不更新（原因见 openwrt/package-upgrades.json）：libucode20230711, ucode, ucode-mod-digest, ucode-mod-fs, ucode-mod-html, ucode-mod-log, ucode-mod-math, ucode-mod-nl80211, ucode-mod-rtnl, ucode-mod-socket, ucode-mod-ubus, ucode-mod-uci, ucode-mod-uclient, ucode-mod-uloop.
 
-本版与 U30 Air 上验证过的候选版 rc3 只差电脑端安装器的两处修正（计划页输入 yes 或 ERASE 时关闭输入法；Windows 上合成镜像缓存时改名被拒的短暂重试）和版本号，以及构建当天（12 月 7 日）官方软件源的变化：iwinfo、liblzma、r8152-firmware 是新版，curl、OpenSSL、ttyd 等由官方源按 zlib 1.3.2 重新编译（版本号不变）；libmbedtls21、zlib 和 libiwinfo 保持 rc3 的版本（见下面“暂不更新”）。这些程序和库在三个机型的镜像里都能正常加载。U30 Air 已实机验证：电脑端图形界面和命令行经 SSH 升级、回退，设备网页在线升级，扩展在线和离线换装，Windows 和 Linux 版经无线 ADB 检查，重装、卸载和在线缩小 Android 数据分区的全新安装，以及热点 IPv6（#511）。rc3 上另验证了设备网页上传系统包并升级、更新页的中文消息和无线页的 DFS 中文；扩展包的新构建、网页回退和这两处安装器修正还没有实机验证（扩展包在 rc3 和 rc3 的镜像上做了真实 apk 模拟）。V50、F50、M3、U30 Pro、M3 Pro、F50 Pro 和 macOS 版只有离线验证；从其他安装迁移和短信 emoji（#507）也只有离线验证。
+实机验证（U30 Air）：从 fusion-1.2.0-beta 在设备网页上传本版系统包升级，校验、两次确认、安装和重启都正常；升级后运行 fusion-1.2.0，上传的文件已删除，更新页没有沿用升级前的检查结果；Aurora 作者的更新源和公钥在首次开机时自动加入；开着热点时周边热点扫描正常（新的 libiwinfo）；经 USB 的整套硬件检查（27 项）与 Beta 一致。电脑端安装器与 Beta 由同一份源码编译，Beta 和它的候选版上已实机验证过全新安装、重装、卸载、电脑端升级和回退。功能拓展包在三个机型的本版镜像上用真实 apk 做了安装和重装模拟。Pro 物理换卡的修复，以及 V50、F50、M3、U30 Pro、M3 Pro、F50 Pro 和 macOS 版，只有离线验证。
 
 免责声明
 

@@ -709,3 +709,34 @@ Beta 之后继续：用 Beta 图形界面重装验证输入法、经 USB 的整�
 | 观察 15 结论 | 原因：LuCI 核心的头部在每个页面（含登录页）加载 `luci.js` 并创建 `L = new LuCI()`；Aurora 1.4.3 登录页不加载 `cbi.js`，而 `luci.js`（26.339）要用其中的 `String.prototype.format`。在 Beta 上临时让登录页加载 `cbi.js`，这条错误消失，但随后 `luci.js` 初始化时在未登录状态下调用 `luci/getFeatures`、`file/list`、`uci/get` 被拒绝，控制台出现 `RPCError … Access denied`；临时切到 LuCI 自带的 Bootstrap 主题，登录页有同样的 `uci/get` 拒绝。登录页上只有 `cbi.js`、`luci.js` 和两段内联脚本，没有我们的插件。所以要让控制台完全干净只能改 LuCI 核心；补丁（cc43d6a2）只是把一条报错换成默认主题也有的另一条，已撤回（c95e8664），设备上的主题文件已恢复原样。登录不受影响，记为上游问题（Aurora 与 LuCI 26.339），维护者同意后报给作者：eamonxg/luci-theme-aurora#104 |
 | 观察 18 审阅 | Mbed TLS 3.6.8（2026-11-16）修 21 个安全公告，含 TLS 1.3 HelloRetryRequest 的 SNI 认证绕过（高危）和 TLS 1.2 重新协商的内存泄露；zlib 1.3.2 带 2026 年安全审计的修复（gzprintf 堆溢出、crc32_combine64 死循环、inflateCopy/deflateCopy 未初始化内存），1.3.2 仍有已公布未修的问题。正式版升级这两个（6bc4ef23），同时消除 Beta 里“按 zlib 1.3.2 编译、运行 1.3.1”的不一致。iwinfo、libiwinfo 仍暂不更新：MU300 镜像的 libiwinfo 是在 OpenWrt v25.12.6 标签的源码（66bdd1a0）上加 SC2355 扫描补丁自编的，新版来自标签之后的 25.12 分支，要一起升级就得改这个软件包的源码版本、确认补丁、实机测周边热点扫描 |
 | 第 8 轮离线总回归（f875eff8） | 主树 1662 个，1 个错误；Pro 231 个通过；Pro 发布检查 34 个脚本全部通过。那个错误是 `test_charge_control` 的 `test_native_screen_resume_preserves_limit_and_otg_guard`：容器里一次 `charge.uc pause` 退出码 0、输出为空。`charge.uc` 每条路径（含异常）都会输出一行 JSON，所以是容器运行时在 16 路并发下丢了输出，和第 1 轮第 4 条同类；同样的空输出在第 1 轮和上游原版的基线运行（kano-cf-base1、kano-cf-base4、kano-re1 等）里都出现过。同一检出单独重跑这个模块 3 次，13 个全部通过。判断为负载下的环境问题，不改产品代码 |
+
+## 正式版 fusion-1.2.0（2026-12-08）
+
+| 项 | 结果 |
+|---|---|
+| Beta 之后的代码检查 | 25 个提交逐项看过；一处问题：iwinfo 的构建在复用的源码卷里改 Makefile，改动留在卷里，第二次构建会停在旧版本检查上；改为只改旧版本、每次核对新版本（9e3e1693，带测试）。7.x 移除不影响装了 Beta 的设备：Fusion 只发过 6.18，fusion-update 不读旧的内核选择 |
+| 版本号 | `release-version` 改为 `fusion-1.2.0`（183ed1fd） |
+| 构建 | 第一次：Pro 根文件系统装包时 downloads.openwrt.org 连接中断（3 个包），网络问题；第二次（`keep`）：libiwinfo 新版编好，但输出目录留着 Beta 的 66bdd1a0 apk，`iwinfo-ap-scan-state.py` 拒绝两个，改为复制前删掉旧的（1f92c7a7，带测试）；第三次在 1f92c7a7 上 00:07 完成 |
+| 镜像对比 | 三个机型相对 Beta 只差 libiwinfo/libiwinfo-data（2026.11.28~c67b30a5；MU300 为带扫描补丁的 r1001）、libmbedtls21 3.6.8-r1、zlib 1.3.2-r2；都带 `96-aurora-feed`。Pro 镜像只有 luci-theme-aurora，没有主题设计页和公钥，脚本在 Pro 上直接跳过 |
+| 功能拓展包 | 沿用 Beta 发布的 `fusion-extensions-bundle.zip`（`30f73c1e…`）；RealPackages、RealReinstall 在三个机型的正式版镜像上通过 |
+| 签名 | 维护者同意后，在内存中签名四个包的目录文件（mu300-fusion-bundle）；索引在实机测完、发布说明定稿后签 |
+
+| 文件 | 字节 | SHA-256 |
+|---|---:|---|
+| `MU300-fusion-1.2.0-windows-x64.zip` | 94,263,415 | `8e9e26b040c781851dbf127da5633e3d4410ec0bd9e4e380203d05004de155ec` |
+| `MU300-fusion-1.2.0-macos-arm64.zip` | 97,560,438 | `4ad0c7c0b10ca855d50bba437fe4a0ccf181b19c9befd740ce60a298e5a539c8` |
+| `MU300-fusion-1.2.0-linux-x64.zip` | 94,689,547 | `37782d57d91dfd2cb9796ee0eaa24d5f5e01f6519d99fda54907691134c49a33` |
+| `MU300-fusion-1.2.0-device-update.zip` | 79,536,948 | `73be616aaf5f76309e00aec33bd077f01f39c1ce062e58da184823b6a3eb45d3` |
+| `fusion-extensions-bundle.zip`（功能拓展包，同 Beta） | 109,058,278 | `30f73c1e9ca7b55680d025896715eb20ee40404ff1555f83f51a8581e804bf67` |
+
+U30 Air 实机（经 USB，电脑的上网改走有线网络后）：
+
+| 项 | 结果 |
+|---|---|
+| 升级前 | 运行 Beta；在 Beta 上做一次在线检查（“已是最新”，GitHub 最新为 Beta）。维护者在主题设计页加过的 Aurora 源和公钥备份到设备 `/root/fusion-final-backup` 后移除，`customfeeds.list` 与镜像原文件一致（`95e2e8de…`） |
+| 网页上传升级 | 设备从电脑取包、同源交给上传控件；上传后校验通过（fusion-1.2.0，签名者 mu300-fusion，75.9 MB），两次确认后安装，00:16 重启，约 45 秒后运行 `mu300-fusion-1.2.0-r20261207.155947-g1f92c7a7-s3fabd5f2`，可回退到 Beta；上传文件已删除，测试用的同源链接已从旧系统删除 |
+| 更新页 | 当前 fusion-1.2.0；打开页面时自动检查（设计如此），之前显示“尚未检查”，不沿用 Beta 的检查；检查结果“fusion-1.2.0-beta · 已是最新版本”（GitHub 最新仍是 Beta）。重启后的“已安装并重启”被这次自动检查替换，没有看到 |
+| Aurora 源 | 首次开机 `96-aurora-feed` 加回 snapshots 源和公钥（与主题自带的一致），脚本执行后删除；最终状态与升级前相同 |
+| 软件包 | libiwinfo20230701 2026.11.28~c67b30a5-r1001（world 固定本地构建）、libiwinfo-data r1、libmbedtls21 3.6.8-r1、zlib 1.3.2-r2 |
+| 周边热点扫描 | 热点开着（5 GHz 36 信道）：开机约 30 秒时第一次命令行扫描 0 个；之后命令行和 ubus 各三次，22–27 个，每次 1–3 秒 |
+| 整套硬件检查 | 27 节，退出码全部与 Beta 一致；文字差异只有时间、任务 ID、地址、流量计数，以及 Wi‑Fi 客户端 1→0（电脑 Wi‑Fi 未连）和电池 92% 充电中→100% 已充满（“充满一次”在真正充满后不再接管） |
