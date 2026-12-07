@@ -329,6 +329,8 @@ return view.extend({
 	start: function(call, quiet) {
 		var self = this;
 		self.checkButton.disabled = self.upgradeButton.disabled = self.rollbackButton.disabled = true;
+		self.uploadButton.disabled = true;
+		self.uploadedBox.querySelectorAll('button').forEach(function(button) { button.disabled = true; });
 		return call().then(function(reply) {
 			if (reply && reply.ok) {
 				if (call === callUpgrade || call === callRollback || call === callApplyUpload) self.restarting = true;
