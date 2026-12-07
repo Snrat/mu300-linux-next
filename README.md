@@ -4,7 +4,7 @@
 
 Fusion 把三个原本分开维护的项目合到一起：dikeckaan 的 MU300 原项目、kanoqwq 的 MU300 维护版和 U30 Pro 移植。它们共用一套构建入口和一个通用安装包，安装时按机型自动选用对应的载荷。
 
-> **当前版本：`fusion-1.2.0-beta`，第一个对外发布的版本，见 [Releases](https://github.com/Snrat/mu300-linux-next/releases)。**
+> **当前版本：`fusion-1.2.0`，第一个正式版，见 [Releases](https://github.com/Snrat/mu300-linux-next/releases)。**
 > U30 Air 已通过实机验收：全新安装、重装、卸载、Android 与 OpenWrt 互相切换，电脑端和设备网页的升级、回退和上传系统包，以及功能拓展包的安装、换装和卸载。F50、V50、M3、U30 Pro、M3 Pro、F50 Pro 只做过离线验证，没有在实机上安装过，请不要用在需要稳定工作的设备上。
 
 ## 目录
