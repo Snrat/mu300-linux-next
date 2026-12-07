@@ -231,8 +231,7 @@ class U30ProCards(fixtures.PhysicalCardsFixture):
         marker=self.run/'mu300/u30pro-switch-incomplete'
         for shell in self.each_shell():
             state=dict(self.initial,cfun=[0,1]);self.state.write_text(json.dumps(state))
-            for name in ('chip_select','psim_select'):(self.hw/name).write_text('0
-')
+            for name in ('chip_select','psim_select'):(self.hw/name).write_text('0\n')
             for pending in (self.run/'mu300').glob('u30pro-route-pending-*'):pending.unlink()
             marker.touch();(self.tmp/'commands').unlink(missing_ok=True)
             r=self.call(shell,'apply','0')
