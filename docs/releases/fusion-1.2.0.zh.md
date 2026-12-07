@@ -12,11 +12,11 @@ MU300 Fusion 1.2.0 Beta
 - 卸载也支持装在 TF 卡上和 Android 数据分区镜像里的系统；回到 Android 后清理旧安装器留下的 Magisk 模块和安装文件。
 - 另出不带电脑端程序的设备升级包（-device-update.zip），设备网页在线升级下载它。
 
-扩展包
+功能拓展包
 
-- 四个代理扩展：PassWall2 26.11.23-4、OpenClash 0.48.002-2、Nikki 1.26.2-2、HomeProxy 26.275.28698-2，同属一个互斥组，一次只装一个。都按 1.2.0 的镜像和当前官方软件源重新构建，带的 LuCI 库与镜像同为 26.339，“软件包”页不再把它们列为可升级。发布里每个扩展包单独提供，也有包含全部四个的扩展合集。
-- 扩展合集：一个文件里带签名的扩展索引和其中的所有扩展包。电脑安装器安装或重装时可以导入合集并勾选扩展（默认不装），新系统首次开机时安装；设备网页“系统 → 扩展包”也可以上传合集离线安装。
-- 同一互斥组里可以直接换装另一个扩展：确认后卸载旧扩展、删除它的配置（不留备份），再装新的；失败时恢复旧扩展和它的配置。删除的配置包括软件包配置清单声明、由软件包自己生成的文件（如 PassWall2 的 /etc/config/passwall2），以及卸载脚本在 /tmp 里留下的副本（如 OpenClash 的 /tmp/openclash）。单独卸载同样清理 /tmp。
+- 功能拓展包（fusion-extensions-bundle.zip）：一个文件里带签名的扩展索引和其中的全部扩展，发布只提供这一个扩展文件。里面的扩展同属一个互斥组，一次只装一个；都按 1.2.0 的镜像和当前官方软件源重新构建，带的 LuCI 库与镜像同为 26.339，“软件包”页不再把它们列为可升级。
+- 电脑安装器安装或重装时可以导入功能拓展包并勾选扩展（默认不装），新系统首次开机时安装；设备网页“系统 → 扩展包”也可以上传功能拓展包离线安装。
+- 同一互斥组里可以直接换装另一个扩展：确认后卸载旧扩展、删除它的配置（不留备份），再装新的；失败时恢复旧扩展和它的配置。删除的配置包括软件包配置清单声明、由软件包自己生成的文件（如 /etc/config 里扩展自己的设置），以及卸载脚本在 /tmp 里留下的副本。单独卸载同样清理 /tmp。
 
 机型
 
@@ -71,6 +71,6 @@ MU300 Fusion 1.2.0 Beta
 | uhttpd | 2026.08.24~373145f7-r1 | 2026.11.05~93b05e0b-r1 | 全部 |
 | uhttpd-mod-ubus | 2026.08.24~373145f7-r1 | 2026.11.05~93b05e0b-r1 | 全部 |
 
-暂不更新（原因见 openwrt/package-upgrades.json）：libiwinfo-data, libmbedtls21, zlib, libucode20230711, ucode, ucode-mod-digest, ucode-mod-fs, ucode-mod-html, ucode-mod-log, ucode-mod-math, ucode-mod-nl80211, ucode-mod-rtnl, ucode-mod-socket, ucode-mod-ubus, ucode-mod-uci, ucode-mod-uclient, ucode-mod-uloop.
+暂不更新（原因见 openwrt/package-upgrades.json）：iwinfo, libiwinfo-data, libiwinfo20230701, libmbedtls21, zlib, libucode20230711, ucode, ucode-mod-digest, ucode-mod-fs, ucode-mod-html, ucode-mod-log, ucode-mod-math, ucode-mod-nl80211, ucode-mod-rtnl, ucode-mod-socket, ucode-mod-ubus, ucode-mod-uci, ucode-mod-uclient, ucode-mod-uloop.
 
 本版与 U30 Air 上验证过的候选版 rc3 只差电脑端安装器的两处修正（计划页输入 yes 或 ERASE 时关闭输入法；Windows 上合成镜像缓存时改名被拒的短暂重试），以及版本号。U30 Air 已实机验证：电脑端图形界面和命令行经 SSH 升级、回退，设备网页在线升级，扩展在线和离线换装，Windows 和 Linux 版经无线 ADB 检查，重装、卸载和在线缩小 Android 数据分区的全新安装，以及热点 IPv6（#511）。rc3 上另验证了设备网页上传系统包并升级、更新页的中文消息和无线页的 DFS 中文；扩展包的新构建、网页回退和这两处安装器修正还没有实机验证（扩展包在 rc3 和 1.1.0 的镜像上做了真实 apk 模拟）。V50、F50、M3、U30 Pro、M3 Pro、F50 Pro 和 macOS 版只有离线验证；从其他安装迁移和短信 emoji（#507）也只有离线验证。

@@ -21,9 +21,11 @@
   },
   {
    "names": [
-    "libiwinfo-data"
+    "iwinfo",
+    "libiwinfo-data",
+    "libiwinfo20230701"
    ],
-   "reason": "libiwinfo-data 2026.11.28 is built from the same source as the image's own libiwinfo20230701; it moves only together with a rebuild of that package from the new source."
+   "reason": "iwinfo, libiwinfo-data and libiwinfo20230701 2026.11.28 reached the 25.12 feed on 2026-12-07, after rc3. They come from one source: the MU300 image builds its own libiwinfo20230701 from it, the U30 Pro and F50 Pro images take the feed's. They move together, with that rebuild, for the full 1.2.0."
   }
  ],
  "upgrades": {

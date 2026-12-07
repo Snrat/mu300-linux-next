@@ -2,7 +2,7 @@
 
 The index is what the device updater trusts: only the release key, for the index namespace,
 may sign it, and every byte of the bundle it names (the device update) must match it. A release also holds
-the bundles for the computers, with the same firmware, a copy of the extension bundle and of each package in it.
+the bundles for the computers, with the same firmware, and a copy of the extension bundle (its only file of extensions).
 """
 from datetime import datetime, timezone
 import hashlib
@@ -59,17 +59,11 @@ class ReleaseIndex(unittest.TestCase):
         # the extension bundle's own checks are tested with tools/fusion-release.py's extension commands
         self.extensions = self.out / 'fusion-extensions-bundle.zip'
         self.extensions.write_bytes(b'extension bundle')
-        self.packages = {}
-        for name in ('alpha-1.0-1.fusion-ext.zip', 'beta-2.0-3.fusion-ext.zip'):
-            path = self.out / name
-            path.write_bytes(name.encode() * 3)
-            self.packages[name] = {'file': name, 'bytes': path.stat().st_size,
-                                   'sha256': hashlib.sha256(path.read_bytes()).hexdigest()}
         self.checked_extensions = []
 
         def stub(path, signers, now=None):
             self.checked_extensions.append(Path(path).name)
-            return {'extensions': list(self.packages.values())}, 'fusion-test'
+            return {'extensions': [{'file': 'alpha-1.0-1.fusion-ext.zip'}]}, 'fusion-test'
         patcher = patch.dict(RELEASE['check'].__globals__, {'check_extensions_bundle': stub})
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -195,25 +189,14 @@ class ReleaseIndex(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'fusion-extensions-bundle.zip is missing'):
             RELEASE['check'](self.out, signers=self.signers)
 
-    def test_the_release_carries_each_package_of_its_extension_bundle(self):
+    def test_the_release_offers_its_extensions_as_the_bundle_only(self):
+        # the single packages stay in the release `extensions`, where devices download them from the catalog
         ssh_sign(self.key, 'mu300-fusion-index', self.write())
         RELEASE['check'](self.out, signers=self.signers)
-        alpha, beta = (self.out / name for name in self.packages)
-        data = alpha.read_bytes()
-        alpha.unlink()
-        with self.assertRaisesRegex(ValueError, 'each package of its extension bundle; missing: alpha-1.0-1'):
+        (self.out / 'alpha-1.0-1.fusion-ext.zip').write_bytes(b'one extension')
+        with self.assertRaisesRegex(ValueError, 'fusion-extensions-bundle.zip only; remove: alpha-1.0-1.fusion-ext.zip'):
             RELEASE['check'](self.out, signers=self.signers)
-        # the same size, other bytes; another size
-        for changed in (data[:-1] + b'x', data + b'x'):
-            with self.subTest(size=len(changed)):
-                alpha.write_bytes(changed)
-                with self.assertRaisesRegex(ValueError, 'alpha-1.0-1.fusion-ext.zip differs from the package'):
-                    RELEASE['check'](self.out, signers=self.signers)
-        alpha.write_bytes(data)
-        (self.out / 'gamma-1.0-1.fusion-ext.zip').write_bytes(beta.read_bytes())
-        with self.assertRaisesRegex(ValueError, 'does not hold: gamma-1.0-1.fusion-ext.zip'):
-            RELEASE['check'](self.out, signers=self.signers)
-        (self.out / 'gamma-1.0-1.fusion-ext.zip').unlink()
+        (self.out / 'alpha-1.0-1.fusion-ext.zip').unlink()
         RELEASE['check'](self.out, signers=self.signers)
 
     def test_names_match_the_bundle_tool(self):
@@ -248,7 +231,7 @@ class ReleaseIndex(unittest.TestCase):
                           'MU300-fusion-1.1.0-windows-x64.zip', 'MU300-fusion-1.1.0-windows-x64.zip.sha256',
                           'MU300-fusion-1.1.0-macos-arm64.zip', 'MU300-fusion-1.1.0-macos-arm64.zip.sha256',
                           'MU300-fusion-1.1.0-linux-x64.zip', 'MU300-fusion-1.1.0-linux-x64.zip.sha256',
-                          'fusion-extensions-bundle.zip', 'alpha-1.0-1.fusion-ext.zip', 'beta-2.0-3.fusion-ext.zip'])
+                          'fusion-extensions-bundle.zip'])
         # a pre-release (fusion-1.1.0-beta) is marked so and does not become releases/latest, where devices look
         index = INDEX['parse'](index_file.read_bytes())
         beta = RELEASE['release_command'](self.out, dict(index, version='fusion-1.1.0-beta'), 'owner/repo')

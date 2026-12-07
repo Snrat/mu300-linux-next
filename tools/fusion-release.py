@@ -5,8 +5,9 @@ extension packages.
 A release (G4) is the four bundles tools/fusion-bundle.py writes, each signed: one for each computer
 (MU300-<version>-windows-x64.zip, -macos-arm64.zip, -linux-x64.zip) and the device update
 (MU300-<version>-device-update.zip), which the index names because a device's online update downloads it whole;
-with a copy of the extension bundle (fusion-extensions-bundle.zip) as it stands in the release `extensions`, and
-a copy of each package the bundle holds (<id>-<version>.fusion-ext.zip), for those who want one extension.
+with a copy of the extension bundle (fusion-extensions-bundle.zip) as it stands in the release `extensions`: the one
+file of extensions a release offers. The single packages stay in the release `extensions`, where devices download them
+from the catalog; a release does not carry them.
 
   fusion-release.py index BUNDLE --notes-zh FILE --notes-en FILE [--published YYYY-MM-DD] --out DIRECTORY
       checks that BUNDLE is the signed device update, then writes DIRECTORY/fusion-index.json (the bytes to sign)
@@ -14,9 +15,8 @@ a copy of each package the bundle holds (<id>-<version>.fusion-ext.zip), for tho
       run by the key holder, as for the bundles (docs/FUSION-SIGNING.zh-CN.md)
   fusion-release.py check DIRECTORY
       DIRECTORY holds the four bundles and their .sha256, fusion-index.json and fusion-index.json.sig, and the
-      extension bundle with each of its packages: every signature, the device bundle's size and digest, the
-      versions, the same firmware in all four bundles, the extension bundle's catalog and packages, and the
-      packages next to it (the ones it holds, the same bytes, no others) must agree
+      extension bundle, and no single extension package: every signature, the device bundle's size and digest, the
+      versions, the same firmware in all four bundles, and the extension bundle's catalog and packages must agree
   fusion-release.py publish DIRECTORY [--repo OWNER/NAME] [--yes]
       checks DIRECTORY, then creates the GitHub release of the existing tag named by the
       index version with those files (gh release create --verify-tag). Without --yes
@@ -155,26 +155,11 @@ def check(directory, signers=None, now=None):
     extensions = directory / EXTENSIONS['BUNDLE_FILE']
     if not extensions.is_file():
         raise ValueError(f'{extensions.name} is missing: a release carries a copy of the extension bundle')
-    extension_catalog, _ = check_extensions_bundle(extensions, signers, now=now)
-    release_packages(directory, extension_catalog)
+    check_extensions_bundle(extensions, signers, now=now)
+    single = [p.name for p in packages_in(directory)]
+    if single:
+        raise ValueError(f'A release offers its extensions as {extensions.name} only; remove: ' + ', '.join(single))
     return index, signer, bundle_signer
-
-
-def release_packages(directory, catalog):
-    """The extension packages next to the release's extension bundle: each package the bundle's CATALOG lists,
-    at its size and digest, and no other. The bundle check verified those bytes (signature and manifest)."""
-    listed = {entry['file']: entry for entry in catalog['extensions']}
-    extra = [p.name for p in packages_in(directory) if p.name not in listed]
-    if extra:
-        raise ValueError(f'Packages {EXTENSIONS["BUNDLE_FILE"]} does not hold: ' + ', '.join(extra))
-    missing = [name for name in listed if not (Path(directory) / name).is_file()]
-    if missing:
-        raise ValueError('A release carries each package of its extension bundle; missing: ' + ', '.join(missing))
-    for name, entry in listed.items():
-        path = Path(directory) / name
-        if path.stat().st_size != entry['bytes'] or digest(path) != entry['sha256']:
-            raise ValueError(f'{name} differs from the package in {EXTENSIONS["BUNDLE_FILE"]}')
-    return [Path(directory) / name for name in listed]
 
 
 def computer_bundles(directory, device_name):
@@ -195,7 +180,6 @@ def release_command(directory, index, repo):
     for path in computer_bundles(directory, name).values():
         files += [path, path.with_name(path.name + '.sha256')]
     files.append(directory / EXTENSIONS['BUNDLE_FILE'])
-    files += packages_in(directory)  # check(): the packages of that bundle, no others
     notes = index['notes']['zh'] + '\n\n---\n\n' + index['notes']['en'] + '\n'
     # A pre-release (fusion-1.2.0-beta) is marked so and never becomes the latest release: releases/latest, where
     # devices look for updates by default, stays on the last full release.

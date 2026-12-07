@@ -44,8 +44,8 @@ sudo dnf install git python3 gcc make cmake clang llvm lld bison flex m4 \
 一次发布有同一固件的四个包（G4 起，按系统分包）：`MU300-<版本>-windows-x64.zip` 顶层放 `Fusion-Installer.exe`
 （图形界面，默认）和 `fusion-install.exe`（命令行），`-macos-arm64.zip`（只支持 Apple 芯片）和 `-linux-x64.zip`
 顶层放 `Fusion-Installer` 和 `fusion-install`，各带 `tools/` 下本系统一套固定版本的 ADB；`-device-update.zip`
-不带电脑端程序，版本索引指向它，设备在线升级整个下载这个包。发布里还附一份扩展合集 `fusion-extensions-bundle.zip` 和合集里的每个扩展包
-`<id>-<版本>.fusion-ext.zip`（从发布 `extensions` 复制）。四个包来自主机程序集
+不带电脑端程序，版本索引指向它，设备在线升级整个下载这个包。发布里还附一份扩展合集 `fusion-extensions-bundle.zip`（发布说明里叫“功能拓展包”，从发布 `extensions`
+复制），不单独附扩展包。四个包来自主机程序集
 （`tools/fusion-host-set.py`）：Windows 版在构建机上不用 cgo 编译，macOS、Linux 版取 `gui-native.yml` 对同一
 installer/engine tree 编好的 CI 产物，ADB 从 `installer/platform-tools*.json` 固定的压缩包取出。各机型的发行包不带主机程序。
 用户不需要 Python 或 platform-tools。设备内执行的 ARM64 工具和固件仍走固件构建与校验流程。
