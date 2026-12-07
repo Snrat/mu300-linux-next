@@ -672,3 +672,30 @@ rc3 的版本号仍是 fusion-1.2.0。为了在设备上走一遍上传升级，
 18. 观察：rc3 之后 OpenWrt 25.12 源上了 libmbedtls21 3.6.8、zlib 1.3.2 和 iwinfo/libiwinfo 2026.11.28，Beta 构建因未审阅而停止；Beta 暂不更新它们（bc6575be、7c426dc6），正式版审阅。
 
 维护者 2026-12-07 决定先出 Beta（fusion-1.2.0-beta，GitHub 预发布，不成为最新版本），剩下的上机项（经 USB 的整套检查、用 Beta 图形界面重装验证输入法）在 Beta 之后继续；发布只附一个“功能拓展包”（扩展合集），不单独附扩展包，发布说明不提扩展的用途。
+
+## 发布 fusion-1.2.0-beta（2026-12-07，7c426dc6）
+
+维护者 2026-12-07 决定：Beta 是第一个对外发布的版本，不考虑旧版兼容，设为 GitHub 的最新版本（不标预发布）；发布只附一个功能拓展包，
+说明不提扩展的用途。与 rc3 相比：安装器两处修正（0a060b6f 输入法、9e6f93fc 改名重试），版本号，以及构建当天官方源的变化
+（iwinfo 2026.11.28、liblzma 5.8.5、r8152-firmware r3 是新版；curl、OpenSSL、ttyd、libelf、libgio、libgdbm 和 Python 的 zlib 模块
+由官方源按 zlib 1.3.2 重新编译，版本号不变；libmbedtls21 3.6.7、zlib 1.3.1、libiwinfo 2026.05.26 暂不更新）。三个机型的镜像里
+这些程序和库都能加载（podman 里运行 curl、openssl、ttyd、python3 的 zlib/ssl/lzma，musl 加载库时没有未解析的符号）；iwinfo 的程序文件与
+rc3 逐字节相同。构建：主机程序集 96a36aa（CI 运行 47816841837），第一次在打包时因未审阅的升级停止（bc6575be 暂不更新），第二次 Pro
+编译同样停止（7c426dc6 加上 libiwinfo20230701、iwinfo），清理第一次留下的暂存后打包，20:51 完成。
+
+| 文件（`fusion-1.2.0-beta` 发布） | 字节 | SHA-256 |
+|---|---|---|
+| `MU300-fusion-1.2.0-beta-windows-x64.zip` | 94,256,628 | `48e03ceefced3be791469607f3557335076fe305bb41edad6c189a7225f3dd4c` |
+| `MU300-fusion-1.2.0-beta-macos-arm64.zip` | 97,553,644 | `90c74cb9f22c382615d14c64e7a5743ba558c1e10784ae6abc527538a9dfc705` |
+| `MU300-fusion-1.2.0-beta-linux-x64.zip` | 94,682,754 | `c88f397b271ca32a54c183fe3344eb894d1d41e56795b75656c0af94e8d78f7e` |
+| `MU300-fusion-1.2.0-beta-device-update.zip` | 79,530,154 | `1e9dc529de14e0f9aa0041288431ad2ee57cb889fdc76d223366254c55a0bccf` |
+| `fusion-extensions-bundle.zip`（功能拓展包） | 109,058,278 | `30f73c1e9ca7b55680d025896715eb20ee40404ff1555f83f51a8581e804bf67` |
+| `fusion-index.json` | 18,618 | `87ec82d9…` |
+
+- 签名（维护者同意）后 `fusion-release.py check` 通过，`ssh-keygen -Y verify` 五个签名都正确；`main` 快进到 393185fe 并推送；
+  标签 `fusion-1.2.0-beta`（附注标签）指向 7c426dc6；`fusion-release.py publish --as-latest --yes` 建发布，`releases/latest` 指向它。
+- 发布 `extensions`：`extensions-publish --yes` 上传 PassWall2 26.11.23-4、OpenClash 0.48.002-2、Nikki 1.26.2-2、HomeProxy 26.275.28698-2，
+  再替换索引（`8ac8deef…`）、签名和功能拓展包；旧的 PassWall2 26.11.23-3、OpenClash 0.48.002-1 文件留着。
+
+Beta 之后继续：用 Beta 图形界面重装验证输入法、经 USB 的整套检查；正式版前处理观察 14、15、17、18（mbedtls、zlib、iwinfo 的审阅），
+第 7 轮离线总回归。
