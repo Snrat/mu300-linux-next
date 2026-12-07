@@ -7,7 +7,7 @@
   "openwrt": "25.12.6",
   "arch": "aarch64_generic",
   "platforms": ["ums9620", "ums9632"],
-  "version": {"upstream": "1.26.2", "build": 1},
+  "version": {"upstream": "1.26.2", "build": 2},
   "world": [
     "luci-app-nikki",
     "luci-i18n-nikki-zh-cn",

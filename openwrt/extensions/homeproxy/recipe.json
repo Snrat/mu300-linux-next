@@ -7,7 +7,7 @@
   "openwrt": "25.12.6",
   "arch": "aarch64_generic",
   "platforms": ["ums9620", "ums9632"],
-  "version": {"upstream": "26.275.28698", "build": 1},
+  "version": {"upstream": "26.275.28698", "build": 2},
   "world": [
     "luci-app-homeproxy",
     "luci-i18n-homeproxy-zh-cn",
