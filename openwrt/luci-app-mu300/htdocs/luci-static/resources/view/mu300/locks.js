@@ -624,9 +624,11 @@ return view.extend({
 			var locked = (l[rat] && l[rat].locked) || '';
 			var arr = locked ? locked.split(',').map(Number) : [];
 			var isAuto = arr.length === 0 || self.lockCand[rat].every(function(b) { return arr.indexOf(b) >= 0; });
-			setR('lock-' + rat + 'line', M.translate(isAuto
+			var source = rat === 'lte' ? M.lteTableSource(l.lte && l.lte.table) : '';
+			setR('lock-' + rat + 'line', M.translate((isAuto
 				? '自动（支持 ' + self.lockCand[rat].length + ' 个）'
-				: '已锁 ' + arr.length + ' 个：' + (rat === 'nr' ? 'n' : 'B') + arr.join(' ' + (rat === 'nr' ? 'n' : 'B'))));
+				: '已锁 ' + arr.length + ' 个：' + (rat === 'nr' ? 'n' : 'B') + arr.join(' ' + (rat === 'nr' ? 'n' : 'B'))) +
+				(source ? ' · ' + source : '')));
 			var box = self.Q('lock-' + rat);
 			if (box) Array.prototype.forEach.call(box.children, function(ch) {
 				var b = ch.getAttribute('data-b');

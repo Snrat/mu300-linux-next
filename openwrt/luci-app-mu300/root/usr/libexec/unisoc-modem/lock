@@ -73,10 +73,12 @@ at() { lock_at "$1" "${2:-6}" | tr -d '\r'; }
 # measured table below.
 NR_SUP_FALLBACK=1,5,6,8,28,41,78
 # LTE has no capability query. A cleared mask (AT+SPLBAND=1,0,0,0,0,0) reads back
-# as the firmware's own full table, so each table is measured once and fixed
-# here. It is never learned from a read-back: a lock left in the modem's NV (by
-# Android, the stock UI or a wiped state directory) would become "the table"
-# and that lock "automatic". Cleared-mask read-backs:
+# as the firmware's own full table. A table is never taken from an arbitrary
+# read-back: a lock left in the modem's NV (by Android, the stock UI or a wiped
+# state directory) would become "the table" and that lock "automatic". So the
+# modem's own table is read only right after this script cleared the mask
+# itself, at boot (lte_boot_table), and until then the measured tables below
+# apply. Cleared-mask read-backs:
 #   F50               0,482,0,149,0       1,3,5,8,34,38,39,40,41
 #   U30 Air W25.30.2  0,2018,2057,2271,2  1,2,3,4,5,7,8,12,17,20,28,34,38,39,40,41,42,43,66 (dikeckaan)
 #   U30 Air W25.13.5  0,450,0,149,0       1,3,5,8,34,39,40,41 (dikeckaan)
@@ -102,27 +104,45 @@ modem_fw() {
     printf '%s\n' "$out" > "$cache.$$" 2>/dev/null && mv "$cache.$$" "$cache" 2>/dev/null
     printf '%s\n' "$out"
 }
-# lte_table_id: the measured table that applies here (f50, u30air-W26.25.1,
-# u30air-unmeasured, ...); lte_table [ID]: its bands
-lte_table_id() {
-    local fw
-    case $(mu300-device 2>/dev/null) in
-        u30air)
-            fw=$(modem_fw) || fw=
-            case $fw in
-                W25.30.2|W25.13.5|W26.25.1) echo "u30air-$fw" ;;
-                *) echo u30air-unmeasured ;;
-            esac ;;
-        *) echo f50 ;;
+# The table this device's own modem reported at boot (lte_boot_table), shared by
+# both SIM views: "DEVICE FIRMWARE BANDS". It lives with the saved locks, so a
+# system update keeps it and a fresh installation measures again.
+LTE_TABLE_FILE=${STATE_DIR%/sim1}/lte-table
+LTE_JOURNAL=$LTE_TABLE_FILE.restore
+# lte_detected DEVICE: "FIRMWARE BANDS" recorded for DEVICE's current modem
+# firmware, if any
+lte_detected() {
+    local dev fw bands now
+    [ -s "$LTE_TABLE_FILE" ] || return 1
+    read -r dev fw bands < "$LTE_TABLE_FILE" || return 1
+    [ -n "$1" ] && [ "$dev" = "$1" ] || return 1
+    printf '%s\n' "$bands" | grep -Eq '^[1-9][0-9]*(,[1-9][0-9]*)*$' || return 1
+    now=$(modem_fw) && [ "$now" = "$fw" ] || return 1
+    printf '%s %s\n' "$fw" "$bands"
+}
+# lte_builtin DEVICE FIRMWARE: "ID BANDS" of the measured table compiled in
+lte_builtin() {
+    case $1:$2 in
+        u30air:W25.30.2) echo "u30air-$2 $LTE_TABLE_U30AIR_W25302" ;;
+        u30air:W25.13.5|u30air:W26.25.1) echo "u30air-$2 $LTE_TABLE_U30AIR" ;;
+        u30air:*) echo "u30air-unmeasured $LTE_TABLE_U30AIR" ;;
+        *) echo "f50 $LTE_TABLE_F50" ;;
     esac
 }
-lte_table() {
-    case ${1:-$(lte_table_id)} in
-        u30air-W25.30.2) printf '%s' "$LTE_TABLE_U30AIR_W25302" ;;
-        u30air-*) printf '%s' "$LTE_TABLE_U30AIR" ;;
-        *) printf '%s' "$LTE_TABLE_F50" ;;
-    esac
+# lte_table_info: "ID BANDS" of the table in use - this modem's own report
+# (detected-W26.25.1) before the built-in one (f50, u30air-W26.25.1,
+# u30air-unmeasured, ...); lte_table: its bands
+lte_table_info() {
+    local dev fw= rec
+    dev=$(mu300-device 2>/dev/null)
+    if rec=$(lte_detected "$dev"); then
+        echo "detected-${rec%% *} ${rec#* }"
+        return
+    fi
+    [ "$dev" != u30air ] || fw=$(modem_fw) || fw=
+    lte_builtin "$dev" "$fw"
 }
+lte_table() { lte_table_info | cut -d' ' -f2; }
 # lte_full BANDS TABLE: BANDS holds every band of TABLE - the cleared mask's
 # read-back, which is automatic and not a lock
 lte_full() {
@@ -301,8 +321,9 @@ do_get() {
     nrcap=$(printf '%s' "$nrcapm" | tr ',' '\n' | tr -d ' \t"' | grep -xE '[0-9]+' |
         sort -n | awk 'NR>1{printf ","}{printf "%s", $1}')
     [ -n "$nrcap" ] || nrcap=1,5,6,8,28,41,78
-    ltetab=$(lte_table_id)
-    ltecap=$(lte_table "$ltetab")
+    ltetab=$(lte_table_info)
+    ltecap=${ltetab#* }
+    ltetab=${ltetab%% *}
     [ -n "$lte_b" ] && lte_full "$lte_b" "$ltecap" && lte_b=
     endc_saved=$(cat "$STATE_DIR/endc" 2>/dev/null)
     case "$endc_saved" in on|off) ;; *) endc_saved= ;; esac
@@ -472,6 +493,76 @@ verify_replay() {
     done
     return 0
 }
+# ------------------------------------------------------- LTE table at boot
+# Once per board and modem firmware the early replay asks the modem itself for
+# its LTE table (see LTE_TABLE_F50): the radio is still off there, so a cleared
+# mask can be read back without touching service. The current mask is kept in a
+# journal on flash, the mask is cleared and read back, the old mask is put back
+# (the cleared mask when it was the whole table, so "automatic" stays automatic)
+# and checked, and only then is the table recorded. A failed step puts the mask
+# back and records nothing: the built-in table stays in use and the next boot
+# tries again. A power loss leaves the journal, and the next early replay of
+# that SIM puts the mask back before anything else. The UMS9620 boards take
+# part (F50, V50, U30 Air); the UMS9632 Pro keeps its table. A switched-off boot
+# replay (auto_apply off) sends nothing at boot, this detection included.
+lte_read_mask() {
+    local raw
+    raw=$(at_boot 'AT+SPLBAND=0' | sed -n 's/^+SPLBAND: *//p' | head -n 1 | tr -d ' \t')
+    printf '%s\n' "$raw" | grep -Eq '^[0-9]+(,[0-9]+){4}$' || return 1
+    printf '%s\n' "$raw"
+}
+# lte_put_back MASK [TABLE]: write MASK again (the cleared mask when MASK is the
+# whole TABLE), require it to read back as MASK, then drop the journal
+lte_put_back() {
+    local want=$1 got
+    [ -z "${2:-}" ] || [ "$1" != "$2" ] || want=0,0,0,0,0
+    write_band_setting "AT+SPLBAND=1,$want" 2 || return 1
+    got=$(lte_read_mask) || return 1
+    [ "$got" = "$1" ] || { say "LTE mask written back as $want reads $got; journal kept"; return 1; }
+    rm -f "$LTE_JOURNAL"
+}
+# lte_finish_journal: 0 nothing (left) to put back, 2 another SIM's journal
+# waits for that SIM's replay, 1 failed
+lte_finish_journal() {
+    local slot raw
+    [ -e "$LTE_JOURNAL" ] || return 0
+    read -r slot raw < "$LTE_JOURNAL" || { say 'LTE journal unreadable; kept'; return 1; }
+    printf '%s\n' "$raw" | grep -Eq '^[0-9]+(,[0-9]+){4}$' || { say 'LTE journal unreadable; kept'; return 1; }
+    [ "$slot" = "${MU300_SIM_SLOT:-0}" ] || return 2
+    say "putting back the LTE mask an interrupted table detection cleared: $raw"
+    lte_put_back "$raw"
+}
+lte_boot_table() {
+    local dev fw m t full builtin rc=0
+    lte_finish_journal || rc=$?
+    case $rc in 0) ;; 2) return 0 ;; *) return 1 ;; esac
+    dev=$(mu300-device 2>/dev/null)
+    case $dev in f50|v50|u30air) ;; *) return 0 ;; esac
+    fw=$(modem_fw) || return 1
+    lte_detected "$dev" >/dev/null && return 0
+    m=$(lte_read_mask) || return 1
+    mkdir -p "${LTE_JOURNAL%/*}" 2>/dev/null
+    { printf '%s %s\n' "${MU300_SIM_SLOT:-0}" "$m" > "$LTE_JOURNAL.$$" && mv "$LTE_JOURNAL.$$" "$LTE_JOURNAL" && sync; } ||
+        { rm -f "$LTE_JOURNAL.$$"; return 1; }
+    if ! write_band_setting 'AT+SPLBAND=1,0,0,0,0,0' 2 || ! t=$(lte_read_mask); then
+        lte_put_back "$m"
+        return 1
+    fi
+    lte_put_back "$m" "$t" || return 1
+    full=$(canonical_bands "$(lte_bands "$t")")
+    [ -n "$full" ] || { say "LTE table of $dev $fw: the cleared mask reads back empty; not recorded"; return 1; }
+    lte_full "$full" "$(lte_bands "$m")" ||
+        { say "LTE table of $dev $fw: $full lacks bands of the mask $m; not recorded"; return 1; }
+    builtin=$(lte_builtin "$dev" "$fw")
+    case ${builtin%% *} in
+        *-unmeasured) ;;
+        *) [ "${builtin#* }" = "$full" ] || say "LTE table of $dev $fw: the modem reports $full, the built-in table is ${builtin#* }" ;;
+    esac
+    { printf '%s %s %s\n' "$dev" "$fw" "$full" > "$LTE_TABLE_FILE.$$" && mv "$LTE_TABLE_FILE.$$" "$LTE_TABLE_FILE"; } ||
+        { rm -f "$LTE_TABLE_FILE.$$"; return 1; }
+    say "LTE table of $dev $fw recorded at boot: $full"
+}
+
 do_replay() {
     local phase=${1:-late} marker=$REPLAY_MARKER replay_m1= replay_primary= INTERACTIVE_APPLY=1
     case $phase in early|late) ;; *) return 2 ;; esac
@@ -498,6 +589,8 @@ do_replay() {
     finish_reset_state || { say 'reset cleanup failed; refusing old lock replay'; return 1; }
     [ -e "$marker" ] && return 0
     auto_apply_enabled || return 0
+    # The radio is still off only in the early window; a detection never holds up the replay.
+    [ "$phase" != early ] || lte_boot_table || say "LTE table detection unfinished ($phase); the built-in table stays in use"
     # boot hook: the AT settings do not all survive a modem power cycle, so re-send
     # what the dashboard last applied, then one stack restart at the end
     d=$STATE_DIR

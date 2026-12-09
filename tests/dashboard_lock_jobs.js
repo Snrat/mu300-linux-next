@@ -22,6 +22,16 @@ const M = new Function('rpc','baseclass','L','document','navigator','setTimeout'
     {extend:x=>x}, {env:{get lang(){return lang;}}}, {}, {}, set, clear);
 const start = {ok:1,id:'abcdefghij'};
 async function main() {
+    // The LTE line names its table's source, in every page language.
+    for (const [table, zh, en, tr] of [['detected-W26.25.1', '本机检测', 'reported by this modem', 'bu modemin bildirdiği'],
+            ['u30air-unmeasured', '固件未实测', 'firmware not measured', 'yazılım ölçülmedi'],
+            ['u30air-W26.25.1', '内置表', 'built-in table', 'yerleşik tablo'], ['f50', '内置表', 'built-in table', 'yerleşik tablo']]) {
+        assert.equal(M.lteTableSource(table), zh);
+        lang = 'en'; assert.equal(M.translate(M.lteTableSource(table)), en);
+        lang = 'tr'; assert.equal(M.translate(M.lteTableSource(table)), tr);
+        lang = 'zh';
+    }
+    for (const none of ['', null, undefined]) assert.equal(M.lteTableSource(none), '');
     // No wall-clock comparisons: even a huge client/device date difference is irrelevant.
     const oldDate = Date.now;
     Date.now = () => { throw Error('wall clock used'); };

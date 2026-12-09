@@ -61,11 +61,16 @@ if cmd in ('AT+SPFORCEFRQ=12,3','AT+SPFORCEFRQ=16,3'):
  tag=cmd.split('=')[1].split(',')[0]; cells=s.get('cell_read_override',{}).get(tag,s['cells'+tag])
  print('+SPFORCEFRQ: '+tag+',3'+(''.join(','+x for x in cells))); print('OK'); sys.exit(0)
 if s.get('reject'): print('+CME ERROR: 3'); sys.exit(0)
+if s.get('reject_lte_clear') and cmd=='AT+SPLBAND=1,0,0,0,0,0': print('ERROR'); sys.exit(0)
 if s.get('reject_restart') and cmd.startswith('AT+SFUN='): print('ERROR'); sys.exit(0)
 for prefix,key in [('AT+SPTESTMODE=','tm'),('AT+SP5GRAN=','gran'),('AT+SPENDC=','endc'),
  ('AT+CAVIMS=','volte'),('AT+SP5GCMDS="set nr param",45,','vonr'),
  ('AT+SPLBAND=1,','lte'),('AT+SPLBAND=2,','nr')]:
  if cmd.startswith(prefix) and not s.get('ignore'): s[key]=cmd[len(prefix):]
+# a firmware LTE table: a cleared mask reads back as the whole table, other masks lose the bands it lacks
+if cmd.startswith('AT+SPLBAND=1,') and not s.get('ignore') and s.get('lte_table'):
+ t=[int(x) for x in s['lte_table'].split(',')]; w=[int(x) for x in cmd[len('AT+SPLBAND=1,'):].split(',')]
+ s['lte']=','.join(str(a&b) for a,b in zip(w,t)) if any(w) else s['lte_table']
 if cmd.startswith('AT+SPTESTMODE=') and s.get('corrupt_mode_fields'): s['tm']=s['tm'].split(',')[0]+',134,0'
 if cmd.startswith('AT+SPFORCEFRQ='):
  args=cmd.split('=')[1].split(','); key='cells'+args[0]
@@ -740,6 +745,140 @@ print('OK')
             self.assertEqual(cache['lte']['locked'], '')
             self.assertNotIn('AT+CGMR', (self.tmp / 'commands').read_text())
             self.stub('jsonfilter', 'exit 1')
+
+    # Boot detection: the early replay clears the mask, reads the firmware's table back and puts the mask back.
+    TABLE_U30AIR = '0,450,0,149,0'
+    TABLE_W25302 = '0,2018,2057,2271,2'
+    CLEAR = 'AT+SPLBAND=1,0,0,0,0,0'
+
+    def boot(self, shell, phase='early', **env):
+        (self.tmp / 'marker').unlink(missing_ok=True)
+        (self.tmp / 'commands').write_text('')
+        r = self.script(shell, self.lock, 'replay', phase, **dict(self.extra, **env))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return [c for c in (self.tmp / 'commands').read_text().splitlines() if c.startswith('AT+SPLBAND=1,')]
+
+    def detect_board(self, name, fw, **state):
+        self.board(name, fw, **state)
+        for f in ('lte-table', 'lte-table.restore', 'auto_apply'):
+            (self.state / f).unlink(missing_ok=True)
+        (self.run / 'lock.log').unlink(missing_ok=True)
+
+    @requires('linux', why='the lock script parses the modem replies with BusyBox or GNU awk')
+    def test_boot_detection_records_the_table_and_puts_the_mask_back(self):
+        for shell in self.each_shell():
+            # a lock, and the automatic (whole-table) mask: automatic is put back as the cleared mask
+            for before, back in [('0,0,0,4,0', '0,0,0,4,0'), (self.TABLE_U30AIR, '0,0,0,0,0')]:
+                with self.subTest(before=before):
+                    self.detect_board('u30air', '26.25.1', lte=before, lte_table=self.TABLE_U30AIR)
+                    self.assertEqual(self.boot(shell), [self.CLEAR, 'AT+SPLBAND=1,' + back])
+                    self.assertEqual(json.loads(self.modem.read_text())['lte'], before)
+                    self.assertEqual((self.state / 'lte-table').read_text(), 'u30air W26.25.1 ' + self.U30AIR + '\n')
+                    self.assertFalse((self.state / 'lte-table.restore').exists())
+                    self.assertTrue((self.tmp / 'marker').exists())
+                    # recorded for this firmware: the next boot sends no band command
+                    self.assertEqual(self.boot(shell), [])
+                    cache = self.get(shell)
+                    self.assertEqual(cache['lte']['table'], 'detected-W26.25.1')
+                    self.assertEqual(cache['write_caps']['lte'], self.U30AIR)
+                    # another firmware measures again
+                    (self.run / 'modem-fw').unlink()
+                    state = json.loads(self.modem.read_text())
+                    state['cgmr'] = [line.format(fw='25.30.2') for line in self.CGMR]
+                    state['lte_table'] = self.TABLE_W25302
+                    self.modem.write_text(json.dumps(state))
+                    self.assertEqual(len(self.boot(shell)), 2)
+                    self.assertEqual((self.state / 'lte-table').read_text(),
+                                     'u30air W25.30.2 ' + self.U30AIR_W25302 + '\n')
+
+    @requires('linux', why='the lock script parses the modem replies with BusyBox or GNU awk')
+    def test_the_modems_own_table_comes_before_the_built_in_one(self):
+        for shell in self.each_shell():
+            # an unmeasured firmware that has nineteen bands: B7 becomes lockable
+            self.detect_board('u30air', '25.03.2', lte=self.TABLE_W25302, lte_table=self.TABLE_W25302)
+            self.boot(shell)
+            cache = self.get(shell)
+            self.assertEqual(cache['lte'], {'locked': '', 'raw': self.TABLE_W25302, 'table': 'detected-W25.03.2'})
+            self.assertEqual(cache['write_caps']['lte'], self.U30AIR_W25302)
+            r = self.apply(shell, 'lte', '7')
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn('AT+SPLBAND=1,0,0,0,64,0\n', (self.tmp / 'commands').read_text())
+            # a modem that disagrees with the built-in table is recorded, and the difference logged
+            self.detect_board('f50', '26.25.1', lte=self.TABLE_U30AIR, lte_table=self.TABLE_U30AIR)
+            self.boot(shell)
+            self.assertEqual((self.state / 'lte-table').read_text(), 'f50 W26.25.1 ' + self.U30AIR + '\n')
+            self.assertIn('the built-in table is ' + self.F50, (self.run / 'lock.log').read_text())
+            cache = self.get(shell)
+            self.assertEqual((cache['lte']['locked'], cache['lte']['table']), ('', 'detected-W26.25.1'))
+            r = self.apply(shell, 'lte', '38')
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn('所选频段不受此模组支持', r.stderr)
+            # a record of another board is not this board's table
+            (self.state / 'lte-table').write_text('u30air W26.25.1 ' + self.U30AIR_W25302 + '\n')
+            self.assertEqual(self.get(shell)['lte']['table'], 'f50')
+
+    @requires('linux', why='the lock script parses the modem replies with BusyBox or GNU awk')
+    def test_an_interrupted_detection_puts_the_mask_back_first(self):
+        for shell in self.each_shell():
+            # power lost after the clear: the modem holds the cleared mask, the journal the lock
+            self.detect_board('u30air', '26.25.1', lte=self.TABLE_U30AIR, lte_table=self.TABLE_U30AIR)
+            (self.state / 'lte-table.restore').write_text('0 0,0,0,4,0\n')
+            self.assertEqual(self.boot(shell), ['AT+SPLBAND=1,0,0,0,4,0', self.CLEAR, 'AT+SPLBAND=1,0,0,0,4,0'])
+            self.assertEqual(json.loads(self.modem.read_text())['lte'], '0,0,0,4,0')
+            self.assertFalse((self.state / 'lte-table.restore').exists())
+            self.assertTrue((self.state / 'lte-table').exists())
+            # the other SIM's journal waits for that SIM's replay; nothing is measured meanwhile
+            self.detect_board('u30air', '26.25.1', lte=self.TABLE_U30AIR, lte_table=self.TABLE_U30AIR)
+            (self.state / 'lte-table.restore').write_text('1 0,0,0,4,0\n')
+            self.assertEqual(self.boot(shell), [])
+            self.assertEqual((self.state / 'lte-table.restore').read_text(), '1 0,0,0,4,0\n')
+            self.assertFalse((self.state / 'lte-table').exists())
+            # an unreadable journal is kept and nothing is written
+            (self.state / 'lte-table.restore').write_text('0 garbage\n')
+            self.assertEqual(self.boot(shell), [])
+            self.assertTrue((self.state / 'lte-table.restore').exists())
+
+    @requires('linux', why='the lock script parses the modem replies with BusyBox or GNU awk')
+    def test_a_refused_clear_records_nothing_and_the_replay_goes_on(self):
+        for shell in self.each_shell():
+            self.detect_board('u30air', '26.25.1', lte='0,0,0,4,0', lte_table=self.TABLE_U30AIR, reject_lte_clear=True)
+            (self.state / 'nr').write_text('78')
+            writes = self.boot(shell)
+            self.assertEqual(writes, [self.CLEAR, 'AT+SPLBAND=1,0,0,0,4,0'])
+            self.assertEqual(json.loads(self.modem.read_text())['lte'], '0,0,0,4,0')
+            self.assertFalse((self.state / 'lte-table').exists())
+            self.assertFalse((self.state / 'lte-table.restore').exists())
+            self.assertIn('AT+SPLBAND=2,', (self.tmp / 'commands').read_text())
+            self.assertIn('LTE table detection unfinished', (self.run / 'lock.log').read_text())
+            self.assertEqual(self.get(shell)['lte']['table'], 'u30air-W26.25.1')
+            (self.state / 'nr').unlink()
+
+    @requires('linux', why='the lock script parses the modem replies with BusyBox or GNU awk')
+    def test_no_detection_outside_the_early_window_or_on_other_boards(self):
+        for shell in self.each_shell():
+            for board, phase, auto_apply in [('u30air', 'late', None), ('u30pro', 'early', None),
+                                             ('u30air', 'early', 'off'), ('', 'early', None)]:
+                with self.subTest(board=board, phase=phase, auto_apply=auto_apply):
+                    self.detect_board(board or 'none', '26.25.1', lte=self.TABLE_U30AIR, lte_table=self.TABLE_U30AIR)
+                    if not board:
+                        self.stub('mu300-device', 'exit 1')
+                    if auto_apply:
+                        (self.state / 'auto_apply').write_text(auto_apply)
+                    self.assertEqual(self.boot(shell, phase), [])
+                    self.assertFalse((self.state / 'lte-table').exists())
+                    self.assertFalse((self.state / 'lte-table.restore').exists())
+
+    @requires('linux', why='the lock script parses the modem replies with BusyBox or GNU awk')
+    def test_the_second_sim_records_the_shared_table(self):
+        for shell in self.each_shell():
+            self.detect_board('u30air', '26.25.1', lte='0,0,0,4,0', lte_table=self.TABLE_U30AIR)
+            sim1 = dict(MU300_SIM_SLOT='1', MU300_STATE_DIR=self.state / 'sim1', MU300_DASH_DIR=self.run / 'sim1')
+            self.assertEqual(self.boot(shell, **sim1), [self.CLEAR, 'AT+SPLBAND=1,0,0,0,4,0'])
+            self.assertEqual((self.state / 'lte-table').read_text(), 'u30air W26.25.1 ' + self.U30AIR + '\n')
+            self.assertFalse((self.state / 'sim1' / 'lte-table').exists())
+            # the first SIM's view uses the same record without measuring again
+            self.assertEqual(self.boot(shell), [])
+            self.assertEqual(self.get(shell)['lte']['table'], 'detected-W26.25.1')
 
     def test_missing_ok_can_only_succeed_with_real_readback(self):
         for shell in self.each_shell():

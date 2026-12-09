@@ -155,6 +155,12 @@ var callLockGet = scopedRpc({ object: 'mu300dash', method: 'lock_get', nobatch: 
 var callLockFresh = scopedRpc({ object: 'mu300dash', method: 'lock_get', nobatch: true, params: [ 'fresh' ], expect: { '': {} } });
 var callLockSet = scopedRpc({ object: 'mu300dash', method: 'lock_set', nobatch: true, params: [ 'kind', 'val' ], expect: { '': {} } }, true);
 var callLockStatus = scopedRpc({ object: 'mu300dash', method: 'lock_status', nobatch: true, params: [ 'id' ], expect: { '': {} } }, true);
+/* Where the lock page's LTE table comes from (lte.table of lock_get): the modem's own report at boot,
+ * a table measured on that firmware, or the bands every measured U30 Air firmware has. */
+function lteTableSource(table) {
+	table = String(table || '');
+	return /^detected-/.test(table) ? '本机检测' : /-unmeasured$/.test(table) ? '固件未实测' : table ? '内置表' : '';
+}
 function waitLockJob(started, active) {
 	return new Promise(function(resolve, reject) {
 		if (!started || !started.ok || !started.id) { reject(new Error(started && started.error || '网络设置提交失败')); return; }
@@ -1619,6 +1625,18 @@ Object.assign(DASH_I18N, {
   "流量记录已恢复": [
     "Traffic history restored",
     "Veri geçmişi geri yüklendi"
+  ],
+  "本机检测": [
+    "reported by this modem",
+    "bu modemin bildirdiği"
+  ],
+  "固件未实测": [
+    "firmware not measured",
+    "yazılım ölçülmedi"
+  ],
+  "内置表": [
+    "built-in table",
+    "yerleşik tablo"
   ]
 });
 
@@ -2371,7 +2389,7 @@ function choiceBox(title, message, choices, opts) {
 return baseclass.extend({
 	callRates: callRates, callCells: callCells, mergeCell: mergeCell, callStatus: callStatus, callSignal: callSignal, callSysinfo: callSysinfo, callBootAct: callBootAct, callAct: callAct, callAt: callAt, callAtHist: callAtHist,
 	callLockGet: callLockGet, callLockFresh: callLockFresh, callLockSet: callLockSet,
-	callLockStatus: callLockStatus, waitLockJob: waitLockJob,
+	callLockStatus: callLockStatus, waitLockJob: waitLockJob, lteTableSource: lteTableSource,
 	callSmsList: callSmsList, callSmsShow: callSmsShow, callSmsSend: callSmsSend, callSmsJob: callSmsJob,
 	callSmsDel: callSmsDel, callSmsSync: callSmsSync,
 	callForwardGet: callForwardGet, callForwardStatus: callForwardStatus,
