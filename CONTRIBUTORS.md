@@ -69,7 +69,7 @@ GitHub 的 Contributors 侧栏只统计默认分支上的提交作者，而且�
 | [@LingJingMaster](https://github.com/LingJingMaster) | LingJingMaster | rpcd 温度采样问题排查 |
 | [@lioisme](https://github.com/lioisme) | lioisme | 局域网 IPv6 邻居发布 |
 | [@oswaldxdd](https://github.com/oswaldxdd) | oswaldxdd | 流量池备份与恢复 |
-| [@tx1ee](https://github.com/tx1ee) | tx1ee | 向下游路由器传递基带 IPv6 DNS |
+| [@tx1ee](https://github.com/tx1ee) | tx1ee | 向下游路由器传递基带 IPv6 DNS（dikeckaan/mu300-linux#509） |
 | [@InsulateJustf](https://github.com/InsulateJustf) | InsulateJustf | kanoqwq/mu300-linux#8：WCN 自动转储、复位与断电串行化 |
 | [@gonav8](https://github.com/gonav8) | gonav8 | dikeckaan/mu300-linux#398：服务小区 LBS 面板 |
 | [@ckls](https://github.com/ckls) | ckls | kanoqwq/mu300-linux#1：V50 启动前内置 SIM1 路由修正 |
@@ -99,6 +99,10 @@ GitHub 的 Contributors 侧栏只统计默认分支上的提交作者，而且�
 | `836eb678` 镜像文件属主检查 | dikeckaan/mu300-linux#558、#560 | @Sheldontao、@dikeckaan |
 | `32d16ecc` 按机型和基带固件的 LTE 频段表 | dikeckaan/mu300-linux#361、#387、#394、#430（W25.30.2、W25.13.5 两张表的实测） | @dikeckaan、@Sheldontao |
 | `f06ef315` 停服务时回收基带日志读进程 | dikeckaan/mu300-linux#543（`d35be594`），kanoqwq/mu300-linux `aedb8e6c` | @dikeckaan、@woyin、@kanoqwq（提交内 Co-authored-by） |
+| `48f150ae` 换卡后 netifd 不可用时恢复 WAN | kanoqwq/mu300-linux `177081c6`，kanoqwq/u30pro_openwrt `f1992984` | @kanoqwq（提交内 Co-authored-by） |
+| `58c1ccda` Wi-Fi 自动休眠 | kanoqwq/mu300-linux `177081c6`、`2160662c`、`aedb8e6c` | @kanoqwq（提交内 Co-authored-by） |
+| `b3b15ee9` 全局流量提醒 | kanoqwq/mu300-linux `177081c6` | @kanoqwq（提交内 Co-authored-by） |
+| `1a82c97a` 局域网的 IPv6 DNS | dikeckaan/mu300-linux#509（未合并 PR） | @tx1ee（提交内 Co-authored-by） |
 
 `5f9a199a`（WiFi 驱动不打印密码）取自上游 `9dbe5893`、`5a21c666`，这两个提交本来就是 Snrat 的。
 
