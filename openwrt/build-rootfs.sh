@@ -16,6 +16,15 @@ case $FLAVOUR in
     immortalwrt) VER=${MU300_WRT_VER:-25.12.2}; BASEURL=https://downloads.immortalwrt.org/releases ;;
     *) echo "unknown flavour '$FLAVOUR' (openwrt or immortalwrt)" >&2; exit 1 ;;
 esac
+# The rootfs hash comes from the release's sha256sums, and that file counts only with a valid usign signature by the
+# release's key, pinned in openwrt/keys/usign/ (OpenWrt's keyring, git.openwrt.org/keyring.git usign/<number>, and
+# ImmortalWrt's): the 25.12 releases are signed by b5043e70f9a75cde (OpenWrt) and 467a35c14d7fbc5c (ImmortalWrt).
+# Another release series is signed by another key, which has to be pinned here first (dikeckaan/mu300-linux#392).
+case $FLAVOUR:$VER in
+    openwrt:25.12.*)     USIGN_KEY=b5043e70f9a75cde ;;
+    immortalwrt:25.12.*) USIGN_KEY=467a35c14d7fbc5c ;;
+    *) echo "no pinned usign key for $FLAVOUR $VER (openwrt/keys/usign, openwrt/build-rootfs.sh)" >&2; exit 1 ;;
+esac
 KREL=5.4.254-gb50db5b6224c
 OUT=${1:-mu300-$FLAVOUR-$VER-rootfs.tar.gz}
 TOP=$(cd "$(dirname "$0")/.." && pwd)
@@ -103,7 +112,8 @@ cd "$TOP"
 if [ ! -f "openwrt/$TARBALL" ]; then
     curl -fL -o "openwrt/$TARBALL" "$URL/$TARBALL"
 fi
-want=$(curl -fsL "$URL/sha256sums" | sed -n "s/^\([0-9a-f]*\) \*$TARBALL$/\1/p")
+# sha256sums counts only with a valid usign signature by the release's pinned key
+want=$(sh "$TOP/openwrt/signed-sha256.sh" "$URL" "$TARBALL" "$TOP/openwrt/keys/usign/$USIGN_KEY") || exit 1
 have=$(shasum -a 256 "openwrt/$TARBALL" 2>/dev/null || sha256sum "openwrt/$TARBALL")
 [ "${have%% *}" = "$want" ] || { echo "checksum mismatch for $TARBALL" >&2; exit 1; }
 # Import each upstream rootfs once. Re-importing identical bytes creates another
