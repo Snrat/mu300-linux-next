@@ -13,6 +13,9 @@ const PKG = 'mu300-charge';
 const NATIVE = BOARD == 'u30pro';
 const BAT = ROOT + (NATIVE ? '/u30pro-battery' : '/sc27xx-fgu');
 const CHG = ROOT + (NATIVE ? '/u30pro-charger-master' : '/bq256xx-charger');
+// The kernel's stock expired mode (charger_policy_service: after 16 hours on the charger the battery is kept at
+// 70-90 %) rests while these settings own the charger, so a user limit, pause or full charge is not undone.
+const POLICY = getenv('MU300_CHARGE_POLICY') || '/sys/module/charger_policy_service/parameters/host_policy';
 let saved = false;
 
 function read(path) { return trim(fs.readfile(path) || ''); }
@@ -64,6 +67,13 @@ function remember(state) {
         fs.unlink(temp); die('charge_state_failed');
     }
 }
+function host_policy(owned) {
+    // absent on boards without the policy node (and on the U30 Pro): nothing to hand over
+    if (NATIVE || !fs.stat(POLICY)) return;
+    if ((read(POLICY) in ['Y', 'y', '1']) == owned) return;
+    let text = owned ? '1' : '0';
+    if (fs.writefile(POLICY, text) != length(text)) die('charge_apply_failed');
+}
 function apply(c) {
     if (!available()) die('charge_unavailable');
     let s = snapshot(c), old = previous();
@@ -75,6 +85,9 @@ function apply(c) {
         (s.capacity >= c.stop || (s.capacity > c.start && old.reason == 'limit' && old.stopped))) reason = 'limit';
     let stopped = length(reason) > 0;
     let owned = !!(c.enabled || c.paused || c.full_once);
+    // Taking the charger: before any charge_type write of ours, so the kernel's expired mode writes nothing after.
+    // Handing it back only after our last write (below): our own resume must not undo a pause the kernel makes.
+    if (owned) host_policy(true);
     // Never enable battery charging while the port is sourcing OTG power.
     // Leave the previous pause owned until the next sink/charger event.
     let source = !!match(read(CHG + '/usb_type'), /\[ACA\]/);
@@ -91,12 +104,14 @@ function apply(c) {
             let text = NATIVE ? (stopped ? 'inhibit-charge' : 'auto') : (stopped ? 'N/A' : 'Fast');
             if (!stopped && source) {
                 remember({owned, stopped: false, reason: '', pending: false});
+                if (!owned) host_policy(false);
                 return snapshot(c);
             }
             if (fs.writefile(CHG + (NATIVE ? '/charge_behaviour' : '/charge_type'), text) != length(text)) die('charge_apply_failed');
         }
     }
     remember({owned, stopped, reason, pending: false});
+    if (!owned) host_policy(false);
     return snapshot(c);
 }
 

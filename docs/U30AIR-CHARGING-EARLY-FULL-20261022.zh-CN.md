@@ -99,3 +99,13 @@
 当前 OpenWrt `charge.uc` 只有用户限充、手动暂停和一次充满，**没有原厂 16 小时
 软件保护**。本轮关闭芯片计时器符合原厂芯片初始化，但不代表这层长期插电保护已完整
 对齐。它是明确待补的功能，不把长期插电后的原厂主动停充全部判作硬件故障。
+
+## 2026-12-10：长时间插电保护已移植（dikeckaan/mu300-linux#446）
+
+- 内核驱动 `upstream/port/drivers/power/supply/charger_policy_service.c`（内置，`CONFIG_CHARGER_POLICY_SERVICE=y`），只绑定设备树里的 `zte,charger-policy-service` 节点；F50、V50 的节点是关的，不会绑定。U30 Air 运行时的设备树里有这个节点（2026-12-10 核对）。
+- 行为按原厂：连续插电 16 小时（`timeout-seconds=57600`）后，电量升到上下限的中点（80%）就停充，降到下限（70%）再充；拔电后重新计时；`low-temp-enable` 时 15.0 °C 及以下不动。每 30 秒和电池、充电器状态变化时检查一次。
+- 和原厂的差别：原厂在上限之上还会关掉充电器输入（电源路径改由电池供电）；主线的 bq256xx 驱动没有输入开关，这里只暂停充电（`charge_type` N/A，恢复写 Fast），电量停在原处、设备仍由充电器供电。演示模式、30 天强制放电和 zte_misc 控制没有带过来。
+- 同时注册温控冷却设备 `battery`（4 档：充电电流的 100/75/50/25%），和 5.4 一样没有温区绑定它。
+- 和 `charge.uc` 的交接（Fusion 自己加的）：用户开了限充、手动暂停或“充满一次”时，`charge.uc` 在写 `charge_type` 之前把 `/sys/module/charger_policy_service/parameters/host_policy` 设为 1，驱动随即停下、忘掉自己的暂停、不写充电器，但继续计插电时间；用户的设置都撤掉后，`charge.uc` 在恢复充电之后才把它设回 0，原厂行为接着生效。这样用户明确的选择不会被冲掉，也不会出现驱动以为自己暂停着、实际在充电的情况。OTG 供电时“待定”的暂停仍算 `charge.uc` 接管。
+- 测试：`tests/test_charger_policy_service.py` 把驱动里的状态机原样切出来用主机 C 编译器编译，覆盖 16 小时前后、80% 停充、70% 恢复、交接时不写、交回后保持、拔电、低温；`tests/test_charge_control.py` 覆盖 `charge.uc` 的交接顺序、OTG 待定和 U30 Pro。
+- 都是离线验证，还没有在 U30 Air 上跑过。实机可以用 `echo 60 > /sys/module/charger_policy_service/parameters/timeout_seconds` 把 16 小时缩短后观察 `state` 参数和 `charge_type`，测完写回 -1。

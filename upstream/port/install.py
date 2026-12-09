@@ -427,3 +427,17 @@ for sym, obj, title, deps, text in LED_DRIVERS:
         i = kls.rindex('endif # NEW_LEDS')
         kls = kls[:i] + f'config {sym}\n\ttristate "{title}"\n\tdepends on {deps}\n\thelp\n\t  {text}\n\n' + kls[i:]
 open(kl, 'w').write(kls)
+
+# ZTE's charge policy of the U30 Air (expired mode) and the battery cooling device, as on 5.4 (dikeckaan/mu300-linux
+# #446, FINDINGS 234); Fusion adds host_policy for charge.uc. Binds only where the device tree has the policy node.
+append_once('drivers/power/supply/Makefile', 'charger_policy_service.o',
+            'obj-$(CONFIG_CHARGER_POLICY_SERVICE) += charger_policy_service.o\n')
+sk = os.path.join(tree, 'drivers/power/supply/Kconfig')
+k = open(sk).read()
+if 'config CHARGER_POLICY_SERVICE\n' not in k:
+    i = k.rindex('endif # POWER_SUPPLY')
+    k = k[:i] + ('config CHARGER_POLICY_SERVICE\n\ttristate "ZTE charge policy (U30 Air) and battery cooling device"\n'
+                 '\tdepends on OF && THERMAL\n\thelp\n'
+                 '\t  ZTE\'s expired mode (zte,charger-policy-service): after a long time on the charger the battery is\n'
+                 '\t  kept between two capacities; and the "battery" cooling device of the 5.4 charger-manager.\n\n') + k[i:]
+    open(sk, 'w').write(k)

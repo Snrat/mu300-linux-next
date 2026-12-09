@@ -66,6 +66,7 @@ class ChargeControl(unittest.TestCase):
         cmd=['docker','exec','-i',self.container,'env','MU300_CHARGE_CONFIG=/fixture/config',
              'MU300_CHARGE_SYS=/fixture/power','MU300_CHARGE_STATE=/fixture/state.json',
              'MU300_CHARGE_TYPEC=/fixture/typec','MU300_CHARGE_DEVICE='+board,
+             'MU300_CHARGE_POLICY=/fixture/host_policy',
              '/usr/bin/ucode','/feature/usr/libexec/unisoc-modem/charge.uc',action]
         r=subprocess.run(cmd,input=json.dumps(data or {}),capture_output=True,text=True,timeout=15)
         self.assertEqual(r.returncode,0,r.stderr)
@@ -126,6 +127,41 @@ class ChargeControl(unittest.TestCase):
         self.write(self.charger/'status','Full')
         full=self.call('apply')
         self.assertFalse(full['full_once']);self.assertTrue(full['stopped'])
+
+    def test_the_kernel_expired_mode_rests_while_these_settings_own_the_charger(self):
+        # charger_policy_service (U30 Air): host_policy is Y/N when read back, written as 1/0
+        policy=self.fixture/'host_policy'
+        self.write(policy,'N')
+        self.call('apply')
+        self.assertEqual(policy.read_text().strip(),'N')          # default settings: the stock behaviour, untouched
+        self.write(self.battery/'capacity',90)
+        self.assertTrue(self.configure()['stopped'])
+        self.assertEqual(policy.read_text(),'1')
+        self.assertEqual((self.charger/'charge_type').read_text(),'N/A')
+        self.write(policy,'Y')                                      # as the kernel shows it
+        self.call('apply')
+        self.assertEqual(policy.read_text().strip(),'Y')          # no rewrite while it is already ours
+        self.assertFalse(self.call('configure',dict(enabled='0',start='70',stop='80'))['stopped'])
+        self.assertEqual((self.charger/'charge_type').read_text(),'Fast')
+        self.assertEqual(policy.read_text(),'0')                  # handed back after our own resume
+        self.assertTrue(self.call('pause')['stopped'])
+        self.assertEqual(policy.read_text(),'1')
+        self.assertFalse(self.call('resume')['stopped'])
+        self.assertEqual(policy.read_text(),'0')
+        self.call('full_once')
+        self.assertEqual(policy.read_text(),'1')
+        # a pause kept pending while the port sources OTG power stays ours
+        self.write(policy,'N')
+        self.configure()
+        self.assertEqual(policy.read_text(),'1')
+        self.write(self.charger/'usb_type','[ACA]')
+        self.call('configure',dict(enabled='0',start='70',stop='80'))
+        self.assertTrue(json.loads((self.fixture/'state.json').read_text())['pending'])
+        self.assertEqual(policy.read_text(),'1')
+        # the U30 Pro has no such policy
+        self.write(policy,'N')
+        self.call('pause',board='u30pro')
+        self.assertEqual(policy.read_text().strip(),'N')
 
     def test_early_hardware_full_is_not_the_user_limit(self):
         # A charger reporting Full below the configured SOC threshold must
