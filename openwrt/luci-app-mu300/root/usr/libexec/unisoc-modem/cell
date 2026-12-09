@@ -24,6 +24,7 @@
 #   AT+SPENGMD=0,14,2   NR neighbour arrays with per-cell band and SINR
 #   AT+SPQ5GNCELLEX     fallback NR neighbour table (no per-cell band)
 #   AT+CGEQOSRDP=<CID>  QCI + up/down AMBR of the live WAN data context
+#   AT+CCED=0,1         LTE Timing Advance (full rounds only, and only while an LTE serving cell is read)
 # AT+SPENGMD=0,1,0 is NEVER sent: it switches the AT port into streaming mode and
 # kills the channel until the next reboot (V50 archive; blacklisted in the rpcd
 # AT terminal too).
@@ -108,6 +109,16 @@ at() {
 }
 now() { date +%s; }
 n_or_null() { case "$1" in ''|*[!0-9]*) echo null ;; *) echo "$1" ;; esac; }
+# cced_ta: the LTE Timing Advance of an AT+CCED=0,1 answer, or nothing (dikeckaan/mu300-linux#547, from
+# DeeJayMX/mu300-linux@330b4f9d by Eliott PXL). One line of eight fields,
+# "+CCED: <mcc>,<mnc>,<tac>,<cell id>,<?>,<earfcn>,<rsrp index>,<TA>" (an F50 on LTE: 286,03,43417,88103723,0,1279,37,18);
+# the TA is the eighth, 0..1282 in steps of 78.125 m (3GPP 36.213 4.2.3). Any other shape, a TA outside that range
+# (65535 while the modem has none), or the placeholder answer without an LTE cell (the U30 Air on SA:
+# 460,00,0,82767875,0,0,99,99 - EARFCN 0, RSRP index 99) is no reading.
+cced_ta() {
+    sed -n 's/^+CCED: *//p' | head -n1 | tr -d ' \r' | awk -F',' '
+        NF == 8 && $8 ~ /^[0-9]+$/ && $8 + 0 <= 1282 && $6 + 0 > 0 && $7 != "99" { print $8 + 0 }'
+}
 qs() { [ -n "$1" ] && printf '"%s"' "$(printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | tr -d '\r\n')" || echo null; }
 # ident_token REPLY ERE: the first line of an identity answer that is the value alone, after an optional "+CGSN: "-like
 # prefix and quotes; an error line ("+CME ERROR: 10") is never a value (cellparse.uc ident_token, dikeckaan#289).
@@ -484,10 +495,12 @@ printf '{"ts":%d,"cfun":%s,"reg":%s,"reg5g":%s,"sig_src":"%s","sig":%s,"lte":%s,
 
 # Each atomic publication has an explicit completion state. Frontends retain
 # old QoS/identity/neighbours only while that particular stage is pending.
+TA=
 publish_cell() {
     card_current
-    printf '{"ts":%d,"partial":%s,"neigh_pending":%s,"cfun":%s,"reg":%s,"reg5g":%s,"operator":%s,"sig_src":"%s","sig":%s,"lte":%s,"nr":%s,"qos":%s,"neigh":%s,"ident":%s}\n' \
-        "$(now)" "$1" "$2" "$CFUNN" "$REG" "$REG5" "$COPSJ" "$SRC" "$SIG" "$LTE" "$NR" "$QOSJ" "$NEIGH" "$IDENT_JSON" > "$CELL.part" && mv "$CELL.part" "$CELL"
+    printf '{"ts":%d,"partial":%s,"neigh_pending":%s,"cfun":%s,"reg":%s,"reg5g":%s,"operator":%s,"sig_src":"%s","sig":%s,"lte":%s,"nr":%s,"qos":%s,"neigh":%s,"ident":%s,"lte_ta":%s}\n' \
+        "$(now)" "$1" "$2" "$CFUNN" "$REG" "$REG5" "$COPSJ" "$SRC" "$SIG" "$LTE" "$NR" "$QOSJ" "$NEIGH" "$IDENT_JSON" \
+        "$(n_or_null "$TA")" > "$CELL.part" && mv "$CELL.part" "$CELL"
 }
 
 if [ "$MODE" = full ]; then
@@ -512,6 +525,8 @@ if [ "$MODE" = full ]; then
     elif [ -n "$NN" ]; then NEIGH="[$NN]"
     elif [ -n "$LN" ]; then NEIGH="[$LN]"
     else NEIGH=null; fi
+    # the LTE Timing Advance: one read-only command per full round, only with an LTE serving cell (none on SA)
+    if [ "$QUERY_SERVING" = 1 ] && [ "$LTE" != null ]; then TA=$(at 'AT+CCED=0,1' 2 | cced_ta); fi
 
     publish_cell 1 0
     if [ "$QUERY_SERVING" = 1 ]; then

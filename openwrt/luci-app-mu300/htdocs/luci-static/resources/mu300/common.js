@@ -1726,6 +1726,8 @@ function mergeCell(previous, next) {
 	var merged = Object.assign({}, next);
 	['ident', 'qos'].forEach(function(k) { merged[k] = previous[k]; });
 	if (next.neigh_pending) merged.neigh = previous.neigh;
+	/* the Timing Advance is asked after the neighbours: the round's earlier stages keep the last one */
+	if (next.lte_ta == null && previous.lte_ta != null) merged.lte_ta = previous.lte_ta;
 	return merged;
 }
 
