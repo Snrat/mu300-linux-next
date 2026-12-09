@@ -16,6 +16,7 @@ The canonical form:
 - members sorted by name, hard links after every other member;
 - gzip with no name or time in its header.
 Content, mode, owner, group, link targets and device numbers are kept as they are.
+An owner or group of a build host's user is refused: see foreign_owner().
 
 usage: rootfs-archive.py ARCHIVE [--mtime EPOCH]
 """
@@ -76,6 +77,17 @@ def members(archive):
             yield info, data
 
 
+def foreign_owner(info):
+    """A member the build took from the host with its builder's ids. Image files belong to the system: root, the
+    system accounts below 1000 (shadow, ...) and nobody (65534). A uid or gid from 1000 up is a build host's user
+    (a CI runner's 1001, a desktop's 1000), and on the device the next account someone adds would own the file;
+    everything of /opt/mu300 is root's. dikeckaan/mu300-linux#558/#560: images shipped /opt/mu300/lib/release.pub as
+    1001:1001, and their updater refused every update after it. Ours were root's (1.2.1, checked 2026-12-09)."""
+    if any(i >= 1000 and i != 65534 for i in (info.uid, info.gid)):
+        return True
+    return (info.name == 'opt/mu300' or info.name.startswith('opt/mu300/')) and (info.uid, info.gid) != (0, 0)
+
+
 def write(entries, destination, epoch):
     entries = sorted(entries, key=lambda entry: (entry[0].islnk(), entry[0].name))
     with open(destination, 'wb') as raw, \
@@ -92,6 +104,9 @@ def canonicalize(archive, epoch):
     archive = Path(archive)
     entries = list(members(archive))
     names = {info.name for info, _ in entries}
+    foreign = ['%s (%d:%d)' % (info.name, info.uid, info.gid) for info, _ in entries if foreign_owner(info)]
+    if foreign:
+        raise ValueError('%d archive members keep a build host owner, e.g. %s' % (len(foreign), ', '.join(foreign[:3])))
     for info, _ in entries:
         if info.islnk() and info.linkname not in names:
             raise ValueError('Hard link to a file outside the archive: %s -> %s' % (info.name, info.linkname))

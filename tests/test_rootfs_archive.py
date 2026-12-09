@@ -101,6 +101,24 @@ class Canonical(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'outside the archive'):
             LIB['canonicalize'](dangling, EPOCH)
 
+    def test_a_build_host_owner_is_refused(self):
+        # dikeckaan/mu300-linux#558/#560: a file taken from the build host keeps its builder's uid (1001 on a CI
+        # runner); /opt/mu300 is root's. System accounts (gid 42 above) and nobody stay as they are.
+        for fields in (dict(uid=1001, gid=1001), dict(uid=0, gid=1000), dict(uid=70000, gid=0)):
+            path = self.dir / 'host.tar.gz'
+            archive(path, [entry('./etc/x', b'x\n', mode=0o644, **fields)])
+            before = path.read_bytes()
+            with self.assertRaisesRegex(ValueError, 'build host owner.*etc/x'):
+                LIB['canonicalize'](path, EPOCH)
+            self.assertEqual(path.read_bytes(), before, 'a refused archive is left as it was')
+        path = self.dir / 'opt.tar.gz'
+        archive(path, [entry('./opt/mu300/lib/release.pub', b'k\n', mode=0o644, uid=0, gid=5)])
+        with self.assertRaisesRegex(ValueError, 'opt/mu300/lib/release.pub'):
+            LIB['canonicalize'](path, EPOCH)
+        archive(path, [entry('./var/empty', type=tarfile.DIRTYPE, mode=0o755, uid=65534, gid=65534),
+                       entry('./etc/shadow', b'root:x\n', mode=0o600, uid=0, gid=42)])
+        self.assertEqual(LIB['canonicalize'](path, EPOCH), 2)
+
     def test_both_build_families_canonicalize_before_hashing(self):
         rootfs = (TOP / 'openwrt/build-rootfs.sh').read_text(encoding='utf-8')
         strip = rootfs.index('python3 "$TOP/openwrt/no-vpn-payload.py"')
