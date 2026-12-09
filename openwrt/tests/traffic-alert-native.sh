@@ -30,8 +30,10 @@ test -n "$sid"
 ubus call session grant "{\"ubus_rpc_session\":\"$sid\",\"scope\":\"ubus\",\"objects\":[[\"unisoc.traffic-alerts\",\"get\"],[\"unisoc.traffic-alerts\",\":subscribe\"]]}" >/dev/null
 uhttpd -f -p 127.0.0.1:8080 -h "$root/www" -u /ubus -n 1 -N 32 > "$root/http.log" 2>&1 & http=$!
 sleep 1
+streams=
 for n in 1 2 3 4 5 6; do
  wget -T 5 -qO "$root/sse$n" --header="Authorization: Bearer $sid" http://127.0.0.1:8080/ubus/subscribe/unisoc.traffic-alerts 2>/dev/null &
+ streams="$streams $!"
 done
 sleep 1
 wget -T 2 -qO "$root/health" http://127.0.0.1:8080/cgi-bin/health
@@ -63,14 +65,41 @@ ubus send mu300.sim-state '{}'
 sleep 1
 ubus call unisoc.traffic-alerts get '{}' > "$root/restored"
 jsonfilter -i "$root/restored" -e '@.notice.kind' | grep -qx notice
-# Dedicated SSE object lease expires without replacing or blocking accounting.
-sleep 30
-ubus -t 2 call unisoc.traffic get '{}' >/dev/null
-ubus -t 2 call unisoc.traffic-alerts get '{}' >/dev/null
+# The pages read the current alert through uhttpd's JSON-RPC, which adds ubus_rpc_session to the arguments; a
+# method declaring no arguments answered UBUS_STATUS_INVALID_ARGUMENT (2) on the U30 Air.
+printf '{"jsonrpc":"2.0","id":1,"method":"call","params":["%s","unisoc.traffic-alerts","get",{}]}' "$sid" > "$root/rpc-get"
+wget -T 3 -qO "$root/rpc-reply" --header='Content-Type: application/json' --post-file="$root/rpc-get" http://127.0.0.1:8080/ubus
+jsonfilter -i "$root/rpc-reply" -e '@.result[0]' | grep -qx 0 || { cat "$root/rpc-reply"; exit 1; }
+jsonfilter -i "$root/rpc-reply" -e '@.result[1].notice.kind' | grep -qx notice
+# Every subscriber leaves; a later one still gets the current state. The leave used to cancel the uloop timers,
+# and ucode's cancel() releases the callback, so nothing was ever sent again until the owner restarted.
+kill "$sub" $streams 2>/dev/null || true
+sleep 2
+wait_for() {  # wait_for FILE PATTERN: up to 12 s, longer than one accounting sample (10 s)
+ for i in 1 2 3 4 5 6 7 8 9 10 11 12; do grep -q "$2" "$1" 2>/dev/null && return 0; sleep 1; done
+ return 1
+}
+expect_push() {
+ # one subscriber at a time: the first one of an object makes ubusd tell the owner
+ ubus subscribe unisoc.traffic-alerts > "$root/$1.cli" 2>&1 & s=$!
+ wait_for "$root/$1.cli" '"update"' || { echo "$1: no update for a new CLI subscriber"; cat "$root/account.log"; exit 1; }
+ kill "$s" 2>/dev/null || true; sleep 1
+ wget -T 15 -qO "$root/$1.sse" --header="Authorization: Bearer $sid" http://127.0.0.1:8080/ubus/subscribe/unisoc.traffic-alerts 2>/dev/null & w=$!
+ wait_for "$root/$1.sse" 'data:' || { echo "$1: no data for a new SSE stream"; cat "$root/http.log"; exit 1; }
+ kill "$w" 2>/dev/null || true; sleep 1
+}
+expect_push resubscribed
+# Dedicated SSE object lease expires without replacing or blocking accounting; a stream opened after it gets data.
+ubus subscribe unisoc.traffic-alerts > "$root/lease.cli" 2>&1 & sub=$!
+sleep 32
+ubus -t 2 call unisoc.traffic get '{}' >/dev/null || { echo 'the accounting owner is gone after the lease'; cat "$root/account.log"; exit 1; }
+ubus -t 2 call unisoc.traffic-alerts get '{}' >/dev/null || { echo 'no alert object after the lease'; cat "$root/account.log"; exit 1; }
 kill "$sub" 2>/dev/null || true
+sleep 1
+expect_push after-lease
 kill "$daemon"; wait "$daemon"
 ucode /policy/traffic > "$root/restart.log" 2>&1 & daemon=$!
 sleep 1
 ubus call unisoc.traffic-alerts get '{}' > "$root/again"
 jsonfilter -i "$root/again" -e '@.notice.kind' | grep -qx notice || { cat "$root/again" "$root/restart.log"; exit 1; }
-echo 'PASS real accounting RPC, authorized HTTP SSE, six streams with one CGI slot, denied anonymous, slot events, auth lease and persisted restart'
+echo 'PASS real accounting RPC, authorized HTTP SSE, six streams with one CGI slot, denied anonymous, slot events, JSON-RPC get with a session, a new subscriber after every one left and after the auth lease, persisted restart'

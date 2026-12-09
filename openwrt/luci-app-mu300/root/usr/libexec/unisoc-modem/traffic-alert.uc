@@ -48,7 +48,9 @@ export function attach(bus,name,status,active) {
     const run=getenv('MU300_TRAFFIC_RUN') || '/run/unisoc-modem-traffic';
     const boot=trim(fs.readfile('/proc/sys/kernel/random/boot_id') || '');
     const event_id=trim(fs.readfile('/proc/sys/kernel/random/uuid') || '') || boot+':'+time();
-    let object, revision=0, lease_active=false, lease;
+    // publish is assigned below: renew() needs it and it needs subscriptions(), and ucode resolves names when it
+    // compiles a function, so a function declared later is an undeclared variable at run time.
+    let object, revision=0, lease=null, notify=null, publish;
     function read(path) { let text=fs.readfile(path); return text==null?{}:json(text); }
     function snapshot() {
         let generation=revision, slot=active(), state;
@@ -67,21 +69,26 @@ export function attach(bus,name,status,active) {
         state.event_id=event_id;state.revision=revision;
         return state;
     }
-    const notify=uloop.timer(-1,()=>{
+    // ucode's timer.cancel() releases the callback: a cancelled timer accepts set() and never fires (measured on
+    // the U30 Air). Every wait is a fresh one-shot timer, and a cancelled one is dropped, as in wifi-sleep.
+    function send() {
+        notify=null;
         if (object?.subscribed()) object.notify('update',snapshot());
-    });
-    function changed() { revision++; if (object?.subscribed())notify.set(1); }
+    }
+    function changed() { revision++; if (object?.subscribed() && !notify) notify=uloop.timer(1,send); }
+    function renew() {
+        // Reauthenticate native SSE sessions without replacing the accounting RPC object.
+        lease=null;object.remove();publish();
+    }
     function subscriptions() {
         if (object.subscribed()) {
-            if (!lease_active) {lease.set(30000);lease_active=true;}
+            if (!lease) lease=uloop.timer(30000,renew);
             changed();
-        } else {notify.cancel();lease.cancel();lease_active=false;}
+        } else {notify?.cancel();notify=null;lease?.cancel();lease=null;}
     }
-    function publish() { object=bus.publish(name+'-alerts',{get:{call:snapshot}},subscriptions); }
-    lease=uloop.timer(-1,()=>{
-        // Reauthenticate native SSE sessions without replacing the accounting RPC object.
-        object.remove();lease_active=false;publish();
-    });
+    // uhttpd's JSON-RPC adds ubus_rpc_session to every call; a method that declares no arguments rejects it
+    // (UBUS_STATUS_INVALID_ARGUMENT), and the pages could never read the current alert.
+    publish=function() { object=bus.publish(name+'-alerts',{get:{args:{ubus_rpc_session:''},call:snapshot}},subscriptions); };
     publish();
     const events=bus.listener(name,changed);
     const network=bus.listener('network.interface',changed);
@@ -90,5 +97,5 @@ export function attach(bus,name,status,active) {
         if(object?.subscribed())object.notify('update',{available:false,boot,event_id,revision});
         changed();
     });
-    return {changed,object,events,network,sim,notify,lease};
+    return {changed,object,events,network,sim};
 };
