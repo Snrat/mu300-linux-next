@@ -467,16 +467,7 @@ def sources(refresh=False):
         if Path(name).name!=name or not name.endswith('.ko'):
             raise ValueError('Invalid previously owned module name')
         (module_root/name).unlink(missing_ok=True)
-    # Same MU300 root assembly rule: distro armsr modules are for another
-    # kernel build. Keep package metadata, but never ship those unused .ko's.
-    for directory in (ROOT/'lib/modules').iterdir():
-        if directory==module_root:continue
-        if (directory.is_symlink() or not directory.is_dir()
-                or directory.resolve().parent!=(ROOT/'lib/modules').resolve()):
-            raise ValueError('Unexpected module root')
-        if directory.name != INPUTS['distribution_kernel']:
-            raise ValueError('Unregistered distribution module directory: '+directory.name)
-        shutil.rmtree(directory)
+    retire_module_roots(ROOT/'lib/modules', module_root, INPUTS['distribution_kernel'])
     # Firmware follows MU300's protected per-device vendor namespace. Keep the
     # hardware driver's original firmware path through a relative link only.
     link=ROOT/'odm/firmware/aic8800'
@@ -813,6 +804,40 @@ def clean_staging():
     for name in ('Image.wrapped','Image.manifest.json','boot-components.bin'):
         (STAGE/name).unlink(missing_ok=True)
     print('Removed owned package assembly staging only; prepared root, inputs and releases retained')
+
+
+# What an earlier run of sources() leaves in a module root of our kernel: the modules its modules.order names, that
+# list, the builtin lists, and what depmod writes next to them.
+MODULE_ROOT_RECORDS = {'modules.order', 'modules.builtin', 'modules.builtin.modinfo', 'modules.alias',
+                       'modules.alias.bin', 'modules.builtin.alias.bin', 'modules.builtin.bin', 'modules.dep',
+                       'modules.dep.bin', 'modules.devname', 'modules.softdep', 'modules.symbols', 'modules.symbols.bin'}
+
+
+def retire_module_roots(modules, current, distribution):
+    """Leave only CURRENT under MODULES. The distribution's armsr modules are for another kernel build: keep the
+    package metadata, never ship those .ko's. A module root of our own earlier kernel (a version change, e.g.
+    6.18.54-u30pro-p1 after the move to 6.18.67) goes only if it holds nothing but what sources() wrote there;
+    anything else stops the build."""
+    for directory in modules.iterdir():
+        if directory == current:
+            continue
+        if (directory.is_symlink() or not directory.is_dir()
+                or directory.resolve().parent != modules.resolve()):
+            raise ValueError('Unexpected module root')
+        if directory.name == distribution:
+            shutil.rmtree(directory)
+            continue
+        order = directory/'modules.order'
+        if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+-u30pro-p1', directory.name) or not order.is_file():
+            raise ValueError('Unregistered distribution module directory: '+directory.name)
+        listed = {Path(name.strip()).name for name in order.read_text().splitlines() if name.strip()}
+        stray = sorted(entry.name for entry in directory.iterdir()
+                       if entry.is_symlink() or not entry.is_file()
+                       or entry.name not in listed | MODULE_ROOT_RECORDS)
+        if stray:
+            raise ValueError('Earlier kernel module root holds files this tool did not write: '
+                             + directory.name + ': ' + ' '.join(stray[:5]))
+        shutil.rmtree(directory)
 
 
 def rebuild_root():

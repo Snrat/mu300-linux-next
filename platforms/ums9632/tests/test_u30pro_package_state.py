@@ -409,3 +409,56 @@ class PlatformDefaults(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+@unittest.skipUnless(os.name == 'posix', 'firmware staging runs on Linux')
+class ModuleRoots(unittest.TestCase):
+    """sources() keeps one module root: a kernel version change (6.18.54 -> 6.18.67) retires the earlier root only
+    when it holds nothing but what sources() wrote there."""
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.modules = Path(self.tmp.name)/'lib/modules'
+        self.current = self.modules/'6.18.67-u30pro-p1'
+        self.current.mkdir(parents=True)
+        (self.current/'modules.order').write_text('kernel/drivers/a.ko\n')
+
+    def earlier(self, *extra):
+        old = self.modules/'6.18.54-u30pro-p1'
+        old.mkdir()
+        (old/'modules.order').write_text('kernel/drivers/a.ko\nkernel/drivers/b.ko\n')
+        for name in ('a.ko', 'b.ko', 'modules.builtin', 'modules.builtin.modinfo', 'modules.dep', 'modules.dep.bin',
+                     'modules.alias', 'modules.symbols', 'modules.devname', 'modules.softdep') + extra:
+            (old/name).write_text('x')
+        return old
+
+    def retire(self):
+        package.retire_module_roots(self.modules, self.current, '6.12.112')
+
+    def test_the_distribution_and_an_earlier_own_root_go_the_current_stays(self):
+        (self.modules/'6.12.112').mkdir()
+        (self.modules/'6.12.112/armsr.ko').write_text('x')
+        old = self.earlier()
+        self.retire()
+        self.assertEqual(sorted(p.name for p in self.modules.iterdir()), ['6.18.67-u30pro-p1'])
+        self.assertTrue((self.current/'modules.order').is_file())
+        self.assertFalse(old.exists())
+
+    def test_an_earlier_root_with_a_file_of_someone_else_stays_and_stops(self):
+        old = self.earlier('user-built.ko')
+        with self.assertRaisesRegex(ValueError, 'did not write: 6.18.54-u30pro-p1: user-built.ko'):
+            self.retire()
+        self.assertTrue((old/'user-built.ko').is_file())
+
+    def test_other_module_roots_stop(self):
+        for name in ('6.18.54', '6.18.54-custom', 'updates'):
+            with self.subTest(name=name):
+                (self.modules/name).mkdir()
+                (self.modules/name/'modules.order').write_text('')
+                with self.assertRaisesRegex(ValueError, 'Unregistered distribution module directory'):
+                    self.retire()
+                (self.modules/name/'modules.order').unlink()
+                (self.modules/name).rmdir()
+        (self.modules/'6.18.60-u30pro-p1').mkdir()
+        with self.assertRaisesRegex(ValueError, 'Unregistered distribution module directory'):
+            self.retire()   # no modules.order: not a root sources() wrote
