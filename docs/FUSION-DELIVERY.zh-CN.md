@@ -5,8 +5,8 @@
 ## 模块
 
 - 共享安装器负责设备识别、包校验、写入前预检和恢复记录。默认发行包包含 Windows x64 安装器和 Linux 命令行入口。Apple Silicon macOS 原生安装器由完整发行选项启用，共用后端源码。Android 应用在阶段 F 删除。
-- MU300 构建通过 Linux 6.18.54 生成通用启动载荷。安装器从目标机收集原厂 Android 的启动镜像、启动控制块、SC2355 配置和基带运行文件。TF 和内置分区使用同一份经过核验的私有暂存文件。
-- U30 Pro 和 F50 Pro 使用 Linux 6.18.54。两款共用已编译内核和只读依赖缓存，分别准备根文件系统。设备的三个启动容器、DTB、基带 XML 和 AIC8800 固件在安装期验证。F50 Pro 的卡位映射及初始化仍走原生适配器。
+- MU300 构建通过 Linux 6.18.67 生成通用启动载荷。安装器从目标机收集原厂 Android 的启动镜像、启动控制块、SC2355 配置和基带运行文件。TF 和内置分区使用同一份经过核验的私有暂存文件。
+- U30 Pro 和 F50 Pro 使用 Linux 6.18.67。两款共用已编译内核和只读依赖缓存，分别准备根文件系统。设备的三个启动容器、DTB、基带 XML 和 AIC8800 固件在安装期验证。F50 Pro 的卡位映射及初始化仍走原生适配器。
 - 两条内核线使用同一版本的 Linux 源码归档，分别应用 UMS9620 和 UMS9632 的板级适配。用户空间基于 OpenWrt 25.12.6 `armsr/armv8`。软件源中的官方 `kmod` 依赖保持该发行版的记录，设备实际加载同次构建生成的原生模块。
 - Pro 的 `u30pro-nodes` 和 `u30pro-watchdog-keeper` 由同次编译的 `kernel.release` 决定，组包会核对辅助程序的内核版本。
 - 本版提供全新安装、指定已有 OpenWrt 独立分区重装、可验证的断点续装。重装按确认的范围替换 OpenWrt 文件系统及其配置。阶段 F 起，升级一律用签名的完整发行包：设备网页“系统更新”、设备命令 `fusion-update` 和电脑端安装器的 `--update`/`--rollback`，见 [设备端全量更新](FUSION-UPDATE.zh-CN.md)。
@@ -86,7 +86,7 @@ sudo python3 tools/fusion-build.py build --workspace "$fusion_workspace" --conta
 
 主机程序集已准备好时也可省略阶段选项，一次完成编译和组包。已有三款同一源码提交的内层安装 ZIP 时，可用 `bundle --host-set <程序集>` 组装这四个包。见 [整合说明](FUSION-INTEGRATED.zh-CN.md)。
 
-默认工作区中的 OpenWrt SDK 提供 ARM64 C/C++ 工具链。Fusion 用它编译 BLE 解码器和 MU300 根文件系统的静态辅助程序。已有 Linux 6.18.54 源码缓存在工作区时，可在 Pro 子树运行内核构建，独立核对 Image 和模块。
+默认工作区中的 OpenWrt SDK 提供 ARM64 C/C++ 工具链。Fusion 用它编译 BLE 解码器和 MU300 根文件系统的静态辅助程序。已有 Linux 6.18.67 源码缓存在工作区时，可在 Pro 子树运行内核构建，独立核对 Image 和模块。
 
 ```sh
 cd platforms/ums9632

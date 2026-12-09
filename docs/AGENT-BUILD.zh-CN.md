@@ -127,7 +127,7 @@ Android 应用（OpenWrt-Tools.apk）在阶段 F 删除，发布包不再附带�
 
 - 平台目录 `platforms/ums9632/` 来自 `kanoqwq/u30pro_openwrt`，基底是用户的
   `minikano-openwrt-feats`，不是 MU300 main；历史保留在本仓库。
-- Pro 与 MU300 锁定 Linux 6.18.54。两条构建各自应用板级补丁，并分别验证 Image 与模块。
+- Pro 与 MU300 锁定同一个 Linux 版本（`platforms/ums9632/tools/public-inputs.lock.json` 的 `kernel`，现为 6.18.67）。两条构建各自应用板级补丁，并分别验证 Image 与模块。
 - F50 Pro / MU3356 有独立产品配置 `--profiles f50pro-6.18`。平台 ABI 仍为 u30pro，
   产品标记为 f50pro；不要把它当作旧 F50 的安装布局，不要复制另一套内核或 rootfs。
   两款共享内核对象，产品构建按顺序使用固定 staging。

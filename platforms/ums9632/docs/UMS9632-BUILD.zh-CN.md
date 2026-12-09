@@ -19,7 +19,7 @@ test-u30pro-root.py 时，同样须给 runner 指定对应的 `--profiles`，它
 | --- | --- |
 | 源码 | 本仓库；平台文件在 `platforms/ums9632/` |
 | Linux 工作区 | /home/kano/openwrt-build |
-| 已有 Linux 6.18.54 源码 | 工作区 sources/u30pro-linux-6.18.54 |
+| 已有 Linux 6.18.67 源码 | 工作区 sources/u30pro-linux-6.18.67 |
 | 已有独立对象缓存 | 工作区 objects/u30pro/release |
 | 默认公开输入登记 | 仓库根 `tools/build-layout.json` 的 `ums9632` 一节、`platforms/ums9632/tools/public-inputs.lock.json` |
 | 本机缓存覆盖 | 仓库根 `tools/build-layout.local.json`（忽略，不自动选择；`extends` 根布局，只在自己的 `ums9632` 一节写要改的键） |

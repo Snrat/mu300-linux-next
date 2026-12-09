@@ -31,9 +31,9 @@
 
 | 外层包选中的内层载荷 | 目标机型 | 运行内核 |
 | --- | --- | --- |
-| `mu300` | MU300 系列，包括 U30 Air、经对应标识识别的 M3、F50、V50 | `6.18.54` |
-| `u30pro` | U30 Pro / MU5358 系列（UMS9632） | `6.18.54-u30pro-p1` |
-| `f50pro` | F50 Pro / MU3356（UMS9632） | `6.18.54-u30pro-p1` |
+| `mu300` | MU300 系列，包括 U30 Air、经对应标识识别的 M3、F50、V50 | `6.18.67` |
+| `u30pro` | U30 Pro / MU5358 系列（UMS9632） | `6.18.67-u30pro-p1` |
+| `f50pro` | F50 Pro / MU3356（UMS9632） | `6.18.67-u30pro-p1` |
 
 同一个外层 ZIP 包含上述三个内层包。便携版用 Python 3.11 或更新版本和本机的 ADB，选择匹配 Android 型号、板型和 SoC 的载荷，并绑定设备序列号。Windows 使用 `Start-Fusion.cmd`，macOS 和 Linux 使用 `python3 Fusion-Install.py`。桌面入口可以直接运行源码。OpenWrt 固件和设备内维护工具仍按 ARM64 构建。便携版提供命令行界面，安装原生 GUI 的选项另见[构建说明](FUSION-DELIVERY.zh-CN.md)。
 

@@ -1,12 +1,12 @@
 {
   "format": 1,
   "openwrt": "25.12.6",
-  "kernel": "6.18.54",
+  "kernel": "6.18.67",
   "distribution_kernel": "6.12.112",
   "assets": {
     "kernel": {
-      "url": "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.18.54.tar.xz",
-      "sha256": "9df30b02dd8102bbd0be52556288ef6889ddbe7f1ddb96fbf847d0becf3eacac"
+      "url": "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.18.67.tar.xz",
+      "sha256": "5101aecb9198c8153f6915b5f5186333b8e5f01b7f19ae465f39c14dc3a0a54c"
     },
     "rootfs": {
       "url": "https://downloads.openwrt.org/releases/25.12.6/targets/armsr/armv8/openwrt-25.12.6-armsr-armv8-rootfs.tar.gz",

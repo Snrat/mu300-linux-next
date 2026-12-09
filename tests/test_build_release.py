@@ -25,7 +25,7 @@ class Layout(unittest.TestCase):
             workspace = Path(folder).resolve() / 'not-created'
             common, rows = build.layout(TOP / 'tools/build-layout.json', workspace, build.PROFILES)
             self.assertEqual(set(rows), set(build.PROFILES))
-            self.assertEqual(rows['mu300-6.18']['kernel'], workspace / 'kernels/mu300-6.18.54')
+            self.assertEqual(rows['mu300-6.18']['kernel'], workspace / 'kernels/mu300-6.18.67')
             self.assertEqual(common['inputs'], workspace / 'artifacts/mu300-tools')
             self.assertFalse(workspace.exists())
 

@@ -35,7 +35,7 @@ Fusion 把三个原本分开维护的项目合到一起：dikeckaan 的 MU300 �
 | | ZTE M3 Pro | MU5358E | `u30pro` | U30 Pro 的变体，没有屏幕，按 U30 Pro 安装，主机名为 M3Pro；未验证 |
 | | ZTE F50 Pro | MU3356 | `f50pro` | 只做过首轮试启动 |
 
-所有机型都使用 **Linux 6.18.54（LTS）** 和 **OpenWrt 25.12.6**；内核 7.x 暂不提供。安装器读取 Android 上报的型号、板型和 SoC 来选择系统，不需要手动指定机型。
+所有机型都使用 **Linux 6.18.67（LTS）** 和 **OpenWrt 25.12.6**；内核 7.x 暂不提供。安装器读取 Android 上报的型号、板型和 SoC 来选择系统，不需要手动指定机型。
 
 ## 功能
 
@@ -180,7 +180,7 @@ Fusion 的代码主要继承自下面这些项目，各部分沿用原项目的�
 | [kanoqwq/openwrt-tools](https://github.com/kanoqwq/openwrt-tools) | 共享安装器的来源，最初在 E5 项目中开发；Fusion 的 Go 安装器以它的行为为基准重写 |
 | [sprd-linux-devs/e5-linux](https://github.com/sprd-linux-devs/e5-linux)（Enceka） | E5 项目：MU300 的 5.4 音频修复和通话音频流程都移植自这里 |
 | 33333s/U30pro-openwrt | U30 Pro 硬件适配的原始来源（原仓库已无法访问） |
-| Linux 6.18.54、OpenWrt 25.12.6、ZTE/realme 原厂内核源码 | 内核基线、用户空间，以及 Unisoc 厂商驱动的参考 |
+| Linux 6.18.67、OpenWrt 25.12.6、ZTE/realme 原厂内核源码 | 内核基线、用户空间，以及 Unisoc 厂商驱动的参考 |
 
 U30 Pro 原生驱动、屏幕与硬件服务逐文件的来源和本地改动记录在 [reference.json](platforms/ums9632/devices/u30pro/reference.json) 与 [adaptations.json](platforms/ums9632/devices/u30pro/adaptations.json)。三个主要来源的 Git 历史在提交 `d344fe53` 合并，原作者和原始提交都保留在历史中；之后与上游的同步和取舍记录在 [docs/UPSTREAM-LEDGER.zh-CN.md](docs/UPSTREAM-LEDGER.zh-CN.md)。
 

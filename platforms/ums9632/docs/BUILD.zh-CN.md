@@ -65,7 +65,7 @@ python3 tools/build-release.py status --profiles u30pro-6.18
 
 | 输入 | 公开来源 |
 | --- | --- |
-| Linux 6.18.54 | kernel.org 官方源码归档 |
+| Linux 6.18.67 | kernel.org 官方源码归档 |
 | OpenWrt 根文件系统、ARM64 musl 工具链 | OpenWrt 25.12.6 官方下载站 |
 | json-c / libubox / ubus / UCI 开发库与头文件 | 从 OpenWrt 对应版本的公开源码归档编译，供链接使用；不替换系统运行库 |
 | BusyBox | busybox.net 官方源码，本仓库编译为静态 ARM64 程序 |

@@ -9,7 +9,7 @@
   "iwinfo_apks": "{workspace}/artifacts/mu300-apks/iwinfo-ap-scan",
   "profiles": {
     "mu300-6.18": {
-      "kernel": "{workspace}/kernels/mu300-6.18.54"
+      "kernel": "{workspace}/kernels/mu300-6.18.67"
     }
   },
   "ums9632": {

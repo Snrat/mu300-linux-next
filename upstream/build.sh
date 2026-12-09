@@ -1,7 +1,7 @@
 #!/bin/bash
 # Build mainline for the MU300 inside mu300-mainline-build: Image + DTB. /work = this directory, /src = kernel tree volume
 set -eo pipefail
-KV=${KV:-6.18.54}
+KV=${KV:-6.18.67}
 jobs=${MU300_JOBS:-$(nproc)}
 SRC=${MU300_KERNEL_WORKSPACE:-/src}
 PORT=${MU300_KERNEL_PORT:-/work}
