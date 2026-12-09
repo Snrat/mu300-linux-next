@@ -9,7 +9,7 @@
 
 | 仓库 | 提交 | 复查日期 | Release | PR 到 | Issue 到 | 报告 |
 | --- | --- | --- | --- | --- | --- | --- |
-| [dikeckaan/mu300-linux](https://github.com/dikeckaan/mu300-linux) | [a28ec9dece](https://github.com/dikeckaan/mu300-linux/commit/a28ec9dece894de1366f976d5da3d4e0e285f3d9) | 2026-12-09 | v2026.12.08.3 | #558 | #558 | `work/upstream-review-1209/REPORT.zh-CN.md` |
+| [dikeckaan/mu300-linux](https://github.com/dikeckaan/mu300-linux) | [7e30133423](https://github.com/dikeckaan/mu300-linux/commit/7e301334231d9767da883ea78fd9543bd0cbb2ca) | 2026-12-09 | v2026.12.09.1 | #562 | #562 | `work/upstream-review-1209/REPORT.zh-CN.md` |
 | [kanoqwq/mu300-linux](https://github.com/kanoqwq/mu300-linux) | [177081c6fb](https://github.com/kanoqwq/mu300-linux/commit/177081c6fbae08647e7e87a2b7bd6e8ee0792072) | 2026-12-09 | — | #14 | — | `work/upstream-review-1209/REPORT.zh-CN.md` |
 | [kanoqwq/u30pro_openwrt](https://github.com/kanoqwq/u30pro_openwrt) | [d35114fa20](https://github.com/kanoqwq/u30pro_openwrt/commit/d35114fa20611b9692da5ef5a491f9083d49f973) | 2026-12-09 | build-tools-78cfdd3 | #7 | #9 | `work/upstream-review-1209/REPORT.zh-CN.md` |
 | [kanoqwq/openwrt-tools](https://github.com/kanoqwq/openwrt-tools) | [117e6b716c](https://github.com/kanoqwq/openwrt-tools/commit/117e6b716c015f7a910f44e09885d2c30627b4f8) | 2026-12-09 | build-tools-e59c3f3 | #7 | #6 | `work/upstream-review-1209/REPORT.zh-CN.md` |
@@ -166,7 +166,7 @@
 
 按结论分组，待决定和观察排在前面。
 
-共 198 条：待决定 34, 观察 29, 改写后采用 11, 直接采用 5, 不采用 119。
+共 203 条：待决定 36, 观察 29, 改写后采用 11, 直接采用 5, 不采用 122。
 
 ### 待决定（`pending`）
 
@@ -192,10 +192,12 @@
 | dikeckaan/mu300-linux | PR | [#529](https://github.com/dikeckaan/mu300-linux/pull/529) | Mainline 6.18.67 and 7.3.8 (kernel.org stable, 2026-12-06); patch 0026 is upstream now | `upstream/build.sh`、`upstream/build-modules.sh` | — | 建议单独一轮：6.18.54 到 6.18.67 共 13 个稳定版；我们的 0025-usb-ncm-retry-busy-timer-flush 已进主线要去掉；整轮构建和实机 |
 | dikeckaan/mu300-linux | PR | [#532](https://github.com/dikeckaan/mu300-linux/pull/532) | Security: NFC/2FA login protection and the reset pin (U30 Air, V50) | — | — | 可选功能，约 6.8k 行：NFC 轻触登录、二次验证和复位 PIN，新增免密登录入口，需要单独的安全设计评审 |
 | dikeckaan/mu300-linux | PR | [#544](https://github.com/dikeckaan/mu300-linux/pull/544) | Kernel: the unused camera and display power domains are switched off to save power | `upstream/port/drivers/clk/sprd/ums9620-clk.c` | — | 省电（liuwang97 733045dd）：不按机型区分，要先确认 Fusion 支持的 UMS9620 机型都不用显示和摄像头（上游只写了 F50、U30 Air），再做功耗实测 |
-| dikeckaan/mu300-linux | PR | [#546](https://github.com/dikeckaan/mu300-linux/pull/546) | F50: USB 3 devices in host mode work in both plug orientations (lanes follow the Type-C CC pin) | `upstream/port/drivers/usb/phy/phy-sprd-ums9620-ssphy.c` | — | 默认只对 F50 生效；我们没有 F50 实机，上游在 F50 上测过；要和我们 ssphy.c 的差异手工合并 |
+| dikeckaan/mu300-linux | PR | [#546](https://github.com/dikeckaan/mu300-linux/pull/546) | F50: USB 3 devices in host mode work in both plug orientations (lanes follow the Type-C CC pin) | `upstream/port/drivers/usb/phy/phy-sprd-ums9620-ssphy.c` | — | 默认只对 F50 生效；我们没有 F50 实机，上游在 F50 上测过；要和我们 ssphy.c 的差异手工合并。合并后的问题见 #54 在 2026-12-09 的评论（冷启动方向判错，只到 480M）；等上游修正后再合 |
 | dikeckaan/mu300-linux | PR | [#547](https://github.com/dikeckaan/mu300-linux/pull/547) | Dashboard: the LTE Timing Advance and the rough distance to the cell | — | — | 可选小功能：LTE 时间提前量和到基站的大致距离 |
 | dikeckaan/mu300-linux | PR | [#551](https://github.com/dikeckaan/mu300-linux/pull/551) | SMS forwarding: notices for incoming, missed and ended calls | — | — | 可选功能：来电、未接、挂断通知；依赖 dikeckaan 的 mu300-call-watch 和 mu300-sms-forward，我们的转发是 kano 的实现，要改写 |
-| dikeckaan/mu300-linux | Issue | [#54](https://github.com/dikeckaan/mu300-linux/issues/54) | OpenWrt, it is limited to USB 2.0 (480 Mbps) | `af6acce2`、`2059b638` | — | 上游以 #546 关闭（只对 F50）；见 #546 |
+| dikeckaan/mu300-linux | PR | [#558](https://github.com/dikeckaan/mu300-linux/pull/558) | Images: the files the build takes from the host are root's | `openwrt/build-rootfs.sh`、`platforms/ums9632/tools/u30pro-package.py` | — | 上游镜像构建。2026-12-09 复核：和 #560 是同一个修正，见 #560 |
+| dikeckaan/mu300-linux | PR | [#560](https://github.com/dikeckaan/mu300-linux/pull/560) | Updates work again: the images' files are root's (on v2026.12.07.1–.08.3 run chown root:root /opt/mu300/lib/release.pub first) | `openwrt/build-rootfs.sh`、`platforms/ums9632/tools/u30pro-package.py` | — | 镜像里从构建主机复制的文件改为 root 所有，并在构建时拒绝非 root 文件（上游 v2026.12.07.1–.08.3 的 release.pub 是 uid 1001，更新器因此不信任发布密钥）。复核：我们 1.2.1 的 MU300 镜像（3226 项）和 Pro 镜像（3949 项）全部是 0:0，不受影响；我们从 root 所有的 /srv/fusion/src 构建，build-rootfs.sh 的 cp -a 保留了属主。建议照做构建检查：打包前拒绝非 root 文件，防止将来换成非 root 检出时出问题 |
+| dikeckaan/mu300-linux | Issue | [#54](https://github.com/dikeckaan/mu300-linux/issues/54) | OpenWrt, it is limited to USB 2.0 (480 Mbps) | `af6acce2`、`2059b638` | — | 上游以 #546 关闭（只对 F50）；见 #546。2026-12-09 F50 用户在 v2026.12.08.3 / 6.18.67 上报告 #546 的方向判断有误：每次冷启动都判成 flipped，只到 480M，热插拔后才到 5000M |
 | dikeckaan/mu300-linux | Issue | [#459](https://github.com/dikeckaan/mu300-linux/issues/459) | U30 Air: USB host mode breaks charging after reboot; peripheral detection fails after hot-unplug charger | — | — | 能修：我们有 U30 Air，可复现“主机模式重启后不充电”“热拔充电器后外设识别不到”；见 docs/USB3-ROLE-SYNC-PLAN-20261112.zh-CN.md，BC1.2 的主机切换已有 e4d80b5b |
 | kanoqwq/mu300-linux | 提交 | [177081c6fb](https://github.com/kanoqwq/mu300-linux/commit/177081c6fbae08647e7e87a2b7bd6e8ee0792072) | feat: add power-aware Wi-Fi sleep and recover WAN after SIM switching | — | — | 建议合并：有电池机型的 Wi-Fi 自动休眠（默认 10 分钟，默认值待定）、V50 换卡后 WAN 恢复、全局流量提醒；12 个文件要手工合并，Pro 部分 kano 的 u30pro_openwrt 还没推送；构建和 U30 Air 实机 |
 | kanoqwq/mu300-linux | PR | [#1](https://github.com/kanoqwq/mu300-linux/pull/1) | fix(v50): 可选的启动前内置 SIM1 路由修正与失败保护 | — | — | 草稿，只适用于确认过的特定 V50 板型，缺少整理后版本的实机证据。2026-12-09：我们没有 V50 实机 |
@@ -218,7 +220,7 @@
 | dikeckaan/mu300-linux | 提交 | [6d2796e6aa](https://github.com/dikeckaan/mu300-linux/commit/6d2796e6aaf37ca80c27918864628be63011ae15) | IPA, WCN and Wi-Fi TX lines at debug level (5.4 patches and mainline); OpenWrt's logd 1 MiB (FINDINGS 191) | — | — | 需要先区分正常的频繁日志和真实的传输失败，不能把我们的发送路径日志整体压成 debug |
 | dikeckaan/mu300-linux | PR | [#458](https://github.com/dikeckaan/mu300-linux/pull/458) | Guard existing TCP ADB installer sessions and reconnects | — | — | 我们提交的 PR；上游未合并；作者的回复由单独会话处理 |
 | dikeckaan/mu300-linux | PR | [#460](https://github.com/dikeckaan/mu300-linux/pull/460) | sim: add SIM2 NR locks with model defaults and experimental F50/V50 support | — | — | 我们提交的 PR；上游未合并，作者要求先合并 main；由单独会话处理 |
-| dikeckaan/mu300-linux | PR | [#509](https://github.com/dikeckaan/mu300-linux/pull/509) | fix(openwrt): propagate modem IPv6 DNS to downstream routers | `a949f668` | — | WAN 部分已移植（运营商额外的 IPv6 DNS 报给 netifd）；上游可选的 DHCPv6 直接下发仍待适配和实机验证 |
+| dikeckaan/mu300-linux | PR | [#509](https://github.com/dikeckaan/mu300-linux/pull/509) | fix(openwrt): propagate modem IPv6 DNS to downstream routers | `a949f668` | — | WAN 部分已移植（运营商额外的 IPv6 DNS 报给 netifd）；上游可选的 DHCPv6 直接下发仍待适配和实机验证。2026-12-09 作者在 MU300（中国移动 cmnet，内核 7.3.1）上补了实机日志：运营商 RA 不带 RDNSS，IPv6 DNS 只能从 AT+CGCONTRDP 拿到。我们默认 dhcp.lan.ra/dhcpv6=relay，这种运营商下局域网设备拿不到 IPv6 DNS（IPv4 DNS 不受影响）。上游维护者说有这种日志就合并；上游合并后适配下发部分，并在 U30 Air 上抓 RA 确认我们的运营商是否也不带 RDNSS |
 | dikeckaan/mu300-linux | PR | [#512](https://github.com/dikeckaan/mu300-linux/pull/512) | openwrt: spread network RX softirqs to the big cores | — | R3 之后 | 上游关闭，由 #540 取代。H4 仍有效：不原样合并；先读原厂的 RPS 和中断亲和设置作依据，要做就用事件驱动加 ucode。用户 2026-12-05 按复查建议决定 |
 | dikeckaan/mu300-linux | PR | [#540](https://github.com/dikeckaan/mu300-linux/pull/540) | OpenWrt: network RX on the fast cores (finishes #512) | — | — | H4（用户 2026-12-05）：不原样合并；先读原厂的 RPS 和中断亲和设置作依据，要做就用事件驱动加 ucode，并做吞吐和功耗的实机对比 |
 | dikeckaan/mu300-linux | Issue | [#134](https://github.com/dikeckaan/mu300-linux/issues/134) | [F50 B13] v2026.10.18 / 7.2.9 trial returns to Android; LK boot verification returns 0x3 | — | — | 上游未修就关闭（not planned）。F50 B13 上 LK 校验启动镜像失败回 Android；我们的安装器运行 android-bootchain.sh check，锁定的 bootloader 提前拒绝；没有 F50 B13 实机 |
@@ -357,7 +359,9 @@
 | dikeckaan/mu300-linux | PR | [#555](https://github.com/dikeckaan/mu300-linux/pull/555) | Docs: Wi-Fi Direct on the SC2355 (FINDINGS 249, phobbi's report) | — | — | 资料：SC2355 的 Wi-Fi Direct |
 | dikeckaan/mu300-linux | PR | [#556](https://github.com/dikeckaan/mu300-linux/pull/556) | Releases: the Telegram list shows device changes only, and says when it is cut | — | — | 上游发布流程 |
 | dikeckaan/mu300-linux | PR | [#557](https://github.com/dikeckaan/mu300-linux/pull/557) | Mobile data: sipa_v3 TX skb ownership, completion reclaim race and RX DMA sync fixed (subezhj) | `upstream/modules/sprd_modem/sipa_v3/sipa_skb_send.c` | — | 已有：kano c0185f41（2026-11-25）是等价修正，覆盖 TX 所有权、完成回收、NULL 前缀、重新同步和 RX 双向 DMA |
-| dikeckaan/mu300-linux | PR | [#558](https://github.com/dikeckaan/mu300-linux/pull/558) | Images: the files the build takes from the host are root's | — | — | 上游镜像构建 |
+| dikeckaan/mu300-linux | PR | [#559](https://github.com/dikeckaan/mu300-linux/pull/559) | Telegram: the list once per release; a promotion lists every change since the last latest | — | — | 上游 Telegram 发布通知，我们不用 |
+| dikeckaan/mu300-linux | PR | [#561](https://github.com/dikeckaan/mu300-linux/pull/561) | CI: move actions to their Node 24 versions | — | — | 上游 CI（GitHub Actions 升到 Node 24） |
+| dikeckaan/mu300-linux | PR | [#562](https://github.com/dikeckaan/mu300-linux/pull/562) | Release notes: the uid 1001 recovery names the release to update to | — | — | 上游发布说明（uid 1001 的恢复步骤） |
 | dikeckaan/mu300-linux | Issue | [#188](https://github.com/dikeckaan/mu300-linux/issues/188) | Is there a plan to support the U30pro SoC, which is the Unisoc T780? | — | — | 上游未修就关闭（not planned）。机型询问；Fusion 已支持 U30 Pro（UMS9632） |
 | dikeckaan/mu300-linux | Issue | [#222](https://github.com/dikeckaan/mu300-linux/issues/222) | [Bug] WiFi connection fails when switching encryption protocols (Only WPA2-PSK works) | — | — | 上游未修就关闭（not planned）。已有：Fusion 1.2.1 起热点支持 WPA3 和 WPA2/WPA3 混合（固件 SAE，见 WPA3 决定） |
 | dikeckaan/mu300-linux | Issue | [#349](https://github.com/dikeckaan/mu300-linux/issues/349) | U30 Air (vendor 5.4): distinguish FGU estimate from system UI SOC; do not infer Full from USB + 100% | — | — | 上游未修就关闭（not planned）。针对 5.4 厂商内核 SQC 的电量显示；Fusion 用 6.18 和自己的电量计补丁 |
@@ -379,6 +383,7 @@
 | dikeckaan/mu300-linux | Release | [v2026.12.08.1](https://github.com/dikeckaan/mu300-linux/releases/tag/v2026.12.08.1) | MU300 Linux v2026.12.08.1 | — | — | 上游发布，内容见同期 PR |
 | dikeckaan/mu300-linux | Release | [v2026.12.08.2](https://github.com/dikeckaan/mu300-linux/releases/tag/v2026.12.08.2) | MU300 Linux v2026.12.08.2 | — | — | 上游发布，内容见同期 PR |
 | dikeckaan/mu300-linux | Release | [v2026.12.08.3](https://github.com/dikeckaan/mu300-linux/releases/tag/v2026.12.08.3) | MU300 Linux v2026.12.08.3 | — | — | 上游发布，内容见同期 PR |
+| dikeckaan/mu300-linux | Release | [v2026.12.09.1](https://github.com/dikeckaan/mu300-linux/releases/tag/v2026.12.09.1) | MU300 Linux v2026.12.09.1 | — | — | 上游发布，只含 #559–#562，没有内核和驱动改动 |
 | kanoqwq/mu300-linux | 提交 | [47a96b3289](https://github.com/kanoqwq/mu300-linux/commit/47a96b3289bdbf6386fc9010ab43731bc98a7410) | fix(luci): preserve official VPN menus and allow untrusted APK installs | `tools/release-ui-policy.py` | R3 | A1：网页安装默认跳过 APK 签名检查，与我们靠签名保证扩展来源的做法相反，不采用。用户 2026-12-05 按复查建议决定 |
 | kanoqwq/mu300-linux | 提交 | [8355e49d8a](https://github.com/kanoqwq/mu300-linux/commit/8355e49d8a4f1c5ce46a1bbdf2ce8aae80e3eb03) | fix(wifi): allow IPv6 before DHCPv4 acquisition | `upstream/modules/sprd_wlan_combo/sc2355/tx.c` | — | 已有：等价修正，只差注释 |
 | kanoqwq/mu300-linux | PR | [#2](https://github.com/kanoqwq/mu300-linux/pull/2) | fix(modem-log-drain): read spool-7-5 (slog_phy) as well as spool-5-5 | `rootfs/overlay/opt/mu300/bin/modem-log-drain` | — | 已有：modem-log-drain 已排空 spool-7-5 |
