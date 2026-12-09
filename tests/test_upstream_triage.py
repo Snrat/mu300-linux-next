@@ -182,10 +182,12 @@ class Scan(unittest.TestCase):
                 {'tag_name': 'v1', 'name': 'v1', 'published_at': '2026-11-01T00:00:00Z', 'assets': []}],
             'repos/up/one/pulls?state=all&sort=updated&direction=desc&per_page=100&page=1': [
                 entry(11, '2026-12-02', 'new PR'), entry(9, '2026-12-03', 'decided PR, new comment'),
+                entry(7, '2026-12-01', 'old PR, closed later on the watermark day'),
                 entry(8, '2026-11-20', 'old PR')],
             'repos/up/one/issues?state=all&since=2026-12-01T00:00:00Z&per_page=100&page=1': [
                 entry(13, '2026-12-04', 'new issue'), entry(11, '2026-12-02', 'new PR', pr=True),
-                entry(5, '2026-12-02', 'old issue, new comment')],
+                entry(5, '2026-12-02', 'old issue, new comment'),
+                entry(4, '2026-12-01', 'old issue, closed later on the watermark day')],
         }
         calls = []
 
@@ -201,9 +203,9 @@ class Scan(unittest.TestCase):
         self.assertEqual(r['groups'][0]['relation'], 'ported')
         self.assertEqual([x['tag'] for x in r['releases']], ['v2'])
         self.assertEqual([x['number'] for x in r['prs']], [11])
-        self.assertEqual([(x['number'], x['decided']) for x in r['prs_updated']], [(9, True)])
+        self.assertEqual([(x['number'], x['decided']) for x in r['prs_updated']], [(7, False), (9, True)])
         self.assertEqual([x['number'] for x in r['issues']], [13])
-        self.assertEqual([x['number'] for x in r['issues_updated']], [5])
+        self.assertEqual([x['number'] for x in r['issues_updated']], [4, 5])
         self.assertTrue(calls)
 
     def test_gh_refuses_anything_but_a_path(self):

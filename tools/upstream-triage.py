@@ -349,7 +349,8 @@ def scan(data, repo, runner=subprocess.run):
             if through is None or e['number'] > through:
                 if not row['decided']:
                     new.append(row)
-            elif e['updated_at'][:10] > mark['date']:
+            # the watermark is a date: what changed later that same day has not been reviewed either
+            elif e['updated_at'][:10] >= mark['date']:
                 updated.append(row)
         return sorted(new, key=lambda r: r['number']), sorted(updated, key=lambda r: r['number'])
 

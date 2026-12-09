@@ -166,14 +166,13 @@
 
 按结论分组，待决定和观察排在前面。
 
-共 124 条：待决定 23, 观察 28, 改写后采用 11, 直接采用 5, 不采用 57。
+共 133 条：待决定 21, 观察 26, 改写后采用 11, 直接采用 5, 不采用 70。
 
 ### 待决定（`pending`）
 
 | 仓库 | 类型 | 引用 | 标题 | 本仓库 | 阶段 | 理由 |
 | --- | --- | --- | --- | --- | --- | --- |
 | dikeckaan/mu300-linux | 提交 | [9dbe58938a](https://github.com/dikeckaan/mu300-linux/commit/9dbe58938ad7692036a9505e00fa905026ae45f2) | Close control payload log leaks and document SAE review hold | `upstream/modules/sprd_wlan_combo/common/cfg80211.c`、`upstream/modules/sprd_wlan_combo/sc2355/vendor.c` | — | 建议采用：我们的 cfg80211.c 连接时用 netdev_info 打出 PSK，vendor.c 打出 WPA3 密码，上游早已删掉；只换 sprd_wlan_combo.ko |
-| dikeckaan/mu300-linux | PR | [#454](https://github.com/dikeckaan/mu300-linux/pull/454) | Mainline: DDR frequency scaling (sprd_ddr_dfs) and the unused MM and DPU/VSP power domains off (FINDINGS 238) | — | — | 涉及 DDR 和电源域，需在具体 UMS9620 机型上确认功耗和稳定性 |
 | dikeckaan/mu300-linux | PR | [#515](https://github.com/dikeckaan/mu300-linux/pull/515) | Bluetooth LE on Marlin3: leave address resolution to the host (from #503, FINDINGS 243) | — | — | 建议采用：0035 是主线提交 397464709a20 的回移，0036 让 Marlin3 把 LE 地址解析交给主机；要换内核 Image，U30 Air 蓝牙 LE 实机测试 |
 | dikeckaan/mu300-linux | PR | [#519](https://github.com/dikeckaan/mu300-linux/pull/519) | traffic: what is left of a cap comes first, and a yearly plan (from #457) | — | — | 可选功能（年度套餐、先用剩余额度）；与 kano 177081c6 的流量提醒改同一批文件，先合 kano 再决定 |
 | dikeckaan/mu300-linux | PR | [#529](https://github.com/dikeckaan/mu300-linux/pull/529) | Mainline 6.18.67 and 7.3.8 (kernel.org stable, 2026-12-06); patch 0026 is upstream now | `upstream/build.sh`、`upstream/build-modules.sh` | — | 建议单独一轮：6.18.54 到 6.18.67 共 13 个稳定版；我们的 0025-usb-ncm-retry-busy-timer-flush 已进主线要去掉；整轮构建和实机 |
@@ -186,7 +185,6 @@
 | dikeckaan/mu300-linux | Issue | [#459](https://github.com/dikeckaan/mu300-linux/issues/459) | U30 Air: USB host mode breaks charging after reboot; peripheral detection fails after hot-unplug charger | — | — | 分诊优先级中，只有计划文档（USB3-ROLE-SYNC-PLAN-20261112） |
 | dikeckaan/mu300-linux | Issue | [#497](https://github.com/dikeckaan/mu300-linux/issues/497) | Proposal: list UU Linker as a community companion app in the README | — | — | 上游 README 的提议，优先级低 |
 | dikeckaan/mu300-linux | Issue | [#502](https://github.com/dikeckaan/mu300-linux/issues/502) | PHY CP assert twice in 12.7 days; each reset costs 2 min of mobile data because the 300 s CP dump blocks it | — | — | 分诊优先级中；参见 docs/MU300-ISSUES-501-502-WCN-PR8.zh-CN.md。2026-12-09：上游已关闭（关闭依据未核对）；我们已排空 spool-7-5 |
-| dikeckaan/mu300-linux | Issue | [#506](https://github.com/dikeckaan/mu300-linux/issues/506) | 提示引导已锁定 F50 存储版256GB 已经root安装了面具，F50SPV1.0.0B08 | — | — | 使用问题，优先级中；与安装器的启动链检查有关 |
 | kanoqwq/mu300-linux | 提交 | [177081c6fb](https://github.com/kanoqwq/mu300-linux/commit/177081c6fbae08647e7e87a2b7bd6e8ee0792072) | feat: add power-aware Wi-Fi sleep and recover WAN after SIM switching | — | — | 建议合并：有电池机型的 Wi-Fi 自动休眠（默认 10 分钟，默认值待定）、V50 换卡后 WAN 恢复、全局流量提醒；12 个文件要手工合并，Pro 部分 kano 的 u30pro_openwrt 还没推送；构建和 U30 Air 实机 |
 | kanoqwq/mu300-linux | PR | [#1](https://github.com/kanoqwq/mu300-linux/pull/1) | fix(v50): 可选的启动前内置 SIM1 路由修正与失败保护 | — | — | 草稿，只适用于确认过的特定 V50 板型，缺少整理后版本的实机证据 |
 | kanoqwq/mu300-linux | PR | [#7](https://github.com/kanoqwq/mu300-linux/pull/7) | Bring back "Lock Linux" on the F50 home page | — | — | 锁定 Linux 会改变自动回 Android 的约定（默认 5 次回退），待实机；迁移侧已有规则：锁定的设备先手动切回 Android |
@@ -205,8 +203,8 @@
 | dikeckaan/mu300-linux | 提交 | [3435100dc3](https://github.com/dikeckaan/mu300-linux/commit/3435100dc3e457d471c6450666285f404efd710c) | sprd_wlan_combo: WoWLAN "any" by default, so a system sleep leaves the interfaces open | — | — | 连同上游的休眠和功耗策略系列，需要单独做端到端的系统休眠评估后再定 |
 | dikeckaan/mu300-linux | 提交 | [4c47e53eec](https://github.com/dikeckaan/mu300-linux/commit/4c47e53eecc2b8501bf1b695bb4597250df5d17f) | mu300_thermal: a trend step_wise can throttle by; thermal-guard backstop; stress stops at 95 C (FINDINGS 166) | — | — | 新的温控数值策略，没有各板原厂对照证据，按硬件修复原则暂不采用 |
 | dikeckaan/mu300-linux | 提交 | [6d2796e6aa](https://github.com/dikeckaan/mu300-linux/commit/6d2796e6aaf37ca80c27918864628be63011ae15) | IPA, WCN and Wi-Fi TX lines at debug level (5.4 patches and mainline); OpenWrt's logd 1 MiB (FINDINGS 191) | — | — | 需要先区分正常的频繁日志和真实的传输失败，不能把我们的发送路径日志整体压成 debug |
-| dikeckaan/mu300-linux | PR | [#456](https://github.com/dikeckaan/mu300-linux/pull/456) | Add ZTE M3 (MU5352) support using the existing U30 Air hardware path | — | — | 与 kanoqwq/mu300-linux#4 同一项；2026-12-07 只有两条想测试的评论，最后的提交仍是 11-01，上游未合并。合并后再按 M3 的标签和 NFC 处理复核 |
-| dikeckaan/mu300-linux | PR | [#460](https://github.com/dikeckaan/mu300-linux/pull/460) | sim: add SIM2 NR locks with model defaults and experimental F50/V50 support | — | — | 上游未合并 |
+| dikeckaan/mu300-linux | PR | [#458](https://github.com/dikeckaan/mu300-linux/pull/458) | Guard existing TCP ADB installer sessions and reconnects | — | — | 我们提交的 PR；上游未合并；作者的回复由单独会话处理 |
+| dikeckaan/mu300-linux | PR | [#460](https://github.com/dikeckaan/mu300-linux/pull/460) | sim: add SIM2 NR locks with model defaults and experimental F50/V50 support | — | — | 我们提交的 PR；上游未合并，作者要求先合并 main；由单独会话处理 |
 | dikeckaan/mu300-linux | PR | [#509](https://github.com/dikeckaan/mu300-linux/pull/509) | fix(openwrt): propagate modem IPv6 DNS to downstream routers | `a949f668` | — | WAN 部分已移植（运营商额外的 IPv6 DNS 报给 netifd）；上游可选的 DHCPv6 直接下发仍待适配和实机验证 |
 | dikeckaan/mu300-linux | PR | [#512](https://github.com/dikeckaan/mu300-linux/pull/512) | openwrt: spread network RX softirqs to the big cores | — | R3 之后 | 上游关闭，由 #540 取代。H4 仍有效：不原样合并；先读原厂的 RPS 和中断亲和设置作依据，要做就用事件驱动加 ucode。用户 2026-12-05 按复查建议决定 |
 | dikeckaan/mu300-linux | PR | [#540](https://github.com/dikeckaan/mu300-linux/pull/540) | OpenWrt: network RX on the fast cores (finishes #512) | — | — | H4（用户 2026-12-05）：不原样合并；先读原厂的 RPS 和中断亲和设置作依据，要做就用事件驱动加 ucode，并做吞吐和功耗的实机对比 |
@@ -216,9 +214,7 @@
 | dikeckaan/mu300-linux | Issue | [#495](https://github.com/dikeckaan/mu300-linux/issues/495) | OpenWrt: no mobile data on IPv6-only carriers (464XLAT) | `rootfs/overlay/opt/mu300/lib/pdp-address.sh`、`ad7296c6` | — | X1（2026-12-06）：纯 IPv6 承载 11-14 起可用，掉线检测也认它；CLAT/464XLAT 要加 tayga，只有 464XLAT 运营商能测，国内三家都是双栈，R3 不做，继续观察 |
 | dikeckaan/mu300-linux | Issue | [#496](https://github.com/dikeckaan/mu300-linux/issues/496) | 5G TX: TLS bad_record_mac when two skbs go to the IPA back to back | — | G5 | H2：不采用延时补丁；G5 在 U30 Air 上按 5G SA 和 LTE 复现并对照原厂 Android。用户 2026-12-05 按复查建议决定 |
 | dikeckaan/mu300-linux | Issue | [#498](https://github.com/dikeckaan/mu300-linux/issues/498) | SIPA receive ring overflow on the downlink endpoint stalls the downlink | — | — | X1（2026-12-06）仍有效：G5 长时间运行时统计 sipa overflow 和断流次数。2026-12-09：上游以 #557 关闭；我们已有等价的 kano c0185f41 |
-| dikeckaan/mu300-linux | Issue | [#499](https://github.com/dikeckaan/mu300-linux/issues/499) | 新问题 | — | — | 正文只有一行（standalone v5 在 300 秒后回 Android），信息不足 |
-| dikeckaan/mu300-linux | Issue | [#510](https://github.com/dikeckaan/mu300-linux/issues/510) | U30 Air: a charger-started boot brings the access point back up | `a1eb65f2`、`3cd8f97b` | G5 | 可能已处理；G5 的充电启动用例顺带确认热点不会被拉起 |
-| dikeckaan/mu300-linux | Issue | [#513](https://github.com/dikeckaan/mu300-linux/issues/513) | V50 (MU3351): download-mode entry / U1TXD test point location — device has no power button | — | — | 硬件资料问题（V50 没有电源键时怎么进下载模式、测试点位置），不涉及代码；有答复时可补进 V50 的恢复资料 |
+| dikeckaan/mu300-linux | Issue | [#510](https://github.com/dikeckaan/mu300-linux/issues/510) | U30 Air: a charger-started boot brings the access point back up | `a1eb65f2`、`3cd8f97b` | G5 | 可能已处理；G5 的充电启动用例顺带确认热点不会被拉起。2026-12-09：上游以 #517 改他们自己的 mu300-hw 等脚本后关闭；我们的充电开机门见 #516 |
 | kanoqwq/mu300-linux | PR | [#4](https://github.com/kanoqwq/mu300-linux/pull/4) | mu300: recognize M3 MU5352 on the U30 Air hardware path | — | — | 已用现有实现；运行时的 M3 标签和 NFC 差异待验证 |
 | kanoqwq/mu300-linux | PR | [#5](https://github.com/kanoqwq/mu300-linux/pull/5) | feat(luci): add opt-in call notifications | — | — | 来电转发已用 NR0 事件和现有 AT owner；接听、结束、未接的额外事件可以另行适配，原定时 CLCC 轮询不采用 |
 | kanoqwq/mu300-linux | PR | [#9](https://github.com/kanoqwq/mu300-linux/pull/9) | fix(wifi): send unicast IPv6 to stations without a DHCPv4 exchange | — | — | 我们提交的 PR（已关闭）；作者回复由单独会话跟进 |
@@ -262,9 +258,18 @@
 | dikeckaan/mu300-linux | 提交 | [3c2235983f](https://github.com/dikeckaan/mu300-linux/commit/3c2235983f5971b6ff830f1659451816848bbc25) | Installers: Android's USB set to adb alone for the run (MTP off) | `installer/engine/internal/service/usb.go` | — | 已有等价实现：安装期间检查 MTP、切换 sys.usb.config 并在结束时恢复 |
 | dikeckaan/mu300-linux | PR | [#341](https://github.com/dikeckaan/mu300-linux/pull/341) | USB 3 lanes follow the plug: TCA flip and PTN38003A redriver at every attach (#54) | — | — | 上游关闭，由 #546（只对 F50）取代 |
 | dikeckaan/mu300-linux | PR | [#355](https://github.com/dikeckaan/mu300-linux/pull/355) | phy-sprd-ums9620: do not flip the TCA when there is no redriver to follow it (draft, #341/#54) | — | — | 上游关闭，由 #546 取代 |
-| dikeckaan/mu300-linux | PR | [#458](https://github.com/dikeckaan/mu300-linux/pull/458) | Guard existing TCP ADB installer sessions and reconnects | — | — | 上游 shell 安装器；我们用 Go 安装器 |
+| dikeckaan/mu300-linux | PR | [#454](https://github.com/dikeckaan/mu300-linux/pull/454) | Mainline: DDR frequency scaling (sprd_ddr_dfs) and the unused MM and DPU/VSP power domains off (FINDINGS 238) | — | — | 上游关闭：DDR 部分与已有的 sprd_dvfs 重复；电源域那部分由 #544 重新合并（见 #544，待定）；smsg.c 的修正我们已有（smsg_recv 成功时 rval = 0，debug 设备只在模块初始化时建一次） |
+| dikeckaan/mu300-linux | PR | [#456](https://github.com/dikeckaan/mu300-linux/pull/456) | Add ZTE M3 (MU5352) support using the existing U30 Air hardware path | — | — | 我们提交的 PR；上游 2026-12-07 合并的就是我们的提交（fbab4918..056c5f4b） |
+| dikeckaan/mu300-linux | PR | [#457](https://github.com/dikeckaan/mu300-linux/pull/457) | traffic: what is left of a cap comes first, and a yearly plan with corrections by the remaining | — | — | 上游合并（加了剩余量不为负的修正，见 #519）；见 #519 |
 | dikeckaan/mu300-linux | PR | [#476](https://github.com/dikeckaan/mu300-linux/pull/476) | OpenWrt: package built-in nft socket and TPROXY capabilities | — | — | 上游关闭，由 #538 取代（不采用） |
-| dikeckaan/mu300-linux | PR | [#494](https://github.com/dikeckaan/mu300-linux/pull/494) | sim: preserve the selected SIM across charging-only boots | `tests/test_u30air_integration.py` | — | 评论指出上游在充电启动被唤醒后仍会退回 SIM1；Fusion 没有 sim-pending 回滚路径，评论里的两行补丁无处可落（见 #491） |
+| dikeckaan/mu300-linux | PR | [#484](https://github.com/dikeckaan/mu300-linux/pull/484) | extras: add optional Passwall2 with shared cores and installer support | — | — | 我们提交的 PR；上游不收代理客户端而关闭；Fusion 用签名的功能拓展包提供 PassWall2 |
+| dikeckaan/mu300-linux | PR | [#487](https://github.com/dikeckaan/mu300-linux/pull/487) | Online shrink: accept superblock copies that differ only in the kernel version string | `installer/device/f2fs-online.c` | — | 我们提交的 PR；上游以 #518 合并；我们已有 |
+| dikeckaan/mu300-linux | PR | [#489](https://github.com/dikeckaan/mu300-linux/pull/489) | luci: add an optional browser speed test for MU300 | — | — | 上游关闭：SDK 包不会被构建，还内置 LibreSpeed、图片和固定测速服务器；要做的话适合做成功能拓展包 |
+| dikeckaan/mu300-linux | PR | [#492](https://github.com/dikeckaan/mu300-linux/pull/492) | Add read-only F50 audio and kernel ABI diagnostics | — | — | 上游关闭：只是没接入任何流程的 F50 诊断脚本 |
+| dikeckaan/mu300-linux | PR | [#493](https://github.com/dikeckaan/mu300-linux/pull/493) | docs: diagnose rpcd FD exhaustion and provide temperature sampler workaround | — | — | 上游关闭：问题在 luci-mod-dashboard 的 temperature.uc，我们的镜像没有这个包 |
+| dikeckaan/mu300-linux | PR | [#494](https://github.com/dikeckaan/mu300-linux/pull/494) | sim: preserve the selected SIM across charging-only boots | `tests/test_u30air_integration.py` | — | 我们提交的 PR；上游以 #516 合并；Fusion 没有 sim-pending 回滚路径（见 #491） |
+| dikeckaan/mu300-linux | PR | [#503](https://github.com/dikeckaan/mu300-linux/pull/503) | Bluetooth LE on Marlin3: leave address resolution to the host (FINDINGS 243) | — | — | 上游以 #515 合并；见 #515 |
+| dikeckaan/mu300-linux | PR | [#504](https://github.com/dikeckaan/mu300-linux/pull/504) | ufs: accept the firmware DT (sprd,ufshc) and enable the UFS host (#396) | — | — | 上游以 #514 合并；见 #514 |
 | dikeckaan/mu300-linux | PR | [#514](https://github.com/dikeckaan/mu300-linux/pull/514) | UFS: accept the firmware DT (sprd,ufshc) and enable the UFS host (#396, from #504) | `upstream/port/drivers/ufs/host/ufs-sprd-qogirn6pro.c` | — | 我们用自己移植的 ufs-sprd-qogirn6pro 驱动（docs/UFS-PORTING.zh-CN.md），不走主线 ufs-sprd.c |
 | dikeckaan/mu300-linux | PR | [#516](https://github.com/dikeckaan/mu300-linux/pull/516) | SIM: keep the selected SIM across charging-only boots (#491, from #494) | `rootfs/overlay/opt/mu300/bin/mu300-charge-mode` | — | Fusion 的充电开机是 kano 的 mu300-charge-mode 门（START=09，阻塞到开机；CP、Wi-Fi、netifd、mu300-atd 都在其后，离开时删标记），没有 sim2 warmup/pending 路径；同 #494 |
 | dikeckaan/mu300-linux | PR | [#517](https://github.com/dikeckaan/mu300-linux/pull/517) | Issue fixes: 5G SA stat 8, F50 Wi-Fi LED on 5.4, charging boot hotspot, SMS emoji | `openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/cell` | — | stat 8：我们的 cell 另有处理（有 NR 服务小区时允许只读工程查询，不算已注册）；5.4 的 LED：不用 5.4；充电开机热点：同 #516；短信 emoji：已有：我们的 #507 修正 |
@@ -301,11 +306,15 @@
 | dikeckaan/mu300-linux | PR | [#556](https://github.com/dikeckaan/mu300-linux/pull/556) | Releases: the Telegram list shows device changes only, and says when it is cut | — | — | 上游发布流程 |
 | dikeckaan/mu300-linux | PR | [#557](https://github.com/dikeckaan/mu300-linux/pull/557) | Mobile data: sipa_v3 TX skb ownership, completion reclaim race and RX DMA sync fixed (subezhj) | `upstream/modules/sprd_modem/sipa_v3/sipa_skb_send.c` | — | 已有：kano c0185f41（2026-11-25）是等价修正，覆盖 TX 所有权、完成回收、NULL 前缀、重新同步和 RX 双向 DMA |
 | dikeckaan/mu300-linux | PR | [#558](https://github.com/dikeckaan/mu300-linux/pull/558) | Images: the files the build takes from the host are root's | — | — | 上游镜像构建 |
+| dikeckaan/mu300-linux | Issue | [#385](https://github.com/dikeckaan/mu300-linux/issues/385) | [F50 Storage Edition 256G, 7.2.8] Unused sdio_wifi host (22220000.sdio / mmc2) continuously logs unexpected command interrupts | — | — | 已有：upstream/port/sdhci_hosts.py 在 UMS9620 上不探测空闲的 sdio_wifi 主机 |
 | dikeckaan/mu300-linux | Issue | [#470](https://github.com/dikeckaan/mu300-linux/issues/470) | OpenWrt: false-positive "missing kmod-nft-socket / kmod-nft-tproxy" | — | — | 上游以 #538 关闭；报告基于已退役的 7.2，按 AGENTS.md 不为对齐记录而改包元数据 |
 | dikeckaan/mu300-linux | Issue | [#472](https://github.com/dikeckaan/mu300-linux/issues/472) | [Feature Request] Add an option to update without keeping user configurations/packages | — | — | 1.2.0 复查：安装器的“重装”就是不保留 OpenWrt 设置和软件包的更新（Android 数据不动），不另加选项 |
+| dikeckaan/mu300-linux | Issue | [#499](https://github.com/dikeckaan/mu300-linux/issues/499) | 新问题 | — | — | 上游关闭：正文只有一行，信息不足 |
 | dikeckaan/mu300-linux | Issue | [#500](https://github.com/dikeckaan/mu300-linux/issues/500) | [Bug] 面板蜂窝遥测永久停在 Modem busy：采集器在身份阶段阻塞于 /dev/sdiag_nr | `openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/cell` | — | 1.2.0 复查（2026-12-07）：不受影响，我们的采集器只用带超时的 AT+CGSN，不读 /dev/sdiag_nr。2026-12-09：上游以 #539 关闭 |
 | dikeckaan/mu300-linux | Issue | [#505](https://github.com/dikeckaan/mu300-linux/issues/505) | Wi-Fi Direct (P2P GO) on the SC2355: two hostap fixes make a phone join | — | — | 上游以资料关闭（#555） |
+| dikeckaan/mu300-linux | Issue | [#506](https://github.com/dikeckaan/mu300-linux/issues/506) | 提示引导已锁定 F50 存储版256GB 已经root安装了面具，F50SPV1.0.0B08 | — | — | 上游答复：锁定 bootloader 只是警告，不阻止安装；报告者用的是源码包，不是 Release；关闭 |
 | dikeckaan/mu300-linux | Issue | [#508](https://github.com/dikeckaan/mu300-linux/issues/508) | F50 (5.4, OpenWrt): Wi-Fi LED (keyboard-backlight) never appears — leds-sc27xx-keypad is not autoloaded | — | — | 1.2.0 复查：只在上游的 5.4 厂商内核。我们的 6.18 用移植的 leds-sc27xx-kpled，按设备树（sprd,ump9620-keypad-led）自动绑定，U30 Air 上已确认；F50 没有实机验证 |
+| dikeckaan/mu300-linux | Issue | [#513](https://github.com/dikeckaan/mu300-linux/issues/513) | V50 (MU3351): download-mode entry / U1TXD test point location — device has no power button | — | — | 上游关闭：没有 V50 的下载模式测试点资料 |
 | dikeckaan/mu300-linux | Release | [v2026.12.07.1](https://github.com/dikeckaan/mu300-linux/releases/tag/v2026.12.07.1) | MU300 Linux v2026.12.07.1 | — | — | 上游发布，内容见同期 PR |
 | dikeckaan/mu300-linux | Release | [v2026.12.08.1](https://github.com/dikeckaan/mu300-linux/releases/tag/v2026.12.08.1) | MU300 Linux v2026.12.08.1 | — | — | 上游发布，内容见同期 PR |
 | dikeckaan/mu300-linux | Release | [v2026.12.08.2](https://github.com/dikeckaan/mu300-linux/releases/tag/v2026.12.08.2) | MU300 Linux v2026.12.08.2 | — | — | 上游发布，内容见同期 PR |
