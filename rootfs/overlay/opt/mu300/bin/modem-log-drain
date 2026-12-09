@@ -23,24 +23,43 @@
 #
 #   modem-log-drain                 the model's channels (what the service runs)
 #   modem-log-drain NAME NODE       just that one, as before
+#
+# A stop takes every reader along. procd signals only the script's own pid, and the service runs in procd's process
+# group (pgid 1 on the U30 Air), so a dd, a sleep or a channel's subshell left running would outlive the stop: after
+# a restart of mu300-modem-log the old readers were still there, reading alongside the new ones (U30 Air,
+# 2026-12-10). So every wait is on a background child, which lets TERM reach the trap at once, and the trap ends that
+# child and reaps it before the shell exits.
 set -u
 export PATH="$PATH:/opt/mu300/busybox-bin"
+
+_child=
+# pause SECONDS: sleep as a child the TERM trap can end
+pause() {
+    sleep "$1" &
+    _child=$!
+    wait "$_child"
+    _child=
+}
 
 drain() {  # drain NAME NODE: keep that channel empty for ever
     _name=$1
     _node=$2
     _maj=
+    trap '[ -z "$_child" ] || { kill "$_child" 2>/dev/null; wait "$_child" 2>/dev/null; }; exit 0' TERM INT
     for _ in $(seq 1 60); do
         _maj=$(awk -v n="$_name" '$2 == n { print $1 }' /proc/devices)
         [ -n "$_maj" ] && break
-        sleep 2   # the modem stack may still be loading
+        pause 2   # the modem stack may still be loading
     done
     [ -n "$_maj" ] || { echo "modem-log-drain: no $_name char device in this kernel" >&2; return 0; }
     [ -c "$_node" ] || { rm -f "$_node"; mknod "$_node" c "$_maj" 0 || return 0; }
     while :; do
         # returns when the channel closes (a modem restart); pick it up again
-        dd if="$_node" of=/dev/null bs=4096 2>/dev/null
-        sleep 1
+        dd if="$_node" of=/dev/null bs=4096 2>/dev/null &
+        _child=$!
+        wait "$_child"
+        _child=
+        pause 1
     done
 }
 
@@ -60,9 +79,14 @@ case $model in
         ;;
     *)
         # one process tree for both: the service respawns the script as a whole, and a channel that closes is picked
-        # up again by its own loop without leaving the other unread
+        # up again by its own loop without leaving the other unread. The trap is set first, so no TERM can come
+        # between a channel's start and its pid being known; each channel's own trap then ends its reader.
+        nr= phy=
+        trap 'kill $nr $phy 2>/dev/null; wait $nr $phy 2>/dev/null; exit 0' TERM INT
         drain spool-5-5 /dev/slog_nr &
+        nr=$!
         drain spool-7-5 /dev/slog_phy &
+        phy=$!
         wait
         ;;
 esac
