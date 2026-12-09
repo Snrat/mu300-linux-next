@@ -59,11 +59,11 @@ GitHub 的 Contributors 侧栏只统计默认分支上的提交作者，而且�
 | [@Snrat](https://github.com/Snrat) | Snrat | Fusion 集成；kanoqwq/mu300-linux#3、#4，kanoqwq/u30pro_openwrt#1 |
 | [@MichaelJiangg](https://github.com/MichaelJiangg) | Michael Jiang、MichaelJiang、michael | 上游修复；dikeckaan/mu300-linux#355、#451，kanoqwq/mu300-linux#7，kanoqwq/u30pro_openwrt#5 |
 | [@liuwang97](https://github.com/liuwang97) | Akira、liuwang97 | 上游修复；dikeckaan/mu300-linux#454 |
-| [@Sheldontao](https://github.com/Sheldontao) | Sheldonato | 系统更新与启动相关修复 |
+| [@Sheldontao](https://github.com/Sheldontao) | Sheldonato | 系统更新与启动相关修复；dikeckaan/mu300-linux#387、#430：U30 Air W25.13.5 的 LTE 频段表；#558：镜像文件属主检查 |
 | [@f5x-safe](https://github.com/f5x-safe) | f5x-safe | F50 SIM 卡位选择与数据路由（dikeckaan/mu300-linux#72，经 #158 合入） |
 | [@hanxi-p](https://github.com/hanxi-p) | pHx | F50 只读内核诊断工具 |
 | [@Ximingyue200](https://github.com/Ximingyue200) | Ximingyue200 | UFS 主机设备树补丁 |
-| [@woyin](https://github.com/woyin) | Francis Chen | kanoqwq/mu300-linux#2：基带日志同时读取 slog_phy 通道 |
+| [@woyin](https://github.com/woyin) | Francis Chen | kanoqwq/mu300-linux#2：基带日志同时读取 slog_phy 通道；dikeckaan/mu300-linux#543 共同作者：停服务时回收读进程 |
 | [@Gardelll](https://github.com/Gardelll) | Gardel | 语音通话 DTMF 修复 |
 | [@karllee830](https://github.com/karllee830) | Karl Lee | Marlin3 蓝牙 LE 地址解析修复 |
 | [@LingJingMaster](https://github.com/LingJingMaster) | LingJingMaster | rpcd 温度采样问题排查 |
@@ -88,6 +88,20 @@ GitHub 的 Contributors 侧栏只统计默认分支上的提交作者，而且�
 
 未合入或改写后合入的 PR，以及从其他项目采用的代码，原始提交都以合并父提交的方式记在 `main` 历史中，文件内容不变。各 PR 的处理结果见 [Fusion PR 集成结果](docs/FUSION-PR-STATUS.md)。
 
+### 按上游审查采用的改动
+
+2026-12-09 起，按[上游变更台账](docs/UPSTREAM-LEDGER.zh-CN.md)采用或改写别人的代码、实测数据时，本仓库的提交用 `Co-authored-by` 署名原作者（GitHub noreply 地址），并记在下表。
+
+| 本仓库提交 | 来源 | 作者 |
+|---|---|---|
+| `a180e8ca` 面板 SIM 身份校验（shell 采集器） | dikeckaan/mu300-linux#289，最早由 #66 提出 | @dikeckaan、@jizni |
+| `0ae8b997` OpenWrt 下载清单验签 | dikeckaan/mu300-linux#392（校验器、公钥和测试样本原样照搬） | @dikeckaan |
+| `836eb678` 镜像文件属主检查 | dikeckaan/mu300-linux#558、#560 | @Sheldontao、@dikeckaan |
+| `32d16ecc` 按机型和基带固件的 LTE 频段表 | dikeckaan/mu300-linux#361、#387、#394、#430（W25.30.2、W25.13.5 两张表的实测） | @dikeckaan、@Sheldontao |
+| `f06ef315` 停服务时回收基带日志读进程 | dikeckaan/mu300-linux#543（`d35be594`），kanoqwq/mu300-linux `aedb8e6c` | @dikeckaan、@woyin、@kanoqwq（提交内 Co-authored-by） |
+
+`5f9a199a`（WiFi 驱动不打印密码）取自上游 `9dbe5893`、`5a21c666`，这两个提交本来就是 Snrat 的。
+
 四个源仓库全部 416 个 PR 的作者和 PR 中的提交作者都已收入（机器人账号除外），包括已关闭、未合入的 PR。只靠致谢或共同署名、没有自己提交的贡献者（见下节），以及原仓库已不存在的 33333s，无法出现在 GitHub 的 Contributors 页面上。
 
 ## 共同作者与致谢
@@ -107,3 +121,4 @@ GitHub 的 Contributors 侧栏只统计默认分支上的提交作者，而且�
 
 - 5 个来自 f5x-safe PR #72 的提交，作者邮箱是占位地址 `test@gmail.com`，GitHub 会把它们关联到一个无关账号。修正它需要重写之后的全部历史，所以没有改动。
 - dikeckaan 的部分提交使用另一个邮箱，在 GitHub 上显示为匿名。作者把这个邮箱添加到自己的账号后即可合并显示。
+- `a180e8ca`、`0ae8b997`、`836eb678`、`32d16ecc` 采用了上游作者的代码或实测数据，推送时提交里还没有 `Co-authored-by`。不重写已推送的历史，署名记在上面的“按上游审查采用的改动”表中。
