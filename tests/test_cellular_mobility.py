@@ -164,6 +164,86 @@ echo "$ip4/$prefix4"
             _, calls = self.refresh(shell, extra='peerdns=0\n')
             self.assertNotIn('proto dns ', calls)
 
+    # dikeckaan/mu300-linux#509: the LAN's stateless DHCPv6 server announces the modem's IPv6 DNS
+    DUAL = ('+CGCONTRDP: 1,6,internet,10.0.0.2.255.0.0.0,,1.1.1.1,8.8.8.8\n'
+            '+CGCONTRDP: 1,6,internet,2001:db8::42,,32.1.13.184.0.0.0.0.0.0.0.0.0.0.0.53,2001:db8::54\n')
+
+    def publish(self, shell, code, **env):
+        self.stub('odhcpd', 'echo "odhcpd $*" >> "$STUBLOG/calls"')
+        self.stub('uci', '''[ "$1" != -q ] || shift
+case "$1:$2" in
+ get:dhcp.lan.dhcpv6) echo "${MODE:-server}" ;;
+ get:dhcp.lan.dns) cat "$STUBLOG/dns" 2>/dev/null ;;
+ changes:dhcp) echo "${PENDING:-}" ;;
+ delete:dhcp.lan.dns) rm -f "$STUBLOG/dns" ;;
+ add_list:*) old=$(cat "$STUBLOG/dns" 2>/dev/null); printf '%s%s%s' "$old" "${old:+ }" "${2#*=}" > "$STUBLOG/dns" ;;
+ commit:dhcp) echo 'uci commit dhcp' >> "$STUBLOG/calls" ;;
+ *) exit 1 ;;
+esac''')
+        self.calls.unlink(missing_ok=True)
+        functions = self.functions.replace('/etc/init.d/odhcpd', str(self.stubs / 'odhcpd'))
+        r = self.sh(shell, functions + self.proto + "dns6_publish=${PUBLISH-lan}; dns6_ready=${READY:-0}\n" + code,
+                    **env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return self.calls.read_text() if self.calls.exists() else ''
+
+    def learned(self, shell):
+        self.reply.write_text(self.DUAL)
+        self.calls.unlink(missing_ok=True)
+        r = self.sh(shell, self.functions + self.proto + 'read_bearer; echo "$BEARER_DNS6_EXTRA"\n')
+        return r.stdout.strip()
+
+    def test_the_lan_announces_the_modems_ipv6_dns_once_per_change(self):
+        dns = self.tmp / 'dns'
+        for shell in self.each_shell():
+            learned = self.learned(shell)
+            # sixteen decimal octets: ...0.53 is 0x35
+            self.assertEqual(sorted(learned.split()), ['2001:db8:0:0:0:0:0:35', '2001:db8::54'])
+            dns.unlink(missing_ok=True)
+            calls = self.publish(shell, 'refresh_bearer cgev; refresh_bearer renew\n')
+            self.assertEqual(dns.read_text(), learned)
+            self.assertEqual((calls.count('uci commit dhcp'), calls.count('odhcpd reload')), (1, 1), calls)
+            self.assertLess(calls.index('proto update wan'), calls.index('uci commit dhcp'))
+            # a valid read without IPv6 DNS empties the list: odhcpd then announces its own resolver
+            self.reply.write_text('+CGCONTRDP: 1,6,internet,10.0.0.2.255.0.0.0,,1.1.1.1,8.8.8.8\n')
+            calls = self.publish(shell, 'dns6_extra="' + learned + '"; refresh_bearer cgev\n')
+            self.assertFalse(dns.exists())
+            self.assertEqual(calls.count('odhcpd reload'), 1, calls)
+
+    def test_nothing_is_published_without_the_opt_in_a_read_or_a_quiet_dhcp(self):
+        dns = self.tmp / 'dns'
+        cases = [(dict(PUBLISH=''), ''), (dict(PUBLISH='lan;id'), ''), (dict(MODE='relay'), ''),
+                 (dict(PENDING="dhcp.lan.dns='mine'"), ''), ({}, 'peerdns=0\n')]
+        for shell in self.each_shell():
+            for env, extra in cases:
+                with self.subTest(env=env, extra=extra):
+                    self.reply.write_text(self.DUAL)
+                    dns.write_text('2001:db8::99')
+                    calls = self.publish(shell, extra + 'refresh_bearer cgev\n', **env)
+                    self.assertEqual(dns.read_text(), '2001:db8::99')
+                    self.assertNotIn('uci commit dhcp', calls)
+                    self.assertNotIn('odhcpd', calls)
+            # the bearer must have been read: setup's argument 11 or a complete read_bearer
+            dns.write_text('2001:db8::99')
+            self.publish(shell, 'dns6_extra=2001:db8::1; report\n')
+            self.assertEqual(dns.read_text(), '2001:db8::99')
+            self.publish(shell, 'dns6_extra=2001:db8::1; report\n', READY='1')
+            self.assertEqual(dns.read_text(), '2001:db8::1')
+            # a failed netifd update publishes nothing
+            dns.write_text('2001:db8::99')
+            self.publish(shell, 'dns6_extra=2001:db8::1; report || :\n', READY='1', REPORT_FAIL='1')
+            self.assertEqual(dns.read_text(), '2001:db8::99')
+
+    def test_setup_argument_counts_as_a_read(self):
+        start = SOURCE.index('dns6_extra=${11:-}')
+        end = SOURCE.index('[ "$#" -lt 11 ] || dns6_ready=1') + len('[ "$#" -lt 11 ] || dns6_ready=1')
+        self.stub('uci', '[ "$3" = network.wan.dns6_publish ] && echo lan || exit 1')
+        for shell in self.each_shell():
+            for args, ready in ((['wan', 'x', "''", "''", "''", "''", '1', "''", '0', "''", "''"], '1'), (['wan'], '0')):
+                r = self.sh(shell, 'set -- ' + ' '.join(args) + '\nconfig=$1\n' + SOURCE[start:end] +
+                            '\necho "$dns6_publish $dns6_ready"\n')
+                self.assertEqual(r.stdout.strip(), 'lan ' + ready, r.stderr)
+
     def test_cgev_burst_coalesces_but_hint_during_refresh_is_retained(self):
         start = SOURCE.index('\t\tcase $line in')
         case = SOURCE[start:SOURCE.index('\n\t\tesac', start) + len('\n\t\tesac')]

@@ -38,6 +38,12 @@ dns1=$5
 dns2=$6
 peerdns=$7
 dns6_extra=${11:-}
+# The downstream DHCPv6 section whose advertised DNS list this bearer keeps (dikeckaan/mu300-linux#509): only when
+# network.<config>.dns6_publish names it. Setup's own bearer read (argument 11) counts as a read, and so does every
+# complete read_bearer after it; nothing is published before one.
+dns6_publish=$(uci -q get "network.$config.dns6_publish") || dns6_publish=
+dns6_ready=0
+[ "$#" -lt 11 ] || dns6_ready=1
 urclog=${MU300_URC_LOG:-${10:-${MU300_SIM_URC:-/run/mu300-at/urc/stty_nr0.log}}}
 sim_slot=${9:-${MU300_SIM_SLOT:-0}}
 case "$sim_slot" in 0|1) ;; *) exit 1 ;; esac
@@ -115,7 +121,35 @@ report() {
 		[ -n "$dns2" ] && proto_add_dns_server "$dns2"
 		for dns in ${dns6_extra-}; do proto_add_dns_server "$dns"; done
 	fi
-	proto_send_update "$config"
+	proto_send_update "$config" || return
+	# netifd has the snapshot: only then the LAN's advertised list may follow it
+	publish_dns6 || :
+}
+
+# Some bearers carry no RDNSS in their RA and answer no DHCPv6, so a relayed LAN learns no IPv6 DNS (U30 Air, China
+# Mobile, 2026-12-10: a LAN client had a public address and no IPv6 DNS server). The modem's own CGCONTRDP DNS goes
+# into the stateless DHCPv6 server's list instead (no addresses, no prefixes). The list is committed and odhcpd
+# reloaded only when the learned DNS changes, never over another editor's pending dhcp changes; an empty list lets
+# odhcpd announce its own resolver. peerdns=0 publishes nothing.
+publish_dns6() {
+	local current dns
+	case "$dns6_publish" in ''|*[!a-zA-Z0-9_]*) return 0 ;; esac
+	[ "$(uci -q get "dhcp.$dns6_publish.dhcpv6")" = server ] || return 0
+	[ "${peerdns:-1}" != 0 ] || return 0
+	[ "$dns6_ready" = 1 ] || return 0
+	current=$(uci -q get "dhcp.$dns6_publish.dns")
+	[ "$current" != "${dns6_extra-}" ] || return 0
+	if [ -n "$(uci -q changes dhcp)" ]; then
+		logger -t "$logtag" "IPv6 DNS publication deferred: dhcp has uncommitted changes"
+		return 1
+	fi
+	uci -q delete "dhcp.$dns6_publish.dns" || :
+	for dns in ${dns6_extra-}; do
+		uci add_list "dhcp.$dns6_publish.dns=$dns" || return 1
+	done
+	uci commit dhcp || return 1
+	/etc/init.d/odhcpd reload || return 1
+	logger -t "$logtag" "downstream IPv6 DNS: ${dns6_extra:-the local resolver}"
 }
 
 read_bearer() {
@@ -129,6 +163,7 @@ read_bearer() {
 			BEARER_IP4=$PDP_IP4; BEARER_PREFIX4=$PDP_PREFIX4
 			BEARER_DNS1=$PDP_DNS1; BEARER_DNS2=$PDP_DNS2
 			BEARER_DNS6_EXTRA=$PDP_DNS6_EXTRA
+			dns6_ready=1
 			return 0
 		fi
 	done

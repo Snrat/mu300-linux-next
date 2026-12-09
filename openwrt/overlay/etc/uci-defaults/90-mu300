@@ -58,6 +58,9 @@ UCI
 # - firewall masq6: egress NAT66 through the device's own public address (the carrier routes
 #   one address per bearer; Android's tethering does the same)
 # - lan ip6assign + a ULA: a local range for the LAN itself
+# - lan dhcpv6 server, stateless (no addresses, no prefixes) with odhcpd's resolver: the RA stays relayed, and the DNS
+#   comes from here, since some bearers announce none (no RDNSS, no DHCPv6); wan.dns6_publish lets mu300cell-v6.sh
+#   keep lan's list at the modem's IPv6 DNS (dikeckaan/mu300-linux#509). A kept configuration is not changed.
 # - ndp-learn (init.d/mu300-ndp) routes the carrier's /64 to br-lan: NAT66 replies
 #   (and any traffic inside the prefix) then reach clients through on-link NDP on the
 #   LAN. Without that route the lookup falls through to the default route and the
@@ -72,8 +75,12 @@ set dhcp.wan.master='1'
 set dhcp.wan.ra='relay'
 set dhcp.wan.dhcpv6='relay'
 set dhcp.wan.ndp='relay'
+set network.wan.dns6_publish='lan'
 set dhcp.lan.ra='relay'
-set dhcp.lan.dhcpv6='relay'
+set dhcp.lan.dhcpv6='server'
+set dhcp.lan.dhcpv6_na='0'
+set dhcp.lan.dhcpv6_pd='0'
+set dhcp.lan.dns_service='1'
 set dhcp.lan.ndp='relay'
 UCI
 zone=$(uci -q show firewall | sed -n "s/^\(firewall\.@zone\[[0-9]*\]\)\.name='wan'$/\1/p")

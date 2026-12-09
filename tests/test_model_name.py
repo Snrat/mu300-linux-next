@@ -314,6 +314,20 @@ class FirstBootHostname(FakeRoot):
                 self.assertNotIn(touched, other)
             self.assertIn('ttyGS0::askfirst:/usr/libexec/login.sh', (self.tmp / 'inittab').read_text())
 
+    def test_first_setup_announces_the_modems_ipv6_dns_on_the_lan(self):
+        # dikeckaan/mu300-linux#509: the RA stays relayed; a stateless DHCPv6 server (no addresses, no prefixes, the
+        # local resolver) carries the DNS that mu300cell-v6.sh keeps at the modem's. A kept configuration is not changed.
+        for shell in self.each_shell():
+            batch = self.run_first_boot(shell, 'u30air')
+            for line in ("set network.wan.dns6_publish='lan'", "set dhcp.lan.ra='relay'", "set dhcp.lan.dhcpv6='server'",
+                         "set dhcp.lan.dhcpv6_na='0'", "set dhcp.lan.dhcpv6_pd='0'", "set dhcp.lan.dns_service='1'",
+                         "set dhcp.lan.ndp='relay'", "set dhcp.wan.dhcpv6='relay'"):
+                self.assertIn(line + '\n', batch)
+            self.assertNotIn("set dhcp.lan.dhcpv6='relay'", batch)
+            batch = self.run_first_boot(shell, 'u30air', FAKE_SET_UP='1', FAKE_USB_PIN='1')
+            self.assertNotIn('dns6_publish', batch)
+            self.assertNotIn('dhcpv6', batch)
+
     def test_a_kept_configuration_gains_only_a_missing_usb_pin_on_its_own_lan(self):
         for shell in self.each_shell():
             batch = self.run_first_boot(shell, 'u30air', FAKE_SET_UP='1', FAKE_LAN='10.8.0.1/24')
