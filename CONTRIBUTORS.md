@@ -58,14 +58,14 @@ GitHub 的 Contributors 侧栏只统计默认分支上的提交作者，而且�
 | [@kanoqwq](https://github.com/kanoqwq) | kanoqwq、Minikano | MU300 维护版、U30 Pro 平台、openwrt-tools 共享安装器 |
 | [@Snrat](https://github.com/Snrat) | Snrat | Fusion 集成；kanoqwq/mu300-linux#3、#4，kanoqwq/u30pro_openwrt#1 |
 | [@MichaelJiangg](https://github.com/MichaelJiangg) | Michael Jiang、MichaelJiang、michael | 上游修复；dikeckaan/mu300-linux#355、#451，kanoqwq/mu300-linux#7，kanoqwq/u30pro_openwrt#5 |
-| [@liuwang97](https://github.com/liuwang97) | Akira、liuwang97 | 上游修复；dikeckaan/mu300-linux#454 |
+| [@liuwang97](https://github.com/liuwang97) | Akira、liuwang97 | 上游修复；dikeckaan/mu300-linux#454；#544：关掉不用的摄像头和显示电源域 |
 | [@Sheldontao](https://github.com/Sheldontao) | Sheldonato | 系统更新与启动相关修复；dikeckaan/mu300-linux#387、#430：U30 Air W25.13.5 的 LTE 频段表；#558：镜像文件属主检查 |
 | [@f5x-safe](https://github.com/f5x-safe) | f5x-safe | F50 SIM 卡位选择与数据路由（dikeckaan/mu300-linux#72，经 #158 合入） |
 | [@hanxi-p](https://github.com/hanxi-p) | pHx | F50 只读内核诊断工具 |
 | [@Ximingyue200](https://github.com/Ximingyue200) | Ximingyue200 | UFS 主机设备树补丁 |
 | [@woyin](https://github.com/woyin) | Francis Chen | kanoqwq/mu300-linux#2：基带日志同时读取 slog_phy 通道；dikeckaan/mu300-linux#543 共同作者：停服务时回收读进程 |
 | [@Gardelll](https://github.com/Gardelll) | Gardel | 语音通话 DTMF 修复 |
-| [@karllee830](https://github.com/karllee830) | Karl Lee | Marlin3 蓝牙 LE 地址解析修复 |
+| [@karllee830](https://github.com/karllee830) | Karl Lee | Marlin3 蓝牙 LE 地址解析修复（dikeckaan/mu300-linux#503、#515） |
 | [@LingJingMaster](https://github.com/LingJingMaster) | LingJingMaster | rpcd 温度采样问题排查 |
 | [@lioisme](https://github.com/lioisme) | lioisme | 局域网 IPv6 邻居发布 |
 | [@oswaldxdd](https://github.com/oswaldxdd) | oswaldxdd | 流量池备份与恢复 |
@@ -104,6 +104,10 @@ GitHub 的 Contributors 侧栏只统计默认分支上的提交作者，而且�
 | `b3b15ee9` 全局流量提醒 | kanoqwq/mu300-linux `177081c6` | @kanoqwq（提交内 Co-authored-by） |
 | `1a82c97a` 局域网的 IPv6 DNS | dikeckaan/mu300-linux#509（未合并 PR） | @tx1ee（提交内 Co-authored-by） |
 | `4d39705f` 只有 IPv6 的承载：带掩码的冒号地址、日志和报告者的实测回复 | dikeckaan/mu300-linux#571，移植自 #495 报告者贴出的补丁 | @FR46M3N7-P4R71CL3、@dikeckaan（提交内 Co-authored-by） |
+| `d1f89e70` Linux 6.18.67 | dikeckaan/mu300-linux#529 | @dikeckaan（提交内 Co-authored-by） |
+| `5f358109` Marlin3 蓝牙 LE 地址解析交给主机 | dikeckaan/mu300-linux#515（karllee830 的修复，#503） | @karllee830、@dikeckaan（提交内 Co-authored-by） |
+| `f5151122` 关掉不用的摄像头和显示电源域 | dikeckaan/mu300-linux#544（liuwang97 `733045dd`，来自 #454）；`upstream/dt-compatibles.txt` 是 dikeckaan 整理的设备树清单 | @liuwang97、@dikeckaan（提交内 Co-authored-by） |
+| `a7d2c509` U30 Air 原厂长时间插电保护 | dikeckaan/mu300-linux#446（驱动部分，另加 host_policy 交接） | @dikeckaan（提交内 Co-authored-by） |
 
 `5f9a199a`（WiFi 驱动不打印密码）取自上游 `9dbe5893`、`5a21c666`，这两个提交本来就是 Snrat 的。
 
