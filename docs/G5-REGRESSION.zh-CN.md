@@ -822,3 +822,31 @@ U30 Air 实机（经 USB，电脑的上网改走有线网络后）：
 - 同类写法还有一处：蓝牙事件桥 `openwrt/overlay/usr/lib/unisoc-bluetooth/events.uc` 在 `cancel()` 之后又对 `retry`、`deadline`、`lease` 调用 `set()`。随后在设备上复现：事件桥重启后第一个订阅者 1 秒内收到更新，退订再订阅后 25 秒内收不到。同日按同样的修法修复，修好的文件临时挂载后连续三轮订阅都收到更新，测完卸载、原文件校验和与测试前相同（`ff48d98e…`），见 [蓝牙网关](BLUETOOTH-GATEWAY.zh-CN.md)。电池保护的 `events.uc` 用 `set(-1)` 当取消，实际是立刻多跑一次检查（看起来无害，没有改）。
 - 登录页控制台的 `"%s/%s.js%s".format is not a function` 是 Aurora 主题的问题，我们报给作者的 eamonxg/luci-theme-aurora#104 已在 `1e0488f3` 修复（12-09，还没有正式版）；镜像锁定的 `1.4.3-r20261104` 早于这个修复，而且已从作者的软件源撤下（返回 404，构建用 `work/` 里的缓存副本）。维护者同意后，同日从作者源取到签名索引（作者公钥验证通过，不带公钥时被拒）和其中唯一的主题版本 `1.4.4-r20261209`（即 `1e0488f3`，与 1.4.3 之间只有这一个提交；逐文件对比只有 `header.ut` 不同），锁定改为它，见 `openwrt/AURORA.md`；要等下一次构建，设备上还是 1.4.3。
 
+
+## 上游第 1–3 批的测试构建 fusion-1.2.2-batch123（2026-12-10）
+
+只用于这一轮上机，不发布；版本名排在 batch12 之后（48713381）。在 batch12 的基础上多了：流量提醒的网页修复（fb5edb55）、蓝牙事件桥（f8209797）、Aurora 1.4.4（d34fc5d0），以及第 3 批：Linux 6.18.67（d1f89e70）、Marlin3 蓝牙 LE（5f358109）、关掉不用的电源域（f5151122）、原厂长时间插电保护（a7d2c509）、Pro 打包退役旧内核模块目录（aaa80f2d）。
+
+| 项 | 结果 |
+|---|---|
+| 离线总回归（54f10599） | 主树 1764 个（跳过 45），其中 1 个是满负载下容器偶发丢输出（`test_charge_control` 的 f50 查询返回空），同一提交单独重跑三次都通过；Pro 237 个通过（跳过 9）；Pro 发布检查 34 个脚本全部通过 |
+| 构建 | 48713381，两套内核都在 6.18.67 上编译（MU300 的 Image 自报 6.18.67；两个新驱动和两个蓝牙补丁都在；Pro 两个预备根里旧的 6.18.54 模块目录已退役） |
+| 包 | 未签名在 `/srv/fusion/t-ext/release/batch123/`：windows-x64 94,500,938（`b07d7e09…`）、macos-arm64 97,797,962（`a92be8dc…`）、linux-x64 94,927,070（`cd0b60ad…`）、device-update 79,774,468（`e70065bd…`） |
+| 签名 | 维护者同意后只签 device-update（`mu300-fusion`），`ssh-keygen -Y verify` 正确；`release/batch123-signed/`，79,774,833 字节，`486def006ad026c699953201029b45e35c433c7bce67cf885bc1302a2350fe62` |
+
+### U30 Air 上机（经 USB，SSH 测试账号）
+
+起点：batch12，数据卡 SIM2，接着电、满电。记录在 `work/b123/hw/`（仓库忽略）。
+
+| 项 | 结果 |
+|---|---|
+| 升级 | `fusion-update apply --bundle … --reboot`，78 秒（含重启）；`uname -r` 6.18.67；内核日志没有 Oops/BUG/WARNING |
+| 整套检查 | 27 节返回码与 batch12 那一轮相同；数据（SIM2，IPv4、IPv6）、热点、USB 网络正常 |
+| #544 电源域 | 0.14 s `soc:mm:mm_domain: powered off`、`soc:mm:power-domain@0: powered off`；三个 VPU 子域照上游记录多出“deferred probe timeout … -110”日志；debugfs 里只剩 AON 的 `mm-eb`、`dpu-vsp-eb` 两个总线门控；`clk_summary` 读完（454 行），设备没有挂住。功耗没有测 |
+| #446 长时间插电保护 | 驱动绑定（“expired mode on: after 57600 s … 70-90 %”），冷却设备 `battery` 注册（4 档）。`timeout_seconds` 临时设 60：69 秒后进入到期模式，100% 下暂停充电（N/A，Not charging）；`charge pause` 时 `host_policy` 变 Y、驱动记“rests”；`charge resume` 后交还，驱动随即按已超时重新暂停（原厂行为）。之后超时改回 -1、状态复位并恢复充电；用户的充电设置（全关）前后相同 |
+| #515 蓝牙 LE | 蓝牙栈正常加载；没有在设备上连 LE 对端（需要另一台 BLE 设备） |
+| 流量提醒、蓝牙事件桥 | 镜像里的 `traffic-alert.uc`、`events.uc`、`charge.uc` 与仓库相同（前两者也与之前临时挂载测过的那份相同）；带会话参数的 `get` 正常；蓝牙事件桥订阅、退订、再订阅后第二个订阅者在 20 秒内收到更新 |
+| Aurora 1.4.4 | 已安装；登录页加载 `cbi.js?v=1.4.4`，`format` 报错没有了。登录页控制台现在多了一条 `uci/get … Access denied`：`luci.js` 能跑完初始化后，未登录时读配置被拒，登录不受影响 |
+| 其他 | 频段表记录、日志排空、Wi‑Fi 自动休眠服务和 batch12 一样 |
+
+没有在设备上做的：蓝牙 LE 连接、电源域的省电量、网页流量提醒在新镜像里的显示（同一文件已在 batch12 上临时挂载测过）、长时间插电保护的真实 16 小时。
