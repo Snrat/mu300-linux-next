@@ -47,6 +47,8 @@ if cmd in reads:
  label,key=reads[cmd]; value=s.get('read_override',{}).get(key,s[key])
  if key=='endc' and value=='2': value=s.get('endc_off_reply','0')
  print('+'+label+': '+value); print('OK'); sys.exit(0)
+if cmd=='AT+CGMR' and 'cgmr' in s:
+ print('\\n'.join(s['cgmr'])); print('OK'); sys.exit(0)
 if s.get('pro_nr_gate') and s['tm'].split(',')[int(os.environ.get('MU300_SIM_SLOT','0'))]=='3' and cmd.startswith(('AT+SP5GRAN=','AT+SPENDC=')):
  print('+CME ERROR: 3'); sys.exit(0)
 if s.get('reject_nr_setter') and cmd.startswith('AT+SP5GRAN='):
@@ -639,6 +641,105 @@ print('OK')
             cache = json.loads((self.run / 'lock.json').read_text())
             self.assertNotIn('6', cache['write_caps']['nr'].split(','))
             self.assertIn('6', cache['caps']['nr'].split(','))
+
+    # AT+CGMR as the U30 Air answers it (W26.25.1 measured 2026-12-09)
+    CGMR = ('Platform Version: MOCORTM_V2_23A_W{fw}_Debug', 'Project Version:   QogirN6Pro_PS',
+            'BASE  Version:    5G_MODEM_V2_23A_W{fw}', 'HW Version:        ums9620_modem', '06-15-2026 18:33:52')
+    F50 = '1,3,5,8,34,38,39,40,41'
+    U30AIR = '1,3,5,8,34,39,40,41'
+    U30AIR_W25302 = '1,2,3,4,5,7,8,12,17,20,28,34,38,39,40,41,42,43,66'
+
+    def board(self, name, fw=None, **state):
+        self.stub('mu300-device', f'echo {name}')
+        if fw:
+            state['cgmr'] = [line.format(fw=fw) for line in self.CGMR]
+        self.reset(**state)
+        (self.run / 'modem-fw').unlink(missing_ok=True)
+        (self.state / 'lte').unlink(missing_ok=True)
+
+    def get(self, shell):
+        r = self.script(shell, self.lock, 'get', 'fresh', **self.extra)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads((self.run / 'lock.json').read_text())
+
+    @requires('linux', why='the lock script parses the modem replies with BusyBox or GNU awk')
+    def test_lte_table_follows_the_board_and_its_modem_firmware(self):
+        cases = [
+            # board, firmware, cleared-mask read-back, table, bands, shown as locked
+            ('u30air', '26.25.1', '0,450,0,149,0', 'u30air-W26.25.1', self.U30AIR, ''),
+            ('u30air', '25.13.5', '0,450,0,149,0', 'u30air-W25.13.5', self.U30AIR, ''),
+            ('u30air', '25.30.2', '0,2018,2057,2271,2', 'u30air-W25.30.2', self.U30AIR_W25302, ''),
+            # eight bands on the nineteen-band firmware are a lock, not the table
+            ('u30air', '25.30.2', '0,450,0,149,0', 'u30air-W25.30.2', self.U30AIR_W25302, '34,39,40,41,1,3,5,8'),
+            # an unmeasured firmware: the bands of every measured U30 Air build
+            ('u30air', '25.03.2', '0,450,0,149,0', 'u30air-unmeasured', self.U30AIR, ''),
+            ('u30air', '25.03.2', '0,2018,2057,2271,2', 'u30air-unmeasured', self.U30AIR, ''),
+            ('u30air', None, '0,450,0,149,0', 'u30air-unmeasured', self.U30AIR, ''),
+            # the U30 Air read-back on the F50 table lacks B38: that is a lock there
+            ('f50', None, '0,482,0,149,0', 'f50', self.F50, ''),
+            ('f50', None, '0,450,0,149,0', 'f50', self.F50, '34,39,40,41,1,3,5,8'),
+            ('v50', None, '0,482,0,149,0', 'f50', self.F50, ''),
+            ('u30pro', None, '0,482,0,149,0', 'f50', self.F50, ''),
+            ('u30air', '26.25.1', '0,0,0,4,0', 'u30air-W26.25.1', self.U30AIR, '3'),
+            ('u30air', '26.25.1', '0,0,0,0,0', 'u30air-W26.25.1', self.U30AIR, ''),
+        ]
+        for shell in self.each_shell():
+            for board, fw, raw, table, bands, locked in cases:
+                with self.subTest(board=board, fw=fw, raw=raw):
+                    self.board(board, fw, lte=raw)
+                    cache = self.get(shell)
+                    self.assertEqual(cache['lte'], {'locked': locked, 'raw': raw, 'table': table})
+                    self.assertEqual(cache['write_caps']['lte'], bands)
+                    self.assertEqual(cache['caps']['lte'], bands)
+                    commands = (self.tmp / 'commands').read_text()
+                    self.assertEqual(commands.count('AT+CGMR'), 1 if board == 'u30air' else 0)
+
+    @requires('linux', why='the lock script parses the modem replies with BusyBox or GNU awk')
+    def test_lte_writes_only_bands_of_the_firmware_table(self):
+        cases = [('26.25.1', '38', None), ('26.25.1', '3', '0,0,0,4,0'), ('25.30.2', '7', '0,0,0,64,0'),
+                 ('25.30.2', '38', '0,32,0,0,0'), ('25.03.2', '7', None), ('25.03.2', '40', '0,128,0,0,0'),
+                 ('26.25.1', '3,7', None)]
+        for shell in self.each_shell():
+            for fw, bands, mask in cases:
+                with self.subTest(fw=fw, bands=bands):
+                    self.board('u30air', fw)
+                    r = self.apply(shell, 'lte', bands)
+                    commands = (self.tmp / 'commands').read_text()
+                    if mask:
+                        self.assertEqual(r.returncode, 0, r.stderr)
+                        self.assertIn(f'AT+SPLBAND=1,{mask}\n', commands)
+                        self.assertEqual((self.state / 'lte').read_text(), bands)
+                    else:
+                        self.assertNotEqual(r.returncode, 0)
+                        self.assertIn('所选频段不受此模组支持', r.stderr)
+                        self.assertNotIn('AT+SPLBAND=1,', commands)
+                        self.assertFalse((self.state / 'lte').exists())
+            # automatic (an empty list) is always written, whatever the table
+            self.board('u30air', '25.03.2', lte='0,0,0,4,0')
+            r = self.apply(shell, 'lte', '')
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn('AT+SPLBAND=1,0,0,0,0,0\n', (self.tmp / 'commands').read_text())
+
+    @requires('linux', why='the lock script parses the modem replies with BusyBox or GNU awk')
+    def test_modem_firmware_is_read_once_per_boot_and_a_failed_read_is_retried(self):
+        for shell in self.each_shell():
+            self.board('u30air', None, lte='0,450,0,149,0')
+            self.assertEqual(self.get(shell)['lte']['table'], 'u30air-unmeasured')
+            self.assertFalse((self.run / 'modem-fw').exists())
+            self.board('u30air', '25.30.2', lte='0,450,0,149,0')
+            self.assertEqual(self.get(shell)['lte']['table'], 'u30air-W25.30.2')
+            self.assertEqual((self.run / 'modem-fw').read_text(), 'W25.30.2\n')
+            self.get(shell)
+            self.assertEqual((self.tmp / 'commands').read_text().count('AT+CGMR'), 1)
+            # the live collector's identity needs no AT round trip at all
+            self.board('u30air', '25.30.2', lte='0,450,0,149,0')
+            self.stub('jsonfilter', 'case "$*" in *@.ident.fw*) echo "Platform Version: MOCORTM_V2_23A_W26.25.1_Debug";; '
+                                    '*) exit 1;; esac')
+            cache = self.get(shell)
+            self.assertEqual(cache['lte']['table'], 'u30air-W26.25.1')
+            self.assertEqual(cache['lte']['locked'], '')
+            self.assertNotIn('AT+CGMR', (self.tmp / 'commands').read_text())
+            self.stub('jsonfilter', 'exit 1')
 
     def test_missing_ok_can_only_succeed_with_real_readback(self):
         for shell in self.each_shell():

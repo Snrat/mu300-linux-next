@@ -14,7 +14,7 @@ validate_apply() {
             [ -z "$val" ] && return 0
             printf '%s\n' "$val" | grep -Eq '^[1-9][0-9]*(,[1-9][0-9]*)*$' ||
                 { fail_apply '无效的频段列表'; return 1; }
-            [ "$kind" = lte ] && cap=$LTE_SUP || cap=$(nr_sup)
+            [ "$kind" = lte ] && cap=$(lte_table) || cap=$(nr_sup)
             [ "$(canonical_bands "$val")" = "$(canonical_bands "$(filter_bands "$val" "$cap")")" ] ||
                 { fail_apply '所选频段不受此模组支持'; return 1; }
             if [ "$kind" = nr ]; then
