@@ -39,7 +39,15 @@ old0=$(cfg f50pro_route0); old1=$(cfg f50pro_route1); old_card=$(cfg f50pro_card
 wan=$(cfg data_interface); wan=${wan:-wan}
 case $wan in ''|*[!A-Za-z0-9_]*) exit 2;; esac
 disrupted=0; autostart=false
-resume_wan() { [ "$autostart" != true ] || ifup "$wan" || :; }
+resume_wan() {
+    [ "$autostart" = true ] || return 0
+    local status
+    status=$(ubus -t 3 call "network.interface.$wan" status) || return 1
+    if [ "$(printf '%s' "$status" | jsonfilter -e '@.available')" = false ]; then
+        ubus -t 3 call "network.interface.$wan" notify_proto '{"action":5,"available":true}' >/dev/null || return 1
+    fi
+    ifup "$wan"
+}
 if { [ "$actual" = 0 ] && [ "$first" != "$old_first" ]; } ||
    { [ "$actual" = 1 ] && [ "$second" != "$old_second" ]; }; then
     status=$(ubus -t 3 call "network.interface.$wan" status) || fail sim_read_failed
@@ -70,7 +78,7 @@ restore() {
     put_old f50pro_route0 "$old0" && put_old f50pro_route1 "$old1" &&
         put_old f50pro_card "$old_card" && uci -q commit unisoc_modem || return 1
     rm -f "$R/mu300/f50pro-switch-incomplete"
-    [ "$disrupted:$autostart" != 1:true ] || ifup "$wan"
+    [ "$disrupted" != 1 ] || resume_wan
 }
 mkdir -p "$R/mu300"; : > "$R/mu300/f50pro-switch-incomplete"
 trap 'restore || echo sim_rollback_failed >&2; exit 143' INT TERM
@@ -80,7 +88,7 @@ if route "$first" && route "$second" &&
    uci -q set "unisoc_modem.main.f50pro_route1=$second" &&
    uci -q set "unisoc_modem.main.f50pro_card=$preferred" && uci -q commit unisoc_modem; then
     rm -f "$R/mu300/f50pro-switch-incomplete"
-    [ "$disrupted:$autostart" != 1:true ] || ifup "$wan" || logger -t f50pro-sim 'Sources saved; netifd start failed'
+    [ "$disrupted" != 1 ] || resume_wan || logger -t f50pro-sim 'Sources saved; netifd start failed'
     exit 0
 fi
 restore || fail sim_rollback_failed

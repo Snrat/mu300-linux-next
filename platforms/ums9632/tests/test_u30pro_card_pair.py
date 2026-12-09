@@ -29,6 +29,15 @@ class Pair(unittest.TestCase):
         for name in ('commands','failed-once','mode-failed-once'):(f.tmp/name).unlink(missing_ok=True)
         (f.run/'mu300/u30pro-switch-incomplete').unlink(missing_ok=True)
 
+    def test_pair_resumes_unavailable_wan_only_when_originally_enabled(self):
+        for enabled in (True,False):
+            self.reset(up=False,autostart=enabled,available=False)
+            result=self.call(3,2)
+            self.assertEqual(result.returncode,0,result.stderr)
+            state=json.loads(self.f.state.read_text())
+            self.assertEqual((state['up'],state['autostart']),(enabled,enabled))
+            self.assertEqual('available true' in (self.f.tmp/'commands').read_text(),enabled)
+
     def test_current_data_source_changes_and_both_routes_survive_pre_cp_boot(self):
         f=self.f;self.reset()
         if os.environ.get('PAIR_TEST_TRACE'):

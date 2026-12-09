@@ -369,6 +369,19 @@ class F50ProCards(fixtures.PhysicalCardsFixture):
             self.assertLess(calls.index('+SPTESTMODEM='),calls.index('+SFUN=4'))
             self.assertEqual(json.loads(self.state.read_text())['f50pro_card'],4)
 
+    def test_pair_resumes_old_registration_wait_and_keeps_manual_off(self):
+        for shell in self.each_shell():
+            for enabled in (True,False):
+                self.state.write_text(json.dumps(dict(self.initial,up=False,autostart=enabled,available=False)))
+                (self.run/'mu300-data-sim-actual').write_text('0\n')
+                (self.hw/'chip_select').write_text('1\n');(self.hw/'psim_select').write_text('1\n')
+                (self.tmp/'commands').unlink(missing_ok=True)
+                result=self.pair(shell,3,4)
+                self.assertEqual(result.returncode,0,result.stderr)
+                state=json.loads(self.state.read_text())
+                self.assertEqual((state['up'],state['autostart']),(enabled,enabled))
+                self.assertEqual('available true' in (self.tmp/'commands').read_text(),enabled)
+
     def test_all_two_stack_source_combinations_keep_default_data_and_wan_intent(self):
         for shell in self.each_shell():
             for first,second in [(0,1),(0,4),(3,1),(3,4)]:

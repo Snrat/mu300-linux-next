@@ -26,6 +26,22 @@ class U30ProCards(fixtures.PhysicalCardsFixture):
     def preinit(self,shell):
         return self.script(shell,TOP/'devices/u30pro/overlay/usr/sbin/u30pro-sim-preinit',**self.extra)
 
+    def test_physical_selection_recovers_old_registration_wait_without_reboot(self):
+        for shell in self.each_shell():
+            for enabled in (True,False):
+                self.state.write_text(json.dumps(dict(self.initial,up=False,available=False,autostart=enabled)))
+                (self.hw/'chip_select').write_text('0\n');(self.hw/'psim_select').write_text('0\n')
+                (self.tmp/'commands').unlink(missing_ok=True)
+                result=self.call(shell,'apply','2')
+                self.assertEqual(result.returncode,0,result.stderr)
+                after=json.loads(self.state.read_text())
+                self.assertEqual(after['data_sim'],1)
+                self.assertEqual(after['up'],enabled)
+                self.assertEqual(after['autostart'],enabled)
+                calls=(self.tmp/'commands').read_text()
+                self.assertEqual('available true' in calls,enabled)
+                self.assertEqual('ifup' in calls,enabled)
+
     def test_pre_cp_all_stock_choices_leave_runtime_boot_nothing_to_reroute(self):
         reference=json.loads((TOP/'devices/u30pro/board-topology.json').read_text())
         for shell in self.each_shell():

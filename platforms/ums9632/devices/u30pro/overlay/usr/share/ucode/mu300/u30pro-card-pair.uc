@@ -1,4 +1,7 @@
 // U30 Pro source selection only; the existing RF owner performs each route.
+// Require the match to cover the input: newer ucode may treat ^/$ as line anchors.
+function whole(s, re) { let m = match(s, re); return m && m[0] === '' + s ? m : null; }
+
 import * as fs from 'fs';
 import * as uloop from 'uloop';
 // Whole-subject match. From libucode 2026.07.09 a pattern without the s flag is multi-line: ^ and $ also
@@ -61,6 +64,12 @@ function set(key,value) {
         run(['uci','-q','set',full+'='+value]);
 }
 
+function resume_wan(wan) {
+    let network=json(read(['ubus','-t','3','call','network.interface.'+wan,'status']));
+    if(network?.available===false && !run(['ubus','-t','3','call','network.interface.'+wan,'notify_proto','{"action":5,"available":true}'])) return false;
+    return run(['ifup',wan]);
+}
+
 let result=0,disrupted=false,marked=false,autostart=false,wan=null,previous=null,old=null;
 try {
     if(text((getenv('MU300_SYSROOT') || '')+'/etc/mu300/model')!='u30pro')die('physical_card_unsupported');
@@ -104,7 +113,7 @@ try {
         checked(['uci','-q','commit','unisoc_modem'],'storage_failed');
         fs.unlink(MARKER);marked=false;
         restoring=true; // Finish restoring WAN intent even if the caller closes now.
-        if(disrupted && autostart && !run(['ifup',wan]))warn('Sources saved; netifd start failed\n');
+        if(disrupted && autostart && !resume_wan(wan))warn('Sources saved; netifd start failed\n');
     }
 } catch(error) {
     warn(''+error+'\n');result=1;restoring=true;
@@ -117,7 +126,7 @@ try {
         }
         if(restored)fs.unlink(MARKER);
     }
-    if(restored && disrupted && autostart)restored=run(['ifup',wan]);
+    if(restored && disrupted && autostart)restored=resume_wan(wan);
     if(marked)warn(restored?'sim_switch_failed_restored\n':'sim_rollback_failed\n');
 }
 exit(result);

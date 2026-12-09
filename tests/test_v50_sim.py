@@ -53,13 +53,13 @@ if name=='uci':
  elif a[:2]==['-q','delete']:s.pop(a[2].split('.')[-1],None);save()
 elif name=='ubus':
  if 'notify_proto' in a:
-  s['available']=json.loads(a[-1])['available'];save();print('{}')
+  log('available true');s['available']=json.loads(a[-1])['available'];save();print('{}')
  else:print(json.dumps(dict(up=s['up'],pending=False,autostart=s['autostart'],available=s.get('available',True))))
 elif name=='jsonfilter':
  try:print(str(json.load(sys.stdin)[a[-1][2:]]).lower())
  except Exception:sys.exit(1)
 elif name in ('ifdown','ifup'):
- log(name);s['up']=name=='ifup'
+ log(name);s['up']=name=='ifup' and s.get('available',True)
  if os.environ.get('REAL_NETIFD')=='1':s['autostart']=name=='ifup'
  save()
 elif name=='mu300-device':print(os.environ.get('TEST_MODEL','v50'))
@@ -220,6 +220,20 @@ class V50Cards(CardsFixture):
         assembly=(TOP/'openwrt/build-rootfs.sh').read_text()
         self.assertIn('chmod 0755 $R/opt/mu300/bin/mu300-v50-card-pair',assembly)
 
+    def test_physical_switch_releases_old_registration_wait_preserving_data_intent(self):
+        for shell in self.each_shell():
+            for enabled in (True,False):
+                self.state.write_text(json.dumps(dict(self.initial,up=False,available=False,autostart=enabled)))
+                (self.hw/'chip_select').write_text('0\n');(self.hw/'psim_select').write_text('0\n')
+                (self.tmp/'commands').unlink(missing_ok=True)
+                result=self.call(shell,'apply','2',REAL_NETIFD='1')
+                self.assertEqual(result.returncode,0,result.stderr)
+                state=json.loads(self.state.read_text())
+                self.assertEqual((state['data_sim'],state['up'],state['autostart']),(1,enabled,enabled))
+                calls=(self.tmp/'commands').read_text()
+                self.assertEqual('available true' in calls,enabled)
+                self.assertEqual('ifup' in calls,enabled)
+
     def test_production_shell_syntax(self):
         import subprocess
         for shell in self.each_shell():
@@ -278,6 +292,22 @@ class V50Cards(CardsFixture):
             result=self.sh(shell,'"$MU300_BIN/mobile-data" radio-locked "$MU300_BIN/mu300-v50-sim" boot',**self.extra)
             self.assertEqual(result.returncode,0,result.stderr)
             self.assertFalse((self.tmp/'commands').exists())
+
+    @requires('/proc/uptime', why='v50-sim times SIM switching with /proc/uptime')
+    def test_pair_releases_old_registration_wait_and_keeps_manual_off(self):
+        # The same gap as the physical switch: an absent card left netifd unavailable, and ifup alone stays down.
+        for shell in self.each_shell():
+            for enabled in (True,False):
+                self.state.write_text(json.dumps(dict(self.initial,up=False,available=False,autostart=enabled)))
+                (self.hw/'chip_select').write_text('0\n');(self.hw/'psim_select').write_text('0\n')
+                (self.tmp/'commands').unlink(missing_ok=True)
+                result=self.run_pair(shell,'apply','3','2',REAL_NETIFD='1')
+                self.assertEqual(result.returncode,0,result.stderr)
+                state=json.loads(self.state.read_text())
+                self.assertEqual((state['up'],state['autostart']),(enabled,enabled))
+                calls=(self.tmp/'commands').read_text()
+                self.assertEqual('available true' in calls,enabled)
+                self.assertEqual('ifup' in calls,enabled)
 
     def test_pair_failed_second_route_restores_both_gpio_settings_and_wan(self):
         for shell in self.each_shell():
