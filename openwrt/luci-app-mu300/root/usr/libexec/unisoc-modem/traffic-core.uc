@@ -4,9 +4,21 @@
 function whole(s, re) { let m = match(s, re); return m && m[0] === '' + s ? m : null; }
 const BACKUP_FORMAT = 'mu300-traffic-pool';
 const MAX_BACKUP_NUMBER = 9007199254740991;
+// A billing year is summed from the daily records (dikeckaan/mu300-linux#519), so they cover a whole year and a bit:
+// 93 days before. The months stay at two years.
+export const DAYS_KEPT = 400, MONTHS_KEPT = 24;
 
 export const defaults = { plan_name: '', monthly_gb: 0, daily_gb: 0,
-    reset_day: 1, count_mode: 'total', device: '' };
+    reset_day: 1, count_mode: 'total', device: '', yearly_gb: 0, yearly_start: '01-01' };
+// the configuration of a version-1 backup, from before the billing year
+const V1_CONFIG = ['plan_name', 'monthly_gb', 'daily_gb', 'reset_day', 'count_mode', 'device'];
+
+// MM-DD, a day a year really has; 02-29 is allowed and is 02-28 in a common year
+function valid_start(value) {
+    if (type(value) != 'string' || !whole(value, /^[0-9]{2}-[0-9]{2}$/)) return false;
+    let month = int(substr(value, 0, 2)), day = int(substr(value, 3, 2));
+    return month >= 1 && month <= 12 && day >= 1 && day <= [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1];
+}
 
 export function config(input) {
     if (type(input) != 'object') die('invalid_config');
@@ -20,6 +32,8 @@ export function config(input) {
         if ((type(c[k]) != 'int' && type(c[k]) != 'double') ||
             !(c[k] >= 0 && c[k] <= 100000)) die('invalid_config');
     }
+    if ((type(c.yearly_gb) != 'int' && type(c.yearly_gb) != 'double') ||
+        !(c.yearly_gb >= 0 && c.yearly_gb <= 1200000) || !valid_start(c.yearly_start)) die('invalid_config');
     if (type(c.reset_day) != 'int' || c.reset_day < 1 || c.reset_day > 31 ||
         index(['total', 'rx', 'tx'], c.count_mode) < 0) die('invalid_config');
     return c;
@@ -45,9 +59,21 @@ export function cycle(now, reset_day) {
     let end = reset_epoch(t.year, t.mon + offset + 1, reset_day);
     return { start: day_key(start), end: day_key(end), start_ts: start, end_ts: end };
 };
+function year_epoch(y, start) {
+    let month = int(substr(start, 0, 2)), day = int(substr(start, 3, 2));
+    if (month == 2 && day == 29 && !(y % 4 == 0 && (y % 100 != 0 || y % 400 == 0))) day = 28;
+    return date_epoch(y, month, day);
+}
+// the billing year around NOW: it starts on START (MM-DD) at local midnight and ends on the next one
+export function year(now, start) {
+    let y = localtime(now).year, from = year_epoch(y, start);
+    if (now < from) { y--; from = year_epoch(y, start); }
+    let end = year_epoch(y + 1, start);
+    return { start: day_key(from), end: day_key(end), start_ts: from, end_ts: end };
+};
 export function fresh(now) {
     return { version: 1, config: config({}), started_at: now, last: null,
-        days: {}, months: {}, pending_rx: 0, pending_tx: 0, adjustment: null };
+        days: {}, months: {}, pending_rx: 0, pending_tx: 0, adjustment: null, year_adjustment: null };
 };
 // Version-1 ledgers without revision remain valid. A committed clear/config
 // change must win over an older RAM snapshot after a failed RAM checkpoint.
@@ -65,7 +91,8 @@ function add(db, at, rx, tx) {
 }
 function prune(obj, keep) {
     let list = sort(keys(obj));
-    for (let i = 0; i < length(list) - keep; i++) delete(obj, list[i]);
+    // delete is an operator: delete(obj, key) is a comma expression, a run-time error once there is something to prune
+    for (let i = 0; i < length(list) - keep; i++) delete obj[list[i]];
 }
 export function advance(db, sample, now) {
     db.updated_at = now;
@@ -102,7 +129,7 @@ export function advance(db, sample, now) {
         add(db, now, rx - part_rx, tx - part_tx);
     }
     else add(db, now, rx, tx);
-    prune(db.days, 93); prune(db.months, 24);
+    prune(db.days, DAYS_KEPT); prune(db.months, MONTHS_KEPT);
 };
 export function clear_records(db, sample, now) {
     let next = fresh(now);
@@ -116,6 +143,27 @@ export function clear_records(db, sample, now) {
 export function counted(pair, mode) {
     return mode == 'rx' ? pair.rx : mode == 'tx' ? pair.tx : pair.rx + pair.tx;
 };
+// The billing year's count: its days in the daily records, plus a correction made in this year with this start and
+// count mode. since: the first day the records hold in full - the year's start, or a later day when the count began
+// later (the ledger started or was cleared then, or older days left the records); the page says so.
+function year_count(db, c, now) {
+    let range = year(now, c.yearly_start), period = { rx: 0, tx: 0 }, list = sort(keys(db.days));
+    for (let date in list) if (date >= range.start && date < range.end) {
+        period.rx += db.days[date].rx; period.tx += db.days[date].tx;
+    }
+    let covered = length(list) >= DAYS_KEPT ? list[0] : day_key(db.started_at ?? now);
+    let adjusted = db.year_adjustment;
+    let offset = adjusted && adjusted.start == range.start && adjusted.yearly_start == c.yearly_start &&
+        adjusted.mode == c.count_mode ? adjusted.bytes : 0;
+    let used = counted(period, c.count_mode) + offset;
+    return { range, period, offset, used: used < 0 ? 0 : used,
+        since: offset || covered <= range.start ? range.start : covered };
+}
+function correction(value, limit) {
+    if (value != null && ((type(value) != 'int' && type(value) != 'double') || !(value >= 0 && value <= limit)))
+        die('invalid_config');
+    return value;
+}
 export function status(db, now) {
     let c = db.config, range = cycle(now, c.reset_day), today = day_key(now);
     let day = db.days[today] ?? { rx: 0, tx: 0 };
@@ -131,6 +179,7 @@ export function status(db, now) {
     if (used < 0) used = 0;
     let quota = int(c.monthly_gb * 1000000000), daily_quota = int(c.daily_gb * 1000000000);
     let daily_used = counted(day, c.count_mode);
+    let y = year_count(db, c, now), yearly_quota = int(c.yearly_gb * 1000000000);
     return { available: db.available ?? false, clock_ok: now >= 1704067200,
         updated_at: db.updated_at ?? 0, started_at: db.started_at,
         device: db.last?.device ?? '', today: day, month: month, period: period,
@@ -139,20 +188,42 @@ export function status(db, now) {
         plan_name: c.plan_name, monthly_limit: quota, daily_limit: daily_quota,
         remaining: quota ? (quota > used ? quota - used : 0) : null,
         daily_remaining: daily_quota ? (daily_quota > daily_used ? daily_quota - daily_used : 0) : null,
-        over_limit: quota > 0 && used >= quota, daily_over_limit: daily_quota > 0 && daily_used >= daily_quota };
+        over_limit: quota > 0 && used >= quota, daily_over_limit: daily_quota > 0 && daily_used >= daily_quota,
+        yearly_limit: yearly_quota, yearly_used: y.used, yearly_adjustment: y.offset,
+        year_start: y.range.start, year_end: y.range.end, year_since: y.since,
+        yearly_remaining: yearly_quota ? (yearly_quota > y.used ? yearly_quota - y.used : 0) : null,
+        yearly_over_limit: yearly_quota > 0 && y.used >= yearly_quota };
 };
+// used_gb or remaining_gb corrects this billing cycle, yearly_used_gb or yearly_remaining_gb this billing year: what
+// the operator shows, as used or as left of the cap just saved (remaining needs that cap and cannot exceed it).
 export function update_config(db, input, now) {
     let next = config(input);
-    if (input.used_gb != null && ((type(input.used_gb) != 'int' && type(input.used_gb) != 'double') ||
-        !(input.used_gb >= 0 && input.used_gb <= 100000))) die('invalid_config');
+    let used = correction(input.used_gb, 100000), left = correction(input.remaining_gb, 100000);
+    let yearly_used = correction(input.yearly_used_gb, 1200000), yearly_left = correction(input.yearly_remaining_gb, 1200000);
+    if (used != null && left != null || yearly_used != null && yearly_left != null ||
+        left != null && !(next.monthly_gb > 0 && left <= next.monthly_gb) ||
+        yearly_left != null && !(next.yearly_gb > 0 && yearly_left <= next.yearly_gb)) die('invalid_config');
     let changed_device = next.device != db.config.device;
     db.config = next;
     if (changed_device) db.last = null;
-    if (input.used_gb != null) {
+    if (used != null || left != null) {
         let view = status(db, now);
+        let target = used != null ? int(used * 1000000000) : int(next.monthly_gb * 1000000000) - int(left * 1000000000);
         db.adjustment = { start: view.cycle_start, reset_day: next.reset_day, mode: next.count_mode,
-            bytes: int(input.used_gb * 1000000000) - counted(view.period, next.count_mode) };
+            bytes: target - counted(view.period, next.count_mode) };
     }
+    if (yearly_used != null || yearly_left != null) {
+        let y = year_count(db, next, now);
+        let target = yearly_used != null ? int(yearly_used * 1000000000) :
+            int(next.yearly_gb * 1000000000) - int(yearly_left * 1000000000);
+        db.year_adjustment = { start: y.range.start, yearly_start: next.yearly_start, mode: next.count_mode,
+            bytes: target - counted(y.period, next.count_mode) };
+    }
+};
+// Any correction in INPUT: the service refuses one before the clock is set, as a billing period is not known then.
+export function corrects(input) {
+    for (let k in ['used_gb', 'remaining_gb', 'yearly_used_gb', 'yearly_remaining_gb']) if (input?.[k] != null) return true;
+    return false;
 };
 
 function exact_keys(value, expected) {
@@ -189,10 +260,12 @@ function validate_records(records, limit, is_day) {
     }
 };
 
+// Version 2 (#519) adds the billing year: its start and cap in the configuration, and its correction. Version 1
+// backups are still taken, with the year's defaults.
 export function export_backup(db, now, source_slot) {
     return {
         format: BACKUP_FORMAT,
-        version: 1,
+        version: 2,
         source_slot: source_slot,
         exported_at: now,
         config: config(db.config),
@@ -201,22 +274,26 @@ export function export_backup(db, now, source_slot) {
         months: db.months,
         pending_rx: db.pending_rx ?? 0,
         pending_tx: db.pending_tx ?? 0,
-        adjustment: db.adjustment ?? null
+        adjustment: db.adjustment ?? null,
+        year_adjustment: db.year_adjustment ?? null
     };
 };
 
 export function import_backup(input, current, now) {
-    if (!exact_keys(input, ['format', 'version', 'source_slot', 'exported_at', 'config', 'started_at',
-            'days', 'months', 'pending_rx', 'pending_tx', 'adjustment']) ||
-        input.format != BACKUP_FORMAT || !integer_between(input.version, 1, 1) ||
+    let v1 = input?.version === 1;
+    let fields = ['format', 'version', 'source_slot', 'exported_at', 'config', 'started_at',
+        'days', 'months', 'pending_rx', 'pending_tx', 'adjustment'];
+    if (!v1) push(fields, 'year_adjustment');
+    if (!exact_keys(input, fields) ||
+        input.format != BACKUP_FORMAT || !integer_between(input.version, 1, 2) ||
         !integer_between(input.source_slot, 0, 1) ||
         !integer_between(input.exported_at, 0, 4102444800) ||
         !integer_between(input.started_at, 0, 4102444800) ||
-        !exact_keys(input.config, keys(defaults))) die('invalid_backup');
+        !exact_keys(input.config, v1 ? V1_CONFIG : keys(defaults))) die('invalid_backup');
 
     let saved_config = config(input.config);
-    validate_records(input.days, 93, true);
-    validate_records(input.months, 24, false);
+    validate_records(input.days, DAYS_KEPT, true);
+    validate_records(input.months, MONTHS_KEPT, false);
     if (!integer_between(input.pending_rx, 0, MAX_BACKUP_NUMBER) ||
         !integer_between(input.pending_tx, 0, MAX_BACKUP_NUMBER)) die('invalid_backup');
 
@@ -225,6 +302,11 @@ export function import_backup(input, current, now) {
         !valid_day(adjustment.start) || !integer_between(adjustment.reset_day, 1, 31) ||
         index(['total', 'rx', 'tx'], adjustment.mode) < 0 ||
         !integer_between(adjustment.bytes, -MAX_BACKUP_NUMBER, MAX_BACKUP_NUMBER))) die('invalid_backup');
+    let year_adjustment = v1 ? null : input.year_adjustment;
+    if (year_adjustment != null && (!exact_keys(year_adjustment, ['start', 'yearly_start', 'mode', 'bytes']) ||
+        !valid_day(year_adjustment.start) || !valid_start(year_adjustment.yearly_start) ||
+        index(['total', 'rx', 'tx'], year_adjustment.mode) < 0 ||
+        !integer_between(year_adjustment.bytes, -MAX_BACKUP_NUMBER, MAX_BACKUP_NUMBER))) die('invalid_backup');
 
     let days = {}, months = {};
     for (let date, row in input.days) days[date] = { rx: row.rx, tx: row.tx };
@@ -242,6 +324,10 @@ export function import_backup(input, current, now) {
         adjustment: adjustment == null ? null : {
             start: adjustment.start, reset_day: adjustment.reset_day,
             mode: adjustment.mode, bytes: adjustment.bytes
+        },
+        year_adjustment: year_adjustment == null ? null : {
+            start: year_adjustment.start, yearly_start: year_adjustment.yearly_start,
+            mode: year_adjustment.mode, bytes: year_adjustment.bytes
         },
         updated_at: now,
         clock_ok: now >= 1704067200,

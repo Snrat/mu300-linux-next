@@ -48,7 +48,8 @@ function rows(text) {
             if (closed || c == '"') die('csv_invalid');
             field += c;
         }
-        if (length(result) > 120 || length(row) > 8 || length(field) > 128) die('csv_invalid');
+        // every kept day and month, the header and the metadata
+        if (length(result) > core.DAYS_KEPT + core.MONTHS_KEPT + 8 || length(row) > 8 || length(field) > 128) die('csv_invalid');
     }
     if (quoted) die('csv_invalid');
     if (length(row) || field != '' || closed) { push(row,field); push(result,row); }
@@ -91,7 +92,7 @@ export function parse(text) {
         if (table[key] != null) die('csv_invalid');
         table[key] = value;
     }
-    if (!metadata || length(keys(result.days)) > 93 || length(keys(result.months)) > 24) die('csv_invalid');
+    if (!metadata || length(keys(result.days)) > core.DAYS_KEPT || length(keys(result.months)) > core.MONTHS_KEPT) die('csv_invalid');
     validate_totals(result.days,result.months);
     return result;
 };
@@ -120,7 +121,7 @@ export function prepare(db,text,mode,now) {
             if (preview.last == null || key > preview.last) preview.last = key;
             next[kind][key] = value;
         }
-        if (length(keys(next[kind])) > (kind == 'days' ? 93 : 24)) die('csv_retention');
+        if (length(keys(next[kind])) > (kind == 'days' ? core.DAYS_KEPT : core.MONTHS_KEPT)) die('csv_retention');
     }
     validate_totals(next.days,next.months);
     // Preserve the user's plan and calibration. Never import kernel counters,

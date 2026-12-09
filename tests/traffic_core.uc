@@ -69,7 +69,7 @@ let before = sprintf('%J', db);
 let cleared = c.clear_records(db, sample(1200,700), now+20);
 check(sprintf('%J', db)==before, 'clear candidate does not mutate original');
 check(sprintf('%J', cleared.config)==sprintf('%J', db.config), 'all configuration retained');
-check(cleared.adjustment==null && cleared.pending_rx==0 && cleared.pending_tx==0, 'calibration and pending bytes cleared');
+check(cleared.adjustment==null && cleared.year_adjustment==null && cleared.pending_rx==0 && cleared.pending_tx==0, 'calibration and pending bytes cleared');
 check(c.status(cleared,now+20).today_used==0 && c.status(cleared,now+20).month_used==0 &&
     c.status(cleared,now+20).cycle_used==0, 'all totals cleared');
 check(cleared.last.rx==1200 && cleared.last.tx==700, 'current live baseline');
@@ -101,4 +101,91 @@ check(again.last==null,'MU300 configurable interface resets baseline');
 c.advance(again,{device:'other0',rx:99999,tx:99999,boot:'A',ifindex:42},now+120);
 check(c.status(again,now+120).today_used==0,'changed interface does not import preexisting counters');
 check(c.status(again,now+120).plan_name==again.config.plan_name,'published plan label comes from the saved configuration');
+
+// The billing year (dikeckaan/mu300-linux#519): summed from the daily records, with its own start, cap and correction.
+let y = c.year(stamp(2026, 3, 14, 23, 59, 59), '03-15');
+check(y.start == '2025-03-15' && y.end == '2026-03-15', 'year before its start day');
+y = c.year(stamp(2026, 3, 15), '03-15');
+check(y.start == '2026-03-15' && y.end == '2027-03-15', 'year from its start day');
+y = c.year(stamp(2027, 3, 1), '02-29');
+check(y.start == '2027-02-28' && y.end == '2028-02-29', 'leap start in a common year');
+y = c.year(stamp(2028, 2, 28, 12), '02-29');
+check(y.start == '2027-02-28' && y.end == '2028-02-29', 'the day before a leap start');
+for (let bad in ['13-01', '02-30', '04-31', '00-10', '1-01', '', 101]) {
+    rejected = false;
+    try { c.config({ yearly_start: bad }); } catch (e) { rejected = true; }
+    check(rejected, 'invalid year start ' + bad);
+}
+for (let bad in [-1, 1200001, '5']) {
+    rejected = false;
+    try { c.config({ yearly_gb: bad }); } catch (e) { rejected = true; }
+    check(rejected, 'invalid yearly cap ' + bad);
+}
+check(c.config({ plan_name:'old', monthly_gb:1, daily_gb:0, reset_day:1, count_mode:'total', device:'' }).yearly_start == '01-01',
+    'a configuration from before takes the year defaults');
+
+now = stamp(2026, 6, 30, 12);
+db = c.fresh(stamp(2025, 1, 1));
+for (let i = 1; i <= 410; i++) db.days[c.day_key(now - i * 86400)] = { rx: 1000, tx: 10 };
+c.advance(db, sample(0, 0), now);
+check(length(keys(db.days)) == c.DAYS_KEPT, 'a year of daily records and some are kept');
+c.update_config(db, { yearly_gb: 1 }, now);
+let s = c.status(db, now);
+// 2026-01-01 up to today: 31 + 28 + 31 + 30 + 31 + 29 days of 1010 bytes, today nothing yet
+check(s.year_start == '2026-01-01' && s.year_end == '2027-01-01' && s.yearly_used == 180 * 1010, 'year from its days');
+check(s.year_since == '2026-01-01' && s.yearly_adjustment == 0, 'counted from its start');
+check(s.yearly_limit == 1000000000 && s.yearly_remaining == 1000000000 - 180 * 1010 && !s.yearly_over_limit, 'yearly cap');
+c.update_config(db, { yearly_gb: 0.00001, yearly_start: '06-15', count_mode: 'rx' }, now);
+s = c.status(db, now);
+check(s.year_start == '2026-06-15' && s.yearly_used == 15 * 1000 && s.yearly_over_limit && s.yearly_remaining == 0,
+    'start, count mode and the cap reached');
+let recent = c.fresh(stamp(2026, 5, 1, 9));
+recent.days['2026-05-01'] = { rx: 7, tx: 0 };
+recent.config = c.config({ yearly_gb: 1 });
+check(c.status(recent, now).year_since == '2026-05-01' && c.status(recent, now).yearly_used == 7, 'a count that began later says so');
+
+c.update_config(db, { yearly_gb: 100, yearly_used_gb: 40 }, now);
+s = c.status(db, now);
+check(s.yearly_used == 40000000000 && s.yearly_remaining == 60000000000 && s.year_since == s.year_start,
+    'yearly correction as used');
+c.update_config(db, { yearly_gb: 100, yearly_remaining_gb: 25.5 }, now);
+check(c.status(db, now).yearly_used == 74500000000, 'yearly correction as remaining');
+check(c.status(db, stamp(2027, 1, 1, 12)).yearly_adjustment == 0, 'the correction ends with its year');
+c.update_config(db, { yearly_gb: 100, yearly_start: '02-01' }, now);
+check(c.status(db, now).yearly_adjustment == 0, 'another start drops it');
+c.update_config(db, { yearly_gb: 100 }, now);
+check(c.status(db, now).yearly_adjustment != 0, 'the same start brings it back');
+c.update_config(db, { monthly_gb: 30, remaining_gb: 12 }, now);
+check(c.status(db, now).cycle_used == 18000000000 && c.status(db, now).remaining == 12000000000, 'cycle correction as remaining');
+for (let bad in [{ remaining_gb: 1 }, { monthly_gb: 10, remaining_gb: 11 }, { yearly_remaining_gb: 1 },
+        { yearly_gb: 5, yearly_remaining_gb: 6 }, { monthly_gb: 10, used_gb: 1, remaining_gb: 1 },
+        { yearly_gb: 10, yearly_used_gb: 1, yearly_remaining_gb: 1 }, { yearly_gb: 10, yearly_used_gb: -1 },
+        { yearly_gb: 10, yearly_used_gb: 1200001 }]) {
+    let before_bad = sprintf('%J', db);
+    rejected = false;
+    try { c.update_config(db, bad, now); } catch (e) { rejected = true; }
+    check(rejected && sprintf('%J', db) == before_bad, 'invalid correction refused untouched ' + sprintf('%J', bad));
+}
+check(c.corrects({ yearly_remaining_gb: 0 }) && c.corrects({ used_gb: 0 }) && !c.corrects({ yearly_gb: 1 }), 'corrections are seen');
+
+// Backups: version 2 carries the year; version 1 is still taken.
+let backup = c.export_backup(db, now, 0);
+check(backup.version == 2 && backup.year_adjustment.yearly_start == '01-01', 'version 2 export');
+let round = c.import_backup(json(sprintf('%J', backup)), db, now);
+check(sprintf('%J', round.config) == sprintf('%J', db.config) && length(keys(round.days)) == c.DAYS_KEPT &&
+    sprintf('%J', round.year_adjustment) == sprintf('%J', db.year_adjustment), 'version 2 round trip');
+let old = json(sprintf('%J', backup)); old.version = 1; delete old.year_adjustment;
+delete old.config.yearly_gb; delete old.config.yearly_start;
+let restored = c.import_backup(old, db, now);
+check(restored.config.yearly_gb == 0 && restored.config.yearly_start == '01-01' && restored.year_adjustment == null,
+    'version 1 backup');
+for (let bad in [function(b) { b.version = 1; }, function(b) { delete b.year_adjustment; }, function(b) { b.version = 3; },
+        function(b) { delete b.config.yearly_start; }, function(b) { b.days['2020-01-01'] = { rx: 1, tx: 1 }; },
+        function(b) { b.year_adjustment = { start: '2026-01-01', yearly_start: '02-30', mode: 'total', bytes: 1 }; },
+        function(b) { b.year_adjustment = { start: '2026-01-01', yearly_start: '01-01', mode: 'total' }; }]) {
+    let b = json(sprintf('%J', backup)); bad(b);
+    rejected = false;
+    try { c.import_backup(b, db, now); } catch (e) { rejected = true; }
+    check(rejected, 'invalid backup refused');
+}
 printf('traffic accounting: %d checks passed\n', checks);

@@ -15,7 +15,8 @@ const BASE = getenv('MU300_TRAFFIC_DIR') || '/etc/unisoc-modem/traffic';
 const RUN = getenv('MU300_TRAFFIC_RUN') || '/run/unisoc-modem-traffic';
 const NET = getenv('MU300_TRAFFIC_SYS') || '/sys/class/net';
 const BUS = getenv('MU300_TRAFFIC_BUS') || 'unisoc.traffic';
-const MAX_BACKUP_BYTES = 32768;
+// a year of daily records (traffic-core DAYS_KEPT) fits
+const MAX_BACKUP_BYTES = 65536;
 const boot = trim(fs.readfile('/proc/sys/kernel/random/boot_id') || '');
 let alerts;
 fs.mkdir('/etc/unisoc-modem', 448);
@@ -163,16 +164,16 @@ return {
             if (length(req.args.payload || '') > 4096) die('invalid_config');
             input = json(req.args.payload);
             core.config(input);
-            if (input.used_gb != null && time() < 1704067200) return { ok: 0, error: 'clock_unsynced' };
+            if (core.corrects(input) && time() < 1704067200) return { ok: 0, error: 'clock_unsynced' };
         } catch (e) { return { ok: 0, error: 'invalid_config' }; }
         sample(false);
-        let previous = db.config, adjustment = db.adjustment, last = db.last, revision = db.revision;
+        let previous = db.config, adjustment = db.adjustment, year_adjustment = db.year_adjustment, last = db.last, revision = db.revision;
         try { core.update_config(db, input, time()); }
         catch (e) { return { ok: 0, error: 'invalid_config' }; }
         db.revision = (db.revision ?? 0) + 1;
         // Persist the full transaction before acknowledging changed settings.
         if (!atomic(BASE + '/state.json', db)) {
-            db.config = previous; db.adjustment = adjustment; db.last = last;
+            db.config = previous; db.adjustment = adjustment; db.year_adjustment = year_adjustment; db.last = last;
             db.revision = revision;
             storage_error = true;
             return { ok: 0, error: 'storage_failed' };

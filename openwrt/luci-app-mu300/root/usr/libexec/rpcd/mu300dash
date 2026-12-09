@@ -655,7 +655,7 @@ call)
             ;;
         traffic_backup_import)
             case "$(inp '@.slot')" in 0|1) ;; *) printf '{"ok":0,"error":"invalid_slot"}\n'; exit 0 ;; esac
-            params=$(printf '%s' "$INPUT" | ucode -e 'import * as fs from "fs"; let i=json(fs.readfile("/dev/stdin")); if (type(i.payload)!="string" || !length(i.payload) || length(i.payload)>32768 || (i.confirm !== true && i.confirm !== false)) die("invalid backup"); print(sprintf("%J", {payload:i.payload,confirm:i.confirm,slot:int(getenv("MU300_SIM_SLOT") || 0)}));' 2>/dev/null) || { printf '{"ok":0,"error":"invalid_backup"}\n'; exit 0; }
+            params=$(printf '%s' "$INPUT" | ucode -e 'import * as fs from "fs"; let i=json(fs.readfile("/dev/stdin")); if (type(i.payload)!="string" || !length(i.payload) || length(i.payload)>65536 || (i.confirm !== true && i.confirm !== false)) die("invalid backup"); print(sprintf("%J", {payload:i.payload,confirm:i.confirm,slot:int(getenv("MU300_SIM_SLOT") || 0)}));' 2>/dev/null) || { printf '{"ok":0,"error":"invalid_backup"}\n'; exit 0; }
             ubus -t 10 call unisoc.traffic import "$params" 2>/dev/null || printf '{"ok":0,"error":"traffic_unavailable"}\n'
             ;;
         usb_get)    run_m usb_get    '"$DASH/device-usb" get' ;;

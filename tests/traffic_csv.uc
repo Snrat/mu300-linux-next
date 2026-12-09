@@ -45,4 +45,16 @@ let actual=csv.prepare(db,text,'replace',now).db;
 c.advance(actual,{boot:'new',device:'fake',ifindex:1,rx:1000000,tx:200000},now);
 c.advance(actual,{boot:'new',device:'fake',ifindex:1,rx:1000007,tx:200003},now+10);
 check(actual.days['2026-11-14'].rx==207 && actual.days['2026-11-14'].tx==23,'only new counter delta after restore');
+// A year of daily records (the billing year, #519): every kept day and month goes out and comes back, one more does not.
+let year=c.fresh(now);year.days={};year.months={};
+for (let i=0;i<c.DAYS_KEPT;i++) {
+    let day=c.day_key(now-i*86400), month=substr(day,0,7), m=year.months[month] ?? {rx:0,tx:0};
+    year.days[day]={rx:123456789012,tx:12345678901}; m.rx+=123456789012; m.tx+=12345678901; year.months[month]=m;
+}
+let full=csv.encode(year,0,now);
+check(length(full)<=65536 && length(keys(csv.parse(full).days))==c.DAYS_KEPT,'a year of days fits the CSV');
+check(length(keys(csv.prepare(c.fresh(now),full,'replace',now).db.days))==c.DAYS_KEPT,'and imports');
+let older=c.day_key(now-c.DAYS_KEPT*86400), over=json(sprintf('%J',year)), om=substr(older,0,7);
+over.days[older]={rx:1,tx:1}; over.months[om]=over.months[om] ?? {rx:0,tx:0}; over.months[om].rx++; over.months[om].tx++;
+bad(()=>csv.parse(csv.encode(over,0,now)),'csv_invalid');
 printf('traffic CSV: %d checks passed\n',checks);
