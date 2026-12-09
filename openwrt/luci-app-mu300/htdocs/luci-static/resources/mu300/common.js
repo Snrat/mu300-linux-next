@@ -1369,6 +1369,22 @@ var DASH_I18N = {
 	'」': ['”', '”']
 };
 Object.assign(DASH_I18N, {
+	/* SIM PIN/PUK unlock (sim.js) */
+	'PIN 解锁': ['PIN unlock', 'PIN kilidini aç'],
+	'多次输错 PIN 会锁成 PUK，多次输错 PUK 会永久锁卡；不确定时请先向运营商确认。': ['Too many wrong PINs lock the card with its PUK, and too many wrong PUKs block it for good; ask the operator when unsure.', 'Çok sayıda yanlış PIN kartı PUK ile kilitler, çok sayıda yanlış PUK ise kartı kalıcı olarak engeller; emin değilseniz operatörünüze danışın.'],
+	'需要 PIN': ['PIN required', 'PIN gerekli'],
+	'需要 PUK': ['PUK required', 'PUK gerekli'],
+	'新 PIN': ['New PIN', 'Yeni PIN'],
+	'正在解锁…': ['Unlocking…', 'Kilit açılıyor…'],
+	'已解锁': ['unlocked', 'kilidi açıldı'],
+	'PIN 应为 4–8 位数字': ['The PIN is 4 to 8 digits', 'PIN 4 ile 8 rakam arasında olmalıdır'],
+	'PUK 应为 8 位数字': ['The PUK is 8 digits', 'PUK 8 rakam olmalıdır'],
+	'PIN 或 PUK 不正确，剩余次数用完会锁卡': ['Wrong PIN or PUK; the card locks when the attempts run out', 'Yanlış PIN veya PUK; deneme hakkı bitince kart kilitlenir'],
+	'这张卡已被 PUK 锁定，请输入 PUK 和新 PIN': ['This card is locked with its PUK: enter the PUK and a new PIN', 'Bu kart PUK ile kilitli: PUK ve yeni bir PIN girin'],
+	'这张卡不需要 PUK': ['This card does not need its PUK', 'Bu kart PUK gerektirmiyor'],
+	'这张卡不需要解锁': ['This card is not locked', 'Bu kart kilitli değil'],
+	'解锁没有成功': ['The unlock did not succeed', 'Kilit açılamadı'],
+	'这张卡需要的密码类型这里不支持': ['This card asks for a code this page does not handle', 'Bu kart, bu sayfanın desteklemediği bir kod istiyor'],
   "导出流量池备份": ["Export traffic pool backup", "Trafik havuzu yedeğini dışa aktar"],
   "导入流量池备份": ["Import traffic pool backup", "Trafik havuzu yedeğini içe aktar"],
   "备份包含当前查看 SIM 的套餐设置、本地用量历史和校准值。": [

@@ -19,6 +19,9 @@
 #                     Reply includes the raw modem output; last 40 commands are kept
 #                     in the package runtime directory.
 #   at_history        that history, raw text.
+#   sim_pin_get       the SIM's PIN state (AT+CPIN?) of the given slot: READY, SIM PIN, SIM PUK ...
+#   sim_pin_unlock    pin [puk]: enter the PIN, or the PUK and a new PIN. Never through the AT console's
+#                     history: no PIN or PUK goes to a history, the method log, syslog or the reply.
 #
 # The AT lock wait is capped well below the 30 s endpoint limit so a busy channel
 # answers "busy" instead of dying; the frontend simply retries those.
@@ -33,7 +36,7 @@ fi
 # One pool everywhere: a platform SMS adapter may honor this environment value.
 INPUT=$(cat 2>/dev/null)
 case "${1:-}:${2:-}" in
-call:status|call:cells|call:signal|call:at|call:at_history|call:lock_get|call:lock_set|call:lock_status|call:act|call:sms_*|call:traffic_*)
+call:status|call:cells|call:signal|call:at|call:at_history|call:lock_get|call:lock_set|call:lock_status|call:act|call:sms_*|call:traffic_*|call:sim_pin_*)
     requested_slot=$(printf '%s' "$INPUT" | jsonfilter -e '@.slot' 2>/dev/null)
     if [ -n "$requested_slot" ]; then
         . "$DASH/sim-scope.sh"
@@ -161,6 +164,59 @@ m_at() {
     tail -n 40 "$HIST" > "$HIST.t" 2>/dev/null && mv "$HIST.t" "$HIST"
     printf '{"ok":1,"cmd":"%s","reply":"%s"}\n' "$(esc "$cmd")" \
         "$(printf '%s' "$reply" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | awk 'NR>1 { printf "\\n" } { printf "%s", $0 }')"
+}
+
+# SIM PIN/PUK (from kanoqwq/u30pro_openwrt#7 by tinyc-z, as a dedicated pair instead of the AT console, which keeps a
+# history): the page reads the state once and again after an unlock; nothing polls it. The PIN and the PUK stay in this
+# process: not in the history, not in the method log (these two do not go through run_m), not in the reply.
+pin_state() {  # -> READY, SIM PIN, SIM PUK, ... or nothing
+    "$AT" -t 5 'AT+CPIN?' 2>/dev/null | tr -d '\r' | sed -n 's/^+CPIN: *//p' | head -n1
+}
+pin_busy() {
+    [ -d /run/unisoc-modem-lock-apply ] || [ -d /run/unisoc-data-sim-switch ] || return 1
+    printf '{"ok":0,"busy":1,"error":"modem_busy"}\n'
+}
+m_sim_pin_get() {
+    local state
+    pin_busy && return
+    state=$(pin_state)
+    [ -n "$state" ] || { printf '{"ok":0,"error":"sim_read_failed"}\n'; return; }
+    printf '{"ok":1,"slot":"%s","state":"%s"}\n' "${MU300_SIM_SLOT:-0}" "$(esc "$state")"
+}
+m_sim_pin_unlock() {
+    local pin puk state reply result
+    pin=$(inp '@.pin'); puk=$(inp '@.puk')
+    case "$pin" in ''|*[!0-9]*) printf '{"ok":0,"error":"pin_invalid"}\n'; return ;; esac
+    if [ "${#pin}" -lt 4 ] || [ "${#pin}" -gt 8 ]; then printf '{"ok":0,"error":"pin_invalid"}\n'; return; fi
+    case "$puk" in
+        '') ;;
+        *[!0-9]*) printf '{"ok":0,"error":"puk_invalid"}\n'; return ;;
+        *) [ "${#puk}" = 8 ] || { printf '{"ok":0,"error":"puk_invalid"}\n'; return; } ;;
+    esac
+    pin_busy && return
+    state=$(pin_state)
+    case "$state" in
+        'SIM PIN') [ -z "$puk" ] || { printf '{"ok":0,"error":"puk_not_needed","state":"SIM PIN"}\n'; return; }
+                   reply=$("$AT" -t 10 "AT+CPIN=\"$pin\"" 2>/dev/null) ;;
+        'SIM PUK') [ -n "$puk" ] || { printf '{"ok":0,"error":"puk_required","state":"SIM PUK"}\n'; return; }
+                   reply=$("$AT" -t 10 "AT+CPIN=\"$puk\",\"$pin\"" 2>/dev/null) ;;
+        READY) printf '{"ok":0,"error":"pin_not_needed","state":"READY"}\n'; return ;;
+        '') printf '{"ok":0,"error":"sim_read_failed"}\n'; return ;;
+        *) printf '{"ok":0,"error":"pin_unsupported","state":"%s"}\n' "$(esc "$state")"; return ;;
+    esac
+    pin=; puk=
+    case "$(printf '%s\n' "$reply" | tr -d '\r')" in
+        *busy*) printf '{"ok":0,"busy":1,"error":"modem_busy"}\n'; return ;;
+        *'+CME ERROR: 16'*|*'+CME ERROR: incorrect password'*) result=pin_wrong ;;
+        *OK*) result= ;;
+        *) result=pin_failed ;;
+    esac
+    reply=
+    state=$(pin_state)
+    # a reply lost to a timeout does not undo an unlock the card itself reports
+    [ "$state" != READY ] || result=
+    if [ -z "$result" ]; then printf '{"ok":1,"state":"%s"}\n' "$(esc "$state")"
+    else printf '{"ok":0,"error":"%s","state":"%s"}\n' "$result" "$(esc "$state")"; fi
 }
 
 m_at_history() {
@@ -400,6 +456,8 @@ do_list() {
 	"act": { "op": "String", "arg": "String", "slot": "String" },
 	"at": { "cmd": "String", "slot": "String" },
 	"at_history": { "slot": "String" },
+	"sim_pin_get": { "slot": "String" },
+	"sim_pin_unlock": { "slot": "String", "pin": "String", "puk": "String" },
 	"lock_get": { "fresh": "String", "slot": "String" },
 	"lock_set": { "kind": "String", "val": "String", "slot": "String" },
 	"lock_status": { "id": "String", "slot": "String" },
@@ -521,6 +579,9 @@ call)
         act)        run_m act        'm_act' ;;
         at)         run_m at         'm_at' ;;
         at_history) run_m at_history 'm_at_history' ;;
+        # not through run_m: the method log keeps every reply, and these two stay out of every log
+        sim_pin_get) m_sim_pin_get ;;
+        sim_pin_unlock) m_sim_pin_unlock ;;
         lock_get)
             # default serves the lock cache instantly (a real read is seven AT
             # round trips, about a second each); fresh=1 does the real read -

@@ -9,12 +9,16 @@ var get=rpc.declare({object:'mu300dash',method:'data_sim_get',nobatch:true,expec
 var getPhysical=rpc.declare({object:'mu300dash',method:'physical_sim_get',nobatch:true,expect:{'':{}}});
 var start=rpc.declare({object:'mu300dash',method:'data_sim_set',params:['target'],nobatch:true,expect:{'':{}}});
 var status=rpc.declare({object:'mu300dash',method:'data_sim_status',params:['id'],nobatch:true,expect:{'':{}}});
+// SIM PIN/PUK (from kanoqwq/u30pro_openwrt#7 by tinyc-z): a dedicated pair, never the AT console and its history
+var pinGet=rpc.declare({object:'mu300dash',method:'sim_pin_get',params:['slot'],nobatch:true,expect:{'':{}}});
+var pinUnlock=rpc.declare({object:'mu300dash',method:'sim_pin_unlock',params:['slot','pin','puk'],nobatch:true,expect:{'':{}}});
 var errors={dual_sim_unavailable:'当前配置不支持双卡切换',invalid_sim:'SIM 卡槽无效',modem_busy:'另一项模组操作正在执行',sim_read_failed:'无法核验当前上网卡',sim_not_ready:'目标 SIM 尚未就绪',data_disconnect_failed:'旧数据连接未停止，已取消切换',sim_switch_failed_restored:'切换失败，已恢复原上网卡',sim_rollback_failed:'切换失败，没能完全恢复原来的卡；可以重新选择上网卡再切换',storage_failed:'设置保存失败'};
 errors['Enable the target SIM radio before switching']='请先开启目标 SIM 的射频，再切换上网卡';
 errors.dual_boot_required='双卡尚未共同初始化，请重启后检查状态';
 errors.physical_switch_incomplete='上次切换上网卡没有完成；可以重新选择上网卡（包括原来的卡）再切换';
 Object.assign(errors,{physical_board_unknown:'无法识别硬件卡槽版本，未更改选卡',physical_card_unsupported:'此功能不适用于当前机型',physical_card_unavailable:'此硬件版本没有所选 SIM',physical_mux_unavailable:'SIM 选择驱动尚未就绪，请更新内核并重启',physical_card_power_failed:'SIM 电源切换未完成',physical_mux_write_failed:'SIM 硬件选择失败'});
 Object.assign(errors,{v50_board_unknown:'无法识别 V50 硬件版本，未更改选卡',v50_card_unsupported:'此功能仅适用于 V50',v50_card_unavailable:'此硬件版本没有所选 SIM',v50_mux_unavailable:'SIM 选择驱动尚未就绪，请更新内核并重启',v50_card_power_failed:'SIM 电源切换未完成',v50_mux_write_failed:'SIM 硬件选择失败'});
+Object.assign(errors,{pin_invalid:'PIN 应为 4–8 位数字',puk_invalid:'PUK 应为 8 位数字',pin_wrong:'PIN 或 PUK 不正确，剩余次数用完会锁卡',puk_required:'这张卡已被 PUK 锁定，请输入 PUK 和新 PIN',puk_not_needed:'这张卡不需要 PUK',pin_not_needed:'这张卡不需要解锁',pin_failed:'解锁没有成功',pin_unsupported:'这张卡需要的密码类型这里不支持'});
 function message(s){return M.translate(errors[s]||s);}
 function el(tag,text,cls) { var n=document.createElement(tag); if(text!=null)n.textContent=text; if(cls)n.className=cls; return n; }
 function card(n) { return n===0||n===1 ? 'SIM '+(n+1) : M.translate('未连接'); }
@@ -29,6 +33,7 @@ var CSS = `
 .mud-sim-page .mud-data-sim-controls input[type="checkbox"]{width:18px;height:18px;min-height:0;margin:0;flex:none;accent-color:var(--brand,var(--primary,#2f7bf6))}
 .mud-sim-page .mud-data-sim-controls select{width:auto;min-width:100px;max-width:100%;margin:0}
 .mud-sim-page .mud-data-sim-controls .mud-btn{margin:0;max-width:100%;white-space:normal}
+.mud-sim-page .mud-data-sim-controls input[type="password"]{width:9em;max-width:100%;min-width:0;margin:0}
 .mud-sim-page .mud-sim-status{display:flex;flex-wrap:wrap;gap:6px 18px;padding:10px 0 0;border-top:1px solid var(--hairline,var(--border-color,#ddd));font-size:.8rem;line-height:1.6;color:var(--text-muted,#777)}
 .mud-sim-page .mud-sim-status span{min-width:0;overflow-wrap:anywhere}
 .mud-sim-page .mud-note{line-height:1.65;overflow-wrap:anywhere}
@@ -222,6 +227,50 @@ return view.extend({
                 .catch(function(){}).finally(function(){self.inflight=false;});
         };
         poll.add(this.refresh,2);
+        // A locked card (SIM PIN, SIM PUK): read once here and again after an unlock, never polled; shown only then.
+        var pinBox=el('div',null,'mud-data-sim mud-sim-pin');pinBox.hidden=true;panel.append(pinBox);
+        pinBox.append(el('h3',M.translate('PIN 解锁')));
+        var pinRows=el('div');pinBox.append(pinRows);
+        pinBox.append(el('p',M.translate('多次输错 PIN 会锁成 PUK，多次输错 PUK 会永久锁卡；不确定时请先向运营商确认。'),'mud-note'));
+        var pinSlots=data[0].slots===2?[0,1]:[0], pinStates={};
+        function pinInput(id,label) {
+            var input=el('input');input.type='password';input.id=id;input.inputMode='numeric';input.autocomplete='off';input.maxLength=8;
+            var l=el('label',M.translate(label));l.htmlFor=id;return [l,input];
+        }
+        function paintPin() {
+            pinRows.textContent='';
+            var locked=pinSlots.filter(function(n){return pinStates[n]==='SIM PIN'||pinStates[n]==='SIM PUK';});
+            pinBox.hidden=!locked.length;
+            locked.forEach(function(slot) {
+                var puk=pinStates[slot]==='SIM PUK', row=el('div',null,'mud-data-sim-controls');
+                row.append(el('label',card(slot)+' · '+M.translate(puk?'需要 PUK':'需要 PIN')));
+                var pukField=puk?pinInput('mud-sim-puk'+slot,'PUK'):null, pinField=pinInput('mud-sim-pin'+slot,puk?'新 PIN':'PIN');
+                if(pukField)row.append(pukField[0],pukField[1]);
+                row.append(pinField[0],pinField[1]);
+                var go=el('button',M.translate('解锁'),'mud-btn');go.type='button';row.append(go);
+                go.onclick=function() {
+                    if(self.pinBusy)return;
+                    var pin=pinField[1].value, pukValue=pukField?pukField[1].value:'';
+                    if(!/^[0-9]{4,8}$/.test(pin))return M.toast(message('pin_invalid'),{type:'error'});
+                    if(puk&&!/^[0-9]{8}$/.test(pukValue))return M.toast(message('puk_invalid'),{type:'error'});
+                    self.pinBusy=true;go.disabled=true;
+                    var toast=M.toast('正在解锁…',{type:'busy',timeout:0});
+                    pinUnlock(String(slot),pin,pukValue).then(function(r) {
+                        if(r&&r.state)pinStates[slot]=r.state;
+                        if(r&&r.ok)M.toast(card(slot)+' · '+M.translate('已解锁'),{type:'success'});
+                        else M.toast(message(r&&r.error||'pin_failed'),{type:'error'});
+                    }).catch(function(e){M.toast(message(e.message),{type:'error'});})
+                      .finally(function(){pinField[1].value='';if(pukField)pukField[1].value='';toast.close();self.pinBusy=false;if(root.isConnected)readPin();});
+                };
+                pinRows.append(row);
+            });
+        }
+        function readPin() {
+            return Promise.all(pinSlots.map(function(slot) {
+                return pinGet(String(slot)).then(function(r){pinStates[slot]=r&&r.ok?r.state:null;}).catch(function(){pinStates[slot]=null;});
+            })).then(function(){if(root.isConnected)paintPin();});
+        }
+        this.readPin=readPin;readPin();
         var radioPanel=el('section',null,'mud-card mud-sim-panel');root.append(radioPanel);
         radioPanel.style.marginTop='16px';
         this.radios=SimRadio.attach(radioPanel,{dsds:true});
