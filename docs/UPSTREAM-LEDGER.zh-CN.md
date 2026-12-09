@@ -9,7 +9,7 @@
 
 | 仓库 | 提交 | 复查日期 | Release | PR 到 | Issue 到 | 报告 |
 | --- | --- | --- | --- | --- | --- | --- |
-| [dikeckaan/mu300-linux](https://github.com/dikeckaan/mu300-linux) | [7e30133423](https://github.com/dikeckaan/mu300-linux/commit/7e301334231d9767da883ea78fd9543bd0cbb2ca) | 2026-12-10 | v2026.12.09.1 | #565 | #565 | `work/upstream-review-1209/REPORT.zh-CN.md` |
+| [dikeckaan/mu300-linux](https://github.com/dikeckaan/mu300-linux) | [5d6bdef679](https://github.com/dikeckaan/mu300-linux/commit/5d6bdef679d3433c17b665e1bda638e20e2f9935) | 2026-12-10 | v2026.12.09.1 | #571 | #571 | `work/upstream-review-1209/REPORT.zh-CN.md` |
 | [kanoqwq/mu300-linux](https://github.com/kanoqwq/mu300-linux) | [aedb8e6cdb](https://github.com/kanoqwq/mu300-linux/commit/aedb8e6cdbd9f4db116a46115e9972af4ba811b1) | 2026-12-10 | — | #14 | — | `work/upstream-review-1209/REPORT.zh-CN.md` |
 | [kanoqwq/u30pro_openwrt](https://github.com/kanoqwq/u30pro_openwrt) | [626f1aa97e](https://github.com/kanoqwq/u30pro_openwrt/commit/626f1aa97e32b7ea183d0680c9dee2633c54d4dd) | 2026-12-10 | build-tools-78cfdd3 | #7 | #9 | `work/upstream-review-1209/REPORT.zh-CN.md` |
 | [kanoqwq/openwrt-tools](https://github.com/kanoqwq/openwrt-tools) | [117e6b716c](https://github.com/kanoqwq/openwrt-tools/commit/117e6b716c015f7a910f44e09885d2c30627b4f8) | 2026-12-10 | build-tools-e59c3f3 | #7 | #6 | `work/upstream-review-1209/REPORT.zh-CN.md` |
@@ -166,7 +166,7 @@
 
 按结论分组，待决定和观察排在前面。
 
-共 213 条：待决定 32, 观察 32, 改写后采用 19, 直接采用 9, 不采用 121。
+共 219 条：待决定 34, 观察 32, 改写后采用 19, 直接采用 9, 不采用 125。
 
 ### 待决定（`pending`）
 
@@ -187,6 +187,8 @@
 | dikeckaan/mu300-linux | PR | [#546](https://github.com/dikeckaan/mu300-linux/pull/546) | F50: USB 3 devices in host mode work in both plug orientations (lanes follow the Type-C CC pin) | `upstream/port/drivers/usb/phy/phy-sprd-ums9620-ssphy.c` | — | 默认只对 F50 生效；我们没有 F50 实机，上游在 F50 上测过；要和我们 ssphy.c 的差异手工合并。合并后的问题见 #54 在 2026-12-09 的评论（冷启动方向判错，只到 480M）；等上游修正后再合 |
 | dikeckaan/mu300-linux | PR | [#547](https://github.com/dikeckaan/mu300-linux/pull/547) | Dashboard: the LTE Timing Advance and the rough distance to the cell | — | — | 可选小功能：LTE 时间提前量和到基站的大致距离 |
 | dikeckaan/mu300-linux | PR | [#551](https://github.com/dikeckaan/mu300-linux/pull/551) | SMS forwarding: notices for incoming, missed and ended calls | — | — | 可选功能：来电、未接、挂断通知；依赖 dikeckaan 的 mu300-call-watch 和 mu300-sms-forward，我们的转发是 kano 的实现，要改写 |
+| dikeckaan/mu300-linux | PR | [#569](https://github.com/dikeckaan/mu300-linux/pull/569) | Charging boot: the key restarts a boot that cannot have a modem (#565) | — | — | 不能照搬：改的是上游 mu300-power（我们没有）和按哈希校验的 modem_control 副本。Fusion 用 kano 的路径：mu300-charge-mode 在 rcS 里挡住启动，长按后同一次开机继续；mu300-modem-coldboot 按 ELF 指令给 modem_control 打补丁，打不了就报错退出（android-vendor-start exit 5），双卡也是在挡住之后才启动。Fusion 充电开机后长按能否起基带没有实测：放进下一轮 U30 Air 测试（插充电器关机 → 进充电 → 长按 → 看 /run/mu300/coldboot 和基带） |
+| dikeckaan/mu300-linux | PR | [#571](https://github.com/dikeckaan/mu300-linux/pull/571) | mobile-data, mu300cell: bring up an IPv6-only bearer, and keep it (#495) | `rootfs/overlay/opt/mu300/bin/mobile-data`、`openwrt/overlay/lib/netifd/proto/mu300cell.sh` | — | 可采用（未合并，按证据评估）：只有 IPv6 的运营商（464XLAT）上 +CGCONTRDP 没有 IPv4，mobile-data 一直等 IPv4，wan 起不来，看门狗还每分钟重拨；2026-12-09 已确认我们的 mobile-data 有同样缺口（#495）。移植 issue 报告者的补丁（PR 内 Co-authored-by），CLAT 不在其中。我们的 mobile-data 是 kano 线的，要手工合并；没有只有 IPv6 的运营商可实测，只能离线验证。待用户决定放进哪一批 |
 | dikeckaan/mu300-linux | Issue | [#54](https://github.com/dikeckaan/mu300-linux/issues/54) | OpenWrt, it is limited to USB 2.0 (480 Mbps) | `af6acce2`、`2059b638` | — | 上游以 #546 关闭（只对 F50）；见 #546。2026-12-09 F50 用户在 v2026.12.08.3 / 6.18.67 上报告 #546 的方向判断有误：每次冷启动都判成 flipped，只到 480M，热插拔后才到 5000M |
 | dikeckaan/mu300-linux | Issue | [#459](https://github.com/dikeckaan/mu300-linux/issues/459) | U30 Air: USB host mode breaks charging after reboot; peripheral detection fails after hot-unplug charger | — | — | 能修：我们有 U30 Air，可复现“主机模式重启后不充电”“热拔充电器后外设识别不到”；见 docs/USB3-ROLE-SYNC-PLAN-20261112.zh-CN.md，BC1.2 的主机切换已有 e4d80b5b |
 | kanoqwq/mu300-linux | 提交 | [177081c6fb](https://github.com/kanoqwq/mu300-linux/commit/177081c6fbae08647e7e87a2b7bd6e8ee0792072) | feat: add power-aware Wi-Fi sleep and recover WAN after SIM switching | — | — | 建议合并：有电池机型的 Wi-Fi 自动休眠（默认 10 分钟，默认值待定）、V50 换卡后 WAN 恢复、全局流量提醒；12 个文件要手工合并，Pro 部分 kano 的 u30pro_openwrt 还没推送；构建和 U30 Air 实机 |
@@ -228,9 +230,9 @@
 | dikeckaan/mu300-linux | Issue | [#496](https://github.com/dikeckaan/mu300-linux/issues/496) | 5G TX: TLS bad_record_mac when two skbs go to the IPA back to back | — | G5 | H2：不采用延时补丁；G5 在 U30 Air 上按 5G SA 和 LTE 复现并对照原厂 Android。用户 2026-12-05 按复查建议决定。2026-12-09：上游认为 #534（我们已有等价的 kano c0185f41）可能修了它；SwordZT 在 U30 Air 的 5G SA n41 上也遇到，可在 U30 Air 上按 183/184 字节 TLS 测试复现 |
 | dikeckaan/mu300-linux | Issue | [#498](https://github.com/dikeckaan/mu300-linux/issues/498) | SIPA receive ring overflow on the downlink endpoint stalls the downlink | — | — | X1（2026-12-06）仍有效：G5 长时间运行时统计 sipa overflow 和断流次数。2026-12-09：上游以 #557 关闭；我们已有等价的 kano c0185f41 |
 | dikeckaan/mu300-linux | Issue | [#510](https://github.com/dikeckaan/mu300-linux/issues/510) | U30 Air: a charger-started boot brings the access point back up | `a1eb65f2`、`3cd8f97b` | G5 | 可能已处理；G5 的充电启动用例顺带确认热点不会被拉起。2026-12-09：上游以 #517 改他们自己的 mu300-hw 等脚本后关闭；我们的充电开机门见 #516 |
-| dikeckaan/mu300-linux | Issue | [#563](https://github.com/dikeckaan/mu300-linux/issues/563) | install.ps1 refuses an adbkey.pub that has a NUL byte after the key | — | — | 我们提交的 issue（回复会话跟进） |
-| dikeckaan/mu300-linux | Issue | [#564](https://github.com/dikeckaan/mu300-linux/issues/564) | Update from Windows: the vendor tarball has no parent directories under opt/mu300/android/apex | — | — | 我们提交的 issue（回复会话跟进） |
-| dikeckaan/mu300-linux | Issue | [#565](https://github.com/dikeckaan/mu300-linux/issues/565) | U30 Air (OpenWrt): after a held power key starts the device from the charging boot, the modem never comes up | — | — | 我们提交的 issue（回复会话跟进）；“充电模式下 bootloader 不加载基带”只是推测 |
+| dikeckaan/mu300-linux | Issue | [#563](https://github.com/dikeckaan/mu300-linux/issues/563) | install.ps1 refuses an adbkey.pub that has a NUL byte after the key | — | — | 我们提交的 issue（回复会话跟进）。上游 #566 已修（install.ps1），Fusion 不适用 |
+| dikeckaan/mu300-linux | Issue | [#564](https://github.com/dikeckaan/mu300-linux/issues/564) | Update from Windows: the vendor tarball has no parent directories under opt/mu300/android/apex | — | — | 我们提交的 issue（回复会话跟进）。上游 #568（未合并）在修，Fusion 不适用 |
+| dikeckaan/mu300-linux | Issue | [#565](https://github.com/dikeckaan/mu300-linux/issues/565) | U30 Air (OpenWrt): after a held power key starts the device from the charging boot, the modem never comes up | — | — | 我们提交的 issue（回复会话跟进）；“充电模式下 bootloader 不加载基带”只是推测。上游 #569（未合并）在修；Fusion 的充电开机走 kano 的路径，下一轮 U30 Air 实测 |
 | kanoqwq/mu300-linux | PR | [#3](https://github.com/kanoqwq/mu300-linux/pull/3) | openwrt: record built-in nft socket and TPROXY capabilities | — | — | 我们提交的 PR；上游未合并 |
 | kanoqwq/mu300-linux | PR | [#4](https://github.com/kanoqwq/mu300-linux/pull/4) | mu300: recognize M3 MU5352 on the U30 Air hardware path | — | — | 已用现有实现；运行时的 M3 标签和 NFC 差异待验证 |
 | kanoqwq/mu300-linux | PR | [#5](https://github.com/kanoqwq/mu300-linux/pull/5) | feat(luci): add opt-in call notifications | — | — | 来电转发已用 NR0 事件和现有 AT owner；接听、结束、未接的额外事件可以另行适配，原定时 CLCC 轮询不采用。2026-12-09：dikeckaan #551 是同一功能 |
@@ -372,6 +374,10 @@
 | dikeckaan/mu300-linux | PR | [#559](https://github.com/dikeckaan/mu300-linux/pull/559) | Telegram: the list once per release; a promotion lists every change since the last latest | — | — | 上游 Telegram 发布通知，我们不用 |
 | dikeckaan/mu300-linux | PR | [#561](https://github.com/dikeckaan/mu300-linux/pull/561) | CI: move actions to their Node 24 versions | — | — | 上游 CI（GitHub Actions 升到 Node 24） |
 | dikeckaan/mu300-linux | PR | [#562](https://github.com/dikeckaan/mu300-linux/pull/562) | Release notes: the uid 1001 recovery names the release to update to | — | — | 上游发布说明（uid 1001 的恢复步骤） |
+| dikeckaan/mu300-linux | PR | [#566](https://github.com/dikeckaan/mu300-linux/pull/566) | Installer (Windows): an adbkey.pub with a stray NUL byte after the key is accepted | — | — | 不适用：修的是上游 install.ps1 读取 adbkey.pub（我们的 #563）。Fusion 的安装器不读 adbkey.pub（installer 子模块里没有这段），仓库里留着的上游 install.ps1 不随 Fusion 发布 |
+| dikeckaan/mu300-linux | PR | [#567](https://github.com/dikeckaan/mu300-linux/pull/567) | README: Community apps, with UU Linker | — | — | 不适用：上游 README |
+| dikeckaan/mu300-linux | PR | [#568](https://github.com/dikeckaan/mu300-linux/pull/568) | Windows updates: vendor tarball lists its directories; tarlink makes a missing one (#564) | — | — | 不适用（未合并 PR 也已按证据评估）：问题出在上游从 Windows 端 windows-source.tar.gz 打 vendor 包（vendor-overlay.py add_members）再由 mu300-carry tarlink 增量解包。Fusion 的 vendor 层在构建机上从完整目录打包，更新走组件包，没有 mu300-carry；仓库里的 install.ps1/install.sh 是上游旧路径，不随 Fusion 发布 |
+| dikeckaan/mu300-linux | PR | [#570](https://github.com/dikeckaan/mu300-linux/pull/570) | Release notes: the uid 1001 recovery gives every system file back to root | — | — | 不适用：上游 v2026.12.07.1–.09.1 镜像文件属主问题的恢复说明；Fusion 镜像全是 root，构建检查见 836eb678 |
 | dikeckaan/mu300-linux | Issue | [#188](https://github.com/dikeckaan/mu300-linux/issues/188) | Is there a plan to support the U30pro SoC, which is the Unisoc T780? | — | — | 上游未修就关闭（not planned）。机型询问；Fusion 已支持 U30 Pro（UMS9632） |
 | dikeckaan/mu300-linux | Issue | [#222](https://github.com/dikeckaan/mu300-linux/issues/222) | [Bug] WiFi connection fails when switching encryption protocols (Only WPA2-PSK works) | — | — | 上游未修就关闭（not planned）。已有：Fusion 1.2.1 起热点支持 WPA3 和 WPA2/WPA3 混合（固件 SAE，见 WPA3 决定） |
 | dikeckaan/mu300-linux | Issue | [#349](https://github.com/dikeckaan/mu300-linux/issues/349) | U30 Air (vendor 5.4): distinguish FGU estimate from system UI SOC; do not infer Full from USB + 100% | — | — | 上游未修就关闭（not planned）。针对 5.4 厂商内核 SQC 的电量显示；Fusion 用 6.18 和自己的电量计补丁 |
