@@ -1,0 +1,173 @@
+"""Wi-Fi auto sleep, from kanoqwq/mu300-linux 177081c6 with its fixes 2160662c (fresh timers after cancel) and
+aedb8e6c (coalesced wake events).
+
+The service runs for real: ucode with uloop timers, a private ubusd, and openwrt/tests/wifi-sleep-fixture.uc standing in
+for netifd and hostapd, inside an isolated OpenWrt container (kano's scenarios, unchanged). Set MU300_WIFI_TEST_IMAGE to
+a locally built OpenWrt image; the extended runner does. No device, network or radio is touched: the U30 Air's keys,
+power events and the hotspot itself are a hardware check of their own.
+
+Then what is Fusion's own: how the images and the package deliver it, the default of 10 minutes (the user's choice,
+2026-12-10), and which boards it serves.
+"""
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+from helpers import TOP, ucode
+
+APP = TOP / 'openwrt/luci-app-mu300'
+LIBEXEC = APP / 'root/usr/libexec'
+SERVICE = LIBEXEC / 'unisoc-modem/wifi-sleep'
+IMAGE = os.environ.get('MU300_WIFI_TEST_IMAGE')
+
+
+def container(script=None, case=None, command=None):
+    cmd = ['docker', 'run', '--rm', '--pull=never', '--network', 'none', '--platform', 'linux/arm64']
+    if case:
+        cmd += ['--env', 'WIFI_SLEEP_TEST_CASE=' + case]
+    for src, dst in ((LIBEXEC / 'unisoc-modem', '/policy'), (LIBEXEC / 'rpcd', '/rpc'),
+                     (TOP / 'openwrt/tests', '/tests'), (APP / 'root/etc/hotplug.d', '/hooks')):
+        cmd += ['--mount', f'type=bind,src={src},dst={dst},readonly']
+    return cmd + ['--entrypoint', 'sh', IMAGE, '-c', command or 'exec sh /tests/' + script]
+
+
+@unittest.skipUnless(IMAGE and shutil.which('docker'), 'Set MU300_WIFI_TEST_IMAGE to run the service in OpenWrt')
+class Service(unittest.TestCase):
+    def run_in(self, **kw):
+        r = subprocess.run(container(**kw), capture_output=True, text=True, timeout=900)
+        self.assertEqual(r.returncode, 0, r.stdout[-4000:] + r.stderr[-2000:])
+        return r.stdout
+
+    def test_policy_decisions(self):
+        self.run_in(command='exec ucode /tests/wifi-sleep-unit.uc')
+
+    def test_evdev_reader_is_not_used_on_fusion_but_still_parses(self):
+        # The E5's evdev client stays in the shared module; Fusion's keys file says "events", so it never attaches.
+        self.assertEqual((APP / 'root/usr/share/unisoc-wifi-sleep/keys').read_text().strip(), 'events')
+        self.run_in(command=(
+            'mkdir -p /tmp/input-fixture/dev/input /tmp/input-fixture/sys/class/input/event0/device/capabilities '
+            '/tmp/input-fixture/usr/share/unisoc-wifi-sleep && '
+            'echo "10000000000000 0" >/tmp/input-fixture/sys/class/input/event0/device/capabilities/key && '
+            'echo evdev >/tmp/input-fixture/usr/share/unisoc-wifi-sleep/keys && '
+            'mkfifo /tmp/input-fixture/dev/input/event0 && exec 9<> /tmp/input-fixture/dev/input/event0 && '
+            'exec ucode /tests/wifi-sleep-input.uc'))
+
+    def test_idle_deadline_clients_manual_off_and_restart(self):
+        self.run_in(script='wifi-sleep-native.sh')
+
+    def test_the_real_timer_fires_after_every_cancellation(self):
+        # 2160662c: a cancelled ucode timer never calls back again; every deadline is a fresh timer
+        self.assertIn('real uloop expiry', self.run_in(script='wifi-sleep-timers.sh'))
+
+    def test_input_power_keeps_the_hotspot_awake(self):
+        self.run_in(script='wifi-sleep-native.sh', case='power')
+
+    def test_faults_concurrency_and_rpc(self):
+        self.run_in(script='wifi-sleep-native.sh', case='faults')
+
+    def test_a_burst_of_wake_events_raises_the_radio_once(self):
+        # aedb8e6c: screen, unlock and key events of one interaction are one wake
+        self.assertIn('one netifd up per burst', self.run_in(script='wifi-sleep-native.sh', case='wake-events'))
+
+    @unittest.skipUnless(os.environ.get('MU300_WIFI_SLEEP_STRESS'), 'set MU300_WIFI_SLEEP_STRESS for 1500 rounds')
+    def test_sustained_events(self):
+        self.run_in(script='wifi-sleep-native.sh', case='stress')
+
+
+class Boards(unittest.TestCase):
+    """Fusion serves the U30 Air only: its keys reach the service through mu300-sysd. The U30 Pro wakes through its
+    screen, which Fusion's screen does not do yet, and boards without a battery never sleep."""
+
+    def supported(self, model='', platform='', keys='events', dt=True, battery=True):
+        cmd = ucode()
+        if not cmd:
+            self.skipTest('ucode required')
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'etc/mu300').mkdir(parents=True)
+            if model:
+                (root / 'etc/mu300/model').write_text(model + '\n')
+            if platform:
+                (root / 'etc/mu300/platform').write_text(platform + '\n')
+            (root / 'usr/share/unisoc-wifi-sleep').mkdir(parents=True)
+            (root / 'usr/share/unisoc-wifi-sleep/keys').write_text(keys + '\n')
+            if dt:
+                (root / 'proc/device-tree').mkdir(parents=True)
+                (root / 'proc/device-tree/charger_policy_service').write_text('')
+            supply = root / 'sys/class/power_supply' / ('battery' if battery else 'usb')
+            supply.mkdir(parents=True)
+            (supply / 'type').write_text(('Battery' if battery else 'USB') + '\n')
+            r = subprocess.run(cmd + [str(SERVICE), 'supported'], capture_output=True, text=True, timeout=60,
+                               env=dict(os.environ, WIFI_SLEEP_ROOT=str(root)))
+            return r.returncode == 0
+
+    def test_only_the_u30_air_with_a_battery(self):
+        self.assertTrue(self.supported())
+        self.assertFalse(self.supported(platform='u30pro'), 'U30 Pro: no screen wake yet')
+        self.assertFalse(self.supported(platform='u30pro', model='f50pro'))
+        for model in ('f50', 'v50'):
+            self.assertFalse(self.supported(model=model, dt=False))
+        self.assertFalse(self.supported(dt=False), 'not the U30 Air device tree')
+        self.assertFalse(self.supported(battery=False))
+
+    def test_the_pro_images_never_start_it(self):
+        package = (TOP / 'platforms/ums9632/tools/u30pro-package.py').read_text(encoding='utf-8')
+        self.assertNotIn('unisoc-wifi-sleep', package)
+
+
+class Delivery(unittest.TestCase):
+    def text(self, path):
+        return (TOP / path).read_text(encoding='utf-8')
+
+    def test_images_and_the_package_start_it(self):
+        rootfs = self.text('openwrt/build-rootfs.sh')
+        self.assertIn('chmod 0755 $R/etc/init.d/unisoc-wifi-sleep\n', rootfs)
+        self.assertIn('ln -sf ../init.d/unisoc-wifi-sleep $R/etc/rc.d/S97unisoc-wifi-sleep', rootfs)
+        self.assertIn('ln -sf ../init.d/unisoc-wifi-sleep $R/etc/rc.d/K01unisoc-wifi-sleep', rootfs)
+        makefile = self.text('openwrt/luci-app-mu300/Makefile')
+        for line in ('chmod 0755 $(1)/usr/libexec/unisoc-modem/wifi-sleep',
+                     'chmod 0755 $(1)/etc/hotplug.d/power_supply/90-unisoc-wifi-sleep $(1)/etc/hotplug.d/extcon/90-unisoc-wifi-sleep',
+                     '/etc/init.d/unisoc-wifi-sleep enable', '/etc/init.d/unisoc-wifi-sleep stop'):
+            self.assertIn(line, makefile)
+        # A Fusion image carries its rc.d links and a system update brings the new image's: no uci-defaults script,
+        # which would also enable the service on the Pro images that share the package.
+        self.assertFalse(list((APP / 'root/etc/uci-defaults').glob('*wifi-sleep*')))
+        for tool in ('tools/build-openwrt-tf-magisk.sh', 'tools/make-release.sh'):
+            listed = self.text(tool)
+            for path in ('./usr/libexec/unisoc-modem/wifi-sleep ', './etc/rc.d/S97unisoc-wifi-sleep',
+                         './www/luci-static/resources/mu300/wifi-sleep.js'):
+                self.assertIn(path, listed, tool)
+
+    def test_ten_minutes_by_default_also_for_kept_configurations(self):
+        self.assertRegex(self.text('openwrt/luci-app-mu300/root/etc/config/unisoc_modem'),
+                         r"option wifi_sleep_minutes '10'")
+        policy = (LIBEXEC / 'unisoc-modem/wifi-sleep.uc').read_text(encoding='utf-8')
+        self.assertIn("if (value == null || value === '') return 10;", policy)
+        page = (APP / 'htdocs/luci-static/resources/mu300/wifi-sleep.js').read_text(encoding='utf-8')
+        self.assertIn("[10,'10 分钟（默认）']", page)
+
+    def test_rpc_page_and_acl(self):
+        dash = self.text('openwrt/luci-app-mu300/root/usr/libexec/rpcd/mu300dash')
+        self.assertIn('"wifi_sleep_get": { },', dash)
+        self.assertIn('"wifi_sleep_set": { "minutes": "String" },', dash)
+        self.assertIn('wifi_sleep_set) ucode "$DASH/wifi-sleep" set "$(inp \'@.minutes\')" ;;', dash)
+        acl = self.text('openwrt/luci-app-mu300/root/usr/share/rpcd/acl.d/luci-app-mu300.json')
+        self.assertIn('"wifi_sleep_get"', acl)
+        device = self.text('openwrt/luci-app-mu300/htdocs/luci-static/resources/view/mu300/device.js')
+        self.assertIn("'require mu300.wifi-sleep as WifiSleep';", device)
+        self.assertIn('this._wifiSleep.dispose()', device)
+
+    def test_the_u30_air_keys_send_the_wake(self):
+        sysd = self.text('rootfs/overlay/opt/mu300/bin/mu300-sysd')
+        hook = re.search(r"if \(parts\.keys && exists\(R\+'/proc/device-tree/charger_policy_service'\)[^\n]*\n"
+                         r"[^\n]*ubus_connect\(null,1\);\n[^\n]*event\('unisoc\.wifi-wake',\{\}\);", sysd)
+        self.assertTrue(hook, 'the key line must publish unisoc.wifi-wake on the U30 Air only')
+        self.assertLess(sysd.index("event('unisoc.wifi-wake'"), sysd.index("if (f[0] == 'uevent')"))
+
+
+if __name__ == '__main__':
+    unittest.main()
