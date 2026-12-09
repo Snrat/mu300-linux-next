@@ -103,6 +103,7 @@ GitHub 的 Contributors 侧栏只统计默认分支上的提交作者，而且�
 | `58c1ccda` Wi-Fi 自动休眠 | kanoqwq/mu300-linux `177081c6`、`2160662c`、`aedb8e6c` | @kanoqwq（提交内 Co-authored-by） |
 | `b3b15ee9` 全局流量提醒 | kanoqwq/mu300-linux `177081c6` | @kanoqwq（提交内 Co-authored-by） |
 | `1a82c97a` 局域网的 IPv6 DNS | dikeckaan/mu300-linux#509（未合并 PR） | @tx1ee（提交内 Co-authored-by） |
+| `4d39705f` 只有 IPv6 的承载：带掩码的冒号地址、日志和报告者的实测回复 | dikeckaan/mu300-linux#571，移植自 #495 报告者贴出的补丁 | @FR46M3N7-P4R71CL3、@dikeckaan（提交内 Co-authored-by） |
 
 `5f9a199a`（WiFi 驱动不打印密码）取自上游 `9dbe5893`、`5a21c666`，这两个提交本来就是 Snrat 的。
 
@@ -113,6 +114,7 @@ GitHub 的 Contributors 侧栏只统计默认分支上的提交作者，而且�
 | GitHub | 方式 |
 |---|---|
 | [@cyjx007](https://github.com/cyjx007) | 报告 dikeckaan/mu300-linux#339（WCN EDMA 日志刷屏），修复提交 `91027fa6` 以 Co-authored-by 署名 |
+| [@FR46M3N7-P4R71CL3](https://github.com/FR46M3N7-P4R71CL3) | 报告 dikeckaan/mu300-linux#495（只有 IPv6 的运营商拨不上号）并贴出补丁，`4d39705f` 以 Co-authored-by 署名 |
 | [@Xiaol1n173](https://github.com/Xiaol1n173) | 问题报告，提交 `0c63d0a4` 中致谢 |
 | [@eamonxg](https://github.com/eamonxg) | OpenWrt 面板相关工作，提交 `d2aea7dc` 中致谢 |
 | [@33333s](https://github.com/33333s) | U30 Pro 硬件适配的逐文件来源，见 [Pro 硬件来源](platforms/ums9632/docs/U30PRO-PORT.zh-CN.md) |
