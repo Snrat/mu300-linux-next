@@ -25,7 +25,7 @@
     "busybox": "{workspace}/artifacts/u30pro-tools/busybox",
     "at_transport": "{workspace}/artifacts/u30pro-tools/mu300-atd-io",
     "maintenance": "{workspace}/package-work/{product}-release/root",
-    "theme": "{workspace}/cache/u30pro-inputs/theme/luci-theme-aurora-1.4.3-r20261104.apk",
+    "theme": "{workspace}/cache/u30pro-inputs/theme/luci-theme-aurora-1.4.4-r20261209.apk",
     "headers": "{workspace}/artifacts/u30pro-dev/include",
     "rootfs_image": "u30pro-rootfs:{openwrt}",
     "compiler": {
