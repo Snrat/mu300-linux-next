@@ -293,6 +293,107 @@ class CallNotifications(unittest.TestCase):
             self.assertFalse(module.notification_enabled(0, root))
             self.assertTrue(module.notification_enabled(1, root))
 
+    def ends_state(self, announce=True, **options):
+        # Like the daemon's send: a ring that was really queued is announced.
+        self.ends = []
+        def send(item):
+            if announce:
+                item['announced'] = True
+            return True
+        return module.Calls(send, lambda x: None, lambda: {},
+                            ended=lambda item, event: self.ends.append((item['id'], event, item['number'])), **options)
+
+    def test_an_announced_call_that_stops_ringing_is_missed_and_an_answered_one_ended(self):
+        state = self.ends_state()
+        state.update([self.row()], (0,))
+        first = state.items['0:1']['id']
+        state.update([self.row()], (0,))
+        state.update([self.row(slot=1, index=1)], (1,))  # the other slot's query ends nothing here
+        self.assertEqual(self.ends, [])
+        state.update([], (0,))
+        self.assertEqual(self.ends, [(first, 'missed', '+12345')])
+        state.update([self.row(index=2)], (0,))
+        second = state.items['0:2']['id']
+        state.update([self.row(index=2, state='active')], (0,))
+        state.update([self.row(index=2, state='held')], (0,))
+        self.assertEqual(len(self.ends), 1)
+        state.update([], (0,))
+        state.update([], (0,))
+        self.assertEqual(self.ends[1:], [(second, 'ended', '+12345')])
+        state.update([], (1,))
+        self.assertEqual(self.ends[2][1], 'missed')
+
+    def test_a_reused_index_ends_the_answered_call_before_the_new_ring(self):
+        state = self.ends_state()
+        state.update([self.row()])
+        state.update([self.row(state='active')])
+        old = state.items['0:1']['id']
+        state.update([self.row(number='+67890')])
+        self.assertEqual(self.ends, [(old, 'ended', '+12345')])
+        self.assertNotEqual(state.items['0:1']['id'], old)
+
+    def test_no_end_notice_without_a_forwarded_ring_or_for_outgoing_calls(self):
+        for announce in (False, True):
+            state = self.ends_state(announce=announce)
+            state.update([self.row(direction='outgoing', state='dialing')])
+            state.update([self.row(direction='outgoing', state='active')])
+            state.update([])
+            if not announce:
+                state.update([self.row()])
+                state.update([])
+            self.assertEqual(self.ends, [], announce)
+        state = module.Calls(lambda x: False, lambda x: None, lambda: {},
+                             ended=lambda *_: self.fail('a ring that was never queued has no end'))
+        state.update([self.row()])
+        state.update([])
+
+    def test_an_end_survives_a_daemon_restart(self):
+        saved = []
+        state = self.ends_state(persist=lambda items: saved.append(json.loads(json.dumps(items))))
+        state.update([self.row(state='ringing-in')])
+        state.update([self.row(state='active')])
+        identifier = state.items['0:1']['id']
+        restarted = self.ends_state(saved=saved[-1])
+        restarted.update([self.row(state='active')])
+        restarted.update([])
+        self.assertEqual(self.ends, [(identifier, 'ended', '+12345')])
+
+    def test_a_call_declined_from_the_screen_is_not_missed(self):
+        state = self.ends_state()
+        rows = [self.row()]
+        state.update(rows)
+        identifier = state.items['0:1']['id']
+        owner = module.ModemOwner(True)
+        hangups = module.Hangups(owner, state, lambda *v: None, lambda: 0)
+        # the check before CHUP, then the read after it and its one confirmation
+        with patch.object(owner, 'snapshot', side_effect=[rows, [], []]), \
+             patch.object(owner, 'command', return_value='OK'):
+            hangups.request(identifier)
+        hangups.settle()
+        self.assertNotIn('0:1', state.items)
+        self.assertEqual(self.ends, [])
+        self.assertEqual(state.declined, set())
+        # a refused hang-up leaves the call ringing; when the caller gives up it is missed after all
+        state.update(rows)
+        identifier = state.items['0:1']['id']
+        with patch.object(owner, 'snapshot', side_effect=[rows, rows]), \
+             patch.object(owner, 'command', side_effect=RuntimeError('rejected')):
+            with self.assertRaises(RuntimeError):
+                hangups.request(identifier)
+        state.update([])
+        self.assertEqual(self.ends, [(identifier, 'missed', '+12345')])
+
+    def test_end_notices_have_their_own_switch_behind_the_ring_switch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for config, ring, ends in ((dict(enabled=1, call_forward_enabled=1), True, False),
+                                       (dict(enabled=1, call_forward_enabled=1, call_end_forward_enabled=1), True, True),
+                                       (dict(enabled=1, call_forward_enabled=0, call_end_forward_enabled=1), False, False),
+                                       (dict(enabled=0, call_forward_enabled=1, call_end_forward_enabled=1), False, False)):
+                (root/'config.json').write_text(json.dumps(config))
+                self.assertEqual(module.notification_enabled(0, root), ring, config)
+                self.assertEqual(module.notification_enabled(0, root, ends=True), ends, config)
+
     def test_e5_native_number_is_normalized_before_forward_and_presentation(self):
         self.state.update([dict(key='/org/freedesktop/ModemManager1/Call/12', card=1,
             direction='incoming',state='ringing-in',number='sips:%2B4412345@ims.example;user=phone')])

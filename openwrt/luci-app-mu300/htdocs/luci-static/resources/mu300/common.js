@@ -678,6 +678,8 @@ var DASH_I18N = {
 	'电源通知': ['Power notifications', 'Güç bildirimleri'],
 	"来电提醒": ["Incoming call alerts", "Gelen arama bildirimleri"],
 	"转发来电提醒": ["Forward incoming call alerts", "Gelen arama bildirimlerini yönlendir"],
+	"未接和通话结束也提醒": ["Also alert on missed and ended calls", "Cevapsız ve sona eren aramalarda da bildir"],
+	"默认关闭，需同时开启转发来电提醒。已转发的来电没有接通或通话结束时再各提醒一次；在屏幕上拒接的来电不提醒。": ["Off by default; needs incoming call alerts on. A forwarded call that is not answered, or that ends, sends one more alert; a call declined on the screen sends none.", "Varsayılan olarak kapalıdır; gelen arama bildirimlerinin açık olması gerekir. Yönlendirilen bir arama yanıtlanmazsa veya sona ererse bir bildirim daha gönderilir; ekranda reddedilen aramalar için gönderilmez."],
 	"默认关闭。两个槽位的来电按当前配置模式转发，包含卡源和来电号码；每通电话只提醒一次。": ["Off by default. Calls on both slots use the selected forwarding mode, including the SIM source and caller number. One alert per call.", "Varsayılan olarak kapalıdır. İki yuvanın aramaları, SIM kaynağı ve arayan numarasıyla seçilen moda göre yönlendirilir. Her arama için bir bildirim gönderilir."],
 	'电源状态通知': ['Power status notifications', 'Güç durumu bildirimleri'],
 	'充电状态变化，或电量跨过 5%、20%、40%、60%、80%、100% 时通知。': ['Notify when charging status changes or battery level crosses 5%, 20%, 40%, 60%, 80%, or 100%.', 'Şarj durumu değiştiğinde veya pil seviyesi %5, %20, %40, %60, %80 ya da %100 eşiğini geçtiğinde bildir.'],

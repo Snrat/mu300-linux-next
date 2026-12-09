@@ -147,6 +147,8 @@ return view.extend({
   <h3>来电提醒</h3>
   <label class="mud-fwd-toggle"><input id="mud-fwd-call_forward_enabled" type="checkbox">转发来电提醒</label>
   <div class="mud-note">默认关闭。两个槽位的来电按当前配置模式转发，包含卡源和来电号码；每通电话只提醒一次。</div>
+  <label class="mud-fwd-toggle"><input id="mud-fwd-call_end_forward_enabled" type="checkbox">未接和通话结束也提醒</label>
+  <div class="mud-note">默认关闭，需同时开启转发来电提醒。已转发的来电没有接通或通话结束时再各提醒一次；在屏幕上拒接的来电不提醒。</div>
   <h3 style="margin-top:22px">电源通知</h3>
   <div class="mud-note">电源通知使用共用配置；请同时开启该配置并设置渠道。</div>
   <label class="mud-fwd-toggle"><input id="mud-fwd-power_forward_enabled" type="checkbox">电源状态通知</label>
@@ -213,7 +215,7 @@ return view.extend({
 	},
 	fill: function(c) {
 		var self = this;
-		[ 'enabled', 'call_forward_enabled', 'power_forward_enabled', 'smtp_forward_device_info',
+		[ 'enabled', 'call_forward_enabled', 'call_end_forward_enabled', 'power_forward_enabled', 'smtp_forward_device_info',
 			'dingtalk_forward_device_info', 'sms_forward_device_info' ].forEach(function(k) { self.q(k).checked = !!c[k]; });
 		[ 'method', 'webhook_url', 'dingtalk_webhook', 'sms_to_phone', 'nickname' ].forEach(function(k) { self.q(k).value = c[k] || ''; });
 		this.q('method').value = c.method || 'webhook';
@@ -237,7 +239,7 @@ return view.extend({
 	},
 	payload: function() {
 		var self = this, p = { profile: this.profile, mode: this.q('mode').value };
-		[ 'enabled', 'call_forward_enabled', 'power_forward_enabled', 'smtp_forward_device_info',
+		[ 'enabled', 'call_forward_enabled', 'call_end_forward_enabled', 'power_forward_enabled', 'smtp_forward_device_info',
 			'dingtalk_forward_device_info', 'sms_forward_device_info',
 			'clear_smtp_password', 'clear_dingtalk_secret' ].forEach(function(k) { p[k] = self.q(k).checked ? 1 : 0; });
 		[ 'method', 'template_language', 'webhook_url', 'dingtalk_webhook', 'dingtalk_secret', 'sms_to_phone',

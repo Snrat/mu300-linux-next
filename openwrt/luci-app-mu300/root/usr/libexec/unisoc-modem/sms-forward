@@ -228,7 +228,7 @@ load_config() {
     number_filter_mode=off number_filter_regex= text_filter_mode=off text_filter_regex= filter_ignore_case=0
     enabled=0 method=webhook webhook_url= dingtalk_webhook= dingtalk_secret=
     sms_to_phone= smtp_host= smtp_port=465 smtp_username= smtp_to= smtp_password=
-    call_forward_enabled=0 power_forward_enabled=0 legacy_blacklist_present=0 nickname= template_language=
+    call_forward_enabled=0 call_end_forward_enabled=0 power_forward_enabled=0 legacy_blacklist_present=0 nickname= template_language=
     smtp_forward_device_info=0 dingtalk_forward_device_info=0 sms_forward_device_info=0
     webhook_method=POST webhook_content_type=application/json webhook_body= webhook_headers= webhook_timeout=12 webhook_expect=
     [ -s "$CONFIG" ] || return 0
@@ -236,6 +236,7 @@ load_config() {
     json_get_vars enabled method webhook_url dingtalk_webhook dingtalk_secret sms_to_phone
     json_get_vars smtp_host smtp_port smtp_username smtp_to smtp_password
     json_get_var call_forward_enabled call_forward_enabled 0
+    json_get_var call_end_forward_enabled call_end_forward_enabled 0
     json_get_vars power_forward_enabled nickname
     json_get_var _legacy_phone blacklist_phone ''
     json_get_var _legacy_keywords blacklist_keywords ''
@@ -285,6 +286,7 @@ save_config() {
     json_add_string smtp_to "$smtp_to"
     json_add_string smtp_password "$smtp_password"
     json_add_boolean call_forward_enabled "$call_forward_enabled"
+    json_add_boolean call_end_forward_enabled "$call_end_forward_enabled"
     json_add_boolean power_forward_enabled "$power_forward_enabled"
     sms_filter_fields
     json_add_string nickname "$nickname"
@@ -356,6 +358,7 @@ add_status() {
     json_add_string method "$method"
     json_add_boolean power_supported "$power_ok"
     json_add_boolean call_forward_enabled "$call_forward_enabled"
+    json_add_boolean call_end_forward_enabled "$call_end_forward_enabled"
     json_add_boolean power_forward_enabled "$power_forward_enabled"
     json_add_string last_result "$last_result"
     json_add_string power_last_result "$power_last_result"
@@ -388,6 +391,7 @@ get_view() {
     json_add_boolean password_configured "$([ -n "$smtp_password" ] && echo 1 || echo 0)"
     json_close_object
     json_add_boolean call_forward_enabled "$call_forward_enabled"
+    json_add_boolean call_end_forward_enabled "$call_end_forward_enabled"
     json_add_boolean power_forward_enabled "$power_forward_enabled"
     sms_filter_fields
     json_add_string nickname "$nickname"
@@ -440,6 +444,7 @@ set_config() {
     json_get_var new_smtp_to smtp_to
     json_get_var new_smtp_password smtp_password
     json_get_var new_call_forward_enabled call_forward_enabled
+    json_get_var new_call_end_forward_enabled call_end_forward_enabled
     json_get_var new_power_forward_enabled power_forward_enabled
     json_get_var new_nickname nickname
     json_get_var new_smtp_forward_device_info smtp_forward_device_info
@@ -485,6 +490,8 @@ set_config() {
     sms_to_phone=${new_sms_to_phone:-}; smtp_host=${new_smtp_host:-}
     smtp_port=${new_smtp_port:-465}; smtp_username=${new_smtp_username:-}; smtp_to=${new_smtp_to:-}
     call_forward_enabled=${new_call_forward_enabled:-${call_forward_enabled:-0}}
+    # older pages and Cockpit omit it: the saved choice stays
+    call_end_forward_enabled=${new_call_end_forward_enabled:-${call_end_forward_enabled:-0}}
     power_forward_enabled=${new_power_forward_enabled:-0}
     nickname=${new_nickname:-}
     smtp_forward_device_info=${new_smtp_forward_device_info:-0}
@@ -497,7 +504,7 @@ set_config() {
     [ -n "${new_smtp_password:-}" ] && smtp_password=$new_smtp_password
     [ "${clear_dingtalk_secret:-0}" = 1 ] && dingtalk_secret=
     [ -n "${new_dingtalk_secret:-}" ] && dingtalk_secret=$new_dingtalk_secret
-    for _bit in "$enabled" "$call_forward_enabled" "$power_forward_enabled" "$smtp_forward_device_info" \
+    for _bit in "$enabled" "$call_forward_enabled" "$call_end_forward_enabled" "$power_forward_enabled" "$smtp_forward_device_info" \
         "$dingtalk_forward_device_info" "$sms_forward_device_info"; do
         bool "$_bit" || { reply_error invalid_config; return; }
     done
@@ -1027,6 +1034,9 @@ process_call_event() {
     flock -x 8 || exit 1
     json_load "$(cat)" || { reply_error invalid_config; return; }
     json_get_var _call_id id; json_get_var _card card; json_get_var _sender number
+    # ring (also an older call-notify that sends none), or the end of a call whose ring was forwarded (#551)
+    json_get_var _call_event event ring
+    case "$_call_event" in ring|missed|ended) ;; *) reply_error invalid_config; return ;; esac
     case "$_call_id" in ''|*[!a-f0-9]*) reply_error invalid_config; return ;; esac
     [ ${#_call_id} = 32 ] || { reply_error invalid_config; return; }
     case "$_card" in 0|1) ;; *) reply_error invalid_config; return ;; esac
@@ -1046,6 +1056,7 @@ process_call_event() {
     [ "$forward_mode" != per_sim ] || _profile=sim$_card
     select_profile "$_profile" && load_config || { reply_error invalid_config; return; }
     [ "$enabled:$call_forward_enabled" = 1:1 ] || { reply_ok; return; }
+    [ "$_call_event" = ring ] || [ "$call_end_forward_enabled" = 1 ] || { reply_ok; return; }
     case "${template_language:-zh}" in
         en) _call_label=$_label_en; _unknown='Unknown caller' ;;
         tr) _call_label=$_label_tr; _unknown='Bilinmeyen numara' ;;
@@ -1055,16 +1066,25 @@ process_call_event() {
     # IDs only; no caller identifiers or content persist in the claim ledger.
     _claims=${MU300_CALL_RUNTIME:-/run/unisoc-call-notify}/claimed
     mkdir -p "${_claims%/*}" || { reply_error storage_failed; return; }
-    [ ! -f "$_claims" ] || ! grep -qxF "$_call_id" "$_claims" || { reply_ok; return; }
+    # a ring keeps its bare ID, as before; the end of the same call is a claim of its own
+    _claim=$_call_id
+    [ "$_call_event" = ring ] || _claim=$_call_id:$_call_event
+    [ ! -f "$_claims" ] || ! grep -qxF "$_claim" "$_claims" || { reply_ok; return; }
     if [ -s "$_claims" ]; then
         tail -n 511 "$_claims" > "$_claims.tmp.$$" && mv -f "$_claims.tmp.$$" "$_claims" ||
             { reply_error storage_failed; return; }
     fi
-    printf '%s\n' "$_call_id" >> "$_claims" || { reply_error storage_failed; return; }
+    printf '%s\n' "$_claim" >> "$_claims" || { reply_error storage_failed; return; }
     _display=${_sender:-$_unknown}
-    case "${template_language:-zh}" in
-        en) _detail="$_call_label: incoming call from $_display" ;;
-        tr) _detail="$_call_label: $_display numarasından gelen arama" ;;
+    case "${template_language:-zh}:$_call_event" in
+        en:ring) _detail="$_call_label: incoming call from $_display" ;;
+        en:missed) _detail="$_call_label: missed call from $_display" ;;
+        en:ended) _detail="$_call_label: the call with $_display has ended" ;;
+        tr:ring) _detail="$_call_label: $_display numarasından gelen arama" ;;
+        tr:missed) _detail="$_call_label: $_display numarasından cevapsız arama" ;;
+        tr:ended) _detail="$_call_label: $_display ile görüşme sona erdi" ;;
+        *:missed) _detail="$_call_label：$_display 的未接来电" ;;
+        *:ended) _detail="$_call_label：与 $_display 的通话已结束" ;;
         *) _detail="$_call_label：$_display 来电了" ;;
     esac
     load_state; read_result

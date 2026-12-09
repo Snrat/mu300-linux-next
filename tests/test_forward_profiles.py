@@ -19,6 +19,13 @@ class ForwardProfiles(ShellTest):
             for path in ('sms-forward', 'forward-template.uc', 'call-notify', 'call-notify-events.uc'):
                 self.assertIn('./usr/libexec/unisoc-modem/' + path + ' ', text)
 
+    def test_page_reads_and_saves_the_call_end_switch(self):
+        page = (TOP / 'openwrt/luci-app-mu300/htdocs/luci-static/resources/view/mu300/forward.js').read_text(encoding='utf-8')
+        self.assertIn('<input id="mud-fwd-call_end_forward_enabled" type="checkbox">', page)
+        fill, payload = page[page.index('fill: function'):page.index('payload: function')], page[page.index('payload: function'):]
+        for part in (fill, payload):
+            self.assertIn("'call_forward_enabled', 'call_end_forward_enabled'", part)
+
     def test_mode_defaults_and_invalid_mode_fail_closed(self):
         source = (LIB / 'sms-forward').read_text()
         code = source[source.index('read_mode() {'):source.index('select_profile() {')]
@@ -42,3 +49,15 @@ class ForwardProfiles(ShellTest):
         ], capture_output=True, text=True, timeout=180)
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertIn('PASS isolated real delivery', run.stdout)
+
+    @unittest.skipUnless(os.environ.get('MU300_TEST_OPENWRT_IMAGE') and shutil.which('docker'),
+                         'Set MU300_TEST_OPENWRT_IMAGE for real OpenWrt integration')
+    def test_real_openwrt_call_alerts_and_call_ends(self):
+        run = subprocess.run([
+            'docker', 'run', '--rm', '--platform', 'linux/arm64', '-v', f'{TOP}:/src:ro',
+            os.environ['MU300_TEST_OPENWRT_IMAGE'], 'sh', '/src/openwrt/tests/call-forward-fixture.sh',
+            '/src/openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/sms-forward',
+        ], capture_output=True, text=True, timeout=180)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertIn('PASS call alerts', run.stdout)
+        self.assertIn('PASS call ends', run.stdout)

@@ -25,6 +25,7 @@ from urllib.parse import unquote
 RUN = Path('/run/unisoc-call-notify')
 FORWARD = '/usr/libexec/unisoc-modem/sms-forward'
 RINGING = {'ringing-in', 'waiting'}
+ANSWERED = {'active', 'held'}
 AT_TIMEOUT = 8
 AT_CLIENT = '/opt/mu300/bin/mu300-at'
 HINT = re.compile(r'^(?:RING$|NO CARRIER$|BUSY$|NO ANSWER$|\+CRING:|\+CLIP:|\+CCWA:|\+CLCCS:|\^ORIG:|\^CONF:|\^CONN:|\^CEND:|\^DSCI:)')
@@ -154,12 +155,19 @@ class ModemOwner:
 
 
 class Calls:
-    """Stable lifetimes, number updates and duplicate suppression per slot."""
-    def __init__(self, send, publish, physical, saved=None, persist=lambda items: None):
+    """Stable lifetimes, number updates and duplicate suppression per slot.
+
+    send marks item['announced'] when the ring notice was really queued. When such an incoming call leaves the
+    snapshot, ended(item, 'missed' | 'ended') follows (#551): missed if it was never active or held, ended if it
+    was; never for a call declined from the screen. The end is seen on the same NR0 hint as the hang-up itself.
+    """
+    def __init__(self, send, publish, physical, saved=None, persist=lambda items: None, ended=lambda item, event: None):
         self.items = saved or {}
         self.send, self.publish, self.physical = send, publish, physical
         self.last = None
         self.persist = persist
+        self.ended = ended
+        self.declined = set()
 
     def update(self, calls, slots=(0, 1)):
         current = {c['key']: c for c in calls}
@@ -178,11 +186,15 @@ class Calls:
                 previous = None
             # A number becoming available or changing URI form is not a new call.
             item = dict(incoming, id=previous['id'] if previous else uuid.uuid4().hex,
-                        notified=bool(previous and previous.get('notified')))
+                        notified=bool(previous and previous.get('notified')),
+                        announced=bool(previous and previous.get('announced')),
+                        answered=bool(previous and previous.get('answered')) or incoming['state'] in ANSWERED)
             item['labels'] = slot_labels(item['card'], self.physical())
             if item['direction'] == 'incoming' and item['state'] in RINGING and not item['notified']:
                 pending.append(item)
             self.items[key] = item
+        kept = {v['id'] for v in self.items.values()}
+        finished = [v for v in old.values() if v['card'] in slots and v['id'] not in kept]
         # Commit lifetime IDs before a worker can deliver; a crash/restart must
         # reuse the same ID so the transport's claim ledger still deduplicates.
         self.persist(self.items)
@@ -190,6 +202,10 @@ class Calls:
             item['notified'] = self.send(item)
         if pending:
             self.persist(self.items)
+        for item in finished:
+            if item.get('direction') == 'incoming' and item.get('announced') and item['id'] not in self.declined:
+                self.ended(dict(item), 'ended' if item.get('answered') else 'missed')
+            self.declined.discard(item['id'])
         presentation = [dict(id=v['id'], card=v['card'], number=v['number'], label=v['labels']['zh'])
                         for v in sorted(self.items.values(), key=lambda v: (v['card'], v['key']))
                         if v['direction'] == 'incoming' and v['state'] in RINGING]
@@ -229,6 +245,7 @@ class Hangups:
             return
         if current['direction'] != 'incoming' or current['state'] not in RINGING or len(rows) != 1:
             raise RuntimeError('call no longer ringing or ambiguous')
+        self.state.declined.add(identifier)
         try:
             self.owner.command(slot, '+CHUP')
         except (OSError, ValueError, csv.Error, RuntimeError, subprocess.SubprocessError):
@@ -239,6 +256,7 @@ class Hangups:
             if not any(v['id'] == identifier for v in self.state.items.values()):
                 self.finish(identifier, True)
                 return
+            self.state.declined.discard(identifier)
             raise
         # OK means accepted, not released. Remain busy while NR0 reports the
         # actual end; the only timeout is an operation confirmation deadline.
@@ -277,7 +295,8 @@ def observe_needed():
     return notification_enabled(0) or notification_enabled(1)
 
 
-def notification_enabled(card, base=None):
+def notification_enabled(card, base=None, ends=False):
+    """Ring notices; with ends, also the missed/ended notices of their own switch."""
     base = Path(base or '/etc/unisoc-modem/forward')
     try:
         mode = (base / 'mode').read_text().strip() if (base / 'mode').exists() else 'shared'
@@ -285,7 +304,8 @@ def notification_enabled(card, base=None):
             return False
         name = 'config.json' if mode == 'shared' else f'config.sim{card}.json'
         cfg = json.loads((base / name).read_text())
-        return cfg.get('enabled') == 1 and cfg.get('call_forward_enabled') == 1
+        return (cfg.get('enabled') == 1 and cfg.get('call_forward_enabled') == 1 and
+                (not ends or cfg.get('call_end_forward_enabled') == 1))
     except (OSError, ValueError):
         pass
     return False
@@ -327,9 +347,18 @@ def main():
             return True  # observed while disabled; never replay an old call after enabling
         try:
             deliveries.put_nowait(dict(item))
+            item['announced'] = True
             return True
         except queue.Full:
             return False
+
+    def ended(item, event):
+        # one try, like the ring itself; the forwarder checks its switch again and claims the event once
+        if notification_enabled(item['card'], ends=True):
+            try:
+                deliveries.put_nowait(dict(item, event=event))
+            except queue.Full:
+                print('call-notify: call end notice dropped', file=sys.stderr)
 
     def deliver():
         while True:
@@ -366,7 +395,7 @@ def main():
         temporary = RUN / 'state.new'
         temporary.write_text(json.dumps(items))
         temporary.replace(RUN / 'state.json')
-    state = Calls(send, publish, physical if is_mu else lambda: {}, saved, persist)
+    state = Calls(send, publish, physical if is_mu else lambda: {}, saved, persist, ended)
     def hangup_result(identifier, ok):
         if screen:
             try:
