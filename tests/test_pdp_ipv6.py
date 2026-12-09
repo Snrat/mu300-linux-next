@@ -8,6 +8,11 @@ LIB = TOP/'rootfs/overlay/opt/mu300/lib/pdp-address.sh'
 V6 = '0.0.0.0.0.0.0.0.128.0.0.0.0.0.0.0'
 MASK = '.'.join(['0']*16)
 DNS = '32.1.72.96.72.96.0.0.0.0.0.0.0.0.136.136'
+# dikeckaan/mu300-linux#495 (adopted with #571): an IPv6-only bearer of a 464XLAT carrier, as the reporter's modem
+# answered - quoted fields, only the interface identifier filled in, a /64 mask, the DNS servers in the dotted form
+MASK64 = '.'.join(['255']*8+['0']*8)
+RDP_464XLAT = (f'+CGCONTRDP: 1,5,"apn.mnc001.mcc001.gprs","{V6}.{MASK64}",,'
+               '"32.1.13.184.0.0.0.0.0.0.0.0.0.0.0.83","32.1.13.184.0.0.0.0.0.0.0.0.0.0.0.84",,,,,0')
 
 
 class PdpAddresses(ShellTest):
@@ -39,9 +44,22 @@ printf '%s|%s|%s|%s|%s\n' "$PDP_IP4" "$PDP_PREFIX4" "$PDP_IP6" "$PDP_DNS1" "$PDP
             for r in self.parse(f'+CGCONTRDP: 1,5,internet,{address},,9.9.9.9,0.0.0.0'):
                 self.assertEqual(r.returncode,0,r.stderr);self.assertEqual(r.stdout.strip(),expected)
 
+    def test_the_464xlat_reporters_ipv6_only_answer(self):
+        for r in self.parse(RDP_464XLAT+'\r\nOK'):
+            self.assertEqual(r.returncode,0,r.stderr)
+            self.assertEqual(r.stdout.strip(),'||0:0:0:0:8000:0:0:0|2001:db8:0:0:0:0:0:53|2001:db8:0:0:0:0:0:54')
+
+    def test_colon_notation_with_a_mask_is_the_address_before_it(self):
+        # +CGPIAF colon notation, the mask after a space or as a prefix length
+        for address in ('2001:db8:1:2:8000:: ffff:ffff:ffff:ffff::','"2001:DB8:1:2:8000::/64"'):
+            for r in self.parse(f'+CGCONTRDP: 1,5,internet,{address},,2001:db8::53,'):
+                self.assertEqual(r.returncode,0,r.stderr)
+                self.assertEqual(r.stdout.strip(),'||2001:db8:1:2:8000::|2001:db8::53|')
+
     def test_unknown_and_malformed_replies_do_not_publish(self):
         for value in ('','0.0.0.0.0.0.0.0','.'.join(['0']*32),'1.2.3.999.255.0.0.0',
-                      '10.1.2.3.255.0.255.0','1:::2','1:2:3:4:5:6:7:8:9','::',
+                      '10.1.2.3.255.0.255.0','1:::2','1:2:3:4:5:6:7:8:9','::','::/64',
+                      ':: ffff:ffff:ffff:ffff::','.'.join(['0']*16)+'.'+MASK64,
                       '10.1.2.3.255.0.0.0,,bad-dns'):
             for r in self.parse(f'+CGCONTRDP: 1,5,internet,{value},,,'):
                 self.assertNotEqual(r.returncode,0,(value,r.stdout))
@@ -59,7 +77,7 @@ printf '%s|%s\n' "$PDP_IP4" "$PDP_IP6"
         self.assertEqual(r.returncode,0,r.stderr)
         self.assertEqual(r.stdout.strip(),'|0:0:0:0:8000:0:0:0')
 
-    def test_real_dial_path_reports_granted_family_and_keeps_at_order(self):
+    def dial_code(self, netifd='1'):
         source=(BIN/'mobile-data').read_text()
         functions=source[source.index('fetch_addr() {'):source.index('\nis_registered() {')]
         functions+=source[source.index('v6_iid() {'):source.index('\nLAN6=')]
@@ -72,31 +90,60 @@ printf '%s|%s\n' "$PDP_IP4" "$PDP_IP6"
         # Prevent the host's module directory from being used as a fixture.
         functions=functions.replace('_m=/lib/modules/$(uname -r)','_m="$STUBLOG/no-modules"')
         self.stub('uci','exit 1');self.stub('led-status',':')
-        for kind,address,expected in [('IP','10.1.2.3.255.0.0.0','IP'),
-                                      ('IPV4V6',V6+'.'+MASK,'IPV6'),('IPV6',V6+'.'+MASK,'IPV6')]:
-            code='. '+shlex.quote(str(LIB))+'\n'+functions+'''
+        return '. '+shlex.quote(str(LIB))+'\n'+functions+'''
 set -euo pipefail
-CID=1; IFACE=sipa_eth8; DEVICE=f50; MU300_SIM_SLOT=1; MU300_NETIFD=1
+CID=1; IFACE=sipa_eth8; DEVICE=f50; MU300_SIM_SLOT=1; MU300_NETIFD='''+netifd+'''
 modem_stack() { :; }; tty_setup() { :; }; radio_on() { :; }; mark() { :; }
-radio_say() { :; }
+radio_say() { echo "$*" >> "$STUBLOG/radio"; }
 wait_registered() { :; }; resolve_apn_selection() { APN_RESOLVED=0; }
 at() {
     echo "$1" >> "$STUBLOG/at-order"
     case "$1" in
         *CGCONTRDP*) printf '%s\n' "$RDP" ;;
         *CGDATA*) echo CONNECT ;;
-        *CGPADDR*) echo '+CGPADDR: 1,0.0.0.0.0.0.0.0.128.0.0.0.0.0.0.0' ;;
+        *CGPADDR*) printf '%s\n' "${CGPADDR:-+CGPADDR: 1,0.0.0.0.0.0.0.0.128.0.0.0.0.0.0.0}" ;;
         *CEREG*) echo '+CEREG: 2,1,"01","01",7' ;;
         *) echo OK ;;
     esac
 }
 up_locked internet
 '''
+
+    def test_the_464xlat_reporters_bearer_comes_up_ipv6_only(self):
+        """dikeckaan/mu300-linux#495/#571: netifd gets no IPv4, PDP_TYPE=IPV6 and the IPv6 DNS servers, also when
+        +CGPADDR names no address; radio.log says why. The systemd path sets no IPv4 and says "IPv6 only"."""
+        code=self.dial_code()
+        for cgpaddr in ('+CGPADDR: 1,"0.0.0.0.0.0.0.0.128.0.0.0.0.0.0.0"','+CGPADDR: 1'):
+            with self.subTest(cgpaddr=cgpaddr):
+                (self.tmp/'radio').unlink(missing_ok=True)
+                r=self.sh(['bash'],code,MU300_PDP_TYPE='IPV4V6',RDP=RDP_464XLAT,CGPADDR=cgpaddr)
+                self.assertEqual(r.returncode,0,r.stderr)
+                self.assertIn('\nIP=\nPREFIX=\nDNS1=2001:db8:0:0:0:0:0:53\nDNS2=2001:db8:0:0:0:0:0:54\n',r.stdout)
+                self.assertIn('PDP_TYPE=IPV6\n',r.stdout)
+                self.assertIn('IID6=8000:0:0:0\n' if '128' in cgpaddr else 'IID6=\n',r.stdout)
+                self.assertIn('网络只给了 IPv6',(self.tmp/'radio').read_text(encoding='utf-8'))
+        self.stub('ip','echo "ip $*" >> "$STUBLOG/ipcalls"')
+        for name in ('ethtool','sysctl','resolvectl'):
+            self.stub(name,':')
+        self.stub('nft','cat >/dev/null')
+        r=self.sh(['bash'],self.dial_code(netifd='0'),MU300_PDP_TYPE='IPV4V6',RDP=RDP_464XLAT)
+        self.assertEqual(r.returncode,0,r.stderr)
+        self.assertIn('mobile data up on sipa_eth8 (IPv6 only)',r.stdout)
+        calls=(self.tmp/'ipcalls').read_text().splitlines()
+        self.assertFalse([c for c in calls if c.startswith(('ip addr add','ip route replace default'))],calls)
+
+    def test_real_dial_path_reports_granted_family_and_keeps_at_order(self):
+        for kind,address,expected in [('IP','10.1.2.3.255.0.0.0','IP'),
+                                      ('IPV4V6',V6+'.'+MASK,'IPV6'),('IPV6',V6+'.'+MASK,'IPV6')]:
+            code=self.dial_code()
             dns=DNS if expected=='IPV6' else '1.1.1.1'
             (self.tmp/'at-order').unlink(missing_ok=True)
+            (self.tmp/'radio').unlink(missing_ok=True)
             r=self.sh(['bash'],code,MU300_PDP_TYPE=kind,RDP=f'+CGCONTRDP: 1,5,internet,{address},,{dns},')
             self.assertEqual(r.returncode,0,r.stderr)
             self.assertIn('PDP_TYPE='+expected,r.stdout)
+            radio=(self.tmp/'radio').read_text(encoding='utf-8') if (self.tmp/'radio').exists() else ''
+            self.assertEqual('网络只给了 IPv6' in radio,expected=='IPV6',radio)
             self.assertIn('IFACE=sipa_eth8',r.stdout)
             self.assertIn('IP=\n' if expected=='IPV6' else 'IP=10.1.2.3\n',r.stdout)
             order=(self.tmp/'at-order').read_text()

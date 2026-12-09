@@ -156,7 +156,8 @@ proto_mu300cell_setup() {
 		"${prefix:-32}" "$dns1" "$dns2" "${peerdns:-1}" "" "$slot" "" "$dns6_extra" "$MU300_SIM_URC"
 	[ "${pdptype:-IP}" = IP ] && [ -w "/proc/sys/net/ipv6/conf/$ifname/disable_ipv6" ] &&
 		echo 1 > "/proc/sys/net/ipv6/conf/$ifname/disable_ipv6"
-	logger -t mu300cell "connected: $ip/${prefix:-32} on $ifname"
+	if [ -n "$ip" ]; then logger -t mu300cell "connected: $ip/${prefix:-32} on $ifname"
+	else logger -t mu300cell "connected: IPv6 only on $ifname"; fi
 }
 
 proto_mu300cell_renew() {

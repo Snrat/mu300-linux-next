@@ -744,7 +744,11 @@ up_locked() {
     dns1=$PDP_DNS1; dns2=$PDP_DNS2; dns6_extra=$PDP_DNS6_EXTRA
     # The network can grant only IPv6 even for an IPV4V6 request. Keep the
     # configured preference, but report the granted family to netifd.
-    [ -n "$ip4" ] || MU300_PDP_TYPE=IPV6
+    # (IPv6-only carriers give IPv4 through 464XLAT only, dikeckaan/mu300-linux#495; there is no CLAT here yet)
+    if [ -z "$ip4" ]; then
+        MU300_PDP_TYPE=IPV6
+        radio_say "网络只给了 IPv6（没有 IPv4）：按纯 IPv6 承载连接"
+    fi
     # AT+CGDATA takes its time on this modem: measured, it answers "^ORIG: <cid>,<n>" and then CONNECT about
     # ten to twenty seconds later. With the old eight-second budget the reply arrived after we had given up, so
     # the next command read it instead of its own and the whole channel looked dead for a while.
@@ -815,7 +819,8 @@ table ip mu300_nat {
 NFT
     # 运营商名字是一条 AT 往返（实测约 2 s），不影响能不能上网：成功回话在关键路径上打印，
     # 运营商那半句挪到后台的 radio.log（V50 开机提速研究的「收尾 AT 后台化」）。
-    echo "mobile data up on $IFACE ($ip4/$prefix)"
+    if [ -n "$ip4" ]; then echo "mobile data up on $IFACE ($ip4/$prefix)"
+    else echo "mobile data up on $IFACE (IPv6 only)"; fi
     ( radio_say "运营商 $(at 'AT+COPS?' 4 2>&1 | tr -s '\n' ' ' || true)" ) >/dev/null 2>&1 &
 }
 

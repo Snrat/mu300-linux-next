@@ -44,7 +44,12 @@ pdp_address_parse() {
         else if(index(d,":")) { if(d3=="") d3=d; else if(d4=="") d4=d }
     }
     /^\+CGCONTRDP:/ {
-        for(i=1;i<=NF;i++) gsub(/["\r[:space:]]/,"",$i)
+        for(i=1;i<=NF;i++) {
+            gsub(/["\r]/,"",$i); sub(/^[[:space:]]+/,"",$i)
+            # +CGPIAF colon notation may append the mask ("addr mask" or "addr/len"): the address is before it
+            if(i>=4 && index($i,":")) sub(/[[:space:]\/].*/,"",$i)
+            gsub(/[[:space:]]/,"",$i)
+        }
         split($1,id,":"); if(id[2]!=cid) next
         n=octets($4,a)
         if(n==4 || n==8) {
