@@ -890,3 +890,17 @@ U30 Air 实机（经 USB，电脑的上网改走有线网络后）：
 | 实机 | batch1234 那一轮（上一节）就是本版代码，只差版本号；本版没有另做整包实机升级 |
 | 签名与发布 | 维护者同意后签名四个包和索引（发布日期 2026-12-10），五个签名都正确；附注标签 `fusion-1.3.0` 指向 5b393608；发布设为最新，11 个文件，GitHub 记录的每个文件的 SHA-256 都与本地一致；从 latest 地址下载的索引与签名的那份一致（`a5b40cc0…`），签名验证正确；`main` 快进到本记录所在提交 |
 | 上游 | 流量账本 `prune()` 的修复：kanoqwq/mu300-linux#15、kanoqwq/u30pro_openwrt#10；在 kanoqwq/u30pro_openwrt#7 留了审阅意见（PIN/PUK 经通用 AT 接口会进 AT 历史） |
+
+## fusion-1.3.1（2026-12-10）
+
+| 项 | 结果 |
+|---|---|
+| 内容 | dikeckaan/mu300-linux#573 的修复：IPv4 地址被替换时交回 netifd 重建，USR1 的 trap 提前装、退出清理时忽略（6d7b5c5b、a5936f07）；`mobile-data watch` 的输出进日志（6a8a2b8a）。U30 Air 上的模拟和报告者的真实换地址见 FINDINGS 2026-12-10 一节；发布说明 c609003a |
+| 构建 | 第一次停在 Pro 的发布检查：`test_cellular_mobility` 在 U30 Pro 根的快照里读不到 MU300 的 `mu300-post`。30871ae2 让这一项只在有这个文件时运行，Pro 快照里跳过；没有留下组包目录，重新构建一次完成。附注标签 `fusion-1.3.1` 指向 30871ae2（版本提交 cc531bc3 之后两个提交） |
+| 镜像对比 | 与 1.3.0 相比，三个机型的软件包名称和版本都相同 |
+| 离线总回归（30871ae2，对比 r130-5b393608） | 主树 1792 个（跳过 45）。新失败 1 项：`test_wifi_channels.test_hostapd_config`，下载出错（`wget` 退出码 4），单独重跑 21 项全部通过，是网络偶发。1.3.0 那次 `test_charge_control` 的 3 个空输出已由 6a6b30ed 修好，这次没有出现。Pro 237 个通过（跳过 9）；Pro 发布检查 35 个脚本全部通过 |
+| 签名 | 维护者同意后先签四个包（为了上机），两次 `ssh-keygen -Y verify` 都正确；发布说明定稿后，经同意签了索引（发布日期 2026-12-10），五个签名都正确 |
+| U30 Air 上机（经 USB，SSH 测试账号） | 起点 batch1234，数据卡 SIM2。`fusion-update apply … --reboot` 用时 78 秒，内核日志没有 Oops/BUG/WARNING；改动的 4 个文件与仓库逐字节相同；watch 的 stdout/stderr 是 procd 的管道；27 节返回码与 batch1234 那一轮相同（IPv6 ping Cloudflare 这一轮没有回应，随后重测 `::1111` 3/3、其他地址有偶发丢包，是网络侧）；用户状态除版本和更新记录外不变。记录在 `work/r131/hw/`（仓库忽略） |
+| 实机模拟（1.3.1） | `AT+CGACT=0,1;+CGACT=1,1`：不发 renew 时，日志写出 `mobile-data[…]: mobile data lost (modem reset or detached), reconnecting`，第 54 秒恢复；第 8 秒发 renew 时，监视器确认失活后交回 netifd，第 19 秒恢复，没有多一轮 teardown。换地址的分支在 Fusion 设备上没有触发过 |
+| 发布 | 设为最新版，11 个文件，GitHub 记录的每个文件的 SHA-256 都与本地一致；从 latest 地址下载的索引与签名的那份一致（`101d1852…`），签名验证正确；`main` 快进到本记录所在提交 |
+| 上游 | #573 的报告者在他的 F50 上用同样的改法遇到真实换地址，2 秒恢复；kanoqwq/mu300-linux#16 已提交 |
