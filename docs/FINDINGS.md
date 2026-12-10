@@ -1624,7 +1624,7 @@ up，down 会把接口的 autostart 置为否，up 才恢复。
 - 发现 watch 的 stdout 和 stderr 都是 /dev/null：`mu300-post` 的 cellwatch 实例没有
   `procd_set_param stderr 1`，它判断断线、重连的原因都不进日志。
 
-同日晚，报告者在他的 F50（dikeckaan 的 5.4 发行版）上装了同样的改法（换地址时返回 2，USR1 的 trap
+同日晚，报告者在自己的 F50（dikeckaan 的 5.4 发行版）上装了同样的改法（换地址时返回 2，USR1 的 trap
 提前装），正好遇到一次真实的运营商换地址，`100.69.113.251` 换成 `10.70.238.111`
 （dikeckaan/mu300-linux#573 的评论 7589483638）：
 
