@@ -256,6 +256,11 @@ class ChargeControl(unittest.TestCase):
         self.assertEqual((self.charger/'charge_behaviour').read_text(),'auto')
 
     def test_real_watch_receives_events_and_checks_soc_without_events(self):
+        # charge-watch.uc checks the SOC every 30 s, the first time 30 s after it has set up its event listener.
+        # The deadlines below follow from that interval, not from how fast emulated ARM processes start: under
+        # load a `docker exec` alone can take seconds, and the former 3 s limits failed then.
+        period=30
+        self.assertIn('check.set(30000)',(self.scripts/'charge-watch.uc').read_text())
         docker=['docker','exec',self.container]
         # The base image has not run procd, which normally creates /run.
         subprocess.run(docker+['/bin/sh','-c','mkdir -p /run /var/run/ubus; /sbin/ubusd >/tmp/charge-ubus.log 2>&1 &'],check=True)
@@ -265,37 +270,55 @@ class ChargeControl(unittest.TestCase):
         else:self.fail('Fixture ubus did not start')
         self.write(self.battery/'capacity',90)
         self.configure()
-        command=('echo $$ > /fixture/watch.pid; exec env MU300_CHARGE_CONFIG=/fixture/config '
+        # A shell whose exec comes after the cleanup below finds /io/watch.stop and leaves no watcher behind.
+        command=('echo $$ > /fixture/watch.pid; [ ! -e /io/watch.stop ] || exit 0; '
+                 'exec env MU300_CHARGE_CONFIG=/fixture/config '
                  'MU300_CHARGE_SYS=/fixture/power MU300_CHARGE_STATE=/fixture/state.json '
                  'MU300_CHARGE_TYPEC=/fixture/typec MU300_CHARGE_DEVICE=u30air '
                  '/usr/bin/ucode /usr/libexec/unisoc-modem/charge-watch.uc')
         watch_log=self.fixture/'watch.log'
         errors=watch_log.open('wb');self.addCleanup(errors.close)
+        launched=time.monotonic()
         watcher=subprocess.Popen(docker+['/bin/sh','-c',command],stdout=subprocess.PIPE,stderr=errors)
-        def wait_for(predicate,seconds):
-            deadline=time.monotonic()+seconds
-            while time.monotonic()<deadline:
-                if watcher.poll() is not None:
-                    self.fail(watch_log.read_text())
-                if predicate():return
-                time.sleep(.1)
-            self.fail('Charge policy did not react in time: '+watch_log.read_text())
+        def wait_for(predicate,deadline,what):
+            # Returns when the predicate was last seen false (None if never) and when it was seen true.
+            before=None
+            while True:
+                if watcher.poll() is not None:self.fail('The watcher exited: '+watch_log.read_text())
+                start=time.monotonic()
+                if predicate():return before,time.monotonic()
+                if start>=deadline:self.fail(what+' did not happen in time: '+watch_log.read_text())
+                before=start;time.sleep(.1)
+        charge_type=lambda:(self.charger/'charge_type').read_text()
         try:
-            wait_for(lambda:(self.fixture/'watch.pid').exists(),3)
+            wait_for(lambda:(self.fixture/'watch.pid').exists(),launched+period,'The watcher start')
+            # Real FGU percentages do not generate regular change events. No event is sent before this check, and
+            # charge-watch.uc's first SOC check cannot come before `launched + period`.
             self.write(self.battery/'capacity',70)
-            # Under ARM emulation startup can exceed a fixed 300 ms sleep.
-            # Retry fixture-only events until the listener is actually ready.
-            def event_received():
-                subprocess.run(docker+['ubus','send','mu300.charge','{}'],check=True)
-                return (self.charger/'charge_type').read_text()=='Fast'
-            wait_for(event_received,3)
-            # Real FGU percentages do not generate regular change events.
-            self.write(self.battery/'capacity',90)
-            wait_for(lambda:(self.charger/'charge_type').read_text()=='N/A',33)
+            before,seen=wait_for(lambda:charge_type()=='Fast',launched+3*period,'The first SOC check')
+            self.assertGreaterEqual(seen,launched+period,'The charger changed before the first SOC check could run')
+            # The listener has existed since before that check, so one event is enough. The next SOC check comes
+            # at least one period after the write just seen: a change before then is the reply to the event.
+            next_check=max(before or launched,launched+period)+period
+            written=time.monotonic();self.write(self.battery/'capacity',90)
+            subprocess.run(docker+['ubus','send','mu300.charge','{}'],check=True)
+            before,seen=wait_for(lambda:charge_type()=='N/A',next_check,'The reaction to the event')
+            self.assertLess(seen,next_check,'The charger changed only by the time of the next SOC check')
+            # After an event the SOC checks go on: with no further event, the next one comes a period after it.
+            replied=max(before or written,written)
+            self.write(self.battery/'capacity',70)
+            _,seen=wait_for(lambda:charge_type()=='Fast',seen+3*period,'The SOC check after the event')
+            self.assertGreaterEqual(seen,replied+period,'The charger changed before the next SOC check could run')
         finally:
+            (self.io/'watch.stop').touch()
             if (self.fixture/'watch.pid').exists():
                 subprocess.run(docker+['/bin/busybox','kill','-TERM',(self.fixture/'watch.pid').read_text().strip()],check=False)
-            watcher.communicate(timeout=5)
+            try:watcher.communicate(timeout=period)
+            except subprocess.TimeoutExpired:
+                # Do not hide the failure that brought us here behind this one; the assertion below reports it.
+                # Nor leave a watcher applying the policy in the next tests' fixture.
+                subprocess.run(docker+['/bin/sh','-c','kill $(pgrep -f "[c]harge-watch.uc") 2>/dev/null'],check=False)
+                watcher.kill();watcher.communicate()
         self.assertEqual(watcher.returncode,0)
 
 
