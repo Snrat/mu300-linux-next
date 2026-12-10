@@ -1,6 +1,7 @@
 """Mobility address renewal and watchdog decisions, with isolated AT/IP/netifd."""
 from helpers import ShellTest, TOP, BIN
 import shlex
+import unittest
 PDP_LIB = TOP / "rootfs/overlay/opt/mu300/lib/pdp-address.sh"
 PDP_SOURCE = ". " + shlex.quote(str(PDP_LIB)) + "\n"
 
@@ -530,6 +531,8 @@ watch
         self.assertEqual(r.returncode, 99, r.stderr)
         return (self.tmp / 'calls').read_text()
 
+    @unittest.skipUnless((TOP / 'openwrt/overlay/etc/init.d/mu300-post').exists(),
+                         'the MU300 init script (the U30 Pro snapshot has its own mu300-post and no watch)')
     def test_openwrt_logs_what_the_watch_says(self):
         # it reconnected twice in the 2026-12-10 U30 Air simulation, and nothing said why: procd had no output
         post = (TOP / 'openwrt/overlay/etc/init.d/mu300-post').read_text()
