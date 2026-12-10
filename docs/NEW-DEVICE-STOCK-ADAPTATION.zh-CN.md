@@ -35,7 +35,7 @@ U30 Air 网页充电控制另见 [接口、机型隔离与测试记录](U30AIR-W
 | 电池板隔离 | 按设备 DT 的充电节点及实际驱动选择 | 0019 + `ump9620_has_battery_policy()`；BQ/FGU/PD 首次硬件访问前校验 | UMP9620 vendor 路径要求启用的 charger_policy_service，主、备用地址都覆盖 |
 | 空闲省电 | 三机 CPU idle；watchdog/DPU/GPU/camera 补丁按 compatible 及设备配置应用 | `upstream/mu300-mainline.config` 启用 NO_HZ_IDLE/HIGH_RES_TIMERS | 对照原厂配置；HZ=250 不变，不降低看板/业务轮询频率；无屏板不带显示/相机修改 |
 | 未满足的自动拨号恢复 | `e5-network-recovery` 订阅 MM D-Bus 与 netifd；检查 PS 附着/注册/RAT | `mu300-network-recovery` 订阅既有 owner 的 EPS 注册变化与 netifd | 手动断网不得复活；仅当前上网槽；不新增串口 owner、不重置射频 |
-| 已连接期间的移动性 | Unisoc MM mobility 补丁 + renew helper | 原有 `mu300cell-v6.sh` 的 CGEV/SPPCODATA 与 netlink 更新 | 保留 IP/DNS 原地更新；读不到状态不等于明确脱网，不能直接判定需要重拨 |
+| 已连接期间的移动性 | Unisoc MM mobility 补丁 + renew helper | 原有 `mu300cell-v6.sh` 的 CGEV/SPPCODATA 与 netlink 更新 | DNS、掩码和内核丢失的同一地址原地更新；IPv4 地址被另一个替换时交回 netifd 重建（依据 dikeckaan/mu300-linux#573 报告者的实测；原厂 Android 13 数据栈和 RIL 的做法未核对）；读不到状态不等于明确脱网，不能直接判定需要重拨 |
 | 通话挂不断 | `modemmanager-17-unisoc-stock-hangup.patch`：Unisoc 按原厂 CHLD=7index；错误保持可重试 | 无电话 UI，不搬入电话服务 | 先确认 RIL 的具体命令；不把单通话挂断失败变成挂断全部通话 |
 | SIPC 调试类 | 检查对应分支初始化入口 | `sipc.c` 全局 class 只创建一次，驱动注册失败清理 | 不能每个 remote probe 重建同名 class |
 | 热点客户端 | `devices/common/wifi-stations.py` + hostapd JSON 回退 | `cfg80211.c`、AP stats scope 补丁 + 同类回退 | AP 按 peer MAC，拒绝未知 MAC；空 dump 成功也回退；未知速率保持空，不编造 433.3 Mbps |

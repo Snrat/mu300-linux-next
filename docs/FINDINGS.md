@@ -1557,3 +1557,51 @@ out/build-logs/20261109-045642-wifi-chanlist-regression-90884/command.log。
 不修改 UCI；旧宽度作为隐藏禁用占位保留并在保存时提示改选，避免自动
 清空或降档。4 项真实 LuCI 控件、幂等与失败不写入离线回归通过，日志
 out/build-logs/20261109-051406-wifi-width-choices-4119/command.log。
+
+## 2026-12-10：运营商换了 IPv4 地址后交回 netifd 重建连接（dikeckaan/mu300-linux#573）
+
+报告者 atopos31 用 F50（dikeckaan 的 5.4 内核发行版）和两张漫游 eSIM，运营商定期（报告者
+称每小时）重建 PDN 并换新 IPv4。`mu300cell-v6.sh` 原地换地址后，sipa_eth0 发出数百到上千个
+包、收到 0 或 1 个（两次日志为 1170/0 和 353/1）；对方的下行看门狗按 92 到 93 秒没有下行
+判定停滞，在换地址后约 114 秒和 78 秒执行 `ifup wan` 才恢复。报告者在本地改为换地址时执行一次
+ifup，9 小时内 5 次换地址都在约 3 秒内恢复。Fusion 和 kano 线用同样的原地更新。如果
+Fusion 上也会这样停滞（没有实测），由于 Fusion 没有下行看门狗，会一直持续到别的事件
+触发重连。
+
+依据是报告者的实测：`refresh_bearer` 发现 CGCONTRDP 的 IPv4 与监视器持有的不同（两者
+都非空）时，不做任何修改，记一条日志并返回 2，监视器以状态 2 退出。netifd（25.12.6 的
+cbb83a18）把协议进程退出当作链路丢失：先 teardown（`mobile-data down` 清地址、关闭
+sipa_eth0、CGACT=0），接口仍是 autostart，于是重新 setup（CGACT=1、CGDATA、打开 sipa_eth0、
+地址和路由）。原地更新这几样都不碰，哪一样让下行恢复还不知道。这与
+上下文明确失活时已有的恢复路径相同。IPv4 从无到有或消失、只变 DNS、内核丢了同一地址
+时仍原地更新；同一地址只换掩码也原地更新（没有新地址，也没见过停滞）。mobile-data 的
+watch 发现地址不一致时仍只请求 renew，由监视器判断。同一地址的重建和只有 IPv6 的承载
+识别不出来，照旧原地处理，要等下次真实事件记下 CGEV 序列、CGACT 读数和收发计数再看。
+
+AOSP 只能作为框架设计的参照，不能当作原厂行为：旧数据栈 DcController（Android 11，
+`onDataStateChanged`）在同一地址族的地址一删一加时清理并重新建立数据连接，地址比较
+包括前缀长度；F50 和 U30 Air 的原厂系统是 Android 13，其默认的新数据栈（`DataNetwork.
+updateDataNetwork`，`config_force_disable_telephony_new_data_stack` 默认 false）在链路
+属性不兼容时只重建 NetworkAgent，不断开数据连接。原厂用的是哪套数据栈、RIL 在网络发起
+的变化时做什么，都没有核对。
+
+交回 netifd 时有一个竞争，一并修了：netifd 会把 teardown 或 setup 期间收到的 renew
+记下，在 setup 脚本退出时立即向刚启动的监视器发 SIGUSR1；mobile-data 的 watch 在运营商
+换地址时正好可能发出 renew。原来 USR1 的 trap 在启动的最后才装，此前收到 USR1 会直接
+结束进程，netifd 又当作一次链路丢失。现在 trap 在脚本开头装好，开头那次读取覆盖这次
+renew；退出时的清理忽略 USR1，清理不会被打断，退出状态也不变。
+
+同网段换地址的问题随之不再出现：原地先加新地址再删旧地址时，新地址是同网段旧
+primary 的 secondary，promote_secondaries 为 0（内核默认值）时会随旧地址一起被删；
+现在换地址时 teardown 先清掉全部地址。这一点是按内核行为推断的，没有实测。
+
+没有采用报告者在监视器里异步执行 `/sbin/ifup` 的写法。那样会先原地换地址、向 netifd
+报告新地址，然后再整个重建；25.12.6 的 `/sbin/ifup` 还会先 `ubus call network reload`
+（顺带应用所有已提交未生效的网络配置），再从 netifd 即将结束的子进程里依次调用 down 和
+up，down 会把接口的 autostart 置为否，up 才恢复。
+
+验证只是离线的：`tests/test_cellular_mobility.py` 新增换地址交回 netifd（三组地址，内核
+有无旧地址，bash 和 BusyBox ash）、增加 IPv4 或只改掩码或 DNS 仍原地更新、监视器在 CGEV
+和 renew 两条路径上以状态 2 退出、启动期间和退出清理时收到 USR1 都不受影响；原来的夹具改成同一地址换掩码
+和 DNS，继续覆盖原地更新。换地址的新测试在修复前的脚本上失败 12 项。根因（基带侧 CGDATA 绑定，还是主机侧 sipa 网卡的开关状态）没有在设备上
+确认，Fusion 的 6.18 内核上是否同样停滞也没有实测：运营商换地址无法按需触发。
