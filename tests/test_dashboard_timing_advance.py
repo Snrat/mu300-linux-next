@@ -37,6 +37,14 @@ class Collector(ShellTest):
                 r = self.sh(shell, fn + 'printf "%s" "$R" | cced_ta', R=reply)
                 self.assertEqual(r.returncode, 0, r.stderr)
                 self.assertEqual(r.stdout.strip(), want, reply)
+        # mu300-modemd's own collection parses with cellparse.uc: the same answers, the same TA
+        from helpers import ucode, ucode_paths
+        if ucode():
+            for reply, want in cases:
+                code = "import * as cp from 'mu300.cellparse'; print(sprintf('%J', cp.cced_ta(" + json.dumps(reply) + ")));"
+                p = subprocess.run(ucode() + ucode_paths()[2:] + ['-e', code], capture_output=True, text=True, timeout=10)
+                self.assertEqual(p.returncode, 0, p.stderr)
+                self.assertEqual(json.loads(p.stdout), int(want) if want else None, reply)
 
     def test_asked_on_full_rounds_with_an_lte_serving_cell_only(self):
         s = CELL.read_text(encoding='utf-8')

@@ -391,6 +391,20 @@ function qos_fragment(line) {
 		ul: (v8 != '' && anum(v8) > 0) ? fmt1(anum(v8) / 1000.0) : null };
 }
 
+// cced_ta REPLY: the LTE Timing Advance of an AT+CCED=0,1 answer, or null (dikeckaan/mu300-linux#547, from
+// DeeJayMX/mu300-linux@330b4f9d by Eliott PXL); the collector program's cced_ta, field for field. One line of eight
+// fields, the TA the eighth, 0..1282; another shape, a TA out of range (65535: none) or the placeholder answer without
+// an LTE cell (EARFCN 0, RSRP index 99) is no reading.
+function cced_ta(reply) {
+	let line = first_with(reply, '+CCED:');
+	if (line == '')
+		return null;
+	let f = split(replace(replace(line, /^\+CCED: */, ''), /[ \r]/g, ''), ',');
+	if (length(f) != 8 || !whole(f[7], /^[0-9]+$/) || +f[7] > 1282 || !(anum(f[5]) > 0) || f[6] == '99')
+		return null;
+	return int(f[7]);
+}
+
 // Engineering reads, neighbours and bearer QoS have no useful answer while the
 // modem is searching/no-service. Skipping them avoids a chain of AT timeouts.
 function reg_stat(l) { return replace(split(replace(l, /"/g, ''), ',')[1] ?? '', / /g, ''); }
@@ -398,5 +412,5 @@ function reg_stat(l) { return replace(split(replace(l, /"/g, ''), ',')[1] ?? '',
 
 export { safe_iface, safe_state_dir, data_cid, lines, first_with, after_prefix, eng_line, n_or_null, anum, fmt1,
 	ident_token, iccid_value, cnum_number, ims_number, norm, f, nnum, c1, fs_, d, band_of, eq0, sp_lte, sp_nr, sp_ltenb,
-	nr_neighbours, reg_fragment, hexv, ucs2, cops_parse, name_json, cops_fragment, cesq_fragment, qos_fragment, reg_stat,
+	nr_neighbours, reg_fragment, hexv, ucs2, cops_parse, name_json, cops_fragment, cesq_fragment, qos_fragment, reg_stat, cced_ta,
 	LTE_BANDS, NR_BANDS, FINAL };

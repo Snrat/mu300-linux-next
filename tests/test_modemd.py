@@ -67,6 +67,8 @@ DEFAULT_MODEM = {
     'AT+SPENGMD=0,0,6': ['0-0-1500-0,0,3,9-0,0,0,2-0-0', 'OK'],
     'AT+SPENGMD=0,14,1': ['41-504990-747--8792--581-0-0-100-12642267-243118171-0-0-0-0-0-1617-20-3-0-10', 'OK'],
     'AT+SPENGMD=0,6,6': ['1650-211--10000--900-0-0-0-0-0-0-0-0', 'OK'],
+    # the LTE Timing Advance (#547) of the serving cell above: EARFCN 300, TA 21
+    'AT+CCED=0,1': ['+CCED: 460,01,6699,123456,0,300,40,21', 'OK'],
     'AT+SPQ5GNCELLEX': ['+SPQ5GNCELLEX: 504990,747,-8792,-581,1617,0,0,0,1,504990,315,-9000,-700,1200,0,0,0', 'OK'],
     'AT+CGMI': ['Spreadtrum', 'OK'],
     'AT+CGMM': ['V1.0', 'OK'],
@@ -628,6 +630,8 @@ class ModemdUbus(Base):
                     theirs = json.loads((prog / name).read_text())
                     self.assertEqual(mine.pop('card', None), card_for(0))
                     self.assertEqual(self.without_ts(mine), self.without_ts(theirs), name)
+                    if name == 'cell.json':
+                        self.assertEqual(mine['lte_ta'], 21)
         # a second request while one runs: not started
         self.table['AT+CFUN?'] = [1.0, '+CFUN: 1', 'OK']
         self.assertEqual(self.ubus('call', 'mu300.modem', 'cell', json.dumps({'mode': 'fast'})), {'started': 1})

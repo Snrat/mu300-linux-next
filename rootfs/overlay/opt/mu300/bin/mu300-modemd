@@ -884,7 +884,7 @@ function run_round(R) {
 	let SIGF = R.dir + '/sig.json', CELL = R.dir + '/cell.json';
 	let jstr = (v) => sprintf('%J', v);
 	let X = { CFUN: '', CEREG: '', C5GREG: '', CESQ: '', COPS: '', SP_LTE: '', SP_LTEPHY: '', SP_NR: '', SP_LN: '',
-		SP_NRNB: '', QOS: '', OPN: [ '', '' ], IDENT_JSON: null, msisdn: '', msisdn_src: '' };
+		SP_NRNB: '', QOS: '', OPN: [ '', '' ], IDENT_JSON: null, msisdn: '', msisdn_src: '', TA: null };
 	let full = (R.mode == 'full');
 	let write_out;
 	let boot_id = rd('/proc/sys/kernel/random/boot_id');
@@ -937,6 +937,12 @@ function run_round(R) {
 					x.SP_NRNB = cp.after_prefix(r3, '+SPQ5GNCELLEX:'); x.SP_NRNB_SOURCE = 'spq'; write_out(x, 1, 0); next();
 				});
 			}); });
+		},
+		// the LTE Timing Advance (#547): one read-only command per full round, only with an LTE serving cell (none on SA),
+		// as the collector program asks it
+		(x, next) => {
+			if (!full || !x.REGISTERED || cp.sp_lte(x.SP_LTE, x.SP_LTEPHY) == null) { next(); return; }
+			round_at(R, 'AT+CCED=0,1', 2, (r) => { x.TA = cp.cced_ta(r); write_out(x, 1, 0); next(); });
 		},
 		// the bearer's QoS: the CID of netifd's live device, and the WAN still the same connection afterwards
 		(x, next) => {
@@ -1045,7 +1051,7 @@ function run_round(R) {
 		}
 		round_publish(R, CELL, jstr({ ts: time(), ...card_field(R), partial: partial ?? 0, neigh_pending: neigh_pending ?? 0, cfun: x.CFUNN, reg: x.REG, reg5g: x.REG5,
 			operator: cp.cops_fragment(x.COPS, x.OPN[0], x.OPN[1]), sig_src: SRC, sig: SIG, lte: LTE, nr: NR,
-			qos: cp.qos_fragment(x.QOS), neigh: NEIGH, ident: x.IDENT_JSON }) + '\n');
+			qos: cp.qos_fragment(x.QOS), neigh: NEIGH, ident: x.IDENT_JSON, lte_ta: x.TA }) + '\n');
 	};
 	run_steps(steps, X, (x) => {
 		try {
