@@ -221,10 +221,11 @@ refresh_bearer() {
 	# One IPv4 address replacing another is taken as a PDN the network rebuilt. On an F50 the downlink
 	# stayed silent after an in-place update until the next ifup, and ifup recovered it 5 of 5 times in
 	# about 3 s (dikeckaan/mu300-linux#573); netifd's teardown and setup repeat CGACT, CGDATA, the link
-	# and the addresses (which of them brings the downlink back is unknown). AOSP's old data stack (DcController, Android 11) also tears such a call down; Android
-	# 13's default DataNetwork only re-creates the network agent, and what the stock build and its RIL do
-	# is unchecked. A gained or lost IPv4, new DNS and the same address with a new mask (no new address,
-	# no stall seen) stay in place. Nothing is applied before the hand-over.
+	# and the addresses (which of them brings the downlink back is unknown). AOSP's old data stack
+	# (DcController, Android 11) also tears such a call down; Android 13's default DataNetwork only
+	# re-creates the network agent, and what the stock build and its RIL do is unchecked. A gained or
+	# lost IPv4, new DNS and the same address with a new mask (no new address, no stall seen) stay in
+	# place. Nothing is applied before the hand-over.
 	if [ -n "$old_ip4" ] && [ -n "$BEARER_IP4" ] && [ "$BEARER_IP4" != "$old_ip4" ]; then
 		logger -t "$logtag" "$reason: IPv4 address replaced ($old_ip4 -> $BEARER_IP4); requesting netifd recovery"
 		return 2
