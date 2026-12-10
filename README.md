@@ -4,7 +4,7 @@
 
 Fusion 把三个原本分开维护的项目合到一起：dikeckaan 的 MU300 原项目、kanoqwq 的 MU300 维护版和 U30 Pro 移植。所有机型共用一套构建入口、一个通用安装包和同一套更新方式，安装时按机型自动选用对应的系统。
 
-> **当前版本：`fusion-1.2.1`（2026-12-08）**，修正 1.2.0 的 WPA3 热点和扩展包菜单问题。下载见 [Releases](https://github.com/Snrat/mu300-linux-next/releases/latest)，更新内容见 [1.2.1](docs/releases/fusion-1.2.1.zh.md) 和 [1.2.0](docs/releases/fusion-1.2.0.zh.md) 的发布说明。
+> **当前版本：`fusion-1.3.0`（2026-12-10）**，新增计费年、SIM 卡 PIN/PUK 解锁、全局流量提醒和 U30 Air 的 Wi‑Fi 自动休眠，内核升到 Linux 6.18.67。下载见 [Releases](https://github.com/Snrat/mu300-linux-next/releases/latest)，更新内容见 [1.3.0](docs/releases/fusion-1.3.0.zh.md) 和 [1.2.1](docs/releases/fusion-1.2.1.zh.md) 的发布说明。
 > U30 Air 已通过实机验收；其他机型只做过离线验证，没有在实机上装过 Fusion，请不要用在需要稳定工作的设备上。
 
 ## 目录
@@ -186,7 +186,7 @@ U30 Pro 原生驱动、屏幕与硬件服务逐文件的来源和本地改动记
 
 ## 文档
 
-- 发布：[fusion-1.2.1 发布说明](docs/releases/fusion-1.2.1.zh.md)、[fusion-1.2.0 发布说明](docs/releases/fusion-1.2.0.zh.md)、[签名](docs/FUSION-SIGNING.zh-CN.md)、[发布流程](docs/FUSION-RELEASE.zh-CN.md)、[1.2.0 的回归与实机记录](docs/G5-REGRESSION.zh-CN.md)
+- 发布：[fusion-1.3.0 发布说明](docs/releases/fusion-1.3.0.zh.md)、[fusion-1.2.1 发布说明](docs/releases/fusion-1.2.1.zh.md)、[fusion-1.2.0 发布说明](docs/releases/fusion-1.2.0.zh.md)、[签名](docs/FUSION-SIGNING.zh-CN.md)、[发布流程](docs/FUSION-RELEASE.zh-CN.md)、[1.2.0 的回归与实机记录](docs/G5-REGRESSION.zh-CN.md)
 - 使用：[Android 与 OpenWrt 切换](docs/ANDROID-LINUX-SWITCH.zh-CN.md)、[系统更新](docs/FUSION-UPDATE.zh-CN.md)、[功能拓展包](docs/EXTENSIONS.zh-CN.md)、[从其他系统迁移](docs/INSTALLER-MIGRATION.zh-CN.md)、[eSIM](docs/EUICC.zh-CN.md)、[蓝牙](docs/BLUETOOTH-GATEWAY.zh-CN.md)、[按键](docs/BUTTON-ACTIONS.zh-CN.md)、[流量管理](docs/TRAFFIC-MANAGEMENT.zh-CN.md)
 - 构建与交付：[交付与验收](docs/FUSION-DELIVERY.zh-CN.md)、[源码布局](docs/FUSION-INTEGRATED.zh-CN.md)、[本地构建](docs/LOCAL-BUILD.zh-CN.md)
 - 安装器：[接口约定](docs/INSTALLER-CONTRACT.zh-CN.md)、[五条安装路径的功能测绘](docs/INSTALLER-FEATURE-MAP.zh-CN.md)
