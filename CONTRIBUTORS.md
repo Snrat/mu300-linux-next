@@ -108,6 +108,11 @@ GitHub 的 Contributors 侧栏只统计默认分支上的提交作者，而且�
 | `5f358109` Marlin3 蓝牙 LE 地址解析交给主机 | dikeckaan/mu300-linux#515（karllee830 的修复，#503） | @karllee830、@dikeckaan（提交内 Co-authored-by） |
 | `f5151122` 关掉不用的摄像头和显示电源域 | dikeckaan/mu300-linux#544（liuwang97 `733045dd`，来自 #454）；`upstream/dt-compatibles.txt` 是 dikeckaan 整理的设备树清单 | @liuwang97、@dikeckaan（提交内 Co-authored-by） |
 | `a7d2c509` U30 Air 原厂长时间插电保护 | dikeckaan/mu300-linux#446（驱动部分，另加 host_policy 交接） | @dikeckaan（提交内 Co-authored-by） |
+| `dc1fcd0e` 看板的 LTE 时间提前量和到基站的大致距离 | dikeckaan/mu300-linux#547，移植自 DeeJayMX/mu300-linux `330b4f9d` | Eliott PXL、@dikeckaan（提交内 Co-authored-by） |
+| `9ac57579` SIM 卡 PIN/PUK 解锁 | kanoqwq/u30pro_openwrt#7（未合并 PR），改为专用接口 | @tinyc-z（提交内 Co-authored-by） |
+| `186d9019` 来电转发的未接和通话结束通知 | dikeckaan/mu300-linux#551（移植自商杰的来电通知），改为 NR0 事件 | @dikeckaan、@shangjie1998（提交内 Co-authored-by） |
+| `3fc8bd66`、`b423f687` 计费年和按剩余量校准，先显示剩余 | dikeckaan/mu300-linux#519（MichaelJiangg 的 #457），在 kano 的流量账本上改写 | @MichaelJiangg、@dikeckaan（提交内 Co-authored-by） |
+| `14327686` U30 Pro 屏幕流量页、数据开关和认证信息页 | kanoqwq/u30pro_openwrt `f1992984` 的屏幕部分 | @kanoqwq（提交内 Co-authored-by） |
 
 `5f9a199a`（WiFi 驱动不打印密码）取自上游 `9dbe5893`、`5a21c666`，这两个提交本来就是 Snrat 的。
 
@@ -119,6 +124,7 @@ GitHub 的 Contributors 侧栏只统计默认分支上的提交作者，而且�
 |---|---|
 | [@cyjx007](https://github.com/cyjx007) | 报告 dikeckaan/mu300-linux#339（WCN EDMA 日志刷屏），修复提交 `91027fa6` 以 Co-authored-by 署名 |
 | [@FR46M3N7-P4R71CL3](https://github.com/FR46M3N7-P4R71CL3) | 报告 dikeckaan/mu300-linux#495（只有 IPv6 的运营商拨不上号）并贴出补丁，`4d39705f` 以 Co-authored-by 署名 |
+| Eliott PXL（没有 GitHub 账号） | DeeJayMX/mu300-linux `330b4f9d` 的作者：LTE 时间提前量，经 dikeckaan/mu300-linux#547 移植，`dc1fcd0e` 以 Co-authored-by 署名 |
 | [@Xiaol1n173](https://github.com/Xiaol1n173) | 问题报告，提交 `0c63d0a4` 中致谢 |
 | [@eamonxg](https://github.com/eamonxg) | OpenWrt 面板相关工作，提交 `d2aea7dc` 中致谢 |
 | [@33333s](https://github.com/33333s) | U30 Pro 硬件适配的逐文件来源，见 [Pro 硬件来源](platforms/ums9632/docs/U30PRO-PORT.zh-CN.md) |
