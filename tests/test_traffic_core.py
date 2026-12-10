@@ -42,6 +42,14 @@ class TrafficCore(unittest.TestCase):
                 out = self.run_in(SETUP + f'ucode -L {LIB} /src/tests/{script}.uc', MU300_TEST_TRAFFIC_LIB=LIB)
                 self.assertRegex(out, r'checks passed|PASS \d+')
 
+    def test_cut_policy(self):
+        # kano's policy suite with its own containers; the stress section stays a manual run
+        for section in ('unit', 'worker', 'faults'):
+            with self.subTest(section=section):
+                r = subprocess.run(['python3', str(TOP / 'openwrt/tests/traffic-policy.py'), '--image', IMAGE,
+                                    '--section', section], capture_output=True, text=True, timeout=900)
+                self.assertEqual(r.returncode, 0, r.stdout[-3000:] + r.stderr[-3000:])
+
     def test_browser_rpc(self):
         out = self.run_in('sh /src/tests/traffic_csv_run.sh', TRAFFIC_TEST_SCRIPT='/src/tests/traffic_browser_rpc.uc',
                           TRAFFIC_TEST_LIB=LIB, TRAFFIC_TEST_RPC='/src/openwrt/luci-app-mu300/root/usr/libexec/rpcd/mu300dash')

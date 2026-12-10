@@ -22,7 +22,8 @@ body.mud-traffic-alert-open{overflow:hidden}
 var TEXT={
  '流量提醒':['Traffic alert','Veri kullanımı uyarısı'], '当前上网卡':['Active data SIM','Etkin veri SIM'],
  '本周期已用':['Used this cycle','Bu dönem kullanılan'], '今日已用':['Used today','Bugün kullanılan'],
- '套餐额度':['Plan allowance','Paket kotası'], '每日参考额度':['Daily allowance','Günlük kota'], '断网线':['Cutoff limit','Kesme sınırı'],
+ '套餐额度':['Plan allowance','Paket kotası'], '年度额度':['Yearly allowance','Yıllık kota'], '本年已用':['Used this year','Bu yıl kullanılan'],
+ '已达到年度额度，请留意流量使用。':['Yearly allowance reached. Please check your usage.','Yıllık kotaya ulaşıldı. Kullanımınızı kontrol edin.'], '每日参考额度':['Daily allowance','Günlük kota'], '断网线':['Cutoff limit','Kesme sınırı'],
  '已达断网线，蜂窝上网已暂停。':['Cutoff limit reached. Cellular internet is paused.','Kesme sınırına ulaşıldı. Hücresel internet duraklatıldı.'],
  '已达断网线，正在确认断网状态。':['Cutoff limit reached. Checking the connection status.','Kesme sınırına ulaşıldı. Bağlantı durumu denetleniyor.'],
  '已达到套餐额度，请留意流量使用。':['Plan allowance reached. Please check your usage.','Paket kotasına ulaşıldı. Kullanımınızı kontrol edin.'],
@@ -135,10 +136,10 @@ return baseclass.extend({
   wrap.innerHTML='<section class="mud-dlg" role="dialog" aria-modal="true" aria-labelledby="mud-ta-title"><div class="mud-ta-head"><div class="mud-ta-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M12 3 2.5 20h19L12 3Z" stroke-linejoin="round"/><path d="M12 9v5" stroke-linecap="round"/><circle cx="12" cy="17" r=".9" fill="currentColor" stroke="none"/></svg></div><div><h4 id="mud-ta-title"></h4><div class="mud-ta-meta"></div></div></div><div class="mud-ta-overview"><div class="mud-ta-row"><div><div class="mud-ta-caption"></div><div class="mud-ta-number"><span></span><small></small></div></div><div class="mud-ta-plan"><span></span><b></b></div></div><div class="mud-ta-progress"><i></i></div></div><div class="mud-ta-state"><i></i><span></span></div><p class="mud-ta-note"></p><div class="mud-dlg-btns"><button type="button" class="mud-btn mud-ta-close"></button><button type="button" class="mud-btn on mud-ta-details"></button></div></section>';
   var set=function(selector,text){wrap.querySelector(selector).textContent=text;};
   set('h4',T('流量提醒'));set('.mud-ta-meta','SIM '+(state.slot+1)+' · '+T('当前上网卡'));
-  set('.mud-ta-caption',T(state.daily?'今日已用':'本周期已用'));set('.mud-ta-number span',used.value);set('.mud-ta-number small',used.unit);
-  set('.mud-ta-plan span',T(state.kind!=='notice'?'断网线':state.daily?'每日参考额度':'套餐额度'));set('.mud-ta-plan b',M.fmtTrafficBytes(state.limit));
-  set('.mud-ta-state span',T(state.kind==='cutoff'?'已达断网线，蜂窝上网已暂停。':state.kind==='pending'?'已达断网线，正在确认断网状态。':state.daily?'已达到每日参考额度，请留意流量使用。':'已达到套餐额度，请留意流量使用。'));
-  set('.mud-ta-note',state.kind==='notice'&&state.cutoff_enabled&&state.cutoff_limit>0
+  set('.mud-ta-caption',T(state.daily?'今日已用':state.yearly?'本年已用':'本周期已用'));set('.mud-ta-number span',used.value);set('.mud-ta-number small',used.unit);
+  set('.mud-ta-plan span',T(state.kind!=='notice'?'断网线':state.daily?'每日参考额度':state.yearly?'年度额度':'套餐额度'));set('.mud-ta-plan b',M.fmtTrafficBytes(state.limit));
+  set('.mud-ta-state span',T(state.kind==='cutoff'?'已达断网线，蜂窝上网已暂停。':state.kind==='pending'?'已达断网线，正在确认断网状态。':state.daily?'已达到每日参考额度，请留意流量使用。':state.yearly?'已达到年度额度，请留意流量使用。':'已达到套餐额度，请留意流量使用。'));
+  set('.mud-ta-note',state.kind==='notice'&&!state.yearly&&state.cutoff_enabled&&state.cutoff_limit>0
    ?T('达到 %s 后将暂停蜂窝上网。').replace('%s',M.fmtTrafficBytes(state.cutoff_limit))
    :T(state.kind==='cutoff'?'关闭提醒不会恢复上网。':state.kind==='pending'?'请在流量管理中查看断网状态。':'当前仅提醒，不会自动断网。'));
   set('.mud-ta-close',T('关闭'));set('.mud-ta-details',T('查看详情'));

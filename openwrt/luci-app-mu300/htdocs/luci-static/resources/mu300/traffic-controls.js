@@ -16,12 +16,14 @@ return baseclass.extend({
   <h3>达量断网</h3>
   <label class="mud-tr-toggle"><input id="mud-quota-enabled" type="checkbox"><span>启用当前卡保护</span></label>
   <div class="mud-tr-field"><label for="mud-quota-limit">断网线（GB）</label><input id="mud-quota-limit" type="number" min="0.001" max="100000" step="0.001"></div>
+  <label class="mud-tr-toggle"><input id="mud-quota-yearly" type="checkbox"><span>年度额度用完也断网</span></label>
   <div class="mud-tr-line"><span>本周期已用</span><b id="mud-quota-used">--</b></div>
   <div class="mud-tr-line"><span>距离断网</span><b id="mud-quota-remaining">--</b></div>
   <div class="mud-tr-line"><span>状态</span><span id="mud-quota-state">--</span></div>
   <div class="mud-tr-line"><span>下次自动恢复</span><span id="mud-quota-reset">--</span></div>
   <div class="mud-note">按当前查看的 SIM 保存，使用上方套餐周期与计量方式。达到断网线时停用蜂窝 WAN，所有依赖此出口的设备断网；不关闭射频。关闭保护、周期重置或切换到未达量的上网卡后恢复。</div>
   <div class="mud-note">约每 10 秒检查一次，可能有少量超出；本地统计与运营商计费可能不同。</div>
+  <div class="mud-note">年度断网使用上方套餐设置的年度额度，可以单独开启；到下一个计费年或调高年度额度后恢复。</div>
   <div class="mud-tr-actions"><button class="mud-btn on" id="mud-quota-save" disabled>保存保护设置</button></div>
  </section>
  <section class="mud-card">
@@ -43,12 +45,17 @@ return baseclass.extend({
       missed:'已跳过：错过执行时间', failed:'重启失败'};
     function stamp(n) { return n ? new Date(n * 1000).toLocaleString() : '--'; }
     function paint() {
-      var c = data.quota || {}, over = c.enabled && usage.clock_ok && usage.cycle_used >= c.limit_gb * 1e9;
+      var c = data.quota || {}, cycleOver = c.enabled && usage.clock_ok && usage.cycle_used >= c.limit_gb * 1e9;
+      // the yearly cut (#519) holds at the plan's yearly cap; with no cap set it holds nothing
+      var yearly = c.yearly_cut === true && usage.yearly_limit > 0;
+      var yearOver = yearly && usage.clock_ok && usage.yearly_used >= usage.yearly_limit, over = cycleOver || yearOver;
       q('quota-used').textContent = M.fmtTrafficBytes(usage.cycle_used);
-      q('quota-remaining').textContent = c.enabled && Number.isFinite(usage.cycle_used) ? M.fmtTrafficBytes(Math.max(0, c.limit_gb * 1e9 - usage.cycle_used)) : '--';
-      q('quota-reset').textContent = c.enabled ? usage.cycle_end || '--' : '--';
-      var state = !data.ok ? '管理服务暂不可用' : !c.enabled ? '未启用' : data.runtime && data.runtime.error ? '保护检查失败' : !usage.clock_ok ? '系统时间尚未同步' :
-        over ? (data.runtime && data.runtime.blocked && String(data.runtime.active_slot) === slot ? 'WAN 已停用' : '已达到断网线') : '正常';
+      q('quota-remaining').textContent = c.enabled && Number.isFinite(usage.cycle_used) ? M.fmtTrafficBytes(Math.max(0, c.limit_gb * 1e9 - usage.cycle_used)) :
+        yearly && Number.isFinite(usage.yearly_used) ? M.fmtTrafficBytes(Math.max(0, usage.yearly_limit - usage.yearly_used)) : '--';
+      q('quota-reset').textContent = cycleOver || c.enabled && !yearOver ? usage.cycle_end || '--' : yearly ? usage.year_end || '--' : '--';
+      var state = !data.ok ? '管理服务暂不可用' : !c.enabled && !c.yearly_cut ? '未启用' : data.runtime && data.runtime.error ? '保护检查失败' : !usage.clock_ok ? '系统时间尚未同步' :
+        c.yearly_cut && !c.enabled && !yearly ? '未设置年度额度' :
+        over ? (data.runtime && data.runtime.blocked && String(data.runtime.active_slot) === slot ? 'WAN 已停用' : cycleOver ? '已达到断网线' : '已达到年度额度') : '正常';
       q('quota-state').textContent = M.translate(state);
       q('quota-state').title = data.runtime && data.runtime.error || '';
       q('schedule-now').textContent = data.local_time || '--';
@@ -61,7 +68,7 @@ return baseclass.extend({
       var current = String(selected());
       if (slot !== current) {
         epoch++; pending = false; slot = current; dirty.quota = false; data = {};
-        q('quota-enabled').checked = false; q('quota-limit').value = '';
+        q('quota-enabled').checked = false; q('quota-limit').value = ''; q('quota-yearly').checked = false;
         q('quota-save').disabled = q('schedule-save').disabled = true;
       }
       if (pending) return;
@@ -71,7 +78,7 @@ return baseclass.extend({
         if (disposed || id !== epoch || String(selected()) !== current) return;
         data = r || {};
         if (data.ok && String(data.slot) === current) {
-          if (!dirty.quota) { q('quota-enabled').checked = data.quota.enabled; q('quota-limit').value = data.quota.limit_gb || ''; }
+          if (!dirty.quota) { q('quota-enabled').checked = data.quota.enabled; q('quota-limit').value = data.quota.limit_gb || ''; q('quota-yearly').checked = data.quota.yearly_cut === true; }
           if (!dirty.schedule) { q('schedule-enabled').checked = data.schedule.enabled; q('schedule-time').value = data.schedule.time; }
         }
         q('quota-save').disabled = q('schedule-save').disabled = !data.ok || busy;
@@ -87,7 +94,7 @@ return baseclass.extend({
         var p = {};
         if (kind === 'quota') {
           var n = Number(q('quota-limit').value);
-          p.quota = {enabled:q('quota-enabled').checked, limit_gb:n};
+          p.quota = {enabled:q('quota-enabled').checked, limit_gb:n, yearly_cut:q('quota-yearly').checked};
           if (!Number.isFinite(n) || n < 0 || n > 100000 || p.quota.enabled && n <= 0) { M.toast('配置无效', {type:'error'}); return; }
         } else {
           p.schedule = {enabled:q('schedule-enabled').checked, time:q('schedule-time').value};

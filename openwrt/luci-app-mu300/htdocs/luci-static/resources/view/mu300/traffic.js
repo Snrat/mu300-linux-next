@@ -22,7 +22,7 @@ return view.extend({
 <style>
 .mud-tr-title{margin:0 0 16px;font-size:1.3rem}.mud-tr-toggle{display:flex;align-items:center;gap:10px;margin:12px 0}.mud-tr-toggle input{margin:0;flex:none}
 .mud-tr-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:14px}
-.mud-tr-summary .mud-card{min-width:0}.mud-tr-summary b{display:block;font-size:1.3rem;overflow-wrap:anywhere;margin:7px 0}
+.mud-tr-summary .mud-card{min-width:0}.mud-tr-period{display:flex;gap:4px;margin-top:6px}.mud-tr-period[hidden]{display:none}.mud-tr-period .mud-btn{padding:2px 10px;font-size:.72rem;min-height:0}.mud-tr-summary b{display:block;font-size:1.3rem;overflow-wrap:anywhere;margin:7px 0}
 .mud-tr-label{font-size:.8rem;color:var(--text-muted,#777)}.mud-tr-sub{font-size:.75rem;color:var(--text-subtle,var(--text-muted,#777));overflow-wrap:anywhere}
 .mud-tr-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-top:14px}.mud-tr-grid>.mud-card{min-width:0}
 .mud-tr-field{display:flex;flex-direction:column;gap:6px;margin:12px 0;min-width:0}
@@ -41,15 +41,18 @@ return view.extend({
 </style>
 <h2 class="mud-tr-title">流量管理</h2>
 <div class="mud-tr-summary">
+ <section class="mud-card"><span class="mud-tr-label" id="mud-tr-remaining-label">套餐剩余</span><b id="mud-tr-remaining">--</b><span class="mud-tr-sub" id="mud-tr-plan-name"></span>
+  <span class="mud-tr-period" id="mud-tr-period" hidden><button class="mud-btn" id="mud-tr-period-cycle" type="button">本周期</button><button class="mud-btn" id="mud-tr-period-year" type="button">本年</button></span></section>
+ <section class="mud-card"><span class="mud-tr-label" id="mud-tr-cycle-label">套餐周期已用</span><b id="mud-tr-cycle">--</b><span class="mud-tr-sub" id="mud-tr-cycle-date"></span></section>
  <section class="mud-card"><span class="mud-tr-label">今日流量</span><b id="mud-tr-today">--</b><span class="mud-tr-sub" id="mud-tr-today-detail"></span></section>
  <section class="mud-card"><span class="mud-tr-label">当月流量</span><b id="mud-tr-month">--</b><span class="mud-tr-sub">自然月统计</span></section>
- <section class="mud-card"><span class="mud-tr-label">套餐周期已用</span><b id="mud-tr-cycle">--</b><span class="mud-tr-sub" id="mud-tr-cycle-date"></span></section>
- <section class="mud-card"><span class="mud-tr-label">套餐剩余</span><b id="mud-tr-remaining">--</b><span class="mud-tr-sub" id="mud-tr-plan-name"></span></section>
 </div>
 <section class="mud-card">
  <div class="mud-tr-line"><span id="mud-tr-quota"></span><span id="mud-tr-reset"></span></div>
  <div class="mud-meter"><i id="mud-tr-meter" style="width:0;background:var(--brand,#2f7bf6)"></i></div>
  <div class="mud-tr-line mud-tr-sub"><span id="mud-tr-daily"></span><span id="mud-tr-updated"></span></div>
+ <div class="mud-tr-sub" id="mud-tr-other"></div>
+ <div class="mud-note" id="mud-tr-since" hidden></div>
  <div class="mud-tr-warn" id="mud-tr-warning"></div>
 </section>
 <div class="mud-tr-grid">
@@ -61,11 +64,19 @@ return view.extend({
    <div class="mud-tr-field"><label for="mud-tr-daily_gb">每日参考额度（GB）</label><input id="mud-tr-daily_gb" type="number" min="0" max="100000" step="0.001"></div>
    <div class="mud-tr-field"><label for="mud-tr-reset_day">每月重置日（1–31）</label><input id="mud-tr-reset_day" type="number" min="1" max="31" step="1"></div>
    <div class="mud-tr-field"><label for="mud-tr-count_mode">套餐计量方式</label><select id="mud-tr-count_mode"><option value="total">上下行合计</option><option value="rx">仅下行</option><option value="tx">仅上行</option></select></div>
+   <div class="mud-tr-field"><label for="mud-tr-yearly_gb">年度额度（GB）</label><input id="mud-tr-yearly_gb" type="number" min="0" max="1200000" step="0.001"></div>
+   <div class="mud-tr-field"><label for="mud-tr-yearly_start">计费年起始日（月-日）</label><input id="mud-tr-yearly_start" placeholder="01-01" maxlength="5"></div>
   </div>
   <div class="mud-note">额度为 0 表示不限量；1 GB = 1000 MB。重置日在设备当地时间零点生效，短月份使用当月最后一天。</div>
+  <div class="mud-note">年度额度为 0 表示没有年度套餐。计费年从起始日零点开始，2 月 29 日在平年按 2 月 28 日；年度用量按每日记录累计。</div>
   <div class="mud-tr-field"><label for="mud-tr-device">统计网卡</label><input id="mud-tr-device" placeholder="自动使用蜂窝 WAN 网卡" maxlength="15"></div>
-  <div class="mud-tr-field"><label for="mud-tr-used_gb">校准本周期已用（GB，可选）</label><input id="mud-tr-used_gb" type="number" min="0" max="100000" step="0.001" placeholder="留空保持现有统计"></div>
-  <div class="mud-note">校准只调整当前套餐周期，不修改每日和自然月历史；下个周期自动恢复实际统计。</div>
+  <div class="mud-tr-form">
+   <div class="mud-tr-field"><label for="mud-tr-used_kind">校准本周期（可选）</label><select id="mud-tr-used_kind"><option value="used">按已用</option><option value="remaining">按剩余</option></select></div>
+   <div class="mud-tr-field"><label for="mud-tr-used_gb">本周期流量（GB）</label><input id="mud-tr-used_gb" type="number" min="0" max="100000" step="0.001" placeholder="留空保持现有统计"></div>
+   <div class="mud-tr-field"><label for="mud-tr-yearly_used_kind">校准本计费年（可选）</label><select id="mud-tr-yearly_used_kind"><option value="used">按已用</option><option value="remaining">按剩余</option></select></div>
+   <div class="mud-tr-field"><label for="mud-tr-yearly_used_gb">本计费年流量（GB）</label><input id="mud-tr-yearly_used_gb" type="number" min="0" max="1200000" step="0.001" placeholder="留空保持现有统计"></div>
+  </div>
+  <div class="mud-note">校准只调整当前套餐周期或计费年，不修改每日和自然月历史；下个周期或计费年自动恢复实际统计。按剩余校准时，已用 = 额度 − 剩余，需要先设置对应额度。</div>
   <div class="mud-tr-actions"><button class="mud-btn on" id="mud-tr-save">保存设置</button><button class="mud-btn" id="mud-tr-refresh">刷新状态</button></div>
  </section>
  <section class="mud-card mud-tr-days-card">
@@ -100,9 +111,14 @@ return view.extend({
 	fill: function(c) {
 		var self = this;
 		['plan_name','device'].forEach(function(k) { self.q(k).value = c[k] || ''; });
-		['monthly_gb','daily_gb'].forEach(function(k) { self.q(k).value = c[k] || 0; });
+		['monthly_gb','daily_gb','yearly_gb'].forEach(function(k) { self.q(k).value = c[k] || 0; });
 		this.q('reset_day').value = c.reset_day || 1; this.q('count_mode').value = c.count_mode || 'total';
-		this.q('used_gb').value = '';
+		this.q('yearly_start').value = c.yearly_start || '01-01';
+		this.clearCorrections();
+	},
+	clearCorrections: function() {
+		this.q('used_gb').value = ''; this.q('yearly_used_gb').value = '';
+		this.q('used_kind').value = 'used'; this.q('yearly_used_kind').value = 'used';
 	},
 	accept: function(d, slot) {
 		if (slot !== trafficSlot()) return;
@@ -120,17 +136,34 @@ return view.extend({
 		var d = this.data, s = d.status || {}, c = d.config || {}, self = this;
 		this._csv.update(d); this._controls.update(d);
 		this.q('today').textContent = formatUsage(s.today_used); this.q('month').textContent = formatUsage(s.month_used);
-		this.q('cycle').textContent = formatUsage(s.cycle_used);
-		this.q('remaining').textContent = s.remaining == null ? M.translate('不限量') : formatUsage(s.remaining);
+		// The period shown first (#519): the one picked with the switch while this page is open, else the one closer to
+		// its cap. Only with both caps set is there a switch; the other period keeps a line of its own.
+		var both = s.monthly_limit > 0 && s.yearly_limit > 0;
+		var year = (both && this._period ? this._period : M.trafficPeriod(s)) === 'year';
+		var limit = year ? s.yearly_limit : s.monthly_limit, used = year ? s.yearly_used : s.cycle_used;
+		var left = year ? s.yearly_remaining : s.remaining;
+		this.q('remaining-label').textContent = M.translate(year ? '年度剩余' : '套餐剩余');
+		this.q('remaining').textContent = left == null ? M.translate('不限量') : formatUsage(left);
+		this.q('cycle-label').textContent = M.translate(year ? '本计费年已用' : '套餐周期已用');
+		this.q('cycle').textContent = formatUsage(used);
+		this.q('period').hidden = !both;
+		this.q('period-cycle').classList.toggle('on', !year); this.q('period-year').classList.toggle('on', year);
 		this.q('today-detail').textContent = M.translate('下行') + ' ' + formatUsage(s.today && s.today.rx) + ' / ' + M.translate('上行') + ' ' + formatUsage(s.today && s.today.tx);
-		this.q('cycle-date').textContent = s.cycle_start || '--';
+		this.q('cycle-date').textContent = year ? (s.year_start || '--') + ' – ' + (s.year_end || '--') : s.cycle_start || '--';
 		this.q('plan-name').textContent = c.plan_name || M.translate('未设置套餐名称');
-		this.q('quota').textContent = M.translate('每周期额度：') + (s.monthly_limit ? formatUsage(s.monthly_limit) : M.translate('不限量'));
-		this.q('reset').textContent = M.translate('下次重置：') + (s.cycle_end || '--');
+		this.q('quota').textContent = M.translate(year ? '年度额度：' : '每周期额度：') + (limit ? formatUsage(limit) : M.translate('不限量'));
+		this.q('reset').textContent = M.translate('下次重置：') + ((year ? s.year_end : s.cycle_end) || '--');
 		this.q('daily').textContent = M.translate('每日参考额度：') + (s.daily_limit ? formatUsage(s.daily_limit) : M.translate('不限量'));
 		this.q('updated').textContent = (s.device || '--') + ' · ' + M.translate('更新于：') + (s.updated_at ? new Date(s.updated_at * 1000).toLocaleTimeString() : '--');
-		this.q('meter').style.width = (s.monthly_limit ? Math.min(100, 100 * s.cycle_used / s.monthly_limit) : 0) + '%';
-		this.q('meter').style.background = s.over_limit ? 'var(--danger,#d45)' : 'var(--brand,#2f7bf6)';
+		this.q('meter').style.width = (limit ? Math.min(100, 100 * used / limit) : 0) + '%';
+		this.q('meter').style.background = (year ? s.yearly_over_limit : s.over_limit) ? 'var(--danger,#d45)' : 'var(--brand,#2f7bf6)';
+		this.q('other').textContent = !both ? '' : year ?
+			M.translate('套餐剩余') + ' ' + formatUsage(s.remaining) + ' · ' + M.translate('已用') + ' ' + Math.round(100 * s.cycle_used / s.monthly_limit) + '%' :
+			M.translate('年度剩余') + ' ' + formatUsage(s.yearly_remaining) + ' · ' + M.translate('已用') + ' ' + Math.round(100 * s.yearly_used / s.yearly_limit) + '%';
+		// a count that began after the year did: the operator's number corrects it below
+		var since = s.yearly_limit > 0 && s.year_since && s.year_start && s.year_since > s.year_start;
+		this.q('since').hidden = !since;
+		this.q('since').textContent = since ? M.translate('本计费年的用量从 %s 起统计，可以在下方按运营商的数据校准。').replace('%s', s.year_since) : '';
 		var warnings = [];
 		if (!d.status) warnings.push('流量统计服务暂不可用');
 		else {
@@ -140,6 +173,7 @@ return view.extend({
 			if (s.mapping_error) warnings.push('两张 SIM 映射到同一网卡，已暂停第二卡统计以避免重复计费');
 			if (s.over_limit) warnings.push('已达到套餐额度');
 			if (s.daily_over_limit) warnings.push('已达到每日参考额度');
+			if (s.yearly_over_limit) warnings.push('已达到年度额度');
 		}
 		this.q('warning').textContent = warnings.map(function(x) { return M.translate(x); }).join(' · ');
 		['days','months'].forEach(function(k) {
@@ -184,7 +218,7 @@ return view.extend({
 						self.fill(r.data.config || {}); self._dirty = false;
 					}
 					else if (action === 'clear' || action === 'save') {
-						self.q('used_gb').value = '';
+						self.clearCorrections();
 						if (action === 'save') self._dirty = false;
 					}
 					if (r.data) self.accept(r.data, slot);
@@ -205,7 +239,7 @@ return view.extend({
 	downloadBackup: function(payload) {
 		var backup;
 		try { backup = JSON.parse(payload); } catch (e) { return false; }
-		if (!backup || backup.format !== 'mu300-traffic-pool' || backup.version !== 1 ||
+		if (!backup || backup.format !== 'mu300-traffic-pool' || (backup.version !== 1 && backup.version !== 2) ||
 			(backup.source_slot !== 0 && backup.source_slot !== 1)) return false;
 		var url = URL.createObjectURL(new Blob([payload, '\n'], {type:'application/json;charset=utf-8'}));
 		var link = document.createElement('a');
@@ -219,6 +253,9 @@ return view.extend({
 		var self = this;
 		this.root.querySelectorAll('input,select').forEach(function(input) { if (!input.closest('#mud-tr-csv') && !input.closest('#mud-tr-controls')) input.addEventListener('input', function() { self._dirty = true; }); });
 		this.q('refresh').onclick = function() { self.refresh(); };
+		['cycle','year'].forEach(function(period) {
+			self.q('period-' + period).onclick = function() { self._period = period; self.paint(); };
+		});
 		this.q('export').onclick = function() {
 			if (self._csv.busy || self._mutating || self._confirming) return;
 			var slot = self._slot || trafficSlot();
@@ -233,7 +270,7 @@ return view.extend({
 			var file = this.files && this.files[0], slot = self._slot || trafficSlot(); this.value = '';
 			if (!file) return;
 			if (slot !== trafficSlot()) { self.refresh(); return; }
-			if (file.size > 32768) { M.toast('备份文件过大（最大 32 KiB）', {type:'error'}); return; }
+			if (file.size > 65536) { M.toast('备份文件过大（最大 64 KiB）', {type:'error'}); return; }
 			self._confirming = true;
 			var reader = new FileReader();
 			reader.onerror = function() {
@@ -244,7 +281,7 @@ return view.extend({
 				if (self._disposed) { self._confirming = false; return; }
 				var payload = String(reader.result || ''), backup;
 				try { backup = JSON.parse(payload); } catch (e) { self._confirming = false; M.toast('备份文件无效或已损坏', {type:'error'}); return; }
-				if (!backup || backup.format !== 'mu300-traffic-pool' || backup.version !== 1 ||
+				if (!backup || backup.format !== 'mu300-traffic-pool' || (backup.version !== 1 && backup.version !== 2) ||
 					(backup.source_slot !== 0 && backup.source_slot !== 1)) {
 					self._confirming = false; M.toast('备份文件无效或已损坏', {type:'error'}); return;
 				}
@@ -281,15 +318,26 @@ return view.extend({
 			var slot = self._slot;
 			if (slot !== trafficSlot()) { self.refresh(); return; }
 			var p = { plan_name:self.q('plan_name').value.trim(), device:self.q('device').value.trim(), count_mode:self.q('count_mode').value,
-				monthly_gb:Number(self.q('monthly_gb').value), daily_gb:Number(self.q('daily_gb').value), reset_day:Number(self.q('reset_day').value) };
-			if (self.q('used_gb').value.trim() !== '') p.used_gb = Number(self.q('used_gb').value);
+				monthly_gb:Number(self.q('monthly_gb').value), daily_gb:Number(self.q('daily_gb').value), reset_day:Number(self.q('reset_day').value),
+				yearly_gb:Number(self.q('yearly_gb').value), yearly_start:self.q('yearly_start').value.trim() };
+			// a correction is what the operator shows, as used or as left of the cap entered above
+			var cycleKey = self.q('used_kind').value === 'remaining' ? 'remaining_gb' : 'used_gb';
+			var yearKey = self.q('yearly_used_kind').value === 'remaining' ? 'yearly_remaining_gb' : 'yearly_used_gb';
+			if (self.q('used_gb').value.trim() !== '') p[cycleKey] = Number(self.q('used_gb').value);
+			if (self.q('yearly_used_gb').value.trim() !== '') p[yearKey] = Number(self.q('yearly_used_gb').value);
+			var start = /^(\d\d)-(\d\d)$/.exec(p.yearly_start), monthDays = [31,29,31,30,31,30,31,31,30,31,30,31];
 			if (!Number.isInteger(p.reset_day) || p.reset_day < 1 || p.reset_day > 31 ||
-				['monthly_gb','daily_gb','used_gb'].some(function(k) { return p[k] != null && (!Number.isFinite(p[k]) || p[k] < 0 || p[k] > 100000); })) {
+				['monthly_gb','daily_gb','used_gb','remaining_gb'].some(function(k) { return p[k] != null && (!Number.isFinite(p[k]) || p[k] < 0 || p[k] > 100000); }) ||
+				['yearly_gb','yearly_used_gb','yearly_remaining_gb'].some(function(k) { return p[k] != null && (!Number.isFinite(p[k]) || p[k] < 0 || p[k] > 1200000); }) ||
+				!start || +start[1] < 1 || +start[1] > 12 || +start[2] < 1 || +start[2] > monthDays[+start[1] - 1] ||
+				p.remaining_gb != null && !(p.monthly_gb > 0 && p.remaining_gb <= p.monthly_gb) ||
+				p.yearly_remaining_gb != null && !(p.yearly_gb > 0 && p.yearly_remaining_gb <= p.yearly_gb)) {
 				M.toast('配置无效', {type:'error'}); return;
 			}
 			self._confirming = true;
-			var confirmed = p.used_gb == null ? Promise.resolve(true) :
-				M.confirmBox('校准本周期已用流量？', '这会将当前套餐周期已用值调整为输入值，每日和自然月记录不变。', {okText:'保存'});
+			var corrections = ['used_gb','remaining_gb','yearly_used_gb','yearly_remaining_gb'].filter(function(k) { return p[k] != null; });
+			var confirmed = !corrections.length ? Promise.resolve(true) :
+				M.confirmBox('校准流量统计？', '这会按输入值调整当前套餐周期或计费年的已用流量，每日和自然月记录不变。', {okText:'保存'});
 			confirmed.then(function(yes) {
 				if (yes && !self._disposed) return self.mutate(self.q('save'), function() { return M.callTrafficSet(JSON.stringify(p), slot); }, 'save', slot);
 			}).finally(function() { self._confirming = false; });

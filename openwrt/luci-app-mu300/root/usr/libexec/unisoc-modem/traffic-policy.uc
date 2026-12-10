@@ -7,9 +7,11 @@ export function config(value) {
     let result={slots:{},schedule:'schedule' in value ? value.schedule : {enabled:false,time:'07:00'}};
     for (let slot in ['0','1']) {
         let c=value.slots && slot in value.slots ? value.slots[slot] : {enabled:false,limit_gb:0}, n=c?.limit_gb;
+        // yearly_cut (#519): also off at the plan's yearly cap; absent in a policy from before, which keeps it off
+        let yearly=type(c) == 'object' ? c.yearly_cut ?? false : null;
         if (type(c) != 'object' || type(c.enabled) != 'bool' || !(type(n) in ['int','double']) ||
-            !(n>=0 && n<=100000) || c.enabled && n<=0) die('invalid_config');
-        result.slots[slot]={enabled:c.enabled,limit_gb:n};
+            !(n>=0 && n<=100000) || c.enabled && n<=0 || type(yearly) != 'bool') die('invalid_config');
+        result.slots[slot]={enabled:c.enabled,limit_gb:n,yearly_cut:yearly};
     }
     let s=result.schedule;
     if (type(s) != 'object' || type(s.enabled) != 'bool' || type(s.time) != 'string' ||
@@ -22,7 +24,8 @@ export function config(value) {
 // interrupted restart before the accounting process stops launching workers.
 export function needed(settings,state) {
     return !!(settings?.schedule?.enabled || settings?.slots?.['0']?.enabled ||
-        settings?.slots?.['1']?.enabled || state?.stopped || state?.last?.result=='running');
+        settings?.slots?.['1']?.enabled || settings?.slots?.['0']?.yearly_cut || settings?.slots?.['1']?.yearly_cut ||
+        state?.stopped || state?.last?.result=='running');
 };
 
 export function next_run(now,clock) {
@@ -56,10 +59,19 @@ export function due(state,schedule,now) {
     return true;
 };
 
+// The cycle at this policy's own limit, or the year at the plan's yearly cap; null: not known yet.
 export function exceeded(settings,snapshot) {
-    if (!settings.enabled) return false;
+    if (!settings.enabled && settings.yearly_cut!==true) return false;
     if (snapshot.clock_ok!==true || !(type(snapshot.cycle_used) in ['int','double'])) return null;
-    return snapshot.cycle_used>=settings.limit_gb*1000000000;
+    if (settings.enabled && snapshot.cycle_used>=settings.limit_gb*1000000000) return true;
+    if (settings.yearly_cut!==true) return false;
+    if (!(type(snapshot.yearly_used) in ['int','double']) || !(type(snapshot.yearly_limit) in ['int','double'])) return null;
+    return snapshot.yearly_limit>0 && snapshot.yearly_used>=snapshot.yearly_limit;
+};
+// which of the two holds data off: 'cycle', 'year' or null
+export function cut_by(settings,snapshot) {
+    if (exceeded(settings,snapshot)!==true) return null;
+    return settings.enabled && snapshot.cycle_used>=settings.limit_gb*1000000000 ? 'cycle' : 'year';
 };
 
 // Explicit I/O keeps offline tests on the real state machine without touching
@@ -115,7 +127,13 @@ export function controller(io) {
             if (type(request.config)!='object') die('invalid_config');
             io.configure(function() {
                 let settings=config(io.settings());
-                if ('quota' in request.config) settings.slots[slot]=request.config.quota;
+                if ('quota' in request.config) {
+                    let quota=request.config.quota;
+                    // a page from before sends no yearly_cut: the saved choice stays
+                    if (type(quota)=='object' && !('yearly_cut' in quota))
+                        quota={enabled:quota.enabled,limit_gb:quota.limit_gb,yearly_cut:settings.slots[slot].yearly_cut};
+                    settings.slots[slot]=quota;
+                }
                 if ('schedule' in request.config) settings.schedule=request.config.schedule;
                 io.write_config(config(settings));
             });

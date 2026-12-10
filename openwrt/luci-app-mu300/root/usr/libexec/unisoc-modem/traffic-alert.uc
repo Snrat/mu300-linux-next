@@ -17,20 +17,29 @@ export function project(s,quota,runtime,wan,slot,now) {
         !amount(s.daily_limit) || !whole(s.cycle_start || '',/^\d{4}-\d{2}-\d{2}$/) ||
         !whole(s.cycle_end || '',/^\d{4}-\d{2}-\d{2}$/)) return {available:false};
     let enabled=quota?.enabled===true && amount(quota.limit_gb) && quota.limit_gb>0;
-    let cutoff=enabled && policy.exceeded(quota,s)===true;
+    // the billing year (#519): its cap's notice after the cycle's, and the policy's yearly cut; a snapshot from
+    // before has no year and gives neither
+    let has_year=amount(s.yearly_limit) && amount(s.yearly_used) && whole(s.year_start || '',/^\d{4}-\d{2}-\d{2}$/) &&
+        whole(s.year_end || '',/^\d{4}-\d{2}-\d{2}$/);
+    let by=enabled || quota?.yearly_cut===true && has_year ? policy.cut_by(quota,s) : null;
+    let cutoff=by!=null;
     let blocked=cutoff && !runtime?.error && runtime?.active_slot===slot && runtime.blocked===true &&
         wan?.up===false && wan.pending===false && wan.autostart===false;
     let cycle=s.monthly_limit>0 && s.cycle_used>=s.monthly_limit;
+    let year=has_year && s.yearly_limit>0 && s.yearly_used>=s.yearly_limit;
     let daily=s.daily_limit>0 && s.today_used>=s.daily_limit;
-    let kind=cutoff ? (blocked?'cutoff':'pending') : cycle || daily ? 'notice' : null;
-    let key=kind ? join(':',[slot,cutoff?'cutoff':cycle?'cycle':'day',
-        !cutoff && !cycle ? core.day_key(now) : s.cycle_start,
-        int(cutoff?quota.limit_gb*1e9:cycle?s.monthly_limit:s.daily_limit),kind,
-        enabled?int(quota.limit_gb*1e9):0]) : null;
-    return {available:true,slot,notice:kind ? {key,kind,slot,daily:!cutoff && !cycle && daily,
-        used:int(!cutoff && !cycle && daily?s.today_used:s.cycle_used),
-        limit:int(cutoff?quota.limit_gb*1e9:cycle?s.monthly_limit:s.daily_limit),
-        plan:s.plan_name || '',cycle_start:s.cycle_start,cycle_end:s.cycle_end,
+    let kind=cutoff ? (blocked?'cutoff':'pending') : cycle || year || daily ? 'notice' : null;
+    let period=cutoff ? by : cycle ? 'cycle' : year ? 'year' : 'day';
+    let limit=int(cutoff ? (by=='cycle' ? quota.limit_gb*1e9 : s.yearly_limit) :
+        period=='cycle' ? s.monthly_limit : period=='year' ? s.yearly_limit : s.daily_limit);
+    // a monthly or daily notice keeps the key it had before the year, so one already closed stays closed
+    let key=kind ? join(':',[slot,cutoff ? (by=='year' ? 'year-cutoff' : 'cutoff') : period,
+        period=='day' ? core.day_key(now) : period=='year' ? s.year_start : s.cycle_start,
+        limit,kind,enabled?int(quota.limit_gb*1e9):0]) : null;
+    return {available:true,slot,notice:kind ? {key,kind,slot,daily:period=='day',yearly:period=='year',
+        used:int(period=='day'?s.today_used:period=='year'?s.yearly_used:s.cycle_used),
+        limit,plan:s.plan_name || '',
+        cycle_start:period=='year'?s.year_start:s.cycle_start,cycle_end:period=='year'?s.year_end:s.cycle_end,
         cutoff_enabled:enabled,cutoff_limit:enabled?int(quota.limit_gb*1e9):0} : null};
 };
 

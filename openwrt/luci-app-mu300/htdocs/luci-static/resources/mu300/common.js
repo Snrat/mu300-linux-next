@@ -1371,6 +1371,31 @@ var DASH_I18N = {
 	'」': ['”', '”']
 };
 Object.assign(DASH_I18N, {
+	/* the billing year and corrections by what is left (traffic.js, traffic-controls.js, home.js; #519) */
+	"本周期": ["Cycle", "Dönem"],
+	"本年": ["Year", "Yıl"],
+	"年度剩余": ["Remaining this year", "Bu yıl kalan"],
+	"本计费年已用": ["Used this billing year", "Bu fatura yılında kullanılan"],
+	"年度额度：": ["Yearly allowance: ", "Yıllık kota: "],
+	"已用": ["used", "kullanılan"],
+	"本计费年的用量从 %s 起统计，可以在下方按运营商的数据校准。": ["This billing year is counted from %s; you can correct it below with the operator's figure.", "Bu fatura yılı %s tarihinden itibaren sayılıyor; aşağıda operatörün verisiyle düzeltebilirsiniz."],
+	"已达到年度额度": ["Yearly allowance reached", "Yıllık kotaya ulaşıldı"],
+	"年度额度（GB）": ["Yearly allowance (GB)", "Yıllık kota (GB)"],
+	"计费年起始日（月-日）": ["Billing year starts on (MM-DD)", "Fatura yılı başlangıcı (AA-GG)"],
+	"年度额度为 0 表示没有年度套餐。计费年从起始日零点开始，2 月 29 日在平年按 2 月 28 日；年度用量按每日记录累计。": ["A yearly allowance of 0 means no yearly plan. The billing year starts at midnight on its start day (29 February is 28 February in a common year); its usage adds up the daily records.", "Yıllık kota 0 ise yıllık paket yoktur. Fatura yılı başlangıç gününün gece yarısında başlar (29 Şubat, artık olmayan yılda 28 Şubat sayılır); kullanımı günlük kayıtlardan toplanır."],
+	"校准本周期（可选）": ["Correct this cycle (optional)", "Bu dönemi düzelt (isteğe bağlı)"],
+	"按已用": ["As used", "Kullanılan olarak"],
+	"按剩余": ["As remaining", "Kalan olarak"],
+	"本周期流量（GB）": ["This cycle (GB)", "Bu dönem (GB)"],
+	"校准本计费年（可选）": ["Correct this billing year (optional)", "Bu fatura yılını düzelt (isteğe bağlı)"],
+	"本计费年流量（GB）": ["This billing year (GB)", "Bu fatura yılı (GB)"],
+	"校准只调整当前套餐周期或计费年，不修改每日和自然月历史；下个周期或计费年自动恢复实际统计。按剩余校准时，已用 = 额度 − 剩余，需要先设置对应额度。": ["A correction only adjusts the current cycle or billing year, not the daily and monthly history; the next cycle or year counts normally again. As remaining, used = allowance − remaining, so that allowance must be set.", "Düzeltme yalnızca geçerli dönemi veya fatura yılını değiştirir, günlük ve aylık geçmişi değiştirmez; sonraki dönem veya yıl yeniden normal sayılır. Kalan olarak girildiğinde kullanılan = kota − kalan olduğundan ilgili kota ayarlanmış olmalıdır."],
+	"校准流量统计？": ["Correct the usage count?", "Kullanım sayımı düzeltilsin mi?"],
+	"这会按输入值调整当前套餐周期或计费年的已用流量，每日和自然月记录不变。": ["This sets the used data of the current cycle or billing year from the values entered; the daily and monthly records stay as they are.", "Bu, geçerli dönemin veya fatura yılının kullanılan verisini girilen değerlere göre ayarlar; günlük ve aylık kayıtlar değişmez."],
+	"备份文件过大（最大 64 KiB）": ["Backup file is too large (maximum 64 KiB)", "Yedek dosyası çok büyük (en fazla 64 KiB)"],
+	"年度额度用完也断网": ["Also cut off at the yearly allowance", "Yıllık kotada da kes"],
+	"年度断网使用上方套餐设置的年度额度，可以单独开启；到下一个计费年或调高年度额度后恢复。": ["The yearly cutoff uses the yearly allowance of the plan above and can be on by itself; data comes back in the next billing year or when the allowance is raised.", "Yıllık kesme yukarıdaki paketin yıllık kotasını kullanır ve tek başına açılabilir; veri bir sonraki fatura yılında veya kota artırıldığında geri gelir."],
+	"未设置年度额度": ["No yearly allowance set", "Yıllık kota ayarlanmadı"],
 	/* SIM PIN/PUK unlock (sim.js) */
 	'PIN 解锁': ['PIN unlock', 'PIN kilidini aç'],
 	'多次输错 PIN 会锁成 PUK，多次输错 PUK 会永久锁卡；不确定时请先向运营商确认。': ['Too many wrong PINs lock the card with its PUK, and too many wrong PUKs block it for good; ask the operator when unsure.', 'Çok sayıda yanlış PIN kartı PUK ile kilitler, çok sayıda yanlış PUK ise kartı kalıcı olarak engeller; emin değilseniz operatörünüze danışın.'],
@@ -1399,7 +1424,6 @@ Object.assign(DASH_I18N, {
   "正在导入流量池备份…": ["Importing traffic pool backup…", "Trafik havuzu yedeği içe aktarılıyor…"],
   "备份文件无效或已损坏": ["Invalid or damaged backup file", "Yedek dosyası geçersiz veya bozuk"],
   "备份文件过大": ["Backup file is too large", "Yedek dosyası çok büyük"],
-  "备份文件过大（最大 32 KiB）": ["Backup file is too large (maximum 32 KiB)", "Yedek dosyası çok büyük (en fazla 32 KiB)"],
   "无法读取备份文件": ["Could not read the backup file", "Yedek dosyası okunamadı"],
   "确认导入流量池备份？": ["Import this traffic pool backup?", "Bu trafik havuzu yedeği içe aktarılsın mı?"],
   "将替换目标 ": ["This will replace ", "Şunun yerine geçecek: "],
@@ -1838,6 +1862,13 @@ function fmtTrafficBytes(b) {
 	var value = Number(b.toFixed(i === 0 ? 0 : 2));
 	if (value >= 1000 && i < u.length - 1) { value = 1; i++; }
 	return value + ' ' + u[i];
+}
+// The billing period whose remaining comes first (dikeckaan/mu300-linux#519): 'year' or 'cycle'. With both caps set the
+// one closer to its cap; a tie goes to the year, the longer commitment. A status from before the year has no yearly_limit.
+function trafficPeriod(s) {
+	if (!s || !(s.yearly_limit > 0)) return 'cycle';
+	if (!(s.monthly_limit > 0)) return 'year';
+	return s.yearly_used / s.yearly_limit >= s.cycle_used / s.monthly_limit ? 'year' : 'cycle';
 }
 function fmtRate(bps) {
 	if (bps == null || isNaN(bps) || bps < 0) return '--';
@@ -2427,7 +2458,7 @@ return baseclass.extend({
 	callTtlGet: callTtlGet, callTtlSet: callTtlSet, callUsbGet: callUsbGet, callUsbSet: callUsbSet,
 	callUsbNetList: callUsbNetList, callUsbNetAdd: callUsbNetAdd,
 	carrierName: carrierName, qLabel: qLabel, qCol: qCol, qScore: qScore,
-	esc: esc, fmtBatteryCurrent: fmtBatteryCurrent, fmtBatterySummary: fmtBatterySummary, fmtBytes: fmtBytes, fmtTrafficBytes: fmtTrafficBytes, fmtRate: fmtRate, fmtUptime: fmtUptime, PLMN_CN: PLMN_CN,
+	esc: esc, fmtBatteryCurrent: fmtBatteryCurrent, fmtBatterySummary: fmtBatterySummary, fmtBytes: fmtBytes, fmtTrafficBytes: fmtTrafficBytes, trafficPeriod: trafficPeriod, fmtRate: fmtRate, fmtUptime: fmtUptime, PLMN_CN: PLMN_CN,
 	uiLanguage: uiLanguage, translate: translate, localize: localize, localizeMenu: localizeMenu,
 	injectCss: injectCss, v: v, set: set, spark: spark, neighborRows: neighborRows,
 	toast: toast, busy: busy, confirmBox: confirmBox, alertBox: alertBox, choiceBox: choiceBox,

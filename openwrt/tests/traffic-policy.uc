@@ -36,6 +36,35 @@ for (let bad in [null,[],{slots:[]},{slots:null},{slots:{'0':null}},{schedule:nu
     {slots:{'0':{enabled:false,limit_gb:'2'}}},{schedule:{enabled:true,time:'24:00'}},
     {schedule:{enabled:true,time:'7:00'}},{schedule:{enabled:'true',time:'07:00'}}])
     fails(()=>p.config(bad),'invalid configuration rejected');
+// The yearly cut (#519): off in a policy from before, its own switch, at the plan's yearly cap.
+check(p.config({slots:{'0':{enabled:true,limit_gb:2}}}).slots['0'].yearly_cut===false,'a policy from before keeps the yearly cut off');
+fails(()=>p.config({slots:{'0':{enabled:false,limit_gb:0,yearly_cut:1}}}),'yearly cut is a boolean');
+{
+    let yearly=p.config({slots:{'1':{enabled:false,limit_gb:0,yearly_cut:true}}});
+    check(p.needed(yearly,{}),'the yearly cut alone runs the worker');
+    let q=yearly.slots['1'], snap={clock_ok:true,cycle_used:5e9,yearly_used:99e9,yearly_limit:100e9};
+    check(p.exceeded(q,snap)===false && p.cut_by(q,snap)==null,'below the yearly cap');
+    snap.yearly_used=100e9;
+    check(p.exceeded(q,snap)===true && p.cut_by(q,snap)=='year','at the yearly cap');
+    snap.yearly_limit=0;
+    check(p.exceeded(q,snap)===false,'no yearly cap, no yearly cut');
+    check(p.exceeded(q,{clock_ok:true,cycle_used:5e9})===null,'a snapshot from before the year is not known');
+    q.enabled=true;q.limit_gb=5;snap.yearly_limit=100e9;
+    check(p.cut_by(q,snap)=='cycle','the cycle line first');
+    q.yearly_cut=false;snap.cycle_used=1;
+    check(p.exceeded(q,snap)===false,'the year is only a cut when asked');
+}
+{
+    let f=fixture();f.settings.slots['0']={enabled:false,limit_gb:0,yearly_cut:true};
+    f.snapshots['0']={clock_ok:true,cycle_used:1,yearly_used:3e9,yearly_limit:3e9};f.c.tick(false);
+    check(!!f.state.stopped && !f.network.up,'the yearly cap stops WAN');
+    f.snapshots['0'].yearly_limit=4e9;f.c.tick(false);
+    check(f.network.up && !f.state.stopped,'a raised yearly cap restores it');
+    f.c.api('set',{slot:'0',config:{quota:{enabled:false,limit_gb:0}}});
+    check(f.settings.slots['0'].yearly_cut===true,'a page from before that saves the quota keeps the yearly cut');
+    f.c.api('set',{slot:'0',config:{quota:{enabled:false,limit_gb:0,yearly_cut:false}}});
+    check(f.settings.slots['0'].yearly_cut===false,'the new page turns it off');
+}
 {
     let f=fixture();f.snapshots['0'].cycle_used=1999999999;f.c.tick(false);
     check(!f.state.stopped && f.network.up,'below threshold');

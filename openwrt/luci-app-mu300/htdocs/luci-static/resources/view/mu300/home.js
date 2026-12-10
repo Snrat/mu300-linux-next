@@ -581,8 +581,10 @@ return view.extend({
 		var traffic = i.traffic && i.traffic.clock_ok && i.ts - i.traffic.updated_at < 30 ? i.traffic : null;
 		M.set('tr-day', traffic ? M.fmtTrafficBytes(traffic.today_used) : '--');
 		M.set('tr-month', traffic ? M.fmtTrafficBytes(traffic.month_used) : '--');
-		M.set('tr-left', traffic ? (traffic.remaining == null ? M.translate('不限量') : M.fmtTrafficBytes(traffic.remaining)) : '--');
-		M.set('tr-plan', M.translate('套餐剩余') + (traffic && traffic.plan_name ? ' · ' + traffic.plan_name : ''));
+		// what is left of the period closer to its cap, the cycle or the billing year (#519)
+		var year = traffic && M.trafficPeriod(traffic) === 'year';
+		M.set('tr-left', traffic ? (year ? M.fmtTrafficBytes(traffic.yearly_remaining) : traffic.remaining == null ? M.translate('不限量') : M.fmtTrafficBytes(traffic.remaining)) : '--');
+		M.set('tr-plan', M.translate(year ? '年度剩余' : '套餐剩余') + (traffic && traffic.plan_name ? ' · ' + traffic.plan_name : ''));
 		M.v('ip').innerHTML = M.esc(w.ip4 || '--') + (w.ip6 ? '<br>' + M.esc(w.ip6) : '');
 		M.set('dns', w.dns || '--');
 		M.set('apn', w.apn || '--');
