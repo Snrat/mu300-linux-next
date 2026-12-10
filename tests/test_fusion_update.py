@@ -989,7 +989,9 @@ class Extensions(Device):
         stub.mkdir()
         (stub / 'mu300-ext').write_text(
             '#!/bin/sh\necho "$@" >> "$STUBLOG/mu300-ext"\n'
-            'sed -i "s/\\"1.0-1\\"/\\"1.0-2\\"/" "$FUSION_ROOT/etc/mu300/extensions/alpha.json"\n')
+            # no sed -i: BSD sed (macOS) takes its next word for a backup suffix
+            'f="$FUSION_ROOT/etc/mu300/extensions/alpha.json"\n'
+            'sed "s/\\"1.0-1\\"/\\"1.0-2\\"/" "$f" > "$f.new" && mv "$f.new" "$f"\n')
         (stub / 'mu300-ext').chmod(0o755)
         result = self.run_updater(f'OPERATION=extension-install; STATUS=extensions-status.json; BIN="{stub}"; '
                                   'extension_install alpha')

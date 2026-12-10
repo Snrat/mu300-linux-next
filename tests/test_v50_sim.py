@@ -220,6 +220,7 @@ class V50Cards(CardsFixture):
         assembly=(TOP/'openwrt/build-rootfs.sh').read_text()
         self.assertIn('chmod 0755 $R/opt/mu300/bin/mu300-v50-card-pair',assembly)
 
+    @requires('/proc/uptime', why='v50-sim times SIM switching with /proc/uptime')
     def test_physical_switch_releases_old_registration_wait_preserving_data_intent(self):
         for shell in self.each_shell():
             for enabled in (True,False):

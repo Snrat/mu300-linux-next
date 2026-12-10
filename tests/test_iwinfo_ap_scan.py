@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 import unittest
 
-from helpers import TOP
+from helpers import TOP, requires
 
 patch = runpy.run_path(str(TOP/'openwrt/patch-iwinfo-ap-scan.py'))
 
@@ -99,7 +99,7 @@ class Patch(unittest.TestCase):
         self.assertNotEqual(subprocess.run(['sh','-n'], input=body(broken), text=True,
                                           capture_output=True).returncode, 0)
 
-    @unittest.skipUnless(shutil.which('sh') and shutil.which('sed'), 'Requires a POSIX shell and sed')
+    @requires('linux', 'sh', 'sed', why="the step runs in the Linux build container, with GNU sed's -i")
     def test_source_edit_runs_again_in_the_reused_buildroot(self):
         # The buildroot volume keeps the Makefile edit: a second build must find it done, not fail.
         script = (TOP/'openwrt/build-iwinfo-ap-scan-inner.sh').read_text()
