@@ -32,10 +32,13 @@ class ChargeControl(unittest.TestCase):
         for path in cls.scripts.rglob('*'):
             if path.is_file():
                 path.chmod(0o755)
+        # The request, charge.uc's reply and its exit status pass through files here: see call().
+        cls.io_temp = tempfile.TemporaryDirectory(prefix='mu300-charge-io-')
+        cls.io = Path(cls.io_temp.name)
         cls.container = 'mu300-charge-test-'+uuid.uuid4().hex[:8]
         subprocess.run(['docker','run','-d','--name',cls.container,'--network','none','--platform','linux/arm64',
                         '-v',str(ROOT)+':/feature:ro','-v',str(cls.fixture)+':/fixture',
-                        '-v',str(cls.scripts)+':/usr/libexec/unisoc-modem:ro',
+                        '-v',str(cls.scripts)+':/usr/libexec/unisoc-modem:ro','-v',str(cls.io)+':/io',
                         IMAGE,'/bin/sleep','3600'],check=True,stdout=subprocess.DEVNULL)
 
     @classmethod
@@ -43,6 +46,7 @@ class ChargeControl(unittest.TestCase):
         subprocess.run(['docker','rm','-f',cls.container],check=True,stdout=subprocess.DEVNULL)
         cls.temp.cleanup()
         cls.scripts_temp.cleanup()
+        cls.io_temp.cleanup()
 
     def setUp(self):
         for path in self.fixture.iterdir():
@@ -63,14 +67,29 @@ class ChargeControl(unittest.TestCase):
     def write(self,path,value):path.write_text(str(value)+'\n')
 
     def call(self,action='get',data=None,board='u30air'):
-        cmd=['docker','exec','-i',self.container,'env','MU300_CHARGE_CONFIG=/fixture/config',
+        # charge.uc reads the request from a file and writes its reply and exit status to files, not through the
+        # stdio of `docker exec -i`. podman's exec (6.1.4 with conmon 2.2.1) can drop a command's whole output and
+        # still report exit 0: if the command ends before conmon has read the stdin podman sent, conmon closes the
+        # SOCK_SEQPACKET attach socket with those bytes unread, the kernel resets podman's end, and a read then gets
+        # ECONNRESET ahead of the output already queued, which podman takes for the end of the output. charge.uc
+        # reads stdin only for `configure`, so any other call could lose its reply under load. Without -i podman
+        # sends nothing on that socket; a call whose command never ran leaves no status file and fails here.
+        for name in ('reply','error','status'):(self.io/name).unlink(missing_ok=True)
+        (self.io/'request').write_text(json.dumps(data or {}))
+        cmd=['docker','exec',self.container,'env','MU300_CHARGE_CONFIG=/fixture/config',
              'MU300_CHARGE_SYS=/fixture/power','MU300_CHARGE_STATE=/fixture/state.json',
              'MU300_CHARGE_TYPEC=/fixture/typec','MU300_CHARGE_DEVICE='+board,
              'MU300_CHARGE_POLICY=/fixture/host_policy',
+             '/bin/sh','-c','"$@" </io/request >/io/reply 2>/io/error; echo $? >/io/status','sh',
              '/usr/bin/ucode','/feature/usr/libexec/unisoc-modem/charge.uc',action]
-        r=subprocess.run(cmd,input=json.dumps(data or {}),capture_output=True,text=True,timeout=15)
+        r=subprocess.run(cmd,stdin=subprocess.DEVNULL,capture_output=True,text=True,timeout=15)
         self.assertEqual(r.returncode,0,r.stderr)
-        result=json.loads(r.stdout)
+        self.assertTrue((self.io/'status').exists(),'docker exec did not run charge.uc: '+r.stderr)
+        error=(self.io/'error').read_text()
+        self.assertEqual((self.io/'status').read_text().strip(),'0',error)
+        reply=(self.io/'reply').read_text()
+        self.assertTrue(reply.strip(),'charge.uc printed nothing: '+error)
+        result=json.loads(reply)
         self.assertEqual((self.charger/'input_current_limit').read_text().strip(),'2000000')
         self.assertEqual((self.battery/'calibrate').read_text().strip(),'untouched')
         return result
