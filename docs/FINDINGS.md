@@ -1600,8 +1600,28 @@ primary 的 secondary，promote_secondaries 为 0（内核默认值）时会随�
 （顺带应用所有已提交未生效的网络配置），再从 netifd 即将结束的子进程里依次调用 down 和
 up，down 会把接口的 autostart 置为否，up 才恢复。
 
-验证只是离线的：`tests/test_cellular_mobility.py` 新增换地址交回 netifd（三组地址，内核
+修复提交时的验证只是离线的：`tests/test_cellular_mobility.py` 新增换地址交回 netifd（三组地址，内核
 有无旧地址，bash 和 BusyBox ash）、增加 IPv4 或只改掩码或 DNS 仍原地更新、监视器在 CGEV
 和 renew 两条路径上以状态 2 退出、启动期间和退出清理时收到 USR1 都不受影响；原来的夹具改成同一地址换掩码
 和 DNS，继续覆盖原地更新。换地址的新测试在修复前的脚本上失败 12 项。根因（基带侧 CGDATA 绑定，还是主机侧 sipa 网卡的开关状态）没有在设备上
 确认，Fusion 的 6.18 内核上是否同样停滞也没有实测：运营商换地址无法按需触发。
+
+同日晚在 U30 Air 上做了模拟（batch1234 镜像，6.18.67，数据卡 SIM2 中国移动，IPV4V6）。这是从 AP
+侧主动制造的重建，不是运营商换地址：
+
+- 经监视器自己的 SIM2 通道发 `AT+SPACTCARD=1;+CGACT=0,1;+CGACT=1,1`（两次）或 `+CGATT=0`、
+  `+CGATT=1`（一次），网络每次都给了新 IPv4。之后 sipa_eth8 的发送计数在涨、接收停住，ping 全部
+  失败；内核反复报 `sipa 25220000.sipa: errcode is 12`，这是 `sipa_skb_send.c` 上行发送完成时的
+  错误，即上行包被 IPA 退回。只有完整 setup（CGACT=1、CGDATA、开网卡）之后，2 到 3 秒恢复。
+  所以 6.18 上，上下文在 setup 之外重建后同样会失去数据通路。
+- 三次 nr0 上都没有 `+CGEV`，`+CGACT?` 读到 1,0。从 AP 侧造不出 #573 那种“上下文仍激活、地址换了”
+  的状态，这次修复判断换地址的分支没有在硬件上触发过。恢复靠的是已有路径：
+  - 没有 renew 时，停了约 39 秒和 60 秒，然后有人执行了 `ifup wan`（日志里有 `/sbin/ifup` 的
+    network reload 痕迹；代码里只有 mobile-data 的 watch 会 ifup，但它的输出被丢弃，无法直接确认）；
+  - 第 8 秒发一次 renew 时，监视器确认失活 6 秒后交回 netifd，第 17 秒恢复。
+- 修复后的 `mu300cell-v6.sh` 临时装上：setup、renew（`bearer unchanged`）正常；同样的模拟加 renew
+  在第 18 秒恢复，交回 netifd 后 2 秒连上，没有多出一轮 teardown。随后换回原文件，哈希一致。
+- 发现 watch 的 stdout 和 stderr 都是 /dev/null：`mu300-post` 的 cellwatch 实例没有
+  `procd_set_param stderr 1`，它判断断线、重连的原因都不进日志。
+
+运营商真正重建时，上下文读到激活还是未激活，仍要等真实事件；读到未激活时，原有路径会恢复。
