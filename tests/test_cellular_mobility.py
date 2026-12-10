@@ -530,6 +530,16 @@ watch
         self.assertEqual(r.returncode, 99, r.stderr)
         return (self.tmp / 'calls').read_text()
 
+    def test_openwrt_logs_what_the_watch_says(self):
+        # it reconnected twice in the 2026-12-10 U30 Air simulation, and nothing said why: procd had no output
+        post = (TOP / 'openwrt/overlay/etc/init.d/mu300-post').read_text()
+        start = post.index('procd_open_instance cellwatch')
+        instance = post[start:post.index('procd_close_instance', start)]
+        self.assertIn('/opt/mu300/bin/mobile-data watch', instance)
+        self.assertIn('procd_set_param stderr 1', instance)
+        self.assertIn('procd_set_param stdout 1', instance)
+        self.assertIn('>&2', MOBILE[MOBILE.index('watch() {'):MOBILE.index('\n# Radio quality')])
+
     def test_address_change_requests_renew_not_redial(self):
         calls = self.run_watch()
         self.assertIn('ubus call network.interface.wan renew', calls)
