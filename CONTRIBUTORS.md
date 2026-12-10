@@ -124,6 +124,7 @@ GitHub 的 Contributors 侧栏只统计默认分支上的提交作者，而且�
 |---|---|
 | [@cyjx007](https://github.com/cyjx007) | 报告 dikeckaan/mu300-linux#339（WCN EDMA 日志刷屏），修复提交 `91027fa6` 以 Co-authored-by 署名 |
 | [@FR46M3N7-P4R71CL3](https://github.com/FR46M3N7-P4R71CL3) | 报告 dikeckaan/mu300-linux#495（只有 IPv6 的运营商拨不上号）并贴出补丁，`4d39705f` 以 Co-authored-by 署名 |
+| [@atopos31](https://github.com/atopos31) | 报告 dikeckaan/mu300-linux#573（运营商换 IPv4 后下行停滞），附实测日志和换地址时重建连接的本地验证；`6d7b5c5b` 改写采用，以 Co-authored-by 署名 |
 | Eliott PXL（没有 GitHub 账号） | DeeJayMX/mu300-linux `330b4f9d` 的作者：LTE 时间提前量，经 dikeckaan/mu300-linux#547 移植，`dc1fcd0e` 以 Co-authored-by 署名 |
 | [@Xiaol1n173](https://github.com/Xiaol1n173) | 问题报告，提交 `0c63d0a4` 中致谢 |
 | [@eamonxg](https://github.com/eamonxg) | OpenWrt 面板相关工作，提交 `d2aea7dc` 中致谢 |
