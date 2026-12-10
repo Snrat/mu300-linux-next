@@ -7,6 +7,7 @@ let now=1794960000, down=0, up=0, restarted=0, writes=0, switching=false, calls=
 const io={
     settings:()=>clone(cfg),state:()=>clone(state),save:(s)=>{state=clone(s);writes++;},
     status:()=>null,active_slot:()=>slot,snapshot:(s)=>snapshots[s],uci:(key,value)=>value,
+    configure:(fn)=>fn(),write_config:(s)=>{cfg=clone(s);},data_allowed:()=>true,
     now:()=>now,boot:()=>'same-boot',switching:()=>switching,
     bus:(iface,method)=>{
         calls++; assert(iface=='wan');
@@ -38,3 +39,14 @@ assert(down==10000 && up==10000 && restarted==10000,'lost/duplicate actions');
 gc();
 print(sprintf('PASS 10000 dual-SIM cycles, 70000 ticks, down=%d up=%d restart=%d writes=%d\n',down,up,restarted,writes));
 print(fs.readfile('/proc/self/status'));
+
+for(let i=0;i<10000;i++) {
+ slot=''+(i%2);cfg=p.config({});cfg.slots[slot]={enabled:true,limit_gb:1};
+ snapshots[slot]={clock_ok:true,cycle_used:1e9};c.tick(false);
+ assert(c.data({slot,enabled:true,confirm:false}).needs_confirm && !network.up);
+ assert(c.data({slot,enabled:true,confirm:true}).enabled && network.up);
+ c.tick(false);assert(network.up && !cfg.slots[slot].enabled);
+ c.data({slot,enabled:false,confirm:false});c.tick(false);assert(!network.up);
+ c.data({slot,enabled:true,confirm:false});assert(network.up);
+}
+print('PASS 10000 screen toggle, consent, next sample and manual-off cycles\n');

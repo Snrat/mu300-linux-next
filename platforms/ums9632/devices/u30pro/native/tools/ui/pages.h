@@ -20,7 +20,7 @@
 enum { PG_HOME, PG_SIGNAL, PG_TRAFFIC, PG_FUNC, NPAGES };
 static const char *const page_names[NPAGES] = { "主页", "信号", "流量", "功能" };
 
-enum { FN_WIFI, FN_POWER, FN_BATLOG, FN_SYSTEM, FN_DISPLAY, FN_ABOUT, FN_LOCK, FN_DATA_SIM, NFN_BUILTIN };
+enum { FN_WIFI, FN_POWER, FN_BATLOG, FN_SYSTEM, FN_DISPLAY, FN_ABOUT, FN_LOCK, FN_DATA_SIM, FN_TRAFFIC, FN_CERT, NFN_BUILTIN };
 enum { SH_NONE, SH_CTRL, SH_SMS };
 
 enum { OV_NONE, OV_QR, OV_SMS };
@@ -28,7 +28,8 @@ enum { H_NONE, H_WIFI_TOGGLE, H_QR, H_RECONNECT, H_SLEEP, H_THEME, H_REBOOT, H_C
        H_SMS_REFRESH, H_QR_ADMIN, H_BACK, H_SHEET_CLOSE, H_OPEN_SMS, H_OPEN_POWER, H_WAKE, H_LOCK_TOGGLE, H_PIN_SET, H_RELAY_TOGGLE, H_BYPASS,
        H_SIG_RAT, H_OPEN_BATLOG, H_GLASS, H_GLASS_BLUR, H_GLASS_TINT, H_WP_DIM, H_WP_LIVE,
        H_POWER_OFF, H_POWER_RESTART, H_POWER_CANCEL, H_POWER_CONFIRM, H_CALL_IGNORE, H_CALL_HANGUP, H_DATA_SIM0, H_DATA_SIM1, H_DATA_SIM2, H_DATA_SIM3,
-       H_SMS_ROW = 100, H_GOTO = 200, H_FN = 300, H_PIN = 500, H_BH_RANGE = 600 };
+       H_TRAFFIC_OK, H_OPEN_TRAFFIC, H_WIFI_SLEEP_OPEN, H_DATA_TOGGLE, H_DATA_CONFIRM, H_DATA_CANCEL,
+       H_SMS_ROW = 100, H_GOTO = 200, H_FN = 300, H_PIN = 500, H_BH_RANGE = 600, H_WIFI_SLEEP_TIME = 700 };
 /* keys of the PIN pad: H_PIN + 0..9 digits, then delete, confirm and cancel (setting a new PIN), back (unlock pad -> lock screen) */
 enum { PIN_DEL = 10, PIN_OK, PIN_CANCEL, PIN_BACK };
 /* what covers the screen: nothing, the unlock pad, the pad for a new PIN (first entry, then the repetition), the lock screen */
@@ -47,6 +48,8 @@ static Hit hits[MAXHITS];
 static int nhits, g_reg;
 static long g_ms;
 static int charger_only;
+static int traffic_popup, traffic_waiting;
+static unsigned traffic_check;
 static int theme_idx, ov, ov_arg, sms_scroll, sms_lines_n;
 static Sms sms_detail;
 static int sms_detail_slot, sms_list_scroll;
@@ -64,6 +67,9 @@ static const char *const data_card_names[] = {"内置卡1", "内置卡2", "内�
 static long data_sim_busy_until;
 static unsigned data_sim_request;
 static int data_sim_target = -1;
+static long data_toggle_busy_until;
+static unsigned data_toggle_request;
+static int data_toggle_slot, data_confirm;
 static int sheet = SH_NONE, fn_sub = -1;
 static float sheet_pos;
 static int bright_max = 1024, off_idx = 2;	/* bright_max: the "on" level of the backlight (it cannot dim) */
@@ -113,6 +119,9 @@ static long press_t0, press_rel;
 static float press_peak, press_env;
 /* eased copies of the values drawn as arcs (the numbers next to them stay exact) */
 static float sm_lv, sm_cpu, sm_mem, sm_snr;
+static int wifi_sleep_menu;
+static const int wifi_sleep_times[] = {5,10,30,60,120,0};
+static const char *const wifi_sleep_labels[] = {"5 分钟","10 分钟","30 分钟","1 小时","2 小时","不休眠"};
 static long wifi_busy_until, recon_busy_until, relay_busy_until;
 static long bypass_busy_until;
 static unsigned bypass_request;
@@ -189,7 +198,7 @@ static int nfn_entries;
 
 static void fn_build(void)
 {
-	static const char *const names[NFN_BUILTIN] = { "Wi-Fi", "电源", "电池记录", "系统", "显示", "关于", "锁屏", "切换上网卡" };
+	static const char *const names[NFN_BUILTIN] = { "Wi-Fi", "电源", "电池记录", "系统", "显示", "关于", "锁屏", "切换上网卡", "流量", "认证信息" };
 
 	nfn_entries = 0;
 	for (int i = 0; i < NFN_BUILTIN; i++) {
@@ -527,13 +536,6 @@ static void ic_moon(Cv *c, float cx, float cy, float s, uint32_t col, uint32_t u
 	gx_circle(c, cx + s * .42f, cy - s * .3f, s * .7f, under, 255);
 }
 
-static void ic_palette(Cv *c, float cx, float cy, float s)
-{
-	gx_circle(c, cx - s * .45f, cy + s * .3f, s * .3f, themes[0].a, 255);
-	gx_circle(c, cx + s * .45f, cy + s * .3f, s * .3f, themes[1].a, 255);
-	gx_circle(c, cx, cy - s * .5f, s * .3f, themes[2].a, 255);
-}
-
 static void ic_power(Cv *c, float cx, float cy, float s, uint32_t col)
 {
 	gx_arc(c, cx, cy + s * .05f, s * .78f, s * .22f, 40.f, 320.f, col, 255, 1);
@@ -792,37 +794,126 @@ static void chart(Cv *c, float x, float y, float w, float h)
 	}
 }
 
+static void traffic_bar(Cv *c, int y)
+{
+    float fraction = D.traffic.limit ? gx_clamp((float)((double)D.traffic.used / D.traffic.limit), 0.f, 1.f) : 0.f;
+    gx_rrect(c, 54, (float)y, 132, 5, 2.5f, C_TXT, 30);
+    if (fraction > 0.f) gx_rrect(c, 54, (float)y, 132 * fraction, 5, 2.5f,
+        D.traffic.used >= D.traffic.limit ? C_WARN : TH()->a, 255);
+}
+
 static void page_traffic(Cv *c)
 {
-	const Theme *th = TH();
-	char num[24], b[64], b2[32], b3[32];
-	const char *unit;
+    char num[24], text[80], fit[80];
+    const char *unit;
+    title(c, PG_TRAFFIC, 0);
+    chart(c, 38, 46, 164, 40);
+    for (int i = 0; i < 2; i++) {
+        int x = i ? 143 : 55;
+        fmt_rate(i ? D.tx_bps : D.rx_bps, num, sizeof num, &unit);
+        snprintf(text, sizeof text, "%s %s", num, unit);
+        gx_fit(FN14, text, 73, fit, sizeof fit);
+        ic_arrow(c, (float)x - 9, 101, 4, !i, i ? TH()->b : TH()->a);
+        TXT(c, FN14, x, 107, fit, C_TXT);
+    }
+    // Match the chart width and keep comparable clearance from the round bezel.
+    card_p(c, 38, 116, 164, 80, 18, H_OPEN_TRAFFIC);
+    hit_add(38, 116, 164, 80, H_OPEN_TRAFFIC, 0, 0);
+    hit_fb(FB_BG, 0, 0, 0, 0, 0);
+    if (!D.traffic.ready) {
+        TXTC(c, FN14, 120, 150, "流量统计暂不可用", C_DIM);
+        TXTC(c, FN12, 120, 174, "请稍后重试", C_DIM);
+        return;
+    }
+    TXTC(c, FN12, 78, 134, "今日用量", C_DIM);
+    TXTC(c, FN12, 162, 134, D.traffic.yearly ? "年度剩余" : "套餐剩余", C_DIM);
+    gx_rect(c, 120, 125, 1, 45, C_TXT, 24);
+    for (int i = 0; i < 2; i++) {
+        int x = i ? 162 : 78;
+        if (i && !D.traffic.limit) {
+            TXTC(c, FN16, x, 155, "不限量", TH()->a);
+            continue;
+        }
+        uint64_t value = i ? (D.traffic.used >= D.traffic.limit ? 0 : D.traffic.limit - D.traffic.used) : D.traffic.today;
+        fmt_traffic(value, text, sizeof text);
+        char *suffix = strrchr(text, ' ');
+        if (suffix) *suffix++ = 0;
+        gx_fit(FN16, text, 72, fit, sizeof fit);
+        TXTC(c, FN16, x, 155, fit, i ? TH()->a : C_TXT);
+        if (suffix) TXTC(c, FN12, x, 169, suffix, C_DIM);
+    }
+    if (D.traffic.limit) traffic_bar(c, 175);
+    if (D.traffic.limit) fmt_traffic_pair(D.traffic.used, D.traffic.limit, text, sizeof text);
+    else {
+        char used[32];fmt_traffic(D.traffic.used, used, sizeof used);
+        snprintf(text, sizeof text, "已用 %s", used);
+    }
+    gx_fit(FN12, text, 144, fit, sizeof fit);
+    TXTC(c, FN12, 120, 192, fit, C_DIM);
+}
 
-	title(c, PG_TRAFFIC, 0);
-	chart(c, 38, 46, 164, 66);
-	for (int i = 0; i < 2; i++) {
-		int x = i ? 164 : 76;
-		double bps = i ? D.tx_bps : D.rx_bps;
+static void page_traffic_detail(Cv *c)
+{
+    char text[96], fit[96], used[32];
+    title_sub(c, "流量");
+    if (!D.traffic.ready) { TXTC(c, FN14, 120, 118, "流量统计暂不可用", C_DIM); return; }
+    int off = scroll_begin(1);
+    gx_fit(FN14, D.traffic.label, 144, fit, sizeof fit);
+    TXTC(c, FN14, 120, 62 - off, fit, C_DIM);
+    card(c, 36, 73 - off, 168, 111, 18);
+    if (D.traffic.plan[0]) snprintf(text, sizeof text, "%s", D.traffic.plan);
+    else if (D.traffic.limit) {
+        fmt_traffic(D.traffic.limit, used, sizeof used);
+        snprintf(text, sizeof text, D.traffic.yearly ? "年度套餐 %s" : "套餐 %s", used);
+    } else snprintf(text, sizeof text, "未设置套餐额度");
+    gx_fit(FN14, text, 144, fit, sizeof fit);
+    TXTC(c, FN14, 120, 94 - off, fit, C_DIM);
+    fmt_traffic(D.traffic.limit ? (D.traffic.used >= D.traffic.limit ? 0 : D.traffic.limit - D.traffic.used) : D.traffic.used, text, sizeof text);
+    TXTC(c, FB22, 120, 122 - off, text, TH()->a);
+    TXTC(c, FN14, 120, 142 - off, D.traffic.limit ? (D.traffic.yearly ? "本年剩余" : "本周期剩余") : "本周期已用", C_DIM);
+    if (D.traffic.limit) traffic_bar(c, 153 - off);
+    fmt_traffic(D.traffic.used, used, sizeof used);
+    snprintf(text, sizeof text, D.traffic.limit ? "已用 %s" : "不限量", used);
+    TXTC(c, FN14, 120, 175 - off, text, C_TXT);
+    TXTC(c, FN14, 120, 207 - off, "上滑查看明细", C_DIM);
+    const char *labels[] = {"今日用量", "本月用量", "下次重置", "网卡累计下行", "网卡累计上行"};
+    for (int i = 0; i < 5; i++) {
+        int y = 220 + i * 52 - off;
+        if (y > VIEW_BOT || y + 46 < VIEW_TOP) continue;
+        card(c, 36, y, 168, 46, 18);
+        TXT(c, FN14, 50, y + 18, labels[i], C_DIM);
+        if (i == 2) snprintf(text, sizeof text, "%s", D.traffic.end);
+        else fmt_traffic(i == 0 ? D.traffic.today : i == 1 ? D.traffic.month :
+            i == 3 ? D.rx_total : D.tx_total, text, sizeof text);
+        gx_fit(FN16, text, 140, fit, sizeof fit);
+        TXTR(c, FN16, 190, y + 38, fit, i == 2 ? C_TXT : TH()->a);
+    }
+    scroll_end(c, 1, 488);
+}
 
-		fmt_rate(bps, num, sizeof num, &unit);
-		ic_arrow(c, (float)x - 18, 132, 5.f, !i, i ? th->b : th->a);
-		TXTC(c, FN14, x + 6, 138, i ? "上行" : "下行", C_DIM);
-		{
-			int wn = gx_text_w(FB22, num), wu = gx_text_w(FN14, unit), x0 = x - (wn + 3 + wu) / 2;
-
-			TXT(c, FB22, x0, 168, num, C_TXT);
-			TXT(c, FN14, x0 + wn + 3, 168, unit, C_DIM);
-		}
-	}
-	fmt_bytes(D.rx_total, b2, sizeof b2);
-	fmt_bytes(D.tx_total, b3, sizeof b3);
-	snprintf(b, sizeof b, "↓%s  ↑%s", b2, b3);
-	{
-		char fit[64];
-
-		gx_fit(FN14, b, 146, fit, sizeof fit);
-		TXTC(c, FN14, 120, 196, fit, C_DIM);
-	}
+static void draw_traffic_alert(Cv *c)
+{
+    char text[96], fit[96];
+    uint32_t accent = D.traffic.alert == 3 ? C_BAD : C_WARN;
+    gx_circle(c, 120, 43, 18, accent, 28);
+    gx_circle(c, 120, 43, 12, accent, 16);
+    gx_rrect(c, 118.5f, 33, 3, 13, 1.5f, accent, 255);
+    gx_circle(c, 120, 51, 1.8f, accent, 255);
+    TXTC(c, FN16, 120, 86, "流量提醒", C_TXT);
+    snprintf(text, sizeof text, "%s · %s", D.traffic.label, D.traffic.daily ? "今日" : D.traffic.alert_yearly ? "本年" : "本周期");
+    gx_fit(FN14, text, 174, fit, sizeof fit);
+    TXTC(c, FN14, 120, 108, fit, C_DIM);
+    fmt_traffic(D.traffic.alert_used, text, sizeof text);
+    TXTC(c, FB22, 120, 138, text, accent);
+    const char *message = D.traffic.alert == 3 ? "已达断网线，上网已暂停" :
+        D.traffic.alert == 2 ? "已达断网线，正在暂停上网" : "已达提醒值，请留意用量";
+    TXTC(c, FN14, 120, 157, message, C_TXT);
+    float p = press_amt(H_TRAFFIC_OK);
+    gx_rrect(c, 66, 176, 108, 38, 19, TH()->a, 38 + (int)(p * 80));
+    gx_rrect_line(c, 66, 176, 108, 38, 19, 1, TH()->a, 100);
+    TXTC(c, FN16, 120, 201, "好的", C_TXT);
+    hit_add(66, 173, 108, 44, H_TRAFFIC_OK, 0, 0);
+    hit_fb(FB_BG, 0, 0, 0, 0, 0);
 }
 
 /* ------------------------------------------------------------------ WI-FI */
@@ -837,12 +928,30 @@ static const char *wifi_band_label(const char *band)
     return "";
 }
 
+static const char *wifi_sleep_label(void)
+{
+    if (!D.wifi_sleep_ready) return "--";
+    for (int i=0;i<6;i++) if (D.wifi_sleep_minutes==wifi_sleep_times[i]) return wifi_sleep_labels[i];
+    return "--";
+}
+static void page_wifi_sleep(Cv *c)
+{
+    title_sub(c,"Wi-Fi 休眠");
+    int off=scroll_begin(1), y=50-off;
+    for (int i=0;i<6;i++) {
+        setting_row(c,y,H_WIFI_SLEEP_TIME+i,wifi_sleep_labels[i],D.wifi_sleep_ready && D.wifi_sleep_minutes==wifi_sleep_times[i]?"已选":"");
+        y+=50;
+    }
+    scroll_end(c,1,y+off);
+}
+
 static void page_wifi(Cv *c)
 {
 	const Theme *th = TH();
 	char b[96], fit[96];
 	int off, y;
 
+	if (wifi_sleep_menu) {page_wifi_sleep(c);return;}
 	title_sub(c, "Wi-Fi");
 	off = scroll_begin(1);
 	y = 50 - off;
@@ -853,23 +962,24 @@ static void page_wifi(Cv *c)
 		const UiFont *sf = gx_has_all(FB22, D.ssid) ? FB22 : FN16;
 
 		marquee(c, sf, ROW_X + 14, ROW_X + ROW_W - 14, y + 29, D.ssid, D.wifi_active ? C_TXT : C_DIM);
-		TXTC(c, FN14, 120, y + 50, D.wifi_active ? "点按显示二维码" : "热点未开启", C_DIM);
+		TXTC(c, FN14, 120, y + 50, D.wifi_sleeping ? "热点已休眠" : D.wifi_active ? "点按显示二维码" : "热点未开启", C_DIM);
 	} else TXTC(c, FN16, 120, y + 36, "尚无热点配置", C_DIM);
 	y += 72;
-	setting_toggle(c, y, H_WIFI_TOGGLE, "热点", g_ms < wifi_busy_until ? wifi_want : D.wifi_active, g_ms < wifi_busy_until);
-	y += 44 + 26;
+	setting_toggle(c, y, H_WIFI_TOGGLE, "热点", g_ms < wifi_busy_until ? wifi_want : (D.wifi_active || D.wifi_sleeping), g_ms < wifi_busy_until);
+	y += 50;
+    setting_row(c,y,H_WIFI_SLEEP_OPEN,"自动休眠",wifi_sleep_label());
+    y += 44 + 26;
 	/* "5 GHz" -> "5G" keeps the line short */
 	if (D.channel) snprintf(b, sizeof b, "%s%sCH%d · %d 台设备", wifi_band_label(D.wifi_band), wifi_band_label(D.wifi_band)[0] ? " · " : "", D.channel, D.nclients);
 	else snprintf(b, sizeof b, "%d 台设备", D.nclients);
 	gx_fit(FN14, b, 150, fit, sizeof fit);
 	TXTC(c, FN14, 120, y, fit, C_DIM);
 	for (int i = 0; i < D.nclients && i < 6; i++) {
-		const char *ip = D.cl[i].ip, *dot = strrchr(ip, '.');
+		const char *ip = D.cl[i].ip;
 		char sip[24];
 
 		y += 24;
-		/* hosts of the router's own subnet show as ".101" */
-		if (dot && !strncmp(ip, "192.168.25.", 11)) snprintf(sip, sizeof sip, "%s", dot); else snprintf(sip, sizeof sip, "%.23s", ip);
+		snprintf(sip, sizeof sip, "%.23s", short_client_ip(ip, D.lan_ip));
 		gx_fit(FN14, D.cl[i].name[0] ? D.cl[i].name : "未知设备", 112 - gx_text_w(FN14, sip), fit, sizeof fit);
 		gx_circle(c, 58.f, (float)y - 5.f, 3.f, th->a, 255);
 		TXT(c, FN14, 66, y, fit, C_TXT);
@@ -1197,6 +1307,12 @@ static void ov_qr(Cv *c)
 	int n = 0;
 
 	scrim(c, 255);
+	if (ov_arg == 1 && !D.lan_ip[0]) {
+		TXTC(c, FN14, 120, 124, "网络未就绪", C_DIM);
+		hit_add(0, 0, 240, 240, H_CLOSE, 0, 0);
+		hit_fb(FB_NONE, 0, 0, 0, 0, 0);
+		return;
+	}
 	/* WIFI:T:WPA;S:<ssid>;P:<psk>;; with the reserved characters escaped */
 	for (s = D.ssid; *s && n < (int)sizeof esc_s - 3; s++) {
 		if (strchr("\\;,:\"", *s)) esc_s[n++] = '\\';
@@ -1214,7 +1330,7 @@ static void ov_qr(Cv *c)
 
 		snprintf(payload, sizeof payload, "%s", pl->text[0] ? pl->text : pl->msg);
 		if (!payload[0]) snprintf(payload, sizeof payload, " ");
-	} else if (ov_arg == 1) snprintf(payload, sizeof payload, "http://192.168.25.1/");
+	} else if (ov_arg == 1) snprintf(payload, sizeof payload, "http://%s/", D.lan_ip);
 	else if (D.psk[0]) snprintf(payload, sizeof payload, "WIFI:T:WPA;S:%s;P:%s;;", esc_s, esc_p);
 	else snprintf(payload, sizeof payload, "WIFI:T:nopass;S:%s;;", esc_s);
 	int ver = qr_encode(&q, payload, (int)strlen(payload));
@@ -1235,9 +1351,10 @@ static void ov_qr(Cv *c)
 		for (int x = 0; x < q.size; x++)
 			if (q.dark[y * q.size + x]) gx_rect(c, x0 + (x + 1) * mod, y0 + (y + 1) * mod, mod, mod, 0x0B1220, 255);
 	{
-		char fit[96];
+		char fit[96], label[64];
 
-		gx_fit(FN14, ov_arg >= 2 ? plugs[(ov_arg - 2) % (nplug > 0 ? nplug : 1)].title : (ov_arg == 1 ? "管理页面 192.168.25.1" : D.ssid), 150, fit, sizeof fit);
+		snprintf(label, sizeof label, "管理页面 %s", D.lan_ip);
+		gx_fit(FN14, ov_arg >= 2 ? plugs[(ov_arg - 2) % (nplug > 0 ? nplug : 1)].title : (ov_arg == 1 ? label : D.ssid), 150, fit, sizeof fit);
 		TXTC(c, FN14, 120, 198, fit, C_TXT);
 		TXTC(c, FN14, 120, 215, "点按关闭", C_DIM);
 	}
@@ -1391,6 +1508,17 @@ static void draw_power_menu(Cv *c)
 		hit_add(77, 181, 86, 32, H_POWER_CANCEL, 0, 0);
 		TXTC(c, FN14, 120, 202, "取消", C_DIM);
 	}
+}
+
+static void draw_data_confirm(Cv *c)
+{
+    TXTC(c, FB22, 120, 51, "开启数据", C_TXT);
+    TXTC(c, FN14, 120, 77, "已触发达量断网", C_WARN);
+    TXTC(c, FN14, 120, 96, "关闭当前卡的达量断网", C_DIM);
+    TXTC(c, FN14, 120, 115, "功能并开启数据？", C_DIM);
+    power_button(c, 127, H_DATA_CONFIRM, "关闭保护并开启", TH()->a);
+    hit_add(77, 177, 86, 32, H_DATA_CANCEL, 0, 0);
+    TXTC(c, FN14, 120, 198, "取消", C_DIM);
 }
 
 /* One closed Bezier silhouette, rather than separately joined icon strokes.

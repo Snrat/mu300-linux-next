@@ -125,6 +125,15 @@ static void bus_request(const char *what)
 	ubus_send_event(bus, "u30pro.panel.request", bus_b.head);
 }
 
+static void bus_traffic_request(unsigned check)
+{
+    if (!bus) return;
+    blob_buf_init(&bus_b, 0);
+    blobmsg_add_string(&bus_b, "request", "traffic_wake");
+    blobmsg_add_u32(&bus_b, "check", check);
+    ubus_send_event(bus, "u30pro.panel.request", bus_b.head);
+}
+
 static void bus_sms_read(const char *id, int slot)
 {
 	if (!bus) return;
@@ -214,6 +223,8 @@ static int m_status(struct ubus_context *c, struct ubus_object *o, struct ubus_r
 	blob_buf_init(&bus_b, 0);
 	blobmsg_add_u32(&bus_b, "page", (uint32_t)page);
 	blobmsg_add_u8(&bus_b, "screen_on", !asleep);
+    blobmsg_add_u8(&bus_b, "traffic_alert", traffic_popup);
+    blobmsg_add_u32(&bus_b, "traffic_check", traffic_check);
 	blobmsg_add_u8(&bus_b, "power_menu", power_menu);
 	blobmsg_add_u32(&bus_b, "power_confirmation", power_choice);
 	blobmsg_add_u32(&bus_b, "key_count", key_count);
@@ -286,6 +297,8 @@ static int m_feed(struct ubus_context *c, struct ubus_object *o, struct ubus_req
 	if (!tb[F_DATA]) return UBUS_STATUS_INVALID_ARGUMENT;
 	if (!tb[F_PARTIAL] || !blobmsg_get_bool(tb[F_PARTIAL])) {
 		D.nsms = 0;
+		D.lan_ip[0] = 0;
+		D.imei[0] = 0;
 		for (int i = 0; i < 6; i++) D.sms[i].id[0] = 0;
 		D.sinr_ok = D.nr = D.nr_idle = D.nr_rsrp_ok = D.nr_sinr_ok = 0;
 		D.bw_idx = -1;
@@ -306,6 +319,7 @@ static int m_feed(struct ubus_context *c, struct ubus_object *o, struct ubus_req
 		if (!strcmp(blobmsg_name(cur), "sms_error") && v[0]) toast_show(v, C_WARN, 2500);
 	}
 	D.feed_ok = 1;
+    traffic_receive();
 	if (!asleep) dirty = 1;
 	return 0;
 }
@@ -367,6 +381,27 @@ static int m_data_sim_result(struct ubus_context *c, struct ubus_object *o,
     return 0;
 }
 
+enum { DATA_OK, DATA_SLOT, DATA_CONFIRM, DATA_ERROR, __DATA_MAX };
+static const struct blobmsg_policy data_result_policy[__DATA_MAX] = {
+    [DATA_OK] = {"ok", BLOBMSG_TYPE_BOOL}, [DATA_SLOT] = {"slot", BLOBMSG_TYPE_INT32},
+    [DATA_CONFIRM] = {"needs_confirm", BLOBMSG_TYPE_BOOL}, [DATA_ERROR] = {"error", BLOBMSG_TYPE_STRING}
+};
+static int m_data_toggle_result(struct ubus_context *c, struct ubus_object *o,
+    struct ubus_request_data *req, const char *method, struct blob_attr *msg)
+{
+    struct blob_attr *tb[__Q_MAX], *r[__DATA_MAX];
+    blobmsg_parse(charge_policy, __Q_MAX, tb, blob_data(msg), blob_len(msg));
+    if (!tb[Q_TOKEN] || !tb[Q_RESULT]) return UBUS_STATUS_INVALID_ARGUMENT;
+    const char *token = blobmsg_get_string(tb[Q_TOKEN]);
+    if (!token[0] || strlen(token) > 10 || strspn(token,"0123456789") != strlen(token)) return UBUS_STATUS_INVALID_ARGUMENT;
+    blobmsg_parse(data_result_policy, __DATA_MAX, r, blobmsg_data(tb[Q_RESULT]), blobmsg_data_len(tb[Q_RESULT]));
+    if (!r[DATA_OK] || !r[DATA_SLOT] || blobmsg_get_u32(r[DATA_SLOT]) > 1) return UBUS_STATUS_INVALID_ARGUMENT;
+    data_toggle_complete((unsigned)strtoul(token,NULL,10), blobmsg_get_u32(r[DATA_SLOT]),
+        blobmsg_get_bool(r[DATA_OK]), r[DATA_CONFIRM] && blobmsg_get_bool(r[DATA_CONFIRM]),
+        r[DATA_ERROR] ? blobmsg_get_string(r[DATA_ERROR]) : "");
+    return 0;
+}
+
 static const struct ubus_method bus_methods[] = {
 	UBUS_METHOD_NOARG("status", m_status),
 	UBUS_METHOD("screen", m_screen, screen_policy),
@@ -374,6 +409,7 @@ static const struct ubus_method bus_methods[] = {
 	UBUS_METHOD("feed", m_feed, feed_policy),
 	UBUS_METHOD("charge_result", m_charge_result, charge_policy),
 	UBUS_METHOD("data_sim_result", m_data_sim_result, charge_policy),
+    UBUS_METHOD("data_toggle_result", m_data_toggle_result, charge_policy),
 	UBUS_METHOD("incoming", m_incoming, incoming_policy),
 	UBUS_METHOD("incoming_result", m_incoming_result, incoming_result_policy),
 	UBUS_METHOD_NOARG("reload", m_reload),
@@ -389,6 +425,11 @@ static int bus_fd(long now)
 	if (bus && (bus->sock.eof || bus->sock.error)) {
 		ubus_free(bus);
 		bus = NULL;
+        feed_set("wifi_sleep_ready", "0");
+        feed_set("data_ready", "0");
+        feed_set("traffic_ready", "0");
+        traffic_receive();
+        if (!asleep) dirty = 1;
 	}
 	if (!bus && now >= bus_retry) {
 		bus_retry = now + 2000;
@@ -397,7 +438,7 @@ static int bus_fd(long now)
 			ubus_free(bus);
 			bus = NULL;
 		}
-		if (bus) { bus_request("kick"); bus_request("call_refresh"); }
+		if (bus) { bus_request("kick"); bus_request("call_refresh"); bus_request("traffic_refresh"); bus_request("wifi_sleep_refresh"); }
 	}
 	return bus ? bus->sock.fd : -1;
 }

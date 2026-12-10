@@ -19,6 +19,15 @@ case ${1:-} in
     key-short|key-long|key-double)
         press=${1#key-}
         exec /usr/libexec/unisoc-modem/buttons run function "$press" ;;
+    wifi-sleep)
+        case ${2:-} in 0|5|10|30|60|120) ;; *) exit 2;; esac
+        if /usr/bin/ucode /usr/libexec/unisoc-modem/wifi-sleep set "$2"; then
+            ubus call u30pro.panel command '{"cmd":"toast 设置已保存"}' >/dev/null || true
+        else
+            ubus call u30pro.panel command '{"cmd":"toast 保存失败，请重试"}' >/dev/null || true
+            exit 1
+        fi
+        ;;
     wifi-on|wifi-off)
         # Apply the user's requested state, rather than toggling a second time
         # from a different snapshot while STA/AP interfaces are being reloaded.
@@ -36,6 +45,25 @@ case ${1:-} in
     relay-off) exec /opt/mu300/bin/wifi-client disconnect ;;
     charge-pause) charge_action pause "${2:-}" ;;
     charge-resume) charge_action resume "${2:-}" ;;
+    data-toggle)
+        slot=${2:-}; enabled=${3:-}; confirm=${4:-}; token=${5:-}
+        case $slot:$enabled:$confirm in [01]:[01]:[01]) ;; *) exit 2;; esac
+        case $token in ''|*[!0-9]*) exit 2;; esac
+        [ ${#token} -le 10 ] || exit 2
+        on=false; [ "$enabled" != 1 ] || on=true
+        consent=false; [ "$confirm" != 1 ] || consent=true
+        reply=$(printf '{"slot":"%s","enabled":%s,"confirm":%s}' "$slot" "$on" "$consent" |
+            /usr/bin/ucode /usr/libexec/unisoc-modem/traffic-policy data) || true
+        result=$(printf '%s' "$reply" | DATA_TOKEN="$token" DATA_SLOT="$slot" /usr/bin/ucode -e '
+            import * as fs from "fs";
+            let reply;
+            try {reply=json(fs.readfile("/dev/stdin"));} catch(e) {}
+            if(type(reply)!="object")reply={ok:0,error:"operation_failed"};
+            reply.ok=!!reply.ok;reply.slot=+getenv("DATA_SLOT");
+            print(sprintf("%J",{token:getenv("DATA_TOKEN"),result:reply}));')
+        ubus call u30pro.panel data_toggle_result "$result" >/dev/null || true
+        ubus send u30pro.panel.request '{"request":"kick"}' || true
+        ;;
     data-sim)
         target=${2:-}; token=${3:-}
         case $target in 0|1|2|3) ;; *) exit 2;; esac

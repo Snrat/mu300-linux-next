@@ -240,6 +240,7 @@ def main(include_modem=True):
         'www/luci-static/resources/view/mu300/sim.js':'openwrt/luci-app-mu300/htdocs/luci-static/resources/view/mu300/sim.js',
         'usr/share/ucode/mu300/high-rail.uc':'rootfs/overlay/usr/share/ucode/mu300/high-rail.uc',
         'usr/sbin/u30pro-ui-feed':'platforms/ums9632/devices/u30pro/overlay/usr/sbin/u30pro-ui-feed',
+        'usr/share/ucode/u30pro/traffic-screen.uc':'platforms/ums9632/devices/u30pro/overlay/usr/share/ucode/u30pro/traffic-screen.uc',
         'usr/libexec/unisoc-modem/wifi-relay':'platforms/ums9632/devices/u30pro/overlay/usr/libexec/unisoc-modem/wifi-relay',
         'usr/libexec/rpcd/u30pro-wifi-relay':'platforms/ums9632/devices/u30pro/overlay/usr/libexec/rpcd/u30pro-wifi-relay',
         'usr/share/ucode/mu300/wifi-relay.uc':'platforms/ums9632/devices/u30pro/overlay/usr/share/ucode/mu300/wifi-relay.uc',

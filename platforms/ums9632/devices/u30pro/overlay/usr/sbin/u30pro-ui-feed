@@ -7,6 +7,7 @@ import { cursor } from 'uci';
 import { info, status } from 'mu300.dash';
 import * as client from 'mu300.wifi-native';
 import { carrier_name } from 'mu300.carrier';
+import { project } from 'u30pro.traffic-screen';
 // Whole-subject match. From libucode 2026.07.09 a pattern without the s flag is multi-line: ^ and $ also
 // anchor at line breaks, so a match must cover the entire value for the value to be valid.
 function whole(s, re) { let m = match(s, re); return m && m[0] === '' + s ? m : null; }
@@ -16,6 +17,7 @@ const bus=connect(null,3), config=cursor();
 if(!bus)die('Screen feed: ubus is unavailable\n');
 let requested={}, timer, sms_reads={}, sms_open=null, sms_text=null;
 let rail_revision=0, rail_active=false;
+let traffic_timer, traffic_revision=0, traffic_check=0;
 function high_rail_active(state) {
     return state?.supported===true && state.known===true && state.active===true;
 }
@@ -84,6 +86,40 @@ function screen_data_cards(physical) {
     return {data_card_mask:mask,data_card_current:known?active:-1,
         data_card_ready:physical?.ready && known?1:0};
 }
+function refresh_traffic() {
+    let revision=traffic_revision, data={traffic_ready:0};
+    let panel=bus.call('u30pro.panel','status',{}) || {};
+    // Recover a wake request that occurred while ubus/the feeder was restarting.
+    if(type(panel.traffic_check)=='int')traffic_check=panel.traffic_check;
+    let check=traffic_check;
+    // A sleeping display needs no ledger/RPC work; its next wake requests fresh data.
+    if(panel.screen_on===false)return;
+    try {
+        config.unload('unisoc_modem');config.load('unisoc_modem');
+        let view=info(null,bus,config), slot=screen_data_slot(view,config.get('unisoc_modem','main','data_sim'));
+        let snapshot=bus.call('unisoc.traffic','get',{slot:+slot});
+        let physical=bus.call('mu300dash','sim_get',{})?.physical;
+        let labels=['内置卡1','内置卡2','内置卡3','外置卡'];
+        let label=physical?.ready && physical.active_card in [0,1,2,3]?labels[physical.active_card]:'';
+        let quota=object('/etc/unisoc-modem/traffic/policy.json')?.slots?.[slot];
+        let runtime=object('/run/unisoc-modem-traffic/policy-status.json');
+        let iface=config.get('unisoc_modem','main','data_interface') || 'wan';
+        let wan=bus.call('network.interface.'+iface,'status',{}) || {};
+        data=project(snapshot,quota,runtime,wan,slot,label);
+        if(screen_data_slot(info(null,bus,config),config.get('unisoc_modem','main','data_sim'))!=slot) {
+            traffic_changed(true);return;
+        }
+    } catch(e) { /* Withdraw an unavailable snapshot; never invent zero usage. */ }
+    if(revision!=traffic_revision || check!=traffic_check) {traffic_timer.set(1);return;}
+    data.traffic_check=check;
+    for(let key in keys(data))data[key]=clean(data[key]);
+    bus.call('u30pro.panel','feed',{partial:true,data});
+}
+function traffic_changed(invalidate) {
+    traffic_revision++;
+    if(invalidate)bus.call('u30pro.panel','feed',{partial:true,data:{traffic_ready:'0'}});
+    traffic_timer.set(1);
+}
 function run() {
     let rail_start=rail_revision;
     let screen=bus.call('u30pro.panel','status',{}) || {}, req=requested;
@@ -116,8 +152,12 @@ function run() {
         '{"desired_up":'+(wanted?'true':'false')+','+substr(sprintf('%J',public_status),1)+'\n');
     fs.rename('/run/u30pro-cellular/status.json.new','/run/u30pro-cellular/status.json');
     let data={cell_connected:linked,cell_state:state,
+        data_slot:+slot,data_enabled:wanted?1:0,
+        data_ready:type(view.wan.autostart)=='bool' && !fs.stat('/run/unisoc-data-sim-switch')?1:0,
         ip:absent?'':view.wan.ip4,iface:view.wan.device,op:carrier_name(cell.operator),
         rat:nr.band!=null?'5G':lte.band!=null?'4G':'',have_sig:(nr.rsrp ?? lte.rsrp)!=null?1:0,
+        lan_ip:view.lan?.ip || '',
+        imei:view.modem?.imeis?.[0] || view.modem?.imeis?.[1] || '',
         kernel:view.kernel,slot:trim(fs.readfile('/run/mu300/linux-slot') || ''),
         version:trim(fs.readfile('/etc/mu300/image-version') || ''),
         ssid:view.wifi.ssid,psk:config.get('wireless',view.wifi.section || 'default_radio0','key') || '',
@@ -154,8 +194,26 @@ function run() {
     bus.call('u30pro.panel','feed',{data});
     timer.set(screen.screen_on===false?15000:3000);
 }
+// Initial fetch and policy events, never another periodic status query.
+function sleep_feed(state) {
+    bus.call('u30pro.panel','feed',{partial:true,data:{wifi_sleep_ready:state?.ok && state.supported?'1':'0',
+        wifi_sleep_minutes:''+(state?.minutes ?? 10),wifi_sleeping:state?.sleeping?'1':'0'}});
+}
+const sleep_timer=uloop.timer(100,()=>sleep_feed(bus.call('unisoc.wifi-sleep','get',{})));
+const sleep_events=bus.listener('unisoc.wifi-sleep',(event,msg)=>sleep_feed(msg));
+const sleep_owner=bus.listener('ubus.object.add',(event,msg)=>{if(msg?.path in ['unisoc.wifi-sleep','u30pro.panel'])sleep_timer.set(1);});
+const sleep_lost=bus.listener('ubus.object.remove',(event,msg)=>{if(msg?.path=='unisoc.wifi-sleep')sleep_feed(null);});
+
+// A one-shot event deadline, not another polling loop. Accounting owns its tick.
+traffic_timer=uloop.timer(100,refresh_traffic);
 timer=uloop.timer(100,run);
 const panel_events=bus.listener('u30pro.panel.request',(event,msg)=>{
+    if(msg?.request=='wifi_wake')return;
+    if(msg?.request=='wifi_sleep_refresh'){sleep_timer.set(1);return;}
+    if(msg?.request=='traffic_wake' || msg?.request=='traffic_refresh') {
+        if(msg.request=='traffic_wake' && type(msg.check)=='int' && msg.check>0)traffic_check=msg.check;
+        traffic_changed(false);return;
+    }
     if(msg?.request=='sms_ack')requested.sms_ack=true;
     if(msg?.request=='sms_read' && type(msg.id)=='string' && whole(msg.id,/^[0-9]{1,20}$/) && msg.slot in ['0','1']) {
         let key=msg.slot+':'+msg.id;
@@ -169,7 +227,14 @@ const panel_events=bus.listener('u30pro.panel.request',(event,msg)=>{
 const modem_events=bus.listener('mu300.modem.urc',(type,msg)=>{
     if(match(msg?.line || '',/^\+CMT/))timer.set(100);
 });
-const sim_events=bus.listener('mu300.sim-state',()=>timer.set(1));
+const sim_events=bus.listener('mu300.sim-state',()=>{timer.set(1);traffic_changed(true);});
+const traffic_events=bus.listener('unisoc.traffic',()=>traffic_changed(false));
+const network_events=bus.listener('network.interface',(event,msg)=>{
+    if(msg?.interface=='lan')timer.set(1);
+    if(msg?.interface==(config.get('unisoc_modem','main','data_interface') || 'wan')) {
+        timer.set(1);traffic_changed(false);
+    }
+});
 const rail_events=bus.listener('mu300.modem.high_rail',(event,msg)=>{
     rail_revision++;rail_active=high_rail_active(msg);
     bus.call('u30pro.panel','feed',{partial:true,data:{high_rail:rail_active?'1':'0'}});
@@ -178,7 +243,12 @@ const owner_events=bus.listener('ubus.object.remove',(event,msg)=>{
     if(msg?.path=='mu300.modem') {
         rail_revision++;rail_active=false;
         bus.call('u30pro.panel','feed',{partial:true,data:{high_rail:'0'}});
+        traffic_changed(true);
     }
+    if(msg?.path=='unisoc.traffic')traffic_changed(true);
+});
+const traffic_owner=bus.listener('ubus.object.add',(event,msg)=>{
+    if(msg?.path=='unisoc.traffic' || msg?.path=='u30pro.panel')traffic_changed(false);
 });
 const terminate=uloop.signal(15,()=>uloop.end()), interrupt=uloop.signal(2,()=>uloop.end());
 uloop.run();

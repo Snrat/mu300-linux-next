@@ -14,6 +14,7 @@
 #endif
 
 static Data D;
+static unsigned traffic_revision;
 static char bat_dir[96];
 
 static char *rd_text(const char *path, char *buf, size_t cap)
@@ -221,6 +222,21 @@ static void feed_set(const char *k, char *v)
 	if (!strcmp(k, "sinr")) { D.sinr = (float)atof(v); D.sinr_ok = 1; return; }
 	if (!strcmp(k, "nr_rsrp")) { D.nr_rsrp = (float)atof(v); D.nr_rsrp_ok = 1; return; }
 	if (!strcmp(k, "nr_sinr")) { D.nr_sinr = (float)atof(v); D.nr_sinr_ok = 1; return; }
+    if (!strncmp(k, "traffic_", 8)) {
+        traffic_revision++;
+        I("traffic_ready", D.traffic.ready); I("traffic_slot", D.traffic.slot);
+        I("traffic_alert", D.traffic.alert); I("traffic_daily", D.traffic.daily);
+        I("traffic_yearly", D.traffic.yearly); I("traffic_alert_yearly", D.traffic.alert_yearly);
+        if (!strcmp(k, "traffic_check")) { D.traffic.check = (unsigned)strtoul(v, NULL, 10); return; }
+        S("traffic_label", D.traffic.label); S("traffic_plan", D.traffic.plan);
+        S("traffic_end", D.traffic.end); S("traffic_key", D.traffic.key);
+#define B(name, dst) do { if (!strcmp(k, name)) { dst = strtoull(v, NULL, 10); return; } } while (0)
+        B("traffic_used", D.traffic.used); B("traffic_limit", D.traffic.limit);
+        B("traffic_today", D.traffic.today); B("traffic_month", D.traffic.month);
+        B("traffic_alert_used", D.traffic.alert_used);
+#undef B
+        return;
+    }
 	I("sms_slot", D.sms_slot);
 	I("data_card_mask", D.data_card_mask); I("data_card_current", D.data_card_current); I("data_card_ready", D.data_card_ready);
 	if (!strncmp(k, "sms_id.", 7)) {
@@ -229,11 +245,15 @@ static void feed_set(const char *k, char *v)
 		return;
 	}
 	S("lte_bw", D.lte_bw);
+	S("lan_ip", D.lan_ip);
+	S("imei", D.imei);
 	S("op", D.op); S("cell_state", D.cell_state); S("ip", D.ip); S("iface", D.iface);
 	S("relay_ssid", D.relay_ssid); I("relay_state", D.relay_state); S("relay_cfg", D.relay_cfg); I("relay_on", D.relay_on);
 	S("ssid", D.ssid); S("psk", D.psk); S("wifi_band", D.wifi_band); S("kernel", D.kernel); S("slot", D.slot); S("version", D.version);
 	I("cell_connected", D.cell_connected); I("csq", D.csq); I("have_sig", D.have_sig); I("band", D.band); I("pci", D.pci);
+    I("data_ready",D.data_ready); I("data_enabled",D.data_enabled); I("data_slot",D.data_slot);
 	I("earfcn", D.earfcn); I("bw_idx", D.bw_idx); I("nr", D.nr); I("nr_idle", D.nr_idle); I("nr_band", D.nr_band); I("nr_pci", D.nr_pci); I("nr_arfcn", D.nr_arfcn); I("nr_bw", D.nr_bw); I("wifi_enabled", D.wifi_enabled); I("wifi_active", D.wifi_active);
+    I("wifi_sleep_ready",D.wifi_sleep_ready); I("wifi_sleep_minutes",D.wifi_sleep_minutes); I("wifi_sleeping",D.wifi_sleeping);
 	I("chg_control_ok", D.chg_control_ok); I("chg_bypass", D.chg_bypass);
 	I("chg_limited", D.chg_limited); I("chg_pending", D.chg_pending);
 	I("admin_wifi", D.admin_wifi); I("chg_paused", D.chg_paused); I("endc", D.endc); I("channel", D.channel); I("nclients", D.nclients); I("usb_up", D.usb_up); I("sms_unread", D.sms_unread); I("sms_total", D.sms_total);
@@ -366,6 +386,8 @@ static int feed_load(void)
 
 	if (!f) return 0;
 	D.nsms = 0;
+	D.lan_ip[0] = 0;
+	D.imei[0] = 0;
 	for (int i = 0; i < 6; i++) D.sms[i].id[0] = 0;
 	D.sinr_ok = D.nr = D.nr_idle = D.nr_rsrp_ok = D.nr_sinr_ok = 0;
 	D.bw_idx = -1;

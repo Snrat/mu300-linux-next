@@ -10,7 +10,7 @@ function fixture() {
         restarting:'done',spawned:[],switching:false,write_fail:false};
     f.io={settings:()=>clone(f.settings),state:()=>clone(f.state),save:(s)=>{if(f.write_fail)die('disk full');f.state=clone(s);},
         status:(s)=>{f.status=s;},runtime:()=>f.status || {},write_config:(s)=>{f.settings=clone(s);},
-        configure:(fn)=>fn(),check_idle:()=>null,spawn:(force)=>push(f.spawned,force),snapshot:(s)=>f.snapshots[s],
+        data_allowed:()=>f.radio_allowed!==false,configure:(fn)=>fn(),check_idle:()=>null,spawn:(force)=>push(f.spawned,force),snapshot:(s)=>f.snapshots[s],
         active_slot:()=>f.slot,boot:()=>f.boot,now:()=>f.now,switching:()=>f.switching,
         uci:(key,default_value)=>f.uci[key] ?? (key=='unisoc_modem.main.sim_slots' ? '2' : default_value),
         bus:(iface,method)=>{
@@ -139,3 +139,76 @@ for (let key in ['disabled','auto']) {
     }
 }
 print(sprintf('PASS %d policy assertions (TZ=%s)\n',count,getenv('TZ')));
+
+// Screen data control: ordinary WAN intent and explicit per-slot cutoff consent.
+{
+ let f=fixture(); f.settings.slots['0'].enabled=false;
+ same(f.c.data({slot:0,enabled:false,confirm:false}).enabled,false,'manual data off');
+ check(!f.network.autostart,'off reaches netifd');
+ f.events=[];f.c.tick(false);same(f.events,['status'],'policy never undoes manual off');
+ f.events=[];f.network.available=false;
+ check(f.c.data({slot:0,enabled:true,confirm:false}).enabled,'ordinary data on');
+ same(f.events,['status','notify_proto','up'],'release absent-card NO_DEVICE before up');
+}
+{
+ let f=fixture();f.c.tick(false);f.events=[];
+ let before=clone(f.settings),state=clone(f.state);
+ check(f.c.data({slot:0,enabled:true,confirm:false}).needs_confirm,'cutoff requires confirmation');
+ same(f.events,['status'],'prompt has no network writes');same(f.settings,before,'cancel leaves quotas');
+ same(f.state,state,'cancel leaves ownership');
+ // the peer as a saved policy holds it, the yearly cut (#519) included
+ f.settings.slots['1']={enabled:true,limit_gb:8,yearly_cut:false};f.settings.schedule={enabled:true,time:'12:30'};
+ let other=clone(f.settings.slots['1']),schedule=clone(f.settings.schedule);
+ f.events=[];check(f.c.data({slot:0,enabled:true,confirm:true}).enabled,'confirm enables data');
+ check(!f.settings.slots['0'].enabled && f.settings.slots['0'].limit_gb==2,'only turn off current cutoff');
+ same(f.settings.slots['1'],other,'peer cutoff untouched');same(f.settings.schedule,schedule,'schedule untouched');
+ check(!f.state.stopped && f.network.autostart,'owned stop cleared');
+ f.events=[];f.c.tick(false);same(f.events,['status'],'next sample does not stop confirmed data');
+}
+{
+ let f=fixture();f.c.tick(false);f.events=[];
+ f.slot='1';fails(()=>f.c.data({slot:0,enabled:true,confirm:true}),'stale SIM confirmation rejected');
+ same(f.events,[],'stale confirmation touches no network');check(f.settings.slots['0'].enabled,'old quota preserved');
+ f.slot='0';f.switching=true;fails(()=>f.c.data({slot:0,enabled:true,confirm:true}),'in-progress SIM change rejected');
+ f.switching=false;f.radio_allowed=false;fails(()=>f.c.data({slot:0,enabled:true,confirm:true}),'RF user choice respected');
+ check(f.settings.slots['0'].enabled,'RF rejection leaves cutoff enabled');
+ f.radio_allowed=true;f.io.write_config=()=>die('disk full');
+ fails(()=>f.c.data({slot:0,enabled:true,confirm:true}),'quota persist failure reported');
+ check(!f.network.autostart && f.settings.slots['0'].enabled,'never up before durable consent');
+}
+{
+ let f=fixture();f.c.tick(false);f.snapshots['0']={clock_ok:false};
+ check(f.c.data({slot:0,enabled:true,confirm:false}).needs_confirm,'owned cutoff needs consent with unavailable accounting');
+ f.c.data({slot:0,enabled:false,confirm:false});check(!f.state.stopped,'manual off withdraws automatic restoration ownership');
+ f.settings.slots['0'].enabled=false;f.events=[];f.c.tick(false);
+ same(f.events,['status'],'later disabling protection respects explicit off');
+ for(let req in [{slot:2,enabled:true,confirm:false},{slot:0,enabled:1,confirm:false},null])
+  fails(()=>f.c.data(req),'invalid data requests rejected');
+}
+print('PASS screen data control, quota consent, slot changes, RF and durable-failure paths\n');
+
+// The screen's data switch and the yearly cut (#519): consent releases the cut that holds, and only that one.
+{
+ let f=fixture();f.settings.slots['0']={enabled:true,limit_gb:5,yearly_cut:true};
+ f.snapshots['0']={clock_ok:true,cycle_used:1e9,yearly_used:9e9,yearly_limit:9e9};f.c.tick(false);
+ check(!!f.state.stopped,'the yearly cap stops data');
+ check(f.c.data({slot:0,enabled:true,confirm:false}).needs_confirm,'the yearly cut needs consent');
+ check(f.c.data({slot:0,enabled:true,confirm:true}).enabled,'consent enables data');
+ check(f.settings.slots['0'].enabled && f.settings.slots['0'].limit_gb==5 && f.settings.slots['0'].yearly_cut===false,
+  'only the yearly cut is released');
+ f.events=[];f.c.tick(false);same(f.events,['status'],'the next sample keeps data on');
+}
+{
+ let f=fixture();f.settings.slots['0']={enabled:true,limit_gb:2,yearly_cut:true};
+ f.snapshots['0']={clock_ok:true,cycle_used:3e9,yearly_used:9e9,yearly_limit:9e9};f.c.tick(false);
+ f.c.data({slot:0,enabled:true,confirm:true});
+ check(!f.settings.slots['0'].enabled && f.settings.slots['0'].yearly_cut===false,'both cuts that hold are released');
+ f.events=[];f.c.tick(false);same(f.events,['status'],'and data stays on');
+}
+{
+ let f=fixture();f.settings.slots['0']={enabled:true,limit_gb:2,yearly_cut:true};
+ f.snapshots['0']={clock_ok:true,cycle_used:3e9,yearly_used:1e9,yearly_limit:9e9};f.c.tick(false);
+ f.c.data({slot:0,enabled:true,confirm:true});
+ check(!f.settings.slots['0'].enabled && f.settings.slots['0'].yearly_cut===true,'a yearly cut that does not hold stays on');
+}
+print('PASS screen data control with the yearly cut\n');

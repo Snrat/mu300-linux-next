@@ -49,6 +49,27 @@ printf '{"slots":{"0":{"enabled":true,"limit_gb":2}}}\n' > "$base/disk/policy.js
 printf '{"clock_ok":true,"cycle_used":2000000000}\n' > "$base/ram/view-sim0.json"
 ucode "$TRAFFIC_TEST_LIB/traffic-policy" tick
 ubus call network.interface.wan status | jsonfilter -e '@.up' | grep -qx false
+# Screen operations use the real policy lock, libubus and durable per-slot config.
+export MU300_RADIO_ALLOWED=/bin/true
+printf '{"slot":0,"enabled":true,"confirm":false}' | ucode "$TRAFFIC_TEST_LIB/traffic-policy" data > "$base/prompt.json"
+jsonfilter -i "$base/prompt.json" -e '@.needs_confirm' | grep -qx true
+ubus call network.interface.wan status | jsonfilter -e '@.up' | grep -qx false
+cp "$base/disk/policy.json" "$base/before-confirm.json"
+printf '{"slot":0,"enabled":true,"confirm":true}' | MU300_RADIO_ALLOWED=/bin/false ucode "$TRAFFIC_TEST_LIB/traffic-policy" data > "$base/rf-off.json" && exit 1
+jsonfilter -i "$base/rf-off.json" -e '@.error' | grep -qx radio_off
+cmp "$base/disk/policy.json" "$base/before-confirm.json"
+printf '{"slot":0,"enabled":true,"confirm":true}' | ucode "$TRAFFIC_TEST_LIB/traffic-policy" data > "$base/confirmed.json"
+jsonfilter -i "$base/confirmed.json" -e '@.enabled' | grep -qx true
+jsonfilter -i "$base/disk/policy.json" -e '@.slots["0"].enabled' | grep -qx false
+ucode "$TRAFFIC_TEST_LIB/traffic-policy" tick
+ubus call network.interface.wan status | jsonfilter -e '@.up' | grep -qx true
+printf '{"slot":0,"enabled":false,"confirm":false}' | ucode "$TRAFFIC_TEST_LIB/traffic-policy" data > "$base/off.json"
+ucode "$TRAFFIC_TEST_LIB/traffic-policy" tick
+ubus call network.interface.wan status | jsonfilter -e '@.up' | grep -qx false
+printf '{"slot":0,"enabled":true,"confirm":false}' | ucode "$TRAFFIC_TEST_LIB/traffic-policy" data > "$base/on.json"
+# Recreate cutoff to continue the original policy restoration regression.
+printf '{"slots":{"0":{"enabled":true,"limit_gb":2}}}\n' > "$base/disk/policy.json"
+ucode "$TRAFFIC_TEST_LIB/traffic-policy" tick
 # A disabled saved configuration still releases the WAN that this worker owns.
 printf '{"payload":"{\"slot\":\"0\",\"config\":{\"quota\":{\"enabled\":false,\"limit_gb\":2}}}"}' | sh /rpc/mu300dash call traffic_policy_set > "$base/save.json"
 jsonfilter -i "$base/save.json" -e '@.ok' | grep -qx 1

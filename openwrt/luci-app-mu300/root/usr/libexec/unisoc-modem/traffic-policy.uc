@@ -115,6 +115,41 @@ export function controller(io) {
         if (before!=sprintf('%J',state)) io.save(state);
         io.status({active_slot:+slot,blocked,last_check:now});
     }
+    // Explicit screen data control (kanoqwq/u30pro_openwrt f1992984) shares the cutoff worker's transaction lock.
+    // Confirmations are tied to the active slot; never disable the peer quota. Consent turns off the cut that holds
+    // data off: the cycle's line, the yearly cap's (#519), or both.
+    function data(request) {
+        let slot=''+request?.slot;
+        if (!(slot in ['0','1']) || type(request?.enabled)!='bool' || type(request?.confirm)!='bool') die('invalid_config');
+        if (io.switching() || io.active_slot()!=slot) die('selection_changed');
+        let iface=io.uci('unisoc_modem.main.data_interface','wan');
+        if (!whole(iface,/^[a-zA-Z0-9_]{1,32}$/)) die('invalid_interface');
+        if (request.enabled && !io.data_allowed(slot)) die('radio_off');
+        return io.configure(function() {
+            if (io.switching() || io.active_slot()!=slot) die('selection_changed');
+            let settings=config(io.settings()), state=io.state(), status=io.bus(iface,'status');
+            let quota=settings.slots[slot], snapshot=io.snapshot(slot);
+            let own=state.stopped?.boot==io.boot() && state.stopped?.iface==iface;
+            let exceeded_now=exceeded(quota,snapshot);
+            let blocked=exceeded_now===true || exceeded_now==null && own && (quota.enabled || quota.yearly_cut);
+            if (request.enabled && blocked && !request.confirm)
+                return {ok:1,slot:+slot,needs_confirm:true};
+            if (io.switching() || io.active_slot()!=slot) die('selection_changed');
+            if (request.enabled && blocked) {
+                // with the accounting unknown, both cuts that could hold are released
+                let by=cut_by(quota,snapshot), unknown=exceeded_now==null;
+                if (unknown || by=='cycle') quota.enabled=false;
+                if (quota.yearly_cut && (unknown || by=='year' || exceeded(quota,snapshot)===true)) quota.yearly_cut=false;
+                io.write_config(settings); // Durable consent before WAN can resume.
+            }
+            if (state.stopped) {delete state.stopped;io.save(state);}
+            if (request.enabled && status.available===false)
+                io.bus(iface,'notify_proto',{action:5,available:true});
+            io.bus(iface,request.enabled?'up':'down');
+            io.status({active_slot:+slot,blocked:!request.enabled && blocked,last_check:io.now()});
+            return {ok:1,slot:+slot,needs_confirm:false,enabled:request.enabled};
+        });
+    }
     function api(op,request) {
         if (type(request)!='object') die('invalid_config');
         if (op=='run') {
@@ -146,5 +181,5 @@ export function controller(io) {
             local_time:local(now),next_time:local(planned),last_time:local(state.last?.at),now,
             next_run:planned,last:state.last ?? null,runtime:io.runtime()};
     }
-    return {reconcile,tick,api};
+    return {reconcile,tick,api,data};
 };

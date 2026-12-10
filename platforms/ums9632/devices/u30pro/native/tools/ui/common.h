@@ -27,6 +27,14 @@ static const Theme themes[] = {
 /* ------------------------------------------------------------------ data model */
 typedef struct { char name[32]; char ip[24]; int rssi; } Client;
 typedef struct { char addr[28]; char ts[28]; int unread; char text[420]; char id[24]; } Sms;
+typedef struct {
+    int ready, slot, alert, daily;
+    /* the billing year (#519): the card shows the year's numbers; the alert is about the year */
+    int yearly, alert_yearly;
+    unsigned check;
+    uint64_t used, limit, today, month, alert_used;
+    char label[40], plan[132], end[12], key[128];
+} ScreenTraffic;
 
 typedef struct {
 	time_t now;
@@ -42,6 +50,7 @@ typedef struct {
 	/* cellular */
 	char cell_state[24], op[32], rat[8], ip[48], iface[16];
 	int cell_connected, csq, have_sig, band, pci, earfcn;
+    int data_ready, data_enabled, data_slot;
 	int high_rail;          /* whole-device modem indication, independent of the viewed SIM */
 	int data_card_mask, data_card_current, data_card_ready;
 	char lte_bw[48];	/* MU300 parsed downlink component widths, with unit */
@@ -54,6 +63,7 @@ typedef struct {
 	float nr_rsrp, nr_sinr;
 	/* wifi */
 	int wifi_enabled, wifi_active, channel, nclients;
+    int wifi_sleep_ready, wifi_sleep_minutes, wifi_sleeping;
 	char ssid[40], psk[72], wifi_band[12];
 	int relay_state;	/* Wi-Fi relay: 0 off, 1 connecting, 2 connected with an address */
 	char relay_ssid[40];
@@ -68,17 +78,30 @@ typedef struct {
 	float cpu_pct, mem_pct, load1, temp_c;
 	long uptime;
 	char kernel[40], slot[4], version[40];
+	char lan_ip[16];
+	char imei[24];
 	int mem_total_mb;
 	/* traffic */
 	double rx_bps, tx_bps;
 	uint64_t rx_total, tx_total;
 	float hist_rx[60], hist_tx[60];
 	int hist_n;
+	ScreenTraffic traffic;
 	/* feed freshness */
 	int feed_ok;
 } Data;
 
 /* ------------------------------------------------------------------ formatting */
+static const char *short_client_ip(const char *ip, const char *lan)
+{
+	const char *dot = strrchr(ip, '.'), *lan_dot = strrchr(lan, '.');
+
+	/* Only abbreviate an identical dotted prefix, independent of LAN numbering. */
+	if (dot && lan_dot && dot - ip == lan_dot - lan &&
+	    !strncmp(ip, lan, (size_t)(dot - ip + 1))) return dot;
+	return ip;
+}
+
 static void fmt_rate(double bps, char *num, size_t nc, const char **unit)
 {
 	if (bps < 1000.0) { snprintf(num, nc, "%d", (int)(bps + .5)); *unit = "B/s"; }
@@ -95,6 +118,30 @@ static void fmt_bytes(uint64_t b, char *out, size_t cap)
 	else if (v < 1024.0 * 1024) snprintf(out, cap, "%.0f KB", v / 1024);
 	else if (v < 1024.0 * 1024 * 1024) snprintf(out, cap, "%.1f MB", v / 1048576.0);
 	else snprintf(out, cap, "%.2f GB", v / 1073741824.0);
+}
+
+/* The shared traffic ledger/website defines 1 GB as 1000 MB. */
+static void fmt_traffic(uint64_t b, char *out, size_t cap)
+{
+    if (b < 1000) snprintf(out, cap, "%llu B", (unsigned long long)b);
+    else if (b < 1000000) snprintf(out, cap, "%.0f KB", (double)b / 1000);
+    else if (b < 1000000000) snprintf(out, cap, "%.1f MB", (double)b / 1000000);
+    else snprintf(out, cap, "%.2f GB", (double)b / 1000000000);
+}
+
+static void fmt_traffic_pair(uint64_t used, uint64_t limit, char *out, size_t cap)
+{
+    const char *unit = limit >= 1000000000 ? "GB" : limit >= 1000000 ? "MB" : limit >= 1000 ? "KB" : "B";
+    double scale = limit >= 1000000000 ? 1e9 : limit >= 1000000 ? 1e6 : limit >= 1000 ? 1e3 : 1;
+    char values[2][32];
+    uint64_t bytes[2] = {used, limit};
+    for (int i = 0; i < 2; i++) {
+        snprintf(values[i], sizeof values[i], "%.2f", (double)bytes[i] / scale);
+        char *end = values[i] + strlen(values[i]) - 1;
+        while (*end == '0') *end-- = 0;
+        if (*end == '.') *end = 0;
+    }
+    snprintf(out, cap, "已用 %s / %s %s", values[0], values[1], unit);
 }
 
 static void fmt_duration(long s, char *out, size_t cap)

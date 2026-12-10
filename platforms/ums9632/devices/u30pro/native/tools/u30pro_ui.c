@@ -65,6 +65,7 @@ static float sheet_from, sheet_to;
 static long sheet_t0;
 static int sheet_anim;
 static int powerfd = -1, power_known, power_online;
+static void traffic_receive(void);
 
 #define SETTINGS_PATH UI_RUN "/settings.kv"
 
@@ -96,6 +97,7 @@ static int pin_hash_ok(const char *s)
 
 /* Completion comes from the same charge owner as LuCI; no optimistic success. */
 static void data_sim_complete(unsigned token, int target, int ok, const char *error);
+static void data_toggle_complete(unsigned token, int slot, int ok, int needs_confirm, const char *error);
 static void bypass_complete(unsigned token, int ok, int available, int paused,
                             int limited, int pending, const char *error)
 {
@@ -316,6 +318,58 @@ static void pin_press(int k)
 }
 
 /* ------------------------------------------------------------------ power state */
+/* UI acknowledgement is volatile. Neither dismissal nor a wake writes policy. */
+static char traffic_seen[2][128];
+static char traffic_presented[128];
+static void traffic_receive(void)
+{
+    static unsigned applied;
+    if (applied == traffic_revision) return;
+    applied = traffic_revision;
+    ScreenTraffic *t = &D.traffic;
+    if (!t->ready || t->slot < 0 || t->slot > 1) {
+        traffic_popup = 0;
+        return;
+    }
+    if (charger_only || asleep) return;
+    if (traffic_waiting && t->check != traffic_check) return;
+    int repeat_cutoff = traffic_waiting && t->alert >= 2;
+    traffic_waiting = 0;
+    if (!t->alert || !t->key[0]) {
+        traffic_popup = 0;
+        traffic_seen[t->slot][0] = 0;
+        return;
+    }
+    if (traffic_popup && !strcmp(traffic_presented, t->key)) return;
+    if (repeat_cutoff || strcmp(traffic_seen[t->slot], t->key)) {
+        traffic_popup = 1;
+        snprintf(traffic_presented, sizeof traffic_presented, "%s", t->key);
+        press_kill(); tc.swallow = tc.down;
+        dirty = 1;
+    }
+}
+
+static void traffic_ack(void)
+{
+    if (D.traffic.ready && D.traffic.slot >= 0 && D.traffic.slot < 2)
+        snprintf(traffic_seen[D.traffic.slot], sizeof traffic_seen[0], "%s", D.traffic.key);
+    traffic_popup = 0;
+    dirty = 1;
+}
+
+static void traffic_wake(void)
+{
+    if (charger_only) return;
+    traffic_popup = 0;
+    traffic_waiting = 1;
+    if (!++traffic_check) ++traffic_check;
+#ifdef UI_HOST
+    printf("TRAFFIC_WAKE %u\n", traffic_check);
+#else
+    bus_traffic_request(traffic_check);
+#endif
+}
+
 static void state_write(void)
 {
 #ifndef UI_HOST
@@ -325,6 +379,7 @@ static void state_write(void)
 	int on = !asleep;
 
 	if (on && (last_on == 0 || (page == PG_SIGNAL && last_page != PG_SIGNAL))) bus_request("kick");
+    if (on && page == PG_TRAFFIC && last_page != PG_TRAFFIC) bus_request("traffic_refresh");
 	last_page = page;
 	last_on = on;
 #endif
@@ -349,6 +404,7 @@ static void wake(void)
 	if (charger_only) charger_refresh();
 	if (asleep) {
 		asleep = 0;
+		traffic_wake();
 		g_ms = now_ms();
 		D.now = time(NULL);
 		compose();
@@ -363,7 +419,9 @@ static void wake(void)
 
 static void go_sleep(void)
 {
+    data_confirm = 0;
 	asleep = 1;
+    traffic_popup = 0;
 	power_menu = power_choice = 0;
 	backlight_level(0);
 	display_power(0);
@@ -692,7 +750,15 @@ static void fn_open(int i)
 
 	if (i < 0 || i >= nfn_entries) return;
 	e = &fn_entries[i];
-	if (e->plugin < 0) { fn_sub = i; return; }
+	if (e->plugin < 0) {
+        fn_sub = i;
+        wifi_sleep_menu=0;scroll_pos[1]=0;
+#ifndef UI_HOST
+        if (e->fn == FN_TRAFFIC) bus_request("traffic_refresh");
+        if (e->fn == FN_WIFI) bus_request("wifi_sleep_refresh");
+#endif
+        return;
+    }
 	Plugin *pl = &plugs[e->plugin];
 
 	switch (pl->type) {
@@ -836,13 +902,58 @@ static void data_sim_complete(unsigned token, int target, int ok, const char *er
     dirty = 1;
 }
 
+static void data_toggle_start(int slot, int enabled, int confirm)
+{
+    char command[160];
+    data_confirm = 0;
+    data_toggle_slot = slot;
+    data_toggle_request++;
+    data_toggle_busy_until = g_ms + 20000;
+    snprintf(command, sizeof command, "/usr/sbin/u30pro-panel-control data-toggle %d %d %d %u",
+        slot, enabled, confirm, data_toggle_request);
+    run_async(command);
+}
+
+static void data_toggle_complete(unsigned token, int slot, int ok, int needs_confirm, const char *error)
+{
+    if (!data_toggle_busy_until || token != data_toggle_request || slot != data_toggle_slot) return;
+    data_toggle_busy_until = 0;
+    if (ok && needs_confirm) {
+        if (!asleep && !pin_mode && D.data_ready && D.data_slot == slot) data_confirm = 1;
+    } else {
+        const char *message = ok ? "数据设置已更新" : "数据开关操作失败，请重试";
+        if (!ok && !strcmp(error,"selection_changed")) message = "上网卡已变化，请重试";
+        if (!ok && !strcmp(error,"operation_busy")) message = "网络操作正忙，请稍后重试";
+        if (!ok && !strcmp(error,"radio_off")) message = "当前卡射频已关闭";
+        toast_show(message, ok ? C_OK : C_BAD, 3000);
+    }
+    press_kill();
+    dirty = 1;
+}
+
 static void do_action(int id)
 {
 	switch (id) {
+    case H_TRAFFIC_OK: traffic_ack(); break;
+    case H_DATA_TOGGLE:
+        if (data_toggle_busy_until) break;
+        if (!D.data_ready || data_sim_busy_until) {toast_show("网络状态暂不可用",C_WARN,2000);break;}
+        data_toggle_start(D.data_slot, !D.data_enabled, 0);
+        break;
+    case H_DATA_CONFIRM:
+        if (!data_confirm) break;
+        data_confirm = 0;
+        if (!D.data_ready || D.data_slot != data_toggle_slot) {
+            toast_show("上网卡已变化，请重试",C_WARN,2500);break;
+        }
+        data_toggle_start(data_toggle_slot, 1, 1);
+        break;
+    case H_DATA_CANCEL: data_confirm = 0; break;
+    case H_WIFI_SLEEP_OPEN: wifi_sleep_menu=1;scroll_pos[1]=0;break;
 	case H_WIFI_TOGGLE:
 		if (g_ms < wifi_busy_until) break;
 		wifi_busy_until = g_ms + 9000;
-		wifi_want = !D.wifi_active;
+		wifi_want = !(D.wifi_active || D.wifi_sleeping);
 		/* the log says which changes came from the screen (the web interface and the apps go through u30pro-native-control alone) */
 		printf("TOUCH hotspot %s\n", wifi_want ? "on" : "off"); fflush(stdout);
 		toast_show(D.wifi_active ? "正在关闭 Wi-Fi…" : "正在开启 Wi-Fi…", C_WARN, 2500);
@@ -929,7 +1040,7 @@ static void do_action(int id)
 		}
 		break;
 	case H_CLOSE: if (ov == OV_SMS) sms_detail_close(); else ov = OV_NONE; break;
-	case H_BACK: if (ov == OV_SMS) sms_detail_close(); else fn_sub = -1; break;
+	case H_BACK: if (ov == OV_SMS) sms_detail_close(); else if(wifi_sleep_menu){wifi_sleep_menu=0;scroll_pos[1]=0;}else fn_sub = -1; break;
 	case H_SIG_RAT:
 		if (D.nr || D.nr_idle) sig_lte = !sig_lte;
 		else toast_show("NR 有流量时才连接", TH()->b, 2500);
@@ -938,6 +1049,8 @@ static void do_action(int id)
 	case H_OPEN_SMS: sheet_open(SH_SMS); break;
 	case H_OPEN_POWER: page = PG_FUNC; tx_off = 0; anim_on = 0; fn_build(); fn_sub = FN_POWER; state_write(); break;
 	case H_OPEN_BATLOG: fn_sub = FN_BATLOG; state_write(); break;
+	case H_OPEN_TRAFFIC:
+		page = PG_FUNC; tx_off = 0; anim_on = 0; fn_build(); fn_open(FN_TRAFFIC); state_write(); break;
 	case H_SMS_REFRESH:
 #ifdef UI_HOST
 		{ FILE *f = fopen(UI_RUN "/sms.refresh", "w"); if (f) fclose(f); }
@@ -947,7 +1060,13 @@ static void do_action(int id)
 		toast_show("正在读取短信…", TH()->a, 2000);
 		break;
 	default:
-			if (id >= H_PIN && id <= H_PIN + PIN_BACK) pin_press(id - H_PIN);
+			if (id>=H_WIFI_SLEEP_TIME && id<H_WIFI_SLEEP_TIME+6) {
+                char command[96];
+                if (!D.wifi_sleep_ready) {toast_show("设置暂不可用",C_WARN,2000);break;}
+                snprintf(command,sizeof command,"/usr/sbin/u30pro-panel-control wifi-sleep %d",wifi_sleep_times[id-H_WIFI_SLEEP_TIME]);
+                run_async(command);toast_show("正在保存…",TH()->a,1200);
+            }
+            else if (id >= H_PIN && id <= H_PIN + PIN_BACK) pin_press(id - H_PIN);
 			else if (id >= H_GOTO && id < H_GOTO + NPAGES) { page = id - H_GOTO; tx_off = 0; anim_on = 0; fn_sub = -1; state_write(); }
 			else if (id >= H_FN && id < H_FN + NFN_BUILTIN + MAXPLUG) fn_open(id - H_FN);
 			else if (id >= H_BH_RANGE && id < H_BH_RANGE + NBH) bh_range = id - H_BH_RANGE;
@@ -959,7 +1078,7 @@ static void do_action(int id)
 		break;
 	}
 	/* a press that opened another screen must not leave its highlight on it */
-	if (id == H_QR || id == H_QR_ADMIN || id == H_CLOSE || id == H_BACK || id == H_SHEET_CLOSE || id == H_OPEN_SMS || id == H_OPEN_POWER || id == H_OPEN_BATLOG ||
+	if (id == H_QR || id == H_QR_ADMIN || id == H_CLOSE || id == H_BACK || id == H_SHEET_CLOSE || id == H_OPEN_SMS || id == H_OPEN_POWER || id == H_OPEN_BATLOG || id == H_OPEN_TRAFFIC ||
 	    (id >= H_SMS_ROW && id < H_SMS_ROW + 6) || (id >= H_GOTO && id < H_GOTO + NPAGES) || id >= H_FN)
 		press_kill();
 	dirty = 1;
@@ -1038,7 +1157,7 @@ static void ui_touch(int type, int x, int y, long ms)
 			 * destination before resolving a tap, scroll or another swipe. */
 			compose();
 		}
-		if (pin_mode && !power_menu && !incoming_visible()) {
+		if (pin_mode && !power_menu && !incoming_visible() && !traffic_popup && !data_confirm) {
 			/* the ring pad has wedge-shaped keys: found by angle and radius, not by the rectangle hits */
 			int k = pin_mode == PIN_LOCKSCR ? -1 : pin_hit(x, y);
 
@@ -1076,7 +1195,7 @@ static void ui_touch(int type, int x, int y, long ms)
 		if (press_on && (abs(dx) > 6 || abs(dy) > 6)) press_end(now, 0);
 		if (!tc.dir && (abs(dx) > 12 || abs(dy) > 12)) tc.dir = abs(dx) * 10 > abs(dy) * 13 ? 1 : 2;
 		if (tc.dir && hold_id) { hold_id = 0; hold_pct = 0; }
-		if (power_menu || incoming_visible()) return;
+		if (power_menu || incoming_visible() || traffic_popup || data_confirm) return;
 		/* the lock screen opens the unlock pad on a swipe in any direction (the soft lock only on a long press); the pad itself takes
 		   taps only */
 		if (pin_mode == PIN_LOCKSCR && !lock_soft && (abs(dx) > 30 || abs(dy) > 30)) { pin_open(PIN_UNLOCK); tc.swallow = 1; last_gesture = "swipe-unlock"; }
@@ -1114,6 +1233,20 @@ static void ui_touch(int type, int x, int y, long ms)
 		state_write();
 		return;
 	}
+    if (data_confirm && !notice[0]) {
+        if (!tc.dir && !tc.hold_fired) {
+            int h = hit_at(tc.x0,tc.y0);
+            if (h >= 0 && (hits[h].id == H_DATA_CONFIRM || hits[h].id == H_DATA_CANCEL)) do_action(hits[h].id);
+        }
+        return;
+    }
+    if (traffic_popup && !notice[0]) {
+        if (!tc.dir && !tc.hold_fired) {
+            int h = hit_at(tc.x0, tc.y0);
+            if (h >= 0 && hits[h].id == H_TRAFFIC_OK) traffic_ack();
+        }
+        return;
+    }
 	if (pin_mode) {
 		int k = tc.dir || pin_mode == PIN_LOCKSCR ? -1 : pin_hit(tc.x0, tc.y0);
 
@@ -1142,7 +1275,7 @@ static void ui_touch(int type, int x, int y, long ms)
 
 		if (ov != OV_NONE) { if (abs(dx) > 40) { if (ov == OV_SMS) sms_detail_close(); else ov = OV_NONE; last_gesture = "close"; } return; }
 		if (sheet_is_open()) { if (abs(dx) > 50) { sheet_close(); last_gesture = "close-sheet"; } return; }
-		if (fn_sub >= 0) { if (dx > 50) { fn_sub = -1; last_gesture = "back"; } return; }
+		if (fn_sub >= 0) { if (dx > 50) { if(wifi_sleep_menu){wifi_sleep_menu=0;scroll_pos[1]=0;}else fn_sub = -1; last_gesture = "back"; } return; }
 		if (dragging && (tx_off <= -60.f || tx_off >= 60.f)) {
 			int dir = tx_off < 0 ? 1 : -1;
 
@@ -1175,7 +1308,7 @@ static void ui_touch(int type, int x, int y, long ms)
 
 static void touch_tick(long now)
 {
-	if (!tc.down || tc.swallow || tc.dir || tc.hold_fired || power_menu || incoming_visible()) return;
+	if (!tc.down || tc.swallow || tc.dir || tc.hold_fired || power_menu || incoming_visible() || traffic_popup || data_confirm) return;
 	if (pin_mode) {
 		/* a long press on the lock screen opens the unlock pad, or the soft lock itself; a finger that moved does not count */
 		if (pin_mode == PIN_LOCKSCR && lock_soft && now - tc.t0 >= SOFT_HOLD_MS && abs(tc.x - tc.x0) <= 12 && abs(tc.y - tc.y0) <= 12) {
@@ -1226,6 +1359,9 @@ static void ui_key_event(int code, long duration_ms)
 		}
 		return;
 	}
+#ifndef UI_HOST
+    bus_request("wifi_wake");
+#endif
 	if (code != 116 && code != 102) { ui_key(code, duration_ms); return; }
 	int i = code == 102;
 	long now = now_ms(), hold = i ? key_long_ms : POWER_HOLD_MS;
@@ -1257,6 +1393,15 @@ static void ui_key(int code, long duration_ms)
 		if (code == 116 && duration_ms < POWER_HOLD_MS) incoming_action(0);
 		return;
 	}
+    if (data_confirm && !notice[0] && !power_menu) {
+        if (code == 116) {
+            data_confirm = 0;
+            if (duration_ms >= POWER_HOLD_MS) power_menu_open();
+            dirty = 1;
+        }
+        return;
+    }
+    if (traffic_popup && !asleep && !notice[0] && !power_menu && code != 116) return;
 	if (home && duration_ms < 0 && !power_menu) {
 		if (key_double != KA_NONE && key_double != KA_DEFAULT && !(pin_mode && !lock_soft)) key_run(key_double, 2);
 		return;
@@ -1289,7 +1434,7 @@ static void ui_key(int code, long duration_ms)
 	if (pin_mode) { pin_press(PIN_CANCEL); dirty = 1; state_write(); return; }
 	if (ov != OV_NONE) { if (ov == OV_SMS) sms_detail_close(); else ov = OV_NONE; state_write(); return; }
 	if (sheet_is_open()) { sheet_close(); state_write(); return; }
-	if (fn_sub >= 0) { fn_sub = -1; state_write(); return; }
+	if (fn_sub >= 0) { if(wifi_sleep_menu){wifi_sleep_menu=0;scroll_pos[1]=0;}else fn_sub = -1; state_write(); return; }
 	page_step(code == 114 ? -1 : 1);        /* KEY_VOLUMEDOWN goes back; the Wi-Fi key (KEY_HOME) goes forward */
 	state_write();
 }
@@ -1427,6 +1572,18 @@ static void compose(void)
 		draw_press(&scr);
 		return;
 	}
+    if (data_confirm) {
+        bg_fill(&scr, 0, 0, 1);
+        g_reg = 1; draw_data_confirm(&scr); g_reg = 0;
+        draw_press(&scr);
+        return;
+    }
+    if (traffic_popup) {
+        bg_fill(&scr, 0, 0, 1);
+        g_reg = 1; draw_traffic_alert(&scr); g_reg = 0;
+        draw_press(&scr);
+        return;
+    }
 	if (pin_mode) {
 		bg_fill(&scr, 0, 0, pin_mode != PIN_LOCKSCR);
 		g_reg = pin_mode != PIN_LOCKSCR;      /* the lock screen shows the home screen without its touch areas */
@@ -1473,10 +1630,14 @@ static void compose(void)
 /* ------------------------------------------------------------------ events -> toasts */
 static void detect_events(void)
 {
+    traffic_receive(); /* Host feed frames; device feed RPC also dispatches immediately. */
 	if (bypass_busy_until && g_ms >= bypass_busy_until)
 		bypass_complete(bypass_request, 0, 0, 0, 0, 0, "charge_timeout");
 	if (data_sim_busy_until && g_ms >= data_sim_busy_until)
 		data_sim_complete(data_sim_request, data_sim_target, 0, "timeout");
+    if (data_toggle_busy_until && g_ms >= data_toggle_busy_until) {
+        data_toggle_complete(data_toggle_request, data_toggle_slot, 0, 0, "timeout");
+    }
 	static struct { int init, conn, low, clients, unread, relay; } p;
 
 	if (!D.feed_ok) return;
@@ -1519,6 +1680,7 @@ static int live_here(void)
 	int m = live_mask();
 
 	if (asleep || notice[0] || tc.down || !m) return 0;
+    if ((traffic_popup || data_confirm) && !power_menu && !incoming_visible()) return !!(m & LIVE_POPUP);
 	if (pin_mode == PIN_LOCKSCR) return !!(m & LIVE_LOCK);
 	if (anim_on || dragging || sheet_anim || tc.sdrag || fling.on || scroll_moving || tx_off < -.5f || tx_off > .5f) return 0;
 	if (pin_mode) return !!(m & LIVE_PIN);
@@ -1551,7 +1713,7 @@ static long frame_interval(void);
 
 static int charging_animation_visible(void)
 {
-	if (asleep || !D.bat_ok || D.bat_pct <= 0 || !D.charging || notice[0] || power_menu || incoming_visible()) return 0;
+	if (asleep || !D.bat_ok || D.bat_pct <= 0 || !D.charging || notice[0] || power_menu || incoming_visible() || traffic_popup || data_confirm) return 0;
 	if (pin_mode) return pin_mode == PIN_LOCKSCR;
 	if (ov != OV_NONE || sheet_is_open()) return 0;
 	return page == PG_HOME || (page == PG_FUNC && fn_sub >= 0 && fn_sub < nfn_entries &&

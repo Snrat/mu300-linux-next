@@ -29,22 +29,53 @@ static float tile(Cv *c, int cx, int cy, int on, int busy, const char *label, in
 
 /* control centre (pulled down from the top edge; like a watch it has no title): two rows of round tiles, each label 14 px under its tile and
  * 14 px clear of the next row; the grabber at the bottom closes it */
+static void ic_data(Cv *c, float cx, float cy, uint32_t col)
+{
+    /* Round caps and joins; blend the union once so overlapping strokes have
+     * no seams. Cache 8x coverage rather than rasterising sharp triangles. */
+    static unsigned char coverage[20 * 20];
+    static int ready;
+    if (!ready) {
+        static const float lines[][4] = {
+            {-4.5f,-5.8f,-4.5f,6.2f}, {-8.f,-2.3f,-4.5f,-6.2f}, {-4.5f,-6.2f,-1.f,-2.3f},
+            {4.5f,-6.2f,4.5f,5.8f}, {1.f,2.3f,4.5f,6.2f}, {4.5f,6.2f,8.f,2.3f}
+        };
+        for (int y=0;y<20;y++) for (int x=0;x<20;x++) {
+            int covered=0;
+            for (int sy=0;sy<8;sy++) for (int sx=0;sx<8;sx++) {
+                float px=x-10+(sx+.5f)/8, py=y-10+(sy+.5f)/8;
+                for (int n=0;n<6;n++) {
+                    const float *p=lines[n];
+                    float vx=p[2]-p[0], vy=p[3]-p[1];
+                    float t=fmaxf(0.f,fminf(1.f,((px-p[0])*vx+(py-p[1])*vy)/(vx*vx+vy*vy)));
+                    float dx=px-p[0]-t*vx, dy=py-p[1]-t*vy;
+                    if (dx*dx+dy*dy<=1.25f*1.25f) {covered++;break;}
+                }
+            }
+            coverage[y*20+x]=(unsigned char)((covered*255+32)/64);
+        }
+        ready=1;
+    }
+    for (int y=0;y<20;y++) for (int x=0;x<20;x++)
+        if (coverage[y*20+x]) gx_put(c,(int)cx+x-10,(int)cy+y-10,col,coverage[y*20+x]);
+}
+
 static void page_control(Cv *c)
 {
-	const Theme *th = TH();
 	uint32_t ink = 0x10151F;
 
 	/* row 1 */
 	float v = tile(c, 64, 70, D.wifi_active, g_ms < wifi_busy_until, "Wi-Fi", H_WIFI_TOGGLE, 0);
 
 	ic_wifi(c, 64, 70, 11.f, gx_mix(C_TXT, ink, (unsigned)(v * 255.f)), 255);
-	tile(c, 120, 70, 0, g_ms < recon_busy_until, "重新拨号", H_RECONNECT, 0);
-	ic_refresh(c, 120, 70, 10.f, C_TXT);
+    v = tile(c, 120, 70, D.data_ready && D.data_enabled, data_toggle_busy_until != 0, "数据", H_DATA_TOGGLE, 0);
+    uint32_t data_ink = !D.data_ready ? C_FAINT : gx_mix(C_TXT, ink, (unsigned)(v * 255.f));
+    ic_data(c, 120, 70, data_ink);
 	tile(c, 176, 70, 0, 0, OFF_NAMES[off_idx % NOFF], H_SLEEP, 0);
 	ic_moon(c, 176, 70, 11.f, C_TXT, 0x2a3345);
 	/* row 2 (the backlight cannot dim, so there is no brightness tile) */
-	tile(c, 92, 160, 0, 0, th->name, H_THEME, 0);
-	ic_palette(c, 92, 160, 12.f);
+	tile(c, 92, 160, 0, g_ms < recon_busy_until, "重新拨号", H_RECONNECT, 0);
+	ic_refresh(c, 92, 160, 10.f, C_TXT);
 	tile(c, 148, 160, 0, 0, "电源", H_REBOOT, 0);
 	ic_power(c, 148, 160, 12.f, C_BAD);
 	pill(c, 108.f, 221.f, 24.f, 4.f, C_TXT, 80);
@@ -66,6 +97,19 @@ static void ic_chart(Cv *c, float cx, float cy, float s, uint32_t col)
 	gx_rrect(c, cx - s * .9f, cy, s * .5f, s * .9f, s * .12f, col, 255);
 	gx_rrect(c, cx - s * .25f, cy - s * .5f, s * .5f, s * 1.4f, s * .12f, col, 255);
 	gx_rrect(c, cx + s * .4f, cy - s * .95f, s * .5f, s * 1.85f, s * .12f, col, 255);
+}
+
+static void ic_chip(Cv *c, float cx, float cy, uint32_t col)
+{
+	gx_rrect_line(c, cx - 7, cy - 7, 14, 14, 2.6f, 1.7f, col, 255);
+	gx_rrect_line(c, cx - 3, cy - 3, 6, 6, 1.1f, 1.3f, col, 255);
+	for (int i = -1; i <= 1; i += 2) {
+		float d = 3.1f * i;
+		gx_line(c, cx - 10, cy + d, cx - 7, cy + d, 1.7f, col, 255);
+		gx_line(c, cx + 7, cy + d, cx + 10, cy + d, 1.7f, col, 255);
+		gx_line(c, cx + d, cy - 10, cx + d, cy - 7, 1.7f, col, 255);
+		gx_line(c, cx + d, cy + 7, cx + d, cy + 10, 1.7f, col, 255);
+	}
 }
 
 static void ic_globe(Cv *c, float cx, float cy, float s, uint32_t col)
@@ -98,6 +142,20 @@ static void ic_lock(Cv *c, float cx, float cy, float s, uint32_t col)
 	gx_rrect(c, cx - s * .8f, cy - s * .08f, s * 1.6f, s * 1.08f, s * .22f, col, 255);
 }
 
+static void ic_cert(Cv *c, float cx, float cy, uint32_t col)
+{
+	static const float px[8] = { 0.f, -7.5f, -7.5f, -5.0f, 0.f, 5.0f, 7.5f, 7.5f };
+	static const float py[8] = { -9.2f, -6.6f, -0.6f, 5.2f, 9.4f, 5.2f, -0.6f, -6.6f };
+
+	for (int i = 0; i < 8; i++) {
+		int j = (i + 1) % 8;
+
+		gx_line(c, cx + px[i], cy + py[i], cx + px[j], cy + py[j], 1.7f, col, 255);
+	}
+	gx_line(c, cx - 3.3f, cy - 0.1f, cx - 0.8f, cy + 2.5f, 1.8f, col, 255);
+	gx_line(c, cx - 0.8f, cy + 2.5f, cx + 3.6f, cy - 2.6f, 1.8f, col, 255);
+}
+
 /* icon by name; an unknown name falls back to a glyph (the plugin's glyph or the first character of its title) */
 static void fn_icon(Cv *c, const char *name, const char *glyph, const char *ttl, float cx, float cy, uint32_t col)
 {
@@ -108,12 +166,14 @@ static void fn_icon(Cv *c, const char *name, const char *glyph, const char *ttl,
 	else if (!strcmp(name, "moon")) ic_moon(c, cx, cy, 10.f, col, 0x2a3345);
 	else if (!strcmp(name, "mail")) ic_mail(c, cx, cy, 11.f, col, 255);
 	else if (!strcmp(name, "chart")) ic_chart(c, cx, cy, 11.f, col);
+	else if (!strcmp(name, "chip")) ic_chip(c, cx, cy, col);
 	else if (!strcmp(name, "globe")) ic_globe(c, cx, cy, 11.f, col);
 	else if (!strcmp(name, "power")) ic_power(c, cx, cy, 11.f, col);
 	else if (!strcmp(name, "refresh")) ic_refresh(c, cx, cy, 9.f, col);
 	else if (!strcmp(name, "info")) ic_info(c, cx, cy, 11.f, col);
 	else if (!strcmp(name, "app")) ic_app(c, cx, cy, 11.f, col);
 	else if (!strcmp(name, "lock")) ic_lock(c, cx, cy, 12.f, col);
+	else if (!strcmp(name, "cert")) ic_cert(c, cx, cy, col);
 	else if (!strcmp(name, "sim")) {
         gx_rrect_line(c, cx - 7, cy - 10, 14, 20, 3, 1.6f, col, 255);
         gx_rrect_line(c, cx - 4, cy - 1, 8, 7, 1, 1.2f, col, 255);
@@ -131,7 +191,7 @@ static void fn_icon(Cv *c, const char *name, const char *glyph, const char *ttl,
 	}
 }
 
-static const char *const fn_builtin_icons[NFN_BUILTIN] = { "wifi", "bolt", "battery", "chart", "sun", "info", "lock", "sim" };
+static const char *const fn_builtin_icons[NFN_BUILTIN] = { "wifi", "bolt", "battery", "chip", "sun", "info", "lock", "sim", "chart", "cert" };
 
 /* the function list (watch style): full-width rows of 46 px with 8 px between them, the icon in a disc on the left, the name in 16 px, and on
  * the right a switch (a toggle plugin) or a chevron (opens a page); the list scrolls with the finger */
@@ -142,10 +202,14 @@ static void page_func(Cv *c)
 	fn_build();
 	title(c, PG_FUNC, 0);
 	off = scroll_begin(0);
-	for (int i = 0; i < nfn_entries; i++) {
+    /* Place traffic beside Wi-Fi and certification beside About without renumbering existing fn RPC IDs. */
+    static const int order[NFN_BUILTIN] = {FN_WIFI, FN_TRAFFIC, FN_POWER, FN_BATLOG,
+        FN_SYSTEM, FN_DISPLAY, FN_ABOUT, FN_CERT, FN_LOCK, FN_DATA_SIM};
+	for (int row = 0; row < nfn_entries; row++) {
+        int i = row < NFN_BUILTIN ? order[row] : row;
 		const FnEntry *e = &fn_entries[i];
 		const Plugin *pl = e->plugin >= 0 ? &plugs[e->plugin] : NULL;
-		int y = 50 + i * 54 - off, tog = pl && pl->type == PT_TOGGLE;
+		int y = 50 + row * 54 - off, tog = pl && pl->type == PT_TOGGLE;
 		float cy = (float)y + 23.f;
 		char fit[48];
 
@@ -364,13 +428,13 @@ static void page_about(Cv *c)
 	/* the web interface: its address on a card that shows the QR code when hotspot clients may open it */
 	TXT(c, FN14, ROW_X + 18, y + 72, "网页管理", C_DIM);
 	y += 82;
-	if (D.admin_wifi) {
+	if (D.admin_wifi && D.lan_ip[0]) {
 		card_p(c, ROW_X, (float)y, ROW_W, 62, 20, H_QR_ADMIN);
 		hit_add(ROW_X, y, ROW_W, 62, H_QR_ADMIN, 0, 0);
 		hit_fb(FB_BG, 0, 0, 0, 0, 0);
 	} else card(c, ROW_X, (float)y, ROW_W, 62, 20);
-	TXTC(c, FN16, 120, y + 27, "192.168.25.1", C_TXT);
-	TXTC(c, FN14, 120, y + 48, D.admin_wifi ? "点按显示二维码" : "仅限 USB 连接访问", C_DIM);
+	TXTC(c, FN16, 120, y + 27, D.lan_ip[0] ? D.lan_ip : "--", C_TXT);
+	TXTC(c, FN14, 120, y + 48, D.admin_wifi ? (D.lan_ip[0] ? "点按显示二维码" : "网络未就绪") : "仅限 USB 连接访问", C_DIM);
 	y += 62;
 	if (!D.admin_wifi) {
 		TXTC(c, FN14, 120, y + 26, "设置登录密码后", C_FAINT);
@@ -378,6 +442,82 @@ static void page_about(Cv *c)
 		y += 52;
 	}
 	scroll_end(c, 1, y + off + 8);
+}
+
+/* Anti-aliased elliptical ring, or left-half C with sharp vertical flat cut at dx = 0. */
+static void draw_ccc_part(Cv *c, float cx, float cy, float rx, float ry, float th, int half_c, uint32_t col, int alpha)
+{
+	float half = th * .5f;
+	int x0 = (int)floorf(cx - rx - half - 1.f);
+	int x1 = (int)ceilf(half_c ? (cx + 1.f) : (cx + rx + half + 1.f));
+	int y0 = (int)floorf(cy - ry - half - 1.f);
+	int y1 = (int)ceilf(cy + ry + half + 1.f);
+
+	for (int py = y0; py <= y1; py++)
+		for (int px = x0; px <= x1; px++) {
+			float dx = (float)px + .5f - cx, dy = (float)py + .5f - cy;
+			float nx = dx / rx, ny = dy / ry, m = sqrtf(nx * nx + ny * ny);
+
+			if (m < 1e-4f) continue;
+			float gx = nx / rx, gy = ny / ry, grad = sqrtf(gx * gx + gy * gy);
+			float dist = (m - 1.f) / (grad > 1e-4f ? grad : 1e-4f);
+			float cov = gx_clamp(half - fabsf(dist) + .5f, 0.f, 1.f);
+
+			if (half_c) cov *= gx_clamp(-dx + .5f, 0.f, 1.f);
+			gx_cov(c, px, py, col, cov, alpha);
+		}
+}
+
+/* Official China Compulsory Certification (CCC) emblem matching CNCA standard geometry:
+ * 4:3 oval enclosing three identical bold 180-deg flat-cut C arches. */
+static void draw_ccc_logo(Cv *c, float cx, float cy, float s, uint32_t col)
+{
+	float crx = 12.75f * s, cry = 12.5f * s, cth = 5.2f * s;
+
+	draw_ccc_part(c, cx, cy, 37.0f * s, 28.2f * s, 2.6f * s, 0, col, 255);
+	draw_ccc_part(c, cx - 7.0f * s, cy, crx, cry, cth, 1, col, 255);
+	draw_ccc_part(c, cx + 5.0f * s, cy, crx, cry, cth, 1, col, 255);
+	draw_ccc_part(c, cx + 17.0f * s, cy, crx, cry, cth, 1, col, 255);
+}
+
+/* Regulatory / 3C certification page for U30 Pro (MU5358), laid out for the 216 px round viewport. */
+static void page_cert(Cv *c)
+{
+	const char *dev_id = D.imei[0] ? D.imei : "--";
+	char fit[48];
+	int off, y;
+
+	title_sub(c, "认证信息");
+	off = scroll_begin(1);
+	y = 56 - off;
+	card(c, ROW_X, (float)y, ROW_W, 118.f, 18.f);
+	draw_ccc_logo(c, 120.f, (float)y + 30.f, 0.72f, C_TXT);
+	TXTC(c, FN12, 120, y + 70, "CMIIT ID: 25C4401A2438", C_TXT);
+	gx_rect(c, ROW_X + 12, y + 80, ROW_W - 24, 1, C_CARD, 28);
+	TXT(c, FN14, ROW_X + 14, y + 104, "设备型号", C_DIM);
+	TXTR(c, FN14, ROW_X + ROW_W - 14, y + 104, "MU5358", C_TXT);
+
+	TXTC(c, FN12, 120, 198 - off, "上滑查看更多", C_DIM);
+
+	y = 218 - off;
+	if (y <= VIEW_BOT && y + 48 >= VIEW_TOP) {
+		card(c, ROW_X, (float)y, ROW_W, 48.f, 18.f);
+		TXT(c, FN12, ROW_X + 14, y + 17, "进网许可", C_DIM);
+		TXTR(c, FN14, ROW_X + ROW_W - 14, y + 37, "17-6467-252022", C_TXT);
+	}
+
+	y = 272 - off;
+	if (y <= VIEW_BOT && y + 48 >= VIEW_TOP) {
+		card(c, ROW_X, (float)y, ROW_W, 48.f, 18.f);
+		TXT(c, FN12, ROW_X + 14, y + 17, "设备号", C_DIM);
+		gx_fit(FN14, dev_id, 140, fit, sizeof fit);
+		TXTR(c, FN14, ROW_X + ROW_W - 14, y + 37, fit, C_TXT);
+	}
+
+	y = 342 - off;
+	TXTC(c, FN14, 120, y, "中国制造", C_DIM);
+	TXTC(c, FN14, 120, y + 20, "中兴通讯股份有限公司", C_TXT);
+	scroll_end(c, 1, 386);
 }
 
 /* a plugin's text page: its lines are the plugin's own output, drawn in the 16 px font that carries the common Chinese characters; it
@@ -510,6 +650,8 @@ static void draw_sub(Cv *c)
 	case FN_DISPLAY: page_display(c); break;
 	case FN_LOCK: page_lock(c); break;
 	case FN_DATA_SIM: page_data_sim(c); break;
+    case FN_TRAFFIC: page_traffic_detail(c); break;
+	case FN_CERT: page_cert(c); break;
 	default: page_about(c); break;
 	}
 }

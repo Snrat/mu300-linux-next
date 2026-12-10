@@ -61,6 +61,8 @@ run tick force > "$base/busy.json" && exit 1
 jsonfilter -i "$base/busy.json" -e '@.error' | grep -qx operation_busy
 printf '{"confirm":true}' | run run > "$base/manual-busy.json" && exit 1
 jsonfilter -i "$base/manual-busy.json" -e '@.error' | grep -qx operation_busy
+printf '{"slot":1,"enabled":false,"confirm":false}' | run data > "$base/data-busy.json" && exit 1
+jsonfilter -i "$base/data-busy.json" -e '@.error' | grep -qx operation_busy
 wait "$worker_pid"
 test "$(wc -l < "$base/restarts")" -eq 1
 if [ -f "$base/lib/sim-scope.sh" ]; then

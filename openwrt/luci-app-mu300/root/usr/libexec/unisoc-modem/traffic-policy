@@ -38,10 +38,10 @@ function active_slot() {
     if (!(slot in ['0','1'])) die('invalid_slot');
     return slot;
 }
-function bus(iface,method) {
+function bus(iface,method,args) {
     connection ??= ubus.connect(null,3);
     if (!connection) die('operation_failed');
-    let result=connection.call('network.interface.'+iface,method,{});
+    let result=connection.call('network.interface.'+iface,method,args || {});
     if (ubus.error(true)) die('operation_failed');
     return result ?? {};
 }
@@ -94,6 +94,7 @@ const io={
         return read(path,{});
     },
     now:time, active_slot, uci:uci_get, bus, restart,
+    data_allowed:(slot)=>system([getenv('MU300_RADIO_ALLOWED') || '/opt/mu300/bin/mu300-radio-allowed',slot])==0,
     boot:()=>trim(fs.readfile('/proc/sys/kernel/random/boot_id') || ''),
     switching:()=>!!fs.stat('/run/unisoc-data-sim-switch')
 };
@@ -104,7 +105,9 @@ try {
     else {
         let input=fs.open('/dev/stdin','r'), raw=input?.read(8193) || ''; input?.close();
         if (length(raw)>8192) die('invalid_config');
-        result=controller.api(ARGV[0],json(raw));
+        let request=json(raw);
+        // the screen's data switch (kanoqwq/u30pro_openwrt f1992984) shares the cutoff worker's transaction lock
+        result=ARGV[0]=='data' ? lock('policy.lock',true,()=>controller.data(request)) : controller.api(ARGV[0],request);
     }
     if (ARGV[0]!='tick') print(sprintf('%J\n',result));
 }
