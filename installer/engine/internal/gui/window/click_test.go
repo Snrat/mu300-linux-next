@@ -60,56 +60,41 @@ func (s *screen) step() {
 	s.frame(nil)
 }
 
-// viewport is the scrolling area that holds R's top (the page, a dialog's list), the window when none does.
-func (s *screen) viewport(r image.Rectangle) image.Rectangle {
-	best := image.Rect(0, 0, int(float32(s.size.X)*s.scale), int(float32(s.size.Y)*s.scale))
-	found := false
-	var walk func(n input.SemanticNode)
-	walk = func(n input.SemanticNode) {
-		if b := n.Desc.Bounds; n.Desc.Gestures&input.ScrollGesture != 0 && r.Min.In(b) &&
-			(!found || b.Dx()*b.Dy() < best.Dx()*best.Dy()) {
-			best, found = b, true
-		}
-		for _, c := range n.Children {
-			walk(c)
-		}
+func semanticIDs(n input.SemanticNode, ids map[input.SemanticID]bool) {
+	ids[n.ID] = true
+	for _, c := range n.Children {
+		semanticIDs(c, ids)
 	}
-	for _, n := range s.router.AppendSemantics(nil) {
-		walk(n)
-	}
-	return best
 }
 
-// locate is the area of the node that shows TEXT (CLICKABLE: the control itself), inside its scrolling area:
-// a page laid out taller than the window (another system's fonts wrap the text differently: the Linux and
-// macOS runners have no CJK font) makes the window taller, up to four times, also when the control is not
-// laid out at all.
-func (s *screen) locate(text string, clickable bool) image.Rectangle {
+// pointIn is a point FY of the way down the control that shows TEXT, in its middle across, where the pointer
+// reaches that control and nothing above it (the router's own hit test). A page laid out taller than the
+// window (another system's fonts wrap the text differently: the Linux and macOS runners have no CJK font) left
+// the control under the footer, outside the window or not laid out at all (a list lays out only what is in
+// view): the window is made taller, up to four times.
+func (s *screen) pointIn(text string, fy float32) f32.Point {
 	s.t.Helper()
 	for try := 0; ; try++ {
-		// a list lays out only what is in view: a control further down is not in the tree at all
-		n, ok := s.find(text, clickable)
+		n, found := s.find(text, true)
 		b := n.Desc.Bounds
-		if ok && b.Max.Y <= s.viewport(b).Max.Y {
-			return b
+		p := f32.Pt(float32(b.Min.X+b.Dx()/2), float32(b.Min.Y)+fy*float32(b.Dy()))
+		if found {
+			ids := map[input.SemanticID]bool{}
+			semanticIDs(n, ids)
+			if hit, ok := s.router.SemanticAt(p); ok && ids[hit] {
+				return p
+			}
 		}
 		if try == 4 {
-			if !ok {
+			if !found {
 				s.t.Fatalf("nothing on the screen shows %q", text)
 			}
-			s.t.Fatalf("%q lies at %v, below its scrolling area %v", text, b, s.viewport(b))
+			s.t.Fatalf("the pointer does not reach %q at %v (bounds %v, window %v)", text, p, b, s.size)
 		}
 		s.size.Y *= 2
 		s.step()
 		s.step()
 	}
-}
-
-// pointIn is a point FY of the way down the control that shows TEXT, in its middle across.
-func (s *screen) pointIn(text string, fy float32) f32.Point {
-	s.t.Helper()
-	b := s.locate(text, true)
-	return f32.Pt(float32(b.Min.X+b.Dx()/2), float32(b.Min.Y)+fy*float32(b.Dy()))
 }
 
 func (s *screen) clickAt(p f32.Point) {
