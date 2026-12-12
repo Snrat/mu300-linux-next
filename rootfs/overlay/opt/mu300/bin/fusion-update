@@ -99,10 +99,32 @@ extensions_url() {
     printf '%s\n' "${_u:-$DEFAULT_EXTENSIONS}"
 }
 
-# fetch URL OUT: a whole small file (curl prints the URL it ended at, after redirects)
+# fetch URL OUT [NAME]: a whole small file, following its redirects one at a time. Prints where the file is
+# published: the last address it was redirected to whose file name is NAME (default: URL's own), without that
+# address's query, or else URL itself, as given. What is published next to it (the signature, the bundle, extension
+# packages) is fetched from that directory. GitHub answers releases/latest/download/F with releases/download/TAG/F,
+# and that with a signed release-assets.githubusercontent.com address that no longer names F. fusion-1.3.1 and
+# earlier took the directory of the address the download ended at (curl's url_effective), where nothing else is: every
+# bundle and extension package download from GitHub failed (U30 Air, the System update page).
 fetch() {
-    if have curl; then curl -fsSL --connect-timeout 30 --max-time 120 --retry 3 -o "$2" -w '%{url_effective}' "$1"
-    else wget -T 60 -q -O "$2" "$1" && printf '%s' "$1"; fi
+    _name=${3:-}
+    [ -n "$_name" ] || { _name=${1%%[?#]*}; _name=${_name##*/}; }
+    if have curl; then
+        _url=$1 _at=$1 _hops=0
+        while :; do
+            _r=$(curl -fsS --connect-timeout 30 --max-time 120 --retry 3 -o "$2" -w '%{http_code} %{redirect_url}' "$_url") ||
+                return 1
+            _next=${_r#* }
+            [ -n "$_next" ] || break
+            _hops=$((_hops + 1))
+            [ "$_hops" -le 10 ] || return 1
+            case $_next in https://*|http://*) ;; *) return 1 ;; esac
+            _path=${_next%%[?#]*}
+            [ "${_path##*/}" != "$_name" ] || _at=$_path
+            _url=$_next
+        done
+        case ${_r%% *} in 2??) printf '%s' "$_at" ;; *) return 1 ;; esac
+    else wget -T 60 -q -O "$2" "$1" && printf '%s' "$1"; fi   # no redirects seen: URL itself
 }
 # fetch_resume URL OUT: a large file, continuing a partial OUT
 fetch_resume() {
@@ -118,13 +140,15 @@ check() {
     step fetching "checking $url"
     work=$STATE/index.new
     rm -rf "$work"; mkdir -p "$work" || fail "cannot write $STATE" "无法写入 $STATE"
-    effective=$(fetch "$url" "$work/fusion-index.json") || fail "cannot download the release index from $url" "无法从 $url 下载版本索引"
-    fetch "$url.sig" "$work/fusion-index.json.sig" >/dev/null || fail "cannot download the index signature $url.sig" "无法下载索引签名 $url.sig"
+    at=$(fetch "$url" "$work/fusion-index.json" fusion-index.json) || fail "cannot download the release index from $url" "无法从 $url 下载版本索引"
+    # the signature from the release the index came from: not from latest again, which may have moved on meanwhile
+    fetch "$at.sig" "$work/fusion-index.json.sig" >/dev/null || fail "cannot download the index signature $at.sig" "无法下载索引签名 $at.sig"
     step verifying 'verifying the release index signature'
     py verify-index "$work/fusion-index.json" "$work/fusion-index.json.sig" > "$work/check.json" ||
         fail 'the release index is not signed by an allowed release key, or it is not valid' "版本索引不是由允许的发布密钥签名的，或者内容无效"
-    # the bundle is fetched from the directory the index came from (after redirects: a pinned release)
-    printf '%s\n' "${effective%/*}" > "$work/base"
+    # the bundle is fetched from the directory the index is published in (on GitHub: the release, not latest). Not
+    # kept as `base`, which fusion-1.3.1 and earlier wrote by their rule (see fetch) and download would trust.
+    printf '%s\n' "${at%/*}" > "$work/published"
     rm -rf "$STATE/index"; mv "$work" "$STATE/index" || fail "cannot write $STATE/index" "无法写入 $STATE/index"
     VERSION=$(py get "$STATE/index/check.json" version)
     FROM=$(py get "$STATE/index/check.json" installed)
@@ -139,7 +163,7 @@ check() {
 }
 
 download() {
-    [ -s "$STATE/index/check.json" ] || fail 'run fusion-update check first' "请先检查更新（fusion-update check）"
+    [ -s "$STATE/index/check.json" ] && [ -s "$STATE/index/published" ] || fail 'run fusion-update check first' "请先检查更新（fusion-update check）"
     VERSION=$(py get "$STATE/index/check.json" version)
     FROM=$(py get "$STATE/index/check.json" installed)
     [ "$(py get "$STATE/index/check.json" newer)" = true ] || fail "$VERSION is not newer than the installed $FROM" "$VERSION 不比已安装的 $FROM 新"
@@ -153,7 +177,7 @@ download() {
         free=$(df -k "$DISK" | awk 'NR==2 {print $4}')
         [ "$free" -gt $(( TOTAL / 1024 + 65536 )) ] || fail 'not enough free space on the Linux partition for the download' "Linux 分区的空间不够下载"
         step downloading "downloading $name ($TOTAL bytes)"
-        fetch_resume "$(cat "$STATE/index/base")/$name" "$PART" || fail 'the download stopped; run fusion-update download again to continue' "下载中断了；再运行一次 fusion-update download 会接着下载"
+        fetch_resume "$(cat "$STATE/index/published")/$name" "$PART" || fail 'the download stopped; run fusion-update download again to continue' "下载中断了；再运行一次 fusion-update download 会接着下载"
         [ "$(wc -c < "$PART" | tr -d ' ')" = "$TOTAL" ] || { rm -f "$PART"; fail 'the downloaded file has the wrong size; it was deleted' "下载的文件大小不对，已删除"; }
         mv -f "$PART" "$target" || fail "cannot keep $target" "无法保存 $target"
     fi
@@ -166,17 +190,19 @@ download() {
 }
 
 # --- extensions ---------------------------------------------------------------------------------
-# fetch_catalog URL DIR: the signed extension catalog and its signature into DIR, and the directory its packages
-# come from (after redirects: the release that holds them)
+# fetch_catalog URL DIR: the signed extension catalog and its signature into DIR, and in DIR/published the directory
+# its packages come from: where the catalog is published (fetch; on GitHub the release `extensions`). The catalog
+# check outlives a system update; the `base` an older fusion-update kept next to it (see fetch) is never read.
 fetch_catalog() {
     case $1 in https://*|http://*) ;; *) fail "the extension catalog source must be an http(s) URL: $1" "扩展索引地址必须是 http(s) 地址：$1" ;; esac
     rm -rf "$2"; mkdir -p "$2" || fail "cannot write $2" "无法写入 $2"
-    _e=$(fetch "$1" "$2/fusion-extensions.json") || fail "cannot download the extension catalog from $1" "无法从 $1 下载扩展索引"
-    fetch "$1.sig" "$2/fusion-extensions.json.sig" >/dev/null || fail "cannot download the catalog signature $1.sig" "无法下载扩展索引签名 $1.sig"
-    printf '%s\n' "${_e%/*}" > "$2/base"
+    _e=$(fetch "$1" "$2/fusion-extensions.json" fusion-extensions.json) ||
+        fail "cannot download the extension catalog from $1" "无法从 $1 下载扩展索引"
+    fetch "$_e.sig" "$2/fusion-extensions.json.sig" >/dev/null || fail "cannot download the catalog signature $_e.sig" "无法下载扩展索引签名 $_e.sig"
+    printf '%s\n' "${_e%/*}" > "$2/published"
 }
 # fetch_extension LIST ID DIR [--rootfs TAR]: the package LIST (extensions-catalog's output, next to the catalog's
-# base) offers for ID, downloaded (resumable) and checked as DIR/ID.fusion-ext.zip. 2: LIST offers no ID.
+# published) offers for ID, downloaded (resumable) and checked as DIR/ID.fusion-ext.zip. 2: LIST offers no ID.
 fetch_extension() {
     _l=$1 _i=$2 _d=$3; shift 3
     py get "$_l" "extensions.$_i.file" >/dev/null 2>&1 || return 2
@@ -186,7 +212,8 @@ fetch_extension() {
     mkdir -p "$_d" || return 1
     TOTAL=$_b PART=$_d/$_f.part
     status "${STEP:-downloading}" running "downloading $_f"
-    fetch_resume "$(cat "${_l%/*}/base")/$_f" "$PART" || { TOTAL=; return 1; }
+    [ -s "${_l%/*}/published" ] || return 1
+    fetch_resume "$(cat "${_l%/*}/published")/$_f" "$PART" || { TOTAL=; return 1; }
     TOTAL=
     [ "$(wc -c < "$PART" | tr -d ' ')" = "$_b" ] || { rm -f "$PART"; return 1; }
     py extension-fetched "$PART" --id "$_i" --sha256 "$_s" --bytes "$_b" "$@" >/dev/null || { rm -f "$PART"; return 1; }
@@ -251,7 +278,8 @@ extension_install() {
     install_args "$@"; id=$ARG
     case $id in ''|*[!a-z0-9_-]*) fail "not an extension id: $id" "不是扩展 id：$id" ;; esac
     list=$STATE/extensions/list.json
-    [ -s "$list" ] || fail 'run fusion-update extensions first' "请先检查扩展（fusion-update extensions）"
+    # a catalog checked by fusion-1.3.1 or earlier has no published directory, only their wrong `base`: check again
+    [ -s "$list" ] && [ -s "${list%/*}/published" ] || fail 'run fusion-update extensions first' "请先检查扩展（fusion-update extensions）"
     py get "$list" "extensions.$id.file" >/dev/null 2>&1 || fail "the extension catalog offers no $id for this system" "扩展索引里没有适合本机的 $id"
     VERSION=$(py get "$list" "extensions.$id.version")
     FROM=$(py get "$list" "extensions.$id.installed"); [ "$FROM" != null ] || FROM=

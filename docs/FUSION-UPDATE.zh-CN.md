@@ -19,7 +19,7 @@
 | `fusion-update extension-remove ID` | `mu300-ext remove ID` |
 | `fusion-update extension-status` | 当前或上一次扩展操作的状态（JSON） |
 
-只有执行 `check` 和 `extensions` 时才联网取索引，后台不轮询。扩展操作与系统更新共用一把锁，状态写在 `extensions-status.json`，不覆盖系统更新的 `status.json`。扩展的细节见 [扩展包设计](EXTENSIONS.zh-CN.md)。索引地址默认是 `https://github.com/Snrat/mu300-linux-next/releases/latest/download/fusion-index.json`，可以用 uci 选项 `fusion_update.main.source` 改成镜像。设备升级包从索引所在的目录下载（跟随跳转后的地址），所以镜像只要同时放索引、签名和这个包即可。扩展索引默认是 `https://github.com/Snrat/mu300-linux-next/releases/download/extensions/fusion-extensions.json`（固定发布 `extensions`），uci 选项是 `fusion_update.main.extensions_source`。
+只有执行 `check` 和 `extensions` 时才联网取索引，后台不轮询。扩展操作与系统更新共用一把锁，状态写在 `extensions-status.json`，不覆盖系统更新的 `status.json`。扩展的细节见 [扩展包设计](EXTENSIONS.zh-CN.md)。索引地址默认是 `https://github.com/Snrat/mu300-linux-next/releases/latest/download/fusion-index.json`，可以用 uci 选项 `fusion_update.main.source` 改成镜像。设备升级包和索引签名都从索引发布所在的目录下载：`fetch` 逐次跟随跳转，取最后一个仍以 `fusion-index.json` 命名的跳转地址（去掉它的查询参数）；没有这样的跳转时用源地址本身，原样使用，和以前一样（用 `?url=` 之类查询参数选文件的代理照常可用）。GitHub 上就是 `releases/download/版本标签/`，不是之后跳到的 `release-assets.githubusercontent.com` 签名地址；签名也就和索引出自同一个版本，不会在两次请求之间换成更新的 latest。所以镜像只要在同一目录同时放索引、签名和这个包即可。这个目录记在 `index/published`（扩展索引的记在 `extensions/published`）。fusion-1.3.1 及以前取的是跳转结束时的地址，记作 `base`，在 GitHub 上是 release-assets 下什么都没有的目录，网页“下载并升级”和按索引安装扩展都会失败；新版本不读 `base`，没有 `published` 时要求先重新检查（两个页面打开时都会自动检查）。这些旧版本可以在同一页面“上传系统包”（fusion-1.2.0 起），或用电脑端 `--update` 升级到修好的版本。扩展索引默认是 `https://github.com/Snrat/mu300-linux-next/releases/download/extensions/fusion-extensions.json`（固定发布 `extensions`），uci 选项是 `fusion_update.main.extensions_source`。
 
 原项目的 `mu300-update` 仍是函数库（`mu300-user-packages`、构建脚本和账号迁移服务会加载它）。在 Fusion 镜像上，它的 `check` 转给 `fusion-update`，`apply`、`boot`、`rollback`、`rollback-boot`、`clean` 拒绝执行并提示改用 `fusion-update`，不会再装上原项目的系统。
 
@@ -83,6 +83,7 @@ LuCI 的“系统 → 系统更新”（`luci-app-mu300` 的 `view/mu300/update.
 - 回读和分区被改动后拒绝写入；
 - 签名、版本和索引命名空间；
 - 经本地 HTTP 服务检查、断点续传下载、安装；被篡改的下载被删除；
+- 按 GitHub 的跳转方式（`releases/latest/download` → `releases/download/标签` → 路径里不再有文件名的签名地址）检查和断点续传下载，升级包和签名取自版本目录；扩展索引和扩展包同样取自发布 `extensions`；旧版本留下的 `base` 不被采用；`fetch` 对镜像自己的跳转（含带查询参数的跳转地址）、按查询参数选文件的源地址、跳转循环、跳到本地文件和错误码的处理；
 - 安装后回退，写 boot 失败时恢复旧系统和旧 boot；
 - 原差分 OTA 交付测试保护的用户状态：Wi-Fi（含关闭的射频）、流量账本、蓝牙配对、NFC 和按键设置、账号、用户软件包；
 - 已装扩展：副本、扩展索引（经本地 HTTP 服务）、给定文件三种来源交给新系统，配置和扩展自己的 `/etc` 目录带过去，回退后旧系统的扩展原样；签名不对的给定文件、找不到适合新系统的包、取不到扩展索引时不改动；

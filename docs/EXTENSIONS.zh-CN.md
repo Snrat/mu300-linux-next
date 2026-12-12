@@ -83,7 +83,7 @@
   ```
   `extension-attach` 先用仓库的 `fusion-signers` 校验签名，再把 `extension.json.sig` 放在清单后面写出新包，其余成员的字节和压缩方式不变；已签名的包和已存在的输出都拒绝。
 - **扩展索引** `fusion-extensions.json`（`installer/backend/fusion_extensions.py`，只用标准库，发布工具和设备共用）：每个扩展、OpenWrt 版本和架构一条，写 id、名称、互斥组、版本、平台、文件名（`<id>-<版本>.fusion-ext.zip`）、大小、SHA-256、清单 SHA-256、APK 总量、中英文说明（`openwrt/extensions/catalog-descriptions.json`）和各组件的许可与源码地址。同一个扩展可以有多条，分别对应不同的 OpenWrt 版本；它们的版本号要不同，因为文件名由 id 和版本组成。索引用命名空间 `mu300-fusion-extensions` 签名。
-- **发布位置**：本仓库 GitHub Releases 的固定发布 `extensions`，不标记为最新，`releases/latest` 仍指向系统版本。设备默认从 `https://github.com/Snrat/mu300-linux-next/releases/download/extensions/fusion-extensions.json` 取索引，扩展包从索引所在的目录取（跟随重定向之后），可以在网页或 uci `fusion_update.main.extensions_source` 改成镜像。
+- **发布位置**：本仓库 GitHub Releases 的固定发布 `extensions`，不标记为最新，`releases/latest` 仍指向系统版本。设备默认从 `https://github.com/Snrat/mu300-linux-next/releases/download/extensions/fusion-extensions.json` 取索引，扩展包和索引签名从索引发布所在的目录取（跟随重定向时取最后一个仍以 `fusion-extensions.json` 命名的地址，即发布 `extensions` 的目录，见[设备端全量更新](FUSION-UPDATE.zh-CN.md)），可以在网页或 uci `fusion_update.main.extensions_source` 改成镜像。
 - **发布步骤**：签好名的包放进一个目录，然后
   ```sh
   python3 tools/fusion-release.py extensions-index DIR            # 写 DIR/fusion-extensions.json

@@ -167,12 +167,62 @@ class RangeHandler(http.server.SimpleHTTPRequestHandler):
         self.wfile.write(data[start:])
 
 
-def serve(test, directory):
-    server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(RangeHandler, directory=str(directory)))
+class GitHubHandler(RangeHandler):
+    """Release downloads the way GitHub answers them: releases/latest/download/F redirects to
+    releases/download/LATEST/F, which redirects to a signed release-assets address whose path does not name F; that
+    address serves the site's TAG/F, ranges too, and answers 404 for anything else. (GitHub percent-encodes its
+    query; this one also holds a '/', as a query may.) MOVED: other paths and the address each redirects to.
+    /proxy/?url=PATH serves PATH, like a proxy that picks the file by its query. SEEN: the paths asked for."""
+    latest = 'fusion-test'
+    moved = {}
+    seen = None
+
+    def do_GET(self):
+        self.seen.append(self.path)
+        path = self.path.split('?', 1)[0]
+        head, _, name = path.rpartition('/')
+        if path in self.moved:
+            return self.redirect(self.moved[path])
+        if path == '/proxy/' and '?url=' in self.path:
+            self.path = self.path.split('?url=', 1)[1]
+            return super().do_GET()
+        if head == '/releases/latest/download':
+            return self.redirect(f'/releases/download/{self.latest}/{name}')
+        if head.startswith('/releases/download/'):
+            asset = (head.rsplit('/', 1)[1] + '/' + name).encode().hex()
+            return self.redirect(f'/github-production-release-asset/1476333992/{asset}'
+                                 f'?sp=r&rscd=attachment%3B+filename%3D{name}&sig=a/b%2Bc')
+        if head == '/github-production-release-asset/1476333992':
+            try:
+                self.path = '/' + bytes.fromhex(name).decode()
+            except ValueError:
+                return self.send_error(404)
+        return super().do_GET()
+
+    def redirect(self, location):
+        self.send_response(302)
+        self.send_header('Location', location)
+        self.send_header('Content-Length', '0')
+        self.end_headers()
+
+
+def start(test, handler):
+    server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     test.addCleanup(server.server_close)
     test.addCleanup(server.shutdown)
-    return f'http://127.0.0.1:{server.server_address[1]}/fusion-index.json'
+    return f'http://127.0.0.1:{server.server_address[1]}'
+
+
+def serve(test, directory):
+    return start(test, functools.partial(RangeHandler, directory=str(directory))) + '/fusion-index.json'
+
+
+def serve_github(test, site, latest='fusion-test', moved=None):
+    """A GitHub-like release server for SITE (one directory per release tag): its address and the paths asked for."""
+    seen = []
+    handler = type('Releases', (GitHubHandler,), {'latest': latest, 'moved': moved or {}, 'seen': seen})
+    return start(test, functools.partial(handler, directory=str(site))), seen
 
 
 def bundle(path, release, version, key, sign=True):
@@ -626,6 +676,48 @@ class Update(Device):
         self.assert_updated()
         self.assertFalse((self.disk / '.fusion-update/download').exists())
 
+    def test_check_and_download_through_githubs_redirects(self):
+        # GitHub answers latest/download with the release's address and that with a signed release-assets address in
+        # a directory of its own; the device kept that directory, and every bundle download failed there (U30 Air,
+        # fusion-1.3.1, the System update page). The bundle and the signature come from the release instead.
+        if not shutil.which('curl'):
+            self.skipTest('needs curl')
+        site = self.tmp / 'site'
+        (site / 'fusion-test').mkdir(parents=True)
+        path, catalog = self.signed_bundle()
+        data = path.read_bytes()
+        shutil.move(str(path), site / 'fusion-test' / path.name)
+        (site / 'fusion-test/fusion-index.json').write_bytes(INDEX['build'](
+            catalog, path.name, len(data), hashlib.sha256(data).hexdigest(), {'zh': '说明', 'en': 'notes'}, '2026-12-10'))
+        ssh_sign(self.key, 'mu300-fusion-index', site / 'fusion-test/fusion-index.json')
+        address, seen = serve_github(self, site)
+        result = self.run_updater(f'OPERATION=check; check "{address}/releases/latest/download/fusion-index.json"')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(f'available {NEW}', result.stdout)
+        index = self.disk / '.fusion-update/index'
+        self.assertEqual((index / 'published').read_text(), f'{address}/releases/download/fusion-test\n')
+        # the signature of the release the index came from, not of whatever latest is a moment later
+        self.assertIn('/releases/download/fusion-test/fusion-index.json.sig', seen)
+        self.assertNotIn('/releases/latest/download/fusion-index.json.sig', seen)
+        # an index checked by fusion-1.3.1 or earlier kept only their `base`: it is checked again, not trusted
+        published = (index / 'published').read_text()
+        (index / 'published').unlink()
+        (index / 'base').write_text(f'{address}/github-production-release-asset/1476333992\n')
+        asked = len(seen)
+        result = self.run_updater('OPERATION=download; download')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('run fusion-update check first', result.stderr)
+        self.assertEqual(len(seen), asked)
+        (index / 'published').write_text(published)
+        # a partial download continues through the redirect
+        partial = self.disk / '.fusion-update/download'
+        partial.mkdir()
+        (partial / (path.name + '.part')).write_bytes(data[:1000])
+        result = self.run_updater('OPERATION=download; download')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((partial / path.name).read_bytes(), data)
+        self.assertIn(f'/releases/download/fusion-test/{path.name}', seen)
+
     def test_tampered_download_is_deleted(self):
         if not shutil.which('curl'):
             self.skipTest('needs curl')
@@ -855,9 +947,12 @@ class Extensions(Device):
         self.assertTrue((old / 'alpha.json').is_file())
         self.assertEqual(self.status()['result'], 'done')
 
-    def serve_catalog(self, *packages, extra=()):
-        site = self.tmp / 'site'
-        site.mkdir(exist_ok=True)
+    def serve_catalog(self, *packages, extra=(), github=False):
+        """The catalog's address; GITHUB: published as GitHub's release `extensions` (serve_github), with the paths
+        asked for."""
+        root = self.tmp / 'site'
+        site = root / 'extensions' if github else root
+        site.mkdir(parents=True, exist_ok=True)
         extension = runpy.run_path(str(TOP / 'installer/backend/extension.py'))
         entries = list(extra)
         for path in packages:
@@ -873,6 +968,9 @@ class Extensions(Device):
         (site / 'fusion-extensions.json').write_bytes(EXT_LIB['build'](entries, '2026-12-10'))
         Path(str(site / 'fusion-extensions.json') + '.sig').unlink(missing_ok=True)
         ssh_sign(self.key, 'mu300-fusion-extensions', site / 'fusion-extensions.json')
+        if github:
+            address, seen = serve_github(self, root)
+            return address + '/releases/download/extensions/fusion-extensions.json', seen
         return serve(self, site).replace('fusion-index.json', 'fusion-extensions.json')
 
     def test_update_hands_the_kept_package_to_the_new_system(self):
@@ -962,6 +1060,36 @@ class Extensions(Device):
         result = self.apply(FUSION_EXTENSIONS_SOURCE='http://127.0.0.1:9/fusion-extensions.json')
         self.assertIn('cannot download the extension catalog', result.stderr)
         self.assert_untouched()
+
+    def test_catalog_packages_come_through_githubs_redirects(self):
+        # the catalog's packages came from the release-assets directory the catalog was served from, where nothing
+        # else is (fusion-1.3.1): they come from the release `extensions`, as the catalog's signature does
+        if not shutil.which('curl'):
+            self.skipTest('needs curl')
+        self.install_extension(self.root)
+        offered = self.package('1.0-2')
+        source, seen = self.serve_catalog(offered, github=True)
+        result = self.run_updater(f'OPERATION=extensions; STATUS=extensions-status.json; extensions_check "{source}"')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        checked = self.disk / '.fusion-update/extensions'
+        self.assertEqual((checked / 'published').read_text(), source.rsplit('/', 1)[0] + '\n')
+        self.assertIn('/releases/download/extensions/fusion-extensions.json.sig', seen)
+        # the check outlives a system update: one made by fusion-1.3.1 or earlier kept only their `base`, which an
+        # install does not trust; it asks for the catalog to be checked again
+        published = (checked / 'published').read_text()
+        (checked / 'published').unlink()
+        (checked / 'base').write_text(f'{source.split("/releases/")[0]}/github-production-release-asset/1476333992\n')
+        asked = len(seen)
+        result = self.run_updater('OPERATION=extension-install; STATUS=extensions-status.json; extension_install alpha')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('run fusion-update extensions first', result.stderr)
+        self.assertEqual(len(seen), asked)
+        (checked / 'published').write_text(published)
+        result = self.run_updater('OPERATION=extension-install; STATUS=extensions-status.json; '
+                                  'fetch_extension "$STATE/extensions/list.json" alpha "$STATE/fetched"')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.disk / '.fusion-update/fetched/alpha.fusion-ext.zip').read_bytes(), offered.read_bytes())
+        self.assertIn('/releases/download/extensions/' + offered.name, seen)
 
     def test_catalog_lists_this_systems_extensions_and_installs_one(self):
         if not shutil.which('curl'):
@@ -1215,6 +1343,44 @@ class Commands(ShellTest):
         self.assertIn('check) exec "${MU300_BIN:-/opt/mu300/bin}/fusion-update" check', block)
         self.assertIn('apply|boot|rollback|rollback-boot|clean)', block)
         self.assertIn('fusion-update', (BIN / 'mu300-toolkit').read_text())
+
+    def test_fetch_keeps_the_address_the_file_is_published_at(self):
+        # the last address redirected to that names the file, without its query: GitHub's release (not the signed
+        # release-assets address after it) or a mirror's own redirect; else the address itself, as given (a source
+        # that picks the file by its query, such as a proxy's ?url=, worked so before). A redirect loop, a redirect
+        # to another protocol (a local file here) and an error fail.
+        if not shutil.which('curl'):
+            self.skipTest('needs curl')
+        site = self.tmp / 'site'
+        for folder in ('fusion-test', 'mirror/1.3.1', 'plain'):
+            (site / folder).mkdir(parents=True)
+            (site / folder / 'fusion-index.json').write_text('{}')
+        secret = self.tmp / 'secret'
+        secret.write_text('local file')
+        address, _ = serve_github(self, site, moved={'/mirror/latest': '/mirror/1.3.1/fusion-index.json',
+                                                      '/mirror/q': '/mirror/1.3.1/fusion-index.json?token=x/y',
+                                                      '/loop/fusion-index.json': '/loop/fusion-index.json',
+                                                      '/other/fusion-index.json': secret.as_uri()})
+        cases = {'/releases/latest/download/fusion-index.json': '/releases/download/fusion-test/fusion-index.json',
+                 '/mirror/latest': '/mirror/1.3.1/fusion-index.json',
+                 '/mirror/q': '/mirror/1.3.1/fusion-index.json',
+                 '/plain/fusion-index.json': '/plain/fusion-index.json',
+                 '/proxy/?url=/plain/fusion-index.json': '/proxy/?url=/plain/fusion-index.json',
+                 '/loop/fusion-index.json': None, '/other/fusion-index.json': None, '/missing/fusion-index.json': None}
+        for shell in self.each_shell():
+            disk = self.tmp / ('disk-fetch-' + shell[0])
+            (disk / 'openwrt').mkdir(parents=True)
+            for path, published in cases.items():
+                out = disk / 'fetched'
+                out.unlink(missing_ok=True)
+                code = f'FUSION_UPDATE_SOURCED=1 . "{BIN}/fusion-update"; fetch "{address}{path}" "{out}" fusion-index.json'
+                result = self.sh(shell, code, MU300_DISK=disk, MU300_BIN=BIN)
+                if published is None:
+                    self.assertNotEqual(result.returncode, 0, (shell, path, result.stdout))
+                    self.assertFalse(out.exists() and 'local file' in out.read_text(), (shell, path))
+                    continue
+                self.assertEqual((result.returncode, result.stdout), (0, address + published), (shell, path, result.stderr))
+                self.assertEqual(out.read_text(), '{}')
 
     def test_default_source_is_this_projects_releases(self):
         text = (BIN / 'fusion-update').read_text(encoding='utf-8')
