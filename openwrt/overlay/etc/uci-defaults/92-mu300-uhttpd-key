@@ -4,8 +4,8 @@
 # it; anyone who downloads the release has that key, so LuCI over HTTPS could be impersonated. The image build no
 # longer puts one in (build-rootfs.sh). This takes a shipped key away on the devices: a key file that is byte for byte
 # one of them goes, with its certificate, and uhttpd makes the device its own pair when it starts (it does whenever
-# the pair is missing; px5g, an EC P-256 key). A key that is not on the list - one the device made, one the user put
-# there - is never touched.
+# the pair is missing; px5g, an EC key on the curve /etc/config/uhttpd names). A key that is not on the list - one the
+# device made, one the user put there - is never touched.
 #
 # uci-defaults run at boot before uhttpd starts, and the image brings this file again with every update (mu300-update,
 # the Magisk zip, the computer's installer: each carries /etc over, and a shipped key with it where the old image is
