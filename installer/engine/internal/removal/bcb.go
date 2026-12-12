@@ -35,9 +35,19 @@ func backslashReplace(b []byte) string {
 	return s.String()
 }
 
+// fastbootArguments is the recovery field Android's `reboot fastboot` writes, with the command boot-recovery, to
+// start fastbootd (fastboot in recovery). Recovery reads the field whenever it starts without arguments, and
+// fastbootd clears the whole message once it starts: next to bootonce-bootloader it is a fastbootd request that
+// was never used, whose command was later replaced (how is not known). A U30 Air with the upstream mu300-linux
+// installed had exactly this, booted Android normally with it, and its uninstall stopped at "another Android boot
+// operation is pending". It asks for an interactive mode, not an update or a wipe.
+const fastbootArguments = "recovery\n--fastboot\n"
+
 // UninstallBCB is uninstall.uninstall_bcb: the 2048-byte Android boot message RAW kept as it is, except
-// a superseded one-shot bootloader command (the user confirmed an uninstall boot, not the bootloader).
-// Any other pending command (recovery, an OTA) refuses the removal.
+// a superseded one-shot bootloader command (the user confirmed an uninstall boot, not the bootloader), alone
+// or next to an unused fastbootd request in the recovery field. That field stays as found: recovery started
+// without arguments opens fastbootd, as it did before. Any other pending command (recovery, an OTA), a
+// recovery field asking for anything else, or a stage refuses the removal.
 func UninstallBCB(raw []byte) ([]byte, error) {
 	if len(raw) != 2048 {
 		return nil, fault.New(fault.Recovery, "Incomplete Android boot message / Android 启动消息读取不完整")
@@ -46,10 +56,21 @@ func UninstallBCB(raw []byte) ([]byte, error) {
 	if len(command) == 0 {
 		return raw, nil
 	}
-	if string(command) == "bootonce-bootloader" && len(cString(raw[64:832])) == 0 && len(cString(raw[832:864])) == 0 {
+	recovery := cString(raw[64:832])
+	if string(command) == "bootonce-bootloader" && (len(recovery) == 0 || string(recovery) == fastbootArguments) &&
+		len(cString(raw[832:864])) == 0 {
 		return append(make([]byte, 32), raw[32:]...), nil
 	}
 	return nil, fault.New(fault.Recovery, "Another Android boot operation is pending / Android 另有待执行的启动操作: %s", backslashReplace(command))
+}
+
+// BCBCommand is the boot message's command, "" when its field is empty or erased (all 0xff), as UninstallBCB
+// reads it.
+func BCBCommand(raw []byte) string {
+	if len(raw) < 32 {
+		return ""
+	}
+	return string(cString(raw[:32]))
 }
 
 func hexSum(data []byte) string { s := sha256.Sum256(data); return hex.EncodeToString(s[:]) }

@@ -32,8 +32,12 @@ func (m *Model) summary(s *Snapshot) ([]string, string) {
 		if plan.PreviousAndroidBytes != nil {
 			previous = *plan.PreviousAndroidBytes
 		}
-		lines = []string{l.T("plan.uninstall.remove", plan.Target, m.GiB(plan.OpenWrtBytes)),
-			l.T("plan.uninstall.keep", m.GiB(previous), m.GiB(plan.AndroidBytes)), l.T("plan.restarts")}
+		remove := l.T("plan.uninstall.remove", plan.Target, m.GiB(plan.OpenWrtBytes))
+		if plan.RootLayout != "" && plan.RootOffsetBytes != nil {
+			// an earlier installer's root after userdata, outside any partition: TARGET is the whole disk
+			remove = l.T("plan.uninstall.region", plan.Target, m.GiB(*plan.RootOffsetBytes), m.GiB(plan.OpenWrtBytes))
+		}
+		lines = []string{remove, l.T("plan.uninstall.keep", m.GiB(previous), m.GiB(plan.AndroidBytes)), l.T("plan.restarts")}
 		// a root on the TF card or in the userdata image: removed from Android, nothing restarts (G9c-3)
 		switch {
 		case plan.Container == "image":

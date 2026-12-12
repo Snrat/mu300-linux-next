@@ -1297,7 +1297,7 @@
 {"kind": "stdout", "line": "  /openwrt: OpenWrt 23.05.5"}
 {"kind": "stdout", "line": "Type MIGRATE to remove this installation / 输入 MIGRATE 卸载这个安装 [no]:"}
 {"kind": "stdout", "line": "Device / 设备: U30 Air (u30air), Android slot _a"}
-{"kind": "stdout", "line": "  Remove OpenWrt partition mmcblk0 (4.00 GiB) / 删除 OpenWrt 分区"}
+{"kind": "stdout", "line": "  Remove the OpenWrt area an earlier installer put on mmcblk0 at 24.81 GiB (4.00 GiB) / 删除旧安装器放在 mmcblk0 上 24.81 GiB 处的 OpenWrt 区域（4.00 GiB）"}
 {"kind": "stdout", "line": "  Android data is kept; its partition grows 18.95 GiB -> 22.95 GiB / 保留 Android 数据，数据分区扩回"}
 {"kind": "stdout", "line": "  The device restarts several times; keep it powered / 设备会重启几次，请保持供电"}
 {"kind": "stdout", "line": "Type yes to continue / 输入 yes 继续:"}

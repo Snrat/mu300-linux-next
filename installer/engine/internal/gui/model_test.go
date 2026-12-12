@@ -1082,6 +1082,32 @@ func TestRemovalPlanListsLeftovers(t *testing.T) {
 	}
 }
 
+// Upstream's root lies after userdata outside any partition, so the plan's target is the whole disk: the plan
+// names the area and where it starts, not "partition mmcblk0" (U30 Air with the upstream mu300-linux).
+func TestRemovalPlanNamesAnUpstreamArea(t *testing.T) {
+	offset := int64(26638024704)
+	for _, region := range []bool{true, false} {
+		f := newFake()
+		plan := &txn.Plan{Method: "uninstall", Target: "mmcblk0p76", OpenWrtBytes: 4 << 30, AndroidBytes: 20 << 30}
+		if region {
+			plan.Target, plan.RootLayout, plan.RootOffsetBytes = "mmcblk0", "mu300-upstream-region-v1", &offset
+		}
+		f.planned = []*service.Planned{{Record: planRecord("rec1", "uninstall", plan)}}
+		h := newHarness(t, f)
+		h.act("purpose:uninstall")
+		h.act("plan")
+		h.screen(ScreenPlan)
+		first := h.m.Lines[0]
+		want := "Remove OpenWrt partition mmcblk0p76 (4.00 GiB)"
+		if region {
+			want = "Remove the OpenWrt area an earlier installer put on mmcblk0 at 24.81 GiB (4.00 GiB)"
+		}
+		if first != want {
+			t.Errorf("region %v: %q, want %q", region, first, want)
+		}
+	}
+}
+
 // A completed removal of upstream's or a third party's installation is the first half of a migration:
 // its snapshot says so, and the install page is one step away; this project's own removal is not one.
 func TestMigrationRemovalLeadsToInstall(t *testing.T) {

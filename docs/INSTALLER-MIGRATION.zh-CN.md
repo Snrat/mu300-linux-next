@@ -319,7 +319,9 @@ U30 Air 上已实测（REFACTOR-RECONCILE、FUSION-HANDOFF）。Fusion 自己仍
 ### 6.4 卸载事务怎样恢复 Android
 
 - 计划前：Android 已就绪且有 root；boot_a、boot_b、misc 存在；读当前槽 64 MiB 原厂 boot 作模板，生成一次性维护镜像
-  （Go 引擎只用通用安装包卸载）；BCB 里有待执行命令就拒绝（`bootonce-bootloader` 除外，只清命令字段）。
+  （Go 引擎只用通用安装包卸载）。
+- 确认并备份之后、改动之前：BCB 里有待执行命令就拒绝（`bootonce-bootloader` 除外，只清命令字段；它旁边的 recovery 字段
+  只能为空，或恰好是一次没用掉的 fastbootd 请求 `recovery\n--fastboot\n`，保持原样，见 UNINSTALL-PRESERVE-20261030）。
 - 离线：维护镜像启动后先写备份 GPT 再写主 GPT，删 `mu300root` 条目（裸区域用版本 4 事务：清掉并回读区域头 4 KiB，
   不造假条目），userdata 只扩到已证明的范围；文件系统扩容（ext4/F2FS 工具，或加密 F2FS 用原厂挂载前扩容）。
   不能保数据时，只有用户对这一份证据指纹输入 `ERASE` 才重置。

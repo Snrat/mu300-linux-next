@@ -234,8 +234,15 @@ func summary(method string, device probe.Device, plan *txn.Plan) []string {
 		if plan.PreviousAndroidBytes != nil {
 			previous = *plan.PreviousAndroidBytes
 		}
-		lines := []string{
-			fmt.Sprintf("Remove OpenWrt partition %v (%s) / 删除 OpenWrt 分区", plan.Target, size(plan.OpenWrtBytes)),
+		remove := fmt.Sprintf("Remove OpenWrt partition %v (%s) / 删除 OpenWrt 分区", plan.Target, size(plan.OpenWrtBytes))
+		if plan.RootLayout != "" && plan.RootOffsetBytes != nil {
+			// an earlier installer's root in the disk's space after userdata, not in a partition: TARGET is the
+			// whole disk, which "partition mmcblk0" made look like the thing removed
+			remove = fmt.Sprintf("Remove the OpenWrt area an earlier installer put on %v at %s (%s) / "+
+				"删除旧安装器放在 %v 上 %s 处的 OpenWrt 区域（%s）", plan.Target, size(*plan.RootOffsetBytes),
+				size(plan.OpenWrtBytes), plan.Target, size(*plan.RootOffsetBytes), size(plan.OpenWrtBytes))
+		}
+		lines := []string{remove,
 			fmt.Sprintf("Android data is kept; its partition grows %s -> %s / 保留 Android 数据，数据分区扩回",
 				size(previous), size(plan.AndroidBytes)),
 			"The device restarts several times; keep it powered / 设备会重启几次，请保持供电"}

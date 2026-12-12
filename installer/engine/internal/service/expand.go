@@ -662,7 +662,8 @@ func (x *expander) finish(device probe.Device, volume *txn.Volume) error {
 	if _, err := removal.UninstallBCB(bcb); err != nil {
 		return err
 	}
-	if command := string(bytes.SplitN(bcb[:32], []byte{0}, 2)[0]); command != "" && command != "bootonce-bootloader" {
+	// read as UninstallBCB reads it: an erased (all 0xff) command field is empty, not 32 bytes of a request
+	if command := removal.BCBCommand(bcb); command != "" && command != "bootonce-bootloader" {
 		return fault.New(fault.Recovery, "Stock recovery still has a pending request / 原厂 Recovery 请求仍未完成")
 	}
 	if state, err := x.layoutState(); err != nil {

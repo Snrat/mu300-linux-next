@@ -97,3 +97,29 @@ fsck/resize 失败、工具未真正扩容、512/4K 参数、Android A/B 和启�
 - 原卸载事务已完成；设备侧临时 boot、解包文件和脚本已清理，电脑原备份保留。
 
 这验证的是该台 F50 的 eMMC＋4K 解密映射路径，不代表其他固件或 UFS 的硬件验收。
+
+
+## 2026-12-12：U30 Air 上 fastbootd 留下的 bootonce-bootloader
+
+一台装着上游 mu300-linux（根文件系统在 userdata 之后的分区外区域，布局 `mu300-upstream-region-v1`）的 U30 Air，
+用 fusion-1.3.1 卸载时在“准备卸载”停止：`Another Android boot operation is pending / Android 另有待执行的启动操作:
+bootonce-bootloader`。此时只完成了电脑端备份，设备没有改动。
+
+misc 备份里的 BCB：command 是 `bootonce-bootloader`，recovery 字段是 `recovery\n--fastboot\n`，stage 为空。
+按 AOSP，`reboot fastboot` 写入 command `boot-recovery` 和这个 recovery 字段，让 recovery 启动 fastbootd；fastbootd
+一启动就清空整个 BCB。所以这是一次没被用掉的 fastbootd 请求，之后 command 被换成了 `bootonce-bootloader`（怎么换的
+不清楚）。观察到的是：这台机器带着这个 BCB 照常进 Android，引导程序既不执行也不清除 `bootonce-bootloader`；它对
+`boot-recovery` 的处理这次没有验证。旧规则只在 recovery 字段为空时放行一次性 bootloader 命令，于是把它当成 Recovery
+待执行。
+
+现在 recovery 字段恰好是 `recovery\n--fastboot\n` 时也放行：它只让 recovery 启动 fastbootd 这种交互模式，
+不带更新包、不清数据。交接仍然只清 command 的 32 字节并回读，recovery 字段保持原样，所以卸载后下一次不带参数进入
+recovery（例如 `adb reboot recovery`）时，和以前一样会打开 fastbootd 而不是 recovery 菜单，fastbootd 随后清空 BCB。
+recovery 字段里有别的内容（例如 `--update_package`、`--wipe_data`，或 `--fastboot` 之外再多一项）、stage 不为空、
+command 是 `boot-recovery` 或未知命令时，仍然拒绝。测试见 `installer/engine/internal/removal/bcb_test.go`。
+
+扩容收尾（`service/expand.go`）原来另按“截到第一个 NUL”读 command，已擦除（全 0xff）的字段会被当成待执行请求，扩容
+已改完 GPT 却永远收不了尾；现在和 `UninstallBCB` 用同一种读法（`removal.BCBCommand`）。
+
+同一次卸载的确认文字把上游的分区外区域写成“删除 OpenWrt 分区 mmcblk0”（目标是整块盘），读起来像要清空整块存储。
+现在写成“删除旧安装器放在 mmcblk0 上 24.81 GiB 处的 OpenWrt 区域（4.00 GiB）”，命令行和图形界面一致。
