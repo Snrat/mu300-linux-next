@@ -151,3 +151,14 @@ runner 中显式执行 `tools/u30pro-package.py rebuild-root`，再执行
 发布前的根目录检查另外核对 `PACKAGES` 中的每个软件包都已安装并在 world 中。
 起因：`44ba4868` 把 WireGuard 加入清单，此前建立的准备根被后续构建沿用，
 U30 Pro 和 F50 Pro 镜像一直没有 WireGuard（B1 对比时发现）。
+
+`dependencies` 只在刚解包的官方基底上从头跑到尾一次：开始前核对准备根的
+`lib/apk/db/installed` 与基底归档里的完全相同；`apk update` 之后、第一次改动软件包
+（`apk add`）之前把 `state.json` 记为 `dependencies-started`，跑完才改为
+`dependencies-installed`。中途失败或被打断（例如 `apk upgrade` 已经升级、
+`package-upgrades.py record` 才停下）的根保留这个标记，之后的 `dependencies`、
+编译内核前的核对、`sources` 都停下，要求先按 staging 里的 `package-upgrades.*`
+刷新清单（若停在清单上），再显式 `rebuild-root`；`rebuild-root` 接受这个状态。
+起因：fusion-1.3.2 构建时 `record` 失败，下一次构建在已升级的根上重跑 `dependencies`，
+计划里只剩几项，U30 Pro 镜像的升级记录只有这几项，构建却通过了
+（docs/G5-REGRESSION.zh-CN.md，fusion-1.3.2-try1）。

@@ -79,6 +79,12 @@ WHOLE_DISK_UPGRADES = ('luci-app-attendedsysupgrade', 'attendedsysupgrade-common
 # from, and every reuse compares that record with the current inputs. A root prepared before 44ba4868 added WireGuard
 # to PACKAGES was reused by later builds, and the U30 Pro and F50 Pro images shipped without it.
 DEPENDENCIES = 'dependencies.json'
+# dependencies() runs once, start to finish, on the freshly extracted base: only then does the package upgrade receipt
+# name every upgrade from the base. It marks the root before its first package change; only a finished run replaces
+# the mark. fusion-1.3.2: `record` stopped after `apk upgrade` had upgraded the U30 Pro root, the next build ran
+# dependencies() again on that root, its plan held only the upgrades still left, and the image shipped a receipt of
+# those few. A marked root stops every later step until rebuild-root.
+CHANGING = 'dependencies-started'
 
 
 def digest(path):
@@ -179,8 +185,40 @@ def bootstrap():
     print('Official OpenWrt root prepared: ' + str(ROOT))
 
 
+def unfinished_dependencies(state):
+    """Stop on a root that a dependencies() run began to change and did not finish (CHANGING)."""
+    if state.get('step') == CHANGING:
+        raise ValueError('The last dependencies run on the prepared root failed or was interrupted after it began to '
+                         'change its packages; another run there would record only the upgrades still left. If it '
+                         'stopped on the reviewed package list, refresh the list from ' + str(STAGE) +
+                         '/package-upgrades.* first. Then rebuild the root in the runner with tools/u30pro-package.py '
+                         'rebuild-root and build again')
+
+
+def base_database():
+    """lib/apk/db/installed of the registered official base, as bootstrap() extracts it."""
+    with tarfile.open(BASE) as archive:
+        for member in archive:
+            if member.isfile() and member.name.removeprefix('./') == 'lib/apk/db/installed':
+                return archive.extractfile(member).read()
+    raise ValueError('The registered official OpenWrt base has no package database')
+
+
 def dependencies():
     owned()
+    state = json.loads((STAGE / 'state.json').read_text())
+    unfinished_dependencies(state)
+    if state.get('base') != BASE_SHA or state.get('step') != 'base-extracted':
+        raise ValueError('Dependencies are installed once, on the freshly extracted base, not on a root at step '
+                         + str(state.get('step')) + '; rebuild it with tools/u30pro-package.py rebuild-root')
+    if not BASE.is_file() or digest(BASE) != BASE_SHA:
+        raise ValueError('Missing/invalid registered official OpenWrt base; dependencies not installed')
+    if (ROOT/'lib/apk/db/installed').read_bytes() != base_database():
+        # Changed although its state says freshly extracted (a run before CHANGING existed, or an edited state):
+        # mark it, so that rebuild-root takes it.
+        (STAGE / 'state.json').write_text(json.dumps({'base': BASE_SHA, 'step': CHANGING}))
+        raise ValueError('The prepared root\'s package database differs from the official base\'s, so a dependencies '
+                         'run already changed it; rebuild it with tools/u30pro-package.py rebuild-root')
     command = ['docker', 'run', '--rm', '--platform', 'linux/arm64',
                '-v', str(ROOT) + ':/target', '--entrypoint', '/usr/bin/apk',
                ROOT_IMAGE, '--root', '/target', '--timeout', '60',
@@ -189,6 +227,8 @@ def dependencies():
     # app feed can publish same-named kmods for another native ABI; it must not
     # replace dependencies selected here. Preserve all runtime feed settings.
     subprocess.run(command + ['update'], check=True)
+    # `apk update` only fetched the indexes. From here on the installed packages change: a failure leaves the mark.
+    (STAGE / 'state.json').write_text(json.dumps({'base': BASE_SHA, 'step': CHANGING}))
     subprocess.run(command + ['add', '--scripts=no', '--commit-hooks=no', *PACKAGES], check=True)
     packages = (ROOT/'lib/apk/db/installed').read_text()
     if not re.search(r'^P:dnsmasq-full$', packages, re.M) or re.search(r'^P:dnsmasq$', packages, re.M):
@@ -252,8 +292,10 @@ def dependency_inputs():
 
 
 def check_dependencies():
-    """Stop when the prepared root was installed from other dependency inputs. Rebuilding it stays explicit."""
+    """Stop when the prepared root was installed from other dependency inputs, or when its dependencies run did not
+    finish. Rebuilding it stays explicit."""
     owned()
+    unfinished_dependencies(json.loads((STAGE / 'state.json').read_text()))
     try:
         recorded = json.loads((STAGE / DEPENDENCIES).read_text())
     except (FileNotFoundError, ValueError):
@@ -328,6 +370,7 @@ def remove_withdrawn(root):
 def sources(refresh=False):
     owned()
     state = json.loads((STAGE / 'state.json').read_text())
+    unfinished_dependencies(state)
     allowed=('packaged',) if refresh else ('dependencies-installed', 'sources-installed', 'root-ready', 'packaged')
     if state['step'] not in allowed:
         raise ValueError('Finish target dependency installation before applying sources')
@@ -841,12 +884,13 @@ def retire_module_roots(modules, current, distribution):
 
 
 def rebuild_root():
-    """Explicitly re-create this tool's disposable prepared root, not caches."""
+    """Explicitly re-create this tool's disposable prepared root, not caches. Also the way on from a dependencies run
+    that did not finish (CHANGING)."""
     owned()
     if not BASE.is_file() or digest(BASE) != BASE_SHA:
         raise ValueError('Verify the registered base before rebuilding the prepared root')
     state = json.loads((STAGE/'state.json').read_text())
-    if state.get('base') != BASE_SHA or state.get('step') not in ('root-ready', 'packaged'):
+    if state.get('base') != BASE_SHA or state.get('step') not in ('root-ready', 'packaged', CHANGING):
         raise ValueError('Inspect unfinished staging before rebuilding its root')
     for line in Path('/proc/self/mountinfo').read_text().splitlines():
         mount = Path(re.sub(r'\\([0-7]{3})', lambda m: chr(int(m[1], 8)), line.split()[4]))

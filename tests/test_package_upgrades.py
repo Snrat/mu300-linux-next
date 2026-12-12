@@ -255,6 +255,13 @@ class ReviewedList(unittest.TestCase):
         self.assertLess(body.index('$pu check'), upgrade)
         self.assertLess(upgrade, body.index('$pu record'))
         self.assertIn('--out /usr/share/mu300/package-upgrades.json', body)
+        # No retained root here: every build upgrades a new container of the imported base and records against the
+        # database it copied in the same run, so a failed record leaves nothing for the next build to record only in
+        # part (the UMS9632 prepared root is marked instead: platforms/ums9632/tests/test_u30pro_package_state.py).
+        head = text[:text.index("/bin/sh -eu -c '")]
+        self.assertTrue(head[head.rindex('docker run'):].startswith('docker run --rm '))
+        self.assertTrue(head.rstrip().endswith('mu300-$FLAVOUR-base:$VER'))
+        self.assertLess(body.index('cp /lib/apk/db/installed /tmp/apk-installed.before'), body.index('apk upgrade --simulate'))
 
     def test_pro_dependencies_upgrade_after_local_packages(self):
         text = (TOP / 'platforms/ums9632/tools/u30pro-package.py').read_text()

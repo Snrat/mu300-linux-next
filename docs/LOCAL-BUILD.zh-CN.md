@@ -118,6 +118,9 @@ SDK/源码缓存；staging 与日志按仓库分开。旧脚本直接执行无�
 
   Fusion 发行包（第 2 版）的每个 ZIP 都带全部机型的根文件系统，按机型分列；`--lang en` 生成英文版。
 - UMS9632 的依赖记录包含清单的哈希，清单一变，预备根就要用 `u30pro-package.py rebuild-root` 显式重建。
+- UMS9632 的 `dependencies` 停在清单上（`check` 或 `record`）或中途失败后，预备根已被改动，标记为
+  `dependencies-started`：下一次构建停下，不在这个根上重跑（重跑只会记下剩余的升级）。先刷新清单，再 `rebuild-root`。
+  MU300 每次在新容器里从基底镜像开始，没有这个问题。
 
 ## 已移除的重打包入口
 

@@ -1,9 +1,11 @@
 """Retained roots can be rebuilt after archives/checkouts move; wrong roots cannot."""
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import tempfile
 import unittest
 import zipfile
@@ -70,6 +72,23 @@ class RetainedRoot(unittest.TestCase):
     def record(self, inputs):
         (self.stage/package.DEPENDENCIES).write_text(json.dumps(inputs))
 
+    def base(self, files):
+        """A registered official base holding FILES ({name: text}); BASE and BASE_SHA name it."""
+        path = self.work/'cache/base.tar.gz'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with package.tarfile.open(path, 'w:gz') as archive:
+            for name, text in files.items():
+                info = package.tarfile.TarInfo('./' + name)
+                info.size, info.mode = len(text.encode()), 0o644
+                archive.addfile(info, io.BytesIO(text.encode()))
+        for name, value in (('BASE', path), ('BASE_SHA', package.digest(path))):
+            patcher = mock.patch.object(package, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def step(self):
+        return json.loads((self.stage/'state.json').read_text())['step']
+
     def test_root_without_a_dependency_record_stops_before_copy(self):
         # A root prepared before dependencies were recorded (the one that missed WireGuard).
         (self.stage/package.DEPENDENCIES).unlink()
@@ -111,20 +130,140 @@ class RetainedRoot(unittest.TestCase):
         db = self.root/'lib/apk/db/installed'
         db.parent.mkdir(parents=True)
         db.write_text('P:dnsmasq-full\nV:2.91-r1\n\n')
-        failed = package.subprocess.CalledProcessError(1, ['apk', 'add'])
+        self.base({'lib/apk/db/installed': db.read_text()})
+        self.state = {'base': package.BASE_SHA, 'step': 'base-extracted'}
+        self.save()
         upgrade = mock.patch.object(package, 'upgrade_packages')
+        # `apk update` only fetches the indexes: after its failure the next build installs on the same root
+        offline = package.subprocess.CalledProcessError(1, ['apk', 'update'])
+        with mock.patch.object(package.subprocess, 'run', side_effect=[offline]), upgrade as upgraded:
+            with self.assertRaises(package.subprocess.CalledProcessError):
+                package.dependencies()
+        self.assertEqual(self.step(), 'base-extracted')
+        # `apk add` changes the root: its failure leaves the mark and no record, and the next run stops before apk
+        failed = package.subprocess.CalledProcessError(1, ['apk', 'add'])
         with mock.patch.object(package.subprocess, 'run', side_effect=[mock.Mock(), failed]), upgrade as upgraded:
             with self.assertRaises(package.subprocess.CalledProcessError):
                 package.dependencies()
         upgraded.assert_not_called()
         self.assertFalse((self.stage/package.DEPENDENCIES).exists())
+        self.assertEqual(self.step(), package.CHANGING)
+        with mock.patch.object(package.subprocess, 'run') as run, upgrade as upgraded:
+            with self.assertRaisesRegex(ValueError, 'failed or was interrupted.*rebuild-root'):
+                package.dependencies()
+        run.assert_not_called()
+        # a finished run on a freshly extracted root records its inputs
+        self.state = {'base': package.BASE_SHA, 'step': 'base-extracted'}
+        self.save()
         with mock.patch.object(package.subprocess, 'run') as run, upgrade as upgraded:
             package.dependencies()
         self.assertIn('wireguard-tools', run.call_args_list[1].args[0])
         upgraded.assert_called_once_with(run.call_args_list[0].args[0][:-1])
         self.assertEqual(json.loads((self.stage/package.DEPENDENCIES).read_text()), package.dependency_inputs())
-        self.assertEqual(json.loads((self.stage/'state.json').read_text())['step'], 'dependencies-installed')
+        self.assertEqual(self.step(), 'dependencies-installed')
         package.check_dependencies()
+        # and installs only once
+        with mock.patch.object(package.subprocess, 'run') as run, \
+                self.assertRaisesRegex(ValueError, 'once, on the freshly extracted base.*dependencies-installed'):
+            package.dependencies()
+        run.assert_not_called()
+
+    def test_a_failed_upgrade_record_cannot_lead_to_a_partial_receipt(self):
+        """fusion-1.3.2: `record` stopped after `apk upgrade` had upgraded the root (packages added at a newer LuCI than
+        the reviewed list named). The list was refreshed, the next build ran dependencies() again on that root, its
+        plan held only what was still left, and the image shipped that short receipt. Now nothing runs on the changed
+        root, and the rebuilt root records every upgrade from the base."""
+        base = {'ca-bundle': '20260816-r1', 'luci-base': '26.300.1~beae246-r1', 'uhttpd': '2026.11.05~f1e3c4c3-r2'}
+        feeds = {'ca-bundle': '20261201-r1', 'luci-base': '26.345.78775~a82301f-r1', 'uhttpd': '2026.11.05~f1e3c4c3-r3'}
+        added = {'dnsmasq-full': '2.91-r1', 'luci-app-ttyd': '26.345.78775~a82301f-r1'}
+        db = self.root/'lib/apk/db/installed'
+        receipt = self.root/'usr/share/mu300/package-upgrades.json'
+
+        def write(versions):
+            return ''.join('P:%s\nV:%s\n\n' % item for item in sorted(versions.items()))
+
+        def read():
+            return dict(re.findall(r'^P:(.*)\nV:(.*)$', db.read_text(), re.M))
+
+        calls = []
+
+        def apk(argv, **kwargs):
+            if '/bin/sh' in argv:  # the users and groups the packages declare
+                return mock.Mock(returncode=0)
+            args = argv[argv.index('/etc/apk/repositories.d/distfeeds.list') + 1:]
+            calls.append(' '.join(args[:2]) if '--simulate' in args else args[0])
+            have = read()
+            if args[0] == 'add':
+                db.write_text(write(dict(have, **added)))
+            elif args[0] == 'upgrade':
+                ignore = args[args.index('--ignore') + 1:]
+                todo = {n: v for n, v in feeds.items() if n in have and have[n] != v and n not in ignore}
+                if '--simulate' in args:
+                    lines = ['(%2d/%d) Upgrading %s (%s -> %s)' % (i, len(todo), n, have[n], v)
+                             for i, (n, v) in enumerate(sorted(todo.items()), 1)]
+                    return mock.Mock(stdout='\n'.join(lines + ['OK: 12 MiB in %d packages' % len(have)]) + '\n',
+                                     stderr='')
+                db.write_text(write(dict(have, **todo)))
+            return mock.Mock(returncode=0, stdout='', stderr='')
+
+        lock = self.work/'package-upgrades.json'
+        lock.write_text(json.dumps({'format': 1, 'distribution': 'OpenWrt 25.12.6', 'reviewed': '2026-12-12',
+                                    'upgrades': dict(feeds, **{'luci-app-ttyd': '26.300.1~beae246-r1'}), 'hold': []}))
+        patcher = mock.patch.object(package, 'PACKAGE_UPGRADES', lock)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        shutil.rmtree(self.stage)
+        self.base({'lib/apk/db/installed': write(base), 'etc/apk/world': ' '.join(base) + '\n',
+                   'etc/openwrt_release': "DISTRIB_ID='OpenWrt'\nDISTRIB_RELEASE='25.12.6'\n"})
+        package.bootstrap()
+        # the first build: the upgrade went in, the record stopped on the package added at a newer version
+        with mock.patch.object(package.subprocess, 'run', side_effect=apk), self.assertRaisesRegex(
+                ValueError, re.escape('luci-app-ttyd: the image has 26.345.78775~a82301f-r1, the reviewed list '
+                                      '26.300.1~beae246-r1')):
+            package.dependencies()
+        self.assertEqual(calls, ['update', 'add', 'upgrade --simulate', 'upgrade'])
+        self.assertEqual({n: read()[n] for n in feeds}, feeds)
+        self.assertFalse(receipt.exists())
+        self.assertFalse((self.stage/package.DEPENDENCIES).exists())
+        self.assertEqual(self.step(), package.CHANGING)
+        # the list is refreshed from what the build left
+        upgrades = package.runpy.run_path(str(REPO/'tools/package-upgrades.py'))
+        refreshed, changes = upgrades['refresh'](upgrades['load_lock'](lock),
+                                                 [(self.stage/'package-upgrades.plan').read_text()],
+                                                 (self.stage/'package-upgrades.apk-installed').read_text())
+        self.assertEqual(changes, ['luci-app-ttyd: 26.300.1~beae246-r1 -> 26.345.78775~a82301f-r1'])
+        lock.write_text(json.dumps(refreshed))
+        # the next build: neither the dependency step nor any later one runs on the upgraded root
+        calls.clear()
+        for step in (package.dependencies, package.check_dependencies, package.sources):
+            with self.subTest(step=step.__name__), \
+                    self.assertRaisesRegex(ValueError, 'failed or was interrupted.*rebuild-root'):
+                step()
+        self.assertEqual(calls, [])
+        self.copy.assert_not_called()
+        # a root whose state says freshly extracted (as one left before the mark existed) is checked against the base
+        (self.stage/'state.json').write_text(json.dumps({'base': package.BASE_SHA, 'step': 'base-extracted'}))
+        with self.assertRaisesRegex(ValueError, 'differs from the official base.*rebuild-root'):
+            package.dependencies()
+        self.assertEqual(calls, [])
+        self.assertEqual(self.step(), package.CHANGING)
+        self.assertFalse(receipt.exists())
+        # rebuild-root takes the marked root; the rebuilt one records every upgrade from the base
+        package.rebuild_root()
+        self.assertEqual(self.step(), 'base-extracted')
+        self.assertEqual(read(), base)
+        with mock.patch.object(package.subprocess, 'run', side_effect=apk):
+            package.dependencies()
+        self.assertEqual(calls, ['update', 'add', 'upgrade --simulate', 'upgrade'])
+        recorded = json.loads(receipt.read_text())
+        self.assertEqual(recorded['upgrades'], [{'name': n, 'from': base[n], 'to': feeds[n]} for n in sorted(feeds)])
+        self.assertEqual(recorded['list_sha256'], package.digest(lock))
+        self.assertEqual(self.step(), 'dependencies-installed')
+        package.check_dependencies()
+        # the build calls the check right after the dependency step, before the kernel
+        driver = (TOP/'tools/u30pro-build-all.py').read_text()
+        self.assertLess(driver.index("package['dependencies']()"), driver.index("package['check_dependencies']()"))
+        self.assertLess(driver.index("package['check_dependencies']()"), driver.index("'kernel', '--jobs'"))
 
     def test_upgrade_packages_follows_the_reviewed_list(self):
         db = self.root/'lib/apk/db/installed'
