@@ -62,14 +62,27 @@ func (s *screen) step() {
 
 // point is the middle of the node that shows TEXT (CLICKABLE: the control itself, else the text's own area,
 // such as a description inside a larger control).
+// The node must lie above the footer in the window: a page laid out taller than the window (another system's
+// fonts wrap the text differently: the Linux and macOS runners have no CJK font) makes the window taller.
 func (s *screen) point(text string, clickable bool) f32.Point {
 	s.t.Helper()
-	n, ok := s.find(text, clickable)
-	if !ok {
-		s.t.Fatalf("nothing on the screen shows %q", text)
+	for try := 0; ; try++ {
+		n, ok := s.find(text, clickable)
+		if !ok {
+			s.t.Fatalf("nothing on the screen shows %q", text)
+		}
+		visible := int(float32(s.size.Y)*s.scale) - int(90*s.scale) // the footer's buttons
+		if n.Desc.Bounds.Max.Y <= visible {
+			c := n.Desc.Bounds.Min.Add(n.Desc.Bounds.Size().Div(2))
+			return f32.Pt(float32(c.X), float32(c.Y))
+		}
+		if try == 4 {
+			s.t.Fatalf("%q lies at %v, below the window's %d px", text, n.Desc.Bounds, visible)
+		}
+		s.size.Y *= 2
+		s.step()
+		s.step()
 	}
-	c := n.Desc.Bounds.Min.Add(n.Desc.Bounds.Size().Div(2))
-	return f32.Pt(float32(c.X), float32(c.Y))
 }
 
 func (s *screen) clickOn(text string, clickable bool) {
