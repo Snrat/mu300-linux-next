@@ -60,24 +60,44 @@ func (s *screen) step() {
 	s.frame(nil)
 }
 
-// point is the middle of the node that shows TEXT (CLICKABLE: the control itself, else the text's own area,
-// such as a description inside a larger control).
-// The node must lie above the footer in the window: a page laid out taller than the window (another system's
-// fonts wrap the text differently: the Linux and macOS runners have no CJK font) makes the window taller.
-func (s *screen) point(text string, clickable bool) f32.Point {
+// viewport is the scrolling area that holds R's top (the page, a dialog's list), the window when none does.
+func (s *screen) viewport(r image.Rectangle) image.Rectangle {
+	best := image.Rect(0, 0, int(float32(s.size.X)*s.scale), int(float32(s.size.Y)*s.scale))
+	found := false
+	var walk func(n input.SemanticNode)
+	walk = func(n input.SemanticNode) {
+		if b := n.Desc.Bounds; n.Desc.Gestures&input.ScrollGesture != 0 && r.Min.In(b) &&
+			(!found || b.Dx()*b.Dy() < best.Dx()*best.Dy()) {
+			best, found = b, true
+		}
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	for _, n := range s.router.AppendSemantics(nil) {
+		walk(n)
+	}
+	return best
+}
+
+// locate is the area of the node that shows TEXT (CLICKABLE: the control itself), inside its scrolling area:
+// a page laid out taller than the window (another system's fonts wrap the text differently: the Linux and
+// macOS runners have no CJK font) makes the window taller, up to four times, also when the control is not
+// laid out at all.
+func (s *screen) locate(text string, clickable bool) image.Rectangle {
 	s.t.Helper()
 	for try := 0; ; try++ {
+		// a list lays out only what is in view: a control further down is not in the tree at all
 		n, ok := s.find(text, clickable)
-		if !ok {
-			s.t.Fatalf("nothing on the screen shows %q", text)
-		}
-		visible := int(float32(s.size.Y)*s.scale) - int(90*s.scale) // the footer's buttons
-		if n.Desc.Bounds.Max.Y <= visible {
-			c := n.Desc.Bounds.Min.Add(n.Desc.Bounds.Size().Div(2))
-			return f32.Pt(float32(c.X), float32(c.Y))
+		b := n.Desc.Bounds
+		if ok && b.Max.Y <= s.viewport(b).Max.Y {
+			return b
 		}
 		if try == 4 {
-			s.t.Fatalf("%q lies at %v, below the window's %d px", text, n.Desc.Bounds, visible)
+			if !ok {
+				s.t.Fatalf("nothing on the screen shows %q", text)
+			}
+			s.t.Fatalf("%q lies at %v, below its scrolling area %v", text, b, s.viewport(b))
 		}
 		s.size.Y *= 2
 		s.step()
@@ -85,9 +105,14 @@ func (s *screen) point(text string, clickable bool) f32.Point {
 	}
 }
 
-func (s *screen) clickOn(text string, clickable bool) {
+// pointIn is a point FY of the way down the control that shows TEXT, in its middle across.
+func (s *screen) pointIn(text string, fy float32) f32.Point {
 	s.t.Helper()
-	p := s.point(text, clickable)
+	b := s.locate(text, true)
+	return f32.Pt(float32(b.Min.X+b.Dx()/2), float32(b.Min.Y)+fy*float32(b.Dy()))
+}
+
+func (s *screen) clickAt(p f32.Point) {
 	for _, e := range []pointer.Event{
 		{Kind: pointer.Move, Position: p, Source: pointer.Mouse},
 		{Kind: pointer.Press, Position: p, Buttons: pointer.ButtonPrimary, Source: pointer.Mouse},
@@ -96,6 +121,12 @@ func (s *screen) clickOn(text string, clickable bool) {
 		s.router.Queue(e)
 		s.step()
 	}
+}
+
+// clickOn clicks the middle of the control that shows TEXT.
+func (s *screen) clickOn(text string) {
+	s.t.Helper()
+	s.clickAt(s.pointIn(text, 0.5))
 }
 
 // redrawAsked reports that the last frame asked for the next one at once (a caret's blink asks for one later).
@@ -186,7 +217,7 @@ func TestOneClickTakesEffectAndIsDrawn(t *testing.T) {
 				t.Fatal("an idle window asks for frames")
 			}
 			before := c.state(m)
-			s.clickOn(c.text(m), true)
+			s.clickOn(c.text(m))
 			if after := c.state(m); after == before {
 				t.Fatalf("one click left %q unchanged", before)
 			}
@@ -207,11 +238,12 @@ func TestOneClickTakesEffectAndIsDrawn(t *testing.T) {
 func TestMethodCardTakesClicksAnywhere(t *testing.T) {
 	m := clickModel(t, otherOptions)
 	s := tall(t, m)
-	s.clickOn(m.Lang.T("method.tf"), true)
+	s.clickOn(m.Lang.T("method.tf"))
 	if m.Method != "tf" {
 		t.Fatalf("the TF radio button left the method %q", m.Method)
 	}
-	s.clickOn(m.Lang.T("method.boot.desc"), false)
+	tfCard := s.pointIn(m.Lang.T("method.tf.desc"), 0.8) // the description, below the radio button's line
+	s.clickAt(s.pointIn(m.Lang.T("method.boot.desc"), 0.8))
 	if m.Method != "boot" {
 		t.Fatalf("a click on the boot card's description left the method %q", m.Method)
 	}
@@ -222,7 +254,7 @@ func TestMethodCardTakesClicksAnywhere(t *testing.T) {
 	// a card whose method is not offered takes no click
 	m.Busy = 1
 	s.step()
-	s.clickOn(m.Lang.T("method.tf.desc"), false)
+	s.clickAt(tfCard)
 	if m.Method != "boot" {
 		t.Fatalf("a busy window changed the method to %q", m.Method)
 	}
@@ -232,19 +264,23 @@ func TestMethodCardTakesClicksAnywhere(t *testing.T) {
 // no press. It took the press and drew the press animation of a working control, and nothing happened.
 func TestRefusedControlTakesNoPress(t *testing.T) {
 	m := clickModel(t, nil)
-	m.Busy = 1
 	s := tall(t, m)
-	// a refused control takes no input, so it is found by its text
-	s.clickOn(m.Lang.T("purpose.install.desc"), false)
+	// a refused control takes no input and is not in the tree as one: it is found while it is offered
+	tile := s.pointIn(m.Lang.T("purpose.install.desc"), 0.5)
+	m.Busy = 1
+	s.step()
+	s.clickAt(tile)
 	if m.Screen != gui.ScreenHome || len(s.u.click("purpose:install").History()) != 0 {
 		t.Fatalf("a refused tile: screen %s, presses %d", m.Screen, len(s.u.click("purpose:install").History()))
 	}
 	m.Busy = 0
 	otherOptions(m)
+	s.step()
+	s.step()
+	plan := s.pointIn(m.Lang.T("options.plan"), 0.5)
 	m.Busy = 1
 	s.step()
-	s.step()
-	s.clickOn(m.Lang.T("options.plan"), false)
+	s.clickAt(plan)
 	if m.Screen != gui.ScreenOptions || len(s.u.click("plan").History()) != 0 {
 		t.Fatalf("a refused button: screen %s, presses %d", m.Screen, len(s.u.click("plan").History()))
 	}
@@ -280,7 +316,7 @@ func TestSectionOpensAtItsTop(t *testing.T) {
 	s.step()
 	s.u.page.Position = layout.Position{First: 2, Offset: 40}
 	s.step()
-	s.clickOn(m.Lang.T("nav.install"), true)
+	s.clickOn(m.Lang.T("nav.install"))
 	if m.Mode != "install" {
 		t.Fatalf("the sidebar entry opened %q", m.Mode)
 	}
@@ -300,7 +336,7 @@ func TestResultButtonKeepsItsOwnClickState(t *testing.T) {
 		r.Result = map[string]any{"uninstalled": true, "filesystem_bytes": 20 << 30}
 	})
 	s := tall(t, m)
-	p := s.point(m.Lang.T("done.install.next"), true)
+	p := s.pointIn(m.Lang.T("done.install.next"), 0.5)
 	s.router.Queue(pointer.Event{Kind: pointer.Move, Position: p, Source: pointer.Mouse})
 	s.step()
 	if !s.u.click("done:install").Hovered() {
