@@ -904,3 +904,16 @@ U30 Air 实机（经 USB，电脑的上网改走有线网络后）：
 | 实机模拟（1.3.1） | `AT+CGACT=0,1;+CGACT=1,1`：不发 renew 时，日志写出 `mobile-data[…]: mobile data lost (modem reset or detached), reconnecting`，第 54 秒恢复；第 8 秒发 renew 时，监视器确认失活后交回 netifd，第 19 秒恢复，没有多一轮 teardown。换地址的分支在 Fusion 设备上没有触发过 |
 | 发布 | 设为最新版，11 个文件，GitHub 记录的每个文件的 SHA-256 都与本地一致；从 latest 地址下载的索引与签名的那份一致（`101d1852…`），签名验证正确；`main` 快进到本记录所在提交 |
 | 上游 | #573 的报告者在他的 F50 上用同样的改法遇到真实换地址，2 秒恢复；kanoqwq/mu300-linux#16 已提交 |
+
+## fusion-1.3.2（2026-12-13）
+
+| 项 | 结果 |
+|---|---|
+| 内容 | 在线更新的下载目录取自索引发布的位置（b8c004ea，对照基线 97121ef1）；卸载其他安装器的 OpenWrt 时，misc 里没用掉的 fastbootd 请求不再拦住卸载，确认文字写明是分区外的区域（10e7323e）；图形安装器的点击（aa6dd4ae、fc976176、f236d79d）；软件源的 LuCI 26.345 和 uhttpd r3（4d67c000、7b1e8dea）；发布说明 11048560 |
+| 构建 | 第一次停在软件包审核：源里的 LuCI 到了 26.345（beae246..a82301f 只改 luci-app-acme 和 luci-app-babeld，镜像都不带），uhttpd 到了 2026.11.05 r3（OpenWrt 1488834fa4 证书编号用 `hexdump -v`，1d170536da 新 EC 密钥默认 P-384）。刷新清单（4d67c000）后，Pro 的预备根按依赖记录要求 `rebuild-root`；Pro 镜像另装的 6 个 LuCI 包和 `luci-i18n-ttyd-tr` 一并登记（7b1e8dea）。第一次成功的输出里 U30 Pro 的升级记录不完整：上一次失败的 `dependencies` 已经在预备根上做过升级，重跑只记下剩余几项，构建没有报错。这份输出保留为 `fusion-1.3.2-try1`，U30 Pro 再次 `rebuild-root` 后重建。附注标签 `fusion-1.3.2` 指向 7b1e8dea（版本提交 a0eeecae 之后两个提交）；主机程序集 6376068 |
+| 镜像对比 | 与 1.3.1 相比只有 LuCI（14 个包）和 uhttpd（2 个包）的版本不同，三个机型都是。MU300 内核因 `upstream/` 的输入变化重新编译：216 个模块逐字节相同，Image 只差构建号、时间和 Build ID。uhttpd 的配置沿用基底的 `/etc/config/uhttpd`，镜像仍生成 P-256 密钥（在 U30 Air 上看到），r3 的默认 P-384 不起作用 |
+| 离线总回归（7b1e8dea，对比 r131-30871ae2） | 主树 1800 个通过（跳过 45），没有新失败；Pro 237 个通过（跳过 9）；Pro 发布检查 35 个脚本全部通过。安装器引擎 28 个包通过；对照工具 156 个场景两层相同 |
+| 签名 | 维护者提前同意本轮的签名和发布：四个包和索引（发布日期 2026-12-13）的签名都正确 |
+| U30 Air 上机（经 USB） | 设备原装上游 mu300-linux。1.3.1 的卸载停在 BCB（command `bootonce-bootloader`，recovery `recovery\n--fastboot\n`），修正后的命令行续接那次事务完成：userdata 22.96 GiB，已用空间不变，区域头清零，Magisk 模块标记删除。随后用签名的 1.3.2 Windows 包安装：在线缩容到 18.96 GiB，新建 4 GiB 分区，版本、内核、软件包和服务正常，内核日志没有 Oops/BUG/WARNING。数据卡切到 SIM2 后联网，但连不上 github.com（连接超时）。在设备本机的 GitHub 式跳转服务上，检查更新、检查扩展、在线安装并卸载 homeproxy 都正常，下载目录都是版本目录 |
+| 发布 | 设为最新版，11 个文件的 SHA-256 都与本地一致。用 1.3.2 的 `fetch` 从 latest 取到的下载目录是 `releases/download/fusion-1.3.2`，索引 `d4d6899e…` 的签名正确，升级包返回 200。`main` 快进到本记录所在提交 |
+
