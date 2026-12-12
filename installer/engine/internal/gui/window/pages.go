@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"gioui.org/font"
+	"gioui.org/io/key"
 	"gioui.org/layout"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
@@ -146,16 +147,22 @@ func (u *window) tile(gtx C, p string) D {
 	m := u.m
 	action := "purpose:" + p
 	c := u.click(action)
-	if c.Clicked(gtx) {
-		m.Act(action)
-	}
 	if !m.Can(action) {
 		gtx = gtx.Disabled()
+	}
+	if c.Clicked(gtx) {
+		m.Act(action)
+		u.acted()
 	}
 	return c.Layout(gtx, func(gtx C) D {
 		border := colorBorder
 		if c.Hovered() && gtx.Enabled() {
 			border = colorAccent
+		}
+		if !gtx.Enabled() {
+			// while a task of the user's runs (the device scan when the installer starts, a refresh) the
+			// tiles take no click: they looked like tiles that do, and the click was dropped unseen
+			defer paint.PushOpacity(gtx.Ops, 0.5).Pop()
 		}
 		return u.box(gtx, colorCard, border, 16, func(gtx C) D {
 			return layout.Flex{}.Layout(gtx,
@@ -399,33 +406,51 @@ func (u *window) methodCard(gtx C) D {
 		var options []layout.Widget
 		for _, method := range gui.OtherMethods {
 			options = append(options, func(gtx C) D {
+				action := "method:" + method
+				// the whole card chooses its method: it is drawn as one choice, and its description below the
+				// radio button's line took no clicks
+				card := u.click("method-card:" + method)
 				g := gtx
-				if !m.Can("method:" + method) {
+				if !m.Can(action) {
 					g = gtx.Disabled()
 				}
-				selected := m.Method == method
-				bg, border := colorCard, colorBorder
-				if selected {
-					bg, border = colorAccentBg, colorAccent
+				if card.Clicked(g) {
+					e.Value = method
+					// the radio button clicked before keeps the keyboard and its halo otherwise
+					g.Execute(key.FocusCmd{})
 				}
-				return u.box(g, bg, border, 12, func(gtx C) D {
-					return column(gtx, 2,
-						func(gtx C) D {
-							r := material.RadioButton(u.th, e, method, l.T("method."+method))
-							r.TextSize, r.IconColor = unit.Sp(14.5), colorAccent
-							return r.Layout(gtx)
-						},
-						func(gtx C) D {
-							return layout.Inset{Left: unit.Dp(32)}.Layout(gtx, func(gtx C) D {
-								return u.caption(gtx, l.T("method."+method+".desc"), colorMuted)
+				selected := m.Method == method
+				return card.Layout(g, func(gtx C) D {
+					bg, border := colorCard, colorBorder
+					switch {
+					case selected:
+						bg, border = colorAccentBg, colorAccent
+					case card.Hovered() && gtx.Enabled():
+						border = colorAccent
+					}
+					if !gtx.Enabled() {
+						defer paint.PushOpacity(gtx.Ops, 0.5).Pop()
+					}
+					return u.box(gtx, bg, border, 12, func(gtx C) D {
+						return column(gtx, 2,
+							func(gtx C) D {
+								r := material.RadioButton(u.th, e, method, l.T("method."+method))
+								r.TextSize, r.IconColor = unit.Sp(14.5), colorAccent
+								return r.Layout(gtx)
+							},
+							func(gtx C) D {
+								return layout.Inset{Left: unit.Dp(32)}.Layout(gtx, func(gtx C) D {
+									return u.caption(gtx, l.T("method."+method+".desc"), colorMuted)
+								})
 							})
-						})
+					})
 				})
 			})
 		}
 		d := grid(gtx, 2, 10, options...)
 		if e.Value != m.Method {
 			m.Act("method:" + e.Value)
+			u.acted()
 		}
 		return d
 	})
@@ -505,6 +530,7 @@ func (u *window) extensionGroup(gtx C, group string, members []service.Imported)
 					})
 				if selected != was {
 					m.Act("ext:" + id)
+					u.acted()
 				}
 				return d
 			})
@@ -844,7 +870,9 @@ func (u *window) result(gtx C) D {
 			func(gtx C) D { return u.body(gtx, next) })
 		if migrated {
 			// the second half of a migration: a new installation, nothing imported from the old system
-			blocks = append(blocks, func(gtx C) D { return u.button(gtx, "nav:install", l.T("done.install.next"), primary) })
+			blocks = append(blocks, func(gtx C) D {
+				return u.actionButton(gtx, "done:install", "nav:install", l.T("done.install.next"), primary)
+			})
 		}
 		if method != "uninstall" && method != "expand" {
 			login := l.T("done.login.default")
@@ -936,7 +964,10 @@ func (u *window) reconnectCard(gtx C) D {
 		}
 		blocks = append(blocks, func(gtx C) D { return u.wirelessControls(gtx, false) })
 		d := column(gtx, 8, blocks...)
-		m.ReconnectSerial = e.Value
+		if m.ReconnectSerial != e.Value {
+			m.ReconnectSerial = e.Value
+			u.acted()
+		}
 		return d
 	})
 }

@@ -126,8 +126,13 @@ func (u *window) navItem(gtx C, id string) D {
 	m := u.m
 	action := "nav:" + id
 	c := u.click(action)
-	if c.Clicked(gtx) {
+	input := gtx
+	if !m.Can(action) {
+		input = gtx.Disabled() // an entry the model does not offer takes no press
+	}
+	if c.Clicked(input) {
 		m.Act(action)
+		u.acted()
 	}
 	current := m.Current() == id
 	enabled := m.Can(action)

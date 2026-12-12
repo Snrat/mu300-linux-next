@@ -1100,3 +1100,24 @@ func TestMigrationRemovalLeadsToInstall(t *testing.T) {
 		t.Error("a snapshot without a removal migrated")
 	}
 }
+
+// TestPanickingTaskEndsItsBusy: a backend call that panics in a task of the user's leaves an error, not a
+// window that refuses every action until it is restarted (Busy stayed raised after the panic was reported).
+func TestPanickingTaskEndsItsBusy(t *testing.T) {
+	f := newFake()
+	h := newHarness(t, f)
+	f.mu.Lock()
+	f.panics = map[string]any{"Devices": "boom"}
+	f.mu.Unlock()
+	h.act("refresh")
+	if h.m.Busy != 0 {
+		t.Fatalf("Busy is %d after a refresh that panicked", h.m.Busy)
+	}
+	if h.m.Banner == nil || h.m.Banner.Kind != "error" || !strings.Contains(h.m.Banner.Text, "boom") {
+		t.Fatalf("banner %+v", h.m.Banner)
+	}
+	f.mu.Lock()
+	f.panics = nil
+	f.mu.Unlock()
+	h.can("refresh", "purpose:install", "purpose:records")
+}

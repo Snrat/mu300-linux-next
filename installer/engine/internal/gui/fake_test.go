@@ -22,7 +22,8 @@ type fake struct {
 	calls   []string
 	devices []adb.Device
 	records []*txn.Record
-	alive   bool // the engine's worker runs
+	alive   bool           // the engine's worker runs
+	panics  map[string]any // calls that panic with their value
 
 	planned   []*service.Planned // the answers of the next Plan calls, in turn
 	planReqs  []service.PlanRequest
@@ -55,6 +56,9 @@ func (f *fake) call(name string, args ...any) error {
 		parts = append(parts, fmt.Sprint(a))
 	}
 	f.calls = append(f.calls, strings.Join(parts, " "))
+	if failure, ok := f.panics[name]; ok {
+		panic(failure)
+	}
 	return f.err[name]
 }
 

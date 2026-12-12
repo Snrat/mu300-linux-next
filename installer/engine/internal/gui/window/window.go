@@ -105,6 +105,12 @@ type window struct {
 	titled  gui.Lang   // the language of the window's title
 	// asciiFocus: an ASCII-only field has the keyboard in this frame; imeOff: the input method is off (setIME)
 	asciiFocus, imeOff bool
+	// changed: input in this frame changed the model (acted), so the frame ends by asking for another one
+	changed bool
+	// focusWait: the dialog field focus() waits for (created later in the frame that asked)
+	focusWait string
+	// section: the section of the last frame; the page scrolls back to its top when it changes
+	section string
 }
 
 // asciiFields are the fields that take only printable ASCII (gui.ASCIIOnly): passwords, addresses, the partition
@@ -212,9 +218,20 @@ func (u *window) frame(gtx C) {
 	if m.Dialog() != "" {
 		u.dialog(gtx)
 	} else {
-		u.focused = ""
+		u.focused, u.focusWait = "", ""
+	}
+	if u.changed {
+		u.changed = false
+		gtx.Execute(op.InvalidateCmd{})
 	}
 }
+
+// acted records that input handled in this frame changed the model. A control handles its click while the
+// frame is laid out, after the sidebar, the header and the cards above it were drawn from the old state; Gio
+// draws again only on the next input (a button's press animation asks for frames, a checkbox, a radio button,
+// a tile or a sidebar entry does not), so the window showed half the change until the pointer crossed another
+// control, and a second click then undid or repeated the first. The frame now ends by asking for another.
+func (u *window) acted() { u.changed = true }
 
 // widgets
 
@@ -235,12 +252,21 @@ const (
 
 // button is the model's ACTION: drawn enabled only when the model offers it.
 func (u *window) button(gtx C, action, label string, style int) D {
-	c := u.click(action)
-	if c.Clicked(gtx) {
-		u.m.Act(action)
-	}
+	return u.actionButton(gtx, action, action, label, style)
+}
+
+// actionButton is button ACTION under the click state ID: two controls with one action (a page's button and
+// the sidebar's entry) must not share one, or hovering either lights both and a press on one is drawn on both.
+// A control the model does not offer is disabled before it reads its input: it took the press and drew the
+// press animation of a working button, and then nothing happened.
+func (u *window) actionButton(gtx C, id, action, label string, style int) D {
+	c := u.click(id)
 	if !u.m.Can(action) {
 		gtx = gtx.Disabled()
+	}
+	if c.Clicked(gtx) {
+		u.m.Act(action)
+		u.acted()
 	}
 	return u.styled(gtx, c, label, style)
 }
@@ -248,11 +274,12 @@ func (u *window) button(gtx C, action, label string, style int) D {
 // local is a button of the window itself (copy, browse).
 func (u *window) local(gtx C, id, label string, enabled bool, do func()) D {
 	c := u.click(id)
-	if c.Clicked(gtx) && enabled {
-		do()
-	}
 	if !enabled {
 		gtx = gtx.Disabled()
+	}
+	if c.Clicked(gtx) {
+		do()
+		u.acted()
 	}
 	return u.styled(gtx, c, label, secondary)
 }
@@ -304,12 +331,15 @@ func (u *window) field(gtx C, id string, target *string, label string, mask bool
 		layout.Rigid(func(gtx C) D { return u.caption(gtx, label, colorMuted) }),
 		layout.Rigid(layout.Spacer{Height: unit.Dp(5)}.Layout),
 		layout.Rigid(func(gtx C) D {
-			border := colorBorder
-			if focused {
+			border, bg := colorBorder, colorCard
+			switch {
+			case focused:
 				border = colorAccent
+			case !gtx.Enabled():
+				bg = colorBg // it takes no caret now: it must not look like a field that does
 			}
 			return layout.Stack{}.Layout(gtx,
-				layout.Expanded(func(gtx C) D { return fill(gtx, colorCard, gtx.Dp(8)) }),
+				layout.Expanded(func(gtx C) D { return fill(gtx, bg, gtx.Dp(8)) }),
 				layout.Stacked(func(gtx C) D {
 					return widget.Border{Color: border, CornerRadius: unit.Dp(8), Width: unit.Dp(1)}.Layout(gtx, func(gtx C) D {
 						return layout.Inset{Top: unit.Dp(9), Bottom: unit.Dp(9), Left: unit.Dp(11), Right: unit.Dp(11)}.Layout(gtx,
@@ -344,17 +374,28 @@ func (u *window) field(gtx C, id string, target *string, label string, mask bool
 			}
 		}
 		*target, b.last = text, text
-		gtx.Execute(op.InvalidateCmd{})
+		u.acted()
 	}
 	return d
 }
 
-// focus moves the keyboard to editor ID once (a dialog's typed confirmation).
+// focus moves the keyboard to editor ID once (a dialog's typed confirmation). The first time a dialog opens,
+// its field is created after this call, later in the same frame: the next frame, asked for once, focuses it
+// (the field had no caret, and what was typed went nowhere, until the user clicked into it).
 func (u *window) focus(gtx C, id string) {
-	if b := u.editors[id]; b != nil && u.focused != id {
-		u.focused = id
-		gtx.Execute(key.FocusCmd{Tag: &b.ed})
+	if u.focused == id {
+		return
 	}
+	b := u.editors[id]
+	if b == nil {
+		if u.focusWait != id {
+			u.focusWait = id
+			u.acted()
+		}
+		return
+	}
+	u.focused, u.focusWait = id, ""
+	gtx.Execute(key.FocusCmd{Tag: &b.ed})
 }
 
 func (u *window) check(gtx C, id string, target *bool, label string) D {
@@ -370,7 +411,10 @@ func (u *window) check(gtx C, id string, target *bool, label string) D {
 	c := material.CheckBox(u.th, b, label)
 	c.TextSize, c.Color, c.IconColor = unit.Sp(14), colorText, colorAccent
 	d := c.Layout(gtx)
-	*target = b.Value
+	if *target != b.Value {
+		*target = b.Value
+		u.acted()
+	}
 	return d
 }
 
@@ -675,8 +719,10 @@ func (u *window) banner(gtx C) D {
 
 // content is the page, scrolling, at most 980 dp wide.
 func (u *window) content(gtx C) D {
-	if u.m.Screen != u.shown {
-		u.shown, u.page.Position = u.m.Screen, layout.Position{}
+	// sections share pages (install, uninstall and other the options page): one opened from another scrolled
+	// down on it opened scrolled down too, its first controls out of view
+	if section := u.m.Current(); u.m.Screen != u.shown || section != u.section {
+		u.shown, u.section, u.page.Position = u.m.Screen, section, layout.Position{}
 	}
 	items := u.pageItems()
 	return layout.Inset{Top: unit.Dp(18), Left: unit.Dp(28), Right: unit.Dp(12)}.Layout(gtx, func(gtx C) D {

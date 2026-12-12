@@ -238,7 +238,18 @@ func (m *Model) now() time.Time { return m.Cfg.Now() }
 // on the UI goroutine.
 func (m *Model) do(work func() func()) {
 	m.Busy++
-	m.background(func() func() {
+	m.background(func() (done func()) {
+		// a task that panics still ends its Busy: background reported the panic, but Busy stayed raised, and
+		// every action that waits for the installer to be idle was refused until it was restarted
+		defer func() {
+			if failure := recover(); failure != nil {
+				message := fmt.Sprint(failure)
+				done = func() {
+					m.Busy--
+					m.fail(errors.New("internal error / 内部错误: " + message))
+				}
+			}
+		}()
 		apply := work()
 		return func() {
 			m.Busy--
