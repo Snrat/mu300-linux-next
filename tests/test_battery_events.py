@@ -10,7 +10,16 @@ import unittest
 
 TOP = Path(__file__).resolve().parents[1]
 DRIVER = Path("drivers/power/supply/sc27xx_fuel_gauge.c")
-PATCH = TOP / "upstream/patches/0022-power-UMP9620-awake-battery-events.patch"
+NAME = "0022-power-UMP9620-awake-battery-events.patch"
+# one copy per series (build.sh applies patches/<major.minor>/): 7.3 dropped the probe's IRQ error messages
+# (mainline 139c9e37448d), so the probe hunk's context differs; what the copies add is the same
+SERIES = ("6.18", "7.3")
+PATCHES = {series: TOP / "upstream/patches" / series / NAME for series in SERIES}
+
+
+def added_lines(patch):
+    return [line[1:] for line in patch.read_text().splitlines()
+            if line.startswith('+') and not line.startswith('+++')]
 
 
 def event_helper(source):
@@ -52,22 +61,36 @@ class BatteryEvents(unittest.TestCase):
     def test_irq_helper(self):
         kernel = os.environ.get('MU300_TEST_KERNEL_SOURCE')
         if kernel:
-            source = (Path(kernel) / DRIVER).read_text()
+            sources = {kernel: (Path(kernel) / DRIVER).read_text()}
         else:
-            source = '\n'.join(line[1:] for line in PATCH.read_text().splitlines()
-                               if line.startswith('+') and not line.startswith('+++'))
-        function = event_helper(source)
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory)
-            (path/'events.c').write_text(model+function+tests)
-            subprocess.run(['cc','-Wall','-Werror',str(path/'events.c'),'-o',str(path/'events')], check=True)
-            subprocess.run([str(path/'events')], check=True)
+            sources = {series: '\n'.join(added_lines(patch)) for series, patch in PATCHES.items()}
+        for name, source in sources.items():
+            with self.subTest(source=name), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory)
+                (path/'events.c').write_text(model+event_helper(source)+tests)
+                subprocess.run(['cc','-Wall','-Werror',str(path/'events.c'),'-o',str(path/'events')], check=True)
+                subprocess.run([str(path/'events')], check=True)
+
+    def test_one_copy_per_series_adding_the_same_lines(self):
+        if os.environ.get('MU300_TEST_KERNEL_SOURCE'):
+            self.skipTest('checks the repository, not a prepared kernel')
+        root = TOP / 'upstream/patches'
+        names = sorted(p.relative_to(root).as_posix() for p in root.rglob('0022-*.patch'))
+        self.assertEqual([f'{series}/{NAME}' for series in SERIES], names)
+        lines = {series: added_lines(patch) for series, patch in PATCHES.items()}
+        self.assertEqual(lines['6.18'], lines['7.3'])
+        for patch in PATCHES.values():
+            text = patch.read_text()
+            self.assertEqual(['+++ b/' + DRIVER.as_posix()], [l for l in text.splitlines() if l.startswith('+++ ')])
+            self.assertFalse([l for l in text.splitlines() if l.startswith('-') and not l.startswith('---')])
 
     def test_patched_kernel_arms_events_at_the_right_points(self):
         kernel = os.environ.get('MU300_TEST_KERNEL_SOURCE')
         if not kernel:
             self.skipTest('prepared kernel source required')
         source = (Path(kernel) / DRIVER).read_text()
+        self.assertIn('static int ump9620_fgu_enable_events(', source,
+                      f'{NAME} is not applied: a new series needs its own copy in upstream/patches/<major.minor>/')
         probe = source[source.index('static int sc27xx_fgu_probe('):source.index('#ifdef CONFIG_PM_SLEEP')]
         assert probe.index('!ump9620_has_battery_policy()') < probe.index('devm_request_threaded_irq')
         assert probe.rindex('ump9620_fgu_enable_events(data)') > probe.rindex('devm_request_threaded_irq')
@@ -76,6 +99,9 @@ class BatteryEvents(unittest.TestCase):
         assert 'sc27xx_fgu_cap_to_clbcnt(data, 1)' in source
         detect = source[source.index('static irqreturn_t sc27xx_fgu_bat_detection'):source.index('static int sc27xx_fgu_calibration')]
         assert detect.index('data->bat_present = !!state') < detect.index('ump9620_fgu_enable_events(data)')
+        # each point once: a hunk that drifted into the wrong function shows up as a second call
+        for part in (probe, resume, detect):
+            self.assertEqual(1, part.count('ump9620_fgu_enable_events(data)'))
 
 
 if __name__ == "__main__":

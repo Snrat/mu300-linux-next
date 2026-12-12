@@ -103,6 +103,9 @@ next jump is kept small.) One source serves both:
   `wireless_dev`, `dma_fence_signal()` returning nothing).
 * `.github/workflows/mainline.yml` builds the port every week against the current longterm and the newest stable
   release, so the next break shows up as a red run rather than at the next jump.
+* A patch whose context differs between series has one copy per series in `patches/<major.minor>/`. 0022 (U30 Air
+  battery events) is one: 7.3 dropped the probe's IRQ error messages (mainline 139c9e37448d). The workflow checks
+  the patched tree with `tests/test_battery_events.py`, so a new series without its copy fails.
 
 Releases carry it as `mu300-kernel-7.2.tar.gz`: `sudo mu300-update kernel 7.2` on the device, or choice 3 in the
 installer. It is built next to 6.18: `OUTDIR=out-7.2 KV=7.2.8` for `build.sh` and `build-modules.sh`, and

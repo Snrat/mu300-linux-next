@@ -75,6 +75,13 @@ jobs:
           docker run --rm -e KV="$KV" -v mu300-mainline:/src:ro \
             -v "$PWD/upstream":/work:ro -v "$PWD/tests":/tests:ro \
             mu300-mainline-build bash -c 'python3 /tests/test_emmc_dma.py "/src/linux-$KV" --adapter /work/port/emmc.py'
+      # 0022 has one copy per series (patches/<major.minor>/): a series without its copy builds, but without the events
+      - name: Check UMP9620 awake battery events
+        env:
+          KV: ${{ matrix.kv }}
+        run: |
+          docker run --rm -e KV="$KV" -v mu300-mainline:/src:ro -v "$PWD":/repo:ro \
+            mu300-mainline-build bash -c 'python3 /repo/tests/test_battery_events.py "/src/linux-$KV"'
       - name: Build logs
         if: failure()
         run: tail -n 60 upstream/out/modules/*.log 2>/dev/null || true
