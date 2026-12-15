@@ -5,7 +5,7 @@
 
 已接入两条主线内核的 UFS 驱动，并将安装、启动、基带分区映射、更新和卸载接到统一存储描述。
 
-**已在实机分别启动 7.2.8 和 6.18.54 的诊断 initramfs，验证 UFS 只读访问；尚未完成完整 OpenWrt 安装验收。** 两次测试通过 Android ADB/root 临时写入备用 boot B 和 32 字节启动控制，当前 Android A 的 boot 未改。测试结束恢复原 boot B 和原启动控制并校验；未改 GPT、未格式化 userdata、未写 NV。后续禁止使用 fastboot。已有 LAN 地址修复保持原样。
+**已在实机分别启动 7.2.8 和 6.18.54 的诊断 initramfs，验证 UFS 只读访问；写本文时尚未完成完整 OpenWrt 安装验收。** 同日稍后完整系统在 7.2.8 上运行过（见 [运行检查](U30AIR-UFS-RUNTIME-AUDIT-20261027.zh-CN.md)）；6.18 上只有这次 6.18.54 的只读启动。 两次测试通过 Android ADB/root 临时写入备用 boot B 和 32 字节启动控制，当前 Android A 的 boot 未改。测试结束恢复原 boot B 和原启动控制并校验；未改 GPT、未格式化 userdata、未写 NV。后续禁止使用 fastboot。已有 LAN 地址修复保持原样。
 
 ## 实机证据
 
