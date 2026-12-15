@@ -510,6 +510,7 @@ var DASH_I18N = {
 	'操作结果已过期或不存在': ['Operation result expired or unavailable', 'İşlem sonucu süresi dolmuş veya mevcut değil'],
 	'设置进程已中断，请刷新确认模组状态': ['Settings worker stopped; refresh to check the modem state', 'Ayar işlemi durdu; modem durumunu denetlemek için yenileyin'],
 	'另一项网络设置仍在执行，请稍后重试': ['Another network setting is in progress; try again shortly', 'Başka bir ağ ayarı uygulanıyor; biraz sonra tekrar deneyin'],
+	'锁定状态读取失败，请刷新': ['Could not read the lock state; refresh to retry', 'Kilit durumu okunamadı; yenileyip tekrar deneyin'],
 	'无效的频段列表': ['Invalid band list', 'Geçersiz bant listesi'],
 	'所选频段不受此模组支持': ['Selected bands are not supported by this modem', 'Seçilen bantlar bu modem tarafından desteklenmiyor'],
 	'所选频段无法用当前模组指令编码': ['Selected bands cannot be encoded by this modem command', 'Seçilen bantlar bu modem komutuyla kodlanamıyor'],

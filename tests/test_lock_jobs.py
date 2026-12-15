@@ -95,6 +95,82 @@ print('OK')
         self.modem.write_text(json.dumps(state))
         (self.tmp / 'commands').write_text('')
 
+    # Band-lock readback (kanoqwq/mu300-linux 1c7e47ea): an empty or truncated
+    # read is unknown, never "automatic", and never replaces a complete cache.
+    def test_incomplete_band_queries_preserve_cache_and_saved_locks(self):
+        for shell in self.each_shell():
+            for override in ({'nr': ''}, {'lte': ''}, {'nr': '0,0'},
+                             {'lte': '0,0,5,0'}, {'nr': 'invalid'}, {'tm': ''}):
+                with self.subTest(shell=shell, override=override):
+                    self.reset(lte='0,0,0,5,0', nr='0,0,272,0')
+                    (self.state/'nr').write_text('41,78')
+                    result = self.script(shell, self.lock, 'get', 'fresh', **self.extra)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(json.loads(result.stdout)['nr']['locked'], '41,78')
+                    cache = (self.run/'lock.json').read_bytes()
+                    modem = json.loads(self.modem.read_text())
+                    modem['read_override'] = override
+                    self.modem.write_text(json.dumps(modem))
+                    (self.tmp/'commands').write_text('')
+                    result = self.script(shell, self.lock, 'get', 'fresh', **self.extra)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertTrue(json.loads(result.stdout)['error'])
+                    self.assertNotIn('nr', json.loads(result.stdout))
+                    self.assertEqual((self.run/'lock.json').read_bytes(), cache)
+                    self.assertEqual((self.state/'nr').read_text(), '41,78')
+                    self.assertEqual(json.loads(self.modem.read_text())['nr'], '0,0,272,0')
+                    self.assertNotIn('AT+SFUN=', (self.tmp/'commands').read_text())
+                    self.assertNotIn('AT+SPLBAND=2,', (self.tmp/'commands').read_text())
+
+    def test_unreadable_first_snapshot_does_not_create_automatic_cache(self):
+        for shell in self.each_shell():
+            self.reset(read_override={'lte': '', 'nr': ''})
+            (self.run/'lock.json').unlink(missing_ok=True)
+            for args in (('get', 'fresh'), ('get',)):
+                result = self.script(shell, self.lock, *args, **self.extra)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(result.stdout),
+                                 {'auto_apply': 1, 'error': '锁定状态读取失败，请刷新'})
+                self.assertFalse((self.run/'lock.json').exists())
+            # the RPC wrapper's own fallback must not add a second JSON object
+            source = (LIB.parent/'rpcd/mu300dash').read_text()
+            command = re.search(r"run_m lock_get:fresh '([^'\n]+)'", source)[1]
+            wrapper = self.tmp/'rpc-refresh'
+            wrapper.write_text('#!/bin/sh\n' + command + '\n')
+            result = self.script(shell, wrapper, **dict(self.extra, DASH=self.lock.parent))
+            self.assertTrue(json.loads(result.stdout)['error'])
+            self.assertFalse((self.run/'lock.json').exists())
+
+    def test_valid_zero_and_short_nr_masks_remain_readable(self):
+        for shell in self.each_shell():
+            for mask, expected in [('0,0,0,0', ''), ('0,0,272', '41,78'),
+                                   (' 0, 0, 272, 0 ', '41,78')]:
+                self.reset(lte='0,0,0,0,0', nr=mask)
+                result = self.script(shell, self.lock, 'get', 'fresh', **self.extra)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(result.stdout)['nr']['locked'], expected)
+
+    def test_applied_lock_never_shows_the_pre_apply_cache_when_its_refresh_is_incomplete(self):
+        for shell in self.each_shell():
+            self.reset()
+            result = self.script(shell, self.lock, 'get', 'fresh', **self.extra)
+            self.assertEqual(json.loads(result.stdout)['nr']['locked'], '')
+            # the stack restart answers the write, but SPLBAND=3 not yet
+            modem = json.loads(self.modem.read_text())
+            modem['read_override'] = {'nr': ''}
+            self.modem.write_text(json.dumps(modem))
+            r = self.apply(shell, 'nr', '41,78')
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual((self.state/'nr').read_text(), '41,78')
+            self.assertFalse((self.run/'lock.json').exists())
+            result = self.script(shell, self.lock, 'get', **self.extra)
+            self.assertTrue(json.loads(result.stdout)['error'])
+            modem = json.loads(self.modem.read_text())
+            del modem['read_override']
+            self.modem.write_text(json.dumps(modem))
+            result = self.script(shell, self.lock, 'get', **self.extra)
+            self.assertEqual(json.loads(result.stdout)['nr']['locked'], '41,78')
+
     def test_scheduled_restart_reuses_stack_sequence_without_changing_locks(self):
         for shell in self.each_shell():
             self.reset(cfun='1')

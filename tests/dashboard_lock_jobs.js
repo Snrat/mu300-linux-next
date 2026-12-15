@@ -66,11 +66,14 @@ async function main() {
         '关闭后只停止下次开机回放，已保存的网络、VoLTE 和 VoNR 设置不会被删除。',
         'VoLTE 用于 4G 通话，VoNR 用于 5G SA 通话。设置按当前查看的 SIM 保存，并跟随“开机自动应用”。',
         '关闭 VoLTE 或 VoNR 不等于屏蔽全部来电和短信，传统网络业务仍可能到达。');
-    for (const file of ['lock-apply.sh','lock-jobs.sh']) {
+    for (const file of ['lock','lock-apply.sh','lock-jobs.sh']) {
         const src=fs.readFileSync(path.join(root,'root/usr/libexec/unisoc-modem',file),'utf8');
         messages.push(...[...src.matchAll(/'([^'\n]*[\u3400-\u9fff][^'\n]*)'/g)]
             .map(m=>m[1]).filter(s=>!s.includes('{')));
+        // JSON error replies (printf formats, braces and all) reach the page too
+        messages.push(...[...src.matchAll(/"error":"([^"\n]*[\u3400-\u9fff][^"\n]*)"/g)].map(m=>m[1]));
     }
+    assert(messages.includes('锁定状态读取失败，请刷新'));
     const locks = fs.readFileSync(path.join(root, 'htdocs/luci-static/resources/view/mu300/locks.js'), 'utf8');
     messages.push('清除全部蜂窝锁定', '清除当前 SIM 全部锁定', '清除 SIM %s 的全部锁定？', '确认清除',
         '查看卡槽已改变，请重新确认操作', '当前 SIM 的全部锁定已清除，已核对并清理保存配置',
@@ -172,6 +175,24 @@ async function main() {
     assert.equal(notes.at(-1).type,'error'); assert.match(notes.at(-1).text,/readback mismatch/);
     reset.onclick(); page._disposed=true; confirm(true); await flush();
     assert.equal(requests.length,2);
+    // An unreadable lock state is the getter's one error object: the readback
+    // line shows it in the page language instead of painting automatic.
+    page._disposed=false;
+    page.lastLock={auto_apply:1,error:'锁定状态读取失败，请刷新'};
+    page.paint();
+    assert.equal(elements.get('#mud-lock-nrline').textContent,M.translate('锁定状态读取失败，请刷新'));
+    assert(!/[\u3400-\u9fff]/.test(elements.get('#mud-lock-nrline').textContent));
+    // The refresh button reports that error; only a readable state is "refreshed".
+    let fresh={auto_apply:1,error:'锁定状态读取失败，请刷新'};
+    fakeM.callLockFresh=()=>Promise.resolve(fresh);
+    page.loadServing=()=>{};
+    const refreshButton=elements.get('#mud-lock-refresh');
+    refreshButton.onclick(); await flush();
+    assert.deepEqual(notes.at(-1),{text:'锁定状态读取失败，请刷新',type:'error'});
+    assert.equal(refreshButton.busy,false);
+    fresh={auto_apply:1,mode:{label:'auto'}};
+    refreshButton.onclick(); await flush();
+    assert.deepEqual(notes.at(-1),{text:'已刷新',type:'success'});
     console.log('Lock jobs: verified completion, failures, clock skew, single-flight, timeout, dispose and i18n OK');
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});

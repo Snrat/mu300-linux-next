@@ -243,7 +243,8 @@ return view.extend({
 				M.busy(btn, false); self.paintAutoMode();
 				self.lastLock = l || {};
 				self.paint();
-				self.note('已刷新', 'success');
+				if (self.lastLock.error) self.note(self.lastLock.error, 'error');
+				else self.note('已刷新', 'success');
 				var nb = self.Q('neigh');
 				if (nb && self.lastCell) nb.innerHTML = M.neighborRows(self.neighborCell || self.lastCell, self.lastLock.cells || []);
 			}, function() { M.busy(btn, false); self.paintAutoMode(); self.note('刷新失败', 'error'); });
@@ -577,7 +578,7 @@ return view.extend({
 		var self = this;
 		this.paintVoiceSwitches(l);
 		var setR = function(id, txt) { var e = self.Q(id); if (e) e.textContent = (txt == null || txt === '') ? '--' : txt; };
-		if (l.error) { setR('lock-nrline', l.error); setR('lock-lteline', ''); return; }
+		if (l.error) { setR('lock-nrline', M.translate(l.error)); setR('lock-lteline', ''); return; }
 		var MODE_TXT = { auto: '自动（5G/4G）', '4g': '仅 4G', sa: '仅 5G SA', nsa: '仅 5G NSA' };
 		var cur = this.Q('lock-modes');
 		if (cur) Array.prototype.forEach.call(cur.querySelectorAll('.mud-btn'), function(b) {

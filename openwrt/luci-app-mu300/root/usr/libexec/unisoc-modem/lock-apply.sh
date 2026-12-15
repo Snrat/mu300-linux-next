@@ -281,6 +281,14 @@ invalidate_reset_cache() {
     esac
 }
 
+# The getter keeps the last complete cache when a read is incomplete (one
+# RAT may not answer yet right after SFUN). After a verified apply that cache
+# is the pre-apply state: drop it, so the page reads again or shows the error.
+refresh_after_apply() {
+    rm -f "$LOCKCACHE"
+    "$0" get fresh >/dev/null 2>&1
+}
+
 do_reset_apply() {
     local tm m0 gran=1 m1 prim want_lte= want_nr=
     m0=$(auto_work_mode)
@@ -335,7 +343,7 @@ do_apply() {
             voice_set "$kind" "$val" || return 1
             save_state "$kind" "$val" || { fail_apply '设置保存失败'; return 1; }
             say "applied $kind=$val for SIM ${MU300_SIM_SLOT:-0}"
-            "$0" get fresh >/dev/null 2>&1
+            refresh_after_apply
             return 0 ;;
     esac
     case "$kind" in
@@ -405,6 +413,6 @@ do_apply() {
     say "verified apply $kind=$val"
     # One refresh, not the previous ten rounds that never terminated for auto.
     # Band outcome is based on its command acknowledgement; other fields verify.
-    "$0" get fresh >/dev/null 2>&1
+    refresh_after_apply
     return 0
 }
