@@ -521,7 +521,11 @@ class Channels(Bridge):
         self.assertEqual(c.ping(), [])                       # no EOF, no STATE
         self.assertEqual(len(self.fds_on(t.path)), 1)
         err = self.stderr()
-        self.assertEqual(err.count('kept open'), 1, err)     # one line per new error
+        # one line per new error, not per read. A pty whose master goes reads EIO, and now and then 0 bytes after it, once
+        # the hangup is through
+        kept = [line.partition(': read ')[2] for line in err.splitlines() if 'kept open' in line]
+        self.assertTrue(kept, err)
+        self.assertEqual(len(kept), len(set(kept)), err)
         self.assertNotIn('end of file', err)
         c.send('TX nr1 41')                                  # the channel is still there to write to (the pty fails it)
         got = c.ping()
