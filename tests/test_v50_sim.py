@@ -170,6 +170,22 @@ class V50Cards(CardsFixture):
             self.assertEqual(self.call(shell,'preinit').returncode,0)
             (self.run/'mu300-v50-cp-started').unlink()
 
+    @requires('/proc/uptime', why='v50-sim times SIM switching with /proc/uptime')
+    def test_mux_writes_only_the_numeric_value(self):
+        # zte-v50-sim parses with kstrtouint like the Pro mux: a newline flushed as a second write is
+        # rejected after the GPIO already changed (kanoqwq/u30pro_openwrt 81220ec5). Preinit and switch.
+        for shell in self.each_shell():
+            self.state.write_text(json.dumps(dict(self.initial,v50_route0=3,v50_route1=2)))
+            for name in ('chip_select','psim_select'):(self.hw/name).write_text('0\n')
+            result=self.call(shell,'preinit');self.assertEqual(result.returncode,0,result.stderr)
+            self.assertEqual([(self.hw/n).read_bytes() for n in ('chip_select','psim_select')],[b'1',b'1'])
+            self.state.write_text(json.dumps(self.initial))
+            for name in ('chip_select','psim_select'):(self.hw/name).write_text('0\n')
+            for target,name,value in ((3,'psim_select',b'1'),(2,'chip_select',b'1'),(0,'psim_select',b'0')):
+                result=self.call(shell,'apply',str(target));self.assertEqual(result.returncode,0,result.stderr)
+                self.assertEqual((self.hw/name).read_bytes(),value)
+            self.assertFalse((self.run/'mu300/v50-switch-incomplete').exists())
+
     def test_preinit_preserves_unsaved_and_legacy_peer_selector(self):
         for shell in self.each_shell():
             for state,want in [({},[1,0]),(dict(self.initial,v50_card=3),[1,1])]:

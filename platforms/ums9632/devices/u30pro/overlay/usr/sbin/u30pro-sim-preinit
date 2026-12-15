@@ -66,11 +66,13 @@ if [ -e "$run/u30pro-cp-started" ] || [ -S "$run/mu300-modem/io.sock" ] ||
    pidof u30-modemd >/dev/null 2>&1; then
     fail cp_already_started
 fi
+# Write the digit only, as the runtime controller does: the mux store rejects a
+# newline that arrives as a separate write, after the GPIO already changed.
 if [ "$chip" != "$old_chip" ]; then
-    printf '%s\n' "$chip" > "$hw/chip_select" || fail chip_write_failed
+    printf '%s' "$chip" > "$hw/chip_select" || fail chip_write_failed
 fi
 if [ "$psim" != "$old_psim" ]; then
-    printf '%s\n' "$psim" > "$hw/psim_select" || fail psim_write_failed
+    printf '%s' "$psim" > "$hw/psim_select" || fail psim_write_failed
 fi
 [ "$(cat "$hw/chip_select"):$(cat "$hw/psim_select")" = "$chip:$psim" ] || fail mux_readback_failed
 printf '%s:%s -> %s:%s\n' "$old_chip" "$old_psim" "$chip" "$psim" > "$run/$model-sim-preinit"

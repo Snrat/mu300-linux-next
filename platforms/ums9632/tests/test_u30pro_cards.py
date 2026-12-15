@@ -26,6 +26,27 @@ class U30ProCards(fixtures.PhysicalCardsFixture):
     def preinit(self,shell):
         return self.script(shell,TOP/'devices/u30pro/overlay/usr/sbin/u30pro-sim-preinit',**self.extra)
 
+    def test_external_mux_writes_only_the_numeric_value(self):
+        # kanoqwq/u30pro_openwrt 81220ec5: a panel-launched BusyBox can flush a trailing newline separately;
+        # the mux store (kstrtouint) rejects that second, newline-only write after changing the GPIO.
+        for shell in self.each_shell():
+            self.args.write_bytes(b'zteboot.zte_boardid=3\0')
+            self.state.write_text(json.dumps(self.initial))
+            (self.hw/'psim_select').write_text('0\n')
+            for target,value in ((3,b'1'),(0,b'0')):
+                result=self.call(shell,'apply',str(target))
+                self.assertEqual(result.returncode,0,result.stderr)
+                self.assertEqual((self.hw/'psim_select').read_bytes(),value)
+                self.assertFalse((self.run/'mu300/u30pro-switch-incomplete').exists())
+
+    def test_pre_cp_writes_only_the_numeric_value(self):
+        # The same store before CP start: write the digit alone to each selector it changes.
+        for shell in self.each_shell():
+            self.state.write_text(json.dumps(dict(self.initial,u30pro_card=3)))
+            (self.hw/'chip_select').write_text('1\n');(self.hw/'psim_select').write_text('0\n')
+            r=self.preinit(shell);self.assertEqual(r.returncode,0,r.stderr)
+            self.assertEqual([(self.hw/n).read_bytes() for n in ('chip_select','psim_select')],[b'0',b'1'])
+
     def test_physical_selection_recovers_old_registration_wait_without_reboot(self):
         for shell in self.each_shell():
             for enabled in (True,False):

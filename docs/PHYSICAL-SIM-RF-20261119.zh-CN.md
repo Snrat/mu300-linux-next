@@ -68,3 +68,57 @@ Pro 的新增用例与相关原有用例共 13 项通过，均覆盖 dash、bash
 20261119-101010-physical-sim-rf-regression-54051（原有 30 项通过，新增夹具权限错误）、
 20261119-101354-physical-sim-rf-final-71588（新增 3 项通过）；Pro 的
 20261119-101450-physical-sim-rf-pro-final-73756（13 项通过）。
+
+## 2026-12-15：选择器只写数字（kanoqwq/u30pro_openwrt 81220ec5）
+
+kano 在 U30 Pro（MU5358 board 3）上用 strace 跟踪屏幕切卡：
+`printf '%s\n' "$value" > psim_select` 被拆成两次写入，数字写入成功，随后
+单独的换行返回 EINVAL。我们的 `u30pro-sim-mux.c` 与 V50 的 `zte-v50-sim.c`
+都用 `kstrtouint` 解析，只含换行的写入必然被拒。此时卡源其实已经切换，
+事务却报 `physical_mux_write_failed`；回退同样失败，留下未完成标记。
+
+现在三处写入都只写数字（`printf '%s'`）：`mu300-physical-sim`（U30 Pro/F50 Pro
+切卡）、`u30pro-sim-preinit`（两款 Pro 在 CP 启动前）和 `mu300-v50-sim`（V50
+在 CP 启动前与切卡）。写入失败处理、GPIO 回读、SFUN 顺序、5 秒延迟和事务
+回退不变，驱动不改。拆分写入只有 kano 的 Pro 实机记录；我们没有 Pro/V50
+设备复现。u30pro_openwrt#6 场景 A 的现场（`psim_select` 仍为 1、pending 与
+incomplete 标记都在、CPIN 无卡、CFUN 0）与这条失败链吻合，是候选根因，未经实机确认。
+
+## 2026-12-15：切卡中的短暂无应答与回退核验
+
+来源：kanoqwq/mu300-linux 1c7e47ea（V50）、kanoqwq/u30pro_openwrt beef1e1b（Pro）。
+V50 用自己的 owner `mu300-v50-sim`，U30 Pro/F50 Pro 共用 `mu300-physical-sim`，
+两者同样修改：
+
+- `wait_card`：`AT+CPIN?` 的传输失败（mu300-at 退出 1：忙、无应答、无最终
+  响应）只算一次未就绪，仍受原有 8 次上限；以前第一次失败就中止整次切换或
+  回退。mu300-at 对 ERROR、+CME 返回 0，所以只有传输空档的行为改变。
+- `wait_radio`：完全没有回复时在原有 30 次内继续；有回复但不含 CFUN 状态仍
+  立即失败。
+- 持续故障时等待变长但有上限（射频确认最多约 3 分钟，期间持有 RF 互斥）。
+  不加轮询、AT owner 或 CP 复位，SFUN／GPIO／回放顺序不变。
+
+回退时目标所在栈的旧卡源怎样放回：
+
+- 原上网栈：V50 和 Pro 都走完整 `--route`（CPIN 与 RF 确认）后才清除未完成标记，
+  持续失败时报 `sim_rollback_failed`，不伪装就绪。V50 以前对两个栈都用
+  `--pair-route`。
+- V50 的备用栈（照 kano）：用已有的 `mobile-data radio-locked … --pair-route`
+  放回，不要求回答 CPIN，原来为空的卡槽也能回退，随后由逻辑选卡核验原上网栈。
+  已知局限：备用栈原来是一张在网的卡、回退时 8 次都不回答，仍报告已恢复，
+  这张卡的射频保持关闭。V50 在标记残留时拒绝再切卡（没有 u30pro_openwrt#6
+  的修复入口），所以没有改用下面 Pro 的规则。
+- U30 Pro/F50 Pro 的备用栈（改写）：ifdown 之前对目标栈读一次 `AT+CFUN?`。
+  只有射频原来不在（0/2/4：空槽或用户关闭了射频）时回退才用 `--pair-route`；
+  原来在网的备用卡、读不到回复以及标记残留时的修复切换都走完整路由，回退
+  失败保留标记，可按 #6 再切卡修复。
+
+mobile-data 的白名单原本就允许 `mu300-v50-sim --pair-route [0-3]` 和
+`mu300-u30pro-sim --pair-route [0-4]`（U30 Pro/F50 Pro），没有改动。
+
+kano 所说的用户反馈（屏幕偶发未就绪、网页切卡灰显）没有现场，短暂无应答
+是可能原因之一，未确认。`tests/test_physical_sim_readiness.py` 在 V50、
+U30 Pro、F50 Pro 夹具上注入 CPIN/CFUN 无应答、持续故障、回退中的空档、
+原来为空的备用栈、原来在网却不回答的备用卡和修复切换；`tests/dashboard_sim.js`
+覆盖 ready 由 false 变回 true 后不重载页面即可再次操作。这些都是模拟
+AT/GPIO/netifd 的离线测试，不是实机验收。

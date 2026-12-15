@@ -59,11 +59,13 @@ preinit)
     if [ -e "$R/mu300-v50-cp-started" ] || pidof modem_control >/dev/null 2>&1; then
         fail modem_busy
     fi
+    # Digit only (see route_one): zte-v50-sim's kstrtouint rejects a newline
+    # that arrives as a separate write after the GPIO already changed.
     if [ "$chip" != "$old_chip" ]; then
-        printf '%s\n' "$chip" > "$HW/chip_select" || fail v50_mux_write_failed
+        printf '%s' "$chip" > "$HW/chip_select" || fail v50_mux_write_failed
     fi
     if [ "$psim" != "$old_psim" ]; then
-        printf '%s\n' "$psim" > "$HW/psim_select" || fail v50_mux_write_failed
+        printf '%s' "$psim" > "$HW/psim_select" || fail v50_mux_write_failed
     fi
     [ "$(cat "$HW/chip_select"):$(cat "$HW/psim_select")" = "$chip:$psim" ] || fail v50_mux_write_failed
     printf '%s:%s -> %s:%s\n' "$old_chip" "$old_psim" "$chip" "$psim" > "$R/mu300-v50-sim-preinit"
@@ -130,7 +132,10 @@ ok() {
 wait_card() {
     local n=0 answer
     while [ "$n" -lt 8 ]; do
-        answer=$(query 'AT+CPIN?' 3) || return 1
+        # A starting SIM can briefly leave the owner without a reply (busy, no
+        # answer, no final response): that uses up this attempt, not the whole
+        # switch or rollback (kanoqwq/mu300-linux 1c7e47ea).
+        answer=$(query 'AT+CPIN?' 3) || answer=
         case "$answer" in *'+CPIN:'*) return 0;; esac
         n=$((n+1)); [ "$n" -ge 8 ] || sleep 1
     done
@@ -139,12 +144,19 @@ wait_card() {
 
 # SFUN's final OK acknowledges the request, not completed RF startup. Confirm
 # through this same scoped owner before committing a physical source change.
-# Reuse mobile-data's 30 startup checks; never reset CP.
+# Reuse mobile-data's 30 startup checks; never reset CP. No reply at all uses
+# up one check; a reply without a CFUN state still fails at once.
 wait_radio() {
-    local n=0 state
+    local n=0 state answer
     while [ "$n" -lt 30 ]; do
-        state=$(query 'AT+CFUN?' 4 | sed -n 's/^+CFUN: *\([0124]\)$/\1/p')
-        case "$state" in 1) return 0;; 0|2|4) ;; *) return 1;; esac
+        answer=$(query 'AT+CFUN?' 4) || answer=
+        state=$(printf '%s\n' "$answer" | sed -n 's/^+CFUN: *\([0124]\)$/\1/p')
+        case "$state" in
+            1) return 0;;
+            0|2|4) ;;
+            '') [ -z "$answer" ] || return 1;;
+            *) return 1;;
+        esac
         n=$((n+1)); [ "$n" -ge 30 ] || sleep 1
     done
     return 1
@@ -177,7 +189,10 @@ route_one() {
     if [ "$old" != "$value" ]; then
         ok 'AT+SFUN=5' 30 || fail v50_card_power_failed
         ok 'AT+SFUN=3' 8 || fail v50_card_power_failed
-        printf '%s\n' "$value" > "$HW/$attribute" || fail v50_mux_write_failed
+        # Value only: BusyBox can flush a trailing newline as a second write,
+        # which the driver's kstrtouint rejects (EINVAL) after the mux already
+        # changed (kanoqwq/u30pro_openwrt 81220ec5, strace on a U30 Pro).
+        printf '%s' "$value" > "$HW/$attribute" || fail v50_mux_write_failed
         [ "$(cat "$HW/$attribute")" = "$value" ] || fail v50_mux_write_failed
         # Original EVENT_ESIM_DOWN_AND_UP / EVENT_PSIM_DOWN_AND_UP delay.
         sleep 5
@@ -324,9 +339,16 @@ fi
 mkdir -p "$R/mu300"; : > "$R/mu300/v50-switch-incomplete"
 route() { "$BIN/mobile-data" radio-locked "$BIN/mu300-v50-sim" --route "$1"; }
 restore() {
-    # Restore an inactive source without requiring that disabled/empty stack
-    # to answer CPIN. The old data card is verified by the logical owner next.
-    "$BIN/mobile-data" radio-locked "$BIN/mu300-v50-sim" --pair-route "$previous" && logical "$old_actual" || return 1
+    # A source on the peer stack may have been empty or RF-disabled before the
+    # switch: put its mux back without demanding an ATR, then verify the old
+    # data stack through the logical owner. A source on the original data stack
+    # still goes through the full CPIN/RF route (kanoqwq/mu300-linux 1c7e47ea).
+    if [ "$stack" != "$old_actual" ]; then
+        "$BIN/mobile-data" radio-locked "$BIN/mu300-v50-sim" --pair-route "$previous" || return 1
+    else
+        route "$previous" || return 1
+    fi
+    logical "$old_actual" || return 1
     restore_preference || return 1
     rm -f "$R/mu300/v50-switch-incomplete"
     start_wan

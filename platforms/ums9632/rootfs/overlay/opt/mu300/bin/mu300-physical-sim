@@ -141,7 +141,10 @@ ok() {
 wait_card() {
     local n=0 answer
     while [ "$n" -lt 8 ]; do
-        answer=$(query 'AT+CPIN?' 3) || return 1
+        # A starting SIM can briefly leave the owner without a reply (busy, no
+        # answer, no final response): that uses up this attempt, not the whole
+        # switch or rollback (kanoqwq/u30pro_openwrt beef1e1b).
+        answer=$(query 'AT+CPIN?' 3) || answer=
         case "$answer" in *'+CPIN:'*) return 0;; esac
         n=$((n+1)); [ "$n" -ge 8 ] || sleep 1
     done
@@ -150,12 +153,19 @@ wait_card() {
 
 # SFUN's final OK acknowledges the request, not completed RF startup. Confirm
 # through this same scoped owner before committing a physical source change.
-# Reuse mobile-data's 30 startup checks; never reset CP.
+# Reuse mobile-data's 30 startup checks; never reset CP. No reply at all uses
+# up one check; a reply without a CFUN state still fails at once.
 wait_radio() {
-    local n=0 state
+    local n=0 state answer
     while [ "$n" -lt 30 ]; do
-        state=$(query 'AT+CFUN?' 4 | sed -n 's/^+CFUN: *\([0124]\)$/\1/p')
-        case "$state" in 1) return 0;; 0|2|4) ;; *) return 1;; esac
+        answer=$(query 'AT+CFUN?' 4) || answer=
+        state=$(printf '%s\n' "$answer" | sed -n 's/^+CFUN: *\([0124]\)$/\1/p')
+        case "$state" in
+            1) return 0;;
+            0|2|4) ;;
+            '') [ -z "$answer" ] || return 1;;
+            *) return 1;;
+        esac
         n=$((n+1)); [ "$n" -ge 30 ] || sleep 1
     done
     return 1
@@ -190,7 +200,10 @@ route_one() {
     if [ "$old" != "$value" ]; then
         ok 'AT+SFUN=5' 30 || fail physical_card_power_failed
         ok 'AT+SFUN=3' 8 || fail physical_card_power_failed
-        printf '%s\n' "$value" > "$HW/$attribute" || fail physical_mux_write_failed
+        # Value only: a panel-launched BusyBox can flush a trailing newline as a
+        # second write, which the driver's kstrtouint rejects (EINVAL) after the
+        # mux already changed (kanoqwq/u30pro_openwrt 81220ec5, strace on a Pro).
+        printf '%s' "$value" > "$HW/$attribute" || fail physical_mux_write_failed
         [ "$(cat "$HW/$attribute")" = "$value" ] || fail physical_mux_write_failed
         # Original EVENT_ESIM_DOWN_AND_UP / EVENT_PSIM_DOWN_AND_UP delay.
         sleep 5
@@ -351,6 +364,15 @@ start_wan() {
     fi
     ifup "$wan"
 }
+# kanoqwq/u30pro_openwrt beef1e1b, adapted: a rollback may put the old source of the peer stack back like the boot
+# pair (--pair-route: no ATR demanded) only when that stack had no radio before the switch, i.e. an empty slot or a
+# radio the user turned off. A peer card that was on the radio, the original data stack and a repair switch keep the
+# full CPIN/RF route, so a card the rollback could not bring back keeps the mark instead of being reported restored.
+# One read before ifdown; no answer counts as on the radio.
+peer_idle=0
+if [ "$stack" != "$old_actual" ] && [ "$incomplete" = 0 ]; then
+    case $(query 'AT+CFUN?' 4 | sed -n 's/^+CFUN: *\([0124]\)$/\1/p') in 0|2|4) peer_idle=1;; esac
+fi
 ifdown "$wan" || fail data_disconnect_failed
 if ! wait_down; then
     start_wan || true
@@ -358,6 +380,10 @@ if ! wait_down; then
 fi
 mkdir -p "$R/mu300"; : > "$R/mu300/${model}-switch-incomplete"
 route() { "$BIN/mobile-data" radio-locked "$SELF" --route "$1"; }
+route_back() {
+    if [ "$peer_idle" = 1 ]; then "$BIN/mobile-data" radio-locked "$SELF" --pair-route "$previous"
+    else route "$previous"; fi
+}
 # The saved choice from before the switch.
 restore_saved() {
     uci -q set "unisoc_modem.main.data_sim=$old_data" || return 1
@@ -380,7 +406,7 @@ restore_saved() {
 restore() {
     local done=0 routed=0
     restore_saved || true
-    if route "$previous"; then
+    if route_back; then
         routed=1
         # the logical switch may write data_sim itself: the saved choice once more, then the rollback is complete
         if logical "$old_actual" && restore_saved; then done=1; fi
