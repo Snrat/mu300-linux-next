@@ -630,6 +630,22 @@ class Update(Container):
                 self.assertIn('已恢复之前的版本 1.0-1', r.stderr)
                 self.assertV1(v1)
 
+    def test_failed_update_keeps_the_world_entries_of_an_earlier_one(self):
+        # an update that leaves a package of the manifest's world alone writes its entry without the pin
+        self.install_v1()
+        v2 = self.v2(world=['alpha', 'alpha-lib'])
+        self.assertEqual(self.ext('install', '/pkgs/' + v2.name).returncode, 0)
+        self.assertIn('alpha-lib', self.world())
+        state = self.installed(), self.world()
+        v3 = self.package(packages=[('alpha', '1.1-r1'), ('alpha-lib', '2.2-r1'), ('alpha-new', '1.1-r1')], version='3.0-1',
+                          world=['alpha', 'alpha-lib'], filename='alpha-3.fusion-ext.zip')
+        for mode in ('add-fail', 'script-fail'):
+            with self.subTest(mode=mode):
+                self.mode(mode)
+                r = self.ext('install', '/pkgs/' + v3.name)
+                self.assertIn('the previous version 2.0-1 is installed again', r.stderr)
+                self.assertEqual((self.installed(), self.world()), state)
+
     def test_an_update_that_cannot_be_restored_is_reported_and_kept_for_repair(self):
         v1 = self.install_v1()
         self.mode('update-stuck')
@@ -640,6 +656,24 @@ class Update(Container):
         self.assertEqual(self.record('alpha')['version'], '1.0-1')
         self.assertEqual(self.kept('alpha'), hashlib.sha256(v1.read_bytes()).hexdigest())
         self.assertNotIn('alpha-new', self.installed())
+        # the world names what is installed, so the update can be run again
+        self.assertIn('alpha><Q1fake1.1-r1', self.world())
+        self.mode('none')
+        r = self.ext('install', '/pkgs/' + self.v2().name)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.record('alpha')['version'], '2.0-1')
+
+    def test_a_package_lost_in_a_failed_update_leaves_no_pin_behind(self):
+        self.install_v1()
+        self.mode('update-gone')
+        r = self.ext('install', '/pkgs/' + self.v2().name)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn('Rollback incomplete, still changed: alpha 1.0-r1 -> removed', r.stderr)
+        self.assertEqual([e for e in self.world() if e.split('>')[0] in ('alpha', 'alpha-new')], [])
+        self.mode('none')
+        r = self.ext('install', '/pkgs/' + self.v2().name)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.installed()['alpha'], '1.1-r1')
 
     def test_without_a_kept_copy_only_an_update_that_changes_nothing_installed_proceeds(self):
         v1 = self.install_v1()
@@ -677,6 +711,8 @@ class Update(Container):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn('interrupted installation of alpha is rolled back', r.stdout)
         self.assertIn('Restoring the previous version / 恢复之前的版本: alpha 1.0-r1', r.stdout)
+        # files apk had replaced before it wrote its database cannot be told from the versions
+        self.assertIn('mu300-ext: the update of alpha was cut short', r.stderr)
         self.assertV1(v1)
 
     def test_an_update_interrupted_after_its_record_only_puts_its_kept_copy_in_place(self):
@@ -739,6 +775,29 @@ class Settings(Container):
         self.assertEqual(self.read('/etc/alpha/rules'), 'edited rules\n')
         self.assertEqual(self.sh('find /etc -name "*.apk-new" | sort').stdout.split(), ['/etc/unrelated.apk-new'])
 
+    def test_a_failed_update_leaves_no_copies_in_tmp_and_no_new_defaults(self):
+        # OpenClash's pre-upgrade copies its settings and data to /tmp for its post-upgrade, which puts them back: left
+        # behind by an update that failed, they would replace what the user changed before the next one
+        self.addCleanup(self.sh, 'rm -rf /tmp/alpha /tmp/alpha.bak /tmp/alpha_ui /tmp/alphabet', False)
+        self.sh("printf '/etc/config/alpha\\n' > /fake/state/files-alpha")
+        r = self.ext('install', '/pkgs/' + self.package(packages=V1, filename='alpha-1.fusion-ext.zip').name)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.sh("echo edited > /etc/config/alpha && printf 'cp /etc/config/alpha /tmp/alpha.bak; "
+                "mkdir -p /tmp/alpha /tmp/alpha_ui; : > /tmp/alphabet\\n' > /fake/state/post-alpha")
+        self.mode('add-fail-once')
+        r = self.ext('install', '/pkgs/' + self.package(packages=V2, version='2.0-1',
+                                                         filename='alpha-2.fusion-ext.zip').name)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn('the previous version 1.0-1 is installed again', r.stderr)
+        self.assertEqual(self.read('/etc/config/alpha'), 'edited\n')
+        self.assertEqual(self.sh('find /etc -name "*.apk-new"').stdout.split(), [])
+        self.assertEqual(self.sh('cd /tmp && ls -d alpha*').stdout.split(), ['alphabet'])   # not only its own name
+        # the package is lost and its settings with it: the copy stays
+        self.mode('update-gone')
+        r = self.ext('install', '/pkgs/alpha-2.fusion-ext.zip')
+        self.assertIn('still changed: alpha 1.0-r1 -> removed', r.stderr)
+        self.assertEqual(self.read('/tmp/alpha.bak'), 'edited\n')
+
 
 # procd's `service` object for the target's own rc.common and procd.sh: one file per service in /fake/state/procd with
 # the command it was started with, the core's version at that moment and, if not true, whether it runs. As procd does,
@@ -754,9 +813,11 @@ list)
 	printf '{"idle":{}'
 	for f in /fake/state/procd/*; do
 		[ -f "$f" ] && { [ -z "$name" ] || [ "$name" = "${f##*/}" ]; } || continue
-		running=
-		{ read -r command; read -r version; read -r running; } < "$f"
-		printf ',"%s":{"instances":{"instance1":{"running":%s,"command":["%s"]}}}' "${f##*/}" "${running:-true}" "$command"
+		running= pid= helper=
+		{ read -r command; read -r version; read -r running; read -r pid; } < "$f"
+		[ ! -e "/fake/state/helper-${f##*/}" ] || helper=',"log-cleaner":{"running":true,"pid":7}'
+		printf ',"%s":{"instances":{"instance1":{"running":%s,"pid":%d,"command":["%s"]}%s}}' \
+			"${f##*/}" "${running:-true}" "${pid:-40}" "$command" "$helper"
 	done
 	echo '}' ;;
 set)
@@ -954,6 +1015,34 @@ class Services(Container):
         row = json.loads(self.read(DIR + '/last-install.json'))['results'][0]
         self.assertEqual(row['status'], 'updated')
         self.assertTrue(row['message'].startswith(alpha + '; ' + second), row['message'])
+
+    def test_a_service_that_does_not_stay_up_is_reported(self):
+        self.install_v1()
+        state = "printf '/usr/bin/alpha-core\\n1.1\\n%s\\n%d\\n' > /fake/state/procd/"
+        # HomeProxy's log cleaner runs beside its core: the core is gone, the helper is not
+        self.sh('touch /fake/state/helper-alpha')
+        self.script('alpha', PROCD_SERVICE.replace('NAME', 'alpha') +
+                    'restart() { ' + state % ('false', 0) + 'alpha; }\n')
+        # a core that rejects its profile: procd calls it running at first
+        self.script('second', PROCD_SERVICE.replace('NAME', 'second') +
+                    'restart() { ' + state % ('true', 50) + 'second; (sleep 2; ' + state % ('false', 0) + 'second) & }\n')
+        r = self.ext('install', '/pkgs/' + self.v2().name)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        for name in ('alpha', 'second'):
+            self.assertIn('mu300-ext: %s was not restarted (not running afterwards)' % name, r.stderr)
+        self.assertNotIn('plain was not restarted', r.stderr)
+        self.assertEqual(self.record('alpha')['version'], '2.0-1')
+
+    def test_a_service_procd_starts_again_and_again_is_reported(self):
+        self.install_v1('alpha', 'plain')
+        self.script('second', PROCD_SERVICE.replace('NAME', 'second') + """restart() {
+	(for n in 1 2 3 4 5 6 7 8 9 10 11 12; do printf '/usr/bin/alpha-core\\n1.1\\ntrue\\n%d\\n' $((50 + n)) > /fake/state/procd/second; sleep 2; done) &
+	sleep 1
+}
+""")
+        r = self.ext('install', '/pkgs/' + self.v2().name)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('mu300-ext: second was not restarted (not running afterwards)', r.stderr)
 
     def test_only_an_update_restarts(self):
         v1 = self.install_v1()

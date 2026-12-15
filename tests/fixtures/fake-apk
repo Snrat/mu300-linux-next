@@ -17,6 +17,7 @@
 #   sim-error      the simulation cannot resolve        add-fail    the real add installs one package, then fails
 #   script-fail    the real add installs all, then fails del-fail    the real del changes nothing and fails
 #   update-stuck   the first real add that changes a version applies it, then fails; every later one fails at once
+#   update-gone    the same, and the packages it was to upgrade are no longer installed afterwards
 #   <mode>-once    <mode> for the first real add only (add-fail-once, script-fail-once); later adds work
 S=${FAKE_APK:-/fake/state}
 DB=/lib/apk/db/installed
@@ -83,6 +84,27 @@ install() {
 	echo "$1><Q1fake$2" >> "$W"
 	[ ! -f "$S/post-$1" ] || sh "$S/post-$1"
 }
+file_of() {	# "name version" of a file argument
+	b=${1##*/}; b=${b%.apk}; n=$(echo "$b" | sed 's/-[0-9].*//'); echo "$n ${b#"$n"-}"
+}
+# a pin of a version that is neither installed nor among the files resolves to nothing: apk refuses before it starts
+pins_hold() {
+	given=" "
+	for a in $targets; do case $a in *.apk) set -- $(file_of "$a"); given="$given$1 " ;; esac; done
+	for e in $(sed -n 's/^\(.*\)><Q1fake\(.*\)$/\1=\2/p' "$W"); do
+		case $given in *" ${e%%=*} "*) continue ;; esac
+		[ "$(version_of "${e%%=*}")" = "${e#*=}" ] && continue
+		echo 'ERROR: unable to select packages:'; echo "  ${e%%=*}-${e#*=} (no such package)"
+		return 1
+	done
+}
+# apk writes the world it was asked for, whatever became of the packages: a name without a file loses its pin
+asked_world() {
+	for a in $targets; do case $a in *.apk) ;; *) unworld "$a"; echo "$a" >> "$W" ;; esac; done
+	for a in $targets; do
+		case $a in *.apk) set -- $(file_of "$a"); unworld "$1"; echo "$1><Q1fake$2" >> "$W" ;; esac
+	done
+}
 change() {
 	drop "$1"
 	install "$1" "$2"
@@ -101,11 +123,11 @@ add)
 		echo '  missing-dependency (no such package):'
 		exit 1
 	fi
+	pins_hold || exit 1
 	for a in $targets; do
 		case $a in
 		*.apk)
-			b=${a##*/}; b=${b%.apk}
-			name=$(echo "$b" | sed 's/-[0-9].*//'); ver=${b#"$name"-}
+			set -- $(file_of "$a"); name=$1 ver=$2
 			cur=$(version_of "$name")
 			if [ -z "$cur" ]; then echo "Installing $name $ver" >> "$S/plan"
 			elif [ "$cur" != "$ver" ]; then echo "Upgrading $name $cur -> $ver" >> "$S/plan"
@@ -119,10 +141,10 @@ add)
 	done < "$S/plan"
 	[ $sim = 1 ] && { echo 'OK: 1 MiB in 1 packages'; exit 0; }
 	stuck=0
-	if [ "$mode" = update-stuck ] && grep -q '^Upgrading' "$S/plan"; then
+	case $mode in update-stuck|update-gone)
 		[ -f "$S/stuck" ] && { echo 'ERROR: the database is locked by a broken script'; exit 1; }
-		touch "$S/stuck"; stuck=1
-	fi
+		if grep -q '^Upgrading' "$S/plan"; then touch "$S/stuck"; stuck=1; fi ;;
+	esac
 	n=0
 	while read -r action name ver rest; do
 		case $action in
@@ -130,11 +152,10 @@ add)
 		Upgrading) change "$name" "${rest#-> }" ;;
 		esac
 		n=$((n + 1))
-		[ "$mode" = add-fail ] && { echo "ERROR: $name: trying to overwrite /usr/bin/x owned by other"; exit 1; }
+		[ "$mode" = add-fail ] && { asked_world; echo "ERROR: $name: trying to overwrite /usr/bin/x owned by other"; exit 1; }
 	done < "$S/plan"
-	for a in $targets; do
-		case $a in *.apk) ;; *) in_world "$a" || echo "$a" >> "$W" ;; esac
-	done
+	asked_world
+	[ "$mode" != update-gone ] || for a in $(sed -n 's/^Upgrading \([^ ]*\).*/\1/p' "$S/plan"); do drop "$a"; done
 	if [ "$mode" = script-fail ] || [ $stuck = 1 ]; then echo 'ERROR: post-install script failed'; exit 2; fi
 	echo "OK: $n packages" ;;
 del)

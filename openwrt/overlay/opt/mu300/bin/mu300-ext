@@ -951,13 +951,24 @@ function restore_previous(txn, names) {
 	}
 }
 
-// Undo an `apk add` whose state before is `txn`: put back what it changed (an update: from the kept copy of the
-// previous version), then remove what it added to the world or installed. Returns what is still different
-// afterwards ([] when the system is as it was).
+// Put `text` in place as the world, whole or not at all: apk would remove what a cut-off one no longer names.
+function write_world(text) {
+	let part = WORLD + '.part';
+	if (fs.writefile(part, text) != null && fs.stat(part)?.size == length(text) && fs.chmod(part, 420) &&
+			fs.rename(part, WORLD))
+		return;
+	warn_line('mu300-ext: cannot write ' + WORLD + ': ' + fs.error());
+	fs.unlink(part);
+}
+
+// Undo an `apk add` whose state before is `txn`: put back the world and what it changed (an update: from the kept
+// copy of the previous version), then remove what it installed. Returns what is still different afterwards ([] when
+// the system is as it was).
 function rollback(txn) {
-	let before = txn.installed ?? {}, world_before = {}, stuck = {};
-	for (let e in world_entries(txn.world))
-		world_before[e] = true;
+	let before = txn.installed ?? {}, stuck = {}, asked = world_entries(fs.readfile(WORLD));
+	// apk writes the world it was asked for even when a package failed: with the pin of a package that is not there it
+	// refuses every later `add`
+	write_world(txn.world);
 	let now = installed_map();
 	let changed = filter(sort(keys(before)), n => now[n] != before[n]);
 	if (length(changed)) {
@@ -968,18 +979,13 @@ function rollback(txn) {
 			warn_line('mu300-ext: cannot restore ' + join(' ', left) + ': ' + (problem ?? 'apk left them changed'));
 		for (let n in left)
 			stuck[n] = true;
+		// restoring pinned what it restored; a package that could not be keeps the entry of the version it has, and
+		// one that is gone has none
+		write_world(length(left) ? join('\n', sort(cat(filter(world_entries(txn.world), e => !stuck[entry_name(e)]),
+			filter(asked, e => stuck[entry_name(e)] && now[entry_name(e)] != null)))) + '\n' : txn.world);
 	}
-	let in_world = {}, dels = {};
-	for (let e in world_entries(fs.readfile(WORLD))) {
-		in_world[entry_name(e)] = true;
-		if (!world_before[e])
-			dels[entry_name(e)] = true;
-	}
-	for (let n in keys(now))
-		if (before[n] == null)
-			dels[n] = true;
 	// a package that was installed before stays, even at another version: removing it would only make it worse
-	let names = filter(sort(keys(dels)), n => !stuck[n] && (now[n] != null || in_world[n]));
+	let names = filter(sort(keys(now)), n => before[n] == null);
 	if (length(names)) {
 		print('Rolling back / 正在回滚: ' + join(' ', names) + '\n');
 		run(cat(cat(APK, ['del']), names));
@@ -998,8 +1004,8 @@ function rollback(txn) {
 }
 
 function rollback_or_report(txn) {
+	fs.unlink(kept_path(txn.id) + '.part');   // first: a full disk is the usual reason, and this is tens of MB
 	let left = rollback(txn);
-	fs.unlink(kept_path(txn.id) + '.part');
 	if (length(left)) {
 		fs.rename(TXN, TXN_FAILED);
 		log('rollback of ' + txn.id + ' incomplete: ' + join(', ', left));
@@ -1034,6 +1040,10 @@ function recover_transaction() {
 	let problem = rollback_or_report(txn);
 	if (problem)
 		warn_line('mu300-ext: ' + problem);
+	else if (txn.previous)
+		// apk writes its database last: what it had replaced before the power went stays, under the old version's name
+		warn_line(sprintf('mu300-ext: the update of %s was cut short: some of its files may already be the new ones; run ' +
+			'the update again / %s 的更新被中断，部分文件可能已是新版本，请重新更新一次', txn.id, txn.id));
 }
 
 // After an update: remove the packages of the old version the new one no longer has. Returns those still installed.
@@ -1097,10 +1107,11 @@ function init_scripts(names) {
 // Those of the init scripts `names` that have something running. procd knows the instances of its services, by the
 // script's name. A script without procd has no `running` (rc.common prints its help and succeeds): PassWall2 starts
 // its cores from a directory of its name in memory (/tmp/etc/passwall2/bin/xray), so such a program is looked for.
+// Returns { script: { instance: pid } } ('' and 0 for such a program).
 function running_services(names) {
+	let found = {}, services = {}, programs = [];
 	if (!length(names))
-		return [];
-	let services = {}, programs = [];
+		return found;
 	let p = fs.popen('ubus -S -t 10 call service list 2>/dev/null', 'r');
 	if (p) {
 		let out = p.read('all');
@@ -1118,42 +1129,56 @@ function running_services(names) {
 			for (let arg in slice(split(fs.readfile('/proc/' + pid + '/cmdline') ?? '', chr(0)), 0, 2))
 				if ((starts(arg, '/tmp/') || starts(arg, '/var/')) && fs.stat(arg)?.type == 'file' && fs.access(arg, 'x'))
 					push(programs, arg);
-	return filter(names, name => {
+	for (let name in names) {
+		let runs = {};
 		for (let key, instance in services[name]?.instances)
 			if (instance?.running)
-				return true;
-		return length(filter(programs, arg => index(arg, '/' + name + '/') > 0)) > 0;
-	});
+				runs[key] = instance.pid ?? 0;
+		if (!length(runs) && length(filter(programs, arg => index(arg, '/' + name + '/') > 0)))
+			runs[''] = 0;
+		if (length(runs))
+			found[name] = runs;
+	}
+	return found;
 }
 
-// Restart `names`, the services that ran before an update. apk's post-upgrade script only calls `start`: procd leaves
-// a service alone whose command is the same, OpenClash's script exits when it runs, and PassWall2's restarts before
+// Whether the instances `wanted` of the init script `name` run and stay: for five seconds, each with the same pid. procd
+// calls a program that gives up at once running too, and starts it again after five seconds.
+function stays(name, wanted) {
+	let last = null, same = 0;
+	for (let n = 0; n < 16 && same < 5; n++) {
+		if (n)
+			system(['sleep', '1']);
+		let now = running_services([name])[name];
+		if (!now || length(filter(wanted, k => now[k] == null)))
+			now = null;
+		same = now && last && !length(filter(wanted, k => now[k] != last[k])) ? same + 1 : 0;
+		last = now;
+	}
+	return same == 5;
+}
+
+// Restart `ran`, what running_services found before an update. apk's post-upgrade script only calls `start`: procd
+// leaves a service alone whose command is the same, OpenClash's script exits when it runs, and PassWall2's restarts before
 // its cores, packages of their own, are replaced. The update is done: a service that does not come back is reported,
 // nothing fails. Returns that report, or null.
-function restart_services(names) {
-	let problems = [], out = '/dev/null', work = length(names) ? fs.mkdtemp('/tmp/mu300-ext-XXXXXX') : null;
+function restart_services(ran) {
+	let problems = [], out = '/dev/null', work = length(ran) ? fs.mkdtemp('/tmp/mu300-ext-XXXXXX') : null;
 	if (work) {
 		push(temps, work);
 		out = work + '/restart.log';
 	}
-	for (let name in names) {
+	for (let name in sort(keys(ran))) {
 		let script = '/etc/init.d/' + name;
 		print('Restarting / 正在重启: ' + name + '\n');
 		fs.stdout.flush();
 		// its output to a file: what it leaves in the background would hold a pipe of the caller open
 		let rc = system(unlocked(['sh', '-c', 'exec "$0" restart </dev/null >"$1" 2>&1', script, out]));
-		let runs = rc == 0;
-		for (let n = 0; runs && !length(running_services([name])); n++) {
-			if (n == 5)
-				runs = false;
-			else
-				system(['sleep', '1']);
-		}
-		if (runs) {
+		if (rc == 0 && stays(name, keys(ran[name]))) {
 			log('restarted ' + name);
 			continue;
 		}
-		let why = rc ? 'exit ' + rc : 'not running afterwards', last = tail(fs.readfile(out) ?? '', 1);
+		let why = rc ? 'exit ' + rc : 'not running afterwards', last = rc ? tail(fs.readfile(out) ?? '', 1) : '';
 		// fusion-update reads the name from this line
 		push(problems, sprintf('%s was not restarted (%s%s); try: %s restart / %s 未能重启，请手动重启: %s restart', name, why,
 			last != '' ? ': ' + last : '', script, name, script));
@@ -1288,6 +1313,14 @@ function drop_removal_leftovers(before, label) {
 		log('deleted what the removal of ' + label + ' left in /tmp: ' + join(' ', gone));
 	}
 	return gone;
+}
+
+// The same copies after an installation or update that failed: the next one before a reboot would not make new copies,
+// but put these back over what the user changed meanwhile. The extension may be running: only names of its own go.
+function drop_update_leftovers(id, before) {
+	for (let n in fs.lsdir(TMP) ?? [])
+		if (!before[n] && whole(n, regexp('^' + id + '([._].*)?$')))
+			system(['rm', '-rf', TMP + '/' + n]);
 }
 
 // A path a switch record may name: what configuration() returns, nothing else (the record is read back after a
@@ -1458,9 +1491,9 @@ function install_checked(ext, path, old, previous, opts) {
 	let part = kept_path(ext.id) + '.part';
 	if (!opts.staged)
 		stage_copy(path, part);
-	let before = installed_map(), world = fs.readfile(WORLD) ?? '', settings = apk_new_files();
+	let before = installed_map(), world = fs.readfile(WORLD) ?? '', settings = apk_new_files(), in_tmp = tmp_names();
 	// an update that changes no package leaves its services alone
-	let ran = old && length(plan) + length(obsolete) ? running_services(init_scripts(old.packages)) : [];
+	let ran = old && length(plan) + length(obsolete) ? running_services(init_scripts(old.packages)) : {};
 	write_json(TXN, { format: 1, id: ext.id, manifest_sha256: ext.manifest_sha256, file: path, world: world,
 		installed: before, time: time(),
 		previous: old ? { manifest_sha256: old.manifest_sha256, version: old.version } : null });
@@ -1483,6 +1516,11 @@ function install_checked(ext, path, old, previous, opts) {
 			push(wrong, n + ' removed');
 	if (rc != 0 || length(wrong)) {
 		let problem = rollback_or_report(read_json(TXN));
+		clean_apk_new(map(plan, p => p.name), settings);
+		// with a package of the old version gone, its settings may be too: then such a copy is all there is
+		let now = installed_map();
+		if (!length(filter(old?.packages ?? [], n => now[n] == null)))
+			drop_update_leftovers(ext.id, in_tmp);
 		let back = old ? 'the previous version ' + old.version + ' is installed again' : 'nothing of it was left installed';
 		fail('apk', sprintf('apk could not install %s (exit %d%s); %s', ext.name, rc,
 				length(wrong) ? ': ' + join(', ', wrong) : '', problem ? problem : back),
@@ -1506,7 +1544,10 @@ function install_checked(ext, path, old, previous, opts) {
 		log('updated ' + ext.id + ' ' + old.version + ' -> ' + ext.version + ' (' + length(plan) + ' packages)');
 		print('Updated / 已更新: ' + ext.name + ' ' + old.version + ' -> ' + ext.version + '\n');
 		let scripts = length(ran) ? init_scripts(mine) : [];
-		return { status: 'updated', ext: ext, message: restart_services(filter(ran, n => index(scripts, n) >= 0)) };
+		for (let name in keys(ran))
+			if (index(scripts, name) < 0)
+				delete ran[name];
+		return { status: 'updated', ext: ext, message: restart_services(ran) };
 	}
 	log('installed ' + ext.id + ' ' + ext.version + ' (' + length(plan) + ' packages)');
 	print('Installed / 已安装: ' + ext.name + ' ' + ext.version + '\n');
