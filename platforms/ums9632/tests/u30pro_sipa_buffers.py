@@ -7,6 +7,7 @@ import tempfile
 import unittest
 
 TOP=Path(__file__).resolve().parents[1]
+REPO=TOP.parents[1]  # repository root: shared fixtures
 BASE=Path(os.environ.get('SIPA_TEST_SOURCE',TOP/'devices/u30pro/native/kernel/ums9632/overlay/drivers/unisoc_platform/net/sipa_v3'))
 
 
@@ -37,6 +38,24 @@ class ReceiveBuffers(unittest.TestCase):
     def scenario(self,producer,fault,after=0):
         result=subprocess.run([str(self.exe),str(producer),str(fault),str(after)],capture_output=True,text=True,timeout=5)
         self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+
+    def test_page_mapping_failure_and_device_teardown(self):
+        text=(BASE/'sipa_skb_recv.c').read_text()
+        body=function(text,'sipa_alloc_mem')
+        template=(REPO/'tests/fixtures/sipa_alloc_mem.c').read_text()
+        with tempfile.TemporaryDirectory(prefix='sipa-devres-') as directory:
+            source=Path(directory)/'alloc.c'; binary=source.with_suffix('')
+            for broken in (False,True):
+                code=body.replace('devm_kfree(receiver->dev, skb_mem)', 'kfree(skb_mem)') if broken else body
+                source.write_text(template.replace('/* PRODUCTION_FUNCTION */',code))
+                build=subprocess.run(['cc','-std=gnu11','-Wall','-Werror',
+                    '-fsanitize=address,undefined','-fno-pie','-no-pie',str(source),'-o',str(binary)],capture_output=True,text=True)
+                self.assertEqual(build.returncode,0,build.stderr)
+                result=subprocess.run([str(binary)],capture_output=True,text=True,timeout=5)
+                if broken:
+                    self.assertNotEqual(result.returncode,0,'Old devres release mismatch was not detected')
+                    self.assertIn('record_live',result.stderr)
+                else: self.assertEqual(result.returncode,0,result.stdout+result.stderr)
 
     def test_success_and_batch_boundary(self):
         for producer in range(4):

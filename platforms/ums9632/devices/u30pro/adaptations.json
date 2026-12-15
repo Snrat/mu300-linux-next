@@ -271,8 +271,8 @@
   },
   "kernel/ums9632/overlay/drivers/unisoc_platform/net/sipa_v3/sipa_eth.c": {
     "source_sha256": "7649c43991af5944d499bd70513e67147e9b2297d25a3908d23e5ee8c9aafe45",
-    "sha256": "58c854f4a02cb110774a26aaff98571ce1af8d5f9266538581abd14c3769baf6",
-    "reason": "Serialize per-NIC flow snapshots and netdev callbacks; revalidate live RM/FIFO causes after reordered hints, preserve grants completed before request_resource returns, gate close, and keep IRQ save flags local. Fix observed stopped TX queue with released resources; no polling, radio reset or forced power-on. 2026-11-25: adapt the skb ownership/headroom fixes from 33333s/U30pro-openwrt 2d4c266deebd5e34e3c7ee772ec8c40bc2ab1b29. Track dummy-header push explicitly, COW writable headroom, retain skb only for resource BUSY, consume permanent failures; preserve existing flow-control serialization."
+    "sha256": "d167cdab40bbd62baa69560f290de9052a2a33bc285d34e9c844fd5a623f713f",
+    "reason": "Serialize per-NIC flow snapshots and netdev callbacks; revalidate live RM/FIFO causes after reordered hints, preserve grants completed before request_resource returns, gate close, and keep IRQ save flags local. Fix observed stopped TX queue with released resources; no polling, radio reset or forced power-on. 2026-11-25: adapt the skb ownership/headroom fixes from 33333s/U30pro-openwrt 2d4c266deebd5e34e3c7ee772ec8c40bc2ab1b29. Track dummy-header push explicitly, COW writable headroom, retain skb only for resource BUSY, consume permanent failures; preserve existing flow-control serialization. 2026-12-15: driver unbind/bind (built in here; rmmod/insmod only for a modular build), adapted from dikeckaan/mu300-linux#576. Parse the DT on every probe (platform_data keeps the previous probe's freed devm pdata); remove the attribute group and this device's debugfs directory in remove(); clear attribute files and a debugfs root an older build left; unregister before free_netdev when the group cannot be created; remove the debugfs root after the devices at exit and on a failed register; debugfs fops pin the module. Data path, flow control and attribute behaviour unchanged."
   },
   "kernel/ums9632/overlay/drivers/unisoc_platform/net/sipa_v3/sipa_usb.c": {
     "source_sha256": "68c00c89e9e323b351aa3d4d53caa29e04e3f57b3645f087ad68643f208115f5",
@@ -291,8 +291,8 @@
   },
   "kernel/ums9632/overlay/drivers/unisoc_platform/net/sipa_v3/sipa_skb_recv.c": {
     "source_sha256": "f59eadd3eae9ccf0db2d5e2ddb3b6c891aac497e0e3f179ed3f22a5d5c8c35af",
-    "sha256": "b2c9b0cae39250fd1a8148b440ff4f6cbd44dbfde6a8e453a6b3ef0ad898a586",
-    "reason": "Balance skb/DMA ownership on failed receive replenishment and publish DMA buffers only after successful software-ring admission; retain the existing page-allocation guards, FIFO geometry and stock power policy. 2026-11-25: pooled RX pages include CPU-written skb_shared_info; use bidirectional page mappings and explicit CPU/device handoff on initial fill, page reuse and receive/error paths. Preserve single-use FROM_DEVICE mapping policy and existing publication failure handling; initial fill also tracks real buffer offsets and checks software-ring admission. Do not copy the mismatched DMA_TO_DEVICE sync from external 2d4c266."
+    "sha256": "8447ce036d850cacac86d9b0084e0897a9fb1998f369e4ec3b3669269f9fdcc7",
+    "reason": "Balance skb/DMA ownership on failed receive replenishment and publish DMA buffers only after successful software-ring admission; retain the existing page-allocation guards, FIFO geometry and stock power policy. 2026-11-25: pooled RX pages include CPU-written skb_shared_info; use bidirectional page mappings and explicit CPU/device handoff on initial fill, page reuse and receive/error paths. Preserve single-use FROM_DEVICE mapping policy and existing publication failure handling; initial fill also tracks real buffer offsets and checks software-ring admission. Do not copy the mismatched DMA_TO_DEVICE sync from external 2d4c266. 2026-12-15: pair devm_kzalloc with devm_kfree on DMA mapping failure so device teardown cannot free the same record again (dikeckaan/mu300-linux#557, as in kanoqwq/u30pro_openwrt beef1e1b866e)."
   },
   "kernel/ums9632/overlay/drivers/unisoc_platform/aic8800/Kconfig": {
     "source_sha256": "6c1c6e0f9b30d20141e7c8346715aa096bf966280ecec4f3075c28b36bc58121",

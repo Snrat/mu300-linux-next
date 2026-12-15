@@ -54,6 +54,7 @@ static spinlock_t queue_lock; /* spin-lock for queue status protection */
 #ifdef CONFIG_DEBUG_FS
 static struct dentry *root;
 static int sipa_eth_debugfs_mknod(void *root, void *data);
+static void sipa_eth_debugfs_rmnod(struct sipa_eth *sipa_eth);
 #endif
 
 static void sipa_eth_flowctrl_handler(void *priv, int flowctrl)
@@ -543,7 +544,11 @@ static int sipa_eth_probe(struct platform_device *pdev)
 	char ifname[IFNAMSIZ];
 	int ret;
 
-	if (pdev->dev.of_node && !pdata) {
+	/* Parse the DT on every probe. The parsed pdata is a devm allocation of
+	 * the probe that made it: after an unbind or rmmod, platform_data still
+	 * points at that freed memory, and a reloaded driver would read a
+	 * garbage name, src_id and netid from it. */
+	if (pdev->dev.of_node) {
 		ret = sipa_eth_parse_dt(&pdata, &pdev->dev);
 		if (ret) {
 			pr_err("failed to parse device tree, ret=%d\n", ret);
@@ -601,9 +606,16 @@ static int sipa_eth_probe(struct platform_device *pdev)
 	netif_carrier_off(netdev);
 	platform_set_drvdata(pdev, sipa_eth);
 
+	/* A driver build whose remove() kept the group left its attribute files
+	 * on this device when it was unloaded. Clear them, or the group cannot
+	 * be created again (unnamed group: files that are absent are skipped). */
+	sysfs_remove_group(&pdev->dev.kobj, &sipa_eth_attribute_group);
 	ret = sysfs_create_group(&pdev->dev.kobj, &sipa_eth_attribute_group);
 	if (ret) {
 		pr_err("sysfs_create_group err %d\n", ret);
+		/* free_netdev() BUG()s on a netdev that is still registered. */
+		platform_set_drvdata(pdev, NULL);
+		unregister_netdev(netdev);
 		free_netdev(netdev);
 		return ret;
 	}
@@ -618,6 +630,13 @@ static void sipa_eth_remove(struct platform_device *pdev)
 {
 	struct sipa_eth *sipa_eth = platform_get_drvdata(pdev);
 
+	/* The debugfs and sysfs entries reach this netdev's private data, which
+	 * is freed below: remove them first, so neither an unbind nor an rmmod
+	 * leaves files that point at freed memory or unloaded code. */
+#ifdef CONFIG_DEBUG_FS
+	sipa_eth_debugfs_rmnod(sipa_eth);
+#endif
+	sysfs_remove_group(&pdev->dev.kobj, &sipa_eth_attribute_group);
 	unregister_netdev(sipa_eth->netdev);
 	free_netdev(sipa_eth->netdev);
 	platform_set_drvdata(pdev, NULL);
@@ -689,6 +708,9 @@ static int sipa_eth_debug_open(struct inode *inode, struct file *file)
 }
 
 static const struct file_operations sipa_eth_debug_fops = {
+	/* An open "stats" file pins the module: debugfs calls through these
+	 * fops again when the file is released. */
+	.owner = THIS_MODULE,
 	.open = sipa_eth_debug_open,
 	.read = seq_read,
 	.llseek = seq_lseek,
@@ -705,7 +727,9 @@ static int sipa_eth_debugfs_mknod(void *root, void *data)
 
 	if (!root)
 		return -ENXIO;
-	subroot = debugfs_create_dir(sipa_eth->netdev->name,
+	/* The probe-time name, which equals the netdev name here: rmnod looks
+	 * the directory up by it again, and the interface may be renamed. */
+	subroot = debugfs_create_dir(sipa_eth->pdata->name,
 				     (struct dentry *)root);
 	if (!subroot)
 		return -ENOMEM;
@@ -717,11 +741,22 @@ static int sipa_eth_debugfs_mknod(void *root, void *data)
 			    &sipa_eth_debug_fops);
 	return 0;
 }
+
+static void sipa_eth_debugfs_rmnod(struct sipa_eth *sipa_eth)
+{
+	/* A root that could not be created is an ERR_PTR, never NULL; a NULL
+	 * parent would make the lookup search the top-level directory. */
+	if (!IS_ERR_OR_NULL(root))
+		debugfs_lookup_and_remove(sipa_eth->pdata->name, root);
+}
 #endif
 
 static void __init sipa_eth_debugfs_init(void)
 {
 #ifdef CONFIG_DEBUG_FS
+	/* A driver build whose platform_driver_register() failed left this
+	 * directory behind. */
+	debugfs_lookup_and_remove(SIPA_ETH_IFACE_PREF, NULL);
 	root = debugfs_create_dir(SIPA_ETH_IFACE_PREF, NULL);
 	if (!root)
 		pr_err("failed to create sipa_eth debugfs dir\n");
@@ -731,21 +766,29 @@ static void __init sipa_eth_debugfs_init(void)
 static void sipa_eth_debugfs_remove(void)
 {
 #ifdef CONFIG_DEBUG_FS
+	/* Recursive. remove() has already taken each device's directory. */
 	debugfs_remove_recursive(root);
+	root = NULL;
 #endif
 }
 
 static int __init sipa_eth_init(void)
 {
+	int ret;
+
 	sipa_eth_debugfs_init();
 	spin_lock_init(&queue_lock);
-	return platform_driver_register(&sipa_eth_driver);
+	ret = platform_driver_register(&sipa_eth_driver);
+	if (ret)
+		sipa_eth_debugfs_remove();
+	return ret;
 }
 
 static void __exit sipa_eth_exit(void)
 {
-	sipa_eth_debugfs_remove();
+	/* remove() looks its directory up under root: keep root until then. */
 	platform_driver_unregister(&sipa_eth_driver);
+	sipa_eth_debugfs_remove();
 }
 
 module_init(sipa_eth_init);

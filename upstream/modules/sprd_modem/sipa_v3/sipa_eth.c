@@ -43,7 +43,58 @@ static spinlock_t queue_lock; /* spin-lock for queue status protection */
 #ifdef CONFIG_DEBUG_FS
 static struct dentry *root;
 static int sipa_eth_debugfs_mknod(void *root, void *data);
+static void sipa_eth_debugfs_rmnod(struct sipa_eth *sipa_eth);
 #endif
+
+/*
+ * On 5G the modem side changes one byte of an uplink packet whose IP total
+ * length is 8 (mod 16) when it follows another packet back to back: the byte
+ * at IP offset (length - 24) gets the low byte of the bearer's uplink packet
+ * count. The TCP/UDP checksum still arrives valid, so only SSH and TLS notice
+ * (bad_record_mac). Measured on a U30 Air on 5G NSA and on China Mobile 5G
+ * NSA (dikeckaan/mu300-linux#577, #581); other lengths were not hit, and stock
+ * Android fails the same way (#496).
+ *
+ * tx_tail (default on) puts 4 zero bytes after such a packet in the buffer
+ * handed to the IPA. The IP header, and so the packet the far end receives,
+ * is unchanged: the modem side ends the packet at its IP length. Switch it off
+ * at runtime (/sys/module/sipa_eth/parameters/tx_tail) to check whether a
+ * network still shows the corruption without it.
+ */
+static bool tx_tail = true;
+module_param(tx_tail, bool, 0644);
+MODULE_PARM_DESC(tx_tail, "4 zero bytes after uplink IP packets whose length is 8 mod 16, IP length unchanged (default on)");
+static unsigned long tx_tail_count;
+module_param(tx_tail_count, ulong, 0444);
+MODULE_PARM_DESC(tx_tail_count, "uplink packets handed to the IPA with the 4 trailing bytes");
+
+/* 4 when 4 zero bytes now follow the IP packet, 0 when the packet is left
+ * alone, -ENOMEM (skb unchanged) when no private tail could be made. The data
+ * must be linear. */
+static int sipa_eth_tail(struct sk_buff *skb)
+{
+	int noff = skb_network_offset(skb);
+	unsigned int iplen;
+
+	if (noff < 0 || skb->len < noff + sizeof(struct iphdr))
+		return 0;
+	if (skb->protocol == htons(ETH_P_IP))
+		iplen = ntohs(((struct iphdr *)(skb->data + noff))->tot_len);
+	else if (skb->protocol == htons(ETH_P_IPV6) &&
+		 skb->len >= noff + sizeof(struct ipv6hdr))
+		iplen = sizeof(struct ipv6hdr) +
+			ntohs(((struct ipv6hdr *)(skb->data + noff))->payload_len);
+	else
+		return 0;
+	if ((iplen & 15) != 8 || noff + iplen != skb->len)
+		return 0;
+	if ((skb_cloned(skb) || skb_tailroom(skb) < 4) &&
+	    pskb_expand_head(skb, 0, 4, GFP_ATOMIC))
+		return -ENOMEM;
+	memset(skb_put(skb, 4), 0, 4);
+	tx_tail_count++;
+	return 4;
+}
 
 static void sipa_eth_flowctrl_handler(void *priv, int flowctrl)
 {
@@ -95,6 +146,7 @@ static netdev_tx_t sipa_eth_start_xmit(struct sk_buff *skb,
 	unsigned long flags;
 	__sum16 *csum = NULL, saved_csum = 0;
 	bool header_pushed = false;
+	int tail = 0;
 
 	if (sipa_eth->state != DEV_ON) {
 		pr_err("called when %s is down\n", dev->name);
@@ -111,17 +163,31 @@ static netdev_tx_t sipa_eth_start_xmit(struct sk_buff *skb,
 		return NETDEV_TX_OK;
 	}
 
+	/* Before the head is made private below: a cloned skb that gets a tail
+	 * is copied by pskb_expand_head() already. */
+	if (tx_tail) {
+		tail = sipa_eth_tail(skb);
+		if (unlikely(tail < 0)) {
+			stats->tx_dropped++;
+			dev_kfree_skb_any(skb);
+			return NETDEV_TX_OK;
+		}
+	}
+
 	/* Do this before taking pointers to transport checksum fields: expanding
-	 * a cloned/short head can relocate the packet's data. */
-	if (skb->mac_header == skb->network_header &&
-	    unlikely(skb_cow_head(skb, ETH_HLEN))) {
+	 * a cloned/short head can relocate the packet's data. Both paths clear
+	 * the checksum below, so a packet that already carries its Ethernet
+	 * header needs a private head as well when it is cloned. */
+	if (unlikely(skb_cow_head(skb, skb->mac_header == skb->network_header ?
+			   ETH_HLEN : 0))) {
 		stats->tx_dropped++;
 		dev_kfree_skb_any(skb);
 		return NETDEV_TX_OK;
 	}
 
 	netid = pdata->netid;
-	len = skb->len;
+	/* The statistics count the packet, not the tail. */
+	len = skb->len - tail;
 
 	if (skb->ip_summed == CHECKSUM_PARTIAL) {
 		if (skb->protocol == htons(ETH_P_IP)) {
@@ -164,6 +230,11 @@ static netdev_tx_t sipa_eth_start_xmit(struct sk_buff *skb,
 			skb_pull_inline(skb, ETH_HLEN);
 		if (csum)
 			*csum = saved_csum;
+		/* The retry decides on the tail again, from the original length. */
+		if (tail) {
+			__skb_trim(skb, skb->len - tail);
+			tx_tail_count--;
+		}
 		if (ret != -EAGAIN && ret != -EINPROGRESS) {
 			pr_err_ratelimited("fail to send, ret %d\n", ret);
 			stats->tx_errors++;
@@ -355,7 +426,11 @@ static int sipa_eth_probe(struct platform_device *pdev)
 	char ifname[IFNAMSIZ];
 	int ret;
 
-	if (pdev->dev.of_node && !pdata) {
+	/* Parse the DT on every probe. The parsed pdata is a devm allocation of
+	 * the probe that made it: after an unbind or rmmod, platform_data still
+	 * points at that freed memory, and a reloaded driver would read a
+	 * garbage name, src_id and netid from it. */
+	if (pdev->dev.of_node) {
 		ret = sipa_eth_parse_dt(&pdata, &pdev->dev);
 		if (ret) {
 			pr_err("failed to parse device tree, ret=%d\n", ret);
@@ -408,9 +483,18 @@ static int sipa_eth_probe(struct platform_device *pdev)
 	netif_carrier_off(netdev);
 	platform_set_drvdata(pdev, sipa_eth);
 
+	/* A driver build whose remove() kept the group left its attribute files
+	 * on this device when it was unloaded. Clear them, or the group cannot
+	 * be created again (unnamed group: files that are absent are skipped). */
+	sysfs_remove_group(&pdev->dev.kobj, &sipa_eth_attribute_group);
 	ret = sysfs_create_group(&pdev->dev.kobj, &sipa_eth_attribute_group);
-	if (ret)
+	if (ret) {
+		pr_err("sysfs_create_group() failed (%d)\n", ret);
+		platform_set_drvdata(pdev, NULL);
+		unregister_netdev(netdev);
+		free_netdev(netdev);
 		return ret;
+	}
 
 #ifdef CONFIG_DEBUG_FS
 	sipa_eth_debugfs_mknod(root, (void *)sipa_eth);
@@ -423,6 +507,13 @@ static void sipa_eth_remove(struct platform_device *pdev)
 {
 	struct sipa_eth *sipa_eth = platform_get_drvdata(pdev);
 
+	/* The debugfs and sysfs entries reach this netdev's private data, which
+	 * is freed below: remove them first, so neither an unbind nor an rmmod
+	 * leaves files that point at freed memory or unloaded code. */
+#ifdef CONFIG_DEBUG_FS
+	sipa_eth_debugfs_rmnod(sipa_eth);
+#endif
+	sysfs_remove_group(&pdev->dev.kobj, &sipa_eth_attribute_group);
 	unregister_netdev(sipa_eth->netdev);
 	free_netdev(sipa_eth->netdev);
 	platform_set_drvdata(pdev, NULL);
@@ -494,6 +585,9 @@ static int sipa_eth_debug_open(struct inode *inode, struct file *file)
 }
 
 static const struct file_operations sipa_eth_debug_fops = {
+	/* An open "stats" file pins the module: debugfs calls through these
+	 * fops again when the file is released. */
+	.owner = THIS_MODULE,
 	.open = sipa_eth_debug_open,
 	.read = seq_read,
 	.llseek = seq_lseek,
@@ -510,7 +604,9 @@ static int sipa_eth_debugfs_mknod(void *root, void *data)
 
 	if (!root)
 		return -ENXIO;
-	subroot = debugfs_create_dir(sipa_eth->netdev->name,
+	/* The probe-time name, which equals the netdev name here: rmnod looks
+	 * the directory up by it again, and the interface may be renamed. */
+	subroot = debugfs_create_dir(sipa_eth->pdata->name,
 				     (struct dentry *)root);
 	if (!subroot)
 		return -ENOMEM;
@@ -522,27 +618,53 @@ static int sipa_eth_debugfs_mknod(void *root, void *data)
 			    &sipa_eth_debug_fops);
 	return 0;
 }
+
+static void sipa_eth_debugfs_rmnod(struct sipa_eth *sipa_eth)
+{
+	/* A root that could not be created is an ERR_PTR, never NULL; a NULL
+	 * parent would make the lookup search the top-level directory. */
+	if (!IS_ERR_OR_NULL(root))
+		debugfs_lookup_and_remove(sipa_eth->pdata->name, root);
+}
 #endif
 
 static void __init sipa_eth_debugfs_init(void)
 {
 #ifdef CONFIG_DEBUG_FS
+	/* A driver build without sipa_eth_debugfs_exit() left this directory
+	 * behind at rmmod, with files that point into the unloaded module. */
+	debugfs_lookup_and_remove(SIPA_ETH_IFACE_PREF, NULL);
 	root = debugfs_create_dir(SIPA_ETH_IFACE_PREF, NULL);
 	if (!root)
 		pr_err("failed to create sipa_eth debugfs dir\n");
 #endif
 }
 
+static void sipa_eth_debugfs_exit(void)
+{
+#ifdef CONFIG_DEBUG_FS
+	/* Recursive. remove() has already taken each device's directory. */
+	debugfs_remove(root);
+	root = NULL;
+#endif
+}
+
 static int __init sipa_eth_init(void)
 {
+	int ret;
+
 	sipa_eth_debugfs_init();
 	spin_lock_init(&queue_lock);
-	return platform_driver_register(&sipa_eth_driver);
+	ret = platform_driver_register(&sipa_eth_driver);
+	if (ret)
+		sipa_eth_debugfs_exit();
+	return ret;
 }
 
 static void __exit sipa_eth_exit(void)
 {
 	platform_driver_unregister(&sipa_eth_driver);
+	sipa_eth_debugfs_exit();
 }
 
 module_init(sipa_eth_init);
