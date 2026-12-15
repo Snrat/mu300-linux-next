@@ -1090,7 +1090,7 @@
           ]
         ],
         "partitions": {
-          "boot_b": "18bc44f6d4cce03656098ae4e64daa22c05325fecd75f22e4d53aeac9f4dff90",
+          "boot_b": "d89f947df9acf981d2a4c1dfbeedda838448d1b70b1b5c2590ac5bc36b077db9",
           "misc": "9d4252b8c469eb61118a2e23cbe414c36773aefbceba3aa0483c6312a3d59df6"
         }
       },
