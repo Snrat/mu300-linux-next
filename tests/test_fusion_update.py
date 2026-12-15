@@ -1106,7 +1106,35 @@ class Extensions(Device):
         return old
 
     def test_a_newer_version_is_not_mixed_with_the_old_ones_files(self):
+        self.update_to_a_newer_version()
+
+    def test_a_directory_sysupgrade_conf_names_in_part_comes_whole(self):
+        # the keep list of mu300-update comes first: the directory was there already and the rest of it was lost
+        self.update_to_a_newer_version(b'/etc/alpha/subscription.yaml\n')
+
+    def test_package_files_sysupgrade_conf_names_are_left_to_the_package(self):
+        self.update_to_a_newer_version(b'/etc/alpha/rules.list\n/etc/alpha/ucode/\n')
+
+    def test_a_directory_sysupgrade_conf_names_is_not_mixed_either(self):
+        self.update_to_a_newer_version(b'/etc/alpha/\n')
+
+    def test_a_directory_the_new_image_has_itself_is_left_alone(self):
+        self.install_packages()
+        image = {'etc/alpha/core/alpha_core': self.CORE['etc/alpha/core/alpha_core'], 'etc/alpha/mixin.yaml': b'# image\n'}
+        base = image_files(NEW)
+        database = base.get('lib/apk/db/installed', b'')
+        database = database.encode() if isinstance(database, str) else database
+        (self.new_release / 'payload/mu300-openwrt.tar.gz').write_bytes(tar_gz({
+            **base, **TARGET, **image, 'lib/apk/db/installed': database + apk_record('alpha-lib', '3.0-r1', image).encode()}))
+        result = self.apply('--extension', str(self.package('2.0-1')))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for name, body in image.items():
+            self.assertEqual((self.disk / 'openwrt' / name).read_bytes(), body, name)
+
+    def update_to_a_newer_version(self, keep=None):
         old = self.install_packages()
+        if keep is not None:
+            put(old, 'etc/sysupgrade.conf', keep)
         mine = tree(old, 'etc/alpha', 'etc/config/alpha')
         result = self.apply('--extension', str(self.package('2.0-1')))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

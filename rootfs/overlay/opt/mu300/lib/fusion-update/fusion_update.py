@@ -382,18 +382,32 @@ def extensions_carry(old, new, staged):
             shutil.rmtree(record)
     top = lambda path: '/'.join(path.split('/')[:2])
     own = {top(f) for f, (p, _) in files.items() if p in names} - {top(f) for f, (p, _) in files.items() if p not in names}
+    own -= {top(f) for f in etc_files(new)}   # the new image has the package itself: its files are the right ones
 
     def left_files(folder, entries):
-        folder = Path(folder)
-        return [n for n in entries if stays((folder / n).relative_to(old).as_posix(), folder / n)]
+        """The ENTRIES of OLD's FOLDER not to copy: the package's own, and what NEW has. NEW already has a part of the
+        directory where /etc/sysupgrade.conf names it; unchanged files of the package in that part go again."""
+        folder, skip = Path(folder).relative_to(old), []
+        for entry in entries:
+            name = (folder / entry).as_posix()
+            source, target = old / name, new / name
+            if stays(name, source):
+                if as_shipped(target, files[name][1]):
+                    target.unlink()
+            elif not (target.exists() or target.is_symlink()):
+                continue
+            elif source.is_dir() and target.is_dir() and not (source.is_symlink() or target.is_symlink()):
+                continue
+            skip.append(entry)
+        return skip
     carried = []
     for path in sorted(own - {'etc/config', 'etc'}):
         source, target = old / path, new / path
-        if source.is_symlink() or target.exists() or target.is_symlink():
+        if source.is_symlink() or left_files(source.parent, [source.name]):
             continue
         if source.is_dir():
-            shutil.copytree(source, target, symlinks=True, ignore=left_files)
-        elif source.is_file() and not stays(path, source):
+            shutil.copytree(source, target, symlinks=True, ignore=left_files, dirs_exist_ok=True)
+        elif source.is_file():
             shutil.copy2(source, target)
         else:
             continue
