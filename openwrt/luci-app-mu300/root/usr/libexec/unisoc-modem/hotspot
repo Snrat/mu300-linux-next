@@ -11,7 +11,9 @@ let selected=c.get('unisoc_modem','main','wifi_iface');
 let device=c.get('unisoc_modem','main','wifi_device') || 'wlan0';
 let runtime=bus?.call('network.wireless','status',{}) || {};
 let r;
-if(action=='on' || action=='off') {
+// toggle [asleep]: a physical key's switch (hotspot.uc toggle()); asleep comes from the key owner, mu300-sysd.
+if(action=='toggle' && ARGV[1]!=null && ARGV[1]!='asleep') r={ok:0,error:'热点开关参数无效'};
+else if(action=='on' || action=='off' || action=='toggle') {
     const lock='/run/unisoc-modem-hotspot.lock';
     let acquired=fs.mkdir(lock,448);
     if(!acquired) {
@@ -24,11 +26,13 @@ if(action=='on' || action=='off') {
     else {
         fs.writefile(lock+'/pid',''+fs.readlink('/proc/self'));
         try {
-            r=hotspot.set(c,action=='on',runtime,selected,device,()=>{
+            let reload=()=>{
                 if(!bus)return false;
                 bus.call('network','reload',{});
                 return !bus_error(true);
-            });
+            };
+            r=action=='toggle' ? hotspot.toggle(c,ARGV[1]=='asleep',runtime,selected,device,reload) :
+                hotspot.set(c,action=='on',runtime,selected,device,reload);
         } catch(e) { r={ok:0,error:'热点配置应用失败'}; }
         fs.unlink(lock+'/pid'); fs.rmdir(lock);
     }

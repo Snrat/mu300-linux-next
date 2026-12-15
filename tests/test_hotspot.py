@@ -19,6 +19,25 @@ class Hotspot(ShellTest):
         self.assertNotIn('wireless.@wifi-device[0]',text)
         self.assertNotIn('wifi down',text[text.index('    wifi:on|wifi:off)'):text.index('    modem-reset:)')])
 
+    def test_keys_switch_the_saved_setting_through_the_owner(self):
+        # Behaviour: tests/test_hotspot_key_toggle.py. A key never probes hostapd and runs `wifi up/down`, which
+        # cannot bring back an AP disabled in LuCI; the LED follows hostapd (mu300-led-events), not the key.
+        sysd=(TOP/'rootfs/overlay/opt/mu300/bin/mu300-sysd').read_text()
+        hold=sysd[sysd.index('function press_rest('):sysd.index('\npress_next = function')]
+        self.assertIn("['/usr/libexec/unisoc-modem/hotspot','toggle',...(asleep ? ['asleep'] : [])]",hold)
+        shell=(TOP/'rootfs/overlay/opt/mu300/bin/mu300-buttons').read_text()
+        shell=shell[shell.index('hotspot_toggle() {'):shell.index('\n}\n',shell.index('hotspot_toggle() {'))]
+        self.assertIn('/usr/libexec/unisoc-modem/hotspot toggle',shell)
+        backend=(LIB/'buttons.py').read_text()
+        backend=backend[backend.index("elif action == 'toggle-wifi':"):backend.index("elif action == 'nfc-toggle':")]
+        self.assertIn("call([LIB / 'hotspot', 'toggle', *(['asleep'] if asleep else [])])",backend)
+        for text in (hold,shell,backend):
+            self.assertNotRegex(text,r'\bwifi (up|down)\b')
+            self.assertNotIn('hostapd.wlan0',text)
+            self.assertNotIn('mu300-led wifi',text)
+        cli=(LIB/'hotspot').read_text()
+        self.assertIn("hotspot.toggle(c,ARGV[1]=='asleep',runtime,selected,device,reload)",cli)
+
     def test_backend_errors_translated(self):
         common=(APP/'htdocs/luci-static/resources/mu300/common.js').read_text()
         for name in ('hotspot','hotspot.uc'):

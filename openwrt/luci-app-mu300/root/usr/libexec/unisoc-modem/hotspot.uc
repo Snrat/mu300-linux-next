@@ -60,3 +60,16 @@ export function set(c,on,runtime,selected,device,reload) {
     // netifd applies asynchronously: don't claim that association already works.
     return {ok:1,pending:1,op:'wifi '+(on?'on':'off')};
 };
+
+// A key's switch: from the saved AP/radio setting, which an AP disabled in LuCI keeps (a runtime probe and
+// `wifi up` could not bring it back); a radio down at runtime does not override it. asleep: Wi-Fi auto-sleep
+// held the radio down when the key event arrived (read by the key owner before that key's unisoc.wifi-wake).
+// The user saw it off, so it switches on; the setting already says on and that wake restores the radio, so
+// nothing is saved and netifd is not reloaded over the wake's setup.
+export function toggle(c,asleep,runtime,selected,device,reload) {
+    if(type(asleep)!='bool') return {ok:0,error:'热点开关参数无效'};
+    let ap=status(c,runtime,selected,device);
+    if(!ap.available) return {ok:0,error:ap.error};
+    if(asleep && ap.enabled) return {ok:1,op:'wifi on',unchanged:1};
+    return set(c,!ap.enabled,runtime,selected,device,reload);
+};

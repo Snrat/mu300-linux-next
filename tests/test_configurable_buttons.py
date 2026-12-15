@@ -367,28 +367,54 @@ else:sys.exit(2)
             self.assertTrue(self.save(**values)['ok'],product)
             for key,value in values.items():self.assertEqual(self.get()[key],value)
 
-    def test_wifi_toggle_uses_selected_hotspot_owner_and_saved_enabled_state(self):
+    def test_wifi_toggle_is_one_decision_of_the_selected_hotspot_owner(self):
+        # The owner reads the saved state under its lock (tests/test_hotspot_key_toggle.py); no status/apply pair
+        # from two snapshots. asleep: mu300-sysd saw Wi-Fi auto-sleep before this key's wake.
         module=self.backend()
         for product in ('u30air','v50','u30pro','f50pro'):
-            for enabled,target in ((True,'off'),(False,'on')):
-                replies=[json.dumps(dict(available=True,enabled=enabled,up=not enabled)),
-                         json.dumps(dict(ok=1,pending=1))]
-                with patch.object(module,'call',side_effect=replies) as call:
-                    module.execute(product,'toggle-wifi','')
-                    self.assertEqual([list(c.args[0]) for c in call.call_args_list],
-                                     [[module.LIB/'hotspot','status'],[module.LIB/'hotspot',target]])
+            for asleep,argv in ((False,['toggle']),(True,['toggle','asleep'])):
+                with patch.object(module,'call',return_value=json.dumps(dict(ok=1,pending=1))) as call:
+                    module.execute(product,'toggle-wifi','',asleep)
+                    self.assertEqual([list(c.args[0]) for c in call.call_args_list],[[module.LIB/'hotspot',*argv]])
+        with patch.object(module,'call',return_value=json.dumps(dict(ok=1,pending=1))) as call:
+            module.execute('u30air','toggle-wifi','')
+            self.assertEqual(list(call.call_args.args[0]),[module.LIB/'hotspot','toggle'])
 
-    def test_wifi_toggle_rejects_unknown_ap_and_propagates_apply_failure(self):
+    def test_wifi_toggle_propagates_the_owners_refusal(self):
         module=self.backend()
-        for state in ({'available':False},{'available':True},
-                      {'available':True,'enabled':'false'}):
-            with patch.object(module,'call',return_value=json.dumps(state)) as call:
-                with self.assertRaises(ValueError):module.execute('u30air','toggle-wifi','')
+        refusal=json.dumps(dict(ok=0,error='没有配置热点'))+'\n'
+        failed=subprocess.CalledProcessError(1,['hotspot','toggle'],output=refusal)
+        for effect in (failed,[refusal]):
+            with patch.object(module,'call',side_effect=effect) as call:
+                with self.assertRaisesRegex(ValueError,'没有配置热点'):
+                    module.execute('u30air','toggle-wifi','')
                 self.assertEqual(call.call_count,1)
-        with patch.object(module,'call',side_effect=[json.dumps(dict(available=True,enabled=True)),
-                        json.dumps(dict(ok=0,error='hotspot_busy'))]):
-            with self.assertRaisesRegex(ValueError,'hotspot_busy'):
-                module.execute('u30air','toggle-wifi','')
+        for effect in (subprocess.CalledProcessError(1,['hotspot','toggle'],output=''),['{}']):
+            with patch.object(module,'call',side_effect=effect):
+                with self.assertRaisesRegex(ValueError,'wifi_toggle_failed'):
+                    module.execute('u30air','toggle-wifi','')
+
+    def test_run_carries_the_sleep_state_to_the_worker_only_as_asleep(self):
+        self.assertEqual(self.save(long='none')['ok'],1)
+        for extra,code in (([],0),(['asleep'],0),(['awake'],2),(['asleep','asleep'],2),([''],2)):
+            with self.subTest(extra=extra):
+                self.assertEqual(self.invoke('run','function','long',*extra).returncode,code)
+                self.assertEqual(self.invoke('worker','function','long',*extra).returncode,code)
+        module=self.backend()
+        values=dict(short='default',long='toggle-wifi',double='wifi-band',short_command='',long_command='',
+                    double_command='',power_short='default',power_command='',power_double='data-switch',
+                    power_double_command='')
+        for extra in ([],['asleep']):
+            with patch.object(module,'model',return_value='u30air'), \
+                    patch.object(module,'settings',return_value=dict(values)):
+                with patch.object(module.sys,'argv',['buttons.py','run','function','long',*extra]), \
+                        patch.object(module.subprocess,'Popen') as popen:
+                    self.assertEqual(module.main(),0)
+                    self.assertEqual(popen.call_args.args[0][2:],['worker','function','long',*extra])
+                with patch.object(module.sys,'argv',['buttons.py','worker','function','long',*extra]), \
+                        patch.object(module,'execute') as execute:
+                    self.assertEqual(module.main(),0)
+                    self.assertEqual(execute.call_args.args,('u30air','toggle-wifi','',extra==['asleep']))
 
     def test_existing_pro_legacy_settings_survive_other_changes(self):
         self.set_model('u30pro')

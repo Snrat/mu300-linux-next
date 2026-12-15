@@ -20,7 +20,31 @@ U30 Pro 锁屏和关机菜单的原输入保护保留。
 
 V50 原厂 key-function 使用 KEY_FN（464），U30 Air 使用 KEY_HELP（138），两款 Pro 使用 KEY_HOME（102）。
 原厂 V50 设备树证据 SHA-256：9535e3560dadfee65e5fc9dfa4f3e574635f2d4da7402e940bf191c4e45eead6。
-开关 Wi-Fi 使用 hotspot 后端选中的 AP 和保存状态，由该 owner 应用，不直接全局 wifi down。
+开关 Wi-Fi 使用 hotspot 后端选中的 AP 和保存状态，由该 owner 应用，不直接全局 wifi down（见下面“长按开关热点”）。
+
+## 长按开关热点（2026-12-15）
+
+来源：kanoqwq/mu300-linux `1c7e47ea`。原来 OpenWrt 上的默认长按（U30 Air、F50）先探测 `hostapd.wlan0`，
+没有就执行 `wifi up`；在 LuCI 或本机页面关掉的热点保存了 `disabled=1`，`wifi up` 打不开它。
+现在默认长按和可配置的“开关 Wi-Fi”都调用 `hotspot toggle`，在热点后端的锁里按保存的 AP／无线电开关切换，
+沿用它对未应用编辑、其他 AP、netifd 正在应用的保护。保存为开启而运行时没有起来时，按一次是关闭。
+
+Fusion 另有 Wi-Fi 自动休眠（只在 U30 Air 上）：休眠通过 netifd 关掉无线电，不改保存的开关，
+每次按键又会先发 `unisoc.wifi-wake`。只看保存状态的话，休眠中（指示灯灭）长按会被写成关闭，和用户看到的相反。
+所以 `mu300-sysd` 收到按键、发出唤醒之前，先读 wifi-sleep 自己的休眠记录 `/run/unisoc-wifi-sleep/sleep.json`
+（本次启动的记录，等同 `unisoc.wifi-sleep get` 的 `sleeping:true`；只在按键时读，不轮询，也不加阻塞的 ubus 调用），
+随这次按键传下去：默认长按是 `hotspot toggle asleep`，配置动作是 `buttons run <键> <方式> asleep`。
+
+- 保存为开启且没有休眠：关闭。
+- 其余情况（保存为关闭，或正在休眠）：开启。休眠中而保存为开启时不写配置、不重载 netifd，由这次按键的唤醒恢复热点。
+- 双击按第一下之前的状态判断：第一下已经发出唤醒。
+
+热点指示灯仍由 `mu300-led-events` 跟随 hostapd，按键路径不再自己关灯。
+V50、M3 Pro、F50 Pro、U30 Pro 的长按默认无动作。这些机型和 F50 都没有自动休眠，
+F50 的默认长按和这些机型配置的“开关 Wi-Fi”只按保存状态切换。
+U30 Pro 屏幕上的 Wi-Fi 开关仍走它自己的 `u30pro-panel-control`，不在本节范围。Ubuntu 路径不变（`mu300-hotspot` 服务）。
+旧的 shell `mu300-buttons` 在 OpenWrt 上不运行，只同步为 `hotspot toggle`。
+休眠中按键时原厂固件的行为没有核对过。
 
 ## 快捷切卡的选择范围（2026-11-19）
 
@@ -69,5 +93,9 @@ U30 Pro 保留锁屏、来电弹窗及电源菜单的输入保护。
   可见性、自定义字段、只读权限、保存失败和移动端溢出。
 - 通过固定版本的真实差分生成器与执行器验证首次引入和后续更新，
   保留按键配置、Wi-Fi 配置及用户数据。
+- 长按开关热点：`tests/test_hotspot_key_toggle.py` 用真实 ucode、libuci 文件和模拟的 netifd 运行 `hotspot` 命令行
+  （kano 的六种情况：LuCI 关掉后打开再关闭、运行时未起来不改变保存的开启、忙锁／pending、未应用编辑、应用失败后重试、
+  默认长按的派发），另加休眠的三种情况（休眠且开启 → 开启、不写配置；未休眠且开启 → 关闭；保存为关闭 → 开启），
+  以及 `mu300-sysd` 在唤醒之前读休眠记录、双击沿用第一下的状态。
 
 以上是离线验证，不表示已完成各机型的实际按键验收；本轮未部署到设备。

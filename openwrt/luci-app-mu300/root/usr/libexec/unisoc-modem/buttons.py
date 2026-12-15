@@ -146,18 +146,21 @@ def next_data_target(product):
     return str(1 - int(actual))
 
 
-def execute(product, action, command):
+def execute(product, action, command, asleep=False):
     if action == 'custom':
         argv = ['/bin/sh', '-c', command]
     elif action == 'wifi-band':
         argv = [BIN / 'mu300-wifi-band', 'toggle']
     elif action == 'toggle-wifi':
-        state = json.loads(call([LIB / 'hotspot', 'status']))
-        if not state.get('available') or type(state.get('enabled')) is not bool:
-            raise ValueError('hotspot_unavailable')
-        result = json.loads(call([LIB / 'hotspot', 'off' if state['enabled'] else 'on']))
+        # The hotspot owner reads the saved setting and switches it under its lock. ASLEEP: the key owner saw
+        # Wi-Fi auto-sleep holding the radio down before this key's wake, so the hotspot was off to the user.
+        try:
+            reply = call([LIB / 'hotspot', 'toggle', *(['asleep'] if asleep else [])])
+        except subprocess.CalledProcessError as error:
+            reply = error.stdout  # its {"ok":0,"error":...} answer names the reason
+        result = json.loads(reply or '{}')
         if not result.get('ok'):
-            raise ValueError(result.get('error', 'wifi_toggle_failed'))
+            raise ValueError(result.get('error') or 'wifi_toggle_failed')
         return
     elif action == 'nfc-toggle':
         state = json.loads(call([LIB / 'nfc', 'get']))
@@ -192,9 +195,12 @@ def main():
     supported = product in ('u30pro', 'f50pro', 'u30air', 'v50', 'm3pro')
     operation = sys.argv[1] if len(sys.argv) > 1 else 'get'
     if operation in ('run', 'worker'):
-        if not supported or len(sys.argv) != 4:
+        # run BUTTON KIND [asleep]: asleep, from mu300-sysd, says Wi-Fi auto-sleep held the hotspot down when
+        # the press arrived (see execute's toggle-wifi)
+        if not supported or len(sys.argv) not in (4, 5) or sys.argv[4:] not in ([], ['asleep']):
             return 2
-        button, kind = sys.argv[2:]
+        button, kind = sys.argv[2:4]
+        asleep = sys.argv[4:] == ['asleep']
         if button not in ('function', 'power') or kind not in ('short', 'long', 'double'):
             return 2
         if button == 'power' and (kind == 'long' or product not in ('u30pro', 'u30air', 'm3pro')):
@@ -217,11 +223,11 @@ def main():
             return 0
         if operation == 'run':
             # A slow command/SIM transaction must not hold up the power key.
-            subprocess.Popen([sys.executable, str(Path(__file__).resolve()), 'worker', button, kind],
+            subprocess.Popen([sys.executable, str(Path(__file__).resolve()), 'worker', button, kind, *sys.argv[4:]],
                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                              stderr=subprocess.DEVNULL, start_new_session=True)
         else:
-            execute(product, action, command)
+            execute(product, action, command, asleep)
         return 0
     if operation not in ('get', 'set'):
         raise ValueError('invalid_button_operation')
