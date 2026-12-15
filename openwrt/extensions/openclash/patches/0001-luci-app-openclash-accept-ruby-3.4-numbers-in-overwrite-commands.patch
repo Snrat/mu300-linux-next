@@ -1,0 +1,25 @@
+luci-app-openclash: accept Ruby 3.4 numbers in overwrite commands
+
+OpenClash checks the Ruby arguments of overwrite commands against a list of syntax tree nodes. Ruby 3.4
+(OpenWrt 25.12 has 3.4.13) reports an integer as INTEGER where older versions had LIT, and v0.48.002
+does not list it: every overwrite command with a number in it, such as 'interval'=>3600, was skipped as
+unsafe. The method a VCALL names is still checked against the allowed methods.
+
+Backport of vernesong/OpenClash ac3c7bf13ddc7faa6c2b82739d9bce8934c1342d ("fix #5354", dev branch,
+2026-10-15) by vernesong, unchanged. Same licence as luci-app-openclash (GPL-3.0-only).
+
+--- a/root/usr/share/openclash/YAML.rb
++++ b/root/usr/share/openclash/YAML.rb
+@@ -1093,9 +1093,9 @@
+ 	# not listed is rejected; the inspected arguments never take part in the check
+ 	OVERWRITE_NODES = %i[
+ 		AND ARGS ATTRASGN BEGIN BLOCK BLOCK_PASS BREAK CALL CASE CASE3 CONST DASGN DOT2 DOT3
+-		DREGX DSTR DVAR EVSTR FALSE FCALL HASH IF IN ITER LAMBDA LASGN LIST LIT LVAR MASGN
+-		NEXT NIL NOT OP_ASGN1 OP_ASGN2 OP_ASGN_AND OP_ASGN_OR OPCALL OR RESBODY RESCUE SCOPE
+-		STR SYM TRUE UNLESS WHEN ZLIST
++		DREGX DSTR DVAR EVSTR FALSE FCALL FLOAT HASH IF IMAGINARY IN INTEGER ITER LAMBDA LASGN LIST LIT LVAR MASGN
++		NEXT NIL NOT OP_ASGN1 OP_ASGN2 OP_ASGN_AND OP_ASGN_OR OPCALL OR RATIONAL REGX RESBODY RESCUE SCOPE
++		STR SYM TRUE UNLESS VCALL WHEN ZLIST
+ 	].freeze
+ 
+ 	OVERWRITE_METHODS = %w(

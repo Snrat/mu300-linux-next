@@ -224,9 +224,15 @@ def patch_members(recipe):
 
 
 def build_manifest(recipe, apks):
-    """extension.json content. `apks` is a list of Paths; entries are sorted by file name."""
+    """extension.json content. `apks` is a list of Paths; entries are sorted by file name. A package named like
+    a tagged source must have that version: an official one is whatever the feed holds on the day of the build."""
+    tags = {s['name']: s['tag'] for s in recipe['sources'] if s.get('tag')}
     packages = []
     for path in sorted(apks, key=lambda p: p.name):
+        name, version = apk_identity(path.name)
+        if name in tags and re.sub(r'-r[0-9]+\Z', '', version) != tags[name].removeprefix('v'):
+            raise BuildError('%s is not the version of its source in the recipe (tag %s); update tag, commit and '
+                             'sha256 of that source' % (path.name, tags[name]))
         packages.append({'file': 'apk/' + path.name, 'sha256': sha256_file(path), 'bytes': path.stat().st_size})
     sources = []
     for s in recipe['sources']:

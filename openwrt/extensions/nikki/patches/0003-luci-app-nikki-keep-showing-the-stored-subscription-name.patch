@@ -1,0 +1,43 @@
+luci-app-nikki: keep showing the stored subscription name
+
+Since 1.27.0 a subscription is a named section and the pages show the section id; the name option is
+gone from the form. Subscriptions added with an older version are unnamed sections (cfg0123ab), which
+upstream deliberately does not migrate: they keep working, but the list, the profile selector and the
+editor show only that id. Their name is still stored in /etc/config/nikki, so show it, and the section
+id when there is none, as for every subscription added since.
+
+Changed for MU300 Fusion (https://github.com/Snrat/mu300-linux-next), 2026-12-15. Same licence as
+luci-app-nikki (GPL-3.0-or-later).
+
+--- a/htdocs/luci-static/resources/view/nikki/app.js
++++ b/htdocs/luci-static/resources/view/nikki/app.js
+@@ -104,7 +104,7 @@
+         };
+ 
+         for (const subscription of subscriptions) {
+-            o.value('subscription:' + subscription['.name'], _('Subscription:') + subscription['.name']);
++            o.value('subscription:' + subscription['.name'], _('Subscription:') + (subscription.name || subscription['.name']));
+         };
+ 
+         o = s.option(form.Value, 'start_delay', _('Start Delay'));
+--- a/htdocs/luci-static/resources/view/nikki/editor.js
++++ b/htdocs/luci-static/resources/view/nikki/editor.js
+@@ -34,7 +34,7 @@
+         };
+ 
+         for (const subscription of subscriptions) {
+-            o.value(nikki.subscriptionsDir + '/' + subscription['.name'] + '.yaml', _('Subscription:') + subscription['.name']);
++            o.value(nikki.subscriptionsDir + '/' + subscription['.name'] + '.yaml', _('Subscription:') + (subscription.name || subscription['.name']));
+         };
+ 
+         for (const ruleProvider of ruleProviders) {
+--- a/htdocs/luci-static/resources/view/nikki/profile.js
++++ b/htdocs/luci-static/resources/view/nikki/profile.js
+@@ -30,6 +30,7 @@
+         s.anonymous = false;
+         s.sortable = true;
+         s.modaltitle = _('Edit Subscription');
++        s.sectiontitle = (section_id) => uci.get('nikki', section_id, 'name') || section_id;
+         s.handleRemove = function (section_id, ev) {
+             for (const header of uci.sections('nikki', 'subscription_header')) {
+                 if (header.subscription === section_id) {

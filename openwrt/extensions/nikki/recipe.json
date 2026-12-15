@@ -7,7 +7,7 @@
   "openwrt": "25.12.6",
   "arch": "aarch64_generic",
   "platforms": ["ums9620", "ums9632"],
-  "version": {"upstream": "1.26.2", "build": 2},
+  "version": {"upstream": "1.27.0", "build": 1},
   "world": [
     "luci-app-nikki",
     "luci-i18n-nikki-zh-cn",
@@ -18,36 +18,37 @@
   "world_notes": "luci-app-nikki depends on nikki, whose APK already depends on ca-bundle, curl, yq, firewall4, ip-full, kmod-inet-diag, kmod-nft-socket, kmod-nft-tproxy, kmod-tun, kmod-dummy and the virtual mihomo. Upstream Kconfig fills mihomo with its source-built mihomo-meta variant; here nikki-core-mihomo provides it with the pinned upstream release binary the OpenClash extension also ships (one mihomo version, binary and hash for both), so it is named. mihomo-meta and mihomo-alpha are not built.",
   "sources": [
     {"name": "openwrt-nikki", "url": "https://github.com/nikkinikki-org/OpenWrt-nikki",
-     "commit": "aaf46bf02a9ab2b5a8ab3fcaa5f84c99e56585bf", "branch": "main",
+     "commit": "2f47af550bc2562f103b4966f494e456b0e0b931", "tag": "v1.27.0",
      "license": "GPL-3.0-or-later", "license_file": "LICENSE",
-     "note": "luci-app-nikki 1.26.2 and its translations, and nikki 2026.10.10. Tag v1.26.2 (31339d53) plus three later main commits: the cron fix and the mihomo 1.19.34 recipes (not used here). The repository license is the GPL-3.0 text; the nikki package recipe declares GPL3.0+. patches/0001 moves luci-base in luci-app-nikki/Makefile from LUCI_DEPENDS to LUCI_EXTRA_DEPENDS, so the SDK does not compile luci-base while the package still depends on it; patches/0002 versions the translations with the app (PKG_PO_VERSION, as luci-app-passwall2 does) instead of the fetch time of the po files. Both are shipped in the package under LICENSES/patches/"},
+     "note": "luci-app-nikki 1.27.0 and its translations, and nikki 2026.12.12; the mihomo recipes of the repository are not used here. The repository license is the GPL-3.0 text; the nikki package recipe declares GPL3.0+. patches/0001 moves luci-base in luci-app-nikki/Makefile from LUCI_DEPENDS to LUCI_EXTRA_DEPENDS, so the SDK does not compile luci-base while the package still depends on it; patches/0002 versions the translations with the app (PKG_PO_VERSION, as luci-app-passwall2 does) instead of the fetch time of the po files; patches/0003 keeps showing the stored name of subscriptions added before 1.27.0, whose pages would show the section id alone. All three are shipped in the package under LICENSES/patches/"},
     {"name": "mihomo", "url": "https://github.com/MetaCubeX/mihomo",
-     "commit": "0455d0d28c4526937380505153e65a843d8612e8", "tag": "v1.19.34",
+     "commit": "af0c8cd6fe314e01cad8bb6bfbe3df717262a1a0", "tag": "v1.19.35",
      "license": "GPL-3.0-only", "license_file": "LICENSE",
-     "sha256": "daaf78a6240a282cdfd75bcbf98fe321f6bd52765cc29e79f344191198f0b50f",
-     "note": "upstream release binary mihomo-linux-arm64-v1.19.34.gz (not rebuilt here), the same file and hash as the OpenClash extension's core; sha256 is that file"}
+     "sha256": "c905e5b269be631c0b0335ea23e26693d168f01ffc6bedcd818f6e7fa86fcf94",
+     "note": "upstream release binary mihomo-linux-arm64-v1.19.35.gz (not rebuilt here), the same file and hash as the OpenClash extension's core; sha256 is that file"}
   ],
   "sdk": {
     "feeds": ["luci"],
     "feed_installs": ["luci-base"],
     "packages": [
       {"name": "luci-app-nikki", "source": "openwrt-nikki", "path": "luci-app-nikki",
-       "expect": {"PKG_VERSION": "1.26.2"},
+       "expect": {"PKG_VERSION": "1.27.0"},
        "patches": ["0001-luci-app-nikki-keep-luci-base-a-runtime-dependency.patch",
-                   "0002-luci-app-nikki-version-the-translations-with-the-app.patch"],
+                   "0002-luci-app-nikki-version-the-translations-with-the-app.patch",
+                   "0003-luci-app-nikki-keep-showing-the-stored-subscription-name.patch"],
        "config": ["CONFIG_LUCI_LANG_zh_Hans=y", "CONFIG_LUCI_LANG_zh_Hant=y", "CONFIG_LUCI_LANG_ru=y"],
        "outputs": ["luci-app-nikki", "luci-i18n-nikki-zh-cn", "luci-i18n-nikki-zh-tw", "luci-i18n-nikki-ru"]},
       {"name": "nikki", "source": "openwrt-nikki", "path": "nikki",
-       "expect": {"PKG_VERSION": "2026.10.10", "PKG_RELEASE": "1"},
+       "expect": {"PKG_VERSION": "2026.12.12", "PKG_RELEASE": "1"},
        "outputs": ["nikki"]}
     ],
     "local_packages": ["nikki-core-mihomo"]
   },
   "downloads": [
-    {"name": "mihomo", "source": "mihomo", "version": "1.19.34",
-     "file": "mihomo-linux-arm64-v1.19.34.gz",
-     "url": "https://github.com/MetaCubeX/mihomo/releases/download/v1.19.34/mihomo-linux-arm64-v1.19.34.gz",
-     "sha256": "daaf78a6240a282cdfd75bcbf98fe321f6bd52765cc29e79f344191198f0b50f",
+    {"name": "mihomo", "source": "mihomo", "version": "1.19.35",
+     "file": "mihomo-linux-arm64-v1.19.35.gz",
+     "url": "https://github.com/MetaCubeX/mihomo/releases/download/v1.19.35/mihomo-linux-arm64-v1.19.35.gz",
+     "sha256": "c905e5b269be631c0b0335ea23e26693d168f01ffc6bedcd818f6e7fa86fcf94",
      "installed_as": "/usr/bin/mihomo",
      "package": "nikki-core-mihomo"}
   ]

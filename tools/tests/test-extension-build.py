@@ -3,8 +3,11 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import runpy
+import shutil
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -20,6 +23,25 @@ spec.loader.exec_module(be)
 from backend import extension as extlib  # noqa: E402
 
 IDS = ('passwall2', 'openclash', 'nikki', 'homeproxy')
+
+
+def patch_changes(ident, name):
+    """{file: (removed lines, added lines)} of a recipe patch."""
+    files, body = {}, False
+    for line in (be.RECIPES / ident / 'patches' / name).read_text(encoding='utf-8').splitlines():
+        if line.startswith('+++ b/'):
+            removed, added = files.setdefault(line[6:], ([], []))
+            body = True
+        elif body and line.startswith('-') and not line.startswith('--- a/'):
+            removed.append(line[1:])
+        elif body and line.startswith('+'):
+            added.append(line[1:])
+    return files
+
+
+def sh(script, **env):
+    result = subprocess.run(['sh', '-c', script], text=True, capture_output=True, env={'PATH': '/usr/bin:/bin', **env})
+    return result.returncode, result.stdout + result.stderr
 
 
 class Recipes(unittest.TestCase):
@@ -64,7 +86,8 @@ class Recipes(unittest.TestCase):
     def test_shared_cores_are_one_version_one_binary_one_pin(self):
         # Only one proxy extension is installed at a time; the cores are shared in the build and the release:
         # every recipe that ships mihomo ships the same pinned release binary, and every recipe that installs
-        # sing-box takes the signed official package, so a core upgrade is one change and a missed one fails here.
+        # sing-box or Xray takes the signed official package, so a core upgrade is one change and a missed one
+        # fails here. (Compiled here, Xray got the older Go of the SDK's pinned packages feed.)
         recipes = [be.load_recipe(i) for i in sorted(p.parent.name for p in be.RECIPES.glob('*/recipe.json'))]
         mihomo = [(r['id'], d) for r in recipes for d in r.get('downloads', []) if d['name'] == 'mihomo']
         self.assertEqual(sorted(i for i, _ in mihomo), ['nikki', 'openclash'])
@@ -80,10 +103,12 @@ class Recipes(unittest.TestCase):
             self.assertFalse([o for o in built if o.startswith('mihomo')], r['id'])
         users = [r for r in recipes if 'sing-box' in r['world']]
         self.assertEqual(sorted(r['id'] for r in users), ['homeproxy', 'passwall2'])
+        self.assertEqual([r['id'] for r in recipes if 'xray-core' in r['world']], ['passwall2'])
         for r in recipes:
             built = [o for p in r['sdk']['packages'] for o in p['outputs']] + r['sdk'].get('local_packages', [])
-            self.assertFalse([o for o in built if o.startswith('sing-box')], r['id'])
-            self.assertFalse([d for d in r.get('downloads', []) if 'sing-box' in d['name']], r['id'])
+            for core in ('sing-box', 'xray'):
+                self.assertFalse([o for o in built if o.startswith(core)], r['id'])
+                self.assertFalse([d for d in r.get('downloads', []) if core in d['name']], r['id'])
 
     def test_nikki_ships_the_openclash_mihomo_where_nikki_runs_it(self):
         recipe = be.load_recipe('nikki')
@@ -103,25 +128,54 @@ class Recipes(unittest.TestCase):
         self.assertEqual(packages['luci-app-nikki']['expect']['PKG_VERSION'], recipe['version']['upstream'])
         self.assertEqual({p['source'] for p in packages.values()}, {'openwrt-nikki'})
 
-    def test_nikki_patches_change_only_the_app_makefile_metadata(self):
+    def test_nikki_patches_change_the_app_makefile_metadata_and_the_subscription_labels(self):
         recipe = be.load_recipe('nikki')
         (pkg,) = [p for p in recipe['sdk']['packages'] if p.get('patches')]
         self.assertEqual(pkg['name'], 'luci-app-nikki')
-        changes = []
-        for name in pkg['patches']:
-            text = (be.RECIPES / 'nikki' / 'patches' / name).read_text(encoding='utf-8')
-            self.assertEqual([line[6:] for line in text.splitlines() if line.startswith('+++ b/')], ['Makefile'])
-            removed = [line[1:] for line in text.splitlines() if line.startswith('-') and not line.startswith('---')]
-            added = [line[1:] for line in text.splitlines()
-                     if line.startswith('+') and not line.startswith('+++') and not line.startswith('+#')]
-            changes.append((removed, added))
-        self.assertEqual(changes, [
-            # 0001: luci-base is no longer a build selection (the SDK would compile it and its C helpers) but still
-            # a dependency of the APK; OpenWrt requires a version constraint on extra dependencies
-            (['LUCI_DEPENDS:=+luci-base +nikki'], ['LUCI_DEPENDS:=+nikki', 'LUCI_EXTRA_DEPENDS:=luci-base (>=0)']),
-            # 0002: translations carry the app's version, not the time the source was fetched
-            ([], ['PKG_PO_VERSION:=$(PKG_VERSION)']),
-        ])
+        depends, translations, labels = [patch_changes('nikki', name) for name in pkg['patches']]
+        code = lambda change: {f: (removed, [line for line in added if not line.startswith('#')])
+                               for f, (removed, added) in change.items()}
+        # 0001: luci-base is no longer a build selection (the SDK would compile it and its C helpers) but still
+        # a dependency of the APK; OpenWrt requires a version constraint on extra dependencies
+        self.assertEqual(code(depends), {'Makefile': (
+            ['LUCI_DEPENDS:=+luci-base +nikki'], ['LUCI_DEPENDS:=+nikki', 'LUCI_EXTRA_DEPENDS:=luci-base (>=0)'])})
+        # 0002: translations carry the app's version, not the time the source was fetched
+        self.assertEqual(code(translations), {'Makefile': ([], ['PKG_PO_VERSION:=$(PKG_VERSION)'])})
+        # 0003: labels only; the value a choice stores stays the section id
+        view = 'htdocs/luci-static/resources/view/nikki/'
+        self.assertEqual(sorted(labels), [view + 'app.js', view + 'editor.js', view + 'profile.js'])
+        for name in ('app.js', 'editor.js'):
+            (removed,), (added,) = labels[view + name]
+            self.assertEqual(removed.split("_('Subscription:')")[0], added.split("_('Subscription:')")[0])
+        self.assertEqual(labels[view + 'profile.js'][0], [])
+
+    @unittest.skipUnless(shutil.which('node'), 'Node.js is needed to run the LuCI expressions')
+    def test_nikki_shows_the_stored_name_of_old_subscriptions(self):
+        # before 1.27.0 a subscription was an unnamed section with a name option, since then a named one without it
+        view = 'htdocs/luci-static/resources/view/nikki/'
+        (name,) = [n for n in be.load_recipe('nikki')['sdk']['packages'][0]['patches'] if n.startswith('0003-')]
+        changes = patch_changes('nikki', name)
+        lines = {f: '\n'.join(changes[view + f][1]) for f in ('app.js', 'editor.js', 'profile.js')}
+        script = """
+            const sections = {cfg0a1b2c: {'.name': 'cfg0a1b2c', name: 'My airport'}, home: {'.name': 'home'}};
+            const uci = {get: (config, section, option) => sections[section][option]};
+            const _ = (text) => text, nikki = {subscriptionsDir: '/etc/nikki/subscriptions'}, s = {}, out = {};
+            %(profile.js)s
+            for (const subscription of Object.values(sections)) {
+                const o = {value: (value, label) => (out[value] = label)};
+                %(app.js)s
+                %(editor.js)s
+                out[subscription['.name']] = s.sectiontitle(subscription['.name']);
+            }
+            console.log(JSON.stringify(out));
+        """ % lines
+        result = subprocess.run(['node', '-'], input=script, text=True, capture_output=True, encoding='utf-8')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), {
+            'subscription:cfg0a1b2c': 'Subscription:My airport', 'subscription:home': 'Subscription:home',
+            '/etc/nikki/subscriptions/cfg0a1b2c.yaml': 'Subscription:My airport',
+            '/etc/nikki/subscriptions/home.yaml': 'Subscription:home',
+            'cfg0a1b2c': 'My airport', 'home': 'home'})
 
     def test_homeproxy_takes_sing_box_from_the_official_feed(self):
         recipe = be.load_recipe('homeproxy')
@@ -139,42 +193,86 @@ class Recipes(unittest.TestCase):
         (source,) = recipe['sources']
         self.assertIn('%s~%s' % (recipe['version']['upstream'], source['commit'][:7]), source['note'])
 
-    def test_passwall2_also_installs_the_sing_box_core(self):
-        # the signed official package: nothing built here provides it, the dependency check resolves it
+    def test_passwall2_installs_both_official_cores(self):
+        # the signed official packages: nothing built here provides them, the dependency check resolves them
         recipe = be.load_recipe('passwall2')
-        self.assertIn('sing-box', recipe['world'])
         built = [o for p in recipe['sdk']['packages'] for o in p['outputs']]
-        self.assertNotIn('sing-box', built)
-        self.assertIn('sing-box', recipe['description'])
+        for core in ('xray-core', 'sing-box'):
+            self.assertIn(core, recipe['world'])
+            self.assertNotIn(core, built)
+        self.assertIn('Xray and sing-box cores', recipe['description'])
+        (xray,) = [s for s in recipe['sources'] if s['name'] == 'xray-core']
+        self.assertIn('signed OpenWrt 25.12.6 package', xray['note'])
 
-    def test_passwall2_patch_counts_modules_built_into_the_kernel(self):
+    def test_both_kernels_have_what_passwall2_looks_for(self):
+        # Our kernels have these built in, so /proc/modules never lists them. PassWall2 (get_transparent_proxy_support
+        # in luasrc/passwall2/api.lua) then reads /proc/config.gz: without NFT_REDIR and NFT_TPROXY it hides the
+        # transparent proxy options, without NF_TPROXY_IPV6 the IPv6 one.
+        pro = runpy.run_path(str(TOP / 'platforms/ums9632/tools/u30pro-build.py'))
+        native = pro['NATIVE'] / 'kernel/ums9632'
+        command = pro['kernel_command']({'kernel_objects': Path('objects')}, 1)
+        extra = [b for a, b in zip(command, command[1:]) if a == '--extra-config']
+        kernels = {
+            'ums9620': [TOP / 'upstream/mu300-mainline.config'],
+            'ums9632': [native / name for name in ['minimal.config', *extra]],
+        }
+        self.assertEqual(sorted(kernels), sorted(be.load_recipe('passwall2')['platforms']))
+        for platform, files in kernels.items():
+            options = {}
+            for path in files:  # merged in this order over allnoconfig; the last setting wins
+                for line in path.read_text(encoding='utf-8').splitlines():
+                    name, sep, value = line.partition('=')
+                    if sep and name.startswith('CONFIG_'):
+                        options[name[7:]] = value
+                    elif line.startswith('# CONFIG_') and line.endswith(' is not set'):
+                        options[line[9:-11]] = 'n'
+            # NF_TPROXY_IPV6 is not named: NFT_TPROXY selects it if NF_TABLES_IPV6 (net/netfilter/Kconfig)
+            for option in ('IKCONFIG', 'IKCONFIG_PROC', 'NFT_REDIR', 'NFT_TPROXY', 'NF_TABLES_IPV6'):
+                with self.subTest(platform=platform, option=option):
+                    self.assertEqual(options.get(option), 'y')
+            for option in ('IPV6', 'NF_TPROXY_IPV6'):  # on by default and by that select, unless turned off
+                with self.subTest(platform=platform, option=option):
+                    self.assertEqual(options.get(option, 'y'), 'y')
+
+    @unittest.skipUnless(os.name == 'posix', 'runs the script with sh')
+    def test_passwall2_removal_deletes_only_its_own_firewall_section(self):
         recipe = be.load_recipe('passwall2')
         (pkg,) = [p for p in recipe['sdk']['packages'] if p.get('patches')]
         self.assertEqual(pkg['name'], 'luci-app-passwall2')
-        # a changed app under the same version would be skipped by apk on devices that have build 2
+        # a patched app must not pass for upstream's own release of the same version
         self.assertGreater(pkg['release'], int(pkg['expect']['PKG_RELEASE']))
         (name,) = pkg['patches']
-        text = (be.RECIPES / 'passwall2' / 'patches' / name).read_text(encoding='utf-8')
-        touched = [line[6:] for line in text.splitlines() if line.startswith('+++ b/')]
-        self.assertEqual(touched, ['luasrc/model/cbi/passwall2/client/global.lua',
-                                   'luasrc/model/cbi/passwall2/client/other.lua'])
-        removed = [line for line in text.splitlines() if line.startswith('-') and not line.startswith('---')]
-        self.assertEqual(removed, [])  # only adds; the lsmod check itself stays as upstream wrote it
-        added = '\n'.join(line[1:] for line in text.splitlines() if line.startswith('+') and not line.startswith('+++'))
-        for needle in ('/proc/sys/kernel/osrelease', '/modules.builtin', 'mods = mods ..'):
-            self.assertEqual(added.count(needle), 2, needle)
+        changes = patch_changes('passwall2', name)
+        self.assertEqual(list(changes), ['Makefile'])
+        removed, added = changes['Makefile']
+        self.assertEqual(removed, [])
+        # postrm: OpenWrt packs it as apk's post-deinstall script, which an update does not run
+        self.assertEqual((added[0], added[1], added[-2], added[-1]),
+                         ('define Package/$(PKG_NAME)/postrm', '#!/bin/sh', 'endef', ''))
+        script = '\n'.join(added[1:-2])
+        self.assertIn('rm -f /var/etc/passwall2.include', script)
+        with tempfile.TemporaryDirectory() as td:
+            include = Path(td) / 'passwall2.include'
+            script = script.replace('/var/etc/passwall2.include', str(include)).replace('$$', '$')
+            uci = 'uci() { echo "uci $*"; [ "$2" != delete ] || [ -z "$GONE" ]; }\n'
+            include.write_text('#')
+            self.assertEqual(sh(uci + script, IPKG_INSTROOT='/image'), (0, ''))
+            self.assertTrue(include.exists())
+            self.assertEqual(sh(uci + script), (0, 'uci -q delete firewall.passwall2\nuci commit firewall\n'))
+            self.assertFalse(include.exists())
+            # the user deleted the section before: nothing of the firewall configuration is written
+            self.assertEqual(sh(uci + script, GONE='1'), (0, 'uci -q delete firewall.passwall2\n'))
 
     def test_passwall2_pins_agree_with_each_other(self):
         recipe = be.load_recipe('passwall2')
         sources = {s['name']: s for s in recipe['sources']}
         packages = {p['name']: p for p in recipe['sdk']['packages']}
-        for name in ('xray-core', 'geoview'):
-            self.assertEqual(packages[name]['expect']['PKG_HASH'], sources[name]['sha256'])
+        self.assertEqual(packages['geoview']['expect']['PKG_HASH'], sources['geoview']['sha256'])
         self.assertEqual(sources['chinadns-ng']['sha256'],
                          '42ddd494200ec6d88b35902927688d316bc23e06e6c08d9e01eb2412196ab845')
-        # a rebuilt xray must outrank the identically versioned official package
-        self.assertGreater(packages['xray-core']['release'], 1)
-        self.assertEqual(packages['luci-app-passwall2']['expect']['PKG_VERSION'], recipe['version']['upstream'])
+        app = packages['luci-app-passwall2']['expect']
+        self.assertEqual(app['PKG_VERSION'], recipe['version']['upstream'])
+        self.assertEqual(sources['openwrt-passwall2']['tag'], '%s-%s' % (app['PKG_VERSION'], app['PKG_RELEASE']))
 
     def test_openclash_download_is_pinned_once(self):
         recipe = be.load_recipe('openclash')
@@ -187,6 +285,74 @@ class Recipes(unittest.TestCase):
             self.assertIn(token, makefile)
         self.assertIn('/etc/openclash/core/clash_meta', makefile)
         self.assertNotIn(download['sha256'], makefile)  # the recipe is the one place that holds it
+
+    def openclash_patch(self, number):
+        (pkg,) = be.load_recipe('openclash')['sdk']['packages']
+        (name,) = [n for n in pkg['patches'] if n.startswith(number + '-')]
+        return patch_changes('openclash', name)
+
+    def test_patched_openclash_replaces_the_installed_one(self):
+        # extension builds 1 and 2 installed 0.48.002 without a release; apk skips a package of the same version
+        (pkg,) = be.load_recipe('openclash')['sdk']['packages']
+        self.assertEqual(len(pkg['patches']), 3)
+        self.assertNotIn('release', pkg)  # the builder can only replace a PKG_RELEASE line, upstream has none
+        self.assertEqual(self.openclash_patch('0003'), {'Makefile': ([], ['PKG_RELEASE:=2'])})
+
+    def test_openclash_accepts_ruby_3_4_numbers_and_still_no_dangerous_syntax(self):
+        (change,) = self.openclash_patch('0001').items()
+        self.assertEqual(change[0], 'root/usr/share/openclash/YAML.rb')
+        old, new = [set(' '.join(lines).split()) for lines in change[1]]
+        self.assertEqual(new - old, {'INTEGER', 'FLOAT', 'RATIONAL', 'IMAGINARY', 'REGX', 'VCALL'})
+        self.assertEqual(old - new, set())
+        # commands in backticks, globals, definitions and constants by path stay refused
+        self.assertFalse(new & {'XSTR', 'DXSTR', 'GVAR', 'GASGN', 'DEFN', 'DEFS', 'CLASS', 'COLON2', 'COLON3'})
+
+    @unittest.skipUnless(os.name == 'posix', 'runs the function with sh')
+    def test_openclash_watchdog_notices_a_lost_tun_default_route(self):
+        (change,) = self.openclash_patch('0002').items()
+        self.assertEqual(change[0], 'root/usr/share/openclash/openclash_watchdog.sh')
+        removed, added = change[1]
+        function = '\n'.join(added[added.index('proxy_tun_route_missing()'):added.index('}') + 1])
+        for option in ('en_mode', 'ipv6_mode'):  # the loop reads both modes the function looks at
+            self.assertEqual(len([line for line in added if line.startswith('   %s=$(uci_get_config' % option)]), 1)
+        self.assertEqual(len([line for line in added if line.endswith('&& proxy_tun_route_missing; then')]), 1)
+        (old_check,) = [line.split(' && ')[-1].split(';')[0] for line in removed if 'table 354' in line]
+
+        throw = 'throw 10.0.0.0/8 \nthrow 192.168.0.0/16 '
+        tun, tproxy = 'default dev utun scope link ', 'local default dev lo scope host '
+        tun6 = 'default dev utun metric 1024 pref medium'
+        ip = ('ip() { case "$*" in "route list table 354") echo "$V4" ;; "-6 route list table 354") echo "$V6" ;; '
+              '*) exit 9 ;; esac; }\n')
+        missing = lambda check, **env: sh(ip + function + '\n' + check, **env) == (0, '')
+        cases = {
+            # en_mode, ipv6_mode, IPv4 table, IPv6 table: route missing
+            'TUN, normal': ('fake-ip-tun', '0', throw + '\n' + tun, '', False),
+            'TUN, route lost, throw entries left': ('fake-ip-tun', '0', throw, '', True),
+            'mixed, route lost': ('redir-host-mix', '0', throw, '', True),
+            'TUN, table empty': ('redir-host-tun', '0', '', '', True),
+            'TUN for both, normal': ('fake-ip-tun', '2', throw + '\n' + tun, tun6, False),
+            'TUN for both, IPv6 route lost': ('fake-ip-tun', '3', throw + '\n' + tun, '', True),
+            # utun carries IPv6 alone: the IPv4 table has no TUN route and needs none
+            'IPv6-only TUN, normal': ('fake-ip', '2', throw + '\n' + tproxy, tun6, False),
+            'IPv6-only TUN, route lost': ('fake-ip', '2', throw + '\n' + tproxy, 'fe80::/64 dev utun', True),
+            'no TUN': ('fake-ip', '0', throw + '\n' + tproxy, '', False),
+            'no TUN, mode unset': ('', '0', '', '', False),
+        }
+        for label, (en_mode, ipv6_mode, v4, v6, expected) in cases.items():
+            with self.subTest(label):
+                env = {'en_mode': en_mode, 'ipv6_mode': ipv6_mode, 'V4': v4, 'V6': v6}
+                self.assertEqual(missing('proxy_tun_route_missing', **env), expected)
+        # what v0.48.002 looked at: the throw entries keep the table from ever being empty
+        self.assertEqual(old_check, '[ -z "$(ip route list table 354)" ]')
+        self.assertFalse(missing(old_check, en_mode='fake-ip-tun', ipv6_mode='0', V4=throw, V6=''))
+
+    def test_every_patch_file_is_listed_by_its_recipe(self):
+        # a file left behind is never applied, but it still counts in the recipe stamp
+        for ident in IDS:
+            with self.subTest(ident):
+                files = [p.name for p in (be.RECIPES / ident / 'patches').rglob('*') if p.is_file()]
+                listed = [name for _, _, name, _ in be.recipe_patches(be.load_recipe(ident))]
+                self.assertEqual(sorted(files), sorted(listed))
 
     def test_stamp_changes_with_recipe_content(self):
         with tempfile.TemporaryDirectory() as td:
@@ -249,7 +415,7 @@ class Packaging(unittest.TestCase):
         self.dir = Path(self.td.name)
         self.recipe = be.load_recipe('passwall2')
         self.apks = []
-        for name in ('luci-app-passwall2-26.11.23-r1.apk', 'xray-core-26.11.9-r100.apk', 'unzip-6.0-r9.apk'):
+        for name in ('luci-app-passwall2-26.12.1-r2.apk', 'xray-core-26.11.9-r2.apk', 'unzip-6.0-r9.apk'):
             p = self.dir / name
             p.write_bytes(('payload of ' + name).encode() * 50)
             self.apks.append(p)
@@ -259,7 +425,7 @@ class Packaging(unittest.TestCase):
         m = be.build_manifest(self.recipe, self.apks)
         self.assertEqual(m['format'], 1)
         self.assertEqual((m['id'], m['group'], m['openwrt'], m['arch']), ('passwall2', 'proxy', '25.12.6', 'aarch64_generic'))
-        self.assertEqual(m['version'], '26.11.23-4')
+        self.assertEqual(m['version'], '26.12.1-1')
         self.assertEqual(m['platforms'], ['ums9620', 'ums9632'])
         self.assertEqual([p['file'] for p in m['packages']],
                          sorted('apk/' + p.name for p in self.apks))
@@ -270,6 +436,21 @@ class Packaging(unittest.TestCase):
         src = {s['name']: s for s in m['sources']}
         self.assertEqual(src['xray-core']['license'], 'MPL-2.0')
         self.assertEqual(len(src['xray-core']['commit']), 40)
+
+    def test_a_package_has_the_version_of_the_source_named_for_it(self):
+        # xray-core is taken from the feed, which moves on; the signed manifest would name the old source for it
+        def manifest(name):
+            path = self.dir / name
+            path.write_bytes(b'x')
+            return be.build_manifest(self.recipe, [path])
+        for name in ('xray-core-26.12.1-r1.apk', 'xray-core-26.11.90-r2.apk', 'geoview-0.2.10-r1.apk'):
+            with self.subTest(name), self.assertRaisesRegex(be.BuildError, name.rsplit('-', 1)[0]):
+                manifest(name)
+        # the package release is not part of the source version; a source without a tag or package claims nothing
+        for name in ('xray-core-26.11.9-r3.apk', 'geoview-0.2.9-r1.apk', 'chinadns-ng-2025.08.09-r1.apk',
+                     'tcping-0.3-r1.apk', 'sing-box-1.13.22-r1.apk', 'luci-i18n-passwall2-ru-26.12.1.apk'):
+            with self.subTest(name):
+                self.assertEqual(manifest(name)['packages'][0]['file'], 'apk/' + name)
 
     def test_written_package_verifies_with_the_installer_library(self):
         out = self.dir / 'out' / be.package_filename(self.recipe)
@@ -299,7 +480,7 @@ class Packaging(unittest.TestCase):
             self.assertEqual(z.read('LICENSES/patches/' + name), patch.read_bytes())
 
     def test_a_recipe_without_patches_records_none(self):
-        recipe = be.load_recipe('openclash')
+        recipe = be.load_recipe('homeproxy')
         self.assertNotIn('patches', be.build_manifest(recipe, self.apks))
         self.assertEqual(be.patch_members(recipe), {})
 
@@ -325,7 +506,7 @@ class Packaging(unittest.TestCase):
         with zipfile.ZipFile(out) as src, zipfile.ZipFile(bad, 'w') as dst:
             for info in src.infolist():
                 data = src.read(info)
-                if info.filename.endswith('xray-core-26.11.9-r100.apk'):
+                if info.filename.endswith('xray-core-26.11.9-r2.apk'):
                     data = data[:-1] + b'!'
                 dst.writestr(info, data)
         with self.assertRaises(extlib.ExtensionIntegrityError):
@@ -342,39 +523,41 @@ class Packaging(unittest.TestCase):
 
 
 SIM_OK = """\
-(1/4) Installing libyaml (0.2.5-r2)
-(2/4) Installing lyaml (6.2.7-r2)
-(3/4) Installing xray-core (26.11.9-r100)
-(4/4) Installing luci-app-passwall2 (26.11.23-r1)
+(1/5) Installing libyaml (0.2.5-r2)
+(2/5) Installing lyaml (6.2.7-r2)
+(3/5) Installing geoview (0.2.9-r1)
+(4/5) Installing xray-core (26.11.9-r2)
+(5/5) Installing luci-app-passwall2 (26.12.1-r2)
 OK: 70.0 MiB in 260 packages
 """
 
 
 class DependencyCheck(unittest.TestCase):
-    built = {'xray-core': '26.11.9-r100', 'luci-app-passwall2': '26.11.23-r1'}
+    built = {'geoview': '0.2.9-r1', 'luci-app-passwall2': '26.12.1-r2'}
 
     def test_parse(self):
         rows = be.parse_simulation(SIM_OK)
-        self.assertEqual(rows[2], ('Installing', 'xray-core', '26.11.9-r100'))
-        self.assertEqual(len(rows), 4)
+        self.assertEqual(rows[2], ('Installing', 'geoview', '0.2.9-r1'))
+        self.assertEqual(len(rows), 5)
 
     def test_accepts_a_clean_resolution(self):
         ship = be.check_simulation(be.parse_simulation(SIM_OK), self.built, [])
         self.assertIn(('lyaml', '6.2.7-r2'), ship)
-        self.assertEqual(len(ship), 4)
+        self.assertIn(('xray-core', '26.11.9-r2'), ship)
+        self.assertEqual(len(ship), 5)
 
     def test_rejects_any_change_to_the_default_image(self):
         for verb in ('Upgrading', 'Downgrading', 'Purging', 'Reinstalling', 'Replacing'):
-            text = SIM_OK + '(5/5) %s dnsmasq-full (2.93-r2)\n' % verb
+            text = SIM_OK + '(6/6) %s dnsmasq-full (2.93-r2)\n' % verb
             with self.subTest(verb), self.assertRaises(be.BuildError) as ctx:
                 be.check_simulation(be.parse_simulation(text), self.built, [])
             self.assertIn('dnsmasq-full', str(ctx.exception))
 
     def test_rejects_when_a_feed_package_outranks_the_built_one(self):
-        text = SIM_OK.replace('xray-core (26.11.9-r100)', 'xray-core (26.11.9-r1)')
+        text = SIM_OK.replace('geoview (0.2.9-r1)', 'geoview (0.2.10-r1)')
         with self.assertRaises(be.BuildError) as ctx:
             be.check_simulation(be.parse_simulation(text), self.built, [])
-        self.assertIn('xray-core', str(ctx.exception))
+        self.assertIn('geoview', str(ctx.exception))
 
     def test_rejects_a_built_package_nothing_installs(self):
         text = '\n'.join(SIM_OK.splitlines()[:3])

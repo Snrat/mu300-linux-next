@@ -7,7 +7,7 @@
   "openwrt": "25.12.6",
   "arch": "aarch64_generic",
   "platforms": ["ums9620", "ums9632"],
-  "version": {"upstream": "0.48.002", "build": 2},
+  "version": {"upstream": "0.48.002", "build": 3},
   "world": [
     "luci-app-openclash",
     "openclash-core-mihomo",
@@ -20,12 +20,12 @@
     {"name": "openclash", "url": "https://github.com/vernesong/OpenClash",
      "commit": "e553e82e01c697aefbe1555261a503f425e00ccd", "tag": "v0.48.002",
      "license": "GPL-3.0-only", "license_file": "LICENSE",
-     "note": "luci-app-openclash"},
+     "note": "luci-app-openclash. Two fixes are taken from the dev branch, which has no release yet: patches/0001 (ac3c7bf1) accepts Ruby 3.4 numbers in overwrite commands; patches/0002 (4cf0b328 as corrected by 255b45c0) restores a lost TUN default route. patches/0003 adds PKG_RELEASE, which upstream does not set, so that apk replaces the installed 0.48.002. All three are shipped in the package under LICENSES/patches/"},
     {"name": "mihomo", "url": "https://github.com/MetaCubeX/mihomo",
-     "commit": "0455d0d28c4526937380505153e65a843d8612e8", "tag": "v1.19.34",
+     "commit": "af0c8cd6fe314e01cad8bb6bfbe3df717262a1a0", "tag": "v1.19.35",
      "license": "GPL-3.0-only", "license_file": "LICENSE",
-     "sha256": "daaf78a6240a282cdfd75bcbf98fe321f6bd52765cc29e79f344191198f0b50f",
-     "note": "upstream release binary mihomo-linux-arm64-v1.19.34.gz (not rebuilt here); sha256 is that file"}
+     "sha256": "c905e5b269be631c0b0335ea23e26693d168f01ffc6bedcd818f6e7fa86fcf94",
+     "note": "upstream release binary mihomo-linux-arm64-v1.19.35.gz (not rebuilt here); sha256 is that file"}
   ],
   "sdk": {
     "feeds": ["luci"],
@@ -33,15 +33,18 @@
     "packages": [
       {"name": "luci-app-openclash", "source": "openclash", "path": "luci-app-openclash",
        "expect": {"PKG_VERSION": "0.48.002"},
+       "patches": ["0001-luci-app-openclash-accept-ruby-3.4-numbers-in-overwrite-commands.patch",
+                   "0002-luci-app-openclash-restore-a-lost-tun-default-route.patch",
+                   "0003-luci-app-openclash-raise-the-package-release.patch"],
        "outputs": ["luci-app-openclash"]}
     ],
     "local_packages": ["openclash-core-mihomo"]
   },
   "downloads": [
-    {"name": "mihomo", "source": "mihomo", "version": "1.19.34",
-     "file": "mihomo-linux-arm64-v1.19.34.gz",
-     "url": "https://github.com/MetaCubeX/mihomo/releases/download/v1.19.34/mihomo-linux-arm64-v1.19.34.gz",
-     "sha256": "daaf78a6240a282cdfd75bcbf98fe321f6bd52765cc29e79f344191198f0b50f",
+    {"name": "mihomo", "source": "mihomo", "version": "1.19.35",
+     "file": "mihomo-linux-arm64-v1.19.35.gz",
+     "url": "https://github.com/MetaCubeX/mihomo/releases/download/v1.19.35/mihomo-linux-arm64-v1.19.35.gz",
+     "sha256": "c905e5b269be631c0b0335ea23e26693d168f01ffc6bedcd818f6e7fa86fcf94",
      "installed_as": "/etc/openclash/core/clash_meta",
      "package": "openclash-core-mihomo"}
   ]

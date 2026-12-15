@@ -121,6 +121,7 @@ GitHub 的 Contributors 侧栏只统计默认分支上的提交作者，而且�
 | `b457881d` `/run` 按 0755、nosuid、nodev 挂载 | dikeckaan/mu300-linux#453 | @dikeckaan（提交内 Co-authored-by） |
 | `9a22ff92` Wi-Fi 键长按切换保存的热点开关，自动休眠中算作关 | kanoqwq/mu300-linux `1c7e47ea`（休眠部分是改写） | @kanoqwq（提交内 Co-authored-by） |
 | `8aeea2a0` 实体卡切换：选卡只写数字、AT 无回复按一次未就绪、回滚规则 | kanoqwq/u30pro_openwrt `81220ec5`、`beef1e1b`，kanoqwq/mu300-linux `1c7e47ea` | @kanoqwq（提交内 Co-authored-by） |
+| OpenClash 扩展的补丁 `openwrt/extensions/openclash/patches/0001`（Ruby 3.4 的覆写命令）、`0002`（丢失的 TUN 默认路由） | vernesong/OpenClash `ac3c7bf1`、`4cf0b328`（#5416）、`255b45c0`（dev 分支） | @vernesong、@OiCkilL（提交内 Co-authored-by） |
 
 `5f9a199a`（WiFi 驱动不打印密码）取自上游 `9dbe5893`、`5a21c666`，这两个提交本来就是 Snrat 的。
 

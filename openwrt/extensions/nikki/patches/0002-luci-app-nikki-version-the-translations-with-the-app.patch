@@ -13,7 +13,7 @@ luci-app-passwall2 does upstream.
 @@ -1,6 +1,9 @@
  include $(TOPDIR)/rules.mk
  
- PKG_VERSION:=1.26.2
+ PKG_VERSION:=1.27.0
 +# Fusion extension build: version the translations with the app, as luci-app-passwall2 does. Without
 +# it luci.mk takes the newest po file time of the checkout, which changes with every fresh fetch.
 +PKG_PO_VERSION:=$(PKG_VERSION)

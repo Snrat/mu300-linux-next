@@ -1,0 +1,31 @@
+luci-app-passwall2: remove its own firewall section with the package
+
+uci-defaults adds the firewall include section "passwall2" for /var/etc/passwall2.include, and nothing
+removes it: after the package is gone fw4 warns about the missing file on every reload. Delete the
+section and the file once the package is removed. OpenWrt maps postrm to apk's post-deinstall script
+alone (an update runs pre-upgrade and post-upgrade), so an update keeps both. A package removed inside
+an image build changes nothing.
+
+uci-defaults also sets dhcp.@dnsmasq[0].localuse and uhttpd.main.max_requests. Their earlier values are
+not recorded and may have been the user's own, so they stay.
+
+Changed for MU300 Fusion (https://github.com/Snrat/mu300-linux-next), 2026-12-15. Same licence as
+luci-app-passwall2 (GPL-3.0-only).
+
+--- a/Makefile
++++ b/Makefile
+@@ -128,6 +128,14 @@
+ /usr/share/passwall2/domains_excluded
+ endef
+ 
++define Package/$(PKG_NAME)/postrm
++#!/bin/sh
++[ -n "$${IPKG_INSTROOT}" ] && exit 0
++uci -q delete firewall.passwall2 && uci commit firewall
++rm -f /var/etc/passwall2.include
++exit 0
++endef
++
+ include $(TOPDIR)/feeds/luci/luci.mk
+ 
+ # call BuildPackage - OpenWrt buildroot signature

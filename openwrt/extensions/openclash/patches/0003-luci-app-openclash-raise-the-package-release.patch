@@ -1,0 +1,19 @@
+luci-app-openclash: raise the package release
+
+Upstream's Makefile has no PKG_RELEASE, so the package is 0.48.002 with and without the patches above,
+and apk would keep the installed files of extension builds 1 and 2. With a release the patched package is
+0.48.002-r2, newer than 0.48.002. OpenClash's own version display and update check drop the release.
+
+Changed for MU300 Fusion (https://github.com/Snrat/mu300-linux-next), 2026-12-15. Same licence as
+luci-app-openclash (GPL-3.0-only).
+
+--- a/Makefile
++++ b/Makefile
+@@ -2,6 +2,7 @@
+ 
+ PKG_NAME:=luci-app-openclash
+ PKG_VERSION:=0.48.002
++PKG_RELEASE:=2
+ PKG_MAINTAINER:=vernesong <https://github.com/vernesong/OpenClash>
+ 
+ PKG_BUILD_DIR:=$(BUILD_DIR)/$(PKG_NAME)
