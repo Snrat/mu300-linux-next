@@ -66,3 +66,31 @@ vermagic 分别为 `6.18.54`、`7.2.8`，剥离调试符号后 BTF/BTF.base 仍�
 | 7.2.8 | `992f65a333c8264fca79a1d7fc3fb2d40eb67d9f82e464c763884f022e95bbd9` |
 
 5.4 本轮验证的是原始厂商源码的整套补丁应用，未执行完整内核/模块构建。
+
+## 2026-12-15：W2W 转发的以太网元数据
+
+上面保留下来的两条 W2W 分支（固件单播 W2W，AP/GO 非 IP 广播组播的
+`pskb_copy` 副本）不经过 `sprd_netif_rx()`，原来只设 `dev` 就交给
+`dev_queue_xmit()`。`protocol` 仍是 0，`network_header` 仍是分配时的默认
+偏移，落在固件描述符 headroom 之前。代码核对确认：有 `ETH_P_ALL` 抓包时
+`dev_queue_xmit_nit()` 会报 `protocol 0000 is buggy, dev wlan0`；qdisc 的流
+哈希按 protocol 0 解析不了这些帧；驱动按 `skb->protocol` 选择 EAPOL/WAPI
+命令通道（`sprd_tx_special_data`）和 GO EAP-Failure 的判断对转发帧也不
+生效。默认镜像没有常驻抓包，告警只在开 tcpdump 之类时出现；Fusion 实机
+上尚未观察到。
+
+采用 kanoqwq/mu300-linux `1c7e47ea` 的 `rx_skb_forward()`：先用
+`eth_type_trans()` 设 dev、protocol 和 MAC 头，在 L3 起点重置
+`network_header`，再 `skb_push(ETH_HLEN)` 把整帧交回原发送路径。帧内容和
+长度不变，802.3 长度字段帧按内核规则得到 `ETH_P_802_3`/`ETH_P_802_2`。
+单播 W2W 不交本机栈、IP 组播交给栈、复制失败只交栈和 STA 行为都不变。
+5.4 线由 `wlan_combo-rx-w2w-metadata.patch` 补齐，现有 `wlan_combo-*.patch`
+通配自动应用；6.18 发行模块使用同一份 `upstream/modules` 源码。
+
+离线：`tests/test_wifi_rx_metadata.py` 把生产助手和转发分支编进 ASan/UBSan
+夹具，864 组（AP/GO/STA、单播/组播标志、IPv4/IPv6/ARP/802.1Q/802.1ad/
+802.3、三种 headroom、复制成败）逐字节比较转发帧和留给协议栈的原帧；
+旧分支有 336 组元数据错误，新分支为 0。`test_wifi_rx_forward.py` 确认旧
+分支依次打两份 5.4 RX 补丁后与主线源码一致。本机没有 realme 原厂 Wi-Fi
+源码缓存，这次没有在原厂源码上实际应用补丁，也没有编译模块；实机待
+U30 Air 验证。
