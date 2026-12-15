@@ -67,6 +67,9 @@ test_u30pro_product_identity	python3 -m unittest discover -s "$top/tests" -p tes
 test_product_form	python3 -m unittest discover -s "$repo/tests" -p test_product_form.py
 test_wifi_config_preserve	python3 -m unittest discover -s "$repo/tests" -p test_wifi_config_preserve.py
 test_f50pro_cards	python3 -m unittest discover -s "$top/tests" -p test_f50pro_cards.py
+test_physical_sim_readiness	python3 -m unittest discover -s "$repo/tests" -p test_physical_sim_readiness.py
+test_physical_sim_rf	python3 -m unittest discover -s "$repo/tests" -p test_physical_sim_rf.py
+test_lock_jobs	python3 -m unittest discover -s "$repo/tests" -p test_lock_jobs.py
 sim-radio-dsds	PYTHONPATH="$top/tests:$repo/tests" python3 -m unittest test_sim_radio test_u30_dsds test_data_sim test_dual_radio
 native-charger	python3 "$native/tests/test_charger.py"
 native-atd	"$cc" -std=gnu11 -O2 -Wall -Wextra -Werror -DATD_TEST "$native/tools/u30pro_atd.c" -o "$testdir/atd" && "$cc" -std=gnu11 -O2 -Wall -Wextra -Werror "$native/tools/u30pro_atc.c" -o "$testdir/atc" && python3 "$native/tests/test_atd.py" "$testdir/atd" "$testdir/atc"

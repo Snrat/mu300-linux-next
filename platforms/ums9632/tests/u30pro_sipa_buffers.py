@@ -20,6 +20,21 @@ def function(text,name):
     return text[m.start():end]
 
 
+class SenderDevres(unittest.TestCase):
+    """The sender and its pair cache are devm allocations: a kfree() of either frees part of a devres record,
+    which devres frees again with the device (the creation error paths did this before 2026-12-15)."""
+    def test_sender_allocations_are_never_kfreed(self):
+        text=(BASE/'sipa_skb_send.c').read_text()
+        text=re.sub(r'/\*.*?\*/','',text,flags=re.S)  # code only: the comments name kfree()
+        create=function(text,'sipa_create_skb_sender');destroy=function(text,'destroy_sipa_skb_sender')
+        self.assertIn('devm_kzalloc(ipa->dev, sizeof(*sender)',create)
+        self.assertIn('sender->pair_cache = devm_kcalloc(ipa->dev,',create)
+        for name,body in (('create',create),('destroy',destroy)):
+            with self.subTest(name):self.assertIsNone(re.search(r'\bkfree\(',body),body)
+        self.assertIn('devm_kfree(sender->dev, sender->pair_cache);',destroy)
+        self.assertIn('devm_kfree(sender->dev, sender);',destroy)
+
+
 @unittest.skipUnless(os.name=='posix','POSIX C fixture')
 class ReceiveBuffers(unittest.TestCase):
     @classmethod

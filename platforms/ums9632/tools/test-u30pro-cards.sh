@@ -5,7 +5,7 @@ set -eu
 top=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 repo=$(CDPATH= cd -- "$top/../.." && pwd)
 python3 -m unittest discover -s "$top/tests" -p test_u30pro_cards.py -v
-for name in test_v50_sim test_data_sim test_dual_radio test_sim_scope test_sim_radio; do
+for name in test_v50_sim test_physical_sim_readiness test_physical_sim_rf test_data_sim test_dual_radio test_sim_scope test_sim_radio; do
     python3 -m unittest discover -s "$repo/tests" -p "$name.py" -v
 done
 node "$repo/tests/dashboard_sim.js"

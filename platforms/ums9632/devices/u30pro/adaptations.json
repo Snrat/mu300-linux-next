@@ -261,8 +261,8 @@
   },
   "kernel/ums9632/overlay/drivers/unisoc_platform/net/sipa_v3/sipa_skb_send.c": {
     "source_sha256": "07ea3ab9f900c76c9dd3b60afe01904b965b5e5a65c93acdb5c8d26a30f0e57c",
-    "sha256": "c2f9bb0d24768c48a93846cbfa6b6ffeb467a8ed5adb635aaab56e8dc41e4995",
-    "reason": "Serialize per-NIC flow snapshots and netdev callbacks; revalidate live RM/FIFO causes after reordered hints, preserve grants completed before request_resource returns, gate close, and keep IRQ save flags local. Fix observed stopped TX queue with released resources; no polling, radio reset or forced power-on. 2026-11-25: review against 33333s/U30pro-openwrt 2d4c266deebd5e34e3c7ee772ec8c40bc2ab1b29. Re-sync completion DMA outside send_lock, process later valid entries, advance only inspected descriptors, return credits only for owned skb, detach before unlocked requeue. Unknown descriptors never release unrelated mappings or fabricate credits; retain existing flow-control serialization."
+    "sha256": "f95e2e3b56b3f421753daf11026062650a37da31942ee98e0a83a46982755954",
+    "reason": "Serialize per-NIC flow snapshots and netdev callbacks; revalidate live RM/FIFO causes after reordered hints, preserve grants completed before request_resource returns, gate close, and keep IRQ save flags local. Fix observed stopped TX queue with released resources; no polling, radio reset or forced power-on. 2026-11-25: review against 33333s/U30pro-openwrt 2d4c266deebd5e34e3c7ee772ec8c40bc2ab1b29. Re-sync completion DMA outside send_lock, process later valid entries, advance only inspected descriptors, return credits only for owned skb, detach before unlocked requeue. Unknown descriptors never release unrelated mappings or fabricate credits; retain existing flow-control serialization. 2026-12-15: the sender and its pair cache are devm allocations, so the creation error paths no longer kfree them (devres frees them with the device) and destroy uses devm_kfree, as in the MU300 copy."
   },
   "kernel/ums9632/overlay/drivers/unisoc_platform/net/sipa_v3/sipa_nic.c": {
     "source_sha256": "4800a5aafc668858d402c15714819eebab78d787cc2b019160c3152ac037ecff",

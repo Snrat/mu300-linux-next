@@ -42,6 +42,8 @@ class SipaRetry(unittest.TestCase):
         mutations = {
             'tail switched the wrong way': (body, 'if (tx_tail) {', 'if (!tx_tail) {'),
             'tail kept on a retry': (body, '__skb_trim(skb, skb->len - tail);', ';'),
+            'tail not counted': (body, 'if (tail)\n\t\ttx_tail_count++;', ''),
+            'header past the data': (tail, 'noff < 0 || ', ''),
             'tail counted as traffic': (body, 'len = skb->len - tail;', 'len = skb->len;'),
             'tail on every residue': (tail, '(iplen & 15) != 8 ||', ''),
             'tail after padding': (tail, ' || noff + iplen != skb->len', ''),
@@ -339,6 +341,34 @@ int main(void) {
         build(&s,raw,0,120,0,ETH_P_IP);count=tx_tail_count;int before=frees;nic_result=-EIO;
         assert(sipa_eth_start_xmit(&s,&dev)==NETDEV_TX_OK);
         assert(frees==before+1 && stats.tx_errors==1 && tx_tail_count==count);
+    }
+    /* A tail on a packet that is then dropped is not counted. */
+    build(&s,1,0,120,0,ETH_P_IP);
+    {
+        unsigned long count=tx_tail_count;int before=frees;unsigned calls=seen_calls;cow_fail=-ENOMEM;
+        assert(sipa_eth_start_xmit(&s,&dev)==NETDEV_TX_OK);
+        assert(frees==before+1 && tx_tail_count==count && seen_calls==calls);
+        cow_fail=0;
+    }
+    /* A cloned packet is made private once; its retries reuse that copy and the sibling stays untouched. */
+    build(&s,0,0,120,0,ETH_P_IP);memcpy(shared,s.storage,256);memcpy(shared_copy,shared,256);
+    s.head=shared;s.data=shared+50;s.cloned=1;
+    {
+        unsigned long count=tx_tail_count;unsigned len=s.len;
+        for (int retry=0;retry<4;retry++) {
+            nic_result=-EAGAIN;
+            assert(sipa_eth_start_xmit(&s,&dev)==NETDEV_TX_BUSY);
+            assert(s.len==len && s.head==s.storage && seen_len==ETH_HLEN+124 && !memcmp(seen_tail,"\0\0\0\0",4));
+        }
+        nic_result=0;
+        assert(sipa_eth_start_xmit(&s,&dev)==NETDEV_TX_OK && tx_tail_count==count+1);
+        assert(!memcmp(shared,shared_copy,256));
+    }
+    /* Data past the network header (not seen in ndo_start_xmit) is left alone. */
+    build(&s,1,0,120,0,ETH_P_IP);s.data=s.head+70;s.len=114;
+    {
+        unsigned long count=tx_tail_count;
+        assert(sipa_eth_start_xmit(&s,&dev)==NETDEV_TX_OK && seen_len==ETH_HLEN+114 && tx_tail_count==count);
     }
     /* No memory for a private tail: the packet is dropped, the clone's sibling untouched. */
     build(&s,0,0,120,0,ETH_P_IP);memcpy(shared,s.storage,256);memcpy(shared_copy,shared,256);

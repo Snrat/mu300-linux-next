@@ -51,26 +51,30 @@ static void sipa_eth_debugfs_rmnod(struct sipa_eth *sipa_eth);
  * length is 8 (mod 16) when it follows another packet back to back: the byte
  * at IP offset (length - 24) gets the low byte of the bearer's uplink packet
  * count. The TCP/UDP checksum still arrives valid, so only SSH and TLS notice
- * (bad_record_mac). Measured on a U30 Air on 5G NSA and on China Mobile 5G
- * NSA (dikeckaan/mu300-linux#577, #581); other lengths were not hit, and stock
- * Android fails the same way (#496).
+ * (bad_record_mac). Measured on a U30 Air on 5G NSA (dikeckaan/mu300-linux
+ * #577: IP 104, 120 and 136 hit, 108, 116 and 124 not); the reporter of #581
+ * (China Mobile 5G NSA) confirmed that the tail below stops the TLS 1.3
+ * failures. Stock Android fails the same way (#496).
  *
  * tx_tail (default on) puts 4 zero bytes after such a packet in the buffer
- * handed to the IPA. The IP header, and so the packet the far end receives,
- * is unchanged: the modem side ends the packet at its IP length. Switch it off
- * at runtime (/sys/module/sipa_eth/parameters/tx_tail) to check whether a
- * network still shows the corruption without it.
+ * handed to the IPA. The IP header is unchanged, and in the IPv4 measurements
+ * the modem side ended the packet at its IP length. Switch it off at runtime
+ * (/sys/module/sipa_eth/parameters/tx_tail) to check whether a network still
+ * shows the corruption without it.
  */
 static bool tx_tail = true;
 module_param(tx_tail, bool, 0644);
 MODULE_PARM_DESC(tx_tail, "4 zero bytes after uplink IP packets whose length is 8 mod 16, IP length unchanged (default on)");
+/* Diagnostic only: shared by every sipa_eth netdev without a lock, so a count
+ * can be lost when two of them send at the same time. */
 static unsigned long tx_tail_count;
 module_param(tx_tail_count, ulong, 0444);
-MODULE_PARM_DESC(tx_tail_count, "uplink packets handed to the IPA with the 4 trailing bytes");
+MODULE_PARM_DESC(tx_tail_count, "uplink packets the IPA accepted with the 4 trailing bytes");
 
 /* 4 when 4 zero bytes now follow the IP packet, 0 when the packet is left
  * alone, -ENOMEM (skb unchanged) when no private tail could be made. The data
- * must be linear. */
+ * must be linear. The noff check is defensive: in ndo_start_xmit the data
+ * starts at or before the network header. */
 static int sipa_eth_tail(struct sk_buff *skb)
 {
 	int noff = skb_network_offset(skb);
@@ -92,7 +96,6 @@ static int sipa_eth_tail(struct sk_buff *skb)
 	    pskb_expand_head(skb, 0, 4, GFP_ATOMIC))
 		return -ENOMEM;
 	memset(skb_put(skb, 4), 0, 4);
-	tx_tail_count++;
 	return 4;
 }
 
@@ -231,10 +234,8 @@ static netdev_tx_t sipa_eth_start_xmit(struct sk_buff *skb,
 		if (csum)
 			*csum = saved_csum;
 		/* The retry decides on the tail again, from the original length. */
-		if (tail) {
+		if (tail)
 			__skb_trim(skb, skb->len - tail);
-			tx_tail_count--;
-		}
 		if (ret != -EAGAIN && ret != -EINPROGRESS) {
 			pr_err_ratelimited("fail to send, ret %d\n", ret);
 			stats->tx_errors++;
@@ -255,6 +256,8 @@ static netdev_tx_t sipa_eth_start_xmit(struct sk_buff *skb,
 	/* update netdev statistics */
 	stats->tx_packets++;
 	stats->tx_bytes += len;
+	if (tail)
+		tx_tail_count++;
 
 	return NETDEV_TX_OK;
 }

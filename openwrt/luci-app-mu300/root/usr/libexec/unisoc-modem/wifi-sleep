@@ -68,6 +68,8 @@ function configuration() {
     c.foreach('wireless','wifi-iface',r=>push(ifaces,{name:r['.name'],device:r.device,mode:r.mode,disabled:r.disabled}));
     return {c,radios,ifaces,signature:sprintf('%J',[radios,ifaces])};
 }
+// sleep.json exists exactly while owner is set. mu300-sysd's wifi_asleep() reads it (path, boot and radios) on a key
+// line, before that key's wake: keep them in step.
 function persist() {
     if (owner) {
         if (!fs.writefile(RUN+'/sleep.json.tmp',sprintf('%J',owner)) || !fs.rename(RUN+'/sleep.json.tmp',RUN+'/sleep.json'))

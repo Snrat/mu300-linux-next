@@ -371,7 +371,8 @@ int sipa_create_skb_sender(struct sipa_plat_drv_cfg *ipa,
 		dev_err(ipa->dev,
 			"alloc sender pair_cache err rx depth = 0x%x\n",
 			ep->send_fifo.rx_fifo.fifo_depth);
-		kfree(sender);
+		/* devres releases sender with the device; kfree() of it would
+		 * free a devres record's interior and devres would free it again. */
 		return -ENOMEM;
 	}
 
@@ -403,8 +404,7 @@ int sipa_create_skb_sender(struct sipa_plat_drv_cfg *ipa,
 		dev_err(sender->dev, "Failed to create kthread: sipa-free-%d\n",
 			ep->id);
 		ret = PTR_ERR(sender->free_thread);
-		kfree(sender->pair_cache);
-		kfree(sender);
+		/* As above: both are devm allocations. */
 		return ret;
 	}
 
@@ -415,8 +415,8 @@ int sipa_create_skb_sender(struct sipa_plat_drv_cfg *ipa,
 
 void destroy_sipa_skb_sender(struct sipa_skb_sender *sender)
 {
-	kfree(sender->pair_cache);
-	kfree(sender);
+	devm_kfree(sender->dev, sender->pair_cache);
+	devm_kfree(sender->dev, sender);
 }
 
 void sipa_skb_sender_add_nic(struct sipa_skb_sender *sender,
