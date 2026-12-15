@@ -7,13 +7,21 @@ R=${MU300_SYSROOT:-}
 if [ -s "$R/etc/unisoc-cpu-idle.json" ]; then
     UNISOC_IDLE_ROOT="$R" exec /usr/libexec/unisoc-modem/cpu-idle boot
 fi
-status=0
+# Deepest state first, WFI last. While WFI is disabled and a power-down state is
+# not, the idle governor must take the power-down state: it then ignores every
+# CPU latency request, also the one that keeps CPU0 powered while the secure OS
+# waits on its timer. Stock has the same order but asks the secure OS before each
+# power-down (SMC_FC_CPU_CAN_DOWN), which mainline does not. On the U30 Air the
+# 2 ms this took lost that timer while the modem was loading, and the modem never
+# started (docs/U30AIR-MODEM-SECURE-TIMER-20261215.zh-CN.md).
+set --
 for node in "$R"/sys/devices/system/cpu/cpu0/cpuidle/state*/disable; do
-    [ -f "$node" ] || continue
+    [ -f "$node" ] && set -- "$node" "$@"
+done
+for node; do
     [ "$(cat "$node" 2>/dev/null)" = 1 ] && continue
     if ! printf '1\n' > "$node"; then
         echo "mu300-lowlatency: cannot disable CPU0 idle: $node" >&2
-        status=1
+        exit 1  # the shallower states stay available
     fi
 done
-exit "$status"
