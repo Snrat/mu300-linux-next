@@ -14,6 +14,7 @@
   }
  ],
  "upgrades": {
+  "busybox": "1.37.0-r8",
   "ca-bundle": "20260816-r2",
   "dnsmasq-full": "2.93-r4",
   "iwinfo": "2026.11.28~c67b30a5-r1",
