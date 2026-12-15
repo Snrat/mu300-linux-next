@@ -922,3 +922,17 @@ U30 Air 实机（经 USB，电脑的上网改走有线网络后）：
 | U30 Air 上机（经 USB） | 设备原装上游 mu300-linux。1.3.1 的卸载停在 BCB（command `bootonce-bootloader`，recovery `recovery\n--fastboot\n`），修正后的命令行续接那次事务完成：userdata 22.96 GiB，已用空间不变，区域头清零，Magisk 模块标记删除。随后用签名的 1.3.2 Windows 包安装：在线缩容到 18.96 GiB，新建 4 GiB 分区，版本、内核、软件包和服务正常，内核日志没有 Oops/BUG/WARNING。数据卡切到 SIM2 后联网，但连不上 github.com（连接超时）。在设备本机的 GitHub 式跳转服务上，检查更新、检查扩展、在线安装并卸载 homeproxy 都正常，下载目录都是版本目录 |
 | 发布 | 设为最新版，11 个文件的 SHA-256 都与本地一致。用 1.3.2 的 `fetch` 从 latest 取到的下载目录是 `releases/download/fusion-1.3.2`，索引 `d4d6899e…` 的签名正确，升级包返回 200。`main` 快进到本记录所在提交 |
 
+## 2026-12-14 上游审查采用批次的测试构建 fusion-1.3.3-batch1（2026-12-15）
+
+只用于这一轮上机，不发布；版本名排在 1.3.2 之后（e362262f）。
+
+| 项 | 结果 |
+|---|---|
+| 内容 | 用户 2026-12-15 同意执行审查报告的全部建议（含可选）：sipa_v3（补齐 #557、#576 重载、#577/#581 上行补尾，2ec5ad9a）、SC2355 转发元数据（8e588e85）、短信文本模式 emoji（3b2b75ea）、锁频回读（711d18ae）、`/run` 0755（b457881d）、Wi-Fi 键长按切换热点（9a22ff92）、实体卡切换（8aeea2a0），复核修正（22e24570），软件源的 busybox 1.37.0-r8（9b8ed938，只有安全修复） |
+| 离线总回归（9b8ed938，对比 93e2d405） | 主树 1843 个（跳过 45）没有失败，比基线多 42 个；Pro 240 个（跳过 9）；Pro 发布检查 36 个脚本全部通过。第一遍里 `test_mu300_ext` 超时：构建机上一个没有后台程序的 FUSE 挂载让每次 `sync` 都卡住，重启 WSL 后单独重跑通过 |
+| 对照工具 | `boot/init` 和 Pro 的两个 init 变了（`/run` 那一行），测试包的哈希随之变化。按 README 用 27 个一一对应的替换改写第一层、重录第二层，`golden_diff.py` 两层都没有别的差异，156 个场景两层相同（f2ace25d） |
+| 构建 | 第一次停在软件包审核：源里的 busybox 到了 r8（OpenWrt 20a90b487bbc、b8e9f5fbd877）。核对后登记，两个 Pro 预备根 `rebuild-root`，第二次 15 分钟完成；`sipa-core.ko`、`sipa_eth.ko`、`sprd_wlan_combo.ko` 重新编译，`sipa_eth.ko` 带 `tx_tail` 参数 |
+| 与 1.3.2 对比 | 软件包只多 busybox 1.37.0-r6 → r8；三个机型都有启动文件、内核模块和系统根的变化 |
+| 包 | 未签名在 `/srv/fusion/t-ext/release/batch1215/`：device-update 79,807,735 字节 |
+| U30 Air 上机 | 待测：等维护者同意签名 device-update，并把设备接上 USB |
+
