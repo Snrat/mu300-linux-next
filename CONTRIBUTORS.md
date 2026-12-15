@@ -114,6 +114,13 @@ GitHub 的 Contributors 侧栏只统计默认分支上的提交作者，而且�
 | `3fc8bd66`、`b423f687` 计费年和按剩余量校准，先显示剩余 | dikeckaan/mu300-linux#519（MichaelJiangg 的 #457），在 kano 的流量账本上改写 | @MichaelJiangg、@dikeckaan（提交内 Co-authored-by） |
 | `14327686` U30 Pro 屏幕流量页、数据开关和认证信息页 | kanoqwq/u30pro_openwrt `f1992984` 的屏幕部分 | @kanoqwq（提交内 Co-authored-by） |
 | `01034733`、`f7998bd8` 主线 7.3：`PROC_SYSCTL` 并入 `SYSCTL` 的配置检查；Wi-Fi 驱动按值取 cookie、新的 `dma_capable()` | dikeckaan/mu300-linux `2ea6d42b`、`6bc5ee1d` | @dikeckaan（提交内 Co-authored-by） |
+| `2ec5ad9a` sipa_v3：补齐 #557 漏掉的两处、驱动可以卸载重载、5G 上行长度 ≡8 (mod 16) 的包补 4 字节尾部 | dikeckaan/mu300-linux#557（subezhj）、#576、#577（未合并 PR）、#581 的实测，kanoqwq/mu300-linux `1c7e47ea`，kanoqwq/u30pro_openwrt `beef1e1b` | @subezhj、@6jjvv6c56r-droid、@yukko233、@kanoqwq（提交内 Co-authored-by） |
+| `8e588e85` SC2355 转发的 Wi-Fi 帧带上协议和报头 | kanoqwq/mu300-linux `1c7e47ea` | @kanoqwq（提交内 Co-authored-by） |
+| `3b2b75ea` 短信文本模式的 emoji | kanoqwq/mu300-linux `1c7e47ea` | @kanoqwq（提交内 Co-authored-by） |
+| `711d18ae` 锁频回读不完整时保留缓存 | kanoqwq/mu300-linux `1c7e47ea` | @kanoqwq（提交内 Co-authored-by） |
+| `b457881d` `/run` 按 0755、nosuid、nodev 挂载 | dikeckaan/mu300-linux#453 | @dikeckaan（提交内 Co-authored-by） |
+| `9a22ff92` Wi-Fi 键长按切换保存的热点开关，自动休眠中算作关 | kanoqwq/mu300-linux `1c7e47ea`（休眠部分是改写） | @kanoqwq（提交内 Co-authored-by） |
+| `8aeea2a0` 实体卡切换：选卡只写数字、AT 无回复按一次未就绪、回滚规则 | kanoqwq/u30pro_openwrt `81220ec5`、`beef1e1b`，kanoqwq/mu300-linux `1c7e47ea` | @kanoqwq（提交内 Co-authored-by） |
 
 `5f9a199a`（WiFi 驱动不打印密码）取自上游 `9dbe5893`、`5a21c666`，这两个提交本来就是 Snrat 的。
 
@@ -126,6 +133,9 @@ GitHub 的 Contributors 侧栏只统计默认分支上的提交作者，而且�
 | [@cyjx007](https://github.com/cyjx007) | 报告 dikeckaan/mu300-linux#339（WCN EDMA 日志刷屏），修复提交 `91027fa6` 以 Co-authored-by 署名 |
 | [@FR46M3N7-P4R71CL3](https://github.com/FR46M3N7-P4R71CL3) | 报告 dikeckaan/mu300-linux#495（只有 IPv6 的运营商拨不上号）并贴出补丁，`4d39705f` 以 Co-authored-by 署名 |
 | [@atopos31](https://github.com/atopos31) | 报告 dikeckaan/mu300-linux#573（运营商换 IPv4 后下行停滞），附实测日志和换地址时重建连接的本地验证；`6d7b5c5b` 改写采用，以 Co-authored-by 署名 |
+| [@subezhj](https://github.com/subezhj) | dikeckaan/mu300-linux#557（来自 #534）的 sipa_v3 修正，其中两处在 `2ec5ad9a` 补齐，以 Co-authored-by 署名 |
+| [@6jjvv6c56r-droid](https://github.com/6jjvv6c56r-droid) | dikeckaan/mu300-linux#576（sipa_eth 卸载重载）和 #577（5G 上行补尾，附 U30 Air 上的定位实测），`2ec5ad9a` 改写采用，以 Co-authored-by 署名 |
+| [@yukko233](https://github.com/yukko233) | 报告 dikeckaan/mu300-linux#581（中国移动 5G 的 TLS 1.3 `bad_record_mac`）并实测 #577 的补尾规则；`2ec5ad9a` 以 Co-authored-by 署名 |
 | Eliott PXL（没有 GitHub 账号） | DeeJayMX/mu300-linux `330b4f9d` 的作者：LTE 时间提前量，经 dikeckaan/mu300-linux#547 移植，`dc1fcd0e` 以 Co-authored-by 署名 |
 | [@Xiaol1n173](https://github.com/Xiaol1n173) | 问题报告，提交 `0c63d0a4` 中致谢 |
 | [@eamonxg](https://github.com/eamonxg) | OpenWrt 面板相关工作，提交 `d2aea7dc` 中致谢 |
