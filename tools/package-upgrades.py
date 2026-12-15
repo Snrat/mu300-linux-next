@@ -11,8 +11,10 @@ back, each hold with its reason. Both builders run, after all their `apk add`:
   package-upgrades.py check  --root R --plan PLAN          stop unless PLAN is exactly reviewed upgrades
   apk upgrade --ignore NAMES
   package-upgrades.py record --root R --plan PLAN --before DB --out RECEIPT
+  package-upgrades.py alternatives --root R                put back the links other packages took from busybox
 
-(openwrt/build-rootfs.sh in its build container, platforms/ums9632/tools/u30pro-package.py on the prepared root.)
+(openwrt/build-rootfs.sh in its build container, platforms/ums9632/tools/u30pro-package.py on the prepared root,
+which applies the alternatives itself.)
 
 Never upgraded: kernel and kmod-* (the base system's kernel records stay, docs/NATIVE-KERNEL-APK.zh-CN.md), every
 package pinned in world (local builds are pinned by checksum: hostapd/wpad, wifi-scripts, libiwinfo, block-mount,
@@ -33,6 +35,7 @@ import fnmatch
 import hashlib
 import io
 import json
+import os
 import re
 import sys
 import tarfile
@@ -207,6 +210,41 @@ def record(root, lock, text, before_db, lock_sha=None):
             'upgrades': [{'name': n, 'from': plan[n][0], 'to': plan[n][1]} for n in sorted(plan)]}
 
 
+def alternatives(root):
+    """Point every link named in lib/apk/packages/*.alternatives at its highest priority; returns what changed.
+
+    busybox carries its applet links as package files, so upgrading it puts them back over the links other packages
+    took (/sbin/ip of ip-full, /usr/bin/flock of flock), and only those packages' own install scripts would restore
+    them. fusion-1.3.3-batch1 shipped busybox's ip that way: no `ip monitor`, so no IPv6 neighbour learning."""
+    root = Path(root)
+    offers = {}
+    for manifest in sorted((root / 'lib/apk/packages').glob('*.alternatives')):
+        for row in manifest.read_text(encoding='utf-8').split():
+            parts = row.split(':')
+            if len(parts) != 3 or not parts[0].isdigit() or not all(
+                    n.startswith('/') and '..' not in n.split('/') for n in parts[1:]):
+                raise Stop(f'{manifest}: invalid alternative {row}')
+            offers.setdefault(parts[1], set()).add((int(parts[0]), parts[2]))
+    changed = []
+    for link, offered in sorted(offers.items()):
+        best = max(offered)[0]
+        targets = sorted(target for priority, target in offered if priority == best)
+        if len(targets) > 1:
+            raise Stop(f'{link}: {" and ".join(targets)} have the same priority {best}')
+        target, path = targets[0], root / link.lstrip('/')
+        if not (root / target.lstrip('/')).is_file():
+            raise Stop(f'{link}: its alternative {target} is missing')
+        now = os.readlink(path) if path.is_symlink() else None
+        if now == target:
+            continue
+        if now is None and path.exists():
+            raise Stop(f'{link} is a file, not a link to {target}')
+        path.unlink(missing_ok=True)
+        path.symlink_to(target)
+        changed.append((link, now, target))
+    return changed
+
+
 def check_plan_after(lock, text):
     actions, ok, errors = parse_plan(text)
     if errors or not ok or any(a != 'Upgrading' for a, _, _ in actions):
@@ -327,6 +365,8 @@ def main(argv=None):
             p.add_argument('--plan', type=Path, action='append', default=[])
             p.add_argument('--db', type=Path, help='an installed database the build stopped on')
             p.add_argument('--write', action='store_true')
+    p = sub.add_parser('alternatives')
+    p.add_argument('--root', type=Path, required=True)
     p = sub.add_parser('notes')
     p.add_argument('--lang', choices=('zh', 'en'), default='zh')
     p.add_argument('source', nargs='+')
@@ -336,6 +376,10 @@ def main(argv=None):
     try:
         if args.command == 'notes':
             print(notes([r for s in args.source for r in read_receipts(s)], args.lang), end='')
+            return 0
+        if args.command == 'alternatives':
+            for link, old, new in alternatives(args.root):
+                print(f'{link} -> {new} (was {old or "missing"})')
             return 0
         lock = load_lock(args.lock)
         if args.command == 'ignore':

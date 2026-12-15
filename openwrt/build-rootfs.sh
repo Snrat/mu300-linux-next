@@ -234,6 +234,8 @@ if [ "$FLAVOUR" = openwrt ]; then
         cp /lib/apk/db/installed "/out/$OUT.apk-installed"
         exit 1
     fi
+    # an upgraded busybox has put its own /sbin/ip and /usr/bin/flock back over the full ones
+    $pu alternatives --root / || exit 1
 else
     echo "$FLAVOUR has no reviewed package upgrade list: its packages stay at the release versions" >&2
 fi

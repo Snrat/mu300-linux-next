@@ -1,8 +1,10 @@
 """tools/package-upgrades.py: the images' packages move only to reviewed versions, and nothing else moves."""
+import contextlib
 import hashlib
 import importlib.util
 import io
 import json
+import os
 import re
 import tarfile
 import tempfile
@@ -220,6 +222,67 @@ class Upgrades(unittest.TestCase):
             pu.read_receipts(self.root / 'other.zip')
 
 
+class Alternatives(unittest.TestCase):
+    """The links an upgraded busybox takes back (fusion-1.3.3-batch1: /sbin/ip was busybox's again)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        for name in ('bin/busybox', 'usr/libexec/ip-full', 'usr/libexec/ip-tiny', 'usr/bin/util-linux-flock'):
+            (self.root / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / name).write_text(name)
+        (self.root / 'lib/apk/packages').mkdir(parents=True)
+        (self.root / 'sbin').mkdir()
+        self.offer('ip-full', '300:/sbin/ip:/usr/libexec/ip-full')
+        self.offer('flock', '200:/usr/bin/flock:/usr/bin/util-linux-flock')
+        # as busybox's package brings them
+        (self.root / 'sbin/ip').symlink_to('../bin/busybox')
+        (self.root / 'usr/bin/flock').symlink_to('../../bin/busybox')
+        (self.root / 'sbin/route').symlink_to('../bin/busybox')
+
+    def offer(self, package, *rows):
+        (self.root / f'lib/apk/packages/{package}.alternatives').write_text('\n'.join(rows) + '\n')
+
+    def links(self):
+        return [os.readlink(self.root / n) for n in ('sbin/ip', 'usr/bin/flock', 'sbin/route')]
+
+    def test_links_return_to_the_full_tools(self):
+        self.assertEqual([c[0] for c in pu.alternatives(self.root)], ['/sbin/ip', '/usr/bin/flock'])
+        want = ['/usr/libexec/ip-full', '/usr/bin/util-linux-flock', '../bin/busybox']
+        self.assertEqual(self.links(), want)
+        self.assertEqual(pu.alternatives(self.root), [])
+        self.assertEqual(self.links(), want)
+
+    def test_command_reports_the_changes(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(pu.main(['alternatives', '--root', str(self.root)]), 0)
+        self.assertIn('/sbin/ip -> /usr/libexec/ip-full (was ../bin/busybox)', out.getvalue())
+
+    def test_highest_priority_and_a_missing_link(self):
+        self.offer('ip-tiny', '200:/sbin/ip:/usr/libexec/ip-tiny')
+        (self.root / 'sbin/ip').unlink()
+        self.assertIn(('/sbin/ip', None, '/usr/libexec/ip-full'), pu.alternatives(self.root))
+        # a tie below the winner does not matter, one at the top does
+        self.offer('ip-other', '200:/sbin/ip:/bin/busybox')
+        self.assertEqual(pu.alternatives(self.root), [])
+        self.offer('ip-other', '300:/sbin/ip:/bin/busybox')
+        with self.assertRaisesRegex(pu.Stop, 'same priority 300'):
+            pu.alternatives(self.root)
+
+    def test_what_stops_the_build(self):
+        for rows, message in ((('300:/sbin/ip:/usr/libexec/gone',), 'is missing'),
+                              (('300:/../etc/ip:/bin/busybox',), 'invalid alternative'),
+                              (('high:/sbin/ip:/bin/busybox',), 'invalid alternative'),
+                              (('300:/bin/busybox:/usr/libexec/ip-full',), 'is a file, not a link')):
+            with self.subTest(rows=rows):
+                self.offer('ip-full', *rows)
+                with self.assertRaisesRegex(pu.Stop, message):
+                    pu.alternatives(self.root)
+        self.assertEqual((self.root / 'bin/busybox').read_text(), 'bin/busybox')
+
+
 class ReviewedList(unittest.TestCase):
     """The committed list and how the two builders use it."""
 
@@ -254,6 +317,10 @@ class ReviewedList(unittest.TestCase):
         self.assertEqual(body.count('apk del luci-app-attendedsysupgrade'), 1)
         self.assertLess(body.index('$pu check'), upgrade)
         self.assertLess(upgrade, body.index('$pu record'))
+        # the links busybox takes back are restored before the image is copied, and a failure stops the build
+        restore = body.index('$pu alternatives --root / || exit 1')
+        self.assertLess(upgrade, restore)
+        self.assertLess(restore, body.index('cp -a "$e" $R/'))
         self.assertIn('--out /usr/share/mu300/package-upgrades.json', body)
         # No retained root here: every build upgrades a new container of the imported base and records against the
         # database it copied in the same run, so a failed record leaves nothing for the next build to record only in
