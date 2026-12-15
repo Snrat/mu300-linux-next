@@ -20,7 +20,6 @@
 #include <linux/platform_device.h>
 #include <linux/regmap.h>
 #include <linux/time.h>
-#include <linux/version.h>
 
 /* UMS9620/QogirN6Pro port from ZTE U30 Air vendor driver.
  * Preserve PHY calibration and Hibern8 clock/refclk sequencing.
@@ -244,33 +243,33 @@ static int ufs_sprd_init(struct ufs_hba *hba)
 	ret = ufs_sprd_get_syscon_reg(dev->of_node, &host->phy_sram_ext_ld_done,
 				      "phy_sram_ext_ld_done");
 	if (ret < 0)
-		return -ENODEV;
+		goto out_mphy_disable;
 
 	ret = ufs_sprd_get_syscon_reg(dev->of_node, &host->phy_sram_bypass,
 				      "phy_sram_bypass");
 	if (ret < 0)
-		return -ENODEV;
+		goto out_mphy_disable;
 
 	ret = ufs_sprd_get_syscon_reg(dev->of_node, &host->phy_sram_init_done,
 				      "phy_sram_init_done");
 	if (ret < 0)
-		return -ENODEV;
+		goto out_mphy_disable;
 
 	ret = ufs_sprd_get_syscon_reg(dev->of_node, &host->aon_apb_ufs_clk_en,
 				      "aon_apb_ufs_clk_en");
 	if (ret < 0)
-		 return -ENODEV;
+		goto out_mphy_disable;
 
 	ret = ufs_sprd_get_syscon_reg(dev->of_node, &host->ufsdev_refclk_en,
 				      "ufsdev_refclk_en");
 	if (ret < 0)
-		return -ENODEV;
+		goto out_mphy_disable;
 
 	ret = ufs_sprd_get_syscon_reg(dev->of_node,
 					&host->usb31pllv_ref2mphy_en,
 				      "usb31pllv_ref2mphy_en");
 	if (ret < 0)
-		return -ENODEV;
+		goto out_mphy_disable;
 
 	host->hclk = devm_clk_get(&pdev->dev, "ufs_hclk");
 	if (IS_ERR(host->hclk)) {
@@ -300,7 +299,7 @@ static int ufs_sprd_init(struct ufs_hba *hba)
 		dev_err(dev, "%s get ufsdev_soft_rst failed, err%ld\n",
 			__func__, PTR_ERR(host->aon_apb_ufs_rst));
 		host->aon_apb_ufs_rst = NULL;
-		return -ENODEV;
+		goto out_mphy_disable;
 	}
 
 	host->ap_ahb_ufs_rst = devm_reset_control_get(dev, "ufs_soft_rst");
@@ -308,7 +307,7 @@ static int ufs_sprd_init(struct ufs_hba *hba)
 		dev_err(dev, "%s get ufs_soft_rst failed, err%ld\n",
 			__func__, PTR_ERR(host->ap_ahb_ufs_rst));
 		host->ap_ahb_ufs_rst = NULL;
-		return -ENODEV;
+		goto out_mphy_disable;
 	}
 
 
@@ -326,6 +325,11 @@ static int ufs_sprd_init(struct ufs_hba *hba)
 	}
 
 	return 0;
+
+/* the core calls ->exit() only after a successful ->init() */
+out_mphy_disable:
+	regulator_disable(host->vdd_mphy);
+	return -ENODEV;
 
 out_variant_clear:
 	return ret;
@@ -645,9 +649,6 @@ static int ufs_sprd_hce_enable_notify(struct ufs_hba *hba,
 
 static int ufs_sprd_pwr_change_notify(struct ufs_hba *hba,
 				enum ufs_notify_change_status status,
-#if LINUX_VERSION_CODE < KERNEL_VERSION(7, 0, 0)
-				const struct ufs_pa_layer_attr *dev_max_params,
-#endif
 				struct ufs_pa_layer_attr *dev_req_params)
 {
 	int err = 0;
@@ -660,10 +661,6 @@ static int ufs_sprd_pwr_change_notify(struct ufs_hba *hba,
 
 	switch (status) {
 	case PRE_CHANGE:
-#if LINUX_VERSION_CODE < KERNEL_VERSION(7, 0, 0)
-		memcpy(dev_req_params, dev_max_params,
-				       sizeof(struct ufs_pa_layer_attr));
-#endif
 		if (dev_req_params->gear_rx == UFS_HS_G4)
 			ufshcd_dme_set(hba, UIC_ARG_MIB(PA_TXHSADAPTTYPE), 0x0);
 		break;
@@ -681,6 +678,39 @@ static int ufs_sprd_pwr_change_notify(struct ufs_hba *hba,
 out:
 	return err;
 }
+
+/*
+ * Until "scsi: ufs: core: Introduce a new ufshcd vops negotiate_pwr_mode()"
+ * (7.1, backported to 6.18.68; 7.0.y does not have it) PRE_CHANGE also had to
+ * fill in the mode to change to. This controller takes the desired mode as it
+ * is, which is what the newer core does itself without a negotiate callback.
+ */
+static int __maybe_unused
+ufs_sprd_pwr_change_notify_desired(struct ufs_hba *hba,
+				   enum ufs_notify_change_status status,
+				   const struct ufs_pa_layer_attr *dev_max_params,
+				   struct ufs_pa_layer_attr *dev_req_params)
+{
+	if (status == PRE_CHANGE && dev_req_params)
+		memcpy(dev_req_params, dev_max_params, sizeof(*dev_req_params));
+
+	return ufs_sprd_pwr_change_notify(hba, status, dev_req_params);
+}
+
+/*
+ * Take the form this kernel's callback has. The type decides rather than a
+ * version, because the change was backported to some stable branches only; any
+ * third form stops the build here.
+ */
+#define UFS_SPRD_PWR_CHANGE_NOTIFY \
+	_Generic(((struct ufs_hba_variant_ops *)NULL)->pwr_change_notify, \
+		 int (*)(struct ufs_hba *, enum ufs_notify_change_status, \
+			 struct ufs_pa_layer_attr *): \
+			ufs_sprd_pwr_change_notify, \
+		 int (*)(struct ufs_hba *, enum ufs_notify_change_status, \
+			 const struct ufs_pa_layer_attr *, \
+			 struct ufs_pa_layer_attr *): \
+			ufs_sprd_pwr_change_notify_desired)
 
 static void ufs_sprd_hibern8_notify(struct ufs_hba *hba,
 				enum uic_cmd_dme cmd,
@@ -780,7 +810,7 @@ static struct ufs_hba_variant_ops ufs_hba_sprd_vops = {
 	.exit = ufs_sprd_exit,
 	.get_ufs_hci_version = ufs_sprd_get_ufs_hci_version,
 	.hce_enable_notify = ufs_sprd_hce_enable_notify,
-	.pwr_change_notify = ufs_sprd_pwr_change_notify,
+	.pwr_change_notify = UFS_SPRD_PWR_CHANGE_NOTIFY,
 	.hibern8_notify = ufs_sprd_hibern8_notify,
 	.dbg_register_dump = ufs_sprd_dbg_register_dump,
 	.device_reset = ufs_sprd_device_reset,
