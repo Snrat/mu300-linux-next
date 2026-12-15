@@ -128,6 +128,12 @@
 - 会改动已装软件包的更新，需要保留的旧版本副本作为退路。fusion-1.0.0 装的扩展没有副本，先用同一版本的包再 `install` 一次即可补上副本，不改动软件包。只新增软件包的更新不需要副本。
 - 失败或中途断电时，用副本里旧版本的 APK 把改过版本的软件包装回去，再删掉新加的软件包；仍有残留时事务记录改名为 `.transaction-failed.json` 并报告。
 - 配置：apk 遇到与软件包默认内容不同的 `/etc` 文件（用户改过的，或系统更新时带回来的）会保留现有文件，把新默认内容写成 `*.apk-new`。`mu300-ext` 删除这些扩展软件包留下的 `*.apk-new`，配置保持原样，并在输出里列出；别的软件包的 `*.apk-new` 不动。
+- 更新后重启服务：更新前，`mu300-ext` 记下这个扩展自己的软件包带的启动脚本（软件包数据库里的 `/etc/init.d/*`）中哪些正在运行；更新完成、扩展记录写好以后，只重启这些。原因是 OpenWrt 的 post-upgrade 步骤只执行 `start`：Nikki 和 HomeProxy 的启动命令没变，procd 不动正在运行的旧内核；OpenClash 的脚本发现已在运行就退出；PassWall2 会自己重启，但那时 Xray 的软件包还没换上。
+  - 判断是否在运行：用 procd 的脚本看 `ubus call service list` 里有没有运行中的实例。PassWall2 不用 procd，它的 `running` 只打印帮助并返回 0，所以改看有没有从 `/tmp`（或 `/var`）下以脚本名命名的目录启动的程序，例如 `/tmp/etc/passwall2/bin/xray`。
+  - 更新前没在运行的不重启；首次安装（包括新系统首次启动时安装 `pending/` 里的包）、重装同一版本、没有改动任何软件包的更新、切换、卸载和失败后的回滚都不重启。
+  - 重启失败，或重启后约 5 秒仍没有运行，不影响更新结果，只报告：标准错误、系统日志、`last-install.json` 的 `message`（经 `pending/` 安装时）和网页的状态信息里都写明是哪个服务，请手动执行 `/etc/init.d/<名称> restart`。
+  - apk 的 post-upgrade 步骤仍会对扩展的启动脚本执行 `start`：用户手动停掉、但扩展自己的设置里仍然启用的服务，会被它启动，这是 OpenWrt 软件包升级的固有行为。
+  - apk 和启动脚本运行时不继承 `mu300-ext` 与 `fusion-update` 的锁，锁由等待它们结束的 shell 持有。这样由软件包脚本启动的服务不会占着锁：以前在 PassWall2 运行时更新它，xray 进程会一直占着 `mu300-ext` 的锁，之后的扩展操作都报“另一个 mu300-ext 正在运行”，直到 PassWall2 停止或重启。另一方面，`mu300-ext` 自己被强行结束而 apk 还在运行时，下一次操作仍会被拒绝，等 apk 结束后才回滚中断的安装。
 
 ## 切换互斥组中的扩展
 
@@ -180,7 +186,9 @@
 - 删掉带过去的扩展记录、副本和未完成的事务记录（新系统的软件包数据库里还没有这些扩展）；
 - 把扩展的软件包从“用户自装包”名单（`/etc/mu300/user-packages/wanted` 和 `files`）里去掉，首次启动不会去官方软件源找它们；
 - 把被挪到 `/etc/mu300/orphaned-config` 的扩展配置放回 `/etc/config`；
-- 复制只属于扩展软件包的 `/etc` 目录，例如 `/etc/openclash` 里的配置、订阅和内核；`/etc/config`、`/etc/init.d` 这类别的软件包也用的目录不复制。
+- 复制只属于扩展软件包的 `/etc` 目录，例如 `/etc/openclash` 里的配置和订阅；`/etc/config`、`/etc/init.d` 这类别的软件包也用的目录不复制。扩展软件包自带、而且没有改过的文件不带过去，由新系统里安装的包提供：按旧系统 apk 数据库里的校验和（`Z:` 行）比较，规则与 apk 相同，只看内容，链接看目标。用户加的文件、改过的文件、不属于任何软件包的文件，以及数据库里没有可用校验和的文件照常带过去，目录也照常。`/etc/config` 里扩展自带、没改过的默认设置同样留给新包。
+
+  原因：apk 遇到数据库里没有记录的文件时保留现有文件，把新文件写成 `*.apk-new`，随后被 `mu300-ext` 删除。以前整个目录都带过去，新系统装更新的扩展版本时，没改过的旧脚本和旧内核会顶掉新的：Nikki 1.27.0 的后端要用 `/etc/nikki/ucode/include.uc` 里的新函数，旧文件里没有；OpenClash 会继续用旧的 `core/clash_meta`。重装同一版本时，文件和原来一样。这个处理由执行更新的那一份 `fusion-update` 完成：从 fusion-1.3.2 或更早版本在网页上更新时用的还是旧做法（优先重装保留的同一版本，不会混用）；用电脑安装器更新时用的是随新版本上传的程序。
 
 回退到上一版本时，旧系统里的扩展记录、副本和软件包原样都在。
 
@@ -213,6 +221,7 @@
 - 实机：只有 U30 Air / M3。分别验证不选、只选 PassWall2、只选 OpenClash 三种情况；验证系统整包更新之后扩展仍在，以及网页上的安装、更新、卸载和互斥组提示。Pro 只做离线测试。Nikki 和 HomeProxy 至今只有离线结果，见文末。
 - 合集与切换（2026-12-04，只有离线测试，尚未在实机上验证）：`tests/test_fusion_extensions.py` 的 `Bundle`（合集的生成、逐字节可重现、单独检查、过期合集阻止发布、发布命令，以及设备读不了或与索引不符的合集被拒绝）；`tests/test_mu300_ext.py` 的 `Switch`（不加参数时拒绝、`check --switch` 不改动、切换后旧扩展的配置删除而别的配置不动、新扩展安装失败或旧扩展卸载失败时恢复旧扩展和它的配置、没有保留安装包时不切换、三个阶段断电后的恢复、新记录已写好时只清理、损坏的切换记录）和 `Bundle`（合集的 `inspect`、按 id 安装、在合集里切换、篡改的包、多余或缺少的文件、子路径、目录、未签名、别的密钥或命名空间签的索引），在目标 rootfs 容器里运行真实的 `mu300-ext` 和 busybox `unzip`，apk 换成 `tests/fixtures/fake-apk`（新增 `<模式>-once`：只让第一次真正的 `apk add` 失败）；`tests/test_fusion_update.py`（上传的包和合集、`--switch` 的传递、未完成的切换阻止整包更新、`.switch-failed.json` 不带进新系统）；`tests/test_fusion_extensions_page.py`（网页后端和界面）。实机待做：U30 Air 上传合集安装，PassWall2 与 OpenClash 互相切换，以及切换失败时的恢复。
 - 安装器导入合集（2026-12-06，G8，只有离线测试）：Go 测试 `internal/extension/bundle_test.go`（合集的读取、按载荷挑选、取出包，以及没有签名、别的密钥或命名空间、改过的索引、多余或缺少的文件、改过或变长的包、目录、子路径、重名、不安全的名字、设备读不了的压缩方式、索引字段各种错误的拒绝）、`internal/service/extensions_test.go`（`extension_ids` 的选择规则）、`internal/txn/choices_test.go`、`internal/update/update_test.go`（`--update` 拒绝合集，不连接设备）、`internal/gui/model_test.go`（图形界面导入合集后按 id 选）。对照工具新增 3 个 Go 专有场景（合集用 `installer/backend/fusion_extensions.py` 生成，由对照用的测试密钥签名）：`cli-tf-extension-bundle`（TF 安装从合集选一个，镜像里是合集里的那份字节）、`plan-extension-bundle`（计划的拒绝和成功）、`cli-update-extension-bundle`。
+- 更新后重启服务与整包更新不带未改文件（2026-12-15，只有离线测试，尚未在实机上验证）：`tests/test_mu300_ext.py` 的 `Services` 在目标 rootfs 容器里用真实的 `rc.common` 和 `procd.sh`（ubus 的 `service` 对象用模型代替）检查：更新后运行的是新内核、停着的不重启、重启失败只报告、首次安装/重装/切换/卸载/回滚不重启、锁不留给服务；`Install` 检查 `mu300-ext` 被强行结束而 apk 还在运行时，下一次操作被拒绝，apk 结束后整体回滚（另用真实 apk 和 HomeProxy 扩展包核对过，软件包数据库和 `world` 恢复到逐字节相同）；`RealReinstall` 用真实 apk 和四个已发布的扩展包，按 `extensions_carry` 的结果重装，三份镜像上扩展自己的 `/etc` 目录与原来逐文件相同；`tests/test_fusion_update.py` 的 `Extensions` 检查新版本不与旧文件混用。另用重新打包的“下一版本”和四个扩展真实的启动脚本离线核对过：旧的 `mu300-ext` 更新后四个扩展都停留在旧内核，现在都换成新内核。实机待做：四个扩展分别在运行中原地更新，看运行的内核版本、断网时间，以及防火墙和 DNS 是否恢复。
 
 ## 构建方法与锁定版本（2026-11-29）
 
@@ -231,7 +240,7 @@ python3 tools/build-extension.py openclash --workspace WS --output release/exten
 - 配方的软件包可以列出 `patches`（文件在 `openwrt/extensions/<id>/patches/`）。SDK 构建在核对 Makefile 之后，按顺序用 `patch -p1 --fuzz=0` 打到复制出的包目录上，先试打一遍，任何一处对不上就停止。补丁计入配方指纹，并随包发出（见上文“扩展包格式”）。改了内容的软件包要同时提高 `release`，否则已装旧版的设备升级时，apk 会把同版本号的包当作没变。
 - 构建依次：按提交取源码 → 在 SDK 里编译 → 对默认镜像 + 官方 25.12.6 源 + 新编译的 APK 模拟 `apk add <world>`（任何对默认镜像已有软件包的升级、降级、替换、删除，以及缺依赖，都使构建失败）→ 收集闭包 → 写 `extension.json` 和 `LICENSES/` → 在每个给出的镜像上只用包内 APK 再模拟一次（不联网、不连软件源，即 `mu300-ext` 的安装方式）→ 用 `installer/backend/extension.py` 校验。
 - 官方源的 APK 由 apk 按已签名索引校验下载；这些单个 APK 本身不带签名，所以构建只记录下载时的 SHA-256，复用缓存时核对。自己编译的 APK 未签名，apk 安装时用 `--allow-untrusted`；来源由扩展包的清单签名保证（见上文“扩展包格式”）。构建出的包本身未签名，发布前按“签名与发布”签名。
-- 离线测试：`python3 tools/tests/test-extension-build.py`、`python3 installer/tests/test_extension.py`、`python3 -m unittest tests.test_desktop_extensions tests.test_mu300_ext`。`test_mu300_ext` 在目标 rootfs 容器里运行真实的 `mu300-ext` 和 busybox `unzip`，apk 换成 `tests/fixtures/fake-apk`（它也模拟升级和 `*.apk-new`）；需要 `MU300_TEST_RUNTIME_IMAGE=localhost/u30pro-rootfs:25.12.6` 和 `MU300_TEST_BUSYBOX`（发行输入里的完整 busybox）。签名扩展包的用例要调用更新器的 python3 辅助程序，只在带 python3 的镜像里运行（例如用 `podman import --arch arm64` 导入一份发行的 `mu300-openwrt.tar.gz`），主机还要有 `ssh-keygen`。再给 `MU300_TEST_EXTENSIONS`（构建好的扩展包目录）和 `MU300_TEST_DEFAULT_ROOTFS`（默认镜像的 `mu300-openwrt.tar.gz`）时，还会用真实 apk 对默认镜像的软件包数据库模拟每个扩展包，并按系统整包更新的方式真实重装一遍（`RealReinstall`）；对三个镜像各运行一次。扩展索引和发布命令见 `tests/test_fusion_extensions.py`，设备端见 `tests/test_fusion_update.py` 的 `Extensions`，网页见 `tests/test_fusion_extensions_page.py` 和 `openwrt/tests/fusion-extensions-browser.py`。
+- 离线测试：`python3 tools/tests/test-extension-build.py`、`python3 installer/tests/test_extension.py`、`python3 -m unittest tests.test_desktop_extensions tests.test_mu300_ext`。`test_mu300_ext` 在目标 rootfs 容器里运行真实的 `mu300-ext` 和 busybox `unzip`，apk 换成 `tests/fixtures/fake-apk`（它也模拟升级、`*.apk-new` 和软件包的 post-install/post-upgrade 脚本）；需要 `MU300_TEST_RUNTIME_IMAGE=localhost/u30pro-rootfs:25.12.6` 和 `MU300_TEST_BUSYBOX`（发行输入里的完整 busybox）。签名扩展包的用例要调用更新器的 python3 辅助程序，只在带 python3 的镜像里运行（例如用 `podman import --arch arm64` 导入一份发行的 `mu300-openwrt.tar.gz`），主机还要有 `ssh-keygen`。再给 `MU300_TEST_EXTENSIONS`（构建好的扩展包目录）和 `MU300_TEST_DEFAULT_ROOTFS`（默认镜像的 `mu300-openwrt.tar.gz`）时，还会用真实 apk 对默认镜像的软件包数据库模拟每个扩展包，并按系统整包更新的方式真实重装一遍（`RealReinstall`）；对三个镜像各运行一次。扩展索引和发布命令见 `tests/test_fusion_extensions.py`，设备端见 `tests/test_fusion_update.py` 的 `Extensions`，网页见 `tests/test_fusion_extensions_page.py` 和 `openwrt/tests/fusion-extensions-browser.py`。
 
 | 扩展 | 版本 | 上游（锁定提交） | 许可 |
 | --- | --- | --- | --- |

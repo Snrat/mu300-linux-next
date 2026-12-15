@@ -6,6 +6,7 @@ segment (built with the real codec and desktop/boot_image.py). Its OpenWrt holds
 removed differential-OTA delivery tests protected (Wi-Fi, traffic ledgers, Bluetooth pairing, NFC and
 button settings, accounts, user packages). Releases are signed with a test key by ssh-keygen.
 """
+import base64
 import functools
 import hashlib
 import http.server
@@ -871,6 +872,76 @@ TARGET = {'etc/openwrt_release': b"DISTRIB_ID='OpenWrt'\nDISTRIB_RELEASE='25.12.
 EXT_LIB = runpy.run_path(str(TOP / 'installer/backend/fusion_extensions.py'))
 
 
+def apk_digest(data, v3=True):
+    """The Z: value apk 3.0.5 records for a file's content or a link's target (str): 20 bytes of its SHA-256 for a
+    package in the v3 format, the SHA-1 for an older one, both written as Q1."""
+    data = data.encode() if isinstance(data, str) else data
+    digest = hashlib.sha256(data).digest()[:20] if v3 else hashlib.sha1(data).digest()
+    return 'Q1' + base64.b64encode(digest).decode()
+
+
+def apk_record(name, version, files, v3=True):
+    """A package in apk's installed database as apk 3.0.5 writes it; FILES: {path: content or link target}, programs
+    with mode 755, /etc/config files with 600."""
+    lines = ['C:' + apk_digest(name + version), 'P:' + name, 'V:' + version, 'A:aarch64_generic', 'S:53279', 'I:279696',
+             'T:' + name + ' of the test', 'U:https://example.invalid/' + name, 'L:GPL-3.0-or-later', 'o:feeds/base/' + name,
+             'm:Test <test@example.invalid>', 'D:ca-bundle curl libc', 'p:' + name + '-any']
+    lines += ['f:S'] if v3 else []
+    folders = {}
+    for path in files:
+        for parent in Path(path).parents:
+            if str(parent) != '.':
+                folders.setdefault(parent.as_posix(), [])
+        folders[Path(path).parent.as_posix()].append(path)
+    for folder in sorted(folders):
+        lines.append('F:' + folder)
+        for path in sorted(folders[folder]):
+            mode = apk_mode(path, files[path])
+            lines.append('R:' + Path(path).name)
+            lines += [f'a:0:0:{mode:o}'] if mode != 0o644 else []
+            lines.append('Z:' + apk_digest(files[path], v3))
+    return '\n'.join(lines) + '\n\n'
+
+
+def apk_mode(path, data):
+    return 0o777 if isinstance(data, str) else 0o600 if path.startswith('etc/config/') else 0o755 if data[:2] == b'#!' else 0o644
+
+
+def put(root, path, data):
+    target = root / path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.unlink(missing_ok=True)
+    if isinstance(data, str):
+        target.symlink_to(data)
+    else:
+        target.write_bytes(data)
+        target.chmod(apk_mode(path, data))
+
+
+def apk_add(root, files):
+    """What apk does with the files of a package that is not in the database: one that is there already with other
+    content stays, and mu300-ext deletes the package's, which apk sets aside as *.apk-new."""
+    for path, data in files.items():
+        target = root / path
+        if not (target.exists() or target.is_symlink()):
+            put(root, path, data)
+
+
+def tree(root, *paths):
+    """{path: (type, mode, content)} of everything below PATHS in ROOT."""
+    found = {}
+    for top in paths:
+        for path in [root / top, *sorted((root / top).rglob('*'))]:
+            name = path.relative_to(root).as_posix()
+            if path.is_symlink():
+                found[name] = ('link', os.readlink(path))
+            elif path.is_dir():
+                found[name] = ('dir', path.stat().st_mode & 0o777)
+            elif path.is_file():
+                found[name] = ('file', path.stat().st_mode & 0o777, path.read_bytes())
+    return found
+
+
 class Extensions(Device):
     """Installed extensions across a full update, and the extension catalog commands. The installed system has the
     extension alpha (packages alpha and alpha-lib, their settings, their own /etc/alpha with a file the user added)
@@ -995,6 +1066,121 @@ class Extensions(Device):
         self.assertTrue((ext / 'alpha.json').is_file())
         self.assertEqual((ext / 'packages/alpha.fusion-ext.zip').read_bytes(), self.kept.read_bytes())
         self.assertFalse((ext / 'pending').exists())
+
+    # What Alpha's packages ship, as Nikki's and OpenClash's do: settings, programs and a core under /etc/alpha
+    SCRIPTS = {'etc/config/alpha': b"config alpha 'main'\n\toption server ''\n",
+               'etc/init.d/alpha': b'#!/bin/sh /etc/rc.common\n',
+               'etc/alpha/mixin.yaml': b'# mixin\n', 'etc/alpha/rules.list': b'default rules\n',
+               'etc/alpha/scripts/include.sh': b'#!/bin/sh\nHOME_DIR=/etc/alpha\n',
+               'etc/alpha/ucode/include.uc': b"export function uci_bool(v) { return v == '1'; };\n",
+               'etc/alpha/ucode/retired.uc': b"import { uci_bool } from './include.uc';\n",
+               'etc/alpha/core/current': 'alpha_core'}
+    CORE = {'etc/config/alpha-lib': b"config alpha-lib 'main'\n\toption level '1'\n",
+            'etc/alpha/core/alpha_core': b'\x7fELF core 1.19.34' * 100000}
+    NEWER = {**SCRIPTS, **CORE, 'etc/alpha/mixin.yaml': b'# mixin of the new version\n',
+             'etc/alpha/ucode/include.uc': b"export function uci_bool(v) { return v == '1'; };\n"
+                                           b"export function shellquote(s) { return s; };\n",
+             'etc/alpha/ucode/backend.uc': b"import { shellquote } from '/etc/alpha/ucode/include.uc';\n",
+             'etc/config/alpha-lib': b"config alpha-lib 'main'\n\toption level '2'\n",
+             'etc/alpha/core/alpha_core': b'\x7fELF core 1.19.35' * 100000}
+    del NEWER['etc/alpha/ucode/retired.uc']
+
+    def install_packages(self, v3=True):
+        """Alpha's packages in the installed system with their files as shipped, then the user's changes: its
+        configuration, a file edited, one replaced by a link, and files of the user's and the extension's own."""
+        old = self.disk / 'openwrt'
+        shutil.rmtree(old / 'etc/alpha')
+        for path, data in {**self.SCRIPTS, **self.CORE}.items():
+            put(old, path, data)
+        (old / 'lib/apk/db/installed').write_text(
+            apk_record('base-files', '1-r1', {'etc/init.d/boot': b'#!/bin/sh\n', 'etc/config/system': b'system\n'}) +
+            apk_record('luci-app-extra', '1-r1', {'etc/config/extra': b'extra\n'}) +
+            apk_record('alpha', '1.0-r1', self.SCRIPTS, v3) + apk_record('alpha-lib', '2.0-r1', self.CORE, v3))
+        put(old, 'etc/config/alpha', b"config alpha 'main'\n option server 'user'\n")
+        put(old, 'etc/alpha/mixin.yaml', b'# mixin\nuser: setting\n')
+        put(old, 'etc/alpha/rules.list', '/root/rules.list')
+        put(old, 'etc/alpha/subscription.yaml', b'user subscription\n')
+        put(old, 'etc/alpha/run/cache.db', b'cache of the core')
+        put(old, 'etc/alpha/ucode/user.uc', b"print('user');\n")
+        (old / 'etc/alpha/profiles').mkdir(mode=0o750)
+        return old
+
+    def test_a_newer_version_is_not_mixed_with_the_old_ones_files(self):
+        old = self.install_packages()
+        mine = tree(old, 'etc/alpha', 'etc/config/alpha')
+        result = self.apply('--extension', str(self.package('2.0-1')))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        new = self.disk / 'openwrt'
+        # carried: what the user or the extension made or changed, and the directories; left: what was as shipped
+        carried = tree(new, 'etc/alpha')
+        self.assertEqual({n for n, row in carried.items() if row[0] != 'dir'},
+                         {'etc/alpha/mixin.yaml', 'etc/alpha/rules.list', 'etc/alpha/subscription.yaml',
+                          'etc/alpha/run/cache.db', 'etc/alpha/ucode/user.uc'})
+        self.assertEqual(carried, {n: mine[n] for n in carried})
+        self.assertEqual({n for n, row in carried.items() if row[0] == 'dir'},
+                         {n for n, row in mine.items() if row[0] == 'dir'})
+        self.assertEqual(tree(new, 'etc/config/alpha'), tree(self.disk / 'openwrt.old', 'etc/config/alpha'))
+        for name in ('etc/config/alpha-lib', 'etc/mu300/orphaned-config/etc/config/alpha-lib'):
+            self.assertFalse((new / name).exists(), name)
+        # the first boot: every file nobody changed is the new version's, the user's stay
+        apk_add(new, self.NEWER)
+        unchanged = set(self.NEWER) - {'etc/config/alpha', 'etc/alpha/mixin.yaml', 'etc/alpha/rules.list'}
+        for name in sorted(unchanged - {'etc/alpha/core/current'}):
+            self.assertEqual((new / name).read_bytes(), self.NEWER[name], name)
+        self.assertEqual(os.readlink(new / 'etc/alpha/core/current'), 'alpha_core')
+        self.assertFalse((new / 'etc/alpha/ucode/retired.uc').exists())
+        self.assertEqual((new / 'etc/alpha/mixin.yaml').read_bytes(), b'# mixin\nuser: setting\n')
+        # the previous system is complete (a rollback goes back to it)
+        self.assertEqual(tree(self.disk / 'openwrt.old', 'etc/alpha', 'etc/config/alpha'), mine)
+
+    def test_the_same_version_ends_with_the_same_files(self):
+        for v3 in (True, False):   # the checksums of both package formats
+            with self.subTest(v3=v3):
+                shutil.rmtree(self.disk / 'openwrt.old', ignore_errors=True)
+                self.install_extension(self.disk / 'openwrt', self.kept)
+                old = self.install_packages(v3)
+                places = 'etc/alpha', 'etc/config/alpha', 'etc/config/alpha-lib'
+                before = tree(old, *places)
+                new = self.tmp / f'new-{v3}'
+                (new / 'etc/mu300/user-packages').mkdir(parents=True)
+                (new / 'etc/mu300/user-packages/wanted').write_text('alpha\nalpha-lib\nluci-app-extra\n')
+                (new / 'etc/mu300/user-packages/files').write_text(
+                    'alpha etc/config/alpha\nalpha-lib etc/config/alpha-lib\nluci-app-extra etc/config/extra\n')
+                for name in ('alpha', 'alpha-lib', 'extra'):
+                    aside = new / 'etc/mu300/orphaned-config/etc/config' / name
+                    aside.parent.mkdir(parents=True, exist_ok=True)
+                    aside.write_bytes((old / 'etc/config' / name).read_bytes() if name != 'extra' else b'extra\n')
+                    aside.chmod(0o600)
+                (new / 'etc/config').mkdir()
+                staged = self.tmp / f'staged-{v3}'
+                staged.mkdir()
+                shutil.copyfile(self.kept, staged / 'alpha.fusion-ext.zip')
+                result = self.helper('extensions-carry', '--old', str(old), '--new', str(new), '--staged', str(staged))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                carry = json.loads(result.stdout)
+                self.assertEqual((carry['restored'], carry['carried']), (['/etc/config/alpha'], ['/etc/alpha']))
+                self.assertEqual(sorted(carry['left']), [
+                    '/etc/alpha/core/alpha_core', '/etc/alpha/core/current', '/etc/alpha/scripts/include.sh',
+                    '/etc/alpha/ucode/include.uc', '/etc/alpha/ucode/retired.uc', '/etc/config/alpha-lib'])
+                apk_add(new, {**self.SCRIPTS, **self.CORE})
+                self.assertEqual(tree(new, *places), before)
+
+    def test_files_without_a_usable_checksum_are_carried(self):
+        old = self.install_packages()
+        database = old / 'lib/apk/db/installed'
+        lines = database.read_text().splitlines()
+        for name, broken in (('include.sh', None), ('include.uc', 'Z:Q1not-base64!'), ('retired.uc', 'Z:Q1AAAA'),
+                             ('alpha_core', 'Z:Q9' + apk_digest(b'')[2:])):
+            at = next(i for i, line in enumerate(lines) if line == 'R:' + name)
+            at += next(i for i, line in enumerate(lines[at:]) if line.startswith('Z:'))
+            lines[at:at + 1] = [broken] if broken else []
+        database.write_text('\n'.join(lines) + '\n')
+        result = self.apply()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for name in ('scripts/include.sh', 'ucode/include.uc', 'ucode/retired.uc', 'core/alpha_core'):
+            self.assertEqual((self.disk / 'openwrt/etc/alpha' / name).read_bytes(),
+                             {**self.SCRIPTS, **self.CORE}['etc/alpha/' + name], name)
+        self.assertFalse((self.disk / 'openwrt/etc/alpha/core/current').is_symlink())
 
     def test_without_a_kept_copy_the_catalog_has_the_package(self):
         if not shutil.which('curl'):
@@ -1168,7 +1354,8 @@ class Extensions(Device):
             '#!/bin/sh\necho "$@" >> "$STUBLOG/mu300-ext"\n'
             'case $1 in\n'
             'inspect) [ ! -s "$STUBLOG/inspect.err" ] || { cat "$STUBLOG/inspect.err" >&2; exit 1; }; cat "$STUBLOG/inspect.json" ;;\n'
-            'install) [ "$2" != --switch ] || rm "$FUSION_ROOT/etc/mu300/extensions/alpha.json" ;;\n'
+            'install) [ "$2" != --switch ] || rm "$FUSION_ROOT/etc/mu300/extensions/alpha.json"\n'
+            '    [ ! -f "$STUBLOG/install.err" ] || cat "$STUBLOG/install.err" >&2 ;;\n'
             'esac\n')
         (stub / 'mu300-ext').chmod(0o755)
         upload = self.disk / '.fusion-update/upload-extension.fusion-ext.zip'
@@ -1197,6 +1384,20 @@ class Extensions(Device):
         self.assertEqual(status(), ('installed', 'done', 'alpha 1.0-2 is installed'))
         result = run(f'OPERATION=extension-install-file; extension_install_file "{upload}"')
         self.assertIn('no such extension package', result.stderr)
+        # an update whose services did not all restart is done, and the status names them
+        offers('package', alpha='1.0-3')
+        (self.tmp / 'install.err').write_text(
+            'mu300-ext: cannot keep it: no space\n'
+            'mu300-ext: alpha was not restarted (exit 1: no profile); try: /etc/init.d/alpha restart / alpha 未能重启\n'
+            'mu300-ext: alpha_server was not restarted (not running afterwards); try: x / alpha_server 未能重启\n')
+        result = run(f'OPERATION=extension-install-file; extension_install_file "{upload}"')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(status(), ('installed', 'done', 'alpha 1.0-3 is installed; alpha alpha_server did not restart '
+                                                         'after the update: restart it by hand, or reboot'))
+        self.assertEqual(json.loads((state / 'extensions-status.json').read_text())['message_zh'],
+                         'alpha 1.0-3 已安装；alpha alpha_server 更新后没有重启成功，请手动重启它，或者重启设备')
+        self.assertIn('alpha was not restarted (exit 1', result.stderr)
+        (self.tmp / 'install.err').unlink()
         # what the page shows before it installs from an upload
         info = offers('bundle', alpha='1.0-2', beta='1.0-1')
         result = run(f'OPERATION=extension-inspect-file; extension_inspect_file "{upload}"')
@@ -1213,7 +1414,7 @@ class Extensions(Device):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(message, result.stderr)
                 self.assertTrue(upload.exists())
-        self.assertNotIn('install', [line.split()[0] for line in log()[2:]])
+        self.assertNotIn('install', [line.split()[0] for line in log()[4:]])
         # a switch to beta: mu300-ext gets --switch and the id, the status names what was replaced
         result = run(f'OPERATION=extension-install-file; extension_install_file "{upload}" beta --switch')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

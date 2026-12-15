@@ -253,25 +253,31 @@ installed_extensions() {
     return 0
 }
 # install_ext ARG...: mu300-ext install ARG...; its errors still reach the log, and WHY is its last one (for the
-# status message: why an installation or a switch was refused or undone)
+# status message: why an installation or a switch was refused or undone). NOT_RESTARTED: the services an update could
+# not restart (the update itself is done)
 install_ext() {
-    WHY=
+    WHY= NOT_RESTARTED=
     "$BIN/mu300-ext" install "$@" 2>"$STATE/mu300-ext.err" && _rc=0 || _rc=$?
     cat "$STATE/mu300-ext.err" >&2
-    [ "$_rc" = 0 ] || WHY=$(grep . "$STATE/mu300-ext.err" | tail -n 1 | sed 's/^mu300-ext: //')
+    if [ "$_rc" = 0 ]; then NOT_RESTARTED=$(echo $(sed -n 's/^mu300-ext: \([^ ]*\) was not restarted .*/\1/p' "$STATE/mu300-ext.err"))
+    else WHY=$(grep . "$STATE/mu300-ext.err" | tail -n 1 | sed 's/^mu300-ext: //'); fi
     rm -f "$STATE/mu300-ext.err"
     return "$_rc"
 }
 # installed_message WHAT BEFORE [zh]: the status message of an installation; BEFORE lists the extensions installed
-# before it, and one gone since was replaced by a switch
+# before it, and one gone since was replaced by a switch; a service of NOT_RESTARTED is named
 installed_message() {
     _gone=
     for _x in $2; do installed_extensions | grep -qx "$_x" || _gone="$_gone $_x"; done
     if [ "${3:-}" = zh ]; then
         if [ -n "$_gone" ]; then printf '%s 已安装；%s 已卸载，它的配置已删除' "$1" "${_gone# }"
         else printf '%s 已安装' "$1"; fi
-    elif [ -n "$_gone" ]; then printf '%s is installed;%s was removed and its configuration deleted' "$1" "$_gone"
+        [ -z "${NOT_RESTARTED:-}" ] || printf '；%s 更新后没有重启成功，请手动重启它，或者重启设备' "$NOT_RESTARTED"
+        return 0
+    fi
+    if [ -n "$_gone" ]; then printf '%s is installed;%s was removed and its configuration deleted' "$1" "$_gone"
     else printf '%s is installed' "$1"; fi
+    [ -z "${NOT_RESTARTED:-}" ] || printf '; %s did not restart after the update: restart it by hand, or reboot' "$NOT_RESTARTED"
 }
 
 extension_install() {

@@ -437,6 +437,32 @@ class Install(Container):
         self.assertIn('interrupted installation of alpha is rolled back', r.stdout)
         self.assertUnchanged()
 
+    def test_a_killed_run_keeps_the_next_one_out_until_its_apk_is_done(self):
+        # apk goes on without the mu300-ext that started it: rolling back under its hands would leave its packages
+        # without a record
+        path = self.package(packages=[('alpha', '1.0-r1'), ('alpha-lib', '2.1-r3')])
+        self.sh('mkdir -p /var/lock && echo "touch /fake/state/busy; while [ ! -e /fake/state/go ]; do sleep 1; done" '
+                '> /fake/state/post-alpha')
+        self.addCleanup(self.sh, 'mkdir -p /fake/state && touch /fake/state/go')
+        # as fusion-update runs it, holding its own lock (9), and killed together with it
+        self.sh('(exec 9>/fake/lock; flock -n 9 || exit 3; export PATH=/fake-bin:$PATH; '
+                'exec ucode /opt/mu300/bin/mu300-ext install --allow-unsigned /pkgs/%s) >/fake/out 2>&1 & '
+                'echo $! > /fake/pid; n=0; while [ ! -e /fake/state/busy ]; do sleep 1; n=$((n + 1)); '
+                '[ $n -lt 60 ] || { cat /fake/out; exit 1; }; done; kill -9 $(cat /fake/pid)' % path.name)
+        r = self.ext('install-pending')
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn('Another mu300-ext is running', r.stderr)
+        self.assertEqual(self.sh('flock -n /fake/lock true', check=False).returncode, 1)
+        self.assertIsNotNone(self.read(DIR + '/.transaction.json'))
+        self.sh('touch /fake/state/go; flock /var/lock/mu300-ext.lock true && flock /fake/lock true')
+        self.assertEqual(self.installed().get('alpha-lib'), '2.1-r3')   # apk finished what it was told
+        self.sh('rm /fake/state/post-alpha')
+        r = self.ext('install-pending')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('interrupted installation of alpha is rolled back', r.stdout)
+        self.assertIsNone(self.record('alpha'))
+        self.assertUnchanged()
+
     def test_unsafe_archives_are_refused(self):
         cases = {
             'traversal': lambda m: m.append(('../evil', b'x')),
@@ -712,6 +738,259 @@ class Settings(Container):
         self.assertEqual(self.read('/etc/config/alpha'), 'user settings\n')
         self.assertEqual(self.read('/etc/alpha/rules'), 'edited rules\n')
         self.assertEqual(self.sh('find /etc -name "*.apk-new" | sort').stdout.split(), ['/etc/unrelated.apk-new'])
+
+
+# procd's `service` object for the target's own rc.common and procd.sh: one file per service in /fake/state/procd with
+# the command it was started with, the core's version at that moment and, if not true, whether it runs. As procd does,
+# `set` leaves a service alone whose command is the same.
+FAKE_UBUS = r'''#!/bin/sh
+mkdir -p /fake/state/procd
+[ "$1" != -S ] || shift
+[ "$1" != -t ] || shift 2
+[ "$1 $2" = 'call service' ] || exit 4
+name=$(jsonfilter -s "$4" -e @.name 2>/dev/null)
+case $3 in
+list)
+	printf '{"idle":{}'
+	for f in /fake/state/procd/*; do
+		[ -f "$f" ] && { [ -z "$name" ] || [ "$name" = "${f##*/}" ]; } || continue
+		running=
+		{ read -r command; read -r version; read -r running; } < "$f"
+		printf ',"%s":{"instances":{"instance1":{"running":%s,"command":["%s"]}}}' "${f##*/}" "${running:-true}" "$command"
+	done
+	echo '}' ;;
+set)
+	command=$(jsonfilter -s "$4" -e '@.instances[*].command[0]' 2>/dev/null)
+	if [ -z "$command" ]; then rm -f "/fake/state/procd/$name"
+	elif [ "$(sed -n 1p "/fake/state/procd/$name" 2>/dev/null)" != "$command" ]; then
+		printf '%s\n%s\n' "$command" "$(cat "$command")" > "/fake/state/procd/$name"
+	fi ;;
+delete) rm -f "/fake/state/procd/$name" ;;
+esac
+'''
+
+# Init scripts as the extensions have them: with procd (Nikki, HomeProxy, OpenClash), and without (PassWall2: no
+# `running` but rc.common's help, its cores started from links in /tmp/etc/passwall2/bin).
+PROCD_SERVICE = '''#!/bin/sh /etc/rc.common
+START=99
+USE_PROCD=1
+start_service() {
+	echo "NAME start" >> /fake/state/services
+	[ ! -e /fake/state/disabled-NAME ] || return 0
+	procd_open_instance
+	procd_set_param command /usr/bin/alpha-core
+	procd_close_instance
+}
+stop_service() { echo "NAME stop" >> /fake/state/services; }
+'''
+PLAIN_SERVICE = '''#!/bin/sh /etc/rc.common
+START=99
+halt() {
+	[ ! -e /tmp/etc/plain/pid ] || kill -9 $(cat /tmp/etc/plain/pid)
+	rm -rf /tmp/etc/plain
+}
+start() {
+	echo "plain start" >> /fake/state/services
+	[ ! -e /fake/state/disabled-plain ] || return 0
+	halt
+	mkdir -p /tmp/etc/plain/bin
+	ln -s /usr/bin/plain-core /tmp/etc/plain/bin/sleep
+	/tmp/etc/plain/bin/sleep $(cat /usr/share/plain-version) >/dev/null 2>&1 &
+	echo $! > /tmp/etc/plain/pid
+}
+stop() {
+	echo "plain stop" >> /fake/state/services
+	halt
+}
+'''
+
+
+@unittest.skipUnless(IMAGE and BUSYBOX, REASON)
+class Services(Container):
+    """After an update the extension's services that were running run the new version: apk's post-upgrade scripts only
+    call `start`. Nothing else is ever restarted, and a restart that fails does not fail the update."""
+    V1 = [('alpha', '1.0-r1'), ('alpha-plain', '1.0-r1'), ('alpha-core', '1.0-r1')]
+    V2 = [('alpha', '1.1-r1'), ('alpha-plain', '1.1-r1'), ('alpha-core', '1.1-r1')]
+    STARTS = ['alpha start', 'second start', 'plain start']   # what the packages' scripts do, in apk's order
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        ubus = cls.host / 'fake-bin/ubus'
+        ubus.write_text(FAKE_UBUS)
+        ubus.chmod(0o755)
+        cls.sh('mkdir -p /var/lock && cp /bin/busybox /usr/bin/plain-core')
+
+    def setUp(self):
+        super().setUp()
+        # the package alpha has the init scripts alpha and second, alpha-plain one without procd, alpha-core the core
+        # they run, which apk changes last (as PassWall2's xray-core); `other` is not the extension's
+        for name in ('alpha', 'second', 'other'):
+            self.script(name, PROCD_SERVICE.replace('NAME', name))
+        self.script('plain', PLAIN_SERVICE)
+        self.addCleanup(self.sh, '/etc/init.d/plain stop', False)
+        self.sh("printf '/etc/init.d/alpha\\n/etc/init.d/second\\n' > /fake/state/files-alpha && "
+                "echo /etc/init.d/plain > /fake/state/files-alpha-plain && "
+                "printf '/etc/init.d/alpha start\\n/etc/init.d/second start\\n' > /fake/state/post-alpha && "
+                "echo '/etc/init.d/plain start' > /fake/state/post-alpha-plain")
+        self.core('1.0', 301)
+
+    def script(self, name, text):
+        (self.host / 'pkgs/script').write_text(text)
+        self.sh('cp /pkgs/script /etc/init.d/%s && chmod 755 /etc/init.d/%s' % (name, name))
+
+    def core(self, version, plain):
+        """The core that the next alpha-core package brings: its version, and the argument plain's program gets."""
+        self.sh("echo 'printf %s > /usr/bin/alpha-core; echo %d > /usr/share/plain-version' > /fake/state/post-alpha-core"
+                % (version, plain))
+
+    def install_v1(self, *stopped):
+        """Version 1 installed and its services running, except the STOPPED ones; the next core is 1.1."""
+        for name in stopped:
+            self.sh('touch /fake/state/disabled-' + name)
+        path = self.package(packages=self.V1, filename='alpha-1.fusion-ext.zip')
+        r = self.ext('install', '/pkgs/' + path.name)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.log(), self.STARTS)
+        self.assertNotIn('Restarting', r.stdout)
+        # the services' processes outlive this run: the first start found no core yet
+        self.sh('PATH=/fake-bin:$PATH; for s in alpha second plain; do /etc/init.d/$s stop; /etc/init.d/$s start; done')
+        self.log()
+        self.core('1.1', 302)
+        return path
+
+    def v2(self):
+        return self.package(packages=self.V2, version='2.0-1', filename='alpha-2.fusion-ext.zip')
+
+    def log(self):
+        """What the init scripts were told since the last call."""
+        lines = (self.read('/fake/state/services') or '').splitlines()
+        self.sh('rm -f /fake/state/services')
+        return lines
+
+    def running(self):
+        """{service: the version its process was started with}"""
+        found = {n: self.read('/fake/state/procd/' + n).splitlines()[1]
+                 for n in self.sh('mkdir -p /fake/state/procd && ls /fake/state/procd').stdout.split()}
+        plain = self.sh("p=$(cat /tmp/etc/plain/pid) && tr '\\0' '\\n' < /proc/$p/cmdline | tail -n 1", check=False)
+        if plain.stdout.strip():
+            found['plain'] = plain.stdout.strip()
+        return found
+
+    def test_running_services_run_the_new_version_after_an_update(self):
+        self.install_v1()
+        self.sh('PATH=/fake-bin:$PATH /etc/init.d/other start')
+        self.assertEqual(self.log(), ['other start'])
+        self.assertEqual(self.running(), {'alpha': '1.0', 'second': '1.0', 'other': '1.0', 'plain': '301'})
+        # run as fusion-update runs it, holding its lock (9): neither lock may stay with a service
+        path = self.v2()
+        r = engine('exec', '-e', 'PATH=/fake-bin:/usr/sbin:/usr/bin:/sbin:/bin', self.name, 'sh', '-c',
+                   'exec 9>/fake/lock; flock -n 9 || exit 3; ucode /opt/mu300/bin/mu300-ext install --allow-unsigned '
+                   '/pkgs/' + path.name, capture_output=True, text=True, timeout=600)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.running(), {'alpha': '1.1', 'second': '1.1', 'other': '1.0', 'plain': '302'})
+        # apk's scripts first, then one restart of each once everything is installed
+        self.assertEqual(self.log(), self.STARTS + ['alpha stop', 'alpha start', 'plain stop', 'plain start',
+                                                    'second stop', 'second start'])
+        self.assertLess(r.stdout.index('Updated / 已更新: Alpha 1.0-1 -> 2.0-1'),
+                        r.stdout.index('Restarting / 正在重启: alpha\n'))
+        self.assertNotIn('not restarted', r.stderr)
+        self.assertEqual(self.record('alpha')['version'], '2.0-1')
+        self.assertIsNone(self.read(DIR + '/.transaction.json'))
+        self.assertEqual(self.sh('flock -n /fake/lock true', check=False).returncode, 0)
+        again = self.ext('install', '/pkgs/' + path.name)
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertIn('Already installed', again.stdout)
+        self.assertEqual(self.log(), [])
+
+    def test_a_service_started_by_apks_scripts_does_not_keep_the_locks(self):
+        # nothing ran before the update, so nothing is restarted: plain is started by its package's script alone (on the
+        # core that is there at that moment)
+        self.install_v1('alpha', 'second', 'plain')
+        self.sh('rm /fake/state/disabled-plain')
+        path = self.v2()
+        self.assertEqual(self.ext('install', '/pkgs/' + path.name).returncode, 0)
+        self.assertEqual((self.log(), self.running()), (self.STARTS, {'plain': '301'}))
+        again = self.ext('install', '/pkgs/' + path.name)
+        self.assertEqual(again.returncode, 0, again.stderr)
+
+    def test_a_stopped_service_is_not_restarted(self):
+        self.install_v1('second', 'plain')
+        # an instance that procd gave up on does not run either
+        self.sh("printf '/usr/bin/alpha-core\\n1.0\\nfalse\\n' > /fake/state/procd/second")
+        r = self.ext('install', '/pkgs/' + self.v2().name)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.log(), self.STARTS + ['alpha stop', 'alpha start'])
+        self.assertEqual(self.running(), {'alpha': '1.1'})
+
+    def test_a_job_beside_a_stopped_service_does_not_count(self):
+        # a scheduled job of the extension, and someone reading the log
+        self.install_v1('alpha', 'second', 'plain')
+        pids = self.sh('mkdir -p /tmp/etc/plain /usr/share/plain && : > /tmp/etc/plain/log && '
+                       'cp /bin/busybox /usr/share/plain/sleep && chmod 755 /tmp/etc/plain/log\n'
+                       '/usr/share/plain/sleep 60 >/dev/null 2>&1 & echo $!\n'
+                       'tail -f /tmp/etc/plain/log >/dev/null 2>&1 & echo $!').stdout.split()
+        self.addCleanup(self.sh, 'kill -9 ' + ' '.join(pids), False)
+        r = self.ext('install', '/pkgs/' + self.v2().name)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual((self.log(), self.running()), (self.STARTS, {}))
+
+    def test_a_restart_that_fails_is_reported_and_the_update_stands(self):
+        self.install_v1()
+        self.script('alpha', PROCD_SERVICE.replace('NAME', 'alpha') +
+                    'restart() { echo "first line"; echo "no profile selected"; return 7; }\n')
+        # one whose restart says nothing but leaves nothing running
+        self.script('second', PROCD_SERVICE.replace('NAME', 'second') + 'restart() { stop; }\n')
+        self.sh('mkdir -p %s/pending && cp /pkgs/%s %s/pending/' % (DIR, self.v2().name, DIR))
+        r = self.ext('install-pending')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        alpha = ('alpha was not restarted (exit 7: no profile selected); try: /etc/init.d/alpha restart / '
+                 'alpha 未能重启，请手动重启: /etc/init.d/alpha restart')
+        second = 'second was not restarted (not running afterwards); try: /etc/init.d/second restart'
+        self.assertIn('mu300-ext: ' + alpha + '\n', r.stderr)
+        self.assertIn('mu300-ext: ' + second, r.stderr)
+        self.assertEqual((self.record('alpha')['version'], self.running()['plain']), ('2.0-1', '302'))
+        self.assertIsNone(self.read(DIR + '/.transaction.json'))
+        row = json.loads(self.read(DIR + '/last-install.json'))['results'][0]
+        self.assertEqual(row['status'], 'updated')
+        self.assertTrue(row['message'].startswith(alpha + '; ' + second), row['message'])
+
+    def test_only_an_update_restarts(self):
+        v1 = self.install_v1()
+        # the first boot of a new system: no record, the package in pending/
+        self.sh('rm %s/alpha.json && cp /root/installed.orig /lib/apk/db/installed && cp /root/world.orig /etc/apk/world && '
+                'mkdir -p %s/pending && cp /pkgs/%s %s/pending/' % (DIR, DIR, v1.name, DIR))
+        r = self.ext('install-pending')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual((self.log(), self.record('alpha')['version']), (self.STARTS, '1.0-1'))
+        # the same package again, and another build of the same APKs
+        self.assertEqual(self.ext('install', '/pkgs/' + v1.name).returncode, 0)
+        rebuilt = self.package(packages=self.V1, description='rebuilt', filename='alpha-1b.fusion-ext.zip')
+        self.assertEqual(self.ext('install', '/pkgs/' + rebuilt.name).returncode, 0)
+        self.assertEqual(self.log(), [])
+        # a failed update, rolled back: apk's scripts of both transactions only
+        self.mode('script-fail')
+        r = self.ext('install', '/pkgs/' + self.v2().name)
+        self.assertIn('the previous version 1.0-1 is installed again', r.stderr)
+        self.assertEqual(self.log(), self.STARTS * 2)
+        # a switch to another extension of the group, and a removal
+        self.mode('none')
+        self.assertTrue(self.running())
+        r = self.ext('install', '--switch', '/pkgs/' + self.package('beta', packages=[('beta', '1.0-r1')]).name)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.ext('remove', 'beta').returncode, 0)
+        self.assertEqual(self.log(), [])
+
+    def test_without_procd_an_update_restarts_nothing_and_succeeds(self):
+        # a system that is not booted: the image's own ubus cannot connect
+        self.install_v1('plain')
+        self.sh('rm /fake/state/post-alpha /fake/state/post-alpha-plain && mkdir -p /no-ubus && ln -sf /fake-bin/apk /no-ubus/')
+        r = engine('exec', '-e', 'PATH=/no-ubus:/usr/sbin:/usr/bin:/sbin:/bin', self.name, 'ucode',
+                   '/opt/mu300/bin/mu300-ext', 'install', '--allow-unsigned', '/pkgs/' + self.v2().name,
+                   capture_output=True, text=True, timeout=600)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('Updated / 已更新: Alpha 1.0-1 -> 2.0-1', r.stdout)
+        self.assertEqual(self.log(), [])
 
 
 @unittest.skipUnless(IMAGE and BUSYBOX, REASON)
@@ -1343,9 +1622,10 @@ class RealPackages(DefaultImage):
 @unittest.skipUnless(REAL, REAL_REASON)
 class RealReinstall(DefaultImage):
     """Each built package installed for real and its configuration edited; then the state a full system update leaves:
-    the packages gone without their scripts running, the extension's configuration and its own /etc directories back
-    from the previous system, and the package installed again. apk keeps the edited files, mu300-ext drops the
-    defaults apk set aside, and files the user added under those directories stay."""
+    the packages gone without their scripts running, what fusion-update carries over from the previous system
+    (extensions_carry), and the package installed again from pending/. The edited files and the files the user added
+    are kept, mu300-ext drops the defaults apk set aside, and the extension's own /etc directories end with the same
+    files as before; what nobody changed was not carried but comes from the package."""
 
     def etc_owners(self):
         """{/etc file: package} from the package database."""
@@ -1372,7 +1652,7 @@ class RealReinstall(DefaultImage):
                     self.reinstall(name, ext)
                 finally:
                     self.ext('remove', ext.id, apk=False)
-                    self.sh('rm -rf %s /tmp/carried.tgz' % DIR)
+                    self.sh('rm -rf %s' % DIR)
 
     def reinstall(self, name, ext):
         r = self.ext('install', '/pkgs/' + name, apk=False)
@@ -1406,20 +1686,58 @@ class RealReinstall(DefaultImage):
         expected = state()
         self.assertEqual(set(expected[0].values()), {'kept'})
         self.assertEqual(len(expected[1]), len(edited + added))
-        carried = [p.lstrip('/') for p in configs + folders]
-        self.sh('tar -C / -czf /tmp/carried.tgz %s' % ' '.join(carried))
-        self.sh('apk --no-interactive --no-network --repositories-file /dev/null --no-scripts del %s >/dev/null'
-                ' && rm -rf %s %s && tar -C / -xzf /tmp/carried.tgz'
-                % (' '.join(sorted(mine)), DIR, ' '.join('/' + p for p in carried)))
-        self.assertEqual(state(), expected)
+        before = self.contents(folders)
+        left = set(self.full_update(name, mine, owned, folders))
         self.assertFalse(mine & set(self.installed()))
-        r = self.ext('install', '/pkgs/' + name, apk=False)
+        self.assertEqual(state(), expected)
+        self.assertEqual(self.contents(folders), {f: c for f, c in before.items() if f not in left})
+        self.assertFalse(left - set(owned) or left & {*edited, *configs})
+        r = self.ext('install-pending', apk=False)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.record(ext.id)['packages'], sorted(mine))
         self.assertIn('Configuration kept as it was, new defaults discarded', r.stdout)
         self.assertEqual(state(), expected)
+        self.assertEqual(self.contents(folders), before)
         self.assertEqual(self.sh('find /etc -name "*.apk-new"').stdout.split(), [])
-        print('\n  %s: kept %d configurations, %d edited and %d added files in %s'
-              % (ext.id, len(uci), len(edited), len(added), ' '.join(folders) or '-'))
+        print('\n  %s: kept %d configurations, %d edited and %d added files in %s; %d unchanged files left to the packages'
+              % (ext.id, len(uci), len(edited), len(added), ' '.join(folders) or '-', len(left)))
+
+    def contents(self, folders):
+        """{path: SHA-256 of a file or target of a link} of everything below FOLDERS."""
+        if not folders:
+            return {}
+        rows = self.sh('find %s -type f | xargs sha256sum; find %s -type l | while read -r l; do echo "$(readlink "$l")  $l"; done'
+                       % (' '.join(folders), ' '.join(folders))).stdout.splitlines()
+        return {path: content for content, path in (row.split('  ', 1) for row in rows)}
+
+    def full_update(self, name, mine, owned, folders):
+        """What a full system update does with the extension: this container's /etc is the previous system's, the new
+        system is the container without the packages. Returns the files extensions_carry left to the packages."""
+        old, new, staged = self.host / 'old', self.host / 'new', self.host / 'staged'
+        for place in (old, new, staged):
+            shutil.rmtree(place, ignore_errors=True)
+            place.mkdir()
+        (old / 'lib/apk/db').mkdir(parents=True)
+        engine('cp', self.name + ':/etc', str(old), check=True)
+        engine('cp', self.name + ':/lib/apk/db/installed', str(old / 'lib/apk/db/installed'), check=True)
+        # mu300-update before it: /etc/config whole, the files of packages the image lacks set aside (upk_record)
+        shutil.copytree(old / 'etc/config', new / 'etc/config', symlinks=True)
+        aside, record = new / 'etc/mu300/orphaned-config/etc/config', new / 'etc/mu300/user-packages'
+        aside.mkdir(parents=True)
+        record.mkdir()
+        for path in owned:
+            if path.startswith('/etc/config/'):
+                (new / path[1:]).rename(aside / path[len('/etc/config/'):])
+        owners = self.etc_owners()
+        (record / 'wanted').write_text(''.join(n + '\n' for n in sorted(mine)))
+        (record / 'files').write_text(''.join('%s %s\n' % (owners[f], f[1:]) for f in owned))
+        ident = json.loads(next((old / DIR[1:]).glob('*.json')).read_text())['id']
+        shutil.copyfile(self.host / 'pkgs' / name, staged / (ident + '.fusion-ext.zip'))
+        carry = runpy.run_path(str(self.host / 'helper' / HELPER.name))['extensions_carry'](old, new, staged)
+        self.sh('apk --no-interactive --no-network --repositories-file /dev/null --no-scripts del %s >/dev/null && rm -rf %s'
+                % (' '.join(sorted(mine)), ' '.join([DIR, *folders, *(f for f in owned if f.startswith('/etc/config/'))])))
+        engine('cp', str(new / 'etc') + '/.', self.name + ':/etc/', check=True)
+        return carry['left']
 
 
 if __name__ == '__main__':

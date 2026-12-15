@@ -13,6 +13,7 @@ Every device path is under --root (/ on the device, a fixture directory in tests
 library only. Results are printed as one JSON object; errors go to stderr with exit status 1.
 """
 import argparse
+import base64
 import hashlib
 import importlib.util
 import json
@@ -265,33 +266,73 @@ def extensions_plan(old, rootfs, out, given=()):
     return plan
 
 
-def etc_owners(system):
-    """{etc/... file: package} from SYSTEM's apk database."""
-    owners, name, folder = {}, None, None
+def apk_digest(value, sha256_160):
+    """(algorithm, digest) of a Z: line of the apk database, or None. Q1 holds 20 bytes: a SHA-1, or the start of a
+    SHA-256 where the package's f: flags have an S (apk's v3 format, OpenWrt's packages); Q2 a whole SHA-256."""
+    kinds = {'Q1': ('sha256' if sha256_160 else 'sha1', 20), 'Q2': ('sha256', 32)}
+    algorithm, size = kinds.get(value[:2], (None, 0))
+    try:
+        digest = base64.b64decode(value[2:], validate=True)
+    except ValueError:
+        return None
+    return (algorithm, digest) if algorithm and len(digest) == size else None
+
+
+def etc_files(system):
+    """{etc/... file: (package, its apk_digest)} from SYSTEM's apk database."""
+    files, name, flags, folder, path = {}, None, '', None, None
     database = Path(system) / 'lib/apk/db/installed'
     for line in database.read_text(encoding='utf-8', errors='replace').splitlines() if database.is_file() else []:
         tag, value = line[:2], line[2:]
         if not line:
-            name = folder = None
+            name, flags, folder, path = None, '', None, None
         elif tag == 'P:':
             name = value
+        elif tag == 'f:':
+            flags = value
         elif tag == 'F:':
-            folder = value
-        elif tag == 'R:' and name and folder and (folder == 'etc' or folder.startswith('etc/')):
-            owners[folder + '/' + value] = name
-    return owners
+            folder, path = value, None
+        elif tag == 'R:':
+            path = None
+            if name and folder and (folder == 'etc' or folder.startswith('etc/')):
+                path = folder + '/' + value
+                files[path] = (name, None)
+        elif tag == 'Z:' and path:
+            files[path] = (name, apk_digest(value, 'S' in flags))
+    return files
+
+
+def as_shipped(path, digest):
+    """Whether PATH still is what its package installed, as apk judges it: by content alone, a link by its target.
+    Without a digest to compare it is not."""
+    if digest is None:
+        return False
+    algorithm, expected = digest
+    if path.is_symlink():
+        found = hashlib.new(algorithm, os.fsencode(os.readlink(path)))
+    elif path.is_file():
+        found = hashlib.new(algorithm)
+        with path.open('rb') as stream:
+            for block in iter(lambda: stream.read(1 << 20), b''):
+                found.update(block)
+    else:
+        return False
+    return found.digest()[:len(expected)] == expected
 
 
 def extensions_carry(old, new, staged):
     """In NEW (unpacked, settings carried over, before the switch): the staged packages go to pending/ for the
     first boot, OLD's extension records and kept copies go (the installation writes new ones), the extension
     packages are no user packages to fetch from the feeds, their settings come back from where the user-package
-    record set them aside, and the /etc directories only extension packages own in OLD are copied."""
+    record set them aside, and the /etc directories only extension packages own in OLD are copied.
+    A file the extension's packages installed and nobody changed (as_shipped) stays behind: the package brings its
+    own. apk keeps a file it finds without a database entry, so a newer version's scripts and cores would lose to
+    the old ones."""
     lib = extension_lib()
     old, new, staged = Path(old), Path(new), Path(staged)
     records = extension_records(old)
     if not records:
-        return {'pending': [], 'restored': [], 'carried': []}
+        return {'pending': [], 'restored': [], 'carried': [], 'left': []}
     folder = new / EXT_DIR
     pending = folder / 'pending'
     pending.mkdir(parents=True, exist_ok=True)
@@ -309,7 +350,16 @@ def extensions_carry(old, new, staged):
         (folder / stale).unlink(missing_ok=True)
     shutil.rmtree(folder / '.switch', ignore_errors=True)
     names = {n for r in records.values() for n in r['packages']}
-    restored = []
+    files = etc_files(old)
+    restored, left = [], []
+
+    def stays(name, path):
+        """PATH, the /etc file NAME of OLD or its copy, is left to the package."""
+        package, digest = files.get(name, (None, None))
+        if package not in names or not as_shipped(path, digest):
+            return False
+        left.append('/' + name)
+        return True
     record = new / UPK_DIR
     if (record / 'wanted').is_file():
         wanted = [n for n in (record / 'wanted').read_text().split() if n not in names]
@@ -320,6 +370,9 @@ def extensions_carry(old, new, staged):
                 continue
             aside, back = new / UPK_ORPH / path, new / path
             if aside.is_file() and not back.exists():
+                if stays(path, aside):
+                    aside.unlink()
+                    continue
                 os.replace(aside, back)
                 restored.append('/' + path)
         if wanted:
@@ -327,22 +380,25 @@ def extensions_carry(old, new, staged):
             (record / 'files').write_text(''.join(l + '\n' for l in lines if l.partition(' ')[0] not in names))
         else:
             shutil.rmtree(record)
-    owners = etc_owners(old)
     top = lambda path: '/'.join(path.split('/')[:2])
-    own = {top(f) for f, p in owners.items() if p in names} - {top(f) for f, p in owners.items() if p not in names}
+    own = {top(f) for f, (p, _) in files.items() if p in names} - {top(f) for f, (p, _) in files.items() if p not in names}
+
+    def left_files(folder, entries):
+        folder = Path(folder)
+        return [n for n in entries if stays((folder / n).relative_to(old).as_posix(), folder / n)]
     carried = []
     for path in sorted(own - {'etc/config', 'etc'}):
         source, target = old / path, new / path
         if source.is_symlink() or target.exists() or target.is_symlink():
             continue
         if source.is_dir():
-            shutil.copytree(source, target, symlinks=True)
-        elif source.is_file():
+            shutil.copytree(source, target, symlinks=True, ignore=left_files)
+        elif source.is_file() and not stays(path, source):
             shutil.copy2(source, target)
         else:
             continue
         carried.append('/' + path)
-    return {'pending': moved, 'restored': restored, 'carried': carried}
+    return {'pending': moved, 'restored': restored, 'carried': carried, 'left': left}
 
 
 def open_bundle(bundle):

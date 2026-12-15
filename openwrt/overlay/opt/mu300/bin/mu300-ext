@@ -40,7 +40,8 @@
 // may install new packages and, for a new version of an installed extension, upgrade or downgrade that extension's
 // own packages (never another package, and never remove one), then one `apk add` of the manifest's world with
 // those files. Packages the old version had and the new one does not are removed afterwards. Configuration files
-// stay as they are: the packages' new defaults that apk sets aside (*.apk-new) are deleted.
+// stay as they are: the packages' new defaults that apk sets aside (*.apk-new) are deleted. The extension's services
+// that ran before an update are restarted after it (restart_services).
 // A failed or interrupted transaction is rolled back (the state before it is kept in
 // /etc/mu300/extensions/.transaction.json until the record is written); an update falls back to the previous
 // version from its kept copy. Records: /etc/mu300/extensions/<id>.json; the installed package itself is kept as
@@ -164,10 +165,19 @@ function capture(argv) {
 	return { rc: rc, out: out };
 }
 
+// `argv` without the lock of this program and that of fusion-update, which runs it (mu300-update's lock_take: 9): a
+// service that a package's script or an init script starts would hold them for as long as it runs, as PassWall2's did.
+// The shell that waits for it keeps both: if this program is killed, the next one must not start before apk is done.
+function unlocked(argv) {
+	let mine = lockfile ? lockfile.fileno() + '>&- ' : '';
+	// without the last command the shell would become "$@" instead of waiting for it
+	return cat(['sh', '-c', '"$@" ' + mine + '9>&-; exit $?', 'sh'], argv);
+}
+
 // apk prints straight to the terminal or the log: what this program printed before must come first
 function run(argv) {
 	fs.stdout.flush();
-	return system(argv);
+	return system(unlocked(argv));
 }
 
 function warn_line(text) {
@@ -1071,6 +1081,90 @@ function clean_apk_new(names, before) {
 	}
 }
 
+// ---------------------------------------------------------------- services of an updated extension
+
+// The init scripts the installed packages `names` ship.
+function init_scripts(names) {
+	let found = [];
+	for (let path in etc_files(names)) {
+		let m = whole(path, /^\/etc\/init\.d\/([A-Za-z0-9_][A-Za-z0-9._-]*)$/);
+		if (m && fs.access(path, 'x'))
+			push(found, m[1]);
+	}
+	return sort(uniq(found));
+}
+
+// Those of the init scripts `names` that have something running. procd knows the instances of its services, by the
+// script's name. A script without procd has no `running` (rc.common prints its help and succeeds): PassWall2 starts
+// its cores from a directory of its name in memory (/tmp/etc/passwall2/bin/xray), so such a program is looked for.
+function running_services(names) {
+	if (!length(names))
+		return [];
+	let services = {}, programs = [];
+	let p = fs.popen('ubus -S -t 10 call service list 2>/dev/null', 'r');
+	if (p) {
+		let out = p.read('all');
+		p.close();
+		try {
+			services = json(out) ?? {};
+		}
+		catch (e) {
+			services = {};   // no ubus, so no procd
+		}
+	}
+	for (let pid in fs.lsdir('/proc') ?? [])
+		if (whole(pid, /^[0-9]+$/))
+			// the program, or the script its interpreter runs
+			for (let arg in slice(split(fs.readfile('/proc/' + pid + '/cmdline') ?? '', chr(0)), 0, 2))
+				if ((starts(arg, '/tmp/') || starts(arg, '/var/')) && fs.stat(arg)?.type == 'file' && fs.access(arg, 'x'))
+					push(programs, arg);
+	return filter(names, name => {
+		for (let key, instance in services[name]?.instances)
+			if (instance?.running)
+				return true;
+		return length(filter(programs, arg => index(arg, '/' + name + '/') > 0)) > 0;
+	});
+}
+
+// Restart `names`, the services that ran before an update. apk's post-upgrade script only calls `start`: procd leaves
+// a service alone whose command is the same, OpenClash's script exits when it runs, and PassWall2's restarts before
+// its cores, packages of their own, are replaced. The update is done: a service that does not come back is reported,
+// nothing fails. Returns that report, or null.
+function restart_services(names) {
+	let problems = [], out = '/dev/null', work = length(names) ? fs.mkdtemp('/tmp/mu300-ext-XXXXXX') : null;
+	if (work) {
+		push(temps, work);
+		out = work + '/restart.log';
+	}
+	for (let name in names) {
+		let script = '/etc/init.d/' + name;
+		print('Restarting / 正在重启: ' + name + '\n');
+		fs.stdout.flush();
+		// its output to a file: what it leaves in the background would hold a pipe of the caller open
+		let rc = system(unlocked(['sh', '-c', 'exec "$0" restart </dev/null >"$1" 2>&1', script, out]));
+		let runs = rc == 0;
+		for (let n = 0; runs && !length(running_services([name])); n++) {
+			if (n == 5)
+				runs = false;
+			else
+				system(['sleep', '1']);
+		}
+		if (runs) {
+			log('restarted ' + name);
+			continue;
+		}
+		let why = rc ? 'exit ' + rc : 'not running afterwards', last = tail(fs.readfile(out) ?? '', 1);
+		// fusion-update reads the name from this line
+		push(problems, sprintf('%s was not restarted (%s%s); try: %s restart / %s 未能重启，请手动重启: %s restart', name, why,
+			last != '' ? ': ' + last : '', script, name, script));
+	}
+	for (let problem in problems) {
+		warn_line('mu300-ext: ' + problem);
+		log(problem);
+	}
+	return length(problems) ? join('; ', problems) : null;
+}
+
 // ---------------------------------------------------------------- removal and switching
 
 // What removing an extension (its record `r`) takes away: its packages, less those the default image has (kept) and
@@ -1365,6 +1459,8 @@ function install_checked(ext, path, old, previous, opts) {
 	if (!opts.staged)
 		stage_copy(path, part);
 	let before = installed_map(), world = fs.readfile(WORLD) ?? '', settings = apk_new_files();
+	// an update that changes no package leaves its services alone
+	let ran = old && length(plan) + length(obsolete) ? running_services(init_scripts(old.packages)) : [];
 	write_json(TXN, { format: 1, id: ext.id, manifest_sha256: ext.manifest_sha256, file: path, world: world,
 		installed: before, time: time(),
 		previous: old ? { manifest_sha256: old.manifest_sha256, version: old.version } : null });
@@ -1395,10 +1491,11 @@ function install_checked(ext, path, old, previous, opts) {
 	}
 	let stayed = length(obsolete) ? remove_obsolete(ext.name, obsolete) : [];
 	clean_apk_new(map(plan, p => p.name), settings);
+	let mine = sort(uniq(cat(cat(previous, owned), cat(map(plan, p => p.name), stayed))));
 	write_json(record_path(ext.id), {
 		format: 1, id: ext.id, name: ext.name, version: ext.version, group: ext.group,
 		manifest_sha256: ext.manifest_sha256, signer: ext.signer,
-		packages: sort(uniq(cat(cat(previous, owned), cat(map(plan, p => p.name), stayed)))),
+		packages: mine,
 		world: ext.world, time: time()
 	});
 	sync();
@@ -1408,7 +1505,8 @@ function install_checked(ext, path, old, previous, opts) {
 	if (old) {
 		log('updated ' + ext.id + ' ' + old.version + ' -> ' + ext.version + ' (' + length(plan) + ' packages)');
 		print('Updated / 已更新: ' + ext.name + ' ' + old.version + ' -> ' + ext.version + '\n');
-		return { status: 'updated', ext: ext };
+		let scripts = length(ran) ? init_scripts(mine) : [];
+		return { status: 'updated', ext: ext, message: restart_services(filter(ran, n => index(scripts, n) >= 0)) };
 	}
 	log('installed ' + ext.id + ' ' + ext.version + ' (' + length(plan) + ' packages)');
 	print('Installed / 已安装: ' + ext.name + ' ' + ext.version + '\n');
@@ -1510,7 +1608,7 @@ function switch_to(ext, path, from, opts) {
 
 // Install, update or switch to (or with opts.dry: only check) one package. opts: dry, allow_unsigned, switch (replace
 // the installed extension of its group), expect ({ id, manifest_sha256 }: what the caller was told the package is).
-// Returns { status: installed|updated|switched|present|checked, ext }.
+// Returns { status: installed|updated|switched|present|checked, ext }; after an update, message: what did not restart.
 install_one = function(archive, label, opts) {
 	let path = fs.realpath(archive);
 	if (!path)
@@ -1771,7 +1869,7 @@ function cmd_pending() {
 		try {
 			let r = install_one(claim, n, { dry: false, allow_unsigned: true });
 			fs.unlink(claim);
-			note(n, r.status, r.ext, null);
+			note(n, r.status, r.ext, r.message);
 		}
 		catch (e) {
 			let message = failure ? failure.message : 'internal error / 内部错误: ' + e.message;

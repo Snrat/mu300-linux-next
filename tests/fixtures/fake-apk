@@ -11,6 +11,8 @@
 # (recorded in the database, deleted again by del), as OpenWrt's packages ship theirs.
 # $FAKE_APK/remove-<name> is the package's removal script: a real del runs it with sh before the package goes, as
 # apk runs pre-deinstall (OpenClash's copies its settings to /tmp there).
+# $FAKE_APK/post-<name> is its post-install and post-upgrade script: a real add runs it with sh once the package is in
+# place, before the next package, as apk does (OpenWrt's starts the package's init scripts there).
 # $FAKE_APK/mode picks a failure:
 #   sim-error      the simulation cannot resolve        add-fail    the real add installs one package, then fails
 #   script-fail    the real add installs all, then fails del-fail    the real del changes nothing and fails
@@ -79,6 +81,7 @@ install() {
 	place_files "$1" "$2"
 	unworld "$1"
 	echo "$1><Q1fake$2" >> "$W"
+	[ ! -f "$S/post-$1" ] || sh "$S/post-$1"
 }
 change() {
 	drop "$1"
