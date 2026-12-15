@@ -1,6 +1,7 @@
 """Boot ordering and readiness checks with private command/file fixtures only."""
 import json
 import os
+import re
 import subprocess
 import signal
 import time
@@ -218,6 +219,37 @@ class BootContracts(unittest.TestCase):
         self.assertIn('sprd_pcie_link_up_soon(pci)',probe)
         self.assertIn('dw_pcie_wait_for_link(pci)',driver[:driver.index('static int sprd_pcie_probe(')])
         self.assertIn('sprd_pcie_clear_unhandled_msi',driver)
+
+class RunMount(unittest.TestCase):
+    """dikeckaan/mu300-linux#453: a tmpfs mounted without a mode is 1777. Each of these /run mounts is moved
+    into the system that boots, where any user could then take the names root services lock or mark with."""
+    INITS = ('boot/init', 'platforms/ums9632/devices/u30pro/init', 'platforms/ums9632/devices/f50pro/ram-init')
+    LINE = 'mount -t tmpfs -o mode=0755,nosuid,nodev tmpfs /run'
+
+    def test_every_initramfs_mounts_a_root_owned_run_that_the_system_keeps(self):
+        for name in self.INITS:
+            source = (TOP / name).read_text()
+            self.assertEqual(re.findall(r'^\s*mount\b.*\s/run$', source, re.M), [self.LINE], name)
+            self.assertRegex(source, r'mount --move /(run|\$path) /newroot/(run|\$path)', name)
+        # The native PID 1 of the U30 Pro mounts its own /run (no initramfs, no move): already 0755, nosuid.
+        stage0 = (TOP / 'platforms/ums9632/devices/u30pro/native/kernel/ums9632/native/stage0_linux.c').read_text()
+        self.assertIn('mountfs("tmpfs","/run","mode=0755,', stage0)
+        self.assertIn('mount(type, target, type, MS_NOSUID, options)', stage0)
+
+    @requires('linux', 'busybox', 'unshare', why='mounts the tmpfs in a private user and mount namespace')
+    def test_busybox_mount_accepts_the_line_and_gives_mode_0755(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            script = ('busybox ' + self.LINE[:-len('/run')] + '"$1" && busybox stat -c %a "$1" && '
+                      'busybox awk -v m="$1" \'$5 == m { print $6 }\' /proc/self/mountinfo')
+            result = subprocess.run(['unshare', '-rm', 'sh', '-c', script, 'run-mount', tmp],
+                                    capture_output=True, text=True, timeout=30)
+            if result.returncode and 'unshare' in result.stderr:
+                self.skipTest('no unprivileged mount namespace here: ' + result.stderr.strip())
+            self.assertEqual(result.returncode, 0, result.stderr)
+            mode, options = result.stdout.split()
+            self.assertEqual(mode, '755')
+            self.assertTrue({'nosuid', 'nodev'} <= set(options.split(',')), options)
+
 
 class EarlyLeds(ShellTest):
     def test_preinit_lights_before_usb_or_recorder_without_a_usb_interface(self):

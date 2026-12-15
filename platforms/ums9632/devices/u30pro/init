@@ -8,7 +8,8 @@ mount -t sysfs sysfs /sys
 mount -t devtmpfs devtmpfs /dev
 mkdir -p /dev/pts
 mount -t devpts devpts /dev/pts
-mount -t tmpfs tmpfs /run
+# root's 0755 /run, not a tmpfs's default 1777: the system keeps it (moved below)
+mount -t tmpfs -o mode=0755,nosuid,nodev tmpfs /run
 mount -t tmpfs tmpfs /tmp
 mount -t debugfs debugfs /sys/kernel/debug
 log() { echo "<3>MU300-LINUX: $*" > /dev/kmsg; echo "$*" >> /run/stages; }
