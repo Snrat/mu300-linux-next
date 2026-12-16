@@ -1098,7 +1098,7 @@ class Extensions(Device):
             apk_record('alpha', '1.0-r1', self.SCRIPTS, v3) + apk_record('alpha-lib', '2.0-r1', self.CORE, v3))
         put(old, 'etc/config/alpha', b"config alpha 'main'\n option server 'user'\n")
         put(old, 'etc/alpha/mixin.yaml', b'# mixin\nuser: setting\n')
-        put(old, 'etc/alpha/rules.list', '/root/rules.list')
+        put(old, 'etc/alpha/rules.list', '/nonexistent/rules.list')   # not /root: only root may look there
         put(old, 'etc/alpha/subscription.yaml', b'user subscription\n')
         put(old, 'etc/alpha/run/cache.db', b'cache of the core')
         put(old, 'etc/alpha/ucode/user.uc', b"print('user');\n")
@@ -1165,6 +1165,7 @@ class Extensions(Device):
         for v3 in (True, False):   # the checksums of both package formats
             with self.subTest(v3=v3):
                 shutil.rmtree(self.disk / 'openwrt.old', ignore_errors=True)
+                shutil.rmtree(self.disk / 'openwrt/etc/alpha')   # its rules.list links nowhere after the first round
                 self.install_extension(self.disk / 'openwrt', self.kept)
                 old = self.install_packages(v3)
                 places = 'etc/alpha', 'etc/config/alpha', 'etc/config/alpha-lib'
