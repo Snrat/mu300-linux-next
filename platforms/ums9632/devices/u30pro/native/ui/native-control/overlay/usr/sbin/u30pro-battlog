@@ -1,6 +1,7 @@
 #!/usr/bin/ucode
 /* Battery history (/usr/share/u30pro/battery-log.uc): a reading every 10 s, a record a minute; the ubus object u30pro.battery answers the
- * web page: history {range: full|charge|24h|7d, points: 10..1000}. */
+ * web page: history {range: full|charge|24h|7d, points: 10..1000}.  The fuel gauge sends no event when the charge or the voltage changes, so
+ * each reading also wakes the low-battery guard (unisoc-battery), which reads the battery itself and alone decides about the power off. */
 import * as uloop from 'uloop';
 import { connect } from 'ubus';
 import { mkdir, writefile, unlink, readfile, glob } from 'fs';
@@ -31,7 +32,14 @@ bus.publish('u30pro.battery', {
 
 let timer;
 function run() {
-	try { publish_presence(); if (blog.present()) blog.tick(); }
+	try {
+		publish_presence();
+		if (blog.present()) {
+			/* first: a history that cannot be written must not silence the guard */
+			bus.event('unisoc.battery', {});
+			blog.tick();
+		}
+	}
 	catch (e) { warn(`u30pro-battlog: ${e}\n`); }
 	timer.set(10000);
 }
