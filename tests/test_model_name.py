@@ -334,6 +334,13 @@ class FirstBootHostname(FakeRoot):
             self.assertIn("set dhcp.mu300_usb.ip='10.8.0.200'\n", batch)
             self.assertEqual([line.split('.')[0] for line in batch.splitlines()], ['set dhcp'] * 5)
 
+    def test_the_marker_of_a_finished_first_setup_is_saved_last(self):
+        # system.mu300_leds makes the next run skip the defaults: a first boot cut off before it has to run again in full
+        for shell in self.each_shell():
+            self.run_first_boot(shell, 'u30air')
+            commits = [line.split()[-1] for line in (self.tmp / 'uci.other').read_text().splitlines() if line.startswith('commit ')]
+            self.assertEqual((sorted(commits[:-1]), commits[-1]), (['dhcp', 'firewall', 'luci', 'network'], 'system'))
+
     def test_unknown_model_hostname_is_its_id(self):
         for shell in self.each_shell():
             batch = self.run_first_boot(shell, 'e5')

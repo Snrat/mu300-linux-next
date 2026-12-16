@@ -130,10 +130,12 @@ if [ "$first_setup" = 1 ] && [ -n "$dev" ]; then
 	# Do not wait for the wireless bridge member before creating the wired LAN.
 	uci set network.$dev.bridge_empty='1'
 fi
-uci commit system
 uci commit luci
 uci commit network
 uci commit dhcp
 uci commit firewall
+# system last: once its lamp section is saved, the next run takes the settings for the user's. A first boot that loses power
+# before that runs again in full; with system first it was left without the LAN, WAN and DHCP settings for good.
+uci commit system
 grep -q '^ttyGS0:' /etc/inittab || echo 'ttyGS0::askfirst:/usr/libexec/login.sh' >> /etc/inittab
 exit 0
