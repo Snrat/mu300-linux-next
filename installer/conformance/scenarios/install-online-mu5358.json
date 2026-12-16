@@ -1,0 +1,60 @@
+{
+  "mode": "--install",
+  "comment": "U30 Pro with dikeckaan/mu5358-linux in the region behind userdata: its space is not free, so the plan shrinks userdata once more. The native writer's dry run backs up init_boot, which shows that system's init, and the operation stops before userdata shrinks (INSTALLER-MIGRATION 7.6, C6).",
+  "go_only": {
+    "contract": "D70",
+    "reason": "the reference does not look at init_boot and would overwrite that system's boot"
+  },
+  "device": {
+    "profile": "u30pro",
+    "layout": "gap-4g",
+    "online": true,
+    "mu5358": "region"
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "part",
+            "size_gib": 4
+          }
+        }
+      },
+      {
+        "command": "start",
+        "params": {
+          "transaction": "<TXN>",
+          "confirmed": true
+        },
+        "wait": "terminal"
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "partition_hash": [
+    "misc",
+    "boot_a",
+    "boot_b",
+    "vendor_boot_b",
+    "init_boot_a",
+    "init_boot_b",
+    "dtbo_b"
+  ],
+  "go": {
+    "kind": "protocol"
+  }
+}

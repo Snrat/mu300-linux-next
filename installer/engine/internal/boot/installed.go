@@ -337,3 +337,9 @@ func ForeignLinux(files map[string][]byte) bool {
 	_, ours := files["etc/mu300-desktop-root-mode"]
 	return bytes.HasPrefix(files["init"], []byte("#!")) && !ours
 }
+
+// MU5358Linux reports whether FILES (LinuxFiles of an init_boot) are dikeckaan/mu5358-linux's: its init runs
+// in the busybox it keeps under /mu (boot/init, the same first line in every version up to 2026-11-03).
+func MU5358Linux(files map[string][]byte) bool {
+	return bytes.HasPrefix(files["init"], []byte("#!/mu/busybox "))
+}

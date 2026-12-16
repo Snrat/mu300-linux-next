@@ -1,0 +1,55 @@
+{
+  "mode": "--install",
+  "comment": "U30 Air whose other slot holds another installation's Linux boot, without free space: the operation stops after the computer backup and before the online shrink, not after it (INSTALLER-MIGRATION 7.6).",
+  "go_only": {
+    "contract": "D70",
+    "reason": "the reference has none of these refusals"
+  },
+  "device": {
+    "profile": "u30air",
+    "online": true,
+    "linux_boot": "third-party:ramroot"
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "part",
+            "size_gib": 4
+          }
+        }
+      },
+      {
+        "command": "start",
+        "params": {
+          "transaction": "<TXN>",
+          "confirmed": true
+        },
+        "wait": "terminal"
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "partition_hash": [
+    "misc",
+    "boot_a",
+    "boot_b"
+  ],
+  "go": {
+    "kind": "protocol"
+  }
+}

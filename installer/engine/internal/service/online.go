@@ -300,6 +300,10 @@ func (o *onlineShrink) prepare() error {
 	if err := Backup(o.ctx, o.client(), recordDevice(r)); err != nil {
 		return err
 	}
+	// before userdata shrinks for it: the installation itself checks only after the resize
+	if err := foreignBoot(o.ctx, d.Slot); err != nil {
+		return err
+	}
 	if err := o.ctx.Boundary(); err != nil {
 		return err
 	}

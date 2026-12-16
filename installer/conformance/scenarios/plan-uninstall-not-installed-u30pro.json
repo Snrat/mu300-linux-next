@@ -1,0 +1,40 @@
+{
+  "mode": "--uninstall",
+  "comment": "A U30 Pro without any installation: fulldumpdb is read once for mu5358-linux's label, and the answer stays that nothing is installed.",
+  "go_only": {
+    "contract": "D70",
+    "reason": "the reference reads no fulldumpdb"
+  },
+  "device": {
+    "profile": "u30pro"
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "uninstall"
+          }
+        }
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "expect_error": true,
+  "go": {
+    "kind": "protocol"
+  }
+}
