@@ -56,6 +56,17 @@ class Recipes(unittest.TestCase):
                 self.assertEqual(recipe['platforms'], ['ums9620', 'ums9632'])
                 self.assertRegex(be.recipe_version(recipe), r'^[0-9][0-9.]*-[0-9]+$')
 
+    def test_min_system_is_optional_checked_and_passed_on(self):
+        recipe = json.loads((be.RECIPES / 'nikki/recipe.json').read_text(encoding='utf-8'))
+        self.assertNotIn('min_system', be.build_manifest(recipe, []))
+        recipe['min_system'] = 'fusion-1.4.0'
+        be.validate_recipe(recipe)
+        self.assertEqual(be.build_manifest(recipe, [])['min_system'], 'fusion-1.4.0')
+        for bad in ('1.4.0', 'fusion-1.4', 14, 'fusion-1.4.0\n'):
+            recipe['min_system'] = bad
+            with self.subTest(bad), self.assertRaisesRegex(be.BuildError, 'bad min_system'):
+                be.validate_recipe(recipe)
+
     def test_every_source_is_pinned_and_licensed(self):
         for ident in IDS:
             for s in be.load_recipe(ident)['sources']:

@@ -11,6 +11,7 @@ nothing else except the manifest and an optional LICENSES/ directory.
     check_origin(ext, signers, fusion_signature.verify)   # ExtensionOriginError
     check_compatibility(ext, openwrt='25.12.6', arch='aarch64_generic',
                         platform='ums9620')     # ExtensionIncompatible
+    check_system(ext, 'fusion-1.3.4')          # ExtensionIncompatible
     check_groups([ext_a, ext_b])               # ExtensionConflict
     extract_packages(ext, directory)           # re-verified APK paths
 
@@ -52,6 +53,7 @@ _SHA256 = re.compile(r'[0-9a-f]{64}\Z')
 _TOKEN = re.compile(r'[A-Za-z0-9][A-Za-z0-9._+-]{0,63}\Z')
 _APK_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9._+~-]{0,200}\.apk\Z')
 _PKG_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9._+-]{0,127}\Z')
+_SYSTEM = re.compile(r'fusion-([0-9]+)\.([0-9]+)\.([0-9]+)(?:-([a-z0-9][a-z0-9.]*))?\Z')
 _CHUNK = 1 << 20
 
 
@@ -113,6 +115,7 @@ class Extension:
     sources: tuple
     licenses: tuple = field(default=())
     signature: str = None  # the armored extension.json.sig, if the package has one
+    min_system: str = None  # the oldest Fusion release it runs on, if the package names one
 
     @property
     def payload_bytes(self):
@@ -314,7 +317,8 @@ def _parse_manifest(manifest, path, manifest_sha256):
         name=_string(manifest, 'name', limit=64), version=_string(manifest, 'version', _TOKEN, 64),
         description=_string(manifest, 'description', limit=1024), group=group,
         openwrt=_string(manifest, 'openwrt', _TOKEN, 32), arch=_string(manifest, 'arch', _TOKEN, 64),
-        platforms=platforms, packages=tuple(rows), world=world, sources=tuple(kept))
+        platforms=platforms, packages=tuple(rows), world=world, sources=tuple(kept),
+        min_system=_string(manifest, 'min_system', _SYSTEM, 64, optional=True))
 
 
 def _verify_files(archive, files, ext):
@@ -391,6 +395,35 @@ def check_compatibility(ext, openwrt, arch, platform):
               '%s supports %s, not this platform (%s)' % (label, ', '.join(ext.platforms), platform),
               '%s 只支持 %s, 不支持当前平台 (%s)' % (label, ', '.join(ext.platforms), platform),
               field='platform', expected=list(ext.platforms), actual=platform)
+
+
+def system_key(version):
+    """Sort key of a Fusion release, as fusion_index.version_key orders them: a test build (fusion-1.3.4-rc1) is
+    older than its release."""
+    match = _SYSTEM.match(version or '')
+    if not match:
+        raise ValueError('Not a Fusion release version: %r' % (version,))
+    return tuple(int(part) for part in match.group(1, 2, 3)), 0 if match.group(4) else 1, match.group(4) or ''
+
+
+def check_system(ext, system, installing=False):
+    """Raise ExtensionIncompatible when the package needs a newer Fusion release than SYSTEM (None: a system that
+    does not say which release it is, which no package that names one accepts). INSTALLING: SYSTEM is the one an
+    update installs, not the one that runs."""
+    if ext.min_system is None or (system and system_key(system) >= system_key(ext.min_system)):
+        return
+    if installing:
+        _fail(ExtensionIncompatible,
+              '%s needs system %s or newer, but the system being installed is %s; install a newer one, or leave this '
+              'extension out' % (ext.name, ext.min_system, system or 'unknown'),
+              '%s 需要系统 %s 或更新的版本, 而要安装的系统是 %s; 请安装更新的系统, 或者不带这个扩展' % (
+                  ext.name, ext.min_system, system or '未知版本'),
+              field='min_system', expected=ext.min_system, actual=system)
+    _fail(ExtensionIncompatible,
+          '%s needs system %s or newer, but this system is %s; update the system first' % (
+              ext.name, ext.min_system, system or 'unknown'),
+          '%s 需要系统 %s 或更新的版本, 而本系统是 %s; 请先升级系统' % (ext.name, ext.min_system, system or '未知版本'),
+          field='min_system', expected=ext.min_system, actual=system)
 
 
 def group_choices(extensions):

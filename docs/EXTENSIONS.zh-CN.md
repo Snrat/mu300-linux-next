@@ -49,6 +49,7 @@
 - `sources` 记录每个组件的上游地址、所用的提交和许可，满足 GPL 等许可对源码出处的要求。
 - `patches`（可选）：构建时对上游源码做的修改，每项记录软件包、来源、包内文件和 SHA-256。补丁原文放在包内 `LICENSES/patches/`，作为 GPL 要求的修改说明。格式 1 的读取方（`installer/backend/extension.py`、`mu300-ext`）只接受 `LICENSES/` 下的额外文件，且忽略不认识的清单字段，所以已装好的设备也能安装带补丁的包。
 - `openwrt`、`arch`、`platforms` 和当前载荷不一致时，安装器拒绝导入，并说明原因。
+- `min_system`（可选，如 `"fusion-1.4.0"`）：能运行这个扩展的最早的 Fusion 版本。只在扩展确实用不了旧系统时才写，平时不写；在配方 `recipe.json` 里写，构建时带进清单，扩展索引从清单抄过去。比较规则与系统更新相同（`fusion-1.4.0-rc1` 早于 `fusion-1.4.0`）。系统较旧或读不出自己的版本时，`mu300-ext`、`fusion-update` 和桌面安装器都拒绝安装，并说明先升级系统。fusion-1.3.3 及以前的系统不认识这个字段，会照常安装，所以需要它们也遵守时，光写这个字段不够。
 - **签名**：包里可以有 `extension.json.sig`，是对 `extension.json` 原始字节的 SSH 签名（`ssh-keygen -Y sign`，命名空间 `mu300-fusion-extension`，不超过 64 KiB）。清单列着每个 APK 的 SHA-256，所以签名覆盖整个包，离线拿到的包也能确认来源。校验用发布密钥和 `fusion-signers`，见 [FUSION-SIGNING.zh-CN.md](FUSION-SIGNING.zh-CN.md)。设备上由 `mu300-ext` 解出清单和签名，交给更新器的辅助程序（`/opt/mu300/lib/fusion-update/fusion_update.py verify-extension`）用镜像里的 `fusion_signature.py` 和 `fusion-signers` 校验；电脑上由 `installer/backend/extension.py` 的 `check_origin` 校验。签名不对一律拒绝；没有签名时默认拒绝，只有命令行加 `--allow-unsigned`（设备）或 `--allow-unsigned-extension`（桌面安装器）才装。R1 时构建的两个包没有签名，签名后重新发布。
 
 ## 扩展合集
@@ -82,7 +83,7 @@
   python3 tools/fusion-sign.py extension-attach PACKAGE DIR/extension.json.sig OUTPUT
   ```
   `extension-attach` 先用仓库的 `fusion-signers` 校验签名，再把 `extension.json.sig` 放在清单后面写出新包，其余成员的字节和压缩方式不变；已签名的包和已存在的输出都拒绝。
-- **扩展索引** `fusion-extensions.json`（`installer/backend/fusion_extensions.py`，只用标准库，发布工具和设备共用）：每个扩展、OpenWrt 版本和架构一条，写 id、名称、互斥组、版本、平台、文件名（`<id>-<版本>.fusion-ext.zip`）、大小、SHA-256、清单 SHA-256、APK 总量、中英文说明（`openwrt/extensions/catalog-descriptions.json`）和各组件的许可与源码地址。同一个扩展可以有多条，分别对应不同的 OpenWrt 版本；它们的版本号要不同，因为文件名由 id 和版本组成。索引用命名空间 `mu300-fusion-extensions` 签名。
+- **扩展索引** `fusion-extensions.json`（`installer/backend/fusion_extensions.py`，只用标准库，发布工具和设备共用）：每个扩展、OpenWrt 版本和架构一条，写 id、名称、互斥组、版本、平台、文件名（`<id>-<版本>.fusion-ext.zip`）、大小、SHA-256、清单 SHA-256、APK 总量、中英文说明（`openwrt/extensions/catalog-descriptions.json`）和各组件的许可与源码地址；清单写了 `min_system` 的，索引也写上。同一个扩展可以有多条，分别对应不同的 OpenWrt 版本；它们的版本号要不同，因为文件名由 id 和版本组成。索引用命名空间 `mu300-fusion-extensions` 签名。
 - **发布位置**：本仓库 GitHub Releases 的固定发布 `extensions`，不标记为最新，`releases/latest` 仍指向系统版本。设备默认从 `https://github.com/Snrat/mu300-linux-next/releases/download/extensions/fusion-extensions.json` 取索引，扩展包和索引签名从索引发布所在的目录取（跟随重定向时取最后一个仍以 `fusion-extensions.json` 命名的地址，即发布 `extensions` 的目录，见[设备端全量更新](FUSION-UPDATE.zh-CN.md)），可以在网页或 uci `fusion_update.main.extensions_source` 改成镜像。
 - **发布步骤**：签好名的包放进一个目录，然后
   ```sh
@@ -101,6 +102,7 @@
 扩展包只由 OpenWrt 里的扩展管理工具 `mu300-ext` 安装。它是固件自带的 ucode 程序，几种来源走同一条路径：
 
 - **设备网页“系统 → 扩展包”**：打开页面或点“检查扩展”时，`fusion-update extensions` 取扩展索引并验签，列出适合本机（OpenWrt 版本、架构、平台）的扩展。已装的写版本、签名者、索引里有没有新构建，带“更新”“卸载”；可装的写大小、互斥组、说明、许可和源码出处，带“安装”。与已装扩展同属一个互斥组的显示为“切换”，并写明会卸载哪个扩展、删除它的配置。安装、更新、切换、卸载各确认一次（切换的确认框写明被卸载的扩展名、版本和要删除的配置，不留备份），下载有进度；后台不轮询，只在操作进行中查询状态。也可以上传签名的扩展包或扩展合集离线安装：文件只能写到 Linux 分区上固定的一个位置，上传后先由 `fusion-update extension-inspect-file` 校验（扩展包：完整校验和签名；合集：索引签名和每个包的大小、摘要），不是签名的、适合本机的包或合集就拒绝并删除，原因写在状态里；通过后页面列出其中适合本机的扩展，每个带“安装”“更新”或“切换”，选中一个后 `fusion-update extension-install-file` 再校验一次并安装，之后删除上传的文件。页面还显示等待首次启动安装的包、首次启动安装失败的包和没能恢复的切换。中英土三种语言。
+  - **先升级系统，再更新扩展**：检查扩展时顺带看一次系统的版本索引，有更新的系统就在页面顶部和更新确认框里建议先升级系统，并给出“系统更新”的链接；这只是建议，扩展照样可以更新。只有清单写了 `min_system` 而本机系统较旧的扩展，按钮不可用，旁边写明需要哪个系统版本。反过来，系统整包更新通常装回原来版本的扩展，所以“系统更新”页在没有更新的系统时，会列出已装扩展中有新版本的，并给出本页的链接。
 - **命令行**：`fusion-update extensions` 取索引，`fusion-update extension-install ID [--switch]` 按索引下载（断点续传，核对大小和 SHA-256，再校验包的签名和是否适合本机）后交给 `mu300-ext install`；`fusion-update extension-remove ID` 卸载。也可以直接 `mu300-ext install [--switch] FILE`，或从合集装一个：`mu300-ext install [--switch] fusion-extensions-bundle.zip ID`；`mu300-ext inspect FILE` 只看包或合集能给本机装什么。这些操作与系统更新共用一把锁，状态写在 `extensions-status.json`。
 - **安装时导入**：安装器命令行 `--extension FILE`（可给多个），默认文本中都不提任何具体扩展。导入时按格式、各文件 SHA-256、签名、OpenWrt 版本、架构、平台、互斥组校验，通过后在安装计划里显示扩展选项和占用空间。默认不选，导入了也不自动勾选。选中的扩展包文件原样放进镜像的 `/etc/mu300/extensions/pending/`，安装器在 Android 侧不解包、不运行 apk。事务记录写明选中扩展的 id、版本和清单 SHA-256。
   - **合集**（G8，2026-12-06，契约 D66）：`--extension` 也可以给扩展合集，图形界面的「导入」同样接受。安装器按设备的规则检查合集（只有顶层的普通文件、索引签名、每个包的大小和 SHA-256、没有多余或缺少的文件，两边不同时取更严的一条），再把适合当前载荷（OpenWrt 版本、架构、平台）的每个包取到临时目录，按单个扩展包完整校验，并核对 id、版本和清单 SHA-256 与索引一致。合集里的包必须有自己的签名，`--allow-unsigned-extension` 对它们不适用。这些包和单独导入的包一起列出（来自合集的注明合集文件名），照常由用户选，同组只能选一个，默认不选。

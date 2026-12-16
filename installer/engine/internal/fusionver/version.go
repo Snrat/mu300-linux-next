@@ -1,4 +1,5 @@
-package update
+// Package fusionver has the version rules of Fusion releases: what a build's version names, and which is newer.
+package fusionver
 
 import (
 	"regexp"

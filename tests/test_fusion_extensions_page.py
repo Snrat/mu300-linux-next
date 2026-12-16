@@ -7,6 +7,7 @@ package or an extension bundle); a switch within a group adds --switch only when
 import json
 from pathlib import Path
 import re
+import shutil
 import struct
 import subprocess
 import tempfile
@@ -68,7 +69,9 @@ class Backend(unittest.TestCase):
     def test_status_lists_installed_offered_pending_and_the_first_boot(self):
         first = self.out['first']
         self.assertEqual(first['installed'], [{'id': 'alpha', 'name': 'Alpha', 'version': '1.0-1', 'group': 'proxy',
-                                               'signer': 'mu300-fusion', 'kept': True, 'offered': True, 'update': '1.0-2'}])
+                                               'signer': 'mu300-fusion', 'kept': True, 'offered': True, 'update': '1.0-2',
+                                               'needs_system': None}])
+        self.assertEqual(first['system'], {'installed': None, 'newer': None})
         offered = {e['id']: e for e in first['offered']}
         self.assertEqual((offered['alpha']['installed'], offered['alpha']['update']), ('1.0-1', True))
         self.assertEqual((offered['beta']['installed'], offered['beta']['update']), (None, False))
@@ -81,6 +84,17 @@ class Backend(unittest.TestCase):
         self.assertEqual((first['status']['stage'], first['running']), ('idle', False))
         self.assertEqual((first['uploaded'], first['upload'], first['switch_failed']), (False, None, False))
 
+    def test_a_newer_system_is_named_and_what_needs_it_is_not_started(self):
+        out, system = self.out['system'], 'fusion-1.3.4'
+        self.assertEqual(out['unchecked'], [{'installed': system, 'newer': None}, '1.0-2', None, None, None])
+        self.assertEqual(out['needed'], [{'installed': system, 'newer': 'fusion-1.4.0'}, '1.0-2', 'fusion-1.4.0', 'fusion-1.4.0', None])
+        self.assertEqual(out['refused'], [{'ok': False, 'error': 'needs_system'}] * 2 + [0])
+        # records about another system than the one that runs do not count (fusion-update looks again, mu300-ext checks)
+        self.assertEqual(out['other'], [{'installed': system, 'newer': None}, '1.0-2', None, None, None])
+        self.assertEqual(out['allowed'], [{'ok': True}, 1])
+        nothing = [{'installed': None, 'newer': None}, '1.0-2', None, None, None]
+        self.assertEqual((out['unknown'], out['unknown_both']), (nothing, nothing))
+
     def test_fixed_commands_with_checked_ids_only(self):
         self.assertEqual(self.out['check'], {'ok': True})
         self.assertEqual(self.out['install'], [{'ok': True}, {'ok': True}, {'ok': False, 'error': 'not_offered'},
@@ -92,7 +106,8 @@ class Backend(unittest.TestCase):
         self.assertEqual(self.out['not_inspected'], {'ok': False, 'error': 'not_inspected'})
         self.assertEqual(self.out['inspect'], {'ok': True})
         self.assertEqual(self.out['upload'], [{'ok': True}, {'ok': True}, {'ok': False, 'error': 'not_offered'},
-                                              {'ok': False, 'error': 'invalid_id'}, {'ok': False, 'error': 'invalid_id'}])
+                                              {'ok': False, 'error': 'invalid_id'}, {'ok': False, 'error': 'invalid_id'},
+                                              {'ok': False, 'error': 'needs_system'}])
         bin_, upload = '/opt/mu300/bin/fusion-update', '/mnt/mu300-disk/.fusion-update/upload-extension.fusion-ext.zip'
         # --switch only when the page passes exactly true
         self.assertEqual(self.out['started'], [
@@ -107,7 +122,11 @@ class Backend(unittest.TestCase):
         self.assertEqual({k: upload[k] for k in ('kind', 'published', 'signer', 'other')},
                          {'kind': 'bundle', 'published': '2026-12-10', 'signer': 'mu300-fusion', 'other': 1})
         self.assertEqual([(e['id'], e['present'], e['conflict']) for e in upload['extensions']],
-                         [('alpha', True, None), ('beta', False, {'id': 'alpha', 'name': 'Alpha', 'version': '1.0-1'})])
+                         [('alpha', True, None), ('beta', False, {'id': 'alpha', 'name': 'Alpha', 'version': '1.0-1'}),
+                          ('gamma', False, None)])
+        self.assertEqual([e['needs_system'] for e in upload['extensions']], [None, None, 'fusion-1.4.0'])
+        # nor is one that was checked on another system (it outlives an update or a rollback): the page offers to check it
+        self.assertEqual(self.out['other_system'], [True, None] + [{'ok': False, 'error': 'not_inspected'}] * 2)
         # a file uploaded after the check is not what was checked
         self.assertEqual(self.out['stale'], [None, {'ok': False, 'error': 'not_inspected'}])
         self.assertTrue(self.out['switch_failed'])
@@ -130,6 +149,62 @@ class Backend(unittest.TestCase):
         self.assertEqual(self.out['valid'], [True, False])
 
 
+@unittest.skipUnless(shutil.which('node'), 'Node.js required')
+class Views(unittest.TestCase):
+    """Both pages in a small DOM (extension_pages.js): update the system first, then the extensions."""
+
+    @classmethod
+    def setUpClass(cls):
+        p = subprocess.run(['node', str(TOP / 'tests/extension_pages.js'), str(VIEW), str(VIEW.parent / 'update.js')],
+                           capture_output=True, text=True, encoding='utf-8', timeout=60)
+        if p.returncode:
+            raise AssertionError(p.stderr)
+        cls.out = json.loads(p.stdout)
+
+    def test_the_extensions_page_suggests_the_newer_system_first(self):
+        for name in ('current', 'old_backend'):
+            page = self.out[name]
+            self.assertEqual((page['notice'], page['links'], page['needs']), ('', [], []), name)
+            self.assertNotIn('升级系统', page['boxes'][0][1])
+        page = self.out['newer']
+        text = '系统有新版本 fusion-1.4.0，建议先升级系统，再更新扩展。'
+        self.assertEqual(page['notice'], text + ' 去升级系统')
+        self.assertEqual(page['links'], [['去升级系统', '/cgi-bin/luci/admin/system/fusion-update']])
+        # a suggestion: the buttons still work, and only the update's confirmation repeats it
+        self.assertEqual(page['installed'], [['更新', False], ['卸载', False]])
+        self.assertTrue(page['boxes'][0][1].endswith(' ' + text))
+        self.assertEqual([box[0] for box in page['boxes']], ['更新 Alpha 2.0-1？', '切换到 Beta 2.0-1？', '安装 Delta 2.0-1？'])
+        for box in page['boxes'][1:]:
+            self.assertNotIn(text, box[1])
+        self.assertIn('System fusion-1.4.0 is out; update the system first', self.out['newer_en']['notice'])
+
+    def test_what_needs_a_newer_system_cannot_be_started(self):
+        page = self.out['needs']
+        self.assertEqual((page['installed'], page['offered'], page['upload']),
+                         ([['更新', True], ['卸载', False]], [['安装', True]], [['安装', True]]))
+        self.assertEqual(page['needs'], ['需要系统 fusion-1.4.0 或更新的版本，请先升级系统'] * 3)
+        self.assertEqual((page['boxes'], page['calls']), ([], []))
+
+    def test_the_system_page_names_extension_updates_once_the_system_is_current(self):
+        link = [['去更新扩展', '/cgi-bin/luci/admin/system/fusion-extensions']]
+        for name in ('after_update', 'unchecked'):
+            page = self.out[name]
+            # Gamma's update needs a newer system than this one, Beta has none
+            self.assertEqual((page['before'], page['hidden'], page['text'], page['links'], page['asked']),
+                             (True, False, '已装的扩展有新版本：Alpha 1.0-1 → 2.0-1 去更新扩展', link, 1), name)
+        self.assertIn('Installed extensions have updates: Alpha 1.0-1 → 2.0-1', self.out['after_update_en']['text'])
+        for name in ('system_first', 'running', 'none', 'restart_pending', 'older_catalog'):
+            self.assertEqual((self.out[name]['hidden'], self.out[name]['text']), (True, ''), name)
+        self.assertEqual(self.out['leaves'], [False, True])
+        self.assertIn('Alpha 1.9.2-3 → 1.10.0-1', self.out['by_number']['text'])
+
+    def test_an_automatic_check_follows_the_other_pages(self):
+        # the system page is opened from the extensions page's suggestion while that page's check still runs: its own
+        # check is refused at first, the buttons stay usable, and it is made once the other one is over
+        for page in ('update', 'extensions'):
+            self.assertEqual(self.out['follows'][page], {'checks': 3, 'toasts': 0, 'usable': True}, page)
+
+
 class Surface(unittest.TestCase):
     def test_acl_rpc_and_module(self):
         acl = json.loads((APP / 'root/usr/share/rpcd/acl.d/fusion-extensions.json').read_text())['luci-app-mu300']
@@ -146,7 +221,7 @@ class Surface(unittest.TestCase):
                          ["id: '', confirm_switch: false", "id: ''", "id: '', confirm_switch: false", "url: ''"])
         module = MODULE.read_text(encoding='utf-8')
         self.assertNotIn('popen', module)
-        self.assertEqual(module.count('system('), 1)
+        self.assertEqual(len(re.findall(r'(?<!\w)system\(', module)), 1)
         self.assertIn("'https://github.com/Snrat/mu300-linux-next/releases/download/extensions/fusion-extensions.json'", module)
         self.assertIn("const UPLOAD = '/mnt/mu300-disk/.fusion-update/upload-extension.fusion-ext.zip';", module)
         # the same defaults and upload path as fusion-update and the view

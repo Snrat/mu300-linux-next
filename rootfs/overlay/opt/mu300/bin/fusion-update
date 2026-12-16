@@ -36,6 +36,8 @@
 #   fusion-update extension-remove ID   mu300-ext remove ID, reported like the others
 #   fusion-update extension-status      the current or last extension operation, as JSON
 # Nothing runs in the background: the release index and the extension catalog are only fetched when someone asks.
+# check and extensions each refresh what the other fetches as well, when that takes a few seconds: the pages say
+# that a newer system is out before extensions are updated, and that extensions have updates after a system update.
 # The sources are the uci options fusion_update.main.source and .extensions_source, or the project's GitHub
 # Releases (the latest release, and the release `extensions`).
 export PATH="$PATH:/opt/mu300/bin:/opt/mu300/busybox-bin:/usr/sbin:/sbin"
@@ -56,7 +58,7 @@ export MU300_LOCK=${MU300_LOCK:-/run/fusion-update}
 MU300_LIB=1 . "${MU300_UPDATE_LIB:-$BIN/mu300-update}" || { echo 'fusion-update: cannot load mu300-update' >&2; exit 1; }
 STATE=$DISK/.fusion-update
 OS=openwrt
-OPERATION= RESULT= STEP= VERSION= FROM=
+OPERATION= RESULT= STEP= VERSION= FROM= DONE= DONE_ZH=
 STATUS=status.json   # extension operations report in extensions-status.json
 
 py() { python3 "$LIB/fusion_update.py" --root "$ROOT" "$@"; }
@@ -79,7 +81,9 @@ step() { STEP=$1; say "$2"; status "$1" running "$2"; }
 # fail MESSAGE MESSAGE_ZH
 fail() { RESULT=failed; status "${STEP:-start}" failed "$1" "${2:-}"; die "$1"; }
 finish() {
-    # every way out of a locked operation leaves a final state behind
+    # every way out of a locked operation leaves a final state behind; a check cut short while it only refreshed the
+    # other page's data has its result
+    [ "$RESULT" != checked ] || { RESULT=done; status checked done "$DONE" "$DONE_ZH"; }
     if [ -n "$OPERATION" ] && [ -z "$RESULT" ]; then status "${STEP:-start}" failed "stopped during ${STEP:-start}" '已中断'; fi
     # an uploaded release is used once: what apply-file did not install goes too
     [ -z "${UPLOADED:-}" ] || [ "$RESULT" = done ] || rm -f "$UPLOADED" "$STATE/upload.json"
@@ -107,13 +111,13 @@ extensions_url() {
 # earlier took the directory of the address the download ended at (curl's url_effective), where nothing else is: every
 # bundle and extension package download from GitHub failed (U30 Air, the System update page).
 fetch() {
-    _name=${3:-}
+    _name=${3:-} _limits='--connect-timeout 30 --max-time 120 --retry 3' _left=60
     [ -n "$_name" ] || { _name=${1%%[?#]*}; _name=${_name##*/}; }
     if have curl; then
         _url=$1 _at=$1 _hops=0
         while :; do
-            _r=$(curl -fsS --connect-timeout 30 --max-time 120 --retry 3 -o "$2" -w '%{http_code} %{redirect_url}' "$_url") ||
-                return 1
+            if [ -n "${FETCH_UNTIL:-}" ]; then fetch_left || return 1; _limits="--max-time $_left"; fi
+            _r=$(curl -fsS $_limits -o "$2" -w '%{http_code} %{redirect_url}' "$_url") || return 1
             _next=${_r#* }
             [ -n "$_next" ] || break
             _hops=$((_hops + 1))
@@ -124,8 +128,44 @@ fetch() {
             _url=$_next
         done
         case ${_r%% *} in 2??) printf '%s' "$_at" ;; *) return 1 ;; esac
-    else wget -T 60 -q -O "$2" "$1" && printf '%s' "$1"; fi   # no redirects seen: URL itself
+    else
+        [ -z "${FETCH_UNTIL:-}" ] || fetch_left || return 1
+        wget -T "$_left" -q -O "$2" "$1" && printf '%s' "$1"   # no redirects seen: URL itself
+    fi
 }
+# the seconds left until FETCH_UNTIL, into _left; never more than ALSO_SECONDS, should the clock be set back meanwhile
+fetch_left() {
+    _left=$((FETCH_UNTIL - $(date +%s)))
+    [ "$_left" -le "$ALSO_SECONDS" ] || _left=$ALSO_SECONDS
+    [ "$_left" -gt 0 ]
+}
+# store_catalog DIR: DIR, a checked catalog, becomes the kept one; a package half downloaded from the last stays
+store_catalog() {
+    [ ! -d "$STATE/extensions/download" ] || mv "$STATE/extensions/download" "$1/download" || return 1
+    rm -rf "$STATE/extensions" && mv "$1" "$STATE/extensions"
+}
+# also_refresh index|catalog: the other page's data, along with a check someone asked for. ALSO_SECONDS at most for all
+# of it, and whatever goes wrong changes neither the check's result nor what was kept before. What --source fetched
+# stays: the next download or installation is meant to come from there.
+ALSO_SECONDS=15
+also_refresh() (
+    FETCH_UNTIL=$(($(date +%s) + ALSO_SECONDS))
+    if [ "$1" = index ]; then _u=$(source_url) _n=fusion-index.json _k=index
+    else _u=$(extensions_url) _n=fusion-extensions.json _k=extensions; fi
+    case $_u in https://*|http://*) ;; *) exit 0 ;; esac
+    [ ! -e "$STATE/$_k/source" ] || exit 0
+    _w=$STATE/$_k.new
+    rm -rf "$_w"
+    # fetch sets _at itself: for the signature it may be another directory than the index's
+    if mkdir -p "$_w" && _from=$(fetch "$_u" "$_w/$_n" "$_n") && fetch "$_from.sig" "$_w/$_n.sig" >/dev/null &&
+        if [ "$1" = index ]; then py verify-index "$_w/$_n" "$_w/$_n.sig" > "$_w/check.json"
+        else py extensions-catalog "$_w/$_n" "$_w/$_n.sig" > "$_w/list.json"; fi &&
+        printf '%s\n' "${_from%/*}" > "$_w/published"
+    then
+        if [ "$1" = index ]; then rm -rf "$STATE/index" && mv "$_w" "$STATE/index"; else store_catalog "$_w"; fi
+    else rm -rf "$_w"; echo "not refreshed: $_u"; fi
+    exit 0
+) 2>/dev/null
 # fetch_resume URL OUT: a large file, continuing a partial OUT
 fetch_resume() {
     if have curl; then curl -fL --retry 5 --retry-delay 5 --connect-timeout 30 --speed-limit 1024 --speed-time 60 -C - -o "$2" "$1"
@@ -149,17 +189,20 @@ check() {
     # the bundle is fetched from the directory the index is published in (on GitHub: the release, not latest). Not
     # kept as `base`, which fusion-1.3.1 and earlier wrote by their rule (see fetch) and download would trust.
     printf '%s\n' "${at%/*}" > "$work/published"
+    [ -z "${1:-}" ] || printf '%s\n' "$1" > "$work/source"   # also_refresh leaves it alone
     rm -rf "$STATE/index"; mv "$work" "$STATE/index" || fail "cannot write $STATE/index" "无法写入 $STATE/index"
     VERSION=$(py get "$STATE/index/check.json" version)
     FROM=$(py get "$STATE/index/check.json" installed)
-    RESULT=done
     if [ "$(py get "$STATE/index/check.json" newer)" = true ]; then
-        status checked done "$VERSION is available" "有新版本 $VERSION"
+        DONE="$VERSION is available" DONE_ZH="有新版本 $VERSION"
         printf 'installed %s; available %s: run fusion-update download, then fusion-update apply\n' "$FROM" "$VERSION"
     else
-        status checked done 'up to date' '已是最新版本'
+        DONE='up to date' DONE_ZH='已是最新版本'
         printf 'installed %s; the newest release is %s: up to date\n' "$FROM" "$VERSION"
     fi
+    RESULT=checked
+    [ -z "$(installed_extensions)" ] || also_refresh catalog
+    RESULT=done; status checked done "$DONE" "$DONE_ZH"
 }
 
 download() {
@@ -201,11 +244,19 @@ fetch_catalog() {
     fetch "$_e.sig" "$2/fusion-extensions.json.sig" >/dev/null || fail "cannot download the catalog signature $_e.sig" "无法下载扩展索引签名 $_e.sig"
     printf '%s\n' "${_e%/*}" > "$2/published"
 }
+# needs_system LIST ID: the newer release the package LIST offers for ID needs first; nothing when this system will do
+# (a LIST from fusion-1.3.3 or earlier does not say: mu300-ext checks the package itself)
+needs_system() {
+    _ns=$(py get "$1" "extensions.$2.needs_system" 2>/dev/null) || return 0
+    [ "$_ns" = null ] || printf '%s' "$_ns"
+}
 # fetch_extension LIST ID DIR [--rootfs TAR]: the package LIST (extensions-catalog's output, next to the catalog's
-# published) offers for ID, downloaded (resumable) and checked as DIR/ID.fusion-ext.zip. 2: LIST offers no ID.
+# published) offers for ID, downloaded (resumable) and checked as DIR/ID.fusion-ext.zip. 2: LIST offers no ID that
+# runs on the system it was made for.
 fetch_extension() {
     _l=$1 _i=$2 _d=$3; shift 3
     py get "$_l" "extensions.$_i.file" >/dev/null 2>&1 || return 2
+    [ -z "$(needs_system "$_l" "$_i")" ] || return 2
     _f=$(py get "$_l" "extensions.$_i.file") && _b=$(py get "$_l" "extensions.$_i.bytes") &&
         _s=$(py get "$_l" "extensions.$_i.sha256") || return 1
     case $_f in */*|.*|'') return 1 ;; esac
@@ -227,9 +278,12 @@ extensions_check() {
     step verifying 'verifying the extension catalog signature'
     py extensions-catalog "$STATE/extensions.new/fusion-extensions.json" "$STATE/extensions.new/fusion-extensions.json.sig" \
         > "$STATE/extensions.new/list.json" || fail 'the extension catalog is not signed by an allowed release key, or it is not valid' "扩展索引不是由允许的发布密钥签名的，或者内容无效"
-    rm -rf "$STATE/extensions"; mv "$STATE/extensions.new" "$STATE/extensions" || fail "cannot write $STATE/extensions" "无法写入 $STATE/extensions"
-    RESULT=done; status checked done 'the extension catalog is verified' '扩展索引已通过校验'
+    [ -z "${1:-}" ] || printf '%s\n' "$1" > "$STATE/extensions.new/source"   # also_refresh leaves it alone
+    store_catalog "$STATE/extensions.new" || fail "cannot write $STATE/extensions" "无法写入 $STATE/extensions"
     cat "$STATE/extensions/list.json"
+    DONE='the extension catalog is verified' DONE_ZH='扩展索引已通过校验' RESULT=checked
+    also_refresh index >&2
+    RESULT=done; status checked done "$DONE" "$DONE_ZH"
 }
 
 # install_args ARG...: one argument (ARG) and the option --switch (SWITCH), in any order
@@ -286,9 +340,12 @@ extension_install() {
     list=$STATE/extensions/list.json
     # a catalog checked by fusion-1.3.1 or earlier has no published directory, only their wrong `base`: check again
     [ -s "$list" ] && [ -s "${list%/*}/published" ] || fail 'run fusion-update extensions first' "请先检查扩展（fusion-update extensions）"
+    refresh_list   # the kept list may be from before a system update or a rollback
     py get "$list" "extensions.$id.file" >/dev/null 2>&1 || fail "the extension catalog offers no $id for this system" "扩展索引里没有适合本机的 $id"
     VERSION=$(py get "$list" "extensions.$id.version")
     FROM=$(py get "$list" "extensions.$id.installed"); [ "$FROM" != null ] || FROM=
+    needed=$(needs_system "$list" "$id")
+    [ -z "$needed" ] || fail "$id $VERSION needs system $needed or newer: update the system first (fusion-update check)" "$id $VERSION 需要系统 $needed 或更新的版本：请先升级系统"
     step downloading "downloading $id $VERSION"
     fetch_extension "$list" "$id" "$STATE/extensions/download" ||
         fail "the package of $id could not be downloaded or failed its checks; run it again to continue" "$id 的扩展包没能下载或没有通过校验；再运行一次会接着下载"
@@ -582,6 +639,6 @@ case $command in
     extension-install-file) extension_install_file "$@" ;;
     extension-remove) extension_remove "${1:-}" ;;
     extension-status) cat "$STATE/extensions-status.json" 2>/dev/null || echo '{"stage":"idle","result":""}' ;;
-    -h|--help|help) sed -n '2,40s/^# \{0,1\}//p' "$0" ;;
+    -h|--help|help) sed -n '2,42s/^# \{0,1\}//p' "$0" ;;
     *) echo 'usage: fusion-update check [--source URL]|download|apply [--bundle FILE] [--extension FILE]... [--reboot]|inspect-file FILE|apply-file FILE [--reboot]|rollback [--reboot]|status|clean|extensions [--source URL]|extension-install ID [--switch]|extension-inspect-file FILE|extension-install-file FILE [ID] [--switch]|extension-remove ID|extension-status' >&2; exit 2 ;;
 esac

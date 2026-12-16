@@ -65,6 +65,7 @@ _HEX40 = re.compile(r'[0-9a-f]{40}\Z')
 _HEX64 = re.compile(r'[0-9a-f]{64}\Z')
 _ID = re.compile(r'[a-z][a-z0-9_-]{0,31}\Z')
 _NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9._+-]{0,127}\Z')
+_SYSTEM = re.compile(r'fusion-[0-9]+\.[0-9]+\.[0-9]+(-[a-z0-9][a-z0-9.]*)?\Z')
 _PATCH = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,95}\.patch\Z')
 # The package carries each recipe patch as a notice of the change (GPL-3.0 section 5a); members under LICENSES/
 # are the only extra files every reader of format 1 accepts.
@@ -93,6 +94,8 @@ def validate_recipe(recipe, recipe_id=None):
     _need(recipe['openwrt'] == '25.12.6' and recipe['arch'] == 'aarch64_generic',
           'the SDK container is pinned to OpenWrt 25.12.6 / aarch64_generic')
     _need(recipe.get('group') is None or _ID.match(recipe['group'] or ''), 'bad group')
+    # only when the package cannot work on an older system: devices older than it are told to update first
+    _need(recipe.get('min_system') is None or _SYSTEM.match(str(recipe['min_system'])), 'bad min_system')
     plats = recipe.get('platforms')
     _need(isinstance(plats, list) and plats and all(isinstance(p, str) and p for p in plats), 'bad platforms')
     version = recipe.get('version')
@@ -250,6 +253,8 @@ def build_manifest(recipe, apks):
     }
     if recipe.get('group'):
         manifest['group'] = recipe['group']
+    if recipe.get('min_system'):
+        manifest['min_system'] = recipe['min_system']
     # readers of format 1 ignore fields they do not know, so devices that predate this one still install it
     patched = [{'package': pkg, 'source': source, 'file': PATCH_MEMBER + name, 'sha256': sha256_file(path)}
                for pkg, source, name, path in recipe_patches(recipe)]

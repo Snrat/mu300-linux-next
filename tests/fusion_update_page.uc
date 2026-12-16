@@ -23,6 +23,12 @@ write_status({ operation: 'apply', stage: 'downloading', result: 'running', pid:
                file: state + '/download/MU300-fusion-1.1.0-universal-portable.zip.part' });
 out.running = page.status();
 out.busy = [page.check(), page.upgrade(), page.rollback()];
+// an extension operation holds the same lock (its page was open, or leads here): nothing is started next to it
+write_status({ operation: 'check', stage: 'checked', result: 'done', pid: 1 });
+fs.writefile(state + '/extensions-status.json', '{"operation": "extensions", "stage": "verifying", "result": "running", "pid": 4242}');
+out.extensions_busy = [page.check(), page.upgrade(), page.rollback(), page.status().running];
+fs.unlink(state + '/extensions-status.json');
+write_status({ operation: 'apply', stage: 'downloading', result: 'running', pid: 4242 });
 // the process is gone: the state says it stopped instead of running for ever
 fs.unlink(root + '/proc/4242/cmdline');
 out.gone = page.status();

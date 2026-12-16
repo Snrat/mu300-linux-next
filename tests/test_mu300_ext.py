@@ -120,7 +120,8 @@ def catalog_entry(path):
             'arch': ext.arch, 'platforms': list(ext.platforms), 'file': Path(path).name, 'bytes': Path(path).stat().st_size,
             'sha256': hashlib.sha256(Path(path).read_bytes()).hexdigest(), 'manifest_sha256': ext.manifest_sha256,
             'payload_bytes': ext.payload_bytes, 'description': {'zh': ext.name + ' 说明', 'en': ext.description},
-            'sources': [{'name': s['name'], 'url': s['url'], 'license': s['license']} for s in ext.sources]}
+            'sources': [{'name': s['name'], 'url': s['url'], 'license': s['license']} for s in ext.sources],
+            **({'min_system': ext.min_system} if ext.min_system else {})}
 
 
 def write_bundle(path, members):
@@ -353,6 +354,45 @@ class Install(Container):
         self.assertIn('Unknown platform marker', r.stderr)
         self.sh('echo u30pro > /etc/mu300/platform')
         self.assertEqual(self.ext('install', '/pkgs/' + self.package().name).returncode, 0)
+
+    def system(self, version):
+        """The release this system says it is (None: it has no record)."""
+        record = json.dumps({'private_version': version + '-r20261220.120000-gabcdef12-s12345678'}) if version else ''
+        self.sh("mkdir -p /etc/mu300 && rm -f /etc/mu300/release.json && [ -z '%s' ] || echo '%s' > /etc/mu300/release.json" % (
+            record, record))
+
+    def test_a_package_may_need_a_newer_system(self):
+        path = self.package(min_system='fusion-1.4.0')
+        for version in ('fusion-1.3.3', 'fusion-1.4.0-rc1', 'fusion-0.10.0', None):
+            with self.subTest(version):
+                self.system(version)
+                for command in ('check', 'install'):
+                    r = self.ext(command, '/pkgs/' + path.name)
+                    self.assertEqual(r.returncode, 1, r.stdout)
+                    self.assertIn('Alpha needs system fusion-1.4.0 or newer, but this system is %s; update the system first'
+                                  % (version or 'unknown'), r.stderr)
+                    self.assertIn('请先升级系统', r.stderr)
+                    # the shared reader refuses it in the same words
+                    with self.assertRaises(extlib.ExtensionIncompatible) as refused:
+                        extlib.check_system(extlib.load_extension(path), version)
+                    self.assertIn(str(refused.exception), r.stderr)
+                self.assertEqual(self.calls(), [])
+                self.assertUnchanged()
+        # a system whose record is damaged does not say which it is; a package that names no system does not mind
+        self.sh('echo "{" > /etc/mu300/release.json')
+        self.assertIn('but this system is unknown', self.ext('check', '/pkgs/' + path.name).stderr)
+        self.assertEqual(self.ext('check', '/pkgs/' + self.package('beta').name).returncode, 0)
+        for version in ('fusion-1.4.0', 'fusion-1.4.1-batch2', 'fusion-1.10.0', 'fusion-2.0.0'):
+            with self.subTest(version):
+                self.system(version)
+                r = self.ext('check', '/pkgs/' + path.name)
+                self.assertEqual(r.returncode, 0, r.stderr)
+        # older records have only the image version; test builds are ordered by their names
+        self.sh("echo '{\"image_version\": \"mu300-fusion-1.4.0-rc2-r20261220.120000-gabc\"}' > /etc/mu300/release.json")
+        for wanted, code in (('fusion-1.4.0-rc1', 0), ('fusion-1.4.0-rc2', 0), ('fusion-1.4.0-rc3', 1), ('fusion-1.4.0', 1)):
+            with self.subTest(wanted):
+                r = self.ext('check', '/pkgs/' + self.package(min_system=wanted).name)
+                self.assertEqual(r.returncode, code, r.stdout + r.stderr)
 
     def test_group_conflict_names_the_installed_extension(self):
         self.assertEqual(self.ext('install', '/pkgs/' + self.package('alpha').name).returncode, 0)
@@ -1400,7 +1440,8 @@ class Bundle(Container):
                          {'name': 'Alpha', 'version': '1.0-1', 'group': 'proxy', 'installed': None, 'present': False,
                           'conflict': None})
         self.assertEqual(found['file']['bytes'], path.stat().st_size)
-        self.assertEqual(found['target'], {'openwrt': '25.12.6', 'arch': 'aarch64_generic', 'platform': 'ums9620'})
+        self.assertEqual(found['target'], {'openwrt': '25.12.6', 'arch': 'aarch64_generic', 'platform': 'ums9620',
+                                           'system': None})
         self.assertIn('alpha\t1.0-1\tAlpha\tgroup proxy\tnew', self.ext('inspect', '/pkgs/' + path.name).stdout)
         self.assertEqual(self.calls(), [])
         r = self.ext('install', '/pkgs/' + path.name, 'alpha', unsigned=False)
@@ -1425,6 +1466,29 @@ class Bundle(Container):
         self.assertIn('The bundle has no package of gamma for this system (OpenWrt 25.12.6, aarch64_generic, ums9620)', r.stderr)
         self.sh('mkdir -p /etc/mu300 && echo u30pro > /etc/mu300/platform')
         self.assertEqual(sorted(self.inspect(path)['extensions']), ['alpha', 'beta', 'gamma'])
+
+    def test_a_bundle_lists_what_needs_a_newer_system(self):
+        delta = self.package('delta', group=None, key=self.key, min_system='fusion-1.4.0', filename='delta-1.0-1.fusion-ext.zip')
+        path = bundle(self.host / 'pkgs', [self.alpha, delta], self.key)
+        record = "mkdir -p /etc/mu300 && echo '{\"private_version\": \"%s-r20261220.120000-gabc\"}' > /etc/mu300/release.json"
+        self.sh(record % 'fusion-1.3.4')
+        found = self.inspect(path)
+        self.assertEqual({i: e['needs_system'] for i, e in found['extensions'].items()}, {'alpha': None, 'delta': 'fusion-1.4.0'})
+        self.assertEqual(found['target']['system'], 'fusion-1.3.4')
+        self.assertIn('needs system fusion-1.4.0 or newer', self.ext('inspect', '/pkgs/' + path.name).stdout)
+        r = self.ext('install', '/pkgs/' + path.name, 'delta', unsigned=False)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn('Delta needs system fusion-1.4.0 or newer, but this system is fusion-1.3.4', r.stderr)
+        self.assertEqual(self.ext('install', '/pkgs/' + path.name, 'alpha', unsigned=False).returncode, 0)
+        # alone it is refused outright: there is nothing else to choose
+        r = self.ext('inspect', '--json', '/pkgs/' + delta.name)
+        self.assertEqual((r.returncode, r.stdout), (1, ''))
+        self.assertIn('Delta needs system fusion-1.4.0 or newer', r.stderr)
+        self.sh(record % 'fusion-1.4.0')
+        self.assertEqual(self.inspect(path)['extensions']['delta']['needs_system'], None)
+        self.assertEqual(self.inspect(delta)['extensions']['delta']['needs_system'], None)
+        r = self.ext('install', '/pkgs/' + path.name, 'delta', unsigned=False)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     def test_a_bundle_unlike_its_catalog_is_refused(self):
         def tamper(members):
@@ -1628,6 +1692,10 @@ class Parity(Container):
             'bad version': dict(mutate=replace_manifest(version='1.0 beta')),
             'long description': dict(mutate=replace_manifest(description='d' * 1025)),
             'bad openwrt': dict(mutate=replace_manifest(openwrt='')),
+            'bad min_system': dict(mutate=replace_manifest(min_system='1.4.0')),
+            'min_system number': dict(mutate=replace_manifest(min_system=14)),
+            'newline min_system': dict(mutate=replace_manifest(min_system='fusion-1.4.0\n')),
+            'long min_system': dict(mutate=replace_manifest(min_system='fusion-1.4.0-' + 'a' * 60)),
             'big signature': dict(mutate=lambda m: m.insert(1, (extlib.SIGNATURE, b'x' * (extlib.MAX_SIGNATURE_BYTES + 1)))),
             'signature directory': dict(mutate=lambda m: m.append((extlib.SIGNATURE + '/', b''))),
         }

@@ -229,6 +229,42 @@ class Compatibility(unittest.TestCase):
         self.assertEqual(ctx.exception.detail['field'], 'platform')
 
 
+class System(unittest.TestCase):
+    """min_system: the oldest Fusion release a package runs on."""
+
+    def test_field(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertIsNone(ext_mod.load_extension(build(tmp)).min_system)
+            self.assertIsNone(ext_mod.load_extension(build(tmp, min_system=None)).min_system)
+            self.assertEqual(ext_mod.load_extension(build(tmp, min_system='fusion-1.4.0-rc1')).min_system, 'fusion-1.4.0-rc1')
+            for bad in ('1.4.0', 'fusion-1.4', 'fusion-1.4.0\n', 'fusion-1.4.0-', '', 14, ['fusion-1.4.0'], 'fusion-1.4.0-' + 'a' * 60):
+                with self.subTest(bad), self.assertRaisesRegex(ExtensionFormatError, 'min_system'):
+                    ext_mod.load_extension(build(tmp, min_system=bad))
+
+    def test_older_systems_are_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ext = ext_mod.load_extension(build(tmp, min_system='fusion-1.4.0'))
+            for system in ('fusion-1.4.0', 'fusion-1.4.1-rc1', 'fusion-1.10.0', 'fusion-2.0.0'):
+                ext_mod.check_system(ext, system)
+            for system in ('fusion-1.3.9', 'fusion-1.4.0-rc1', None):
+                with self.subTest(system), self.assertRaises(ExtensionIncompatible) as ctx:
+                    ext_mod.check_system(ext, system)
+                self.assertEqual(ctx.exception.detail['field'], 'min_system')
+                self.assertIn('needs system fusion-1.4.0 or newer, but this system is ' + (system or 'unknown'), str(ctx.exception))
+            with self.assertRaises(ExtensionIncompatible) as ctx:   # of an update that installs the system too
+                ext_mod.check_system(ext, 'fusion-1.3.9', installing=True)
+            self.assertIn('needs system fusion-1.4.0 or newer, but the system being installed is fusion-1.3.9', str(ctx.exception))
+            self.assertNotIn('this system', str(ctx.exception))
+            for system in ('fusion-0.0.1', None):   # a package that names none runs everywhere it fits
+                ext_mod.check_system(ext_mod.load_extension(build(tmp)), system)
+
+    def test_order_is_the_release_index_order(self):
+        from backend import fusion_index
+        versions = ['fusion-%s' % v for v in ('0.9.9', '1.1.1-batch1', '1.1.1-test', '1.1.1', '1.9.0', '1.10.0-rc1', '1.10.0', '2.0.0')]
+        for key in (ext_mod.system_key, fusion_index.version_key):
+            self.assertEqual(sorted(reversed(versions), key=key), versions)
+
+
 class Groups(unittest.TestCase):
     def setUp(self):
         self.td = tempfile.TemporaryDirectory()

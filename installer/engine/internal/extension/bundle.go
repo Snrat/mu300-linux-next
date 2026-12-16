@@ -51,6 +51,7 @@ type Entry struct {
 	PayloadBytes   int64
 	SHA256         string
 	ManifestSHA256 string
+	MinSystem      string // the oldest Fusion release it runs on, "" when the catalog names none
 }
 
 // Bundle is a checked bundle: its catalog's entries (in catalog order), publication date and signer.
@@ -142,6 +143,14 @@ func parseEntry(v any) (Entry, error) {
 	}
 	if e.Arch, err = catalogToken(o["arch"], where+".arch", tokenPattern); err != nil {
 		return Entry{}, err
+	}
+	if o["min_system"] != nil {
+		if _, err = catalogText(o["min_system"], where+".min_system", 64); err != nil {
+			return Entry{}, err
+		}
+		if e.MinSystem, err = catalogToken(o["min_system"], where+".min_system", systemPattern); err != nil {
+			return Entry{}, err
+		}
 	}
 	platforms, ok := o["platforms"].([]any)
 	if !ok || len(platforms) == 0 {
@@ -343,11 +352,11 @@ func differs(name string) error {
 		"扩展合集内的 "+name+" 与索引里的大小或 SHA-256 不一致")
 }
 
-// Fit are the bundle's entries for TARGET (its OpenWrt release, package architecture and platform), in
-// catalog order, and how many entries are for other systems.
+// Fit are the bundle's entries for TARGET (its OpenWrt release, package architecture and platform, and at
+// least the Fusion release an entry names), in catalog order, and how many entries are for other systems.
 func (b *Bundle) Fit(target Target) (fit []Entry, others int) {
 	for _, e := range b.Entries {
-		ok := e.OpenWrt == target.OpenWrt && e.Arch == target.Arch
+		ok := e.OpenWrt == target.OpenWrt && e.Arch == target.Arch && (e.MinSystem == "" || !older(target.System, e.MinSystem))
 		if ok {
 			ok = false
 			for _, p := range e.Platforms {
@@ -361,6 +370,22 @@ func (b *Bundle) Fit(target Target) (fit []Entry, others int) {
 		}
 	}
 	return fit, others
+}
+
+// Newer are the bundle's entries that would fit TARGET but for the newer Fusion release they need.
+func (b *Bundle) Newer(target Target) []Entry {
+	var newer []Entry
+	for _, e := range b.Entries {
+		if e.MinSystem == "" || !older(target.System, e.MinSystem) {
+			continue
+		}
+		one := &Bundle{Entries: []Entry{e}}
+		one.Entries[0].MinSystem = ""
+		if fit, _ := one.Fit(target); len(fit) == 1 {
+			newer = append(newer, e)
+		}
+	}
+	return newer
 }
 
 // Extract writes the package NAME of the bundle at PATH to DIRECTORY/NAME and returns that path and the

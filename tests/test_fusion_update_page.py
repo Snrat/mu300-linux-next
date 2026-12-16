@@ -85,6 +85,8 @@ class Backend(unittest.TestCase):
         self.assertTrue(running['running'])
         self.assertEqual(running['progress'], {'done': 400, 'total': 1000})
         self.assertEqual(self.out['busy'], [{'ok': False, 'error': 'busy'}] * 3)
+        # so does an extension operation, whose lock it is too; the page shows no operation of its own for it
+        self.assertEqual(self.out['extensions_busy'], [{'ok': False, 'error': 'busy'}] * 3 + [False])
         gone = self.out['gone']
         self.assertFalse(gone['running'])
         self.assertEqual((gone['status']['result'], gone['status']['message']), ('failed', 'stopped'))
@@ -170,7 +172,9 @@ class Surface(unittest.TestCase):
         source = VIEW.read_text(encoding='utf-8')
         self.assertNotIn('setInterval', source)
         self.assertIn("object: 'fusionupdate'", source)
-        self.assertEqual(set(re.findall(r"object: '([\w-]+)'", source)), {'fusionupdate'})
+        self.assertEqual(set(re.findall(r"object: '([\w-]+)'", source)), {'fusionupdate', 'fusionextensions'})
+        # of the extensions only their state is read, when an operation has ended; what installs them stays on their page
+        self.assertEqual(re.findall(r"object: 'fusionextensions', method: '(\w+)'", source), ['status'])
         self.assertIn('self.start(callCheck, true)', source)
         self.assertIn('if (s.running) self.timer = setTimeout', source)
         # two confirmations before an update and before installing an upload, one before a rollback

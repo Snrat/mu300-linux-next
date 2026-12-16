@@ -103,6 +103,9 @@ func (s *Service) ImportExtensions(paths []string, allowUnsigned bool) ([]Import
 		if err := extension.CheckCompatibility(ext, target.OpenWrt, target.Arch, target.Platform); err != nil {
 			return nil, err
 		}
+		if err := extension.CheckSystem(ext, target.System); err != nil {
+			return nil, err
+		}
 		item := Imported{Ext: ext, File: path}
 		if err := add(item); err != nil {
 			return nil, err
@@ -133,6 +136,16 @@ func importBundle(path string, target extension.Target, now time.Time) ([]Import
 		return nil, err
 	}
 	fit, others := b.Fit(target)
+	if newer := b.Newer(target); len(fit) == 0 && len(newer) > 0 {
+		system := target.System
+		if system == "" {
+			system = "?"
+		}
+		return nil, &extension.Error{Code: extension.CodeIncompatible, Message: fmt.Sprintf(
+			"the extensions in %s need a newer system (%s or newer) than this package installs (%s) / "+
+				"%s 里的扩展需要更新的系统（%s 或更新），而当前载荷是 %s",
+			filepath.Base(path), newer[0].MinSystem, system, filepath.Base(path), newer[0].MinSystem, system)}
+	}
 	if len(fit) == 0 {
 		return nil, &extension.Error{Code: extension.CodeIncompatible, Message: fmt.Sprintf(
 			"%s has no extension for this package's OpenWrt %s (%s, %s); packages for other systems: %d / "+
@@ -163,6 +176,9 @@ func importBundle(path string, target extension.Target, now time.Time) ([]Import
 				" in the bundle is not the package its catalog describes / 合集里的 " + entry.File + " 与索引描述的扩展包不符"}
 		}
 		if err := extension.CheckCompatibility(ext, target.OpenWrt, target.Arch, target.Platform); err != nil {
+			return nil, err
+		}
+		if err := extension.CheckSystem(ext, target.System); err != nil {
 			return nil, err
 		}
 		if ext.Signature == nil {

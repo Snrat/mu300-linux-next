@@ -20,13 +20,50 @@ function inspected(file) {
 		extensions: {
 			beta: { id: 'beta', name: 'Beta', version: '1.0-1', group: 'proxy', bytes: 3000, description: { zh: '乙', en: 'B' },
 				sources: [], manifest_sha256: 'e', installed: null, present: false,
-				conflict: { id: 'alpha', name: 'Alpha', version: '1.0-1' } },
+				conflict: { id: 'alpha', name: 'Alpha', version: '1.0-1' }, needs_system: null },
+			gamma: { id: 'gamma', name: 'Gamma', version: '3.0-1', group: null, bytes: 1000, description: { zh: '丙', en: 'C' },
+				sources: [], manifest_sha256: 'f', installed: null, present: false, conflict: null, needs_system: 'fusion-1.4.0' },
 			alpha: { id: 'alpha', name: 'Alpha', version: '1.0-1', group: 'proxy', bytes: 2000, description: { zh: '甲', en: 'A' },
 				sources: [], manifest_sha256: 'b', installed: '1.0-1', present: true, conflict: null }
 		} });
 }
 
 out.first = page.status();
+
+// the release index and what a package needs: a record of the running system, the catalog's list made for it, and the
+// last check of the index made for it
+function write_list(system, needed) {
+	let list = json(fs.readfile(state + '/extensions/list.json'));
+	list.target.system = system;
+	list.extensions.alpha.needs_system = needed;
+	write_status('extensions/list.json', list);
+}
+function newer(version, installed) {
+	fs.mkdir(state + '/index');
+	write_status('index/check.json', { version: version, installed: installed, newer: true });
+}
+fs.writefile(root + '/etc/mu300/release.json', '{"private_version": "fusion-1.3.4-r20261220.120000-gabc"}');
+let seen = function() {
+	let s = page.status();
+	return [s.system, s.installed[0].update, s.installed[0].needs_system, s.offered[0].needs_system, s.offered[1].needs_system];
+};
+out.system = { unchecked: seen() };
+newer('fusion-1.4.0', 'fusion-1.3.4');
+write_list('fusion-1.3.4', 'fusion-1.4.0');
+out.system.needed = seen();
+out.system.refused = [page.install('alpha'), page.install('alpha', true), length(started)];
+// both records are about another system (after an update or a rollback): neither counts until the next check
+newer('fusion-1.4.0', 'fusion-1.3.3');
+write_list('fusion-1.3.3', 'fusion-1.4.0');
+out.system.other = seen();
+out.system.allowed = [page.install('alpha'), length(started)];
+fs.unlink(root + '/etc/mu300/release.json');
+out.system.unknown = seen();
+write_list(null, 'fusion-1.4.0');
+out.system.unknown_both = seen();
+write_list(null, null);
+fs.unlink(state + '/index/check.json');
+started = [];
 out.check = page.check();
 out.install = [page.install('beta'), page.install('alpha'), page.install('gamma'), page.install('../x'), page.install(null),
 	page.install('beta', true), page.install('beta', 'yes')];
@@ -39,7 +76,11 @@ out.inspect = page.inspect_upload();
 inspected(root + UPLOAD);
 out.inspected = page.status();
 out.upload = [page.install_upload('beta', true), page.install_upload('alpha'), page.install_upload('zeta'),
-	page.install_upload('../x'), page.install_upload(null)];
+	page.install_upload('../x'), page.install_upload(null), page.install_upload('gamma')];
+// the same file after a system update or a rollback: what it offers was found on another system
+fs.writefile(root + '/etc/mu300/release.json', '{"private_version": "fusion-1.4.0-r20261220.120000-gabc"}');
+out.other_system = [page.status().uploaded, page.status().upload, page.install_upload('gamma'), page.install_upload('alpha')];
+fs.unlink(root + '/etc/mu300/release.json');
 // another file uploaded since the check: it must be checked again
 fs.writefile(root + UPLOAD, 'another, longer package');
 out.stale = [page.status().upload, page.install_upload('beta', true)];

@@ -30,6 +30,7 @@ import (
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/decimal"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/extension"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fusionver"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/sh"
 )
 
@@ -510,15 +511,15 @@ func (s *Session) Update(b *Bundle, updater []File, extensions []string) error {
 		if _, ok := b.Catalog.Products[profile]; !isText || !ok {
 			return remoteError("this bundle has no image for the device model %s", pyText(profileValue))
 		}
-		installed, err := ReleaseVersion(private)
+		installed, err := fusionver.ReleaseVersion(private)
 		if err != nil {
 			return err
 		}
-		next, err := VersionKey(version)
+		next, err := fusionver.VersionKey(version)
 		if err != nil {
 			return err
 		}
-		current, err := VersionKey(installed)
+		current, err := fusionver.VersionKey(installed)
 		if err != nil {
 			return err
 		}

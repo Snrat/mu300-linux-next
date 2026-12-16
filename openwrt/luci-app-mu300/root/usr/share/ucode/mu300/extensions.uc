@@ -5,9 +5,12 @@
 // An uploaded file (an extension package or an extension bundle) is checked first (extension-inspect-file); what it
 // offers this system is then installed by id. A switch to another extension of an installed one's group passes
 // --switch: the installed one is removed and its configuration deleted.
+// The status also says whether the last look at the release index found a newer system (the page then suggests
+// updating it first), and which packages need one (needs_system: those are not started).
 'use strict';
 import * as fs from 'fs';
 import { cursor } from 'uci';
+import { release_version, last_check } from 'mu300.update';
 // Whole-subject match. From libucode 2026.07.09 a pattern without the s flag is multi-line: ^ and $ also
 // anchor at line breaks, so a match must cover the entire value for the value to be valid.
 function whole(s, re) { let m = match(s, re); return m && m[0] === '' + s ? m : null; }
@@ -82,14 +85,24 @@ function make(options) {
 		return type(list?.extensions) == 'object' ? list : null;
 	}
 
+	function release() { return read_json(root + '/etc/mu300/release.json'); }
+
+	// the newer system the catalog's package of `id` needs, or null. The list outlives a system update, so what it
+	// says counts only for the system it was made for; opening the page makes a new one.
+	function needs_system(list, id, system) {
+		return system != null && list?.target?.system === system ? list.extensions[id]?.needs_system : null;
+	}
+
 	// what the uploaded file offers, as extension-inspect-file found it: only while that file is still the one it
-	// checked (same size and time; a new upload must be checked again)
+	// checked (same size and time; a new upload must be checked again) and for the system it was checked on (the file
+	// outlives a system update or a rollback)
 	function upload_info() {
 		let st = fs.stat(root + UPLOAD);
 		if (st?.type != 'file')
 			return null;
 		let info = read_json(state + '/extensions-upload.json');
-		if (type(info?.extensions) != 'object' || info?.file?.bytes != st.size || info?.file?.mtime != st.mtime)
+		if (type(info?.extensions) != 'object' || info?.file?.bytes != st.size || info?.file?.mtime != st.mtime
+		    || (info?.target?.system ?? null) !== release_version(release()))
 			return null;
 		return info;
 	}
@@ -100,7 +113,7 @@ function make(options) {
 			let e = info.extensions[id];
 			push(rows, { id: id, name: e.name, group: e.group, version: e.version, bytes: e.bytes,
 				description: e.description, sources: e.sources, installed: e.installed, present: e.present,
-				conflict: e.conflict });
+				conflict: e.conflict, needs_system: e.needs_system });
 		}
 		return rows;
 	}
@@ -118,17 +131,20 @@ function make(options) {
 		    && index(current.file, state + '/extensions/download/') == 0 && index(current.file, '/../') < 0)
 			progress = { done: fs.stat(current.file)?.size ?? 0, total: current.total };
 		let list = catalog(), mine = installed(), offered = [];
+		let record = release(), system = release_version(record), found = last_check(state, record);
 		for (let id in sort(keys(list?.extensions ?? {}))) {
 			let e = list.extensions[id];
 			push(offered, { id: id, name: e.name, group: e.group, version: e.version, bytes: e.bytes,
 				payload_bytes: e.payload_bytes, description: e.description, sources: e.sources,
-				installed: mine[id] ? mine[id].version : null, update: mine[id] != null && mine[id].manifest_sha256 != e.manifest_sha256 });
+				installed: mine[id] ? mine[id].version : null, update: mine[id] != null && mine[id].manifest_sha256 != e.manifest_sha256,
+				needs_system: needs_system(list, id, system) });
 		}
 		let rows = [];
 		for (let id in sort(keys(mine))) {
 			let r = mine[id];
 			r.offered = (list?.extensions ?? {})[id] != null;
 			r.update = r.offered && list.extensions[id].manifest_sha256 != r.manifest_sha256 ? list.extensions[id].version : null;
+			r.needs_system = r.update ? needs_system(list, id, system) : null;
 			delete r.manifest_sha256;
 			push(rows, r);
 		}
@@ -142,6 +158,7 @@ function make(options) {
 			status: current, running: active, progress: progress,
 			installed: rows, offered: offered, pending: sort(pending),
 			last: type(last?.results) == 'array' ? last : null,
+			system: { installed: system, newer: found?.newer === true ? found.version : null },
 			catalog: list ? { published: list.published, signer: list.signer, target: list.target } : null,
 			uploaded: fs.stat(root + UPLOAD)?.type == 'file',
 			upload: info ? { kind: info.kind, published: info.published, signer: info.signer, other: info.other,
@@ -167,7 +184,9 @@ function make(options) {
 		install: function(id, sw) {
 			if (!valid_id(id)) return { ok: false, error: 'invalid_id' };
 			if (busy()) return { ok: false, error: 'busy' };
-			if ((catalog()?.extensions ?? {})[id] == null) return { ok: false, error: 'not_offered' };
+			let list = catalog();
+			if ((list?.extensions ?? {})[id] == null) return { ok: false, error: 'not_offered' };
+			if (needs_system(list, id, release_version(release()))) return { ok: false, error: 'needs_system' };
 			return { ok: start([bin, 'extension-install', id, ...(sw === true ? ['--switch'] : [])]) };
 		},
 		remove: function(id) {
@@ -188,6 +207,7 @@ function make(options) {
 			let info = upload_info();
 			if (info == null) return { ok: false, error: 'not_inspected' };
 			if (info.extensions[id] == null) return { ok: false, error: 'not_offered' };
+			if (info.extensions[id].needs_system) return { ok: false, error: 'needs_system' };
 			return { ok: start([bin, 'extension-install-file', UPLOAD, id, ...(sw === true ? ['--switch'] : [])]) };
 		},
 		set_source: function(url) {

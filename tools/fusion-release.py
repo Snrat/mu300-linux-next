@@ -202,12 +202,15 @@ def signed_extension(path, signers):
 def extension_entry(path, ext, descriptions):
     if ext.id not in descriptions:
         raise ValueError(f'No Chinese and English description of {ext.id} in {DESCRIPTIONS.name}')
-    return {'id': ext.id, 'name': ext.name, 'group': ext.group, 'version': ext.version, 'openwrt': ext.openwrt,
-            'arch': ext.arch, 'platforms': list(ext.platforms), 'file': Path(path).name,
-            'bytes': Path(path).stat().st_size, 'sha256': digest(path), 'manifest_sha256': ext.manifest_sha256,
-            'payload_bytes': ext.payload_bytes,
-            'description': {'zh': descriptions[ext.id]['zh'], 'en': descriptions[ext.id]['en']},
-            'sources': [{'name': s['name'], 'url': s['url'], 'license': s['license']} for s in ext.sources]}
+    entry = {'id': ext.id, 'name': ext.name, 'group': ext.group, 'version': ext.version, 'openwrt': ext.openwrt,
+             'arch': ext.arch, 'platforms': list(ext.platforms), 'file': Path(path).name,
+             'bytes': Path(path).stat().st_size, 'sha256': digest(path), 'manifest_sha256': ext.manifest_sha256,
+             'payload_bytes': ext.payload_bytes,
+             'description': {'zh': descriptions[ext.id]['zh'], 'en': descriptions[ext.id]['en']},
+             'sources': [{'name': s['name'], 'url': s['url'], 'license': s['license']} for s in ext.sources]}
+    if ext.min_system is not None:
+        entry['min_system'] = ext.min_system
+    return entry
 
 
 def packages_in(directory):

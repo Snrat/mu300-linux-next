@@ -56,13 +56,17 @@ def signers():
     return (HERE / 'fusion-signers').read_text(encoding='utf-8')
 
 
+def private_version(record):
+    """The build's version in an etc/mu300/release.json."""
+    # image_version is <profile>-<private version>; older records may lack the second field.
+    return record.get('private_version') or str(record.get('image_version', '')).partition('-')[2]
+
+
 def installed(root):
     """(profile, release version, private version) of the running system."""
     record = json.loads((Path(root) / 'etc/mu300/release.json').read_text(encoding='utf-8'))
-    index = module('fusion_index.py')
-    # image_version is <profile>-<private version>; older records may lack the second field.
-    private = record.get('private_version') or str(record.get('image_version', '')).partition('-')[2]
-    return record.get('profile'), index['release_version'](private), private
+    private = private_version(record)
+    return record.get('profile'), module('fusion_index.py')['release_version'](private), private
 
 
 def newer(candidate, current):
@@ -115,6 +119,14 @@ def extension_lib():
     return loaded
 
 
+def release_of(text):
+    """The release of a system from its etc/mu300/release.json (fusion-1.3.4), None when it does not say."""
+    try:
+        return module('fusion_index.py')['release_version'](private_version(json.loads(text)))
+    except (AttributeError, TypeError, ValueError):
+        return None
+
+
 def target_of(files):
     """(OpenWrt release, package architecture, platform) from a system's files, read as mu300-ext reads them."""
     release = re.search(r"^DISTRIB_RELEASE='([^']*)'", files.get('etc/openwrt_release') or '', re.M)
@@ -124,10 +136,11 @@ def target_of(files):
     marker = files.get('etc/mu300/platform')
     if marker is not None and marker.strip() != 'u30pro':
         raise ValueError('Unknown platform marker: ' + marker.strip())
-    return {'openwrt': release[1], 'arch': arch, 'platform': 'ums9632' if marker is not None else 'ums9620'}
+    return {'openwrt': release[1], 'arch': arch, 'platform': 'ums9632' if marker is not None else 'ums9620',
+            'system': release_of(files.get('etc/mu300/release.json'))}
 
 
-TARGET_FILES = ('etc/openwrt_release', 'etc/apk/arch', 'etc/mu300/platform')
+TARGET_FILES = ('etc/openwrt_release', 'etc/apk/arch', 'etc/mu300/platform', 'etc/mu300/release.json')
 
 
 def system_target(root):
@@ -170,9 +183,16 @@ def extension_records(system):
     return found
 
 
-def compatible(ext, target):
+def compatible(ext, target, installing=False):
     lib = extension_lib()
     lib.check_compatibility(ext, target['openwrt'], target['arch'], target['platform'])
+    lib.check_system(ext, target['system'], installing)
+
+
+def needs_system(entry, system):
+    """The release a catalog entry's package needs when SYSTEM (None: unknown) is older, else None."""
+    wanted = entry.get('min_system')
+    return wanted if wanted and (system is None or newer(wanted, system)) else None
 
 
 def verify_catalog(catalog_file, signature_file):
@@ -183,7 +203,8 @@ def verify_catalog(catalog_file, signature_file):
 
 def extensions_catalog(root, catalog_file, signature_file, rootfs=None):
     """The signed catalog's extensions for this system (or the system in ROOTFS), keyed by id, with
-    what is installed here: its version, whether the catalog has another build, and a kept copy."""
+    what is installed here: its version, whether the catalog has another build, and a kept copy; needs_system
+    names the newer release that system must be updated to before the package can be installed."""
     catalogs = module('fusion_extensions.py')
     catalog, signer = verify_catalog(catalog_file, signature_file)
     target = rootfs_target(rootfs) if rootfs else system_target(root)
@@ -194,6 +215,7 @@ def extensions_catalog(root, catalog_file, signature_file, rootfs=None):
         record = records.get(ident)
         rows[ident] = dict(entry, installed=record.get('version') if record else None,
                            update=bool(record) and record.get('manifest_sha256') != entry['manifest_sha256'],
+                           needs_system=needs_system(entry, target['system']),
                            kept=(Path(root) / EXT_DIR / 'packages' / (ident + '.fusion-ext.zip')).is_file())
     installed = {i: {'version': r.get('version'), 'name': r.get('name', i), 'group': r.get('group'),
                      'offered': i in rows} for i, r in records.items()}
@@ -212,7 +234,7 @@ def extension_fetched(root, package, ident, sha256, size, rootfs=None):
     if ext.id != ident:
         raise ValueError(f'{path.name} is not the package of {ident}')
     signer = lib.check_origin(ext, signers(), module('fusion_signature.py')['verify'])
-    compatible(ext, rootfs_target(rootfs) if rootfs else system_target(root))
+    compatible(ext, rootfs_target(rootfs) if rootfs else system_target(root), bool(rootfs))
     return {'id': ext.id, 'version': ext.version, 'signer': signer}
 
 
@@ -238,7 +260,7 @@ def extensions_plan(old, rootfs, out, given=()):
     for name in given:
         ext = lib.load_extension(name)
         lib.check_origin(ext, signers(), module('fusion_signature.py')['verify'], allow_unsigned=True)
-        compatible(ext, target)
+        compatible(ext, target, installing=True)
         if ext.id in offered:
             raise ValueError(f'Two packages of {ext.id} were given')
         offered[ext.id] = (Path(name), 'given', ext)

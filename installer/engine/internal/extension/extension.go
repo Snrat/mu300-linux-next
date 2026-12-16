@@ -22,6 +22,7 @@ import (
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/adb"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fusionver"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/sig"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/strictjson"
 )
@@ -51,6 +52,7 @@ var (
 	tokenPattern   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$`)
 	apkNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+~-]{0,200}\.apk$`)
 	pkgNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$`)
+	systemPattern  = regexp.MustCompile(`^fusion-[0-9]+\.[0-9]+\.[0-9]+(?:-[a-z0-9][a-z0-9.]*)?$`)
 )
 
 // The error codes: stable for programs (mu300-ext uses the same ones), the message is for people.
@@ -116,6 +118,7 @@ type Extension struct {
 	Sources        []map[string]any // name, url, commit (nil when absent), license, and sha256 when given
 	Licenses       []string
 	Signature      *string // the armored extension.json.sig, nil without one
+	MinSystem      string  // the oldest Fusion release it runs on, "" when the package names none
 }
 
 // PayloadBytes is the sum of the APK file sizes (the compressed packages, not their installed size).
@@ -329,6 +332,9 @@ func parseManifest(manifest any, path, manifestSHA256 string) (*Extension, error
 			return nil, err
 		}
 	}
+	if ext.MinSystem, _, err = text(o, "min_system", systemPattern, 64, true); err != nil {
+		return nil, err
+	}
 	return ext, nil
 }
 
@@ -432,6 +438,30 @@ func CheckCompatibility(ext *Extension, openwrt, arch, platform string) error {
 	supported := strings.Join(ext.Platforms, ", ")
 	return fail(CodeIncompatible, fmt.Sprintf("%s supports %s, not this platform (%s)", label, supported, platform),
 		fmt.Sprintf("%s 只支持 %s, 不支持当前平台 (%s)", label, supported, platform))
+}
+
+// older reports that release VERSION ("" when a system does not say which it is) is older than WANTED.
+func older(version, wanted string) bool {
+	have, err := fusionver.VersionKey(version)
+	if err != nil {
+		return true
+	}
+	need, err := fusionver.VersionKey(wanted)
+	return err != nil || have.Compare(need) < 0
+}
+
+// CheckSystem is an *Error when the package needs a newer Fusion release than SYSTEM, the one the payload
+// installs ("" when it does not say).
+func CheckSystem(ext *Extension, system string) error {
+	if ext.MinSystem == "" || !older(system, ext.MinSystem) {
+		return nil
+	}
+	en, zh := system, system
+	if system == "" {
+		en, zh = "unknown", "未知版本"
+	}
+	return fail(CodeIncompatible, fmt.Sprintf("%s needs system %s or newer, but this package installs %s; use a newer package", ext.Name, ext.MinSystem, en),
+		fmt.Sprintf("%s 需要系统 %s 或更新的版本, 而当前载荷是 %s; 请使用更新的安装包", ext.Name, ext.MinSystem, zh))
 }
 
 // Group is one mutually exclusive group and its members in the given order.

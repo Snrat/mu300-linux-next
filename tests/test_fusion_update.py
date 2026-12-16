@@ -17,11 +17,13 @@ import re
 from pathlib import Path
 import runpy
 import shutil
+import socket
 import stat
 import struct
 import subprocess
 import tarfile
 import threading
+import time
 import unittest
 import zlib
 from zipfile import ZipFile
@@ -373,7 +375,10 @@ class Device(ShellTest):
         prelude = (f'{before}FUSION_UPDATE_SOURCED=1 . "{BIN}/fusion-update"; '
                    'next_boot_trial() { echo armed >> "$STUBLOG/trial"; }; sync() { :; }; reboot() { echo reboot >> "$STUBLOG/reboot"; }; ')
         environment = self.env(MU300_DISK=self.disk, FUSION_ROOT=self.root, FUSION_UPDATE_LIB=self.lib, MU300_BIN=BIN,
-                               MU300_SYSROOT=self.root, **env)
+                               MU300_SYSROOT=self.root,
+                               # a check also looks at the other source: never at the real one from here
+                               **{'FUSION_UPDATE_SOURCE': 'http://127.0.0.1:9/fusion-index.json',
+                                  'FUSION_EXTENSIONS_SOURCE': 'http://127.0.0.1:9/fusion-extensions.json', **env})
         return subprocess.run(shell + ['-c', prelude + code], capture_output=True, text=True, env=environment,
                               timeout=timeout)
 
@@ -1035,7 +1040,8 @@ class Extensions(Device):
                             'sha256': hashlib.sha256(path.read_bytes()).hexdigest(),
                             'manifest_sha256': ext.manifest_sha256, 'payload_bytes': ext.payload_bytes,
                             'description': {'zh': '测试扩展', 'en': 'test extension'},
-                            'sources': [{'name': s['name'], 'url': s['url'], 'license': s['license']} for s in ext.sources]})
+                            'sources': [{'name': s['name'], 'url': s['url'], 'license': s['license']} for s in ext.sources],
+                            **({'min_system': ext.min_system} if ext.min_system else {})})
         (site / 'fusion-extensions.json').write_bytes(EXT_LIB['build'](entries, '2026-12-10'))
         Path(str(site / 'fusion-extensions.json') + '.sig').unlink(missing_ok=True)
         ssh_sign(self.key, 'mu300-fusion-extensions', site / 'fusion-extensions.json')
@@ -1276,6 +1282,200 @@ class Extensions(Device):
         self.assertIn('cannot download the extension catalog', result.stderr)
         self.assert_untouched()
 
+    def test_an_extension_that_needs_a_newer_system_waits_for_it(self):
+        if not shutil.which('curl'):
+            self.skipTest('needs curl')
+        self.install_extension(self.root)
+        source = self.serve_catalog(self.package('2.0-1', min_system=NEW), self.build(
+            self.packages, 'beta', group=None, key=self.key, min_system=OLD, filename='beta-1.0-1.fusion-ext.zip'))
+        stub = self.tmp / 'stub-bin'
+        stub.mkdir()
+        (stub / 'mu300-ext').write_text('#!/bin/sh\necho "$@" >> "$STUBLOG/mu300-ext"\n')
+        (stub / 'mu300-ext').chmod(0o755)
+        run = lambda code, **env: self.run_updater(f'STATUS=extensions-status.json; BIN="{stub}"; ' + code, **env)
+        result = run(f'OPERATION=extensions; extensions_check "{source}"')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        listing = self.disk / '.fusion-update/extensions/list.json'
+        rows = json.loads(listing.read_text())['extensions']
+        self.assertEqual((rows['alpha']['update'], rows['alpha']['needs_system'], rows['beta']['needs_system']), (True, NEW, None))
+        result = run('OPERATION=extension-install; extension_install alpha')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(f'alpha 2.0-1 needs system {NEW} or newer: update the system first', result.stderr)
+        status = json.loads((self.disk / '.fusion-update/extensions-status.json').read_text(encoding='utf-8'))
+        self.assertEqual(status['message_zh'], f'alpha 2.0-1 需要系统 {NEW} 或更新的版本：请先升级系统')
+        self.assertFalse((self.disk / '.fusion-update/extensions/download').exists())   # nothing was downloaded for it
+        self.assertFalse((self.tmp / 'mu300-ext').exists())
+        # the list of the old system is still there after a system update: the new system decides anew
+        record = self.root / 'etc/mu300/release.json'
+        record.write_text(json.dumps(release_record(NEW)))
+        result = run('OPERATION=extension-install; extension_install alpha')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.tmp / 'mu300-ext').read_text().split()[0], 'install')
+        self.assertEqual(json.loads(listing.read_text())['extensions']['alpha']['needs_system'], None)
+        # a list made by fusion-1.3.3 or earlier does not have the field, and after a rollback the list is from the newer
+        # system: nothing is downloaded for either
+        (self.tmp / 'mu300-ext').unlink()
+        record.write_text(json.dumps(release_record(OLD)))
+        rows = json.loads(listing.read_text())
+        for row in rows['extensions'].values():
+            del row['needs_system']
+        listing.write_text(json.dumps(rows))
+        result = run('OPERATION=extension-install; extension_install alpha')
+        self.assertIn(f'alpha 2.0-1 needs system {NEW} or newer', result.stderr)
+        self.assertFalse((self.disk / '.fusion-update/extensions/download').exists())
+        self.assertFalse((self.tmp / 'mu300-ext').exists())
+        # a system that does not say which it is gets no package that asks
+        record.write_text('{}')
+        catalog = self.disk / '.fusion-update/extensions/fusion-extensions.json'
+        listed = self.helper('extensions-catalog', str(catalog), str(catalog) + '.sig')
+        self.assertEqual({i: r['needs_system'] for i, r in json.loads(listed.stdout)['extensions'].items()}, {'alpha': NEW, 'beta': OLD})
+
+    def test_a_system_update_takes_only_packages_its_new_system_can_run(self):
+        if not shutil.which('curl'):
+            self.skipTest('needs curl')
+        # no kept copy: the catalog's package must run on the system being installed, not on the running one
+        (self.disk / 'openwrt/etc/mu300/extensions/packages/alpha.fusion-ext.zip').unlink()
+        source = self.serve_catalog(self.package('3.0-1', min_system='fusion-1.2.0'))
+        result = self.apply(FUSION_EXTENSIONS_SOURCE=source)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('no package of these installed extensions fits the new system: alpha', result.stderr)
+        self.assert_untouched()
+        refused = self.apply('--extension', str(self.package('3.0-2', min_system='fusion-1.2.0')))
+        self.assertIn(f'needs system fusion-1.2.0 or newer, but the system being installed is {NEW}', refused.stdout + refused.stderr)
+        self.assert_untouched()
+        offered = self.package('2.0-1', min_system=NEW)
+        source = self.serve_catalog(offered)
+        result = self.apply(FUSION_EXTENSIONS_SOURCE=source)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assert_handed_over(offered)
+
+    def test_a_check_refreshes_the_other_pages_data(self):
+        if not shutil.which('curl'):
+            self.skipTest('needs curl')
+        state = self.disk / '.fusion-update'
+        releases = self.tmp / 'releases'
+        releases.mkdir()
+        path, contents = self.signed_bundle()
+        data = path.read_bytes()
+        shutil.move(str(path), releases / path.name)
+        (releases / 'fusion-index.json').write_bytes(INDEX['build'](
+            contents, path.name, len(data), hashlib.sha256(data).hexdigest(), {'zh': '说明', 'en': 'notes'}, '2026-12-10'))
+        ssh_sign(self.key, 'mu300-fusion-index', releases / 'fusion-index.json')
+        index = serve(self, releases)
+        catalog = self.serve_catalog(self.package('1.0-2'))
+        both = dict(FUSION_UPDATE_SOURCE=index, FUSION_EXTENSIONS_SOURCE=catalog)
+        # the Extensions page's check finds the newer system too
+        result = self.run_updater('OPERATION=extensions; STATUS=extensions-status.json; extensions_check', **both)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        json.loads(result.stdout[result.stdout.index('{'):])   # its output is still the list alone
+        found = json.loads((state / 'index/check.json').read_text())
+        self.assertEqual((found['version'], found['installed'], found['newer']), (NEW, OLD, True))
+        self.assertEqual((state / 'index/published').read_text(), index.rsplit('/', 1)[0] + '\n')
+        self.assertFalse((state / 'status.json').exists())   # no operation of the System update page
+        # a download goes on from there, as after a check of its own
+        result = self.run_updater('OPERATION=download; download', **both)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        # the System update page's check looks for updates of the installed extensions, when there are any
+        shutil.rmtree(state / 'extensions')
+        if (self.root / 'etc/mu300/extensions').exists():
+            shutil.rmtree(self.root / 'etc/mu300/extensions')
+        result = self.run_updater('OPERATION=check; check', **both)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse((state / 'extensions').exists())
+        self.install_extension(self.root)
+        result = self.run_updater('OPERATION=check; check', **both)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue(json.loads((state / 'extensions/list.json').read_text())['extensions']['alpha']['update'])
+        self.assertEqual((state / 'extensions/published').read_text(), catalog.rsplit('/', 1)[0] + '\n')
+        # what cannot be fetched or is not signed changes neither the check nor what was kept
+        kept = (state / 'index/check.json').read_bytes(), (state / 'extensions/list.json').read_bytes()
+        unsigned = self.tmp / 'unsigned'
+        shutil.copytree(self.tmp / 'site', unsigned)
+        (unsigned / 'fusion-extensions.json.sig').write_text('no signature')
+        bad = serve(self, unsigned).replace('fusion-index.json', 'fusion-extensions.json')
+        for other in ('http://127.0.0.1:9/fusion-extensions.json', 'ftp://example.invalid/x', bad):
+            with self.subTest(other):
+                result = self.run_updater('OPERATION=check; check', FUSION_UPDATE_SOURCE=index, FUSION_EXTENSIONS_SOURCE=other)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(self.status()['result'], 'done')
+                self.assertEqual((state / 'extensions/list.json').read_bytes(), kept[1])
+                self.assertFalse((state / 'extensions.new').exists())
+        result = self.run_updater('OPERATION=extensions; STATUS=extensions-status.json; extensions_check',
+                                  FUSION_EXTENSIONS_SOURCE=catalog)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((state / 'index/check.json').read_bytes(), kept[0])
+        self.assertFalse((state / 'index.new').exists())
+
+    def test_a_refresh_keeps_what_the_next_step_needs(self):
+        if not shutil.which('curl'):
+            self.skipTest('needs curl')
+        self.install_extension(self.root)
+        state = self.disk / '.fusion-update'
+        source = self.serve_catalog(self.package('1.0-2'))
+        site = self.tmp / 'site'
+        # a mirror that keeps its signatures elsewhere: the packages still come from where the catalog is
+        (site / 'signatures').mkdir()
+        shutil.move(str(site / 'fusion-extensions.json.sig'), site / 'signatures/fusion-extensions.json.sig')
+
+        class Mirror(RangeHandler):
+            def do_GET(self):
+                if self.path == '/fusion-extensions.json.sig':
+                    self.send_response(302)
+                    self.send_header('Location', '/signatures/fusion-extensions.json.sig')
+                    self.send_header('Content-Length', '0')
+                    self.end_headers()
+                else:
+                    super().do_GET()
+        mirror = start(self, functools.partial(Mirror, directory=str(site)))
+        source = mirror + '/fusion-extensions.json'
+        refresh = lambda **env: self.run_updater('OPERATION=check; also_refresh catalog', **{'FUSION_EXTENSIONS_SOURCE': source, **env})
+        self.assertEqual(refresh().returncode, 0)
+        self.assertEqual((state / 'extensions/published').read_text(), mirror + '\n')
+        # a package half downloaded is continued afterwards
+        partial = state / 'extensions/download/alpha-1.0-2.fusion-ext.zip.part'
+        partial.parent.mkdir()
+        partial.write_bytes(b'PK half')
+        (state / 'extensions/list.json').write_text('{}')
+        self.assertEqual(refresh().returncode, 0)
+        self.assertIn('alpha', json.loads((state / 'extensions/list.json').read_text())['extensions'])
+        self.assertEqual(partial.read_bytes(), b'PK half')
+        # what --source fetched is for the next installation: a refresh leaves it, the next plain check does not
+        result = self.run_updater(f'OPERATION=extensions; STATUS=extensions-status.json; extensions_check "{source}"')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((state / 'extensions/source').read_text(), source + '\n')
+        (state / 'extensions/list.json').write_text('{"extensions": {}}')
+        self.assertEqual(refresh().returncode, 0)
+        self.assertEqual((state / 'extensions/list.json').read_text(), '{"extensions": {}}')
+        result = self.run_updater('OPERATION=extensions; STATUS=extensions-status.json; extensions_check', FUSION_EXTENSIONS_SOURCE=source)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse((state / 'extensions/source').exists())
+
+    def test_a_refresh_is_short_and_a_check_cut_short_by_it_is_done(self):
+        if not shutil.which('curl'):
+            self.skipTest('needs curl')
+        self.install_extension(self.root)
+        # a source that accepts and never answers
+        silent = socket.create_server(('127.0.0.1', 0))
+        self.addCleanup(silent.close)
+        address = 'http://127.0.0.1:%d/fusion-extensions.json' % silent.getsockname()[1]
+        started = time.monotonic()
+        result = self.run_updater('OPERATION=check ALSO_SECONDS=2; also_refresh catalog', FUSION_EXTENSIONS_SOURCE=address)
+        self.assertEqual(result.returncode, 0)
+        self.assertLess(time.monotonic() - started, 10)
+        # a clock set back meanwhile does not lengthen it
+        started = time.monotonic()
+        result = self.run_updater('OPERATION=check ALSO_SECONDS=2 FETCH_UNTIL=9999999999; fetch "%s" "$STATE.x" && echo fetched' % address)
+        self.assertNotIn('fetched', result.stdout)
+        self.assertLess(time.monotonic() - started, 10)
+        self.assertIn('ALSO_SECONDS=15\n', (BIN / 'fusion-update').read_text(encoding='utf-8'))
+        # stopped while it refreshes (the check itself is over): its result is the state that stays
+        (self.disk / '.fusion-update').mkdir(exist_ok=True)
+        result = self.run_updater("OPERATION=check VERSION=fusion-1.1.0 FROM=fusion-1.0.0; lock_drop() { :; }; trap finish EXIT; "
+                                  "DONE='fusion-1.1.0 is available' DONE_ZH='有新版本 fusion-1.1.0' RESULT=checked; exit 130")
+        self.assertEqual(result.returncode, 130)
+        self.assertEqual((self.status()['stage'], self.status()['result'], self.status()['message']),
+                         ('checked', 'done', 'fusion-1.1.0 is available'))
+
     def test_catalog_packages_come_through_githubs_redirects(self):
         # the catalog's packages came from the release-assets directory the catalog was served from, where nothing
         # else is (fusion-1.3.1): they come from the release `extensions`, as the catalog's signature does
@@ -1322,7 +1522,8 @@ class Extensions(Device):
         alpha = listed['extensions']['alpha']
         self.assertEqual((alpha['version'], alpha['installed'], alpha['update'], alpha['kept']), ('1.0-2', '1.0-1', True, False))
         self.assertEqual(listed['extensions']['beta']['installed'], None)
-        self.assertEqual(listed['target'], {'openwrt': '25.12.6', 'arch': 'aarch64_generic', 'platform': 'ums9620'})
+        self.assertEqual(listed['target'], {'openwrt': '25.12.6', 'arch': 'aarch64_generic', 'platform': 'ums9620',
+                                            'system': OLD})
         self.assertEqual(listed['installed']['alpha']['offered'], True)
         status = json.loads((self.disk / '.fusion-update/extensions-status.json').read_text())
         self.assertEqual((status['operation'], status['result']), ('extensions', 'done'))
@@ -1563,6 +1764,11 @@ class Commands(ShellTest):
         self.assertGreater(len(fails), 60)
         self.assertEqual([f[0] for f in fails if not re.search(r'[一-鿿]', f[2])], [])
         done = re.findall(r'''\bstatus [\w${}:-]+ done (.*)$''', source, re.M)
+        # a check's result waits in DONE and DONE_ZH while it refreshes the other page's data
+        waiting = [d for d in done if d.startswith('"$DONE" "$DONE_ZH"')]
+        results = re.findall(r'''\bDONE=("[^"]*"|'[^']+') DONE_ZH=("[^"]*"|'[^']+')''', source)
+        self.assertEqual((len(waiting), len(results)), (3, 3))
+        done = [d for d in done if d not in waiting] + [zh for _, zh in results]
         self.assertGreater(len(done), 9)
         self.assertEqual([d for d in done if not re.search(r'[一-鿿]|installed_message .* zh\)', d)], [])
         self.assertIn('"message_zh":"%s"', source)

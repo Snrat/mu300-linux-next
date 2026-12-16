@@ -4,7 +4,8 @@
 'require mu300.common as M';
 
 /* System update: signed full releases through fusion-update. The page checks for a release when it is
- * opened or when asked, never in the background; it only asks for the state while an operation runs. */
+ * opened or when asked, never in the background; it only asks for the state while an operation runs. A system update
+ * puts the installed extensions back as they were: once no newer system is out, the page names those with an update. */
 var callStatus = rpc.declare({object: 'fusionupdate', method: 'status', expect: {'': {}}});
 var callCheck = rpc.declare({object: 'fusionupdate', method: 'check', expect: {'': {}}});
 var callUpgrade = rpc.declare({object: 'fusionupdate', method: 'upgrade', expect: {'': {}}});
@@ -12,6 +13,7 @@ var callRollback = rpc.declare({object: 'fusionupdate', method: 'rollback', expe
 var callSetSource = rpc.declare({object: 'fusionupdate', method: 'set_source', params: ['url'], expect: {'': {}}});
 var callInspectUpload = rpc.declare({object: 'fusionupdate', method: 'inspect_upload', expect: {'': {}}});
 var callApplyUpload = rpc.declare({object: 'fusionupdate', method: 'apply_upload', expect: {'': {}}});
+var callExtensions = rpc.declare({object: 'fusionextensions', method: 'status', expect: {'': {}}});
 // where an uploaded release goes (the ACL allows the page to write this one file); fusion-update checks it before
 // the page offers to install it, and deletes it once it is installed or refused
 var UPLOAD = '/mnt/mu300-disk/.fusion-update/upload-system.zip';
@@ -99,6 +101,8 @@ var words = {
 	'将校验上传文件的签名，然后安装新系统和启动镜像。设置、账号和自装软件包会保留；装完后上传的文件会删除。':
 		['The upload’s signature is checked again, then the new system and boot image are installed. Settings, accounts and your packages are kept; the uploaded file is deleted afterwards.',
 		 'Yüklenen dosyanın imzası yeniden denetlenir, ardından yeni sistem ve önyükleme görüntüsü kurulur. Ayarlar, hesaplar ve paketleriniz korunur; yüklenen dosya sonra silinir.'],
+	'已装的扩展有新版本：': ['Installed extensions have updates: ', 'Kurulu eklentilerin güncellemesi var: '],
+	'去更新扩展': ['Go to the extensions', 'Eklentilere git'],
 	'已安装并重启': ['Installed and restarted', 'Kuruldu ve yeniden başladı'],
 	'已回退并重启': ['Rolled back and restarted', 'Geri dönüldü ve yeniden başladı'],
 	'正在运行 ': ['Running ', 'Çalışan: ']
@@ -137,6 +141,16 @@ function raw(tag, text, cls) {
 	if (cls) node.className = cls;
 	return node;
 }
+// whether extension version a is later than b: by their numbers and words in turn (1.10.0-1 after 1.9.2-3)
+function later(a, b) {
+	var parts = function(v) { return String(v || '').match(/[0-9]+|[A-Za-z]+/g) || []; }, x = parts(a), y = parts(b);
+	for (var i = 0; i < Math.max(x.length, y.length); i++) {
+		if (x[i] === undefined || y[i] === undefined) return y[i] === undefined;
+		var m = /^[0-9]/.test(x[i]) ? +x[i] : x[i], n = /^[0-9]/.test(y[i]) ? +y[i] : y[i];
+		if (m !== n) return typeof m === typeof n ? m > n : typeof m === 'number';
+	}
+	return false;
+}
 function size(bytes) {
 	return (M.fmtBytes ? M.fmtBytes(bytes) : Math.round(bytes / 1048576) + ' MB');
 }
@@ -154,7 +168,7 @@ return view.extend({
 	render: function(state) {
 		var self = this;
 		M.injectCss(); M.localizeMenu();
-		self.disposed = false; self.checked = false;
+		self.disposed = false; self.checked = false; self.waited = 0;
 		self.root = el('div', null, 'mud mud-update');
 		var style = document.createElement('style'); style.textContent = CSS;
 		var heading = el('div');
@@ -172,7 +186,8 @@ return view.extend({
 		self.upgradeButton.onclick = function() { self.confirmUpgrade(); };
 		self.rollbackButton.onclick = function() { self.confirmRollback(); };
 		actions.append(self.checkButton, self.upgradeButton, self.rollbackButton);
-		self.versions.append(actions, self.state, self.progress);
+		self.extensionsNote = el('div', null, 'mud-note fu-extensions'); self.extensionsNote.hidden = true;
+		self.versions.append(actions, self.state, self.progress, self.extensionsNote);
 		self.notes = el('section', null, 'mud-card fu-notes-card');
 		var upload = el('section', null, 'mud-card fu-upload-card');
 		upload.append(el('h3', '上传系统包'), el('p',
@@ -246,7 +261,31 @@ return view.extend({
 		if (document.activeElement !== self.sourceInput) self.sourceInput.value = s.source || '';
 		self.sourceInput.placeholder = s.default_source || '';
 		self.paintUpload(s, running);
+		self.paintExtensions();
 		self.logText.textContent = (s.log || []).join('\n');
+	},
+	// the installed extensions with an update this system can take; not while a newer system is out or waits for its
+	// restart (that goes first), nor when the catalog has an older build than the installed one
+	paintExtensions: function() {
+		var self = this, s = self.data || {}, status = s.status || {};
+		var waiting = (status.stage === 'installed' || status.stage === 'rolled-back') && !status.rebooted;
+		var rows = s.running || waiting || (s.check && s.check.newer) ? [] : ((self.extensions || {}).installed || []).filter(function(r) {
+			return r.update && !r.needs_system && later(r.update, r.version); });
+		self.extensionsNote.replaceChildren();
+		self.extensionsNote.hidden = !rows.length;
+		if (!rows.length) return;
+		var link = el('a', '去更新扩展');
+		link.href = L.url('admin', 'system', 'fusion-extensions');
+		self.extensionsNote.append(raw('span', t('已装的扩展有新版本：') + rows.map(function(r) {
+			return r.name + ' ' + r.version + ' → ' + r.update; }).join(', ') + ' '), link);
+	},
+	refreshExtensions: function() {
+		var self = this;
+		return callExtensions().then(function(e) {
+			if (self.disposed) return;
+			self.extensions = e || {};
+			self.paintExtensions();
+		}, function() {});
 	},
 	// the uploaded release: what the check found and its install button, or the button to check it
 	paintUpload: function(s, running) {
@@ -320,6 +359,7 @@ return view.extend({
 			if (!self.root.isConnected) return;
 			if (s.running) self.timer = setTimeout(function() { self.watch(); }, 2000);
 			else if (self.started) self.timer = setTimeout(function() { self.watch(); }, 1000);
+			else self.refreshExtensions();   // a check looks at the extensions' catalog too
 		}, function() {
 			if (self.disposed) return;
 			if (self.restarting) { self.state.textContent = t('设备正在重启，稍后刷新本页面。'); return; }
@@ -336,6 +376,10 @@ return view.extend({
 				if (call === callUpgrade || call === callRollback || call === callApplyUpload) self.restarting = true;
 				self.started = {record: record(self.data), tries: 0};
 				self.timer = setTimeout(function() { self.watch(); }, 500);
+			} else if (quiet && reply && reply.error === 'busy' && ++self.waited <= 20) {
+				// the other page's check still runs (it holds the same lock): this page's own check follows it
+				self.refresh();
+				self.timer = setTimeout(function() { if (!self.disposed && self.root.isConnected) self.start(call, true); }, 3000);
 			} else {
 				var reason = reply && ERRORS[reply.error] ? t(ERRORS[reply.error]) : (reply && reply.error) || '';
 				if (!quiet || (reply && reply.error !== 'busy')) M.toast(t('操作失败：') + reason, {type: 'error'});

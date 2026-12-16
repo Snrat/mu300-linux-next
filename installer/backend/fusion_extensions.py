@@ -11,7 +11,10 @@ came from, and its size and SHA-256 here are what make any copy of it acceptable
 also carries its own signature, which mu300-ext checks).
 
 One entry per extension, OpenWrt version and package architecture: a device takes the entry of
-its own OpenWrt release, architecture and platform (select).
+its own OpenWrt release, architecture and platform (select). An entry may name the oldest Fusion
+release its package runs on (min_system, as in the package's manifest): an older system still lists
+it, says that the system must be updated first, and does not install it. Systems up to fusion-1.3.3
+do not know the field and ignore it.
 
 The extension bundle (fusion-extensions-bundle.zip) is the whole release in one file for offline
 use: the catalog's exact bytes, its signature and every package the catalog lists, each member
@@ -47,6 +50,7 @@ _ID = re.compile(r'[a-z][a-z0-9_-]{0,31}')
 _TOKEN = re.compile(r'[A-Za-z0-9][A-Za-z0-9._+-]{0,63}')
 _DATE = re.compile(r'[0-9]{4}-[0-9]{2}-[0-9]{2}')
 _SHA256 = re.compile(r'[0-9a-f]{64}')
+_SYSTEM = re.compile(r'fusion-[0-9]+(?:\.[0-9]+){2}(?:-[a-z0-9][a-z0-9.]*)?')
 SUFFIX = '.fusion-ext.zip'
 
 
@@ -85,6 +89,8 @@ def check_entry(entry):
     version = _token(entry.get('version'), where + '.version')
     _token(entry.get('openwrt'), where + '.openwrt')
     _token(entry.get('arch'), where + '.arch')
+    if entry.get('min_system') is not None:
+        _token(_text(entry['min_system'], where + '.min_system', 64), where + '.min_system', _SYSTEM)
     platforms = entry.get('platforms')
     if (not isinstance(platforms, list) or not platforms or len(set(platforms)) != len(platforms)
             or not all(isinstance(p, str) and _TOKEN.fullmatch(p) for p in platforms)):

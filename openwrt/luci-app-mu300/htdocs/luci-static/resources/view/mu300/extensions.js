@@ -8,7 +8,8 @@
  * when it is opened or when asked, never in the background; it only asks for the state while an operation runs.
  * An uploaded file (a package or an extension bundle) is checked first; the page then lists what it offers this
  * system. Installing an extension of an installed one's group is a switch: it asks once, naming the extension that is
- * removed with its configuration. */
+ * removed with its configuration. When a newer system is out the page says so and suggests updating it first; only an
+ * extension that names a newer system as its oldest (needs_system) has to wait for it. */
 var callStatus = rpc.declare({object: 'fusionextensions', method: 'status', expect: {'': {}}});
 var callCheck = rpc.declare({object: 'fusionextensions', method: 'check', expect: {'': {}}});
 var callInstall = rpc.declare({object: 'fusionextensions', method: 'install', params: ['id', 'confirm_switch'], expect: {'': {}}});
@@ -55,6 +56,14 @@ var words = {
 	'更新': ['Update', 'Güncelle'],
 	'切换': ['Switch', 'Geç'],
 	'卸载': ['Remove', 'Kaldır'],
+	'系统有新版本 {version}，建议先升级系统，再更新扩展。':
+		['System {version} is out; update the system first, then the extensions.',
+		 'Sistem {version} yayımlandı; önce sistemi, sonra eklentileri güncelleyin.'],
+	'去升级系统': ['Go to the system update', 'Sistem güncellemesine git'],
+	'需要系统 {version} 或更新的版本，请先升级系统': ['Needs system {version} or newer; update the system first',
+		'Sistem {version} veya daha yenisi gerekir; önce sistemi güncelleyin'],
+	'这个扩展需要更新的系统，请先升级系统': ['This extension needs a newer system; update the system first',
+		'Bu eklenti daha yeni bir sistem gerektiriyor; önce sistemi güncelleyin'],
 	'已安装此版本': ['This version is installed', 'Bu sürüm kurulu'],
 	'上传扩展包': ['Upload an extension package', 'Eklenti paketi yükle'],
 	'可以上传签名的扩展包（.fusion-ext.zip）或扩展合集（fusion-extensions-bundle.zip）离线安装。上传后先校验签名和是否适合本机，再选择要安装的扩展。':
@@ -131,6 +140,7 @@ var STAGES = {idle: '空闲', fetching: '正在获取扩展索引', verifying: '
 	downloading: '正在下载', installing: '正在安装', installed: '安装完成', removing: '正在卸载', removed: '已卸载'};
 var ERRORS = {busy: '另一个更新操作正在进行', not_offered: '索引中没有这个扩展', not_installed: '没有安装这个扩展',
 	no_upload: '没有上传的扩展包', not_inspected: '上传的文件尚未校验', invalid_id: '扩展 id 无效',
+	needs_system: '这个扩展需要更新的系统，请先升级系统',
 	invalid_source: '地址必须以 http:// 或 https:// 开头'};
 
 // The device's last state record: an operation started from the page writes a new one (its own pid and time) a moment
@@ -186,7 +196,7 @@ return view.extend({
 	render: function(state) {
 		var self = this;
 		M.injectCss(); M.localizeMenu();
-		self.disposed = false;
+		self.disposed = false; self.waited = 0;
 		// extensions installed elsewhere (another tab, the first boot) may not be in the menu this session keeps
 		freshMenu(); self.installedKey = null; self.menuChanged = false;
 		self.root = el('div', null, 'mud mud-extensions');
@@ -234,6 +244,15 @@ return view.extend({
 		else self.watch();
 		return self.root;
 	},
+	// the suggestion to update the system first, while the last look at the release index found a newer one
+	systemNote: function() {
+		var newer = ((this.data || {}).system || {}).newer;
+		return newer ? fill(t('系统有新版本 {version}，建议先升级系统，再更新扩展。'), {version: newer}) : '';
+	},
+	// why a package cannot be installed on this system yet
+	needsNote: function(version) {
+		return raw('span', fill(t('需要系统 {version} 或更新的版本，请先升级系统'), {version: version}), 'fx-warn fx-needs');
+	},
 	// the button of an extension the page offers (from the catalog or an uploaded file): install, update, or switch
 	// when another extension of its group is installed
 	offerButton: function(entry, other, running, upload) {
@@ -241,7 +260,7 @@ return view.extend({
 		var mode = entry.installed ? 'update' : other ? 'switch' : 'install';
 		var button = el('button', mode === 'update' ? '更新' : mode === 'switch' ? '切换' : '安装',
 			'mud-btn ' + (mode === 'switch' ? 'warn' : 'primary'));
-		button.disabled = running;
+		button.disabled = running || !!entry.needs_system;
 		button.onclick = function() { self.confirmInstall(entry, {mode: mode, from: other, upload: upload}); };
 		return button;
 	},
@@ -268,6 +287,11 @@ return view.extend({
 			self.progress.hidden = false; self.progress.max = s.progress.total; self.progress.value = Math.min(s.progress.done, s.progress.total);
 		} else self.progress.hidden = true;
 		self.notice.replaceChildren();
+		if (self.systemNote()) {
+			var first = raw('div', self.systemNote() + ' ', 'fx-system'), link = el('a', '去升级系统');
+			link.href = L.url('admin', 'system', 'fusion-update');
+			first.append(link); self.notice.append(first);
+		}
 		if (self.menuChanged) self.notice.append(el('div', '扩展的菜单入口已更新，打开其他页面后显示', 'mud-note'));
 		if (s.switch_failed) self.notice.append(el('div', '上次切换未能恢复原来的扩展：它的安装包和配置保存在 /etc/mu300/extensions/.switch（见 .switch-failed.json）', 'fx-warn'));
 		if (s.pending && s.pending.length) self.notice.append(raw('div', t('等待首次启动安装：') + s.pending.join(', ')));
@@ -289,7 +313,7 @@ return view.extend({
 			var actions = el('div', null, 'fx-actions');
 			if (r.update) {
 				var update = el('button', '更新', 'mud-btn primary');
-				update.disabled = running;
+				update.disabled = running || !!r.needs_system;
 				update.onclick = function() { self.confirmInstall(self.offeredEntry(r.id), {mode: 'update'}); };
 				actions.append(update);
 			}
@@ -297,6 +321,7 @@ return view.extend({
 			remove.disabled = running;
 			remove.onclick = function() { self.confirmRemove(r); };
 			actions.append(remove);
+			if (r.update && r.needs_system) actions.append(self.needsNote(r.needs_system));
 			item.append(head, meta, actions); list.append(item);
 		});
 		self.installedCard.append(list);
@@ -314,6 +339,7 @@ return view.extend({
 			var other = e.group && groups[e.group];
 			var actions = el('div', null, 'fx-actions');
 			actions.append(self.offerButton(e, other || null, running, false));
+			if (e.needs_system) actions.append(self.needsNote(e.needs_system));
 			if (other) actions.append(self.switchNote(other));
 			item.append(head, meta, raw('p', described(e)), licences(e), actions); grid.append(item);
 		});
@@ -353,6 +379,7 @@ return view.extend({
 			if (e.present) actions.append(el('span', '已安装此版本', 'mud-note'));
 			else {
 				actions.append(self.offerButton(e, e.installed ? null : e.conflict, running, true));
+				if (e.needs_system) actions.append(self.needsNote(e.needs_system));
 				if (!e.installed && e.conflict) actions.append(self.switchNote(e.conflict));
 			}
 			item.append(head, info, raw('p', described(e)));
@@ -395,6 +422,10 @@ return view.extend({
 			if (reply && reply.ok) {
 				self.started = {record: record(self.data), tries: 0};
 				self.timer = setTimeout(function() { self.watch(); }, 500);
+			} else if (quiet && reply && reply.error === 'busy' && ++self.waited <= 20) {
+				// the other page's check still runs (it holds the same lock): this page's own check follows it
+				self.refresh();
+				self.timer = setTimeout(function() { if (!self.disposed && self.root.isConnected) self.start(call, true); }, 3000);
 			} else {
 				var reason = reply && ERRORS[reply.error] ? t(ERRORS[reply.error]) : (reply && reply.error) || '';
 				if (!quiet || (reply && reply.error !== 'busy')) M.toast(t('操作失败：') + reason, {type: 'error'});
@@ -409,7 +440,7 @@ return view.extend({
 	// that is removed with its configuration), how.upload for the uploaded file instead of the catalog.
 	confirmInstall: function(entry, how) {
 		var self = this;
-		if (!entry) return;
+		if (!entry || entry.needs_system) return;
 		var mode = how.mode, from = how.from, upload = !!how.upload, title, body;
 		if (mode === 'switch') {
 			title = fill(t('切换到 {name} {version}？'), {name: entry.name, version: entry.version});
@@ -420,6 +451,7 @@ return view.extend({
 			title = t(mode === 'update' ? '更新 ' : '安装 ') + entry.name + ' ' + entry.version + t('？');
 			body = upload ? t(mode === 'update' ? '校验签名后更新，配置会保留；更新失败时退回当前版本。' : '校验签名并检查是否适合本机后安装。')
 				: t('将下载约 ') + size(entry.bytes) + t(mode === 'update' ? ' 并校验签名后更新，配置会保留；更新失败时退回当前版本。' : ' 并校验签名后安装。');
+			if (mode === 'update' && self.systemNote()) body += ' ' + self.systemNote();
 		}
 		M.confirmBox(title, body, {okText: t(mode === 'switch' ? '切换' : mode === 'update' ? '更新' : '安装'), danger: mode === 'switch'})
 			.then(function(ok) {

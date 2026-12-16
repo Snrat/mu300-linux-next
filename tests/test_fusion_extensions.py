@@ -73,6 +73,9 @@ class CatalogFormat(unittest.TestCase):
             'description': entry(description={'en': 'only English'}),
             'sources': entry(sources=[{'name': 'a', 'url': 'u'}]),
             'group': entry(group='Proxy!'),
+            'min_system': entry(min_system='1.4.0'),
+            'min_system type': entry(min_system=14),
+            'min_system length': entry(min_system='fusion-1.4.0-' + 'a' * 60),
         }
         for label, row in cases.items():
             with self.subTest(label), self.assertRaises(ValueError):
@@ -89,6 +92,16 @@ class CatalogFormat(unittest.TestCase):
                 CATALOG['parse'](json.dumps({**good, **change}).encode())
         with self.assertRaisesRegex(ValueError, 'not signed'):
             CATALOG['load'](json.dumps(good).encode(), None, '', SIGNATURE['verify'])
+
+    def test_min_system_is_optional_and_unknown_fields_are_ignored(self):
+        plain = CATALOG['build']([entry()], '2026-12-02')
+        self.assertNotIn(b'min_system', plain)
+        listed = CATALOG['parse'](CATALOG['build']([entry(min_system='fusion-1.4.0')], '2026-12-02'))
+        self.assertEqual(listed['extensions'][0]['min_system'], 'fusion-1.4.0')
+        # an older system still lists it (and says that it needs a newer one); readers up to fusion-1.3.3 skip a field
+        # they do not know, as this one does
+        self.assertEqual(list(CATALOG['select'](listed, '25.12.6', 'aarch64_generic', 'ums9620')), ['alpha'])
+        CATALOG['build']([entry(later='field')], '2026-12-02')
 
     def test_names_and_namespaces(self):
         extension = runpy.run_path(str(BACKEND / 'extension.py'))
@@ -150,6 +163,27 @@ class Release(Directory):
         with contextlib.redirect_stderr(out), self.assertRaises(SystemExit):
             RELEASE['main'](['extensions-check', str(self.out)])
         self.assertIn('not an allowed Fusion release key', out.getvalue())
+
+    def test_min_system_comes_from_the_package(self):
+        self.package()
+        self.package('beta', group=None, min_system='fusion-1.4.0')
+        target = self.index()
+        rows = {e['id']: e for e in json.loads(target.read_text(encoding='utf-8'))['extensions']}
+        self.assertNotIn('min_system', rows['alpha'])
+        self.assertEqual(rows['beta']['min_system'], 'fusion-1.4.0')
+        RELEASE['check_extensions'](self.out, self.signers)
+        # a catalog that says something else about the package does not pass the check
+        for change in ({'min_system': 'fusion-1.5.0'}, {'min_system': None}):
+            catalog = json.loads(target.read_text(encoding='utf-8'))
+            (row,) = [e for e in catalog['extensions'] if e['id'] == 'beta']
+            row.update(change)
+            changed = self.root / 'changed'
+            shutil.copytree(self.out, changed)
+            (changed / target.name).write_text(json.dumps(catalog), encoding='utf-8')
+            ssh_sign(self.key, 'mu300-fusion-extensions', changed / target.name)
+            with self.subTest(change), self.assertRaises(ValueError):
+                RELEASE['check_extensions'](changed, self.signers)
+            shutil.rmtree(changed)
 
     def test_unsigned_misnamed_or_undescribed_packages_are_not_indexed(self):
         self.package(key=False)

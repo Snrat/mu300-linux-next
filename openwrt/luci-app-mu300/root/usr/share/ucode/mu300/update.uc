@@ -33,6 +33,15 @@ function release_version(record) {
 	return m ? m[1] : null;
 }
 
+// the last check, only when it was made for the release that runs now (its "installed"): after a rollback or an
+// update the record is about another system, and "newer" with it (G5 observation 14: after a rollback the page
+// kept "fusion-1.2.0 · up to date" while the older rc3-pre ran; with the source out of reach it stayed so)
+function last_check(state, record) {
+	let check = read_json(state + '/index/check.json');
+	let installed = release_version(record);
+	return check && installed != null && check.installed === installed ? check : null;
+}
+
 // POSIX bracket expressions: [:space:], not \s (inside brackets a backslash is taken literally)
 function valid_source(url) {
 	return type(url) == 'string' && length(url) <= 512 && whole(url, /^https?:\/\/[^[:space:]"'<>\\]+$/) != null;
@@ -84,15 +93,6 @@ function make(options) {
 		return info;
 	}
 
-	// the last check, only when it was made for the release that runs now (its "installed"): after a rollback or an
-	// update the record is about another system, and "newer" with it (G5 observation 14: after a rollback the page
-	// kept "fusion-1.2.0 · up to date" while the older rc3-pre ran; with the source out of reach it stayed so)
-	function last_check(record) {
-		let check = read_json(state + '/index/check.json');
-		let installed = release_version(record);
-		return check && installed != null && check.installed === installed ? check : null;
-	}
-
 	function status() {
 		let record = read_json(root + '/etc/mu300/release.json');
 		let current = read_json(state + '/status.json') ?? { stage: 'idle', result: '' };
@@ -110,7 +110,7 @@ function make(options) {
 		    && since != null && current.time < since && type(version) == 'string' && version != ''
 		    && (version == record?.image_version || version == release_version(record)))
 			current.rebooted = true;
-		let check = last_check(record);
+		let check = last_check(state, record);
 		let progress = null;
 		if (active && current.stage == 'downloading' && type(current.total) == 'int' && type(current.file) == 'string'
 		    && index(current.file, state + '/download/') == 0 && index(current.file, '/../') < 0)
@@ -133,7 +133,8 @@ function make(options) {
 		};
 	}
 
-	function busy() { return running(read_json(state + '/status.json')); }
+	// extension operations hold the same lock: a command started now would only be refused
+	function busy() { return running(read_json(state + '/status.json')) || running(read_json(state + '/extensions-status.json')); }
 
 	return {
 		status: status,
@@ -143,7 +144,7 @@ function make(options) {
 		},
 		upgrade: function() {
 			if (busy()) return { ok: false, error: 'busy' };
-			let check = last_check(read_json(root + '/etc/mu300/release.json'));
+			let check = last_check(state, read_json(root + '/etc/mu300/release.json'));
 			if (check?.newer !== true) return { ok: false, error: 'no_update' };
 			return { ok: start(['/bin/sh', '-c', '"$0" download && "$0" apply --reboot', bin]) };
 		},
@@ -179,4 +180,4 @@ function make(options) {
 }
 
 // a plain export list: this ucode wants a semicolon after "export function ... {}"
-export { DEFAULT_SOURCE, UPLOAD, valid_source, make };
+export { DEFAULT_SOURCE, UPLOAD, valid_source, release_version, last_check, make };

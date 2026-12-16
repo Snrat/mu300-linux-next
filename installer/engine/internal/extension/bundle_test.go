@@ -1,8 +1,10 @@
 package extension
 
 import (
+	"archive/tar"
 	"archive/zip"
 	"bytes"
+	"compress/gzip"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"crypto/sha512"
@@ -112,6 +114,7 @@ func testPackage(t *testing.T, id, version, group string) ([]byte, []byte) {
 type testEntry struct {
 	id, version, group, openwrt string
 	data, manifest              []byte
+	system                      string // min_system, "" for none
 }
 
 func (e testEntry) file() string { return e.id + "-" + e.version + Suffix }
@@ -126,6 +129,9 @@ func catalogOf(entries []testEntry) []byte {
 			"sources":     []any{map[string]any{"name": e.id, "url": "https://example.invalid/", "license": "MIT"}}}
 		if e.group != "" {
 			item["group"] = e.group
+		}
+		if e.system != "" {
+			item["min_system"] = e.system
 		}
 		list = append(list, item)
 	}
@@ -361,5 +367,105 @@ func TestCatalogEntries(t *testing.T) {
 	}
 	if _, _, err := ParseCatalog(bytes.Repeat([]byte(" "), maxCatalogBytes+1)); err == nil || !strings.Contains(err.Error(), "too large") {
 		t.Fatalf("too large: %v", err)
+	}
+}
+
+// An entry may name the oldest Fusion release its package runs on: it does not fit an older system, a test
+// build of that release included, nor one that does not say which it is.
+func TestMinSystem(t *testing.T) {
+	entries := []testEntry{{id: "alpha", version: "1", openwrt: "25.12.6", data: []byte("a"), manifest: []byte("m")},
+		{id: "beta", version: "1", openwrt: "25.12.6", data: []byte("b"), manifest: []byte("m"), system: "fusion-1.4.0"}}
+	_, list, err := ParseCatalog(catalogOf(entries))
+	if err != nil || list[0].MinSystem != "" || list[1].MinSystem != "fusion-1.4.0" {
+		t.Fatalf("%+v %v", list, err)
+	}
+	b := &Bundle{Entries: list}
+	for system, want := range map[string]int{"fusion-1.4.0": 2, "fusion-1.10.0": 2, "fusion-1.4.0-rc1": 1, "fusion-1.3.9": 1, "": 1} {
+		target := testTarget
+		target.System = system
+		if fit, others := b.Fit(target); len(fit) != want || others != 2-want {
+			t.Errorf("%q: %d fit, %d others", system, len(fit), others)
+		}
+		if newer := b.Newer(target); len(newer) != 2-want {
+			t.Errorf("%q: %+v need a newer system", system, newer)
+		}
+		ext := &Extension{Name: "Beta", MinSystem: "fusion-1.4.0"}
+		if err := CheckSystem(ext, system); (err == nil) != (want == 2) {
+			t.Errorf("%q: %v", system, err)
+		}
+		if err := CheckSystem(&Extension{Name: "Alpha"}, system); err != nil {
+			t.Errorf("%q: %v", system, err)
+		}
+	}
+	// for another platform it is no matter of the system's age
+	if newer := b.Newer(Target{OpenWrt: "25.12.6", Arch: "aarch64_generic", Platform: "ums9632", System: "fusion-1.3.3"}); len(newer) != 0 || list[1].MinSystem != "fusion-1.4.0" {
+		t.Errorf("%+v", newer)
+	}
+	err = CheckSystem(&Extension{Name: "Beta", MinSystem: "fusion-1.4.0"}, "fusion-1.3.3")
+	if e, ok := err.(*Error); !ok || e.Code != CodeIncompatible ||
+		!strings.Contains(e.Message, "Beta needs system fusion-1.4.0 or newer, but this package installs fusion-1.3.3") {
+		t.Fatalf("%v", err)
+	}
+	for _, bad := range []string{"1.4.0", "fusion-1.4", "fusion-1.4.0 ", "fusion-1.4.0-" + strings.Repeat("a", 60)} {
+		entries[1].system = bad
+		if _, _, err := ParseCatalog(catalogOf(entries)); err == nil || !strings.Contains(err.Error(), "min_system") {
+			t.Errorf("%q: %v", bad, err)
+		}
+	}
+}
+
+// The payload's release record says which Fusion release it is; without a usable one the rest still counts.
+func TestPayloadTargetSystem(t *testing.T) {
+	for record, want := range map[string]string{
+		`{"private_version": "fusion-1.3.4-r20261220.000000-gabc-sdef", "profile": "mu300"}`: "fusion-1.3.4",
+		`{"image_version": "u30pro-fusion-1.4.0-rc1-r20261220.000000-gabc"}`:                 "fusion-1.4.0-rc1",
+		`{"private_version": "20261001.1"}`:                                                  "",
+		`not json`:                                                                           "",
+		``:                                                                                   "",
+	} {
+		var buffer bytes.Buffer
+		z := gzip.NewWriter(&buffer)
+		w := tar.NewWriter(z)
+		files := [][2]string{{"./etc/openwrt_release", "DISTRIB_RELEASE='25.12.6'\n"}, {"./etc/apk/arch", "aarch64_generic\n"}}
+		if record != "" {
+			files = append(files, [2]string{"./etc/mu300/release.json", record})
+		}
+		for _, f := range files {
+			w.WriteHeader(&tar.Header{Name: f[0], Mode: 0o644, Size: int64(len(f[1])), Typeflag: tar.TypeReg})
+			w.Write([]byte(f[1]))
+		}
+		w.Close()
+		z.Close()
+		path := filepath.Join(t.TempDir(), "mu300-openwrt.tar.gz")
+		os.WriteFile(path, buffer.Bytes(), 0o600)
+		target, err := PayloadTarget(path)
+		if err != nil || target != (Target{OpenWrt: "25.12.6", Arch: "aarch64_generic", Platform: "ums9620", System: want}) {
+			t.Errorf("%s: %+v %v", record, target, err)
+		}
+	}
+}
+
+// A package's own manifest names it the same way.
+func TestManifestMinSystem(t *testing.T) {
+	read := func(value any) (*Extension, error) {
+		_, raw := testPackage(t, "alpha", "1.0-1", "")
+		var manifest map[string]any
+		json.Unmarshal(raw, &manifest)
+		manifest["min_system"] = value
+		raw, _ = json.Marshal(manifest)
+		path := filepath.Join(t.TempDir(), "alpha.fusion-ext.zip")
+		os.WriteFile(path, zipOf(t, []zipMember{{Manifest, raw, zip.Store}, {"apk/alpha-1.apk", []byte("apk of alpha"), zip.Store}}), 0o600)
+		return Load(path)
+	}
+	if ext, err := read("fusion-1.4.0"); err != nil || ext.MinSystem != "fusion-1.4.0" {
+		t.Fatalf("%+v %v", ext, err)
+	}
+	if ext, err := read(nil); err != nil || ext.MinSystem != "" {
+		t.Fatalf("%+v %v", ext, err)
+	}
+	for _, bad := range []any{"1.4.0", 14, ""} {
+		if _, err := read(bad); err == nil || !strings.Contains(err.Error(), "min_system") {
+			t.Errorf("%v: %v", bad, err)
+		}
 	}
 }
