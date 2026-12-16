@@ -980,6 +980,9 @@ Pro／V50 实机）。
 | U30 Air 上机：重启 | 1.3.3 共启动 8 次（升级后 1 次，重启 7 次），基带 8 次都启动，约 60 秒内 SIM2 联网、`ping` 正常；内核日志没有 Oops/BUG/WARNING。对比：未修正的 1.3.2 是 8 次里 5 次不启动 |
 | U30 Air 上机：扩展 | 按网页上传的方式（`extension-inspect-file`、`extension-install-file`）更新运行中的 Nikki：核心 1.19.34 → 1.19.35，停约 1 秒，用户文件不变，上传的文件已删除；`extension-remove` 后 `world` 复原。再用脚本对四个扩展各做一遍安装旧版、运行、更新、卸载：更新后运行的都是新文件，`uci`、用户文件、防火墙、规则、cron 不变，下一条命令不会被锁住；核心停 0.5–9 秒，DNS 最多停 7 秒，`ping` 0 丢包；卸载后软件包、`world`、防火墙与安装前相同，0 个问题。测试前后 `/etc/config` 相同 |
 | 上机看到的旧问题 | 1）更新不保留 `/etc/uhttpd.crt` 和 `/etc/uhttpd.key`（镜像不带这两个文件，`conffiles_static` 里没有它们，`owrt_keep_changed` 就不处理），每次升级都重新生成，用户换上的证书也会丢；原版 sysupgrade 按 `uhttpd.conffiles` 保留。以前的版本就这样，已写进发布说明，留到以后修。2）卸载 PassWall2 会留下指向 busybox 的 `base64`、`nohup`、`timeout` 死链接，卸载 OpenClash 会留下 `/lib/upgrade/keep.d/luci-app-openclash`；都无害 |
+| GitHub 测试 | 第一次在 a1dfe021 上失败：同版本更新的测试第二轮写穿了指向 `/root/rules.list` 的链接，root 能写、普通用户不能，42edac1a 改正测试；重跑后 Windows、Ubuntu、macOS 全部通过。“Mainline kernel build”总是取最新的 6.18.y，6.18.68 改了 UFS 接口，`main` 从 2026-12-14 起就因此失败；1.3.3 用 6.18.67，不受影响 |
+| 发布 | 维护者同意后签名扩展目录（`8553118d…`）和发布索引（`7b481309…`），发布日期 2026-12-16。先更新固定发布 `extensions`（四个新包先传，再换目录、签名和合集，旧包保留），再发布 `fusion-1.3.3` 并设为最新版，11 个文件的 SHA-256 与本地一致；附注标签指向 08e13f90，`main` 快进 |
+| 发布后核对 | 1.3.2 镜像的容器里用它自己的 `fusion-update` 对真实 GitHub：`check` 查到 1.3.3，下载目录是 `releases/download/fusion-1.3.3`，`download` 的文件与签名包相同，扩展目录列出四个新版本。U30 Air 这次能直接连 GitHub：`check` 报已是最新，`extension-install homeproxy` 在线安装 9 秒完成，卸载后 `/etc/config`、`world`、cron 与之前相同 |
 
 扩展包（未签名构建，默认镜像是 1.3.3-batch1，另在 1.3.0–1.3.2 的九份镜像上核对）：
 
