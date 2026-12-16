@@ -1006,11 +1006,22 @@ watch() {
     done
 }
 
+# signal_reading "+CESQ: ...": "RSRP RSRQ" in dBm and dB (3GPP TS 27.007), nothing without a reading. The LTE fields
+# are 255 on 5G SA, and the NR ones hold the reading then (a U30 Air, dikeckaan/mu300-linux#471). An unknown RSRQ is "-".
+signal_reading() {
+    # +CESQ: rxlev,ber,rscp,ecno,rsrq,rsrp[,ss_rsrq,ss_rsrp,ss_sinr]
+    printf '%s\n' "$1" | awk -F'[,:]' '
+        function known(v, max) { return v ~ /^[0-9]+$/ && v + 0 <= max }
+        { gsub(/[ \r]/, "") }
+        known($7, 97) { print $7 - 140, known($6, 34) ? sprintf("%.1f", -19.5 + $6 * 0.5) : "-"; exit }
+        known($9, 126) { print $9 - 156, known($8, 126) ? sprintf("%.1f", -43 + $8 * 0.5) : "-"; exit }'
+}
+
 # Radio quality in human terms. The AT channel belongs to whoever asks first, so the watchdog is paused by the
 # caller (mu300-toolkit does this); reading these values never disturbs an established data connection.
 signal() {
     tty_setup
-    local cops cereg cesq csq rsrp rsrq act mcc oper tac cell rat q
+    local cops cereg cesq csq rsrp rsrq act mcc oper tac cell rat q reading
     cops=$(at 'AT+COPS?' 4 | grep '^+COPS:' || true)
     cereg=$(at 'AT+CEREG?' 4 | grep '^+CEREG:' || true)
     cesq=$(at 'AT+CESQ' 4 | grep '^+CESQ:' || true)
@@ -1019,9 +1030,8 @@ signal() {
     act=$(echo "$cops" | awk -F, '{gsub(/ /, "", $4); print $4}')
     tac=$(echo "$cereg" | awk -F'"' '{print $2}')
     cell=$(echo "$cereg" | awk -F'"' '{print $4}')
-    # +CESQ: rxlev,ber,rscp,ecno,rsrq,rsrp[,ssrsrq,ssrsrp,sssinr]
-    rsrq=$(echo "$cesq" | awk -F'[,:]' '{gsub(/ /, "", $6); print $6}')
-    rsrp=$(echo "$cesq" | awk -F'[,:]' '{gsub(/ /, "", $7); print $7}')
+    reading=$(signal_reading "$cesq")
+    rsrp=${reading% *}; rsrq=${reading#* }
     case $act in
         7) rat="LTE" ;;
         13) rat="5G NSA (LTE + NR)" ;;
@@ -1031,17 +1041,13 @@ signal() {
         *) rat="unknown (AcT $act)" ;;
     esac
     printf 'operator     %s (%s)\n' "${oper:-unknown}" "$rat"
-    if [ -n "$rsrp" ] && [ "$rsrp" != 255 ] 2>/dev/null; then
-        # 3GPP mapping: RSRP index 0..97 = -140..-44 dBm, RSRQ index 0..34 = -19.5..-3 dB
-        local rsrp_dbm rsrq_db
-        rsrp_dbm=$((rsrp - 140))
-        rsrq_db=$(awk -v i="$rsrq" 'BEGIN { printf "%.1f", -19.5 + i * 0.5 }')
-        if [ "$rsrp_dbm" -ge -85 ]; then q="excellent"
-        elif [ "$rsrp_dbm" -ge -95 ]; then q="good"
-        elif [ "$rsrp_dbm" -ge -105 ]; then q="fair"
-        elif [ "$rsrp_dbm" -ge -115 ]; then q="weak"
+    if [ -n "$reading" ]; then
+        if [ "$rsrp" -ge -85 ]; then q="excellent"
+        elif [ "$rsrp" -ge -95 ]; then q="good"
+        elif [ "$rsrp" -ge -105 ]; then q="fair"
+        elif [ "$rsrp" -ge -115 ]; then q="weak"
         else q="very weak"; fi
-        printf 'signal       RSRP %s dBm (%s), RSRQ %s dB\n' "$rsrp_dbm" "$q" "$rsrq_db"
+        printf 'signal       RSRP %s dBm (%s), RSRQ %s dB\n' "$rsrp" "$q" "$rsrq"
     else
         printf 'signal       %s\n' "${csq:-no reading}"
     fi

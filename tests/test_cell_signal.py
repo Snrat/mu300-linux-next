@@ -59,4 +59,41 @@ class Signal(unittest.TestCase):
                 self.assertEqual(text,'1:1')
 
 
+MOBILE=(ROOT/'rootfs/overlay/opt/mu300/bin/mobile-data').read_text()
+
+
+@unittest.skipUnless(os.name!='nt' and shutil.which('bash'), 'requires bash')
+class MobileDataSignal(unittest.TestCase):
+    """`mobile-data signal`, the toolkit's signal page: on 5G SA it said "+CSQ: 99,99" while data was up."""
+
+    def signal(self,cesq,act='7',cereg='+CEREG: 2,1,"88B2","0A642085",7'):
+        code=MOBILE[MOBILE.index('signal_reading() {'):MOBILE.index('\nstatus() {')]
+        stubs="""set -euo pipefail
+IFACE=none; tty_setup() { :; }; ip() { :; }
+at() { case $1 in 'AT+COPS?') printf '+COPS: 0,2,"46011",%s\\n' "$ACT" ;; 'AT+CEREG?') printf '%s\\n' "$CEREG" ;;
+  AT+CESQ) [ -z "$CESQ" ] || printf '+CESQ: %s\\n' "$CESQ" ;; AT+CSQ) echo '+CSQ: 99,99' ;; esac; echo OK; }
+"""
+        r=subprocess.run(['bash','-c',stubs+code+'\nsignal'],env=dict(os.environ,CESQ=cesq,ACT=act,CEREG=cereg),
+                         capture_output=True,text=True,timeout=10)
+        self.assertEqual(r.returncode,0,r.stderr); self.assertEqual(r.stderr,'')
+        return dict(line.split(None,1) for line in r.stdout.splitlines())
+
+    def test_5g_sa_reads_the_nr_fields(self):
+        # the modem answers of dikeckaan/mu300-linux#471; its engineering read said -102.2 dBm and -5.9 dB
+        reply=self.signal('99,99,255,255,255,255,74,54,68','11','+CEREG: 2,8,"88B250","0A642085",11')
+        self.assertEqual(reply['operator'],'46011 (5G)')
+        self.assertEqual(reply['signal'],'RSRP -102 dBm (fair), RSRQ -6.0 dB')
+
+    def test_lte_and_unknown_answers_stay_as_they_were(self):
+        for cesq,expected in [('99,99,255,255,30,80','RSRP -60 dBm (excellent), RSRQ -4.5 dB'),
+                              ('99,99,255,255,20,45,74,54,68','RSRP -95 dBm (good), RSRQ -9.5 dB'),
+                              ('99,99,255,255,0,0','RSRP -140 dBm (very weak), RSRQ -19.5 dB'),
+                              ('99,99,255,255,255,45','RSRP -95 dBm (good), RSRQ - dB'),
+                              ('99,99,255,255,255,255,255,54,255','RSRP -102 dBm (fair), RSRQ - dB'),
+                              ('99,99,255,255,255,255','+CSQ: 99,99'),('99,99,255,255,255,255,255,255,255','+CSQ: 99,99'),
+                              ('','+CSQ: 99,99')]:
+            with self.subTest(cesq=cesq):
+                self.assertEqual(self.signal(cesq)['signal'],expected)
+
+
 if __name__=='__main__': unittest.main()
