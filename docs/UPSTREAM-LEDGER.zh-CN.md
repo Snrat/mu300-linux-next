@@ -192,7 +192,7 @@
 
 按结论分组，待决定和观察排在前面。
 
-共 262 条：待决定 23, 观察 33, 改写后采用 40, 直接采用 14, 不采用 152。
+共 269 条：待决定 23, 观察 40, 改写后采用 40, 直接采用 14, 不采用 152。
 
 ### 待决定（`pending`）
 
@@ -236,6 +236,10 @@
 | dikeckaan/mu300-linux | PR | [#512](https://github.com/dikeckaan/mu300-linux/pull/512) | openwrt: spread network RX softirqs to the big cores | — | R3 之后 | 上游关闭，由 #540 取代。H4 仍有效：不原样合并；先读原厂的 RPS 和中断亲和设置作依据，要做就用事件驱动加 ucode。用户 2026-12-05 按复查建议决定 |
 | dikeckaan/mu300-linux | PR | [#540](https://github.com/dikeckaan/mu300-linux/pull/540) | OpenWrt: network RX on the fast cores (finishes #512) | — | — | H4（用户 2026-12-05）：不原样合并；先读原厂的 RPS 和中断亲和设置作依据，要做就用事件驱动加 ucode，并做吞吐和功耗的实机对比 |
 | dikeckaan/mu300-linux | PR | [#574](https://github.com/dikeckaan/mu300-linux/pull/574) | mu300cell-v6.sh: hand a replaced IPv4 address back to netifd (#573) | `6d7b5c5b` | — | 我们提交的 PR（未合并）：#573 的修复按 dikeckaan 的中继监视器重写（两处 \|\| true 让 2 结束监视器、USR1 trap 提前、清理忽略 USR1 并传出退出码），他的测试 129→133 项通过、新测试修复前失败 19 项；只有离线测试，报告者用自己移植的同一改法在真实换地址时 2 秒恢复。经用户同意直接开 PR。2026-12-14：#574 和 #573 的评论都没有回复 |
+| dikeckaan/mu300-linux | PR | [#587](https://github.com/dikeckaan/mu300-linux/pull/587) | Band locks: the U30 Air's W25.24.1 and W26.25.1 LTE table, n6, and incomplete readings | `32d16ecc`、`711d18ae` | — | 我们提交的 PR（2026-12-17）：W25.24.1、W26.25.1 用 8 频段表，n6 不能锁，读数不全不当成“没锁”（第三项改自 kano 1c7e47ea，已署名）。只有离线测试，没有在对方的系统上做过真机测试；两个固件的频段表是在我们自己的两台 U30 Air 上量的 |
+| dikeckaan/mu300-linux | PR | [#588](https://github.com/dikeckaan/mu300-linux/pull/588) | Ubuntu hotspot: the first start without a hotspot.conf works | `7d44e0da` | — | 我们提交的 PR（2026-12-17）：`hotspot-start` 在 `set -euo pipefail` 下死在自己生成密码的那一行。在三个 Debian/Ubuntu 容器里重现；只有离线测试，没有在对方的系统上做过真机测试 |
+| dikeckaan/mu300-linux | PR | [#589](https://github.com/dikeckaan/mu300-linux/pull/589) | Dashboard: the IMSI, ICCID and own number are those of the card in use | `a180e8ca`、`98674bc4` | — | 我们提交的 PR（2026-12-17）：身份缓存按 boot_id 失效（思路来自 kano 373e1911，已署名），热切换后本机号码跟着卡走（新写）。用原版脚本在 OpenWrt 镜像里重现；只有离线测试，没有在对方的系统上做过真机测试 |
+| dikeckaan/mu300-linux | PR | [#590](https://github.com/dikeckaan/mu300-linux/pull/590) | mu300-cpu lowlatency: WFI goes off last and comes on first | `4d53efaf` | — | 我们提交的 PR（2026-12-17）：低延迟开关的顺序。原版默认关闭、在开机末尾执行，没有重现过；只有离线测试，没有在对方的系统上做过真机测试 |
 | dikeckaan/mu300-linux | Issue | [#134](https://github.com/dikeckaan/mu300-linux/issues/134) | [F50 B13] v2026.10.18 / 7.2.9 trial returns to Android; LK boot verification returns 0x3 | — | — | 上游未修就关闭（not planned）。F50 B13 上 LK 校验启动镜像失败回 Android；我们的安装器运行 android-bootchain.sh check，锁定的 bootloader 提前拒绝；没有 F50 B13 实机 |
 | dikeckaan/mu300-linux | Issue | [#351](https://github.com/dikeckaan/mu300-linux/issues/351) | 刷openwrt的WiFi功率、信号信息不显示 | — | — | 上游未修就关闭（not planned）。复核：我们的驱动在热点模式同样拿不到发射功率和单个客户端的信号（get_station 对 AP 只回空），固件没有对应数据；找到固件命令再做 |
 | dikeckaan/mu300-linux | Issue | [#461](https://github.com/dikeckaan/mu300-linux/issues/461) | USB charging is slow | — | — | 只有分析文档（U30AIR-CHARGE-AUDIT-20261108 等）；以原厂充电行为为准。2026-12-09：已有 BC1.2 检测（kano b4748534、e4d80b5b），普通充电头不再卡 500 mA；下一轮用 5 V 普通充电头实测一次。2026-12-10：上游按 BC1.2 已修关闭（普通充电头应显示 DCP、2000000）；下一轮仍用 5 V 普通充电头实测一次 |
@@ -258,6 +262,9 @@
 | kanoqwq/mu300-linux | PR | [#13](https://github.com/kanoqwq/mu300-linux/pull/13) | fix(v50): start the modem even when the saved SIM route cannot be applied | — | — | 我们提交的 PR（未合并）；作者回复由单独会话跟进。2026-12-14：1c7e47ea 只改了 mu300-v50-sim 的就绪等待和回退，android-vendor-start 的 preinit 仍是裸调用，本 PR 仍有效、可干净合并 |
 | kanoqwq/mu300-linux | PR | [#15](https://github.com/kanoqwq/mu300-linux/pull/15) | fix(traffic): prune old ledger records without a runtime error | `3fc8bd66` | — | 我们提交的 PR（未合并）：traffic-core.uc 的 prune() 修复和保留期测试，Fusion 已在 3fc8bd66 修好；等 kano 审阅。2026-12-14：无新动态，可干净合并，等审阅 |
 | kanoqwq/mu300-linux | PR | [#16](https://github.com/kanoqwq/mu300-linux/pull/16) | fix(netifd): set the bearer up again when the carrier replaces its IPv4 address | `6d7b5c5b`、`a5936f07` | — | 我们提交的 PR（未合并）：dikeckaan/mu300-linux#573 的修复移植到 kano 线（基于 aedb8e6c），kano 自己的测试在基线和分支上结果相同、新测试修复前失败 15 项；只有离线测试；等 kano 审阅。2026-12-10 深夜：#573 报告者用同样的改法在真实换地址时 2 秒恢复，只开关主机侧网卡不够。2026-12-11：补评论引用报告者的真实换地址记录（评论 7592284610）。2026-12-14：补充评论无回复；kano 的审计对 #573 持保留态度，但他担心的延时、扩环、定期重拨我们都没做 |
+| kanoqwq/mu300-linux | PR | [#18](https://github.com/kanoqwq/mu300-linux/pull/18) | Keep WFI on while CPU0's idle states are switched | `4d53efaf`、`93a4d386` | — | 我们提交的 PR（2026-12-17）：他现在的 6.18.54 不触发，6.18.65 起会（官方更新记录：cpuidle: menu: Do not return a disabled idle state，7.3.6 同）；网页的深度休眠开关让 WFI 一直关着是现在就有的。只有离线测试，没有在对方的系统上做过真机测试 |
+| kanoqwq/mu300-linux | PR | [#19](https://github.com/kanoqwq/mu300-linux/pull/19) | Wi-Fi key: a hold while the hotspot is asleep turns it on | `9a22ff92` | — | 我们提交的 PR（2026-12-17）：按我们的改法缩小后移植。结果取决于时序：netifd 还在忙时旧的切换会被拒绝，热点照样恢复；只有离线测试，没有在对方的系统上做过真机测试 |
+| kanoqwq/mu300-linux | PR | [#20](https://github.com/kanoqwq/mu300-linux/pull/20) | Log why the mobile-data watch renews or reconnects | `6a8a2b8a` | — | 我们提交的 PR（2026-12-17）：cellwatch 的输出进系统日志。只有离线测试，没有在对方的系统上做过真机测试 |
 | kanoqwq/u30pro_openwrt | PR | [#10](https://github.com/kanoqwq/u30pro_openwrt/pull/10) | fix(traffic): prune old ledger records without a runtime error | `3fc8bd66` | — | 我们提交的 PR（未合并）：与 kanoqwq/mu300-linux#15 同一修复；等 kano 审阅。2026-12-14：无回复；kano 两个仓库的 traffic-core.uc:65 仍是 delete(obj, …)，修复仍需要 |
 
 ### 改写后采用（`adapted`）
