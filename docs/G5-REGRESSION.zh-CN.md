@@ -963,3 +963,31 @@ U30 Air 实机（经 USB，电脑的上网改走有线网络后）：
 
 测完删除临时文件，锁网、休眠时间和无线设置都和测试前相同。没有测的：LTE 下的补尾、实体卡切换（8aeea2a0，没有
 Pro／V50 实机）。
+
+## fusion-1.3.3（2026-12-16）
+
+| 项 | 结果 |
+|---|---|
+| 内容 | 上一节采用批次的全部改动；上机查出的基带启动（4d53efaf）和镜像链接（9737534d）；四个扩展的新版本（318fc42b）；扩展更新后重启在运行的服务、整包更新不带未改文件（0ba45763）；`/etc/sysupgrade.conf` 点名扩展目录一部分时带上整个目录（e0efc6a1）；扩展更新失败时恢复原样（08e13f90）；软件源的 dnsmasq 2.93-r5 和 OpenSSL 3.5.10（5fc1175a） |
+| 发布前审查 | 三路独立检查，每条发现由第二个人复核。代码：没有发现 4d53efaf、9737534d 的缺陷，查出 sysupgrade.conf 会丢扩展配置（1.2.0-beta 起）。预演：在容器里用真实的 procd、ubus、apk、fw4 和新旧扩展包，四个扩展运行中更新、12 种互相切换、卸载都正常；安装包损坏或磁盘满时，1.2.0-beta 起的回滚会删掉原来就装着的软件包，OpenClash 的设置一起丢（原因：apk 失败时也写入新的 `world`，以前的 `fake-apk` 没有模拟这一点）。发布说明：按代码和记录逐句核对后重写 |
+| 构建 | 第一次（5fc1175a，两个 Pro 预备根 `rebuild-root`）成功，保留为 `fusion-1.3.3-try1`；加入 e0efc6a1、08e13f90 后从 08e13f90 重新构建，12 分钟完成 |
+| 镜像对比 | 与 1.3.2 逐文件比较内容、权限、属主和链接：三个机型都只有 busybox r6 → r8、dnsmasq-full r4 → r5、OpenSSL 3.5.9 → 3.5.10 换版本，没有增减文件；`/sbin/ip` 指向 `ip-full`，`/usr/bin/flock` 指向 `util-linux-flock`。libelf1、libgdbm、python3-cryptography 等版本号不变、内容不同，是软件源重新编译的 |
+| 离线总回归（08e13f90，对比 9b8ed938） | 主树 1873 个（跳过 45），只有 `test_atd_io` 的 SIPC 读测试失败：虚拟终端关闭后先读到 EIO、再读到 0 字节，程序按设计各报一行，测试只允许一行；a1dfe021 改正测试。Pro 240 个通过（跳过 9）；Pro 发布检查 36 个脚本全部通过 |
+| 镜像上的补测 | 用 1.3.3 的 MU300 镜像跑平时跳过的签名和合集用例，连同更新和服务用例共 25 个通过；四个新扩展包用真实 apk 在三个机型的 1.3.3 镜像上安装、按整包更新的方式重装，全部通过 |
+| 对照工具 | `fusion-update`、`fusion_update.py` 变了，`update-ssh`、`rollback-ssh`、`update-fell-back`、`update-device-failed` 四个场景按 README 改写第一层、重录第二层，两层都没有别的差异 |
+| 签名（上机用） | 维护者同意后，四个系统包和四个扩展包都在内存中签名，`ssh-keygen -Y verify` 八个都正确；升级包 `b4bd1987…`（79813026 字节） |
+| U30 Air 上机：升级 | 设备先从 batch1 `rollback` 到 1.3.2（44 秒），装上并运行旧版 Nikki（用户改过 `mixin.yaml`），再用签名包 `apply --reboot`：写入约 60 秒，41 秒后 SSH 恢复，首次启动时从留存的包装回 Nikki 并运行。`/etc/config` 与升级前相比只有 Nikki 自己加的 firewall 和 luci 条目；`world` 相同；SIM2 数据、IPv4/IPv6、对 127.0.0.1 和 ::1 的 DNS（dnsmasq 2.93-r5）、HTTPS 正常；`/sbin/ip`、`/usr/bin/flock` 正确 |
+| U30 Air 上机：重启 | 1.3.3 共启动 8 次（升级后 1 次，重启 7 次），基带 8 次都启动，约 60 秒内 SIM2 联网、`ping` 正常；内核日志没有 Oops/BUG/WARNING。对比：未修正的 1.3.2 是 8 次里 5 次不启动 |
+| U30 Air 上机：扩展 | 按网页上传的方式（`extension-inspect-file`、`extension-install-file`）更新运行中的 Nikki：核心 1.19.34 → 1.19.35，停约 1 秒，用户文件不变，上传的文件已删除；`extension-remove` 后 `world` 复原。再用脚本对四个扩展各做一遍安装旧版、运行、更新、卸载：更新后运行的都是新文件，`uci`、用户文件、防火墙、规则、cron 不变，下一条命令不会被锁住；核心停 0.5–9 秒，DNS 最多停 7 秒，`ping` 0 丢包；卸载后软件包、`world`、防火墙与安装前相同，0 个问题。测试前后 `/etc/config` 相同 |
+| 上机看到的旧问题 | 1）更新不保留 `/etc/uhttpd.crt` 和 `/etc/uhttpd.key`（镜像不带这两个文件，`conffiles_static` 里没有它们，`owrt_keep_changed` 就不处理），每次升级都重新生成，用户换上的证书也会丢；原版 sysupgrade 按 `uhttpd.conffiles` 保留。以前的版本就这样，已写进发布说明，留到以后修。2）卸载 PassWall2 会留下指向 busybox 的 `base64`、`nohup`、`timeout` 死链接，卸载 OpenClash 会留下 `/lib/upgrade/keep.d/luci-app-openclash`；都无害 |
+
+扩展包（未签名构建，默认镜像是 1.3.3-batch1，另在 1.3.0–1.3.2 的九份镜像上核对）：
+
+| 包 | 字节 | SHA-256 | 清单 SHA-256 |
+|---|---|---|---|
+| openclash-0.48.002-3 | 31114966 | `cb36f0a9…` | `c4c4a476…` |
+| nikki-1.27.0-1 | 25660035 | `02c6a4cc…` | `7a02de43…` |
+| homeproxy-26.275.28698-3 | 16255579 | `f50a4c0a…` | `b8b28dd8…` |
+| passwall2-26.12.1-1 | 36095098 | `17a144ed…` | `581d1304…` |
+
+两个 mihomo 逐字节相同（`27238fa4…`），Xray 是官方的 26.11.9-r2，sing-box 是 1.13.21-r2。
