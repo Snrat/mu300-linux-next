@@ -162,8 +162,39 @@ echo "$ip4/$prefix4"
         for shell in self.each_shell():
             _, calls = self.refresh(shell, KERNEL_MISSING='1')
             self.assertIn('ip -4 addr add 10.0.0.1/8', calls)
-            self.assertIn('proto update wan', calls)
             self.assertNotIn('ip -4 addr del', calls)
+            # the kernel dropped the default route with the address, and netifd installs a route it knows only once:
+            # it is withdrawn first, without touching IPv6 or DNS, and reported again when the address is back
+            withdrawn, _, restored = calls.partition('ip -4 addr add 10.0.0.1/8')
+            for report, ipv4 in ((withdrawn, False), (restored, True)):
+                self.assertEqual(report.count('proto update wan'), 1, calls)
+                self.assertEqual('proto route 0.0.0.0 0' in report, ipv4, calls)
+                self.assertEqual('proto address 10.0.0.1 8' in report, ipv4, calls)
+                self.assertIn('proto v6address 2408:1::2 64', report)
+                self.assertIn('proto dns 9.9.9.9', report)
+
+    def test_a_failed_restore_starts_over(self):
+        """netifd took the withdrawal and not the report after it: with the address left in place the retry would find
+        nothing to do, and the default route would stay away."""
+        self.reply.write_text('+CGCONTRDP: 1,6,internet,10.0.0.1.255.0.0.0,,9.9.9.9,149.112.112.112\n')
+        fail = """
+proto_send_update() { echo "proto update $*" >>"$STUBLOG/calls"; n=$((${n:-0} + 1)); [ "$n" != "$FAIL" ]; }
+"""
+        for shell in self.each_shell():
+            output, calls = self.refresh(shell, fail, KERNEL_MISSING='1', FAIL='2')
+            self.assertEqual(output, 'rc=1 ip=10.0.0.1/8 dns=9.9.9.9,149.112.112.112\n')
+            self.assertLess(calls.index('ip -4 addr add 10.0.0.1/8'), calls.index('ip -4 addr del 10.0.0.1/8'))
+            # not even the withdrawal got through: the address stays away as well
+            output, calls = self.refresh(shell, fail, KERNEL_MISSING='1', FAIL='1')
+            self.assertEqual(output, 'rc=1 ip=10.0.0.1/8 dns=9.9.9.9,149.112.112.112\n')
+            self.assertEqual(calls.count('proto update wan'), 1, calls)
+            self.assertNotIn('ip -4 addr add', calls)
+
+    def test_a_gained_or_changed_ipv4_is_reported_once(self):
+        for shell in self.each_shell():
+            for extra, env in (('', {}), ("ip4=; prefix4=\n", {'KERNEL_MISSING': '1'})):
+                _, calls = self.refresh(shell, extra, **env)
+                self.assertEqual(calls.count('proto update wan'), 1, calls)
 
     def test_ipv4_default_routes_are_reported_only_to_netifd(self):
         for shell in self.each_shell():

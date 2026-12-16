@@ -239,12 +239,24 @@ refresh_bearer() {
 		# The same address with a new prefix or DNS, a gained or lost IPv4 or
 		# an address the kernel lost: add first, then delete what else is on
 		# the interface. There is no ifdown, CGACT cycle or USB event.
-		local applied=0
-		if [ -z "$ip4" ] || { ip -4 addr add "$ip4/$prefix4" dev "$ifname" 2>/dev/null ||
+		local applied=0 withdrawn=0
+		# Without its last IPv4 address the kernel also drops the default route. That route is netifd's, with the
+		# user's metric and table, and the same report again does not make netifd install it: withdraw IPv4
+		# first, so that the report below brings it back. Nothing is put back while netifd refuses that: with the
+		# address there again, the next refresh would find nothing to do.
+		if [ -n "$old_ip4" ] && [ -n "$ip4" ] && [ -z "$kernel_addresses" ]; then
+			ip4=
+			if report; then withdrawn=1; else withdrawn=failed; fi
+			ip4=$BEARER_IP4
+		fi
+		if [ "$withdrawn" != failed ] && { [ -z "$ip4" ] ||
+			ip -4 addr add "$ip4/$prefix4" dev "$ifname" 2>/dev/null ||
 			ip -4 addr replace "$ip4/$prefix4" dev "$ifname"; }; then
 			report && applied=1
 		fi
 		if [ "$applied" != 1 ]; then
+			# netifd has no IPv4 now: take the address away again, so that the retry starts over
+			[ "$withdrawn" != 1 ] || ip -4 addr del "$ip4/$prefix4" dev "$ifname" 2>/dev/null || true
 			ip4=$old_ip4; prefix4=$old_prefix4
 			dns1=$old_dns1; dns2=$old_dns2; dns6_extra=$old_dns6_extra
 			logger -t "$logtag" "$reason: update failed; keeping previous snapshot for retry"
