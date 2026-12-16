@@ -443,6 +443,11 @@ def main(include_modem=True):
     assert (ROOT/'etc/rc.d/S11f50pro-leds').is_symlink()==(MODEL['id']=='f50pro')
     assert (ROOT/'etc/rc.d/S99f50pro-led-ready').is_symlink()==(MODEL['id']=='f50pro')
     assert (ROOT/'etc/rc.d/S95f50pro-buttons').is_symlink()==(MODEL['id']=='f50pro')
+    # The M3 Pro's keys: a keys-only instance the service starts on that model alone. The full owner stays off on
+    # the Pro products: its power hold would cut across the U30 Pro's power menu.
+    assert (ROOT/'etc/rc.d/S95m3pro-buttons').is_symlink()==(MODEL['id']=='u30pro')
+    assert not any((ROOT/'etc/rc.d').glob('S[0-9][0-9]mu300-sysd')), 'The full key/LED/thermal owner is enabled'
+    run('chroot /target /bin/sh -n /etc/init.d/m3pro-buttons')
     assert not (ROOT/'etc/hotplug.d/net/96-f50pro-leds').exists(), 'Retired early Wi-Fi hotplug refresh remains'
     assert not (ROOT/'etc/rc.d/S96f50pro-leds').exists()
     for name in ('mu300-charge','u30pro-battlog','unisoc-battery'):

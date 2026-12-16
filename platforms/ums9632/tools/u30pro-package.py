@@ -630,10 +630,12 @@ def finish():
         'unisoc-traffic','unisoc-ttl','u30pro-nfc','unisoc-ra-renew',
         'dbus','bluetoothd','unisoc-bluetooth')
     rc = ROOT/'etc/rc.d'; rc.mkdir(exist_ok=True)
-    if MODEL['id']=='f50pro':
-        selected+=('f50pro-leds','f50pro-led-ready','f50pro-buttons')
-    else:
-        for name in ('f50pro-leds','f50pro-led-ready','f50pro-buttons'):
+    # Both overlays are in every Pro root; a product enables its own services. The M3 Pro installs the U30 Pro
+    # product, and its key service starts by the device's model label.
+    own={'f50pro':('f50pro-leds','f50pro-led-ready','f50pro-buttons'),'u30pro':('m3pro-buttons',)}
+    selected+=own.pop(MODEL['id'])
+    for names in own.values():
+        for name in names:
             for link in rc.glob('[SK][0-9][0-9]'+name):
                 if link.is_symlink() and os.readlink(link)=='../init.d/'+name:link.unlink()
     if not MODEL['screen'] or not MODEL['battery']:
