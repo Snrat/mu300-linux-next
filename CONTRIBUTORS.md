@@ -28,6 +28,7 @@ GitHub 的 Contributors 侧栏只统计默认分支上的提交作者，而且�
 |---|---|
 | [Linux 6.18.54](https://cdn.kernel.org/pub/linux/kernel/v6.x/)（kernel.org） | 两条主线内核的源码（GPL-2.0） |
 | [Enceka/android_kernel_zte_ums9620_mifi_u30air](https://github.com/Enceka/android_kernel_zte_ums9620_mifi_u30air) | ZTE U30 Air 原厂内核源码，作为充电、电源等原厂行为的参考 |
+| [dikeckaan/mu5358-linux](https://github.com/dikeckaan/mu5358-linux) | 原项目作者给 U30 Pro（MU5358）做的 OpenWrt，用原厂 6.6 内核（MIT，内核补丁为 GPL-2.0）。只作 U30 Pro 硬件事实和迁移识别的参考，没有复制代码 |
 | [dikeckaan/zte-ums9620-kernel-5.4.254](https://github.com/dikeckaan/zte-ums9620-kernel-5.4.254) | UMS9620 原厂 5.4 内核树 |
 | [realme C51/C53/Narzo N53 内核源码](https://github.com/realme-kernel-opensource/realme_C51_C53_Narzo-N53-AndroidT-kernel-source) | Wi‑Fi（wlan_combo）、蓝牙 tty-pcie 和 Mali kbase 的厂商模块源码，供 5.4 内核线构建（`kernel/build-all.sh`） |
 | Unisoc 厂商驱动 | `upstream/modules/` 中的 `wcn_bsp`、`sprd_wlan_combo`（SC2355）、`sprd_modem` 等，来自上述原厂内核源码（GPL-2.0） |
