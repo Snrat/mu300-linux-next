@@ -991,7 +991,8 @@ function run_round(R) {
 					unlink(PART);
 				}
 				else {
-					if (stat(IDENT)?.size > 0 && ident_complete(IDENT)) {
+					// an expired one of this boot stays shown; an earlier boot's can be another card's
+					if (stat(IDENT)?.size > 0 && ident_complete(IDENT) && jparse(readfile(IDENT))?.boot_id == boot_id) {
 						x.IDENT_JSON = jparse(readfile(IDENT));
 						text = rtrim(readfile(IDENT) ?? '', '\n');
 					}

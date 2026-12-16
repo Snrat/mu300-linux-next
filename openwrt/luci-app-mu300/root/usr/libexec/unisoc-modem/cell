@@ -565,8 +565,10 @@ if [ "$MODE" = full ]; then
             printf '%s\n' "$IDENT_JSON" > "$IDENT.part" 2>/dev/null && mv "$IDENT.part" "$IDENT"
             rm -f "$IDENT_PART"
         else
-            # an earlier complete identity (expired) stays what is shown and stays on flash; else this partial one
-            if [ -s "$IDENT" ] && ident_complete "$IDENT" && ! grep -q '"msisdn"[[:space:]]*:' "$IDENT"; then
+            # an earlier complete identity of this boot (expired) stays what is shown and stays on flash; else this
+            # partial one: the identity of an earlier boot can be another card's
+            if [ -s "$IDENT" ] && ident_complete "$IDENT" &&
+               [ -n "$BOOT_ID" ] && grep -Fq "\"boot_id\":\"$BOOT_ID\"" "$IDENT" && ! grep -q '"msisdn"[[:space:]]*:' "$IDENT"; then
                 IDENT_JSON=$(cat "$IDENT" 2>/dev/null)
             elif [ -z "$i_imei$i_imsi$i_iccid" ]; then
                 IDENT_JSON=null

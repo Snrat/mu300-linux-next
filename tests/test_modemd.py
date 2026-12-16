@@ -892,6 +892,26 @@ class ModemdUbus(Base):
         self.assertNotIn('msisdn',json.loads((self.tmp/'ident'/'sim.json').read_text()))
         self.assertFalse(any('COPS=3' in c for c in cmds))
 
+    def test_the_card_of_an_earlier_boot_is_not_shown_for_one_that_cannot_be_read(self):
+        """The file on flash is the previous card's when the card was changed or taken out with the device off."""
+        old={'ts':1,'mfg':'m','model':'m','fw':'f','imei':'860000000000009','imsi':'001010000000009',
+             'iccid':'89001000000000000009','boot_id':'00000000-0000-4000-8000-000000000000'}
+        cache=self.tmp/'ident'/'sim.json'
+        cache.parent.mkdir(parents=True,exist_ok=True)
+        cache.write_text(json.dumps(old)+'\n')
+        self.table['AT+CIMI']=['+CME ERROR: 10']
+        self.table['AT+CCID']=['+CME ERROR: 10']
+        self.start()
+        self.ready()
+        self.wait_object()
+        target=self.tmp/'dash'/'cell.json'
+        self.assertEqual(self.ubus('call','mu300.modem','cell','{"mode":"full"}'),{'started':1})
+        self.assertTrue(wait_for(lambda: target.exists() and not (target.parent/'collect.lck').exists(),15))
+        ident=json.loads(target.read_text())['ident']
+        self.assertEqual((ident['imsi'],ident['iccid']),(None,None))
+        self.assertNotEqual(ident['imei'],old['imei'])
+        self.assertEqual(json.loads(cache.read_text()),old)   # kept on flash, read again when the card answers
+
     def test_card_mux_change_blocks_all_stale_publications(self):
         epoch = self.tmp/'epoch'
         epoch.write_text('1')

@@ -266,6 +266,24 @@ esac""")
             self.assertEqual(idn['imei'], self.IMEI)             # the earlier complete identity is what is shown
             self.assertEqual(cache.read_text(), before)          # and stays on flash
 
+    def test_the_card_of_an_earlier_boot_is_not_shown_for_one_that_cannot_be_read(self):
+        """The card was changed or taken out with the device off: the file on flash is the previous card's."""
+        for i, shell in enumerate(self.each_shell()):
+            for flag, iccid in (('cimi-error', self.ICCID), ('cimi-error', None)):
+                self.fresh(i)
+                cache = self.tmp / f'ident-{i}' / 'sim.json'
+                self.collect(shell, i)
+                old = cache.read_text()
+                boot = json.loads(old)['boot_id']
+                cache.write_text(old.replace(boot, '00000000-0000-4000-8000-000000000000').replace(self.IMSI, '286010000000001'))
+                before = cache.read_text()
+                (self.tmp / flag).write_text('')
+                if iccid is None:
+                    (self.tmp / 'ccid').write_text('+CME ERROR: 10\n')
+                idn = self.collect(shell, i)
+                self.assertEqual((idn['imei'], idn['imsi'], idn['iccid']), (self.IMEI, None, iccid))
+                self.assertEqual(cache.read_text(), before)      # kept on flash, read again when the card answers
+
     def test_an_incomplete_cache_of_this_boot_is_read_again(self):
         boot = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
         for i, shell in enumerate(self.each_shell()):
