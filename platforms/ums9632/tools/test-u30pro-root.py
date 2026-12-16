@@ -380,7 +380,7 @@ def main(include_modem=True):
     # file). A retained root kept the retired overlay's file, with its fixed name and key, into R0.5 and B1.
     assert not (ROOT/'etc/config/wireless').exists(), 'Prepared root ships /etc/config/wireless; rebuild-root'
     scripts=['/opt/mu300/bin/mu300-modemd','/usr/sbin/u30pro-ui-feed','/opt/mu300/bin/mu300-sysd',
-        '/usr/sbin/f50pro-leds',
+        '/usr/sbin/f50pro-leds','/usr/libexec/u30pro-wifi-radio',
         '/usr/libexec/unisoc-modem/roaming','/opt/mu300/bin/mu300-network-recovery',
         '/usr/share/ucode/mu300/dash.uc','/usr/libexec/unisoc-modem/charge.uc',
         '/opt/mu300/bin/wifi-client','/usr/share/ucode/mu300/wifi-native.uc',
@@ -418,6 +418,7 @@ def main(include_modem=True):
                    '/opt/mu300/bin/mu300-physical-sim','/opt/mu300/bin/mu300-u30pro-sim',
                    '/usr/sbin/u30pro-sim-preinit','/opt/mu300/bin/u30pro-card-pair',
                    '/usr/sbin/u30pro-nfc-control','/etc/hotplug.d/net/95-u30pro-nfc',
+                   '/etc/hotplug.d/ieee80211/05-u30pro-radio','/opt/mu300/bin/openwrt-wifi-config',
                    '/usr/libexec/rpcd/unisoc-nfc','/usr/libexec/unisoc-modem/nfc','/opt/mu300/bin/mu300-nfc'):
         assert os.access(ROOT/script.lstrip('/'), os.X_OK), script+' is not executable'
         run('chroot /target /bin/sh -n '+script)

@@ -1,0 +1,5 @@
+#!/bin/sh
+# Before OpenWrt's 10-wifi-detect: give the Wi-Fi card its name in /etc/config/wireless, so that the detection finds the
+# saved radio and does not add another one for the card's new address (/usr/libexec/u30pro-wifi-radio).
+[ "${ACTION:-}" = add ] || exit 0
+/opt/mu300/bin/openwrt-wifi-config radio </dev/null >/dev/null 2>&1

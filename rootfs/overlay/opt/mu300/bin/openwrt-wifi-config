@@ -14,6 +14,24 @@ MODEL_NAME_LIB=${MU300_MODEL_NAME_LIB:-/opt/mu300/lib/model-name.sh}
 [ -r "$MODEL_NAME_LIB" ] || MODEL_NAME_LIB=$(dirname "$0")/../lib/model-name.sh
 . "$MODEL_NAME_LIB"
 [ -f "$R/etc/openwrt_release" ] || exit 0
+# U30 Pro, F50 Pro, M3 Pro: the device path of the Wi-Fi card changes at every boot, so the radio goes by its name there
+# (u30pro-wifi-radio has the details and repairs older configurations). The driver's event runs OpenWrt's detection, which
+# adds a radio when it finds none for the card: hotplug.d/ieee80211/05-u30pro-radio calls this script with "radio" before
+# it, and the lock keeps the event and the start by mu300-hw apart.
+is_pro() { [ "$(cat "$R/etc/mu300/platform" 2>/dev/null)" = u30pro ]; }
+pro_radio() {
+	is_pro && note=$("${MU300_WIFI_RADIO:-/usr/libexec/u30pro-wifi-radio}") || return 1
+	echo "hotspot: $note" >&2; logger -t mu300-wifi "hotspot: $note" 2>/dev/null || true
+}
+if is_pro; then
+	lock=$R/var/lock/mu300-wifi
+	mkdir -p "${lock%/*}"
+	if (: >"$lock") 2>/dev/null; then exec 9>"$lock"; flock 9 2>/dev/null; fi   # busybox's flock has no -w
+fi
+if [ "${1:-}" = radio ]; then
+	! pro_radio || wifi reload
+	exit 0
+fi
 # An older installation or a restored directory may lack the stamp even when
 # wireless contains the user's AP/STA settings. Only an untouched disabled
 # OpenWrt template is eligible for importing Android credentials.
@@ -46,6 +64,7 @@ fi
 # with a line that says so. (wifi-scripts would replace it at every start anyway, see openwrt/patches/
 # wifi-scripts-no-dfs.patch; this makes LuCI show the channel the hotspot really uses.)
 if [ -e "$R/etc/mu300/wifi-configured" ]; then
+	pro_radio
 	radio=$(uci -q show wireless | sed -n "s/^wireless\.\([^.=]*\)=wifi-device$/\1/p" | head -1)
 	[ -n "$radio" ] || exit 0
 	ch=$(uci -q get "wireless.$radio.channel")
@@ -105,13 +124,14 @@ esac
 # The native AIC8800 supports Wi-Fi 6; SC2355 defaults are not its capability.
 # Its AP also keeps the two hostapd options the shipped /etc/config/wireless used to carry.
 ap_extra=
-if [ "$(cat "$R/etc/mu300/platform" 2>/dev/null)" = u30pro ]; then
+if is_pro; then
     case $htmode in VHT*) htmode=HE${htmode#VHT} ;; esac
     ap_extra="set wireless.ap0.bss_load_update_period='0'
 set wireless.ap0.disassoc_low_ack='0'"
 fi
 wifi config >/dev/null 2>&1
 touch "$R/etc/config/wireless"
+pro_radio
 radio=$(uci -q show wireless | sed -n "s/^wireless\.\([^.=]*\)=wifi-device$/\1/p" | head -1)
 [ -n "$radio" ] || { radio=radio0; uci set wireless.radio0=wifi-device; uci set wireless.radio0.type=mac80211; uci set wireless.radio0.phy=phy0; }
 if [ -n "$CHANNELS" ]; then

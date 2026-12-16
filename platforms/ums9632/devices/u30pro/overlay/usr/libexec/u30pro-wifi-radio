@@ -1,0 +1,124 @@
+#!/usr/bin/ucode
+// One radio for the one Wi-Fi card of the U30 Pro, F50 Pro and M3 Pro, found by its name.
+//
+// The AIC8800 is an SDIO card. Its device path holds the card's address (mmc2:d9c8), a new one at every boot, and
+// OpenWrt's detection writes that path: the hotspot of a new installation was gone after the first restart
+// (fusion-1.0.0 to 1.3.3), and every boot added one more radio. The radio is named by its phy instead, as the 33333s
+// project does it, which saw the changing address on a device.
+//
+// All radios with such a path are this card, so one of them stays, as radio0 (the relay page and the band switch use that
+// name): one that already goes by its name and has networks of the user, else the first with a network that is switched
+// on. The networks of the others move to it, none is removed. They had no hardware, so nothing that is switched off comes on,
+// and one that is marked as on stays on only when the kept radio was lost as well and has none of its kind (access point or
+// station) on. OpenWrt's untouched default networks go.
+//
+// Prints what it did. Exit status: 0 changed, 1 nothing to do. openwrt-wifi-config calls it and holds the lock.
+import { cursor } from 'uci';
+import * as fs from 'fs';
+
+const ROOT = getenv('MU300_SYSROOT') ?? '';   // for tests/, with the two directories of uci
+const u = getenv('MU300_UCI_CONFIG') ? cursor(getenv('MU300_UCI_CONFIG'), getenv('MU300_UCI_DELTA')) : cursor();
+const all = u.get_all('wireless');
+if (!all || length(u.changes('wireless') ?? {}))   // unsaved changes are somebody's
+    exit(1);
+
+// phy0, or what the driver registered after it was loaded again in this boot
+let phy = 'phy0';
+for (let name in fs.lsdir(ROOT + '/sys/class/ieee80211') ?? [])
+    if (match(fs.realpath(`${ROOT}/sys/class/ieee80211/${name}/device`) ?? '', /\/mmc[0-9]/))
+        phy = name;
+
+const off = (section) => section.disabled == '1';
+const untouched = (net) => net['.name'] == 'default_' + net.device && net.ssid == 'OpenWrt' && off(net) && !length(net.key ?? '');
+const kind = (net) => net.mode == 'sta' ? 'sta' : 'ap';
+const first = (value) => type(value) == 'array' ? value[0] : value;
+
+let cards = [], names = [], nets = [];
+// .pcie: the configuration of another model, restored here
+u.foreach('wireless', 'wifi-device', (s) => {
+    if (match(s.path ?? '', /(\/mmc[0-9]|\.pcie\/)/) || (s.path == null && s.phy != null)) {
+        push(cards, s);
+        push(names, s['.name']);
+    }
+});
+u.foreach('wireless', 'wifi-iface', (s) => { s.device = first(s.device); push(nets, s); });
+if (!length(cards) || (length(cards) == 1 && cards[0].phy == phy && cards[0].path == null))
+    exit(1);
+
+let keep, best = 0;
+for (let card in cards) {
+    card.nets = filter(nets, (net) => net.device == card['.name']);
+    let own = filter(card.nets, (net) => !untouched(net));
+    card.on = filter(own, (net) => !off(net) && !off(card));
+    let named = card.phy != null, rank = named && length(own) ? 5 : length(card.on) ? 4 : named ? 3 : length(own) ? 2 : 1;
+    if (rank > best) {
+        best = rank;
+        keep = card;
+    }
+}
+const target = all.radio0 && index(names, 'radio0') < 0 ? keep['.name'] : 'radio0';   // radio0 may be another adapter's
+
+// The card runs a station next to one access point, or several access points.
+let on = { ap: filter(keep.on, (net) => kind(net) == 'ap'), sta: filter(keep.on, (net) => kind(net) == 'sta') };
+const worked = best == 5;
+const full = (net) => worked || length(on[kind(net)]) || (kind(net) == 'sta' && length(on.ap) > 1);
+let moved = [], switched_off = [], gone = [], removed = [];
+for (let card in cards) {
+    if (card === keep)
+        continue;
+    for (let net in card.nets) {
+        let name = net['.name'];
+        if (untouched(net)) {
+            u.delete('wireless', name);
+            push(removed, name);
+            continue;
+        }
+        if (!off(net) && (off(card) || full(net))) {
+            u.set('wireless', name, 'disabled', '1');
+            push(switched_off, name);
+        }
+        else if (!off(net))
+            push(on[kind(net)], net);
+        u.set('wireless', name, 'device', target);
+        push(moved, name);
+    }
+    u.delete('wireless', card['.name']);
+    push(gone, card['.name']);
+}
+if (keep['.name'] != target) {
+    u.rename('wireless', keep['.name'], target);
+    u.reorder('wireless', target, 0);   // openwrt-wifi-config and mu300-hw look at the first radio
+    for (let net in keep.nets)
+        u.set('wireless', net['.name'], 'device', target);
+}
+u.set('wireless', target, 'phy', phy);
+if (keep.path != null)
+    u.delete('wireless', target, 'path');
+
+// The hotspot switch, the lamps and the scan go by the interface wlan0: it belongs to the access point that is on now. A
+// user who chose another interface in the settings has made that work already.
+let holder = filter(nets, (net) => net.ifname == 'wlan0')[0], ap = on.ap[0];
+if (ap && !length(ap.ifname ?? '') && (u.get('unisoc_modem', 'main', 'wifi_device') || 'wlan0') == 'wlan0' &&
+    (holder ? index(moved, holder['.name']) >= 0 : keep['.name'] != target)) {
+    if (holder)
+        u.delete('wireless', holder['.name'], 'ifname');
+    u.set('wireless', ap['.name'], 'ifname', 'wlan0');
+}
+if (!u.commit('wireless')) {
+    u.revert('wireless');
+    warn('u30pro-wifi-radio: cannot save /etc/config/wireless\n');
+    exit(1);
+}
+// The radio the relay page was set to by hand, and a default network that was selected for the hotspot switch.
+if (!length(u.changes('unisoc_modem') ?? {})) {
+    let relay = u.get('unisoc_modem', 'main', 'wifi_radio'), changed = false;
+    if (relay != target && index(names, relay) >= 0)
+        changed = u.set('unisoc_modem', 'main', 'wifi_radio', target);
+    if (index(removed, u.get('unisoc_modem', 'main', 'wifi_iface')) >= 0)
+        changed = u.delete('unisoc_modem', 'main', 'wifi_iface');
+    if (changed)
+        u.commit('unisoc_modem');
+}
+const list = (title, sections) => length(sections) ? `, ${title} ${join(' ', sections)}` : '';
+printf('the Wi-Fi is found by its name now (%s)%s%s%s\n', keep['.name'], list('merged the radios', gone),
+    list('moved', moved), list('switched off', switched_off));
