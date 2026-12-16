@@ -1005,3 +1005,16 @@ Pro／V50 实机）。
 | 对照工具 | 更新器的四个文件变了，`update-ssh`、`rollback-ssh`、`update-fell-back`、`update-device-failed` 按 README 改写第一层、重录第二层，都没有别的差异；`plan-extension-bundle` 不变 |
 | 离线测试 | 主树 1887 个通过（跳过 46），Pro 240 个通过（跳过 9），Pro 发布检查 36 个脚本全部通过；带 Python 的 1.3.3 镜像里另跑签名、合集和版本限制的用例 23 个通过；安装器引擎（Go）全部通过 |
 | U30 Air（1.3.3，只读） | 新程序放在 `/tmp`、用单独的状态目录访问真实 GitHub：`extensions` 6 秒、`check` 3 秒，两份索引都取到；系统更新源连不上时 `extensions` 17 秒，结果照常。设备自己的状态没有改动。网页和安装没有上机，留到下一版的实机轮次 |
+
+## 1.3.3 之后（开发中，未发布）：整包更新保留证书、页面设置和用户规则文件
+
+| 项 | 结果 |
+|---|---|
+| 内容 | `mu300-update` 的 `owrt_keep_changed` 现在读 `/lib/apk/packages/*.conffiles` 和 `/lib/upgrade/keep.d/*`，登记的文件和目录里，设备或用户新建、改过的文件带进新系统；规则见 [设备端全量更新](FUSION-UPDATE.zh-CN.md) |
+| 以前会丢的 | HTTPS 证书和私钥；网页保存的 CPU 核心、CPU 空闲、网络性能设置（`/etc/unisoc-*.json`）；`/etc/nftables.d`、`dnsmasq.d`、`udhcpc.user.d`、`odhcp6c.user.d`、`profile.d`、`luci-uploads` 里用户的文件 |
+| 历次镜像 | 构建机上 71 个根系统镜像：在这些目录里没有去掉过文件，都不带 `/etc/uhttpd.*`，不会把旧文件或共用私钥带回来；不属于软件包的只有 `profile.d/mu300.sh` 和 `mu300-update.sh`，规则不带 `mu300*.sh` |
+| 真实镜像 | MU300、U30 Pro、F50 Pro 的 1.3.2 → 1.3.3，用镜像自带的 busybox 跑完整 `apply_one`：带过去的文件逐字节相同，属主和权限不变；与旧代码的结果只差这些文件。1.3.3 的 `conffiles_static` 每个机型 42 条，与 apk 数据库的校验和全部一致 |
+| 不带链接的理由 | 实测 nft 1.1.5：`include "目录/*.nft"` 里有一个指向不存在文件的链接，整个规则集都不加载 |
+| 对照工具 | 测试包里带着 `mu300-update`：两层基线只换 6 个一一对应的哈希和脚本大小，`golden_diff.py` 报 0 处未声明的差异；重跑 156 个场景，两层全部一致 |
+| 离线测试 | `tests/test_update_kept_conffiles.py` 26 个用例，其中 9 个在只保留证书的前一提交上失败。受影响的 16 个模块用 root 和设备上的 ucode 跑，267 个通过（跳过 3）；核心的 7 个模块用普通用户和 root 各跑一遍，各 164 个通过（普通用户跳过 1 个改属主的用例）。当时构建机的 `sync` 卡在等 FUSE 应答，这几轮把 `sync` 换成了空操作 |
+| 限制 | 没有上机，留到下一版的实机轮次。1.3.3 及以前的设备从网页升级，用的是旧系统的更新程序，这一次仍会丢；电脑端 `--update` 不受影响 |

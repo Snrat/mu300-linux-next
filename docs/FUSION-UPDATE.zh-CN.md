@@ -66,11 +66,30 @@ LuCI 的“系统 → 系统更新”（`luci-app-mu300` 的 `view/mu300/update.
    - 桌面段用新版本的 `desktop/boot_image.py` 和 `desktop/files/boot` 生成。设备上没有 LZ4 压缩工具，所以这一段用只含字面量的 LZ4 帧（`build-boot-image.py` 的 `lz4_literal`），比压缩版大约多 3 MB，仍在 48 MiB 之前结束；
    - 生成后先用编解码器读回核对：内核、init、带过来的文件和 Android 运行库都在。当前 boot 留作备份。
 3. **已装扩展**：为每个已装扩展找一个适合新系统的包，依次取 `--extension` 给的包、保留的副本、扩展索引里的包（下载后核对大小、SHA-256、签名和是否适合新系统）。有扩展找不到包时在这里停止，系统不变。扩展的安装或切换中途中断、还没被 `mu300-ext` 收尾或撤销（运行中的系统里有 `/etc/mu300/extensions/.transaction.json` 或 `.switch.json`）时也在这里停止：这时扩展记录说不清装了哪些扩展，先运行 `mu300-ext install-pending`（或重启）。
-4. 用 `mu300-update` 的 `apply_one` 把新系统解到 `openwrt.new`，带过设置（`etc/config`、`etc/mu300`、蜂窝、蓝牙、dropbear、crontab、`root/` 等）、账号、厂商文件和启用的服务，记录用户自装的软件包。另外按原生 `sysupgrade` 的规则保留：已装软件包里设备改过的配置文件（新镜像也有这个包、并且新镜像的文件就是软件包原样时）、`/etc/sysupgrade.conf` 列出的路径、设备上另加的软件源（如 Aurora 设置程序加的 `customfeeds.list`）；保留了软件源时，`/etc/apk/keys` 里新镜像没有的公钥一起保留，否则源会验签失败。软件包在 `/lib/apk/packages/*.conffiles` 里登记、自己却不带的文件（`conffiles_static` 里没有它的校验和）由设备或用户生成，也带过去：新镜像的同名软件包同样登记它、镜像里没有这个文件时，按原来的属主和权限复制；目录和链接不带。现有镜像里这样的文件是网页服务器的 HTTPS 证书和私钥（`/etc/uhttpd.crt`、`/etc/uhttpd.key`），以及用户自己建的 `/etc/ppp/ip-up`、`ip-down`、`ipv6-up`、`ipv6-down` 和 `/etc/bash.bash_logout`。证书由 `92-mu300-uhttpd-key` 在首次启动、uhttpd 启动之前再检查一次，名单里的共用私钥（上游旧版镜像自带）仍会删掉，由设备另做一对。设备自己做的证书有效 397 天，uhttpd 不会自动续期（原生 OpenWrt 也一样）；要换新的，删掉这两个文件再重启 uhttpd。切换之前，`apply_one` 调用 `fusion-update` 的 `new_system_hook`：扩展包放进新系统的 `/etc/mu300/extensions/pending/`（首次启动重新安装），去掉带过去的扩展记录和副本，把扩展的软件包从用户自装包名单里去掉，把挪开的扩展配置放回原处，复制只属于扩展的 `/etc` 目录（如 `/etc/openclash`），其中扩展软件包自带、没有改过的文件（按旧系统 apk 数据库的校验和判断）不复制，由新系统里安装的包提供。然后交换目录：`openwrt` → `openwrt.old`，`openwrt.new` → `openwrt`。旧的 OTA 插件和 `/etc/unisoc-ota` 不在保留清单里，不会带进新系统。
+4. 用 `mu300-update` 的 `apply_one` 把新系统解到 `openwrt.new`，带过设置（`etc/config`、`etc/mu300`、蜂窝、蓝牙、dropbear、crontab、`root/` 等）、账号、厂商文件和启用的服务，记录用户自装的软件包。另外按原生 `sysupgrade` 的规则保留：已装软件包里设备改过的配置文件（新镜像也有这个包、并且新镜像的文件就是软件包原样时）、`/etc/sysupgrade.conf` 列出的路径、设备上另加的软件源（如 Aurora 设置程序加的 `customfeeds.list`）；保留了软件源时，`/etc/apk/keys` 里新镜像没有的公钥一起保留，否则源会验签失败。`/lib/apk/packages/*.conffiles` 和 `/lib/upgrade/keep.d/*` 登记的其他文件和目录见下面的“清单登记的文件和目录”，HTTPS 证书和私钥就在其中。证书由 `92-mu300-uhttpd-key` 在首次启动、uhttpd 启动之前再检查一次，名单里的共用私钥（上游旧版镜像自带）仍会删掉，由设备另做一对。设备自己做的证书有效 397 天，uhttpd 不会自动续期（原生 OpenWrt 也一样）；要换新的，删掉这两个文件再重启 uhttpd。切换之前，`apply_one` 调用 `fusion-update` 的 `new_system_hook`：扩展包放进新系统的 `/etc/mu300/extensions/pending/`（首次启动重新安装），去掉带过去的扩展记录和副本，把扩展的软件包从用户自装包名单里去掉，把挪开的扩展配置放回原处，复制只属于扩展的 `/etc` 目录（如 `/etc/openclash`），其中扩展软件包自带、没有改过的文件（按旧系统 apk 数据库的校验和判断）不复制，由新系统里安装的包提供。然后交换目录：`openwrt` → `openwrt.old`，`openwrt.new` → `openwrt`。旧的 OTA 插件和 `/etc/unisoc-ota` 不在保留清单里，不会带进新系统。
 5. 写入新 boot 并回读。写入失败时换回旧系统，恢复旧 boot。
 6. 用 `mu300-next-boot --trial` 安排一次 OpenWrt 试启动，不改默认启动选择；连续启动失败会回到 Android。
 
-带过设置的是执行更新的那份 `mu300-update`，不是新镜像里的那份：电脑端 `--update` 上传新包自带的更新程序，从哪个旧版本开始都按新包的规则保留；在设备网页或设备命令行里更新，用的是已装旧系统的更新程序。所以 fusion-1.3.3 及以前的设备经网页升级时，HTTPS 证书还会再换一次，从那以后才保留；要在这一次就保留，用电脑端 `--update`，或先把这两个路径写进 `/etc/sysupgrade.conf`（fusion-1.2.0 起有效）。
+**清单登记的文件和目录**：新旧两个系统的同名清单都登记的路径（目录则是其中的每个文件），按下面的规则处理，复制时保留属主和权限：
+
+| 旧系统里的文件 | 处理 |
+|---|---|
+| 不属于任何软件包，新镜像里没有 | 带过去：设备或用户自己建的 |
+| 软件包自带、设备上改过，新镜像的文件就是软件包原样 | 带过去，用户的改动优先（如 `/etc/nftables.d/10-custom-filter-chains.nft`） |
+| 软件包自带、没有改过 | 用新镜像的 |
+| 新镜像里有同名文件，但不属于软件包，或本项目改过 | 用新镜像的 |
+| 软件包自带，新镜像没有这个包 | 不带，由重新安装的软件包提供 |
+
+有没有改过按 apk 数据库里的校验和判断。链接不带：它指向的文件可能没有带过来，而 `nftables.d` 里只要有一个读不了的文件，整套防火墙规则都加载不了。`*.apk-new` 和镜像自己的 `/etc/profile.d/mu300*.sh` 也不带。现有镜像里，这条规则保留的是：
+
+- HTTPS 证书和私钥 `/etc/uhttpd.crt`、`/etc/uhttpd.key`；
+- 网页里保存的 CPU 核心、CPU 空闲和网络性能设置：`/etc/unisoc-cpu-cores.json`、`/etc/unisoc-cpu-idle.json`、`/etc/unisoc-network-performance.json`；
+- `/etc/nftables.d`、`/etc/dnsmasq.d`、`/etc/udhcpc.user.d`、`/etc/odhcp6c.user.d`、`/etc/profile.d`、`/etc/luci-uploads` 里用户建的或改过的文件；
+- 用户建的 `/etc/ppp/ip-up`、`ip-down`、`ipv6-up`、`ipv6-down` 和 `/etc/bash.bash_logout`。
+
+其他文件不会自动保留，包括自装软件包（扩展包除外）在 `/etc/config` 以外的配置；要保留，把路径写进 `/etc/sysupgrade.conf`。
+
+带过设置的是执行更新的那份 `mu300-update`，不是新镜像里的那份：电脑端 `--update` 上传新包自带的更新程序，从哪个旧版本开始都按新包的规则保留；在设备网页或设备命令行里更新，用的是已装旧系统的更新程序。所以 fusion-1.3.3 及以前的设备经网页升级时，上面“清单登记的文件和目录”还会再丢一次（HTTPS 证书会换一次），从那以后才保留；要在这一次就保留，用电脑端 `--update`，或先把要留的路径写进 `/etc/sysupgrade.conf`（fusion-1.2.0 起有效）。
 
 新系统首次启动时，镜像的 uci-defaults 会再运行一次（OpenWrt 的 sysupgrade 保留设置时也是这样）。`90-mu300` 只给从未配置过的配置写首次默认值；带过去的配置有它当初建的 `system.mu300_leds` 节，主机名、时区、语言、主题、指示灯、LAN、WAN、DHCP 和防火墙的设置都保持原样，只补镜像自带的 USB 控制台行，以及旧配置缺少的 `earlyusb` 防火墙区和 USB 主机的 DHCP 固定地址（按配置里的 LAN 地址）。U30 Pro、F50 Pro 的 `99-u30pro` 只写调制解调器接线（AT 端口、两个卡槽）。以前这两个脚本每次更新后都会把这些设置改回默认值：U30 Air 从 `fusion-1.0.0` 升级到 `fusion-1.1.0` 后，用户改过的主机名变回了机型名。
 
