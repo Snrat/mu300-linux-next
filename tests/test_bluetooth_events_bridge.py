@@ -3,7 +3,7 @@
 openwrt/tests/bluetooth-events-native.sh runs the shipped bridge (lease and poll deadline shortened in a copy) with
 ubusd and openwrt/tests/bluetooth-feed.uc in an isolated OpenWrt container: a held poll ends at the deadline, the
 daemon is not polled without subscribers, a subscriber after every one left gets events again, and so does one
-after the auth lease. Set MU300_WIFI_TEST_IMAGE (the extended runner does); no device or network is touched.
+after the auth lease, and 1000 more events leave nothing behind. Set MU300_WIFI_TEST_IMAGE (the extended runner does); no device or network is touched.
 """
 import os
 import shutil
@@ -18,12 +18,12 @@ IMAGE = os.environ.get('MU300_WIFI_TEST_IMAGE')
 
 @unittest.skipUnless(IMAGE and shutil.which('docker'), 'Set MU300_WIFI_TEST_IMAGE to run the bridge in OpenWrt')
 class Native(unittest.TestCase):
-    def test_deadline_resubscribe_and_lease(self):
+    def test_deadline_resubscribe_lease_and_memory(self):
         cmd = ['docker', 'run', '--rm', '--pull=never', '--network', 'none', '--platform', 'linux/arm64',
                '--mount', f'type=bind,src={BRIDGE},dst=/bt,readonly',
                '--mount', f'type=bind,src={TOP / "openwrt/tests"},dst=/tests,readonly',
                '--entrypoint', 'sh', IMAGE, '/tests/bluetooth-events-native.sh']
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
         self.assertEqual(r.returncode, 0, r.stdout[-4000:] + r.stderr[-2000:])
         self.assertIn('PASS bridge', r.stdout)
 

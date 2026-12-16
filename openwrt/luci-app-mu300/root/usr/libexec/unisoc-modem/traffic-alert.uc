@@ -79,15 +79,16 @@ export function attach(bus,name,status,active) {
         return state;
     }
     // ucode's timer.cancel() releases the callback: a cancelled timer accepts set() and never fires (measured on
-    // the U30 Air). Every wait is a fresh one-shot timer, and a cancelled one is dropped, as in wifi-sleep.
+    // the U30 Air). Every wait is a fresh one-shot timer, and a cancelled one is dropped, as in wifi-sleep. One that has
+    // fired is cancelled too: ucode keeps it with its callback until then, about 200 bytes for each alert sent.
     function send() {
-        notify=null;
+        notify.cancel();notify=null;
         if (object?.subscribed()) object.notify('update',snapshot());
     }
     function changed() { revision++; if (object?.subscribed() && !notify) notify=uloop.timer(1,send); }
     function renew() {
         // Reauthenticate native SSE sessions without replacing the accounting RPC object.
-        lease=null;object.remove();publish();
+        lease.cancel();lease=null;object.remove();publish();
     }
     function subscriptions() {
         if (object.subscribed()) {

@@ -36,10 +36,23 @@ function mkdir_p(dir) {
 	mkdir_p(dirname(dir));
 	mkdir(dir);
 }
+// once MS CB: a timer that fires one time and leaves nothing behind. ucode keeps a timer that has fired, with its callback,
+// until cancel(); the lamp's look every few seconds added about 200 bytes each time. The variable is cleared as well: a
+// callback and a timer that refer to each other are never freed.
+function once(ms, cb) {
+	let timer;
+	timer = uloop.timer(ms, () => {
+		let fired = timer;
+		timer = null;
+		fired.cancel();
+		cb();
+	});
+	return timer;
+}
 function retimer(old, ms, cb) {
 	if (old)
 		old.cancel();
-	return uloop.timer(ms, cb);
+	return once(ms, cb);
 }
 // names DIR PREFIX: the entries of DIR that start with PREFIX, in the shell's glob order
 function names(dir, prefix) {
@@ -130,7 +143,7 @@ function spawn(argv, done, more, quiet) {
 	if (!p) {
 		log('mu300-sysd', 'could not start ' + argv[0]);
 		if (done)
-			uloop.timer(0, () => done(-1));
+			once(0, () => done(-1));
 		return null;
 	}
 	running++;
@@ -382,7 +395,7 @@ function press(code, kind, asleep) {
         press_enqueue(code, 'double', button_click_asleep[code] || asleep);
     } else {
         // Expiry only forgets double-click history; it never delays an action.
-        button_clicks[code] = uloop.timer(250, () => { button_clicks[code] = null; });
+        button_clicks[code] = uloop.timer(250, () => { button_clicks[code]?.cancel(); button_clicks[code] = null; });
         button_click_asleep[code] = asleep == true;
         press_enqueue(code, 'short', asleep);
     }
@@ -443,7 +456,7 @@ led_arm = function() {
     led_timer = retimer(led_timer,max(50,int(left*1000)+50), () => { led_timer = null; led_look(); });
 };
 function led_soon() {
-    led_soon_timer ??= uloop.timer(500, () => { led_soon_timer = null; led_look(); });
+    led_soon_timer ??= once(500, () => { led_soon_timer = null; led_look(); });
 }
 
 // ------------------------------------------------------------------ the helper (mu300-keys -u power_supply)
@@ -518,7 +531,7 @@ function helper_ended(code) {
 	}
 	// Retain the original button service's ten-second retry bound.
 	log('mu300-sysd', KEYS + ' ended (' + code + '); again in 10 s');
-	uloop.timer(10000, () => helper_start());
+	once(10000, () => helper_start());
 }
 helper_start = function() {
 	let exe = which(KEYS);
@@ -527,7 +540,7 @@ helper_start = function() {
 		if (!helper_said)
 			log('mu300-sysd', exe ? 'no socket pair for ' + KEYS + ': ' + socket.error() : 'no ' + KEYS);
 		helper_said = true;
-		uloop.timer(10000, () => helper_start());
+		once(10000, () => helper_start());
 		return;
 	}
 	helper_said = false;
@@ -798,7 +811,7 @@ if (parts.led) {
 
 	// the first look a little after the start, as mu300-buttons' first tick (the tests' runs end before it)
 	if (!ONCE)
-		led_timer = uloop.timer(5000, () => { led_timer = null; led_look(); });
+		led_timer = once(5000, () => { led_timer = null; led_look(); });
 }
 if (parts.thermal) {
 	thermal_init();

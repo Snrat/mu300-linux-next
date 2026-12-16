@@ -42,4 +42,24 @@ kill -0 "$bridge" 2>/dev/null || { echo 'the bridge exited'; cat "$root/bridge.l
 ubus subscribe unisoc-bluetooth-events > "$root/three" 2>&1 & sub=$!
 wait_updates "$root/three" 1
 kill "$sub"; sub=
-echo 'PASS bridge: a held poll ends at the deadline, no polling without subscribers, resubscribe, auth lease'
+# The daemon answers every poll at once here, and every answer is one more wait that ends. ucode keeps nothing of it: a
+# copy of the bridge reports the number of objects it holds, gc('count'), five times a second.
+{ echo "import * as fs from 'fs';"
+  sed -e 1d -e 's/const AUTH_LEASE = 4000;/const AUTH_LEASE = 600000;/' -e '/^uloop.run();$/d' "$root/events.uc"
+  echo "let probe; probe = uloop.timer(200, function() { fs.writefile('$root/objects', gc('count')); probe.set(200); });"
+  echo 'uloop.run();'
+} > "$root/counted.uc"
+kill "$bridge"; wait "$bridge" 2>/dev/null || true
+UNISOC_BT_EVENTS_SOCKET="$root/control.sock" ucode "$root/counted.uc" > "$root/bridge.log" 2>&1 & bridge=$!
+for i in 1 2 3 4 5 6 7 8 9 10; do ! ubus list unisoc-bluetooth-events >/dev/null 2>&1 || break; sleep 1; done
+ubus subscribe unisoc-bluetooth-events > /dev/null 2>&1 & sub=$!
+objects_after() {  # objects_after N: the objects once the daemon has had N more requests, up to 60 s
+ want=$(($(requests) + $1)) i=0
+ while [ "$(requests)" -lt "$want" ]; do i=$((i + 1)); [ $i -le 60 ] || { echo 'the polls are too slow' >&2; cat "$root/bridge.log" >&2; exit 1; }; sleep 1; done
+ sleep 1; cat "$root/objects"
+}
+first=$(objects_after 100); last=$(objects_after 1000)
+echo "objects: $first, after 1000 more events $last"
+[ $((last - first)) -lt 50 ] || { echo 'the bridge keeps something for every event'; exit 1; }
+kill "$sub"; sub=
+echo 'PASS bridge: a held poll ends at the deadline, no polling without subscribers, resubscribe, auth lease, memory'

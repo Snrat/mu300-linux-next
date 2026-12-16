@@ -157,7 +157,7 @@ function request_wake() {
     if (wake_timer) return;
     cancel(); // A wake arriving at the idle deadline must win before dispatch.
     wake_timer=uloop.timer(40,()=>{
-        wake_timer=null;
+        wake_timer.cancel();wake_timer=null; // ucode keeps a fired timer until cancel().
         wake();schedule();changed();
     });
 }

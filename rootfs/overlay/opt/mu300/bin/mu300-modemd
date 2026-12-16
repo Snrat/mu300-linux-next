@@ -264,6 +264,8 @@ function io_readable() {
 }
 let io_waited = false;
 io_connect = function() {
+	if (io_retry)
+		io_retry.cancel();   // ucode keeps a timer that has fired until then, and this one fires twice a second
 	io_retry = null;
 	let s = socket.create(socket.AF_UNIX, socket.SOCK_STREAM);
 	if (!s || !s.connect({ family: socket.AF_UNIX, path: SOCK })) {

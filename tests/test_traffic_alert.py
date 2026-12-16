@@ -32,6 +32,9 @@ class Native(unittest.TestCase):
     def test_projection(self):
         self.run_in('ucode', 'traffic-alert.uc')
 
+    def test_a_sent_alert_leaves_nothing_in_memory(self):
+        self.run_in('ucode', 'traffic-alert-timers.uc')
+
     def test_accounting_events_sessions_and_sse(self):
         self.run_in('sh', 'traffic-alert-native.sh')
 

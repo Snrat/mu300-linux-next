@@ -16,7 +16,8 @@ let object, peer, reader, buffer = '', sequence = 0, event_id = '';
 // ucode's timer.cancel() releases the callback: a cancelled timer accepts set() and never fires (measured on the
 // U30 Air, 2026-12-10). Every wait is a fresh one-shot timer and a cancelled one is dropped; before this, the
 // first reply disabled the poll deadline and the first time the last subscriber left disabled the feed and the
-// auth lease, so no later page got an event until the bridge restarted.
+// auth lease, so no later page got an event until the bridge restarted. A timer that has fired is cancelled as well:
+// ucode keeps it with its callback until then, and every answer of the daemon left about 200 bytes behind.
 let retry = null, deadline = null, lease = null;
 // Assigned below. ucode resolves names when it compiles a function, so one declared later would be an
 // undeclared variable at run time.
@@ -31,7 +32,7 @@ function close_peer() {
 
 function schedule(delay) {
     retry?.cancel();
-    retry = uloop.timer(delay, function() { retry = null; connect_peer(); });
+    retry = uloop.timer(delay, function() { retry.cancel(); retry = null; connect_peer(); });
 }
 
 connect_peer = function() {
@@ -42,7 +43,7 @@ connect_peer = function() {
     if (peer.send(request, socket.MSG_NOSIGNAL) != length(request)) {
         close_peer(); schedule(1000); return;
     }
-    deadline = uloop.timer(POLL_DEADLINE, function() { deadline = null; close_peer(); schedule(1000); });
+    deadline = uloop.timer(POLL_DEADLINE, function() { close_peer(); schedule(1000); });
     reader = uloop.handle(peer, function() {
         let chunk = peer.recv(16384, socket.MSG_DONTWAIT);
         if (chunk == null || !length(chunk)) { close_peer(); schedule(1000); return; }
@@ -71,7 +72,7 @@ connect_peer = function() {
 function renew() {
     // Native SSE checks access on subscription. End the lease server-side so
     // an expired/revoked session cannot retain an indefinitely open stream.
-    lease = null;
+    lease.cancel(); lease = null;
     close_peer();
     object.remove();
     publish();
