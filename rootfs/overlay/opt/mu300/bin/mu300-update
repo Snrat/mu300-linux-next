@@ -255,7 +255,8 @@ owrt_pkg_sum() {
             for (i = 5; i <= length($0) && substr($0, i, 1) != "="; i++) {
                 value = value * 64 - 1 + index("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/", substr($0, i, 1))
                 for (bits += 6; bits >= 4; value -= digit * unit) {
-                    bits -= 4; unit = 2 ^ bits; digit = int(value / unit)
+                    bits -= 4; unit = 1; for (j = 0; j < bits; j++) unit *= 2
+                    digit = int(value / unit)
                     sum = sum substr("0123456789abcdef", digit + 1, 1)
                 }
             }
