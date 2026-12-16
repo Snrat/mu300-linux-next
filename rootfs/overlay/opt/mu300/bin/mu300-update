@@ -228,6 +228,11 @@ copy_missing() {
 # keep_list and the accounts have their own steps. Stock drops the signing keys added on the device, after which a
 # kept package feed fails its signature check: when a feed of the device is kept, the keys of /etc/apk/keys the new
 # image lacks come along. Before this step an update lost e.g. the feed Aurora's settings app adds (G5, 2026-12-06).
+# A package also names files it does not ship (*.conffiles; they have no SHA-256 in *.conffiles_static): the device or
+# its user makes them, and sysupgrade keeps them. Such a file comes along when the new image's package names it too
+# and the image has none. uhttpd's HTTPS certificate and key are two: every update made a new pair, browsers warned
+# again, and a certificate of the user's own was lost (U30 Air, 2026-12-16). The others in the images are ppp's
+# ip-up and ip-down scripts and bash's bash.bash_logout.
 owrt_kept_path() {  # owrt_kept_path PATH: PATH is handled by keep_list or merge_accounts
     case $1 in etc/passwd|etc/group|etc/shadow|etc/gshadow) return 0 ;; esac
     for _kk in $(keep_list openwrt); do
@@ -275,6 +280,25 @@ owrt_keep_changed() {  # owrt_keep_changed OLD NEW
             done || exit 1
         done || return 1
     fi
+    # the regular files a package names but does not ship. One with a sum in either system was judged above, and a
+    # file the image's build took out of a package stays out. A link is not taken: its target may stay behind.
+    for _ks in "$_ko"/lib/apk/packages/*.conffiles; do
+        [ -f "$_ks" ] || continue
+        _kns=$_kn/lib/apk/packages/${_ks##*/}
+        [ -f "$_kns" ] || continue
+        while read -r _kf _kc || [ -n "$_kf" ]; do
+            _kr=${_kf#/}
+            case $_kr in ''|*..*) continue ;; esac
+            owrt_kept_path "$_kr" && continue
+            { [ -f "$_ko/$_kr" ] && [ ! -L "$_ko/$_kr" ]; } || continue
+            { [ -e "$_kn/$_kr" ] || [ -L "$_kn/$_kr" ]; } && continue
+            awk -v f="$_kf" '$1 == f { n = 1 } END { exit !n }' "$_kns" || continue
+            cat "$_ko"/lib/apk/packages/*.conffiles_static "$_kn"/lib/apk/packages/*.conffiles_static 2>/dev/null |
+                awk -v f="$_kf" '$1 == f { n = 1 } END { exit !n }' && continue
+            mkdir -p "$_kn/${_kr%/*}" && cp -p "$_ko/$_kr" "$_kn/$_kr" || return 1
+            echo "  kept /$_kr (made on this device)"
+        done < "$_ks"
+    done
     # package feeds added as files of their own
     for _kl in "$_ko"/etc/apk/repositories.d/*.list "$_ko"/etc/apk/repositories; do
         [ -f "$_kl" ] || continue

@@ -1,13 +1,17 @@
 """An OpenWrt update keeps what stock sysupgrade keeps beyond mu300-update's keep_list (owrt_keep_changed, G5
 2026-12-06): a package configuration file the device changed, when the new image has the package and ships its file
 unchanged; the paths /etc/sysupgrade.conf lists; the package feeds added on the device, with the signing keys the new
-image lacks. On the U30 Air an update had dropped the feed and key Aurora's settings app adds."""
+image lacks; the files a package names but does not ship (uhttpd's HTTPS certificate and key). On the U30 Air an update
+had dropped the feed and key Aurora's settings app adds, and every update made a new certificate."""
 import hashlib
 import os
+import shutil
+import tarfile
 
-from helpers import BIN, ShellTest
+from helpers import BIN, TOP, ShellTest, requires
 
 UPD = BIN / 'mu300-update'
+KEY_DEFAULTS = TOP / 'openwrt/overlay/etc/uci-defaults/92-mu300-uhttpd-key'
 FEED = 'https://openwrt.eamonxg.fun/snapshots/apk/packages.adb\n'
 DEFAULT_FEEDS = '# add your custom package feeds here\n'
 
@@ -34,7 +38,6 @@ class KeepChanged(ShellTest):
         old, new = self.tmp / 'old', self.tmp / 'new'
         for root in (old, new):
             if root.exists():
-                import shutil
                 shutil.rmtree(root)
         # the packages' own files; base-files' hosts is customized by this build (the image differs from the package)
         apk = {'etc/apk/repositories.d/customfeeds.list': DEFAULT_FEEDS}
@@ -135,3 +138,169 @@ class KeepChanged(ShellTest):
             self.assertIn('rc=0', r.stdout, r.stderr)
             self.assertIn('/etc/../root/secret skipped (..)', r.stdout)
             self.assertFalse((new / 'root').exists())
+
+
+PAIR = {'etc/uhttpd.crt': 'the device certificate\n', 'etc/uhttpd.key': 'the device key\n'}
+
+
+class KeepPackageMade(ShellTest):
+    """The files a package names in lib/apk/packages/*.conffiles but does not ship: the build takes uhttpd's pair out of
+    the image, so it has no sum in conffiles_static, and an update left it behind (U30 Air, 2026-12-16)."""
+
+    def name(self, root, package, *files, end='\n'):
+        write(root, {f'lib/apk/packages/{package}.conffiles': '\n'.join(files) + end})
+
+    def roots(self):
+        old, new = self.tmp / 'old', self.tmp / 'new'
+        for root in (old, new):
+            shutil.rmtree(root, ignore_errors=True)
+            # as in the images: an empty line at the end, /etc/config/uhttpd the only one with a sum
+            self.name(root, 'uhttpd', '/etc/config/uhttpd', '/etc/uhttpd.crt', '/etc/uhttpd.key', end='\n\n')
+            conffiles(root, 'uhttpd', {'etc/config/uhttpd': 'package uhttpd\n'})
+            write(root, {'etc/config/uhttpd': 'package uhttpd\n'})
+        write(old, PAIR)
+        (old / 'etc/uhttpd.crt').chmod(0o644)
+        (old / 'etc/uhttpd.key').chmod(0o600)
+        return old, new
+
+    def keep(self, shell, old, new):
+        r = self.sh(shell, f'umask 022; . "{UPD}"; owrt_keep_changed "{old}" "{new}"; echo "rc=$?"', MU300_LIB=1)
+        self.assertEqual(r.stdout.splitlines()[-1], 'rc=0', r.stdout + r.stderr)
+        self.assertEqual(r.stderr, '')
+        return [line.strip() for line in r.stdout.splitlines()[:-1]]
+
+    def assert_pair(self, root):
+        for name, text in PAIR.items():
+            self.assertEqual((root / name).read_text(), text)
+        self.assertEqual((root / 'etc/uhttpd.crt').stat().st_mode & 0o7777, 0o644)
+        self.assertEqual((root / 'etc/uhttpd.key').stat().st_mode & 0o7777, 0o600)
+
+    def test_the_https_pair_comes_along(self):
+        for shell in self.each_shell():
+            old, new = self.roots()
+            kept = ['kept /etc/uhttpd.crt (made on this device)', 'kept /etc/uhttpd.key (made on this device)']
+            self.assertEqual(self.keep(shell, old, new), kept)
+            self.assert_pair(new)
+            # and with the next update again
+            _, third = self.roots()
+            third = third.rename(self.tmp / 'third')
+            self.assertEqual(self.keep(shell, old, third), kept)
+            self.assert_pair(third)
+            shutil.rmtree(third)
+
+    @requires('root', why='chown')
+    def test_owner_is_kept(self):
+        for shell in self.each_shell():
+            old, new = self.roots()
+            os.chown(old / 'etc/uhttpd.key', 123, 456)
+            self.keep(shell, old, new)
+            at = (new / 'etc/uhttpd.key').stat()
+            self.assertEqual((at.st_uid, at.st_gid, at.st_mode & 0o7777), (123, 456, 0o600))
+
+    def test_a_script_of_the_user_and_a_last_line_without_its_end(self):
+        for shell in self.each_shell():
+            old, new = self.roots()
+            for root in (old, new):
+                self.name(root, 'ppp', '/etc/ppp/chap-secrets', '/etc/ppp/ip-down', '/etc/ppp/ip-up', end='')
+                conffiles(root, 'ppp', {'etc/ppp/chap-secrets': 'package secrets\n'})
+                write(root, {'etc/ppp/chap-secrets': 'package secrets\n'})
+            write(old, {'etc/ppp/ip-up': '#!/bin/sh\nlogger up\n'})
+            (old / 'etc/ppp/ip-up').chmod(0o755)
+            self.assertIn('kept /etc/ppp/ip-up (made on this device)', self.keep(shell, old, new))
+            self.assertEqual((new / 'etc/ppp/ip-up').read_text(), '#!/bin/sh\nlogger up\n')
+            self.assertEqual((new / 'etc/ppp/ip-up').stat().st_mode & 0o777, 0o755)
+            self.assertFalse((new / 'etc/ppp/ip-down').exists())
+
+    def test_no_pair_on_the_device_nothing_to_do(self):
+        for shell in self.each_shell():
+            old, new = self.roots()
+            for name in PAIR:
+                (old / name).unlink()
+            self.assertEqual(self.keep(shell, old, new), [])
+            for name in PAIR:
+                self.assertFalse((new / name).exists())
+
+    def test_what_the_new_image_says_goes_first(self):
+        """Not carried: the new image has the file, its package names it no longer or is not there, or either system has
+        a sum of it (a shipped file: the rules above this one decide, and what the build took out stays out)."""
+        for shell in self.each_shell():
+            old, new = self.roots()
+            self.name(old, 'some', '/etc/some/shipped', '/etc/some/link', '/etc/some/dropped', '/etc/some/was-shipped',
+                      '/etc/some/taken-out', '/etc/some/of-another')
+            self.name(new, 'some', '/etc/some/shipped', '/etc/some/link', '/etc/some/was-shipped', '/etc/some/taken-out',
+                      '/etc/some/of-another')
+            self.name(old, 'gone', '/etc/gone.key')
+            conffiles(old, 'some', {'etc/some/was-shipped': 'package file\n'})
+            conffiles(new, 'some', {'etc/some/taken-out': 'package file\n'})
+            conffiles(old, 'another', {'etc/some/of-another': 'file of another package\n'})
+            write(old, {f'etc/some/{n}': 'device\n' for n in
+                        ('shipped', 'link', 'dropped', 'was-shipped', 'taken-out', 'of-another')})
+            write(old, {'etc/gone.key': 'device\n'})
+            write(new, {'etc/some/shipped': 'image\n'})
+            (new / 'etc/some/link').symlink_to(self.tmp / 'outside')
+            self.assertEqual(self.keep(shell, old, new), ['kept /etc/uhttpd.crt (made on this device)',
+                                                          'kept /etc/uhttpd.key (made on this device)'])
+            self.assertEqual((new / 'etc/some/shipped').read_text(), 'image\n')
+            self.assertEqual({p.name for p in (new / 'etc/some').iterdir()}, {'shipped', 'link'})
+            self.assertFalse((self.tmp / 'outside').exists())
+            self.assertFalse((new / 'etc/gone.key').exists())
+
+    def test_only_regular_files_outside_the_other_steps(self):
+        for shell in self.each_shell():
+            old, new = self.roots()
+            names = ('/etc/config/fstab', '/etc/shadow', '/root/notes', '/etc/hooks.d/', '/etc/hooks', '/etc/linked',
+                     '/etc/../up.txt')
+            for root in (old, new):
+                self.name(root, 'some', *names)
+            write(old, {'etc/config/fstab': 'keep_list\n', 'etc/shadow': 'merge_accounts\n', 'root/notes': 'keep_list\n',
+                        'etc/hooks.d/a': 'in a directory\n', 'etc/hooks/b': 'in a directory\n', 'up.txt': 'above\n',
+                        'etc/target': 'target\n'})
+            (old / 'etc/linked').symlink_to('target')
+            before = {str(p.relative_to(new)) for p in new.rglob('*')}
+            self.keep(shell, old, new)
+            self.assertEqual({str(p.relative_to(new)) for p in new.rglob('*')} - before, set(PAIR))
+
+    def test_listed_in_sysupgrade_conf_too(self):
+        for shell in self.each_shell():
+            old, new = self.roots()
+            write(old, {'etc/sysupgrade.conf': '/etc/uhttpd.key\n'})
+            self.assertEqual(self.keep(shell, old, new), ['kept /etc/uhttpd.key (/etc/sysupgrade.conf)',
+                                                          'kept /etc/uhttpd.crt (made on this device)'])
+            self.assert_pair(new)
+
+    def test_whole_update_and_the_first_boot(self):
+        """apply_one carries the pair, and 92-mu300-uhttpd-key, which the new image runs at its first boot before
+        uhttpd starts, still takes away a key that a release shipped and no other."""
+        for shell in self.each_shell():
+            for shipped in (False, True):
+                old, new = self.roots()
+                disk = self.tmp / 'disk'
+                shutil.rmtree(disk, ignore_errors=True)
+                (disk / '.mu300-update').mkdir(parents=True)
+                write(new, {'sbin/init': '#!/bin/sh\n', 'etc/mu300/image-version': 'new\n',
+                            'etc/mu300/image-packages': 'uhttpd\n'})
+                (new / 'sbin/init').chmod(0o755)
+                with tarfile.open(disk / '.mu300-update/mu300-openwrt-rootfs.tar.gz', 'w:gz') as archive:
+                    for path in sorted(new.rglob('*')):
+                        archive.add(path, str(path.relative_to(new)), recursive=False)
+                old.rename(disk / 'openwrt')
+                r = self.sh(shell, f'umask 022; . "{UPD}"; sync() {{ :; }}; is_root() {{ false; }}; '
+                                   'apply_one openwrt new', MU300_LIB=1, MU300_DISK=disk)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertEqual((disk / 'openwrt/etc/mu300/image-version').read_text(), 'new\n')
+                self.assert_pair(disk / 'openwrt')
+                self.assert_pair(disk / 'openwrt.old')   # a rollback has its own
+                # the first boot: the script on the new system's /etc, with this key on its list or not
+                body = KEY_DEFAULTS.read_text()
+                self.assertEqual(body.count("shipped='\n"), 1)
+                if shipped:
+                    body = body.replace("shipped='\n", f"shipped='\n{sha(PAIR['etc/uhttpd.key'])} vTEST openwrt\n")
+                self.stub('uci', 'exit 1')
+                self.stub('logger', ':')
+                r = self.sh(shell, body.replace('/etc/', f'{disk}/openwrt/etc/'))
+                self.assertEqual(r.returncode, 0, r.stderr)
+                if shipped:
+                    for name in PAIR:
+                        self.assertFalse((disk / 'openwrt' / name).exists(), name)
+                else:
+                    self.assert_pair(disk / 'openwrt')
