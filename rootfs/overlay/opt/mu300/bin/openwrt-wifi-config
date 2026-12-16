@@ -85,6 +85,9 @@ COUNTRY=${COUNTRY:-CN}
 # no name or password in hotspot.conf (the installer chose none): the default name and a random password, never a fixed one
 [ -n "$SSID" ] || SSID=$(mu300_default_ssid)
 [ ${#PSK} -ge 8 ] || PSK=$(mu300_random_psk)
+# a value in single quotes for uci batch: a ' in the name used to end it there, and the hotspot was configured without
+# name, encryption and password, which the kernel refuses to start
+uq() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
 CHANNELS=
 case "${BAND:-5}" in
 	2.4) band=2g; htmode=HT20; [ "$CHANNEL" = auto ] || [ -z "$CHANNEL" ] && CHANNEL=6 ;;
@@ -134,9 +137,9 @@ set wireless.ap0.network='lan'
 set wireless.ap0.mode='ap'
 set wireless.ap0.uapsd='0'
 set wireless.ap0.ifname='wlan0'
-set wireless.ap0.ssid='$SSID'
+set wireless.ap0.ssid=$(uq "$SSID")
 set wireless.ap0.encryption='psk2'
-set wireless.ap0.key='$PSK'
+set wireless.ap0.key=$(uq "$PSK")
 $ap_extra
 UCI
 uci commit wireless

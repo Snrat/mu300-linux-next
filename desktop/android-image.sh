@@ -58,8 +58,10 @@ echo "$DESKTOP_MODE" > "$R/etc/mu300/desktop-mode"
 # SSID and WIFI_KEY both empty: the host found a usable Android hotspot (or the user chose nothing) and the device imports it
 if [ -z "${SSID:-}" ] && [ -z "${WIFI_KEY:-}" ]; then
     X=/data/misc/apexdata/com.android.wifi/WifiConfigStoreSoftAp.xml
-    SSID=$(sed -n 's/.*<string name="WifiSsid">&quot;\(.*\)&quot;<\/string>.*/\1/p; s/.*<string name="WifiSsid">\([^&<]*\)<\/string>.*/\1/p' "$X" 2>/dev/null | head -1)
-    WIFI_KEY=$(sed -n 's/.*<string name="Passphrase">\(.*\)<\/string>.*/\1/p' "$X" 2>/dev/null | head -1 | sed "s/&amp;/\&/g; s/&lt;/</g; s/&gt;/>/g; s/&quot;/\"/g; s/&apos;/'/g")
+    # the text of an XML value; &amp; last, so that a name with "&lt;" in it stays as it is
+    xml_text() { sed "s/&lt;/</g; s/&gt;/>/g; s/&quot;/\"/g; s/&apos;/'/g; s/&amp;/\&/g"; }
+    SSID=$(sed -n 's/.*<string name="WifiSsid">&quot;\(.*\)&quot;<\/string>.*/\1/p; s/.*<string name="WifiSsid">\([^&<]*\)<\/string>.*/\1/p' "$X" 2>/dev/null | head -1 | xml_text)
+    WIFI_KEY=$(sed -n 's/.*<string name="Passphrase">\(.*\)<\/string>.*/\1/p' "$X" 2>/dev/null | head -1 | xml_text)
     [ "${#WIFI_KEY}" -ge 8 ] || { SSID=; WIFI_KEY=; }
 fi
 # a name and a password; or only a password the host generated (the first boot then names the hotspot after the model and

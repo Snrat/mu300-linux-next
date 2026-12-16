@@ -19,9 +19,11 @@ var hotspotModels = map[string]string{"f50": "F50", "v50": "V50", "u30air": "U30
 
 // androidSoftAP prints Android's hotspot name when the device-side import can use it (a name and a
 // password of 8 or more characters). Only the name leaves the device.
+// The same reading as in desktop/android-image.sh: &amp; is decoded last, so that "&lt;" in a name stays.
 const androidSoftAP = `X=/data/misc/apexdata/com.android.wifi/WifiConfigStoreSoftAp.xml
-ssid=$(sed -n 's/.*<string name="WifiSsid">&quot;\(.*\)&quot;<\/string>.*/\1/p; s/.*<string name="WifiSsid">\([^&<]*\)<\/string>.*/\1/p' $X 2>/dev/null | head -1)
-psk=$(sed -n 's/.*<string name="Passphrase">\(.*\)<\/string>.*/\1/p' $X 2>/dev/null | head -1 | sed "s/&amp;/\&/g; s/&lt;/</g; s/&gt;/>/g; s/&quot;/\"/g; s/&apos;/'/g")
+xml_text() { sed "s/&lt;/</g; s/&gt;/>/g; s/&quot;/\"/g; s/&apos;/'/g; s/&amp;/\&/g"; }
+ssid=$(sed -n 's/.*<string name="WifiSsid">&quot;\(.*\)&quot;<\/string>.*/\1/p; s/.*<string name="WifiSsid">\([^&<]*\)<\/string>.*/\1/p' $X 2>/dev/null | head -1 | xml_text)
+psk=$(sed -n 's/.*<string name="Passphrase">\(.*\)<\/string>.*/\1/p' $X 2>/dev/null | head -1 | xml_text)
 [ -n "$ssid" ] && [ ${#psk} -ge 8 ] && printf '%s' "$ssid"
 true`
 
