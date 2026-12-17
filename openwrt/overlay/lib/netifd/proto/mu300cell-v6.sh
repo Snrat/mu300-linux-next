@@ -95,6 +95,8 @@ v6_snapshot() {
 	printf '%s\n--route--\n%s\n' "$(current_v6)" "$(current_v6_route)"
 }
 
+# the carrier's resolvers' routes: in a table of their own (mu300cell.sh's, where its rules are)
+MU300CELL_DNS_TABLE=530
 report() {
 	local v6 route cidr addr prefix preferred valid gw dns
 	v6=$(current_v6)
@@ -127,13 +129,14 @@ report() {
 		[ -n "$dns1" ] && proto_add_dns_server "$dns1"
 		[ -n "$dns2" ] && proto_add_dns_server "$dns2"
 		for dns in ${dns6_extra-}; do proto_add_dns_server "$dns"; done
-		# the carrier's resolvers through the bearer (mu300cell.sh), kept in every snapshot: the IPv4 ones on the
-		# link, the IPv6 ones through the RA's router once it is known (a Wi-Fi uplink's IPv6 default route is ahead)
+		# the carrier's resolvers through the bearer for the device's own queries (mu300cell.sh), kept in every
+		# snapshot: the IPv4 ones on the link, the IPv6 ones through the RA's router once it is known (a Wi-Fi uplink's
+		# IPv6 default route is ahead); gone from the snapshot, netifd takes them away
 		[ -n "$ip4" ] && for dns in $dns1 $dns2; do
-			case $dns in *:*) ;; *.*) proto_add_ipv4_route "$dns" 32 ;; esac
+			case $dns in *:*) ;; *.*) append PROTO_ROUTE "$dns/32////$MU300CELL_DNS_TABLE/" ;; esac
 		done
 		[ -n "$route" ] && for dns in $(printf '%s\n' $dns1 $dns2 ${dns6_extra-} | sort -u); do
-			case $dns in *:*) proto_add_ipv6_route "$dns" 128 "$gw" 4096 "$valid" ;; esac
+			case $dns in *:*) proto_add_ipv6_route "$dns" 128 "$gw" "" "$valid" "" "$MU300CELL_DNS_TABLE" ;; esac
 		done
 	fi
 	proto_send_update "$config" || return
