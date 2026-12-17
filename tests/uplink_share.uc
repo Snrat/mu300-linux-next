@@ -23,6 +23,8 @@ let committed = () => cursor(dir + '/config', dir + '/nothing'); // /etc/config 
 let K = { addrs: [], routes: [] }, route4 = 'wlan0', masq6 = true, refuse = false, busy = false, loaded4 = true;
 let data = null, calls = [], cmds = [], timers = [], listeners = [], signals = {}, sysctls = {}, writes = [];
 let instance = null;
+// sysctl values the kernel refuses ("DEV/KEY=VALUE"): the write leaves the old value (the environment reads it back)
+let refused = {};
 function timer(ms, cb) {
     let t;
     t = { ms, cb, active: true, cancel: function() { t.active = false; } };
@@ -99,7 +101,7 @@ let env = {
     sysctl: function(dev, key, value) {
         let k = dev + '/' + key;
         if (value == null) return sysctls[k];
-        if (!(k in sysctls)) return false;
+        if (!(k in sysctls) || refused[k + '=' + value]) return false;
         push(writes, k + '=' + value);
         sysctls[k] = '' + value;
         return true;
@@ -184,11 +186,23 @@ v6(true, '2a0e:7::', 50, 0x40);
 check(!share.observe(K, 'wlan0').usable6, 'a tentative address is not usable');
 v6(true, '2a0e:7::', null);
 check(!share.observe(K, 'wlan0').usable6, 'no default route: not usable');
+// a default route only from its own prefix (netifd's source routing: the relay's DHCPv6 companion with sourcefilter on)
+// carries none of the LAN's IPv6, which leaves from the carrier's addresses
+push(K.routes, { family: 10, oif: 'wlan0', table: 254, type: 1, src: '2a0e:7::/64', gateway: 'fe80::1', priority: 512 });
+s = share.observe(K, 'wlan0');
+eq([s.usable6, s.sourced6, s.default6], [false, true, null], 'a default route only from its own prefix: not usable');
+push(K.routes, { family: 10, oif: 'wlan0', table: 254, type: 1, src: '::/0', gateway: 'fe80::1', priority: 1024 });
+eq(share.observe(K, 'wlan0').default6, 1024, 'one from any source is');
+// routes wider than a site's /48 (RIOs of the internet's: 2000::/3) are not that network's; a site's /48 is
+v6(true, '2a0e:7::', 50);
+push(K.routes, { family: 10, oif: 'wlan0', table: 254, type: 1, dst: '2000::/3', priority: 1024 },
+               { family: 10, oif: 'wlan0', table: 254, type: 1, dst: '2a0e:7:1::/48', priority: 1024 });
+eq(share.observe(K, 'wlan0').nets6, ['2a0e:7::/64', '2a0e:7:1::/48'], 'wider than a site: not denied');
 eq([share.network('10.1.2.3', 8), share.network('2a0e:5:1:2::9', 48), share.network('bad', 24)],
    ['10.0.0.0/8', '2a0e:5:1::/48', null], 'networks of addresses');
 
 // ------------------------------------------------------------------------------------------------------ decide
-let base = { nets4: ['10.20.30.0/24'], routers4: ['10.20.30.1/32'], nets6: ['2a0e:5::/64'], usable6: true };
+let base = { nets4: ['10.20.30.0/24'], routers4: ['10.20.30.1/32'], nets6: ['2a0e:5::/64'], usable6: true, lan6: true };
 eq(share.decide({ ...base, wins4: true, masq6: true, grace: false }),
    { nets: ['10.20.30.0/24', '10.20.30.1/32', '2a0e:5::/64'], share6: true, lan: 'resume', ahead: true }, 'IPv6 there: shared');
 eq(share.decide({ ...base, usable6: false, wins4: true, masq6: true, grace: true }).lan, 'resume', 'within its time: no pause');
@@ -197,6 +211,8 @@ eq(share.decide({ ...base, wins4: true, masq6: false, grace: false }), { nets: [
    share6: false, lan: 'pause', ahead: true }, 'no IPv6 NAT on wan: not shared, paused');
 eq(share.decide({ ...base, wins4: false, masq6: true, grace: false }), { nets: ['10.20.30.0/24', '10.20.30.1/32', '2a0e:5::/64'],
    share6: false, lan: 'resume', ahead: false }, 'mobile data has IPv4: the LAN\'s IPv6 stays on it, the Wi-Fi\'s behind');
+eq(share.decide({ ...base, lan6: false, wins4: true, masq6: true, grace: false }), { nets: ['10.20.30.0/24', '10.20.30.1/32',
+   '2a0e:5::/64'], share6: false, lan: 'pause', ahead: true }, 'no LAN prefix (mobile data\'s bearer gone): not shared, paused');
 eq(share.decide({ ...base, lease4: ['10.20.30.0/24', '10.20.30.2/32'], wins4: true, masq6: true }).nets,
    ['10.20.30.0/24', '10.20.30.2/32', '2a0e:5::/64'], 'the lease\'s networks for wifi-client');
 
@@ -300,15 +316,15 @@ configure();
 
 // ------------------------------------------------------------------------------------------------------ station
 sysctls = { 'wlan0/accept_ra': '0', 'wlan0/autoconf': '1', 'wlan0/ra_defrtr_metric': '1024', 'wlan0/disable_ipv6': '0',
-            'wlan0/accept_ra_rt_info_max_plen': '0' };
+            'wlan0/accept_ra_rt_info_min_plen': '0', 'wlan0/accept_ra_rt_info_max_plen': '0' };
+let STATION_KEYS = ['accept_ra', 'autoconf', 'ra_defrtr_metric', 'accept_ra_rt_info_min_plen', 'accept_ra_rt_info_max_plen'];
 fs.writefile(dir + P.conf, 'SSID=Home\nMETRIC=30\n');
 share.station_on(env, P, 'wlan0');
-eq(map(['accept_ra', 'autoconf', 'ra_defrtr_metric', 'accept_ra_rt_info_max_plen'], k => sysctls['wlan0/' + k]), ['2', '1', '30', '64'],
-   'the network\'s RA, its default route at the Wi-Fi\'s metric, RIOs up to /64');
+eq(map(STATION_KEYS, k => sysctls['wlan0/' + k]), ['2', '1', '' + share.BEHIND6, '' + share.SITE6, '64'],
+   'the network\'s RA, its default route behind mobile data\'s until the daemon decides, RIOs from a site\'s /48 to /64');
 writes = [];
 share.station_off(env, P, 'wlan0');
-eq(map(['accept_ra', 'autoconf', 'ra_defrtr_metric', 'accept_ra_rt_info_max_plen'], k => sysctls['wlan0/' + k]), ['0', '1', '1024', '0'],
-   'the settings back');
+eq(map(STATION_KEYS, k => sysctls['wlan0/' + k]), ['0', '1', '1024', '0', '0'], 'the settings back');
 eq(slice(writes, -2), ['wlan0/disable_ipv6=1', 'wlan0/disable_ipv6=0'], 'then what the network gave it gone (after accept_ra 0)');
 check(!fs.access(dir + P.station), 'no record left');
 delete sysctls['wlan0/ra_defrtr_metric'];
@@ -316,10 +332,17 @@ share.station_on(env, P, 'wlan0');
 eq(sysctls['wlan0/accept_ra'], '0', 'a kernel without ra_defrtr_metric: no IPv6 from the Wi-Fi');
 share.station_off(env, P, 'wlan0');
 sysctls['wlan0/ra_defrtr_metric'] = '1024';
+refused['wlan0/ra_defrtr_metric=' + share.BEHIND6] = true;
+share.station_on(env, P, 'wlan0');
+eq([sysctls['wlan0/accept_ra'], sysctls['wlan0/ra_defrtr_metric']], ['0', '1024'], 'one that refuses the value: none either');
+share.station_off(env, P, 'wlan0');
+refused = {};
 fs.writefile(dir + P.conf, 'SSID=Home\n');
 
 // -------------------------------------------------------------------------------------------- the daemon (wifi-client)
-K = { addrs: [], routes: [] }; v4(true); v6(false);
+// (the LAN's prefix: the carrier's /64, which ndp-learn routes to br-lan)
+let LAN6 = { family: 10, oif: 'br-lan', table: 254, type: 1, dst: '2001:db8:c::/64', priority: 128 };
+K = { addrs: [], routes: [LAN6] }; v4(true); v6(false);
 share.station_on(env, P, 'wlan0');
 fs.writefile(dir + P.lease, '10.20.30.0/24\n10.20.30.1/32\n');
 share.register_lease(env, P, 'wlan0', ['10.20.30.0/24', '10.20.30.1/32'], true);
@@ -330,6 +353,7 @@ check(signals.USR1 && signals.USR2, 'the link events (procd signals)');
 eq(length(pending()), 1, 'the first decision set off');
 settle();
 eq(slice(writes, 0, 2), ['wlan0/disable_ipv6=1', 'wlan0/disable_ipv6=0'], 'an RA solicited at the start (just joined)');
+eq(sysctls['wlan0/ra_defrtr_metric'], '50', 'the Wi-Fi holds IPv4: its RA\'s default route at the Wi-Fi\'s metric');
 eq(length(grace_timers()), 1, 'its time for IPv6');
 check(!fs.access(dir + share.RECORD), 'not paused within it');
 check(index(calls, 'service set') < 0, 'nothing new for fw4');
@@ -376,6 +400,11 @@ settle();
 eq(st.last, { nets: ['10.20.30.0/24', '10.20.30.1/32', '2a0e:6::/64'], share6: false, lan: 'resume', ahead: false }, 'mobile data preferred');
 eq(sysctls['wlan0/ra_defrtr_metric'], '' + share.BEHIND6, 'wlan0\'s RA route behind the bearer\'s');
 eq(slice(writes, -2), ['wlan0/disable_ipv6=1', 'wlan0/disable_ipv6=0'], 'its route at the old metric replaced at a solicited RA');
+check(rules_of()[5].ipset == P.set6, 'no rules from the view before the solicitation');
+// what the solicitation took (the kernel's events): the rules from that
+v6(true, '2a0e:6::', null, 0x40);
+event(21, { family: 10, dev: 'wlan0', address: '2a0e:6::61/64' });
+settle();
 eq(rules_of()[5].target, 'REJECT', 'no forwarded IPv6 out through it');
 check(rules_of()[5].ipset == null, '(all of it)');
 check(!fs.access(dir + share.RECORD), 'not paused');
@@ -422,23 +451,30 @@ settle();
 eq(slice(writes, 0, 2), ['wlan0/disable_ipv6=1', 'wlan0/disable_ipv6=0'], 'the dead link\'s IPv6 gone');
 eq(length(grace_timers()), 0, 'no time for IPv6 while the link is lost');
 check(!fs.access(dir + share.RECORD), 'nothing paused without IPv4 on wlan0');
-// the link back (USR1): an RA solicited and a new time - and a second link event in it starts another, which the first
-// one's deadline cannot end
+// the link back (USR1) before its lease: no RA solicited yet - it would come at the metric of mobile data's IPv4, and
+// need another solicitation once the lease is there
+writes = [];
 signals.USR1();
 settle();
-let first = grace_timers()[0];
+eq(filter(writes, w => w == 'wlan0/disable_ipv6=1'), [], 'the link back without IPv4: nothing solicited yet');
+eq(length(grace_timers()), 0, 'no time for IPv6 before its IPv4');
+// the lease: one RA solicited, at the Wi-Fi's metric, and a new time
+v4(true);
+event(20, { family: 2, dev: 'wlan0', address: '10.20.30.61/24' });
+settle();
+eq(filter(writes, w => w == 'wlan0/disable_ipv6=1'), ['wlan0/disable_ipv6=1'], 'the lease after the link: one solicitation');
+eq(sysctls['wlan0/ra_defrtr_metric'], '30', 'at the Wi-Fi\'s metric');
+let first = grace_timers();
+eq(length(first), 1, 'one time for IPv6');
+// a second link event with the address kept (a roam): solicited at once, and another time, which the first one's
+// deadline cannot end
 signals.USR1();
 settle();
 let second = grace_timers();
 eq(length(second), 1, 'one time for IPv6');
-check(!first.active && second[0] != first, 'the earlier one cancelled: it never fires');
-v4(true);
-event(20, { family: 2, dev: 'wlan0', address: '10.20.30.61/24' });
-settle();
+check(!first[0].active && second[0] != first[0], 'the earlier one cancelled: it never fires');
 check(!fs.access(dir + share.RECORD), 'IPv4 back within its time: no pause');
-let third = grace_timers();
-check(length(third) == 1 && !second[0].active, 'the lease after the link: a new time, the one before cancelled');
-fire(third[0]);
+fire(second[0]);
 settle();
 check(fs.access(dir + share.RECORD), 'paused once the latest time is over');
 // fw4 refuses the rules for its prefixes: not shared, paused
@@ -462,6 +498,101 @@ v4(true);
 event(20, { family: 2, dev: 'wlan0', address: '10.20.30.61/24' });
 settle();
 eq(length(grace_timers()), 1, 'a new IPv4 address: a new time for IPv6');
+// mobile data's bearer lost while the LAN's IPv6 goes through the Wi-Fi: ndp-learn takes the carrier's /64 off br-lan
+// (a client's host route may stay), and the clients' default route would lead nowhere - paused until the prefix is back
+v6(true, '2a0e:6::', 30);
+event(20, { family: 10, dev: 'wlan0', address: '2a0e:6::61/64' });
+settle();
+check(st.last.share6 && !fs.access(dir + share.RECORD), 'shared before the bearer goes');
+for (let t in grace_timers()) fire(t);
+settle();
+K.routes = filter(K.routes, r => r.oif != 'br-lan');
+push(K.routes, { family: 10, oif: 'br-lan', table: 254, type: 1, dst: '2001:db8:c::50/128', priority: 1024 });
+event(25, { family: 10, oif: 'br-lan', table: 254, type: 1, dst: '2001:db8:c::/64' });
+settle();
+eq([st.last.share6, st.last.lan], [false, 'pause'], 'the bearer lost: not shared, paused');
+check(fs.access(dir + share.RECORD) && shared().get('dhcp', 'lan', 'ra_lifetime') == '0', 'the clients\' default route withdrawn');
+eq([rules_of()[5].target, rules_of()[5].ipset], ['REJECT', null], 'no forwarded IPv6 out through it');
+eq(share.status(env, P, 'wlan0')[1], 'ipv6        it has IPv6, but the LAN has no IPv6 prefix (mobile data has none): no IPv6 for '
+   + 'the USB clients', 'status: the bearer lost');
+push(K.routes, LAN6);
+event(24, LAN6);
+settle();
+check(st.last.share6 && !fs.access(dir + share.RECORD) && shared().get('dhcp', 'lan', 'ra') == 'relay',
+      'the bearer back: shared, given back');
+// a reconnect from there costs the dead link's IPv6 dropped and one solicitation, once the lease is back, and a reload
+// for each change of the rules: the link lost, the lease (the shell's), IPv6 back. The network's router answers
+// solicitations (its RA at the metric the station has then); the link is down between USR2 and USR1.
+let asked = 0;
+function answer() {
+    let n = length(filter(writes, w => w == 'wlan0/disable_ipv6=0'));
+    if (n == asked) return;
+    asked = n;
+    v6(true, '2a0e:6::', +sysctls['wlan0/ra_defrtr_metric']);
+    event(20, { family: 10, dev: 'wlan0', address: '2a0e:6::61/64' });
+    settle();
+}
+cmds = []; writes = [];
+signals.USR2(); v4(false); v6(false);
+settle();
+asked = length(filter(writes, w => w == 'wlan0/disable_ipv6=0'));
+signals.USR1();
+settle();
+answer();
+share.register_lease(env, P, 'wlan0', ['10.20.30.0/24', '10.20.30.1/32'], false);
+v4(true);
+event(20, { family: 2, dev: 'wlan0', address: '10.20.30.61/24' });
+settle();
+answer();
+eq([length(filter(writes, w => w == 'wlan0/disable_ipv6=1')), length(filter(cmds, c => c == 'fw4 -q reload'))], [2, 3],
+   'a reconnect: two cycles (the dead link, one solicitation), three reloads');
+check(st.last.share6 && rules_of()[5].ipset == P.set6 && sysctls['wlan0/ra_defrtr_metric'] == '30', 'shared after it');
+// an RIO's default route (::/0 at the kernel's 1024, whatever ra_defrtr_metric says) beside the RA's while mobile data
+// is preferred: solicited for once, then left alone - not again at every RA that brings it back
+route4 = 'sipa_eth0'; writes = [];
+for (let t in grace_timers()) t.cancel();
+event(24, { family: 2, oif: 'sipa_eth0', table: 254, priority: 10 });
+settle();
+for (let i = 0; i < 5; i++) {
+    v6(true, '2a0e:6::', null);
+    push(K.routes, { family: 10, oif: 'wlan0', table: 254, type: 1, gateway: 'fe80::2', priority: 1024 },
+                   { family: 10, oif: 'wlan0', table: 254, type: 1, gateway: 'fe80::1', priority: share.BEHIND6 });
+    event(24, { family: 10, oif: 'wlan0', table: 254, priority: 1024 });
+    settle();
+}
+eq([length(filter(writes, w => w == 'wlan0/disable_ipv6=1')), length(grace_timers())], [1, 1],
+   'a default route the RA does not move: one solicitation and one time, not one per RA');
+// a metric the kernel does not take (read back): nothing solicited for it, the RA would bring the old one again
+route4 = 'wlan0';
+event(24, { family: 2, oif: 'sipa_eth0', table: 254, priority: 100 });
+settle();
+refused['wlan0/ra_defrtr_metric=' + share.BEHIND6] = true;
+v6(true, '2a0e:6::', 30);
+route4 = 'sipa_eth0'; writes = [];
+event(24, { family: 2, oif: 'sipa_eth0', table: 254, priority: 10 });
+settle();
+eq(filter(writes, w => w == 'wlan0/disable_ipv6=1'), [], 'a refused metric: no solicitation');
+refused = {};
+// METRIC=0 (the Wi-Fi's IPv4 route first): ra_defrtr_metric takes 1 at the least (the kernel refuses 0), and the
+// route goes there with one solicitation, not one at every RA; a METRIC past the bearer's RA route (1024) stays ahead
+refused['wlan0/ra_defrtr_metric=0'] = true;
+fs.writefile(dir + P.conf, 'METRIC=0\n');
+route4 = 'wlan0'; writes = [];
+event(24, { family: 2, oif: 'sipa_eth0', table: 254, priority: 100 });
+settle();
+for (let i = 0; i < 3; i++) {
+    v6(true, '2a0e:6::', +sysctls['wlan0/ra_defrtr_metric']);
+    event(20, { family: 10, dev: 'wlan0', address: '2a0e:6::61/64' });
+    settle();
+}
+eq([sysctls['wlan0/ra_defrtr_metric'], length(filter(writes, w => w == 'wlan0/disable_ipv6=1'))], ['1', 1],
+   'METRIC=0: the station\'s at 1, one solicitation');
+fs.writefile(dir + P.conf, 'METRIC=5000\n');
+event(20, { family: 10, dev: 'wlan0', address: '2a0e:6::61/64' });
+settle();
+eq(sysctls['wlan0/ra_defrtr_metric'], '1023', 'METRIC=5000: ahead of the bearer\'s RA route still');
+refused = {};
+fs.writefile(dir + P.conf, 'METRIC=30\n');
 
 // ---------------------------------------------------------------------------- a profile with its own IPv6 route
 configure(); K = { addrs: [], routes: [] }; route4 = null; timers = []; listeners = [];
@@ -497,6 +628,15 @@ route4 = 'wlan0'; v6(false); fs.writefile(dir + share.RECORD, '{}');
 eq(share.status(env, P, 'wlan0')[1], 'ipv6        none on that network: paused for the USB clients (they use IPv4 through it)', 'status: paused');
 fs.unlink(dir + share.RECORD);
 eq(share.status(env, P, 'wlan0')[1], 'ipv6        none on that network yet: the USB clients still use mobile data for IPv6', 'status: not yet');
+// a default route only from its own prefix (the relay's companion with source routing)
+v6(true, '2a0e:7::', null);
+push(K.routes, { family: 10, oif: 'wlan0', table: 254, type: 1, src: '2a0e:7::/64', gateway: 'fe80::1', priority: 512 });
+eq(share.status(env, P, 'wlan0')[1], 'ipv6        its IPv6 default route is only for its own prefix (source routing: the IPv6 '
+   + 'companion\'s sourcefilter): the USB clients still use mobile data for IPv6', 'status: source routing');
+fs.writefile(dir + share.RECORD, '{}');
+eq(share.status(env, P, 'wlan0')[1], 'ipv6        its IPv6 default route is only for its own prefix (source routing: the IPv6 '
+   + 'companion\'s sourcefilter): paused for the USB clients (they use IPv4 through it)', 'status: source routing, paused');
+fs.unlink(dir + share.RECORD);
 data = null;
 eq(share.status(env, P, 'wlan0')[0], 'sharing     not shared: fw4 does not have the rules for wlan0 (wifi-client up)', 'status: not shared');
 

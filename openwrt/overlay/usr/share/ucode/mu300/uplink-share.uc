@@ -14,27 +14,28 @@
 //     user's rules allow mobile data. Let in is what the uplink's IPv6 needs: router and neighbour discovery, MLD from
 //     link-local addresses (fw4's own Allow-MLD comes after these rules, and MLD is not tracked), and for the relay
 //     DHCPv6's answers.
-//   * IPv6 follows IPv4: while the uplink holds the IPv4 default route (a route lookup for a public address - the
-//     kernel's choice, with the user's metrics - nothing is sent), its IPv6, when it offers some and fw4 NATs IPv6 on wan,
+//   * IPv6 follows IPv4: while the uplink holds the IPv4 default route (the one a lookup for a public address reaches,
+//     the kernel's choice with the user's metrics; none sent), its IPv6, when it offers some and fw4 NATs IPv6 on wan,
 //     carries the LAN's IPv6 too; when it shows none within GRACE of its IPv4 (or of the link, for the station), the
 //     LAN's IPv6 is paused: odhcpd answers the LAN as a server with router lifetime 0 (staged in uci's change files in
 //     /tmp, which odhcpd reads and a reboot forgets, never committed; what dhcp.lan had is in RECORD), so its clients use
 //     IPv4 through the uplink rather than IPv6 through the SIM. While mobile data holds the IPv4 default (the user prefers
 //     it: a lower wan metric, a restored backup's wan without one, the Pro's "prefer cellular"), the LAN's IPv6 stays on
 //     the SIM, not paused, and the uplink's own IPv6 default route stays behind the bearer's.
-//   * the LAN's IPv6 addresses are the carrier's relayed prefix: without one (mobile data off, IPv4-only) the LAN has no
-//     IPv6 to send through the uplink either, and status says so.
-// Events, no polling: rtnetlink's address and route events (the uplink's device, and every IPv4 default route), a burst
-// coalesced into one decision; deadlines are uloop timers, cancelled and set anew. The daemon (watch) runs as a procd
-// instance while the uplink is there; it takes the profile's lock without waiting and tries again shortly, so whoever
-// waits for the lock (a lease for wifi-client) never loses to it.
+//   * the LAN's IPv6 addresses are the carrier's relayed prefix: without one (mobile data off, IPv4-only, its bearer
+//     lost) the LAN has no IPv6 to send through the uplink either - paused, as its clients' default route would lead
+//     nowhere - and status says so.
+// Events, no polling: rtnetlink's address and route events (the uplink's device, every IPv4 default route, the LAN's
+// IPv6 prefix), a burst coalesced into one decision; deadlines are uloop timers, cancelled and set anew. The daemon
+// (watch) runs as a procd instance while the uplink is there; it takes the profile's lock without waiting and tries
+// again shortly, so whoever waits for the lock (a lease for wifi-client) never loses to it.
 import * as fs from 'fs';
 
 export const PRIVATE4 = ['0.0.0.0/8', '10.0.0.0/8', '100.64.0.0/10', '169.254.0.0/16', '172.16.0.0/12', '192.0.0.0/24',
     '192.168.0.0/16', '198.18.0.0/15', '224.0.0.0/3'];
 export const SPECIAL6 = ['::/127', '::ffff:0:0/96', '64:ff9b::/96', '64:ff9b:1::/48', '100::/64', '2001:db8::/32',
     '3fff::/20', '5f00::/16', 'fc00::/7', 'fe80::/10', 'ff00::/8'];
-// which uplink has the IPv4 internet: the route the kernel would take to this address (a lookup only)
+// which uplink has the IPv4 internet: the default route the kernel would take to this address (a lookup only)
 export const PUBLIC4 = '1.0.0.1';
 // the LAN's IPv6 paused: what dhcp.lan had and what the pause staged, one JSON line (ndp-learn and mu300cell-v6 read
 // "ra" from it while it exists); kept across a reboot, to undo a pause the reboot left behind
@@ -43,6 +44,9 @@ export const RECORD = '/etc/mu300/lan6-pause';
 export const GRACE = 10000, SETTLE = 250, RETRY = 500;
 // the uplink's IPv6 default route behind mobile data's: above the bearer's RA route (1024) and mu300cell-v6's (4096)
 export const BEHIND6 = 8192;
+// the widest prefix of a site's own (RFC 6177: an end site gets a /48 at most): a route wider than that (an RIO's
+// ::/0 or 2000::/3) is the internet's, not the joined network's - the station takes no such RIO, and none is denied
+export const SITE6 = 48;
 const MAIN = 254, UNICAST = 1, TENTATIVE = 0x40, DADFAILED = 0x08;
 const NEWADDR = 20, DELADDR = 21, INET = 2, INET6 = 10;
 // commits of this module's own changes only (a cursor of its own: never another editor's staged changes)
@@ -206,10 +210,13 @@ export function register_lease(env, p, dev, nets4, start) {
 // --------------------------------------------------------------------------------------------- what the kernel has
 // observe(K, DEV): from rtnetlink's addresses and routes (K: { addrs, routes }), what DEV has: its IPv4 networks and
 // routers, the IPv6 prefixes it was given (each global address's network - an RA prefix without the on-link flag gives
-// no route - and every main-table unicast route but the default and link-local), whether it has IPv4, and whether its
-// IPv6 is usable (an address that passed DAD and a default route)
+// no route - and every main-table unicast route but the default, link-local and one wider than a site's, SITE6),
+// whether it has IPv4, and whether its IPv6 is usable (an address that passed DAD and a default route for any source).
+// A default route only from the uplink's own prefix (netifd's source routing: a DHCPv6 companion's sourcefilter) does
+// not count (sourced6): the LAN's IPv6 leaves from the carrier's addresses, which it never matches
 export function observe(k, dev) {
-    let s = { nets4: [], routers4: [], nets6: [], up4: false, addr6: false, default6: null, usable6: false };
+    let s = { nets4: [], routers4: [], nets6: [], up4: false, addr6: false, default6: null, sourced6: false,
+              usable6: false };
     for (let a in k.addrs || []) {
         if (a.dev != dev || (a.scope ?? 0) != 0) continue;
         let n = prefix(a.address);
@@ -224,20 +231,26 @@ export function observe(k, dev) {
             if (is_default(r) && r.gateway) push(s.routers4, r.gateway + '/32');
             continue;
         }
-        if (is_default(r)) { if (s.default6 == null) s.default6 = r.priority ?? 0; continue; }
+        if (is_default(r)) {
+            if (r.src && !match(r.src, /\/0$/)) s.sourced6 = true;
+            else if (s.default6 == null) s.default6 = r.priority ?? 0;
+            continue;
+        }
         let n = prefix(r.dst);
-        if (n && !match(n, /^fe[89ab]/)) push(s.nets6, n);
+        if (n && !match(n, /^fe[89ab]/) && +split(n, '/')[1] >= SITE6) push(s.nets6, n);
     }
     s.nets4 = uniq(s.nets4); s.routers4 = uniq(s.routers4); s.nets6 = uniq(s.nets6);
     s.usable6 = s.addr6 && s.default6 != null;
     return s;
 };
 
-// decide(S): from what the uplink has (observe), whether it holds the IPv4 default (wins4), fw4's IPv6 NAT (masq6) and
-// its time for IPv6 (grace): the networks to deny, whether the LAN's IPv6 goes through it (share6), the LAN's IPv6
-// paused or given back, and whether its own IPv6 default route goes ahead of mobile data's
+// decide(S): from what the uplink has (observe), whether it holds the IPv4 default (wins4), fw4's IPv6 NAT (masq6), its
+// time for IPv6 (grace) and whether the LAN has a global IPv6 prefix (lan6: the carrier's, relayed - gone with mobile
+// data's bearer, and with it every way back to the clients' addresses): the networks to deny, whether the LAN's IPv6
+// goes through it (share6), the LAN's IPv6 paused (also when it has no prefix: its clients' default route would lead
+// nowhere) or given back, and whether its own IPv6 default route goes ahead of mobile data's
 export function decide(s) {
-    let share6 = !!(s.wins4 && s.usable6 && s.masq6 && length(s.nets6));
+    let share6 = !!(s.wins4 && s.usable6 && s.masq6 && length(s.nets6) && s.lan6);
     return { nets: [...(s.lease4 ?? [...s.nets4, ...s.routers4]), ...s.nets6], share6,
              lan: s.wins4 && !share6 && !s.grace ? 'pause' : 'resume', ahead: !!s.wins4 };
 };
@@ -291,29 +304,39 @@ export function resume(env) {
     return true;
 };
 
+// a route of the LAN's global IPv6 prefix on DEV (not a host route: the clients' that odhcpd and ndp-learn add, which
+// can outlast the prefix)
+function lan_route(r, dev) {
+    return r.oif == dev && r.family == INET6 && (r.table ?? MAIN) == MAIN && !!match(r.dst || '', /^[23]/) &&
+           !match(r.dst, /\/128$/);
+}
 // whether the LAN has a global IPv6 prefix to send anywhere (the carrier's, relayed: ndp-learn routes it to the LAN)
 export function lan_prefix(env) {
     let dev = env.bus.call('network.interface.lan', 'status', {})?.l3_device;
     if (!dev) return false;
     let k = env.kernel();
     for (let r in k.routes || [])
-        if (r.oif == dev && r.family == INET6 && (r.table ?? MAIN) == MAIN && match(r.dst || '', /^[23]/)) return true;
+        if (lan_route(r, dev)) return true;
     for (let a in k.addrs || [])
         if (a.dev == dev && a.family == INET6 && (a.scope ?? 0) == 0 && match(a.address || '', /^[23]/)) return true;
     return false;
 };
 
 // ------------------------------------------------------------------------------ the station (MU300's wifi-client)
-const STATION = ['accept_ra', 'autoconf', 'ra_defrtr_metric', 'accept_ra_rt_info_max_plen'];
+const STATION = ['accept_ra', 'autoconf', 'ra_defrtr_metric', 'accept_ra_rt_info_min_plen', 'accept_ra_rt_info_max_plen'];
+// the station's IPv6 default route ahead of mobile data's: the Wi-Fi's metric (METRIC, wifi-client.conf: its IPv4 route's,
+// which stays the user's), within what ra_defrtr_metric takes (the kernel refuses 0) and ahead of the bearer's RA route
+// (1024) - IPv6 follows the IPv4 choice
 function station_metric(env, p) {
-    let m = null;
-    for (let l in split(env.read(p.conf) || '', '\n')) { let x = whole(l, /^METRIC=([0-9]+)$/); if (x) m = x[1]; }
-    return m ?? '50';
+    let m = 50;
+    for (let l in split(env.read(p.conf) || '', '\n')) { let x = whole(l, /^METRIC=([0-9]+)$/); if (x) m = +x[1]; }
+    return '' + (m < 1 ? 1 : m > 1023 ? 1023 : m);
 }
-// station_on(ENV, P, DEV): DEV takes the network's RA (accept_ra 2: the device forwards), its default route at the
-// Wi-Fi's metric, and Route Information Options up to /64 where the kernel has them (their routes are denied with the
-// rest); what it had is kept for station_off. A kernel without ra_defrtr_metric could not put the route ahead of mobile
-// data's: no IPv6 from the Wi-Fi then.
+// station_on(ENV, P, DEV): DEV takes the network's RA (accept_ra 2: the device forwards), its default route behind
+// mobile data's until the daemon has decided (station_route puts it ahead while the Wi-Fi holds IPv4: a station without
+// a daemon never takes IPv6 from mobile data), and Route Information Options from a site's width (SITE6) up to /64
+// where the kernel has them (their routes are denied with the rest); what it had is kept for station_off. A kernel
+// without ra_defrtr_metric could not keep the route behind mobile data's: no IPv6 from the Wi-Fi then.
 export function station_on(env, p, dev) {
     if (!env.sysctl(dev, 'accept_ra')) return false;
     if (!env.exists(p.station)) {
@@ -321,9 +344,10 @@ export function station_on(env, p, dev) {
         for (let k in STATION) was[k] = env.sysctl(dev, k);
         env.write(p.station, sprintf('%J\n', was));
     }
-    if (!env.sysctl(dev, 'ra_defrtr_metric', station_metric(env, p))) return !!env.sysctl(dev, 'accept_ra', '0');
+    if (!env.sysctl(dev, 'ra_defrtr_metric', '' + BEHIND6)) return !!env.sysctl(dev, 'accept_ra', '0');
     env.sysctl(dev, 'autoconf', '1');
     env.sysctl(dev, 'accept_ra', '2');
+    env.sysctl(dev, 'accept_ra_rt_info_min_plen', '' + SITE6);
     env.sysctl(dev, 'accept_ra_rt_info_max_plen', '64');
     return true;
 };
@@ -345,12 +369,16 @@ export function station_off(env, p, dev) {
     env.unlink(p.station);
 };
 // the station's IPv6 default route ahead of mobile data's (the Wi-Fi's metric) or behind it; a route there at the other
-// metric is replaced at the next RA, solicited now. True when it solicited one (a new time for IPv6).
-function station_route(env, p, dev, ahead, s) {
+// metric is replaced at the next RA, solicited now - once for each change of the metric it is wanted at (ST.metric6,
+// ST.solicited6): a default route the RA does not move (an RIO's, a route of the user's) is left alone rather than
+// solicited for at every RA. True when it solicited one (a new time for IPv6).
+function station_route(env, p, dev, ahead, s, st) {
     let want = ahead ? station_metric(env, p) : '' + BEHIND6;
     if (env.sysctl(dev, 'ra_defrtr_metric') == null || env.sysctl(dev, 'accept_ra') == '0') return false;
-    if (env.sysctl(dev, 'ra_defrtr_metric') != want) env.sysctl(dev, 'ra_defrtr_metric', want);
-    if (s.default6 == null || '' + s.default6 == want) return false;
+    if (env.sysctl(dev, 'ra_defrtr_metric') != want && !env.sysctl(dev, 'ra_defrtr_metric', want)) return false;
+    if (st.metric6 != want) { st.metric6 = want; st.solicited6 = false; }
+    if (s.default6 == null || '' + s.default6 == want || st.solicited6) return false;
+    st.solicited6 = true;
     resolicit(env, dev);
     return true;
 }
@@ -359,7 +387,8 @@ function station_route(env, p, dev, ahead, s) {
 // watch(ENV, P, DEV): the uplink's rules and the LAN's IPv6, from the kernel's events. ENV gives timer(MS, CB) (one-shot,
 // cancel()), listen(CB) (rtnetlink messages: { cmd, msg }), signal(NAME, CB); P.ipv6(ENV, DEV, AHEAD) puts the uplink's
 // IPv6 default ahead of mobile data's or behind it (the relay's), else the station's metric (P.station: a station that
-// solicits an RA when the daemon starts - it has just joined - and on USR1, the link back, and drops its IPv6 on USR2).
+// solicits an RA when the daemon starts - it has just joined - and on USR1, the link back, each once it has IPv4, and
+// drops its IPv6 on USR2).
 export function watch(env, p, dev) {
     let st = { settle: null, grace: null, up4: null, want_resolicit: !!p.station, want_drop: false, last: null };
     let step;
@@ -385,11 +414,18 @@ export function watch(env, p, dev) {
             schedule(0);
         });
     }
+    // the LAN's device, once netifd has it (the daemon can start before netifd, at the boot's join)
+    function lan_dev() {
+        if (!st.lan) st.lan = env.bus.call('network.interface.lan', 'status', {})?.l3_device;
+        return st.lan;
+    }
     function relevant(m, cmd) {
-        if (cmd == NEWADDR || cmd == DELADDR) return m.dev == dev;
+        if (cmd == NEWADDR || cmd == DELADDR)
+            return m.dev == dev || (m.family == INET6 && (m.scope ?? 0) == 0 && m.dev == lan_dev());
         if ((m.table ?? MAIN) != MAIN) return false;
-        // a route of the uplink's, or an IPv4 default route anywhere (which uplink has the IPv4 internet)
-        return m.oif == dev || (m.family == INET && is_default(m));
+        // a route of the uplink's, an IPv4 default route anywhere (which uplink has the IPv4 internet), or the LAN's IPv6
+        // prefix (the carrier's, which mobile data's bearer brings and takes: lan6)
+        return m.oif == dev || (m.family == INET && is_default(m)) || (m.family == INET6 && lan_route(m, lan_dev()));
     }
     step = function() {
         let lock = env.lock(p.lock);
@@ -397,8 +433,13 @@ export function watch(env, p, dev) {
         let d = null;
         try {
             if (st.want_drop) { st.want_drop = false; end_grace(); resolicit(env, dev); }
-            if (st.want_resolicit) { st.want_resolicit = false; resolicit(env, dev); arm_grace(); }
             let s = observe(env.kernel(), dev);
+            // the start (just joined) and the link back: an RA solicited once wlan0 has its IPv4 again - the IPv4 choice
+            // sets the metric the RA's default route comes at, which then needs no second solicitation
+            if (st.want_resolicit && s.up4) {
+                st.want_resolicit = false; resolicit(env, dev); arm_grace();
+                s = observe(env.kernel(), dev);
+            }
             // a new IPv4 address after none (a lease after the link came back, the relay up): a new time for IPv6
             if (s.up4 && st.up4 === false) arm_grace();
             st.up4 = s.up4;
@@ -406,12 +447,15 @@ export function watch(env, p, dev) {
             s.wins4 = s.up4 && env.route4() == dev;
             s.masq6 = masq6(env);
             s.grace = st.grace != null;
+            s.lan6 = lan_prefix(env);
             d = decide(s);
             // (a solicitation takes the station's IPv6 away for a moment: a new time for it, never a pause meanwhile)
-            let solicited = p.ipv6 ? p.ipv6(env, dev, d.ahead) : station_route(env, p, dev, d.ahead, s);
+            let solicited = p.ipv6 ? p.ipv6(env, dev, d.ahead) : station_route(env, p, dev, d.ahead, s, st);
             if (solicited) { arm_grace(); if (d.lan == 'pause') d.lan = 'resume'; }
+            // the rules from the view after it, at the next decision (this one's went with the solicitation)
             let was = registered(env, p);
-            if (!was || was.dev != dev || sprintf('%J', was.nets) != sprintf('%J', d.nets) || was.share6 != d.share6) {
+            if (!solicited &&
+                (!was || was.dev != dev || sprintf('%J', was.nets) != sprintf('%J', d.nets) || was.share6 != d.share6)) {
                 if (register(env, p, dev, d.nets, d.share6)) remember(env, p, dev, d.nets, d.share6, s.nets6);
                 else {
                     env.log(sprintf('fw4 would not take the rules for %s (%s)', dev, join(' ', d.nets)));
@@ -459,11 +503,23 @@ export function environment(bus) {
         exec: cmd => system(cmd + ' </dev/null >/dev/null 2>&1'),
         kernel: () => ({ addrs: [...dump(C.RTM_GETADDR, C.AF_INET), ...dump(C.RTM_GETADDR, C.AF_INET6)],
                          routes: [...dump(C.RTM_GETROUTE, C.AF_INET), ...dump(C.RTM_GETROUTE, C.AF_INET6)] }),
-        route4: () => rtnl.request(C.RTM_GETROUTE, 0, { family: C.AF_INET, dst: PUBLIC4 })?.oif,
+        // the device of the IPv4 default route the lookup for PUBLIC4 reaches (the FIB entry it matched). A more specific
+        // route can have that address - a carrier's resolver through the bearer (mu300cell's table for the device's own
+        // traffic, such as this lookup): then the default routes of the table it matched in decide, or the main table's
+        route4: function() {
+            let r = rtnl.request(C.RTM_GETROUTE, 0, { family: C.AF_INET, dst: PUBLIC4, flags: C.RTM_F_FIB_MATCH });
+            if (!r || is_default(r)) return r?.oif;
+            let all = filter(dump(C.RTM_GETROUTE, C.AF_INET), d => is_default(d)), best = null;
+            let defaults = filter(all, d => (d.table ?? MAIN) == (r.table ?? MAIN));
+            for (let d in length(defaults) ? defaults : filter(all, d => (d.table ?? MAIN) == MAIN))
+                if (best == null || (d.priority ?? 0) < (best.priority ?? 0)) best = d;
+            return best && (best.type ?? UNICAST) == UNICAST ? best.oif : null;
+        },
+        // (a value the kernel refuses - ra_defrtr_metric 0 - is lost with the buffered write's error: read back)
         sysctl: function(dev, key, value) {
             let path = '/proc/sys/net/ipv6/conf/' + dev + '/' + key;
             if (value == null) { let v = fs.readfile(path); return v == null ? null : trim(v); }
-            return fs.writefile(path, value + '\n') != null;
+            return fs.writefile(path, value + '\n') != null && trim(fs.readfile(path) ?? '') == '' + value;
         },
         read: path => fs.readfile(path),
         exists: path => fs.access(path),
@@ -519,10 +575,14 @@ export function status(env, p, dev) {
     let s = observe(env.kernel(), dev), was = registered(env, p);
     if (!(s.up4 && env.route4() == dev))
         push(lines, 'ipv6        mobile data carries IPv4, and the USB clients\' IPv6 with it');
+    else if (s.usable6 && !lan_prefix(env))
+        push(lines, 'ipv6        it has IPv6, but the LAN has no IPv6 prefix (mobile data has none): no IPv6 for the USB clients');
     else if (was?.share6 && s.usable6)
-        push(lines, lan_prefix(env)
-            ? sprintf('ipv6        the USB clients use it for IPv6 too (NAT66; %s denied)', join(' ', s.nets6))
-            : 'ipv6        it has IPv6, but the LAN has no IPv6 prefix (mobile data has none): no IPv6 for the USB clients');
+        push(lines, sprintf('ipv6        the USB clients use it for IPv6 too (NAT66; %s denied)', join(' ', s.nets6)));
+    else if (s.sourced6 && !s.usable6)
+        push(lines, 'ipv6        its IPv6 default route is only for its own prefix (source routing: the IPv6 companion\'s ' +
+             (env.exists(RECORD) ? 'sourcefilter): paused for the USB clients (they use IPv4 through it)'
+                                 : 'sourcefilter): the USB clients still use mobile data for IPv6'));
     else if (env.exists(RECORD))
         push(lines, 'ipv6        none on that network: paused for the USB clients (they use IPv4 through it)');
     else
