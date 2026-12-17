@@ -29,7 +29,7 @@
 | [kanoqwq/mu300-linux#7](https://github.com/kanoqwq/mu300-linux/pull/7) | `f63003a02b` | 保留待实机 | 锁定 Linux 会改变自动回 Android 的约定，默认使用 5 次回退。 |
 | [kanoqwq/mu300-linux#6](https://github.com/kanoqwq/mu300-linux/pull/6) | `e16d305356` | MU300 已合入 | 将 JSON 备份与已有 CSV 导入导出分开命名。保留活动 SIM 验证、ACL、流量策略与导入确认。 |
 | [kanoqwq/mu300-linux#5](https://github.com/kanoqwq/mu300-linux/pull/5) | `c41006aa4d` | 使用已有实现 | 来电转发现用 NR0 事件和现有 AT owner。原定时 CLCC 轮询暂缓，接听／结束／未接的额外事件仍可另行适配。 |
-| [kanoqwq/mu300-linux#4](https://github.com/kanoqwq/mu300-linux/pull/4) | `fa7034a597` | 使用已有实现 | 采用新主线旧入口别名和共用安装器；运行时 M3 标签和 NFC 差异保留待验证。 |
+| [kanoqwq/mu300-linux#4](https://github.com/kanoqwq/mu300-linux/pull/4) | `fa7034a597` | 使用已有实现 | 采用新主线旧入口别名和共用安装器。2026-12-17：M3 上 `mu300-nfc` 在碰 GPIO 和 I2C 之前退出，网页显示不支持 NFC（e05dcece8，只有离线测试，没有 M3 实机）；运行时 M3 型号标签不采用。 |
 | [kanoqwq/mu300-linux#3](https://github.com/kanoqwq/mu300-linux/pull/3) | `6490c4f4b1` | 按平台保留 | 原提案会恢复已撤回的能力 APK 政策。对应功能只在上游代码树保留。 |
 | [kanoqwq/mu300-linux#2](https://github.com/kanoqwq/mu300-linux/pull/2) | `2153040fed` | MU300 已移植 | 保留 Francis Chen 作者和原始提交引用。独立运行测试覆盖双通道、第二通道缺失和指定通道。 |
 | [kanoqwq/mu300-linux#1](https://github.com/kanoqwq/mu300-linux/pull/1) | `d6a35a1c9c` | 保留草稿 | 只适用于已确认的特定 V50 板型。缺少整理后版本的实机证据。 |

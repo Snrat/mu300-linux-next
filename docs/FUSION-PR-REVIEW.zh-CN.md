@@ -23,7 +23,7 @@
 | kanoqwq#1 V50 board 2 启动前 SIM1 路由（草稿） | 大部分概念已在主线：`mu300-v50-sim preinit`（1ba12fd4，`docs/V50-SIM-SOURCES-20261106.zh-CN.md`）在 `modem_control` 之前恢复保存的选卡 | 不采纳（被 preinit 取代；V50 复测现行版本，症状仍在再议） | 仅 V50 board 2 双内置卡实机，项目无此硬件 |
 | kanoqwq#2 modem-log-drain 同时读 spool-7-5 | 完全：`rootfs/overlay/opt/mu300/bin/modem-log-drain` 与 PR 内容逐字节一致（869f3526，保留署名） | 合入（已完成，无需再动） | 已有 F50 上的原始实测；U30 Air/M3 补测 `/proc/devices` 是否有 `spool-7-5`；Pro 树未带此改动，机型存在性未证 |
 | kanoqwq#3 内置 nft socket/TPROXY 能力包 | 否（主线没有 `openwrt/nft-builtins`）；与现行架构约定冲突 | 不采纳 | 无（政策问题，不是测试问题） |
-| kanoqwq#4 识别 M3 MU5352 | 部分：安装/启动链别名已由主线 494958b5、37bba73a 补全；运行时 `mu300-device --model`、OpenWrt 型号标签、M3 NFC 拦截不在主线 | 改写后合入（仅运行时部分） | M3 实机（可用）：型号标签、NFC 命令是否在 M3 上碰 GPIO190/I2C 0x57、U30 Air 回归 |
+| kanoqwq#4 识别 M3 MU5352 | 部分：安装/启动链别名已由主线 494958b5、37bba73a 补全；M3 NFC 拦截 2026-12-17 已改写合入（e05dcece8：`mu300-nfc` 见 M3 标记退出码 3，网页显示不支持）；运行时 `mu300-device --model`、OpenWrt 型号标签不在主线 | NFC 部分已合入；型号标签不采纳 | M3 实机（可用）：型号标签、NFC 命令是否在 M3 上碰 GPIO190/I2C 0x57、U30 Air 回归 |
 | kanoqwq#5 来电通知（ringing/answered/ended/missed） | 部分：主线已有 NR0 驱动的 `unisoc-modem/call-notify`（`docs/INCOMING-CALL-ALERTS.zh-CN.md`），只覆盖来电提醒 | 不采纳（CLCC 常驻轮询违反 NR0 规则）；接听/结束/未接事件另行基于 NR0 改写 | U30 Air/M3 真实来电全流程（响铃→接听→挂断、未接、两张卡）；Webhook 投递 |
 | kanoqwq#7 恢复“锁定 Linux” | 维护主线没有；上游 dikeckaan 树有并在 U30 Air 7.2.9 实测（`upstream/dikeckaan/boot/init`、README 的 Locked Linux） | 改写后合入（必须 U30 Air/M3 实机后才可合入） | U30 Air/M3：锁定→misc 位、新内核试启动、成功后重新锁定、断电 N 次、根文件系统不可用时的 USB 救援与手动回 Android |
 | kanoqwq#8 WCN 转储/复位与掉电串行化 | 完全：a9f0f951 已署名采纳并扩展；`wcn_boot.c`、`wcn_procfs.c` 含 `wcn_mu300_reserve_reset_dump()`、`reset_dump_safe`、`fail_count` 清零 | 合入（已完成，无需再动） | 已有离线测试；U30 Air/M3 的 WCN 触发复位与关机竞争只能实机复现，仍记为未硬件验证 |
