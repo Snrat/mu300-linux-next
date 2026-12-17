@@ -43,16 +43,28 @@ E5 使用独立的 ModemManager 路径，不移植 mu300cell 脚本。
   在 `99-u30pro` 之前运行），Pro 出厂 `/etc/config/network` 的 `wan` 没有跃点，首次启动就得到 100，`wwan` 的 40
   不变。于是 Wi-Fi 连着时 IPv4 走 Wi-Fi（40、50 都小于 100），Wi-Fi 断开、路由撤掉后回落移动数据。只看
   `proto` 为 `mu300cell` 的 `wan`：保留的配置里 `wan` 若是用户自己的上行（比如 DHCP），不给它设跃点。
-- `wan` 的跃点只管 IPv4：IPv6 的默认路由不受它影响（`mu300cell-v6.sh` 报 4096，承载上的 RA 路由是内核的
-  1024）。IPv6 由 `wifi-client` 自己处理（2026-12-17 用户决定，目的是省流量）：加入的网络有 IPv6 时，`wlan0`
-  从它的 RA 拿地址和默认路由，跃点用 `ra_defrtr_metric` 设成 Wi-Fi 的 50，排在移动数据前面，USB 电脑的 IPv6
-  也经 Wi-Fi 出去（wan 区的 NAT66，只能上网）；没有 IPv6 时暂停 LAN 的 IPv6（odhcpd 发路由器寿命 0 的 RA，
-  电脑立刻删掉 IPv6 默认路由，改用经 Wi-Fi 的 IPv4），离开或网络有了 IPv6 后恢复。见 FINDINGS 14b。U30 Pro
-  的中继同样处理（`mu300.relay-share`，见 [Pro Wi-Fi 中继](../platforms/ums9632/docs/WIFI-RELAY.zh-CN.md)）。
+- `wan` 的跃点直接管 IPv4，IPv6 跟着 IPv4 走（2026-12-17 用户决定，目的是省流量；第三轮评审定下的做法，
+  MU300 的 `wifi-client` 和 U30 Pro 的中继是同一份代码 `mu300.uplink-share`）：Wi-Fi 拿着 IPv4 默认路由时
+  （按内核对一个公网地址的路由查询，用户的跃点都算在里面，不发包），加入的网络有 IPv6，`wlan0` 就从它的 RA
+  拿地址和默认路由，跃点用 `ra_defrtr_metric` 设成 Wi-Fi 的 50，排在移动数据的两条（承载上内核的 RA 路由
+  1024、`mu300cell-v6.sh` 报的 4096）前面，USB 电脑的 IPv6 也经 Wi-Fi 出去（wan 区的 NAT66，只能上网）；没有
+  IPv6 时暂停 LAN 的 IPv6（odhcpd 发路由器寿命 0 的 RA，电脑立刻删掉 IPv6 默认路由，改用经 Wi-Fi 的 IPv4），
+  离开、断线或网络有了 IPv6 后恢复。用户让移动数据优先时（`wan` 跃点比 Wi-Fi 的小，或者恢复的旧备份里 `wan`
+  没有跃点、即 0），IPv4 和 LAN 的 IPv6 都走移动数据，不暂停，`wlan0` 的 IPv6 默认路由排到承载后面（8192）。
+  见 FINDINGS 14b。U30 Pro 的中继同样处理，只是它的 IPv6 默认路由由 odhcp6c 按 RA 的优先级给跃点（中等优先级
+  是 512），不随 `wwan` 的跃点：中继拿不到 IPv4 默认路由时（“优先蜂窝”的 `wwan` 跃点 200）把伴随接口 `wwan6`
+  停掉，见 [Pro Wi-Fi 中继](../platforms/ums9632/docs/WIFI-RELAY.zh-CN.md)。
+- IPv6 的“只能上网”只能拒绝那个网络公布出来的东西：`wlan0` 地址所在的前缀、它给 `wlan0` 的路由（RA 的
+  on-link 前缀，内核接收 RIO 时还有 RIO 的路由；MU300 的 6.18.67 没开 `CONFIG_IPV6_ROUTER_PREF`，不接收 RIO）。
+  同一个网站没公布的其他子网（家里 /56 里的 IoT、访客 /64）和互联网一样是公网地址，分不出来，不拒绝（也不猜
+  /56、/48，会挡住无关的主机）；IPv4 有私有地址段可拒，IPv6 没有。
 - 运营商的 DNS 服务器走承载：`mu300cell.sh` 和 `mu300cell-v6.sh` 给每个 IPv4 解析服务器报一条经承载的 /32
-  路由（跃点、路由表随 `wan`，和 U30 Pro 参考固件的 `u30cell.sh` 一样），不然 Wi-Fi 赢了以后，dnsmasq 会把
-  这些服务器的查询从酒店 Wi-Fi 发出去（只服务自家用户的解析器会拒绝或超时，私有 APN 的解析器地址还会落进
-  那个网络的内网）。
+  路由（跃点、路由表随 `wan`，和 U30 Pro 参考固件的 `u30cell.sh` 一样），`mu300cell-v6.sh` 拿到承载 RA 的路由器后
+  再给每个 IPv6 解析服务器（CGCONTRDP 给的和 `dns6_extra`）报一条经那个路由器的 /128。不然 Wi-Fi 赢了以后，
+  dnsmasq 会把这些服务器的查询从酒店 Wi-Fi 发出去（只服务自家用户的解析器会拒绝或超时，私有 APN 的解析器
+  地址还会落进那个网络的内网）；LAN 的电脑通过 DHCPv6 拿到的运营商 IPv6 DNS 也一样。这些是主路由表里的普通
+  主机路由：发往这些地址的所有流量都走承载，包括 LAN 电脑转发出去的（它们本来就是运营商的解析器），加入的
+  网络里恰好用了同一个地址的主机（比如私有 APN 的解析器地址正好是那个网络的路由器）经 Wi-Fi 到不了。
 - 想让移动数据优先：在 LuCI“网络 → 接口 → wan → 高级设置”里把跃点设成比 Wi-Fi 小的值，更新不会改回来。
   不能和 Wi-Fi 的相同：`wifi-client` 装默认路由用的是 `ip route replace`，跃点相同就会顶掉移动数据的那条，
   Wi-Fi 一断就一条默认路由都没有了，所以 `wifi-client` 发现另一个上行的默认路由跃点和它的一样（默认 50）时

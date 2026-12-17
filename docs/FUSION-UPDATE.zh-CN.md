@@ -91,7 +91,7 @@ LuCI 的“系统 → 系统更新”（`luci-app-mu300` 的 `view/mu300/update.
 
 带过设置的是执行更新的那份 `mu300-update`，不是新镜像里的那份：电脑端 `--update` 上传新包自带的更新程序，从哪个旧版本开始都按新包的规则保留；在设备网页或设备命令行里更新，用的是已装旧系统的更新程序。所以 fusion-1.3.3 及以前的设备经网页升级时，上面“清单登记的文件和目录”还会再丢一次（HTTPS 证书会换一次），从那以后才保留；要在这一次就保留，用电脑端 `--update`，或先把要留的路径写进 `/etc/sysupgrade.conf`（fusion-1.2.0 起有效）。
 
-新系统首次启动时，镜像的 uci-defaults 会再运行一次（OpenWrt 的 sysupgrade 保留设置时也是这样）。`90-mu300` 只给从未配置过的配置写首次默认值；带过去的配置有它当初建的 `system.mu300_leds` 节，主机名、时区、语言、主题、指示灯、LAN、WAN、DHCP 和防火墙的设置都保持原样，只补镜像自带的 USB 控制台行，以及旧配置缺少的 `earlyusb` 防火墙区、USB 主机的 DHCP 固定地址（按配置里的 LAN 地址）和 `wan` 的路由跃点（没有设过时为 100，Wi-Fi 上行优先，见 [蜂窝默认路由](CELLULAR-ROUTE-METRIC.zh-CN.md)）。U30 Pro、F50 Pro 的 `99-u30pro` 只写调制解调器接线（AT 端口、两个卡槽）。以前这两个脚本每次更新后都会把这些设置改回默认值：U30 Air 从 `fusion-1.0.0` 升级到 `fusion-1.1.0` 后，用户改过的主机名变回了机型名。
+新系统首次启动时，镜像的 uci-defaults 会再运行一次（OpenWrt 的 sysupgrade 保留设置时也是这样）。`90-mu300` 只给从未配置过的配置写首次默认值；带过去的配置有它当初建的 `system.mu300_leds` 节，主机名、时区、语言、主题、指示灯、LAN、WAN、DHCP 和防火墙的设置都保持原样，只补镜像自带的 USB 控制台行，以及旧配置缺少的 `earlyusb` 防火墙区、USB 主机的 DHCP 固定地址（按配置里的 LAN 地址）和 `wan` 的路由跃点（没有设过时为 100，Wi-Fi 上行优先，见 [蜂窝默认路由](CELLULAR-ROUTE-METRIC.zh-CN.md)）。U30 Pro、F50 Pro 的 `99-u30pro` 只写调制解调器接线（AT 端口、两个卡槽），并给以前配好、还没有 IPv6 伴随接口的 Wi-Fi 中继补上一个（`u30pro-relay-share migrate`，用户自己的不动，见 [Pro Wi-Fi 中继](../platforms/ums9632/docs/WIFI-RELAY.zh-CN.md)）。以前这两个脚本每次更新后都会把这些设置改回默认值：U30 Air 从 `fusion-1.0.0` 升级到 `fusion-1.1.0` 后，用户改过的主机名变回了机型名。
 
 状态和备份在 Linux 分区的 `.fusion-update/` 里：`status.json`、`index/`、`download/`、`rollback/`（上一版本的 boot 备份和计划）。MU300 的 boot 只按 48 MiB 以内加尾部 64 字节校验和写入，之后的持久启动日志每次启动都会变，不影响回退。
 
