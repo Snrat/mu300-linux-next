@@ -3,7 +3,8 @@
 //   device-add IFNAME      a network device appeared (net hotplug): the relay's own gets its rules and the daemon
 //   device-remove IFNAME   a network device went (net hotplug): the relay's rules and daemon go, the LAN's IPv6 back
 //   boot                   the LAN is up (iface hotplug): a pause a crash or a reboot left, undone, unless the daemon runs
-//   migrate                an update kept a relay without its IPv6 companion: added (etc/uci-defaults/99-u30pro)
+//   migrate                an update kept a relay without its IPv6 companion: added, and the companions there noted
+//                          (etc/uci-defaults/99-u30pro)
 //   watch IFNAME           the daemon (procd)
 // The hotplug handlers hold the relay's lock for every action but watch, which takes it itself.
 import { connect } from 'ubus';
@@ -27,7 +28,7 @@ else if (action == 'boot') {
 } else if (action == 'watch') {
     let uloop = require('uloop');
     uloop.init();
-    let watching = share.watch(env, relay.profile(env.cursor(), bus), dev);
+    let watching = share.watch(env, relay.profile(), dev);
     uloop.run();
     watching = null;
 }

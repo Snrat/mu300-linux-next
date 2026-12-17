@@ -273,10 +273,15 @@ export function decide(s) {
 // ------------------------------------------------------------------------------------ the LAN's IPv6: pause, resume
 // pause(ENV, BY): the LAN's IPv6 default route withdrawn - odhcpd as a server with router lifetime 0, staged only, with
 // the pause's MARK. hybrid follows a relaying master (odhcpd resolves it to relay), which passes the carrier's router
-// lifetime on: it is staged as a server too. The record first: without it no pause.
+// lifetime on: it is staged as a server too. The record first: without it no pause. A record whose staged values are
+// all gone (a reboot forgot them, someone reverted them) is no pause: it is made anew from what dhcp.lan has now.
 export function pause(env, by) {
-    if (env.exists(RECORD)) return false;
-    let c = env.cursor(), ra = c.get('dhcp', 'lan', 'ra'), lifetime = c.get('dhcp', 'lan', 'ra_lifetime');
+    let c = env.cursor(), ra = c.get('dhcp', 'lan', 'ra'), lifetime = c.get('dhcp', 'lan', 'ra_lifetime'), was = null;
+    if (env.exists(RECORD)) {
+        try { was = json(env.read(RECORD) || ''); } catch (e) { was = null; }
+        if (type(was) != 'object' || (was.staged_ra != null && ra == was.staged_ra) || lifetime == was.staged_ra_lifetime)
+            return false;
+    }
     if (!(ra in ['relay', 'server', 'hybrid'])) return false;   // no RA to the LAN: nothing to withdraw
     let staged_ra = ra == 'server' ? null : 'server';
     if (!env.write(RECORD, sprintf('%J\n', { by, ra, ra_lifetime: lifetime, staged_ra, staged_ra_lifetime: '0',
