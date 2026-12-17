@@ -601,19 +601,62 @@ hostapd can do by itself.
 
 On OpenWrt the same job is `/etc/init.d/mu300-wifi-client` (S15, before netifd at S20 and before the firewall's own
 start at S19). There the Wi-Fi uplink is shared with the USB clients **for the internet only**, the policy of
-dikeckaan/mu300-linux's `wifi-client`: forwarded IPv4 to private, link-local, CGNAT, multicast and other
-special-purpose ranges, to the joined network's own subnet and to its router is rejected, all forwarded IPv6 too;
-from that network only answers come in, nothing is forwarded to the LAN (dropped) and the device's services are
-closed to it (rejected), as fw4's wan zone does for the modem; a network on the LAN's own subnet (another of these
-devices' hotspots, say) is not joined at all. The rules (NAT included) are fw4's own, handed to it
-as procd service data (`ubus call service list '{"name":"wifi-client"}'`), so they exist only while the client holds
-the radio and `/etc/config/firewall` never changes: without a joined network fw4's ruleset is exactly what it was,
-the hotspot and mobile data untouched. fw4 puts service rules ahead of the configured ones, so a changed zone default
-or a user's rule does not open `wlan0`. Order: the rules are loaded before the supplicant starts (`wifi-client`
-starts the firewall itself at the boot join), the subnet is in them before the address is on `wlan0`, and they go
-only once the radio has left; what fw4 loaded is checked each time, and no join (or no address) without it.
-`tests/test_wifi_client_sharing.py` checks it with packets in OpenWrt 25.12.6's own procd, netifd and fw4; not on
-the device yet.
+dikeckaan/mu300-linux's `wifi-client`, done its way:
+
+* `wlan0` joins fw4's **wan zone** (its `device` list in `/etc/config/firewall`, added at the first join and left
+  there, as the original does). So the LAN reaches the Wi-Fi exactly as far as it reaches mobile data: through the
+  user's lan->wan forwarding, under the user's own rules (a forwarding switched off as a kill switch, a blocked host),
+  NATed, with fw4's "ct state invalid drop" before the NAT and the zone's MSS clamping (`mtu_fix`). A guest zone that
+  forwards to wan gets the internet through it the same way. It is done at the first join rather than in `90-mu300`,
+  so a device that never uses `wifi-client` keeps its configuration and ruleset (also a hotspot in a network of its
+  own, where `wlan0` is not a port of `br-lan`), and the U30 Pro images are not touched (their own `wifi-client`;
+  their relay is `wwan` on `wlan1`, in the wan zone by network). While `wlan0` is the hotspot it is a port of
+  `br-lan`, which is all fw4 sees, so the entry does nothing then.
+* On top, **denies of its own**, fw4 rules handed over as procd service data (`ubus call service list
+  '{"name":"wifi-client"}'`), which exist only while the client holds the radio: forwarded IPv4 out of `wlan0` to
+  private, link-local, CGNAT, multicast and other special-purpose ranges, to the joined network's own subnet and to its
+  router is rejected, and all forwarded IPv6, from every zone; from that network nothing new is forwarded (dropped) and
+  the device's services are closed to it (rejected) - ping, IPv6 neighbour discovery and router advertisements
+  included, so it does not answer ping there (the original let rate-limited ping and ND in; this keeps the "nothing new
+  reaches the device" rule, and DHCP is not affected: a renewal's answer is a reply, and udhcpc rebinds on a raw
+  socket). fw4 puts service rules ahead of the zones and the configured rules, and these only deny: no zone policy or
+  user rule opens `wlan0` to that network, and they let nothing through that the configuration denies. The
+  special-purpose list is the original's; the documentation ranges (TEST-NET-1 to -3) are not in it, as nothing on the
+  internet uses them, and a network that uses one for its own LAN has it denied as its subnet.
+* A network on the LAN's own subnet (another of these devices' hotspots, say) is not joined at all.
+
+The first version (769dc808b) accepted the LAN's traffic to `wlan0` in a service rule of its own, with its own NAT and
+`wlan0` in no zone. fw4 parses service rules before the user's rules and forwardings, so that ACCEPT came first: a
+lan->wan forwarding switched off or a blocked host still reached the internet over the Wi-Fi, a tunnel's kill switch
+built that way leaked in the clear, packets conntrack calls invalid (SYN+FIN, a FIN after the flow expired) left
+`wlan0` with the LAN client's own address (fw4's "Prevent NAT leakage" drop is in the wan zone's chain, and service
+rules cannot match conntrack state), and a guest zone got nothing. Found in review, measured in the container; the
+wan-zone design above fixes all of it (the same probes, `tests/test_wifi_client_sharing.py`).
+
+Order: the zone entry and the rules are loaded before the supplicant starts (`wifi-client` starts the firewall itself
+at the boot join), the subnet is in them before the address is on `wlan0`, and they go only once the radio has left -
+until it has, `disconnect`, `forget` and another join refuse and give nothing else the radio (the hotspot included).
+What fw4 loaded is checked each time (the four rules, the subnet in the set, `wlan0` in the wan zone's chains), and no
+join (or no address) without it. The rules are fw4's as long as fw4 is loaded: `/etc/init.d/firewall stop` takes them
+with all of fw4's table, mobile data's protection included, and `firewall restart` for a moment (the original's own nft
+tables survive both). Accepted as the user's own action; `wifi-client status` then says "not shared".
+
+The Wi-Fi wins over mobile data (metric 50 against 100, below), and the device falls back to mobile data when the
+Wi-Fi's route goes: at `disconnect`; when the link is lost, from the supplicant's events (`wpa_cli -a`: the address and
+its routes go at once, udhcpc gives the lease up, and asks again when the link is back); and when the lease runs out -
+udhcpc stays to renew it (it used to run with `-q`, keeping the address past its lease), and a new address is applied
+as a join's (old address off, new subnet in the rules, then the address). One `wifi-client` at a time (`flock` on
+`/run/mu300-wifi-client.lock`, as the original): the boot's join, the toolkit's commands and the link events no longer
+change the radio and the rules under each other. And the hotspot is given back only if it was on when the client took
+the radio: on OpenWrt it used to count as on whatever its setting (`wpad`'s processes always run, and the check ended
+in `is_openwrt ||`), so every `disconnect` and failed join switched on a hotspot the user had switched off. Whether it
+was on is kept in `/etc/mu300/wifi-client-had-ap`, since the saved `disabled=1` that keeps netifd off the radio makes
+the hotspot look off at the boot join after a reboot.
+
+`tests/test_wifi_client_sharing.py` checks it with packets in OpenWrt 25.12.6's own procd, netifd and fw4, with the
+shipped configuration (the real `90-mu300`) and mobile data up; `tests/test_wifi_client_openwrt.py` the order, the lock,
+the lease, the link events and the hotspot. Not on the device yet: the SC2355's disconnect events, a real lease
+renewal and flow offloading (no flowtables in the test kernel) are unverified there.
 
 **WPA3/SAE does not work**: wpa_supplicant negotiates SAE correctly but every association is rejected with
 `status_code=1`, so Wi-Fi 7 / WPA3-only networks (a "MLO" SSID, for instance) cannot be joined. WPA2 works;

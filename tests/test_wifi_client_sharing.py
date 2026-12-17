@@ -2,28 +2,35 @@
 (procd, netifd, fw4 and nft as they are), and the networks around it are namespaces of the host's kernel:
 
     LAN client (L)  192.168.77.50 --usb0-- br-lan  [device]  wlan0 -- the Wi-Fi side (W): a hotspot client, or the
-                                                                      network wifi-client joins (198.51.100.0/24)
+    guest (G)       192.168.88.50 --gst0-- guest              |        network wifi-client joins (198.51.100.0/24)
                                                      sipa_eth0 -- mobile data (C): 192.0.2.1
 
 On both uplinks "the internet" is 203.0.113.9. The radio parts of wifi-client (iw, wpa_supplicant, wpa_cli, udhcpc)
-are stubs; the rest is the real script, the real fw4 and the real kernel path. The test checks, with TCP connections:
+are stubs - udhcpc stays to renew as busybox's does, wpa_cli -a hands on link events written to /tmp/wcs/event; the
+rest is the real script, the real fw4 and the real kernel path. The test checks, with TCP (and UDP) connections:
 
   * the hotspot, before wifi-client is ever used: a hotspot client and a LAN client reach the device and the internet
     (through mobile data, NATed);
-  * joined: a LAN client reaches the internet through the Wi-Fi, NATed to the device's address there; the network's
-    own subnet (a public range here, so only the subnet rule catches it), its router and private addresses behind it
-    are refused, and so is IPv6 through it; from that network nothing new reaches the device (SSH, DNS: refused) or
-    the LAN (dropped). Also with the zone defaults opened (input and forward ACCEPT): the rules do not lean on them -
-    and, as the control, without wifi-client's rules the same connections do get through;
+  * joined, with mobile data up: the Wi-Fi wins (the images' metrics) - a LAN client reaches the internet through it,
+    NATed to the device's address there, mobile data idle; so does a guest zone that forwards to wan; the network's
+    own subnet (a public range here, so only the subnet rule catches it), its router, private addresses behind it and
+    IPv6 through it are refused, for the LAN and the guest; from that network nothing new reaches the device (SSH, DNS
+    over TCP and UDP, SSH over IPv6 link-local) or the LAN. Also with the zones opened to mobile data (input and forward
+    ACCEPT, a rule letting SSH in from wan) - and, as the control, without wifi-client's rules the same connections do
+    get through;
+  * the user's own policy holds over the Wi-Fi as over mobile data: with lan->wan forwarding switched off, or one host
+    blocked, the LAN gets nothing through it; packets conntrack calls invalid (SYN+FIN, a FIN with no flow) do not
+    leave with a LAN address;
+  * the link lost: the address goes and mobile data carries the LAN; the link back: the address, and the Wi-Fi, again;
   * the boot join, before the firewall's own start: wifi-client starts it, with the rules;
-  * fw4's ruleset while joined is the one before plus wifi-client's rules and nothing else (mobile data and the LAN
-    as they were), and after "disconnect" it is the one before again; the hotspot and mobile data work as before.
+  * fw4's ruleset while joined is the one before plus wlan0 in the wan zone and wifi-client's rules, and after
+    "disconnect" it is the one before plus wlan0 in the wan zone; the hotspot and mobile data work as before.
 
 fw4 is ours: the image's, with tools/stage-flow-offload.py's change, as build-rootfs.sh stages it. The configuration is
 the one the images ship: the image's own, as config_generate makes it, and the real openwrt/overlay/etc/uci-defaults/90-mu300
 at the first boot (the LAN, wan masq6, the earlyusb zone, mobile data's route metric 100 behind the Wi-Fi's 50). Two
 things differ: mobile data is a static stand-in for the modem's bearer (mu300cell needs the modem), and software flow
-offloading is on only where the host's kernel has flowtables.
+offloading is on only where the host's kernel has flowtables. The user's guest network is added on top.
 
 Needs root (namespaces, and the container's interfaces are made from the host), docker or podman, iproute2, nsenter
 and an OpenWrt image native to this host: MU300_ROUTE_TEST_IMAGE and MU300_ROUTE_TEST_PLATFORM, as for
@@ -83,7 +90,7 @@ DEVICE = {
     'lib/model-name.sh': 'mu300_model_name_or_id() { echo U30Air; }\n',
 }
 # after it: mobile data a static stand-in for the modem's bearer, the rest of wan (its metric) as 90-mu300 left it; flow
-# offloading only once the kernel is known to have flowtables
+# offloading only once the kernel is known to have flowtables; and the user's guest network, which forwards to wan
 BEARER = """uci set network.wan.proto='static'
 uci set network.wan.device='sipa_eth0'
 uci set network.wan.ipaddr='192.0.2.2'
@@ -91,12 +98,28 @@ uci set network.wan.netmask='255.255.255.0'
 uci set network.wan.gateway='192.0.2.1'
 uci -q delete network.wan.apn
 uci -q delete network.wan.pdptype
+uci set network.guest=interface
+uci set network.guest.device='gst0'
+uci set network.guest.proto='static'
+uci set network.guest.ipaddr='192.168.88.1'
+uci set network.guest.netmask='255.255.255.0'
 uci commit network
 uci set firewall.@defaults[0].flow_offloading='0'
+z=$(uci add firewall zone)
+uci set firewall.$z.name='guest'
+uci add_list firewall.$z.network='guest'
+uci set firewall.$z.input='ACCEPT'
+uci set firewall.$z.output='ACCEPT'
+uci set firewall.$z.forward='REJECT'
+f=$(uci add firewall forwarding)
+uci set firewall.$f.src='guest'
+uci set firewall.$f.dest='wan'
 uci commit firewall
 exit 0
 """
-# the radio, as wifi-client sees it: a supplicant that joins at once, and a DHCP server that answers with this lease
+LEASE = 'interface=wlan0 ip=198.51.100.61 mask=24 router=198.51.100.1 dns=198.51.100.1'
+# the radio, as wifi-client sees it: a supplicant that joins at once, a DHCP server that answers with this lease (and a
+# udhcpc that stays to renew it: USR1 asks again, USR2 gives it up), and wpa_cli -a handing on the link events
 STUBS = {
     'iw': """case "$*" in
   *" info") printf '\\ttype managed\\n' ;;
@@ -106,9 +129,18 @@ esac""",
     'wpa_cli': """case "$3" in
   status) [ -e /tmp/wcs/supplicant ] || exit 1; printf 'wpa_state=COMPLETED\\nssid=TestNet\\n' ;;
   terminate) [ -e /tmp/wcs/supplicant ] || exit 1; rm /tmp/wcs/supplicant ;;
+  -a) sh -c 'echo $$ > "$2"
+             while :; do
+                 if [ -e /tmp/wcs/event ]; then e=$(cat /tmp/wcs/event); rm -f /tmp/wcs/event; "$1" wlan0 "$e"; fi
+                 sleep 1
+             done' wpa_cli "$4" "$7" </dev/null >/dev/null 2>&1 & ;;
 esac""",
-    'udhcpc': """while [ $# -gt 0 ]; do [ "$1" = -s ] && s=$2; shift; done
-exec env interface=wlan0 ip=198.51.100.61 mask=24 router=198.51.100.1 dns=198.51.100.1 "$s" bound""",
+    'udhcpc': f"""while [ $# -gt 0 ]; do case $1 in -s) s=$2 ;; -p) p=$2 ;; esac; shift; done
+env {LEASE} "$s" bound
+sh -c 'echo $$ > "$1"
+       trap "env interface=wlan0 $2 deconfig" USR2
+       trap "env {LEASE} $2 bound" USR1
+       while :; do sleep 1; done' udhcpc "$p" "$s" </dev/null >/dev/null 2>&1 &""",
     # busybox ip has no -br (the device has ip-full): the one listing wifi-client reads
     'ip': """if [ "$1 $2 $3 $4" = "-4 -br addr show" ]; then
   a=$(/sbin/ip -4 addr show dev "$5" | awk '$1 == "inet" { print $2; exit }')
@@ -118,7 +150,7 @@ fi
 exec /sbin/ip "$@\"""",
 }
 PROBE = r'''
-import errno, socket, sys, threading, time
+import errno, socket, struct, sys, threading, time
 def family(a):
     return socket.AF_INET6 if ':' in a else socket.AF_INET
 def serve(log, *addrs):
@@ -137,16 +169,57 @@ def serve(log, *addrs):
     print('ready', flush=True)
     while True:
         time.sleep(60)
-def connect(addr, port, timeout):
+def connect(addr, port, timeout, ifname=''):
+    """TCP: ok, timeout or the errno's name (ECONNREFUSED for a reject); ADDR%IFNAME for a link-local one."""
     s = socket.socket(family(addr), socket.SOCK_STREAM)
     s.settimeout(float(timeout))
     try:
-        s.connect((addr, int(port)))
+        s.connect((addr, int(port), 0, socket.if_nametoindex(ifname)) if ifname else (addr, int(port)))
         print('ok')
     except socket.timeout:
         print('timeout')
     except OSError as e:
         print(errno.errorcode.get(e.errno, str(e.errno)))
+def dns(addr, port, timeout):
+    """UDP: a DNS query - answer, refused (an ICMP unreachable) or timeout."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.settimeout(float(timeout))
+    s.connect((addr, int(port)))
+    s.send(b'\x12\x34\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x07openwrt\x03lan\x00\x00\x01\x00\x01')
+    try:
+        s.recv(512)
+        print('answer')
+    except ConnectionRefusedError:
+        print('refused')
+    except socket.timeout:
+        print('timeout')
+def tcp_raw(src, dst, flags):
+    """One TCP segment with these flags, no connection behind it (from port 40000 to port 9999)."""
+    def csum(b):
+        if len(b) % 2:
+            b += b'\0'
+        s = sum(struct.unpack('!%dH' % (len(b) // 2), b))
+        while s >> 16:
+            s = (s & 0xffff) + (s >> 16)
+        return ~s & 0xffff
+    hdr = struct.pack('!HHIIBBHHH', 40000, 9999, 1, 0, 5 << 4, int(flags, 0), 64240, 0, 0)
+    pseudo = socket.inet_aton(src) + socket.inet_aton(dst) + struct.pack('!BBH', 0, 6, len(hdr))
+    hdr = hdr[:16] + struct.pack('!H', csum(pseudo + hdr)) + hdr[18:]
+    socket.socket(socket.AF_INET, socket.SOCK_RAW, socket.IPPROTO_TCP).sendto(hdr, (dst, 0))
+def sniff(seconds):
+    """The sources of the TCP segments to port 9999 seen on eth0, for SECONDS."""
+    s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(0x0800))
+    s.bind(('eth0', 0))
+    s.settimeout(0.2)
+    print('ready', flush=True)
+    end = time.time() + float(seconds)
+    while time.time() < end:
+        try:
+            d = s.recv(2048)[14:]
+        except socket.timeout:
+            continue
+        if d[9] == 6 and struct.unpack('!H', d[(d[0] & 15) * 4 + 2:(d[0] & 15) * 4 + 4])[0] == 9999:
+            print(socket.inet_ntoa(d[12:16]), flush=True)
 '''
 
 
@@ -168,13 +241,21 @@ def without_sharing(ruleset):
     return '\n'.join(line for line in text.splitlines() if 'ubus:wifi-client' not in line)
 
 
+def without_wlan0(ruleset):
+    """The ruleset as it would be without wlan0 in the wan zone: out of every device set it is in."""
+    def drop(m):
+        items = [i for i in m[1].split(', ') if i != '"wlan0"']
+        return items[0] if len(items) == 1 else '{ ' + ', '.join(items) + ' }'
+    return re.sub(r'\{ ((?:[^{}]*, )?"wlan0"(?:, [^{}]*)?) \}', drop, normal(ruleset))
+
+
 @unittest.skipUnless(IMAGE, 'MU300_ROUTE_TEST_IMAGE (an OpenWrt image native to this host) not set')
 @requires('root', 'linux', 'docker', 'ip', 'nsenter', why='namespaces around an OpenWrt container')
 class InternetOnly(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix='wifi-share-'))
         self.name = 'wifi-share-' + uuid.uuid4().hex[:10]
-        self.ns = {k: f'{self.name}-{k}' for k in 'LWC'}
+        self.ns = {k: f'{self.name}-{k}' for k in 'LWCG'}
         self.servers = []
         self.addCleanup(self.cleanup)
         (self.tmp / 'probe.py').write_text(f'PORT = {PORT}\n' + PROBE + '\nglobals()[sys.argv[1]](*sys.argv[2:])\n')
@@ -214,10 +295,10 @@ class InternetOnly(unittest.TestCase):
     def device_ip(self, *args):
         run('nsenter', '-t', self.pid, '-n', 'ip', *args)
 
-    def probe(self, ns, addr, port=PORT, timeout=2):
-        """A TCP connection from namespace NS: ok, timeout or the errno's name (ECONNREFUSED for a reject)."""
-        return run('ip', 'netns', 'exec', self.ns[ns], sys.executable, self.tmp / 'probe.py', 'connect', addr, port,
-                   timeout, timeout=30).stdout.strip()
+    def probe(self, ns, kind, *args):
+        """PROBE's function KIND with ARGS, in namespace NS."""
+        return run('ip', 'netns', 'exec', self.ns[ns], sys.executable, self.tmp / 'probe.py', kind, *args,
+                   timeout=30).stdout.strip()
 
     def serve(self, ns, *addrs):
         log = self.tmp / f'{ns}.log'
@@ -241,10 +322,10 @@ class InternetOnly(unittest.TestCase):
     def ruleset(self):
         return self.dexec('nft list table inet fw4')
 
-    def connects(self, ns, addr, want, what, port=PORT):
-        """A TCP connection from NS to ADDR ends as WANT (ok, timeout, ECONNREFUSED for a reject); on a failure the
-        device's addresses, routes and live ruleset go with the message."""
-        got = self.probe(ns, addr, port)
+    def connects(self, ns, addr, want, what, port=PORT, kind='connect'):
+        """A connection from NS to ADDR ends as WANT (TCP: ok, timeout, ECONNREFUSED for a reject; kind dns, a UDP
+        query: answer, refused, timeout); on a failure the device's addresses, routes and live ruleset go with it."""
+        got = self.probe(ns, kind, addr, port, 2)
         if got != want:
             self.fail(f'{what}: {got}, not {want}\n' + self.dexec('ip addr; ip route; nft list ruleset', check=False))
 
@@ -255,6 +336,22 @@ class InternetOnly(unittest.TestCase):
         self.nsip('W', 'addr', 'flush', 'dev', 'lo', 'scope', 'global')
         self.nsip('W', 'addr', 'add', '192.168.77.60/24', 'dev', 'eth0')
         self.nsip('W', 'route', 'replace', 'default', 'via', '192.168.77.1')
+
+    def wlan0_address(self):
+        return self.dexec("ip -4 -o addr show dev wlan0 | awk '{ print $4 }'").strip()
+
+    def firewall(self, script):
+        """A change to the firewall configuration, applied as LuCI applies one (fw4 reload)."""
+        self.dexec(script + '; uci commit firewall; fw4 -q reload')
+
+    def leaves(self, flags):
+        """The sources a TCP segment with FLAGS from the LAN client to the internet has on the joined network."""
+        sniffer = subprocess.Popen(['ip', 'netns', 'exec', self.ns['W'], sys.executable, self.tmp / 'probe.py',
+                                    'sniff', '3'], stdout=subprocess.PIPE, text=True)
+        self.assertEqual(sniffer.stdout.readline().strip(), 'ready')
+        self.probe('L', 'tcp_raw', '192.168.77.50', '203.0.113.9', flags)
+        out, _ = sniffer.communicate(timeout=20)
+        return out.split()
 
     # ------------------------------------------------------------------------------------------------- the test
     def test_internet_only(self):
@@ -272,7 +369,7 @@ class InternetOnly(unittest.TestCase):
         fw4 = self.tmp / 'fw4.uc'
         fw4.write_text(flow.transform(fw4.read_text(encoding='utf-8')), encoding='utf-8')
         run('docker', 'cp', fw4, f'{self.name}:/usr/share/ucode/fw4.uc')
-        # the shipped first boot: 90-mu300, and then the test's bearer
+        # the shipped first boot: 90-mu300, and then the test's bearer and guest network
         run('docker', 'cp', DEFAULTS, f'{self.name}:/etc/uci-defaults/90-mu300')
         run('docker', 'cp', self.tmp / '91-test-bearer', f'{self.name}:/etc/uci-defaults/91-test-bearer')
         run('docker', 'start', self.name)
@@ -284,7 +381,7 @@ class InternetOnly(unittest.TestCase):
         # this netifd does not set it - a random wlan0 below usb0 would move br-lan's address in and out with it and
         # leave the LAN client's ARP entry pointing at nothing)
         for dev, k, mac in (('usb0', 'L', '02:00:00:00:77:01'), ('wlan0', 'W', '02:00:00:00:77:02'),
-                            ('sipa_eth0', 'C', '02:00:00:00:77:03')):
+                            ('sipa_eth0', 'C', '02:00:00:00:77:03'), ('gst0', 'G', '02:00:00:00:77:04')):
             run('ip', 'link', 'add', dev, 'netns', self.pid, 'address', mac, 'type', 'veth', 'peer', 'name', 'eth0',
                 'netns', self.ns[k])
             self.nsip(k, 'link', 'set', 'eth0', 'up')
@@ -294,17 +391,20 @@ class InternetOnly(unittest.TestCase):
         self.nsip('L', 'route', 'add', 'default', 'via', '192.168.77.1')
         self.nsip('L', '-6', 'addr', 'add', 'fd66:1126:7956::50/64', 'dev', 'eth0', 'nodad')
         self.nsip('L', '-6', 'route', 'add', 'default', 'via', 'fd66:1126:7956::1')
+        self.nsip('G', 'addr', 'add', '192.168.88.50/24', 'dev', 'eth0')
+        self.nsip('G', 'route', 'add', 'default', 'via', '192.168.88.1')
         self.nsip('C', 'addr', 'add', '192.0.2.1/24', 'dev', 'eth0')
         self.nsip('C', 'addr', 'add', '203.0.113.9/32', 'dev', 'lo')
-        self.wait('procd, netifd and fw4 with the LAN and mobile data',
+        self.wait('procd, netifd and fw4 with the LAN, the guest network and mobile data',
                   lambda: 'sipa_eth0' in self.dexec('nft list chain inet fw4 srcnat 2>/dev/null', check=False)
-                  and 'br-lan' in self.dexec('nft list chain inet fw4 forward 2>/dev/null', check=False))
+                  and all(d in self.dexec('nft list chain inet fw4 forward 2>/dev/null', check=False)
+                          for d in ('br-lan', 'gst0')))
         flowtable = 'yes' in self.dexec('nft add table inet probe && nft add flowtable inet probe ft "{ hook ingress '
                                         'priority 0; devices = { lo }; }" 2>/dev/null && echo yes; '
                                         'nft delete table inet probe 2>/dev/null; true')
         if flowtable:
-            self.dexec("uci set firewall.@defaults[0].flow_offloading='1'; uci set firewall.@defaults[0]."
-                       "flow_offloading_hw='0'; uci commit firewall; fw4 -q reload")
+            self.firewall("uci set firewall.@defaults[0].flow_offloading='1'; "
+                          "uci set firewall.@defaults[0].flow_offloading_hw='0'")
         print(f'\n  software flow offloading: {"on, as on the device" if flowtable else "off (no flowtables in this kernel)"}',
               file=sys.stderr)
         # the shipped metrics: mobile data's wan at 100 (90-mu300), behind the Wi-Fi's 50
@@ -330,7 +430,10 @@ class InternetOnly(unittest.TestCase):
             self.nsip('W', 'addr', 'add', a, 'dev', 'lo')
         self.nsip('W', '-6', 'addr', 'add', '2001:db8:5::1/64', 'dev', 'eth0', 'nodad')
         self.nsip('W', '-6', 'addr', 'add', '2001:db8:99::9/128', 'dev', 'lo')
+        # (the flushes took W's own link-local address too)
+        self.nsip('W', '-6', 'addr', 'add', 'fe80::5:1/64', 'dev', 'eth0', 'nodad')
         self.nsip('W', 'route', 'add', '192.168.77.0/24', 'via', '198.51.100.61')
+        self.nsip('W', 'route', 'add', '192.168.88.0/24', 'via', '198.51.100.61')
         wnet = self.serve('W', '203.0.113.9', '198.51.100.1', '198.51.100.7', '10.0.0.9', '192.168.1.9', '2001:db8:99::9')
         lan = self.serve('L', '192.168.77.50')
         self.dexec('mkdir -p /tmp/wcs')
@@ -341,63 +444,120 @@ class InternetOnly(unittest.TestCase):
         self.device_ip('-6', 'addr', 'add', '2001:db8:5::61/64', 'dev', 'wlan0', 'nodad')
         self.device_ip('-6', 'route', 'add', 'default', 'via', '2001:db8:5::1', 'dev', 'wlan0', 'metric', '50')
         joined = self.ruleset()
-        self.assertEqual(joined.count('ubus:wifi-client'), 6)
-        self.assertEqual(without_sharing(joined), normal(before), 'only wifi-client\'s rules were added')
+        self.assertEqual(joined.count('ubus:wifi-client'), 4)
+        self.assertIn('wlan0', self.dexec('uci get firewall.@zone[1].device').split())
+        self.assertEqual(without_wlan0(without_sharing(joined)), normal(before),
+                         'wlan0 in the wan zone and wifi-client\'s rules were added, nothing else')
+        # the wan zone's MSS clamping (mtu_fix) covers wlan0 too (the original clamps it in its own table)
+        self.assertTrue([line for line in joined.splitlines() if '"wlan0"' in line and 'maxseg size set rt mtu' in line],
+                        'no MSS clamping on wlan0')
+        lla = self.dexec("ip -6 addr show dev wlan0 scope link | awk '$1 == \"inet6\" { sub(/\\/.*/, \"\", $2); print $2 }'").strip()
+        self.assertTrue(lla.startswith('fe80:'), lla)
 
         def joined_checks(label):
+            lan_was, wnet_was, mobile_was = len(self.seen(lan)), len(self.seen(wnet)), len(self.seen(mobile))
             self.connects('L', '203.0.113.9', 'ok', f'{label}: the LAN to the internet through the Wi-Fi')
             self.assertEqual(self.seen(wnet)[-1], '203.0.113.9 198.51.100.61', f'{label}: NATed to wlan0\'s address')
+            self.connects('G', '203.0.113.9', 'ok', f'{label}: the guest network to the internet through the Wi-Fi')
+            self.assertEqual(self.seen(wnet)[-1], '203.0.113.9 198.51.100.61', f'{label}: the guest NATed too')
+            self.assertEqual(len(self.seen(mobile)), mobile_was, f'{label}: mobile data idle while the Wi-Fi is up')
             # its router and another host on its subnet (a public range: only the subnet rule stops them), private
-            # hosts behind it, and IPv6
+            # hosts behind it, and IPv6; for the LAN and for the guest
             for a in ('198.51.100.1', '198.51.100.7', '10.0.0.9', '192.168.1.9', '2001:db8:99::9'):
                 self.connects('L', a, 'ECONNREFUSED', f'{label}: the LAN to {a}')
+            for a in ('198.51.100.1', '10.0.0.9'):
+                self.connects('G', a, 'ECONNREFUSED', f'{label}: the guest to {a}')
             self.connects('W', '198.51.100.61', 'ECONNREFUSED', f'{label}: the network to the device\'s SSH', port=22)
             self.connects('W', '198.51.100.61', 'ECONNREFUSED', f'{label}: the network to the device\'s DNS', port=53)
+            self.connects('W', '198.51.100.61', 'refused', f'{label}: the network to the device\'s DNS over UDP', port=53,
+                          kind='dns')
+            self.connects('W', '192.168.77.1', 'ECONNREFUSED', f'{label}: the network to the LAN address\'s SSH', port=22)
+            got = self.probe('W', 'connect', lla, 22, 2, 'eth0')
+            self.assertNotEqual(got, 'ok', f'{label}: the network to the device\'s SSH over IPv6 link-local')
             self.connects('W', '192.168.77.50', 'timeout', f'{label}: the network to the LAN client')
-            self.assertEqual(self.seen(lan), [], f'{label}: nothing reached the LAN client')
-            self.assertEqual([s for s in self.seen(wnet) if not s.startswith('203.0.113.9 ')], [],
+            self.connects('W', '192.168.88.50', 'timeout', f'{label}: the network to the guest')
+            self.assertEqual(self.seen(lan)[lan_was:], [], f'{label}: nothing reached the LAN client')
+            self.assertEqual([s for s in self.seen(wnet)[wnet_was:] if not s.startswith('203.0.113.9 ')], [],
                              f'{label}: nothing on that network was reached')
 
         joined_checks('joined')
-        self.assertEqual(self.seen(mobile), ['203.0.113.9 192.0.2.2'] * 2, 'mobile data idle while the Wi-Fi is up')
-        # the zone defaults opened: the rules do not lean on them
-        self.dexec("uci set firewall.@defaults[0].input='ACCEPT'; uci set firewall.@defaults[0].forward='ACCEPT'; "
-                   "uci commit firewall; fw4 -q reload")
-        joined_checks('defaults ACCEPT')
+        # the zones opened to mobile data, and a rule letting SSH in from wan: the rules do not lean on them
+        self.dexec('cp /etc/config/firewall /tmp/firewall.joined')
+        self.firewall("uci set firewall.@defaults[0].input='ACCEPT'; uci set firewall.@defaults[0].forward='ACCEPT'; "
+                      "uci set firewall.@zone[1].input='ACCEPT'; uci set firewall.@zone[1].forward='ACCEPT'; "
+                      "r=$(uci add firewall rule); uci set firewall.$r.src='wan'; uci set firewall.$r.proto='tcp'; "
+                      "uci set firewall.$r.dest_port='22'; uci set firewall.$r.target='ACCEPT'")
+        joined_checks('zones opened')
         # the control: without wifi-client's rules the same connections get through
         self.dexec('ubus call service delete \'{"name":"wifi-client"}\'; fw4 -q reload')
         self.assertEqual(self.ruleset().count('ubus:wifi-client'), 0)
         self.connects('W', '198.51.100.61', 'ok', 'control: the network to the device\'s SSH', port=22)
+        self.assertEqual(self.probe('W', 'connect', lla, 22, 2, 'eth0'), 'ok',
+                         'control: the network to the device\'s SSH over IPv6 link-local')
         self.connects('W', '192.168.77.50', 'ok', 'control: the network to the LAN client')
         self.assertEqual(self.seen(lan), ['192.168.77.50 198.51.100.1'])
-        self.dexec("uci set firewall.@defaults[0].input='REJECT'; uci set firewall.@defaults[0].forward='REJECT'; "
-                   "uci commit firewall; fw4 -q reload")
+        self.dexec('cp /tmp/firewall.joined /etc/config/firewall; fw4 -q reload')
+        r = self.wifi_client('connect', 'TestNet', 'password1')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+        # ---- the user's own policy over the Wi-Fi, as over mobile data: lan->wan forwarding off (a kill switch), one
+        # host blocked (as LuCI writes it); and fw4's own check before the NAT
+        self.connects('L', '203.0.113.9', 'ok', 'joined again: the LAN to the internet')
+        self.firewall("uci set firewall.@forwarding[0].enabled='0'")
+        self.connects('L', '203.0.113.9', 'ECONNREFUSED', 'lan->wan forwarding off: the LAN to the internet')
+        self.connects('G', '203.0.113.9', 'ok', 'lan->wan forwarding off: the guest to the internet')
+        self.dexec('cp /tmp/firewall.joined /etc/config/firewall')
+        self.firewall("r=$(uci add firewall rule); uci set firewall.$r.name='block-host'; uci set firewall.$r.src='lan'; "
+                      "uci set firewall.$r.dest='wan'; uci set firewall.$r.src_ip='192.168.77.50'; "
+                      "uci set firewall.$r.proto='all'; uci set firewall.$r.target='REJECT'")
+        self.connects('L', '203.0.113.9', 'ECONNREFUSED', 'one host blocked: the LAN client to the internet')
+        self.dexec('cp /tmp/firewall.joined /etc/config/firewall; fw4 -q reload')
+        self.assertEqual(self.leaves('0x02'), ['198.51.100.61'], 'a SYN, NATed (the sniffer works)')
+        for what, flags in (('SYN+FIN', '0x03'), ('a FIN with no flow', '0x01')):
+            self.assertNotIn('192.168.77.50', self.leaves(flags), f'{what}: left with the LAN client\'s address')
+
+        # ---- the link lost (out of range): the address goes, mobile data carries the LAN; and back
+        mobile_was = len(self.seen(mobile))
+        self.dexec('echo DISCONNECTED > /tmp/wcs/event')
+        self.wait('wlan0 without its address once the link is lost', lambda: self.wlan0_address() == '', 15)
+        self.connects('L', '203.0.113.9', 'ok', 'the link lost: the LAN to the internet')
+        self.assertEqual(self.seen(mobile)[mobile_was:], ['203.0.113.9 192.0.2.2'], 'the link lost: through mobile data')
+        self.assertEqual(self.ruleset().count('ubus:wifi-client'), 4, 'the link lost: the rules stay')
+        self.dexec('echo CONNECTED > /tmp/wcs/event')
+        self.wait('wlan0 with an address once the link is back', lambda: self.wlan0_address() == '198.51.100.61/24', 15)
+        self.connects('L', '203.0.113.9', 'ok', 'the link back: the LAN to the internet')
+        self.assertEqual(self.seen(wnet)[-1], '203.0.113.9 198.51.100.61', 'the link back: through the Wi-Fi again')
+        self.assertIn('sharing     the USB clients reach the internet through it', self.wifi_client('status').stdout)
 
         # ---- the boot join: no firewall loaded yet (S15, before the firewall's own S19), so wifi-client starts it
         self.dexec('/etc/init.d/firewall stop')
         self.assertEqual(self.dexec('nft list tables'), '')
         r = self.wifi_client('connect', 'TestNet', 'password1')
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual(self.ruleset().count('ubus:wifi-client'), 6)
+        joined = self.ruleset()
+        self.assertEqual(joined.count('ubus:wifi-client'), 4)
         self.connects('L', '203.0.113.9', 'ok', 'joined at boot: the LAN to the internet')
         self.connects('L', '198.51.100.1', 'ECONNREFUSED', 'joined at boot: the LAN to its router')
         self.connects('W', '198.51.100.61', 'ECONNREFUSED', 'joined at boot: the network to SSH', port=22)
 
-        # ---- disconnect: the ruleset as before, the hotspot and mobile data as before
+        # ---- disconnect: the ruleset as before (wlan0 left in the wan zone), the hotspot and mobile data as before
         r = self.wifi_client('disconnect')
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.device_ip('-6', 'addr', 'flush', 'dev', 'wlan0', 'scope', 'global')
         self.assertEqual(run('nsenter', '-t', self.pid, '-n', 'ip', '-4', '-o', 'addr', 'show', 'dev', 'wlan0').stdout +
                          run('nsenter', '-t', self.pid, '-n', 'ip', '-4', 'route', 'show', 'dev', 'wlan0').stdout, '',
                          'no address or route left on wlan0')
-        self.assertEqual(normal(self.ruleset()), normal(before), 'the ruleset is the one before the join')
+        after = self.ruleset()
+        self.assertEqual(normal(after), without_sharing(joined), 'only wifi-client\'s rules went')
+        self.assertEqual(without_wlan0(after), normal(before), 'the ruleset is the one before, with wlan0 in the wan zone')
         self.nsip('W', '-6', 'addr', 'flush', 'dev', 'eth0', 'scope', 'global')
         self.nsip('W', 'route', 'flush', 'dev', 'eth0')
         self.hotspot_client()
+        mobile_was = len(self.seen(mobile))
         self.connects('W', '192.168.77.1', 'ok', 'after: a hotspot client to the device (SSH)', port=22)
         self.connects('W', '203.0.113.9', 'ok', 'after: a hotspot client to the internet')
         self.connects('L', '203.0.113.9', 'ok', 'after: a LAN client to the internet')
-        self.assertEqual(self.seen(mobile), ['203.0.113.9 192.0.2.2'] * 4, 'after: through mobile data, NATed')
+        self.assertEqual(self.seen(mobile)[mobile_was:], ['203.0.113.9 192.0.2.2'] * 2, 'after: through mobile data, NATed')
 
 
 if __name__ == '__main__':
