@@ -18,6 +18,29 @@
 	init_proto "$@"
 }
 
+# The carrier's resolvers through the bearer for the device's own queries (dnsmasq's), also while another uplink (a
+# joined Wi-Fi, the Pro's relay) has the default route, as the U30 Pro's own u30cell does: their routes (netifd's, in
+# every report of this script and mu300cell-v6.sh) are in a table of their own, which only the device's own traffic
+# (iif lo) looks in, and only after the main table's routes more specific than its default (suppress_prefixlength 0): a
+# resolver inside a joined network's subnet is reached on that network, and forwarded LAN traffic to these addresses
+# follows the default route like the rest of the LAN's. One cellular bearer at a time: the rules are added at setup and
+# go at teardown (ip-full and busybox's ip both know these selectors).
+MU300CELL_DNS_TABLE=530
+mu300cell_dns_rules() {  # add|del
+	local f
+	for f in -4 -6; do
+		if [ "$1" = add ]; then
+			ip $f rule show 2>/dev/null | grep -q '^30052:.*iif lo lookup main suppress_prefixlength 0' ||
+				ip $f rule add iif lo lookup main suppress_prefixlength 0 pref 30052
+			ip $f rule show 2>/dev/null | grep -q "^30053:.*iif lo lookup $MU300CELL_DNS_TABLE" ||
+				ip $f rule add iif lo lookup "$MU300CELL_DNS_TABLE" pref 30053
+		else
+			while ip $f rule del iif lo lookup main suppress_prefixlength 0 pref 30052 2>/dev/null; do :; done
+			while ip $f rule del iif lo lookup "$MU300CELL_DNS_TABLE" pref 30053 2>/dev/null; do :; done
+		fi
+	done
+}
+
 proto_mu300cell_init_config() {
 	available=1
 	no_device=1
@@ -144,10 +167,12 @@ proto_mu300cell_setup() {
 		[ -n "$dns1" ] && proto_add_dns_server "$dns1"
 		[ -n "$dns2" ] && proto_add_dns_server "$dns2"
 		for dns in $dns6_extra; do proto_add_dns_server "$dns"; done
-		# the carrier's resolvers through the bearer, even while another uplink (a joined Wi-Fi, the Pro's relay) has
-		# the default route (as the U30 Pro's own u30cell does); they inherit wan's metric and table
+		# the carrier's resolvers through the bearer, in their table (above): the IPv4 ones on the link (netifd-proto.sh's
+		# route record with a table, which proto_add_ipv6_route takes and proto_add_ipv4_route does not); the IPv6 ones
+		# come with the monitor's report, once the bearer's RA has given it a router
+		mu300cell_dns_rules add
 		[ -n "$ip" ] && for dns in $dns1 $dns2; do
-			case $dns in *:*) ;; *.*) proto_add_ipv4_route "$dns" 32 ;; esac
+			case $dns in *:*) ;; *.*) append PROTO_ROUTE "$dns/32////$MU300CELL_DNS_TABLE/" ;; esac
 		done
 	fi
 	proto_send_update "$config"
@@ -177,6 +202,8 @@ proto_mu300cell_renew() {
 proto_mu300cell_teardown() {
 	local config="$1" slot ifname
 	proto_kill_command "$config"
+	# (the resolvers' routes are netifd's, and go with the interface)
+	mu300cell_dns_rules del
 	slot=$(sed -n '1p' "/run/mu300cell-$config.sim" 2>/dev/null)
 	ifname=$(sed -n '2p' "/run/mu300cell-$config.sim" 2>/dev/null)
 	. /opt/mu300/bin/mu300-sim-env

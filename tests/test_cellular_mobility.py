@@ -39,6 +39,7 @@ case "$*" in
   '-6 addr show'*) printf '%s\n' 'inet6 2408:1::2/64 scope global' 'valid_lft 60sec preferred_lft 30sec' ;;
   '-6 route show'*) echo 'default via fe80::1 dev sipa_eth0 proto ra expires 100sec' ;;
   '-4 addr add'*|'-4 addr replace'*) [ "${ADD_FAIL:-0}" = 0 ] || exit 1 ;;
+  *' rule del '*) exit 1 ;;
 esac
 ''')
         self.reply = self.tmp / 'reply'
@@ -56,6 +57,7 @@ proto_add_ipv4_route() { echo "proto route $*" >>"$STUBLOG/calls"; }
 proto_add_ipv6_address() { echo "proto v6address $*" >>"$STUBLOG/calls"; }
 proto_add_ipv6_route() { echo "proto v6route $*" >>"$STUBLOG/calls"; }
 proto_add_dns_server() { echo "proto dns $*" >>"$STUBLOG/calls"; }
+append() { echo "append $*" >>"$STUBLOG/calls"; }
 proto_send_update() { echo "proto update $*" >>"$STUBLOG/calls"; [ "${REPORT_FAIL:-0}" = 0 ]; }
 config=wan; ifname=sipa_eth0; sim_slot=0; logtag=test
 ip4=10.0.0.1; prefix4=8; dns1=9.9.9.9; dns2=149.112.112.112; peerdns=1
@@ -231,6 +233,23 @@ proto_send_update() { echo "proto update $*" >>"$STUBLOG/calls"; n=$((${n:-0} + 
             _, calls = self.refresh(shell, extra='peerdns=0\n')
             self.assertNotIn('proto dns ', calls)
 
+    def test_the_resolvers_routes_are_the_devices_own(self):
+        """The carrier's resolvers go into mu300cell's table (530), which only the device's own traffic looks in -
+        not the main table, where forwarded LAN traffic to those addresses would take them too."""
+        self.reply.write_text(
+            '+CGCONTRDP: 1,6,internet,10.0.0.1.255.0.0.0,,1.1.1.1,8.8.8.8\n'
+            '+CGCONTRDP: 1,6,internet,2001:db8::42,,2001:db8::54,2001:db8:0:0:0:0:0:35\n')
+        for shell in self.each_shell():
+            _, calls = self.refresh(shell)
+            self.assertIn('append PROTO_ROUTE 1.1.1.1/32////530/\n', calls)
+            self.assertIn('append PROTO_ROUTE 8.8.8.8/32////530/\n', calls)
+            self.assertIn('proto v6route 2001:db8:0:0:0:0:0:35 128 fe80::1  100  530\n', calls)
+            self.assertIn('proto v6route 2001:db8::54 128 fe80::1  100  530\n', calls)
+            self.assertNotIn('proto route 1.1.1.1', calls)
+            self.assertNotIn('proto v6route 2001:db8::54 128 fe80::1 4096', calls)
+            _, calls = self.refresh(shell, extra='peerdns=0\n')
+            self.assertNotIn('append PROTO_ROUTE', calls)
+
     # dikeckaan/mu300-linux#509: the LAN's stateless DHCPv6 server announces the modem's IPv6 DNS
     DUAL = ('+CGCONTRDP: 1,6,internet,10.0.0.1.255.0.0.0,,1.1.1.1,8.8.8.8\n'
             '+CGCONTRDP: 1,6,internet,2001:db8::42,,32.1.13.184.0.0.0.0.0.0.0.0.0.0.0.53,2001:db8::54\n')
@@ -365,7 +384,7 @@ printf '%s\\n' '{"mu300.modem.urc":{"channel":"stty_nr0","line":"+CGEV: NW PDN D
 
     def test_setup_starts_one_monitor_for_each_pdp_family(self):
         proto = (MONITOR.parent / 'mu300cell.sh').read_text()
-        setup = proto[proto.index('proto_mu300cell_setup() {'):proto.index('\nproto_mu300cell_renew()')]
+        setup = proto[proto.index('MU300CELL_DNS_TABLE='):proto.index('\nproto_mu300cell_renew()')]
         setup = setup.replace('/run/', str(self.tmp) + '/')
         setup = setup.replace('/proc/sys/', str(self.tmp / 'sys') + '/')
         setup = setup.replace('/tmp/mu300cell.err', str(self.tmp / 'error'))
@@ -388,6 +407,34 @@ proto_mu300cell_setup wan
                 self.assertEqual(len(commands), 1)
                 self.assertIn('mu300cell-v6.sh wan mob_sipa 10.0.0.2 8 1.1.1.1 8.8.8.8 1  0  2001:db8::53', commands[0])
                 self.assertIn('proto dns 2001:db8::53\n', calls)
+                # the carrier's resolvers for the device's own traffic: their table, and its rules
+                self.assertIn('append PROTO_ROUTE 1.1.1.1/32////530/\n', calls)
+                self.assertIn('append PROTO_ROUTE 8.8.8.8/32////530/\n', calls)
+                self.assertNotIn('proto route 1.1.1.1', calls)
+                for f in ('-4', '-6'):
+                    self.assertIn(f'ip {f} rule add iif lo lookup main suppress_prefixlength 0 pref 30052\n', calls)
+                    self.assertIn(f'ip {f} rule add iif lo lookup 530 pref 30053\n', calls)
+
+    def test_teardown_takes_the_resolvers_rules(self):
+        proto = (MONITOR.parent / 'mu300cell.sh').read_text()
+        teardown = proto[proto.index('MU300CELL_DNS_TABLE='):proto.index('\nproto_mu300cell_init_config()')] + \
+            proto[proto.index('proto_mu300cell_teardown() {'):proto.rindex('\n[ -n "$INCLUDE_ONLY" ]')]
+        teardown = teardown.replace('/run/', str(self.tmp) + '/')
+        teardown = teardown.replace('/opt/mu300/bin/mobile-data', str(self.stubs / 'mobile-data'))
+        teardown = teardown.replace('/opt/mu300/bin/mu300-sim-env', str(self.tmp / 'sim-env'))
+        (self.tmp / 'sim-env').write_text('mu300_sim_env() { MU300_SIM_SLOT=0; MU300_SIM_DEVICE=mob_sipa; }\n')
+        self.stub('mobile-data', ':')
+        for shell in self.each_shell():
+            self.calls.unlink(missing_ok=True)
+            r = self.sh(shell, self.proto + teardown + '''
+proto_kill_command() { :; }
+proto_mu300cell_teardown wan
+''')
+            self.assertEqual(r.returncode, 0, r.stderr)
+            calls = self.calls.read_text()
+            for f in ('-4', '-6'):
+                self.assertIn(f'ip {f} rule del iif lo lookup main suppress_prefixlength 0 pref 30052\n', calls)
+                self.assertIn(f'ip {f} rule del iif lo lookup 530 pref 30053\n', calls)
 
 
     def test_ipv6_only_grant_removes_only_old_ipv4_after_reporting(self):
@@ -413,7 +460,7 @@ proto_mu300cell_setup wan
 
     def test_setup_accepts_ipv6_only_but_never_a_failed_attach(self):
         proto=(MONITOR.parent/'mu300cell.sh').read_text()
-        setup=proto[proto.index('proto_mu300cell_setup() {'):proto.index('\nproto_mu300cell_renew()')]
+        setup=proto[proto.index('MU300CELL_DNS_TABLE='):proto.index('\nproto_mu300cell_renew()')]
         setup=setup.replace('/run/',str(self.tmp)+'/').replace('/proc/sys/',str(self.tmp/'sys')+'/')
         setup=setup.replace('/tmp/mu300cell.err',str(self.tmp/'error'))
         setup=setup.replace('/opt/mu300/bin/mobile-data',str(self.stubs/'mobile-data'))
