@@ -20,9 +20,10 @@
 # WPA2 networks work. WPA3/SAE does not: the access point rejects the association (status 1), so a Wi-Fi 7 or
 # WPA3-only network cannot be joined with this driver.
 #
-# The Wi-Fi route gets a lower metric than mobile data (default 50 against 100), so while Wi-Fi is connected the
-# device uses it and the SIM stays idle; unplugging the Wi-Fi falls back to the modem by itself. On OpenWrt the
-# USB clients share it for the internet only (see "sharing the connection with the LAN" below).
+# The Wi-Fi route gets a lower metric than mobile data (METRIC, default 50, against 100: mobile-data's own route on
+# Ubuntu, and on OpenWrt wan's, which 90-mu300 sets to 100 when the user has set none), so while Wi-Fi is connected the
+# device uses it and the SIM stays idle; once the Wi-Fi's route is gone the modem carries the traffic again. On OpenWrt
+# the USB clients share it for the internet only (see "sharing the connection with the LAN" below).
 export PATH="$PATH:/opt/mu300/bin:/opt/mu300/busybox-bin:/usr/sbin:/sbin"
 IFACE=${MU300_WIFI_IFACE:-wlan0}
 CONF=/etc/mu300/wifi-client.conf

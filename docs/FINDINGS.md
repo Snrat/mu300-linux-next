@@ -617,8 +617,11 @@ the device yet.
 
 **WPA3/SAE does not work**: wpa_supplicant negotiates SAE correctly but every association is rejected with
 `status_code=1`, so Wi-Fi 7 / WPA3-only networks (a "MLO" SSID, for instance) cannot be joined. WPA2 works;
-measured on the device: 18 networks scanned, joined, DHCP address, and the Wi-Fi default route (metric 50) taking
-precedence over mobile data (metric 100).
+measured on the device (Ubuntu): 18 networks scanned, joined, DHCP address, and the Wi-Fi default route (metric 50)
+taking precedence over mobile data (metric 100). On OpenWrt `wan` had no metric, so netifd gave it 0 and mobile data won
+over the Wi-Fi; since 2026-12-17 (the user's decision) `90-mu300` sets `network.wan.metric` to 100 when it is not set,
+on new and kept configurations alike, so a joined Wi-Fi wins there too (and the U30 Pro relay's 40):
+[CELLULAR-ROUTE-METRIC](CELLULAR-ROUTE-METRIC.zh-CN.md).
 
 ### 14c. The Wi-Fi driver can panic the kernel while it is still starting (mainline)
 Two boots in a row died at about 29 s with `Unable to handle kernel paging request at 00000000000030b0`,

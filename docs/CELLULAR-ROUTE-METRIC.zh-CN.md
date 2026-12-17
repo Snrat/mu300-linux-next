@@ -31,3 +31,26 @@ E5 使用独立的 ModemManager 路径，不移植 mu300cell 脚本。
 - 记录：`out/build-logs/20261120-115509-mu300-cellular-route-metric-regression-4179/command.log`。
 
 这是源码和离线集成验证，没有进行实机部署或硬件验收，本次未重新打包。
+
+## 2026-12-17：Wi-Fi 上行优先于移动数据（用户决定）
+
+上面的修复只让 netifd 按接口的跃点装路由，没有定优先级；而镜像里的 `wan` 一直没有 `metric`，netifd 给它 0，
+排在所有 Wi-Fi 上行前面：MU300 的 `wifi-client`（跃点 50）和 U30 Pro、F50 Pro 的 Wi-Fi 中继 `wwan`（出厂 40）
+连上了也不走，`wifi-client` 共享给 USB 电脑的上网也就只在移动数据断开时才有用。用户决定 Wi-Fi 优先：
+
+- `openwrt/overlay/etc/uci-defaults/90-mu300` 给 `network.wan.metric` 设 100：新装的配置一定设；保留下来的配置
+  只在没有这个选项时设，用户自己设过的值（包括 0）不动。两个平台都用这一份 90-mu300（Pro 镜像的根里也有，
+  在 `99-u30pro` 之前运行），Pro 出厂 `/etc/config/network` 的 `wan` 没有跃点，首次启动就得到 100，`wwan` 的 40
+  不变。于是 Wi-Fi 连着时走 Wi-Fi（40、50 都小于 100），Wi-Fi 断开、路由撤掉后回落移动数据。
+- 想让移动数据优先：在 LuCI“网络 → 接口 → wan → 高级设置”里把跃点设成比 Wi-Fi 小的值，更新不会改回来。
+- 哪些更新带到：`fusion-update` 的全量更新——设备网页“系统更新”（下载或上传系统包）、`fusion-update apply`、
+  电脑端安装器的 `--update`——带过 `/etc/config`，新系统首次启动时镜像的 uci-defaults 再运行一次（见
+  [FUSION-UPDATE](FUSION-UPDATE.zh-CN.md)），90-mu300 就给没有跃点的 `wan` 补上 100；保留配置重装（安装器、
+  Magisk 包）也一样。安装扩展、`apk upgrade` 不运行 uci-defaults，带不到；没更新的设备不变。`fusion-update
+  rollback` 回到旧系统和它当时的配置。
+
+测试：`tests/test_cellular_route_metric.py` 的配置改为 Pro 出厂的 `/etc/config/network` 经真实 uci 运行真实
+90-mu300 之后的结果（首次启动 100、保留配置补 100、用户的 0 和 30 不动），再用真实 netifd 验证 `wwan` 40
+优先、`wan` 100 回落，共十三项；`tests/test_model_name.py` 覆盖新装、保留、没有 `wan` 和用户已设跃点；
+`tests/test_wifi_client_sharing.py` 在 OpenWrt 25.12.6 容器里按出厂配置（真实 90-mu300）验证 Wi-Fi 连着时
+USB 电脑的流量走 Wi-Fi、断开后回到移动数据。三者在旧的 90-mu300 上都失败。都是离线验证，没有上机。

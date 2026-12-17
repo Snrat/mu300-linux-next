@@ -19,9 +19,11 @@ are stubs; the rest is the real script, the real fw4 and the real kernel path. T
   * fw4's ruleset while joined is the one before plus wifi-client's rules and nothing else (mobile data and the LAN
     as they were), and after "disconnect" it is the one before again; the hotspot and mobile data work as before.
 
-fw4 is ours: the image's, with tools/stage-flow-offload.py's change, as build-rootfs.sh stages it. The firewall
-configuration is the image's own with what openwrt/overlay/etc/uci-defaults/90-mu300 changes in it (wan masq6, the
-earlyusb zone, software flow offloading - the last only where the host's kernel has flowtables).
+fw4 is ours: the image's, with tools/stage-flow-offload.py's change, as build-rootfs.sh stages it. The configuration is
+the one the images ship: the image's own, as config_generate makes it, and the real openwrt/overlay/etc/uci-defaults/90-mu300
+at the first boot (the LAN, wan masq6, the earlyusb zone, mobile data's route metric 100 behind the Wi-Fi's 50). Two
+things differ: mobile data is a static stand-in for the modem's bearer (mu300cell needs the modem), and software flow
+offloading is on only where the host's kernel has flowtables.
 
 Needs root (namespaces, and the container's interfaces are made from the host), docker or podman, iproute2, nsenter
 and an OpenWrt image native to this host: MU300_ROUTE_TEST_IMAGE and MU300_ROUTE_TEST_PLATFORM, as for
@@ -44,44 +46,53 @@ IMAGE = os.environ.get('MU300_ROUTE_TEST_IMAGE')
 PLATFORM = os.environ.get('MU300_ROUTE_TEST_PLATFORM', 'linux/arm64')
 PORT = 8080
 
+# the image's network as config_generate makes it for an armsr board; 90-mu300 makes the device's of it at the first boot
 NETWORK = """config interface 'loopback'
 	option device 'lo'
 	option proto 'static'
 	list ipaddr '127.0.0.1/8'
 
 config globals 'globals'
-	option ula_prefix 'fd66:1126:7956::/48'
+	option ula_prefix 'fd12:3456:789a::/48'
 
 config device
 	option name 'br-lan'
 	option type 'bridge'
-	list ports 'usb0'
-	option bridge_empty '1'
+	list ports 'eth0'
 
 config interface 'lan'
 	option device 'br-lan'
 	option proto 'static'
-	option ipaddr '192.168.77.1'
+	option ipaddr '192.168.1.1'
 	option netmask '255.255.255.0'
-	option ip6assign '64'
+	option ip6assign '60'
 
 config interface 'wan'
-	option device 'sipa_eth0'
-	option proto 'static'
-	option ipaddr '192.0.2.2'
-	option netmask '255.255.255.0'
-	option gateway '192.0.2.1'
-	option metric '100'
+	option device 'eth1'
+	option proto 'dhcp'
+
+config interface 'wan6'
+	option device 'eth1'
+	option proto 'dhcpv6'
 """
-# the firewall part of 90-mu300 (flow offloading: added once the kernel is known to have flowtables)
-DEFAULTS = """zone=$(uci -q show firewall | sed -n "s/^\\(firewall\\.@zone\\[[0-9]*\\]\\)\\.name='wan'$/\\1/p")
-[ -n "$zone" ] && uci -q set $zone.masq6='1'
-early=$(uci add firewall zone)
-uci set firewall.$early.name='earlyusb'
-uci add_list firewall.$early.device='usb0'
-uci set firewall.$early.input='ACCEPT'
-uci set firewall.$early.output='ACCEPT'
-uci set firewall.$early.forward='REJECT'
+DEFAULTS = TOP / 'openwrt/overlay/etc/uci-defaults/90-mu300'
+# what 90-mu300 asks of the device: its LAN address, its board and its model's name
+DEVICE = {
+    'bin/mu300-lan-ip': '#!/bin/sh\necho 192.168.77.1\n',
+    'bin/mu300-device': '#!/bin/sh\necho u30air\n',
+    'lib/model-name.sh': 'mu300_model_name_or_id() { echo U30Air; }\n',
+}
+# after it: mobile data a static stand-in for the modem's bearer, the rest of wan (its metric) as 90-mu300 left it; flow
+# offloading only once the kernel is known to have flowtables
+BEARER = """uci set network.wan.proto='static'
+uci set network.wan.device='sipa_eth0'
+uci set network.wan.ipaddr='192.0.2.2'
+uci set network.wan.netmask='255.255.255.0'
+uci set network.wan.gateway='192.0.2.1'
+uci -q delete network.wan.apn
+uci -q delete network.wan.pdptype
+uci commit network
+uci set firewall.@defaults[0].flow_offloading='0'
 uci commit firewall
 exit 0
 """
@@ -173,7 +184,12 @@ class InternetOnly(unittest.TestCase):
             (stubs / name).write_text('#!/bin/sh\n' + body + '\n')
             (stubs / name).chmod(0o755)
         (self.tmp / 'network').write_text(NETWORK)
-        (self.tmp / '99-mu300-firewall').write_text(DEFAULTS)
+        (self.tmp / '91-test-bearer').write_text(BEARER)
+        for name, body in DEVICE.items():
+            path = self.tmp / 'device' / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(body)
+            path.chmod(0o755)
 
     def cleanup(self):
         for p in self.servers:
@@ -244,7 +260,9 @@ class InternetOnly(unittest.TestCase):
     def test_internet_only(self):
         run('docker', 'create', '--name', self.name, '--network', 'none', '--cap-add', 'NET_ADMIN', '--cap-add',
             'NET_RAW', '--platform', PLATFORM, '-v', f'{self.tmp / "stub"}:/stub:ro',
-            '-v', f'{BIN / "wifi-client"}:/opt/mu300/bin/wifi-client:ro', IMAGE, '/sbin/init')
+            '-v', f'{BIN / "wifi-client"}:/opt/mu300/bin/wifi-client:ro',
+            *(a for name in DEVICE for a in ('-v', f'{self.tmp / "device" / name}:/opt/mu300/{name}:ro')),
+            IMAGE, '/sbin/init')
         run('docker', 'cp', self.tmp / 'network', f'{self.name}:/etc/config/network')
         # our fw4, as build-rootfs.sh stages it
         spec = importlib.util.spec_from_file_location('flow_stage', TOP / 'tools/stage-flow-offload.py')
@@ -254,7 +272,9 @@ class InternetOnly(unittest.TestCase):
         fw4 = self.tmp / 'fw4.uc'
         fw4.write_text(flow.transform(fw4.read_text(encoding='utf-8')), encoding='utf-8')
         run('docker', 'cp', fw4, f'{self.name}:/usr/share/ucode/fw4.uc')
-        run('docker', 'cp', self.tmp / '99-mu300-firewall', f'{self.name}:/etc/uci-defaults/99-mu300-firewall')
+        # the shipped first boot: 90-mu300, and then the test's bearer
+        run('docker', 'cp', DEFAULTS, f'{self.name}:/etc/uci-defaults/90-mu300')
+        run('docker', 'cp', self.tmp / '91-test-bearer', f'{self.name}:/etc/uci-defaults/91-test-bearer')
         run('docker', 'start', self.name)
         self.pid = run('docker', 'inspect', '-f', '{{.State.Pid}}', self.name).stdout.strip()
         for k, ns in self.ns.items():
@@ -287,6 +307,8 @@ class InternetOnly(unittest.TestCase):
                        "flow_offloading_hw='0'; uci commit firewall; fw4 -q reload")
         print(f'\n  software flow offloading: {"on, as on the device" if flowtable else "off (no flowtables in this kernel)"}',
               file=sys.stderr)
+        # the shipped metrics: mobile data's wan at 100 (90-mu300), behind the Wi-Fi's 50
+        self.assertEqual(self.dexec('uci get network.wan.metric').strip(), '100')
         mobile = self.serve('C', '203.0.113.9')
 
         # ---- the hotspot, wifi-client never used

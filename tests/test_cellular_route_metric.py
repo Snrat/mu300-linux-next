@@ -1,4 +1,8 @@
-"""Real netifd/kernel route selection, using isolated dummy bearers and AT stubs."""
+"""Real netifd/kernel route selection, using isolated dummy bearers and AT stubs.
+
+The configuration is the U30 Pro's shipped network after 90-mu300's first boot (real uci): mobile data's wan at the
+images' metric 100 (decided 2026-12-17: the Wi-Fi uplinks win), the relay's wwan at its shipped 40. A configuration an
+update keeps gets the same metric when it has none, and keeps one the user set."""
 import os
 from pathlib import Path
 import shutil
@@ -9,6 +13,8 @@ import uuid
 
 TOP = Path(__file__).resolve().parents[1]
 PROTO = TOP/'openwrt/overlay/lib/netifd/proto'
+DEFAULTS = TOP/'openwrt/overlay/etc/uci-defaults/90-mu300'
+PRO_NETWORK = TOP/'platforms/ums9632/devices/u30pro/overlay/etc/config/network'
 # An OpenWrt rootfs image that runs natively on this host (MU300_ROUTE_TEST_PLATFORM names its platform, arm64 by default):
 # under qemu-user emulation netifd blocks for good in a recvmsg on its rtnetlink socket after the bearer's first update,
 # while the same steps pass in seconds on docker.io/openwrt/rootfs:x86-64-25.12.6 with MU300_ROUTE_TEST_PLATFORM=linux/amd64.
@@ -56,22 +62,46 @@ ubus() { case "$*" in *notify_proto*) step=${PLAN%% *}; PLAN=${PLAN#* }; [ "$ste
 '''+functions+'\n'+refresh+'''
 for PLAN; do refresh_bearer test; echo "refresh $?"; done
 ''')
+            # 90-mu300 as the images run it at their first boot, with its helpers stubbed (the LAN address, the model)
+            write('90-mu300', DEFAULTS.read_text())
+            (root/'pro-network').write_text(PRO_NETWORK.read_text())
             write('run.sh', r'''#!/bin/sh
 set -eu
-mkdir -p /tmp/metric-config /run /var/run/ubus
-cat >/tmp/metric-config/network <<'EOF'
-config interface 'wan'
- option proto 'mu300cell'
- option device 'sipa_test'
- option metric '200'
- option pdptype 'IP'
-config interface 'wwan'
- option proto 'static'
- option device 'wifi_test'
- option ipaddr '198.51.100.2'
- option netmask '255.255.255.0'
- option gateway '198.51.100.1'
- option metric '40'
+mkdir -p /tmp/metric-config /run /var/run/ubus /opt/mu300/lib
+printf '#!/bin/sh\necho 192.168.77.1\n' >/opt/mu300/bin/mu300-lan-ip
+printf '#!/bin/sh\necho u30pro\n' >/opt/mu300/bin/mu300-device
+chmod 755 /opt/mu300/bin/mu300-lan-ip /opt/mu300/bin/mu300-device
+echo 'mu300_model_name_or_id() { echo U30Pro; }' >/opt/mu300/lib/model-name.sh
+cp /fixture/pro-network /etc/config/network
+sh /fixture/90-mu300
+[ "$(uci get network.wan.metric)" = 100 ]
+[ "$(uci get network.wwan.metric)" = 40 ]
+echo PASS_FIRST_BOOT_METRICS
+# an update keeps the configuration and runs 90-mu300 again: none gets 100, the user's stays
+uci delete network.wan.metric; uci commit network
+sh /fixture/90-mu300
+[ "$(uci get network.wan.metric)" = 100 ]
+for kept in 0 30; do
+ uci set network.wan.metric=$kept; uci commit network
+ sh /fixture/90-mu300
+ [ "$(uci get network.wan.metric)" = $kept ]
+done
+uci set network.wan.metric=100; uci commit network
+echo PASS_KEPT_CONFIGURATION_METRICS
+# that configuration for netifd, with the test's bearer and a static stand-in for the relay's DHCP
+cp /etc/config/network /tmp/metric-config/network
+uci -c /tmp/metric-config batch <<'EOF'
+delete network.loopback
+delete network.lan
+delete network.@device[0]
+set network.wan.device='sipa_test'
+set network.wan.pdptype='IP'
+set network.wwan.proto='static'
+set network.wwan.device='wifi_test'
+set network.wwan.ipaddr='198.51.100.2'
+set network.wwan.netmask='255.255.255.0'
+set network.wwan.gateway='198.51.100.1'
+commit network
 EOF
 ip link add sipa_test type dummy
 ip link add wifi_test type dummy
@@ -98,7 +128,7 @@ route_is() {
 wait_up
 sleep 1
 ip -4 route show default
-ip -4 route show default dev sipa_test | grep -q 'metric 200'
+ip -4 route show default dev sipa_test | grep -q 'metric 100'
 route_is wifi_test
 echo PASS_WIFI_PREFERRED
 uci -c /tmp/metric-config set network.wwan.metric=300
@@ -175,7 +205,7 @@ echo PASS_TEARDOWN
             finally:
                 subprocess.run(['docker','rm','-f',name],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
             self.assertEqual(result.returncode,0,result.stdout+result.stderr)
-            self.assertEqual(result.stdout.count('PASS_'),11,result.stdout)
+            self.assertEqual(result.stdout.count('PASS_'),13,result.stdout)
             print(result.stdout,end='')
 
 
