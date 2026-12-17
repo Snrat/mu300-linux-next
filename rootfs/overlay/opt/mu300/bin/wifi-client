@@ -301,6 +301,20 @@ give_back_ap() {
     else start_ap; fi
 }
 
+# the radio still associated with a network: then its rules stay, and nothing else may have the radio
+on_network() { iw dev "$IFACE" link 2>/dev/null | grep -q '^Connected to'; }
+
+# dhcp_pid: the pid in $LEASE.pid while that is still this client's udhcpc (the one started with that pid file); 1 when
+# it is not (a pid a crash left may be another process's by now)
+dhcp_pid() {
+    dpid=$(cat "$LEASE.pid" 2>/dev/null) || return 1
+    case $dpid in ''|*[!0-9]*) return 1 ;; esac
+    case " $(tr '\000' ' ' < "/proc/$dpid/cmdline" 2>/dev/null) " in
+        *" -p $LEASE.pid "*) echo "$dpid" ;;
+        *) return 1 ;;
+    esac
+}
+
 # Everything the client set up goes, in this order: the link events (the supplicant's going would look like a lost link
 # to them), the lease and udhcpc, the supplicant, the address, and - on OpenWrt, only once the radio is off that network
 # - the sharing rules: until then they are what keeps it out. 1 when the radio is still on it: then nothing else may take
@@ -313,7 +327,12 @@ stop_client() {
     # the lease handler put the network's resolver on this link; leaving it there points DNS at a network the
     # device is no longer on
     command -v resolvectl >/dev/null 2>&1 && resolvectl revert "$IFACE" 2>/dev/null || true
-    [ -s "$LEASE.pid" ] && kill "$(cat "$LEASE.pid")" 2>/dev/null
+    # udhcpc goes at once (SIGKILL; it has nothing to release, there is no -R). On SIGTERM busybox's udhcpc finishes the
+    # script it is running first and then deletes its pid file: a lease handler waiting for the lock held here
+    # (lease_changed) kept the old udhcpc alive through the next join, and its end then deleted the new udhcpc's pid
+    # file - that session's leases were ignored, its link events could not reach udhcpc and disconnect could not stop
+    # it. The handler left waiting fails its check of the pid file once it has the lock.
+    dpid=$(dhcp_pid) && kill -KILL "$dpid" 2>/dev/null
     pkill -f "udhcpc -i $IFACE" 2>/dev/null || true
     if is_openwrt; then   # no pkill there
         wpa_cli -i "$IFACE" terminate >/dev/null 2>&1 && sleep 1
@@ -327,7 +346,7 @@ stop_client() {
     # IPv6 back if it was paused
     share station-off wifi-client "$IFACE"
     share resume
-    if iw dev "$IFACE" link 2>/dev/null | grep -q '^Connected to'; then
+    if on_network; then
         echo "wifi-client: $IFACE is still on the network, so its firewall rules stay" >&2
         return 1
     fi
@@ -594,6 +613,12 @@ case ${1:-status} in
     lan6-restore) lock; share resume ;;  # (the boot service) a pause of the LAN's IPv6 a crash or a reboot left behind
     leftovers)   # (the boot service, when nothing was joined) what a crash, a reboot while joined or a restored backup left
         lock; [ ! -e "$ACTIVE" ] || exit 0
+        # a boot join that failed with the radio still on that network (its supplicant would not go): its rules stay,
+        # and the hotspot stays owed, as that join's stop_client left them (no wlan0 yet: on no network)
+        if on_network; then
+            echo "wifi-client: $IFACE is still on the network, so its firewall rules stay and the hotspot stays off" >&2
+            exit 0
+        fi
         share withdraw wifi-client "$IFACE" >/dev/null 2>&1
         give_back_ap ;;
     "$IFACE")               # (wpa_cli -a) the supplicant's link events

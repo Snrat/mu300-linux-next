@@ -20,7 +20,8 @@ start() {
 	fi
 	# nothing joined (no saved network, the network disabled, a join that failed before it took the radio): wlan0's
 	# entry in the wan zone and the hotspot switched off, which a crash, a reboot while joined or a restored backup left,
-	# are undone (the configuration is enough: netifd and fw4 start after this)
+	# are undone (the configuration is enough: netifd and fw4 start after this) - not while the radio is still on a
+	# network (a failed join whose supplicant would not go): then they stay, as that join left them
 	[ -e /run/mu300-wifi-client.active ] || /opt/mu300/bin/wifi-client leftovers
 }
 
