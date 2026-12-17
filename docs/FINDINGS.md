@@ -726,10 +726,22 @@ joined station too (in every release since 1.0.0; the fifth review). Now the boo
 with nothing joined, `leftovers` commits the hotspot's setting off before netifd starts (S15, netifd S20) and records it
 as owed. Nothing starts the hotspot on OpenWrt while scan mode is armed, so a join that fails leaves the radio a station
 to try again. `scan-mode off` takes the lock, refuses while a network has the radio, and gives back only an owed
-hotspot: one the user had switched off stays off, through scan mode and after it. Scan mode lasts, at every boot, until
-`scan-mode off`, a join, `disconnect` or `forget` ends it, as on Ubuntu. Checked in the OpenWrt image with its own uci,
-rc.common and the toolkit; not on hardware: whether the SC2355's `wlan0` stays a station that can scan and join when
-netifd sets up `radio0` with no interface enabled (the state a dashboard switch-off also leaves at boot).
+hotspot. Scan mode lasts, at every boot, until `scan-mode off`, a join, `disconnect` or `forget` ends it, as on Ubuntu.
+The sixth review found two ways that went wrong, both fixed. The file the releases up to 1.3.3 wrote was empty, and it
+stayed with everyone who had tried scan mode on OpenWrt (no join could end it there, #594, and `mu300-update` carries
+`/etc/mu300` over): taken for scan mode, it switched their hotspot off at the first boot after the update, and at every
+boot after it. `scan-mode on` now writes a line of its own, and on OpenWrt only that counts: the boot service removes an
+older file (said in the log) and leaves the hotspot as it is (measured by updating the 1.3.3 image). And the record of
+an owed hotspot went stale when the user switched the hotspot on and off again in the dashboard or with the Wi-Fi key
+during scan mode or a join, so leaving switched it on over that switch-off: `hotspot.uc`'s `set()`, which both go
+through, now removes the record once the user's switch of that hotspot is saved. So a hotspot the user switched off
+there stays off, through scan mode and after it. One switched on and off again in LuCI's own wireless page, or with
+`uci` by hand, is still given back when the network or scan mode is left: nothing tells that switch-off from
+wifi-client's own. On Ubuntu `scan-mode off` is now refused too while a network has the radio (it used to remove the
+file, and the hotspot unit's condition on the client's `ACTIVE` file kept the hotspot down); leaving the network ends
+scan mode. Checked in the OpenWrt image with its own uci, rc.common and the toolkit; not on hardware: whether the
+SC2355's `wlan0` stays a station that can scan and join when netifd sets up `radio0` with no interface enabled (the
+state a dashboard switch-off also leaves at boot).
 
 **IPv6** (the user's decision of 2026-12-17: the goal is to save mobile data; as the third review settled it). The
 rules, the IPv6 and the LAN's pause are one ucode module for MU300 and the U30 Pro's relay, `mu300.uplink-share`
