@@ -1599,6 +1599,18 @@ class OpenWrtWifiClient(ShellTest):
             done = self.settle(shell)
             self.assertTrue(self.flag.exists())
             self.assertFalse(self.changes(done))
+            # so does a radio still on a network with neither: a leave whose supplicant would not go (stop_client:
+            # nothing else may have the radio then)
+            self.held_by_scan_mode(shell)
+            self.rpcd_apply(self.ON)
+            self.settle(shell)
+            self.scan.unlink()
+            (self.tmp / 'assoc').touch()
+            self.rpcd_end(rollback=True)
+            done = self.settle(shell)
+            self.assertFalse(self.active.exists())
+            self.assertTrue(self.flag.exists())
+            self.assertFalse(self.changes(done))
 
     def test_a_switch_on_that_rpcd_confirms_stands(self):
         stash = self.root / 'run/mu300-wifi-client-had-ap.rollback'
