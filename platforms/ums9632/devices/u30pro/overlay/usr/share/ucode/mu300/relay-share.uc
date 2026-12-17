@@ -145,9 +145,7 @@ export function migrate(c) {
 // the LAN's IPv6 paused, and still: the record, and what the pause staged still in dhcp.lan (a reboot forgets the
 // staging, someone may revert it: then the record is no pause - mu300.uplink-share's pause() tells them apart the same way)
 function held(env) {
-    let r = share.record(env), c = r ? env.cursor() : null;
-    return !!c && ((r.staged_ra != null && c.get('dhcp', 'lan', 'ra') == r.staged_ra) ||
-                   c.get('dhcp', 'lan', 'ra_lifetime') == r.staged_ra_lifetime);
+    return share.held(env);
 }
 
 // the profile with the relay's own way to keep its IPv6 default route ahead of mobile data's or behind it: its

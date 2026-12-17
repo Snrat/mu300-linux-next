@@ -38,8 +38,8 @@ export const SPECIAL6 = ['::/127', '::ffff:0:0/96', '64:ff9b::/96', '64:ff9b:1::
     '3fff::/20', '5f00::/16', 'fc00::/7', 'fe80::/10', 'ff00::/8'];
 // which uplink has the IPv4 internet: the default route the kernel would take to this address (a lookup only)
 export const PUBLIC4 = '1.0.0.1';
-// the LAN's IPv6 paused: what dhcp.lan had and what the pause staged, one JSON line (ndp-learn reads "ra" from it,
-// mu300cell-v6 only whether it exists); kept across a reboot, to undo a pause the reboot left behind
+// the LAN's IPv6 paused: what dhcp.lan had and what the pause staged, one JSON line (ndp-learn and mu300cell-v6 read
+// only whether it exists; the LAN's mode meanwhile is lan_mode's); kept across a reboot, to undo a pause it left behind
 export const RECORD = '/etc/mu300/lan6-pause';
 // the pause's mark, an option of dhcp.lan staged with it: only a commit of uci's change files (uci commit, or a cursor
 // with a save directory of its own) takes it into /etc/config, and the pause with it - LuCI's sessions and a hand edit
@@ -271,19 +271,66 @@ export function decide(s) {
 };
 
 // ------------------------------------------------------------------------------------ the LAN's IPv6: pause, resume
+// the record, if it is one (an empty or cut file, from a power loss, is not)
+export function record(env) {
+    let r = null;
+    try { r = json(env.read(RECORD) || ''); } catch (e) { r = null; }
+    return type(r) == 'object' && r.ra in ['relay', 'server', 'hybrid'] ? r : null;
+};
+// dhcp.lan's own ra and ra_lifetime under the pause R (a record), from C (committed): what resume gives back. Someone
+// committed the pause - its MARK is in /etc/config (a record from before the mark: taken so): the lifetime it staged,
+// wherever it is still committed, stands for dhcp.lan's own (a commit of the change files that took it along with
+// another ra - the user's, which stays - would leave it in the flash, and it takes effect whenever odhcpd serves the
+// LAN); its ra only while the committed pair is still exactly the staged one (a server with a lifetime of the user's
+// own is their choice). Any other committed value is someone's choice, and without the mark committed whatever is
+// committed is the user's - the pause's own values too (LuCI's sessions and a hand edit never see the staging).
+function own_of(c, r) {
+    let marked = r.mark == MARK ? c.get('dhcp', 'lan', MARK) != null : true, pair = true, o = {};
+    for (let k in ['ra', 'ra_lifetime'])
+        if (r['staged_' + k] != null && c.get('dhcp', 'lan', k) != r['staged_' + k]) pair = false;
+    for (let k in ['ra', 'ra_lifetime']) {
+        let staged = r['staged_' + k], now = c.get('dhcp', 'lan', k);
+        o[k] = marked && staged != null && now == staged && (k != 'ra' || pair) ? r[k] : now;
+    }
+    return o;
+}
+// own(ENV, R): dhcp.lan's own { ra, ra_lifetime } while R is recorded (above), from env.cursor('dhcp'); null when dhcp
+// cannot be loaded
+export function own(env, r) { let c = env.cursor('dhcp'); return c ? own_of(c, r) : null; };
+// held(ENV): the LAN's IPv6 paused, and still: a record, and the pause in effect where odhcpd reads dhcp.lan (the
+// shared view) - a server, the ra it staged or a server LAN's own (over which it stages none), with the lifetime it
+// staged. A reboot forgets the staging; someone may revert it, or put a value of their own over it (uci set ra relay and
+// uci commit, which commits the pause's lifetime along; LuCI's relay over a server LAN, whose pause staged no ra): then
+// the record is no pause - a relaying odhcpd passes the carrier's router lifetime on.
+export function held(env) {
+    let r = record(env), c = r ? env.cursor() : null;
+    return !!c && c.get('dhcp', 'lan', 'ra') == (r.staged_ra ?? 'server') &&
+           c.get('dhcp', 'lan', 'ra_lifetime') == r.staged_ra_lifetime;
+};
+// lan_mode(ENV): the LAN's RA mode as its user has it: dhcp.lan's ra as odhcpd sees it, or while a pause is recorded
+// the one resume gives back (own: a mode committed meanwhile, in LuCI or by hand, is the user's; the staged server is
+// not; for a record that is not one, what is committed). ndp-learn reads it through mu300-uplink-share lan-mode.
+export function lan_mode(env) {
+    if (!env.exists(RECORD)) return env.cursor().get('dhcp', 'lan', 'ra');
+    let r = record(env);
+    return r ? own(env, r)?.ra : env.cursor('dhcp')?.get('dhcp', 'lan', 'ra');
+};
 // pause(ENV, BY): the LAN's IPv6 default route withdrawn - odhcpd as a server with router lifetime 0, staged only, with
 // the pause's MARK. hybrid follows a relaying master (odhcpd resolves it to relay), which passes the carrier's router
-// lifetime on: it is staged as a server too. The record first: without it no pause. A record whose staged values are
-// all gone (a reboot forgot them, someone reverted them) is no pause: it is made anew from what dhcp.lan has now.
+// lifetime on: it is staged as a server too. The record first: without it no pause. None while the pause holds (held);
+// a record that is no pause any more is made anew from dhcp.lan's own (own: what resume gives back, not what the shared
+// view shows - a staged value left, or the pause's lifetime committed under the user's ra) and staged again: a server
+// wherever odhcpd would not serve one now, also over a server LAN whose ra someone replaced (else that pause would never
+// hold again). A record that is not one is left to resume.
 export function pause(env, by) {
-    let c = env.cursor(), ra = c.get('dhcp', 'lan', 'ra'), lifetime = c.get('dhcp', 'lan', 'ra_lifetime'), was = null;
+    let c = env.cursor(), now = c.get('dhcp', 'lan', 'ra'), ra = now, lifetime = c.get('dhcp', 'lan', 'ra_lifetime');
     if (env.exists(RECORD)) {
-        try { was = json(env.read(RECORD) || ''); } catch (e) { was = null; }
-        if (type(was) != 'object' || (was.staged_ra != null && ra == was.staged_ra) || lifetime == was.staged_ra_lifetime)
-            return false;
+        let was = record(env), o = was && !held(env) ? own(env, was) : null;
+        if (!o) return false;
+        ra = o.ra; lifetime = o.ra_lifetime;
     }
     if (!(ra in ['relay', 'server', 'hybrid'])) return false;   // no RA to the LAN: nothing to withdraw
-    let staged_ra = ra == 'server' ? null : 'server';
+    let staged_ra = ra == 'server' && now == 'server' ? null : 'server';
     if (!env.write(RECORD, sprintf('%J\n', { by, ra, ra_lifetime: lifetime, staged_ra, staged_ra_lifetime: '0',
                                              mark: MARK }), true))
         return false;
@@ -295,22 +342,11 @@ export function pause(env, by) {
     env.log(sprintf('the LAN\'s IPv6 paused: none of it goes through %s (its clients use IPv4 through it)', by));
     return true;
 };
-// the record, if it is one (an empty or cut file, from a power loss, is not)
-export function record(env) {
-    let r = null;
-    try { r = json(env.read(RECORD) || ''); } catch (e) { r = null; }
-    return type(r) == 'object' && r.ra in ['relay', 'server', 'hybrid'] ? r : null;
-};
-// resume(ENV): the staged settings reverted. Someone committed the pause - its MARK is in /etc/config: the lifetime it
-// staged, wherever it is still committed, gives way to dhcp.lan's own (a commit of the change files that took it along
-// with another ra - the user's, which stays - would leave it in the flash, and it takes effect whenever odhcpd serves
-// the LAN); its ra only while the committed pair is still exactly the staged one (a server with a lifetime of the
-// user's own is their choice); the mark goes in any case; all in a commit of these keys alone (env.cursor('dhcp'):
-// every other change staged in dhcp stays staged, uncommitted). Any other committed value is someone's choice and
-// stays, and without the mark committed whatever is committed is the user's - the pause's own values too (LuCI's
-// sessions and a hand edit never see the staging). A record from before the mark takes committed values for the
-// pause's by the same rule. A record that is not one only has the staged values reverted. The record goes only once
-// that commit is done (false until then: the next resume tries again).
+// resume(ENV): the staged settings reverted, and dhcp.lan's own (own_of) committed in place of the pause's values a
+// commit took along (anything else committed stays); a committed mark goes in any case; all in a commit of these keys
+// alone (env.cursor('dhcp'): every other change staged in dhcp stays staged, uncommitted). A record that is not one only
+// has the staged values reverted. The record goes only once that commit is done (false until then: the next resume
+// tries again).
 export function resume(env) {
     if (!env.exists(RECORD)) return false;
     let r = record(env);
@@ -320,17 +356,13 @@ export function resume(env) {
     env.exec('uci -q revert dhcp.lan.' + MARK);
     let c = r ? env.cursor('dhcp') : null;
     if (c) {
-        let marked = r.mark == MARK ? c.get('dhcp', 'lan', MARK) != null : true, pair = true, back = false;
-        for (let k in ['ra', 'ra_lifetime'])
-            if (r['staged_' + k] != null && c.get('dhcp', 'lan', k) != r['staged_' + k]) pair = false;
+        let o = own_of(c, r), back = false;
         for (let k in ['ra', 'ra_lifetime']) {
-            let staged = r['staged_' + k];
-            if (!marked || staged == null || r[k] == staged || c.get('dhcp', 'lan', k) != staged) continue;
-            if (k == 'ra' && !pair) continue;
-            if (r[k] != null) c.set('dhcp', 'lan', k, r[k]); else c.delete('dhcp', 'lan', k);
+            if (o[k] == c.get('dhcp', 'lan', k)) continue;
+            if (o[k] != null) c.set('dhcp', 'lan', k, o[k]); else c.delete('dhcp', 'lan', k);
             back = true;
         }
-        if (r.mark == MARK && marked) { c.delete('dhcp', 'lan', MARK); back = true; }
+        if (r.mark == MARK && c.get('dhcp', 'lan', MARK) != null) { c.delete('dhcp', 'lan', MARK); back = true; }
         if (back && !c.commit('dhcp')) {
             env.exec('/etc/init.d/odhcpd reload');
             env.log('the LAN\'s IPv6: the committed pause could not be undone (dhcp not committed); tried again later');
@@ -354,17 +386,18 @@ function lan_route(r, dev, own) {
 // whether the LAN has an IPv6 prefix to send anywhere. Relayed (relay; hybrid, which odhcpd resolves to it): the
 // carrier's, which ndp-learn routes to the LAN - a ULA there is no address of the clients'. As a server (the user's
 // server/NAT6 mode: odhcpd hands out the LAN's own prefixes, fw4 NATs them, and their routes on the LAN take the answers
-// back): any of its own, a ULA too. The mode is dhcp.lan's, or while paused (a server staged) the record's, as
-// ndp-learn reads it
+// back): any of its own, a ULA too. The mode is lan_mode's, as ndp-learn reads it: while paused (a server staged)
+// dhcp.lan's own - a server the user committed meanwhile counts at the daemon's next decision, not only after a resume
+// (a decision follows a kernel event, a timer or a signal: a uci commit is none of them)
 export function lan_prefix(env) {
     let dev = env.bus.call('network.interface.lan', 'status', {})?.l3_device;
     if (!dev) return false;
-    let own = (env.exists(RECORD) ? record(env)?.ra : env.cursor().get('dhcp', 'lan', 'ra')) == 'server';
+    let server = lan_mode(env) == 'server';
     let k = env.kernel();
     for (let r in k.routes || [])
-        if (lan_route(r, dev, own)) return true;
+        if (lan_route(r, dev, server)) return true;
     for (let a in k.addrs || [])
-        if (a.dev == dev && a.family == INET6 && (a.scope ?? 0) == 0 && lan_net(a.address, own)) return true;
+        if (a.dev == dev && a.family == INET6 && (a.scope ?? 0) == 0 && lan_net(a.address, server)) return true;
     return false;
 };
 
