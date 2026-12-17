@@ -7,6 +7,10 @@ TAG=${UNISOC_NFC_TAG_COMMAND:-/opt/mu300/bin/mu300-nfc}
 NATIVE=${UNISOC_NFC_NATIVE_COMMAND:-/usr/sbin/u30pro-nfc-control}
 LOCK=${UNISOC_NFC_LOCK:-/run/unisoc-nfc.lock}
 error() { printf '{"ok":0,"error":"%s"}\n' "$1"; exit 0; }
+unsupported() {
+    [ "$action" != get ] || { echo '{"ok":1,"supported":0}'; exit 0; }
+    error nfc_unsupported
+}
 action=${1:-get}
 case $action in
     get) ;;
@@ -21,11 +25,17 @@ device=$("$DEVICE" 2>/dev/null)
 case $device in
     u30pro|f50pro) owner=$NATIVE;;
     u30air|v50) owner=$TAG;;
-    *)
-        [ "$action" != get ] || { echo '{"ok":1,"supported":0}'; exit 0; }
-        error nfc_unsupported;;
+    *) unsupported;;
 esac
-[ -x "$owner" ] && "$owner" supported >/dev/null 2>&1 || error nfc_unavailable
+rc=0
+[ -x "$owner" ] && "$owner" supported >/dev/null 2>&1 || rc=$?
+case $rc in
+    0) ;;
+    3)  # mu300-nfc: no tag here (the M3 is the U30 Air board without one)
+        [ "$owner" != "$TAG" ] || unsupported
+        error nfc_unavailable;;
+    *) error nfc_unavailable;;
+esac
 exec 9>"$LOCK" || error nfc_unavailable
 flock -n 9 || error nfc_busy
 if [ "$action" = set ]; then

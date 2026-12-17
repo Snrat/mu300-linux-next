@@ -1,11 +1,15 @@
 """Small device scripts, against a fake / (MU300_SYSROOT) and stub commands: mu300-device, mu300-lan-ip, mu300-led,
 mu300-ttl. They run on Ubuntu (dash, bash) and OpenWrt (busybox ash)."""
+import json
 import os
 import shutil
 import time
 import unittest
 
 from helpers import BIN, TOP, ShellTest, requires
+
+MODEL_NAME_LIB = BIN.parent / 'lib' / 'model-name.sh'
+NFC_ADAPTER = TOP / 'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/nfc'
 
 
 class Device(ShellTest):
@@ -569,10 +573,11 @@ elif op.startswith('w'):
         (self.root / 'sys/bus/gpio/devices').mkdir(parents=True)
         (self.root / 'sys/bus/gpio/devices/gpiochip4').symlink_to(chip)
         (self.tmp / 'eeprom.py').write_text(self.EEPROM)
-        self.stub('i2ctransfer', 'exec python3 "$STUBLOG/eeprom.py" "$@"')
+        self.stub('i2ctransfer', 'echo "i2ctransfer $*" >> "$STUBLOG/hardware"; exec python3 "$STUBLOG/eeprom.py" "$@"')
         # Releasing a request leaves CSN low; only an explicit high applies
         # EEPROM RF configuration. Model the physical effect separately.
         self.stub('gpioset', '''
+echo "gpioset $*" >> "$STUBLOG/hardware"
 if [ "$1" = --help ]; then
  [ "${TEST_GPIOD_VERSION:-2}" = 1 ] || echo '  -c, --chip'
  exit 0
@@ -600,6 +605,7 @@ esac''')
     def nfc(self, shell, *args, device='u30air', **env):
         (self.root / 'run/mu300/device').write_text(device + '\n')
         return self.script(shell, BIN / 'mu300-nfc', *args, MU300_SYSROOT=self.root, MU300_BIN=BIN,
+                           MU300_MODEL_NAME_LIB=MODEL_NAME_LIB,
                            MU300_NFC_ENCODER=TOP/'rootfs/overlay/usr/share/ucode/mu300/nfc-wifi.uc',
                            MU300_HOTSPOT_CONF=self.conf, TEST_NFC_PIN='189' if device=='v50' else '190', **env)
 
@@ -756,6 +762,7 @@ esac''')
                 process=subprocess.Popen(shell+[str(BIN/'mu300-nfc'),'sync'],
                     stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,
                     env=self.env(MU300_SYSROOT=self.root,MU300_BIN=BIN,MU300_HOTSPOT_CONF=self.conf,
+                                 MU300_MODEL_NAME_LIB=MODEL_NAME_LIB,
                                  MU300_NFC_ENCODER=TOP/'rootfs/overlay/usr/share/ucode/mu300/nfc-wifi.uc'))
                 try:
                     time.sleep(0.2)
@@ -805,7 +812,7 @@ esac''')
         for shell in self.each_shell():
             self.blank()
             r = self.nfc(shell, 'wifi', device='f50')
-            self.assertEqual(r.returncode, 1)
+            self.assertEqual(r.returncode, 3)
             self.assertIn('no supported NFC tag', r.stderr)
             self.assertEqual(self.nfc(shell, 'blink').returncode, 2)
             self.assertEqual(self.nfc(shell, 'url').returncode, 1)
@@ -815,6 +822,100 @@ esac''')
             self.assertEqual(r.returncode, 1)
             self.assertIn('capability container', r.stderr)
             self.assertEqual(self.writes(), [])
+
+    def hardware(self):
+        log = self.tmp / 'hardware'
+        return log.read_text().splitlines() if log.exists() else []
+
+    def mark(self, model):
+        (self.root / 'etc/mu300').mkdir(parents=True, exist_ok=True)
+        (self.root / 'etc/mu300/device-model').write_text(model)
+
+    M3_ACTIONS = (('supported',), ('show',), ('status',), ('state',), ('wifi',), ('sync',), ('on',), ('off',),
+                  ('url', 'https://example.com/'), ('text', 'hello'), ('clear',))
+
+    def test_m3_has_no_tag_and_nothing_touches_the_gpio_or_the_bus(self):
+        # The M3 (MU5352) is the U30 Air board without the tag; the installer writes device-model=m3. Every command,
+        # boot's "supported && sync" too, stops before the lock, the reset line and I2C bus 2.
+        for marker in ('m3\n', 'm3', ' m3\r\n'):
+            self.mark(marker)
+            for shell in self.each_shell():
+                self.blank()
+                before = (self.tmp / 'tag.bin').read_bytes()
+                (self.tmp / 'hardware').unlink(missing_ok=True)
+                for args in self.M3_ACTIONS:
+                    with self.subTest(marker=marker, args=args):
+                        r = self.nfc(shell, *args)
+                        self.assertEqual(r.returncode, 3, r.stderr)
+                        self.assertIn('the M3 has no NFC tag', r.stderr)
+                        self.assertEqual(r.stdout, '')
+                self.assertEqual(self.hardware(), [])
+                self.assertEqual((self.tmp / 'tag.bin').read_bytes(), before)
+                self.assertEqual(self.writes(), [])
+                self.assertFalse((self.tmp / 'held').exists())
+                self.assertFalse((self.root / 'run/mu300-nfc.lock').exists())
+
+    def test_u30_air_keeps_its_tag_with_or_without_a_marker(self):
+        for marker in (None, 'u30air\n'):
+            if marker is None:
+                (self.root / 'etc/mu300/device-model').unlink(missing_ok=True)
+            else:
+                self.mark(marker)
+            for shell in self.each_shell():
+                self.blank()
+                (self.tmp / 'hardware').unlink(missing_ok=True)
+                r = self.nfc(shell, 'supported')
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(self.hardware(), [])           # "supported" alone never touches the tag
+                r = self.nfc(shell, 'sync')
+                self.assertEqual((r.returncode, r.stdout.strip()), (0, 'wifi: U30 AIR (with its password)'), r.stderr)
+                self.assertTrue(any(line.startswith('gpioset -c gpiochip4 190=0') for line in self.hardware()))
+                self.assertTrue(any(line.startswith('i2ctransfer') for line in self.hardware()))
+
+    def test_unknown_model_on_the_u30_air_board_is_not_given_its_wiring(self):
+        # lib/model-name.sh knows no such product; neither the M3 path nor the U30 Air's GPIO 190 is assumed
+        for marker in ('m3pro\n', 'mu5352\n'):
+            self.mark(marker)
+            for shell in self.each_shell():
+                self.blank()
+                (self.tmp / 'hardware').unlink(missing_ok=True)
+                for args in (('supported',), ('sync',)):
+                    r = self.nfc(shell, *args)
+                    self.assertEqual(r.returncode, 1, r.stderr)
+                    self.assertIn('unknown model', r.stderr)
+                self.assertEqual(self.hardware(), [])
+                self.assertEqual(self.writes(), [])
+
+    def test_dashboard_hides_nfc_on_the_m3_and_keeps_the_u30_air(self):
+        # the LuCI/rpcd path (rpcd unisoc-nfc -> unisoc-modem/nfc -> mu300-nfc), with the real programs
+        self.stub('jsonfilter', '''exec python3 -c 'import json,sys
+try: print(json.load(sys.stdin)[sys.argv[-1][2:]])
+except Exception: sys.exit(1)' "$@"''')
+        def adapter(shell, *args, payload=None):
+            r = self.script(shell, NFC_ADAPTER, *args, stdin=json.dumps(payload or {}),
+                            UNISOC_NFC_DEVICE_COMMAND=BIN / 'mu300-device', UNISOC_NFC_TAG_COMMAND=BIN / 'mu300-nfc',
+                            UNISOC_NFC_NATIVE_COMMAND=self.stubs / 'no-native', UNISOC_NFC_LOCK=self.tmp / 'rpc.lock',
+                            MU300_SYSROOT=self.root, MU300_BIN=BIN, MU300_MODEL_NAME_LIB=MODEL_NAME_LIB,
+                            MU300_HOTSPOT_CONF=self.conf,
+                            MU300_NFC_ENCODER=TOP / 'rootfs/overlay/usr/share/ucode/mu300/nfc-wifi.uc')
+            self.assertEqual(r.returncode, 0, r.stderr)
+            return json.loads(r.stdout)
+        (self.root / 'run/mu300/device').write_text('u30air\n')
+        for shell in self.each_shell():
+            self.blank()
+            before = (self.tmp / 'tag.bin').read_bytes()
+            (self.tmp / 'hardware').unlink(missing_ok=True)
+            self.mark('m3\n')
+            self.assertEqual(adapter(shell, 'get'), {'ok': 1, 'supported': 0})
+            for enabled in ('0', '1'):
+                self.assertEqual(adapter(shell, 'set', payload={'enabled': enabled}),
+                                 {'ok': 0, 'error': 'nfc_unsupported'})
+            self.assertEqual(self.hardware(), [])
+            self.assertEqual((self.tmp / 'tag.bin').read_bytes(), before)
+            (self.root / 'etc/mu300/device-model').unlink()
+            self.assertEqual(adapter(shell, 'get'), {'ok': 1, 'supported': 1, 'enabled': 1})
+            self.assertEqual(adapter(shell, 'set', payload={'enabled': '0'}), {'ok': 1, 'supported': 1, 'enabled': 0})
+            self.assertEqual((self.tmp / 'tag.bin').read_bytes()[0x3bf], 0x20)
 
     def test_v50_uses_its_stock_reset_pin_and_read_only_discovery(self):
         (self.root/'proc/device-tree/soc/ap-ahb/i2c@2270000/aw9523b_led@5b').mkdir(parents=True)
@@ -830,6 +931,8 @@ esac''')
             self.assertFalse((self.tmp/'held').exists())
 
     def test_v50_unknown_reset_binding_is_rejected_without_touching_the_tag(self):
+        # the V50's LED controller, or mu300-device reads this tree as an F50's and the binding is never looked at
+        (self.root/'proc/device-tree/soc/ap-ahb/i2c@2270000/aw9523b_led@5b').mkdir(parents=True)
         node=self.root/'proc/device-tree/ntag_fm11_gpio';node.mkdir(parents=True)
         prop=node/'ntag-reset-gpio'
         for value in (None,bytes(8),bytes.fromhex('00000018000000be00000000')):
@@ -839,6 +942,7 @@ esac''')
                 self.blank()
                 r=self.nfc(shell,'wifi',device='v50')
                 self.assertEqual(r.returncode,1,r.stderr)
+                self.assertIn('V50 NFC reset',r.stderr)
                 self.assertFalse((self.tmp/'held').exists());self.assertEqual(self.writes(),[])
 
 

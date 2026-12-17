@@ -16,14 +16,19 @@
 # ZTE's NFC switch is bit 5 of the chip's configuration byte 0x3bf (set: phones cannot read its Type 2 content).
 # It takes effect after CSN returns high; releasing a GPIO request alone is insufficient. Stock on/off comparison
 # changes that one byte and nothing else there (the same block holds the tag's I2C address).
-# (MU300_SYSROOT, MU300_BIN, MU300_HOTSPOT_CONF are for tests/)
+# The M3 (MU5352) is the U30 Air board without the tag (kanoqwq/mu300-linux#4): the installer marks it in
+# /etc/mu300/device-model, lib/model-name.sh names it, and every command stops there, before the GPIO or I2C.
+# Exit status 3: no tag here for this program (F50, M3; the U30 Pro's tag has its own owner). 1: an error, 2: usage.
+# (MU300_SYSROOT, MU300_BIN, MU300_HOTSPOT_CONF, MU300_MODEL_NAME_LIB are for tests/)
 export PATH="$PATH:/opt/mu300/bin:/opt/mu300/busybox-bin:/usr/sbin:/sbin"
 R=${MU300_SYSROOT:-}
 CONF=${MU300_HOTSPOT_CONF:-/etc/mu300/hotspot.conf}
 ENCODER=${MU300_NFC_ENCODER:-/usr/share/ucode/mu300/nfc-wifi.uc}
+MODEL_NAME_LIB=${MU300_MODEL_NAME_LIB:-/opt/mu300/lib/model-name.sh}
 BUS=2 ADDR=0x57 LINE=190 START=16 CFG=0x3bf RF_OFF=0x20
 
 die() { echo "mu300-nfc: $*" >&2; exit 1; }
+none() { echo "mu300-nfc: $*" >&2; exit 3; }
 reset_delay() {
     # OpenWrt's small /bin/sleep rejects fractions; the bundled static
     # BusyBox supports them. Keep a bounded fallback for minimal systems.
@@ -250,8 +255,20 @@ describe() {  # describe HEX: the NDEF message in words (hex on stdin as words)
 }
 
 # --- main -------------------------------------------------------------------------------------------------------
-case $("${MU300_BIN:-/opt/mu300/bin}/mu300-device") in
-    u30air) ;;
+DEVICE_CMD=${MU300_BIN:-/opt/mu300/bin}/mu300-device
+case $("$DEVICE_CMD") in
+    u30air)
+        # The product on this board, from the one place that names it (the hostname comes from there as well).
+        # Only the U30 Air has its tag on GPIO 190 and I2C 2-0x57; another product's wiring is not assumed.
+        [ -r "$MODEL_NAME_LIB" ] || die "cannot read $MODEL_NAME_LIB"
+        MU300_DEVICE_CMD=${MU300_DEVICE_CMD:-$DEVICE_CMD}
+        . "$MODEL_NAME_LIB"
+        case $(mu300_model_name) in
+            U30Air) ;;
+            M3) none "the M3 has no NFC tag" ;;
+            *) die "an unknown model on the U30 Air board: its NFC wiring is unverified" ;;
+        esac
+        ;;
     v50)
         # Stock V50 fm11tag uses the AP GPIO controller, but not U30 Air's
         # reset pin. Read its big-endian GPIO cell rather than guessing 190.
@@ -263,7 +280,7 @@ case $("${MU300_BIN:-/opt/mu300/bin}/mu300-device") in
         LINE=$((0x$pin))
         [ "$LINE" = 189 ] || die "unverified V50 NFC reset GPIO"
         ;;
-    *) die "this device has no supported NFC tag" ;;
+    *) none "this device has no supported NFC tag" ;;
 esac
 case ${1:-show} in
     supported) exit 0 ;;
