@@ -848,7 +848,12 @@ shell watcher, which ran a full locked `wifi-client` per line (6 for one RA, 2 f
   was committed and the pause staged over the user's value: a `uci commit` after that decision committed the pause's
   values, which the resume replaced with the committed ones - a `uci set` of `ra=hybrid` on a relay LAN, of `relay` or
   `hybrid` on a server LAN, or of `ra_lifetime=1800` was lost - and the resume's revert dropped such a value staged
-  without a commit (found in the second check of the fifth review's fixes). A staged rename of these options, which
+  without a commit (found in the second check of the fifth review's fixes). A resume whose undo cannot be committed (a
+  read-only or full overlay) does nothing else: the record and every staged change stay as they are, and odhcpd serves
+  what it did (the committed pause, under whatever is staged), until the next resume. Before, it reverted the staging
+  and staged theirs again over the pause's values still committed, so a last change equal to them (`ra=server` after
+  `hybrid`, `ra_lifetime=0` after `1800`) staged nothing, and the next resume committed the LAN's own in its place
+  (found in the fourth check of the fifth review's fixes). A staged rename of these options, which
   nobody makes, is still reverted with them. While a pause is recorded the LAN's mode is
   `dhcp.lan`'s own in the same sense (`mu300-uplink-share lan-mode`, which `ndp-learn` reads at each use): a
   server/NAT6 mode the user commits in LuCI during the pause counts from the daemon's next decision - its ULA is the

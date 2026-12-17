@@ -427,24 +427,25 @@ function restage(env, t) {
     for (let k in t) if (t[k] != null) c.set('dhcp', 'lan', k, t[k]); else c.delete('dhcp', 'lan', k);
     if (!c.save('dhcp')) env.log('the LAN\'s IPv6: what was staged in dhcp.lan could not be staged again');
 }
-// resume(ENV): the staged settings reverted; what a commit took of the pause undone (undo); what someone else had staged
-// of them (theirs) staged again - after that commit: staged over the pause's value still committed, a set of the same
-// value would stage nothing. A record that is not one only has the staged values reverted (and theirs staged again).
-// The record goes only once that commit is done (false until then: the next resume tries again).
+// resume(ENV): what a commit took of the pause undone first (undo); then the staged settings reverted and what someone
+// else had staged of them (theirs) staged again - after that commit: staged over the pause's value still committed, a
+// set of the same value would stage nothing. While that commit fails nothing else is done (false: the next resume tries
+// again): the record and every staged change stay as they are, and odhcpd serves what it did (the committed pause,
+// under whatever is staged) until then - reverted, a last change of someone's equal to a value still committed (a
+// server, a lifetime 0) could not be staged again, and the next resume would not find it. A record that is not one
+// only has the staged values reverted (and theirs staged again).
 export function resume(env) {
     if (!env.exists(RECORD)) return false;
     let r = record(env), t = theirs(env.cursor(), r);
+    if (r && !undo(env, r)) {
+        env.log('the LAN\'s IPv6: the committed pause could not be undone (dhcp not committed); tried again later');
+        return false;
+    }
     // (uci's own revert, per option: the uci module's reverts every pending change of the package)
     env.exec('uci -q revert dhcp.lan.ra');
     env.exec('uci -q revert dhcp.lan.ra_lifetime');
     env.exec('uci -q revert dhcp.lan.' + MARK);
-    let undone = !r || undo(env, r);
     restage(env, t);
-    if (!undone) {
-        env.exec('/etc/init.d/odhcpd reload');
-        env.log('the LAN\'s IPv6: the committed pause could not be undone (dhcp not committed); tried again later');
-        return false;
-    }
     env.unlink(RECORD);
     env.exec('/etc/init.d/odhcpd reload');
     env.log('the LAN\'s IPv6 resumed');
