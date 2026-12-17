@@ -629,9 +629,12 @@ dikeckaan/mu300-linux's `wifi-client`, done its way:
   IPv6, "what the network advertises" is all that can be told apart from the internet: the prefixes of `wlan0`'s
   addresses (an RA prefix without the on-link flag gives an address but no route) and every route the network gives
   `wlan0` but the default - its on-link prefixes, and the routes of Route Information Options where the kernel takes
-  them (`accept_ra_rt_info_max_plen` 64 while joined; MU300's 6.18.67 is built without `CONFIG_IPV6_ROUTER_PREF`, so it
-  takes none). Other subnets of the same site that it does not advertise (a home's IoT or guest /64 of its /56) are
-  public addresses like the internet's: they are not denied (no guessed /56 or /48, which could block unrelated hosts),
+  them (`accept_ra_rt_info_min_plen` 48 and `max_plen` 64 while joined: an RIO wider than a site's /48 - `::/0`,
+  `2000::/3` - is the internet's, not taken, and no route that wide is denied, as it would deny the internet; MU300's
+  6.18.67 was built without `CONFIG_IPV6_ROUTER_PREF` and `CONFIG_IPV6_ROUTE_INFO` and took none: the next MU300 kernel
+  build has both, as the stock kernel and the U30 Pro's do). Other subnets of the same site that it does not advertise
+  (a home's IoT or guest /64 of its /56) are public addresses like the internet's: they are not denied (no guessed /56
+  or /48, which could block unrelated hosts),
   and the site's router sees the traffic NATed to `wlan0`'s address. For IPv4 the private ranges cover the equivalent.
   fw4 puts service rules ahead of the
   zones and the configured rules, and but for discovery these only deny: no zone policy or user rule opens `wlan0` to
@@ -682,7 +685,9 @@ the check ended in `is_openwrt ||`), so every `disconnect` and failed join switc
 off. Whether it was on is kept in `/etc/mu300/wifi-client-had-ap`, since the saved `disabled=1` that keeps netifd off
 the radio makes the hotspot look off at the boot join after a reboot. A default route of another uplink at the Wi-Fi's
 metric (a `wan` set to 50) is refused rather than replaced; mobile data's resolvers keep host routes through the
-bearer ([CELLULAR-ROUTE-METRIC](CELLULAR-ROUTE-METRIC.zh-CN.md), also for what does not work while joined).
+bearer for the device's own queries, in a table that only the device's own traffic looks in (forwarded LAN traffic to
+those addresses follows the default route) ([CELLULAR-ROUTE-METRIC](CELLULAR-ROUTE-METRIC.zh-CN.md), also for what does
+not work while joined).
 
 **IPv6** (the user's decision of 2026-12-17: the goal is to save mobile data; as the third review settled it). The
 rules, the IPv6 and the LAN's pause are one ucode module for MU300 and the U30 Pro's relay, `mu300.uplink-share`
@@ -693,10 +698,13 @@ decision, no polling), with uloop timers as deadlines. It replaced the first ver
 shell watcher, which ran a full locked `wifi-client` per line (6 for one RA, 2 for each refresh) and whose
 `sleep`-and-deadline could end a later link's time for IPv6 early.
 
-* **IPv6 follows IPv4.** While the Wi-Fi holds the IPv4 default route (a route lookup for a public address: the kernel's
-  choice with the user's metrics; nothing is sent), a network that offers IPv6 gives `wlan0` an address and a default
+* **IPv6 follows IPv4.** While the Wi-Fi holds the IPv4 default route (the default route a lookup for a public address
+  reaches: the kernel's choice with the user's metrics; nothing is sent; a carrier's resolver route that has the probed
+  address does not count), a network that offers IPv6 gives `wlan0` an address and a default
   route from its RA (`accept_ra` 2, as the device forwards; the route at the Wi-Fi's metric through
-  `ra_defrtr_metric`, ahead of the bearer's RA route at 1024 and `mu300cell-v6.sh`'s 4096), and the USB clients' IPv6
+  `ra_defrtr_metric`, ahead of the bearer's RA route at 1024 and `mu300cell-v6.sh`'s 4096 - `METRIC` kept between 1,
+  the kernel's least, and 1023; the join sets it behind mobile data's, 8192, until the daemon has decided), and the USB
+  clients' IPv6
   goes through it, NATed by the wan zone's `masq6` (which `90-mu300` sets), with what the network advertises denied
   (above); until it does, no forwarded IPv6 goes out on `wlan0`, and a prefix the network adds later is reachable from
   the LAN only until its event has put it in the set. When the user prefers mobile data (a wan metric below the
@@ -728,15 +736,26 @@ shell watcher, which ran a full locked `wifi-client` per line (6 for one RA, 2 f
   meanwhile. The daemon cycles `disable_ipv6` 1->0 on `wlan0` when it starts (just joined) and at every `CONNECTED`
   (the supplicant's event, passed on as a procd signal once the lock is free), as `mu300cell.sh` does for the bearer:
   DAD, then the kernel's own solicitation and retries, the settings kept, and what the last RA gave removed; each one
-  starts a new time for IPv6, and a new timer replaces the earlier one (cancelled: it never fires). At `DISCONNECTED`
+  starts a new time for IPv6, and a new timer replaces the earlier one (cancelled: it never fires). Each waits until
+  `wlan0` has its IPv4 lease (at the start it has; after a `CONNECTED` the lease follows), as the IPv4 choice sets the
+  metric the RA's route comes at: soliciting before it brought the route at the other metric and a second cycle (a
+  reconnect cost three cycles and six fw4 reloads, now two and three). A route at the other metric (the user's choice
+  changed) is solicited for once per change of the wanted metric, so a default route the RA does not move (an RIO's at
+  1024, a value the kernel refuses) is not solicited for at every RA; such a step leaves the rules to the next decision,
+  whose view comes after the solicitation. At `DISCONNECTED`
   and at leaving the same cycle removes what the network gave `wlan0` - addresses, default route and the RA's on-link
   prefix route, which deleting the address left behind (a SLAAC address is not permanent): it kept the joined
   network's /64 routed to the dead `wlan0` for its valid lifetime, also after a disconnect, and in the next network's
   deny set.
 * **The LAN's prefix.** The LAN's IPv6 addresses are the carrier's relayed /64: with mobile data off, down or IPv4-only
   the LAN has no IPv6 to send through the Wi-Fi either. `wifi-client status` says so ("the LAN has no IPv6 prefix")
-  rather than that the clients share it. A ULA in server mode is no alternative (RFC 6724 makes clients prefer IPv4
-  over ULA).
+  rather than that the clients share it, and while the Wi-Fi holds IPv4 the LAN's IPv6 is paused then: when the bearer
+  goes during a session, `ndp-learn` takes the carrier's /64 off `br-lan` (an event the daemon follows), and the
+  clients' relayed default route would lead to NAT66 answers with no way back to them. Their IPv6 returns with the
+  prefix. A ULA in server mode is no alternative (RFC 6724 makes clients prefer IPv4 over ULA).
+* **A default route only for the uplink's own prefix** (netifd's source routing: a DHCPv6 companion the user made with
+  `sourcefilter` on, which the U30 Pro's relay keeps) carries none of the LAN's IPv6, which leaves from the carrier's
+  addresses: it does not count as the uplink's IPv6, the LAN is paused, and `status` names the source routing.
 
 A network that hands out IPv6 by DHCPv6 only, without SLAAC, counts as one without; a kernel without
 `ra_defrtr_metric` (before 5.18; the device has 6.18) takes no RA from the Wi-Fi.
@@ -750,7 +769,8 @@ the daemon's events and deadlines, and mutations of its key lines); `tests/test_
 order, the lock, the lease, the link events, the hotspot and the boot service. Not on the device yet: the SC2355's
 disconnect events and carrier, a real lease renewal, a real network's RA on `wlan0` and the solicitation after a roam,
 the daemon under the device's procd, MLD with a snooping access point, and flow offloading (no flowtables in the test
-kernel) are unverified there; RIO routes are not checked with packets (neither kernel takes them).
+kernel) are unverified there; RIO routes are not checked with packets (the test kernel takes none; MU300's from its
+next kernel build).
 
 **WPA3/SAE does not work**: wpa_supplicant negotiates SAE correctly but every association is rejected with
 `status_code=1`, so Wi-Fi 7 / WPA3-only networks (a "MLO" SSID, for instance) cannot be joined. WPA2 works;
