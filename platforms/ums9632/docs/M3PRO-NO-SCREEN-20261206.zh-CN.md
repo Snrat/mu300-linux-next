@@ -31,7 +31,7 @@ M3 Pro 没有屏幕程序，改由 `mu300-sysd` 按 U30 Pro 的键码处理（�
 设置保存在 `unisoc_modem.main.m3pro_button_*`，“默认行为”在 M3 Pro 上等于无动作。
 
 启动它的服务是 `m3pro-buttons`（2026-12-17 补上）：随 U30 Pro 产品启用，只在 `device-model=m3pro` 时运行，只开按键部分
-（`MU300_SYSD_PARTS=keys`），做法与 `f50pro-buttons` 相同。在此之前（到 fusion-1.3.3 为止）Pro 镜像里没有任何服务启动 `mu300-sysd`，
+（`MU300_SYSD_PARTS=keys`），做法与 `f50pro-buttons` 相同。在此之前（到 fusion-1.3.3 为止）U30 Pro 镜像（M3 Pro 也用它）里没有任何服务启动 `mu300-sysd`，
 M3 Pro 开机后长按电源不能关机，网页上的按键设置也不起作用；装了这些版本的 M3 Pro 更新后才生效。
 
 ## 验证

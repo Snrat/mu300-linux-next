@@ -27,8 +27,8 @@
 | 机型 | 平台标记 `u30pro` 且 `/etc/mu300/model` 为 `u30pro`；F50 Pro 平台标记相同，靠产品名排除 |
 | 临界状态 | 不用驱动的 `capacity_level`：`u30pro-ump965x-fgu.c` 在低于 5% 时就报 Critical，不看是否在充电，不是原厂 HAL 的关机决定。改用 Android 对没有该状态的电池的规则：0% 且不在充电 |
 | 充电状态 | 电量计没有 `status`，读 `u30pro-charger-master` |
-| PD 硬复位 | 充电芯片的输入会丢失约 2 秒。这时 Type-C 受电端仍接着，状态按“未定”处理，等下一次事件，不当作拔线。读不到 Type-C 状态时只看充电芯片 |
-| 持续欠压 | 门槛电压取自本机原厂设备树的 `cm-shutdown-voltage`，其余沿用公共规则（+120 mV、5 次、800 ms、低于 3.40 V 才复查）。设备树里没有该值时写一条日志，只保留 0% 规则，不自定电压 |
+| 接着外部电源 | 充电芯片有输入，或 Type-C 受电端接着时，只认“充电中”，其他状态按“未定”处理，等下一次事件。开始充电的瞬间会报“已满”，PD 硬复位时输入会丢失约 2 秒，用户暂停充电时报“未充电”，都不等于拔线。电源太弱、电压撑不住时仍由欠压规则关机 |
+| 持续欠压 | 门槛电压取自本机原厂设备树的 `cm-shutdown-voltage`，其余沿用公共规则（+120 mV、5 次、800 ms、低于 3.40 V 才复查）。设备树里没有该值时写一条日志，只保留 0% 规则，不自定电压。这条规则和 U30 Air 一样不看是否在充电 |
 | 事件来源 | 电量计不发电量或电压变化的内核事件。`u30pro-battlog` 本来就每 10 秒读一次，读数时顺带发 `unisoc.battery`；在写记录之前发，磁盘写满也不影响。拔插和充电状态变化仍由内核事件触发。没有新增轮询，没有改内核 |
 
 关机仍是正常的 `/sbin/poweroff`。更新时新镜像的服务链接会保留，已安装的设备更新后就会启用。
@@ -37,6 +37,7 @@
 
 - Pro 原厂设备树里 `cm-shutdown-voltage` 的实际值；已知该设备树有 `charger-manager` 节点。
 - Pro 原厂 `sprd-charger-manager` 的欠压参数和 CRITICAL 条件。+120 mV、5 次、800 ms、3.40 V 来自 U30 Air 的原厂模块。
+- 电量计的 0% 只是从开机时估计的起点累计出来的，没有用电压校正，可能来得偏早。U30 Air 的驱动在停在 0% 之前会核对电压。
 - 真实放电到关机、低电量时带充电器开机、PD 硬复位时的行为。
 
 ## 测试
@@ -49,5 +50,6 @@
 
 1. `ls /etc/rc.d | grep unisoc-battery`，`logread | grep battery-guard`：服务在运行，没有“no cm-shutdown-voltage”。
 2. `hexdump -C /sys/firmware/devicetree/base/charger-manager/cm-shutdown-voltage`：记录实际值。
-3. 拔掉充电器放电到 0%：日志出现 `requesting orderly poweroff`，设备关机并保持关机。
-4. 低电量插着充电器开机，或在 0% 附近充电时重新协商 PD：不应关机。
+3. 先试低电量插着充电器开机：不应关机。0% 附近充电时重新协商 PD、暂停充电后仍接着电源，也不应关机。
+4. 拔掉充电器放电到 0%：日志出现 `requesting orderly poweroff`，设备关机并保持关机。记下关机时的 `voltage_now` 和 `voltage_ocv`，
+   如果明显高于 3.4 V，说明 0% 来早了。

@@ -115,11 +115,27 @@ class Decision(unittest.TestCase):
     def test_an_empty_battery_powers_off_unless_it_charges(self):
         self.sys.battery(capacity=0, capacity_level='Critical')
         self.assertEqual(self.judge(), 'empty')
-        self.sys.charger('Not charging', 1)     # the user's pause or the charge limit, as on the U30 Air
         self.sys.sink(1)
-        self.assertEqual(self.judge(), 'empty')
         self.sys.charger('Charging', 1)
         self.assertEqual(self.judge(), 'run')
+
+    def test_external_power_keeps_an_empty_battery_running(self):
+        # "Full" for a moment when charging starts (battery-log.uc saw it during a boot); "Not charging" while the user has
+        # paused it, or a moment before it starts
+        self.sys.battery(capacity=0, voltage_now=3500000)
+        for status in ('Full', 'Not charging'):
+            for online, sink in ((1, 1), (1, 0), (0, 1)):
+                self.sys.charger(status, online)
+                self.sys.sink(sink)
+                self.assertEqual(self.judge(), 'run', (status, online, sink))
+            self.sys.charger(status, 0)
+            self.sys.sink(0)
+            self.assertEqual(self.judge(), 'empty', status)
+        # a source that cannot hold the battery up: the voltage decides, charging or not
+        for status in ('Not charging', 'Charging'):
+            self.sys.charger(status, 1)
+            self.sys.battery(voltage_now=3200000)
+            self.assertEqual(self.judge(4), 'undervoltage', status)
 
     def test_a_pd_hard_reset_at_zero_percent_is_not_an_unplugged_cable(self):
         self.sys.battery(capacity=0)

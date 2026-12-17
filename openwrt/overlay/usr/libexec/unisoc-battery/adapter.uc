@@ -55,14 +55,16 @@ function sink(root) {
     return null;
 }
 
-// The U30 Pro's gauge has no status; its charger reports it. During a PD hard reset
-// the charger loses its input for up to two seconds with the cable still attached:
-// that is no unplugged battery, so the status stays undecided until the next event.
+// The U30 Pro's gauge has no status; its charger reports it. With external power only
+// "Charging" counts: the charger says "Full" for a moment while it starts, loses its
+// input for up to two seconds during a PD hard reset, and says "Not charging" while the
+// user has paused charging. None of these is an unplugged battery, so the status stays
+// undecided; a source that is too weak still meets the undervoltage rule.
 function u30pro_status(root) {
     const charger = root + PSY + '/u30pro-charger-master';
     const status = text(charger + '/status');
     if (index(['Charging', 'Not charging', 'Full'], status) < 0) return null;
-    if (status == 'Not charging' && number(charger + '/online', 1) !== 1 && sink(root) === 1) return null;
+    if (status != 'Charging' && (number(charger + '/online', 1) === 1 || sink(root) === 1)) return null;
     return status;
 }
 
