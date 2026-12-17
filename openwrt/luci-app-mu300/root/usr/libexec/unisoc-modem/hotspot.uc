@@ -1,5 +1,15 @@
 // Single source of AP selection for dashboard display and quick actions.
 // Runtime data is used only for matching/status, never as a source of secrets.
+import { unlink } from 'fs';
+// wifi-client's record that it switched the hotspot (the first wifi-iface) off for a network or scan mode, to give it
+// back when that ends (/opt/mu300/bin/wifi-client): a switch of the user's own here is the choice from then on, so
+// nothing is owed any more - otherwise a hotspot switched on and off again here came back on when that ended.
+const OWED='/etc/mu300/wifi-client-had-ap';
+function settle(c,section) {
+    let first=null;
+    c.foreach('wireless','wifi-iface',s=>{ if(first==null) first=s['.name']; });
+    if(first==section) unlink(OWED);
+}
 // Whole-subject match. From libucode 2026.07.09 a pattern without the s flag is multi-line: ^ and $ also
 // anchor at line breaks, so a match must cover the entire value for the value to be valid.
 function whole(s, re) { let m = match(s, re); return m && m[0] === '' + s ? m : null; }
@@ -42,8 +52,9 @@ export function set(c,on,runtime,selected,device,reload) {
     if(ap.pending) return {ok:0,error:'热点正在应用配置，请稍后重试'};
     // Never commit or discard unrelated edits made in LuCI's wireless page.
     if(length(c.changes('wireless') ?? {})) return {ok:0,error:'无线配置有未应用更改，请先保存或撤销'};
-    if(ap.enabled==on && ap.up==on && (on || c.get('wireless',ap.section,'disabled')=='1'))
-        return {ok:1,op:'wifi '+(on?'on':'off'),unchanged:1};
+    if(ap.enabled==on && ap.up==on && (on || c.get('wireless',ap.section,'disabled')=='1')) {
+        settle(c,ap.section); return {ok:1,op:'wifi '+(on?'on':'off'),unchanged:1};
+    }
     let disabled=c.get('wireless',ap.radio,'disabled')=='1', conflict=false;
     if(on && disabled) c.foreach('wireless','wifi-iface',s=>{
         if(s['.name']!=ap.section && s.device==ap.radio && s.disabled!='1') conflict=true;
@@ -56,6 +67,7 @@ export function set(c,on,runtime,selected,device,reload) {
     if(!c.commit('wireless')) {
         c.revert('wireless'); return {ok:0,error:'热点配置保存失败'};
     }
+    settle(c,ap.section);
     if(!reload()) return {ok:0,saved:1,error:'热点配置已保存，但应用失败，请重试'};
     // netifd applies asynchronously: don't claim that association already works.
     return {ok:1,pending:1,op:'wifi '+(on?'on':'off')};

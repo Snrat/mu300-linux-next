@@ -11,16 +11,20 @@ and the daemon told after the lock is let go; one wifi-client at a time; the hot
 boot service's leftovers; scan mode, and the toolkit's "Reboot with the hotspot off" in the OpenWrt image itself."""
 import json
 import os
+import pathlib
 import re
 import shutil
 import signal
 import subprocess
+import tempfile
 import time
 import unittest
 
-from helpers import BIN, TOP, ShellTest, requires
+from helpers import BIN, TOP, ShellTest, requires, ucode
 
 INIT = TOP / 'openwrt/overlay/etc/init.d/mu300-wifi-client'
+HOTSPOT = TOP / 'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/hotspot.uc'
+UCODE = ucode()
 BUILD = TOP / 'openwrt/build-rootfs.sh'
 PSKHEX = 'ab' * 32
 LOG = 'echo "$(basename "$0") $*" >> "$STUBLOG/events"\n'
@@ -64,17 +68,15 @@ UCI = LOG + """case "$*" in
 esac"""
 REGISTER = 'share register wifi-client wlan0 --start-firewall'
 # The toolkit's "Reboot with the hotspot off" in OpenWrt itself (ScanModeInTheImage): the image's uci, rc.common and
-# busybox, the toolkit, wifi-client and its boot service as they are; stand-ins for the radio (iw, the supplicant,
-# udhcpc, ip on "lo"), for netifd ("wifi" puts the hotspot up when its saved setting is on, as netifd's start at S20
-# and its reloads do), for mu300.uplink-share and for reboot. A reboot: /run and /tmp/.uci go, then the boot service
-# (S15) and netifd's start.
-SCAN_IN_THE_IMAGE = r"""set -u
+# busybox, the toolkit, wifi-client and its boot service as they are, and the dashboard's switch (hotspot.uc); stand-ins
+# for the radio (iw, the supplicant, udhcpc, ip on "lo"), for netifd ("wifi" puts the hotspot up when its saved setting
+# is on, as netifd's start at S20 and its reloads do), for mu300.uplink-share and for reboot. A reboot: /run and
+# /tmp/.uci go, then the boot service (S15) and netifd's start.
+IN_THE_IMAGE = r"""set -u
 W=/tmp/wcs S=/tmp/stub
 fail() { echo "FAIL: $*"; for f in "$W"/*.out; do echo "--- $f"; cat "$f"; done; echo "--- events"; cat "$W/events"
          echo "--- /etc/config/wireless"; cat /etc/config/wireless; exit 1; }
 mkdir -p "$W" "$S" /run /var/run/wpa_supplicant /opt/mu300/bin /etc/mu300 /usr/libexec
-cp /src/rootfs/overlay/opt/mu300/bin/wifi-client /src/rootfs/overlay/opt/mu300/bin/mu300-toolkit /opt/mu300/bin/
-cp /src/openwrt/overlay/etc/init.d/mu300-wifi-client /etc/init.d/
 stub() { printf '#!/bin/sh\necho "%s $*" >> %s/events\n%s\n' "$1" "$W" "$2" > "$S/$1"; chmod 755 "$S/$1"; }
 stub iw 'case "$*" in
   *" info") [ -e /tmp/wcs/ap-up ] && printf "\ttype AP\n" || printf "\ttype managed\n" ;;
@@ -128,7 +130,21 @@ boot() { rm -rf /run/mu300-wifi-client* /tmp/.uci "$W/ap-up" "$W/supplicant" "$W
          /etc/init.d/mu300-wifi-client start; wifi up; }
 saved() { sed -n "/^config wifi-iface 'ap0'/,/^$/s/^[[:space:]]*option disabled '\(.*\)'/\1/p" /etc/config/wireless; }
 FLAG=/etc/mu300/wifi-client-had-ap SCAN=/etc/mu300/wifi-scan-mode
-
+# the dashboard's switch (hotspot.uc's set(), which the keys' toggle goes through too), then netifd's reload
+cat > /tmp/panel.uc <<'U'
+import { set } from '/src/openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/hotspot.uc';
+import { cursor } from 'uci';
+let r = set(cursor(), ARGV[0] == 'on', {}, null, null, () => true);
+exit(r.ok ? 0 : 1);
+U
+panel() { ucode /tmp/panel.uc "$1" || fail "the dashboard's switch $1"; wifi up; }
+"""
+# this tree's wifi-client, toolkit and boot service over the image's (an update keeps /etc/mu300 as it is)
+INSTALL = r"""cp /src/rootfs/overlay/opt/mu300/bin/wifi-client /src/rootfs/overlay/opt/mu300/bin/mu300-toolkit \
+   /opt/mu300/bin/
+cp /src/openwrt/overlay/etc/init.d/mu300-wifi-client /etc/init.d/
+"""
+SCAN_IN_THE_IMAGE = IN_THE_IMAGE + INSTALL + r"""
 boot
 [ -e "$W/ap-up" ] || fail "the hotspot at the start"
 # Wi-Fi > Join: the radio is the hotspot, so "Reboot with the hotspot off", and yes
@@ -168,15 +184,25 @@ grep -q 'the hotspot is on' "$W/off.out" && [ "$(saved)" = 0 ] && [ -e "$W/ap-up
     fail "scan-mode off: the hotspot back"
 echo "ok: scan-mode off"
 
+# the dashboard's switch during scan mode, on and off again, is the user's: the hotspot scan mode held is no longer
+# owed, and ending scan mode does not undo that switch-off (the sixth review: it switched the hotspot on)
+for end in 'scan-mode off' disconnect forget; do
+    /opt/mu300/bin/wifi-client scan-mode on >/dev/null
+    boot
+    [ ! -e "$W/ap-up" ] && [ "$(saved)" = 1 ] && [ -e "$FLAG" ] || fail "$end: scan mode holds the hotspot"
+    panel on
+    [ -e "$W/ap-up" ] && [ "$(saved)" = 0 ] && [ ! -e "$FLAG" ] || fail "$end: the dashboard's switch-on"
+    panel off
+    /opt/mu300/bin/wifi-client $end > "$W/end.out" 2>&1 || fail "$end after the dashboard's switch"
+    [ "$(saved)" = 1 ] && [ ! -e "$W/ap-up" ] && [ ! -e "$SCAN" ] || fail "$end: the dashboard's switch-off undone"
+    boot
+    [ "$(saved)" = 1 ] && [ ! -e "$W/ap-up" ] || fail "$end: the next boot"
+    panel on
+done
+echo "ok: the user's switch during scan mode"
+
 # the user's own switch-off (the dashboard's) is never undone: scan mode keeps nothing off, ending it gives nothing back
-cat > /tmp/off.uc <<'U'
-import { set } from '/src/openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/hotspot.uc';
-import { cursor } from 'uci';
-let r = set(cursor(), false, {}, null, null, () => true);
-exit(r.ok ? 0 : 1);
-U
-ucode /tmp/off.uc || fail "the dashboard's switch-off"
-wifi up
+panel off
 [ "$(saved)" = 1 ] && [ ! -e "$W/ap-up" ] || fail "switched off"
 for end in 'scan-mode off' disconnect; do
     /opt/mu300/bin/wifi-client scan-mode on >/dev/null
@@ -185,6 +211,33 @@ for end in 'scan-mode off' disconnect; do
     [ "$(saved)" = 1 ] && [ ! -e "$W/ap-up" ] && [ ! -e "$FLAG" ] && [ ! -e "$SCAN" ] || fail "$end: switched on"
 done
 echo "ok: the user's switch-off"
+echo PASS
+"""
+# An update from a release whose scan mode did nothing on OpenWrt (1.3.3, in fusion-133-mu300's image): its own
+# "scan-mode on" and boot service first, then this tree's over them, /etc/mu300 as the release left it (the sixth
+# review: the first boot after the update switched the hotspot off, and it stayed off at every boot)
+UPDATE_IN_THE_IMAGE = IN_THE_IMAGE + r"""
+if ! grep -q wifi-scan-mode /opt/mu300/bin/wifi-client 2>/dev/null || grep -q SCANMARK /opt/mu300/bin/wifi-client ||
+   [ ! -x /etc/init.d/mu300-wifi-client ]; then
+    echo "SKIP: no release's wifi-client with the old scan mode in this image"; exit 0
+fi
+boot
+[ -e "$W/ap-up" ] || fail "the hotspot at the start"
+/opt/mu300/bin/wifi-client scan-mode on > "$W/release.out" 2>&1 || fail "the release's scan-mode on"
+[ -e "$SCAN" ] && [ ! -s "$SCAN" ] || fail "the release's scan-mode file (empty)"
+boot
+[ -e "$W/ap-up" ] && [ -e "$SCAN" ] || fail "the release's boot (its scan mode did nothing on OpenWrt)"
+""" + INSTALL + r"""
+for n in 1 2; do
+    boot
+    [ -e "$W/ap-up" ] && [ "$(saved)" != 1 ] && [ ! -e "$FLAG" ] && [ ! -e "$SCAN" ] || fail "boot $n after the update"
+done
+/opt/mu300/bin/wifi-client status > "$W/status.out" 2>&1
+! grep -q '^scan mode' "$W/status.out" || fail "status after the update"
+# scan mode that this one arms holds the hotspot as before
+/opt/mu300/bin/wifi-client scan-mode on >/dev/null
+boot
+[ ! -e "$W/ap-up" ] && [ "$(saved)" = 1 ] && [ -e "$FLAG" ] || fail "scan mode armed after the update"
 echo PASS
 """
 
@@ -977,6 +1030,8 @@ class OpenWrtWifiClient(ShellTest):
             self.assertIn('armed: from the next boot the hotspot stays off',
                           self.script(shell, self.wifi, 'status').stdout)
             self.assertFalse(self.changes(), 'nothing until the boot')
+            self.assertIn('a join, disconnect or forget ends it', r.stdout)
+            self.assertIn('off, a join, disconnect or forget end it\n', self.script(shell, self.wifi, 'help').stdout)
             for n in (1, 2):   # every boot while it is armed
                 self.assertEqual(self.boot(shell).returncode, 0)
                 self.assertEqual((self.tmp / 'ap-disabled').read_text(), '1\n', n)
@@ -1105,7 +1160,7 @@ class OpenWrtWifiClient(ShellTest):
             # boot and owed, and leftovers leaves it so
             self.fresh(firewall=False)
             self.conf.write_text('SSID=Home\nPSK=password1\nENABLE=1\nMETRIC=50\n')
-            self.scan.touch()
+            self.assertEqual(self.script(shell, self.wifi, 'scan-mode', 'on').returncode, 0)
             (self.tmp / 'never').touch()
             self.assertEqual(self.script(shell, self.wifi, 'up').returncode, 1)
             self.assertEqual(self.script(shell, self.wifi, 'leftovers').returncode, 0)
@@ -1113,9 +1168,16 @@ class OpenWrtWifiClient(ShellTest):
             self.assertEqual((self.tmp / 'ap-disabled').read_text(), '1\n')
             self.assertTrue(self.flag.exists())
 
-    def test_scan_mode_on_ubuntu_is_unchanged(self):
-        # its hotspot unit reads the file; leaving scan mode starts the unit, as before - not while a network has the radio
+    def test_scan_mode_on_ubuntu_and_its_one_change(self):
+        # Its hotspot unit reads the file (whatever it holds: an empty one, as the releases wrote it, is scan mode
+        # there), and leaving scan mode starts the unit, as before. One change, as on OpenWrt: while a network has the
+        # radio, "scan-mode off" is refused (it used to remove the file and start the unit, which its condition on the
+        # client's ACTIVE file kept down); leaving the network ends scan mode.
         for shell in self.each_shell():
+            self.fresh(openwrt=False)
+            self.scan.write_text('')
+            self.assertTrue(self.script(shell, self.wifi, 'scan-mode').stdout.startswith('scan mode: on: '))
+            self.assertIn('scan mode   on: ', self.script(shell, self.wifi, 'status').stdout)
             self.fresh(openwrt=False)
             self.assertEqual(self.script(shell, self.wifi, 'scan-mode', 'on').returncode, 0)
             r = self.script(shell, self.wifi, 'scan-mode', 'off')
@@ -1130,16 +1192,177 @@ class OpenWrtWifiClient(ShellTest):
             self.assertNotIn('systemctl start mu300-hotspot', self.events())
             self.assertTrue(self.scan.exists())
 
+    def test_a_scan_mode_file_an_older_release_left(self):
+        # (the sixth review) The releases up to 1.3.3 wrote the file empty, and on OpenWrt it did nothing: nothing
+        # read it, and no join could end it there (#594), so it stayed with those who tried "Reboot with the hotspot
+        # off", and an update carries /etc/mu300 over. Taken for scan mode, it switched their hotspot off at the first
+        # boot after the update and kept it off at every boot. It is not scan mode: the boot service removes it (said
+        # in the log), the hotspot stays as it was, on or switched off; and nothing else counts it - a join that fails
+        # gives the hotspot back. (The update itself, from 1.3.3's image: ScanModeInTheImage.)
+        for shell in self.each_shell():
+            for on in (True, False):
+                self.fresh(firewall=False)
+                if not on:
+                    (self.tmp / 'ap-disabled').write_text('1\n')
+                self.scan.write_text('')
+                self.assertNotIn('scan mode', self.script(shell, self.wifi, 'status').stdout)
+                self.assertEqual(self.script(shell, self.wifi, 'scan-mode').stdout, 'scan mode: off\n')
+                for n in (1, 2):
+                    self.assertEqual(self.boot(shell).returncode, 0)
+                    self.assertFalse(self.scan.exists(), n)
+                    self.assertFalse(self.flag.exists(), n)
+                self.assertFalse(self.changes(), on)
+                self.assertEqual((self.tmp / 'ap-disabled').exists(), not on)
+                logged = [e for e in self.events() if e.startswith('logger -t wifi-client removed the scan-mode')]
+                self.assertEqual(len(logged), 1, self.events())
+            self.fresh()
+            self.scan.write_text('')
+            (self.tmp / 'never').touch()
+            self.assertEqual(self.connect(shell, 'Home', 'password1').returncode, 1)
+            self.assertEqual(self.changes()[-3:], ['uci -q set wireless.@wifi-iface[0].disabled=0',
+                                                   'uci -q commit wireless', 'wifi up'])
+            self.assertFalse(self.flag.exists())
+            # "scan-mode on" writes one that counts
+            self.fresh(firewall=False)
+            self.assertEqual(self.script(shell, self.wifi, 'scan-mode', 'on').returncode, 0)
+            self.assertEqual(self.scan.read_text(), 'wifi-client scan-mode on\n')
+            self.assertEqual(self.boot(shell).returncode, 0)
+            self.assertEqual((self.tmp / 'ap-disabled').read_text(), '1\n')
+            self.assertTrue(self.flag.exists())
+
 
 @unittest.skipUnless(os.environ.get('MU300_TEST_RUNTIME_IMAGE') and shutil.which('docker'),
                      'Set MU300_TEST_RUNTIME_IMAGE to run the toolkit in OpenWrt')
 class ScanModeInTheImage(unittest.TestCase):
-    def test_the_toolkits_reboot_with_the_hotspot_off(self):
+    def run_in_the_image(self, script):
         r = subprocess.run(['docker', 'run', '--rm', '--pull=never', '--network=none', '--platform', 'linux/arm64',
-                            '-v', f'{TOP}:/src:ro', os.environ['MU300_TEST_RUNTIME_IMAGE'], 'sh', '-c', SCAN_IN_THE_IMAGE],
+                            '-v', f'{TOP}:/src:ro', os.environ['MU300_TEST_RUNTIME_IMAGE'], 'sh', '-c', script],
                            capture_output=True, text=True, timeout=900)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn('PASS', r.stdout)
+        return r.stdout
+
+    def test_the_toolkits_reboot_with_the_hotspot_off(self):
+        self.assertIn('PASS', self.run_in_the_image(SCAN_IN_THE_IMAGE))
+
+    def test_an_update_from_a_release_whose_scan_mode_did_nothing(self):
+        out = self.run_in_the_image(UPDATE_IN_THE_IMAGE)
+        if out.startswith('SKIP: '):
+            self.skipTest(out.strip()[6:] + ' (localhost/fusion-133-mu300:root has 1.3.3\'s)')
+        self.assertIn('PASS', out)
+
+
+@unittest.skipUnless(UCODE, 'native ucode with fs/uci modules required')
+class TheUsersSwitchSettlesTheOwedHotspot(unittest.TestCase):
+    """(the sixth review) wifi-client's record that it switched the hotspot off, to give it back (wifi-client-had-ap),
+    stayed when the user switched the hotspot on and off again in the dashboard or with the Wi-Fi key during scan mode
+    or a join, and the next disconnect, forget or "scan-mode off" switched it on over that switch-off. hotspot.uc's
+    set(), which the dashboard and the keys' toggle go through, settles it once the user's switch is saved, or the
+    hotspot is already as asked - for the first wifi-iface, the one wifi-client holds. A switch it refuses changes
+    nothing. (With wifi-client and the image's uci: ScanModeInTheImage.)"""
+    WIRELESS = """
+config wifi-device 'radio0'
+	option type 'mac80211'
+	option channel '36'
+
+config wifi-iface 'ap0'
+	option device 'radio0'
+	option mode 'ap'
+	option ifname 'wlan0'
+	option disabled '1'
+	option ssid 'U30Air-ABCD'
+"""
+    SECOND = """
+config wifi-device 'radio1'
+	option type 'mac80211'
+
+config wifi-iface 'ap1'
+	option device 'radio1'
+	option mode 'ap'
+	option ifname 'wlan1'
+	option disabled '1'
+"""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix='hotspot-owed-')
+        self.addCleanup(tmp.cleanup)
+        self.root = pathlib.Path(tmp.name)
+        for name in ('config', 'delta'):
+            (self.root / name).mkdir()
+        self.owed = self.root / 'wifi-client-had-ap'
+        module = HOTSPOT.read_text(encoding='utf-8').replace('/etc/mu300/wifi-client-had-ap', str(self.owed))
+        (self.root / 'hotspot.uc').write_text(module, encoding='utf-8')
+        (self.root / 'switch.uc').write_text("""import * as hotspot from './hotspot.uc';
+import { cursor } from 'uci';
+let c = cursor(ARGV[0], ARGV[1]), rt = json(ARGV[3]), dev = ARGV[4] || null;
+print(sprintf('%J\\n', ARGV[2] == 'key' ? hotspot.toggle(c, false, rt, null, dev, () => true) :
+                     hotspot.set(c, ARGV[2] == 'on', rt, null, dev, () => true)));
+""")
+
+    def state(self, wireless, owed=True):
+        (self.root / 'config/wireless').write_text(wireless)
+        for f in (self.root / 'delta').iterdir():
+            f.unlink()
+        if owed:
+            self.owed.write_text('')
+        else:
+            self.owed.unlink(missing_ok=True)
+
+    def switch(self, what, runtime='{}', device=''):
+        r = subprocess.run(UCODE + [str(self.root / 'switch.uc'), str(self.root / 'config'), str(self.root / 'delta'),
+                                    what, runtime, device], capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout)
+
+    def disabled(self, section='ap0'):
+        return re.search(rf"(?ms)^config wifi-iface '{section}'$.*?^\toption disabled '(.)'",
+                         (self.root / 'config/wireless').read_text())[1]
+
+    def test_the_record_is_wifi_clients(self):
+        self.assertIn("is_openwrt && AP_FLAG=/etc/mu300/wifi-client-had-ap\n", (BIN / 'wifi-client').read_text())
+        self.assertIn("const OWED='/etc/mu300/wifi-client-had-ap';\n", HOTSPOT.read_text(encoding='utf-8'))
+
+    def test_a_switch_the_user_saved(self):
+        # held by wifi-client (off, owed): switched on - in the dashboard, or with the key
+        for what in ('on', 'key'):
+            self.state(self.WIRELESS)
+            r = self.switch(what)
+            self.assertEqual((r['ok'], r['op']), (1, 'wifi on'), what)
+            self.assertEqual(self.disabled(), '0')
+            self.assertFalse(self.owed.exists(), what)
+        # and off again: nothing is owed then either
+        self.state(self.WIRELESS.replace("disabled '1'", "disabled '0'"))
+        r = self.switch('off')
+        self.assertEqual((r['ok'], r['op']), (1, 'wifi off'))
+        self.assertEqual(self.disabled(), '1')
+        self.assertFalse(self.owed.exists())
+
+    def test_off_when_it_is_off_already(self):
+        # held, and the user asks for off (a dashboard that still showed it on): their choice, nothing saved again
+        self.state(self.WIRELESS)
+        before = (self.root / 'config/wireless').read_text()
+        r = self.switch('off')
+        self.assertEqual((r['ok'], r.get('unchanged')), (1, 1))
+        self.assertEqual((self.root / 'config/wireless').read_text(), before)
+        self.assertFalse(self.owed.exists())
+
+    def test_a_switch_it_refuses_leaves_the_record(self):
+        # netifd still applying the radio, or the user's unapplied edits in LuCI's wireless page
+        self.state(self.WIRELESS)
+        self.assertEqual(self.switch('on', runtime='{"radio0":{"pending":true}}')['ok'], 0)
+        self.assertTrue(self.owed.exists())
+        subprocess.run(UCODE + ['-e', "import {cursor} from 'uci'; let c=cursor(ARGV[0],ARGV[1]); "
+                                      "c.set('wireless','ap0','ssid','PENDING'); c.save('wireless');",
+                                str(self.root / 'config'), str(self.root / 'delta')], check=True, timeout=30)
+        self.assertEqual(self.switch('on')['ok'], 0)
+        self.assertTrue(self.owed.exists())
+        self.assertEqual(self.disabled(), '1')
+
+    def test_another_hotspot_is_not_wifi_clients(self):
+        self.state(self.WIRELESS + self.SECOND)
+        r = self.switch('on', device='wlan1')
+        self.assertEqual((r['ok'], r['op']), (1, 'wifi on'))
+        self.assertEqual((self.disabled('ap0'), self.disabled('ap1')), ('1', '0'))
+        self.assertTrue(self.owed.exists())
 
 
 class OpenWrtBootJoin(ShellTest):
