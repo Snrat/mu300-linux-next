@@ -44,12 +44,14 @@ WITHDRAWN_OTA = ('etc/init.d/unisoc-ota', 'etc/rc.d/S06unisoc-ota', 'etc/unisoc-
                  'www/luci-static/resources/view/system/unisoc-ota.js')
 # etc/uci-defaults/99-u30pro: the UMS9632 modem's wiring, set on the first boot of every image. The hostname, time
 # zone, language and LuCI theme are first-setup defaults of 90-mu300 (the same values), which leaves a configuration
-# that an update or a reinstall kept alone; this file used to set them again on the first boot after each update.
+# that an update or a reinstall kept alone; this file used to set them again on the first boot after each update. A
+# relay that a kept configuration set up before its IPv6 companion existed gets one (mu300.relay-share's migrate).
 PLATFORM_DEFAULTS = ("#!/bin/sh\n"
                      "uci set unisoc_modem.main.at_port='/dev/stty_nr2'\n"
                      "uci set unisoc_modem.main.sim_slots='2'\n"
                      "uci set unisoc_modem.main.platform_defaults='u30pro'\n"
                      "uci commit unisoc_modem\n"
+                     "/usr/libexec/u30pro-relay-share migrate\n"
                      "exit 0\n")
 BASE = WORK / 'cache/u30pro-root' / INPUTS['assets']['rootfs']['url'].rsplit('/', 1)[1]
 BASE_SHA = INPUTS['assets']['rootfs']['sha256']
@@ -617,8 +619,8 @@ def finish():
     defaults.write_text(PLATFORM_DEFAULTS)
     defaults.chmod(0o755)
     target("zone=$(uci -c /target/etc/config show firewall | sed -n \"s/^firewall\\.\\([^.=]*\\)\\.name='wan'$/\\1/p\"); "
-           "[ -n \"$zone\" ]; uci -c /target/etc/config -q del_list firewall.$zone.network=wwan || true; "
-           "uci -c /target/etc/config add_list firewall.$zone.network=wwan; uci -c /target/etc/config commit firewall")
+           "[ -n \"$zone\" ]; for n in wwan wwan6; do uci -c /target/etc/config -q del_list firewall.$zone.network=$n || true; "
+           "uci -c /target/etc/config add_list firewall.$zone.network=$n; done; uci -c /target/etc/config commit firewall")
     # Explicit service ownership. Never enable old MU300 Android chroots,
     # SC2355 LED/key/audio/DWC3 handlers, nor the reference celld/atd.
     selected = ('boot','sysfixtime','system','sysctl','log','urandom_seed','urngd',

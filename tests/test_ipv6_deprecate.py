@@ -51,6 +51,25 @@ class PrefixWithdrawal(ShellTest):
             got = self.run_sequence(shell, [a, f'{a}\n{b}', b, b, b, b])
             self.assertEqual(got, [f'br-lan 1234 {a}'] * 3)
 
+    def test_a_renumbering_during_a_pause_is_withdrawn_after_it(self):
+        # a Wi-Fi uplink without IPv6 has the LAN's IPv6 paused (mu300.uplink-share): dhcp.lan.ra reads 'server' (staged
+        # for odhcpd), the pause's record has the LAN's own 'relay'. A renumbering meanwhile is not forgotten: the old /64
+        # is withdrawn once the pause is over - not during it, when ra-deprecate's router lifetime would give the
+        # clients their default route back
+        a, b = '2408:1:2:3::/64', '2408:1:2:4::/64'
+        record = self.tmp / 'lan6-pause'
+        line = '{ "by": "wifi-client", "ra": "relay", "ra_lifetime": null, "staged_ra": "server", "staged_ra_lifetime": "0" }'
+        for shell in self.each_shell():
+            (self.tmp / 'ras').unlink(missing_ok=True)
+            code = self.lib + '\nlast_prefixes=\n' + f"prefixes='{a}'; withdraw_old; last_prefixes=$prefixes\n"
+            code += f"printf '%s\\n' '{line}' > '{record}'; export RA_MODE=server\n"
+            code += f"prefixes='{b}'; withdraw_old; last_prefixes=$prefixes\n" * 4
+            code += 'echo paused >> "$STUBLOG/ras"\n' + f"rm '{record}'; export RA_MODE=relay\n"
+            code += f"prefixes='{b}'; withdraw_old; last_prefixes=$prefixes\n" * 4
+            r = self.sh(shell, code, MU300_RA_DEPRECATE=self.stubs / 'ra-deprecate', MU300_LAN6_PAUSE=record)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual((self.tmp / 'ras').read_text().splitlines(), ['paused'] + [f'br-lan 1234 {a}'] * 3)
+
     def test_multiple_prefixes_return_after_wan_restart(self):
         a, b = '2408:1:2:3::/64', '2408:1:2:4::/64'
         for shell in self.each_shell():

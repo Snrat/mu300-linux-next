@@ -1,0 +1,55 @@
+#!/usr/bin/ucode
+// mu300.uplink-share for MU300's wifi-client (its shell, which holds the client's lock for every command but watch), and
+// the daemon procd runs:
+//   register wifi-client DEV [--start-firewall] [NET...]   the rules, with the lease's NET... and the IPv6 the daemon found
+//   withdraw wifi-client DEV                                the rules gone, and DEV out of the wan zone if they put it there
+//   station-on wifi-client DEV | station-off wifi-client DEV   the station's IPv6 settings while joined, and back
+//   start wifi-client DEV | stop wifi-client                the daemon (a procd instance) while joined
+//   signal wifi-client link|lost                            the link is back (an RA solicited, a new time for IPv6) or lost
+//   watch wifi-client DEV                                   the daemon itself
+//   resume                                                  the LAN's IPv6 back (a pause the client or a reboot left)
+//   status wifi-client DEV                                  the sharing and IPv6 lines of wifi-client's status
+// Exit 1 when the rules are not loaded (register, withdraw), 2 on a usage error.
+import * as share from 'mu300.uplink-share';
+function whole(s, re) { let m = match(s, re); return m && m[0] === '' + s ? m : null; }
+let action = ARGV[0], args = slice(ARGV, 1);
+function usage() { warn('usage: mu300-uplink-share register|withdraw|station-on|station-off|start|stop|signal|watch|resume|status\n'); exit(2); }
+let bus = require('ubus').connect(null, 10);
+if (!bus) { warn('mu300-uplink-share: ubus is unavailable\n'); exit(1); }
+let env = share.environment(bus), code = 0;
+if (action == 'resume') {
+    share.resume(env);
+    exit(0);
+}
+if (args[0] != 'wifi-client') usage();
+let p = share.WIFI_CLIENT, dev = args[1];
+if (action in ['register', 'withdraw', 'station-on', 'station-off', 'start', 'watch', 'status'] &&
+    !whole(dev || '', /^[A-Za-z0-9_.-]+$/)) usage();
+if (action == 'register') {
+    let start = false, nets = [];
+    for (let a in slice(args, 2)) { if (a == '--start-firewall') start = true; else push(nets, a); }
+    code = share.register_lease(env, p, dev, nets, start) ? 0 : 1;
+} else if (action == 'withdraw') {
+    code = share.withdraw(env, p, dev) ? 0 : 1;
+} else if (action == 'station-on') {
+    share.station_on(env, p, dev);
+} else if (action == 'station-off') {
+    share.station_off(env, p, dev);
+} else if (action == 'start') {
+    share.start(env, p, dev);
+} else if (action == 'stop') {
+    share.stop(env, p);
+} else if (action == 'signal') {
+    if (!(args[1] in ['link', 'lost'])) usage();
+    share.signal(env, p, args[1] == 'lost' ? 'USR2' : 'USR1');
+} else if (action == 'status') {
+    print(join('\n', share.status(env, p, dev)) + '\n');
+} else if (action == 'watch') {
+    let uloop = require('uloop');
+    uloop.init();
+    let watching = share.watch(env, p, dev);
+    uloop.run();
+    watching = null;
+} else usage();
+bus.disconnect();
+exit(code);

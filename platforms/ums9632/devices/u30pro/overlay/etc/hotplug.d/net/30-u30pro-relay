@@ -1,7 +1,9 @@
 #!/bin/sh
-# The Wi-Fi relay's device appeared (netifd/wpad create it, before it associates): its rules first (mu300.relay-share)
-[ "$ACTION" = add ] || exit 0
-case "$INTERFACE" in wlan*|phy*) ;; *) exit 0 ;; esac
+# The Wi-Fi relay's device (netifd/wpad create it before it associates, and remove it once it has left): its rules
+# first and its daemon, and both gone with it (mu300.relay-share). Any device: the relay's has netifd's name.
+case "$ACTION" in add) a=device-add ;; remove) a=device-remove ;; *) exit 0 ;; esac
+case "$INTERFACE" in ''|lo|br-*|usb*|sipa*) exit 0 ;; esac
+# one at a time; nothing started under the lock keeps it (fw4's includes can leave jobs behind)
 exec 9>/var/run/u30pro-relay.lock
 flock 9
-/usr/libexec/u30pro-relay-share device "$INTERFACE" 9>&- >/dev/null 2>&1
+/usr/libexec/u30pro-relay-share "$a" "$INTERFACE" 9>&- </dev/null >/dev/null 2>&1

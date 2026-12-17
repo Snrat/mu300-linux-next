@@ -1,19 +1,35 @@
 #!/usr/bin/ucode
-// The U30 Pro relay's rules and the LAN's IPv6, from the hotplug events (see mu300.relay-share):
-//   follow            an interface event of wwan, wwan6 or lan
-//   device IFNAME     a network device appeared: the relay's own gets its rules before it associates
-//   deadline          the time the relay's network had to show IPv6 is over
+// The U30 Pro relay's rules and the LAN's IPv6 (mu300.relay-share, mu300.uplink-share):
+//   device-add IFNAME      a network device appeared (net hotplug): the relay's own gets its rules and the daemon
+//   device-remove IFNAME   a network device went (net hotplug): the relay's rules and daemon go, the LAN's IPv6 back
+//   boot                   the LAN is up (iface hotplug): a pause a crash or a reboot left, undone, unless the daemon runs
+//   migrate                an update kept a relay without its IPv6 companion: added (etc/uci-defaults/99-u30pro)
+//   watch IFNAME           the daemon (procd)
+// The hotplug handlers hold the relay's lock for every action but watch, which takes it itself.
 import { connect } from 'ubus';
-import * as fs from 'fs';
-import * as share from 'mu300.relay-share';
-let action = ARGV[0] || 'follow', bus = connect(null, 10);
+import { cursor } from 'uci';
+import * as share from 'mu300.uplink-share';
+import * as relay from 'mu300.relay-share';
+function whole(s, re) { let m = match(s, re); return m && m[0] === '' + s ? m : null; }
+let action = ARGV[0], dev = ARGV[1];
+if (action == 'migrate') { relay.migrate(cursor()); exit(0); }
+if (action in ['device-add', 'device-remove', 'watch'] && !whole(dev || '', /^[A-Za-z0-9_.-]+$/)) {
+    warn('usage: u30pro-relay-share device-add|device-remove|watch IFNAME | boot | migrate\n');
+    exit(2);
+}
+let bus = connect(null, 10);
 if (!bus) { warn('u30pro-relay-share: ubus is unavailable\n'); exit(1); }
 let env = share.environment(bus), result = null;
-if (action == 'device') {
-    if (ARGV[1] == share.device(env.cursor())) result = share.follow(env, true);
-} else {
-    if (action == 'deadline') fs.unlink(share.PATHS.grace);
-    result = share.follow(env);
+if (action == 'device-add') result = relay.device_added(env, dev);
+else if (action == 'device-remove') result = relay.device_removed(env, dev);
+else if (action == 'boot') {
+    if (!share.running(env, relay.PROFILE)) result = { resumed: share.resume(env) };
+} else if (action == 'watch') {
+    let uloop = require('uloop');
+    uloop.init();
+    let watching = share.watch(env, relay.profile(env.cursor(), bus), dev);
+    uloop.run();
+    watching = null;
 }
 bus.disconnect();
 if (result) print(sprintf('%J\n', result));

@@ -6,17 +6,22 @@ START=15
 export PATH="$PATH:/opt/mu300/busybox-bin"
 
 start() {
-	# a LAN IPv6 pause that a crash or a reboot while joined left recorded: dhcp.lan as it was (see wifi-client)
-	[ ! -e /etc/mu300/wifi-client-lan6 ] || /opt/mu300/bin/wifi-client lan6-restore
-	grep -q '^ENABLE=1' /etc/mu300/wifi-client.conf 2>/dev/null || return 0
-	# mu300-hw loads the driver in the background: wait for wlan0 (netifd must not have it first)
-	n=0; while [ ! -e /sys/class/net/wlan0 ] && [ "$n" -lt 30 ]; do n=$((n + 1)); sleep 1; done
-	# the system's own supplicant first: the first one gets the ubus name that netifd talks to, and wifi-client's
-	# goes away again
-	/etc/init.d/wpad start; ubus -t 10 wait_for wpa_supplicant
-	# this is before the firewall's own start (S19): wifi-client starts it with the rules that share the network with
-	# the USB clients (internet only) and close the device to it, before the supplicant goes onto that network
-	/opt/mu300/bin/wifi-client up
+	# a LAN IPv6 pause that a crash or a reboot while joined left recorded: dhcp.lan as it was (mu300.uplink-share)
+	[ ! -e /etc/mu300/lan6-pause ] || /opt/mu300/bin/wifi-client lan6-restore
+	if grep -q '^ENABLE=1' /etc/mu300/wifi-client.conf 2>/dev/null; then
+		# mu300-hw loads the driver in the background: wait for wlan0 (netifd must not have it first)
+		n=0; while [ ! -e /sys/class/net/wlan0 ] && [ "$n" -lt 30 ]; do n=$((n + 1)); sleep 1; done
+		# the system's own supplicant first: the first one gets the ubus name that netifd talks to, and wifi-client's
+		# goes away again
+		/etc/init.d/wpad start; ubus -t 10 wait_for wpa_supplicant
+		# this is before the firewall's own start (S19): wifi-client starts it with the rules that share the network
+		# with the USB clients (internet only) and close the device to it, before the supplicant goes onto that network
+		/opt/mu300/bin/wifi-client up
+	fi
+	# nothing joined (no saved network, the network disabled, a join that failed before it took the radio): wlan0's
+	# entry in the wan zone and the hotspot switched off, which a crash, a reboot while joined or a restored backup left,
+	# are undone (the configuration is enough: netifd and fw4 start after this)
+	[ -e /run/mu300-wifi-client.active ] || /opt/mu300/bin/wifi-client leftovers
 }
 
 stop() {

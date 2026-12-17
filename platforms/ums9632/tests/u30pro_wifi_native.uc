@@ -19,10 +19,11 @@ let bus={call:function(object,method,p){
     if(object=='network' && method=='reload')return null;
     return {};
 }};
-// mu300.relay-share's fw4 and nft, as far as the backend needs them (its own test: u30pro_relay_share.uc)
+// mu300.relay-share's fw4 and nft, as far as the backend needs them (its own test: u30pro_relay_share.uc); the STA's
+// device never exists here, so its rules come from the net hotplug
 let relay=null;
 let env={bus:{call:function(o,m,a){if(o=='service' && m=='set')relay=a;if(o=='service' && m=='delete')relay=null;return bus.call(o,m,a);}},
-    cursor:()=>cursor(directory),paths:{paused:directory+'/lan6',grace:directory+'/grace',nets:directory+'/nets'},
+    cursor:()=>cursor(directory),exists:()=>false,
     run:function(cmd){
         if(cmd=='nft list table inet fw4')return {code:0,out:join('\n',map(filter(relay?.data?.firewall || [],e=>e.type=='rule'),e=>'ubus:u30pro-relay'))};
         return {code:0,out:''};

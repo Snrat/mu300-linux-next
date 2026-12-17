@@ -1,15 +1,9 @@
 #!/bin/sh
-# The Wi-Fi relay (wwan, wwan6): internet only, and the LAN's IPv6 through it or paused (mu300.relay-share). Its rules
-# follow netifd's events; the lan event at boot gives back a pause that a crash or a reboot left recorded.
-case "$INTERFACE" in wwan|wwan6|lan) ;; *) exit 0 ;; esac
-case "$ACTION" in ifup|ifupdate|ifdown) ;; *) exit 0 ;; esac
-LOCK=/var/run/u30pro-relay.lock
-if [ "$INTERFACE" = wwan ] && [ "$ACTION" = ifup ]; then
-	# the relay's network has 10 s to show IPv6, then the LAN's is paused (a deadline; the job takes the lock itself)
-	: > /var/run/u30pro-relay.v6.grace
-	( sleep 10; exec 9>"$LOCK"; flock 9; /usr/libexec/u30pro-relay-share deadline 9>&- ) </dev/null >/dev/null 2>&1 &
-fi
-# one at a time; nothing started under the lock keeps it (fw4's includes can leave jobs behind)
-exec 9>"$LOCK"
+# The LAN up at boot: a pause of its IPv6 that a crash or a reboot while the relay had it paused left recorded is
+# undone, unless the relay's daemon (mu300.relay-share) runs and decides itself. The relay's own events are the kernel's,
+# which the daemon follows.
+[ "$INTERFACE" = lan ] && [ "$ACTION" = ifup ] || exit 0
+[ -e /etc/mu300/lan6-pause ] || exit 0
+exec 9>/var/run/u30pro-relay.lock
 flock 9
-/usr/libexec/u30pro-relay-share follow 9>&- >/dev/null 2>&1
+/usr/libexec/u30pro-relay-share boot 9>&- </dev/null >/dev/null 2>&1
