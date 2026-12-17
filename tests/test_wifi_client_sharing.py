@@ -526,6 +526,10 @@ class InternetOnly(unittest.TestCase):
         for k, ns in self.ns.items():
             run('ip', 'netns', 'add', ns)
             self.nsip(k, 'link', 'set', 'lo', 'up')
+        # the networks' routers are routers to their own kernels too: their neighbour advertisements say so, as a real
+        # router's do (a host's tell the device's kernel that the router became a host)
+        for k in 'CW':
+            run('ip', 'netns', 'exec', self.ns[k], 'sysctl', '-qw', 'net.ipv6.conf.all.forwarding=1')
         # (usb0 with the lowest address: the kernel gives a bridge its lowest port's address unless it was set, and
         # this netifd does not set it - a random wlan0 below usb0 would move br-lan's address in and out with it and
         # leave the LAN client's ARP entry pointing at nothing)

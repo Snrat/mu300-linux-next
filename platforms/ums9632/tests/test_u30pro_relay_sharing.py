@@ -114,6 +114,10 @@ class RelayInternetOnly(base.InternetOnly):
         for k, ns in self.ns.items():
             run('ip', 'netns', 'add', ns)
             self.nsip(k, 'link', 'set', 'lo', 'up')
+        # the networks' routers are routers to their own kernels too: their neighbour advertisements say so, as a real
+        # router's do (a host's tell the device's kernel that the router became a host)
+        for k in 'CW':
+            run('ip', 'netns', 'exec', self.ns[k], 'sysctl', '-qw', 'net.ipv6.conf.all.forwarding=1')
         for dev, k, mac in (('usb0', 'L', '02:00:00:00:77:01'), ('sipa_eth0', 'C', '02:00:00:00:77:03')):
             run('ip', 'link', 'add', dev, 'netns', self.pid, 'address', mac, 'type', 'veth', 'peer', 'name', 'eth0',
                 'netns', self.ns[k])
