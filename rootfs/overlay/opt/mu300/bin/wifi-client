@@ -22,9 +22,11 @@
 #
 # The Wi-Fi route gets a lower metric than mobile data (METRIC, default 50, against 100: mobile-data's own route on
 # Ubuntu, and on OpenWrt wan's, which 90-mu300 sets to 100 when the user has set none), so while Wi-Fi is connected the
-# device uses it and the SIM stays idle. Once the Wi-Fi's route is gone the modem carries the traffic again: at a
-# disconnect, when the link is lost (the supplicant's events, see event()) and when the lease runs out (udhcpc stays
-# to renew it). On OpenWrt the USB clients share it for the internet only (see "sharing the connection with the LAN").
+# device's IPv4 uses it and the SIM carries no IPv4 (IPv6 stays on mobile data). The two must not be equal: "route
+# replace" would put the Wi-Fi's route in the place of mobile data's, which is refused. Once the Wi-Fi's route is gone
+# the modem carries the traffic again: at a disconnect, when the link is lost (the supplicant's events, see event())
+# and when the lease runs out (udhcpc stays to renew it). On OpenWrt the USB clients share it for the internet only
+# (see "sharing the connection with the LAN").
 export PATH="$PATH:/opt/mu300/bin:/opt/mu300/busybox-bin:/usr/sbin:/sbin"
 IFACE=${MU300_WIFI_IFACE:-wlan0}
 CONF=/etc/mu300/wifi-client.conf
@@ -36,6 +38,10 @@ ACTIVE=/run/mu300-wifi-client.active
 # the supplicant's event handler (wpa_cli -a), while the client is up
 EVENTS_PID=/run/mu300-wifi-client.events.pid
 LOCK=/run/mu300-wifi-client.lock
+# wlan0 was put into the wan zone by this script (wan_zone), and comes out again when the client has gone
+ZONE_FLAG=/etc/mu300/wifi-client-wan-zone
+# only a join starts a firewall that is not loaded: a link event or a changed lease leaves one the user stopped stopped
+FW_START=
 # set by "wifi-client scan-mode on": keeps the hotspot from starting at the next boot, so the radio stays a
 # station and can look for networks. It survives the reboot on purpose; leaving scan mode removes it.
 SCANMODE=/etc/mu300/wifi-scan-mode
@@ -61,7 +67,8 @@ openwrt_dns() {  # openwrt_dns [SERVER...]
     if [ $# = 0 ]; then [ -e "$f" ] || return 0; rm -f "$f"
     else mkdir -p "${f%/*}"; printf 'server=%s\n' "$@" > "$f"; fi
     # not running yet at the boot join: it starts after it
-    /etc/init.d/dnsmasq running && /etc/init.d/dnsmasq restart
+    # (9>&-, as for every program started under the lock that may leave something running: see lock)
+    /etc/init.d/dnsmasq running && /etc/init.d/dnsmasq restart 9>&-
 }
 # the network's resolvers off this device's DNS (the lease is gone, or the client)
 drop_dns() {
@@ -74,7 +81,7 @@ drop_dns() {
 # Mobile data is shared through fw4's wan zone; nothing shared this uplink, so the USB clients of a device on Wi-Fi
 # had no internet. It is shared the same way, for the internet only - dikeckaan/mu300-linux's policy, and its way of
 # doing it on OpenWrt: wlan0 in the wan zone, with denies of its own on top.
-#   * wlan0 joins fw4's wan zone (wan_zone: once, at the first join, and left there). So the LAN reaches it, NATed,
+#   * wlan0 joins fw4's wan zone (wan_zone, at the join; out again once the radio has left). So the LAN reaches it, NATed,
 #     exactly as far as it reaches mobile data: through the user's lan->wan forwarding and under the user's own rules - a
 #     forwarding switched off (a kill switch), a blocked host - and under fw4's own checks (invalid packets dropped before
 #     the NAT could pass them on with a LAN address). The wan zone's MSS clamping (mtu_fix) covers it too. Another zone
@@ -91,10 +98,10 @@ drop_dns() {
 # The denies are fw4's own, handed to it as procd service data (the ubus service "wifi-client"): they exist only while
 # the client holds the radio, fw4 puts them ahead of the zones and of the configured rules, and they only deny - so no
 # zone policy or user rule opens wlan0 to that network, and they let nothing through that the configuration denies.
-# wlan0 stays in the wan zone afterwards: as the hotspot it is a port of br-lan, where fw4 only sees br-lan, so the
-# hotspot is not touched. The rules are fw4's while fw4 is loaded: "firewall stop" (and a "firewall restart", for a
-# moment) takes them away with all of fw4's table, mobile data's protection included - the user's own action; status
-# then says "not shared". The order is the original's: the rules are loaded before the supplicant starts, so wlan0 is
+# wlan0 leaves the wan zone with them (if this script put it there): a hotspot in a network of its own, where wlan0 is
+# the device fw4 sees, gets its zone back. The rules are fw4's while fw4 is loaded: "firewall stop" (and a "firewall
+# restart", for a moment) takes them away with all of fw4's table, mobile data's protection included - the user's own
+# action, which only a join undoes (FW_START); status then says "not shared". The order is the original's: the rules are loaded before the supplicant starts, so wlan0 is
 # never on the other network without them; the network's subnet is among them before its address is on wlan0, so
 # nothing is forwarded to it in between; and they go only once the radio has left. Each time, what fw4 has loaded is
 # checked: rules it would not take mean no join, or no address.
@@ -125,13 +132,23 @@ share_loaded() { nft list table inet fw4 2>/dev/null | grep -cF "ubus:$SHARE_SVC
 # whether wlan0 is in fw4's live wan zone: its input jump names it
 share_wan() { nft list chain inet fw4 input 2>/dev/null | grep -F 'jump input_wan' | grep -qF "\"$IFACE\""; }
 
-# wan_zone: wlan0 among the wan zone's devices in /etc/config/firewall (once; left there, as the original does). No wan
-# zone: no NAT and no forwarding to share it with, so no join.
+wan_zone_section() { uci -q show firewall | sed -n "s/^firewall\.\(@zone\[[0-9]*\]\)\.name='wan'$/\1/p" | head -n 1; }
+# wan_zone: wlan0 among the wan zone's devices in /etc/config/firewall, as the original puts it; recorded when this
+# script added it (an entry the user made stays theirs). No wan zone: no NAT and no forwarding to share it with, so no
+# join.
 wan_zone() {
-    z=$(uci -q show firewall | sed -n "s/^firewall\.\(@zone\[[0-9]*\]\)\.name='wan'$/\1/p" | head -n 1)
+    z=$(wan_zone_section)
     [ -n "$z" ] || return 1
     uci -q get "firewall.$z.device" | tr ' ' '\n' | grep -qxF "$IFACE" && return 0
-    uci -q add_list "firewall.$z.device=$IFACE" && uci -q commit firewall
+    uci -q add_list "firewall.$z.device=$IFACE" && uci -q commit firewall || return 1
+    mkdir -p "${ZONE_FLAG%/*}" && : > "$ZONE_FLAG"
+}
+# wan_zone_off: the entry wan_zone added taken out again; 0 when the configuration changed
+wan_zone_off() {
+    [ -e "$ZONE_FLAG" ] || return 1
+    z=$(wan_zone_section)
+    [ -z "$z" ] || { uci -q del_list "firewall.$z.device=$IFACE" && uci -q commit firewall; }
+    rm -f "$ZONE_FLAG"
 }
 
 # share_on [NET...]: wlan0 in the wan zone and the rules loaded; 0 only once fw4's live ruleset has wlan0 in the wan
@@ -142,18 +159,20 @@ share_on() {
     for n; do case $n in ''|*[!0-9./]*) return 1 ;; esac; done
     wan_zone || return 1
     ubus call service set "$(share_rules "$@")" >/dev/null 2>&1 || return 1
-    fw4 -q reload 2>/dev/null || { /etc/init.d/firewall enabled && /etc/init.d/firewall start >/dev/null 2>&1; }
+    fw4 -q reload 2>/dev/null 9>&- ||
+        { [ -n "$FW_START" ] && /etc/init.d/firewall enabled && /etc/init.d/firewall start >/dev/null 2>&1 9>&-; }
     [ "$(share_loaded)" = 4 ] && share_wan || return 1
     for n; do nft get element inet fw4 "$SHARE_SET" "{ $n }" >/dev/null 2>&1 || return 1; done
 }
 
-# share_off: the rules gone (call it once the radio is off the network); 1 when fw4 still has them. A reload flushes
-# fw4's table but leaves a set nothing declares any more, empty: that goes too, so the table is what it was (with wlan0
-# in the wan zone).
+# share_off: the rules gone, and wlan0 out of the wan zone again if this script put it there - one reload for both (call
+# it once the radio is off the network); 1 when fw4 still has the rules. A reload flushes fw4's table but leaves a set
+# nothing declares any more, empty: that goes too, so the table is what it was.
 share_off() {
     ubus call service delete "{\"name\":\"$SHARE_SVC\"}" >/dev/null 2>&1
-    if [ "$(share_loaded)" -gt 0 ] 2>/dev/null; then
-        fw4 -q reload 2>/dev/null
+    zone=; wan_zone_off && zone=1
+    if [ "$(share_loaded)" -gt 0 ] 2>/dev/null || { [ -n "$zone" ] && nft list table inet fw4 >/dev/null 2>&1; }; then
+        fw4 -q reload 2>/dev/null 9>&-
         [ "$(share_loaded)" = 0 ] || return 1
     fi
     nft delete set inet fw4 "$SHARE_SET" >/dev/null 2>&1
@@ -200,6 +219,17 @@ lan_overlap() {
 # the network's subnet and router are among the denied destinations; 1, with the reason in $LEASE.fail, when it cannot be
 apply_lease() {
     rm -f "$LEASE.fail"
+    # another uplink's default route at the same metric: "route replace" would put the Wi-Fi's in its place, and leave
+    # none at all once the Wi-Fi goes (mobile data's at a wan metric of 50, say)
+    metric=$(sed -n 's/^METRIC=//p' "$CONF" 2>/dev/null | tail -n1); metric=${metric:-50}
+    taken=$(ip -4 route show default 2>/dev/null | awk -v m="$metric" -v me="$interface" '
+        { d = ""; k = 0; for (i = 1; i < NF; i++) { if ($i == "dev") d = $(i + 1); if ($i == "metric") k = $(i + 1) } }
+        d != "" && d != me && k == m { print d; exit }')
+    if [ -n "$taken" ]; then
+        echo "its default route would take the place of $taken's, which has the same metric ($metric): give one of" \
+            "them another (network.wan.metric, or METRIC in $CONF)" > "$LEASE.fail"
+        return 1
+    fi
     if is_openwrt; then
         # shellcheck disable=SC2086
         if ! nets=$(lease_nets "$ip" "${mask:-24}" ${router:-}); then
@@ -217,7 +247,6 @@ apply_lease() {
             echo "the firewall (fw4) would not take the rules for its network ($subnet)" > "$LEASE.fail"; return 1
         fi
     fi
-    metric=$(sed -n 's/^METRIC=//p' "$CONF" 2>/dev/null | tail -n1); metric=${metric:-50}
     ip -4 addr flush dev "$interface" 2>/dev/null
     ip -4 addr add "$ip/${mask:-24}" dev "$interface"
     ip link set "$interface" up
@@ -249,7 +278,7 @@ case ${1:-} in
     bound|renew)
         [ "$(cat "$LEASE" 2>/dev/null)" = "$ip/${mask:-24}" ] && exit 0
         if [ -e "$LEASE.first" ]; then
-            rm -f "$LEASE.first"; apply_lease; exit 0
+            rm -f "$LEASE.first"; FW_START=1; apply_lease; exit 0
         fi ;;
     leasefail|nak)
         exit 0 ;;
@@ -264,8 +293,10 @@ die() { printf 'wifi-client: %s\n' "$*" >&2; exit 1; }
 conf_get() { [ -r "$CONF" ] && sed -n "s/^$1=//p" "$CONF" | tail -n1; }
 
 # Only one of these at a time (the original's flock): the boot's join, the toolkit's connect or disconnect and the link
-# events would otherwise change the rules, the radio and the hotspot under each other. The daemons started under it
-# (supplicant, udhcpc, wpa_cli) get its descriptor closed: they would hold it for good.
+# events would otherwise change the rules, the radio and the hotspot under each other. Whatever is started under it and
+# may leave something running gets its descriptor closed (9>&-): the daemons (supplicant, udhcpc, wpa_cli), and fw4,
+# the dnsmasq restart and "wifi up", whose scripts can leave a job behind (an extension's fw4 include: OpenClash's
+# "check_core_status &") that would hold the lock after wifi-client has gone.
 lock() { command -v flock >/dev/null 2>&1 || return 0; exec 9>"$LOCK" && flock 9; }
 unlock() { command -v flock >/dev/null 2>&1 && flock -u 9; true; }
 
@@ -330,7 +361,7 @@ start_ap() {
     rm -f "$AP_FLAG"
     if is_openwrt; then
         uci -q set wireless.@wifi-iface[0].disabled=0 && uci -q commit wireless
-        wifi up >/dev/null 2>&1 || true
+        wifi up >/dev/null 2>&1 9>&- || true
     else
         systemctl start mu300-hotspot >/dev/null 2>&1 || true
     fi
@@ -520,6 +551,7 @@ openwrt_wpaconf() {  # openwrt_wpaconf SSID [PASS]
 
 connect() {  # connect SSID [PASS]
     ssid=$1; psk=${2:-}
+    FW_START=1
     command -v wpa_supplicant >/dev/null || die "wpa_supplicant is not installed"
     # before anything is touched: a typo must not cost the hotspot or the connection that is up
     if [ -n "$psk" ]; then

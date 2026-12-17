@@ -2,7 +2,8 @@
 
 The configuration is the U30 Pro's shipped network after 90-mu300's first boot (real uci): mobile data's wan at the
 images' metric 100 (decided 2026-12-17: the Wi-Fi uplinks win), the relay's wwan at its shipped 40. A configuration an
-update keeps gets the same metric when it has none, and keeps one the user set."""
+update keeps gets the same metric when it has none, and keeps one the user set; a wan that is not mu300cell gets
+none. The carrier's resolvers keep host routes through the bearer, so the Wi-Fi that wins does not carry them."""
 import os
 from pathlib import Path
 import shutil
@@ -32,7 +33,7 @@ class RouteMetrics(unittest.TestCase):
             write('mobile-data', '''#!/bin/sh
 echo "$*" >> /tmp/mobile-calls
 [ "$1" = up ] || exit 0
-printf '%s\\n' IP=192.0.2.2 IFACE=sipa_test PREFIX=24 DNS1=192.0.2.53 PDP_TYPE=IP
+printf '%s\\n' IP=192.0.2.2 IFACE=sipa_test PREFIX=24 DNS1=10.0.0.9 PDP_TYPE=IP
 ''')
             write('sim-env', '''mu300_sim_env() {
 MU300_SIM_SLOT=0; MU300_SIM_DEVICE=sipa_test; MU300_SIM_URC=/tmp/test.urc
@@ -47,7 +48,7 @@ exec sleep 300
             write('report.sh', '''#!/bin/sh
 . /lib/functions.sh
 . /lib/netifd/netifd-proto.sh
-config=wan; ifname=sipa_test; ip4=192.0.2.3; prefix4=24; peerdns=0
+config=wan; ifname=sipa_test; ip4=192.0.2.3; prefix4=24; peerdns=1; dns1=10.0.0.9; dns2=; dns6_extra=
 '''+functions+'\nreport\n')
             # the monitor's own refresh after the kernel lost the address: the AT answers are the address it holds
             refresh=monitor[monitor.index('refresh_bearer() {'):monitor.index('\n# Retain an unresolved event')]
@@ -73,7 +74,10 @@ printf '#!/bin/sh\necho u30pro\n' >/opt/mu300/bin/mu300-device
 chmod 755 /opt/mu300/bin/mu300-lan-ip /opt/mu300/bin/mu300-device
 echo 'mu300_model_name_or_id() { echo U30Pro; }' >/opt/mu300/lib/model-name.sh
 cp /fixture/pro-network /etc/config/network
+# (config_generate's system section: without it 90-mu300 cannot record the first setup, and every run is one)
+printf 'config system\n\toption hostname OpenWrt\n' >/etc/config/system
 sh /fixture/90-mu300
+[ "$(uci get system.mu300_leds)" = mu300_leds ]
 [ "$(uci get network.wan.metric)" = 100 ]
 [ "$(uci get network.wwan.metric)" = 40 ]
 echo PASS_FIRST_BOOT_METRICS
@@ -86,7 +90,11 @@ for kept in 0 30; do
  sh /fixture/90-mu300
  [ "$(uci get network.wan.metric)" = $kept ]
 done
-uci set network.wan.metric=100; uci commit network
+# a wan that is not mobile data (the user's own uplink in its place) gets none
+uci set network.wan.proto=dhcp; uci delete network.wan.metric; uci commit network
+sh /fixture/90-mu300
+if uci -q get network.wan.metric; then exit 1; fi
+uci set network.wan.proto=mu300cell; uci set network.wan.metric=100; uci commit network
 echo PASS_KEPT_CONFIGURATION_METRICS
 # that configuration for netifd, with the test's bearer and a static stand-in for the relay's DHCP
 cp /etc/config/network /tmp/metric-config/network
@@ -131,6 +139,11 @@ ip -4 route show default
 ip -4 route show default dev sipa_test | grep -q 'metric 100'
 route_is wifi_test
 echo PASS_WIFI_PREFERRED
+# the carrier's resolver (outside the bearer's subnet) through the bearer, not through the Wi-Fi that won
+ip -4 route show 10.0.0.9 dev sipa_test | grep -q 'metric 100'
+route_is_for() { ip -4 route get "$1" | grep -q "dev $2"; }
+route_is_for 10.0.0.9 sipa_test
+echo PASS_RESOLVER_THROUGH_THE_BEARER
 uci -c /tmp/metric-config set network.wwan.metric=300
 reload
 route_is sipa_test
@@ -147,6 +160,7 @@ ip -4 addr replace 192.0.2.3/24 dev sipa_test
 sleep 1
 route_is wifi_test
 ip -4 route show default dev sipa_test | grep -q 'metric 400'
+route_is_for 10.0.0.9 sipa_test
 echo PASS_EVENT_REPORT_PRESERVES_PRIORITY
 ip -4 addr flush dev sipa_test
 [ -z "$(ip -4 route show default dev sipa_test)" ]
@@ -205,7 +219,7 @@ echo PASS_TEARDOWN
             finally:
                 subprocess.run(['docker','rm','-f',name],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
             self.assertEqual(result.returncode,0,result.stdout+result.stderr)
-            self.assertEqual(result.stdout.count('PASS_'),13,result.stdout)
+            self.assertEqual(result.stdout.count('PASS_'),14,result.stdout)
             print(result.stdout,end='')
 
 

@@ -127,6 +127,10 @@ report() {
 		[ -n "$dns1" ] && proto_add_dns_server "$dns1"
 		[ -n "$dns2" ] && proto_add_dns_server "$dns2"
 		for dns in ${dns6_extra-}; do proto_add_dns_server "$dns"; done
+		# the carrier's resolvers through the bearer (mu300cell.sh): kept in every snapshot
+		[ -n "$ip4" ] && for dns in $dns1 $dns2; do
+			case $dns in *:*) ;; *.*) proto_add_ipv4_route "$dns" 32 ;; esac
+		done
 	fi
 	proto_send_update "$config" || return
 	# netifd has the snapshot: only then the LAN's advertised list may follow it

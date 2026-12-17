@@ -603,15 +603,16 @@ On OpenWrt the same job is `/etc/init.d/mu300-wifi-client` (S15, before netifd a
 start at S19). There the Wi-Fi uplink is shared with the USB clients **for the internet only**, the policy of
 dikeckaan/mu300-linux's `wifi-client`, done its way:
 
-* `wlan0` joins fw4's **wan zone** (its `device` list in `/etc/config/firewall`, added at the first join and left
-  there, as the original does). So the LAN reaches the Wi-Fi exactly as far as it reaches mobile data: through the
-  user's lan->wan forwarding, under the user's own rules (a forwarding switched off as a kill switch, a blocked host),
-  NATed, with fw4's "ct state invalid drop" before the NAT and the zone's MSS clamping (`mtu_fix`). A guest zone that
-  forwards to wan gets the internet through it the same way. It is done at the first join rather than in `90-mu300`,
-  so a device that never uses `wifi-client` keeps its configuration and ruleset (also a hotspot in a network of its
-  own, where `wlan0` is not a port of `br-lan`), and the U30 Pro images are not touched (their own `wifi-client`;
-  their relay is `wwan` on `wlan1`, in the wan zone by network). While `wlan0` is the hotspot it is a port of
-  `br-lan`, which is all fw4 sees, so the entry does nothing then.
+* `wlan0` joins fw4's **wan zone** while the client holds the radio (its `device` list in `/etc/config/firewall`, as
+  the original does). So the LAN reaches the Wi-Fi exactly as far as it reaches mobile data: through the user's
+  lan->wan forwarding, under the user's own rules (a forwarding switched off as a kill switch, a blocked host), NATed,
+  with fw4's "ct state invalid drop" before the NAT and the zone's MSS clamping (`mtu_fix`). A guest zone that
+  forwards to wan gets the internet through it the same way. The entry is made at the join and recorded
+  (`/etc/mu300/wifi-client-wan-zone`; one the user made stays theirs), and taken out again once the radio has left, in
+  the same fw4 reload as the rules: a hotspot in a network of its own, where `wlan0` is the device fw4 sees rather
+  than a port of `br-lan`, would otherwise belong to the wan zone for good (found in the second review: its clients
+  got no SSH, no DNS and no internet after one join). The U30 Pro images are not touched (their own `wifi-client`;
+  their relay is `wwan` on `wlan1`, in the wan zone by network).
 * On top, **denies of its own**, fw4 rules handed over as procd service data (`ubus call service list
   '{"name":"wifi-client"}'`), which exist only while the client holds the radio: forwarded IPv4 out of `wlan0` to
   private, link-local, CGNAT, multicast and other special-purpose ranges, to the joined network's own subnet and to its
@@ -638,20 +639,30 @@ at the boot join), the subnet is in them before the address is on `wlan0`, and t
 until it has, `disconnect`, `forget` and another join refuse and give nothing else the radio (the hotspot included).
 What fw4 loaded is checked each time (the four rules, the subnet in the set, `wlan0` in the wan zone's chains), and no
 join (or no address) without it. The rules are fw4's as long as fw4 is loaded: `/etc/init.d/firewall stop` takes them
-with all of fw4's table, mobile data's protection included, and `firewall restart` for a moment (the original's own nft
-tables survive both). Accepted as the user's own action; `wifi-client status` then says "not shared".
+with all of fw4's table, mobile data's protection included, and `firewall restart` for a moment (the original's own
+nft tables survive both). Accepted as the user's own action; `wifi-client status` then says "not shared", and only a
+join starts the firewall again - a changed lease or the link coming back does not (no address then, and the log says
+why).
 
-The Wi-Fi wins over mobile data (metric 50 against 100, below), and the device falls back to mobile data when the
-Wi-Fi's route goes: at `disconnect`; when the link is lost, from the supplicant's events (`wpa_cli -a`: the address and
-its routes go at once, udhcpc gives the lease up, and asks again when the link is back); and when the lease runs out -
-udhcpc stays to renew it (it used to run with `-q`, keeping the address past its lease), and a new address is applied
-as a join's (old address off, new subnet in the rules, then the address). One `wifi-client` at a time (`flock` on
-`/run/mu300-wifi-client.lock`, as the original): the boot's join, the toolkit's commands and the link events no longer
-change the radio and the rules under each other. And the hotspot is given back only if it was on when the client took
-the radio: on OpenWrt it used to count as on whatever its setting (`wpad`'s processes always run, and the check ended
-in `is_openwrt ||`), so every `disconnect` and failed join switched on a hotspot the user had switched off. Whether it
-was on is kept in `/etc/mu300/wifi-client-had-ap`, since the saved `disabled=1` that keeps netifd off the radio makes
-the hotspot look off at the boot join after a reboot.
+Everything started under the lock that may leave something running gets its descriptor closed: the daemons, and fw4,
+the dnsmasq restart and `wifi up`. fw4 runs extensions' includes, and OpenClash's leaves `check_core_status &` behind;
+with the lock inherited, that job held it after `wifi-client` had gone, and the next command, a changed lease
+(dropped) and the link events (the address of a dead link kept) waited for it.
+
+The Wi-Fi wins over mobile data for IPv4 (metric 50 against 100, below; IPv6 stays on mobile data, whose IPv6 routes
+`wan`'s metric does not touch), and the device falls back to mobile data when the Wi-Fi's route goes: at `disconnect`;
+when the link is lost, from the supplicant's events (`wpa_cli -a`: the address and its routes go at once, udhcpc gives
+the lease up, and asks again when the link is back); and when the lease runs out - udhcpc stays to renew it (it used
+to run with `-q`, keeping the address past its lease), and a new address is applied as a join's (old address off, new
+subnet in the rules, then the address). One `wifi-client` at a time (`flock` on `/run/mu300-wifi-client.lock`, as the
+original): the boot's join, the toolkit's commands and the link events no longer change the radio and the rules under
+each other. And the hotspot is given back only if it was on when the client took the radio: on OpenWrt it used to
+count as on whatever its setting (`wpad`'s processes always run, and the check ended in `is_openwrt ||`), so every
+`disconnect` and failed join switched on a hotspot the user had switched off. Whether it was on is kept in
+`/etc/mu300/wifi-client-had-ap`, since the saved `disabled=1` that keeps netifd off the radio makes the hotspot look
+off at the boot join after a reboot. A default route of another uplink at the Wi-Fi's metric (a `wan` set to 50) is
+refused rather than replaced; mobile data's resolvers keep host routes through the bearer
+([CELLULAR-ROUTE-METRIC](CELLULAR-ROUTE-METRIC.zh-CN.md), also for what does not work while joined).
 
 `tests/test_wifi_client_sharing.py` checks it with packets in OpenWrt 25.12.6's own procd, netifd and fw4, with the
 shipped configuration (the real `90-mu300`) and mobile data up; `tests/test_wifi_client_openwrt.py` the order, the lock,

@@ -252,7 +252,7 @@ class OpenwrtWifiConfigDefault(FakeRoot):
 
 # uci for 90-mu300: batches and other calls are recorded; `uci -q get` answers from FAKE_* (a configuration that was
 # set up has system.mu300_leds; FAKE_USB_PIN: it has dhcp.mu300_usb; FAKE_LAN: its network.lan.ipaddr; FAKE_NO_WAN: it
-# has no network.wan; FAKE_WAN_METRIC: its network.wan.metric)
+# has no network.wan; FAKE_WAN_PROTO: wan's proto, mu300cell when not given; FAKE_WAN_METRIC: its network.wan.metric)
 FIRST_BOOT_UCI = '''
 case "$1 $2" in
     "-q batch"|"batch ") cat >> "$STUBLOG/uci.batch" ;;
@@ -262,7 +262,7 @@ case "$1 $2" in
             system.mu300_leds) [ -n "$FAKE_SET_UP" ] || exit 1; echo mu300_leds ;;
             dhcp.mu300_usb) [ -n "$FAKE_USB_PIN" ] || exit 1; echo host ;;
             network.lan.ipaddr) [ -n "$FAKE_LAN" ] || exit 1; echo "$FAKE_LAN" ;;
-            network.wan) [ -z "$FAKE_NO_WAN" ] || exit 1; echo interface ;;
+            network.wan.proto) [ -z "$FAKE_NO_WAN" ] || exit 1; echo "${FAKE_WAN_PROTO:-mu300cell}" ;;
             network.wan.metric) [ -n "$FAKE_WAN_METRIC" ] || exit 1; echo "$FAKE_WAN_METRIC" ;;
             *) exit 1 ;;
         esac ;;
@@ -334,7 +334,8 @@ class FirstBootHostname(FakeRoot):
     def test_mobile_data_gives_way_to_the_wifi_uplinks(self):
         # decided 2026-12-17: wan at route metric 100, behind wifi-client's 50 and the U30 Pro relay's 40 (netifd gives
         # an interface without a metric 0). A new configuration and a kept one without a metric get it, also on the
-        # boards of the U30 Pro, whose shipped network has none; a metric the user set stays, and no wan, no metric.
+        # boards of the U30 Pro, whose shipped network has none; a metric the user set stays, and no wan, or a wan that
+        # is the user's own uplink (not mu300cell), gets none.
         for shell in self.each_shell():
             for board, model, kept, set_metric in (
                     ('u30air', None, {}, True), ('u30pro', 'u30pro', {}, True),
@@ -342,7 +343,8 @@ class FirstBootHostname(FakeRoot):
                     ('u30pro', 'f50pro', {'FAKE_SET_UP': '1', 'FAKE_USB_PIN': '1'}, True),
                     ('u30air', None, {'FAKE_SET_UP': '1', 'FAKE_WAN_METRIC': '0'}, False),
                     ('f50', None, {'FAKE_SET_UP': '1', 'FAKE_WAN_METRIC': '30'}, False),
-                    ('u30air', None, {'FAKE_SET_UP': '1', 'FAKE_NO_WAN': '1'}, False)):
+                    ('u30air', None, {'FAKE_SET_UP': '1', 'FAKE_NO_WAN': '1'}, False),
+                    ('u30air', None, {'FAKE_SET_UP': '1', 'FAKE_WAN_PROTO': 'dhcp'}, False)):
                 self.run_first_boot(shell, board, model, **kept)
                 other = (self.tmp / 'uci.other').read_text().splitlines()
                 self.assertEqual('set network.wan.metric=100' in other, set_metric, (board, kept))

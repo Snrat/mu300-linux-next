@@ -41,8 +41,25 @@ E5 使用独立的 ModemManager 路径，不移植 mu300cell 脚本。
 - `openwrt/overlay/etc/uci-defaults/90-mu300` 给 `network.wan.metric` 设 100：新装的配置一定设；保留下来的配置
   只在没有这个选项时设，用户自己设过的值（包括 0）不动。两个平台都用这一份 90-mu300（Pro 镜像的根里也有，
   在 `99-u30pro` 之前运行），Pro 出厂 `/etc/config/network` 的 `wan` 没有跃点，首次启动就得到 100，`wwan` 的 40
-  不变。于是 Wi-Fi 连着时走 Wi-Fi（40、50 都小于 100），Wi-Fi 断开、路由撤掉后回落移动数据。
+  不变。于是 Wi-Fi 连着时 IPv4 走 Wi-Fi（40、50 都小于 100），Wi-Fi 断开、路由撤掉后回落移动数据。只看
+  `proto` 为 `mu300cell` 的 `wan`：保留的配置里 `wan` 若是用户自己的上行（比如 DHCP），不给它设跃点。
+- 只管 IPv4：IPv6 的默认路由不受 `wan` 的跃点影响（`mu300cell-v6.sh` 报 4096，承载上的 RA 路由是内核的
+  1024），Wi-Fi 连着时设备和 USB 电脑的 IPv6 仍走移动数据。
+- 运营商的 DNS 服务器走承载：`mu300cell.sh` 和 `mu300cell-v6.sh` 给每个 IPv4 解析服务器报一条经承载的 /32
+  路由（跃点、路由表随 `wan`，和 U30 Pro 参考固件的 `u30cell.sh` 一样），不然 Wi-Fi 赢了以后，dnsmasq 会把
+  这些服务器的查询从酒店 Wi-Fi 发出去（只服务自家用户的解析器会拒绝或超时，私有 APN 的解析器地址还会落进
+  那个网络的内网）。
 - 想让移动数据优先：在 LuCI“网络 → 接口 → wan → 高级设置”里把跃点设成比 Wi-Fi 小的值，更新不会改回来。
+  不能和 Wi-Fi 的相同：`wifi-client` 装默认路由用的是 `ip route replace`，跃点相同就会顶掉移动数据的那条，
+  Wi-Fi 一断就一条默认路由都没有了，所以 `wifi-client` 发现另一个上行的默认路由跃点和它的一样（默认 50）时
+  不加入，说明原因；改 `wan` 的跃点或 `wifi-client.conf` 的 `METRIC`。
+- 已知限制：Wi-Fi 连着时，从移动数据进来的 IPv4 连接不通——端口转发、从外面 SSH 或打开 LuCI、SIM 有公网
+  IPv4 时的 WireGuard 服务端。请求从 `sipa_eth0` 进来，回包按默认路由走 Wi-Fi，带着 SIM 的地址被丢掉（镜像
+  没开 rp_filter）。以前 `wan` 跃点为 0 时回包走承载。IPv6 不受影响（仍走移动数据）。完整的修法是按 `wan`
+  地址的源地址策略路由，目前没有做。
+- 恢复设置备份（`sysupgrade -b` 做的备份用 `sysupgrade -r` 恢复）会带回备份时的 `/etc/config/network`：备份
+  早于这个版本时 `wan` 又没有跃点，移动数据重新优先。恢复不会再运行 90-mu300，要到下一次全量更新，或在
+  LuCI 里给 `wan` 设跃点。
 - 哪些更新带到：`fusion-update` 的全量更新——设备网页“系统更新”（下载或上传系统包）、`fusion-update apply`、
   电脑端安装器的 `--update`——带过 `/etc/config`，新系统首次启动时镜像的 uci-defaults 再运行一次（见
   [FUSION-UPDATE](FUSION-UPDATE.zh-CN.md)），90-mu300 就给没有跃点的 `wan` 补上 100；保留配置重装（安装器、
@@ -50,7 +67,9 @@ E5 使用独立的 ModemManager 路径，不移植 mu300cell 脚本。
   rollback` 回到旧系统和它当时的配置。
 
 测试：`tests/test_cellular_route_metric.py` 的配置改为 Pro 出厂的 `/etc/config/network` 经真实 uci 运行真实
-90-mu300 之后的结果（首次启动 100、保留配置补 100、用户的 0 和 30 不动），再用真实 netifd 验证 `wwan` 40
-优先、`wan` 100 回落，共十三项；`tests/test_model_name.py` 覆盖新装、保留、没有 `wan` 和用户已设跃点；
+90-mu300 之后的结果（首次启动 100、保留配置补 100、用户的 0 和 30 不动、不是 `mu300cell` 的 `wan` 不设），
+再用真实 netifd 验证 `wwan` 40 优先、`wan` 100 回落、运营商 DNS（不在承载子网里）在 Wi-Fi 赢了以后、以及
+监视器重报之后仍走承载，共十四项；`tests/test_model_name.py` 覆盖新装、保留、没有 `wan`、用户自己的 `wan`
+和用户已设跃点；`tests/test_wifi_client_openwrt.py` 覆盖跃点相同时拒绝加入；
 `tests/test_wifi_client_sharing.py` 在 OpenWrt 25.12.6 容器里按出厂配置（真实 90-mu300）验证 Wi-Fi 连着时
 USB 电脑的流量走 Wi-Fi、断开后回到移动数据。三者在旧的 90-mu300 上都失败。都是离线验证，没有上机。

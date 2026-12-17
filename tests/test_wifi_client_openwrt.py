@@ -37,6 +37,8 @@ RULES = [
      'target': 'REJECT'},
 ]
 ZONE_ADD = 'uci -q add_list firewall.@zone[1].device=wlan0'
+ZONE_DEL = 'uci -q del_list firewall.@zone[1].device=wlan0'
+JOB = '[ ! -e "$STUBLOG/leave-job" ] || /bin/sleep 3 </dev/null >/dev/null 2>&1 &\n'
 # fw4 and nft as far as wifi-client sees them: "loading" copies the service data procd holds ($STUBLOG/svc) into the
 # live ruleset - its rules ($STUBLOG/live.rules, one line each, listed by nft with fw4's "ubus:wifi-client" comment),
 # the set's elements ($STUBLOG/live.set) - and the wan zone's devices from the configuration ($STUBLOG/zone-devices,
@@ -64,6 +66,8 @@ UCI = LOG + """case "$*" in
                       [ -e "$STUBLOG/no-wan-zone" ] || { echo "firewall.@zone[1]=zone"; echo "firewall.@zone[1].name='wan'"; } ;;
   "-q get firewall.@zone[1].device") [ -s "$STUBLOG/zone-devices" ] || exit 1; tr '\\n' ' ' < "$STUBLOG/zone-devices"; echo ;;
   "-q add_list firewall.@zone[1].device="*) echo "${3#*=}" >> "$STUBLOG/zone-devices" ;;
+  "-q del_list firewall.@zone[1].device="*) grep -vxF "${3#*=}" "$STUBLOG/zone-devices" > "$STUBLOG/zone-devices.new"
+                                           mv "$STUBLOG/zone-devices.new" "$STUBLOG/zone-devices" ;;
   "-q get wireless.@wifi-iface[0].device") echo radio0 ;;
   "-q get wireless.@wifi-iface[0].disabled") cat "$STUBLOG/ap-disabled" 2>/dev/null || exit 1 ;;
   "-q set wireless.@wifi-iface[0].disabled="*) echo "${3#*=}" > "$STUBLOG/ap-disabled" ;;
@@ -86,17 +90,20 @@ class OpenWrtWifiClient(ShellTest):
         self.dns = self.root / 'tmp/dnsmasq.cfg01411c.d/mu300-wifi-client.conf'
         self.lock = self.root / 'run/mu300-wifi-client.lock'
         self.flag = self.root / 'etc/mu300/wifi-client-had-ap'
+        self.zone_flag = self.root / 'etc/mu300/wifi-client-wan-zone'
         dnsmasq = self.root / 'etc/init.d/dnsmasq'
         dnsmasq.write_text('#!/bin/sh\n[ "$1" = running ] && { [ -e "$STUBLOG/dnsmasq-up" ]; exit; }\n'
-                           'echo "dnsmasq $*" >> "$STUBLOG/events"\n')
+                           'echo "dnsmasq $*" >> "$STUBLOG/events"\n' + JOB)
         dnsmasq.chmod(0o755)
         self.stub('id', 'echo 0')
         self.stub('sleep', 'exit 0')
         self.stub('rfkill', 'exit 0')
         self.stub('systemctl', LOG)
-        self.stub('wifi', LOG)
+        self.stub('wifi', LOG + JOB)
         self.stub('logger', LOG)
         self.stub('pgrep', 'exit 1')
+        # OpenWrt has no pkill (and the host's would kill other processes that match)
+        self.stub('pkill', 'exit 127')
         self.stub('iw', 'case "$*" in *info) printf "\\ttype managed\\n" ;;\n'
                   '  *link) [ -e "$STUBLOG/assoc" ] && echo "Connected to 02:00:00:00:00:01 (on wlan0)" || echo "Not connected." ;;\nesac')
         # the supplicant: the configuration it was started with, joined at once unless $STUBLOG/never
@@ -108,6 +115,7 @@ class OpenWrtWifiClient(ShellTest):
         self.stub('udhcpc', LOG + 'exec env interface=wlan0 ip=10.20.30.61 mask=24 router=10.20.30.1 dns="10.20.30.1 10.20.30.2" '
                                   f'"{self.wifi}" bound')
         self.stub('ip', LOG + 'case "$*" in\n'
+                  '  "-4 route show default") cat "$STUBLOG/routes" 2>/dev/null ;;\n'
                   '  "-4 addr add "*" dev wlan0") echo "$4" > "$STUBLOG/addr" ;;\n'
                   '  "-4 addr flush dev wlan0") rm -f "$STUBLOG/addr" ;;\n'
                   '  "-4 -br addr show wlan0") [ ! -e "$STUBLOG/addr" ] || echo "wlan0 UP $(cat "$STUBLOG/addr")" ;;\n'
@@ -119,8 +127,8 @@ class OpenWrtWifiClient(ShellTest):
                   '  "call service delete") echo "ubus $*" >> "$STUBLOG/events"; [ -e "$STUBLOG/svc" ] || exit 4\n'
                   '                         rm "$STUBLOG/svc" ;;\n'
                   '  *) echo "ubus $*" >> "$STUBLOG/events" ;;\nesac')
-        self.stub('fw4', LOG + '[ "$*" = "-q reload" ] && [ -e "$STUBLOG/fw4-up" ] && [ ! -e "$STUBLOG/fw4-refuse" ] || exit 1\n'
-                               'fwload')
+        self.stub('fw4', LOG + JOB + '[ "$*" = "-q reload" ] && [ -e "$STUBLOG/fw4-up" ] && [ ! -e "$STUBLOG/fw4-refuse" ] || '
+                                     'exit 1\nfwload')
         self.stub('nft', 'case "$1 $2 $3 $4" in\n'
                   '  "list table inet fw4") [ -e "$STUBLOG/fw4-up" ] || exit 1; echo "table inet fw4 {"\n'
                   '    [ ! -e "$STUBLOG/live.rules" ] || awk \'{ printf "\\t\\tcounter comment \\"!fw4: ubus:wifi-client[*] rule %d\\"\\n", NR }\' "$STUBLOG/live.rules"\n'
@@ -137,7 +145,8 @@ class OpenWrtWifiClient(ShellTest):
         firewall = self.root / 'etc/init.d/firewall'
         firewall.write_text('#!/bin/sh\necho "firewall $*" >> "$STUBLOG/events"\ncase $1 in\n'
                             '  enabled) [ ! -e "$STUBLOG/fw-disabled" ] ;;\n'
-                            '  start) [ ! -e "$STUBLOG/fw4-up" ] || exit 1; : > "$STUBLOG/fw4-up"; fwload ;;\n'
+                            '  start) [ ! -e "$STUBLOG/fw4-up" ] || exit 1; : > "$STUBLOG/fw4-up"; fwload\n'
+                            '         [ ! -e "$STUBLOG/leave-job" ] || /bin/sleep 3 </dev/null >/dev/null 2>&1 & ;;\n'
                             '  *) exit 1 ;;\nesac\n')
         firewall.chmod(0o755)
         self.stub('uci', UCI)
@@ -145,12 +154,13 @@ class OpenWrtWifiClient(ShellTest):
     def fresh(self, openwrt=True, firewall=True):
         for name in ('events', 'used', 'supplicant', 'never', 'noresolv', 'dnsmasq-up', 'addr', 'assoc', 'svc', 'sets',
                      'live.rules', 'live.set', 'live.wan', 'fw4-up', 'fw4-refuse', 'fw4-nonets', 'fw4-nowan',
-                     'fw-disabled', 'no-wan-zone', 'zone-devices', 'ap-disabled', 'lan-ipaddr', 'lan-netmask', 'br-lan'):
+                     'fw-disabled', 'no-wan-zone', 'zone-devices', 'ap-disabled', 'lan-ipaddr', 'lan-netmask', 'br-lan',
+                     'routes', 'leave-job'):
             (self.tmp / name).unlink(missing_ok=True)
         # the firewall is up, as it is for any join but the one at boot
         if firewall:
             (self.tmp / 'fw4-up').touch()
-        for path in (self.conf, self.dns, self.flag, *(self.root / 'run').iterdir()):
+        for path in (self.conf, self.dns, self.flag, self.zone_flag, *(self.root / 'run').iterdir()):
             path.unlink(missing_ok=True)
         release = self.root / 'etc/openwrt_release'
         release.write_text("DISTRIB_ID='OpenWrt'\n") if openwrt else release.unlink(missing_ok=True)
@@ -330,9 +340,10 @@ class OpenWrtWifiClient(ShellTest):
             self.assertEqual(sets[1]['data']['firewall'][0]['entry'], PRIVATE4 + ['10.20.30.0/24', '10.20.30.1/32'])
             self.assertEqual(self.live(), 4)
 
-    def test_wlan0_joins_the_wan_zone_once(self):
+    def test_wlan0_is_in_the_wan_zone_while_joined(self):
         # as the original: the LAN reaches it through the user's lan->wan forwarding, rules and fw4's own checks, as
-        # mobile data; done at the first join (only a device that uses wifi-client), and left there
+        # mobile data. Out again once the radio has left, in the same reload as the rules: a hotspot in a network of its
+        # own (wlan0 the device fw4 sees, not a port of br-lan) would otherwise belong to the wan zone for good
         for shell in self.each_shell():
             self.fresh()
             self.assertEqual(self.connect(shell, 'Home', 'password1').returncode, 0)
@@ -341,17 +352,99 @@ class OpenWrtWifiClient(ShellTest):
             self.assertBefore(events, ZONE_ADD, 'uci -q commit firewall', 'ubus call service set', 'fw4 -q reload',
                               'wpa_supplicant')
             self.assertEqual((self.tmp / 'zone-devices').read_text(), 'wlan0\n')
-            # the next join, after a disconnect: it is there already
-            self.assertEqual(self.script(shell, self.wifi, 'disconnect').returncode, 0)
-            self.assertEqual((self.tmp / 'zone-devices').read_text(), 'wlan0\n', 'left in the zone')
+            self.assertTrue(self.zone_flag.exists())
             done = len(self.events())
+            self.assertEqual(self.script(shell, self.wifi, 'disconnect').returncode, 0)
+            events = self.events()[done:]
+            self.assertEqual((self.tmp / 'zone-devices').read_text(), '', 'out of the zone')
+            self.assertBefore(events, 'ubus call service delete', ZONE_DEL, 'uci -q commit firewall', 'fw4 -q reload',
+                              'wifi up')
+            self.assertEqual(events.count('fw4 -q reload'), 1, 'one reload for both')
+            self.assertFalse(self.zone_flag.exists())
+            # still on the network: it stays
             self.assertEqual(self.connect(shell, 'Home', 'password1').returncode, 0)
-            self.assertFalse([e for e in self.events()[done:] if e.startswith(('uci -q add_list', 'uci -q commit firewall'))])
-            # a zone that already has other devices keeps them
+            (self.tmp / 'assoc').touch()
+            self.assertEqual(self.script(shell, self.wifi, 'disconnect').returncode, 1)
+            self.assertEqual((self.tmp / 'zone-devices').read_text(), 'wlan0\n')
+            # a zone with devices of its own keeps them; an entry for wlan0 the user made stays theirs
+            for before in ('wwan0\n', 'wlan0\n'):
+                self.fresh()
+                (self.tmp / 'zone-devices').write_text(before)
+                self.assertEqual(self.connect(shell, 'Home', 'password1').returncode, 0)
+                self.assertEqual(self.script(shell, self.wifi, 'disconnect').returncode, 0)
+                self.assertEqual((self.tmp / 'zone-devices').read_text(), before)
+            # nothing was shared, the firewall not loaded (the boot join's first stop_client): no reload
+            self.fresh(firewall=False)
+            (self.tmp / 'zone-devices').write_text('wlan0\n')
+            self.zone_flag.touch()
+            self.assertEqual(self.script(shell, self.wifi, 'disconnect').returncode, 0)
+            self.assertEqual((self.tmp / 'zone-devices').read_text(), '')
+            self.assertFalse([e for e in self.events() if e.startswith('fw4')])
+
+    def test_nothing_started_under_the_lock_keeps_it(self):
+        # fw4 runs the includes of extensions (OpenClash's leaves "check_core_status &" behind), and init scripts and
+        # "wifi up" can leave jobs too: none of them may inherit the lock's descriptor, or wifi-client's next command,
+        # its lease handler and its link events wait for them
+        if not shutil.which('flock'):
+            self.skipTest('no flock')
+        free = lambda: subprocess.run(['flock', '-n', str(self.lock), 'true']).returncode == 0
+        lease = dict(interface='wlan0', ip='192.0.2.70', mask='24', router='192.0.2.1', dns='192.0.2.1')
+        for shell in self.each_shell():
+            for firewall in (True, False):
+                self.fresh(firewall=firewall)
+                (self.tmp / 'dnsmasq-up').touch()
+                (self.tmp / 'leave-job').touch()
+                self.assertEqual(self.connect(shell, 'Home', 'password1').returncode, 0)
+                self.assertTrue(free(), 'held after connect')
+                self.assertEqual(self.script(shell, self.wifi, 'bound', **lease).returncode, 0)
+                self.assertTrue(free(), 'held after a lease change')
+                self.assertEqual((self.tmp / 'addr').read_text(), '192.0.2.70/24\n')
+                self.assertEqual(self.script(shell, self.wifi, 'disconnect').returncode, 0)
+                self.assertTrue(free(), 'held after disconnect')
+                self.assertIn('wifi up', self.events())
+
+    def test_only_a_join_starts_the_firewall(self):
+        # the user stopped the firewall while joined: a changed lease (or the link back) does not start it again - no
+        # address without the rules - while a join does (the boot join, before the firewall's own start)
+        lease = dict(interface='wlan0', ip='192.0.2.70', mask='24', router='192.0.2.1', dns='192.0.2.1')
+        for shell in self.each_shell():
             self.fresh()
-            (self.tmp / 'zone-devices').write_text('wwan0\n')
             self.assertEqual(self.connect(shell, 'Home', 'password1').returncode, 0)
-            self.assertEqual((self.tmp / 'zone-devices').read_text(), 'wwan0\nwlan0\n')
+            for name in ('fw4-up', 'live.rules', 'live.set', 'live.wan'):
+                (self.tmp / name).unlink()
+            done = len(self.events())
+            self.assertEqual(self.script(shell, self.wifi, 'bound', **lease).returncode, 1)
+            events = self.events()[done:]
+            self.assertNotIn('firewall start', events)
+            self.assertFalse((self.tmp / 'fw4-up').exists())
+            self.assertFalse((self.tmp / 'addr').exists())
+            self.assertIn('logger -t wifi-client new address from the network, not used: the firewall (fw4) would not take '
+                          'the rules for its network (192.0.2.0/24)', events)
+            self.assertEqual(self.connect(shell, 'Home', 'password1').returncode, 0)
+            self.assertTrue((self.tmp / 'fw4-up').exists())
+
+    def test_mobile_datas_route_is_not_replaced(self):
+        # "route replace" keys on the metric: a wan at the Wi-Fi's 50 would lose its default route to the Wi-Fi's, and
+        # have none once the Wi-Fi goes. Refused, with the reason; another metric joins
+        for shell in self.each_shell():
+            for routes, metric, refused in (('default dev sipa_eth0 proto static scope link metric 50\n', None, True),
+                                            ('default dev sipa_eth0 proto static scope link metric 100\n', None, False),
+                                            ('default dev sipa_eth0 proto static scope link metric 100\n', '100', True),
+                                            ('default via 192.0.2.1 dev eth1 proto static\n', '0', True)):
+                self.fresh()
+                (self.tmp / 'routes').write_text(routes)
+                if metric:
+                    self.conf.write_text(f'SSID=Home\nPSK=password1\nENABLE=1\nMETRIC={metric}\n')
+                r = self.connect(shell, 'Home', 'password1')
+                self.assertEqual(r.returncode, 1 if refused else 0, (routes, metric, r.stderr))
+                events = self.events()
+                self.assertEqual(bool([e for e in events if e.startswith('ip -4 route replace')]), not refused)
+                if refused:
+                    dev = routes.split(' dev ')[1].split()[0]
+                    self.assertIn(f"its default route would take the place of {dev}'s, which has the same metric "
+                                  f"({metric or 50})", r.stderr)
+                    self.assertFalse([e for e in events if e.startswith('ip -4 addr add')])
+                    self.assertEqual(events[-1], 'wifi up')
 
     def test_the_rules_are_up_before_the_supplicant_and_the_subnet_before_the_address(self):
         for shell in self.each_shell():
@@ -399,7 +492,7 @@ class OpenWrtWifiClient(ShellTest):
             self.assertIn('but the firewall (fw4) would not take the rules for its network (10.20.30.0/24)', r.stderr)
             events = self.events()
             self.assertFalse([e for e in events if e.startswith('ip -4 addr add')])
-            self.assertFalse([e for e in events if e.startswith('ip -4 route')])
+            self.assertFalse([e for e in events if e.startswith(('ip -4 route replace', 'ip -4 route add'))])
             self.assertFalse((self.tmp / 'supplicant').exists())
             self.assertFalse((self.tmp / 'svc').exists())
             self.assertFalse(self.root.joinpath('run/mu300-wifi-client.dhcp.fail').exists())
@@ -569,6 +662,8 @@ class OpenWrtWifiClient(ShellTest):
                 self.assertEqual((self.tmp / 'addr').exists(), event == 'CONNECTED', event)
                 self.assertEqual(self.dns.exists(), event == 'CONNECTED', event)
                 self.assertEqual(self.live(), 4)
+            # (no pid of a process that has gone, for the disconnect to signal)
+            self.root.joinpath('run/mu300-wifi-client.dhcp.pid').unlink()
             # disconnect stops the watcher first
             with subprocess.Popen(['sleep', '30']) as watcher:
                 events_pid.write_text(f'{watcher.pid}\n')

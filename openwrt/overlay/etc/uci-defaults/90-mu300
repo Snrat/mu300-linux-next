@@ -133,8 +133,8 @@ fi
 # The Wi-Fi uplinks win over mobile data (decided 2026-12-17): wan's routes at metric 100, behind wifi-client's 50 and
 # the U30 Pro relay's (wwan) 40, so a joined Wi-Fi carries the traffic and the modem takes over when it leaves. Without
 # a metric netifd gives wan 0, ahead of both. A new configuration and a kept one without a metric get it; a metric the
-# user set stays.
-if uci -q get network.wan >/dev/null && ! uci -q get network.wan.metric >/dev/null; then
+# user set stays, and so does a wan that is not mobile data (the user's own uplink in its place).
+if [ "$(uci -q get network.wan.proto)" = mu300cell ] && ! uci -q get network.wan.metric >/dev/null; then
 	uci set network.wan.metric='100'
 fi
 uci commit luci
