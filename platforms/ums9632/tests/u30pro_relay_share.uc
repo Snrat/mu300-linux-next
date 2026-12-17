@@ -1,26 +1,29 @@
 // mu300.relay-share (the U30 Pro relay's profile on mu300.uplink-share) and wifi-native's use of it, with real uci on a
-// scratch configuration (staged changes in its own save directory) and a mock ubus (netifd, procd), fw4 and nft.
+// scratch configuration (staged changes in /tmp/.uci, as on the device: the runner gives the fixture one of its own, a
+// tmpfs in a private mount namespace, marked .fixture) and a mock ubus (netifd, procd), fw4 and nft.
 import * as fs from 'fs';
 import { cursor } from 'uci';
 import * as share from 'mu300.uplink-share';
 import * as relay from 'mu300.relay-share';
 import * as native from 'mu300.wifi-native';
-const dir = ARGV[0];
+const dir = ARGV[0], UCI = '/tmp/.uci';
 let passed = 0;
 function check(ok, message) { if (!ok) die('FAIL: ' + message + '\n'); passed++; }
 function eq(a, b, message) { check(sprintf('%J', a) == sprintf('%J', b), message + ': ' + sprintf('%J', a) + ' != ' + sprintf('%J', b)); }
 function fails(fn, message) { try { fn(); } catch (e) { passed++; return '' + e; } die('FAIL: expected a refusal: ' + message + '\n'); }
-for (let d in ['config', 'save', 'own', 'var', 'var/run', 'etc', 'etc/mu300']) fs.mkdir(dir + '/' + d);
+check(fs.access(UCI + '/.fixture'), 'a /tmp/.uci of its own (never the host\'s shared change files)');
+for (let d in ['config', 'var', 'var/run', 'etc', 'etc/mu300']) fs.mkdir(dir + '/' + d);
 function configure(wireless, network) {
     fs.writefile(dir + '/config/wireless', "config wifi-device 'radio0'\n\toption type 'mac80211'\nconfig wifi-iface 'ap0'\n\toption mode 'ap'\n\toption device 'radio0'\n\toption network 'lan'\n\toption ssid 'AP'\n" + wireless);
     fs.writefile(dir + '/config/network', "config interface 'lan'\n\toption proto 'static'\nconfig interface 'wan'\n\toption proto 'mu300cell'\n\toption metric '100'\n" + network);
     fs.writefile(dir + '/config/firewall', "config zone 'lan'\n\toption name 'lan'\n\tlist network 'lan'\nconfig zone 'wan'\n\toption name 'wan'\n\tlist network 'wan'\n\tlist network 'wwan'\n\tlist network 'home'\n\toption masq6 '1'\n");
     fs.writefile(dir + '/config/dhcp', "config dhcp 'lan'\n\toption interface 'lan'\n\toption ra 'relay'\n");
     fs.writefile(dir + '/config/unisoc_modem', "config modem 'main'\n");
-    for (let d in ['save', 'own']) for (let f in fs.lsdir(dir + '/' + d) || []) fs.unlink(dir + '/' + d + '/' + f);
+    for (let f in fs.lsdir(UCI) || []) if (f != '.fixture') fs.unlink(UCI + '/' + f);
 }
-let cur = () => cursor(dir + '/config', dir + '/save');
-let committed = () => cursor(dir + '/config', dir + '/nothing');
+let cur = () => cursor(dir + '/config');
+// the configuration as committed (each package loaded by its path: no change files), as LuCI's sessions see it
+let committed = () => { let c = cursor(dir + '/config'); for (let p in ['wireless', 'network', 'firewall', 'dhcp', 'unisoc_modem']) c.load(dir + '/config/' + p); return c; };
 
 // netifd (wireless status: NETIFD, the STA section's device; interfaces), procd, fw4, nft
 let netifd = {}, autostart = {}, devices = {}, refuse = false, fw4 = true, data = null, instance = null, calls = [], cmds = [];
@@ -41,11 +44,8 @@ let bus = { call: function(object, method, args) {
     return null;
 } };
 let env = { bus,
-    cursor: function(own) {
-        if (!own) return cur();
-        for (let f in fs.lsdir(dir + '/own') || []) fs.unlink(dir + '/own/' + f);
-        return cursor(dir + '/config', dir + '/own');
-    },
+    // the module's own commits: PKG as committed (the module's committed(), in the scratch configuration)
+    cursor: pkg => pkg ? share.committed({ cursor }, dir + '/config', pkg) : cur(),
     run: function(cmd) {
         push(cmds, cmd);
         if (cmd == 'nft list table inet fw4') {
@@ -135,6 +135,17 @@ eq(relay.device_removed(env, 'wlan9'), { relay: false }, 'another device went: n
 r = relay.device_removed(env, 'phy0-sta0');
 check(r.relay && r.withdrawn && instance == null && data == null, 'the relay\'s device went: daemon and rules gone');
 check(!fs.access(dir + share.RECORD), 'and the LAN\'s IPv6 given back');
+// the pause committed with the change files meanwhile: dhcp.lan's own back in a commit of its own, another editor's
+// staged change still staged and uncommitted
+relay.device_added(env, 'phy0-sta0');
+check(share.pause(env, P.name), 'the LAN\'s IPv6 paused');
+c = cur(); c.load('dhcp'); c.commit('dhcp');
+c = cur(); c.set('dhcp', 'lan', 'leasetime', '1h'); c.save('dhcp');
+eq(map(['ra', 'ra_lifetime', share.MARK], k => committed().get('dhcp', 'lan', k)), ['server', '0', P.name], 'the pause committed');
+relay.device_removed(env, 'phy0-sta0');
+eq([...map(['ra', 'ra_lifetime', share.MARK, 'leasetime'], k => committed().get('dhcp', 'lan', k)), cur().get('dhcp', 'lan', 'leasetime')],
+   ['relay', null, null, null, '1h'], 'undone at the relay\'s leave; the other change staged, not committed');
+check(!fs.access(dir + share.RECORD), 'the record gone');
 
 // ---- the relay page's backend
 configure("", "config interface 'wwan'\n\toption proto 'dhcp'\n\toption metric '40'\n");

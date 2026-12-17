@@ -18,19 +18,29 @@ REPO = TOP.parents[1]
 OVERLAY = TOP / 'devices/u30pro/overlay'
 MODULES = OVERLAY / 'usr/share/ucode'
 FIXTURE = Path(__file__).resolve().parent / 'u30pro_relay_share.uc'
+# uci's shared change files are /tmp/.uci, as on the device, where libuci applies them in every context: the fixture
+# gets one of its own (a tmpfs in a private user and mount namespace) and never sees or changes the host's
+PRIVATE_UCI = 'mkdir -p /tmp/.uci && mount -t tmpfs -o mode=0755 relay-share /tmp/.uci && : > /tmp/.uci/.fixture && exec "$@"'
 
 
-def run_ucode(*args, code=None):
+def run_ucode(*args, code=None, private_uci=False):
     argv = ucode() + ['-L', f'{MODULES}/*.uc'] + ucode_paths()
     argv += ['-e', code] if code else [str(a) for a in args]
+    if private_uci:
+        argv = ['unshare', '-rm', 'sh', '-c', PRIVATE_UCI, 'relay-share'] + argv
     return subprocess.run(argv, capture_output=True, text=True, timeout=120)
 
 
 @unittest.skipUnless(ucode(), 'native ucode with fs/uci modules required')
 class RelayShare(unittest.TestCase):
+    @requires('linux', 'unshare', why='the fixture\'s own /tmp/.uci, in a private mount namespace')
     def test_the_relay_its_device_and_the_backend(self):
+        probe = subprocess.run(['unshare', '-rm', 'sh', '-c', PRIVATE_UCI, 'probe', 'true'], capture_output=True,
+                               text=True, timeout=30)
+        if probe.returncode:
+            self.skipTest('no private user and mount namespace here: ' + probe.stderr.strip())
         with tempfile.TemporaryDirectory(prefix='relay-share-') as d:
-            r = run_ucode(FIXTURE, d)
+            r = run_ucode(FIXTURE, d, private_uci=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertIn('U30 Pro relay sharing:', r.stdout)
 
