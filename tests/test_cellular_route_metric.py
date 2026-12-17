@@ -3,7 +3,8 @@
 The configuration is the U30 Pro's shipped network after 90-mu300's first boot (real uci): mobile data's wan at the
 images' metric 100 (decided 2026-12-17: the Wi-Fi uplinks win), the relay's wwan at its shipped 40. A configuration an
 update keeps gets the same metric when it has none, and keeps one the user set; a wan that is not mu300cell gets
-none. The carrier's resolvers keep host routes through the bearer, so the Wi-Fi that wins does not carry them."""
+none. The carrier's resolvers keep host routes through the bearer, so the Wi-Fi that wins does not carry them: the IPv4
+ones on the link, the IPv6 ones by the router of the carrier's RA, also while a Wi-Fi uplink has the IPv6 default."""
 import os
 from pathlib import Path
 import shutil
@@ -49,6 +50,13 @@ exec sleep 300
 . /lib/functions.sh
 . /lib/netifd/netifd-proto.sh
 config=wan; ifname=sipa_test; ip4=192.0.2.3; prefix4=24; peerdns=1; dns1=10.0.0.9; dns2=; dns6_extra=
+'''+functions+'\nreport\n')
+            # and with the carrier's IPv6 resolvers (a CGCONTRDP one, and the extra ones it lists, the same one again)
+            write('report6.sh', '''#!/bin/sh
+. /lib/functions.sh
+. /lib/netifd/netifd-proto.sh
+config=wan; ifname=sipa_test; ip4=192.0.2.3; prefix4=24; peerdns=1; dns1=10.0.0.9; dns2=2001:db8:53::1
+dns6_extra='2001:db8:53::2 2001:db8:53::1'
 '''+functions+'\nreport\n')
             # the monitor's own refresh after the kernel lost the address: the AT answers are the address it holds
             refresh=monitor[monitor.index('refresh_bearer() {'):monitor.index('\n# Retain an unresolved event')]
@@ -162,6 +170,19 @@ route_is wifi_test
 ip -4 route show default dev sipa_test | grep -q 'metric 400'
 route_is_for 10.0.0.9 sipa_test
 echo PASS_EVENT_REPORT_PRESERVES_PRIORITY
+# the carrier's IPv6 resolvers through the bearer as well, by the router of its RA once there is one (a route as the
+# kernel takes it from the carrier's RA), while the Wi-Fi uplink holds the IPv6 default route ahead of the bearer's
+ip -6 route add default via fe80::1 dev sipa_test proto ra metric 1024
+ip -6 route add default via fe80::2 dev wifi_test metric 50
+/fixture/report6.sh
+sleep 1
+ip -6 route show 2001:db8:53::1 dev sipa_test | grep -q 'via fe80::1'
+ip -6 route show 2001:db8:53::2 dev sipa_test | grep -q 'via fe80::1'
+ip -6 route get 2001:db8:53::1 | grep -q 'dev sipa_test'
+ip -6 route get 2001:db8:53::2 | grep -q 'dev sipa_test'
+ip -6 route get 2001:db8:99::1 | grep -q 'dev wifi_test'
+route_is_for 10.0.0.9 sipa_test
+echo PASS_IPV6_RESOLVERS_THROUGH_THE_BEARER
 ip -4 addr flush dev sipa_test
 [ -z "$(ip -4 route show default dev sipa_test)" ]
 /fixture/refresh.sh 'ok ok'
@@ -219,7 +240,7 @@ echo PASS_TEARDOWN
             finally:
                 subprocess.run(['docker','rm','-f',name],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
             self.assertEqual(result.returncode,0,result.stdout+result.stderr)
-            self.assertEqual(result.stdout.count('PASS_'),14,result.stdout)
+            self.assertEqual(result.stdout.count('PASS_'),15,result.stdout)
             print(result.stdout,end='')
 
 
