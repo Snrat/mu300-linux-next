@@ -35,6 +35,20 @@ ACTIVE=/run/mu300-wifi-client.active
 # station and can look for networks. It survives the reboot on purpose; leaving scan mode removes it.
 SCANMODE=/etc/mu300/wifi-scan-mode
 
+is_openwrt() { [ -e /etc/openwrt_release ]; }
+# OpenWrt: the resolver is dnsmasq, which reads this directory when it starts. No servers given: none any more.
+# (Not with "noresolv": then only the servers the user chose are asked.)
+openwrt_dns() {  # openwrt_dns [SERVER...]
+    s=$(uci -q -X show dhcp.@dnsmasq[0] | sed -n '1s/^dhcp\.\([^.=]*\)=dnsmasq$/\1/p')
+    d=$(uci -q get dhcp.@dnsmasq[0].confdir) || d=/tmp/dnsmasq.$s.d
+    f=${d%%,*}/mu300-wifi-client.conf
+    [ "$(uci -q get dhcp.@dnsmasq[0].noresolv)" != 1 ] || set --
+    if [ $# = 0 ]; then [ -e "$f" ] || return 0; rm -f "$f"
+    else mkdir -p "${f%/*}"; printf 'server=%s\n' "$@" > "$f"; fi
+    # not running yet at the boot join: it starts after it
+    /etc/init.d/dnsmasq running && /etc/init.d/dnsmasq restart
+}
+
 # --------------------------------------------------------------------- udhcpc calls this script back with an
 # action in $1 and the lease in the environment; keep it first so nothing else runs in that context
 case ${1:-} in
@@ -49,7 +63,11 @@ case ${1:-} in
         for r in ${router:-}; do
             ip -4 route replace default via "$r" dev "$interface" metric "$metric" 2>/dev/null && break
         done
-        if command -v resolvectl >/dev/null 2>&1; then
+        # (OpenWrt first: a host with systemd-resolved, where the tests run, has resolvectl too)
+        if is_openwrt; then
+            # shellcheck disable=SC2086
+            openwrt_dns ${dns:-} >/dev/null 2>&1
+        elif command -v resolvectl >/dev/null 2>&1; then
             # shellcheck disable=SC2086
             resolvectl dns "$interface" ${dns:-} 2>/dev/null || true
         elif [ -n "${dns:-}" ] && [ ! -L /etc/resolv.conf ]; then
@@ -68,7 +86,6 @@ die() { printf 'wifi-client: %s\n' "$*" >&2; exit 1; }
 [ -e "/sys/class/net/$IFACE" ] || die "$IFACE does not exist (is the Wi-Fi driver loaded? mu300-wifi)"
 
 conf_get() { [ -r "$CONF" ] && sed -n "s/^$1=//p" "$CONF" | tail -n1; }
-is_openwrt() { [ -e /etc/openwrt_release ]; }
 
 ap_active() {  # ask the interface, not only the service: hostapd can also be running without it
     [ "$(iw dev "$IFACE" info 2>/dev/null | sed -n 's/^[[:space:]]*type //p')" = AP ] && return 0
@@ -82,8 +99,8 @@ stop_ap() {  # remember whether it was on, so "disconnect" can put it back
     : > "$AP_FLAG"
     if is_openwrt; then
         # netifd would put the access point back on the same radio at the next reload
+        # (no "wifi down": the radio is a station here, and netifd deletes one that is not connected)
         uci -q set wireless.@wifi-iface[0].disabled=1 && uci -q commit wireless
-        wifi down >/dev/null 2>&1 || true
     else
         systemctl stop mu300-hotspot >/dev/null 2>&1 || true
     fi
@@ -137,6 +154,10 @@ stop_client() {
     command -v resolvectl >/dev/null 2>&1 && resolvectl revert "$IFACE" 2>/dev/null || true
     [ -s "$LEASE.pid" ] && kill "$(cat "$LEASE.pid")" 2>/dev/null
     pkill -f "udhcpc -i $IFACE" 2>/dev/null || true
+    if is_openwrt; then   # no pkill there
+        wpa_cli -i "$IFACE" terminate >/dev/null 2>&1 && sleep 1
+        openwrt_dns >/dev/null 2>&1
+    fi
     pkill -f "wpa_supplicant -B -i $IFACE" 2>/dev/null || true
     rm -f "$LEASE" "$LEASE.pid" "$WPACONF"
     ip -4 addr flush dev "$IFACE" 2>/dev/null || true
@@ -212,6 +233,20 @@ save_network() {  # save_network SSID [PASS]
       echo "METRIC=$(conf_get METRIC | grep -E '^[0-9]+$' || echo 50)"; } > "$CONF"
 }
 
+# OpenWrt has no wpa_passphrase. The name goes in as hex, the passphrase as it is, up to the last quote (the file is
+# root's alone); only a # after an odd number of quotes would start a comment there. The control socket is where
+# wpa_cli looks for it: /run and /var/run are two directories on OpenWrt.
+openwrt_wpaconf() {  # openwrt_wpaconf SSID [PASS]
+    printf 'ctrl_interface=/var/run/wpa_supplicant\nnetwork={\n'
+    printf '\tssid=%s\n' "$(printf '%s' "$1" | od -An -v -tx1 | tr -d ' \n')"
+    if [ -z "${2:-}" ]; then
+        printf '\tkey_mgmt=NONE\n}\n'
+    else
+        ! printf '%s' "$2" | grep -Eq '^[^"]*"([^"]*"[^"]*")*[^"]*#' || return 1
+        printf '\tpsk="%s"\n\tkey_mgmt=WPA-PSK\n}\n' "$2"
+    fi
+}
+
 connect() {  # connect SSID [PASS]
     ssid=$1; psk=${2:-}
     command -v wpa_supplicant >/dev/null || die "wpa_supplicant is not installed"
@@ -225,6 +260,10 @@ connect() {  # connect SSID [PASS]
     umask 077
     if [ -n "$psk" ]; then
         [ ${#psk} -ge 8 ] || die "a WPA passphrase must be at least 8 characters"
+    fi
+    if is_openwrt; then
+        openwrt_wpaconf "$ssid" "$psk" > "$WPACONF" || die "could not build the wpa_supplicant configuration"
+    elif [ -n "$psk" ]; then
         # wpa_passphrase hashes it, so the plain passphrase is not written to /run
         { echo "ctrl_interface=/run/wpa_supplicant"; wpa_passphrase "$ssid" "$psk"; } > "$WPACONF" \
             || die "could not build the wpa_supplicant configuration"
