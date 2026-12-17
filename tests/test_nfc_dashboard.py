@@ -23,7 +23,7 @@ except Exception: sys.exit(1)' "$@"''')
         for name in ('native','tag'):
             self.stub(name, '''printf '%s %s\n' "${0##*/}" "$*" >> "$STUBLOG/calls"
 case $1 in
- supported) [ "${NFC_FAIL:-}" != supported ];;
+ supported) [ "${NFC_FAIL:-}" != absent ] || exit 3; [ "${NFC_FAIL:-}" != supported ];;
  state) [ "${NFC_FAIL:-}" != read ] || exit 1; cat "$STUBLOG/enabled";;
  result) printf '%s\n' "${NFC_CONTENT-wpa2}";;
  on|off)
@@ -64,6 +64,22 @@ esac''')
                 self.assertEqual(self.call(shell,'get',NFC_MODEL=model),{'ok':1,'supported':0})
                 self.assertEqual(self.call(shell,'set',payload={'enabled':'1'},NFC_MODEL=model)['error'],'nfc_unsupported')
             self.assertFalse((self.tmp/'calls').exists())
+
+    def test_a_model_without_a_tag_on_the_tag_owner_s_board_is_unsupported(self):
+        # mu300-nfc's exit status 3: no tag here (the M3 is the U30 Air board without one). The card is hidden, a
+        # switch is refused, and nothing but the question reaches the owner. Its errors stay errors.
+        for shell in self.each_shell():
+            for model in ('u30air','v50'):
+                (self.tmp/'calls').unlink(missing_ok=True)
+                self.assertEqual(self.call(shell,'get',NFC_MODEL=model,NFC_FAIL='absent'),{'ok':1,'supported':0})
+                for enabled in ('0','1'):
+                    self.assertEqual(self.call(shell,'set',payload={'enabled':enabled},NFC_MODEL=model,NFC_FAIL='absent'),
+                                     {'ok':0,'error':'nfc_unsupported'})
+                self.assertEqual(set((self.tmp/'calls').read_text().splitlines()),{'tag supported'})
+                self.assertEqual(self.call(shell,'get',NFC_MODEL=model,NFC_FAIL='supported'),
+                                 {'ok':0,'error':'nfc_unavailable'})
+            # the native owner's statuses mean what they mean there
+            self.assertEqual(self.call(shell,'get',NFC_MODEL='u30pro',NFC_FAIL='absent'),{'ok':0,'error':'nfc_unavailable'})
 
     @requires('flock', why='the NFC adapter serializes requests with flock(1)')
     def test_native_content_status_distinguishes_enabled_from_wifi_token(self):
