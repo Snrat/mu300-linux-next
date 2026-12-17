@@ -53,7 +53,13 @@ class KeyToggle(unittest.TestCase):
         (self.root/'config/wireless').write_text(WIRELESS)
         self.original = self.config()
         (self.root/'runtime').write_text('{}')
-        (self.root/'hotspot.uc').write_bytes((LIB/'hotspot.uc').read_bytes())
+        # wifi-client's record of an owed hotspot, which a saved switch removes: the test root's, not the host's
+        module = (LIB/'hotspot.uc').read_text(encoding='utf-8')
+        self.assertIn("'/etc/mu300/wifi-client-had-ap'", module)
+        self.owed = self.root/'wifi-client-had-ap'
+        module = module.replace("'/etc/mu300/wifi-client-had-ap'", json.dumps(str(self.owed)))
+        self.assertNotRegex(module, r"'/(etc|run|tmp)/")
+        (self.root/'hotspot.uc').write_text(module, encoding='utf-8')
         (self.root/'ubus.uc').write_text("""import * as fs from 'fs';
 let failure=null;
 export function connect() {
@@ -110,6 +116,14 @@ export function error(clear) {let e=failure;if(clear)failure=null;return e;};
         rc, result = self.invoke()
         self.assertEqual((rc, result['op']), (0, 'wifi off'))
         self.assertIn("option ifname 'wlan0'\n\toption disabled '1'", self.config())
+
+    def test_the_key_settles_the_owed_hotspot_in_the_test_root(self):
+        # (the seventh review) the module was copied as it is, so its saved switch removed the record at the host's
+        # /etc/mu300 (the suite runs as root): a device or development box with an owed hotspot lost it
+        self.owed.write_text('')
+        rc, result = self.invoke()
+        self.assertEqual((rc, result['op']), (0, 'wifi on'))
+        self.assertFalse(self.owed.exists())
 
     def test_pending_radio_and_busy_lock_do_not_write(self):
         (self.root/'runtime').write_text('{"radio0":{"pending":true}}')

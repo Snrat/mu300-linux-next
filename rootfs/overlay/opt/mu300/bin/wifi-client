@@ -67,9 +67,12 @@ scan_armed() {
 # a reboot: what keeps netifd from putting the access point back is the saved setting (disabled), and the boot join
 # after a reboot finds the hotspot off already - by this script's doing, not the user's. A switch of the user's own in
 # the meantime, the dashboard's or a key's (hotspot.uc's set()), removes it: from then on that is the choice, and
-# leaving gives nothing back over it. (LuCI's wireless page and uci by hand do not: leaving gives that hotspot back.)
+# leaving gives nothing back over it. So does a switch-on in LuCI's wireless page (settle_ap); only uci by hand followed
+# by "wifi" alone tells nothing: leaving gives that hotspot back.
 AP_FLAG=/run/mu300-wifi-client-had-ap
 is_openwrt && AP_FLAG=/etc/mu300/wifi-client-had-ap
+# (OpenWrt) the record set aside while rpcd may still roll back the switch-on that settled it (settle_ap)
+AP_STASH=/run/mu300-wifi-client-had-ap.rollback
 log() {  # the handlers of udhcpc and wpa_cli have no terminal: syslog
     logger -t wifi-client "$*" 2>/dev/null || printf 'wifi-client: %s\n' "$*" >&2
 }
@@ -223,8 +226,9 @@ say() { printf '%s\n' "$*"; }
 die() { printf 'wifi-client: %s\n' "$*" >&2; exit 1; }
 [ "$(id -u)" = 0 ] || die "run as root"
 # (what the boot service runs without a join does not need the radio, which may still be loading; nor does scan mode,
-# which has to end without it as well: one gone, or not there yet, is on no network)
-case ${1:-} in lan6-restore|leftovers|scan-mode) ;; *)
+# which has to end without it as well: one gone, or not there yet, is on no network; nor settle, which reads the
+# configuration alone)
+case ${1:-} in lan6-restore|leftovers|scan-mode|settle) ;; *)
     [ -e "/sys/class/net/$IFACE" ] || die "$IFACE does not exist (is the Wi-Fi driver loaded? mu300-wifi)" ;;
 esac
 
@@ -320,6 +324,52 @@ start_ap() {
 give_back_ap() {
     if is_openwrt; then [ ! -e "$AP_FLAG" ] || start_ap
     else start_ap; fi
+}
+
+# (OpenWrt) The user's switch-on of the hotspot in LuCI's wireless page: rpcd's commit and apply send procd's
+# config.change for the package (as reload_config does after a "uci commit" by hand), and mu300-post's trigger runs
+# "wifi-client settle" then. Once the hotspot's saved setting is on, the record of an owed hotspot goes, as the
+# dashboard's switch removes it (hotspot.uc's set()): from then on the switch is the user's, and a switch-off after it
+# stays off. A switch-off alone cannot be told from this script's own - hold_ap commits the same disabled=1, its "uci
+# commit" sends no event and a later reload_config's finds the setting off, as one for any other change does - so the
+# hotspot stays owed then. Under the lock, which every hold and give-back here is under (the record is written before
+# the setting is committed): the two are read between them, never halfway. ("uci" by hand followed by "wifi" alone
+# sends no event: leaving gives that hotspot back.)
+# LuCI's wireless page applies its switch unchecked (rpcd's apply without rollback). An rpcd client that applies with
+# rollback may still have the switch-on undone: until rpcd's snapshot of the package goes, the record is only set aside
+# (AP_STASH: the configuration file's inode, and rpcd's copy of it as it was), and the rollback's event - rpcd writes
+# that copy back into the same file - brings it back: owed again, and given back at once when nothing holds the hotspot
+# any more (a leave in between found nothing owed). A confirm sends no event; the next one finds another file there (a
+# commit renames a new one in) or other contents, and the switch-on stands, as it does after any other writer's commit
+# in between. (After a confirm, only a file at that inode back to rpcd's copy byte for byte - the same one edited in
+# place, or a later one given the same inode number - would pass for a rollback.)
+RPCD_SNAPSHOT=/var/run/rpcd/snapshot-files/wireless
+ap_setting_on() { [ "$(uci -q get wireless.@wifi-iface[0].disabled)" != 1 ]; }
+wireless_inode() { ls -i /etc/config/wireless 2>/dev/null | awk '{ print $1 }'; }
+settle_ap() {
+    if [ -e "$RPCD_SNAPSHOT" ]; then
+        [ -e "$AP_FLAG" ] && ap_setting_on || return 0
+        if { wireless_inode; cat "$RPCD_SNAPSHOT"; } > "$AP_STASH" 2>/dev/null; then
+            rm -f "$AP_FLAG"
+            log "the hotspot was switched on in the wireless configuration; owed again if rpcd rolls that back"
+        else rm -f "$AP_STASH"; fi
+        return 0
+    fi
+    rolled_back=
+    if [ -e "$AP_STASH" ]; then
+        if [ "$(wireless_inode)" = "$(head -n 1 "$AP_STASH")" ] &&
+           tail -n +2 "$AP_STASH" | cmp -s - /etc/config/wireless; then
+            mkdir -p "${AP_FLAG%/*}" && : > "$AP_FLAG" && rolled_back=1
+        fi
+        rm -f "$AP_STASH"
+    fi
+    if [ -e "$AP_FLAG" ] && ap_setting_on; then
+        rm -f "$AP_FLAG"
+        log "the hotspot was switched on in the wireless configuration: nothing is owed any more"
+    elif [ -n "$rolled_back" ]; then
+        log "rpcd rolled the hotspot's switch-on back: it is owed again"
+        [ -e "$ACTIVE" ] || scan_armed || on_network || give_back_ap
+    fi
 }
 
 # the radio still associated with a network: then its rules stay, and nothing else may have the radio
@@ -434,7 +484,10 @@ event() {  # event CONNECTED|DISCONNECTED
 }
 
 scan() {
-    prepare_station || { ap_mode_hint scan; return 1; }
+    # (OpenWrt: under the lock, as it may hold the hotspot, which settle_ap must not see halfway)
+    if is_openwrt; then lock; prepare_station; rc=$?; unlock
+    else prepare_station; rc=$?; fi
+    [ "$rc" = 0 ] || { ap_mode_hint scan; return 1; }
     # While wpa_supplicant owns the interface, "iw scan" can block until it gives the radio back; ask the
     # supplicant instead, which knows how to schedule a scan around the connection it is holding.
     if pgrep -f "wpa_supplicant -B -i $IFACE" >/dev/null 2>&1; then
@@ -661,6 +714,15 @@ case ${1:-status} in
             fi
             give_back_ap
         fi ;;
+    settle)   # (OpenWrt: mu300-post's trigger, at a commit of the wireless configuration) see settle_ap
+        is_openwrt && { [ -e "$AP_FLAG" ] || [ -e "$AP_STASH" ]; } || exit 0
+        # procd runs its triggers' commands one at a time, netifd's reload of the same change among them: a lock a join
+        # holds (up to a minute) is waited for in the background, not there
+        if command -v flock >/dev/null 2>&1; then
+            exec 9>"$LOCK"
+            flock -n 9 || { (flock 9 && settle_ap) </dev/null >/dev/null 2>&1 & exit 0; }
+        fi
+        settle_ap ;;
     "$IFACE")               # (wpa_cli -a) the supplicant's link events
         case ${2:-} in CONNECTED|DISCONNECTED) event "$2" ;; esac ;;
     scan-mode)

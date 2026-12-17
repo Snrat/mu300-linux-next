@@ -1105,16 +1105,31 @@ uci set wireless.radio0.phy=phy0; uci -q delete wireless.radio0.path; uci commit
 
 | 问题 | 改法 | 依据 |
 |---|---|---|
-| OpenWrt 上扫描模式不起作用：只有 Ubuntu 的热点服务读它的文件，工具箱的“关掉热点重启”重启后热点照样打开，状态却说会关着；`scan-mode off` 不拿锁，不管热点是不是用户自己关的都打开，连着网络时也打开 | 没有加入网络时，开机服务在 netifd 启动前关掉热点设置并记下（和加入网络一样）；扫描模式期间不开热点，加入失败后无线仍是客户端，可以再试；`scan-mode off` 拿锁，连着网络时拒绝并提示先断开，只还回原来开着的热点（用户在面板或按键上关的热点一直关着，见下面第六轮） | `tests/test_wifi_client_openwrt.py`；`ScanModeInTheImage` 在 OpenWrt 镜像里用真实的 uci、rc.common 和工具箱走完整个流程，旧代码停在“重启后热点照样打开” |
+| OpenWrt 上扫描模式不起作用：只有 Ubuntu 的热点服务读它的文件，工具箱的“关掉热点重启”重启后热点照样打开，状态却说会关着；`scan-mode off` 不拿锁，不管热点是不是用户自己关的都打开，连着网络时也打开 | 没有加入网络时，开机服务在 netifd 启动前关掉热点设置并记下（和加入网络一样）；扫描模式期间不开热点，加入失败后无线仍是客户端，可以再试；`scan-mode off` 拿锁，连着网络时拒绝并提示先断开，只还回原来开着的热点（用户在面板、按键或 LuCI 无线页面上关的热点一直关着，见下面第六、七轮） | `tests/test_wifi_client_openwrt.py`；`ScanModeInTheImage` 在 OpenWrt 镜像里用真实的 uci、rc.common 和工具箱走完整个流程，旧代码停在“重启后热点照样打开” |
 
 第六轮复核找到扫描模式改法的两个问题和两处小毛病，都已修掉：
 
 | 问题 | 改法 | 依据 |
 |---|---|---|
 | 1.3.3 及以前的 `scan-mode on` 写的是空文件，在 OpenWrt 上本来不起作用，也没有哪次加入能结束它（#594），试过“关掉热点重启”的用户都留着它，升级又会把 `/etc/mu300` 整个带过来。第五轮的改法把它当成扫描模式：升级后第一次开机起热点一直关着，用户什么也没做 | `scan-mode on` 在文件里写一行自己的标记，OpenWrt 上只认这一行。没有标记的旧文件由开机服务删掉并记进日志，热点保持原样；状态和 `start_ap` 也不认它。Ubuntu 的热点服务照旧只看文件在不在 | `test_a_scan_mode_file_an_older_release_left`；`ScanModeInTheImage` 在 1.3.3 镜像里先用 1.3.3 自己的 `scan-mode on` 和开机服务，再换成新的 wifi-client，连开两次机热点都开着，旧改法第一次开机就关掉 |
-| 扫描模式或加入网络期间，用户在面板或用 Wi-Fi 键把热点开了又关，之后 `disconnect`、`forget` 或 `scan-mode off` 又把它打开：wifi-client 记的“欠一个热点”没有清掉 | 面板和按键都经过 `hotspot.uc` 的 `set()`：用户对这个热点（wifi-client 占用的第一个 wifi-iface）的开关保存后，或者热点本来就是要的状态，就清掉这条记录，之后离开不再还回；被拒绝的开关不动它。这是 wifi-client 之外最小的一处改动。LuCI 自带的无线页面和手动 uci 不经过它，那样开了又关的热点离开时仍会还回，分不出是用户关的还是 wifi-client 关的 | `TheUsersSwitchSettlesTheOwedHotspot`；`ScanModeInTheImage` 用镜像里真实的 uci 走“扫描模式开机、面板开、面板关、三种结束方式、再开机”，旧代码三种都把热点打开 |
+| 扫描模式或加入网络期间，用户在面板或用 Wi-Fi 键把热点开了又关，之后 `disconnect`、`forget` 或 `scan-mode off` 又把它打开：wifi-client 记的“欠一个热点”没有清掉 | 面板和按键都经过 `hotspot.uc` 的 `set()`：用户对这个热点（wifi-client 占用的第一个 wifi-iface）的开关保存后，或者热点本来就是要的状态，就清掉这条记录，之后离开不再还回；被拒绝的开关不动它。这是 wifi-client 之外最小的一处改动。LuCI 自带的无线页面和手动 uci 不经过它（LuCI 的开关见下面第七轮） | `TheUsersSwitchSettlesTheOwedHotspot`；`ScanModeInTheImage` 用镜像里真实的 uci 走“扫描模式开机、面板开、面板关、三种结束方式、再开机”，旧代码三种都把热点打开 |
 | `wifi-client help` 和 `scan-mode on` 的提示漏了 `forget` 也会结束扫描模式 | 补上 | `test_scan_mode_keeps_the_hotspot_off_at_boot` |
 | Ubuntu 上连着网络时 `scan-mode off` 现在也会拒绝（以前删掉文件，热点服务因为 ACTIVE 文件不启动），测试名却写着 Ubuntu 不变 | 行为保留（两个系统一致，离开网络就结束扫描模式），写进 `docs/FINDINGS.md`；测试改名为 `test_scan_mode_on_ubuntu_and_its_one_change` | 同名测试 |
+
+第七轮复核找到一个问题和两处小毛病，都已修掉：
+
+| 问题 | 改法 | 依据 |
+|---|---|---|
+| 扫描模式或加入网络期间，在 LuCI 自带的无线页面把热点开了又关，之后 `disconnect`、`forget` 或 `scan-mode off` 又把它打开（`disconnect`、`forget` 对 c042596e4 是回退）。第六轮说没有事件能分辨，这不对：rpcd 的提交和应用会发 procd 的 `config.change`，netifd 就是这样应用 LuCI 的无线修改的 | `mu300-post` 加一个 wireless 的 procd 触发器，运行 `wifi-client settle`：在 wifi-client 的锁下，热点保存的设置是开着时清掉“欠一个热点”的记录，和面板的开关一样。`mu300-wifi-client` 这个 procd 服务是加入网络时 IPv6 守护进程的，随它设置和删除，放不了触发器。只关不开分不出是用户还是 wifi-client 自己关的（同样是 `disabled=1`；wifi-client 自己的 `uci commit` 不发事件，之后 `reload_config` 发的事件看到的设置是关），所以仍按欠着处理；开过之后再关就是用户的（带回滚应用、没确认就被 rpcd 回滚的开启，见第八轮）。procd 一次只跑一个触发器命令（netifd 对同一次修改的重载也在其中），锁被加入网络占着时在后台等，不堵 procd；`wifi-client scan` 关热点也改在锁下。手动 uci 后跑 `reload_config` 一样有事件；只跑 `wifi` 没有事件，离开时仍会还回。Ubuntu 不变 | `test_wifi_client_openwrt.py` 的 settle 各例（锁被占时立即返回、锁放开后才读设置）；`ScanModeInTheImage.test_luci_switches_the_hotspot_during_scan_mode` 在镜像里起真实的 ubusd、procd、rpcd，经 rpcd 开、关热点（第八轮改成 LuCI 实际发的请求），再走三种结束方式和下一次开机，87809f2dd 的代码三种都把热点打开 |
+| `test_hotspot_key_toggle` 原样复制 `hotspot.uc`，测试以 root 运行时，开关会删掉测试机真实的 `/etc/mu300/wifi-client-had-ap` | 复制时把记录路径换到测试目录，并检查模块里不再有真实路径；其他复制或加载 `hotspot.uc`、wifi-client 的测试都已核对 | `test_the_key_settles_the_owed_hotspot_in_the_test_root`：旧测试删的是测试机上的文件，测试目录里的留着 |
+| 没有测试固定“开关已保存、netifd 重载失败”时也清掉记录 | `TheUsersSwitchSettlesTheOwedHotspot` 加这一例（ok 0、saved 1、设置已提交、记录已删）；复核的 m3 变异（重载成功后才清）现在会失败 | `test_a_switch_saved_whose_reload_failed` |
+
+第八轮复核找到两个问题，都已修掉：
+
+| 问题 | 改法 | 依据 |
+|---|---|---|
+| LuCI 的测试发的不是 LuCI 实际发的：测试在会话里 `set disabled=0`、带回滚 apply 再 confirm；镜像里的 `wireless.js`（`network_updown`）启用时删掉这个网络和它的 radio 的 `disabled`，禁用时两个都设成 1（radio0 上没有别的网络），然后立即应用、不带回滚（apply_unchecked）。把 settle 的“不是 1 就算开”改成“是 0 才算开”（复核的 M1 变异），所有测试照样通过 | 测试改成 LuCI 实际的请求：启用是 rpcd 的 `delete`（radio0 只在设了时删），禁用是两处 `set` 为 1，`apply` 不带回滚、不 confirm；编辑对话框的“保存并应用”才带回滚并确认；netifd 的替身也看 radio0 的设置；单元测试加上选项被删掉（LuCI 的启用）这一例。代码本身不用改 | `test_a_switch_on_in_luci_settles_the_owed_hotspot`（删掉、0、1 三种）、`test_luci_switches_during_scan_mode_are_the_users`、`ScanModeInTheImage.test_luci_switches_the_hotspot_during_scan_mode`：M1 在这三处都失败 |
+| 带回滚应用的开启没有确认、被 rpcd 回滚后，热点关着却不再欠，结束扫描模式时不还回（87809f2dd 还会还回）。FINDINGS 和镜像测试说这是 LuCI 应用了没确认，这不对：LuCI 无线页面的开关不带回滚，编辑对话框里也没有这个开关，只有别的 rpcd 客户端（`ubus call uci apply` 带 `rollback`）会这样 | rpcd 的快照（`/var/run/rpcd/snapshot-files/wireless`）还在时，也就是还没确认也没回滚，settle 只把记录放到一边（`/run/mu300-wifi-client-had-ap.rollback`，记下配置文件的 inode 和 rpcd 的副本）。回滚时 rpcd 把副本写回同一个文件再发事件：记录放回去，热点仍欠着；这期间如果已经离开（离开时不欠，没有还回），而现在没有别的占着热点，就立即还回。确认不发事件：下一个事件看到的是另一个文件（每次提交都换成新文件）或内容不同，开启就算数；这期间别人提交过（例如面板的开关，它不发事件）也一样，不当作回滚。确认之后，只有同一个 inode 上的文件又和 rpcd 的副本一字不差（就地编辑回去，或者后来的文件恰好拿到同一个 inode 号）才会被当成回滚 | `test_wifi_client_openwrt.py` 的回滚、确认（之后 LuCI 禁用、提交成一字不差的新文件、就地改成别的内容）、离开后回滚、别人提交后回滚、带回滚的其他修改、读不到副本各例；镜像测试用真实的 rpcd 走“没确认被回滚，再结束扫描模式”“回滚之前已结束扫描模式”“确认后 LuCI 禁用”“确认后手动关成和原来一字不差的文件”，第七轮修复（b884c490d）的代码在“被回滚”这一步失败 |
 
 下一轮实机要看的 Wi-Fi 上行部分（离线做不到）：
 
@@ -1126,3 +1141,4 @@ uci set wireless.radio0.phy=phy0; uci -q delete wireless.radio0.path; uci commit
 - U30 Pro：真实 AIC8800 的 STA、procd 重启中继进程、LuCI 切换协议后 `mu300_companion` 是否保留。
 - U30 Air 扫描模式：重启后 `radio0` 没有启用的接口（和面板关掉热点后开机一样），`wlan0` 能不能照常扫描和加入；mu300-hw 开机时的 `wifi down`、`wifi up` 会不会影响它。
 - U30 Air 从 1.3.3 实机升级：试过“关掉热点重启”的机器升级后热点照常开着；扫描模式期间在面板上开、关热点之后，结束扫描模式不再把它打开。
+- U30 Air 扫描模式期间在 LuCI 无线页面开、关热点：procd 跑了 mu300-post 的触发器（`logread` 里 wifi-client 那一行），结束扫描模式后热点仍关着；开机时 mu300-post（S99）注册触发器之前的那几秒里 LuCI 的开关不会被看到。LuCI 的禁用同时把 `radio0` 设成禁用：之后 wifi-client 加入网络时 `wlan0` 还能不能作为客户端用。

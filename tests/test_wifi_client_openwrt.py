@@ -8,7 +8,8 @@ module (a stand-in that logs and refuses on cue) against the supplicant, the lea
 the supplicant and the subnet before the address, gone once the radio has left; the lease renewed and followed, never
 dropped while the lock is busy, and udhcpc ended at once when leaving (a real busybox udhcpc, as root); the link events,
 and the daemon told after the lock is let go; one wifi-client at a time; the hotspot given back only when it was on; the
-boot service's leftovers; scan mode, and the toolkit's "Reboot with the hotspot off" in the OpenWrt image itself."""
+boot service's leftovers; scan mode, and the toolkit's "Reboot with the hotspot off" in the OpenWrt image itself; and
+LuCI's switch of the hotspot, through mu300-post's procd trigger, with the image's procd and rpcd."""
 import json
 import os
 import pathlib
@@ -70,8 +71,8 @@ REGISTER = 'share register wifi-client wlan0 --start-firewall'
 # The toolkit's "Reboot with the hotspot off" in OpenWrt itself (ScanModeInTheImage): the image's uci, rc.common and
 # busybox, the toolkit, wifi-client and its boot service as they are, and the dashboard's switch (hotspot.uc); stand-ins
 # for the radio (iw, the supplicant, udhcpc, ip on "lo"), for netifd ("wifi" puts the hotspot up when its saved setting
-# is on, as netifd's start at S20 and its reloads do), for mu300.uplink-share and for reboot. A reboot: /run and
-# /tmp/.uci go, then the boot service (S15) and netifd's start.
+# and its radio's are on, as netifd's start at S20 and its reloads do), for mu300.uplink-share and for reboot. A
+# reboot: /run and /tmp/.uci go, then the boot service (S15) and netifd's start.
 IN_THE_IMAGE = r"""set -u
 W=/tmp/wcs S=/tmp/stub
 fail() { echo "FAIL: $*"; for f in "$W"/*.out; do echo "--- $f"; cat "$f"; done; echo "--- events"; cat "$W/events"
@@ -85,7 +86,8 @@ stub iw 'case "$*" in
             printf "BSS 02:00:00:00:00:01(on lo)\n\tsignal: -45.00 dBm\n\tSSID: TestNet\n\tRSN:\t * Version: 1\n"
             printf "BSS 02:00:00:00:00:02(on lo)\n\tsignal: -70.00 dBm\n\tSSID: Other Net\n" ;;
 esac'
-stub wifi '[ "$(uci -q get wireless.ap0.disabled)" = 1 ] && rm -f /tmp/wcs/ap-up || : > /tmp/wcs/ap-up'
+stub wifi 'if [ "$(uci -q get wireless.ap0.disabled)" = 1 ] || [ "$(uci -q get wireless.radio0.disabled)" = 1 ]; then
+  rm -f /tmp/wcs/ap-up; else : > /tmp/wcs/ap-up; fi'
 stub wpa_supplicant ': > /tmp/wcs/supplicant'
 stub wpa_cli 'case "$*" in
   *" status") [ -e /tmp/wcs/supplicant ] && printf "wpa_state=COMPLETED\nssid=TestNet\n" ;;
@@ -240,6 +242,193 @@ boot
 [ ! -e "$W/ap-up" ] && [ "$(saved)" = 1 ] && [ -e "$FLAG" ] || fail "scan mode armed after the update"
 echo PASS
 """
+# LuCI's wireless page in OpenWrt itself (the seventh review): its switch on and off of the hotspot scan mode holds,
+# then disconnect, forget or "scan-mode off", undid that switch-off. LuCI saves and applies through rpcd in its own
+# session, as the image's wireless.js does it (the eighth review: the test had set disabled=0 and applied with
+# rollback): Enable deletes the "disabled" of the network and of its radio, Disable sets both to 1, and the page
+# applies at once, unchecked (rpcd's apply without rollback); its Edit dialog's Save & Apply goes with rollback, and
+# the page confirms.
+# rpcd's apply sends procd's config.change for the package; mu300-post's trigger runs "wifi-client settle" then. And an
+# rpcd client's switch-on applied with rollback, confirmed or rolled back. The image's ubusd, procd (its service
+# manager only: not as init) and rpcd, and mu300-post's service_triggers as they are (its start_service is not run
+# here). A wrapper around wifi-client records the settles it ran, so each step waits for its trigger (procd delays it
+# by a second); netifd's reload is "wifi up".
+LUCI_IN_THE_IMAGE = IN_THE_IMAGE + INSTALL + r"""
+mv /opt/mu300/bin/wifi-client /opt/mu300/bin/wifi-client.real
+cat > /opt/mu300/bin/wifi-client <<'X'
+#!/bin/sh
+/opt/mu300/bin/wifi-client.real "$@"; rc=$?
+[ "${1:-}" != settle ] || { echo "$rc" >> /tmp/wcs/settled; echo "$rc" >> /tmp/wcs/settled.all; }
+exit $rc
+X
+chmod 755 /opt/mu300/bin/wifi-client
+{ cat /src/openwrt/overlay/etc/init.d/mu300-post; echo 'start_service() { :; }'; } > /etc/init.d/mu300-post
+chmod 755 /etc/init.d/mu300-post
+up() {  # up WHAT TEST...: wait (30 s at most) until TEST holds (the image's sleep takes whole seconds)
+    what=$1; shift; n=0
+    until "$@" >/dev/null 2>&1; do n=$((n + 1)); [ "$n" -lt 30 ] || fail "$what did not start"; /bin/sleep 1; done
+}
+mkdir -p /var/run/ubus /var/lock   # (as /etc/init.d/boot makes them; procd_lock's file is in /var/lock)
+/sbin/ubusd </dev/null >/dev/null 2>&1 &
+up ubusd ubus list
+/sbin/procd </dev/null >/dev/null 2>&1 &
+up procd ubus -t 1 wait_for service
+/sbin/rpcd </dev/null >/dev/null 2>&1 &
+up rpcd ubus -t 1 wait_for uci session
+/etc/init.d/mu300-post start >/dev/null 2>&1 || fail "mu300-post's triggers"
+ubus call service list '{"name":"mu300-post","verbose":true}' > "$W/service.out"
+grep -q '"/opt/mu300/bin/wifi-client"' "$W/service.out" || fail "no trigger runs wifi-client"
+SID=$(ubus call session create '{"timeout":3600}' | jsonfilter -e '@.ubus_rpc_session')
+ACL='[["wireless","read"],["wireless","write"]]'
+ubus call session grant "{\"ubus_rpc_session\":\"$SID\",\"scope\":\"uci\",\"objects\":$ACL}" || fail "the grant"
+MISSED=
+settled() {  # settled WHAT: wait (30 s at most) for the settle the trigger runs for WHAT's commit
+    n=0
+    until [ -s "$W/settled" ]; do
+        n=$((n + 1)); [ "$n" -lt 30 ] || { MISSED="$MISSED, $1"; return; }; /bin/sleep 1
+    done
+    : > "$W/settled"
+}
+quiet() {  # a reload_config whose event depends on what came before: its settle, if any, is over
+    /bin/sleep 3; : > "$W/settled"
+}
+rpc() { ubus call uci "$1" "$2" >/dev/null || fail "rpcd uci $1 $2"; }
+luci() {  # luci on|off: LuCI's Enable or Disable of the hotspot, as its network_updown does it; netifd reloads
+    if [ "$1" = on ]; then   # the network's "disabled" and its radio's deleted (those that are set)
+        for s in ap0 radio0; do
+            [ -z "$(uci -q get "wireless.$s.disabled")" ] ||
+                rpc delete "{\"ubus_rpc_session\":\"$SID\",\"config\":\"wireless\",\"section\":\"$s\",
+                             \"options\":[\"disabled\"]}"
+        done
+    else                     # both set to 1 (radio0 has no other network)
+        for s in ap0 radio0; do
+            rpc set "{\"ubus_rpc_session\":\"$SID\",\"config\":\"wireless\",\"section\":\"$s\",
+                      \"values\":{\"disabled\":\"1\"}}"
+        done
+    fi
+    # map.save(), then ui.changes.apply() with no argument: apply_unchecked, rpcd's apply without rollback
+    rpc apply "{\"ubus_rpc_session\":\"$SID\",\"rollback\":false}"
+    settled "LuCI's switch $1"; wifi up
+}
+luci_edit() {  # luci_edit OPTION VALUE: the network's Edit dialog, then Save & Apply (with rollback; the page confirms)
+    rpc set "{\"ubus_rpc_session\":\"$SID\",\"config\":\"wireless\",\"section\":\"ap0\",\"values\":{\"$1\":\"$2\"}}"
+    rpc apply "{\"ubus_rpc_session\":\"$SID\",\"rollback\":true,\"timeout\":60}"
+    rpc confirm "{\"ubus_rpc_session\":\"$SID\"}"
+    settled "LuCI's $1=$2"; wifi up
+}
+# another rpcd client, in a session of its own: the hotspot's switch-on applied with rollback (client_on SECONDS)
+CID=$(ubus call session create '{"timeout":3600}' | jsonfilter -e '@.ubus_rpc_session')
+ubus call session grant "{\"ubus_rpc_session\":\"$CID\",\"scope\":\"uci\",\"objects\":$ACL}" ||
+    fail "the client's grant"
+client_on() {
+    rpc revert "{\"ubus_rpc_session\":\"$CID\",\"config\":\"wireless\"}"   # (what a rollback put back in its session)
+    rpc delete "{\"ubus_rpc_session\":\"$CID\",\"config\":\"wireless\",\"section\":\"ap0\",\"options\":[\"disabled\"]}"
+    rpc apply "{\"ubus_rpc_session\":\"$CID\",\"rollback\":true,\"timeout\":$1}"
+    settled "the client's switch-on"; wifi up
+}
+radio() {
+    sed -n "/^config wifi-device 'radio0'/,/^$/s/^[[:space:]]*option disabled '\(.*\)'/\1/p" /etc/config/wireless
+}
+state() { echo "hotspot $([ -e "$W/ap-up" ] && echo UP || echo DOWN), disabled=$(saved), radio0 disabled=$(radio)," \
+               "had-ap $([ -e "$FLAG" ] && echo present || echo absent)"; }
+reload_config   # (the first one only takes the configuration's sums)
+boot
+[ -e "$W/ap-up" ] || fail "the hotspot at the start"
+for end in disconnect forget 'scan-mode off'; do
+    /opt/mu300/bin/wifi-client scan-mode on >/dev/null
+    reload_config; quiet   # (its sums with the hotspot on, as it is)
+    boot
+    [ ! -e "$W/ap-up" ] && [ "$(saved)" = 1 ] && [ -e "$FLAG" ] || fail "$end: scan mode holds the hotspot"
+    # wifi-client's own commit, seen through reload_config's event: still owed
+    reload_config; settled "reload_config after the hold"
+    [ -e "$FLAG" ] || fail "$end: wifi-client's own hold taken for the user's switch"
+    luci on
+    [ -e "$W/ap-up" ] && [ -z "$(saved)" ] && [ -z "$(radio)" ] || fail "$end: LuCI's switch-on: $(state)"
+    owed=$([ -e "$FLAG" ] && echo "still owed after LuCI's switch-on")
+    luci off
+    [ ! -e "$W/ap-up" ] && [ "$(saved)" = 1 ] && [ "$(radio)" = 1 ] || fail "$end: LuCI's switch-off: $(state)"
+    /opt/mu300/bin/wifi-client $end > "$W/end.out" 2>&1 || fail "$end"
+    [ ! -e "$W/ap-up" ] && [ "$(saved)" = 1 ] && [ "$(radio)" = 1 ] || fail "$end: LuCI's switch-off undone: $(state)"
+    boot
+    [ ! -e "$W/ap-up" ] && [ "$(saved)" = 1 ] && [ "$(radio)" = 1 ] || fail "$end: the next boot: $(state)"
+    [ -z "$owed" ] || fail "$end: $owed"
+    luci on
+done
+echo "ok: LuCI's switch during scan mode"
+# an edit of LuCI's that leaves the held hotspot off (its name): still owed, and leaving gives it back
+/opt/mu300/bin/wifi-client scan-mode on >/dev/null
+boot
+luci_edit ssid Other
+[ ! -e "$W/ap-up" ] && [ -e "$FLAG" ] || fail "LuCI's other edit: $(state)"
+/opt/mu300/bin/wifi-client scan-mode off >/dev/null || fail "scan-mode off after LuCI's other edit"
+[ -e "$W/ap-up" ] && [ "$(saved)" = 0 ] && [ ! -e "$FLAG" ] || fail "LuCI's other edit, then scan-mode off: $(state)"
+echo "ok: what stays owed"
+# (the eighth review) the client's switch-on never confirmed: rpcd rolls it back, and the hotspot is owed again -
+# ending scan mode gives it back (87809f2dd: the same; the seventh review's fix left it off, no longer owed)
+/opt/mu300/bin/wifi-client scan-mode on >/dev/null
+boot
+[ ! -e "$W/ap-up" ] && [ -e "$FLAG" ] || fail "rolled back: scan mode holds the hotspot"
+client_on 5
+[ -e "$W/ap-up" ] && [ ! -e "$FLAG" ] || fail "the client's switch-on, not confirmed yet: $(state)"
+settled "rpcd's rollback"; wifi up
+[ ! -e "$W/ap-up" ] && [ "$(saved)" = 1 ] && [ -e "$FLAG" ] || fail "the switch-on rolled back: $(state)"
+/opt/mu300/bin/wifi-client scan-mode off > "$W/off.out" || fail "scan-mode off after the rollback"
+grep -qx 'scan mode is off, the hotspot is on' "$W/off.out" && [ -e "$W/ap-up" ] && [ ! -e "$FLAG" ] ||
+    fail "rolled back, then scan-mode off: $(state)"
+# scan mode ended while it stood: the rollback gives the hotspot back at once
+/opt/mu300/bin/wifi-client scan-mode on >/dev/null
+boot
+client_on 8
+/opt/mu300/bin/wifi-client scan-mode off > "$W/off.out" || fail "scan-mode off before the rollback"
+grep -qx 'scan mode is off, the hotspot is on' "$W/off.out" || fail "scan-mode off before the rollback: $(state)"
+settled "rpcd's rollback after scan mode"; wifi up
+[ -e "$W/ap-up" ] && [ "$(saved)" = 0 ] && [ ! -e "$FLAG" ] || fail "rolled back after scan mode ended: $(state)"
+echo "ok: a rolled-back switch-on"
+# confirmed: the switch-on stands, and LuCI's switch-off after it stays
+/opt/mu300/bin/wifi-client scan-mode on >/dev/null
+boot
+client_on 60
+rpc confirm "{\"ubus_rpc_session\":\"$CID\"}"
+luci off
+/opt/mu300/bin/wifi-client scan-mode off >/dev/null || fail "scan-mode off after the confirm"
+[ ! -e "$W/ap-up" ] && [ "$(saved)" = 1 ] && [ ! -e "$FLAG" ] || fail "confirmed, then LuCI's switch-off: $(state)"
+luci on
+# confirmed, then switched off by hand into the very file it was before (another file, the same bytes): no rollback
+/opt/mu300/bin/wifi-client scan-mode on >/dev/null
+reload_config; quiet   # (its sums with the hotspot on)
+boot
+cp /etc/config/wireless "$W/before"
+client_on 60
+rpc confirm "{\"ubus_rpc_session\":\"$CID\"}"
+uci set wireless.ap0.disabled=1; uci commit wireless
+cmp -s "$W/before" /etc/config/wireless || fail "by hand: not the file as it was before the switch-on"
+reload_config; settled "reload_config after the switch-off by hand"; wifi up
+/opt/mu300/bin/wifi-client scan-mode off >/dev/null || fail "scan-mode off after the switch-off by hand"
+[ ! -e "$W/ap-up" ] && [ "$(saved)" = 1 ] && [ ! -e "$FLAG" ] || fail "confirmed, then switched off by hand: $(state)"
+echo "ok: a confirmed switch-on"
+# uci by hand: with reload_config its event settles it; with "wifi" alone there is none, and leaving gives it back
+for how in reload_config wifi; do
+    uci set wireless.ap0.disabled=0; uci commit wireless; wifi up
+    /opt/mu300/bin/wifi-client scan-mode on >/dev/null
+    boot
+    [ ! -e "$W/ap-up" ] && [ -e "$FLAG" ] || fail "uci by hand ($how): scan mode holds the hotspot"
+    for v in 0 1; do
+        uci set wireless.ap0.disabled=$v; uci commit wireless
+        if [ "$how" = reload_config ]; then reload_config; settled "uci by hand ($v), reload_config"; fi
+        wifi up
+    done
+    /opt/mu300/bin/wifi-client disconnect >/dev/null 2>&1 || fail "disconnect after uci by hand"
+    if [ "$how" = reload_config ]; then
+        [ ! -e "$W/ap-up" ] && [ "$(saved)" = 1 ] || fail "uci by hand, reload_config: $(state)"
+    else
+        [ -e "$W/ap-up" ] && [ "$(saved)" = 0 ] || fail "uci by hand, wifi: $(state)"
+    fi
+done
+echo "ok: uci by hand"
+[ -z "$MISSED" ] || fail "no settle from the trigger for: ${MISSED#, }"
+grep -qvx 0 "$W/settled.all" && fail "a settle that failed"
+echo PASS
+"""
 
 
 def alive(pid):
@@ -260,6 +449,8 @@ class OpenWrtWifiClient(ShellTest):
         # (not /var/run: the control socket's directory is only a line in the supplicant's configuration)
         text = re.sub(r'(?<![\w/}])(/(?:etc|run|sys|tmp|usr/libexec)/)', lambda m: f'{self.root}{m[1]}',
                       (BIN / 'wifi-client').read_text())
+        # (rpcd's snapshot of a configuration it may still roll back: settle_ap)
+        text = text.replace('/var/run/rpcd/', f'{self.root}/var/run/rpcd/')
         self.wifi = self.tmp / 'wifi-client'
         self.wifi.write_text(text)
         self.wifi.chmod(0o755)
@@ -315,6 +506,8 @@ class OpenWrtWifiClient(ShellTest):
             (self.tmp / 'fw4-up').touch()
         for path in (self.conf, self.dns, self.flag, self.scan, *(self.root / 'run').iterdir()):
             path.unlink(missing_ok=True)
+        shutil.rmtree(self.root / 'var', ignore_errors=True)
+        shutil.rmtree(self.root / 'etc/config', ignore_errors=True)
         release = self.root / 'etc/openwrt_release'
         release.write_text("DISTRIB_ID='OpenWrt'\n") if openwrt else release.unlink(missing_ok=True)
 
@@ -1011,9 +1204,11 @@ class OpenWrtWifiClient(ShellTest):
         return [e for e in self.events()[done:] if e.startswith(('uci -q set wireless', 'uci -q commit', 'wifi'))]
 
     def boot(self, shell):
-        """The boot service's part when nothing was joined: leftovers (the radio not there yet; /run empty again)."""
+        """The boot service's part when nothing was joined: leftovers (the radio not there yet; /run and rpcd's state in
+        /var/run empty again)."""
         for path in (self.root / 'run').iterdir():
             path.unlink()
+        shutil.rmtree(self.root / 'var', ignore_errors=True)
         for name in ('supplicant', 'addr', 'assoc'):
             (self.tmp / name).unlink(missing_ok=True)
         shutil.rmtree(self.root / 'sys/class/net/wlan0')
@@ -1230,6 +1425,316 @@ class OpenWrtWifiClient(ShellTest):
             self.assertEqual((self.tmp / 'ap-disabled').read_text(), '1\n')
             self.assertTrue(self.flag.exists())
 
+    # ------------------------------------------------------------------------- LuCI's switch (wifi-client settle)
+    # (the seventh review) A switch-on and switch-off of the held hotspot in LuCI's wireless page was undone by
+    # leaving: only the dashboard's switch (hotspot.uc) settled the record. rpcd's commit and apply send procd's
+    # config.change, and mu300-post's trigger runs "wifi-client settle" then (with procd and rpcd: ScanModeInTheImage).
+    # Here: what settle does with the record and the saved setting, under the lock, and what such a switch leaves.
+    # (the eighth review) What LuCI's page sends (its network_updown): Enable deletes the "disabled" option of the
+    # wifi-iface and of its radio, Disable sets both to 1 (no other network on radio0), and it applies unchecked.
+
+    def luci(self, shell, on):
+        """LuCI's Enable or Disable of the hotspot (the stub's radio0 has no "disabled"); then mu300-post's trigger."""
+        if on:
+            (self.tmp / 'ap-disabled').unlink(missing_ok=True)
+        else:
+            (self.tmp / 'ap-disabled').write_text('1\n')
+        return self.script(shell, self.wifi, 'settle')
+
+    def test_a_switch_on_in_luci_settles_the_owed_hotspot(self):
+        # the setting deleted (LuCI's Enable), 0 (the dashboard's, uci by hand), 1 (held, or switched off)
+        for shell in self.each_shell():
+            for disabled, on in ((None, True), ('0', True), ('1', False)):
+                self.fresh(firewall=False)
+                self.flag.touch()
+                if disabled is not None:
+                    (self.tmp / 'ap-disabled').write_text(f'{disabled}\n')
+                shutil.rmtree(self.root / 'sys/class/net/wlan0')   # the radio is not needed
+                try:
+                    r = self.script(shell, self.wifi, 'settle')
+                finally:
+                    (self.root / 'sys/class/net/wlan0').mkdir()
+                self.assertEqual((r.returncode, r.stdout, r.stderr), (0, '', ''))
+                # on: the user's (wifi-client's holds commit it off) - nothing owed any more; off: still held
+                self.assertEqual(self.flag.exists(), not on, disabled)
+                self.assertFalse(self.changes(), 'the setting is only read')
+                logged = [e for e in self.events() if e.startswith('logger -t wifi-client the hotspot was switched on')]
+                self.assertEqual(len(logged), 1 if on else 0, disabled)
+            # nothing owed: nothing read
+            self.fresh()
+            self.assertEqual(self.script(shell, self.wifi, 'settle').returncode, 0)
+            self.assertEqual(self.events(), [])
+
+    def test_luci_switches_during_scan_mode_are_the_users(self):
+        # the review's sequence: scan mode, a reboot, LuCI's switch on and off again, then leaving it
+        for shell in self.each_shell():
+            for end in ('scan-mode off', 'disconnect', 'forget'):
+                self.fresh(firewall=False)
+                self.assertEqual(self.script(shell, self.wifi, 'scan-mode', 'on').returncode, 0)
+                self.assertEqual(self.boot(shell).returncode, 0)
+                # wifi-client's own hold, seen by a later commit's trigger (reload_config's, an unrelated edit): owed
+                self.assertEqual(self.script(shell, self.wifi, 'settle').returncode, 0)
+                self.assertTrue(self.flag.exists(), end)
+                self.assertEqual(self.luci(shell, True).returncode, 0)
+                self.assertFalse(self.flag.exists(), end)
+                self.assertEqual(self.luci(shell, False).returncode, 0)
+                done = len(self.events())
+                r = self.script(shell, self.wifi, *end.split())
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertFalse(self.changes(done), end)
+                self.assertEqual((self.tmp / 'ap-disabled').read_text(), '1\n', end)
+                self.assertEqual(self.boot(shell).returncode, 0)
+                self.assertEqual((self.tmp / 'ap-disabled').read_text(), '1\n', end)
+            # held and not switched: leaving gives it back
+            self.fresh(firewall=False)
+            self.assertEqual(self.script(shell, self.wifi, 'scan-mode', 'on').returncode, 0)
+            self.assertEqual(self.boot(shell).returncode, 0)
+            self.assertEqual(self.script(shell, self.wifi, 'settle').returncode, 0)
+            done = len(self.events())
+            self.assertEqual(self.script(shell, self.wifi, 'scan-mode', 'off').returncode, 0)
+            self.assertEqual((self.tmp / 'ap-disabled').read_text(), '0\n')
+            self.assertEqual(self.changes(done), ['uci -q set wireless.@wifi-iface[0].disabled=0',
+                                                  'uci -q commit wireless', 'wifi up'])
+
+    # (the eighth review) A switch-on that an rpcd client applies with rollback (ubus "uci apply" rollback:true; LuCI's
+    # wireless page applies its switch unchecked) and never confirms: rpcd rolls it back, and the hotspot was no longer
+    # owed (87809f2dd kept it owed). rpcd copies the file to its snapshot before it commits (a new file renamed in); a
+    # confirm removes the snapshot and sends no event, a rollback writes the copy back into the same file, removes it
+    # and sends the event (measured with the image's rpcd: ScanModeInTheImage).
+    HELD = ("\nconfig wifi-device 'radio0'\n\toption type 'mac80211'\n"
+            "\nconfig wifi-iface 'ap0'\n\toption device 'radio0'\n\toption mode 'ap'\n\toption ssid 'U30Air-ABCD'\n"
+            "\toption disabled '1'\n")
+    ON = HELD.replace("\toption disabled '1'\n", '')
+
+    def commit(self, text):
+        """A commit of the wireless configuration (libuci's: another file renamed over it); the stub's setting."""
+        cfg = self.root / 'etc/config/wireless'
+        cfg.parent.mkdir(exist_ok=True)
+        new = cfg.with_name('.wireless.uci-new')
+        new.write_text(text)
+        os.replace(new, cfg)
+        self.setting()
+
+    def setting(self):
+        if "option disabled '1'" in (self.root / 'etc/config/wireless').read_text():
+            (self.tmp / 'ap-disabled').write_text('1\n')
+        else:
+            (self.tmp / 'ap-disabled').unlink(missing_ok=True)
+
+    def rpcd_apply(self, text):
+        """An rpcd client's apply with rollback: rpcd's snapshot of the file, then its commit."""
+        snap = self.root / 'var/run/rpcd/snapshot-files/wireless'
+        snap.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(self.root / 'etc/config/wireless', snap)
+        self.commit(text)
+
+    def rpcd_end(self, rollback):
+        """rpcd's confirm (the snapshot goes), or its rollback (written back into the same file first)."""
+        snap = self.root / 'var/run/rpcd/snapshot-files/wireless'
+        if rollback:
+            (self.root / 'etc/config/wireless').write_text(snap.read_text())
+            self.setting()
+        shutil.rmtree(snap.parent)
+
+    def held_by_scan_mode(self, shell):
+        self.fresh(firewall=False)
+        self.assertEqual(self.script(shell, self.wifi, 'scan-mode', 'on').returncode, 0)
+        self.assertEqual(self.boot(shell).returncode, 0)
+        self.commit(self.HELD)   # (the file the hold's "uci commit" wrote)
+        self.assertTrue(self.flag.exists())
+
+    def settle(self, shell):
+        r = self.script(shell, self.wifi, 'settle')
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (0, '', ''))
+        return len(self.events())
+
+    def test_a_switch_on_that_rpcd_rolls_back_is_owed_again(self):
+        stash = self.root / 'run/mu300-wifi-client-had-ap.rollback'
+        for shell in self.each_shell():
+            self.held_by_scan_mode(shell)
+            self.rpcd_apply(self.ON)
+            self.settle(shell)
+            # while it stands, nothing is owed (leaving gives nothing back over it)
+            self.assertFalse(self.flag.exists())
+            self.assertTrue(stash.exists())
+            self.rpcd_end(rollback=True)
+            done = self.settle(shell)
+            self.assertTrue(self.flag.exists())
+            self.assertFalse(stash.exists())
+            self.assertIn("logger -t wifi-client rpcd rolled the hotspot's switch-on back: it is owed again",
+                          self.events())
+            self.assertFalse(self.changes(done), 'scan mode still holds it')
+            # an unrelated event later: still owed; ending scan mode gives it back, as before the switch-on
+            done = self.settle(shell)
+            self.assertTrue(self.flag.exists())
+            r = self.script(shell, self.wifi, 'scan-mode', 'off')
+            self.assertEqual((r.returncode, r.stdout), (0, 'scan mode is off, the hotspot is on\n'))
+            self.assertEqual(self.changes(done), ['uci -q set wireless.@wifi-iface[0].disabled=0',
+                                                  'uci -q commit wireless', 'wifi up'])
+
+    def test_a_switch_on_that_rpcd_rolls_back_after_leaving_is_given_back(self):
+        # scan mode ended while the switch-on stood (nothing owed: nothing given back); the rollback switches the
+        # hotspot off again, and nothing holds it any more: what leaving would have given back, at once
+        for shell in self.each_shell():
+            self.held_by_scan_mode(shell)
+            self.rpcd_apply(self.ON)
+            done = self.settle(shell)
+            r = self.script(shell, self.wifi, 'scan-mode', 'off')
+            self.assertEqual((r.returncode, r.stdout), (0, 'scan mode is off, the hotspot is on\n'))
+            self.assertFalse(self.changes(done))
+            self.rpcd_end(rollback=True)
+            done = self.settle(shell)
+            self.assertFalse(self.flag.exists())
+            self.assertEqual(self.changes(), ['uci -q set wireless.@wifi-iface[0].disabled=1', 'uci -q commit wireless',
+                                              'uci -q set wireless.@wifi-iface[0].disabled=0', 'uci -q commit wireless',
+                                              'wifi up'])
+            self.assertEqual((self.tmp / 'ap-disabled').read_text(), '0\n')
+            # a join that still has the radio (or scan mode, above) keeps it owed instead
+            self.held_by_scan_mode(shell)
+            self.rpcd_apply(self.ON)
+            self.settle(shell)
+            self.scan.unlink()
+            self.active.write_text('1\n')
+            self.rpcd_end(rollback=True)
+            done = self.settle(shell)
+            self.assertTrue(self.flag.exists())
+            self.assertFalse(self.changes(done))
+
+    def test_a_switch_on_that_rpcd_confirms_stands(self):
+        stash = self.root / 'run/mu300-wifi-client-had-ap.rollback'
+        for shell in self.each_shell():
+            # confirmed (no event), then LuCI's Disable: the switch-off is the user's
+            self.held_by_scan_mode(shell)
+            self.rpcd_apply(self.ON)
+            self.settle(shell)
+            self.rpcd_end(rollback=False)
+            self.commit(self.HELD.replace("\toption type", "\toption disabled '1'\n\toption type"))
+            done = self.settle(shell)
+            self.assertFalse(stash.exists())
+            self.assertFalse(self.flag.exists())
+            r = self.script(shell, self.wifi, 'scan-mode', 'off')
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertFalse(self.changes(done))
+            # confirmed, then a switch-off by hand that leaves the file as it was before the switch-on, byte for byte:
+            # another file all the same, no rollback
+            self.held_by_scan_mode(shell)
+            before = (self.root / 'etc/config/wireless').read_text()
+            self.rpcd_apply(self.ON)
+            self.settle(shell)
+            self.rpcd_end(rollback=False)
+            self.commit(before)
+            done = self.settle(shell)
+            self.assertFalse(self.flag.exists())
+            self.assertFalse(stash.exists())
+            self.assertEqual(self.script(shell, self.wifi, 'scan-mode', 'off').returncode, 0)
+            self.assertFalse(self.changes(done))
+            # confirmed, then the same file written in place (switched off and renamed in vi, then reload_config): other
+            # contents than rpcd's copy, no rollback
+            self.held_by_scan_mode(shell)
+            self.rpcd_apply(self.ON)
+            self.settle(shell)
+            self.rpcd_end(rollback=False)
+            (self.root / 'etc/config/wireless').write_text(self.HELD.replace('U30Air-ABCD', 'Other'))
+            self.setting()
+            done = self.settle(shell)
+            self.assertFalse(self.flag.exists())
+            self.assertFalse(stash.exists())
+            self.assertEqual(self.script(shell, self.wifi, 'disconnect').returncode, 0)
+            self.assertFalse(self.changes(done))
+
+    def test_a_rollback_after_another_commit_leaves_the_switch_on_standing(self):
+        # another writer committed while the apply was not confirmed (the dashboard's switch, say, which sends no
+        # event): rpcd's rollback then writes into that file, and it is not taken for one - nothing owed comes back
+        for shell in self.each_shell():
+            self.held_by_scan_mode(shell)
+            self.rpcd_apply(self.ON)
+            self.settle(shell)
+            self.commit(self.ON.replace("'U30Air-ABCD'", "'U30Air-ABCD'\n\toption hidden '1'"))
+            self.rpcd_end(rollback=True)
+            done = self.settle(shell)
+            self.assertFalse(self.flag.exists())
+            self.assertFalse(self.changes(done))
+
+    def test_an_apply_with_rollback_that_leaves_the_hotspot_held(self):
+        # an rpcd client's other edit (LuCI's modal: Save & Apply, with rollback) while held: still owed throughout
+        stash = self.root / 'run/mu300-wifi-client-had-ap.rollback'
+        for shell in self.each_shell():
+            for rollback in (True, False):
+                self.held_by_scan_mode(shell)
+                self.rpcd_apply(self.HELD.replace('U30Air-ABCD', 'Other'))
+                self.settle(shell)
+                self.assertTrue(self.flag.exists())
+                self.assertFalse(stash.exists())
+                self.rpcd_end(rollback)
+                done = self.settle(shell)
+                self.assertTrue(self.flag.exists())
+                self.assertFalse(self.changes(done))
+            # rpcd's copy cannot be read (gone in between): the record stays where it is
+            self.held_by_scan_mode(shell)
+            (self.root / 'var/run/rpcd/snapshot-files/wireless').mkdir(parents=True)
+            self.commit(self.ON)
+            self.settle(shell)
+            self.assertTrue(self.flag.exists())
+            self.assertFalse(stash.exists())
+
+    def test_settle_waits_for_the_lock_in_the_background(self):
+        # procd runs its triggers' commands one at a time (netifd's reload of the same change among them): settle does
+        # not wait there for a join's lock, and reads the setting once the join has let it go
+        if not shutil.which('flock'):
+            self.skipTest('no flock')
+        for shell in self.each_shell():
+            self.fresh()
+            self.flag.touch()
+            (self.tmp / 'ap-disabled').write_text('0\n')
+            holder = subprocess.Popen(['flock', str(self.lock), 'sh', '-c',
+                                       f'echo held > "{self.tmp}/held"; /bin/sleep 3; '
+                                       f'echo "holder done" >> "{self.tmp}/events"'])
+            try:
+                end = time.monotonic() + 10
+                while not (self.tmp / 'held').exists() and time.monotonic() < end:
+                    time.sleep(0.05)
+                r = self.script(shell, self.wifi, 'settle')
+                self.assertIsNone(holder.poll(), 'settle waited for the lock')
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertTrue(self.flag.exists(), 'nothing read while the lock is held')
+            finally:
+                holder.wait()
+                (self.tmp / 'held').unlink(missing_ok=True)
+            end = time.monotonic() + 10
+            while self.flag.exists() and time.monotonic() < end:
+                time.sleep(0.05)
+            self.assertFalse(self.flag.exists())
+            self.assertBefore(self.events(), 'holder done', 'logger -t wifi-client the hotspot was switched on')
+
+    def test_scan_holds_the_hotspot_under_the_lock(self):
+        # a scan may hold the hotspot (record, then the setting off): settle must not read the two halfway
+        if not shutil.which('flock'):
+            self.skipTest('no flock')
+        for shell in self.each_shell():
+            self.fresh()
+            holder = subprocess.Popen(['flock', str(self.lock), 'sh', '-c',
+                                       f'echo held > "{self.tmp}/held"; /bin/sleep 1.5; '
+                                       f'echo "holder done" >> "{self.tmp}/events"'])
+            try:
+                end = time.monotonic() + 10
+                while not (self.tmp / 'held').exists() and time.monotonic() < end:
+                    time.sleep(0.05)
+                self.script(shell, self.wifi, 'scan')
+            finally:
+                holder.wait()
+                (self.tmp / 'held').unlink(missing_ok=True)
+            self.assertBefore(self.events(), 'holder done', 'uci -q set wireless.@wifi-iface[0].disabled=1')
+            self.assertTrue(self.flag.exists())
+
+    def test_settle_on_ubuntu_does_nothing(self):
+        for shell in self.each_shell():
+            self.fresh(openwrt=False)
+            flag = self.root / 'run/mu300-wifi-client-had-ap'
+            flag.touch()
+            self.assertEqual(self.script(shell, self.wifi, 'settle').returncode, 0)
+            self.assertTrue(flag.exists())
+            self.assertEqual(self.events(), [])
+
 
 @unittest.skipUnless(os.environ.get('MU300_TEST_RUNTIME_IMAGE') and shutil.which('docker'),
                      'Set MU300_TEST_RUNTIME_IMAGE to run the toolkit in OpenWrt')
@@ -1249,6 +1754,9 @@ class ScanModeInTheImage(unittest.TestCase):
         if out.startswith('SKIP: '):
             self.skipTest(out.strip()[6:] + ' (localhost/fusion-133-mu300:root has 1.3.3\'s)')
         self.assertIn('PASS', out)
+
+    def test_luci_switches_the_hotspot_during_scan_mode(self):
+        self.assertIn('PASS', self.run_in_the_image(LUCI_IN_THE_IMAGE))
 
 
 @unittest.skipUnless(UCODE, 'native ucode with fs/uci modules required')
@@ -1293,9 +1801,9 @@ config wifi-iface 'ap1'
         (self.root / 'hotspot.uc').write_text(module, encoding='utf-8')
         (self.root / 'switch.uc').write_text("""import * as hotspot from './hotspot.uc';
 import { cursor } from 'uci';
-let c = cursor(ARGV[0], ARGV[1]), rt = json(ARGV[3]), dev = ARGV[4] || null;
-print(sprintf('%J\\n', ARGV[2] == 'key' ? hotspot.toggle(c, false, rt, null, dev, () => true) :
-                     hotspot.set(c, ARGV[2] == 'on', rt, null, dev, () => true)));
+let c = cursor(ARGV[0], ARGV[1]), rt = json(ARGV[3]), dev = ARGV[4] || null, reload = () => ARGV[5] != 'fail';
+print(sprintf('%J\\n', ARGV[2] == 'key' ? hotspot.toggle(c, false, rt, null, dev, reload) :
+                     hotspot.set(c, ARGV[2] == 'on', rt, null, dev, reload)));
 """)
 
     def state(self, wireless, owed=True):
@@ -1307,9 +1815,10 @@ print(sprintf('%J\\n', ARGV[2] == 'key' ? hotspot.toggle(c, false, rt, null, dev
         else:
             self.owed.unlink(missing_ok=True)
 
-    def switch(self, what, runtime='{}', device=''):
+    def switch(self, what, runtime='{}', device='', reload=True):
         r = subprocess.run(UCODE + [str(self.root / 'switch.uc'), str(self.root / 'config'), str(self.root / 'delta'),
-                                    what, runtime, device], capture_output=True, text=True, timeout=30)
+                                    what, runtime, device, 'ok' if reload else 'fail'],
+                           capture_output=True, text=True, timeout=30)
         self.assertEqual(r.returncode, 0, r.stderr)
         return json.loads(r.stdout)
 
@@ -1335,6 +1844,18 @@ print(sprintf('%J\\n', ARGV[2] == 'key' ? hotspot.toggle(c, false, rt, null, dev
         self.assertEqual((r['ok'], r['op']), (1, 'wifi off'))
         self.assertEqual(self.disabled(), '1')
         self.assertFalse(self.owed.exists())
+
+    def test_a_switch_saved_whose_reload_failed(self):
+        # (the seventh review) the switch is committed, so it is the user's even when netifd's reload fails: the record
+        # goes all the same (settling only once the reload worked would leave it, and leaving would then switch on a
+        # hotspot switched off)
+        for what, before, after in (('on', "disabled '1'", '0'), ('off', "disabled '0'", '1'),
+                                    ('key', "disabled '1'", '0')):
+            self.state(self.WIRELESS.replace("disabled '1'", before))
+            r = self.switch(what, reload=False)
+            self.assertEqual((r['ok'], r.get('saved')), (0, 1), what)
+            self.assertEqual(self.disabled(), after, what)
+            self.assertFalse(self.owed.exists(), what)
 
     def test_off_when_it_is_off_already(self):
         # held, and the user asks for off (a dashboard that still showed it on): their choice, nothing saved again
@@ -1384,6 +1905,24 @@ class OpenWrtBootJoin(ShellTest):
                                env=self.env(R=root), capture_output=True, text=True, timeout=60)
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertEqual([p.name for p in (root / 'etc/rc.d').iterdir()], ['S15mu300-wifi-client'])
+
+    def test_luci_s_switch_reaches_wifi_client_through_mu300_post(self):
+        # rpcd's commit and apply send procd's config.change: mu300-post's trigger runs "wifi-client settle" for the
+        # wireless package (LuCI's switch, with procd and rpcd: ScanModeInTheImage). Not mu300-wifi-client's: that procd
+        # service is the IPv6 daemon's while joined - uplink-share sets it, which drops a service's triggers, and
+        # deletes it when the client leaves - and the boot script is no procd service.
+        post = (TOP / 'openwrt/overlay/etc/init.d/mu300-post').read_text().replace('/opt/mu300/bin/mu300-nfc', 'false')
+        for shell in self.each_shell():
+            r = self.sh(shell, 'procd_add_reload_trigger() { echo "reload $*"; }\n'
+                               'procd_add_config_trigger() { echo "config $*"; }\n' + post + '\nservice_triggers')
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn('config config.change wireless /opt/mu300/bin/wifi-client settle\n', r.stdout)
+        self.assertNotIn('USE_PROCD', INIT.read_text())
+        share = (TOP / 'openwrt/overlay/usr/share/ucode/mu300/uplink-share.uc').read_text()
+        self.assertIn("procd: { service: 'mu300-wifi-client', instance: 'uplink',", share)
+        self.assertIn("env.bus.call('service', 'set', { name: p.procd.service, instances });", share)
+        self.assertIn("export function stop(env, p) { env.bus.call('service', 'delete', { name: p.procd.service }); };",
+                      share)
 
     def test_waits_for_the_radio_and_starts_the_systems_supplicant_first(self):
         root = self.tmp / 'root'

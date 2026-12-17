@@ -10,6 +10,9 @@ service_triggers() {
 	if /opt/mu300/bin/mu300-nfc supported >/dev/null 2>&1; then
 		procd_add_config_trigger "config.change" wireless /opt/mu300/bin/mu300-nfc sync
 	fi
+	# LuCI's switch-on of the hotspot that wifi-client holds for a network or scan mode: nothing owed any more. (Here,
+	# not in mu300-wifi-client: that procd service is wifi-client's IPv6 daemon while joined, set and deleted with it.)
+	procd_add_config_trigger "config.change" wireless /opt/mu300/bin/wifi-client settle
 }
 
 reload_service() {
