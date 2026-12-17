@@ -5,9 +5,12 @@
     guest (G)       192.168.88.50 --gst0-- guest              |        network wifi-client joins (198.51.100.0/24)
                                                      sipa_eth0 -- mobile data (C): 192.0.2.1
 
-On both uplinks "the internet" is 203.0.113.9. The radio parts of wifi-client (iw, wpa_supplicant, wpa_cli, udhcpc)
-are stubs - udhcpc stays to renew as busybox's does, wpa_cli -a hands on link events written to /tmp/wcs/event; the
-rest is the real script, the real fw4 and the real kernel path. The test checks, with TCP (and UDP) connections:
+On both uplinks "the internet" is 203.0.113.9, and [2a0e:99::9] for IPv6: mobile data's carrier sends RAs for
+2001:db8:c::/64 (relayed to the LAN by odhcpd, as on the device), the joined network for 2a0e:5::/64 once it offers
+IPv6. The radio parts of wifi-client (iw, wpa_supplicant, wpa_cli, udhcpc) are stubs - udhcpc stays to renew as
+busybox's does, wpa_cli -a hands on link events written to /tmp/wcs/event - and so is ip-full's "ip -6 monitor" (the
+image's busybox ip has none: the stub reports wlan0's IPv6 when it changes); the rest is the real script, the real fw4,
+odhcpd and the real kernel path. The test checks, with TCP (and UDP) connections:
 
   * the hotspot, before wifi-client is ever used: a hotspot client and a LAN client reach the device and the internet
     (through mobile data, NATed);
@@ -21,14 +24,19 @@ rest is the real script, the real fw4 and the real kernel path. The test checks,
   * the user's own policy holds over the Wi-Fi as over mobile data: with lan->wan forwarding switched off, or one host
     blocked, the LAN gets nothing through it; packets conntrack calls invalid (SYN+FIN, a FIN with no flow) do not
     leave with a LAN address;
-  * the link lost: the address goes and mobile data carries the LAN; the link back: the address, and the Wi-Fi, again;
+  * IPv6: joined to a network without it, the LAN's IPv6 default route is withdrawn (odhcpd, router lifetime 0, staged
+    and never committed) and the LAN's clients use IPv4 through the Wi-Fi; once the network offers IPv6, the LAN's comes
+    back and goes through the Wi-Fi, NATed (masq6), while the network's own prefix, ULA behind it and documentation
+    addresses are refused and nothing from it reaches the device or the LAN; after leaving, mobile data's again;
+  * the link lost: the addresses go and mobile data carries the LAN; the link back: the addresses, and the Wi-Fi, again;
   * the boot join, before the firewall's own start: wifi-client starts it, with the rules;
   * fw4's ruleset while joined is the one before plus wlan0 in the wan zone and wifi-client's rules, and after
     "disconnect" it is the one before; the hotspot and mobile data work as before, also a hotspot in a network of its
     own (wlan0 the device fw4 sees, not a port of br-lan);
   * an extension's fw4 include that leaves a job running (OpenClash's) does not keep wifi-client's lock.
 
-fw4 is ours: the image's, with tools/stage-flow-offload.py's change, as build-rootfs.sh stages it. The configuration is
+fw4 is ours: the image's, with tools/stage-flow-offload.py's change, as build-rootfs.sh stages it. ndp-learn's route
+for the carrier's /64 (to br-lan) is set by hand. The configuration is
 the one the images ship: the image's own, as config_generate makes it, and the real openwrt/overlay/etc/uci-defaults/90-mu300
 at the first boot (the LAN, wan masq6, the earlyusb zone, mobile data's route metric 100 behind the Wi-Fi's 50). Two
 things differ: mobile data is a static stand-in for the modem's bearer (mu300cell needs the modem), and software flow
@@ -149,8 +157,19 @@ sh -c 'echo $$ > "$1"
        trap "env interface=wlan0 $2 deconfig" USR2
        trap "env {LEASE} $2 bound" USR1
        while :; do sleep 1; done' udhcpc "$p" "$s" </dev/null >/dev/null 2>&1 &""",
-    # busybox ip has no -br (the device has ip-full): the one listing wifi-client reads
-    'ip': """if [ "$1 $2 $3 $4" = "-4 -br addr show" ]; then
+    # busybox ip has no -br and no monitor (the device has ip-full): the listing wifi-client reads, and a stand-in for
+    # "ip -6 monitor address route dev DEV" - a line whenever DEV's IPv6 addresses or routes change
+    'ip': """if [ "$1 $2" = "-6 monitor" ]; then
+  for d; do :; done
+  old=
+  while :; do
+    new=$({ /sbin/ip -6 addr show dev "$d"; /sbin/ip -6 route show dev "$d"; } 2>/dev/null |
+          sed -e 's/ expires [0-9]*sec//' -e '/valid_lft/d')
+    [ "$new" = "$old" ] || { old=$new; echo changed || exit 0; }
+    sleep 1
+  done
+fi
+if [ "$1 $2 $3 $4" = "-4 -br addr show" ]; then
   a=$(/sbin/ip -4 addr show dev "$5" | awk '$1 == "inet" { print $2; exit }')
   [ -z "$a" ] || echo "$5 UP $a"
   exit 0
@@ -214,6 +233,28 @@ def tcp_raw(src, dst, flags):
     pseudo = socket.inet_aton(src) + socket.inet_aton(dst) + struct.pack('!BBH', 0, 6, len(hdr))
     hdr = hdr[:16] + struct.pack('!H', csum(pseudo + hdr)) + hdr[18:]
     socket.socket(socket.AF_INET, socket.SOCK_RAW, socket.IPPROTO_TCP).sendto(hdr, (dst, 0))
+def router(ifname, mac, prefix, lifetime, interval):
+    """A router's RAs on IFNAME for PREFIX/64 (autonomous), every INTERVAL seconds and to every RS, until killed."""
+    import select
+    pkt = struct.pack('!BBHBBHII', 134, 0, 0, 64, 0, int(lifetime), 0, 0)
+    pkt += struct.pack('!BB', 1, 1) + bytes.fromhex(mac.replace(':', ''))
+    pkt += struct.pack('!BBBBIII', 3, 4, 64, 0xc0, 86400, 14400, 0) + socket.inet_pton(socket.AF_INET6, prefix)
+    s = socket.socket(socket.AF_INET6, socket.SOCK_RAW, socket.IPPROTO_ICMPV6)
+    s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_MULTICAST_HOPS, 255)
+    s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_UNICAST_HOPS, 255)
+    s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_MULTICAST_LOOP, 0)   # (a router does not take its own RA)
+    s.setsockopt(socket.SOL_SOCKET, 25, ifname.encode())   # SO_BINDTODEVICE
+    index = socket.if_nametoindex(ifname)
+    s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_JOIN_GROUP,
+                 socket.inet_pton(socket.AF_INET6, 'ff02::2') + struct.pack('I', index))
+    print('ready', flush=True)
+    due = 0
+    while True:
+        if time.time() >= due:
+            s.sendto(pkt, ('ff02::1', 0, 0, index))
+            due = time.time() + float(interval)
+        if select.select([s], [], [], 0.2)[0] and s.recv(1500)[:1] == b'\x85':
+            s.sendto(pkt, ('ff02::1', 0, 0, index))
 def sniff(seconds):
     """The sources of the TCP segments to port 9999 seen on eth0, for SECONDS."""
     s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(0x0800))
@@ -245,7 +286,7 @@ def normal(ruleset):
 
 
 def without_sharing(ruleset):
-    text = re.sub(r'\n\tset mu300_wifi_client_deny \{\n.*?\n\t\}', '', normal(ruleset), flags=re.S)
+    text = re.sub(r'\n\tset mu300_wifi_client_deny6? \{\n.*?\n\t\}', '', normal(ruleset), flags=re.S)
     return '\n'.join(line for line in text.splitlines() if 'ubus:wifi-client' not in line)
 
 
@@ -296,7 +337,8 @@ class InternetOnly(unittest.TestCase):
         return run('docker', 'exec', self.name, 'sh', '-c', script, check=check).stdout
 
     def wifi_client(self, *args):
-        return run('docker', 'exec', self.name, 'env', 'PATH=/stub:/usr/sbin:/usr/bin:/sbin:/bin',
+        # (the time the joined network has to show IPv6: 3 s here)
+        return run('docker', 'exec', self.name, 'env', 'PATH=/stub:/usr/sbin:/usr/bin:/sbin:/bin', 'MU300_WIFI_V6_WAIT=3',
                    '/opt/mu300/bin/wifi-client', *args, check=False)
 
     def nsip(self, ns, *args):
@@ -310,8 +352,8 @@ class InternetOnly(unittest.TestCase):
         return run('ip', 'netns', 'exec', self.ns[ns], sys.executable, self.tmp / 'probe.py', kind, *args,
                    timeout=30).stdout.strip()
 
-    def serve(self, ns, *addrs):
-        log = self.tmp / f'{ns}.log'
+    def serve(self, ns, *addrs, name=None):
+        log = self.tmp / f'{name or ns}.log'
         p = subprocess.Popen(['ip', 'netns', 'exec', self.ns[ns], sys.executable, self.tmp / 'probe.py', 'serve', log,
                               *addrs], stdout=subprocess.PIPE, text=True)
         self.servers.append(p)
@@ -337,7 +379,13 @@ class InternetOnly(unittest.TestCase):
         query: answer, refused, timeout); on a failure the device's addresses, routes and live ruleset go with it."""
         got = self.probe(ns, kind, addr, port, 2)
         if got != want:
-            self.fail(f'{what}: {got}, not {want}\n' + self.dexec('ip addr; ip route; nft list ruleset', check=False))
+            self.fail(f'{what}: {got}, not {want}\n' + self.state())
+
+    def state(self):
+        """The device's addresses, routes, neighbours and live ruleset, and the namespaces' IPv6 routes and neighbours."""
+        around = ''.join(f'--- {k}\n' + run('ip', '-n', ns, '-6', 'route', check=False).stdout +
+                         run('ip', '-n', ns, '-6', 'neigh', check=False).stdout for k, ns in self.ns.items())
+        return around + self.dexec('ip addr; ip route; ip -6 route; ip -6 neigh; nft list ruleset', check=False)
 
     def hotspot_client(self):
         """W as a client of the hotspot: wlan0 a port of br-lan (as netifd puts the access point)."""
@@ -351,6 +399,27 @@ class InternetOnly(unittest.TestCase):
         """The processes that have wifi-client's lock open."""
         return self.dexec('for p in /proc/[0-9]*; do ls -l $p/fd 2>/dev/null | grep -q mu300-wifi-client.lock && '
                           'tr "\\0" " " < $p/cmdline && echo; done; true').strip()
+
+    def ra(self, ns, prefix, interval):
+        """NS sends RAs for PREFIX/64 on its eth0 (and answers RSs): a router with IPv6."""
+        mac = run('ip', '-n', self.ns[ns], '-br', 'link', 'show', 'eth0').stdout.split()[2]
+        p = subprocess.Popen(['ip', 'netns', 'exec', self.ns[ns], sys.executable, self.tmp / 'probe.py', 'router', 'eth0',
+                              mac, prefix, '1800', str(interval)], stdout=subprocess.PIPE, text=True)
+        self.servers.append(p)
+        self.assertEqual(p.stdout.readline().strip(), 'ready')
+        return p
+
+    def lan6_default(self):
+        """The LAN client's IPv6 default route (learned from the RA the device relays)."""
+        return run('ip', '-n', self.ns['L'], '-6', 'route', 'show', 'default').stdout.strip()
+
+    def wlan0_v6(self):
+        """wlan0's global, usable IPv6 address."""
+        out = self.dexec("ip -6 addr show dev wlan0 scope global | grep inet6 | grep -v tentative; true")
+        return out.split()[1].split('/')[0] if out.strip() else ''
+
+    def dhcp_config(self):
+        return self.dexec('md5sum /etc/config/dhcp; uci changes dhcp')
 
     def wlan0_address(self):
         return self.dexec("ip -4 -o addr show dev wlan0 | awk '{ print $4 }'").strip()
@@ -371,7 +440,8 @@ class InternetOnly(unittest.TestCase):
     # ------------------------------------------------------------------------------------------------- the test
     def test_internet_only(self):
         run('docker', 'create', '--name', self.name, '--network', 'none', '--cap-add', 'NET_ADMIN', '--cap-add',
-            'NET_RAW', '--platform', PLATFORM, '-v', f'{self.tmp / "stub"}:/stub:ro',
+            'NET_RAW', '--security-opt', 'systempaths=unconfined', '--platform', PLATFORM,
+            '-v', f'{self.tmp / "stub"}:/stub:ro',
             '-v', f'{BIN / "wifi-client"}:/opt/mu300/bin/wifi-client:ro',
             *(a for name in DEVICE for a in ('-v', f'{self.tmp / "device" / name}:/opt/mu300/{name}:ro')),
             '-v', f'{os.path.realpath(shutil.which("busybox"))}:/opt/mu300/bin/busybox:ro',
@@ -406,11 +476,12 @@ class InternetOnly(unittest.TestCase):
         self.nsip('L', 'addr', 'add', '192.168.77.50/24', 'dev', 'eth0')
         self.nsip('L', 'route', 'add', 'default', 'via', '192.168.77.1')
         self.nsip('L', '-6', 'addr', 'add', 'fd66:1126:7956::50/64', 'dev', 'eth0', 'nodad')
-        self.nsip('L', '-6', 'route', 'add', 'default', 'via', 'fd66:1126:7956::1')
         self.nsip('G', 'addr', 'add', '192.168.88.50/24', 'dev', 'eth0')
         self.nsip('G', 'route', 'add', 'default', 'via', '192.168.88.1')
         self.nsip('C', 'addr', 'add', '192.0.2.1/24', 'dev', 'eth0')
         self.nsip('C', 'addr', 'add', '203.0.113.9/32', 'dev', 'lo')
+        self.nsip('C', '-6', 'addr', 'add', '2001:db8:c::1/64', 'dev', 'eth0', 'nodad')
+        self.nsip('C', '-6', 'addr', 'add', '2a0e:99::9/128', 'dev', 'lo')
         self.wait('procd, netifd and fw4 with the LAN, the guest network and mobile data',
                   lambda: 'sipa_eth0' in self.dexec('nft list chain inet fw4 srcnat 2>/dev/null', check=False)
                   and all(d in self.dexec('nft list chain inet fw4 forward 2>/dev/null', check=False)
@@ -425,9 +496,18 @@ class InternetOnly(unittest.TestCase):
               file=sys.stderr)
         # the shipped metrics: mobile data's wan at 100 (90-mu300), behind the Wi-Fi's 50
         self.assertEqual(self.dexec('uci get network.wan.metric').strip(), '100')
+        # mobile data's IPv6: the carrier's RA on the bearer (accept_ra 2, as mu300cell sets it), relayed to the LAN
+        run('nsenter', '-t', self.pid, '-n', 'sysctl', '-qw', 'net.ipv6.conf.sipa_eth0.accept_ra=2')
+        self.ra('C', '2001:db8:c::', 300)
+        self.wait('the LAN\'s IPv6 default route, from the carrier\'s RA', lambda: self.lan6_default() != '', 30)
+        # and what ndp-learn (mu300-ndp) keeps on the device: the carrier's /64 routed to br-lan, where the LAN's clients
+        # have their addresses from it (the bearer's own on-link route would take the answers to them to the modem)
+        self.device_ip('-6', 'route', 'replace', '2001:db8:c::/64', 'dev', 'br-lan', 'metric', '128')
+        dhcp = self.dhcp_config()
         self.assertEqual(self.dexec('PATH=$PATH:/opt/mu300/busybox-bin; printf A | od -An -tx1').split(), ['41'],
                          'od from /opt/mu300/busybox-bin (the host\'s busybox must be a static one)')
         mobile = self.serve('C', '203.0.113.9')
+        mobile6 = self.serve('C', '2a0e:99::9', name='C6')
 
         # ---- the hotspot, wifi-client never used
         self.hotspot_client()
@@ -437,6 +517,8 @@ class InternetOnly(unittest.TestCase):
         self.connects('W', '203.0.113.9', 'ok', 'a hotspot client to the internet')
         self.connects('L', '203.0.113.9', 'ok', 'a LAN client to the internet')
         self.assertEqual(self.seen(mobile), ['203.0.113.9 192.0.2.2'] * 2, 'through mobile data, NATed')
+        self.connects('L', '2a0e:99::9', 'ok', 'a LAN client to the internet over IPv6')
+        self.assertTrue(self.seen(mobile6)[-1].startswith('2a0e:99::9 2001:db8:c::'), 'over IPv6 through mobile data')
 
         # ---- joined: W is the other network now, with the internet and private hosts behind its router
         self.dexec('ip link set wlan0 nomaster')
@@ -446,35 +528,53 @@ class InternetOnly(unittest.TestCase):
             self.nsip('W', 'addr', 'add', a, 'dev', 'eth0')
         for a in ('203.0.113.9/32', '10.0.0.9/32', '192.168.1.9/32'):
             self.nsip('W', 'addr', 'add', a, 'dev', 'lo')
-        self.nsip('W', '-6', 'addr', 'add', '2001:db8:5::1/64', 'dev', 'eth0', 'nodad')
-        self.nsip('W', '-6', 'addr', 'add', '2001:db8:99::9/128', 'dev', 'lo')
+        self.nsip('W', '-6', 'addr', 'add', '2a0e:5::1/64', 'dev', 'eth0', 'nodad')
+        for a in ('2a0e:99::9/128', 'fd00:5::9/128', '2001:db8:99::9/128'):
+            self.nsip('W', '-6', 'addr', 'add', a, 'dev', 'lo')
         # (the flushes took W's own link-local address too)
         self.nsip('W', '-6', 'addr', 'add', 'fe80::5:1/64', 'dev', 'eth0', 'nodad')
         self.nsip('W', 'route', 'add', '192.168.77.0/24', 'via', '198.51.100.61')
         self.nsip('W', 'route', 'add', '192.168.88.0/24', 'via', '198.51.100.61')
-        wnet = self.serve('W', '203.0.113.9', '198.51.100.1', '198.51.100.7', '10.0.0.9', '192.168.1.9', '2001:db8:99::9')
+        wnet = self.serve('W', '203.0.113.9', '198.51.100.1', '198.51.100.7', '10.0.0.9', '192.168.1.9', '2a0e:5::1',
+                          'fd00:5::9', '2001:db8:99::9')
+        wnet6 = self.serve('W', '2a0e:99::9', name='W6')
         lan = self.serve('L', '192.168.77.50', 'fd66:1126:7956::50')
         self.dexec('mkdir -p /tmp/wcs')
         r = self.wifi_client('connect', 'TestNet', 'password1')
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn('sharing     the USB clients reach the internet through it, nothing else on that network', r.stdout)
-        # (IPv6 on wlan0 by hand: wifi-client gives it none, the test needs a route to try)
-        self.device_ip('-6', 'addr', 'add', '2001:db8:5::61/64', 'dev', 'wlan0', 'nodad')
-        self.device_ip('-6', 'route', 'add', 'default', 'via', '2001:db8:5::1', 'dev', 'wlan0', 'metric', '50')
-        # IPv6 from that network to the LAN: the input REJECT also stops neighbour discovery, so static entries both
-        # ways, as a host on that network can set for itself (the device's address is on the air) - so that it is the
-        # forward DROP that is tried
-        self.nsip('W', '-6', 'route', 'add', 'fd66:1126:7956::/64', 'via', '2001:db8:5::61', 'dev', 'eth0')
-        wmac = run('ip', '-n', self.ns['W'], '-br', 'link', 'show', 'eth0').stdout.split()[2]
-        self.nsip('W', '-6', 'neigh', 'replace', '2001:db8:5::61', 'lladdr', '02:00:00:00:77:02', 'dev', 'eth0', 'nud',
-                  'permanent')
-        self.device_ip('-6', 'neigh', 'replace', '2001:db8:5::1', 'lladdr', wmac, 'dev', 'wlan0', 'nud', 'permanent')
         # the name as the supplicant reads it, in hex (od from /opt/mu300/busybox-bin, as on the device)
         self.assertIn('\tssid=546573744e6574\n', self.dexec('cat /tmp/wcs/used'))
         # nothing fw4 ran (the include's job) keeps the lock
         self.assertEqual(self.lock_holders(), '', 'wifi-client\'s lock held after connect')
+
+        # ---- no IPv6 on that network: after its 3 s, the LAN's IPv6 default route is withdrawn at once (nothing
+        # committed), and the LAN's clients use IPv4 through the Wi-Fi instead of IPv6 through the SIM
+        self.wait('the LAN\'s IPv6 default route withdrawn', lambda: self.lan6_default() == '', 20)
+        paused = self.dhcp_config()
+        self.assertEqual(paused.split()[0], dhcp.split()[0], '/etc/config/dhcp changed')
+        self.assertIn("dhcp.lan.ra='server'", paused)
+        self.assertIn("dhcp.lan.ra_lifetime='0'", paused)
+        self.assertIn('ipv6        none on that network: paused', self.wifi_client('status').stdout)
+        self.assertEqual(self.probe('L', 'connect', '2a0e:99::9', PORT, 2), 'ENETUNREACH', 'paused: the LAN over IPv6')
+        mobile_was = len(self.seen(mobile))
+        self.connects('L', '203.0.113.9', 'ok', 'paused: the LAN to the internet over IPv4, through the Wi-Fi')
+        self.assertEqual((self.seen(wnet)[-1], len(self.seen(mobile))), ('203.0.113.9 198.51.100.61', mobile_was))
+
+        # ---- the network offers IPv6 (its RA): wlan0 takes an address and a default route, the LAN's IPv6 is back and
+        # goes through the Wi-Fi
+        self.ra('W', '2a0e:5::', 1)
+        self.wait('wlan0\'s IPv6 from the network\'s RA', lambda: self.wlan0_v6().startswith('2a0e:5::'), 20)
+        self.wait('the LAN\'s IPv6 given back', lambda: self.lan6_default() != '', 20)
+        self.wait('IPv6 shared', lambda: 'the USB clients use it for IPv6 too' in self.wifi_client('status').stdout, 20)
+        self.assertEqual(self.dhcp_config(), dhcp, 'dhcp as it was')
+        wlan0_v6 = self.wlan0_v6()
+        self.assertIn('default via fe80::5:1 dev wlan0', self.dexec('ip -6 route show default'))
+        # IPv6 from that network into the LAN (neighbour discovery is let in now: no static entries needed)
+        self.nsip('W', '-6', 'route', 'add', 'fd66:1126:7956::/64', 'via', wlan0_v6, 'dev', 'eth0')
         joined = self.ruleset()
-        self.assertEqual(joined.count('ubus:wifi-client'), 4)
+        self.assertEqual(joined.count('ubus:wifi-client'), 5)
+        self.assertIn('2a0e:5::/64', joined)
         self.assertIn('wlan0', self.dexec('uci get firewall.@zone[1].device').split())
         self.assertEqual(without_wlan0(without_sharing(joined)), normal(before),
                          'wlan0 in the wan zone and wifi-client\'s rules were added, nothing else')
@@ -491,9 +591,15 @@ class InternetOnly(unittest.TestCase):
             self.connects('G', '203.0.113.9', 'ok', f'{label}: the guest network to the internet through the Wi-Fi')
             self.assertEqual(self.seen(wnet)[-1], '203.0.113.9 198.51.100.61', f'{label}: the guest NATed too')
             self.assertEqual(len(self.seen(mobile)), mobile_was, f'{label}: mobile data\'s IPv4 idle while the Wi-Fi is up')
+            # IPv6 through the Wi-Fi too, NATed to wlan0's address there (masq6)
+            mobile6_was = len(self.seen(mobile6))
+            self.connects('L', '2a0e:99::9', 'ok', f'{label}: the LAN to the internet over IPv6 through the Wi-Fi')
+            self.assertEqual(self.seen(wnet6)[-1], f'2a0e:99::9 {wlan0_v6}', f'{label}: NAT66 to wlan0\'s address')
+            self.assertEqual(len(self.seen(mobile6)), mobile6_was, f'{label}: mobile data\'s IPv6 idle')
             # its router and another host on its subnet (a public range: only the subnet rule stops them), private
             # hosts behind it, and IPv6; for the LAN and for the guest
-            for a in ('198.51.100.1', '198.51.100.7', '10.0.0.9', '192.168.1.9', '2001:db8:99::9'):
+            # and over IPv6 its own prefix, a ULA host behind it and a documentation address
+            for a in ('198.51.100.1', '198.51.100.7', '10.0.0.9', '192.168.1.9', '2a0e:5::1', 'fd00:5::9', '2001:db8:99::9'):
                 self.connects('L', a, 'ECONNREFUSED', f'{label}: the LAN to {a}')
             for a in ('198.51.100.1', '10.0.0.9'):
                 self.connects('G', a, 'ECONNREFUSED', f'{label}: the guest to {a}')
@@ -502,6 +608,7 @@ class InternetOnly(unittest.TestCase):
             self.connects('W', '198.51.100.61', 'refused', f'{label}: the network to the device\'s DNS over UDP', port=53,
                           kind='dns')
             self.connects('W', '192.168.77.1', 'ECONNREFUSED', f'{label}: the network to the LAN address\'s SSH', port=22)
+            self.connects('W', wlan0_v6, 'ECONNREFUSED', f'{label}: the network to the device\'s SSH over IPv6', port=22)
             got = self.probe('W', 'connect', lla, 22, 2, 'eth0')
             self.assertNotEqual(got, 'ok', f'{label}: the network to the device\'s SSH over IPv6 link-local')
             self.connects('W', '192.168.77.50', 'timeout', f'{label}: the network to the LAN client')
@@ -527,7 +634,7 @@ class InternetOnly(unittest.TestCase):
                          'control: the network to the device\'s SSH over IPv6 link-local')
         self.connects('W', '192.168.77.50', 'ok', 'control: the network to the LAN client')
         self.connects('W', 'fd66:1126:7956::50', 'ok', 'control: the network to the LAN client over IPv6')
-        self.assertEqual(self.seen(lan), ['192.168.77.50 198.51.100.1', 'fd66:1126:7956::50 2001:db8:5::1'])
+        self.assertEqual(self.seen(lan), ['192.168.77.50 198.51.100.1', 'fd66:1126:7956::50 2a0e:5::1'])
         self.dexec('cp /tmp/firewall.joined /etc/config/firewall; fw4 -q reload')
         r = self.wifi_client('connect', 'TestNet', 'password1')
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -548,17 +655,28 @@ class InternetOnly(unittest.TestCase):
         for what, flags in (('SYN+FIN', '0x03'), ('a FIN with no flow', '0x01')):
             self.assertNotIn('192.168.77.50', self.leaves(flags), f'{what}: left with the LAN client\'s address')
 
-        # ---- the link lost (out of range): the address goes, mobile data carries the LAN; and back
-        mobile_was = len(self.seen(mobile))
+        # ---- the link lost (out of range: no RAs either): the addresses go, mobile data carries the LAN; and back
+        mobile_was, mobile6_was = len(self.seen(mobile)), len(self.seen(mobile6))
+        router = self.servers.pop(next(i for i, p in enumerate(self.servers) if 'router' in p.args and self.ns['W'] in p.args))
+        router.kill()
+        router.wait()
         self.dexec('echo DISCONNECTED > /tmp/wcs/event')
-        self.wait('wlan0 without its address once the link is lost', lambda: self.wlan0_address() == '', 15)
+        self.wait('wlan0 without its addresses once the link is lost',
+                  lambda: self.wlan0_address() == '' and self.wlan0_v6() == '', 15)
         self.connects('L', '203.0.113.9', 'ok', 'the link lost: the LAN to the internet')
         self.assertEqual(self.seen(mobile)[mobile_was:], ['203.0.113.9 192.0.2.2'], 'the link lost: through mobile data')
-        self.assertEqual(self.ruleset().count('ubus:wifi-client'), 4, 'the link lost: the rules stay')
+        self.connects('L', '2a0e:99::9', 'ok', 'the link lost: the LAN to the internet over IPv6')
+        self.assertEqual(len(self.seen(mobile6)), mobile6_was + 1, 'the link lost: IPv6 through mobile data')
+        self.assertEqual(self.ruleset().count('ubus:wifi-client'), 5, 'the link lost: the rules stay')
+        self.ra('W', '2a0e:5::', 1)
         self.dexec('echo CONNECTED > /tmp/wcs/event')
         self.wait('wlan0 with an address once the link is back', lambda: self.wlan0_address() == '198.51.100.61/24', 15)
+        self.wait('and its IPv6', lambda: self.wlan0_v6() == wlan0_v6, 15)
         self.connects('L', '203.0.113.9', 'ok', 'the link back: the LAN to the internet')
         self.assertEqual(self.seen(wnet)[-1], '203.0.113.9 198.51.100.61', 'the link back: through the Wi-Fi again')
+        self.wait('IPv6 shared again', lambda: 'the USB clients use it for IPv6 too' in self.wifi_client('status').stdout)
+        self.connects('L', '2a0e:99::9', 'ok', 'the link back: the LAN to the internet over IPv6')
+        self.assertEqual(self.seen(wnet6)[-1], f'2a0e:99::9 {wlan0_v6}', 'the link back: IPv6 through the Wi-Fi again')
         self.assertIn('sharing     the USB clients reach the internet through it', self.wifi_client('status').stdout)
 
         # ---- the boot join: no firewall loaded yet (S15, before the firewall's own S19), so wifi-client starts it
@@ -566,19 +684,30 @@ class InternetOnly(unittest.TestCase):
         self.assertEqual(self.dexec('nft list tables'), '')
         r = self.wifi_client('connect', 'TestNet', 'password1')
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.wait('IPv6 shared at the boot join',
+                  lambda: 'the USB clients use it for IPv6 too' in self.wifi_client('status').stdout)
         joined = self.ruleset()
-        self.assertEqual(joined.count('ubus:wifi-client'), 4)
+        self.assertEqual(joined.count('ubus:wifi-client'), 5)
         self.connects('L', '203.0.113.9', 'ok', 'joined at boot: the LAN to the internet')
         self.connects('L', '198.51.100.1', 'ECONNREFUSED', 'joined at boot: the LAN to its router')
         self.connects('W', '198.51.100.61', 'ECONNREFUSED', 'joined at boot: the network to SSH', port=22)
 
         # ---- disconnect: the ruleset as before (wlan0 left in the wan zone), the hotspot and mobile data as before
+        router = self.servers.pop(next(i for i, p in enumerate(self.servers) if 'router' in p.args and self.ns['W'] in p.args))
+        router.kill()
+        router.wait()
         r = self.wifi_client('disconnect')
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.device_ip('-6', 'addr', 'flush', 'dev', 'wlan0', 'scope', 'global')
         self.assertEqual(run('nsenter', '-t', self.pid, '-n', 'ip', '-4', '-o', 'addr', 'show', 'dev', 'wlan0').stdout +
-                         run('nsenter', '-t', self.pid, '-n', 'ip', '-4', 'route', 'show', 'dev', 'wlan0').stdout, '',
-                         'no address or route left on wlan0')
+                         run('nsenter', '-t', self.pid, '-n', 'ip', '-4', 'route', 'show', 'dev', 'wlan0').stdout +
+                         run('nsenter', '-t', self.pid, '-n', 'ip', '-6', 'addr', 'show', 'dev', 'wlan0', 'scope',
+                             'global').stdout +
+                         run('nsenter', '-t', self.pid, '-n', 'ip', '-6', 'route', 'show', 'default', 'dev', 'wlan0').stdout,
+                         '', 'no address or route left on wlan0')
+        self.assertEqual(self.dhcp_config(), dhcp, 'dhcp as it was')
+        mobile6_was = len(self.seen(mobile6))
+        self.connects('L', '2a0e:99::9', 'ok', 'after: the LAN to the internet over IPv6')
+        self.assertEqual(len(self.seen(mobile6)), mobile6_was + 1, 'after: IPv6 through mobile data again')
         self.assertEqual(self.lock_holders(), '', 'wifi-client\'s lock held after disconnect')
         after = self.ruleset()
         self.assertEqual(normal(after), without_wlan0(without_sharing(joined)), 'wifi-client\'s rules and wlan0 went')

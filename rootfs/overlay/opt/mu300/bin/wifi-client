@@ -22,11 +22,14 @@
 #
 # The Wi-Fi route gets a lower metric than mobile data (METRIC, default 50, against 100: mobile-data's own route on
 # Ubuntu, and on OpenWrt wan's, which 90-mu300 sets to 100 when the user has set none), so while Wi-Fi is connected the
-# device's IPv4 uses it and the SIM carries no IPv4 (IPv6 stays on mobile data). The two must not be equal: "route
-# replace" would put the Wi-Fi's route in the place of mobile data's, which is refused. Once the Wi-Fi's route is gone
-# the modem carries the traffic again: at a disconnect, when the link is lost (the supplicant's events, see event())
-# and when the lease runs out (udhcpc stays to renew it). On OpenWrt the USB clients share it for the internet only
-# (see "sharing the connection with the LAN").
+# device's IPv4 uses it and the SIM carries no IPv4. The two must not be equal: "route replace" would put the Wi-Fi's
+# route in the place of mobile data's, which is refused. On OpenWrt IPv6 follows: a network that offers it gives wlan0
+# an address and a default route (its RA, the route at the same metric, ahead of mobile data's), and the USB clients'
+# IPv6 goes through it too; a network without it has the LAN's IPv6 paused, so that they use IPv4 through the Wi-Fi
+# rather than IPv6 through the SIM (see "IPv6" below). Once the Wi-Fi's route is gone the modem carries the traffic
+# again: at a disconnect, when the link is lost (the supplicant's events, see event()) and when the lease runs out
+# (udhcpc stays to renew it). On OpenWrt the USB clients share it for the internet only (see "sharing the connection
+# with the LAN").
 export PATH="$PATH:/opt/mu300/bin:/opt/mu300/busybox-bin:/usr/sbin:/sbin"
 IFACE=${MU300_WIFI_IFACE:-wlan0}
 CONF=/etc/mu300/wifi-client.conf
@@ -42,6 +45,16 @@ LOCK=/run/mu300-wifi-client.lock
 ZONE_FLAG=/etc/mu300/wifi-client-wan-zone
 # only a join starts a firewall that is not loaded: a link event or a changed lease leaves one the user stopped stopped
 FW_START=
+# IPv6 (OpenWrt): wlan0's settings before the join; the watcher of its addresses and routes; the network's prefixes in
+# the rules; the time after the link that the network has to show IPv6 (MU300_WIFI_V6_WAIT seconds, "manual": no timer,
+# for tests); and, while the LAN's IPv6 is paused, what dhcp.lan had (kept across a reboot, to restore it from)
+V6_SYSCTL=/run/mu300-wifi-client.v6.sysctl
+V6_PID=/run/mu300-wifi-client.v6.pid
+V6_NETS=/run/mu300-wifi-client.v6.nets
+V6_GRACE=/run/mu300-wifi-client.v6.grace
+V6_WAIT=${MU300_WIFI_V6_WAIT:-10}
+V6CONF=/proc/sys/net/ipv6/conf
+LAN6_PAUSED=/etc/mu300/wifi-client-lan6
 # set by "wifi-client scan-mode on": keeps the hotspot from starting at the next boot, so the radio stays a
 # station and can look for networks. It survives the reboot on purpose; leaving scan mode removes it.
 SCANMODE=/etc/mu300/wifi-scan-mode
@@ -81,51 +94,73 @@ drop_dns() {
 # Mobile data is shared through fw4's wan zone; nothing shared this uplink, so the USB clients of a device on Wi-Fi
 # had no internet. It is shared the same way, for the internet only - dikeckaan/mu300-linux's policy, and its way of
 # doing it on OpenWrt: wlan0 in the wan zone, with denies of its own on top.
-#   * wlan0 joins fw4's wan zone (wan_zone, at the join; out again once the radio has left). So the LAN reaches it, NATed,
-#     exactly as far as it reaches mobile data: through the user's lan->wan forwarding and under the user's own rules - a
-#     forwarding switched off (a kill switch), a blocked host - and under fw4's own checks (invalid packets dropped before
-#     the NAT could pass them on with a LAN address). The wan zone's MSS clamping (mtu_fix) covers it too. Another zone
-#     that forwards to wan (a guest network) gets the internet through it the same way.
+#   * wlan0 joins fw4's wan zone (wan_zone, at the join; out again once the radio has left). So the LAN reaches it, NATed
+#     (IPv4, and IPv6 by the zone's masq6, which 90-mu300 sets), exactly as far as it reaches mobile data: through the
+#     user's lan->wan forwarding and under the user's own rules - a forwarding switched off (a kill switch), a blocked
+#     host - and under fw4's own checks (invalid packets dropped before the NAT could pass them on with a LAN address).
+#     The wan zone's MSS clamping (mtu_fix) covers it too. Another zone that forwards to wan (a guest network) gets the
+#     internet through it the same way.
 #   * nothing on that network: forwarded IPv4 to private, link-local, shared (CGNAT), multicast and other special-purpose
-#     addresses, to the network's own subnet and to its router is rejected, and so is all forwarded IPv6, from every
-#     zone. A guest on this device's USB does not get onto the home or hotel network the device is a client of.
+#     addresses, to the network's own subnet and to its router is rejected, from every zone; forwarded IPv6 to ULA,
+#     link-local, multicast, documentation and other special-purpose ranges and to the network's own prefixes (every
+#     route it gives wlan0 but the default) too - and all forwarded IPv6, until those prefixes are known. A guest on
+#     this device's USB does not get onto the home or hotel network the device is a client of.
 #   * from the other network only answers come in: nothing new is forwarded from it, and this device's own services
 #     (SSH, LuCI, DNS) are closed to it - input rejected, forward dropped, as fw4's wan zone does for the modem, but also
-#     when the wan zone or a user's rule opens something to mobile data. Ping, IPv6 neighbour discovery and router
-#     advertisements from it are rejected too (wlan0 gets no IPv6 here). DHCP is not affected: a renewal's answer is a
-#     reply, and udhcpc rebinds on a raw socket.
+#     when the wan zone or a user's rule opens something to mobile data. Ping is rejected too. Let in is only what wlan0
+#     needs for its IPv6 address and route: router and neighbour discovery (ICMPv6 133 to 137). DHCP is not affected: a
+#     renewal's answer is a reply, and udhcpc rebinds on a raw socket.
 #   * a network on the LAN's own addresses (another of these devices' hotspots, say) is not joined: see lan_overlap.
 # The denies are fw4's own, handed to it as procd service data (the ubus service "wifi-client"): they exist only while
-# the client holds the radio, fw4 puts them ahead of the zones and of the configured rules, and they only deny - so no
-# zone policy or user rule opens wlan0 to that network, and they let nothing through that the configuration denies.
-# wlan0 leaves the wan zone with them (if this script put it there): a hotspot in a network of its own, where wlan0 is
-# the device fw4 sees, gets its zone back. The rules are fw4's while fw4 is loaded: "firewall stop" (and a "firewall
-# restart", for a moment) takes them away with all of fw4's table, mobile data's protection included - the user's own
-# action, which only a join undoes (FW_START); status then says "not shared". The order is the original's: the rules are loaded before the supplicant starts, so wlan0 is
-# never on the other network without them; the network's subnet is among them before its address is on wlan0, so
-# nothing is forwarded to it in between; and they go only once the radio has left. Each time, what fw4 has loaded is
-# checked: rules it would not take mean no join, or no address.
+# the client holds the radio, fw4 puts them ahead of the zones and of the configured rules, and but for discovery they
+# only deny - so no zone policy or user rule opens wlan0 to that network, and they let nothing through that the
+# configuration denies. wlan0 leaves the wan zone with them (if this script put it there): a hotspot in a network of its
+# own, where wlan0 is the device fw4 sees, gets its zone back. The rules are fw4's while fw4 is loaded: "firewall stop"
+# (and a "firewall restart", for a moment) takes them away with all of fw4's table, mobile data's protection included -
+# the user's own action, which only a join undoes (FW_START); status then says "not shared". The order is the
+# original's: the rules are loaded before the supplicant starts, so wlan0 is never on the other network without them;
+# the network's subnet is among them before its address is on wlan0, so nothing is forwarded to it in between; and they
+# go only once the radio has left. Each time, what fw4 has loaded is checked: rules it would not take mean no join, or
+# no address.
 SHARE_SVC=wifi-client
 SHARE_SET=mu300_wifi_client_deny
+SHARE_SET6=mu300_wifi_client_deny6
 # every IPv4 destination that is not the internet: this network, private, CGNAT, link-local, IETF and benchmark
 # ranges, multicast, reserved and broadcast (224.0.0.0/3 is 224.0.0.0 to 255.255.255.255). The original's list: the
 # documentation ranges (TEST-NET-1 to -3) are left out, as no network on the internet uses them, and one that uses them
 # for its own LAN has them denied as its subnet.
 SHARE_PRIVATE4='0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 169.254.0.0/16 172.16.0.0/12 192.0.0.0/24 192.168.0.0/16
                 198.18.0.0/15 224.0.0.0/3'
+# and every IPv6 one: unspecified and loopback, IPv4-mapped, NAT64 (the well-known prefix too: through the network's own
+# NAT64 it reaches that network's private IPv4 hosts), discard, documentation, SRv6, ULA, link-local and multicast
+SHARE_SPECIAL6='::/127 ::ffff:0:0/96 64:ff9b::/96 64:ff9b:1::/48 100::/64 2001:db8::/32 3fff::/20 5f00::/16 fc00::/7
+                fe80::/10 ff00::/8'
 
-share_rules() {  # share_rules [NET...]: the service data, with NET... among the denied destinations
-    e=; for n in $SHARE_PRIVATE4 "$@"; do e="$e,\"$n\""; done
+share_rules() {  # share_rules [NET...]: the service data, with NET... (IPv4 and IPv6) among the denied destinations
+    e=; e6=; known6=
+    for n in $SHARE_PRIVATE4 $SHARE_SPECIAL6 "$@"; do
+        case $n in *:*) e6="$e6,\"$n\"" ;; *) e="$e,\"$n\"" ;; esac
+    done
+    for n; do case $n in *:*) known6=1 ;; esac; done
     dev="\"device\":\"$IFACE\""
     out="\"src\":\"*\",\"dest\":\"*\",$dev,\"direction\":\"out\",\"proto\":\"all\""
     printf '{"name":"%s","data":{"firewall":[' "$SHARE_SVC"
     printf '{"type":"ipset","name":"%s","family":"ipv4","match":["dest_net"],"entry":[%s]}' "$SHARE_SET" "${e#,}"
+    printf ',{"type":"ipset","name":"%s","family":"ipv6","match":["dest_net"],"entry":[%s]}' "$SHARE_SET6" "${e6#,}"
+    # what wlan0 needs for an IPv6 address and route there: router and neighbour discovery
+    printf ',{"type":"rule","src":"*",%s,"direction":"in","family":"ipv6","proto":"icmp",' "$dev"
+    printf '"icmp_type":["133","134","135","136","137"],"target":"ACCEPT"}'
     # nothing new from that network, to this device or through it (fw4 lets answers in before any rule)
     printf ',{"type":"rule","src":"*",%s,"direction":"in","proto":"all","target":"REJECT"}' "$dev"
     printf ',{"type":"rule","src":"*","dest":"*",%s,"direction":"in","proto":"all","target":"DROP"}' "$dev"
-    # out through it, from any zone: nothing on that network or any other special-purpose IPv4 range, and no IPv6
+    # out through it, from any zone: nothing on that network or any other special-purpose range; IPv6 not at all while
+    # the network's prefixes are not known
     printf ',{"type":"rule",%s,"family":"ipv4","ipset":"%s","target":"REJECT"}' "$out" "$SHARE_SET"
-    printf ',{"type":"rule",%s,"family":"ipv6","target":"REJECT"}]}}\n' "$out"
+    if [ -n "$known6" ]; then
+        printf ',{"type":"rule",%s,"family":"ipv6","ipset":"%s","target":"REJECT"}]}}\n' "$out" "$SHARE_SET6"
+    else
+        printf ',{"type":"rule",%s,"family":"ipv6","target":"REJECT"}]}}\n' "$out"
+    fi
 }
 
 share_loaded() { nft list table inet fw4 2>/dev/null | grep -cF "ubus:$SHARE_SVC"; }
@@ -152,17 +187,20 @@ wan_zone_off() {
 }
 
 # share_on [NET...]: wlan0 in the wan zone and the rules loaded; 0 only once fw4's live ruleset has wlan0 in the wan
-# zone, the four rules and every NET in the set. The boot join runs before the firewall's own start (S19): it is
+# zone, the five rules and every NET in its set. The boot join runs before the firewall's own start (S19): it is
 # started here.
 share_on() {
     case $IFACE in ''|*[!A-Za-z0-9_.-]*) return 1 ;; esac
-    for n; do case $n in ''|*[!0-9./]*) return 1 ;; esac; done
+    for n; do case $n in ''|*[!0-9A-Fa-f.:/]*) return 1 ;; esac; done
     wan_zone || return 1
     ubus call service set "$(share_rules "$@")" >/dev/null 2>&1 || return 1
     fw4 -q reload 2>/dev/null 9>&- ||
         { [ -n "$FW_START" ] && /etc/init.d/firewall enabled && /etc/init.d/firewall start >/dev/null 2>&1 9>&-; }
-    [ "$(share_loaded)" = 4 ] && share_wan || return 1
-    for n; do nft get element inet fw4 "$SHARE_SET" "{ $n }" >/dev/null 2>&1 || return 1; done
+    [ "$(share_loaded)" = 5 ] && share_wan || return 1
+    for n; do
+        case $n in *:*) s=$SHARE_SET6 ;; *) s=$SHARE_SET ;; esac
+        nft get element inet fw4 "$s" "{ $n }" >/dev/null 2>&1 || return 1
+    done
 }
 
 # share_off: the rules gone, and wlan0 out of the wan zone again if this script put it there - one reload for both (call
@@ -176,7 +214,121 @@ share_off() {
         [ "$(share_loaded)" = 0 ] || return 1
     fi
     nft delete set inet fw4 "$SHARE_SET" >/dev/null 2>&1
+    nft delete set inet fw4 "$SHARE_SET6" >/dev/null 2>&1
     return 0
+}
+
+# ---------------------------------------------------------------------------------------------- IPv6 (OpenWrt)
+# The user's goal is to save mobile data. A network that offers IPv6 gives wlan0 an address and a default route from its
+# RA (accept_ra 2, as the device forwards; the route at the Wi-Fi's metric, ahead of the bearer's RA route at 1024 and
+# mu300cell-v6's 4096), and the USB clients' IPv6 goes through it, NATed by the wan zone's masq6, internet only (the
+# rules above, with every route it gives wlan0 but the default among the denied destinations). The prefixes are learned
+# from wlan0's address and route events (ip -6 monitor: no polling) and the deny set follows them; until they are in it,
+# no forwarded IPv6 goes out on wlan0. A network that shows no IPv6 within V6_WAIT seconds of the link, or loses it, has
+# the LAN's IPv6 paused while the Wi-Fi carries IPv4: odhcpd answers the LAN as a server with router lifetime 0, so its
+# clients drop the IPv6 default route at once (and keep the ULA) and use IPv4 through the Wi-Fi, rather than IPv6
+# through the SIM. Nothing of that is committed: the two dhcp.lan settings are staged in uci's own change files in /tmp,
+# which odhcpd reads and a reboot forgets; what dhcp.lan had is recorded, so that a commit by someone else in the
+# meantime is undone at the resume. Resumed when the Wi-Fi leaves, loses its link or IPv4, or gains IPv6 - odhcpd's relay
+# solicits the carrier's RA at once.
+# (A network that hands out IPv6 by DHCPv6 only, without SLAAC, counts as one without.)
+
+# v6_nets: the joined network's IPv6 prefixes, as wlan0's routes have them (all but the default and link-local)
+v6_nets() {
+    ip -6 route show dev "$IFACE" 2>/dev/null | awk '$1 != "default" && $1 !~ /^fe80:/ && $1 ~ /:/ {
+        n = $1; if (n !~ /\//) n = n "/128"; print n }' | sort -u
+}
+# v6_usable: a usable address on wlan0 and a default route there, and the wan zone's IPv6 NAT in fw4
+v6_usable() {
+    ip -6 addr show dev "$IFACE" scope global 2>/dev/null | grep 'inet6 ' | grep -qvE 'tentative|dadfailed' || return 1
+    [ -n "$(ip -6 route show default dev "$IFACE" 2>/dev/null)" ] || return 1
+    nft list chain inet fw4 srcnat_wan 2>/dev/null | grep -q 'meta nfproto ipv6 masquerade'
+}
+# v6_on: wlan0 takes the network's RA (accept_ra 2: the device forwards) and its default route at the Wi-Fi's metric;
+# what it had is kept for v6_off. A kernel without ra_defrtr_metric could not put the route ahead of mobile data's: no
+# IPv6 from the Wi-Fi then.
+v6_on() {
+    d=$V6CONF/$IFACE
+    [ -w "$d/accept_ra" ] || return 0
+    [ -e "$V6_SYSCTL" ] || for k in accept_ra autoconf ra_defrtr_metric; do
+        printf '%s %s\n' "$k" "$(cat "$d/$k" 2>/dev/null)"
+    done > "$V6_SYSCTL"
+    m=$(sed -n 's/^METRIC=//p' "$CONF" 2>/dev/null | tail -n1)
+    if echo "${m:-50}" > "$d/ra_defrtr_metric" 2>/dev/null; then
+        echo 1 > "$d/autoconf"; echo 2 > "$d/accept_ra"
+    else
+        echo 0 > "$d/accept_ra"
+    fi
+}
+# v6_drop: what wlan0 got from the network gone (its addresses, its default routes)
+v6_drop() {
+    ip -6 addr flush dev "$IFACE" scope global 2>/dev/null
+    n=0; while [ "$n" -lt 8 ] && ip -6 route del default dev "$IFACE" 2>/dev/null; do n=$((n + 1)); done
+    true
+}
+v6_off() {
+    [ -e "$V6_SYSCTL" ] || return 0
+    while read -r k v; do [ -z "$v" ] || echo "$v" > "$V6CONF/$IFACE/$k" 2>/dev/null; done < "$V6_SYSCTL"
+    rm -f "$V6_SYSCTL"
+}
+# lan6_pause / lan6_resume: the LAN's IPv6 default route withdrawn and given back (see above)
+lan6_pause() {
+    [ ! -e "$LAN6_PAUSED" ] || return 0
+    ra=$(uci -q get dhcp.lan.ra); lt=$(uci -q get dhcp.lan.ra_lifetime)
+    case $ra in relay|server|hybrid) ;; *) return 0 ;; esac   # no RA to the LAN: nothing to withdraw
+    mkdir -p "${LAN6_PAUSED%/*}" && printf 'ra=%s\nra_lifetime=%s\n' "$ra" "$lt" > "$LAN6_PAUSED" || return 1
+    [ "$ra" != relay ] || uci -q set dhcp.lan.ra=server
+    uci -q set dhcp.lan.ra_lifetime=0
+    /etc/init.d/odhcpd reload >/dev/null 2>&1 9>&-
+    log "no IPv6 on that network: the LAN's IPv6 paused (its clients use IPv4 through the Wi-Fi)"
+}
+lan6_resume() {
+    [ -e "$LAN6_PAUSED" ] || return 0
+    uci -q revert dhcp.lan.ra; uci -q revert dhcp.lan.ra_lifetime
+    changed=
+    for k in ra ra_lifetime; do
+        v=$(sed -n "s/^$k=//p" "$LAN6_PAUSED")
+        [ "$(uci -q get "dhcp.lan.$k")" != "$v" ] || continue
+        if [ -n "$v" ]; then uci -q set "dhcp.lan.$k=$v"; else uci -q delete "dhcp.lan.$k"; fi
+        changed=1
+    done
+    [ -z "$changed" ] || uci -q commit dhcp
+    rm -f "$LAN6_PAUSED"
+    /etc/init.d/odhcpd reload >/dev/null 2>&1 9>&-
+    log "the LAN's IPv6 resumed"
+}
+# v6_follow: what to do with the IPv6 wlan0 has now - its prefixes into the rules and the LAN's IPv6 through it; or, the
+# Wi-Fi carrying IPv4 without IPv6 (and the time for it to show over), the LAN's IPv6 paused; otherwise resumed
+v6_follow() {
+    if v6_usable; then
+        nets=$(v6_nets)
+        if [ "$nets" != "$(cat "$V6_NETS" 2>/dev/null)" ]; then
+            # shellcheck disable=SC2046,SC2086
+            if share_on $(cat "$LEASE.nets" 2>/dev/null) $nets; then
+                printf '%s\n' $nets > "$V6_NETS"
+                log "IPv6 from that network: the LAN's goes through it too ($(echo $nets))"
+            else
+                log "IPv6 from that network, but fw4 would not take the rules for its prefixes: not used"
+                lan6_pause; return
+            fi
+        fi
+        lan6_resume
+    elif [ -n "$(ip -4 -br addr show "$IFACE" 2>/dev/null)" ] && [ ! -e "$V6_GRACE" ]; then
+        lan6_pause
+    else
+        lan6_resume
+    fi
+}
+# v6_grace: the network has V6_WAIT seconds from now to show IPv6, then v6_follow decides (a deadline, no polling)
+v6_grace() {
+    : > "$V6_GRACE"
+    [ "$V6_WAIT" = manual ] && return 0
+    ( sleep "$V6_WAIT"; exec "$SELF" v6 "$1" deadline ) </dev/null >/dev/null 2>&1 9>&- &
+}
+# v6_watch: wlan0's IPv6 addresses and routes as they change (killed through the monitor's pid, the loop then ends)
+v6_watch() {
+    { sh -c 'echo $$ > "$1"; exec ip -6 monitor address route dev "$2"' v6watch "$V6_PID" "$IFACE" 2>/dev/null |
+          while read -r _; do "$SELF" v6 "$1"; done; } </dev/null >/dev/null 2>&1 9>&- &
 }
 
 # lease_nets IP BITS [ROUTER...]: the network the lease is on, and each router, as NET/BITS (nothing, and 1, for an
@@ -242,10 +394,11 @@ apply_lease() {
                 "(network.lan), or join another network" > "$LEASE.fail"
             return 1
         fi
-        # shellcheck disable=SC2086
-        if ! share_on $nets; then
+        # shellcheck disable=SC2046,SC2086
+        if ! share_on $nets $(cat "$V6_NETS" 2>/dev/null); then
             echo "the firewall (fw4) would not take the rules for its network ($subnet)" > "$LEASE.fail"; return 1
         fi
+        printf '%s\n' $nets > "$LEASE.nets"
     fi
     ip -4 addr flush dev "$interface" 2>/dev/null
     ip -4 addr add "$ip/${mask:-24}" dev "$interface"
@@ -288,7 +441,8 @@ set -u
 say() { printf '%s\n' "$*"; }
 die() { printf 'wifi-client: %s\n' "$*" >&2; exit 1; }
 [ "$(id -u)" = 0 ] || die "run as root"
-[ -e "/sys/class/net/$IFACE" ] || die "$IFACE does not exist (is the Wi-Fi driver loaded? mu300-wifi)"
+# (lan6-restore at boot does not need the radio, which may still be loading)
+[ "${1:-}" = lan6-restore ] || [ -e "/sys/class/net/$IFACE" ] || die "$IFACE does not exist (is the Wi-Fi driver loaded? mu300-wifi)"
 
 conf_get() { [ -r "$CONF" ] && sed -n "s/^$1=//p" "$CONF" | tail -n1; }
 
@@ -381,7 +535,8 @@ give_back_ap() {
 stop_client() {
     rm -f "$ACTIVE"
     [ -s "$EVENTS_PID" ] && kill "$(cat "$EVENTS_PID")" 2>/dev/null
-    rm -f "$EVENTS_PID"
+    [ -s "$V6_PID" ] && kill "$(cat "$V6_PID")" 2>/dev/null
+    rm -f "$EVENTS_PID" "$V6_PID" "$V6_GRACE"
     # the lease handler put the network's resolver on this link; leaving it there points DNS at a network the
     # device is no longer on
     command -v resolvectl >/dev/null 2>&1 && resolvectl revert "$IFACE" 2>/dev/null || true
@@ -392,9 +547,11 @@ stop_client() {
         openwrt_dns >/dev/null 2>&1
     fi
     pkill -f "wpa_supplicant -B -i $IFACE" 2>/dev/null || true
-    rm -f "$LEASE" "$LEASE.pid" "$LEASE.fail" "$LEASE.first" "$WPACONF"
+    rm -f "$LEASE" "$LEASE.pid" "$LEASE.fail" "$LEASE.first" "$LEASE.nets" "$WPACONF"
     ip -4 addr flush dev "$IFACE" 2>/dev/null || true
     is_openwrt || return 0
+    v6_drop; v6_off; rm -f "$V6_NETS"
+    lan6_resume
     if iw dev "$IFACE" link 2>/dev/null | grep -q '^Connected to'; then
         echo "wifi-client: $IFACE is still on the network, so its firewall rules stay" >&2
         return 1
@@ -422,13 +579,16 @@ lease_changed() {  # lease_changed deconfig|bound|renew
     if [ "$1" = deconfig ]; then
         drop_dns
         log "the lease from the network is gone: $IFACE has no address (mobile data carries the traffic)"
+        ! is_openwrt || v6_follow
         exit 0
     fi
     if ! apply_lease; then
         log "new address from the network, not used: $(cat "$LEASE.fail" 2>/dev/null)"
+        ! is_openwrt || v6_follow
         exit 1
     fi
     log "new address from the network: $ip/${mask:-24}"
+    ! is_openwrt || v6_follow
     exit 0
 }
 
@@ -446,14 +606,25 @@ event() {  # event CONNECTED|DISCONNECTED
             ip -4 addr flush dev "$IFACE" 2>/dev/null
             rm -f "$LEASE"
             drop_dns
+            if is_openwrt; then v6_drop; lan6_resume; fi
             log "link lost: $IFACE has no address until it is back (mobile data carries the traffic)"
             unlock
             [ -z "$dhcp" ] || kill -USR2 "$dhcp" 2>/dev/null ;;
         CONNECTED)
             log "link back: asking the network for an address again"
+            ! is_openwrt || v6_grace "$(cat "$ACTIVE")"
             unlock
             [ -z "$dhcp" ] || kill -USR1 "$dhcp" 2>/dev/null ;;
     esac
+    exit 0
+}
+
+# wlan0's IPv6 changed (the watcher), or the time for it ran out (v6_grace): only for this session's client
+v6_event() {  # v6_event SESSION [deadline]
+    lock
+    [ -e "$ACTIVE" ] && [ "$(cat "$ACTIVE")" = "$1" ] || exit 0
+    [ "${2:-}" != deadline ] || rm -f "$V6_GRACE"
+    v6_follow
     exit 0
 }
 
@@ -584,6 +755,7 @@ connect() {  # connect SSID [PASS]
         die "the firewall (fw4) would not take the rules for $IFACE (is it off, or is there no zone named wan?):" \
             "not joining without them"
     fi
+    ! is_openwrt || v6_on
     if ! wpa_supplicant -B -i "$IFACE" -c "$WPACONF" </dev/null >/dev/null 2>&1 9>&-; then
         abort_join
         die "wpa_supplicant did not start"
@@ -604,10 +776,14 @@ connect() {  # connect SSID [PASS]
 
     save_network "$ssid" "$psk"
     rm -f "$SCANMODE"
-    : > "$ACTIVE"
+    # (the session: the link and IPv6 events of an older client do not touch this one)
+    echo "$$" > "$ACTIVE"
     # from now on the supplicant's events keep the address in step with the link (event)
     wpa_cli -i "$IFACE" -a "$SELF" -B -P "$EVENTS_PID" </dev/null >/dev/null 2>&1 9>&- ||
         say "the link is not watched (wpa_cli -a did not start): if it drops and comes back, run wifi-client up"
+    if is_openwrt; then
+        v6_watch "$$"; v6_grace "$$"; v6_follow
+    fi
     say "connected: $ssid  $addr"
     status
 }
@@ -623,10 +799,17 @@ status() {
         printf 'address     %s\n' "$(ip -4 -br addr show "$IFACE" 2>/dev/null | awk '{print $3}')"
         printf 'route       %s\n' "$(ip -4 route show default dev "$IFACE" 2>/dev/null | head -1)"
         if is_openwrt; then   # from fw4's live ruleset, not from what this script last did
-            if [ "$(share_loaded)" = 4 ] && share_wan; then
+            if [ "$(share_loaded)" = 5 ] && share_wan; then
                 printf 'sharing     the USB clients reach the internet through it, nothing else on that network\n'
             else
                 printf 'sharing     not shared: fw4 does not have the rules for %s (wifi-client up)\n' "$IFACE"
+            fi
+            if [ -s "$V6_NETS" ] && v6_usable; then
+                printf 'ipv6        the USB clients use it for IPv6 too (NAT66; %s denied)\n' "$(echo $(cat "$V6_NETS"))"
+            elif [ -e "$LAN6_PAUSED" ]; then
+                printf 'ipv6        none on that network: paused for the USB clients (they use IPv4 through it)\n'
+            else
+                printf 'ipv6        none on that network yet: the USB clients still use mobile data for IPv6\n'
             fi
         fi
     elif ap_active; then
@@ -655,6 +838,8 @@ case ${1:-status} in
     forget) lock; stop_client || exit 1; rm -f "$CONF" "$SCANMODE"; give_back_ap; say "the saved network was deleted" ;;
     deconfig|bound|renew)   # (udhcpc's later leases, see the top)
         lease_changed "$1" ;;
+    v6) v6_event "${2:-}" "${3:-}" ;;   # (the IPv6 watcher, v6_grace)
+    lan6-restore) lock; lan6_resume ;;  # (the boot service) a pause a crash or a reboot left behind
     "$IFACE")               # (wpa_cli -a) the supplicant's link events
         case ${2:-} in CONNECTED|DISCONNECTED) event "$2" ;; esac ;;
     scan-mode)

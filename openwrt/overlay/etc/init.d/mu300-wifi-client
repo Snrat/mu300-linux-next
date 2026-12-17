@@ -6,6 +6,8 @@ START=15
 export PATH="$PATH:/opt/mu300/busybox-bin"
 
 start() {
+	# a LAN IPv6 pause that a crash or a reboot while joined left recorded: dhcp.lan as it was (see wifi-client)
+	[ ! -e /etc/mu300/wifi-client-lan6 ] || /opt/mu300/bin/wifi-client lan6-restore
 	grep -q '^ENABLE=1' /etc/mu300/wifi-client.conf 2>/dev/null || return 0
 	# mu300-hw loads the driver in the background: wait for wlan0 (netifd must not have it first)
 	n=0; while [ ! -e /sys/class/net/wlan0 ] && [ "$n" -lt 30 ]; do n=$((n + 1)); sleep 1; done

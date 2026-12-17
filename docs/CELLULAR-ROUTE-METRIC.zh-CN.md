@@ -43,8 +43,12 @@ E5 使用独立的 ModemManager 路径，不移植 mu300cell 脚本。
   在 `99-u30pro` 之前运行），Pro 出厂 `/etc/config/network` 的 `wan` 没有跃点，首次启动就得到 100，`wwan` 的 40
   不变。于是 Wi-Fi 连着时 IPv4 走 Wi-Fi（40、50 都小于 100），Wi-Fi 断开、路由撤掉后回落移动数据。只看
   `proto` 为 `mu300cell` 的 `wan`：保留的配置里 `wan` 若是用户自己的上行（比如 DHCP），不给它设跃点。
-- 只管 IPv4：IPv6 的默认路由不受 `wan` 的跃点影响（`mu300cell-v6.sh` 报 4096，承载上的 RA 路由是内核的
-  1024），Wi-Fi 连着时设备和 USB 电脑的 IPv6 仍走移动数据。
+- `wan` 的跃点只管 IPv4：IPv6 的默认路由不受它影响（`mu300cell-v6.sh` 报 4096，承载上的 RA 路由是内核的
+  1024）。IPv6 由 `wifi-client` 自己处理（2026-12-17 用户决定，目的是省流量）：加入的网络有 IPv6 时，`wlan0`
+  从它的 RA 拿地址和默认路由，跃点用 `ra_defrtr_metric` 设成 Wi-Fi 的 50，排在移动数据前面，USB 电脑的 IPv6
+  也经 Wi-Fi 出去（wan 区的 NAT66，只能上网）；没有 IPv6 时暂停 LAN 的 IPv6（odhcpd 发路由器寿命 0 的 RA，
+  电脑立刻删掉 IPv6 默认路由，改用经 Wi-Fi 的 IPv4），离开或网络有了 IPv6 后恢复。见 FINDINGS 14b。U30 Pro
+  的中继另说。
 - 运营商的 DNS 服务器走承载：`mu300cell.sh` 和 `mu300cell-v6.sh` 给每个 IPv4 解析服务器报一条经承载的 /32
   路由（跃点、路由表随 `wan`，和 U30 Pro 参考固件的 `u30cell.sh` 一样），不然 Wi-Fi 赢了以后，dnsmasq 会把
   这些服务器的查询从酒店 Wi-Fi 发出去（只服务自家用户的解析器会拒绝或超时，私有 APN 的解析器地址还会落进
@@ -55,7 +59,7 @@ E5 使用独立的 ModemManager 路径，不移植 mu300cell 脚本。
   不加入，说明原因；改 `wan` 的跃点或 `wifi-client.conf` 的 `METRIC`。
 - 已知限制：Wi-Fi 连着时，从移动数据进来的 IPv4 连接不通——端口转发、从外面 SSH 或打开 LuCI、SIM 有公网
   IPv4 时的 WireGuard 服务端。请求从 `sipa_eth0` 进来，回包按默认路由走 Wi-Fi，带着 SIM 的地址被丢掉（镜像
-  没开 rp_filter）。以前 `wan` 跃点为 0 时回包走承载。IPv6 不受影响（仍走移动数据）。完整的修法是按 `wan`
+  没开 rp_filter）。以前 `wan` 跃点为 0 时回包走承载。加入的网络有 IPv6 时，从移动数据进来的 IPv6 连接同样不通。完整的修法是按 `wan`
   地址的源地址策略路由，目前没有做。
 - 恢复设置备份（`sysupgrade -b` 做的备份用 `sysupgrade -r` 恢复）会带回备份时的 `/etc/config/network`：备份
   早于这个版本时 `wan` 又没有跃点，移动数据重新优先。恢复不会再运行 90-mu300，要到下一次全量更新，或在
