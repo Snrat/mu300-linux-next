@@ -176,16 +176,28 @@ ims_number() {
 # the same "one owner, spare waits/takes over" pattern mu300-atd uses, so two
 # kicks (page reload while a refresh runs) cannot interleave AT replies
 alive() { [ -n "$1" ] && [ -d "/proc/$1" ] && tr '\0' ' ' < "/proc/$1/cmdline" 2>/dev/null | grep -qE '/unisoc-modem/cell|mu300-modemd'; }
+# mkdir and writing the pid are two steps done back to back, so an empty (or
+# missing) pid is a live peer between them only for a moment. A lock or pool
+# slot whose pid is still empty LOCK_ACQUIRE seconds after its directory was
+# made (the directory's own mtime) was left by a holder that died in between or
+# could not write its pid (a full /tmp), and nothing else would ever remove it
+# (dikeckaan/mu300-linux#595). A directory dated in the future (the clock was set
+# back) is not one being made now either. mu300-modemd uses the same rule.
+LOCK_ACQUIRE=5
+stale() {  # stale DIR - its holder is gone: a pid of no collector, or still no pid after LOCK_ACQUIRE s
+    local owner age
+    owner=$(cat "$1/pid" 2>/dev/null || true)
+    if [ -n "$owner" ]; then
+        ! alive "$owner"
+    else
+        age=$(file_age "$1")
+        [ "$age" -lt 0 ] || [ "$age" -gt "$LOCK_ACQUIRE" ]
+    fi
+}
 take_lock() {  # take_lock DIRVAR - drop overlap, take over a dead holder
-    local lock=$1 owner
+    local lock=$1
     while ! mkdir "$lock" 2>/dev/null; do
-        owner=$(cat "$lock/pid" 2>/dev/null || true)
-        if alive "$owner"; then
-            exit 0
-        fi
-        # mkdir and writing pid are two operations. An empty pid here is the
-        # acquisition window of a live peer, not proof of a stale lock.
-        [ -n "$owner" ] || exit 0
+        stale "$lock" || exit 0
         rm -rf "$lock"
     done
     echo $$ > "$lock/pid"
@@ -197,7 +209,8 @@ take_lock "$LOCK"
 
 # Claim one of two physical dashboard channels without waiting. This caps
 # work even when browsers overlap polls: a third collector is discarded and
-# the next 2 s refresh retries. Stale slots are reclaimed by PID ownership.
+# the next 2 s refresh retries. Stale slots are reclaimed by PID ownership
+# (stale above: a dead holder, or a pid still empty after LOCK_ACQUIRE s).
 POOL=${MU300_DASH_POOL_DIR:-/run/unisoc-modem-at-pool}
 mkdir -p "$POOL" 2>/dev/null
 SLOT=
@@ -208,8 +221,7 @@ for n in $channels; do
     if mkdir "$s" 2>/dev/null; then
         SLOT=$s; ATC=/run/mu300-at$n; break
     fi
-    owner=$(cat "$s/pid" 2>/dev/null || true)
-    if [ -n "$owner" ] && ! alive "$owner"; then
+    if stale "$s"; then
         rm -rf "$s"
         if mkdir "$s" 2>/dev/null; then SLOT=$s; ATC=/run/mu300-at$n; break; fi
     fi

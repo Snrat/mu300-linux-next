@@ -799,6 +799,19 @@ function sim_slot() {
     return value in ['0', '1'] ? value : null;
 }
 function file_age(path) { let s = stat(path); return time() - (s ? s.mtime : 0); }
+// A collector lock or pool slot is a directory with its holder's pid inside. mkdir and the pid write are two steps
+// done back to back, so an empty (or missing) pid is a holder between them only for a moment. One whose directory is
+// older than LOCK_ACQUIRE seconds was left by a holder that died in between or could not write its pid (a full /tmp),
+// and nothing else would ever remove it (dikeckaan/mu300-linux#595). The age is the directory's own mtime; a directory
+// dated in the future (the clock was set back) is not one being made now either.
+const LOCK_ACQUIRE = 5;
+function lock_stale(dir) {
+	let owner = rd(dir + '/pid');
+	if (owner != '')
+		return !collector_pid(owner);
+	let age = file_age(dir);
+	return age < 0 || age > LOCK_ACQUIRE;
+}
 function ident_complete(path) {
     try {
         let v = json(readfile(path));
@@ -1099,8 +1112,7 @@ function start_round(mode, requested_slot, reply) {
 	// one collector at a time for this directory (the same lock as the collector program's)
 	let LOCK = DIR + '/collect.lck';
 	while (!mkdir(LOCK)) {
-		let owner = rd(LOCK + '/pid');
-		if (owner == '' || collector_pid(owner))
+		if (!lock_stale(LOCK))
 			return 'busy';
 		rm_rf(LOCK);
 	}
@@ -1120,8 +1132,7 @@ function start_round(mode, requested_slot, reply) {
 
 		let s = POOL + '/nr' + n;
 		if (mkdir(s)) { SLOT = s; ATC = channel_dir; break; }
-		let owner = rd(s + '/pid');
-		if (owner != '' && !collector_pid(owner)) {
+		if (lock_stale(s)) {
 			rm_rf(s);
 			if (mkdir(s)) { SLOT = s; ATC = channel_dir; break; }
 		}

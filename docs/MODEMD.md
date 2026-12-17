@@ -153,3 +153,13 @@ Native collector/client locks identify the current process directly and split
 other processes' NUL-separated argv before checking ownership. A native request
 holds its client lock until completion: a wall-clock deadline from the CLI lock
 format must never reclaim or kill a live modemd owner, including another daemon.
+
+The collector lock (`collect.lck` in the cache directory) and the channel pool
+slots (`/run/unisoc-modem-at-pool/nrN`) follow one rule in modemd and in
+`unisoc-modem/cell`: a live collector keeps its lock however old it is, and a
+dead pid is taken over at once. An empty or missing pid means a holder between
+its `mkdir` and its pid write, but only for 5 seconds after the directory's
+mtime. An older directory, or one dated in the future after the clock was set
+back, was left by a holder that died in between or could not write its pid on
+a full `/tmp`, and it is taken over (dikeckaan/mu300-linux#595). Before, such a
+lock kept the dashboard at "busy" until a reboot.
