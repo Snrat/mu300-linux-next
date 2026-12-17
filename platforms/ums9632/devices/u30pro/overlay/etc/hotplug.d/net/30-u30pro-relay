@@ -1,8 +1,20 @@
 #!/bin/sh
 # The Wi-Fi relay's device (netifd/wpad create it before it associates, and remove it once it has left): its rules
-# first and its daemon, and both gone with it (mu300.relay-share). Any device: the relay's has netifd's name.
-case "$ACTION" in add) a=device-add ;; remove) a=device-remove ;; *) exit 0 ;; esac
+# first and its daemon, and both gone with it (mu300.relay-share). Any STA device: the relay's has netifd's name.
+# Other devices never wait for the lock: one that appears must be wireless (the uevent's DEVTYPE) and not an access
+# point, monitor or mesh interface (iw; without an answer it is handled), and one that goes must be one the relay took
+# charge of.
 case "$INTERFACE" in ''|lo|br-*|usb*|sipa*) exit 0 ;; esac
+case "$ACTION" in
+    add)
+        a=device-add
+        [ "$DEVTYPE" = wlan ] || exit 0
+        case "$(iw dev "$INTERFACE" info 2>/dev/null)" in *'type AP'*|*'type monitor'*|*'type mesh'*) exit 0 ;; esac ;;
+    remove)
+        a=device-remove
+        grep -qxF "$INTERFACE" /var/run/u30pro-relay.devices 2>/dev/null || exit 0 ;;
+    *) exit 0 ;;
+esac
 # one at a time; nothing started under the lock keeps it (fw4's includes can leave jobs behind)
 exec 9>/var/run/u30pro-relay.lock
 flock 9

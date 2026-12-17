@@ -73,6 +73,8 @@ check(c.get('network','wwan','proto')=='dhcp','create missing uplink');
 check(c.get('network','wwan','metric')=='40','default uplink priority');
 check(index(c.get('firewall','wan','network'),'wan')>=0 && index(c.get('firewall','wan','network'),'wwan')>=0,'WAN zone preserves existing networks');
 c.set('wireless','second','wifi-iface');c.set('wireless','second','mode','sta');c.commit('wireless');
+check(run('status').section=='wwan','several STAs: the one netifd has made a device for');
+c=cursor(directory);c.rename('wireless','wwan','first');c.commit('wireless');
 fails(()=>run('status'));check(length(run('scan').results)==1,'scan does not require a selected STA');
 for(let name in ['wireless','network','firewall','unisoc_modem','nets','lan6','grace'])fs.unlink(directory+'/'+name);
 fs.rmdir(directory);

@@ -1,15 +1,17 @@
 """The U30 Pro Wi-Fi relay shared for the internet only, with packets in OpenWrt 25.12.6 itself (procd, netifd with
 udhcpc and odhcp6c, odhcpd, fw4), as tests/test_wifi_client_sharing.py checks MU300's wifi-client: the relay is netifd's
-STA - here on a network the user named "home" (not wwan), its device called as netifd names an STA without an ifname
-(phy0-sta0: a veth here) - and its IPv6 companion, which a configuration kept from before did not have: the update's
-migration (99-u30pro) adds it at the first boot. The real hotplug handlers, mu300.relay-share and mu300.uplink-share's
-daemon on the kernel's own rtnetlink events (the device's ucode and modules from MU300_DEVICE_ROOT under qemu-user, as
-there: the image's ucode has no rtnl module).
+STA - here one LuCI's "Join network" made after the update, on a network the user named "home" (not wwan), its device
+called as netifd names an STA without an ifname (phy0-sta0: a veth here, which the net handler takes for a wireless
+STA) - and its IPv6 companion, which nothing made for it: the device's appearance does (committed, netifd reloaded from
+the net hotplug). The real hotplug handlers, mu300.relay-share and mu300.uplink-share's daemon on the kernel's own
+rtnetlink events (the device's ucode and modules from MU300_DEVICE_ROOT under qemu-user, as there: the image's ucode has
+no rtnl module).
 
     LAN client (L) --usb0-- br-lan [device] phy0-sta0 -- the relay's network (W): DHCP (198.51.100.0/24), RA for 2a0e:5::/64
                                             sipa_eth0 -- mobile data (C): 192.0.2.1, the carrier's RA for 2001:db8:c::/64
 
-It checks: the relay's rules come when its device appears, before it has an address; the relay wins over mobile data
+It checks: the relay's rules and its network's companion come when its device appears, before it has an address (the
+update's migration at the first boot had no relay to give one); the relay wins over mobile data
 (40 against 100) and carries the LAN's IPv4, NATed, internet only (its subnet, router and private ranges refused), also
 after someone else reloads fw4; nothing from it reaches the device or the LAN; the LAN's IPv6 stays within the relay's
 10 s for IPv6, and without IPv6 on that network is withdrawn after them (staged, nothing committed) and the clients use
@@ -40,8 +42,10 @@ FILES = {OVERLAY / 'usr/share/ucode/mu300/relay-share.uc': '/usr/share/ucode/mu3
          OVERLAY / 'usr/libexec/u30pro-relay-share': '/usr/libexec/u30pro-relay-share.uc',
          OVERLAY / 'etc/hotplug.d/iface/30-u30pro-relay': '/etc/hotplug.d/iface/30-u30pro-relay',
          OVERLAY / 'etc/hotplug.d/net/30-u30pro-relay': '/etc/hotplug.d/net/30-u30pro-relay'}
-# a relay set up before the IPv6 companion existed, by LuCI's "Join network" (an STA without an ifname, on a network of
-# its own name); the device is a veth, so netifd binds the network to it by name; the update's migration follows
+# (the copies' names: both handlers are called 30-u30pro-relay)
+COPY = {src: f'{src.parent.name}-{src.name}' for src in FILES}
+# a relay LuCI's "Join network" set up after the update (an STA without an ifname, on a network of its own name, no
+# companion: the update's migration ran before it); the device is a veth, so netifd binds the network to it by name
 RELAY = """uci set network.home=interface
 uci set network.home.proto='dhcp'
 uci set network.home.device='phy0-sta0'
@@ -78,14 +82,19 @@ class RelayInternetOnly(base.InternetOnly):
     def setUp(self):
         super().setUp()
         self.ns = {k: f'{self.name}-{k}' for k in 'LWC'}
-        (self.tmp / '92-test-relay').write_text(RELAY)
+        (self.tmp / '94-test-relay').write_text(RELAY)
         (self.tmp / '93-migrate').write_text(MIGRATE)
         (self.tmp / 'udhcpd.conf').write_text(UDHCPD + f'lease_file {self.tmp}/udhcpd.leases\npidfile {self.tmp}/udhcpd.pid\n')
         (self.tmp / 'relay').mkdir()
         for src in FILES:   # (the packaging makes a #! file executable)
-            dest = self.tmp / 'relay' / src.name
+            dest = self.tmp / 'relay' / COPY[src]
             shutil.copyfile(src, dest)
             dest.chmod(0o755)
+        # the STA is a veth here: the net handler's wireless check takes it for one (nothing else changes)
+        net = self.tmp / 'relay' / 'net-30-u30pro-relay'
+        text = net.read_text()
+        self.assertIn('[ "$DEVTYPE" = wlan ] || exit 0', text)
+        net.write_text(text.replace('[ "$DEVTYPE" = wlan ] || exit 0', '[ "$INTERFACE" = phy0-sta0 ] || exit 0'))
         (self.tmp / 'relay-program').write_text(base.DEVICE_PROGRAM.format('/usr/libexec/u30pro-relay-share.uc'))
         (self.tmp / 'relay-program').chmod(0o755)
 
@@ -101,14 +110,14 @@ class RelayInternetOnly(base.InternetOnly):
         run('docker', 'create', '--name', self.name, '--network', 'none', '--cap-add', 'NET_ADMIN', '--cap-add',
             'NET_RAW', '--security-opt', 'systempaths=unconfined', '--platform', base.PLATFORM,
             *(a for name in base.DEVICE for a in ('-v', f'{self.tmp / "device" / name}:/opt/mu300/{name}:ro')),
-            *(a for src, dest in FILES.items() for a in ('-v', f'{self.tmp / "relay" / src.name}:{dest}:ro')),
+            *(a for src, dest in FILES.items() for a in ('-v', f'{self.tmp / "relay" / COPY[src]}:{dest}:ro')),
             '-v', f'{self.tmp / "relay-program"}:/usr/libexec/u30pro-relay-share:ro', *self.device_mounts(),
             base.IMAGE, '/sbin/init')
         run('docker', 'cp', self.tmp / 'network', f'{self.name}:/etc/config/network')
         run('docker', 'cp', base.DEFAULTS, f'{self.name}:/etc/uci-defaults/90-mu300')
         run('docker', 'cp', self.tmp / '91-test-bearer', f'{self.name}:/etc/uci-defaults/91-test-bearer')
-        run('docker', 'cp', self.tmp / '92-test-relay', f'{self.name}:/etc/uci-defaults/92-test-relay')
         run('docker', 'cp', self.tmp / '93-migrate', f'{self.name}:/etc/uci-defaults/93-migrate')
+        run('docker', 'cp', self.tmp / '94-test-relay', f'{self.name}:/etc/uci-defaults/94-test-relay')
         run('docker', 'start', self.name)
         self.pid = run('docker', 'inspect', '-f', '{{.State.Pid}}', self.name).stdout.strip()
         for k, ns in self.ns.items():
@@ -133,9 +142,8 @@ class RelayInternetOnly(base.InternetOnly):
         self.wait('procd, netifd and fw4 with the LAN and mobile data',
                   lambda: 'sipa_eth0' in self.dexec('nft list chain inet fw4 srcnat 2>/dev/null', check=False)
                   and 'br-lan' in self.dexec('nft list chain inet fw4 forward 2>/dev/null', check=False))
-        # the update's migration gave the kept relay its IPv6 companion, in the network's zone
-        self.assertEqual(self.dexec("uci get network.home6.proto; uci get network.home6.device").split(), ['dhcpv6', '@home'])
-        self.assertIn('home6', self.dexec('uci get firewall.@zone[1].network').split())
+        # no companion for it yet
+        self.assertEqual(self.dexec('uci -q get network.home6', check=False).strip(), '')
         run('nsenter', '-t', self.pid, '-n', 'sysctl', '-qw', 'net.ipv6.conf.sipa_eth0.accept_ra=2')
         self.ra('C', '2001:db8:c::', 300)
         self.wait('the LAN\'s IPv6 default route, from the carrier\'s RA', lambda: self.lan6_default() != '', 30)
@@ -150,6 +158,11 @@ class RelayInternetOnly(base.InternetOnly):
         self.wait('its rules when its device appears', lambda: self.rules() == 7, 30)
         self.assertEqual(self.dexec('ip -4 addr show dev phy0-sta0', check=False).count('inet '), 0, 'before an address')
         self.assertIn('"phy0-sta0"', self.ruleset(), 'the rules on netifd\'s name for it')
+        # its network's IPv6 companion, committed in the network's zone, and netifd has it
+        self.assertEqual(self.dexec("uci get network.home6.proto; uci get network.home6.device").split(), ['dhcpv6', '@home'])
+        self.assertIn('home6', self.dexec('uci get firewall.@zone[1].network').split())
+        self.wait('netifd has the companion', lambda: '"proto": "dhcpv6"' in
+                  self.dexec('ubus call network.interface.home6 status', check=False), 30)
         # the relay's network: DHCP, its router and the internet and private hosts behind it (no RA yet)
         self.nsip('W', 'link', 'set', 'eth0', 'up')
         for a in ('198.51.100.1/24', '198.51.100.7/24'):

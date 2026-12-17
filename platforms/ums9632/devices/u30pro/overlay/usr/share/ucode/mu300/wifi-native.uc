@@ -14,18 +14,22 @@ function interfaces(c) {
     c.foreach('wireless','wifi-iface',s=>{if(s.mode=='sta')push(rows,s);});
     return rows;
 }
-function selected(c) {
+// the STA the page works on: the chosen one, the only one, else of several the relay's (mu300.relay-share: the one that
+// can be up), else the page's own
+function selected(c,bus) {
     let rows=interfaces(c), chosen=c.get('unisoc_modem','main','wifi_client_iface');
     if(chosen) {
         let found=filter(rows,s=>s['.name']==chosen);
         if(length(found)!=1)die('Selected client interface is unavailable / 所选客户端接口不存在');
         return found[0];
     }
-    if(length(rows)>1)die('Select the client interface first / 存在多个客户端接口，请先选择');
-    return rows[0];
+    if(length(rows)<=1)return rows[0];
+    let r=relay_share.relay(c,bus), found=filter(rows,s=>s['.name']==(r?r.section:'wwan'));
+    if(length(found)!=1)die('Select the client interface first / 存在多个客户端接口，请先选择');
+    return found[0];
 }
 export function status(c,bus) {
-    let s=selected(c), configured=length(s?.ssid || '')>0;
+    let s=selected(c,bus), configured=length(s?.ssid || '')>0;
     let result={configured,section:s?.['.name'],enabled:configured && s.disabled!='1' && c.get('wireless',s.device,'disabled')!='1',
         cfg:s?.ssid || '',ssid:'',state:0,device:s?.ifname || null,address:null};
     if(!result.enabled)return result;
@@ -47,17 +51,18 @@ export function status(c,bus) {
     return result;
 };
 function check_pending(c) {
-    for(let config in ['wireless','network','firewall'])
+    for(let config in ['wireless','network','firewall','unisoc_modem'])
         if(length(c.changes(config) || {}))die('Resolve unsaved network changes first / 请先保存或撤销网络页面的更改');
 }
-// RELAY 'up': the relay must be one (an STA on a network that is an interface) and fw4 loaded, before anything is saved;
-// a device netifd has already made gets its rules (and the daemon) now, under the relay's lock, or nothing is saved - a
-// new one gets them from the net hotplug when it appears, before it associates. 'forget' and 'disconnect': the device
-// goes with netifd's reload, and its rules after it (the net hotplug).
-function apply(c,bus,relay,env) {
+// RELAY 'up' (SECTION: the page's STA): the relay must be one (an STA on a network that is an interface) and fw4 loaded,
+// before anything is saved; a device netifd has already made for it gets its rules (and the daemon) now, under the
+// relay's lock, or nothing is saved - as when another STA's device is the relay's. A new one (or one of an STA still
+// off, which netifd makes again) gets them from the net hotplug when it appears, before it associates. 'forget' and
+// 'disconnect': the device goes with netifd's reload, and its rules after it (the net hotplug).
+function apply(c,bus,relay,env,section) {
     if(relay=='up') {
         if(!env)env=share.environment(bus);
-        let r=relay_share.relay(c,bus);
+        let r=relay_share.relay_of(c,bus,section);
         if(!r)die('The relay has no network interface / 中继没有可用的网络接口');
         if(env.run('nft list table inet fw4').code)die('The firewall is not running; not connecting / 防火墙未运行，未连接');
         if(r.device && env.exists('/sys/class/net/'+r.device)) {
@@ -65,10 +70,11 @@ function apply(c,bus,relay,env) {
             try {reply=relay_share.device_added(env,r.device);} catch(e) {error=e;}
             lock?.close();
             if(error)die(error);
-            if(!reply.registered)die('The firewall would not take the relay rules; nothing saved / 防火墙未接受中继规则，未保存');
+            if(reply.other)die('Another client interface is in use; nothing saved / 另一个客户端接口正在使用，未保存');
+            if(reply.relay && !reply.registered)die('The firewall would not take the relay rules; nothing saved / 防火墙未接受中继规则，未保存');
         }
     }
-    for(let config in ['network','firewall','wireless'])
+    for(let config in ['network','firewall','wireless','unisoc_modem'])
         if(length(c.changes(config) || {}) && !c.commit(config))die('Cannot save network settings / 无法保存网络配置');
     bus.call('network','reload',{});
     // A successful reload is allowed to return no body; the ubus error is
@@ -85,7 +91,7 @@ export function dispatch(c,bus,action,args,env) {
         if(found==null)die('Wireless scan failed / 无线扫描失败');
         return {ok:true,results:found.results || []};
     }
-    let s=selected(c);
+    let s=selected(c,bus);
     check_pending(c);
     if(action=='connect') {
         let ssid=args[0], password=args[1] || '', encryption=args[2] || (password==''?'none':whole(password,/^[0-9A-Fa-f]{64}$/)?'psk2':'sae-mixed');
@@ -123,15 +129,15 @@ export function dispatch(c,bus,action,args,env) {
         if(password=='')c.delete('wireless',s['.name'],'key');
         else c.set('wireless',s['.name'],'key',password);
         c.set('wireless',s['.name'],'disabled','0');
-        let net=relay_share.relay(c,null)?.network;
+        let net=relay_share.nets_of(s.network)[0];
         if(net)relay_share.ensure_companion(c,net);
-        return apply(c,bus,'up',env);
+        return apply(c,bus,'up',env,s['.name']);
     } else if(action=='up') {
         if(!length(s?.ssid || ''))die('No saved Wi-Fi network / 没有已保存的 Wi-Fi 网络');
         c.set('wireless',s['.name'],'disabled','0');
-        let net=relay_share.relay(c,null)?.network;
+        let net=relay_share.nets_of(s.network)[0];
         if(net)relay_share.ensure_companion(c,net);
-        return apply(c,bus,'up',env);
+        return apply(c,bus,'up',env,s['.name']);
     } else if(action=='disconnect') {
         if(!s)return {ok:true,unchanged:true};
         c.set('wireless',s['.name'],'disabled','1');
