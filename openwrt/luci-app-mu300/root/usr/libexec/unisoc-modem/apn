@@ -48,11 +48,16 @@ else {
                 result={ok:0,error:'apn_busy'};
             else {
               let p=json(payload || '{}'), identity=cachedIdentity();
-              if(action=='auto' || (action=='apply' && p.remember===true)) {
+              let bound=false;c.foreach('unisoc_apn','selection',()=>{bound=true;});
+              // A global apply removes the current card's remembered choice, so
+              // it needs the card in the slot now, not the cached identity. With
+              // no remembered choice at all it changes no binding and reads none.
+              if(action=='auto' || (action=='apply' && (p.remember===true || bound))) {
                 let pipe=fs.popen('/usr/libexec/unisoc-modem/apn-identity '+slot,'r');
                 identity=json(pipe?.read('all') || '{}');pipe?.close();
               }
-              result=apn.change(c,action,p,iface=>{
+              if(action=='apply' && bound && !apn.valid_identity(identity))result={ok:0,error:'apn_identity'};
+              else result=apn.change(c,action,p,iface=>{
                 let bus=connect(null,3);
                 fs.writefile('/run/unisoc-apn-dial-'+slot+'.json',sprintf('%J',{phase:'queued'}));
                 // netifd compares configurations and restarts only changed interfaces.
