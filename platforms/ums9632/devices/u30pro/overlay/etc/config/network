@@ -30,3 +30,10 @@ config interface 'wwan'
     option proto 'dhcp'
     option metric '40'
 
+config interface 'wwan6'
+    option proto 'dhcpv6'
+    option device '@wwan'
+    option reqaddress 'try'
+    option reqprefix 'no'
+    option sourcefilter '0'
+

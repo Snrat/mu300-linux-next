@@ -238,6 +238,7 @@ proto_send_update() { echo "proto update $*" >>"$STUBLOG/calls"; n=$((${n:-0} + 
     def publish(self, shell, code, **env):
         self.stub('odhcpd', 'echo "odhcpd $*" >> "$STUBLOG/calls"')
         self.stub('uci', '''[ "$1" != -q ] || shift
+if [ "$1" = -t ]; then echo "uci own changes $2" >> "$STUBLOG/calls"; shift 2; fi
 case "$1:$2" in
  get:dhcp.lan.dhcpv6) echo "${MODE:-server}" ;;
  get:dhcp.lan.dns) cat "$STUBLOG/dns" 2>/dev/null ;;
@@ -300,6 +301,27 @@ esac''')
             dns.write_text('2001:db8::99')
             self.publish(shell, 'dns6_extra=2001:db8::1; report || :\n', READY='1', REPORT_FAIL='1')
             self.assertEqual(dns.read_text(), '2001:db8::99')
+
+    def test_the_lans_ipv6_paused_is_not_another_editors_change(self):
+        # a Wi-Fi uplink without IPv6 has the LAN's IPv6 paused (mu300.uplink-share): dhcp.lan.ra and ra_lifetime staged,
+        # its record in /etc/mu300/lan6-pause. The DNS list is published all the same, committed from a change directory
+        # of its own (the pause is not committed with it); anyone else's pending change still defers it
+        dns, record, own = self.tmp / 'dns', self.tmp / 'lan6-pause', self.tmp / 'own'
+        paused = "dhcp.lan.ra='server'\ndhcp.lan.ra_lifetime='0'"
+        for shell in self.each_shell():
+            for pending, recorded, published in ((paused, True, True), (paused, False, False),
+                                                 (paused + "\ndhcp.lan.dns='mine'", True, False)):
+                with self.subTest(pending=pending, recorded=recorded):
+                    self.reply.write_text(self.DUAL)
+                    dns.write_text('2001:db8::99')
+                    record.write_text('{ "by": "wifi-client", "ra": "relay" }\n') if recorded else record.unlink(missing_ok=True)
+                    calls = self.publish(shell, 'refresh_bearer cgev\n', PENDING=pending, MU300_LAN6_PAUSE=record,
+                                         MU300_DNS6_UCI=own)
+                    self.assertEqual(dns.read_text() != '2001:db8::99', published, calls)
+                    self.assertEqual('uci commit dhcp' in calls, published, calls)
+                    if published:
+                        self.assertIn(f'uci own changes {own}', calls)
+                        self.assertTrue(own.is_dir())
 
     def test_setup_argument_counts_as_a_read(self):
         start = SOURCE.index('dns6_extra=${11:-}')

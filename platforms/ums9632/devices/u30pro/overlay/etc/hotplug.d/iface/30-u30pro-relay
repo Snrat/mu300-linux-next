@@ -1,0 +1,9 @@
+#!/bin/sh
+# The LAN up at boot: a pause of its IPv6 that a crash or a reboot while the relay had it paused left recorded is
+# undone, unless the relay's daemon (mu300.relay-share) runs and decides itself. The relay's own events are the kernel's,
+# which the daemon follows.
+[ "$INTERFACE" = lan ] && [ "$ACTION" = ifup ] || exit 0
+[ -e /etc/mu300/lan6-pause ] || exit 0
+exec 9>/var/run/u30pro-relay.lock
+flock 9
+/usr/libexec/u30pro-relay-share boot 9>&- </dev/null >/dev/null 2>&1

@@ -1,6 +1,11 @@
 // U30 Pro STA integration. netifd/wpad own interfaces, DHCP, DNS and routing.
 // No direct wpa_supplicant process, SC2355 workaround or second setting store.
+// The relay is shared with the LAN for the internet only (mu300.relay-share, on mu300.uplink-share): its rules come when
+// its device appears and go once it has gone (the net hotplug, under the relay's lock), IPv4 (its network, wwan as made
+// here) and IPv6 (that network's companion, wwan6) alike; the LAN's IPv6 follows it while it holds the IPv4 default.
 import { error as bus_error } from 'ubus';
+import * as share from 'mu300.uplink-share';
+import * as relay_share from 'mu300.relay-share';
 // Whole-subject match. From libucode 2026.07.09 a pattern without the s flag is multi-line: ^ and $ also
 // anchor at line breaks, so a match must cover the entire value for the value to be valid.
 function whole(s, re) { let m = match(s, re); return m && m[0] === '' + s ? m : null; }
@@ -22,13 +27,14 @@ function selected(c) {
 export function status(c,bus) {
     let s=selected(c), configured=length(s?.ssid || '')>0;
     let result={configured,section:s?.['.name'],enabled:configured && s.disabled!='1' && c.get('wireless',s.device,'disabled')!='1',
-        cfg:s?.ssid || '',ssid:'',state:0,device:s?.ifname || 'wlan1',address:null};
+        cfg:s?.ssid || '',ssid:'',state:0,device:s?.ifname || null,address:null};
     if(!result.enabled)return result;
     result.state=1;
     let radio=bus.call('network.wireless','status',{})?.[s.device];
     for(let i in radio?.interfaces || [])if(i.section==s['.name'])result.device=i.ifname;
     let network=s.network;
     if(type(network)=='array')network=network[0];
+    if(!result.device)return result;
     let association=bus.call('iwinfo','info',{device:result.device});
     if(association?.ssid!=s.ssid || !association.bssid || association.bssid=='00:00:00:00:00:00')return result;
     if(type(network)=='string' && whole(network,/^[A-Za-z0-9_]+$/)) {
@@ -44,7 +50,24 @@ function check_pending(c) {
     for(let config in ['wireless','network','firewall'])
         if(length(c.changes(config) || {}))die('Resolve unsaved network changes first / 请先保存或撤销网络页面的更改');
 }
-function apply(c,bus) {
+// RELAY 'up': the relay must be one (an STA on a network that is an interface) and fw4 loaded, before anything is saved;
+// a device netifd has already made gets its rules (and the daemon) now, under the relay's lock, or nothing is saved - a
+// new one gets them from the net hotplug when it appears, before it associates. 'forget' and 'disconnect': the device
+// goes with netifd's reload, and its rules after it (the net hotplug).
+function apply(c,bus,relay,env) {
+    if(relay=='up') {
+        if(!env)env=share.environment(bus);
+        let r=relay_share.relay(c,bus);
+        if(!r)die('The relay has no network interface / 中继没有可用的网络接口');
+        if(env.run('nft list table inet fw4').code)die('The firewall is not running; not connecting / 防火墙未运行，未连接');
+        if(r.device && env.exists('/sys/class/net/'+r.device)) {
+            let lock=env.lock(relay_share.PROFILE.lock,true), reply=null, error=null;
+            try {reply=relay_share.device_added(env,r.device);} catch(e) {error=e;}
+            lock?.close();
+            if(error)die(error);
+            if(!reply.registered)die('The firewall would not take the relay rules; nothing saved / 防火墙未接受中继规则，未保存');
+        }
+    }
     for(let config in ['network','firewall','wireless'])
         if(length(c.changes(config) || {}) && !c.commit(config))die('Cannot save network settings / 无法保存网络配置');
     bus.call('network','reload',{});
@@ -53,7 +76,8 @@ function apply(c,bus) {
     if(bus_error(true))die('Settings saved; network reload failed / 配置已保存，但网络应用失败');
     return {ok:true,pending:true};
 }
-export function dispatch(c,bus,action,args) {
+// ENV: mu300.uplink-share's environment (tests pass their own)
+export function dispatch(c,bus,action,args,env) {
     if(action=='status')return status(c,bus);
     if(action=='scan') {
         let iface=c.get('unisoc_modem','main','wifi_device') || 'wlan0';
@@ -99,15 +123,22 @@ export function dispatch(c,bus,action,args) {
         if(password=='')c.delete('wireless',s['.name'],'key');
         else c.set('wireless',s['.name'],'key',password);
         c.set('wireless',s['.name'],'disabled','0');
+        let net=relay_share.relay(c,null)?.network;
+        if(net)relay_share.ensure_companion(c,net);
+        return apply(c,bus,'up',env);
     } else if(action=='up') {
         if(!length(s?.ssid || ''))die('No saved Wi-Fi network / 没有已保存的 Wi-Fi 网络');
         c.set('wireless',s['.name'],'disabled','0');
+        let net=relay_share.relay(c,null)?.network;
+        if(net)relay_share.ensure_companion(c,net);
+        return apply(c,bus,'up',env);
     } else if(action=='disconnect') {
         if(!s)return {ok:true,unchanged:true};
         c.set('wireless',s['.name'],'disabled','1');
     } else if(action=='forget') {
         if(!s)return {ok:true,unchanged:true};
         c.delete('wireless',s['.name']);
+        return apply(c,bus,null,env);
     } else die('Unknown Wi-Fi action / 未知 Wi-Fi 操作');
-    return apply(c,bus);
+    return apply(c,bus,null,env);
 };

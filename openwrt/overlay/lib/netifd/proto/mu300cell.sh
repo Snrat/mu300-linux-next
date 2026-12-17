@@ -144,6 +144,11 @@ proto_mu300cell_setup() {
 		[ -n "$dns1" ] && proto_add_dns_server "$dns1"
 		[ -n "$dns2" ] && proto_add_dns_server "$dns2"
 		for dns in $dns6_extra; do proto_add_dns_server "$dns"; done
+		# the carrier's resolvers through the bearer, even while another uplink (a joined Wi-Fi, the Pro's relay) has
+		# the default route (as the U30 Pro's own u30cell does); they inherit wan's metric and table
+		[ -n "$ip" ] && for dns in $dns1 $dns2; do
+			case $dns in *:*) ;; *.*) proto_add_ipv4_route "$dns" 32 ;; esac
+		done
 	fi
 	proto_send_update "$config"
 	printf '{"phase":"connected"}\n' > "/run/unisoc-apn-dial-$slot.json"

@@ -11,7 +11,7 @@
 # lamps, LAN, WAN, DHCP and firewall choices stay as they are (an update used to set them back: a hostname the user had
 # chosen became the model's name again). A kept configuration still gets what lives outside /etc/config (the USB console
 # in /etc/inittab) and, when it lacks them, the sections added here since: the early USB firewall zone and the USB host's
-# DHCP pin.
+# DHCP pin, and mobile data's route metric.
 usb_host_mac=$(cat /run/mu300-usb-host-mac 2>/dev/null)
 [ -n "$usb_host_mac" ] || usb_host_mac=$(tr -d '\000\r\n' < /sys/kernel/config/usb_gadget/linux/functions/ncm.usb0/host_addr 2>/dev/null)
 [ -n "$usb_host_mac" ] || {
@@ -129,6 +129,13 @@ if [ "$first_setup" = 1 ] && [ -n "$dev" ]; then
 	[ -e /sys/class/net/rndis0 ] && uci add_list network.$dev.ports='rndis0'
 	# Do not wait for the wireless bridge member before creating the wired LAN.
 	uci set network.$dev.bridge_empty='1'
+fi
+# The Wi-Fi uplinks win over mobile data (decided 2026-12-17): wan's routes at metric 100, behind wifi-client's 50 and
+# the U30 Pro relay's (wwan) 40, so a joined Wi-Fi carries the traffic and the modem takes over when it leaves. Without
+# a metric netifd gives wan 0, ahead of both. A new configuration and a kept one without a metric get it; a metric the
+# user set stays, and so does a wan that is not mobile data (the user's own uplink in its place).
+if [ "$(uci -q get network.wan.proto)" = mu300cell ] && ! uci -q get network.wan.metric >/dev/null; then
+	uci set network.wan.metric='100'
 fi
 uci commit luci
 uci commit network

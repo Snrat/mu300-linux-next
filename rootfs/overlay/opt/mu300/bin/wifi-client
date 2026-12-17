@@ -5,7 +5,7 @@
 #   wifi-client connect SSID [PASS]  join one (no PASS = open network) and remember it
 #   wifi-client status               what it is connected to, signal, address
 #   wifi-client up                   join the remembered network again (used at boot)
-#   wifi-client disconnect           leave, and put the hotspot back if it was running
+#   wifi-client disconnect           leave, and put the hotspot back if it was on
 #   wifi-client forget               disconnect and delete the saved network
 #   wifi-client scan-mode on|off     off: hotspot as usual. on: the next boot leaves the radio a station, so
 #                                    networks can be listed and joined from the menu (needs that one reboot)
@@ -20,43 +20,188 @@
 # WPA2 networks work. WPA3/SAE does not: the access point rejects the association (status 1), so a Wi-Fi 7 or
 # WPA3-only network cannot be joined with this driver.
 #
-# The Wi-Fi route gets a lower metric than mobile data (default 50 against 100), so while Wi-Fi is connected the
-# device uses it and the SIM stays idle; unplugging the Wi-Fi falls back to the modem by itself.
+# The Wi-Fi route gets a lower metric than mobile data (METRIC, default 50, against 100: mobile-data's own route on
+# Ubuntu, and on OpenWrt wan's, which 90-mu300 sets to 100 when the user has set none), so while Wi-Fi is connected the
+# device's IPv4 uses it and the SIM carries no IPv4. The two must not be equal: "route replace" would put the Wi-Fi's
+# route in the place of mobile data's, which is refused. On OpenWrt IPv6 follows IPv4: while the Wi-Fi holds the IPv4
+# default, a network that offers IPv6 gives wlan0 an address and a default route (its RA, the route at the same metric,
+# ahead of mobile data's), and the USB clients' IPv6 goes through it too; a network without it has the LAN's IPv6
+# paused, so that they use IPv4 through the Wi-Fi rather than IPv6 through the SIM; a user who prefers mobile data (a wan
+# metric below the Wi-Fi's) keeps the LAN's IPv6 on it. Once the Wi-Fi's route is gone the modem carries the traffic
+# again: at a disconnect, when the link is lost (the supplicant's events, see event()) and when the lease runs out
+# (udhcpc stays to renew it). On OpenWrt the USB clients share it for the internet only (see "sharing the connection
+# with the LAN").
 export PATH="$PATH:/opt/mu300/bin:/opt/mu300/busybox-bin:/usr/sbin:/sbin"
 IFACE=${MU300_WIFI_IFACE:-wlan0}
 CONF=/etc/mu300/wifi-client.conf
 WPACONF=/run/mu300-wifi-client.conf
 LEASE=/run/mu300-wifi-client.dhcp
-AP_FLAG=/run/mu300-wifi-client-had-ap
 # while this exists the hotspot service refuses to start: the radio cannot be both at once, and at boot the
 # hotspot would otherwise come up right after this script joined a network and take the radio back
 ACTIVE=/run/mu300-wifi-client.active
+# the supplicant's event handler (wpa_cli -a), while the client is up
+EVENTS_PID=/run/mu300-wifi-client.events.pid
+LOCK=/run/mu300-wifi-client.lock
+# only a join starts a firewall that is not loaded: a link event or a changed lease leaves one the user stopped stopped
+FW_START=
+# (OpenWrt) the sharing with the LAN and the IPv6 that follows the network: mu300.uplink-share (see below)
+UPLINK=/usr/libexec/mu300-uplink-share
 # set by "wifi-client scan-mode on": keeps the hotspot from starting at the next boot, so the radio stays a
 # station and can look for networks. It survives the reboot on purpose; leaving scan mode removes it.
 SCANMODE=/etc/mu300/wifi-scan-mode
+# this script by its full path, for the programs that call it back (udhcpc, wpa_cli -a) from another directory
+case $0 in /*) SELF=$0 ;; *) SELF=$(pwd)/$0 ;; esac
+
+is_openwrt() { [ -e /etc/openwrt_release ]; }
+# whether the hotspot was on when the client took the radio, so that leaving gives it back. On OpenWrt it is kept across
+# a reboot: what keeps netifd from putting the access point back is the saved setting (disabled), and the boot join
+# after a reboot finds the hotspot off already - by this script's doing, not the user's.
+AP_FLAG=/run/mu300-wifi-client-had-ap
+is_openwrt && AP_FLAG=/etc/mu300/wifi-client-had-ap
+log() {  # the handlers of udhcpc and wpa_cli have no terminal: syslog
+    logger -t wifi-client "$*" 2>/dev/null || printf 'wifi-client: %s\n' "$*" >&2
+}
+# OpenWrt: the resolver is dnsmasq, which reads this directory when it starts. No servers given: none any more.
+# (Not with "noresolv": then only the servers the user chose are asked.)
+openwrt_dns() {  # openwrt_dns [SERVER...]
+    s=$(uci -q -X show dhcp.@dnsmasq[0] | sed -n '1s/^dhcp\.\([^.=]*\)=dnsmasq$/\1/p')
+    d=$(uci -q get dhcp.@dnsmasq[0].confdir) || d=/tmp/dnsmasq.$s.d
+    f=${d%%,*}/mu300-wifi-client.conf
+    [ "$(uci -q get dhcp.@dnsmasq[0].noresolv)" != 1 ] || set --
+    if [ $# = 0 ]; then [ -e "$f" ] || return 0; rm -f "$f"
+    else mkdir -p "${f%/*}"; printf 'server=%s\n' "$@" > "$f"; fi
+    # not running yet at the boot join: it starts after it
+    # (9>&-, as for every program started under the lock that may leave something running: see lock)
+    /etc/init.d/dnsmasq running && /etc/init.d/dnsmasq restart 9>&-
+}
+# the network's resolvers off this device's DNS (the lease is gone, or the client)
+drop_dns() {
+    if is_openwrt; then openwrt_dns >/dev/null 2>&1
+    elif command -v resolvectl >/dev/null 2>&1; then resolvectl revert "$IFACE" 2>/dev/null; fi
+    true
+}
+
+# ------------------------------------------------------------------ sharing the connection with the LAN (OpenWrt)
+# Mobile data is shared through fw4's wan zone; nothing shared this uplink, so the USB clients of a device on Wi-Fi
+# had no internet. It is shared the same way, for the internet only - dikeckaan/mu300-linux's policy, and its way of
+# doing it on OpenWrt: wlan0 in the wan zone (out again once the radio has left; an entry the user made stays theirs),
+# with denies of its own on top: nothing on that network is reached from the LAN (its subnet, its router, private and
+# other special-purpose ranges, the IPv6 prefixes it advertises) and nothing new comes in from it. The rules, the IPv6
+# that follows the network and the LAN's IPv6 pause are mu300.uplink-share's (/usr/share/ucode/mu300/uplink-share.uc,
+# one implementation with the U30 Pro's relay, which says what and why); this script calls it at the steps of the join,
+# in the original's order: the rules are loaded before the supplicant starts, so wlan0 is never on the other network
+# without them; the network's subnet is among them before its address is on wlan0, so nothing is forwarded to it in
+# between; and they go only once the radio has left. Each time fw4's live ruleset is checked: rules it would not take
+# mean no join, or no address. While joined, its daemon (a procd instance) follows wlan0's IPv6 from the kernel's events
+# and decides about the LAN's. The rules are fw4's while fw4 is loaded: "firewall stop" takes them away with all of
+# fw4's table, mobile data's protection included - the user's action, which only a join undoes (FW_START); status then
+# says "not shared". A network on the LAN's own addresses (another of these devices' hotspots, say) is not joined: see
+# lan_overlap.
+# (</dev/null, 9>&-: nothing it starts may keep the lock or the caller's input, see lock)
+share() { "$UPLINK" "$@" </dev/null 9>&-; }
+
+# lease_nets IP BITS [ROUTER...]: the network the lease is on, and each router, as NET/BITS (nothing, and 1, for an
+# address that is not one)
+lease_nets() {
+    a=$1; b=$2; shift 2
+    { printf '%s %s\n' "$a" "$b"; [ $# = 0 ] || printf '%s\n' "$@"; } | awk '
+        function ok(s,  p, i) { if (split(s, p, ".") != 4) return 0
+                                for (i = 1; i <= 4; i++) if (p[i] !~ /^[0-9]+$/ || p[i] > 255) return 0
+                                return 1 }
+        function net(s, bits,  p, n, d) { split(s, p, "."); n = ((p[1] * 256 + p[2]) * 256 + p[3]) * 256 + p[4]
+                                          d = 2 ^ (32 - bits); n = int(n / d) * d
+                                          return sprintf("%d.%d.%d.%d/%d", int(n / 16777216) % 256,
+                                                         int(n / 65536) % 256, int(n / 256) % 256, n % 256, bits) }
+        NR == 1 { if (NF != 2 || !ok($1) || $2 !~ /^[0-9]+$/ || $2 > 32) exit 1; print net($1, $2); next }
+        { if (NF != 1 || !ok($1)) exit 1; print $1 "/32" }'
+}
+
+# lan_overlap NET/BITS: the LAN subnet that NET overlaps - the configured one, or br-lan's (a change not applied yet) -
+# or nothing. A network on the LAN's own addresses would make them ambiguous: replies to a USB client could leave on
+# wlan0. (The original's lan_check.)
+lan_overlap() {
+    a=$(uci -q get network.lan.ipaddr); m=$(uci -q get network.lan.netmask)
+    a=${a%% *}; case $a in */*) m=${a#*/}; a=${a%%/*} ;; esac
+    { [ -z "$a" ] || printf '%s/%s\n' "$a" "${m:-24}"
+      ip -4 -o addr show dev br-lan 2>/dev/null | awk '$3 == "inet" { print $4 }'; } | awk -v want="$1" '
+        function num(s,  p) { split(s, p, "."); return ((p[1] * 256 + p[2]) * 256 + p[3]) * 256 + p[4] }
+        function bits(m,  p, i, b, c) { if (m ~ /^[0-9]+$/) return m + 0
+                                        c = 0; split(m, p, ".")
+                                        for (i = 1; i <= 4; i++)
+                                            for (b = 128; b >= 1; b /= 2) if (p[i] >= b) { c++; p[i] -= b }
+                                        return c }
+        BEGIN { split(want, w, "/") }
+        { split($1, x, "/"); if (x[1] !~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ || x[2] == "") next
+          l = bits(x[2]); k = l < w[2] ? l : w[2]; d = 2 ^ (32 - k)
+          if (int(num(x[1]) / d) == int(num(w[1]) / d)) { print x[1] "/" l; exit } }'
+}
+
+# apply_lease: the lease udhcpc hands over ($interface, $ip, $mask, $router, $dns) put on wlan0 - on OpenWrt only once
+# the network's subnet and router are among the denied destinations; 1, with the reason in $LEASE.fail, when it cannot be
+apply_lease() {
+    rm -f "$LEASE.fail"
+    # another uplink's default route at the same metric: "route replace" would put the Wi-Fi's in its place, and leave
+    # none at all once the Wi-Fi goes (mobile data's at a wan metric of 50, say)
+    metric=$(sed -n 's/^METRIC=//p' "$CONF" 2>/dev/null | tail -n1); metric=${metric:-50}
+    taken=$(ip -4 route show default 2>/dev/null | awk -v m="$metric" -v me="$interface" '
+        { d = ""; k = 0; for (i = 1; i < NF; i++) { if ($i == "dev") d = $(i + 1); if ($i == "metric") k = $(i + 1) } }
+        d != "" && d != me && k == m { print d; exit }')
+    if [ -n "$taken" ]; then
+        echo "its default route would take the place of $taken's, which has the same metric ($metric): give one of" \
+            "them another (network.wan.metric, or METRIC in $CONF)" > "$LEASE.fail"
+        return 1
+    fi
+    if is_openwrt; then
+        # shellcheck disable=SC2086
+        if ! nets=$(lease_nets "$ip" "${mask:-24}" ${router:-}); then
+            echo "its lease is not an address ($ip/${mask:-24})" > "$LEASE.fail"; return 1
+        fi
+        subnet=$(printf '%s\n' "$nets" | head -n 1)
+        lan=$(lan_overlap "$subnet")
+        if [ -n "$lan" ]; then
+            echo "it uses $subnet, which overlaps this device's own LAN ($lan): give the LAN another subnet" \
+                "(network.lan), or join another network" > "$LEASE.fail"
+            return 1
+        fi
+        # shellcheck disable=SC2086
+        if ! share register wifi-client "$IFACE" ${FW_START:+--start-firewall} $nets; then
+            echo "the firewall (fw4) would not take the rules for its network ($subnet)" > "$LEASE.fail"; return 1
+        fi
+        printf '%s\n' $nets > "$LEASE.nets"
+    fi
+    ip -4 addr flush dev "$interface" 2>/dev/null
+    ip -4 addr add "$ip/${mask:-24}" dev "$interface"
+    ip link set "$interface" up
+    for r in ${router:-}; do
+        ip -4 route replace default via "$r" dev "$interface" metric "$metric" 2>/dev/null && break
+    done
+    # (OpenWrt first: a host with systemd-resolved, where the tests run, has resolvectl too)
+    if is_openwrt; then
+        # shellcheck disable=SC2086
+        openwrt_dns ${dns:-} >/dev/null 2>&1
+    elif command -v resolvectl >/dev/null 2>&1; then
+        # shellcheck disable=SC2086
+        resolvectl dns "$interface" ${dns:-} 2>/dev/null || true
+    elif [ -n "${dns:-}" ] && [ ! -L /etc/resolv.conf ]; then
+        { for d in $dns; do echo "nameserver $d"; done; } > /etc/resolv.conf
+    fi
+    echo "$ip/${mask:-24}" > "$LEASE"
+}
 
 # --------------------------------------------------------------------- udhcpc calls this script back with an
-# action in $1 and the lease in the environment; keep it first so nothing else runs in that context
+# action in $1 and the lease in the environment; keep it first so nothing else runs in that context. udhcpc stays after
+# the first lease, to renew it (as in the original: udhcpc -n -q kept an address past its lease). The first lease - the
+# one a join waits for, marked by dhcp_run - is applied here and checked by the join; a renewal that keeps the address
+# changes nothing; another address, or a lost lease, goes on to lease_changed below.
 case ${1:-} in
     deconfig)
-        ip -4 addr flush dev "$interface" 2>/dev/null
-        exit 0 ;;
+        # (also where udhcpc starts, with nothing to undo yet)
+        [ -s "$LEASE" ] || exit 0 ;;
     bound|renew)
-        metric=$(sed -n 's/^METRIC=//p' "$CONF" 2>/dev/null | tail -n1); metric=${metric:-50}
-        ip -4 addr flush dev "$interface" 2>/dev/null
-        ip -4 addr add "$ip/${mask:-24}" dev "$interface"
-        ip link set "$interface" up
-        for r in ${router:-}; do
-            ip -4 route replace default via "$r" dev "$interface" metric "$metric" 2>/dev/null && break
-        done
-        if command -v resolvectl >/dev/null 2>&1; then
-            # shellcheck disable=SC2086
-            resolvectl dns "$interface" ${dns:-} 2>/dev/null || true
-        elif [ -n "${dns:-}" ] && [ ! -L /etc/resolv.conf ]; then
-            { for d in $dns; do echo "nameserver $d"; done; } > /etc/resolv.conf
-        fi
-        echo "$ip" > "$LEASE"
-        exit 0 ;;
+        [ "$(cat "$LEASE" 2>/dev/null)" = "$ip/${mask:-24}" ] && exit 0
+        if [ -e "$LEASE.first" ]; then
+            rm -f "$LEASE.first"; FW_START=1; apply_lease; exit 0
+        fi ;;
     leasefail|nak)
         exit 0 ;;
 esac
@@ -65,25 +210,46 @@ set -u
 say() { printf '%s\n' "$*"; }
 die() { printf 'wifi-client: %s\n' "$*" >&2; exit 1; }
 [ "$(id -u)" = 0 ] || die "run as root"
-[ -e "/sys/class/net/$IFACE" ] || die "$IFACE does not exist (is the Wi-Fi driver loaded? mu300-wifi)"
+# (what the boot service runs without a join does not need the radio, which may still be loading)
+case ${1:-} in lan6-restore|leftovers) ;; *)
+    [ -e "/sys/class/net/$IFACE" ] || die "$IFACE does not exist (is the Wi-Fi driver loaded? mu300-wifi)" ;;
+esac
 
 conf_get() { [ -r "$CONF" ] && sed -n "s/^$1=//p" "$CONF" | tail -n1; }
-is_openwrt() { [ -e /etc/openwrt_release ]; }
+
+# Only one of these at a time (the original's flock): the boot's join, the toolkit's connect or disconnect, the lease
+# handler and the link events would otherwise change the rules, the radio and the hotspot under each other; the IPv6
+# daemon takes it too, without waiting (it tries again shortly), so the holders here are short and waiting is safe (no
+# flock -w: busybox's has none). Whatever is started under it and may leave something running gets its descriptor
+# closed (9>&-) and its output elsewhere: the daemons (supplicant, udhcpc, wpa_cli), and mu300-uplink-share (fw4), the
+# dnsmasq restart and "wifi up", whose scripts can leave a job behind (an extension's fw4 include: OpenClash's
+# "check_core_status &") that would hold the lock, or a caller's pipe, after wifi-client has gone.
+lock() { command -v flock >/dev/null 2>&1 || return 0; exec 9>"$LOCK" && flock 9; }
+unlock() { command -v flock >/dev/null 2>&1 && flock -u 9; true; }
+
+iface_type() { iw dev "$IFACE" info 2>/dev/null | sed -n 's/^[[:space:]]*type //p'; }
 
 ap_active() {  # ask the interface, not only the service: hostapd can also be running without it
-    [ "$(iw dev "$IFACE" info 2>/dev/null | sed -n 's/^[[:space:]]*type //p')" = AP ] && return 0
-    pgrep -x hostapd >/dev/null 2>&1 && return 0
-    pgrep -x wpad >/dev/null 2>&1 && return 0
-    is_openwrt || [ "$(systemctl is-active mu300-hotspot 2>/dev/null)" = active ]
+    [ "$(iface_type)" = AP ] && return 0
+    if is_openwrt; then
+        # not the processes: OpenWrt's wpad runs hostapd and wpa_supplicant whether or not an access point is set up.
+        # The saved setting says it: the hotspot's interface (the first wifi-iface) and its radio both on.
+        r=$(uci -q get wireless.@wifi-iface[0].device) || return 1
+        [ "$(uci -q get wireless.@wifi-iface[0].disabled)" != 1 ] && [ "$(uci -q get "wireless.$r.disabled")" != 1 ]
+    else
+        pgrep -x hostapd >/dev/null 2>&1 && return 0
+        pgrep -x wpad >/dev/null 2>&1 && return 0
+        [ "$(systemctl is-active mu300-hotspot 2>/dev/null)" = active ]
+    fi
 }
 
-stop_ap() {  # remember whether it was on, so "disconnect" can put it back
+stop_ap() {  # remember whether it was on, so that leaving gives it back
     ap_active || return 0
-    : > "$AP_FLAG"
+    mkdir -p "${AP_FLAG%/*}" && : > "$AP_FLAG"
     if is_openwrt; then
         # netifd would put the access point back on the same radio at the next reload
+        # (no "wifi down": the radio is a station here, and netifd deletes one that is not connected)
         uci -q set wireless.@wifi-iface[0].disabled=1 && uci -q commit wireless
-        wifi down >/dev/null 2>&1 || true
     else
         systemctl stop mu300-hotspot >/dev/null 2>&1 || true
     fi
@@ -92,8 +258,6 @@ stop_ap() {  # remember whether it was on, so "disconnect" can put it back
     ip link set "$IFACE" nomaster 2>/dev/null || true
     sleep 1
 }
-
-iface_type() { iw dev "$IFACE" info 2>/dev/null | sed -n 's/^[[:space:]]*type //p'; }
 
 ap_mode_hint() {  # ap_mode_hint scan|saved
     echo "wifi-client: the radio is an access point right now, and this driver cannot turn it back into a" >&2
@@ -124,22 +288,109 @@ start_ap() {
     rm -f "$AP_FLAG"
     if is_openwrt; then
         uci -q set wireless.@wifi-iface[0].disabled=0 && uci -q commit wireless
-        wifi up >/dev/null 2>&1 || true
+        wifi up >/dev/null 2>&1 9>&- || true
     else
         systemctl start mu300-hotspot >/dev/null 2>&1 || true
     fi
 }
 
+# leaving: the hotspot back if it was on when the client took the radio, and only then - one the user had switched off
+# stays off (Ubuntu: always, as before)
+give_back_ap() {
+    if is_openwrt; then [ ! -e "$AP_FLAG" ] || start_ap
+    else start_ap; fi
+}
+
+# Everything the client set up goes, in this order: the link events (the supplicant's going would look like a lost link
+# to them), the lease and udhcpc, the supplicant, the address, and - on OpenWrt, only once the radio is off that network
+# - the sharing rules: until then they are what keeps it out. 1 when the radio is still on it: then nothing else may take
+# the radio either (no hotspot, no other network).
 stop_client() {
     rm -f "$ACTIVE"
+    [ -s "$EVENTS_PID" ] && kill "$(cat "$EVENTS_PID")" 2>/dev/null
+    rm -f "$EVENTS_PID"
+    ! is_openwrt || share stop wifi-client
     # the lease handler put the network's resolver on this link; leaving it there points DNS at a network the
     # device is no longer on
     command -v resolvectl >/dev/null 2>&1 && resolvectl revert "$IFACE" 2>/dev/null || true
     [ -s "$LEASE.pid" ] && kill "$(cat "$LEASE.pid")" 2>/dev/null
     pkill -f "udhcpc -i $IFACE" 2>/dev/null || true
+    if is_openwrt; then   # no pkill there
+        wpa_cli -i "$IFACE" terminate >/dev/null 2>&1 && sleep 1
+        openwrt_dns >/dev/null 2>&1
+    fi
     pkill -f "wpa_supplicant -B -i $IFACE" 2>/dev/null || true
-    rm -f "$LEASE" "$LEASE.pid" "$WPACONF"
+    rm -f "$LEASE" "$LEASE.pid" "$LEASE.fail" "$LEASE.first" "$LEASE.nets" "$WPACONF"
     ip -4 addr flush dev "$IFACE" 2>/dev/null || true
+    is_openwrt || return 0
+    # wlan0's IPv6 settings back, and what the network gave it gone (addresses, default and prefix routes); the LAN's
+    # IPv6 back if it was paused
+    share station-off wifi-client "$IFACE"
+    share resume
+    if iw dev "$IFACE" link 2>/dev/null | grep -q '^Connected to'; then
+        echo "wifi-client: $IFACE is still on the network, so its firewall rules stay" >&2
+        return 1
+    fi
+    # (left over while wlan0 is the hotspot, they do nothing: a port of br-lan; the next join or disconnect retries)
+    share withdraw wifi-client "$IFACE" || echo "wifi-client: fw4 would not reload, and still has the rules for $IFACE" >&2
+    return 0
+}
+
+# a join that did not work: the client down, and the hotspot back if it was on - but not while the radio is still on
+# that network
+abort_join() { stop_client && [ -e "$AP_FLAG" ] && start_ap; true; }
+
+# udhcpc's later leases (see the top): another address, or the lease lost. A lease is never dropped: it waits for the
+# lock (no holder waits for udhcpc - the join applies the first lease itself, and the link events and a disconnect only
+# signal it), and then counts only while the client is up and udhcpc is this session's (it rewrites its pid file once in
+# the background): one that waited while the client left, or left and joined again, belongs to the old one. The old
+# address goes first - nothing is forwarded to wlan0 while the rules change - and the new lease is applied as a join's.
+lease_changed() {  # lease_changed deconfig|bound|renew
+    [ -e "$ACTIVE" ] || exit 0
+    lock
+    [ -e "$ACTIVE" ] && [ "$PPID" = "$(cat "$LEASE.pid" 2>/dev/null)" ] || exit 0
+    ip -4 addr flush dev "$IFACE" 2>/dev/null
+    rm -f "$LEASE"
+    if [ "$1" = deconfig ]; then
+        drop_dns
+        log "the lease from the network is gone: $IFACE has no address (mobile data carries the traffic)"
+        exit 0
+    fi
+    if ! apply_lease; then
+        log "new address from the network, not used: $(cat "$LEASE.fail" 2>/dev/null)"
+        exit 1
+    fi
+    log "new address from the network: $ip/${mask:-24}"
+    exit 0
+}
+
+# The supplicant's link events (wpa_cli -a, started once joined): off the network (out of range, the access point
+# gone), its address and with it the routes go at once, so that mobile data carries the traffic, udhcpc gives the lease
+# up and the IPv6 daemon drops wlan0's IPv6; back on it (perhaps another access point of the same network), the daemon
+# has the kernel solicit an RA (it sends one by itself only when the link first comes up) and the network gets its time
+# for IPv6 again, and udhcpc asks again, its lease going through lease_changed. The rules stay throughout. Only this
+# session's wpa_cli counts: an event that waited for the lock while the client left and joined again belongs to the old
+# one. The lock is let go before udhcpc and the daemon are woken, for their own turns.
+event() {  # event CONNECTED|DISCONNECTED
+    lock
+    [ -e "$ACTIVE" ] && [ -s "$EVENTS_PID" ] && [ "$PPID" = "$(cat "$EVENTS_PID" 2>/dev/null)" ] || exit 0
+    dhcp=$(cat "$LEASE.pid" 2>/dev/null)
+    case $1 in
+        DISCONNECTED)
+            ip -4 addr flush dev "$IFACE" 2>/dev/null
+            rm -f "$LEASE"
+            drop_dns
+            log "link lost: $IFACE has no address until it is back (mobile data carries the traffic)"
+            unlock
+            ! is_openwrt || share signal wifi-client lost
+            [ -z "$dhcp" ] || kill -USR2 "$dhcp" 2>/dev/null ;;
+        CONNECTED)
+            log "link back: asking the network for an address again"
+            unlock
+            ! is_openwrt || share signal wifi-client link
+            [ -z "$dhcp" ] || kill -USR1 "$dhcp" 2>/dev/null ;;
+    esac
+    exit 0
 }
 
 scan() {
@@ -185,11 +436,19 @@ scan() {
     ' | sort -rn | awk -F'\t' '!seen[$3]++ && $3 != "" { printf "%4s dBm  %-5s  %s\n", $1, $2, $3 }'
 }
 
-dhcp_run() {  # Ubuntu ships busybox without the applet symlinks, so udhcpc may only exist as "busybox udhcpc"
+# The first lease, waited for; udhcpc then stays in the background to renew it (the lease handler at the top, and
+# lease_changed). Ubuntu ships busybox without the applet symlinks, so udhcpc may only exist as "busybox udhcpc".
+dhcp_run() {
+    : > "$LEASE.first"
+    dhcp_client; rc=$?
+    rm -f "$LEASE.first"
+    return "$rc"
+}
+dhcp_client() {
     if command -v udhcpc >/dev/null 2>&1; then
-        udhcpc -i "$IFACE" -n -q -t 8 -s "$0" -p "$LEASE.pid" >/dev/null 2>&1
+        udhcpc -i "$IFACE" -n -t 8 -s "$SELF" -p "$LEASE.pid" </dev/null >/dev/null 2>&1 9>&-
     elif command -v busybox >/dev/null 2>&1; then
-        busybox udhcpc -i "$IFACE" -n -q -t 8 -s "$0" -p "$LEASE.pid" >/dev/null 2>&1
+        busybox udhcpc -i "$IFACE" -n -t 8 -s "$SELF" -p "$LEASE.pid" </dev/null >/dev/null 2>&1 9>&-
     else
         return 1
     fi
@@ -212,10 +471,32 @@ save_network() {  # save_network SSID [PASS]
       echo "METRIC=$(conf_get METRIC | grep -E '^[0-9]+$' || echo 50)"; } > "$CONF"
 }
 
+# OpenWrt has no wpa_passphrase. The name goes in as hex, the passphrase as it is, up to the last quote (the file is
+# root's alone); only a # after an odd number of quotes would start a comment there. The control socket is where
+# wpa_cli looks for it: /run and /var/run are two directories on OpenWrt.
+openwrt_wpaconf() {  # openwrt_wpaconf SSID [PASS]
+    printf 'ctrl_interface=/var/run/wpa_supplicant\nnetwork={\n'
+    printf '\tssid=%s\n' "$(printf '%s' "$1" | od -An -v -tx1 | tr -d ' \n')"
+    if [ -z "${2:-}" ]; then
+        printf '\tkey_mgmt=NONE\n}\n'
+    else
+        ! printf '%s' "$2" | grep -Eq '^[^"]*"([^"]*"[^"]*")*[^"]*#' || return 1
+        printf '\tpsk="%s"\n\tkey_mgmt=WPA-PSK\n}\n' "$2"
+    fi
+}
+
 connect() {  # connect SSID [PASS]
     ssid=$1; psk=${2:-}
+    FW_START=1
     command -v wpa_supplicant >/dev/null || die "wpa_supplicant is not installed"
-    stop_client
+    # before anything is touched: a typo must not cost the hotspot or the connection that is up
+    if [ -n "$psk" ]; then
+        [ ${#psk} -ge 8 ] || die "a WPA passphrase must be at least 8 characters"
+    fi
+    if is_openwrt; then
+        openwrt_wpaconf "$ssid" "$psk" >/dev/null || die "could not build the wpa_supplicant configuration"
+    fi
+    stop_client || die "could not take $IFACE off the network it is on: not joining another"
     if ! prepare_station; then
         save_network "$ssid" "$psk"
         ap_mode_hint saved
@@ -223,8 +504,9 @@ connect() {  # connect SSID [PASS]
     fi
 
     umask 077
-    if [ -n "$psk" ]; then
-        [ ${#psk} -ge 8 ] || die "a WPA passphrase must be at least 8 characters"
+    if is_openwrt; then
+        openwrt_wpaconf "$ssid" "$psk" > "$WPACONF" || die "could not build the wpa_supplicant configuration"
+    elif [ -n "$psk" ]; then
         # wpa_passphrase hashes it, so the plain passphrase is not written to /run
         { echo "ctrl_interface=/run/wpa_supplicant"; wpa_passphrase "$ssid" "$psk"; } > "$WPACONF" \
             || die "could not build the wpa_supplicant configuration"
@@ -232,9 +514,20 @@ connect() {  # connect SSID [PASS]
         printf 'ctrl_interface=/run/wpa_supplicant\nnetwork={\n\tssid="%s"\n\tkey_mgmt=NONE\n}\n' "$ssid" > "$WPACONF"
     fi
 
-    wpa_supplicant -B -i "$IFACE" -c "$WPACONF" >/dev/null 2>&1 || die "wpa_supplicant did not start"
+    # OpenWrt: the sharing rules first (see above); without them the device does not go onto that network. wlan0 takes
+    # the network's RA from the link's first (before the supplicant)
+    if is_openwrt && ! share register wifi-client "$IFACE" --start-firewall; then
+        abort_join
+        die "the firewall (fw4) would not take the rules for $IFACE (is it off, or is there no zone named wan?):" \
+            "not joining without them"
+    fi
+    ! is_openwrt || share station-on wifi-client "$IFACE"
+    if ! wpa_supplicant -B -i "$IFACE" -c "$WPACONF" </dev/null >/dev/null 2>&1 9>&-; then
+        abort_join
+        die "wpa_supplicant did not start"
+    fi
     if ! wait_connected 25; then
-        stop_client; [ -e "$AP_FLAG" ] && start_ap
+        abort_join
         die "could not join '$ssid' (wrong password, out of range, or WPA3/SAE - which this driver cannot do)"
     fi
 
@@ -242,13 +535,20 @@ connect() {  # connect SSID [PASS]
     dhcp_run || say "no DHCP client (busybox udhcpc) found - set the address by hand"
     addr=$(ip -4 -br addr show "$IFACE" 2>/dev/null | awk '{print $3}')
     if [ -z "$addr" ]; then
-        stop_client; [ -e "$AP_FLAG" ] && start_ap
-        die "joined $ssid but got no address from it (no DHCP server?)"
+        why=$(cat "$LEASE.fail" 2>/dev/null)
+        abort_join
+        die "joined $ssid but ${why:-got no address from it (no DHCP server?)}"
     fi
 
     save_network "$ssid" "$psk"
     rm -f "$SCANMODE"
-    : > "$ACTIVE"
+    # (the session: the link and IPv6 events of an older client do not touch this one)
+    echo "$$" > "$ACTIVE"
+    # from now on the supplicant's events keep the address in step with the link (event)
+    wpa_cli -i "$IFACE" -a "$SELF" -B -P "$EVENTS_PID" </dev/null >/dev/null 2>&1 9>&- ||
+        say "the link is not watched (wpa_cli -a did not start): if it drops and comes back, run wifi-client up"
+    # the IPv6 daemon, while joined: it solicits the network's RA now and follows wlan0's IPv6 (see above)
+    ! is_openwrt || share start wifi-client "$IFACE"
     say "connected: $ssid  $addr"
     status
 }
@@ -263,6 +563,8 @@ status() {
         [ -n "$sig" ] && printf 'signal      %s\n' "$sig"
         printf 'address     %s\n' "$(ip -4 -br addr show "$IFACE" 2>/dev/null | awk '{print $3}')"
         printf 'route       %s\n' "$(ip -4 route show default dev "$IFACE" 2>/dev/null | head -1)"
+        # (from fw4's live ruleset and the kernel, not from what this script last did)
+        ! is_openwrt || share status wifi-client "$IFACE"
     elif ap_active; then
         printf 'mode        hotspot (this device is the access point)\n'
         printf 'network     %s\n' "$(sed -n 's/^SSID=//p' /etc/mu300/hotspot.conf 2>/dev/null | head -1)"
@@ -277,15 +579,25 @@ status() {
 
 case ${1:-status} in
     scan) scan ;;
-    connect) shift; [ -n "${1:-}" ] || die "usage: wifi-client connect SSID [PASSWORD]"; connect "$@" ;;
+    connect) shift; [ -n "${1:-}" ] || die "usage: wifi-client connect SSID [PASSWORD]"; lock; connect "$@" ;;
     up)
+        lock
         ssid=$(conf_get SSID)
         # not an error: the boot service runs this on every device, most of which have no saved network
         [ -n "$ssid" ] || { say "no saved network (wifi-client connect SSID PASSWORD)"; exit 0; }
         [ "$(conf_get ENABLE)" = 1 ] || { say "the saved network is disabled (ENABLE=0 in $CONF)"; exit 0; }
         connect "$ssid" "$(conf_get PSK)" ;;
-    disconnect) stop_client; rm -f "$SCANMODE"; start_ap; say "disconnected" ;;
-    forget) stop_client; rm -f "$CONF" "$SCANMODE"; start_ap; say "the saved network was deleted" ;;
+    disconnect) lock; stop_client || exit 1; rm -f "$SCANMODE"; give_back_ap; say "disconnected" ;;
+    forget) lock; stop_client || exit 1; rm -f "$CONF" "$SCANMODE"; give_back_ap; say "the saved network was deleted" ;;
+    deconfig|bound|renew)   # (udhcpc's later leases, see the top)
+        lease_changed "$1" ;;
+    lan6-restore) lock; share resume ;;  # (the boot service) a pause of the LAN's IPv6 a crash or a reboot left behind
+    leftovers)   # (the boot service, when nothing was joined) what a crash, a reboot while joined or a restored backup left
+        lock; [ ! -e "$ACTIVE" ] || exit 0
+        share withdraw wifi-client "$IFACE" >/dev/null 2>&1
+        give_back_ap ;;
+    "$IFACE")               # (wpa_cli -a) the supplicant's link events
+        case ${2:-} in CONNECTED|DISCONNECTED) event "$2" ;; esac ;;
     scan-mode)
         case ${2:-} in
             on) mkdir -p /etc/mu300; : > "$SCANMODE"

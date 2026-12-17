@@ -18,6 +18,7 @@ GIT_CHECKOUT = bool(shutil.which('git')) and subprocess.run(
 UCODE_STUBS = TOP / 'tests/ucode-stubs'
 UCODE_MODULES = TOP / 'openwrt/luci-app-mu300/root/usr/share/ucode'
 UCODE_BASE_MODULES = TOP / 'rootfs/overlay/usr/share/ucode'
+UCODE_OPENWRT_MODULES = TOP / 'openwrt/overlay/usr/share/ucode'
 
 
 def missing(*needs):
@@ -81,7 +82,7 @@ def openwrt_test_metadata():
 
 def ucode_paths():
     return ['-L', f'{UCODE_STUBS}/*.uc', '-L', f'{UCODE_MODULES}/*.uc',
-            '-L', f'{UCODE_BASE_MODULES}/*.uc']
+            '-L', f'{UCODE_BASE_MODULES}/*.uc', '-L', f'{UCODE_OPENWRT_MODULES}/*.uc']
 
 
 def ucode():

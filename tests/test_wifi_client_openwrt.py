@@ -1,0 +1,730 @@
+"""wifi-client on OpenWrt, where wpa_passphrase and pkill do not exist, wpa_cli looks for its socket in /var/run (not
+/run), dnsmasq is the resolver and netifd owns the radio; and its boot service, which build-rootfs.sh enables. Ubuntu
+keeps wpa_passphrase's hash and its own commands. The scripts run on a fake / with stubs for what touches the device.
+
+The sharing with the LAN and the IPv6 that follows the network are mu300.uplink-share's (its own test:
+tests/test_uplink_share.py; with packets: tests/test_wifi_client_sharing.py). Here the shell's part: when it calls the
+module (a stand-in that logs and refuses on cue) against the supplicant, the lease and the address - the rules before
+the supplicant and the subnet before the address, gone once the radio has left; the lease renewed and followed, never
+dropped while the lock is busy; the link events, and the daemon told after the lock is let go; one wifi-client at a
+time; the hotspot given back only when it was on; the boot service's leftovers."""
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import time
+
+from helpers import BIN, TOP, ShellTest
+
+INIT = TOP / 'openwrt/overlay/etc/init.d/mu300-wifi-client'
+BUILD = TOP / 'openwrt/build-rootfs.sh'
+PSKHEX = 'ab' * 32
+LOG = 'echo "$(basename "$0") $*" >> "$STUBLOG/events"\n'
+JOB = '[ ! -e "$STUBLOG/leave-job" ] || /bin/sleep 3 </dev/null >/dev/null 2>&1 &\n'
+# mu300.uplink-share's CLI as far as the shell sees it: register refuses without fw4 loaded (only --start-firewall
+# starts a firewall that is enabled), on share-refuse, or with networks on share-nonets; withdraw fails on share-stuck;
+# status prints two lines; every call logs "share ARGS", and whether the client's lock was free then
+SHARE = LOG.replace('basename "$0"', 'echo share') + \
+    """if command -v flock >/dev/null 2>&1; then
+  flock -n "$STUBLOG/root/run/mu300-wifi-client.lock" true && echo "lock free: $1 $3" >> "$STUBLOG/locks" ||
+      echo "lock held: $1 $3" >> "$STUBLOG/locks"
+fi
+case "$1" in
+  register) shift 3; start=; nets=
+            for a; do case $a in --start-firewall) start=1 ;; *) nets="$nets $a" ;; esac; done
+            [ ! -e "$STUBLOG/share-refuse" ] || exit 1
+            if [ ! -e "$STUBLOG/fw4-up" ]; then
+              [ -n "$start" ] && [ ! -e "$STUBLOG/fw-disabled" ] || exit 1
+              : > "$STUBLOG/fw4-up"
+            fi
+            [ -z "$nets" ] || [ ! -e "$STUBLOG/share-nonets" ] || exit 1
+            echo "${nets# }" > "$STUBLOG/shared"
+            [ ! -e "$STUBLOG/leave-job" ] || /bin/sleep 3 </dev/null >/dev/null 2>&1 & ;;
+  withdraw) [ ! -e "$STUBLOG/share-stuck" ] || exit 1; rm -f "$STUBLOG/shared"
+            [ ! -e "$STUBLOG/leave-job" ] || /bin/sleep 3 </dev/null >/dev/null 2>&1 & ;;
+  status) echo "sharing     (the module's line for $3)"; echo "ipv6        (the module's IPv6 line)" ;;
+esac
+exit 0
+"""
+# uci as wifi-client still uses it: dnsmasq's section, the LAN's address, the hotspot (the first wifi-iface on radio0,
+# its saved "disabled" $STUBLOG/ap-disabled, missing: on)
+UCI = LOG + """case "$*" in
+  "-q -X show dhcp.@dnsmasq[0]") printf "dhcp.cfg01411c=dnsmasq\\ndhcp.cfg01411c.local=x\\n" ;;
+  *.noresolv) [ -e "$STUBLOG/noresolv" ] && echo 1 || exit 1 ;;
+  "-q get network.lan.ipaddr") cat "$STUBLOG/lan-ipaddr" 2>/dev/null || exit 1 ;;
+  "-q get network.lan.netmask") cat "$STUBLOG/lan-netmask" 2>/dev/null || exit 1 ;;
+  "-q get wireless.@wifi-iface[0].device") echo radio0 ;;
+  "-q get wireless.@wifi-iface[0].disabled") cat "$STUBLOG/ap-disabled" 2>/dev/null || exit 1 ;;
+  "-q set wireless.@wifi-iface[0].disabled="*) echo "${3#*=}" > "$STUBLOG/ap-disabled" ;;
+  "-q get "*) exit 1 ;;
+esac"""
+REGISTER = 'share register wifi-client wlan0 --start-firewall'
+
+
+class OpenWrtWifiClient(ShellTest):
+    def setUp(self):
+        super().setUp()
+        self.root = self.tmp / 'root'
+        for d in ('sys/class/net/wlan0', 'etc/mu300', 'etc/init.d', 'run', 'tmp', 'usr/libexec'):
+            (self.root / d).mkdir(parents=True)
+        # (not /var/run: the control socket's directory is only a line in the supplicant's configuration)
+        text = re.sub(r'(?<![\w/}])(/(?:etc|run|sys|tmp|usr/libexec)/)', lambda m: f'{self.root}{m[1]}',
+                      (BIN / 'wifi-client').read_text())
+        self.wifi = self.tmp / 'wifi-client'
+        self.wifi.write_text(text)
+        self.wifi.chmod(0o755)
+        share = self.root / 'usr/libexec/mu300-uplink-share'
+        share.write_text('#!/bin/sh\n' + SHARE)
+        share.chmod(0o755)
+        self.conf = self.root / 'etc/mu300/wifi-client.conf'
+        self.dns = self.root / 'tmp/dnsmasq.cfg01411c.d/mu300-wifi-client.conf'
+        self.lock = self.root / 'run/mu300-wifi-client.lock'
+        self.flag = self.root / 'etc/mu300/wifi-client-had-ap'
+        self.active = self.root / 'run/mu300-wifi-client.active'
+        self.lease_pid = self.root / 'run/mu300-wifi-client.dhcp.pid'
+        dnsmasq = self.root / 'etc/init.d/dnsmasq'
+        dnsmasq.write_text('#!/bin/sh\n[ "$1" = running ] && { [ -e "$STUBLOG/dnsmasq-up" ]; exit; }\n'
+                           'echo "dnsmasq $*" >> "$STUBLOG/events"\n' + JOB)
+        dnsmasq.chmod(0o755)
+        self.stub('id', 'echo 0')
+        self.stub('sleep', 'exit 0')
+        self.stub('rfkill', 'exit 0')
+        self.stub('systemctl', LOG)
+        self.stub('wifi', LOG + JOB)
+        self.stub('logger', LOG)
+        self.stub('pgrep', 'exit 1')
+        # OpenWrt has no pkill (and the host's would kill other processes that match)
+        self.stub('pkill', 'exit 127')
+        self.stub('iw', 'case "$*" in *info) printf "\\ttype managed\\n" ;;\n'
+                  '  *link) [ -e "$STUBLOG/assoc" ] && echo "Connected to 02:00:00:00:00:01 (on wlan0)" || echo "Not connected." ;;\nesac')
+        # the supplicant: the configuration it was started with, joined at once unless $STUBLOG/never
+        self.stub('wpa_supplicant', LOG + 'cp "$5" "$STUBLOG/used"; : > "$STUBLOG/supplicant"')
+        self.stub('wpa_cli', LOG + 'case "$3" in\n'
+                  '  status) [ -e "$STUBLOG/supplicant" ] || exit 1\n'
+                  '          [ -e "$STUBLOG/never" ] && echo wpa_state=SCANNING || printf "wpa_state=COMPLETED\\nssid=x\\n" ;;\n'
+                  '  terminate) [ -e "$STUBLOG/supplicant" ] || exit 1; rm "$STUBLOG/supplicant" ;;\nesac')
+        # the first lease, from udhcpc (which writes its pid file again once in the background: the tests do that)
+        self.stub('udhcpc', LOG + 'exec env interface=wlan0 ip=10.20.30.61 mask=24 router=10.20.30.1 dns="10.20.30.1 10.20.30.2" '
+                                  f'"{self.wifi}" bound')
+        self.stub('ip', LOG + 'case "$*" in\n'
+                  '  "-4 route show default") cat "$STUBLOG/routes" 2>/dev/null ;;\n'
+                  '  "-4 addr add "*" dev wlan0") echo "$4" > "$STUBLOG/addr" ;;\n'
+                  '  "-4 addr flush dev wlan0") rm -f "$STUBLOG/addr" ;;\n'
+                  '  "-4 -br addr show wlan0") [ ! -e "$STUBLOG/addr" ] || echo "wlan0 UP $(cat "$STUBLOG/addr")" ;;\n'
+                  '  "-4 -o addr show dev br-lan") [ ! -e "$STUBLOG/br-lan" ] || cat "$STUBLOG/br-lan" ;;\nesac')
+        self.stub('uci', UCI)
+
+    def fresh(self, openwrt=True, firewall=True):
+        for name in ('events', 'locks', 'used', 'supplicant', 'never', 'noresolv', 'dnsmasq-up', 'addr', 'assoc', 'shared',
+                     'fw4-up', 'fw-disabled', 'share-refuse', 'share-nonets', 'share-stuck', 'ap-disabled', 'lan-ipaddr',
+                     'lan-netmask', 'br-lan', 'routes', 'leave-job'):
+            (self.tmp / name).unlink(missing_ok=True)
+        # the firewall is up, as it is for any join but the one at boot
+        if firewall:
+            (self.tmp / 'fw4-up').touch()
+        for path in (self.conf, self.dns, self.flag, *(self.root / 'run').iterdir()):
+            path.unlink(missing_ok=True)
+        release = self.root / 'etc/openwrt_release'
+        release.write_text("DISTRIB_ID='OpenWrt'\n") if openwrt else release.unlink(missing_ok=True)
+
+    def events(self):
+        path = self.tmp / 'events'
+        return path.read_text().splitlines() if path.exists() else []
+
+    def shares(self, events=None):
+        return [e for e in (self.events() if events is None else events) if e.startswith('share ')]
+
+    def connect(self, shell, *args):
+        return self.script(shell, self.wifi, 'connect', *args)
+
+    def assertBefore(self, events, *steps):
+        at = [next((i for i, e in enumerate(events) if e.startswith(s)), None) for s in steps]
+        self.assertNotIn(None, at, f'{steps} in {events}')
+        self.assertEqual(at, sorted(at), f'{steps} out of order in {events}')
+
+    def lease(self, shell, action, **lease):
+        """udhcpc's later call, from a parent whose pid is in the pid file, as udhcpc's once in the background (gone
+        afterwards: a disconnect signals that pid)."""
+        return subprocess.run(['sh', '-c', 'echo $$ > "$0"; "$@"; exit $?', str(self.lease_pid), *shell, str(self.wifi),
+                               action], capture_output=True, text=True, env=self.env(**lease), timeout=60)
+
+    def test_password_without_wpa_passphrase(self):
+        self.stub('wpa_passphrase', LOG + 'exit 127')
+        for shell in self.each_shell():
+            for ssid, password in (('Home', 'plain pass#1'), ('Test "Net" \\back ü', 'pa"ss\\wo rd $x ü\''),
+                                   (' "', '  ""# "odd  ')):
+                self.fresh()
+                r = self.connect(shell, ssid, password)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                used = (self.tmp / 'used').read_text()
+                self.assertIn('ctrl_interface=/var/run/wpa_supplicant\n', used)
+                self.assertIn(f'\tssid={ssid.encode().hex()}\n', used)
+                self.assertIn(f'\tpsk="{password}"\n', used)
+                self.assertFalse([e for e in self.events() if e.startswith('wpa_passphrase')])
+
+    def test_a_password_the_file_cannot_say_is_refused(self):
+        # the reader takes a # after an odd number of quotes for a comment, and would join with half the password;
+        # refused, like one that is too short, before anything is touched: the hotspot stays as it is
+        for shell in self.each_shell():
+            for password, why in (('a"b#cdefgh', 'could not build'), ('a"b"c"d#ef', 'could not build'),
+                                  ('short', 'at least 8 characters')):
+                self.fresh()
+                r = self.connect(shell, 'Home', password)
+                self.assertEqual(r.returncode, 1)
+                self.assertIn(why, r.stderr)
+                self.assertFalse((self.tmp / 'used').exists())
+                self.assertFalse([e for e in self.events() if e.startswith(('uci -q set wireless', 'wpa_cli', 'share'))])
+
+    def test_open_network(self):
+        for shell in self.each_shell():
+            self.fresh()
+            r = self.connect(shell, 'Cafe # 1')
+            self.assertEqual(r.returncode, 0, r.stderr)
+            used = (self.tmp / 'used').read_text()
+            self.assertIn(f'\tssid={b"Cafe # 1".hex()}\n\tkey_mgmt=NONE\n', used)
+            self.assertNotIn('psk', used)
+
+    def test_the_networks_dns_servers_reach_dnsmasq(self):
+        for shell in self.each_shell():
+            self.fresh()
+            (self.tmp / 'dnsmasq-up').touch()
+            self.assertEqual(self.connect(shell, 'Home', 'password1').returncode, 0)
+            self.assertEqual(self.dns.read_text(), 'server=10.20.30.1\nserver=10.20.30.2\n')
+            self.assertEqual(self.events().count('dnsmasq restart'), 1)
+            self.assertEqual(self.script(shell, self.wifi, 'disconnect').returncode, 0)
+            self.assertFalse(self.dns.exists())
+            self.assertEqual(self.events().count('dnsmasq restart'), 2)
+            # at the boot join dnsmasq is not up yet and reads the directory when it starts
+            self.fresh()
+            self.assertEqual(self.connect(shell, 'Home', 'password1').returncode, 0)
+            self.assertTrue(self.dns.exists())
+            self.assertNotIn('dnsmasq restart', self.events())
+            # "noresolv": only the servers the user chose
+            self.fresh()
+            (self.tmp / 'noresolv').touch()
+            self.assertEqual(self.connect(shell, 'Home', 'password1').returncode, 0)
+            self.assertFalse(self.dns.exists())
+
+    def test_the_radio_is_kept_and_given_back(self):
+        for shell in self.each_shell():
+            self.fresh()
+            self.assertEqual(self.connect(shell, 'Home', 'password1').returncode, 0)
+            # netifd deletes a station that is not connected when the Wi-Fi goes down
+            self.assertNotIn('wifi down', self.events())
+            self.assertIn('uci -q set wireless.@wifi-iface[0].disabled=1', self.events())
+            self.assertEqual(self.script(shell, self.wifi, 'disconnect').returncode, 0)
+            self.assertFalse((self.tmp / 'supplicant').exists(), 'the supplicant is still running')
+            self.assertIn('uci -q set wireless.@wifi-iface[0].disabled=0', self.events())
+            self.assertEqual(self.events()[-1], 'wifi up')
+            # a join that fails ends the same way
+            self.fresh()
+            (self.tmp / 'never').touch()
+            self.assertEqual(self.connect(shell, 'Home', 'password1').returncode, 1)
+            self.assertFalse((self.tmp / 'supplicant').exists())
+            self.assertEqual(self.events()[-1], 'wifi up')
+
+    def test_a_hotspot_switched_off_stays_off(self):
+        # On OpenWrt the hotspot counted as on whatever its setting (the processes of wpad always run, and the check
+        # ended in "is_openwrt ||"), so leaving, and every failed join, switched on a hotspot the user had switched off
+        for shell in self.each_shell():
+            for leave in ('disconnect', 'forget', 'failed join', 'no address'):
+                self.fresh()
+                (self.tmp / 'ap-disabled').write_text('1\n')
+                if leave == 'failed join':
+                    (self.tmp / 'never').touch()
+                if leave == 'no address':
+                    (self.tmp / 'share-nonets').touch()
+                r = self.connect(shell, 'Home', 'password1')
+                self.assertEqual(r.returncode, 0 if leave in ('disconnect', 'forget') else 1, r.stderr)
+                if r.returncode == 0:
+                    self.assertEqual(self.script(shell, self.wifi, leave).returncode, 0)
+                events = self.events()
+                self.assertFalse([e for e in events if e.startswith(('wifi', 'uci -q set wireless'))], (leave, events))
+                self.assertEqual((self.tmp / 'ap-disabled').read_text(), '1\n')
+                self.assertFalse(self.flag.exists())
+                self.assertIn('mode        off', self.script(shell, self.wifi, 'status').stdout)
+
+    def test_the_hotspot_comes_back_after_a_reboot_in_between(self):
+        # the setting that keeps netifd off the radio is saved, so the boot join after a reboot finds the hotspot off -
+        # by wifi-client's doing: leaving gives it back all the same
+        for shell in self.each_shell():
+            self.fresh()
+            self.assertEqual(self.connect(shell, 'Home', 'password1').returncode, 0)
+            self.assertTrue(self.flag.exists())
+            for path in (self.root / 'run').iterdir():   # the reboot: /run is gone, the radio a station again
+                path.unlink()
+            (self.tmp / 'supplicant').unlink()
+            (self.tmp / 'addr').unlink()
+            self.assertEqual(self.script(shell, self.wifi, 'up').returncode, 0)
+            self.assertEqual(self.script(shell, self.wifi, 'disconnect').returncode, 0)
+            self.assertEqual(self.events()[-3:], ['uci -q set wireless.@wifi-iface[0].disabled=0', 'uci -q commit wireless',
+                                                  'wifi up'])
+            self.assertFalse(self.flag.exists())
+
+    def test_ubuntu_is_unchanged(self):
+        self.stub('wpa_passphrase', LOG + f'printf \'network={{\\n\\tssid="%s"\\n\\tpsk={PSKHEX}\\n}}\\n\' "$1"')
+        self.stub('resolvectl', LOG)
+        self.stub('pkill', LOG + 'case "$*" in *wpa_supplicant*) rm -f "$STUBLOG/supplicant" ;; esac')
+        for shell in self.each_shell():
+            self.fresh(openwrt=False)
+            self.assertEqual(self.connect(shell, 'Home', 'password1').returncode, 0)
+            used = (self.tmp / 'used').read_text()
+            self.assertRegex(used, r'\Actrl_interface=\S*/run/wpa_supplicant\nnetwork=')
+            self.assertNotIn('/var/run', used)
+            self.assertIn(f'psk={PSKHEX}', used)
+            self.assertNotIn('password1', used)
+            self.assertEqual(self.script(shell, self.wifi, 'disconnect').returncode, 0)
+            events = self.events()
+            self.assertIn('resolvectl dns wlan0 10.20.30.1 10.20.30.2', events)
+            self.assertIn('pkill -f wpa_supplicant -B -i wlan0', events)
+            self.assertFalse([e for e in events if e.startswith(('uci', 'wifi', 'dnsmasq', 'wpa_cli -i wlan0 terminate'))])
+            # and no sharing there: Fusion ships OpenWrt only
+            self.assertFalse(self.shares(events))
+            # the hotspot service back as before
+            self.assertEqual(events[-1], 'systemctl start mu300-hotspot')
+
+    # ------------------------------------------------------------------------------------- sharing with the LAN
+    def test_the_steps_of_a_join_and_of_leaving(self):
+        # the rules before the supplicant (and wlan0's IPv6 settings, so the link's first RA counts), the lease's
+        # networks before its address, the daemon once joined; leaving: the daemon first, wlan0's IPv6 settings and the
+        # LAN's IPv6 back, and the rules only once the radio has left
+        for shell in self.each_shell():
+            self.fresh()
+            self.assertEqual(self.connect(shell, 'Home', 'password1').returncode, 0)
+            events = self.events()
+            self.assertBefore(events, REGISTER, 'share station-on wifi-client wlan0', 'wpa_supplicant -B -i wlan0',
+                              REGISTER + ' 10.20.30.0/24 10.20.30.1/32', 'ip -4 addr add 10.20.30.61/24',
+                              'wpa_cli -i wlan0 -a', 'share start wifi-client wlan0')
+            self.assertEqual(self.shares(events)[:1], ['share stop wifi-client'], 'a join first stops what was there')
+            self.assertEqual((self.tmp / 'shared').read_text(), '10.20.30.0/24 10.20.30.1/32\n')
+            self.assertEqual(self.root.joinpath('run/mu300-wifi-client.dhcp.nets').read_text(),
+                             '10.20.30.0/24\n10.20.30.1/32\n', 'the networks fw4 has, for the daemon')
+            done = len(self.events())
+            self.assertEqual(self.script(shell, self.wifi, 'disconnect').returncode, 0)
+            self.assertBefore(self.events()[done:], 'share stop wifi-client', 'wpa_cli -i wlan0 terminate',
+                              'ip -4 addr flush dev wlan0', 'share station-off wifi-client wlan0', 'share resume',
+                              'share withdraw wifi-client wlan0', 'wifi up')
+            self.assertFalse((self.tmp / 'shared').exists())
+
+    def test_nothing_started_under_the_lock_keeps_it(self):
+        # fw4 runs the includes of extensions (OpenClash's leaves "check_core_status &" behind), and init scripts and
+        # "wifi up" can leave jobs too: none of them may inherit the lock's descriptor, or wifi-client's next command,
+        # its lease handler and its link events wait for them
+        if not shutil.which('flock'):
+            self.skipTest('no flock')
+        free = lambda: subprocess.run(['flock', '-n', str(self.lock), 'true']).returncode == 0
+        lease = dict(interface='wlan0', ip='192.0.2.70', mask='24', router='192.0.2.1', dns='192.0.2.1')
+        for shell in self.each_shell():
+            for firewall in (True, False):
+                self.fresh(firewall=firewall)
+                (self.tmp / 'dnsmasq-up').touch()
+                (self.tmp / 'leave-job').touch()
+                self.assertEqual(self.connect(shell, 'Home', 'password1').returncode, 0)
+                self.assertTrue(free(), 'held after connect')
+                self.assertEqual(self.lease(shell, 'bound', **lease).returncode, 0)
+                self.assertTrue(free(), 'held after a lease change')
+                self.assertEqual((self.tmp / 'addr').read_text(), '192.0.2.70/24\n')
+                self.assertEqual(self.script(shell, self.wifi, 'disconnect').returncode, 0)
+                self.assertTrue(free(), 'held after disconnect')
+                self.assertIn('wifi up', self.events())
+
+    def test_only_a_join_starts_the_firewall(self):
+        # the user stopped the firewall while joined: a changed lease does not start it again - no address without the
+        # rules - while a join does (the boot join, before the firewall's own start)
+        lease = dict(interface='wlan0', ip='192.0.2.70', mask='24', router='192.0.2.1', dns='192.0.2.1')
+        for shell in self.each_shell():
+            self.fresh()
+            self.assertEqual(self.connect(shell, 'Home', 'password1').returncode, 0)
+            (self.tmp / 'fw4-up').unlink()
+            done = len(self.events())
+            self.assertEqual(self.lease(shell, 'bound', **lease).returncode, 1)
+            events = self.events()[done:]
+            self.assertIn('share register wifi-client wlan0 192.0.2.0/24 192.0.2.1/32', events)
+            self.assertFalse((self.tmp / 'fw4-up').exists())
+            self.assertFalse((self.tmp / 'addr').exists())
+            self.assertIn('logger -t wifi-client new address from the network, not used: the firewall (fw4) would not take '
+                          'the rules for its network (192.0.2.0/24)', events)
+            self.assertEqual(self.connect(shell, 'Home', 'password1').returncode, 0)
+            self.assertTrue((self.tmp / 'fw4-up').exists())
+
+    def test_mobile_datas_route_is_not_replaced(self):
+        # "route replace" keys on the metric: a wan at the Wi-Fi's 50 would lose its default route to the Wi-Fi's, and
+        # have none once the Wi-Fi goes. Refused, with the reason; another metric joins
+        for shell in self.each_shell():
+            for routes, metric, refused in (('default dev sipa_eth0 proto static scope link metric 50\n', None, True),
+                                            ('default dev sipa_eth0 proto static scope link metric 100\n', None, False),
+                                            ('default dev sipa_eth0 proto static scope link metric 100\n', '100', True),
+                                            ('default via 192.0.2.1 dev eth1 proto static\n', '0', True)):
+                self.fresh()
+                (self.tmp / 'routes').write_text(routes)
+                if metric:
+                    self.conf.write_text(f'SSID=Home\nPSK=password1\nENABLE=1\nMETRIC={metric}\n')
+                r = self.connect(shell, 'Home', 'password1')
+                self.assertEqual(r.returncode, 1 if refused else 0, (routes, metric, r.stderr))
+                events = self.events()
+                self.assertEqual(bool([e for e in events if e.startswith('ip -4 route replace')]), not refused)
+                if refused:
+                    dev = routes.split(' dev ')[1].split()[0]
+                    self.assertIn(f"its default route would take the place of {dev}'s, which has the same metric "
+                                  f"({metric or 50})", r.stderr)
+                    self.assertFalse([e for e in events if e.startswith('ip -4 addr add')])
+                    self.assertEqual(events[-1], 'wifi up')
+
+    def test_the_boot_join_starts_the_firewall(self):
+        # S15, before the firewall's own S19: fw4 is not loaded yet; only a join may start it
+        for shell in self.each_shell():
+            self.fresh(firewall=False)
+            self.assertEqual(self.connect(shell, 'Home', 'password1').returncode, 0)
+            self.assertTrue((self.tmp / 'fw4-up').exists())
+            self.assertIn(REGISTER + ' 10.20.30.0/24 10.20.30.1/32', self.events())
+
+    def test_without_the_rules_there_is_no_join(self):
+        for shell in self.each_shell():
+            for flag, firewall in (('fw-disabled', False), ('share-refuse', True)):
+                self.fresh(firewall=firewall)
+                (self.tmp / flag).touch()
+                r = self.connect(shell, 'Home', 'password1')
+                self.assertEqual(r.returncode, 1, flag)
+                self.assertIn('would not take the rules for wlan0', r.stderr)
+                events = self.events()
+                self.assertFalse([e for e in events if e.startswith(('wpa_supplicant', 'share station-on'))], flag)
+                self.assertEqual(events[-1], 'wifi up', flag)
+
+    def test_a_subnet_fw4_did_not_take_gets_no_address(self):
+        for shell in self.each_shell():
+            self.fresh()
+            (self.tmp / 'share-nonets').touch()
+            r = self.connect(shell, 'Home', 'password1')
+            self.assertEqual(r.returncode, 1)
+            self.assertIn('but the firewall (fw4) would not take the rules for its network (10.20.30.0/24)', r.stderr)
+            events = self.events()
+            self.assertFalse([e for e in events if e.startswith('ip -4 addr add')])
+            self.assertFalse([e for e in events if e.startswith(('ip -4 route replace', 'ip -4 route add'))])
+            self.assertFalse((self.tmp / 'supplicant').exists())
+            self.assertFalse((self.tmp / 'shared').exists())
+            self.assertFalse(self.root.joinpath('run/mu300-wifi-client.dhcp.fail').exists())
+            self.assertNotIn('share start wifi-client wlan0', events)
+            self.assertEqual(events[-1], 'wifi up')
+
+    def test_still_on_the_network_nothing_takes_the_radio(self):
+        # the supplicant would not go and the radio is still associated: the rules stay, and neither leaving nor
+        # another join may hand the radio on - no hotspot, no forgetting, no other network (the original's
+        # "stop_client || exit 1")
+        for shell in self.each_shell():
+            for command in ('disconnect', 'forget', 'connect'):
+                self.fresh()
+                self.assertEqual(self.connect(shell, 'Home', 'password1').returncode, 0)
+                (self.tmp / 'assoc').touch()
+                done = len(self.events())
+                args = ('Other', 'password2') if command == 'connect' else ()
+                r = self.script(shell, self.wifi, command, *args)
+                self.assertEqual(r.returncode, 1, command)
+                self.assertIn('still on the network', r.stderr)
+                events = self.events()[done:]
+                self.assertFalse([e for e in events if e.startswith(('wifi', 'uci -q set wireless', 'share withdraw',
+                                                                     'share register', 'wpa_supplicant'))], (command, events))
+                self.assertTrue((self.tmp / 'shared').exists())
+                self.assertIn('SSID=Home\n', self.conf.read_text())
+                self.assertTrue(self.flag.exists(), 'the hotspot still owed')
+
+    def test_one_wifi_client_at_a_time(self):
+        # the boot's join, the toolkit's commands and the link events take the original's lock (flock FD, no -w)
+        if not shutil.which('flock'):
+            self.skipTest('no flock')
+        for shell in self.each_shell():
+            for command in ('disconnect', 'forget', 'connect', 'up'):
+                self.fresh()
+                self.assertEqual(self.connect(shell, 'Home', 'password1').returncode, 0)
+                holder = subprocess.Popen(['flock', str(self.lock), 'sh', '-c',
+                                           f'echo held > "{self.tmp}/held"; /bin/sleep 1.5; echo "holder done" >> "{self.tmp}/events"'])
+                try:
+                    end = time.monotonic() + 10
+                    while not (self.tmp / 'held').exists() and time.monotonic() < end:
+                        time.sleep(0.05)
+                    done = len(self.events())
+                    args = ('Home', 'password1') if command == 'connect' else ()
+                    self.assertEqual(self.script(shell, self.wifi, command, *args).returncode, 0, command)
+                finally:
+                    holder.wait()
+                    (self.tmp / 'held').unlink(missing_ok=True)
+                self.assertEqual(self.events()[done], 'holder done', command)
+
+    def test_the_lease_decides_the_subnet(self):
+        cases = (('10.20.30.61', '24', '10.20.30.1', ['10.20.30.0/24', '10.20.30.1/32']),
+                 ('198.51.100.77', '23', '198.51.101.1 198.51.100.2', ['198.51.100.0/23', '198.51.101.1/32',
+                                                                       '198.51.100.2/32']),
+                 ('203.0.113.9', '32', '203.0.113.1', ['203.0.113.9/32', '203.0.113.1/32']),
+                 ('192.168.7.130', '25', '', ['192.168.7.128/25']),
+                 ('255.255.255.254', '31', '', ['255.255.255.254/31']),
+                 ('8.8.4.4', '0', '', ['0.0.0.0/0']))
+        first = self.root / 'run/mu300-wifi-client.dhcp.first'
+        for shell in self.each_shell():
+            for ip, mask, router, nets in cases:
+                self.fresh()
+                first.touch()   # the lease a join waits for
+                r = self.script(shell, self.wifi, 'bound', interface='wlan0', ip=ip, mask=mask, router=router)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(self.shares()[-1], REGISTER + ' ' + ' '.join(nets), ip)
+                self.assertIn(f'ip -4 addr add {ip}/{mask} dev wlan0', self.events())
+            # what is not an address is not shared, nor applied
+            for ip, mask, router in (('10.20.30', '24', ''), ('10.20.30.300', '24', ''), ('10.20.30.61', '33', ''),
+                                     ('10.20.30.61', '24', '10.20.30.1 x'), ('10.20.30.61', '2 4', '')):
+                self.fresh()
+                first.touch()
+                r = self.script(shell, self.wifi, 'bound', interface='wlan0', ip=ip, mask=mask, router=router)
+                self.assertEqual(self.shares(), [], (ip, mask, router))
+                self.assertFalse([e for e in self.events() if e.startswith('ip -4 addr add')], (ip, mask, router))
+                self.assertTrue(self.root.joinpath('run/mu300-wifi-client.dhcp.fail').exists())
+
+    def test_the_lease_is_renewed_and_followed(self):
+        # udhcpc stays after the first lease, to renew it (-q kept an address past its lease); a renewal with the same
+        # address changes nothing, another address is applied as a join's (the old one off first, the new subnet in
+        # the rules before its address), a lost lease takes the address, its routes and its DNS - the rules stay
+        lease = dict(interface='wlan0', ip='10.20.30.61', mask='24', router='10.20.30.1', dns='10.20.30.1')
+        new = dict(lease, ip='192.0.2.70', router='192.0.2.1', dns='192.0.2.1')
+        for shell in self.each_shell():
+            self.fresh()
+            (self.tmp / 'dnsmasq-up').touch()
+            self.assertEqual(self.connect(shell, 'Home', 'password1').returncode, 0)
+            dhcp = [e for e in self.events() if e.startswith('udhcpc')]
+            self.assertEqual(dhcp, [f'udhcpc -i wlan0 -n -t 8 -s {self.wifi} -p {self.root}/run/mu300-wifi-client.dhcp.pid'])
+            done = len(self.events())
+            self.assertEqual(self.lease(shell, 'renew', **lease).returncode, 0)
+            self.assertEqual(self.events()[done:], [])
+            self.assertEqual(self.lease(shell, 'bound', **new).returncode, 0)
+            events = self.events()[done:]
+            self.assertBefore(events, 'ip -4 addr flush dev wlan0', 'share register wifi-client wlan0 192.0.2.0/24 192.0.2.1/32',
+                              'ip -4 addr add 192.0.2.70/24')
+            self.assertEqual((self.tmp / 'addr').read_text(), '192.0.2.70/24\n')
+            self.assertEqual(self.dns.read_text(), 'server=192.0.2.1\n')
+            self.assertIn('logger -t wifi-client new address from the network: 192.0.2.70/24', self.events())
+            # a lease it cannot use: no address, and why in the log
+            (self.tmp / 'lan-ipaddr').write_text('10.20.30.1\n')
+            self.assertEqual(self.lease(shell, 'bound', **lease).returncode, 1)
+            self.assertFalse((self.tmp / 'addr').exists())
+            self.assertIn('logger -t wifi-client new address from the network, not used: it uses 10.20.30.0/24, which '
+                          "overlaps this device's own LAN (10.20.30.1/24): give the LAN another subnet (network.lan), or "
+                          'join another network', self.events())
+            (self.tmp / 'lan-ipaddr').unlink()
+            self.assertEqual(self.lease(shell, 'bound', **new).returncode, 0)
+            done = len(self.events())
+            self.assertEqual(self.lease(shell, 'deconfig', interface='wlan0').returncode, 0)
+            self.assertFalse((self.tmp / 'addr').exists())
+            self.assertFalse(self.dns.exists())
+            self.assertTrue((self.tmp / 'shared').exists())
+            self.assertFalse(self.shares(self.events()[done:]), 'the rules stay')
+            # an old udhcpc (its pid not in the pid file), or the client not up: nothing
+            self.lease_pid.write_text('1\n')
+            done = len(self.events())
+            self.assertEqual(self.script(shell, self.wifi, 'bound', **new).returncode, 0)
+            self.assertEqual(self.events()[done:], [], 'an old udhcpc\'s lease')
+            self.active.unlink()
+            done = len(self.events())
+            self.assertEqual(self.lease(shell, 'bound', **new).returncode, 0)
+            self.assertEqual(self.events()[done:], [])
+
+    def test_a_lease_waits_for_the_lock(self):
+        # the IPv6 daemon, a link event or a join holds the lock while udhcpc's answer comes: the lease is applied once
+        # the lock is free, not dropped until udhcpc's next renewal (hours away)
+        if not shutil.which('flock'):
+            self.skipTest('no flock')
+        new = dict(interface='wlan0', ip='192.0.2.70', mask='24', router='192.0.2.1', dns='192.0.2.1')
+        for shell in self.each_shell():
+            for action in ('bound', 'deconfig'):
+                self.fresh()
+                self.assertEqual(self.connect(shell, 'Home', 'password1').returncode, 0)
+                holder = subprocess.Popen(['flock', str(self.lock), 'sh', '-c',
+                                           f'echo held > "{self.tmp}/held"; /bin/sleep 1; echo "holder done" >> "{self.tmp}/events"'])
+                try:
+                    end = time.monotonic() + 10
+                    while not (self.tmp / 'held').exists() and time.monotonic() < end:
+                        time.sleep(0.05)
+                    done = len(self.events())
+                    args = new if action == 'bound' else {'interface': 'wlan0'}
+                    self.assertEqual(self.lease(shell, action, **args).returncode, 0)
+                finally:
+                    holder.wait()
+                    (self.tmp / 'held').unlink(missing_ok=True)
+                events = self.events()[done:]
+                self.assertEqual(events[:1], ['holder done'], action)
+                if action == 'bound':
+                    self.assertEqual((self.tmp / 'addr').read_text(), '192.0.2.70/24\n', 'applied after the lock')
+                else:
+                    self.assertFalse((self.tmp / 'addr').exists(), 'the lost lease taken off after the lock')
+
+    def test_the_link_events(self):
+        # wpa_cli -a, started once joined: a lost link takes the address (so mobile data carries the traffic), has
+        # udhcpc give the lease up (USR2) and the daemon drop wlan0's IPv6; the link back has udhcpc ask again (USR1) and
+        # the daemon solicit an RA, with a new time for IPv6. Both are told once the lock is free. Only this session's
+        # wpa_cli (its pid, the handler's parent) counts.
+        events_pid = self.root / 'run/mu300-wifi-client.events.pid'
+        for shell in self.each_shell():
+            self.fresh()
+            (self.tmp / 'dnsmasq-up').touch()
+            self.assertEqual(self.connect(shell, 'Home', 'password1').returncode, 0)
+            self.assertBefore(self.events(), 'ip -4 addr add 10.20.30.61/24',
+                              f'wpa_cli -i wlan0 -a {self.wifi} -B -P {events_pid}')
+            for event, sig, told in (('DISCONNECTED', signal.SIGUSR2, 'lost'), ('CONNECTED', signal.SIGUSR1, 'link')):
+                (self.tmp / 'addr').write_text('10.20.30.61/24\n')
+                self.dns.write_text('server=10.20.30.1\n')
+                (self.tmp / 'locks').unlink(missing_ok=True)
+                with subprocess.Popen(['sleep', '30']) as dhcp:
+                    self.lease_pid.write_text(f'{dhcp.pid}\n')
+                    # a stale handler (another wpa_cli), then this session's
+                    events_pid.write_text('1\n')
+                    done = len(self.events())
+                    self.assertEqual(self.script(shell, self.wifi, 'wlan0', event).returncode, 0)
+                    self.assertIsNone(dhcp.poll())
+                    self.assertTrue((self.tmp / 'addr').exists())
+                    self.assertFalse(self.shares(self.events()[done:]))
+                    events_pid.write_text(f'{os.getpid()}\n')
+                    self.assertEqual(self.script(shell, self.wifi, 'wlan0', event).returncode, 0)
+                    self.assertEqual(dhcp.wait(10), -sig)
+                self.assertEqual((self.tmp / 'addr').exists(), event == 'CONNECTED', event)
+                self.assertEqual(self.dns.exists(), event == 'CONNECTED', event)
+                self.assertEqual(self.shares()[-1], f'share signal wifi-client {told}', event)
+                if shutil.which('flock'):
+                    self.assertIn(f'lock free: signal {told}', (self.tmp / 'locks').read_text(),
+                                  'the daemon told while the lock was held')
+                self.assertTrue((self.tmp / 'shared').exists(), 'the rules stay')
+            # (no pid of a process that has gone, for the disconnect to signal)
+            self.lease_pid.unlink()
+            # disconnect stops the watcher first
+            with subprocess.Popen(['sleep', '30']) as watcher:
+                events_pid.write_text(f'{watcher.pid}\n')
+                self.assertEqual(self.script(shell, self.wifi, 'disconnect').returncode, 0)
+                self.assertEqual(watcher.wait(10), -signal.SIGTERM)
+            self.assertFalse(events_pid.exists())
+
+    def test_a_network_on_the_lans_addresses_is_not_joined(self):
+        # the lease is 10.20.30.61/24
+        cases = ((('10.20.30.1', '255.255.255.0', None), '10.20.30.1/24'),
+                 (('10.20.0.1/16', None, None), '10.20.0.1/16'),             # (OpenWrt's list form, with the length)
+                 (('10.20.30.200', '255.255.255.128', None), '10.20.30.200/25'),
+                 (('192.168.77.1', '255.255.255.0', '10.20.30.1/24'), '10.20.30.1/24'),  # br-lan, not applied yet
+                 (('192.168.77.1', '255.255.255.0', '192.168.77.1/24'), None),
+                 (('10.20.31.1', '255.255.255.0', None), None),
+                 ((None, None, None), None))
+        for shell in self.each_shell():
+            for (ipaddr, netmask, live), lan in cases:
+                self.fresh()
+                for name, value in (('lan-ipaddr', ipaddr), ('lan-netmask', netmask)):
+                    if value:
+                        (self.tmp / name).write_text(value + '\n')
+                if live:
+                    (self.tmp / 'br-lan').write_text(f'5: br-lan    inet {live} brd 10.20.30.255 scope global br-lan\n')
+                r = self.connect(shell, 'Home', 'password1')
+                if lan is None:
+                    self.assertEqual(r.returncode, 0, (ipaddr, netmask, live, r.stderr))
+                    continue
+                self.assertEqual(r.returncode, 1, (ipaddr, netmask, live))
+                self.assertIn(f"joined Home but it uses 10.20.30.0/24, which overlaps this device's own LAN ({lan})",
+                              r.stderr)
+                self.assertFalse([e for e in self.events() if e.startswith('ip -4 addr add')])
+                self.assertEqual([e for e in self.shares() if e.startswith('share register')], [REGISTER],
+                                 'only the rules before the join')
+                self.assertFalse((self.tmp / 'shared').exists())
+                self.assertEqual(self.events()[-1], 'wifi up')
+
+    def test_status_has_the_modules_lines(self):
+        # sharing and IPv6 from fw4's live ruleset and the kernel: mu300.uplink-share's status
+        for shell in self.each_shell():
+            self.fresh()
+            self.assertEqual(self.connect(shell, 'Home', 'password1').returncode, 0)
+            out = self.script(shell, self.wifi, 'status').stdout
+            self.assertIn("sharing     (the module's line for wlan0)\nipv6        (the module's IPv6 line)\n", out)
+
+    def test_what_a_boot_without_a_join_finds_is_undone(self):
+        # a crash or a reboot while joined, or a restored backup: wlan0's entry in the wan zone and the hotspot switched
+        # off stay for good when no join follows (ENABLE=0, no saved network, a join that fails before it takes the
+        # radio) - the boot service's leftovers; while a client is up it does nothing. It needs no radio.
+        for shell in self.each_shell():
+            self.fresh(firewall=False)
+            self.flag.touch()
+            (self.tmp / 'ap-disabled').write_text('1\n')
+            shutil.rmtree(self.root / 'sys/class/net/wlan0')
+            try:
+                self.assertEqual(self.script(shell, self.wifi, 'leftovers').returncode, 0)
+                self.assertEqual(self.shares(), ['share withdraw wifi-client wlan0'])
+                self.assertEqual((self.tmp / 'ap-disabled').read_text(), '0\n', 'the hotspot back')
+                self.assertFalse(self.flag.exists())
+                self.fresh()
+                self.active.write_text('1\n')
+                self.flag.touch()
+                self.assertEqual(self.script(shell, self.wifi, 'leftovers').returncode, 0)
+                self.assertEqual(self.events(), [], 'a client is up: nothing')
+                # a pause of the LAN's IPv6 a reboot left: undone (also without the radio)
+                self.assertEqual(self.script(shell, self.wifi, 'lan6-restore').returncode, 0)
+                self.assertEqual(self.shares(), ['share resume'])
+            finally:
+                (self.root / 'sys/class/net/wlan0').mkdir(exist_ok=True)
+                self.active.unlink(missing_ok=True)
+
+
+class OpenWrtBootJoin(ShellTest):
+    def test_the_image_has_the_tool_and_enables_the_service(self):
+        build = BUILD.read_text()
+        self.assertRegex(build, r'(?m)^apk_retry add (?:[^\n]*\\\n)*[^\n]*\bwpa-cli\b')
+        # the lock: OpenWrt's busybox has no flock applet
+        self.assertRegex(build, r'(?m)^apk_retry add (?:[^\n]*\\\n)*[^\n]*\bflock\b')
+        # the build's own loop makes the link: a comment after START=15 ended up in its name
+        loop = re.search(r'(?ms)^for s in (mu300-accounts .*?); do\n.*?^done$', build)
+        self.assertIn('mu300-wifi-client', loop[1].split())
+        for shell in self.each_shell():
+            root = self.tmp / 'image'
+            shutil.rmtree(root, ignore_errors=True)
+            (root / 'etc/rc.d').mkdir(parents=True)
+            (root / 'etc/init.d').mkdir()
+            shutil.copy(INIT, root / 'etc/init.d')
+            r = subprocess.run(shell + ['-c', loop[0].replace(loop[1], 'mu300-wifi-client')], cwd=root,
+                               env=self.env(R=root), capture_output=True, text=True, timeout=60)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual([p.name for p in (root / 'etc/rc.d').iterdir()], ['S15mu300-wifi-client'])
+
+    def test_waits_for_the_radio_and_starts_the_systems_supplicant_first(self):
+        root = self.tmp / 'root'
+        (root / 'etc/mu300').mkdir(parents=True)
+        (root / 'net').mkdir()
+        conf = root / 'etc/mu300/wifi-client.conf'
+        # the driver brings wlan0 with the third look
+        self.stub('sleep', 'echo sleep >> "$STUBLOG/events"; '
+                           f'[ "$(grep -c sleep "$STUBLOG/events")" -lt 3 ] || mkdir -p "{root}/net/wlan0"')
+        for name in ('wpad', 'wifi-client', 'ubus'):
+            self.stub(name, LOG)
+        script = INIT.read_text().replace('/etc/mu300/', f'{root}/etc/mu300/').replace('/sys/class/net/', f'{root}/net/') \
+                                 .replace('/run/', f'{root}/run/')
+        script = script.replace('/etc/init.d/wpad', 'wpad').replace('/opt/mu300/bin/wifi-client', 'wifi-client')
+        for shell in self.each_shell():
+            if shell[-1] == 'sh' and len(shell) > 1:
+                continue   # busybox sh can run its own sleep applet instead of the stub
+            (self.tmp / 'events').unlink(missing_ok=True)
+            shutil.rmtree(root / 'net/wlan0', ignore_errors=True)
+            conf.write_text('SSID=Home\nENABLE=0\n')
+            self.assertEqual(self.sh(shell, script + '\nstart').returncode, 0)
+            self.assertEqual((self.tmp / 'events').read_text().splitlines(), ['wifi-client leftovers'])
+            (self.tmp / 'events').unlink()
+            # a pause of the LAN's IPv6 a reboot left: undone first, whatever follows
+            (root / 'etc/mu300/lan6-pause').write_text('{}\n')
+            self.assertEqual(self.sh(shell, script + '\nstart').returncode, 0)
+            self.assertEqual((self.tmp / 'events').read_text().splitlines(), ['wifi-client lan6-restore', 'wifi-client leftovers'])
+            (root / 'etc/mu300/lan6-pause').unlink()
+            (self.tmp / 'events').unlink()
+            # a client that came up: nothing to undo
+            (root / 'run').mkdir(exist_ok=True)
+            (root / 'run/mu300-wifi-client.active').write_text('1\n')
+            self.assertEqual(self.sh(shell, script + '\nstart').returncode, 0)
+            self.assertFalse((self.tmp / 'events').exists())
+            (root / 'run/mu300-wifi-client.active').unlink()
+            conf.write_text('SSID=Home\nENABLE=1\n')
+            self.assertEqual(self.sh(shell, script + '\nstart').returncode, 0)
+            # (no client came up: the stub's join leaves no session) what a crash or a restored backup left, undone
+            self.assertEqual((self.tmp / 'events').read_text().splitlines(),
+                             ['sleep'] * 3 + ['wpad start', 'ubus -t 10 wait_for wpa_supplicant', 'wifi-client up',
+                                              'wifi-client leftovers'])
+
+
+if __name__ == '__main__':
+    import unittest
+    unittest.main()

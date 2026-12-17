@@ -599,10 +599,166 @@ network while `wlan0` is still a station, and holds `/run/mu300-wifi-client.acti
 to start on (`ConditionPathExists=!`). Going back to the hotspot needs no reboot, because that is the direction
 hostapd can do by itself.
 
+On OpenWrt the same job is `/etc/init.d/mu300-wifi-client` (S15, before netifd at S20 and before the firewall's own
+start at S19). There the Wi-Fi uplink is shared with the USB clients **for the internet only**, the policy of
+dikeckaan/mu300-linux's `wifi-client`, done its way:
+
+* `wlan0` joins fw4's **wan zone** while the client holds the radio (its `device` list in `/etc/config/firewall`, as
+  the original does). So the LAN reaches the Wi-Fi exactly as far as it reaches mobile data: through the user's
+  lan->wan forwarding, under the user's own rules (a forwarding switched off as a kill switch, a blocked host), NATed,
+  with fw4's "ct state invalid drop" before the NAT and the zone's MSS clamping (`mtu_fix`). A guest zone that
+  forwards to wan gets the internet through it the same way. The entry is made at the join and recorded
+  (`/etc/mu300/wifi-client-wan-zone`; one the user made stays theirs), and taken out again once the radio has left, in
+  the same fw4 reload as the rules: a hotspot in a network of its own, where `wlan0` is the device fw4 sees rather
+  than a port of `br-lan`, would otherwise belong to the wan zone for good (found in the second review: its clients
+  got no SSH, no DNS and no internet after one join). The U30 Pro images have their own `wifi-client`; their relay
+  (netifd's STA on the network it names, `wwan` as the relay page makes it, in the wan zone by network) is shared the
+  same way, IPv6 included, by the same code: [WIFI-RELAY](../platforms/ums9632/docs/WIFI-RELAY.zh-CN.md).
+* On top, **denies of its own**, fw4 rules handed over as procd service data (`ubus call service list
+  '{"name":"wifi-client"}'`), which exist only while the client holds the radio: forwarded IPv4 out of `wlan0` to
+  private, link-local, CGNAT, multicast and other special-purpose ranges, to the joined network's own subnet and to
+  its router is rejected, from every zone, and so is forwarded IPv6 to ULA, link-local, multicast, documentation,
+  NAT64 and other special-purpose ranges and to what the network advertises (all forwarded IPv6 while the LAN's IPv6
+  does not go through it, below); from that network nothing new is forwarded (dropped) and the device's services are
+  closed to it (rejected) - ping included, so it does not answer ping there (the original let rate-limited ping and ND
+  in). Let in is only what `wlan0` needs for its IPv6 there: router and neighbour discovery (ICMPv6 133 to 137) and MLD
+  from link-local addresses (130 to 132, 143: fw4's own Allow-MLD is in the wan zone's chain, after these rules, and
+  MLD is not tracked, so the rules rejected the network's queries - measured in the container: no report to a query
+  before, reports after; a snooping access point would stop forwarding multicast neighbour solicitations to a device
+  that never answers). DHCP is not affected: a renewal's answer is a reply, and udhcpc rebinds on a raw socket. Over
+  IPv6, "what the network advertises" is all that can be told apart from the internet: the prefixes of `wlan0`'s
+  addresses (an RA prefix without the on-link flag gives an address but no route) and every route the network gives
+  `wlan0` but the default - its on-link prefixes, and the routes of Route Information Options where the kernel takes
+  them (`accept_ra_rt_info_max_plen` 64 while joined; MU300's 6.18.67 is built without `CONFIG_IPV6_ROUTER_PREF`, so it
+  takes none). Other subnets of the same site that it does not advertise (a home's IoT or guest /64 of its /56) are
+  public addresses like the internet's: they are not denied (no guessed /56 or /48, which could block unrelated hosts),
+  and the site's router sees the traffic NATed to `wlan0`'s address. For IPv4 the private ranges cover the equivalent.
+  fw4 puts service rules ahead of the
+  zones and the configured rules, and but for discovery these only deny: no zone policy or user rule opens `wlan0` to
+  that network, and they let nothing through that the configuration denies. The IPv4 special-purpose list is the
+  original's; the documentation ranges (TEST-NET-1 to -3) are not in it, as nothing on the internet uses them, and a
+  network that uses one for its own LAN has it denied as its subnet. The well-known NAT64 prefix is denied: through
+  the network's own NAT64 it would reach that network's private IPv4 hosts.
+* A network on the LAN's own subnet (another of these devices' hotspots, say) is not joined at all.
+
+The first version (769dc808b) accepted the LAN's traffic to `wlan0` in a service rule of its own, with its own NAT and
+`wlan0` in no zone. fw4 parses service rules before the user's rules and forwardings, so that ACCEPT came first: a
+lan->wan forwarding switched off or a blocked host still reached the internet over the Wi-Fi, a tunnel's kill switch
+built that way leaked in the clear, packets conntrack calls invalid (SYN+FIN, a FIN after the flow expired) left
+`wlan0` with the LAN client's own address (fw4's "Prevent NAT leakage" drop is in the wan zone's chain, and service
+rules cannot match conntrack state), and a guest zone got nothing. Found in review, measured in the container; the
+wan-zone design above fixes all of it (the same probes, `tests/test_wifi_client_sharing.py`).
+
+Order: the zone entry and the rules are loaded before the supplicant starts (`wifi-client` starts the firewall itself
+at the boot join), the subnet is in them before the address is on `wlan0`, and they go only once the radio has left -
+until it has, `disconnect`, `forget` and another join refuse and give nothing else the radio (the hotspot included).
+What fw4 loaded is checked each time (the six rules, the subnet in the set, `wlan0` in the wan zone's chains), and no
+join (or no address) without it. The rules are fw4's as long as fw4 is loaded: `/etc/init.d/firewall stop` takes them
+with all of fw4's table, mobile data's protection included, and `firewall restart` for a moment (the original's own
+nft tables survive both). Accepted as the user's own action; `wifi-client status` then says "not shared", and only a
+join starts the firewall again - a changed lease or the link coming back does not (no address then, and the log says
+why).
+
+Everything started under the lock that may leave something running gets its descriptor closed and its output away
+from the caller: the daemons, fw4 (inside `mu300-uplink-share`, with `>/dev/null`), the dnsmasq restart and `wifi up`.
+fw4 runs extensions' includes, and OpenClash's leaves `check_core_status &` behind; with the lock inherited, that job
+held it after `wifi-client` had gone, and the next command and the link events (the address of a dead link kept)
+waited for it; with the caller's output inherited (fw4's run_includes closes only fd 1000), a piped
+`wifi-client connect | sed` or an ssh session waited for it too. A changed lease waits for the lock rather than
+being dropped: the third review found that the IPv6 watcher's runs held it while a reconnect's `bound` arrived, and
+`flock -n` then threw the lease away until udhcpc's next renewal, hours later; the holders are short now (the IPv6
+daemon takes the lock without waiting and tries again), and the handler checks after the lock that the client is
+still up and the calling udhcpc is this session's (its pid file).
+
+The Wi-Fi wins over mobile data (metric 50 against 100, below; IPv6 below), and the device falls back to mobile data
+when the Wi-Fi's route goes: at `disconnect`; when the link is lost, from the supplicant's events (`wpa_cli -a`: the
+address and its routes go at once, udhcpc gives the lease up, and asks again when the link is back); and when the
+lease runs out - udhcpc stays to renew it (it used to run with `-q`, keeping the address past its lease), and a new
+address is applied as a join's (old address off, new subnet in the rules, then the address). One `wifi-client` at a
+time (`flock` on `/run/mu300-wifi-client.lock`, as the original): the boot's join, the toolkit's commands and the link
+events no longer change the radio and the rules under each other. And the hotspot is given back only if it was on when
+the client took the radio: on OpenWrt it used to count as on whatever its setting (`wpad`'s processes always run, and
+the check ended in `is_openwrt ||`), so every `disconnect` and failed join switched on a hotspot the user had switched
+off. Whether it was on is kept in `/etc/mu300/wifi-client-had-ap`, since the saved `disabled=1` that keeps netifd off
+the radio makes the hotspot look off at the boot join after a reboot. A default route of another uplink at the Wi-Fi's
+metric (a `wan` set to 50) is refused rather than replaced; mobile data's resolvers keep host routes through the
+bearer ([CELLULAR-ROUTE-METRIC](CELLULAR-ROUTE-METRIC.zh-CN.md), also for what does not work while joined).
+
+**IPv6** (the user's decision of 2026-12-17: the goal is to save mobile data; as the third review settled it). The
+rules, the IPv6 and the LAN's pause are one ucode module for MU300 and the U30 Pro's relay, `mu300.uplink-share`
+(`openwrt/overlay/usr/share/ucode/mu300/uplink-share.uc`; `wifi-client` calls it through `mu300-uplink-share` at the
+steps of the join), with a daemon that runs as a procd instance of `mu300-wifi-client` while joined: it follows
+`wlan0`'s addresses and routes, and every IPv4 default route, from rtnetlink's events (a burst coalesced into one
+decision, no polling), with uloop timers as deadlines. It replaced the first version's `ip -6 monitor | while read`
+shell watcher, which ran a full locked `wifi-client` per line (6 for one RA, 2 for each refresh) and whose
+`sleep`-and-deadline could end a later link's time for IPv6 early.
+
+* **IPv6 follows IPv4.** While the Wi-Fi holds the IPv4 default route (a route lookup for a public address: the kernel's
+  choice with the user's metrics; nothing is sent), a network that offers IPv6 gives `wlan0` an address and a default
+  route from its RA (`accept_ra` 2, as the device forwards; the route at the Wi-Fi's metric through
+  `ra_defrtr_metric`, ahead of the bearer's RA route at 1024 and `mu300cell-v6.sh`'s 4096), and the USB clients' IPv6
+  goes through it, NATed by the wan zone's `masq6` (which `90-mu300` sets), with what the network advertises denied
+  (above); until it does, no forwarded IPv6 goes out on `wlan0`, and a prefix the network adds later is reachable from
+  the LAN only until its event has put it in the set. When the user prefers mobile data (a wan metric below the
+  Wi-Fi's, or a restored backup whose wan has none, metric 0), mobile data carries IPv4 and the LAN's IPv6 stays on it,
+  not paused; `wlan0`'s RA default route goes behind the bearer's (`ra_defrtr_metric` 8192; a route at the other
+  metric is replaced at a solicited RA). The first version paused the LAN's IPv6 whenever `wlan0` had any IPv4.
+* **Paused.** A network that shows no IPv6 within 10 s of its IPv4 or of the link, or loses it, has the LAN's IPv6
+  paused while the Wi-Fi holds the IPv4 default: `dhcp.lan.ra=server` and `ra_lifetime=0` are staged in uci's change
+  files in `/tmp` (never committed; odhcpd reads staged changes, a reboot forgets them) and odhcpd reloaded, so it
+  answers the LAN with router lifetime 0 and the clients drop the IPv6 default route at once (measured: within a
+  second) and use IPv4 through the Wi-Fi rather than IPv6 through the SIM. A LAN on `hybrid` is staged as a server too:
+  odhcpd resolves hybrid to relay under a relaying master (`dhcp.wan`), and relay passes the carrier's router lifetime
+  on, ignoring `ra_lifetime` (the first version only staged the lifetime there, so its pause did nothing). Resumed -
+  odhcpd's relay solicits the carrier's RA at once (measured: within a second) - when the Wi-Fi leaves, loses its link
+  or its IPv4, gains IPv6, or mobile data takes the IPv4 default. What `dhcp.lan` had and what the pause staged are in
+  `/etc/mu300/lan6-pause` (one JSON line, written to a new file and renamed, synced). At the resume each staged key is
+  reverted (uci's own per-option revert: the ucode uci module's `revert()` drops every pending change of the package);
+  a key whose committed value is still what the pause staged (someone committed the pause) gets `dhcp.lan`'s own back
+  in a commit of that alone, from a change directory of the module's own, so no other pending `dhcp` change is
+  committed; any other value is the user's choice made during the pause (LuCI's sessions never see the staging) and
+  stays. A record a power loss left empty or cut only has the staged values reverted. The boot service resumes a pause
+  a crash or a reboot left. While paused, `ndp-learn` and `mu300cell-v6.sh`'s DNS publication read the LAN's own mode
+  from the record (the staged `server` is not the user's): ndp-learn keeps a renumbering's withdrawal pending and sends
+  it after the resume (during the pause `ra-deprecate`'s router lifetime would give the clients their default route
+  back), and the DNS list is published from a change directory of its own, so the pause is not committed with it.
+* **Router solicitation.** The kernel solicits an RA only when a link first becomes ready, not when it comes back nor
+  when the station joins again in the same boot (measured with netns/veth on 5.15; 6.18's addrconf does the same), so
+  after a roam or a second join `wlan0` waited for the router's next unsolicited RA, minutes, and the LAN was paused
+  meanwhile. The daemon cycles `disable_ipv6` 1->0 on `wlan0` when it starts (just joined) and at every `CONNECTED`
+  (the supplicant's event, passed on as a procd signal once the lock is free), as `mu300cell.sh` does for the bearer:
+  DAD, then the kernel's own solicitation and retries, the settings kept, and what the last RA gave removed; each one
+  starts a new time for IPv6, and a new timer replaces the earlier one (cancelled: it never fires). At `DISCONNECTED`
+  and at leaving the same cycle removes what the network gave `wlan0` - addresses, default route and the RA's on-link
+  prefix route, which deleting the address left behind (a SLAAC address is not permanent): it kept the joined
+  network's /64 routed to the dead `wlan0` for its valid lifetime, also after a disconnect, and in the next network's
+  deny set.
+* **The LAN's prefix.** The LAN's IPv6 addresses are the carrier's relayed /64: with mobile data off, down or IPv4-only
+  the LAN has no IPv6 to send through the Wi-Fi either. `wifi-client status` says so ("the LAN has no IPv6 prefix")
+  rather than that the clients share it. A ULA in server mode is no alternative (RFC 6724 makes clients prefer IPv4
+  over ULA).
+
+A network that hands out IPv6 by DHCPv6 only, without SLAAC, counts as one without; a kernel without
+`ra_defrtr_metric` (before 5.18; the device has 6.18) takes no RA from the Wi-Fi.
+
+`tests/test_wifi_client_sharing.py` checks it with packets in OpenWrt 25.12.6's own procd, netifd, odhcpd and fw4,
+with the shipped configuration (the real `90-mu300`), mobile data up with IPv6 from a carrier's RA, and a joined
+network first without IPv6, then with it, then with a router that answers only solicitations; the daemon runs on the
+kernel's real rtnetlink events (the device's own ucode and rtnl module under qemu-user in the x86 container);
+`tests/test_uplink_share.py` the module (rules, what it learns, the decision, the pause and its record, the station,
+the daemon's events and deadlines, and mutations of its key lines); `tests/test_wifi_client_openwrt.py` the shell's
+order, the lock, the lease, the link events, the hotspot and the boot service. Not on the device yet: the SC2355's
+disconnect events and carrier, a real lease renewal, a real network's RA on `wlan0` and the solicitation after a roam,
+the daemon under the device's procd, MLD with a snooping access point, and flow offloading (no flowtables in the test
+kernel) are unverified there; RIO routes are not checked with packets (neither kernel takes them).
+
 **WPA3/SAE does not work**: wpa_supplicant negotiates SAE correctly but every association is rejected with
 `status_code=1`, so Wi-Fi 7 / WPA3-only networks (a "MLO" SSID, for instance) cannot be joined. WPA2 works;
-measured on the device: 18 networks scanned, joined, DHCP address, and the Wi-Fi default route (metric 50) taking
-precedence over mobile data (metric 100).
+measured on the device (Ubuntu): 18 networks scanned, joined, DHCP address, and the Wi-Fi default route (metric 50)
+taking precedence over mobile data (metric 100). On OpenWrt `wan` had no metric, so netifd gave it 0 and mobile data won
+over the Wi-Fi; since 2026-12-17 (the user's decision) `90-mu300` sets `network.wan.metric` to 100 when it is not set,
+on new and kept configurations alike, so a joined Wi-Fi wins there too (and the U30 Pro relay's 40):
+[CELLULAR-ROUTE-METRIC](CELLULAR-ROUTE-METRIC.zh-CN.md).
 
 ### 14c. The Wi-Fi driver can panic the kernel while it is still starting (mainline)
 Two boots in a row died at about 29 s with `Unable to handle kernel paging request at 00000000000030b0`,

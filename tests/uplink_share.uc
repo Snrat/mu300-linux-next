@@ -1,0 +1,513 @@
+// mu300.uplink-share with a fake world: rtnetlink's dumps and events, uloop's timers and signals, procd's ubus, fw4 and
+// nft are stand-ins; uci is real, on a scratch configuration with its shared change files and the module's own. Every
+// path the module uses is moved under the scratch directory. ARGV[0]: the directory.
+import * as fs from 'fs';
+import { cursor } from 'uci';
+import * as share from 'mu300.uplink-share';
+const dir = ARGV[0];
+let passed = 0, logs = [];
+function check(ok, message) { if (!ok) die('FAIL: ' + message + '\nlog: ' + join('\n     ', logs) + '\n'); passed++; }
+function eq(a, b, message) { check(sprintf('%J', a) == sprintf('%J', b), message + ': ' + sprintf('%J', a) + ' != ' + sprintf('%J', b)); }
+for (let d in ['config', 'save', 'own', 'etc', 'etc/mu300', 'run', 'var', 'var/run'])
+    fs.mkdir(dir + '/' + d);
+function configure() {
+    fs.writefile(dir + '/config/firewall', "config zone 'lan'\n\toption name 'lan'\nconfig zone 'wan'\n\toption name 'wan'\n\tlist network 'wan'\n\toption masq6 '1'\n");
+    fs.writefile(dir + '/config/dhcp', "config dhcp 'lan'\n\toption interface 'lan'\n\toption ra 'relay'\n");
+    for (let d in ['save', 'own']) for (let f in fs.lsdir(dir + '/' + d) || []) fs.unlink(dir + '/' + d + '/' + f);
+}
+configure();
+let shared = () => cursor(dir + '/config', dir + '/save');      // what odhcpd and every uci reader see
+let committed = () => cursor(dir + '/config', dir + '/nothing'); // /etc/config alone
+
+// ------------------------------------------------------------------------------------------------- the fake world
+let K = { addrs: [], routes: [] }, route4 = 'wlan0', masq6 = true, refuse = false, busy = false, loaded4 = true;
+let data = null, calls = [], cmds = [], timers = [], listeners = [], signals = {}, sysctls = {}, writes = [];
+let instance = null;
+function timer(ms, cb) {
+    let t;
+    t = { ms, cb, active: true, cancel: function() { t.active = false; } };
+    push(timers, t);
+    return t;
+}
+function pending() { return filter(timers, t => t.active); }
+function fire(t) { check(t?.active, 'the timer is set'); t.cb(); check(!t.active, 'a timer that fired was cancelled (it would stay in memory)'); }
+// the decisions due now (and RETRY: the ones waiting for the lock), until none is left
+function settle(retry) {
+    for (let n = 0; n < 20; n++) {
+        let due = filter(pending(), t => t.ms != share.GRACE && (retry || t.ms != share.RETRY));
+        if (!length(due)) return;
+        fire(due[0]);
+    }
+    check(false, 'decisions keep coming');
+}
+function grace_timers() { return filter(pending(), t => t.ms == share.GRACE); }
+function zone_devices() {
+    let z = committed().get('firewall', 'wan', 'device');
+    return type(z) == 'array' ? z : z ? split(z, ' ') : [];
+}
+let env = {
+    bus: { call: function(object, method, args) {
+        push(calls, object + ' ' + method);
+        if (object == 'service' && method == 'set') { if (args.instances) instance = args; else data = args; }
+        if (object == 'service' && method == 'delete') { if (args.name == 'mu300-wifi-client') instance = null; else data = null; }
+        if (object == 'service' && method == 'list') {
+            let out = {};
+            if (instance) out[instance.name] = { instances: { uplink: { running: true, command: instance.instances.uplink.command } } };
+            return out;
+        }
+        if (object == 'network.interface.lan') return { l3_device: 'br-lan' };
+        return null;
+    } },
+    cursor: function(own) {
+        if (!own) return shared();
+        for (let f in fs.lsdir(dir + '/own') || []) fs.unlink(dir + '/own/' + f);
+        return cursor(dir + '/config', dir + '/own');
+    },
+    run: function(cmd) {
+        push(cmds, cmd);
+        if (cmd == 'nft list table inet fw4') {
+            if (!loaded4) return { code: 1, out: '' };
+            let lines = ['table inet fw4 {'];
+            if (data && !refuse) for (let e in data.data.firewall) if (e.type == 'rule') push(lines, '\t\tcomment "!fw4: ubus:' + data.name + '[*] rule"');
+            return { code: 0, out: join('\n', lines) };
+        }
+        if (cmd == 'nft list chain inet fw4 input')
+            return { code: 0, out: sprintf('\tiifname { "sipa_eth0"%s } jump input_wan\n', join('', map(zone_devices(), d => ', "' + d + '"'))) };
+        if (cmd == 'nft list chain inet fw4 srcnat_wan')
+            return { code: 0, out: 'meta nfproto ipv4 masquerade\n' + (masq6 ? 'meta nfproto ipv6 masquerade\n' : '') };
+        let m = match(cmd, /^nft get element inet fw4 ([a-z0-9_]+) '\{ ([^ ]+) \}'$/);
+        if (m) {
+            let set = filter(data?.data?.firewall || [], e => e.type == 'ipset' && e.name == m[1])[0];
+            return { code: !refuse && set && index(set.entry, m[2]) >= 0 ? 0 : 1, out: '' };
+        }
+        return { code: 0, out: '' };
+    },
+    exec: function(cmd) {
+        push(cmds, cmd);
+        // uci's revert of one option: its lines out of the shared change file
+        let m = match(cmd, /^uci -q revert dhcp\.lan\.([a-z_]+)$/);
+        if (m) {
+            let file = dir + '/save/dhcp', kept = filter(split(fs.readfile(file) || '', '\n'),
+                l => length(l) && !match(l, regexp('^[-+@]?dhcp\\.lan\\.' + m[1] + "(=|$)")));
+            if (fs.access(file)) fs.writefile(file, length(kept) ? join('\n', kept) + '\n' : '');
+            return 0;
+        }
+        return cmd == 'fw4 -q reload' && (refuse || !loaded4) ? 1 : 0;
+    },
+    kernel: () => K,
+    route4: () => route4,
+    sysctl: function(dev, key, value) {
+        let k = dev + '/' + key;
+        if (value == null) return sysctls[k];
+        if (!(k in sysctls)) return false;
+        push(writes, k + '=' + value);
+        sysctls[k] = '' + value;
+        return true;
+    },
+    read: path => fs.readfile(dir + path),
+    exists: path => fs.access(dir + path),
+    unlink: path => fs.unlink(dir + path),
+    write: function(path, text) { return fs.writefile(dir + path, text) == length(text); },
+    lock: function(path) { return busy ? null : { close: () => null }; },
+    log: msg => push(logs, msg),
+    timer,
+    listen: function(cb) { push(listeners, cb); return {}; },
+    signal: function(name, cb) { signals[name] = cb; return {}; }
+};
+let P = share.WIFI_CLIENT;
+let rules_of = () => filter(data.data.firewall, e => e.type == 'rule');
+let set_of = name => filter(data.data.firewall, e => e.type == 'ipset' && e.name == name)[0].entry;
+let record = () => json(fs.readfile(dir + share.RECORD) || 'null');
+let staged = () => shared().changes('dhcp');
+function v4(on) {
+    K.addrs = filter(K.addrs, a => a.family != 2);
+    K.routes = filter(K.routes, r => r.family != 2 || r.oif != 'wlan0');
+    if (on) {
+        push(K.addrs, { family: 2, dev: 'wlan0', scope: 0, flags: 128, address: '10.20.30.61/24' });
+        push(K.routes, { family: 2, oif: 'wlan0', table: 254, type: 1, dst: '10.20.30.0/24' },
+                       { family: 2, oif: 'wlan0', table: 254, type: 1, gateway: '10.20.30.1', priority: 50 });
+    }
+}
+function v6(on, prefix, metric, flags, onlink) {
+    K.addrs = filter(K.addrs, a => a.family != 10 || a.dev != 'wlan0');
+    K.routes = filter(K.routes, r => r.family != 10 || r.oif != 'wlan0');
+    push(K.routes, { family: 10, oif: 'wlan0', table: 254, type: 1, dst: 'fe80::/64', priority: 256 });
+    if (!on) return;
+    prefix ??= '2a0e:5::';
+    push(K.addrs, { family: 10, dev: 'wlan0', scope: 0, flags: flags ?? 0, address: prefix + '61/64' },
+                  { family: 10, dev: 'wlan0', scope: 253, flags: 128, address: 'fe80::61/64' });
+    if (onlink ?? true) push(K.routes, { family: 10, oif: 'wlan0', table: 254, type: 1, dst: prefix + '/64', priority: 256 });
+    // (the local table's own address route: not the network's)
+    push(K.routes, { family: 10, oif: 'wlan0', table: 255, type: 2, dst: prefix + '61/128' });
+    if (metric != null) push(K.routes, { family: 10, oif: 'wlan0', table: 254, type: 1, gateway: 'fe80::1', priority: metric });
+}
+function event(cmd, msg) { for (let l in listeners) l({ cmd, msg }); }
+
+// ------------------------------------------------------------------------------------------------------ rules
+let r = share.rules(P, 'wlan0', [], false);
+eq(map(r.data.firewall, e => e.type), ['ipset', 'ipset', 'rule', 'rule', 'rule', 'rule', 'rule', 'rule'], 'two sets, six rules');
+eq(r.name, 'wifi-client', 'procd service data of "wifi-client"');
+eq(r.data.firewall[0].entry, share.PRIVATE4, 'the IPv4 special-purpose ranges');
+eq(r.data.firewall[1].entry, share.SPECIAL6, 'the IPv6 special-purpose ranges');
+eq(r.data.firewall[2], { type: 'rule', src: '*', device: 'wlan0', direction: 'in', family: 'ipv6', proto: 'icmp',
+    icmp_type: ['133', '134', '135', '136', '137'], target: 'ACCEPT' }, 'discovery in');
+eq(r.data.firewall[3], { type: 'rule', src: '*', device: 'wlan0', direction: 'in', family: 'ipv6', proto: 'icmp',
+    src_ip: 'fe80::/10', icmp_type: ['130', '131', '132', '143'], target: 'ACCEPT' }, 'MLD in, as fw4\'s Allow-MLD');
+eq(r.data.firewall[4], { type: 'rule', src: '*', device: 'wlan0', direction: 'in', proto: 'all', target: 'REJECT' }, 'input rejected');
+eq(r.data.firewall[5], { type: 'rule', src: '*', dest: '*', device: 'wlan0', direction: 'in', proto: 'all', target: 'DROP' },
+   'nothing forwarded from it');
+eq(r.data.firewall[6], { type: 'rule', src: '*', dest: '*', device: 'wlan0', direction: 'out', proto: 'all', family: 'ipv4',
+    ipset: P.set, target: 'REJECT' }, 'IPv4 out: the deny set');
+eq(r.data.firewall[7], { type: 'rule', src: '*', dest: '*', device: 'wlan0', direction: 'out', proto: 'all', family: 'ipv6',
+    target: 'REJECT' }, 'IPv6 out: none while the LAN\'s does not go through it');
+r = share.rules(P, 'wlan0', ['10.20.30.0/24', '2a0e:5::/64'], true);
+eq([r.data.firewall[0].entry, r.data.firewall[1].entry], [[...share.PRIVATE4, '10.20.30.0/24'], [...share.SPECIAL6, '2a0e:5::/64']],
+   'the networks among the denied');
+eq(r.data.firewall[7].ipset, P.set6, 'IPv6 out: the deny set while shared');
+let relay = { ...P, svc: 'relay', set: 'r4', set6: 'r6', dhcpv6: true };
+r = share.rules(relay, 'phy0-sta0', [], false);
+eq(r.data.firewall[4], { type: 'rule', src: '*', device: 'phy0-sta0', direction: 'in', family: 'ipv6', proto: 'udp',
+    src_port: '547', dest_port: '546', target: 'ACCEPT' }, 'the relay: DHCPv6\'s answers in');
+eq([share.count(P), share.count(relay), length(filter(r.data.firewall, e => e.type == 'rule'))], [6, 7, 7], 'rule counts');
+
+// --------------------------------------------------------------------------------------------- what the kernel has
+v4(true); v6(true, '2a0e:5::', 50);
+push(K.routes, { family: 10, oif: 'wlan0', table: 254, type: 1, dst: '2a0e:5:0:100::/56', priority: 1024 },   // (an RIO's)
+               { family: 10, oif: 'sipa_eth0', table: 254, type: 1, dst: '2001:db8:c::/64' },
+               { family: 10, oif: 'wlan0', table: 254, type: 5, dst: 'ff00::/8' });
+let s = share.observe(K, 'wlan0');
+eq([s.nets4, s.routers4, s.nets6, s.up4, s.usable6, s.default6],
+   [['10.20.30.0/24'], ['10.20.30.1/32'], ['2a0e:5::/64', '2a0e:5:0:100::/56'], true, true, 50], 'what wlan0 has');
+v6(true, '2a0e:7::', 50, 0, false);
+eq(share.observe(K, 'wlan0').nets6, ['2a0e:7::/64'], 'a prefix without the on-link flag: its address\'s network');
+v6(true, '2a0e:7::', 50, 0x40);
+check(!share.observe(K, 'wlan0').usable6, 'a tentative address is not usable');
+v6(true, '2a0e:7::', null);
+check(!share.observe(K, 'wlan0').usable6, 'no default route: not usable');
+eq([share.network('10.1.2.3', 8), share.network('2a0e:5:1:2::9', 48), share.network('bad', 24)],
+   ['10.0.0.0/8', '2a0e:5:1::/48', null], 'networks of addresses');
+
+// ------------------------------------------------------------------------------------------------------ decide
+let base = { nets4: ['10.20.30.0/24'], routers4: ['10.20.30.1/32'], nets6: ['2a0e:5::/64'], usable6: true };
+eq(share.decide({ ...base, wins4: true, masq6: true, grace: false }),
+   { nets: ['10.20.30.0/24', '10.20.30.1/32', '2a0e:5::/64'], share6: true, lan: 'resume', ahead: true }, 'IPv6 there: shared');
+eq(share.decide({ ...base, usable6: false, wins4: true, masq6: true, grace: true }).lan, 'resume', 'within its time: no pause');
+eq(share.decide({ ...base, usable6: false, wins4: true, masq6: true, grace: false }).lan, 'pause', 'its time over: paused');
+eq(share.decide({ ...base, wins4: true, masq6: false, grace: false }), { nets: ['10.20.30.0/24', '10.20.30.1/32', '2a0e:5::/64'],
+   share6: false, lan: 'pause', ahead: true }, 'no IPv6 NAT on wan: not shared, paused');
+eq(share.decide({ ...base, wins4: false, masq6: true, grace: false }), { nets: ['10.20.30.0/24', '10.20.30.1/32', '2a0e:5::/64'],
+   share6: false, lan: 'resume', ahead: false }, 'mobile data has IPv4: the LAN\'s IPv6 stays on it, the Wi-Fi\'s behind');
+eq(share.decide({ ...base, lease4: ['10.20.30.0/24', '10.20.30.2/32'], wins4: true, masq6: true }).nets,
+   ['10.20.30.0/24', '10.20.30.2/32', '2a0e:5::/64'], 'the lease\'s networks for wifi-client');
+
+// ---------------------------------------------------------------------------------- the LAN's IPv6: pause, resume
+check(share.pause(env, 'wifi-client'), 'paused');
+eq([shared().get('dhcp', 'lan', 'ra'), shared().get('dhcp', 'lan', 'ra_lifetime')], ['server', '0'], 'odhcpd sees a server, lifetime 0');
+eq([committed().get('dhcp', 'lan', 'ra'), committed().get('dhcp', 'lan', 'ra_lifetime')], ['relay', null], 'nothing committed');
+eq(record(), { by: 'wifi-client', ra: 'relay', ra_lifetime: null, staged_ra: 'server', staged_ra_lifetime: '0' }, 'the record');
+check(match(fs.readfile(dir + share.RECORD), /^[^\n]*"ra": *"relay"[^\n]*\n$/), 'one line, "ra" readable by sed (ndp-learn)');
+check(index(cmds, '/etc/init.d/odhcpd reload') >= 0, 'odhcpd reloaded');
+check(!share.pause(env, 'wifi-client'), 'not twice');
+check(share.resume(env), 'resumed');
+eq([shared().get('dhcp', 'lan', 'ra'), shared().get('dhcp', 'lan', 'ra_lifetime'), length(staged() || [])], ['relay', null, 0],
+   'as it was, nothing staged');
+check(!fs.access(dir + share.RECORD), 'no record left');
+// hybrid: odhcpd resolves it to relay under a relaying master, which ignores ra_lifetime - staged as a server too
+let c = committed(); c.set('dhcp', 'lan', 'ra', 'hybrid'); c.commit('dhcp');
+share.pause(env, 'wifi-client');
+eq([shared().get('dhcp', 'lan', 'ra'), record().ra], ['server', 'hybrid'], 'hybrid paused as a server');
+share.resume(env);
+eq(committed().get('dhcp', 'lan', 'ra'), 'hybrid', 'hybrid back');
+// a server LAN: only the lifetime
+c = committed(); c.set('dhcp', 'lan', 'ra', 'server'); c.commit('dhcp');
+share.pause(env, 'wifi-client');
+eq([record().staged_ra, shared().get('dhcp', 'lan', 'ra_lifetime')], [null, '0'], 'a server: only the lifetime staged');
+share.resume(env);
+// no RA to the LAN: nothing to withdraw
+c = committed(); c.set('dhcp', 'lan', 'ra', 'disabled'); c.commit('dhcp');
+check(!share.pause(env, 'wifi-client') && !fs.access(dir + share.RECORD), 'no RA to the LAN: no pause');
+c = committed(); c.set('dhcp', 'lan', 'ra', 'relay'); c.commit('dhcp');
+// the user changes the LAN in LuCI during the pause (its own session: the staging unseen) - their choice stays
+share.pause(env, 'wifi-client');
+c = committed(); c.set('dhcp', 'lan', 'ra', 'disabled'); c.set('dhcp', 'lan', 'ra_lifetime', '1800'); c.commit('dhcp');
+share.resume(env);
+eq([committed().get('dhcp', 'lan', 'ra'), committed().get('dhcp', 'lan', 'ra_lifetime')], ['disabled', '1800'],
+   'the user\'s change during the pause stays');
+c = committed(); c.set('dhcp', 'lan', 'ra', 'relay'); c.delete('dhcp', 'lan', 'ra_lifetime'); c.commit('dhcp');
+// someone commits the pause itself (a CLI commit of the shared change files): undone, and nothing else committed
+share.pause(env, 'wifi-client');
+c = shared(); c.load('dhcp'); c.commit('dhcp');
+c = shared(); c.set('dhcp', 'lan', 'dns', '2001:db8::53'); c.save('dhcp');   // another editor's pending change
+eq([committed().get('dhcp', 'lan', 'ra'), committed().get('dhcp', 'lan', 'ra_lifetime')], ['server', '0'], 'the pause committed');
+share.resume(env);
+eq([committed().get('dhcp', 'lan', 'ra'), committed().get('dhcp', 'lan', 'ra_lifetime'), committed().get('dhcp', 'lan', 'dns')],
+   ['relay', null, null], 'the committed pause undone; the other change not committed');
+eq(shared().get('dhcp', 'lan', 'dns'), '2001:db8::53', 'the other change still pending');
+shared().revert('dhcp');
+// a record a power loss left empty or cut: only the staged values reverted, nothing deleted or committed
+for (let text in ['', '{"ra":"rel', '{"ra":"bogus","staged_ra":"server"}']) {
+    configure();
+    c = shared(); c.set('dhcp', 'lan', 'ra', 'server'); c.set('dhcp', 'lan', 'ra_lifetime', '0'); c.save('dhcp');
+    fs.writefile(dir + share.RECORD, text);
+    check(share.resume(env), 'resumed from a bad record: ' + text);
+    eq([committed().get('dhcp', 'lan', 'ra'), shared().get('dhcp', 'lan', 'ra'), shared().get('dhcp', 'lan', 'ra_lifetime')],
+       ['relay', 'relay', null], 'a bad record (' + text + '): staged values reverted, dhcp.lan kept');
+    check(!fs.access(dir + share.RECORD), 'the bad record gone');
+}
+// one without dhcp.lan's own values, after someone committed the pause: what is committed stays (nothing to restore)
+configure();
+c = committed(); c.set('dhcp', 'lan', 'ra', 'server'); c.set('dhcp', 'lan', 'ra_lifetime', '0'); c.commit('dhcp');
+fs.writefile(dir + share.RECORD, '{ "by": "wifi-client", "staged_ra": "server", "staged_ra_lifetime": "0" }\n');
+share.resume(env);
+eq([committed().get('dhcp', 'lan', 'ra'), committed().get('dhcp', 'lan', 'ra_lifetime')], ['server', '0'],
+   'a record without dhcp.lan\'s values deletes nothing');
+
+// ----------------------------------------------------------------------------------------------- register, withdraw
+configure();
+check(share.register(env, P, 'wlan0', [], false), 'registered');
+eq(zone_devices(), ['wlan0'], 'wlan0 in the wan zone');
+check(fs.access(dir + P.zone), 'recorded as added');
+eq(length(rules_of()), 6, 'six rules');
+check(share.register_lease(env, P, 'wlan0', ['10.20.30.0/24', '10.20.30.1/32'], false), 'the lease\'s networks');
+eq(set_of(P.set), [...share.PRIVATE4, '10.20.30.0/24', '10.20.30.1/32'], 'the lease\'s subnet and router denied');
+check(index(cmds, "nft get element inet fw4 mu300_wifi_client_deny '{ 10.20.30.0/24 }'") >= 0, 'checked in fw4\'s live set');
+eq(json(fs.readfile(dir + P.state)), { dev: 'wlan0', nets: ['10.20.30.0/24', '10.20.30.1/32'], share6: false, nets6: [] }, 'remembered');
+// the daemon found IPv6: a later lease keeps it
+fs.writefile(dir + P.state, sprintf('%J', { dev: 'wlan0', nets: [], share6: true, nets6: ['2a0e:5::/64'] }));
+share.register_lease(env, P, 'wlan0', ['192.0.2.0/24'], false);
+eq([set_of(P.set6), rules_of()[5].ipset], [[...share.SPECIAL6, '2a0e:5::/64'], P.set6], 'a new lease keeps the IPv6 the daemon found');
+refuse = true;
+check(!share.register_lease(env, P, 'wlan0', ['198.51.100.0/24'], false), 'fw4 refused: not registered');
+refuse = false;
+// fw4 not loaded: only a join starts it
+loaded4 = false;
+check(!share.register(env, P, 'wlan0', [], false) && index(cmds, '/etc/init.d/firewall start') < 0, 'a stopped firewall stays stopped');
+share.register(env, P, 'wlan0', [], false, true);
+check(index(cmds, '/etc/init.d/firewall start') >= 0, 'a join starts it');
+loaded4 = true;
+cmds = [];
+check(share.withdraw(env, P, 'wlan0'), 'withdrawn');
+check(data == null && !length(zone_devices()) && !fs.access(dir + P.zone) && !fs.access(dir + P.state), 'rules, zone entry and record gone');
+eq(filter(cmds, x => match(x, /^(fw4|nft delete)/)), ['fw4 -q reload', 'nft delete set inet fw4 ' + P.set, 'nft delete set inet fw4 ' + P.set6],
+   'one reload for both, then the sets it leaves');
+// an entry the user made stays theirs
+c = committed(); c.set('firewall', 'wan', 'device', ['wlan0']); c.commit('firewall');
+share.register(env, P, 'wlan0', [], false);
+check(!fs.access(dir + P.zone), 'not recorded: the user\'s');
+share.withdraw(env, P, 'wlan0');
+eq(zone_devices(), ['wlan0'], 'the user\'s entry stays');
+configure();
+
+// ------------------------------------------------------------------------------------------------------ station
+sysctls = { 'wlan0/accept_ra': '0', 'wlan0/autoconf': '1', 'wlan0/ra_defrtr_metric': '1024', 'wlan0/disable_ipv6': '0',
+            'wlan0/accept_ra_rt_info_max_plen': '0' };
+fs.writefile(dir + P.conf, 'SSID=Home\nMETRIC=30\n');
+share.station_on(env, P, 'wlan0');
+eq(map(['accept_ra', 'autoconf', 'ra_defrtr_metric', 'accept_ra_rt_info_max_plen'], k => sysctls['wlan0/' + k]), ['2', '1', '30', '64'],
+   'the network\'s RA, its default route at the Wi-Fi\'s metric, RIOs up to /64');
+writes = [];
+share.station_off(env, P, 'wlan0');
+eq(map(['accept_ra', 'autoconf', 'ra_defrtr_metric', 'accept_ra_rt_info_max_plen'], k => sysctls['wlan0/' + k]), ['0', '1', '1024', '0'],
+   'the settings back');
+eq(slice(writes, -2), ['wlan0/disable_ipv6=1', 'wlan0/disable_ipv6=0'], 'then what the network gave it gone (after accept_ra 0)');
+check(!fs.access(dir + P.station), 'no record left');
+delete sysctls['wlan0/ra_defrtr_metric'];
+share.station_on(env, P, 'wlan0');
+eq(sysctls['wlan0/accept_ra'], '0', 'a kernel without ra_defrtr_metric: no IPv6 from the Wi-Fi');
+share.station_off(env, P, 'wlan0');
+sysctls['wlan0/ra_defrtr_metric'] = '1024';
+fs.writefile(dir + P.conf, 'SSID=Home\n');
+
+// -------------------------------------------------------------------------------------------- the daemon (wifi-client)
+K = { addrs: [], routes: [] }; v4(true); v6(false);
+share.station_on(env, P, 'wlan0');
+fs.writefile(dir + P.lease, '10.20.30.0/24\n10.20.30.1/32\n');
+share.register_lease(env, P, 'wlan0', ['10.20.30.0/24', '10.20.30.1/32'], true);
+timers = []; writes = []; calls = []; cmds = [];
+let st = share.watch(env, P, 'wlan0');
+eq(length(listeners), 1, 'kernel events');
+check(signals.USR1 && signals.USR2, 'the link events (procd signals)');
+eq(length(pending()), 1, 'the first decision set off');
+settle();
+eq(slice(writes, 0, 2), ['wlan0/disable_ipv6=1', 'wlan0/disable_ipv6=0'], 'an RA solicited at the start (just joined)');
+eq(length(grace_timers()), 1, 'its time for IPv6');
+check(!fs.access(dir + share.RECORD), 'not paused within it');
+check(index(calls, 'service set') < 0, 'nothing new for fw4');
+// a burst of events: one decision
+calls = [];
+for (let i = 0; i < 6; i++) event(24, { family: 10, oif: 'wlan0', table: 254, dst: 'fe80::/64' });
+event(20, { family: 10, dev: 'usb0', address: 'fd00::1/64' });   // (another device's)
+eq(length(filter(pending(), t => t.ms == share.SETTLE)), 1, 'a burst coalesced into one decision');
+settle();
+check(index(calls, 'service set') < 0, 'nothing changed: no reload');
+// its time over without IPv6: the LAN's IPv6 paused
+fire(grace_timers()[0]);
+settle();
+check(fs.access(dir + share.RECORD) && shared().get('dhcp', 'lan', 'ra') == 'server', 'paused once its time is over');
+eq(st.last.lan, 'pause', 'the decision');
+// the network's RA: wlan0 has IPv6 - its prefix into the rules, the LAN's IPv6 through it
+v6(true, '2a0e:5::', 30);
+fs.writefile(dir + P.conf, 'METRIC=30\n');
+event(20, { family: 10, dev: 'wlan0', address: '2a0e:5::61/64' });
+settle();
+eq([set_of(P.set6), rules_of()[5].ipset], [[...share.SPECIAL6, '2a0e:5::/64'], P.set6], 'its prefix denied, the LAN\'s IPv6 out through it');
+eq(set_of(P.set), [...share.PRIVATE4, '10.20.30.0/24', '10.20.30.1/32'], 'the lease\'s networks kept');
+check(!fs.access(dir + share.RECORD) && shared().get('dhcp', 'lan', 'ra') == 'relay', 'given back');
+eq(json(fs.readfile(dir + P.state)).share6, true, 'remembered for the next lease');
+// the same again (an RA's refresh): no reload
+calls = [];
+event(20, { family: 10, dev: 'wlan0', address: '2a0e:5::61/64' });
+settle();
+check(index(calls, 'service set') < 0, 'a refresh changes nothing');
+// the lock busy (a lease being applied): tried again shortly, nothing done meanwhile
+busy = true; calls = [];
+event(24, { family: 10, oif: 'wlan0', table: 254, dst: '2a0e:6::/64' });
+v6(true, '2a0e:6::', 30);
+settle();
+eq(map(pending(), t => t.ms), [share.RETRY], 'the lock busy: tried again');
+check(index(calls, 'service set') < 0, 'nothing done without the lock');
+busy = false;
+settle(true);
+eq(set_of(P.set6), [...share.SPECIAL6, '2a0e:6::/64'], 'done once the lock is free');
+// mobile data takes the IPv4 default (the user lowers wan's metric): the LAN's IPv6 back on it, wlan0's behind
+route4 = 'sipa_eth0'; writes = [];
+event(24, { family: 2, oif: 'sipa_eth0', table: 254, priority: 10 });
+settle();
+eq(st.last, { nets: ['10.20.30.0/24', '10.20.30.1/32', '2a0e:6::/64'], share6: false, lan: 'resume', ahead: false }, 'mobile data preferred');
+eq(sysctls['wlan0/ra_defrtr_metric'], '' + share.BEHIND6, 'wlan0\'s RA route behind the bearer\'s');
+eq(slice(writes, -2), ['wlan0/disable_ipv6=1', 'wlan0/disable_ipv6=0'], 'its route at the old metric replaced at a solicited RA');
+eq(rules_of()[5].target, 'REJECT', 'no forwarded IPv6 out through it');
+check(rules_of()[5].ipset == null, '(all of it)');
+check(!fs.access(dir + share.RECORD), 'not paused');
+v6(true, '2a0e:6::', share.BEHIND6);
+writes = [];
+event(24, { family: 10, oif: 'wlan0', table: 254, priority: share.BEHIND6 });
+settle();
+check(!length(writes), 'at the right metric: left alone');
+// back to the Wi-Fi while wlan0's IPv6 is usable behind the bearer: the solicitation for the Wi-Fi's metric takes it
+// away for a moment - a new time for IPv6, so that the next decision, without it, does not pause the LAN
+route4 = 'wlan0';
+for (let t in grace_timers()) t.cancel();
+event(24, { family: 2, oif: 'sipa_eth0', table: 254, priority: 100 });
+settle();
+eq(length(grace_timers()), 1, 'a solicitation starts a new time for IPv6 even while shared');
+v6(true, '2a0e:6::', null, 0x40);
+event(21, { family: 10, dev: 'wlan0', address: '2a0e:6::61/64' });
+settle();
+check(!fs.access(dir + share.RECORD), 'no pause while the solicited RA is on its way');
+v6(true, '2a0e:6::', 30);
+event(20, { family: 10, dev: 'wlan0', address: '2a0e:6::61/64' });
+settle();
+check(rules_of()[5].ipset == P.set6, 'shared at the Wi-Fi\'s metric');
+// the same from a tentative address: its own metric again, and a new time for IPv6 rather than a pause
+route4 = 'sipa_eth0';
+event(24, { family: 2, oif: 'sipa_eth0', table: 254, priority: 10 });
+settle();
+route4 = 'wlan0'; v6(true, '2a0e:6::', share.BEHIND6, 0x40);
+for (let t in grace_timers()) t.cancel();
+event(24, { family: 2, oif: 'sipa_eth0', table: 254, priority: 100 });
+settle();
+eq(sysctls['wlan0/ra_defrtr_metric'], '30', 'the Wi-Fi\'s metric again');
+eq(length(grace_timers()), 1, 'a new time for IPv6 (the RA solicited)');
+check(!fs.access(dir + share.RECORD), 'no pause meanwhile');
+v6(true, '2a0e:6::', 30);
+event(20, { family: 10, dev: 'wlan0', address: '2a0e:6::61/64' });
+settle();
+check(rules_of()[5].ipset == P.set6, 'shared again');
+// the link lost (USR2): wlan0's IPv6 dropped, its time ended; IPv4 gone too - mobile data carries it, nothing paused
+writes = [];
+signals.USR2();
+v4(false); v6(false);
+settle();
+eq(slice(writes, 0, 2), ['wlan0/disable_ipv6=1', 'wlan0/disable_ipv6=0'], 'the dead link\'s IPv6 gone');
+eq(length(grace_timers()), 0, 'no time for IPv6 while the link is lost');
+check(!fs.access(dir + share.RECORD), 'nothing paused without IPv4 on wlan0');
+// the link back (USR1): an RA solicited and a new time - and a second link event in it starts another, which the first
+// one's deadline cannot end
+signals.USR1();
+settle();
+let first = grace_timers()[0];
+signals.USR1();
+settle();
+let second = grace_timers();
+eq(length(second), 1, 'one time for IPv6');
+check(!first.active && second[0] != first, 'the earlier one cancelled: it never fires');
+v4(true);
+event(20, { family: 2, dev: 'wlan0', address: '10.20.30.61/24' });
+settle();
+check(!fs.access(dir + share.RECORD), 'IPv4 back within its time: no pause');
+let third = grace_timers();
+check(length(third) == 1 && !second[0].active, 'the lease after the link: a new time, the one before cancelled');
+fire(third[0]);
+settle();
+check(fs.access(dir + share.RECORD), 'paused once the latest time is over');
+// fw4 refuses the rules for its prefixes: not shared, paused
+v6(true, '2a0e:8::', 30);
+refuse = true;
+event(20, { family: 10, dev: 'wlan0', address: '2a0e:8::61/64' });
+settle();
+eq([st.last.share6, st.last.lan], [false, 'pause'], 'fw4 refused: not shared, paused');
+check(length(filter(logs, l => index(l, 'fw4 would not take the rules') >= 0)), 'and logged');
+refuse = false;
+settle();
+event(20, { family: 10, dev: 'wlan0', address: '2a0e:8::61/64' });
+settle();
+check(st.last.share6 && !fs.access(dir + share.RECORD), 'taken at the next event');
+// an IPv4 address after none (a lease back) starts a new time for IPv6 too
+v4(false); v6(false);
+event(21, { family: 2, dev: 'wlan0', address: '10.20.30.61/24' });
+settle();
+for (let t in grace_timers()) t.cancel();
+v4(true);
+event(20, { family: 2, dev: 'wlan0', address: '10.20.30.61/24' });
+settle();
+eq(length(grace_timers()), 1, 'a new IPv4 address: a new time for IPv6');
+
+// ---------------------------------------------------------------------------- a profile with its own IPv6 route
+configure(); K = { addrs: [], routes: [] }; route4 = null; timers = []; listeners = [];
+let routes = [];
+let other = { ...relay, lock: '/var/run/relay.lock', state: '/var/run/relay.share', zone: null, lease: null, station: null,
+              ipv6: function(e, dev, ahead) { push(routes, ahead); return false; } };
+st = share.watch(env, other, 'phy0-sta0');
+settle();
+eq([routes, length(grace_timers())], [[false], 0], 'no IPv4 yet: its IPv6 behind, no time running');
+push(K.addrs, { family: 2, dev: 'phy0-sta0', scope: 0, address: '198.51.100.61/24' });
+push(K.routes, { family: 2, oif: 'phy0-sta0', table: 254, type: 1, gateway: '198.51.100.1', priority: 40 });
+route4 = 'phy0-sta0';
+event(20, { family: 2, dev: 'phy0-sta0', address: '198.51.100.61/24' });
+settle();
+eq([routes[-1], length(grace_timers())], [true, 1], 'the relay up with IPv4: its IPv6 ahead, its time running');
+eq(set_of('r4'), [...share.PRIVATE4, '198.51.100.0/24', '198.51.100.1/32'], 'its subnet and router from the kernel');
+eq(writes[-1] != 'phy0-sta0/disable_ipv6=0', true, 'no solicitation of its own (odhcp6c\'s)');
+
+// ------------------------------------------------------------------------------------------------------ status
+configure(); K = { addrs: [], routes: [] }; v4(true); v6(true, '2a0e:5::', 30); route4 = 'wlan0'; data = null;
+share.register(env, P, 'wlan0', [], false);
+fs.writefile(dir + P.state, sprintf('%J', { dev: 'wlan0', nets: [], share6: true, nets6: ['2a0e:5::/64'] }));
+push(K.routes, { family: 10, oif: 'br-lan', table: 254, type: 1, dst: '2001:db8:c::/64', priority: 128 });
+let lines = share.status(env, P, 'wlan0');
+eq(lines, ['sharing     the USB clients reach the internet through it, nothing else on that network',
+           'ipv6        the USB clients use it for IPv6 too (NAT66; 2a0e:5::/64 denied)'], 'status: shared');
+K.routes = filter(K.routes, r => r.oif != 'br-lan');
+eq(share.status(env, P, 'wlan0')[1], 'ipv6        it has IPv6, but the LAN has no IPv6 prefix (mobile data has none): no IPv6 for the USB clients',
+   'status: no LAN prefix');
+route4 = 'sipa_eth0';
+eq(share.status(env, P, 'wlan0')[1], 'ipv6        mobile data carries IPv4, and the USB clients\' IPv6 with it', 'status: mobile data preferred');
+route4 = 'wlan0'; v6(false); fs.writefile(dir + share.RECORD, '{}');
+eq(share.status(env, P, 'wlan0')[1], 'ipv6        none on that network: paused for the USB clients (they use IPv4 through it)', 'status: paused');
+fs.unlink(dir + share.RECORD);
+eq(share.status(env, P, 'wlan0')[1], 'ipv6        none on that network yet: the USB clients still use mobile data for IPv6', 'status: not yet');
+data = null;
+eq(share.status(env, P, 'wlan0')[0], 'sharing     not shared: fw4 does not have the rules for wlan0 (wifi-client up)', 'status: not shared');
+
+// --------------------------------------------------------------------------------------- the daemon's procd instance
+share.start(env, P, 'wlan0');
+eq(instance, { name: 'mu300-wifi-client', instances: { uplink: { command: ['/usr/libexec/mu300-uplink-share', 'watch', 'wifi-client', 'wlan0'],
+   respawn: ['3600', '5', '0'] } } }, 'the daemon as an instance of mu300-wifi-client');
+eq(share.running(env, P), ['/usr/libexec/mu300-uplink-share', 'watch', 'wifi-client', 'wlan0'], 'running');
+calls = [];
+share.signal(env, P, 'USR1');
+eq(calls, ['service signal'], 'the link back: USR1 through procd');
+share.stop(env, P);
+check(instance == null && share.running(env, P) == null, 'stopped');
+printf('uplink-share: %d assertions passed; fake kernel, timers, procd and fw4, real uci\n', passed);
