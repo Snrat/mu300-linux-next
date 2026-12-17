@@ -629,10 +629,12 @@ dikeckaan/mu300-linux's `wifi-client`, done its way:
   IPv6, "what the network advertises" is all that can be told apart from the internet: the prefixes of `wlan0`'s
   addresses (an RA prefix without the on-link flag gives an address but no route) and every route the network gives
   `wlan0` but the default - its on-link prefixes, and the routes of Route Information Options where the kernel takes
-  them (`accept_ra_rt_info_min_plen` 48 and `max_plen` 64 while joined: an RIO wider than a site's /48 - `::/0`,
-  `2000::/3` - is the internet's, not taken, and no route that wide is denied, as it would deny the internet; MU300's
-  6.18.67 was built without `CONFIG_IPV6_ROUTER_PREF` and `CONFIG_IPV6_ROUTE_INFO` and took none: the next MU300 kernel
-  build has both, as the stock kernel and the U30 Pro's do). Other subnets of the same site that it does not advertise
+  them (`accept_ra_rt_info_min_plen` 16 and `max_plen` 64 while joined: an RIO names the network's own sites, which can
+  be large - a home's /56, a campus's /48, an organisation's /32 or wider - and is denied; one wider than a /16 -
+  `::/0`, `2000::/3`, a registry's /12 - is the internet's, not taken, and no route that wide is denied, as it would
+  deny the internet; the U30 Pro's odhcp6c installs every RIO's route, denied by the same rule; MU300's 6.18.67 was
+  built without `CONFIG_IPV6_ROUTER_PREF` and `CONFIG_IPV6_ROUTE_INFO` and took none: the next MU300 kernel build has
+  both, as the stock kernel and the U30 Pro's do). Other subnets of the same site that it does not advertise
   (a home's IoT or guest /64 of its /56) are public addresses like the internet's: they are not denied (no guessed /56
   or /48, which could block unrelated hosts),
   and the site's router sees the traffic NATed to `wlan0`'s address. For IPv4 the private ranges cover the equivalent.
@@ -747,12 +749,20 @@ shell watcher, which ran a full locked `wifi-client` per line (6 for one RA, 2 f
   prefix route, which deleting the address left behind (a SLAAC address is not permanent): it kept the joined
   network's /64 routed to the dead `wlan0` for its valid lifetime, also after a disconnect, and in the next network's
   deny set.
-* **The LAN's prefix.** The LAN's IPv6 addresses are the carrier's relayed /64: with mobile data off, down or IPv4-only
-  the LAN has no IPv6 to send through the Wi-Fi either. `wifi-client status` says so ("the LAN has no IPv6 prefix")
-  rather than that the clients share it, and while the Wi-Fi holds IPv4 the LAN's IPv6 is paused then: when the bearer
-  goes during a session, `ndp-learn` takes the carrier's /64 off `br-lan` (an event the daemon follows), and the
-  clients' relayed default route would lead to NAT66 answers with no way back to them. Their IPv6 returns with the
-  prefix. A ULA in server mode is no alternative (RFC 6724 makes clients prefer IPv4 over ULA).
+* **The LAN's prefix.** Relayed (`dhcp.lan.ra` relay, the default; hybrid resolves to it), the LAN's IPv6 addresses
+  are the carrier's /64: with mobile data off, down or IPv4-only the LAN has no IPv6 to send through the Wi-Fi either.
+  `wifi-client status` says so ("the LAN has no IPv6 prefix") rather than that the clients share it, and while the
+  Wi-Fi holds IPv4 the LAN's IPv6 is paused then: when the bearer goes during a session, `ndp-learn` takes the
+  carrier's /64 off `br-lan` (an event the daemon follows), and the clients' relayed default route would lead to NAT66
+  answers with no way back to them. A prefix that goes first has the uplink's GRACE (10 s) to come back, as
+  `ndp-learn` does not deprecate on a transient loss either: a redial (`mu300cell.sh`'s setup flushes the bearer's
+  address, the next RA brings the same /64 back) costs no pause, no fw4 or odhcpd reload and no staging. Their IPv6
+  returns with the prefix. A LAN the user put in server/NAT6 mode (`dhcp.lan.ra` server; while paused, the record's
+  mode counts, as for `ndp-learn`) has prefixes of its own - the ULA of `ip6assign`, which fw4's `masq6` NATs and
+  `br-lan`'s route takes the answers back to - and they are its IPv6: it goes through the Wi-Fi without the carrier's
+  prefix, unpaused (RFC 6724 makes its clients prefer IPv4 over a ULA source, so mostly IPv6-only destinations use
+  it). A pause logs what the uplink lacks (no IPv6, a default route only for its own prefix, the LAN's prefix, fw4's
+  IPv6 NAT, rules fw4 would not take).
 * **A default route only for the uplink's own prefix** (netifd's source routing: a DHCPv6 companion the user made with
   `sourcefilter` on, which the U30 Pro's relay keeps) carries none of the LAN's IPv6, which leaves from the carrier's
   addresses: it does not count as the uplink's IPv6, the LAN is paused, and `status` names the source routing.

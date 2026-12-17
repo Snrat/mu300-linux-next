@@ -52,17 +52,24 @@ E5 使用独立的 ModemManager 路径，不移植 mu300cell 脚本。
   4096）前面，USB 电脑的 IPv6 也经 Wi-Fi 出去（wan 区的 NAT66，只能上网）；没有 IPv6 时暂停 LAN 的 IPv6（odhcpd
   发路由器寿命 0 的 RA，电脑立刻删掉 IPv6 默认路由，改用经 Wi-Fi 的 IPv4），离开、断线或网络有了 IPv6 后恢复。
   LAN 没有 IPv6 前缀时（移动数据关了、只有 IPv4，或者中途断线，`ndp-learn` 把运营商的 /64 从 `br-lan` 撤掉）
-  也暂停：电脑手里的默认路由已经通不了，前缀回来后恢复。只给自己前缀用的源地址默认路由（Pro 中继用户自己建的
-  DHCPv6 伴随接口开着 `sourcefilter`）带不了 LAN 的 IPv6，不算 Wi-Fi 有 IPv6。用户让移动数据优先时（`wan`
-  跃点比 Wi-Fi 的小，或者恢复的旧备份里 `wan` 没有跃点、即 0），IPv4 和 LAN 的 IPv6 都走移动数据，不暂停，
-  `wlan0` 的 IPv6 默认路由排到承载后面（8192）。
+  也暂停：电脑手里的默认路由已经通不了，前缀回来后恢复。前缀没了先等 10 秒（和 Wi-Fi 等 IPv6 的时间一样）
+  再暂停：移动数据重拨时 `mu300cell.sh` 清掉承载的地址，下一个 RA 又把同一个 /64 带回来，不为这一下重载 fw4
+  和 odhcpd（`ndp-learn` 也不因为 WAN 短暂消失就撤前缀）。这里说的前缀是默认的中继模式（`relay`，`hybrid`
+  也按中继）下运营商的前缀；用户把 LAN 改成服务器/NAT6 模式（`dhcp.lan.ra=server`）时，LAN 自己的前缀（包括
+  `ip6assign` 分的 ULA，fw4 的 `masq6` 把它 NAT 出去）就是它的 IPv6，没有运营商前缀也经 Wi-Fi 出去，不暂停。
+  暂停时日志写明原因（Wi-Fi 没有 IPv6、LAN 没有前缀、fw4 不做 IPv6 NAT 等）。只给自己前缀用的源地址默认路由
+  （Pro 中继用户自己建的 DHCPv6 伴随接口开着 `sourcefilter`）带不了 LAN 的 IPv6，不算 Wi-Fi 有 IPv6。用户让
+  移动数据优先时（`wan` 跃点比 Wi-Fi 的小，或者恢复的旧备份里 `wan` 没有跃点、即 0），IPv4 和 LAN 的 IPv6 都走
+  移动数据，不暂停，`wlan0` 的 IPv6 默认路由排到承载后面（8192）。
   见 FINDINGS 14b。U30 Pro 的中继同样处理，只是它的 IPv6 默认路由由 odhcp6c 按 RA 的优先级给跃点（中等优先级
   是 512），不随 `wwan` 的跃点：中继拿不到 IPv4 默认路由时（“优先蜂窝”的 `wwan` 跃点 200）把伴随接口 `wwan6`
   停掉，见 [Pro Wi-Fi 中继](../platforms/ums9632/docs/WIFI-RELAY.zh-CN.md)。
 - IPv6 的“只能上网”只能拒绝那个网络公布出来的东西：`wlan0` 地址所在的前缀、它给 `wlan0` 的路由（RA 的
-  on-link 前缀，内核接收 RIO 时还有 RIO 的路由：只收 /48 到 /64，比一个站点的 /48 更宽的 `::/0`、`2000::/3`
-  是互联网的路由，不收，这么宽的路由也不拒绝。MU300 的 6.18.67 原来没开 `CONFIG_IPV6_ROUTER_PREF` 和
-  `CONFIG_IPV6_ROUTE_INFO`，不接收 RIO；下一次构建的 MU300 内核开了，和原厂内核、Pro 一样，要重编内核才生效）。
+  on-link 前缀，内核接收 RIO 时还有 RIO 的路由：只收 /16 到 /64。那个网络用 RIO 公布的是它自己的站点，可以很大
+  （家里的 /56、园区的 /48、机构的 /32 甚至更宽），都拒绝；比 /16 更宽的 `::/0`、`2000::/3`、地址注册机构的
+  /12 是互联网的路由，不收，这么宽的路由也不拒绝；U30 Pro 的 odhcp6c 会装下每条 RIO 路由，拒绝时同样按 /16
+  判断。MU300 的 6.18.67 原来没开 `CONFIG_IPV6_ROUTER_PREF` 和 `CONFIG_IPV6_ROUTE_INFO`，不接收 RIO；下一次构建的
+  MU300 内核开了，和原厂内核、Pro 一样，要重编内核才生效）。
   同一个网站没公布的其他子网（家里 /56 里的 IoT、访客 /64）和互联网一样是公网地址，分不出来，不拒绝（也不猜
   /56、/48，会挡住无关的主机）；IPv4 有私有地址段可拒，IPv6 没有。
 - 运营商的 DNS 服务器走承载，只给设备自己的查询（dnsmasq 的）：`mu300cell.sh` 和 `mu300cell-v6.sh` 给每个 IPv4
@@ -104,7 +111,8 @@ E5 使用独立的 ModemManager 路径，不移植 mu300cell 脚本。
 git 索引里是可执行的（8287e4c01 把 `mu300cell-v6.sh` 改成了 100644，从 Linux 检出构建的 MU300 镜像里监视器
 起不来，netifd 不停重拨）；`tests/test_cellular_mobility.py` 检查上报和 setup 把解析服务器的路由放进表 530、
 加规则，teardown 删规则；`tests/test_uplink_share.py` 在单独的网络命名空间里用设备的 ucode 检查 1.0.0.1 被
-解析服务器路由截走时仍判定 Wi-Fi 拿着 IPv4；`tests/test_model_name.py` 覆盖新装、保留、没有 `wan`、用户自己的
+解析服务器路由截走时仍判定 Wi-Fi 拿着 IPv4，它的 fixture 还覆盖服务器/NAT6 模式的 ULA、重拨时前缀短暂消失、
+/16 到 /64 的 RIO 路由和暂停日志里的原因；`tests/test_model_name.py` 覆盖新装、保留、没有 `wan`、用户自己的
 `wan` 和用户已设跃点；`tests/test_wifi_client_openwrt.py` 覆盖跃点相同时拒绝加入；
 `tests/test_wifi_client_sharing.py` 在 OpenWrt 25.12.6 容器里按出厂配置（真实 90-mu300）验证 Wi-Fi 连着时
 USB 电脑的流量走 Wi-Fi、断开后回到移动数据。三者在旧的 90-mu300 上都失败。都是离线验证，没有上机。
