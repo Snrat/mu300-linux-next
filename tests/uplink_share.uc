@@ -356,6 +356,27 @@ for (let t in [['ra', ['hybrid']], ['ra', ['hybrid', 'server']], ['ra_lifetime',
     eq([...map(['ra', 'ra_lifetime', share.MARK], k => committed().get('dhcp', 'lan', k)), staged().dhcp],
        ['relay', '600', null, [['set', 'lan', t[0], t[1][-1]]]], what + ': undone, their last change staged');
 }
+// the cost of that, accepted: the pause committed from a save directory of its own (so still staged too), then LuCI's
+// ra relay or ra_lifetime 1800 committed over it - while the undo fails the pause's staging stays over their value
+// (odhcpd keeps server, 0), and the next resume keeps their value (with the committed server under their own lifetime)
+for (let t in [['ra', 'relay', ['relay', '600']], ['ra_lifetime', '1800', ['server', '1800']]]) {
+    let what = sprintf('the pause committed and still staged, LuCI\'s %s %s', t[0], t[1]);
+    configure();
+    c = committed(); c.set('dhcp', 'lan', 'ra_lifetime', '600'); c.commit('dhcp');
+    share.pause(env, 'wifi-client');
+    c = cursor(dir + '/config', dir + '/var/other'); c.load('dhcp'); c.commit('dhcp');
+    c = committed(); c.set('dhcp', 'lan', t[0], t[1]); c.commit('dhcp');
+    before = staged_file('dhcp');
+    refuse_commit = true;
+    check(!share.resume(env) && fs.access(dir + share.RECORD), what + ': not undone, the record kept');
+    eq([committed().get('dhcp', 'lan', t[0]), shared().get('dhcp', 'lan', 'ra'), shared().get('dhcp', 'lan', 'ra_lifetime'),
+        length(staged().dhcp), staged_file('dhcp')], [t[1], 'server', '0', 3, before],
+       what + ': while the undo fails the staged pause stays over their committed value');
+    refuse_commit = false;
+    check(share.resume(env) && !fs.access(dir + share.RECORD), what + ': resumed at the next one');
+    eq([...map(['ra', 'ra_lifetime', share.MARK], k => shared().get('dhcp', 'lan', k)), length(staged() || [])], [...t[2], null, 0],
+       what + ': their value kept, nothing staged');
+}
 // a record from before the mark: committed values taken for the pause's by the same rule (its lifetime goes, its ra
 // only with the whole pair)
 for (let t in [[['server', '0'], ['relay', null]], [['server', null], ['server', null]], [['hybrid', '0'], ['hybrid', null]]]) {

@@ -850,10 +850,18 @@ shell watcher, which ran a full locked `wifi-client` per line (6 for one RA, 2 f
   `hybrid` on a server LAN, or of `ra_lifetime=1800` was lost - and the resume's revert dropped such a value staged
   without a commit (found in the second check of the fifth review's fixes). A resume whose undo cannot be committed (a
   read-only or full overlay) does nothing else: the record and every staged change stay as they are, and odhcpd serves
-  what it did (the committed pause, under whatever is staged), until the next resume. Before, it reverted the staging
+  what it did (what is staged, over what is committed), until the next resume. Before, it reverted the staging
   and staged theirs again over the pause's values still committed, so a last change equal to them (`ra=server` after
   `hybrid`, `ra_lifetime=0` after `1800`) staged nothing, and the next resume committed the LAN's own in its place
-  (found in the fourth check of the fifth review's fixes). A staged rename of these options, which
+  (found in the fourth check of the fifth review's fixes). That order has a cost, accepted rather than a defect fixed:
+  where the pause is committed and still staged - committed from a save directory of its own, with
+  `uci -t DIR commit dhcp` (which writes `/tmp/.uci` into the commit and flushes only its own directory; nothing on
+  the device commits `dhcp` that way) - and `ra` or `ra_lifetime` is then committed in LuCI or by hand, the pause's
+  staged values stay over that value while the undo fails: odhcpd keeps serving a server with router lifetime 0, so
+  the LAN's clients have no IPv6 default route although the decision is resume, until the undo can be committed or a
+  reboot drops the staging. Reverted first, as before, their committed value (`relay`, or `1800`) took effect at
+  once. It is not lost: the next resume that commits keeps it, as before (found in the fifth check of the fifth
+  review's fixes). A staged rename of these options, which
   nobody makes, is still reverted with them. While a pause is recorded the LAN's mode is
   `dhcp.lan`'s own in the same sense (`mu300-uplink-share lan-mode`, which `ndp-learn` reads at each use): a
   server/NAT6 mode the user commits in LuCI during the pause counts from the daemon's next decision - its ULA is the

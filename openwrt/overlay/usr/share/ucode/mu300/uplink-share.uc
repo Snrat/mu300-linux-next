@@ -430,10 +430,14 @@ function restage(env, t) {
 // resume(ENV): what a commit took of the pause undone first (undo); then the staged settings reverted and what someone
 // else had staged of them (theirs) staged again - after that commit: staged over the pause's value still committed, a
 // set of the same value would stage nothing. While that commit fails nothing else is done (false: the next resume tries
-// again): the record and every staged change stay as they are, and odhcpd serves what it did (the committed pause,
-// under whatever is staged) until then - reverted, a last change of someone's equal to a value still committed (a
-// server, a lifetime 0) could not be staged again, and the next resume would not find it. A record that is not one
-// only has the staged values reverted (and theirs staged again).
+// again): the record and every staged change stay as they are, and odhcpd serves what it did (what is staged, over what
+// is committed) until then - reverted, a last change of someone's equal to a value still committed (a server, a
+// lifetime 0) could not be staged again, and the next resume would not find it. The cost, accepted: a pause committed
+// and still staged (a commit from a save directory of its own, uci -t DIR commit dhcp, which nothing here makes) with
+// ra or ra_lifetime then committed in LuCI or by hand - its staged values stay over that, and odhcpd keeps the pause
+// (server, lifetime 0) until the undo is committed or a reboot drops the staging, where a revert first would have let
+// their committed value take effect at once (it is still theirs at the next resume). A record that is not one only has
+// the staged values reverted (and theirs staged again).
 export function resume(env) {
     if (!env.exists(RECORD)) return false;
     let r = record(env), t = theirs(env.cursor(), r);
