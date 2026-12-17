@@ -102,16 +102,44 @@ class UplinkShare(unittest.TestCase):
             'a server staged over a LAN whose own ra is none': (
                 "let staged_ra = ra == 'server' && now == 'server' ? null : 'server';",
                 "let staged_ra = now == 'server' ? null : 'server';"),
-            'a value someone else staged is theirs': ("            if (x[0] == 'set') t[x[2]] = x[3];\n", ""),
-            'a delete someone else staged is theirs': ("            else if (x[0] == 'remove') t[x[2]] = null;\n", ""),
-            'the pause\'s own values are not theirs': (" && x[3] != (x[2] == 'ra' ? 'server' : '0')", ""),
+            'a value someone else staged is theirs': ("            push(l[x[2]], x[0] == 'set' ? x[3] : null);\n", ""),
+            'a delete someone else staged is theirs': ("x[0] in ['set', 'remove']", "x[0] == 'set'"),
+            'only dhcp.lan\'s changes': ("if (x[1] == 'lan' && x[2] in ['ra', 'ra_lifetime']", "if (x[2] in ['ra', 'ra_lifetime']"),
+            'their last change after the pause\'s': ("t[k] = l[k][-1];", "t[k] = l[k][kept ? length(seen) : 0];"),
+            'a change after the pause\'s is theirs, whatever its value': ("        if (type(seen) != 'array')\n", "        if (true)\n"),
+            'the pause\'s changes taken: every change there is theirs': ("        if (type(seen) != 'array')\n",
+                                                                          "        if (type(seen) != 'array' || !kept)\n"),
+            'theirs among the pause\'s changes, from the record': (
+                "        else if (kept && type(r.theirs) == 'object' && exists(r.theirs, k)) t[k] = r.theirs[k];\n", ""),
+            'without the changes recorded the pause\'s own values are not theirs': (
+                "{ if (v != (k == 'ra' ? 'server' : '0')) t[k] = v; }", "{ t[k] = v; }"),
+            'without the changes recorded their last change': (
+                "{ if (v != (k == 'ra' ? 'server' : '0')) t[k] = v; }", "{ if (v != (k == 'ra' ? 'server' : '0') && !(k in t)) t[k] = v; }"),
+            'before a pause every change there is theirs': (
+                "    if (!was) for (let k in changes) if (length(changes[k])) t[k] = changes[k][-1];\n", ""),
+            'the pause\'s own ra among the changes': ("    if (staged_ra && now != staged_ra) push(changes.ra, staged_ra);\n", ""),
+            'the pause\'s own lifetime among the changes': ("    if (shown != '0') push(changes.ra_lifetime, '0');\n", ""),
+            'a set of the value there is no change of the pause\'s': (
+                ("if (staged_ra && now != staged_ra) push", "if (staged_ra) push"),
+                ("    if (shown != '0') push(changes.ra_lifetime, '0');", "    push(changes.ra_lifetime, '0');")),
+            'the changes recorded only as foreseen': (
+                "    if (begins(l.ra, changes.ra) && begins(l.ra_lifetime, changes.ra_lifetime) &&\n        !env.write",
+                "    if (!env.write"),
+            'the resume by the recorded changes': ("let r = record(env), t = theirs(env.cursor(), r);",
+                                                   "let r = record(env), t = theirs(env.cursor(), null);"),
+            'the LAN\'s mode by the recorded changes': ("let o = own_of(c, r), t = theirs(env.cursor(), r);",
+                                                         "let o = own_of(c, r), t = theirs(env.cursor(), null);"),
             'dhcp.lan\'s own is theirs where they staged one': ("    for (let k in t) o[k] = t[k];\n", ""),
             'theirs staged again at the resume': ("    restage(env, t);\n", ""),
+            'theirs staged again after the undo': ("    let undone = !r || undo(env, r);\n    restage(env, t);\n",
+                                                   "    restage(env, t);\n    let undone = !r || undo(env, r);\n"),
+            'theirs staged again while the undo fails': ("    let undone = !r || undo(env, r);\n    restage(env, t);\n",
+                                                         "    let undone = !r || undo(env, r);\n    if (undone) restage(env, t);\n"),
             'a committed pause undone before it is made anew': ("        if (!undo(env, was)) {", "        if (false) {"),
             'no new pause while that undo fails': ("        if (!undo(env, was)) {", "        if (!undo(env, was) && false) {"),
             'the pause staged on the shared view loaded after that undo': (
-                ("    let o = null;\n    if (env.exists(RECORD)) {",
-                 "    let o = null, early = env.cursor(), seen = early.get('dhcp', 'lan', 'ra');\n    if (env.exists(RECORD)) {"),
+                ("    let o = null, was = null;\n    if (env.exists(RECORD)) {",
+                 "    let o = null, was = null, early = env.cursor(), seen = early.get('dhcp', 'lan', 'ra');\n    if (env.exists(RECORD)) {"),
                 ("    let c = env.cursor(), now = c.get('dhcp', 'lan', 'ra'),", "    let c = early, now = c.get('dhcp', 'lan', 'ra'),")),
             'paused, the LAN\'s mode is dhcp.lan\'s own': ("return r ? own(env, r)?.ra :", "return r ? r.ra :"),
             'not paused, the LAN\'s mode is what odhcpd sees': (
@@ -467,6 +495,25 @@ paused_anew || fail "the pause committed, then hybrid staged: not paused again"
     fail "the pause committed, then hybrid staged: not undone"
 share resume
 [ "$(committed ra)" = relay ] && [ "$(uci changes dhcp)" = "dhcp.lan.ra='hybrid'" ] || fail "the pause committed, then hybrid staged: resumed"
+# their last change of a key counts, whatever its value: uci set ra=hybrid, then ra=server (ra_lifetime 1800, then 0)
+# during the pause, with no decision in between - staged after the resume, not the value they replaced; also after the
+# pause was committed with the change files; and a lifetime 0 staged before the pause
+for t in "ra hybrid server" "ra_lifetime 1800 0" "ra hybrid server commit" "ra_lifetime 0 - before"; do
+    set -- $t
+    printf "config dhcp 'lan'\n\toption interface 'lan'\n\toption ra 'relay'\n\toption ra_lifetime '600'\n" > /etc/config/dhcp
+    uci revert dhcp
+    what="$1=$2 then ${3#-} (${4:-during the pause})"
+    if [ "${4:-}" = before ]; then uci set "dhcp.lan.$1=$2"; share pause; else
+        share pause
+        [ "${4:-}" != commit ] || uci commit dhcp
+        uci set "dhcp.lan.$1=$2"; uci set "dhcp.lan.$1=$3"
+    fi
+    last=$3; [ "$last" != - ] || last=$2
+    [ $1 != ra ] || [ "$(mode)" = "$last" ] || fail "$what: lan-mode"
+    share resume
+    [ "$(committed ra)" = relay ] && [ "$(committed ra_lifetime)" = 600 ] && [ "$(uci changes dhcp)" = "dhcp.lan.$1='$last'" ] ||
+        fail "$what: not their last change"
+done
 echo PASS
 """
 

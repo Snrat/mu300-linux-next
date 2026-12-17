@@ -807,8 +807,19 @@ shell watcher, which ran a full locked `wifi-client` per line (6 for one RA, 2 f
   now, and over another `ra` someone staged there. A value of `ra` or `ra_lifetime` someone else stages with
   `uci set` or `uci delete`, before the pause or during it, is theirs: a record made anew takes it for `dhcp.lan`'s
   own (a later `uci commit` takes it along with the pause, and the resume gives it back), and the resume, after its
-  revert, stages it again, so one never committed is still staged after it. A set to the pause's own values (`ra`
-  server, `ra_lifetime` 0) counts as the pause's, as a commit of them does. Before, the record was made anew from what
+  revert, stages it again, so one never committed is still staged after it. Theirs is their last change of each key,
+  whatever its value: the record also keeps each key's changes as the pause left them (those there before it, then
+  its own) and someone else's last among them, so a change after them is theirs - a `uci set` of `ra=server` after one
+  of `hybrid` too - and where the change files no longer begin with them (a commit, a revert of the key, a reboot: uci
+  only appends a change, and takes every change of a key at once) every change of the key there is theirs - staged
+  again after the resume's undo, as a set to the pause's value still committed before it would stage nothing; before a
+  pause every staged change is someone else's, a server or a lifetime 0 too. Only a record without them (from before
+  them, or one whose staging someone's change came into, saved between its view and its save) takes a set to the
+  pause's own values (`ra` server, `ra_lifetime` 0) for the pause's, as a committed pair with the mark is taken. Before,
+  every such set counted as the pause's: a `uci set` of `ra=hybrid` and then of `ra=server` during the pause, without
+  a decision in between, had the resume stage the `hybrid` they had replaced, which odhcpd then served, and a lifetime
+  0 of the user's staged before the pause was dropped (found in the third check of the fifth review's fixes). Before
+  that, the record was made anew from what
   was committed and the pause staged over the user's value: a `uci commit` after that decision committed the pause's
   values, which the resume replaced with the committed ones - a `uci set` of `ra=hybrid` on a relay LAN, of `relay` or
   `hybrid` on a server LAN, or of `ra_lifetime=1800` was lost - and the resume's revert dropped such a value staged
