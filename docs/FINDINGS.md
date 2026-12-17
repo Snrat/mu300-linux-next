@@ -709,12 +709,27 @@ missing `wpa_passphrase` (a WPA network, the radio a station with the hotspot en
 with the flag only in `/run`, so after the update's reboot that hotspot stays off until it is switched on (the
 dashboard). 1.3.3 itself kept it off across reboots too, but its next `disconnect` or `forget` switched it on, since
 those switched the hotspot on whatever had switched it off - the dashboard's switch-off included (measured in its image,
-the fifth review). Now they give it back only by the flag, so a migration that recreated the flag for every saved
-network with the hotspot off would bring 1.3.3's override back for each user who switched it off, at boot as well
-(`leftovers`). A default route of another uplink at the Wi-Fi's metric (a `wan` set to 50) is refused rather than
-replaced; mobile data's resolvers keep host routes through the bearer for the device's own queries, in a table that
-only the device's own traffic looks in (forwarded LAN traffic to those addresses follows the default route)
-([CELLULAR-ROUTE-METRIC](CELLULAR-ROUTE-METRIC.zh-CN.md), also for what does not work while joined).
+the fifth review). Now they give it back only by the flag. And no migration could reach just those users: that join
+died before it saved the network, so they have no saved network either (measured in the 1.3.3 image: no
+`/etc/mu300/wifi-client.conf`), and the only state they share with others is `disabled '1'`, which every dashboard
+switch-off leaves. A migration keyed on that would switch on every hotspot users had switched off, at the first boot
+after the update (`leftovers`), and it would stay on until they switched it off again. A default route of another uplink
+at the Wi-Fi's metric (a `wan` set to 50) is refused rather than replaced; mobile data's resolvers keep host routes
+through the bearer for the device's own queries, in a table that only the device's own traffic looks in (forwarded LAN
+traffic to those addresses follows the default route) ([CELLULAR-ROUTE-METRIC](CELLULAR-ROUTE-METRIC.zh-CN.md), also
+for what does not work while joined).
+
+Scan mode (`wifi-client scan-mode on`, the toolkit's "Reboot with the hotspot off") did nothing on OpenWrt: only
+Ubuntu's hotspot unit read its file, so netifd brought the hotspot up at the next boot all the same while `status` said
+it would stay off, and `scan-mode off` switched the hotspot on whatever had switched it off, without the lock and over a
+joined station too (in every release since 1.0.0; the fifth review). Now the boot service keeps it off as a join does:
+with nothing joined, `leftovers` commits the hotspot's setting off before netifd starts (S15, netifd S20) and records it
+as owed. Nothing starts the hotspot on OpenWrt while scan mode is armed, so a join that fails leaves the radio a station
+to try again. `scan-mode off` takes the lock, refuses while a network has the radio, and gives back only an owed
+hotspot: one the user had switched off stays off, through scan mode and after it. Scan mode lasts, at every boot, until
+`scan-mode off`, a join, `disconnect` or `forget` ends it, as on Ubuntu. Checked in the OpenWrt image with its own uci,
+rc.common and the toolkit; not on hardware: whether the SC2355's `wlan0` stays a station that can scan and join when
+netifd sets up `radio0` with no interface enabled (the state a dashboard switch-off also leaves at boot).
 
 **IPv6** (the user's decision of 2026-12-17: the goal is to save mobile data; as the third review settled it). The
 rules, the IPv6 and the LAN's pause are one ucode module for MU300 and the U30 Pro's relay, `mu300.uplink-share`

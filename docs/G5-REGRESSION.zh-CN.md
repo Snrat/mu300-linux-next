@@ -1098,8 +1098,14 @@ uci set wireless.radio0.phy=phy0; uci -q delete wireless.radio0.path; uci commit
 | 刚连上时 Wi-Fi 的 IPv6 路由在决定之前就排到移动数据前面；`METRIC=0` 关掉 IPv6 还反复重新请求 RA；带源地址的默认路由被当成可用 | 连上时先排在移动数据后面（8192），决定后再提前；跃点限制在 1 到 1023，写入后读回确认；每次跃点变化只重新请求一次 RA；带源地址的默认路由不算可用 | 夹具，以及 `RealEnvironment` 在网络命名空间里用设备的 ucode 测 |
 | `mu300cell-v6.sh` 丢了可执行位 | 恢复 0755，测试检查索引里的权限 | `ProtocolScripts` |
 | 重新加入时，旧的 udhcpc 还活着，它退出时删掉新 udhcpc 的 pid 文件；开机清理在无线仍连着时清掉规则 | 按 `/proc/PID/cmdline` 认准旧的 udhcpc，直接结束；开机时仍连着网络就保留规则 | `tests/test_wifi_client_openwrt.py`；报文测试检查每次加入只剩一个 udhcpc，离开后一个不剩 |
-| 1.3.3 关掉的热点，升级后要不要恢复 | 不做迁移：1.3.3 留下的状态和用户自己在面板上关热点完全一样，迁移会让每次开机都强开用户关掉的热点。原因写进 `docs/FINDINGS.md` | 在 1.3.3 镜像里复测 |
+| 1.3.3 关掉的热点，升级后要不要恢复 | 不做迁移：1.3.3 留下的状态和用户自己在面板上关热点完全一样。迁移会在升级后第一次开机时，把用户关掉的热点全部打开，之后一直开着，直到用户再关掉。原因写进 `docs/FINDINGS.md` | 在 1.3.3 镜像里复测 |
 | U30 Pro 中继：有两个 STA 时规则失效、放行对方内网；LuCI 建的中继拿不到 IPv6；用户关掉或删掉的 IPv6 配套接口被加回；中继进程重启时局域网 IPv6 解除暂停 10 秒；热插拔为不相关的设备也抢锁 | 只认生效的那个 STA，其他 STA 的设备单独挡住；设备出现时补上配套接口并单独提交，别人暂存的修改不提交，暂存了网络或无线修改时不重载 netifd；记录写在网络自己的配置节（`mu300_companion`）；用户关掉或删掉的不再加回；重启时如果暂停还在就保持；tun0、热点和不相关的设备不抢锁 | `test_u30pro_relay_share.py` 各场景和变异测试；`test_u30pro_relay_sharing.py` 从升级后再在 LuCI 加入中继开始测 |
+
+第五轮复核另外找到一个 1.0.0 起就有的问题，也已修掉：
+
+| 问题 | 改法 | 依据 |
+|---|---|---|
+| OpenWrt 上扫描模式不起作用：只有 Ubuntu 的热点服务读它的文件，工具箱的“关掉热点重启”重启后热点照样打开，状态却说会关着；`scan-mode off` 不拿锁，不管热点是不是用户自己关的都打开，连着网络时也打开 | 没有加入网络时，开机服务在 netifd 启动前关掉热点设置并记下（和加入网络一样）；扫描模式期间不开热点，加入失败后无线仍是客户端，可以再试；`scan-mode off` 拿锁，连着网络时拒绝并提示先断开，只还回原来开着的热点，用户自己关的热点一直关着 | `tests/test_wifi_client_openwrt.py`；`ScanModeInTheImage` 在 OpenWrt 镜像里用真实的 uci、rc.common 和工具箱走完整个流程，旧代码停在“重启后热点照样打开” |
 
 下一轮实机要看的 Wi-Fi 上行部分（离线做不到）：
 
@@ -1109,3 +1115,4 @@ uci set wireless.radio0.phy=phy0; uci -q delete wireless.radio0.path; uci commit
 - MU300 重编内核后：wlan0 是否接受 RIO（/16 及更长）和路由器优先级；真实重拨能否在 10 秒宽限内拿回同一个前缀。
 - 局域网是 server/NAT6 模式时，经 Wi-Fi 走 NAT66 的真实 IPv6 流量；暂停和恢复后 odhcpd 实际发出的 RA。
 - U30 Pro：真实 AIC8800 的 STA、procd 重启中继进程、LuCI 切换协议后 `mu300_companion` 是否保留。
+- U30 Air 扫描模式：重启后 `radio0` 没有启用的接口（和面板关掉热点后开机一样），`wlan0` 能不能照常扫描和加入；mu300-hw 开机时的 `wifi down`、`wifi up` 会不会影响它。
