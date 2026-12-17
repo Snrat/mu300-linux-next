@@ -1,5 +1,6 @@
 """U30 Pro Type-C policy/API tests using isolated class files, never hardware."""
 import json
+import os
 from pathlib import Path
 import shlex
 import time
@@ -40,8 +41,12 @@ esac
         self.adapter=self.tmp/'native-role'
 
     def setup_shell(self,shell):
-        self.adapter.write_text('#!/bin/sh\nexec '+shlex.join(shell+[str(ROLE)])+' "$@"\n')
-        self.adapter.chmod(0o755)
+        # set-role applies the policy in the background (device-usb apply-role), which may still be executing the
+        # adapter when the next call sets it up: writing it in place can then fail with ETXTBSY, so replace it
+        new=self.adapter.with_name(self.adapter.name+'.new')
+        new.write_text('#!/bin/sh\nexec '+shlex.join(shell+[str(ROLE)])+' "$@"\n')
+        new.chmod(0o755)
+        os.replace(new,self.adapter)
 
     def env(self,**extra):
         extra.setdefault('U30PRO_USB_SYSROOT',self.root)
