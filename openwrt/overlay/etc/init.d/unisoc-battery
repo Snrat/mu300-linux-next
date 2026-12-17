@@ -4,7 +4,12 @@ STOP=08
 USE_PROCD=1
 
 start_service() {
-    [ "$(/opt/mu300/bin/mu300-device 2>/dev/null)" = u30air ] || return 0
+    # Models with a battery only. The F50 Pro shares the U30 Pro's platform label and has none.
+    case "$(/opt/mu300/bin/mu300-device 2>/dev/null)" in
+        u30air) ;;
+        u30pro) [ "$(cat /etc/mu300/model 2>/dev/null)" = u30pro ] || return 0 ;;
+        *) return 0 ;;
+    esac
     procd_open_instance
     procd_set_param command /usr/bin/ucode /usr/libexec/unisoc-battery/watch.uc
     procd_set_param respawn 3600 5 0

@@ -16,7 +16,7 @@ if (ARGV[0] == 'e5') {
     }
 }
 else {
-    for (let model in ['f50', 'v50', 'mu300', '', 'unknown']) {
+    for (let model in ['f50', 'v50', 'mu300', 'u30pro', '', 'unknown']) {   // u30pro: the label without its product
         fs.writefile(root + '/run/mu300/device', model + '\n');
         check(profile(root) == null, 'batteryless or unadapted board: ' + model);
     }

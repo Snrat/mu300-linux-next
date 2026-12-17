@@ -625,21 +625,23 @@ def finish():
         'network','dnsmasq','odhcpd','firewall','dropbear','rpcd','uhttpd','wpad',
         'cron','sysntpd','done','umount','u30pro-watchdog','u30pro-factory','mu300-cpu-driver','mu300-vendor','mu300-hw',
         'mu300-atd','mu300-smsd','mu300-network-recovery','mu300-accounts','mu300-user-packages','mu300-extensions','ttyd',
-        'mu300-ndp','mu300-charge','u30pro-charge-mode','u30pro-battlog','u30pro-panel','mu300-post','unisoc-modem-ui',
+        'mu300-ndp','mu300-charge','unisoc-battery','u30pro-charge-mode','u30pro-battlog','u30pro-panel','mu300-post','unisoc-modem-ui',
         'unisoc-cpu','unisoc-cpu-cores','unisoc-network-performance','unisoc-sms-forward',
         'unisoc-traffic','unisoc-ttl','u30pro-nfc','unisoc-ra-renew',
         'dbus','bluetoothd','unisoc-bluetooth')
     rc = ROOT/'etc/rc.d'; rc.mkdir(exist_ok=True)
-    if MODEL['id']=='f50pro':
-        selected+=('f50pro-leds','f50pro-led-ready','f50pro-buttons')
-    else:
-        for name in ('f50pro-leds','f50pro-led-ready','f50pro-buttons'):
+    # Both overlays are in every Pro root; a product enables its own services. The M3 Pro installs the U30 Pro
+    # product, and its key service starts by the device's model label.
+    own={'f50pro':('f50pro-leds','f50pro-led-ready','f50pro-buttons'),'u30pro':('m3pro-buttons',)}
+    selected+=own.pop(MODEL['id'])
+    for names in own.values():
+        for name in names:
             for link in rc.glob('[SK][0-9][0-9]'+name):
                 if link.is_symlink() and os.readlink(link)=='../init.d/'+name:link.unlink()
     if not MODEL['screen'] or not MODEL['battery']:
         disabled=set()
         if not MODEL['screen']: disabled.add('u30pro-panel')
-        if not MODEL['battery']: disabled.update(('u30pro-battlog','mu300-charge','u30pro-charge-mode'))
+        if not MODEL['battery']: disabled.update(('u30pro-battlog','mu300-charge','unisoc-battery','u30pro-charge-mode'))
         selected=tuple(name for name in selected if name not in disabled)
         for service in disabled:
             for link in rc.glob('[SK][0-9][0-9]'+service):

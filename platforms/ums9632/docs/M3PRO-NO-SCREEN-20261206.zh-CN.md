@@ -17,7 +17,7 @@ Go 安装器（`installer/engine/internal/service/device_hotspot.go` 的 `hotspo
 
 ## 按键
 
-U30 Pro 的电源短按、电源双击、Wi‑Fi/Home 键和音量键原来由屏幕程序读取；长按电源关机由公共的 `mu300-sysd` 处理。
+U30 Pro 的按键全部由屏幕程序读取，长按电源 1.5 秒打开关机菜单；U30 Pro 上不启动 `mu300-sysd`，否则按到 3 秒会越过菜单直接关机。
 M3 Pro 没有屏幕程序，改由 `mu300-sysd` 按 U30 Pro 的键码处理（用户 2026-12-06 决定，未经实机核对键码）：
 
 | 键 | 动作 |
@@ -30,12 +30,17 @@ M3 Pro 没有屏幕程序，改由 `mu300-sysd` 按 U30 Pro 的键码处理（�
 
 设置保存在 `unisoc_modem.main.m3pro_button_*`，“默认行为”在 M3 Pro 上等于无动作。
 
+启动它的服务是 `m3pro-buttons`（2026-12-17 补上）：随 U30 Pro 产品启用，只在 `device-model=m3pro` 时运行，只开按键部分
+（`MU300_SYSD_PARTS=keys`），做法与 `f50pro-buttons` 相同。在此之前（到 fusion-1.3.3 为止）Pro 镜像里没有任何服务启动 `mu300-sysd`，
+M3 Pro 开机后长按电源不能关机，网页上的按键设置也不起作用；装了这些版本的 M3 Pro 更新后才生效。
+
 ## 验证
 
 只有离线测试，没有 M3 Pro 实机：
 - `TestHotspotModel`；
 - `tests/test_configurable_buttons.py` 的 `test_m3pro_keys_without_a_screen`；
 - `tests/test_button_events.py` 的 M3 Pro 按键分发；
+- `platforms/ums9632/tests/test_m3pro_buttons.py`：服务只在 M3 Pro 上启动、只开按键，长按电源调用关机；
 - `platforms/ums9632/tests/test_u30pro_charge_boot.py` 的 `test_m3pro_has_no_charging_display_but_keeps_the_power_key`。
 
 实机上要核对：键码与实体键是否一致、有没有指示灯、NFC 是否存在。

@@ -122,6 +122,9 @@ mainline 首次低压硬件告警使用电池 DT 的设计最低电压，本机�
 
 服务和事件入口都只允许 U30 Air，F50/V50 不启动守护进程、不运行充电操作，也不会因虚假 FGU 读数关机。
 
+2026-12-17 起 U30 Pro 和 M3 Pro 也启用这个服务，适配差异和未证实的部分见
+[U30 Pro、M3 Pro 低电量关机](../platforms/ums9632/docs/U30PRO-LOW-BATTERY-20261217.zh-CN.md)。F50 Pro 没有电池，仍不启用。
+
 ### 验证与发布状态
 
 测试入口（Linux/WSL，使用本地已有 ARM64 OpenWrt 镜像且禁用测试容器网络）：

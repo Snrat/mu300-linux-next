@@ -1,6 +1,7 @@
 """Real ucode policy/board tests and offline build wiring; no hardware writes."""
 from pathlib import Path
 import os
+import re
 import runpy
 import subprocess
 import tempfile
@@ -47,7 +48,9 @@ def main():
             print('PASS: three model stagers, idempotent offline service deployment, full build entry')
         else:
             service = (OVERLAY/'etc/init.d/unisoc-battery').read_text()
-            for model in ('f50', 'v50', 'mu300', 'u30air'):
+            # u30pro: the platform label alone (no product file here) must not start it;
+            # platforms/ums9632/tests/test_u30pro_battery_guard.py covers the U30 Pro, M3 Pro and F50 Pro.
+            for model in ('f50', 'v50', 'mu300', 'u30air', 'u30pro'):
                 # Execute the real init function with a simulated model probe.
                 body = service.replace('/opt/mu300/bin/mu300-device 2>/dev/null', 'printf "$BOARD"')
                 shell = '''
@@ -59,7 +62,8 @@ procd_close_instance() { :; }
                                         capture_output=True, text=True, check=True)
                 assert ('OPEN' in result.stdout) == (model == 'u30air'), model
             builder = (TOP/'openwrt/build-rootfs.sh').read_text()
-            assert 'mu300-user-packages unisoc-battery ttyd' in builder
+            enabled = re.search(r'^for s in (mu300-accounts [^;]*); do$', builder, re.M)
+            assert enabled and 'unisoc-battery' in enabled[1].split()
             assert 'K08unisoc-battery' in builder
             print('PASS: F50/V50 exclusion and both mainline kernel build paths')
         for name in ('etc/init.d/unisoc-battery', 'etc/hotplug.d/power_supply/80-unisoc-battery'):

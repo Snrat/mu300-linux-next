@@ -3,7 +3,7 @@ import { run_guard } from './events.uc';
 
 const board = profile();
 if (!board) exit(0);
-run_guard(board, () => sample(), reason => {
+run_guard(board, () => sample(board), reason => {
     print('battery-guard: requesting orderly poweroff (' + reason + ')\n');
     // No forced reboot/poweroff: procd stops services and unmounts normally.
     if (system('/sbin/poweroff') != 0)

@@ -176,8 +176,8 @@
   },
   "ui/native-control/overlay/usr/sbin/u30pro-battlog": {
     "source_sha256": "e1caaf788baa6e53845f0af6de5005aa470715811bec8632f16e70223868115f",
-    "sha256": "60c5a70656c4ae04c470b343c8875c11af1e3037bd16f8c1e462f11b3b2b8405",
-    "reason": "Connect native battery history to the MU300 persistent root and shared dashboard. Preserve screen file/RPC contracts; detect actual battery presence, expose live readings and estimate only from continuous discharge, with bounded retention and offline validation."
+    "sha256": "33e706d478f9f08f8ce42ce7d45eff042973d572fb3cd887a561198923539f3e",
+    "reason": "Connect native battery history to the MU300 persistent root and shared dashboard. Preserve screen file/RPC contracts; detect actual battery presence, expose live readings and estimate only from continuous discharge, with bounded retention and offline validation. Each 10 s reading also sends the unisoc.battery event, before the record is written: this fuel gauge emits no power_supply event for charge or voltage, and the shared low-battery guard (openwrt/overlay/usr/libexec/unisoc-battery) must not add a poll of its own."
   },
   "ui/native-control/overlay/etc/init.d/u30pro-battlog": {
     "source_sha256": "ac1a5c2aae8f37b2b87d8b1ab15e4e094193155f276bfc14c17d1d68e73a02be",
