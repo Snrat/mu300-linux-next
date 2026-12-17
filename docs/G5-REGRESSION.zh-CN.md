@@ -1081,3 +1081,13 @@ uci set wireless.radio0.phy=phy0; uci -q delete wireless.radio0.path; uci commit
 | 记住过接入点的 SIM 再也回不到全局 APN（弹窗的复选框被禁用，后端回 `apn_scope`） | 复选框可改；取消“记住”时先写 WAN 的 APN 并保存，再只删这张卡的绑定，失败时把 WAN 改回去。按卡槽里实际的卡解绑，不用缓存的 ICCID（kano b7711366） | `tests/test_apn.py` 在独立的 UCI 树上跑 RPC；`test_apn_ui` 的浏览器检查。旧代码四项失败 |
 | 开机第一次免 DNS 校时成功后，常驻的 ntpd 只剩 4 个 Cloudflare 地址，它们不通就没有别的可试 | 常驻的 ntpd 总是带着这 4 个地址和 4 个域名。默认服务器按用户选择改成 time.apple.com、time.windows.com、time.cloudflare.com、time.aws.com，只替换没改过的 OpenWrt 默认列表（`96-unisoc-ntp`）。busybox ntpd 同时问全部服务器，没有主备 | `tests/test_ntp_start.py`、Pro 的同名检查。旧程序三项失败、两项出错 |
 | M3 每次开机按 U30 Air 的接线驱动 NFC 复位脚（GPIO 190）和 I2C 2-0x57，网页还给出 NFC 开关 | `mu300-nfc` 见到 M3 标记就以 3 退出，不碰 GPIO 和 I2C；面板把 3 当作不支持，隐藏 NFC 卡片（kano #4 的 NFC 部分） | `tests/test_device_scripts.py` 在 M3 根目录上跑全部 NFC 命令，复位脚、总线和锁都没动。M3 没有 NFC 标签的说法来自 PR，没有 M3 实机 |
+| 用 `wifi-client` 保存的 Wi-Fi 在 OpenWrt 上重启后从来不会加入（开机服务没有启用，共六处原因；原版 #594） | 六处都改：装 wpa-cli、不用 wpa_passphrase，开机服务等 wlan0，控制套接字在 /var/run，不再 `wifi down`，DNS 交给 dnsmasq | `tests/test_wifi_client_openwrt.py` 在 OpenWrt 25.12.6 容器里用真实的 netifd、wpa_supplicant 和报文测 |
+| 加入别的 Wi-Fi 后，USB 和热点上的设备怎么上网（用户决定：只能上网，进不了那个 Wi-Fi 的内网，同原版） | wlan0 进 fw4 的 wan 区，对方的内网拒绝。IPv6：对方有 IPv6 就经它走（NAT66）；没有就暂停局域网的 IPv6，离开时恢复，只还原仍是暂停值的设置；用户把 SIM 设成优先时不暂停。规则和事件处理在一个 ucode 模块 `uplink-share` 里，由内核的 rtnetlink 事件驱动，不轮询。IPv6 只挡得住对方通告的前缀和路由 | `tests/test_wifi_client_sharing.py`：容器里真实的 fw4、odhcpd 和报文，重复三轮；`tests/test_uplink_share.py`：21 处变异都被抓到 |
+| 加入的 Wi-Fi 的默认路由输给 SIM（`mu300cell` 自己装 metric 0 的默认路由；原版 #591） | 用户决定 Wi-Fi 优先：`90-mu300` 只在协议是 mu300cell 且没设 metric 时给 wan 设 100，用户设的不动；Wi-Fi 50，Pro 的 wwan 40。运营商的 DNS 服务器经承载走 | `tests/test_cellular_route_metric.py` |
+| U30 Pro 的 Wi-Fi 中继：中继上的设备能进对方内网；规则写死 wlan1 和 wwan；升级后的旧中继没有 IPv6 | 规则同 `wifi-client`；设备名从 netifd 取，网络名从 STA 的配置取（phy0-sta0、不叫 wwan 的网络都行）；升级时 `u30pro-relay-share migrate` 补上 wwan6 | `test_u30pro_relay_share.py`、`test_u30pro_relay_sharing.py`：从没有 wwan6 的旧配置开始跑迁移 |
+
+下一轮实机要看的 Wi-Fi 上行部分（离线做不到）：
+
+- U30 Air（SC2355）：真实断开和漫游时的事件、租约续期、真实路由器在 wlan0 上的 RA，以及 procd 下常驻的 `uplink-share`。
+- U30 Pro：LuCI 建的 STA 的真实设备名、net 热插拔是否在关联之前、真实路由器下 odhcp6c 的跃点，以及从 1.3.3 真实升级后的迁移。
+- 两种机型：开了 MLD 监听的接入点后面的 IPv6，以及运营商 DNS 是否拒绝网外查询。
