@@ -77,7 +77,9 @@ DHCP、metric 40 和 WAN 防火墙区域。中继不改蜂窝路由；它在配�
 - IPv6 跟着 IPv4：中继拿着 IPv4 默认路由时（内核对公网地址的路由查询），网络有 IPv6，LAN 的 IPv6 就经中继出去；
   中继的 IPv4 起来后 10 秒内没有 IPv6，或者 IPv6 没了，暂停 LAN 的 IPv6（odhcpd 以服务器模式发路由器寿命 0 的
   RA，`dhcp.lan` 的两项连同暂停标记只暂存在 /tmp 的 uci 更改里、不提交，LAN 是 `hybrid` 时也按服务器暂存，原值和暂存的值记在
-  `/etc/mu300/lan6-pause`），客户端立刻删掉 IPv6 默认路由、改用经中继的 IPv4。中继有了 IPv6、断开、没了 IPv4
+  `/etc/mu300/lan6-pause`），客户端立刻删掉 IPv6 默认路由、改用经中继的 IPv4。LAN 自己没有 IPv6 前缀时（默认的
+  中继模式下 LAN 的地址是运营商的前缀：移动数据关了、只有 IPv4 或者承载断了）中继有 IPv6 也一样暂停，前缀回来后
+  恢复，前缀消失先等 10 秒（见[蜂窝默认路由](../../../docs/CELLULAR-ROUTE-METRIC.zh-CN.md)）。中继有了 IPv6、断开、没了 IPv4
   或者移动数据拿到 IPv4 默认路由时恢复；只有暂停被提交过（暂停标记进了 /etc/config）时才改回：提交里仍是暂停的
   路由器寿命 0 就改回原值，`ra` 只在提交的两项仍正好是暂存值时才改回（用户在暂停期间自己设的 `ra` 保留；暂停标记
   没被提交时，用户改的哪怕和暂存值相同也保留），只提交这几项，别的暂存更改照旧暂存。用户偏好移动数据时（“优先蜂窝”给 `wwan` 设 200，或者把 `wan` 的跃点设得比中继小），IPv4 和 LAN 的
@@ -108,9 +110,12 @@ DHCP、metric 40 和 WAN 防火墙区域。中继不改蜂窝路由；它在配�
 测试：`tests/test_uplink_share.py`（共用模块：规则、前缀、判断、暂停和恢复、守护进程的事件和期限，以及对关键行
 的变异），`platforms/ums9632/tests/test_u30pro_relay_share.py`（真实 uci、模拟 ubus、fw4 和内核，逐个场景：找
 STA、网络和 netifd 的设备名，`phy0-sta0`、别的网络名，几个 STA 配置节，伴随接口（用户自己的、经典写法、wan 区、
-删掉的）和迁移，设备出现时加伴随接口、装规则、另一个 STA 的设备关闭和接替，别人暂存的 network、firewall、
-wireless 改动不提交、不因此重载 netifd，删掉后同名重建的网络照常有伴随接口，守护进程的 10 秒（伴随接口启用时、
-第一次判断时）、重启留下和被撤销的暂停、暂停期间重新拉起保持暂停、`auto 0`，LuCI 加入、网络有 IPv6 时共享不暂停，
+删掉的）和迁移，设备出现时加伴随接口、装规则、另一个 STA 的设备关闭和
+接替，别人暂存的 network、firewall、wireless 改动不提交、不因此重载 netifd，删掉后同名重建的网络照常有伴随接口，
+设备消失时还暂存着的暂停撤回（uci 自己逐项撤销暂停的两项和标记，别的暂存改动留着、不提交），守护进程的 10 秒
+（伴随接口启用时、第一次判断时）、重启留下和被撤销的暂停、暂停期间重新拉起保持暂停、`auto 0`，LuCI 加入、网络
+有 IPv6 时共享不暂停（模拟的 LAN 在 `br-lan` 上有运营商的 /64，和设备上 `ndp-learn` 装的一样），LAN 没有前缀时
+中继有 IPv6 也暂停、前缀回来后共享，
 `wifi-native` 在保存之前的检查和装规则的顺序、设备已在时伴随接口只加一次、netifd 只重载一次，别的页面留在
 `unisoc_modem` 的改动不挡也不提交；hotplug 处理、锁和不等锁的设备），`platforms/ums9632/tests/test_u30pro_relay_sharing.py`
 （OpenWrt 25.12.6 容器里真实的 netifd、udhcpc、odhcp6c、odhcpd 和 fw4，守护进程用设备自己的 ucode 和 rtnl 模块在

@@ -3,9 +3,10 @@ shares its joined network (the users' decisions of 2026-12-17): one implementati
 tests/test_uplink_share.py), with the relay's profile and glue in mu300.relay-share - the relay's STA, network, IPv6
 companion (made when the device appears, committed alone - what others have staged stays staged; never against the
 user's own, or one the user removed or turned off, noted in its network) and device as netifd names it, the migration of
-a relay an update kept, its device's coming and going (another STA's device closed), the daemon's new times for IPv6 (a
-respawn while paused keeps the pause) and the relay page's backend (u30pro_relay_share.uc: real uci, mock ubus, fw4 and
-kernel); the hotplug handlers. With packets: test_u30pro_relay_sharing."""
+a relay an update kept, its device's coming and going (another STA's device closed, a staged pause
+given back), the daemon's new times for IPv6 (a respawn while paused keeps the pause), the LAN's IPv6 prefix it needs
+(none: paused) and the relay page's backend (u30pro_relay_share.uc: real uci, mock ubus, fw4 and kernel); the hotplug
+handlers. With packets: test_u30pro_relay_sharing."""
 import json
 from pathlib import Path
 import re
