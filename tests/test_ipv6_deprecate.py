@@ -189,7 +189,8 @@ prefixes='{a}'; router_address
 
 # ndp-learn's mode through the real mu300-uplink-share lan-mode, with the image's own uci and the module's real
 # environment (/etc/config, /tmp/.uci and the record where the device has them; a disposable container): the LAN's own
-# mode while paused, a server the user committed meanwhile (by hand, as LuCI's sessions, without the staging) at once
+# mode while paused, a server the user committed meanwhile (by hand, as LuCI's sessions, without the staging) at once,
+# and a mode someone staged with uci set during the pause
 IN_THE_IMAGE = r"""set -eu
 fail() { echo "FAIL: $*"; echo "--- /etc/config/dhcp"; cat /etc/config/dhcp; echo "--- staged"; uci changes; exit 1; }
 mkdir -p /usr/share/ucode/mu300 /etc/mu300 /tmp/.uci
@@ -227,6 +228,14 @@ share pause
 [ "$(lan_ra)" = hybrid ] || fail "a paused hybrid LAN"
 # lan-mode failing: nothing, never the record's hybrid
 [ -z "$(MU300_UPLINK_SHARE=/bin/false; . /tmp/lan_ra.sh; lan_ra)" ] || fail "a failed lan-mode"
+# a mode someone staged during the pause (uci set, no commit) is the user's, the one the resume leaves staged
+share resume
+sed -i "s/option ra 'hybrid'/option ra 'server'/" /etc/config/dhcp
+share pause
+uci set dhcp.lan.ra=relay
+[ "$(lan_ra)" = relay ] || fail "a relay staged over a server LAN's pause"
+share resume
+[ "$(lan_ra)" = relay ] && [ "$(uci changes dhcp)" = "dhcp.lan.ra='relay'" ] || fail "resumed: the staged relay"
 echo PASS
 """
 

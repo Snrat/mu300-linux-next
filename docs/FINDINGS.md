@@ -795,15 +795,25 @@ shell watcher, which ran a full locked `wifi-client` per line (6 for one RA, 2 f
   reverted. The boot service resumes a pause a crash or a reboot left. A pause holds only while it is in effect where
   odhcpd reads `dhcp.lan`: a server - the `ra` it staged, or a server LAN's own, over which it stages none - with the
   lifetime it staged. A record whose staging a reboot forgot, someone reverted, or covered with a value of their own is
-  made anew from `dhcp.lan`'s own values - what the resume would give back, read from `/etc/config` - and staged again,
-  a server wherever odhcpd would not serve one. Before, one staged value in effect counted as a pause: a `uci set` of
-  `ra=relay` committed with `uci commit` during the pause (relay/`0`/mark committed) kept a "pause" that did nothing -
-  relay passes the carrier's router lifetime on - while the status said the clients' IPv6 was paused; it is staged
-  again now, its record with the LAN's own lifetime rather than the committed `0` (found in the fifth review). The first
-  version of that rule still left a server LAN's pause, which stages its lifetime alone, without a look at `ra`: LuCI's
-  `relay` or `hybrid` committed over it, or a `uci set` of `ra=relay` committed with `uci commit`, kept such a "pause"
-  (also through the relay's respawn) while odhcpd relayed (found in the check of the fifth review's fixes); a server is
-  staged over it now, and over another `ra` someone staged there. While a pause is recorded the LAN's mode is
+  made anew from `dhcp.lan`'s own values - what the resume would give back: the committed ones, or a value someone
+  else staged - and staged again, a server wherever odhcpd would not serve one; what a commit took of the old pause is
+  undone first. Before, one staged value in effect counted as a pause: a `uci set` of `ra=relay` committed with
+  `uci commit` during the pause (relay/`0`/mark committed) kept a "pause" that did nothing - relay passes the
+  carrier's router lifetime on - while the status said the clients' IPv6 was paused; it is staged again now, its record
+  with the LAN's own lifetime rather than the committed `0` (found in the fifth review). The first version of that rule
+  still left a server LAN's pause, which stages its lifetime alone, without a look at `ra`: LuCI's `relay` or `hybrid`
+  committed over it, or a `uci set` of `ra=relay` committed with `uci commit`, kept such a "pause" (also through the
+  relay's respawn) while odhcpd relayed (found in the check of the fifth review's fixes); a server is staged over it
+  now, and over another `ra` someone staged there. A value of `ra` or `ra_lifetime` someone else stages with
+  `uci set` or `uci delete`, before the pause or during it, is theirs: a record made anew takes it for `dhcp.lan`'s
+  own (a later `uci commit` takes it along with the pause, and the resume gives it back), and the resume, after its
+  revert, stages it again, so one never committed is still staged after it. A set to the pause's own values (`ra`
+  server, `ra_lifetime` 0) counts as the pause's, as a commit of them does. Before, the record was made anew from what
+  was committed and the pause staged over the user's value: a `uci commit` after that decision committed the pause's
+  values, which the resume replaced with the committed ones - a `uci set` of `ra=hybrid` on a relay LAN, of `relay` or
+  `hybrid` on a server LAN, or of `ra_lifetime=1800` was lost - and the resume's revert dropped such a value staged
+  without a commit (found in the second check of the fifth review's fixes). A staged rename of these options, which
+  nobody makes, is still reverted with them. While a pause is recorded the LAN's mode is
   `dhcp.lan`'s own in the same sense (`mu300-uplink-share lan-mode`, which `ndp-learn` reads at each use): a
   server/NAT6 mode the user commits in LuCI during the pause counts from the daemon's next decision - its ULA is the
   LAN's IPv6, shared through the Wi-Fi, and the pause is given back. That decision is not immediate: the daemon decides

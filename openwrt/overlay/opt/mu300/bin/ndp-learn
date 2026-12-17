@@ -98,10 +98,10 @@ router_lifetime() {
 # the LAN's IPv6 paused (mu300.uplink-share), dhcp.lan.ra=server is staged in
 # uci's change files, which every reader sees: the LAN's own mode is then the
 # one the pause gives back (the module's lan-mode) - a mode committed meanwhile
-# in LuCI or by hand is the user's, which the record's, taken when the pause
-# began, is not. Should that fail it prints nothing, never the record's mode:
-# the LAN then counts as not relayed (no withdrawal sent or kept pending, no
-# address published) until the pause is over.
+# in LuCI or by hand, or staged with uci set, is the user's, which the record's,
+# taken when the pause began, is not. Should that fail it prints nothing, never
+# the record's mode: the LAN then counts as not relayed (no withdrawal sent or
+# kept pending, no address published) until the pause is over.
 LAN6_PAUSE=${MU300_LAN6_PAUSE:-/etc/mu300/lan6-pause}
 UPLINK_SHARE=${MU300_UPLINK_SHARE:-/usr/libexec/mu300-uplink-share}
 lan_ra() {

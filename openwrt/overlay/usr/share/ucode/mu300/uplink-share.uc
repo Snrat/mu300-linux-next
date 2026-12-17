@@ -277,13 +277,14 @@ export function record(env) {
     try { r = json(env.read(RECORD) || ''); } catch (e) { r = null; }
     return type(r) == 'object' && r.ra in ['relay', 'server', 'hybrid'] ? r : null;
 };
-// dhcp.lan's own ra and ra_lifetime under the pause R (a record), from C (committed): what resume gives back. Someone
+// dhcp.lan's own ra and ra_lifetime under the pause R (a record), from C (committed): what resume commits back. Someone
 // committed the pause - its MARK is in /etc/config (a record from before the mark: taken so): the lifetime it staged,
-// wherever it is still committed, stands for dhcp.lan's own (a commit of the change files that took it along with
+// wherever it is still committed, stands for the record's (a commit of the change files that took it along with
 // another ra - the user's, which stays - would leave it in the flash, and it takes effect whenever odhcpd serves the
 // LAN); its ra only while the committed pair is still exactly the staged one (a server with a lifetime of the user's
 // own is their choice). Any other committed value is someone's choice, and without the mark committed whatever is
-// committed is the user's - the pause's own values too (LuCI's sessions and a hand edit never see the staging).
+// committed is the user's - the pause's own values too (LuCI's sessions and a hand edit never see the staging). (The
+// record's value can be one someone had staged under the pause: such a commit took it along.)
 function own_of(c, r) {
     let marked = r.mark == MARK ? c.get('dhcp', 'lan', MARK) != null : true, pair = true, o = {};
     for (let k in ['ra', 'ra_lifetime'])
@@ -294,9 +295,45 @@ function own_of(c, r) {
     }
     return o;
 }
-// own(ENV, R): dhcp.lan's own { ra, ra_lifetime } while R is recorded (above), from env.cursor('dhcp'); null when dhcp
-// cannot be loaded
-export function own(env, r) { let c = env.cursor('dhcp'); return c ? own_of(c, r) : null; };
+// theirs(C): what someone else staged for dhcp.lan's ra and ra_lifetime in uci's change files (C: the shared view) -
+// before the pause or during it, under what it staged or over it: for each key their last change of it, { KEY: VALUE }
+// (null: deleted); no entry for a key nobody else staged. A set to the pause's own value (ra server, ra_lifetime 0) is
+// taken for the pause's, as a commit of one is.
+function theirs(c) {
+    let t = {};
+    for (let x in c.changes('dhcp')?.dhcp ?? [])
+        if (x[1] == 'lan' && x[2] in ['ra', 'ra_lifetime'] && x[3] != (x[2] == 'ra' ? 'server' : '0')) {
+            if (x[0] == 'set') t[x[2]] = x[3];
+            else if (x[0] == 'remove') t[x[2]] = null;
+        }
+    return t;
+}
+// own(ENV, R): dhcp.lan's own { ra, ra_lifetime } while R is recorded: what resume gives back where odhcpd reads dhcp.lan
+// - a value someone else staged (theirs, from env.cursor()), else the committed one (above, from env.cursor('dhcp'));
+// null when dhcp cannot be loaded
+export function own(env, r) {
+    let c = env.cursor('dhcp');
+    if (!c) return null;
+    let o = own_of(c, r), t = theirs(env.cursor());
+    for (let k in t) o[k] = t[k];
+    return o;
+};
+// undo(ENV, R): what a commit took of the pause R undone - dhcp.lan's own (own_of) committed in place of the pause's
+// values, a committed mark gone (anything else committed stays) - in a commit of these keys alone (env.cursor('dhcp'):
+// every change staged in dhcp stays staged, uncommitted); false when that commit fails (nothing to undo, or dhcp not
+// loaded: true)
+function undo(env, r) {
+    let c = env.cursor('dhcp');
+    if (!c) return true;
+    let o = own_of(c, r), back = false;
+    for (let k in ['ra', 'ra_lifetime']) {
+        if (o[k] == c.get('dhcp', 'lan', k)) continue;
+        if (o[k] != null) c.set('dhcp', 'lan', k, o[k]); else c.delete('dhcp', 'lan', k);
+        back = true;
+    }
+    if (r.mark == MARK && c.get('dhcp', 'lan', MARK) != null) { c.delete('dhcp', 'lan', MARK); back = true; }
+    return !back || !!c.commit('dhcp');
+}
 // held(ENV): the LAN's IPv6 paused, and still: a record, and the pause in effect where odhcpd reads dhcp.lan (the
 // shared view) - a server, the ra it staged or a server LAN's own (over which it stages none), with the lifetime it
 // staged. A reboot forgets the staging; someone may revert it, or put a value of their own over it (uci set ra relay and
@@ -308,8 +345,9 @@ export function held(env) {
            c.get('dhcp', 'lan', 'ra_lifetime') == r.staged_ra_lifetime;
 };
 // lan_mode(ENV): the LAN's RA mode as its user has it: dhcp.lan's ra as odhcpd sees it, or while a pause is recorded
-// the one resume gives back (own: a mode committed meanwhile, in LuCI or by hand, is the user's; the staged server is
-// not; for a record that is not one, what is committed). ndp-learn reads it through mu300-uplink-share lan-mode.
+// the one resume gives back (own: a mode committed meanwhile, in LuCI or by hand, or staged by someone else, is the
+// user's; the staged server is not; for a record that is not one, what is committed). ndp-learn reads it through
+// mu300-uplink-share lan-mode.
 export function lan_mode(env) {
     if (!env.exists(RECORD)) return env.cursor().get('dhcp', 'lan', 'ra');
     let r = record(env);
@@ -319,16 +357,25 @@ export function lan_mode(env) {
 // the pause's MARK. hybrid follows a relaying master (odhcpd resolves it to relay), which passes the carrier's router
 // lifetime on: it is staged as a server too. The record first: without it no pause. None while the pause holds (held);
 // a record that is no pause any more is made anew from dhcp.lan's own (own: what resume gives back, not what the shared
-// view shows - a staged value left, or the pause's lifetime committed under the user's ra) and staged again: a server
-// wherever odhcpd would not serve one now, also over a server LAN whose ra someone replaced (else that pause would never
-// hold again). A record that is not one is left to resume.
+// view shows - a value of the pause's left, or its lifetime committed under the user's ra; a value someone else staged,
+// which a later commit of the change files takes along, is theirs) and staged again: a server wherever odhcpd would not
+// serve one now, also over a server LAN whose ra someone replaced (else that pause would never hold again). What a
+// commit took of the old pause is undone first (false while that fails): the new record's values stand over dhcp.lan's
+// own alone. A record that is not one is left to resume.
 export function pause(env, by) {
-    let c = env.cursor(), now = c.get('dhcp', 'lan', 'ra'), ra = now, lifetime = c.get('dhcp', 'lan', 'ra_lifetime');
+    let o = null;
     if (env.exists(RECORD)) {
-        let was = record(env), o = was && !held(env) ? own(env, was) : null;
+        let was = record(env);
+        o = was && !held(env) ? own(env, was) : null;
         if (!o) return false;
-        ra = o.ra; lifetime = o.ra_lifetime;
+        if (!undo(env, was)) {
+            env.log('the LAN\'s IPv6: a committed pause could not be undone (dhcp not committed); paused again later');
+            return false;
+        }
     }
+    // (the shared view loaded after that commit: a set to the value a cursor loaded as there stages nothing)
+    let c = env.cursor(), now = c.get('dhcp', 'lan', 'ra'), ra = now, lifetime = c.get('dhcp', 'lan', 'ra_lifetime');
+    if (o) { ra = o.ra; lifetime = o.ra_lifetime; }
     if (!(ra in ['relay', 'server', 'hybrid'])) return false;   // no RA to the LAN: nothing to withdraw
     let staged_ra = ra == 'server' && now == 'server' ? null : 'server';
     if (!env.write(RECORD, sprintf('%J\n', { by, ra, ra_lifetime: lifetime, staged_ra, staged_ra_lifetime: '0',
@@ -342,32 +389,28 @@ export function pause(env, by) {
     env.log(sprintf('the LAN\'s IPv6 paused: none of it goes through %s (its clients use IPv4 through it)', by));
     return true;
 };
-// resume(ENV): the staged settings reverted, and dhcp.lan's own (own_of) committed in place of the pause's values a
-// commit took along (anything else committed stays); a committed mark goes in any case; all in a commit of these keys
-// alone (env.cursor('dhcp'): every other change staged in dhcp stays staged, uncommitted). A record that is not one only
-// has the staged values reverted. The record goes only once that commit is done (false until then: the next resume
-// tries again).
+// what someone else staged (T: theirs) staged again, as their uci set or delete had it
+function restage(env, t) {
+    if (!length(t)) return;
+    let c = env.cursor();
+    for (let k in t) if (t[k] != null) c.set('dhcp', 'lan', k, t[k]); else c.delete('dhcp', 'lan', k);
+    if (!c.save('dhcp')) env.log('the LAN\'s IPv6: what was staged in dhcp.lan could not be staged again');
+}
+// resume(ENV): the staged settings reverted, and what someone else had staged of them (theirs) staged again; what a
+// commit took of the pause undone (undo). A record that is not one only has the staged values reverted (and theirs
+// staged again). The record goes only once that commit is done (false until then: the next resume tries again).
 export function resume(env) {
     if (!env.exists(RECORD)) return false;
-    let r = record(env);
+    let r = record(env), t = theirs(env.cursor());
     // (uci's own revert, per option: the uci module's reverts every pending change of the package)
     env.exec('uci -q revert dhcp.lan.ra');
     env.exec('uci -q revert dhcp.lan.ra_lifetime');
     env.exec('uci -q revert dhcp.lan.' + MARK);
-    let c = r ? env.cursor('dhcp') : null;
-    if (c) {
-        let o = own_of(c, r), back = false;
-        for (let k in ['ra', 'ra_lifetime']) {
-            if (o[k] == c.get('dhcp', 'lan', k)) continue;
-            if (o[k] != null) c.set('dhcp', 'lan', k, o[k]); else c.delete('dhcp', 'lan', k);
-            back = true;
-        }
-        if (r.mark == MARK && c.get('dhcp', 'lan', MARK) != null) { c.delete('dhcp', 'lan', MARK); back = true; }
-        if (back && !c.commit('dhcp')) {
-            env.exec('/etc/init.d/odhcpd reload');
-            env.log('the LAN\'s IPv6: the committed pause could not be undone (dhcp not committed); tried again later');
-            return false;
-        }
+    restage(env, t);
+    if (r && !undo(env, r)) {
+        env.exec('/etc/init.d/odhcpd reload');
+        env.log('the LAN\'s IPv6: the committed pause could not be undone (dhcp not committed); tried again later');
+        return false;
     }
     env.unlink(RECORD);
     env.exec('/etc/init.d/odhcpd reload');
