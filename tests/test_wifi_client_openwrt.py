@@ -71,8 +71,8 @@ REGISTER = 'share register wifi-client wlan0 --start-firewall'
 # The toolkit's "Reboot with the hotspot off" in OpenWrt itself (ScanModeInTheImage): the image's uci, rc.common and
 # busybox, the toolkit, wifi-client and its boot service as they are, and the dashboard's switch (hotspot.uc); stand-ins
 # for the radio (iw, the supplicant, udhcpc, ip on "lo"), for netifd ("wifi" puts the hotspot up when its saved setting
-# is on, as netifd's start at S20 and its reloads do), for mu300.uplink-share and for reboot. A reboot: /run and
-# /tmp/.uci go, then the boot service (S15) and netifd's start.
+# and its radio's are on, as netifd's start at S20 and its reloads do), for mu300.uplink-share and for reboot. A
+# reboot: /run and /tmp/.uci go, then the boot service (S15) and netifd's start.
 IN_THE_IMAGE = r"""set -u
 W=/tmp/wcs S=/tmp/stub
 fail() { echo "FAIL: $*"; for f in "$W"/*.out; do echo "--- $f"; cat "$f"; done; echo "--- events"; cat "$W/events"
@@ -86,7 +86,8 @@ stub iw 'case "$*" in
             printf "BSS 02:00:00:00:00:01(on lo)\n\tsignal: -45.00 dBm\n\tSSID: TestNet\n\tRSN:\t * Version: 1\n"
             printf "BSS 02:00:00:00:00:02(on lo)\n\tsignal: -70.00 dBm\n\tSSID: Other Net\n" ;;
 esac'
-stub wifi '[ "$(uci -q get wireless.ap0.disabled)" = 1 ] && rm -f /tmp/wcs/ap-up || : > /tmp/wcs/ap-up'
+stub wifi 'if [ "$(uci -q get wireless.ap0.disabled)" = 1 ] || [ "$(uci -q get wireless.radio0.disabled)" = 1 ]; then
+  rm -f /tmp/wcs/ap-up; else : > /tmp/wcs/ap-up; fi'
 stub wpa_supplicant ': > /tmp/wcs/supplicant'
 stub wpa_cli 'case "$*" in
   *" status") [ -e /tmp/wcs/supplicant ] && printf "wpa_state=COMPLETED\nssid=TestNet\n" ;;
@@ -242,12 +243,15 @@ boot
 echo PASS
 """
 # LuCI's wireless page in OpenWrt itself (the seventh review): its switch on and off of the hotspot scan mode holds,
-# then disconnect, forget or "scan-mode off", undid that switch-off. LuCI saves and applies through rpcd (uci set in
-# its own session, apply with rollback, confirm), whose apply sends procd's config.change for the package; mu300-post's
-# trigger runs "wifi-client settle" then. The image's ubusd, procd (its service manager only: not as init) and rpcd,
-# and mu300-post's service_triggers as they are (its start_service is not run here). A wrapper around wifi-client
-# records the settles it ran, so each step waits for its trigger (procd delays it by a second); netifd's reload is
-# "wifi up".
+# then disconnect, forget or "scan-mode off", undid that switch-off. LuCI saves and applies through rpcd in its own
+# session, as the image's wireless.js does it (the eighth review: the test had set disabled=0 and applied with
+# rollback): Enable deletes the "disabled" of the network and of its radio, Disable sets both to 1, and the page
+# applies at once, unchecked (rpcd's apply without rollback); its Edit dialog's Save & Apply goes with rollback, and
+# the page confirms.
+# rpcd's apply sends procd's config.change for the package; mu300-post's trigger runs "wifi-client settle" then. The
+# image's ubusd, procd (its service manager only: not as init) and rpcd, and mu300-post's service_triggers as they are
+# (its start_service is not run here). A wrapper around wifi-client records the settles it ran, so each step waits for
+# its trigger (procd delays it by a second); netifd's reload is "wifi up".
 LUCI_IN_THE_IMAGE = IN_THE_IMAGE + INSTALL + r"""
 mv /opt/mu300/bin/wifi-client /opt/mu300/bin/wifi-client.real
 cat > /opt/mu300/bin/wifi-client <<'X'
@@ -287,14 +291,34 @@ settled() {  # settled WHAT: wait (30 s at most) for the settle the trigger runs
 quiet() {  # a reload_config whose event depends on what came before: its settle, if any, is over
     /bin/sleep 3; : > "$W/settled"
 }
-luci() {  # luci OPTION VALUE: LuCI's wireless page saves the hotspot's OPTION and applies it; netifd reloads
-    ubus call uci set "{\"ubus_rpc_session\":\"$SID\",\"config\":\"wireless\",\"section\":\"ap0\",
-                        \"values\":{\"$1\":\"$2\"}}" &&
-        ubus call uci apply "{\"ubus_rpc_session\":\"$SID\",\"rollback\":true,\"timeout\":60}" &&
-        ubus call uci confirm "{\"ubus_rpc_session\":\"$SID\"}" || fail "LuCI's apply of $1=$2"
+rpc() { ubus call uci "$1" "$2" >/dev/null || fail "rpcd uci $1 $2"; }
+luci() {  # luci on|off: LuCI's Enable or Disable of the hotspot, as its network_updown does it; netifd reloads
+    if [ "$1" = on ]; then   # the network's "disabled" and its radio's deleted (those that are set)
+        for s in ap0 radio0; do
+            [ -z "$(uci -q get "wireless.$s.disabled")" ] ||
+                rpc delete "{\"ubus_rpc_session\":\"$SID\",\"config\":\"wireless\",\"section\":\"$s\",
+                             \"options\":[\"disabled\"]}"
+        done
+    else                     # both set to 1 (radio0 has no other network)
+        for s in ap0 radio0; do
+            rpc set "{\"ubus_rpc_session\":\"$SID\",\"config\":\"wireless\",\"section\":\"$s\",
+                      \"values\":{\"disabled\":\"1\"}}"
+        done
+    fi
+    # map.save(), then ui.changes.apply() with no argument: apply_unchecked, rpcd's apply without rollback
+    rpc apply "{\"ubus_rpc_session\":\"$SID\",\"rollback\":false}"
+    settled "LuCI's switch $1"; wifi up
+}
+luci_edit() {  # luci_edit OPTION VALUE: the network's Edit dialog, then Save & Apply (with rollback; the page confirms)
+    rpc set "{\"ubus_rpc_session\":\"$SID\",\"config\":\"wireless\",\"section\":\"ap0\",\"values\":{\"$1\":\"$2\"}}"
+    rpc apply "{\"ubus_rpc_session\":\"$SID\",\"rollback\":true,\"timeout\":60}"
+    rpc confirm "{\"ubus_rpc_session\":\"$SID\"}"
     settled "LuCI's $1=$2"; wifi up
 }
-state() { echo "hotspot $([ -e "$W/ap-up" ] && echo UP || echo DOWN), disabled=$(saved)," \
+radio() {
+    sed -n "/^config wifi-device 'radio0'/,/^$/s/^[[:space:]]*option disabled '\(.*\)'/\1/p" /etc/config/wireless
+}
+state() { echo "hotspot $([ -e "$W/ap-up" ] && echo UP || echo DOWN), disabled=$(saved), radio0 disabled=$(radio)," \
                "had-ap $([ -e "$FLAG" ] && echo present || echo absent)"; }
 reload_config   # (the first one only takes the configuration's sums)
 boot
@@ -307,23 +331,23 @@ for end in disconnect forget 'scan-mode off'; do
     # wifi-client's own commit, seen through reload_config's event: still owed
     reload_config; settled "reload_config after the hold"
     [ -e "$FLAG" ] || fail "$end: wifi-client's own hold taken for the user's switch"
-    luci disabled 0
-    [ -e "$W/ap-up" ] && [ "$(saved)" = 0 ] || fail "$end: LuCI's switch-on: $(state)"
+    luci on
+    [ -e "$W/ap-up" ] && [ -z "$(saved)" ] && [ -z "$(radio)" ] || fail "$end: LuCI's switch-on: $(state)"
     owed=$([ -e "$FLAG" ] && echo "still owed after LuCI's switch-on")
-    luci disabled 1
-    [ ! -e "$W/ap-up" ] && [ "$(saved)" = 1 ] || fail "$end: LuCI's switch-off: $(state)"
+    luci off
+    [ ! -e "$W/ap-up" ] && [ "$(saved)" = 1 ] && [ "$(radio)" = 1 ] || fail "$end: LuCI's switch-off: $(state)"
     /opt/mu300/bin/wifi-client $end > "$W/end.out" 2>&1 || fail "$end"
-    [ ! -e "$W/ap-up" ] && [ "$(saved)" = 1 ] || fail "$end: LuCI's switch-off undone: $(state)"
+    [ ! -e "$W/ap-up" ] && [ "$(saved)" = 1 ] && [ "$(radio)" = 1 ] || fail "$end: LuCI's switch-off undone: $(state)"
     boot
-    [ ! -e "$W/ap-up" ] && [ "$(saved)" = 1 ] || fail "$end: the next boot: $(state)"
+    [ ! -e "$W/ap-up" ] && [ "$(saved)" = 1 ] && [ "$(radio)" = 1 ] || fail "$end: the next boot: $(state)"
     [ -z "$owed" ] || fail "$end: $owed"
-    luci disabled 0
+    luci on
 done
 echo "ok: LuCI's switch during scan mode"
 # an edit of LuCI's that leaves the held hotspot off (its name): still owed, and leaving gives it back
 /opt/mu300/bin/wifi-client scan-mode on >/dev/null
 boot
-luci ssid Other
+luci_edit ssid Other
 [ ! -e "$W/ap-up" ] && [ -e "$FLAG" ] || fail "LuCI's other edit: $(state)"
 /opt/mu300/bin/wifi-client scan-mode off >/dev/null || fail "scan-mode off after LuCI's other edit"
 [ -e "$W/ap-up" ] && [ "$(saved)" = 0 ] && [ ! -e "$FLAG" ] || fail "LuCI's other edit, then scan-mode off: $(state)"
@@ -1358,18 +1382,25 @@ class OpenWrtWifiClient(ShellTest):
     # leaving: only the dashboard's switch (hotspot.uc) settled the record. rpcd's commit and apply send procd's
     # config.change, and mu300-post's trigger runs "wifi-client settle" then (with procd and rpcd: ScanModeInTheImage).
     # Here: what settle does with the record and the saved setting, under the lock, and what such a switch leaves.
+    # (the eighth review) What LuCI's page sends (its network_updown): Enable deletes the "disabled" option of the
+    # wifi-iface and of its radio, Disable sets both to 1 (no other network on radio0), and it applies unchecked.
 
-    def luci(self, shell, disabled):
-        """LuCI's wireless page saves the hotspot's setting; then mu300-post's trigger runs."""
-        (self.tmp / 'ap-disabled').write_text(f'{disabled}\n')
+    def luci(self, shell, on):
+        """LuCI's Enable or Disable of the hotspot (the stub's radio0 has no "disabled"); then mu300-post's trigger."""
+        if on:
+            (self.tmp / 'ap-disabled').unlink(missing_ok=True)
+        else:
+            (self.tmp / 'ap-disabled').write_text('1\n')
         return self.script(shell, self.wifi, 'settle')
 
     def test_a_switch_on_in_luci_settles_the_owed_hotspot(self):
+        # the setting deleted (LuCI's Enable), 0 (the dashboard's, uci by hand), 1 (held, or switched off)
         for shell in self.each_shell():
-            for on in (True, False):
+            for disabled, on in ((None, True), ('0', True), ('1', False)):
                 self.fresh(firewall=False)
                 self.flag.touch()
-                (self.tmp / 'ap-disabled').write_text('0\n' if on else '1\n')
+                if disabled is not None:
+                    (self.tmp / 'ap-disabled').write_text(f'{disabled}\n')
                 shutil.rmtree(self.root / 'sys/class/net/wlan0')   # the radio is not needed
                 try:
                     r = self.script(shell, self.wifi, 'settle')
@@ -1377,10 +1408,10 @@ class OpenWrtWifiClient(ShellTest):
                     (self.root / 'sys/class/net/wlan0').mkdir()
                 self.assertEqual((r.returncode, r.stdout, r.stderr), (0, '', ''))
                 # on: the user's (wifi-client's holds commit it off) - nothing owed any more; off: still held
-                self.assertEqual(self.flag.exists(), not on)
+                self.assertEqual(self.flag.exists(), not on, disabled)
                 self.assertFalse(self.changes(), 'the setting is only read')
                 logged = [e for e in self.events() if e.startswith('logger -t wifi-client the hotspot was switched on')]
-                self.assertEqual(len(logged), 1 if on else 0)
+                self.assertEqual(len(logged), 1 if on else 0, disabled)
             # nothing owed: nothing read
             self.fresh()
             self.assertEqual(self.script(shell, self.wifi, 'settle').returncode, 0)
@@ -1396,9 +1427,9 @@ class OpenWrtWifiClient(ShellTest):
                 # wifi-client's own hold, seen by a later commit's trigger (reload_config's, an unrelated edit): owed
                 self.assertEqual(self.script(shell, self.wifi, 'settle').returncode, 0)
                 self.assertTrue(self.flag.exists(), end)
-                self.assertEqual(self.luci(shell, 0).returncode, 0)
+                self.assertEqual(self.luci(shell, True).returncode, 0)
                 self.assertFalse(self.flag.exists(), end)
-                self.assertEqual(self.luci(shell, 1).returncode, 0)
+                self.assertEqual(self.luci(shell, False).returncode, 0)
                 done = len(self.events())
                 r = self.script(shell, self.wifi, *end.split())
                 self.assertEqual(r.returncode, 0, r.stderr)
