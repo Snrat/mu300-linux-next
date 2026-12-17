@@ -22,9 +22,10 @@
 //     IPv4 through the uplink rather than IPv6 through the SIM. While mobile data holds the IPv4 default (the user prefers
 //     it: a lower wan metric, a restored backup's wan without one, the Pro's "prefer cellular"), the LAN's IPv6 stays on
 //     the SIM, not paused, and the uplink's own IPv6 default route stays behind the bearer's.
-//   * the LAN's IPv6 addresses are the carrier's relayed prefix: without one (mobile data off, IPv4-only, its bearer
-//     lost) the LAN has no IPv6 to send through the uplink either - paused, as its clients' default route would lead
-//     nowhere - and status says so.
+//   * relayed (dhcp.lan's ra relay, the default; hybrid resolves to it), the LAN's IPv6 addresses are the carrier's
+//     prefix: without one (mobile data off, IPv4-only, its bearer lost) the LAN has no IPv6 to send through the uplink
+//     either - paused once the prefix has had GRACE to come back (a redial), as its clients' default route would lead
+//     nowhere - and status says so. In the user's server/NAT6 mode the LAN's own prefixes (a ULA too) are its IPv6.
 // Events, no polling: rtnetlink's address and route events (the uplink's device, every IPv4 default route, the LAN's
 // IPv6 prefix), a burst coalesced into one decision; deadlines are uloop timers, cancelled and set anew. The daemon
 // (watch) runs as a procd instance while the uplink is there; it takes the profile's lock without waiting and tries
@@ -44,9 +45,10 @@ export const RECORD = '/etc/mu300/lan6-pause';
 export const GRACE = 10000, SETTLE = 250, RETRY = 500;
 // the uplink's IPv6 default route behind mobile data's: above the bearer's RA route (1024) and mu300cell-v6's (4096)
 export const BEHIND6 = 8192;
-// the widest prefix of a site's own (RFC 6177: an end site gets a /48 at most): a route wider than that (an RIO's
-// ::/0 or 2000::/3) is the internet's, not the joined network's - the station takes no such RIO, and none is denied
-export const SITE6 = 48;
+// the widest route taken for the joined network's own (its RIOs name its sites, however large: a home's /56, a campus's
+// /48, an organisation's /32 or wider): a route wider than a /16 - an RIO for ::/0 or 2000::/3, a registry's /12 -
+// names the internet, not that network: the station takes no such RIO, and none is denied
+export const SITE6 = 16;
 const MAIN = 254, UNICAST = 1, TENTATIVE = 0x40, DADFAILED = 0x08;
 const NEWADDR = 20, DELADDR = 21, INET = 2, INET6 = 10;
 // commits of this module's own changes only (a cursor of its own: never another editor's staged changes)
@@ -210,7 +212,7 @@ export function register_lease(env, p, dev, nets4, start) {
 // --------------------------------------------------------------------------------------------- what the kernel has
 // observe(K, DEV): from rtnetlink's addresses and routes (K: { addrs, routes }), what DEV has: its IPv4 networks and
 // routers, the IPv6 prefixes it was given (each global address's network - an RA prefix without the on-link flag gives
-// no route - and every main-table unicast route but the default, link-local and one wider than a site's, SITE6),
+// no route - and every main-table unicast route but the default, link-local and one wider than SITE6, the internet's),
 // whether it has IPv4, and whether its IPv6 is usable (an address that passed DAD and a default route for any source).
 // A default route only from the uplink's own prefix (netifd's source routing: a DHCPv6 companion's sourcefilter) does
 // not count (sourced6): the LAN's IPv6 leaves from the carrier's addresses, which it never matches
@@ -270,7 +272,7 @@ export function pause(env, by) {
     c.set('dhcp', 'lan', 'ra_lifetime', '0');
     c.save('dhcp');
     env.exec('/etc/init.d/odhcpd reload');
-    env.log(sprintf('the LAN\'s IPv6 paused: %s has no IPv6 (its clients use IPv4 through it)', by));
+    env.log(sprintf('the LAN\'s IPv6 paused: none of it goes through %s (its clients use IPv4 through it)', by));
     return true;
 };
 // the record, if it is one (an empty or cut file, from a power loss, is not)
@@ -304,21 +306,28 @@ export function resume(env) {
     return true;
 };
 
-// a route of the LAN's global IPv6 prefix on DEV (not a host route: the clients' that odhcpd and ndp-learn add, which
-// can outlast the prefix)
-function lan_route(r, dev) {
-    return r.oif == dev && r.family == INET6 && (r.table ?? MAIN) == MAIN && !!match(r.dst || '', /^[23]/) &&
+// a global IPv6 prefix or address (2000::/3), with OWN also a unique local one (fc00::/7)
+function lan_net(n, own) { return match(n || '', own ? /^([23]|f[cd])/ : /^[23]/); }
+// a route of such a prefix of the LAN's on DEV - not a host route: the clients' that odhcpd and ndp-learn add, which
+// can outlast the prefix
+function lan_route(r, dev, own) {
+    return r.oif == dev && r.family == INET6 && (r.table ?? MAIN) == MAIN && !!lan_net(r.dst, own) &&
            !match(r.dst, /\/128$/);
 }
-// whether the LAN has a global IPv6 prefix to send anywhere (the carrier's, relayed: ndp-learn routes it to the LAN)
+// whether the LAN has an IPv6 prefix to send anywhere. Relayed (relay; hybrid, which odhcpd resolves to it): the
+// carrier's, which ndp-learn routes to the LAN - a ULA there is no address of the clients'. As a server (the user's
+// server/NAT6 mode: odhcpd hands out the LAN's own prefixes, fw4 NATs them, and their routes on the LAN take the answers
+// back): any of its own, a ULA too. The mode is dhcp.lan's, or while paused (a server staged) the record's, as
+// ndp-learn reads it
 export function lan_prefix(env) {
     let dev = env.bus.call('network.interface.lan', 'status', {})?.l3_device;
     if (!dev) return false;
+    let own = (env.exists(RECORD) ? record(env)?.ra : env.cursor().get('dhcp', 'lan', 'ra')) == 'server';
     let k = env.kernel();
     for (let r in k.routes || [])
-        if (lan_route(r, dev)) return true;
+        if (lan_route(r, dev, own)) return true;
     for (let a in k.addrs || [])
-        if (a.dev == dev && a.family == INET6 && (a.scope ?? 0) == 0 && match(a.address || '', /^[23]/)) return true;
+        if (a.dev == dev && a.family == INET6 && (a.scope ?? 0) == 0 && lan_net(a.address, own)) return true;
     return false;
 };
 
@@ -334,9 +343,9 @@ function station_metric(env, p) {
 }
 // station_on(ENV, P, DEV): DEV takes the network's RA (accept_ra 2: the device forwards), its default route behind
 // mobile data's until the daemon has decided (station_route puts it ahead while the Wi-Fi holds IPv4: a station without
-// a daemon never takes IPv6 from mobile data), and Route Information Options from a site's width (SITE6) up to /64
-// where the kernel has them (their routes are denied with the rest); what it had is kept for station_off. A kernel
-// without ra_defrtr_metric could not keep the route behind mobile data's: no IPv6 from the Wi-Fi then.
+// a daemon never takes IPv6 from mobile data), and Route Information Options from SITE6 up to /64 where the kernel
+// has them (their routes are denied with the rest); what it had is kept for station_off. A kernel without
+// ra_defrtr_metric could not keep the route behind mobile data's: no IPv6 from the Wi-Fi then.
 export function station_on(env, p, dev) {
     if (!env.sysctl(dev, 'accept_ra')) return false;
     if (!env.exists(p.station)) {
@@ -423,9 +432,30 @@ export function watch(env, p, dev) {
         if (cmd == NEWADDR || cmd == DELADDR)
             return m.dev == dev || (m.family == INET6 && (m.scope ?? 0) == 0 && m.dev == lan_dev());
         if ((m.table ?? MAIN) != MAIN) return false;
-        // a route of the uplink's, an IPv4 default route anywhere (which uplink has the IPv4 internet), or the LAN's IPv6
-        // prefix (the carrier's, which mobile data's bearer brings and takes: lan6)
-        return m.oif == dev || (m.family == INET && is_default(m)) || (m.family == INET6 && lan_route(m, lan_dev()));
+        // a route of the uplink's, an IPv4 default route anywhere (which uplink has the IPv4 internet), or an IPv6 prefix
+        // of the LAN's (the carrier's, which mobile data's bearer brings and takes, or a server LAN's own: lan6)
+        return m.oif == dev || (m.family == INET && is_default(m)) || (m.family == INET6 && lan_route(m, lan_dev(), true));
+    }
+    // the LAN's prefix gone - mobile data redialling: mu300cell's setup flushes the bearer's address, ndp-learn takes
+    // the /64 off the LAN, the next RA brings both back - has GRACE to come back before it counts as gone (ndp-learn too
+    // does not deprecate on a transient loss): the decision stands meanwhile, no reload of fw4 or odhcpd for a redial.
+    // A new timer each time, as for the uplink's time.
+    function lan_grace(on) {
+        if (st.lan_grace) { let t = st.lan_grace; st.lan_grace = null; t.cancel(); }
+        if (on)
+            st.lan_grace = env.timer(GRACE, function() {
+                let fired = st.lan_grace;
+                st.lan_grace = null;
+                fired?.cancel();
+                schedule(0);
+            });
+    }
+    // what the uplink lacks for the LAN's IPv6, for the log of a pause (whose own line gives no reason)
+    function lacking(s) {
+        if (!s.usable6) return s.sourced6 ? 'has an IPv6 default route only for its own prefix (source routing)' : 'has no IPv6';
+        if (!s.lan6) return 'has IPv6, but the LAN has no IPv6 prefix to send through it';
+        if (!s.masq6) return 'has IPv6, but fw4 does not NAT IPv6 on wan';
+        return 'has IPv6, but fw4 would not take the rules that share it';
     }
     step = function() {
         let lock = env.lock(p.lock);
@@ -447,7 +477,10 @@ export function watch(env, p, dev) {
             s.wins4 = s.up4 && env.route4() == dev;
             s.masq6 = masq6(env);
             s.grace = st.grace != null;
-            s.lan6 = lan_prefix(env);
+            let lan6 = lan_prefix(env);
+            if (lan6) lan_grace(false); else if (st.lan6) lan_grace(true);
+            st.lan6 = lan6;
+            s.lan6 = lan6 || st.lan_grace != null;
             d = decide(s);
             // (a solicitation takes the station's IPv6 away for a moment: a new time for it, never a pause meanwhile)
             let solicited = p.ipv6 ? p.ipv6(env, dev, d.ahead) : station_route(env, p, dev, d.ahead, s, st);
@@ -462,7 +495,8 @@ export function watch(env, p, dev) {
                     if (d.share6) { d.share6 = false; d.lan = 'pause'; }
                 }
             }
-            if (d.lan == 'pause') pause(env, p.name); else resume(env);
+            if (d.lan != 'pause') resume(env);
+            else if (pause(env, p.name)) env.log(sprintf('%s %s', p.name, lacking(s)));
         } catch (e) {
             env.log(sprintf('%s: %s', dev, e));
             schedule(RETRY);

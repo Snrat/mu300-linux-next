@@ -193,11 +193,13 @@ s = share.observe(K, 'wlan0');
 eq([s.usable6, s.sourced6, s.default6], [false, true, null], 'a default route only from its own prefix: not usable');
 push(K.routes, { family: 10, oif: 'wlan0', table: 254, type: 1, src: '::/0', gateway: 'fe80::1', priority: 1024 });
 eq(share.observe(K, 'wlan0').default6, 1024, 'one from any source is');
-// routes wider than a site's /48 (RIOs of the internet's: 2000::/3) are not that network's; a site's /48 is
+// routes wider than a /16 (RIOs of the internet's: 2000::/3, a registry's /12) are not that network's; its sites' are,
+// however large (the U30 Pro's relay installs every RIO's route: a /40 and a /56 of the network's own are denied)
 v6(true, '2a0e:7::', 50);
-push(K.routes, { family: 10, oif: 'wlan0', table: 254, type: 1, dst: '2000::/3', priority: 1024 },
-               { family: 10, oif: 'wlan0', table: 254, type: 1, dst: '2a0e:7:1::/48', priority: 1024 });
-eq(share.observe(K, 'wlan0').nets6, ['2a0e:7::/64', '2a0e:7:1::/48'], 'wider than a site: not denied');
+for (let n in ['2000::/3', '2a00::/12', '2a0e::/16', '2a0e:7:100::/40', '2a0e:7:1::/48', '2a0e:7:2::/56'])
+    push(K.routes, { family: 10, oif: 'wlan0', table: 254, type: 1, dst: n, gateway: 'fe80::1', priority: 1024 });
+eq(share.observe(K, 'wlan0').nets6, ['2a0e:7::/64', '2a0e::/16', '2a0e:7:100::/40', '2a0e:7:1::/48', '2a0e:7:2::/56'],
+   'wider than a /16: not denied; a site\'s /40 and /56 are');
 eq([share.network('10.1.2.3', 8), share.network('2a0e:5:1:2::9', 48), share.network('bad', 24)],
    ['10.0.0.0/8', '2a0e:5:1::/48', null], 'networks of addresses');
 
@@ -321,7 +323,7 @@ let STATION_KEYS = ['accept_ra', 'autoconf', 'ra_defrtr_metric', 'accept_ra_rt_i
 fs.writefile(dir + P.conf, 'SSID=Home\nMETRIC=30\n');
 share.station_on(env, P, 'wlan0');
 eq(map(STATION_KEYS, k => sysctls['wlan0/' + k]), ['2', '1', '' + share.BEHIND6, '' + share.SITE6, '64'],
-   'the network\'s RA, its default route behind mobile data\'s until the daemon decides, RIOs from a site\'s /48 to /64');
+   'the network\'s RA, its default route behind mobile data\'s until the daemon decides, RIOs from a /16 to /64');
 writes = [];
 share.station_off(env, P, 'wlan0');
 eq(map(STATION_KEYS, k => sysctls['wlan0/' + k]), ['0', '1', '1024', '0', '0'], 'the settings back');
@@ -369,6 +371,8 @@ fire(grace_timers()[0]);
 settle();
 check(fs.access(dir + share.RECORD) && shared().get('dhcp', 'lan', 'ra') == 'server', 'paused once its time is over');
 eq(st.last.lan, 'pause', 'the decision');
+eq(slice(logs, -2), ['the LAN\'s IPv6 paused: none of it goes through wifi-client (its clients use IPv4 through it)',
+   'wifi-client has no IPv6'], 'logged with what the uplink lacks');
 // the network's RA: wlan0 has IPv6 - its prefix into the rules, the LAN's IPv6 through it
 v6(true, '2a0e:5::', 30);
 fs.writefile(dir + P.conf, 'METRIC=30\n');
@@ -508,11 +512,19 @@ for (let t in grace_timers()) fire(t);
 settle();
 K.routes = filter(K.routes, r => r.oif != 'br-lan');
 push(K.routes, { family: 10, oif: 'br-lan', table: 254, type: 1, dst: '2001:db8:c::50/128', priority: 1024 });
+cmds = [];
 event(25, { family: 10, oif: 'br-lan', table: 254, type: 1, dst: '2001:db8:c::/64' });
+settle();
+// (first its time to come back, as from a redial: the decision stands)
+eq([st.last.share6, st.last.lan, length(grace_timers()), !!fs.access(dir + share.RECORD)], [true, 'resume', 1, false],
+   'the prefix gone: its time to come back, still shared');
+fire(grace_timers()[0]);
 settle();
 eq([st.last.share6, st.last.lan], [false, 'pause'], 'the bearer lost: not shared, paused');
 check(fs.access(dir + share.RECORD) && shared().get('dhcp', 'lan', 'ra_lifetime') == '0', 'the clients\' default route withdrawn');
 eq([rules_of()[5].target, rules_of()[5].ipset], ['REJECT', null], 'no forwarded IPv6 out through it');
+eq(slice(logs, -2), ['the LAN\'s IPv6 paused: none of it goes through wifi-client (its clients use IPv4 through it)',
+   'wifi-client has IPv6, but the LAN has no IPv6 prefix to send through it'], 'logged: the LAN\'s prefix, not the uplink\'s IPv6');
 eq(share.status(env, P, 'wlan0')[1], 'ipv6        it has IPv6, but the LAN has no IPv6 prefix (mobile data has none): no IPv6 for '
    + 'the USB clients', 'status: the bearer lost');
 push(K.routes, LAN6);
@@ -520,6 +532,21 @@ event(24, LAN6);
 settle();
 check(st.last.share6 && !fs.access(dir + share.RECORD) && shared().get('dhcp', 'lan', 'ra') == 'relay',
       'the bearer back: shared, given back');
+// mobile data redialling while shared: mu300cell's setup flushes the bearer's address, ndp-learn takes the /64 off
+// br-lan, and the next RA brings the same /64 back - within its time to come back: nothing paused, reloaded or staged
+cmds = []; calls = [];
+for (let i = 0; i < 3; i++) {
+    K.routes = filter(K.routes, r => r !== LAN6);
+    event(25, LAN6);
+    settle();
+    check(st.last.share6 && !fs.access(dir + share.RECORD) && length(grace_timers()) == 1, 'a redial: still shared, its time running');
+    push(K.routes, LAN6);
+    event(24, LAN6);
+    settle();
+    eq(length(grace_timers()), 0, 'the prefix back: its time ended (cancelled, it never fires)');
+}
+eq([length(filter(cmds, c => c == 'fw4 -q reload' || match(c, /odhcpd|^uci /))), index(calls, 'service set'), length(staged() || [])],
+   [0, -1, 0], 'three redials: no reload of fw4 or odhcpd, nothing staged or reverted');
 // a reconnect from there costs the dead link's IPv6 dropped and one solicitation, once the lease is back, and a reload
 // for each change of the rules: the link lost, the lease (the shell's), IPv6 back. The network's router answers
 // solicitations (its RA at the metric the station has then); the link is down between USR2 and USR1.
@@ -593,6 +620,37 @@ settle();
 eq(sysctls['wlan0/ra_defrtr_metric'], '1023', 'METRIC=5000: ahead of the bearer\'s RA route still');
 refused = {};
 fs.writefile(dir + P.conf, 'METRIC=30\n');
+// the LAN in the user's server/NAT6 mode (dhcp.lan ra server, ra_default 1; a ULA from ip6assign, which fw4's masq6
+// NATs and br-lan's route takes the answers back to) with mobile data off (no carrier prefix): its own prefix is its
+// IPv6, which goes through the Wi-Fi - not paused, nothing staged over the user's settings. Relayed, a ULA is none of
+// the clients' (odhcpd relays the carrier's prefix), also while a pause has a server staged (the record's mode counts).
+let ULA6 = { family: 10, oif: 'br-lan', table: 254, type: 1, dst: 'fd66:1126:7956::/64', priority: 1024 };
+c = committed(); c.set('dhcp', 'lan', 'ra', 'server'); c.set('dhcp', 'lan', 'ra_default', '1'); c.commit('dhcp');
+v6(true, '2a0e:6::', 30);
+K.routes = filter(K.routes, r => r.oif != 'br-lan');
+push(K.routes, ULA6);
+push(K.addrs, { family: 10, dev: 'br-lan', scope: 0, flags: 128, address: 'fd66:1126:7956::1/60' });
+event(25, LAN6);
+settle();
+for (let t in grace_timers()) fire(t);
+settle();
+eq([st.last.share6, st.last.lan, !!fs.access(dir + share.RECORD), length(staged() || [])], [true, 'resume', false, 0],
+   'a server LAN\'s ULA, mobile data off: shared through the Wi-Fi, not paused, nothing staged');
+eq(rules_of()[5].ipset, P.set6, 'its IPv6 out through the Wi-Fi but to the denied');
+check(share.lan_prefix(env), 'a server LAN\'s ULA is its prefix');
+c = committed(); c.set('dhcp', 'lan', 'ra', 'relay'); c.delete('dhcp', 'lan', 'ra_default'); c.commit('dhcp');
+event(24, ULA6);
+settle();
+for (let t in grace_timers()) fire(t);
+settle();
+eq([st.last.share6, st.last.lan, record()?.ra, shared().get('dhcp', 'lan', 'ra')], [false, 'pause', 'relay', 'server'],
+   'relayed, a ULA alone: no prefix of the clients\', paused');
+check(!share.lan_prefix(env), 'paused (a server staged), the mode is the record\'s: still none');
+fs.writefile(dir + share.RECORD, sprintf('%J\n', { ...record(), ra: 'server', staged_ra: null }));
+check(share.lan_prefix(env), 'a paused server LAN: its ULA counts');
+share.resume(env);
+configure();
+K.addrs = filter(K.addrs, a => a.dev != 'br-lan');
 
 // ---------------------------------------------------------------------------- a profile with its own IPv6 route
 configure(); K = { addrs: [], routes: [] }; route4 = null; timers = []; listeners = [];
