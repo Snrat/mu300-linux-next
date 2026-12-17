@@ -1,10 +1,17 @@
 #!/bin/sh
 # sysntpd supplies its validated peers and all normal service/server options.
-# Only the untouched default pool list gets a bounded, DNS-free first attempt.
+# Only the default list gets a bounded, DNS-free first attempt: at boot the clock is wrong and DNS may not answer yet
+# (no data connection, or a proxy extension that gives fake addresses), so Cloudflare's published addresses, the ones
+# behind time.cloudflare.com, are asked directly. The resident ntpd keeps those addresses and the names, whatever the
+# first attempt did: it asks all its peers and uses the ones that agree, so each is a fallback for the others.
 set -u
 peers=${MU300_NTP_SERVERS:-}
 numeric='162.159.200.1 162.159.200.123 2606:4700:f1::1 2606:4700:f1::123'
-if [ "$peers" = '0.openwrt.pool.ntp.org 1.openwrt.pool.ntp.org 2.openwrt.pool.ntp.org 3.openwrt.pool.ntp.org' ]; then
+defaults='time.apple.com time.windows.com time.cloudflare.com time.aws.com'
+# OpenWrt's own list, on a configuration that ntp-defaults (uci-defaults/96-unisoc-ntp) has not changed yet
+[ "$peers" != '0.openwrt.pool.ntp.org 1.openwrt.pool.ntp.org 2.openwrt.pool.ntp.org 3.openwrt.pool.ntp.org' ] ||
+    peers=$defaults
+if [ "$peers" = "$defaults" ]; then
     # -q exits after setting the clock. timeout prevents dead IPs from hiding
     # the original DNS path indefinitely. This child never serves LAN clients.
     /opt/mu300/bin/busybox timeout -s TERM 20 /usr/sbin/ntpd -n -q -N \
@@ -12,10 +19,9 @@ if [ "$peers" = '0.openwrt.pool.ntp.org 1.openwrt.pool.ntp.org 2.openwrt.pool.nt
         -p 2606:4700:f1::1 -p 2606:4700:f1::123 &
     probe=$!
     trap 'kill -TERM "$probe" 2>/dev/null; wait "$probe" 2>/dev/null; exit 0' TERM INT
-    if wait "$probe"; then
-        peers=$numeric
-    fi
+    wait "$probe" || :
     trap - TERM INT
+    peers="$numeric $peers"
 fi
 for peer in $peers; do set -- "$@" -p "$peer"; done
 exec /usr/sbin/ntpd "$@"

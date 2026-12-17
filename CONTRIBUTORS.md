@@ -124,6 +124,7 @@ GitHub 的 Contributors 侧栏只统计默认分支上的提交作者，而且�
 | `8aeea2a0` 实体卡切换：选卡只写数字、AT 无回复按一次未就绪、回滚规则 | kanoqwq/u30pro_openwrt `81220ec5`、`beef1e1b`，kanoqwq/mu300-linux `1c7e47ea` | @kanoqwq（提交内 Co-authored-by） |
 | APN 页面：SIM 记住接入点后可以改回全局应用，解除失败时恢复 WAN 选项（`apn.uc`、`apn`、`apn.js`） | kanoqwq/mu300-linux `b7711366`，kanoqwq/u30pro_openwrt `79ae61b2` | @kanoqwq（提交内 Co-authored-by） |
 | OpenClash 扩展的补丁 `openwrt/extensions/openclash/patches/0001`（Ruby 3.4 的覆写命令）、`0002`（丢失的 TUN 默认路由） | vernesong/OpenClash `ac3c7bf1`、`4cf0b328`（#5416）、`255b45c0`（dev 分支） | @vernesong、@OiCkilL（提交内 Co-authored-by） |
+| `openwrt/overlay/opt/mu300/bin/mu300-ntpd`：数字地址校时成功后，常驻 ntpd 仍保留原域名作后备 | kanoqwq/mu300-linux `17778054` 中保留域名的部分（kanoqwq/u30pro_openwrt `99615636` 相同）；没有采用改为国内默认服务器的部分 | @kanoqwq（提交内 Co-authored-by） |
 
 `5f9a199a`（WiFi 驱动不打印密码）取自上游 `9dbe5893`、`5a21c666`，这两个提交本来就是 Snrat 的。
 

@@ -32,8 +32,15 @@ ASan/UBSan；覆盖先关闭、先保护、旧 powerdown 标志、连续复位�
 `2606:4700:f1::123` 尝试一次校时，它们是
 [Cloudflare 公开的数字 NTP 端点](https://developers.cloudflare.com/time-services/ntp/usage/)。
 
-IP 阶段不解析域名，最长 20 秒。成功后以 IP 运行正常校时服务；失败或超时
-转回原域名列表解析并校时。后续网络变化触发原 sysntpd 重载时会重新选择。
+IP 阶段不解析域名，最长 20 秒。之后常驻的校时服务同时用这四个 IP 和默认的四个域名，不论 IP 阶段成功与否：
+busybox ntpd 同时询问全部服务器，用回答一致的几台，所以互为后备，没有主备之分。后续网络变化触发原 sysntpd
+重载时会重新选择。（2026-12-17 前，IP 阶段成功后服务里只有这四个 IP，失败时只有域名。保留两者的做法取自
+kanoqwq/mu300-linux `17778054`。）
+
+**默认服务器（2026-12-17 决定）：** `time.apple.com`、`time.windows.com`、`time.cloudflare.com`、`time.aws.com`。
+`uci-defaults/96-unisoc-ntp`（`/usr/libexec/unisoc-modem/ntp-defaults`）只把原样未动的四个 OpenWrt pool 域名换成
+这四个，新装和整包更新后都会执行；用户或 DHCP 设定的列表不动。还没换过的配置，启动程序也按这四个处理。迁移的
+写法取自 kanoqwq 同一提交，他换成的是国内服务器，我们没有采用他的列表。
 自定义服务器、空列表及 DHCP 增补的服务器直接使用原列表。关闭服务仍不
 启动，不改时区和主机名，不用 CFUN 重注册或未经验证的 CCLK 设置系统时间。
 两阶段均由原 procd 服务管理，不增加周期守卫，也不阻塞系统启动等待校时。
