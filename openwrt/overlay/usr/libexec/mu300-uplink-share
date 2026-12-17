@@ -8,6 +8,8 @@
 //   signal wifi-client link|lost                            the link is back (an RA solicited, a new time for IPv6) or lost
 //   watch wifi-client DEV                                   the daemon itself
 //   resume                                                  the LAN's IPv6 back (a pause the client or a reboot left)
+//   lan-mode                                                the LAN's RA mode as its user has it, while paused too
+//                                                           (ndp-learn's); nothing printed without one
 //   status wifi-client DEV                                  the sharing and IPv6 lines of wifi-client's status
 //   commit-list PKG SECTION OPTION [VALUE...]               the list OPTION of PKG's SECTION as VALUE... (none: deleted),
 //                                                           committed alone: every change staged in PKG - the LAN's IPv6
@@ -16,11 +18,18 @@
 import * as share from 'mu300.uplink-share';
 function whole(s, re) { let m = match(s, re); return m && m[0] === '' + s ? m : null; }
 let action = ARGV[0], args = slice(ARGV, 1);
-function usage() { warn('usage: mu300-uplink-share register|withdraw|station-on|station-off|start|stop|signal|watch|resume|status|commit-list\n'); exit(2); }
+function usage() { warn('usage: mu300-uplink-share register|withdraw|station-on|station-off|start|stop|signal|watch|resume|status|commit-list|lan-mode\n'); exit(2); }
 if (action == 'commit-list') {
     if (length(args) < 3) usage();
     for (let n in slice(args, 0, 3)) if (!whole(n, /^[A-Za-z0-9_]+$/)) usage();
     exit(share.commit_list(require('uci'), share.CONFDIR, args[0], args[1], args[2], slice(args, 3)) ? 0 : 1);
+}
+if (action == 'lan-mode') {
+    // (uci and the record alone: no ubus)
+    if (length(args)) usage();
+    let mode = share.lan_mode(share.environment(null));
+    if (type(mode) == 'string') print(mode, '\n');
+    exit(0);
 }
 let bus = require('ubus').connect(null, 10);
 if (!bus) { warn('mu300-uplink-share: ubus is unavailable\n'); exit(1); }

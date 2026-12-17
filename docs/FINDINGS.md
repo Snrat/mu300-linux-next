@@ -765,7 +765,19 @@ shell watcher, which ran a full locked `wifi-client` per line (6 for one RA, 2 f
   committed pause, and is undone like one; and a committed `server` with a lifetime of the user's own stays a server
   (their `uci set` of both, committed so), even when only the lifetime was theirs. A record from before the mark takes
   committed values for the pause's by the same rule; one a power loss left empty or cut only has the staged values
-  reverted. The boot service resumes a pause a crash or a reboot left.
+  reverted. The boot service resumes a pause a crash or a reboot left. A pause holds only while every value it staged
+  is in effect where odhcpd reads `dhcp.lan`: a record whose staging a reboot forgot, someone reverted, or covered with
+  a value of their own is made anew from `dhcp.lan`'s own values - what the resume would give back, read from
+  `/etc/config` - and staged again. Before, one staged value in effect counted as a pause: a `uci set` of `ra=relay`
+  committed with `uci commit` during the pause (relay/`0`/mark committed) kept a "pause" that did nothing - relay passes
+  the carrier's router lifetime on - while the status said the clients' IPv6 was paused; it is staged again now, its
+  record with the LAN's own lifetime rather than the committed `0` (found in the fifth review). While a pause is
+  recorded the LAN's mode is `dhcp.lan`'s own in the same sense (`mu300-uplink-share lan-mode`): a server/NAT6 mode the
+  user commits in LuCI during the pause counts at once - its ULA is the LAN's IPv6, shared through the Wi-Fi, and the
+  pause is given back. The record's mode is only what `dhcp.lan` had when the pause began: read from it, a server
+  committed in LuCI left the LAN paused with router lifetime 0 over the user's settings for as long as the Wi-Fi stayed
+  joined, and after a reverted staging the user's server (the staged `ra`) passed for the pause - odhcpd advertised it
+  with a default route while every forwarded IPv6 packet out of `wlan0` was rejected (found in the fifth review).
 * **Commits of its own.** The resume, the wan zone's entry and `mu300cell-v6.sh`'s DNS list (through
   `mu300-uplink-share commit-list`) load their package by its path in `/etc/config`, which libuci takes for a file
   without change files: the commit writes only their own keys, and every staged change - the pause, another editor's -
@@ -775,8 +787,10 @@ shell watcher, which ran a full locked `wifi-client` per line (6 for one RA, 2 f
   and the resume and the zone entry committed other editors' staged changes while leaving them staged, so that a list
   addition was doubled at the next commit (measured with the image's libuci; its fixture had kept the "shared" changes
   in a directory of its own, which an own cursor never reads, and now runs with them in a `/tmp/.uci` of its own).
-  While paused, `ndp-learn` reads the LAN's own mode from the record (the staged `server` is not the user's; `hybrid`
-  counts as relayed, as odhcpd resolves it to relay): it keeps a renumbering's withdrawal pending and sends it after
+  While paused, `ndp-learn` reads the LAN's own mode through `mu300-uplink-share lan-mode` (the staged `server` is not
+  the user's, a mode committed meanwhile is; should the command fail it reads none, never the record's, and the LAN
+  counts as not relayed until the pause is over; `hybrid` counts as relayed, as odhcpd resolves it to relay): it keeps
+  a renumbering's withdrawal pending and sends it after
   the resume (during the pause `ra-deprecate`'s router lifetime would give the clients their default route back). The
   DNS publication only checks that the record exists, to know the staged lines are the pause's, and is deferred by
   any other pending `dhcp` change.
@@ -805,8 +819,8 @@ shell watcher, which ran a full locked `wifi-client` per line (6 for one RA, 2 f
   answers with no way back to them. A prefix that goes first has the uplink's GRACE (10 s) to come back, as
   `ndp-learn` does not deprecate on a transient loss either: a redial (`mu300cell.sh`'s setup flushes the bearer's
   address, the next RA brings the same /64 back) costs no pause, no fw4 or odhcpd reload and no staging. Their IPv6
-  returns with the prefix. A LAN the user put in server/NAT6 mode (`dhcp.lan.ra` server; while paused, the record's
-  mode counts, as for `ndp-learn`) has prefixes of its own - the ULA of `ip6assign`, which fw4's `masq6` NATs and
+  returns with the prefix. A LAN the user put in server/NAT6 mode (`dhcp.lan.ra` server; while paused, `dhcp.lan`'s
+  own mode counts, as for `ndp-learn`) has prefixes of its own - the ULA of `ip6assign`, which fw4's `masq6` NATs and
   `br-lan`'s route takes the answers back to - and they are its IPv6: it goes through the Wi-Fi without the carrier's
   prefix, unpaused (RFC 6724 makes its clients prefer IPv4 over a ULA source, so mostly IPv6-only destinations use
   it). A pause logs what the uplink lacks (no IPv6, a default route only for its own prefix, the LAN's prefix, fw4's

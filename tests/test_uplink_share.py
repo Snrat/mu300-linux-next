@@ -78,10 +78,26 @@ class UplinkShare(unittest.TestCase):
                                                             "let marked = true,"),
             'a pair of the user\'s own stays': ("if (r['staged_' + k] != null && c.get('dhcp', 'lan', k) != r['staged_' + k]) pair = false;",
                                                  ""),
-            'the pause\'s lifetime goes beside the user\'s ra': ("            if (k == 'ra' && !pair) continue;",
-                                                                  "            if (!pair) continue;"),
+            'the pause\'s lifetime goes beside the user\'s ra': ("now == staged && (k != 'ra' || pair) ? r[k] : now;",
+                                                                  "now == staged && pair ? r[k] : now;"),
             'the pause is marked': ("    c.set('dhcp', 'lan', MARK, by);\n", ""),
-            'a committed mark goes': ("if (r.mark == MARK && marked) { c.delete('dhcp', 'lan', MARK); back = true; }", ""),
+            'a committed mark goes': ("if (r.mark == MARK && c.get('dhcp', 'lan', MARK) != null) { c.delete('dhcp', 'lan', MARK); back = true; }",
+                                      ""),
+            'dhcp.lan\'s own: the record\'s only where its staged value is committed': (
+                "marked && staged != null && now == staged &&", "marked && staged != null &&"),
+            'dhcp.lan\'s own: what is committed otherwise': ("? r[k] : now;", "? r[k] : r[k];"),
+            'the resume gives dhcp.lan\'s own back': ("            if (o[k] == c.get('dhcp', 'lan', k)) continue;\n",
+                                                     "            continue;\n"),
+            'held: every staged value in effect': ("r.staged_ra) &&\n           c.get('dhcp', 'lan', 'ra_lifetime') == r.staged_ra_lifetime;",
+                                                   "r.staged_ra) ||\n           c.get('dhcp', 'lan', 'ra_lifetime') == r.staged_ra_lifetime;"),
+            'held: the staged ra in effect': ("(r.staged_ra == null || c.get('dhcp', 'lan', 'ra') == r.staged_ra) &&", ""),
+            'held: the staged lifetime in effect': (" &&\n           c.get('dhcp', 'lan', 'ra_lifetime') == r.staged_ra_lifetime;", ";"),
+            'no new pause while one holds': ("o = was && !held(env) ? own(env, was) : null;", "o = was ? own(env, was) : null;"),
+            'a pause made anew from dhcp.lan\'s own': ("        ra = o.ra; lifetime = o.ra_lifetime;\n", ""),
+            'paused, the LAN\'s mode is dhcp.lan\'s own': ("return r ? own(env, r)?.ra :", "return r ? r.ra :"),
+            'not paused, the LAN\'s mode is what odhcpd sees': (
+                "if (!env.exists(RECORD)) return env.cursor().get('dhcp', 'lan', 'ra');",
+                "if (!env.exists(RECORD)) return env.cursor('dhcp').get('dhcp', 'lan', 'ra');"),
             'a failed resume keeps the record': ("        if (back && !c.commit('dhcp')) {", "        if (back && !c.commit('dhcp') && false) {"),
             'other pending changes are not committed': ("return c && c.load(confdir + '/' + pkg) ? c : null;",
                                                         "return c;"),
@@ -107,9 +123,8 @@ class UplinkShare(unittest.TestCase):
             'a client\'s host route is no prefix': ("!!lan_net(r.dst, own) &&\n           !match(r.dst, /\\/128$/);",
                                                    "!!lan_net(r.dst, own);"),
             'a server LAN\'s own prefixes count': ("own ? /^([23]|f[cd])/ : /^[23]/", "/^[23]/"),
-            'paused, the LAN\'s mode is the record\'s': (
-                "(env.exists(RECORD) ? record(env)?.ra : env.cursor().get('dhcp', 'lan', 'ra'))",
-                "env.cursor().get('dhcp', 'lan', 'ra')"),
+            'the LAN\'s prefix by lan_mode': ("let server = lan_mode(env) == 'server';",
+                                              "let server = env.cursor().get('dhcp', 'lan', 'ra') == 'server';"),
             'the LAN\'s prefix has time to come back': ("s.lan6 = lan6 || st.lan_grace != null;", "s.lan6 = lan6;"),
             'the prefix back ends its time': ("if (lan6) lan_grace(false); else", "if (lan6) {} else"),
             'a pause logs what the uplink lacks': ("else if (pause(env, p.name)) env.log(sprintf('%s %s', p.name, lacking(s)));",
@@ -207,7 +222,8 @@ class RealEnvironment(unittest.TestCase):
 
 # The module's commits against the image's own libuci and uci CLI, with /tmp/.uci and /etc/config where the device has
 # them (a disposable container): the real environment()'s cursor (the image's ucode has no rtnl module: a stand-in lets
-# environment() load, the commits do not use it), the real CLI and mu300cell-v6's real publish_dns6.
+# environment() load, the commits do not use it), the real CLI and mu300cell-v6's real publish_dns6; LuCI's sessions
+# (the real rpcd) changing dhcp.lan during a pause, and the pause after someone's commit or revert.
 IN_THE_IMAGE = r"""set -eu
 fail() { echo "FAIL: $*"; echo "--- /etc/config/dhcp"; cat /etc/config/dhcp; echo "--- staged"; uci changes; exit 1; }
 mkdir -p /usr/share/ucode/mu300 /etc/mu300 /tmp/.uci
@@ -227,6 +243,8 @@ let r = { pause: () => share.pause(env, 'wifi-client'), resume: () => share.resu
 print(r, '\n');
 U
 share() { ucode /tmp/share.uc "$1" >/dev/null; }
+paused_anew() { [ "$(ucode /tmp/share.uc pause)" = true ]; }
+mode() { /usr/libexec/mu300-uplink-share lan-mode; }
 lan() { sed -n '/^config dhcp .lan./,/^$/p' /etc/config/dhcp; }
 sed -n '/^LAN6_PAUSE=/,/^}/p' /src/openwrt/overlay/lib/netifd/proto/mu300cell-v6.sh > /tmp/publish.sh
 logtag=test; dns6_publish=lan; peerdns=1; dns6_ready=1
@@ -314,6 +332,48 @@ share resume
 lan | grep -q "option ra 'relay'" && lan | grep -q "option leasetime '12h'" && ! lan | grep -q -e ra_lifetime -e mu300_lan6_pause ||
     fail "LuCI's ra after a commit of the change files"
 [ -z "$(uci changes dhcp)" ] || fail "LuCI: still staged"
+uci delete dhcp.lan.leasetime; uci commit dhcp
+luci() {
+    ubus call uci set "{\"ubus_rpc_session\":\"$sid\",\"config\":\"dhcp\",\"section\":\"lan\",\"values\":$1}" &&
+        ubus call uci commit "{\"ubus_rpc_session\":\"$sid\",\"config\":\"dhcp\"}"
+}
+# an ra of the user's own committed over the pause with the change files (the pause's lifetime and mark go along): no
+# pause any more (relay passes the carrier's router lifetime on) - staged again, and the LAN's own lifetime back after
+share pause
+uci set dhcp.lan.ra=relay; uci commit dhcp
+lan | grep -q "option ra_lifetime '0'" || fail "relay over the pause: the pause's lifetime not committed"
+paused_anew || fail "relay over the pause: not paused again"
+[ "$(uci get dhcp.lan.ra)" = server ] && [ "$(uci get dhcp.lan.ra_lifetime)" = 0 ] || fail "relay over the pause: not staged"
+[ "$(mode)" = relay ] || fail "relay over the pause: lan-mode"
+! paused_anew || fail "relay over the pause: a new pause over a held one"
+share resume
+lan | grep -q "option ra 'relay'" && ! lan | grep -q -e ra_lifetime -e mu300_lan6_pause || fail "relay over the pause: resumed"
+[ -z "$(uci changes dhcp)" ] || fail "relay over the pause: still staged"
+# the staging reverted, then LuCI's server/NAT6 mode: the staged ra, but the user's - paused again over it (its lifetime
+# alone), and theirs after the resume
+share pause
+uci revert dhcp
+luci '{"ra":"server","ra_default":"1"}'
+paused_anew || fail "reverted, then LuCI's server: not paused again"
+[ "$(uci get dhcp.lan.ra)" = server ] && [ "$(uci get dhcp.lan.ra_lifetime)" = 0 ] || fail "reverted, then LuCI's server: lifetime 0"
+[ "$(mode)" = server ] || fail "reverted, then LuCI's server: lan-mode"
+share resume
+lan | grep -q "option ra 'server'" && lan | grep -q "option ra_default '1'" && ! lan | grep -q -e ra_lifetime -e mu300_lan6_pause ||
+    fail "reverted, then LuCI's server: resumed"
+[ -z "$(uci changes dhcp)" ] || fail "reverted, then LuCI's server: still staged"
+# LuCI's server while the pause holds: the LAN's mode is the user's at once (lan-mode, which ndp-learn reads), no new
+# pause, and theirs after the resume
+uci set dhcp.lan.ra=relay; uci delete dhcp.lan.ra_default; uci commit dhcp
+[ "$(mode)" = relay ] || fail "lan-mode, not paused"
+share pause
+[ "$(uci get dhcp.lan.ra)" = server ] && [ "$(mode)" = relay ] || fail "lan-mode while paused: the LAN's own relay"
+luci '{"ra":"server","ra_default":"1"}'
+[ "$(mode)" = server ] || fail "LuCI's server during the pause: lan-mode"
+! paused_anew || fail "LuCI's server during the pause: a new pause over a held one"
+share resume
+lan | grep -q "option ra 'server'" && lan | grep -q "option ra_default '1'" && ! lan | grep -q -e ra_lifetime -e mu300_lan6_pause ||
+    fail "LuCI's server: resumed"
+[ -z "$(uci changes dhcp)" ] && [ "$(mode)" = server ] || fail "LuCI's server: still staged"
 echo PASS
 """
 
