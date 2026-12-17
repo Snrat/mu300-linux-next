@@ -13,7 +13,9 @@ if [ "$peers" = '0.openwrt.pool.ntp.org 1.openwrt.pool.ntp.org 2.openwrt.pool.nt
     probe=$!
     trap 'kill -TERM "$probe" 2>/dev/null; wait "$probe" 2>/dev/null; exit 0' TERM INT
     if wait "$probe"; then
-        peers=$numeric
+        # Serve from the addresses that just answered, and keep the pool
+        # names behind them for when those addresses stop answering.
+        peers="$numeric $peers"
     fi
     trap - TERM INT
 fi

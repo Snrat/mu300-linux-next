@@ -43,17 +43,20 @@ done
         self.assertEqual(p.returncode, 0, p.stderr)
         return (self.tmp / 'ntp').read_text().splitlines()
 
-    def test_success_uses_numeric_peers_and_preserves_service_options(self):
+    def test_success_keeps_pool_names_behind_numeric_peers(self):
+        # The resident ntpd must still have the original names when the
+        # addresses that set the clock stop answering later.
         for shell in self.each_shell():
             calls = self.start(shell)
             self.assertEqual(len(calls), 2)
             self.assertIn('<-q>', calls[0])
             self.assertNotIn('<-l>', calls[0])
+            self.assertNotIn('pool.ntp.org', calls[0])
             self.assertIn('<-S><hook with spaces><-l><-I><br-lan>', calls[1])
             self.assertNotIn('<-q>', calls[1])
-            self.assertNotIn('pool.ntp.org', ''.join(calls))
-            for ip in NUMERIC.split():
-                self.assertIn(f'<-p><{ip}>', calls[1])
+            peers = ''.join(f'<-p><{peer}>' for peer in NUMERIC.split() + STOCK.split())
+            self.assertTrue(calls[1].endswith(peers), calls[1])
+            self.assertEqual(calls[1].count('<-p>'), 8)
 
     def test_failure_uses_original_dns_peers(self):
         for shell in self.each_shell():
