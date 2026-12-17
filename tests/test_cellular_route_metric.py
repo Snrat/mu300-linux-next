@@ -23,6 +23,23 @@ PRO_NETWORK = TOP/'platforms/ums9632/devices/u30pro/overlay/etc/config/network'
 IMAGE = os.environ.get('MU300_ROUTE_TEST_IMAGE')
 
 
+class ProtocolScripts(unittest.TestCase):
+    """netifd runs both directly: the protocol, and the monitor that proto_run_command starts (a monitor that cannot be
+    executed ends at once, and netifd redials without end). MU300's rootfs copies the overlay with the checkout's modes,
+    so they are the git index's (a Windows checkout keeps none on disk) or, in an exported tree, the files'."""
+    def test_both_are_executable(self):
+        for script in (PROTO/'mu300cell.sh', PROTO/'mu300cell-v6.sh'):
+            with self.subTest(script.name):
+                index = subprocess.run(['git', '-C', str(TOP), 'ls-files', '-s', '--', script.relative_to(TOP).as_posix()],
+                                       capture_output=True, text=True).stdout.split() if shutil.which('git') else []
+                if index:
+                    self.assertEqual(index[0], '100755')
+                elif os.name == 'posix':
+                    self.assertTrue(script.stat().st_mode & 0o111, oct(script.stat().st_mode))
+                else:
+                    self.skipTest('no git index and no file modes here')
+
+
 @unittest.skipUnless(IMAGE and shutil.which('docker'), 'explicit OpenWrt test image required')
 class RouteMetrics(unittest.TestCase):
     def test_real_setup_reload_bearer_report_and_uplink_failover(self):
