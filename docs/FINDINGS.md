@@ -735,13 +735,24 @@ older file (said in the log) and leaves the hotspot as it is (measured by updati
 an owed hotspot went stale when the user switched the hotspot on and off again in the dashboard or with the Wi-Fi key
 during scan mode or a join, so leaving switched it on over that switch-off: `hotspot.uc`'s `set()`, which both go
 through, now removes the record once the user's switch of that hotspot is saved. So a hotspot the user switched off
-there stays off, through scan mode and after it. One switched on and off again in LuCI's own wireless page, or with
-`uci` by hand, is still given back when the network or scan mode is left: nothing tells that switch-off from
-wifi-client's own. On Ubuntu `scan-mode off` is now refused too while a network has the radio (it used to remove the
-file, and the hotspot unit's condition on the client's `ACTIVE` file kept the hotspot down); leaving the network ends
-scan mode. Checked in the OpenWrt image with its own uci, rc.common and the toolkit; not on hardware: whether the
-SC2355's `wlan0` stays a station that can scan and join when netifd sets up `radio0` with no interface enabled (the
-state a dashboard switch-off also leaves at boot).
+there stays off, through scan mode and after it. The seventh review found the same switch on and off in LuCI's own
+wireless page still undone, and the reason given for leaving it, that nothing tells that switch from wifi-client's own,
+wrong: rpcd's commit and apply send procd's `config.change` for the package, which is how netifd applies LuCI's
+wireless edits. `mu300-post` now has a trigger for it (the procd service `mu300-wifi-client` cannot carry one: it is
+the IPv6 daemon's while joined, set and deleted with it), which runs `wifi-client settle` under wifi-client's lock:
+once the hotspot's saved setting is on, the record goes. A switch-off alone still cannot be told from wifi-client's own
+(the same `disabled=1`; its `uci commit` sends no event, and a later `reload_config`'s finds the setting off), so after
+a switch-on the switch-off is the user's, and a hotspot that is only held stays owed. For the same reason a switch-on
+that LuCI applies but never confirms, which rpcd then rolls back (its event finds the setting off again), leaves the
+hotspot off and no longer owed (measured with the image's rpcd). procd runs its triggers' commands one at a time,
+netifd's reload among them, so a lock a join holds is waited for in the background; `wifi-client scan` now holds the
+hotspot under the lock too. `uci` by hand with `reload_config` sends the event as well; with `wifi` alone it sends
+none, and such a hotspot is still given back when the network or scan mode is left. On Ubuntu `scan-mode off` is now
+refused too while a network has the radio (it used to remove the file, and the hotspot unit's condition on the
+client's `ACTIVE` file kept the hotspot down); leaving the network ends scan mode. Checked in the OpenWrt image with
+its own uci, rc.common and the toolkit, and LuCI's switch with the image's ubusd, procd and rpcd; not on hardware:
+whether the SC2355's `wlan0` stays a station that can scan and join when netifd sets up `radio0` with no interface
+enabled (the state a dashboard switch-off also leaves at boot).
 
 **IPv6** (the user's decision of 2026-12-17: the goal is to save mobile data; as the third review settled it). The
 rules, the IPv6 and the LAN's pause are one ucode module for MU300 and the U30 Pro's relay, `mu300.uplink-share`
