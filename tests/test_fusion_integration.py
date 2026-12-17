@@ -167,6 +167,8 @@ class RelayAddress(unittest.TestCase):
                 source = (ROOT / target / base).read_text()
                 prefix = source.split('prefix_hosts() {', 1)[1].split('\n\ndrop_old_prefix', 1)[0]
                 addresses = source.split('owned_address=', 1)[1].split('\nlast_prefixes=', 1)[0]
+                # the LAN's mode as the user has it (the pause's record while the LAN's IPv6 is paused, uci otherwise)
+                lan_ra = source.split('\nLAN6_PAUSE=', 1)[1].split('\n\n', 1)[0]
                 shell = '''
 set -eu
 IFACE=sipa_eth8
@@ -195,7 +197,7 @@ ip() {
     esac
 }
 '''
-                shell += '\nprefix_hosts() {' + prefix + '\nowned_address=' + addresses + '''
+                shell += '\nLAN6_PAUSE=' + lan_ra + '\nprefix_hosts() {' + prefix + '\nowned_address=' + addresses + '''
 publish_address
 [ "$owned_address" = 2001:db8::10 ]
 candidate=2001:db8::20
@@ -213,7 +215,8 @@ publish_address
 withdraw_address
 [ "$seen" = 2001:db8::20 ] && [ -z "$gone" ]
 '''
-                result = subprocess.run(['sh', '-c', shell], env={**os.environ, 'LC_ALL': 'C'},
+                result = subprocess.run(['sh', '-c', shell], env={**os.environ, 'LC_ALL': 'C',
+                                        'MU300_LAN6_PAUSE': str(ROOT / 'no-such-lan6-pause')},
                                         capture_output=True, text=True, timeout=5)
                 self.assertEqual(result.returncode, 0, result.stderr)
 

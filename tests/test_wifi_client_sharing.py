@@ -737,9 +737,11 @@ class InternetOnly(unittest.TestCase):
             self.assertNotIn('192.168.77.50', self.leaves(flags), f'{what}: left with the LAN client\'s address')
 
         # ---- the user prefers mobile data (wan's metric below the Wi-Fi's): IPv4 and the LAN's IPv6 go through it,
-        # the LAN's IPv6 not paused, wlan0's IPv6 default route behind the bearer's; and back to the Wi-Fi
+        # the LAN's IPv6 not paused, wlan0's IPv6 default route behind the bearer's; and back to the Wi-Fi. (Mobile data's
+        # default route at 10, as netifd installs it for that metric: a reload would set the static stand-in of the
+        # bearer up again, without the RA state mu300cell keeps on the device.)
         self.wait('IPv6 shared before', lambda: 'the USB clients use it for IPv6 too' in self.wifi_client('status').stdout)
-        self.dexec("uci set network.wan.metric='10'; uci commit network; ubus call network reload")
+        self.device_ip('route', 'add', 'default', 'via', '192.0.2.1', 'dev', 'sipa_eth0', 'metric', '10')
         self.wait('mobile data preferred', lambda: 'mobile data carries IPv4' in self.wifi_client('status').stdout, 30)
         self.wait('wlan0\'s IPv6 default behind the bearer\'s', lambda: 'metric 8192' in self.wlan0_default6(), 30)
         mobile_was, mobile6_was = len(self.seen(mobile)), len(self.seen(mobile6))
@@ -749,7 +751,7 @@ class InternetOnly(unittest.TestCase):
         self.connects('L', '2a0e:99::9', 'ok', 'mobile data preferred: the LAN to the internet over IPv6')
         self.assertEqual(len(self.seen(mobile6)), mobile6_was + 1, 'mobile data preferred: the LAN\'s IPv6 through it')
         self.assertEqual(self.dhcp_config(), dhcp, 'mobile data preferred: dhcp as it was')
-        self.dexec("uci set network.wan.metric='100'; uci commit network; ubus call network reload")
+        self.device_ip('route', 'del', 'default', 'via', '192.0.2.1', 'dev', 'sipa_eth0', 'metric', '10')
         self.wait('back to the Wi-Fi', lambda: 'metric 50' in self.wlan0_default6() and
                   'the USB clients use it for IPv6 too' in self.wifi_client('status').stdout, 30)
         self.connects('L', '2a0e:99::9', 'ok', 'back to the Wi-Fi: the LAN over IPv6')
