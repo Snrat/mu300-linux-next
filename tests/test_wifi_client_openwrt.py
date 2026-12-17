@@ -71,8 +71,9 @@ REGISTER = 'share register wifi-client wlan0 --start-firewall'
 # The toolkit's "Reboot with the hotspot off" in OpenWrt itself (ScanModeInTheImage): the image's uci, rc.common and
 # busybox, the toolkit, wifi-client and its boot service as they are, and the dashboard's switch (hotspot.uc); stand-ins
 # for the radio (iw, the supplicant, udhcpc, ip on "lo"), for netifd ("wifi" puts the hotspot up when its saved setting
-# and its radio's are on, as netifd's start at S20 and its reloads do), for mu300.uplink-share and for reboot. A
-# reboot: /run and /tmp/.uci go, then the boot service (S15) and netifd's start.
+# and its radio's are on, as netifd's start at S20 and its reloads do), for mu300.uplink-share, for reboot and for the
+# sync before it (in a container, the host's file systems). A reboot: /run and /tmp/.uci go, then the boot service (S15)
+# and netifd's start.
 IN_THE_IMAGE = r"""set -u
 W=/tmp/wcs S=/tmp/stub
 fail() { echo "FAIL: $*"; for f in "$W"/*.out; do echo "--- $f"; cat "$f"; done; echo "--- events"; cat "$W/events"
@@ -101,6 +102,7 @@ stub ip 'case "$*" in
   "-4 -br addr show lo") [ ! -e /tmp/wcs/addr ] || echo "lo UP $(cat /tmp/wcs/addr)" ;;
 esac; exit 0'
 stub reboot 'exit 0'
+stub sync 'exit 0'
 stub sleep 'exit 0'
 stub rfkill 'exit 0'
 stub timeout 'shift; exec "$@"'
