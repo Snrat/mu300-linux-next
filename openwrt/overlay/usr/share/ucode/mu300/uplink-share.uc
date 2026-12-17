@@ -297,12 +297,14 @@ function own_of(c, r) {
 // own(ENV, R): dhcp.lan's own { ra, ra_lifetime } while R is recorded (above), from env.cursor('dhcp'); null when dhcp
 // cannot be loaded
 export function own(env, r) { let c = env.cursor('dhcp'); return c ? own_of(c, r) : null; };
-// held(ENV): the LAN's IPv6 paused, and still: a record, and every value it staged in effect where odhcpd reads
-// dhcp.lan (the shared view). A reboot forgets the staging; someone may revert it, or put a value of their own over it
-// (uci set ra relay and uci commit, which commits the pause's lifetime along): then the record is no pause.
+// held(ENV): the LAN's IPv6 paused, and still: a record, and the pause in effect where odhcpd reads dhcp.lan (the
+// shared view) - a server, the ra it staged or a server LAN's own (over which it stages none), with the lifetime it
+// staged. A reboot forgets the staging; someone may revert it, or put a value of their own over it (uci set ra relay and
+// uci commit, which commits the pause's lifetime along; LuCI's relay over a server LAN, whose pause staged no ra): then
+// the record is no pause - a relaying odhcpd passes the carrier's router lifetime on.
 export function held(env) {
     let r = record(env), c = r ? env.cursor() : null;
-    return !!c && (r.staged_ra == null || c.get('dhcp', 'lan', 'ra') == r.staged_ra) &&
+    return !!c && c.get('dhcp', 'lan', 'ra') == (r.staged_ra ?? 'server') &&
            c.get('dhcp', 'lan', 'ra_lifetime') == r.staged_ra_lifetime;
 };
 // lan_mode(ENV): the LAN's RA mode as its user has it: dhcp.lan's ra as odhcpd sees it, or while a pause is recorded
@@ -317,17 +319,18 @@ export function lan_mode(env) {
 // the pause's MARK. hybrid follows a relaying master (odhcpd resolves it to relay), which passes the carrier's router
 // lifetime on: it is staged as a server too. The record first: without it no pause. None while the pause holds (held);
 // a record that is no pause any more is made anew from dhcp.lan's own (own: what resume gives back, not what the shared
-// view shows - a staged value left, or the pause's lifetime committed under the user's ra) and staged again. A record
-// that is not one is left to resume.
+// view shows - a staged value left, or the pause's lifetime committed under the user's ra) and staged again: a server
+// wherever odhcpd would not serve one now, also over a server LAN whose ra someone replaced (else that pause would never
+// hold again). A record that is not one is left to resume.
 export function pause(env, by) {
-    let c = env.cursor(), ra = c.get('dhcp', 'lan', 'ra'), lifetime = c.get('dhcp', 'lan', 'ra_lifetime');
+    let c = env.cursor(), now = c.get('dhcp', 'lan', 'ra'), ra = now, lifetime = c.get('dhcp', 'lan', 'ra_lifetime');
     if (env.exists(RECORD)) {
         let was = record(env), o = was && !held(env) ? own(env, was) : null;
         if (!o) return false;
         ra = o.ra; lifetime = o.ra_lifetime;
     }
     if (!(ra in ['relay', 'server', 'hybrid'])) return false;   // no RA to the LAN: nothing to withdraw
-    let staged_ra = ra == 'server' ? null : 'server';
+    let staged_ra = ra == 'server' && now == 'server' ? null : 'server';
     if (!env.write(RECORD, sprintf('%J\n', { by, ra, ra_lifetime: lifetime, staged_ra, staged_ra_lifetime: '0',
                                              mark: MARK }), true))
         return false;
@@ -384,7 +387,8 @@ function lan_route(r, dev, own) {
 // carrier's, which ndp-learn routes to the LAN - a ULA there is no address of the clients'. As a server (the user's
 // server/NAT6 mode: odhcpd hands out the LAN's own prefixes, fw4 NATs them, and their routes on the LAN take the answers
 // back): any of its own, a ULA too. The mode is lan_mode's, as ndp-learn reads it: while paused (a server staged)
-// dhcp.lan's own - a server the user committed meanwhile counts at once, not only after a resume
+// dhcp.lan's own - a server the user committed meanwhile counts at the daemon's next decision, not only after a resume
+// (a decision follows a kernel event, a timer or a signal: a uci commit is none of them)
 export function lan_prefix(env) {
     let dev = env.bus.call('network.interface.lan', 'status', {})?.l3_device;
     if (!dev) return false;

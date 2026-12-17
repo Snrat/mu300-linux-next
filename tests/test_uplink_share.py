@@ -72,8 +72,9 @@ class UplinkShare(unittest.TestCase):
             'usable IPv6 needs a default route': ("s.usable6 = s.addr6 && s.default6 != null;", "s.usable6 = s.addr6;"),
             'a burst is coalesced': ("if (st.settle) { let t = st.settle; st.settle = null; t.cancel(); }", ""),
             'the lock is taken without waiting': ("if (!lock) return schedule(RETRY);", "if (!lock) lock = { close: () => null };"),
-            'hybrid is paused as a server': ("let staged_ra = ra == 'server' ? null : 'server';",
+            'hybrid is paused as a server': ("let staged_ra = ra == 'server' && now == 'server' ? null : 'server';",
                                              "let staged_ra = ra == 'relay' ? 'server' : null;"),
+            'a server staged wherever odhcpd would not serve one': ("ra == 'server' && now == 'server' ? null", "ra == 'server' ? null"),
             'the user\'s own values during a pause stay': ("let marked = r.mark == MARK ? c.get('dhcp', 'lan', MARK) != null : true,",
                                                             "let marked = true,"),
             'a pair of the user\'s own stays': ("if (r['staged_' + k] != null && c.get('dhcp', 'lan', k) != r['staged_' + k]) pair = false;",
@@ -88,9 +89,12 @@ class UplinkShare(unittest.TestCase):
             'dhcp.lan\'s own: what is committed otherwise': ("? r[k] : now;", "? r[k] : r[k];"),
             'the resume gives dhcp.lan\'s own back': ("            if (o[k] == c.get('dhcp', 'lan', k)) continue;\n",
                                                      "            continue;\n"),
-            'held: every staged value in effect': ("r.staged_ra) &&\n           c.get('dhcp', 'lan', 'ra_lifetime') == r.staged_ra_lifetime;",
-                                                   "r.staged_ra) ||\n           c.get('dhcp', 'lan', 'ra_lifetime') == r.staged_ra_lifetime;"),
-            'held: the staged ra in effect': ("(r.staged_ra == null || c.get('dhcp', 'lan', 'ra') == r.staged_ra) &&", ""),
+            'held: every staged value in effect': ("?? 'server') &&\n           c.get('dhcp', 'lan', 'ra_lifetime') == r.staged_ra_lifetime;",
+                                                   "?? 'server') ||\n           c.get('dhcp', 'lan', 'ra_lifetime') == r.staged_ra_lifetime;"),
+            'held: the staged ra in effect': ("c.get('dhcp', 'lan', 'ra') == (r.staged_ra ?? 'server') &&", ""),
+            'held: a server LAN\'s pause needs its server in effect': (
+                "c.get('dhcp', 'lan', 'ra') == (r.staged_ra ?? 'server')",
+                "(r.staged_ra == null || c.get('dhcp', 'lan', 'ra') == r.staged_ra)"),
             'held: the staged lifetime in effect': (" &&\n           c.get('dhcp', 'lan', 'ra_lifetime') == r.staged_ra_lifetime;", ";"),
             'no new pause while one holds': ("o = was && !held(env) ? own(env, was) : null;", "o = was ? own(env, was) : null;"),
             'a pause made anew from dhcp.lan\'s own': ("        ra = o.ra; lifetime = o.ra_lifetime;\n", ""),
@@ -374,6 +378,25 @@ share resume
 lan | grep -q "option ra 'server'" && lan | grep -q "option ra_default '1'" && ! lan | grep -q -e ra_lifetime -e mu300_lan6_pause ||
     fail "LuCI's server: resumed"
 [ -z "$(uci changes dhcp)" ] && [ "$(mode)" = server ] || fail "LuCI's server: still staged"
+# a LAN in the user's server mode paused (its lifetime alone staged), then LuCI's relay over it, or a relay committed
+# with the change files (the pause's lifetime and mark go along): odhcpd relays, which passes the carrier's router
+# lifetime on - no longer held, a server staged over it, and the user's relay after the resume
+for how in luci cli; do
+    share pause
+    [ "$(uci changes dhcp | wc -l)" = 2 ] && [ "$(uci get dhcp.lan.ra_lifetime)" = 0 ] || fail "$how: a server LAN paused"
+    ! paused_anew || fail "$how: a server LAN's pause not held"
+    if [ $how = luci ]; then luci '{"ra":"relay"}'; else uci set dhcp.lan.ra=relay; uci commit dhcp; fi
+    [ "$(uci get dhcp.lan.ra)" = relay ] || fail "$how: relay over a server LAN's pause"
+    paused_anew || fail "$how: relay over a server LAN's pause: not paused again"
+    [ "$(uci get dhcp.lan.ra)" = server ] && [ "$(uci get dhcp.lan.ra_lifetime)" = 0 ] && [ "$(mode)" = relay ] ||
+        fail "$how: relay over a server LAN's pause: not staged"
+    ! paused_anew || fail "$how: relay over a server LAN's pause: a new pause over a held one"
+    share resume
+    lan | grep -q "option ra 'relay'" && lan | grep -q "option ra_default '1'" && ! lan | grep -q -e ra_lifetime -e mu300_lan6_pause ||
+        fail "$how: relay over a server LAN's pause: resumed"
+    [ -z "$(uci changes dhcp)" ] || fail "$how: relay over a server LAN's pause: still staged"
+    uci set dhcp.lan.ra=server; uci commit dhcp
+done
 echo PASS
 """
 

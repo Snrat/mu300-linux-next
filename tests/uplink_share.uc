@@ -430,6 +430,29 @@ c = shared(); c.set('dhcp', 'lan', 'ra', 'server'); c.save('dhcp');
 fs.writefile(dir + share.RECORD, '{"ra":"rel');
 eq([share.held(env), share.lan_mode(env), share.pause(env, 'wifi-client')], [false, 'relay', false], 'a cut record');
 share.resume(env);
+// a server LAN's pause (its lifetime alone staged) under an ra of someone's own - LuCI's relay or hybrid (committed by
+// the file's path: the staging stays), one committed with the change files (the pause's lifetime and mark go along),
+// or one only staged: odhcpd relays, which passes the carrier's router lifetime on, so the pause no longer holds - a
+// server staged over it, the record with dhcp.lan's own (the committed ra is the user's, a staged one is not), held
+// after it and no new pause, and dhcp.lan's own after the resume
+for (let t in [['relay', 'luci'], ['hybrid', 'luci'], ['relay', 'cli'], ['hybrid', 'cli'], ['relay', 'staged']]) {
+    let what = sprintf('%s %s over a server LAN\'s pause', t[1], t[0]), mine = t[1] == 'staged' ? 'server' : t[0];
+    configure();
+    c = committed(); c.set('dhcp', 'lan', 'ra', 'server'); c.set('dhcp', 'lan', 'ra_default', '1'); c.commit('dhcp');
+    share.pause(env, 'wifi-client');
+    eq([record().staged_ra, shared().get('dhcp', 'lan', 'ra_lifetime'), share.held(env)], [null, '0', true], what + ': paused, held');
+    if (t[1] == 'luci') { c = committed(); c.set('dhcp', 'lan', 'ra', t[0]); c.commit('dhcp'); }
+    else { c = shared(); c.set('dhcp', 'lan', 'ra', t[0]); if (t[1] == 'cli') c.commit('dhcp'); else c.save('dhcp'); }
+    eq([...map(['ra', 'ra_lifetime'], k => shared().get('dhcp', 'lan', k)), share.held(env)], [t[0], '0', false],
+       what + ': odhcpd relays (its lifetime 0 does nothing), not held');
+    check(share.pause(env, 'wifi-client'), what + ': paused again');
+    eq([record().ra, record().ra_lifetime, record().staged_ra, ...map(['ra', 'ra_lifetime'], k => shared().get('dhcp', 'lan', k))],
+       [mine, null, 'server', 'server', '0'], what + ': a server staged over it, the record with dhcp.lan\'s own');
+    eq([share.held(env), share.lan_mode(env), share.pause(env, 'wifi-client')], [true, mine, false], what + ': held, no new pause');
+    share.resume(env);
+    eq([...map(['ra', 'ra_lifetime', 'ra_default', share.MARK], k => committed().get('dhcp', 'lan', k)), length(staged() || [])],
+       [mine, null, '1', null, 0], what + ': dhcp.lan\'s own after the resume');
+}
 // one staged value reverted, the other still staged: no longer held, staged again
 for (let k in ['ra', 'ra_lifetime']) {
     configure();
@@ -859,6 +882,10 @@ for (let revert in [false, true]) {
     eq([st.last.share6, st.last.lan, record()?.ra], [false, 'pause', 'relay'], 'relayed, a ULA alone: paused');
     if (revert) fs.writefile(UCI + '/dhcp', '');
     c = committed(); c.set('dhcp', 'lan', 'ra', 'server'); c.set('dhcp', 'lan', 'ra_default', '1'); c.commit('dhcp');
+    // (the mode is the user's at once, but a commit is no event of the daemon's: the decision stands until the next one)
+    settle(true);
+    eq([share.lan_mode(env), share.lan_prefix(env), st.last.lan, length(filter(pending(), t => t.ms != share.GRACE))],
+       ['server', true, 'pause', 0], 'LuCI\'s server during the pause: the user\'s mode, no decision before the next event');
     event(20, { family: 10, dev: 'wlan0', scope: 0, address: '2a0e:5::61/64' });
     settle();
     let out6 = filter(rules_of(), e => e.direction == 'out' && e.family == 'ipv6')[0];
@@ -866,6 +893,34 @@ for (let revert in [false, true]) {
        sprintf('LuCI\'s server during the pause%s: its ULA shared through the Wi-Fi, given back', revert ? ' (staging reverted)' : ''));
     eq([...map(['ra', 'ra_lifetime', 'ra_default', share.MARK], k => shared().get('dhcp', 'lan', k)), length(staged() || [])],
        ['server', null, '1', null, 0], 'the user\'s server/NAT6 mode as they set it');
+}
+// a LAN in the user's server mode paused in the daemon (mobile data's /64 on the LAN, the Wi-Fi without IPv6: its
+// lifetime alone staged), then LuCI's relay over it: odhcpd relays, which passes the carrier's router lifetime on - at
+// the next decision a server is staged over it again, the user's relay the LAN's mode, the status's pause one in effect;
+// the Wi-Fi's IPv6 later gives the user's relay back
+{
+    let Q = { ...P, station: null, lease: null, ipv6: (e, d, ahead) => false };
+    configure(); route4 = 'wlan0'; masq6 = true; timers = []; listeners = []; data = null;
+    K = { addrs: [], routes: [{ family: 10, oif: 'br-lan', table: 254, type: 1, dst: '2408:1:2:3::/64', priority: 1024 }] };
+    c = committed(); c.set('dhcp', 'lan', 'ra', 'server'); c.commit('dhcp');
+    v4(true); v6(false);
+    st = share.watch(env, Q, 'wlan0');
+    settle();
+    eq([st.last.lan, record()?.staged_ra, ...map(['ra', 'ra_lifetime'], k => shared().get('dhcp', 'lan', k))], ['pause', null, 'server', '0'],
+       'a server LAN paused in the daemon: its lifetime alone staged');
+    c = committed(); c.set('dhcp', 'lan', 'ra', 'relay'); c.commit('dhcp');
+    eq([shared().get('dhcp', 'lan', 'ra'), share.held(env)], ['relay', false], 'LuCI\'s relay over it: odhcpd relays, no pause in effect');
+    event(20, { family: 2, dev: 'wlan0', scope: 0, address: '10.20.30.61/24' });
+    settle();
+    eq([st.last.lan, ...map(['ra', 'ra_lifetime'], k => shared().get('dhcp', 'lan', k)), share.held(env), share.lan_mode(env), record()?.ra],
+       ['pause', 'server', '0', true, 'relay', 'relay'], 'LuCI\'s relay over a server LAN\'s pause: a server staged over it at the next decision');
+    eq(share.status(env, Q, 'wlan0')[1], 'ipv6        none on that network: paused for the USB clients (they use IPv4 through it)',
+       'the status\'s pause is one in effect');
+    v6(true, '2a0e:5::', 50);
+    event(20, { family: 10, dev: 'wlan0', scope: 0, address: '2a0e:5::61/64' });
+    settle();
+    eq([st.last.share6, st.last.lan, !!fs.access(dir + share.RECORD), ...map(['ra', 'ra_lifetime', share.MARK], k => committed().get('dhcp', 'lan', k)),
+        length(staged() || [])], [true, 'resume', false, 'relay', null, null, 0], 'the Wi-Fi\'s IPv6: shared, the user\'s relay back');
 }
 
 // ---------------------------------------------------------------------------- a profile with its own IPv6 route

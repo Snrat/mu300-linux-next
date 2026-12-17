@@ -765,16 +765,25 @@ shell watcher, which ran a full locked `wifi-client` per line (6 for one RA, 2 f
   committed pause, and is undone like one; and a committed `server` with a lifetime of the user's own stays a server
   (their `uci set` of both, committed so), even when only the lifetime was theirs. A record from before the mark takes
   committed values for the pause's by the same rule; one a power loss left empty or cut only has the staged values
-  reverted. The boot service resumes a pause a crash or a reboot left. A pause holds only while every value it staged
-  is in effect where odhcpd reads `dhcp.lan`: a record whose staging a reboot forgot, someone reverted, or covered with
-  a value of their own is made anew from `dhcp.lan`'s own values - what the resume would give back, read from
-  `/etc/config` - and staged again. Before, one staged value in effect counted as a pause: a `uci set` of `ra=relay`
-  committed with `uci commit` during the pause (relay/`0`/mark committed) kept a "pause" that did nothing - relay passes
-  the carrier's router lifetime on - while the status said the clients' IPv6 was paused; it is staged again now, its
-  record with the LAN's own lifetime rather than the committed `0` (found in the fifth review). While a pause is
-  recorded the LAN's mode is `dhcp.lan`'s own in the same sense (`mu300-uplink-share lan-mode`): a server/NAT6 mode the
-  user commits in LuCI during the pause counts at once - its ULA is the LAN's IPv6, shared through the Wi-Fi, and the
-  pause is given back. The record's mode is only what `dhcp.lan` had when the pause began: read from it, a server
+  reverted. The boot service resumes a pause a crash or a reboot left. A pause holds only while it is in effect where
+  odhcpd reads `dhcp.lan`: a server - the `ra` it staged, or a server LAN's own, over which it stages none - with the
+  lifetime it staged. A record whose staging a reboot forgot, someone reverted, or covered with a value of their own is
+  made anew from `dhcp.lan`'s own values - what the resume would give back, read from `/etc/config` - and staged again,
+  a server wherever odhcpd would not serve one. Before, one staged value in effect counted as a pause: a `uci set` of
+  `ra=relay` committed with `uci commit` during the pause (relay/`0`/mark committed) kept a "pause" that did nothing -
+  relay passes the carrier's router lifetime on - while the status said the clients' IPv6 was paused; it is staged
+  again now, its record with the LAN's own lifetime rather than the committed `0` (found in the fifth review). The first
+  version of that rule still left a server LAN's pause, which stages its lifetime alone, without a look at `ra`: LuCI's
+  `relay` or `hybrid` committed over it, or a `uci set` of `ra=relay` committed with `uci commit`, kept such a "pause"
+  (also through the relay's respawn) while odhcpd relayed (found in the check of the fifth review's fixes); a server is
+  staged over it now, and over another `ra` someone staged there. While a pause is recorded the LAN's mode is
+  `dhcp.lan`'s own in the same sense (`mu300-uplink-share lan-mode`, which `ndp-learn` reads at each use): a
+  server/NAT6 mode the user commits in LuCI during the pause counts from the daemon's next decision - its ULA is the
+  LAN's IPv6, shared through the Wi-Fi, and the pause is given back. That decision is not immediate: the daemon decides
+  at a kernel event it follows, its own timers or a signal, and a uci commit (with LuCI's odhcpd reload) is none of
+  them, so until the next one - with IPv6 on the Wi-Fi typically its next RA, which renews `wlan0`'s address - odhcpd
+  serves the user's server with router lifetime 0; a `relay` committed over a server LAN's pause is staged over at that
+  decision as well. The record's mode is only what `dhcp.lan` had when the pause began: read from it, a server
   committed in LuCI left the LAN paused with router lifetime 0 over the user's settings for as long as the Wi-Fi stayed
   joined, and after a reverted staging the user's server (the staged `ra`) passed for the pause - odhcpd advertised it
   with a default route while every forwarded IPv6 packet out of `wlan0` was rejected (found in the fifth review).
