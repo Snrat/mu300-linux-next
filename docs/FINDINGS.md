@@ -676,9 +676,11 @@ release, there is no `-R`): busybox's udhcpc acts on SIGTERM only once its scrip
 then, so with its lease handler waiting for the lock a rejoin held, the old udhcpc lived through that join and its end
 deleted the new udhcpc's pid file - the new session's leases were ignored, its link events reached no udhcpc and
 `disconnect` left it running (the fourth review; measured with busybox 1.37's udhcpc). Only the process of the pid file
-that still is that udhcpc (`/proc/PID/cmdline`) is killed. `wpa_cli -a` should not have the same problem (code reading,
-not run: no image here has `wpa_cli`): hostap's eloop arms a two-second SIGALRM at SIGTERM and exits from it without
-deleting its pid file while the script still waits, and a join takes longer than that.
+that still is that udhcpc (`/proc/PID/cmdline`) is killed; the packet test checks that each join leaves one udhcpc and
+`disconnect` none, its stand-in started with udhcpc's own arguments (the fifth review: one started as `udhcpc PIDFILE
+SCRIPT`, which that check does not recognise, outlived every leaving unnoticed). `wpa_cli -a` should not have the same
+problem (code reading, not run: no image here has `wpa_cli`): hostap's eloop arms a two-second SIGALRM at SIGTERM and
+exits from it without deleting its pid file while the script still waits, and a join takes longer than that.
 
 The Wi-Fi wins over mobile data (metric 50 against 100, below; IPv6 below), and the device falls back to mobile data
 when the Wi-Fi's route goes: at `disconnect`; when the link is lost, from the supplicant's events (`wpa_cli -a`: the

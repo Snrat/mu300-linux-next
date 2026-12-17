@@ -41,6 +41,7 @@ ext-run.sh runs ucode), everything else on the image's. The test checks, with TC
   * fw4's ruleset while joined is the one before plus wlan0 in the wan zone and the rules, and after "disconnect" it is
     the one before, nothing of the network left on wlan0; the hotspot and mobile data work as before, also a hotspot in
     a network of its own (wlan0 the device fw4 sees, not a port of br-lan);
+  * each join (a join over a joined one too) leaves one udhcpc, the one its pid file names, and "disconnect" none;
   * an extension's fw4 include that leaves a job running (OpenClash's), holding the output it was given, keeps neither
     wifi-client's lock nor its caller waiting.
 
@@ -155,7 +156,9 @@ exit 0
 """
 LEASE = 'interface=wlan0 ip=198.51.100.61 mask=24 router=198.51.100.1 dns=198.51.100.1'
 # the radio, as wifi-client sees it: a supplicant that joins at once, a DHCP server that answers with this lease (and a
-# udhcpc that stays to renew it: USR1 asks again, USR2 gives it up), and wpa_cli -a handing on the link events
+# udhcpc that stays to renew it: USR1 asks again, USR2 gives it up), and wpa_cli -a handing on the link events. The udhcpc
+# that stays has udhcpc's own arguments, as busybox's keeps them when it goes to the background: wifi-client ends only
+# the process whose command line names its pid file (a stand-in started as "udhcpc PIDFILE SCRIPT" outlived every leaving)
 STUBS = {
     'iw': """case "$*" in
   *" info") printf '\\ttype managed\\n' ;;
@@ -171,12 +174,13 @@ esac""",
                  sleep 1
              done' wpa_cli "$4" "$7" </dev/null >/dev/null 2>&1 & ;;
 esac""",
-    'udhcpc': f"""while [ $# -gt 0 ]; do case $1 in -s) s=$2 ;; -p) p=$2 ;; esac; shift; done
+    'udhcpc': f"""for a; do case $o in -s) s=$a ;; esac; o=$a; done
 env {LEASE} "$s" bound
-sh -c 'echo $$ > "$1"
-       trap "env interface=wlan0 $2 deconfig" USR2
-       trap "env {LEASE} $2 bound" USR1
-       while :; do sleep 1; done' udhcpc "$p" "$s" </dev/null >/dev/null 2>&1 &""",
+sh -c 'for a; do case $o in -s) s=$a ;; -p) p=$a ;; esac; o=$a; done
+       echo $$ > "$p"
+       trap "env interface=wlan0 $s deconfig" USR2
+       trap "env {LEASE} $s bound" USR1
+       while :; do sleep 1; done' udhcpc "$@" </dev/null >/dev/null 2>&1 &""",
     # busybox ip has no -br (the device has ip-full): the listing wifi-client reads
     'ip': """if [ "$1 $2 $3 $4" = "-4 -br addr show" ]; then
   a=$(/sbin/ip -4 addr show dev "$5" | awk '$1 == "inet" { print $2; exit }')
@@ -443,6 +447,18 @@ class InternetOnly(unittest.TestCase):
         return self.dexec('for p in /proc/[0-9]*; do ls -l $p/fd 2>/dev/null | grep -q mu300-wifi-client.lock && '
                           'tr "\\0" " " < $p/cmdline && echo; done | grep -v " watch wifi-client "; true').strip()
 
+    def dhcp_clients(self):
+        """The pids of the udhcpc processes on wifi-client's pid file (any command line with udhcpc and that file, not
+        only the form wifi-client looks for), and the pid the file names."""
+        procs = self.dexec("for p in /proc/[0-9]*; do tr '\\000' ' ' < $p/cmdline 2>/dev/null | "
+                           "grep -q 'udhcpc .*/run/mu300-wifi-client[.]dhcp[.]pid' && echo ${p#/proc/}; done; true")
+        return procs.split(), self.dexec('cat /run/mu300-wifi-client.dhcp.pid 2>/dev/null; true').split()
+
+    def one_dhcp_client(self, what):
+        """Joined: one udhcpc, the one the pid file names (leaving, the join's own included, ended the one before)."""
+        procs, pidfile = self.dhcp_clients()
+        self.assertEqual((len(procs), procs), (1, pidfile), f'{what}: wifi-client\'s udhcpc processes, and its pid file\'s')
+
     def daemon(self):
         """Whether the IPv6 daemon runs (procd's instance)."""
         return '"running": true' in self.dexec('ubus call service list \'{"name":"mu300-wifi-client"}\'', check=False)
@@ -622,6 +638,7 @@ class InternetOnly(unittest.TestCase):
         self.assertIn('\tssid=546573744e6574\n', self.dexec('cat /tmp/wcs/used'))
         # nothing fw4 ran (the include's job) keeps the lock
         self.assertEqual(self.lock_holders(), '', 'wifi-client\'s lock held after connect')
+        self.one_dhcp_client('joined')
 
         # ---- no IPv6 on that network: after its 10 s, the LAN's IPv6 default route is withdrawn at once (nothing
         # committed), and the LAN's clients use IPv4 through the Wi-Fi instead of IPv6 through the SIM
@@ -723,6 +740,7 @@ class InternetOnly(unittest.TestCase):
         self.dexec('cp /tmp/firewall.joined /etc/config/firewall; fw4 -q reload >/dev/null 2>&1')
         r = self.wifi_client('connect', 'TestNet', 'password1')
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.one_dhcp_client('joined again')
 
         # ---- the user's own policy over the Wi-Fi, as over mobile data: lan->wan forwarding off (a kill switch), one
         # host blocked (as LuCI writes it); and fw4's own check before the NAT
@@ -786,6 +804,7 @@ class InternetOnly(unittest.TestCase):
         self.connects('L', '2a0e:99::9', 'ok', 'the link back: the LAN to the internet over IPv6')
         self.assertEqual(self.seen(wnet6)[-1], f'2a0e:99::9 {wlan0_v6}', 'the link back: IPv6 through the Wi-Fi again')
         self.assertIn('sharing     the USB clients reach the internet through it', self.wifi_client('status').stdout)
+        self.one_dhcp_client('the link back')
 
         # ---- a second join in the same boot, as at boot: no firewall loaded yet (S15, before the firewall's own S19),
         # so wifi-client starts it; the network's IPv6 at once (the router answers only a solicitation)
@@ -793,6 +812,7 @@ class InternetOnly(unittest.TestCase):
         self.assertEqual(self.dexec('nft list tables'), '')
         r = self.wifi_client('connect', 'TestNet', 'password1')
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.one_dhcp_client('the second join')
         self.wait('IPv6 shared at the second join, within its time',
                   lambda: 'the USB clients use it for IPv6 too' in self.wifi_client('status').stdout, 10)
         joined = self.ruleset()
@@ -816,6 +836,7 @@ class InternetOnly(unittest.TestCase):
         self.connects('L', '2a0e:99::9', 'ok', 'after: the LAN to the internet over IPv6')
         self.assertEqual(len(self.seen(mobile6)), mobile6_was + 1, 'after: IPv6 through mobile data again')
         self.assertEqual(self.lock_holders(), '', 'wifi-client\'s lock held after disconnect')
+        self.assertEqual(self.dhcp_clients(), ([], []), 'wifi-client\'s udhcpc (and its pid file) after disconnect')
         after = self.ruleset()
         self.assertEqual(normal(after), without_wlan0(without_sharing(joined)), 'wifi-client\'s rules and wlan0 went')
         self.assertEqual(normal(after), normal(before), 'the ruleset is the one before')
