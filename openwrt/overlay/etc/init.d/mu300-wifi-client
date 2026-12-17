@@ -12,6 +12,8 @@ start() {
 	# the system's own supplicant first: the first one gets the ubus name that netifd talks to, and wifi-client's
 	# goes away again
 	/etc/init.d/wpad start; ubus -t 10 wait_for wpa_supplicant
+	# this is before the firewall's own start (S19): wifi-client starts it with the rules that share the network with
+	# the USB clients (internet only) and close the device to it, before the supplicant goes onto that network
 	/opt/mu300/bin/wifi-client up
 }
 

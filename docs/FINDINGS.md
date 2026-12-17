@@ -599,6 +599,22 @@ network while `wlan0` is still a station, and holds `/run/mu300-wifi-client.acti
 to start on (`ConditionPathExists=!`). Going back to the hotspot needs no reboot, because that is the direction
 hostapd can do by itself.
 
+On OpenWrt the same job is `/etc/init.d/mu300-wifi-client` (S15, before netifd at S20 and before the firewall's own
+start at S19). There the Wi-Fi uplink is shared with the USB clients **for the internet only**, the policy of
+dikeckaan/mu300-linux's `wifi-client`: forwarded IPv4 to private, link-local, CGNAT, multicast and other
+special-purpose ranges, to the joined network's own subnet and to its router is rejected, all forwarded IPv6 too;
+from that network only answers come in, nothing is forwarded to the LAN (dropped) and the device's services are
+closed to it (rejected), as fw4's wan zone does for the modem; a network on the LAN's own subnet (another of these
+devices' hotspots, say) is not joined at all. The rules (NAT included) are fw4's own, handed to it
+as procd service data (`ubus call service list '{"name":"wifi-client"}'`), so they exist only while the client holds
+the radio and `/etc/config/firewall` never changes: without a joined network fw4's ruleset is exactly what it was,
+the hotspot and mobile data untouched. fw4 puts service rules ahead of the configured ones, so a changed zone default
+or a user's rule does not open `wlan0`. Order: the rules are loaded before the supplicant starts (`wifi-client`
+starts the firewall itself at the boot join), the subnet is in them before the address is on `wlan0`, and they go
+only once the radio has left; what fw4 loaded is checked each time, and no join (or no address) without it.
+`tests/test_wifi_client_sharing.py` checks it with packets in OpenWrt 25.12.6's own procd, netifd and fw4; not on
+the device yet.
+
 **WPA3/SAE does not work**: wpa_supplicant negotiates SAE correctly but every association is rejected with
 `status_code=1`, so Wi-Fi 7 / WPA3-only networks (a "MLO" SSID, for instance) cannot be joined. WPA2 works;
 measured on the device: 18 networks scanned, joined, DHCP address, and the Wi-Fi default route (metric 50) taking
