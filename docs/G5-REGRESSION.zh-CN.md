@@ -1067,3 +1067,17 @@ uci set wireless.radio0.phy=phy0; uci -q delete wireless.radio0.path; uci commit
 另记两个旧缺陷，这次没有改。`fw4 reload` 在 nft 拒绝规则时也返回 0，所以流量卸载开关的
 `offload_apply_failed` 不会触发，页面会显示成功。锁小区的读回（`AT+SPFORCEFRQ`）没有应答时，锁定页显示成没有锁小区；
 不知道各机型是否都支持这条命令，要先在实机上看过应答，才能把“没有应答”当成读取失败。
+
+## 1.3.3 之后（开发中，未发布）：2026-12-17 合并的修复
+
+都只有离线测试，没有上机，留到下一版的实机轮次。
+
+| 问题 | 改法 | 依据 |
+|---|---|---|
+| U30 Pro、M3 Pro 电量耗尽时不关机，一直运行到硬件断电（Pro 镜像带着 `unisoc-battery` 的文件，但没有启动链接） | 有电池的 Pro 机型启用公共的低电量保护：0% 且不在充电，或持续欠压（门槛取自本机设备树的 `cm-shutdown-voltage`），正常 `poweroff`。接着外部电源时只认“充电中”，PD 硬复位、开始充电的瞬间和用户暂停充电都不算拔线。F50 Pro 没有电池，不启用 | 见 [U30 Pro 低电量](../platforms/ums9632/docs/U30PRO-LOW-BATTERY-20261217.zh-CN.md)。`test_u30pro_battery_guard.py` 在真实 ubus 上由电量历史唤醒、只关机一次；外接电源时 0% 不关机 |
+| M3 Pro 长按电源不能关机，网页的按键设置不起作用（到 1.3.3 为止 Pro 镜像里没有服务启动按键程序） | 新服务 `m3pro-buttons`，只在 M3 Pro 上运行，只开按键部分，做法同 `f50pro-buttons` | `test_m3pro_buttons.py` |
+| 装着 dikeckaan/mu5358-linux 的 U30 Pro、F50 Pro，安装器直接覆盖它的启动分区；卸载说什么都没装 | 新装在写任何分区之前检查 Linux 槽的 init_boot（在线缩小在缩小之前检查）；卸载只读找到 `mu5358root`，说明位置并指向那个项目自己的安装器，不删它 | 单元测试和假设备 |
+| 面板的蜂窝数据停在“刷新中”，数值越来越旧，直到重启（采集锁或通道池的锁里 pid 为空，锁多旧都不收回；原版 #595） | 空 pid 只在锁目录建好后 5 秒内算正在获取，过后收回；时钟回拨时也收回。`mu300-modemd` 和 `cell` 同一规则 | `tests/test_modemd.py`：旧代码六项失败 |
+| 记住过接入点的 SIM 再也回不到全局 APN（弹窗的复选框被禁用，后端回 `apn_scope`） | 复选框可改；取消“记住”时先写 WAN 的 APN 并保存，再只删这张卡的绑定，失败时把 WAN 改回去。按卡槽里实际的卡解绑，不用缓存的 ICCID（kano b7711366） | `tests/test_apn.py` 在独立的 UCI 树上跑 RPC；`test_apn_ui` 的浏览器检查。旧代码四项失败 |
+| 开机第一次免 DNS 校时成功后，常驻的 ntpd 只剩 4 个 Cloudflare 地址，它们不通就没有别的可试 | 常驻的 ntpd 总是带着这 4 个地址和 4 个域名。默认服务器按用户选择改成 time.apple.com、time.windows.com、time.cloudflare.com、time.aws.com，只替换没改过的 OpenWrt 默认列表（`96-unisoc-ntp`）。busybox ntpd 同时问全部服务器，没有主备 | `tests/test_ntp_start.py`、Pro 的同名检查。旧程序三项失败、两项出错 |
+| M3 每次开机按 U30 Air 的接线驱动 NFC 复位脚（GPIO 190）和 I2C 2-0x57，网页还给出 NFC 开关 | `mu300-nfc` 见到 M3 标记就以 3 退出，不碰 GPIO 和 I2C；面板把 3 当作不支持，隐藏 NFC 卡片（kano #4 的 NFC 部分） | `tests/test_device_scripts.py` 在 M3 根目录上跑全部 NFC 命令，复位脚、总线和锁都没动。M3 没有 NFC 标签的说法来自 PR，没有 M3 实机 |
