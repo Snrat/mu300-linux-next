@@ -1,7 +1,13 @@
 """APN list/UI/package contract and isolated dialer configuration tests."""
 import json
+import os
 import re
-from helpers import TOP, ShellTest
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from helpers import TOP, ShellTest, ucode
 
 APP=TOP/'openwrt/luci-app-mu300'
 LIB=APP/'root/usr/libexec/unisoc-modem'
@@ -140,8 +146,106 @@ configure_pdp_context "$@"
         self.assertNotIn('fs.system',text)
         self.assertNotIn('wifi reload',text)
 
+    def test_a_remembered_card_can_be_switched_back_to_the_global_apn(self):
+        # The browser test (test_apn_ui) is opt-in: this keeps the page's half of the fix in the default run. The box
+        # used to be disabled for a remembered card, so it could never send remember:false.
+        ui=(APP/'htdocs/luci-static/resources/view/mu300/apn.js').read_text()
+        self.assertNotIn('remember.disabled',ui)
+        self.assertIn("{id:p.id,remember:remember.checked}",ui)
+
     def test_errors_have_ui_labels(self):
         ui=(APP/'htdocs/luci-static/resources/view/mu300/apn.js').read_text()
         for name in ('apn','apn.uc'):
-            for error in re.findall(r"'(apn_[a-z]+)'",(LIB/name).read_text()):
+            for error in re.findall(r"'(apn_[a-z_]+)'",(LIB/name).read_text()):
                 self.assertIn(error+':',ui)
+
+
+@unittest.skipUnless(ucode(), 'ucode required')
+class Backend(unittest.TestCase):
+    def test_profile_selection_and_scope_checks(self):
+        # tests/apn.uc drives apn.uc on a private libuci tree (it creates and removes its own /tmp directory).
+        p=subprocess.run(ucode()+['-L',str(LIB/'*.uc'),str(TOP/'tests/apn.uc')],capture_output=True,text=True,timeout=60)
+        self.assertEqual(p.returncode,0,p.stdout+p.stderr)
+        self.assertIn('APN scope toggle:',p.stdout)
+
+
+@unittest.skipUnless(ucode(), 'ucode required')
+class ApplyRpc(unittest.TestCase):
+    """The apn RPC on a private UCI tree: which card a global apply unbinds, and when it reads the card."""
+    CARD_A='89860012345678901234'
+    CARD_B='89860112345678901234'
+
+    def setUp(self):
+        self.tmp=Path(tempfile.mkdtemp(prefix='apn-rpc-'));self.addCleanup(shutil.rmtree,self.tmp,True)
+        self.conf=self.tmp/'config'
+        for d in ('config','delta','run'):(self.tmp/d).mkdir()
+        (self.conf/'unisoc_modem').write_text("config modem 'main'\n option data_interface 'wan'\n option data_sim '0'\n")
+        (self.conf/'network').write_text("config interface 'wan'\n option proto 'mu300cell'\n option apn 'old.apn'\n option pdptype 'IPV4V6'\n"
+                                         "config interface 'lan'\n option proto 'static'\n option ipaddr '192.168.77.1'\n")
+        self.write_apn()
+        self.log=self.tmp/'identity.log'
+        identity=self.tmp/'apn-identity'
+        identity.write_text('#!/bin/sh\necho "$1" >> '+str(self.log)+'\n[ -n "$TEST_ICCID" ] || exit 1\nprintf \'{"iccid":"%s"}\\n\' "$TEST_ICCID"\n')
+        identity.chmod(0o755)
+        source=(LIB/'apn').read_text()
+        for old,new in (("import { connect, error } from 'ubus';","function connect() { return {call:()=>null}; } function error() { return null; }"),
+                        ('c=cursor()',f"c=cursor('{self.conf}','{self.tmp}/delta')"),
+                        ('/usr/libexec/unisoc-modem/apn-identity',str(identity)),
+                        ("'/run/",f"'{self.tmp}/run/"),("'/etc/config/",f"'{self.conf}/")):
+            self.assertIn(old,source);source=source.replace(old,new)
+        self.assertNotIn("'/run/",source)
+        self.rpc_path=self.tmp/'apn';self.rpc_path.write_text(source)
+        shutil.copyfile(LIB/'apn.uc',self.tmp/'apn.uc')
+
+    def write_apn(self,*bound):
+        text=("config profile 'automatic'\n option name 'SIM default'\n option apn ''\n option pdptype 'IPV4V6'\n"
+              "config profile 'carrier'\n option name 'Carrier'\n option apn 'carrier.apn'\n option pdptype 'IP'\n")
+        for iccid in bound:text+=f"config selection\n option iccid '{iccid}'\n option mode 'manual'\n option profile 'carrier'\n"
+        (self.conf/'unisoc_apn').write_text(text)
+
+    def rpc(self,action,payload,card='',cached=None):
+        if cached:(self.tmp/'run/unisoc-apn-sim0.json').write_text(json.dumps({'iccid':cached}))
+        p=subprocess.run(ucode()+[str(self.rpc_path),action],input=json.dumps(payload),capture_output=True,text=True,
+                         timeout=30,env=dict(os.environ,TEST_ICCID=card))
+        self.assertEqual(p.returncode,0,p.stderr)
+        return json.loads(p.stdout)
+
+    def uci(self,config):
+        return (self.conf/config).read_text()
+
+    def reads(self):
+        return self.log.read_text().split() if self.log.exists() else []
+
+    def test_global_apply_unbinds_the_card_in_the_slot(self):
+        # kanoqwq/mu300-linux b7711366: a remembered SIM could never go back to the global WAN APN
+        self.write_apn(self.CARD_A,self.CARD_B)
+        self.assertEqual(self.rpc('apply',{'id':'automatic','remember':False},card=self.CARD_A),{'ok':1,'id':'automatic','pending':True})
+        self.assertEqual(self.reads(),['0'])
+        self.assertNotIn(self.CARD_A,self.uci('unisoc_apn'))
+        self.assertIn(self.CARD_B,self.uci('unisoc_apn'),'another SIM keeps its remembered choice')
+        self.assertNotIn('old.apn',self.uci('network'))
+        self.assertIn("192.168.77.1",self.uci('network'))
+        self.assertEqual(self.rpc('get',{},cached=self.CARD_A)['remembered'],False)
+
+    def test_a_stale_cached_identity_is_not_unbound(self):
+        # The cache still names card A, which has a remembered choice; card B is in the slot now.
+        self.write_apn(self.CARD_A)
+        self.assertEqual(self.rpc('apply',{'id':'carrier','remember':False},card=self.CARD_B,cached=self.CARD_A)['ok'],1)
+        self.assertIn(self.CARD_A,self.uci('unisoc_apn'))
+        self.assertIn("'carrier.apn'",self.uci('network'))
+
+    def test_unreadable_card_with_a_remembered_choice_is_refused(self):
+        self.write_apn(self.CARD_A)
+        before=(self.uci('network'),self.uci('unisoc_apn'))
+        self.assertEqual(self.rpc('apply',{'id':'carrier','remember':False}),{'ok':0,'error':'apn_identity'})
+        self.assertEqual(self.reads(),['0'])
+        self.assertEqual((self.uci('network'),self.uci('unisoc_apn')),before)
+
+    def test_no_remembered_choice_reads_no_card_for_a_global_apply(self):
+        # The AT+CCID read stays limited to remembering and to unbinding.
+        self.assertEqual(self.rpc('apply',{'id':'carrier','remember':False},card=self.CARD_A)['ok'],1)
+        self.assertEqual(self.reads(),[])
+        self.assertIn("'carrier.apn'",self.uci('network'))
+        self.assertEqual(self.rpc('apply',{'id':'carrier','remember':True},card=self.CARD_A)['ok'],1)
+        self.assertEqual(self.reads(),['0'])
+        self.assertIn(self.CARD_A,self.uci('unisoc_apn'))

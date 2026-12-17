@@ -109,3 +109,39 @@ check(!('username' in summary) && !('password' in summary) && !('profiles' in su
 check(a.status(c,otherLetterCard).apn=='cmnet','dashboard follows automatic profile for the other SIM');
 check(c.get('network','wan','apn')!='letter.apn','dashboard read does not rewrite global WAN APN');
 printf('dashboard APN selection: %d checks passed\n',n);
+
+// Remembered -> global apply (kanoqwq/mu300-linux b7711366): an explicit
+// remember:false unbinds only this SIM, including a same-profile apply.
+c=cursor(dir,dir+'/delta');
+let otherBefore=sprintf('%J',a.resolve(c,otherLetterCard,{}));
+check(a.change(c,'apply',{id:letterProfile.id,remember:false},reload,letterCard).ok,'uncheck remembered SIM applies global');
+c=cursor(dir,dir+'/delta');
+check(!a.get(c,letterCard).remembered && a.resolve(c,letterCard,c.get_all('network','wan')).source=='network','same profile no longer bound');
+check(c.get('network','wan','apn')=='letter.apn' && c.get('network','wan','pdptype')=='IP','global WAN APN now carries the profile');
+check(sprintf('%J',a.resolve(c,otherLetterCard,{}))==otherBefore,'other SIM selection preserved');
+check(c.get('network','wan','peerdns')=='0' && c.get('network','wan','dns')[0]=='1.1.1.1','global apply keeps DNS');
+check(c.get('network','lan','ipaddr')=='192.168.77.1','global apply keeps LAN');
+check(a.change(c,'apply',{id:letterProfile.id,remember:true},reload,letterCard).ok,'can remember again');
+c=cursor(dir,dir+'/delta');
+check(a.change(c,'apply',{id:'automatic'},reload,letterCard).error=='apn_scope','a call without remember still cannot override a binding');
+let beforeNetwork=sprintf('%J',c.get_all('network','wan'));
+function failing(commits) {
+    return {get:(...x)=>c.get(...x),get_all:(...x)=>c.get_all(...x),foreach:(...x)=>c.foreach(...x),changes:(...x)=>c.changes(...x),
+        set:(...x)=>c.set(...x),delete:(...x)=>c.delete(...x),revert:(...x)=>c.revert(...x),add:(...x)=>c.add(...x),
+        commit:p=>commits(p) && c.commit(p)};
+}
+let failedApply=a.change(failing(p=>p!='unisoc_apn'),'apply',{id:'automatic',remember:false},reload,letterCard);
+check(!failedApply.ok && failedApply.error=='apn_storage','failed unbind reports failure');
+c=cursor(dir,dir+'/delta');
+check(sprintf('%J',c.get_all('network','wan'))==beforeNetwork,'failed unbind restores changed WAN options');
+check(a.get(c,letterCard).remembered,'failed unbind keeps SIM binding');
+check(sprintf('%J',a.resolve(c,otherLetterCard,{}))==otherBefore,'failed unbind keeps other SIM');
+let networkCommits=0;
+failedApply=a.change(failing(p=>p=='network' && networkCommits++==0),'apply',{id:'automatic',remember:false},reload,letterCard);
+check(!failedApply.ok && failedApply.error=='apn_storage_restore','an unfinished restore is reported, not claimed');
+c.revert('network');
+c=cursor(dir,dir+'/delta');
+check(a.get(c,letterCard).remembered,'unfinished restore keeps SIM binding');
+check(sprintf('%J',a.resolve(c,otherLetterCard,{}))==otherBefore,'unfinished restore keeps other SIM');
+printf('APN scope toggle: %d checks passed\n',n);
+system(['rm','-rf',dir]);

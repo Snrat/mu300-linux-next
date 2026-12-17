@@ -11,7 +11,14 @@ only changes the list. Applying defaults to remembering the choice by the curren
 SIM's ICCID. The platform dialer resolves this binding on every bearer setup;
 switching cards does not inherit the other card's private APN or credentials.
 An unbound SIM uses the global network settings. With the remember checkbox
-unchecked, applying updates the global interface instead. Automatic selection
+unchecked, applying updates the global interface instead. The checkbox stays
+editable when the SIM already has a remembered choice: unchecking it writes the
+global interface and then removes only this SIM's binding, so the SIM follows
+the global settings again; other SIMs' bindings, the profiles, DNS and LAN
+settings are kept. If removing the binding fails, the WAN options written by
+this apply are put back and the error says whether that restore completed
+(`apn_storage` or `apn_storage_restore`). A request that does not send
+`remember:false` still cannot override a binding (`apn_scope`). Automatic selection
 is also per SIM: a small, independently maintained Chinese public-carrier list
 uses IMSI; unknown carriers fall back to an empty SIM-default APN. IoT/private
 networks must be configured manually. Applying asks netifd to reload and cycle
@@ -38,8 +45,11 @@ Failed apply requests report whether the configuration was already saved.
 Pending LuCI/UCI network edits are never silently committed or discarded.
 
 No AT queries or periodic polling are needed to display this page. Remembered
-selection writes read ICCID once through the configured standalone AT adapter;
-the dialer reads IMSI only for an automatic binding. Writes use
+selection writes, and a global apply while any SIM has a remembered choice, read
+ICCID once through the configured standalone AT adapter; a global apply with no
+remembered choice reads nothing. If the card cannot be read while a binding
+exists, the global apply is refused with `apn_identity` instead of guessing which
+binding to remove. The dialer reads IMSI only for an automatic binding. Writes use
 the existing data-SIM switch gate to exclude concurrent card changes, and defer
 while an interactive modem lock operation is running.
 
@@ -79,7 +89,9 @@ python3 -m unittest discover -s tests -p 'test_block_probe.py' -v
 ucode -L 'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/*.uc' tests/apn.uc
 ```
 
-`apn.uc` uses a temporary real libuci database. The optional Playwright test
+`apn.uc` uses a temporary real libuci database; `tests/test_apn.py` runs it, and the
+`apn` RPC on a private UCI tree with a stub card reader, whenever a ucode
+interpreter is available (`MU300_TEST_UCODE` or `ucode` on PATH). The optional Playwright test
 (`MU300_BROWSER_TESTS=1`, optional `MU300_BROWSER_CHANNEL=msedge`) uses real UI
 components with isolated fake RPC, never the router. Actual carrier acceptance
 of a user's APN still needs testing with that carrier/SIM.

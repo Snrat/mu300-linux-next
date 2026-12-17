@@ -102,3 +102,51 @@ class ApnUI(unittest.TestCase):
                 self.assertFalse(page.locator('.apn-actions button').nth(1).is_disabled())
             self.assertEqual(errors,[])
             browser.close()
+
+    def test_remembered_sim_can_choose_global_apply(self):
+        # kanoqwq/mu300-linux b7711366: once a SIM had a remembered APN the box stayed checked and disabled, so
+        # Switch always sent remember:true. The box stays editable on a row of its own under the message.
+        from playwright.sync_api import sync_playwright
+        src=TOP/'openwrt/luci-app-mu300/htdocs/luci-static/resources'
+        common=(src/'mu300/common.js').read_text(encoding='utf-8')
+        apn=(src/'view/mu300/apn.js').read_text(encoding='utf-8')
+        with sync_playwright() as pw:
+            browser=pw.chromium.launch(channel=os.environ.get('MU300_BROWSER_CHANNEL') or None,headless=True)
+            page=browser.new_page();errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
+            page.route('**/*',lambda r:r.abort())
+            for width in (390,1100):
+                page.set_viewport_size({'width':width,'height':760})
+                for remembered in (False,True):
+                    with self.subTest(width=width,remembered=remembered):
+                        page.set_content('<html><body></body></html>')
+                        page.evaluate('''async({common,apn,remembered})=>{
+                            window.L={env:{lang:'zh'},bind:(fn,ctx)=>fn.bind(ctx)};window._=s=>s;window.N_=(a,b,n)=>n===1?a:b;
+                            window.calls=[];
+                            const state={ok:1,remembered,mode:remembered?'manual':'global',identity_ready:true,data_sim:0,
+                                current:{apn:'old',pdptype:'IPV4V6'},profiles:[{id:'carrier',name:'Carrier',apn:'internet',pdptype:'IPV4V6',current:false}]};
+                            const rpc={declare:spec=>async(...args)=>{
+                                if(spec.method==='apn_get')return JSON.parse(JSON.stringify(state));
+                                if(spec.method==='sim_get')return {slots:2,actual_sim:0};
+                                if(spec.method==='apn_set'){calls.push(args);return {ok:1};}
+                                return {};
+                            }};
+                            const M=new Function('rpc','baseclass',common)(rpc,{extend:x=>x});
+                            const view=new Function('view','rpc','M',apn)({extend:x=>x},rpc,M);
+                            window.apnView=view;document.body.append(view.render(await view.load()));
+                        }''',{'common':common,'apn':apn,'remembered':remembered})
+                        page.locator('.apn-item button').first.click()
+                        box=page.locator('.mud-dlg input[type=checkbox]')
+                        self.assertTrue(box.is_enabled());self.assertTrue(box.is_checked())
+                        self.assertTrue(box.evaluate('''e=>{let label=e.closest('label'),r=document.createRange();
+                            r.selectNodeContents(label.parentNode.firstChild);let rs=[...r.getClientRects()];
+                            return rs.length>0 && label.getBoundingClientRect().top>=rs.at(-1).bottom+8}'''),'option on its own row')
+                        box.uncheck();self.assertFalse(box.is_checked());box.check();box.uncheck()
+                        page.locator('.mud-dlg [data-r="0"]').click()
+                        self.assertEqual(page.evaluate('calls.length'),0,'Cancel sends nothing')
+                        page.locator('.apn-item button').first.click();box.uncheck()
+                        page.locator('.mud-dlg [data-r="1"]').click()
+                        page.wait_for_function('calls.length===1 && !apnView.busy')
+                        self.assertEqual(page.evaluate('calls[0][0]'),'apply')
+                        self.assertIs(page.evaluate('JSON.parse(calls[0][1]).remember'),False)
+            self.assertEqual(errors,[])
+            browser.close()
