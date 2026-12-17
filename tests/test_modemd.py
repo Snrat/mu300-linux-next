@@ -20,7 +20,7 @@ import time
 import unittest
 from pathlib import Path
 
-from helpers import requires, ucode, ucode_paths
+from helpers import ShellTest, requires, ucode, ucode_paths
 # Shared sources are read relative to this file: platform tests import this module too.
 TOP = Path(__file__).resolve().parents[1]
 
@@ -53,6 +53,31 @@ def wait_for(pred, timeout=8.0, step=0.02):
             return v
         time.sleep(step)
     return pred()
+
+
+def aged(path, seconds):
+    t = time.time() - seconds
+    os.utime(path, (t, t))
+
+
+def held(path, pid='', age=0):
+    """A collector lock or pool slot as its holder leaves it: the directory PATH with PID in PATH/pid ('' while the
+    holder has not written it), made AGE seconds ago."""
+    path.mkdir(parents=True)
+    (path / 'pid').write_text(pid)
+    aged(path, age)
+    return path
+
+
+def live_collector():
+    """A process the collectors take for one of theirs (its argv names unisoc-modem/cell)."""
+    return subprocess.Popen(['python3', '-c', 'import time; time.sleep(60)', '/usr/libexec/unisoc-modem/cell'])
+
+
+def dead_pid():
+    p = subprocess.Popen(['true'])
+    p.wait()
+    return p.pid
 
 
 # The modem: a command (without its CR) -> the lines it answers. A list of lines, or a function of the command.
@@ -664,6 +689,85 @@ class ModemdUbus(Base):
         self.assertEqual(p.returncode,0,p.stderr)
         self.assertEqual(lock.read_text(),owner)
 
+    # dikeckaan/mu300-linux#595: a holder that died between mkdir and its pid write, or could not write the pid on a
+    # full /tmp, left collect.lck (or a pool slot) with an empty pid, and every round answered busy until a reboot.
+    # The fresh locks are made right before the call: LOCK_ACQUIRE (5 s) counts from their mtime. The brokers are the
+    # dashboard's own channels, nr6 and nr7, which the rounds of both platforms use.
+    def start_dashboard_channels(self):
+        self.start(*[f'name=atd{n},dev=/dev/stty_nr{n},dir={self.run_root}/mu300-at{n}' for n in (6, 7)])
+        self.ready('stty_nr6'); self.ready('stty_nr7'); self.wait_object(); self.bridge.tx.clear()
+
+    def collect_fast(self):
+        return self.ubus('call', 'mu300.modem', 'collect', '{"slot":"0","mode":"fast"}')
+
+    def published(self):
+        dash = self.tmp / 'dash'
+        return wait_for(lambda: (dash / 'sig.json').exists() and not (dash / 'collect.lck').exists(), 15)
+
+    def test_a_stale_empty_pid_lock_is_taken_over(self):
+        held(self.tmp / 'dash' / 'collect.lck', age=7200)
+        self.start_dashboard_channels()
+        self.assertEqual(self.collect_fast(), {'started': 1})
+        self.assertTrue(self.published())
+        self.assertEqual(json.loads((self.tmp / 'dash' / 'sig.json').read_text())['cfun'], 1)
+        self.assertEqual({chan for chan, _ in self.bridge.tx}, {'stty_nr6'})
+        self.assertTrue(wait_for(lambda: not (self.tmp / 'pool' / 'nr6').exists()), 'the round let its own slot go')
+
+    def test_a_stale_empty_pid_pool_slot_is_taken_over(self):
+        pool = self.tmp / 'pool'
+        live = live_collector()
+        try:
+            held(pool / 'nr6', f'{live.pid}\n', age=7200)
+            held(pool / 'nr7', age=7200)
+            self.start_dashboard_channels()
+            self.assertEqual(self.collect_fast(), {'started': 1})
+            self.assertTrue(self.published())
+            self.assertEqual({chan for chan, _ in self.bridge.tx}, {'stty_nr7'}, 'the AT went to the slot it took')
+            self.assertEqual((pool / 'nr6' / 'pid').read_text(), f'{live.pid}\n', 'a live collector keeps its slot')
+            self.assertTrue(wait_for(lambda: not (pool / 'nr7').exists()), 'the round took nr7 and let it go')
+        finally:
+            live.terminate(); live.wait(5)
+
+    def test_a_fresh_empty_pid_lock_or_slot_is_a_holder_still_writing_it(self):
+        dash, pool = self.tmp / 'dash', self.tmp / 'pool'
+        self.start_dashboard_channels()
+        lock = held(dash / 'collect.lck')
+        r = self.collect_fast()
+        self.assertEqual((r['started'], r['busy']), (0, 1), r)
+        self.assertEqual((lock / 'pid').read_text(), '')
+        self.assertEqual(self.bridge.tx, [])
+        # the same lock past LOCK_ACQUIRE: its age alone decides
+        aged(lock, 10)
+        self.assertEqual(self.collect_fast(), {'started': 1})
+        self.assertTrue(self.published())
+        # both of the dashboard's channels just claimed by others
+        self.assertTrue(wait_for(lambda: not (pool / 'nr6').exists()))
+        self.bridge.tx.clear()
+        for n in (6, 7):
+            held(pool / f'nr{n}')
+        r = self.collect_fast()
+        self.assertEqual((r['started'], r['busy']), (0, 1), r)
+        self.assertEqual([(pool / f'nr{n}' / 'pid').read_text() for n in (6, 7)], ['', ''])
+        self.assertFalse(lock.exists(), 'a round without a channel lets its lock go')
+        self.assertEqual(self.bridge.tx, [])
+
+    def test_live_and_dead_lock_holders_keep_their_meaning(self):
+        lock = self.tmp / 'dash' / 'collect.lck'
+        live = live_collector()
+        try:
+            held(lock, f'{live.pid}\n', age=7200)
+            self.start_dashboard_channels()
+            r = self.collect_fast()
+            self.assertEqual((r['started'], r['busy']), (0, 1), 'a live collector is never taken over, however old')
+            self.assertEqual((lock / 'pid').read_text(), f'{live.pid}\n')
+            self.assertEqual(self.bridge.tx, [])
+        finally:
+            live.terminate(); live.wait(5)
+        shutil.rmtree(lock)
+        held(lock, f'{dead_pid()}\n')
+        self.assertEqual(self.collect_fast(), {'started': 1}, 'a dead holder is taken over at once')
+        self.assertTrue(self.published())
+
     def test_unanswered_core_publishes_error_without_identity_or_number_reads(self):
         for cmd in ['AT+CFUN?','AT+CEREG?','AT+C5GREG?','AT+CESQ']: self.table[cmd]=['ERROR']
         self.start();self.ready();self.wait_object();self.bridge.tx.clear()
@@ -1059,6 +1163,93 @@ class ModemdUbus(Base):
             self.assertEqual(result,{'ok':0,'busy':1})
             self.assertIsNone(owner.poll());self.assertEqual(self.bridge.tx,[])
         finally:owner.terminate();owner.wait(5)
+
+
+class CollectorProgramLock(ShellTest):
+    """The collector program's side of the same lock and pool rules (dikeckaan/mu300-linux#595): unisoc-modem/cell's
+    fast round, in every shell, on an AT adapter that only answers."""
+
+    def setUp(self):
+        super().setUp()
+        self.stub('uci', 'exit 1')
+        self.stub('fake-at', r"""printf '%s\n' "$*" >> "$AT_LOG"
+case "$*" in
+  *AT+CFUN?*) printf '+CFUN: 1\nOK\n' ;;
+  *AT+CESQ*)  printf '+CESQ: 99,99,255,255,30,80\nOK\n' ;;
+  *)          printf 'OK\n' ;;
+esac""")
+        self.runs = 0
+
+    def collect(self, shell, i):
+        """One fast round with the cache and pool of shell I; the AT commands it sent."""
+        self.runs += 1
+        log = self.tmp / f'at-{self.runs}'
+        r = self.script(shell, CELL, 'fast', MU300_AT=self.stubs / 'fake-at', AT_LOG=log,
+                        MU300_DASH_DIR=self.tmp / f'dash-{i}', MU300_DASH_POOL_DIR=self.tmp / f'pool-{i}',
+                        MU300_DASH_IDENT_DIR=self.tmp / f'ident-{i}')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return log.read_text().splitlines() if log.exists() else []
+
+    def published(self, i):
+        sig = self.tmp / f'dash-{i}' / 'sig.json'
+        return sig.exists() and json.loads(sig.read_text())['cfun'] == 1
+
+    def test_a_stale_empty_pid_lock_is_taken_over(self):
+        for i, shell in enumerate(self.each_shell()):
+            lock = held(self.tmp / f'dash-{i}' / 'collect.lck', age=7200)
+            self.assertIn('-t 2 AT+CFUN?', self.collect(shell, i))
+            self.assertTrue(self.published(i))
+            self.assertFalse(lock.exists())
+
+    def test_a_stale_empty_pid_pool_slot_is_taken_over(self):
+        live = live_collector()
+        try:
+            for i, shell in enumerate(self.each_shell()):
+                pool = self.tmp / f'pool-{i}'
+                held(pool / 'nr6', f'{live.pid}\n', age=7200)
+                held(pool / 'nr7', age=7200)
+                self.assertIn('-t 2 AT+CFUN?', self.collect(shell, i))
+                self.assertTrue(self.published(i))
+                self.assertEqual((pool / 'nr6' / 'pid').read_text(), f'{live.pid}\n', 'a live collector keeps its slot')
+                self.assertFalse((pool / 'nr7').exists(), 'the round took nr7 and let it go')
+                self.assertFalse((self.tmp / f'dash-{i}' / 'collect.lck').exists())
+        finally:
+            live.terminate(); live.wait(5)
+
+    def test_a_fresh_empty_pid_lock_or_slot_is_a_holder_still_writing_it(self):
+        for i, shell in enumerate(self.each_shell()):
+            dash, pool = self.tmp / f'dash-{i}', self.tmp / f'pool-{i}'
+            lock = held(dash / 'collect.lck')
+            self.assertEqual(self.collect(shell, i), [])
+            self.assertEqual((lock / 'pid').read_text(), '')
+            self.assertFalse((dash / 'sig.json').exists())
+            # the same lock past LOCK_ACQUIRE: its age alone decides
+            aged(lock, 10)
+            self.assertIn('-t 2 AT+CFUN?', self.collect(shell, i))
+            self.assertTrue(self.published(i))
+            self.assertFalse(lock.exists())
+            # both of the dashboard's channels just claimed by others
+            (dash / 'sig.json').unlink()
+            for n in (6, 7):
+                held(pool / f'nr{n}')
+            self.assertEqual(self.collect(shell, i), [])
+            self.assertEqual([(pool / f'nr{n}' / 'pid').read_text() for n in (6, 7)], ['', ''])
+            self.assertFalse((dash / 'sig.json').exists())
+
+    def test_live_and_dead_lock_holders_keep_their_meaning(self):
+        live = live_collector()
+        try:
+            for i, shell in enumerate(self.each_shell()):
+                lock = held(self.tmp / f'dash-{i}' / 'collect.lck', f'{live.pid}\n', age=7200)
+                self.assertEqual(self.collect(shell, i), [], 'a live collector is never taken over, however old')
+                self.assertEqual((lock / 'pid').read_text(), f'{live.pid}\n')
+                shutil.rmtree(lock)
+                held(lock, f'{dead_pid()}\n')
+                self.assertIn('-t 2 AT+CFUN?', self.collect(shell, i), 'a dead holder is taken over at once')
+                self.assertTrue(self.published(i))
+                self.assertFalse(lock.exists())
+        finally:
+            live.terminate(); live.wait(5)
 
 
 if __name__ == '__main__':
