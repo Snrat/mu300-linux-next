@@ -51,7 +51,8 @@ class UplinkShare(unittest.TestCase):
         self.assertIn('uplink-share:', r.stdout)
 
     def test_the_fixture_catches_broken_key_lines(self):
-        """Each of these lines carries a decision of the review; the fixture fails without it."""
+        """Each of these lines carries a decision of the review; the fixture fails without it (a mutation: one change,
+        or several made together)."""
         source = MODULE.read_text(encoding='utf-8')
         mutations = {
             'the daemon solicits an RA when it starts': ("want_resolicit: !!p.station", "want_resolicit: false"),
@@ -87,8 +88,8 @@ class UplinkShare(unittest.TestCase):
             'dhcp.lan\'s own: the record\'s only where its staged value is committed': (
                 "marked && staged != null && now == staged &&", "marked && staged != null &&"),
             'dhcp.lan\'s own: what is committed otherwise': ("? r[k] : now;", "? r[k] : r[k];"),
-            'the resume gives dhcp.lan\'s own back': ("            if (o[k] == c.get('dhcp', 'lan', k)) continue;\n",
-                                                     "            continue;\n"),
+            'the resume gives dhcp.lan\'s own back': ("        if (o[k] == c.get('dhcp', 'lan', k)) continue;\n",
+                                                     "        continue;\n"),
             'held: every staged value in effect': ("?? 'server') &&\n           c.get('dhcp', 'lan', 'ra_lifetime') == r.staged_ra_lifetime;",
                                                    "?? 'server') ||\n           c.get('dhcp', 'lan', 'ra_lifetime') == r.staged_ra_lifetime;"),
             'held: the staged ra in effect': ("c.get('dhcp', 'lan', 'ra') == (r.staged_ra ?? 'server') &&", ""),
@@ -97,12 +98,54 @@ class UplinkShare(unittest.TestCase):
                 "(r.staged_ra == null || c.get('dhcp', 'lan', 'ra') == r.staged_ra)"),
             'held: the staged lifetime in effect': (" &&\n           c.get('dhcp', 'lan', 'ra_lifetime') == r.staged_ra_lifetime;", ";"),
             'no new pause while one holds': ("o = was && !held(env) ? own(env, was) : null;", "o = was ? own(env, was) : null;"),
-            'a pause made anew from dhcp.lan\'s own': ("        ra = o.ra; lifetime = o.ra_lifetime;\n", ""),
+            'a pause made anew from dhcp.lan\'s own': ("    if (o) { ra = o.ra; lifetime = o.ra_lifetime; }\n", ""),
+            'a server staged over a LAN whose own ra is none': (
+                "let staged_ra = ra == 'server' && now == 'server' ? null : 'server';",
+                "let staged_ra = now == 'server' ? null : 'server';"),
+            'a value someone else staged is theirs': ("            push(l[x[2]], x[0] == 'set' ? x[3] : null);\n", ""),
+            'a delete someone else staged is theirs': ("x[0] in ['set', 'remove']", "x[0] == 'set'"),
+            'only dhcp.lan\'s changes': ("if (x[1] == 'lan' && x[2] in ['ra', 'ra_lifetime']", "if (x[2] in ['ra', 'ra_lifetime']"),
+            'their last change after the pause\'s': ("t[k] = l[k][-1];", "t[k] = l[k][kept ? length(seen) : 0];"),
+            'a change after the pause\'s is theirs, whatever its value': ("        if (type(seen) != 'array')\n", "        if (true)\n"),
+            'the pause\'s changes taken: every change there is theirs': ("        if (type(seen) != 'array')\n",
+                                                                          "        if (type(seen) != 'array' || !kept)\n"),
+            'theirs among the pause\'s changes, from the record': (
+                "        else if (kept && type(r.theirs) == 'object' && exists(r.theirs, k)) t[k] = r.theirs[k];\n", ""),
+            'without the changes recorded the pause\'s own values are not theirs': (
+                "{ if (v != (k == 'ra' ? 'server' : '0')) t[k] = v; }", "{ t[k] = v; }"),
+            'without the changes recorded their last change': (
+                "{ if (v != (k == 'ra' ? 'server' : '0')) t[k] = v; }", "{ if (v != (k == 'ra' ? 'server' : '0') && !(k in t)) t[k] = v; }"),
+            'before a pause every change there is theirs': (
+                "    if (!was) for (let k in changes) if (length(changes[k])) t[k] = changes[k][-1];\n", ""),
+            'the pause\'s own ra among the changes': ("    if (staged_ra && now != staged_ra) push(changes.ra, staged_ra);\n", ""),
+            'the pause\'s own lifetime among the changes': ("    if (shown != '0') push(changes.ra_lifetime, '0');\n", ""),
+            'a set of the value there is no change of the pause\'s': (
+                ("if (staged_ra && now != staged_ra) push", "if (staged_ra) push"),
+                ("    if (shown != '0') push(changes.ra_lifetime, '0');", "    push(changes.ra_lifetime, '0');")),
+            'the changes recorded only as foreseen': (
+                "    if (begins(l.ra, changes.ra) && begins(l.ra_lifetime, changes.ra_lifetime) &&\n        !env.write",
+                "    if (!env.write"),
+            'the resume by the recorded changes': ("let r = record(env), t = theirs(env.cursor(), r);",
+                                                   "let r = record(env), t = theirs(env.cursor(), null);"),
+            'the LAN\'s mode by the recorded changes': ("let o = own_of(c, r), t = theirs(env.cursor(), r);",
+                                                         "let o = own_of(c, r), t = theirs(env.cursor(), null);"),
+            'dhcp.lan\'s own is theirs where they staged one': ("    for (let k in t) o[k] = t[k];\n", ""),
+            'theirs staged again at the resume': ("    restage(env, t);\n", ""),
+            'theirs staged again after the undo': ("    let undone = !r || undo(env, r);\n    restage(env, t);\n",
+                                                   "    restage(env, t);\n    let undone = !r || undo(env, r);\n"),
+            'theirs staged again while the undo fails': ("    let undone = !r || undo(env, r);\n    restage(env, t);\n",
+                                                         "    let undone = !r || undo(env, r);\n    if (undone) restage(env, t);\n"),
+            'a committed pause undone before it is made anew': ("        if (!undo(env, was)) {", "        if (false) {"),
+            'no new pause while that undo fails': ("        if (!undo(env, was)) {", "        if (!undo(env, was) && false) {"),
+            'the pause staged on the shared view loaded after that undo': (
+                ("    let o = null, was = null;\n    if (env.exists(RECORD)) {",
+                 "    let o = null, was = null, early = env.cursor(), seen = early.get('dhcp', 'lan', 'ra');\n    if (env.exists(RECORD)) {"),
+                ("    let c = env.cursor(), now = c.get('dhcp', 'lan', 'ra'),", "    let c = early, now = c.get('dhcp', 'lan', 'ra'),")),
             'paused, the LAN\'s mode is dhcp.lan\'s own': ("return r ? own(env, r)?.ra :", "return r ? r.ra :"),
             'not paused, the LAN\'s mode is what odhcpd sees': (
                 "if (!env.exists(RECORD)) return env.cursor().get('dhcp', 'lan', 'ra');",
                 "if (!env.exists(RECORD)) return env.cursor('dhcp').get('dhcp', 'lan', 'ra');"),
-            'a failed resume keeps the record': ("        if (back && !c.commit('dhcp')) {", "        if (back && !c.commit('dhcp') && false) {"),
+            'a failed resume keeps the record': ("return !back || !!c.commit('dhcp');", "return !back || !!c.commit('dhcp') || true;"),
             'other pending changes are not committed': ("return c && c.load(confdir + '/' + pkg) ? c : null;",
                                                         "return c;"),
             'the zone record comes first, on the flash': (
@@ -150,10 +193,13 @@ class UplinkShare(unittest.TestCase):
             'the link back waits for its IPv4': ("if (st.want_resolicit && s.up4) {", "if (st.want_resolicit) {"),
             'no rules from the view before a solicitation': ("if (!solicited &&\n", "if (true &&\n"),
         }
-        for what, (old, new) in mutations.items():
+        for what, change in mutations.items():
             with self.subTest(what):
-                self.assertEqual(source.count(old), 1, what)
-                r = run_fixture(source.replace(old, new))
+                mutated = source
+                for old, new in change if isinstance(change[0], tuple) else [change]:
+                    self.assertEqual(source.count(old), 1, what)
+                    mutated = mutated.replace(old, new)
+                r = run_fixture(mutated)
                 self.assertNotEqual(r.returncode, 0, f'{what}: the fixture still passes\n{r.stdout}')
 
 
@@ -227,7 +273,8 @@ class RealEnvironment(unittest.TestCase):
 # The module's commits against the image's own libuci and uci CLI, with /tmp/.uci and /etc/config where the device has
 # them (a disposable container): the real environment()'s cursor (the image's ucode has no rtnl module: a stand-in lets
 # environment() load, the commits do not use it), the real CLI and mu300cell-v6's real publish_dns6; LuCI's sessions
-# (the real rpcd) changing dhcp.lan during a pause, and the pause after someone's commit or revert.
+# (the real rpcd) changing dhcp.lan during a pause, the pause after someone's commit or revert, and values someone
+# stages with the CLI during it, committed or not.
 IN_THE_IMAGE = r"""set -eu
 fail() { echo "FAIL: $*"; echo "--- /etc/config/dhcp"; cat /etc/config/dhcp; echo "--- staged"; uci changes; exit 1; }
 mkdir -p /usr/share/ucode/mu300 /etc/mu300 /tmp/.uci
@@ -396,6 +443,90 @@ for how in luci cli; do
         fail "$how: relay over a server LAN's pause: resumed"
     [ -z "$(uci changes dhcp)" ] || fail "$how: relay over a server LAN's pause: still staged"
     uci set dhcp.lan.ra=server; uci commit dhcp
+done
+# a value of someone's own staged with uci set or delete during the pause, then a decision (the daemon's pause()), then
+# uci commit dhcp or none, then the resume: theirs after it - committed as they committed it, staged as they staged it;
+# also with the resume before a decision, and for a value staged before the pause
+committed() { lan | sed -n "s/^[[:space:]]*option $1 '\(.*\)'\$/\1/p"; }
+for t in "relay - ra hybrid" "server - ra relay" "server - ra hybrid" "server - ra_lifetime 1800" "relay - ra_lifetime 1800" \
+         "relay 600 ra_lifetime -"; do
+    set -- $t
+    ra=$1 lt=${2#-} key=$3 val=${4#-}
+    for how in decision,commit decision none before; do
+        what="a $ra LAN (lifetime $lt), $key=$val staged ($how)"
+        printf "config dhcp 'lan'\n\toption interface 'lan'\n\toption ra '%s'\n" "$ra" > /etc/config/dhcp
+        [ -z "$lt" ] || printf "\toption ra_lifetime '%s'\n" "$lt" >> /etc/config/dhcp
+        uci revert dhcp
+        theirs() { if [ -z "$val" ]; then uci delete "dhcp.lan.$key"; else uci set "dhcp.lan.$key=$val"; fi; mine=$(uci changes dhcp | tail -n 1); }
+        [ $how != before ] || theirs
+        share pause
+        [ $how = before ] || theirs
+        case $how in decision*)
+            paused_anew || fail "$what: not paused again"
+            [ "$(uci get dhcp.lan.ra)" = server ] && [ "$(uci get dhcp.lan.ra_lifetime)" = 0 ] || fail "$what: not staged again" ;;
+        esac
+        # (dhcp.lan as they have it: theirs over the LAN's own)
+        want_ra=$ra want_lt=$lt
+        if [ $key = ra ]; then want_ra=$val; else want_lt=$val; fi
+        [ $how = none ] || [ "$(mode)" = "$want_ra" ] || fail "$what: lan-mode while paused"
+        [ $how != decision,commit ] || uci commit dhcp
+        share resume
+        [ ! -e /etc/mu300/lan6-pause ] && ! lan | grep -q mu300_lan6_pause || fail "$what: not resumed"
+        [ "$(uci -q get dhcp.lan.ra)" = "$want_ra" ] && [ "$(uci -q get dhcp.lan.ra_lifetime)" = "$want_lt" ] ||
+            fail "$what: not theirs where odhcpd reads it"
+        if [ $how = decision,commit ]; then
+            [ "$(committed ra)" = "$want_ra" ] && [ "$(committed ra_lifetime)" = "$want_lt" ] && [ -z "$(uci changes dhcp)" ] ||
+                fail "$what: not committed as they committed it"
+        else
+            [ "$(committed ra)" = "$ra" ] && [ "$(committed ra_lifetime)" = "$lt" ] || fail "$what: committed"
+            [ "$(uci changes dhcp)" = "$mine" ] || fail "$what: not staged as they staged it"
+        fi
+    done
+done
+# the pause committed with the change files first, then hybrid staged and a decision: the commit undone at it, and
+# their hybrid still staged, not committed, after the resume
+printf "config dhcp 'lan'\n\toption interface 'lan'\n\toption ra 'relay'\n" > /etc/config/dhcp
+uci revert dhcp
+share pause
+uci commit dhcp
+uci set dhcp.lan.ra=hybrid
+paused_anew || fail "the pause committed, then hybrid staged: not paused again"
+[ "$(committed ra)" = relay ] && ! lan | grep -q -e ra_lifetime -e mu300_lan6_pause && [ "$(mode)" = hybrid ] ||
+    fail "the pause committed, then hybrid staged: not undone"
+share resume
+[ "$(committed ra)" = relay ] && [ "$(uci changes dhcp)" = "dhcp.lan.ra='hybrid'" ] || fail "the pause committed, then hybrid staged: resumed"
+# their last change of a key counts, whatever its value: uci set ra=hybrid, then ra=server (ra_lifetime 1800, then 0)
+# during the pause, with no decision in between - staged after the resume, not the value they replaced; also after the
+# pause was committed with the change files; and a lifetime 0 staged before the pause
+for t in "ra hybrid server" "ra_lifetime 1800 0" "ra hybrid server commit" "ra_lifetime 0 - before"; do
+    set -- $t
+    printf "config dhcp 'lan'\n\toption interface 'lan'\n\toption ra 'relay'\n\toption ra_lifetime '600'\n" > /etc/config/dhcp
+    uci revert dhcp
+    what="$1=$2 then ${3#-} (${4:-during the pause})"
+    if [ "${4:-}" = before ]; then uci set "dhcp.lan.$1=$2"; share pause; else
+        share pause
+        [ "${4:-}" != commit ] || uci commit dhcp
+        uci set "dhcp.lan.$1=$2"; uci set "dhcp.lan.$1=$3"
+    fi
+    last=$3; [ "$last" != - ] || last=$2
+    [ $1 != ra ] || [ "$(mode)" = "$last" ] || fail "$what: lan-mode"
+    share resume
+    [ "$(committed ra)" = relay ] && [ "$(committed ra_lifetime)" = 600 ] && [ "$(uci changes dhcp)" = "dhcp.lan.$1='$last'" ] ||
+        fail "$what: not their last change"
+done
+# the DNS list during a pause: the pause's own values defer nothing; another value of ra or ra_lifetime someone staged
+# (theirs, which the pause keeps) defers it, with a decision after it too
+for t in "ra hybrid" "ra_lifetime 1800" "ra hybrid decision"; do
+    set -- $t
+    printf "config dhcp 'lan'\n\toption interface 'lan'\n\toption ra 'relay'\n\toption dhcpv6 'server'\n" > /etc/config/dhcp
+    uci revert dhcp
+    share pause
+    dns6_extra=2001:db8::56; publish_dns6 || fail "$t: publish_dns6 during the pause alone"
+    uci set "dhcp.lan.$1=$2"
+    [ "${3:-}" != decision ] || share pause
+    dns6_extra=2001:db8::57; if publish_dns6; then fail "$t: published over someone's staged $1=$2 during the pause"; fi
+    share resume
+    [ "$(uci changes dhcp)" = "dhcp.lan.$1='$2'" ] || fail "$t: their value after the resume"
 done
 echo PASS
 """

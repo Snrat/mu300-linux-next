@@ -795,15 +795,36 @@ shell watcher, which ran a full locked `wifi-client` per line (6 for one RA, 2 f
   reverted. The boot service resumes a pause a crash or a reboot left. A pause holds only while it is in effect where
   odhcpd reads `dhcp.lan`: a server - the `ra` it staged, or a server LAN's own, over which it stages none - with the
   lifetime it staged. A record whose staging a reboot forgot, someone reverted, or covered with a value of their own is
-  made anew from `dhcp.lan`'s own values - what the resume would give back, read from `/etc/config` - and staged again,
-  a server wherever odhcpd would not serve one. Before, one staged value in effect counted as a pause: a `uci set` of
-  `ra=relay` committed with `uci commit` during the pause (relay/`0`/mark committed) kept a "pause" that did nothing -
-  relay passes the carrier's router lifetime on - while the status said the clients' IPv6 was paused; it is staged
-  again now, its record with the LAN's own lifetime rather than the committed `0` (found in the fifth review). The first
-  version of that rule still left a server LAN's pause, which stages its lifetime alone, without a look at `ra`: LuCI's
-  `relay` or `hybrid` committed over it, or a `uci set` of `ra=relay` committed with `uci commit`, kept such a "pause"
-  (also through the relay's respawn) while odhcpd relayed (found in the check of the fifth review's fixes); a server is
-  staged over it now, and over another `ra` someone staged there. While a pause is recorded the LAN's mode is
+  made anew from `dhcp.lan`'s own values - what the resume would give back: the committed ones, or a value someone
+  else staged - and staged again, a server wherever odhcpd would not serve one; what a commit took of the old pause is
+  undone first. Before, one staged value in effect counted as a pause: a `uci set` of `ra=relay` committed with
+  `uci commit` during the pause (relay/`0`/mark committed) kept a "pause" that did nothing - relay passes the
+  carrier's router lifetime on - while the status said the clients' IPv6 was paused; it is staged again now, its record
+  with the LAN's own lifetime rather than the committed `0` (found in the fifth review). The first version of that rule
+  still left a server LAN's pause, which stages its lifetime alone, without a look at `ra`: LuCI's `relay` or `hybrid`
+  committed over it, or a `uci set` of `ra=relay` committed with `uci commit`, kept such a "pause" (also through the
+  relay's respawn) while odhcpd relayed (found in the check of the fifth review's fixes); a server is staged over it
+  now, and over another `ra` someone staged there. A value of `ra` or `ra_lifetime` someone else stages with
+  `uci set` or `uci delete`, before the pause or during it, is theirs: a record made anew takes it for `dhcp.lan`'s
+  own (a later `uci commit` takes it along with the pause, and the resume gives it back), and the resume, after its
+  revert, stages it again, so one never committed is still staged after it. Theirs is their last change of each key,
+  whatever its value: the record also keeps each key's changes as the pause left them (those there before it, then
+  its own) and someone else's last among them, so a change after them is theirs - a `uci set` of `ra=server` after one
+  of `hybrid` too - and where the change files no longer begin with them (a commit, a revert of the key, a reboot: uci
+  only appends a change, and takes every change of a key at once) every change of the key there is theirs - staged
+  again after the resume's undo, as a set to the pause's value still committed before it would stage nothing; before a
+  pause every staged change is someone else's, a server or a lifetime 0 too. Only a record without them (from before
+  them, or one whose staging someone's change came into, saved between its view and its save) takes a set to the
+  pause's own values (`ra` server, `ra_lifetime` 0) for the pause's, as a committed pair with the mark is taken. Before,
+  every such set counted as the pause's: a `uci set` of `ra=hybrid` and then of `ra=server` during the pause, without
+  a decision in between, had the resume stage the `hybrid` they had replaced, which odhcpd then served, and a lifetime
+  0 of the user's staged before the pause was dropped (found in the third check of the fifth review's fixes). Before
+  that, the record was made anew from what
+  was committed and the pause staged over the user's value: a `uci commit` after that decision committed the pause's
+  values, which the resume replaced with the committed ones - a `uci set` of `ra=hybrid` on a relay LAN, of `relay` or
+  `hybrid` on a server LAN, or of `ra_lifetime=1800` was lost - and the resume's revert dropped such a value staged
+  without a commit (found in the second check of the fifth review's fixes). A staged rename of these options, which
+  nobody makes, is still reverted with them. While a pause is recorded the LAN's mode is
   `dhcp.lan`'s own in the same sense (`mu300-uplink-share lan-mode`, which `ndp-learn` reads at each use): a
   server/NAT6 mode the user commits in LuCI during the pause counts from the daemon's next decision - its ULA is the
   LAN's IPv6, shared through the Wi-Fi, and the pause is given back. That decision is not immediate: the daemon decides
@@ -828,8 +849,12 @@ shell watcher, which ran a full locked `wifi-client` per line (6 for one RA, 2 f
   counts as not relayed until the pause is over; `hybrid` counts as relayed, as odhcpd resolves it to relay): it keeps
   a renumbering's withdrawal pending and sends it after
   the resume (during the pause `ra-deprecate`'s router lifetime would give the clients their default route back). The
-  DNS publication only checks that the record exists, to know the staged lines are the pause's, and is deferred by
-  any other pending `dhcp` change.
+  DNS publication only checks that the record exists, to leave out staged lines that set the pause's own values
+  (`dhcp.lan.ra='server'`, `ra_lifetime='0'`, the mark) - whoever staged them, a reload then applies nothing else - and
+  is deferred by any other pending `dhcp` change, another value of those keys too, which the pause keeps as someone
+  else's. Before, every staged `ra` and `ra_lifetime` line counted as the pause's while the record
+  existed: a `uci set` of `ra=hybrid` during the pause let it reload odhcpd, which then relayed the carrier's router
+  lifetime until the daemon's next decision (found in the third check of the fifth review's fixes).
 * **Router solicitation.** The kernel solicits an RA only when a link first becomes ready, not when it comes back nor
   when the station joins again in the same boot (measured with netns/veth on 5.15; 6.18's addrconf does the same), so
   after a roam or a second join `wlan0` waited for the router's next unsolicited RA, minutes, and the LAN was paused

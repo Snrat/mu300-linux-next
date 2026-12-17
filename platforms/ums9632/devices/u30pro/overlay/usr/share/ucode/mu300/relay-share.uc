@@ -124,8 +124,10 @@ export function ensure_companion(c, net) {
     return true;
 };
 
-// the LAN's IPv6 paused, and still: the record, and what the pause staged still in dhcp.lan (a reboot forgets the
-// staging, someone may revert it: then the record is no pause - mu300.uplink-share's pause() tells them apart the same way)
+// the LAN's IPv6 paused, and still (share.held): a valid record and the pause in effect where odhcpd reads dhcp.lan - a
+// server (the ra it staged, or a server LAN's own) with the lifetime it staged. A reboot forgets the staging, someone may
+// revert it or put a value of their own over it (LuCI's relay over a server LAN's pause, which staged no ra, too): then
+// the record is no pause, and mu300.uplink-share's pause() makes it anew from dhcp.lan's own and stages it again
 function held(env) {
     return share.held(env);
 }

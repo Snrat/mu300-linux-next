@@ -151,10 +151,13 @@ report() {
 # odhcpd announce its own resolver. peerdns=0 publishes nothing. The list is
 # committed alone (mu300-uplink-share commit-list): whatever is staged in dhcp
 # stays staged. The LAN's IPv6 paused (mu300.uplink-share: a Wi-Fi uplink
-# without IPv6, while its record exists) stages dhcp.lan.ra, ra_lifetime and
-# mu300_lan6_pause, which are not another editor's and are not committed with
-# the list. (uci -t DIR would commit them: libuci keeps /tmp/.uci in the delta
-# path, applies it at the load and writes it into the commit.)
+# without IPv6, while its record exists) stages dhcp.lan.ra server, ra_lifetime
+# 0 and mu300_lan6_pause, which are not committed with the list: changes that
+# set these values are left out (a reload then applies nothing else, whoever
+# staged them); any other value of the two keys is another editor's (the pause
+# keeps it as theirs) and defers it. (uci -t DIR would commit them: libuci
+# keeps /tmp/.uci in the delta path, applies it at the load and writes it into
+# the commit.)
 LAN6_PAUSE=${MU300_LAN6_PAUSE:-/etc/mu300/lan6-pause}
 publish_dns6() {
 	local current pending
@@ -166,7 +169,7 @@ publish_dns6() {
 	[ "$current" != "${dns6_extra-}" ] || return 0
 	pending=$(uci -q changes dhcp)
 	[ ! -e "$LAN6_PAUSE" ] || pending=$(printf '%s\n' "$pending" |
-		grep -v -e '^dhcp\.lan\.ra=' -e '^dhcp\.lan\.ra_lifetime=' -e '^dhcp\.lan\.mu300_lan6_pause=')
+		grep -v -e "^dhcp\.lan\.ra='server'\$" -e "^dhcp\.lan\.ra_lifetime='0'\$" -e '^dhcp\.lan\.mu300_lan6_pause=')
 	if [ -n "$pending" ]; then
 		logger -t "$logtag" "IPv6 DNS publication deferred: dhcp has uncommitted changes"
 		return 1
