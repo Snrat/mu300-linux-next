@@ -325,12 +325,16 @@ echo 'commit-list dhcp' >> "$STUBLOG/calls"''')
     def test_the_lans_ipv6_paused_is_not_another_editors_change(self):
         # a Wi-Fi uplink without IPv6 has the LAN's IPv6 paused (mu300.uplink-share): dhcp.lan.ra, ra_lifetime and its
         # mark staged, its record in /etc/mu300/lan6-pause. The DNS list is published all the same, committed alone
-        # (the pause is not committed with it); anyone else's pending change still defers it
+        # (the pause is not committed with it); anyone else's pending change still defers it - another value of ra or
+        # ra_lifetime too (the pause keeps it as theirs)
         dns, record = self.tmp / 'dns', self.tmp / 'lan6-pause'
         paused = "dhcp.lan.ra='server'\ndhcp.lan.ra_lifetime='0'\ndhcp.lan.mu300_lan6_pause='wifi-client'"
         for shell in self.each_shell():
             for pending, recorded, published in ((paused, True, True), (paused, False, False),
-                                                 (paused + "\ndhcp.lan.dns='mine'", True, False)):
+                                                 (paused + "\ndhcp.lan.dns='mine'", True, False),
+                                                 (paused + "\ndhcp.lan.ra='hybrid'", True, False),
+                                                 (paused + "\ndhcp.lan.ra_lifetime='1800'", True, False),
+                                                 (paused + "\ndhcp.wan.ra='server'", True, False)):
                 with self.subTest(pending=pending, recorded=recorded):
                     self.reply.write_text(self.DUAL)
                     dns.write_text('2001:db8::99')

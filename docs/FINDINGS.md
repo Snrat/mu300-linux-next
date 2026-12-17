@@ -849,8 +849,12 @@ shell watcher, which ran a full locked `wifi-client` per line (6 for one RA, 2 f
   counts as not relayed until the pause is over; `hybrid` counts as relayed, as odhcpd resolves it to relay): it keeps
   a renumbering's withdrawal pending and sends it after
   the resume (during the pause `ra-deprecate`'s router lifetime would give the clients their default route back). The
-  DNS publication only checks that the record exists, to know the staged lines are the pause's, and is deferred by
-  any other pending `dhcp` change.
+  DNS publication only checks that the record exists, to leave out staged lines that set the pause's own values
+  (`dhcp.lan.ra='server'`, `ra_lifetime='0'`, the mark) - whoever staged them, a reload then applies nothing else - and
+  is deferred by any other pending `dhcp` change, another value of those keys too, which the pause keeps as someone
+  else's. Before, every staged `ra` and `ra_lifetime` line counted as the pause's while the record
+  existed: a `uci set` of `ra=hybrid` during the pause let it reload odhcpd, which then relayed the carrier's router
+  lifetime until the daemon's next decision (found in the third check of the fifth review's fixes).
 * **Router solicitation.** The kernel solicits an RA only when a link first becomes ready, not when it comes back nor
   when the station joins again in the same boot (measured with netns/veth on 5.15; 6.18's addrconf does the same), so
   after a roam or a second join `wlan0` waited for the router's next unsolicited RA, minutes, and the LAN was paused

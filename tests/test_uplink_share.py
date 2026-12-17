@@ -514,6 +514,20 @@ for t in "ra hybrid server" "ra_lifetime 1800 0" "ra hybrid server commit" "ra_l
     [ "$(committed ra)" = relay ] && [ "$(committed ra_lifetime)" = 600 ] && [ "$(uci changes dhcp)" = "dhcp.lan.$1='$last'" ] ||
         fail "$what: not their last change"
 done
+# the DNS list during a pause: the pause's own values defer nothing; another value of ra or ra_lifetime someone staged
+# (theirs, which the pause keeps) defers it, with a decision after it too
+for t in "ra hybrid" "ra_lifetime 1800" "ra hybrid decision"; do
+    set -- $t
+    printf "config dhcp 'lan'\n\toption interface 'lan'\n\toption ra 'relay'\n\toption dhcpv6 'server'\n" > /etc/config/dhcp
+    uci revert dhcp
+    share pause
+    dns6_extra=2001:db8::56; publish_dns6 || fail "$t: publish_dns6 during the pause alone"
+    uci set "dhcp.lan.$1=$2"
+    [ "${3:-}" != decision ] || share pause
+    dns6_extra=2001:db8::57; if publish_dns6; then fail "$t: published over someone's staged $1=$2 during the pause"; fi
+    share resume
+    [ "$(uci changes dhcp)" = "dhcp.lan.$1='$2'" ] || fail "$t: their value after the resume"
+done
 echo PASS
 """
 
