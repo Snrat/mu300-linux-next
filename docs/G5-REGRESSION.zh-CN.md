@@ -1086,8 +1086,26 @@ uci set wireless.radio0.phy=phy0; uci -q delete wireless.radio0.path; uci commit
 | 加入的 Wi-Fi 的默认路由输给 SIM（`mu300cell` 自己装 metric 0 的默认路由；原版 #591） | 用户决定 Wi-Fi 优先：`90-mu300` 只在协议是 mu300cell 且没设 metric 时给 wan 设 100，用户设的不动；Wi-Fi 50，Pro 的 wwan 40。运营商的 DNS 服务器经承载走 | `tests/test_cellular_route_metric.py` |
 | U30 Pro 的 Wi-Fi 中继：中继上的设备能进对方内网；规则写死 wlan1 和 wwan；升级后的旧中继没有 IPv6 | 规则同 `wifi-client`；设备名从 netifd 取，网络名从 STA 的配置取（phy0-sta0、不叫 wwan 的网络都行）；升级时 `u30pro-relay-share migrate` 补上 wwan6 | `test_u30pro_relay_share.py`、`test_u30pro_relay_sharing.py`：从没有 wwan6 的旧配置开始跑迁移 |
 
+2026-12-18 对上面三行 Wi-Fi 上行修复做了第四轮复核，确认的问题全部修掉，小问题也一起修了。每块修完后，都由另一个代理对照旧代码复现核对；核对中新发现的问题也已修掉。
+
+| 问题 | 改法 | 依据 |
+|---|---|---|
+| 暂停局域网 IPv6 时，模块自己的 uci 提交会把别人暂存的修改一起写进闪存，`mu300cell-v6` 发布 DNS 列表时还会把暂停本身也写进去（libuci 带自己的暂存目录照样读写 `/tmp/.uci`） | 模块自己的提交按路径加载配置包，只写自己改的键，别人暂存的修改留在暂存区。DNS 列表改走 `mu300-uplink-share commit-list`。防火墙区的记录先落盘再提交，提交失败就撤回 | `tests/test_uplink_share.py` 的 `UciInTheImage` 在 OpenWrt 镜像里用真实的 uci、rpcd 测；夹具的暂存区放在私有的 `/tmp/.uci` |
+| 暂停期间用户自己改 ra（LuCI、手改、命令行），恢复时被改回 relay；别人提交时顺带写进闪存的 `ra_lifetime=0` 恢复后留在闪存里 | 暂停时同时暂存一个标记，只有标记被提交了才算暂停被写进了闪存。恢复时只在提交的 ra 和 ra_lifetime 两个值与暂停时完全一致才改回 ra；暂停写的寿命 0 只要还在闪存里就改回原值 | 镜像里真实的 rpcd 和 uci 各场景。剩下一个分不出来的情况：暂停期间用命令行设成和暂停完全相同的值再提交，会被当作暂停撤回，已写进文档 |
+| 运营商 DNS 的 /32 主机路由把局域网转发到这些地址的流量也拉到承载上 | 主机路由放进 530 表，只有本机自己的流量（`iif lo`）查这张表，而且排在主表里比默认路由更具体的路由之后，所以落在已加入网络子网里的 DNS 仍经那个网络走 | `tests/test_cellular_route_metric.py`：真实 netifd 下 18 项 PASS，断开后路由和规则都清掉 |
+| MU300 收不到 RA 里的路由信息选项（RIO）和路由器优先级（内核配置缺 `CONFIG_IPV6_ROUTER_PREF`、`CONFIG_IPV6_ROUTE_INFO`） | `upstream/mu300-mainline.config` 补上两项，Pro 和原厂内核本来就有。**下次构建要重编 MU300 内核才生效。** wlan0 只接受 /16 及更长的 RIO | `tests/test_kernel_config_route_info.py`。WSL 内核没有这两项，RIO 本身没有在内核上跑过 |
+| 移动数据断开时，开着 IPv6 共享的局域网留着一条失效的 IPv6 默认路由；每次重拨又会来回暂停、恢复，各重载两次 fw4 和 odhcpd | 局域网没有前缀就暂停；前缀消失后先给 10 秒宽限，重拨回来就不动。server/NAT6 模式的局域网按它自己的前缀判断（含 ULA） | 夹具和变异测试；三次重拨从 6 次重载降到 0 次 |
+| 刚连上时 Wi-Fi 的 IPv6 路由在决定之前就排到移动数据前面；`METRIC=0` 关掉 IPv6 还反复重新请求 RA；带源地址的默认路由被当成可用 | 连上时先排在移动数据后面（8192），决定后再提前；跃点限制在 1 到 1023，写入后读回确认；每次跃点变化只重新请求一次 RA；带源地址的默认路由不算可用 | 夹具，以及 `RealEnvironment` 在网络命名空间里用设备的 ucode 测 |
+| `mu300cell-v6.sh` 丢了可执行位 | 恢复 0755，测试检查索引里的权限 | `ProtocolScripts` |
+| 重新加入时，旧的 udhcpc 还活着，它退出时删掉新 udhcpc 的 pid 文件；开机清理在无线仍连着时清掉规则 | 按 `/proc/PID/cmdline` 认准旧的 udhcpc，直接结束；开机时仍连着网络就保留规则 | `tests/test_wifi_client_openwrt.py`；报文测试检查每次加入只剩一个 udhcpc，离开后一个不剩 |
+| 1.3.3 关掉的热点，升级后要不要恢复 | 不做迁移：1.3.3 留下的状态和用户自己在面板上关热点完全一样，迁移会让每次开机都强开用户关掉的热点。原因写进 `docs/FINDINGS.md` | 在 1.3.3 镜像里复测 |
+| U30 Pro 中继：有两个 STA 时规则失效、放行对方内网；LuCI 建的中继拿不到 IPv6；用户关掉或删掉的 IPv6 配套接口被加回；中继进程重启时局域网 IPv6 解除暂停 10 秒；热插拔为不相关的设备也抢锁 | 只认生效的那个 STA，其他 STA 的设备单独挡住；设备出现时补上配套接口并单独提交，别人暂存的修改不提交，暂存了网络或无线修改时不重载 netifd；记录写在网络自己的配置节（`mu300_companion`）；用户关掉或删掉的不再加回；重启时如果暂停还在就保持；tun0、热点和不相关的设备不抢锁 | `test_u30pro_relay_share.py` 各场景和变异测试；`test_u30pro_relay_sharing.py` 从升级后再在 LuCI 加入中继开始测 |
+
 下一轮实机要看的 Wi-Fi 上行部分（离线做不到）：
 
 - U30 Air（SC2355）：真实断开和漫游时的事件、租约续期、真实路由器在 wlan0 上的 RA，以及 procd 下常驻的 `uplink-share`。
 - U30 Pro：LuCI 建的 STA 的真实设备名、net 热插拔是否在关联之前、真实路由器下 odhcp6c 的跃点，以及从 1.3.3 真实升级后的迁移。
 - 两种机型：开了 MLD 监听的接入点后面的 IPv6，以及运营商 DNS 是否拒绝网外查询。
+- MU300 重编内核后：wlan0 是否接受 RIO（/16 及更长）和路由器优先级；真实重拨能否在 10 秒宽限内拿回同一个前缀。
+- 局域网是 server/NAT6 模式时，经 Wi-Fi 走 NAT66 的真实 IPv6 流量；暂停和恢复后 odhcpd 实际发出的 RA。
+- U30 Pro：真实 AIC8800 的 STA、procd 重启中继进程、LuCI 切换协议后 `mu300_companion` 是否保留。
