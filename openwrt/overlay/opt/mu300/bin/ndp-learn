@@ -116,10 +116,11 @@ withdraw_rounds=0
 withdraw_old() {
     local p g= w=
     # Server/NAT6 mode owns its own LAN prefix. Never inject relay RAs there.
-    if [ "$(lan_ra)" != relay ]; then
-        gone=; withdraw=; withdraw_rounds=0
-        return 0
-    fi
+    # hybrid is relayed too (odhcpd resolves it to relay under a relaying master).
+    case $(lan_ra) in
+        relay|hybrid) ;;
+        *) gone=; withdraw=; withdraw_rounds=0; return 0 ;;
+    esac
     for p in $last_prefixes; do
         has_prefix "$p" "$prefixes" || gone="$gone $p"
     done
@@ -164,7 +165,7 @@ withdraw_old() {
 owned_address=
 router_address() {
     local route
-    [ "$(lan_ra)" = relay ] || return 0
+    case $(lan_ra) in relay|hybrid) ;; *) return 0 ;; esac
     [ -n "$prefixes" ] || return 0
     route=$(ip -6 route get 2606:4700:4700::1111 2>/dev/null) || return 0
     case " $route " in *" dev $IFACE "*) ;; *) return 0 ;; esac

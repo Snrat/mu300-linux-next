@@ -70,6 +70,39 @@ class PrefixWithdrawal(ShellTest):
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertEqual((self.tmp / 'ras').read_text().splitlines(), ['paused'] + [f'br-lan 1234 {a}'] * 3)
 
+    def test_a_hybrid_lan_is_relayed_too(self):
+        # odhcpd resolves hybrid to relay under a relaying master: a renumbering is withdrawn and the bearer's address
+        # published on the LAN as for relay - also while a pause's record has the LAN's own 'hybrid' (the withdrawal
+        # then after it)
+        a, b = '2408:1:2:3::/64', '2408:1:2:4::/64'
+        record = self.tmp / 'lan6-pause'
+        line = '{ "by": "wifi-client", "ra": "hybrid", "ra_lifetime": null, "staged_ra": "server", "staged_ra_lifetime": "0" }'
+        publish = self.lib + f"""
+ip() {{ echo '2606:4700:4700::1111 from :: via fe80::1 dev sipa_eth0 src 2408:1:2:3::5 metric 1024'; }}
+prefix_hosts() {{ cat >> "$STUBLOG/published"; }}
+prefixes='{a}'; router_address
+"""
+        for shell in self.each_shell():
+            self.assertEqual(self.run_sequence(shell, [a, b, b, b, b], RA_MODE='hybrid'), [f'br-lan 1234 {a}'] * 3)
+            (self.tmp / 'ras').unlink(missing_ok=True)
+            code = self.lib + '\nlast_prefixes=\n' + f"prefixes='{a}'; withdraw_old; last_prefixes=$prefixes\n"
+            code += f"printf '%s\\n' '{line}' > '{record}'; export RA_MODE=server\n"
+            code += f"prefixes='{b}'; withdraw_old; last_prefixes=$prefixes\n" * 2
+            code += 'echo paused >> "$STUBLOG/ras"\n' + f"rm '{record}'; export RA_MODE=hybrid\n"
+            code += f"prefixes='{b}'; withdraw_old; last_prefixes=$prefixes\n" * 4
+            r = self.sh(shell, code, MU300_RA_DEPRECATE=self.stubs / 'ra-deprecate', MU300_LAN6_PAUSE=record)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual((self.tmp / 'ras').read_text().splitlines(), ['paused'] + [f'br-lan 1234 {a}'] * 3)
+            for mode, recorded, published in (('relay', False, True), ('hybrid', False, True), ('server', False, False),
+                                              ('server', True, True)):
+                with self.subTest(shell=shell, mode=mode, recorded=recorded):
+                    (self.tmp / 'published').unlink(missing_ok=True)
+                    record.write_text(line + '\n') if recorded else record.unlink(missing_ok=True)
+                    r = self.sh(shell, publish, RA_MODE=mode, MU300_LAN6_PAUSE=record)
+                    self.assertEqual(r.returncode, 0, r.stderr)
+                    got = (self.tmp / 'published').read_text().split() if (self.tmp / 'published').exists() else []
+                    self.assertEqual(got, ['2408:1:2:3::5'] if published else [])
+
     def test_multiple_prefixes_return_after_wan_restart(self):
         a, b = '2408:1:2:3::/64', '2408:1:2:4::/64'
         for shell in self.each_shell():
