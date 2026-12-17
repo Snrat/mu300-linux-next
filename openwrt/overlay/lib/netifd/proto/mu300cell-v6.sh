@@ -145,13 +145,16 @@ report() {
 # Mobile, 2026-12-10: a LAN client had a public address and no IPv6 DNS server). The modem's own CGCONTRDP DNS goes
 # into the stateless DHCPv6 server's list instead (no addresses, no prefixes). The list is committed and odhcpd
 # reloaded only when the learned DNS changes, never over another editor's pending dhcp changes; an empty list lets
-# odhcpd announce its own resolver. peerdns=0 publishes nothing. The LAN's IPv6
-# paused (mu300.uplink-share: a Wi-Fi uplink without IPv6) stages dhcp.lan.ra
-# and ra_lifetime, which are not another editor's: the list is then committed
-# from a change directory of its own, so that the pause is not committed with it.
+# odhcpd announce its own resolver. peerdns=0 publishes nothing. The list is
+# committed alone (mu300-uplink-share commit-list): whatever is staged in dhcp
+# stays staged. The LAN's IPv6 paused (mu300.uplink-share: a Wi-Fi uplink
+# without IPv6, while its record exists) stages dhcp.lan.ra, ra_lifetime and
+# mu300_lan6_pause, which are not another editor's and are not committed with
+# the list. (uci -t DIR would commit them: libuci keeps /tmp/.uci in the delta
+# path, applies it at the load and writes it into the commit.)
 LAN6_PAUSE=${MU300_LAN6_PAUSE:-/etc/mu300/lan6-pause}
 publish_dns6() {
-	local current dns pending own=
+	local current pending
 	case "$dns6_publish" in ''|*[!a-zA-Z0-9_]*) return 0 ;; esac
 	[ "$(uci -q get "dhcp.$dns6_publish.dhcpv6")" = server ] || return 0
 	[ "${peerdns:-1}" != 0 ] || return 0
@@ -159,20 +162,13 @@ publish_dns6() {
 	current=$(uci -q get "dhcp.$dns6_publish.dns")
 	[ "$current" != "${dns6_extra-}" ] || return 0
 	pending=$(uci -q changes dhcp)
-	if [ -e "$LAN6_PAUSE" ]; then
-		pending=$(printf '%s\n' "$pending" | grep -v "^dhcp\.lan\.ra\(_lifetime\)\{0,1\}=")
-		own=${MU300_DNS6_UCI:-/var/run/mu300cell-dns6.uci}
-		rm -rf "$own"; mkdir -p "$own"
-	fi
+	[ ! -e "$LAN6_PAUSE" ] || pending=$(printf '%s\n' "$pending" |
+		grep -v -e '^dhcp\.lan\.ra=' -e '^dhcp\.lan\.ra_lifetime=' -e '^dhcp\.lan\.mu300_lan6_pause=')
 	if [ -n "$pending" ]; then
 		logger -t "$logtag" "IPv6 DNS publication deferred: dhcp has uncommitted changes"
 		return 1
 	fi
-	uci -q ${own:+-t "$own"} delete "dhcp.$dns6_publish.dns" || :
-	for dns in ${dns6_extra-}; do
-		uci ${own:+-t "$own"} add_list "dhcp.$dns6_publish.dns=$dns" || return 1
-	done
-	uci ${own:+-t "$own"} commit dhcp || return 1
+	/usr/libexec/mu300-uplink-share commit-list dhcp "$dns6_publish" dns ${dns6_extra-} || return 1
 	/etc/init.d/odhcpd reload || return 1
 	logger -t "$logtag" "downstream IPv6 DNS: ${dns6_extra:-the local resolver}"
 }

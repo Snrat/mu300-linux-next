@@ -238,18 +238,19 @@ proto_send_update() { echo "proto update $*" >>"$STUBLOG/calls"; n=$((${n:-0} + 
     def publish(self, shell, code, **env):
         self.stub('odhcpd', 'echo "odhcpd $*" >> "$STUBLOG/calls"')
         self.stub('uci', '''[ "$1" != -q ] || shift
-if [ "$1" = -t ]; then echo "uci own changes $2" >> "$STUBLOG/calls"; shift 2; fi
 case "$1:$2" in
  get:dhcp.lan.dhcpv6) echo "${MODE:-server}" ;;
  get:dhcp.lan.dns) cat "$STUBLOG/dns" 2>/dev/null ;;
  changes:dhcp) echo "${PENDING:-}" ;;
- delete:dhcp.lan.dns) rm -f "$STUBLOG/dns" ;;
- add_list:*) old=$(cat "$STUBLOG/dns" 2>/dev/null); printf '%s%s%s' "$old" "${old:+ }" "${2#*=}" > "$STUBLOG/dns" ;;
- commit:dhcp) echo 'uci commit dhcp' >> "$STUBLOG/calls" ;;
  *) exit 1 ;;
 esac''')
+        # the list committed alone (mu300.uplink-share's commit-list; tests/test_uplink_share.py runs the real one)
+        self.stub('mu300-uplink-share', '''[ "$1 $2 $3 $4" = "commit-list dhcp lan dns" ] || exit 2
+shift 4; if [ "$#" -gt 0 ]; then printf '%s' "$*" > "$STUBLOG/dns"; else rm -f "$STUBLOG/dns"; fi
+echo 'commit-list dhcp' >> "$STUBLOG/calls"''')
         self.calls.unlink(missing_ok=True)
         functions = self.functions.replace('/etc/init.d/odhcpd', str(self.stubs / 'odhcpd'))
+        functions = functions.replace('/usr/libexec/mu300-uplink-share', str(self.stubs / 'mu300-uplink-share'))
         r = self.sh(shell, functions + self.proto + "dns6_publish=${PUBLISH-lan}; dns6_ready=${READY:-0}\n" + code,
                     **env)
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -270,8 +271,8 @@ esac''')
             dns.unlink(missing_ok=True)
             calls = self.publish(shell, 'refresh_bearer cgev; refresh_bearer renew\n')
             self.assertEqual(dns.read_text(), learned)
-            self.assertEqual((calls.count('uci commit dhcp'), calls.count('odhcpd reload')), (1, 1), calls)
-            self.assertLess(calls.index('proto update wan'), calls.index('uci commit dhcp'))
+            self.assertEqual((calls.count('commit-list dhcp'), calls.count('odhcpd reload')), (1, 1), calls)
+            self.assertLess(calls.index('proto update wan'), calls.index('commit-list dhcp'))
             # a valid read without IPv6 DNS empties the list: odhcpd then announces its own resolver
             self.reply.write_text('+CGCONTRDP: 1,6,internet,10.0.0.1.255.0.0.0,,1.1.1.1,8.8.8.8\n')
             calls = self.publish(shell, 'dns6_extra="' + learned + '"; refresh_bearer cgev\n')
@@ -289,7 +290,7 @@ esac''')
                     dns.write_text('2001:db8::99')
                     calls = self.publish(shell, extra + 'refresh_bearer cgev\n', **env)
                     self.assertEqual(dns.read_text(), '2001:db8::99')
-                    self.assertNotIn('uci commit dhcp', calls)
+                    self.assertNotIn('commit-list dhcp', calls)
                     self.assertNotIn('odhcpd', calls)
             # the bearer must have been read: setup's argument 11 or a complete read_bearer
             dns.write_text('2001:db8::99')
@@ -303,11 +304,11 @@ esac''')
             self.assertEqual(dns.read_text(), '2001:db8::99')
 
     def test_the_lans_ipv6_paused_is_not_another_editors_change(self):
-        # a Wi-Fi uplink without IPv6 has the LAN's IPv6 paused (mu300.uplink-share): dhcp.lan.ra and ra_lifetime staged,
-        # its record in /etc/mu300/lan6-pause. The DNS list is published all the same, committed from a change directory
-        # of its own (the pause is not committed with it); anyone else's pending change still defers it
-        dns, record, own = self.tmp / 'dns', self.tmp / 'lan6-pause', self.tmp / 'own'
-        paused = "dhcp.lan.ra='server'\ndhcp.lan.ra_lifetime='0'"
+        # a Wi-Fi uplink without IPv6 has the LAN's IPv6 paused (mu300.uplink-share): dhcp.lan.ra, ra_lifetime and its
+        # mark staged, its record in /etc/mu300/lan6-pause. The DNS list is published all the same, committed alone
+        # (the pause is not committed with it); anyone else's pending change still defers it
+        dns, record = self.tmp / 'dns', self.tmp / 'lan6-pause'
+        paused = "dhcp.lan.ra='server'\ndhcp.lan.ra_lifetime='0'\ndhcp.lan.mu300_lan6_pause='wifi-client'"
         for shell in self.each_shell():
             for pending, recorded, published in ((paused, True, True), (paused, False, False),
                                                  (paused + "\ndhcp.lan.dns='mine'", True, False)):
@@ -315,13 +316,9 @@ esac''')
                     self.reply.write_text(self.DUAL)
                     dns.write_text('2001:db8::99')
                     record.write_text('{ "by": "wifi-client", "ra": "relay" }\n') if recorded else record.unlink(missing_ok=True)
-                    calls = self.publish(shell, 'refresh_bearer cgev\n', PENDING=pending, MU300_LAN6_PAUSE=record,
-                                         MU300_DNS6_UCI=own)
+                    calls = self.publish(shell, 'refresh_bearer cgev\n', PENDING=pending, MU300_LAN6_PAUSE=record)
                     self.assertEqual(dns.read_text() != '2001:db8::99', published, calls)
-                    self.assertEqual('uci commit dhcp' in calls, published, calls)
-                    if published:
-                        self.assertIn(f'uci own changes {own}', calls)
-                        self.assertTrue(own.is_dir())
+                    self.assertEqual('commit-list dhcp' in calls, published, calls)
 
     def test_setup_argument_counts_as_a_read(self):
         start = SOURCE.index('dns6_extra=${11:-}')
