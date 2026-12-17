@@ -73,8 +73,10 @@ class UplinkShare(unittest.TestCase):
                                              "let staged_ra = ra == 'relay' ? 'server' : null;"),
             'the user\'s own values during a pause stay': ("let marked = r.mark == MARK ? c.get('dhcp', 'lan', MARK) != null : true,",
                                                             "let marked = true,"),
-            'a pair of the user\'s own stays': ("if (r['staged_' + k] != null && c.get('dhcp', 'lan', k) != r['staged_' + k]) paused = false;",
+            'a pair of the user\'s own stays': ("if (r['staged_' + k] != null && c.get('dhcp', 'lan', k) != r['staged_' + k]) pair = false;",
                                                  ""),
+            'the pause\'s lifetime goes beside the user\'s ra': ("            if (k == 'ra' && !pair) continue;",
+                                                                  "            if (!pair) continue;"),
             'the pause is marked': ("    c.set('dhcp', 'lan', MARK, by);\n", ""),
             'a committed mark goes': ("if (r.mark == MARK && marked) { c.delete('dhcp', 'lan', MARK); back = true; }", ""),
             'a failed resume keeps the record': ("        if (back && !c.commit('dhcp')) {", "        if (back && !c.commit('dhcp') && false) {"),
@@ -178,6 +180,42 @@ for how in "uci commit dhcp" "uci -t /tmp/elsewhere commit dhcp"; do
     lan | grep -q "option ra 'relay'" && ! lan | grep -q -e ra_lifetime -e mu300_lan6_pause || fail "$how: not undone"
     [ -z "$(uci changes dhcp)" ] || fail "$how: still staged"
 done
+# the user's ra alone committed with the change files (uci set, uci commit: the pause's lifetime and mark go along):
+# their ra stays, the pause's lifetime goes; their own pair (server, 1800) stays whole
+for ra in relay hybrid disabled; do
+    share pause
+    uci set dhcp.lan.ra=$ra; uci commit dhcp
+    lan | grep -q "option ra_lifetime '0'" || fail "ra=$ra: the pause's lifetime not committed"
+    share resume
+    lan | grep -q "option ra '$ra'" && ! lan | grep -q -e ra_lifetime -e mu300_lan6_pause || fail "the user's ra=$ra"
+    [ -z "$(uci changes dhcp)" ] || fail "ra=$ra: still staged"
+    uci set dhcp.lan.ra=relay; uci commit dhcp
+done
+share pause
+uci set dhcp.lan.ra=server; uci set dhcp.lan.ra_lifetime=1800; uci commit dhcp
+share resume
+lan | grep -q "option ra 'server'" && lan | grep -q "option ra_lifetime '1800'" && ! lan | grep -q mu300_lan6_pause ||
+    fail "the user's server with 1800"
+uci delete dhcp.lan.ra_lifetime; uci set dhcp.lan.ra=relay; uci commit dhcp
+# LuCI (rpcd takes /tmp/.uci out of its sessions' delta path) sets ra after an unrelated commit of the change files
+# took the pause along: the user's ra and leasetime stay, the pause's lifetime and mark go
+mkdir -p /var/run/ubus
+/sbin/ubusd & i=0
+until ubus list >/dev/null 2>&1; do i=$((i + 1)); [ $i -lt 20 ] || fail ubusd; sleep 1; done
+/sbin/rpcd & i=0
+until ubus list uci >/dev/null 2>&1 && ubus list session >/dev/null 2>&1; do i=$((i + 1)); [ $i -lt 20 ] || fail rpcd; sleep 1; done
+share pause
+uci set dhcp.lan.leasetime=12h; uci commit dhcp
+sid=$(ubus call session create '{"timeout":300}' | jsonfilter -e '@.ubus_rpc_session')
+ubus call session grant "{\"ubus_rpc_session\":\"$sid\",\"scope\":\"uci\",\"objects\":[[\"dhcp\",\"read\"],[\"dhcp\",\"write\"]]}"
+[ "$(ubus call uci get "{\"ubus_rpc_session\":\"$sid\",\"config\":\"dhcp\",\"section\":\"lan\",\"option\":\"ra_lifetime\"}" |
+     jsonfilter -e '@.value')" = 0 ] || fail "LuCI does not see the committed pause"
+ubus call uci set "{\"ubus_rpc_session\":\"$sid\",\"config\":\"dhcp\",\"section\":\"lan\",\"values\":{\"ra\":\"relay\"}}"
+ubus call uci commit "{\"ubus_rpc_session\":\"$sid\",\"config\":\"dhcp\"}"
+share resume
+lan | grep -q "option ra 'relay'" && lan | grep -q "option leasetime '12h'" && ! lan | grep -q -e ra_lifetime -e mu300_lan6_pause ||
+    fail "LuCI's ra after a commit of the change files"
+[ -z "$(uci changes dhcp)" ] || fail "LuCI: still staged"
 echo PASS
 """
 

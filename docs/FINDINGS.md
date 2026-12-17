@@ -717,14 +717,21 @@ shell watcher, which ran a full locked `wifi-client` per line (6 for one RA, 2 f
   stages its mark, `dhcp.lan.mu300_lan6_pause`. At the resume each staged key is reverted (uci's own per-option revert:
   the ucode uci module's `revert()` drops every pending change of the package). Only a commit of uci's change files
   (`uci commit`, or a cursor with a save directory of its own) takes the mark into `/etc/config`, and the pause with
-  it: then, while the committed pair is still exactly what the pause staged, `dhcp.lan`'s own come back, and the mark
-  goes. Any other committed value stays. LuCI's sessions (rpcd takes `/tmp/.uci` out of the delta path) and a hand edit
-  never see the staging, so without the mark committed whatever is committed is the user's own choice - `ra=server`,
-  or the very pair the pause staged, too - also after a reboot has dropped the staging. The one case it cannot tell
-  apart: a `uci set` of exactly the staged values committed with `uci commit` while paused writes the same lines as a
-  committed pause, and is undone like one. A record from before the mark takes a committed pair that is exactly the
-  staged one for the pause; one a power loss left empty or cut only has the staged values reverted. The boot service
-  resumes a pause a crash or a reboot left.
+  it: then the pause's `ra_lifetime=0`, wherever it is still committed, gives way to `dhcp.lan`'s own, its `ra` only
+  while the committed pair is still exactly what the pause staged, and the mark goes. Any other committed value stays:
+  a `uci set` of `ra` alone during the pause (`relay`, `hybrid`, `disabled`) committed with `uci commit`, or an
+  unrelated `uci commit dhcp` followed by LuCI's `ra`, keeps the user's `ra` and loses the pause's lifetime, which in
+  the flash would take effect whenever odhcpd serves the LAN (`hybrid` without a relaying master, a later switch to
+  server: router lifetime 0, no IPv6 default route for the clients). The first version of the mark restored nothing
+  unless the whole pair was the staged one and left that lifetime there (found in the fourth review's check). LuCI's
+  sessions (rpcd takes `/tmp/.uci` out of the delta path) and a hand edit never see the staging, so without the mark
+  committed whatever is committed is the user's own choice - `ra=server`, or the very pair the pause staged, too -
+  also after a reboot has dropped the staging. What it cannot tell apart once the mark is committed: a `uci set` of
+  exactly the staged values (or of `ra_lifetime=0`) committed with `uci commit` while paused writes the same lines as a
+  committed pause, and is undone like one; and a committed `server` with a lifetime of the user's own stays a server
+  (their `uci set` of both, committed so), even when only the lifetime was theirs. A record from before the mark takes
+  committed values for the pause's by the same rule; one a power loss left empty or cut only has the staged values
+  reverted. The boot service resumes a pause a crash or a reboot left.
 * **Commits of its own.** The resume, the wan zone's entry and `mu300cell-v6.sh`'s DNS list (through
   `mu300-uplink-share commit-list`) load their package by its path in `/etc/config`, which libuci takes for a file
   without change files: the commit writes only their own keys, and every staged change - the pause, another editor's -

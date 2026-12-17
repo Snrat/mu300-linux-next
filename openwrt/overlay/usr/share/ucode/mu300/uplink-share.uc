@@ -281,13 +281,16 @@ export function record(env) {
     try { r = json(env.read(RECORD) || ''); } catch (e) { r = null; }
     return type(r) == 'object' && r.ra in ['relay', 'server', 'hybrid'] ? r : null;
 };
-// resume(ENV): the staged settings reverted. Someone committed the pause - its MARK is in /etc/config - while the
-// committed pair is still exactly what it staged: dhcp.lan's own back; the mark goes in any case; both in a commit of
-// these keys alone (env.cursor('dhcp'): every other change staged in dhcp stays staged, uncommitted). Any other
-// committed value is someone's choice and stays, and without the mark committed whatever is committed is the user's -
-// the pause's own values too (LuCI's sessions and a hand edit never see the staging). A record from before the mark
-// takes the committed pair, when it is exactly the staged one, for the pause. A record that is not one only has the
-// staged values reverted. The record goes only once that commit is done (false until then: the next resume tries again).
+// resume(ENV): the staged settings reverted. Someone committed the pause - its MARK is in /etc/config: the lifetime it
+// staged, wherever it is still committed, gives way to dhcp.lan's own (a commit of the change files that took it along
+// with another ra - the user's, which stays - would leave it in the flash, and it takes effect whenever odhcpd serves
+// the LAN); its ra only while the committed pair is still exactly the staged one (a server with a lifetime of the
+// user's own is their choice); the mark goes in any case; all in a commit of these keys alone (env.cursor('dhcp'):
+// every other change staged in dhcp stays staged, uncommitted). Any other committed value is someone's choice and
+// stays, and without the mark committed whatever is committed is the user's - the pause's own values too (LuCI's
+// sessions and a hand edit never see the staging). A record from before the mark takes committed values for the
+// pause's by the same rule. A record that is not one only has the staged values reverted. The record goes only once
+// that commit is done (false until then: the next resume tries again).
 export function resume(env) {
     if (!env.exists(RECORD)) return false;
     let r = record(env);
@@ -297,11 +300,13 @@ export function resume(env) {
     env.exec('uci -q revert dhcp.lan.' + MARK);
     let c = r ? env.cursor('dhcp') : null;
     if (c) {
-        let marked = r.mark == MARK ? c.get('dhcp', 'lan', MARK) != null : true, paused = marked, back = false;
+        let marked = r.mark == MARK ? c.get('dhcp', 'lan', MARK) != null : true, pair = true, back = false;
         for (let k in ['ra', 'ra_lifetime'])
-            if (r['staged_' + k] != null && c.get('dhcp', 'lan', k) != r['staged_' + k]) paused = false;
+            if (r['staged_' + k] != null && c.get('dhcp', 'lan', k) != r['staged_' + k]) pair = false;
         for (let k in ['ra', 'ra_lifetime']) {
-            if (!paused || r['staged_' + k] == null || r[k] == r['staged_' + k]) continue;
+            let staged = r['staged_' + k];
+            if (!marked || staged == null || r[k] == staged || c.get('dhcp', 'lan', k) != staged) continue;
+            if (k == 'ra' && !pair) continue;
             if (r[k] != null) c.set('dhcp', 'lan', k, r[k]); else c.delete('dhcp', 'lan', k);
             back = true;
         }

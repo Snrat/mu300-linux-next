@@ -269,6 +269,28 @@ eq(committed().get('dhcp', 'lan', share.MARK), 'wifi-client', 'the mark committe
 share.resume(env);
 eq(map(['ra', 'ra_lifetime', share.MARK], k => committed().get('dhcp', 'lan', k)), ['server', '1800', null],
    'the user\'s pair in a commit of the change files stays, the mark goes');
+// an ra of the user's own alone in such a commit (uci set, uci commit): theirs stays, the pause's lifetime goes (left in
+// the flash, it would take effect whenever odhcpd serves the LAN); the LAN's own lifetime comes back
+for (let t in [['relay', null], ['hybrid', null], ['disabled', null], ['relay', '600']]) {
+    configure();
+    if (t[1]) { c = committed(); c.set('dhcp', 'lan', 'ra_lifetime', t[1]); c.commit('dhcp'); }
+    share.pause(env, 'wifi-client');
+    c = shared(); c.set('dhcp', 'lan', 'ra', t[0]); c.commit('dhcp');
+    eq(map(['ra', 'ra_lifetime', share.MARK], k => committed().get('dhcp', 'lan', k)), [t[0], '0', 'wifi-client'],
+       'the pause\'s lifetime and mark committed with ra ' + t[0]);
+    share.resume(env);
+    eq([...map(['ra', 'ra_lifetime', share.MARK], k => committed().get('dhcp', 'lan', k)), length(staged() || [])], [...t, null, 0],
+       sprintf('the user\'s ra %s stays, the lifetime is the LAN\'s own (%J)', t[0], t[1]));
+}
+// an unrelated commit of the change files during the pause (the pause and its mark go along), then LuCI's ra (its
+// session sees that commit): the user's ra and the unrelated change stay, the pause's lifetime and mark go
+configure();
+share.pause(env, 'wifi-client');
+c = shared(); c.set('dhcp', 'lan', 'leasetime', '12h'); c.commit('dhcp');
+c = committed(); c.set('dhcp', 'lan', 'ra', 'relay'); c.commit('dhcp');
+share.resume(env);
+eq([...map(['ra', 'ra_lifetime', share.MARK, 'leasetime'], k => committed().get('dhcp', 'lan', k)), length(staged() || [])],
+   ['relay', null, null, '12h', 0], 'LuCI\'s ra after an unrelated commit of the change files: the pause\'s lifetime gone');
 // the pause committed by a cursor with a save directory of its own (libuci applies /tmp/.uci and flushes only its
 // own): undone, the staging reverted
 configure();
@@ -287,13 +309,15 @@ check(!share.resume(env) && fs.access(dir + share.RECORD), 'not undone: the reco
 refuse_commit = false;
 check(share.resume(env) && !fs.access(dir + share.RECORD), 'resumed at the next one');
 eq(map(['ra', 'ra_lifetime', share.MARK], k => committed().get('dhcp', 'lan', k)), ['relay', null, null], 'and undone');
-// a record from before the mark: a committed pair exactly as the pause staged it is the pause's, anything else not
-for (let pair in [['server', '0'], ['server', null]]) {
+// a record from before the mark: committed values taken for the pause's by the same rule (its lifetime goes, its ra
+// only with the whole pair)
+for (let t in [[['server', '0'], ['relay', null]], [['server', null], ['server', null]], [['hybrid', '0'], ['hybrid', null]]]) {
+    let pair = t[0];
     configure();
     c = committed(); c.set('dhcp', 'lan', 'ra', pair[0]); if (pair[1]) c.set('dhcp', 'lan', 'ra_lifetime', pair[1]); c.commit('dhcp');
     fs.writefile(dir + share.RECORD, '{ "by": "wifi-client", "ra": "relay", "ra_lifetime": null, "staged_ra": "server", "staged_ra_lifetime": "0" }\n');
     share.resume(env);
-    eq([committed().get('dhcp', 'lan', 'ra'), committed().get('dhcp', 'lan', 'ra_lifetime')], pair[1] ? ['relay', null] : pair,
+    eq([committed().get('dhcp', 'lan', 'ra'), committed().get('dhcp', 'lan', 'ra_lifetime')], t[1],
        sprintf('a record from before the mark, %J committed', pair));
 }
 configure();
