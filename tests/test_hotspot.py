@@ -1,10 +1,17 @@
 """AP selection is shared and quick actions cannot disable arbitrary radios."""
+import os
 import re
 import json
-from helpers import TOP, ShellTest
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from helpers import TOP, ShellTest, ucode
 
 APP=TOP/'openwrt/luci-app-mu300'
 LIB=APP/'root/usr/libexec/unisoc-modem'
+UCODE=ucode()
 
 
 class Hotspot(ShellTest):
@@ -52,3 +59,32 @@ class Hotspot(ShellTest):
         info=(APP/'root/usr/share/ucode/mu300/dash.uc').read_text()
         self.assertIn('hotspot.status(',info)
         self.assertNotIn('wireless.radio0.',info)
+
+
+@unittest.skipUnless(UCODE, 'native ucode with fs/uci modules required')
+class HotspotModule(unittest.TestCase):
+    def test_selection_and_switch(self):
+        # tests/hotspot.uc on a copy of the module whose record of an owed hotspot (wifi-client's, which a saved
+        # switch-on of the first wifi-iface removes) is the test root's, and with its libuci files there too: a run
+        # never touches the host's /etc or /tmp
+        script=TOP/'tests/hotspot.uc'
+        self.assertNotRegex(script.read_text(encoding='utf-8'),r"'/(etc|run|tmp)/")
+        with tempfile.TemporaryDirectory(prefix='hotspot-module-') as tmp:
+            root=Path(tmp)
+            module=(LIB/'hotspot.uc').read_text(encoding='utf-8')
+            self.assertIn("'/etc/mu300/wifi-client-had-ap'",module)
+            module=module.replace("'/etc/mu300/wifi-client-had-ap'",json.dumps(str(root/'wifi-client-had-ap')))
+            self.assertNotRegex(module,r"'/(etc|run|tmp)/")
+            (root/'hotspot.uc').write_text(module,encoding='utf-8')
+            r=subprocess.run(UCODE+['-L',f'{root}/*.uc',str(script)],env=dict(os.environ,TEST_ROOT=tmp),
+                             capture_output=True,text=True,timeout=60)
+            self.assertEqual(r.returncode,0,r.stdout+r.stderr)
+            self.assertRegex(r.stdout,r'^hotspot: \d+ checks passed\n$')
+            self.assertIn("option disabled '0'",(root/'uci/wireless').read_text())
+            # without a test root it stops before anything
+            shutil.rmtree(root/'uci')
+            r=subprocess.run(UCODE+['-L',f'{root}/*.uc',str(script)],env={k:v for k,v in os.environ.items()
+                             if k!='TEST_ROOT'},capture_output=True,text=True,timeout=60)
+            self.assertNotEqual(r.returncode,0)
+            self.assertIn('FAIL TEST_ROOT',r.stderr)
+            self.assertFalse((root/'uci').exists())

@@ -3,6 +3,10 @@ import * as fs from 'fs';
 import { cursor } from 'uci';
 let n=0;
 function check(ok,label) { if(!ok)die('FAIL '+label+'\n');n++; }
+// tests/test_hotspot.py runs this on a copy of the module whose record of an owed hotspot is in TEST_ROOT: by hand
+// against the real module, a switch-on would remove the host's /etc/mu300/wifi-client-had-ap
+let root=getenv('TEST_ROOT');
+check(root && fs.stat(root)?.type=='directory','TEST_ROOT (run through tests/test_hotspot.py)');
 function fixture() {
     let data={radio0:{'.type':'wifi-device',disabled:'0',channel:'1'},
         radio1:{'.type':'wifi-device',disabled:'0',channel:'36'},
@@ -70,15 +74,17 @@ check(!h.status(f.c,{},null,'wlan0').available,'missing radio rejected');
 delete f.data.ap;
 check(!h.status(f.c,{},null,'wlan0').available,'no AP rejected');
 check(!h.set(f.c,'on',{},null,'wlan0',f.reload).ok,'invalid parameter rejected');
-// Exercise real libuci commit/revert semantics in an isolated configuration.
-let pipe=fs.popen('mktemp -d /tmp/mu300-hotspot-test.XXXXXX','r');
-let dir=trim(pipe.read('all'));pipe.close();
-check(match(dir,/^\/tmp\/mu300-hotspot-test\.[a-zA-Z0-9]+$/),'private UCI fixture');
+// Exercise real libuci commit/revert semantics in an isolated configuration: in the test root, with wifi-client's
+// record of an owed hotspot, which the switch-on of the first wifi-iface removes (the module's copy there has it).
+let dir=root+'/uci', owed=root+'/wifi-client-had-ap';
+fs.mkdir(dir,448);
 fs.mkdir(dir+'/delta',448);
+fs.writefile(owed,'');
 fs.writefile(dir+'/wireless', "config wifi-device 'r1'\n option disabled '0'\nconfig wifi-iface 'ap1'\n option device 'r1'\n option mode 'ap'\n option ifname 'wlan0'\n option disabled '1'\n option ssid 'Test only'\n option key 'fixture-secret'\nconfig wifi-iface 'ap2'\n option device 'r1'\n option mode 'ap'\n option disabled '1'\n");
 let c=cursor(dir,dir+'/delta'), calls=0;
 r=h.set(c,true,{},'ap1','wlan0',()=>{calls++;return true;});
 check(r.ok && calls==1,'real UCI commit');
+check(!fs.access(owed),'owed hotspot settled in the test root');
 c=cursor(dir,dir+'/delta');
 check(c.get('wireless','ap1','disabled')=='0' && c.get('wireless','ap2','disabled')=='1','only selected AP saved');
 check(c.get('wireless','ap1','key')=='fixture-secret','password untouched');
