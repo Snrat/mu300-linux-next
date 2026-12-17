@@ -25,18 +25,26 @@ let cur = () => cursor(dir + '/config');
 let committed = () => { let c = cursor(dir + '/config'); for (let p in ['wireless', 'network', 'firewall', 'dhcp', 'unisoc_modem']) c.load(dir + '/config/' + p); return c; };
 
 // netifd (wireless status: NETIFD, the STA section's device; interfaces: up/down in AUTOSTART, those of the committed
-// configuration exist), procd, fw4 (DATA: the relay's rules; OTHERS: other services'), nft, the kernel (K, ROUTE4)
-let netifd, autostart, devices, refuse, fw4, data, others, instance, calls, cmds, K, route4, timers, listeners;
+// configuration exist, lan on br-lan), procd, fw4 (DATA: the relay's rules; OTHERS: other services'), nft, the kernel
+// (K, ROUTE4; LAN6: the LAN's IPv6 prefix route - relayed, the carrier's /64, which ndp-learn routes to br-lan while
+// mobile data has its bearer; none: mobile data off)
+const LAN6 = { family: 10, oif: 'br-lan', table: 254, type: 1, dst: '2001:db8:c::/64', priority: 128 };
+let netifd, autostart, devices, refuse, fw4, data, others, instance, calls, cmds, K, lan6, route4, timers, listeners;
 function reset() {
     netifd = {}; autostart = {}; devices = {}; refuse = false; fw4 = true; data = null; others = {}; instance = null;
-    calls = []; cmds = []; K = { addrs: [], routes: [] }; route4 = null; timers = []; listeners = [];
+    calls = []; cmds = []; K = { addrs: [], routes: [] }; lan6 = [LAN6]; route4 = null; timers = []; listeners = [];
 }
 reset();
 let bus = { call: function(object, method, args) {
     push(calls, object + ' ' + method);
     if (object == 'network.wireless') return { radio0: { interfaces: map(keys(netifd), s => ({ section: s, ifname: netifd[s] })) } };
     let m = match(object, /^network\.interface\.(.+)$/);
-    if (m && method == 'status') return committed().get('network', m[1]) == 'interface' ? { up: true, autostart: autostart[m[1]] ?? true } : null;
+    if (m && method == 'status') {
+        if (committed().get('network', m[1]) != 'interface') return null;
+        let status = { up: true, autostart: autostart[m[1]] ?? true };
+        if (m[1] == 'lan') status.l3_device = 'br-lan';
+        return status;
+    }
     if (m && method in ['up', 'down']) { autostart[m[1]] = method == 'up'; return null; }
     if (object == 'service' && method == 'set') {
         if (args.instances) instance = args; else if (args.name == P.svc) data = args; else others[args.name] = args;
@@ -80,7 +88,7 @@ let env = { bus,
         }
         return cmd == 'fw4 -q reload' && refuse ? 1 : 0;
     },
-    kernel: () => K,
+    kernel: () => ({ addrs: K.addrs, routes: [...K.routes, ...lan6] }),
     route4: () => route4,
     sysctl: (dev, key, value) => null,
     exists: path => match(path, /^\/sys\/class\/net\//) ? !!devices[substr(path, 15)] : fs.access(dir + path),
@@ -133,7 +141,10 @@ function configure(wireless, network, zones) {
     fs.unlink(dir + share.RECORD);
     reset();
 }
-function commit(c) { for (let p in ['network', 'firewall', 'wireless', 'unisoc_modem']) if (length(c.changes(p) || [])) c.commit(p); }
+// a scenario's edits on a committed() cursor saved: every package, as libuci records no changes for one loaded by its
+// path (changes() is {}) and its commit writes what was set on it, nothing staged. Never the shared view (cur()): its
+// commit would take whatever /tmp/.uci has staged in the package too.
+function commit(c) { for (let p in ['network', 'firewall', 'wireless', 'unisoc_modem']) c.commit(p); }
 // the relay page's STA; LuCI's "Join network" (no ifname, a network of its own name); the image's wwan and wwan6
 const PAGE_STA = "config wifi-iface 'wwan'\n\toption mode 'sta'\n\toption device 'radio0'\n\toption network 'wwan'\n\toption ifname 'wlan1'\n\toption ssid 'Hotel'\n";
 const LUCI_STA = "config wifi-iface 'wifinet1'\n\toption mode 'sta'\n\toption device 'radio0'\n\toption network 'home'\n\toption ssid 'Home'\n";
@@ -213,7 +224,7 @@ scenario('the companion', function() {
           'none for lan, for a network outside the wan zone, for a DHCPv6 network');
     eq([c.get('network', 'lan6'), c.get('network', 'away6'), c.get('network', 'v6only6')], [null, null, null], 'nothing added');
     // one the user removed stays removed (pro-relay#4)
-    c = cur(); relay.ensure_companion(c, 'home'); commit(c);
+    c = committed(); relay.ensure_companion(c, 'home'); commit(c);
     c = committed(); c.delete('network', 'home6'); c.set('firewall', 'wan', 'network', filter(c.get('firewall', 'wan', 'network'), n => n != 'home6'));
     c.commit('network'); c.commit('firewall');
     c = cur();
@@ -226,29 +237,63 @@ scenario('the migration', function() {
     configure(LUCI_STA + "config wifi-iface 'old'\n\toption mode 'sta'\n\toption device 'radio0'\n\toption network 'trip'\n\toption disabled '1'\n",
               "config interface 'home'\n\toption proto 'dhcp'\nconfig interface 'trip'\n\toption proto 'dhcp'\n",
               replace(ZONES, "\tlist network 'home'\n", "\tlist network 'home'\n\tlist network 'trip'\n"));
-    check(relay.migrate(cur()), 'migrated');
+    check(relay.migrate(env), 'migrated');
     let c = committed();
     eq([c.get('network', 'home6', 'device'), relay.companion(c, 'home'), c.get('network', 'trip6'), c.get('network', 'home', relay.NOTE)],
        ['@home', 'home6', null, 'home6'], 'the relay\'s network only, committed and noted');
-    check(!relay.migrate(cur()), 'the migration again: nothing');
+    check(!relay.migrate(env), 'the migration again: nothing');
     // the classic "wwan wwan6" (mobile data preferred): wwan6 is the companion, no wwan66
     configure("config wifi-iface 'wwan'\n\toption mode 'sta'\n\toption device 'radio0'\n\toption network 'wwan wwan6'\n\toption ifname 'wlan1'\n",
               "config interface 'wwan'\n\toption proto 'dhcp'\n\toption metric '200'\nconfig interface 'wwan6'\n\toption proto 'dhcpv6'\n");
-    relay.migrate(cur());
+    relay.migrate(env);
     c = committed();
     eq([c.get('network', 'wwan66'), relay.relay(c, null).companion, c.get('network', 'wwan', relay.NOTE)], [null, 'wwan6', 'wwan6'],
        'the user\'s wwan6 is the companion');
     // an STA in lan (a bridged client): no lan6
     configure("config wifi-iface 'cb'\n\toption mode 'sta'\n\toption device 'radio0'\n\toption network 'lan'\n\toption wds '1'\n", "");
-    check(!relay.migrate(cur()) && committed().get('network', 'lan6') == null, 'no companion for lan');
+    check(!relay.migrate(env) && committed().get('network', 'lan6') == null, 'no companion for lan');
+    // a fresh image's first boot, before the radio's detection has written its wireless configuration: noted all the same
+    configure("", IMAGE_NET, ZONES_WWAN2); fs.unlink(dir + '/config/wireless');
+    check(relay.migrate(env) && committed().get('network', 'wwan', relay.NOTE) == 'wwan6', 'no wireless configuration yet: noted');
     // a fresh image: wwan6 shipped, no STA yet - noted, so that removing it before ever relaying is kept too
     configure("", IMAGE_NET, ZONES_WWAN2);
-    check(relay.migrate(cur()), 'the shipped companion noted');
+    check(relay.migrate(env), 'the shipped companion noted');
     eq(committed().get('network', 'wwan', relay.NOTE), 'wwan6', 'wwan noted');
     c = committed(); c.delete('network', 'wwan6'); c.commit('network');
     native.dispatch(cur(), bus, 'connect', ['Hotel', 'hotel-key', 'psk2'], env);
     eq([committed().get('wireless', 'wwan', 'network'), committed().get('network', 'wwan6')], ['wwan', null],
        'the relay page connects without bringing back the companion the user removed');
+});
+
+// ---- the migration with changes someone has staged (a hand-run migrate, a defaults script that leaves its changes
+// staged): committed alone, as the device's companion is - theirs still staged, not committed
+scenario('the migration with changes staged', function() {
+    configure(LUCI_STA, "config interface 'home'\n\toption proto 'dhcp'\n");
+    let c = cur(); c.set('network', 'lan', 'ipaddr', '10.9.9.1'); c.set('firewall', 'wan', 'input', 'ACCEPT');
+    c.save('network'); c.save('firewall');
+    check(relay.migrate(env), 'migrated');
+    c = committed();
+    eq([c.get('network', 'home6', 'proto'), c.get('network', 'home', relay.NOTE), index(c.get('firewall', 'wan', 'network'), 'home6') >= 0,
+        c.get('network', 'lan', 'ipaddr'), c.get('firewall', 'wan', 'input')], ['dhcpv6', 'home6', true, null, null],
+       'the companion committed, in its zone and noted; nothing of theirs');
+    eq([cur().get('network', 'lan', 'ipaddr'), cur().get('firewall', 'wan', 'input')], ['10.9.9.1', 'ACCEPT'], 'theirs still staged');
+    // only a note to add (the image's wwan6): the network committed, the firewall left as it was
+    configure("", IMAGE_NET, ZONES_WWAN2);
+    c = cur(); c.set('network', 'lan', 'ipaddr', '10.9.9.1'); c.save('network');
+    check(relay.migrate(env), 'the shipped companion noted');
+    eq([committed().get('network', 'wwan', relay.NOTE), committed().get('network', 'lan', 'ipaddr'), cur().get('network', 'lan', 'ipaddr'),
+        fs.readfile(dir + '/config/firewall') == ZONES_WWAN2], ['wwan6', null, '10.9.9.1', true],
+       'noted alone, theirs still staged; the firewall not written');
+    // wireless as committed too: an STA only staged (a defaults script that left it so) is no relay yet - no companion
+    // committed for it; its device's appearing gives it one
+    configure("", "config interface 'home'\n\toption proto 'dhcp'\n");
+    c = cur(); c.set('wireless', 'wifinet1', 'wifi-iface'); c.set('wireless', 'wifinet1', 'mode', 'sta');
+    c.set('wireless', 'wifinet1', 'device', 'radio0'); c.set('wireless', 'wifinet1', 'network', 'home'); c.save('wireless');
+    let done = relay.migrate(env);
+    c = committed();
+    eq([done, c.get('network', 'home6'), c.get('network', 'home', relay.NOTE), fs.readfile(dir + '/config/firewall') == ZONES,
+        c.get('wireless', 'wifinet1'), cur().get('wireless', 'wifinet1', 'network')], [false, null, null, true, null, 'home'],
+       'an STA only staged: nothing migrated, nothing written; it still staged');
 });
 
 // ---- the profile's own IPv6 route: the companion up while the relay holds the IPv4 default, down otherwise
@@ -283,7 +328,7 @@ scenario('the profile', function() {
     p = relay.profile();
     p.ipv6(env, 'phy0-sta0', false);
     eq(ifcalls(), [], 'no companion: nothing');
-    let c = cur(); relay.ensure_companion(c, 'home'); commit(c);
+    let c = committed(); relay.ensure_companion(c, 'home'); commit(c);
     autostart.home6 = true; calls = [];
     p.ipv6(env, 'phy0-sta0', false);
     eq([autostart.home6, ifcalls()], [false, ['network.interface.home6 status', 'network.interface.home6 down']], 'the new one brought down');
@@ -375,6 +420,27 @@ scenario('a pause committed meanwhile', function() {
     eq([...map(['ra', 'ra_lifetime', share.MARK, 'leasetime'], k => committed().get('dhcp', 'lan', k)), cur().get('dhcp', 'lan', 'leasetime')],
        ['relay', null, null, null, '1h'], 'undone at the relay\'s leave; the other change staged, not committed');
     check(!fs.access(dir + share.RECORD), 'the record gone');
+});
+
+// ---- the pause still staged when the relay's device goes (a disconnect while its network has no IPv6): uci's own
+// revert of the pause's options and of its mark, nothing committed; another editor's staged change still staged
+scenario('a staged pause given back when the device goes', function() {
+    configure(LUCI_WWAN2, IMAGE_NET + "config interface 'wwan2'\n\toption proto 'dhcp'\n", ZONES_WWAN2);
+    netifd = { wifinet2: 'phy0-sta0' }; devices = { 'phy0-sta0': true };
+    relay.device_added(env, 'phy0-sta0');
+    share.watch(env, relay.profile(), 'phy0-sta0'); settle();
+    K = v4('phy0-sta0'); route4 = 'phy0-sta0'; event(20, { dev: 'phy0-sta0', family: 2 }); expire_grace();
+    let c = cur(); c.set('dhcp', 'lan', 'leasetime', '1h'); c.save('dhcp');
+    eq([paused(), ...map(['ra', 'ra_lifetime', share.MARK], k => cur().get('dhcp', 'lan', k)), committed().get('dhcp', 'lan', 'ra')],
+       [true, 'server', '0', P.name, 'relay'], 'a network without IPv6: paused, staged only');
+    cmds = [];
+    relay.device_removed(env, 'phy0-sta0');
+    eq([paused(), ...map(['ra', 'ra_lifetime', share.MARK, 'leasetime'], k => cur().get('dhcp', 'lan', k))], [false, 'relay', null, null, '1h'],
+       'given back: the pause\'s options and its mark reverted, the other change still staged');
+    eq([...map(['ra', 'ra_lifetime', share.MARK, 'leasetime'], k => committed().get('dhcp', 'lan', k)),
+        filter(split(fs.readfile(UCI + '/dhcp') || '', '\n'), l => length(l))], ['relay', null, null, null, ["dhcp.lan.leasetime='1h'"]],
+       'nothing committed; only theirs staged');
+    check(index(cmds, '/etc/init.d/odhcpd reload') >= 0, 'odhcpd reloaded');
 });
 
 // ---- the relay page's backend
@@ -516,6 +582,22 @@ scenario('a relay LuCI joined, on a network with IPv6', function() {
     eq([paused(), ra(), share.registered(env, P)?.share6], [false, 'relay', true], 'its companion\'s IPv6 shared, never paused');
 });
 
+// ---- the LAN without an IPv6 prefix (relayed, its addresses are the carrier's: mobile data off, IPv4-only, its bearer
+// lost): nowhere for its IPv6 to go through the relay either - paused once the time is over, though the relay has IPv6;
+// shared once the carrier's prefix is back
+scenario('no LAN prefix: paused', function() {
+    configure(PAGE_STA, IMAGE_NET);
+    netifd = { wwan: 'wlan1' }; lan6 = [];
+    share.watch(env, relay.profile(), 'wlan1'); settle();
+    K = v4('wlan1', 40); route4 = 'wlan1'; event(20, { dev: 'wlan1', family: 2 });
+    add_v6('wlan1', 'wwan6'); event(20, { dev: 'wlan1', family: 10 });
+    eq([paused(), graces(), share.registered(env, P)?.share6], [false, 1, false], 'the relay\'s IPv6 within its time: not paused, not shared');
+    expire_grace();
+    eq([paused(), ra(), share.registered(env, P)?.share6], [true, 'server', false], 'the LAN without a prefix: paused, not shared');
+    lan6 = [LAN6]; event(24, LAN6);
+    eq([paused(), ra(), share.registered(env, P)?.share6], [false, 'relay', true], 'the carrier\'s prefix back: shared, given back');
+});
+
 // ---- what someone else has staged (the CLI, a script: uci's shared change files) stays theirs
 scenario('changes someone has staged', function() {
     // their network and firewall changes, not committed; then the device of LuCI's STA on wwan2 (no companion) appears
@@ -544,13 +626,25 @@ scenario('changes someone has staged', function() {
     relay.device_added(env, 'phy0-sta0');
     eq([relay.companion(committed(), 'wwan2'), index(calls, 'network reload') >= 0, committed().get('firewall', 'wan', 'input')],
        ['wwan26', true, null], 'a firewall change alone: netifd reloaded, the change not committed');
+    // the companion decided on wireless as committed too: the STA lists the user's own dhcpv6 network, and their removal
+    // of it from the STA is only staged - that network is still the companion (noted), no second one is committed
+    configure(replace(LUCI_WWAN2, "\toption network 'wwan2'\n", "\toption network 'wwan2 mine6'\n"),
+              IMAGE_NET + "config interface 'wwan2'\n\toption proto 'dhcp'\nconfig interface 'mine6'\n\toption proto 'dhcpv6'\n", ZONES_WWAN2);
+    netifd = { wifinet2: 'phy0-sta0' }; devices = { 'phy0-sta0': true };
+    c = cur(); c.set('wireless', 'wifinet2', 'network', 'wwan2'); c.save('wireless');
+    r = relay.device_added(env, 'phy0-sta0');
+    c = committed();
+    eq([r.relay, c.get('network', 'wwan26'), index(c.get('firewall', 'wan', 'network'), 'wwan26'), c.get('network', 'wwan2', relay.NOTE),
+        c.get('wireless', 'wifinet2', 'network'), cur().get('wireless', 'wifinet2', 'network'), index(calls, 'network reload')],
+       [true, null, -1, 'mine6', 'wwan2 mine6', 'wwan2', -1],
+       'the STA\'s networks as staged: the user\'s mine6 noted as its companion, no wwan26; their change still staged');
 });
 
 // ---- a network deleted and made again under the same name is a new one: its companion (the note went with it)
 scenario('a network made again', function() {
     // LuCI's "Join network" on wwan2 (the image's wwan and wwan6 noted at its first boot): wwan26 when its device appears
     configure(LUCI_WWAN2, IMAGE_NET + "config interface 'wwan2'\n\toption proto 'dhcp'\n", ZONES_WWAN2);
-    relay.migrate(cur());
+    relay.migrate(env);
     netifd = { wifinet2: 'phy0-sta0' }; devices = { 'phy0-sta0': true };
     relay.device_added(env, 'phy0-sta0');
     eq(relay.companion(committed(), 'wwan2'), 'wwan26', 'the first join: its companion');
@@ -578,7 +672,7 @@ scenario('a network made again', function() {
     eq([paused(), ra(), share.registered(env, P)?.share6], [false, 'relay', true], 'on a network with IPv6: shared, never paused');
     // the relay page's own: the user deletes wwan and wwan6, and the page's "connect" makes wwan again - and wwan6
     configure("", IMAGE_NET, ZONES_WWAN2);
-    relay.migrate(cur());
+    relay.migrate(env);
     c = committed(); c.delete('network', 'wwan'); c.delete('network', 'wwan6');
     c.set('firewall', 'wan', 'network', filter(c.get('firewall', 'wan', 'network'), n => !(n in ['wwan', 'wwan6'])));
     commit(c);

@@ -3,17 +3,16 @@
 //   device-add IFNAME      a network device appeared (net hotplug): the relay's own gets its rules and the daemon
 //   device-remove IFNAME   a network device went (net hotplug): the relay's rules and daemon go, the LAN's IPv6 back
 //   boot                   the LAN is up (iface hotplug): a pause a crash or a reboot left, undone, unless the daemon runs
-//   migrate                an update kept a relay without its IPv6 companion: added, and the companions there noted
-//                          (etc/uci-defaults/99-u30pro)
+//   migrate                an update kept a relay without its IPv6 companion: added, and the companions there noted,
+//                          committed alone - what anyone has staged stays staged (etc/uci-defaults/99-u30pro)
 //   watch IFNAME           the daemon (procd)
 // The hotplug handlers hold the relay's lock for every action but watch, which takes it itself.
 import { connect } from 'ubus';
-import { cursor } from 'uci';
 import * as share from 'mu300.uplink-share';
 import * as relay from 'mu300.relay-share';
 function whole(s, re) { let m = match(s, re); return m && m[0] === '' + s ? m : null; }
 let action = ARGV[0], dev = ARGV[1];
-if (action == 'migrate') { relay.migrate(cursor()); exit(0); }
+if (action == 'migrate') { relay.migrate({ log: msg => system(['logger', '-t', 'uplink-share', msg]) }); exit(0); }
 if (action in ['device-add', 'device-remove', 'watch'] && !whole(dev || '', /^[A-Za-z0-9_.-]+$/)) {
     warn('usage: u30pro-relay-share device-add|device-remove|watch IFNAME | boot | migrate\n');
     exit(2);

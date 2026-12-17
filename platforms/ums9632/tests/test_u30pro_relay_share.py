@@ -3,9 +3,11 @@ shares its joined network (the users' decisions of 2026-12-17): one implementati
 tests/test_uplink_share.py), with the relay's profile and glue in mu300.relay-share - the relay's STA, network, IPv6
 companion (made when the device appears, committed alone - what others have staged stays staged; never against the
 user's own, or one the user removed or turned off, noted in its network) and device as netifd names it, the migration of
-a relay an update kept, its device's coming and going (another STA's device closed), the daemon's new times for IPv6 (a
-respawn while paused keeps the pause) and the relay page's backend (u30pro_relay_share.uc: real uci, mock ubus, fw4 and
-kernel); the hotplug handlers. With packets: test_u30pro_relay_sharing."""
+a relay an update kept (committed alone too, decided on wireless as committed: an STA only staged gets none), its
+device's coming and going (another STA's device closed, a staged pause given back), the daemon's new times for IPv6 (a
+respawn while paused keeps the pause), the LAN's IPv6 prefix it needs (none: paused) and the relay page's backend
+(u30pro_relay_share.uc: real uci, mock ubus, fw4 and kernel); the hotplug handlers. With packets:
+test_u30pro_relay_sharing."""
 import json
 from pathlib import Path
 import re
@@ -170,8 +172,12 @@ class RelayUpdate(unittest.TestCase):
         network = (OVERLAY / 'etc/config/network').read_text()
         self.assertIn("config interface 'wwan6'\n    option proto 'dhcpv6'\n    option device '@wwan'", network)
         self.assertNotIn("option metric", network.split("config interface 'wwan6'")[1])
+        # on the configuration as committed, committed alone (mu300.relay-share's committed()), never on a cursor of the
+        # shared view, whose commit would take what anyone has staged (u30pro_relay_share.uc runs it with staged changes)
         cli = (OVERLAY / 'usr/libexec/u30pro-relay-share').read_text()
-        self.assertIn("if (action == 'migrate') { relay.migrate(cursor()); exit(0); }", cli)
+        self.assertIn("if (action == 'migrate') { relay.migrate({ log: msg => system(['logger', '-t', 'uplink-share', msg]) }); exit(0); }",
+                      cli)
+        self.assertNotIn('cursor(', cli)
 
 
 if __name__ == '__main__':

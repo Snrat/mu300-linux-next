@@ -121,26 +121,6 @@ export function ensure_companion(c, net) {
     note(c, net, name);
     return true;
 };
-// C's changes to the companion saved: true when all were
-function save(c) {
-    let saved = true;
-    for (let p in ['network', 'firewall']) if (length(c.changes(p) || []) && !c.commit(p)) saved = false;
-    return saved;
-}
-// an update keeps the configuration (etc/uci-defaults/99-u30pro, at the first boot of every image): the relay's network
-// gets its companion if it never had one (a relay set up before the companion existed) - no other STA's network - and
-// the networks that have one now are noted (the image ships wwan6)
-export function migrate(c) {
-    let done = false, r = relay(c, null), there = [];
-    c.foreach('network', 'interface', s => {
-        let on = s.proto == 'dhcpv6' ? match(s.device || '', /^@(.+)$/) : null;
-        if (on) push(there, [on[1], s['.name']]);
-    });
-    for (let x in there) if (c.get('network', x[0]) == 'interface' && note(c, x[0], x[1])) done = true;
-    if (r && ensure_companion(c, r.network)) done = true;
-    if (done) save(c);
-    return done;
-};
 
 // the LAN's IPv6 paused, and still: the record, and what the pause staged still in dhcp.lan (a reboot forgets the
 // staging, someone may revert it: then the record is no pause - mu300.uplink-share's pause() tells them apart the same way)
@@ -196,10 +176,12 @@ const CONFDIR = '/etc/config';
 // leaves /tmp/.uci as it was, so whatever anyone has staged there (the CLI, a script) stays staged and uncommitted. A
 // cursor with a save directory of its own would not do: libuci keeps /tmp/.uci in every context's delta path, applies
 // it at the load and writes it into the commit. (No changes() on it: nothing is recorded for such a file.) Null when one
-// cannot be loaded.
-function committed(env) {
+// cannot be loaded - but wireless with WIRELESS_OPTIONAL: none, no STA (a fresh image's first boot, before the radio's
+// detection has written it).
+function committed(env, wireless_optional) {
     let dir = env.confdir ?? CONFDIR, c = cursor(dir);
-    for (let p in ['network', 'firewall', 'wireless']) if (!c.load(dir + '/' + p)) return null;
+    for (let p in ['network', 'firewall', 'wireless'])
+        if (!c.load(dir + '/' + p) && !(p == 'wireless' && wireless_optional)) return null;
     return c;
 }
 // the relay's network's IPv6 companion if it has none, committed alone (committed()), and netifd reloaded for a new one
@@ -220,6 +202,29 @@ function companion_saved(env, c, net) {
                         'someone has staged (uci changes): it comes up at the next reload', net, join(' and ', staged)));
     else env.bus.call('network', 'reload', {});
 }
+// an update keeps the configuration (etc/uci-defaults/99-u30pro, at the first boot of every image): the relay's network
+// gets its companion if it never had one (a relay set up before the companion existed) - no other STA's network - and
+// the networks that have one now are noted (the image ships wwan6). On the configuration as committed and committed
+// alone, as companion_saved() does (committed(): what anyone has staged stays staged - a hand-run migrate, a defaults
+// script that left its changes staged), the firewall only for a new companion; no wireless configuration yet, no STA:
+// only the notes. ENV: confdir (a test's own), log. True when the configuration changed and was saved.
+export function migrate(env) {
+    let c = committed(env, true);
+    if (!c) { env.log('the migration: the configuration could not be loaded'); return false; }
+    let done = false, r = relay(c, null), had = r ? companion(c, r.network) : null, there = [];
+    c.foreach('network', 'interface', s => {
+        let on = s.proto == 'dhcpv6' ? match(s.device || '', /^@(.+)$/) : null;
+        if (on) push(there, [on[1], s['.name']]);
+    });
+    for (let x in there) if (c.get('network', x[0]) == 'interface' && note(c, x[0], x[1])) done = true;
+    if (r && ensure_companion(c, r.network)) done = true;
+    let made = !!r && !had && companion(c, r.network) != null;
+    if (done && ((made && !c.commit('firewall')) || !c.commit('network'))) {
+        env.log('the migration: the configuration could not be saved');
+        return false;
+    }
+    return done;
+};
 
 // the relay's device appeared: its network's IPv6 companion if it has none (companion_saved()), its rules (none of its
 // networks known yet), then the daemon. Another STA's device (see other()) gets closed; a device that is no STA's is left
