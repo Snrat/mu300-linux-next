@@ -13,6 +13,8 @@
 //   * the device is the one netifd names (an STA without an ifname, as LuCI's "Join network" makes it, is phyN-staM).
 import { cursor } from 'uci';
 import * as share from 'mu300.uplink-share';
+// Whole-subject match: from libucode 2026.07.09 a pattern without the s flag is multi-line (^ and $ at line breaks)
+function whole(s, re) { let m = match(s, re); return m && m[0] === '' + s ? m : null; }
 
 export const PROFILE = {
     name: 'u30pro-relay', svc: 'u30pro-relay', set: 'u30pro_relay_deny', set6: 'u30pro_relay_deny6', dhcpv6: true,
@@ -213,7 +215,7 @@ export function migrate(env) {
     if (!c) { env.log('the migration: the configuration could not be loaded'); return false; }
     let done = false, r = relay(c, null), had = r ? companion(c, r.network) : null, there = [];
     c.foreach('network', 'interface', s => {
-        let on = s.proto == 'dhcpv6' ? match(s.device || '', /^@(.+)$/) : null;
+        let on = s.proto == 'dhcpv6' ? whole(s.device || '', /^@(.+)$/) : null;
         if (on) push(there, [on[1], s['.name']]);
     });
     for (let x in there) if (c.get('network', x[0]) == 'interface' && note(c, x[0], x[1])) done = true;
