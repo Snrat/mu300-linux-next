@@ -384,7 +384,25 @@ writes = [];
 event(24, { family: 10, oif: 'wlan0', table: 254, priority: share.BEHIND6 });
 settle();
 check(!length(writes), 'at the right metric: left alone');
-// back to the Wi-Fi: its own metric again, and a new time for IPv6 rather than a pause
+// back to the Wi-Fi while wlan0's IPv6 is usable behind the bearer: the solicitation for the Wi-Fi's metric takes it
+// away for a moment - a new time for IPv6, so that the next decision, without it, does not pause the LAN
+route4 = 'wlan0';
+for (let t in grace_timers()) t.cancel();
+event(24, { family: 2, oif: 'sipa_eth0', table: 254, priority: 100 });
+settle();
+eq(length(grace_timers()), 1, 'a solicitation starts a new time for IPv6 even while shared');
+v6(true, '2a0e:6::', null, 0x40);
+event(21, { family: 10, dev: 'wlan0', address: '2a0e:6::61/64' });
+settle();
+check(!fs.access(dir + share.RECORD), 'no pause while the solicited RA is on its way');
+v6(true, '2a0e:6::', 30);
+event(20, { family: 10, dev: 'wlan0', address: '2a0e:6::61/64' });
+settle();
+check(rules_of()[5].ipset == P.set6, 'shared at the Wi-Fi\'s metric');
+// the same from a tentative address: its own metric again, and a new time for IPv6 rather than a pause
+route4 = 'sipa_eth0';
+event(24, { family: 2, oif: 'sipa_eth0', table: 254, priority: 10 });
+settle();
 route4 = 'wlan0'; v6(true, '2a0e:6::', share.BEHIND6, 0x40);
 for (let t in grace_timers()) t.cancel();
 event(24, { family: 2, oif: 'sipa_eth0', table: 254, priority: 100 });

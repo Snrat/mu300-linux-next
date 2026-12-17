@@ -44,6 +44,8 @@ class UplinkShare(unittest.TestCase):
                                            "st.usr1 = env.signal('USR1', function() { st.want_resolicit = false;"),
             'a solicitation starts a new time for IPv6': ("resolicit(env, dev); arm_grace(); }", "resolicit(env, dev); }"),
             'a new IPv4 address starts a new time': ("if (s.up4 && st.up4 === false) arm_grace();", ""),
+            'a solicitation for the route\'s metric starts a new time': ("if (solicited) { arm_grace(); if (d.lan == 'pause') d.lan = 'resume'; }",
+                                                                          "if (solicited && d.lan == 'pause') { arm_grace(); d.lan = 'resume'; }"),
             'an earlier time is cancelled': ("function arm_grace() {\n        end_grace();", "function arm_grace() {"),
             'no pause within the time': ("!s.grace ? 'pause'", "true ? 'pause'"),
             'IPv6 follows the IPv4 choice': ("s.wins4 = s.up4 && env.route4() == dev;", "s.wins4 = s.up4;"),

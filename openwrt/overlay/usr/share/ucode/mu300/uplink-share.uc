@@ -407,8 +407,9 @@ export function watch(env, p, dev) {
             s.masq6 = masq6(env);
             s.grace = st.grace != null;
             d = decide(s);
+            // (a solicitation takes the station's IPv6 away for a moment: a new time for it, never a pause meanwhile)
             let solicited = p.ipv6 ? p.ipv6(env, dev, d.ahead) : station_route(env, p, dev, d.ahead, s);
-            if (solicited && d.lan == 'pause') { arm_grace(); d.lan = 'resume'; }
+            if (solicited) { arm_grace(); if (d.lan == 'pause') d.lan = 'resume'; }
             let was = registered(env, p);
             if (!was || was.dev != dev || sprintf('%J', was.nets) != sprintf('%J', d.nets) || was.share6 != d.share6) {
                 if (register(env, p, dev, d.nets, d.share6)) remember(env, p, dev, d.nets, d.share6, s.nets6);
