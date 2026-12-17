@@ -517,7 +517,9 @@ class InternetOnly(unittest.TestCase):
         self.connects('W', '203.0.113.9', 'ok', 'a hotspot client to the internet')
         self.connects('L', '203.0.113.9', 'ok', 'a LAN client to the internet')
         self.assertEqual(self.seen(mobile), ['203.0.113.9 192.0.2.2'] * 2, 'through mobile data, NATed')
-        self.connects('L', '2a0e:99::9', 'ok', 'a LAN client to the internet over IPv6')
+        # (the LAN client's addresses from the relayed RA settle first: DAD)
+        self.wait('a LAN client to the internet over IPv6', lambda: self.probe('L', 'connect', '2a0e:99::9', PORT, 2) == 'ok',
+                  20)
         self.assertTrue(self.seen(mobile6)[-1].startswith('2a0e:99::9 2001:db8:c::'), 'over IPv6 through mobile data')
 
         # ---- joined: W is the other network now, with the internet and private hosts behind its router
