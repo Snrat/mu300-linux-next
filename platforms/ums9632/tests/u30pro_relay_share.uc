@@ -284,6 +284,16 @@ scenario('the migration with changes staged', function() {
     eq([committed().get('network', 'wwan', relay.NOTE), committed().get('network', 'lan', 'ipaddr'), cur().get('network', 'lan', 'ipaddr'),
         fs.readfile(dir + '/config/firewall') == ZONES_WWAN2], ['wwan6', null, '10.9.9.1', true],
        'noted alone, theirs still staged; the firewall not written');
+    // wireless as committed too: an STA only staged (a defaults script that left it so) is no relay yet - no companion
+    // committed for it; its device's appearing gives it one
+    configure("", "config interface 'home'\n\toption proto 'dhcp'\n");
+    c = cur(); c.set('wireless', 'wifinet1', 'wifi-iface'); c.set('wireless', 'wifinet1', 'mode', 'sta');
+    c.set('wireless', 'wifinet1', 'device', 'radio0'); c.set('wireless', 'wifinet1', 'network', 'home'); c.save('wireless');
+    let done = relay.migrate(env);
+    c = committed();
+    eq([done, c.get('network', 'home6'), c.get('network', 'home', relay.NOTE), fs.readfile(dir + '/config/firewall') == ZONES,
+        c.get('wireless', 'wifinet1'), cur().get('wireless', 'wifinet1', 'network')], [false, null, null, true, null, 'home'],
+       'an STA only staged: nothing migrated, nothing written; it still staged');
 });
 
 // ---- the profile's own IPv6 route: the companion up while the relay holds the IPv4 default, down otherwise
@@ -616,6 +626,18 @@ scenario('changes someone has staged', function() {
     relay.device_added(env, 'phy0-sta0');
     eq([relay.companion(committed(), 'wwan2'), index(calls, 'network reload') >= 0, committed().get('firewall', 'wan', 'input')],
        ['wwan26', true, null], 'a firewall change alone: netifd reloaded, the change not committed');
+    // the companion decided on wireless as committed too: the STA lists the user's own dhcpv6 network, and their removal
+    // of it from the STA is only staged - that network is still the companion (noted), no second one is committed
+    configure(replace(LUCI_WWAN2, "\toption network 'wwan2'\n", "\toption network 'wwan2 mine6'\n"),
+              IMAGE_NET + "config interface 'wwan2'\n\toption proto 'dhcp'\nconfig interface 'mine6'\n\toption proto 'dhcpv6'\n", ZONES_WWAN2);
+    netifd = { wifinet2: 'phy0-sta0' }; devices = { 'phy0-sta0': true };
+    c = cur(); c.set('wireless', 'wifinet2', 'network', 'wwan2'); c.save('wireless');
+    r = relay.device_added(env, 'phy0-sta0');
+    c = committed();
+    eq([r.relay, c.get('network', 'wwan26'), index(c.get('firewall', 'wan', 'network'), 'wwan26'), c.get('network', 'wwan2', relay.NOTE),
+        c.get('wireless', 'wifinet2', 'network'), cur().get('wireless', 'wifinet2', 'network'), index(calls, 'network reload')],
+       [true, null, -1, 'mine6', 'wwan2 mine6', 'wwan2', -1],
+       'the STA\'s networks as staged: the user\'s mine6 noted as its companion, no wwan26; their change still staged');
 });
 
 // ---- a network deleted and made again under the same name is a new one: its companion (the note went with it)
