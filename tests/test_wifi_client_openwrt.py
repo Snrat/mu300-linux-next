@@ -293,7 +293,8 @@ quiet() {  # a reload_config whose event depends on what came before: its settle
     /bin/sleep 3; : > "$W/settled"
 }
 rpc() { ubus call uci "$1" "$2" >/dev/null || fail "rpcd uci $1 $2"; }
-luci() {  # luci on|off: LuCI's Enable or Disable of the hotspot, as its network_updown does it; netifd reloads
+luci() {  # luci on|off [PACKAGE]: LuCI's Enable or Disable of the hotspot, as its network_updown does it; netifd
+          # reloads. PACKAGE: another package's config.change right after it, within procd's trigger delay
     if [ "$1" = on ]; then   # the network's "disabled" and its radio's deleted (those that are set)
         for s in ap0 radio0; do
             [ -z "$(uci -q get "wireless.$s.disabled")" ] ||
@@ -308,6 +309,7 @@ luci() {  # luci on|off: LuCI's Enable or Disable of the hotspot, as its network
     fi
     # map.save(), then ui.changes.apply() with no argument: apply_unchecked, rpcd's apply without rollback
     rpc apply "{\"ubus_rpc_session\":\"$SID\",\"rollback\":false}"
+    [ -z "${2:-}" ] || ubus call service event "{\"type\":\"config.change\",\"data\":{\"package\":\"$2\"}}"
     settled "LuCI's switch $1"; wifi up
 }
 luci_edit() {  # luci_edit OPTION VALUE: the network's Edit dialog, then Save & Apply (with rollback; the page confirms)
@@ -355,6 +357,14 @@ for end in disconnect forget 'scan-mode off'; do
     luci on
 done
 echo "ok: LuCI's switch during scan mode"
+# (the ninth review) another package's event within procd's trigger delay, as a second apply or reload_config's next
+# package sends it: procd matches each event against the trigger's rule as it comes, and only the command waits
+/opt/mu300/bin/wifi-client scan-mode on >/dev/null
+boot
+luci on dhcp
+[ -e "$W/ap-up" ] && [ ! -e "$FLAG" ] || fail "LuCI's switch-on, then another package's event: $(state)"
+/opt/mu300/bin/wifi-client scan-mode off >/dev/null || fail "scan-mode off after another package's event"
+echo "ok: another package's event within the delay"
 # an edit of LuCI's that leaves the held hotspot off (its name): still owed, and leaving gives it back
 /opt/mu300/bin/wifi-client scan-mode on >/dev/null
 boot
