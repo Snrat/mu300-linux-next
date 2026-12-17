@@ -51,14 +51,15 @@ export function status(c,bus) {
     return result;
 };
 function check_pending(c) {
-    for(let config in ['wireless','network','firewall','unisoc_modem'])
+    for(let config in ['wireless','network','firewall'])
         if(length(c.changes(config) || {}))die('Resolve unsaved network changes first / 请先保存或撤销网络页面的更改');
 }
 // RELAY 'up' (SECTION: the page's STA): the relay must be one (an STA on a network that is an interface) and fw4 loaded,
 // before anything is saved; a device netifd has already made for it gets its rules (and the daemon) now, under the
-// relay's lock, or nothing is saved - as when another STA's device is the relay's. A new one (or one of an STA still
-// off, which netifd makes again) gets them from the net hotplug when it appears, before it associates. 'forget' and
-// 'disconnect': the device goes with netifd's reload, and its rules after it (the net hotplug).
+// relay's lock, or nothing is saved - as when another STA's device is the relay's; its network's companion is the page's,
+// saved here with the rest. A new one (or one of an STA still off, which netifd makes again) gets them from the net
+// hotplug when it appears, before it associates. 'forget' and 'disconnect': the device goes with netifd's reload, and
+// its rules after it (the net hotplug).
 function apply(c,bus,relay,env,section) {
     if(relay=='up') {
         if(!env)env=share.environment(bus);
@@ -67,14 +68,14 @@ function apply(c,bus,relay,env,section) {
         if(env.run('nft list table inet fw4').code)die('The firewall is not running; not connecting / 防火墙未运行，未连接');
         if(r.device && env.exists('/sys/class/net/'+r.device)) {
             let lock=env.lock(relay_share.PROFILE.lock,true), reply=null, error=null;
-            try {reply=relay_share.device_added(env,r.device);} catch(e) {error=e;}
+            try {reply=relay_share.device_added(env,r.device,true);} catch(e) {error=e;}
             lock?.close();
             if(error)die(error);
             if(reply.other)die('Another client interface is in use; nothing saved / 另一个客户端接口正在使用，未保存');
             if(reply.relay && !reply.registered)die('The firewall would not take the relay rules; nothing saved / 防火墙未接受中继规则，未保存');
         }
     }
-    for(let config in ['network','firewall','wireless','unisoc_modem'])
+    for(let config in ['network','firewall','wireless'])
         if(length(c.changes(config) || {}) && !c.commit(config))die('Cannot save network settings / 无法保存网络配置');
     bus.call('network','reload',{});
     // A successful reload is allowed to return no body; the ubus error is

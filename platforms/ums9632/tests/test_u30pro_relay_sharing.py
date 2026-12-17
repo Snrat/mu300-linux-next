@@ -2,10 +2,10 @@
 udhcpc and odhcp6c, odhcpd, fw4), as tests/test_wifi_client_sharing.py checks MU300's wifi-client: the relay is netifd's
 STA - here one LuCI's "Join network" made after the update, on a network the user named "home" (not wwan), its device
 called as netifd names an STA without an ifname (phy0-sta0: a veth here, which the net handler takes for a wireless
-STA) - and its IPv6 companion, which nothing made for it: the device's appearance does (committed, netifd reloaded from
-the net hotplug). The real hotplug handlers, mu300.relay-share and mu300.uplink-share's daemon on the kernel's own
-rtnetlink events (the device's ucode and modules from MU300_DEVICE_ROOT under qemu-user, as there: the image's ucode has
-no rtnl module).
+STA) - and its IPv6 companion, which nothing made for it: the device's appearance does (committed alone, netifd reloaded
+from the net hotplug - not while someone has network changes staged: it comes up with the next reload). The real hotplug
+handlers, mu300.relay-share and mu300.uplink-share's daemon on the kernel's own rtnetlink events (the device's ucode and
+modules from MU300_DEVICE_ROOT under qemu-user, as there: the image's ucode has no rtnl module).
 
     LAN client (L) --usb0-- br-lan [device] phy0-sta0 -- the relay's network (W): DHCP (198.51.100.0/24), RA for 2a0e:5::/64
                                             sipa_eth0 -- mobile data (C): 192.0.2.1, the carrier's RA for 2001:db8:c::/64
@@ -152,15 +152,28 @@ class RelayInternetOnly(base.InternetOnly):
         mobile = self.serve('C', '203.0.113.9')
         mobile6 = self.serve('C', '2a0e:99::9', name='C6')
 
+        # someone (the CLI, a script) has network and firewall changes staged in /tmp/.uci, not committed
+        self.dexec("uci set network.lan.mu300_staged='1'; uci set firewall.@zone[0].mu300_staged='1'")
+
         # ---- the relay's device appears (netifd's STA, before it associates): its rules at once, no address yet
         run('ip', 'link', 'add', 'phy0-sta0', 'netns', self.pid, 'address', '02:00:00:00:77:02', 'type', 'veth', 'peer',
             'name', 'eth0', 'netns', self.ns['W'])
         self.wait('its rules when its device appears', lambda: self.rules() == 7, 30)
         self.assertEqual(self.dexec('ip -4 addr show dev phy0-sta0', check=False).count('inet '), 0, 'before an address')
         self.assertIn('"phy0-sta0"', self.ruleset(), 'the rules on netifd\'s name for it')
-        # its network's IPv6 companion, committed in the network's zone, and netifd has it
+        # theirs still staged and not committed; its network's IPv6 companion committed alone, in the network's zone, and
+        # noted in the network's section
+        self.assertEqual(self.dexec('grep -c mu300_staged /etc/config/network /etc/config/firewall', check=False).split(),
+                         ['/etc/config/network:0', '/etc/config/firewall:0'], 'nothing of theirs committed')
+        staged = self.dexec('{ uci changes network; uci changes firewall; } | grep -c mu300_staged', check=False)
+        self.assertEqual(staged.strip(), '2', 'theirs still staged')
         self.assertEqual(self.dexec("uci get network.home6.proto; uci get network.home6.device").split(), ['dhcpv6', '@home'])
         self.assertIn('home6', self.dexec('uci get firewall.@zone[1].network').split())
+        self.assertEqual(self.dexec('uci get network.home.mu300_companion').strip(), 'home6')
+        # netifd not reloaded for it while their network change is staged (a reload would put it into effect); once they
+        # have resolved it, the next reload brings the companion
+        self.assertNotIn('"proto": "dhcpv6"', self.dexec('ubus call network.interface.home6 status 2>&1', check=False))
+        self.dexec('uci revert network.lan.mu300_staged; uci revert firewall.@zone[0].mu300_staged; ubus call network reload')
         self.wait('netifd has the companion', lambda: '"proto": "dhcpv6"' in
                   self.dexec('ubus call network.interface.home6 status', check=False), 30)
         # the relay's network: DHCP, its router and the internet and private hosts behind it (no RA yet)

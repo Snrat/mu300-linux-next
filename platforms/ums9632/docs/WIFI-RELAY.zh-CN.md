@@ -16,7 +16,7 @@ F50 Pro 交付同一网页和后台，不启用屏幕服务。
 原有跟随上游的流程。扫描和 netifd 重新应用可能短暂影响无线性能；
 这不是透明二层桥接。上网出口遵循已有接口的路由优先级，新建 wwan 使用既有默认
 DHCP、metric 40 和 WAN 防火墙区域。中继不改蜂窝路由；它在配置里加的只有 IPv6 伴随接口（`wwan6`，见下面
-2026-12-17 一节）和记下哪些网络有过伴随接口的 `unisoc_modem.main.relay_companion`，运行时暂存 `dhcp.lan` 的两项来
+2026-12-17 一节）和那个网络自己配置节里记下伴随接口的 `mu300_companion` 选项，运行时暂存 `dhcp.lan` 的两项来
 暂停 LAN 的 IPv6（不提交），并在用户偏好移动数据时停掉伴随接口。
 2026-12-17 起 Wi-Fi 优先（用户决定）：共用的 `90-mu300` 给没有跃点的 `wan` 设 100（新装和保留的配置都是，
 用户设过的值不动），中继的 40 因此对 IPv4 优先，断开后回落移动数据。以前 `wan` 没有跃点、netifd 给 0，中继连上了
@@ -58,12 +58,19 @@ DHCP、metric 40 和 WAN 防火墙区域。中继不改蜂窝路由；它在配�
   放进那个网络所在的防火墙区域；只给 wan 区里、本身不是 DHCPv6 的网络加，网络旁边已经有用户自己的接口（比如
   `@网络名` 上的静态 IPv6）时不加。加的时机：网页连接或启用中继时；中继的设备出现时（LuCI“加入网络”建的 STA
   在出厂已有 `wwan` 时落在 `wwan2` 上，以前没有伴随接口，LAN 的 IPv6 在有 IPv6 的网络上也在 10 秒后被暂停）：
-  在 hotplug 锁里用这段代码自己的 uci 游标提交 network、firewall 和 unisoc_modem，再 `ubus call network reload`，
-  之后才装规则、启动守护进程；更新时 `99-u30pro` 运行 `u30pro-relay-share migrate`，以前配好的中继也有了伴随接口
-  （只给中继自己的网络，停用的 STA、lan 里的 STA 和别的网络都不加）。有过伴随接口的网络记在
-  `unisoc_modem.main.relay_companion`（迁移也把出厂的 `wwan6` 记下）：用户删掉的伴随接口不会再被加回来；要恢复，
-  自己建一个，或者 `uci del_list unisoc_modem.main.relay_companion=网络名; uci commit unisoc_modem` 后在网页上再连接
-  一次。出厂的 `network` 和 wan 区里也有 `wwan6`。伴随接口的默认路由跃点不是 `wwan` 的 40：`dhcpv6.script` 把 odhcp6c 按 RA 优先级算的跃点直接交给
+  在 hotplug 锁里只提交它自己改的 network 和 firewall（按路径加载 `/etc/config` 里的文件，libuci 对这样加载的文件
+  不读也不写 /tmp/.uci；以前用自己保存目录的游标，libuci 照样把 /tmp/.uci 里别人暂存的改动一起提交了，容器里用真实
+  libuci 复现过），别人暂存的改动留在原处、不提交；再 `ubus call network reload`，之后才装规则、启动守护进程。
+  有人在 network 或 wireless 里暂存着没提交的改动时不重载 netifd（重载会让 netifd 用上这些改动），日志说明，伴随
+  接口已经保存，下一次重载时起来。网页的“启用”在设备已经存在时也调用这一步，但伴随接口由网页自己连同其他设置
+  一起保存、自己重载（以前两边各加一次、netifd 重载两次）。更新时 `99-u30pro` 运行 `u30pro-relay-share migrate`，
+  以前配好的中继也有了伴随接口（只给中继自己的网络，停用的 STA、lan 里的 STA 和别的网络都不加）。有过伴随接口的
+  网络在自己的配置节里记一个 `option mu300_companion 伴随接口名`（迁移也给出厂的 `wwan` 记上 `wwan6`；netifd 和
+  LuCI 不认识的选项不起作用）：用户删掉的伴随接口不会再被加回来；要恢复，自己建一个，或者
+  `uci delete network.网络名.mu300_companion; uci commit network` 后在网页上再连接一次。这个记号跟着网络走：用户把
+  网络也删了，之后同名的新网络（LuCI“加入网络”又用上空出来的 `wwan2`，网页的“连接”重新建 `wwan`）是新的，照常
+  加伴随接口（以前记在 `unisoc_modem.main.relay_companion` 里按名字算，新网络也被当成删过伴随接口的）。出厂的
+  `network` 和 wan 区里也有 `wwan6`。伴随接口的默认路由跃点不是 `wwan` 的 40：`dhcpv6.script` 把 odhcp6c 按 RA 优先级算的跃点直接交给
   netifd（中等优先级是 512），接口跃点不起作用（以前文档写的“跃点 40”是错的）；512 也排在移动数据的 1024、
   4096 前面。`sourcefilter 0` 是必需的：NAT66 在选路之后，只给中继自己前缀的默认路由会让 LAN 的 IPv6 照样走
   移动数据。
@@ -76,7 +83,9 @@ DHCP、metric 40 和 WAN 防火墙区域。中继不改蜂窝路由；它在配�
   IPv6 都走移动数据、不暂停，伴随接口停掉（`ubus call network.interface.wwan6 down`，不改配置），中继的 IPv6
   默认路由就不会排到移动数据前面；中继重新拿到 IPv4 默认路由时再启用，并且从这时起重新给 10 秒（以前 IPv4 没变、
   只是改成 Wi-Fi 优先或者移动数据的默认路由没了时，同一次判断里就暂停了，odhcp6c 刚启动，几秒后有了 IPv6 又恢复）。
-  守护进程启动时中继已经拿着 IPv4 默认路由（重新拉起、开机）也重新给 10 秒。伴随接口每次判断时按当时的配置找
+  守护进程启动时中继已经拿着 IPv4 默认路由（重新拉起、开机）也重新给 10 秒；只是 LAN 的 IPv6 正暂停着、暂存的值
+  也还在时（暂停期间守护进程被 procd 重新拉起）保持暂停（以前先恢复 10 秒、odhcpd 重载两次，LAN 的客户端这 10 秒
+  又拿到移动数据的 IPv6 默认路由）。伴随接口每次判断时按当时的配置找
   （守护进程运行中加的也管）。用户关掉的伴随接口（`auto 0`，即 LuCI 的“开机自动运行”关掉，或 `disabled 1`）从不
   启用，只会停掉：这时中继按没有 IPv6 处理，照常暂停和恢复。
 - 时机：中继的设备出现时（`/etc/hotplug.d/net`，在它关联之前）先装基本规则，并启动守护进程（procd 实例
@@ -98,12 +107,15 @@ DHCP、metric 40 和 WAN 防火墙区域。中继不改蜂窝路由；它在配�
 测试：`tests/test_uplink_share.py`（共用模块：规则、前缀、判断、暂停和恢复、守护进程的事件和期限，以及对关键行
 的变异），`platforms/ums9632/tests/test_u30pro_relay_share.py`（真实 uci、模拟 ubus、fw4 和内核，逐个场景：找
 STA、网络和 netifd 的设备名，`phy0-sta0`、别的网络名，几个 STA 配置节，伴随接口（用户自己的、经典写法、wan 区、
-删掉的）和迁移，设备出现时加伴随接口、装规则、另一个 STA 的设备关闭和接替，守护进程的 10 秒（伴随接口启用时、
-第一次判断时）、重启留下和被撤销的暂停、`auto 0`，LuCI 加入、网络有 IPv6 时共享不暂停，`wifi-native` 在保存之前
-的检查和装规则的顺序；hotplug 处理、锁和不等锁的设备），`platforms/ums9632/tests/test_u30pro_relay_sharing.py`
+删掉的）和迁移，设备出现时加伴随接口、装规则、另一个 STA 的设备关闭和接替，别人暂存的 network、firewall、
+wireless 改动不提交、不因此重载 netifd，删掉后同名重建的网络照常有伴随接口，守护进程的 10 秒（伴随接口启用时、
+第一次判断时）、重启留下和被撤销的暂停、暂停期间重新拉起保持暂停、`auto 0`，LuCI 加入、网络有 IPv6 时共享不暂停，
+`wifi-native` 在保存之前的检查和装规则的顺序、设备已在时伴随接口只加一次、netifd 只重载一次，别的页面留在
+`unisoc_modem` 的改动不挡也不提交；hotplug 处理、锁和不等锁的设备），`platforms/ums9632/tests/test_u30pro_relay_sharing.py`
 （OpenWrt 25.12.6 容器里真实的 netifd、udhcpc、odhcp6c、odhcpd 和 fw4，守护进程用设备自己的 ucode 和 rtnl 模块在
 qemu-user 下跑、收真实的内核事件；中继是更新之后 LuCI“加入网络”建的，在名为 `home` 的网络上、设备叫
-`phy0-sta0`（veth，net 处理的无线检查在测试里换成按名字认），没有伴随接口：设备出现就有规则和提交好的伴随接口、
+`phy0-sta0`（veth，net 处理的无线检查在测试里换成按名字认），没有伴随接口：设备出现就有规则和提交好的伴随接口
+（之前在 /tmp/.uci 里暂存的 network、firewall 改动不提交、仍然暂存，netifd 等它们撤销后重载才有伴随接口）、
 10 秒内不暂停、别人重载 fw4 后规则还在、没有 IPv6 时暂停、有了以后经中继走 NAT66 且跃点 512、MLD 有回应、
 “优先蜂窝”时都走移动数据且不暂停、设备消失后规则和守护进程都撤掉）。迁移只有 uci 层面的测试。都是离线验证，
 没有 Pro 实机。
