@@ -279,7 +279,9 @@ class OpenWrtWifiClient(ShellTest):
         # joined nothing (their image had no wpa_cli, no wpa_passphrase and no boot link). A network they saved comes with
         # the hotspot on, and its first boot join here records that: leaving, or that join failing, gives it back. One
         # that is off (disabled=1: all that a switch-off leaves, the dashboard's or the old build's own, byte for byte)
-        # stays off - nothing tells the build's from the user's.
+        # stays off - nothing tells the build's from the user's - through disconnect, leftovers and forget. (1.3.3's
+        # disconnect and forget switched the hotspot on whatever had switched it off, the dashboard included: measured
+        # in its image. This pins the decision; it is no fix.)
         for shell in self.each_shell():
             for on, joins in ((True, True), (True, False), (False, True), (False, False)):
                 self.fresh(firewall=False)
@@ -298,6 +300,10 @@ class OpenWrtWifiClient(ShellTest):
                 self.assertEqual((self.tmp / 'ap-disabled').read_text(), '0\n' if on else '1\n', (on, joins))
                 self.assertEqual(self.events().count('wifi up'), 1 if on else 0, (on, joins))
                 self.assertFalse(self.flag.exists())
+                self.assertEqual(self.script(shell, self.wifi, 'forget').returncode, 0)
+                self.assertFalse(self.conf.exists())
+                self.assertEqual((self.tmp / 'ap-disabled').read_text(), '0\n' if on else '1\n', (on, joins, 'forget'))
+                self.assertEqual(self.events().count('wifi up'), 1 if on else 0, (on, joins, 'forget'))
 
     def test_ubuntu_is_unchanged(self):
         self.stub('wpa_passphrase', LOG + f'printf \'network={{\\n\\tssid="%s"\\n\\tpsk={PSKHEX}\\n}}\\n\' "$1"')

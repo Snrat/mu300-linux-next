@@ -698,9 +698,16 @@ and no migration gives back a hotspot one of them switched off, since nothing te
 setting only while the radio was a station with the hotspot enabled but not up - with the hotspot up it saved the
 network and asked for a reboot, and it never joined (no `wpa_cli`, no `wpa_passphrase`, no boot link) - and what it
 left, `disabled '1'` on the hotspot's section, is byte for byte what the dashboard's switch-off leaves. A network they
-saved comes with the hotspot on, and the first boot join records that. A default route of another uplink at the Wi-Fi's
-metric (a `wan` set to 50) is refused rather than replaced; mobile data's resolvers keep host routes through the
-bearer ([CELLULAR-ROUTE-METRIC](CELLULAR-ROUTE-METRIC.zh-CN.md), also for what does not work while joined).
+saved comes with the hotspot on, and the first boot join records that. What stays: a join of theirs that died at the
+missing `wpa_passphrase` (a WPA network, the radio a station with the hotspot enabled but not up) left `disabled '1'`
+with the flag only in `/run`, so after the update's reboot that hotspot stays off until it is switched on (the
+dashboard). 1.3.3 itself kept it off across reboots too, but its next `disconnect` or `forget` switched it on, since
+those switched the hotspot on whatever had switched it off - the dashboard's switch-off included (measured in its image,
+the fifth review). Now they give it back only by the flag, so a migration that recreated the flag for every saved
+network with the hotspot off would bring 1.3.3's override back for each user who switched it off, at boot as well
+(`leftovers`). A default route of another uplink at the Wi-Fi's metric (a `wan` set to 50) is refused rather than
+replaced; mobile data's resolvers keep host routes through the bearer
+([CELLULAR-ROUTE-METRIC](CELLULAR-ROUTE-METRIC.zh-CN.md), also for what does not work while joined).
 
 **IPv6** (the user's decision of 2026-12-17: the goal is to save mobile data; as the third review settled it). The
 rules, the IPv6 and the LAN's pause are one ucode module for MU300 and the U30 Pro's relay, `mu300.uplink-share`
