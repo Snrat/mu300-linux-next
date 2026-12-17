@@ -1,9 +1,11 @@
 """mu300.uplink-share, the one implementation of a Wi-Fi uplink shared with the LAN (MU300's wifi-client and the U30
 Pro's relay): the rules, what it learns from the kernel, the decision, the LAN's IPv6 pause and resume with its record,
 the station's settings and the daemon's events and deadlines (tests/uplink_share.uc: fake rtnetlink, uloop, procd and
-fw4, real uci on a scratch configuration). With packets and the kernel's real events: test_wifi_client_sharing (MU300)
-and platforms/ums9632/tests/test_u30pro_relay_sharing (the relay). The environment's own kernel side (the IPv4 uplink's
-lookup, a sysctl write the kernel refuses) in a network namespace: RealEnvironment."""
+fw4, real uci on a scratch configuration, its shared change files in a /tmp/.uci of its own). The module's commits
+against the real uci, its CLI and mu300cell-v6's publish_dns6 in an OpenWrt image (UciInTheImage). The environment's
+own kernel side (the IPv4 uplink's lookup, a sysctl write the kernel refuses) in a network namespace: RealEnvironment.
+With packets and the kernel's real events: test_wifi_client_sharing (MU300) and
+platforms/ums9632/tests/test_u30pro_relay_sharing (the relay)."""
 import os
 import shutil
 import subprocess
@@ -11,10 +13,13 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from helpers import TOP, ucode, ucode_paths
+from helpers import TOP, requires, ucode, ucode_paths
 
 FIXTURE = TOP / 'tests/uplink_share.uc'
 MODULE = TOP / 'openwrt/overlay/usr/share/ucode/mu300/uplink-share.uc'
+# uci's shared change files are /tmp/.uci, as on the device, where libuci applies them in every context: the fixture
+# gets one of its own (a tmpfs in a private user and mount namespace) and never sees or changes the host's
+PRIVATE_UCI = 'mkdir -p /tmp/.uci && mount -t tmpfs -o mode=0755 uplink-share /tmp/.uci && : > /tmp/.uci/.fixture && exec "$@"'
 
 
 def run_fixture(module_text=None):
@@ -27,12 +32,19 @@ def run_fixture(module_text=None):
                 f.write(module_text)
             paths = ['-L', f'{d}/modules/*.uc'] + paths
         os.makedirs(f'{d}/world')
-        return subprocess.run(ucode() + paths + [str(FIXTURE), f'{d}/world'], capture_output=True, text=True,
-                              timeout=300)
+        return subprocess.run(['unshare', '-rm', 'sh', '-c', PRIVATE_UCI, 'uplink-share'] + ucode() + paths +
+                              [str(FIXTURE), f'{d}/world'], capture_output=True, text=True, timeout=300)
 
 
 @unittest.skipUnless(ucode(), 'ucode with the fs and uci modules required (MU300_TEST_UCODE)')
+@requires('linux', 'unshare', why='the fixture\'s own /tmp/.uci, in a private mount namespace')
 class UplinkShare(unittest.TestCase):
+    def setUp(self):
+        probe = subprocess.run(['unshare', '-rm', 'sh', '-c', PRIVATE_UCI, 'probe', 'true'], capture_output=True,
+                               text=True, timeout=30)
+        if probe.returncode:
+            self.skipTest('no private user and mount namespace here: ' + probe.stderr.strip())
+
     def test_rules_kernel_decision_pause_station_and_daemon(self):
         r = run_fixture()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -62,10 +74,26 @@ class UplinkShare(unittest.TestCase):
             'the lock is taken without waiting': ("if (!lock) return schedule(RETRY);", "if (!lock) lock = { close: () => null };"),
             'hybrid is paused as a server': ("let staged_ra = ra == 'server' ? null : 'server';",
                                              "let staged_ra = ra == 'relay' ? 'server' : null;"),
-            'the user\'s change during a pause stays': ("if (staged == null || now != staged || now == r[k]) continue;",
-                                                         "if (staged == null || now == r[k]) continue;"),
-            'other pending changes are not committed': ("let own = env.cursor(true), back = 0;",
-                                                        "let own = env.cursor(), back = 0;"),
+            'the user\'s own values during a pause stay': ("let marked = r.mark == MARK ? c.get('dhcp', 'lan', MARK) != null : true,",
+                                                            "let marked = true,"),
+            'a pair of the user\'s own stays': ("if (r['staged_' + k] != null && c.get('dhcp', 'lan', k) != r['staged_' + k]) pair = false;",
+                                                 ""),
+            'the pause\'s lifetime goes beside the user\'s ra': ("            if (k == 'ra' && !pair) continue;",
+                                                                  "            if (!pair) continue;"),
+            'the pause is marked': ("    c.set('dhcp', 'lan', MARK, by);\n", ""),
+            'a committed mark goes': ("if (r.mark == MARK && marked) { c.delete('dhcp', 'lan', MARK); back = true; }", ""),
+            'a failed resume keeps the record': ("        if (back && !c.commit('dhcp')) {", "        if (back && !c.commit('dhcp') && false) {"),
+            'other pending changes are not committed': ("return c && c.load(confdir + '/' + pkg) ? c : null;",
+                                                        "return c;"),
+            'the zone record comes first, on the flash': (
+                "    if (!env.write(p.zone, '', true)) return false;\n    // loaded anew after the sync: its commit writes what it loaded, and no other commit should come in between\n"
+                "    c = env.cursor('firewall');\n    let devices = list(c?.get('firewall', z, 'device'));\n    if (c && index(devices, dev) < 0) {\n"
+                "        c.set('firewall', z, 'device', [...devices, dev]);\n        if (c.commit('firewall')) return true;",
+                "    c = env.cursor('firewall');\n    let devices = list(c?.get('firewall', z, 'device'));\n    if (c && index(devices, dev) < 0) {\n"
+                "        c.set('firewall', z, 'device', [...devices, dev]);\n        if (c.commit('firewall') && env.write(p.zone, '')) return true;"),
+            'a failed commit leaves no zone record': ("        if (c.commit('firewall')) return true;\n    }\n    env.unlink(p.zone);",
+                                                      "        if (c.commit('firewall')) return true;\n    }\n    env.write(p.zone, '');\n    return true;"),
+            'a failed withdraw keeps the zone record': ("            if (!c.commit('firewall')) return false;", "            c.commit('firewall');"),
             'a bad record deletes nothing': ("return type(r) == 'object' && r.ra in ['relay', 'server', 'hybrid'] ? r : null;",
                                              "return type(r) == 'object' ? r : null;"),
             'the station takes RIOs up to /64': ("env.sysctl(dev, 'accept_ra_rt_info_max_plen', '64');", ""),
@@ -175,6 +203,130 @@ class RealEnvironment(unittest.TestCase):
         self.assertIn('dev sipa', lines[0])
         self.assertEqual(lines[1:], ['resolver-table wifi', 'resolver-main wifi', 'mobile-data-preferred sipa',
                                      'sysctl 0=false (1024) 7=true (7)'], r.stdout + r.stderr)
+
+
+# The module's commits against the image's own libuci and uci CLI, with /tmp/.uci and /etc/config where the device has
+# them (a disposable container): the real environment()'s cursor (the image's ucode has no rtnl module: a stand-in lets
+# environment() load, the commits do not use it), the real CLI and mu300cell-v6's real publish_dns6.
+IN_THE_IMAGE = r"""set -eu
+fail() { echo "FAIL: $*"; echo "--- /etc/config/dhcp"; cat /etc/config/dhcp; echo "--- staged"; uci changes; exit 1; }
+mkdir -p /usr/share/ucode/mu300 /etc/mu300 /tmp/.uci
+cp /src/openwrt/overlay/usr/share/ucode/mu300/uplink-share.uc /usr/share/ucode/mu300/
+cp /src/openwrt/overlay/usr/libexec/mu300-uplink-share /usr/libexec/mu300-uplink-share
+chmod 755 /usr/libexec/mu300-uplink-share
+[ -e /usr/lib/ucode/rtnl.so ] || echo 'return { const: {}, request: () => null, listener: () => null };' > /usr/share/ucode/rtnl.uc
+printf '#!/bin/sh\nexit 0\n' > /etc/init.d/odhcpd; chmod 755 /etc/init.d/odhcpd
+printf "config dhcp 'lan'\n\toption interface 'lan'\n\toption ra 'relay'\n\toption dhcpv6 'server'\n" > /etc/config/dhcp
+printf "config zone 'wan'\n\toption name 'wan'\n\tlist network 'wan'\n\toption input 'REJECT'\n" > /etc/config/firewall
+cat > /tmp/share.uc <<'U'
+import * as share from 'mu300.uplink-share';
+let env = share.environment({ call: () => null }), p = share.WIFI_CLIENT;
+env.log = m => null;
+let r = { pause: () => share.pause(env, 'wifi-client'), resume: () => share.resume(env),
+          register: () => share.register(env, p, 'wlan0', [], false), withdraw: () => share.withdraw(env, p, 'wlan0') }[ARGV[0]]();
+print(r, '\n');
+U
+share() { ucode /tmp/share.uc "$1" >/dev/null; }
+lan() { sed -n '/^config dhcp .lan./,/^$/p' /etc/config/dhcp; }
+sed -n '/^LAN6_PAUSE=/,/^}/p' /src/openwrt/overlay/lib/netifd/proto/mu300cell-v6.sh > /tmp/publish.sh
+logtag=test; dns6_publish=lan; peerdns=1; dns6_ready=1
+. /tmp/publish.sh
+
+# the zone entry beside another editor's staged firewall changes: committed alone, theirs staged and not doubled
+uci add_list firewall.wan.device=foo; uci set firewall.wan.input=ACCEPT
+fw=$(uci changes firewall)
+share register
+[ "$(grep -c "list device" /etc/config/firewall)" = 1 ] && grep -q "list device 'wlan0'" /etc/config/firewall || fail zone entry
+grep -q "option input 'REJECT'" /etc/config/firewall || fail "another editor's input committed"
+[ "$(uci changes firewall)" = "$fw" ] && [ "$(uci get firewall.wan.device)" = "wlan0 foo" ] || fail "staged firewall changes"
+[ -e /etc/mu300/wifi-client-wan-zone ] || fail zone record
+share withdraw
+! grep -q "list device" /etc/config/firewall && [ "$(uci changes firewall)" = "$fw" ] || fail "withdrawn alone"
+[ "$(uci get firewall.wan.device)" = foo ] && [ ! -e /etc/mu300/wifi-client-wan-zone ] || fail "withdrawn"
+uci revert firewall
+
+# the pause staged; the DNS list published meanwhile, alone: the pause stays staged and out of /etc/config
+share pause
+paused=$(uci changes dhcp)
+[ "$(printf '%s\n' "$paused" | wc -l)" = 3 ] && [ "$(uci get dhcp.lan.ra)" = server ] || fail "pause staged"
+dns6_extra='2001:db8::53 2001:db8::54'; publish_dns6 || fail "publish_dns6 during the pause"
+[ "$(uci get dhcp.lan.dns)" = "$dns6_extra" ] || fail "the list"
+lan | grep -q "list dns '2001:db8::54'" || fail "the list committed"
+! lan | grep -q -e "option ra 'server'" -e ra_lifetime -e mu300_lan6_pause || fail "the pause committed with the list"
+[ "$(uci changes dhcp)" = "$paused" ] || fail "the staging changed"
+# another editor's pending change defers it; the resume commits nothing of theirs
+uci set dhcp.lan.leasetime=1h
+dns6_extra=2001:db8::55; if publish_dns6; then fail "published over another editor's change"; fi
+share resume
+lan | grep -q "option ra 'relay'" && ! lan | grep -q -e ra_lifetime -e mu300_lan6_pause -e leasetime || fail "resume"
+[ "$(uci changes dhcp)" = "dhcp.lan.leasetime='1h'" ] || fail "the other change still pending"
+uci revert dhcp
+
+# the user's own choice during the pause (by hand: the staging unseen) stays
+share pause
+sed -i "s/option ra 'relay'/option ra 'server'/" /etc/config/dhcp
+share resume
+lan | grep -q "option ra 'server'" && [ -z "$(uci changes dhcp)" ] || fail "the user's ra=server"
+sed -i "s/option ra 'server'/option ra 'relay'/" /etc/config/dhcp
+# the pause committed by uci commit, or from a change directory of its own (uci -t): undone
+mkdir -p /tmp/elsewhere
+for how in "uci commit dhcp" "uci -t /tmp/elsewhere commit dhcp"; do
+    share pause
+    $how
+    lan | grep -q mu300_lan6_pause || fail "$how: not committed"
+    share resume
+    lan | grep -q "option ra 'relay'" && ! lan | grep -q -e ra_lifetime -e mu300_lan6_pause || fail "$how: not undone"
+    [ -z "$(uci changes dhcp)" ] || fail "$how: still staged"
+done
+# the user's ra alone committed with the change files (uci set, uci commit: the pause's lifetime and mark go along):
+# their ra stays, the pause's lifetime goes; their own pair (server, 1800) stays whole
+for ra in relay hybrid disabled; do
+    share pause
+    uci set dhcp.lan.ra=$ra; uci commit dhcp
+    lan | grep -q "option ra_lifetime '0'" || fail "ra=$ra: the pause's lifetime not committed"
+    share resume
+    lan | grep -q "option ra '$ra'" && ! lan | grep -q -e ra_lifetime -e mu300_lan6_pause || fail "the user's ra=$ra"
+    [ -z "$(uci changes dhcp)" ] || fail "ra=$ra: still staged"
+    uci set dhcp.lan.ra=relay; uci commit dhcp
+done
+share pause
+uci set dhcp.lan.ra=server; uci set dhcp.lan.ra_lifetime=1800; uci commit dhcp
+share resume
+lan | grep -q "option ra 'server'" && lan | grep -q "option ra_lifetime '1800'" && ! lan | grep -q mu300_lan6_pause ||
+    fail "the user's server with 1800"
+uci delete dhcp.lan.ra_lifetime; uci set dhcp.lan.ra=relay; uci commit dhcp
+# LuCI (rpcd takes /tmp/.uci out of its sessions' delta path) sets ra after an unrelated commit of the change files
+# took the pause along: the user's ra and leasetime stay, the pause's lifetime and mark go
+mkdir -p /var/run/ubus
+/sbin/ubusd & i=0
+until ubus list >/dev/null 2>&1; do i=$((i + 1)); [ $i -lt 20 ] || fail ubusd; sleep 1; done
+/sbin/rpcd & i=0
+until ubus list uci >/dev/null 2>&1 && ubus list session >/dev/null 2>&1; do i=$((i + 1)); [ $i -lt 20 ] || fail rpcd; sleep 1; done
+share pause
+uci set dhcp.lan.leasetime=12h; uci commit dhcp
+sid=$(ubus call session create '{"timeout":300}' | jsonfilter -e '@.ubus_rpc_session')
+ubus call session grant "{\"ubus_rpc_session\":\"$sid\",\"scope\":\"uci\",\"objects\":[[\"dhcp\",\"read\"],[\"dhcp\",\"write\"]]}"
+[ "$(ubus call uci get "{\"ubus_rpc_session\":\"$sid\",\"config\":\"dhcp\",\"section\":\"lan\",\"option\":\"ra_lifetime\"}" |
+     jsonfilter -e '@.value')" = 0 ] || fail "LuCI does not see the committed pause"
+ubus call uci set "{\"ubus_rpc_session\":\"$sid\",\"config\":\"dhcp\",\"section\":\"lan\",\"values\":{\"ra\":\"relay\"}}"
+ubus call uci commit "{\"ubus_rpc_session\":\"$sid\",\"config\":\"dhcp\"}"
+share resume
+lan | grep -q "option ra 'relay'" && lan | grep -q "option leasetime '12h'" && ! lan | grep -q -e ra_lifetime -e mu300_lan6_pause ||
+    fail "LuCI's ra after a commit of the change files"
+[ -z "$(uci changes dhcp)" ] || fail "LuCI: still staged"
+echo PASS
+"""
+
+
+@unittest.skipUnless(os.environ.get('MU300_TEST_RUNTIME_IMAGE') and shutil.which('docker'),
+                     'MU300_TEST_RUNTIME_IMAGE (an OpenWrt image) and docker needed: the real uci in its own container')
+class UciInTheImage(unittest.TestCase):
+    def test_commits_of_its_own_leave_every_staged_change_staged(self):
+        r = subprocess.run(['docker', 'run', '--rm', '--pull=never', '--network=none', '--platform', 'linux/arm64',
+                            '-v', f'{TOP}:/src:ro', os.environ['MU300_TEST_RUNTIME_IMAGE'], 'sh', '-c', IN_THE_IMAGE],
+                           capture_output=True, text=True, timeout=300)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('PASS', r.stdout)
 
 
 if __name__ == '__main__':

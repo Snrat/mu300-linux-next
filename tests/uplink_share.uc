@@ -1,28 +1,33 @@
 // mu300.uplink-share with a fake world: rtnetlink's dumps and events, uloop's timers and signals, procd's ubus, fw4 and
-// nft are stand-ins; uci is real, on a scratch configuration with its shared change files and the module's own. Every
-// path the module uses is moved under the scratch directory. ARGV[0]: the directory.
+// nft are stand-ins; uci is real, on a scratch configuration, with its shared change files where the device has them:
+// /tmp/.uci, which libuci applies in every context (the runner gives the fixture a /tmp/.uci of its own: a tmpfs in a
+// private mount namespace, marked .fixture). Every other path the module uses is moved under the scratch directory.
+// ARGV[0]: the directory.
 import * as fs from 'fs';
-import { cursor } from 'uci';
+import * as uci from 'uci';
 import * as share from 'mu300.uplink-share';
-const dir = ARGV[0];
+const dir = ARGV[0], cursor = uci.cursor, UCI = '/tmp/.uci';
 let passed = 0, logs = [];
 function check(ok, message) { if (!ok) die('FAIL: ' + message + '\nlog: ' + join('\n     ', logs) + '\n'); passed++; }
 function eq(a, b, message) { check(sprintf('%J', a) == sprintf('%J', b), message + ': ' + sprintf('%J', a) + ' != ' + sprintf('%J', b)); }
-for (let d in ['config', 'save', 'own', 'etc', 'etc/mu300', 'run', 'var', 'var/run'])
+check(fs.access(UCI + '/.fixture'), 'a /tmp/.uci of its own (never the host\'s shared change files)');
+for (let d in ['config', 'etc', 'etc/mu300', 'run', 'var', 'var/run'])
     fs.mkdir(dir + '/' + d);
 function configure() {
     fs.writefile(dir + '/config/firewall', "config zone 'lan'\n\toption name 'lan'\nconfig zone 'wan'\n\toption name 'wan'\n\tlist network 'wan'\n\toption masq6 '1'\n");
     fs.writefile(dir + '/config/dhcp', "config dhcp 'lan'\n\toption interface 'lan'\n\toption ra 'relay'\n");
-    for (let d in ['save', 'own']) for (let f in fs.lsdir(dir + '/' + d) || []) fs.unlink(dir + '/' + d + '/' + f);
+    for (let f in ['dhcp', 'firewall']) fs.unlink(UCI + '/' + f);
 }
 configure();
-let shared = () => cursor(dir + '/config', dir + '/save');      // what odhcpd and every uci reader see
-let committed = () => cursor(dir + '/config', dir + '/nothing'); // /etc/config alone
+let shared = () => cursor(dir + '/config');                      // what odhcpd and every uci reader see (and uci commit)
+// /etc/config alone, as LuCI's sessions see it (rpcd takes /tmp/.uci out of the delta path) and commit to it
+let committed = () => { let c = cursor(dir + '/config'); c.load(dir + '/config/dhcp'); c.load(dir + '/config/firewall'); return c; };
+let staged_file = pkg => fs.readfile(UCI + '/' + pkg) || '';
 
 // ------------------------------------------------------------------------------------------------- the fake world
 let K = { addrs: [], routes: [] }, route4 = 'wlan0', masq6 = true, refuse = false, busy = false, loaded4 = true;
 let data = null, calls = [], cmds = [], timers = [], listeners = [], signals = {}, sysctls = {}, writes = [];
-let instance = null;
+let instance = null, files = [], refuse_write = null, refuse_commit = false;
 // sysctl values the kernel refuses ("DEV/KEY=VALUE"): the write leaves the old value (the environment reads it back)
 let refused = {};
 function timer(ms, cb) {
@@ -60,10 +65,13 @@ let env = {
         if (object == 'network.interface.lan') return { l3_device: 'br-lan' };
         return null;
     } },
-    cursor: function(own) {
-        if (!own) return shared();
-        for (let f in fs.lsdir(dir + '/own') || []) fs.unlink(dir + '/own/' + f);
-        return cursor(dir + '/config', dir + '/own');
+    // the module's own commits: PKG as committed (the module's committed(), in the scratch configuration); one whose
+    // commit fails while refuse_commit
+    cursor: function(pkg) {
+        if (!pkg) return shared();
+        let c = share.committed(uci, dir + '/config', pkg);
+        return !refuse_commit || !c ? c : { get: (...a) => c.get(...a), set: (...a) => c.set(...a), 'delete': (...a) => c.delete(...a),
+                                            foreach: (...a) => c.foreach(...a), commit: () => false };
     },
     run: function(cmd) {
         push(cmds, cmd);
@@ -87,9 +95,9 @@ let env = {
     exec: function(cmd) {
         push(cmds, cmd);
         // uci's revert of one option: its lines out of the shared change file
-        let m = match(cmd, /^uci -q revert dhcp\.lan\.([a-z_]+)$/);
+        let m = match(cmd, /^uci -q revert dhcp\.lan\.([a-z0-9_]+)$/);
         if (m) {
-            let file = dir + '/save/dhcp', kept = filter(split(fs.readfile(file) || '', '\n'),
+            let file = UCI + '/dhcp', kept = filter(split(fs.readfile(file) || '', '\n'),
                 l => length(l) && !match(l, regexp('^[-+@]?dhcp\\.lan\\.' + m[1] + "(=|$)")));
             if (fs.access(file)) fs.writefile(file, length(kept) ? join('\n', kept) + '\n' : '');
             return 0;
@@ -109,7 +117,10 @@ let env = {
     read: path => fs.readfile(dir + path),
     exists: path => fs.access(dir + path),
     unlink: path => fs.unlink(dir + path),
-    write: function(path, text) { return fs.writefile(dir + path, text) == length(text); },
+    write: function(path, text, durable) {
+        push(files, path + (durable ? ' (durable)' : ''));
+        return path != refuse_write && fs.writefile(dir + path, text) == length(text);
+    },
     lock: function(path) { return busy ? null : { close: () => null }; },
     log: msg => push(logs, msg),
     timer,
@@ -222,10 +233,20 @@ eq(share.decide({ ...base, lease4: ['10.20.30.0/24', '10.20.30.2/32'], wins4: tr
 check(share.pause(env, 'wifi-client'), 'paused');
 eq([shared().get('dhcp', 'lan', 'ra'), shared().get('dhcp', 'lan', 'ra_lifetime')], ['server', '0'], 'odhcpd sees a server, lifetime 0');
 eq([committed().get('dhcp', 'lan', 'ra'), committed().get('dhcp', 'lan', 'ra_lifetime')], ['relay', null], 'nothing committed');
-eq(record(), { by: 'wifi-client', ra: 'relay', ra_lifetime: null, staged_ra: 'server', staged_ra_lifetime: '0' }, 'the record');
+eq([shared().get('dhcp', 'lan', share.MARK), committed().get('dhcp', 'lan', share.MARK)], ['wifi-client', null], 'its mark staged with it');
+eq(record(), { by: 'wifi-client', ra: 'relay', ra_lifetime: null, staged_ra: 'server', staged_ra_lifetime: '0', mark: share.MARK },
+   'the record');
 check(match(fs.readfile(dir + share.RECORD), /^[^\n]*"ra": *"relay"[^\n]*\n$/), 'one line, "ra" readable by sed (ndp-learn)');
 check(index(cmds, '/etc/init.d/odhcpd reload') >= 0, 'odhcpd reloaded');
 check(!share.pause(env, 'wifi-client'), 'not twice');
+// mu300cell-v6's DNS list meanwhile (mu300-uplink-share commit-list): committed alone, the pause still only staged
+let before = staged_file('dhcp');
+check(share.commit_list(uci, dir + '/config', 'dhcp', 'lan', 'dns', ['2001:db8::53', '2001:db8::54']), 'the DNS list committed');
+eq(map(['dns', 'ra', 'ra_lifetime', share.MARK], k => committed().get('dhcp', 'lan', k)), [['2001:db8::53', '2001:db8::54'], 'relay', null, null],
+   'the list alone: the pause not committed with it');
+eq([staged_file('dhcp'), shared().get('dhcp', 'lan', 'ra')], [before, 'server'], 'the change file as it was: still paused');
+check(share.commit_list(uci, dir + '/config', 'dhcp', 'lan', 'dns', []) && committed().get('dhcp', 'lan', 'dns') == null, 'an empty list: none');
+check(!share.commit_list(uci, dir + '/config', 'dhcp', 'nosuch', 'dns', ['2001:db8::53']), 'no such section: nothing committed');
 check(share.resume(env), 'resumed');
 eq([shared().get('dhcp', 'lan', 'ra'), shared().get('dhcp', 'lan', 'ra_lifetime'), length(staged() || [])], ['relay', null, 0],
    'as it was, nothing staged');
@@ -240,27 +261,95 @@ eq(committed().get('dhcp', 'lan', 'ra'), 'hybrid', 'hybrid back');
 c = committed(); c.set('dhcp', 'lan', 'ra', 'server'); c.commit('dhcp');
 share.pause(env, 'wifi-client');
 eq([record().staged_ra, shared().get('dhcp', 'lan', 'ra_lifetime')], [null, '0'], 'a server: only the lifetime staged');
+c = shared(); c.load('dhcp'); c.commit('dhcp');
 share.resume(env);
+eq(map(['ra', 'ra_lifetime', share.MARK], k => committed().get('dhcp', 'lan', k)), ['server', null, null], 'a server\'s committed pause undone');
 // no RA to the LAN: nothing to withdraw
 c = committed(); c.set('dhcp', 'lan', 'ra', 'disabled'); c.commit('dhcp');
 check(!share.pause(env, 'wifi-client') && !fs.access(dir + share.RECORD), 'no RA to the LAN: no pause');
 c = committed(); c.set('dhcp', 'lan', 'ra', 'relay'); c.commit('dhcp');
-// the user changes the LAN in LuCI during the pause (its own session: the staging unseen) - their choice stays
+// the user changes the LAN during the pause in LuCI (its own session: the staging unseen) or by hand - their choice
+// stays, the pause's own values too (server alone, or the very pair it staged), also after a reboot (the staging gone)
+for (let pair in [['disabled', '1800'], ['server', null], ['server', '0']]) for (let reboot in [false, true]) {
+    configure();
+    share.pause(env, 'wifi-client');
+    c = committed(); c.set('dhcp', 'lan', 'ra', pair[0]); if (pair[1]) c.set('dhcp', 'lan', 'ra_lifetime', pair[1]); c.commit('dhcp');
+    if (reboot) fs.unlink(UCI + '/dhcp');
+    share.resume(env);
+    eq([committed().get('dhcp', 'lan', 'ra'), committed().get('dhcp', 'lan', 'ra_lifetime'), length(staged() || [])], [...pair, 0],
+       sprintf('the user\'s %J during the pause stays%s', pair, reboot ? ' (a reboot meanwhile)' : ''));
+}
+// a pair of the user's own committed with uci's change files (the pause's mark with it): theirs, the mark goes
+configure();
 share.pause(env, 'wifi-client');
-c = committed(); c.set('dhcp', 'lan', 'ra', 'disabled'); c.set('dhcp', 'lan', 'ra_lifetime', '1800'); c.commit('dhcp');
+c = shared(); c.set('dhcp', 'lan', 'ra', 'server'); c.set('dhcp', 'lan', 'ra_lifetime', '1800'); c.commit('dhcp');
+eq(committed().get('dhcp', 'lan', share.MARK), 'wifi-client', 'the mark committed with the change files');
 share.resume(env);
-eq([committed().get('dhcp', 'lan', 'ra'), committed().get('dhcp', 'lan', 'ra_lifetime')], ['disabled', '1800'],
-   'the user\'s change during the pause stays');
-c = committed(); c.set('dhcp', 'lan', 'ra', 'relay'); c.delete('dhcp', 'lan', 'ra_lifetime'); c.commit('dhcp');
+eq(map(['ra', 'ra_lifetime', share.MARK], k => committed().get('dhcp', 'lan', k)), ['server', '1800', null],
+   'the user\'s pair in a commit of the change files stays, the mark goes');
+// an ra of the user's own alone in such a commit (uci set, uci commit): theirs stays, the pause's lifetime goes (left in
+// the flash, it would take effect whenever odhcpd serves the LAN); the LAN's own lifetime comes back
+for (let t in [['relay', null], ['hybrid', null], ['disabled', null], ['relay', '600']]) {
+    configure();
+    if (t[1]) { c = committed(); c.set('dhcp', 'lan', 'ra_lifetime', t[1]); c.commit('dhcp'); }
+    share.pause(env, 'wifi-client');
+    c = shared(); c.set('dhcp', 'lan', 'ra', t[0]); c.commit('dhcp');
+    eq(map(['ra', 'ra_lifetime', share.MARK], k => committed().get('dhcp', 'lan', k)), [t[0], '0', 'wifi-client'],
+       'the pause\'s lifetime and mark committed with ra ' + t[0]);
+    share.resume(env);
+    eq([...map(['ra', 'ra_lifetime', share.MARK], k => committed().get('dhcp', 'lan', k)), length(staged() || [])], [...t, null, 0],
+       sprintf('the user\'s ra %s stays, the lifetime is the LAN\'s own (%J)', t[0], t[1]));
+}
+// an unrelated commit of the change files during the pause (the pause and its mark go along), then LuCI's ra (its
+// session sees that commit): the user's ra and the unrelated change stay, the pause's lifetime and mark go
+configure();
+share.pause(env, 'wifi-client');
+c = shared(); c.set('dhcp', 'lan', 'leasetime', '12h'); c.commit('dhcp');
+c = committed(); c.set('dhcp', 'lan', 'ra', 'relay'); c.commit('dhcp');
+share.resume(env);
+eq([...map(['ra', 'ra_lifetime', share.MARK, 'leasetime'], k => committed().get('dhcp', 'lan', k)), length(staged() || [])],
+   ['relay', null, null, '12h', 0], 'LuCI\'s ra after an unrelated commit of the change files: the pause\'s lifetime gone');
+// the pause committed by a cursor with a save directory of its own (libuci applies /tmp/.uci and flushes only its
+// own): undone, the staging reverted
+configure();
+share.pause(env, 'wifi-client');
+c = cursor(dir + '/config', dir + '/var/other'); c.load('dhcp'); c.commit('dhcp');
+eq([committed().get('dhcp', 'lan', 'ra'), length(staged().dhcp)], ['server', 3], 'committed, and still staged');
+share.resume(env);
+eq([...map(['ra', 'ra_lifetime', share.MARK], k => committed().get('dhcp', 'lan', k)), length(staged() || [])], ['relay', null, null, 0],
+   'undone, nothing staged');
+// a commit that fails keeps the record: the next resume undoes it
+configure();
+share.pause(env, 'wifi-client');
+c = shared(); c.load('dhcp'); c.commit('dhcp');
+refuse_commit = true;
+check(!share.resume(env) && fs.access(dir + share.RECORD), 'not undone: the record kept');
+refuse_commit = false;
+check(share.resume(env) && !fs.access(dir + share.RECORD), 'resumed at the next one');
+eq(map(['ra', 'ra_lifetime', share.MARK], k => committed().get('dhcp', 'lan', k)), ['relay', null, null], 'and undone');
+// a record from before the mark: committed values taken for the pause's by the same rule (its lifetime goes, its ra
+// only with the whole pair)
+for (let t in [[['server', '0'], ['relay', null]], [['server', null], ['server', null]], [['hybrid', '0'], ['hybrid', null]]]) {
+    let pair = t[0];
+    configure();
+    c = committed(); c.set('dhcp', 'lan', 'ra', pair[0]); if (pair[1]) c.set('dhcp', 'lan', 'ra_lifetime', pair[1]); c.commit('dhcp');
+    fs.writefile(dir + share.RECORD, '{ "by": "wifi-client", "ra": "relay", "ra_lifetime": null, "staged_ra": "server", "staged_ra_lifetime": "0" }\n');
+    share.resume(env);
+    eq([committed().get('dhcp', 'lan', 'ra'), committed().get('dhcp', 'lan', 'ra_lifetime')], t[1],
+       sprintf('a record from before the mark, %J committed', pair));
+}
+configure();
 // someone commits the pause itself (a CLI commit of the shared change files): undone, and nothing else committed
 share.pause(env, 'wifi-client');
 c = shared(); c.load('dhcp'); c.commit('dhcp');
-c = shared(); c.set('dhcp', 'lan', 'dns', '2001:db8::53'); c.save('dhcp');   // another editor's pending change
+c = shared(); c.set('dhcp', 'lan', 'dns', '2001:db8::53'); c.list_append('dhcp', 'lan', 'dhcp_option', '6,192.0.2.53'); c.save('dhcp');
+before = staged_file('dhcp');   // another editor's pending changes
 eq([committed().get('dhcp', 'lan', 'ra'), committed().get('dhcp', 'lan', 'ra_lifetime')], ['server', '0'], 'the pause committed');
 share.resume(env);
-eq([committed().get('dhcp', 'lan', 'ra'), committed().get('dhcp', 'lan', 'ra_lifetime'), committed().get('dhcp', 'lan', 'dns')],
-   ['relay', null, null], 'the committed pause undone; the other change not committed');
-eq(shared().get('dhcp', 'lan', 'dns'), '2001:db8::53', 'the other change still pending');
+eq(map(['ra', 'ra_lifetime', share.MARK, 'dns', 'dhcp_option'], k => committed().get('dhcp', 'lan', k)), ['relay', null, null, null, null],
+   'the committed pause undone; the other changes not committed');
+eq([staged_file('dhcp'), shared().get('dhcp', 'lan', 'dns'), shared().get('dhcp', 'lan', 'dhcp_option')], [before, '2001:db8::53', ['6,192.0.2.53']],
+   'the other changes still pending, once');
 shared().revert('dhcp');
 // a record a power loss left empty or cut: only the staged values reverted, nothing deleted or committed
 for (let text in ['', '{"ra":"rel', '{"ra":"bogus","staged_ra":"server"}']) {
@@ -314,6 +403,35 @@ share.register(env, P, 'wlan0', [], false);
 check(!fs.access(dir + P.zone), 'not recorded: the user\'s');
 share.withdraw(env, P, 'wlan0');
 eq(zone_devices(), ['wlan0'], 'the user\'s entry stays');
+// another editor's staged firewall changes (uci add_list/set without a commit) stay staged and uncommitted - and are
+// not doubled: the entry is committed alone, and recorded first, on the flash
+configure();
+c = shared(); c.list_append('firewall', 'wan', 'device', 'foo'); c.set('firewall', 'wan', 'input', 'ACCEPT'); c.save('firewall');
+let fw = staged_file('firewall');
+files = [];
+check(share.register(env, P, 'wlan0', [], false), 'registered beside them');
+eq([zone_devices(), committed().get('firewall', 'wan', 'input')], [['wlan0'], null], 'only wlan0 committed');
+eq([staged_file('firewall'), shared().get('firewall', 'wan', 'device')], [fw, ['wlan0', 'foo']], 'the others still staged, once');
+eq(files, [P.zone + ' (durable)'], 'the zone record on the flash');
+share.withdraw(env, P, 'wlan0');
+eq([zone_devices(), staged_file('firewall'), shared().get('firewall', 'wan', 'device')], [[], fw, ['foo']], 'taken out alone');
+// a record that cannot be written: no entry; a commit that fails: no record
+configure();
+refuse_write = P.zone;
+check(!share.register(env, P, 'wlan0', [], false), 'the record not written: not registered');
+eq([zone_devices(), !!fs.access(dir + P.zone)], [[], false], 'and nothing committed');
+refuse_write = null; refuse_commit = true;
+check(!share.register(env, P, 'wlan0', [], false), 'the commit failed: not registered');
+eq([zone_devices(), !!fs.access(dir + P.zone)], [[], false], 'and no record left');
+// a commit that fails at the withdraw keeps the record: the entry goes at the next one
+refuse_commit = false;
+share.register(env, P, 'wlan0', [], false);
+refuse_commit = true;
+share.withdraw(env, P, 'wlan0');
+eq([zone_devices(), !!fs.access(dir + P.zone)], [['wlan0'], true], 'the entry and its record kept');
+refuse_commit = false;
+share.withdraw(env, P, 'wlan0');
+eq([zone_devices(), !!fs.access(dir + P.zone)], [[], false], 'taken out at the next withdraw');
 configure();
 
 // ------------------------------------------------------------------------------------------------------ station

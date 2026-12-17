@@ -38,9 +38,13 @@ export const SPECIAL6 = ['::/127', '::ffff:0:0/96', '64:ff9b::/96', '64:ff9b:1::
     '3fff::/20', '5f00::/16', 'fc00::/7', 'fe80::/10', 'ff00::/8'];
 // which uplink has the IPv4 internet: the default route the kernel would take to this address (a lookup only)
 export const PUBLIC4 = '1.0.0.1';
-// the LAN's IPv6 paused: what dhcp.lan had and what the pause staged, one JSON line (ndp-learn and mu300cell-v6 read
-// "ra" from it while it exists); kept across a reboot, to undo a pause the reboot left behind
+// the LAN's IPv6 paused: what dhcp.lan had and what the pause staged, one JSON line (ndp-learn reads "ra" from it,
+// mu300cell-v6 only whether it exists); kept across a reboot, to undo a pause the reboot left behind
 export const RECORD = '/etc/mu300/lan6-pause';
+// the pause's mark, an option of dhcp.lan staged with it: only a commit of uci's change files (uci commit, or a cursor
+// with a save directory of its own) takes it into /etc/config, and the pause with it - LuCI's sessions and a hand edit
+// never see it. How resume tells a committed pause from the user's own choice of the same values.
+export const MARK = 'mu300_lan6_pause';
 // milliseconds: the time an uplink has to show IPv6; a burst of kernel events; the lock busy
 export const GRACE = 10000, SETTLE = 250, RETRY = 500;
 // the uplink's IPv6 default route behind mobile data's: above the bearer's RA route (1024) and mu300cell-v6's (4096)
@@ -51,8 +55,8 @@ export const BEHIND6 = 8192;
 export const SITE6 = 16;
 const MAIN = 254, UNICAST = 1, TENTATIVE = 0x40, DADFAILED = 0x08;
 const NEWADDR = 20, DELADDR = 21, INET = 2, INET6 = 10;
-// commits of this module's own changes only (a cursor of its own: never another editor's staged changes)
-const OWN = '/var/run/mu300-uplink-share.uci';
+// uci's configuration: the module's own commits load their package by its path in it (committed)
+export const CONFDIR = '/etc/config';
 // Whole-subject match: from libucode 2026.07.09 a pattern without the s flag is multi-line (^ and $ at line breaks)
 function whole(s, re) { let m = match(s, re); return m && m[0] === '' + s ? m : null; }
 
@@ -136,26 +140,35 @@ function wan_zone(c) {
     return z;
 }
 function list(v) { return type(v) == 'array' ? v : v ? split(v, /[ \t]+/) : []; }
-// the device among the wan zone's (a profile with a zone record): no wan zone, no NAT and no forwarding to share it with
+// the device among the wan zone's (a profile with a zone record): no wan zone, no NAT and no forwarding to share it with.
+// Committed alone (env.cursor('firewall'): what anyone has staged in the firewall stays staged), and recorded first, on
+// the flash: an entry without its record would be taken for the user's and never removed.
 function zone_add(env, p, dev) {
-    let c = env.cursor(true), z = wan_zone(c);
+    let c = env.cursor('firewall'), z = c && wan_zone(c);
     if (!z) return false;
-    let devices = list(c.get('firewall', z, 'device'));
-    if (index(devices, dev) >= 0) return true;
-    c.set('firewall', z, 'device', [...devices, dev]);
-    if (!c.commit('firewall')) return false;
-    return env.write(p.zone, '');
+    if (index(list(c.get('firewall', z, 'device')), dev) >= 0) return true;
+    if (!env.write(p.zone, '', true)) return false;
+    // loaded anew after the sync: its commit writes what it loaded, and no other commit should come in between
+    c = env.cursor('firewall');
+    let devices = list(c?.get('firewall', z, 'device'));
+    if (c && index(devices, dev) < 0) {
+        c.set('firewall', z, 'device', [...devices, dev]);
+        if (c.commit('firewall')) return true;
+    }
+    env.unlink(p.zone);
+    return false;
 }
-// the entry zone_add made taken out again; true when the configuration changed
+// the entry zone_add made taken out again, committed alone; true when the configuration changed. The record goes only
+// with the entry: one that stayed is taken out at the next withdraw.
 function zone_del(env, p, dev) {
     if (!env.exists(p.zone)) return false;
-    let c = env.cursor(true), z = wan_zone(c);
+    let c = env.cursor('firewall'), z = c && wan_zone(c);
     if (z) {
         let devices = list(c.get('firewall', z, 'device'));
         if (index(devices, dev) >= 0) {
             let rest = filter(devices, d => d != dev);
             if (length(rest)) c.set('firewall', z, 'device', rest); else c.delete('firewall', z, 'device');
-            c.commit('firewall');
+            if (!c.commit('firewall')) return false;
         }
     }
     env.unlink(p.zone);
@@ -258,18 +271,20 @@ export function decide(s) {
 };
 
 // ------------------------------------------------------------------------------------ the LAN's IPv6: pause, resume
-// pause(ENV, BY): the LAN's IPv6 default route withdrawn - odhcpd as a server with router lifetime 0, staged only.
-// hybrid follows a relaying master (odhcpd resolves it to relay), which passes the carrier's router lifetime on: it is
-// staged as a server too. The record first: without it no pause.
+// pause(ENV, BY): the LAN's IPv6 default route withdrawn - odhcpd as a server with router lifetime 0, staged only, with
+// the pause's MARK. hybrid follows a relaying master (odhcpd resolves it to relay), which passes the carrier's router
+// lifetime on: it is staged as a server too. The record first: without it no pause.
 export function pause(env, by) {
     if (env.exists(RECORD)) return false;
     let c = env.cursor(), ra = c.get('dhcp', 'lan', 'ra'), lifetime = c.get('dhcp', 'lan', 'ra_lifetime');
     if (!(ra in ['relay', 'server', 'hybrid'])) return false;   // no RA to the LAN: nothing to withdraw
     let staged_ra = ra == 'server' ? null : 'server';
-    if (!env.write(RECORD, sprintf('%J\n', { by, ra, ra_lifetime: lifetime, staged_ra, staged_ra_lifetime: '0' }), true))
+    if (!env.write(RECORD, sprintf('%J\n', { by, ra, ra_lifetime: lifetime, staged_ra, staged_ra_lifetime: '0',
+                                             mark: MARK }), true))
         return false;
     if (staged_ra) c.set('dhcp', 'lan', 'ra', staged_ra);
     c.set('dhcp', 'lan', 'ra_lifetime', '0');
+    c.set('dhcp', 'lan', MARK, by);
     c.save('dhcp');
     env.exec('/etc/init.d/odhcpd reload');
     env.log(sprintf('the LAN\'s IPv6 paused: none of it goes through %s (its clients use IPv4 through it)', by));
@@ -281,24 +296,41 @@ export function record(env) {
     try { r = json(env.read(RECORD) || ''); } catch (e) { r = null; }
     return type(r) == 'object' && r.ra in ['relay', 'server', 'hybrid'] ? r : null;
 };
-// resume(ENV): the staged settings reverted; a key whose committed value is still what the pause staged (someone
-// committed the pause) gets dhcp.lan's own back, in a commit of that alone - any other value is the user's and stays,
-// and other pending dhcp changes are not committed. A record that is not one only has the staged values reverted.
+// resume(ENV): the staged settings reverted. Someone committed the pause - its MARK is in /etc/config: the lifetime it
+// staged, wherever it is still committed, gives way to dhcp.lan's own (a commit of the change files that took it along
+// with another ra - the user's, which stays - would leave it in the flash, and it takes effect whenever odhcpd serves
+// the LAN); its ra only while the committed pair is still exactly the staged one (a server with a lifetime of the
+// user's own is their choice); the mark goes in any case; all in a commit of these keys alone (env.cursor('dhcp'):
+// every other change staged in dhcp stays staged, uncommitted). Any other committed value is someone's choice and
+// stays, and without the mark committed whatever is committed is the user's - the pause's own values too (LuCI's
+// sessions and a hand edit never see the staging). A record from before the mark takes committed values for the
+// pause's by the same rule. A record that is not one only has the staged values reverted. The record goes only once
+// that commit is done (false until then: the next resume tries again).
 export function resume(env) {
     if (!env.exists(RECORD)) return false;
     let r = record(env);
     // (uci's own revert, per option: the uci module's reverts every pending change of the package)
     env.exec('uci -q revert dhcp.lan.ra');
     env.exec('uci -q revert dhcp.lan.ra_lifetime');
-    if (r) {
-        let own = env.cursor(true), back = 0;
+    env.exec('uci -q revert dhcp.lan.' + MARK);
+    let c = r ? env.cursor('dhcp') : null;
+    if (c) {
+        let marked = r.mark == MARK ? c.get('dhcp', 'lan', MARK) != null : true, pair = true, back = false;
+        for (let k in ['ra', 'ra_lifetime'])
+            if (r['staged_' + k] != null && c.get('dhcp', 'lan', k) != r['staged_' + k]) pair = false;
         for (let k in ['ra', 'ra_lifetime']) {
-            let staged = r['staged_' + k], now = own.get('dhcp', 'lan', k);
-            if (staged == null || now != staged || now == r[k]) continue;
-            if (r[k] != null) own.set('dhcp', 'lan', k, r[k]); else own.delete('dhcp', 'lan', k);
-            back++;
+            let staged = r['staged_' + k];
+            if (!marked || staged == null || r[k] == staged || c.get('dhcp', 'lan', k) != staged) continue;
+            if (k == 'ra' && !pair) continue;
+            if (r[k] != null) c.set('dhcp', 'lan', k, r[k]); else c.delete('dhcp', 'lan', k);
+            back = true;
         }
-        if (back) own.commit('dhcp');
+        if (r.mark == MARK && marked) { c.delete('dhcp', 'lan', MARK); back = true; }
+        if (back && !c.commit('dhcp')) {
+            env.exec('/etc/init.d/odhcpd reload');
+            env.log('the LAN\'s IPv6: the committed pause could not be undone (dhcp not committed); tried again later');
+            return false;
+        }
     }
     env.unlink(RECORD);
     env.exec('/etc/init.d/odhcpd reload');
@@ -514,20 +546,36 @@ export function watch(env, p, dev) {
 };
 
 // ------------------------------------------------------------------------------------------------- the real world
-// environment(BUS): rtnetlink, uci (the shared change files, or a cursor of its own for commits), procd's ubus, fw4 and
-// nft. Commands get no descriptor of the caller's lock (the lock is opened close-on-exec) and none of its output: fw4's
+// committed(UCI, CONFDIR, PKG): a cursor on PKG as committed - its file in CONFDIR, loaded by its path, which libuci
+// takes for a file without change files - for commits of this module's own changes and nothing else: its commit writes
+// what was set on it to the file and leaves every change file as it was, so whatever anyone has staged in PKG (the
+// LAN's IPv6 pause, another editor's changes) stays staged and uncommitted. A cursor with a save directory of its own
+// would not do: libuci keeps /tmp/.uci in every context's delta path, applies it at the load and writes it into the
+// commit, flushing only its own directory. (Never save() on it: for such a file that is a commit.) Null when the file
+// cannot be loaded.
+export function committed(uci, confdir, pkg) {
+    let c = uci.cursor(confdir);
+    return c && c.load(confdir + '/' + pkg) ? c : null;
+};
+// commit_list(UCI, CONFDIR, PKG, SECTION, OPTION, VALUES): the list OPTION of PKG's SECTION (which must exist) as VALUES,
+// none: deleted - committed alone (committed above). mu300cell-v6's DNS list, through mu300-uplink-share commit-list.
+export function commit_list(uci, confdir, pkg, section, option, values) {
+    let c = committed(uci, confdir, pkg);
+    if (!c || c.get(pkg, section) == null) return false;
+    if (length(values)) c.set(pkg, section, option, values); else c.delete(pkg, section, option);
+    return !!c.commit(pkg);
+};
+
+// environment(BUS): rtnetlink, uci (the shared view: /etc/config with the change files, as odhcpd and every uci reader
+// see it; cursor(PKG): PKG as committed, for a commit of the module's own changes alone), procd's ubus, fw4 and nft.
+// Commands get no descriptor of the caller's lock (the lock is opened close-on-exec) and none of its output: fw4's
 // includes can leave jobs behind.
 export function environment(bus) {
     let rtnl = require('rtnl'), uci = require('uci'), C = rtnl.const;
     let dump = (cmd, family) => rtnl.request(cmd, C.NLM_F_DUMP, { family }) || [];
     return {
         bus,
-        cursor: function(own) {
-            if (!own) return uci.cursor();
-            if (!fs.access(OWN)) fs.mkdir(OWN, 0700);
-            for (let f in fs.lsdir(OWN) || []) fs.unlink(OWN + '/' + f);
-            return uci.cursor(null, OWN);
-        },
+        cursor: pkg => pkg ? committed(uci, CONFDIR, pkg) : uci.cursor(),
         run: function(cmd) {
             let h = fs.popen(cmd + ' </dev/null 2>/dev/null', 'r');
             if (!h) return { code: 127, out: '' };

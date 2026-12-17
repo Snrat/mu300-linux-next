@@ -608,8 +608,9 @@ dikeckaan/mu300-linux's `wifi-client`, done its way:
   lan->wan forwarding, under the user's own rules (a forwarding switched off as a kill switch, a blocked host), NATed,
   with fw4's "ct state invalid drop" before the NAT and the zone's MSS clamping (`mtu_fix`). A guest zone that
   forwards to wan gets the internet through it the same way. The entry is made at the join and recorded
-  (`/etc/mu300/wifi-client-wan-zone`; one the user made stays theirs), and taken out again once the radio has left, in
-  the same fw4 reload as the rules: a hotspot in a network of its own, where `wlan0` is the device fw4 sees rather
+  (`/etc/mu300/wifi-client-wan-zone`, written and synced before the entry is committed, and removed only with the
+  entry: an entry without its record would be taken for the user's; one the user made stays theirs), and taken out
+  again once the radio has left, in the same fw4 reload as the rules: a hotspot in a network of its own, where `wlan0` is the device fw4 sees rather
   than a port of `br-lan`, would otherwise belong to the wan zone for good (found in the second review: its clients
   got no SSH, no DNS and no internet after one join). The U30 Pro images have their own `wifi-client`; their relay
   (netifd's STA on the network it names, `wwan` as the relay page makes it, in the wan zone by network) is shared the
@@ -746,16 +747,39 @@ shell watcher, which ran a full locked `wifi-client` per line (6 for one RA, 2 f
   on, ignoring `ra_lifetime` (the first version only staged the lifetime there, so its pause did nothing). Resumed -
   odhcpd's relay solicits the carrier's RA at once (measured: within a second) - when the Wi-Fi leaves, loses its link
   or its IPv4, gains IPv6, or mobile data takes the IPv4 default. What `dhcp.lan` had and what the pause staged are in
-  `/etc/mu300/lan6-pause` (one JSON line, written to a new file and renamed, synced). At the resume each staged key is
-  reverted (uci's own per-option revert: the ucode uci module's `revert()` drops every pending change of the package);
-  a key whose committed value is still what the pause staged (someone committed the pause) gets `dhcp.lan`'s own back
-  in a commit of that alone, from a change directory of the module's own, so no other pending `dhcp` change is
-  committed; any other value is the user's choice made during the pause (LuCI's sessions never see the staging) and
-  stays. A record a power loss left empty or cut only has the staged values reverted. The boot service resumes a pause
-  a crash or a reboot left. While paused, `ndp-learn` and `mu300cell-v6.sh`'s DNS publication read the LAN's own mode
-  from the record (the staged `server` is not the user's): ndp-learn keeps a renumbering's withdrawal pending and sends
-  it after the resume (during the pause `ra-deprecate`'s router lifetime would give the clients their default route
-  back), and the DNS list is published from a change directory of its own, so the pause is not committed with it.
+  `/etc/mu300/lan6-pause` (one JSON line, written to a new file and renamed, synced); with the two settings the pause
+  stages its mark, `dhcp.lan.mu300_lan6_pause`. At the resume each staged key is reverted (uci's own per-option revert:
+  the ucode uci module's `revert()` drops every pending change of the package). Only a commit of uci's change files
+  (`uci commit`, or a cursor with a save directory of its own) takes the mark into `/etc/config`, and the pause with
+  it: then the pause's `ra_lifetime=0`, wherever it is still committed, gives way to `dhcp.lan`'s own, its `ra` only
+  while the committed pair is still exactly what the pause staged, and the mark goes. Any other committed value stays:
+  a `uci set` of `ra` alone during the pause (`relay`, `hybrid`, `disabled`) committed with `uci commit`, or an
+  unrelated `uci commit dhcp` followed by LuCI's `ra`, keeps the user's `ra` and loses the pause's lifetime, which in
+  the flash would take effect whenever odhcpd serves the LAN (`hybrid` without a relaying master, a later switch to
+  server: router lifetime 0, no IPv6 default route for the clients). The first version of the mark restored nothing
+  unless the whole pair was the staged one and left that lifetime there (found in the fourth review's check). LuCI's
+  sessions (rpcd takes `/tmp/.uci` out of the delta path) and a hand edit never see the staging, so without the mark
+  committed whatever is committed is the user's own choice - `ra=server`, or the very pair the pause staged, too -
+  also after a reboot has dropped the staging. What it cannot tell apart once the mark is committed: a `uci set` of
+  exactly the staged values (or of `ra_lifetime=0`) committed with `uci commit` while paused writes the same lines as a
+  committed pause, and is undone like one; and a committed `server` with a lifetime of the user's own stays a server
+  (their `uci set` of both, committed so), even when only the lifetime was theirs. A record from before the mark takes
+  committed values for the pause's by the same rule; one a power loss left empty or cut only has the staged values
+  reverted. The boot service resumes a pause a crash or a reboot left.
+* **Commits of its own.** The resume, the wan zone's entry and `mu300cell-v6.sh`'s DNS list (through
+  `mu300-uplink-share commit-list`) load their package by its path in `/etc/config`, which libuci takes for a file
+  without change files: the commit writes only their own keys, and every staged change - the pause, another editor's -
+  stays staged and uncommitted. The first version used a cursor with a save directory of its own (`uci -t DIR` in the
+  DNS publication), which does not do that: libuci keeps `/tmp/.uci` in every context's delta path, applies it at the
+  load and writes it into the commit, flushing only its own directory. So the DNS list committed the pause to flash,
+  and the resume and the zone entry committed other editors' staged changes while leaving them staged, so that a list
+  addition was doubled at the next commit (measured with the image's libuci; its fixture had kept the "shared" changes
+  in a directory of its own, which an own cursor never reads, and now runs with them in a `/tmp/.uci` of its own).
+  While paused, `ndp-learn` reads the LAN's own mode from the record (the staged `server` is not the user's; `hybrid`
+  counts as relayed, as odhcpd resolves it to relay): it keeps a renumbering's withdrawal pending and sends it after
+  the resume (during the pause `ra-deprecate`'s router lifetime would give the clients their default route back). The
+  DNS publication only checks that the record exists, to know the staged lines are the pause's, and is deferred by
+  any other pending `dhcp` change.
 * **Router solicitation.** The kernel solicits an RA only when a link first becomes ready, not when it comes back nor
   when the station joins again in the same boot (measured with netns/veth on 5.15; 6.18's addrconf does the same), so
   after a roam or a second join `wlan0` waited for the router's next unsolicited RA, minutes, and the LAN was paused
@@ -798,8 +822,9 @@ A network that hands out IPv6 by DHCPv6 only, without SLAAC, counts as one witho
 with the shipped configuration (the real `90-mu300`), mobile data up with IPv6 from a carrier's RA, and a joined
 network first without IPv6, then with it, then with a router that answers only solicitations; the daemon runs on the
 kernel's real rtnetlink events (the device's own ucode and rtnl module under qemu-user in the x86 container);
-`tests/test_uplink_share.py` the module (rules, what it learns, the decision, the pause and its record, the station,
-the daemon's events and deadlines, and mutations of its key lines); `tests/test_wifi_client_openwrt.py` the shell's
+`tests/test_uplink_share.py` the module (rules, what it learns, the decision, the pause and its record, its commits
+beside staged changes in a `/tmp/.uci` of the fixture's own, the station, the daemon's events and deadlines, and
+mutations of its key lines) and, in the OpenWrt image's own uci, the commits, the CLI and the real `publish_dns6`; `tests/test_wifi_client_openwrt.py` the shell's
 order, the lock, the lease, the link events, the hotspot and the boot service. Not on the device yet: the SC2355's
 disconnect events and carrier, a real lease renewal, a real network's RA on `wlan0` and the solicitation after a roam,
 the daemon under the device's procd, MLD with a snooping access point, and flow offloading (no flowtables in the test
