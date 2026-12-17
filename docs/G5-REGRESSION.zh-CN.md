@@ -1129,7 +1129,18 @@ uci set wireless.radio0.phy=phy0; uci -q delete wireless.radio0.path; uci commit
 | 问题 | 改法 | 依据 |
 |---|---|---|
 | LuCI 的测试发的不是 LuCI 实际发的：测试在会话里 `set disabled=0`、带回滚 apply 再 confirm；镜像里的 `wireless.js`（`network_updown`）启用时删掉这个网络和它的 radio 的 `disabled`，禁用时两个都设成 1（radio0 上没有别的网络），然后立即应用、不带回滚（apply_unchecked）。把 settle 的“不是 1 就算开”改成“是 0 才算开”（复核的 M1 变异），所有测试照样通过 | 测试改成 LuCI 实际的请求：启用是 rpcd 的 `delete`（radio0 只在设了时删），禁用是两处 `set` 为 1，`apply` 不带回滚、不 confirm；编辑对话框的“保存并应用”才带回滚并确认；netifd 的替身也看 radio0 的设置；单元测试加上选项被删掉（LuCI 的启用）这一例。代码本身不用改 | `test_a_switch_on_in_luci_settles_the_owed_hotspot`（删掉、0、1 三种）、`test_luci_switches_during_scan_mode_are_the_users`、`ScanModeInTheImage.test_luci_switches_the_hotspot_during_scan_mode`：M1 在这三处都失败 |
-| 带回滚应用的开启没有确认、被 rpcd 回滚后，热点关着却不再欠，结束扫描模式时不还回（87809f2dd 还会还回）。FINDINGS 和镜像测试说这是 LuCI 应用了没确认，这不对：LuCI 无线页面的开关不带回滚，编辑对话框里也没有这个开关，只有别的 rpcd 客户端（`ubus call uci apply` 带 `rollback`）会这样 | rpcd 的快照（`/var/run/rpcd/snapshot-files/wireless`）还在时，也就是还没确认也没回滚，settle 只把记录放到一边（`/run/mu300-wifi-client-had-ap.rollback`，记下配置文件的 inode 和 rpcd 的副本）。回滚时 rpcd 把副本写回同一个文件再发事件：记录放回去，热点仍欠着；这期间如果已经离开（离开时不欠，没有还回），而现在没有别的占着热点，就立即还回。确认不发事件：下一个事件看到的是另一个文件（每次提交都换成新文件）或内容不同，开启就算数；这期间别人提交过（例如面板的开关，它不发事件）也一样，不当作回滚。确认之后，只有同一个 inode 上的文件又和 rpcd 的副本一字不差（就地编辑回去，或者后来的文件恰好拿到同一个 inode 号）才会被当成回滚 | `test_wifi_client_openwrt.py` 的回滚、确认（之后 LuCI 禁用、提交成一字不差的新文件、就地改成别的内容）、离开后回滚、别人提交后回滚、带回滚的其他修改、读不到副本各例；镜像测试用真实的 rpcd 走“没确认被回滚，再结束扫描模式”“回滚之前已结束扫描模式”“确认后 LuCI 禁用”“确认后手动关成和原来一字不差的文件”，第七轮修复（b884c490d）的代码在“被回滚”这一步失败 |
+| 带回滚应用的开启没有确认、被 rpcd 回滚后，热点关着却不再欠，结束扫描模式时不还回（87809f2dd 还会还回）。FINDINGS 和镜像测试说这是 LuCI 应用了没确认，这不对：LuCI 无线页面列表里的启用/禁用和编辑对话框里的那个（`_toggle`）都经过 `network_updown`，都不带回滚（这里原来写的是编辑对话框里没有这个开关，第九轮更正），只有别的 rpcd 客户端（`ubus call uci apply` 带 `rollback`）会这样 | rpcd 的快照（`/var/run/rpcd/snapshot-files/wireless`）还在时，也就是还没确认也没回滚，settle 只把记录放到一边（`/run/mu300-wifi-client-had-ap.rollback`，记下配置文件的 inode 和 rpcd 的副本）。回滚时 rpcd 把副本写回同一个文件再发事件：记录放回去，热点仍欠着；这期间如果已经离开（离开时不欠，没有还回），而现在没有别的占着热点，就立即还回。确认不发事件：下一个事件看到的是另一个文件（每次提交都换成新文件）或内容不同，开启就算数；这期间别人提交过（例如面板的开关，它不发事件）也一样，不当作回滚。确认之后，只有同一个 inode 上的文件又和 rpcd 的副本一字不差（就地编辑回去，或者后来的文件恰好拿到同一个 inode 号）才会被当成回滚 | `test_wifi_client_openwrt.py` 的回滚、确认（之后 LuCI 禁用、提交成一字不差的新文件、就地改成别的内容）、离开后回滚、别人提交后回滚、带回滚的其他修改、读不到副本各例；镜像测试用真实的 rpcd 走“没确认被回滚，再结束扫描模式”“回滚之前已结束扫描模式”“确认后 LuCI 禁用”“确认后手动关成和原来一字不差的文件”，第七轮修复（b884c490d）的代码在“被回滚”这一步失败 |
+
+第九轮复核找到三处小毛病和一个待证实的推测，都已处理（推测经复现不成立）；修的时候另外发现两处测试问题（最后两行），也已修掉：
+
+| 问题 | 改法 | 依据 |
+|---|---|---|
+| 回滚后立即还回热点时的 `on_network` 条件没有测试：去掉它所有测试照样通过。无线还连着网络时（离开时 supplicant 没退出：没有 ACTIVE，也不在扫描模式），回滚会在还是客户端的无线上开热点 | 回滚的单元测试加上这一例：`iw link` 答 `Connected to`，没有 ACTIVE，也不在扫描模式；记录放回，不改配置，也不跑 `wifi`。代码本身不用改 | `test_a_switch_on_that_rpcd_rolls_back_after_leaving_is_given_back`：去掉 `on_network ||` 的变异现在失败，改之前通过 |
+| FINDINGS 和上面第八轮那一行说 LuCI 的编辑对话框里没有热点开关，其实有（`_toggle`） | 改成：列表里和编辑对话框里的启用/禁用都经过 `network_updown`，都不带回滚。结论不变 | 镜像里的 `wireless.js` |
+| `tests/hotspot.uc` 从加进来起就没有测试运行它；手动运行时，开热点那一步会删掉本机真实的 `/etc/mu300/wifi-client-had-ap`，测试用的 uci 文件也留在 `/tmp` | 改由 `tests/test_hotspot.py` 运行：模块复制到临时目录，记录路径换成那里的，uci 文件也放那里，并检查开热点删的是那里的记录；没有 `TEST_ROOT` 时第一项检查就停下，什么也不写不删 | `HotspotModule.test_selection_and_switch`：用旧的 `hotspot.uc` 失败；在镜像里手动运行旧文件会删掉真实记录，新文件不会 |
+| 推测：procd 触发器的 1 秒延迟里来了别的包的 `config.change`，会替换掉 wireless 那次的数据，settle 就不跑了（LuCI 一次保存并应用常提交几个包） | 不成立，代码不用改。镜像里的 procd（2026.03.13~58eb263d）的 `service/trigger.c` 在事件到来时就按规则匹配，只延迟命令，并按命令本身合并。用镜像里的 ubusd、procd、rpcd 实测：wireless 后紧跟 dhcp、反过来、连发四个包、rpcd 一次应用三个包、手动提交两个包后 `reload_config`，`wifi-client settle` 和 `mu300-nfc sync` 都各跑一次。netifd 自己的重载触发器走同一段代码。镜像测试加上“开热点后紧跟别的包的事件”这一步，procd 以后改回旧做法会被发现 | `ScanModeInTheImage.test_luci_switches_the_hotspot_during_scan_mode` |
+| `test_hotspot_names` 的首次开机热点测试用真实的 uci，只带 `-c`：配置改动暂存在测试机真实的 `/tmp/.uci/wireless`，直到提交（还留下一个空文件）。同时运行、用 libuci 读无线配置的测试（`test_hotspot_key_toggle`，以及上面新接上的 `hotspot.uc`）就看到“有未应用更改”，开关被拒绝：并行跑全套时 `test_hotspot_key_toggle` 偶尔出现的 `KeyError: 'op'` 就是它 | 替身和测试自己的读取都加 `-t`，暂存目录放在测试目录里，并检查改动确实在那里暂存、提交 | 在独立的挂载命名空间里（有自己的 `/tmp/.uci`，不碰测试机的）让它和那两个测试同时跑 10 轮：改之前 `test_hotspot_key_toggle` 10 轮都失败、`HotspotModule` 失败 1 轮，改之后都通过 |
+| 镜像测试里工具箱的“关掉热点重启”先跑 `sync` 再 `reboot`，测试只替换了 `reboot`：容器里真实的 `sync` 刷的是测试机的文件系统，测试机负载高时卡住超过 900 秒，`test_the_toolkits_reboot_with_the_hotspot_off` 超时失败（本轮验证时出现，容器停在 `sync`） | `sync` 和 `reboot` 一样换成替身 | 同名测试 |
 
 下一轮实机要看的 Wi-Fi 上行部分（离线做不到）：
 
@@ -1141,4 +1152,4 @@ uci set wireless.radio0.phy=phy0; uci -q delete wireless.radio0.path; uci commit
 - U30 Pro：真实 AIC8800 的 STA、procd 重启中继进程、LuCI 切换协议后 `mu300_companion` 是否保留。
 - U30 Air 扫描模式：重启后 `radio0` 没有启用的接口（和面板关掉热点后开机一样），`wlan0` 能不能照常扫描和加入；mu300-hw 开机时的 `wifi down`、`wifi up` 会不会影响它。
 - U30 Air 从 1.3.3 实机升级：试过“关掉热点重启”的机器升级后热点照常开着；扫描模式期间在面板上开、关热点之后，结束扫描模式不再把它打开。
-- U30 Air 扫描模式期间在 LuCI 无线页面开、关热点：procd 跑了 mu300-post 的触发器（`logread` 里 wifi-client 那一行），结束扫描模式后热点仍关着；开机时 mu300-post（S99）注册触发器之前的那几秒里 LuCI 的开关不会被看到。LuCI 的禁用同时把 `radio0` 设成禁用：之后 wifi-client 加入网络时 `wlan0` 还能不能作为客户端用。
+- U30 Air 扫描模式期间在 LuCI 无线页面开、关热点（列表里的和编辑对话框里的启用/禁用各试一次）：procd 跑了 mu300-post 的触发器（`logread` 里 wifi-client 那一行），结束扫描模式后热点仍关着；开机时 mu300-post（S99）注册触发器之前的那几秒里 LuCI 的开关不会被看到。LuCI 的禁用同时把 `radio0` 设成禁用：之后 wifi-client 加入网络时 `wlan0` 还能不能作为客户端用。

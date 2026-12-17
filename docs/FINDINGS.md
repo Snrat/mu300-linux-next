@@ -752,16 +752,27 @@ applies at once, unchecked (rpcd's apply without rollback); a settle that took o
 test. The tests now send that, the netifd stand-in follows the radio's setting too, and the option deleted is a case of
 its own. It also found that a switch-on applied with rollback and never confirmed, which rpcd then rolls back, left the
 hotspot off and no longer owed (87809f2dd still gave it back), and that the reason given, a switch-on LuCI never
-confirms, was wrong: LuCI's wireless page cannot send one (its Edit dialog has no such switch), so it takes an rpcd
-client of another kind (`ubus call uci apply` with `rollback`). Now, while rpcd's snapshot of the wireless
+confirms, was wrong: LuCI's wireless page cannot send one (the Enable/Disable in its list and the one in a network's
+Edit dialog, `_toggle`, both go through `network_updown`, which applies unchecked; the eighth review said the dialog
+had no such switch, and the ninth corrected that), so it takes an rpcd client of another kind (`ubus call uci apply`
+with `rollback`). Now, while rpcd's snapshot of the wireless
 configuration is there (`/var/run/rpcd/snapshot-files/wireless`, until the apply is confirmed or rolled back), a
 switch-on only sets the record aside, with the file's inode and rpcd's copy. rpcd's rollback writes that copy back into
 the same file and sends the event: the hotspot is owed again, and given back at once if nothing holds it any more (a
-leave in between found nothing owed). A confirm sends no event; the next one finds another file (every commit renames
+leave in between found nothing owed): no join, no scan mode, and the radio on no network (a leave whose supplicant
+would not go leaves it on one). A confirm sends no event; the next one finds another file (every commit renames
 a new one in) or other contents, and the switch-on stands, as it does after any other writer's commit in between
 (measured with the image's rpcd: the rollback rewrites the file in place, a commit replaces it). After a confirm,
 only a file at that inode back to rpcd's copy byte for byte (the same one edited in place, or a later one given the
-same inode number) would pass for a rollback. On Ubuntu `scan-mode off` is now refused too while a network has the
+same inode number) would pass for a rollback. The ninth review asked whether another package's `config.change` within
+procd's one-second trigger delay (rpcd's apply and `reload_config` send one per package) could take the place of the
+wireless one, so that settle never ran: it cannot. The image's procd (2026.03.13~58eb263d, `service/trigger.c`)
+matches each event against every trigger's rule as it comes and delays only the command, keyed by the command itself:
+a later event extends that wait or queues one more run, and never replaces an earlier event's data. Measured with the
+image's ubusd, procd and rpcd: wireless then dhcp at once, dhcp then wireless, four packages in a row, one rpcd apply
+of three packages, and `reload_config` after a commit of two each ran `wifi-client settle` and `mu300-nfc sync` (the
+other wireless trigger in `mu300-post`) once. netifd's own reload trigger is OpenWrt's and goes through the same code.
+On Ubuntu `scan-mode off` is now refused too while a network has the
 radio (it used to remove the file, and the hotspot unit's condition on the client's `ACTIVE` file kept the hotspot
 down); leaving the network ends scan mode. Checked in the OpenWrt image with its own uci, rc.common and the toolkit,
 and LuCI's switch and an rpcd client's rollback with the image's ubusd, procd and rpcd; not on hardware: whether the
