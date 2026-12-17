@@ -651,7 +651,10 @@ wan-zone design above fixes all of it (the same probes, `tests/test_wifi_client_
 
 Order: the zone entry and the rules are loaded before the supplicant starts (`wifi-client` starts the firewall itself
 at the boot join), the subnet is in them before the address is on `wlan0`, and they go only once the radio has left -
-until it has, `disconnect`, `forget` and another join refuse and give nothing else the radio (the hotspot included).
+until it has, `disconnect`, `forget` and another join refuse and give nothing else the radio (the hotspot included),
+and so does the boot service's undoing of what a crash or a reboot left (the fourth review: a boot join that failed with
+its supplicant still on the network kept the rules, and the boot then took them away and switched the hotspot on over
+the station).
 What fw4 loaded is checked each time (the six rules, the subnet in the set, `wlan0` in the wan zone's chains), and no
 join (or no address) without it. The rules are fw4's as long as fw4 is loaded: `/etc/init.d/firewall stop` takes them
 with all of fw4's table, mobile data's protection included, and `firewall restart` for a moment (the original's own
@@ -668,7 +671,14 @@ waited for it; with the caller's output inherited (fw4's run_includes closes onl
 being dropped: the third review found that the IPv6 watcher's runs held it while a reconnect's `bound` arrived, and
 `flock -n` then threw the lease away until udhcpc's next renewal, hours later; the holders are short now (the IPv6
 daemon takes the lock without waiting and tries again), and the handler checks after the lock that the client is
-still up and the calling udhcpc is this session's (its pid file).
+still up and the calling udhcpc is this session's (its pid file). Leaving ends udhcpc with SIGKILL (it has nothing to
+release, there is no `-R`): busybox's udhcpc acts on SIGTERM only once its script has returned, and deletes its pid file
+then, so with its lease handler waiting for the lock a rejoin held, the old udhcpc lived through that join and its end
+deleted the new udhcpc's pid file - the new session's leases were ignored, its link events reached no udhcpc and
+`disconnect` left it running (the fourth review; measured with busybox 1.37's udhcpc). Only the process of the pid file
+that still is that udhcpc (`/proc/PID/cmdline`) is killed. `wpa_cli -a` should not have the same problem (code reading,
+not run: no image here has `wpa_cli`): hostap's eloop arms a two-second SIGALRM at SIGTERM and exits from it without
+deleting its pid file while the script still waits, and a join takes longer than that.
 
 The Wi-Fi wins over mobile data (metric 50 against 100, below; IPv6 below), and the device falls back to mobile data
 when the Wi-Fi's route goes: at `disconnect`; when the link is lost, from the supplicant's events (`wpa_cli -a`: the
@@ -680,7 +690,13 @@ events no longer change the radio and the rules under each other. And the hotspo
 the client took the radio: on OpenWrt it used to count as on whatever its setting (`wpad`'s processes always run, and
 the check ended in `is_openwrt ||`), so every `disconnect` and failed join switched on a hotspot the user had switched
 off. Whether it was on is kept in `/etc/mu300/wifi-client-had-ap`, since the saved `disabled=1` that keeps netifd off
-the radio makes the hotspot look off at the boot join after a reboot. A default route of another uplink at the Wi-Fi's
+the radio makes the hotspot look off at the boot join after a reboot. The releases up to 1.3.3 kept that flag in `/run`,
+and no migration gives back a hotspot one of them switched off, since nothing tells that from the user's own switch-off
+(the fourth review asked for one; measured in the 1.3.3 image, its radio stubbed): their `wifi-client` changed the
+setting only while the radio was a station with the hotspot enabled but not up - with the hotspot up it saved the
+network and asked for a reboot, and it never joined (no `wpa_cli`, no `wpa_passphrase`, no boot link) - and what it
+left, `disabled '1'` on the hotspot's section, is byte for byte what the dashboard's switch-off leaves. A network they
+saved comes with the hotspot on, and the first boot join records that. A default route of another uplink at the Wi-Fi's
 metric (a `wan` set to 50) is refused rather than replaced; mobile data's resolvers keep host routes through the
 bearer ([CELLULAR-ROUTE-METRIC](CELLULAR-ROUTE-METRIC.zh-CN.md), also for what does not work while joined).
 

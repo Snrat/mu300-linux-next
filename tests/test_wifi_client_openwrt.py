@@ -6,8 +6,9 @@ The sharing with the LAN and the IPv6 that follows the network are mu300.uplink-
 tests/test_uplink_share.py; with packets: tests/test_wifi_client_sharing.py). Here the shell's part: when it calls the
 module (a stand-in that logs and refuses on cue) against the supplicant, the lease and the address - the rules before
 the supplicant and the subnet before the address, gone once the radio has left; the lease renewed and followed, never
-dropped while the lock is busy; the link events, and the daemon told after the lock is let go; one wifi-client at a
-time; the hotspot given back only when it was on; the boot service's leftovers."""
+dropped while the lock is busy, and udhcpc ended at once when leaving (a real busybox udhcpc, as root); the link events,
+and the daemon told after the lock is let go; one wifi-client at a time; the hotspot given back only when it was on; the
+boot service's leftovers."""
 import json
 import os
 import re
@@ -16,7 +17,7 @@ import signal
 import subprocess
 import time
 
-from helpers import BIN, TOP, ShellTest
+from helpers import BIN, TOP, ShellTest, requires
 
 INIT = TOP / 'openwrt/overlay/etc/init.d/mu300-wifi-client'
 BUILD = TOP / 'openwrt/build-rootfs.sh'
@@ -61,6 +62,15 @@ UCI = LOG + """case "$*" in
   "-q get "*) exit 1 ;;
 esac"""
 REGISTER = 'share register wifi-client wlan0 --start-firewall'
+
+
+def alive(pid):
+    """PID is a process that has not ended (a zombie has)."""
+    try:
+        with open(f'/proc/{pid}/stat') as f:
+            return f.read().rsplit(')', 1)[1].split()[0] != 'Z'
+    except (OSError, IndexError):
+        return False
 
 
 class OpenWrtWifiClient(ShellTest):
@@ -263,6 +273,32 @@ class OpenWrtWifiClient(ShellTest):
                                                   'wifi up'])
             self.assertFalse(self.flag.exists())
 
+    def test_a_network_the_released_builds_saved(self):
+        # (wifi-client-core#6) The releases up to 1.3.3 kept the flag in /run, but they never had the radio with the
+        # hotspot up: an access point cannot become a station, so they saved the network and asked for a reboot, and
+        # joined nothing (their image had no wpa_cli, no wpa_passphrase and no boot link). A network they saved comes with
+        # the hotspot on, and its first boot join here records that: leaving, or that join failing, gives it back. One
+        # that is off (disabled=1: all that a switch-off leaves, the dashboard's or the old build's own, byte for byte)
+        # stays off - nothing tells the build's from the user's.
+        for shell in self.each_shell():
+            for on, joins in ((True, True), (True, False), (False, True), (False, False)):
+                self.fresh(firewall=False)
+                self.conf.write_text('SSID=Home\nPSK=password1\nENABLE=1\nMETRIC=50\n')
+                if not on:
+                    (self.tmp / 'ap-disabled').write_text('1\n')
+                if not joins:
+                    (self.tmp / 'never').touch()
+                r = self.script(shell, self.wifi, 'up')
+                self.assertEqual(r.returncode, 0 if joins else 1, r.stderr)
+                if joins:
+                    self.assertEqual(self.flag.exists(), on, (on, joins))
+                    self.assertEqual(self.script(shell, self.wifi, 'disconnect').returncode, 0)
+                else:
+                    self.assertEqual(self.script(shell, self.wifi, 'leftovers').returncode, 0)
+                self.assertEqual((self.tmp / 'ap-disabled').read_text(), '0\n' if on else '1\n', (on, joins))
+                self.assertEqual(self.events().count('wifi up'), 1 if on else 0, (on, joins))
+                self.assertFalse(self.flag.exists())
+
     def test_ubuntu_is_unchanged(self):
         self.stub('wpa_passphrase', LOG + f'printf \'network={{\\n\\tssid="%s"\\n\\tpsk={PSKHEX}\\n}}\\n\' "$1"')
         self.stub('resolvectl', LOG)
@@ -429,6 +465,39 @@ class OpenWrtWifiClient(ShellTest):
                 self.assertIn('SSID=Home\n', self.conf.read_text())
                 self.assertTrue(self.flag.exists(), 'the hotspot still owed')
 
+    def test_a_boot_join_that_leaves_the_radio_on_the_network(self):
+        # (wifi-client-core#2) the boot join fails and its supplicant does not go (here: "terminate" answers, the radio
+        # stays associated): the join keeps the rules and the owed hotspot and leaves no session, so the boot service
+        # runs leftovers - which took the rules away and switched the hotspot on over the station. It keeps them too, as
+        # stop_client does; once the radio has left, leftovers undoes them.
+        self.stub('wpa_supplicant', LOG + 'cp "$5" "$STUBLOG/used"; : > "$STUBLOG/supplicant"; : > "$STUBLOG/assoc"')
+        for shell in self.each_shell():
+            self.fresh(firewall=False)
+            self.flag.touch()
+            (self.tmp / 'ap-disabled').write_text('1\n')
+            self.conf.write_text('SSID=Home\nPSK=password1\nENABLE=1\nMETRIC=50\n')
+            (self.tmp / 'never').touch()
+            r = self.script(shell, self.wifi, 'up')
+            self.assertEqual(r.returncode, 1)
+            self.assertIn('still on the network', r.stderr)
+            self.assertFalse(self.active.exists())
+            done = len(self.events())
+            r = self.script(shell, self.wifi, 'leftovers')
+            self.assertEqual(r.returncode, 0)
+            events = self.events()[done:]
+            self.assertFalse([e for e in events if e.startswith(('share', 'wifi', 'uci -q set wireless', 'uci -q commit'))],
+                             events)
+            self.assertTrue((self.tmp / 'shared').exists(), 'the rules stay')
+            self.assertEqual((self.tmp / 'ap-disabled').read_text(), '1\n')
+            self.assertTrue(self.flag.exists(), 'the hotspot still owed')
+            self.assertIn('wlan0 is still on the network', r.stderr)
+            # the radio has left by the next boot
+            (self.tmp / 'assoc').unlink()
+            self.assertEqual(self.script(shell, self.wifi, 'leftovers').returncode, 0)
+            self.assertFalse((self.tmp / 'shared').exists())
+            self.assertEqual((self.tmp / 'ap-disabled').read_text(), '0\n', 'the hotspot back')
+            self.assertFalse(self.flag.exists())
+
     def test_one_wifi_client_at_a_time(self):
         # the boot's join, the toolkit's commands and the link events take the original's lock (flock FD, no -w)
         if not shutil.which('flock'):
@@ -553,6 +622,90 @@ class OpenWrtWifiClient(ShellTest):
                     self.assertEqual((self.tmp / 'addr').read_text(), '192.0.2.70/24\n', 'applied after the lock')
                 else:
                     self.assertFalse((self.tmp / 'addr').exists(), 'the lost lease taken off after the lock')
+
+    def test_leaving_ends_only_its_own_udhcpc_and_at_once(self):
+        # (wifi-client-core#1) udhcpc goes with SIGKILL (busybox's acts on SIGTERM only after its script, see the next
+        # test), and only the process the pid file names while it is still a udhcpc of that pid file: a pid a crash left
+        # behind may be another process's by now
+        for shell in self.each_shell():
+            self.fresh()
+            self.assertEqual(self.connect(shell, 'Home', 'password1').returncode, 0)
+            with subprocess.Popen(['sleep', '30']) as other:
+                self.lease_pid.write_text(f'{other.pid}\n')
+                self.assertEqual(self.script(shell, self.wifi, 'disconnect').returncode, 0)
+                self.assertIsNone(other.poll(), 'another process killed')
+                other.kill()
+            self.assertEqual(self.connect(shell, 'Home', 'password1').returncode, 0)
+            with subprocess.Popen(['sh', '-c', 'while :; do /bin/sleep 1; done', 'udhcpc', '-i', 'wlan0', '-n', '-p',
+                                   str(self.lease_pid)]) as dhcp:
+                self.lease_pid.write_text(f'{dhcp.pid}\n')
+                self.assertEqual(self.script(shell, self.wifi, 'disconnect').returncode, 0)
+                try:
+                    self.assertEqual(dhcp.wait(10), -signal.SIGKILL)
+                finally:
+                    dhcp.kill()
+            self.assertFalse(self.lease_pid.exists())
+
+    @requires('root', 'linux', 'unshare', 'ip', 'busybox', 'flock', why='a real busybox udhcpc, on a dummy wlan0 of its netns')
+    def test_a_lease_handler_left_waiting_does_not_outlive_the_next_join(self):
+        # (wifi-client-core#1) The link comes back and udhcpc's answer waits for the lock (the daemon has it); "up" (or
+        # connect) gets the lock first. busybox's udhcpc acts on SIGTERM only once its script has returned, and deletes
+        # its pid file then: told to go by that join, the old udhcpc lived through it, and its end deleted the pid file of
+        # the new one - that session's leases were ignored, its link events reached no udhcpc, disconnect left it running.
+        # The old udhcpc is the real one here (its first call, deconfig, goes to lease_changed); the new session's is a
+        # stand-in that leaves a process naming the pid file, as udhcpc's renewal does.
+        if 'udhcpc' not in subprocess.run(['busybox', '--list'], capture_output=True, text=True).stdout.split():
+            self.skipTest('busybox has no udhcpc')
+        ip, flock = shutil.which('ip'), shutil.which('flock')
+        # the lease handler's flock waits until "up" holds the lock (its "share stop"), as the race has it
+        self.stub('flock', f'case " $(tr \'\\000\' \' \' < /proc/$PPID/cmdline) " in *" deconfig "*)\n'
+                           '  : > "$STUBLOG/handler-waits"; n=0\n'
+                           '  while [ ! -e "$STUBLOG/cue" ] && [ "$n" -lt 300 ]; do /bin/sleep 0.1; n=$((n + 1)); done ;;\nesac\n'
+                           f'exec "{flock}" "$@"')
+        share = self.root / 'usr/libexec/mu300-uplink-share'
+        share.write_text('#!/bin/sh\n[ "$1" != stop ] || : > "$STUBLOG/cue"\n' + SHARE)
+        udhcpc = (self.stubs / 'udhcpc').read_text()
+        renew = (LOG + 'p=; prev=; for a; do [ "$prev" != -p ] || p=$a; prev=$a; done\n'
+                 f'env interface=wlan0 ip=10.20.30.61 mask=24 router=10.20.30.1 dns=10.20.30.1 "{self.wifi}" bound || exit 1\n'
+                 'sh -c "while :; do /bin/sleep 1; done" udhcpc -i wlan0 -p "$p" &\n'
+                 'echo $! > "$p"; echo $! > "$STUBLOG/renewer"')
+        for shell in self.each_shell():
+            (self.stubs / 'udhcpc').write_text(udhcpc)
+            self.fresh()
+            self.assertEqual(self.connect(shell, 'Home', 'password1').returncode, 0)
+            self.stub('udhcpc', renew)
+            for name in ('cue', 'handler-waits', 'renewer'):
+                (self.tmp / name).unlink(missing_ok=True)
+            old = subprocess.Popen(['unshare', '-n', 'sh', '-c', f'"{ip}" link add wlan0 type dummy && "{ip}" link set wlan0 up'
+                                    ' && exec busybox udhcpc -i wlan0 -n -t 8 -s "$0" -p "$1"', str(self.wifi),
+                                    str(self.lease_pid)], env=self.env(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            renewer = None
+            try:
+                end = time.monotonic() + 20
+                while not (self.tmp / 'handler-waits').exists() and time.monotonic() < end:
+                    time.sleep(0.05)
+                self.assertTrue((self.tmp / 'handler-waits').exists(), 'the old udhcpc\'s deconfig never reached the lock')
+                self.assertEqual(self.lease_pid.read_text().strip(), str(old.pid))
+                r = self.script(shell, self.wifi, 'up')
+                self.assertEqual(r.returncode, 0, r.stderr)
+                renewer = int((self.tmp / 'renewer').read_text())
+                old.wait(20)   # its handler, once "up" has let the lock go, finds another session's pid file
+                self.assertTrue(self.lease_pid.exists(), 'the new udhcpc\'s pid file was deleted')
+                self.assertEqual(self.lease_pid.read_text().strip(), str(renewer))
+                self.assertEqual(self.script(shell, self.wifi, 'disconnect').returncode, 0)
+                end = time.monotonic() + 10
+                while alive(renewer) and time.monotonic() < end:
+                    time.sleep(0.05)
+                self.assertFalse(alive(renewer), 'disconnect left the udhcpc running')
+            finally:
+                if old.poll() is None:
+                    old.kill()
+                    old.wait()
+                if renewer:
+                    try:
+                        os.kill(renewer, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
 
     def test_the_link_events(self):
         # wpa_cli -a, started once joined: a lost link takes the address (so mobile data carries the traffic), has
