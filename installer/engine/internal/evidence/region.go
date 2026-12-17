@@ -173,7 +173,8 @@ type Containers struct {
 // then every ext4 in a GPT entry that starts behind userdata (read through its own node). Nothing else is
 // read. Upstream looks at the computed start first: an ext4 header at the old fixed start that lies inside
 // the mu300root filesystem found there is that filesystem's data (a leftover of upstream's making room),
-// not a second candidate. The reverse, and any other label, stays two candidates.
+// not a second candidate. The reverse, and any other label, stays two candidates. A region labelled
+// mu5358root is none: no removal proves that system, the plan names it (FindMU5358).
 func Candidates(c *adb.Client, disk string, space *gpt.Space) (Containers, error) {
 	var none Containers
 	regions, prepared, err := regionHeaders(c, disk, space, "")
@@ -193,7 +194,7 @@ func Candidates(c *adb.Client, disk string, space *gpt.Space) (Containers, error
 	}
 	found := Containers{Prepared: prepared, Leftover: leftover}
 	for _, h := range regions {
-		if h.start == leftover {
+		if h.start == leftover || h.label == mu5358Label {
 			continue
 		}
 		found.Candidates = append(found.Candidates, Candidate{Root: Root{Name: h.label, Start: h.start,

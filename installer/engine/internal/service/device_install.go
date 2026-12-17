@@ -562,6 +562,12 @@ func Install(a *Android, p *Package, method string, sizeGiB float64) (pending bo
 		if err := a.preflightNative(); err != nil {
 			return false, err
 		}
+		// the Linux slot's init_boot is on the computer now; a root write recorded done came after this check
+		if (method == "part" || method == "tf") && !a.EffectDone("root-free-write") {
+			if err := foreignBoot(a.ctx, a.Slot); err != nil {
+				return false, err
+			}
+		}
 	}
 	switch method {
 	case "reinstall":

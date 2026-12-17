@@ -58,3 +58,26 @@ func TestForeignLinux(t *testing.T) {
 		t.Error("a ramdisk beyond the image was read")
 	}
 }
+
+// dikeckaan/mu5358-linux keeps its init in init_boot (no kernel there), run by the busybox under /mu: another
+// installation's, and known by name; Android's, this project's and other ports' are not it.
+func TestMU5358Linux(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		files  []OverlayFile
+		mu5358 bool
+	}{
+		{"theirs", []OverlayFile{{"init", []byte("#!/mu/busybox sh\n# MU5358 (ZTE U30 Pro) Linux initramfs.\n"), 0o100755},
+			{"mu/busybox", []byte("\x7fELF"), 0o100755}}, true},
+		{"android", []OverlayFile{{"init", []byte("\x7fELF android init"), 0o100755}}, false},
+		{"another port", []OverlayFile{{"init", []byte("#!/bin/sh\n"), 0o100755}}, false},
+	} {
+		files, err := LinuxFiles(v4(t, 0, c.files))
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if MU5358Linux(files) != c.mu5358 || c.mu5358 && !ForeignLinux(files) {
+			t.Errorf("%s: mu5358 %v, foreign %v", c.name, MU5358Linux(files), ForeignLinux(files))
+		}
+	}
+}

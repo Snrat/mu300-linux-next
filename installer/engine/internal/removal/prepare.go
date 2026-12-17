@@ -103,6 +103,19 @@ func Prepare(r Request) (*Plan, error) {
 			if linux {
 				return prepareOutside(r)
 			}
+			// dikeckaan/mu5358-linux, which only UMS9632 models can have (INSTALLER-MIGRATION 7.5, C6): its
+			// other slot's boot says nothing, its root's label does
+			if device.Platform == "ums9632" && device.GPT != nil {
+				disk, err := storage.DiskNode(device.Storage.String("NODE"))
+				if err != nil {
+					return nil, err
+				}
+				if root, err := evidence.FindMU5358(c, disk, device.GPT); err != nil {
+					return nil, err
+				} else if root != nil {
+					return nil, evidence.RefuseMU5358(root)
+				}
+			}
 		}
 		return nil, fault.New(fault.Recovery, "Boot rooted Android with an installed internal partition / 请先启动有 root 的 Android，并确认存在内置 OpenWrt 分区")
 	}

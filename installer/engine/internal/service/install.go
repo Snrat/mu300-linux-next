@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/boot"
+	"github.com/Snrat/mu300-linux-next/installer/engine/internal/evidence"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/fault"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/probe"
 	"github.com/Snrat/mu300-linux-next/installer/engine/internal/profile"
@@ -166,8 +167,8 @@ func (s *Service) install(ctx *txn.Context, fresh probe.Device) (bool, error) {
 	if err := Backup(ctx, e.client, device); err != nil {
 		return false, err
 	}
-	if (method == "part" || method == "tf") && !freeDone {
-		if err := foreignBoot(ctx, device); err != nil {
+	if (method == "part" || method == "tf") && !freeDone && !nativeProfile(r) {
+		if err := foreignBoot(ctx, device.Slot); err != nil {
 			return false, err
 		}
 	}
@@ -236,34 +237,48 @@ func (s *Service) resume(ctx *txn.Context, fresh probe.Device, method string, pr
 	return false, Resume(a, p, prep)
 }
 
-// foreignBoot stops a new installation, before anything is written, when the backup shows another
-// installation's Linux boot in the slot it would replace (INSTALLER-MIGRATION 7.6): overwriting it would
-// leave that system unbootable, its space beyond any proof. The user removes it first. A boot that cannot
-// be read this way is only logged: this is a protection, never a proof. U30 Pro / F50 Pro keep their
-// ramdisk elsewhere and are not checked.
-func foreignBoot(ctx *txn.Context, device probe.Device) error {
-	if p := ctx.Record.Package.Profile; p == "u30pro" || p == "f50pro" {
-		return nil
+// foreignBoot stops a new installation, before any partition is written, when the computer backup shows
+// another installation's Linux boot in the slot it would replace (SLOT is Android's): overwriting it would
+// leave that system unbootable, its space beyond any proof (INSTALLER-MIGRATION 7.6). The user removes it
+// first. It reads the image that holds the ramdisk: boot, which every backup has; on U30 Pro / F50 Pro
+// init_boot, which the native writer's dry run backs up (preflightNative), so there the check follows that
+// run. An image that cannot be read this way is only logged: this is a protection, never a proof.
+func foreignBoot(ctx *txn.Context, slot string) error {
+	name := "boot"
+	native := nativeProfile(ctx.Record)
+	if native {
+		name = "init_boot"
 	}
 	other := "b"
-	if strings.TrimPrefix(device.Slot, "_") == "b" {
+	if strings.TrimPrefix(slot, "_") == "b" {
 		other = "a"
 	}
-	image, err := os.ReadFile(filepath.Join(ctx.Directory(), "backup", "boot_"+other+".bin"))
+	image, err := os.ReadFile(filepath.Join(ctx.Directory(), "backup", name+"_"+other+".bin"))
 	if err != nil {
 		return err
 	}
 	files, err := boot.LinuxFiles(image)
 	if err != nil {
-		ctx.Log("The other slot's boot was not inspected: "+err.Error(), "warning", "backup")
+		ctx.Log("The other slot's "+name+" was not inspected: "+err.Error(), "warning", "backup")
 		return nil
 	}
-	if boot.ForeignLinux(files) {
-		return fault.New(fault.Invalid, "The other slot holds another installation's Linux boot; installing would leave that system "+
-			"unbootable and its space unrecoverable. Nothing was written. Remove it first with Uninstall (it recognizes "+
-			"this project's, upstream and third-party installations), or with its own tool, or restore stock firmware / "+
-			"另一槽装着别的 Linux 系统的启动镜像，直接安装会让那套系统无法启动、它占用的空间也无法收回。设备未做改动。"+
-			"请先用“卸载”迁移它（能识别本项目、上游和第三方安装），或用它自己的卸载工具，或恢复原厂系统")
+	switch {
+	case !boot.ForeignLinux(files):
+		return nil
+	case native && boot.MU5358Linux(files):
+		return fault.New(fault.Invalid, "The other slot starts dikeckaan/mu5358-linux; installing would leave that system unbootable and its space "+
+			"unusable. No partition was changed. %s / 另一槽装着 dikeckaan/mu5358-linux 的启动镜像，直接安装会让那套系统无法启动、"+
+			"它占用的空间也无法再用。没有改动任何分区。%s", evidence.MU5358Guidance[0], evidence.MU5358Guidance[1])
+	case native:
+		// no third party's system is removed on these models (INSTALLER-MIGRATION 7.6): Uninstall is no way out
+		return fault.New(fault.Invalid, "The other slot's init_boot starts another Linux system; installing would leave that system unbootable and its "+
+			"space unusable. No partition was changed. Uninstall it with its own tool, or restore stock firmware, then install Fusion / "+
+			"另一槽的 init_boot 是别的 Linux 系统的启动镜像，直接安装会让那套系统无法启动、它占用的空间也无法再用。没有改动任何分区。"+
+			"请先用它自己的卸载工具卸载，或恢复原厂系统，再安装 Fusion")
 	}
-	return nil
+	return fault.New(fault.Invalid, "The other slot holds another installation's Linux boot; installing would leave that system "+
+		"unbootable and its space unrecoverable. Nothing was written. Remove it first with Uninstall (it recognizes "+
+		"this project's, upstream and third-party installations), or with its own tool, or restore stock firmware / "+
+		"另一槽装着别的 Linux 系统的启动镜像，直接安装会让那套系统无法启动、它占用的空间也无法收回。设备未做改动。"+
+		"请先用“卸载”迁移它（能识别本项目、上游和第三方安装），或用它自己的卸载工具，或恢复原厂系统")
 }

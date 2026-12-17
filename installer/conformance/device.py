@@ -250,6 +250,29 @@ def linux_boot(mode):
     return g['android_v4'](64 << 20, g['xorshift'](32, 20000), ram, cmdline=b'loglevel=5')
 
 
+def mu5358_images(size):
+    """What dikeckaan/mu5358-linux's installer leaves in the Linux slot of a U30 Pro (its bootimg_put, 2026-11-03):
+    boot with another kernel behind the stock header, without a ramdisk or a command line of its own, and
+    init_boot (SIZE bytes) with its own ramdisk, whose init runs in the busybox under /mu."""
+    g = generator()
+    nl = chr(10)
+    init = nl.join(['#!/mu/busybox sh', '# conformance stand-in for mu5358-linux\'s init',
+                    'has_label() { [ "$1" = mu5358root ]; }', 'exec /mu/busybox switch_root /mnt /sbin/init', ''])
+    ram = g['BOOT']['overlay']({'init': (init.encode(), 0o100755), 'mu/busybox': (b'busybox stand-in' + bytes([10]), 0o100755)})
+    return (g['android_v4'](64 << 20, g['xorshift'](33, 20000), b''),
+            g['android_v4'](size, b'', ram, cmdline=b''))
+
+
+def ext4_head(label, sectors):
+    """The first 2 KiB of an ext4 of SECTORS with 4 KiB blocks and LABEL: zeros, then its superblock."""
+    sb = bytearray(1024)
+    struct.pack_into('<I', sb, 4, sectors * SECTOR // 4096)
+    struct.pack_into('<I', sb, 24, 2)
+    sb[56:58] = bytes.fromhex('53ef')
+    sb[120:120 + len(label)] = label.encode()
+    return bytes(1024) + bytes(sb)
+
+
 # Stands in for mu300-vendor-from-device.sh, which copies Android's own vendor files: the Android runtime the
 # generic boot needs (installer/backend/device_payload.checked_archive), with fixed contents.
 VENDOR_STAND_IN = chr(10).join([
@@ -1005,6 +1028,16 @@ def build(directory, spec):
         route = {name + '_' + other: built[name] for name in names}
         route['dtbo_' + other] = native_container('dtbo_' + slot, sizes['dtbo_' + other])
 
+    # dikeckaan/mu5358-linux on a UMS9632 model (INSTALLER-MIGRATION 4.2, C6): its images in the Linux slot and its
+    # root in the "region" behind userdata or in the stock partition "fulldumpdb", less the last MiB (its log)
+    mu5358 = spec.get('mu5358')
+    if mu5358 not in (None, 'region', 'fulldumpdb'):
+        raise ValueError('unknown mu5358 root: ' + str(mu5358))
+    if mu5358:
+        other = 'b' if slot == 'a' else 'a'
+        sizes = {name: size * SECTOR for name, _, size in partitions}
+        route['boot_' + other], route['init_boot_' + other] = mu5358_images(sizes['init_boot_' + other])
+
     root_name = spec.get('root_partition', 'mu300root')
     other_slot = 'b' if slot == 'a' else 'a'
     first, last = gpt(partitions, serial, ('mu300root', root_name))
@@ -1032,6 +1065,12 @@ def build(directory, spec):
         if prepared:
             stream.seek(prepared['start'] * SECTOR)
             stream.write(('MU300-PREPARED-V1 ' + prepared['token'] + chr(10)).encode())
+        if mu5358 == 'region':
+            # the first 4096-sector boundary at or after userdata's end, to the log before the last usable sector
+            end = max(start + size for _, start, size in partitions)
+            sector = (end + 4095) // 4096 * 4096
+            stream.seek(sector * SECTOR)
+            stream.write(ext4_head('mu5358root', LAST_USABLE + 1 - 2048 - sector))
     sysdisk = root / 'sys' / SYSFS_HOST / 'block/mmcblk0'
     write(root / 'sys' / SYSFS_HOST / 'type', 'MMC\n')
     write(root / 'sys' / SYSFS_HOST / 'cid', cid + '\n')
@@ -1081,6 +1120,8 @@ def build(directory, spec):
             struct.pack_into('<I', sb, 24, 2)
             sb[56:58] = bytes.fromhex('53ef')
             head = bytes(1024) + bytes(sb)
+        if mu5358 == 'fulldumpdb' and name == 'fulldumpdb':
+            head = ext4_head('mu5358root', size - 2048)
         if name == 'userdata':
             # what a raw read of the volume shows: the F2FS superblocks, or ciphertext under metadata encryption
             if encryption == 'none' and spec.get('data_fs') == 'ext4':

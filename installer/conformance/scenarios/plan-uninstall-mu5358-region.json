@@ -1,0 +1,42 @@
+{
+  "mode": "--uninstall",
+  "comment": "dikeckaan/mu5358-linux in the region behind userdata of a U30 Pro (its start is userdata's aligned end, 4096 sectors before upstream MU300's): the removal names it and says to use its own web installer (INSTALLER-MIGRATION 7.5, C6).",
+  "go_only": {
+    "contract": "D70",
+    "reason": "the reference does not know that system's label and answers that nothing is installed"
+  },
+  "device": {
+    "profile": "u30pro",
+    "layout": "gap-4g",
+    "mu5358": "region"
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "uninstall"
+          }
+        }
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "expect_error": true,
+  "go": {
+    "kind": "protocol"
+  }
+}

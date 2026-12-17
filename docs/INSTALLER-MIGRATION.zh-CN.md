@@ -17,6 +17,8 @@
   “推测”“需要样本”另外标出。
 - 真实 CID、序列号、磁盘 GUID 不写进本文和仓库；样本也一样（见第 8 节）。
 - 2026-12-04 补充了 4.3（33333s 现行的 U30 Pro 固件），依据是 33333s 的三个公开仓库，同样只读查看，没有下载文件。
+- 2026-12-17 按 dikeckaan/mu5358-linux 的源码（1820c8bc，2026-11-03：`boot/init`、`installer/mu5358-install.sh`）更正了 C6：
+  原文说它会因命令行的 `loglevel=5` 被拒绝并说明原因，实际不会。更正后的做法见 7.6 G9d，同样没有经过实机验证。
 
 ### 0.1 标签更正
 
@@ -210,7 +212,7 @@ init 没有 `is_mu300root()` 且没有桌面模式文件被拒绝。
 | mi179/mu300-linux | — | 上游说明的副本 | 同上 |
 | maybe-kefka/mu3350s-openwrt | F50 MU3350S、U30 Air | F50：TF `mu300sd`；U30 Air：收缩 userdata 出 8 GiB 内置 `mu300root` 区域（清 Android）；锁 BL 机型用离线生成的 TrustOS AVB 补丁，U30 Air 经 BROM 刷第三方 root 包 | TF 不认；区域可能被当作 B；启动链被改过，需要样本 |
 | Ximingyue200/mu300-1t-ufs | U30 Air 1 TB（UFS） | 改包后的本项目 Fusion 前安装包；UFS 上最后分区之后的裸区域，经 loop 挂载，按 `part` 处理 | 4096 字节扇区上的区域，boot 和区域关系不明，需要样本 |
-| dikeckaan/mu5358-linux | U30 Pro（MU5358） | 上游的姊妹项目：`boot_b` + `init_boot_b` 单次试启动；OpenWrt 在 userdata 后的空间，或按 zz2543 的指南装进 2 GiB 的原厂分区 `fulldumpdb`；`/data` 里有 U 盘镜像 | 完全不认；`fulldumpdb` 是原厂分区，卸载不能删条目 |
+| dikeckaan/mu5358-linux | U30 Pro（MU5358）；它只查平台是 UMS9632，所以 F50 Pro、M3 Pro 上也可能有 | 上游的姊妹项目，单次试启动。根是标签为 `mu5358root` 的 ext4，有两种位置：userdata 之后没有 GPT 条目的空间（起点是 userdata 结束处**向上取整**到 4096 扇区，正好对齐时就是结束处，不是上游 MU300 的下一个边界），或 2 GiB 的原厂分区 `fulldumpdb`；两处都有时先启动 `fulldumpdb` 的。可用区最后 1 MiB 是它的日志，不属于文件系统。`boot_b` 只换内核，沿用原厂启动头和命令行，没有 ramdisk；init 在 `init_boot_b`（首行 `#!/mu/busybox sh`） | 只认出，不代为卸载（7.6 G9d，D70）；`fulldumpdb` 是原厂分区，卸载不能删条目 |
 | 33333s/U30pro-openwrt | U30 Pro | U30 Pro 端口的参考仓库（现已 404）：固定 LBA、userdata 前 8 GiB、A/B 更新窗口、reserve2 设置存储、u30prodata（`platforms/ums9632/docs/U30PRO-PORT.zh-CN.md`）。现在发布的固件见 4.3 | 完全不认；现行固件的布局见 4.3 |
 
 其中前四个在磁盘上就是上游安装，只是 rootfs 内容不同；后四个各有自己的布局或启动链改动。
@@ -352,7 +354,7 @@ U30 Air 上已实测（REFACTOR-RECONCILE、FUSION-HANDOFF）。Fusion 自己仍
 | C3 | 装在上游容器里的第三方 rootfs | 当作上游接受 | 用户看不出是第三方 | 照 B 处理，确认页说明“内容未验证” |
 | C4 | maybe-kefka（TF、8 GiB 区域、TrustOS 补丁） | 部分可能当作上游 | 启动链被改，Fusion 装后能否在锁 BL 机型上启动不明 | R3 拒绝并说明原因（7.5）；有样本后再支持 |
 | C5 | 1 TB UFS 区域（Ximingyue200） | 不明 | 4096 字节扇区的区域 | R3 拒绝并说明原因（7.5）；有样本后再支持 |
-| C6 | dikeckaan/mu5358-linux（U30 Pro） | 不接受 | 三容器和 `fulldumpdb` | R3 拒绝并说明原因（7.5）；有源码复查和样本后再支持 |
+| C6 | dikeckaan/mu5358-linux（U30 Pro） | 不接受 | 1.3.3 及以前认不出：卸载报“没有安装”，新安装不提醒就覆盖它的启动分区 | 按标签认出，卸载和新安装都停下，提示先用它自己的网页安装器卸载（7.6 G9d）；代为卸载要先有装过它的设备 |
 | C7 | U30 Pro 参考移植（旧仓库：reserve2、固定 LBA） | 不接受 | 布局与 Fusion 规则冲突 | 不处理 |
 | C8 | 33333s 现行 U30 Pro 固件（另一槽三个启动分区，根在内存，4.3） | 不接受 | 识别、证明和恢复路线都没有 | R3 拒绝并说明原因（7.5）；有样本后再做 4.3 的小路线 |
 
@@ -425,7 +427,7 @@ U30 Air 上已实测（REFACTOR-RECONCILE、FUSION-HANDOFF）。Fusion 自己仍
   1. 启动链被第三方改过（C4：锁 BL 机型的 TrustOS 补丁）。识别方法在 G9b 定：只读比较两槽的 `trustos`、`vbmeta`，
      无法确认差异来自原厂 OTA 时一律拒绝；
   2. 逻辑块为 4096 字节的存储上的区域（C5）；
-  3. 根在原厂分区里，或有不止一个候选容器（C6 的 `fulldumpdb` 和三容器）；
+  3. 根在原厂分区里，或有不止一个候选容器（C6 的 `fulldumpdb`；C6 按标签认出后单独说明，见 7.6 G9d）；
   4. 盘上找不到容器，而另一槽的启动分区不是原厂 Android（C8，根在内存）。
 - 2026-12-05 用户决定：第三方专用的确认词是 `MIGRATE`、答案变量 `FUSION_ANS_MIGRATE`（7.3）；Magisk 模块建 `remove` 标记，由 Magisk 下次启动时删除（7.4）。
 
@@ -474,11 +476,12 @@ U30 Air 上已实测（REFACTOR-RECONCILE、FUSION-HANDOFF）。Fusion 自己仍
   不同就拒绝（C4：锁 BL 机型的 TrustOS 补丁，和没有同步启动链又升级过 Android 的设备分不开）。本项目的安装器同步过，不查。
 - 4K 逻辑块：存储的逻辑块不是 512 字节时，裸区域（包括上游的 `mu300root`）和第三方容器在探测时就拒绝（C5）。
 - 没有容器：卸载找不到任何容器时，读另一槽 boot 的命令行（一条只读命令）；有 `loglevel=5`（这一系的 Linux 启动）就拒绝并说明
-  “根可能在内存或原厂分区里”（C6、C8），原厂 boot 照旧报“没有安装”。
+  “根可能在内存或原厂分区里”（C8），原厂 boot 照旧报“没有安装”。C6 的 `boot_b` 沿用原厂命令行，没有 `loglevel=5`，
+  走不到这一条，由 G9d 按根的标签认出。
 - 安装前的保护：新的内置安装和 TF 安装在备份之后、任何写入之前，检查刚备份的另一槽 boot：ramdisk 生效的 `init` 是脚本、
   又没有本项目的根模式，就是别的 Linux 系统的启动镜像，停下并提醒先卸载或迁移（直接覆盖会让那套系统无法启动、
   空间也无法再证明和收回）。用的是备份已经读到的字节，不加设备读取；读不懂的 boot 只记警告，不拦安装。
-  U30 Pro / F50 Pro 的 ramdisk 不在 boot 里，不检查。
+  U30 Pro / F50 Pro 的 ramdisk 不在 boot 里，检查的是 `init_boot`（G9d）。
 
 **G9b-4 上游复查后的两种情况（D62，用户 2026-12-05 同意）。**
 - 残留头（M2）：上游先看计算起点。计算起点处是标签为 `mu300root` 的 ext4、而且它的文件系统范围盖住旧固定偏移时，
@@ -537,6 +540,19 @@ U30 Air 上已实测（REFACTOR-RECONCILE、FUSION-HANDOFF）。Fusion 自己仍
 
 每一步都有 Go 单元测试和假设备场景；Python 参考没有这些行为，场景的差异逐条登记 D 规则。
 
+**G9d 认出 dikeckaan/mu5358-linux（C6，D70，2026-12-17）。** 只认出并说明，不代为卸载；依据是它的源码和合成布局，没有在 Pro 实机上试过。
+- 新的内置安装和 TF 安装（U30 Pro、F50 Pro、M3 Pro 的原生启动容器）：原生写入器的预检在写任何分区之前就把两槽的 `init_boot` 备份到电脑，
+  接着用 G9b-3 的同一条规则检查另一槽的这份备份。`init` 是脚本、没有本项目的根模式就停下；首行是 `#!/mu/busybox` 的点名
+  dikeckaan/mu5358-linux，别的（包括 C8，如果它的 init 也是脚本）只说是别的 Linux 系统。这些机型上 Fusion 不卸载第三方系统，所以提示不再
+  说“先用卸载迁移它”，而是用它自己的卸载工具或恢复原厂。原厂的 init 是程序，本项目写的 `init_boot` 是空 ramdisk，都照常通过。
+- 在线缩容：检查放在缩容之前。原来 MU300 机型的这条检查在缩容之后才做，遇到别的 Linux 系统时 userdata 已经缩小；现在各机型都在缩容前停下。
+- 卸载：平台是 UMS9632、盘上没有容器、另一槽也不是这一系的 Linux 启动时，只读查 `mu5358root` 标签，顺序和它的 init 相同：先 `fulldumpdb`
+  （一条读超级块的命令），再 userdata 之后的起点（扫描空闲区时已经读到 ext4 才再读一次标签）。找到就说明在哪里，以及怎么做：先用它自己的
+  网页安装器卸载，重启一次 Android（userdata 这时收回空间），再装 Fusion。
+- 标签为 `mu5358root` 的裸区域不再算第三方候选。否则 userdata 结束处没有对齐时会先进第三方的证明，报出看不懂的启动镜像格式。
+- 已经被旧版 Fusion 覆盖了启动分区的设备：Fusion 照常能卸载；卸载后再点一次卸载，会认出剩下的 `mu5358root`；按它的卸载脚本，用它的网页安装器可以收回那块空间。
+  顺序不能反：它的卸载会先把 Android 的 boot、init_boot 复制到另一槽，Fusion 还装着时会因此启动不了。
+
 ## 8. 需要的样本（下载或采集前先问用户）
 
 R3 不需要这些样本（7.5）；只有以后要支持 C4、C5、C6、C8 时才需要。每份样本都只在本机分析，不进仓库；
@@ -547,7 +563,7 @@ CID、序列号、磁盘 GUID 在任何记录里都要去掉。
 | OpenF50（C1、C2） | 已装设备的两份 GPT（头和条目）、Linux 槽 boot 的前 8 KiB 和 ramdisk 文件清单、区域开头 4 KiB、根里 `.openf50/` 的文件列表、`/data/adb/modules` 的 id 列表、misc 2048..2080 | 有这类设备的用户自行导出；或在用户同意后从 sadpig/OpenF50 Release 下载 Magisk zip 只看 boot 生成脚本（实际文件名和大小下载前再列） | 每台不到 1 MiB；zip 约数百 MiB |
 | maybe-kefka（C4） | 同上，另加 Linux 槽 trustos/vbmeta 的哈希和来源说明 | 该项目用户 | 不到 1 MiB |
 | 1 TB UFS（C5） | 同上（4096 字节扇区） | 该项目作者或用户 | 不到 1 MiB |
-| mu5358-linux（C6） | 源码复查（安装器、init、`fulldumpdb` 路线）；之后同上，另加三容器头 | GitHub 公开源码；用户设备 | 源码数 MiB |
+| mu5358-linux（C6） | 源码已复查（1820c8bc）；代为卸载还缺一台装过它的 U30 Pro：两份 GPT、另一槽 `boot`、`init_boot` 的头和 ramdisk 文件清单、`fulldumpdb` 和区域的超级块 | 用户设备 | 不到 1 MiB |
 | U30 Pro 参考移植（C7） | 若要处理：其安装器源码或说明 | 仓库已 404 | — |
 | 33333s 现行 U30 Pro 固件（C8） | 已装设备另一槽 `boot`、`init_boot`、`vendor_boot` 的头和 ramdisk 文件清单、两槽 misc 2048..2080、分区表（看设置分区），以及设置存在哪里 | 有这类设备的用户自行导出；固件文件加密且保留一切权利，不从发布仓库下载分析 | 每台不到 1 MiB |
 

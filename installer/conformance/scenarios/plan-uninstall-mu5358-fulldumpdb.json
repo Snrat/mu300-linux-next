@@ -1,0 +1,41 @@
+{
+  "mode": "--uninstall",
+  "comment": "dikeckaan/mu5358-linux in the stock partition fulldumpdb of an F50 Pro, userdata filling the disk: named the same way (INSTALLER-MIGRATION 7.5, C6).",
+  "go_only": {
+    "contract": "D70",
+    "reason": "the reference does not know that system's label and answers that nothing is installed"
+  },
+  "device": {
+    "profile": "f50pro",
+    "mu5358": "fulldumpdb"
+  },
+  "reference": {
+    "kind": "protocol",
+    "requests": [
+      {
+        "command": "package",
+        "params": {
+          "path": "<BUNDLE>",
+          "serial": "<SERIAL>",
+          "allow_unsigned": true
+        }
+      },
+      {
+        "command": "plan",
+        "params": {
+          "serial": "<SERIAL>",
+          "choices": {
+            "method": "uninstall"
+          }
+        }
+      },
+      {
+        "command": "list"
+      }
+    ]
+  },
+  "expect_error": true,
+  "go": {
+    "kind": "protocol"
+  }
+}
