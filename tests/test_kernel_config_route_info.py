@@ -1,8 +1,8 @@
 """MU300's kernel fragment has what wifi-client's station takes from the joined network's RAs: router preference and
 Route Information Options, as the stock kernel (kernel/device.config) and the U30 Pro's native-router.config have them.
-mu300.uplink-share lets the station take RIOs from a site's width (/48) to /64 and denies their routes; without the two
-options the kernel ignored them, and the joined site's other subnets were not denied. build.sh's own check (its loop, as
-test_kernel_config_ignored runs it) refuses a kernel built without them."""
+mu300.uplink-share lets the station take RIOs from /16 to /64 (a wider one names the internet and is not taken) and
+denies their routes; without the two options the kernel ignored them, and the joined site's other subnets were not
+denied. build.sh's own check (its loop, as test_kernel_config_ignored runs it) refuses a kernel built without them."""
 import shutil
 import subprocess
 import tempfile

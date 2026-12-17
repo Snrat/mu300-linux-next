@@ -7,8 +7,8 @@
 #   wifi-client up                   join the remembered network again (used at boot)
 #   wifi-client disconnect           leave, and put the hotspot back if it was on
 #   wifi-client forget               disconnect and delete the saved network
-#   wifi-client scan-mode on|off     off: hotspot as usual. on: the next boot leaves the radio a station, so
-#                                    networks can be listed and joined from the menu (needs that one reboot)
+#   wifi-client scan-mode on|off     on: from the next boot the hotspot stays off and the radio a station, so networks
+#                                    can be listed and joined (one reboot); off, a join, disconnect or forget end it
 #
 # The SC2355 radio does one thing at a time, and the switch only goes one way: the driver creates wlan0 in
 # station mode, hostapd turns it into an access point, and nothing turns it back - "iw set type" is refused
@@ -46,16 +46,28 @@ LOCK=/run/mu300-wifi-client.lock
 FW_START=
 # (OpenWrt) the sharing with the LAN and the IPv6 that follows the network: mu300.uplink-share (see below)
 UPLINK=/usr/libexec/mu300-uplink-share
-# set by "wifi-client scan-mode on": keeps the hotspot from starting at the next boot, so the radio stays a
-# station and can look for networks. It survives the reboot on purpose; leaving scan mode removes it.
+# set by "wifi-client scan-mode on": keeps the hotspot from starting at boot, so the radio stays a station and can look
+# for networks - Ubuntu's hotspot unit does not start while it exists; on OpenWrt the boot service keeps the hotspot's
+# setting off as a join does (leftovers: owed, so that leaving gives it back) and nothing here starts it then. It
+# survives reboots on purpose; scan-mode off, a join, disconnect and forget remove it. It holds SCANMARK: the releases
+# up to 1.3.3 wrote it empty, and on OpenWrt it did nothing (nothing read it, and no join could end it there: #594), so
+# it stayed with those who tried, and an update carries /etc/mu300 over. Such a one is not scan mode there (scan_armed):
+# the boot service removes it, and the hotspot stays as it was.
 SCANMODE=/etc/mu300/wifi-scan-mode
+SCANMARK='wifi-client scan-mode on'
 # this script by its full path, for the programs that call it back (udhcpc, wpa_cli -a) from another directory
 case $0 in /*) SELF=$0 ;; *) SELF=$(pwd)/$0 ;; esac
 
 is_openwrt() { [ -e /etc/openwrt_release ]; }
+# scan mode armed: on Ubuntu the file, as its hotspot unit reads it; on OpenWrt only one this script wrote (SCANMODE)
+scan_armed() {
+    if is_openwrt; then grep -qxF "$SCANMARK" "$SCANMODE" 2>/dev/null; else [ -e "$SCANMODE" ]; fi
+}
 # whether the hotspot was on when the client took the radio, so that leaving gives it back. On OpenWrt it is kept across
 # a reboot: what keeps netifd from putting the access point back is the saved setting (disabled), and the boot join
-# after a reboot finds the hotspot off already - by this script's doing, not the user's.
+# after a reboot finds the hotspot off already - by this script's doing, not the user's. A switch of the user's own in
+# the meantime, the dashboard's or a key's (hotspot.uc's set()), removes it: from then on that is the choice, and
+# leaving gives nothing back over it. (LuCI's wireless page and uci by hand do not: leaving gives that hotspot back.)
 AP_FLAG=/run/mu300-wifi-client-had-ap
 is_openwrt && AP_FLAG=/etc/mu300/wifi-client-had-ap
 log() {  # the handlers of udhcpc and wpa_cli have no terminal: syslog
@@ -210,8 +222,9 @@ set -u
 say() { printf '%s\n' "$*"; }
 die() { printf 'wifi-client: %s\n' "$*" >&2; exit 1; }
 [ "$(id -u)" = 0 ] || die "run as root"
-# (what the boot service runs without a join does not need the radio, which may still be loading)
-case ${1:-} in lan6-restore|leftovers) ;; *)
+# (what the boot service runs without a join does not need the radio, which may still be loading; nor does scan mode,
+# which has to end without it as well: one gone, or not there yet, is on no network)
+case ${1:-} in lan6-restore|leftovers|scan-mode) ;; *)
     [ -e "/sys/class/net/$IFACE" ] || die "$IFACE does not exist (is the Wi-Fi driver loaded? mu300-wifi)" ;;
 esac
 
@@ -243,8 +256,10 @@ ap_active() {  # ask the interface, not only the service: hostapd can also be ru
     fi
 }
 
-stop_ap() {  # remember whether it was on, so that leaving gives it back
-    ap_active || return 0
+# the hotspot off, and whether it was on remembered, so that leaving gives it back; 1 when it was off. (On its own: the
+# boot service in scan mode, before netifd starts - nothing runs yet that stop_ap would end.)
+hold_ap() {
+    ap_active || return 1
     mkdir -p "${AP_FLAG%/*}" && : > "$AP_FLAG"
     if is_openwrt; then
         # netifd would put the access point back on the same radio at the next reload
@@ -253,6 +268,10 @@ stop_ap() {  # remember whether it was on, so that leaving gives it back
     else
         systemctl stop mu300-hotspot >/dev/null 2>&1 || true
     fi
+}
+
+stop_ap() {  # remember whether it was on, so that leaving gives it back
+    hold_ap || return 0
     pkill -x hostapd 2>/dev/null || true
     # the hotspot leaves the interface in the LAN bridge; a client interface must not be in one
     ip link set "$IFACE" nomaster 2>/dev/null || true
@@ -283,8 +302,10 @@ prepare_station() {
     sleep 1
 }
 
-# This direction needs no trick: hostapd itself turns a station interface into an access point.
+# This direction needs no trick: hostapd itself turns a station interface into an access point. Not while scan mode
+# is armed: the hotspot stays off and owed, the radio a station (OpenWrt; Ubuntu's hotspot unit does not start then).
 start_ap() {
+    ! is_openwrt || ! scan_armed || return 0
     rm -f "$AP_FLAG"
     if is_openwrt; then
         uci -q set wireless.@wifi-iface[0].disabled=0 && uci -q commit wireless
@@ -572,6 +593,15 @@ connect() {  # connect SSID [PASS]
     status
 }
 
+# what scan mode does from here on (it is armed), and what ends it: the hotspot kept off at every boot until it ends,
+# and then given back only if it was on (OpenWrt: by the flag; Ubuntu always)
+scan_mode_state() {  # scan_mode_state INDENT
+    if ap_active; then echo "armed: from the next boot the hotspot stays off until scan mode ends"
+    elif ! is_openwrt || [ -e "$AP_FLAG" ]; then echo "on: the hotspot stays off, after a reboot too, until scan mode ends"
+    else echo "on: the hotspot was switched off before, and stays off when scan mode ends"; fi
+    echo "$1(scan-mode off, disconnect, forget or a join end it)"
+}
+
 status() {
     st=$(wpa_cli -i "$IFACE" status 2>/dev/null)
     cur=$(printf '%s\n' "$st" | sed -n 's/^ssid=//p' | head -1)
@@ -590,7 +620,7 @@ status() {
     else
         printf 'mode        off (neither hotspot nor connected)\n'
     fi
-    [ -e "$SCANMODE" ] && printf 'scan mode   armed: the hotspot stays off at the next boot\n'
+    ! scan_armed || printf 'scan mode   %s\n' "$(scan_mode_state '            ')"
     saved=$(conf_get SSID)
     [ -n "$saved" ] && printf 'saved       %s (rejoined at boot when ENABLE=1)\n' "$saved"
     true
@@ -620,16 +650,37 @@ case ${1:-status} in
             exit 0
         fi
         share withdraw wifi-client "$IFACE" >/dev/null 2>&1
-        give_back_ap ;;
+        # scan mode: the radio stays a station for this boot - the hotspot's setting off before netifd starts, as a join
+        # takes it (owed: leaving scan mode gives it back; one switched off already stays as it is). A file an older
+        # release left is not scan mode (see SCANMODE): it goes, and the hotspot stays as it was
+        if scan_armed; then hold_ap || true
+        else
+            if [ -e "$SCANMODE" ]; then
+                rm -f "$SCANMODE"
+                log "removed the scan-mode file an older release left: it did nothing on OpenWrt (scan-mode on arms it)"
+            fi
+            give_back_ap
+        fi ;;
     "$IFACE")               # (wpa_cli -a) the supplicant's link events
         case ${2:-} in CONNECTED|DISCONNECTED) event "$2" ;; esac ;;
     scan-mode)
         case ${2:-} in
-            on) mkdir -p /etc/mu300; : > "$SCANMODE"
+            on) mkdir -p /etc/mu300; printf '%s\n' "$SCANMARK" > "$SCANMODE"
                 say "scan mode is armed: reboot, and the hotspot stays off so the radio can list networks."
-                say "(\"wifi-client scan-mode off\" cancels it, and joining or disconnecting ends it too.)" ;;
-            off) rm -f "$SCANMODE"; start_ap; say "scan mode is off, the hotspot is back" ;;
-            *) [ -e "$SCANMODE" ] && say "scan mode: armed for the next boot" || say "scan mode: off" ;;
+                say "(\"wifi-client scan-mode off\" cancels it; a join, disconnect or forget ends it too.)" ;;
+            off)
+                lock
+                # a network has the radio: leaving it ends scan mode as well, and gives the radio on
+                if [ -e "$ACTIVE" ] || on_network; then
+                    die "$IFACE is on a network: \"wifi-client disconnect\" leaves it and ends scan mode"
+                fi
+                rm -f "$SCANMODE"
+                # the hotspot back if scan mode kept it off, as leaving does; one the user switched off stays off
+                give_back_ap
+                if ! is_openwrt; then say "scan mode is off, the hotspot is back"
+                elif ap_active; then say "scan mode is off, the hotspot is on"
+                else say "scan mode is off; the hotspot was switched off before, and stays off"; fi ;;
+            *) if scan_armed; then say "scan mode: $(scan_mode_state '           ')"; else say "scan mode: off"; fi ;;
         esac ;;
     status) status ;;
     -h|--help|help) sed -n '2,15s/^# \{0,1\}//p' "$0" ;;
