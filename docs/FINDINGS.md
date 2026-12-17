@@ -612,7 +612,8 @@ dikeckaan/mu300-linux's `wifi-client`, done its way:
   the same fw4 reload as the rules: a hotspot in a network of its own, where `wlan0` is the device fw4 sees rather
   than a port of `br-lan`, would otherwise belong to the wan zone for good (found in the second review: its clients
   got no SSH, no DNS and no internet after one join). The U30 Pro images are not touched (their own `wifi-client`;
-  their relay is `wwan` on `wlan1`, in the wan zone by network).
+  their relay is `wwan` on `wlan1`, in the wan zone by network; it is shared the same way, IPv6 included, by
+  `mu300.relay-share`: [WIFI-RELAY](../platforms/ums9632/docs/WIFI-RELAY.zh-CN.md)).
 * On top, **denies of its own**, fw4 rules handed over as procd service data (`ubus call service list
   '{"name":"wifi-client"}'`), which exist only while the client holds the radio: forwarded IPv4 out of `wlan0` to
   private, link-local, CGNAT, multicast and other special-purpose ranges, to the joined network's own subnet and to

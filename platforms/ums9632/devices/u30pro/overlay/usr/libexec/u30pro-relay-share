@@ -1,0 +1,19 @@
+#!/usr/bin/ucode
+// The U30 Pro relay's rules and the LAN's IPv6, from the hotplug events (see mu300.relay-share):
+//   follow            an interface event of wwan, wwan6 or lan
+//   device IFNAME     a network device appeared: the relay's own gets its rules before it associates
+//   deadline          the time the relay's network had to show IPv6 is over
+import { connect } from 'ubus';
+import * as fs from 'fs';
+import * as share from 'mu300.relay-share';
+let action = ARGV[0] || 'follow', bus = connect(null, 10);
+if (!bus) { warn('u30pro-relay-share: ubus is unavailable\n'); exit(1); }
+let env = share.environment(bus), result = null;
+if (action == 'device') {
+    if (ARGV[1] == share.device(env.cursor())) result = share.follow(env, true);
+} else {
+    if (action == 'deadline') fs.unlink(share.PATHS.grace);
+    result = share.follow(env);
+}
+bus.disconnect();
+if (result) print(sprintf('%J\n', result));

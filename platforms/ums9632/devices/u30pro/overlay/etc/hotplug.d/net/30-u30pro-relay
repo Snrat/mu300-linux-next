@@ -1,0 +1,7 @@
+#!/bin/sh
+# The Wi-Fi relay's device appeared (netifd/wpad create it, before it associates): its rules first (mu300.relay-share)
+[ "$ACTION" = add ] || exit 0
+case "$INTERFACE" in wlan*|phy*) ;; *) exit 0 ;; esac
+exec 9>/var/run/u30pro-relay.lock
+flock 9
+/usr/libexec/u30pro-relay-share device "$INTERFACE" 9>&- >/dev/null 2>&1

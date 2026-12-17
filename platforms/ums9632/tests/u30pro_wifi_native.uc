@@ -19,7 +19,15 @@ let bus={call:function(object,method,p){
     if(object=='network' && method=='reload')return null;
     return {};
 }};
-function run(action,args) {return native.dispatch(cursor(directory),bus,action,args || []);}
+// mu300.relay-share's fw4 and nft, as far as the backend needs them (its own test: u30pro_relay_share.uc)
+let relay=null;
+let env={bus:{call:function(o,m,a){if(o=='service' && m=='set')relay=a;if(o=='service' && m=='delete')relay=null;return bus.call(o,m,a);}},
+    cursor:()=>cursor(directory),paths:{paused:directory+'/lan6',grace:directory+'/grace',nets:directory+'/nets'},
+    run:function(cmd){
+        if(cmd=='nft list table inet fw4')return {code:0,out:join('\n',map(filter(relay?.data?.firewall || [],e=>e.type=='rule'),e=>'ubus:u30pro-relay'))};
+        return {code:0,out:''};
+    }};
+function run(action,args) {return native.dispatch(cursor(directory),bus,action,args || [],env);}
 check(!run('status').configured,'empty STA state');
 check(length(run('scan').results)==1,'scan through iwinfo');
 check(run('connect',["Quoted ' AP",'saved-key']).pending,'accept valid native STA');
@@ -65,6 +73,6 @@ check(c.get('network','wwan','metric')=='40','default uplink priority');
 check(index(c.get('firewall','wan','network'),'wan')>=0 && index(c.get('firewall','wan','network'),'wwan')>=0,'WAN zone preserves existing networks');
 c.set('wireless','second','wifi-iface');c.set('wireless','second','mode','sta');c.commit('wireless');
 fails(()=>run('status'));check(length(run('scan').results)==1,'scan does not require a selected STA');
-for(let name in ['wireless','network','firewall','unisoc_modem'])fs.unlink(directory+'/'+name);
+for(let name in ['wireless','network','firewall','unisoc_modem','nets','lan6','grace'])fs.unlink(directory+'/'+name);
 fs.rmdir(directory);
 printf('Native netifd Wi-Fi: %d assertions passed; mock ubus, no hardware or AT access\n',passed);

@@ -48,7 +48,7 @@ E5 使用独立的 ModemManager 路径，不移植 mu300cell 脚本。
   从它的 RA 拿地址和默认路由，跃点用 `ra_defrtr_metric` 设成 Wi-Fi 的 50，排在移动数据前面，USB 电脑的 IPv6
   也经 Wi-Fi 出去（wan 区的 NAT66，只能上网）；没有 IPv6 时暂停 LAN 的 IPv6（odhcpd 发路由器寿命 0 的 RA，
   电脑立刻删掉 IPv6 默认路由，改用经 Wi-Fi 的 IPv4），离开或网络有了 IPv6 后恢复。见 FINDINGS 14b。U30 Pro
-  的中继另说。
+  的中继同样处理（`mu300.relay-share`，见 [Pro Wi-Fi 中继](../platforms/ums9632/docs/WIFI-RELAY.zh-CN.md)）。
 - 运营商的 DNS 服务器走承载：`mu300cell.sh` 和 `mu300cell-v6.sh` 给每个 IPv4 解析服务器报一条经承载的 /32
   路由（跃点、路由表随 `wan`，和 U30 Pro 参考固件的 `u30cell.sh` 一样），不然 Wi-Fi 赢了以后，dnsmasq 会把
   这些服务器的查询从酒店 Wi-Fi 发出去（只服务自家用户的解析器会拒绝或超时，私有 APN 的解析器地址还会落进

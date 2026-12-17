@@ -1,6 +1,9 @@
 // U30 Pro STA integration. netifd/wpad own interfaces, DHCP, DNS and routing.
 // No direct wpa_supplicant process, SC2355 workaround or second setting store.
+// The relay is shared with the LAN for the internet only (mu300.relay-share): its rules are loaded before netifd brings
+// it up, IPv4 (wwan) and IPv6 (wwan6, whose default route also wins at the relay's metric) alike.
 import { error as bus_error } from 'ubus';
+import * as share from 'mu300.relay-share';
 // Whole-subject match. From libucode 2026.07.09 a pattern without the s flag is multi-line: ^ and $ also
 // anchor at line breaks, so a match must cover the entire value for the value to be valid.
 function whole(s, re) { let m = match(s, re); return m && m[0] === '' + s ? m : null; }
@@ -44,16 +47,38 @@ function check_pending(c) {
     for(let config in ['wireless','network','firewall'])
         if(length(c.changes(config) || {}))die('Resolve unsaved network changes first / 请先保存或撤销网络页面的更改');
 }
-function apply(c,bus) {
+// the relay's IPv6 next to its IPv4: wwan6 (DHCPv6/RA through odhcp6c on the same device), in the wan zone, its routes at
+// wwan's metric. Not source-specific (sourcefilter 0): the LAN's IPv6 leaves NATed (the wan zone's masq6), and NAT comes
+// after the route is chosen - a default route only for the relay's own prefix would send it to mobile data. Added to a
+// relay that has none; one the user configured stays theirs.
+function ensure_wwan6(c) {
+    if(c.get('network','wwan')!='interface' || c.get('network','wwan6')!=null)return;
+    c.set('network','wwan6','interface');c.set('network','wwan6','proto','dhcpv6');c.set('network','wwan6','device','@wwan');
+    c.set('network','wwan6','reqaddress','try');c.set('network','wwan6','reqprefix','no');c.set('network','wwan6','sourcefilter','0');
+    c.set('network','wwan6','metric',c.get('network','wwan','metric') || '40');
+    let zone=null;
+    c.foreach('firewall','zone',z=>{if(z.name=='wan')zone=z;});
+    if(!zone)die('WAN firewall zone unavailable / WAN 防火墙区域不存在');
+    let networks=zone.network || [];
+    if(type(networks)=='string')networks=split(networks,' ');
+    if(index(networks,'wwan6')<0)c.set('firewall',zone['.name'],'network',[...networks,'wwan6']);
+}
+// RELAY: 'up' (its rules loaded before netifd brings it up: no relay without them), 'forget' (the rules withdrawn)
+function apply(c,bus,relay,env) {
     for(let config in ['network','firewall','wireless'])
         if(length(c.changes(config) || {}) && !c.commit(config))die('Cannot save network settings / 无法保存网络配置');
+    if(relay && !env)env=share.environment(bus);
+    if(relay=='up' && !share.follow(env,true).registered)
+        die('Settings saved; the firewall would not take the relay rules, not connecting / 配置已保存，但防火墙未接受中继规则，未连接');
+    if(relay=='forget') {share.withdraw(env);share.resume(env);}
     bus.call('network','reload',{});
     // A successful reload is allowed to return no body; the ubus error is
     // authoritative, as in the shared APN reconnect implementation.
     if(bus_error(true))die('Settings saved; network reload failed / 配置已保存，但网络应用失败');
     return {ok:true,pending:true};
 }
-export function dispatch(c,bus,action,args) {
+// ENV: mu300.relay-share's environment (tests pass their own)
+export function dispatch(c,bus,action,args,env) {
     if(action=='status')return status(c,bus);
     if(action=='scan') {
         let iface=c.get('unisoc_modem','main','wifi_device') || 'wlan0';
@@ -99,15 +124,20 @@ export function dispatch(c,bus,action,args) {
         if(password=='')c.delete('wireless',s['.name'],'key');
         else c.set('wireless',s['.name'],'key',password);
         c.set('wireless',s['.name'],'disabled','0');
+        ensure_wwan6(c);
+        return apply(c,bus,'up',env);
     } else if(action=='up') {
         if(!length(s?.ssid || ''))die('No saved Wi-Fi network / 没有已保存的 Wi-Fi 网络');
         c.set('wireless',s['.name'],'disabled','0');
+        ensure_wwan6(c);
+        return apply(c,bus,'up',env);
     } else if(action=='disconnect') {
         if(!s)return {ok:true,unchanged:true};
         c.set('wireless',s['.name'],'disabled','1');
     } else if(action=='forget') {
         if(!s)return {ok:true,unchanged:true};
         c.delete('wireless',s['.name']);
+        return apply(c,bus,'forget',env);
     } else die('Unknown Wi-Fi action / 未知 Wi-Fi 操作');
-    return apply(c,bus);
+    return apply(c,bus,null,env);
 };
