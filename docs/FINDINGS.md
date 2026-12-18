@@ -1548,11 +1548,22 @@ result, and nine of their options are not taken as written by 6.18; `devices/u30
 each with the reason: eight the kernel has no symbol for, or does not show here (`DEFAULT_FQ_CODEL`,
 `DEFAULT_NET_SCH`, `NFT_COUNTER`, `NFT_OBJREF`, `CRYPTO_SHA2_ARM64_CE`, `CRYPTO_CHACHA20_NEON`, `ARM_CPUIDLE`,
 `NF_CT_NETLINK_HELPER`), which pass only while absent, and `CRYPTO_CAMELLIA`, asked for as a module and built in
-because `CRYPTO_KRB5` (selected by NFS's `SUNRPC_GSS`) selects it, which must be `y`. Not compared: the hardware
-profile's fragments that `build_linux.py` selects itself (`minimal` to `native-modem`), which would repeat the
-imported script's choice; `native-modem.config`'s `UNISOC_TRUSTY_LOG=y` is never taken there (a promptless tristate,
-`default m`). The real 1.3.4 Pro kernel (6.18.67, the objects' `.config` and its config directory's are the same)
-passes; without the two options it is refused.
+because `CRYPTO_KRB5` (selected by NFS's `SUNRPC_GSS`) selects it, which must be `y`. The real 1.3.4 Pro kernel
+(6.18.67, the objects' `.config` and its config directory's are the same) passes; without the two options it is
+refused.
+
+That first Pro check still left out what `build_linux.py` adds itself (review of the fix): the fragments of the release
+profile (`hardware-native-kexec-modem`: `minimal`, `stock-mm`, `native-i2c`, `kexec-base`, `native-charger`,
+`native-adc`, `native-fgu`, `native-modem`), merged before the `--extra-config` ones, and the lines the build requires
+or excludes after `olddefconfig` (`PGTABLE_LEVELS=3`, `# CONFIG_DMADEVICES is not set`, no `KVM=y`, ...). A kernel built
+before `native-modem.config` gained an option was packaged, while the same line in `native-router.config` was refused.
+No test decided the `--require` settings either: each of `u30pro-build.py`'s `REQUIRED` repeats a fragment's setting,
+and dropping their handling passed every test. `build_linux.py` (a recorded adaptation) now has its profile's fragment
+choice, its required and excluded lines and its command-line parser as functions, which the build runs as before (same
+fragments, order and checks; compared with the old script for all 18 profiles). The packaging reads
+`kernel_command` with that parser and compares the `.config` with all of the build's fragments by the shared rule and
+with the build's own line checks. `native-modem.config`'s `UNISOC_TRUSTY_LOG=y` is never taken (a tristate without a
+prompt, `default m`): `kernel-config-ignored.txt` lists it as `=m`. The real 6.18.67 Pro kernel passes.
 
 ## Updating on the device
 

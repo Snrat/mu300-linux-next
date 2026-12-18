@@ -1,6 +1,7 @@
-# Options of what u30pro-build.py configures the kernel with (its fragments, port.config and required settings) that
-# Linux 6.18 does not take as written. u30pro-package.py compares the packaged kernel's .config with every other
-# option, as MU300's packaging compares its kernel with upstream/mu300-mainline.config (upstream/audit-bundle.py).
+# Options of what u30pro-build.py configures the kernel with (the fragments build_linux.py selects for its profile,
+# then FRAGMENTS and port.config, and the required settings) that Linux 6.18 does not take as written.
+# u30pro-package.py compares the packaged kernel's .config with every other option, as MU300's packaging compares its
+# kernel with upstream/mu300-mainline.config (upstream/audit-bundle.py).
 # A name alone passes only while the kernel has no such symbol at all (the rule of upstream/config-ignored.txt);
 # NAME=VALUE is the value Kconfig gives the option instead, and is compared as it stands.
 # native-router.config: the default qdisc choice depends on NET_SCH_DEFAULT, which no fragment sets
@@ -20,3 +21,5 @@ CONFIG_ARM_CPUIDLE
 CONFIG_NF_CT_NETLINK_HELPER
 # native-kmods.config asks for a module; SUNRPC_GSS (NFS, built in) selects CRYPTO_KRB5, which builds it in
 CONFIG_CRYPTO_CAMELLIA=y
+# native-modem.config: a tristate without a prompt (default m), so the fragment's y is never taken
+CONFIG_UNISOC_TRUSTY_LOG=m

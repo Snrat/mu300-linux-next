@@ -118,26 +118,33 @@ def verified_kernel():
     return report
 
 
-def kernel_config_check(config):
-    """CONFIG, the kernel's .config, against what u30pro-build.py configures it with: its fragments (FRAGMENTS, then
-    port.config; a later one wins, as merge_config.sh merges them) and its required settings. The receipt ties the
-    Image only to the .config it was built with, so a kernel built before a fragment changed was packaged as it was
-    (1.3.4 review, as for MU300: check-container-support.py). Compared as build.sh compares MU300's fragment
-    (upstream/audit-bundle.py); kernel-config-ignored.txt names the options this kernel does not take as written."""
+def kernel_config_check(config, command=None):
+    """CONFIG, the kernel's .config, against what u30pro-build.py's kernel COMMAND (kernel_command) configures it with,
+    read by build_linux.py itself: the fragments of its profile and of --extra-config (FRAGMENTS, then port.config), in
+    the order merge_config.sh merges them (a later setting wins), and the settings the build then requires (the
+    profile's and --require) or excludes. The receipt ties the Image only to the .config it was built with, so a kernel
+    built before a fragment changed was packaged as it was (1.3.4 review, as for MU300: check-container-support.py).
+    Fragments are compared as build.sh compares MU300's (upstream/audit-bundle.py); kernel-config-ignored.txt names the
+    options this kernel does not take as written. The required and excluded settings are compared line by line, as the
+    build compares them."""
     audit = runpy.run_path(str(REPO/'upstream/audit-bundle.py'))
-    command = runpy.run_path(str(TOP/'tools/u30pro-build.py'))['kernel_command']({'kernel_objects': KERNEL}, 1)
-    fragments, required = [], []
-    for option, value in zip(command, command[1:]):
-        if option == '--extra-config':
-            fragments.append(Path(value) if Path(value).is_absolute() else NATIVE/'kernel/ums9632'/value)
-        elif option == '--require':
-            required.append(value)
+    script = NATIVE/'kernel/ums9632/build_linux.py'
+    linux = runpy.run_path(str(script))
+    if command is None:
+        command = runpy.run_path(str(TOP/'tools/u30pro-build.py'))['kernel_command']({'kernel_objects': KERNEL}, 1)
+    if Path(command[1]) != script:
+        raise ValueError('The kernel command does not run ' + str(script))
+    build = linux['arguments'](command[2:])
+    fragments = linux['config_fragments'](build.profile, build.extra_config, build.reset_stage)
     resolved = (TOP/'devices/u30pro/kernel-config-ignored.txt').read_text(encoding='utf-8')
-    wanted = audit['fragment_settings'](*(p.read_text(encoding='utf-8') for p in fragments), '\n'.join(required), resolved)
-    bad = audit['fragment_mismatches'](Path(config).read_text(encoding='utf-8'), wanted, audit['ignored_options'](resolved))
+    wanted = audit['fragment_settings'](*(p.read_text(encoding='utf-8') for p in fragments), '\n'.join(build.require),
+                                        resolved)
+    text = Path(config).read_text(encoding='utf-8')
+    bad = (audit['fragment_mismatches'](text, wanted, audit['ignored_options'](resolved))
+           + linux['config_problems'](build.profile, text.splitlines(), build.require, build.reset_stage))
     if bad:
-        raise ValueError('Kernel .config differs from its fragments (built before they changed?): ' + ', '.join(bad)
-                         + '; rebuild the kernel')
+        raise ValueError('Kernel .config differs from what the build configures (built before its fragments or settings '
+                         'changed?): ' + ', '.join(bad) + '; rebuild the kernel')
 
 
 def owned():

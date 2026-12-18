@@ -11,8 +11,8 @@
   },
   "kernel/ums9632/build_linux.py": {
     "source_sha256": "cbef9e90afb42e0999f4166b1a58b1dc5eb1e08853ae7a975cd604bec1ca7216",
-    "sha256": "17eab8c1a66a95ab49658f17857e07516358c665461336fb3c19bfae74c28423",
-    "reason": "Use the registered existing source/object cache. Carry U30 Pro hardware bring-up flags in compiled CMDLINE_EXTEND while retaining the MU300 boot header and installer/storage ABI; do not inherit the upstream RAM-root write guard."
+    "sha256": "8f94a2a2c22e02c1fcc0de3d2455672c2ab5daa0fa48fd55d30b97aa9db48c1a",
+    "reason": "Use the registered existing source/object cache. Carry U30 Pro hardware bring-up flags in compiled CMDLINE_EXTEND while retaining the MU300 boot header and installer/storage ABI; do not inherit the upstream RAM-root write guard. Expose the profile's fragment selection, its required and excluded .config lines and the command-line parser as functions (config_fragments, config_settings, config_problems, arguments), so U30 Pro packaging compares the delivered .config with what this build configures; the build's fragments, their order and its checks are unchanged."
   },
   "kernel/ums9632/overlay/drivers/unisoc_platform/usb/musb/musb_trace.h": {
     "source_sha256": "910b376b7ed3b209f6074530029074420c9e302babc1ca8e638d8487ac215674",
