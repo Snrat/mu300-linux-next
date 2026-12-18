@@ -1235,6 +1235,23 @@ class OpenWrtWifiClient(ShellTest):
         finally:
             (self.root / 'sys/class/net/wlan0').mkdir()
 
+    def test_owns_radio_tells_the_boot_reconcile_to_leave_the_station(self):
+        # (U30 Air, fusion-1.3.4) mu300-hw's "wifi down" deleted the station wlan0 of a scan-mode boot: it asks this first
+        for shell in self.each_shell():
+            self.fresh(firewall=False)
+            owns = lambda: self.script(shell, self.wifi, 'owns-radio').returncode
+            self.assertEqual(owns(), 1, 'the hotspot\'s radio')
+            self.script(shell, self.wifi, 'scan-mode', 'on')
+            self.assertEqual(owns(), 0, 'scan mode armed')
+            self.scan.write_text('')
+            self.assertEqual(owns(), 1, 'the empty file of a release up to 1.3.3 is not scan mode')
+            self.scan.unlink()
+            self.active.write_text('1\n')
+            self.assertEqual(owns(), 0, 'a joined network')
+            self.active.unlink()
+            self.assertEqual(owns(), 1)
+            self.assertFalse(self.changes(), 'a question only')
+
     def test_scan_mode_keeps_the_hotspot_off_at_boot(self):
         for shell in self.each_shell():
             self.fresh(firewall=False)

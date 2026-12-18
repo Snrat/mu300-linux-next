@@ -744,6 +744,10 @@ case ${1:-status} in
                 else say "scan mode is off; the hotspot was switched off before, and stays off"; fi ;;
             *) if scan_armed; then say "scan mode: $(scan_mode_state '           ')"; else say "scan mode: off"; fi ;;
         esac ;;
+    # (OpenWrt: mu300-hw at boot) 0 while the radio is this script's station - scan mode armed, or a network joined. The
+    # hotspot is off then, and the boot's Wi-Fi reconcile ("wifi down" and up) would delete the station interface the
+    # driver made, which nothing makes again before the next boot: no scan and no join until then
+    owns-radio) is_openwrt && { scan_armed || [ -e "$ACTIVE" ]; } ;;
     status) status ;;
     -h|--help|help) sed -n '2,15s/^# \{0,1\}//p' "$0" ;;
     *) die "usage: wifi-client scan|connect SSID [PASS]|status|up|disconnect|forget" ;;

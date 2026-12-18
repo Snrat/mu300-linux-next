@@ -17,6 +17,7 @@ class HardwareOrdering(ShellTest):
             self.stub(name,'echo "'+name+'" >> "$STUBLOG/order"\nexit 0')
         self.stub('openwrt-board-check','echo board-check >> "$STUBLOG/order"; exit "${BOARD_FAIL:-0}"')
         self.stub('wifi-ready','exit "${READY_FAIL:-0}"')
+        self.stub('wifi-client','[ "$1" = owns-radio ] || exit 90; exit "${OWNS:-1}"')
         self.stub('uci','echo CN')
         self.stub('iw','echo "iw:$*" >> "$STUBLOG/order"; echo "country CN:"')
         self.stub('wifi','echo "wifi:$*" >> "$STUBLOG/order"')
@@ -44,6 +45,28 @@ class HardwareOrdering(ShellTest):
                 events=(self.tmp/'order').read_text().splitlines()
                 if fail:self.assertNotEqual(r.returncode,0);self.assertNotIn('wifi-start',events)
                 else:self.assertEqual(events.count('wifi:down'),1);self.assertEqual(events.count('wifi:up'),1)
+
+    def test_a_station_of_wifi_client_is_not_torn_down(self):
+        # (U30 Air, fusion-1.3.4) scan mode and a joined network leave the hotspot off: netifd's radio is then "failed" (it
+        # tried before the driver made phy0), and "wifi down" deleted the driver's station wlan0 - nothing made it again,
+        # so scan mode could not list a single network. Neither an unready radio nor changed settings reconcile then.
+        for shell in self.each_shell():
+            (self.tmp/'order').unlink(missing_ok=True)
+            r=self.sh(shell,self.code,READY_FAIL=2,OWNS=0);self.assertEqual(r.returncode,0,r.stderr)
+            events=(self.tmp/'order').read_text().splitlines()
+            self.assertNotIn('wifi:down',events);self.assertNotIn('wifi:up',events)
+            self.assertIn('wifi-client holds the radio',(self.tmp/'mu300-wifi-start.log').read_text())
+            # the boot service's hold of the hotspot (a commit of the wireless settings) landing during the bring-up
+            self.stub('sha256sum','if [ -e "$STUBLOG/hashed" ]; then echo changed; else touch "$STUBLOG/hashed"; echo old; fi')
+            for name in ('hashed','order'):(self.tmp/name).unlink(missing_ok=True)
+            r=self.sh(shell,self.code,READY_FAIL=1,OWNS=0);self.assertEqual(r.returncode,0,r.stderr)
+            self.assertNotIn('wifi:down',(self.tmp/'order').read_text().splitlines())
+            self.stub('sha256sum','echo "${CONFIG_HASH:-same}"')
+            # the hotspot's own boot is unchanged: an unready access point is still reconciled once
+            (self.tmp/'order').unlink(missing_ok=True)
+            r=self.sh(shell,self.code,READY_FAIL=2,OWNS=1)
+            events=(self.tmp/'order').read_text().splitlines()
+            self.assertEqual(events.count('wifi:down'),1);self.assertEqual(events.count('wifi:up'),1)
 
     def test_pending_ap_is_not_restarted_and_changed_settings_still_apply(self):
         for shell in self.each_shell():

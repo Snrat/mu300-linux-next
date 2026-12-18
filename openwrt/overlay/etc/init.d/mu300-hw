@@ -69,6 +69,15 @@ hw_bringup() {
 				return 0 ;;
 		esac
 	fi
+	# wifi-client holds the radio as a station this boot (scan mode, or a joined network): the hotspot is off, so no
+	# access point is waiting for this, and "wifi down" would delete the station interface the driver made - with the
+	# hotspot off nothing makes it again before the next boot, so the radio could neither scan nor join (U30 Air,
+	# fusion-1.3.4 hardware round, 2026-12-19)
+	if /opt/mu300/bin/wifi-client owns-radio 2>/dev/null; then
+		echo 'wifi-client holds the radio (scan mode or a joined network): not reconciling' >>/tmp/mu300-wifi-start.log
+		[ ! -x /opt/mu300/bin/bootmark ] || /opt/mu300/bin/bootmark wifi-boot-client
+		return 0
+	fi
 	[ ! -x /opt/mu300/bin/bootmark ] || /opt/mu300/bin/bootmark wifi-boot-reconcile
 	# netifd may have scanned before the late, external SC2355 driver created
 	# phy0.  Reconcile once immediately when firmware and regulatory data are
