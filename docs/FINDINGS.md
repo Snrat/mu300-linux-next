@@ -1525,6 +1525,20 @@ was never set up. It is initialised before every scan now, `remove` checks for a
 a timed-out scan is tried once more before Wi-Fi and Bluetooth are given up. Both copies of the driver: the 5.4
 tree (`kernel/patches/wcn-pcie-scan-timeout.patch`) and `upstream/modules/wcn_bsp`.
 
+### 31j. A kernel built before its fragment changed was packaged (1.3.4 review)
+`build.sh` compares every option of `mu300-mainline.config` with the `.config` it configured and stops on any Kconfig
+did not take, but only when it builds a kernel. The packaging (`tools/build-openwrt-tf-magisk.sh`, `make-bundle.sh`,
+`build-rootfs.sh` and `tools/build-release.py`, all through `check-container-support.py`) compared the delivered
+`kernel.config` with its own lists and with the fragment's PR #228 part only (`expanded_check`). 1.3.4 added
+`CONFIG_IPV6_ROUTER_PREF` and `CONFIG_IPV6_ROUTE_INFO` above that part (wifi-client and uplink-share rely on them,
+14b), so an output built before them would have been packaged: a `kernel.config` without the two passed. The
+packaging now compares the whole fragment the way `build.sh` does (`upstream/audit-bundle.py`, `fragment_check`):
+every option as set; `=n` and `# ... is not set` hold while the option is not enabled (a module counts as enabled,
+which `build.sh` does not check); an option listed in `config-ignored.txt` passes only when the kernel has no such
+symbol; a mismatch names the options. It checks the delivered `kernel.config`, which `kernel.sha256` ties to the
+Image; nothing at run time depends on it. The real 1.3.4 output (6.18.67) passes the whole `check-container-support.py`;
+without the two options it is refused.
+
 ## Updating on the device
 
 ### 32. Old kernels, an idle IPA, and an update that ended in Android

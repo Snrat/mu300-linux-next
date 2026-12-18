@@ -62,7 +62,8 @@ name collisions (including `-`/`_` aliases). The unrelated upstream USB/Wi-Fi,
 RAID, VPN and network-filesystem additions are deliberately not part of this port.
 
 The output also carries `kernel.config`, `kernel.sha256`, `modules.in-tree`
-and `modules.sha256`. `check-container-support.py` verifies the **built** config,
+and `modules.sha256`. `check-container-support.py` verifies the **built** config
+(against the whole `mu300-mainline.config`, compared as `build.sh` compares it),
 Image and complete module set before TF/Magisk, generic kernel bundle or
 mainline rootfs assembly. Old output directories lacking this evidence need a
 fresh `build.sh` followed by `build-modules.sh`; copying a new fragment next to

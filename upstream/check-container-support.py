@@ -72,7 +72,8 @@ MODULES.update({
 
 
 def config_check(path):
-    config = dict(line.split('=', 1) for line in path.read_text().splitlines()
+    text = path.read_text()
+    config = dict(line.split('=', 1) for line in text.splitlines()
                   if line.startswith('CONFIG_') and '=' in line)
     for key in BUILTIN:
         if config.get('CONFIG_' + key) != 'y':
@@ -82,7 +83,11 @@ def config_check(path):
             raise ValueError(f'CONFIG_{key} missing in built kernel.config; rebuild kernel')
     if config.get('CONFIG_ARM_SPRD_CPUFREQ_V2') != 'm':
         raise ValueError('CONFIG_ARM_SPRD_CPUFREQ_V2=m required for boot voltage profiles; rebuild kernel')
-    runpy.run_path(str(Path(__file__).with_name('audit-bundle.py')))['expanded_check'](config, Path(__file__).with_name('mu300-mainline.config'))
+    # the whole fragment, as build.sh compares it after configuring: an output built before the fragment changed must
+    # not be packaged (1.3.4 review: the PR #228 part alone was read, and the RA route options passed unbuilt)
+    here = Path(__file__).parent
+    runpy.run_path(str(here / 'audit-bundle.py'))['fragment_check'](
+        text, here / 'mu300-mainline.config', here / 'config-ignored.txt', path.name)
     return config
 
 
