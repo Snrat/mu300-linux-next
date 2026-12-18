@@ -11,6 +11,7 @@ which is a stand-in modem keeping each SIM's PDU storage in a JSON file (scratch
 commands the scripts send, in PDU and in text mode. No real modem, SIM, SMS pool or network; every sender is a fake
 number.
 """
+import hashlib
 import json
 import os
 import shutil
@@ -29,8 +30,10 @@ VIEW = TOP / 'openwrt/luci-app-mu300/htdocs/luci-static/resources/view/mu300/sms
 # State per slot in $STUBLOG/sim<slot>.json: entries {index: {stat, pdu, oa, scts, body}} plus test switches:
 # after_list (entries that replace others right after a listing: another writer between list and delete),
 # gone_after_list (indexes freed right after a listing), omit (indexes a listing leaves out), refuse (indexes CMGD
-# refuses), cmgl_error, urc_after (a +CMTI inside a list), and plan {command: [outcome, ...]}: the next uses of that
-# exact command end as listed, then as usual again. Outcomes, as the real mu300-at reports them:
+# refuses), cmgl_error, urc_after (a +CMTI inside a list), arrive {command: {index: entry}} (messages received and
+# stored on the SIM when the modem handles that exact command, before it answers: an arrival during a deletion, as
+# the receive mode AT+CNMI=2,1 stores it), and plan {command: [outcome, ...]}: the next uses of that exact command end
+# as listed, then as usual again. Outcomes, as the real mu300-at reports them:
 #   busy    - its client lock or SIM gate gave up: "mu300-at: busy", exit 1, the modem never sees the command
 #   timeout - the modem carries the command out, the client gets no final line: exit 1 without a reply
 #   error / cms - the modem answers ERROR / +CMS ERROR: 500 and does nothing
@@ -54,6 +57,7 @@ if how == 'busy':
     json.dump(state, open(path, 'w'))
     sys.stderr.write('mu300-at: busy\n')
     sys.exit(1)
+entries.update(state.get('arrive', {}).pop(cmd, {}))
 STAT = ['REC UNREAD', 'REC READ', 'STO UNSENT', 'STO SENT']
 def listing():
     for idx in sorted(entries, key=int):
@@ -422,6 +426,33 @@ class SimDelete(ShellTest):
                     self.assertEqual(self.tombstones(), set())
                     self.assertIn(3, self.on_sim(0))
 
+    def test_delete_all_with_the_sim_stops_at_a_failure_and_keeps_that_message_and_the_older_ones(self):
+        # `delete all --sim` (rpcd sms_delete with id "all" and sim; the page's "clear local pool" sends no sim) goes
+        # newest first, each SIM copy before its local one. A SIM deletion that fails ends it there: that message and
+        # every older one stay in the pool, and the reason names the message
+        for shell in self.each_shell():
+            self.fresh({0: {3: HELLO, 4: CHINESE, 5: EMOJI}})
+            self.import_pdus(shell, 0, [HELLO, CHINESE, EMOJI])
+            ids = self.ids()
+            self.assertEqual(sorted(ids.values()), ['000001', '000002', '000003'])
+            self.switch(0, refuse=['4'])
+            self.assertEqual(self.rpc(shell, id='all', sim=True),
+                             {'ok': 0, 'error': f"mu300-sms: message {ids['中文短信测试']}: SIM deletion failed: the modem "
+                                                'refused to delete SIM storage index 4 (+CMS ERROR: 500); it and the '
+                                                'remaining messages were kept'})
+            self.assertEqual(self.deletes(self.at_log()), ['AT+CMGD=5', 'AT+CMGD=4'])
+            self.assertEqual(sorted(self.on_sim(0)), [3, 4])
+            self.assertEqual(set(self.ids()), {'hello', '中文短信测试'})
+            self.assertEqual(self.tombstones(), {hashlib.md5(EMOJI['pdu'].encode()).hexdigest()})
+            # once the modem deletes again, the rest goes from the SIM and from the pool
+            self.switch(0, refuse=[])
+            self.assertEqual(self.rpc(shell, id='all', sim=True), {'ok': 1, 'sim': 'deleted'})
+            self.assertEqual(self.deletes(self.at_log()), ['AT+CMGD=4', 'AT+CMGD=3'])
+            self.assertEqual(self.on_sim(0), {})
+            self.assertEqual(self.ids(), {})
+            self.assertEqual(self.tombstones(), {hashlib.md5(e['pdu'].encode()).hexdigest()
+                                                 for e in (HELLO, CHINESE, EMOJI)})
+
     def failed_rpc(self, shell, mid, expect, on_sim):
         """A "Local + SIM" delete of MID that must fail with exactly EXPECT as the reason, keep the local copy and
         leave the SIM holding the indexes ON_SIM."""
@@ -447,10 +478,31 @@ class SimDelete(ShellTest):
              'SIM deletion failed: AT+CNMI=2,1,0,0,0 was not sent (mu300-at: busy); nothing deleted', [3, 4]),
             ('pause unanswered', {'plan': {'AT+CNMI=2,1,0,0,0': ['timeout']}},
              f'SIM deletion failed: AT+CNMI=2,1,0,0,0 {no_answer}; nothing deleted', [3, 4]),
+            # the first step, selecting the SIM storage and reading its count
+            ('storage never sent', {'plan': {'AT+CPMS="SM"': ['busy']}},
+             'SIM deletion failed: AT+CPMS="SM" was not sent (mu300-at: busy); nothing deleted', [3, 4]),
+            ('storage refused', {'plan': {'AT+CPMS="SM"': ['cms']}},
+             'SIM deletion failed: the modem refused AT+CPMS="SM" (+CMS ERROR: 500); nothing deleted', [3, 4]),
+            ('storage unanswered', {'plan': {'AT+CPMS="SM"': ['timeout']}},
+             f'SIM deletion failed: AT+CPMS="SM" {no_answer}; nothing deleted', [3, 4]),
+            ('storage without a count', {'plan': {'AT+CPMS="SM"': ['empty']}},
+             'SIM deletion failed: the SIM capacity response was invalid; nothing deleted', [3, 4]),
             ('PDU mode unanswered', {'plan': {'AT+CMGF=0': ['timeout']}},
              f'SIM deletion failed: AT+CMGF=0 {no_answer}; nothing deleted', [3, 4]),
             ('listing unanswered', {'plan': {'AT+CMGL=4': ['timeout']}},
              f'SIM deletion failed: the SIM PDU listing failed: AT+CMGL=4 {no_answer}; nothing deleted', [3, 4]),
+            # the count again after the listing, without which the listing proves nothing
+            ('count after the listing never sent', {'plan': {'AT+CPMS="SM"': ['answer', 'busy']}},
+             'SIM deletion failed: the count after the SIM listing failed: AT+CPMS="SM" was not sent (mu300-at: '
+             'busy); nothing deleted', [3, 4]),
+            ('count after the listing refused', {'plan': {'AT+CPMS="SM"': ['answer', 'error']}},
+             'SIM deletion failed: the count after the SIM listing failed: the modem refused AT+CPMS="SM" (ERROR); '
+             'nothing deleted', [3, 4]),
+            ('count after the listing unanswered', {'plan': {'AT+CPMS="SM"': ['answer', 'timeout']}},
+             f'SIM deletion failed: the count after the SIM listing failed: AT+CPMS="SM" {no_answer}; nothing '
+             'deleted', [3, 4]),
+            ('count after the listing missing', {'plan': {'AT+CPMS="SM"': ['answer', 'empty']}},
+             'SIM deletion failed: the SIM capacity response after the listing was invalid; nothing deleted', [3, 4]),
             # freed between the listing and the re-read: empty, not "changed"
             ('emptied before the re-read', {'gone_after_list': ['3']},
              'SIM deletion failed: SIM storage index 3 is empty now (+CMS ERROR: 321); nothing was deleted there', [4]),
@@ -477,6 +529,10 @@ class SimDelete(ShellTest):
                         self.assertIn('(busy) AT+CMGD=3', [c for _, _, c in log])
                     if name.startswith('pause'):
                         self.assertEqual(len(log), 1, 'nothing follows a pause that failed')
+                    if name.startswith('storage'):
+                        self.assertEqual([c.replace('(busy) ', '') for _, _, c in log],
+                                         ['AT+CNMI=2,1,0,0,0', 'AT+CPMS="SM"', 'AT+CMGF=0', 'AT+CNMI=2,1,0,0,0'],
+                                         'nothing is listed or read when the storage step failed')
             # a long message: the reason lists the parts already deleted, and asking again deletes what is left
             for how, expect, on_sim in (
                     ('busy', 'SIM storage index 5 was not deleted: AT+CMGD=5 was not sent (mu300-at: busy)', [2, 5, 8]),
@@ -504,7 +560,7 @@ class SimDelete(ShellTest):
              f'restored: AT+CNMI=2,1,0,0,0 {no_answer}', [4], ['AT+CMGF=0', 'AT+CNMI=2,1,0,0,0']),
             ('not on the SIM', {4: HELLO}, {'plan': {'AT+CMGF=0': ['answer', 'cms']}},
              'the SIM side finished (message {id} is not on the SIM), but the receive mode was not restored: the '
-             'modem refused AT+CMGF=0 (+CMS ERROR: 500)', [4], ['AT+CMGL=4', 'AT+CMGF=0']),
+             'modem refused AT+CMGF=0 (+CMS ERROR: 500)', [4], ['AT+CMGL=4', 'AT+CPMS="SM"', 'AT+CMGF=0']),
             ('after a refused delete', {3: CHINESE, 4: HELLO},
              {'refuse': ['3'], 'plan': {'AT+CMGF=0': ['answer', 'error']}},
              'SIM deletion failed: the modem refused to delete SIM storage index 3 (+CMS ERROR: 500); the receive '
@@ -591,6 +647,86 @@ class SimDelete(ShellTest):
             self.assertIn('is not on the SIM', r.stdout)
             self.assertEqual(self.ids(), {})
             self.assertEqual(self.on_sim('n'), {1: HELLO['pdu']})
+
+    # The receive mode (AT+CNMI=2,1) stores new messages on the SIM while a deletion lists it. One that arrives
+    # mid-listing can fill a slot the listing has not reached, so the listing shows as many messages as were counted
+    # before it while it misses this one (a slot scan stops at three empty slots in a row; a modem may leave an entry
+    # out of a listing). The store is counted again after the listing; a listing short of either count deletes
+    # nothing, keeps the local copy and never says "not on the SIM"
+    def text_record(self, shell):
+        """The pool id of 中文短信测试 imported by the CLI's `mu300-sms sync` without a card slot (text mode)."""
+        self.fresh({'n': {3: CHINESE, 4: EMOJI}})
+        r = self.script(shell, SMS, 'sync', MU300_SMS_POOL=self.pool, **self.base)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return self.ids()['中文短信测试']
+
+    def test_a_message_arriving_during_a_text_listing_never_makes_it_look_complete(self):
+        no_listing = {'AT+CMGL="ALL"': ['cms'], 'AT+CMGL=4': ['cms']}
+        unknown = ', so whether message {id} is still on the SIM is unknown; nothing deleted; the local copy was kept'
+        for shell in self.each_shell():
+            for name, sim, switches, why, on_sim in (
+                    # neither listing works, so slots are read one by one: a message arrives in slot 4 as slot 1 is
+                    # read, slots 1-4 make the 4 counted before, and slots 5-7 end the scan short of slot 8
+                    ('slot scan', {1: HELLO, 2: EMOJI, 3: OTHER_LONG[0], 8: CHINESE},
+                     {'plan': no_listing, 'arrive': {'AT+CMGR=1': {'4': OTHER_LONG[1]}}},
+                     'the SIM slot scan showed 4 of 5 stored messages (4 when it began)', [1, 2, 3, 4, 8]),
+                    # the listing leaves this message out and shows one that arrived just before it instead
+                    ('listing', {1: HELLO, 3: CHINESE}, {'omit': ['3'], 'arrive': {'AT+CMGL="ALL"': {'2': EMOJI}}},
+                     'the SIM listing showed 2 of 3 stored messages (2 when it began)', [1, 2, 3])):
+                with self.subTest(case=name):
+                    cid = self.text_record(shell)
+                    self.set_sim('n', sim, **switches)
+                    self.at_log()
+                    r = self.script(shell, SMS, 'delete', cid, '--sim', MU300_SMS_POOL=self.pool, **self.base)
+                    self.assertNotEqual(r.returncode, 0, r.stdout)
+                    self.assertEqual(r.stderr.strip().splitlines()[-1],
+                                     f'mu300-sms: SIM deletion failed: {why}{unknown.format(id=cid)}')
+                    self.assertNotIn('not on the SIM', r.stdout)
+                    cmds = [c for _, _, c in self.at_log()]
+                    self.assertEqual(self.deletes([('', '', c) for c in cmds]), [])
+                    self.assertEqual(cmds.count('AT+CPMS="SM"'), 2, 'counted before and after the listing')
+                    self.assertIn('中文短信测试', self.ids())
+                    self.assertEqual(self.tombstones(), set())
+                    self.assertEqual(sorted(self.on_sim('n')), on_sim)
+            # an arrival the listing does show leaves it complete: missing from it, the message is not on the SIM
+            cid = self.text_record(shell)
+            self.set_sim('n', {1: HELLO}, arrive={'AT+CMGL="ALL"': {'2': EMOJI}})
+            r = self.script(shell, SMS, 'delete', cid, '--sim', MU300_SMS_POOL=self.pool, **self.base)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn(f'SIM: message {cid} is not on the SIM', r.stdout)
+            self.assertNotIn('中文短信测试', self.ids())
+            self.assertEqual(sorted(self.on_sim('n')), [1, 2])
+
+    def test_a_message_arriving_during_the_pdu_listing_never_makes_it_look_complete(self):
+        for shell in self.each_shell():
+            # a single message the AT+CMGL=4 listing leaves out, and the middle part of a long one. By the count
+            # before alone, the first was "not on the SIM" and the other two parts of the second were deleted as if
+            # they were all of it
+            for name, sim, omit, arrival, imported, text, why, on_sim in (
+                    ('single', {3: CHINESE, 4: HELLO}, ['3'], {'5': EMOJI}, [CHINESE], '中文短信测试',
+                     'the SIM listing showed 2 of 3 stored messages (2 when it began)', [3, 4, 5]),
+                    ('long', {2: LONG[0], 5: LONG[1], 7: LONG[2]}, ['5'], {'1': HELLO}, LONG,
+                     '第一段😀，第二段👍，第三段完。', 'the SIM listing showed 3 of 4 stored messages (3 when it began)',
+                     [1, 2, 5, 7])):
+                with self.subTest(case=name):
+                    self.fresh({0: sim})
+                    self.import_pdus(shell, 0, imported)
+                    self.switch(0, omit=omit, arrive={'AT+CMGL=4': arrival})
+                    self.failed_rpc(shell, self.ids()[text], f'SIM deletion failed: {why}; nothing deleted', on_sim)
+                    cmds = [c for _, _, c in self.at_log()]
+                    self.assertEqual(self.deletes([('', '', c) for c in cmds]), [])
+                    self.assertEqual(cmds[cmds.index('AT+CMGL=4') + 1], 'AT+CPMS="SM"', 'counted again at once')
+            # arrivals the listing does show: found, a message is deleted; missing, it is not on the SIM
+            self.fresh({0: {3: CHINESE, 4: HELLO}})
+            self.import_pdus(shell, 0, [CHINESE, EMOJI])
+            self.switch(0, arrive={'AT+CMGL=4': {'5': OTHER_LONG[0]}})
+            self.assertEqual(self.rpc(shell, id=self.ids()['中文短信测试'], sim=True), {'ok': 1, 'sim': 'deleted'})
+            self.assertEqual(self.deletes(self.at_log()), ['AT+CMGD=3'])
+            self.switch(0, arrive={'AT+CMGL=4': {'6': OTHER_LONG[1]}})
+            self.assertEqual(self.rpc(shell, id=self.ids()['你好😀👍 emoji'], sim=True), {'ok': 1, 'sim': 'absent'})
+            self.assertEqual(self.deletes(self.at_log()), [])
+            self.assertEqual(sorted(self.on_sim(0)), [4, 5, 6])
+            self.assertEqual(self.ids(), {})
 
     def test_text_mode_records_keep_their_lookup_and_are_rechecked_before_deletion(self):
         # `mu300-sms sync` without a card slot (the CLI) stores md5(from|scts|body) as text mode shows them

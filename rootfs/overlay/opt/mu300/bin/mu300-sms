@@ -393,17 +393,18 @@ pdu_of_cmgr() {
     awk '/^\+CMGR:/ { seen=1; next } seen && /^[0-9A-Fa-f]+$/ { print; exit }'
 }
 
-# Prints the store it selected; SMS_STORE_REPLY keeps that store's CPMS reply (its used count).
-SMS_STORE_REPLY=
+# Prints the store it selected; SMS_STORE names it and SMS_STORE_REPLY keeps its CPMS reply (its
+# used count) when it runs in this shell.
+SMS_STORE= SMS_STORE_REPLY=
 select_storage() {
     local s reply line used total best= cache=${MU300_SMS_STORE_CACHE:-/run/mu300-sms-store}
-    SMS_STORE_REPLY=
+    SMS_STORE= SMS_STORE_REPLY=
     if [ -s "$cache" ]; then
         s=$(cat "$cache" 2>/dev/null)
         case $s in SM|MT|ME)
             reply=$(at "AT+CPMS=\"$s\"" 6 2>/dev/null) && {
                 record_storage "$s" "$reply"
-                SMS_STORE_REPLY=$reply
+                SMS_STORE=$s SMS_STORE_REPLY=$reply
                 echo "$s"
                 return 0
             }
@@ -423,7 +424,7 @@ select_storage() {
         if [ "$used" -gt 0 ]; then
             echo "$s" > "$cache"
             record_storage "$s" "$reply"
-            SMS_STORE_REPLY=$reply
+            SMS_STORE=$s SMS_STORE_REPLY=$reply
             echo "$s"
             return 0
         fi
@@ -433,7 +434,7 @@ select_storage() {
     reply=$(at "AT+CPMS=\"$best\"" 6) || return 1
     echo "$best" > "$cache"
     record_storage "$best" "$reply"
-    SMS_STORE_REPLY=$reply
+    SMS_STORE=$best SMS_STORE_REPLY=$reply
     echo "$best"
 }
 
@@ -460,8 +461,8 @@ record_storage() {
 #     the fingerprint dedupe in sync absorbs the overlap
 # A sync imports whatever was listed. "sim_list complete" (delete --sim) also judges whether the
 # listing can show that a message is NOT on the SIM, and leaves SIM_LIST_WHY empty only then: the
-# listing ended in OK (a slot scan has no such end) and showed at least as many messages as the
-# store's CPMS count. A plain ERROR (CMEE=0 answers no +CMS ERROR), a timeout, a busy channel or a
+# listing ended in OK (a slot scan has no such end) and sim_list_complete found it showed every
+# stored message. A plain ERROR (CMEE=0 answers no +CMS ERROR), a timeout, a busy channel or a
 # short listing list nothing or too little, and must not read as "not there". Call it in this shell
 # (not in $(...)) to see SIM_LIST_WHY.
 SIM_LIST_WHY=
@@ -498,7 +499,7 @@ sim_list() {
         cat "$scan"
         listed=$(grep -c . "$scan")
         rm -f "$scan"
-        [ "$complete" != complete ] || sim_list_count "$listed" "$used" "slot scan"
+        [ "$complete" != complete ] || sim_list_complete "$listed" "$used" "$SMS_STORE" "slot scan"
         return 0 ;;
     esac
     if [ "$complete" = complete ]; then
@@ -509,16 +510,34 @@ sim_list() {
         elif [ "$last" != OK ]; then
             SIM_LIST_WHY="the SIM listing ended in $last"
         else
-            sim_list_count "$(printf '%s\n' "$reply" | grep -c '^+CMGL:')" "$used" listing
+            sim_list_complete "$(printf '%s\n' "$reply" | grep -c '^+CMGL:')" "$used" "$SMS_STORE" listing
         fi
     fi
     printf '%s\n' "$reply" | parse_cmgl
 }
-sim_list_count() {  # sim_list_count LISTED USED WHAT
-    case $2 in
-        ''|*[!0-9]*) SIM_LIST_WHY="the SIM capacity response was invalid" ;;
-        *) [ "$1" -ge "$2" ] || SIM_LIST_WHY="the SIM $3 showed $1 of $2 stored messages" ;;
+
+# Whether a listing (WHAT: "listing" or "slot scan") that showed LISTED messages of STORE, which held
+# BEFORE when it began, showed every stored message; SIM_LIST_WHY says why not, and is empty if so.
+# New messages can be stored on the SIM during a deletion too (the scoped deletion pauses into
+# AT+CNMI=2,1, which stores them there), so the count before the listing is no proof on its own:
+# a message that arrives mid-scan can fill a slot the scan has not read yet, and the scan then
+# reaches the old count while stopping short of a slot it never read (a listing that left an entry
+# out can be made up the same way). So the store is counted again afterwards, and the listing must
+# show at least both counts. Only another writer deleting from the SIM at the same time could still
+# hide a message; mu300-sms itself deletes only under the SMS operation lock a deletion holds.
+sim_list_complete() {  # sim_list_complete LISTED BEFORE STORE WHAT
+    local after
+    SIM_LIST_WHY=
+    case $2 in ''|*[!0-9]*) SIM_LIST_WHY="the SIM capacity response was invalid"; return 1 ;; esac
+    [ "$1" -ge "$2" ] || { SIM_LIST_WHY="the SIM $4 showed $1 of $2 stored messages"; return 1; }
+    sim_at "AT+CPMS=\"$3\"" 6 || { SIM_LIST_WHY="the count after the SIM $4 failed: $SIM_AT_WHY"; return 1; }
+    record_storage "$3" "$SIM_AT_REPLY"
+    after=$(printf '%s\n' "$SIM_AT_REPLY" | awk -F'[,:]' '/^\+CPMS:/ { gsub(/[ \r]/,"",$2); print $2; exit }')
+    case $after in
+        ''|*[!0-9]*) SIM_LIST_WHY="the SIM capacity response after the $4 was invalid"; return 1 ;;
     esac
+    [ "$1" -ge "$after" ] ||
+        { SIM_LIST_WHY="the SIM $4 showed $1 of $after stored messages ($2 when it began)"; return 1; }
 }
 
 # ------------------------------------------------------------------ commands
@@ -996,7 +1015,8 @@ cmd_delete() {
 # CMGD by index alone is dangerous (an index is reused once its message is deleted), so each entry
 # is re-read just before its CMGD and deleted only if it still holds the matched message. "Not on
 # the SIM" needs a listing shown to be complete (it ended in OK and showed at least the CPMS
-# count); a listing that failed or may be short is a failure, never an absence.
+# count, read before and again after it); a listing that failed or may be short is a failure,
+# never an absence.
 # Success prints "SIM: deleted storage index ..." or "SIM: message ID is not on the SIM"; a
 # failure leaves the whole reason in SIM_DELETE_ERROR.
 SMS_DELETE_PAUSED=0
@@ -1104,10 +1124,11 @@ sim_delete_pdu() {
     [ -n "$want" ] || want=$(hdr "$f" fingerprint)
     [ -n "$want" ] || { sim_fail "message $id has no PDU fingerprint"; return 1; }
     want=" $want "
-    # The same storage, commands and order archive-sim uses on this AT owner.
+    # The same storage, commands and order archive-sim uses on this AT owner, plus one more count
+    # after the listing (see sim_list_complete).
     sim_at 'AT+CPMS="SM"' 6 || { sim_fail "$SIM_AT_WHY; nothing deleted"; return 1; }
     used=$(printf '%s\n' "$SIM_AT_REPLY" | awk -F'[,:]' '/^\+CPMS:/ { gsub(/[ \r]/,"",$2); print $2; exit }')
-    case $used in ''|*[!0-9]*) sim_fail "SIM capacity response was invalid"; return 1 ;; esac
+    case $used in ''|*[!0-9]*) sim_fail "the SIM capacity response was invalid; nothing deleted"; return 1 ;; esac
     record_storage SM "$SIM_AT_REPLY"
     matches=
     if [ "$used" -gt 0 ]; then
@@ -1116,8 +1137,8 @@ sim_delete_pdu() {
         # highest index first, as archive-sim deletes
         listing=$(printf '%s\n' "$SIM_AT_REPLY" | parse_cmgl_pdu | sort -rn)
         listed=$(printf '%s\n' "$listing" | grep -c .)
-        [ "$listed" -ge "$used" ] ||
-            { sim_fail "the SIM listing showed $listed of $used stored messages; nothing deleted"; return 1; }
+        # every part must be found, and "not on the SIM" proven: the listing showed every stored message
+        sim_list_complete "$listed" "$used" SM listing || { sim_fail "$SIM_LIST_WHY; nothing deleted"; return 1; }
         matches=$(printf '%s\n' "$listing" | while IFS="$(printf '\t')" read -r idx stat pdu; do
             [ -n "$idx" ] || continue
             hash=$(printf '%s' "$pdu" | md5sum | cut -d' ' -f1)
