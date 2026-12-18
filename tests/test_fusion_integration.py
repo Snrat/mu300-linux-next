@@ -166,7 +166,8 @@ class RelayAddress(unittest.TestCase):
             with self.subTest(target=target):
                 source = (ROOT / target / base).read_text()
                 prefix = source.split('prefix_hosts() {', 1)[1].split('\n\ndrop_old_prefix', 1)[0]
-                addresses = source.split('owned_address=', 1)[1].split('\nlast_prefixes=', 1)[0]
+                # the probe, its default route and the alias (PROBE6= to the owned address's functions)
+                addresses = source.split('\nPROBE6=', 1)[1].split('\nlast_prefixes=', 1)[0]
                 # the LAN's mode as the user has it (the pause's record while the LAN's IPv6 is paused, uci otherwise)
                 lan_ra = source.split('\nLAN6_PAUSE=', 1)[1].split('\n\n', 1)[0]
                 shell = '''
@@ -182,6 +183,7 @@ reject=
 uci() { printf '%s\\n' "$mode"; }
 ip() {
     case "$*" in
+        '-6 route get '*' fibmatch') printf 'default via fe80::1 dev %s metric 10\\n' "$IFACE" ;;
         '-6 route get '*) printf 'via fe80::1 dev %s src %s metric 10\\n' "$IFACE" "$candidate" ;;
         '-6 -o addr show dev br-lan')
             [ -z "$prior" ] || printf '1: br-lan inet6 %s/128 scope global\\n' "$prior"
@@ -197,7 +199,7 @@ ip() {
     esac
 }
 '''
-                shell += '\nLAN6_PAUSE=' + lan_ra + '\nprefix_hosts() {' + prefix + '\nowned_address=' + addresses + '''
+                shell += '\nLAN6_PAUSE=' + lan_ra + '\nprefix_hosts() {' + prefix + '\nPROBE6=' + addresses + '''
 publish_address
 [ "$owned_address" = 2001:db8::10 ]
 candidate=2001:db8::20

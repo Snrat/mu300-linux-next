@@ -4,7 +4,7 @@ import shutil
 import subprocess
 import unittest
 
-from helpers import TOP, ShellTest
+from helpers import TOP, ShellTest, requires
 
 NDP = TOP / 'openwrt/overlay/opt/mu300/bin/ndp-learn'
 
@@ -86,7 +86,8 @@ class PrefixWithdrawal(ShellTest):
         record = self.tmp / 'lan6-pause'
         line = '{ "by": "wifi-client", "ra": "hybrid", "ra_lifetime": null, "staged_ra": "server", "staged_ra_lifetime": "0" }'
         publish = self.lib + f"""
-ip() {{ echo '2606:4700:4700::1111 from :: via fe80::1 dev sipa_eth0 src 2408:1:2:3::5 metric 1024'; }}
+ip() {{ case "$*" in *fibmatch) echo 'default via fe80::1 dev sipa_eth0 metric 1024 pref medium' ;;
+    *) echo '2606:4700:4700::1111 from :: via fe80::1 dev sipa_eth0 src 2408:1:2:3::5 metric 1024' ;; esac; }}
 prefix_hosts() {{ cat >> "$STUBLOG/published"; }}
 prefixes='{a}'; router_address
 """
@@ -122,7 +123,8 @@ prefixes='{a}'; router_address
         record = self.tmp / 'lan6-pause'
         line = '{ "by": "wifi-client", "ra": "relay", "ra_lifetime": null, "staged_ra": "server", "staged_ra_lifetime": "0" }'
         publish = self.lib + f"""
-ip() {{ echo '2606:4700:4700::1111 from :: via fe80::1 dev sipa_eth0 src 2408:1:2:3::5 metric 1024'; }}
+ip() {{ case "$*" in *fibmatch) echo 'default via fe80::1 dev sipa_eth0 metric 1024 pref medium' ;;
+    *) echo '2606:4700:4700::1111 from :: via fe80::1 dev sipa_eth0 src 2408:1:2:3::5 metric 1024' ;; esac; }}
 prefix_hosts() {{ cat >> "$STUBLOG/published"; }}
 prefixes='{a}'; router_address
 """
@@ -185,6 +187,162 @@ prefixes='{a}'; router_address
         helper = (TOP / 'openwrt/overlay/opt/mu300/bin/ra-deprecate').read_text()
         for keep in ('IPV6_MULTICAST_HOPS, 255', 'u32(VALID) + u32(0)', 'rlt < 1', 'rlt > 9000'):
             self.assertIn(keep, helper)
+
+
+# router_address's lookup for its probe (2606:4700:4700::1111) is the device's own (iif lo), which mu300cell's rules
+# send to table 530 after the main table's routes more specific than a default one: mu300cell-v6.sh routes every
+# carrier IPv6 resolver there as a /128 through the bearer's router, also while a joined Wi-Fi holds the IPv6 default
+# route. A resolver at the probe's address made the lookup answer "dev sipa_eth0 table 530", and the bearer's address
+# was published (or kept) on br-lan for a LAN whose IPv6 went through the Wi-Fi.
+PROBE_IN_530 = '2606:4700:4700::1111 via fe80::1 dev sipa_eth0 table 530 src 2408:1:2:3::5 metric 100 pref medium'
+MATCH_IN_530 = '2606:4700:4700::1111 via fe80::1 dev sipa_eth0 table 530 metric 100 pref medium'
+PROBE_IN_MAIN = '2606:4700:4700::1111 via fe80::1 dev sipa_eth0 src 2408:1:2:3::5 metric 1024 pref medium'
+WIFI = 'default via fe80::2 dev wlan0 metric 50 pref medium'
+WIFI_BEHIND = 'default via fe80::2 dev wlan0 metric 2000 pref medium'
+CELL = 'default via fe80::1 dev sipa_eth0 metric 1024 pref medium'
+
+
+class RouterAddress(ShellTest):
+    def setUp(self):
+        super().setUp()
+        source = NDP.read_text()
+        self.lib = 'IFACE=sipa_eth0\n' + source[source.index('bearer_prefixes() {'):source.index('\ncase ${1:-} in')]
+        # the kernel's answers (ip-full's output), a table's default routes from a file of their own
+        self.lib = r'''ip() {
+    case "$*" in
+        '-6 route get 2606:4700:4700::1111') [ -n "$GET" ] && printf '%s\n' "$GET" ;;
+        '-6 route get 2606:4700:4700::1111 fibmatch') [ -n "$MATCH" ] && printf '%s\n' "$MATCH" ;;
+        '-6 route show default table '*) cat "$STUBLOG/table-$6" 2>/dev/null; return 0 ;;
+        *) return 5 ;;
+    esac
+}
+''' + self.lib
+        self.stub('uci', 'echo relay')
+        self.stub('logger', ':')
+
+    def published(self, shell, get, match, tables):
+        for f in self.tmp.glob('table-*'):
+            f.unlink()
+        for table, routes in tables.items():
+            (self.tmp / f'table-{table}').write_text(''.join(r + '\n' for r in routes))
+        r = self.sh(shell, self.lib + "\nprefixes='2408:1:2:3::/64'; router_address", GET=get, MATCH=match,
+                    MU300_LAN6_PAUSE=self.tmp / 'no-pause')
+        self.assertEqual((r.returncode, r.stderr), (0, ''))
+        return r.stdout.split()
+
+    def test_the_default_route_decides_when_the_lookup_matched_a_more_specific_route(self):
+        bearer = ['2408:1:2:3::5']
+        multipath = 'default metric 20 pref medium\n\tnexthop via fe80::1 dev sipa_eth0 weight 1 \n' \
+                    '\tnexthop via fe80::2 dev wlan0 weight 1 '
+        cases = {
+            # the carrier's resolver at the probe's address (table 530): the main table's best default route decides
+            'a joined Wi-Fi holds the default route': (PROBE_IN_530, MATCH_IN_530, {'main': [WIFI, CELL]}, []),
+            'the lowest metric, not the first line': (PROBE_IN_530, MATCH_IN_530, {'main': [CELL, WIFI]}, []),
+            'the bearer holds it': (PROBE_IN_530, MATCH_IN_530, {'main': [CELL]}, bearer),
+            'the Wi-Fi behind the bearer': (PROBE_IN_530, MATCH_IN_530, {'main': [WIFI_BEHIND, CELL]}, bearer),
+            # the default routes of the table the lookup matched in, when it has any (as uplink-share's route4)
+            "the matched table's own default route, the Wi-Fi's":
+                (PROBE_IN_530, MATCH_IN_530, {'530': ['default via fe80::2 dev wlan0 metric 10 pref medium'],
+                                              'main': [CELL]}, []),
+            "the matched table's own default route, the bearer's":
+                (PROBE_IN_530, MATCH_IN_530, {'530': ['default via fe80::1 dev sipa_eth0 metric 10 pref medium'],
+                                              'main': [WIFI, CELL]}, bearer),
+            'the best default route is not unicast':
+                (PROBE_IN_530, MATCH_IN_530, {'main': ['unreachable default dev lo metric 10 pref medium', CELL]}, []),
+            'the best default route has several next hops': (PROBE_IN_530, MATCH_IN_530, {'main': [multipath]}, []),
+            # a default route only for some sources (the U30 Pro relay's DHCPv6 companion with sourcefilter) carries
+            # neither the probe's lookup nor the LAN's traffic from the carrier's addresses
+            'a default route only for the uplink\'s own prefix':
+                (PROBE_IN_530, MATCH_IN_530,
+                 {'main': ['default from 2a0e:5::/64 via fe80::5 dev wlan1 proto static metric 40 pref medium', CELL]},
+                 bearer),
+            'only default routes for some sources':
+                (PROBE_IN_530, MATCH_IN_530,
+                 {'main': ['default from 2a0e:5::/64 via fe80::5 dev wlan1 proto static metric 40 pref medium']}, []),
+            'no default route at all': (PROBE_IN_530, MATCH_IN_530, {}, []),
+            'the matched FIB entry is unknown': (PROBE_IN_530, '', {'main': [CELL]}, []),
+            # a more specific route in the main table: its default routes decide as well
+            'a more specific route through the bearer, the Wi-Fi the default':
+                (PROBE_IN_MAIN, '2606:4700::/32 via fe80::1 dev sipa_eth0 metric 1024 pref medium',
+                 {'main': [WIFI, CELL]}, []),
+            'a more specific route through the bearer, the bearer the default':
+                (PROBE_IN_MAIN, '2606:4700::/32 via fe80::1 dev sipa_eth0 metric 1024 pref medium',
+                 {'main': [CELL]}, bearer),
+            # no route of its own for the probe: the default route it reaches, as before
+            'the lookup reaches the bearer\'s default route': (PROBE_IN_MAIN, CELL, {'main': [CELL]}, bearer),
+            'the lookup reaches the Wi-Fi\'s default route':
+                ('2606:4700:4700::1111 via fe80::2 dev wlan0 src 2001:db8:77::9 metric 50 pref medium', WIFI,
+                 {'main': [WIFI, CELL]}, []),
+            'no route': ('', '', {}, []),
+        }
+        for shell in self.each_shell():
+            for what, (get, match, tables, expected) in cases.items():
+                with self.subTest(shell=shell, what=what):
+                    self.assertEqual(self.published(shell, get, match, tables), expected)
+
+    def test_the_image_has_ip_full(self):
+        # the FIB entry (fibmatch) is ip-full's; BusyBox's ip refuses the selector
+        self.assertIn(' ip-full ', (TOP / 'openwrt/build-rootfs.sh').read_text())
+        self.assertIn('fibmatch', NDP.read_text())
+
+
+# The same in the kernel, in a network namespace of its own: mu300cell's rules and table 530 as the device has them,
+# the real ip (ip-full on the device; the host's iproute2 here, by its path, so that a BusyBox shell does not take its
+# own ip applet) and ndp-learn's own publish_address on a br-lan of the namespace.
+NETNS = r'''set -e
+ip link set lo up
+for d in sipa_eth0 wlan0 br-lan; do ip link add "$d" type dummy; ip link set "$d" up; done
+ip -6 addr add 2408:1:2:3::5/64 dev sipa_eth0 nodad
+ip -6 addr add 2001:db8:77::9/64 dev wlan0 nodad
+ip -6 route add default via fe80::1 dev sipa_eth0 metric 1024
+ip -6 rule add iif lo lookup main suppress_prefixlength 0 pref 30052
+ip -6 rule add iif lo lookup 530 pref 30053
+ip -6 route add 2606:4700:4700::1111/128 via fe80::1 dev sipa_eth0 table 530 metric 100
+prefixes='2408:1:2:3::/64'
+state() {
+    publish_address
+    echo "$1|$(ip -6 route get 2606:4700:4700::1111 | grep -o 'dev [^ ]*')|$(ip -6 -o addr show dev br-lan scope global |
+        awk '{ print $4 }')"
+}
+state bearer
+ip -6 route add default via fe80::2 dev wlan0 metric 50
+state wifi
+ip -6 route del default via fe80::2 dev wlan0 metric 50
+ip -6 route add default via fe80::2 dev wlan0 metric 2000
+state wifi-behind
+ip -6 route del default via fe80::2 dev wlan0 metric 2000
+ip -6 route add default via fe80::2 dev wlan0 metric 50
+state wifi-again
+ip -6 route del 2606:4700:4700::1111/128 table 530
+state wifi-no-resolver
+ip -6 route del default via fe80::2 dev wlan0 metric 50
+state bearer-no-resolver
+'''
+
+
+@requires('root', 'linux', 'unshare', 'ip', why='a network namespace of its own, with the kernel\'s routes and rules')
+class RouterAddressInANetns(ShellTest):
+    def test_a_resolver_at_the_probe_does_not_publish_over_a_wifi_default_route(self):
+        source = NDP.read_text()
+        lib = 'IFACE=sipa_eth0\n' + source[source.index('bearer_prefixes() {'):source.index('\ncase ${1:-} in')]
+        code = f'ip() {{ "{shutil.which("ip")}" "$@"; }}\n' + lib + NETNS
+        self.stub('uci', 'echo relay')
+        self.stub('logger', ':')
+        for shell in self.each_shell():
+            with self.subTest(shell=shell):
+                r = subprocess.run(['unshare', '-n'] + shell + ['-c', code], capture_output=True, text=True,
+                                   env=self.env(MU300_LAN6_PAUSE=self.tmp / 'no-pause'), timeout=60)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                # the device's own lookup for the probe goes through the bearer throughout (table 530); the address is
+                # on br-lan only while the bearer holds the IPv6 default route
+                self.assertEqual(r.stdout.splitlines(), [
+                    'bearer|dev sipa_eth0|2408:1:2:3::5/128',
+                    'wifi|dev sipa_eth0|',
+                    'wifi-behind|dev sipa_eth0|2408:1:2:3::5/128',
+                    'wifi-again|dev sipa_eth0|',
+                    'wifi-no-resolver|dev wlan0|',
+                    'bearer-no-resolver|dev sipa_eth0|2408:1:2:3::5/128',
+                ], r.stderr)
 
 
 # ndp-learn's mode through the real mu300-uplink-share lan-mode, with the image's own uci and the module's real

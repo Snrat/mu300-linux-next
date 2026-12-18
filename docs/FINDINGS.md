@@ -717,7 +717,17 @@ after the update (`leftovers`), and it would stay on until they switched it off 
 at the Wi-Fi's metric (a `wan` set to 50) is refused rather than replaced; mobile data's resolvers keep host routes
 through the bearer for the device's own queries, in a table that only the device's own traffic looks in (forwarded LAN
 traffic to those addresses follows the default route) ([CELLULAR-ROUTE-METRIC](CELLULAR-ROUTE-METRIC.zh-CN.md), also
-for what does not work while joined).
+for what does not work while joined). The device's own lookups for a public address look in that table too, so a carrier
+resolver at the probed address answers them through the bearer. `mu300.uplink-share`'s IPv4 probe (1.0.0.1) already
+took the default route of the table the lookup matched in, or the main table's, when the entry it matched was not a
+default route; `ndp-learn`'s IPv6 probe (2606:4700:4700::1111), which decides whether a relayed LAN gets the bearer's
+address on `br-lan`, did not: with a resolver at that address it read "dev sipa_eth0 table 530" and published or kept
+the bearer's address while a joined Wi-Fi held the IPv6 default route (the 1.3.4 pre-release review, NET-1; reproduced
+in a network namespace, not seen on a device). It decides as `uplink-share` does now (`ip -6 route get ... fibmatch`,
+ip-full's; a default route only for some sources, netifd's source routing, does not count, as for the lookup, which
+has no source), and takes the address from the lookup's own `src` as before (a forwarded lookup, `iif br-lan`, prints
+none). `tests/test_ipv6_deprecate.py` checks it against ip-full's answers and in a network namespace with
+`mu300cell`'s rules and table 530.
 
 Scan mode (`wifi-client scan-mode on`, the toolkit's "Reboot with the hotspot off") did nothing on OpenWrt: only
 Ubuntu's hotspot unit read its file, so netifd brought the hotspot up at the next boot all the same while `status` said

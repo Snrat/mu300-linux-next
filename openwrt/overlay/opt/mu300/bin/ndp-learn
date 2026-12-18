@@ -165,15 +165,56 @@ withdraw_old() {
     return 0
 }
 
+# The LAN's IPv6 goes through the bearer when the IPv6 default route a public
+# address reaches is the bearer's. The lookup for PROBE6 is the device's own
+# (iif lo), and mu300cell routes the carrier's resolvers through the bearer
+# for the device's own traffic (table 530, behind the rules for iif lo): a
+# resolver at PROBE6 answered "dev sipa_eth0 table 530" while a joined Wi-Fi
+# held the default route. As uplink-share's route4 does for its IPv4 probe:
+# when the FIB entry the lookup matched is not a default route, the best
+# default route of its table decides, or the main table's when that table has
+# none. The address still comes from the lookup itself (src), which a
+# forwarded lookup (iif br-lan) does not print.
+PROBE6=2606:4700:4700::1111
+
+# TABLE -> the device of its best (lowest metric) IPv6 default route; nothing
+# when that route is not unicast or has several next hops; status 1 when the
+# table has no default route. A default route only for some sources (netifd's
+# source routing, "default from PREFIX": the U30 Pro relay's DHCPv6 companion
+# with sourcefilter) does not count, as for the probe's own lookup, which has
+# no source address.
+default_dev6() {
+    ip -6 route show default table "$1" 2>/dev/null | awk '
+        /^[^[:space:]]/ && $2 != "from" && $3 != "from" {
+            m=0
+            for (i=1; i<NF; i++) if ($i=="metric") m=$(i+1)+0
+            if (!n++ || m<low) { low=m; best=$0 }
+        }
+        END {
+            if (!n) exit 1
+            k=split(best, f, " ")
+            if (f[1]!="default") exit
+            for (i=2; i<k; i++) if (f[i]=="dev") { print f[i+1]; exit }
+        }'
+}
+
 # Publish the selected bearer address on the LAN so LAN neighbours can
 # resolve the router's own public address. Only remove aliases we added.
 owned_address=
 router_address() {
-    local route
+    local route match table dev
     case $(lan_ra) in relay|hybrid) ;; *) return 0 ;; esac
     [ -n "$prefixes" ] || return 0
-    route=$(ip -6 route get 2606:4700:4700::1111 2>/dev/null) || return 0
+    route=$(ip -6 route get "$PROBE6" 2>/dev/null) || return 0
     case " $route " in *" dev $IFACE "*) ;; *) return 0 ;; esac
+    match=$(ip -6 route get "$PROBE6" fibmatch 2>/dev/null) || return 0
+    case $match in
+        default\ *) ;;
+        *)  table=$(printf '%s\n' "$match" | awk 'NR==1 {
+                t="main"; for (i=1; i<NF; i++) if ($i=="table") t=$(i+1); print t }')
+            dev=$(default_dev6 "$table") || dev=$(default_dev6 main) || return 0
+            [ "$dev" = "$IFACE" ] || return 0 ;;
+    esac
     printf '%s\n' "$route" | awk '{
         for (i=1; i<NF; i++)
             if ($i=="src" && $(i+1) ~ /^[23][0-9a-fA-F:]+$/) { print $(i+1); exit }
