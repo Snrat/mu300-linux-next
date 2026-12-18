@@ -81,10 +81,28 @@ class HotspotModule(unittest.TestCase):
             self.assertEqual(r.returncode,0,r.stdout+r.stderr)
             self.assertRegex(r.stdout,r'^hotspot: \d+ checks passed\n$')
             self.assertIn("option disabled '0'",(root/'uci/wireless').read_text())
-            # without a test root it stops before anything
+            # it stops before anything without a test root, and with one whose module copy is not the one imported
+            # (by hand with the real module) or does not name the record there (a plain copy of the real module):
+            # here the other copy's record, in host/, stands in for the host's /etc/mu300/wifi-client-had-ap
             shutil.rmtree(root/'uci')
-            r=subprocess.run(UCODE+['-L',f'{root}/*.uc',str(script)],env={k:v for k,v in os.environ.items()
-                             if k!='TEST_ROOT'},capture_output=True,text=True,timeout=60)
-            self.assertNotEqual(r.returncode,0)
-            self.assertIn('FAIL TEST_ROOT',r.stderr)
-            self.assertFalse((root/'uci').exists())
+            host=root/'host'
+            host.mkdir()
+            (host/'wifi-client-had-ap').write_text('')
+            other=module.replace(json.dumps(str(root/'wifi-client-had-ap')),json.dumps(str(host/'wifi-client-had-ap')))
+            self.assertIn(json.dumps(str(host/'wifi-client-had-ap')),other)
+            (host/'hotspot.uc').write_text(other,encoding='utf-8')
+            plain={k:v for k,v in os.environ.items() if k!='TEST_ROOT'}
+            for dirs,test_root,copy,fail in (([root],None,module,'FAIL TEST_ROOT (run through'),
+                                             ([host],tmp,module,'FAIL TEST_ROOT/hotspot.uc'),
+                                             ([host,root],tmp,module,'FAIL TEST_ROOT/hotspot.uc'),
+                                             ([root],tmp,other,'FAIL TEST_ROOT/hotspot.uc')):
+                (root/'hotspot.uc').write_text(copy,encoding='utf-8')
+                with self.subTest(dirs=dirs,test_root=test_root,plain_copy=copy is other):
+                    r=subprocess.run(UCODE+[a for d in dirs for a in ('-L',f'{d}/*.uc')]+[str(script)],
+                                     env=dict(plain,TEST_ROOT=test_root) if test_root else plain,
+                                     capture_output=True,text=True,timeout=60)
+                    self.assertNotEqual(r.returncode,0)
+                    self.assertIn(fail,r.stderr)
+                    self.assertFalse((root/'uci').exists())
+                    self.assertFalse((root/'wifi-client-had-ap').exists())
+                    self.assertTrue((host/'wifi-client-had-ap').exists())

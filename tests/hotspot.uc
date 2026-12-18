@@ -5,8 +5,14 @@ let n=0;
 function check(ok,label) { if(!ok)die('FAIL '+label+'\n');n++; }
 // tests/test_hotspot.py runs this on a copy of the module whose record of an owed hotspot is in TEST_ROOT: by hand
 // against the real module, a switch-on would remove the host's /etc/mu300/wifi-client-had-ap
-let root=getenv('TEST_ROOT');
+let root=getenv('TEST_ROOT'), owed=root+'/wifi-client-had-ap';
 check(root && fs.stat(root)?.type=='directory','TEST_ROOT (run through tests/test_hotspot.py)');
+// and the module imported above (the first search-path match, as ucode resolves it) must be that copy, naming that
+// record: TEST_ROOT set with the real module, or with a plain copy of it, stops here too
+let mod=null;
+for (let p in REQUIRE_SEARCH_PATH) if (mod==null && fs.access(replace(p,'*','hotspot'))) mod=replace(p,'*','hotspot');
+check(mod==root+'/hotspot.uc' && index(fs.readfile(mod),owed)>=0,
+    'TEST_ROOT/hotspot.uc, the module copy whose record is in TEST_ROOT (run through tests/test_hotspot.py)');
 function fixture() {
     let data={radio0:{'.type':'wifi-device',disabled:'0',channel:'1'},
         radio1:{'.type':'wifi-device',disabled:'0',channel:'36'},
@@ -76,7 +82,7 @@ check(!h.status(f.c,{},null,'wlan0').available,'no AP rejected');
 check(!h.set(f.c,'on',{},null,'wlan0',f.reload).ok,'invalid parameter rejected');
 // Exercise real libuci commit/revert semantics in an isolated configuration: in the test root, with wifi-client's
 // record of an owed hotspot, which the switch-on of the first wifi-iface removes (the module's copy there has it).
-let dir=root+'/uci', owed=root+'/wifi-client-had-ap';
+let dir=root+'/uci';
 fs.mkdir(dir,448);
 fs.mkdir(dir+'/delta',448);
 fs.writefile(owed,'');
