@@ -7,12 +7,17 @@ function check(ok,label) { if(!ok)die('FAIL '+label+'\n');n++; }
 // against the real module, a switch-on would remove the host's /etc/mu300/wifi-client-had-ap
 let root=getenv('TEST_ROOT'), owed=root+'/wifi-client-had-ap';
 check(root && fs.stat(root)?.type=='directory','TEST_ROOT (run through tests/test_hotspot.py)');
-// and the module imported above (the first search-path match, as ucode resolves it) must be that copy, naming that
-// record: TEST_ROOT set with the real module, or with a plain copy of it, stops here too
+// and the module imported above must be that copy, naming that record: TEST_ROOT set with the real module, or with a
+// plain copy of it, stops here too. The import takes the first search-path entry that names a file once its first *
+// is replaced. It resolves a relative entry from the directory of the script's path as ucode was given it: not the
+// cwd, and not sourcepath(), which follows a symlink. A script cannot learn that path, so the first entry that is
+// relative or names a file must be the absolute TEST_ROOT/hotspot.uc
 let mod=null;
-for (let p in REQUIRE_SEARCH_PATH) if (mod==null && fs.access(replace(p,'*','hotspot'))) mod=replace(p,'*','hotspot');
-check(mod==root+'/hotspot.uc' && index(fs.readfile(mod),owed)>=0,
-    'TEST_ROOT/hotspot.uc, the module copy whose record is in TEST_ROOT (run through tests/test_hotspot.py)');
+for (let p in REQUIRE_SEARCH_PATH)
+    if (mod==null && (substr(p,0,1)!='/' || fs.access(replace(p,'*','hotspot',1)))) mod=replace(p,'*','hotspot',1);
+check(substr(mod,0,1)=='/' && mod==root+'/hotspot.uc' && index(fs.readfile(mod),owed)>=0,
+    'TEST_ROOT/hotspot.uc, the module copy whose record is in TEST_ROOT, first on an absolute -L '+
+    '(run through tests/test_hotspot.py)');
 function fixture() {
     let data={radio0:{'.type':'wifi-device',disabled:'0',channel:'1'},
         radio1:{'.type':'wifi-device',disabled:'0',channel:'36'},
