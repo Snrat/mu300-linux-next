@@ -1137,10 +1137,17 @@ uci set wireless.radio0.phy=phy0; uci -q delete wireless.radio0.path; uci commit
 |---|---|---|
 | 回滚后立即还回热点时的 `on_network` 条件没有测试：去掉它所有测试照样通过。无线还连着网络时（离开时 supplicant 没退出：没有 ACTIVE，也不在扫描模式），回滚会在还是客户端的无线上开热点 | 回滚的单元测试加上这一例：`iw link` 答 `Connected to`，没有 ACTIVE，也不在扫描模式；记录放回，不改配置，也不跑 `wifi`。代码本身不用改 | `test_a_switch_on_that_rpcd_rolls_back_after_leaving_is_given_back`：去掉 `on_network ||` 的变异现在失败，改之前通过 |
 | FINDINGS 和上面第八轮那一行说 LuCI 的编辑对话框里没有热点开关，其实有（`_toggle`） | 改成：列表里和编辑对话框里的启用/禁用都经过 `network_updown`，都不带回滚。结论不变 | 镜像里的 `wireless.js` |
-| `tests/hotspot.uc` 从加进来起就没有测试运行它；手动运行时，开热点那一步会删掉本机真实的 `/etc/mu300/wifi-client-had-ap`，测试用的 uci 文件也留在 `/tmp` | 改由 `tests/test_hotspot.py` 运行：模块复制到临时目录，记录路径换成那里的，uci 文件也放那里，并检查开热点删的是那里的记录；没有 `TEST_ROOT` 时第一项检查就停下，什么也不写不删 | `HotspotModule.test_selection_and_switch`：用旧的 `hotspot.uc` 失败；在镜像里手动运行旧文件会删掉真实记录，新文件不会 |
+| `tests/hotspot.uc` 从加进来起就没有测试运行它；手动运行时，开热点那一步会删掉本机真实的 `/etc/mu300/wifi-client-had-ap`，测试用的 uci 文件也留在 `/tmp` | 改由 `tests/test_hotspot.py` 运行：模块复制到临时目录，记录路径换成那里的，uci 文件也放那里，并检查开热点删的是那里的记录；没有 `TEST_ROOT` 时第一项检查就停下，什么也不写不删；设了 `TEST_ROOT`、导入的却不是那里的副本（或副本的记录不在那里）时，第二项检查停下（第十轮补上：原来设了 `TEST_ROOT`、用真实模块，照样会删） | `HotspotModule.test_selection_and_switch`：用旧的 `hotspot.uc` 失败；在镜像里手动运行旧文件会删掉真实记录，新文件不设、设了 `TEST_ROOT` 都不会（第十轮更正） |
 | 推测：procd 触发器的 1 秒延迟里来了别的包的 `config.change`，会替换掉 wireless 那次的数据，settle 就不跑了（LuCI 一次保存并应用常提交几个包） | 不成立，代码不用改。镜像里的 procd（2026.03.13~58eb263d）的 `service/trigger.c` 在事件到来时就按规则匹配，只延迟命令，并按命令本身合并。用镜像里的 ubusd、procd、rpcd 实测：wireless 后紧跟 dhcp、反过来、连发四个包、rpcd 一次应用三个包、手动提交两个包后 `reload_config`，`wifi-client settle` 和 `mu300-nfc sync` 都各跑一次。netifd 自己的重载触发器走同一段代码。镜像测试加上“开热点后紧跟别的包的事件”这一步，procd 以后改回旧做法会被发现 | `ScanModeInTheImage.test_luci_switches_the_hotspot_during_scan_mode` |
 | `test_hotspot_names` 的首次开机热点测试用真实的 uci，只带 `-c`：配置改动暂存在测试机真实的 `/tmp/.uci/wireless`，直到提交（还留下一个空文件）。同时运行、用 libuci 读无线配置的测试（`test_hotspot_key_toggle`，以及上面新接上的 `hotspot.uc`）就看到“有未应用更改”，开关被拒绝：并行跑全套时 `test_hotspot_key_toggle` 偶尔出现的 `KeyError: 'op'` 就是它 | 替身和测试自己的读取都加 `-t`，暂存目录放在测试目录里，并检查改动确实在那里暂存、提交 | 在独立的挂载命名空间里（有自己的 `/tmp/.uci`，不碰测试机的）让它和那两个测试同时跑 10 轮：改之前 `test_hotspot_key_toggle` 10 轮都失败、`HotspotModule` 失败 1 轮，改之后都通过 |
-| 镜像测试里工具箱的“关掉热点重启”先跑 `sync` 再 `reboot`，测试只替换了 `reboot`：容器里真实的 `sync` 刷的是测试机的文件系统，测试机负载高时卡住超过 900 秒，`test_the_toolkits_reboot_with_the_hotspot_off` 超时失败（本轮验证时出现，容器停在 `sync`） | `sync` 和 `reboot` 一样换成替身 | 同名测试 |
+| 镜像测试里工具箱的“关掉热点重启”先跑 `sync` 再 `reboot`，测试只替换了 `reboot`：容器里真实的 `sync` 刷的是整台测试机的文件系统，其中哪一个不应答它就一直等。本轮验证时测试机上一个 FUSE 连接不再应答，`sync` 停在 `fuse_sync_fs` 等它，`test_the_toolkits_reboot_with_the_hotspot_off` 超过 900 秒超时失败（容器停在 `sync`；这里原来写的是测试机负载高时卡住，和负载无关，第十轮更正） | `sync` 和 `reboot` 一样换成替身：测试不在容器里刷测试机的文件系统 | 同名测试 |
+
+第十轮复核找到两处小毛病，都已修掉（上面第九轮的两行已就地更正）：
+
+| 问题 | 改法 | 依据 |
+|---|---|---|
+| `tests/hotspot.uc` 的检查只看 `TEST_ROOT` 是不是目录，不看导入的模块是不是那里的副本：手动运行时照第一项检查的提示设上 `TEST_ROOT`，模块仍用真实的，开热点那一步照样删掉本机真实的 `/etc/mu300/wifi-client-had-ap`。第九轮那一行说手动运行新文件不会删，说得过头了 | 紧接着再查一项，在写、删任何东西之前：按 ucode 的解析顺序（`REQUIRE_SEARCH_PATH` 里第一个找得到的），导入的 `hotspot` 必须是 `TEST_ROOT/hotspot.uc`，而且它记的路径在 `TEST_ROOT` 里。用真实模块、另一份副本排在前面、把真实模块原样复制到 `TEST_ROOT`，都停在这一项 | `HotspotModule.test_selection_and_switch` 用放在别处的一份记录代替真实记录，三种都要停在这一项、那份记录留着：第九轮的 `hotspot.uc` 三种都失败，记录被删；去掉新检查、只留它的模块路径那半、去掉第一项检查的变异也都失败。在镜像里照复核的办法手动运行（不设 `TEST_ROOT`、设了用真实模块、设了用原样复制的模块）：第九轮的文件后两种删掉真实记录，新文件三种都留着 |
+| 第九轮最后一行把容器里 `sync` 卡住归到测试机负载高。卡住的 `sync`（包括容器里经 qemu 跑的 `/bin/sync`）内核栈都是 `ksys_sync → iterate_supers → fuse_sync_fs → fuse_simple_request → request_wait_answer`：`sync()` 要刷内核里的每个文件系统，其中一个 FUSE 连接不再应答，和负载无关 | 那一行改成这个原因；要点不变：测试不在容器里刷测试机的文件系统，哪一个都可能让它卡住 | 测试机上卡住的 `sync` 的 `/proc/<pid>/stack` |
 
 下一轮实机要看的 Wi-Fi 上行部分（离线做不到）：
 
