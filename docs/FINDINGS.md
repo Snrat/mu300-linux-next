@@ -1599,6 +1599,14 @@ the release found what that replaced:
   downloaded. The refresh now leaves an index whose bundle (or its `.part`) is there, as it leaves one fetched with
   `--source`; the System update page's own check still takes the newest index, and its `download` then drops the
   older bundle as before. A file of another index's bundle does not keep the index.
+* The extension download directory: each catalog refresh moved it whole into the new catalog (1.3.3's check removed
+  it). A package half downloaded by an interrupted `extension-install` stayed through every later check, also after
+  the catalog had moved to a version with another file name, and nothing resumed or removed it; `clean` left it too.
+  A refresh now keeps only the packages, whole or as `.part`, whose file names the new catalog still lists (a checked
+  package an installation did not get to is downloaded again anyway), and `clean` removes the extension downloads and
+  a leftover `extensions.new`.
+
+Both run in `tests/test_fusion_update.py` under busybox ash, with real signatures and a local server; not on hardware.
 
 ## ZTE U30 Air
 

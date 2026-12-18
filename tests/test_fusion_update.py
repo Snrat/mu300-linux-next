@@ -1505,6 +1505,45 @@ class Extensions(Device):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(json.loads((state / 'index/check.json').read_text())['version'], NEW)
 
+    def test_a_catalog_check_keeps_only_the_downloads_it_still_offers(self):
+        # every catalog check carried the whole download directory into the new catalog: a package half downloaded by
+        # an interrupted installation stayed after the catalog had moved to another version (another file name), and
+        # nothing resumed or removed it; clean did not either (1.3.4 review)
+        if not shutil.which('curl'):
+            self.skipTest('needs curl')
+        self.install_extension(self.root)
+        state = self.disk / '.fusion-update'
+        source = self.serve_catalog(self.package('1.0-2'))
+        check = lambda: self.run_updater('OPERATION=extensions; STATUS=extensions-status.json; extensions_check',
+                                         FUSION_EXTENSIONS_SOURCE=source)
+        result = check()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        download = state / 'extensions/download'
+        download.mkdir()
+        offered = download / 'alpha-1.0-2.fusion-ext.zip.part'
+        offered.write_bytes(b'PK half')
+        (download / 'alpha-1.0-1.fusion-ext.zip.part').write_bytes(b'PK half of an earlier catalog')
+        (download / 'alpha.fusion-ext.zip').write_bytes(b'PK checked, never installed')
+        result = check()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(sorted(p.name for p in download.iterdir()), [offered.name])
+        self.assertEqual(offered.read_bytes(), b'PK half')
+        # the catalog moves on to the next version: the System update page's refresh of it drops the half
+        source = self.serve_catalog(self.package('1.0-3'))
+        result = self.run_updater('OPERATION=check; also_refresh catalog', FUSION_EXTENSIONS_SOURCE=source)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(json.loads((state / 'extensions/list.json').read_text())['extensions']['alpha']['version'], '1.0-3')
+        self.assertFalse(download.exists())
+        # clean deletes the extension downloads with the system's, and leaves the checked catalog
+        download.mkdir()
+        (download / 'alpha-1.0-3.fusion-ext.zip.part').write_bytes(b'PK half')
+        (state / 'extensions.new').mkdir()
+        result = self.run_updater('OPERATION=clean; clean')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(download.exists())
+        self.assertFalse((state / 'extensions.new').exists())
+        self.assertTrue((state / 'extensions/list.json').is_file())
+
     def test_a_refresh_is_short_and_a_check_cut_short_by_it_is_done(self):
         if not shutil.which('curl'):
             self.skipTest('needs curl')

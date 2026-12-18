@@ -139,9 +139,27 @@ fetch_left() {
     [ "$_left" -le "$ALSO_SECONDS" ] || _left=$ALSO_SECONDS
     [ "$_left" -gt 0 ]
 }
-# store_catalog DIR: DIR, a checked catalog, becomes the kept one; a package half downloaded from the last stays
+# catalog_files LIST: the package files a checked catalog's LIST (extensions-catalog's output) offers, one per line
+catalog_files() {
+    python3 -c 'import json, sys
+for row in json.load(open(sys.argv[1]))["extensions"].values():
+    print(row["file"])' "$1"
+}
+# store_catalog DIR: DIR, a checked catalog, becomes the kept one. Of what installations from the last one downloaded,
+# the packages DIR offers still stay, whole or in part (extension-install continues a .part); the rest goes with the
+# last one: nothing would resume or remove a package the catalog no longer offers (each version has a file name of its
+# own), and a checked package an installation did not get to is downloaded again anyway.
 store_catalog() {
-    [ ! -d "$STATE/extensions/download" ] || mv "$STATE/extensions/download" "$1/download" || return 1
+    _dl=$STATE/extensions/download
+    if [ -d "$_dl" ]; then
+        _offered=$(catalog_files "$1/list.json") || return 1
+        printf '%s\n' "$_offered" | while IFS= read -r _f; do
+            case $_f in */*|.*|'') continue ;; esac
+            for _g in "$_f" "$_f.part"; do
+                [ ! -f "$_dl/$_g" ] || { mkdir -p "$1/download" && mv -f "$_dl/$_g" "$1/download/$_g"; } || exit 1
+            done
+        done || return 1
+    fi
     rm -rf "$STATE/extensions" && mv "$1" "$STATE/extensions"
 }
 # index_downloaded: the bundle the kept index names is in the download directory, verified or as the .part a download
@@ -612,7 +630,8 @@ clean() {
     if is_root "$DISK/$OS.old"; then echo 'the previous version is still running: reboot first'
     elif [ -d "$DISK/$OS.old" ]; then rm -rf "$DISK/$OS.old" "$STATE/rollback" && echo 'previous version deleted'; fi
     is_root "$DISK/$OS.broken" || rm -rf "$DISK/$OS.broken"
-    rm -rf "$STATE/download" "$STATE/release" "$STATE/stage" "$STATE/boot" "$STATE/index.new"
+    rm -rf "$STATE/download" "$STATE/release" "$STATE/stage" "$STATE/boot" "$STATE/index.new" \
+        "$STATE/extensions/download" "$STATE/extensions.new"
     RESULT=done; status cleaned done 'cleaned' '已清理'
     sync
 }
