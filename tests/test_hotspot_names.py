@@ -80,10 +80,12 @@ class AndroidHotspot(ShellTest):
 class FirstBootHotspot(ShellTest):
     def test_name_and_password_reach_the_wireless_configuration(self):
         root = self.tmp / 'root'
-        for folder in ('etc/mu300', 'etc/config', 'sys/class/ieee80211/phy0'):
+        for folder in ('etc/mu300', 'etc/config', 'sys/class/ieee80211/phy0', 'tmp/.uci'):
             (root / folder).mkdir(parents=True)
         (root / 'etc/openwrt_release').write_text("DISTRIB_ID='OpenWrt'\n")
-        self.stub('uci', f'exec {shutil.which("uci")} -c "{root}/etc/config" "$@"')
+        # (its changes staged in the test root: in the host's /tmp/.uci, a test running beside it that reads the
+        # wireless configuration with libuci found them pending - test_hotspot_key_toggle, test_hotspot)
+        self.stub('uci', f'exec {shutil.which("uci")} -c "{root}/etc/config" -t "{root}/tmp/.uci" "$@"')
         self.stub('wifi', 'exit 0')
         self.stub('logger', ':')
         for shell in self.each_shell():
@@ -96,8 +98,10 @@ class FirstBootHotspot(ShellTest):
                         f'SSID={name}\nPSK={password}\nBAND=5\nCHANNEL=36\nCOUNTRY=CN\n', encoding='utf-8')
                     r = self.script(shell, BIN / 'openwrt-wifi-config', MU300_SYSROOT=root)
                     self.assertEqual(r.returncode, 0, r.stderr)
+                    self.assertEqual((root / 'tmp/.uci/wireless').read_text(), '', 'staged and committed here')
                     for option, value in (('ssid', name), ('key', password), ('encryption', 'psk2'), ('mode', 'ap')):
-                        got = subprocess.run([shutil.which('uci'), '-c', str(root / 'etc/config'), '-q', 'get', f'wireless.ap0.{option}'],
+                        got = subprocess.run([shutil.which('uci'), '-c', str(root / 'etc/config'), '-t', str(root / 'tmp/.uci'), '-q',
+                                              'get', f'wireless.ap0.{option}'],
                                              capture_output=True, text=True).stdout
                         self.assertEqual(got, value + '\n', option)
 

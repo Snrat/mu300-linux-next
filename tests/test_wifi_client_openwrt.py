@@ -71,8 +71,9 @@ REGISTER = 'share register wifi-client wlan0 --start-firewall'
 # The toolkit's "Reboot with the hotspot off" in OpenWrt itself (ScanModeInTheImage): the image's uci, rc.common and
 # busybox, the toolkit, wifi-client and its boot service as they are, and the dashboard's switch (hotspot.uc); stand-ins
 # for the radio (iw, the supplicant, udhcpc, ip on "lo"), for netifd ("wifi" puts the hotspot up when its saved setting
-# and its radio's are on, as netifd's start at S20 and its reloads do), for mu300.uplink-share and for reboot. A
-# reboot: /run and /tmp/.uci go, then the boot service (S15) and netifd's start.
+# and its radio's are on, as netifd's start at S20 and its reloads do), for mu300.uplink-share, for reboot and for the
+# sync before it (in a container, the host's file systems). A reboot: /run and /tmp/.uci go, then the boot service (S15)
+# and netifd's start.
 IN_THE_IMAGE = r"""set -u
 W=/tmp/wcs S=/tmp/stub
 fail() { echo "FAIL: $*"; for f in "$W"/*.out; do echo "--- $f"; cat "$f"; done; echo "--- events"; cat "$W/events"
@@ -101,6 +102,7 @@ stub ip 'case "$*" in
   "-4 -br addr show lo") [ ! -e /tmp/wcs/addr ] || echo "lo UP $(cat /tmp/wcs/addr)" ;;
 esac; exit 0'
 stub reboot 'exit 0'
+stub sync 'exit 0'
 stub sleep 'exit 0'
 stub rfkill 'exit 0'
 stub timeout 'shift; exec "$@"'
@@ -293,7 +295,8 @@ quiet() {  # a reload_config whose event depends on what came before: its settle
     /bin/sleep 3; : > "$W/settled"
 }
 rpc() { ubus call uci "$1" "$2" >/dev/null || fail "rpcd uci $1 $2"; }
-luci() {  # luci on|off: LuCI's Enable or Disable of the hotspot, as its network_updown does it; netifd reloads
+luci() {  # luci on|off [PACKAGE]: LuCI's Enable or Disable of the hotspot, as its network_updown does it; netifd
+          # reloads. PACKAGE: another package's config.change right after it, within procd's trigger delay
     if [ "$1" = on ]; then   # the network's "disabled" and its radio's deleted (those that are set)
         for s in ap0 radio0; do
             [ -z "$(uci -q get "wireless.$s.disabled")" ] ||
@@ -308,6 +311,7 @@ luci() {  # luci on|off: LuCI's Enable or Disable of the hotspot, as its network
     fi
     # map.save(), then ui.changes.apply() with no argument: apply_unchecked, rpcd's apply without rollback
     rpc apply "{\"ubus_rpc_session\":\"$SID\",\"rollback\":false}"
+    [ -z "${2:-}" ] || ubus call service event "{\"type\":\"config.change\",\"data\":{\"package\":\"$2\"}}"
     settled "LuCI's switch $1"; wifi up
 }
 luci_edit() {  # luci_edit OPTION VALUE: the network's Edit dialog, then Save & Apply (with rollback; the page confirms)
@@ -355,6 +359,14 @@ for end in disconnect forget 'scan-mode off'; do
     luci on
 done
 echo "ok: LuCI's switch during scan mode"
+# (the ninth review) another package's event within procd's trigger delay, as a second apply or reload_config's next
+# package sends it: procd matches each event against the trigger's rule as it comes, and only the command waits
+/opt/mu300/bin/wifi-client scan-mode on >/dev/null
+boot
+luci on dhcp
+[ -e "$W/ap-up" ] && [ ! -e "$FLAG" ] || fail "LuCI's switch-on, then another package's event: $(state)"
+/opt/mu300/bin/wifi-client scan-mode off >/dev/null || fail "scan-mode off after another package's event"
+echo "ok: another package's event within the delay"
 # an edit of LuCI's that leaves the held hotspot off (its name): still owed, and leaving gives it back
 /opt/mu300/bin/wifi-client scan-mode on >/dev/null
 boot
@@ -1597,6 +1609,18 @@ class OpenWrtWifiClient(ShellTest):
             self.active.write_text('1\n')
             self.rpcd_end(rollback=True)
             done = self.settle(shell)
+            self.assertTrue(self.flag.exists())
+            self.assertFalse(self.changes(done))
+            # so does a radio still on a network with neither: a leave whose supplicant would not go (stop_client:
+            # nothing else may have the radio then)
+            self.held_by_scan_mode(shell)
+            self.rpcd_apply(self.ON)
+            self.settle(shell)
+            self.scan.unlink()
+            (self.tmp / 'assoc').touch()
+            self.rpcd_end(rollback=True)
+            done = self.settle(shell)
+            self.assertFalse(self.active.exists())
             self.assertTrue(self.flag.exists())
             self.assertFalse(self.changes(done))
 
