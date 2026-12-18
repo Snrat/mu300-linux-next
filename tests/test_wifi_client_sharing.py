@@ -459,6 +459,16 @@ class InternetOnly(unittest.TestCase):
         procs, pidfile = self.dhcp_clients()
         self.assertEqual((len(procs), procs), (1, pidfile), f'{what}: wifi-client\'s udhcpc processes, and its pid file\'s')
 
+    def ndp_relay(self, when):
+        """odhcpd's NDP relay as the device's kernel has it, printed for the review of an odhcpd upgrade: the proxied
+        neighbours and mobile data's routes (sipa_eth0, the relay master's device)."""
+        state = '\n'.join(run('nsenter', '-t', self.pid, '-n', 'ip', '-6', *args).stdout.strip() or '(none)'
+                          for args in (('neigh', 'show', 'proxy'), ('route', 'show', 'dev', 'sipa_eth0')))
+        version = self.dexec('sed -n "/^P:odhcpd-ipv6only$/{n;s/^V://p}" /lib/apk/db/installed', check=False).strip()
+        print(f'\n  NDP relay (odhcpd-ipv6only {version}), {when}:\n' + '\n'.join('    ' + l for l in state.splitlines()),
+              file=sys.stderr)
+        return state
+
     def daemon(self):
         """Whether the IPv6 daemon runs (procd's instance)."""
         return '"running": true' in self.dexec('ubus call service list \'{"name":"mu300-wifi-client"}\'', check=False)
@@ -604,6 +614,7 @@ class InternetOnly(unittest.TestCase):
         self.wait('a LAN client to the internet over IPv6', lambda: self.probe('L', 'connect', '2a0e:99::9', PORT, 2) == 'ok',
                   20)
         self.assertTrue(self.seen(mobile6)[-1].startswith('2a0e:99::9 2001:db8:c::'), 'over IPv6 through mobile data')
+        self.ndp_relay('the LAN over IPv6 through mobile data')
 
         # ---- joined: W is the other network now, with the internet and private hosts behind its router
         self.dexec('ip link set wlan0 nomaster')

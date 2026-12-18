@@ -9,8 +9,9 @@ back, each hold with its reason. Both builders run, after all their `apk add`:
   package-upgrades.py ignore --root R                      the names for `apk upgrade --ignore`
   apk upgrade --simulate --ignore NAMES > PLAN
   package-upgrades.py check  --root R --plan PLAN          stop unless PLAN is exactly reviewed upgrades
-  apk upgrade --ignore NAMES
+  apk upgrade --scripts=no --ignore NAMES
   package-upgrades.py record --root R --plan PLAN --before DB --out RECEIPT
+                                                           also stops when an upgraded package's uci-defaults are gone
   package-upgrades.py alternatives --root R                put back the links other packages took from busybox
 
 (openwrt/build-rootfs.sh in its build container, platforms/ums9632/tools/u30pro-package.py on the prepared root,
@@ -176,6 +177,20 @@ def check_plan(root, lock, text):
     return plan
 
 
+def first_boot_defaults(root, names):
+    """[(name, /etc/uci-defaults/...)] that the packages NAMES install: an upgrade leaves them to the device's first
+    boot. With package scripts on, apk runs each upgraded package's post-upgrade script, and OpenWrt's default_postinst
+    sources the package's uci-defaults there and deletes them whenever IPKG_INSTROOT is empty, as it is in a build
+    container: 15_odhcpd then found no /etc/board.json and disabled the LAN's DHCP (docs/FINDINGS.md, 2026-12-18)."""
+    found = []
+    for name in sorted(names):
+        listing = Path(root) / 'lib/apk/packages' / f'{name}.list'
+        if listing.is_file():
+            found += [(name, line.strip()) for line in listing.read_text(encoding='utf-8', errors='replace').splitlines()
+                      if line.startswith('/etc/uci-defaults/')]
+    return found
+
+
 def record(root, lock, text, before_db, lock_sha=None):
     """After the upgrade: verify it and return the receipt."""
     plan = check_plan_after(lock, text)
@@ -193,6 +208,8 @@ def record(root, lock, text, before_db, lock_sha=None):
             problems.append(f'{name}: changed from {info["version"]} to {now} outside the plan')
     for name in sorted(set(after) - set(before)):
         problems.append(f'{name}: installed by the upgrade')
+    problems += [f'{name}: {path} is gone, so the package\'s scripts ran it in the build'
+                 for name, path in first_boot_defaults(root, plan) if not (Path(root) / path.lstrip('/')).is_file()]
     pins = pinned(root)
     for name, want in lock['upgrades'].items():
         have = after.get(name, {}).get('version')

@@ -278,6 +278,7 @@ class RelayInternetOnly(base.InternetOnly):
         self.assertEqual(len(self.seen(mobile)), mobile_was + 1, 'the relay gone: through mobile data')
         self.connects('L', '2a0e:99::9', 'ok', 'the relay gone: the LAN to the internet over IPv6')
         self.assertEqual(len(self.seen(mobile6)), mobile6_was + 1, 'the relay gone: IPv6 through mobile data')
+        self.ndp_relay('the relay gone, the LAN over IPv6 through mobile data')
         self.assertEqual(self.dhcp_config(), dhcp, 'dhcp as it was')
 
 

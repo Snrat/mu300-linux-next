@@ -146,6 +146,26 @@ class Upgrades(unittest.TestCase):
             with self.subTest(why), self.assertRaisesRegex(pu.Stop, re.escape(why)):
                 pu.record(self.root, LOCK, GOOD, before)
 
+    def test_record_stops_when_the_upgrade_ran_uci_defaults(self):
+        # with package scripts on, default_postinst sourced an upgraded package's uci-defaults in the build container
+        # and deleted them (2026-12-18: 15_odhcpd without /etc/board.json disabled the LAN's DHCP)
+        before = db_text(DB)
+        self.upgraded(**{'ca-bundle': '20260816-r2', 'luci-base': '26.339.1~abc'})
+        packages = self.root / 'lib/apk/packages'
+        packages.mkdir(parents=True)
+        (packages / 'luci-base.list').write_text('/www/index.html\n/etc/uci-defaults/50_luci-base\n')
+        # a package the plan does not upgrade: its uci-defaults ran when apk added it, as before
+        (packages / 'dropbear.list').write_text('/etc/uci-defaults/50-dropbear\n')
+        defaults = self.root / 'etc/uci-defaults'
+        defaults.mkdir()
+        with self.assertRaisesRegex(pu.Stop, re.escape("luci-base: /etc/uci-defaults/50_luci-base is gone, so the "
+                                                       "package's scripts ran it in the build")):
+            pu.record(self.root, LOCK, GOOD, before)
+        (defaults / '50_luci-base').write_text('exit 0\n')
+        self.assertEqual(len(pu.record(self.root, LOCK, GOOD, before)['upgrades']), 2)
+        self.assertEqual(pu.first_boot_defaults(self.root, ['luci-base', 'ca-bundle']),
+                         [('luci-base', '/etc/uci-defaults/50_luci-base')])
+
     def test_a_package_added_at_another_version_stops(self):
         before = db_text(dict(DB, **{'luci-i18n-base-zh-cn': ('26.345.0~new', 'x')}))
         self.write(dict(DB, **{'ca-bundle': ('20260816-r2', 'x'), 'luci-base': ('26.339.1~abc', 'x'),
@@ -303,7 +323,7 @@ class ReviewedList(unittest.TestCase):
         body = text[text.index("/bin/sh -eu -c '"):]
         self.assertIn('/in/package-upgrades.py:ro', text)
         self.assertIn('/in/package-upgrades.json:ro', text)
-        upgrade = body.index('apk_retry upgrade --ignore $keep')
+        upgrade = body.index('apk_retry upgrade --scripts=no --ignore $keep')
         # every package of the image is added first (patch, the build's own tool, comes after)
         last_add = max(m.start() for m in re.finditer(r'apk_retry add (?!patch )', body))
         for later in ('apk del procd-ujail', 'cp -a "$e" $R/', 'wifi-scripts-no-dfs.patch',
@@ -330,6 +350,27 @@ class ReviewedList(unittest.TestCase):
         self.assertTrue(head.rstrip().endswith('mu300-$FLAVOUR-base:$VER'))
         self.assertLess(body.index('cp /lib/apk/db/installed /tmp/apk-installed.before'), body.index('apk upgrade --simulate'))
 
+    def test_upgrades_leave_uci_defaults_to_the_first_boot(self):
+        # 2026-12-18: the MU300 build upgraded with package scripts on, so in its container each upgraded package's
+        # default_postinst ran /etc/uci-defaults (15_odhcpd without /etc/board.json: dhcp.lan dhcpv4 'disabled') and
+        # deleted them. Both builders upgrade without scripts; record stops if an upgraded package's defaults are gone.
+        text = (TOP / 'openwrt/build-rootfs.sh').read_text()
+        body = text[text.index("/bin/sh -eu -c '"):]
+        upgrades = re.findall(r'^\s*(?:apk_retry|apk) upgrade\b(?! --simulate)[^\n]*', body, re.M)
+        self.assertEqual([u.strip() for u in upgrades], ['apk_retry upgrade --scripts=no --ignore $keep >/dev/null'])
+        upgrade = body.index('apk_retry upgrade --scripts=no')
+        # what the scripts did that the image needs: the users the new versions ask for (the alternatives follow the
+        # record), each before anything is copied into the image
+        users = body.index('add_group_and_user "$f"')
+        self.assertLess(upgrade, users)
+        self.assertLess(users, body.index('$pu record'))
+        self.assertIn('for f in /lib/apk/packages/*.rusers; do [ ! -f "$f" ] || add_group_and_user "$f"; done ) || exit 1',
+                      body)
+        pro = (TOP / 'platforms/ums9632/tools/u30pro-package.py').read_text()
+        pro = pro[pro.index('def upgrade_packages('):pro.index('def dependency_inputs(')]
+        self.assertIn("['upgrade', '--scripts=no', '--commit-hooks=no', '--ignore', *keep]", pro)
+        self.assertIn("upgrades['record']", pro)
+
     def test_pro_dependencies_upgrade_after_local_packages(self):
         text = (TOP / 'platforms/ums9632/tools/u30pro-package.py').read_text()
         deps = text[text.index('def dependencies():'):text.index('def upgrade_packages(')]
@@ -351,6 +392,36 @@ class ReviewedList(unittest.TestCase):
         # a root prepared before the removal is stale: its record has no 'removed'
         self.assertIn("'removed': list(WHOLE_DISK_UPGRADES)", text[text.index('def dependency_inputs():'):])
         self.assertIn("recorded.get('removed') != current['removed']", text)
+
+
+IMAGE_ROOT = os.environ.get('MU300_IMAGE_ROOT')
+# The 25.12.6 release's, and the reviewed odhcpd-ipv6only 2026.12.14's: 15_odhcpd is the same file in both
+ODHCPD_DEFAULTS = '74127917302aef81ef1edee7088345314a9e40dbcd3e4ae0a422a70f36ef4e8a'
+DHCP_CONFIG = 'a3ab720d8cd674dced9d6c22963a900e700480d9e666285c52c0cf0a418ba5bb'
+
+
+@unittest.skipUnless(IMAGE_ROOT, 'MU300_IMAGE_ROOT (an extracted MU300 root built from this revision) not set')
+class ImageRoot(unittest.TestCase):
+    """A built MU300 root: the uci-defaults of the packages its build upgraded are left to the first boot (the images
+    built before 2026-12-18 had run them in the build container: 15_odhcpd without /etc/board.json disabled the DHCP of
+    the LAN)."""
+
+    def setUp(self):
+        self.root = Path(IMAGE_ROOT)
+        self.receipt = json.loads((self.root / pu.RECEIPT).read_text(encoding='utf-8'))
+
+    def sha256(self, path):
+        return hashlib.sha256((self.root / path).read_bytes()).hexdigest()
+
+    def test_dhcp_is_left_to_the_first_boot(self):
+        self.assertIn('odhcpd-ipv6only', {u['name'] for u in self.receipt['upgrades']})
+        self.assertEqual(self.sha256('etc/uci-defaults/15_odhcpd'), ODHCPD_DEFAULTS)
+        self.assertEqual(self.sha256('etc/config/dhcp'), DHCP_CONFIG)
+
+    def test_every_upgraded_package_keeps_its_uci_defaults(self):
+        found = pu.first_boot_defaults(self.root, [u['name'] for u in self.receipt['upgrades']])
+        self.assertTrue(found)
+        self.assertEqual([f'{n}: {p}' for n, p in found if not (self.root / p.lstrip('/')).is_file()], [])
 
 
 if __name__ == '__main__':
