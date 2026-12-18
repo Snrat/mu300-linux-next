@@ -1450,6 +1450,61 @@ class Extensions(Device):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertFalse((state / 'extensions/source').exists())
 
+    def test_a_refresh_keeps_the_index_whose_bundle_is_downloaded(self):
+        # the Extensions page's check replaced the release index between download and apply: the next release's index
+        # named another bundle, apply asked for a download, and that deleted the verified one (1.3.4 review)
+        if not shutil.which('curl'):
+            self.skipTest('needs curl')
+        state = self.disk / '.fusion-update'
+        releases = self.tmp / 'releases'
+        releases.mkdir()
+
+        def publish(contents, name, data):
+            (releases / 'fusion-index.json').write_bytes(INDEX['build'](
+                contents, name, len(data), hashlib.sha256(data).hexdigest(), {'zh': '说明', 'en': 'notes'}, '2026-12-10'))
+            Path(str(releases / 'fusion-index.json') + '.sig').unlink(missing_ok=True)
+            ssh_sign(self.key, 'mu300-fusion-index', releases / 'fusion-index.json')
+        path, contents = self.signed_bundle()
+        data = path.read_bytes()
+        shutil.move(str(path), releases / path.name)
+        publish(contents, path.name, data)
+        both = dict(FUSION_UPDATE_SOURCE=serve(self, releases), FUSION_EXTENSIONS_SOURCE=self.serve_catalog(self.package('1.0-2')))
+        extensions = lambda: self.run_updater('OPERATION=extensions; STATUS=extensions-status.json; extensions_check', **both)
+        result = self.run_updater('OPERATION=check; check', **both)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        checked = (state / 'index/check.json').read_bytes()
+        # the next release comes out meanwhile
+        later, later_contents = self.signed_bundle('fusion-1.2.0')
+        publish(later_contents, later.name, later.read_bytes())
+        # a download stopped part way keeps the index it was started from, and continues
+        (state / 'download').mkdir()
+        (state / 'download' / (path.name + '.part')).write_bytes(data[:1000])
+        result = extensions()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((state / 'index/check.json').read_bytes(), checked)
+        result = self.run_updater('OPERATION=download; download', **both)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((state / 'download' / path.name).read_bytes(), data)
+        # so does the verified bundle: apply installs what download fetched
+        result = extensions()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((state / 'index/check.json').read_bytes(), checked)
+        result = self.run_updater('OPERATION=apply; apply', **both)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assert_handed_over(self.kept)
+        self.assertEqual(self.status()['version'], NEW)
+        # with nothing of its bundle downloaded, the Extensions page's check takes the newest index again
+        result = extensions()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(json.loads((state / 'index/check.json').read_text())['version'], 'fusion-1.2.0')
+        stale = state / 'download' / path.name
+        stale.parent.mkdir()
+        stale.write_bytes(data)   # a bundle of an index replaced since does not keep the new one either
+        publish(contents, path.name, data)
+        result = extensions()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(json.loads((state / 'index/check.json').read_text())['version'], NEW)
+
     def test_a_refresh_is_short_and_a_check_cut_short_by_it_is_done(self):
         if not shutil.which('curl'):
             self.skipTest('needs curl')

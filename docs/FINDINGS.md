@@ -1588,6 +1588,18 @@ system still running (only rm's `--preserve-root` stopped it), and `apply`, `rol
 `<os>.old` while it was the running system (an apply or rollback without the reboot in between); all of them now
 check whether a directory is the running root (`[ / -ef dir ]`) first.
 
+### 32b. What a check of the other page must leave alone (1.3.4 review)
+In 1.3.4 each page's check also refreshes what the other one fetches (`fusion-update`'s `also_refresh`): the System
+update page's check refreshes the extension catalog, the Extensions page's check the release index. The review before
+the release found what that replaced:
+
+* The release index, while the download directory held its bundle, verified or as the `.part` a download continues.
+  With a newer release out in between, `apply` took the bundle's name from the new index and asked for a download, and
+  that `download` deleted the verified file; before 1.3.4, `download` then `apply` always installed what was
+  downloaded. The refresh now leaves an index whose bundle (or its `.part`) is there, as it leaves one fetched with
+  `--source`; the System update page's own check still takes the newest index, and its `download` then drops the
+  older bundle as before. A file of another index's bundle does not keep the index.
+
 ## ZTE U30 Air
 
 ### 33. The same board with a battery

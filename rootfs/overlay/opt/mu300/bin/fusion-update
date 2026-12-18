@@ -144,9 +144,19 @@ store_catalog() {
     [ ! -d "$STATE/extensions/download" ] || mv "$STATE/extensions/download" "$1/download" || return 1
     rm -rf "$STATE/extensions" && mv "$1" "$STATE/extensions"
 }
+# index_downloaded: the bundle the kept index names is in the download directory, verified or as the .part a download
+# continues
+index_downloaded() {
+    _b=$(py get "$STATE/index/check.json" bundle.name 2>/dev/null) || return 1
+    case $_b in */*|.*|'') return 1 ;; esac
+    [ -e "$STATE/download/$_b" ] || [ -e "$STATE/download/$_b.part" ]
+}
 # also_refresh index|catalog: the other page's data, along with a check someone asked for. ALSO_SECONDS at most for all
 # of it, and whatever goes wrong changes neither the check's result nor what was kept before. What --source fetched
-# stays: the next download or installation is meant to come from there.
+# stays: the next download or installation is meant to come from there. So does an index whose bundle is downloaded,
+# whole or in part: apply installs what download fetched, and download continues it. Replaced by an Extensions page
+# check, the index named the next release's bundle: apply asked for a download, and that deleted the verified one
+# (1.3.4 review). The System update page's own check still takes the newest index.
 ALSO_SECONDS=15
 also_refresh() (
     FETCH_UNTIL=$(($(date +%s) + ALSO_SECONDS))
@@ -154,6 +164,7 @@ also_refresh() (
     else _u=$(extensions_url) _n=fusion-extensions.json _k=extensions; fi
     case $_u in https://*|http://*) ;; *) exit 0 ;; esac
     [ ! -e "$STATE/$_k/source" ] || exit 0
+    [ "$1" != index ] || ! index_downloaded || exit 0
     _w=$STATE/$_k.new
     rm -rf "$_w"
     # fetch sets _at itself: for the signature it may be another directory than the index's
