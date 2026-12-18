@@ -507,6 +507,15 @@ that cannot fail. Worth remembering for any other cosmetic side effect in a path
 Still open: `mobile-data watch` was running and its check does look at `AT+CGACT?`, so it should have caught
 the dropped context and reconnected. It did not, and this round did not establish why.
 
+The cosmetic step came back as the lamp's status read (the 1.3.4 pre-release review; reproduced with the dial path's
+own functions, not seen on a device): once the context is up, `up()` asked `AT+CEREG?` for the 4G/5G colour with a
+bare assignment on every board but the U30 Air (F50, V50 and the UMS9632 boards), so a read that failed, timed out or
+had no `+CEREG:` line ended it with status 1 before the lines netifd reads, and netifd tore the live bearer down and
+dialled again. It goes through `led_up` now, as the watch's rounds do, which leaves the lamp as it is without an
+answer (the same query and lamps, on the same channel at the same point, with 4 s to answer instead of 5). `down()`
+turned the lamp to `offline` the same bare way, so a failed `led-status` ended the teardown before the routes, the
+address and `AT+CGACT=0`; it cannot any more. `tests/test_pdp_ipv6.py` checks both.
+
 ### 13h. Ubuntu never started the delegate at all
 The fix in 13f moved `sipa-dele.ko` out of the module list into `extra-modules`, which starts `sipa-dele-start` when
 it finds `$M/sipa-dele.ko` with `M=/lib/modules/$(uname -r)`. OpenWrt keeps its modules flat in that directory; the

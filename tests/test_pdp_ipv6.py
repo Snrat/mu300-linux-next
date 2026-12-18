@@ -77,9 +77,10 @@ printf '%s|%s\n' "$PDP_IP4" "$PDP_IP6"
         self.assertEqual(r.returncode,0,r.stderr)
         self.assertEqual(r.stdout.strip(),'|0:0:0:0:8000:0:0:0')
 
-    def dial_code(self, netifd='1'):
+    def dial_code(self, netifd='1', device='f50', cereg="echo '+CEREG: 2,1,\"01\",\"01\",7'"):
         source=(BIN/'mobile-data').read_text()
-        functions=source[source.index('fetch_addr() {'):source.index('\nis_registered() {')]
+        functions=source[source.index('led_up() {'):source.index('\n# radio.log')]
+        functions+=source[source.index('fetch_addr() {'):source.index('\nis_registered() {')]
         functions+=source[source.index('v6_iid() {'):source.index('\nLAN6=')]
         functions+=source[source.index('configure_pdp_context() {'):source.index('\nresolve_apn_selection() {')]
         functions+=source[source.index('configure_initial_apn() {'):source.index('\ndown() {')]
@@ -92,7 +93,7 @@ printf '%s|%s\n' "$PDP_IP4" "$PDP_IP6"
         self.stub('uci','exit 1');self.stub('led-status',':')
         return '. '+shlex.quote(str(LIB))+'\n'+functions+'''
 set -euo pipefail
-CID=1; IFACE=sipa_eth8; DEVICE=f50; MU300_SIM_SLOT=1; MU300_NETIFD='''+netifd+'''
+CID=1; IFACE=sipa_eth8; DEVICE='''+device+'''; MU300_SIM_SLOT=1; MU300_NETIFD='''+netifd+'''
 modem_stack() { :; }; tty_setup() { :; }; radio_on() { :; }; mark() { :; }
 radio_say() { echo "$*" >> "$STUBLOG/radio"; }
 wait_registered() { :; }; resolve_apn_selection() { APN_RESOLVED=0; }
@@ -102,7 +103,7 @@ at() {
         *CGCONTRDP*) printf '%s\n' "$RDP" ;;
         *CGDATA*) echo CONNECT ;;
         *CGPADDR*) printf '%s\n' "${CGPADDR:-+CGPADDR: 1,0.0.0.0.0.0.0.0.128.0.0.0.0.0.0.0}" ;;
-        *CEREG*) echo '+CEREG: 2,1,"01","01",7' ;;
+        *CEREG*) '''+cereg+''' ;;
         *) echo OK ;;
     esac
 }
@@ -150,6 +151,57 @@ up_locked internet
             self.assertLess(order.index('AT+CGDCONT'),order.index('AT+CGACT=1'))
             self.assertLess(order.index('AT+CGACT=1'),order.index('AT+CGCONTRDP'))
             self.assertLess(order.index('AT+CGCONTRDP'),order.index('AT+CGDATA'))
+
+    def test_a_failed_lamp_status_read_does_not_fail_the_dial(self):
+        """The lamp's status read once the bearer is up is cosmetic. On every board but the U30 Air it was a bare
+        assignment under set -e: an AT+CEREG? that failed, timed out or had no +CEREG: line ended up() with status 1
+        before the lines netifd reads, and netifd tore the live bearer down. Now led_up, as the watch: the lamp stays
+        as it is, the query and its place in the order unchanged."""
+        rdp='+CGCONTRDP: 1,5,internet,10.1.2.3.255.0.0.0,,1.1.1.1,8.8.8.8'
+        cases=[('echo ERROR',None),('return 1',None),('echo \'+CEREG: 2,1,"01","01",11\'; return 1',None),
+               ('echo \'+CEREG: 2,1,"01","01",7\'','online-4g'),('echo \'+CEREG: 2,1,"01","01",11\'','online-5g')]
+        for device in ('f50','v50','u30pro'):
+            for cereg,lamp in cases:
+                with self.subTest(device=device,cereg=cereg):
+                    code=self.dial_code(device=device,cereg=cereg)
+                    self.stub('led-status','echo "$*" >> "$STUBLOG/lamp"')
+                    for name in ('at-order','lamp','radio'):
+                        (self.tmp/name).unlink(missing_ok=True)
+                    r=self.sh(['bash'],code,MU300_PDP_TYPE='IP',RDP=rdp)
+                    self.assertEqual(r.returncode,0,r.stderr)
+                    self.assertIn('IFACE=sipa_eth8\nIP=10.1.2.3\nPREFIX=8\nDNS1=1.1.1.1\nDNS2=8.8.8.8\n',r.stdout)
+                    lamps=(self.tmp/'lamp').read_text().split() if (self.tmp/'lamp').exists() else []
+                    self.assertEqual(lamps,[lamp] if lamp else [])
+                    order=(self.tmp/'at-order').read_text().splitlines()
+                    self.assertEqual(order.count('AT+CEREG?'),1,order)
+                    self.assertLess(order.index('AT+CGPADDR=1'),order.index('AT+CEREG?'))
+
+    def test_a_failed_lamp_write_does_not_stop_the_teardown(self):
+        """down() turns the lamp to offline first. led-status's status (a brightness write the PMIC refused) ended it
+        under set -e before the bearer's routes, address and context were taken down."""
+        source=(BIN/'mobile-data').read_text()
+        functions=source[source.index('v6_lan_down() {'):source.index('\n# Make sure the radio is on')]
+        functions+=source[source.index('down() {'):source.index('\nsim_reset() {')]
+        functions=functions.replace('/run/mu300-mobile-data-down',str(self.tmp/'down'))
+        functions=functions.replace('/run/mu300-mobile-data-manual-down',str(self.tmp/'manual-down'))
+        functions=functions.replace('/proc/sys/',str(self.tmp/'sys')+'/')
+        self.stub('led-status','echo "$*" >> "$STUBLOG/lamp"; exit 1')
+        self.stub('ip','echo "ip $*" >> "$STUBLOG/calls"')
+        self.stub('nft','echo "nft $*" >> "$STUBLOG/calls"')
+        self.stub('systemctl','echo running')
+        r=self.sh(['bash'],functions+'''
+set -euo pipefail
+CID=1; IFACE=sipa_eth8; MU300_NETIFD=1; LAN6="$STUBLOG/lan6"; UPLOCK="$STUBLOG/up.owner"
+tty_setup() { :; }
+at() { echo "at $1" >> "$STUBLOG/calls"; echo OK; }
+down
+''')
+        self.assertEqual(r.returncode,0,r.stderr)
+        self.assertEqual((self.tmp/'lamp').read_text(),'offline\n')
+        calls=(self.tmp/'calls').read_text().splitlines()
+        for step in ('ip -6 route del default dev sipa_eth8','ip route del default dev sipa_eth8',
+                     'ip addr flush dev sipa_eth8','ip link set sipa_eth8 down','at AT+CGACT=0,1'):
+            self.assertIn(step,calls)
 
 
 if __name__=='__main__': unittest.main()

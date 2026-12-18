@@ -770,16 +770,11 @@ up_locked() {
     fi
     # Select the steady network colour before returning to netifd. Previously
     # this lived after the return, so every OpenWrt connection stayed forever
-    # in the earlier "modem" blink state.
-    if [ "$DEVICE" = u30air ]; then
-        led_up
-    else
-        act=$(at 'AT+CEREG?' 2>/dev/null | grep '+CEREG:' | head -1 | awk -F',' '{print $NF}' | tr -d '" ')
-        case "$act" in
-            11|12|13|15) led-status online-5g 2>/dev/null || true ;;
-            *)           led-status online-4g 2>/dev/null || true ;;
-        esac
-    fi
+    # in the earlier "modem" blink state. led_up on every board, as the watch
+    # does: a status read that fails, times out or has no +CEREG: line leaves
+    # the lamp as it is. A bare read here (F50, V50, UMS9632) ended up() under
+    # set -e before the lines netifd reads, and netifd tore the bearer down.
+    led_up
     if [ "${MU300_NETIFD:-0}" = 1 ]; then
         # OpenWrt: netifd (proto mu300cell) configures the address, routes, DNS and firewall itself
         printf 'IFACE=%s\nIP=%s\nPREFIX=%s\nDNS1=%s\nDNS2=%s\nDNS6_EXTRA=%s\nIID6=%s\nPDP_TYPE=%s\n' "$IFACE" "$ip4" "$prefix" "$dns1" "$dns2" "$dns6_extra" "$iid" "${MU300_PDP_TYPE:-IP}"
@@ -825,7 +820,8 @@ down() {
     # netifd teardown has a separate autostart intent and may be automatic.
     [ "${MU300_NETIFD:-0}" = 1 ] || touch /run/mu300-mobile-data-manual-down
     touch /run/mu300-mobile-data-down   # tells watch not to reconnect
-    led-status offline 2>/dev/null
+    # cosmetic: a failed lamp write must not end the teardown under set -e
+    led-status offline 2>/dev/null || true
     nft delete table ip mu300_nat 2>/dev/null || true
     v6_off
     ip route del default dev "$IFACE" 2>/dev/null || true
