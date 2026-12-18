@@ -1,0 +1,22 @@
+# Options of what u30pro-build.py configures the kernel with (its fragments, port.config and required settings) that
+# Linux 6.18 does not take as written. u30pro-package.py compares the packaged kernel's .config with every other
+# option, as MU300's packaging compares its kernel with upstream/mu300-mainline.config (upstream/audit-bundle.py).
+# A name alone passes only while the kernel has no such symbol at all (the rule of upstream/config-ignored.txt);
+# NAME=VALUE is the value Kconfig gives the option instead, and is compared as it stands.
+# native-router.config: the default qdisc choice depends on NET_SCH_DEFAULT, which no fragment sets
+CONFIG_DEFAULT_FQ_CODEL
+CONFIG_DEFAULT_NET_SCH
+# native-router.config, native-router2.config: nf_tables has the counter and objref expressions built in; 6.18 has
+# no options for them
+CONFIG_NFT_COUNTER
+CONFIG_NFT_OBJREF
+# native-router.config: 6.18 has the arm64 SHA-256 and ChaCha20 code in its crypto library (CRYPTO_LIB_SHA256_ARCH,
+# CRYPTO_LIB_CHACHA_ARCH); the old options are gone
+CONFIG_CRYPTO_SHA2_ARM64_CE
+CONFIG_CRYPTO_CHACHA20_NEON
+# native-idle.config: the generic ARM idle driver depends on 32-bit ARM
+CONFIG_ARM_CPUIDLE
+# native-router2.config: depends on NETFILTER_NETLINK_GLUE_CT, which no fragment sets
+CONFIG_NF_CT_NETLINK_HELPER
+# native-kmods.config asks for a module; SUNRPC_GSS (NFS, built in) selects CRYPTO_KRB5, which builds it in
+CONFIG_CRYPTO_CAMELLIA=y

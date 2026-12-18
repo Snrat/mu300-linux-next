@@ -114,7 +114,30 @@ def verified_kernel():
             digest(KERNEL/'.config') != report['config_sha256'] or
             current != report.get('source_overlay')):
         raise ValueError('Kernel/Image/config/source receipt mismatch; rebuild current native drivers')
+    kernel_config_check(KERNEL/'.config')
     return report
+
+
+def kernel_config_check(config):
+    """CONFIG, the kernel's .config, against what u30pro-build.py configures it with: its fragments (FRAGMENTS, then
+    port.config; a later one wins, as merge_config.sh merges them) and its required settings. The receipt ties the
+    Image only to the .config it was built with, so a kernel built before a fragment changed was packaged as it was
+    (1.3.4 review, as for MU300: check-container-support.py). Compared as build.sh compares MU300's fragment
+    (upstream/audit-bundle.py); kernel-config-ignored.txt names the options this kernel does not take as written."""
+    audit = runpy.run_path(str(REPO/'upstream/audit-bundle.py'))
+    command = runpy.run_path(str(TOP/'tools/u30pro-build.py'))['kernel_command']({'kernel_objects': KERNEL}, 1)
+    fragments, required = [], []
+    for option, value in zip(command, command[1:]):
+        if option == '--extra-config':
+            fragments.append(Path(value) if Path(value).is_absolute() else NATIVE/'kernel/ums9632'/value)
+        elif option == '--require':
+            required.append(value)
+    resolved = (TOP/'devices/u30pro/kernel-config-ignored.txt').read_text(encoding='utf-8')
+    wanted = audit['fragment_settings'](*(p.read_text(encoding='utf-8') for p in fragments), '\n'.join(required), resolved)
+    bad = audit['fragment_mismatches'](Path(config).read_text(encoding='utf-8'), wanted, audit['ignored_options'](resolved))
+    if bad:
+        raise ValueError('Kernel .config differs from its fragments (built before they changed?): ' + ', '.join(bad)
+                         + '; rebuild the kernel')
 
 
 def owned():

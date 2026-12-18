@@ -1539,6 +1539,21 @@ symbol; a mismatch names the options. It checks the delivered `kernel.config`, w
 Image; nothing at run time depends on it. The real 1.3.4 output (6.18.67) passes the whole `check-container-support.py`;
 without the two options it is refused.
 
+The U30 Pro and F50 Pro had the same gap: `u30pro-package.py` checks the kernel's receipt (`u30pro-build.json`: Image,
+`.config`, overlay sources), which ties the Image only to the `.config` it was built with, and the fragments are not
+among the overlay sources. It now compares that `.config` with what `u30pro-build.py` configures the kernel with: its
+fragments (`FRAGMENTS`, then `port.config`, merged as `merge_config.sh` merges them, so `port.config`'s `# ... is not
+set` counts) and its required settings, by the same rule. The Pro build has never compared its fragments with the
+result, and nine of their options are not taken as written by 6.18; `devices/u30pro/kernel-config-ignored.txt` names
+each with the reason: eight the kernel has no symbol for, or does not show here (`DEFAULT_FQ_CODEL`,
+`DEFAULT_NET_SCH`, `NFT_COUNTER`, `NFT_OBJREF`, `CRYPTO_SHA2_ARM64_CE`, `CRYPTO_CHACHA20_NEON`, `ARM_CPUIDLE`,
+`NF_CT_NETLINK_HELPER`), which pass only while absent, and `CRYPTO_CAMELLIA`, asked for as a module and built in
+because `CRYPTO_KRB5` (selected by NFS's `SUNRPC_GSS`) selects it, which must be `y`. Not compared: the hardware
+profile's fragments that `build_linux.py` selects itself (`minimal` to `native-modem`), which would repeat the
+imported script's choice; `native-modem.config`'s `UNISOC_TRUSTY_LOG=y` is never taken there (a promptless tristate,
+`default m`). The real 1.3.4 Pro kernel (6.18.67, the objects' `.config` and its config directory's are the same)
+passes; without the two options it is refused.
+
 ## Updating on the device
 
 ### 32. Old kernels, an idle IPA, and an update that ended in Android
