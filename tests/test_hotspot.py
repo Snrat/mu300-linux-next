@@ -71,11 +71,14 @@ class HotspotModule(unittest.TestCase):
         self.assertNotRegex(script.read_text(encoding='utf-8'),r"'/(etc|run|tmp)/")
         real=(LIB/'hotspot.uc').read_text(encoding='utf-8')
         self.assertIn("'/etc/mu300/wifi-client-had-ap'",real)
+        # its only path on the host, and never in double quotes, which tests/hotspot.uc requires of a test's copy
+        self.assertNotRegex(real.replace("'/etc/mu300/wifi-client-had-ap'",''),r"'/(etc|run|tmp)/")
+        self.assertNotIn('wifi-client-had-ap"',real)
 
-        def naming(record):  # a copy of the module whose record is that one
-            text=real.replace("'/etc/mu300/wifi-client-had-ap'",json.dumps(str(record)))
-            self.assertIn(json.dumps(str(record)),text)
-            self.assertNotRegex(text,r"'/(etc|run|tmp)/")
+        def naming(record,quote='"'):  # a copy of the module whose record is that one; in single quotes, as the real
+            # module has it, the copy is a plain one moved elsewhere
+            text=real.replace("'/etc/mu300/wifi-client-had-ap'",quote+str(record)+quote)
+            self.assertIn(quote+str(record)+quote,text)
             return text
 
         plain={k:v for k,v in os.environ.items() if k!='TEST_ROOT'}
@@ -101,12 +104,16 @@ class HotspotModule(unittest.TestCase):
                     self.assertFalse((root/'wifi-client-had-ap').exists())
             # it stops before anything without a test root, and with one whose module copy is not the one imported
             # (by hand with the real module, also when the imported copy names the record there) or does not name
-            # the record there (a plain copy of the real module): here the other copy's record, in host/, stands in
-            # for the host's /etc/mu300/wifi-client-had-ap
-            host=root/'host'
-            host.mkdir()
-            other=naming(host/'wifi-client-had-ap')
-            (host/'hotspot.uc').write_text(other,encoding='utf-8')
+            # the record there in double quotes. Here the other copy stands in for the real module: a plain copy
+            # whose record, in host/, stands in for the host's /etc/mu300/wifi-client-had-ap. The path of host/ ends
+            # in that of mu300/, as /etc/mu300 ends in /mu300: the copy stops in either as TEST_ROOT
+            mu300=root/'mu300'
+            host=root.joinpath('host',*mu300.parts[1:])
+            for d in (host,mu300):
+                d.mkdir(parents=True)
+            other=naming(host/'wifi-client-had-ap',"'")
+            for d in (host,mu300):
+                (d/'hotspot.uc').write_text(other,encoding='utf-8')
             # a relative entry: the import resolves it from the directory of the script's path as given, where the
             # other copy is. Split: not from the cwd, where TEST_ROOT and its copy are. Link: not from the directory
             # of the symlink's target either, and with no such directory in the cwd, the next entry is TEST_ROOT's
@@ -120,10 +127,16 @@ class HotspotModule(unittest.TestCase):
             shutil.copy(script,link/'target/test.uc')
             (link/'via/test.uc').symlink_to(link/'target/test.uc')
             (link/'via/m/hotspot.uc').write_text(other,encoding='utf-8')
-            # an entry with two stars: the import replaces only the first, so star/hotspot/*.uc names no file
-            star=root/'star/hotspot'
-            star.mkdir(parents=True)
-            (star/'hotspot.uc').write_text(naming(star/'wifi-client-had-ap'),encoding='utf-8')
+            # an entry with two stars: the import replaces only the first, so star/hotspot/*.uc names no file and
+            # lit*/hotspot/*.uc names a file called *.uc, a plain copy. A check that replaced both stars when looking
+            # (lit2) or when naming what it found (lit) would pass a run that imports it
+            star,lit,lit2=root/'star/hotspot',root/'lit/hotspot',root/'lit2/hotspot'
+            for d in (star,lit,lit2):
+                d.mkdir(parents=True)
+            for d in (star,lit):
+                (d/'hotspot.uc').write_text(naming(d/'wifi-client-had-ap'),encoding='utf-8')
+            for d in (lit,lit2):
+                (d/'*.uc').write_text(other,encoding='utf-8')
 
             def left():  # the libuci directories and records in the temporary directory
                 return sorted(str(p.relative_to(root)) for p in root.rglob('*')
@@ -133,9 +146,14 @@ class HotspotModule(unittest.TestCase):
                    ([f'{host}/*.uc',f'{root}/*.uc'],root,module,None,script),
                    ([f'{root}/*.uc'],root,other,None,script),
                    ([f'{root}/*.uc'],host,other,None,script),
+                   ([f'{host}/*.uc'],host,module,None,script),
+                   ([f'{mu300}/*.uc'],mu300,module,None,script),
                    (['m/*.uc'],'m',module,split/'cwd',split/'script/test.uc'),
                    (['m/*.uc',f'{link}/target/m/*.uc'],link/'target/m',module,link,link/'via/test.uc'),
-                   ([f'{root}/star/*/*.uc',f'{host}/*.uc'],star,module,None,script))
+                   ([f'{root}/star/*/*.uc',f'{host}/*.uc'],star,module,None,script),
+                   ([f'{root}/lit/*/*.uc'],lit,module,None,script),
+                   ([f'{root}/lit2/*/*.uc',f'{root}/*.uc'],root,module,None,script))
+            stand_in=str((host/'wifi-client-had-ap').relative_to(root))
             for entries,test_root,copy,cwd,target in cases:
                 with self.subTest(entries=entries,test_root=test_root,plain_copy=copy is other,cwd=cwd,target=target):
                     for p in left():
@@ -145,4 +163,4 @@ class HotspotModule(unittest.TestCase):
                     r=run(entries,test_root,cwd,target)
                     self.assertNotEqual(r.returncode,0)
                     self.assertIn('FAIL TEST_ROOT/hotspot.uc' if test_root else 'FAIL TEST_ROOT (run through',r.stderr)
-                    self.assertEqual(left(),['host/wifi-client-had-ap'])
+                    self.assertEqual(left(),[stand_in])
