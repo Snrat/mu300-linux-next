@@ -81,7 +81,10 @@ return view.extend({
 			M.confirmBox('清空本地短信池', '只删本地文件，SIM 上的不动。', { danger: true, okText: '清空' })
 				.then(function(go) {
 					if (!go) return;
-					L.resolveDefault(M.callSmsDel('all')).then(function() { self.sel = null; self.reload(); });
+					L.resolveDefault(M.callSmsDel('all'), null).then(function(r) {
+						if (!r || !r.ok) self.note(M.translate('删除失败') + (r && r.error ? ': ' + r.error : ''), 'error');
+						self.sel = null; self.reload();
+					});
 				});
 		};
 		this.Q('sms-send').onclick = function() { self.send(); };
@@ -95,22 +98,25 @@ return view.extend({
 		});
 	},
 
-	/* 删除走气泡右上角的垃圾桶图标，多选对话框区分「仅本地 / 本地+SIM」 */
+	/* 删除走气泡右上角的垃圾桶图标，多选对话框区分「仅本地 / 本地+SIM」。
+	 * rpcd 失败时回 ok:0（数字），RPC 本身被拒绝也是失败：两种都提示，不显示成已删除 */
 	delMsg: function(id) {
 			var self = this;
+			var failed = function(why) { self.note(M.translate('删除失败') + (why ? ': ' + why : ''), 'error'); };
 			M.choiceBox('删除这条短信', '删除后不可恢复。',
 				[ { label: '取消', value: null },
 				  { label: '仅删本地', value: 'local' },
 				  { label: '本地 + SIM', value: 'sim', danger: true } ])
 				.then(function(choice) {
 					if (!choice) return;
-					L.resolveDefault(M.callSmsDel(id, choice === 'sim')).then(function(r) {
-						r = r || {};
-						if (r.ok === false) { self.note(M.translate('删除失败') + (r.error ? ': ' + r.error : ''), 'error'); return; }
+					var sim = choice === 'sim';
+					return Promise.resolve().then(function() { return M.callSmsDel(id, sim); }).then(function(r) {
+						if (!r || !r.ok) { failed(r && r.error); return; }
 						delete self.cache[id];
-						self.note(choice === 'sim' ? '已删除（本地 + SIM）' : '已删除（仅本地）', 'success');
+						/* sim:'absent'：SIM 上本来就没有（通常已被自动归档清走），只删了本地 */
+						self.note(!sim ? '已删除（仅本地）' : r.sim === 'absent' ? 'SIM 上没有这条短信，已删除本地副本' : '已删除（本地 + SIM）', 'success');
 						self.reload();
-					});
+					}, function(e) { failed(e && e.message); });
 				});
 		},
 

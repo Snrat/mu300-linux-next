@@ -49,6 +49,10 @@ Configure `/etc/config/unisoc_modem`:
 The SMS page uses `sms_command`, whose CLI contract is the existing
 `mu300-sms` interface: `list`, `show`, `send`, `delete` and `sync`. This keeps
 SIM storage details out of LuCI and lets each firmware supply its own adapter.
+"Local + SIM" runs `delete ID --sim`; a non-zero exit keeps the local copy and
+the page shows the last output line as the reason. On success the page tells
+`SIM: deleted ...` (the SIM copy was removed) from `... is not on the SIM`
+(nothing was left there); an adapter that prints neither is shown as deleted.
 
 ## SMS forwarding
 

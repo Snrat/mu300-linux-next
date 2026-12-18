@@ -94,7 +94,7 @@ class TextModeDecoder(ShellTest):
             self.skipTest('needs busybox awk, mawk or gawk')
         source = SMS.read_text(encoding='utf-8')
         start = source.index('ucs2_to_esc() {')
-        # the production function, called the way cmd_sync and sim_delete_unlocked call it
+        # the production function, called the way cmd_sync and sim_text_fingerprint call it
         self.code = (source[start:source.index('\n}\n', start) + 3] +
                      'printf \'%b\' "$(printf \'%s\\n\' "$1" | ucs2_to_esc)"\n')
 
@@ -131,6 +131,8 @@ class TextModeSync(ShellTest):
                   """  'AT+CPMS="SM"') printf '+CPMS: 1,50,0,0,0,0\\nOK\\n' ;;\n"""
                   """  'AT+CMGF=1') printf 'OK\\n' ;;\n"""
                   f"""  'AT+CMGL="ALL"') printf '%s\\n%s\\nOK\\n' '{header}' '{body}' ;;\n"""
+                  # delete --sim re-reads the entry it matched before deleting it
+                  f"""  'AT+CMGR=3') printf '%s\\n%s\\nOK\\n' '{header.replace('+CMGL: 3,', '+CMGR: ')}' '{body}' ;;\n"""
                   """  'AT+CMGD=3') printf '%s\\n' "$3" >> "$STUBLOG/deleted"; printf 'OK\\n' ;;\n"""
                   """  *) printf 'ERROR\\n' ;;\n"""
                   'esac')

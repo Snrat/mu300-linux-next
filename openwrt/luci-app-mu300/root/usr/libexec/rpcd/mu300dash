@@ -404,21 +404,37 @@ m_sms_send() {
 }
 
 m_sms_delete() {
-    local id sim
+    local id sim out rc err state
     id=$(inp '@.id')
     sim=$(inp '@.sim')
-    case "$id" in all|[0-9][0-9]*) ;; *) printf '{"ok":0,"error":"bad id"}\n'; return ;; esac
-    # sim=1 also removes the message from the SIM storage (mu300-sms delete --sim)
-    local out
+    case "$id" in all) ;; ''|*[!0-9]*) printf '{"ok":0,"error":"bad id"}\n'; return ;; esac
+    # The SMS page sends a JSON boolean (jsonfilter prints true/false); 1/0 and "1"/"0" mean the
+    # same. Anything else is refused rather than quietly treated as a local-only delete.
+    case "$sim" in
+        true|1) sim=1 ;;
+        ''|false|0) sim=0 ;;
+        *) printf '{"ok":0,"error":"bad sim"}\n'; return ;;
+    esac
+    # sim=1 also removes the message from the SIM storage (mu300-sms delete --sim). A failed SIM
+    # deletion keeps the local copy and is reported, never downgraded to a local-only delete.
     if [ "$sim" = 1 ]; then
-        out=$("$SMS" delete "$id" --sim 2>&1)
+        out=$("$SMS" delete "$id" --sim 2>&1); rc=$?
     else
-        out=$("$SMS" delete "$id" 2>&1)
+        out=$("$SMS" delete "$id" 2>&1); rc=$?
     fi
-    if [ $? = 0 ]; then
+    if [ "$rc" != 0 ]; then
+        err=$(printf '%s\n' "$out" | tail -n1)
+        printf '{"ok":0,"error":"%s"}\n' "$(esc_ml "${err:-调用失败}")"
+    elif [ "$sim" = 0 ]; then
         printf '{"ok":1}\n'
     else
-        printf '{"ok":0,"error":"%s"}\n' "$(esc_ml "$(printf '%s\n' "$out" | tail -n1)")"
+        # "deleted" or "absent" (it was no longer on the SIM); "done" for an adapter that says neither
+        case $out in
+            *'SIM: deleted '*) state=deleted ;;
+            *'is not on the SIM'*) state=absent ;;
+            *) state=done ;;
+        esac
+        printf '{"ok":1,"sim":"%s"}\n' "$state"
     fi
 }
 

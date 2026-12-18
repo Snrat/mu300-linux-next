@@ -1332,6 +1332,8 @@ var DASH_I18N = {
 	'删除失败': ['Delete failed', 'Silme başarısız'],
 	'已删除': ['Deleted', 'Silindi'],
 	'已删除（仅本地）': ['Deleted (local only)', 'Silindi (yalnızca yerel)'],
+	'已删除（本地 + SIM）': ['Deleted (local + SIM)', 'Silindi (yerel + SIM)'],
+	'SIM 上没有这条短信，已删除本地副本': ['The message is not on the SIM; the local copy was deleted', 'Mesaj SIM’de yok; yerel kopya silindi'],
 	'删除': ['Delete', 'Sil'],
 	'号码和内容都要填': ['Enter both a number and a message', 'Numara ve mesaj girin'],
 	'发送中': ['Sending', 'Gönderiliyor'],

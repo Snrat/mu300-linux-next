@@ -5,7 +5,7 @@
 #   mu300-sms list [PAGE]        newest first, MU300_SMS_PAGE per page (default 10)
 #   mu300-sms show ID            whole message (marks a received one read)
 #   mu300-sms send NUM TEXT...   UCS-2 PDU submit, so non-ASCII travels correctly
-#   mu300-sms delete ID|all      pool entry only; --sim also CMGDs the matching SIM slot
+#   mu300-sms delete ID|all      pool entry only; --sim also deletes its SIM copy (every part)
 #   mu300-sms mark ID read|unread
 #   mu300-sms sync               pull everything AT+CMGL lists into the pool
 # All AT traffic goes through mu300-atd (via mu300-at); the AT channel is never opened here.
@@ -376,6 +376,23 @@ parse_cmgr() {  # parse_cmgr INDEX
     '
 }
 
+# PDU-mode AT+CMGL=4: a "+CMGL: idx,stat,[alpha],length" header, then the PDU on its own line.
+# Prints "idx<TAB>stat<TAB>pdu" per record; URC lines between records are ignored.
+parse_cmgl_pdu() {
+    awk '
+        /^\+CMGL: *[0-9]+,[0-3],/ {
+            h=$0; sub(/^\+CMGL: */, "", h)
+            split(h, a, ","); idx=a[1]; stat=a[2]; next
+        }
+        /^[0-9A-Fa-f]+$/ { if (idx != "") { print idx "\t" stat "\t" $0; idx="" } }
+    '
+}
+
+# The PDU line of one PDU-mode AT+CMGR reply, or nothing.
+pdu_of_cmgr() {
+    awk '/^\+CMGR:/ { seen=1; next } seen && /^[0-9A-Fa-f]+$/ { print; exit }'
+}
+
 select_storage() {
     local s reply line used total best= cache=${MU300_SMS_STORE_CACHE:-/run/mu300-sms-store}
     if [ -s "$cache" ]; then
@@ -704,13 +721,7 @@ cmd_archive_sim() {
     printf '%s\n' "$reply" | grep -q '^OK' || die "SIM PDU listing was incomplete"
     tmp=$(mktemp "${TMPDIR:-/tmp}/mu300-sms.XXXXXX") || die mktemp
     sorted=$(mktemp "${TMPDIR:-/tmp}/mu300-sms.XXXXXX") || { rm -f "$tmp"; die mktemp; }
-    printf '%s\n' "$reply" | awk '
-        /^\+CMGL: *[0-9]+,[0-3],/ {
-            h=$0; sub(/^\+CMGL: */, "", h)
-            split(h, a, ","); idx=a[1]; stat=a[2]; next
-        }
-        /^[0-9A-Fa-f]+$/ { if (idx != "") { print idx "\t" stat "\t" $0; idx="" } }
-    ' > "$tmp"
+    printf '%s\n' "$reply" | parse_cmgl_pdu > "$tmp"
     sort -rn "$tmp" > "$sorted"
     planned=$(wc -l < "$sorted" | tr -d ' ')
     [ "$planned" -ge "$used" ] || { rm -f "$tmp" "$sorted"; die "SIM listing omitted stored messages; nothing deleted"; }
@@ -722,7 +733,7 @@ cmd_archive_sim() {
         # Re-read the slot just before deletion; a concurrent arrival or user
         # action must not turn an old listing into deletion of another message.
         reply=$(at "AT+CMGR=$idx" 6) || break
-        check=$(printf '%s\n' "$reply" | awk '/^\+CMGR:/ { seen=1; next } seen && /^[0-9A-Fa-f]+$/ { print; exit }')
+        check=$(printf '%s\n' "$reply" | pdu_of_cmgr)
         [ "$check" = "$pdu" ] || break
         hash=$(printf '%s' "$pdu" | md5sum | cut -d' ' -f1)
         archive=$POOL/archive/$hash.pdu
@@ -912,8 +923,10 @@ cmd_delete() {
     }
     if [ "$what" = all ]; then
         for id in $(ids_newest_first); do
-            [ "$wantsim" = true ] && sim_delete "$id" || [ "$wantsim" = false ] ||
-                die "SIM deletion failed for $id; remaining messages were kept"
+            if [ "$wantsim" = true ]; then
+                sim_delete "$id" ||
+                    die "SIM deletion failed for $id: $SIM_DELETE_ERROR; it and the remaining messages were kept"
+            fi
             pool_lock
             tombstone "$MSGDIR/$id"
             rm -f "$MSGDIR/$id"
@@ -928,7 +941,7 @@ cmd_delete() {
     f=$MSGDIR/$id
     [ -f "$f" ] || die "no message $what"
     if [ "$wantsim" = true ]; then
-        sim_delete "$id" || die "SIM deletion failed; local copy was kept"
+        sim_delete "$id" || die "SIM deletion failed: $SIM_DELETE_ERROR; the local copy was kept"
     fi
     pool_lock
     tombstone "$f"
@@ -937,63 +950,150 @@ cmd_delete() {
     echo "deleted $what"
 }
 
-# CMGD by index alone is dangerous (indexes shift with every deletion), so the SIM is re-listed
-# and the slot whose fingerprint matches the pool entry is the one deleted.
+# A pool record finds its SIM copy by the identity it was imported with:
+#   * PDU imports (live +CMT, archive-sim, multipart reassembly; coding pdu or raw-pdu) carry the
+#     md5 of each original PDU - the fingerprint of a single message, multipart_hashes for every
+#     part of a long one. The SIM is listed in PDU mode and every entry holding one of those PDUs
+#     is this message; nothing else is.
+#   * the text-mode sync (coding gsm/ucs2) carries md5(from|scts|body) as text mode shows them, so
+#     only the same text listing reproduces it.
+#   * a sent message (dir mo) is never written to the SIM here.
+# CMGD by index alone is dangerous (an index is reused once its message is deleted), so each entry
+# is re-read just before its CMGD and deleted only if it still holds the matched message.
+# Success prints "SIM: deleted storage index ..." or "SIM: message ID is not on the SIM"; a
+# failure leaves the reason in SIM_DELETE_ERROR.
 SMS_DELETE_PAUSED=0
+SIM_DELETE_ERROR=
+sim_fail() { SIM_DELETE_ERROR=$*; return 1; }
 sim_delete_restore() {
     [ "$SMS_DELETE_PAUSED" = 1 ] || return 0
     SMS_DELETE_PAUSED=0
     # Upgrades may leave a legacy direct-mode marker. Never re-enable unscoped
     # CMT routing after a delete; preserve the same slot-scoped receive mode.
     rm -f "$DIRECT_FLAG"
-    at 'AT+CMGF=0' 6 | grep -q '^OK' &&
-        at 'AT+CNMI=2,1,0,0,0' 6 | grep -q '^OK'
+    at 'AT+CMGF=0' 6 </dev/null | grep -q '^OK' &&
+        at 'AT+CNMI=2,1,0,0,0' 6 </dev/null | grep -q '^OK'
 }
 
 sim_delete() {
-    local rc
+    local id=$1 f=$MSGDIR/$1 kind rc
+    SIM_DELETE_ERROR=
+    [ -f "$f" ] || return 0
+    case $(hdr "$f" dir):$(hdr "$f" coding) in
+        mo:*) echo "SIM: message $id is not on the SIM (sent messages are kept only in the pool)"; return 0 ;;
+        *:pdu|*:raw-pdu) kind=pdu ;;
+        *) kind=text ;;
+    esac
     sms_op_lock
     if [ -n "${MU300_SIM_SLOT:-}" ] || [ -f "$DIRECT_FLAG" ]; then
-        if ! at 'AT+CNMI=2,1,0,0,0' 6 | grep -q '^OK'; then
+        if ! at 'AT+CNMI=2,1,0,0,0' 6 </dev/null | grep -q '^OK'; then
             sms_op_unlock
+            sim_fail "the modem refused AT+CNMI=2,1,0,0,0; nothing deleted"
             return 1
         fi
         SMS_DELETE_PAUSED=1
     fi
-    sim_delete_unlocked "$@"
+    if [ "$kind" = pdu ]; then sim_delete_pdu "$id" "$f"; else sim_delete_text "$id" "$f"; fi
     rc=$?
-    sim_delete_restore || rc=1
+    if ! sim_delete_restore; then
+        [ "$rc" != 0 ] || SIM_DELETE_ERROR="the SIM side finished, but AT+CMGF=0/AT+CNMI could not restore the receive mode"
+        rc=1
+    fi
     sms_op_unlock
     return "$rc"
 }
-sim_delete_unlocked() {
-    local id=$1 f=$MSGDIR/$id want simidx reply idx stat oa scts body fpid
-    [ -f "$f" ] || return 0
-    want=$(hdr "$f" fingerprint)
-    reply=$(sim_list) || return 0
-    simidx=""
-    while IFS="$(printf '\t')" read -r idx stat oa scts body; do
-        [ "$idx" = "" ] && continue
-        body=$(printf '%s' "$body" | tr '\001' '\n')
-        case $body in
-            *[!0-9A-Fa-f]*|"") ;;
-            *) [ $(( ${#body} % 4 )) -eq 0 ] && body=$(printf '%b' "$(printf '%s\n' "$body" | ucs2_to_esc)") ;;
-        esac
-        oa=$(peer_decode "$oa")
-        [ "$(fingerprint "$oa" "$scts" "$body")" = "$want" ] && { simidx=$idx; break; }
-    done <<EOF
-$(printf '%s\n' "$reply" | tr -d '\r')
-EOF
-    if [ -z "$simidx" ]; then
-        echo "message $id is not on the SIM (already gone, or never stored there)" >&2
-        return 1
+
+sim_delete_pdu() {
+    local id=$1 f=$2 want reply used listing listed matches idx stat pdu hash check deleted=
+    want=$(hdr "$f" multipart_hashes)
+    [ -n "$want" ] || want=$(hdr "$f" fingerprint)
+    [ -n "$want" ] || { sim_fail "message $id has no PDU fingerprint"; return 1; }
+    want=" $want "
+    # The same storage, commands and order archive-sim uses on this AT owner.
+    reply=$(at 'AT+CPMS="SM"' 6 </dev/null) || { sim_fail "cannot select SIM storage"; return 1; }
+    printf '%s\n' "$reply" | grep -q '^OK' || { sim_fail "SIM storage was refused"; return 1; }
+    used=$(printf '%s\n' "$reply" | awk -F'[,:]' '/^\+CPMS:/ { gsub(/ /,"",$2); print $2; exit }')
+    case $used in ''|*[!0-9]*) sim_fail "SIM capacity response was invalid"; return 1 ;; esac
+    record_storage SM "$reply"
+    matches=
+    if [ "$used" -gt 0 ]; then
+        reply=$(at 'AT+CMGF=0' 6 </dev/null) && printf '%s\n' "$reply" | grep -q '^OK' ||
+            { sim_fail "PDU mode was refused; nothing deleted"; return 1; }
+        reply=$(at 'AT+CMGL=4' 20 </dev/null) && printf '%s\n' "$reply" | grep -q '^OK' ||
+            { sim_fail "the SIM PDU listing failed; nothing deleted"; return 1; }
+        # highest index first, as archive-sim deletes
+        listing=$(printf '%s\n' "$reply" | parse_cmgl_pdu | sort -rn)
+        listed=$(printf '%s\n' "$listing" | grep -c .)
+        [ "$listed" -ge "$used" ] ||
+            { sim_fail "the SIM listing showed $listed of $used stored messages; nothing deleted"; return 1; }
+        matches=$(printf '%s\n' "$listing" | while IFS="$(printf '\t')" read -r idx stat pdu; do
+            [ -n "$idx" ] || continue
+            hash=$(printf '%s' "$pdu" | md5sum | cut -d' ' -f1)
+            case $want in *" $hash "*) printf '%s\t%s\n' "$idx" "$pdu" ;; esac
+        done)
     fi
-    if at "AT+CMGD=$simidx" 6 | grep -q '^OK'; then
-        echo "deleted SIM slot $simidx for message $id"
+    if [ -z "$matches" ]; then
+        echo "SIM: message $id is not on the SIM"
         return 0
     fi
-    echo "mu300-sms: modem refused to delete SIM slot $simidx" >&2
-    return 1
+    while IFS="$(printf '\t')" read -r idx pdu; do
+        [ -n "$idx" ] || continue
+        reply=$(at "AT+CMGR=$idx" 6 </dev/null) ||
+            { sim_fail "cannot re-read SIM storage index $idx${deleted:+ (already deleted:$deleted)}"; return 1; }
+        check=$(printf '%s\n' "$reply" | pdu_of_cmgr)
+        [ "$check" = "$pdu" ] ||
+            { sim_fail "SIM storage index $idx changed before it could be deleted and was kept${deleted:+ (already deleted:$deleted)}"; return 1; }
+        reply=$(at "AT+CMGD=$idx" 6 </dev/null)
+        printf '%s\n' "$reply" | grep -q '^OK' ||
+            { sim_fail "the modem refused to delete SIM storage index $idx${deleted:+ (already deleted:$deleted)}"; return 1; }
+        deleted="$deleted $idx"
+    done <<EOF
+$matches
+EOF
+    reply=$(at 'AT+CPMS="SM"' 6 </dev/null 2>/dev/null || true)
+    record_storage SM "$reply"
+    echo "SIM: deleted storage index$deleted for message $id"
+}
+
+# The identity cmd_sync gives a text-mode listing record (body newlines as \001).
+sim_text_fingerprint() {  # sim_text_fingerprint OA SCTS BODY
+    local oa body
+    body=$(printf '%s' "$3" | tr '\001' '\n')
+    case $body in
+        *[!0-9A-Fa-f]*|"") ;;
+        *) [ $(( ${#body} % 4 )) -eq 0 ] && body=$(printf '%b' "$(printf '%s\n' "$body" | ucs2_to_esc)") ;;
+    esac
+    oa=$(peer_decode "$1")
+    fingerprint "$oa" "$2" "$body"
+}
+
+sim_delete_text() {
+    local id=$1 f=$2 want listing simidx= reply rec idx stat oa scts body
+    want=$(hdr "$f" fingerprint)
+    [ -n "$want" ] || { sim_fail "message $id has no fingerprint"; return 1; }
+    listing=$(sim_list) || { sim_fail "cannot list the SIM storage; nothing deleted"; return 1; }
+    while IFS="$(printf '\t')" read -r idx stat oa scts body; do
+        [ -n "$idx" ] || continue
+        [ "$(sim_text_fingerprint "$oa" "$scts" "$body")" = "$want" ] && { simidx=$idx; break; }
+    done <<EOF
+$(printf '%s\n' "$listing" | tr -d '\r')
+EOF
+    if [ -z "$simidx" ]; then
+        echo "SIM: message $id is not on the SIM"
+        return 0
+    fi
+    reply=$(at "AT+CMGR=$simidx" 6 </dev/null) || { sim_fail "cannot re-read SIM storage index $simidx"; return 1; }
+    rec=$(printf '%s\n' "$reply" | tr -d '\r' | parse_cmgr "$simidx")
+    [ -n "$rec" ] || { sim_fail "SIM storage index $simidx changed before it could be deleted and was kept"; return 1; }
+    IFS="$(printf '\t')" read -r idx stat oa scts body <<EOF
+$rec
+EOF
+    [ "$(sim_text_fingerprint "$oa" "$scts" "$body")" = "$want" ] ||
+        { sim_fail "SIM storage index $simidx changed before it could be deleted and was kept"; return 1; }
+    reply=$(at "AT+CMGD=$simidx" 6 </dev/null)
+    printf '%s\n' "$reply" | grep -q '^OK' ||
+        { sim_fail "the modem refused to delete SIM storage index $simidx"; return 1; }
+    echo "SIM: deleted storage index $simidx for message $id"
 }
 
 usage() {
@@ -1001,7 +1101,7 @@ usage() {
 usage: mu300-sms list [PAGE]     paged inbox, newest first (MU300_SMS_PAGE per page, default 10)
        mu300-sms show ID         the whole message; marks a received one read
        mu300-sms send NUM TEXT   UCS-2 submit (non-ASCII travels correctly)
-       mu300-sms delete ID|all   pool only; --sim also deletes the matching SIM slot
+       mu300-sms delete ID|all   pool only; --sim also deletes its SIM copy (every part)
        mu300-sms mark ID read|unread
        mu300-sms sync            pull everything AT+CMGL lists into the pool
        mu300-sms import-pdu FILE  save a persisted +CMT PDU before acknowledging it

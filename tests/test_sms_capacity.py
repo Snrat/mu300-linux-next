@@ -174,10 +174,12 @@ esac
             flag = temp / 'direct.flag'
             flag.touch()
             modem = temp / 'mu300-at'
+            # one stored message the PDU listing then refuses to show
             modem.write_text('''#!/bin/sh
 printf '%s\\n' "$3" >> "$SMS_MOCK_LOG"
 case "$3" in
-  'AT+CPMS="SM"') printf '+CPMS: 0,50,0,0,0,0\\nOK\\n' ;;
+  'AT+CPMS="SM"') printf '+CPMS: %s,50,0,0,0,0\\nOK\\n' "$SMS_MOCK_USED" ;;
+  'AT+CMGL=4') printf '+CMS ERROR: 500\\n' ;;
   *) printf 'OK\\n' ;;
 esac
 ''', encoding='utf-8')
@@ -185,18 +187,34 @@ esac
             log = temp / 'at.log'
             env = dict(os.environ, PATH=f'{tmp}:{os.environ["PATH"]}',
                        MU300_SMS_POOL=str(pool), MU300_SMS_PDU_AWK=str(PDU_AWK),
-                       MU300_SMS_DIRECT_FLAG=str(flag), SMS_MOCK_LOG=str(log))
+                       MU300_SMS_DIRECT_FLAG=str(flag), SMS_MOCK_LOG=str(log), SMS_MOCK_USED='1',
+                       MU300_SMS_OP_LOCK=str(temp / 'op.lock'))
             saved = subprocess.run([str(SMS), 'import-pdu', str(raw)], env=env,
                                    capture_output=True, text=True)
             self.assertEqual(saved.returncode, 0, saved.stderr)
             result = subprocess.run([str(SMS), 'delete', '1', '--sim'], env=env,
                                     capture_output=True, text=True)
             self.assertNotEqual(result.returncode, 0)
+            self.assertIn('the local copy was kept', result.stderr)
             self.assertTrue((pool / 'msg/000001').exists())
             self.assertFalse(flag.exists())
             commands = log.read_text().splitlines()
             self.assertEqual(commands[0], 'AT+CNMI=2,1,0,0,0')
+            self.assertNotIn('AT+CMGD=', ' '.join(commands))
             self.assertEqual(commands[-2:], ['AT+CMGF=0', 'AT+CNMI=2,1,0,0,0'])
+            # nothing stored on the SIM: the message is reported as not there and deleted
+            # locally, and the marker is retired on that path too
+            flag.touch()
+            log.unlink()
+            env['SMS_MOCK_USED'] = '0'
+            result = subprocess.run([str(SMS), 'delete', '1', '--sim'], env=env,
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('SIM: message 000001 is not on the SIM', result.stdout)
+            self.assertFalse((pool / 'msg/000001').exists())
+            self.assertFalse(flag.exists())
+            self.assertEqual(log.read_text().splitlines(),
+                             ['AT+CNMI=2,1,0,0,0', 'AT+CPMS="SM"', 'AT+CMGF=0', 'AT+CNMI=2,1,0,0,0'])
 
     def test_sim_delete_failure_is_not_downgraded_to_local_delete(self):
         rpc = RPC.read_text(encoding='utf-8')
@@ -220,6 +238,7 @@ case "$3" in
   'AT+CPMS="SM"') printf '+CPMS: 50,50,0,0,0,0\\nOK\\n' ;;
   'AT+CMGF=1') printf 'OK\\n' ;;
   'AT+CMGL="ALL"') printf '+CMGL: 3,"REC READ","''' + hex_phone + '''",,"26/10/07,12:00:00+08"\\nhello\\nOK\\n' ;;
+  'AT+CMGR=3') printf '+CMGR: "REC READ","''' + hex_phone + '''",,"26/10/07,12:00:00+08"\\nhello\\nOK\\n' ;;
   'AT+CMGD=3')
     printf '%s\\n' "$3" >> "$SMS_MOCK_LOG"
     if [ "$SMS_MOCK_FAIL_DELETE" = 1 ]; then printf '+CMS ERROR: 500\\n'; else printf 'OK\\n'; fi ;;
