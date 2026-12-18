@@ -2074,3 +2074,102 @@ up，down 会把接口的 autostart 置为否，up 才恢复。
 
 所以要重做的是基带侧的上下文和数据通路绑定，只开关主机侧网卡不够；原地更新的旧代码遇到这种情况会
 一直不通。这是报告者的设备和发行版，不是 Fusion；Fusion 设备上还没遇到过真实的换地址。
+
+## 2026-12-18：升级软件包时，构建容器里跑了它们的 uci-defaults（odhcpd 2026.12.14 暂缓的原因）
+
+fusion-1.3.4 打包时，软件源里的 odhcpd-ipv6only 2026.12.14~f2d9ebda 被暂缓。原因不在 odhcpd 本身，在 MU300 的构建步骤：
+`openwrt/build-rootfs.sh` 在构建容器里执行 `apk upgrade`，软件包脚本照常运行。容器的 `/` 就是 OpenWrt 根，
+`IPKG_INSTROOT` 为空，于是 OpenWrt 的 `default_postinst` 按“在运行的设备上升级”处理：把被升级包的
+`/etc/uci-defaults/*` 逐个 source 一遍，成功后删掉。15_odhcpd 在容器里找不到 `/etc/board.json`，lan 的
+protocol 读出来是空的，就写入 `dhcp.lan.dhcpv4/dhcpv6/ra='disabled'` 并删掉自己。90-mu300 不设 dhcpv4，
+新装或恢复出厂后 USB 和热点的客户端就拿不到 IPv4 地址。U30 Pro/F50 Pro 的 `u30pro-package.py` 一直用
+`--scripts=no` 升级，不受影响。
+
+**证据**（2026-12-18，WSL 构建机）：在 `mu300-openwrt-base:25.12.6` 容器里按 build-rootfs.sh 的顺序重放
+（同样的 `apk add`、Aurora、删掉整盘升级包），去掉 odhcpd 暂缓后各做一次升级：脚本开着的、`--scripts=no` 的，
+比较两边整个根的清单（路径、链接、文件哈希；/proc、/sys、/dev、/tmp、/run、/var 除外）。重放计划里的 35 个升级包中带
+uci-defaults 的有 4 个，差别只有这些：
+
+| | 脚本开着（1.3.4 及以前） | `--scripts=no` |
+|---|---|---|
+| uci-defaults | 15_odhcpd、30_luci-theme-bootstrap、50_luci-mod-admin-full（属于 luci-mod-network）、00_uhttpd_ubus 在构建里执行并删除 | 4 个都留在镜像里 |
+| `/etc/config/dhcp` | 被 15_odhcpd 改写：lan 的 dhcpv4/dhcpv6/ra 为 disabled，加了 odhcpd 节 | 不变（a3ab720d…） |
+| `/etc/config/luci` | 加了 themes.Bootstrap* 和 diag 节 | 不变，首次启动时再加 |
+| `/etc/config/uhttpd` | luci-base 的升级脚本加上 `ucode_prefix`（`/cgi-bin/luci=…/uhttpd.uc`），提交后重载 uhttpd（容器里因此生成了密钥对），配置被 uci 改写；随后 uhttpd r3 的新配置因“已修改”另存为 `uhttpd.apk-new`（build-rootfs.sh 后面会删掉它和密钥） | uhttpd r3 自带的配置（新密钥默认 P-384），没有 `ucode_prefix`；ubus_prefix 由首次启动的 00_uhttpd_ubus 设置 |
+
+其余文件完全相同：用户和组、alternatives 链接、rc.d 链接都一样。升级时 `PKG_UPGRADE=1`，
+`default_postinst` 对 init 脚本只 start，不 enable；这两个容器里的 start 都因为没有 ubus 而失败。
+
+**选法**：升级时关掉软件包脚本，和 `u30pro-package.py` 一致；再补上镜像需要、而脚本原本会做的事：
+新版本在 `*.rusers` 里要求的用户（`add_group_and_user`），以及已有的 `package-upgrades.py alternatives`。
+没有选“先保存、升级后放回被消耗的 uci-defaults”：放回文件不能撤销脚本已经写进配置的改动，15_odhcpd
+在首次启动时看到已有的 `dhcp.odhcpd` 节，只会走迁移分支，dhcpv4 仍然是 disabled；如果连配置一起放回，
+uhttpd、LuCI 的结果和关掉脚本相同，只是还留着旧的 uhttpd 配置。`package-upgrades.py record`（两条构建
+路径都会调用）现在会检查：被升级包列出的 uci-defaults 不在根里，构建就停下。
+
+构建出的镜像里，34 个升级包的 post-upgrade 脚本除去 OpenWrt 的模板（`add_group_and_user`、`default_postinst`）外，
+另有的内容如下：
+- LuCI 各包：只在 `IPKG_INSTROOT` 为空时清缓存、重载 rpcd，在容器里没有作用。
+- uhttpd-mod-ubus：只在 `IPKG_INSTROOT` 为空时重载 uhttpd。
+- luci-base：上表那段 `ucode_prefix`。它判断的是 `PKG_INSTROOT`（上游的笔误，所以总会执行）。uhttpd 的 init 只在有
+  `/usr/lib/uhttpd_ucode.so`（uhttpd-mod-ucode）时才用 `ucode_prefix`，镜像没有装这个包，所以新旧镜像的 LuCI 都由 CGI
+  `/www/cgi-bin/luci` 提供。官方 25.12.6 根和 Pro 的根同样没有这一项。用户以后自己装 uhttpd-mod-ucode 时，
+  要自己加上 `ucode_prefix`，这与官方镜像相同。
+
+所以关掉脚本后需要补做的只有用户和 alternatives。
+
+**LuCI 和 Aurora**：30_luci-theme-bootstrap 在首次启动时没有 `PKG_UPGRADE`。如果 luci.themes.Bootstrap
+不存在，它会登记三个 Bootstrap 主题，并把 mediaurlbase 设成 bootstrap。
+- 新装或恢复出厂：90-mu300 排在它后面。`first_setup=1` 时会把 mediaurlbase 设回 `/luci-static/aurora`，
+  所以最终仍是 Aurora。
+- 保留 /etc/config 的更新：以前的镜像都在构建时登记过 Bootstrap，配置里已经有这一节，脚本什么也不改。
+- build-rootfs.sh:316 的检查读的是 Aurora 包在 `apk add`（脚本开着）时写入的 mediaurlbase，不受影响。
+- 50_luci-mod-admin-full 只在 diag 节不存在时写入，首次启动的结果和构建时相同。
+- `apk add` 新装的包（例如 luci-i18n-*、Aurora、dnsmasq-full）仍在构建时运行脚本，这次没有改动。
+
+**镜像检查**：1.3.4 的 MU300 根上，`tests/test_package_upgrades.py` 的 ImageRoot（`MU300_IMAGE_ROOT`）检出
+luci-mod-network、luci-theme-bootstrap、uhttpd-mod-ubus 三个包的 uci-defaults 缺失。odhcpd 因为暂缓而没有升级，
+所以 15_odhcpd（74127917…）和 dhcp（a3ab720d…）都还在。
+
+**按发布方式构建**（2026-12-18，`build-release.py package --profiles mu300-6.18`，提交 e4baba1f，复用 1.3.4 的内核和模块）：
+- 原来的 odhcpd 暂缓去掉后，构建停在 check，计划中只有 odhcpd-ipv6only 一项没有审阅。用这个计划
+  `refresh --write` 后重新构建，34 个审阅过的升级全部完成，`record` 的检查也通过了。
+- 镜像里 odhcpd-ipv6only 为 2026.12.14~f2d9ebda-r1，15_odhcpd 为 74127917…，dhcp 为 a3ab720d…，
+  ImageRoot 两项通过。没有 `.apk-new`，也没有密钥对。
+- 与 fusion-1.3.4 的 MU300 根相比，/etc 里只有这些不同：
+  - luci（少了 Bootstrap 三项和 diag 节，首次启动时补上；diag 的主机取自 os-release 的 HOME_URL，仍是 openwrt.org）；
+  - uhttpd（见上表）；
+  - 版本文件；
+  - 多出的三个 uci-defaults。
+
+**首次启动**（`tests/test_first_boot_dhcp.py`，x86-64 的 OpenWrt 25.12.6 容器，配置同
+test_wifi_client_sharing：config_generate 的网络加上真的 90-mu300，去掉 procd-ujail，软件流量卸载关闭，
+因为 WSL 内核没有 flowtable）：board_detect 生成 board.json，`dhcp.lan.dhcpv4=server`，dnsmasq 在 LAN
+起来后约 1 到 2 秒得到 `dhcp-range=set:lan,192.168.77.100,192.168.77.249,255.255.255.0,12h`，usb0 上的客户端
+拿到 192.168.77.x 的地址。uci-defaults 全部执行完：Bootstrap 已登记，默认主题仍是 Aurora，diag 为 openwrt.org，
+uhttpd 的 ubus_prefix 为 /ubus，进程参数里有 `-u /ubus`。对照组在首次启动前，先执行镜像数据库里 odhcpd 的 post-upgrade 脚本（即旧构建步骤做的事）：
+结果是 `can't open '/etc/board.json'`、dhcpv4 为 disabled、没有 range、拿不到地址。新旧两个 odhcpd 都是这样，
+新版用的镜像在 `docker.io/openwrt/rootfs:x86-64-25.12.6` 上执行 `apk upgrade --scripts=no odhcpd-ipv6only`
+得到（localhost/openwrt-rootfs:x86-64-25.12.6-odhcpd-f2d9ebda）。
+
+**odhcpd 2026.12.14 的包测试**：test_wifi_client_sharing（InternetOnly）和 test_u30pro_relay_sharing
+（RelayInternetOnly）在旧版 5d7be43f-r1 和新版 f2d9ebda-r1 上都通过（ucode 来自 fusion-1.3.4 的 MU300 根）。
+测试在 LAN 经移动数据走 IPv6 时记录 `ip -6 neigh show proxy` 和 `ip -6 route show dev sipa_eth0`：
+- sipa_eth0 的路由两版相同：前缀路由、fe80::/64，以及 RA 给的默认路由。
+- 旧版把设备自己在 sipa_eth0 上的地址（2001:db8:c::ff:fe00:7703）代理到 br-lan，也就是在主接口上学到地址并做代理。
+  新版不再这样，与审阅过的 NDP relay 改动（bec55e1d、fec1f051、9c5b08b0、63de8a74）一致。
+- LAN 客户端的地址在两版里都在 sipa_eth0 上代理：哪一个出现在表里，取决于记录时客户端刚用过哪个地址；
+  fd66:1126:7956::1 两版都有。
+
+完整测试（快速运行器，WSL，提交 66b5af0b）：根目录 2054 项通过（跳过 52 项），Pro 286 项通过（跳过 10 项），
+Pro 发布检查 36 项全部通过。跳过的项中，ImageRoot（需要 `MU300_IMAGE_ROOT`）、wifi 和 relay 的包测试（需要
+`MU300_DEVICE_ROOT`）都已在上面单独运行。
+
+以上都是离线结果，还没有在硬件上验证。下一轮 U30 Air 要检查：
+- 新装或恢复出厂后，`uci get dhcp.lan.dhcpv4` 为 server；USB（NCM、RNDIS）和热点客户端拿到 192.168.77.x；
+  `/etc/uci-defaults` 已清空；LuCI 主题是 Aurora，主题列表里有 Bootstrap；`uci get uhttpd.main.ubus_prefix` 为 /ubus；
+  HTTPS 能打开，密钥是设备自己生成的 P-384。
+- 保留配置的更新（fusion-update）之后，dhcp、luci、uhttpd 的配置不变。
+- 移动数据 IPv6 下，客户端的全局地址能访问外网；对照记录 `ip -6 neigh show proxy` 和
+  `ip -6 route show dev sipa_eth0`；客户端 `ping -6` 设备自己的 sipa 地址（新版不再把它代理到 br-lan，
+  预计不通，需确认没有实际影响）。

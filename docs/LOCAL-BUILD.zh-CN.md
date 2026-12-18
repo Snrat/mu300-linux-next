@@ -93,6 +93,10 @@ SDK/源码缓存；staging 与日志按仓库分开。旧脚本直接执行无�
 
 - 时机：所有 `apk add`（包括本地构建的包）之后，任何改已装文件的步骤之前。
   改文件的步骤有 wifi-scripts 补丁、LuCI 策略脚本、`stage-flow-offload.py`；先改后升级的话，升级会把改过的文件覆盖回去。
+- 升级不运行软件包脚本（`apk upgrade --scripts=no`，两条路径相同）。被升级包的 `/etc/uci-defaults/*` 留到设备首次启动执行；
+  `record` 发现被升级包的 uci-defaults 不在根里就停下。MU300 构建容器里另外补上新版本要求的用户（`*.rusers`），
+  alternatives 由 `package-upgrades.py alternatives` 处理。原因见 [FINDINGS](FINDINGS.md) 2026-12-18 一节：
+  脚本在构建容器里运行时，15_odhcpd 找不到 `/etc/board.json`，会关掉 LAN 的 DHCP。
 - 不升级的包：
   - `kernel` 和 `kmod-*`：保留基础系统的内核记录，见 [自编内核的 APK 配套](NATIVE-KERNEL-APK.zh-CN.md)。
   - world 里锁定的包：本地构建的 hostapd/wpad、wifi-scripts、libiwinfo、block-mount、lpac 和 Aurora 按校验和锁定，base-files、libc 按版本锁定。

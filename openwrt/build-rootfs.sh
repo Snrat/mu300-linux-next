@@ -226,7 +226,13 @@ if [ "$FLAVOUR" = openwrt ]; then
         cp /lib/apk/db/installed "/out/$OUT.apk-installed"
         exit 1
     fi
-    apk_retry upgrade --ignore $keep >/dev/null
+    # Without package scripts, as u30pro-package.py upgrades. With them, each upgraded package ran its uci-defaults
+    # here (OpenWrt default_postinst, IPKG_INSTROOT empty in this container) and deleted them: 15_odhcpd found no
+    # /etc/board.json and disabled the DHCP of the LAN; the uhttpd restart left the new uhttpd conffile aside as
+    # .apk-new (docs/FINDINGS.md, 2026-12-18). The uci-defaults now run at the first boot (record checks they are
+    # still here); the users the new versions ask for are added below, the alternatives after the record.
+    apk_retry upgrade --scripts=no --ignore $keep >/dev/null
+    ( set +u; . /lib/functions.sh; for f in /lib/apk/packages/*.rusers; do [ ! -f "$f" ] || add_group_and_user "$f"; done ) || exit 1
     mkdir -p /usr/share/mu300
     if ! $pu record --lock /in/package-upgrades.json --root / --plan /tmp/package-upgrades.plan \
             --before /tmp/apk-installed.before --out /usr/share/mu300/package-upgrades.json; then
