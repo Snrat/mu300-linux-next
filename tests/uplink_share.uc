@@ -377,6 +377,48 @@ for (let t in [['ra', 'relay', ['relay', '600']], ['ra_lifetime', '1800', ['serv
     eq([...map(['ra', 'ra_lifetime', share.MARK], k => shared().get('dhcp', 'lan', k)), length(staged() || [])], [...t[2], null, 0],
        what + ': their value kept, nothing staged');
 }
+// someone's change that differs from what odhcpd sees while the undo fails (in the cases above theirs is empty, or a
+// set of the value shown, which stages nothing): staged before the pause, which a commit from a save directory of its
+// own takes along under the pause's values (and leaves staged); or two staged after a plain commit, under a record
+// without the changes (the record with them not written), the last the pause's own value, which such a record takes
+// for the pause's - theirs is the one before. Nothing is staged over the pause then: staged again, theirs would take
+// effect while the undo has failed (hybrid relays the carrier's router lifetime, 1800 is one). The next resume gives
+// dhcp.lan's own back with theirs, as it does without the failure: committed where that commit took it along, else
+// staged again. (T: when, the key, their changes, dhcp.lan's committed ra and ra_lifetime after it, what stays staged)
+for (let t in [['before', 'ra', ['hybrid'], ['hybrid', '600'], null], ['before', 'ra_lifetime', ['1800'], ['relay', '1800'], null],
+               ['after', 'ra', ['hybrid', 'server'], ['relay', '600'], [['set', 'lan', 'ra', 'hybrid']]],
+               ['after', 'ra_lifetime', ['1800', '0'], ['relay', '600'], [['set', 'lan', 'ra_lifetime', '1800']]]]) {
+    let what = sprintf('%s %J staged %s', t[1], t[2], t[0] == 'before' ? 'before the pause, committed from a save directory'
+                                                                       : 'after a plain commit, a record without the changes');
+    configure();
+    c = committed(); c.set('dhcp', 'lan', 'ra_lifetime', '600'); c.commit('dhcp');
+    let stage = function() { for (let v in t[2]) { c = shared(); c.set('dhcp', 'lan', t[1], v); c.save('dhcp'); } };
+    if (t[0] == 'before') {
+        stage();
+        check(share.pause(env, 'wifi-client'), what + ': paused');
+        c = cursor(dir + '/config', dir + '/var/other'); c.load('dhcp'); c.commit('dhcp');
+    } else {
+        on_write = function(path) { if (path == share.RECORD) on_write = path2 => path2 != share.RECORD; };
+        check(share.pause(env, 'wifi-client') && !('changes' in record()), what + ': paused, no changes recorded');
+        on_write = null;
+        c = shared(); c.load('dhcp'); c.commit('dhcp');
+        stage();
+    }
+    eq([committed().get('dhcp', 'lan', 'ra'), committed().get('dhcp', 'lan', 'ra_lifetime'), shared().get('dhcp', 'lan', 'ra'),
+        shared().get('dhcp', 'lan', 'ra_lifetime'), share.own(env, record())[t[1]]], ['server', '0', 'server', '0', t[2][0]],
+       what + ': the pause committed and in effect, theirs another value');
+    before = staged_file('dhcp');
+    refuse_commit = true;
+    check(!share.resume(env) && fs.access(dir + share.RECORD), what + ': not undone, the record kept');
+    eq([shared().get('dhcp', 'lan', 'ra'), shared().get('dhcp', 'lan', 'ra_lifetime'), staged_file('dhcp')], ['server', '0', before],
+       what + ': nothing staged over the pause while the undo fails');
+    refuse_commit = false;
+    check(share.resume(env) && !fs.access(dir + share.RECORD), what + ': resumed at the next one');
+    let seen = [...t[3]];
+    seen[t[1] == 'ra' ? 0 : 1] = t[2][0];
+    eq([...map(['ra', 'ra_lifetime', share.MARK], k => committed().get('dhcp', 'lan', k)), ...map(['ra', 'ra_lifetime'], k => shared().get('dhcp', 'lan', k)),
+        staged().dhcp], [...t[3], null, ...seen, t[4]], what + ': undone, theirs');
+}
 // a record from before the mark: committed values taken for the pause's by the same rule (its lifetime goes, its ra
 // only with the whole pair)
 for (let t in [[['server', '0'], ['relay', null]], [['server', null], ['server', null]], [['hybrid', '0'], ['hybrid', null]]]) {

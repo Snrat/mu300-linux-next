@@ -138,6 +138,8 @@ class UplinkShare(unittest.TestCase):
                 "    if (r && !undo(env, r)) {\n",
                 "    env.exec('uci -q revert dhcp.lan.ra');\n    env.exec('uci -q revert dhcp.lan.ra_lifetime');\n"
                 "    env.exec('uci -q revert dhcp.lan.' + MARK);\n    if (r && !undo(env, r)) {\n        restage(env, t);\n"),
+            'theirs staged again while the undo fails': ("    if (r && !undo(env, r)) {\n",
+                                                         "    if (r && !undo(env, r)) {\n        restage(env, t);\n"),
             'theirs from the record only while the change files begin with the recorded ones': (
                 "else if (kept && type(r.theirs) == 'object' && exists(r.theirs, k))",
                 "else if (type(r.theirs) == 'object' && exists(r.theirs, k))"),
@@ -543,19 +545,27 @@ echo PASS
 # A resume whose undo cannot be committed (/etc/config read-only, as a full or read-only overlay leaves it: a tmpfs of
 # the container's own, remounted): nothing reverted or staged, the record kept - someone's changes staged after the
 # pause was committed with the change files, their last one equal to the committed pause's own value (a set to it
-# would stage nothing) too - and their last change staged after the next resume, which undoes the pause
+# would stage nothing) too - and their last change staged after the next resume, which undoes the pause. Also where
+# theirs differs from what odhcpd sees, so that staging it again would change that: a change staged before the pause,
+# which a commit from a change directory of its own (uci -t) takes along under the pause's values, still staged; two
+# staged after a plain commit under a record without the changes (the record with them not written), the last the
+# pause's own value, which such a record takes for the pause's - odhcpd keeps the pause (server, 0) while the undo
+# fails, and the next resume gives dhcp.lan's own back with theirs, committed where that commit took it, else staged
 UNDO_FAILS = r"""set -eu
 fail() { mount -o remount,rw /etc/config || :; echo "FAIL: $*"; echo "--- /etc/config/dhcp"; cat /etc/config/dhcp; echo "--- staged"; uci changes; exit 1; }
 mount -o remount,ro /etc/config && mount -o remount,rw /etc/config || { echo "SKIP: /etc/config cannot be remounted here"; exit 0; }
-mkdir -p /usr/share/ucode/mu300 /etc/mu300 /tmp/.uci
+mkdir -p /usr/share/ucode/mu300 /etc/mu300 /tmp/.uci /tmp/elsewhere
 cp /src/openwrt/overlay/usr/share/ucode/mu300/uplink-share.uc /usr/share/ucode/mu300/
 [ -e /usr/lib/ucode/rtnl.so ] || echo 'return { const: {}, request: () => null, listener: () => null };' > /usr/share/ucode/rtnl.uc
 printf '#!/bin/sh\nexit 0\n' > /etc/init.d/odhcpd; chmod 755 /etc/init.d/odhcpd
 cat > /tmp/share.uc <<'U'
 import * as share from 'mu300.uplink-share';
-let env = share.environment({ call: () => null });
+let env = share.environment({ call: () => null }), write = env.write, n = 0;
 env.log = m => null;
-print({ pause: () => share.pause(env, 'wifi-client'), resume: () => share.resume(env) }[ARGV[0]](), '\n');
+// (unrecorded: the pause whose record with the changes is not written, the first one kept)
+if (ARGV[0] == 'unrecorded') env.write = (path, text, durable) => path == share.RECORD && ++n == 2 ? false : write(path, text, durable);
+print({ pause: () => share.pause(env, 'wifi-client'), unrecorded: () => share.pause(env, 'wifi-client'),
+        resume: () => share.resume(env) }[ARGV[0]](), '\n');
 U
 share() { ucode /tmp/share.uc "$1"; }
 lan() { sed -n '/^config dhcp .lan./,/^$/p' /etc/config/dhcp; }
@@ -579,6 +589,35 @@ for t in "ra hybrid" "ra hybrid server" "ra_lifetime 1800" "ra_lifetime 1800 0";
     [ "$(committed ra)" = relay ] && [ "$(committed ra_lifetime)" = 600 ] && ! lan | grep -q mu300_lan6_pause ||
         fail "$t: not undone"
     [ "$(uci changes dhcp)" = "dhcp.lan.$key='$last'" ] || fail "$t: their last change not staged"
+done
+# (when, the key, their changes; dhcp.lan's committed ra and ra_lifetime after the next resume, what stays staged)
+for t in "before ra hybrid : hybrid 600 :" "before ra_lifetime 1800 : relay 1800 :" \
+         "after ra hybrid server : relay 600 : dhcp.lan.ra='hybrid'" "after ra_lifetime 1800 0 : relay 600 : dhcp.lan.ra_lifetime='1800'"; do
+    vals=${t%% : *} rest=${t#* : }; want=${rest%% :*} left=${rest#* :}; left=${left# }
+    set -- $vals; how=$1 key=$2; shift 2
+    printf "config dhcp 'lan'\n\toption interface 'lan'\n\toption ra 'relay'\n\toption ra_lifetime '600'\n" > /etc/config/dhcp
+    uci revert dhcp
+    if [ $how = before ]; then
+        for v; do uci set "dhcp.lan.$key=$v"; done
+        [ "$(share pause)" = true ] || fail "$vals: not paused"
+        uci -t /tmp/elsewhere commit dhcp
+    else
+        [ "$(share unrecorded)" = true ] && ! grep -q changes /etc/mu300/lan6-pause || fail "$vals: not paused without the changes"
+        uci commit dhcp
+        for v; do uci set "dhcp.lan.$key=$v"; done
+    fi
+    [ "$(committed ra) $(committed ra_lifetime) $(uci get dhcp.lan.ra) $(uci get dhcp.lan.ra_lifetime)" = "server 0 server 0" ] ||
+        fail "$vals: the pause not committed and in effect"
+    staged=$(uci changes dhcp)
+    mount -o remount,ro /etc/config
+    resumed=$(share resume)
+    now=$(uci changes dhcp); shown="$(uci -q get dhcp.lan.ra) $(uci -q get dhcp.lan.ra_lifetime)" || :
+    mount -o remount,rw /etc/config
+    [ "$resumed" = false ] && [ -e /etc/mu300/lan6-pause ] || fail "$vals: resumed on a read-only /etc/config"
+    [ "$now" = "$staged" ] && [ "$shown" = "server 0" ] || fail "$vals: staged over the pause while the undo failed: '$now' ($shown)"
+    [ "$(share resume)" = true ] && [ ! -e /etc/mu300/lan6-pause ] || fail "$vals: not resumed at the next one"
+    [ "$(committed ra) $(committed ra_lifetime)" = "$want" ] && ! lan | grep -q mu300_lan6_pause || fail "$vals: not undone"
+    [ "$(uci changes dhcp)" = "$left" ] || fail "$vals: theirs not as they had it"
 done
 echo PASS
 """
