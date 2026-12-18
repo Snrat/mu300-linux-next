@@ -1013,10 +1013,9 @@ class OpenWrtWifiClient(ShellTest):
                 else:
                     self.assertFalse((self.tmp / 'addr').exists(), 'the lost lease taken off after the lock')
 
-    def test_leaving_ends_only_its_own_udhcpc_and_at_once(self):
-        # (wifi-client-core#1) udhcpc goes with SIGKILL (busybox's acts on SIGTERM only after its script, see the next
-        # test), and only the process the pid file names while it is still a udhcpc of that pid file: a pid a crash left
-        # behind may be another process's by now
+    def test_leaving_leaves_another_process_of_a_stale_pid_alone(self):
+        # (wifi-client-core#1) only the process the pid file names while it is still a udhcpc of that pid file: a pid a
+        # crash left behind may be another process's by now
         for shell in self.each_shell():
             self.fresh()
             self.assertEqual(self.connect(shell, 'Home', 'password1').returncode, 0)
@@ -1025,6 +1024,13 @@ class OpenWrtWifiClient(ShellTest):
                 self.assertEqual(self.script(shell, self.wifi, 'disconnect').returncode, 0)
                 self.assertIsNone(other.poll(), 'another process killed')
                 other.kill()
+
+    @requires('/proc/self', why="wifi-client knows its udhcpc by /proc/PID/cmdline, as on the device")
+    def test_leaving_ends_its_own_udhcpc_at_once(self):
+        # (wifi-client-core#1) udhcpc goes with SIGKILL (busybox's acts on SIGTERM only after its script, see the next
+        # test)
+        for shell in self.each_shell():
+            self.fresh()
             self.assertEqual(self.connect(shell, 'Home', 'password1').returncode, 0)
             with subprocess.Popen(['sh', '-c', 'while :; do /bin/sleep 1; done', 'udhcpc', '-i', 'wlan0', '-n', '-p',
                                    str(self.lease_pid)]) as dhcp:

@@ -1201,6 +1201,7 @@ esac""")
             self.assertTrue(self.published(i))
             self.assertFalse(lock.exists())
 
+    @requires('/proc/self', why="the collectors know a live holder by /proc/PID/cmdline, as on the device")
     def test_a_stale_empty_pid_pool_slot_is_taken_over(self):
         live = live_collector()
         try:
@@ -1236,20 +1237,23 @@ esac""")
             self.assertEqual([(pool / f'nr{n}' / 'pid').read_text() for n in (6, 7)], ['', ''])
             self.assertFalse((dash / 'sig.json').exists())
 
-    def test_live_and_dead_lock_holders_keep_their_meaning(self):
+    @requires('/proc/self', why="the collectors know a live holder by /proc/PID/cmdline, as on the device")
+    def test_a_live_lock_holder_is_never_taken_over(self):
         live = live_collector()
         try:
             for i, shell in enumerate(self.each_shell()):
                 lock = held(self.tmp / f'dash-{i}' / 'collect.lck', f'{live.pid}\n', age=7200)
                 self.assertEqual(self.collect(shell, i), [], 'a live collector is never taken over, however old')
                 self.assertEqual((lock / 'pid').read_text(), f'{live.pid}\n')
-                shutil.rmtree(lock)
-                held(lock, f'{dead_pid()}\n')
-                self.assertIn('-t 2 AT+CFUN?', self.collect(shell, i), 'a dead holder is taken over at once')
-                self.assertTrue(self.published(i))
-                self.assertFalse(lock.exists())
         finally:
             live.terminate(); live.wait(5)
+
+    def test_a_dead_lock_holder_is_taken_over_at_once(self):
+        for i, shell in enumerate(self.each_shell()):
+            lock = held(self.tmp / f'dash-{i}' / 'collect.lck', f'{dead_pid()}\n')
+            self.assertIn('-t 2 AT+CFUN?', self.collect(shell, i), 'a dead holder is taken over at once')
+            self.assertTrue(self.published(i))
+            self.assertFalse(lock.exists())
 
 
 if __name__ == '__main__':
