@@ -1181,3 +1181,22 @@ uci set wireless.radio0.phy=phy0; uci -q delete wireless.radio0.path; uci commit
 - U30 Air 扫描模式：重启后 `radio0` 没有启用的接口（和面板关掉热点后开机一样），`wlan0` 能不能照常扫描和加入；mu300-hw 开机时的 `wifi down`、`wifi up` 会不会影响它。
 - U30 Air 从 1.3.3 实机升级：试过“关掉热点重启”的机器升级后热点照常开着；扫描模式期间在面板上开、关热点之后，结束扫描模式不再把它打开。
 - U30 Air 扫描模式期间在 LuCI 无线页面开、关热点（列表里的和编辑对话框里的启用/禁用各试一次）：procd 跑了 mu300-post 的触发器（`logread` 里 wifi-client 那一行），结束扫描模式后热点仍关着；开机时 mu300-post（S99）注册触发器之前的那几秒里 LuCI 的开关不会被看到。LuCI 的禁用同时把 `radio0` 设成禁用：之后 wifi-client 加入网络时 `wlan0` 还能不能作为客户端用。
+
+## fusion-1.3.4（2026-12-19）
+
+| 项 | 结果 |
+|---|---|
+| 内容 | 上面“1.3.3 之后”各节的改动；发布前审查查出的 ndp-learn 默认路由（dcb1348a）、移动数据刚连上时读指示灯状态失败不再断开（019a6210）、`fusion-update` 的索引和扩展目录下载（eaae7b9d、3df6efbf）、打包时按片段核对内核配置（e5f64e2f、eb143793、095039a9）、在没有 `/proc` 的系统上跳过依赖它的测试（4faf2017）；短信“本地 + SIM”删除（293a97fb、3ec889b6、75480836，测试 SIM 卡没有短信服务，只做离线测试）；控制台等工作线程结束（94897db6）；软件源审核（26465963）；上机查出的扫描模式（13423367）；GitHub 测试查出的 AT 客户端信号窗口和 macOS 解析（1e64eddb） |
+| 构建 | 第一次打包（e612107f）停在软件包审核：源里有 6 个没审阅的升级。审阅后收 procd r2（热插拔两项安全修正）和 uclient r2（读缓冲 16 KiB）；odhcpd 2026.12.14 暂缓，因为 MU300 构建在容器里带包脚本升级，`15_odhcpd` 找不到 `/etc/board.json`，把 LAN 的 DHCPv4、DHCPv6 和 RA 都关掉（26465963；构建的修正在 `fix/uci-defaults-first-boot`，留到下一版）。两个 Pro 预备根按依赖记录 `rebuild-root` 后，第一次构建在 26465963 完成，保留为 `fusion-1.3.4-build1`。上机修正后在 1e64eddb 上第二次构建（编译 12 分钟，打包 4 分钟），发布的是这一次 |
+| 镜像对比 | 第一次构建与 1.3.3：只有 libexpat 2.8.4 → 2.11.0（随 `apk add` 取源里的版本）、libuclient 和 uclient-fetch r1 → r2、procd 和 procd-seccomp r1 → r2（Pro 另有 procd-ujail）换版本，MU300 新增 wpa-cli；增加的文件都是新功能的；`/sbin/ip`、`/usr/bin/flock`、`/usr/bin/wget` 指向正确。第二次与第一次：软件包和文件列表相同，MU300 只有 `mu300-hw`、`wifi-client`、`mu300-at`、`mu300-sms` 和版本记录不同，Pro 只有 `mu300-at`、`mu300-sms` 和版本记录；MU300 内核按原配置重新编译（#18） |
+| 镜像上的检查 | 三个镜像：odhcpd 仍是 5d7be43f-r1，`15_odhcpd`（74127917…）和 `dhcp`（a3ab720d…）不变；procd r2；ucode-mod-uclient r1 能加载；5 KiB 的响应头行能读，17 KiB 的 5 秒后超时（预期）。MU300 镜像的签名、合集、服务和更新用例 26 个通过；四个扩展包在三个镜像上用真实 apk 安装和重装，全部通过 |
+| 离线总回归 | 第一次（94897db6）：主树 2048 个只有对照基线失败（`fusion-update` 的哈希和大小变了），e612107f 按 README 改写第一层、重录第二层，`golden_diff` 没有不允许的差异，四个场景一致；Pro 286 个通过，Pro 发布检查 36/36。第二次（1e64eddb）：主树 2050 个只有 `test_alarm_siren` 失败，它和编译同时运行，按时间采样指示灯颜色时采到了切换的中间（指示灯脚本没改，单独重跑 5 次都通过）；Pro 286 个通过（跳过 9），Pro 发布检查 36/36 |
+| GitHub 测试 | 94897db6 的 Tests：Windows 通过。ubuntu-latest 的 `test_at_client_boundary` 碰上 `mu300-at` 写下 pid 到设好信号处理之间的窗口，TERM 让客户端带着锁退出；macos-latest 的 bash 3.2 在 `$( )` 里遇到不带左括号的 case 模式就提前结束替换，`mu300-sms` 整个解析失败。1e64eddb 两处都改了：终止用例连跑 40 次通过，设备的 BusyBox sh 能解析两个脚本 |
+| 签名（上机用） | 维护者同意后两次构建各签四个系统包（内存中签名），`ssh-keygen -Y verify` 都正确；扩展包没有新版本，不重签。发布的升级包 `c444d832…`（79916980 字节） |
+| U30 Air 上机：升级 | 12-15 起测试的那台，数据卡 SIM2，经热点和 USB。第一次构建：1.3.3 → 1.3.4 `apply --reboot`，约 50 秒写完，41 秒后 SSH 恢复；`/etc/config` 只多了 wan 跃点 100，校时服务器从 OpenWrt 默认列表换成四个新的，`/etc/shadow`、cron 不变，证书按发布说明重新生成。第二次构建：先 `rollback` 回 1.3.3（50 秒，换下的系统留作 `openwrt.broken`），再 `apply --reboot`，29 秒后 SSH 恢复，设置变化同上；内核日志没有 Oops/BUG/WARNING |
+| U30 Air 上机：基本功能 | 两次构建共启动十多次，查过的每次基带都在约 40 秒内起来，IPv4、IPv6、DNS 正常。内核电源事件送到处理脚本（3 个 `unisoc.battery`）；经 ubus 触发热插拔只放行 ACTION 和 DNSMASQ_*，自定的变量丢弃、PATH 不变；USB 主机拿到 LAN 地址。`wget` 经 github.com 跳转下载扩展目录（5090 字节）和扩展包的一段，与 GitHub 上的内容一致；`wget -c` 不是续传而是从头重写（uclient-fetch 本身如此，r2 没改，系统和扩展的下载用 curl）；`apk update` 正常；信号页在 5G 下显示 RSRP 和 RSRQ |
+| U30 Air 上机：加入 Wi-Fi | 网络是 5 GHz 40 信道、160 MHz、Wi-Fi 7、PSK 和 SAE 混合、管理帧保护可选。开机加入 6 次 5 次成功：失败的那次设备上开着诊断，诊断用的 `wpa_supplicant -f` 没有写出日志，原因没查到；在 1.3.3 上保存的网络，第二次构建升级后的第一次开机就加入。加入后 Wi-Fi 跃点 50、wan 100；电脑经 USB 连发 300 个 IPv4、300 个 IPv6 包期间，wlan0 多发 18813、14555 个包，移动数据只多 96、105 个；到那个网络路由器的包被拒绝，从那个网络 ping 设备被拒绝，22、80 端口连不上；电脑的 IPv6 经 NAT66 出去。`wpa_cli disconnect` 后改走移动数据、热点保持关闭，`reconnect` 后重新取得地址；`disconnect`、`forget` 后热点马上回来。保存不存在的网络时，约 30 秒后放弃，热点照常打开 |
+| U30 Air 上机：查出的问题 | 扫描模式重启后，`mu300-hw` 看到 radio0 失败（netifd 在驱动建好 phy0 之前就试过），执行 `wifi down`，把驱动建的客户端 wlan0 删掉，WCN 随之断电；热点关着，之后没人再建，扫描只报 wlan0 不存在。13423367 让 `mu300-hw` 先问 `wifi-client owns-radio`。第一次构建上换上新脚本、第二次构建上复测：扫描列出 12、14 个网络，从扫描模式直接加入 7–8 秒，已加入时 `scan-mode off` 被拒绝，`disconnect` 后热点回来。开机加入不受这个问题影响：加入在 netifd 之前，netifd 之后的设置也没删已连上的网卡 |
+| 上机看到的其他情况 | 1）中文网络名在中文 Windows 的终端（代码页 936）里经 ssh 输入时按 GBK 发出，设备找不到网络，只报“wrong password, out of range, or WPA3/SAE”；发布说明提示先运行 `chcp 65001`，或在扫描模式里从列表选。2）wifi-client 的配置不设 `scan_ssid`，隐藏网络加不上，写进说明。3）电脑的 known_hosts 里有这台设备以前的主机密钥，ssh 直接拒绝；这次用临时文件存设备现在的密钥，没改 known_hosts。4）测完忘记了网络，删除了测试文件和复制进 `openwrt.old`、`openwrt.broken` 的网络配置 |
+| 没有上机 | 见发布说明；另外，加入网络期间开关热点、加入的网络没有 IPv6 时暂停局域网 IPv6，都没有在设备上试 |
+| 发布 | 待维护者同意 |
