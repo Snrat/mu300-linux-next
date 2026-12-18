@@ -154,6 +154,10 @@ class HotspotModule(unittest.TestCase):
                    ([f'{root}/lit/*/*.uc'],lit,module,None,script),
                    ([f'{root}/lit2/*/*.uc',f'{root}/*.uc'],root,module,None,script))
             stand_in=str((host/'wifi-client-had-ap').relative_to(root))
+            # each stop's whole message: it tells a by-hand run what it needs, the double quotes included
+            no_root='FAIL TEST_ROOT (run through tests/test_hotspot.py)\n'
+            not_copy=('FAIL TEST_ROOT/hotspot.uc, the module copy naming its record in TEST_ROOT in double quotes, '
+                      'first on an absolute -L (run through tests/test_hotspot.py)\n')
             for entries,test_root,copy,cwd,target in cases:
                 with self.subTest(entries=entries,test_root=test_root,plain_copy=copy is other,cwd=cwd,target=target):
                     for p in left():
@@ -162,7 +166,7 @@ class HotspotModule(unittest.TestCase):
                     (root/'hotspot.uc').write_text(copy,encoding='utf-8')
                     r=run(entries,test_root,cwd,target)
                     self.assertNotEqual(r.returncode,0)
-                    self.assertIn('FAIL TEST_ROOT/hotspot.uc' if test_root else 'FAIL TEST_ROOT (run through',r.stderr)
+                    self.assertIn(not_copy if test_root else no_root,r.stderr)
                     self.assertEqual(left(),[stand_in])
             # a copy that does name the stand-in record in double quotes: imported from root/ with TEST_ROOT=host/,
             # it is not TEST_ROOT/hotspot.uc; in mu300/, whose path ends that of host/, its record is not the one in
@@ -177,5 +181,5 @@ class HotspotModule(unittest.TestCase):
                     (mu300/'hotspot.uc').write_text(otherdq,encoding='utf-8')
                     r=run(entries,test_root)
                     self.assertNotEqual(r.returncode,0)
-                    self.assertIn('FAIL TEST_ROOT/hotspot.uc',r.stderr)
+                    self.assertIn(not_copy,r.stderr)
                     self.assertEqual(left(),[stand_in])
