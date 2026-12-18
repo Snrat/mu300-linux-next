@@ -335,17 +335,48 @@ check(!share.resume(env) && fs.access(dir + share.RECORD), 'not undone: the reco
 refuse_commit = false;
 check(share.resume(env) && !fs.access(dir + share.RECORD), 'resumed at the next one');
 eq(map(['ra', 'ra_lifetime', share.MARK], k => committed().get('dhcp', 'lan', k)), ['relay', null, null], 'and undone');
-// with someone's hybrid staged after that commit: staged again also while the undo fails, and theirs at the next resume
-configure();
-share.pause(env, 'wifi-client');
-c = shared(); c.load('dhcp'); c.commit('dhcp');
-c = shared(); c.set('dhcp', 'lan', 'ra', 'hybrid'); c.save('dhcp');
-refuse_commit = true;
-check(!share.resume(env), 'not undone, their hybrid staged: the record kept');
-eq([committed().get('dhcp', 'lan', 'ra'), staged().dhcp], ['server', [['set', 'lan', 'ra', 'hybrid']]], 'their hybrid still staged');
-refuse_commit = false;
-check(share.resume(env), 'their hybrid staged: resumed at the next one');
-eq([committed().get('dhcp', 'lan', 'ra'), staged().dhcp], ['relay', [['set', 'lan', 'ra', 'hybrid']]], 'undone, their hybrid staged');
+// with someone's changes staged after that commit - ra hybrid, or hybrid then server; ra_lifetime 1800, or 1800 then 0
+// (their last equal to the committed pause's own value): while the undo fails nothing is reverted or staged (the
+// committed pause keeps odhcpd at its values anyway; a set to a value still committed would stage nothing), and their
+// last change is theirs at the next resume
+for (let t in [['ra', ['hybrid']], ['ra', ['hybrid', 'server']], ['ra_lifetime', ['1800']], ['ra_lifetime', ['1800', '0']]]) {
+    let what = sprintf('the pause committed, %s staged as %J', t[0], t[1]);
+    configure();
+    c = committed(); c.set('dhcp', 'lan', 'ra_lifetime', '600'); c.commit('dhcp');
+    share.pause(env, 'wifi-client');
+    c = shared(); c.load('dhcp'); c.commit('dhcp');
+    for (let v in t[1]) { c = shared(); c.set('dhcp', 'lan', t[0], v); c.save('dhcp'); }
+    before = staged_file('dhcp');
+    refuse_commit = true;
+    check(!share.resume(env) && fs.access(dir + share.RECORD), what + ': not undone, the record kept');
+    eq([committed().get('dhcp', 'lan', 'ra'), committed().get('dhcp', 'lan', 'ra_lifetime'), staged_file('dhcp')], ['server', '0', before],
+       what + ': nothing reverted or staged while the undo fails');
+    refuse_commit = false;
+    check(share.resume(env) && !fs.access(dir + share.RECORD), what + ': resumed at the next one');
+    eq([...map(['ra', 'ra_lifetime', share.MARK], k => committed().get('dhcp', 'lan', k)), staged().dhcp],
+       ['relay', '600', null, [['set', 'lan', t[0], t[1][-1]]]], what + ': undone, their last change staged');
+}
+// the cost of that, accepted: the pause committed from a save directory of its own (so still staged too), then LuCI's
+// ra relay or ra_lifetime 1800 committed over it - while the undo fails the pause's staging stays over their value
+// (odhcpd keeps server, 0), and the next resume keeps their value (with the committed server under their own lifetime)
+for (let t in [['ra', 'relay', ['relay', '600']], ['ra_lifetime', '1800', ['server', '1800']]]) {
+    let what = sprintf('the pause committed and still staged, LuCI\'s %s %s', t[0], t[1]);
+    configure();
+    c = committed(); c.set('dhcp', 'lan', 'ra_lifetime', '600'); c.commit('dhcp');
+    share.pause(env, 'wifi-client');
+    c = cursor(dir + '/config', dir + '/var/other'); c.load('dhcp'); c.commit('dhcp');
+    c = committed(); c.set('dhcp', 'lan', t[0], t[1]); c.commit('dhcp');
+    before = staged_file('dhcp');
+    refuse_commit = true;
+    check(!share.resume(env) && fs.access(dir + share.RECORD), what + ': not undone, the record kept');
+    eq([committed().get('dhcp', 'lan', t[0]), shared().get('dhcp', 'lan', 'ra'), shared().get('dhcp', 'lan', 'ra_lifetime'),
+        length(staged().dhcp), staged_file('dhcp')], [t[1], 'server', '0', 3, before],
+       what + ': while the undo fails the staged pause stays over their committed value');
+    refuse_commit = false;
+    check(share.resume(env) && !fs.access(dir + share.RECORD), what + ': resumed at the next one');
+    eq([...map(['ra', 'ra_lifetime', share.MARK], k => shared().get('dhcp', 'lan', k)), length(staged() || [])], [...t[2], null, 0],
+       what + ': their value kept, nothing staged');
+}
 // a record from before the mark: committed values taken for the pause's by the same rule (its lifetime goes, its ra
 // only with the whole pair)
 for (let t in [[['server', '0'], ['relay', null]], [['server', null], ['server', null]], [['hybrid', '0'], ['hybrid', null]]]) {
@@ -434,9 +465,11 @@ eq([share.lan_mode(env), share.held(env), share.pause(env, 'wifi-client'), recor
 share.resume(env);
 eq([...map(['ra', 'ra_lifetime', 'ra_default', share.MARK], k => committed().get('dhcp', 'lan', k)), length(staged() || [])],
    ['server', null, '1', null, 0], 'LuCI\'s server during the pause: theirs after the resume');
-// held, own, lan_mode: the pause holds while every value it staged is in effect where odhcpd reads dhcp.lan; dhcp.lan's
-// own (what resume gives back) is what is committed, the record's value only for a key whose staged value a commit of
-// the pause left; the LAN's mode is that while a pause is recorded, what odhcpd sees otherwise
+// held, own, lan_mode: the pause holds while it is in effect where odhcpd reads dhcp.lan - a server (the ra it
+// staged, or a server LAN's own, over which it stages none) with the lifetime it staged; dhcp.lan's own (what resume
+// gives back) is someone else's last staged change of a key where there is one (theirs), else what is committed - the
+// record's value only where a committed pause (its mark committed, or a record from before the mark) left the value it
+// staged, its ra only with the whole pair; the LAN's mode is that while a pause is recorded, what odhcpd sees otherwise
 configure();
 c = shared(); c.set('dhcp', 'lan', 'ra', 'server'); c.save('dhcp');
 eq([share.held(env), share.lan_mode(env)], [false, 'server'], 'no record: not held, the mode odhcpd sees (a staged one too)');
@@ -609,22 +642,28 @@ eq([share.held(env), share.lan_mode(env)], [true, 'relay'], 'dhcp.wan\'s ra stag
 share.resume(env);
 eq([shared().get('dhcp', 'lan', 'ra'), shared().get('dhcp', 'wan', 'ra'), staged().dhcp], ['relay', 'disabled', [['set', 'wan', 'ra', 'disabled']]],
    'dhcp.wan\'s ra staged during the pause: still staged, dhcp.lan\'s relay back');
-// a server or a lifetime 0 of someone's own staged before the pause began (every change there is theirs): staged again
-// after the resume, as they staged it
-for (let t in [['relay', null, 'ra', 'server'], ['relay', '600', 'ra_lifetime', '0']]) {
-    let what = sprintf('a %s LAN%s, %s %s staged before the pause', t[0], t[1] ? ' with lifetime ' + t[1] : '', t[2], t[3]);
-    configure();
-    c = committed(); c.set('dhcp', 'lan', 'ra', t[0]); if (t[1]) c.set('dhcp', 'lan', 'ra_lifetime', t[1]); c.commit('dhcp');
-    set_lan(t[2], t[3]);
-    check(share.pause(env, 'wifi-client') && share.held(env), what + ': paused, held');
-    let theirs = {};
-    theirs[t[2]] = t[3];
-    eq(record().theirs, theirs, what + ': theirs in the record');
-    if (t[2] == 'ra') eq(share.lan_mode(env), t[3], what + ': the LAN\'s mode');
-    check(share.resume(env), what + ': resumed');
-    eq([committed().get('dhcp', 'lan', 'ra'), committed().get('dhcp', 'lan', 'ra_lifetime'), staged().dhcp],
-       [t[0], t[1], [['set', 'lan', t[2], t[3]]]], what + ': staged again');
-}
+// a server or a lifetime 0 of someone's own staged before the pause began (every change there is theirs; their last,
+// also after another one): staged again after the resume, as they staged it - unless a reboot or their revert of the
+// key took it before the resume (the change files no longer begin with the ones recorded): then nothing is theirs
+for (let t in [['relay', null, 'ra', ['server']], ['relay', '600', 'ra_lifetime', ['0']], ['relay', null, 'ra', ['hybrid', 'server']],
+               ['relay', '600', 'ra_lifetime', ['1800', '900']]])
+    for (let how in ['', 'reboot', 'revert']) {
+        let last = t[3][-1], what = sprintf('a %s LAN%s, %s %J staged before the pause%s', t[0], t[1] ? ' with lifetime ' + t[1] : '', t[2],
+                                            t[3], how ? ', then a ' + how : '');
+        configure();
+        c = committed(); c.set('dhcp', 'lan', 'ra', t[0]); if (t[1]) c.set('dhcp', 'lan', 'ra_lifetime', t[1]); c.commit('dhcp');
+        for (let v in t[3]) set_lan(t[2], v);
+        check(share.pause(env, 'wifi-client') && share.held(env), what + ': paused, held');
+        let theirs = {};
+        theirs[t[2]] = last;
+        eq(record().theirs, theirs, what + ': theirs in the record');
+        if (t[2] == 'ra') eq(share.lan_mode(env), last, what + ': the LAN\'s mode');
+        if (how == 'reboot') fs.unlink(UCI + '/dhcp');
+        else if (how == 'revert') env.exec('uci -q revert dhcp.lan.' + t[2]);
+        check(share.resume(env), what + ': resumed');
+        eq([committed().get('dhcp', 'lan', 'ra'), committed().get('dhcp', 'lan', 'ra_lifetime'), staged().dhcp],
+           [t[0], t[1], how ? null : [['set', 'lan', t[2], last]]], what + (how ? ': nothing staged' : ': staged again'));
+    }
 // what the pause staged taken - committed with the change files, a reboot, or its ra reverted alone (uci revert takes
 // every change of a key) - then hybrid and server of someone's own: every change of ra there is theirs, their server
 // staged after the resume
@@ -643,19 +682,21 @@ for (let how in ['commit', 'reboot', 'revert']) {
 }
 // someone's change saved while the pause stages its own (between its view and its save): the change files do not begin
 // with the ones foreseen - no changes recorded, and a set to the pause's own value is the pause's (their hybrid theirs,
-// the pause's server not); likewise when the record with them cannot be written
-for (let how in ['saved meanwhile', 'not written']) {
+// the pause's server not; their lifetime 1800 theirs, the pause's 0 not); likewise when the record with them cannot be
+// written
+for (let how in ['saved meanwhile', 'not written']) for (let kv in [['ra', 'hybrid'], ['ra_lifetime', '1800']]) {
+    let what = sprintf('%s=%s %s', kv[0], kv[1], how);
     configure();
-    on_write = how == 'saved meanwhile' ? function(path) { if (path == share.RECORD) set_lan('ra', 'hybrid'); }
+    on_write = how == 'saved meanwhile' ? function(path) { if (path == share.RECORD) set_lan(kv[0], kv[1]); }
                                         : function(path) { if (path == share.RECORD) on_write = path2 => path2 != share.RECORD; };
-    check(share.pause(env, 'wifi-client') && share.held(env), how + ': paused, held');
+    check(share.pause(env, 'wifi-client') && share.held(env), what + ': paused, held');
     on_write = null;
-    check(!('changes' in record()) && !('theirs' in record()), how + ': no changes recorded');
-    if (how == 'not written') set_lan('ra', 'hybrid');
-    eq(share.lan_mode(env), 'hybrid', how + ': the LAN\'s mode is their hybrid');
-    check(share.resume(env), how + ': resumed');
-    eq([committed().get('dhcp', 'lan', 'ra'), shared().get('dhcp', 'lan', 'ra'), staged().dhcp], ['relay', 'hybrid', [['set', 'lan', 'ra', 'hybrid']]],
-       how + ': their hybrid staged, not the pause\'s server');
+    check(!('changes' in record()) && !('theirs' in record()), what + ': no changes recorded');
+    if (how == 'not written') set_lan(kv[0], kv[1]);
+    if (kv[0] == 'ra') eq(share.lan_mode(env), 'hybrid', what + ': the LAN\'s mode is their hybrid');
+    check(share.resume(env), what + ': resumed');
+    eq([committed().get('dhcp', 'lan', 'ra'), committed().get('dhcp', 'lan', 'ra_lifetime'), shared().get('dhcp', 'lan', kv[0]), staged().dhcp],
+       ['relay', null, kv[1], [['set', 'lan', kv[0], kv[1]]]], what + ': theirs staged, not the pause\'s own value');
 }
 // a record from before the changes were recorded: their last change that is not the pause's own value
 configure();

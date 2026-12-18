@@ -131,10 +131,20 @@ class UplinkShare(unittest.TestCase):
                                                          "let o = own_of(c, r), t = theirs(env.cursor(), null);"),
             'dhcp.lan\'s own is theirs where they staged one': ("    for (let k in t) o[k] = t[k];\n", ""),
             'theirs staged again at the resume': ("    restage(env, t);\n", ""),
-            'theirs staged again after the undo': ("    let undone = !r || undo(env, r);\n    restage(env, t);\n",
-                                                   "    restage(env, t);\n    let undone = !r || undo(env, r);\n"),
-            'theirs staged again while the undo fails': ("    let undone = !r || undo(env, r);\n    restage(env, t);\n",
-                                                         "    let undone = !r || undo(env, r);\n    if (undone) restage(env, t);\n"),
+            'theirs staged again after the undo': (
+                ("    if (r && !undo(env, r)) {\n", "    if (false) {\n"),
+                ("    restage(env, t);\n    env.unlink(RECORD);\n", "    restage(env, t);\n    if (r && !undo(env, r)) return false;\n    env.unlink(RECORD);\n")),
+            'nothing reverted or staged while the undo fails': (
+                "    if (r && !undo(env, r)) {\n",
+                "    env.exec('uci -q revert dhcp.lan.ra');\n    env.exec('uci -q revert dhcp.lan.ra_lifetime');\n"
+                "    env.exec('uci -q revert dhcp.lan.' + MARK);\n    if (r && !undo(env, r)) {\n        restage(env, t);\n"),
+            'theirs from the record only while the change files begin with the recorded ones': (
+                "else if (kept && type(r.theirs) == 'object' && exists(r.theirs, k))",
+                "else if (type(r.theirs) == 'object' && exists(r.theirs, k))"),
+            'the changes recorded only as foreseen, the lifetime\'s too': (
+                "if (begins(l.ra, changes.ra) && begins(l.ra_lifetime, changes.ra_lifetime) &&", "if (begins(l.ra, changes.ra) &&"),
+            'their last change before the pause': ("if (length(changes[k])) t[k] = changes[k][-1];",
+                                                   "if (length(changes[k])) t[k] = changes[k][0];"),
             'a committed pause undone before it is made anew': ("        if (!undo(env, was)) {", "        if (false) {"),
             'no new pause while that undo fails': ("        if (!undo(env, was)) {", "        if (!undo(env, was) && false) {"),
             'the pause staged on the shared view loaded after that undo': (
@@ -530,6 +540,48 @@ for t in "ra hybrid" "ra_lifetime 1800" "ra hybrid decision"; do
 done
 echo PASS
 """
+# A resume whose undo cannot be committed (/etc/config read-only, as a full or read-only overlay leaves it: a tmpfs of
+# the container's own, remounted): nothing reverted or staged, the record kept - someone's changes staged after the
+# pause was committed with the change files, their last one equal to the committed pause's own value (a set to it
+# would stage nothing) too - and their last change staged after the next resume, which undoes the pause
+UNDO_FAILS = r"""set -eu
+fail() { mount -o remount,rw /etc/config || :; echo "FAIL: $*"; echo "--- /etc/config/dhcp"; cat /etc/config/dhcp; echo "--- staged"; uci changes; exit 1; }
+mount -o remount,ro /etc/config && mount -o remount,rw /etc/config || { echo "SKIP: /etc/config cannot be remounted here"; exit 0; }
+mkdir -p /usr/share/ucode/mu300 /etc/mu300 /tmp/.uci
+cp /src/openwrt/overlay/usr/share/ucode/mu300/uplink-share.uc /usr/share/ucode/mu300/
+[ -e /usr/lib/ucode/rtnl.so ] || echo 'return { const: {}, request: () => null, listener: () => null };' > /usr/share/ucode/rtnl.uc
+printf '#!/bin/sh\nexit 0\n' > /etc/init.d/odhcpd; chmod 755 /etc/init.d/odhcpd
+cat > /tmp/share.uc <<'U'
+import * as share from 'mu300.uplink-share';
+let env = share.environment({ call: () => null });
+env.log = m => null;
+print({ pause: () => share.pause(env, 'wifi-client'), resume: () => share.resume(env) }[ARGV[0]](), '\n');
+U
+share() { ucode /tmp/share.uc "$1"; }
+lan() { sed -n '/^config dhcp .lan./,/^$/p' /etc/config/dhcp; }
+committed() { lan | sed -n "s/^[[:space:]]*option $1 '\(.*\)'\$/\1/p"; }
+for t in "ra hybrid" "ra hybrid server" "ra_lifetime 1800" "ra_lifetime 1800 0"; do
+    set -- $t; key=$1; shift
+    printf "config dhcp 'lan'\n\toption interface 'lan'\n\toption ra 'relay'\n\toption ra_lifetime '600'\n" > /etc/config/dhcp
+    uci revert dhcp
+    [ "$(share pause)" = true ] || fail "$t: not paused"
+    uci commit dhcp
+    for v; do uci set "dhcp.lan.$key=$v"; last=$v; done
+    staged=$(uci changes dhcp)
+    mount -o remount,ro /etc/config
+    resumed=$(share resume)
+    now=$(uci changes dhcp)
+    mount -o remount,rw /etc/config
+    [ "$resumed" = false ] && [ -e /etc/mu300/lan6-pause ] || fail "$t: resumed on a read-only /etc/config"
+    [ "$now" = "$staged" ] || fail "$t: the staging changed while the undo failed: '$now'"
+    [ "$(committed ra)" = server ] && [ "$(committed ra_lifetime)" = 0 ] || fail "$t: the committed pause changed"
+    [ "$(share resume)" = true ] && [ ! -e /etc/mu300/lan6-pause ] || fail "$t: not resumed at the next one"
+    [ "$(committed ra)" = relay ] && [ "$(committed ra_lifetime)" = 600 ] && ! lan | grep -q mu300_lan6_pause ||
+        fail "$t: not undone"
+    [ "$(uci changes dhcp)" = "dhcp.lan.$key='$last'" ] || fail "$t: their last change not staged"
+done
+echo PASS
+"""
 
 
 @unittest.skipUnless(os.environ.get('MU300_TEST_RUNTIME_IMAGE') and shutil.which('docker'),
@@ -540,6 +592,17 @@ class UciInTheImage(unittest.TestCase):
                             '-v', f'{TOP}:/src:ro', os.environ['MU300_TEST_RUNTIME_IMAGE'], 'sh', '-c', IN_THE_IMAGE],
                            capture_output=True, text=True, timeout=300)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('PASS', r.stdout)
+
+    def test_a_failed_undo_changes_nothing_staged(self):
+        # (SYS_ADMIN for the remount of the container's own tmpfs: a disposable container without a network)
+        r = subprocess.run(['docker', 'run', '--rm', '--pull=never', '--network=none', '--platform', 'linux/arm64',
+                            '--cap-add', 'SYS_ADMIN', '--mount', 'type=tmpfs,destination=/etc/config',
+                            '-v', f'{TOP}:/src:ro', os.environ['MU300_TEST_RUNTIME_IMAGE'], 'sh', '-c', UNDO_FAILS],
+                           capture_output=True, text=True, timeout=300)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        if 'SKIP:' in r.stdout:
+            self.skipTest(r.stdout.strip())
         self.assertIn('PASS', r.stdout)
 
 
