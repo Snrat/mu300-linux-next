@@ -1142,7 +1142,8 @@ sim_delete_pdu() {
         matches=$(printf '%s\n' "$listing" | while IFS="$(printf '\t')" read -r idx stat pdu; do
             [ -n "$idx" ] || continue
             hash=$(printf '%s' "$pdu" | md5sum | cut -d' ' -f1)
-            case $want in *" $hash "*) printf '%s\t%s\n' "$idx" "$pdu" ;; esac
+            # (the leading parenthesis: bash 3.2, macOS's sh, ends the $( ) at a bare pattern's own)
+            case $want in (*" $hash "*) printf '%s\t%s\n' "$idx" "$pdu" ;; esac
         done)
     fi
     if [ -z "$matches" ]; then

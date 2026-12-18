@@ -74,7 +74,8 @@ final_line() {
 }
 cleanup() {
     [ -n "${answer:-}" ] && rm -f "$answer" "$answer.part"
-    if [ "$(cat "$lock/pid" 2>/dev/null)" = "$$" ]; then
+    [ -n "${lock:-}" ] || return 0
+    if [ "$(cat "$lock/pid" 2>/dev/null)" = "$$" ] || { [ "${made:-}" = 1 ] && [ ! -s "$lock/pid" ]; }; then
         rm -f "$lock/pid" "$lock/until"
         rmdir "$lock" 2>/dev/null || true
     fi
@@ -87,12 +88,17 @@ if [ -p "$DIR/cmd" ]; then
     # the two were the same path once, and since the daemon never lets go, every client then waited out the
     # full 90 s and gave up on an idle modem (see mu300-atd).
     lock=$DIR/lock
-    held=0
+    held=0 made=
     case ${MU300_AT_LOCK_HELD:-} in
         ''|*[!0-9]*) ;;
         *) [ "$(cat "$lock/pid" 2>/dev/null)" = "$MU300_AT_LOCK_HELD" ] &&
            kill -0 "$MU300_AT_LOCK_HELD" 2>/dev/null && held=1 ;;
     esac
+    # the handlers before the lock is ours: a TERM between writing the pid and setting them used to end the client with
+    # the lock still held (CI, test_at_client_boundary); cleanup releases only a lock this client made or holds by pid
+    trap cleanup EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
     clock_cs; lock_end=$((now_cs + wait * 100))
     while [ "$held" = 0 ] && ! mkdir "$lock" 2>/dev/null; do
         # a client killed with SIGKILL cannot clean up after itself; take the lock over when its owner is gone
@@ -110,11 +116,9 @@ if [ -p "$DIR/cmd" ]; then
         nap 0.1
     done
     if [ "$held" = 0 ]; then
+        made=1
         echo $$ > "$lock/pid" 2>/dev/null || { rmdir "$lock" 2>/dev/null; exit 1; }
     fi
-    trap cleanup EXIT
-    trap 'exit 130' INT
-    trap 'exit 143' TERM
     # The answer comes back in a file of our own, not through a fifo: a fifo needs both ends at the same time,
     # so a client that gave up waiting used to leave the daemon (or a leftover writer) blocked for ever.
     answer=$DIR/answer.$$
