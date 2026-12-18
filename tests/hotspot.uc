@@ -18,7 +18,7 @@ let mod=null;
 for (let p in REQUIRE_SEARCH_PATH)
     if (mod==null && (substr(p,0,1)!='/' || fs.access(replace(p,'*','hotspot',1)))) mod=replace(p,'*','hotspot',1);
 check(substr(mod,0,1)=='/' && mod==root+'/hotspot.uc' && index(fs.readfile(mod),'"'+owed+'"')>=0,
-    'TEST_ROOT/hotspot.uc, the module copy whose record is in TEST_ROOT, first on an absolute -L '+
+    'TEST_ROOT/hotspot.uc, the module copy naming its record in TEST_ROOT in double quotes, first on an absolute -L '+
     '(run through tests/test_hotspot.py)');
 function fixture() {
     let data={radio0:{'.type':'wifi-device',disabled:'0',channel:'1'},

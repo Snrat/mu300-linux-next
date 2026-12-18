@@ -164,3 +164,18 @@ class HotspotModule(unittest.TestCase):
                     self.assertNotEqual(r.returncode,0)
                     self.assertIn('FAIL TEST_ROOT/hotspot.uc' if test_root else 'FAIL TEST_ROOT (run through',r.stderr)
                     self.assertEqual(left(),[stand_in])
+            # a copy that does name the stand-in record in double quotes: imported from root/ with TEST_ROOT=host/,
+            # it is not TEST_ROOT/hotspot.uc; in mu300/, whose path ends that of host/, its record is not the one in
+            # TEST_ROOT although that path ends the record's
+            otherdq=naming(host/'wifi-client-had-ap')
+            for entries,test_root in (([f'{root}/*.uc'],host),([f'{mu300}/*.uc'],mu300)):
+                with self.subTest(dq=True,entries=entries,test_root=test_root):
+                    for p in left():
+                        shutil.rmtree(root/p) if (root/p).is_dir() else (root/p).unlink()
+                    (host/'wifi-client-had-ap').write_text('')
+                    (root/'hotspot.uc').write_text(otherdq,encoding='utf-8')
+                    (mu300/'hotspot.uc').write_text(otherdq,encoding='utf-8')
+                    r=run(entries,test_root)
+                    self.assertNotEqual(r.returncode,0)
+                    self.assertIn('FAIL TEST_ROOT/hotspot.uc',r.stderr)
+                    self.assertEqual(left(),[stand_in])
