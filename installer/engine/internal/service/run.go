@@ -82,6 +82,14 @@ func (s *Service) Stop() {
 	}
 	stop := e.stopping()
 	e.stopOnce.Do(func() { close(stop) })
+	s.Wait()
+}
+
+// Wait returns once the worker of the last started operation has ended (at once when none was started).
+// The worker emits a final state before it has finished with the record (that stage's log line, its device
+// locks): a frontend that ends its process on that event waits here first.
+func (s *Service) Wait() {
+	e := &s.run
 	e.mu.Lock()
 	done := e.done
 	e.mu.Unlock()

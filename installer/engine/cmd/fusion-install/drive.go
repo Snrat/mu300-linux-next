@@ -923,6 +923,9 @@ func (d *driver) follow(id, serial string) (int, error) {
 				d.out.event("step", map[string]any{"id": stage, "title": title})
 			}
 			if has(terminal, status) {
+				// the worker writes the final stage's log line after this event: the program ends only once
+				// it has finished
+				d.svc.Wait()
 				return d.finish(data), nil
 			}
 			details := mapOf(data["details"])

@@ -51,6 +51,15 @@ Windows 部分由 `work/g5/windows.sh LABEL` 完成；两个脚本在仓库忽�
 `test_engine` 的对照这次全部相同，`test_default_read_only_and_no_battery_boards` 通过。`cli-reinstall-apn` 那处不同在约
 9 次运行里出现 1 次，复现不了；`test_engine` 现在在对照不同时保留运行目录并报出路径，以后几轮再出现就能看到现场。
 
+**2026-12-18 查明并修复**：refactor/b-extensions 60c16cb1a 的全量运行里，`cli-uninstall-gap` 出现同样的不同，保留的现场
+显示记录已是 complete/completed、标准输出也报了完成，只有 `debug.ndjson` 少最后一条「STAGE complete / completed」。
+原因：`txn.Context.Stage` 先保存记录、发出带终态的 transaction 事件，再写这一行日志；命令行（`fusion-install` 的
+`follow`）一收到终态事件就报完成并结束进程，负载下引擎的 worker 来不及写。上面「同步写入不会丢最后一行」只对写入
+本身成立，没算到进程先退出。现在 `follow` 在报出结束前等 worker 结束（`Service.Wait`，`Stop` 也用它），事件和顺序
+不变，对照基线不用改。`cmd/fusion-install` 的 `TestFollowWaitsForTheWorkerToFinish` 在终态事件之后拖住 worker：
+不等时日志停在 exception 那一行（测试失败），等了才以「STAGE plan / failed」结束。图形界面关窗前本来就查
+`CanClose`，协议模式在输入结束时经 `Stop` 等 worker，不受影响。
+
 Windows 部分：28 个引擎测试程序在 Windows 上全部通过；离屏画出 30 张界面截图；浏览器检查 25 个通过，
 `browser_wifi_ciphers` 要用构建出的 `wireless.js`、`ui.js`，留到上机前的完整构建之后跑。`boot_settings_browser` 失败：
 脚本读菜单 JSON 时没指定编码，Windows 按 GBK 解码 UTF-8 出错（菜单在 189eeb60 加进扩展页的多语言文字后才暴露）；

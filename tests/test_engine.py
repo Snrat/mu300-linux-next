@@ -69,7 +69,8 @@ class Conformance(unittest.TestCase):
         if not go or not version or version < (1, 27):
             self.skipTest('Go 1.27 or newer is not installed')
         # the runs are kept when a scenario differs, so an intermittent difference can be read afterwards
-        # (G5 round 1 saw cli-reinstall-apn differ once under load, and never again)
+        # (G5 round 1 saw cli-reinstall-apn differ once under load; the kept run of a later one, cli-uninstall-gap,
+        # showed the console ending before the worker's last log line, fixed 2026-12-18)
         work = Path(tempfile.mkdtemp(prefix='fusion-conformance-'))
         result = subprocess.run([sys.executable, str(TOP / 'installer/conformance/run.py'), '--work', str(work)],
                                 capture_output=True, text=True, timeout=1800)
