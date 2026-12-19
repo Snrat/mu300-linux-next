@@ -4,7 +4,7 @@
 
 Fusion 把三个原本分开维护的项目合到一起：dikeckaan 的 MU300 原项目、kanoqwq 的 MU300 维护版和 U30 Pro 移植。所有机型共用一套构建入口、一个通用安装包和同一套更新方式，安装时按机型自动选用对应的系统。
 
-> **当前版本：`fusion-1.3.3`（2026-12-16）**，修正 U30 Air 重启后有时没有移动网络，更新四个功能拓展包，并修正拓展包更新后仍运行旧版本、更新失败时可能丢失设置。请先升级系统，再更新拓展包。1.3.1 及以前的设备请用“上传系统包”或电脑端安装器升级到本版。下载见 [Releases](https://github.com/Snrat/mu300-linux-next/releases/latest)，更新内容见 [1.3.3](docs/releases/fusion-1.3.3.zh.md)、[1.3.2](docs/releases/fusion-1.3.2.zh.md) 和 [1.3.1](docs/releases/fusion-1.3.1.zh.md) 的发布说明。
+> **当前版本：`fusion-1.3.4`（2026-12-19）**，用 wifi-client 保存的 Wi-Fi 开机后会自动加入，加入后优先于移动数据，并分享给 USB 上的电脑；系统更新保留网页的 HTTPS 证书和更多设置；默认校时服务器换成新的四个，并修正一批问题。1.3.1 及以前的设备请用“上传系统包”或电脑端安装器升级到本版。下载见 [Releases](https://github.com/Snrat/mu300-linux-next/releases/latest)，更新内容见 [1.3.4](docs/releases/fusion-1.3.4.zh.md)、[1.3.3](docs/releases/fusion-1.3.3.zh.md) 和 [1.3.2](docs/releases/fusion-1.3.2.zh.md) 的发布说明。
 > U30 Air 已通过实机验收；其他机型只做过离线验证，没有在实机上装过 Fusion，请不要用在需要稳定工作的设备上。
 
 ## 目录
@@ -41,7 +41,7 @@ Fusion 把三个原本分开维护的项目合到一起：dikeckaan 的 MU300 �
 
 - **系统**：OpenWrt 25.12.6，LuCI 网页界面（Aurora 主题）加本项目的设备面板，SSH 管理。默认管理地址 `192.168.77.1`。
 - **蜂窝网络**：通过设备自带的基带上 5G/LTE，网络共享给所有连接的设备。双卡和上网卡切换、eSIM 管理（需要插入实体 eUICC 卡，用 lpac）、APN、网络锁定、短信和短信转发、AT 终端、流量管理、TTL。
-- **Wi‑Fi 和 USB**：2.4 GHz / 5 GHz 热点；插到电脑上会显示为一块网卡。U30 Pro 另有 Wi‑Fi 中继。
+- **Wi‑Fi 和 USB**：2.4 GHz / 5 GHz 热点；插到电脑上会显示为一块网卡。也可以加入别的 Wi‑Fi，分享给 USB 上的电脑（这时热点关闭）；U30 Pro、M3 Pro 和 F50 Pro 用 Wi‑Fi 中继，热点保持开着。
 - **硬件**：状态看板、电池与电量历史、充电上限、指示灯、按键动作、CPU 设置、USB 设备管理和 NFC（视机型而定）。
 - **蓝牙**：网页管理 BLE 和经典蓝牙设备，可作为传感器数据网关（BTHome、Theengs Decoder，经 MQTT 接入 Home Assistant），详见[蓝牙文档](docs/BLUETOOTH-GATEWAY.zh-CN.md)。
 - **U30 Pro 机身屏幕**：状态与网络信息、触摸操作、电源菜单、壁纸、电池历史和 NFC 开关。
@@ -186,7 +186,7 @@ U30 Pro 原生驱动、屏幕与硬件服务逐文件的来源和本地改动记
 
 ## 文档
 
-- 发布：[fusion-1.3.3 发布说明](docs/releases/fusion-1.3.3.zh.md)、[fusion-1.3.2 发布说明](docs/releases/fusion-1.3.2.zh.md)、[fusion-1.3.1 发布说明](docs/releases/fusion-1.3.1.zh.md)、[fusion-1.3.0 发布说明](docs/releases/fusion-1.3.0.zh.md)、[fusion-1.2.1 发布说明](docs/releases/fusion-1.2.1.zh.md)、[fusion-1.2.0 发布说明](docs/releases/fusion-1.2.0.zh.md)、[签名](docs/FUSION-SIGNING.zh-CN.md)、[发布流程](docs/FUSION-RELEASE.zh-CN.md)、[1.2.0 的回归与实机记录](docs/G5-REGRESSION.zh-CN.md)
+- 发布：[fusion-1.3.4 发布说明](docs/releases/fusion-1.3.4.zh.md)、[fusion-1.3.3 发布说明](docs/releases/fusion-1.3.3.zh.md)、[fusion-1.3.2 发布说明](docs/releases/fusion-1.3.2.zh.md)、[fusion-1.3.1 发布说明](docs/releases/fusion-1.3.1.zh.md)、[fusion-1.3.0 发布说明](docs/releases/fusion-1.3.0.zh.md)、[fusion-1.2.1 发布说明](docs/releases/fusion-1.2.1.zh.md)、[fusion-1.2.0 发布说明](docs/releases/fusion-1.2.0.zh.md)、[签名](docs/FUSION-SIGNING.zh-CN.md)、[发布流程](docs/FUSION-RELEASE.zh-CN.md)、[1.2.0 的回归与实机记录](docs/G5-REGRESSION.zh-CN.md)
 - 使用：[Android 与 OpenWrt 切换](docs/ANDROID-LINUX-SWITCH.zh-CN.md)、[系统更新](docs/FUSION-UPDATE.zh-CN.md)、[功能拓展包](docs/EXTENSIONS.zh-CN.md)、[从其他系统迁移](docs/INSTALLER-MIGRATION.zh-CN.md)、[eSIM](docs/EUICC.zh-CN.md)、[蓝牙](docs/BLUETOOTH-GATEWAY.zh-CN.md)、[按键](docs/BUTTON-ACTIONS.zh-CN.md)、[流量管理](docs/TRAFFIC-MANAGEMENT.zh-CN.md)
 - 构建与交付：[交付与验收](docs/FUSION-DELIVERY.zh-CN.md)、[源码布局](docs/FUSION-INTEGRATED.zh-CN.md)、[本地构建](docs/LOCAL-BUILD.zh-CN.md)
 - 安装器：[接口约定](docs/INSTALLER-CONTRACT.zh-CN.md)、[五条安装路径的功能测绘](docs/INSTALLER-FEATURE-MAP.zh-CN.md)
