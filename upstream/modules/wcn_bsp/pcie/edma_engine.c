@@ -1012,14 +1012,17 @@ static int edma_pending_q_buffer(int chn, void *head, void *tail, int num)
 {
 	struct edma_pending_q *q;
 	struct edma_info *edma = edma_info();
-	static DEFINE_RATELIMIT_STATE(full_rs, DEFAULT_RATELIMIT_INTERVAL, 1);
+	/* A full ring is backpressure that every caller retries, not an error:
+	 * one line a minute at most; mu300_edma_stats keeps the exact count.
+	 */
+	static DEFINE_RATELIMIT_STATE(full_rs, 60 * HZ, 1);
 
 	q = &(edma->chn_sw[chn].pending_q);
 
 	if ((q->wt + 1) % (q->max) == q->rd) {
 		atomic64_inc(&edma_pending_full[chn]);
 		if (__ratelimit(&full_rs))
-			pr_warn("WARN %s(%d) full (rejected submissions=%lld)\n",
+			pr_info("%s(%d) full, backpressure (rejected submissions=%lld)\n",
 				__func__, chn,
 				(long long)atomic64_read(&edma_pending_full[chn]));
 		/* No ownership transfer: the producer may retry after completion. */
@@ -1032,6 +1035,8 @@ static int edma_pending_q_buffer(int chn, void *head, void *tail, int num)
 
 	return OK;
 }
+
+static int edma_pending_q_num(int chn);
 
 int edma_push_link_async(int chn, void *head, void *tail, int num)
 {
@@ -1053,6 +1058,19 @@ int edma_push_link_async(int chn, void *head, void *tail, int num)
 	edma->chn_sw[chn].pending_q.status = 1;
 	spin_unlock_irqrestore(q->lock.irq_spinlock_p, q->lock.flag);
 	ret = edma_push_link(chn, head, tail, num);
+	/* status was set before this push and only a TX completion's flush
+	 * clears it. A rejected direct push brings no completion, so with
+	 * nothing queued the channel would accept submissions that are never
+	 * sent: clear status then. Lists queued meanwhile were already
+	 * accepted (their callers were told OK): never pop or release them
+	 * here; that rarer case still waits for a completion.
+	 */
+	if (ret) {
+		spin_lock_irqsave(q->lock.irq_spinlock_p, q->lock.flag);
+		if (edma_pending_q_num(chn) <= 0)
+			q->status = 0;
+		spin_unlock_irqrestore(q->lock.irq_spinlock_p, q->lock.flag);
+	}
 
 	return ret;
 }

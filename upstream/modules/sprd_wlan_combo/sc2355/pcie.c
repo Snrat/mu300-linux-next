@@ -1661,9 +1661,15 @@ int sc2355_pcie_push_link(struct sprd_hif *hif, int chn,
 	time = jiffies - time;
 
 	if (ret) {
+		/* Every failed submission is counted (mu300_tx_fc_stats). -EAGAIN
+		 * is the EDMA pending ring's backpressure, which every caller
+		 * retries; wcn_bsp reports that once a minute, so only other
+		 * errors are logged here.
+		 */
 		atomic64_inc(&tx_push_failures);
-		pr_err_ratelimited("%s: push link fail: %d, chn: %d!\n", __func__, ret,
-		       chn);
+		if (ret != -EAGAIN)
+			pr_err_ratelimited("%s: push link fail: %d, chn: %d!\n",
+					   __func__, ret, chn);
 	}
 	return ret;
 }
