@@ -436,9 +436,10 @@ class Modemd(Base):
         self.bridge.rx('stty_nr0', '0791448720003023')
         self.assertTrue(wait_for(lambda: self.spooled.exists() and '0791448720003023' in self.spooled.read_text()))
         self.assertEqual(self.spooled.read_text(), '+CMT: ,23\n0791448720003023\n')
-        log = (self.at_dir() / 'urc' / 'stty_nr0.log').read_text()
-        self.assertIn('+CMT (unassigned PDU saved)', log)
-        self.assertNotIn('0791', log)
+        # the daemon logs the frame once the spooler has exited, after the spooler wrote its file
+        log = self.at_dir() / 'urc' / 'stty_nr0.log'
+        self.assertTrue(wait_for(lambda: '+CMT (unassigned PDU saved)' in log.read_text()), log.read_text())
+        self.assertNotIn('0791', log.read_text())
         # inside a reply on the command channel: spooled, and kept out of the reply
         ans = self.at_dir() / 'answer.13'
         self.ask(f'3 {ans} AT+CMGL=4')

@@ -581,8 +581,11 @@ class Channels(Bridge):
         c.send(f'OPEN nr5 {self.tmp}/missing')
         c.ping()
         before = self.switches()
-        time.sleep(0.5)
-        self.assertGreaterEqual(self.switches() - before, 2)
+        # five tries take one second; a busy machine gets three
+        end = time.monotonic() + 3
+        while self.switches() - before < 5 and time.monotonic() < end:
+            time.sleep(0.05)
+        self.assertGreaterEqual(self.switches() - before, 5)
 
 
 class Fifos(Bridge):
