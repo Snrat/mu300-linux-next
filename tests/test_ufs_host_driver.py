@@ -20,7 +20,7 @@ HOST = TOP / 'upstream/port/drivers/ufs/host'
 CC = shutil.which('gcc') or shutil.which('cc')
 
 # kernel: the callback still takes the desired mode; POST_CHANGE also comes, with NULL, after a failed change
-KERNELS = {(6, 18, 67): (True, False), (6, 18, 68): (False, False), (7, 0, 14): (True, False),
+KERNELS = {(6, 18, 67): (True, False), (6, 18, 70): (False, False), (7, 0, 14): (True, False),
            (7, 1, 0): (False, False), (7, 3, 9): (False, True)}
 
 HEADERS = ('linux/unaligned.h', 'linux/clk.h', 'linux/regulator/consumer.h', 'linux/delay.h', 'linux/mfd/syscon.h',
