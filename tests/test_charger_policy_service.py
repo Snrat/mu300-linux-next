@@ -32,7 +32,8 @@ struct notifier_block { int unused; };
 struct delayed_work { int unused; };
 struct thermal_cooling_device;
 enum power_supply_property { POWER_SUPPLY_PROP_ONLINE, POWER_SUPPLY_PROP_CAPACITY, POWER_SUPPLY_PROP_TEMP,
-                             POWER_SUPPLY_PROP_CHARGE_TYPE, POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT };
+                             POWER_SUPPLY_PROP_CHARGE_TYPE, POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT,
+                             POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT_MAX };
 enum { POWER_SUPPLY_CHARGE_TYPE_NONE = 1, POWER_SUPPLY_CHARGE_TYPE_FAST = 3 };
 union power_supply_propval { int intval; };
 struct power_supply { const char *name; };
@@ -43,6 +44,7 @@ struct power_supply { const char *name; };
 #define module_param(name, type, perm)
 #define MODULE_PARM_DESC(name, text)
 #define ENODEV 19
+static int sim_limit = 3000000, sim_temperature_limit = 360000;
 static int sim_online = 1, sim_cap = 50, sim_temp = 250, sim_type = POWER_SUPPLY_CHARGE_TYPE_FAST, writes;
 static time64_t sim_now;
 static struct power_supply charger = { "bq256xx-charger" }, battery = { "sc27xx-fgu" };
@@ -55,13 +57,16 @@ static int power_supply_get_property(struct power_supply *psy, enum power_supply
 				     union power_supply_propval *v)
 {
 	v->intval = psp == POWER_SUPPLY_PROP_ONLINE ? sim_online : psp == POWER_SUPPLY_PROP_CAPACITY ? sim_cap :
-		    psp == POWER_SUPPLY_PROP_TEMP ? sim_temp : psp == POWER_SUPPLY_PROP_CHARGE_TYPE ? sim_type : 0;
+		    psp == POWER_SUPPLY_PROP_TEMP ? sim_temp : psp == POWER_SUPPLY_PROP_CHARGE_TYPE ? sim_type :
+		    psp == POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT_MAX ? sim_limit :
+		    psp == POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT ? (sim_limit < sim_temperature_limit ? sim_limit : sim_temperature_limit) : 0;
 	return v->intval;   /* like bq256xx: the value, not 0 */
 }
 static int power_supply_set_property(struct power_supply *psy, enum power_supply_property psp,
 				     const union power_supply_propval *v)
 {
 	if (psp == POWER_SUPPLY_PROP_CHARGE_TYPE) { sim_type = v->intval; writes++; }
+	if (psp == POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT) sim_limit = v->intval;
 	return 0;
 }
 static time64_t ktime_get_boottime_seconds(void) { return sim_now; }
@@ -113,6 +118,28 @@ cold: idle Fast writes=5
 warm again: holding N/A writes=6
 '''
 
+# the cooling device: the charger's current is lower than its limit while the battery is cold (patch 0044)
+COOLING = r'''
+struct thermal_cooling_device { void *devdata; };
+#define EINVAL 22
+static void mutex_lock(struct mutex *m) { (void)m; }
+static void mutex_unlock(struct mutex *m) { (void)m; }
+'''
+COOLING_MAIN = r'''
+int main(void)
+{
+	struct charger_policy p = { 0 };
+	struct thermal_cooling_device cdev = { &p };
+	for (int state = 1; state <= 3; state++) {
+		int ret = batt_cool_set_cur(&cdev, state);
+		printf("%d %d", ret, sim_limit);
+		ret = batt_cool_set_cur(&cdev, 0);
+		printf(" %d %d\n", ret, sim_limit);
+	}
+	return 0;
+}
+'''
+
 
 def between(text, start, end):
     i = text.index(start)
@@ -126,16 +153,30 @@ class StateMachine(unittest.TestCase):
         parts = [between(source, '#define POLICY_CHARGER', 'static struct charger_policy *policy;'),
                  between(source, 'static int timeout_seconds = -1;', 'static int policy_get('),
                  between(source, 'static int policy_get(', 'static void policy_work(')]
-        code = STUBS + '\n'.join(parts) + MAIN
+        self.assertEqual(self.run_c(STUBS + '\n'.join(parts) + MAIN), EXPECTED)
+
+    @unittest.skipUnless(CC, 'needs a host C compiler')
+    def test_cooling_goes_back_to_the_chargers_limit(self):
+        """three quarters, a half and a quarter of the charger's limit, and the limit again; not of the current that the
+        battery's temperature allows at that moment, which would stay for good"""
+        source = DRIVER.read_text(encoding='utf-8')
+        parts = [between(source, '#define POLICY_CHARGER', 'static struct charger_policy *policy;'),
+                 between(source, 'static int policy_get(', 'static bool policy_psy_there('),
+                 between(source, 'static int batt_cool_set_cur(', 'static const struct thermal_cooling_device_ops')]
+        self.assertEqual(self.run_c(STUBS + COOLING + '\n'.join(parts) + COOLING_MAIN),
+                         '0 2250000 0 3000000\n0 1500000 0 3000000\n0 750000 0 3000000\n')
+
+    def run_c(self, code):
         with tempfile.TemporaryDirectory(prefix='charger-policy-') as d:
             c, exe = Path(d) / 'policy.c', Path(d) / 'policy'
             c.write_text(code)
-            build = subprocess.run([CC, '-std=gnu11', '-Wall', '-Werror', '-Wno-unused-function', '-o', str(exe), str(c)],
+            build = subprocess.run([CC, '-std=gnu11', '-Wall', '-Werror', '-Wno-unused-function',
+                                    '-Wno-unused-const-variable', '-o', str(exe), str(c)],
                                    capture_output=True, text=True)
             self.assertEqual(build.returncode, 0, build.stderr)
             run = subprocess.run([str(exe)], capture_output=True, text=True, timeout=10)
         self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertEqual(run.stdout, EXPECTED)
+        return run.stdout
 
 
 class Source(unittest.TestCase):

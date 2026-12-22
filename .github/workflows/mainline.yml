@@ -89,6 +89,15 @@ jobs:
         run: |
           docker run --rm -e KV="$KV" -v mu300-mainline:/src:ro -v "$PWD":/repo:ro \
             mu300-mainline-build bash -c 'python3 /repo/tests/test_fgu_ntc_temperature.py "/src/linux-$KV"'
+      # 0044 (U30 Air: charge by the battery's temperature) with the driver's own callers, and the charger's older checks
+      - name: Check U30 Air charging
+        env:
+          KV: ${{ matrix.kv }}
+        run: |
+          for t in test_charge_temperature bq256xx_charge_events bq256xx_stock_cv u30air_bc12; do
+            docker run --rm -v mu300-mainline:/src:ro -v "$PWD":/repo:ro \
+              mu300-mainline-build python3 /repo/tests/$t.py "/src/linux-$KV" || exit 1
+          done
       - name: Build logs
         if: failure()
         run: tail -n 60 upstream/out/modules/*.log 2>/dev/null || true

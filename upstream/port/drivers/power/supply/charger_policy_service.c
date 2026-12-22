@@ -224,8 +224,8 @@ static int batt_cool_set_cur(struct thermal_cooling_device *cdev, unsigned long 
 	if (state == p->cool_state)
 		goto out;
 	if (!p->cool_state) {
-		/* the charger's own current, to go back to */
-		ret = policy_get(POLICY_CHARGER, POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT, &cur);
+		/* the charger's own limit, to go back to (its current may be lower for the battery's temperature now) */
+		ret = policy_get(POLICY_CHARGER, POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT_MAX, &cur);
 		if (ret)
 			goto out;
 		p->ichg_saved = cur;
