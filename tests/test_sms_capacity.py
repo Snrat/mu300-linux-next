@@ -130,7 +130,9 @@ esac
                 return subprocess.run([str(SMS), 'archive-sim'], env=env,
                                       capture_output=True, text=True, encoding='utf-8')
 
-            self.assertNotEqual(archive().returncode, 0)
+            result = archive()
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('SIM archive: 0 slot(s) freed', result.stdout)
             self.assertFalse((temp / 'delete.log').exists(), 'mismatched slot must not be deleted')
             env['SMS_MOCK_BAD_READ'] = '0'
             env['SMS_MOCK_FAIL_DELETE'] = '1'
@@ -139,9 +141,36 @@ esac
             self.assertEqual(len(list((pool / 'msg').glob('[0-9]*'))), 1)
             self.assertIn('source: sim\n', (pool / 'msg/000001').read_text())
             env['SMS_MOCK_FAIL_DELETE'] = '0'
-            self.assertEqual(archive().returncode, 0)
+            result = archive()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('SIM archive: 1 slot(s) freed', result.stdout)
             self.assertEqual((temp / 'delete.log').read_text().splitlines(),
                              ['AT+CMGD=3', 'AT+CMGD=3'])
+
+    def test_an_empty_sim_is_archived_without_a_word(self):
+        # mu300-smsd archives every SIM every few minutes and logs what this prints: an empty SIM is no news
+        with tempfile.TemporaryDirectory() as tmp:
+            temp = Path(tmp)
+            modem = temp / 'mu300-at'
+            modem.write_text('''#!/bin/sh
+printf '%s\\n' "$3" >> "$SMS_MOCK_LOG"
+case "$3" in
+  'AT+CPMS="SM"') printf '+CPMS: 0,50,0,50,0,50\\nOK\\n' ;;
+  *) printf 'ERROR\\n' ;;
+esac
+''', encoding='utf-8')
+            modem.chmod(0o755)
+            pool = temp / 'pool'
+            env = dict(os.environ, PATH=f'{tmp}:{os.environ["PATH"]}', MU300_SMS_POOL=str(pool),
+                       SMS_MOCK_LOG=str(temp / 'at.log'), MU300_SMS_OP_LOCK=str(temp / 'op.lock'))
+            for source in ('sim', 'stored-live'):
+                with self.subTest(source=source):
+                    result = subprocess.run([str(SMS), 'archive-sim'], env=dict(env, MU300_SMS_IMPORT_SOURCE=source),
+                                            capture_output=True, text=True)
+                    self.assertEqual((result.returncode, result.stdout, result.stderr), (0, '', ''))
+            # it still asked the SIM, and recorded the capacity for the dashboard
+            self.assertEqual((temp / 'at.log').read_text().splitlines(), ['AT+CPMS="SM"'] * 2)
+            self.assertEqual((pool / 'storage').read_text().split()[:3], ['SM', '0', '50'])
 
     def test_incomplete_sim_listing_never_deletes_any_slot(self):
         with tempfile.TemporaryDirectory() as tmp:

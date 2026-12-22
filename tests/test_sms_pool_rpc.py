@@ -88,6 +88,27 @@ esac''')
                 r=self.sh(shell,'. "$MU300_SMS_POOL_LIB"; mu300_sms_pool '+mode,**env)
                 self.assertEqual(r.stdout.strip(),str(expected),r.stderr)
 
+    def test_the_command_on_path_finds_its_library_beside_the_real_script(self):
+        # The image links /usr/bin/mu300-sms to /opt/mu300/bin/mu300-sms. Run from PATH, $0 is the link, and
+        # ${0%/*}/../lib was /usr/lib: "mu300-sms list" stopped at "can't open '/usr/bin/../lib/sms-pool.sh'".
+        # The services set MU300_SMS_POOL and never needed the library; a user's command has neither variable.
+        import os
+        usr=self.tmp/'usr/bin';usr.mkdir(parents=True)
+        link=usr/'mu300-sms';link.symlink_to(BIN/'mu300-sms')
+        pool=self.tmp/'configured pool';(pool/'msg').mkdir(parents=True)
+        (pool/'msg/000003').write_text('dir: mt\nstatus: unread\nfrom: 1234\nscts: ?\n\nhello from the pool\n')
+        (pool/'next_id').write_text('3\n')
+        env=dict(self.extra,MU300_SMS_POOL='',MU300_SMS_POOL_LIB='',TEST_CONFIG_POOL=pool)
+        def check(r):
+            self.assertEqual(r.returncode,0,r.stderr)
+            self.assertNotIn('sms-pool.sh',r.stderr)
+            self.assertIn('pool: 1 message(s), 1 unread',r.stdout)
+            self.assertIn('hello from the pool',r.stdout)
+        for shell in self.each_shell():
+            check(self.script(shell,link,'list',**env))
+        # by its name, as a user types it: the kernel runs the link through its #! line
+        check(self.sh(['sh'],'mu300-sms list',**dict(env,PATH=f'{usr}{os.pathsep}{self.stubs}{os.pathsep}{os.environ["PATH"]}')))
+
     def test_forwarding_uses_the_same_root_without_directory_existence_fallback(self):
         source=(DASH/'sms-forward').read_text()
         selection=source[source.index('BASE=${'):source.index('CONFIG=$BASE/')]

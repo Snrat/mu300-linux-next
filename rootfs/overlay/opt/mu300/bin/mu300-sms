@@ -15,7 +15,9 @@ export PATH="$PATH:/opt/mu300/bin:/opt/mu300/busybox-bin:/usr/sbin:/sbin"
 
 POOL=${MU300_SMS_POOL:-}
 if [ -z "$POOL" ]; then
-    . "${MU300_SMS_POOL_LIB:-${0%/*}/../lib/sms-pool.sh}" || exit 1
+    # The library sits beside the real script: on PATH this is /usr/bin/mu300-sms, a link to /opt/mu300/bin.
+    SMS_SELF=$(readlink -f "$0" 2>/dev/null) || SMS_SELF=$0
+    . "${MU300_SMS_POOL_LIB:-${SMS_SELF%/*}/../lib/sms-pool.sh}" || exit 1
     POOL=$(mu300_sms_pool) || exit 1
 fi
 export MU300_SMS_POOL=$POOL
@@ -764,8 +766,8 @@ cmd_archive_sim() {
     used=$(printf '%s\n' "$reply" | awk -F'[,:]' '/^\+CPMS:/ { gsub(/ /,"",$2); print $2; exit }')
     case $used in ''|*[!0-9]*) die "SIM capacity response was invalid" ;; esac
     record_storage SM "$reply"
+    # Nothing to say: mu300-smsd runs this every few minutes for each SIM, and its output goes to the log.
     if [ "$used" -eq 0 ]; then
-        echo "SIM archive: no stored messages"
         sms_op_unlock
         return 0
     fi
