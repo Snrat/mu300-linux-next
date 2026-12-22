@@ -512,6 +512,19 @@ elif cmd == 'commit':
 '''
 
 
+# apk: "update" works when $STUBLOG/online exists; "add" fails for a name in $STUBLOG/missing (the whole transaction,
+# as apk does) and writes "apk add ..." to $STUBLOG/order.log, which a test's init scripts may write to as well;
+# "info -e" says installed for a name in $STUBLOG/installed
+APK_STUB = r'''echo "apk $*" >> "$STUBLOG/pm.log"
+case $1 in
+  update) [ -e "$STUBLOG/online" ] || { echo "ERROR: unable to fetch index" ; exit 1; } ;;
+  add) echo "apk $*" >> "$STUBLOG/order.log"
+       shift; for p; do grep -qx "$p" "$STUBLOG/missing" 2>/dev/null && { echo "ERROR: unable to select packages:"; echo "  $p (no such package)"; exit 1; }; done
+       for p; do echo "$p" >> "$STUBLOG/installed"; done ;;
+  info) grep -qx "$3" "$STUBLOG/installed" 2>/dev/null ;;
+esac'''
+
+
 class Service(ShellTest):
     """mu300-user-packages on a fake root (MU300_SYSROOT): apk/apt-get, dpkg-query, uci, the init scripts stubbed."""
 
@@ -522,15 +535,7 @@ class Service(ShellTest):
         self.stub('uci', f'exec "{sys.executable}" "{self.tmp}/fakeuci.py" "$@"')
         self.stub('id', 'echo 0')
         self.stub('logger', ':')
-        # apk: "update" works when $STUBLOG/online exists; "add" fails for a name in $STUBLOG/missing (the whole
-        # transaction, as apk does); "info -e" says installed for a name in $STUBLOG/installed
-        self.stub('apk', 'echo "apk $*" >> "$STUBLOG/pm.log"\n'
-                         'case $1 in\n'
-                         '  update) [ -e "$STUBLOG/online" ] || { echo "ERROR: unable to fetch index" ; exit 1; } ;;\n'
-                         '  add) shift; for p; do grep -qx "$p" "$STUBLOG/missing" 2>/dev/null && { echo "ERROR: unable to select packages:"; echo "  $p (no such package)"; exit 1; }; done\n'
-                         '       for p; do echo "$p" >> "$STUBLOG/installed"; done ;;\n'
-                         '  info) grep -qx "$3" "$STUBLOG/installed" 2>/dev/null ;;\n'
-                         'esac')
+        self.stub('apk', APK_STUB)
         self.stub('apt-get', 'echo "apt-get $*" >> "$STUBLOG/pm.log"\n'
                              # a source whose suite is gone (another Ubuntu release) fails the update while it is on
                              'case $1 in update) [ -e "$STUBLOG/online" ] || exit 100\n'
@@ -541,7 +546,7 @@ class Service(ShellTest):
 
     def setup_openwrt(self, server='127.0.0.1#7874', listening=False):
         shutil.rmtree(self.R, ignore_errors=True)
-        for f in ('online', 'missing', 'installed', 'pm.log', 'uci.db', 'uci.log', 'init.log'):
+        for f in ('online', 'missing', 'installed', 'pm.log', 'uci.db', 'uci.log', 'init.log', 'order.log'):
             (self.tmp / f).unlink(missing_ok=True)
         d = 'etc/mu300/user-packages'
         write(self.R, {'etc/openwrt_release': 'DISTRIB_ID=OpenWrt\n',
@@ -596,12 +601,13 @@ class Service(ShellTest):
             self.assertEqual(self.rec('done'), 'luci-app-openclash\n')
             self.assertIn('luci-theme-argon ERROR: unable to select packages', self.rec('failed'))
             self.assertEqual(self.rec('state'), 'failed\n')
-            # its settings back, its services as they were: enabled (and restarted with them) or left disabled
+            # its settings back, its services as they were: enabled (and started again with them, once, after the
+            # last package) or left disabled (stopped at once)
             self.assertEqual((self.R / 'etc/config/openclash').read_text(), "config openclash 'config'\n\toption dns_port '7874'\n")
             self.assertFalse((self.R / 'etc/mu300/orphaned-config/etc/config/openclash').exists())
             init = (self.tmp / 'init.log').read_text()
-            self.assertIn('openclash enable\nopenclash restart\n', init)
-            self.assertIn('openclash-watch disable\n', init)
+            self.assertEqual(init, 'openclash enable\nopenclash-watch disable\nopenclash-watch stop\nopenclash restart\n')
+            self.assertIn('service openclash started again, after the last package came back', self.rec('log'))
             # the failed one's stay aside
             self.assertEqual((self.R / 'etc/mu300/orphaned-config/etc/config/argon').read_text(), 'argon\n')
             # a forwarder something listens on stays
@@ -620,6 +626,77 @@ class Service(ShellTest):
             (self.tmp / 'pm.log').unlink()
             self.assertEqual(self.run_upk(shell, 'run').returncode, 0)
             self.assertFalse((self.tmp / 'pm.log').exists())
+
+    # the services of the packages that came back (restart_back): once, after the last package, in their boot order
+    def plugin_record(self, wanted, installed=''):
+        """collectd (S80, its settings set aside) and its plugin package collectd-mod-cpu, which comes after it;
+        nlbwmon (S60, no settings set aside); the init scripts log to order.log, as apk add does."""
+        self.setup_openwrt(listening=True)
+        d = 'etc/mu300/user-packages'
+        write(self.R, {f'{d}/wanted': wanted, f'{d}/rc.d': 'S19dnsmasq\nS60nlbwmon\nS80collectd\nK10collectd\n',
+                       f'{d}/files': 'collectd etc/config/collectd\ncollectd etc/init.d/collectd\nnlbwmon etc/init.d/nlbwmon\n',
+                       'etc/mu300/orphaned-config/etc/config/collectd': "config globals 'globals'\n"})
+        for n in ('collectd', 'nlbwmon'):
+            write(self.R, {f'etc/init.d/{n}': f'#!/bin/sh\necho "{n} $1" >> "$STUBLOG/order.log"\n'})
+            (self.R / f'etc/init.d/{n}').chmod(0o755)
+        (self.tmp / 'installed').write_text(installed)
+
+    def order(self):
+        return (self.tmp / 'order.log').read_text().splitlines()
+
+    def test_services_start_again_once_the_last_package_is_in_in_boot_order(self):
+        """luci-theme-argon is not in the feeds: the set fails as a whole and the packages come one by one. collectd
+        came back with its settings and was restarted at once, before collectd-mod-cpu, its plugin, was installed
+        (and ran without it); nlbwmon had no settings set aside and was never started again by the service. Both now
+        start again once, after the last apk add, nlbwmon (60) before collectd (80)."""
+        for shell in self.each_shell():
+            self.plugin_record('collectd\ncollectd-mod-cpu\nluci-theme-argon\nnlbwmon\n')
+            (self.tmp / 'online').write_text('')
+            (self.tmp / 'missing').write_text('luci-theme-argon\n')
+            r = self.run_upk(shell, 'run')
+            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+            self.assertEqual(self.rec('done'), 'collectd\ncollectd-mod-cpu\nnlbwmon\n')
+            self.assertEqual(self.rec('state'), 'failed\n')
+            order = self.order()
+            self.assertEqual([l for l in order if l.startswith('apk add')],
+                             ['apk add collectd collectd-mod-cpu luci-theme-argon nlbwmon', 'apk add collectd',
+                              'apk add collectd-mod-cpu', 'apk add luci-theme-argon', 'apk add nlbwmon'])
+            # enabled as each comes back, started again after the last one, in their order at boot
+            self.assertLess(order.index('collectd enable'), order.index('apk add collectd-mod-cpu'))
+            last = max(i for i, l in enumerate(order) if l.startswith('apk add'))
+            self.assertEqual([l for l in order if l.endswith(' restart')], ['nlbwmon restart', 'collectd restart'])
+            self.assertGreater(order.index('nlbwmon restart'), last)
+            self.assertEqual((self.R / 'etc/config/collectd').read_text(), "config globals 'globals'\n")
+            log = self.rec('log')
+            self.assertLess(log.index('service nlbwmon started again'), log.index('service collectd started again'))
+
+    def test_a_package_installed_by_hand_meanwhile_starts_again_after_the_others(self):
+        """collectd installed by hand meanwhile ("installed already") came back at once, its service restarted before
+        collectd-mod-cpu was installed; now after it. Offline for the rest, it starts again at the end of the run."""
+        for shell in self.each_shell():
+            self.plugin_record('collectd\ncollectd-mod-cpu\n', installed='collectd\n')
+            (self.tmp / 'online').write_text('')
+            r = self.run_upk(shell, 'run')
+            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+            self.assertEqual(self.rec('state'), 'done\n')
+            self.assertEqual(self.order(), ['collectd enable', 'apk add collectd-mod-cpu', 'collectd restart'])
+            # offline: collectd (back, with its settings) starts again once, the plugin waits for the next boot
+            self.plugin_record('collectd\ncollectd-mod-cpu\n', installed='collectd\n')
+            r = self.run_upk(shell, 'run')
+            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+            self.assertEqual(self.rec('state'), 'offline\n')
+            self.assertEqual(self.order(), ['collectd enable', 'collectd restart'])
+            self.assertEqual((self.R / 'etc/config/collectd').read_text(), "config globals 'globals'\n")
+
+    def test_a_service_whose_restart_fails_is_logged(self):
+        for shell in self.each_shell():
+            self.plugin_record('nlbwmon\n')
+            write(self.R, {'etc/init.d/nlbwmon': '#!/bin/sh\necho "nlbwmon $1" >> "$STUBLOG/order.log"\n[ "$1" != restart ]\n'})
+            (self.tmp / 'online').write_text('')
+            r = self.run_upk(shell, 'run')
+            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+            self.assertEqual(self.rec('state'), 'done\n')
+            self.assertIn('service nlbwmon: /etc/init.d/nlbwmon restart failed', self.rec('log'))
 
     # the DNS left by a proxy (dns_check): never weakened by itself, only a provably orphaned forwarder is touched
     def dhcp(self):

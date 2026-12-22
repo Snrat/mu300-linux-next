@@ -12,9 +12,10 @@
 #
 # At boot it waits for the device to be online (MU300_PKG_TRIES rounds of apk update / apt-get update, MU300_PKG_DELAY
 # seconds apart; an hour by default), installs what is missing (OpenWrt: apk add; Ubuntu: apt-get install) and puts
-# the settings the update set aside back in place, with the services enabled as they were. Offline for that long, it
-# tries again at the next boot, five boots at most (then: retry). A package the feeds do not have (installed from a
-# file) fails for good: its settings stay in /etc/mu300/orphaned-config, and status says how to put them back.
+# the settings the update set aside back in place, with the services enabled as they were; once the last package is
+# in, the enabled services of those that came back are started again, in their boot order (OpenWrt). Offline for that
+# long, it tries again at the next boot, five boots at most (then: retry). A package the feeds do not have (installed
+# from a file) fails for good: its settings stay in /etc/mu300/orphaned-config, and status says how to put them back.
 #
 # After the reinstall step OpenWrt's DNS is checked: a local DNS forwarding service points dnsmasq at a port of its
 # own on 127.0.0.1 while it runs, and an update took that over with /etc/config/dhcp - without the proxy there was no
@@ -191,23 +192,25 @@ theme_repair() {
 }
 
 # ---- putting a package's settings back -------------------------------------------------------------------------
-# restore PKG: its UCI files from orphaned-config, and its services enabled or not as they were before the update
+# restore PKG: its UCI files from orphaned-config, and its services enabled or not as they were before the update.
+# An enabled one is started again once every package is in (restart_back, from finish); a disabled one stops now.
+RESTART=
 restore() {
-    _back=
     while read -r _p _f; do
         [ "$_p" = "$1" ] || continue
         [ -f "$ORPH/$_f" ] || continue
-        mkdir -p "$R/$(dirname "$_f")" && mv -f "$ORPH/$_f" "$R/$_f" && log "$1: its settings are back (/$_f)" && _back=1
+        mkdir -p "$R/$(dirname "$_f")" && mv -f "$ORPH/$_f" "$R/$_f" && log "$1: its settings are back (/$_f)"
     done < "$D/files"
     while read -r _p _f; do
         [ "$_p" = "$1" ] || continue
         case $_f in etc/init.d/?*) ;; *) continue ;; esac
         _i=${_f#etc/init.d/}
         [ -x "$R/$_f" ] || continue
-        if grep -qx "S[0-9][0-9]$_i" "$D/rc.d" 2>/dev/null; then
+        # its link in /etc/rc.d before the update (SNNNAME): enabled then, NN its place at boot
+        _s=$(awk -v i="$_i" '/^S[0-9][0-9]/ && substr($0, 4) == i { print; exit }' "$D/rc.d" 2>/dev/null)
+        if [ -n "$_s" ]; then
             "$R/$_f" enable </dev/null >/dev/null 2>&1
-            # it started with the package's own settings: again with the ones that are back
-            [ -z "$_back" ] || "$R/$_f" restart </dev/null >/dev/null 2>&1 || :
+            RESTART="$RESTART $_s"
         else
             "$R/$_f" disable </dev/null >/dev/null 2>&1
             "$R/$_f" stop </dev/null >/dev/null 2>&1 || :
@@ -290,6 +293,27 @@ install_all() {
     done
 }
 
+# restart_back: the enabled services of the packages that came back (restore), each started again once, after the
+# last package was installed, in their order at boot (the SNN of the rc.d record). apk's postinst (OpenWrt's
+# default_postinst) enables and starts a package's service as it is installed, with the package's own settings, not
+# the ones put back after it; when the packages come one by one (one the feeds do not have fails the set) or one was
+# installed by hand meanwhile, also before the packages that come after it (a daemon whose plugins are packages of
+# their own: collectd, then collectd-mod-*). A start that failed stayed down until a reboot. The image's own services
+# are left as they are (dbus: restarting it would drop every connection on the system bus).
+restart_back() {
+    [ -n "$RESTART" ] || return 0
+    for _s in $(printf '%s\n' $RESTART | LC_ALL=C sort -u); do
+        _i=${_s#S[0-9][0-9]}
+        [ -x "$R/etc/init.d/$_i" ] || continue
+        if "$R/etc/init.d/$_i" restart </dev/null >/dev/null 2>&1; then
+            log "service $_i started again, after the last package came back"
+        else
+            log "service $_i: /etc/init.d/$_i restart failed"
+        fi
+    done
+    RESTART=
+}
+
 summary() {
     _n=$(count "$D/wanted") _ok=$(count "$D/done") _bad=$(count "$D/failed")
     _left=$(upk_pending "$D" | awk 'NF' | wc -l | tr -d ' ')
@@ -368,9 +392,10 @@ run() {  # run [now]: now (retry) does not wait for the system to settle and doe
     log "$(summary)"
     finish
 }
-# after the reinstall step, however it ended: what the packages that stay out left behind (never before: a package
-# that is still to come back may be the one a forwarder belongs to)
-finish() { dns_check; theme_repair; note; }
+# after the reinstall step, however it ended: the services of the packages that came back started again, then what
+# the packages that stay out left behind (never before: a package that is still to come back may be the one a
+# forwarder belongs to, and a forwarder that is back listens once its service runs)
+finish() { restart_back; dns_check; theme_repair; note; }
 
 status() {
     if [ ! -s "$D/wanted" ]; then
