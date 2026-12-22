@@ -71,14 +71,14 @@ class FirstBootDhcp(unittest.TestCase):
     def dexec(self, script):
         return run('docker', 'exec', self.name, 'sh', '-c', script, check=False).stdout
 
-    def boot(self, *steps):
+    def boot(self, *steps, defaults=base.DEFAULTS):
         """The image's first boot (after its build STEPS), and a LAN client on usb0."""
         run('docker', 'create', '--name', self.name, '--network', 'none', '--cap-add', 'NET_ADMIN', '--cap-add',
             'NET_RAW', '--security-opt', 'systempaths=unconfined', '--platform', base.PLATFORM,
             *(a for name in base.DEVICE for a in ('-v', f'{self.tmp / "device" / name}:/opt/mu300/{name}:ro')),
             '--entrypoint', '/bin/sh', base.IMAGE, '-c', ' && '.join(steps + (IMAGE_STEP, 'exec /sbin/init')))
         run('docker', 'cp', self.tmp / 'network', f'{self.name}:/etc/config/network')
-        run('docker', 'cp', base.DEFAULTS, f'{self.name}:/etc/uci-defaults/90-mu300')
+        run('docker', 'cp', defaults, f'{self.name}:/etc/uci-defaults/90-mu300')
         run('docker', 'cp', self.tmp / '91-test-no-flowtable', f'{self.name}:/etc/uci-defaults/91-test-no-flowtable')
         run('docker', 'start', self.name)
         pid = run('docker', 'inspect', '-f', '{{.State.Pid}}', self.name).stdout.strip()
@@ -145,12 +145,25 @@ class FirstBootDhcp(unittest.TestCase):
         self.assertIn(' -u /ubus ', self.dexec('ps w | grep -v grep | grep /usr/sbin/uhttpd') + ' ')
 
     def test_control_the_package_script_in_the_build(self):
-        self.boot(OLD_BUILD_STEP)
+        """What the old build step did, with the 90-mu300 of fusion-1.3.4, which left dhcpv4 to 15_odhcpd."""
+        text, line = Path(base.DEFAULTS).read_text(encoding='utf-8'), "set dhcp.lan.dhcpv4='server'\n"
+        self.assertEqual(text.count(line), 1)
+        (self.tmp / '90-mu300').write_text(text.replace(line, ''), newline='\n')
+        (self.tmp / '90-mu300').chmod(0o755)
+        self.boot(OLD_BUILD_STEP, defaults=self.tmp / '90-mu300')
         log = self.dexec('cat /root/odhcpd.post-upgrade.log')
         self.assertIn("can't open '/etc/board.json'", log)
         self.assertEqual(self.dexec('uci -q get dhcp.lan.dhcpv4').strip(), 'disabled')
         self.assertEqual(self.ranges(), [])
         self.assertIsNone(self.lease())
+
+    def test_90_mu300_serves_dhcpv4_whatever_the_package_script_left(self):
+        """90-mu300 sets it itself since the power cut fix (tests/test_board_recovery.py), so either fix is enough."""
+        self.boot(OLD_BUILD_STEP)
+        self.assertIn("can't open '/etc/board.json'", self.dexec('cat /root/odhcpd.post-upgrade.log'))
+        self.assertEqual(self.dexec('uci -q get dhcp.lan.dhcpv4').strip(), 'server')
+        self.assertEqual(len(self.ranges()), 1)
+        self.assertTrue((self.lease() or '').startswith('192.168.77.'), self.udhcpc)
 
 
 if __name__ == '__main__':
