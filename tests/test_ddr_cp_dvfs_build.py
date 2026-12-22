@@ -26,7 +26,7 @@ class DdrCpDvfsBuild(unittest.TestCase):
         made = set(re.findall(r'(\w+)\.o', re.search(r'^obj-m \+= (.*)$', (DVFS / 'Makefile').read_text(encoding='utf-8'), re.M).group(1)))
         self.assertEqual(made, {'sprd_ddr_dvfs', 'sprd_cp_dvfs'})
         loader = (TOP / 'rootfs/overlay/opt/mu300/bin/extra-modules').read_text(encoding='utf-8')
-        listed = re.search(r'^for m in (sprd_soc_thm .*?); do', loader, re.M).group(1).split()
+        listed = re.search(r'^for m in ([^;\n]*); do\n    if modprobe "\$m"', loader, re.M).group(1).split()
         self.assertTrue(made <= set(listed), listed)
 
     def test_pm_sys_is_reached_from_a_work_item_not_probe(self):

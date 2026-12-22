@@ -1,6 +1,6 @@
 #!/bin/sh
-# Vendor drivers Android loads that the initramfs does not: thermal throttling, status LEDs, SAR power
-# backoff, SIM tray detection, vibrator, DDR/CP DVFS and the Mali GPU (/dev/mali0). Loaded one by one; a failure is logged, not fatal.
+# Vendor drivers Android loads that the initramfs does not: thermal throttling, status LEDs, DDR/CP DVFS and the
+# Mali GPU (/dev/mali0). Loaded one by one; a failure is logged, not fatal.
 # On the mainline kernel the modem stack is not in the boot image at all: the SIPA accelerator attaches to the
 # USB gadget's usb0 as it is created, and a gadget created while those modules are already loaded transmits
 # nothing the host ever sees. So they are loaded here, once userspace is up and the gadget is long since bound.
@@ -62,7 +62,13 @@ if [ -f "$M/sprd_pmic_wdt.ko" ] && ! grep -q '^sprd_pmic_wdt ' /proc/modules; th
     insmod "$M/sprd_pmic_wdt.ko" 2>/dev/null && echo "loaded sprd_pmic_wdt" || echo "FAILED sprd_pmic_wdt"
 fi
 
-for m in sprd_soc_thm thermal-generic-adc sprd_cpu_cooling leds-sc27xx-bltc zte_sar zte_card_holder_det sc27xx-vibra sprd_cp_dvfs sprd_ddr_dvfs sprd_gpu_cooling mali_kbase; do
+# What the mainline kernel has of the vendor modules Android loads: the status LEDs (built in now), CP and DDR
+# frequency scaling and the Mali GPU. A missing module or a failed load is logged.
+# The vendor 5.4 kernel's names are not asked for: the SoC thermal zone and its CPU and GPU cooling come from the
+# built-in sprd_thermal_r5p0 and mu300_thermal above (sprd_soc_thm, sprd_cpu_cooling, sprd_gpu_cooling there), and
+# thermal-generic-adc, the SAR sensor, SIM tray detection and vibrator (zte_sar, zte_card_holder_det, sc27xx-vibra)
+# are not in the mainline build. Each of them only logged FAILED at every boot.
+for m in leds-sc27xx-bltc sprd_cp_dvfs sprd_ddr_dvfs mali_kbase; do
     if modprobe "$m" 2>/tmp/mu300-modprobe.err; then
         echo "loaded $m"
     else
