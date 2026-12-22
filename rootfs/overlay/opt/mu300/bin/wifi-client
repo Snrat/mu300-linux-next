@@ -564,14 +564,29 @@ save_network() {  # save_network SSID [PASS]
       echo "METRIC=$(conf_get METRIC | grep -E '^[0-9]+$' || echo 50)"; } > "$CONF"
 }
 
+# valid_text MIN MAX TEXT: MIN to MAX bytes and no control byte (below 0x20, or 0x7f) - dikeckaan/mu300-linux's check.
+# The bytes come from od as numbers, so no shell (bash counts characters, dash bytes) and no awk (gawk, mawk, busybox)
+# sees them differently. A newline in particular would split the line in wifi-client.conf and write a setting of its own.
+valid_text() {
+    printf '%s' "$3" | od -An -v -tu1 | awk -v min="$1" -v max="$2" '
+        { for (i = 1; i <= NF; i++) { n++; if ($i < 32 || $i == 127) bad = 1 } }
+        END { exit !(n >= min && n <= max && !bad) }'
+}
+# the key itself instead of a passphrase: 64 hex digits, what wpa_passphrase computes from one (wpa_supplicant takes
+# either; a passphrase is 8 to 63 bytes)
+psk_hex() { [ ${#1} = 64 ] || return 1; case $1 in *[!0-9a-fA-F]*) return 1 ;; esac; }
+
 # OpenWrt has no wpa_passphrase. The name goes in as hex, the passphrase as it is, up to the last quote (the file is
-# root's alone); only a # after an odd number of quotes would start a comment there. The control socket is where
-# wpa_cli looks for it: /run and /var/run are two directories on OpenWrt.
+# root's alone); only a # after an odd number of quotes would start a comment there. A key of 64 hex digits goes in
+# without quotes, as the key. The control socket is where wpa_cli looks for it: /run and /var/run are two directories
+# on OpenWrt.
 openwrt_wpaconf() {  # openwrt_wpaconf SSID [PASS]
     printf 'ctrl_interface=/var/run/wpa_supplicant\nnetwork={\n'
     printf '\tssid=%s\n' "$(printf '%s' "$1" | od -An -v -tx1 | tr -d ' \n')"
     if [ -z "${2:-}" ]; then
         printf '\tkey_mgmt=NONE\n}\n'
+    elif psk_hex "$2"; then
+        printf '\tpsk=%s\n\tkey_mgmt=WPA-PSK\n}\n' "$2"
     else
         ! printf '%s' "$2" | grep -Eq '^[^"]*"([^"]*"[^"]*")*[^"]*#' || return 1
         printf '\tpsk="%s"\n\tkey_mgmt=WPA-PSK\n}\n' "$2"
@@ -582,9 +597,12 @@ connect() {  # connect SSID [PASS]
     ssid=$1; psk=${2:-}
     FW_START=1
     command -v wpa_supplicant >/dev/null || die "wpa_supplicant is not installed"
-    # before anything is touched: a typo must not cost the hotspot or the connection that is up
-    if [ -n "$psk" ]; then
-        [ ${#psk} -ge 8 ] || die "a WPA passphrase must be at least 8 characters"
+    # before anything is touched: a typo must not cost the hotspot or the connection that is up. In bytes, as
+    # wpa_supplicant counts them, for every way in (the argument, the toolkit's prompt, the saved file at boot): what
+    # it would refuse only after the radio was taken is refused here
+    valid_text 1 32 "$ssid" || die "a network name is 1 to 32 bytes, without control characters (tab, newline, ...)"
+    if [ -n "$psk" ] && ! valid_text 8 63 "$psk" && ! psk_hex "$psk"; then
+        die "a WPA passphrase is 8 to 63 bytes, without control characters (or the key itself: 64 hex digits)"
     fi
     if is_openwrt; then
         openwrt_wpaconf "$ssid" "$psk" >/dev/null || die "could not build the wpa_supplicant configuration"
@@ -599,6 +617,9 @@ connect() {  # connect SSID [PASS]
     umask 077
     if is_openwrt; then
         openwrt_wpaconf "$ssid" "$psk" > "$WPACONF" || die "could not build the wpa_supplicant configuration"
+    elif psk_hex "$psk"; then
+        # the key itself, which wpa_passphrase does not take: as it would have written the key it computed
+        printf 'ctrl_interface=/run/wpa_supplicant\nnetwork={\n\tssid="%s"\n\tpsk=%s\n}\n' "$ssid" "$psk" > "$WPACONF"
     elif [ -n "$psk" ]; then
         # wpa_passphrase hashes it, so the plain passphrase is not written to /run
         { echo "ctrl_interface=/run/wpa_supplicant"; wpa_passphrase "$ssid" "$psk"; } > "$WPACONF" \

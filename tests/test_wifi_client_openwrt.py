@@ -106,7 +106,11 @@ stub sync 'exit 0'
 stub sleep 'exit 0'
 stub rfkill 'exit 0'
 stub timeout 'shift; exec "$@"'
-stub od 'cat >/dev/null; echo " 54 65"'
+# (wifi-client's name in hex, and its byte counts: a byte each)
+stub od 'case "$*" in
+  *-tu1*) n=$(wc -c | tr -d " "); while [ "$n" -gt 0 ]; do printf " 97"; n=$((n - 1)); done; echo ;;
+  *) cat >/dev/null; echo " 54 65" ;;
+esac'
 stub mu300-uplink-share '[ "$1" != status ] || printf "sharing     (stand-in)\n"; exit 0'
 mv "$S/mu300-uplink-share" /usr/libexec/mu300-uplink-share
 export PATH="$S:$PATH" MU300_WIFI_IFACE=lo
@@ -563,13 +567,73 @@ class OpenWrtWifiClient(ShellTest):
         # refused, like one that is too short, before anything is touched: the hotspot stays as it is
         for shell in self.each_shell():
             for password, why in (('a"b#cdefgh', 'could not build'), ('a"b"c"d#ef', 'could not build'),
-                                  ('short', 'at least 8 characters')):
+                                  ('short', '8 to 63 bytes')):
                 self.fresh()
                 r = self.connect(shell, 'Home', password)
                 self.assertEqual(r.returncode, 1)
                 self.assertIn(why, r.stderr)
                 self.assertFalse((self.tmp / 'used').exists())
                 self.assertFalse([e for e in self.events() if e.startswith(('uci -q set wireless', 'wpa_cli', 'share'))])
+
+    def assertRefusedUntouched(self, r, why):
+        """Refused before anything changed: the hotspot, the supplicant, the sharing and the saved network as they were."""
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn(why, r.stderr)
+        self.assertFalse((self.tmp / 'used').exists())
+        self.assertFalse([e for e in self.events()
+                          if e.startswith(('uci -q set wireless', 'wifi', 'wpa_', 'share', 'systemctl', 'pkill'))], self.events())
+
+    def test_names_and_passphrases_are_counted_in_bytes_before_anything_is_touched(self):
+        # wpa_supplicant takes a name of 1 to 32 bytes and a passphrase of 8 to 63 (or the key, 64 hex digits). The
+        # old check counted only a passphrase's length, in characters under bash and bytes under dash, so the rest came
+        # through, the hotspot was taken down, and the supplicant refused it only then; a newline also wrote a line of
+        # its own into wifi-client.conf. The same rules whichever shell runs it, and for the saved file at boot.
+        name_bad = ('x' * 33, 'é' * 17, 'Home\nPSK=injected', 'Tab\there', 'del\x7f', 'esc\x1b[0m')
+        psk_bad = ('pass12', 'ü' * 3 + 'x', 'p' * 64, 'p' * 65, 'é' * 32, 'ab' * 31 + 'gh', 'ab' * 32 + 'a',
+                   'password1\nENABLE=0', 'pass\tword1', 'password\x7f')
+        for shell in self.each_shell():
+            for ssid in name_bad:
+                with self.subTest(ssid=ssid):
+                    self.fresh()
+                    self.assertRefusedUntouched(self.connect(shell, ssid, 'password1'), '1 to 32 bytes')
+                    self.assertFalse(self.conf.exists())
+            for password in psk_bad:
+                with self.subTest(password=password):
+                    self.fresh()
+                    self.assertRefusedUntouched(self.connect(shell, 'Home', password), '8 to 63 bytes')
+                    self.assertFalse(self.conf.exists())
+            # a saved network that would not do is refused at the boot join the same way
+            self.fresh()
+            saved = 'SSID=Home\nPSK=pass12\nENABLE=1\nMETRIC=50\n'
+            self.conf.write_text(saved)
+            self.assertRefusedUntouched(self.script(shell, self.wifi, 'up'), '8 to 63 bytes')
+            self.assertEqual(self.conf.read_text(), saved)
+            # what does: bytes, not characters (32 of them, 8 and 63), and the key itself as it is
+            for ssid, password in (('é' * 16, 'ü' * 4), ('x' * 32, 'p' * 63), ('Home', 'Ab' * 32)):
+                with self.subTest(ssid=ssid, password=password):
+                    self.fresh()
+                    r = self.connect(shell, ssid, password)
+                    self.assertEqual(r.returncode, 0, r.stderr)
+                    used = (self.tmp / 'used').read_text(encoding='utf-8')
+                    self.assertIn(f'\tssid={ssid.encode().hex()}\n', used)
+                    psk = password if len(password) == 64 else f'"{password}"'
+                    self.assertIn(f'\tpsk={psk}\n\tkey_mgmt=WPA-PSK\n', used)
+                    self.assertEqual(self.conf.read_text(encoding='utf-8').splitlines()[:3], [f'SSID={ssid}', f'PSK={password}', 'ENABLE=1'])
+
+    def test_the_key_itself_on_ubuntu(self):
+        # wpa_passphrase takes passphrases only: the key goes in as it would have written it
+        self.stub('wpa_passphrase', LOG + 'exit 1')
+        self.stub('resolvectl', LOG)
+        self.stub('pkill', LOG + 'case "$*" in *wpa_supplicant*) rm -f "$STUBLOG/supplicant" ;; esac')
+        for shell in self.each_shell():
+            self.fresh(openwrt=False)
+            r = self.connect(shell, 'Home', 'Ab' * 32)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertRegex((self.tmp / 'used').read_text(),
+                             r'\Actrl_interface=\S*/run/wpa_supplicant\nnetwork=\{\n\tssid="Home"\n\tpsk=' + 'Ab' * 32 + r'\n\}\n\Z')
+            self.assertFalse([e for e in self.events() if e.startswith('wpa_passphrase')])
+            self.fresh(openwrt=False)
+            self.assertRefusedUntouched(self.connect(shell, 'Home\nx', 'password1'), '1 to 32 bytes')
 
     def test_open_network(self):
         for shell in self.each_shell():
