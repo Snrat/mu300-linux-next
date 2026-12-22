@@ -14,8 +14,10 @@
 # seconds apart; an hour by default), installs what is missing (OpenWrt: apk add; Ubuntu: apt-get install) and puts
 # the settings the update set aside back in place, with the services enabled as they were; once the last package is
 # in, the enabled services of those that came back are started again, in their boot order (OpenWrt). Offline for that
-# long, it tries again at the next boot, five boots at most (then: retry). A package the feeds do not have (installed
-# from a file) fails for good: its settings stay in /etc/mu300/orphaned-config, and status says how to put them back.
+# long, it tries again at the next boot, five boots at most (then: retry). A feed that does not answer while the
+# distribution's own feeds do (OpenWrt: one the user added, that is gone) is reported, not taken for offline. A
+# package the feeds do not have (installed from a file) fails for good: its settings stay in
+# /etc/mu300/orphaned-config, and status says how to put them back.
 #
 # After the reinstall step OpenWrt's DNS is checked: a local DNS forwarding service points dnsmasq at a port of its
 # own on 127.0.0.1 while it runs, and an update took that over with /etc/config/dhcp - without the proxy there was no
@@ -52,7 +54,48 @@ count() { [ -s "$1" ] && awk 'NF' "$1" | wc -l | tr -d ' ' || echo 0; }
 # ---- the package managers --------------------------------------------------------------------------------------
 # offline is a failure: apk says so, apt-get only with --error-on=any (else it warns and returns 0)
 pm_update() {
-    if [ "$KIND" = openwrt ]; then apk update; else apt-get update -q --error-on=any; fi
+    if [ "$KIND" = openwrt ]; then apk_update; else apt-get update -q --error-on=any; fi
+}
+# apk_update: apk update, which fails as a whole for any one feed that does not answer (apk-tools 3.0.5: "WARNING:
+# updating and opening URL: WHY" for each, "WARNING: updating URL: WHY" for one it has an older copy of, then "N
+# unavailable, M stale; ..." and the exit status N+M). A feed added on the device that is gone made every boot wait
+# MU300_PKG_TRIES x MU300_PKG_DELAY and, after five boots, give up while the device was online (dikeckaan's update
+# device test on a U30 Air, a custom feed of example.invalid). A feed of the distribution's own list (distfeeds.list:
+# the image's, which an update writes anew) that does not answer is offline, or a fault that may pass: the wait goes
+# on. When every one of those answered and only other feeds did not (the user's, the Aurora feed, the Pro's ImmortalWrt
+# feeds), it counts as online and the feeds that did not are written to FEED_NOTE (the log, status, the note at
+# login); what only they have fails to install, as any package the feeds do not have. Output apk does not word that
+# way, a failure it does not count or a feed no list names is a failure as before.
+FEED_NOTE=$D/feed-note
+DISTFEEDS=etc/apk/repositories.d/distfeeds.list
+# feed_list: "/FILE URL" for each feed the apk repository files name (comment lines, a tag and the index type left out)
+feed_list() {
+    for _ff in "$R/etc/apk/repositories" "$R"/etc/apk/repositories.d/*.list; do
+        [ -f "$_ff" ] || continue
+        awk -v f="/${_ff#"$R"/}" '/^[[:space:]]*#/ { next }
+            { for (i = 1; i <= NF; i++) if ($i ~ /\//) { print f, $i; next } }' "$_ff"
+    done
+}
+apk_update() {
+    rm -f "$FEED_NOTE"
+    _au=$(apk update 2>&1); _ar=$?
+    printf '%s\n' "$_au"
+    [ "$_ar" != 0 ] || return 0
+    # a feed apk fetched as URL is the one whose line is URL, or a beginning of it (a v2 line: URL/ARCH/APKINDEX.tar.gz)
+    _an=$(printf '%s\n' "$_au" | FEEDS=$(feed_list) awk -v dist="/$DISTFEEDS" '
+        BEGIN { n = split(ENVIRON["FEEDS"], l, "\n")
+                for (i = 1; i <= n; i++) { j = index(l[i], " "); f[i] = substr(l[i], 1, j - 1); u[i] = substr(l[i], j + 1)
+                                           if (f[i] == dist) nd++ } }
+        /^WARNING: updating / {
+            s = $0; sub(/^WARNING: updating (and opening )?/, "", s); j = index(s, ": "); url = substr(s, 1, j - 1)
+            if (j < 2) { bad = 1; next }
+            dead++; file = ""
+            for (i = 1; i <= n; i++) if (url == u[i] || index(url, u[i] "/") == 1) { if (f[i] == dist) bad = 1; if (file == "") file = f[i] }
+            if (file == "") bad = 1
+            out = out sprintf("apk: no answer from the package feed %s (%s: %s); the distribution feeds answered, the packages come from those\n", url, file, substr(s, j + 2)) }
+        /^[0-9]+ unavailable, [0-9]+ stale;/ { want = $1 + $3 }
+        END { if (bad || !nd || !dead || dead != want) exit 1; printf "%s", out }') || return 1
+    printf '%s\n' "$_an" > "$FEED_NOTE"
 }
 pm_add() {
     if [ "$KIND" = openwrt ]; then apk add "$@"
@@ -336,6 +379,7 @@ note() {
     esac
     [ ! -s "$DNS_NOTE" ] || cat "$DNS_NOTE" >> "$D/note"
     [ ! -s "$APT_NOTE" ] || cat "$APT_NOTE" >> "$D/note"
+    [ ! -s "$FEED_NOTE" ] || cat "$FEED_NOTE" >> "$D/note"
     [ "$KIND" = ubuntu ] || return 0
     if [ -s "$D/note" ]; then mkdir -p "${MOTD%/*}" && cp "$D/note" "$MOTD"; else rm -f "$MOTD"; fi
     return 0
@@ -385,6 +429,8 @@ run() {  # run [now]: now (retry) does not wait for the system to settle and doe
             _i=$((_i + 1))
             sleep "$DELAY"
         done
+        # online with a feed that did not answer (apk_update)
+        [ ! -s "$FEED_NOTE" ] || while IFS= read -r _l; do log "$_l"; done < "$FEED_NOTE"
         # shellcheck disable=SC2086
         install_all $_todo
     fi
@@ -423,6 +469,7 @@ status() {
     fi
     [ ! -s "$DNS_NOTE" ] || { printf '\nDNS:\n'; sed 's/^/  /' "$DNS_NOTE"; }
     [ ! -s "$APT_NOTE" ] || { printf '\napt sources:\n'; sed 's/^/  /' "$APT_NOTE"; }
+    [ ! -s "$FEED_NOTE" ] || { printf '\npackage feeds:\n'; sed 's/^/  /' "$FEED_NOTE"; }
     [ ! -s "$D/apt-sources" ] || printf '\napt sources kept from before the update:\n%s\n' "$(sed 's|^|  /|' "$D/apt-sources")"
     if [ -s "$D/apt-prefs" ]; then
         printf '\napt pinning kept from before the update:\n%s\n' "$(sed 's|^|  /|' "$D/apt-prefs")"
@@ -454,7 +501,7 @@ case ${1:-status} in
     repair-dns)
         [ -s "$D/wanted" ] || { echo "nothing recorded by an update: nothing to repair"; exit 0; }
         dns_check manual; note ;;
-    dismiss) rm -f "$D/note" "$APT_NOTE" "$MOTD"; echo "the note is gone (mu300-user-packages status still shows everything)" ;;
+    dismiss) rm -f "$D/note" "$APT_NOTE" "$FEED_NOTE" "$MOTD"; echo "the note is gone (mu300-user-packages status still shows everything)" ;;
     status) status ;;
     brief) summary ;;
     -h|--help|help) sed -n '2,11s/^# \{0,1\}//p' "$0" ;;

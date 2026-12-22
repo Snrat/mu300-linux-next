@@ -512,17 +512,41 @@ elif cmd == 'commit':
 '''
 
 
-# apk: "update" works when $STUBLOG/online exists; "add" fails for a name in $STUBLOG/missing (the whole transaction,
-# as apk does) and writes "apk add ..." to $STUBLOG/order.log, which a test's init scripts may write to as well;
-# "info -e" says installed for a name in $STUBLOG/installed
+# apk: "update" fetches each feed the fake root's repository files name, as apk-tools 3.0.5 words it (measured
+# 2026-12-22 in the fusion-1.3.4 MU300 image, its feeds served on 127.0.0.1 or unreachable): " [URL]" for one that
+# answered, "WARNING: updating and opening URL: WHY" for one that did not, "WARNING: updating URL: WHY" and " [URL]" for
+# one it had an older copy of (stale), then "N unavailable, M stale; ..." with the exit status N+M, or "OK: ...". A v2
+# line is fetched as URL/ARCH/APKINDEX.tar.gz. Offline unless $STUBLOG/online; the configured lines in
+# $STUBLOG/deadfeeds never answer, those in $STUBLOG/stalefeeds are stale. "add" fails for a name in $STUBLOG/missing
+# (the whole transaction, as apk does) and writes "apk add ..." to $STUBLOG/order.log, which a test's init scripts
+# may write to as well; "info -e" says installed for a name in $STUBLOG/installed.
 APK_STUB = r'''echo "apk $*" >> "$STUBLOG/pm.log"
 case $1 in
-  update) [ -e "$STUBLOG/online" ] || { echo "ERROR: unable to fetch index" ; exit 1; } ;;
+  update)
+    n=0 m=0
+    for f in "$MU300_SYSROOT"/etc/apk/repositories "$MU300_SYSROOT"/etc/apk/repositories.d/*.list; do
+      [ -f "$f" ] || continue
+      for c in $(sed -e '/^[[:space:]]*#/d' -e 's/^@[^ ]* //' "$f"); do
+        case $c in *.adb) u=$c ;; *) u=$c/aarch64_generic/APKINDEX.tar.gz ;; esac
+        if grep -qxF "$c" "$STUBLOG/stalefeeds" 2>/dev/null; then
+          echo "WARNING: updating $u: unexpected end of file"; echo " [$u]"; m=$((m + 1))
+        elif [ -e "$STUBLOG/online" ] && ! grep -qxF "$c" "$STUBLOG/deadfeeds" 2>/dev/null; then echo " [$u]"
+        else echo "ERROR: wget: exited with error 4"; echo "WARNING: updating and opening $u: unexpected end of file"; n=$((n + 1)); fi
+      done
+    done
+    if [ $((n + m)) = 0 ]; then echo "OK: 311 distinct packages available"
+    else echo "$n unavailable, $m stale; 255 distinct packages available"; fi
+    exit $((n + m)) ;;
   add) echo "apk $*" >> "$STUBLOG/order.log"
        shift; for p; do grep -qx "$p" "$STUBLOG/missing" 2>/dev/null && { echo "ERROR: unable to select packages:"; echo "  $p (no such package)"; exit 1; }; done
        for p; do echo "$p" >> "$STUBLOG/installed"; done ;;
   info) grep -qx "$3" "$STUBLOG/installed" 2>/dev/null ;;
 esac'''
+# the image's own feed lists (two of its eight distribution feeds) and base-files' customfeeds.list as it ships
+DISTFEEDS = ('https://downloads.openwrt.org/releases/25.12.6/packages/aarch64_generic/base/packages.adb\n'
+             'https://downloads.openwrt.org/releases/25.12.6/packages/aarch64_generic/packages/packages.adb\n')
+CUSTOMFEEDS = '# add your custom package feeds here\n#\n# http://www.example.com/path/to/files/packages.adb\n'
+DEAD = 'https://example.invalid/packages.adb'
 
 
 class Service(ShellTest):
@@ -546,10 +570,13 @@ class Service(ShellTest):
 
     def setup_openwrt(self, server='127.0.0.1#7874', listening=False):
         shutil.rmtree(self.R, ignore_errors=True)
-        for f in ('online', 'missing', 'installed', 'pm.log', 'uci.db', 'uci.log', 'init.log', 'order.log'):
+        for f in ('online', 'missing', 'installed', 'pm.log', 'uci.db', 'uci.log', 'init.log', 'order.log',
+                  'deadfeeds', 'stalefeeds'):
             (self.tmp / f).unlink(missing_ok=True)
         d = 'etc/mu300/user-packages'
         write(self.R, {'etc/openwrt_release': 'DISTRIB_ID=OpenWrt\n',
+                       'etc/apk/repositories.d/distfeeds.list': DISTFEEDS,
+                       'etc/apk/repositories.d/customfeeds.list': CUSTOMFEEDS,
                        f'{d}/wanted': 'luci-app-openclash\nluci-theme-argon\n', f'{d}/done': '', f'{d}/failed': '',
                        f'{d}/from': 'v1\n', f'{d}/state': 'pending\n', f'{d}/rc.d': 'S99openclash\nS19dnsmasq\n',
                        f'{d}/files': 'luci-app-openclash etc/config/openclash\nluci-app-openclash etc/init.d/openclash\n'
@@ -697,6 +724,92 @@ class Service(ShellTest):
             self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
             self.assertEqual(self.rec('state'), 'done\n')
             self.assertIn('service nlbwmon: /etc/init.d/nlbwmon restart failed', self.rec('log'))
+
+    # a feed that does not answer (apk_update): offline only when the distribution's own feeds do not answer
+    def test_a_dead_feed_of_the_users_is_not_offline(self):
+        """apk update fails as a whole for one feed that does not answer: a feed added on the device that is gone
+        (dikeckaan's update device test, a U30 Air: example.invalid in customfeeds.list) kept every boot waiting and
+        gave up after five, online. The distribution's feeds answered: the packages come back at once, and the feed is
+        reported (the log, the note at login, status)."""
+        for shell in self.each_shell():
+            self.setup_openwrt(listening=True)
+            write(self.R, {'etc/apk/repositories.d/customfeeds.list': CUSTOMFEEDS + DEAD + '\n'})
+            (self.tmp / 'deadfeeds').write_text(DEAD + '\n')
+            (self.tmp / 'online').write_text('')
+            r = self.run_upk(shell, 'run')
+            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+            self.assertEqual(self.rec('state'), 'done\n')
+            self.assertEqual(self.rec('done'), 'luci-app-openclash\nluci-theme-argon\n')
+            self.assertEqual((self.tmp / 'pm.log').read_text().count('apk update'), 1)     # no wait
+            line = ('apk: no answer from the package feed https://example.invalid/packages.adb '
+                    '(/etc/apk/repositories.d/customfeeds.list: unexpected end of file); the distribution feeds answered, '
+                    'the packages come from those')
+            self.assertEqual(self.rec('feed-note'), line + '\n')
+            self.assertIn(line, self.rec('log'))
+            self.assertIn(line, self.rec('note'))
+            s = self.run_upk(shell, 'status').stdout
+            self.assertIn('package feeds:\n  ' + line, s)
+            self.run_upk(shell, 'dismiss')
+            self.assertIsNone(self.rec('feed-note'))
+            self.assertIsNone(self.rec('note'))
+
+    def test_dead_feeds_of_other_lists_and_forms_are_named(self):
+        """A tagged line and a v2 line (apk fetches URL/ARCH/APKINDEX.tar.gz) in /etc/apk/repositories, a stale copy
+        of a feed in a list of its own (the Pro's ImmortalWrt feeds): none is the distribution's, all are named."""
+        for shell in self.each_shell():
+            self.setup_openwrt(listening=True)
+            imm = 'https://downloads.immortalwrt.org/releases/25.12.2/packages/aarch64_generic/luci/packages.adb'
+            write(self.R, {'etc/apk/repositories': '@mine https://example.invalid/x/packages.adb\nhttps://example.invalid/v2\n',
+                           'etc/apk/repositories.d/immortalwrt.list': '# ImmortalWrt\n' + imm + '\n'})
+            (self.tmp / 'deadfeeds').write_text('https://example.invalid/x/packages.adb\nhttps://example.invalid/v2\n')
+            (self.tmp / 'stalefeeds').write_text(imm + '\n')
+            (self.tmp / 'online').write_text('')
+            r = self.run_upk(shell, 'run')
+            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+            self.assertEqual(self.rec('state'), 'done\n')
+            note = self.rec('feed-note')
+            self.assertIn('feed https://example.invalid/x/packages.adb (/etc/apk/repositories: unexpected', note)
+            self.assertIn('feed https://example.invalid/v2/aarch64_generic/APKINDEX.tar.gz (/etc/apk/repositories:', note)
+            self.assertIn(f'feed {imm} (/etc/apk/repositories.d/immortalwrt.list:', note)
+            self.assertEqual(len(note.splitlines()), 3)
+
+    def test_the_distribution_feeds_not_answering_is_still_waited_for(self):
+        """Offline (every feed), one of the distribution's feeds down, or stale, while the user's answers: the wait goes
+        on as before (offline after the tries, nothing installed). So does a failure apk does not word as measured,
+        and one without the distribution's list."""
+        base = DISTFEEDS.splitlines()[0]
+        cases = {
+            'offline, with a dead feed of the user\'s too': dict(online=False, dead=DEAD),
+            'one distribution feed down': dict(online=True, dead=base),
+            'a distribution feed stale': dict(online=True, stale=base),
+            # (another list's feed answers, the user's does not: nothing tells online from a failing distribution)
+            'no distribution list': dict(online=True, dead=DEAD, nodist=True),
+            'another wording': dict(online=True, dead=DEAD, apk='echo "ERROR: unable to lock database"; exit 99'),
+        }
+        for shell in self.each_shell():
+            for name, c in cases.items():
+                with self.subTest(case=name):
+                    self.setup_openwrt(listening=True)
+                    write(self.R, {'etc/apk/repositories.d/customfeeds.list': CUSTOMFEEDS + DEAD + '\n'})
+                    if c.get('nodist'):
+                        (self.R / 'etc/apk/repositories.d/distfeeds.list').unlink()
+                        write(self.R, {'etc/apk/repositories.d/other.list': 'https://example.org/other/packages.adb\n'})
+                    if c.get('online'):
+                        (self.tmp / 'online').write_text('')
+                    for k, f in (('dead', 'deadfeeds'), ('stale', 'stalefeeds')):
+                        if c.get(k):
+                            (self.tmp / f).write_text(c[k] + '\n')
+                    if c.get('apk'):
+                        self.stub('apk', APK_STUB.replace('  update)\n', '  update) %s ;;\n  update-measured)\n' % c['apk']))
+                    r = self.run_upk(shell, 'run')
+                    self.stub('apk', APK_STUB)
+                    self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+                    self.assertEqual(self.rec('state'), 'offline\n')
+                    pm = (self.tmp / 'pm.log').read_text()
+                    self.assertEqual(pm.count('apk update'), 2)         # MU300_PKG_TRIES
+                    self.assertNotIn('apk add', pm)
+                    self.assertIsNone(self.rec('feed-note'))
+                    self.assertIn('wait for the internet', self.rec('note'))
 
     # the DNS left by a proxy (dns_check): never weakened by itself, only a provably orphaned forwarder is touched
     def dhcp(self):
