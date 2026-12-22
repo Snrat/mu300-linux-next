@@ -17,6 +17,13 @@ def digest(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
+def leftovers(root):
+    """What patching left beside the generator (GNU patch's backup or rejects): none may reach an image."""
+    target = Path(root)/RELATIVE
+    return sorted(p.name for p in target.parent.iterdir()
+                  if p.name != target.name and p.name.startswith((target.name+'.', target.name+'~')))
+
+
 def stage(root, patch_dir, receipt):
     root, patch_dir, receipt = Path(root), Path(patch_dir), Path(receipt)
     target = root / RELATIVE
@@ -29,7 +36,10 @@ def stage(root, patch_dir, receipt):
     for name in PATCHES:
         if name in applied:
             continue
-        argv = ['patch', '--batch', '--fuzz=0', '-d', str(root), '-p1', '-i', str(patch_dir/name)]
+        # (GNU patch keeps the file as it found it, hostapd.uc.orig, when a
+        # hunk applies at an offset: the U30 Pro and F50 Pro 1.3.4 images had it)
+        argv = ['patch', '--batch', '--fuzz=0', '--no-backup-if-mismatch', '-d', str(root), '-p1', '-i',
+                str(patch_dir/name)]
         subprocess.run(argv + ['--dry-run'], check=True, capture_output=True, text=True)
         subprocess.run(argv, check=True, capture_output=True, text=True)
         applied[name] = {'patch': digest(patch_dir/name), 'result': digest(target)}
@@ -41,6 +51,15 @@ def stage(root, patch_dir, receipt):
         temporary = receipt.with_suffix(receipt.suffix+'.new')
         temporary.write_text(json.dumps(applied, indent=2)+'\n')
         temporary.replace(receipt)
+    # The backup an earlier staging of these patches left in a prepared root
+    # (the receipt records them, so it is this tool's own) goes; anything else
+    # stops the build.
+    backup = target.with_name(target.name+'.orig')
+    if backup.is_file() and not backup.is_symlink():
+        backup.unlink()
+    left = leftovers(root)
+    if left:
+        raise ValueError('Patch leftovers beside the Wi-Fi generator: '+', '.join(left))
     text = target.read_text()
     for function in ('device_no_dfs', 'device_chanlist_band'):
         if text.count(function+'(config);') != 1:

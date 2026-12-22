@@ -91,6 +91,7 @@ def wifi_checks():
     text=target.read_text()
     for function in ('device_no_dfs','device_chanlist_band'):
         assert text.count(function+'(config);')==1, 'Missing or duplicate Wi-Fi policy: '+function
+    assert not scope['leftovers'](ROOT), 'Patch leftovers beside the hostapd generator: '+', '.join(scope['leftovers'](ROOT))
     view=(ROOT/'www/luci-static/resources/view/network/wireless.js').read_text()
     assert 'unisoc-wifi-width-options:v1' in view, 'Missing unsupported-width UI policy'
     print('Matched shared DFS/band-list source receipts and composed hostapd generator')
