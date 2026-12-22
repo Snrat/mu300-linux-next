@@ -1,5 +1,6 @@
 """Compile the SC2355 iwinfo backend, including all private-interface cleanup paths."""
 from pathlib import Path
+import re
 import runpy
 import shutil
 import shlex
@@ -99,31 +100,53 @@ class Patch(unittest.TestCase):
         self.assertNotEqual(subprocess.run(['sh','-n'], input=body(broken), text=True,
                                           capture_output=True).returncode, 0)
 
-    @requires('linux', 'sh', 'sed', why="the step runs in the Linux build container, with GNU sed's -i")
-    def test_source_edit_runs_again_in_the_reused_buildroot(self):
-        # The buildroot volume keeps the Makefile edit: a second build must find it done, not fail.
+    @requires('linux', 'sh', 'git', why='the steps run in the Linux build container')
+    def test_packages_start_from_the_release_tag_in_the_reused_buildroot(self):
+        """The buildroot volume keeps what an earlier build changed: each build takes the tag's package and applies the
+        branch's difference to it, once, and an earlier build's version or leftover file is gone."""
+        for script, name, patch_name, pick in (
+                ('build-iwinfo-ap-scan-inner.sh', 'package/network/utils/iwinfo', 'openwrt-25.12-iwinfo.patch', 'P='),
+                ('build-hostapd-inner.sh', 'package/network/services/hostapd', 'openwrt-25.12-hostapd.patch', 'H=')):
+            for top in (TOP / 'openwrt', TOP / 'platforms/ums9632/openwrt'):
+                if not (top / script).is_file():
+                    continue
+                text, diff = (top / script).read_text(encoding='utf-8'), (top / patch_name).read_text(encoding='utf-8')
+                step = text[text.index('\n' + pick) + 1:]
+                step = step[:step.index('\n', step.index('git apply'))].replace('/src/', str(top) + '/')
+                with self.subTest(script=str(top / script)), tempfile.TemporaryDirectory() as d:
+                    # the tag's files, from the difference itself: what it removes or keeps as context, on its lines
+                    old, now, number = {}, None, 0
+                    for line in diff.splitlines():
+                        if line.startswith('--- '):
+                            now = old.setdefault(line[6:], {}) if line.startswith('--- a/') else None
+                        elif line.startswith('@@') and now is not None:
+                            number = int(re.match(r'@@ -(\d+)', line)[1])
+                        elif now is not None and line[:1] in (' ', '-') and not line.startswith('-- '):
+                            now[number] = line[1:]
+                            number += 1
+                        elif line.startswith('diff --git'):
+                            now = None
+                    git = lambda *a: subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', *a], cwd=d, check=True, capture_output=True, text=True)
+                    git('init', '-q')
+                    for path, lines in old.items():
+                        f = Path(d) / path
+                        f.parent.mkdir(parents=True, exist_ok=True)
+                        f.write_text(''.join(lines.get(n, f'line {n}') + '\n' for n in range(1, max(lines) + 1)), encoding='utf-8', newline='\n')
+                    git('add', '-A'), git('commit', '-q', '-m', 'tag')
+                    results = []
+                    for attempt in range(3):
+                        r = subprocess.run(['sh', '-eu', '-c', step], cwd=d, capture_output=True, text=True)
+                        self.assertEqual(r.returncode, 0, r.stderr)
+                        results.append({p.relative_to(d).as_posix(): p.read_bytes() for p in sorted((Path(d) / name).rglob('*')) if p.is_file()})
+                        # what a build leaves there: its release number, and a file of another version
+                        make = Path(d) / name / 'Makefile'
+                        make.write_text(re.sub(r'PKG_RELEASE:=.*', 'PKG_RELEASE:=1001', make.read_text()) + 'other\n')
+                        (Path(d) / name / 'patches').mkdir(exist_ok=True)
+                        (Path(d) / name / 'patches/999-older.patch').write_text('x')
+                    self.assertEqual(results[0], results[1])
+                    self.assertEqual(results[0], results[2])
+                    self.assertNotIn(name + '/patches/999-older.patch', results[2])
         script = (TOP/'openwrt/build-iwinfo-ap-scan-inner.sh').read_text()
-        edit = script[script.index('P=package/network/utils/iwinfo'):script.index("sed -i 's/^PKG_RELEASE")]
-        tag = ('PKG_SOURCE_DATE:=2026-05-26\nPKG_SOURCE_VERSION:=66bdd1a071895d91babc9b9228bb84626bbce226\n'
-               'PKG_MIRROR_HASH:=e58dab2e33c52b0c217134e81b3ba5376b7a3b57dc1885edf62826573d9f6292\n')
-        new = ('PKG_SOURCE_DATE:=2026-11-28\nPKG_SOURCE_VERSION:=c67b30a5bcc2c57ba2d7c6ade3b45f63a562fe10\n'
-               'PKG_MIRROR_HASH:=4b14c2df1e273acf187558ac847a7327da7a1be895b685c04adb9dcaf44ae7cf\n')
-        with tempfile.TemporaryDirectory() as d:
-            makefile = Path(d)/'package/network/utils/iwinfo/Makefile'
-            makefile.parent.mkdir(parents=True)
-            def run():
-                return subprocess.run(['sh', '-eu', '-c', edit], cwd=d, capture_output=True, text=True)
-            makefile.write_text('PKG_NAME:=iwinfo\n' + tag + 'PKG_RELEASE:=1\n', newline='\n')
-            for attempt in (1, 2):
-                result = run()
-                self.assertEqual(result.returncode, 0, (attempt, result.stderr))
-                self.assertEqual(makefile.read_text(), 'PKG_NAME:=iwinfo\n' + new + 'PKG_RELEASE:=1\n')
-            # a source that is neither the tag's nor the reviewed one, or a tag whose hash differs, stops the build
-            for text in (tag.replace('66bdd1a0', '0123abcd'),
-                         tag.replace('e58dab2e', 'ffffffff'),
-                         new.replace('4b14c2df', 'ffffffff')):
-                makefile.write_text(text, newline='\n')
-                self.assertNotEqual(run().returncode, 0, text)
         # the output keeps one library (iwinfo-ap-scan-state.py refuses any other): the one an earlier source
         # version built is removed before the new one is copied there
         copy = script.index('cp "$apk" /out/')

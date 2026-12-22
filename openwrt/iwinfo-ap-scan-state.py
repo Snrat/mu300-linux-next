@@ -6,7 +6,7 @@ import re
 
 HERE = Path(__file__).resolve().parent
 SOURCES = ('build-iwinfo-ap-scan.sh', 'build-iwinfo-ap-scan-inner.sh',
-           'patch-iwinfo-ap-scan.py', 'iwinfo-ap-scan-state.py', 'hostapd.Dockerfile')
+           'patch-iwinfo-ap-scan.py', 'openwrt-25.12-iwinfo.patch', 'iwinfo-ap-scan-state.py', 'hostapd.Dockerfile')
 
 
 def build_id():
@@ -22,7 +22,7 @@ def inspect(directory):
         raise ValueError('Expected exactly one AP scan library APK')
     checksum, name = rows[0].split()
     name = name.removeprefix('./')
-    if not re.fullmatch(r'libiwinfo20230701-2026\.11\.28~c67b30a5-r1001\.apk', name):
+    if not re.fullmatch(r'libiwinfo20230701-2026\.12\.16~fddb8642-r1001\.apk', name):
         raise ValueError('Unexpected AP scan library APK')
     if not re.fullmatch('[a-f0-9]{64}', checksum) or hashlib.sha256((directory/name).read_bytes()).hexdigest() != checksum:
         raise ValueError('AP scan library checksum mismatch')

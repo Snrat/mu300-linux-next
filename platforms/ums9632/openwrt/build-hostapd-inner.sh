@@ -12,6 +12,11 @@ cd openwrt
 }
 H=package/network/services/hostapd
 W=package/network/config/wifi-scripts
+# The release tag's package brought to the branch's reviewed state. The buildroot is a reused volume that keeps what
+# an earlier build changed there, so the package starts from the tag every time.
+rm -rf "$H"
+git checkout -q HEAD -- "$H"
+git apply /src/openwrt-25.12-hostapd.patch
 grep -q 'PKG_SOURCE_VERSION:=ca266cc24d8705eb1a2a0857ad326e48b1408b20' "$H/Makefile"
 grep -q 'PKG_MIRROR_HASH:=59ac677093f524ff98588abd9f33805a336a6e929d6814222f0d784c854f2343' "$H/Makefile"
 # Keep APK upgrades from replacing just one half of the driver/daemon ABI.
@@ -58,6 +63,7 @@ done
 (cd "$stage" && sha256sum ./*.apk > SHA256SUMS)
 printf '%s\n' "$BUILD_ID" > "$stage/build-id"
 printf '%s\n' "OpenWrt $VER" "hostapd ca266cc24d8705eb1a2a0857ad326e48b1408b20" \
+    'OpenWrt hostapd package be3d18fc7 (openwrt-25.12)' \
     'Unisoc SAE: firmware authentication + hostapd four-way handshake' > "$stage/source-info"
 cp "$stage/"*.apk "$stage/SHA256SUMS" "$stage/source-info" /out/
 # Publish the success marker after every APK and its checksum is in place.

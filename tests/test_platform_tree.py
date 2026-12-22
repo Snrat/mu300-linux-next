@@ -17,7 +17,7 @@ PLATFORM = TOP / 'platforms/ums9632'
 # sibling files, including the platform's own SAE patch (merged after a hardware test).
 HOSTAPD = {'openwrt/' + name for name in (
     'build-hostapd.sh', 'build-hostapd-inner.sh', 'hostapd.Dockerfile', 'patch-hostapd-sae.py',
-    'hostapd-unisoc-sae.h', 'hostapd-unisoc.sh', 'hostapd-unisoc.uc', 'wifi-sae-state.py')}
+    'hostapd-unisoc-sae.h', 'hostapd-unisoc.sh', 'hostapd-unisoc.uc', 'openwrt-25.12-hostapd.patch', 'wifi-sae-state.py')}
 # The UMS9632 prepared roots record the digest of each applied wifi-scripts patch, and
 # the MU300 build's single patch lays out hostapd.uc differently (test_wifi_patch_layout).
 WIFI_PATCH = {'openwrt/patches/wifi-scripts-no-dfs.patch'}

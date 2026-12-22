@@ -13,7 +13,8 @@ OUT=$(cd "$OUT" && pwd)
 stamp=$(cat "$TOP/openwrt/build-hostapd.sh" "$TOP/openwrt/build-hostapd-inner.sh" \
     "$TOP/openwrt/hostapd.Dockerfile" "$TOP/openwrt/patch-hostapd-sae.py" \
     "$TOP/openwrt/hostapd-unisoc-sae.h" "$TOP/openwrt/hostapd-unisoc.sh" \
-    "$TOP/openwrt/hostapd-unisoc.uc" "$TOP/openwrt/wifi-sae-state.py" |
+    "$TOP/openwrt/hostapd-unisoc.uc" "$TOP/openwrt/openwrt-25.12-hostapd.patch" \
+    "$TOP/openwrt/wifi-sae-state.py" |
     sha256sum | cut -d' ' -f1)
 if [ -s "$OUT/build-id" ] && [ "$(cat "$OUT/build-id")" = "$stamp" ] &&
     [ -s "$OUT/SHA256SUMS" ] && python3 "$TOP/openwrt/wifi-sae-state.py" "$OUT" >/dev/null; then

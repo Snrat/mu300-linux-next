@@ -7,7 +7,7 @@ import re
 HERE = Path(__file__).resolve().parent
 SOURCES = ('build-hostapd.sh', 'build-hostapd-inner.sh', 'hostapd.Dockerfile',
            'patch-hostapd-sae.py', 'hostapd-unisoc-sae.h', 'hostapd-unisoc.sh',
-           'hostapd-unisoc.uc', 'wifi-sae-state.py')
+           'hostapd-unisoc.uc', 'openwrt-25.12-hostapd.patch', 'wifi-sae-state.py')
 
 
 def build_id():

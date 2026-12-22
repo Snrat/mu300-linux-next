@@ -14,6 +14,8 @@ openwrt/overlay/usr/lib/unisoc-bluetooth/vendor/** -text -whitespace
 *.ko binary
 # Patch files contain unified-diff context markers followed by source indentation.
 kernel/patches/*.patch whitespace=-blank-at-eol,-space-before-tab,-blank-at-eof
+openwrt/openwrt-25.12-*.patch whitespace=-blank-at-eol,-space-before-tab,-blank-at-eof
+platforms/ums9632/openwrt/openwrt-25.12-*.patch whitespace=-blank-at-eol,-space-before-tab,-blank-at-eof
 upstream/patches/*.patch whitespace=-blank-at-eol,-space-before-tab,-blank-at-eof
 # The U30 Pro overlay is installed byte for byte, so it is always text with LF, never auto-detected.
 platforms/ums9632/devices/u30pro/overlay/** text eol=lf

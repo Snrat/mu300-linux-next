@@ -48,9 +48,9 @@ class SaePolicy(unittest.TestCase):
             subprocess.run([str(binary)], check=True)
 
     def test_both_platforms_carry_the_same_hook(self):
-        root = (TOP / 'openwrt/hostapd-unisoc.uc').read_bytes()
-        self.assertEqual(root, (TOP / 'platforms/ums9632/openwrt/hostapd-unisoc.uc').read_bytes())
-        self.assertIn(b"config.sae_groups ??= '19';", root)
+        for name in ('hostapd-unisoc.uc', 'openwrt-25.12-hostapd.patch'):
+            self.assertEqual((TOP / 'openwrt' / name).read_bytes(), (TOP / 'platforms/ums9632/openwrt' / name).read_bytes(), name)
+        self.assertIn(b"config.sae_groups ??= '19';", (TOP / 'openwrt/hostapd-unisoc.uc').read_bytes())
 
 
 if __name__ == '__main__':
