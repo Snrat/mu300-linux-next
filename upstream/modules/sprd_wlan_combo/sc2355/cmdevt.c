@@ -3867,7 +3867,7 @@ static void cmdevt_report_chan_changed_evt(struct sprd_vif *vif, u8 *data, u16 l
 		else
 			pr_err("%s, wiphy is null!\n", __func__);
 
-		if (ch) {
+		if (ch && vif->ndev) {
 			/* we will be active on the channel */
 			cfg80211_chandef_create(&chandef, ch,
 						NL80211_CHAN_HT20);
