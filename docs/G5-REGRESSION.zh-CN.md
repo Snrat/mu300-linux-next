@@ -1228,4 +1228,6 @@ uci set wireless.radio0.phy=phy0; uci -q delete wireless.radio0.path; uci commit
 | 回退到 Android | 连着断电和重启、没有等到 `--rearm`，第 6 次启动后 LK 按设计进了 Android（slot b tries 0）。经 USB ADB 执行 `su -c /data/adb/mu300/mu300-linux`，23 秒后回到 OpenWrt。之后换回原系统，`/etc/config` 逐字节相同 |
 | 加入 Wi-Fi | batch2，维护者自己输入密码（5 GHz 44 信道，WPA2/WPA3 混合）：重启一次就自动加入，约 40 秒；IPv4、IPv6 都从 wlan0（跃点 50）出去；USB 上的电脑能经它上网，访问不到那个网络的路由器；`wpa_cli disconnect` 后默认路由立即回到移动数据，`reconnect` 后 5 秒拿回地址并切回。`forget` 后 2 秒热点恢复，`/etc/config` 与加入前逐字节相同 |
 | 改热点密码 | 换成随机密码再 `wifi reload`：电脑用旧密码报 `POSSIBLE-PSK-MISMATCH`，连不上；改回后 14 秒内连上 |
+| 充满 | 接在电脑 USB 口上收尾：4.28 V、0.31 A 之后 5 分钟内转为 `Full`，电流 0，电压 4.225 V，REG08 0x3c；之后每分钟的记录一直是 `Full` |
+| 功能拓展包 | 用发布里现有的合集（`b77163a7…`）在 6.18.70 上逐个安装：HomeProxy、Nikki、OpenClash、PassWall2。各自的内核用只含 TUN 和本地代理的最小配置启动、关闭 4 次，每次 TUN 都建起来，经代理能访问外网；卸载后联网正常，内核没有报错。卸载会留下被改过的配置（`/etc/config/nikki`、`passwall2`，`dhcp` 的 `localuse`，LuCI 的几个语言选项），`mu300-ext` 从 1.3.4 起没有改过；测试后已手动恢复 |
 | 查出的问题 | 热点上连着设备时扫描附近热点，这台设备断网，1.3.4 也有。改为从 P2P 设备扫描，见 [WIFI-AP-SCAN-20261111.zh-CN.md](WIFI-AP-SCAN-20261111.zh-CN.md) 末节；换上新的库、脚本和驱动模块后在同一台上验证通过 |
