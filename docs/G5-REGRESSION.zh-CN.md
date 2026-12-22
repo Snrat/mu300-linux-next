@@ -1226,4 +1226,6 @@ uci set wireless.radio0.phy=phy0; uci -q delete wireless.radio0.path; uci commit
 | 首次开机 | 没有走安装器：把 batch2 包里的系统解到分区上的另一个目录，照 `android-install.sh` 补上本机的 vendor 文件、热点名称和密码、root 密码哈希，换名后启动，原系统留在旁边。首次开机 14 秒内可连；`/etc/uci-defaults` 清空，`dhcp.lan.dhcpv4=server`，主题 Aurora（列表有 Bootstrap），`ubus_prefix=/ubus`，HTTPS 为设备自己的 P-384 证书，主机名 U30Air，时区 Asia/Singapore；USB 和热点的电脑都分到地址；数据卡从 SIM1 切到 SIM2 后 8 秒联网 |
 | 首次开机断电 | 每次用一份新的系统，首次开机到 2.6、3.0、3.6、4.0、5.0、10.0 秒时用 `sysrq b` 立即重启（不同步、不卸载，替代长按电源键；eMMC 本身没有断电）。下一次开机 ext4 都做了日志恢复，上一行的各项设置都正确。`procd: - init -` 在 2.5 秒；3.6 秒时 uci-defaults 已经全部执行完。第一次开机早于 3.6 秒的那几次，没有记录到断开时还剩几个 |
 | 回退到 Android | 连着断电和重启、没有等到 `--rearm`，第 6 次启动后 LK 按设计进了 Android（slot b tries 0）。经 USB ADB 执行 `su -c /data/adb/mu300/mu300-linux`，23 秒后回到 OpenWrt。之后换回原系统，`/etc/config` 逐字节相同 |
+| 加入 Wi-Fi | batch2，维护者自己输入密码（5 GHz 44 信道，WPA2/WPA3 混合）：重启一次就自动加入，约 40 秒；IPv4、IPv6 都从 wlan0（跃点 50）出去；USB 上的电脑能经它上网，访问不到那个网络的路由器；`wpa_cli disconnect` 后默认路由立即回到移动数据，`reconnect` 后 5 秒拿回地址并切回。`forget` 后 2 秒热点恢复，`/etc/config` 与加入前逐字节相同 |
+| 改热点密码 | 换成随机密码再 `wifi reload`：电脑用旧密码报 `POSSIBLE-PSK-MISMATCH`，连不上；改回后 14 秒内连上 |
 | 查出的问题 | 热点上连着设备时扫描附近热点，这台设备断网，1.3.4 也有。改为从 P2P 设备扫描，见 [WIFI-AP-SCAN-20261111.zh-CN.md](WIFI-AP-SCAN-20261111.zh-CN.md) 末节；换上新的库、脚本和驱动模块后在同一台上验证通过 |
