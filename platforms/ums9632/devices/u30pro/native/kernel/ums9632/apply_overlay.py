@@ -66,4 +66,9 @@ if '\nconfig CMDLINE_EXTEND\n' not in s:
  assert s.count(anchor)==1
  extra='config CMDLINE_EXTEND\n\tbool "Append built-in arguments to the bootloader command line"\n\thelp\n\t  Retain bootloader arguments and append CONFIG_CMDLINE using the\n\t  existing generic OF command-line extension implementation.\n\n'
  p.write_text(s.replace(anchor,extra+anchor))
+# The stable queue's fix for 6.18.68 to 6.18.70 (010b35a11147, upstream/patches/6.18/0045): netfilter reads the pointer
+# twice under this lock.
+for n,sk,clear in [('tun','tfile->sk','tfile->socket.file'),('tap','q->sk','q->sock.file')]:
+ line='\tWRITE_ONCE('+clear+', NULL);\n'
+ edit_once('drivers/net/'+n+'.c',line,'\twrite_lock_bh(&'+sk+'.sk_callback_lock);\n'+line+'\twrite_unlock_bh(&'+sk+'.sk_callback_lock);\n')
 print('PORT_OVERLAY_APPLIED',TREE)

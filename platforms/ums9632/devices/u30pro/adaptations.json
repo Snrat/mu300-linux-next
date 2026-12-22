@@ -6,8 +6,8 @@
   },
   "kernel/ums9632/apply_overlay.py": {
     "source_sha256": "23eaf32671720ae4774749bef34d30bbfe2c226ab5ae621e9a43a8886c6f1602",
-    "sha256": "e9ecf55c439a159da1b7eac41f3ff9073909c8f00d1a07a37b379b45a482d62d",
-    "reason": "Use explicitly registered existing source/object directories in the shared workspace; no author-home fallback or new kernel tree."
+    "sha256": "24958009cfa3b3adac512a1d409098be20c6a81558120d908f2f307d42f6ec71",
+    "reason": "Use explicitly registered existing source/object directories in the shared workspace; no author-home fallback or new kernel tree. Also takes the stable queue's tun/tap release fix (010b35a11147) that 6.18.68 to 6.18.70 lack."
   },
   "kernel/ums9632/build_linux.py": {
     "source_sha256": "cbef9e90afb42e0999f4166b1a58b1dc5eb1e08853ae7a975cd604bec1ca7216",
