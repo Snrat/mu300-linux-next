@@ -11,7 +11,7 @@
 # lamps, LAN, WAN, DHCP and firewall choices stay as they are (an update used to set them back: a hostname the user had
 # chosen became the model's name again). A kept configuration still gets what lives outside /etc/config (the USB console
 # in /etc/inittab) and, when it lacks them, the sections added here since: the early USB firewall zone and the USB host's
-# DHCP pin, and mobile data's route metric.
+# DHCP pin (unless a host of its own has that address or MAC), and mobile data's route metric.
 usb_host_mac=$(cat /run/mu300-usb-host-mac 2>/dev/null)
 [ -n "$usb_host_mac" ] || usb_host_mac=$(tr -d '\000\r\n' < /sys/kernel/config/usb_gadget/linux/functions/ncm.usb0/host_addr 2>/dev/null)
 [ -n "$usb_host_mac" ] || {
@@ -98,12 +98,35 @@ fi
 # Windows can keep requesting the initramfs lease while it has already removed
 # that IPv4 address. A unicast DHCPOFFER to the removed address then disappears
 # in the NCM host stack. Pin the USB host and tag its OFFER/ACK for broadcast
-# (on the LAN this configuration has: a kept one may use another address).
+# (on the LAN this configuration has: a kept one may use another address, also as a list or without a prefix length,
+# which uci get prints as 'a/24 b/24' or 'a': the first address counts).
+# A host section of the configuration's own that already has that address, or the USB host's MAC, wins and the pin is
+# left out: dnsmasq does not start with two hosts on one address ("duplicate dhcp-host IP address", and the whole LAN
+# was left without DHCP and DNS), and of two for one MAC the user's address is the one meant.
+# usb_pin_taken <ip> <mac> prints the first such host section (uci show: dhcp.<section>=host, then its options; an option
+# comes quoted whole, 'a b', a list item by item, 'a' 'b'; MACs in any case).
+usb_pin_taken() {
+	uci -q show dhcp | awk -v ip="$1" -v mac="$2" -v q="'" '
+		BEGIN { mac = tolower(mac) }
+		/^dhcp\.[^.=]+=host$/ { s = substr($0, 6); host[substr(s, 1, length(s) - 5)] = 1; next }
+		{
+			eq = index($0, "="); key = substr($0, 1, eq - 1); value = substr($0, eq + 1)
+			if (split(key, k, "[.]") != 3 || !(k[2] in host) || (k[3] != "ip" && k[3] != "mac")) next
+			gsub(q, "", value)
+			n = split(value, v, " ")
+			for (i = 1; i <= n; i++)
+				if ((k[3] == "ip" && v[i] == ip) || (k[3] == "mac" && tolower(v[i]) == mac)) { print k[2]; exit }
+		}'
+}
 if ! uci -q get dhcp.mu300_usb >/dev/null; then
 	lan=$(uci -q get network.lan.ipaddr)
-	lan=${lan%%/*}
+	lan=${lan%%[/ ]*}
 	[ -n "$lan" ] || lan=$lan_ip
 	usb_host_ip=${lan%.*}.200
+	taken=$(usb_pin_taken "$usb_host_ip" "$usb_host_mac")
+	if [ -n "$taken" ]; then
+		echo "mu300: no DHCP pin for the USB host ($usb_host_mac, $usb_host_ip): dhcp.$taken already has that address or MAC" > /dev/kmsg
+	else
 uci -q batch <<UCI
 set dhcp.mu300_usb=host
 set dhcp.mu300_usb.name='mu300-usb-host'
@@ -111,6 +134,7 @@ set dhcp.mu300_usb.mac='$usb_host_mac'
 set dhcp.mu300_usb.ip='$usb_host_ip'
 set dhcp.mu300_usb.broadcast='1'
 UCI
+	fi
 fi
 # Before netifd creates br-lan, the early management address lives directly on
 # usb0. Give that local-only path the same input policy as LAN; forwarding stays

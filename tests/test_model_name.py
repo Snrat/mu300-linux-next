@@ -252,7 +252,8 @@ class OpenwrtWifiConfigDefault(FakeRoot):
 
 # uci for 90-mu300: batches and other calls are recorded; `uci -q get` answers from FAKE_* (a configuration that was
 # set up has system.mu300_leds; FAKE_USB_PIN: it has dhcp.mu300_usb; FAKE_LAN: its network.lan.ipaddr; FAKE_NO_WAN: it
-# has no network.wan; FAKE_WAN_PROTO: wan's proto, mu300cell when not given; FAKE_WAN_METRIC: its network.wan.metric)
+# has no network.wan; FAKE_WAN_PROTO: wan's proto, mu300cell when not given; FAKE_WAN_METRIC: its network.wan.metric),
+# `uci -q show dhcp` from FAKE_DHCP_SHOW (the other packages show nothing)
 FIRST_BOOT_UCI = '''
 case "$1 $2" in
     "-q batch"|"batch ") cat >> "$STUBLOG/uci.batch" ;;
@@ -266,25 +267,34 @@ case "$1 $2" in
             network.wan.metric) [ -n "$FAKE_WAN_METRIC" ] || exit 1; echo "$FAKE_WAN_METRIC" ;;
             *) exit 1 ;;
         esac ;;
+    "-q show")
+        echo "$*" >> "$STUBLOG/uci.other"
+        [ "$3" != dhcp ] || [ -z "$FAKE_DHCP_SHOW" ] || printf '%s\\n' "$FAKE_DHCP_SHOW" ;;
     *) echo "$*" >> "$STUBLOG/uci.other" ;;
 esac
 exit 0
 '''
+# The USB host's MAC (the initramfs's record of it in /run, here a file in the scratch directory).
+USB_HOST_MAC = '02:50:aa:bb:cc:02'
+# OpenWrt's own uci, where this host has it (the test runner: the image's, through qemu-user)
+REAL_UCI = shutil.which('uci')
 
 
 class FirstBootHostname(FakeRoot):
     """The hostname 90-mu300 sets, with its absolute paths pointed at a scratch directory."""
 
-    def run_first_boot(self, shell, board, model=None, marker=None, **kept):
+    def run_first_boot(self, shell, board, model=None, marker=None, uci=FIRST_BOOT_UCI, **kept):
         code = FIRST_BOOT.read_text().replace('/opt/mu300/bin/', f'{self.tmp}/bin/').replace(
-            '/opt/mu300/lib/', f'{LIB.parent}/').replace('/etc/inittab', f'{self.tmp}/inittab')
+            '/opt/mu300/lib/', f'{LIB.parent}/').replace('/etc/inittab', f'{self.tmp}/inittab').replace(
+            '/run/mu300-usb-host-mac', f'{self.tmp}/usb-host-mac').replace('/dev/kmsg', f'{self.tmp}/kmsg')
+        (self.tmp / 'usb-host-mac').write_text(USB_HOST_MAC + '\n')
         (self.tmp / 'bin').mkdir(exist_ok=True)
         for name, body in (('mu300-lan-ip', 'echo 192.168.77.1'), ('mu300-device', 'echo "$FAKE_BOARD"')):
             p = self.tmp / 'bin' / name
             p.write_text('#!/bin/sh\n' + body + '\n')
             p.chmod(0o755)
-        self.stub('uci', FIRST_BOOT_UCI)
-        for f in ('uci.batch', 'uci.other', 'inittab'):
+        self.stub('uci', uci)
+        for f in ('uci.batch', 'uci.other', 'inittab', 'kmsg'):
             (self.tmp / f).unlink(missing_ok=True)
         script = self.tmp / 'first-boot.sh'
         script.write_text(code)
@@ -357,6 +367,41 @@ class FirstBootHostname(FakeRoot):
             self.assertIn("set dhcp.mu300_usb.ip='10.8.0.200'\n", batch)
             self.assertEqual([line.split('.')[0] for line in batch.splitlines()], ['set dhcp'] * 5)
 
+    def test_the_pin_is_on_the_first_lan_address_of_a_list_or_of_one_without_a_prefix_length(self):
+        # uci get prints a list as 'a b'; "10.8.0.1 10.9.0.1" used to make the pin '10.8.0.1 10.9.0.200'
+        for shell in self.each_shell():
+            for lan in ('10.8.0.1', '10.8.0.1/24 10.9.0.1/24', '10.8.0.1 10.9.0.1', '10.8.0.1/24'):
+                batch = self.run_first_boot(shell, 'u30air', FAKE_SET_UP='1', FAKE_LAN=lan)
+                self.assertIn("set dhcp.mu300_usb.ip='10.8.0.200'\n", batch, lan)
+
+    def test_a_host_of_the_configuration_with_the_pins_address_or_mac_keeps_it(self):
+        # (fusion-1.3.4, emulator, 2026-12-21) a kept configuration without the pin but with a host of the user's at
+        # <LAN>.200 got the pin anyway: dnsmasq does not start with two hosts on one address ("duplicate dhcp-host IP
+        # address"), and the whole LAN had no DHCP and no DNS. For the USB host's MAC the user's own address wins too;
+        # a section of another type (a DNS record) at that address is no host and does not count.
+        show = ("dhcp.lan=dhcp\ndhcp.lan.interface='lan'\ndhcp.router=domain\ndhcp.router.ip='10.8.0.200'\n"
+                "dhcp.@mac[0]=mac\ndhcp.@mac[0].mac='" + USB_HOST_MAC + "'\n"
+                "dhcp.@host[0]=host\ndhcp.@host[0].name='nas'\ndhcp.@host[0].mac='aa:bb:cc:dd:ee:ff'\n"
+                "dhcp.@host[0].ip='{ip}'\n"
+                "dhcp.printer=host\ndhcp.printer.mac='11:22:33:44:55:66' '{mac}'\ndhcp.printer.ip='10.8.0.9'\n")
+        for shell in self.each_shell():
+            for ip, mac, owner in (('10.8.0.200', '11:22:33:44:55:67', '@host[0]'),
+                                   ('10.8.0.201', USB_HOST_MAC.upper(), 'printer'),
+                                   ('10.8.0.201', '11:22:33:44:55:67', None)):
+                with self.subTest(owner=owner):
+                    batch = self.run_first_boot(shell, 'u30air', FAKE_SET_UP='1', FAKE_LAN='10.8.0.1/24',
+                                                FAKE_DHCP_SHOW=show.format(ip=ip, mac=mac))
+                    kmsg = self.tmp / 'kmsg'
+                    log = kmsg.read_text().splitlines() if kmsg.exists() else []
+                    if owner:
+                        self.assertNotIn('mu300_usb', batch)
+                        self.assertEqual(log, [f'mu300: no DHCP pin for the USB host ({USB_HOST_MAC}, 10.8.0.200): '
+                                               f'dhcp.{owner} already has that address or MAC'])
+                    else:
+                        self.assertIn("set dhcp.mu300_usb.ip='10.8.0.200'\n", batch)
+                        self.assertIn(f"set dhcp.mu300_usb.mac='{USB_HOST_MAC}'\n", batch)
+                        self.assertEqual(log, [])
+
     def test_first_setup_serves_dhcpv4_on_the_lan(self):
         # odhcpd's first-boot defaults (15_odhcpd, which runs before 90-mu300) set the LAN's DHCPv4, DHCPv6 and RA from
         # /etc/board.json and turn them off when it shows no static LAN: an empty one, which a first boot that lost power
@@ -365,6 +410,56 @@ class FirstBootHostname(FakeRoot):
         for shell in self.each_shell():
             self.assertIn("set dhcp.lan.dhcpv4='server'\n", self.run_first_boot(shell, 'f50'))
             self.assertNotIn('dhcpv4', self.run_first_boot(shell, 'f50', FAKE_SET_UP='1'))
+
+    @unittest.skipUnless(REAL_UCI, "needs OpenWrt's uci: its show output is what the pin step reads")
+    def test_with_uci_a_users_host_stays_the_only_one_at_its_address(self):
+        files = {
+            'system': "config system\n\toption hostname 'Kitchen'\n\nconfig mu300_leds 'mu300_leds'\n\toption signal '1'\n",
+            'network': "config device\n\toption name 'br-lan'\n\toption type 'bridge'\n\tlist ports 'usb0'\n\n"
+                       "config interface 'lan'\n\toption device 'br-lan'\n\toption proto 'static'\n"
+                       "\tlist ipaddr '10.8.0.1/24'\n\tlist ipaddr '10.9.0.1/24'\n\n"
+                       "config interface 'wan'\n\toption proto 'mu300cell'\n\toption metric '100'\n",
+            'dhcp': "config dnsmasq\n\toption domain 'lan'\n\nconfig dhcp 'lan'\n\toption interface 'lan'\n"
+                    "\toption dhcpv4 '{dhcpv4}'\n\nconfig domain\n\toption name 'router'\n\toption ip '10.8.0.200'\n\n"
+                    "config host\n\toption name 'nas'\n\toption mac '{mac}'\n\toption ip '{ip}'\n",
+            'firewall': "config defaults\n\toption input 'REJECT'\n\nconfig zone\n\toption name 'lan'\n\n"
+                        "config zone\n\toption name 'wan'\n\nconfig zone\n\toption name 'earlyusb'\n\tlist device 'usb0'\n",
+            'luci': "config core 'main'\n\toption lang 'auto'\n",
+        }
+        etc, delta = self.tmp / 'etc', self.tmp / 'delta'
+        wrapper = f'exec "{REAL_UCI}" -c "$STUBLOG/etc" -t "$STUBLOG/delta" "$@"'
+
+        def run(shell, ip, mac, set_up=True, dhcpv4='server'):
+            for directory in (etc, delta):
+                shutil.rmtree(directory, ignore_errors=True)
+                directory.mkdir()
+            for name, text in files.items():
+                (etc / name).write_text(text.format(ip=ip, mac=mac, dhcpv4=dhcpv4))
+            if not set_up:
+                (etc / 'system').write_text("config system\n\toption hostname 'OpenWrt'\n")
+            self.run_first_boot(shell, 'u30air', uci=wrapper)
+            show = subprocess.run([REAL_UCI, '-c', str(etc), '-t', str(delta), 'show', 'dhcp'],
+                                  capture_output=True, text=True, check=True).stdout
+            kmsg = self.tmp / 'kmsg'
+            return show, kmsg.read_text().splitlines() if kmsg.exists() else []
+
+        for shell in self.each_shell():
+            # the user's host at the address the pin would take, or with the USB host's MAC: it stays the only one
+            for ip, mac in (('10.8.0.200', 'aa:bb:cc:dd:ee:ff'), ('10.8.0.50', USB_HOST_MAC.upper())):
+                show, log = run(shell, ip, mac)
+                self.assertNotIn('mu300_usb', show)
+                self.assertEqual(re.findall(r"^dhcp\.@host\[\d+\]\.ip='(.*)'$", show, re.M), [ip])
+                self.assertEqual(len(log), 1, log)
+                self.assertIn('dhcp.@host[0] already has that address or MAC', log[0])
+            # a host elsewhere, and a DNS record at that address: the pin, on the first address of the LAN's list
+            show, log = run(shell, '10.8.0.201', 'aa:bb:cc:dd:ee:ff')
+            self.assertIn("dhcp.mu300_usb.ip='10.8.0.200'\n", show)
+            self.assertIn(f"dhcp.mu300_usb.mac='{USB_HOST_MAC}'\n", show)
+            self.assertEqual(log, [])
+            # a first setup over what odhcpd's defaults wrote from an empty board.json
+            show, log = run(shell, '10.8.0.201', 'aa:bb:cc:dd:ee:ff', set_up=False, dhcpv4='disabled')
+            self.assertIn("dhcp.lan.dhcpv4='server'\n", show)
+            self.assertIn("dhcp.mu300_usb.ip='192.168.77.200'\n", show)
 
     def test_the_marker_of_a_finished_first_setup_is_saved_last(self):
         # system.mu300_leds makes the next run skip the defaults: a first boot cut off before it has to run again in full
