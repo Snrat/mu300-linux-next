@@ -381,7 +381,7 @@ class WifiScriptsPatch(unittest.TestCase):
     def test_build_applies_it(self):
         text = (TOP / 'openwrt' / 'build-rootfs.sh').read_text()
         self.assertIn('-v "$TOP/openwrt/patches/wifi-scripts-no-dfs.patch":/in/wifi-scripts-no-dfs.patch:ro', text)
-        apply = 'patch --batch --fuzz=0 -d $R -p1 -i /in/wifi-scripts-no-dfs.patch'
+        apply = 'patch --batch --fuzz=0 --no-backup-if-mismatch -d $R -p1 -i /in/wifi-scripts-no-dfs.patch'
         self.assertIn(apply, text)
         self.assertIn('grep -q "device_no_dfs(config);" $R/usr/share/ucode/wifi/hostapd.uc || {', text)
         # in every OpenWrt system (outside the panel block), after the copy into $R, before the patch tool goes

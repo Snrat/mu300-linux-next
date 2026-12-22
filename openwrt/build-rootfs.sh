@@ -320,7 +320,8 @@ grep -q "mediaurlbase .*/luci-static/aurora" $R/etc/config/luci || {
 # No fixed SIPA index; preserve user software/hardware offload choices.
 python3 /in/stage-flow-offload.py --root $R
 apk_retry add patch >/dev/null
-patch --batch --fuzz=0 -d $R -p1 -i /in/wifi-scripts-no-dfs.patch
+# (no hostapd.uc.orig beside it when a hunk applies at an offset, as on the Pro images)
+patch --batch --fuzz=0 --no-backup-if-mismatch -d $R -p1 -i /in/wifi-scripts-no-dfs.patch
 grep -q "device_no_dfs(config);" $R/usr/share/ucode/wifi/hostapd.uc || { echo "wifi-scripts DFS patch not applied" >&2; exit 1; }
 grep -q "device_chanlist_band(config);" $R/usr/share/ucode/wifi/hostapd.uc || { echo "wifi-scripts channel-list band patch not applied" >&2; exit 1; }
 if [ -d /in/luci-plugin ]; then
