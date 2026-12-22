@@ -250,6 +250,8 @@ def main(include_modem=True):
         'www/luci-static/resources/view/mu300/wifi-relay.js':'platforms/ums9632/devices/u30pro/overlay/www/luci-static/resources/view/mu300/wifi-relay.js',
 
         'lib/preinit/31_unisoc_fast_boot':'openwrt/overlay/lib/preinit/31_unisoc_fast_boot',
+        'lib/preinit/81_mu300_board_json':'openwrt/overlay/lib/preinit/81_mu300_board_json',
+        'opt/mu300/bin/openwrt-board-check':'rootfs/overlay/opt/mu300/bin/openwrt-board-check',
         'usr/libexec/unisoc-modem/ttl-engine':'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/ttl-engine',
         'usr/libexec/unisoc-modem/ttl':'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/ttl',
         'etc/hotplug.d/net/92-unisoc-ttl':'openwrt/luci-app-mu300/root/etc/hotplug.d/net/92-unisoc-ttl',

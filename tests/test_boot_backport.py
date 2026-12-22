@@ -223,6 +223,8 @@ class BootContracts(unittest.TestCase):
     def test_device_entrypoints_have_unix_line_endings(self):
         for name in ['boot/init','openwrt/build-rootfs.sh',
                      'openwrt/overlay/lib/preinit/04_mu300_early_leds',
+                     'openwrt/overlay/lib/preinit/81_mu300_board_json',
+                     'rootfs/overlay/opt/mu300/bin/openwrt-board-check',
                      'openwrt/overlay/etc/init.d/mu300-hw',
                      'openwrt/overlay/etc/init.d/mu300-service-cpus',
                      'rootfs/overlay/opt/mu300/bin/mu300-led',
@@ -291,6 +293,37 @@ class EarlyLeds(ShellTest):
             self.assertEqual((self.tmp/'calls').read_text().splitlines(),
                              ['led-status boot','bootmark early-leds'])
         self.assertNotIn('led-status boot',(hooks/'06_mu300_early_usb').read_text())
+
+class BoardJsonBeforeConfigGenerate(ShellTest):
+    """81_mu300_board_json: after the root is mounted (80_mount_root), before OpenWrt's 82_config_generate generates a
+    missing board.json and the configurations missing with it (test_board_recovery runs both in the OpenWrt image)."""
+    def test_it_runs_between_mount_root_and_config_generate(self):
+        # /etc/preinit sources /lib/preinit/* in glob order, and preinit_main's hooks run in the order they were added
+        preinit=self.tmp/'preinit';preinit.mkdir()
+        for name in ('82_config_generate','81_urandom_seed','80_mount_root','81_mu300_board_json','79_move_config'):
+            (preinit/name).write_text('')
+        for shell in self.each_shell():
+            result=self.sh(shell,f'for f in "{preinit}"/*; do echo "${{f##*/}}"; done')
+            self.assertEqual(result.stdout.split(),['79_move_config','80_mount_root','81_mu300_board_json',
+                                                    '81_urandom_seed','82_config_generate'])
+
+    def test_what_the_check_says_goes_to_the_kernel_log_and_preinit_goes_on(self):
+        hook=TOP/'openwrt/overlay/lib/preinit/81_mu300_board_json'
+        self.assertNotIn(b'\r\n',hook.read_bytes())
+        source=hook.read_text().replace('/opt/mu300/bin/',str(self.stubs)+'/').replace('/dev/kmsg',str(self.tmp/'kmsg'))
+        code='boot_hook_add() { printf "%s %s" "$1" "$2"; }\n'+source+'\nmu300_board_json; echo " rc=$?"\n'
+        for out,status,logged in (('',0,''),('board.json was empty; OpenWrt generates it again',0,
+                                              'mu300-board: board.json was empty; OpenWrt generates it again\n'),
+                                  ('ucode unavailable; board.json not checked',1,
+                                   'mu300-board: ucode unavailable; board.json not checked\n')):
+            self.stub('openwrt-board-check',f'echo "$*" >> "$STUBLOG/args"\n[ -z "{out}" ] || echo "{out}" >&{2 if status else 1}\nexit {status}')
+            for shell in self.each_shell():
+                for f in ('args','kmsg'):(self.tmp/f).unlink(missing_ok=True)
+                result=self.sh(shell,code)
+                self.assertEqual((result.returncode,result.stdout),(0,'preinit_main mu300_board_json rc=0\n'),result.stderr)
+                self.assertEqual((self.tmp/'args').read_text(),'--preinit\n')
+                kmsg=self.tmp/'kmsg'
+                self.assertEqual(kmsg.read_text() if kmsg.exists() else '',logged)
 
 class DelegateReadiness(ShellTest):
     def setUp(self):

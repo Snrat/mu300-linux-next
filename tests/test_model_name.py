@@ -357,6 +357,15 @@ class FirstBootHostname(FakeRoot):
             self.assertIn("set dhcp.mu300_usb.ip='10.8.0.200'\n", batch)
             self.assertEqual([line.split('.')[0] for line in batch.splitlines()], ['set dhcp'] * 5)
 
+    def test_first_setup_serves_dhcpv4_on_the_lan(self):
+        # odhcpd's first-boot defaults (15_odhcpd, which runs before 90-mu300) set the LAN's DHCPv4, DHCPv6 and RA from
+        # /etc/board.json and turn them off when it shows no static LAN: an empty one, which a first boot that lost power
+        # after board_detect left (fusion-1.3.4, emulator, 2026-12-21: no DHCPv4 for good). DHCPv6 and RA were already
+        # set here. A kept configuration's choice stays.
+        for shell in self.each_shell():
+            self.assertIn("set dhcp.lan.dhcpv4='server'\n", self.run_first_boot(shell, 'f50'))
+            self.assertNotIn('dhcpv4', self.run_first_boot(shell, 'f50', FAKE_SET_UP='1'))
+
     def test_the_marker_of_a_finished_first_setup_is_saved_last(self):
         # system.mu300_leds makes the next run skip the defaults: a first boot cut off before it has to run again in full
         for shell in self.each_shell():

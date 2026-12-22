@@ -1,6 +1,13 @@
 #!/bin/sh
 # Validate generated board metadata, preserving valid custom data and UCI.
 # Run once during hardware bring-up, before wifi-scripts parses board.json.
+#
+# --preinit: from /lib/preinit/81_mu300_board_json, before OpenWrt's 82_config_generate. That one generates board.json,
+# and then the network and system configurations that are missing, only when board.json does not exist. A first boot
+# that loses power after it can leave board.json empty (its copy from /tmp had not reached the disk; uci had already
+# synced the network file): the next boot generated nothing, odhcpd's first-boot defaults read no static LAN from it
+# and turned the LAN's DHCP off for good, and a system configuration that was not written yet stayed missing. Here an
+# empty or unreadable board.json is set aside, so that OpenWrt generates it, and what else is missing, on this boot.
 set -eu
 R=${MU300_SYSROOT:-}
 parser=${MU300_BOARD_UCODE:-ucode}
@@ -9,6 +16,33 @@ config=$R/etc/board.json
 valid() {
     "$parser" -e 'import {readfile,stat} from "fs"; try { let s=stat(ARGV[0]); if(!s || s.size>1048576) exit(1); let x=json(readfile(ARGV[0])); exit(type(x)=="object"?0:1); } catch(e) { exit(1); }' "$1" >/dev/null 2>&1
 }
+# The original evidence is kept and a previous backup is not overwritten: the first free board.json.corrupt.N (a PID
+# comes back from boot to boot).
+backup_name() {
+    n=$$
+    while [ -e "$config.corrupt.$n" ] || [ -L "$config.corrupt.$n" ]; do n=$((n + 1)); done
+    echo "$config.corrupt.$n"
+}
+if [ "${1:-}" = --preinit ]; then
+    # missing (OpenWrt generates it) or not a file 82_config_generate would take for board.json
+    [ -L "$config" ] || [ -f "$config" ] || exit 0
+    if [ ! -L "$config" ] && [ ! -s "$config" ]; then
+        rm -f "$config"
+        sync
+        echo 'board.json was empty; OpenWrt generates it again'
+        exit 0
+    fi
+    valid "$config" && exit 0
+    [ ! -L "$config" ] || { echo 'board.json is a symlink; refusing automatic replacement' >&2; exit 1; }
+    # a parser that does not run says nothing about the file: it stays (the check at bring-up reports it again)
+    "$parser" -e 'exit(type(json("{}"))=="object"?0:1)' >/dev/null 2>&1 ||
+        { echo 'ucode unavailable; board.json not checked' >&2; exit 1; }
+    backup=$(backup_name)
+    mv "$config" "$backup"
+    sync
+    echo "board.json was unreadable (kept as ${backup##*/}); OpenWrt generates it again"
+    exit 0
+fi
 valid "$config" && exit 0
 [ ! -L "$config" ] || { echo 'board.json is a symlink; refusing automatic replacement' >&2; exit 1; }
 [ -x "$detector" ] || { echo 'board_detect unavailable; cannot recover board.json' >&2; exit 1; }
@@ -18,9 +52,7 @@ trap 'rm -f "$temp"' EXIT
 "$detector" "$temp" >/dev/null
 valid "$temp" || { echo 'board_detect returned invalid JSON; original retained' >&2; exit 1; }
 if [ -f "$config" ]; then
-    # Do not discard the original evidence or overwrite a previous backup.
-    backup=$config.corrupt.$$
-    [ ! -e "$backup" ] || exit 1
+    backup=$(backup_name)
     cp -p "$config" "$backup"
 fi
 chmod 0644 "$temp"

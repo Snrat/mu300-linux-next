@@ -1,0 +1,13 @@
+#!/bin/sh
+# Before OpenWrt's 82_config_generate, which generates /etc/board.json and the missing network and system configurations
+# only when board.json does not exist (it tests -f): an empty or unreadable board.json, which a first boot that lost
+# power after board_detect leaves behind, is set aside, so that this boot generates them before the uci-defaults read
+# them (odhcpd's turned the LAN's DHCP off on an empty one). Valid metadata, custom or not, stays. What it did goes to
+# the kernel log; mu300-hw's check at bring-up then finds the generated file valid.
+mu300_board_json() {
+	local msg
+	msg=$(/opt/mu300/bin/openwrt-board-check --preinit 2>&1)
+	[ -z "$msg" ] || echo "mu300-board: $msg" > /dev/kmsg
+}
+
+boot_hook_add preinit_main mu300_board_json
