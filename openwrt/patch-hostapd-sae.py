@@ -60,8 +60,25 @@ def patch_source(root):
 	/* If SAE offload is enabled, provide password to lower layer for''')
 
 
+def patch_reusable_wdev(path):
+    """An interface that is administratively up belongs to someone, also without a carrier: the hotspot's while a scan
+    or another role pauses its beacons. The UMS9632 build has the same edit (its patch_fullmac); until fusion-1.3.4
+    this one got it from there, through the buildroot both use, so it is what the U30 Air was tested with."""
+    replace(path,
+            '\tfor (let res in data)\n'
+            '\t\tif (trim(readfile(`/sys/class/net/${res.ifname}/operstate`)) == "down")\n'
+            '\t\t\treturn res.ifname;\n',
+            '''\tfor (let res in data) {
+\t\tlet flags = readfile(`/sys/class/net/${res.ifname}/flags`);
+\t\tif (flags != null && !(int(trim(flags), 16) & 1)) // IFF_UP: preserve configured AP/STA owners.
+\t\t\treturn res.ifname;
+\t}
+''')
+
+
 def patch_wifi(root):
     root = Path(root)
+    patch_reusable_wdev(root / 'usr/share/hostap/common.uc')
     path = root / 'lib/netifd/hostapd.sh'
     # Shared hotspot policy: disable U-APSD advertisement, retaining WMM and
     # the existing beacon/DTIM settings. Also covers restored old UCI values.

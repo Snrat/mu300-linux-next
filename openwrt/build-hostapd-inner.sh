@@ -14,8 +14,9 @@ H=package/network/services/hostapd
 W=package/network/config/wifi-scripts
 # The release tag's package brought to the branch's reviewed state. The buildroot is a reused volume that keeps what
 # an earlier build changed there, so the package starts from the tag every time.
-rm -rf "$H"
-git checkout -q HEAD -- "$H"
+# So does wifi-scripts, which stays at the tag's version: both platforms build in this volume, each with its own edits.
+rm -rf "$H" "$W"
+git checkout -q HEAD -- "$H" "$W"
 git apply /src/openwrt-25.12-hostapd.patch
 grep -q 'PKG_SOURCE_VERSION:=ca266cc24d8705eb1a2a0857ad326e48b1408b20' "$H/Makefile"
 grep -q 'PKG_MIRROR_HASH:=59ac677093f524ff98588abd9f33805a336a6e929d6814222f0d784c854f2343' "$H/Makefile"

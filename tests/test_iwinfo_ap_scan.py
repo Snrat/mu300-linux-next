@@ -113,6 +113,7 @@ class Patch(unittest.TestCase):
                 text, diff = (top / script).read_text(encoding='utf-8'), (top / patch_name).read_text(encoding='utf-8')
                 step = text[text.index('\n' + pick) + 1:]
                 step = step[:step.index('\n', step.index('git apply'))].replace('/src/', str(top) + '/')
+                step = 'W=package/network/config/wifi-scripts\n' + step
                 with self.subTest(script=str(top / script)), tempfile.TemporaryDirectory() as d:
                     # the tag's files, from the difference itself: what it removes or keeps as context, on its lines
                     old, now, number = {}, None, 0
@@ -132,6 +133,9 @@ class Patch(unittest.TestCase):
                         f = Path(d) / path
                         f.parent.mkdir(parents=True, exist_ok=True)
                         f.write_text(''.join(lines.get(n, f'line {n}') + '\n' for n in range(1, max(lines) + 1)), encoding='utf-8', newline='\n')
+                    scripts = Path(d) / 'package/network/config/wifi-scripts/Makefile'
+                    scripts.parent.mkdir(parents=True)
+                    scripts.write_text('PKG_RELEASE:=1\n', newline='\n')
                     git('add', '-A'), git('commit', '-q', '-m', 'tag')
                     results = []
                     for attempt in range(3):
@@ -146,6 +150,10 @@ class Patch(unittest.TestCase):
                     self.assertEqual(results[0], results[1])
                     self.assertEqual(results[0], results[2])
                     self.assertNotIn(name + '/patches/999-older.patch', results[2])
+                    if pick == 'H=':          # the other platform's edits are gone as well
+                        scripts.write_text('another platform\n')
+                        subprocess.run(['sh', '-eu', '-c', step], cwd=d, check=True)
+                        self.assertEqual(scripts.read_text(), 'PKG_RELEASE:=1\n')
         script = (TOP/'openwrt/build-iwinfo-ap-scan-inner.sh').read_text()
         # the output keeps one library (iwinfo-ap-scan-state.py refuses any other): the one an earlier source
         # version built is removed before the new one is copied there
