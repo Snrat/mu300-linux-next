@@ -18,6 +18,8 @@
 #define USB_CDC_PACKET_TYPE_ALL_MULTICAST 4
 #define DBG(...) ((void)0)
 #define VDBG(...) ((void)0)
+#define netdev_dbg(...) ((void)0)       /* from 6.18.68 on in place of DBG and VDBG */
+#define netdev_vdbg(...) ((void)0)
 #define fallthrough __attribute__((fallthrough))
 #define spin_lock_irqsave(lock,flags) ((void)(lock),(flags)=0)
 #define spin_unlock_irqrestore(lock,flags) ((void)(lock),(void)(flags))

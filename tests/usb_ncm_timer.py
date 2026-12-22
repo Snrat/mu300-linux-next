@@ -85,8 +85,7 @@ int main(void){
     print('NCM busy -> retry -> complete/disconnect: PASS (10000 busy cycles)')
     # Negative control: removing the actual fix must reproduce the failed flush.
     import re
-    broken = re.sub(r'\t\tif \(netdev->netdev_ops->ndo_start_xmit\(NULL, netdev\) == NETDEV_TX_BUSY\) \{.*?\n\t\t\}',
-                    '\\t\\tnetdev->netdev_ops->ndo_start_xmit(NULL, netdev);', callback, flags=re.S)
+    broken = re.sub(r'\t\tif \(ret == NETDEV_TX_BUSY\) \{.*?\n\t\t\}', '\\t\\t(void)ret;', callback, flags=re.S)
     assert broken != callback, 'negative control did not remove the fix'
     (root/'old.c').write_text(code.replace(callback, broken))
     subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function', str(root/'old.c'), '-o', str(root/'old')], check=True)
