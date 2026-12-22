@@ -35,7 +35,7 @@ if [ "${1:-}" = --preinit ]; then
     valid "$config" && exit 0
     [ ! -L "$config" ] || { echo 'board.json is a symlink; refusing automatic replacement' >&2; exit 1; }
     # a parser that does not run says nothing about the file: it stays (the check at bring-up reports it again)
-    "$parser" -e 'exit(type(json("{}"))=="object"?0:1)' >/dev/null 2>&1 ||
+    "$parser" -e 'import {readfile,stat} from "fs"; exit(type(json("{}"))=="object"?0:1)' >/dev/null 2>&1 ||
         { echo 'ucode unavailable; board.json not checked' >&2; exit 1; }
     backup=$(backup_name)
     mv "$config" "$backup"

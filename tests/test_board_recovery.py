@@ -135,9 +135,14 @@ class PreinitSetAside(unittest.TestCase):
         self.assertNotEqual(r.returncode,0);self.assertIn('symlink',r.stderr)
         self.assertTrue(self.cfg.is_symlink());self.assertEqual(target.read_bytes(),b'broken');self.assertEqual(calls,[])
         self.cfg.unlink();self.cfg.write_bytes(b'{"model":{}}')
-        r,calls,files=self.check(MU300_BOARD_UCODE='false')
-        self.assertNotEqual(r.returncode,0);self.assertIn('ucode unavailable',r.stderr)
-        self.assertEqual((files,calls,self.cfg.read_bytes()),(['board.json'],[],b'{"model":{}}'))
+        # not at all, and one whose fs module (which reads the file) is missing: a valid file is not taken for a broken one
+        nofs=self.tmp/'nofs'
+        nofs.write_text('#!/bin/sh\ncase $* in *\'from "fs"\'*) exit 1;; esac\nexec '+' '.join(map(shlex.quote,ucode()))+' "$@"\n');nofs.chmod(0o755)
+        for parser in ('false',str(nofs)):
+            with self.subTest(parser=parser):
+                r,calls,files=self.check(MU300_BOARD_UCODE=parser)
+                self.assertNotEqual(r.returncode,0);self.assertIn('ucode unavailable',r.stderr)
+                self.assertEqual((files,calls,self.cfg.read_bytes()),(['board.json'],[],b'{"model":{}}'))
 
 
 # The next boot after a power cut on the first one, in the OpenWrt image: its own preinit framework, 82_config_generate,
