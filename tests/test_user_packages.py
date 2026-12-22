@@ -7,6 +7,9 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
+import unittest
+from pathlib import Path
 
 from helpers import BIN, TOP, ShellTest
 
@@ -773,6 +776,46 @@ class Service(ShellTest):
             self.assertIn(f'feed {imm} (/etc/apk/repositories.d/immortalwrt.list:', note)
             self.assertEqual(len(note.splitlines()), 3)
 
+    def test_what_a_silent_feed_may_have_is_tried_again_at_the_next_boots(self):
+        """A package only a feed has that does not answer for a moment (the Pro's ImmortalWrt feeds, a user's own) is not
+        failed for good: it stays pending, its settings set aside, and the next boot installs it. With the feed gone for
+        good, the fifth boot records the failure."""
+        for shell in self.each_shell():
+            self.setup_openwrt(listening=True)
+            write(self.R, {'etc/apk/repositories.d/customfeeds.list': CUSTOMFEEDS + DEAD + '\n'})
+            (self.tmp / 'deadfeeds').write_text(DEAD + '\n')
+            (self.tmp / 'missing').write_text('luci-app-openclash\n')
+            (self.tmp / 'online').write_text('')
+            r = self.run_upk(shell, 'run')
+            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+            self.assertEqual((self.rec('state'), self.rec('done'), self.rec('failed')), ('pending\n', 'luci-theme-argon\n', ''))
+            self.assertIn('luci-app-openclash: could not be installed again: ', self.rec('log'))
+            self.assertIn('(a package feed did not answer: tried again at the next boot)', self.rec('log'))
+            self.assertIn('1 packages are installed again at the next boot', self.rec('log'))
+            self.assertIn('no answer from the package feed', self.rec('note'))
+            self.assertTrue((self.R / 'etc/mu300/orphaned-config/etc/config/openclash').exists())
+            self.assertIn('not yet:\n  luci-app-openclash', self.run_upk(shell, 'status').stdout)
+            # the feed is back at the next boot
+            (self.tmp / 'deadfeeds').unlink()
+            (self.tmp / 'missing').unlink()
+            self.run_upk(shell, 'run')
+            self.assertEqual((self.rec('state'), self.rec('done')), ('done\n', 'luci-theme-argon\nluci-app-openclash\n'))
+            self.assertTrue((self.R / 'etc/config/openclash').exists())
+            self.assertIsNone(self.rec('note'))
+        for shell in self.each_shell():
+            self.setup_openwrt(listening=True)
+            write(self.R, {'etc/apk/repositories.d/customfeeds.list': CUSTOMFEEDS + DEAD + '\n'})
+            (self.tmp / 'deadfeeds').write_text(DEAD + '\n')
+            (self.tmp / 'missing').write_text('luci-app-openclash\n')
+            (self.tmp / 'online').write_text('')
+            for boot in range(1, 6):
+                self.run_upk(shell, 'run')
+                self.assertEqual(self.rec('state'), 'failed\n' if boot == 5 else 'pending\n', boot)
+            self.assertIn('luci-app-openclash ', self.rec('failed'))
+            # asked for by the user: tried again, and the next boots with it
+            self.run_upk(shell, 'retry')
+            self.assertEqual((self.rec('state'), self.rec('failed')), ('pending\n', ''))
+
     def test_the_distribution_feeds_not_answering_is_still_waited_for(self):
         """Offline (every feed), one of the distribution's feeds down, or stale, while the user's answers: the wait goes
         on as before (offline after the tries, nothing installed). So does a failure apk does not word as measured,
@@ -1066,6 +1109,37 @@ class Service(ShellTest):
             self.assertEqual(self.rec('state'), 'offline\n')
             self.assertTrue((src / 'gone.list').exists())
             self.assertFalse((src / 'gone.list.disabled').exists())
+
+
+@unittest.skipUnless(os.environ.get('MU300_WRT_IMAGE') and shutil.which('docker'), 'MU300_WRT_IMAGE (an OpenWrt image) and docker')
+class RealApk(unittest.TestCase):
+    """apk_update reads the words apk prints. The stub above words them as apk-tools 3.0.5 does; here the image's own apk
+    says them, so an apk that words them another way with a new OpenWrt release shows up here (the script itself then
+    only waits as before, as if offline). The distribution's feed that is not at fault is a local path here, which apk
+    does not count as unavailable (the image's apk can neither make nor sign an index of its own)."""
+
+    def test_apk_update_against_the_images_apk(self):
+        with tempfile.TemporaryDirectory(prefix='mu300-real-apk-') as tmp:
+            (Path(tmp) / 'run.sh').write_text('''
+L=/etc/apk/repositories.d; rm -f $L/*.list; mkdir -p /etc/mu300/user-packages /var/lock
+MU300_PKG_LIB=1 . /opt/mu300/bin/mu300-user-packages || exit 4
+try() { apk_update >/tmp/out 2>&1; echo "$1 rc=$? note=$(cat $FEED_NOTE 2>/dev/null)"; }
+echo /tmp/packages.adb > $L/distfeeds.list
+try all-answer
+echo https://127.0.0.1:9/user/packages.adb > $L/customfeeds.list
+try user-feed-dead
+echo https://127.0.0.1:9/dist/packages.adb >> $L/distfeeds.list
+try distribution-feed-dead
+''')
+            r = subprocess.run(['docker', 'run', '--rm', '--network', 'none', '--platform', 'linux/arm64', '-v', f'{tmp}:/t:ro',
+                                '-v', f'{TOP / "rootfs/overlay/opt/mu300"}:/opt/mu300:ro', '--entrypoint', '/bin/sh',
+                                os.environ['MU300_WRT_IMAGE'], '/t/run.sh'], capture_output=True, text=True, timeout=120)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            out = r.stdout.splitlines()
+            self.assertEqual(out[0], 'all-answer rc=0 note=', r.stdout)
+            self.assertRegex(out[1], r'^user-feed-dead rc=0 note=apk: no answer from the package feed '
+                                     r'https://127\.0\.0\.1:9/user/packages\.adb \(/etc/apk/repositories\.d/customfeeds\.list: .+\)')
+            self.assertEqual(out[2], 'distribution-feed-dead rc=1 note=', r.stdout)
 
 
 class Wiring(ShellTest):

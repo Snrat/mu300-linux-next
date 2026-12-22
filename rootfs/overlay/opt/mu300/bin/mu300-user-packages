@@ -15,7 +15,8 @@
 # the settings the update set aside back in place, with the services enabled as they were; once the last package is
 # in, the enabled services of those that came back are started again, in their boot order (OpenWrt). Offline for that
 # long, it tries again at the next boot, five boots at most (then: retry). A feed that does not answer while the
-# distribution's own feeds do (OpenWrt: one the user added, that is gone) is reported, not taken for offline. A
+# distribution's own feeds do (OpenWrt: one the user added, that is gone) is reported, not taken for offline; what
+# cannot be installed while such a feed is silent may come from it, so it is tried again at the next boots too. A
 # package the feeds do not have (installed from a file) fails for good: its settings stay in
 # /etc/mu300/orphaned-config, and status says how to put them back.
 #
@@ -64,8 +65,8 @@ pm_update() {
 # the image's, which an update writes anew) that does not answer is offline, or a fault that may pass: the wait goes
 # on. When every one of those answered and only other feeds did not (the user's, the Aurora feed, the Pro's ImmortalWrt
 # feeds), it counts as online and the feeds that did not are written to FEED_NOTE (the log, status, the note at
-# login); what only they have fails to install, as any package the feeds do not have. Output apk does not word that
-# way, a failure it does not count or a feed no list names is a failure as before.
+# login); what cannot be installed then waits for the next boot (install_all). Output apk does not word that way, a
+# failure it does not count or a feed no list names is a failure as before.
 FEED_NOTE=$D/feed-note
 DISTFEEDS=etc/apk/repositories.d/distfeeds.list
 # feed_list: "/FILE URL" for each feed the apk repository files name (comment lines, a tag and the index type left out)
@@ -316,7 +317,10 @@ apt_sources_check() {
 }
 
 # ---- the run ---------------------------------------------------------------------------------------------------
-# install PKG...: all at once, else one by one (apk and apt give up on the whole set for one they cannot find)
+# install PKG...: all at once, else one by one (apk and apt give up on the whole set for one they cannot find). One that
+# fails is failed for good, unless HOLD is set (a feed did not answer, and there is a boot left to try): it may be a
+# package of that feed, down for a moment, so it stays pending and HELD counts it.
+HOLD= HELD=0
 install_all() {
     _o=$(pm_add "$@" 2>&1)
     if [ $? = 0 ]; then
@@ -329,8 +333,13 @@ install_all() {
         else
             _why=$(printf '%s\n' "$_o" | grep -i 'error\|unable\|unsatisfiable\|not found\|no such\|locate' | head -n 2 | tr '\n' ' ')
             [ -n "$_why" ] || _why=$(printf '%s\n' "$_o" | tail -n 1)
-            echo "$_p $_why" >> "$D/failed"
-            log "$_p: could not be installed again: $_why"
+            if [ -n "$HOLD" ]; then
+                HELD=$((HELD + 1))
+                log "$_p: could not be installed again: $_why (a package feed did not answer: tried again at the next boot)"
+            else
+                echo "$_p $_why" >> "$D/failed"
+                log "$_p: could not be installed again: $_why"
+            fi
             printf '%s\n' "$_o" | tail -n 20 >> "$LOG"
         fi
     done
@@ -429,12 +438,17 @@ run() {  # run [now]: now (retry) does not wait for the system to settle and doe
             _i=$((_i + 1))
             sleep "$DELAY"
         done
-        # online with a feed that did not answer (apk_update)
-        [ ! -s "$FEED_NOTE" ] || while IFS= read -r _l; do log "$_l"; done < "$FEED_NOTE"
+        # online with a feed that did not answer (apk_update): the last boot it is tried at decides
+        if [ -s "$FEED_NOTE" ]; then
+            while IFS= read -r _l; do log "$_l"; done < "$FEED_NOTE"
+            [ "$(cat "$D/boots" 2>/dev/null || echo 0)" -ge "$MAX_BOOTS" ] || HOLD=1
+        fi
         # shellcheck disable=SC2086
         install_all $_todo
     fi
-    if [ -s "$D/failed" ]; then set_state failed; else set_state done; fi
+    if [ "$HELD" -gt 0 ]; then set_state pending
+    elif [ -s "$D/failed" ]; then set_state failed
+    else set_state done; fi
     log "$(summary)"
     finish
 }
@@ -501,7 +515,7 @@ case ${1:-status} in
     repair-dns)
         [ -s "$D/wanted" ] || { echo "nothing recorded by an update: nothing to repair"; exit 0; }
         dns_check manual; note ;;
-    dismiss) rm -f "$D/note" "$APT_NOTE" "$FEED_NOTE" "$MOTD"; echo "the note is gone (mu300-user-packages status still shows everything)" ;;
+    dismiss) rm -f "$D/note" "$APT_NOTE" "$FEED_NOTE" "$MOTD"; echo "the note is gone (mu300-user-packages status still shows the packages)" ;;
     status) status ;;
     brief) summary ;;
     -h|--help|help) sed -n '2,11s/^# \{0,1\}//p' "$0" ;;
