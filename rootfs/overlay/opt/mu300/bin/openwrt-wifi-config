@@ -19,6 +19,13 @@ MODEL_NAME_LIB=${MU300_MODEL_NAME_LIB:-/opt/mu300/lib/model-name.sh}
 # adds a radio when it finds none for the card: hotplug.d/ieee80211/05-u30pro-radio calls this script with "radio" before
 # it, and the lock keeps the event and the start by mu300-hw apart.
 is_pro() { [ "$(cat "$R/etc/mu300/platform" 2>/dev/null)" = u30pro ]; }
+fail() { echo "hotspot: $*" >&2; logger -t mu300-wifi "hotspot: $*" 2>/dev/null || true; exit 1; }
+# "uci batch" exits 0 whatever its lines did, so the commit decides: it has to succeed and leave nothing staged.
+commit_wireless() {
+	uci commit wireless || fail "$1: uci commit wireless failed"
+	pending=$(uci -q changes wireless) || fail "$1: the wireless changes cannot be read after the commit"
+	[ -z "$pending" ] || fail "$1: the commit left wireless changes staged"
+}
 pro_radio() {
 	is_pro && note=$("${MU300_WIFI_RADIO:-/usr/libexec/u30pro-wifi-radio}") || return 1
 	echo "hotspot: $note" >&2; logger -t mu300-wifi "hotspot: $note" 2>/dev/null || true
@@ -92,7 +99,7 @@ set wireless.$radio.channel='$ch'
 set wireless.$radio.channels='$(wifi_ap5_channels "$cc")'
 set wireless.$radio.acs_exclude_dfs='1'
 UCI
-	uci commit wireless
+	commit_wireless "channel 36 for DFS channel $old_ch"
 	exit 0
 fi
 # wifi-scripts may already have generated an open "OpenWrt" network; replace it once with our settings
@@ -162,6 +169,8 @@ set wireless.ap0.encryption='psk2'
 set wireless.ap0.key=$(uq "$PSK")
 $ap_extra
 UCI
-uci commit wireless
-touch "$R/etc/mu300/wifi-configured"
+# The stamp only once the settings are saved: without it the next boot configures the hotspot again.
+commit_wireless "first configuration"
+mkdir -p "$R/etc/mu300" && touch "$R/etc/mu300/wifi-configured" ||
+	fail "the wireless settings are saved, but $R/etc/mu300/wifi-configured could not be written"
 echo "wireless configured: $band channel $CHANNEL"

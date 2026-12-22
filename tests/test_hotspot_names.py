@@ -106,5 +106,83 @@ class FirstBootHotspot(ShellTest):
                         self.assertEqual(got, value + '\n', option)
 
 
+@requires('uci', why="OpenWrt's own uci stages and commits the wireless configuration")
+class HotspotCommit(ShellTest):
+    """The configured stamp follows a saved configuration only (kanoqwq/u30pro_openwrt 7a971dc6). "uci batch" exits 0
+    even when its lines fail; without the stamp the next boot imports the hotspot again, with it never."""
+
+    def setUp(self):
+        super().setUp()
+        self.root = self.tmp / 'root'
+        for folder in ('etc/mu300', 'etc/config', 'sys/class/ieee80211/phy0', 'tmp/.uci'):
+            (self.root / folder).mkdir(parents=True)
+        (self.root / 'etc/openwrt_release').write_text("DISTRIB_ID='OpenWrt'\n")
+        (self.root / 'etc/mu300/hotspot.conf').write_text('SSID=Name\nPSK=password123\nBAND=5\nCHANNEL=36\nCOUNTRY=CN\n')
+        (self.tmp / 'no-changes').mkdir()
+        # what is saved in /etc/config/wireless, without the changes staged in the test root's /tmp/.uci
+        self.uci = [shutil.which('uci'), '-c', str(self.root / 'etc/config'), '-t', str(self.tmp / 'no-changes')]
+        # UCI_COMMIT=fail: the commit fails (a full or read-only overlay); skip: it says 0 and saves nothing
+        self.stub('uci', f'''case " $* " in *" commit "*)
+    case "${{UCI_COMMIT:-}}" in fail) echo "uci: I/O error" >&2; exit 1 ;; skip) exit 0 ;; esac ;;
+esac
+exec "{shutil.which('uci')}" -c "{self.root}/etc/config" -t "{self.root}/tmp/.uci" "$@"''')
+        self.stub('wifi', 'exit 0')
+        self.stub('logger', 'echo "$*" >> "$STUBLOG/logger"')
+        self.stamp = self.root / 'etc/mu300/wifi-configured'
+
+    def configure(self, shell, wireless='', **env):
+        (self.root / 'etc/config/wireless').write_text(wireless)
+        (self.root / 'tmp/.uci/wireless').unlink(missing_ok=True)
+        (self.tmp / 'logger').unlink(missing_ok=True)
+        return self.script(shell, BIN / 'openwrt-wifi-config', MU300_SYSROOT=self.root, **env)
+
+    def saved(self, option):
+        return subprocess.run(self.uci + ['-q', 'get', option], capture_output=True, text=True).stdout.strip()
+
+    def test_the_stamp_is_written_only_after_the_settings_are_saved(self):
+        for shell in self.each_shell():
+            for commit, why in (('fail', 'uci commit wireless failed'), ('skip', 'the commit left wireless changes staged')):
+                with self.subTest(commit=commit):
+                    self.stamp.unlink(missing_ok=True)
+                    r = self.configure(shell, UCI_COMMIT=commit)
+                    self.assertEqual(r.returncode, 1, r.stdout)
+                    self.assertIn(f'hotspot: first configuration: {why}', r.stderr)
+                    self.assertIn(why, (self.tmp / 'logger').read_text())
+                    self.assertNotIn('wireless configured', r.stdout)
+                    self.assertFalse(self.stamp.exists())
+                    self.assertEqual(self.saved('wireless.ap0.ssid'), '')
+            self.stamp.unlink(missing_ok=True)
+            r = self.configure(shell)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertTrue(self.stamp.exists())
+            self.assertEqual((self.saved('wireless.ap0.ssid'), self.saved('wireless.ap0.key')), ('Name', 'password123'))
+
+    def test_a_stamp_that_cannot_be_written_is_an_error(self):
+        for shell in self.each_shell():
+            self.stamp.unlink(missing_ok=True)
+            self.stamp.symlink_to(self.tmp / 'no such directory' / 'wifi-configured')
+            r = self.configure(shell)
+            self.assertEqual(r.returncode, 1, r.stdout)
+            self.assertIn('wifi-configured could not be written', r.stderr)
+            self.assertNotIn('wireless configured', r.stdout)
+            self.assertEqual(self.saved('wireless.ap0.ssid'), 'Name')
+            self.stamp.unlink()
+
+    def test_the_dfs_correction_reports_a_failed_commit(self):
+        radio = ("config wifi-device 'radio0'\n\toption type 'mac80211'\n\toption band '5g'\n\toption channel '60'\n"
+                 "\toption htmode 'VHT80'\n\toption country 'CN'\n")
+        self.stamp.touch()
+        for shell in self.each_shell():
+            for commit, why in (('fail', 'uci commit wireless failed'), ('skip', 'the commit left wireless changes staged')):
+                with self.subTest(commit=commit):
+                    r = self.configure(shell, radio, UCI_COMMIT=commit)
+                    self.assertEqual(r.returncode, 1, r.stderr)
+                    self.assertIn(f'channel 36 for DFS channel 60: {why}', r.stderr)
+                    self.assertEqual(self.saved('wireless.radio0.channel'), '60')
+            r = self.configure(shell, radio)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual((self.saved('wireless.radio0.channel'), self.saved('wireless.radio0.htmode')), ('36', 'VHT80'))
+
+
 if __name__ == '__main__':
     unittest.main()
