@@ -39,7 +39,9 @@ class EdmaBackpressure(unittest.TestCase):
         path=cls.folder/(name+'.c');path.write_text(source)
         binary=cls.folder/name
         result=subprocess.run(['cc','-std=gnu11','-Wall','-Werror','-fsanitize=address,undefined',
-            '-fno-sanitize-recover=all','-fno-pie','-no-pie',str(path),'-o',str(binary)],
+            # clang on macOS does not use -no-pie, and says so
+            '-fno-sanitize-recover=all','-fno-pie','-no-pie','-Wno-unused-command-line-argument',
+            str(path),'-o',str(binary)],
             text=True,capture_output=True)
         if result.returncode:raise AssertionError(result.stderr)
         return binary
