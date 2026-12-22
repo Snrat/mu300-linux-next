@@ -160,13 +160,21 @@ report() {
 # the commit.)
 LAN6_PAUSE=${MU300_LAN6_PAUSE:-/etc/mu300/lan6-pause}
 publish_dns6() {
-	local current pending
+	local current pending dns list
 	case "$dns6_publish" in ''|*[!a-zA-Z0-9_]*) return 0 ;; esac
 	[ "$(uci -q get "dhcp.$dns6_publish.dhcpv6")" = server ] || return 0
 	[ "${peerdns:-1}" != 0 ] || return 0
 	[ "$dns6_ready" = 1 ] || return 0
+	# Every IPv6 resolver of the bearer, in the carrier's order: pdp-address.sh
+	# gives the first two of either family as dns1/dns2 (an IPv6-only bearer's,
+	# or a reply whose IPv6 record comes first, or one IPv4 resolver and an IPv6
+	# one) and only the IPv6 ones after them as dns6_extra.
+	list=
+	for dns in ${dns1-} ${dns2-} ${dns6_extra-}; do
+		case $dns in *:*) list="${list:+$list }$dns" ;; esac
+	done
 	current=$(uci -q get "dhcp.$dns6_publish.dns")
-	[ "$current" != "${dns6_extra-}" ] || return 0
+	[ "$current" != "$list" ] || return 0
 	pending=$(uci -q changes dhcp)
 	[ ! -e "$LAN6_PAUSE" ] || pending=$(printf '%s\n' "$pending" |
 		grep -v -e "^dhcp\.lan\.ra='server'\$" -e "^dhcp\.lan\.ra_lifetime='0'\$" -e '^dhcp\.lan\.mu300_lan6_pause=')
@@ -174,9 +182,9 @@ publish_dns6() {
 		logger -t "$logtag" "IPv6 DNS publication deferred: dhcp has uncommitted changes"
 		return 1
 	fi
-	/usr/libexec/mu300-uplink-share commit-list dhcp "$dns6_publish" dns ${dns6_extra-} || return 1
+	/usr/libexec/mu300-uplink-share commit-list dhcp "$dns6_publish" dns $list || return 1
 	/etc/init.d/odhcpd reload || return 1
-	logger -t "$logtag" "downstream IPv6 DNS: ${dns6_extra:-the local resolver}"
+	logger -t "$logtag" "downstream IPv6 DNS: ${list:-the local resolver}"
 }
 
 read_bearer() {

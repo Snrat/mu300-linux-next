@@ -53,6 +53,9 @@ proto_mu300cell_init_config() {
 	proto_config_add_string "roaming"
 	proto_config_add_boolean "attach"
 	proto_config_add_boolean "peerdns"
+	# (read by mu300cell-v6.sh when it starts; declared, a change of it restarts wan at a network reload: netifd compares
+	# only the options a protocol declares)
+	proto_config_add_string "dns6_publish"
 	proto_config_add_array "dns:list(ipaddr)"
 }
 

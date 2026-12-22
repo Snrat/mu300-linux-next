@@ -298,6 +298,51 @@ echo 'commit-list dhcp' >> "$STUBLOG/calls"''')
             self.assertFalse(dns.exists())
             self.assertEqual(calls.count('odhcpd reload'), 1, calls)
 
+    def test_every_ipv6_resolver_of_the_bearer_is_announced(self):
+        # pdp-address.sh gives the first two resolvers of either family as dns1/dns2 and only the IPv6 ones after them
+        # as dns6_extra. The list had dns6_extra alone: one IPv4 resolver beside two IPv6 ones announced the second
+        # IPv6 one only, an IPv6-only bearer or a reply with its IPv6 record first none (odhcpd then announced its own
+        # resolver). IPv4 resolvers never go into it, and netifd's report is as it was.
+        dns = self.tmp / 'dns'
+        v4 = '+CGCONTRDP: 1,6,internet,10.0.0.1.255.0.0.0,,{},{}\n'
+        v6 = '+CGCONTRDP: 1,6,internet,2001:db8::42,,{},{}\n'
+        both = '2001:db8::53 2001:db8::54'
+        cases = (('one IPv4 resolver', v4.format('1.1.1.1', '') + v6.format('2001:db8::53', '2001:db8::54'), {}, both,
+                  ['1.1.1.1', '2001:db8::53', '2001:db8::54']),
+                 # (no IPv4 on the link either: KERNEL_MISSING)
+                 ('IPv6 only', v6.format('2001:db8::53', '32.1.13.184.0.0.0.0.0.0.0.0.0.0.0.84'),
+                  dict(KERNEL_MISSING='1'), '2001:db8::53 2001:db8:0:0:0:0:0:54', ['2001:db8::53', '2001:db8:0:0:0:0:0:54']),
+                 # (whether the IPv4 resolvers should then still reach netifd is pdp-address.sh's, and not changed here)
+                 ('IPv6 record first', v6.format('2001:db8::53', '2001:db8::54') + v4.format('1.1.1.1', '8.8.8.8'), {},
+                  both, None),
+                 ('two of each', v4.format('1.1.1.1', '8.8.8.8') + v6.format('2001:db8::53', '2001:db8::54'), {}, both,
+                  ['1.1.1.1', '8.8.8.8', '2001:db8::53', '2001:db8::54']),
+                 ('IPv4 only', v4.format('1.1.1.1', '8.8.8.8'), {}, None, ['1.1.1.1', '8.8.8.8']))
+        for shell in self.each_shell():
+            for what, reply, env, announced, reported in cases:
+                with self.subTest(what=what):
+                    self.reply.write_text(reply)
+                    dns.write_text('2001:db8::99')
+                    extra = 'ip4=; prefix4=\n' if what == 'IPv6 only' else ''
+                    calls = self.publish(shell, extra + 'refresh_bearer cgev; refresh_bearer renew\n', **env)
+                    self.assertEqual(dns.read_text() if dns.exists() else None, announced, calls)
+                    self.assertEqual((calls.count('commit-list dhcp'), calls.count('odhcpd reload')), (1, 1), calls)
+                    self.assertIn('log -t test downstream IPv6 DNS: ' + (announced or 'the local resolver'), calls)
+                    if reported is not None:
+                        self.assertEqual([c[10:] for c in calls.splitlines() if c.startswith('proto dns ')], reported)
+
+    def test_netifd_compares_dns6_publish_at_a_reload(self):
+        # netifd leaves an option its protocol does not declare out of the comparison at a reload, so a changed
+        # dns6_publish (which the monitor reads when it starts) restarted nothing: wan restarts with it now
+        # (tx1ee's declaration, dikeckaan/mu300-linux#606)
+        proto = (MONITOR.parent / 'mu300cell.sh').read_text()
+        init = proto[proto.index('proto_mu300cell_init_config() {'):proto.index('\nproto_mu300cell_setup()')]
+        for shell in self.each_shell():
+            r = self.sh(shell, 'proto_config_add_string() { echo "string $1"; }\nproto_config_add_boolean() { :; }\n'
+                               'proto_config_add_array() { :; }\n' + init + '\nproto_mu300cell_init_config\n')
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn('string dns6_publish', r.stdout.splitlines())
+
     def test_nothing_is_published_without_the_opt_in_a_read_or_a_quiet_dhcp(self):
         dns = self.tmp / 'dns'
         cases = [(dict(PUBLISH=''), ''), (dict(PUBLISH='lan;id'), ''), (dict(MODE='relay'), ''),
