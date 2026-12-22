@@ -12,7 +12,7 @@ with tempfile.TemporaryDirectory(prefix='mu300-usb-unbind-') as folder:
         path=root/'drivers/usb/gadget/function'/name
         path.parent.mkdir(parents=True,exist_ok=True)
         path.write_bytes((Path(sys.argv[1])/'drivers/usb/gadget/function'/name).read_bytes())
-    patch=TOP/'upstream/patches/0025-usb-gadget-ncm-rndis-os-desc-table-double-free.patch'
+    patch=TOP/'upstream/patches/0025-usb-gadget-rndis-os-desc-table-double-free.patch'  # f_ncm: upstream from 6.18.69 on
     cmd=['patch','-p1','--batch','-i',str(patch)]
     if subprocess.run(cmd+['--forward','--dry-run'],cwd=root,capture_output=True).returncode==0:
         subprocess.run(cmd+['--forward'],cwd=root,check=True)

@@ -1,14 +1,13 @@
-"""Bluetooth LE on Marlin3 (patches 0035 and 0036, FINDINGS 243): with the controller's address resolution on, the Marlin3
+"""Bluetooth LE on Marlin3 (patch 0036, FINDINGS 243): with the controller's address resolution on, the Marlin3
 firmware reported a peer advertising with a private address as 00:00:00:00:00:00, so a connection through the
 accept list never started. Patch 0036 clears LL Privacy from these controllers' LE features, for every mainline
-series, and touches nothing else; 0035, mainline's 397464709a20, scans unfiltered for host-resolved peers, which a
-controller without LL Privacy needs."""
+series, and touches nothing else. Such a controller needs mainline's 397464709a20 too (scan unfiltered for host-resolved
+peers), which 6.18.67 and 7.3.10 have."""
 import unittest
 from pathlib import Path
 
 TOP = Path(__file__).resolve().parent.parent
 PATCH = TOP / 'upstream/patches/0036-bluetooth-marlin3-host-address-resolution.patch'
-BACKPORT = TOP / 'upstream/patches/0035-bluetooth-hci-sync-scan-unfiltered-for-host-resolved-RPAs.patch'
 
 
 class MarlinHostAddressResolution(unittest.TestCase):
@@ -28,15 +27,6 @@ class MarlinHostAddressResolution(unittest.TestCase):
         names = [q.relative_to(TOP / 'upstream/patches').as_posix()
                  for q in (TOP / 'upstream/patches').rglob('0036-*.patch')]
         self.assertEqual([PATCH.name], names)
-
-    def test_host_resolved_peers_scan_unfiltered_first(self):
-        # without LL Privacy the accept list cannot match a bonded peer's private address: mainline 397464709a20
-        p = BACKPORT.read_text()
-        self.assertIn('397464709a204da9b8dc3b01d6ea42539d951cd2', p)
-        self.assertIn('+\tif (!force_filter && !hdev->suspended && !ll_privacy_capable(hdev) &&\n', p)
-        names = [q.relative_to(TOP / 'upstream/patches').as_posix()
-                 for q in (TOP / 'upstream/patches').rglob('0035-*.patch')]
-        self.assertEqual([BACKPORT.name], names)
 
 
 if __name__ == '__main__':
