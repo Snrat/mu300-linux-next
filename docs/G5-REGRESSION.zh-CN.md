@@ -1223,4 +1223,7 @@ uci set wireless.radio0.phy=phy0; uci -q delete wireless.radio0.path; uci commit
 | USB | NCM 上下行约 1.09、0.99 Gbps；RNDIS（只用一次的设置，开机后自动用掉）472、293 Mbps；插着电脑重启，发出命令后约 25 秒拿到地址；`ip link set usb0 down`、`up`，电脑断开并恢复；主机模式来回 5 次，每次都恢复；RNDIS 的 MAC 与 NCM 不同，所以是动态地址（.212），不是保留的 .200 |
 | 自动休眠 | 拔线、没有客户端，等待时间临时缩到 30 秒：三轮都按时关闭，内核日志里 WCN 真的断电（35、8、8 秒），`wake` 后 2 秒热点恢复。按键唤醒：休眠时向 `/dev/input/event0` 写入一次电源键短按，热点 2 秒后恢复、指示灯计时更新；真实按键的中断和指示灯响应也有记录，但那次按下时热点已经醒着 |
 | batch2（deff0ab4） | 四个包签名并验证；从 batch1 升级，断开 16 秒后恢复，`/etc/config` 不变；包里的扫描库、脚本与单独验证过的逐字节相同，网页和命令行扫描都有结果，电脑不断网 |
+| 首次开机 | 没有走安装器：把 batch2 包里的系统解到分区上的另一个目录，照 `android-install.sh` 补上本机的 vendor 文件、热点名称和密码、root 密码哈希，换名后启动，原系统留在旁边。首次开机 14 秒内可连；`/etc/uci-defaults` 清空，`dhcp.lan.dhcpv4=server`，主题 Aurora（列表有 Bootstrap），`ubus_prefix=/ubus`，HTTPS 为设备自己的 P-384 证书，主机名 U30Air，时区 Asia/Singapore；USB 和热点的电脑都分到地址；数据卡从 SIM1 切到 SIM2 后 8 秒联网 |
+| 首次开机断电 | 每次用一份新的系统，首次开机到 2.6、3.0、3.6、4.0、5.0、10.0 秒时用 `sysrq b` 立即重启（不同步、不卸载，替代长按电源键；eMMC 本身没有断电）。下一次开机 ext4 都做了日志恢复，上一行的各项设置都正确。`procd: - init -` 在 2.5 秒；3.6 秒时 uci-defaults 已经全部执行完。第一次开机早于 3.6 秒的那几次，没有记录到断开时还剩几个 |
+| 回退到 Android | 连着断电和重启、没有等到 `--rearm`，第 6 次启动后 LK 按设计进了 Android（slot b tries 0）。经 USB ADB 执行 `su -c /data/adb/mu300/mu300-linux`，23 秒后回到 OpenWrt。之后换回原系统，`/etc/config` 逐字节相同 |
 | 查出的问题 | 热点上连着设备时扫描附近热点，这台设备断网，1.3.4 也有。改为从 P2P 设备扫描，见 [WIFI-AP-SCAN-20261111.zh-CN.md](WIFI-AP-SCAN-20261111.zh-CN.md) 末节；换上新的库、脚本和驱动模块后在同一台上验证通过 |

@@ -71,7 +71,8 @@ su -c '/data/adb/mu300/mu300-linux bootchain [sync]' # 启动链检查或同步�
 
 - 事实：离线测试用假的 `by-name` 目录和 busybox 验证了块内容、CRC、对侧槽选择、不触碰 boot 镜像，以及从安装位置（旁边带 `busybox`、不设 `MU300_BUSYBOX`）运行 `status` 和 `--help`；安装步骤的复制和失败处理用假设备做了单元测试。
 - 事实：这段切换逻辑原来以 Magisk 模块形式在 MU300（Magisk 30.7，Android 13）上跑过 `status`、`--dry-run` 和切换。
-- 假设，未在设备上验证：新位置 `/data/adb/mu300` 的文件在各 root 管理器下可执行（SELinux 上下文取决于管理器的策略）；KernelSU 和 APatch 里的 busybox 路径；安装步骤本身的真机运行。
+- 事实（2026-12-23，U30 Air，fusion-1.3.2 安装时放下的文件）：经 `su -c` 在 `/data/adb/mu300` 运行 `status`、`--dry-run` 和切换都正常，连续启动失败落回 Android 之后由它回到了 OpenWrt。
+- 假设，未在设备上验证：新位置 `/data/adb/mu300` 的文件在其他 root 管理器下可执行（SELinux 上下文取决于管理器的策略）；KernelSU 和 APatch 里的 busybox 路径；安装步骤本身的真机运行。
 - 未覆盖：在线缩容安装（Android 里看到的结果是 `pending`，安装在设备重启后离线完成）返回时不是成功，所以不会复制命令。这是已知缺口，需要时可手动复制 `tools/android-linux-switch.sh` 和 `tools/android-bootchain.sh`。
 
 ## d. UFI-TOOLS 网页面板插件
