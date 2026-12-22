@@ -86,6 +86,9 @@ GitHub 的 Contributors 侧栏只统计默认分支上的提交作者，而且�
 | [@ly-fv](https://github.com/ly-fv) | SJH | kanoqwq/u30pro_openwrt#2：U30 Pro PD 支持 |
 | [@MakeBlackSheepGreat](https://github.com/MakeBlackSheepGreat) | MakeBlackSheepGreat | kanoqwq/openwrt-tools#7：Android 局域网访问权限 |
 | [@Enceka](https://github.com/Enceka) | Enceka | E5 项目（sprd-linux-devs/e5-linux）的作者：MU300 的 5.4 音频修复和通话音频流程移植自他的提交（本仓库 `6b495e29`、`9fdf546b`、`dcac7c64` 引用 `13b485c` 至 `2c726fc`）；`euicc-progress.py` 的版权人；U30 Air 原厂内核源码的发布者 |
+| [@phobbi](https://github.com/phobbi) | phobbi | dikeckaan/mu300-linux#612：升级后装回的软件包，服务等全部装完再启动 |
+| [@h2ch](https://github.com/h2ch) | Longfella | kanoqwq/mu300-linux#25：基带重启节点的属主、短信命令的库路径、模块列表 |
+| [@LittleNineTails](https://github.com/LittleNineTails) | 棕榈树 | dikeckaan/mu300-linux#584：U30 Air 电池温度补偿和平均 |
 
 未合入或改写后合入的 PR，以及从其他项目采用的代码，原始提交都以合并父提交的方式记在 `main` 历史中，文件内容不变。各 PR 的处理结果见 [Fusion PR 集成结果](docs/FUSION-PR-STATUS.md)。
 
@@ -125,6 +128,15 @@ GitHub 的 Contributors 侧栏只统计默认分支上的提交作者，而且�
 | APN 页面：SIM 记住接入点后可以改回全局应用，解除失败时恢复 WAN 选项（`apn.uc`、`apn`、`apn.js`） | kanoqwq/mu300-linux `b7711366`，kanoqwq/u30pro_openwrt `79ae61b2` | @kanoqwq（提交内 Co-authored-by） |
 | OpenClash 扩展的补丁 `openwrt/extensions/openclash/patches/0001`（Ruby 3.4 的覆写命令）、`0002`（丢失的 TUN 默认路由） | vernesong/OpenClash `ac3c7bf1`、`4cf0b328`（#5416）、`255b45c0`（dev 分支） | @vernesong、@OiCkilL（提交内 Co-authored-by） |
 | `openwrt/overlay/opt/mu300/bin/mu300-ntpd`：数字地址校时成功后，常驻 ntpd 仍保留原域名作后备 | kanoqwq/mu300-linux `17778054` 中保留域名的部分（kanoqwq/u30pro_openwrt `99615636` 相同）；没有采用改为国内默认服务器的部分 | @kanoqwq（提交内 Co-authored-by） |
+| `14a4723c` 首次开机：列表写法的 LAN 地址取第一个 | kanoqwq/mu300-linux `1b37975a` | @kanoqwq（提交内 Co-authored-by） |
+| `e8a7068d` SC2355 直接提交失败后发送继续 | kanoqwq/mu300-linux `1b37975a`（含离线测试），补丁源头 dikeckaan/mu300-linux#359（`91027fa6`、`b3240024`） | @kanoqwq、@dikeckaan、@cyjx007（提交内 Co-authored-by） |
+| `98cd4a62` 热点配置提交成功后才写标记 | kanoqwq/u30pro_openwrt `7a971dc6` | @kanoqwq（提交内 Co-authored-by） |
+| `1c79c98e` 升级装回的软件包按开机顺序重启服务 | dikeckaan/mu300-linux#612（未合并 PR） | @phobbi（提交内 Co-authored-by） |
+| `df5790f9` 用户加的软件源失效不算没联网 | dikeckaan/mu300-linux `6c365f76` | @dikeckaan（提交内 Co-authored-by） |
+| `b939651e` mu300-sms 从 PATH 运行、空卡归档不记日志，`bc80789f` 模块列表，`fefd15eb` sipa_dele_reset 的属主 | kanoqwq/mu300-linux#25（未合并 PR，`d44245a6`、`bd626d70`） | @h2ch（提交内 Co-authored-by） |
+| `c4bfe02c` U30 Air 电池温度的电流补偿和平均 | dikeckaan/mu300-linux#584（未合并 PR，0039、0042；算法按原厂模块核对） | @LittleNineTails（提交内 Co-authored-by） |
+| `1a8637cb` wifi-client 按字节检查网络名和密码 | dikeckaan/mu300-linux `cc3447eb` | @dikeckaan（提交内 Co-authored-by） |
+| `fb747f23` 局域网发布全部 IPv6 DNS | dikeckaan/mu300-linux#606（来自 #509） | @tx1ee（提交内 Co-authored-by） |
 
 `5f9a199a`（WiFi 驱动不打印密码）取自上游 `9dbe5893`、`5a21c666`，这两个提交本来就是 Snrat 的。
 
