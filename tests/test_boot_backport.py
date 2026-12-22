@@ -325,6 +325,9 @@ class BoardJsonBeforeConfigGenerate(ShellTest):
                 kmsg=self.tmp/'kmsg'
                 self.assertEqual(kmsg.read_text() if kmsg.exists() else '',logged)
 
+
+DELE_RESET='/sys/devices/platform/soc/soc:ipa-apb/soc:ipa-apb:sipa-dele/sipa_dele_reset'
+
 class DelegateReadiness(ShellTest):
     def setUp(self):
         super().setUp()
@@ -333,6 +336,13 @@ class DelegateReadiness(ShellTest):
         node=self.tmp/'sysfs'/'cp';node.mkdir(parents=True)
         (node/'sipa_dele_wait').write_text('1\n')
         (node/'sipa_dele_ready').write_text('1\n')
+        # the reset node the probe creates, and the image's own ueventd-perms.sh pointed at it
+        self.reset=self.tmp/'device'/'sipa_dele_reset';self.reset.parent.mkdir()
+        self.perms=self.tmp/'ueventd-perms.sh'
+        self.perms.write_text((BIN/'ueventd-perms.sh').read_text().replace(DELE_RESET,str(self.reset)))
+        self.stub('chown','echo "$*" >> "$STUBLOG/chowns"; exit "${CHOWN_FAIL:-0}"')
+        self.stub('chmod','echo "$*" >> "$STUBLOG/chmods"')
+        self.stub('logger','echo "$*" >> "$STUBLOG/logger"')
         self.stub('dmesg','echo unexpected >> "$STUBLOG/dmesg-calls"; exit 99')
         self.stub('uci',"case \"$*\" in *sim_slots) echo 2;; *data_sim) echo 0;; *) exit 1;; esac")
         self.stub('mu300-at',"""[ "$MU300_AT_DAEMON_ONLY" = 1 ] || exit 99
@@ -351,9 +361,11 @@ printf '+CGATT: %s\\n' "${ATTACHED:-1}"
 esac
 exec /bin/cat "$@"
 """)
-        self.stub('insmod','echo load >> "$STUBLOG/loads"; exit "${LOAD_FAIL:-0}"')
+        self.stub('insmod',f'''echo load >> "$STUBLOG/loads"
+[ "${{LOAD_FAIL:-0}}" = 0 ] || exit 1
+[ -n "${{NO_NODE:-}}" ] || : > "{self.reset}"''')
         self.stub('sleep','echo "$1" >> "$STUBLOG/sleeps"; echo "1.0 0" > "$STUBLOG/uptime"')
-        source=(BIN/'sipa-dele-start').read_text()
+        source=(BIN/'sipa-dele-start').read_text().replace(DELE_RESET,str(self.reset))
         source=source.replace('/lib/modules/$(uname -r)',str(self.tmp/'modules'))
         source=source.replace('/proc/modules',str(self.tmp/'loaded-modules')).replace('/proc/uptime',str(self.tmp/'uptime'))
         source=source.replace('/dev/stty_nr1',str(self.tmp/'tty')).replace('[ -c ','[ -f ')
@@ -363,10 +375,58 @@ exec /bin/cat "$@"
         source=source.replace('${MU300_DELE_SYSFS:-/sys/bus/platform/drivers/sipa_delegate}',str(self.tmp/'sysfs'))
         self.code=source
 
-    def run_delegate(self,shell,**env):
-        for name in ['loads','sleeps','at-calls','gate-calls','dmesg-calls']:(self.tmp/name).unlink(missing_ok=True)
+    def run_delegate(self,shell,node=False,**env):
+        for name in ['loads','sleeps','at-calls','gate-calls','dmesg-calls','chowns','chmods','logger']:
+            (self.tmp/name).unlink(missing_ok=True)
+        # a node there before the load only when the module is already in
+        self.reset.unlink(missing_ok=True)
+        if node:self.reset.touch()
         (self.tmp/'uptime').write_text('0.0 0')
-        return self.sh(shell,self.code,MU300_DELE_WAIT=1,**env)
+        return self.sh(shell,self.code,MU300_DELE_WAIT=1,MU300_UEVENTD_PERMS=self.perms,**env)
+
+    def lines(self,name):
+        p=self.tmp/name
+        return p.read_text().splitlines() if p.exists() else []
+
+    def test_reset_node_gets_the_ueventd_owner_once_the_module_is_in(self):
+        # modem_control (uid 1000) writes sipa_dele_reset at a CP restart; ueventd-perms.sh ran at boot, before
+        # the node existed (h2ch: Permission denied, kanoqwq/mu300-linux#25)
+        for shell in self.each_shell():
+            p=self.run_delegate(shell)
+            self.assertEqual(p.returncode,0,p.stderr)
+            self.assertEqual(self.lines('loads'),['load'])
+            # exactly that node's rule of the file, after the load created the node
+            self.assertEqual(self.lines('chowns'),[f'1000:1000 {self.reset}'])
+            self.assertEqual((self.lines('chmods'),self.lines('logger')),([],[]))
+            # a redial with the module in: the same rule, no load
+            (self.tmp/'loaded-modules').write_text('sipa_dele 123 0\n')
+            p=self.run_delegate(shell,node=True)
+            self.assertEqual(p.returncode,0,p.stderr)
+            self.assertEqual((self.lines('loads'),self.lines('chowns')),([],[f'1000:1000 {self.reset}']))
+            (self.tmp/'loaded-modules').write_text('')
+
+    def test_reset_node_failures_are_reported_and_the_data_path_goes_on(self):
+        rules=self.perms.read_text()
+        for shell in self.each_shell():
+            for env,message in ((dict(CHOWN_FAIL=1),'failed: modem_control cannot write it'),
+                                (dict(NO_NODE=1),f'no {self.reset} after the delegate probe')):
+                p=self.run_delegate(shell,**env)
+                self.assertEqual(p.returncode,0,p.stderr)
+                self.assertIn('delegate channel and resource callbacks ready',p.stdout)
+                self.assertIn(message,p.stdout)
+                self.assertTrue(any(message in l for l in self.lines('logger')),self.lines('logger'))
+            self.perms.write_text(rules.replace(f'for n in {self.reset}; do','for n in /elsewhere; do'))
+            p=self.run_delegate(shell)
+            self.assertEqual(p.returncode,0,p.stderr)
+            self.assertIn(f'no ownership rule for {self.reset} in {self.perms}',p.stdout)
+            self.assertEqual(self.lines('chowns'),[])
+            self.perms.write_text(rules)
+
+    def test_the_image_rule_for_the_reset_node_is_the_vendor_init_chown(self):
+        # what sipa-dele-start applies; both copies are the same generated file
+        for path in (BIN/'ueventd-perms.sh',TOP/'android-vendor/ueventd-perms.sh'):
+            rules=[l for l in path.read_text().splitlines() if f'for n in {DELE_RESET}; do ' in l]
+            self.assertEqual(rules,[f'for n in {DELE_RESET}; do [ -e "$n" ] && chown 1000:1000 "$n"; done'],path)
 
     def test_packet_attach_and_handshake_finish_without_fixed_delay(self):
         for shell in self.each_shell():

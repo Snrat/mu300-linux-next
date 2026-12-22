@@ -24,8 +24,31 @@ KO=$M/sipa-dele.ko
 [ -f "$KO" ] || KO=$M/extra/sipa-dele.ko   # the Ubuntu image keeps modules under extra/
 WAIT=${MU300_DELE_WAIT:-180}
 SYSFS=${MU300_DELE_SYSFS:-/sys/bus/platform/drivers/sipa_delegate}
+# The delegate's reset node. modem_control drops to uid system (1000) and writes it when the CP restarts
+# (docs/FINDINGS.md 5 and 26). Android's node ownership (ueventd-perms.sh) is applied once, by android-vendor-start
+# at boot, before this module is in: its rule for the node found nothing, and the node stayed root's, mode 0644.
+RESET=/sys/devices/platform/soc/soc:ipa-apb/soc:ipa-apb:sipa-dele/sipa_dele_reset
+PERMS=${MU300_UEVENTD_PERMS:-/opt/mu300/bin/ueventd-perms.sh}
 
 log() { echo "sipa-dele-start: $*"; }
+warn() { log "$*"; logger -t sipa-dele-start "$*" 2>/dev/null || true; }
+
+# Apply the rules ueventd-perms.sh has for the reset node, and only those. insmod returns after the probe that
+# creates the node, so there is nothing to wait for: a node missing here is a failed or deferred probe, which
+# delegate_ready reports as well. A failure is reported and does not stop the data path, which works without the
+# node; only the recovery from a CP restart writes it.
+reset_perms() {
+    local rules
+    rules=$(grep -F "for n in $RESET; do " "$PERMS" 2>/dev/null) || {
+        warn "no ownership rule for $RESET in $PERMS"
+        return 1
+    }
+    [ -e "$RESET" ] || { warn "no $RESET after the delegate probe"; return 1; }
+    printf '%s\n' "$rules" | while IFS= read -r rule; do eval "$rule" || exit 1; done || {
+        warn "the ownership rule for $RESET failed: modem_control cannot write it"
+        return 1
+    }
+}
 
 delegate_ready() {
     local candidate node= count=0 state
@@ -49,6 +72,7 @@ delegate_ready() {
 }
 
 if grep -q '^sipa_dele ' /proc/modules; then
+    reset_perms
     delegate_ready
     exit $?
 fi
@@ -91,6 +115,7 @@ while [ "$(( $(uptime_s)-start ))" -lt "$WAIT" ]; do
             exit 1
         fi
         log "loaded sipa-dele"
+        reset_perms
         delegate_ready
         exit $?
     fi
