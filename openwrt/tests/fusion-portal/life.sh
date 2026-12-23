@@ -103,8 +103,15 @@ ck "cannot sign in" "blocked" "$(guest c3; see c3)"
 ck "nor get out" "^302" "$(probe c3)"; fp block '{"mac":"4e:00:00:00:00:03","on":false}' >/dev/null
 ck "until it is taken off" 303 "$(guest c3)"; logout c3 >/dev/null
 
+signin c1 anna > /dev/null; cp /etc/config/fusion_portal /tmp/good; printf "config account\n\toption name 'x\n" >> /etc/config/fusion_portal; apply; sleep 2
+ck "half a settings file does not mean off: c1 online, c3 at the page" "^204.*302.*Sign in" "$(probe c1) $(probe c3) $(see c3)"
+ck "said so" "on the settings file cannot be read" "$(fp status | jf '@.gate') $(fp status | jf '@.error') $(logread | grep -c 'daemon.err.*cannot be read')"
+kill -9 $(daemon); back_again
+ck "nor after a crash" "^204.*302" "$(probe c1) $(probe c3)"
+cat /tmp/good > /etc/config/fusion_portal; apply; sleep 2
+ck "repaired: c1 still signed in" "^204.*302.*anna" "$(probe c1) $(probe c3) $(see c1)"
+
 echo "== 4 ports"
-signin c1 anna > /dev/null
 ck "c1" "^204" "$(probe c1)"
 ck "c2: guest" 303 "$(guest c2)"
 $ip link del wlan0; sleep 1; $ip link add wlan0 type veth peer name phone0; $ip link set wlan0 address 02:50:00:00:77:11

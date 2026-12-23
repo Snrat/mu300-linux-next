@@ -337,6 +337,40 @@ const cases = {
 		w.call('reload', {}); is(w.call('status', {}).applied, true, 'read');
 		is(w.call('client', { ip: '192.168.77.141' }).title, 'Bar', 'the new one');
 	},
+	unreadable: () => {     // half a file: "switched off" is not what it says
+		let a = w.device(1), b = w.device(2), good; account('anna'); login(a, 'anna'); w.pass(700); let kept = w.file('etc/state.json');
+		good = w.file('config/fusion_portal'); w.write('config/fusion_portal', good + "config account\n\toption name 'x\n"); w.rules(); w.call('reload', {});
+		is(w.rules(), '', 'the gate stays'); is(state(a), 'user', 'the session too'); is(guest(b), { ok: true }, 'and the page works');
+		let s = w.call('status', {}); is([ s.applied, s.enabled, s.gate, s.error ], [ false, true, 'on', 'the settings file cannot be read' ], 'said so'); has(s.warnings, /rules/, 'where people look');
+		is(w.call('account_set', { name: 'new', password: 'x' }).error, 'store', 'nothing is written into it');
+		w.write('config/fusion_portal', good); w.call('reload', {}); s = w.call('status', {}); is([ s.applied, s.error, s.warnings[0] != 'rules' ], [ true, null, true ], 'repaired'); is(state(a), 'user', 'still in');
+	},
+	started_unreadable: () => {     // the daemon has started with half a file: somebody's gate may be there, and the flash knows the sessions
+		is(w.rules(), '', 'whatever gate there is stays'); let s = w.call('status', {}); is([ s.applied, s.error ], [ false, 'the settings file cannot be read' ], 'said so');
+		is(guest(w.device(2)).error, 'off', 'nobody is let in'); w.call('save', {}); is(json(w.file('etc/state.json')).use.carl, 5, 'the state is not overwritten');
+		w.write('config/fusion_portal', w.file('config/good')); w.device(1); w.call('reload', {}); is(state('192.168.77.141'), 'user', 'repaired: everybody as before');
+		has(w.rules(), /add table bridge fusion_portal/, 'with a gate'); is(w.call('accounts', {}).accounts[0].used, 5, 'and the use');
+	},
+	bad_numbers: () => {    // written by hand: a limit that cannot be read is not "no limit"
+		let a = w.device(1), of = () => w.call('accounts', {}).accounts[0];
+		for (let k, v in { guest_data: '500MB', guest_down: '32', guest_up: 'fast', guest_again: '-1' }) { main({ [k]: v }); is(guest(a).error, 'guest', `${k} ${v}: no guests`); main({ [k]: '0' }); }
+		is(guest(a), { ok: true }, 'repaired'); logout(a); main({ guest_time: '30m' }); guest(a); is(left(a), 7200, 'a time has a usual value'); logout(a);
+		account('carl', { data: 5 });
+		for (let k, v in { data: '1.5', devices: 'one', down: '63', up: '1 Mbit' }) {
+			let old; settings(c => { c.foreach('fusion_portal', 'account', s => { old = s[k]; c.set('fusion_portal', s['.name'], k, v); }); });
+			is(of().enabled, false, `${k} ${v}: switched off`); is(login(a, 'carl').error, 'password', 'for everybody'); w.pass(20);
+			settings(c => { c.foreach('fusion_portal', 'account', s => { c.set('fusion_portal', s['.name'], k, old ?? '0'); }); }); is(of().enabled, true, 'repaired');
+		}
+		has(w.said, /account carl: unreadable limit, switched off/, 'and why');
+	},
+	bad_places: () => {
+		for (let p in [ [ '8880', '8880', 8880 ], [ '8880', '8879', 8880 ], [ '9000', '8999', 8880 ], [ '8000', '8001', 8000 ] ]) {
+			main({ page_port: p[0], catch_port: p[1] }); let s = w.call('status', {}); is([ s.page_port, s.catch_port ], [ p[2], p[2] + 1 ], `page ${p[0]}, second port ${p[1]}`);
+			has(w.rules(), regexp(`tcp dport ${p[2]} accept`), 'in the rules');
+		}
+		main({ bridge: 'br-wlan' }); let s = w.call('status', {}); is([ s.gate, s.error, s.warnings[0] ], [ 'error', 'there is no bridge br-wlan', 'rules' ], 'a bridge that is not there');
+		main({ bridge: 'br-lan' }); is(w.call('status', {}).gate, 'on', 'and one that is');
+	},
 	record: () => {
 		let a = w.device(1); main({ guest: '0' });
 		for (let i = 0; i < 300; i++) { guest(a); login(w.device(2), 'x', 'wrong'); w.pass(700); }

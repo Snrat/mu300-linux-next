@@ -38,6 +38,14 @@ U
 apply; sleep 1
 ck "a setting out of range: the usual one, and a line in the log" "120.*out of range" "$(fp client '{"ip":"192.168.77.145"}' | jf '@.guest_limits.time') $(logread | grep 'out of range' | tail -1)"
 ck "and a port that is none" "^302 http://192.168.77.1:8880/" "$(probe c3)"
+set_main() { uci set fusion_portal.main.$1; uci commit fusion_portal; apply; sleep 2; }
+set_main guest_data=500MB
+ck "a limit that cannot be read: no guests, not guests without a limit" "Guest access is off" "$(guest c3; text c3)"; set_main guest_data=0
+set_main page_port=8880; set_main catch_port=8880
+ck "the same port twice: the usual ones" "^302 http://192.168.77.1:8880/.*200.*000 *0\.[0-3]" "$(probe c3) $(web c3 -4 $G/) $(web c3 -4 https://$IN4/)"; set_main catch_port=8881
+set_main bridge=br-wlan
+ck "a bridge that is not there is said to be open" "^204.*error there is no bridge br-wlan" "$(probe c3) $(fp status | jf '@.gate') $(fp status | jf '@.error')"; set_main bridge=br-lan
+ck "and closed again" "^302.*on" "$(probe c3) $(fp status | jf '@.gate')"
 
 echo "== 2 a device with IPv6 only, and one with an address of its own choice"
 x c3 ip -4 addr flush dev wl0

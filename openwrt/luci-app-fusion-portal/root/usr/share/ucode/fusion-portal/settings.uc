@@ -57,9 +57,13 @@ function number(v, key, usual, note) {
 	if (v == null) return usual;
 	let n = whole(v, /^[0-9]{1,9}$/) ? int(v, 10) : null;
 	if (n != null && good_number(key, n)) return n;
-	note?.(`setting ${key}: '${v}' is out of range, using ${usual}`);
+	note?.(`setting ${key}: '${v}' is out of range` + (usual == null ? '' : `, using ${usual}`));
 	return usual;
 }
+// data, speed, devices, the pause: null when there is something that cannot be read. Taking the usual value, which is none,
+// would lift a limit that somebody wanted, so whoever it is for is switched off instead, as with an unreadable date
+function limit(v, key, note) { return length(v) ? number(v, key, null, note) : 0; }
+function unreadable(limits) { return length(filter(values(limits), n => n == null)) > 0; }
 function port(v, usual) { let n = whole(v, /^[0-9]{4,5}$/) ? int(v, 10) : 0; return n >= 1024 && n < 65535 ? n : usual; }
 function names(v) {
 	let l = type(v) == 'array' ? v : v == null ? [] : split(v, ' ');
@@ -72,24 +76,32 @@ export function stamp() { let s = stat(PATH); return s ? `${s.inode}.${s.mtime}.
 
 export function load(note) {
 	let u = cursor(), read_as = stamp();
-	u.load(PATH);
+	// a file that is there and cannot be read does not say "switched off": the caller has to leave everything as it is
+	let unknown = !u.load(PATH) && !!read_as;
 	let m = u.get_all(FILE, 'main') || {};
 	let c = { enabled: flag(m.enabled, false), strict: flag(m.strict, false), count_use: flag(m.count_use, false),
 		bridge: names(m.bridge)[0] || 'br-lan', page: port(m.page_port, 8880), catcher: port(m.catch_port, 8881),
 		title: m.title || '', notice: m.notice || '', lang: m.lang in ['zh', 'en', 'tr'] ? m.lang : 'auto',
-		exempt_ports: names(m.exempt_port), accounts: {}, trusted: {}, blocked: {}, stamp: read_as };
+		exempt_ports: names(m.exempt_port), accounts: {}, trusted: {}, blocked: {}, stamp: read_as, unreadable: unknown };
+	// the port after the second one is the closed one. The init script decides in the same way
+	if (c.page == c.catcher || c.page == c.catcher + 1) {
+		note?.(`page_port ${c.page} and catch_port ${c.catcher} do not go together, using 8880 and 8881`);
+		c.page = 8880; c.catcher = 8881;
+	}
 	// remembering a browser is what makes strict verification bearable; without it a sign-in already survives
 	c.remember = c.strict && flag(m.remember, false);
 	c.remember_days = max(1, number(m.remember_days, 'remember_days', 30, note));
-	c.guest = flag(m.guest, false) ? { time: number(m.guest_time, 'time', 120, note), data: number(m.guest_data, 'data', 0, note),
-		down: number(m.guest_down, 'down', 0, note), up: number(m.guest_up, 'up', 0, note), again: number(m.guest_again, 'time', 0, note) } : null;
+	c.guest = flag(m.guest, false) ? { time: number(m.guest_time, 'time', 120, note), data: limit(m.guest_data, 'data', note),
+		down: limit(m.guest_down, 'down', note), up: limit(m.guest_up, 'up', note), again: limit(m.guest_again, 'time', note) } : null;
+	if (c.guest && unreadable(c.guest)) { note?.('guests: unreadable limit, switched off'); c.guest = null; }
 	u.foreach(FILE, 'account', s => {
 		if (!good_name(s.name) || !good_hash(s.password)) { note?.(`account section ${s['.name']} has no usable name or password, ignored`); return; }
 		if (c.accounts[s.name]) { note?.(`account ${s.name} is there twice, the first one counts`); return; }
+		let l = { data: limit(s.data, 'data', note), down: limit(s.down, 'down', note), up: limit(s.up, 'up', note), devices: limit(s.devices, 'devices', note) };
 		c.accounts[s.name] = { name: s.name, password: s.password, enabled: flag(s.enabled, true),
 			valid_until: day_end(s.valid_until) ? s.valid_until : null,
-			time: number(s.time, 'time', 43200, note), data: number(s.data, 'data', 0, note), down: number(s.down, 'down', 0, note),
-			up: number(s.up, 'up', 0, note), devices: number(s.devices, 'devices', 0, note), manage: flag(s.manage, false) };
+			time: number(s.time, 'time', 43200, note), data: l.data || 0, down: l.down || 0, up: l.up || 0, devices: l.devices || 0, manage: flag(s.manage, false) };
+		if (unreadable(l)) { note?.(`account ${s.name}: unreadable limit, switched off`); c.accounts[s.name].enabled = false; }
 		// a date that cannot be read must not turn into "for ever"
 		if (length(s.valid_until) && !c.accounts[s.name].valid_until) { note?.(`account ${s.name}: unreadable date, switched off`); c.accounts[s.name].enabled = false; }
 	});

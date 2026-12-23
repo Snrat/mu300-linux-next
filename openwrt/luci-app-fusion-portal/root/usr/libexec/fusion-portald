@@ -24,7 +24,7 @@ const LOCK = { device: { free: 5, first: 30, most: 900 }, account: { free: 10, f
 const TRIES = 20, TRY_EVERY = 10, CHECKS = 4, TOKENS = 20;
 
 let cfg = {}, bus, sessions = {}, use = {}, again = {}, rest = {}, tokens = [], managers = {}, ended = {}, entries = [], known = [];
-let fails = {}, budget = { n: TRIES, at: 0 }, checking = {}, net = {}, gate_error = null, gated = false, limited_on = null;
+let fails = {}, budget = { n: TRIES, at: 0 }, checking = {}, net = {}, gate_error = null, settings_error = null, gated = false, limited_on = null;
 let root_password = { stamp: null, state: null }, secret, timer, settle, used_up, saved = { at: 0, use: {} }, dirty_log = false, listening = { ports: {} };
 
 function info(s) { syslog(LOG_INFO, s); }
@@ -292,6 +292,8 @@ function write(name, value) {
 	return false;
 }
 function save() {
+	// whose sessions and use these are is not known: what is on the flash stays
+	if (cfg.unreadable) return;
 	read_lane();
 	let t = now(), out = { format: 1, ports: known, use, again: {}, rest: {}, tokens: [], sessions: [] };
 	for (let mac in keys(again)) if (again[mac] <= t) delete again[mac];
@@ -794,7 +796,33 @@ function apply(old) {
 	if (length(filter(was_exempt, p => p in net.ports))) cut_all(fault); else cut(uniq(addrs), fault);
 	watch(); due(); save();
 }
-function reload() { let old = cfg; cfg = conf.load(fault); apply(old); }
+// the daemon's beginning, with what the flash says about sessions and use
+function start() {
+	restore();
+	if (!cfg.enabled) { nft(rules.nothing()); return; }
+	listen_kernel(); listen_hostapd();
+	net = surroundings(); known = uniq([ ...known, ...filter(net.ports, p => wireless(p)) ]);
+	// after a crash the limits' table is still there and knows what has been used since the last save
+	for (let mac, s in sessions) s.lane = needs_lane(s);
+	limited_on = 'before';
+	let quota = read_lane();
+	// (with strict verification no session is left to say which accounts these are)
+	for (let user, a in cfg.accounts) { let n = a.data && quota[rules.quota_name({ kind: 'user', user })]?.used; if (n > (use[user] || 0)) use[user] = n; }
+	limited_on = null;
+	build(); watch(); due();
+}
+function read_settings() {
+	let c = conf.load(fault);
+	settings_error = c.unreadable ? 'the settings file cannot be read' : null;
+	if (settings_error) fault(settings_error + ': nothing is changed until it is repaired');
+	return c;
+}
+function reload() {
+	let old = cfg, c = read_settings();
+	if (c.unreadable) return;
+	cfg = c;
+	if (old.unreadable) start(); else apply(old);
+}
 
 // ---- answers -------------------------------------------------------------------------------------------------------
 function url() { return `http://${net.ip4 || surroundings().ip4 || '192.168.77.1'}:${cfg.page}/`; }
@@ -825,14 +853,16 @@ function status() {
 		if (u.up == null) sum.partial = true; else { sum.up += u.up; sum.down += u.down; }
 	}
 	let open = length(filter(around.hotspots, h => h.open)) > 0, w = [], t = now(), wifi = filter(bridge_ports(), p => wireless(p));
+	// rules for a bridge that does not exist let everybody pass
+	let bridge = !cfg.enabled || fs.access('/sys/class/net/' + cfg.bridge), error = gate_error ?? settings_error ?? (bridge ? null : `there is no bridge ${cfg.bridge}`);
 	const warn_if = (when, code) => { if (when) push(w, code); };
-	warn_if(gate_error, 'rules'); warn_if(!around.lan_input, 'lan_input'); warn_if(!length(usable) && !cfg.guest, 'nobody');
+	warn_if(error, 'rules'); warn_if(!around.lan_input, 'lan_input'); warn_if(!length(usable) && !cfg.guest, 'nobody');
 	warn_if(open && !cfg.strict, 'hotspot_open'); warn_if(open && cfg.strict, 'strict_open');
 	warn_if(cfg.enabled && cfg.strict && length(filter(wifi, p => !listening.ports[p]?.on)), 'strict_events');
 	warn_if(!way_in(), 'no_way_in'); warn_if(root_password.state == 'default', 'default_password');
 	warn_if(length(filter(around.hotspots, h => !h.isolate)), 'no_isolation'); warn_if(cfg.strict && length(cfg.trusted), 'strict_trusted'); warn_if(!clock_set(), 'clock');
 	// applied: false between a commit and the reload that procd starts for it, about a second
-	return { ok: true, applied: conf.stamp() === cfg.stamp, enabled: cfg.enabled, gate: !cfg.enabled ? 'off' : gated ? 'on' : 'error', error: gate_error, strict: cfg.strict, remember: cfg.remember, count_use: cfg.count_use, guest: !!cfg.guest,
+	return { ok: true, applied: !settings_error && conf.stamp() === cfg.stamp, enabled: cfg.enabled, gate: !cfg.enabled ? 'off' : gated && bridge ? 'on' : 'error', error, strict: cfg.strict, remember: cfg.remember, count_use: cfg.count_use, guest: !!cfg.guest,
 		page_port: cfg.page, catch_port: cfg.catcher, url: url(), ports: net.ports || [], online: { total: n.user + n.guest, ...n, manage: length(filter(values(managers), e => e > t)) }, lanes, used: sum,
 		accounts: length(cfg.accounts), enabled_accounts: length(usable), managers: length(filter(usable, a => a.manage)), trusted: length(cfg.trusted), blocked: length(cfg.blocked),
 		lan_input: around.lan_input, default_password: root_password.state == 'default', offload: around.offload, clock: clock_set(), hotspots: around.hotspots, warnings: w };
@@ -1047,21 +1077,9 @@ secret = read(RUN + '/secret');
 if (length(secret) != 64) { secret = hexenc(random(32)); fs.writefile(RUN + '/secret', secret); fs.chmod(RUN + '/secret', 0600); }
 bus = connect(null, 5);
 if (!bus) die('no ubus');
-cfg = conf.load(fault);
-stray(); restore();
-if (cfg.enabled) {
-	listen_kernel(); listen_hostapd();
-	net = surroundings(); known = uniq([ ...known, ...filter(net.ports, p => wireless(p)) ]);
-	// after a crash the limits' table is still there and knows what has been used since the last save
-	for (let mac, s in sessions) s.lane = needs_lane(s);
-	limited_on = 'before';
-	let quota = read_lane();
-	// (with strict verification no session is left to say which accounts these are)
-	for (let user, a in cfg.accounts) { let n = a.data && quota[rules.quota_name({ kind: 'user', user })]?.used; if (n > (use[user] || 0)) use[user] = n; }
-	limited_on = null;
-	build(); watch(); due();
-}
-else nft(rules.nothing());
+stray();
+cfg = read_settings();
+if (!cfg.unreadable) start();
 if (!bus.publish('fusion.portal', methods)) die('fusion.portal is taken');
 check_root();
 function leave() { save(); hush(); uloop.end(); }

@@ -21,6 +21,8 @@ page() {
 	config_get page main page_port
 	config_get catcher main catch_port
 	page=$(port "$page" 8880) catcher=$(port "$catcher" 8881)
+	# the port after the second one is the closed one. The daemon decides in the same way
+	if [ $page = $catcher ] || [ $page = $((catcher+1)) ]; then page=8880 catcher=8881; fi
 	cat > $RUN/pages.json.new <<-J
 	{ "request": [
 		[ "if", [ "eq", "SERVER_PORT", "$catcher" ],
@@ -62,9 +64,10 @@ start_service() {
 service_triggers() {
 	procd_add_reload_trigger fusion_portal
 }
-# the daemon reads the settings again and keeps the sessions; the page's server follows the switch and the ports
+# the daemon reads the settings again and keeps the sessions; the page's server follows the switch and the ports. A file that
+# cannot be read does not say "switched off": then the server stays as it is, and so does the daemon, which writes it down
 reload_service() {
-	start
+	if [ ! -e /etc/config/fusion_portal ] || uci -q show fusion_portal >/dev/null; then start; fi
 	ubus -t 10 call fusion.portal reload >/dev/null 2>&1
 }
 stop_service() {

@@ -236,6 +236,32 @@ class Daemon(unittest.TestCase):
     def test_when_new_settings_count(self):
         self.play('applied')
 
+    def test_settings_that_cannot_be_read(self):
+        self.play('unreadable', PORTAL_MAY_SAY='cannot be read')
+
+    def test_a_start_with_settings_that_cannot_be_read(self):
+        def broken(top):
+            text = '$6$' + 'a' * 16 + '$' + 'b' * 86
+            good = (top / 'config/fusion_portal').read_text() + f"config account\n\toption name 'carl'\n\toption password '{text}'\n"
+            (top / 'config/good').write_text(good)
+            (top / 'config/fusion_portal').write_text(good + "config account\n\toption name 'x\n")
+            (top / 'etc/state.json').write_text(json.dumps({'format': 1, 'ports': ['wlan0'], 'use': {'carl': 5}, 'again': {}, 'rest': {}, 'tokens': [],
+                'sessions': [{'mac': '4e:00:00:00:00:01', 'kind': 'user', 'user': 'carl', 'port': 'wlan0', 'wired': False, 'age': 100, 'extra': 0, 'up': 0, 'down': 0}]}))
+        self.play('started_unreadable', broken, PORTAL_MAY_SAY='cannot be read')
+
+    def test_limits_that_cannot_be_read(self):
+        self.play('bad_numbers', PORTAL_MAY_SAY='out of range|unreadable limit')
+
+    def test_ports_and_bridges_that_cannot_work(self):
+        self.play('bad_places', PORTAL_MAY_SAY='do not go together')
+
+    def test_the_init_script_takes_the_same_ports(self):
+        init = (ROOT / 'etc/init.d/fusion-portal').read_text()
+        code = re.search(r'^port\(\) \{.*?^\}\n', init, re.M | re.S)[0] + 'x() {\n' + re.search(r'^\tpage=\$\(port .*?\tfi\n|^\tpage=\$\(port .*?; fi\n', init, re.M | re.S)[0] + '\techo $page $catcher\n}\n'
+        for given, taken in ((('', ''), '8880 8881'), (('8880', '8880'), '8880 8881'), (('8880', '8879'), '8880 8881'), (('8000', '8001'), '8000 8001'), (('80; reboot', '99999'), '8880 8881')):
+            said = subprocess.run(['sh', '-c', code + 'page=$1 catcher=$2; x', 'x', *given], capture_output=True, text=True)
+            self.assertEqual((said.stdout.strip(), said.stderr), (taken, ''), given)
+
     def test_record(self):
         self.play('record')
 
