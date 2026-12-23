@@ -47,12 +47,21 @@ rejoin() {
 	cli $1 disconnect >/dev/null; cli $1 reconnect >/dev/null; joined $1
 	until x $1 $bb ping -c 1 -W 1 192.168.77.1 >/dev/null 2>&1; do n=$((n+1)); [ $n -gt 20 ] && break; $bb usleep 100000; done
 }
+joins() { logread | grep -c "AP-STA-CONNECTED $A"; }
+# a new association of s1 while it is there. It may look around for some seconds first and says COMPLETED meanwhile
+join_again() {
+	local c=$(joins) n=0
+	cli s1 reassociate >/dev/null
+	until [ $(joins) -gt $c ]; do n=$((n+1)); [ $n -gt 100 ] && { echo "s1 did not join again"; return 1; }; $bb usleep 200000; done; joined s1
+}
 # the first station does not come back while the copy is there
 copy_in() { kill -STOP $(cat /tmp/wpa.s1.pid); join_routed s2; joined s2 || { part s2; join_routed s2; joined s2; }; }
 copy_out() { part s2; kill -CONT $(cat /tmp/wpa.s1.pid); }
 online() { fp status | jf '@.online.total'; }
 station s1 phy1 $A; station s2 phy2 $A; station s3 phy3 02:aa:00:00:00:0c
 join s1; joined s1; join s3; joined s3; echo "s1 $(dhcp s1 wl0)"; echo "s3 $(dhcp s3 wl0)"
+# in about half of the starts of this machine odhcpd has not sent a single router advertisement by now, whatever is installed
+n=0; until x s1 ip -6 addr show dev wl0 scope global | grep -q inet6; do n=$((n+1)); [ $n = 5 ] && { echo "no IPv6 yet, odhcpd once more"; /etc/init.d/odhcpd restart; }; [ $n -gt 40 ] && break; sleep 1; done
 install_portal
 fp account_set '{"name":"anna","password":"secret one"}' >/dev/null; fp account_set '{"name":"carl","password":"secret one","data":10}' >/dev/null
 conf <<U
@@ -110,11 +119,13 @@ ck "only its hash is kept" "^0$" "$(grep -c "${K1#*=}" /etc/fusion-portal/state.
 cli s1 disconnect >/dev/null; sleep 1
 ck "leaving ends the session" "^0$" "$(online)"; cli s1 reconnect >/dev/null; joined s1
 ck "after joining again: blocked" "^302" "$(T=15 probe s1)"
-ck "led to the page by IPv6 it is sent on to the address that has its cookie" "^303 http://192.168.77.1:8880/" "$(web s1 -6 "$(T=15 probe6 s1 | sed 's/^302 \([^ ]*\) .*/\1/')")"; open_page
+# IPv6 needs a moment longer after joining than IPv4
+n=0; until p6=$(probe6 s1); case $p6 in 302*) true;; *) false;; esac; do n=$((n+1)); [ $n -gt 10 ] && break; echo "IPv6 not yet: $p6"; sleep 1; done
+ck "led to the page by IPv6 it is sent on to the address that has its cookie" "^303 http://192.168.77.1:8880/" "$(web s1 -6 "$(echo "$p6" | sed 's/^302 \([^ ]*\) .*/\1/')")"; open_page
 ck "the browser signs in by itself" "303" "$(head -1 /tmp/h.s1)"
 ck "with a new token" "yes" "$([ "$(cat /tmp/token)" != "$K1" ] && echo yes)"
 ck "online" "^204" "$(probe s1)"
-cli s1 reassociate >/dev/null; sleep 1; joined s1; r=$(x s1 curl -s $G/ | grep -o refresh | head -1); x s1 curl -s "$G/?again" > /tmp/p.s1
+join_again; r=$(x s1 curl -s $G/ | grep -o refresh | head -1); x s1 curl -s "$G/?again" > /tmp/p.s1
 ck "a browser without the cookie is asked once more, then sees the form" "refresh.*User name" "$r $(text s1)"; open_page
 ck "online again" "^204" "$(probe s1)"
 
@@ -132,21 +143,26 @@ ck "4 runs with a session to steal, nothing for the copy, the session ended each
 echo "== 3b the same beside 60 guests with an allowance, while LuCI is open: hostapd waits only a tenth of a second for the daemon"
 uci set fusion_portal.main.guest_data=500; uci commit fusion_portal; apply; sleep 1; rejoin s1; open_page
 ck "60 guests that nobody carries" "^60 guests" "$(ucode /t/crowd.uc 300 60)"
-# what the list of devices asks every five seconds; here without a break, so that the copy always comes in the middle of it
+# what the list of devices asks every five seconds, here without a break
 cat > /tmp/luci.uc <<'U'
 import { connect } from 'ubus'; import * as fs from 'fs';
-let bus = connect(null, 100), n = 0, a = clock(true);
-while (!fs.access('/tmp/luci.stop')) { bus.call('fusion.portal', 'status', {}); bus.call('fusion.portal', 'sessions', {}); n++; }
-let b = clock(true); print(int(((b[0] - a[0]) * 1000 + (b[1] - a[1]) / 1000000) / n), ' ms for status and sessions, ', n, ' times\n');
+let bus = connect(null, 100), took = [];
+while (!fs.access('/tmp/luci.stop')) {
+	let a = clock(true), b; bus.call('fusion.portal', 'status', {}); bus.call('fusion.portal', 'sessions', {}); b = clock(true);
+	push(took, int((b[0] - a[0]) * 1000 + (b[1] - a[1]) / 1000000));
+}
+print(length(took), ' times status and sessions, ', max(...took), ' ms at the most\n');
 U
 rm -f /tmp/luci.stop; ucode /tmp/luci.uc > /tmp/luci.said & Q=$!
 leaks=0 runs=0 before=0
 for i in 1 2 3 4; do
-	on=$(probe s1 | cut -c1-3); rm -f /tmp/stop; x s2 python3 /t/leak.py /tmp/stop > /tmp/leak 2>&1 & L=$!
-	copy_in || break; sleep 3; : > /tmp/stop; wait $L; runs=$((runs+1)); r=$(cat /tmp/leak); echo "run $i: s1 before $on; the copy: $r"
+	# the page's answer comes between two of those questions: without the pause the copy would always join at the same point of one
+	rejoin s1; open_page; $bb usleep $((i*1100000)); on=$(probe s1 | cut -c1-3); rm -f /tmp/stop; x s2 python3 /t/leak.py /tmp/stop > /tmp/leak 2>&1 & L=$!
+	copy_in || break; sleep 5; : > /tmp/stop; wait $L; runs=$((runs+1)); r=$(cat /tmp/leak); echo "run $i: s1 before $on; the copy: $r"
 	[ "$on" = 204 ] && before=$((before+1)); case $r in 0\ answers*) ;; *) leaks=$((leaks+1));; esac
-	copy_out; rejoin s1; open_page
+	copy_out
 done
+rejoin s1; open_page
 : > /tmp/luci.stop; wait $Q; cat /tmp/luci.said
 ck "4 runs with a session to steal, nothing for the copy" "^4 4 0$" "$runs $before $leaks"
 uci set fusion_portal.main.guest_data=0; uci set fusion_portal.main.guest=0; uci commit fusion_portal; apply; sleep 2; uci set fusion_portal.main.guest=1; uci commit fusion_portal; apply; sleep 1
@@ -177,14 +193,13 @@ ck "s3: guest" 303 "$(strict_post s3 guest)"
 ck "hostapd restarted: nobody is signed in" "^0$" "$(online)"
 hotspot_up 5 || { wifi up; hotspot_up 40; }; joined s1
 ck "and events come again" "^ok" "ok $(fp status | jf '@.warnings' | grep strict_events && echo missing)"; open_page
-ck "signed in by the token" "^204" "$(T=15 probe s1)"; cli s1 reassociate >/dev/null; sleep 1; joined s1
+ck "signed in by the token" "^204" "$(T=15 probe s1)"; join_again
 ck "watched again: a new association ends it" "^302" "$(T=15 probe s1)"
 fp revoke_tokens '{"name":"anna"}' >/dev/null; x s1 curl -s -m 20 -D /tmp/h.s1 -o /tmp/p.s1 -b "$(cat /tmp/token)" $G/
 ck "revoked: the form, and the cookie is taken back" "User name.*Max-Age=0" "$(text s1) $(grep -i set-cookie /tmp/h.s1)"
 
 echo "== 6 a data limit on the air: the station is sent away once"
 ck "carl" 303 "$(strict_post s1 login -d user=carl -d 'password=secret one')"
-joins() { logread | grep -c "AP-STA-CONNECTED $A"; }
 c=$(joins); x s1 curl -s -m 30 -o /dev/null -w '%{size_download} bytes\n' http://$IN4/big?n=90000000; sleep 3; joined s1
 ck "one new association" "^1$" "$(($(joins)-c))"
 logread | grep -iE 'portald|fusion-portal.*(nft|conntrack|cannot|internal)' | cut -c17-170 | tail -25
