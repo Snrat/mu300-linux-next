@@ -419,6 +419,25 @@ class Package(unittest.TestCase):
         programs = {p.relative_to(ROOT).as_posix() for p in ROOT.rglob('*') if p.is_file() and p.read_bytes().startswith(b'#!')}
         self.assertEqual({p[5:] for p in re.search(r'^\tchmod 0755 (.*)', self.MAKEFILE, re.M)[1].split()}, programs)
 
+    def test_recipe_names_this_package(self):
+        recipe = json.loads((TOP / 'openwrt/extensions/fusion-portal/recipe.json').read_text(encoding='utf-8'))
+        values = dict(re.findall(r'^(PKG_\w+):=(.*)$', self.MAKEFILE, re.M))
+        self.assertEqual(recipe['world'], [values['PKG_NAME']])
+        (package,) = recipe['sdk']['packages']
+        self.assertEqual(package['path'], PACKAGE.relative_to(TOP).as_posix())
+        self.assertNotIn('group', recipe)
+        self.assertEqual(recipe['version']['upstream'], package['expect']['PKG_VERSION'])
+        # a changed package with the version of the pinned one would not replace it on a device that has it (apk skips it)
+        commit = recipe['sources'][0]['commit']
+        git = lambda *args: subprocess.run(['git', '-C', str(TOP), *args], capture_output=True, text=True, encoding='utf-8')
+        if git('cat-file', '-e', commit + '^{commit}').returncode:
+            self.skipTest('the pinned commit is not in this checkout')
+        if git('diff', '--quiet', commit, '--', package['path']).returncode == 0:
+            self.assertEqual({k: values[k] for k in package['expect']}, package['expect'])
+        else:
+            self.assertNotEqual([values['PKG_VERSION'], values['PKG_RELEASE']], [package['expect']['PKG_VERSION'], package['expect']['PKG_RELEASE']],
+                                'the package differs from the commit in the recipe: raise PKG_RELEASE or PKG_VERSION, then pin the new commit')
+
 
 class Contract(unittest.TestCase):
     """docs/PORTAL-EXTENSION.zh-CN.md names every method, argument, setting and code of the daemon, and nothing else."""

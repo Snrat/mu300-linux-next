@@ -22,7 +22,9 @@ be = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(be)
 from backend import extension as extlib  # noqa: E402
 
-IDS = ('passwall2', 'openclash', 'nikki', 'homeproxy')
+# the extensions that take over DNS and the transparent proxy rules, and the ones that install beside any other
+PROXY_IDS = ('passwall2', 'openclash', 'nikki', 'homeproxy')
+IDS = PROXY_IDS + ('fusion-portal',)
 
 
 def patch_changes(ident, name):
@@ -50,11 +52,20 @@ class Recipes(unittest.TestCase):
             with self.subTest(ident):
                 recipe = be.load_recipe(ident)
                 self.assertEqual(recipe['id'], ident)
-                self.assertEqual(recipe['group'], 'proxy')
+                self.assertEqual(recipe.get('group'), 'proxy' if ident in PROXY_IDS else None)
                 self.assertEqual(recipe['openwrt'], '25.12.6')
                 self.assertEqual(recipe['arch'], 'aarch64_generic')
                 self.assertEqual(recipe['platforms'], ['ums9620', 'ums9632'])
                 self.assertRegex(be.recipe_version(recipe), r'^[0-9][0-9.]*-[0-9]+$')
+
+    def test_every_recipe_is_known_here(self):
+        self.assertEqual(sorted(IDS), sorted(p.parent.name for p in be.RECIPES.glob('*/recipe.json')))
+
+    def test_an_extension_without_a_group_says_so_nowhere(self):
+        # an absent group is what every reader takes as "beside any other"
+        manifest = be.build_manifest(be.load_recipe('fusion-portal'), [])
+        self.assertNotIn('group', manifest)
+        self.assertEqual(manifest['min_system'], 'fusion-1.3.5')
 
     def test_min_system_is_optional_checked_and_passed_on(self):
         recipe = json.loads((be.RECIPES / 'nikki/recipe.json').read_text(encoding='utf-8'))
@@ -92,7 +103,7 @@ class Recipes(unittest.TestCase):
 
     def test_proxy_extensions_share_one_group(self):
         # each takes over DNS and the transparent proxy rules: at most one may be installed
-        self.assertEqual({be.load_recipe(i)['group'] for i in IDS}, {'proxy'})
+        self.assertEqual({be.load_recipe(i)['group'] for i in PROXY_IDS}, {'proxy'})
 
     def test_shared_cores_are_one_version_one_binary_one_pin(self):
         # Only one proxy extension is installed at a time; the cores are shared in the build and the release:
@@ -187,6 +198,16 @@ class Recipes(unittest.TestCase):
             '/etc/nikki/subscriptions/cfg0a1b2c.yaml': 'Subscription:My airport',
             '/etc/nikki/subscriptions/home.yaml': 'Subscription:home',
             'cfg0a1b2c': 'My airport', 'home': 'home'})
+
+    def test_the_portal_is_built_from_this_repository_without_any_feed(self):
+        recipe = be.load_recipe('fusion-portal')
+        (source,), (package,) = recipe['sources'], recipe['sdk']['packages']
+        self.assertEqual(source['url'], 'https://github.com/Snrat/mu300-linux-next')
+        self.assertTrue((TOP / source['license_file']).is_file())
+        self.assertTrue((TOP / package['path'] / 'Makefile').is_file())
+        # nothing to compile and nothing from elsewhere: no feed is updated for it, no other package is shipped
+        self.assertEqual((recipe['sdk']['feeds'], recipe['sdk'].get('feed_installs', []), recipe['downloads']), ([], [], []))
+        self.assertEqual(recipe['world'], package['outputs'])
 
     def test_homeproxy_takes_sing_box_from_the_official_feed(self):
         recipe = be.load_recipe('homeproxy')

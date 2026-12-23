@@ -1,6 +1,6 @@
 # 扩展包设计
 
-本文定义安装器的「扩展包」机制。第一批扩展包是 PassWall2 和 OpenClash；2026-12-02 加入 Nikki 和 HomeProxy（见文末「Nikki 与 HomeProxy」）。
+本文定义安装器的「扩展包」机制。第一批扩展包是 PassWall2 和 OpenClash；2026-12-02 加入 Nikki 和 HomeProxy（见文末「Nikki 与 HomeProxy」），2026-12-23 加入上网认证（见文末「上网认证」），它是第一个不属于互斥组、源码在本仓库里的扩展。
 
 ## 已定的要求（2026-11-29）
 
@@ -71,6 +71,7 @@
 - Nikki：`luci-app-nikki` 和 `nikki`，加上与 OpenClash 同一个 mihomo 内核文件。
 - 内核共用（2026-12-02 定）：四个代理扩展一次只装一个，内核在构建和发布层面共用，每个内核只有一个版本、一个二进制、一处钉哈希。mihomo 由 OpenClash 和 Nikki 共用同一个上游发行二进制；sing-box 由 PassWall2 和 HomeProxy 共用官方源的签名包；Xray 只有 PassWall2 用，同样取官方源的签名包。`tools/tests/test-extension-build.py` 的 `test_shared_cores_are_one_version_one_binary_one_pin` 检查所有配方里的 mihomo 下载完全一致、没有配方自己编 mihomo、sing-box 或 Xray，升级内核时漏改一处会被拦下。
 - HomeProxy：`luci-app-homeproxy`，加上 OpenWrt 25.12.6 官方源的 sing-box 签名包。
+- 上网认证：只有本仓库的 `luci-app-fusion-portal` 一个软件包；它用到的程序都在默认镜像里。
 - 构建时离线模拟一遍完整的 apk 依赖解析。缺依赖、版本不兼容或与默认镜像冲突时，构建失败。这部分可以复用 dikeckaan 快照里扩展构建器已有的逻辑。
 - 扩展包不进入 `release/` 下的通用安装包，单独输出到 `release/extensions/`。
 
@@ -266,6 +267,7 @@ python3 tools/build-extension.py openclash --workspace WS --output release/exten
 | mihomo | 1.19.35（上游发行二进制，未重编，Go 1.26.12；OpenClash 和 Nikki 用同一个文件） | MetaCubeX/mihomo `af0c8cd6`，`mihomo-linux-arm64-v1.19.35.gz`（20,698,645 字节）SHA-256 `c905e5b2…`；OpenClash 装到 `/etc/openclash/core/clash_meta`（`openclash-core-mihomo`），Nikki 装到 `/usr/bin/mihomo`（`nikki-core-mihomo`） | GPL-3.0-only |
 | Nikki | 1.27.0-1（`luci-app-nikki` 1.27.0-r1，带补丁 0001–0003；`nikki` 2026.12.12-r1） | nikkinikki-org/OpenWrt-nikki `2f47af55`（tag v1.27.0） | GPL-3.0-or-later（仓库许可为 GPL-3.0 文本，包配方写 GPL3.0+） |
 | HomeProxy | 26.275.28698-3（`luci-app-homeproxy` 26.275.28698~fadaa67） | immortalwrt/homeproxy `fadaa676`（master，上游没有 tag） | GPL-2.0-only |
+| 上网认证（Fusion Portal） | 1.0.0-1（`luci-app-fusion-portal` 1.0.0-r1，noarch，不带其他软件包） | 本仓库 `openwrt/luci-app-fusion-portal`（提交见配方） | MIT |
 
 - PassWall2 从 26.11.23-3 起带 sing-box 核心，用官方签名包 1.13.21。它的编译标签是 quic、utls、wireguard、gvisor、clash_api、tailscale；PassWall2 按这些标签提供 sing-box 节点类型，没有 grpc（标准 gRPC）、shadowsocksr 和 naive 出站。可选的 Shadowsocks/Hysteria/Haproxy 组件仍不包含。两个扩展的 `world` 除应用外，还含上游 Kconfig 在 firewall4 下默认选中的包（`kmod-nft-socket`、`kmod-nft-tproxy`、`luci-compat`、`kmod-inet-diag` 等），因为应用 APK 自己的依赖里没有它们。
 - 各镜像的软件包集合不同（U30 Pro、F50 Pro 由各自的打包工具组装），所以闭包要在每个平台的镜像上验证。B1 时只按 mu300 镜像构建，PassWall2 在 Pro 镜像上缺 `coreutils` 和 `resolveip`（交接文档 B1 的问题 2）；Pro 清单随后补了空的 `coreutils` 基础包和 WireGuard。PassWall2 build 2 的重建原因：默认镜像加入 WireGuard 后自带 `resolveip`，build 1 的闭包里那份 `resolveip` 会替换系统已有的包，`mu300-ext` 的模拟按规则拒绝；build 2 按新默认镜像重新收集闭包。build 3（2026-12-02）加入 sing-box 和当时的补丁 0001（26.12.1-1 起不再需要，见下）：PassWall2 页面原先只看 `lsmod` 里有没有 `nft_redir` 和 `nft_tproxy`，而两套内核把它们编进了内核，`lsmod` 里看不到。页面因此在 U30 Air 上报“缺少组件，透明代理不可用”，并藏起“本机代理”“客户端代理”和“TCP 代理方式”，其实规则能正常加载。补丁让它同时读取运行内核的 `modules.builtin`。
@@ -334,3 +336,16 @@ python3 tools/build-extension.py openclash --workspace WS --output release/exten
 - 构建 Nikki 时 SDK 容器里的僵尸进程会累积（容器 PID 1 不回收孤儿进程），第三遍打包内核模块包时碰到 2048 个进程的上限；`16852458` 给扩展构建的容器加了 `--init` 后正常。
 
 - 未签名、未发布；没有在任何设备上安装。实机至少要看：两个页面的 TProxy/TUN 选项、TProxy 与 TUN 两种模式实际转发、`/etc/nikki`、`/etc/homeproxy` 在系统整包更新后保留，以及与其他代理扩展的互斥提示。
+
+## 上网认证（2026-12-23）
+
+扩展 `fusion-portal`（页面上叫“上网认证”）让热点上的设备先登录再上网，功能、接口、限制和测试见[上网认证扩展](PORTAL-EXTENSION.zh-CN.md)。
+它和前四个扩展不同的地方：
+
+- **没有互斥组**：清单里不写 `group`，设备网页、`mu300-ext` 和电脑安装器都把它当作可以和任何扩展同时安装。它的规则在 `bridge` 表里，
+  先于其他扩展的 DNS 和透明代理规则；没登录的设备除了域名查询以外到不了那些规则，登录后照常经过。
+- **源码在本仓库**：配方的 `sources` 指向本仓库的一个提交。先提交源码，再用下一个提交更新配方；这个提交要能从 GitHub 取到，合并时不能压缩或变基。
+  `sdk.feeds` 是空的，不更新任何软件源，也不编译依赖：`Makefile` 用 `package.mk`，依赖写成“任意版本”的 `EXTRA_DEPENDS`。
+- **要求系统版本**：`min_system` 是 fusion-1.3.5，只在这个版本的系统上测试过。更早的系统会列出它，并提示先更新系统。
+- **关闭状态安装**：安装后不改变任何设备的上网。卸载时闸门立即撤掉，账号和设置保留，开关改为关闭。
+- **随系统更新**：`/etc/fusion-portal` 只属于这个软件包，所以会话和记录按上文「系统整包更新时保留扩展」随扩展带到新系统。首次启动到扩展重新装好之前，热点是开放的。

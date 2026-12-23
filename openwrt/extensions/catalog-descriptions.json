@@ -1,4 +1,8 @@
 {
+  "fusion-portal": {
+    "en": "Sign-in for the hotspot: devices sign in with an account or as a guest before they get online. Accounts, limits and the devices online are managed in LuCI.",
+    "zh": "热点上网认证：设备先用账号登录或以访客身份进入，才能上网。账号、限额和在线设备在 LuCI 里管理。"
+  },
   "homeproxy": {
     "en": "HomeProxy proxy platform for LuCI, with the sing-box core from the official OpenWrt 25.12.6 packages feed.",
     "zh": "LuCI 的 HomeProxy 代理平台，sing-box 内核取自 OpenWrt 25.12.6 官方软件源。"
