@@ -1,0 +1,6 @@
+#!/bin/sh
+# K99 of the test machine: what a shutdown leaves on the disk. Everything is unmounted by then, /proc and /dev too
+[ -e /proc/uptime ] || mount -t proc proc /proc
+[ -e /dev/null ] || mount -t devtmpfs devtmpfs /dev
+C=/dev/hvc0; [ -e $C ] || C=/dev/ttyAMA0
+sh /t/hand-over.sh > $C 2>&1

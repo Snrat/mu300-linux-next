@@ -1,0 +1,30 @@
+#!/bin/sh
+# uci-defaults of the test machine: a fixed uplink instead of the modem, two LAN ports, IPv6 for the LAN
+uci -q batch <<UCI
+delete network.wan
+set network.wan=interface
+set network.wan.proto='static'
+set network.wan.device='sipa_eth0'
+set network.wan.ipaddr='10.9.0.2/24'
+set network.wan.gateway='10.9.0.1'
+set network.wan.dns='10.9.0.1'
+set network.wan6=interface
+set network.wan6.proto='static'
+set network.wan6.device='sipa_eth0'
+set network.wan6.ip6addr='2001:db8:9::2/64'
+set network.wan6.ip6gw='2001:db8:9::1'
+set network.wan6.ip6prefix='2001:db8:77::/64'
+set network.lan.ip6assign='64'
+set dhcp.lan.ra='server'
+set dhcp.lan.dhcpv6='server'
+set dhcp.lan.ndp='disabled'
+delete dhcp.wan
+set dhcp.@dnsmasq[0].rebind_protection='0'
+UCI
+dev=$(uci -q show network | sed -n "s/^network\.\(@device\[[0-9]*\]\)\.name='br-lan'$/\1/p" | head -1)
+uci -q delete network.$dev.ports
+uci add_list network.$dev.ports='usb0'
+uci add_list network.$dev.ports='wlan0'
+uci set network.$dev.bridge_empty='1'
+uci commit network; uci commit dhcp
+exit 0
