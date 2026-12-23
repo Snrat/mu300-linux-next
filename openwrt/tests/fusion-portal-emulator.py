@@ -46,7 +46,7 @@ SCENARIOS = ('look', 'main', 'life', 'more', 'extra', 'time', 'wifi', 'package',
 SERVICES = {'boot', 'log', 'sysctl', 'system', 'rpcd', 'dnsmasq', 'firewall', 'network', 'odhcpd', 'uhttpd', 'done', 'dropbear',
             'ttyd', 'ucitrack', 'urngd', 'wpad', 'umount', 'sysfixtime', 'mu300-extensions'}
 FORCED = b'earlycon=sprd_serial'      # MU300's kernel ignores the loader's command line
-SECONDS = {'look': 3600, 'time': 1200, 'cost': 1500, 'more': 900, 'wifi': 900, 'life': 700, 'disk': 600, 'beside': 900}
+SECONDS = {'look': 3600, 'time': 1200, 'cost': 1500, 'more': 900, 'wifi': 900, 'life': 700, 'disk': 600, 'beside': 900, 'extra': 900}
 
 
 def run(*command, **more):

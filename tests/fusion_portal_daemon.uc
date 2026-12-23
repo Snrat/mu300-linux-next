@@ -41,7 +41,8 @@ const cases = {
 		has(w.rules(), /destroy element bridge fusion_portal by_mac \{ 4e:00:00:00:00:01 \}/, 'out of the gate');
 		is(length(w.cut) > 0, true, 'and its connections cut');
 		is(w.kicked, [ w.mac(1) ], 'sent away once'); w.kicked = [];
-		is(guest(a), { ok: true }, 'again at once'); is(logout(a), { ok: true }, 'signs out'); is(w.kicked, [], 'nobody is sent away for signing out');
+		w.rules(); is(guest(a), { ok: true }, 'again at once'); is(logout(a), { ok: true }, 'signs out');
+		has(w.rules(), /destroy element bridge fusion_portal new4 \{ 4e:00:00:00:00:01 \}/, 'its next sign-in may write its address down again'); is(w.kicked, [], 'nobody is sent away for signing out');
 		main({ guest: '0' }); is(guest(a).error, 'guest', 'guests are off');
 		is(w.call('guest', { ip: '192.168.77.99', form: 'x' }).error, 'device', 'an address nobody has');
 	},
@@ -118,6 +119,13 @@ const cases = {
 		account('two', { devices: 2 }); login(a, 'two'); w.pass(10); login(b, 'two'); w.pass(10);
 		is(login(c, 'two').error, 'devices', 'both are there'); w.gone(1); is(login(c, 'two'), { ok: true }, 'the one that left makes room');
 		is(map(w.call('sessions', {}).sessions, s => s.mac), [ w.mac(3), w.mac(2) ], 'who is in'); is(last('end').reason, 'limit', 'why');
+	},
+	crowd: () => {          // Python has made the gate's lists small: three sessions fill them
+		for (let i = 1; i < 4; i++) { is(guest(w.device(i)), { ok: true }, 'guest ' + i); w.pass(10); }
+		let d = w.device(4); is(guest(d).error, 'busy', 'nobody is told to be online when there is no room'); is(last('refused').reason, 'busy', 'and it is in the record');
+		is(guest('192.168.77.142'), { ok: true }, 'who is in stays in'); account('anna'); is(login('192.168.77.142', 'anna'), { ok: true }, 'and may change to an account');
+		w.gone(1); w.gone(3); is(guest(d), { ok: true }, 'one that left makes room');
+		is(sort(map(w.call('sessions', {}).sessions, s => s.mac)), [ w.mac(2), w.mac(3), w.mac(4) ], 'the oldest, and only that one');
 	},
 	restart: () => {
 		let a = w.device(1), b = w.device(2);
@@ -233,6 +241,10 @@ const cases = {
 		is(guest(w.device(1)).error, 'internal', 'nobody is told to be online');
 		fs.unlink(getenv('PORTAL_WORLD') + '/nft/refuse'); w.link({ msg: { dev: 'wlan0' } }); w.pass(1);
 		is(w.call('status', {}).gate, 'on', 'tried again at the next event');
+	},
+	other_version: () => {  // Python has left a gate whose sets nft will not change
+		is(w.call('status', {}).gate, 'on', 'replaced'); has(w.rules(), /^destroy table bridge fusion_portal\ndestroy table inet fusion_portal\nadd table bridge/, 'in one step');
+		is(guest(w.device(1)), { ok: true }, 'and it works');
 	},
 	ports: () => {
 		let p = {}; for (let x in w.call('ports', { ip: w.device(1) }).ports) p[x.name] = [ x.kind, x.gated ];

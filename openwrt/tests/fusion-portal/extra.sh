@@ -77,4 +77,26 @@ nft insert rule bridge fusion_portal from_device iifname wlan0 counter; nft inse
 a=$(rx c1); x c1 curl -s -o /dev/null http://$IN4/big?n=3000000000; a=$(( ($(rx c1)-a)/1000000 ))
 n=$(nft list table bridge fusion_portal | sed -n 's/.*counter packets \([0-9]*\) .*/\1/p' | awk '{s+=$1} END{print s}')
 ck "3 GB, fewer than 100 frames" "^yes" "$([ $a -gt 2900 ] && [ $n -lt 100 ] && echo yes || echo no) $a MB, $n frames"
+logout c1 >/dev/null
+
+echo "== 6 one device signs in and out all the time"
+f=$(tok c2) i=0 bad=
+while [ $i -lt 70 ]; do
+	i=$((i+1)); for p in guest logout; do
+		x c2 curl -s -m 5 -o /dev/null -H "Origin: $G" -d form=$f $G/$p
+		[ $p = logout ] || case "$(T=3 probe c2) $(T=3 probe6 c2)" in 204*\ 204*) ;; *) bad="$bad $i";; esac
+	done
+done
+ck "online after each of 70 sign-ins, IPv4 and IPv6" "^none$" "${bad:-none}"
+
+echo "== 7 lists that somebody tries to fill"
+R=$(cat /sys/class/net/br-lan/address)
+entries() { nft -j list $1 bridge fusion_portal $2 | grep -o '"concat"' | wc -l; }
+x c1 python3 /t/tricks.py syns 25 $R; n=$(entries map web4); sleep 2
+ck "a flood of requests by devices without a sign-in does not fill the map" "^yes" "$([ $n -gt 5000 ] && [ $n -lt 16384 ] && echo yes || echo no) $n"
+ck "a new device is led to the page right after it" "^302 http://192.168.77.1:8880/" "$(probe c3)"
+ck "140 devices that nobody carries" "^140 guests" "$(ucode /t/crowd.uc 300 140)"
+x c1 python3 /t/tricks.py invent 300 140 $R; sleep 1; n=$(entries set seen4)
+ck "each writes down 20 of the 60 addresses it makes up" "^yes" "$([ $n -ge 2700 ] && [ $n -le 2900 ] && echo yes || echo no) $n"
+ck "the next one who signs in is online" "303 204" "$(guest c3) $(probe c3)"
 finish

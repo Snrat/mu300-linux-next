@@ -171,7 +171,7 @@ async function api() {
 function wording() {
 	// the daemon's contract: every code it can send has a text in every language
 	const w = {warnings: ['rules', 'lan_input', 'nobody', 'hotspot_open', 'strict_open', 'strict_events', 'no_way_in', 'default_password', 'no_isolation', 'strict_trusted', 'clock'], page_port: 8880, catch_port: 8881, trusted: 1};
-	const events = {login: 'password guest token manage', end: 'logout time data admin account expired blocked replaced reconnect link limit restart off', refused: 'password wait devices data expired blocked again manage strict internal',
+	const events = {login: 'password guest token manage', end: 'logout time data admin account expired blocked replaced reconnect link limit restart off', refused: 'password wait busy devices data expired blocked again manage strict internal',
 		admin: 'extend block unblock account_new account_set account_delete account_password reset_use revoke clear_log on off'};
 	for (const lang of ['zh-cn', 'en', 'tr']) {
 		L.env.lang = lang;

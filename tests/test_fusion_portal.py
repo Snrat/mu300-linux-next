@@ -30,10 +30,12 @@ NFT = '''#!/bin/sh
 d=$PORTAL_WORLD/nft
 case "$*" in
 "-f "*) [ ! -e $d/refuse ] || { echo "Error: Could not process rule: refused"; exit 1; }
+	[ ! -e $d/keeps-its-sets ] || grep -q '^destroy table bridge' "$2" || ! grep -q '^add table bridge' "$2" || { echo "Error: Could not process rule: File exists"; exit 1; }
 	n=$(ls $d | wc -l); cp "$2" "$d/$(printf %05d $n)-$$.nft"
 	grep -q '^add table bridge fusion_portal' "$2" && : > $d/there; grep -q '^destroy table bridge fusion_portal' "$2" && rm -f $d/there; exit 0 ;;
 "list tables bridge"|"list tables") [ ! -e $d/there ] || echo 'table bridge fusion_portal' ;;
-"-j list table netdev fusion_portal") cat $d/lane.json ;;
+"-j list table netdev fusion_portal") cat $d/lane.json 2>/dev/null ;;
+"-j list set bridge fusion_portal seen"?) cat $d/${*##* }.json 2>/dev/null ;;
 *) exit 1 ;;
 esac
 '''
@@ -126,6 +128,10 @@ class Daemon(unittest.TestCase):
     def test_number_of_devices(self):
         self.play('devices')
 
+    def test_no_room_for_another_session(self):
+        rules = lambda top: top / 'lib/fusion-portal/rules.uc'
+        self.play('crowd', lambda top: rules(top).write_text(rules(top).read_text(encoding='utf-8').replace('SESSIONS = 1000', 'SESSIONS = 3'), encoding='utf-8'))
+
     def test_what_a_restart_keeps(self):
         self.play('restart')
 
@@ -184,6 +190,13 @@ class Daemon(unittest.TestCase):
     def test_rules_that_are_refused(self):
         self.play('refused', lambda top: (top / 'nft/refuse').write_text(''), PORTAL_MAY_SAY='refused')
 
+    def test_a_gate_of_another_version(self):
+        # the kernel refuses to change the sets that are there: then they are replaced
+        def there(top):
+            for name in ('there', 'keeps-its-sets'):
+                (top / 'nft' / name).write_text('')
+        self.play('other_version', there, PORTAL_MAY_SAY='File exists')
+
     def test_ports(self):
         self.play('ports')
 
@@ -237,6 +250,32 @@ print(r.gate(c));'''
         self.assertIn('trusted { 4e:00:00:00:00:09 }', loose)
         self.assertNotIn('4e:00:00:00:00:09', strict)
         self.assertNotIn('ether saddr @trusted', strict)
+
+    def test_nobody_can_keep_a_list_full(self):
+        text = self.ask(self.GATE % 'false')
+        found = {name: (int(seconds or 0), int(size)) for name, seconds, size in re.findall(r'^\t(?:set|map) (\w+) \{ .*?(?:timeout (\d+)s; )?size (\d+); \}', text, re.M)}
+        # maps that devices without a sign-in fill: everything that their limit lets in until an entry times out (the kernel
+        # clears those once a second) has to fit
+        for chain, maps in (('names', {'dns4', 'dns6'}), ('pages', {'web4', 'web6', 'no4', 'no6', 'no4p', 'no6p'})):
+            rate, burst = map(int, re.search(rf'limit rate (\d+)/second burst (\d+) packets jump {chain}', text).groups())
+            self.assertEqual(set(re.findall(r'update @(\w+)', re.search(rf'chain {chain} \{{(.*?)\n\t\}}', text, re.S)[1])), maps)
+            for name in maps:
+                seconds, size = found[name]
+                self.assertLess(burst + rate * (seconds + 1), size, name)
+        # the addresses that signed-in devices have used: every session may use up what it is allowed at once
+        sessions = int(self.ask("import { SESSIONS } from 'fusion-portal.rules'; print(SESSIONS);"))
+        for v in '46':
+            rate, burst = map(int, re.search(rf'update @new{v} \{{ ether saddr limit rate (\d+)/hour burst (\d+) packets \}} add @seen{v} ', text).groups())
+            self.assertLessEqual(sessions * burst, found['seen' + v][1])
+            self.assertGreater(found['new' + v][1], sessions)
+            # and they are not kept for ever
+            self.assertRegex(text, rf'set seen{v} \{{ .*timeout 1d; ')
+            self.assertRegex(text, rf'@seen{v} update @seen{v} ')
+
+    def test_sets_of_another_version_make_way(self):
+        plain, anew = self.ask(self.GATE % 'false'), self.ask((self.GATE % 'false').replace('r.gate(c)', 'r.gate(c, true)'))
+        # in the same transaction, so that the gate is never away
+        self.assertEqual(anew, 'destroy table bridge fusion_portal\ndestroy table inet fusion_portal\n' + plain)
 
     def test_conntrack_messages(self):
         out = self.ask('''import { message } from 'fusion-portal.conntrack';

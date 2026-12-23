@@ -258,9 +258,10 @@ function build_gate(lost) {
 	for (let v in ['v4', 'v6']) for (let mac in keys(list[v])) if (!sessions[mac] && (cfg.strict || cfg.trusted[mac] == null || cfg.blocked[mac])) { push(gone, ...addresses(mac, list, near)); delete list[v][mac]; }
 	for (let mac, s in sessions) push(all, { s, left: left(s) });
 	for (let mac, end in managers) if (end <= t) delete managers[mac];
-	let ok = nft(rules.gate({ bridge: cfg.bridge, mac: net.mac, ip4: net.ip4, own4: net.own4, ip6: net.ip6, own6: net.own6, page: cfg.page, catcher: cfg.catcher,
+	let c = { bridge: cfg.bridge, mac: net.mac, ip4: net.ip4, own4: net.own4, ip6: net.ip6, own6: net.own6, page: cfg.page, catcher: cfg.catcher,
 		exempt: net.exempt, trusted: filter(keys(cfg.trusted), m => !cfg.blocked[m]), strict: cfg.strict, sessions: all, seen: list,
-		managers: map_values(managers, end => end - t) }));
+		managers: map_values(managers, end => end - t) };
+	let ok = nft(rules.gate(c)) || (!fresh && nft(rules.gate(c, true)));
 	if (ok) {
 		gate_error = null; gated = true;
 		// without a gate until now, anybody's connection may already be in the flowtable: let all of them pass it once
@@ -420,6 +421,14 @@ function present(s, cache) {
 	if (there) return s.mac in keys(there);
 	return (cache.heard ??= heard())[s.mac] == s.port;
 }
+// phones change their address: who is no longer there makes room for others, the oldest first. false: too few have left
+function make_room(among, n) {
+	if (n < 1) return true;
+	let cache = {}, away = sort(filter(among, s => !present(s, cache)), (a, b) => a.start - b.start);
+	if (length(away) < n) return false;
+	finish(slice(away, 0, n), 'limit');
+	return true;
+}
 function begin(d, kind, user, how) {
 	let l = kind == 'user' ? cfg.accounts[user] : cfg.guest, t = now(), wired = !wireless(d.port), others = [];
 	if (!l) return { ok: false, error: kind == 'user' ? 'password' : 'guest' };
@@ -429,14 +438,9 @@ function begin(d, kind, user, how) {
 		if (expired(l)) return { ok: false, error: 'expired' };
 		if (l.data && (use[user] || 0) >= l.data * 1000000) return { ok: false, error: 'data' };
 		for (let mac, s in sessions) if (mac != d.mac && s.kind == 'user' && s.user == user) push(others, s);
-		if (l.devices && length(others) >= l.devices) {
-			// phones change their address: one that is no longer there makes room, the oldest first
-			let cache = {}, away = sort(filter(others, s => !present(s, cache)), (a, b) => a.start - b.start);
-			let surplus = length(others) - l.devices + 1;
-			if (length(away) < surplus) return { ok: false, error: 'devices' };
-			finish(slice(away, 0, surplus), 'limit');
-		}
+		if (l.devices && !make_room(others, length(others) - l.devices + 1)) return { ok: false, error: 'devices' };
 	}
+	if (!sessions[d.mac] && !make_room(values(sessions), length(sessions) - rules.SESSIONS + 1)) return { ok: false, error: 'busy' };
 	if (sessions[d.mac]) finish([sessions[d.mac]], 'replaced');
 	let s = { mac: d.mac, kind, user: user || null, port: d.port, wired, start: t, extra: 0, up: 0, down: 0, own_pages: kind == 'user' && l.manage };
 	if (kind == 'guest' && l.again && rest[d.mac]?.end > t) { let r = rest[d.mac]; s.start = r.start; s.extra = r.extra; s.up = r.up; s.down = r.down; }
@@ -920,7 +924,10 @@ const methods = {
 		let wait = max(0, (again[d.mac] || 0) - now());
 		if (!cfg.guest) return { ok: false, error: 'guest' };
 		if (wait) { note('refused', 'again', d.mac, { ip: d.ip, kind: 'guest' }); return { ok: false, error: 'again', wait }; }
-		return sessions[d.mac]?.kind == 'guest' ? { ok: true } : begin(d, 'guest', null, 'guest');
+		if (sessions[d.mac]?.kind == 'guest') return { ok: true };
+		let r = begin(d, 'guest', null, 'guest');
+		if (!r.ok) note('refused', r.error, d.mac, { ip: d.ip, kind: 'guest' });
+		return r;
 	}, true) },
 	manage: { args: { ip: S, password: S, form: S }, call: req => page(req, d => { later(req, reply => manage(d, req.args.password ?? '', reply)); }, true) },
 	logout: { args: { ip: S, form: S, forget: S }, call: req => page(req, d => {

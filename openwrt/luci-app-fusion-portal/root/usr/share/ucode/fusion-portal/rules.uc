@@ -14,6 +14,10 @@
 
 const LIMITED = -150;         // before the flowtable (filter = 0)
 const GATE = -250, OUT = 250; // the bridge's own hooks; nothing else in the images uses them
+// how many may be signed in, and how many new addresses each of them may use at once and then in an hour. The lists of used
+// addresses have room for that and forget what has opened no connection for a day: a full list would mean "signed in" and no
+// network for whoever comes next
+export const SESSIONS = 1000, NEW4 = 20, NEW6 = 60;
 
 function list(items) { return length(items) ? `elements = { ${join(', ', items)} }` : ''; }
 function quoted(names) { return map(names, n => `"${n}"`); }
@@ -69,19 +73,22 @@ export function forget_addresses(seen, mac) {
 	let out = [];
 	for (let a in (seen?.v4?.[mac] || [])) push(out, `destroy element bridge fusion_portal seen4 { ${mac} . ${a} }`);
 	for (let a in (seen?.v6?.[mac] || [])) push(out, `destroy element bridge fusion_portal seen6 { ${mac} . ${a} }`);
+	// what is forgotten may be written down again, or a device that signs in often would at last be in without a network
+	for (let v in [4, 6]) push(out, `destroy element bridge fusion_portal new${v} { ${mac} }`);
 	return out;
 };
 
 // c: { bridge, mac, ip4, own4[], ip6, own6[], page, catcher, exempt[], trusted[], strict,
 //      sessions: [ { s, left } ], managers: { mac: seconds }, seen: { v4: { mac: [] }, v6: { mac: [] } } }
-// One transaction, also over a table that is there: `flush table` takes the rules out and leaves the sets.
-export function gate(c) {
+// One transaction, also over a table that is there: `flush table` takes the rules out and leaves the sets. anew: the sets go
+// too, for a table of another version of this file, whose sets the kernel would not change.
+export function gate(c, anew) {
 	let closed = c.catcher + 1, own = [];
 	const members = c.strict ? { up: 'ether saddr . iifname @by_port', down: 'ether daddr . oifname @by_port' }
 		: { up: 'ether saddr @by_mac', down: 'ether daddr @by_mac' };
 	const unicast = 'ether daddr & 01:00:00:00:00:00 == 00:00:00:00:00:00';
 	let sets = [ 'by_mac', 'by_port', 'trusted', 'exempt', 'internet_only', 'manage', 'own4', 'own6' ];
-	let text = `add table bridge fusion_portal
+	let text = `${anew ? 'destroy table bridge fusion_portal\ndestroy table inet fusion_portal\n' : ''}add table bridge fusion_portal
 add table inet fusion_portal
 flush table bridge fusion_portal
 flush table inet fusion_portal
@@ -94,18 +101,19 @@ table bridge fusion_portal {
 	set manage { type ether_addr; flags timeout; }
 	set own4 { type ipv4_addr; }
 	set own6 { type ipv6_addr; }
-	set seen4 { type ether_addr . ipv4_addr; flags dynamic; size 8192; }
-	set seen6 { type ether_addr . ipv6_addr; flags dynamic; size 16384; }
-	set new4 { type ether_addr; flags dynamic,timeout; timeout 1h; size 1024; }
-	set new6 { type ether_addr; flags dynamic,timeout; timeout 1h; size 1024; }
+	set seen4 { type ether_addr . ipv4_addr; flags dynamic,timeout; timeout 1d; size 32768; }
+	set seen6 { type ether_addr . ipv6_addr; flags dynamic,timeout; timeout 1d; size 65536; }
+	set new4 { type ether_addr; flags dynamic,timeout; timeout 1h; size 2048; }
+	set new6 { type ether_addr; flags dynamic,timeout; timeout 1h; size 2048; }
 	# how much each device that is not signed in may ask for; full means no answer, not no limit
 	set dns_rate { type ether_addr; flags dynamic,timeout; timeout 1m; size 1024; }
 	set tcp_rate { type ether_addr; flags dynamic,timeout; timeout 1m; size 1024; }
-	# where such a device wanted to go before it was sent to this router: put back in the answers
+	# where such a device wanted to go before it was sent to this router: put back in the answers. All that the limits below
+	# let in during one timeout has to fit: whoever could keep a map full would keep the page from every new device
 	map dns4 { type ipv4_addr . inet_service : ipv4_addr; flags dynamic,timeout; timeout 30s; size 8192; }
 	map dns6 { type ipv6_addr . inet_service : ipv6_addr; flags dynamic,timeout; timeout 30s; size 8192; }
-	map web4 { type ipv4_addr . inet_service : ipv4_addr; flags dynamic,timeout; timeout 1m; size 16384; }
-	map web6 { type ipv6_addr . inet_service : ipv6_addr; flags dynamic,timeout; timeout 1m; size 16384; }
+	map web4 { type ipv4_addr . inet_service : ipv4_addr; flags dynamic,timeout; timeout 10s; size 16384; }
+	map web6 { type ipv6_addr . inet_service : ipv6_addr; flags dynamic,timeout; timeout 10s; size 16384; }
 	map no4 { type ipv4_addr . inet_service : ipv4_addr; flags dynamic,timeout; timeout 10s; size 16384; }
 	map no6 { type ipv6_addr . inet_service : ipv6_addr; flags dynamic,timeout; timeout 10s; size 16384; }
 	map no4p { type ipv4_addr . inet_service : inet_service; flags dynamic,timeout; timeout 10s; size 16384; }
@@ -116,11 +124,11 @@ table bridge fusion_portal {
 		ether saddr @internet_only ${unicast} ether daddr != ${c.mac} drop
 		# an address is written down once; the list is what a session's end cuts. A few new ones at a time: a device
 		# that invents addresses must not fill it for the others
-		ether saddr . ip saddr @seen4 accept
-		ether saddr . ip6 saddr @seen6 accept
+		ether saddr . ip saddr @seen4 update @seen4 { ether saddr . ip saddr } accept
+		ether saddr . ip6 saddr @seen6 update @seen6 { ether saddr . ip6 saddr } accept
 		ip saddr 0.0.0.0 udp dport 67 accept
-		meta protocol ip update @new4 { ether saddr limit rate 60/hour burst 60 packets } add @seen4 { ether saddr . ip saddr } accept
-		meta protocol ip6 update @new6 { ether saddr limit rate 60/hour burst 60 packets } add @seen6 { ether saddr . ip6 saddr } accept
+		meta protocol ip update @new4 { ether saddr limit rate ${NEW4}/hour burst ${NEW4} packets } add @seen4 { ether saddr . ip saddr } accept
+		meta protocol ip6 update @new6 { ether saddr limit rate ${NEW6}/hour burst ${NEW6} packets } add @seen6 { ether saddr . ip6 saddr } accept
 		meta protocol { ip, ip6, vlan } drop
 		accept
 	}
