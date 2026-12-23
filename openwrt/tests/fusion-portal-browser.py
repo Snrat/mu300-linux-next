@@ -5,7 +5,8 @@
     python openwrt/tests/fusion-portal-browser.py [--port 18080] [--shots DIR]     # ends it when it is done
 
 LuCI, rpcd, the daemon and the gate are the real ones; the stations are network namespaces of the test machine. What the page
-shows is compared with what the stations can do. (tests/fusion_portal_browser.py checks layout and languages on a mock.)
+shows is compared with what the stations can do: first from the computer on the USB cable, then from a phone on the hotspot,
+which is all that its administrator has. (tests/fusion_portal_browser.py checks layout and languages on a mock.)
 Needs Playwright with Chromium."""
 import argparse
 from pathlib import Path
@@ -62,7 +63,9 @@ def main():
 
         # as after an installation, whatever an earlier run has left; only in English instead of Chinese
         machine('''/etc/init.d/fusion-portal forget; while uci -q delete fusion_portal.@account[0]; do :; done
-            for o in exempt_port title strict guest_down; do uci -q delete fusion_portal.main.$o; done; uci commit fusion_portal
+            for o in exempt_port title strict guest_down; do uci -q delete fusion_portal.main.$o; done; while uci -q delete fusion_portal.@trusted[0]; do :; done; uci commit fusion_portal
+            [ ! -e /tmp/daemon.good ] || cat /tmp/daemon.good > /usr/libexec/fusion-portald; echo 'root
+root' | passwd root
             /etc/init.d/fusion-portal start; ubus -t 20 wait_for fusion.portal; uci set luci.main.lang=en; uci commit luci''')
         page.goto(LUCI)
         page.fill('input[name=luci_password]', 'root')
@@ -153,7 +156,88 @@ def main():
         check('no script error in the page', [f for f in faults if 'fusion-portal' in f], r'^\[\]$')
         print('elsewhere in LuCI:', faults)
         browser.close()
+        phone(p)
     print(f'{done} checks passed')
+
+
+def phone(p):
+    """An administrator with nothing but a phone on the hotspot and the password that every device has at first."""
+    router, own = 'http://192.168.77.1', '4e:00:00:00:00:01'
+    # the ports are veth pairs: for the daemon wlan0 is a radio and usb0 the USB port now, with nobody on the cable
+    machine(r'''/etc/init.d/fusion-portal forget; for o in exempt_port title strict guest_down; do uci -q delete fusion_portal.main.$o; done; uci commit fusion_portal
+        cat /usr/libexec/fusion-portald > /tmp/daemon.good; sed -i 's/^function wireless(p) { return /&p == "wlan0" || /; s/^function gadget(p) { return /&p == "usb0" || /' /usr/libexec/fusion-portald
+        while uci -q delete fusion_portal.@account[0]; do :; done; uci commit fusion_portal
+        printf 'root\nroot\n' | passwd root; /etc/init.d/fusion-portal start; ubus -t 20 wait_for fusion.portal''')
+    check('the ports are what they are on a device', machine("fp ports | jf '@.ports[*].kind'"), 'gadget\nwifi')
+    browser = p.chromium.launch(proxy={'server': f'http://127.0.0.1:{args.port + 2}'}, args=['--disable-features=HttpsUpgrades,HttpsFirstBalancedMode'])
+    page = browser.new_page(locale='en-US', viewport={'width': 360, 'height': 740})
+    page.set_default_timeout(30000)
+    shot = lambda name: args.shots and page.screenshot(path=args.shots / f'phone-{name}.png')
+    dialog, panel = page.locator('.fp-dialog'), lambda name: page.locator(f'#fp-panel-{name}')
+    page.goto(router + '/cgi-bin/luci/')
+    page.fill('input[name=luci_password]', 'root')
+    page.keyboard.press('Enter')
+    expect(page.locator('input[name=luci_password]')).to_have_count(0)
+    page.goto(router + '/cgi-bin/luci/admin/network/fusion-portal')
+    page.locator('[data-fp=switch]').locator('..').click()
+    expect(dialog).to_contain_text('exempt this device, or change the password first')
+    boxes = dialog.locator('input[type=checkbox]')
+    check('the exemption of this phone is ticked', boxes.first.is_checked(), 'True')
+    shot('switch-on')
+    dialog.locator('button[type=submit]').click()
+    expect(dialog).to_have_count(0, timeout=60000)
+    expect(panel('overview')).to_contain_text('have to sign in first', timeout=60000)
+    check('switched on: this phone keeps its access, another one is at the page', machine('probe c1; probe c2'), '^204.*302')
+
+    page.click('#fp-tab-settings')
+    strict = page.locator('#fp-panel-settings .fp-toggle', has_text='Strict')
+    strict.click()
+    page.locator('#fp-panel-settings button[type=submit]').first.click()
+    expect(dialog).to_contain_text('could not get back to this page')
+    shot('strict')
+    dialog.locator('button[type=submit]').click()
+    check('strict verification, which would lock it out for good, is not stored', machine("uci -q get fusion_portal.main.strict; fp status | jf '@.strict'"), '^false$')
+    strict.click()
+
+    machine("printf 'better one\nbetter one\n' | passwd root; fp status; sleep 1; fp status")
+    page.reload()
+    page.click('#fp-tab-settings')
+    page.locator('#fp-panel-settings .fp-item', has_text=own).get_by_role('button', name='Remove').click()
+    expect(dialog).to_contain_text('has to sign in again after this')
+    expect(dialog).to_contain_text('Manage this device')
+    dialog.locator('button[type=submit]').click()
+    expect(page.locator('.fp')).to_contain_text('This device has to sign in again')
+    shot('left')
+    check('its exemption is gone, and it is behind the gate', machine('sleep 3; uci show fusion_portal | grep -c trusted; probe c1'), '^0\n302')
+    page.click('text=Open the sign-in page')
+
+    def unlock():
+        page.fill('#password', 'better one')
+        page.click('main button')
+        page.wait_for_selector('text=Open the settings pages')
+        page.click('main a.b')
+        page.goto(router + '/cgi-bin/luci/admin/network/fusion-portal')
+        expect(page.locator('.fp > h2')).to_be_visible()
+
+    page.click('text=Manage this device')
+    unlock()
+    page.click('#fp-tab-devices')
+    row = panel('devices').locator('.fp-item', has_text=own)
+    expect(row).to_contain_text('This device')
+    check('its own row: marked, with the half hour, and no way to block it', row.inner_text(), 'This device.*May manage for (30|29) min')
+    check('others can be blocked', [row.locator('button', has_text='Block').count(), panel('devices').locator('button', has_text='Block').count() > 1], r'\[0, True\]')
+    shot('devices')
+    machine('post c1 logout -d only=manage')
+    expect(page.locator('.fp')).to_contain_text('the 30 minutes may be over', timeout=20000)
+    check('the half hour is over: said so, and not that the service does not run', page.locator('.fp').inner_text(), r'^(?!.*not running).*This device cannot reach')
+    shot('over')
+    page.click('text=Unlock again')
+    unlock()
+    page.locator('[data-fp=switch]').locator('..').click()
+    dialog.locator('button[type=submit]').click()
+    expect(panel('overview')).to_contain_text('without signing in')
+    check('unlocked again, switched off: open', machine('probe c1; probe c2'), '^204.*204')
+    browser.close()
 
 
 try:

@@ -132,6 +132,13 @@ date -s '2026-12-23 12:00:00' >/dev/null; mkdir -p /var/state; : > /var/state/dn
 fp account_set '{"name":"anna","valid_until":"2026-12-24"}' >/dev/null
 ck "anna" 303 "$(signin c2 anna)"
 ck "ends with that day" "^1[23][0-9]{4}" "$(fp sessions | jf '@.sessions[0].left')"
+# the end that the page shows and the one at which the kernel shuts the gate by itself
+ends() { echo "$(fp sessions | jf '@.sessions[0].left') $(nft -j list set bridge fusion_portal by_mac | jf '@.nftables[*].set.elem[*].elem.expires' | sort -n | tail -1)"; }
+date -s '2026-12-22 12:00:00' >/dev/null; ACTION=step sh /etc/hotplug.d/ntp/60-fusion-portal
+ck "the clock is put back a day: a day more, in the kernel too" "^21[56][0-9]{3} 21[56][0-9]{3}$" "$(ends)"
+uci set system.@system[0].timezone=UTC12; uci set system.@system[0].zonename=Test; /etc/init.d/system reload; ACTION=stratum sh /etc/hotplug.d/ntp/60-fusion-portal
+ck "twenty hours to the west the day ends twenty hours later" "^28[78][0-9]{3} 28[78][0-9]{3}$" "$(ends)"; uci revert system; /etc/init.d/system reload
+ck "two forms at once, a double click" "^303 303$" "$(logout c2 >/dev/null; f=$(tok c2); for i in 1 2; do x c2 curl -s -m 20 -o /dev/null -w '%{http_code}\n' -H "Origin: $G" -d form=$f -d user=anna --data-urlencode 'password=secret one' $G/login & done | sort | tr '\n' ' ' | sed 's/ $//')"
 date -s '2026-12-25 00:00:05' >/dev/null; ACTION=step sh /etc/hotplug.d/ntp/60-fusion-portal
 ck "the clock is set: over" "^302.*expired" "$(probe c2) $(see c2)"
 ck "and no new sign-in" "expired" "$(signin c2 anna; text c2)"

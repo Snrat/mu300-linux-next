@@ -76,6 +76,7 @@ install_portal() { # as an administrator does with a file: checked, simulated, i
 	ubus -t 20 wait_for fusion.portal || { cat /tmp/install.log; logread | tail -20; }
 	sleep 1
 }
+version_of() { python3 -c "import json, sys, zipfile; print(json.load(zipfile.ZipFile(sys.argv[1]).open('extension.json'))['version'])" $1; }
 fp() { local m=$1; shift; ubus -t 20 call fusion.portal $m "$@"; }
 jf() { jsonfilter -e "$1"; }
 conf() { uci -q batch; uci commit fusion_portal; }

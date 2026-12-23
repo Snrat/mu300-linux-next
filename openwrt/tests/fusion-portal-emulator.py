@@ -19,7 +19,8 @@ radio, a modem and a USB cable (fusion-portal/lib.sh). Scenarios:
   disk     a file system that lasts: reboot, power cuts, update of the extension and of the system
   cost     instructions per forwarded packet (one processor, a clock that counts them)
   look     not a test and not in the default list: the system with LuCI at http://127.0.0.1:PORT (--port, MU300 kernel) as the
-           computer on the USB cable sees it, for fusion-portal-browser.py or a look by hand; PORT+1 runs a script sent to it
+           computer on the USB cable sees it, for fusion-portal-browser.py or a look by hand; PORT+1 runs a script sent to it,
+           PORT+2 is an HTTP proxy on the station c1, for a browser that has to be on the hotspot
 
 A kernel with virtio drivers (MU300) gets a real disk for `disk` and a system update in it. The Pro kernel has no driver for
 any disk QEMU offers: there an ext4 image lies over the root, and the machine hands it over on its console.
@@ -46,7 +47,7 @@ SCENARIOS = ('look', 'main', 'life', 'more', 'extra', 'time', 'wifi', 'package',
 SERVICES = {'boot', 'log', 'sysctl', 'system', 'rpcd', 'dnsmasq', 'firewall', 'network', 'odhcpd', 'uhttpd', 'done', 'dropbear',
             'ttyd', 'ucitrack', 'urngd', 'wpad', 'umount', 'sysfixtime', 'mu300-extensions'}
 FORCED = b'earlycon=sprd_serial'      # MU300's kernel ignores the loader's command line
-SECONDS = {'look': 3600, 'time': 1200, 'cost': 1500, 'more': 900, 'wifi': 900, 'life': 700, 'disk': 600, 'beside': 900, 'extra': 900}
+SECONDS = {'look': 3600, 'time': 1200, 'cost': 1500, 'more': 900, 'wifi': 1500, 'life': 700, 'disk': 600, 'beside': 900, 'extra': 900}
 
 
 def run(*command, **more):
@@ -180,7 +181,7 @@ class Machine:
             return self.with_disk(label)
         initrd, extra = self.overlay(label, {'t/run.sh': self.script(name)}), []
         if name == 'look':
-            forward = ''.join(f',hostfwd=tcp:127.0.0.1:{self.args.port + i}-:{80 + i}' for i in range(2))
+            forward = ''.join(f',hostfwd=tcp:127.0.0.1:{self.args.port + i}-:{80 + i}' for i in range(3))
             extra = ['-netdev', f'user,id=n0,restrict=on{forward}', '-device', 'virtio-net-device,netdev=n0']
         text = self.boot(label, initrd, SECONDS.get(name, 600), extra, one=name == 'cost')
         initrd.unlink()

@@ -51,10 +51,13 @@ nft delete table netdev fusion_portal; $bb usleep 500000
 ck "the limits' table taken" "netdev" "$(tables)"
 
 echo "== 2 crash and restart"
+used() { fp accounts | jf '@.accounts[@.name="carl"].used'; }
+u=$(used); x c2 curl -s -o /dev/null http://$IN4/big?n=20000000      # nobody looks at it before the crash
 leak 5; kill -9 $(daemon)
 ck "killed: c1 online, c3 not" "^204.*302" "$(probe c1) $(probe c3)"
 ck "the page without the daemon" "did not work" "$(see c3)"; back_again
 ck "back: everybody as before" "^204.*204.*302" "$(three)"
+ck "what the kernel had counted is not given back" "yes" "$([ $(($(used)-u)) -ge 20000000 ] && echo yes $u $(used) || echo no $u $(used))"
 ck "one listener on nft" "^1$" "$(sleep 3; listeners)"
 /etc/init.d/fusion-portal restart; sleep 2; ubus -t 15 wait_for fusion.portal
 ck "service restarted" "^204.*204.*302" "$(three)"

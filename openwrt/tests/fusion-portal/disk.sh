@@ -57,7 +57,7 @@ case $P in
 	if [ -e /t/update.fusion-ext.zip ]; then
 		x c3 python3 /t/leak.py /tmp/st3 > /tmp/lk3 2>&1 &
 		old=$(fp status | jf '@.enabled'); install_portal /t/update.fusion-ext.zip; : > /tmp/st3; sleep 1
-		ck "a later build is installed" "1.0.0-2" "$(mu300-ext list)"
+		ck "a later build is installed" "$(version_of /t/update.fusion-ext.zip)" "$(mu300-ext list)"
 		ck "still on, everybody as before" "true 204.*204.*302" "$old $(three)"
 		ck "the use too" "kept" "$(kept 300000000)"
 		ck "nothing got through meanwhile" "^0 answers, sent [0-9]{2}" "$(cat /tmp/lk3)"
@@ -75,7 +75,7 @@ case $P in
 	apply_one openwrt test
 	U
 	sh /tmp/update.sh > /tmp/update.log 2>&1; echo "update rc=$?"; tail -3 /tmp/update.log; tr -d ' \n' < $E/carry.json; echo
-	ck "the new system has settings, state and the package waiting" "enabled '1'.*state.json.*fusion-portal-1.0.0-[12].fusion-ext.zip" "$(grep "enabled '1'" /disk/openwrt/etc/config/fusion_portal | head -1) $(ls /disk/openwrt/etc/fusion-portal | tr '\n' ' ') $(ls /disk/openwrt/etc/mu300/extensions/pending)"
+	ck "the new system has settings, state and the package waiting" "enabled '1'.*state.json.*fusion-portal-[0-9.]*-[0-9]*.fusion-ext.zip" "$(grep "enabled '1'" /disk/openwrt/etc/config/fusion_portal | head -1) $(ls /disk/openwrt/etc/fusion-portal | tr '\n' ' ') $(ls /disk/openwrt/etc/mu300/extensions/pending)"
 	ck "and not the extension's programs" "^no$" "$([ -e /disk/openwrt/usr/libexec/fusion-portald ] && echo yes || echo no)"
 	echo "== reboot into the new system"; reboot; sleep 120 ;;
 5)

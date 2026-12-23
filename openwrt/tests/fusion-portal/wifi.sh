@@ -129,6 +129,28 @@ for i in 1 2 3 4; do
 done
 ck "4 runs with a session to steal, nothing for the copy, the session ended each time" "^4 4 0 4$" "$runs $before $leaks $ended"
 
+echo "== 3b the same beside 60 guests with an allowance, while LuCI is open: hostapd waits only a tenth of a second for the daemon"
+uci set fusion_portal.main.guest_data=500; uci commit fusion_portal; apply; sleep 1; rejoin s1; open_page
+ck "60 guests that nobody carries" "^60 guests" "$(ucode /t/crowd.uc 300 60)"
+# what the list of devices asks every five seconds; here without a break, so that the copy always comes in the middle of it
+cat > /tmp/luci.uc <<'U'
+import { connect } from 'ubus'; import * as fs from 'fs';
+let bus = connect(null, 100), n = 0, a = clock(true);
+while (!fs.access('/tmp/luci.stop')) { bus.call('fusion.portal', 'status', {}); bus.call('fusion.portal', 'sessions', {}); n++; }
+let b = clock(true); print(int(((b[0] - a[0]) * 1000 + (b[1] - a[1]) / 1000000) / n), ' ms for status and sessions, ', n, ' times\n');
+U
+rm -f /tmp/luci.stop; ucode /tmp/luci.uc > /tmp/luci.said & Q=$!
+leaks=0 runs=0 before=0
+for i in 1 2 3 4; do
+	on=$(probe s1 | cut -c1-3); rm -f /tmp/stop; x s2 python3 /t/leak.py /tmp/stop > /tmp/leak 2>&1 & L=$!
+	copy_in || break; sleep 3; : > /tmp/stop; wait $L; runs=$((runs+1)); r=$(cat /tmp/leak); echo "run $i: s1 before $on; the copy: $r"
+	[ "$on" = 204 ] && before=$((before+1)); case $r in 0\ answers*) ;; *) leaks=$((leaks+1));; esac
+	copy_out; rejoin s1; open_page
+done
+: > /tmp/luci.stop; wait $Q; cat /tmp/luci.said
+ck "4 runs with a session to steal, nothing for the copy" "^4 4 0$" "$runs $before $leaks"
+uci set fusion_portal.main.guest_data=0; uci set fusion_portal.main.guest=0; uci commit fusion_portal; apply; sleep 2; uci set fusion_portal.main.guest=1; uci commit fusion_portal; apply; sleep 1
+
 echo "== 4 is it hostapd's waiting that keeps the copy out? The daemon made slow, and only one of the two notices left on"
 copy() {
 	rejoin s1; open_page; on=$(probe s1 | cut -c1-3); rm -f /tmp/stop; x s2 python3 /t/leak.py /tmp/stop > /tmp/leak 2>&1 & L=$!

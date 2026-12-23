@@ -6,7 +6,7 @@ echo "== 1 installation"
 ck "a package without a signature is refused" "[1-9]" "$(mu300-ext install /t/portal.fusion-ext.zip >/dev/null 2>&1; echo $?)"
 ck "the check changes nothing" "^0 none" "$(mu300-ext check --allow-unsigned /t/portal.fusion-ext.zip >/dev/null 2>&1; echo $?) $(ls /usr/libexec/fusion-portald 2>/dev/null || echo none)"
 install_portal
-ck "listed, one package, no group" "^fusion-portal.1.0.0-1.Fusion Portal" "$(mu300-ext list)"; mu300-ext list
+ck "listed, one package, no group" "^fusion-portal.$(version_of /t/portal.fusion-ext.zip).Fusion Portal" "$(mu300-ext list)"; mu300-ext list
 ck "started at boot before the network, stopped after hostapd and before umount" "K88fusion-portal S18fusion-portal" "$(ls /etc/rc.d | grep fusion-portal | tr '\n' ' ')"
 ck "installed switched off: the hotspot is open" "off 204" "$(fp status | jf '@.gate') $(probe c3 | cut -c1-3)"
 ck "nobody else's settings were touched" "^$" "$(uci changes; for f in dhcp firewall uhttpd wireless; do [ /etc/config/$f -nt /tmp/lease.sh ] && echo $f; done)"
@@ -39,7 +39,7 @@ ck "guest c2" 303 "$(guest c2)"
 if [ -e /t/update.fusion-ext.zip ]; then
 	x c3 python3 /t/leak.py /tmp/st > /tmp/lk 2>&1 & p=$(pgrep -f fusion-portald | head -1)
 	install_portal /t/update.fusion-ext.zip; : > /tmp/st; sleep 1
-	ck "listed" "1.0.0-2" "$(mu300-ext list)"
+	ck "listed" "$(version_of /t/update.fusion-ext.zip)" "$(mu300-ext list)"
 	ck "the new daemon runs" "yes" "$([ "$p" != "$(pgrep -f fusion-portald | head -1)" ] && echo yes)"
 	ck "everybody as before" "204.*204.*302" "$(three)"
 	ck "nothing got through meanwhile" "^0 answers, sent [0-9]{2}" "$(cat /tmp/lk)"
