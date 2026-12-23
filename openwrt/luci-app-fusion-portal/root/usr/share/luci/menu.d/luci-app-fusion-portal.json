@@ -1,0 +1,15 @@
+{
+  "admin/network/fusion-portal": {
+    "title": "上网认证",
+    "order": 25,
+    "action": {
+      "type": "view",
+      "path": "fusion-portal/main"
+    },
+    "depends": {
+      "acl": [
+        "luci-app-fusion-portal"
+      ]
+    }
+  }
+}

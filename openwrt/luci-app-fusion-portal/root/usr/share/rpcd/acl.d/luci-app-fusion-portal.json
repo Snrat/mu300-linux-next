@@ -1,0 +1,21 @@
+{
+  "luci-app-fusion-portal": {
+    "description": "Network sign-in: sessions, accounts and settings",
+    "read": {
+      "ubus": {
+        "fusion.portal": ["status", "sessions", "accounts", "log", "ports"],
+        "uci": ["get", "changes"]
+      },
+      "uci": ["fusion_portal", "wireless"],
+      "cgi-io": ["exec"],
+      "file": {"/usr/libexec/luci-peeraddr": ["exec"]}
+    },
+    "write": {
+      "ubus": {
+        "fusion.portal": ["disconnect", "extend", "block", "account_set", "account_delete", "account_password", "accounts_create", "reset_use", "revoke_tokens", "clear_log"],
+        "uci": ["set", "add", "delete", "commit", "revert"]
+      },
+      "uci": ["fusion_portal", "wireless"]
+    }
+  }
+}
