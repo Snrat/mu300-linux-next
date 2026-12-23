@@ -5,7 +5,7 @@
 Fusion 把三个原本分开维护的项目合到一起：dikeckaan 的 MU300 原项目、kanoqwq 的 MU300 维护版和 U30 Pro 移植。所有机型共用一套构建入口、一个通用安装包和同一套更新方式，安装时按机型自动选用对应的系统。
 
 > **当前版本：`fusion-1.3.5`（2026-12-23）**，修正扫描附近 Wi-Fi 时已连接的设备断网、大量下载时热点卡死，以及首次开机中途断电后局域网分不到地址；U30 Air 按电池温度充电；内核升级到 6.18.70。1.3.1 及以前的设备请用“上传系统包”或电脑端安装器升级到本版。下载见 [Releases](https://github.com/Snrat/mu300-linux-next/releases/latest)，更新内容见 [1.3.5](docs/releases/fusion-1.3.5.zh.md)、[1.3.4](docs/releases/fusion-1.3.4.zh.md)、[1.3.3](docs/releases/fusion-1.3.3.zh.md) 和 [1.3.2](docs/releases/fusion-1.3.2.zh.md) 的发布说明。
-> U30 Air 已通过实机验收；其他机型只做过离线验证，没有在实机上装过 Fusion，请不要用在需要稳定工作的设备上。
+> U30 Air 和 M3 已通过实机验收；其他机型只做过离线验证，没有在实机上装过 Fusion，请不要用在需要稳定工作的设备上。
 
 ## 目录
 
@@ -28,7 +28,7 @@ Fusion 把三个原本分开维护的项目合到一起：dikeckaan 的 MU300 �
 | 处理器 | 机型 | Android 型号 | 系统 | 验证情况 |
 |---|---|---|---|---|
 | UMS9620（紫光展锐 T760） | ZTE U30 Air | MU5352 | `mu300` | **Fusion 已实机验收**：全新安装、重装、卸载、Android 与 OpenWrt 切换、升级与回退、功能拓展包 |
-| | ZTE M3 | MU5352 | `mu300` | U30 Air 的变体，没有 NFC，按 U30 Air 安装；Fusion 只做过离线验证 |
+| | ZTE M3 | MU5352 | `mu300` | **Fusion 已实机验收**。U30 Air 的变体，没有 NFC，按 U30 Air 安装 |
 | | ZTE F50 | MU300 | `mu300` | 来源项目在旧内核上验证较完整；Fusion 只做过离线验证 |
 | | ZTE V50 | MU3351 | `mu300` | 来源项目做过部分验证；Fusion 只做过离线验证 |
 | UMS9632（紫光展锐 T8200） | ZTE U30 Pro | MU5358 / MU5358D | `u30pro` | 多数改动只做过离线验证 |
