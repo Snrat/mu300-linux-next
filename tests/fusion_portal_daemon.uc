@@ -244,6 +244,13 @@ const cases = {
 		has(w.rules(), /add element inet fusion_portal manage \{ 4e:00:00:00:00:01 timeout 1800s \}/, 'in the rules');
 		is(state(a), 'manage', 'not the internet'); w.pass(1801); is(state(a), 'none', 'over');
 		w.call('manage', { ...f(a), password: 'mine' }); logout(a); is(state(a), 'none', 'locked again');
+		// "lock them again" beside a session: only the pages
+		guest(a); w.call('manage', { ...f(a), password: 'mine' }); w.rules(); is(w.call('logout', { ...f(a), forget: '', only: 'manage' }), { ok: true }, 'lock them again');
+		is([ state(a), w.call('client', { ip: a }).manage ], [ 'guest', 0 ], 'still signed in, no pages'); has(w.rules(), /destroy element inet fusion_portal manage \{ 4e:00:00:00:00:01 \}/, 'in the kernel too'); logout(a);
+		// who may open the pages anyway is not asked for the password
+		const pages = ip => w.call('client', { ip }).pages; is(pages(a), false, 'nobody'); guest(a); is(pages(a), false, 'nor a guest'); logout(a);
+		account('chef', { manage: true }); login(a, 'chef'); is(pages(a), true, 'an account that may manage'); logout(a);
+		settings(c => { c.set('fusion_portal', 't', 'trusted'); c.set('fusion_portal', 't', 'mac', w.mac(1)); }); is([ state(a), pages(a) ], [ 'trusted', true ], 'an exempt device');
 	},
 	forms: () => {
 		let a = w.device(1), b = w.device(2), f = form(a);
@@ -276,6 +283,9 @@ const cases = {
 		guest(b); w.watched['hostapd.wlan0'].gone(); w.turn(); is(state(b), 'none', 'hostapd ended'); is(last('end').reason, 'restart', 'why');
 		is(state(w.device(9)), 'none', 'an exempt device has to sign in');
 		has(w.call('status', {}).warnings, /strict_trusted/, 'and the page says so'); is(w.call('sessions', {}).trusted[0].active, false, 'inactive');
+		// the browser keeps its cookie for one address
+		const home = ip => w.call('client', { ip }).url4; push(w.neighbours, { dev: 'br-lan', dst: 'fd00:77::5', lladdr: w.mac(1) }, { dev: 'br-lan', dst: 'fd00:77::6', lladdr: w.mac(6) }); push(w.heard, { master: 'br-lan', dev: 'wlan0', lladdr: w.mac(6), state: 0 });
+		is(home('fd00:77::5'), 'http://192.168.77.1:8880/', 'who has IPv4 too belongs there'); is(home(a), null, 'and is there already'); is(home('fd00:77::6'), null, 'a device with IPv6 only stays');
 		login(a, 'anna', 'right', true); is(w.call('accounts', {}).accounts[0].tokens > 0, true, 'counted');
 		w.call('revoke_tokens', { name: 'anna' }); is(w.call('accounts', {}).accounts[0].tokens, 0, 'revoked');
 	},

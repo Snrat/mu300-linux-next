@@ -826,6 +826,9 @@ function reload() {
 
 // ---- answers -------------------------------------------------------------------------------------------------------
 function url() { return `http://${net.ip4 || surroundings().ip4 || '192.168.77.1'}:${cfg.page}/`; }
+// A browser keeps the cookie of "keep me signed in" for one address, and which one a phone is led to depends on the
+// protocol of its probe: a visitor over IPv6 who has an IPv4 address too belongs at the IPv4 page, which people also type
+function url4(d) { return cfg.remember && net.ip4 && index(d.ip, ':') >= 0 && index(about(d.mac).ip || ':', ':') < 0 ? url() : null; }
 function limits_view(l) { return { time: l.time, data: l.data, down: l.down, up: l.up }; }
 function form(mac, back) { return substr(sha256(`${secret}|${mac}|${int(now() / 3600) - (back || 0)}`), 0, 32); }
 function client(d) {
@@ -834,7 +837,9 @@ function client(d) {
 		name: s?.user || null, since: s ? t - s.start : null, left: s ? left(s) : null, up: u.up ?? null, down: u.down ?? null, data_left: s ? data_left(s) : null,
 		limits: l ? limits_view(l) : null, manage: max(0, (managers[mac] || 0) - t), ended: ended[mac] || null, strict: cfg.strict, remember: cfg.remember, remember_days: cfg.remember_days,
 		guest: !!cfg.guest, guest_limits: cfg.guest ? limits_view(cfg.guest) : null, guest_wait: mac ? pause(mac) : 0, accounts: length(filter(values(cfg.accounts), a => a.enabled)) > 0,
-		manage_open: root_password.state == 'own', title: cfg.title, notice: cfg.notice, lang: cfg.lang, form: mac ? form(mac) : null, url: url() };
+		manage_open: root_password.state == 'own', title: cfg.title, notice: cfg.notice, lang: cfg.lang, form: mac ? form(mac) : null, url: url(), url4: d ? url4(d) : null,
+		// exempt, or signed in with an account that may manage: the settings pages are open for it anyway
+		pages: !!s?.own_pages || (mac && !cfg.strict && !cfg.blocked[mac] && cfg.trusted[mac] != null) };
 	if (!d && !free) { out.ok = false; out.error = 'device'; }
 	return out;
 }
@@ -998,10 +1003,12 @@ const methods = {
 		return r;
 	}, true) },
 	manage: { args: { ip: S, password: S, form: S }, call: req => page(req, d => { later(req, reply => manage(d, req.args.password ?? '', reply)); }, true) },
-	logout: { args: { ip: S, form: S, forget: S }, call: req => page(req, d => {
+	logout: { args: { ip: S, form: S, forget: S, only: S }, call: req => page(req, d => {
 		let h = conf.whole(req.args.forget, /^[0-9a-f]{64}$/) ? sha256(req.args.forget) : null, s = sessions[d.mac];
-		if (h) tokens = filter(tokens, k => k.hash !== h);
 		if (managers[d.mac]) { delete managers[d.mac]; nft(rules.manage(d.mac, 0)); }
+		// "lock them again": only the settings pages, the person stays signed in
+		if (req.args.only == 'manage') return { ok: true };
+		if (h) tokens = filter(tokens, k => k.hash !== h);
 		if (s) end_one(s, 'logout');
 		return { ok: true };
 	}, true) },

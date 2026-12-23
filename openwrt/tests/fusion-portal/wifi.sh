@@ -109,7 +109,8 @@ ck "online" "^204" "$(probe s1)"
 ck "only its hash is kept" "^0$" "$(grep -c "${K1#*=}" /etc/fusion-portal/state.json)"
 cli s1 disconnect >/dev/null; sleep 1
 ck "leaving ends the session" "^0$" "$(online)"; cli s1 reconnect >/dev/null; joined s1
-ck "after joining again: blocked" "^302" "$(T=15 probe s1)"; open_page
+ck "after joining again: blocked" "^302" "$(T=15 probe s1)"
+ck "led to the page by IPv6 it is sent on to the address that has its cookie" "^303 http://192.168.77.1:8880/" "$(web s1 -6 "$(T=15 probe6 s1 | sed 's/^302 \([^ ]*\) .*/\1/')")"; open_page
 ck "the browser signs in by itself" "303" "$(head -1 /tmp/h.s1)"
 ck "with a new token" "yes" "$([ "$(cat /tmp/token)" != "$K1" ] && echo yes)"
 ck "online" "^204" "$(probe s1)"

@@ -106,5 +106,5 @@ ck "a new device is led to the page right after it" "^302 http://192.168.77.1:88
 ck "140 devices that nobody carries" "^140 guests" "$(ucode /t/crowd.uc 300 140)"
 x c1 python3 /t/tricks.py invent 300 140 $R; sleep 1; n=$(entries set seen4)
 ck "each writes down 20 of the 60 addresses it makes up" "^yes" "$([ $n -ge 2700 ] && [ $n -le 2900 ] && echo yes || echo no) $n"
-ck "the next one who signs in is online" "303 204" "$(guest c3) $(probe c3)"
+ck "the next one who signs in is online" "303 204" "$(guest c3) $(web c3 -4 http://$IN4/generate_204)"
 finish

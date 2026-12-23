@@ -67,6 +67,8 @@ ck "page" "open for 30 min" "$(x c2 curl -s $G/manage > /tmp/p.c2; text c2)"
 ck "state" "manage" "$(fp client '{"ip":"192.168.77.144"}' | jf '@.state')"
 ck "a guest beside it" 303 "$(guest c2)"
 ck "both" "^204.*200" "$(probe c2) $(web c2 -4 http://192.168.77.1/)"
+ck "\"lock them again\": only the pages, the guest stays online" "^303 204.*000" "$(post c2 logout -d only=manage) $(probe c2) $(web c2 -4 http://192.168.77.1/)"
+post c2 manage --data-urlencode 'password=better one' >/dev/null
 ck "no LuCI session left behind" "^[01]$" "$(ubus call session list | grep -c '"username": "root"')"; logout c2 >/dev/null
 ck "locked again by signing out" "^302" "$(web c2 -4 http://192.168.77.1/)"
 
@@ -148,6 +150,7 @@ set fusion_portal.t1=trusted
 set fusion_portal.t1.mac='4e:00:00:00:00:03'
 U
 apply; sleep 1
+ck "its page leads to the settings, without a password" 'href="http://192.168.77.1/"' "$(x c3 curl -s $G/manage | grep -v 'name="password"')"
 ck "without the limits of its session" "^204.*200.*trusted" "$(probe c3) $(web c3 -4 http://192.168.77.1/) $(fp client '{"ip":"192.168.77.145"}' | jf '@.state')"
 
 echo "== 12 the USB port to a computer is known by its bus, not by its name"

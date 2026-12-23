@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from urllib.parse import quote
 
 from helpers import TOP, missing, ucode
 
@@ -348,7 +349,7 @@ class SignInPage(unittest.TestCase):
     EVIL = '''"><img src=x onerror=alert(1)>'&<script>alert(2)</script>'''
     CLIENT = {'ok': True, 'mac': '4e:00:00:00:00:01', 'state': 'none', 'name': None, 'left': None, 'up': None, 'down': None, 'data_left': None, 'limits': None, 'manage': 0, 'ended': None,
               'strict': False, 'remember': False, 'guest': True, 'guest_limits': {'time': 120, 'data': 0, 'down': 0, 'up': 0}, 'guest_wait': 0, 'accounts': True, 'manage_open': True,
-              'title': '', 'notice': '', 'lang': 'auto', 'form': 'f' * 32, 'url': 'http://192.168.77.1:8880/'}
+              'title': '', 'notice': '', 'lang': 'auto', 'form': 'f' * 32, 'url': 'http://192.168.77.1:8880/', 'url4': None, 'pages': False}
 
     def ask(self, replies=None, body=None, client=None, **env):
         top = world(self)
@@ -368,7 +369,8 @@ class SignInPage(unittest.TestCase):
 
     def test_nothing_from_outside_becomes_html(self):
         states = [{}, {'state': 'guest', 'left': 60}, {'state': 'user', 'name': self.EVIL, 'left': 90000, 'up': 5, 'down': 6, 'data_left': 7, 'limits': {'time': 1, 'data': 1, 'down': 500, 'up': 2500}},
-                  {'state': 'blocked'}, {'state': 'trusted'}, {'state': 'open'}, {'state': 'manage', 'manage': 900}, {'accounts': False, 'guest': False}, {'ended': 'time'}, {'strict': True, 'remember': True}]
+                  {'state': 'blocked'}, {'state': 'trusted'}, {'state': 'open'}, {'state': 'manage', 'manage': 900}, {'accounts': False, 'guest': False}, {'ended': 'time'}, {'strict': True, 'remember': True}, {'guest_wait': 90},
+                  {'state': 'trusted', 'pages': True}, {'guest_limits': {'time': 90, 'data': 1500, 'down': 2000, 'up': 500}}]
         for state in states:
             for path in ('/', '/manage'):
                 for language in ('zh-CN', 'en', 'tr'):
@@ -379,6 +381,10 @@ class SignInPage(unittest.TestCase):
                     self.assertIn(f'lang="{language}"', text)
         _, text, _ = self.ask(client={'title': 'Café & "Bar"', 'notice': 'a\nb'})
         self.assertIn('<h1>Café &amp; &quot;Bar&quot;</h1>', text)
+        # the name that was typed comes back with a refusal, as text
+        _, text, _ = self.ask({'login': {'ok': False, 'error': 'password'}}, body='form=x&password=geheim&user=' + quote(self.EVIL), PATH_INFO='/login')
+        self.assertNotRegex(text, r'<img|<script|geheim')
+        self.assertIn('value="&quot;&gt;&lt;img src=x onerror=alert(1)&gt;&#39;&amp;&lt;script', text)
         # the name in Host goes into a link, but only an address gets that far
         _, text, _ = self.ask(client={'manage': 60}, PATH_INFO='/manage', HTTP_HOST='192.168.77.1:8880')
         self.assertIn('href="http://192.168.77.1/"', text)
@@ -421,7 +427,10 @@ class SignInPage(unittest.TestCase):
             self.assertEqual([a['method'] for a in asked], ['client'])
 
     def test_every_refusal_has_its_text(self):
-        for error in ('password', 'wait', 'busy', 'devices', 'data', 'expired', 'blocked', 'guest', 'again', 'form', 'device', 'strict', 'internal', 'default_password'):
+        # every code but the one of the remembered browser, which no form is answered with
+        errors = set(re.findall(r'(\w+): ', re.search(r'\n\t\terror: \{(.*?) \}', (MODULES / 'texts.uc').read_text(encoding='utf-8'), re.S)[1])) - {'root', 'token'}
+        self.assertGreater(len(errors), 14)
+        for error in sorted(errors):
             for path in ('/login', '/manage'):
                 _, text, _ = self.ask({'login': {'ok': False, 'error': error, 'wait': 65}, 'manage': {'ok': False, 'error': error, 'wait': 65}}, body='form=x', PATH_INFO=path)
                 alert = re.search(r'role="alert">([^<]+)</p>', text)
@@ -433,6 +442,58 @@ class SignInPage(unittest.TestCase):
         fields, text, _ = self.ask({'client': None})
         self.assertEqual(fields['Status'], '200 OK')
         self.assertIn('did not work', text)
+
+    def test_one_address_for_one_browser(self):
+        # a cookie counts for one address: who comes by IPv6 and has IPv4 too is sent to the page that people also type
+        strict, home, v6 = {'strict': True, 'remember': True, 'url4': 'http://192.168.77.1:8880/'}, 'http://192.168.77.1:8880/', '[fd00::1]:8880'
+        for path in ('/', '/manage'):
+            fields, _, asked = self.ask(client=strict, HTTP_HOST=v6, REMOTE_ADDR='fd00::5', PATH_INFO=path)
+            self.assertEqual((fields['Status'], fields['Location'], len(asked)), ('303 See Other', home + path[1:], 1))
+        # at that address already, the question of the phone itself, a device with IPv6 only: no redirection
+        self.assertEqual(self.ask(client=strict, QUERY_STRING='again')[0]['Status'], '200 OK')
+        self.assertEqual(self.ask(client=strict, HTTP_HOST=v6, PATH_INFO='/api')[0]['Status'], '200 OK')
+        self.assertEqual(self.ask(client={**strict, 'url4': None}, HTTP_HOST=v6, QUERY_STRING='again')[0]['Status'], '200 OK')
+        # signed in at one address and led to the other one first after a reconnect: the cookie is asked for where it is
+        fields, _, _ = self.ask({'login': {'ok': True, 'token': 'b' * 64}}, body='form=x&user=a&password=b&remember=1', PATH_INFO='/login', client=strict)
+        cookie = fields['Set-Cookie'].split(';')[0]
+        fields, _, _ = self.ask({'resume': {'ok': True}}, client=strict, HTTP_HOST=v6)
+        self.assertEqual(fields['Location'], home)
+        fields, _, asked = self.ask({'resume': {'ok': True}}, client=strict, HTTP_COOKIE=cookie)
+        self.assertEqual((asked[1]['method'], fields['Location']), ('resume', '/'))
+
+    def test_the_box_says_where_it_works(self):
+        for strict, remember, accounts, where, again in ((False, False, True, 0, 0), (True, False, True, 0, 1), (True, True, True, 1, 1), (True, True, False, 0, 1)):
+            _, text, _ = self.ask(client={'strict': strict, 'remember': remember, 'accounts': accounts}, QUERY_STRING='again')
+            self.assertEqual((text.count('open http://192.168.77.1:8880/ in your browser'), text.count('again each time')), (where, again), (strict, remember, accounts))
+
+    def test_ways_to_the_settings(self):
+        link, form = '<footer><a href="http://192.168.77.1/">Open the settings pages</a></footer>', 'name="password"'
+        for state in ({'state': 'trusted', 'pages': True}, {'state': 'user', 'name': 'chef', 'pages': True}):
+            self.assertIn(link, self.ask(client=state)[1], state)
+        # an exempt device is not asked for a password that would lead back to the same question
+        self.assertNotIn(form, self.ask(client={'state': 'trusted', 'pages': True}, PATH_INFO='/manage')[1])
+        _, text, _ = self.ask({'manage': {'ok': False, 'error': 'off'}}, body='form=x&password=y', PATH_INFO='/manage')
+        self.assertIn('role="alert">This device needs no sign-in.<', text)
+        for state in ({}, {'state': 'user', 'name': 'anna'}):
+            self.assertIn('<footer><a href="/manage">', self.ask(client=state)[1], state)
+        # locking the pages again is not signing out
+        _, text, _ = self.ask(client={'state': 'user', 'name': 'anna', 'manage': 900}, PATH_INFO='/manage')
+        self.assertIn('<input type="hidden" name="only" value="manage"><button>Lock them again', text)
+        fields, _, asked = self.ask({'logout': {'ok': True}}, body='form=x&only=manage', PATH_INFO='/logout', HTTP_COOKIE='fusion_portal=' + 'a' * 64)
+        self.assertEqual((asked[1]['args'], fields['Location'], 'Set-Cookie' in fields), ({'ip': '192.168.77.141', 'form': 'x', 'only': 'manage'}, '/manage', False))
+        fields, _, asked = self.ask({'logout': {'ok': True}}, body='form=x', PATH_INFO='/logout', HTTP_COOKIE='fusion_portal=' + 'a' * 64)
+        self.assertEqual((asked[1]['args'].get('forget'), fields['Location'], 'Max-Age=0' in fields['Set-Cookie']), ('a' * 64, '/', True))
+
+    def test_what_a_guest_gets(self):
+        limits = lambda **values: {'guest_limits': {'time': 0, 'data': 0, 'down': 0, 'up': 0, **values}}
+        for client, said in ((limits(time=120), 'As a guest you have: 2 h'), (limits(time=90, data=500, down=2000, up=512), 'As a guest you have: 1 h 30 min · 500 MB · ↓ 2 Mbit/s · ↑ 512 kbit/s'),
+                             (limits(data=1500), 'As a guest you have: 1.5 GB'), (limits(data=2000), 'As a guest you have: 2 GB'), (limits(), None)):
+            text = self.ask(client=client)[1]
+            self.assertIn('Continue as a guest', text)
+            self.assertEqual(re.findall(r'As a guest[^<]*', text), [said] if said else [])
+        text = self.ask(client={'guest_wait': 1700})[1]
+        self.assertNotIn('action="/guest"', text)
+        self.assertIn('Guests can continue in 29 min.', text)
 
     def test_what_phones_ask(self):
         for state, captive in (('none', True), ('manage', True), ('blocked', True), ('user', False), ('guest', False), ('trusted', False), ('open', False)):
