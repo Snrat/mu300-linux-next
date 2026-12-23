@@ -87,11 +87,11 @@ export function load(note) {
 		if (!good_name(s.name) || !good_hash(s.password)) { note?.(`account section ${s['.name']} has no usable name or password, ignored`); return; }
 		if (c.accounts[s.name]) { note?.(`account ${s.name} is there twice, the first one counts`); return; }
 		c.accounts[s.name] = { name: s.name, password: s.password, enabled: flag(s.enabled, true),
-			valid_until: day_end(s.valid_until) ? s.valid_until : null, until: day_end(s.valid_until),
+			valid_until: day_end(s.valid_until) ? s.valid_until : null,
 			time: number(s.time, 'time', 43200, note), data: number(s.data, 'data', 0, note), down: number(s.down, 'down', 0, note),
 			up: number(s.up, 'up', 0, note), devices: number(s.devices, 'devices', 0, note), manage: flag(s.manage, false) };
 		// a date that cannot be read must not turn into "for ever"
-		if (length(s.valid_until) && !c.accounts[s.name].until) { note?.(`account ${s.name}: unreadable date, switched off`); c.accounts[s.name].enabled = false; }
+		if (length(s.valid_until) && !c.accounts[s.name].valid_until) { note?.(`account ${s.name}: unreadable date, switched off`); c.accounts[s.name].enabled = false; }
 	});
 	u.foreach(FILE, 'trusted', s => { let mac = good_mac(s.mac); if (mac) c.trusted[mac] = clean(s.name || '') ? s.name || '' : ''; });
 	u.foreach(FILE, 'blocked', s => { let mac = good_mac(s.mac); if (mac) c.blocked[mac] = true; });

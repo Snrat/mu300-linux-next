@@ -27,6 +27,8 @@ function counted(used, up, down) {
 	push(list, { set: { name: 'up', elem: map(keys(up || {}), m => ({ elem: { val: m, counter: { bytes: up[m] } } })) } }, { set: { name: 'down', elem: map(keys(down || {}), m => ({ elem: { val: m, counter: { bytes: down[m] } } })) } });
 	w.write('nft/lane.json', sprintf('%J', { nftables: list }));
 }
+// how often nft has been started since the last look, and with what
+function nft() { let l = filter(split(w.file('nft-calls') || '', '\n'), length); w.write('nft-calls', ''); return l; }
 function last(event) { return filter(w.call('log', {}).entries, e => !event || e.event == event)[0]; }
 
 const cases = {
@@ -53,6 +55,11 @@ const cases = {
 		w.pass(700); let r = guest(a); is(r.error, 'again', 'now the pause'); is(r.wait > 1600 && r.wait <= 1800, true, 'half an hour');
 		is(w.call('client', { ip: a }).guest_wait, r.wait, 'the page says how long'); w.pass(1801); is(guest(a), { ok: true }, 'after it');
 		is(left(a), 3600, 'a new hour');
+		w.pass(3540); logout(a); is(w.call('client', { ip: a }).guest_wait, 0, 'signed out a minute before the end: the minute is still there');
+		is(guest(a), { ok: true }, 'to be used'); is(left(a), 60, 'and no more'); is(guest(a), { ok: true }, 'the button once more'); logout(a);
+		w.pass(61); r = guest(a); is(r.error, 'again', 'but it does not save the pause'); is(r.wait, 1799, 'which began with the end of the hour');
+		w.call('save', {}); is(saved().again[w.mac(1)], 1799, 'also over a restart');
+		main({ guest_again: '0' }); is(guest(a), { ok: true }, 'no pause any more: nobody waits');
 	},
 	long: () => {
 		let a = w.device(1), n = 0;
@@ -72,8 +79,18 @@ const cases = {
 		w.wall = timelocal({ year: 2027, mon: 1, mday: 30, hour: 12, min: 0, sec: 0 });
 		account('anna', { valid_until: '2027-01-31' }); login(b, 'anna'); is(left(b), 36 * 3600, 'until the end of the last day');
 		w.wall += 20 * 3600; w.call('clock', {}); is(left(b), 16 * 3600, 'the day follows the wall clock');
-		w.pass(16 * 3600 + 2); is(state(b), 'none', 'the day is over'); is(last('end').reason, 'expired', 'why');
+		// put back: the kernel, which shuts the gate at the end by itself, has to hear of the later one
+		w.rules(); w.wall -= 2 * 3600; w.call('clock', {}); is(left(b), 18 * 3600, 'and back'); has(w.rules(), /add element bridge fusion_portal by_mac \{ 4e:00:00:00:00:02 timeout 64800s \}/, 'in the kernel too');
+		w.call('clock', {}); is(w.rules(), '', 'nothing to say when nothing has changed');
+		// another time zone, two hours to the west: the day ends later, also without a word from ntpd
+		let there = global.timelocal; global.timelocal = v => there(v) + 7200; w.pass(601); is(left(b), 20 * 3600 - 601, 'the day of the new zone'); has(w.rules(), /by_mac \{ 4e:00:00:00:00:02 timeout 7[01]/, 'and the kernel');
+		is(w.call('extend', { mac: w.mac(2), seconds: 86400 }).error, 'expires', 'no more time than the account\'s last day has'); is(left(b), 20 * 3600 - 601, 'unchanged');
+		is(last('admin').reason != 'extend', true, 'and not recorded as done');
+		global.timelocal = there; w.call('clock', {});
+		w.pass(18 * 3600 - 601 + 2); is(state(b), 'none', 'the day is over'); is(last('end').reason, 'expired', 'why');
 		is(login(b, 'anna').error, 'expired', 'no new one');
+		account('part', { time: 60, valid_until: '2027-02-01' }); w.wall = timelocal({ year: 2027, mon: 2, mday: 1, hour: 22, min: 0, sec: 0 }); login(b, 'part');
+		let more = w.call('extend', { mac: w.mac(2), seconds: 86400 }); is([ more.ok, more.left ], [ true, 7200 ], 'as much as the last day allows'); logout(b);
 		account('late', { time: 60, valid_until: '2027-03-31' }); login(b, 'late'); is(left(b), 3600, 'the earlier end counts');
 	},
 	data: () => {
@@ -150,7 +167,43 @@ const cases = {
 		is(length(filter(w.timers, t => !t.gone && t.at != null)), 0, 'and no timer'); logout(a);
 		account('carl', { data: 900 }); login(a, 'carl'); counted({ a_carl: [ 50000000, 900000000 ] }); w.pass(599);
 		is(saved().use.carl ?? 0, 0, 'not before ten minutes'); w.pass(5); is(saved().use.carl, 50000000, 'after ten');
-		let at = saved().sessions[0].age; w.pass(3000); is(saved().sessions[0].age, at, 'no new use, no writing'); logout(a);
+		// the default account: 30 days, which a power cut must not start again
+		const lag = () => { let s = w.call('sessions', {}).sessions; return max(...map(saved().sessions, x => filter(s, y => y.mac == x.mac)[0].since - x.age)); };
+		w.pass(3 * DAY); is(lag() <= 601, true, `time and an allowance that nobody uses: ${lag()} s behind`); logout(a);
+		account('time'); w.call('account_set', { name: 'time', time: 43200 }); login(a, 'time'); w.pass(3 * DAY); is(lag() <= 601, true, `only time: ${lag()} s behind`); logout(a);
+		// five hours a day and then the plug
+		account('data', { data: 900 }); w.call('account_set', { name: 'data', time: 0 }); login(a, 'data'); counted({ a_data: [ 0, 900000000 ] }); w.pass(700);
+		let at = saved().sessions[0].age; w.pass(3000); is(saved().sessions[0].age, at, 'only an allowance and no new use: no writing');
+		counted({ a_data: [ 200000, 900000000 ] }); w.pass(601); is(saved().use.data, 200000, 'until there is some'); logout(a);
+	},
+	crashed: () => {        // Python has left the state of the last save, and the kernel's table that has counted on
+		let of = name => filter(w.call('accounts', {}).accounts, a => a.name == name)[0].used;
+		is(of('carl'), 9000000, 'what the kernel has counted since the last save');
+		if (getenv('PORTAL_STRICT')) { is(state('192.168.77.141'), 'none', 'nobody can say who is behind the address now'); return; }
+		is(of('dora'), 1500, 'also where only the speed is limited');
+		is(w.call('client', { ip: '192.168.77.141' }).data_left, 1000000, 'left'); has(w.rules(), /add quota netdev fusion_portal a_carl \{ over 10000000 bytes used 9000000 bytes \}/, 'and it goes on from there');
+	},
+	many: () => {           // LuCI asks every five seconds, and hostapd waits a tenth of a second for its answers
+		main({ guest_data: '500', strict: '1' });
+		for (let i = 1; i <= 40; i++) is(guest(w.device(i)), { ok: true }, 'guest ' + i);
+		w.pass(1); for (let what in [ 'status', 'sessions', 'accounts' ]) { nft(); w.call(what, {}); let n = length(nft()); is(n <= 1, true, `${what} beside 40 devices with an allowance: ${n} questions to the kernel`); }
+		// a new association: the gate is shut before anything is counted
+		nft(); w.watched['hostapd.wlan0'].heard({ type: 'assoc', data: { address: w.mac(7) } }); let first = nft();
+		has(first[0], /^-f /, 'first the gate'); is(length(first) <= 2, true, `then one look at the counters: ${first}`);
+		w.pass(1); is(state('192.168.77.147'), 'none', 'over'); is(w.call('status', {}).online.guest, 39, 'the others are not');
+		// used up by two of them: found by whoever looks first
+		counted({ g_4e_3a00_3a00_3a00_3a00_3a01: [ 500000001, 500000000 ], g_4e_3a00_3a00_3a00_3a00_3a02: [ 500000001, 500000000 ] });
+		is(w.call('status', {}).online.guest, 37, 'both are over'); is(last('end').reason, 'data', 'why');
+	},
+	twice: () => {          // a double click: the browser shows the answer to the second form
+		let a = w.device(1), m = w.objects['fusion.portal'], out = []; account('anna'); let f = form(a);
+		const send = (what, args) => m[what].call({ args: { ip: a, form: f, ...args }, defer: () => null, reply: r => push(out, r) });
+		for (let i = 0; i < 2; i++) send('login', { user: 'anna', password: 'right', remember: false });
+		w.turn(); is(out, [ { ok: true }, { ok: true } ], 'both'); is(length(filter(w.call('log', {}).entries, e => e.event == 'login')), 1, 'one sign-in'); logout(a); out = [];
+		for (let i = 0; i < 2; i++) send('login', { user: 'anna', password: 'wrong', remember: false });
+		w.turn(); is(out, [ { ok: false, error: 'password' }, { ok: false, error: 'password' } ], 'both wrong'); is(last('refused').count, 1, 'which counts once'); out = [];
+		send('login', { user: 'anna', password: 'wrong', remember: false }); send('login', { user: 'anna', password: 'right', remember: false });
+		w.turn(); is(map(out, r => r.error), [ 'busy', 'password' ], 'another password has to wait for the first one\'s answer');
 	},
 	passwords: () => {
 		let a = w.device(1), b = w.device(2), r;

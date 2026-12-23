@@ -33,7 +33,7 @@ echo "== 3 saving"
 account carl '"data":900'; signin c2 carl >/dev/null
 ck "data account: a look every 10 minutes" "next in (59[0-9]|600)" "$(wait_said)"
 shift_clock 650; signin c1 d30 >/dev/null; logout c1 >/dev/null; clock_back; logout c2 >/dev/null; signin c2 d30 >/dev/null
-ck "30 days alone: every 7 hours" "next in 2(5[89]|60)[0-9]{2}" "$(wait_said)"; logout c2 >/dev/null
+ck "30 days alone: every 10 minutes too, a power cut gives back no more" "next in (59[0-9]|600)" "$(wait_said)"; logout c2 >/dev/null
 guests() { conf <<U
 set fusion_portal.main.guest_time='$1'
 set fusion_portal.main.guest_again='$2'

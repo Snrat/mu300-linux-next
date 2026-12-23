@@ -8,8 +8,9 @@ let w = global.world ||= {
 	stations: {}, watched: {}, hostapd: true, root_password: 'root', kernel: [],
 	dir: getenv('PORTAL_WORLD')
 };
-global.clock = () => [ w.mono, 0 ];
-global.time = () => w.wall;
+// whole seconds, as the real ones
+global.clock = () => [ int(w.mono), 0 ];
+global.time = () => int(w.wall);
 
 w.mac = n => sprintf('4e:00:00:00:00:%02x', n);
 // a device that has just spoken: in the neighbour table and in the bridge's

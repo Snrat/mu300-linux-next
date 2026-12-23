@@ -28,6 +28,7 @@ NEEDS = missing('linux', 'sha512sum')
 NFT = '''#!/bin/sh
 # keeps what it is given; knows which tables would be there
 d=$PORTAL_WORLD/nft
+echo "$*" >> $PORTAL_WORLD/nft-calls
 case "$*" in
 "-f "*) [ ! -e $d/refuse ] || { echo "Error: Could not process rule: refused"; exit 1; }
 	[ ! -e $d/keeps-its-sets ] || grep -q '^destroy table bridge' "$2" || ! grep -q '^add table bridge' "$2" || { echo "Error: Could not process rule: File exists"; exit 1; }
@@ -154,6 +155,32 @@ class Daemon(unittest.TestCase):
         r = run(top, 'fusion-portald', PORTAL_CASE='restarted', PORTAL_CASES=str(top / 'cases.uc'))
         if r.returncode or r.stdout.strip() != 'ok':
             self.fail(r.stdout[-2000:] + r.stderr[-2000:])
+
+    def test_what_the_kernel_knows_after_a_crash(self):
+        def left(top):
+            sessions = [{'mac': f'4e:00:00:00:00:0{n}', 'kind': 'user', 'user': user, 'port': 'wlan0', 'wired': False, 'age': 100, 'extra': 0, 'up': 100, 'down': 200} for n, user in ((1, 'carl'), (2, 'dora'))]
+            (top / 'etc/state.json').write_text(json.dumps({'format': 1, 'ports': ['wlan0'], 'use': {'carl': 2000000, 'dora': 300}, 'again': {}, 'rest': {}, 'tokens': [], 'sessions': sessions}))
+            text = '$6$' + 'a' * 16 + '$' + 'b' * 86
+            with (top / 'config/fusion_portal').open('a') as f:
+                f.write(f"config account\n\toption name 'carl'\n\toption password '{text}'\n\toption data '10'\nconfig account\n\toption name 'dora'\n\toption password '{text}'\n\toption down '1000'\n")
+            count = lambda values: [{'elem': {'val': mac, 'counter': {'bytes': n}}} for mac, n in values.items()]
+            (top / 'nft/lane.json').write_text(json.dumps({'nftables': [{'quota': {'name': 'a_carl', 'bytes': 10000000, 'used': 9000000}},
+                {'set': {'name': 'up', 'elem': count({'4e:00:00:00:00:01': 1000, '4e:00:00:00:00:02': 600})}}, {'set': {'name': 'down', 'elem': count({'4e:00:00:00:00:01': 8999000, '4e:00:00:00:00:02': 900})}}]}))
+        cases = (TOP / 'tests/fusion_portal_daemon.uc').read_text(encoding='utf-8').replace('const w = global.world, DAY = 86400;', 'const w = global.world, DAY = 86400; w.device(1); w.device(2);')
+        for strict in ('', '1'):
+            top = world(self)
+            left(top)
+            settings = top / 'config/fusion_portal'
+            settings.write_text(settings.read_text(encoding='utf-8').replace("strict '0'", f"strict '{strict or 0}'"), encoding='utf-8')
+            (top / 'cases.uc').write_text(cases, encoding='utf-8')
+            r = run(top, 'fusion-portald', PORTAL_CASE='crashed', PORTAL_CASES=str(top / 'cases.uc'), PORTAL_STRICT=strict)
+            self.assertEqual((r.returncode, r.stdout.strip()), (0, 'ok'), r.stdout[-2000:] + r.stderr[-2000:])
+
+    def test_one_question_to_the_kernel_for_everybody(self):
+        self.play('many')
+
+    def test_a_form_sent_twice(self):
+        self.play('twice')
 
     def test_an_unreadable_state_is_no_state(self):
         # an empty or half a file: people sign in again, the service starts

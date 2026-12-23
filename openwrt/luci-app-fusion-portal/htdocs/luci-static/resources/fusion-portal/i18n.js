@@ -145,6 +145,7 @@ var ERRORS = {
 	unavailable: ['认证服务没有应答，请稍后重试', 'The sign-in service does not answer; try again in a moment', 'Giriş hizmeti yanıt vermiyor; biraz sonra yeniden deneyin'],
 	device: ['这台设备已经不在线', 'This device is no longer signed in', 'Bu cihaz artık giriş yapmış değil'],
 	name: ['用户名是 1 到 32 个字符，前后不能有空格；或者这个账号已不存在', 'A name has 1 to 32 characters without spaces around it; or the account no longer exists', 'Ad 1–32 karakterdir, başında ve sonunda boşluk olmaz; ya da hesap artık yok'],
+	expires: ['这个账号到有效期就结束，请先在“账号”里修改有效期', 'This account ends on its “Valid until” date; change that under Accounts first', 'Bu hesap son geçerlilik tarihinde biter; önce Hesaplar bölümünde tarihi değiştirin'],
 	exists: ['已经有这个用户名', 'There is an account of that name already', 'Bu adda bir hesap zaten var'],
 	value: ['数值不正确或超出范围：{field}', 'A value is missing or out of range: {field}', 'Bir değer eksik ya da aralık dışında: {field}'],
 	store: ['设置写不进去，存储空间可能已满', 'The settings could not be written; the storage may be full', 'Ayarlar yazılamadı; depolama dolu olabilir'],

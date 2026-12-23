@@ -25,7 +25,7 @@ const TRIES = 20, TRY_EVERY = 10, CHECKS = 4, TOKENS = 20;
 
 let cfg = {}, bus, sessions = {}, use = {}, again = {}, rest = {}, tokens = [], managers = {}, ended = {}, entries = [], known = [];
 let fails = {}, budget = { n: TRIES, at: 0 }, checking = {}, net = {}, gate_error = null, gated = false, limited_on = null;
-let root_password = { stamp: null, state: null }, secret, timer, settle, saved = { at: 0, use: {} }, dirty_log = false, listening = { ports: {} };
+let root_password = { stamp: null, state: null }, secret, timer, settle, used_up, saved = { at: 0, use: {} }, dirty_log = false, listening = { ports: {} };
 
 function info(s) { syslog(LOG_INFO, s); }
 function fault(s) { syslog(LOG_ERR, s); }
@@ -140,13 +140,18 @@ function about(mac) {
 // ---- limits, ends, use ---------------------------------------------------------------------------------------------
 function limits(s) { return s.kind == 'user' ? cfg.accounts[s.user] : cfg.guest; }
 function needs_lane(s) { let l = limits(s); return !!(l && (l.down || l.up || l.data)) || cfg.count_use; }
-function expired(a) { return a.until != null && time() >= a.until; }
+// looked up each time: the time zone can be changed while this runs
+function last_moment(a) { return conf.day_end(a?.valid_until); }
+function expired(a) { let end = last_moment(a); return end != null && time() >= end; }
+// how long a guest has to wait: not while there is something left of the time that was broken off
+function pause(mac) { return !cfg.guest?.again || rest[mac]?.end > now() ? 0 : max(0, (again[mac] || 0) - now()); }
 // from the sign-in and on the clock that only runs forward; the account's last day is the only wall-clock end
 function set_end(s) {
 	let l = limits(s);
 	s.end = l?.time ? s.start + l.time * 60 + (s.extra || 0) : null; s.why = 'time';
-	if (l?.until != null) {
-		let day = now() + max(0, l.until - time());
+	let until = last_moment(l);
+	if (until != null) {
+		let day = now() + max(0, until - time());
 		if (s.end == null || day < s.end) { s.end = day; s.why = 'expired'; }
 	}
 }
@@ -174,6 +179,7 @@ function read_lane() {
 		s.over = q.used >= q.bytes;
 		if (s.kind == 'user') use[s.user] = q.used;
 	}
+	return quota;
 }
 // bytes of one station from its driver; null when the driver has none of its own: SC2355 fills nothing in, and AIC8800
 // gives the whole hotspot's numbers for each station, which the interface's own counters give away
@@ -288,10 +294,12 @@ function write(name, value) {
 function save() {
 	read_lane();
 	let t = now(), out = { format: 1, ports: known, use, again: {}, rest: {}, tokens: [], sessions: [] };
+	for (let mac in keys(again)) if (again[mac] <= t) delete again[mac];
+	for (let mac in keys(rest)) if (rest[mac].end <= t) delete rest[mac];
 	for (let mac, s in sessions)
 		push(out.sessions, { mac, kind: s.kind, user: s.user, port: s.port, wired: s.wired, age: t - s.start, extra: s.extra || 0, up: s.lane ? s.up : 0, down: s.lane ? s.down : 0 });
-	for (let mac, end in again) if (end > t) out.again[mac] = end - t;
-	for (let mac, r in rest) if (r.end > t) out.rest[mac] = { ...r, start: t - r.start, end: r.end - t };
+	for (let mac, end in again) out.again[mac] = end - t;
+	for (let mac, r in rest) out.rest[mac] = { ...r, start: t - r.start, end: r.end - t };
 	for (let k in tokens) if (k.end > t) push(out.tokens, { hash: k.hash, user: k.user, left: k.end - t });
 	write('state.json', out);
 	if (dirty_log && write('log.json', entries)) dirty_log = false;
@@ -314,7 +322,10 @@ function restore() {
 		// strict: nobody can say that the station behind this address is still the same one
 		if (cfg.strict) {
 			let start = t - s.age;
-			if (s.kind == 'guest' && l.again && l.time) rest[mac] = { start, extra: s.extra || 0, up: int(s.up || 0), down: int(s.down || 0), end: start + l.time * 60 + (s.extra || 0) };
+			if (s.kind == 'guest' && l.again && l.time) {
+				let r = rest[mac] = { start, extra: s.extra || 0, up: int(s.up || 0), down: int(s.down || 0), end: start + l.time * 60 + (s.extra || 0) };
+				again[mac] = r.end + l.again * 60;
+			}
 			note('end', 'restart', mac, { kind: s.kind, name: s.user });
 			continue;
 		}
@@ -324,23 +335,19 @@ function restore() {
 		sessions[mac] = s;
 	}
 }
-// how long the state on the flash may lag: 10 minutes, or a hundredth of a long session, so that an account of 30 days
-// does not write every 10 minutes for nothing
+// when the state on the flash is 10 minutes old, while somebody's time or data runs: a model without a battery is switched
+// off by pulling its plug, and gives back no more than that
 function save_due() {
-	let next = null;
-	for (let mac, s in sessions) {
-		let l = limits(s), wait = l?.data ? SAVE_EVERY : s.end != null ? max(SAVE_EVERY, int((s.end - s.start) / 100)) : null;
-		if (wait != null && (next == null || saved.at + wait < next)) next = saved.at + wait;
-	}
-	return next;
+	for (let mac, s in sessions) if (s.end != null || limits(s)?.data) return saved.at + SAVE_EVERY;
+	return null;
 }
+// time has always passed; an allowance may be untouched
 function worth_saving() {
-	let t = now();
+	for (let mac, s in sessions) if (s.end != null) return true;
 	read_lane();
 	for (let mac, s in sessions) {
-		let l = limits(s), n = s.kind == 'user' ? use[s.user] || 0 : (s.up || 0) + (s.down || 0);
-		if (l?.data && n - (saved.use[s.kind == 'user' ? s.user : mac] || 0) >= 100000) return true;
-		if (s.end != null && t - saved.at >= max(SAVE_EVERY, int((s.end - s.start) / 100))) return true;
+		let n = s.kind == 'user' ? use[s.user] || 0 : (s.up || 0) + (s.down || 0);
+		if (limits(s)?.data && n - (saved.use[s.kind == 'user' ? s.user : mac] || 0) >= 100000) return true;
 	}
 	return false;
 }
@@ -352,10 +359,15 @@ const AWAY = ['time', 'data', 'expired', 'admin', 'account', 'blocked'];
 // at hand
 function shut(list) {
 	let lines = [], near = neighbours(), addrs = [];
+	for (let s in list) { push(lines, ...rules.close_gate(s, cfg.strict)); push(addrs, ...map(filter(near, n => lc(n.lladdr) == s.mac), n => n.dst)); }
+	addrs = uniq(addrs);
+	// before anything else: hostapd waits only 100 ms for this
+	let closed = !gated || nft(lines);
+	if (closed) cut(addrs, fault);
+	// what they have used, while their sessions are still known
 	if (length(filter(list, s => s.lane))) read_lane();
-	for (let s in list) { delete sessions[s.mac]; push(lines, ...rules.close_gate(s, cfg.strict)); push(addrs, ...map(filter(near, n => lc(n.lladdr) == s.mac), n => n.dst)); }
-	if (gated && !nft(lines)) build_gate();
-	cut(uniq(addrs), fault);
+	for (let s in list) delete sessions[s.mac];
+	if (!closed) { build_gate(); cut(addrs, fault); }
 }
 // second half: every other address the device has used, the limits, the record
 function wind_up(list, why) {
@@ -376,8 +388,12 @@ function wind_up(list, why) {
 	for (let s in list) {
 		if (s.kind == 'guest' && cfg.guest?.again) {
 			if (why in ['time', 'data']) again[s.mac] = t + cfg.guest.again * 60;
-			// leaving and coming back does not start a new period while there is a pause between two
-			else if (s.end != null || cfg.guest.data) rest[s.mac] = { start: s.start, extra: s.extra || 0, up: s.up || 0, down: s.down || 0, end: s.end ?? t + DAY };
+			// leaving and coming back does not start a new period while there is a pause between two, and leaving just before
+			// the end does not save the pause
+			else if (s.end != null || cfg.guest.data) {
+				rest[s.mac] = { start: s.start, extra: s.extra || 0, up: s.up || 0, down: s.down || 0, end: s.end ?? t + DAY };
+				if (s.end != null) again[s.mac] = s.end + cfg.guest.again * 60;
+			}
 		}
 		if (why != 'logout') ended[s.mac] = why;
 		note('end', why, s.mac, { ip: filter(near, n => lc(n.lladdr) == s.mac && index(n.dst, ':') < 0)[0]?.dst, host: names[s.mac], kind: s.kind, name: s.user });
@@ -388,14 +404,34 @@ function wind_up(list, why) {
 }
 function finish(list, why) { if (length(list)) { shut(list); wind_up(list, why); } }
 function end_one(s, why) { finish([s], why); save(); arm(); }
+// everybody whose time or data is used up: one look at the kernel, however many they are
+function sweep() {
+	let by = {};
+	read_lane();
+	for (let mac, s in sessions) if (over(s)) push(by[s.why] ||= [], s); else if (s.over) push(by.data ||= [], s);
+	for (let why, list in by) finish(list, why);
+	if (!length(by)) return false;
+	save(); arm();
+	return true;
+}
+// the clock or the time zone was set: the last day of an account now ends at another moment, and the kernel, which shuts the
+// gate by itself at the end, has to know
+function follow_clock() {
+	let lines = [];
+	for (let mac, s in sessions) {
+		let was = s.end;
+		set_end(s);
+		// the two clocks tick at different moments: a second is no difference
+		if (s.end != was && (s.end == null || was == null || s.end - was > 1 || was - s.end > 1) && !over(s)) push(lines, ...rules.change_gate(s, left(s), cfg.strict));
+	}
+	if (gated && length(lines)) nft(lines);
+}
 function due() {
 	if (timer) { timer.cancel(); timer = null; }
-	let by = {};
-	for (let mac, s in sessions) { if (s.why == 'expired') set_end(s); if (over(s)) push(by[s.why] ||= [], s); }
-	for (let why, list in by) finish(list, why);
+	follow_clock();
+	if (sweep()) return;
 	let at = save_due();
-	if (length(by) || (at != null && at <= now() && worth_saving())) save();
-	else if (at != null && at <= now()) saved.at = now();
+	if (at != null && at <= now()) { if (worth_saving()) save(); else saved.at = now(); }
 	arm();
 }
 arm = function() {
@@ -443,8 +479,11 @@ function begin(d, kind, user, how) {
 	if (!sessions[d.mac] && !make_room(values(sessions), length(sessions) - rules.SESSIONS + 1)) return { ok: false, error: 'busy' };
 	if (sessions[d.mac]) finish([sessions[d.mac]], 'replaced');
 	let s = { mac: d.mac, kind, user: user || null, port: d.port, wired, start: t, extra: 0, up: 0, down: 0, own_pages: kind == 'user' && l.manage };
-	if (kind == 'guest' && l.again && rest[d.mac]?.end > t) { let r = rest[d.mac]; s.start = r.start; s.extra = r.extra; s.up = r.up; s.down = r.down; }
-	delete rest[d.mac];
+	if (kind == 'guest') {
+		let r = l.again && rest[d.mac]?.end > t ? rest[d.mac] : null;
+		if (r) { s.start = r.start; s.extra = r.extra; s.up = r.up; s.down = r.down; }
+		delete rest[d.mac]; delete again[d.mac];
+	}
 	set_end(s);
 	if (wired) s.plugs = read(`/sys/class/net/${d.port}/carrier_changes`);
 	else if (!needs_lane(s)) s.base = driver_use(s);
@@ -488,11 +527,15 @@ function hash(passwords, salt, done) {
 	if (!uloop.process('/bin/sh', ['-c', `umask 077; exec openssl passwd -6 ${salt ? '-salt ' + salt : ''} -stdin < ${file} > ${file}.out 2>/dev/null`], null, over)) over(-1);
 }
 // one attempt: takes a try first and gives it back when the password was right. verify(done(true, false or null))
-function attempt(d, keys, verify, right, wrong, reply) {
+function attempt(d, keys, password, verify, right, wrong, reply) {
 	let wait = locked(keys);
 	if (wait) { note('refused', 'wait', d.mac, { ip: d.ip }); return reply({ ok: false, error: 'wait', wait }); }
-	if (checking[d.mac] || length(checking) >= CHECKS) return reply({ ok: false, error: 'busy' });
-	let mine = checking[d.mac] = { gone: false };
+	let other = checking[d.mac], what = sha256(keys[1] + '|' + password);
+	// a double click sends the form twice, and the browser shows the second answer: the same one as the first
+	if (other?.what === what && !other.gone) { push(other.replies, reply); return; }
+	if (other || length(checking) >= CHECKS) return reply({ ok: false, error: 'busy' });
+	let mine = checking[d.mac] = { gone: false, what, replies: [ reply ] };
+	reply = r => { for (let f in mine.replies) f(r); };
 	budget.n--;
 	verify(good => {
 		if (checking[d.mac] === mine) delete checking[d.mac];
@@ -520,7 +563,7 @@ function login(d, user, password, remember, reply) {
 	let salt = a && conf.whole(a.password, /^\$6\$([^$]+)\$.*$/)?.[1], keys = ['d:' + d.mac, 'u:' + sha256(user)];
 	if (!conf.good_password(password)) password = '-';
 	// a name that does not exist takes as long as a wrong password
-	attempt(d, keys, done => hash([password], salt || 'aaaaaaaaaaaaaaaa', got => done(got ? !!a && got[0] === a.password : null)), () => {
+	attempt(d, keys, password, done => hash([password], salt || 'aaaaaaaaaaaaaaaa', got => done(got ? !!a && got[0] === a.password : null)), () => {
 		// the settings can have changed meanwhile
 		if (cfg.accounts[user]?.password !== a.password || !cfg.accounts[user].enabled) return { ok: false, error: 'password' };
 		let r = begin(d, 'user', user, 'password');
@@ -555,7 +598,7 @@ function manage(d, password, reply) {
 	check_root(() => {
 		if (root_password.state != 'own') return reply({ ok: false, error: 'default_password' });
 		if (!conf.good_password(password)) password = '-';
-		attempt(d, ['d:' + d.mac, 'm:'], done => bus.defer('session', 'login', { username: 'root', password, timeout: 5 }, (rc, r) => {
+		attempt(d, ['d:' + d.mac, 'm:'], password, done => bus.defer('session', 'login', { username: 'root', password, timeout: 5 }, (rc, r) => {
 			if (r?.ubus_rpc_session) bus.defer('session', 'destroy', { ubus_rpc_session: r.ubus_rpc_session }, () => null);
 			done(rc == 0 ? true : rc == 6 ? false : null);
 		}), () => {
@@ -652,11 +695,8 @@ function heard_nft(text) {
 	}
 	// the limits' table goes and comes with each change of ports too: only a missing one counts
 	if (limited_on && match(text, /delete table netdev fusion_portal/) && !match(output('nft list tables') || '', /table netdev fusion_portal/)) { limited_on = null; build_lane(); }
-	if (match(text, /add quota netdev fusion_portal [^\n]* used /)) {
-		read_lane();
-		let out = filter(values(sessions), s => s.over);
-		if (length(out)) { finish(out, 'data'); save(); arm(); }
-	}
+	// each rebuild of that table is told in the same words, a line for each allowance: one look for all of them
+	if (match(text, /add quota netdev fusion_portal [^\n]* used /)) used_up ??= uloop.timer(100, () => { used_up.cancel(); used_up = null; if (cfg.enabled) sweep(); });
 }
 function hush() {
 	let w = listening.nft;
@@ -765,7 +805,7 @@ function client(d) {
 	let out = { ok: true, mac: mac || null, state: free ? 'open' : !d ? 'none' : cfg.blocked[mac] ? 'blocked' : s ? s.kind : !cfg.strict && cfg.trusted[mac] != null ? 'trusted' : managers[mac] > t ? 'manage' : 'none',
 		name: s?.user || null, since: s ? t - s.start : null, left: s ? left(s) : null, up: u.up ?? null, down: u.down ?? null, data_left: s ? data_left(s) : null,
 		limits: l ? limits_view(l) : null, manage: max(0, (managers[mac] || 0) - t), ended: ended[mac] || null, strict: cfg.strict, remember: cfg.remember, remember_days: cfg.remember_days,
-		guest: !!cfg.guest, guest_limits: cfg.guest ? limits_view(cfg.guest) : null, guest_wait: max(0, (again[mac] || 0) - t), accounts: length(filter(values(cfg.accounts), a => a.enabled)) > 0,
+		guest: !!cfg.guest, guest_limits: cfg.guest ? limits_view(cfg.guest) : null, guest_wait: mac ? pause(mac) : 0, accounts: length(filter(values(cfg.accounts), a => a.enabled)) > 0,
 		manage_open: root_password.state == 'own', title: cfg.title, notice: cfg.notice, lang: cfg.lang, form: mac ? form(mac) : null, url: url() };
 	if (!d && !free) { out.ok = false; out.error = 'device'; }
 	return out;
@@ -778,8 +818,7 @@ function way_in() {
 }
 function status() {
 	let around = hotspots(), usable = filter(values(cfg.accounts), a => a.enabled && !expired(a)), n = { user: 0, guest: 0 }, lanes = { fast: 0, limited: 0 }, sum = { up: 0, down: 0, partial: false };
-	for (let mac in keys(sessions)) current(mac);
-	read_lane();
+	sweep();
 	for (let mac, s in sessions) {
 		let u = used(s);
 		n[s.kind]++; lanes[s.lane ? 'limited' : 'fast']++;
@@ -800,8 +839,7 @@ function status() {
 }
 function session_list() {
 	let near = neighbours(), names = hosts(), where = heard(), cache = { heard: where }, t = now(), v4 = {}, v6 = {}, out = [], waiting = [];
-	for (let mac in keys(sessions)) current(mac);
-	read_lane();
+	sweep();
 	for (let n in near) { let m = lc(n.lladdr); if (index(n.dst, ':') < 0) v4[m] ??= n.dst; else if (!match(n.dst, /^fe[89ab]/)) push(v6[m] ||= [], n.dst); }
 	for (let mac, s in sessions) {
 		let l = limits(s), u = used(s);
@@ -921,10 +959,10 @@ const methods = {
 		later(req, reply => login(d, trim(req.args.user ?? ''), req.args.password ?? '', !!req.args.remember, reply)); }, true) },
 	resume: { args: { ip: S, token: S }, call: req => page(req, d => resume(d, req.args.token)) },
 	guest: { args: { ip: S, form: S }, call: req => page(req, d => {
-		let wait = max(0, (again[d.mac] || 0) - now());
 		if (!cfg.guest) return { ok: false, error: 'guest' };
-		if (wait) { note('refused', 'again', d.mac, { ip: d.ip, kind: 'guest' }); return { ok: false, error: 'again', wait }; }
 		if (sessions[d.mac]?.kind == 'guest') return { ok: true };
+		let wait = pause(d.mac);
+		if (wait) { note('refused', 'again', d.mac, { ip: d.ip, kind: 'guest' }); return { ok: false, error: 'again', wait }; }
 		let r = begin(d, 'guest', null, 'guest');
 		if (!r.ok) note('refused', r.error, d.mac, { ip: d.ip, kind: 'guest' });
 		return r;
@@ -951,7 +989,11 @@ const methods = {
 	extend: { args: { mac: S, seconds: I, ...ses }, call: req => change_session(req, s => {
 		let n = req.args.seconds;
 		if (type(n) != 'int' || n < 60 || n > 31536000 || s.end == null) return { ok: false, error: 'value', field: 'seconds' };
+		set_end(s);
+		let was = s.end;
 		s.extra = (s.extra || 0) + n; set_end(s);
+		// the account's last day comes first: nothing to be gained here
+		if (s.end - was <= 1) { s.extra -= n; set_end(s); return { ok: false, error: 'expires' }; }
 		if (!admit(s)) return { ok: false, error: 'internal' };
 		note('admin', 'extend', s.mac, { kind: s.kind, name: s.user }); save(); arm();
 		return { ok: true, left: left(s) };
@@ -993,7 +1035,7 @@ const methods = {
 
 	// the init script's: settings changed, the time was set, about to stop
 	reload: { args: {}, call: () => { reload(); return { ok: true }; } },
-	clock: { args: {}, call: () => { if (cfg.enabled) { for (let mac, s in sessions) set_end(s); due(); } return { ok: true }; } },
+	clock: { args: {}, call: () => { if (cfg.enabled) due(); return { ok: true }; } },
 	save: { args: {}, call: () => { save(); return { ok: true }; } }
 };
 
@@ -1010,6 +1052,13 @@ stray(); restore();
 if (cfg.enabled) {
 	listen_kernel(); listen_hostapd();
 	net = surroundings(); known = uniq([ ...known, ...filter(net.ports, p => wireless(p)) ]);
+	// after a crash the limits' table is still there and knows what has been used since the last save
+	for (let mac, s in sessions) s.lane = needs_lane(s);
+	limited_on = 'before';
+	let quota = read_lane();
+	// (with strict verification no session is left to say which accounts these are)
+	for (let user, a in cfg.accounts) { let n = a.data && quota[rules.quota_name({ kind: 'user', user })]?.used; if (n > (use[user] || 0)) use[user] = n; }
+	limited_on = null;
 	build(); watch(); due();
 }
 else nft(rules.nothing());
