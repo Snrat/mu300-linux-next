@@ -1,0 +1,22 @@
+config portal 'main'
+	option enabled '0'
+	# a session belongs to one Wi-Fi association; needs an encrypted hotspot
+	option strict '0'
+	option remember '0'
+	option remember_days '30'
+	# counts every device's use, which takes its connections off the fast path
+	option count_use '0'
+	option title ''
+	option notice ''
+	option lang 'auto'
+	option guest '1'
+	# minutes, MB, kbit/s; 0: no limit
+	option guest_time '120'
+	option guest_data '0'
+	option guest_down '0'
+	option guest_up '0'
+	# minutes before a guest whose time or data is used up may start again
+	option guest_again '0'
+	option bridge 'br-lan'
+	option page_port '8880'
+	option catch_port '8881'

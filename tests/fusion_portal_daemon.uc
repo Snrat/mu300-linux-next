@@ -1,0 +1,288 @@
+// The cases of tests/test_fusion_portal.py: the daemon has started in the world of fixtures/fusion-portal/world.uc and one
+// case (PORTAL_CASE) plays people, time, hostapd and the kernel. The rules themselves are tried out on the real kernels by
+// openwrt/tests/fusion-portal-emulator.py; here it is who may, until when, and what is remembered.
+import * as fs from 'fs';
+
+const w = global.world, DAY = 86400;
+function text(v) { return type(v) == 'string' ? v : sprintf('%J', v); }
+function is(got, want, what) { if (text(got) != text(want)) die(`${what}: ${text(got)}, not ${text(want)}`); }
+// of a long text only the lines about this device or account are worth reading
+function part(got) { let t = text(got); return length(t) < 800 ? t : join('\n', filter(split(t, '\n'), l => index(l, '4e:') >= 0 || index(l, '4e_') >= 0 || index(l, 'a_') >= 0)); }
+function has(got, re, what) { if (!match(text(got), re)) die(`${what}: ${part(got)}`); }
+function hasnt(got, re, what) { if (match(text(got), re)) die(`${what}: ${part(got)}`); }
+function form(ip) { return w.call('client', { ip }).form; }
+function login(ip, user, password, remember) { return w.call('login', { ip, user, password: password ?? 'right', remember: !!remember, form: form(ip) }); }
+function guest(ip) { return w.call('guest', { ip, form: form(ip) }); }
+function logout(ip) { return w.call('logout', { ip, form: form(ip), forget: '' }); }
+function state(ip) { return w.call('client', { ip }).state; }
+function left(ip) { return w.call('client', { ip }).left; }
+function account(name, more) { let r = w.call('account_set', { name, password: 'right', ...(more || {}) }); if (!r.ok) die(`${name}: ${text(r)}`); }
+function settings(change) { let c = require('uci').cursor(getenv('PORTAL_WORLD') + '/config', getenv('PORTAL_WORLD') + '/delta'); c.load('fusion_portal'); change(c); c.commit('fusion_portal'); w.call('reload', {}); }
+function main(values) { settings(c => { for (let k, v in values) c.set('fusion_portal', 'main', k, v); }); }
+function saved() { return json(w.file('etc/state.json')); }
+// the kernel has counted this for the limited lane; used: { quota: bytes }
+function counted(used, up, down) {
+	let list = [];
+	for (let name, n in used) push(list, { quota: { name, bytes: n[1], used: n[0] } });
+	push(list, { set: { name: 'up', elem: map(keys(up || {}), m => ({ elem: { val: m, counter: { bytes: up[m] } } })) } }, { set: { name: 'down', elem: map(keys(down || {}), m => ({ elem: { val: m, counter: { bytes: down[m] } } })) } });
+	w.write('nft/lane.json', sprintf('%J', { nftables: list }));
+}
+function last(event) { return filter(w.call('log', {}).entries, e => !event || e.event == event)[0]; }
+
+const cases = {
+	guests: () => {
+		let a = w.device(1), t = w.rules();
+		is(state(a), 'none', 'before'); is(guest(a), { ok: true }, 'guest'); is(state(a), 'guest', 'after'); is(left(a), 7200, 'the default two hours');
+		t = w.rules();
+		has(t, /add element bridge fusion_portal by_mac \{ 4e:00:00:00:00:01 timeout 7200s \}/, 'let in, with an end the kernel knows');
+		has(t, /add element inet fusion_portal internet_only \{ 4e:00:00:00:00:01 \}/, 'kept from the device\'s own pages');
+		w.pass(7000); is(left(a), 200, 'later'); w.pass(199); is(state(a), 'guest', 'the last second'); w.pass(3);
+		is(state(a), 'none', 'over'); is(last('end').reason, 'time', 'why'); is(w.call('client', { ip: a }).ended, 'time', 'the page says why');
+		has(w.rules(), /destroy element bridge fusion_portal by_mac \{ 4e:00:00:00:00:01 \}/, 'out of the gate');
+		is(length(w.cut) > 0, true, 'and its connections cut');
+		is(w.kicked, [ w.mac(1) ], 'sent away once'); w.kicked = [];
+		is(guest(a), { ok: true }, 'again at once'); is(logout(a), { ok: true }, 'signs out'); is(w.kicked, [], 'nobody is sent away for signing out');
+		main({ guest: '0' }); is(guest(a).error, 'guest', 'guests are off');
+		is(w.call('guest', { ip: '192.168.77.99', form: 'x' }).error, 'device', 'an address nobody has');
+	},
+	pause: () => {
+		let a = w.device(1);
+		main({ guest_time: '60', guest_again: '30' });
+		guest(a); w.pass(2400); logout(a); w.pass(600); guest(a); is(left(a), 3600 - 3000, 'out and in again is the same hour');
+		w.pass(700); let r = guest(a); is(r.error, 'again', 'now the pause'); is(r.wait > 1600 && r.wait <= 1800, true, 'half an hour');
+		is(w.call('client', { ip: a }).guest_wait, r.wait, 'the page says how long'); w.pass(1801); is(guest(a), { ok: true }, 'after it');
+		is(left(a), 3600, 'a new hour');
+	},
+	long: () => {
+		let a = w.device(1), n = 0;
+		for (let days in [ 25, 30, 50, 365 ]) {
+			account('d' + days, { time: days * 1440 });
+			is(login(a, 'd' + days), { ok: true }, days + ' days'); is(left(a), days * DAY, 'left');
+			for (let t in w.timers) if (!t.gone && t.at != null) is(t.ms <= DAY * 1000 + 100, true, `a wait of ${t.ms} ms`);
+			w.pass(days * DAY - 60); is(state(a), 'user', 'the last minute of ' + days); w.pass(61); is(state(a), 'none', 'the end of ' + days);
+			is(last('end').reason, 'time', 'why');
+		}
+		// whatever the timer does: past its end a session is over for everybody who asks
+		login(a, 'd30'); w.mono += 30 * DAY + 5; is(state(a), 'none', 'without the timer'); is(w.call('status', {}).online.total, 0, 'not counted');
+	},
+	clock: () => {
+		let a = w.device(1), b = w.device(2);
+		guest(a); w.wall += 400 * DAY; is(left(a), 7200, 'a jump of the wall clock'); w.wall -= 700 * DAY; is(left(a), 7200, 'and back');
+		w.wall = timelocal({ year: 2027, mon: 1, mday: 30, hour: 12, min: 0, sec: 0 });
+		account('anna', { valid_until: '2027-01-31' }); login(b, 'anna'); is(left(b), 36 * 3600, 'until the end of the last day');
+		w.wall += 20 * 3600; w.call('clock', {}); is(left(b), 16 * 3600, 'the day follows the wall clock');
+		w.pass(16 * 3600 + 2); is(state(b), 'none', 'the day is over'); is(last('end').reason, 'expired', 'why');
+		is(login(b, 'anna').error, 'expired', 'no new one');
+		account('late', { time: 60, valid_until: '2027-03-31' }); login(b, 'late'); is(left(b), 3600, 'the earlier end counts');
+	},
+	data: () => {
+		let a = w.device(1), b = w.device(2), c = w.device(3);
+		account('carl', { data: 10 }); login(a, 'carl'); login(b, 'carl');
+		has(w.rules(), /add quota netdev fusion_portal a_carl \{ over 10000000 bytes used 0 bytes \}/, 'one allowance for the account');
+		counted({ a_carl: [ 4000000, 10000000 ] }, { [w.mac(1)]: 1000000 }, { [w.mac(1)]: 2000000, [w.mac(2)]: 1000000 });
+		is(w.call('client', { ip: a }).data_left, 6000000, 'what is left is the account\'s');
+		is(w.call('client', { ip: a }).down, 2000000, 'the use is the device\'s');
+		counted({ a_carl: [ 10000500, 10000000 ] }); is(state(a), 'none', 'used up'); is(last('end').reason, 'data', 'why');
+		is(state(b), 'none', 'for both'); counted({});
+		is(login(a, 'carl').error, 'data', 'signing in again does not renew it'); w.call('account_password', { name: 'carl', password: 'right' });
+		is(login(a, 'carl').error, 'data', 'nor does a new password'); is(saved().use.carl, 10000500, 'kept over a restart');
+		is(w.call('accounts', {}).accounts[0].used, 10000500, 'shown'); w.call('reset_use', { name: 'carl' });
+		is(login(a, 'carl'), { ok: true }, 'until it is reset');
+		w.rules(); counted({}); account('dora', { down: 64, up: 5000 }); is(login(c, 'dora'), { ok: true }, 'dora'); let t = w.rules();
+		has(t, /limit netdev fusion_portal down_4e_3a00_3a00_3a00_3a00_3a03 \{ rate over 8000 bytes.second burst 131072 bytes \}/, 'kbit are not kB');
+		has(t, /up_4e_3a00_3a00_3a00_3a00_3a03 \{ rate over 625000 /, 'each way its own');
+		is(w.call('sessions', {}).sessions[1].lane, 'limited', 'lane');
+		// names are other people's: one that ends another command must not reach nft
+		account('x } ; flush ruleset', { data: 5 }); login(c, 'x } ; flush ruleset'); t = w.rules(); hasnt(t, /flush ruleset/, 'a name in the rules');
+		has(t, /a_x_20_7d_20_3b_20flush_20ruleset/, 'is written out');
+	},
+	limits_change: () => {
+		let a = w.device(1);
+		account('anna', { time: 60 }); login(a, 'anna'); w.pass(600); is(left(a), 3000, 'before');
+		w.call('account_set', { name: 'anna', time: 120 }); is(left(a), 6600, 'longer, counted from the sign-in');
+		is(w.call('extend', { mac: w.mac(1), seconds: 600 }), { ok: true, left: 7200 }, 'extended'); w.call('account_set', { name: 'anna', time: 5 });
+		is(left(a), 300, 'shorter, with what was added');
+		w.pass(301); is(state(a), 'none', 'over'); is(w.call('extend', { mac: w.mac(1), seconds: 600 }).error, 'device', 'nothing to extend');
+		w.call('account_set', { name: 'anna', time: 0 }); login(a, 'anna'); is(left(a), null, 'no limit');
+		is(w.call('extend', { mac: w.mac(1), seconds: 600 }).error, 'value', 'nor to add to');
+		for (let bad in [ 59, 31536001, -5 ]) is(w.call('extend', { mac: w.mac(1), seconds: bad }).field ?? 'seconds', 'seconds', 'out of range');
+		w.call('account_set', { name: 'anna', enabled: false }); is(state(a), 'none', 'switched off: out');
+		is(login(a, 'anna').error, 'password', 'like a wrong password');
+		w.call('account_set', { name: 'anna', enabled: true }); login(a, 'anna'); w.call('account_password', { name: 'anna', password: 'other' });
+		is(state(a), 'none', 'a new password: out');
+		is(login(a, 'anna').error, 'password', 'the old one'); is(login(a, 'anna', 'other'), { ok: true }, 'the new one');
+		w.call('account_delete', { name: 'anna' }); is(state(a), 'none', 'deleted: out'); is(last('end').reason, 'account', 'why');
+	},
+	devices: () => {
+		let a = w.device(1), b = w.device(2), c = w.device(3);
+		account('two', { devices: 2 }); login(a, 'two'); w.pass(10); login(b, 'two'); w.pass(10);
+		is(login(c, 'two').error, 'devices', 'both are there'); w.gone(1); is(login(c, 'two'), { ok: true }, 'the one that left makes room');
+		is(map(w.call('sessions', {}).sessions, s => s.mac), [ w.mac(3), w.mac(2) ], 'who is in'); is(last('end').reason, 'limit', 'why');
+	},
+	restart: () => {
+		let a = w.device(1), b = w.device(2);
+		account('carl', { data: 10 }); login(a, 'carl'); guest(b); counted({ a_carl: [ 3000000, 10000000 ] }); w.pass(1000);
+		w.call('extend', { mac: w.mac(2), seconds: 60 }); w.call('save', {}); let s = saved();
+		is(s.format, 1, 'format'); is(s.use.carl, 3000000, 'use');
+		is(map(s.sessions, x => [ x.kind, x.age, x.extra ]), [ [ 'user', 1000, 0 ], [ 'guest', 1000, 60 ] ], 'ages, no clock times');
+		is(fs.stat(getenv('PORTAL_WORLD') + '/etc/state.json').mode & 0777, 0600, 'only for root');
+	},
+	restarted: () => {      // the daemon has started with the state that Python wrote: another boot, the monotonic clock near 0
+		is(state('192.168.77.141'), 'user', 'the account is still in'); is(left('192.168.77.141'), 30 * DAY - 1000, 'its time went on from there');
+		is(left('192.168.77.142'), 7200 + 60 - 1000, 'the guest\'s too');
+		is(state('192.168.77.143'), 'none', 'whose time was over'); is(state('192.168.77.144'), 'none', 'whose account is gone');
+		is(state('192.168.77.145'), 'blocked', 'who is blocked');
+		let t = w.rules(); has(t, /by_mac \{ 4e:00:00:00:00:02 timeout 6260s \}/, 'the kernel has the ends'); has(t, /used 3000000 bytes/, 'and the use');
+		hasnt(t, /by_mac \{ 4e:00:00:00:00:0[345]/, 'nobody else');
+	},
+	saving: () => {
+		let a = w.device(1), n = 0, before;
+		main({ guest_time: '0' }); guest(a); before = w.file('etc/state.json'); w.pass(3 * DAY);
+		is(w.file('etc/state.json'), before, 'nothing to save for a session without limits');
+		is(length(filter(w.timers, t => !t.gone && t.at != null)), 0, 'and no timer'); logout(a);
+		account('carl', { data: 900 }); login(a, 'carl'); counted({ a_carl: [ 50000000, 900000000 ] }); w.pass(599);
+		is(saved().use.carl ?? 0, 0, 'not before ten minutes'); w.pass(5); is(saved().use.carl, 50000000, 'after ten');
+		let at = saved().sessions[0].age; w.pass(3000); is(saved().sessions[0].age, at, 'no new use, no writing'); logout(a);
+	},
+	passwords: () => {
+		let a = w.device(1), b = w.device(2), r;
+		account('anna');
+		is(login(a, 'anna', 'wrong'), { ok: false, error: 'password' }, 'wrong');
+		is(login(a, 'nobody', 'right'), { ok: false, error: 'password' }, 'a name that does not exist reads the same');
+		is(last('refused').name, null, 'a name nobody has is not written down: people type passwords there');
+		is(login(a, 'anna'), { ok: true }, 'right'); logout(a);
+		for (let i = 0; i < 4; i++) is(login(a, 'anna', 'wrong').wait ?? 0, 0, 'four are free');
+		is(login(a, 'anna', 'wrong').wait, 30, 'the fifth locks the device for half a minute');
+		r = login(a, 'anna'); is(r.error, 'wait', 'the right one has to wait too'); is(r.wait, 30, 'how long');
+		is(login(b, 'anna'), { ok: true }, 'another device does not'); logout(b);
+		w.pass(31); is(login(a, 'anna', 'wrong').wait, 60, 'doubled'); w.pass(61); is(login(a, 'anna'), { ok: true }, 'then the right one');
+		logout(a); is(login(a, 'anna', 'wrong').wait ?? 0, 0, 'which clears the count');
+		is(length(fs.glob(getenv('PORTAL_WORLD') + '/run/check.*')), 0, 'no file with a password is left');
+	},
+	budget: () => {
+		account('anna'); let n = 0, r;
+		for (let i = 1; i < 60; i++) { r = login(w.device(i), 'user' + i, 'wrong'); if (r.error == 'wait') break; n++; }
+		is(n, 20, 'a new address for each try: twenty in all'); is(r.wait > 0 && r.wait <= 10, true, 'then one every ten seconds');
+		is(guest(w.device(90)), { ok: true }, 'guests are not held up');
+		w.pass(35); n = 0;
+		for (let i = 100; i < 120; i++) { if (login(w.device(i), 'x' + i, 'wrong').error == 'wait') break; n++; } is(n, 3, 'three more after 35 s');
+	},
+	account_lock: () => {
+		account('anna'); let most = 0;
+		for (let i = 1; i < 40; i++) { w.pass(11); let r = login(w.device(i), 'anna', 'wrong'); most = max(most, r.wait || 0); w.pass(r.wait || 0); }
+		is(most, 60, 'an account is never locked for more than a minute: anybody can cause it');
+	},
+	manage: () => {
+		let a = w.device(1), f = ip => ({ ip, form: form(ip) });
+		is(w.call('manage', { ...f(a), password: 'root' }).error, 'default_password', 'refused while it is the one everybody knows');
+		has(w.call('status', {}).warnings, /no_way_in.*default_password/, 'and said so');
+		w.root_password = 'mine'; w.write('shadow', 'root:changed:\n'); is(w.call('status', {}).default_password, false, 'noticed');
+		hasnt(w.call('status', {}).warnings, /no_way_in/, 'there is a way in now');
+		is(w.call('manage', { ...f(a), password: 'root' }).error, 'password', 'the old one'); w.rules();
+		is(w.call('manage', { ...f(a), password: 'mine' }), { ok: true, left: 1800 }, 'half an hour');
+		has(w.rules(), /add element inet fusion_portal manage \{ 4e:00:00:00:00:01 timeout 1800s \}/, 'in the rules');
+		is(state(a), 'manage', 'not the internet'); w.pass(1801); is(state(a), 'none', 'over');
+		w.call('manage', { ...f(a), password: 'mine' }); logout(a); is(state(a), 'none', 'locked again');
+	},
+	forms: () => {
+		let a = w.device(1), b = w.device(2), f = form(a);
+		is(w.call('guest', { ip: b, form: f }).error, 'form', 'another device\'s form'); is(w.call('guest', { ip: a, form: '' }).error, 'form', 'none');
+		w.pass(2 * 3600); is(w.call('guest', { ip: a, form: f }), { ok: true }, 'two hours old'); logout(a); w.pass(3600);
+		is(w.call('guest', { ip: a, form: f }).error, 'form', 'three');
+		w.call('block', { mac: w.mac(1), on: true }); is(state(a), 'blocked', 'blocked'); is(guest(a).error, 'blocked', 'may not');
+		w.call('block', { mac: uc(w.mac(1)), on: false }); is(guest(a), { ok: true }, 'may again');
+		w.call('block', { mac: w.mac(1), on: true }); is(last('end').reason, 'blocked', 'blocking ends the session');
+		is(w.call('block', { mac: '01:00:00:00:00:01', on: true }).field, 'mac', 'no device\'s address');
+		main({ enabled: '0' }); is(w.call('guest', { ip: a, form: form(a) }).error, 'off', 'switched off'); is(state(b), 'open', 'and open');
+	},
+	strict: () => {
+		let a = w.device(1), b = w.device(2), hears, r, k;
+		settings(c => { c.set('fusion_portal', 'main', 'strict', '1'); c.set('fusion_portal', 'main', 'remember', '1'); c.set('fusion_portal', 't', 'trusted'); c.set('fusion_portal', 't', 'mac', w.mac(9)); });
+		hears = w.watched['hostapd.wlan0'].heard; account('anna'); w.rules(); r = login(a, 'anna', 'right', true); k = r.token;
+		has(k, /^[0-9a-f]{64}$/, 'a token'); hasnt(w.file('etc/state.json'), regexp(k), 'only its hash is stored');
+		has(w.rules(), /by_port \{ 4e:00:00:00:00:01 \. "wlan0" timeout/, 'the session belongs to the port too');
+		// hostapd asks before it lets a station join: when this returns the session must be gone already
+		w.cut = []; hears({ type: 'assoc', data: { address: w.mac(1) } });
+		has(w.rules(), /destroy element bridge fusion_portal by_port \{ 4e:00:00:00:00:01/, 'out of the gate before the answer');
+		is(length(w.cut) > 0, true, 'and cut');
+		w.pass(1); is(state(a), 'none', 'over'); is(last('end').reason, 'reconnect', 'why'); is(w.kicked, [], 'the newcomer is not sent away');
+		r = w.call('resume', { ip: a, token: k }); is(r.ok, true, 'the browser is known'); is(r.token != k, true, 'a new token');
+		is(w.call('resume', { ip: b, token: r.token }).ok, true, 'on another address too: it is the browser that is remembered');
+		w.pass(61); logout(a); is(w.call('resume', { ip: a, token: k }).error, 'token', 'the old token is spent');
+		is(w.call('resume', { ip: a, token: 'x' }).error, 'token', 'nonsense');
+		for (let type in [ 'auth', 'probe' ]) { guest(b); hears({ type, data: { address: w.mac(2) } }); w.pass(1); is(state(b), 'guest', `${type} can be sent by anybody and ends nothing`); }
+		hears({ type: 'disassoc', data: { address: w.mac(2) } }); w.pass(1); is(state(b), 'none', 'leaving ends it');
+		guest(b); w.watched['hostapd.wlan0'].gone(); w.turn(); is(state(b), 'none', 'hostapd ended'); is(last('end').reason, 'restart', 'why');
+		is(state(w.device(9)), 'none', 'an exempt device has to sign in');
+		has(w.call('status', {}).warnings, /strict_trusted/, 'and the page says so'); is(w.call('sessions', {}).trusted[0].active, false, 'inactive');
+		login(a, 'anna', 'right', true); is(w.call('accounts', {}).accounts[0].tokens > 0, true, 'counted');
+		w.call('revoke_tokens', { name: 'anna' }); is(w.call('accounts', {}).accounts[0].tokens, 0, 'revoked');
+	},
+	strict_blind: () => {
+		w.hostapd = false; let a = w.device(1); main({ strict: '1' }); is(guest(a).error, 'strict', 'without hostapd\'s events nobody is let in');
+		has(w.call('status', {}).warnings, /strict_events/, 'said so');
+	},
+	strict_check: () => {   // somebody else joins with the address while the password is being checked
+		let a = w.device(1), m = w.objects['fusion.portal'].login, out; account('anna'); main({ strict: '1' }); let f = form(a);
+		m.call({ args: { ip: a, user: 'anna', password: 'right', remember: false, form: f }, defer: () => null, reply: r => { out = r; } });
+		w.watched['hostapd.wlan0'].heard({ type: 'assoc', data: { address: w.mac(1) } }); w.turn(); is(out.error, 'device', 'not for the newcomer');
+		is(state(a), 'none', 'nobody is in');
+	},
+	refused: () => {        // Python lets nft refuse everything
+		is(w.call('status', {}).gate, 'error', 'said so'); has(w.call('status', {}), /"error": "Error: .*refused/, 'with the kernel\'s words');
+		is(guest(w.device(1)).error, 'internal', 'nobody is told to be online');
+		fs.unlink(getenv('PORTAL_WORLD') + '/nft/refuse'); w.link({ msg: { dev: 'wlan0' } }); w.pass(1);
+		is(w.call('status', {}).gate, 'on', 'tried again at the next event');
+	},
+	ports: () => {
+		let p = {}; for (let x in w.call('ports', { ip: w.device(1) }).ports) p[x.name] = [ x.kind, x.gated ];
+		is(p, { eth1: [ 'wired', true ], net7: [ 'gadget', false ], wlan0: [ 'wifi', true ] }, 'the USB port is known by its bus');
+		has(w.rules(), /add element bridge fusion_portal exempt \{ "net7" \}/, 'exempt');
+		is(w.call('ports', { ip: '192.168.77.141' }).client.port, 'wlan0', 'where the browser is');
+		settings(c => { c.set('fusion_portal', 'main', 'exempt_port', [ 'eth1', 'wlan0' ]); });
+		has(w.rules(), /exempt \{ "eth1", "net7" \}/, 'a wired port may be; the hotspot may not');
+		is(state(w.device(2, 'eth1')), 'open', 'there nobody signs in');
+	},
+	accounts: () => {
+		for (let n in [ '', ' a', 'a ', "a\nb", "\x7f", "\xff\xfe" ]) is(w.call('account_set', { name: n, password: 'x' }).error, 'name', 'name ' + n);
+		is(w.call('account_set', { name: '前台 小王', password: 'x' }), { ok: true }, 'characters are not bytes');
+		is(w.call('account_set', { name: 'a', create: true }).error, 'value', 'a new one needs a password');
+		for (let f, v in { time: 525601, data: -1, down: 63, up: 10000001, devices: 251, valid_until: '2027-02-29' }) is(w.call('account_set', { name: 'b', password: 'x', [f]: v }).field, f, f);
+		is(w.call('account_set', { name: '前台 小王', password: 'x', create: true }).error, 'exists', 'there already');
+		let r = w.call('accounts_create', { count: 12, prefix: 'g-', digits: 3, length: 12, time: 60 }); is(length(r.accounts), 12, 'twelve');
+		is(r.accounts[11].name, 'g-012', 'numbered'); is(length(uniq(map(r.accounts, x => x.password))), 12, 'each its own');
+		has(r.accounts[0].password, /^[a-km-np-z2-9]{12}$/, 'readable on paper');
+		is(login(w.device(1), 'g-007', r.accounts[6].password), { ok: true }, 'and it works'); is(left('192.168.77.141'), 3600, 'with the limits');
+		hasnt(w.file('config/fusion_portal') + w.file('etc/state.json') + w.file('etc/log.json'), regexp(r.accounts[6].password), 'the passwords are nowhere');
+		hasnt(w.call('accounts', {}), /\$6\$/, 'nor the hashes in an answer');
+		for (let bad in [ { count: 0, prefix: 'a' }, { count: 201, prefix: 'a' }, { count: 1, prefix: '' }, { count: 1, prefix: 'a', digits: 7 }, { count: 1, prefix: 'a', length: 5 } ]) is(w.call('accounts_create', bad).error, 'value', text(bad));
+	},
+	staged: () => {         // `uci set` without a commit, by somebody else
+		is(w.call('client', { ip: w.device(1) }).title, '', 'does not count yet'); is(guest('192.168.77.141'), { ok: true }, 'nor does this');
+		account('anna'); w.call('block', { mac: w.mac(9), on: true });
+		has(w.file('config/fusion_portal'), /anna/, 'the account is stored');
+		hasnt(w.file('config/fusion_portal'), /staged|option guest '0'/, 'and nothing else');
+		has(w.file('delta/fusion_portal'), /staged/, 'which stays staged');
+	},
+	applied: () => {        // the page says "saved" when the daemon has read what was stored, not before
+		is(w.call('status', {}).applied, true, 'at rest');
+		let c = require('uci').cursor(getenv('PORTAL_WORLD') + '/config', getenv('PORTAL_WORLD') + '/delta');
+		c.set('fusion_portal', 'main', 'title', 'Bar'); c.commit('fusion_portal');
+		is(w.call('status', {}).applied, false, 'stored, not read'); is(w.call('client', { ip: w.device(1) }).title, '', 'the old one');
+		w.call('reload', {}); is(w.call('status', {}).applied, true, 'read');
+		is(w.call('client', { ip: '192.168.77.141' }).title, 'Bar', 'the new one');
+	},
+	record: () => {
+		let a = w.device(1); main({ guest: '0' });
+		for (let i = 0; i < 300; i++) { guest(a); login(w.device(2), 'x', 'wrong'); w.pass(700); }
+		let n = length(filter(w.call('log', {}).entries, e => e.event == 'refused')); is(n <= 200, true, `refusals do not fill the record: ${n}`);
+		main({ guest: '1' });
+		for (let i = 0; i < 300; i++) { guest(a); logout(a); } is(length(w.call('log', {}).entries), 500, 'five hundred at the most');
+		is(w.call('log', { limit: 3, filter: 'in' }).entries[2].event, 'login', 'filtered'); w.call('clear_log', {});
+		is(length(w.call('log', {}).entries), 1, 'cleared');
+	}
+};
+cases[getenv('PORTAL_CASE')]();
+let faults = filter(w.said, s => index(s, 'ERROR') == 0 && !match(s, regexp(getenv('PORTAL_MAY_SAY') || 'nothing')));
+is(faults, [], 'errors in the system log');
+print('ok\n');

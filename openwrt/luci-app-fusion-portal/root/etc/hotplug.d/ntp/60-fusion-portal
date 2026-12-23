@@ -1,0 +1,2 @@
+# accounts with a last day end by the calendar: look again when the clock has been set
+case $ACTION in step|stratum) ubus -t 5 call fusion.portal clock >/dev/null 2>&1 ;; esac

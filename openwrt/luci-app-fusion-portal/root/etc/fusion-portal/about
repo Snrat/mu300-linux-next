@@ -1,0 +1,2 @@
+Fusion Portal keeps its sessions (state.json) and its record (log.json) in this directory. A system update carries the
+directory over because this file belongs to the package.

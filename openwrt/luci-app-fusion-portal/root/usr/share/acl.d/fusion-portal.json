@@ -1,0 +1,8 @@
+{
+	"user": "nobody",
+	"access": {
+		"fusion.portal": {
+			"methods": [ "client", "login", "resume", "guest", "manage", "logout" ]
+		}
+	}
+}

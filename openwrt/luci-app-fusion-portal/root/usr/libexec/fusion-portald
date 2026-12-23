@@ -1,0 +1,1013 @@
+#!/usr/bin/ucode
+// fusion-portald: who may use the internet through the hotspot. Owns the sessions, the accounts' use, the nftables tables
+// (rules.uc) and the ubus object fusion.portal; the sign-in page and LuCI only call that object.
+// No polling. It wakes for a call, for netlink's link, address and station events, for hostapd's question whether a station
+// may join, for a removed table or a used-up allowance (nft monitor), and for one timer: the next session end.
+// Switched off it stays there for LuCI, without rules, timers and events.
+import * as fs from 'fs';
+import * as uloop from 'uloop';
+import * as rtnl from 'rtnl';
+import * as nl80211 from 'nl80211';
+import * as rules from 'fusion-portal.rules';
+import * as conf from 'fusion-portal.settings';
+import { cut, cut_all } from 'fusion-portal.conntrack';
+import { connect } from 'ubus';
+import { sha256 } from 'digest';
+import { pair, SOCK_STREAM, MSG_DONTWAIT } from 'socket';
+import { syslog, openlog, LOG_PID, LOG_DAEMON, LOG_INFO, LOG_ERR } from 'log';
+
+const RUN = '/var/run/fusion-portal/private', DIR = '/etc/fusion-portal', C = rtnl.const, W = nl80211.const;
+const DAY = 86400, SAVE_EVERY = 600, MANAGE = 1800, LOG_SIZE = 500, REFUSED_SIZE = 200;
+// wrong passwords. Per device: 5 free, then 30 s doubling to 15 min. Per account: 10 free, then 5 s doubling to 60 s, short
+// because anybody can cause it. For everybody together: 20, one more every 10 s; a new MAC address does not renew that one
+const LOCK = { device: { free: 5, first: 30, most: 900 }, account: { free: 10, first: 5, most: 60 } };
+const TRIES = 20, TRY_EVERY = 10, CHECKS = 4, TOKENS = 20;
+
+let cfg = {}, bus, sessions = {}, use = {}, again = {}, rest = {}, tokens = [], managers = {}, ended = {}, entries = [], known = [];
+let fails = {}, budget = { n: TRIES, at: 0 }, checking = {}, net = {}, gate_error = null, gated = false, limited_on = null;
+let root_password = { stamp: null, state: null }, secret, timer, settle, saved = { at: 0, use: {} }, dirty_log = false, listening = { ports: {} };
+
+function info(s) { syslog(LOG_INFO, s); }
+function fault(s) { syslog(LOG_ERR, s); }
+function now() { return clock(true)[0]; }
+function random(n) { let f = fs.open('/dev/urandom'), b = f.read(n); f.close(); return b; }
+function read(path) { return trim(fs.readfile(path) || ''); }
+function map_values(o, f) { let out = {}; for (let k, v in o) out[k] = f(v); return out; }
+function output(command) {
+	let p = fs.popen(command + ' 2>/dev/null'), out = p?.read('all');
+	return p?.close() === 0 ? out : null;
+}
+function listing(command) { let out = output(command); try { return out ? json(out).nftables : null; } catch (e) { return null; } }
+let nft_said;
+function nft(lines) {
+	let file = RUN + '/change.nft', text = type(lines) == 'array' ? join('\n', lines) + '\n' : lines;
+	if (fs.writefile(file, text) != length(text)) { nft_said = 'no room in ' + RUN; fault(nft_said); return false; }
+	let p = fs.popen(`nft -f ${file} 2>&1`), said = p.read('all');
+	if (p.close() === 0) return true;
+	nft_said = trim(substr(said, 0, 400)); fault('nft: ' + nft_said);
+	return false;
+}
+
+// ---- the record ----------------------------------------------------------------------------------------------------
+const GROUP = { login: 'in', end: 'out', refused: 'refused', admin: 'admin' };
+function clock_set() { return !!fs.access('/var/state/dnsmasqsec'); }     // ntpd has said so since the start
+function note(event, reason, mac, more) {
+	let last = null, t = time();
+	if (event == 'refused') {
+		// the same refusal again within 10 minutes is one entry; and refusals never push out the sign-ins
+		for (let i = length(entries) - 1; i >= 0 && t - entries[i].time < 600; i--)
+			if (entries[i].event == event && entries[i].reason == reason && entries[i].mac == mac && entries[i].name == (more?.name || null)) { last = splice(entries, i, 1)[0]; break; }
+		let n = 0;
+		if (!last) for (let i = length(entries) - 1; i >= 0; i--) if (entries[i].event == event && ++n >= REFUSED_SIZE) splice(entries, i, 1);
+	}
+	push(entries, { time: t, clock: clock_set(), event, reason, mac: mac || null, ip: more?.ip || last?.ip || null, host: more?.host || last?.host || null,
+		kind: more?.kind || null, name: more?.name || null, count: (last?.count || 0) + 1 });
+	if (length(entries) > LOG_SIZE) splice(entries, 0, length(entries) - LOG_SIZE);
+	dirty_log = true;
+	// not for each try of somebody who has to wait: the system log is short
+	if (reason != 'wait') info(`${event} ${reason}${mac ? ' ' + mac : ''}${more?.name ? ' ' + more.name : ''}`);
+}
+
+// ---- the network around it -----------------------------------------------------------------------------------------
+function bridge_ports() { return fs.lsdir(`/sys/class/net/${cfg.bridge}/brif`) || []; }
+function wireless(p) { return !!(fs.access(`/sys/class/net/${p}/phy80211`) || fs.access(`/sys/class/net/${p}/wireless`)); }
+// the computer on the USB cable: the port's parent is on the gadget bus, whatever its name
+function gadget(p) { return !!match(fs.realpath(`/sys/class/net/${p}/device/subsystem`) || '', /\/bus\/gadget$/); }
+function port_kind(p) { return wireless(p) ? 'wifi' : gadget(p) ? 'gadget' : 'wired'; }
+function exempt(p) { let kind = port_kind(p); return kind == 'gadget' || (kind == 'wired' && p in cfg.exempt_ports); }
+function surroundings() {
+	let n = { mac: read(`/sys/class/net/${cfg.bridge}/address`) || '00:00:00:00:00:00', own4: [], own6: [], ip4: null, ip6: null, exempt: [], ports: [] };
+	let best = 0;
+	for (let a in (rtnl.request(C.RTM_GETADDR, C.NLM_F_DUMP, {}) || [])) {
+		if (a.dev != cfg.bridge || !a.address) continue;
+		let ip = split(a.local || a.address, '/')[0];
+		if (index(ip, ':') < 0) { push(n.own4, ip); n.ip4 ??= ip; continue; }
+		if (a.flags & (C.IFA_F_TENTATIVE | C.IFA_F_DADFAILED)) continue;
+		push(n.own6, ip);
+		// where port 80 and names go: an address a browser can write (fe80:: needs a zone), and one that stays
+		let worth = match(ip, /^fe[89ab]/) ? 1 : a.flags & C.IFA_F_DEPRECATED ? 2 : match(ip, /^f[cd]/) ? 4 : 3;
+		if (worth > best) { best = worth; n.ip6 = ip; }
+	}
+	n.own4 = sort(uniq(n.own4)); n.own6 = sort(uniq(n.own6)); n.ip6 ??= 'fe80::1';
+	for (let p in bridge_ports()) push(exempt(p) ? n.exempt : n.ports, p);
+	// a port that sleeps keeps its limits; one that is there but not in the bridge is somebody else's (MU300's wlan0
+	// joined to another network)
+	for (let p in known) if (!(p in n.ports) && !(p in n.exempt) && !fs.access('/sys/class/net/' + p)) push(n.ports, p);
+	sort(n.ports); sort(n.exempt);
+	return n;
+}
+function neighbours() {
+	return filter([ ...(rtnl.request(C.RTM_GETNEIGH, C.NLM_F_DUMP, { family: C.AF_INET }) || []), ...(rtnl.request(C.RTM_GETNEIGH, C.NLM_F_DUMP, { family: C.AF_INET6 }) || []) ],
+		n => n.dev == cfg.bridge && n.lladdr && n.dst && n.lladdr != '00:00:00:00:00:00');
+}
+// mac: port, for what the bridge has heard lately
+function heard() {
+	let out = {};
+	for (let n in (rtnl.request(C.RTM_GETNEIGH, C.NLM_F_DUMP, { family: C.AF_BRIDGE }) || []))
+		if (n.master == cfg.bridge && n.lladdr && !(n.state & C.NUD_PERMANENT)) out[lc(n.lladdr)] = n.dev;
+	return out;
+}
+// the page's visitor, who has just been answered: the neighbour table knows the card behind the address
+function device(ip) {
+	ip = replace(replace(type(ip) == 'string' ? ip : '', /^::ffff:/, ''), /%.*$/, '');
+	if (!length(ip)) return null;
+	let want = iptoarr(ip), mac = null;
+	if (!want) return null;
+	want = join('.', want);
+	for (let n in neighbours()) if (join('.', iptoarr(n.dst) || []) == want) { mac = lc(n.lladdr); break; }
+	let port = mac && heard()[mac];
+	return port ? { mac, port, ip } : null;
+}
+function stations(port) {
+	let list = nl80211.request(W.NL80211_CMD_GET_STATION, C.NLM_F_DUMP, { dev: port }), out = {};
+	if (type(list) != 'array') return null;
+	for (let s in list) if (s.mac) out[lc(s.mac)] = s.sta_info || {};
+	return out;
+}
+function hosts() {
+	let out = {};
+	for (let l in split(fs.readfile('/tmp/dhcp.leases') || '', '\n')) {
+		let f = split(l, ' ');
+		if (length(f) > 3 && f[3] != '*') out[lc(f[1])] = substr(f[3], 0, 64);
+	}
+	return out;
+}
+function about(mac) {
+	let n = filter(neighbours(), x => lc(x.lladdr) == mac), v4 = filter(n, x => index(x.dst, ':') < 0);
+	return { ip: (v4[0] || n[0])?.dst || null, host: hosts()[mac] || null };
+}
+
+// ---- limits, ends, use ---------------------------------------------------------------------------------------------
+function limits(s) { return s.kind == 'user' ? cfg.accounts[s.user] : cfg.guest; }
+function needs_lane(s) { let l = limits(s); return !!(l && (l.down || l.up || l.data)) || cfg.count_use; }
+function expired(a) { return a.until != null && time() >= a.until; }
+// from the sign-in and on the clock that only runs forward; the account's last day is the only wall-clock end
+function set_end(s) {
+	let l = limits(s);
+	s.end = l?.time ? s.start + l.time * 60 + (s.extra || 0) : null; s.why = 'time';
+	if (l?.until != null) {
+		let day = now() + max(0, l.until - time());
+		if (s.end == null || day < s.end) { s.end = day; s.why = 'expired'; }
+	}
+}
+function left(s) { return s.end == null ? null : max(0, s.end - now()); }
+function over(s) { return s.end != null && s.end <= now(); }
+
+// what the kernel has counted in the limited lane
+function read_lane() {
+	if (!limited_on) return;
+	let list = listing('nft -j list table netdev fusion_portal'), quota = {};
+	for (let o in (list || [])) {
+		if (o.quota) quota[o.quota.name] = o.quota;
+		if (o.set?.name in ['up', 'down'])
+			for (let e in (o.set.elem || [])) {
+				let s = sessions[e?.elem?.val], bytes = e?.elem?.counter?.bytes;
+				if (!s?.lane || bytes == null) continue;
+				if (s.kind == 'user' && !cfg.accounts[s.user]?.data) use[s.user] = (use[s.user] || 0) + max(0, bytes - (s[o.set.name] || 0));
+				s[o.set.name] = bytes;
+			}
+	}
+	for (let mac, s in sessions) {
+		let q = s.lane && quota[rules.quota_name(s)];
+		s.over = false;
+		if (!q) continue;
+		s.over = q.used >= q.bytes;
+		if (s.kind == 'user') use[s.user] = q.used;
+	}
+}
+// bytes of one station from its driver; null when the driver has none of its own: SC2355 fills nothing in, and AIC8800
+// gives the whole hotspot's numbers for each station, which the interface's own counters give away
+function driver_use(s) {
+	if (s.wired) return null;
+	const total = d => +read(`/sys/class/net/${s.port}/statistics/${d}_bytes`);
+	let rx = total('rx'), tx = total('tx'), r = nl80211.request(W.NL80211_CMD_GET_STATION, 0, { dev: s.port, mac: s.mac })?.sta_info;
+	let up = r?.rx_bytes64 ?? r?.rx_bytes, down = r?.tx_bytes64 ?? r?.tx_bytes;
+	if (up == null || down == null || (up >= rx && up <= total('rx') && down >= tx && down <= total('tx'))) return null;
+	return { up, down };
+}
+function used(s) {
+	if (s.lane) return { up: s.up || 0, down: s.down || 0 };
+	let d = driver_use(s);
+	if (!d || !s.base) return { up: null, down: null };
+	return { up: max(0, d.up - s.base.up) + (s.up || 0), down: max(0, d.down - s.base.down) + (s.down || 0) };
+}
+function data_left(s) {
+	let l = limits(s);
+	return l?.data ? max(0, l.data * 1000000 - (s.kind == 'user' ? use[s.user] || 0 : (s.up || 0) + (s.down || 0))) : null;
+}
+
+// ---- rules ---------------------------------------------------------------------------------------------------------
+function table_there() { return output('nft list tables bridge') != null && !!match(output('nft list tables') || '', /table bridge fusion_portal/); }
+// { v4: { mac: [ip] }, v6: {...} }: every address a signed-in device has used
+function seen() {
+	let out = { v4: {}, v6: {} };
+	for (let v in [4, 6])
+		for (let o in (listing(`nft -j list set bridge fusion_portal seen${v}`) || []))
+			for (let e in (o.set?.elem || [])) {
+				let c = e?.elem?.val?.concat || e?.val?.concat || e?.concat;
+				if (c) push(out['v' + v][c[0]] ||= [], c[1]);
+			}
+	return out;
+}
+function addresses(mac, list, near) {
+	return uniq([ ...(list.v4[mac] || []), ...(list.v6[mac] || []), ...map(filter(near, n => lc(n.lladdr) == mac), n => n.dst) ]);
+}
+function lane_adds(s, taken) {
+	let l = limits(s) || {}, q = null;
+	if (l.data) {
+		let n = rules.quota_name(s);
+		q = { fresh: !taken[n], limit: l.data * 1000000, used: s.kind == 'user' ? use[s.user] || 0 : (s.up || 0) + (s.down || 0) };
+		taken[n] = true;
+	}
+	return rules.limited_adds(s, l, q);
+}
+// the limited lane exists only while a session needs it: without it no packet of the others is looked at
+function build_lane() {
+	read_lane();
+	let adds = [], taken = {}, n = 0;
+	for (let mac, s in sessions) { s.lane = needs_lane(s); if (s.lane) { n++; push(adds, ...lane_adds(s, taken)); } }
+	if (!n || !length(net.ports)) {
+		if (limited_on && !nft('destroy table netdev fusion_portal\n')) return false;
+		limited_on = null;
+		return true;
+	}
+	if (!nft(rules.limited(net.ports, adds))) return false;
+	limited_on = join(' ', net.ports);
+	return true;
+}
+let watch, listen_port;
+// a session's start or change: limits first, then the gate
+function admit(s) {
+	s.lane = needs_lane(s);
+	let lines = [];
+	if (s.lane) {
+		if (limited_on != join(' ', net.ports)) { if (!build_lane()) return false; }
+		else {
+			let taken = {};
+			for (let mac, o in sessions) if (o !== s && o.lane && limits(o)?.data) taken[rules.quota_name(o)] = true;
+			push(lines, ...rules.limited_drops(s, !taken[rules.quota_name(s)]), ...lane_adds(s, taken));
+		}
+	}
+	push(lines, ...rules.change_gate(s, left(s), cfg.strict));
+	return nft(lines);
+}
+// also at the start of the daemon, over what the kernel still has of the last one: connections of devices that are not
+// signed in any more end here
+function build_gate(lost) {
+	let fresh = lost || !table_there(), list = fresh ? { v4: {}, v6: {} } : seen(), gone = [], all = [], t = now(), near = neighbours();
+	for (let v in ['v4', 'v6']) for (let mac in keys(list[v])) if (!sessions[mac] && (cfg.strict || cfg.trusted[mac] == null || cfg.blocked[mac])) { push(gone, ...addresses(mac, list, near)); delete list[v][mac]; }
+	for (let mac, s in sessions) push(all, { s, left: left(s) });
+	for (let mac, end in managers) if (end <= t) delete managers[mac];
+	let ok = nft(rules.gate({ bridge: cfg.bridge, mac: net.mac, ip4: net.ip4, own4: net.own4, ip6: net.ip6, own6: net.own6, page: cfg.page, catcher: cfg.catcher,
+		exempt: net.exempt, trusted: filter(keys(cfg.trusted), m => !cfg.blocked[m]), strict: cfg.strict, sessions: all, seen: list,
+		managers: map_values(managers, end => end - t) }));
+	if (ok) {
+		gate_error = null; gated = true;
+		// without a gate until now, anybody's connection may already be in the flowtable: let all of them pass it once
+		if (fresh) cut_all(fault); else if (length(gone)) cut(uniq(gone), fault);
+	}
+	// refused: rules that were there still hold; without them the hotspot is open, and `status` says so
+	else { gate_error = nft_said || 'nft'; gated = !fresh; }
+	return ok;
+}
+function build(lost) {
+	let ok = build_gate(lost);
+	if (!build_lane()) { gate_error ??= nft_said || 'nft'; ok = false; }
+	info(`gate ${gated ? 'on' : 'NOT on'} ${join(' ', net.ports) || 'no port'}, ${length(sessions)} sessions${gate_error ? ', error' : ''}`);
+	return ok;
+}
+
+// ---- state kept on the flash ---------------------------------------------------------------------------------------
+function write(name, value) {
+	let file = `${DIR}/${name}`, text = sprintf('%J\n', value);
+	if (fs.writefile(file + '.new', text) == length(text) && fs.chmod(file + '.new', 0600) && fs.rename(file + '.new', file)) return true;
+	fault('cannot write ' + file); fs.unlink(file + '.new');
+	return false;
+}
+function save() {
+	read_lane();
+	let t = now(), out = { format: 1, ports: known, use, again: {}, rest: {}, tokens: [], sessions: [] };
+	for (let mac, s in sessions)
+		push(out.sessions, { mac, kind: s.kind, user: s.user, port: s.port, wired: s.wired, age: t - s.start, extra: s.extra || 0, up: s.lane ? s.up : 0, down: s.lane ? s.down : 0 });
+	for (let mac, end in again) if (end > t) out.again[mac] = end - t;
+	for (let mac, r in rest) if (r.end > t) out.rest[mac] = { ...r, start: t - r.start, end: r.end - t };
+	for (let k in tokens) if (k.end > t) push(out.tokens, { hash: k.hash, user: k.user, left: k.end - t });
+	write('state.json', out);
+	if (dirty_log && write('log.json', entries)) dirty_log = false;
+	saved = { at: t, use: { ...use } };
+	for (let mac, s in sessions) if (s.kind == 'guest') saved.use[mac] = (s.up || 0) + (s.down || 0);
+}
+function stored(name) { try { return json(fs.readfile(`${DIR}/${name}`) || 'null'); } catch (e) { fault(`${name} is unreadable, starting without it`); return null; } }
+function restore() {
+	let o = stored('state.json'), l = stored('log.json'), t = now();
+	entries = type(l) == 'array' ? filter(l, e => type(e) == 'object' && type(e.time) == 'int') : [];
+	if (o?.format !== 1) return;
+	known = filter(type(o.ports) == 'array' ? o.ports : [], p => conf.whole(p, /^[A-Za-z0-9_.:-]{1,15}$/));
+	for (let user, n in (o.use || {})) if (cfg.accounts[user] && n > 0) use[user] = int(n);
+	for (let mac, n in (o.again || {})) again[mac] = t + n;
+	for (let mac, r in (o.rest || {})) rest[mac] = { ...r, start: t - r.start, end: t + r.end };
+	for (let k in (o.tokens || [])) if (cfg.accounts[k.user] && k.left > 0 && cfg.remember) push(tokens, { hash: k.hash, user: k.user, end: t + k.left });
+	for (let s in (o.sessions || [])) {
+		let mac = conf.good_mac(s.mac), l = s.kind == 'user' ? cfg.accounts[s.user] : cfg.guest;
+		if (!mac || !l || !cfg.enabled) continue;
+		// strict: nobody can say that the station behind this address is still the same one
+		if (cfg.strict) {
+			let start = t - s.age;
+			if (s.kind == 'guest' && l.again && l.time) rest[mac] = { start, extra: s.extra || 0, up: int(s.up || 0), down: int(s.down || 0), end: start + l.time * 60 + (s.extra || 0) };
+			note('end', 'restart', mac, { kind: s.kind, name: s.user });
+			continue;
+		}
+		s = { mac, kind: s.kind, user: s.user, port: s.port, wired: !!s.wired, start: t - s.age, extra: s.extra || 0, up: int(s.up || 0), down: int(s.down || 0), own_pages: !!l.manage };
+		set_end(s);
+		if (over(s) || cfg.blocked[mac] || (s.kind == 'user' && !l.enabled)) { note('end', over(s) ? s.why : 'account', mac, { kind: s.kind, name: s.user }); continue; }
+		sessions[mac] = s;
+	}
+}
+// how long the state on the flash may lag: 10 minutes, or a hundredth of a long session, so that an account of 30 days
+// does not write every 10 minutes for nothing
+function save_due() {
+	let next = null;
+	for (let mac, s in sessions) {
+		let l = limits(s), wait = l?.data ? SAVE_EVERY : s.end != null ? max(SAVE_EVERY, int((s.end - s.start) / 100)) : null;
+		if (wait != null && (next == null || saved.at + wait < next)) next = saved.at + wait;
+	}
+	return next;
+}
+function worth_saving() {
+	let t = now();
+	read_lane();
+	for (let mac, s in sessions) {
+		let l = limits(s), n = s.kind == 'user' ? use[s.user] || 0 : (s.up || 0) + (s.down || 0);
+		if (l?.data && n - (saved.use[s.kind == 'user' ? s.user : mac] || 0) >= 100000) return true;
+		if (s.end != null && t - saved.at >= max(SAVE_EVERY, int((s.end - s.start) / 100))) return true;
+	}
+	return false;
+}
+
+// ---- the end of sessions -------------------------------------------------------------------------------------------
+let arm;
+const AWAY = ['time', 'data', 'expired', 'admin', 'account', 'blocked'];
+// list of sessions, one reason. First half: the gate, then what is still running through the flowtable from the addresses
+// at hand
+function shut(list) {
+	let lines = [], near = neighbours(), addrs = [];
+	if (length(filter(list, s => s.lane))) read_lane();
+	for (let s in list) { delete sessions[s.mac]; push(lines, ...rules.close_gate(s, cfg.strict)); push(addrs, ...map(filter(near, n => lc(n.lladdr) == s.mac), n => n.dst)); }
+	if (gated && !nft(lines)) build_gate();
+	cut(uniq(addrs), fault);
+}
+// second half: every other address the device has used, the limits, the record
+function wind_up(list, why) {
+	let lines = [], macs = map(list, s => s.mac), near = neighbours(), t = now(), names = hosts(), list_seen = seen(), addrs = [];
+	for (let mac in macs) { push(addrs, ...addresses(mac, list_seen, near)); push(lines, ...rules.forget_addresses(list_seen, mac)); }
+	addrs = uniq(addrs);
+	cut(addrs, fault);
+	if (length(lines)) nft(lines);
+	if (length(filter(list, s => s.lane))) build_lane();
+	// a packet that was past the gate in that moment can have opened a connection behind our back: once more
+	let second;
+	second = uloop.timer(1000, () => {
+		second.cancel(); second = null;
+		let now_used = {};
+		for (let n in neighbours()) if (sessions[lc(n.lladdr)]) now_used[n.dst] = true;
+		cut(filter(addrs, a => !now_used[a]), fault);
+	});
+	for (let s in list) {
+		if (s.kind == 'guest' && cfg.guest?.again) {
+			if (why in ['time', 'data']) again[s.mac] = t + cfg.guest.again * 60;
+			// leaving and coming back does not start a new period while there is a pause between two
+			else if (s.end != null || cfg.guest.data) rest[s.mac] = { start: s.start, extra: s.extra || 0, up: s.up || 0, down: s.down || 0, end: s.end ?? t + DAY };
+		}
+		if (why != 'logout') ended[s.mac] = why;
+		note('end', why, s.mac, { ip: filter(near, n => lc(n.lladdr) == s.mac && index(n.dst, ':') < 0)[0]?.dst, host: names[s.mac], kind: s.kind, name: s.user });
+		// sent away once, so that it joins again and shows its sign-in page
+		if (why in AWAY && !s.wired) bus.defer('hostapd.' + s.port, 'del_client', { addr: s.mac, reason: 1, deauth: true, ban_time: 0 }, () => null);
+	}
+	if (length(ended) > 500) ended = {};
+}
+function finish(list, why) { if (length(list)) { shut(list); wind_up(list, why); } }
+function end_one(s, why) { finish([s], why); save(); arm(); }
+function due() {
+	if (timer) { timer.cancel(); timer = null; }
+	let by = {};
+	for (let mac, s in sessions) { if (s.why == 'expired') set_end(s); if (over(s)) push(by[s.why] ||= [], s); }
+	for (let why, list in by) finish(list, why);
+	let at = save_due();
+	if (length(by) || (at != null && at <= now() && worth_saving())) save();
+	else if (at != null && at <= now()) saved.at = now();
+	arm();
+}
+arm = function() {
+	if (timer) { timer.cancel(); timer = null; }
+	if (!cfg.enabled) return;
+	let next = save_due();
+	for (let mac, s in sessions) if (s.end != null && (next == null || s.end < next)) next = s.end;
+	// a day at the most: uloop takes milliseconds as a signed 32-bit number, and 25 days are more than that
+	if (next != null) timer = uloop.timer(min(DAY, max(1, next - now())) * 1000 + 100, due);
+};
+// a session that is past its end counts as ended everywhere, whatever the timer does
+function current(mac) {
+	let s = sessions[mac];
+	if (!s) return null;
+	if (s.lane && limits(s)?.data) read_lane();
+	if (over(s)) end_one(s, s.why); else if (s.over) end_one(s, 'data');
+	return sessions[mac] || null;
+}
+
+// ---- the start of sessions -----------------------------------------------------------------------------------------
+function present(s, cache) {
+	let there = s.wired ? null : cache[s.port] ??= stations(s.port) ?? false;
+	if (there) return s.mac in keys(there);
+	return (cache.heard ??= heard())[s.mac] == s.port;
+}
+function begin(d, kind, user, how) {
+	let l = kind == 'user' ? cfg.accounts[user] : cfg.guest, t = now(), wired = !wireless(d.port), others = [];
+	if (!l) return { ok: false, error: kind == 'user' ? 'password' : 'guest' };
+	if (!gated) return { ok: false, error: 'internal' };
+	if (cfg.strict && !wired && !listen_port(d.port)) return { ok: false, error: 'strict' };
+	if (kind == 'user') {
+		if (expired(l)) return { ok: false, error: 'expired' };
+		if (l.data && (use[user] || 0) >= l.data * 1000000) return { ok: false, error: 'data' };
+		for (let mac, s in sessions) if (mac != d.mac && s.kind == 'user' && s.user == user) push(others, s);
+		if (l.devices && length(others) >= l.devices) {
+			// phones change their address: one that is no longer there makes room, the oldest first
+			let cache = {}, away = sort(filter(others, s => !present(s, cache)), (a, b) => a.start - b.start);
+			let surplus = length(others) - l.devices + 1;
+			if (length(away) < surplus) return { ok: false, error: 'devices' };
+			finish(slice(away, 0, surplus), 'limit');
+		}
+	}
+	if (sessions[d.mac]) finish([sessions[d.mac]], 'replaced');
+	let s = { mac: d.mac, kind, user: user || null, port: d.port, wired, start: t, extra: 0, up: 0, down: 0, own_pages: kind == 'user' && l.manage };
+	if (kind == 'guest' && l.again && rest[d.mac]?.end > t) { let r = rest[d.mac]; s.start = r.start; s.extra = r.extra; s.up = r.up; s.down = r.down; }
+	delete rest[d.mac];
+	set_end(s);
+	if (wired) s.plugs = read(`/sys/class/net/${d.port}/carrier_changes`);
+	else if (!needs_lane(s)) s.base = driver_use(s);
+	sessions[d.mac] = s;
+	if (!admit(s)) { delete sessions[d.mac]; nft(rules.close_gate(s, cfg.strict)); build_lane(); return { ok: false, error: 'internal' }; }
+	delete ended[d.mac];
+	note('login', how, d.mac, { ip: d.ip, host: hosts()[d.mac], kind, name: user });
+	save(); arm(); watch();
+	return { ok: true };
+}
+
+// ---- passwords -----------------------------------------------------------------------------------------------------
+function refill() {
+	let t = now(), more = int((t - budget.at) / TRY_EVERY);
+	if (more > 0) { budget.n = min(TRIES, budget.n + more); budget.at = budget.n == TRIES ? t : budget.at + more * TRY_EVERY; }
+}
+function locked(keys) {
+	let t = now(), wait = 0;
+	refill();
+	if (budget.n < 1) wait = max(1, budget.at + TRY_EVERY - t);
+	for (let k in keys) wait = max(wait, (fails[k]?.until || 0) - t);
+	return wait;
+}
+function failed(key, rule) {
+	let t = now(), f = fails[key];
+	if (length(fails) > 1000) for (let k, x in fails) if (x.at + 3600 < t) delete fails[k];
+	if (!f || f.at + 3600 < t) f = fails[key] = { n: 0, until: 0 };
+	f.n++; f.at = t;
+	if (f.n >= rule.free) f.until = t + min(rule.most, rule.first * (1 << min(f.n - rule.free, 6)));
+}
+// runs openssl beside the loop, so that hostapd's questions are answered meanwhile. The password goes through a file only
+// root can read: on a command line every process list shows it. done(lines or null)
+function hash(passwords, salt, done) {
+	let file = `${RUN}/check.${hexenc(random(8))}`, f = fs.open(file, 'w', 0600), text = join('\n', passwords) + '\n', ok = f?.write(text) == length(text);
+	if (!f?.close() || !ok) { fs.unlink(file); fault('no room in ' + RUN); return done(null); }
+	const over = rc => {
+		let out = rc === 0 ? split(read(file + '.out'), '\n') : [];
+		fs.unlink(file); fs.unlink(file + '.out');
+		done(length(out) == length(passwords) && !length(filter(out, h => !conf.good_hash(h))) ? out : null);
+	};
+	if (!uloop.process('/bin/sh', ['-c', `umask 077; exec openssl passwd -6 ${salt ? '-salt ' + salt : ''} -stdin < ${file} > ${file}.out 2>/dev/null`], null, over)) over(-1);
+}
+// one attempt: takes a try first and gives it back when the password was right. verify(done(true, false or null))
+function attempt(d, keys, verify, right, wrong, reply) {
+	let wait = locked(keys);
+	if (wait) { note('refused', 'wait', d.mac, { ip: d.ip }); return reply({ ok: false, error: 'wait', wait }); }
+	if (checking[d.mac] || length(checking) >= CHECKS) return reply({ ok: false, error: 'busy' });
+	let mine = checking[d.mac] = { gone: false };
+	budget.n--;
+	verify(good => {
+		if (checking[d.mac] === mine) delete checking[d.mac];
+		if (good) { budget.n = min(TRIES, budget.n + 1); for (let k in keys) delete fails[k]; }
+		if (good == null) { budget.n = min(TRIES, budget.n + 1); return reply({ ok: false, error: 'internal' }); }
+		// strict: somebody else may have joined with this address while the password was checked
+		if (mine.gone) return reply({ ok: false, error: 'device' });
+		if (good) return reply(right());
+		failed(keys[0], LOCK.device); failed(keys[1], LOCK.account);
+		wrong();
+		let w = locked(keys);
+		reply(w ? { ok: false, error: 'password', wait: w } : { ok: false, error: 'password' });
+	});
+}
+function new_token(user) {
+	let token = hexenc(random(32));
+	push(tokens, { hash: sha256(token), user, end: now() + cfg.remember_days * DAY });
+	let own = filter(tokens, k => k.user == user);
+	if (length(own) > TOKENS) { let old = own[0]; tokens = filter(tokens, k => k !== old); }
+	return token;
+}
+function login(d, user, password, remember, reply) {
+	let a = cfg.accounts[user];
+	if (a && !a.enabled) a = null;
+	let salt = a && conf.whole(a.password, /^\$6\$([^$]+)\$.*$/)?.[1], keys = ['d:' + d.mac, 'u:' + sha256(user)];
+	if (!conf.good_password(password)) password = '-';
+	// a name that does not exist takes as long as a wrong password
+	attempt(d, keys, done => hash([password], salt || 'aaaaaaaaaaaaaaaa', got => done(got ? !!a && got[0] === a.password : null)), () => {
+		// the settings can have changed meanwhile
+		if (cfg.accounts[user]?.password !== a.password || !cfg.accounts[user].enabled) return { ok: false, error: 'password' };
+		let r = begin(d, 'user', user, 'password');
+		if (!r.ok) note('refused', r.error, d.mac, { ip: d.ip, name: user });
+		else if (remember && cfg.remember) { r.token = new_token(user); save(); }
+		return r;
+	}, () => note('refused', 'password', d.mac, { ip: d.ip, name: a ? user : null }), reply);
+}
+function resume(d, token) {
+	let h = conf.whole(token, /^[0-9a-f]{64}$/) ? sha256(token) : null, t = now(), k = cfg.remember && h ? filter(tokens, x => x.hash === h && x.end > t)[0] : null;
+	if (!k || !cfg.accounts[k.user]?.enabled) return { ok: false, error: 'token' };
+	if (sessions[d.mac]) return { ok: true };
+	let r = begin(d, 'user', k.user, 'token');
+	if (!r.ok) { note('refused', r.error, d.mac, { ip: d.ip, name: k.user }); return r; }
+	// a new one at each use; the old one lives a minute longer in case the answer gets lost
+	k.end = min(k.end, t + 60);
+	r.token = new_token(k.user); save();
+	return r;
+}
+// is the device's root password still the one everybody knows? Asked of rpcd, which LuCI asks too; its answer is kept
+// until /etc/shadow changes. Until it is known: 'unknown', and the link stays shut
+function check_root(then) {
+	let st = fs.stat('/etc/shadow'), stamp = st ? `${st.mtime}.${st.size}.${st.inode}` : null;
+	if (root_password.stamp === stamp && root_password.state) return then?.();
+	bus.defer('session', 'login', { username: 'root', password: 'root', timeout: 5 }, (rc, r) => {
+		root_password = { stamp, state: rc == 0 ? 'default' : rc == 6 ? 'own' : null };
+		if (r?.ubus_rpc_session) bus.defer('session', 'destroy', { ubus_rpc_session: r.ubus_rpc_session }, () => null);
+		then?.();
+	});
+}
+function manage(d, password, reply) {
+	check_root(() => {
+		if (root_password.state != 'own') return reply({ ok: false, error: 'default_password' });
+		if (!conf.good_password(password)) password = '-';
+		attempt(d, ['d:' + d.mac, 'm:'], done => bus.defer('session', 'login', { username: 'root', password, timeout: 5 }, (rc, r) => {
+			if (r?.ubus_rpc_session) bus.defer('session', 'destroy', { ubus_rpc_session: r.ubus_rpc_session }, () => null);
+			done(rc == 0 ? true : rc == 6 ? false : null);
+		}), () => {
+			managers[d.mac] = now() + MANAGE;
+			if (!gated || !nft(rules.manage(d.mac, MANAGE))) return { ok: false, error: 'internal' };
+			note('login', 'manage', d.mac, { ip: d.ip, host: hosts()[d.mac], kind: 'manage' });
+			return { ok: true, left: MANAGE };
+		}, () => note('refused', 'manage', d.mac, { ip: d.ip }), reply);
+	});
+}
+
+// ---- strict verification -------------------------------------------------------------------------------------------
+// A station joins under this address: whoever had a session here, this may be somebody else. hostapd asks its subscribers
+// about an association it is going to accept (hostapd.<port>: assoc) and, told to with notify_response, waits up to 100 ms
+// for the answer: the session is gone before the keys are agreed on, which is before the first packet. Not at `auth`: that
+// frame can be sent by anybody, without the hotspot's password. And hostapd-auth's sta_connected comes when the port is
+// open already. The kernel's own station events say it once more and also tell when a station leaves.
+function associated(mac, why) {
+	mac = conf.good_mac(mac);
+	if (!mac) return;
+	if (checking[mac]) checking[mac].gone = true;
+	let s = sessions[mac], later;
+	if (managers[mac]) { delete managers[mac]; nft(rules.manage(mac, 0)); }
+	if (!s) return;
+	shut([s]);
+	later = uloop.timer(1, () => { later.cancel(); later = null; wind_up([s], why); save(); arm(); watch(); });
+}
+const STATION = ['assoc', 'sta-authorized', 'disassoc', 'deauth', 'local-deauth', 'inactive-deauth'];
+// false: this port's hostapd tells us nothing (yet)
+listen_port = function(port) {
+	let w = listening.ports[port] ||= { on: false };
+	if (w.on) return true;
+	w.subscriber ||= bus.subscriber(req => { if (req.type in STATION) associated(req.data?.address, 'reconnect'); return 0; }, () => {
+		// hostapd or this network of it ended, and every association with it
+		w.on = false; info(`strict: ${port} is gone`);
+		let l = filter(values(sessions), s => s.port == port && !s.wired);
+		if (length(l)) { finish(l, 'restart'); save(); arm(); }
+	});
+	w.on = !!w.subscriber.subscribe('hostapd.' + port);
+	if (w.on) { bus.defer('hostapd.' + port, 'notify_response', { notify_response: 1 }, () => null); info(`strict: watching ${port}`); }
+	return w.on;
+};
+function station_event(e) {
+	let mac = lc(e.msg?.mac || ''), s = sessions[mac];
+	if (cfg.strict) return associated(mac, 'reconnect');
+	if (!s || s.wired || !s.base) return;
+	// a driver that counts starts at 0 again with each association; some give the last numbers when the station leaves
+	let i = e.cmd == W.NL80211_CMD_DEL_STATION ? e.msg.sta_info : null, up = i?.rx_bytes64 ?? i?.rx_bytes, down = i?.tx_bytes64 ?? i?.tx_bytes;
+	if (up != null && down != null) { s.up += max(0, up - s.base.up); s.down += max(0, down - s.base.down); }
+	s.base = { up: 0, down: 0 };
+}
+function listen_hostapd() {
+	if (!cfg.enabled || !cfg.strict) {
+		for (let port, w in listening.ports) w.subscriber?.remove();
+		listening.objects?.remove();
+		listening.ports = {}; listening.objects = null;
+		return;
+	}
+	listening.objects ??= bus.listener('ubus.object.add', (ev, msg) => { let m = conf.whole(msg?.path, /^hostapd\.(.+)$/); if (m && wireless(m[1])) listen_port(m[1]); });
+	for (let p in bridge_ports()) if (wireless(p)) listen_port(p);
+}
+
+// ---- changes around it ---------------------------------------------------------------------------------------------
+function same(a, b) { return sprintf('%J', a) == sprintf('%J', b); }
+function look_around() {
+	if (settle) { settle.cancel(); settle = null; }
+	if (!cfg.enabled) return;
+	let n = surroundings(), old = net;
+	if (cfg.strict) listen_hostapd();
+	if (gate_error || !same(n, old)) {
+		net = n; known = uniq([ ...filter(n.ports, p => wireless(p) || p in known) ]);
+		if (gate_error || !same({ ...n, ports: 0 }, { ...old, ports: 0 })) build_gate();
+		// a port that was exempt until now: its running connections have never met the gate
+		if (length(filter(old.exempt || [], p => p in n.ports))) cut_all(fault);
+		// also the first time: at boot there are sessions before there is a port
+		if (length(filter(values(sessions), needs_lane)) && limited_on != join(' ', n.ports)) { build_lane(); watch(); }
+	}
+}
+function link_event(e) {
+	if (cfg.strict) {
+		let out = [];
+		for (let mac, s in sessions)
+			if (s.wired && s.port == e.msg?.dev && read(`/sys/class/net/${s.port}/carrier_changes`) !== s.plugs) push(out, s);
+		if (length(out)) { finish(out, 'link'); save(); arm(); }
+	}
+	settle ??= uloop.timer(200, look_around);
+}
+// nft says when a table goes (firewall stop, restart and `nft flush ruleset` take ours along) and when an allowance is
+// used up. Only the lines that matter; the long form only while somebody has an allowance
+function heard_nft(text) {
+	if (cfg.enabled && match(text, /delete table (bridge|inet) fusion_portal/)) {
+		// at once, without looking first: until it is back the hotspot is open
+		build_gate(true); info('the gate was taken away and is back');
+	}
+	// the limits' table goes and comes with each change of ports too: only a missing one counts
+	if (limited_on && match(text, /delete table netdev fusion_portal/) && !match(output('nft list tables') || '', /table netdev fusion_portal/)) { limited_on = null; build_lane(); }
+	if (match(text, /add quota netdev fusion_portal [^\n]* used /)) {
+		read_lane();
+		let out = filter(values(sessions), s => s.over);
+		if (length(out)) { finish(out, 'data'); save(); arm(); }
+	}
+}
+function hush() {
+	let w = listening.nft;
+	if (!w) return;
+	listening.nft = null;
+	let pid = w.process.pid();
+	w.handle.delete(); w.process.delete(); w.socket.close();
+	system(`kill ${pid} 2>/dev/null`);
+}
+watch = function() {
+	let kind = !cfg.enabled ? null : length(filter(values(sessions), s => s.lane && limits(s)?.data)) ? '' : 'tables';
+	if (listening.nft?.kind === kind || (!listening.nft && kind == null)) return;
+	hush();
+	if (kind == null) return;
+	let ends = pair(SOCK_STREAM), w = { kind, socket: ends[0], rest: '' }, retry;
+	// without our end of the pair, so that it ends with us
+	w.process = uloop.process('/bin/sh', ['-c', `exec nft monitor ${kind} >&${ends[1].fileno()} ${ends[0].fileno()}<&- 2>/dev/null`], null, () => {
+		if (listening.nft !== w) return;
+		// it ended by itself: look after what it would have said, and start it again
+		w.handle.delete(); w.socket.close(); listening.nft = null;
+		retry = uloop.timer(2000, () => {
+			retry.cancel(); retry = null;
+			watch();
+			if (cfg.enabled && !table_there()) build(true);
+			heard_nft('delete table netdev fusion_portal\nadd quota netdev fusion_portal used ');
+		});
+	});
+	ends[1].close();
+	w.handle = uloop.handle(w.socket, () => {
+		let text = w.rest, part, end;
+		while (length(part = w.socket.recv(65536, MSG_DONTWAIT))) text += part;
+		end = rindex(text, '\n') + 1; w.rest = substr(text, end);
+		if (end) heard_nft(substr(text, 0, end));
+	}, uloop.ULOOP_READ);
+	listening.nft = w;
+	fs.writefile(RUN + '/monitor.pid', '' + w.process.pid());
+};
+// one that a crash has left behind: it would only notice at its next line
+function stray() {
+	let pid = conf.whole(read(RUN + '/monitor.pid'), /^[0-9]+$/)?.[0];
+	if (pid && read(`/proc/${pid}/comm`) == 'nft') system(`kill ${pid} 2>/dev/null`);
+}
+function listen_kernel() {
+	if (!cfg.enabled || listening.kernel) return;
+	const when_on = f => e => { if (cfg.enabled) f(e); };
+	listening.kernel = [ rtnl.listener(when_on(link_event), [C.RTM_NEWLINK, C.RTM_DELLINK, C.RTM_NEWADDR, C.RTM_DELADDR], [C.RTNLGRP_LINK, C.RTNLGRP_IPV4_IFADDR, C.RTNLGRP_IPV6_IFADDR]),
+		nl80211.listener(when_on(station_event), [W.NL80211_CMD_NEW_STATION, W.NL80211_CMD_DEL_STATION]) ];
+	if (!listening.kernel[1]) info('no Wi-Fi events');
+}
+
+// ---- settings ------------------------------------------------------------------------------------------------------
+function account_ok(s) { let a = cfg.accounts[s.user]; return a && a.enabled && !expired(a); }
+// the settings have changed: running sessions follow at once
+function apply(old) {
+	if (!cfg.enabled) {
+		if (old.enabled) {
+			let n = length(sessions);
+			for (let mac, s in sessions) note('end', 'off', mac, { kind: s.kind, name: s.user });
+			sessions = {}; managers = {}; gated = false; gate_error = null; limited_on = null;
+			nft(rules.nothing()); save(); note('admin', 'off'); info(`off, ${n} sessions ended`);
+		}
+		listen_hostapd(); watch(); arm();
+		return;
+	}
+	if (!old.enabled) note('admin', 'on');
+	listen_kernel(); listen_hostapd();
+	if (!cfg.remember) tokens = [];
+	tokens = filter(tokens, k => cfg.accounts[k.user]?.enabled);
+	let ends = { account: [], admin: [], blocked: [], restart: [], replaced: [] };
+	for (let mac, s in sessions) {
+		if (cfg.blocked[mac]) push(ends.blocked, s);
+		// exempt from now on: without the limits of its session
+		else if (!cfg.strict && cfg.trusted[mac] != null) push(ends.replaced, s);
+		else if (s.kind == 'user' && !account_ok(s)) push(ends.account, s);
+		else if (s.kind == 'guest' && !cfg.guest) push(ends.admin, s);
+		// from now on a session belongs to an association: these were not watched
+		else if (cfg.strict && old.enabled && !old.strict) push(ends.restart, s);
+	}
+	// what only the old settings let through has to pass the gate again
+	let free = filter(keys(old.trusted || {}), m => cfg.trusted[m] == null || cfg.blocked[m] || (cfg.strict && !old.strict)), narrowed = [];
+	if (old.strict !== cfg.strict && old.enabled) {
+		for (let why, list in ends) if (length(list)) { let was = cfg.strict; cfg.strict = old.strict; finish(list, why); cfg.strict = was; }
+	}
+	else for (let why, list in ends) finish(list, why);
+	let was_exempt = old.enabled ? net.exempt : [];
+	net = surroundings(); known = uniq(filter([ ...net.ports, ...known ], p => p in known || wireless(p)));
+	for (let mac, s in sessions) {
+		let pages = s.kind == 'user' && cfg.accounts[s.user].manage;
+		if (s.own_pages && !pages) push(narrowed, mac);
+		s.own_pages = pages; set_end(s);
+	}
+	let list = seen(), near = neighbours(), addrs = [];
+	for (let mac in [ ...free, ...narrowed ]) push(addrs, ...addresses(mac, list, near));
+	build();
+	if (length(filter(was_exempt, p => p in net.ports))) cut_all(fault); else cut(uniq(addrs), fault);
+	watch(); due(); save();
+}
+function reload() { let old = cfg; cfg = conf.load(fault); apply(old); }
+
+// ---- answers -------------------------------------------------------------------------------------------------------
+function url() { return `http://${net.ip4 || surroundings().ip4 || '192.168.77.1'}:${cfg.page}/`; }
+function limits_view(l) { return { time: l.time, data: l.data, down: l.down, up: l.up }; }
+function form(mac, back) { return substr(sha256(`${secret}|${mac}|${int(now() / 3600) - (back || 0)}`), 0, 32); }
+function client(d) {
+	let mac = d?.mac, t = now(), s = mac && cfg.enabled ? current(mac) : null, free = !cfg.enabled || (d && d.port in net.exempt), l = s && limits(s), u = s ? used(s) : {};
+	let out = { ok: true, mac: mac || null, state: free ? 'open' : !d ? 'none' : cfg.blocked[mac] ? 'blocked' : s ? s.kind : !cfg.strict && cfg.trusted[mac] != null ? 'trusted' : managers[mac] > t ? 'manage' : 'none',
+		name: s?.user || null, since: s ? t - s.start : null, left: s ? left(s) : null, up: u.up ?? null, down: u.down ?? null, data_left: s ? data_left(s) : null,
+		limits: l ? limits_view(l) : null, manage: max(0, (managers[mac] || 0) - t), ended: ended[mac] || null, strict: cfg.strict, remember: cfg.remember, remember_days: cfg.remember_days,
+		guest: !!cfg.guest, guest_limits: cfg.guest ? limits_view(cfg.guest) : null, guest_wait: max(0, (again[mac] || 0) - t), accounts: length(filter(values(cfg.accounts), a => a.enabled)) > 0,
+		manage_open: root_password.state == 'own', title: cfg.title, notice: cfg.notice, lang: cfg.lang, form: mac ? form(mac) : null, url: url() };
+	if (!d && !free) { out.ok = false; out.error = 'device'; }
+	return out;
+}
+function hotspots() { return conf.surroundings(cfg.page, cfg.catcher); }
+function way_in() {
+	if (root_password.state == 'own' || length(filter(values(cfg.accounts), a => a.enabled && a.manage && !expired(a)))) return true;
+	if (!cfg.strict && length(filter(keys(cfg.trusted), m => !cfg.blocked[m]))) return true;
+	return length(filter(bridge_ports(), p => exempt(p))) > 0 || length(cfg.exempt_ports) > 0;
+}
+function status() {
+	let around = hotspots(), usable = filter(values(cfg.accounts), a => a.enabled && !expired(a)), n = { user: 0, guest: 0 }, lanes = { fast: 0, limited: 0 }, sum = { up: 0, down: 0, partial: false };
+	for (let mac in keys(sessions)) current(mac);
+	read_lane();
+	for (let mac, s in sessions) {
+		let u = used(s);
+		n[s.kind]++; lanes[s.lane ? 'limited' : 'fast']++;
+		if (u.up == null) sum.partial = true; else { sum.up += u.up; sum.down += u.down; }
+	}
+	let open = length(filter(around.hotspots, h => h.open)) > 0, w = [], t = now(), wifi = filter(bridge_ports(), p => wireless(p));
+	const warn_if = (when, code) => { if (when) push(w, code); };
+	warn_if(gate_error, 'rules'); warn_if(!around.lan_input, 'lan_input'); warn_if(!length(usable) && !cfg.guest, 'nobody');
+	warn_if(open && !cfg.strict, 'hotspot_open'); warn_if(open && cfg.strict, 'strict_open');
+	warn_if(cfg.enabled && cfg.strict && length(filter(wifi, p => !listening.ports[p]?.on)), 'strict_events');
+	warn_if(!way_in(), 'no_way_in'); warn_if(root_password.state == 'default', 'default_password');
+	warn_if(length(filter(around.hotspots, h => !h.isolate)), 'no_isolation'); warn_if(cfg.strict && length(cfg.trusted), 'strict_trusted'); warn_if(!clock_set(), 'clock');
+	// applied: false between a commit and the reload that procd starts for it, about a second
+	return { ok: true, applied: conf.stamp() === cfg.stamp, enabled: cfg.enabled, gate: !cfg.enabled ? 'off' : gated ? 'on' : 'error', error: gate_error, strict: cfg.strict, remember: cfg.remember, count_use: cfg.count_use, guest: !!cfg.guest,
+		page_port: cfg.page, catch_port: cfg.catcher, url: url(), ports: net.ports || [], online: { total: n.user + n.guest, ...n, manage: length(filter(values(managers), e => e > t)) }, lanes, used: sum,
+		accounts: length(cfg.accounts), enabled_accounts: length(usable), managers: length(filter(usable, a => a.manage)), trusted: length(cfg.trusted), blocked: length(cfg.blocked),
+		lan_input: around.lan_input, default_password: root_password.state == 'default', offload: around.offload, clock: clock_set(), hotspots: around.hotspots, warnings: w };
+}
+function session_list() {
+	let near = neighbours(), names = hosts(), where = heard(), cache = { heard: where }, t = now(), v4 = {}, v6 = {}, out = [], waiting = [];
+	for (let mac in keys(sessions)) current(mac);
+	read_lane();
+	for (let n in near) { let m = lc(n.lladdr); if (index(n.dst, ':') < 0) v4[m] ??= n.dst; else if (!match(n.dst, /^fe[89ab]/)) push(v6[m] ||= [], n.dst); }
+	for (let mac, s in sessions) {
+		let l = limits(s), u = used(s);
+		push(out, { mac, kind: s.kind, name: s.user, ip: v4[mac] || null, ip6: v6[mac] || [], host: names[mac] || null, port: s.port, since: t - s.start, left: left(s), up: u.up, down: u.down,
+			data_left: data_left(s), limit_up: l.up, limit_down: l.down, lane: s.lane ? 'limited' : 'fast', present: present(s, cache), manage: max(0, (managers[mac] || 0) - t) });
+	}
+	const there = mac => where[mac] != null;
+	if (cfg.enabled) for (let mac, port in where)
+		if (port in net.ports && !sessions[mac] && !cfg.blocked[mac] && (cfg.strict || cfg.trusted[mac] == null))
+			push(waiting, { mac, ip: v4[mac] || null, host: names[mac] || null, port, manage: max(0, (managers[mac] || 0) - t) });
+	return { ok: true, sessions: sort(out, (a, b) => a.since - b.since), waiting,
+		trusted: map(keys(cfg.trusted), m => ({ mac: m, name: cfg.trusted[m], active: !cfg.strict && !cfg.blocked[m], present: there(m) })),
+		blocked: map(keys(cfg.blocked), m => ({ mac: m, host: names[m] || null })) };
+}
+function account_list() {
+	read_lane();
+	let online = {}, browsers = {}, t = now();
+	for (let mac, s in sessions) if (s.kind == 'user') online[s.user] = (online[s.user] || 0) + 1;
+	for (let k in tokens) if (k.end > t) browsers[k.user] = (browsers[k.user] || 0) + 1;
+	return { ok: true, accounts: map(values(cfg.accounts), a => ({ name: a.name, enabled: a.enabled, valid_until: a.valid_until, expired: expired(a), time: a.time, data: a.data, down: a.down, up: a.up,
+		devices: a.devices, manage: a.manage, used: use[a.name] || 0, counted: !!(a.data || a.down || a.up || cfg.count_use), online: online[a.name] || 0, tokens: browsers[a.name] || 0 })) };
+}
+function port_list(ip) {
+	let out = [], here = cfg.enabled ? net : surroundings(), d = ip != null ? device(ip) : null;
+	for (let p in sort(bridge_ports())) push(out, { name: p, kind: port_kind(p), up: read(`/sys/class/net/${p}/carrier`) == '1', gated: !exempt(p), exempt: p in cfg.exempt_ports });
+	let r = { ok: true, ports: out, exempt: cfg.exempt_ports };
+	if (ip != null) r.client = d ? { ...d, kind: port_kind(d.port), gated: !exempt(d.port) } : null;
+	return r;
+}
+
+// ---- changes from LuCI ---------------------------------------------------------------------------------------------
+const FIELDS = { enabled: 'bool', manage: 'bool', time: 'int', data: 'int', down: 'int', up: 'int', devices: 'int', valid_until: 'string' };
+// the fields that were given, checked; or { field } with the first bad one
+function account_fields(a) {
+	let v = {};
+	for (let k, kind in FIELDS) {
+		if (a[k] == null) continue;
+		if (type(a[k]) != kind || (kind == 'int' && !conf.good_number(k, a[k])) || (k == 'valid_until' && a[k] !== '' && !conf.day_end(a[k]))) return { field: k };
+		v[k] = a[k];
+	}
+	return { values: v };
+}
+function stored_ok(ok) { if (!ok) return { ok: false, error: 'store' }; reload(); return { ok: true }; }
+// after a new password: whoever is signed in with the old one is not any more
+function forget_account(name, all) {
+	tokens = filter(tokens, k => k.user != name);
+	finish(filter(values(sessions), s => s.kind == 'user' && s.user == name), 'account');
+	if (all) delete use[name];
+	save(); arm(); watch();
+}
+function account_set(a, reply) {
+	let there = conf.good_name(a.name) ? cfg.accounts[a.name] : null, f = account_fields(a);
+	if (!conf.good_name(a.name)) return reply({ ok: false, error: 'name' });
+	if (there && a.create) return reply({ ok: false, error: 'exists' });
+	if (f.field) return reply({ ok: false, error: 'value', field: f.field });
+	if (!there && a.password == null) return reply({ ok: false, error: a.create ? 'value' : 'name', field: 'password' });
+	if (a.password != null && !conf.good_password(a.password)) return reply({ ok: false, error: 'value', field: 'password' });
+	if (!there && length(cfg.accounts) >= conf.MAX.accounts) return reply({ ok: false, error: 'value', field: 'name' });
+	const go = hashed => {
+		// looked up again: the list can have changed while the password was hashed
+		let now_there = cfg.accounts[a.name], v = f.values;
+		if (hashed) v.password = hashed;
+		if (!now_there) { if (!v.password) return reply({ ok: false, error: 'name' }); }
+		let r = stored_ok(conf.store_accounts([ { name: a.name, values: v } ]));
+		if (r.ok) {
+			if (hashed && now_there) forget_account(a.name, false);
+			note('admin', now_there ? 'account_set' : 'account_new', null, { name: a.name });
+		}
+		reply(r);
+	};
+	if (a.password == null) return go(null);
+	hash([a.password], null, h => h ? go(h[0]) : reply({ ok: false, error: 'internal' }));
+}
+function accounts_create(a, reply) {
+	let f = account_fields(a), n = a.count, digits = a.digits ?? 2, size = a.length ?? 10, list = [], number = 1;
+	const LETTERS = 'abcdefghijkmnpqrstuvwxyz23456789';     // 32, so every byte is fair; nothing that looks alike on paper
+	if (f.field) return reply({ ok: false, error: 'value', field: f.field });
+	if (type(n) != 'int' || n < 1 || n > 200 || length(cfg.accounts) + n > conf.MAX.accounts) return reply({ ok: false, error: 'value', field: 'count' });
+	if (!conf.good_name(a.prefix, 24)) return reply({ ok: false, error: 'value', field: 'prefix' });
+	if (digits < 1 || digits > 6) return reply({ ok: false, error: 'value', field: 'digits' });
+	if (size < 6 || size > 64) return reply({ ok: false, error: 'value', field: 'length' });
+	for (; length(list) < n; number++) {
+		let name = a.prefix + sprintf(`%0${digits}d`, number), password = '', bytes = random(size);
+		if (cfg.accounts[name]) continue;
+		for (let i = 0; i < size; i++) password += substr(LETTERS, ord(bytes, i) & 31, 1);
+		push(list, { name, password });
+	}
+	hash(map(list, x => x.password), null, h => {
+		if (!h) return reply({ ok: false, error: 'internal' });
+		if (length(filter(list, x => cfg.accounts[x.name]))) return reply({ ok: false, error: 'exists' });
+		let r = stored_ok(conf.store_accounts(map(list, (x, i) => ({ name: x.name, values: { enabled: true, ...f.values, password: h[i] } }))));
+		if (r.ok) { r.accounts = list; for (let x in list) note('admin', 'account_new', null, { name: x.name }); save(); }
+		reply(r);
+	});
+}
+function change_session(req, f) { let s = current(conf.good_mac(req.args.mac)); return s ? f(s) : { ok: false, error: 'device' }; }
+function change_account(req, f) { let a = conf.good_name(req.args.name) ? cfg.accounts[req.args.name] : null; return a ? f(a) : { ok: false, error: 'name' }; }
+
+// ---- the ubus object -----------------------------------------------------------------------------------------------
+const S = '', I = 0, B = false, ses = { ubus_rpc_session: S };
+// an answer that comes later: the caller waits, the loop does not
+function later(req, f) { req.defer(); f(r => { if (req) req.reply(r); req = null; }); }
+function page(req, f, protect) {
+	if (!cfg.enabled) return { ok: false, error: 'off' };
+	let d = device(req.args.ip);
+	if (!d) return { ok: false, error: 'device' };
+	if (d.port in net.exempt) return { ok: false, error: 'off' };
+	// 'f' was in the page this device was shown within the last hours: no other site can send the form for it
+	if (protect && !(req.args.form in [form(d.mac), form(d.mac, 1), form(d.mac, 2)])) return { ok: false, error: 'form' };
+	if (cfg.blocked[d.mac]) { note('refused', 'blocked', d.mac, { ip: d.ip }); return { ok: false, error: 'blocked' }; }
+	if (!cfg.strict && cfg.trusted[d.mac] != null) return { ok: false, error: 'off' };
+	if (type(f) == 'function') return f(d);
+}
+const methods = {
+	client: { args: { ip: S }, call: req => { check_root(); return client(device(req.args.ip)); } },
+	login: { args: { ip: S, user: S, password: S, remember: B, form: S }, call: req => page(req, d => {
+		later(req, reply => login(d, trim(req.args.user ?? ''), req.args.password ?? '', !!req.args.remember, reply)); }, true) },
+	resume: { args: { ip: S, token: S }, call: req => page(req, d => resume(d, req.args.token)) },
+	guest: { args: { ip: S, form: S }, call: req => page(req, d => {
+		let wait = max(0, (again[d.mac] || 0) - now());
+		if (!cfg.guest) return { ok: false, error: 'guest' };
+		if (wait) { note('refused', 'again', d.mac, { ip: d.ip, kind: 'guest' }); return { ok: false, error: 'again', wait }; }
+		return sessions[d.mac]?.kind == 'guest' ? { ok: true } : begin(d, 'guest', null, 'guest');
+	}, true) },
+	manage: { args: { ip: S, password: S, form: S }, call: req => page(req, d => { later(req, reply => manage(d, req.args.password ?? '', reply)); }, true) },
+	logout: { args: { ip: S, form: S, forget: S }, call: req => page(req, d => {
+		let h = conf.whole(req.args.forget, /^[0-9a-f]{64}$/) ? sha256(req.args.forget) : null, s = sessions[d.mac];
+		if (h) tokens = filter(tokens, k => k.hash !== h);
+		if (managers[d.mac]) { delete managers[d.mac]; nft(rules.manage(d.mac, 0)); }
+		if (s) end_one(s, 'logout');
+		return { ok: true };
+	}, true) },
+
+	status: { args: ses, call: req => { later(req, reply => check_root(() => reply(status()))); } },
+	sessions: { args: ses, call: () => session_list() },
+	accounts: { args: ses, call: () => account_list() },
+	ports: { args: { ip: S, ...ses }, call: req => port_list(req.args.ip) },
+	log: { args: { limit: I, filter: S, ...ses }, call: req => {
+		let n = min(LOG_SIZE, max(1, req.args.limit ?? LOG_SIZE)), want = req.args.filter ?? 'all', out = [];
+		for (let i = length(entries) - 1; i >= 0 && length(out) < n; i--) { let g = GROUP[entries[i].event]; if (want == 'all' || g == want) push(out, { ...entries[i], group: g }); }
+		return { ok: true, entries: out };
+	} },
+	disconnect: { args: { mac: S, ...ses }, call: req => change_session(req, s => { end_one(s, 'admin'); return { ok: true }; }) },
+	extend: { args: { mac: S, seconds: I, ...ses }, call: req => change_session(req, s => {
+		let n = req.args.seconds;
+		if (type(n) != 'int' || n < 60 || n > 31536000 || s.end == null) return { ok: false, error: 'value', field: 'seconds' };
+		s.extra = (s.extra || 0) + n; set_end(s);
+		if (!admit(s)) return { ok: false, error: 'internal' };
+		note('admin', 'extend', s.mac, { kind: s.kind, name: s.user }); save(); arm();
+		return { ok: true, left: left(s) };
+	}) },
+	block: { args: { mac: S, on: B, ...ses }, call: req => {
+		let mac = conf.good_mac(req.args.mac), on = req.args.on;
+		if (!mac || type(on) != 'bool') return { ok: false, error: 'value', field: mac ? 'on' : 'mac' };
+		let r = stored_ok(conf.store_blocked(mac, on));
+		if (r.ok) { if (on && managers[mac]) { delete managers[mac]; nft(rules.manage(mac, 0)); } note('admin', on ? 'block' : 'unblock', mac, about(mac)); }
+		return r;
+	} },
+	account_set: { args: { name: S, password: S, enabled: B, manage: B, create: B, valid_until: S, time: I, data: I, down: I, up: I, devices: I, ...ses }, call: req => { later(req, reply => account_set(req.args, reply)); } },
+	account_delete: { args: { name: S, ...ses }, call: req => change_account(req, a => {
+		forget_account(a.name, true);
+		let r = stored_ok(conf.delete_account(a.name));
+		if (r.ok) note('admin', 'account_delete', null, { name: a.name });
+		return r;
+	}) },
+	account_password: { args: { name: S, password: S, ...ses }, call: req => {
+		if (!conf.good_name(req.args.name) || !cfg.accounts[req.args.name]) return { ok: false, error: 'name' };
+		later(req, reply => account_set({ name: req.args.name, password: req.args.password ?? '' }, reply));
+	} },
+	accounts_create: { args: { count: I, prefix: S, digits: I, length: I, enabled: B, manage: B, valid_until: S, time: I, data: I, down: I, up: I, devices: I, ...ses }, call: req => { later(req, reply => accounts_create(req.args, reply)); } },
+	reset_use: { args: { name: S, ...ses }, call: req => change_account(req, a => {
+		read_lane(); delete use[a.name];
+		// the kernel's allowance object starts again from what stands here
+		for (let mac, s in sessions) if (s.user == a.name) { s.over = false; s.up = s.down = 0; }
+		if (limited_on) { let was = limited_on; limited_on = null; if (!build_lane()) limited_on = was; }
+		note('admin', 'reset_use', null, { name: a.name }); save();
+		return { ok: true };
+	}) },
+	revoke_tokens: { args: { name: S, ...ses }, call: req => change_account(req, a => {
+		let n = length(tokens);
+		tokens = filter(tokens, k => k.user != a.name);
+		note('admin', 'revoke', null, { name: a.name }); save();
+		return { ok: true, count: n - length(tokens) };
+	}) },
+	clear_log: { args: ses, call: () => { entries = []; note('admin', 'clear_log'); save(); return { ok: true }; } },
+
+	// the init script's: settings changed, the time was set, about to stop
+	reload: { args: {}, call: () => { reload(); return { ok: true }; } },
+	clock: { args: {}, call: () => { if (cfg.enabled) { for (let mac, s in sessions) set_end(s); due(); } return { ok: true }; } },
+	save: { args: {}, call: () => { save(); return { ok: true }; } }
+};
+
+// ---- start ---------------------------------------------------------------------------------------------------------
+openlog('fusion-portal', LOG_PID, LOG_DAEMON);
+uloop.init();
+for (let d in [RUN, DIR]) fs.mkdir(d, 0700);
+secret = read(RUN + '/secret');
+if (length(secret) != 64) { secret = hexenc(random(32)); fs.writefile(RUN + '/secret', secret); fs.chmod(RUN + '/secret', 0600); }
+bus = connect(null, 5);
+if (!bus) die('no ubus');
+cfg = conf.load(fault);
+stray(); restore();
+if (cfg.enabled) {
+	listen_kernel(); listen_hostapd();
+	net = surroundings(); known = uniq([ ...known, ...filter(net.ports, p => wireless(p)) ]);
+	build(); watch(); due();
+}
+else nft(rules.nothing());
+if (!bus.publish('fusion.portal', methods)) die('fusion.portal is taken');
+check_root();
+function leave() { save(); hush(); uloop.end(); }
+uloop.signal('SIGTERM', leave); uloop.signal('SIGINT', leave);
+uloop.run();

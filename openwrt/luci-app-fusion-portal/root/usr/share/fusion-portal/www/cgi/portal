@@ -1,0 +1,148 @@
+#!/usr/bin/ucode
+// The sign-in page: a CGI of the page's own uhttpd, as nobody. It shows what the daemon says and passes on what people
+// type; every decision is the daemon's. No script and no file from elsewhere, so it works in the small windows in which
+// phones and computers show such pages. Whatever comes from people or settings goes through esc().
+import { stdin } from 'fs';
+import { connect } from 'ubus';
+import { TEXTS } from 'fusion-portal.texts';
+
+const env = getenv(), COOKIE = 'fusion_portal';
+let bus = connect(null, 20), ip = env.REMOTE_ADDR, path = env.PATH_INFO || '/', query = env.QUERY_STRING || '';
+
+function esc(s) { return replace('' + (s ?? ''), /[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]); }
+function whole(s, re) { let m = match(s, re); return m && m[0] === '' + s ? m : null; }
+function ask(method, args) { return bus?.call('fusion.portal', method, { ip, ...(args || {}) }) || { ok: false, error: 'internal' }; }
+function send(status, kind, body, more) {
+	print(`Status: ${status}\r\nContent-Type: ${kind}\r\nContent-Length: ${length(body)}\r\nCache-Control: no-store\r\nX-Frame-Options: DENY\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: same-origin\r\n` +
+		`Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'\r\n${join('', map(more || [], h => h + '\r\n'))}\r\n`, body);
+	exit(0);
+}
+function go(where, more) { send('303 See Other', 'text/plain', '', [ 'Location: ' + where, ...(more || []) ]); }
+function decode(s) { return replace(replace(s, /\+/g, ' '), /%[0-9A-Fa-f][0-9A-Fa-f]/g, x => chr(hex(substr(x, 1)))); }
+function form() {
+	let n = whole(env.CONTENT_LENGTH, /^[0-9]{1,5}$/) ? int(env.CONTENT_LENGTH, 10) : 0, out = {};
+	if (n < 1 || n > 4096) return out;
+	for (let part in split(stdin.read(n) || '', '&')) { let kv = split(part, '=', 2); if (length(kv) == 2) out[decode(kv[0])] ??= decode(kv[1]); }
+	return out;
+}
+function cookie() {
+	for (let part in split(env.HTTP_COOKIE || '', ';')) { let kv = split(trim(part), '=', 2); if (kv[0] == COOKIE && whole(kv[1], /^[0-9a-f]{64}$/)) return kv[1]; }
+	return null;
+}
+function set_cookie(value, seconds) { return `Set-Cookie: ${COOKIE}=${value}; Max-Age=${seconds}; Path=/; HttpOnly; SameSite=Strict`; }
+
+let c = ask('client'), t;
+if (c.error == 'internal') c = { ok: false, error: 'internal', state: 'none' };
+{
+	let lang = c.lang in ['zh', 'en', 'tr'] ? c.lang : null;
+	for (let want in split(lc(env.HTTP_ACCEPT_LANGUAGE || ''), ',')) lang ??= { zh: 'zh', en: 'en', tr: 'tr' }[substr(trim(want), 0, 2)];
+	t = TEXTS[lang ??= 'en']; t.lang = { zh: 'zh-CN', en: 'en', tr: 'tr' }[lang];
+}
+function duration(n) {
+	n = int(n);
+	if (n < 60) return sprintf(t.s, max(1, n));
+	let m = int((n + 59) / 60), d = int(m / 1440), h = int(m % 1440 / 60), out = [];
+	if (d) push(out, sprintf(t.d, d));
+	if (h) push(out, sprintf(t.h, h));
+	if (m % 60 && !d) push(out, sprintf(t.m, m % 60));
+	return join(' ', out);
+}
+function size(n) { return n >= 1000000000 ? sprintf('%.2f GB', n / 1000000000.0) : sprintf('%.1f MB', n / 1000000.0); }
+function rate(k) { return k >= 1000 ? sprintf(k % 1000 ? '%.1f Mbit/s' : '%.0f Mbit/s', k / 1000.0) : sprintf('%d kbit/s', k); }
+
+const STYLE = `:root{color-scheme:light dark;--bg:#f2f4f7;--card:#fff;--text:#1c1f24;--muted:#5b6470;--line:#c9ced6;--brand:#1f6feb;--bad:#b3261e;--badbg:#fdecea}
+@media(prefers-color-scheme:dark){:root{--bg:#14171b;--card:#1f242a;--text:#e9ecef;--muted:#a3acb6;--line:#46505b;--brand:#3b82f6;--bad:#ffb4ab;--badbg:#4a1f1c}}
+*{box-sizing:border-box}body{margin:0;padding:24px 16px;background:var(--bg);color:var(--text);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans",sans-serif;-webkit-text-size-adjust:100%}
+main{max-width:380px;margin:4vh auto 0;padding:24px;background:var(--card);border-radius:14px;box-shadow:0 1px 3px rgba(0,0,0,.12)}
+h1{margin:0 0 12px;font-size:1.3rem;line-height:1.35;overflow-wrap:anywhere}p{margin:0 0 14px;overflow-wrap:anywhere}.n{white-space:pre-line;color:var(--muted)}
+label{display:block;margin:0 0 4px;font-size:.9rem;color:var(--muted)}input:not([type=checkbox]){display:block;width:100%;min-height:46px;margin:0 0 14px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:transparent;color:inherit;font:inherit}
+input:focus-visible,button:focus-visible,a:focus-visible{outline:3px solid var(--brand);outline-offset:2px}
+.c{display:flex;gap:10px;align-items:center;margin:0 0 14px;color:var(--text)}.c input{width:20px;height:20px;margin:0;flex:none}
+button,.b{display:block;width:100%;min-height:46px;padding:11px 16px;border:1px solid var(--brand);border-radius:10px;background:#1f6feb;color:#fff;font:inherit;font-weight:600;text-align:center;text-decoration:none;cursor:pointer}
+.g button,.s{background:transparent;color:var(--text);border-color:var(--line)}.o{margin:14px 0;text-align:center;color:var(--muted)}.h{margin:8px 0 0;font-size:.85rem;color:var(--muted);text-align:center}
+.e{padding:10px 12px;border-radius:10px;background:var(--badbg);color:var(--bad)}dl{display:grid;grid-template-columns:auto 1fr;gap:6px 16px;margin:0 0 18px}dt{color:var(--muted)}dd{margin:0;text-align:right;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+footer{max-width:380px;margin:14px auto 0;text-align:center;font-size:.85rem}footer a{color:var(--muted);display:inline-block;padding:10px}`;
+
+function button(action, label, cls, fields) {
+	return `<form method="post" action="/${action}"${cls ? ` class="${cls}"` : ''}><input type="hidden" name="form" value="${esc(c.form)}">${fields || ''}<button>${esc(label)}</button></form>`;
+}
+function field(id, label, more) { return `<label for="${id}">${esc(label)}</label><input id="${id}" name="${id}" maxlength="128" required ${more}>`; }
+function alert(text) { return text ? `<p class="e" role="alert">${esc(text)}</p>` : ''; }
+function show(body, more, foot, head) {
+	send('200 OK', 'text/html; charset=utf-8', `<!doctype html><html lang="${t.lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">${head || ''}<title>${esc(c.title || t.title)}</title><style>${STYLE}</style></head><body><main>${body}</main>${foot || ''}</body></html>`, more);
+}
+function error_text(r, root) {
+	if (!r || r.ok) return null;
+	let code = r.error == 'password' && root ? 'root' : r.error, text = code in keys(t.error) ? t.error[code] : t.error.internal;
+	if (r.wait && code in ['password', 'root']) text += ' ' + sprintf(t.error.wait, duration(r.wait));
+	return text && match(text, /%s/) && code in ['wait', 'again'] ? sprintf(text, duration(r.wait || 60)) : text;
+}
+const NOTICE = c.notice ? `<p class="n">${esc(c.notice)}</p>` : '';
+
+function manage_page(problem) {
+	if (c.manage > 0)
+		show(`<h1>${esc(t.manage)}</h1><p>${esc(sprintf(t.managing, duration(c.manage)))}</p><p><a class="b" href="http://${esc(replace(env.HTTP_HOST || '', /:[0-9]+$/, ''))}/">${esc(t.go)}</a></p>${button('logout', t.stop, 'g')}`, null, `<footer><a href="/">${esc(t.back)}</a></footer>`);
+	show(`<h1>${esc(t.manage)}</h1>${alert(problem)}<p class="n">${esc(t.manage_text)}</p>` +
+		button('manage', t.open, null, field('password', t.root_password, 'type="password" autocomplete="off"')), null, `<footer><a href="/">${esc(t.back)}</a></footer>`);
+}
+function page(problem, more) {
+	let foot = `<footer><a href="/manage">${esc(t.manage)}</a></footer>`;
+	if (c.state in ['trusted', 'open']) show(`<h1>${esc(t.free)}</h1><p>${esc(t.free_text)}</p>`, more, c.state == 'open' ? '' : foot);
+	if (c.state == 'blocked') show(`<h1>${esc(t.blocked)}</h1><p>${esc(t.blocked_text)}</p>`, more);
+	if (c.state in ['user', 'guest']) {
+		let rows = [ [ t.user, c.state == 'user' ? c.name : t.as_guest ], [ t.left, c.left == null ? t.no_limit : duration(c.left) ] ], l = c.limits || {};
+		if (c.data_left != null) push(rows, [ t.data, size(c.data_left) ]);
+		if (c.up != null) push(rows, [ t.used, size(c.up + c.down) ]);
+		if (l.down || l.up) push(rows, [ t.speed, `\u2193 ${l.down ? rate(l.down) : t.no_limit} \u2191 ${l.up ? rate(l.up) : t.no_limit}` ]);
+		show(`<h1>${esc(t.online)}</h1>${alert(problem)}${NOTICE}<dl>${join('', map(rows, r => `<dt>${esc(r[0])}</dt><dd>${esc(r[1])}</dd>`))}</dl>${button('logout', t.sign_out, 'g')}`, more, foot);
+	}
+	problem ??= c.ended ? t.ended[c.ended] : null;
+	let body = `<h1>${esc(c.title || t.title)}</h1>${alert(problem)}${NOTICE}`;
+	if (c.accounts) body += button('login', t.sign_in, null, field('user', t.user, 'autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false"') + field('password', t.password, 'type="password" autocomplete="current-password"') +
+		(c.remember ? `<label class="c"><input type="checkbox" name="remember" value="1">${esc(t.remember)}</label>` : ''));
+	if (c.guest) {
+		body += (c.accounts ? `<p class="o">${esc(t.or)}</p>` : '') + button('guest', t.guest, c.accounts ? 'g' : null);
+		if (c.guest_limits?.time) body += `<p class="h">${esc(sprintf(t.guest_time, duration(c.guest_limits.time * 60)))}</p>`;
+	}
+	if (!c.accounts && !c.guest && c.ok) body += `<p>${esc(t.nobody)}</p>`;
+	if (c.strict) body += `<p class="h">${esc(t.strict)}</p>`;
+	show(body, more, foot);
+}
+
+// by address only: a name that somebody points at this router (DNS rebinding) gets no page and no answer to a form
+let by_address = whole(env.HTTP_HOST, /^([0-9]{1,3}(\.[0-9]{1,3}){3}|\[[0-9A-Fa-f:.]+\])(:[0-9]{1,5})?$/);
+
+if (env.REQUEST_METHOD == 'POST') {
+	let origin = env.HTTP_ORIGIN, from = env.HTTP_REFERER, own = `http://${env.HTTP_HOST}`, f = form(), r, token = cookie();
+	if (!by_address || (origin != null ? origin !== own : from != null && index(from, own + '/') != 0)) send('403 Forbidden', 'text/plain', 'Forbidden\n');
+	if (path == '/login') r = ask('login', { user: f.user ?? '', password: f.password ?? '', remember: f.remember == '1', form: f.form ?? '' });
+	else if (path == '/guest') r = ask('guest', { form: f.form ?? '' });
+	else if (path == '/manage') r = ask('manage', { password: f.password ?? '', form: f.form ?? '' });
+	else if (path == '/logout') r = ask('logout', { form: f.form ?? '', ...(token ? { forget: token } : {}) });
+	else send('404 Not Found', 'text/plain', 'Not found\n');
+	// a page of its own after a form, so that a reload does not send the password again
+	if (r.ok) go(path == '/manage' ? '/manage' : '/', r.token ? [ set_cookie(r.token, (c.remember_days || 30) * 86400) ] : path == '/logout' && token ? [ set_cookie('', 0) ] : null);
+	c = ask('client'); c.state ??= 'none';
+	if (path == '/manage') manage_page(error_text(r, true));
+	page(error_text(r));
+}
+if (!(env.REQUEST_METHOD in ['GET', 'HEAD'])) send('405 Method Not Allowed', 'text/plain', '', [ 'Allow: GET, HEAD, POST' ]);
+if (path == '/api') {      // RFC 8908
+	let o = { captive: c.state in ['none', 'manage', 'blocked'], 'user-portal-url': c.url };
+	if (c.left != null) o['seconds-remaining'] = c.left;
+	if (c.data_left != null) o['bytes-remaining'] = c.data_left;
+	send('200 OK', 'application/captive+json', sprintf('%J', o));
+}
+if (!by_address && c.url) go(c.url);
+if (path == '/manage' && c.ok && !(c.state in ['open', 'blocked'])) manage_page(null);
+if (c.remember && c.state in ['none', 'manage'] && path != '/manage') {
+	let token = cookie();
+	if (token) {
+		let r = ask('resume', { token });
+		if (r.ok) go('/', r.token ? [ set_cookie(r.token, (c.remember_days || 30) * 86400) ] : null);
+		page(r.error == 'token' ? null : error_text(r), r.error == 'token' ? [ set_cookie('', 0) ] : null);
+	}
+	// a browser that was sent here by another site keeps a strict cookie back: ask once more from this page
+	if (query != 'again') show(`<p><a href="/?again">${esc(t.sign_in)}</a></p>`, null, null, '<meta http-equiv="refresh" content="0;url=/?again">');
+}
+page(c.ok ? null : error_text(c));

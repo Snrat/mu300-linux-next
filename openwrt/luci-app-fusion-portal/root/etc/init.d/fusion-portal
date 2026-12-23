@@ -1,0 +1,95 @@
+#!/bin/sh /etc/rc.common
+# Before the firewall and the network: the gate is there when the hotspot comes up.
+START=18
+# After wpad (K21), which ends the hotspot, and before umount (K90): what is saved here still reaches the flash.
+STOP=88
+USE_PROCD=1
+EXTRA_COMMANDS="forget"
+EXTRA_HELP="	forget          Before a removal: open the hotspot, switch off, forget the sessions, keep accounts and settings"
+
+SHARE=/usr/share/fusion-portal
+RUN=/var/run/fusion-portal
+ACL=/usr/share/acl.d/fusion-portal.json
+
+port() { # port VALUE USUAL: as the daemon reads it
+	case $1 in ''|*[!0-9]*) echo $2 ;; *) [ $1 -ge 1024 ] && [ $1 -lt 65535 ] && echo $1 || echo $2 ;; esac
+}
+# The page's own web server, so that strangers cannot take LuCI's connections; as nobody, who may only call the page's
+# methods (acl.d). It answers every request on the second port itself, without a process per probe: go to the page.
+page() {
+	local page catcher
+	config_get page main page_port
+	config_get catcher main catch_port
+	page=$(port "$page" 8880) catcher=$(port "$catcher" 8881)
+	cat > $RUN/pages.json.new <<-J
+	{ "request": [
+		[ "if", [ "eq", "SERVER_PORT", "$catcher" ],
+			[ "if", [ "regex", "SERVER_ADDR", "^(::ffff:)?[0-9.]+\$" ],
+				[ "redirect", "http://%SERVER_ADDR%:$page/", 302, "Found" ],
+				[ "redirect", "http://[%SERVER_ADDR%]:$page/", 302, "Found" ] ],
+			[ "if", [ "regex", "REQUEST_URI", "^/(login|guest|manage|logout|api)?([?].*)?\$" ],
+				[ "rewrite", "/cgi/portal%REQUEST_URI%" ] ] ] ] }
+	J
+	mv $RUN/pages.json.new $RUN/pages.json
+	procd_open_instance page
+	procd_set_param command /usr/sbin/uhttpd -f -h $SHARE/www -r portal -x /cgi -H $RUN/pages.json \
+		-n 6 -W 2 -N 200 -t 20 -T 15 -k 0 -D -S \
+		-p 0.0.0.0:$page -p "[::]:$page" -p 0.0.0.0:$catcher -p "[::]:$catcher"
+	procd_set_param file $RUN/pages.json
+	procd_set_param user nobody
+	procd_set_param respawn 3600 5 0
+	procd_set_param stderr 1
+	procd_close_instance
+}
+start_service() {
+	local enabled
+	mkdir -p $RUN && chmod 755 $RUN
+	mkdir -p $RUN/private && chmod 700 $RUN/private
+	# ubusd reads acl.d at its start and when told to: once after the installation, and when an update changes the file
+	cmp -s $ACL $RUN/acl || { kill -HUP $(pidof ubusd) 2>/dev/null && cp $ACL $RUN/acl; }
+	config_load fusion_portal
+	config_get_bool enabled main enabled 0
+	# also while switched off: LuCI asks it for accounts, ports and warnings
+	procd_open_instance gate
+	procd_set_param command /usr/libexec/fusion-portald
+	# back after a second: without it nobody watches the stations (strict verification)
+	procd_set_param respawn 3600 1 0
+	procd_set_param stderr 1
+	procd_close_instance
+	[ "$enabled" = 1 ] && page
+	return 0
+}
+service_triggers() {
+	procd_add_reload_trigger fusion_portal
+}
+# the daemon reads the settings again and keeps the sessions; the page's server follows the switch and the ports
+reload_service() {
+	start
+	ubus -t 10 call fusion.portal reload >/dev/null 2>&1
+}
+stop_service() {
+	ubus -t 5 call fusion.portal save >/dev/null 2>&1
+	return 0
+}
+# A wanted stop opens the hotspot. A crash does not: the rules stay and procd starts the daemon again. Neither does a
+# restart, where the new rules take the place of the old ones in one step, nor a shutdown.
+service_stopped() {
+	local t pid n=0
+	[ -n "$KEEP_GATE" ] && return 0
+	# first the daemon, which would put the tables back and which writes its state when it ends
+	while ubus list fusion.portal >/dev/null 2>&1 && [ $n -lt 6 ]; do sleep 1; n=$((n+1)); done
+	# the daemon's listener on nft, if the daemon could not end it
+	read -r pid 2>/dev/null < $RUN/private/monitor.pid && [ "$(cat /proc/$pid/comm 2>/dev/null)" = nft ] && kill $pid
+	for t in bridge inet netdev; do nft destroy table $t fusion_portal 2>/dev/null; done
+	return 0
+}
+restart() { KEEP_GATE=1; stop "$@"; start "$@"; }
+shutdown() { KEEP_GATE=1; stop; }
+forget() {
+	# apk's own script has stopped it already, about which procd complains
+	stop 2>/dev/null
+	uci -q set fusion_portal.main.enabled=0 && uci -q commit fusion_portal
+	rm -f /etc/fusion-portal/state.json /etc/fusion-portal/log.json
+	rm -rf $RUN
+	return 0
+}
