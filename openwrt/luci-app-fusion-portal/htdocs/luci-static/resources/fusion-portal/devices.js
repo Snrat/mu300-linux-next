@@ -34,9 +34,12 @@ function extend(ctx, s) {
 			return A.extend(s.mac, minutes * 60);
 		}}).then(done(ctx, 'extended'));
 }
+// the device this page is open on: blocking it is no use to anybody, and cutting it off needs a word about the way back
+function own(ctx, s) { return !!ctx.me && ctx.me.mac === s.mac; }
 function disconnect(ctx, s) {
-	return P.ask(t('disconnect_title'), called(s) + '\n' + t(s.kind === 'user' ? 'disconnect_user' : 'disconnect_guest'), {ok: t('disconnect'), danger: true,
-		accept: function() { return A.disconnect(s.mac); }}).then(done(ctx, 'disconnected'));
+	var mine = own(ctx, s), run = function() { return A.disconnect(s.mac); };
+	return P.ask(t('disconnect_title'), called(s) + '\n' + t(s.kind === 'user' ? 'disconnect_user' : 'disconnect_guest') + (mine ? '\n' + P.say('own_device', P.wayBack(ctx.state)) : ''), {ok: t('disconnect'), danger: true,
+		accept: function() { return mine ? ctx.leave(run) : run(); }}).then(done(ctx, 'disconnected'));
 }
 function block(ctx, mac, name) {
 	return P.ask(t('block_title'), name + '\n' + t('block_text'), {ok: t('block'), danger: true, accept: function() { return A.block(mac, true); }}).then(done(ctx, 'blocked'));
@@ -46,6 +49,7 @@ function blockOther(ctx) {
 	return P.dialog({title: t('block_title'), ok: t('block'), danger: true, body: P.field(t('mac'), input, t('block_text')), accept: function() {
 		var mac = A.mac(input.value);
 		if (!mac) throw P.refuse('mac', input);
+		if (own(ctx, {mac: mac})) throw P.refuse('own_block', input);
 		return A.block(mac, true);
 	}}).then(done(ctx, 'blocked'));
 }
@@ -58,7 +62,7 @@ function signedIn(ctx, s) {
 	var used = s.up == null && s.down == null ? '-' : '↓ ' + P.bytes(s.down) + '  ↑ ' + P.bytes(s.up);
 	return el('div', {'class': 'fp-item'}, [
 		el('div', null, [
-			el('div', {'class': 'fp-name'}, [el('span', null, title(s)), P.badge(t(s.kind === 'user' ? 'kind_user' : 'kind_guest'), s.kind === 'user' ? 'brand' : ''),
+			el('div', {'class': 'fp-name'}, [el('span', null, title(s)), P.badge(t(s.kind === 'user' ? 'kind_user' : 'kind_guest'), s.kind === 'user' ? 'brand' : ''), own(ctx, s) ? P.badge(t('own_badge'), 'brand') : null,
 				s.lane === 'fast' ? P.badge(t('lane_fast'), 'good') : s.lane === 'limited' ? P.badge(t('lane_limited')) : null, managing(s), s.present === false ? P.badge(t('absent')) : null]),
 			el('div', {'class': 'fp-sub'}, [s.kind === 'user' ? s.host : null, s.ip || (s.ip6 || [])[0], s.mac, s.port].filter(Boolean).join(' · '))]),
 		el('div', {'class': 'fp-facts'}, [
@@ -68,13 +72,13 @@ function signedIn(ctx, s) {
 		el('div', {'class': 'fp-actions'}, [
 			s.left == null ? null : P.button(t('extend'), function() { return extend(ctx, s); }, null, {'data-fp': 'extend ' + s.mac}),
 			P.button(t('disconnect'), function() { return disconnect(ctx, s); }, null, {'data-fp': 'disconnect ' + s.mac}),
-			P.button(t('block'), function() { return block(ctx, s.mac, called(s)); }, 'warn', {'data-fp': 'block ' + s.mac})])]);
+			own(ctx, s) ? null : P.button(t('block'), function() { return block(ctx, s.mac, called(s)); }, 'warn', {'data-fp': 'block ' + s.mac})])]);
 }
 function waiting(ctx, s) {
 	return el('div', {'class': 'fp-item'}, [
-		el('div', null, [el('div', {'class': 'fp-name'}, [el('span', null, s.host || t('unnamed_device')), managing(s)]), el('div', {'class': 'fp-sub'}, [s.ip, s.mac, s.port].filter(Boolean).join(' · '))]), el('div'),
+		el('div', null, [el('div', {'class': 'fp-name'}, [el('span', null, s.host || t('unnamed_device')), own(ctx, s) ? P.badge(t('own_badge'), 'brand') : null, managing(s)]), el('div', {'class': 'fp-sub'}, [s.ip, s.mac, s.port].filter(Boolean).join(' · '))]), el('div'),
 		el('div', {'class': 'fp-actions'}, [ctx.settings.strict ? null : P.button(t('exempt'), function() { return exempt(ctx, s); }, null, {'data-fp': 'exempt ' + s.mac}),
-			P.button(t('block'), function() { return block(ctx, s.mac, called(s)); }, 'warn', {'data-fp': 'block ' + s.mac})])]);
+			own(ctx, s) ? null : P.button(t('block'), function() { return block(ctx, s.mac, called(s)); }, 'warn', {'data-fp': 'block ' + s.mac})])]);
 }
 
 function create(ctx) {

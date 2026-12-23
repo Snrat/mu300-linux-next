@@ -847,7 +847,8 @@ function hotspots() { return conf.surroundings(cfg.page, cfg.catcher); }
 function way_in() {
 	if (root_password.state == 'own' || length(filter(values(cfg.accounts), a => a.enabled && a.manage && !expired(a)))) return true;
 	if (!cfg.strict && length(filter(keys(cfg.trusted), m => !cfg.blocked[m]))) return true;
-	return length(filter(bridge_ports(), p => exempt(p))) > 0 || length(cfg.exempt_ports) > 0;
+	// (the USB port to a computer is always there: it leads back only when there is a computer on it)
+	return length(cfg.exempt_ports) > 0 || length(filter(bridge_ports(), p => port_kind(p) == 'gadget' && read(`/sys/class/net/${p}/carrier`) == '1')) > 0;
 }
 function status() {
 	let around = hotspots(), usable = filter(values(cfg.accounts), a => a.enabled && !expired(a)), n = { user: 0, guest: 0 }, lanes = { fast: 0, limited: 0 }, sum = { up: 0, down: 0, partial: false };

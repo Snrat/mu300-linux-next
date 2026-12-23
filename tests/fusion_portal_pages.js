@@ -47,7 +47,7 @@ class Node {
 }
 const document = {body: new Node('body'), head: new Node('head'), documentElement: new Node('html'), activeElement: null, hidden: false, createElement: tag => new Node(tag), createTextNode: text => new Node(null, text),
 	getElementById: id => document.body.all(n => n.id === id)[0] || document.head.all(n => n.id === id)[0] || null, querySelector: s => document.body.querySelector(s), addEventListener() {}, removeEventListener() {}};
-const L = {env: {lang: 'zh-cn'}}, toasts = [], downloads = [];
+const L = {env: {lang: 'zh-cn'}, url: (...parts) => '/cgi-bin/luci/' + parts.join('/')}, toasts = [], downloads = [];
 const window = {location: {hostname: '192.168.77.1', hash: ''}, history: {replaceState() {}}, addEventListener() {}, removeEventListener() {}, crypto: globalThis.crypto, isSecureContext: false};
 class Blob { constructor(parts) { this.text = parts.join(''); } }
 const URL = {createObjectURL: blob => { downloads.push(blob.text); return 'blob:'; }, revokeObjectURL() {}};
@@ -167,6 +167,10 @@ async function api() {
 	mock = Mock.create('offline');
 	assert.equal(await code(A.status()), 'unavailable'); assert.equal(A.offline().enabled, false);
 	assert.equal(A.pageUrl(), 'http://192.168.77.1:8880/');
+	// behind the gate: said as what it is, not as a service that does not run
+	mock = Mock.create('default'); mock.broken = true;
+	assert.equal(await code(A.status()), 'unreachable'); assert.equal(await code(A.settings()), 'unreachable'); assert.equal(await code(A.disconnect('4e:00:00:00:00:01')), 'unreachable');
+	assert.throws(() => A.offline(Object.assign(new Error(), {code: 'unreachable'})), {code: 'unreachable'}); assert.equal(A.offline(Object.assign(new Error(), {code: 'unavailable'})).offline, true);
 }
 function wording() {
 	// the daemon's contract: every code it can send has a text in every language
@@ -208,4 +212,77 @@ async function pages() {
 		view.unload();
 	}
 }
-(async () => { texts(); csv(); imports(); rules(); await api(); wording(); await pages(); console.log('ok'); })().catch(e => { console.error(e); process.exit(1); });
+/* The administrator's own device: what would cut it off is asked first, and nothing is said that is not so. */
+async function open(scenario, name) {
+	const View = load('view.fusion-portal.main');
+	L.env.lang = 'en'; mock = Mock.create(scenario); document.body.replaceChildren(); window.location.hash = name === 'page' ? '#guests' : '#page';
+	const view = {...View}, root = await view.render(await view.load());
+	document.body.append(root); root.all(n => n.id === 'fp-tab-' + name)[0].click(); await wait(5);
+	const panel = () => root.all(n => n.id === 'fp-panel-' + name)[0], dialog = () => document.body.querySelector('.fp-dialog');
+	const find = (where, text, tag) => where.all(n => (tag || ['BUTTON', 'A']).includes(n.tagName) && n.textContent === text)[0];
+	return {view, root, panel, dialog, find, tab: async other => { root.all(n => n.id === 'fp-tab-' + other)[0].click(); await wait(5); },
+		press: async (where, text) => { find(where, text).click(); await wait(5); }, tick: async (where, text, on) => {
+			const input = where.all(n => n.tagName === 'LABEL' && n.textContent === text)[0].querySelector('input'); input.checked = on; await input.fire('change'); await where.fire('change'); await wait(5); return input; },
+		submit: async form => { await form.fire('submit'); await wait(5); }, boxes: () => dialog().querySelectorAll('input').map(i => i.checked)};
+}
+async function own() {
+	const stored = () => sent('uci', 'commit').length;
+	const turnOn = async scenario => { const p = await open(scenario, 'overview'), s = p.panel().all(n => n.getAttribute && n.getAttribute('role') === 'switch')[0]; s.checked = true; s.fire('change'); await wait(10); return p; };
+	// only this phone and the default password: the exemption is offered ticked, with or without a computer on the cable
+	for (const scenario of ['weak', 'lockout']) {
+		const p = await turnOn(scenario), notice = () => p.dialog().all(n => n.className && n.className.startsWith('fp-notice') && n.textContent.includes('exempt this device'))[0];
+		assert.deepEqual(p.boxes(), [true, true], scenario); assert.equal(notice().className, 'fp-notice warn'); assert.ok(p.find(p.dialog(), 'Change password').getAttribute('href').endsWith('/admin/system/admin/password'));
+		await p.tick(p.dialog(), 'Exempt this device', false); assert.equal(notice().className, 'fp-notice bad', 'without it');
+		await p.submit(p.dialog()); assert.match(p.root.textContent, /Sign-in is on.*the only way back to this page is a computer on the USB cable/); assert.ok(!/sign in with an account that may manage/.test(p.root.textContent), 'no account may');
+	}
+	// strict verification exempts nobody: not switched on, and why
+	let p = await turnOn('locked'); assert.equal(p.boxes().length, 0); assert.match(p.dialog().textContent, /could not get back.*Change the administrator password first/); assert.ok(!/exempt this device/.test(p.dialog().textContent));
+	await p.submit(p.dialog()); assert.equal(stored(), 0); assert.equal(mock.main.enabled, '0');
+	// with a password of its own the page says how to come back
+	p = await turnOn('off'); assert.match(p.dialog().textContent, /tap “Manage this device”/); assert.deepEqual(p.boxes(), [false, true]);
+	// strict verification from an exempt phone: the exemption stops with it, and there is no other way in
+	p = await open('exempted', 'settings'); await p.tick(p.panel().querySelectorAll('form')[0], 'Strict verification', true); p.panel().querySelectorAll('form')[0].fire('submit'); await wait(5);
+	assert.match(p.dialog().textContent, /could not get back to this page/); await p.submit(p.dialog()); assert.equal(stored(), 0, 'nothing is stored'); assert.match(p.panel().textContent, /Unsaved changes/);
+	// removing its own exemption is asked about, another one's is not
+	p = await open('exempted', 'settings'); const items = () => p.panel().querySelectorAll('.fp-item');
+	const row = text => items().filter(n => n.textContent.includes(text))[0];
+	p.find(row('phone'), 'Remove').click(); await wait(5); assert.match(p.dialog().textContent, /on this device/); await p.press(p.dialog(), 'Cancel'); assert.equal(mock.trusted.length, 2);
+	p.find(row('TV'), 'Remove').click(); await wait(20); assert.equal(p.dialog(), null); assert.equal(mock.trusted.length, 1);
+	p.find(row('phone'), 'Remove').click(); await wait(5); await p.submit(p.dialog()); await wait(5); assert.equal(mock.trusted.length, 0); assert.match(p.root.textContent, /has to sign in again/);
+	// strict verification with a way back: asked, then stored without waiting for an answer that cannot come
+	p = await open('own', 'settings'); await p.tick(p.panel().querySelectorAll('form')[0], 'Strict verification', true); p.panel().querySelectorAll('form')[0].fire('submit'); await wait(5);
+	assert.match(p.dialog().textContent, /has to sign in again after this.*tap “Manage this device”/); p.dialog().fire('submit'); await wait(20); assert.equal(mock.main.strict, '1'); assert.match(p.root.textContent, /This device has to sign in again/);
+	// in the list it is marked, and cannot be blocked by mistake
+	p = await open('own', 'devices'); let mine = p.panel().querySelectorAll('.fp-item').filter(n => n.textContent.includes('4e:00:00:00:00:01'))[0];
+	assert.ok(mine.textContent.includes('This device')); assert.equal(p.find(mine, 'Block'), undefined); assert.equal(p.panel().querySelectorAll('.fp-badge').filter(n => n.textContent === 'This device').length, 1);
+	await p.press(p.panel(), 'Block by MAC address'); p.dialog().querySelector('input').value = '4E:00:00:00:00:01'; await p.submit(p.dialog()); assert.match(p.dialog().textContent, /the device you are using/); assert.equal(sent('fusion.portal', 'block').length, 0);
+	await p.press(p.dialog(), 'Cancel'); p.find(mine, 'Disconnect').click(); await wait(5); assert.match(p.dialog().textContent, /on this device/); mock.broken = true; await p.submit(p.dialog()); await wait(5);
+	assert.match(p.root.textContent, /has to sign in again/, 'the answer did not arrive: done all the same');
+	// the account it is here by
+	for (const [button, method] of [['Delete', 'account_delete'], ['Password', 'account_password']]) {
+		p = await open('own', 'accounts'); const account = text => p.panel().querySelectorAll('.fp-item').filter(n => n.textContent.includes(text))[0];
+		p.find(account('mehmet'), button).click(); await wait(5); assert.ok(!/with this account/.test(p.dialog().textContent)); await p.press(p.dialog(), 'Cancel');
+		p.find(account('anna'), button).click(); await wait(5); assert.match(p.dialog().textContent, /with this account/); await p.submit(p.dialog()); await wait(5); assert.equal(sent('fusion.portal', method).length, 1); assert.match(p.root.textContent, /has to sign in again/);
+	}
+	p = await open('own', 'accounts'); let toggle = p.panel().querySelectorAll('input').filter(n => n.getAttribute('data-fp') === 'on anna')[0]; toggle.checked = false; toggle.fire('change'); await wait(10);
+	assert.match(p.dialog().textContent, /Disable account anna\?/); await p.press(p.dialog(), 'Cancel'); assert.equal(toggle.checked, true); assert.equal(sent('fusion.portal', 'account_set').length, 0);
+	// nothing is asked when sign-in is off, or by somebody at the computer on the cable
+	p = await open('usb', 'settings'); await p.tick(p.panel().querySelectorAll('form')[0], 'Strict verification', true); p.panel().querySelectorAll('form')[0].fire('submit'); await wait(400); assert.equal(p.dialog(), null); assert.equal(mock.main.strict, '1');
+	// nor on a port that the switch-on dialog has exempted a moment ago
+	p = await turnOn('wired'); assert.deepEqual(p.boxes(), [true, true]); p.dialog().fire('submit'); await wait(400); assert.deepEqual(mock.main.exempt_port, ['eth9', 'eth1']);
+	await p.tab('settings'); const form = p.root.all(n => n.id === 'fp-panel-settings')[0].querySelectorAll('form')[0]; await p.tick(form, 'Strict verification', true); form.fire('submit'); await wait(400); assert.equal(p.dialog(), null); assert.equal(mock.main.strict, '1');
+	// the half hour of "Manage this device" is over: the last state stays, with what to do, and no word of a service that does not run
+	p = await open('default', 'overview'); mock.broken = true; await p.tab('devices'); await p.tab('overview');
+	assert.match(p.root.textContent, /cannot reach the back-office.*the 30 minutes may be over/); assert.ok(!/not running/.test(p.root.textContent)); assert.equal(p.find(p.root, 'Unlock again').getAttribute('href'), 'http://192.168.77.1:8880/manage');
+	assert.equal(p.panel().all(n => n.getAttribute && n.getAttribute('role') === 'switch')[0].checked, true, 'the switch is where it was');
+	mock.broken = false; await p.tab('devices'); assert.ok(!/cannot reach/.test(p.root.textContent), 'and gone when it is over');
+	const View = load('view.fusion-portal.main'); mock = Mock.create('default'); mock.broken = true; assert.match((await {...View}.render(await View.load())).textContent, /cannot reach the back-office/);
+	// every tab points to its panel, and only when there is one
+	p = await open('default', 'overview'); const strip = () => p.root.all(n => n.getAttribute && n.getAttribute('role') === 'tab').map(n => n.getAttribute('aria-controls')).filter(Boolean);
+	assert.deepEqual(strip(), ['fp-panel-overview', 'fp-panel-page']); await p.tab('log'); assert.deepEqual(strip(), ['fp-panel-overview', 'fp-panel-log', 'fp-panel-page']);
+	// guests with a limit that the service could not read
+	p = await open('default', 'guests'); assert.ok(!/cannot be read/.test(p.panel().textContent));
+	mock = Mock.create('default'); const real = mock.call; mock.call = (o, m, a) => { const r = real.call(mock, o, m, a); if (m === 'status') r.guest = false; return r; };
+	document.body.replaceChildren(); const v = {...View}; window.location.hash = '#guests'; assert.match((await v.render(await v.load())).textContent, /limits for guests cannot be read/);
+}
+(async () => { texts(); csv(); imports(); rules(); await api(); wording(); await pages(); await own(); console.log('ok'); })().catch(e => { console.error(e); process.exit(1); });

@@ -32,12 +32,23 @@ function people(name) {
 		log: [entry(20, 'login', 'guest', 'in', {kind: 'guest', host: 'Galaxy-S25'}), entry(95, 'refused', 'password', 'refused', {name: 'anna', host: 'Pixel-8', count: 6}), entry(300, 'login', 'password', 'in', {kind: 'user', name: '前台小王', host: 'iPhone', mac: mac(2)}),
 			entry(900, 'admin', 'account_set', 'admin', {name: 'mehmet', mac: null, ip: null}), entry(4000, 'end', 'time', 'out', {kind: 'guest', mac: mac(7)}), entry(90000, 'end', 'reconnect', 'out', {kind: 'user', name: 'anna'}), entry(99999, 'login', 'token', 'in', {name: 'anna', clock: false})]};
 }
+/* The administrator's own device, 4e:00:00:00:00:20 on the hotspot unless said otherwise, in the scenarios
+ *   lockout   sign-in off, nothing else: default password, no account that may manage, no computer on the USB cable
+ *   weak      the same with a computer on the USB cable, and an encrypted hotspot
+ *   locked    the same with strict verification on, which exempts no device
+ *   exempted  sign-in on, and the only way in is that this device is exempt
+ *   own       signed in as anna, who may manage
+ * and mock.broken = true: from now on this browser is behind the gate. */
 function create(scenario, lag) {
-	const name = scenario || 'default', d = people(name), calls = [];
-	const main = {'.name': 'main', '.type': 'portal', enabled: name === 'off' || name === 'lockout' ? '0' : '1', strict: name === 'strict' ? '1' : '0', remember: name === 'strict' ? '1' : '0', remember_days: '30', count_use: '0', title: '', notice: '', lang: 'auto',
+	const name = scenario || 'default', d = people(name), calls = [], weak = ['lockout', 'weak', 'locked', 'exempted'].includes(name), ME = name === 'own' ? '4e:00:00:00:00:01' : '4e:00:00:00:00:20';
+	if (weak) d.accounts.forEach(a => { a.manage = false; });
+	if (name === 'own') d.sessions[0].manage = 0;
+	let broken = false;
+	const main = {'.name': 'main', '.type': 'portal', enabled: ['off', 'lockout', 'weak', 'locked'].includes(name) ? '0' : '1', strict: name === 'strict' || name === 'locked' ? '1' : '0', remember: name === 'strict' ? '1' : '0', remember_days: '30', count_use: '0', title: '', notice: '', lang: 'auto',
 		guest: name === 'empty' ? '0' : '1', guest_time: '120', guest_data: '0', guest_down: '0', guest_up: '0', guest_again: '0', exempt_port: ['eth9']};
 	if (name === 'hostile') Object.assign(main, {title: HOSTILE, notice: HOSTILE + '\n<script>window.pwned=1</script>'});
 	let trusted = name === 'empty' ? [] : [{'.name': 'cfg0a', '.type': 'trusted', '.index': 1, mac: '4e:00:00:00:00:0a', name: name === 'hostile' ? HOSTILE : 'TV'}];
+	if (name === 'exempted') trusted.push({'.name': 'cfg0b', '.type': 'trusted', '.index': 2, mac: ME, name: 'phone'});
 	const wifi = {isolate: false, open: name === 'open' || name === 'lockout'};
 	const staged = {fusion_portal: [], wireless: name === 'staged' ? [['set', 'default_radio0', 'key', 'x']] : []};
 	let added = 0;
@@ -59,12 +70,13 @@ function create(scenario, lag) {
 	let behind = 0;
 	const portal = {
 		status() {
-			const warnings = [], managers = d.accounts.filter(a => a.enabled && a.manage).length, usable = d.accounts.filter(a => a.enabled && !a.expired).length, weak = name === 'lockout';
+			const warnings = [], managers = d.accounts.filter(a => a.enabled && a.manage).length, usable = d.accounts.filter(a => a.enabled && !a.expired).length;
 			if (name === 'error') warnings.push('rules');
 			if (name === 'closed') warnings.push('lan_input');
 			if (!usable && !on('guest')) warnings.push('nobody');
 			if (wifi.open) warnings.push(on('strict') ? 'strict_open' : 'hotspot_open');
-			if (weak) warnings.push('no_way_in', 'default_password');
+			if (weak && name !== 'weak' && (on('strict') || !trusted.some(x => x.mac === ME))) warnings.push('no_way_in');
+			if (weak) warnings.push('default_password');
 			if (!wifi.isolate) warnings.push('no_isolation');
 			if (on('strict') && trusted.length) warnings.push('strict_trusted');
 			if (name === 'hostile') warnings.push(HOSTILE);
@@ -80,8 +92,8 @@ function create(scenario, lag) {
 		log: a => ({ok: true, entries: d.log.slice(0, a.limit || 500)}),
 		ports: a => {
 			const free = [].concat(main.exempt_port || []), wired = {name: 'eth1', kind: 'wired', up: true, gated: !free.includes('eth1'), exempt: free.includes('eth1')};
-			const client = name === 'wired' ? {ip: a.ip, mac: '4e:00:00:00:00:21', port: 'eth1', kind: 'wired', gated: wired.gated} : name === 'usb' ? {ip: a.ip, mac: '4e:00:00:00:00:22', port: 'usb0', kind: 'gadget', gated: false} : {ip: a.ip, mac: '4e:00:00:00:00:20', port: 'wlan0', kind: 'wifi', gated: true};
-			return {ok: true, ports: [{name: 'wlan0', kind: 'wifi', up: true, gated: true, exempt: false}, {name: 'usb0', kind: 'gadget', up: false, gated: false, exempt: false}, wired], exempt: free, client: a.ip ? client : undefined};
+			const client = name === 'wired' ? {ip: a.ip, mac: '4e:00:00:00:00:21', port: 'eth1', kind: 'wired', gated: wired.gated} : name === 'usb' ? {ip: a.ip, mac: '4e:00:00:00:00:22', port: 'usb0', kind: 'gadget', gated: false} : {ip: a.ip, mac: ME, port: 'wlan0', kind: 'wifi', gated: true};
+			return {ok: true, ports: [{name: 'wlan0', kind: 'wifi', up: true, gated: true, exempt: false}, {name: 'usb0', kind: 'gadget', up: name === 'weak' || name === 'usb', gated: false, exempt: false}, wired], exempt: free, client: a.ip ? client : undefined};
 		},
 		disconnect: a => { if (!here(a.mac)) return no('device'); d.sessions.splice(d.sessions.indexOf(here(a.mac)), 1); return {ok: true}; },
 		extend: a => { const s = here(a.mac); if (!s) return no('device'); if (s.left == null || a.seconds < 60) return no('value', {field: 'seconds'}); s.left += a.seconds; note('extend', {mac: a.mac}); return {ok: true, left: s.left}; },
@@ -141,16 +153,18 @@ function create(scenario, lag) {
 			staged[a.config] = []; return {};
 		}
 	};
-	return {calls, data: d, main, scenario: name, get trusted() { return trusted; }, wifi, staged,
+	return {get broken() { return broken; }, set broken(value) { broken = value; }, calls, data: d, main, scenario: name, get trusted() { return trusted; }, wifi, staged,
 		call(object, method, args) {
 			const clean = JSON.parse(JSON.stringify(args || {}));       // undefined does not travel, as on the bus
 			calls.push([object, method, clean]);
+			// what LuCI's request.js says when the gate leads its question to another address
+			if (broken) throw new Error('XHR request aborted by browser');
 			const table = object === 'uci' ? uci : object === 'fusion.portal' && name !== 'offline' ? portal : null;
 			if (!table) throw {code: 'missing'};
 			if (!table[method]) throw new Error(object + ' has no method ' + method);
 			return JSON.parse(JSON.stringify(table[method](clean)));
 		}};
 }
-const api = {create, HOSTILE, SCENARIOS: ['default', 'off', 'empty', 'hostile', 'many', 'strict', 'open', 'lockout', 'error', 'closed', 'wired', 'usb', 'staged', 'readonly', 'offline']};
+const api = {create, HOSTILE, SCENARIOS: ['default', 'off', 'empty', 'hostile', 'many', 'strict', 'open', 'lockout', 'weak', 'locked', 'exempted', 'own', 'error', 'closed', 'wired', 'usb', 'staged', 'readonly', 'offline']};
 if (typeof module === 'object' && module.exports) module.exports = api; else root.FusionPortalMock = api;
 })(typeof window === 'object' ? window : globalThis);

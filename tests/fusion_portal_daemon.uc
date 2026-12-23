@@ -237,6 +237,7 @@ const cases = {
 		let a = w.device(1), f = ip => ({ ip, form: form(ip) });
 		is(w.call('manage', { ...f(a), password: 'root' }).error, 'default_password', 'refused while it is the one everybody knows');
 		has(w.call('status', {}).warnings, /no_way_in.*default_password/, 'and said so');
+		w.write('sys/net/net7/carrier', '1\n'); hasnt(w.call('status', {}).warnings, /no_way_in/, 'a computer on the cable is a way in'); w.write('sys/net/net7/carrier', '0\n');
 		w.root_password = 'mine'; w.write('shadow', 'root:changed:\n'); is(w.call('status', {}).default_password, false, 'noticed');
 		hasnt(w.call('status', {}).warnings, /no_way_in/, 'there is a way in now');
 		is(w.call('manage', { ...f(a), password: 'root' }).error, 'password', 'the old one'); w.rules();

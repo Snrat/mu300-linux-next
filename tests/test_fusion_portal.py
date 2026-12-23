@@ -200,8 +200,8 @@ class Daemon(unittest.TestCase):
         self.play('account_lock')
 
     def test_managing_from_a_phone(self):
-        # no USB port either: the phone is all there is
-        self.play('manage', lambda top: (top / 'sys/net/br-lan/brif/net7').rmdir())
+        # nobody is on the USB cable, whose port is always there: the phone is all there is
+        self.play('manage', lambda top: (top / 'sys/net/net7/carrier').write_text('0\n'))
 
     def test_forms_blocking_and_switching_off(self):
         self.play('forms')

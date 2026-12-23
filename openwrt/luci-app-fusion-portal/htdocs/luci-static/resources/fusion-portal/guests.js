@@ -15,7 +15,10 @@ function create(ctx) {
 		var limits = F.limits({time: s.guest_time, data: s.guest_data, down: s.guest_down, up: s.guest_up});
 		var again = F.amount(s.guest_again, F.TIME, F.MAX.time);
 		again.input.placeholder = t('again_at_once');
-		form = P.form([el('div', {'class': 'fp-switches'}, el('div', null, [on, el('small', {'class': 'fp-hint'}, t('guests_hint'))])), el('br'),
+		form = P.form([
+			// written by hand, a limit that cannot be read: the service lets nobody in rather than everybody without it
+			s.guest && ctx.state.guest === false ? [P.notice('bad', t('guests_unreadable')), el('br')] : null,
+			el('div', {'class': 'fp-switches'}, el('div', null, [on, el('small', {'class': 'fp-hint'}, t('guests_hint'))])), el('br'),
 			el('div', {'class': 'fp-form'}, [limits.nodes, F.labelled(t('again_after'), again, t('again_hint'))])], function() {
 			var v = limits.read();
 			return ctx.save({guest: on.input.checked, guest_time: v.time, guest_data: v.data, guest_down: v.down, guest_up: v.up, guest_again: again.read()});

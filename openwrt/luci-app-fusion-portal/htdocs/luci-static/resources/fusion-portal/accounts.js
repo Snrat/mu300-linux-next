@@ -73,14 +73,29 @@ function secrets(rows, problems) {
 }
 
 /* ---- one account ---- */
+// The name of the account by which this very browser is here, or null: taking that account away takes the browser's way in,
+// which is said first. (Not while the root password has unlocked these pages for it.)
+function mine(ctx) {
+	return ctx.whoami().then(function(me) {
+		if (!me || !ctx.state.enabled) return null;
+		return A.sessions().then(function(r) {
+			var own = (r.sessions || []).filter(function(s) { return s.mac === me.mac && s.kind === 'user' && !(s.manage > 0); })[0];
+			return own ? own.name : null;
+		});
+	});
+}
+function warning(ctx, account, key) { return ctx.mine != null && ctx.mine === account.name ? P.say(key, P.wayBack(ctx.state)) : null; }
+// what the account loses, run in the way that suits this browser
+function taking(ctx, account, run) { return ctx.mine != null && ctx.mine === account.name ? ctx.leave(run) : run(); }
 function edit(ctx, account) {
 	var fresh = !account;
 	account = account || {enabled: true, time: 43200, data: 0, down: 0, up: 0, devices: 0, manage: false, valid_until: null};
 	var name = el('input', {type: 'text', maxlength: A.NAME_MAX, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', value: account.name || '', disabled: !fresh});
 	var secret = fresh ? secretField(password()) : null, until = dateField(account.valid_until);
 	var limits = F.limits(account, {devices: true, days: true});
-	var enabled = P.toggle(t('account_enabled'), account.enabled), manage = P.toggle(t('may_manage'), account.manage);
+	var enabled = P.toggle(t('account_enabled'), account.enabled), manage = P.toggle(t('may_manage'), account.manage), own = fresh ? null : warning(ctx, account, 'own_account_edit');
 	return P.dialog({title: fresh ? t('add_account') : t('edit_account'), wide: true, body: el('div', {'class': 'fp-form'}, [
+		own ? el('div', {'class': 'wide'}, P.notice('warn', own)) : null,
 		P.field(t('name'), name, fresh ? t('name_hint') : null),
 		fresh ? P.field(t('password'), secret.node, t('password_hint'), secret.input) : null,
 		P.field(t('valid_until'), until, t('valid_until_hint')), limits.nodes,
@@ -89,6 +104,7 @@ function edit(ctx, account) {
 			var values = Object.assign({name: fresh ? checkName(name) : account.name, enabled: enabled.input.checked, manage: manage.input.checked,
 				valid_until: readDate(until)}, limits.read());
 			if (fresh && ctx.names && ctx.names.indexOf(values.name) >= 0) throw P.refuse('exists', name);
+			if (own && !(values.enabled && values.manage)) return ctx.leave(function() { return A.accountSet(values, null); });
 			return A.accountSet(values, fresh ? checkPassword(secret.input) : null);
 		}}).then(function(ok) {
 			if (!ok) return;
@@ -97,15 +113,23 @@ function edit(ctx, account) {
 		});
 }
 function newPassword(ctx, account) {
-	var secret = secretField(password());
+	var secret = secretField(password()), own = warning(ctx, account, 'own_account');
 	return P.dialog({title: t('change_password'), ok: t('save'), body: [el('p', null, account.name), P.field(t('new_password'), secret.node, t('password_hint'), secret.input),
-		el('p', {'class': 'fp-sub'}, t('change_password_hint'))],
-		accept: function() { return A.accountPassword(account.name, checkPassword(secret.input)); }})
-		.then(function(ok) { if (ok) { P.toast(t('password_changed'), 'success'); return ctx.refresh(); } });
+		el('p', {'class': 'fp-sub'}, t('change_password_hint')), own ? P.notice('warn', own) : null],
+		accept: function() {
+			var next = checkPassword(secret.input);
+			return taking(ctx, account, function() { return A.accountPassword(account.name, next); });
+		}}).then(function(ok) { if (ok) { P.toast(t('password_changed'), 'success'); return ctx.refresh(); } });
 }
 function remove(ctx, account) {
-	return P.ask(t('delete_account'), account.name + '\n' + t('delete_account_text'), {ok: t('delete'), danger: true, accept: function() { return A.accountDelete(account.name); }})
+	return P.ask(t('delete_account'), [account.name, t('delete_account_text'), warning(ctx, account, 'own_account')].filter(Boolean).join('\n'), {ok: t('delete'), danger: true,
+		accept: function() { return taking(ctx, account, function() { return A.accountDelete(account.name); }); }})
 		.then(function(ok) { if (ok) { P.toast(t('deleted'), 'success'); return ctx.refresh(); } });
+}
+function enable(ctx, account, on) {
+	var run = function() { return A.accountSet({name: account.name, enabled: on}); }, own = on ? null : warning(ctx, account, 'own_account');
+	return !own ? run() : P.ask(fill(t('disable_named'), {name: account.name}), own, {ok: t('disable'), danger: true, accept: function() { return ctx.leave(run); }})
+		.then(function(ok) { if (!ok) throw {silent: true}; });
 }
 
 /* ---- many accounts ---- */
@@ -201,7 +225,7 @@ function row(ctx, a) {
 	var limit = a.data * 1000000, share = limit ? Math.min(100, a.used / limit * 100) : 0;
 	var enabled = P.toggle('', a.enabled, function(on, input) {
 		input.disabled = true;
-		A.accountSet({name: a.name, enabled: on}).then(ctx.refresh, function(error) { input.checked = !on; P.failed(error); }).finally(function() { input.disabled = false; });
+		enable(ctx, a, on).then(ctx.refresh, function(error) { input.checked = !on; P.failed(error); }).finally(function() { input.disabled = false; });
 	}, {'aria-label': fill(t('enable_named'), {name: a.name}), 'data-fp': 'on ' + a.name});
 	return el('div', {'class': 'fp-item'}, [
 		el('div', null, [
@@ -241,9 +265,9 @@ function create(ctx) {
 		el('div', {'class': 'fp-bar'}, [P.button(t('add_account'), function() { return edit(ctx); }, 'on'), P.button(t('create_several'), function() { return several(ctx); }),
 			P.button(t('import'), function() { file.click(); }), P.button(t('export'), function() { exportCsv(data); }), el('div', {'class': 'fp-grow'}, filter), file]),
 		list, P.note(t('csv_hint'))]));
-	return {node: node, load: A.accounts, paint: function(accounts) {
-		data = accounts;
-		ctx.names = accounts.map(function(a) { return a.name; });
+	return {node: node, load: function() { return Promise.all([A.accounts(), mine(ctx)]); }, paint: function(got) {
+		data = got[0]; ctx.mine = got[1];
+		ctx.names = data.map(function(a) { return a.name; });
 		show();
 	}};
 }

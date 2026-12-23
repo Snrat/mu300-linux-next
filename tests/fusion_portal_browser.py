@@ -24,7 +24,7 @@ MODULES = {'view.fusion-portal.main': APP / 'view/fusion-portal/main.js', 'mu300
 # what LuCI's loader does with the 'require' lines, and the few LuCI parts the pages use
 LOADER = r'''
 const query = new URLSearchParams(location.search), loaded = {};
-window.L = {env: {lang: query.get('lang') || 'zh-cn', cgi_base: '/cgi-bin', sessionid: 'x'}, require: () => Promise.resolve({})};
+window.L = {env: {lang: query.get('lang') || 'zh-cn', cgi_base: '/cgi-bin', sessionid: 'x'}, url: (...parts) => '/cgi-bin/luci/' + parts.join('/'), require: () => Promise.resolve({})};
 window._ = text => text;
 window.mock = FusionPortalMock.create(query.get('scenario') || 'default');
 const base = {extend: members => members}, builtin = {baseclass: base, view: base,
@@ -238,13 +238,15 @@ def switching(browser, www, shots):
         assert len(p.calls()) == before, 'a page behind the gate keeps asking'
         if shots:
             p.shot(shots / 'turned-on.png')
-    # with the default password and nothing else to come back with, the exemption is offered ticked
+    # with the default password and nothing else to come back with, the exemption is offered ticked, and it is red without it
     with Page(browser, www, 'lockout', lang='en') as p:
         p.page.locator('#fp-panel-overview .fp-toggle').click()
         text = p.dialog().inner_text()
-        assert 'may not get back' not in text and 'not encrypted' in text
+        assert 'exempt this device, or change the password first' in text and 'not encrypted' in text
+        notice = p.dialog().locator('.fp-notice', has_text='exempt this device')
+        assert 'warn' in notice.get_attribute('class')
         p.dialog().locator('.fp-toggle').first.click()
-        assert 'may not get back' in p.dialog().inner_text()
+        assert 'bad' in notice.get_attribute('class')
         p.dialog().locator('.fp-toggle').first.click()
         assert p.dialog().locator('input[type=checkbox]').first.is_checked()
         if shots:
@@ -295,6 +297,41 @@ def switching(browser, www, shots):
         p.page.click('#fp-panel-settings button[type=submit]')
         p.page.wait_for_selector('.fp-problem:has-text("not applied yet")')
         assert not p.calls('commit') and not p.calls('set')
+    # strict verification exempts nobody: a phone that could not come back is told so, and nothing is switched on
+    with Page(browser, www, 'locked', lang='en') as p:
+        p.page.locator('#fp-panel-overview .fp-toggle').click()
+        assert 'could not get back to this page' in p.dialog().inner_text() and p.dialog().locator('input').count() == 0
+        if shots:
+            p.shot(shots / 'locked.png')
+        p.dialog().locator('button[type=submit]').click()
+        assert not p.calls('commit')
+    # the phone in the administrator's hand: marked, not to be blocked, asked about before it is cut off
+    with Page(browser, www, 'own', lang='en', width=360, height=740) as p:
+        p.tab('devices')
+        mine = p.page.locator('#fp-panel-devices .fp-item', has_text='4e:00:00:00:00:01')
+        assert 'This device' in mine.inner_text() and mine.locator('button', has_text='Block').count() == 0
+        if shots:
+            p.shot(shots / 'own-device.png')
+        p.tab('settings')
+        p.page.locator('.fp-toggle', has_text='Strict verification').click()
+        p.page.locator('#fp-panel-settings button[type=submit]').nth(0).click()
+        assert 'has to sign in again after this' in p.dialog().inner_text()
+        if shots:
+            p.shot(shots / 'own-strict.png')
+        p.page.keyboard.press('Escape')
+        p.page.wait_for_timeout(50)
+        assert not p.calls('commit') and p.page.locator('#fp-panel-settings button[type=submit]').nth(0).is_enabled()
+        p.page.locator('#fp-panel-settings button[type=submit]').nth(0).click()
+        p.dialog().locator('button[type=submit]').click()
+        p.page.wait_for_selector('text=This device has to sign in again')
+    # the half hour of "Manage this device" is over: within one round of questions the page says so
+    with Page(browser, www, lang='en', width=360, height=740) as p:
+        p.page.evaluate('mock.broken = true')
+        p.page.wait_for_selector('text=the 30 minutes may be over', timeout=8000)
+        assert p.page.is_checked('#fp-panel-overview [role=switch]') and 'not running' not in p.page.inner_text('.fp')
+        assert p.page.get_attribute('a:has-text("Unlock again")', 'href') == 'http://192.168.77.1:8880/manage'
+        if shots:
+            p.shot(shots / 'unreachable.png')
     with Page(browser, www, 'error', lang='en') as p:
         assert 'the hotspot is open right now' in p.page.inner_text('#fp-panel-overview') and 'Could not process rule' in p.page.inner_text('#fp-panel-overview')
         if shots:
@@ -402,7 +439,8 @@ def accounts(browser, www, shots):
 
 
 def forms(browser, www, shots):
-    with Page(browser, www, lang='en') as p:
+    # from the computer on the USB cable, which no change of these settings cuts off
+    with Page(browser, www, 'usb', lang='en') as p:
         p.tab('guests')
         save = p.page.locator('#fp-panel-guests button[type=submit]')
         assert save.is_disabled()

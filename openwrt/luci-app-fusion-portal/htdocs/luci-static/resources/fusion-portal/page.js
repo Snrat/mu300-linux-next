@@ -22,13 +22,15 @@ function create(ctx) {
 			look.disabled = lang.value !== 'auto';
 			function w(key) { return P.t(key, l); }
 			// like the page: no form without accounts, no button without guests
-			var people = ctx.state.accounts > 0, guest = ctx.settings.guest;
+			var people = ctx.state.accounts > 0, guest = ctx.settings.guest, gb = ctx.settings.guest_data / 1000;
+			var gets = [ctx.settings.guest_time ? P.duration(ctx.settings.guest_time * 60, l) : null, gb ? gb >= 1 ? Number(gb.toFixed(1)) + ' GB' : ctx.settings.guest_data + ' MB' : null,
+				ctx.settings.guest_down ? '↓ ' + P.rate(ctx.settings.guest_down) : null, ctx.settings.guest_up ? '↑ ' + P.rate(ctx.settings.guest_up) : null].filter(Boolean);
 			preview.classList.toggle('dark', dark.input.checked);
 			preview.setAttribute('lang', l === 'zh' ? 'zh-CN' : l);
 			P.fillNode(preview, el('div', null, [el('strong', null, title.value.trim() || w('pv_title')), text.value.trim() ? el('p', null, text.value.trim()) : null,
 				people || !guest ? [el('em', null, w('pv_user')), el('em', null, w('pv_password')), el('b', null, w('pv_sign_in'))] : null,
 				guest ? [people ? el('small', null, w('pv_or')) : null, el('b', {'class': people ? 'second' : ''}, w('pv_guest')),
-					ctx.settings.guest_time ? el('small', null, P.fill(w('pv_guest_time'), {time: P.duration(ctx.settings.guest_time * 60, l)})) : null] : null,
+					gets.length ? el('small', null, P.fill(w('pv_guest_gets'), {what: gets.join(' · ')})) : null] : null,
 				el('small', null, w('pv_manage'))]));
 		}
 		[title, text].forEach(function(n) { n.addEventListener('input', draw); });

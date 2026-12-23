@@ -10,12 +10,17 @@
  * - "commit" stores and announces one file, while Apply would also carry out whatever else was left staged in this LuCI
  *   session, such as a half-finished change of the wireless settings. */
 var CONFIG = 'fusion_portal';
-function portal(method, params) {
-	return rpc.declare({object: 'fusion.portal', method: method, params: params, expect: {'': {}}, reject: true});
+function declare(object, method, params, expect) {
+	var call = rpc.declare({object: object, method: method, params: params, expect: expect, reject: true});
+	return function() {
+		return call.apply(null, arguments).catch(function(error) {
+			// no answer of any kind: this browser is behind the gate. What the bus answers is named by LuCI: "RPC call to ..."
+			throw /XHR request/i.test(error && error.message || '') ? failure('unreachable') : error;
+		});
+	};
 }
-function uci(method, params, expect) {
-	return rpc.declare({object: 'uci', method: method, params: params, expect: expect, reject: true});
-}
+function portal(method, params) { return declare('fusion.portal', method, params, {'': {}}); }
+function uci(method, params, expect) { return declare('uci', method, params, expect); }
 var LIMITS = ['time', 'data', 'down', 'up', 'devices'];
 var calls = {
 	status: portal('status'), sessions: portal('sessions'), accounts: portal('accounts'), log: portal('log', ['limit']), ports: portal('ports', ['ip']),
@@ -51,8 +56,11 @@ var url = null;
 function status() {
 	return ask('status').then(function(s) { url = /^http:\/\/[^\s"'<>]+$/.test(s.url || '') ? s.url : null; return s; });
 }
-// what the pages show while the service does not answer
-function offline() { return {offline: true, enabled: false, gate: 'off', warnings: [], hotspots: [], online: {total: 0, user: 0, guest: 0, manage: 0}}; }
+// what the pages show while the service does not answer. Only a service that is not there counts as one that does not run
+function offline(error) {
+	if (error && error.code !== 'unavailable') throw error;
+	return {offline: true, enabled: false, gate: 'off', warnings: [], hotspots: [], online: {total: 0, user: 0, guest: 0, manage: 0}};
+}
 // the address people type when no page opens by itself
 function pageUrl() { return url || 'http://' + (window.location.hostname || '192.168.77.1') + ':8880/'; }
 function ports(withClient) {
@@ -156,7 +164,7 @@ function mac(text) {
 }
 
 return baseclass.extend({
-	NAME_MAX: 32, PREFIX_MAX: 24, TITLE_MAX: 60, NOTICE_MAX: 500,
+	wait: wait, NAME_MAX: 32, PREFIX_MAX: 24, TITLE_MAX: 60, NOTICE_MAX: 500,
 	status: status, offline: offline, pageUrl: pageUrl, ports: ports, settings: settings, save: save, distrust: distrust,
 	sessions: function() { return ask('sessions'); }, accounts: function() { return ask('accounts').then(function(r) { return r.accounts || []; }); },
 	log: function() { return ask('log', 500).then(function(r) { return r.entries || []; }); }, clearLog: function() { return ask('clearLog'); },

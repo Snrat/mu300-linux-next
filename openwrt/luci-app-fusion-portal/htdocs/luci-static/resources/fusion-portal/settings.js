@@ -9,6 +9,18 @@ var t = P.t, fill = P.fill, el = P.el;
 function create(ctx) {
 	var known = null, forms = {verification: null, ports: null};
 	var boxes = {verification: el('div', {'class': 'fp-panel'}), ports: el('div', {'class': 'fp-panel'}), devices: el('div', {'class': 'fp-panel'})};
+	/* Runs change(lost) after asking, if this browser would have to sign in again because of it. after: what is different then,
+	 * {strict, exempt: this device, gated: its port}. never: refuse when it could not come back at all. */
+	function mindful(title, after, never, change) {
+		return ctx.whoami().then(function(me) {
+			var s = ctx.settings, listed = !!me && s.trusted.some(function(d) { return d.mac === me.mac; });
+			var now = {strict: s.strict, exempt: listed, gated: !!me && me.gated}, then = Object.assign({}, now, after);
+			function open(x) { return !x.gated || x.exempt && !x.strict; }
+			// switched off nothing is cut off; the switch asks its own questions later
+			if (!me || !ctx.state.enabled || open(then) || !open(now) && !(then.strict && !now.strict)) return change(null);
+			return P.askOwn(ctx, title, {ok: t('ok'), never: never && me.kind === 'wifi'}).then(function(ok) { return ok ? change('change') : Promise.reject({silent: true}); });
+		});
+	}
 	function hinted(toggle, hint) { return el('div', null, [toggle, el('small', {'class': 'fp-hint'}, hint)]); }
 
 	function verification(s) {
@@ -25,8 +37,10 @@ function create(ctx) {
 			isolate ? hinted(isolate, t('isolate_hint')) : null, hinted(count, t('count_use_hint'))]), function() {
 			var n = /^\d+$/.test(days.value.trim()) ? Number(days.value.trim()) : 0;
 			if (n < 1 || n > 365) throw P.refuse('count', days, {n: 365});
-			return ctx.save({strict: strict.input.checked, remember: remember.input.checked, remember_days: n, count_use: count.input.checked},
-				{isolate: isolate && isolate.input.checked !== isolated ? {hotspots: hotspots, on: isolate.input.checked} : null});
+			return mindful(t('strict'), {strict: strict.input.checked}, true, function(lost) {
+				return ctx.save({strict: strict.input.checked, remember: remember.input.checked, remember_days: n, count_use: count.input.checked},
+					{lost: lost, isolate: isolate && isolate.input.checked !== isolated ? {hotspots: hotspots, on: isolate.input.checked} : null});
+			});
 		}, ctx.reload);
 		return P.card(t('verification'), forms.verification.node);
 	}
@@ -40,9 +54,12 @@ function create(ctx) {
 				el('div', {'class': 'fp-sub'}, t('port_' + p.kind + '_hint'))]), el('div'), el('div', {'class': 'fp-actions'}, on)]);
 		}))], function() {
 			// an exempt port that is not plugged in now stays exempt
-			var there = switches.map(function(x) { return x.name; });
-			return ctx.save({exempt_ports: known.exempt.filter(function(name) { return there.indexOf(name) < 0; })
-				.concat(switches.filter(function(x) { return !x.input.checked; }).map(function(x) { return x.name; }))});
+			var there = switches.map(function(x) { return x.name; }), free = switches.filter(function(x) { return !x.input.checked; }).map(function(x) { return x.name; });
+			return ctx.whoami().then(function(me) {
+				return mindful(t('ports'), me && me.kind === 'wired' ? {gated: free.indexOf(me.port) < 0} : {}, false, function(lost) {
+					return ctx.save({exempt_ports: known.exempt.filter(function(name) { return there.indexOf(name) < 0; }).concat(free)}, {lost: lost});
+				});
+			});
 		}, ctx.reload);
 		return P.card(t('ports'), switches.length ? forms.ports.node : Array.prototype.slice.call(forms.ports.node.childNodes, 0, 2));
 	}
@@ -59,7 +76,14 @@ function create(ctx) {
 		return P.card(t('exempt_devices'), [P.note(t('exempt_hint')), s.strict && s.trusted.length ? P.notice('warn', t('exempt_inactive')) : null,
 			el('div', {'class': 'fp-list'}, s.trusted.length ? s.trusted.map(function(d) {
 				return el('div', {'class': 'fp-item'}, [el('div', {'class': 'fp-name'}, [el('span', null, d.name || d.mac), s.strict ? P.badge(t('inactive')) : null]), el('div', {'class': 'fp-sub'}, d.name ? d.mac : ''),
-					el('div', {'class': 'fp-actions'}, P.action(t('remove'), function() { return A.distrust(d.section).then(ctx.reload); }))]);
+					el('div', {'class': 'fp-actions'}, P.action(t('remove'), function() {
+						return ctx.whoami().then(function(me) {
+							return mindful(t('exempt_devices'), me && me.mac === d.mac ? {exempt: false} : {}, false, function(lost) {
+								function run() { return A.distrust(d.section); }
+								return lost ? ctx.leave(run) : run().then(ctx.reload);
+							});
+						});
+					}))]);
 			}) : el('div', {'class': 'fp-empty'}, t('exempt_none'))),
 			el('div', {'class': 'fp-save'}, P.button(t('exempt_add'), addOne))]);
 	}

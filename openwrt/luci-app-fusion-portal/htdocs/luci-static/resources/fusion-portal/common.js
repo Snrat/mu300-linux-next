@@ -87,6 +87,21 @@ function notice(kind, text, extra) {
 }
 function pair(label, value) { return el('div', {'class': 'mud-r'}, [el('span', {'class': 'mud-k'}, label), el('span', {'class': 'mud-v'}, value)]); }
 
+/* ---- this browser's own way back ---- */
+// several texts as one paragraph
+function say() { return Array.prototype.map.call(arguments, function(key) { return t(key); }).join(I.lang() === 'zh' ? '' : ' '); }
+// how somebody behind the gate gets to these pages: "Manage this device" takes no default password, so what is left then is
+// an account that may manage, and without one only the computer on the USB cable
+function wayBack(state) { return !state.default_password ? 'way_manage' : state.managers > 0 ? 'way_account' : 'way_none'; }
+function passwordLink() { return el('a', {'class': 'mud-btn', href: L.url('admin/system/admin/password')}, t('change_password')); }
+// a change after which this device has to sign in again. Resolves to false when somebody who has only this phone would not
+// get back at all, or does not want it
+function askOwn(ctx, title, opts) {
+	var way = wayBack(ctx.state);
+	if (way === 'way_none' && opts.never) return dialog({title: title, cancel: null, ok: t('close'), body: [el('p', null, say('own_never', 'first_password')), passwordLink()]}).then(function() { return false; });
+	return ask(title, say('own_device', way), {ok: opts.ok, danger: true});
+}
+
 /* ---- messages ---- */
 function toast(text, type) {
 	var handle = M.toast('', {type: type || 'info', timeout: type === 'error' ? 6000 : 3500});
@@ -173,6 +188,7 @@ function form(children, save, after) {
 		changed = false;
 		Promise.resolve().then(save).then(function() { state.textContent = ''; toast(t('saved'), 'success'); return after && after(); }, function(error) {
 			changed = true;
+			if (error && error.silent) { state.textContent = ''; return; }
 			problem.textContent = I.error(error); problem.hidden = false;
 			if (error && error.field) error.field.focus();
 		}).catch(failed).finally(function() { pending = false; M.busy(ok, false); if (changed) mark(); });
@@ -229,7 +245,7 @@ var CSS = `
 .fp-tabs button{flex:1 0 auto;min-height:36px;padding:6px 14px;border:0;border-radius:var(--radius-base,.5rem);background:transparent;color:var(--text-muted,var(--text-light,#666));font:inherit;font-weight:600;white-space:nowrap;cursor:pointer;box-shadow:none}
 .fp-tabs button[aria-selected=true]{background:var(--surface,var(--background,#fff));color:var(--text,#222);box-shadow:0 1px 3px rgba(0,0,0,.12)}
 .fp-tabs button:focus-visible,.fp .mud-btn:focus-visible{outline:2px solid var(--brand,var(--primary,#2f7bf6));outline-offset:1px}
-.fp-panel{display:grid;gap:12px}.fp-panel[hidden]{display:none}.fp-panel>*{min-width:0}
+.fp-panel{display:grid;gap:12px}.fp-panel[hidden]{display:none}.fp>.fp-panel:not(:empty){margin-bottom:12px}.fp-panel>*{min-width:0}
 .fp-two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:12px}
 .fp-hero{display:flex;flex-wrap:wrap;gap:14px 28px;align-items:center;justify-content:space-between;padding:16px 20px}
 .fp-hero-text{flex:1 1 260px;min-width:0}.fp-hero-text b{display:block;font-size:1.25rem;line-height:1.3}
@@ -251,7 +267,8 @@ var CSS = `
 .fp-item .mud-btn{padding:5px 10px;font-size:.78rem}
 .fp-badge{display:inline-block;padding:1px 8px;border-radius:99px;background:var(--surface-sunken,rgba(127,127,127,.12));color:var(--text-muted,var(--text-light,#666));font-size:.7rem;font-weight:600;line-height:1.6;white-space:nowrap}
 .fp-badge.good{--fp-tone:var(--success,#2fbf71)}.fp-badge.warn{--fp-tone:var(--warning,#e8a33d)}.fp-badge.bad{--fp-tone:var(--danger,#e25555)}.fp-badge.brand{--fp-tone:var(--brand,var(--primary,#2f7bf6))}
-.fp-badge.good,.fp-badge.warn,.fp-badge.bad,.fp-badge.brand{color:color-mix(in srgb,var(--fp-tone) 62%,var(--text,#222));background:color-mix(in srgb,var(--fp-tone) 15%,transparent)}
+.fp-badge.good,.fp-badge.warn,.fp-badge.bad,.fp-badge.brand{color:color-mix(in srgb,var(--fp-tone) 50%,var(--text,#222));background:color-mix(in srgb,var(--fp-tone) 15%,transparent)}
+.fp-badge.warn{color:color-mix(in srgb,var(--fp-tone) 35%,var(--text,#222))}
 .fp-notice{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;justify-content:space-between;padding:10px 14px;border-radius:var(--radius-base,.5rem);border:1px solid color-mix(in srgb,var(--fp-tone) 40%,transparent);border-left-width:4px;background:color-mix(in srgb,var(--fp-tone) 8%,transparent);--fp-tone:var(--info,var(--brand,#2f7bf6));font-size:.82rem;line-height:1.55;overflow-wrap:anywhere}
 .fp-notice>span{flex:1 1 220px;min-width:0;white-space:pre-line}
 .fp-notice.warn{--fp-tone:var(--warning,#e8a33d)}.fp-notice.bad{--fp-tone:var(--danger,#e25555)}.fp-notice.good{--fp-tone:var(--success,#2fbf71)}
@@ -307,6 +324,6 @@ function style() {
 
 return baseclass.extend({
 	el: el, fillNode: fillNode, repaint: repaint, button: button, action: action, toggle: toggle, field: field, select: select, badge: badge, card: card, note: note,
-	notice: notice, pair: pair, toast: toast, failed: failed, dialog: dialog, ask: ask, refuse: refuse, form: form, reason: I.error, lang: I.lang, download: download, copy: copy,
+	notice: notice, pair: pair, say: say, wayBack: wayBack, passwordLink: passwordLink, askOwn: askOwn, toast: toast, failed: failed, dialog: dialog, ask: ask, refuse: refuse, form: form, reason: I.error, lang: I.lang, download: download, copy: copy,
 	bytes: bytes, duration: duration, rate: rate, time: time, style: style, t: t, fill: fill
 });
