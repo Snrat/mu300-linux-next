@@ -235,6 +235,10 @@ var DASH_I18N = {
 
     '2内置卡 + 2插拔卡': ['2 built-in SIMs + 2 removable SIMs', '2 dahili SIM + 2 çıkarılabilir SIM'],
     '2插拔卡': ['2 removable SIMs', '2 çıkarılabilir SIM'],
+    "功能设计": ["Feature design", "Özellik tasarımı"],
+    '恢复原设置未完成，请刷新核对实际状态': ['Restoring the original settings was incomplete; refresh to check the actual state','Önceki ayarlara dönüş tamamlanamadı; gerçek durumu denetlemek için yenileyin'],
+    '内核未接受 CPU0 深度休眠设置': ['The kernel did not accept the CPU0 deep idle setting', 'Çekirdek CPU0 derin boşta bekleme ayarını kabul etmedi'],
+    '无法保存 CPU0 深度休眠设置': ['The CPU0 deep idle setting could not be saved', 'CPU0 derin boşta bekleme ayarı kaydedilemedi'],
     "卡源组合": ["SIM source combination", "SIM kaynak birleşimi"],
     "卡源": ["SIM source", "SIM kaynağı"],
     "分别选择两个逻辑栈接入的卡源，重启后保留。卡源选择不改变默认上网卡或射频开关。": ["Choose the SIM source for each logical stack. Saved across reboots; this does not change the default data SIM or radio switches.", "Her mantıksal yığının SIM kaynağını seçin. Yeniden başlatmada korunur; varsayılan veri SIM’i veya radyo anahtarları değişmez."],
@@ -1893,6 +1897,11 @@ function fmtUptime(s) {
 
 /* ------------------------------------------------------------------ 样式 */
 var CSS = `
+.mud .mud-credit{display:flex;justify-content:center;flex-wrap:wrap;gap:8px;margin:20px 0 12px;font-size:.75rem;line-height:1.2}
+.mud .mud-credit a{display:inline-flex;align-items:center;gap:6px;padding:6px 11px;border:1px solid var(--hairline,var(--border,#ddd));border-radius:999px;background:var(--surface,var(--background,#fff));color:var(--text,var(--text-color-high,#222));font-weight:600;text-decoration:none}
+.mud .mud-credit .mud-credit-role{font-weight:400;color:var(--text-muted,var(--text-light,#777))}
+.mud .mud-credit a:hover{color:var(--brand,var(--primary,#2f7bf6));border-color:currentColor}
+.mud .mud-credit a:focus-visible{outline:2px solid var(--brand,var(--primary,#2f7bf6));outline-offset:3px}
 .mud .mud-home-heading{display:flex;align-items:center;gap:8px;min-width:0}
 .mud .mud-home-heading::before{flex-shrink:0;margin-right:0}
 .mud-home-heading .mud-heading-label{flex:1 1 auto;min-width:0}

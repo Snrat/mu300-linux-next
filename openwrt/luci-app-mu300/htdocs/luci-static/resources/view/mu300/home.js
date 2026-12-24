@@ -292,7 +292,11 @@ return view.extend({
   </div>
 </div>
 
-</div><!-- /mud-body -->`;
+</div><!-- /mud-body -->
+<div class="mud-credit">
+  <a href="https://github.com/kanoqwq" target="_blank" rel="noopener noreferrer"><span class="mud-credit-role">功能设计</span><span>minikano</span></a>
+  <a href="https://github.com/Snrat/mu300-linux-next" target="_blank" rel="noopener noreferrer"><span>MU300 Fusion</span></a>
+</div>`;
 	},
 
 	wireCardLinks: function(root) {

@@ -96,6 +96,22 @@ for (const [locale, expected] of [['en','No SIM card'],['tr','SIM kart takılı 
 }
 """)
 
+    def test_the_dashboard_names_its_designer_and_this_project(self):
+        page = HOME.read_text(encoding='utf-8')
+        # (a div: LuCI's themes style every <footer> as the page's own)
+        self.assertNotIn('<footer', page)
+        footer = page[page.index('<div class="mud-credit">'):]
+        footer = footer[:footer.index('</div>')]
+        self.assertEqual(re.findall(r'href="([^"]+)" target="_blank" rel="noopener noreferrer"', footer),
+                         ['https://github.com/kanoqwq', 'https://github.com/Snrat/mu300-linux-next'])
+        self.assertIn('<span class="mud-credit-role">功能设计</span><span>minikano</span>', footer)
+        self.run_js("""
+for (const [locale, expected] of [['en','Feature design'],['tr','Özellik tasarımı'],['zh_Hans','功能设计']]) {
+    lang=locale;
+    if (M.translate('功能设计')!==expected) throw Error('credit: '+locale);
+}
+""")
+
     def test_view_slot_follows_actual_data_until_explicit_manual_selection(self):
         subprocess.run(['node',str(TOP/'tests/dashboard_sim_follow.js')],check=True)
 
