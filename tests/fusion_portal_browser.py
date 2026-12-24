@@ -371,8 +371,8 @@ def accounts(browser, www, shots):
         form.locator('button[type=submit]').click()
         p.page.wait_for_selector('.fp-dialog', state='detached')
         assert p.calls('account_set')[0][2] == {'name': '短信 "x" <i>', 'password': 'longer-password', 'enabled': True, 'valid_until': '', 'manage': False, 'create': True, 'time': 43200, 'data': 10000, 'down': 2500, 'up': 0, 'devices': 0}
-        # shown as it was typed, not run through the dictionary of the other pages
-        assert '短信 "x" <i>' in panel.inner_text()
+        # shown as it was typed, not run through the dictionary of the other pages; the list follows the dialog's end
+        panel.locator('.fp-item', has_text='短信 "x" <i>').wait_for()
         # edit changes only that account; the switch works on its own field alone
         row = panel.locator('.fp-item', has_text='mehmet')
         row.locator('.fp-toggle').click()
