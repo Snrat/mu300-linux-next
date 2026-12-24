@@ -46,7 +46,8 @@ else
 	ck "and 20 Mbit/s each way, counted" 'limit_up": *20000.*limit_down": *20000.*lane": *"limited"' "$(fp sessions | jf '@.sessions[@.kind="guest"]')"
 	ck "its page says so" "You are online.*Guest.*Time left 7 d.*20 Mbps" "$(see c2)"
 	ck "the choice too, and that an account has no limit" "User name and password.*no speed limit.*Continue as a guest.*No password.*20 Mbps up and down.*7 d" "$(see c3)"
-	ck "its download, through its queue" "^(1[6-9]|20)\..*/ 1 2500000 fq_codel [0-9]{4,}" "$(mbit c2 down 6) / $(queues)"
+	if [ -e /usr/share/ucode/fusion-portal/shaper.uc ]; then ck "its download, through its queue" "^(1[6-9]|20)\..*/ 1 2500000 fq_codel [0-9]{4,}" "$(mbit c2 down 6) / $(queues)"
+	else ck "its download" "^(1[4-9]|2[0-3])\." "$(mbit c2 down 6)"; fi      # before 1.0.0-5 the rules alone
 	x c2 python3 /t/rate.py up $IN4 5201 9 >/dev/null & U=$!; sleep 3; a=$(arrived); sleep 4; a=$(($(arrived)-a)); wait $U
 	ck "its upload, as it arrives, in Mbit/s" "^(1[4-9]|2[0-3])$" "$((a/500000))"
 	load c2; ck "the account beside it is not slowed down" "^[0-9]{3}" "$(mbit c1 down 3)"; unload
