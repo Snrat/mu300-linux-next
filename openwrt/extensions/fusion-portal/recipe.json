@@ -7,14 +7,14 @@
   "openwrt": "25.12.6",
   "arch": "aarch64_generic",
   "platforms": ["ums9620", "ums9632"],
-  "version": {"upstream": "1.0.0", "build": 3},
+  "version": {"upstream": "1.0.0", "build": 4},
   "world": [
     "luci-app-fusion-portal"
   ],
   "world_notes": "one package of ucode, JavaScript and text files for every architecture. Everything it runs on is in the default images (uhttpd, nftables-json, openssl-util, ucode and its modules), so nothing else is shipped; the dependency simulation of the build fails if an image lacks one. No group: it installs beside any other extension.",
   "sources": [
     {"name": "mu300-linux-next", "url": "https://github.com/Snrat/mu300-linux-next",
-     "commit": "cb82f4ff82eaca71e49194845a9ef7f97f48674c", "branch": "main",
+     "commit": "da58669c79a511bcb947b86d0a49506fc7f3f15e", "branch": "main",
      "license": "MIT", "license_file": "LICENSE",
      "note": "this repository, openwrt/luci-app-fusion-portal. A commit cannot name itself, so the recipe follows in the commit after the one it pins"}
   ],
@@ -22,7 +22,7 @@
     "feeds": [],
     "packages": [
       {"name": "luci-app-fusion-portal", "source": "mu300-linux-next", "path": "openwrt/luci-app-fusion-portal",
-       "expect": {"PKG_NAME": "luci-app-fusion-portal", "PKG_VERSION": "1.0.0", "PKG_RELEASE": "3"},
+       "expect": {"PKG_NAME": "luci-app-fusion-portal", "PKG_VERSION": "1.0.0", "PKG_RELEASE": "4"},
        "outputs": ["luci-app-fusion-portal"]}
     ],
     "local_packages": []
