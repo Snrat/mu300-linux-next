@@ -6,11 +6,16 @@
 //                        not signed in never gets that far: nothing of it reaches the forward chain, where flows begin.
 //                        Ending a session is therefore two steps: take it out here, then cut its connections
 //                        (conntrack.uc), which makes the flowtable let go of them at once.
-// netdev fusion_portal   speed and data limits, before the flowtable. Exists only while a session needs it.
+// netdev fusion_portal   speed and data limits, before the flowtable. Exists only while a session needs it. Downloads get
+//                        their pace from the queue whose number is set here (shaper.uc), where the port can have one;
+//                        the limit in these rules is then a quarter higher and only stops what does not slow down, or
+//                        what passes in the moment in which a new port has no queues yet.
 // inet fusion_portal     keeps devices that may only use the internet away from the device's own pages and from other
 //                        devices on the LAN. Before NAT: another extension may redirect their DNS or TCP to itself.
 //
 // A new port of the bridge is behind the gate without any action, because the rules name the exempt ports, not the others.
+
+import { MAJOR } from 'fusion-portal.shaper';
 
 const LIMITED = -150;         // before the flowtable (filter = 0)
 const GATE = -250, OUT = 250; // the bridge's own hooks; nothing else in the images uses them
@@ -229,8 +234,8 @@ export function nothing() {
 };
 
 // ---- the limited lane ----------------------------------------------------------------------------------------------
-// l: { down, up } kbit/s and quota: null or { fresh, limit, used } in bytes
-export function limited_adds(s, l, quota) {
+// l: { down, up } kbit/s, quota: null or { fresh, limit, used } in bytes, and the number of the download's queue, if any
+export function limited_adds(s, l, quota, queue) {
 	let out = [], q = quota_name(s);
 	const el = (set, text) => push(out, `add element netdev fusion_portal ${set} { ${text} }`);
 	if (quota) {
@@ -239,16 +244,17 @@ export function limited_adds(s, l, quota) {
 	}
 	for (let dir in ['up', 'down'])
 		if (l[dir]) {
-			push(out, `add limit netdev fusion_portal ${rate_name(s, dir)} { ${rate_text(l[dir])} }`);
+			push(out, `add limit netdev fusion_portal ${rate_name(s, dir)} { ${rate_text(dir == 'down' && queue ? int(l.down * 5 / 4) : l[dir])} }`);
 			el(dir + '_rate', `${s.mac} : "${rate_name(s, dir)}"`);
 		}
+	if (l.down && queue) el('down_class', `${s.mac} : ${sprintf('%x:%x', MAJOR, queue)}`);
 	el('up', `${s.mac} counter packets 0 bytes ${s.up || 0}`);
 	el('down', `${s.mac} counter packets 0 bytes ${s.down || 0}`);
 	el('members', s.mac);
 	return out;
 };
 export function limited_drops(s, last_of_quota) {
-	let out = map(['members', 'allowance', 'up_rate', 'down_rate', 'up', 'down'], set => `destroy element netdev fusion_portal ${set} { ${s.mac} }`);
+	let out = map(['members', 'allowance', 'up_rate', 'down_rate', 'down_class', 'up', 'down'], set => `destroy element netdev fusion_portal ${set} { ${s.mac} }`);
 	if (last_of_quota) push(out, `destroy quota netdev fusion_portal ${quota_name(s)}`);
 	for (let dir in ['up', 'down']) push(out, `destroy limit netdev fusion_portal ${rate_name(s, dir)}`);
 	return out;
@@ -263,6 +269,7 @@ table netdev fusion_portal {
 	map allowance { type ether_addr : quota; }
 	map up_rate { type ether_addr : limit; }
 	map down_rate { type ether_addr : limit; }
+	map down_class { type ether_addr : classid; }
 	set up { type ether_addr; counter; }
 	set down { type ether_addr; counter; }
 	chain up_limits {
@@ -273,6 +280,7 @@ table netdev fusion_portal {
 	chain down_limits {
 		limit name ether daddr map @down_rate drop
 		quota name ether daddr map @allowance drop
+		meta priority set ether daddr map @down_class
 		ether daddr @down accept
 	}
 	chain from_device { type filter hook ingress ${on}

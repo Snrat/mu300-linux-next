@@ -84,6 +84,7 @@ service_stopped() {
 	# the daemon's listener on nft, if the daemon could not end it
 	read -r pid 2>/dev/null < $RUN/private/monitor.pid && [ "$(cat /proc/$pid/comm 2>/dev/null)" = nft ] && kill $pid
 	for t in bridge inet netdev; do nft destroy table $t fusion_portal 2>/dev/null; done
+	ucode -e 'import { clear } from "fusion-portal.shaper"; clear();' 2>/dev/null
 	return 0
 }
 restart() { KEEP_GATE=1; stop "$@"; start "$@"; }

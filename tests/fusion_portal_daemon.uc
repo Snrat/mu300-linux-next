@@ -39,7 +39,8 @@ const cases = {
 		t = w.rules();
 		has(t, /add element bridge fusion_portal by_mac \{ 4e:00:00:00:00:01 timeout 604800s \}/, 'let in, with an end the kernel knows');
 		has(t, /add element inet fusion_portal internet_only \{ 4e:00:00:00:00:01 \}/, 'kept from the device\'s own pages');
-		for (let way in [ 'up', 'down' ]) has(t, regexp(`${way}_4e_3a00_3a00_3a00_3a00_3a01 \\{ rate over 2500000 bytes.second `), `the default 20 Mbit/s, ${way}`);
+		has(t, /up_4e_3a00_3a00_3a00_3a00_3a01 \{ rate over 2500000 bytes.second /, 'the default 20 Mbit/s, up'); has(t, /down_4e_3a00_3a00_3a00_3a00_3a01 \{ rate over 3125000 bytes.second /, 'down: the backstop above the queue');
+		has(t, /down_class \{ 4e:00:00:00:00:01 : 7719:1 \}/, 'its queue'); is([ w.queues['3'], w.queues['4'], length(w.queues) ], [ { '1': { rate: 2500000, leaf: true } }, { '1': { rate: 2500000, leaf: true } }, 2 ], 'which has the pace, on both ports behind the gate');
 		is(w.call('sessions', {}).sessions[0].lane, 'limited', 'which is counted packet by packet');
 		counted({}, { [w.mac(1)]: 1000000 }, { [w.mac(1)]: 9000000 }); let seen = w.call('client', { ip: a }); is([ seen.up, seen.down ], [ 1000000, 9000000 ], 'and its page says so at once'); counted({});
 		main({ guest_time: '120', guest_down: '0', guest_up: '0' }); is(left(a), 7200, 'two hours instead, also for who is online'); is(w.call('sessions', {}).sessions[0].lane, 'fast', 'and no speed limit'); w.rules(); w.cut = [];
@@ -85,6 +86,33 @@ const cases = {
 		is(fast(), true, 'no accounts'); account('anna'); account('carl', { data: 5, time: 60 }); is(fast(), true, 'other limits are none of the speed');
 		account('dora', { up: 5000 }); is(fast(), false, 'one that is slower'); w.call('account_set', { name: 'dora', enabled: false }); is(fast(), true, 'but nobody can sign in with it');
 		w.call('account_set', { name: 'anna', down: 64 }); is(fast(), false, 'the other way');
+	},
+	queues: () => {         // downloads at the limit wait in a queue: one for each limited device, only what changes is touched
+		const at = (n, port) => w.queues[port || 3]?.[n]?.rate, asked = () => { let n = length(w.asked); w.asked = []; return n; }, line = n => match(w.rules(), regexp(`down_4e_3a00_3a00_3a00_3a00_3a0${n} \\{ rate over ([0-9]+) `))?.[1];
+		let a = w.device(1), b = w.device(2), c = w.device(3), d = w.device(4);
+		account('free'); account('slow', { down: 8000 }); account('up', { up: 8000 }); account('more', { down: 100000 });
+		login(a, 'free'); login(b, 'up'); is([ w.queues, length(filter(w.asked, k => k != 37)) ], [ {}, 0 ], 'nobody has a limited download'); asked();
+		login(c, 'slow'); is(at(1), 1000000, 'the first one'); is(at(1, 4), 1000000, 'also on the other port'); is(line(3), '1250000', 'the rule is only the backstop now'); asked();
+		login(d, 'more'); is([ at(1), at(2) ], [ 1000000, 12500000 ], 'the second beside it'); is(asked(), 4, 'nothing else is touched: a class and its queue on two ports');
+		w.call('account_set', { name: 'more', down: 50000 }); is(at(2), 6250000, 'another speed for who is online'); is(asked(), 4, 'changed where it stands');
+		logout(c); is(keys(w.queues['3']), [ '2' ], 'gone with its session'); login(c, 'slow'); is(at(1), 1000000, 'its number is free again'); logout(c); asked();
+		w.call('account_set', { name: 'more', down: 0 }); is(w.queues, {}, 'none is left when nobody needs one'); w.call('account_set', { name: 'more', down: 50000 }); is(at(1), 6250000, 'and back');
+		// the hotspot restarts: the kernel has a new port of the same name
+		w.indexes = [ 9, 4, 5 ]; delete w.queues['3']; w.write('sys/net/wlan0/ifindex', '9\n'); w.link({ msg: { dev: 'wlan0' } }); w.pass(1); is(at(1, 9), 6250000, 'the new port has it too'); is(at(1, 4), 6250000, 'the other one still');
+		delete w.queues['9']; w.call('account_set', { name: 'more', down: 48000 }); is([ at(1, 9), at(1, 4) ], [ 6000000, 6000000 ], 'taken away by somebody: made anew');
+		is(w.others['9'], 1250000000, 'everything else has a class too, faster than any port');
+		const said = what => length(filter(w.said, x => match(x, regexp('speed limits without queues: .*' + what)))), speed = n => { w.rules(); w.said = []; w.call('account_set', { name: 'more', down: n }); };
+		// somebody else's queues are left alone: then the rule holds the limit itself, and the log says so
+		w.foreign = { '9': true }; delete w.queues['9']; speed(16000);
+		is(w.queues, {}, 'nowhere, so that the limit is the same on every port'); is(line(4), '2000000', 'exactly the limit'); is(said('queues of another kind'), 1, 'said');
+		asked(); login(c, 'slow'); is([ asked(), line(3), said('') ], [ 0, '1000000', 1 ], 'who signs in now has the limit from the rule, without another try'); logout(c); is(asked(), 0, 'nor when they leave');
+		w.foreign = {}; w.refuse_class = true; speed(32000); is([ w.queues, line(4), said('port .*: -22') ], [ {}, '4000000', 1 ], 'a kernel that refuses: the same'); w.refuse_class = false;
+		speed(40000); is([ at(1, 9), line(4), said('') ], [ 5000000, '6250000', 0 ], 'queues again with the next change of the settings');
+		// the Wi-Fi of the Pro models: its driver would write over the mark, and one queue for all would stop all
+		for (let d in [ '', '/tx-0', '/tx-1' ]) fs.mkdir(w.dir + '/sys/net/wlan0/queues' + d);
+		asked(); speed(48000); is([ w.queues, line(4), said('wlan0 has several transmit queues') ], [ {}, '6000000', 1 ], 'a port with several transmit queues: by the rule, exactly');
+		asked(); login(c, 'slow'); is([ asked(), line(3) ], [ 0, '1000000' ], 'nothing is tried there');
+		main({ enabled: '0' }); is(w.queues, {}, 'switched off');
 	},
 	pause: () => {
 		let a = w.device(1);
@@ -145,7 +173,7 @@ const cases = {
 		is(w.call('accounts', {}).accounts[0].used, 10000500, 'shown'); w.call('reset_use', { name: 'carl' });
 		is(login(a, 'carl'), { ok: true }, 'until it is reset');
 		w.rules(); counted({}); account('dora', { down: 64, up: 5000 }); is(login(c, 'dora'), { ok: true }, 'dora'); let t = w.rules();
-		has(t, /limit netdev fusion_portal down_4e_3a00_3a00_3a00_3a00_3a03 \{ rate over 8000 bytes.second burst 131072 bytes \}/, 'kbit are not kB');
+		has(t, /limit netdev fusion_portal down_4e_3a00_3a00_3a00_3a00_3a03 \{ rate over 10000 bytes.second burst 131072 bytes \}/, 'kbit are not kB, and a quarter more');
 		has(t, /up_4e_3a00_3a00_3a00_3a00_3a03 \{ rate over 625000 /, 'each way its own');
 		is(w.call('sessions', {}).sessions[1].lane, 'limited', 'lane');
 		// names are other people's: one that ends another command must not reach nft

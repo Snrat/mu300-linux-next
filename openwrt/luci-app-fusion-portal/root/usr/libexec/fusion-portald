@@ -11,6 +11,7 @@ import * as nl80211 from 'nl80211';
 import * as rules from 'fusion-portal.rules';
 import * as conf from 'fusion-portal.settings';
 import { cut, cut_all } from 'fusion-portal.conntrack';
+import * as shaper from 'fusion-portal.shaper';
 import { connect } from 'ubus';
 import { sha256 } from 'digest';
 import { pair, SOCK_STREAM, MSG_DONTWAIT } from 'socket';
@@ -25,6 +26,7 @@ const TRIES = 20, TRY_EVERY = 10, CHECKS = 4, TOKENS = 20;
 
 let cfg = {}, bus, sessions = {}, use = {}, again = {}, rest = {}, tokens = [], managers = {}, ended = {}, entries = [], known = [];
 let fails = {}, budget = { n: TRIES, at: 0 }, checking = {}, net = {}, gate_error = null, settings_error = null, gated = false, limited_on = null;
+let queues = {}, queued = false, queued_on = null, queues_said = null;
 let root_password = { stamp: null, state: null }, secret, timer, settle, used_up, saved = { at: 0, use: {} }, dirty_log = false, listening = { ports: {} };
 
 function info(s) { syslog(LOG_INFO, s); }
@@ -225,13 +227,37 @@ function lane_adds(s, taken) {
 		q = { fresh: !taken[n], limit: l.data * 1000000, used: s.kind == 'user' ? use[s.user] || 0 : (s.up || 0) + (s.down || 0) };
 		taken[n] = true;
 	}
-	return rules.limited_adds(s, l, q);
+	return rules.limited_adds(s, l, q, queued ? s.queue : null);
+}
+function port_indexes() { return filter(map(net.ports, p => +read(`/sys/class/net/${p}/ifindex`)), n => n > 0); }
+// the queues that give limited downloads their pace, on every port behind the gate. Only what is different from before is
+// touched. true when it has changed whether there are any, because the limits in the rules depend on that
+function shape() {
+	let was = queued, classes = {}, taken = {}, free = 1, want = {}, at = port_indexes();
+	for (let mac, s in sessions) if (s.lane && limits(s)?.down) { if (s.queue) taken[s.queue] = true; } else delete s.queue;
+	for (let mac, s in sessions) if (s.lane && limits(s)?.down) {
+		while (!s.queue) { if (!taken[free]) { s.queue = free; taken[free] = true; } free++; }
+		classes[s.queue] = limits(s).down;
+	}
+	if (length(classes)) for (let index in at) want[index] = classes;
+	// a port that cannot have them is asked again when the ports or the settings change, not with everybody who signs in.
+	// Without queues the rules hold the limit alone, as they do for uploads
+	let many = filter(net.ports, p => fs.access(`/sys/class/net/${p}/queues/tx-1`)), on = join(' ', at), wrong = null;
+	if (length(want) && length(many)) wrong = `${many[0]} has several transmit queues`;
+	else if (length(want) && queues_said && queued_on === on) wrong = queues_said;
+	else if (length(queues) || length(want)) { wrong = shaper.shape(queues, want); if (wrong) queues = {}; }
+	if (wrong && length(queues)) { shaper.shape(queues, {}); queues = {}; }
+	if (wrong && wrong !== queues_said) info('speed limits without queues: ' + wrong);
+	queues = wrong ? {} : want; queued = length(queues) > 0; queued_on = on; queues_said = wrong ?? (length(want) ? null : queues_said);
+	return queued != was;
 }
 // the limited lane exists only while a session needs it: without it no packet of the others is looked at
 function build_lane() {
 	read_lane();
 	let adds = [], taken = {}, n = 0;
-	for (let mac, s in sessions) { s.lane = needs_lane(s); if (s.lane) { n++; push(adds, ...lane_adds(s, taken)); } }
+	for (let mac, s in sessions) s.lane = needs_lane(s);
+	shape();
+	for (let mac, s in sessions) if (s.lane) { n++; push(adds, ...lane_adds(s, taken)); }
 	if (!n || !length(net.ports)) {
 		if (limited_on && !nft('destroy table netdev fusion_portal\n')) return false;
 		limited_on = null;
@@ -247,7 +273,7 @@ function admit(s) {
 	s.lane = needs_lane(s);
 	let lines = [];
 	if (s.lane) {
-		if (limited_on != join(' ', net.ports)) { if (!build_lane()) return false; }
+		if (shape() || limited_on != join(' ', net.ports)) { if (!build_lane()) return false; }
 		else {
 			let taken = {};
 			for (let mac, o in sessions) if (o !== s && o.lane && limits(o)?.data) taken[rules.quota_name(o)] = true;
@@ -679,6 +705,8 @@ function look_around() {
 		// also the first time: at boot there are sessions before there is a port
 		if (length(filter(values(sessions), needs_lane)) && limited_on != join(' ', n.ports)) { build_lane(); watch(); }
 	}
+	// the hotspot was restarted: the same port, but a new one to the kernel, without queues
+	if (limited_on && queued_on !== join(' ', port_indexes())) build_lane();
 }
 function link_event(e) {
 	if (cfg.strict) {
@@ -759,12 +787,13 @@ function apply(old) {
 			let n = length(sessions);
 			for (let mac, s in sessions) note('end', 'off', mac, { kind: s.kind, name: s.user });
 			sessions = {}; managers = {}; gated = false; gate_error = null; limited_on = null;
-			nft(rules.nothing()); save(); note('admin', 'off'); info(`off, ${n} sessions ended`);
+			nft(rules.nothing()); shape(); save(); note('admin', 'off'); info(`off, ${n} sessions ended`);
 		}
 		listen_hostapd(); watch(); arm();
 		return;
 	}
 	if (!old.enabled) note('admin', 'on');
+	queues_said = null;
 	listen_kernel(); listen_hostapd();
 	if (!cfg.remember) tokens = [];
 	tokens = filter(tokens, k => cfg.accounts[k.user]?.enabled);
@@ -800,6 +829,8 @@ function apply(old) {
 // the daemon's beginning, with what the flash says about sessions and use
 function start() {
 	restore();
+	// what a daemon that is gone has left: whose classes these were is not known
+	shaper.clear();
 	if (!cfg.enabled) { nft(rules.nothing()); return; }
 	listen_kernel(); listen_hostapd();
 	net = surroundings(); known = uniq([ ...known, ...filter(net.ports, p => wireless(p)) ]);

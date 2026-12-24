@@ -71,9 +71,10 @@ def world(test):
         (top / 'bin' / name).write_text(text)
         (top / 'bin' / name).chmod(0o755)
     (top / 'sys/net/br-lan/address').write_text('02:50:00:00:77:01\n')
-    for port, bus in (('wlan0', None), ('eth1', 'usb'), ('net7', 'gadget')):
+    for number, (port, bus) in enumerate((('wlan0', None), ('eth1', 'usb'), ('net7', 'gadget')), 3):
         folder = top / 'sys/net' / port
         (folder / 'statistics').mkdir(parents=True)
+        (folder / 'ifindex').write_text(f'{number}\n')
         for counter in ('rx', 'tx'):
             (folder / f'statistics/{counter}_bytes').write_text('0\n')
         (folder / 'carrier').write_text('1\n')
@@ -111,6 +112,9 @@ class Daemon(unittest.TestCase):
 
     def test_guests(self):
         self.play('guests')
+
+    def test_downloads_wait_in_queues(self):
+        self.play('queues')
 
     def test_a_guest_who_comes_back_within_the_week(self):
         # without strict verification it goes on where it was, whoever was away or started again meanwhile

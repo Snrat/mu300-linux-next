@@ -5,7 +5,7 @@ import * as fs from 'fs';
 let w = global.world ||= {
 	mono: 5000, wall: 1798000000, timers: [], waiting: [], objects: {}, cut: [], kicked: [], said: [], neighbours: [], heard: [],
 	addresses: [ { dev: 'br-lan', address: '192.168.77.1/24' }, { dev: 'br-lan', address: 'fd00:77::1/64', flags: 0 }, { dev: 'br-lan', address: 'fe80::1/64', flags: 0 } ],
-	stations: {}, watched: {}, hostapd: true, root_password: 'root', kernel: [],
+	queues: {}, others: {}, foreign: {}, indexes: [ 3, 4, 5 ], asked: [], stations: {}, watched: {}, hostapd: true, root_password: 'root', kernel: [],
 	dir: getenv('PORTAL_WORLD')
 };
 // whole seconds, as the real ones

@@ -119,11 +119,17 @@ ck "repaired: c1 still signed in" "^204.*302.*anna" "$(probe c1) $(probe c3) $(s
 echo "== 4 ports"
 ck "c1" "^204" "$(probe c1)"
 ck "c2: guest" 303 "$(guest c2)"
+fp account_set '{"name":"anna","down":30000}' >/dev/null; q=$(queues)
 $ip link del wlan0; sleep 1; $ip link add wlan0 type veth peer name phone0; $ip link set wlan0 address 02:50:00:00:77:11
 $ip link set phone0 netns air; x air ip link set phone0 master ap up; leak 6; $ip link set wlan0 up; n=0
 until [ -e /sys/class/net/br-lan/brif/wlan0 ]; do n=$((n+1)); [ $n = 20 ] && $ip link set wlan0 master br-lan; $bb usleep 200000; done; sleep 4
 ck "the hotspot port went and came back" "^204.*204.*302" "$(three)"
 ck "nothing got through" "^0 answers, sent [0-9]{2}" "$(unleak 6)"
+ck "the queues are on the new port too" "^1 3750000 fq_codel.*/ 1 3750000 fq_codel" "$q / $(queues)"
+x c1 curl -s -m 9 -o /dev/null http://$IN4/big?n=6000000; ck "and used" "^1 3750000 fq_codel [0-9]{4,}" "$(queues)"
+p=$(daemon); kill -9 $p; ubus -t 10 wait_for fusion.portal; n=0; until [ "$(daemon)" != "$p" ] && fp status >/dev/null 2>&1; do n=$((n+1)); [ $n -gt 40 ] && break; $bb usleep 250000; done; sleep 1
+ck "and there again after a crash of the daemon" "^1 3750000 fq_codel" "$(queues)"; fp account_set '{"name":"anna","down":0}' >/dev/null
+ck "none is left when the limit is lifted" "^none$" "$(queues)"
 p=$(daemon); kill -STOP $p
 $ip link add eth9 type veth peer name far9; $ip netns add d9; mkdir -p /etc/netns/d9; $ip link set far9 netns d9; $ip link set eth9 master br-lan up
 x d9 ip link set far9 up; x d9 ip addr add 192.168.77.240/24 dev far9; x d9 ip route add default via 192.168.77.1; sleep 1
@@ -160,9 +166,10 @@ gone() { nft list tables | grep fusion_portal || echo none; }
 set_main enabled=0
 ck "off: open, no table, no listener, no page" "^204 none 0 000" "$(probe c3 | cut -c1-3) $(gone) $(listeners) $(web c3 -4 $G/ | cut -c1-3)"
 set_main enabled=1; sleep 1
-ck "on: everybody signs in again" "^302.*302" "$(probe c1) $(probe c3)"; signin c1 anna >/dev/null
+ck "on: everybody signs in again" "^302.*302" "$(probe c1) $(probe c3)"; fp account_set '{"name":"anna","down":30000}' >/dev/null; signin c1 anna >/dev/null; q=$(queues)
 /etc/init.d/fusion-portal stop; sleep 1
 ck "stopped: open" "^204 none" "$(probe c3 | cut -c1-3) $(gone)"
+ck "without queues" "^1 3750000 fq_codel.*/ none$" "$q / $(queues)"
 /etc/init.d/fusion-portal start; ubus -t 10 wait_for fusion.portal; sleep 1
 ck "started: c1 still signed in" "^204.*302" "$(probe c1) $(probe c3)"
 /etc/init.d/fusion-portal forget

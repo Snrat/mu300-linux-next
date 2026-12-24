@@ -107,6 +107,7 @@ text() { tr '\n' ' ' < /tmp/p.$1 | sed "s/<style>.*<\/style>//;s/<[^>]*>/ /g;s/$
 see() { x $1 curl -s -m 9 $G/$2 > /tmp/p.$1; text $1; }       # see NAME [PATH]
 # went_on BEFORE AFTER: the seconds left of a session that was away for five of them
 went_on() { [ "$2" -le $(($1-5)) ] && [ "$2" -gt $(($1-120)) ] && echo "yes $1 $2" || echo "no $1 $2"; }
+queues() { python3 /t/queues.py ${1:-wlan0} | tr '\n' ' ' | sed 's/ $//'; }
 address() { x $1 ip -4 -o addr show dev wl0 | sed 's/.*inet \([0-9.]*\).*/\1/'; }
 
 # ---- traffic

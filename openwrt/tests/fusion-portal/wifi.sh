@@ -75,6 +75,11 @@ ck "the port is Wi-Fi, encrypted, not isolated" "wifi.*false.*no_isolation" "$(f
 ck "s1 blocked" "^302" "$(probe s1)"
 ck "anna on s1" 303 "$(signin s1 anna)"
 ck "s1 online" "^204" "$(probe s1)"
+# a radio with a transmit queue for each kind of traffic keeps its own queues; the rule holds the limit there
+fp account_set '{"name":"anna","down":20000}' >/dev/null; sleep 1; n=$(ls -d /sys/class/net/wlan0/queues/tx-* | wc -l); r=$(nft list table netdev fusion_portal | sed -n 's/.*rate over \([0-9]*\) .*/\1/p' | tail -1)
+if [ $n -gt 1 ]; then ck "a speed limit on a radio with $n transmit queues: by the rule, exactly" "^none 2500000 1$" "$(queues) $r $(logread | grep -c 'without queues: wlan0 has several')"
+else ck "a speed limit on a radio with one transmit queue" "^1 2500000 .* 3125000$" "$(queues) $r"; fi
+fp account_set '{"name":"anna","down":0}' >/dev/null; sleep 1
 x s1 curl -s -m 60 -o /dev/null http://$IN4/big?n=20000000
 down() { local d=$(fp sessions | jf '@.sessions[0].down'); echo ${d:-0}; }
 u=$(down)
@@ -109,7 +114,7 @@ set fusion_portal.main.guest_up='0'
 U
 apply; sleep 1
 ck "everybody signs in again when it is switched on" "^302" "$(probe s1)"
-x s1 curl -s "$G/?again" > /tmp/p.s1
+x s1 curl -s "$G/login" > /tmp/p.s1
 ck "the page says it" "again each time" "$(text s1)"
 # with a cookie the page asks once more (?again), so the form is taken from there
 strict_form() { x $1 curl -s "$G/?again" | sed -n 's/.*name="form" value="\([0-9a-f]*\)".*/\1/p' | head -1; }

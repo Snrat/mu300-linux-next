@@ -126,13 +126,19 @@ ck "one's own sign-out sends nobody away" "^$" "$(cat /tmp/hostapd.calls)"
 echo "== 6 the limited lane"
 ck "dora c2" 303 "$(signin c2 dora)"
 ck "lanes" "1 1" "$(fp status | jf '@.lanes.fast') $(fp status | jf '@.lanes.limited')"
-ck "down limited to 40" "^(3[0-9]|4[0-9])\." "$(mbit c2 down 6)"
+ck "its download has a queue at the pace of 40 Mbit/s" "^1 5000000 fq_codel" "$(queues)"
+again() { x inet awk '/^Tcp: [0-9]/ {print $12, $13}' /proc/net/snmp; }
+a=$(again); m=$(mbit c2 down 6); a=$(echo "$a $(again)" | awk '{print int(($4-$2)*1000/($3-$1+1))}')
+ck "down limited to 40" "^(3[4-9]|4[01])\." "$m"
+ck "by the queue, not by the backstop above it" "^1 5000000 fq_codel [0-9]{4,}" "$(queues)"
+# what is thrown away here has crossed the mobile network already
+ck "and next to nothing of it is sent twice (per mille)" "^1?[0-9]$" "$a"
 ck "up not limited" "^[0-9]{3}" "$(mbit c2 up 3)"; echo "c1 beside it: $(mbit c1 down 3)"
 fp sessions | jf '@.sessions[@.name="dora"]'
 ck "disconnected from LuCI" '"ok": true' "$(fp disconnect '{"mac":"4e:00:00:00:00:02"}')"
 ck "c2 at the page" "^302" "$(probe c2)"
 ck "page says why" "administrator ended" "$(see c2)"
-ck "per-packet table gone with the last one" "^none$" "$(nft list tables | grep netdev || echo none)"
+ck "per-packet table and queues gone with the last one" "^none none$" "$(nft list tables | grep netdev || echo none) $(queues)"
 ck "carl c2" 303 "$(signin c2 carl)"
 ck "carl c3" 303 "$(signin c3 carl)"
 x c2 curl -s -m 20 -o /dev/null -w 'c2 got %{size_download}\n' http://$IN4/big?n=6000000
