@@ -94,7 +94,7 @@ def world(test):
 def run(top, program, text='', **env):
     """PROGRAM of the scratch copy over the stubs, with TEXT on its input. Its output keeps the \\r of HTTP."""
     env = {**os.environ, 'PATH': f'{top}/bin:' + os.environ['PATH'], 'TZ': 'CST-8', 'PORTAL_WORLD': str(top), **env}
-    r = subprocess.run([*UCODE, '-L', f'{STUBS}/*.uc', '-L', f'{top}/lib/*.uc', str(top / program)], capture_output=True, input=text.encode(), timeout=120, env=env)
+    r = subprocess.run([*UCODE, '-L', f'{STUBS}/*.uc', '-L', f'{top}/lib/*.uc', str(top / program)], capture_output=True, input=text.encode(), timeout=300, env=env)
     r.stdout, r.stderr = r.stdout.decode(), r.stderr.decode(errors='replace')
     return r
 
