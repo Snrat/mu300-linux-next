@@ -2181,3 +2181,33 @@ Pro 发布检查 36 项全部通过。跳过的项中，ImageRoot（需要 `MU30
 - 移动数据 IPv6 下，客户端的全局地址能访问外网；对照记录 `ip -6 neigh show proxy` 和
   `ip -6 route show dev sipa_eth0`；客户端 `ping -6` 设备自己的 sipa 地址（新版不再把它代理到 br-lan，
   预计不通，需确认没有实际影响）。
+
+## 2026-12-25：C 库的修复没有改版本号，软件包升级看不到
+
+OpenWrt 25.12.7 修了 musl 的 CVE-2026-107891（`regcomp` 整数溢出，可能越界写堆；OpenWrt 1684a761a3），但包仍叫 `libc 1.2.5-r5`，
+和 25.12.6 的一样。它又在 target 软件源里，每个小版本各有一份，所以 25.12.6 的软件源里不会出现它，按版本比较也看不出差别。
+fusion-1.3.5 及以前的镜像都是旧库。
+
+**比较**：两个小版本的 `sha256sums` 都用固定的 usign 密钥验过签名。除内核包外，内容不同的只有 7 个包：base-files、dropbear、
+dropbearconvert、jool-tools-netfilter、libc、mtd、umbim。mtd 装出来的文件完全相同。`libc.so` 从 `df69305a…` 变成 `2127d58c…`。
+
+**选法**：底包留在 25.12.6，只取 25.12.7 的 libc。换成 25.12.7 的底包，系统会自称 25.12.7，已发布的五个扩展是给 25.12.6 编译的，会被拒绝安装。
+
+**world**：`apk add 文件` 会把 `libc=1.2.5-r5` 换成按校验和锁定。构建装完后把原来的 world 放回去。在 1.3.5 的 MU300 和 U30 Pro 根上
+换成新库后试过（arm64 用户态模拟，真实软件源）：
+- `apk add nano`、`apk fix`、`apk upgrade libc`、完整的 `apk upgrade` 之后都是新库。只有 `apk upgrade --available` 会换回旧库。
+- 五个扩展逐个安装再卸载，都成功，库和 world 不变。
+- 更新时 world 不带到新系统，新系统用镜像自己的，用户加的包按名字重装。1.3.5 到新镜像、新镜像到以后带别的 libc 的镜像都试过，
+  旧 world 里即使是校验和锁定也不会带过去（`tests/test_user_packages.py`）。
+
+**构建**：用真实的步骤各跑了一遍，MU300 是 `build-rootfs.sh` 容器脚本到升级记录为止的部分，Pro 是 `dependencies()`。两边都是新库，
+world 是 `libc=1.2.5-r5`。断网重跑主机步骤，使用已下载的包，正常。ucode、busybox（grep、sed、awk）、apk、dropbear、python3、bash、curl、
+dnsmasq 在两个新根里都能运行，没有上机。
+
+**静态程序**：我们自己编译的静态小工具都不含 `regcomp`，只有 `/opt/mu300/bin/busybox` 例外，它仍是旧代码，initramfs 里用的也是它。
+我们的脚本只用它的 `timeout`、`sleep`、`usleep`、`ifconfig`、`udhcpd`、`unzip`、`i2c*` 等命令，都不用正则。initramfs 里的 grep、sed、awk 用的是写死的表达式。
+Pro 的 `pkill` 也指向它，表达式来自我们的脚本或 root 自己的输入。等工具链升级时一起换。
+
+**dropbear 暂缓**：25.12.7 的 2026.95-r2 会拒绝组或其他人可写的 `/etc/dropbear/authorized_keys`。两版都实际登录过：0600 和 0644 两版都能登录，
+0664 和 0666 只有旧版 2025.89-r3 能登录。关掉了密码登录的用户更新后会进不去 SSH。要先让更新过程改好这个权限，才能换新版。
+新版还会多生成一把 ECDSA 主机密钥。它修的 ECDSA 计时泄露（CVE-2026-146431）与现在的版本无关，2025.89-r3 没有编译 ECDSA。

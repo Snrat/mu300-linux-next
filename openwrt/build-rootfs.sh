@@ -92,6 +92,14 @@ while read -r expected package; do
         echo "Aurora config APK checksum mismatch: $package" >&2; exit 1;
     }
 done < "$TOP/openwrt/aurora-config-packages.sha256"
+# Packages of a later point release's target feed (libc), pinned in openwrt/package-upgrades.json: downloaded once, then
+# used from there. A target feed with changes the list does not name is only said, so that old and offline builds work.
+TARGET_PACKAGES=${MU300_TARGET_PACKAGES:-$TOP/work/target-packages}
+mkdir -p "$TARGET_PACKAGES"
+if [ "$FLAVOUR" = openwrt ]; then
+    python3 "$TOP/tools/package-upgrades.py" target-fetch --dir "$TARGET_PACKAGES" >/dev/null
+    python3 "$TOP/tools/package-upgrades.py" target-check --warn
+fi
 TARBALL=$FLAVOUR-$VER-armsr-armv8-rootfs.tar.gz
 URL=$BASEURL/$VER/targets/armsr/armv8
 
@@ -160,6 +168,7 @@ docker run --rm --platform linux/arm64 \
   -v "$TOP/tools/stage-ra-renew.py":/in/stage-ra-renew.py:ro \
   -v "$TOP/tools/stage-ntp.py":/in/stage-ntp.py:ro \
   -v "$TOP/tools/package-upgrades.py":/in/package-upgrades.py:ro -v "$TOP/openwrt/package-upgrades.json":/in/package-upgrades.json:ro \
+  -v "$TARGET_PACKAGES":/in/target-packages:ro \
   -v "$TOP/tools/stage-fusion-update.py":/in/stage-fusion-update.py:ro -v "$TOP/installer/backend":/in/fusion-backend:ro \
   -v "$TOP/tools/stage-bluetooth.py":/in/stage-bluetooth.py:ro \
   -v "$TOP/tools/ble-decoder":/in/ble-decoder-source:ro \
@@ -219,6 +228,8 @@ apk del luci-app-attendedsysupgrade attendedsysupgrade-common owut >/dev/null 2>
 # build and leaves the plan and the database in the output directory for "package-upgrades.py refresh".
 if [ "$FLAVOUR" = openwrt ]; then
     pu="python3 /in/package-upgrades.py"
+    # the C library of the later point release: its version is the one the base has, so no upgrade plan shows it
+    $pu target --lock /in/package-upgrades.json --root / --dir /in/target-packages || exit 1
     keep=$($pu ignore --lock /in/package-upgrades.json --root /)
     cp /lib/apk/db/installed /tmp/apk-installed.before
     apk upgrade --simulate --ignore $keep > /tmp/package-upgrades.plan 2>&1 || true

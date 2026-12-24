@@ -11,6 +11,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 from helpers import TOP
 
@@ -242,6 +243,165 @@ class Upgrades(unittest.TestCase):
             pu.read_receipts(self.root / 'other.zip')
 
 
+OLD_LIBC, NEW_LIBC = b'the libc of the base system', b'the libc with the fix'
+LIBC = {'name': 'libc', 'file': 'libc-1.2.5-r5.apk', 'sha256': hashlib.sha256(b'the package').hexdigest(),
+        'files': {'lib/libc.so': hashlib.sha256(NEW_LIBC).hexdigest()}, 'reason': 'regcomp'}
+TARGET_LOCK = dict(LOCK, target={'release': '25.12.7', 'key': 'b5043e70f9a75cde', 'take': [LIBC], 'leave': [
+    {'name': 'mtd', 'file': 'mtd-27.apk', 'sha256': 'b' * 64, 'reason': 'built again'}]})
+
+
+class TargetFeed(unittest.TestCase):
+    """The C library of a later point release: its fix came under the version the base system has (OpenWrt 25.12.7's
+    libc 1.2.5-r5), so no upgrade plan and no version comparison shows it."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root, self.cache = Path(self.tmp.name) / 'root', Path(self.tmp.name) / 'cache'
+        for name in ('lib/apk/db', 'etc/apk'):
+            (self.root / name).mkdir(parents=True)
+        self.db = dict(DB, libc=('1.2.5-r5', 'feeds/base/libs/toolchain'))
+        self.world = 'base-files=1718~981c libc=1.2.5-r5 luci-base\n'
+        (self.root / 'lib/apk/db/installed').write_text(db_text(self.db))
+        (self.root / 'etc/apk/world').write_text(self.world)
+        (self.root / 'etc/openwrt_release').write_text("DISTRIB_ID='OpenWrt'\nDISTRIB_RELEASE='25.12.6'\n")
+        (self.root / 'lib/libc.so').write_bytes(OLD_LIBC)
+        self.cache.mkdir()
+        (self.cache / LIBC['file']).write_bytes(b'the package')
+
+    def apk(self, content=NEW_LIBC, error=None, **changes):
+        """apk as it behaves for a package from a file: the files change, and world pins it by checksum."""
+        def run(argv, check):
+            self.argv = argv
+            (self.root / 'lib/libc.so').write_bytes(content)
+            (self.root / 'etc/apk/world').write_text(self.world.replace('libc=1.2.5-r5', 'libc><Q12tfa='))
+            (self.root / 'lib/apk/db/installed').write_text(db_text(dict(self.db, **changes)))
+            if error:
+                raise error
+        return mock.patch.object(pu.subprocess, 'run', side_effect=run)
+
+    def test_the_library_is_replaced_and_world_keeps_the_base_systems_entry(self):
+        with self.apk():
+            self.assertEqual(pu.install_target(self.root, TARGET_LOCK, self.cache, ['docker', 'apk'], '/seen'), ['libc'])
+        self.assertEqual(self.argv, ['docker', 'apk', 'add', '--scripts=no', '--commit-hooks=no', '--no-network',
+                                     '--allow-untrusted', '/seen/libc-1.2.5-r5.apk'])
+        self.assertEqual((self.root / 'etc/apk/world').read_text(), self.world)
+        # an image list without the section installs nothing
+        with self.apk() as run:
+            self.assertEqual(pu.install_target(self.root, LOCK, self.cache), [])
+        run.assert_not_called()
+
+    def test_what_stops_the_installation(self):
+        with self.apk(content=OLD_LIBC), self.assertRaisesRegex(pu.Stop, r"libc: /lib/libc.so is not the one of OpenWrt 25.12.7"):
+            pu.install_target(self.root, TARGET_LOCK, self.cache)
+        with self.apk(dropbear=('2026.95-r2', DB['dropbear'][1])), \
+                self.assertRaisesRegex(pu.Stop, 'dropbear: 2025.88-r1 -> 2026.95-r2'):
+            pu.install_target(self.root, TARGET_LOCK, self.cache)
+        failed = pu.subprocess.CalledProcessError(1, ['apk'])
+        with self.apk(error=failed), self.assertRaises(pu.subprocess.CalledProcessError):
+            pu.install_target(self.root, TARGET_LOCK, self.cache)
+        self.assertEqual((self.root / 'etc/apk/world').read_text(), self.world)
+        # another version belongs to the upgrades: the base's world entry would not hold for it
+        (self.root / 'lib/apk/db/installed').write_text(db_text(dict(self.db, libc=('1.2.5-r4', 'x'))))
+        with self.apk() as run, self.assertRaisesRegex(pu.Stop, 'the image has 1.2.5-r4; only the same version, 1.2.5-r5'):
+            pu.install_target(self.root, TARGET_LOCK, self.cache)
+        (self.cache / LIBC['file']).write_bytes(b'another package')
+        with self.assertRaisesRegex(pu.Stop, 'is not the reviewed package'):
+            pu.install_target(self.root, TARGET_LOCK, self.cache)
+        (self.cache / LIBC['file']).unlink()
+        with self.assertRaisesRegex(pu.Stop, 'is missing: package-upgrades.py target-fetch'):
+            pu.install_target(self.root, TARGET_LOCK, self.cache)
+        run.assert_not_called()
+
+    def test_record_stops_on_the_old_library_under_the_same_version(self):
+        before = db_text(self.db)
+        after = dict(self.db, **{'ca-bundle': ('20260816-r2', 'x'), 'luci-base': ('26.339.1~abc', 'x')})
+        (self.root / 'lib/apk/db/installed').write_text(db_text(after))
+        with self.assertRaisesRegex(pu.Stop, r"libc: /lib/libc.so is not the one of OpenWrt 25.12.7's libc-1.2.5-r5.apk"):
+            pu.record(self.root, TARGET_LOCK, GOOD, before)
+        (self.root / 'lib/libc.so').write_bytes(NEW_LIBC)
+        receipt = pu.record(self.root, TARGET_LOCK, GOOD, before)
+        self.assertEqual(receipt['target'], [{'name': 'libc', 'version': '1.2.5-r5', 'release': '25.12.7',
+                                              'sha256': LIBC['sha256']}])
+        self.assertIn('| libc | 1.2.5-r5 | 1.2.5-r5 (OpenWrt 25.12.7) | 全部 |', pu.notes([('mu300', receipt)]))
+        # a receipt of an older image has no such entry
+        del receipt['target']
+        self.assertNotIn('libc', pu.notes([('mu300', receipt)]))
+
+    def test_the_package_is_downloaded_once(self):
+        path = self.cache / LIBC['file']
+        path.unlink()
+        with mock.patch.object(pu, 'download', return_value=b'something else'), \
+                self.assertRaisesRegex(pu.Stop, 'libc-1.2.5-r5.apk of OpenWrt 25.12.7 is not the reviewed package'):
+            pu.fetch_target(TARGET_LOCK, self.cache)
+        self.assertEqual(list(self.cache.iterdir()), [])
+        with mock.patch.object(pu, 'download', return_value=b'the package') as download:
+            self.assertEqual(pu.fetch_target(TARGET_LOCK, self.cache), [path])
+        download.assert_called_once_with('https://downloads.openwrt.org/releases/25.12.7/targets/armsr/armv8/packages/'
+                                         'libc-1.2.5-r5.apk')
+        self.assertEqual([p.name for p in self.cache.iterdir()], [LIBC['file']])
+        with mock.patch.object(pu, 'download', side_effect=OSError('offline')):
+            self.assertEqual(pu.fetch_target(TARGET_LOCK, self.cache), [path])
+
+    def test_changes_are_found_by_content_not_by_version(self):
+        old = {'libc-1.2.5-r5.apk': 'a' * 64, 'mtd-27.apk': 'a' * 64, 'librt-1.2.5-r5.apk': 'a' * 64,
+               'dropbear-2025.89-r3.apk': 'a' * 64, 'kmod-nf-nat6-6.12.112-r1.apk': 'a' * 64,
+               'kernel-6.12.112~67e2-r1.apk': 'a' * 64}
+        new = {'libc-1.2.5-r5.apk': LIBC['sha256'], 'mtd-27.apk': 'b' * 64, 'librt-1.2.5-r5.apk': 'a' * 64,
+               'dropbear-2026.95-r2.apk': 'c' * 64, 'kmod-nf-nat6-6.12.122-r1.apk': 'c' * 64,
+               'kernel-6.12.122~a239-r1.apk': 'c' * 64}
+        self.assertEqual([c[:3] for c in pu.target_changes(old, new)],
+                         [('dropbear', 'dropbear-2025.89-r3.apk', 'dropbear-2026.95-r2.apk'),
+                          ('libc', 'libc-1.2.5-r5.apk', 'libc-1.2.5-r5.apk'), ('mtd', 'mtd-27.apk', 'mtd-27.apk')])
+        sums = {'25.12.6': old, '25.12.7': new}
+        with mock.patch.object(pu, 'signed_sums', side_effect=lambda release, key: sums[release]), \
+                mock.patch.object(pu, 'newest_release', return_value='25.12.7'):
+            # taken and left packages are known by their hash
+            self.assertEqual(pu.check_target_feed(TARGET_LOCK),
+                             ('25.12.7', ['dropbear: dropbear-2025.89-r3.apk -> dropbear-2026.95-r2.apk']))
+            new['mtd-27.apk'] = 'd' * 64
+            self.assertIn('mtd: mtd-27.apk -> mtd-27.apk (same version, other content)', pu.check_target_feed(TARGET_LOCK)[1])
+        for name, want in (('grub2-efi-arm-2.12-r1.apk', ('grub2-efi-arm', '2.12-r1')), ('mtd-27.apk', ('mtd', '27')),
+                           ('libusb-1.0-0-1.0.29-r1.apk', ('libusb-1.0-0', '1.0.29-r1')),
+                           ('base-files-1722~be3d18fc70.apk', ('base-files', '1722~be3d18fc70')), ('packages.adb', None)):
+            self.assertEqual(pu.target_package(name), want)
+
+    def test_the_newest_point_release_of_the_series(self):
+        listed = json.dumps({'versions_list': ['26.12.0', '25.12.10', '25.12.9', '25.12.11-rc1', '24.10.8']}).encode()
+        with mock.patch.object(pu, 'download', return_value=listed):
+            self.assertEqual(pu.newest_release('25.12.6'), '25.12.10')
+            self.assertEqual(pu.newest_release('25.12.11'), '25.12.11')
+
+    def test_checksums_count_only_with_a_signature(self):
+        unsigned = b'untrusted comment: x\n' + pu.runpy.run_path(str(TOP / 'tools/usign-verify.py'))['base64'].b64encode(
+            b'Ed' + bytes.fromhex('b5043e70f9a75cde') + bytes(64)) + b'\n'
+        files = {'sha256sums': b'a' * 64 + b' *packages/libc-1.2.5-r5.apk\n', 'sha256sums.sig': unsigned}
+        with mock.patch.object(pu, 'download', side_effect=lambda url: files[url.rsplit('/', 1)[1]]), \
+                self.assertRaisesRegex(pu.Stop, 'the signature does not verify'):
+            pu.signed_sums('25.12.7', 'b5043e70f9a75cde')
+
+    def test_the_builds_only_say_what_the_command_stops_on(self):
+        path = Path(self.tmp.name) / 'lock.json'
+        path.write_text(json.dumps(TARGET_LOCK))
+        for result, said in ((OSError('offline'), 'offline'), ([('25.12.8', ['libc: a -> b'])], '25.12.8 has packages')):
+            for args, code in ((['--warn'], 0), ([], 1)):
+                err = io.StringIO()
+                with self.subTest(said=said, args=args), contextlib.redirect_stderr(err), \
+                        mock.patch.object(pu, 'check_target_feed', side_effect=result):
+                    self.assertEqual(pu.main(['target-check', '--lock', str(path), *args]), code)
+                self.assertIn(said, err.getvalue())
+
+    def test_the_section_names_file_hash_and_reason(self):
+        path = Path(self.tmp.name) / 'lock.json'
+        for change in ({'reason': ' '}, {'sha256': 'x'}, {'file': 'musl-1.2.5-r5.apk'}, {'files': {}}):
+            path.write_text(json.dumps(dict(TARGET_LOCK, target=dict(TARGET_LOCK['target'], take=[dict(LIBC, **change)]))))
+            with self.subTest(change), self.assertRaises(pu.Stop):
+                pu.load_lock(path)
+        path.write_text(json.dumps(dict(TARGET_LOCK, target=dict(TARGET_LOCK['target'], release='latest'))))
+        with self.assertRaisesRegex(pu.Stop, 'needs a release'):
+            pu.load_lock(path)
+
+
 class Alternatives(unittest.TestCase):
     """The links an upgraded busybox takes back (fusion-1.3.3-batch1: /sbin/ip was busybox's again)."""
 
@@ -317,6 +477,32 @@ class ReviewedList(unittest.TestCase):
             self.assertFalse(pu.held(name, lock), name)
             self.assertFalse(name == 'kernel' or name.startswith('kmod-'), name)
         self.assertTrue(any('ucode' in h['names'] for h in lock['hold']))
+        target = lock['target']
+        self.assertEqual(target['release'].rsplit('.', 1)[0], version.rsplit('.', 1)[0])
+        self.assertTrue((TOP / 'openwrt/keys/usign' / target['key']).is_file())
+        # the C library with musl's CVE-2026-107891 fix; dropbear 2026.95 would refuse a key login the images accept
+        self.assertEqual([(r['name'], r['files']['lib/libc.so'][:16]) for r in target['take']],
+                         [('libc', '2127d58cf96c6392')])
+        self.assertTrue(pu.held('dropbear', lock))
+        self.assertIn('dropbear', [r['name'] for r in target['leave']])
+        self.assertFalse({r['name'] for r in target['take']} & {r['name'] for r in target['leave']} | (
+            {r['name'] for r in target['take']} & set(lock['upgrades'])))
+
+    def test_both_builders_install_the_target_packages_before_the_plan(self):
+        text = (TOP / 'openwrt/build-rootfs.sh').read_text()
+        at = text.index("/bin/sh -eu -c '")
+        head, body = text[:at], text[at:]
+        fetch = head.index('package-upgrades.py" target-fetch --dir "$TARGET_PACKAGES"')
+        self.assertLess(fetch, head.index('package-upgrades.py" target-check --warn'))
+        self.assertLess(fetch, head.rindex('docker run'))
+        self.assertIn('-v "$TARGET_PACKAGES":/in/target-packages:ro', head)
+        step = body.index('$pu target --lock /in/package-upgrades.json --root / --dir /in/target-packages || exit 1')
+        self.assertLess(max(m.start() for m in re.finditer(r'apk_retry add (?!patch )', body)), step)
+        self.assertLess(step, body.index('cp /lib/apk/db/installed /tmp/apk-installed.before'))
+        pro = (TOP / 'platforms/ums9632/tools/u30pro-package.py').read_text()
+        deps = pro[pro.index('def dependencies():'):pro.index('def remove_whole_disk_upgrades(')]
+        self.assertLess(deps.index('stage-wifi.py'), deps.index('target_packages(command)'))
+        self.assertLess(deps.index('target_packages(command)'), deps.index('upgrade_packages(command)'))
 
     def test_build_rootfs_upgrades_before_editing_installed_files(self):
         text = (TOP / 'openwrt/build-rootfs.sh').read_text()
@@ -417,6 +603,11 @@ class ImageRoot(unittest.TestCase):
         self.assertIn('odhcpd-ipv6only', {u['name'] for u in self.receipt['upgrades']})
         self.assertEqual(self.sha256('etc/uci-defaults/15_odhcpd'), ODHCPD_DEFAULTS)
         self.assertEqual(self.sha256('etc/config/dhcp'), DHCP_CONFIG)
+
+    def test_the_c_library_is_the_later_releases(self):
+        self.assertEqual(pu.target_problems(self.root, pu.load_lock()), [])
+        self.assertEqual([t['name'] for t in self.receipt['target']], ['libc'])
+        self.assertIn('libc=1.2.5-r5', (self.root / 'etc/apk/world').read_text().split())
 
     def test_every_upgraded_package_keeps_its_uci_defaults(self):
         found = pu.first_boot_defaults(self.root, [u['name'] for u in self.receipt['upgrades']])

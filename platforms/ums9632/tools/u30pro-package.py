@@ -269,6 +269,7 @@ def dependencies():
     runpy.run_path(str(REPO/'openwrt/stage-lpac.py'))['install'](ROOT, LAYOUT['lpac_apks'], ROOT_IMAGE)
     runpy.run_path(str(TOP/'openwrt/stage-wifi.py'))['install'](ROOT, LAYOUT['wifi_apks'], ROOT_IMAGE)
     remove_whole_disk_upgrades(command)
+    target_packages(command)
     upgrade_packages(command)
     subprocess.run(['docker', 'run', '--rm', '--platform', 'linux/arm64',
                     '-v', str(ROOT) + ':/target', '--entrypoint', '/bin/sh',
@@ -289,6 +290,23 @@ def remove_whole_disk_upgrades(command):
     left = [p for p in WHOLE_DISK_UPGRADES if re.search(r'^P:' + re.escape(p) + r'$', packages, re.M)]
     if left:
         raise ValueError('The online firmware upgrade is still installed: ' + ' '.join(left))
+
+
+def target_packages(command):
+    """The packages of a later point release's target feed (libc), as openwrt/build-rootfs.sh installs them: pinned in
+    openwrt/package-upgrades.json, downloaded once into the workspace's cache, then taken from there."""
+    upgrades = runpy.run_path(str(REPO/'tools/package-upgrades.py'))
+    directory = WORK/'cache/target-packages'
+    try:
+        lock = upgrades['load_lock'](PACKAGE_UPGRADES)
+        if not upgrades['fetch_target'](lock, directory):
+            return
+        at = command.index('--entrypoint')
+        upgrades['install_target'](ROOT, lock, directory,
+                                   command[:at] + ['-v', str(directory) + ':/target-packages:ro'] + command[at:],
+                                   '/target-packages')
+    except upgrades['Stop'] as e:
+        raise ValueError(str(e))
 
 
 def upgrade_packages(command):

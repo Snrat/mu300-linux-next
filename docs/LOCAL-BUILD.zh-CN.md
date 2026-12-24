@@ -100,7 +100,8 @@ SDK/源码缓存；staging 与日志按仓库分开。旧脚本直接执行无�
 - 不升级的包：
   - `kernel` 和 `kmod-*`：保留基础系统的内核记录，见 [自编内核的 APK 配套](NATIVE-KERNEL-APK.zh-CN.md)。
   - world 里锁定的包：本地构建的 hostapd/wpad、wifi-scripts、libiwinfo、block-mount、lpac 和 Aurora 按校验和锁定，base-files、libc 按版本锁定。
-  - 清单 `hold` 里的包，每项写明原因。目前是 ucode 一组：libucode 2026.07.09 的正则锚点按行匹配，见 `tests/test_ucode_whole_match.py`。
+  - 清单 `hold` 里的包，每项写明原因。目前有 ucode 一组（libucode 2026.07.09 的正则锚点按行匹配，见 `tests/test_ucode_whole_match.py`）
+    和 dropbear（新版会拒绝权限过宽的 `authorized_keys`，见下面的 target 软件源）。
 - 遇到下面几种情况，构建停下来：
   - 计划里出现清单没写的包，或版本和清单不同。官方源每天在变。
   - 新加的包装成了别的版本。
@@ -113,7 +114,7 @@ SDK/源码缓存；staging 与日志按仓库分开。旧脚本直接执行无�
   ```
 
 - 只有 OpenWrt 有审阅清单；`MU300_FLAVOUR=immortalwrt` 不做升级，构建时会打印说明。
-- 每个镜像把实际升级记在 `/usr/share/mu300/package-upgrades.json`（包、原版本、新版本、清单哈希、暂缓的包）。
+- 每个镜像把实际升级记在 `/usr/share/mu300/package-upgrades.json`（包、原版本、新版本、清单哈希、暂缓的包、取自后续小版本的包）。
   发行说明里的软件包表格从发布包生成：
 
   ```sh
@@ -125,6 +126,27 @@ SDK/源码缓存；staging 与日志按仓库分开。旧脚本直接执行无�
 - UMS9632 的 `dependencies` 停在清单上（`check` 或 `record`）或中途失败后，预备根已被改动，标记为
   `dependencies-started`：下一次构建停下，不在这个根上重跑（重跑只会记下剩余的升级）。先刷新清单，再 `rebuild-root`。
   MU300 每次在新容器里从基底镜像开始，没有这个问题。
+
+### target 软件源：后续小版本里的修复
+
+libc、dropbear、mtd 和内核包在 target 软件源里，每个 OpenWrt 小版本各有一份，发布后不再变。所以 25.12.6 的软件源永远看不到
+25.12.7 在这里修了什么，而且修复可能不改版本号：两版的 libc 都叫 1.2.5-r5，内容不同。原因和实测见 [FINDINGS](FINDINGS.md) 2026-12-25 一节。
+
+- 清单的 `target` 一节写明小版本、签名密钥、取用的包（`take`：文件名、SHA-256、装好后关键文件的 SHA-256）和不取的包
+  （`leave`，每项写原因）。目前只取 25.12.7 的 libc。
+- 两条组包路径在所有 `apk add` 之后、升级计划之前安装 `take` 里的包（`package-upgrades.py target`，Pro 用同一个函数）。
+  只替换版本相同的包；world 保留底包原来的 `libc=1.2.5-r5`，不留校验和锁定。`record` 核对装好的文件，是旧文件就停下。
+- 安装包只下载一次：MU300 放在 `work/target-packages/`（`MU300_TARGET_PACKAGES` 可改），Pro 放在工作区 `cache/target-packages/`。
+  之后的构建不需要为它联网。
+- 发布前运行下面的命令。它按文件哈希比较两个小版本带签名的 `sha256sums`，列出清单没有写的改动，有就以 1 退出：
+
+  ```sh
+  python3 tools/package-upgrades.py target-check
+  ```
+
+  MU300 构建也会运行它，但只打印警告（`--warn`），断网或以后出了新的小版本都不会让构建停下。
+- 其他软件源会用同一版本号重新编译软件包。2026-12-25 逐个比较过镜像里这样的 18 个包，抽查的 busybox、libcrypto、apk 只差编译日期或 zlib 版本字样，
+  不需要跟。
 
 ## 已移除的重打包入口
 

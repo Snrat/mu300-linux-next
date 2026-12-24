@@ -62,6 +62,11 @@ class RetainedRoot(unittest.TestCase):
                 result['install'] = mock.Mock()
             return result
 
+        # its own test below; here it would download the package
+        self.target_packages = package.target_packages
+        patcher = mock.patch.object(package, 'target_packages')
+        self.target = patcher.start()
+        self.addCleanup(patcher.stop)
         patcher = mock.patch.object(package.runpy, 'run_path', side_effect=load)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -159,6 +164,7 @@ class RetainedRoot(unittest.TestCase):
             package.dependencies()
         self.assertIn('wireguard-tools', run.call_args_list[1].args[0])
         upgraded.assert_called_once_with(run.call_args_list[0].args[0][:-1])
+        self.target.assert_called_once_with(run.call_args_list[0].args[0][:-1])
         self.assertEqual(json.loads((self.stage/package.DEPENDENCIES).read_text()), package.dependency_inputs())
         self.assertEqual(self.step(), 'dependencies-installed')
         package.check_dependencies()
@@ -264,6 +270,43 @@ class RetainedRoot(unittest.TestCase):
         driver = (TOP/'tools/u30pro-build-all.py').read_text()
         self.assertLess(driver.index("package['dependencies']()"), driver.index("package['check_dependencies']()"))
         self.assertLess(driver.index("package['check_dependencies']()"), driver.index("'kernel', '--jobs'"))
+
+    def test_the_c_library_of_the_later_release_comes_from_the_cache(self):
+        # OpenWrt 25.12.7's libc 1.2.5-r5: the version of the base, so upgrade_packages never plans it
+        def sha(data):
+            return package.hashlib.sha256(data).hexdigest()
+        for name, text in (('lib/apk/db/installed', 'P:libc\nV:1.2.5-r5\n\n'), ('etc/apk/world', 'libc=1.2.5-r5\n'),
+                           ('etc/openwrt_release', "DISTRIB_ID='OpenWrt'\nDISTRIB_RELEASE='25.12.6'\n"),
+                           ('lib/libc.so', 'old')):
+            path = self.root/name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        lock = self.work/'package-upgrades.json'
+        lock.write_text(json.dumps({'format': 1, 'distribution': 'OpenWrt 25.12.6', 'upgrades': {}, 'hold': [],
+                                    'target': {'release': '25.12.7', 'key': 'k', 'take': [
+                                        {'name': 'libc', 'file': 'libc-1.2.5-r5.apk', 'sha256': sha(b'package'),
+                                         'files': {'lib/libc.so': sha(b'new')}, 'reason': 'regcomp'}]}}))
+        cache = self.work/'cache/target-packages'
+        cache.mkdir(parents=True)
+        (cache/'libc-1.2.5-r5.apk').write_bytes(b'package')
+        command = ['docker', 'run', '-v', 'root:/target', '--entrypoint', '/usr/bin/apk', 'image', '--root', '/target']
+
+        def apk(content):
+            def run(argv, **kwargs):
+                (self.root/'lib/libc.so').write_bytes(content)
+                (self.root/'etc/apk/world').write_text('libc><Q1abc=\n')
+            return mock.patch.object(package.subprocess, 'run', side_effect=run)
+
+        with mock.patch.object(package, 'PACKAGE_UPGRADES', lock):
+            with apk(b'new') as run:
+                self.target_packages(command)
+            self.assertEqual(run.call_args_list, [mock.call(
+                command[:4] + ['-v', str(cache) + ':/target-packages:ro'] + command[4:] +
+                ['add', '--scripts=no', '--commit-hooks=no', '--no-network', '--allow-untrusted',
+                 '/target-packages/libc-1.2.5-r5.apk'], check=True)])
+            self.assertEqual((self.root/'etc/apk/world').read_text(), 'libc=1.2.5-r5\n')
+            with apk(b'old'), self.assertRaisesRegex(ValueError, 'libc: /lib/libc.so is not the one of OpenWrt 25.12.7'):
+                self.target_packages(command)
 
     def test_upgrade_packages_follows_the_reviewed_list(self):
         db = self.root/'lib/apk/db/installed'

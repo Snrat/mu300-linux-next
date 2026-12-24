@@ -6,6 +6,8 @@ carried stayed at its release version (the B25 images were 39 packages behind th
 openwrt/package-upgrades.json names the target version of every package an upgrade may change and the packages held
 back, each hold with its reason. Both builders run, after all their `apk add`:
 
+  package-upgrades.py target-fetch --dir D                 the packages of a later point release (below), pinned
+  package-upgrades.py target --root R --dir D              install them in R (the U30 Pro builder: install_target)
   package-upgrades.py ignore --root R                      the names for `apk upgrade --ignore`
   apk upgrade --simulate --ignore NAMES > PLAN
   package-upgrades.py check  --root R --plan PLAN          stop unless PLAN is exactly reviewed upgrades
@@ -25,6 +27,17 @@ versions. Anything else in the plan that the list does not name, at that version
 every day. Refresh the list from what the build left (`refresh --plan PLAN... [--db INSTALLED] --write`), review
 the changes, commit, build again.
 
+The target feed (libc, dropbear, mtd, the kernel's packages) is another matter: each point release has its own, so the
+feeds of the images' release never show what a later one fixed in it, and a fix can come under an unchanged version:
+25.12.7's libc 1.2.5-r5 has musl's CVE-2026-107891 fix, 25.12.6's libc 1.2.5-r5 does not. The list's "target" section
+names the later release, the packages taken from it (file, SHA-256, the installed files' SHA-256) and those left with
+the reason. World keeps the base system's own entry (libc=1.2.5-r5): apk leaves an installed package of a satisfying
+version alone, so neither `apk upgrade` nor `apk add` on the device brings the old one back.
+
+  package-upgrades.py target-check [--release X] [--warn]  compare the signed sha256sums of the images' release and
+      of the newest point release (or X) by file hash; name what the list does not. --warn (the builds): only say so,
+      also when the network or the signature check fails
+
   package-upgrades.py notes [--lang zh|en] RECEIPT|ROOTFS.tar.gz|RELEASE.zip ...
       the images' upgrades as a Markdown table, for the release notes (fusion-release.py index --notes-zh/-en);
       any one ZIP of a Fusion release holds every product's image
@@ -38,14 +51,20 @@ import io
 import json
 import os
 import re
+import runpy
+import subprocess
 import sys
 import tarfile
+import tempfile
+import urllib.request
 import zipfile
 from pathlib import Path
 
 TOP = Path(__file__).resolve().parents[1]
 LOCK = TOP / 'openwrt/package-upgrades.json'
 RECEIPT = 'usr/share/mu300/package-upgrades.json'
+DOWNLOADS = 'https://downloads.openwrt.org/'
+TARGET_FEED = DOWNLOADS + 'releases/{release}/targets/armsr/armv8/'
 KERNEL = ('kernel', 'kmod-*')
 PLAN_LINE = re.compile(r'^\(\s*\d+/\d+\)\s+(\w+)\s+(\S+)\s+\((.*)\)\s*$')
 
@@ -61,7 +80,24 @@ def load_lock(path=LOCK):
     for hold in data['hold']:
         if not hold.get('names') or not str(hold.get('reason', '')).strip():
             raise Stop(f'{path}: every hold needs names and a reason')
+    check_target(path, data.get('target'))
     return data
+
+
+def check_target(path, target):
+    """The optional "target" section: the packages of a later point release's target feed, taken or left."""
+    if target is None:
+        return
+    if not re.fullmatch(r'[0-9]+(\.[0-9]+)+', str(target.get('release'))) or not target.get('key'):
+        raise Stop(f'{path}: the target section needs a release and its signing key')
+    for row in target.get('take', []) + target.get('leave', []):
+        if (not row.get('name') or not str(row.get('reason', '')).strip() or
+                target_package(row.get('file', '')) is None or target_package(row['file'])[0] != row['name'] or
+                not re.fullmatch('[0-9a-f]{64}', str(row.get('sha256')))):
+            raise Stop(f'{path}: every target package needs its name, file, sha256 and a reason: {row.get("name")}')
+    for row in target.get('take', []):
+        if not row.get('files') or not all(re.fullmatch('[0-9a-f]{64}', v) for v in row['files'].values()):
+            raise Stop(f'{path}: {row["name"]} needs the SHA-256 of the files that tell it from the base system\'s')
 
 
 def lock_digest(path=LOCK):
@@ -177,6 +213,144 @@ def check_plan(root, lock, text):
     return plan
 
 
+def target_package(file):
+    """(name, version) of an APK's file name, or None."""
+    m = re.fullmatch(r'(.+)-([0-9][^-]*(?:-r[0-9]+)?)\.apk', file)
+    return m.groups() if m else None
+
+
+def digest(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def download(url):
+    request = urllib.request.Request(url, headers={'User-Agent': 'mu300-package-upgrades/1'})
+    with urllib.request.urlopen(request, timeout=30) as source:
+        return source.read()
+
+
+def target_file(row, directory):
+    """The pinned APK of ROW in DIRECTORY, checked."""
+    path = Path(directory) / row['file']
+    if not path.is_file():
+        raise Stop(f'{path} is missing: package-upgrades.py target-fetch --dir {directory}')
+    if digest(path) != row['sha256']:
+        raise Stop(f'{path} is not the reviewed package (SHA-256 {row["sha256"]})')
+    return path
+
+
+def fetch_target(lock, directory):
+    """Download the taken target packages DIRECTORY lacks; a later build finds them there and needs no network."""
+    paths, target = [], lock.get('target') or {}
+    for row in target.get('take', []):
+        path = Path(directory) / row['file']
+        if not path.exists():
+            data = download(TARGET_FEED.format(release=target['release']) + 'packages/' + row['file'])
+            if hashlib.sha256(data).hexdigest() != row['sha256']:
+                raise Stop(f'{row["file"]} of OpenWrt {target["release"]} is not the reviewed package')
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(dir=path.parent, prefix=path.name + '.', delete=False) as part:
+                part.write(data)
+            os.chmod(part.name, 0o644)
+            os.replace(part.name, path)
+        paths.append(target_file(row, directory))
+    return paths
+
+
+def install_target(root, lock, directory, apk=('apk',), seen=None):
+    """Install the taken target packages in ROOT with the command APK, which sees DIRECTORY as SEEN. Only a package
+    of the version the base system has: apk pins a package it adds from a file by checksum in world, and world gets
+    the base system's entries back, which the new package satisfies as well. Without that, the pin would stand in the
+    way of a libc that a user or a later feed brings."""
+    check_distribution(root, lock)
+    rows = (lock.get('target') or {}).get('take', [])
+    if not rows:
+        return []
+    have = installed(root)
+    for row in rows:
+        target_file(row, directory)
+        name, version = target_package(row['file'])
+        if have.get(name, {}).get('version') != version:
+            raise Stop(f'{name}: the image has {have.get(name, {}).get("version")}; only the same version, {version}, '
+                       'is replaced from the target feed')
+    world = Path(root) / 'etc/apk/world'
+    before = world.read_bytes()
+    try:
+        subprocess.run([*apk, 'add', '--scripts=no', '--commit-hooks=no', '--no-network', '--allow-untrusted',
+                        *(f'{seen or directory}/{row["file"]}' for row in rows)], check=True)
+    finally:
+        world.write_bytes(before)
+    problems = target_problems(root, lock)
+    now = installed(root)
+    problems += [f'{n}: {have.get(n, {}).get("version")} -> {now.get(n, {}).get("version")}'
+                 for n in sorted(set(have) | set(now)) if have.get(n) != now.get(n)]
+    if problems:
+        raise Stop('the target packages changed something else, or not what the list names:\n  ' + '\n  '.join(problems))
+    return [row['name'] for row in rows]
+
+
+def taken(root, lock):
+    """The list's taken target packages that ROOT has."""
+    have = installed(root)
+    return [row for row in (lock.get('target') or {}).get('take', []) if row['name'] in have]
+
+
+def target_problems(root, lock):
+    """Files of ROOT that are not those of the taken target packages: the version cannot tell."""
+    return [f'{row["name"]}: /{path} is not the one of OpenWrt {lock["target"]["release"]}\'s {row["file"]}'
+            for row in taken(root, lock) for path, want in row['files'].items()
+            if not (Path(root) / path).is_file() or digest(Path(root) / path) != want]
+
+
+def signed_sums(release, key):
+    """{package file: SHA-256} of RELEASE's target feed, from its sha256sums with a valid usign signature by KEY."""
+    base = TARGET_FEED.format(release=release)
+    sums, signature = download(base + 'sha256sums'), download(base + 'sha256sums.sig')
+    with tempfile.TemporaryDirectory() as folder:
+        files = Path(folder) / 'sha256sums', Path(folder) / 'sha256sums.sig'
+        files[0].write_bytes(sums)
+        files[1].write_bytes(signature)
+        why = runpy.run_path(str(TOP / 'tools/usign-verify.py'))['verify'](
+            TOP / 'openwrt/keys/usign' / key, files[1], files[0])
+    if why:
+        raise Stop(f'{base}sha256sums: {why}')
+    return dict((name, want) for want, name in
+                re.findall(r'^([0-9a-f]{64}) \*packages/(\S+\.apk)$', sums.decode(), re.M))
+
+
+def newest_release(base):
+    """The newest point release of BASE's series that downloads.openwrt.org lists (25.12.6: 25.12.*)."""
+    series = base.rsplit('.', 1)[0]
+    listed = json.loads(download(DOWNLOADS + '.versions.json'))['versions_list']
+    points = [int(v.rsplit('.', 1)[1]) for v in listed if re.fullmatch(re.escape(series) + r'\.[0-9]+', v)]
+    return f'{series}.{max(points + [int(base.rsplit(".", 1)[1])])}'
+
+
+def target_changes(old, new):
+    """[(name, file before or None, file, SHA-256)] of the packages whose file differs between two target feeds
+    ({file: SHA-256}), whatever their versions say; the kernel's packages aside."""
+    before = {}
+    for file, want in old.items():
+        before[target_package(file)[0]] = file, want
+    return [(name, before.get(name, (None, None))[0], file, want)
+            for file, want in sorted(new.items()) for name in [target_package(file)[0]]
+            if not any(fnmatch.fnmatchcase(name, p) for p in KERNEL) and before.get(name, (None, None))[1] != want]
+
+
+def check_target_feed(lock, release=None):
+    """(newest release, the changes the list neither takes nor leaves, as text)."""
+    base = lock['distribution'].split()[-1]
+    target = lock.get('target') or {}
+    release = release or newest_release(base)
+    if release == base:
+        return release, []
+    known = {(row['name'], row['sha256']) for row in target.get('take', []) + target.get('leave', [])}
+    changes = target_changes(signed_sums(base, target['key']), signed_sums(release, target['key']))
+    return release, [f'{name}: {before or "(new)"} -> {file}' +
+                     (' (same version, other content)' if before == file else '')
+                     for name, before, file, want in changes if (name, want) not in known]
+
+
 def first_boot_defaults(root, names):
     """[(name, /etc/uci-defaults/...)] that the packages NAMES install: an upgrade leaves them to the device's first
     boot. With package scripts on, apk runs each upgraded package's post-upgrade script, and OpenWrt's default_postinst
@@ -218,12 +392,16 @@ def record(root, lock, text, before_db, lock_sha=None):
             continue
         if have is not None and have != want:
             problems.append(f'{name}: the image has {have}, the reviewed list {want}')
+    problems += target_problems(root, lock)
     if problems:
         raise Stop('the upgraded image does not match the reviewed package list:\n  ' + '\n  '.join(problems)
                    + '\nA package added at a newer version than the list names: refresh the list (package-upgrades.py '
                    'refresh --plan PLAN --db INSTALLED --write), review it, commit and build again.')
     return {'format': 1, 'distribution': lock['distribution'], 'reviewed': lock.get('reviewed'),
             'list_sha256': lock_sha, 'held': sorted({n for n in after if held(n, lock)}),
+            'target': [{'name': row['name'], 'version': target_package(row['file'])[1],
+                        'release': lock['target']['release'], 'sha256': row['sha256']}
+                       for row in taken(root, lock)],
             'upgrades': [{'name': n, 'from': plan[n][0], 'to': plan[n][1]} for n in sorted(plan)]}
 
 
@@ -346,6 +524,9 @@ def notes(receipts, lang='zh'):
     for label, receipt in receipts:
         for u in receipt['upgrades']:
             rows.setdefault((u['name'], u['to']), {}).setdefault(u['from'], []).append(label)
+        for t in receipt.get('target', []):  # the same version from a later release's target feed
+            build = f'{t["version"]} (OpenWrt {t["release"]})'
+            rows.setdefault((t['name'], build), {}).setdefault(t['version'], []).append(label)
     held = sorted({n for _, r in receipts for n in r.get('held', [])})
     dist = sorted({r['distribution'] for _, r in receipts})
     if lang == 'zh':
@@ -382,6 +563,17 @@ def main(argv=None):
             p.add_argument('--plan', type=Path, action='append', default=[])
             p.add_argument('--db', type=Path, help='an installed database the build stopped on')
             p.add_argument('--write', action='store_true')
+    p = sub.add_parser('target-fetch')
+    p.add_argument('--lock', type=Path, default=LOCK)
+    p.add_argument('--dir', type=Path, required=True)
+    p = sub.add_parser('target')
+    p.add_argument('--lock', type=Path, default=LOCK)
+    p.add_argument('--root', type=Path, required=True)
+    p.add_argument('--dir', type=Path, required=True)
+    p = sub.add_parser('target-check')
+    p.add_argument('--lock', type=Path, default=LOCK)
+    p.add_argument('--release')
+    p.add_argument('--warn', action='store_true')
     p = sub.add_parser('alternatives')
     p.add_argument('--root', type=Path, required=True)
     p = sub.add_parser('notes')
@@ -399,7 +591,28 @@ def main(argv=None):
                 print(f'{link} -> {new} (was {old or "missing"})')
             return 0
         lock = load_lock(args.lock)
-        if args.command == 'ignore':
+        if args.command == 'target-check':
+            try:
+                release, unknown = check_target_feed(lock, args.release)
+            except (Stop, OSError, ValueError, KeyError) as e:
+                if not args.warn:
+                    raise Stop(f'the target feeds could not be compared: {e}') from e
+                print(f'package-upgrades: warning: the target feeds were not compared: {e}', file=sys.stderr)
+                return 0
+            if unknown:
+                text = (f'the target feed of OpenWrt {release} has packages openwrt/package-upgrades.json neither takes '
+                        'nor leaves:\n  ' + '\n  '.join(unknown))
+                if not args.warn:
+                    raise Stop(text)
+                print('package-upgrades: warning: ' + text, file=sys.stderr)
+                return 0
+            print(f'the target feed of OpenWrt {release} has nothing unreviewed')
+        elif args.command == 'target-fetch':
+            for path in fetch_target(lock, args.dir):
+                print(path)
+        elif args.command == 'target':
+            print('from the later target feed: ' + (' '.join(install_target(args.root, lock, args.dir)) or 'nothing'))
+        elif args.command == 'ignore':
             print(' '.join(ignore_names(args.root, lock)))
         elif args.command == 'check':
             plan = check_plan(args.root, lock, args.plan.read_text(encoding='utf-8', errors='replace'))

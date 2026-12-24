@@ -140,6 +140,24 @@ class Record(ShellTest):
             self.assertIn('/etc/config/openclash -> /etc/mu300/orphaned-config/etc/config/openclash', r.stdout)
             self.assertIn('first boot installs them again', r.stdout)
 
+    def test_the_c_library_is_the_new_images(self):
+        # 2026-12-25: the images carry a libc that differs from their feeds' under one version. World is the image's:
+        # neither the old system's entry (its version, or a checksum pin) nor its library reaches the new one.
+        for shell in self.each_shell():
+            for entry in ('libc=1.2.5-r5', 'libc><Q12tfarrauzAzFbP8gIqq5WU+kqfo='):
+                self.fresh()
+                old, new = self.old / 'etc/apk/world', self.new / 'etc/apk/world'
+                old.write_text(old.read_text() + entry + '\n')
+                new.write_text(new.read_text() + 'libc=1.2.5-r6\n')
+                for root in (self.old, self.new):
+                    db = root / 'lib/apk/db/installed'
+                    db.write_text(db.read_text() + 'P:libc\nV:1.2.5-r6\n\n')
+                want = new.read_bytes()
+                r = self.record(shell)
+                self.assertIn('rc=0', r.stdout, r.stderr)
+                self.assertEqual(self.rec('wanted'), 'luci-app-openclash\nluci-theme-argon\n')
+                self.assertEqual(new.read_bytes(), want)
+
     def test_a_file_the_new_image_has_is_never_set_aside(self):
         # a package that owned (or claimed) dhcp: the image has its own, so it stays
         for shell in self.each_shell():
