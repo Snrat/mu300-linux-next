@@ -89,7 +89,7 @@ GitHub 的 Contributors 侧栏只统计默认分支上的提交作者，而且�
 | [@phobbi](https://github.com/phobbi) | phobbi | dikeckaan/mu300-linux#612：升级后装回的软件包，服务等全部装完再启动 |
 | [@h2ch](https://github.com/h2ch) | Longfella | kanoqwq/mu300-linux#25：基带重启节点的属主、短信命令的库路径、模块列表 |
 | [@LittleNineTails](https://github.com/LittleNineTails) | 棕榈树 | dikeckaan/mu300-linux#584：U30 Air 电池温度补偿和平均 |
-| [@HLenu](https://github.com/HLenu) | Sihang Zhou | kanoqwq/u30pro_openwrt#27：启动记录程序和 `/dev` 重建的问题 |
+| [@HLenu](https://github.com/HLenu) | Sihang Zhou | kanoqwq/u30pro_openwrt#25、#26、#27：Pro 的每台设备流量计数、F50 Pro 温度日志、启动记录程序和 `/dev` 重建的问题 |
 
 未合入或改写后合入的 PR，以及从其他项目采用的代码，原始提交都以合并父提交的方式记在 `main` 历史中，文件内容不变。各 PR 的处理结果见 [Fusion PR 集成结果](docs/FUSION-PR-STATUS.md)。
 
@@ -143,6 +143,8 @@ GitHub 的 Contributors 侧栏只统计默认分支上的提交作者，而且�
 | `37fbac99b` LAN 的 IPv6 前缀路由只在缺失时写 | kanoqwq/mu300-linux#27（未合并 PR）的前一半，改写 | @oswaldxdd（提交内 Co-authored-by） |
 | `7711e2697` CPU0 省电状态恢复不完整时保留 WFI | kanoqwq/mu300-linux `ac67c01e` | @kanoqwq（提交内 Co-authored-by） |
 | `6abfafef8` 看板页脚的设计者署名 | dikeckaan/mu300-linux#618，仓库链接改为本项目 | @kanoqwq（提交内 Co-authored-by） |
+| `f469ab57b` Pro 机型 Wi-Fi 的每台设备流量计数 | kanoqwq/u30pro_openwrt#25（未合并 PR）的计数位置和加锁方式，改写；同一提交里的其他修复是本仓库的 | @HLenu（提交内 Co-authored-by） |
+| `395523b7b` F50 Pro 温度日志只报一次，SIPA 队列指针的边界检查 | kanoqwq/u30pro_openwrt#26（未合并 PR），日志部分改写 | @HLenu（提交内 Co-authored-by） |
 
 `5f9a199a`（WiFi 驱动不打印密码）取自上游 `9dbe5893`、`5a21c666`，这两个提交本来就是 Snrat 的。
 
