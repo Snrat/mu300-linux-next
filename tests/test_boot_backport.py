@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import shutil
 import subprocess
 import signal
 import time
@@ -293,6 +294,31 @@ class EarlyLeds(ShellTest):
             self.assertEqual((self.tmp/'calls').read_text().splitlines(),
                              ['led-status boot','bootmark early-leds'])
         self.assertNotIn('led-status boot',(hooks/'06_mu300_early_usb').read_text())
+
+class EarlyUsb(ShellTest):
+    def test_the_gadgets_own_interface_gets_the_address_and_the_lease(self):
+        # usb0 for NCM and ECM, rndis0 with RNDIS chosen (boot/init's early_net): the PC keeps its address from
+        # switch_root until dnsmasq is up in both
+        source=(TOP/'openwrt/overlay/lib/preinit/06_mu300_early_usb').read_text()
+        net=self.tmp/'net';run=self.tmp/'run';busybox=self.tmp/'busybox'
+        busybox.write_text('#!/bin/sh\necho "$*" >> "$STUBLOG/calls"\n');busybox.chmod(0o755)
+        for old,new in (('/sys/class/net',str(net)),('/run/',str(run)+'/'),('/opt/mu300/bin/busybox',str(busybox))):
+            self.assertIn(old,source);source=source.replace(old,new)
+        code='boot_hook_add() { :; }\n'+source+'\nmu300_early_usb\nwait\n'
+        for shell in self.each_shell():
+            for present,nic in (('usb0','usb0'),('rndis0','rndis0'),('usb0 rndis0','usb0'),('eth0',None)):
+                shutil.rmtree(net,ignore_errors=True);shutil.rmtree(run,ignore_errors=True);run.mkdir()
+                (self.tmp/'calls').write_text('')
+                for name in present.split():(net/name).mkdir(parents=True)
+                result=self.sh(shell,code)
+                self.assertEqual((result.returncode,result.stderr),(0,''))
+                calls=(self.tmp/'calls').read_text().splitlines()
+                if not nic:
+                    self.assertEqual((calls,list(run.iterdir())),([],[]));continue
+                self.assertEqual(calls,[f'ifconfig {nic} 192.168.77.1 netmask 255.255.255.0 up',f'udhcpd -f {run}/udhcpd-usb0.conf'])
+                self.assertIn(f'\ninterface {nic}\n',(run/'udhcpd-usb0.conf').read_text())
+                self.assertTrue((run/'mu300-early-udhcpd.pid').read_text().strip().isdigit())
+
 
 class BoardJsonBeforeConfigGenerate(ShellTest):
     """81_mu300_board_json: after the root is mounted (80_mount_root), before OpenWrt's 82_config_generate generates a

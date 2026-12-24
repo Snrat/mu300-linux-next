@@ -10,13 +10,16 @@
 # it has already removed the old address; no USB re-enumeration is involved.
 # The config is written here rather than reused from the initramfs so this file
 # alone decides the pool and lease time.
+# With RNDIS chosen the gadget has rndis0 and no usb0 (boot/init's early_net).
 mu300_early_usb() {
-	[ -e /sys/class/net/usb0 ] || return 0
-	/opt/mu300/bin/busybox ifconfig usb0 192.168.77.1 netmask 255.255.255.0 up
-	cat > /run/udhcpd-usb0.conf <<'EOF'
+	local nic=usb0
+	[ -e /sys/class/net/usb0 ] || nic=rndis0
+	[ -e "/sys/class/net/$nic" ] || return 0
+	/opt/mu300/bin/busybox ifconfig "$nic" 192.168.77.1 netmask 255.255.255.0 up
+	cat > /run/udhcpd-usb0.conf <<EOF
 start 192.168.77.200
 end 192.168.77.200
-interface usb0
+interface $nic
 option subnet 255.255.255.0
 option router 192.168.77.1
 option lease 3600

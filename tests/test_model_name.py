@@ -251,7 +251,7 @@ class OpenwrtWifiConfigDefault(FakeRoot):
 
 
 # uci for 90-mu300: batches and other calls are recorded; `uci -q get` answers from FAKE_* (a configuration that was
-# set up has system.mu300_leds; FAKE_USB_PIN: it has dhcp.mu300_usb; FAKE_LAN: its network.lan.ipaddr; FAKE_NO_WAN: it
+# set up has system.mu300_leds; FAKE_USB_PIN: it has dhcp.mu300_usb, with this MAC; FAKE_LAN: its network.lan.ipaddr; FAKE_NO_WAN: it
 # has no network.wan; FAKE_WAN_PROTO: wan's proto, mu300cell when not given; FAKE_WAN_METRIC: its network.wan.metric),
 # `uci -q show dhcp` from FAKE_DHCP_SHOW (the other packages show nothing)
 FIRST_BOOT_UCI = '''
@@ -262,6 +262,7 @@ case "$1 $2" in
         case "$3" in
             system.mu300_leds) [ -n "$FAKE_SET_UP" ] || exit 1; echo mu300_leds ;;
             dhcp.mu300_usb) [ -n "$FAKE_USB_PIN" ] || exit 1; echo host ;;
+            dhcp.mu300_usb.mac) [ -n "$FAKE_USB_PIN" ] || exit 1; echo "$FAKE_USB_PIN" ;;
             network.lan.ipaddr) [ -n "$FAKE_LAN" ] || exit 1; echo "$FAKE_LAN" ;;
             network.wan.proto) [ -z "$FAKE_NO_WAN" ] || exit 1; echo "${FAKE_WAN_PROTO:-mu300cell}" ;;
             network.wan.metric) [ -n "$FAKE_WAN_METRIC" ] || exit 1; echo "$FAKE_WAN_METRIC" ;;
@@ -276,6 +277,9 @@ exit 0
 '''
 # The USB host's MAC (the initramfs's record of it in /run, here a file in the scratch directory).
 USB_HOST_MAC = '02:50:aa:bb:cc:02'
+# The same PC on RNDIS (boot/init): the pin has both, one address in either mode
+RNDIS_HOST_MAC = '02:50:aa:bb:cc:04'
+PIN_MACS = f'{USB_HOST_MAC} {RNDIS_HOST_MAC}'
 # OpenWrt's own uci, where this host has it (the test runner: the image's, through qemu-user)
 REAL_UCI = shutil.which('uci')
 
@@ -387,6 +391,7 @@ class FirstBootHostname(FakeRoot):
         for shell in self.each_shell():
             for ip, mac, owner in (('10.8.0.200', '11:22:33:44:55:67', '@host[0]'),
                                    ('10.8.0.201', USB_HOST_MAC.upper(), 'printer'),
+                                   ('10.8.0.201', RNDIS_HOST_MAC, 'printer'),
                                    ('10.8.0.201', '11:22:33:44:55:67', None)):
                 with self.subTest(owner=owner):
                     batch = self.run_first_boot(shell, 'u30air', FAKE_SET_UP='1', FAKE_LAN='10.8.0.1/24',
@@ -399,7 +404,7 @@ class FirstBootHostname(FakeRoot):
                                                f'dhcp.{owner} already has that address or MAC'])
                     else:
                         self.assertIn("set dhcp.mu300_usb.ip='10.8.0.200'\n", batch)
-                        self.assertIn(f"set dhcp.mu300_usb.mac='{USB_HOST_MAC}'\n", batch)
+                        self.assertIn(f"set dhcp.mu300_usb.mac='{PIN_MACS}'\n", batch)
                         self.assertEqual(log, [])
 
     def test_first_setup_serves_dhcpv4_on_the_lan(self):
@@ -454,12 +459,51 @@ class FirstBootHostname(FakeRoot):
             # a host elsewhere, and a DNS record at that address: the pin, on the first address of the LAN's list
             show, log = run(shell, '10.8.0.201', 'aa:bb:cc:dd:ee:ff')
             self.assertIn("dhcp.mu300_usb.ip='10.8.0.200'\n", show)
-            self.assertIn(f"dhcp.mu300_usb.mac='{USB_HOST_MAC}'\n", show)
+            self.assertIn(f"dhcp.mu300_usb.mac='{PIN_MACS}'\n", show)
             self.assertEqual(log, [])
             # a first setup over what odhcpd's defaults wrote from an empty board.json
             show, log = run(shell, '10.8.0.201', 'aa:bb:cc:dd:ee:ff', set_up=False, dhcpv4='disabled')
             self.assertIn("dhcp.lan.dhcpv4='server'\n", show)
             self.assertIn("dhcp.mu300_usb.ip='192.168.77.200'\n", show)
+
+    def test_a_kept_pin_gets_the_pcs_other_mac(self):
+        # made on NCM, the pin kept .200 for ...:02 after a change to RNDIS: dnsmasq refused the PC (...:04) its early lease
+        def changed():
+            return [line for line in (self.tmp / 'uci.other').read_text().splitlines() if line.startswith('set dhcp.mu300_usb')]
+        for shell in self.each_shell():
+            for pin, show, after in ((USB_HOST_MAC, '', PIN_MACS), (RNDIS_HOST_MAC.upper(), '', f'{RNDIS_HOST_MAC} {USB_HOST_MAC}'),
+                                     (PIN_MACS, '', None), ('aa:bb:cc:dd:ee:ff', '', None),
+                                     (USB_HOST_MAC, f"dhcp.pc=host\ndhcp.pc.mac='{RNDIS_HOST_MAC}'", None)):
+                with self.subTest(pin=pin, show=show):
+                    batch = self.run_first_boot(shell, 'u30air', FAKE_SET_UP='1', FAKE_USB_PIN=pin, FAKE_DHCP_SHOW=show)
+                    self.assertNotIn('mu300_usb', batch)
+                    self.assertEqual(changed(), [f'set dhcp.mu300_usb.mac={after}'] if after else [])
+
+    @unittest.skipUnless(REAL_UCI, "needs OpenWrt's uci: it adds the zone and prints its list")
+    def test_with_uci_the_early_usb_zone_covers_both_gadget_interfaces_once(self):
+        etc, delta = self.tmp / 'etc', self.tmp / 'delta'
+        wrapper = f'exec "{REAL_UCI}" -c "$STUBLOG/etc" -t "$STUBLOG/delta" "$@"'
+        others = ("config defaults\n\toption input 'REJECT'\n\nconfig zone\n\toption name 'lan'\n\tlist network 'lan'\n\n"
+                  "config zone\n\toption name 'wan'\n\n")
+        kept = "config zone\n\toption name 'earlyusb'\n{devices}\toption input 'DROP'\n"
+        for shell in self.each_shell():
+            for zone, devices, policy in (('', "'usb0' 'rndis0'", 'ACCEPT'),
+                                          (kept.format(devices="\tlist device 'usb0'\n"), "'usb0' 'rndis0'", 'DROP'),
+                                          (kept.format(devices="\tlist device 'rndis0'\n\tlist device 'usb1'\n"),
+                                           "'rndis0' 'usb1'", 'DROP')):
+                for directory in (etc, delta):
+                    shutil.rmtree(directory, ignore_errors=True)
+                    directory.mkdir()
+                for name in ('network', 'dhcp', 'luci'):
+                    (etc / name).write_text('')
+                (etc / 'system').write_text("config mu300_leds 'mu300_leds'\n")
+                (etc / 'firewall').write_text(others + zone)
+                for _ in range(2):   # the second update after it changes nothing more
+                    self.run_first_boot(shell, 'u30air', uci=wrapper)
+                    show = subprocess.run([REAL_UCI, '-c', str(etc), '-t', str(delta), 'show', 'firewall'],
+                                          capture_output=True, text=True, check=True).stdout
+                    self.assertEqual(re.findall(r"^firewall\.@zone\[(\d)\]\.device=(.*)$", show, re.M), [('2', devices)])
+                    self.assertIn(f"firewall.@zone[2].input='{policy}'\n", show)
 
     def test_the_marker_of_a_finished_first_setup_is_saved_last(self):
         # system.mu300_leds makes the next run skip the defaults: a first boot cut off before it has to run again in full

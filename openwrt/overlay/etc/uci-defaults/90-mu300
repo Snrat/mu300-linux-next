@@ -19,6 +19,11 @@ usb_host_mac=$(cat /run/mu300-usb-host-mac 2>/dev/null)
 	[ -n "$devmac" ] && usb_host_mac=${devmac%:*}:02
 }
 [ -n "$usb_host_mac" ] || usb_host_mac='02:50:00:00:77:03'
+# the same PC in both gadget modes, where the initramfs wrote its MAC (boot/init): ...:02 on NCM and ECM, ...:04 on RNDIS
+usb_host_macs=$usb_host_mac
+if [ -s /run/mu300-usb-host-mac ]; then
+	case $usb_host_mac in *:02|*:04) usb_host_macs="${usb_host_mac%:*}:02 ${usb_host_mac%:*}:04" ;; esac
+fi
 lan_ip=$(/opt/mu300/bin/mu300-lan-ip)
 # the hostname is the model's name (F50, V50, U30Air, M3, U30Pro, F50Pro, M3Pro), the same one the hotspot name starts with
 . /opt/mu300/lib/model-name.sh
@@ -107,7 +112,7 @@ fi
 # comes quoted whole, 'a b', a list item by item, 'a' 'b'; MACs in any case).
 usb_pin_taken() {
 	uci -q show dhcp | awk -v ip="$1" -v mac="$2" -v q="'" '
-		BEGIN { mac = tolower(mac) }
+		BEGIN { mac = tolower(mac); if (ip == "") ip = "none" }
 		/^dhcp\.[^.=]+=host$/ { s = substr($0, 6); host[substr(s, 1, length(s) - 5)] = 1; next }
 		{
 			eq = index($0, "="); key = substr($0, 1, eq - 1); value = substr($0, eq + 1)
@@ -123,22 +128,35 @@ if ! uci -q get dhcp.mu300_usb >/dev/null; then
 	lan=${lan%%[/ ]*}
 	[ -n "$lan" ] || lan=$lan_ip
 	usb_host_ip=${lan%.*}.200
-	taken=$(usb_pin_taken "$usb_host_ip" "$usb_host_mac")
+	taken=$(for mac in $usb_host_macs; do usb_pin_taken "$usb_host_ip" "$mac"; done | head -n 1)
 	if [ -n "$taken" ]; then
 		echo "mu300: no DHCP pin for the USB host ($usb_host_mac, $usb_host_ip): dhcp.$taken already has that address or MAC" > /dev/kmsg
 	else
 uci -q batch <<UCI
 set dhcp.mu300_usb=host
 set dhcp.mu300_usb.name='mu300-usb-host'
-set dhcp.mu300_usb.mac='$usb_host_mac'
+set dhcp.mu300_usb.mac='$usb_host_macs'
 set dhcp.mu300_usb.ip='$usb_host_ip'
 set dhcp.mu300_usb.broadcast='1'
 UCI
 	fi
+else
+	# A pin from before has the MAC of the mode it was made in: after a change of the mode dnsmasq kept its address for
+	# that one, and the PC had to give up the early lease. One whose MAC the user replaced stays as it is.
+	pinned=$(uci -q get dhcp.mu300_usb.mac | tr 'A-F' 'a-f')
+	known=
+	for mac in $usb_host_macs; do
+		case " $pinned " in *" $mac "*) known=1 ;; esac
+	done
+	[ -z "$known" ] || for mac in $usb_host_macs; do
+		case " $pinned " in *" $mac "*) continue ;; esac
+		[ -n "$(usb_pin_taken '' "$mac")" ] || uci set "dhcp.mu300_usb.mac=$pinned $mac"
+	done
 fi
 # Before netifd creates br-lan, the early management address lives directly on
-# usb0. Give that local-only path the same input policy as LAN; forwarding stays
-# blocked, and once bridged packets enter through br-lan as usual.
+# usb0, or on rndis0 with RNDIS chosen. Give that local-only path the same input
+# policy as LAN; forwarding stays blocked, and once bridged packets enter through
+# br-lan as usual. A kept zone from before gets rndis0 too.
 early=$(uci -q show firewall | sed -n "s/^\(firewall\.@zone\[[0-9]*\]\)\.name='earlyusb'$/\1/p")
 if [ -z "$early" ]; then
 	early=$(uci add firewall zone)
@@ -148,6 +166,11 @@ if [ -z "$early" ]; then
 	uci set firewall.$early.output='ACCEPT'
 	uci set firewall.$early.forward='REJECT'
 fi
+early=${early#firewall.}
+case " $(uci -q get "firewall.$early.device") " in
+	*' rndis0 '*) ;;
+	*) uci add_list "firewall.$early.device=rndis0" ;;
+esac
 # the armsr default bridges eth0; the MU300 LAN bridge carries the USB gadget (Wi-Fi joins via wireless config)
 dev=$(uci -q show network | sed -n "s/^network\.\(@device\[[0-9]*\]\)\.name='br-lan'$/\1/p" | head -1)
 if [ "$first_setup" = 1 ] && [ -n "$dev" ]; then
