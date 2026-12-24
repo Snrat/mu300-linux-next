@@ -14,7 +14,7 @@
   "world_notes": "one package of ucode, JavaScript and text files for every architecture. Everything it runs on is in the default images (uhttpd, nftables-json, openssl-util, ucode and its modules), so nothing else is shipped; the dependency simulation of the build fails if an image lacks one. No group: it installs beside any other extension.",
   "sources": [
     {"name": "mu300-linux-next", "url": "https://github.com/Snrat/mu300-linux-next",
-     "commit": "f84386bee6a27949eabc0fae2f9453c4c4de52b8", "branch": "main",
+     "commit": "cb82f4ff82eaca71e49194845a9ef7f97f48674c", "branch": "main",
      "license": "MIT", "license_file": "LICENSE",
      "note": "this repository, openwrt/luci-app-fusion-portal. A commit cannot name itself, so the recipe follows in the commit after the one it pins"}
   ],
