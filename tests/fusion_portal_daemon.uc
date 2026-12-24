@@ -452,7 +452,7 @@ const cases = {
 		let a = w.device(1); main({ guest: '0' });
 		for (let i = 0; i < 300; i++) { guest(a); login(w.device(2), 'x', 'wrong'); w.pass(700); }
 		let n = length(filter(w.call('log', {}).entries, e => e.event == 'refused')); is(n <= 200, true, `refusals do not fill the record: ${n}`);
-		main({ guest: '1' });
+		main({ guest: '1', guest_down: '0', guest_up: '0' });     // without limits, whose rules are a program or two for each of them
 		for (let i = 0; i < 300; i++) { guest(a); logout(a); } is(length(w.call('log', {}).entries), 500, 'five hundred at the most');
 		is(w.call('log', { limit: 3, filter: 'in' }).entries[2].event, 'login', 'filtered'); w.call('clear_log', {});
 		is(length(w.call('log', {}).entries), 1, 'cleared');

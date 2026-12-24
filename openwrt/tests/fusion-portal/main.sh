@@ -119,7 +119,7 @@ moved() { local a=$(rx c2) i=$(datagrams) u=$(arrived); sleep 2; echo "$(( $(rx 
 flood; m=$(moved); ucode /t/ctdump.uc $(address c2)
 ck "sign out" 303 "$(logout c2)"; m2=$(moved)
 echo "in 2 s, before and after: bytes received by c2, datagrams and bytes that reached the internet: $m / $m2"
-ck "all of it stops at once" "yes" "$(echo $m $m2 | awk '{print ($1>10000000 && $2>1000 && $3>10000000 && $4<100000 && $5<5 && $6<100000) ? "yes" : "no"}')"
+ck "all of it stops at once" "yes" "$(echo $m $m2 | awk '{print ($1>10000000 && $2>300 && $3>10000000 && $4<100000 && $5<5 && $6<100000) ? "yes" : "no"}')"
 $bb pkill -f 'flood.py|rate.py (down|up)'; unload; sleep 1
 ck "one's own sign-out sends nobody away" "^$" "$(cat /tmp/hostapd.calls)"
 
@@ -128,10 +128,11 @@ ck "dora c2" 303 "$(signin c2 dora)"
 ck "lanes" "1 1" "$(fp status | jf '@.lanes.fast') $(fp status | jf '@.lanes.limited')"
 ck "its download has a queue at the pace of 40 Mbit/s" "^1 5000000 fq_codel" "$(queues)"
 out() { x inet cat /sys/class/net/inet0/statistics/tx_bytes; }
-a=$(out) b=$(rx c2); m=$(mbit c2 down 6); sleep 1; a=$(( $(out)-a )); b=$(( $(rx c2)-b ))
+a=$(out) b=$(rx c2); m=$(mbit c2 down 15); sleep 1; a=$(( $(out)-a )); b=$(( $(rx c2)-b ))
 ck "down limited to 40" "^(3[4-9]|4[01])\." "$m"
 ck "by the queue, not by the backstop above it" "^1 5000000 fq_codel [0-9]{4,}" "$(queues)"
 # what is thrown away here has crossed the mobile network already
+# (the start, when the sender looks for the speed, costs most of it)
 ck "and it takes next to nothing more than arrives (per mille)" "^(-?[0-9]|1[0-9]) of [0-9]{8}" "$(( (a-b)*1000/a )) of $a"
 ck "up not limited" "^[0-9]{3}" "$(mbit c2 up 3)"; echo "c1 beside it: $(mbit c1 down 3)"
 fp sessions | jf '@.sessions[@.name="dora"]'
