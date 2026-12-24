@@ -127,6 +127,8 @@ Fusion 把三个原本分开维护的项目合到一起：dikeckaan 的 MU300 �
 
 **功能拓展包**在设备网页「系统 → 扩展包」：可以在线安装、上传 `fusion-extensions-bundle.zip` 离线安装，也可以在电脑端安装时导入、勾选（默认不装）。同一互斥组的扩展一次只装一个，换装时会先卸载旧扩展并删除它的配置，失败时恢复。详见 [docs/EXTENSIONS.zh-CN.md](docs/EXTENSIONS.zh-CN.md)。
 
+其中的**上网认证**（Fusion Portal）让热点上的设备先登录再上网：用账号登录，或以访客身份进入（默认 7 天，上下行各 20 Mbit/s，都可以改）；账号、限时、限速、流量额度和在线设备在「网络 → 上网认证」管理。需要 fusion-1.3.5 或更新的系统，可以和其他扩展同时安装。用法、限制和测试情况见 [docs/PORTAL-EXTENSION.zh-CN.md](docs/PORTAL-EXTENSION.zh-CN.md)。
+
 **软件包**：系统里的软件包是从 OpenWrt 官方软件源审阅过的版本。ucode 一组暂不更新，请不要在「软件包」页单独升级 ucode（原因见 `openwrt/package-upgrades.json`）。F50、V50、U30 Air、M3 已内置 Aurora 主题作者的更新源，是否从这个源升级主题由你自己决定。
 
 ## 从源码构建
@@ -187,7 +189,7 @@ U30 Pro 原生驱动、屏幕与硬件服务逐文件的来源和本地改动记
 ## 文档
 
 - 发布：[fusion-1.3.5 发布说明](docs/releases/fusion-1.3.5.zh.md)、[fusion-1.3.4 发布说明](docs/releases/fusion-1.3.4.zh.md)、[fusion-1.3.3 发布说明](docs/releases/fusion-1.3.3.zh.md)、[fusion-1.3.2 发布说明](docs/releases/fusion-1.3.2.zh.md)、[fusion-1.3.1 发布说明](docs/releases/fusion-1.3.1.zh.md)、[fusion-1.3.0 发布说明](docs/releases/fusion-1.3.0.zh.md)、[fusion-1.2.1 发布说明](docs/releases/fusion-1.2.1.zh.md)、[fusion-1.2.0 发布说明](docs/releases/fusion-1.2.0.zh.md)、[签名](docs/FUSION-SIGNING.zh-CN.md)、[发布流程](docs/FUSION-RELEASE.zh-CN.md)、[1.2.0 的回归与实机记录](docs/G5-REGRESSION.zh-CN.md)
-- 使用：[Android 与 OpenWrt 切换](docs/ANDROID-LINUX-SWITCH.zh-CN.md)、[系统更新](docs/FUSION-UPDATE.zh-CN.md)、[功能拓展包](docs/EXTENSIONS.zh-CN.md)、[从其他系统迁移](docs/INSTALLER-MIGRATION.zh-CN.md)、[eSIM](docs/EUICC.zh-CN.md)、[蓝牙](docs/BLUETOOTH-GATEWAY.zh-CN.md)、[按键](docs/BUTTON-ACTIONS.zh-CN.md)、[流量管理](docs/TRAFFIC-MANAGEMENT.zh-CN.md)
+- 使用：[Android 与 OpenWrt 切换](docs/ANDROID-LINUX-SWITCH.zh-CN.md)、[系统更新](docs/FUSION-UPDATE.zh-CN.md)、[功能拓展包](docs/EXTENSIONS.zh-CN.md)、[上网认证](docs/PORTAL-EXTENSION.zh-CN.md)、[从其他系统迁移](docs/INSTALLER-MIGRATION.zh-CN.md)、[eSIM](docs/EUICC.zh-CN.md)、[蓝牙](docs/BLUETOOTH-GATEWAY.zh-CN.md)、[按键](docs/BUTTON-ACTIONS.zh-CN.md)、[流量管理](docs/TRAFFIC-MANAGEMENT.zh-CN.md)
 - 构建与交付：[交付与验收](docs/FUSION-DELIVERY.zh-CN.md)、[源码布局](docs/FUSION-INTEGRATED.zh-CN.md)、[本地构建](docs/LOCAL-BUILD.zh-CN.md)
 - 安装器：[接口约定](docs/INSTALLER-CONTRACT.zh-CN.md)、[五条安装路径的功能测绘](docs/INSTALLER-FEATURE-MAP.zh-CN.md)
 - UMS9632 平台：[U30 Pro 移植与验证](platforms/ums9632/docs/U30PRO-PORT.zh-CN.md)、[F50 Pro 适配](platforms/ums9632/docs/F50PRO-PORTING.zh-CN.md)、[安装器接入](platforms/ums9632/docs/U30PRO-INSTALLER-20261102.zh-CN.md)、[双卡与硬件版本](platforms/ums9632/docs/U30PRO-SIM-TOPOLOGY-20261103.zh-CN.md)、[电池历史](platforms/ums9632/docs/U30PRO-BATTERY-HISTORY.zh-CN.md)、[本地构建](platforms/ums9632/docs/UMS9632-BUILD.zh-CN.md)
