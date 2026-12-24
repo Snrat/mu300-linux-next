@@ -7,7 +7,7 @@
 
 源码在 `openwrt/luci-app-fusion-portal/`（ucode、JavaScript，MIT 许可），配方在 `openwrt/extensions/fusion-portal/`。
 
-> 状态：1.0.0-5 于 2026-12-24 签名发布，也在功能拓展包里。离线和模拟器测试通过，见「测试」；在一台 M3 上先用 Windows 电脑、再用一部三星手机测过，见「实机结果」。
+> 状态：1.0.0-5 于 2026-12-24 签名发布，也在功能拓展包里（发布 `extensions`，以及当天换成新合集的 `fusion-1.3.5`）。离线和模拟器测试通过，见「测试」；在一台 M3 上先用 Windows 电脑、再用一部三星手机测过，见「实机结果」。
 > **iPhone、U30 Air、AIC8800 机型和 Pro 机型还没有实测**。
 
 ## 使用
