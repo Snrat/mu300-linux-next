@@ -6,8 +6,8 @@
   },
   "kernel/ums9632/apply_overlay.py": {
     "source_sha256": "23eaf32671720ae4774749bef34d30bbfe2c226ab5ae621e9a43a8886c6f1602",
-    "sha256": "24958009cfa3b3adac512a1d409098be20c6a81558120d908f2f307d42f6ec71",
-    "reason": "Use explicitly registered existing source/object directories in the shared workspace; no author-home fallback or new kernel tree. Also takes the stable queue's tun/tap release fix (010b35a11147) that 6.18.68 to 6.18.70 lack."
+    "sha256": "e9ecf55c439a159da1b7eac41f3ff9073909c8f00d1a07a37b379b45a482d62d",
+    "reason": "Use explicitly registered existing source/object directories in the shared workspace; no author-home fallback or new kernel tree."
   },
   "kernel/ums9632/build_linux.py": {
     "source_sha256": "cbef9e90afb42e0999f4166b1a58b1dc5eb1e08853ae7a975cd604bec1ca7216",
@@ -473,5 +473,10 @@
     "source_sha256": "06e3ecf1ea9c020a6f54e09a3f136f0031efa703eb9d37d6070709bcce567137",
     "sha256": "c7e763d7d94de993dd6800e7c69b3b637d4f04f8df71248728af8c37b29a5c1b",
     "reason": "Validate with whole(): an anchored pattern must match the entire value. libucode 2026.07.09 compiles patterns without the s flag as multi-line, so ^ and $ alone would accept a value whose first line matches (for example an AT argument followed by a line break). Same result as match() on the shipped libucode 2026.01.16."
+  },
+  "kernel/ums9632/overlay/drivers/nvmem/sprd-shadow-efuse.c": {
+    "source_sha256": "4a3b8aa298f7254a120b83efc2052d59519fb2f886c8b29e9e72f41a39d913d4",
+    "sha256": "69459a1badbb4a79e7df4853e50c91b4c5de26c72b0dafe58008818265d7c164",
+    "reason": "2026-12-25: The nvmem size is the whole mapped window: Linux 6.18.71 refuses cells behind the size, and one behind the counted blocks was read until now."
   }
 }

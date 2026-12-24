@@ -129,7 +129,12 @@ static int sprd_efuse_probe(struct platform_device *pdev)
 	econfig.id = NVMEM_DEVID_NONE;
 	if (!blk_width || blk_num > (resource_size(res) - HEAD_LEN) / blk_width)
 		return dev_err_probe(&pdev->dev, -EINVAL, "shadow efuse outside resource\n");
-	econfig.size = blk_num * blk_width;
+	/*
+	 * The whole window, not the counted blocks only: since Linux 6.18.71 the
+	 * core refuses a cell that ends behind this size, and a calibration cell
+	 * outside the count was read until now, as with the stock kernel.
+	 */
+	econfig.size = resource_size(res) - HEAD_LEN;
 	econfig.reg_read = sprd_efuse_read;
 	econfig.priv = efuse;
 	econfig.dev = &pdev->dev;
