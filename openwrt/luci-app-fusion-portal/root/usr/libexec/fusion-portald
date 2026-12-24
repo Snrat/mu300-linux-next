@@ -183,8 +183,8 @@ function read_lane() {
 	}
 	return quota;
 }
-// bytes of one station from its driver; null when the driver has none of its own: SC2355 fills nothing in, and AIC8800
-// gives the whole hotspot's numbers for each station, which the interface's own counters give away
+// bytes of one station from its driver; null when the driver has none of its own: SC2355 fills nothing in, and AIC8800 up
+// to fusion-1.3.5 gives the whole hotspot's numbers for each station, which the interface's own counters give away
 function driver_use(s) {
 	if (s.wired) return null;
 	const total = d => +read(`/sys/class/net/${s.port}/statistics/${d}_bytes`);
@@ -195,8 +195,8 @@ function driver_use(s) {
 }
 function used(s) {
 	if (s.lane) return { up: s.up || 0, down: s.down || 0 };
-	let d = driver_use(s);
-	if (!d || !s.base) return { up: null, down: null };
+	if (!s.base) return { up: null, down: null };
+	let d = driver_use(s) ?? s.base;        // away: what it had when it left is in s.up and s.down already
 	return { up: max(0, d.up - s.base.up) + (s.up || 0), down: max(0, d.down - s.base.down) + (s.down || 0) };
 }
 function data_left(s) {
@@ -255,7 +255,8 @@ function shape() {
 function build_lane() {
 	read_lane();
 	let adds = [], taken = {}, n = 0;
-	for (let mac, s in sessions) s.lane = needs_lane(s);
+	// from here on the lane counts, and a session that comes to it keeps no start of the driver's numbers
+	for (let mac, s in sessions) if ((s.lane = needs_lane(s))) delete s.base;
 	shape();
 	for (let mac, s in sessions) if (s.lane) { n++; push(adds, ...lane_adds(s, taken)); }
 	if (!n || !length(net.ports)) {

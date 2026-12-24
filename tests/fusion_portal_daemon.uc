@@ -114,6 +114,21 @@ const cases = {
 		asked(); login(c, 'slow'); is([ asked(), line(3) ], [ 0, '1000000' ], 'nothing is tried there');
 		main({ enabled: '0' }); is(w.queues, {}, 'switched off');
 	},
+	driver: () => {         // what the Wi-Fi driver counts for each station: anew with each association, and once more when it leaves
+		let a = w.device(1), b = w.device(2), W = nl80211.const;
+		const used = ip => { let s = filter(w.call('sessions', {}).sessions, s => s.mac == (ip == a ? w.mac(1) : w.mac(2)))[0]; return [ s.up, s.down ]; }, has_now = (n, up, down) => w.stations[w.mac(n)] = { rx_bytes64: up, tx_bytes64: down };
+		const leaves = n => { let i = w.stations[w.mac(n)]; w.gone(n); w.station({ cmd: W.NL80211_CMD_DEL_STATION, msg: { mac: w.mac(n), sta_info: i } }); }, joins = n => { w.device(n); has_now(n, 0, 0); w.station({ cmd: W.NL80211_CMD_NEW_STATION, msg: { mac: w.mac(n), sta_info: {} } }); };
+		account('anna'); account('ben'); has_now(1, 500, 600); has_now(2, 70, 80); w.write('sys/net/wlan0/statistics/rx_bytes', '9000000\n'); w.write('sys/net/wlan0/statistics/tx_bytes', '9000000\n');
+		login(a, 'anna'); login(b, 'ben'); is(used(a), [ 0, 0 ], 'from the sign-in on'); has_now(1, 100500, 1000600); is(used(a), [ 100000, 1000000 ], 'its own'); is(used(b), [ 0, 0 ], 'not those of another');
+		leaves(1); is(used(a), [ 100000, 1000000 ], 'it is away: still what it had'); joins(1); is(used(a), [ 100000, 1000000 ], 'back'); has_now(1, 7, 8); is(used(a), [ 100007, 1000008 ], 'and on from there');
+		leaves(1); joins(1); is(used(a), [ 100007, 1000008 ], 'once more, nothing counts twice');
+		// a limit in the middle of it: from then on the lane counts, and the driver's numbers are not added to that
+		has_now(1, 3000, 4000); w.call('account_set', { name: 'anna', down: 50000 }); counted({}, { [w.mac(1)]: 5000 }, { [w.mac(1)]: 9000 }); is(used(a), [ 5000, 9000 ], 'the lane\'s');
+		leaves(1); joins(1); is(used(a), [ 5000, 9000 ], 'also after it was away');
+		w.stations[w.mac(2)] = {}; is(used(b), [ 0, 0 ], 'a driver that says nothing for once'); leaves(2);
+		// one that counts nothing, or the whole hotspot for everybody, as the Pro models' driver did until fusion-1.3.5
+		for (let what in [ {}, { rx_bytes64: 9000000, tx_bytes64: 9000000 } ]) { logout(b); w.device(2); w.stations[w.mac(2)] = what; login(b, 'ben'); is(used(b), [ null, null ], 'no numbers of its own'); }
+	},
 	pause: () => {
 		let a = w.device(1);
 		main({ guest_time: '60', guest_again: '30' });

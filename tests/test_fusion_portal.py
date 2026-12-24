@@ -113,6 +113,9 @@ class Daemon(unittest.TestCase):
     def test_guests(self):
         self.play('guests')
 
+    def test_what_the_driver_counts(self):
+        self.play('driver')
+
     def test_downloads_wait_in_queues(self):
         self.play('queues')
 
