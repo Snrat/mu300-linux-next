@@ -49,9 +49,15 @@ function write_nodes(nodes, shallow, enabled) {
 }
 function restore(nodes, shallow) {
     let ok=true;
-    for(let n in (shallow?[...nodes,shallow]:nodes)) {
+    for(let n in nodes) {
         let value=n.disabled?'1':'0';
         if(read(n.path)!=value && (fs.writefile(n.path,value+'\n')==null || read(n.path)!=value))ok=false;
+    }
+    if(shallow) {
+        // A deep state that could not be switched off again needs WFI beside it (above): keep the one enabled here.
+        if(!ok && shallow.disabled && length(filter(nodes,n=>read(n.path)!='1')))return false;
+        let value=shallow.disabled?'1':'0';
+        if(read(shallow.path)!=value && (fs.writefile(shallow.path,value+'\n')==null || read(shallow.path)!=value))ok=false;
     }
     return ok;
 }

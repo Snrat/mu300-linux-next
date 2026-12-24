@@ -19,7 +19,7 @@ with sync_playwright() as pw:
                 const rpc={declare:s=>(enabled)=>{
                     if(s.method==='apply'){
                         calls.push(enabled);
-                        if(fail)return Promise.resolve({ok:false,error:'fixture failure'});
+                        if(fail)return Promise.resolve({ok:false,error:'fixture failure',rollback:!window.stuck});
                         state.enabled=enabled;
                     }
                     return Promise.resolve({...state});
@@ -35,7 +35,11 @@ with sync_playwright() as pw:
                 page.evaluate('fail=true');control.click()
                 page.wait_for_function('calls.length===2 && !document.querySelector("input").disabled')
                 assert control.is_checked(), 'failed apply must display actual state'
-                assert 'fixture failure' in page.locator('[role=status]').inner_text()
+                assert page.locator('[role=status]').inner_text()=='fixture failure'
+                if app=='mu300':
+                    page.evaluate('stuck=true');control.click()
+                    page.wait_for_function('calls.length===3 && !document.querySelector("input").disabled')
+                    assert page.locator('[role=status]').inner_text()=='fixture failure · 恢复原设置未完成，请刷新核对实际状态'
             else:
                 page.wait_for_timeout(20)
                 assert page.locator('.mud-cpu-idle').is_hidden()

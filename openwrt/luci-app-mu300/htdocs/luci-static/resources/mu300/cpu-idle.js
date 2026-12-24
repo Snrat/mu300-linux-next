@@ -31,7 +31,8 @@ return baseclass.extend({render:function() {
         busy=true;input.disabled=true;
         try {
             const state=await apply(input.checked);
-            if(!state.ok)throw Error(state.error || M.translate('CPU0 深度休眠设置失败'));
+            if(!state.ok)throw Error(M.translate(state.error || 'CPU0 深度休眠设置失败')+
+                (state.rollback===false?' · '+M.translate('恢复原设置未完成，请刷新核对实际状态'):''));
             paint(state);result.textContent=M.translate('设置已应用并保存，重启后继续生效。');
         } catch(e) {
             result.textContent=e.message;

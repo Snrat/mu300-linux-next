@@ -80,5 +80,30 @@ class CpuIdle(unittest.TestCase):
         self.assertNotEqual(code,0);self.assertTrue(result['rollback'])
         self.assertEqual(self.values(),before)
 
+    def test_an_incomplete_way_back_keeps_wfi_beside_the_deep_states(self):
+        # kanoqwq/mu300-linux ac67c01e. sysfs takes a write and refuses the next one: only that error is forced here,
+        # on the production script. WFI off beside a deep state that stays on is the state its header warns of.
+        real=''.join(f'export function {name}({args}){{return real.{name}({args});}};\n' for name,args in
+                     (('readfile','p'),('lsdir','p'),('stat','p'),('chmod','p,v'),('rename','p,v'),('unlink','p')))
+        def run(refused,**env):
+            for p,v in zip(sorted(self.root.glob('sys/devices/system/cpu/cpu0/cpuidle/state*/disable')),'111'):p.write_text(v)
+            (self.root/'fault-fs.uc').write_text("import * as real from 'fs';\n"+real+
+                'export function writefile(p,v){if('+refused+')return null;return real.writefile(p,v);};\n')
+            script=self.root/'fault-cpu.uc'
+            script.write_text(LIB.read_text().replace("from 'fs'","from './fault-fs.uc'"))
+            result=subprocess.run(['ucode',str(script),'apply'],input='{"enabled":true}',text=True,capture_output=True,
+                                  env=dict(self.env,**env),timeout=10)
+            self.assertNotEqual(result.returncode,0,result.stderr)
+            return json.loads(result.stdout)['rollback'],self.values()[:3]
+        unsaved=dict(UNISOC_IDLE_CONFIG=str(self.root/'missing/profile.json'))
+        off=lambda n:f"index(p,'/state{n}/disable')>0 && trim(v)=='1'"
+        self.assertEqual(run(off(1),**unsaved),(False,['0','0','1']))
+        self.assertEqual(run(off(2),**unsaved),(False,['0','1','0']))
+        # without a failed save: state2 cannot be switched on, nor state1 off again
+        self.assertEqual(run("index(p,'/state2/disable')>0 || "+off(1)),(False,['0','0','1']))
+        # only WFI itself cannot go back: the deep states do
+        self.assertEqual(run(off(0),**unsaved),(False,['0','1','1']))
+        self.assertEqual(run('false',**unsaved),(True,['1','1','1']))
+
 
 if __name__=='__main__':unittest.main()
