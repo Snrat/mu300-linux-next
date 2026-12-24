@@ -859,6 +859,104 @@ class NativeBoot(Device):
         for name, data in self.templates.items():
             self.assertEqual((self.root / 'dev/block/by-name' / (name + '_a')).read_bytes(), data)
 
+    def test_the_boot_log_is_no_change_of_the_boot(self):
+        # early-recorder writes the kernel's log at 48 MiB of the Linux slot's boot in the first minutes of every boot,
+        # on these models too: the new system could not go back ("boot_b changed since the boot was prepared"), nor
+        # could an update started in those minutes be written.
+        state, device = self.tmp / 'state', self.root / 'dev/block/by-name/boot_b'
+
+        def write(at, data):
+            with device.open('r+b') as stream:
+                stream.seek(at)
+                stream.write(data)
+
+        def owned():
+            data = device.read_bytes()
+            return data[:48 << 20] + data[-64:]
+        boots = {}
+        write(48 << 20, b'log of an earlier boot')
+        result = self.helper('boot-prepare', '--release', str(self.new_release), '--state', str(state))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for which in ('new', 'previous'):
+            data = (state / 'boot' / f'boot.{which}.img').read_bytes()
+            boots[which] = data[:48 << 20] + data[-64:]
+        self.assertNotEqual(boots['new'], boots['previous'])
+        write(48 << 20, b'the next round of the log, before the write')
+        for which in ('new', 'previous', 'new'):
+            result = self.helper('boot-write', '--state', str(state), '--image', which)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('boot_b', json.loads(result.stdout)['devices'])
+            self.assertEqual(owned(), boots[which])
+            write(48 << 20, f'the log of the boot after {which}'.encode())
+            write((64 << 20) - 65, b'!')
+            result = self.helper('boot-write', '--state', str(state), '--image', which)   # there already: not written
+            self.assertEqual((result.returncode, json.loads(result.stdout)['devices']), (0, []), result.stderr)
+        # any byte outside the log still counts: the last one before it, and the footer
+        for at in ((48 << 20) - 1, (64 << 20) - 64):
+            byte = device.read_bytes()[at:at + 1]
+            write(at, bytes([byte[0] ^ 1]))
+            before = self.slot_b()
+            result = self.helper('boot-write', '--state', str(state), '--image', 'previous')
+            self.assertEqual(result.returncode, 1)
+            self.assertIn('boot_b changed since the boot was prepared', result.stderr)
+            self.assertEqual(self.slot_b(), before)
+            write(at, byte)
+        # and so does a kept image that is not the one the plan recorded, whichever of the two it is
+        for which in ('new', 'previous'):
+            kept = state / 'boot' / f'boot.{which}.img'
+            data = kept.read_bytes()
+            kept.write_bytes(data[:-1] + bytes([data[-1] ^ 1]))
+            result = self.helper('boot-write', '--state', str(state), '--image', 'previous')
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(f'The staged {which} boot changed', result.stderr)
+            if which == 'new':   # a failed write is undone from the backup alone
+                write(4096, b'half a boot')
+                result = self.helper('boot-write', '--state', str(state), '--image', 'previous', '--after-failure')
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(owned(), boots['previous'])
+            kept.write_bytes(data)
+
+    def test_a_log_round_during_the_write_is_no_failed_readback(self):
+        update = runpy.run_path(str(LIB_SOURCE / 'fusion_update.py'))
+        write_full, device = update['write_full'], self.tmp / 'device'
+        data = bytes(range(256)) * (64 << 12)
+        read = write_full.__globals__['read_partition']
+        for logged, at, accepted in ((True, 48 << 20, True), (True, (64 << 20) - 65, True), (True, (48 << 20) - 1, False),
+                                     (True, (64 << 20) - 64, False), (False, 48 << 20, False)):
+            def after_the_write(path, size=None):
+                with open(path, 'r+b') as stream:
+                    stream.seek(at)
+                    stream.write(bytes([data[at] ^ 1]))
+                return read(path, size)
+            device.write_bytes(bytes(len(data)))
+            write_full.__globals__['read_partition'] = after_the_write
+            with self.subTest(logged=logged, at=at):
+                if accepted:
+                    write_full(device, data, logged)
+                else:
+                    with self.assertRaisesRegex(ValueError, 'readback differs'):
+                        write_full(device, data, logged)
+        write_full.__globals__['read_partition'] = read
+        write_full(device, data)
+        self.assertEqual(device.read_bytes(), data)
+
+    def test_only_the_boot_has_a_log(self):
+        # a real vendor_boot is about 100 MiB: its ramdisk copy, device tree and bootconfig lie above 48 MiB
+        (self.root / 'dev/block/by-name/vendor_boot_a').write_bytes(vendor_boot(ram=b'R' * (50 << 20), size=64 << 20))
+        self.installed['vendor_boot'] = vendor_boot(ram=b'L' * (50 << 20), size=64 << 20)
+        device = self.root / 'dev/block/by-name/vendor_boot_b'
+        device.write_bytes(self.installed['vendor_boot'])
+        state = self.tmp / 'state'
+        result = self.helper('boot-prepare', '--release', str(self.new_release), '--state', str(state))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with device.open('r+b') as stream:
+            stream.seek(49 << 20)
+            stream.write(b'!')
+        result = self.helper('boot-write', '--state', str(state))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('vendor_boot_b changed since the boot was prepared', result.stderr)
+        self.assertEqual((self.root / 'dev/block/by-name/boot_b').read_bytes(), self.installed['boot'])
+
     def test_another_android_slot_or_a_changed_container_writes_nothing(self):
         (self.root / 'run/mu300/android-slot').write_text('b\n')
         state = self.tmp / 'state'

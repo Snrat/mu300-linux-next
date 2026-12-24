@@ -30,7 +30,7 @@ import zipfile
 HERE = Path(__file__).resolve().parent
 FAMILY = 'mu300'
 BOOT_SIZE = 64 << 20
-PERSIST = 48 << 20  # the persistent init log fills a MU300 Linux boot from here
+PERSIST = 48 << 20  # the persistent init log fills a Linux boot from here, on every model (early-recorder)
 LINUX_SENTINEL = b'loglevel=5\0'
 # Files of the installed boot's desktop segment that belong to this installation, not to a release:
 # they are carried into the new boot unchanged.
@@ -520,8 +520,13 @@ def digest(data, kind):
     """What a write owns: a MU300 Linux boot up to the persistent log at 48 MiB plus its footer (the
     log between them changes on every boot); a native container whole."""
     if kind == 'generic':
-        return hashlib.sha256(bytes(data[:PERSIST]) + bytes(data[-64:])).hexdigest()
+        return without_log(data)
     return hashlib.sha256(data).hexdigest()
+
+
+def without_log(boot):
+    """The digest of a Linux boot partition without the log area, which every boot writes."""
+    return hashlib.sha256(bytes(boot[:PERSIST]) + bytes(boot[-64:])).hexdigest()
 
 
 def frames(codec, ram):
@@ -705,8 +710,8 @@ def boot_prepare(root, release, state):
     return plan
 
 
-def write_full(device, data):
-    """Write a native container whole, then read it back."""
+def write_full(device, data, logged=False):
+    """Write a native container whole, then read it back (LOGGED: a boot, whose log area may be written meanwhile)."""
     with Path(device).open('r+b', buffering=0) as stream:
         view = memoryview(data)
         for at in range(0, len(data), 1 << 20):
@@ -717,7 +722,11 @@ def write_full(device, data):
                     raise OSError('Short boot write')
                 chunk = chunk[count:]
         os.fsync(stream.fileno())
-    if read_partition(device, len(data)) != data:
+        # Read back from the medium: the kernel drops a device's pages at its last close, and early-recorder has the
+        # boot open for the first minutes.
+        os.posix_fadvise(stream.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
+    content = read_partition(device, len(data))
+    if (without_log(content) != without_log(data)) if logged else (content != data):
         raise ValueError(f'{device} readback differs')
 
 
@@ -741,27 +750,36 @@ def boot_write(root, state, which='new', folder='boot', after_failure=False):
     for row in plan['images']:
         if not row['device'].endswith('_' + plan['linux_slot']):
             raise ValueError('The boot plan names a partition outside the Linux slot')
-        data = (boot / f'{row["name"]}.{which}.img').read_bytes()
-        expected = row[which + '_sha256']
-        if len(data) != row['bytes'] or digest(data, kind) != expected:
-            raise ValueError(f'The staged {which} {row["name"]} changed since it was prepared; nothing was written')
+        # A native plan records whole images, and the partition's boot also holds the log of the boots since: compare
+        # it with the two images without that area. The plan of a rollback comes from the version before this one.
+        # After a failed write the partition may hold anything: only the backup that is written back matters.
+        logged = kind == 'native' and row['name'] == 'boot'
+        known = {}
+        for image in ('new' if which == 'previous' else 'previous', which):
+            known[image] = row[image + '_sha256']
+            if image == which or (logged and not after_failure):
+                data = (boot / f'{row["name"]}.{image}.img').read_bytes()
+                if len(data) != row['bytes'] or digest(data, kind) != known[image]:
+                    raise ValueError(f'The staged {image} {row["name"]} changed since it was prepared; nothing was written')
+                if logged:
+                    known[image] = without_log(data)
         device = codec['partition_device'](root, row['device'])
         content = read_partition(device)
         if len(content) != row['bytes']:
             raise ValueError(f'{row["device"]} changed size; nothing was written')
-        before = digest(content, kind)
+        before = without_log(content) if logged else digest(content, kind)
         del content
-        if before not in (row['previous_sha256'], row['new_sha256']) and not after_failure:
+        if before not in known.values() and not after_failure:
             raise ValueError(f'{row["device"]} changed since the boot was prepared; nothing was written')
-        targets.append((row, device, data, before == expected))
+        targets.append((row, device, data, before == known[which], logged))
     written = []
-    for row, device, data, current in targets:
+    for row, device, data, current, logged in targets:
         if current:
             continue
         if kind == 'generic':
             codec['write'](device, data, FAMILY)
         else:
-            write_full(device, data)
+            write_full(device, data, logged)
         written.append(row['device'])
     return {'written': which, 'devices': written, 'kind': kind}
 
