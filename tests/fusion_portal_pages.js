@@ -241,7 +241,7 @@ async function own() {
 	// with a password of its own the page says how to come back
 	p = await turnOn('off'); assert.match(p.dialog().textContent, /tap “Manage this device”/); assert.deepEqual(p.boxes(), [false, true]);
 	// strict verification from an exempt phone: the exemption stops with it, and there is no other way in
-	p = await open('exempted', 'settings'); await p.tick(p.panel().querySelectorAll('form')[0], 'Strict verification', true); p.panel().querySelectorAll('form')[0].fire('submit'); await wait(5);
+	p = await open('exempted', 'settings'); await p.tick(p.panel().querySelectorAll('form')[0], 'Strict verification (against copied MAC addresses)', true); p.panel().querySelectorAll('form')[0].fire('submit'); await wait(5);
 	assert.match(p.dialog().textContent, /could not get back to this page/); await p.submit(p.dialog()); assert.equal(stored(), 0, 'nothing is stored'); assert.match(p.panel().textContent, /Unsaved changes/);
 	// removing its own exemption is asked about, another one's is not
 	p = await open('exempted', 'settings'); const items = () => p.panel().querySelectorAll('.fp-item');
@@ -250,7 +250,7 @@ async function own() {
 	p.find(row('TV'), 'Remove').click(); await wait(20); assert.equal(p.dialog(), null); assert.equal(mock.trusted.length, 1);
 	p.find(row('phone'), 'Remove').click(); await wait(5); await p.submit(p.dialog()); await wait(5); assert.equal(mock.trusted.length, 0); assert.match(p.root.textContent, /has to sign in again/);
 	// strict verification with a way back: asked, then stored without waiting for an answer that cannot come
-	p = await open('own', 'settings'); await p.tick(p.panel().querySelectorAll('form')[0], 'Strict verification', true); p.panel().querySelectorAll('form')[0].fire('submit'); await wait(5);
+	p = await open('own', 'settings'); await p.tick(p.panel().querySelectorAll('form')[0], 'Strict verification (against copied MAC addresses)', true); p.panel().querySelectorAll('form')[0].fire('submit'); await wait(5);
 	assert.match(p.dialog().textContent, /has to sign in again after this.*tap “Manage this device”/); p.dialog().fire('submit'); await wait(20); assert.equal(mock.main.strict, '1'); assert.match(p.root.textContent, /This device has to sign in again/);
 	// in the list it is marked, and cannot be blocked by mistake
 	p = await open('own', 'devices'); let mine = p.panel().querySelectorAll('.fp-item').filter(n => n.textContent.includes('4e:00:00:00:00:01'))[0];
@@ -267,10 +267,10 @@ async function own() {
 	p = await open('own', 'accounts'); let toggle = p.panel().querySelectorAll('input').filter(n => n.getAttribute('data-fp') === 'on anna')[0]; toggle.checked = false; toggle.fire('change'); await wait(10);
 	assert.match(p.dialog().textContent, /Disable account anna\?/); await p.press(p.dialog(), 'Cancel'); assert.equal(toggle.checked, true); assert.equal(sent('fusion.portal', 'account_set').length, 0);
 	// nothing is asked when sign-in is off, or by somebody at the computer on the cable
-	p = await open('usb', 'settings'); await p.tick(p.panel().querySelectorAll('form')[0], 'Strict verification', true); p.panel().querySelectorAll('form')[0].fire('submit'); await wait(400); assert.equal(p.dialog(), null); assert.equal(mock.main.strict, '1');
+	p = await open('usb', 'settings'); await p.tick(p.panel().querySelectorAll('form')[0], 'Strict verification (against copied MAC addresses)', true); p.panel().querySelectorAll('form')[0].fire('submit'); await wait(400); assert.equal(p.dialog(), null); assert.equal(mock.main.strict, '1');
 	// nor on a port that the switch-on dialog has exempted a moment ago
 	p = await turnOn('wired'); assert.deepEqual(p.boxes(), [true, true]); p.dialog().fire('submit'); await wait(400); assert.deepEqual(mock.main.exempt_port, ['eth9', 'eth1']);
-	await p.tab('settings'); const form = p.root.all(n => n.id === 'fp-panel-settings')[0].querySelectorAll('form')[0]; await p.tick(form, 'Strict verification', true); form.fire('submit'); await wait(400); assert.equal(p.dialog(), null); assert.equal(mock.main.strict, '1');
+	await p.tab('settings'); const form = p.root.all(n => n.id === 'fp-panel-settings')[0].querySelectorAll('form')[0]; await p.tick(form, 'Strict verification (against copied MAC addresses)', true); form.fire('submit'); await wait(400); assert.equal(p.dialog(), null); assert.equal(mock.main.strict, '1');
 	// the half hour of "Manage this device" is over: the last state stays, with what to do, and no word of a service that does not run
 	p = await open('default', 'overview'); mock.broken = true; await p.tab('devices'); await p.tab('overview');
 	assert.match(p.root.textContent, /cannot reach the back-office.*the 30 minutes may be over/); assert.ok(!/not running/.test(p.root.textContent)); assert.equal(p.find(p.root, 'Unlock again').getAttribute('href'), 'http://192.168.77.1:8880/manage');
