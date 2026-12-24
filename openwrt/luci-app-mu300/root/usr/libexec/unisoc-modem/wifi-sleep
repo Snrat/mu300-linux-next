@@ -16,8 +16,8 @@ function supported() {
     let model=read('/etc/mu300/model');
     if (model in ['f50','v50','f50pro']) return false;
     // Fusion: the U30 Air only, whose keys reach this service through mu300-sysd (unisoc.wifi-wake). The U30 Pro
-    // wakes through its screen (u30pro.panel.request), which Fusion's screen does not send yet: a hotspot that no key
-    // can bring back must never be put to sleep.
+    // wakes through its screen (u30pro.panel.request): Fusion's sends that for a key, but not yet when it lights up or
+    // is unlocked, nor does it tell the key's action that the hotspot slept, which could then be saved as off.
     if (read('/etc/mu300/platform')=='u30pro') return false;
     if (read('/usr/share/unisoc-wifi-sleep/keys')=='events' &&
         !fs.stat(ROOT+'/proc/device-tree/charger_policy_service')) return false;

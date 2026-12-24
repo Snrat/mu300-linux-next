@@ -966,8 +966,11 @@ static void page_wifi(Cv *c)
 	} else TXTC(c, FN16, 120, y + 36, "尚无热点配置", C_DIM);
 	y += 72;
 	setting_toggle(c, y, H_WIFI_TOGGLE, "热点", g_ms < wifi_busy_until ? wifi_want : (D.wifi_active || D.wifi_sleeping), g_ms < wifi_busy_until);
-	y += 50;
-    setting_row(c,y,H_WIFI_SLEEP_OPEN,"自动休眠",wifi_sleep_label());
+    /* only where the service runs: without it the choices could not be saved */
+    if (D.wifi_sleep_ready) {
+        y += 50;
+        setting_row(c,y,H_WIFI_SLEEP_OPEN,"自动休眠",wifi_sleep_label());
+    }
     y += 44 + 26;
 	/* "5 GHz" -> "5G" keeps the line short */
 	if (D.channel) snprintf(b, sizeof b, "%s%sCH%d · %d 台设备", wifi_band_label(D.wifi_band), wifi_band_label(D.wifi_band)[0] ? " · " : "", D.channel, D.nclients);

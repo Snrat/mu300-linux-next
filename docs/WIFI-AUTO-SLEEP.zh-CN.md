@@ -15,7 +15,7 @@
 
 - **默认 10 分钟**（用户 2026-12-10 决定），新装和系统更新都生效：保留下来的旧配置里没有这一项时，后台也按 10 分钟处理。
 - **只在 U30 Air 上启用**。按键唤醒靠 `mu300-sysd`：在有 `charger_policy_service` 设备树节点的 U30 Air 上，每次实体按键都发 `unisoc.wifi-wake`。
-  - U30 Pro 的唤醒来自它的屏幕（`u30pro.panel.request`，kano u30pro_openwrt `626f1aa9` 的亮屏和解锁事件），Fusion 的屏幕程序还没有这一部分。热点关了却没有按键能叫醒，这种情况不能出现，所以后台在 `u30pro` 平台上报告不支持，Pro 的服务清单里也没有它。等 Pro 屏幕的唤醒移植后再启用。
+  - U30 Pro 的唤醒来自它的屏幕（`u30pro.panel.request`）。Fusion 的屏幕程序按键时会发唤醒，但还缺三样：亮屏和解锁时的唤醒（kano u30pro_openwrt `626f1aa9`）、把唤醒前的休眠状态带给按键动作（`8e816a76`，否则在休眠中按“开关 Wi-Fi”会把热点存成关闭），以及 M3 Pro 的按键。补齐之前后台在 `u30pro` 平台上报告不支持，Pro 的服务清单里也没有它；屏幕的 Wi-Fi 页只在后台支持时才显示“自动休眠”这一行。
   - F50、V50、F50 Pro 没有电池，不启用。
 - **不带 kano 的 `uci-defaults/98-unisoc-wifi-sleep`**：Fusion 镜像本身带有 `S97`/`K01` 启动链接，系统更新时由新镜像带来；那个脚本还会在共用这个插件的 Pro 镜像上启用服务。单独安装插件包时由 Makefile 的 postinst 启用。
 - E5 用的 evdev 按键读取模块（`wifi-sleep-input.uc`）留在共享代码里；Fusion 的 `keys` 文件写的是 `events`，不会启用它。

@@ -48,6 +48,34 @@ int main(void) {
    r=subprocess.run([str(base/'test')],capture_output=True,text=True,timeout=15)
    self.assertEqual(r.returncode,0,r.stderr+r.stdout)
    self.assertEqual(r.stdout.count('panel-control data-sim'),4)
+ def test_wifi_page_offers_the_sleep_time_only_where_its_service_answers(self):
+  # Fusion does not start the service on these models (openwrt/.../wifi-sleep supported()): the row could only say
+  # that the setting is unavailable
+  with tempfile.TemporaryDirectory() as folder:
+   base=Path(folder)
+   source=r'''#define UI_HOST
+#define UI_RUN "TEST_RUN"
+#define UI_SYSFS "TEST_RUN"
+#define main simulator_main
+#include "u30pro_ui.c"
+#undef main
+#include <assert.h>
+/* the relay's switch is below the window: scrolled down, once the page was drawn and its length is known */
+static int row(int id) {for(int n=0;n<2;n++){nhits=0;scroll_pos[1]=id==H_RELAY_TOGGLE?100:0;g_reg=1;page_wifi(&scr);g_reg=0;}for(int i=0;i<nhits;i++)if(hits[i].id==id)return hits[i].y;return -1;}
+int main(void) {
+ ui_init_canvases();g_ms=vclock=10000;
+ assert(row(H_WIFI_SLEEP_OPEN)<0);int relay=row(H_RELAY_TOGGLE);assert(relay>=0 && row(H_WIFI_TOGGLE)>=0);
+ feed_set("wifi_sleep_ready","1");feed_set("wifi_sleep_minutes","10");
+ assert(row(H_WIFI_SLEEP_OPEN)>row(H_WIFI_TOGGLE));assert(row(H_RELAY_TOGGLE)==relay+50);
+ feed_set("wifi_sleep_ready","0");assert(row(H_WIFI_SLEEP_OPEN)<0);
+ return 0;
+}
+'''.replace('TEST_RUN',str(base))
+   (base/'test.c').write_text(source)
+   r=subprocess.run(['gcc','-std=gnu11','-O1','-I',str(NATIVE),str(base/'test.c'),'-lm','-o',str(base/'test')],capture_output=True,text=True)
+   self.assertEqual(r.returncode,0,r.stderr)
+   r=subprocess.run([str(base/'test')],capture_output=True,text=True,timeout=15)
+   self.assertEqual(r.returncode,0,r.stderr+r.stdout)
  def test_actual_feed_projection_matches_board_cards_not_logical_stack_numbers(self):
   from helpers import ucode
   command=ucode()
