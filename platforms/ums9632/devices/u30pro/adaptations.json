@@ -256,13 +256,13 @@
   },
   "kernel/ums9632/overlay/drivers/unisoc_platform/net/sipa_v3/sipa_priv.h": {
     "source_sha256": "170e0e051abc46288fd2825d334e3c75f7872576f469675d46677d1276f6c48b",
-    "sha256": "403c5b7c507d4d246cfcb72bfded578a9bb16243d700d185af2e9cc46329e8fd",
-    "reason": "Serialize per-NIC flow snapshots and netdev callbacks; revalidate live RM/FIFO causes after reordered hints, preserve grants completed before request_resource returns, gate close, and keep IRQ save flags local. Fix observed stopped TX queue with released resources; no polling, radio reset or forced power-on."
+    "sha256": "31c4a417136e6b2129689204c7519978aca91cb8d32bc64d39a4a3a30970da90",
+    "reason": "Serialize per-NIC flow snapshots and netdev callbacks; revalidate live RM/FIFO causes after reordered hints, preserve grants completed before request_resource returns, gate close, and keep IRQ save flags local. Fix observed stopped TX queue with released resources; no polling, radio reset or forced power-on. 2026-12-25: rps_started: the first resume is done."
   },
   "kernel/ums9632/overlay/drivers/unisoc_platform/net/sipa_v3/sipa_skb_send.c": {
     "source_sha256": "07ea3ab9f900c76c9dd3b60afe01904b965b5e5a65c93acdb5c8d26a30f0e57c",
-    "sha256": "f95e2e3b56b3f421753daf11026062650a37da31942ee98e0a83a46982755954",
-    "reason": "Serialize per-NIC flow snapshots and netdev callbacks; revalidate live RM/FIFO causes after reordered hints, preserve grants completed before request_resource returns, gate close, and keep IRQ save flags local. Fix observed stopped TX queue with released resources; no polling, radio reset or forced power-on. 2026-11-25: review against 33333s/U30pro-openwrt 2d4c266deebd5e34e3c7ee772ec8c40bc2ab1b29. Re-sync completion DMA outside send_lock, process later valid entries, advance only inspected descriptors, return credits only for owned skb, detach before unlocked requeue. Unknown descriptors never release unrelated mappings or fabricate credits; retain existing flow-control serialization. 2026-12-15: the sender and its pair cache are devm allocations, so the creation error paths no longer kfree them (devres frees them with the device) and destroy uses devm_kfree, as in the MU300 copy."
+    "sha256": "2d470f718b8bd6c76498165681f4ca04fd4e8433bfa329358d5fc8a00b141fb8",
+    "reason": "Serialize per-NIC flow snapshots and netdev callbacks; revalidate live RM/FIFO causes after reordered hints, preserve grants completed before request_resource returns, gate close, and keep IRQ save flags local. Fix observed stopped TX queue with released resources; no polling, radio reset or forced power-on. 2026-11-25: review against 33333s/U30pro-openwrt 2d4c266deebd5e34e3c7ee772ec8c40bc2ab1b29. Re-sync completion DMA outside send_lock, process later valid entries, advance only inspected descriptors, return credits only for owned skb, detach before unlocked requeue. Unknown descriptors never release unrelated mappings or fabricate credits; retain existing flow-control serialization. 2026-12-15: the sender and its pair cache are devm allocations, so the creation error paths no longer kfree them (devres frees them with the device) and destroy uses devm_kfree, as in the MU300 copy. 2026-12-25: The thread that frees sent packets runs from the probe on without touching the hardware before the first resume, and is stopped with the device; its wait queue is ready before the callback that wakes it."
   },
   "kernel/ums9632/overlay/drivers/unisoc_platform/net/sipa_v3/sipa_nic.c": {
     "source_sha256": "4800a5aafc668858d402c15714819eebab78d787cc2b019160c3152ac037ecff",
@@ -281,8 +281,8 @@
   },
   "kernel/ums9632/overlay/drivers/unisoc_platform/thermal_sensor/u30pro_sprd_shell_thm.c": {
     "source_sha256": "68c7482bd49864a495a2c5c1b95528cf3ae3216a66d9ac635e371d6bb39769a9",
-    "sha256": "64c90ee71466857542fa0b1067aea272391fd51e624263b4df7ed351e9529a36",
-    "reason": "Quiet only WCN thermal read errors at the shell estimator debug level. Retain abnormal-temperature warnings, other sensor warnings, stock retry count, history and board-temperature fallback; do not change thermal protection."
+    "sha256": "a662b6ac368ff6d902942c19043701fb21a736f38c240021c40fe4b3c9a173e2",
+    "reason": "Quiet only WCN thermal read errors at the shell estimator debug level. Retain abnormal-temperature warnings, other sensor warnings, stock retry count, history and board-temperature fallback; do not change thermal protection. 2026-12-25: A sensor that gives no usable value is reported once until it reads again: the F50 Pro has two open inputs at a constant 124872 (after kanoqwq/u30pro_openwrt#26, HLenu). Sampling, fallback and protection stay."
   },
   "kernel/ums9632/overlay/include/linux/usb/sprd_tcpm.h": {
     "source_sha256": "2af08e768a2f152e9cd672dac207393ececeb9f98ed2d338dc08385e749091b2",
@@ -291,8 +291,8 @@
   },
   "kernel/ums9632/overlay/drivers/unisoc_platform/net/sipa_v3/sipa_skb_recv.c": {
     "source_sha256": "f59eadd3eae9ccf0db2d5e2ddb3b6c891aac497e0e3f179ed3f22a5d5c8c35af",
-    "sha256": "8447ce036d850cacac86d9b0084e0897a9fb1998f369e4ec3b3669269f9fdcc7",
-    "reason": "Balance skb/DMA ownership on failed receive replenishment and publish DMA buffers only after successful software-ring admission; retain the existing page-allocation guards, FIFO geometry and stock power policy. 2026-11-25: pooled RX pages include CPU-written skb_shared_info; use bidirectional page mappings and explicit CPU/device handoff on initial fill, page reuse and receive/error paths. Preserve single-use FROM_DEVICE mapping policy and existing publication failure handling; initial fill also tracks real buffer offsets and checks software-ring admission. Do not copy the mismatched DMA_TO_DEVICE sync from external 2d4c266. 2026-12-15: pair devm_kzalloc with devm_kfree on DMA mapping failure so device teardown cannot free the same record again (dikeckaan/mu300-linux#557, as in kanoqwq/u30pro_openwrt beef1e1b866e)."
+    "sha256": "ad9f3350c1b95d42c9a462a5288777218104e2f26f656cde9a665d14bcdf5469",
+    "reason": "Balance skb/DMA ownership on failed receive replenishment and publish DMA buffers only after successful software-ring admission; retain the existing page-allocation guards, FIFO geometry and stock power policy. 2026-11-25: pooled RX pages include CPU-written skb_shared_info; use bidirectional page mappings and explicit CPU/device handoff on initial fill, page reuse and receive/error paths. Preserve single-use FROM_DEVICE mapping policy and existing publication failure handling; initial fill also tracks real buffer offsets and checks software-ring admission. Do not copy the mismatched DMA_TO_DEVICE sync from external 2d4c266. 2026-12-15: pair devm_kzalloc with devm_kfree on DMA mapping failure so device teardown cannot free the same record again (dikeckaan/mu300-linux#557, as in kanoqwq/u30pro_openwrt beef1e1b866e). 2026-12-25: The refill thread runs from the probe on without touching the hardware before the first resume, and is stopped with the device (as on UMS9620 since 2026-10-27); return the error of the receive array."
   },
   "kernel/ums9632/overlay/drivers/unisoc_platform/aic8800/Kconfig": {
     "source_sha256": "6c1c6e0f9b30d20141e7c8346715aa096bf966280ecec4f3075c28b36bc58121",
@@ -311,8 +311,8 @@
   },
   "kernel/ums9632/overlay/drivers/unisoc_platform/net/sipa_v3/sipa_dummy.c": {
     "source_sha256": "83c80370117d33dd3340bfbdaa7f5aaf5aa1ce8442b09aebf772f69651b6e6f2",
-    "sha256": "3a0ce08a742f892da244c8c15d68483ee4df0c4920e669c99c22847cc6002f69",
-    "reason": "2026-11-25: adapt 33333s/U30pro-openwrt 2d4c266deebd5e34e3c7ee772ec8c40bc2ab1b29 USB bypass isolation. Only the enabled legacy SIPA USB path may change IPA mode for exact usb0; native configfs NCM must not acquire that power reference."
+    "sha256": "d3b78f512f1d8405ec6496cec61354f63e70799c0ecd4cafbe56caeb087cfcd0",
+    "reason": "2026-11-25: adapt 33333s/U30pro-openwrt 2d4c266deebd5e34e3c7ee772ec8c40bc2ab1b29 USB bypass isolation. Only the enabled legacy SIPA USB path may change IPA mode for exact usb0; native configfs NCM must not acquire that power reference. 2026-12-25: Note the missing receive buffers before the read pointer moves (the UMS9620 order), so that a suspend cannot come in between."
   },
   "kernel/ums9632/overlay/drivers/unisoc_platform/usb/musb/Kconfig": {
     "source_sha256": "3a354f960af93e81cd964310c6731b17cd2fd34b8b4700cf81d65cefedd34c83",
@@ -406,8 +406,8 @@
   },
   "kernel/ums9632/overlay/drivers/unisoc_platform/net/sipa_v3/sipa_core.c": {
     "source_sha256": "1fc0c09d19a799344d8ed6aaab49640ceab72185c5f3fd2a4531671bba9b832a",
-    "sha256": "ce93092a215239d5da2fe305ade00d92884119b12a72130b1d19c384ca7908a9",
-    "reason": "Use Linux 6.18 hrtimer initialization."
+    "sha256": "549005a5d029059aec51c990238dc67bca1aa7bde17fe548f15b74d7ac7df1e2",
+    "reason": "Use Linux 6.18 hrtimer initialization. 2026-12-25: The RPS thread runs from the probe on and waits for the first resume."
   },
   "kernel/ums9632/overlay/drivers/unisoc_platform/trusty/trusty-pm.c": {
     "source_sha256": "6fe0248e8efe42b5c1a3adb3d147d7b112910774ab1c4bcb71eff247f2e801d2",
@@ -503,6 +503,11 @@
     "source_sha256": "7c31708f3ab180a883cceb99952f0471f08de939bd5ba78e577c46bf338f6c64",
     "sha256": "1f9656a9ddaf3fae4b9fd88b80c51a84b7819649b9b292cc60b1d3e78bf6a3bb",
     "reason": "2026-12-25: A confirmation without a stored frame ends there instead of using a NULL frame."
+  },
+  "kernel/ums9632/overlay/drivers/unisoc_platform/net/sipa_v3/sipa_phy_r3p0/sipa_cmn_fifo_phy.c": {
+    "source_sha256": "a2d1420600db114e407681d01628cadb5a46636136939171cf3d2ac75e25ccf8",
+    "sha256": "bf9584a65d61e0b09a18aa48082e1ebf516124de8232a72d146719714815f923",
+    "reason": "2026-12-25: Check the pointer that is written, not the zero before it (found in kanoqwq/u30pro_openwrt#26, HLenu)."
   },
   "kernel/ums9632/overlay/drivers/nvmem/sprd-shadow-efuse.c": {
     "source_sha256": "4a3b8aa298f7254a120b83efc2052d59519fb2f886c8b29e9e72f41a39d913d4",

@@ -404,7 +404,8 @@ static int sipa_resume_work(struct device *dev)
 
 	sipa_sender_prepare_resume(ipa->sender);
 
-	wake_up_process(ipa->set_rps_thread);
+	WRITE_ONCE(ipa->rps_started, true);
+	wake_up(&ipa->set_rps_waitq);
 
 	if (ipa->hrtimer_eb)
 		hrtimer_start(&ipa->daemon_timer, ms_to_ktime(0),
@@ -1489,7 +1490,12 @@ static int sipa_set_rps_thread(void *data)
 	sched_setscheduler(current, SCHED_RR, &param);
 
 	while (!kthread_should_stop()) {
-		wait_event_interruptible(ipa->set_rps_waitq, ipa->set_rps == 1);
+		if (wait_event_interruptible(ipa->set_rps_waitq,
+				kthread_should_stop() ||
+				(READ_ONCE(ipa->rps_started) && ipa->set_rps == 1)))
+			continue;
+		if (kthread_should_stop())
+			break;
 		if ((!ipa->hrtimer_eb && ipa->cpu_num > core3 &&
 		    ipa->sipa_cpu_type == 1) ||
 		    (!ipa->hrtimer_eb && ipa->cpu_num > core5 &&
@@ -2107,8 +2113,8 @@ static int sipa_plat_drv_probe(struct platform_device *pdev_p)
 	hrtimer_setup(&ipa->daemon_timer, sipa_daemon_timer_handler, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
 
 	init_waitqueue_head(&ipa->set_rps_waitq);
-	ipa->set_rps_thread = kthread_create(sipa_set_rps_thread, ipa,
-					     "sipa-set-rps");
+	ipa->set_rps_thread = kthread_run(sipa_set_rps_thread, ipa,
+					  "sipa-set-rps");
 	if (IS_ERR(ipa->set_rps_thread)) {
 		dev_err(dev, "failed to create set_rps_thread\n");
 		ret = PTR_ERR(ipa->set_rps_thread);

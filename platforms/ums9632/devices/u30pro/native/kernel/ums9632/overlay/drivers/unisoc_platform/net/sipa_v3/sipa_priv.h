@@ -905,6 +905,7 @@ struct sipa_plat_drv_cfg {
 	bool multi_mode;
 	wait_queue_head_t set_rps_waitq;
 	struct task_struct *set_rps_thread;
+	bool rps_started;	/* first resume done */
 	int set_rps;
 	int cp_flow;
 	bool hrtimer_eb;

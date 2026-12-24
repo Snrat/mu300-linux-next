@@ -373,8 +373,12 @@ static int sipa_dummy_rx_poll(struct napi_struct *napi, int budget)
 	sipa_nic_switch_core(ring->fifoid);
 	num = sipa_nic_sync_recv_pkts(budget, ring->fifoid);
 	pkts = sipa_dummy_rx_clean(dummy, num, napi, ring->fifoid);
-	sipa_nic_add_tx_fifo_rptr(pkts, ring->fifoid);
+	/* Until the read pointer moves the queue is not empty, and that keeps the
+	 * suspend away. The buffers taken from it must be on record before that:
+	 * a suspend in between would give the hardware their old addresses again. */
 	sipa_nic_update_need_fill_cnt(pkts, ring->fifoid);
+	wmb();
+	sipa_nic_add_tx_fifo_rptr(pkts, ring->fifoid);
 
 	sipa_recv_wake_up();
 	if (pkts >= budget)

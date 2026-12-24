@@ -52,6 +52,7 @@ struct shell_sensor {
 	int *coeff;				/* nsensor x ntemp */
 	int *hty_temp;				/* nsensor x ntemp */
 	int *ntc_temp_diff;
+	bool *unread;				/* reported as unusable, and not readable since */
 	int const_temp;
 	int virt_temp_diff;
 
@@ -111,9 +112,16 @@ static void shell_update(struct shell_sensor *s)
 			/* WCN read errors are debug-only; retain abnormal temperature warnings. */
 			if (ret && !strcmp(s->sensor_names[i], "wcn-thmzone"))
 				dev_dbg_ratelimited(s->dev, "reading %s failed\n", s->sensor_names[i]);
-			else
-				pr_warn_ratelimited("reading %s failed\n", s->sensor_names[i]);
+			else if (!s->unread[i]) {
+				/* once, until it reads again: an open input (the F50 Pro has two, at a constant 124872) stays */
+				pr_warn("reading %s failed (error %d, %d mC), using the board sensor\n", s->sensor_names[i], ret, val);
+				s->unread[i] = true;
+			}
 			goto fallback;
+		}
+		if (s->unread[i]) {
+			s->unread[i] = false;
+			pr_info("%s reads again: %d mC\n", s->sensor_names[i], val);
 		}
 
 		if (!s->init_flag && s->ntc_temp_diff) {
@@ -205,7 +213,8 @@ static int shell_parse_dt(struct device *dev, struct shell_sensor *s)
 	s->sensor_names = devm_kcalloc(dev, count, sizeof(*s->sensor_names), GFP_KERNEL);
 	s->ntc = devm_kcalloc(dev, count, sizeof(*s->ntc), GFP_KERNEL);
 	s->ntc_temp_diff = devm_kcalloc(dev, count, sizeof(*s->ntc_temp_diff), GFP_KERNEL);
-	if (!s->sensor_names || !s->ntc || !s->ntc_temp_diff)
+	s->unread = devm_kcalloc(dev, count, sizeof(*s->unread), GFP_KERNEL);
+	if (!s->sensor_names || !s->ntc || !s->ntc_temp_diff || !s->unread)
 		return -ENOMEM;
 
 	ret = of_property_read_string_array(np, "sensor-names", s->sensor_names, count);

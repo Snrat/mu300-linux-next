@@ -451,7 +451,7 @@ static int ipa_phy_update_tx_fifo_wptr(void __iomem *fifo_base,
 
 	fifo_reg_addr = fifo_base + IPA_COMMON_TX_FIFO_WR_INIT;
 
-	if (tmp > 0xFFFF)
+	if (wptr > 0xFFFF)
 		return -EINVAL;
 
 	tmp = readl_relaxed(fifo_reg_addr);
@@ -510,7 +510,7 @@ static int ipa_phy_update_tx_fifo_rptr(void __iomem *fifo_base,
 
 	fifo_reg_addr = fifo_base + IPA_COMMON_TX_FIFO_RD;
 
-	if (tmp > 0xFFFF)
+	if (rptr > 0xFFFF)
 		return -EINVAL;
 
 	tmp = readl_relaxed(fifo_reg_addr);
