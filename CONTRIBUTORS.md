@@ -69,7 +69,7 @@ GitHub 的 Contributors 侧栏只统计默认分支上的提交作者，而且�
 | [@karllee830](https://github.com/karllee830) | Karl Lee | Marlin3 蓝牙 LE 地址解析修复（dikeckaan/mu300-linux#503、#515） |
 | [@LingJingMaster](https://github.com/LingJingMaster) | LingJingMaster | rpcd 温度采样问题排查 |
 | [@lioisme](https://github.com/lioisme) | lioisme | 局域网 IPv6 邻居发布 |
-| [@oswaldxdd](https://github.com/oswaldxdd) | oswaldxdd | 流量池备份与恢复 |
+| [@oswaldxdd](https://github.com/oswaldxdd) | oswaldxdd | 流量池备份与恢复；kanoqwq/mu300-linux#27：不重复广播 LAN 的 IPv6 路由 |
 | [@tx1ee](https://github.com/tx1ee) | tx1ee | 向下游路由器传递基带 IPv6 DNS（dikeckaan/mu300-linux#509） |
 | [@InsulateJustf](https://github.com/InsulateJustf) | InsulateJustf | kanoqwq/mu300-linux#8：WCN 自动转储、复位与断电串行化 |
 | [@gonav8](https://github.com/gonav8) | gonav8 | dikeckaan/mu300-linux#398：服务小区 LBS 面板 |
@@ -89,6 +89,7 @@ GitHub 的 Contributors 侧栏只统计默认分支上的提交作者，而且�
 | [@phobbi](https://github.com/phobbi) | phobbi | dikeckaan/mu300-linux#612：升级后装回的软件包，服务等全部装完再启动 |
 | [@h2ch](https://github.com/h2ch) | Longfella | kanoqwq/mu300-linux#25：基带重启节点的属主、短信命令的库路径、模块列表 |
 | [@LittleNineTails](https://github.com/LittleNineTails) | 棕榈树 | dikeckaan/mu300-linux#584：U30 Air 电池温度补偿和平均 |
+| [@HLenu](https://github.com/HLenu) | Sihang Zhou | kanoqwq/u30pro_openwrt#27：启动记录程序和 `/dev` 重建的问题 |
 
 未合入或改写后合入的 PR，以及从其他项目采用的代码，原始提交都以合并父提交的方式记在 `main` 历史中，文件内容不变。各 PR 的处理结果见 [Fusion PR 集成结果](docs/FUSION-PR-STATUS.md)。
 
@@ -137,6 +138,11 @@ GitHub 的 Contributors 侧栏只统计默认分支上的提交作者，而且�
 | `c4bfe02c` U30 Air 电池温度的电流补偿和平均 | dikeckaan/mu300-linux#584（未合并 PR，0039、0042；算法按原厂模块核对） | @LittleNineTails（提交内 Co-authored-by） |
 | `1a8637cb` wifi-client 按字节检查网络名和密码 | dikeckaan/mu300-linux `cc3447eb` | @dikeckaan（提交内 Co-authored-by） |
 | `fb747f23` 局域网发布全部 IPv6 DNS | dikeckaan/mu300-linux#606（来自 #509） | @tx1ee（提交内 Co-authored-by） |
+| `0472d152c` 启动记录程序在 `/dev` 重建时不再写出普通文件 | kanoqwq/u30pro_openwrt#27（未合并 PR）的问题分析，改为开头只打开一次分区 | @HLenu（提交内 Co-authored-by） |
+| `d93535de5` RNDIS 模式的 `earlyusb` 防火墙区 | kanoqwq/mu300-linux `ac67c01e`；早期 DHCP 和两个 MAC 的固定地址是本仓库加的 | @kanoqwq（提交内 Co-authored-by） |
+| `37fbac99b` LAN 的 IPv6 前缀路由只在缺失时写 | kanoqwq/mu300-linux#27（未合并 PR）的前一半，改写 | @oswaldxdd（提交内 Co-authored-by） |
+| `7711e2697` CPU0 省电状态恢复不完整时保留 WFI | kanoqwq/mu300-linux `ac67c01e` | @kanoqwq（提交内 Co-authored-by） |
+| `6abfafef8` 看板页脚的设计者署名 | dikeckaan/mu300-linux#618，仓库链接改为本项目 | @kanoqwq（提交内 Co-authored-by） |
 
 `5f9a199a`（WiFi 驱动不打印密码）取自上游 `9dbe5893`、`5a21c666`，这两个提交本来就是 Snrat 的。
 

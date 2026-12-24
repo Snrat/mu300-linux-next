@@ -31,7 +31,7 @@ Fusion 把三个原本分开维护的项目合到一起：dikeckaan 的 MU300 �
 | | ZTE M3 | MU5352 | `mu300` | **Fusion 已实机验收**。U30 Air 的变体，没有 NFC，按 U30 Air 安装 |
 | | ZTE F50 | MU300 | `mu300` | 来源项目在旧内核上验证较完整；Fusion 只做过离线验证 |
 | | ZTE V50 | MU3351 | `mu300` | 来源项目做过部分验证；Fusion 只做过离线验证 |
-| UMS9632（紫光展锐 T8200） | ZTE U30 Pro | MU5358 / MU5358D | `u30pro` | 多数改动只做过离线验证 |
+| UMS9632 | ZTE U30 Pro | MU5358 / MU5358D | `u30pro` | 多数改动只做过离线验证 |
 | | ZTE M3 Pro | MU5358E | `u30pro` | U30 Pro 的变体，没有屏幕，按 U30 Pro 安装，主机名为 M3Pro；未验证 |
 | | ZTE F50 Pro | MU3356 | `f50pro` | 只做过首轮试启动 |
 
