@@ -454,6 +454,10 @@ static bool rwnx_rx_data_skb(struct rwnx_hw *rwnx_hw, struct rwnx_vif *rwnx_vif,
 		__skb_queue_head(&list, skb);
 	}
 
+	/* an A-MSDU without a usable part; its frame is freed already */
+	if (skb_queue_empty(&list))
+		return true;
+
 	if (((RWNX_VIF_TYPE(rwnx_vif) == NL80211_IFTYPE_AP) ||
 		 (RWNX_VIF_TYPE(rwnx_vif) == NL80211_IFTYPE_AP_VLAN) ||
 		 (RWNX_VIF_TYPE(rwnx_vif) == NL80211_IFTYPE_P2P_GO)) &&
@@ -470,7 +474,7 @@ static bool rwnx_rx_data_skb(struct rwnx_hw *rwnx_hw, struct rwnx_vif *rwnx_vif,
 		} else {
 			/* unicast pkt for STA inside the BSS, no need to forward to upper
 			   layer simply resend on wireless interface */
-			if (flags_dst_idx != RWNX_INVALID_STA) {
+			if (flags_dst_idx < ARRAY_SIZE(rwnx_hw->sta_table)) {
                 struct rwnx_sta *sta = &rwnx_hw->sta_table[flags_dst_idx];
 				if (sta->valid && (sta->vlan_idx == rwnx_vif->vif_index)) {
 					forward = false;
@@ -1330,6 +1334,7 @@ struct reord_ctrl_info *reord_init_sta(struct aicwf_rx_priv *rx_priv, const u8 *
 	if (!reord_info)
 		return NULL;
 
+	refcount_set(&reord_info->refs, 1);
 	memcpy(reord_info->mac_addr, mac_addr, ETH_ALEN);
 	for (i = 0; i < 8; i++) {
 		preorder_ctrl = &reord_info->preorder_ctrl[i];
@@ -1352,6 +1357,39 @@ struct reord_ctrl_info *reord_init_sta(struct aicwf_rx_priv *rx_priv, const u8 *
 	return reord_info;
 }
 
+static struct reord_ctrl_info *reord_find_sta(struct aicwf_rx_priv *rx_priv, const u8 *mac_addr)
+{
+	struct reord_ctrl_info *reord_info;
+
+	lockdep_assert_held(&rx_priv->stas_reord_lock);
+	list_for_each_entry(reord_info, &rx_priv->stas_reord_list, list) {
+		if (!memcmp(mac_addr, reord_info->mac_addr, ETH_ALEN))
+			return reord_info;
+	}
+	return NULL;
+}
+
+static void reord_put_sta(struct aicwf_rx_priv *rx_priv, struct reord_ctrl_info *reord_info)
+{
+	struct recv_msdu *req, *next;
+	u8 i;
+
+	if (!refcount_dec_and_test(&reord_info->refs))
+		return;
+
+	/* off the list, timers and work stopped: nobody else knows the record */
+	for (i = 0; i < ARRAY_SIZE(reord_info->preorder_ctrl); i++) {
+		list_for_each_entry_safe(req, next, &reord_info->preorder_ctrl[i].reord_list, reord_pending_list) {
+			list_del_init(&req->reord_pending_list);
+			if (req->pkt != NULL)
+				dev_kfree_skb(req->pkt);
+			req->pkt = NULL;
+			reord_rxframe_free(&rx_priv->freeq_lock, &rx_priv->rxframes_freequeue, &req->rxframe_list);
+		}
+	}
+	kfree(reord_info);
+}
+
 int reord_flush_tid(struct aicwf_rx_priv *rx_priv, struct sk_buff *skb, u8 tid)
 {
 	struct reord_ctrl_info *reord_info;
@@ -1359,11 +1397,8 @@ int reord_flush_tid(struct aicwf_rx_priv *rx_priv, struct sk_buff *skb, u8 tid)
 	struct rwnx_vif *rwnx_vif = (struct rwnx_vif *)rx_priv->rwnx_vif;
 	struct ethhdr *eh = (struct ethhdr *)(skb->data);
 	u8 *mac;
-	unsigned long flags;
-	u8 found = 0;
-	struct list_head *phead, *plist;
+	struct list_head *phead;
 	struct recv_msdu *prframe;
-	int ret;
 
 	if ((rwnx_vif->wdev.iftype == NL80211_IFTYPE_STATION) || (rwnx_vif->wdev.iftype == NL80211_IFTYPE_P2P_CLIENT))
 		mac = eh->h_dest;
@@ -1376,88 +1411,99 @@ int reord_flush_tid(struct aicwf_rx_priv *rx_priv, struct sk_buff *skb, u8 tid)
 	}
 
 	spin_lock_bh(&rx_priv->stas_reord_lock);
-	list_for_each_entry(reord_info, &rx_priv->stas_reord_list, list) {
-		if (!memcmp(mac, reord_info->mac_addr, ETH_ALEN)) {
-			found = 1;
-			preorder_ctrl = &reord_info->preorder_ctrl[tid];
-			break;
-		}
-	}
-	if (!found) {
-		spin_unlock_bh(&rx_priv->stas_reord_lock);
-		return 0;
-	}
+	reord_info = reord_find_sta(rx_priv, mac);
+	if (reord_info)
+		refcount_inc(&reord_info->refs);
 	spin_unlock_bh(&rx_priv->stas_reord_lock);
-
-	if (preorder_ctrl->enable == false)
+	if (!reord_info)
 		return 0;
-	spin_lock_irqsave(&preorder_ctrl->reord_list_lock, flags);
+
+	preorder_ctrl = &reord_info->preorder_ctrl[tid];
+	spin_lock_bh(&preorder_ctrl->reord_list_lock);
+	if (preorder_ctrl->enable == false) {
+		spin_unlock_bh(&preorder_ctrl->reord_list_lock);
+		reord_put_sta(rx_priv, reord_info);
+		return 0;
+	}
 	phead = &preorder_ctrl->reord_list;
-	while (1) {
-		if (list_empty(phead)) {
-			break;
-		}
-		plist = phead->next;
-		prframe = list_entry(plist, struct recv_msdu, reord_pending_list);
-		reord_single_frame_ind(rx_priv, prframe);
+	while (!list_empty(phead)) {
+		prframe = list_first_entry(phead, struct recv_msdu, reord_pending_list);
 		list_del_init(&(prframe->reord_pending_list));
+		reord_single_frame_ind(rx_priv, prframe);
 	}
 
 	AICWFDBG(LOGINFO, "flush:tid=%d", tid);
 	preorder_ctrl->enable = false;
-	spin_unlock_irqrestore(&preorder_ctrl->reord_list_lock, flags);
-	if (timer_pending(&preorder_ctrl->reord_timer))
-		ret = timer_delete_sync(&preorder_ctrl->reord_timer);
+	spin_unlock_bh(&preorder_ctrl->reord_list_lock);
+	timer_delete_sync(&preorder_ctrl->reord_timer);
 	cancel_work_sync(&preorder_ctrl->reord_timer_work);
+	reord_put_sta(rx_priv, reord_info);
 
 	return 0;
 }
 
 
+/* For the one who took the record off the list. The receive thread may still hold it: the last one frees it. */
+static void reord_release_sta(struct aicwf_rx_priv *rx_priv, struct reord_ctrl_info *reord_info)
+{
+	u8 i;
+
+	/* A pending or running timer starts the work and the work starts the timer again; from here on neither can. */
+	for (i = 0; i < ARRAY_SIZE(reord_info->preorder_ctrl); i++) {
+		timer_shutdown_sync(&reord_info->preorder_ctrl[i].reord_timer);
+		cancel_work_sync(&reord_info->preorder_ctrl[i].reord_timer_work);
+	}
+	reord_put_sta(rx_priv, reord_info);
+}
+
 void reord_deinit_sta(struct aicwf_rx_priv *rx_priv, struct reord_ctrl_info *reord_info)
 {
-	u8 i = 0;
-	unsigned long flags;
-	struct reord_ctrl *preorder_ctrl = NULL;
-	int ret;
-
-	if (rx_priv == NULL) {
-		txrx_err("bad rx_priv!\n");
-		return;
-	}
-
-	for (i = 0; i < 8; i++) {
-		struct recv_msdu *req, *next;
-		preorder_ctrl = &reord_info->preorder_ctrl[i];
-		if(preorder_ctrl->enable){
-			preorder_ctrl->enable = false;
-			if (timer_pending(&preorder_ctrl->reord_timer)) {
-				ret = timer_delete_sync(&preorder_ctrl->reord_timer);
-			}
-			cancel_work_sync(&preorder_ctrl->reord_timer_work);
-		}
-		spin_lock_irqsave(&preorder_ctrl->reord_list_lock, flags);
-		list_for_each_entry_safe(req, next, &preorder_ctrl->reord_list, reord_pending_list) {
-			list_del_init(&req->reord_pending_list);
-			if (req->pkt != NULL)
-				dev_kfree_skb(req->pkt);
-			req->pkt = NULL;
-			reord_rxframe_free(&rx_priv->freeq_lock, &rx_priv->rxframes_freequeue, &req->rxframe_list);
-		}
-		spin_unlock_irqrestore(&preorder_ctrl->reord_list_lock, flags);
-
-	}
 	spin_lock_bh(&rx_priv->stas_reord_lock);
 	list_del(&reord_info->list);
 	spin_unlock_bh(&rx_priv->stas_reord_lock);
-	kfree(reord_info);
+	reord_release_sta(rx_priv, reord_info);
+}
+
+/* A client left: whoever comes first takes its record off the list, so that no new frame finds it. */
+void reord_remove_sta(struct aicwf_rx_priv *rx_priv, const u8 *mac_addr)
+{
+	struct reord_ctrl_info *reord_info;
+
+	spin_lock_bh(&rx_priv->stas_reord_lock);
+	reord_info = reord_find_sta(rx_priv, mac_addr);
+	if (reord_info)
+		list_del(&reord_info->list);
+	spin_unlock_bh(&rx_priv->stas_reord_lock);
+
+	AICWFDBG(LOGINFO, "%s:%pM %s\n", __func__, mac_addr, reord_info ? "removed" : "none");
+	if (reord_info)
+		reord_release_sta(rx_priv, reord_info);
+}
+
+/* An interface goes away: no record may hold a frame for it any longer, whoever sent that frame. */
+void reord_remove_vif(struct aicwf_rx_priv *rx_priv, struct rwnx_vif *rwnx_vif)
+{
+	struct reord_ctrl_info *reord_info, *next;
+	LIST_HEAD(gone);
+
+	spin_lock_bh(&rx_priv->stas_reord_lock);
+	list_for_each_entry_safe(reord_info, next, &rx_priv->stas_reord_list, list) {
+		if (reord_info->rwnx_vif == rwnx_vif)
+			list_move(&reord_info->list, &gone);
+	}
+	spin_unlock_bh(&rx_priv->stas_reord_lock);
+
+	list_for_each_entry_safe(reord_info, next, &gone, list) {
+		list_del(&reord_info->list);
+		reord_release_sta(rx_priv, reord_info);
+	}
 }
 
 int reord_single_frame_ind(struct aicwf_rx_priv *rx_priv, struct recv_msdu *prframe)
 {
 	struct list_head *rxframes_freequeue = NULL;
 	struct sk_buff *skb = NULL;
-	struct rwnx_vif *rwnx_vif = (struct rwnx_vif *)rx_priv->rwnx_vif;
+	struct rwnx_vif *rwnx_vif = prframe->rwnx_vif;
 	struct sk_buff_head list;
 	struct sk_buff *rx_skb;
 
@@ -1678,7 +1724,7 @@ void reord_timeout_worker(struct work_struct *work)
 
 int reord_process_unit(struct aicwf_rx_priv *rx_priv, struct sk_buff *skb, u16 seq_num, u8 tid, u8 forward, u8 is_amsdu)
 {
-	int ret = 0;
+	int ret = -1;
 	u8 *mac;
 	struct recv_msdu *pframe;
 	struct reord_ctrl *preorder_ctrl;
@@ -1705,8 +1751,8 @@ int reord_process_unit(struct aicwf_rx_priv *rx_priv, struct sk_buff *skb, u16 s
 	pframe->rx_data = skb->data;
 	//pframe->len = skb->len;
 	pframe->pkt = skb;
+	pframe->rwnx_vif = rwnx_vif;
 	pframe->forward = forward;
-	preorder_ctrl = pframe->preorder_ctrl;
 	pframe->is_amsdu = is_amsdu;
 
 	if ((ntohs(eh->h_proto) == ETH_P_PAE) || is_mcast)
@@ -1716,98 +1762,75 @@ int reord_process_unit(struct aicwf_rx_priv *rx_priv, struct sk_buff *skb, u16 s
 		mac = eh->h_dest;
 	else if ((rwnx_vif->wdev.iftype == NL80211_IFTYPE_AP) || (rwnx_vif->wdev.iftype == NL80211_IFTYPE_P2P_GO))
 		mac = eh->h_source;
-	else {
-		dev_kfree_skb(skb);
-		return -1;
-	}
+	else
+		goto fail;
 
 	spin_lock_bh(&rx_priv->stas_reord_lock);
-	list_for_each_entry(reord_info, &rx_priv->stas_reord_list, list) {
-		if (!memcmp(mac, reord_info->mac_addr, ETH_ALEN)) {
-			preorder_ctrl = &reord_info->preorder_ctrl[pframe->tid];
-			break;
-		}
-	}
-
-	if (&reord_info->list == &rx_priv->stas_reord_list) {
+	reord_info = reord_find_sta(rx_priv, mac);
+	if (!reord_info) {
 		reord_info = reord_init_sta(rx_priv, mac);
 		if (!reord_info) {
 			spin_unlock_bh(&rx_priv->stas_reord_lock);
-			dev_kfree_skb(skb);
-			return -1;
+			goto fail;
 		}
 		list_add_tail(&reord_info->list, &rx_priv->stas_reord_list);
-		preorder_ctrl = &reord_info->preorder_ctrl[pframe->tid];
-	} else {
-		if (preorder_ctrl->enable == false) {
-			preorder_ctrl->enable = true;
-			preorder_ctrl->ind_sn = 0xffff;
-			preorder_ctrl->wsize_b = AICWF_REORDER_WINSIZE;
-			preorder_ctrl->rx_priv = rx_priv;
-		}
 	}
+	reord_info->rwnx_vif = rwnx_vif;
+	refcount_inc(&reord_info->refs);
 	spin_unlock_bh(&rx_priv->stas_reord_lock);
 
+	preorder_ctrl = &reord_info->preorder_ctrl[pframe->tid];
+	spin_lock_bh(&preorder_ctrl->reord_list_lock);
 	if (preorder_ctrl->enable == false) {
-        spin_lock_bh(&preorder_ctrl->reord_list_lock);
-		preorder_ctrl->ind_sn = pframe->seq_num;
-		reord_single_frame_ind(rx_priv, pframe);
-		preorder_ctrl->ind_sn = (preorder_ctrl->ind_sn + 1)%4096;
-        spin_unlock_bh(&rx_priv->stas_reord_lock);
-		return 0;
+		preorder_ctrl->enable = true;
+		preorder_ctrl->ind_sn = 0xffff;
+		preorder_ctrl->wsize_b = AICWF_REORDER_WINSIZE;
 	}
 
-    spin_lock_bh(&preorder_ctrl->reord_list_lock);
-    if (reord_need_check(preorder_ctrl, pframe->seq_num)) {
-#if 1
-        if(pframe->rx_data[42] == 0x80){//this is rtp package
-            if(pframe->seq_num == preorder_ctrl->ind_sn){
-                printk("%s pframe->seq_num1:%d \r\n", __func__, pframe->seq_num);
-                reord_single_frame_ind(rx_priv, pframe);//not need to reorder
-            }else{
-                printk("%s free pframe->seq_num:%d \r\n", __func__, pframe->seq_num);
-                if (pframe->pkt){
-                    dev_kfree_skb(pframe->pkt);
-                    pframe->pkt = NULL;
-                }
-                reord_rxframe_free(&rx_priv->freeq_lock, &rx_priv->rxframes_freequeue, &pframe->rxframe_list);
-            }
-        }else{
-            //printk("%s pframe->seq_num2:%d \r\n", __func__, pframe->seq_num);
-            reord_single_frame_ind(rx_priv, pframe);//not need to reorder
-        }
-#else
-        reord_single_frame_ind(rx_priv, pframe);//not need to reor
-#endif
-        spin_unlock_bh(&preorder_ctrl->reord_list_lock);
-		return 0;
-    }
+	ret = 0;
+	if (reord_need_check(preorder_ctrl, pframe->seq_num)) {
+		if (pframe->rx_data[42] == 0x80) {//this is rtp package
+			if (pframe->seq_num == preorder_ctrl->ind_sn) {
+				printk("%s pframe->seq_num1:%d \r\n", __func__, pframe->seq_num);
+				reord_single_frame_ind(rx_priv, pframe);//not need to reorder
+			} else {
+				printk("%s free pframe->seq_num:%d \r\n", __func__, pframe->seq_num);
+				dev_kfree_skb(pframe->pkt);
+				pframe->pkt = NULL;
+				reord_rxframe_free(&rx_priv->freeq_lock, &rx_priv->rxframes_freequeue, &pframe->rxframe_list);
+			}
+		} else {
+			//printk("%s pframe->seq_num2:%d \r\n", __func__, pframe->seq_num);
+			reord_single_frame_ind(rx_priv, pframe);//not need to reorder
+		}
+		goto done;
+	}
 
 	if (reord_rxframe_enqueue(preorder_ctrl, pframe)) {
-		spin_unlock_bh(&preorder_ctrl->reord_list_lock);
-		goto fail;
+		/* a second copy of a frame that is held already */
+		dev_kfree_skb(pframe->pkt);
+		pframe->pkt = NULL;
+		reord_rxframe_free(&rx_priv->freeq_lock, &rx_priv->rxframes_freequeue, &pframe->rxframe_list);
+		goto done;
 	}
 
 	if (reord_rxframes_process(rx_priv, preorder_ctrl, false) == true) {
-		if (!timer_pending(&preorder_ctrl->reord_timer)) {
-			ret = mod_timer(&preorder_ctrl->reord_timer, jiffies + msecs_to_jiffies(reorder_timeout/*REORDER_UPDATE_TIME*/));
-		}
+		if (!timer_pending(&preorder_ctrl->reord_timer))
+			mod_timer(&preorder_ctrl->reord_timer, jiffies + msecs_to_jiffies(reorder_timeout/*REORDER_UPDATE_TIME*/));
 	} else {
-	if (timer_pending(&preorder_ctrl->reord_timer)) {
-			ret = timer_delete(&preorder_ctrl->reord_timer);
+		if (timer_pending(&preorder_ctrl->reord_timer))
+			timer_delete(&preorder_ctrl->reord_timer);
 	}
-	}
-	
-	reord_rxframes_ind(rx_priv, preorder_ctrl);
-	spin_unlock_bh(&preorder_ctrl->reord_list_lock);
 
-	return 0;
+	reord_rxframes_ind(rx_priv, preorder_ctrl);
+done:
+	spin_unlock_bh(&preorder_ctrl->reord_list_lock);
+	reord_put_sta(rx_priv, reord_info);
+	return ret;
 
 fail:
-	if (pframe->pkt) {
-		dev_kfree_skb(pframe->pkt);
-		pframe->pkt = NULL;
-	}
+	dev_kfree_skb(pframe->pkt);
+	pframe->pkt = NULL;
 	reord_rxframe_free(&rx_priv->freeq_lock, &rx_priv->rxframes_freequeue, &pframe->rxframe_list);
 	return ret;
 }
@@ -1898,19 +1921,67 @@ void defrag_timeout_cb(struct timer_list *t)
 
 	printk("%s:%p\r\n", __func__, defrag_ctrl);
 	spin_lock_bh(&defrag_ctrl->rwnx_hw->defrag_lock);
+	if (list_empty(&defrag_ctrl->list)) {
+		/* defrag_take() was first; it waits for this timer and frees the record */
+		spin_unlock_bh(&defrag_ctrl->rwnx_hw->defrag_lock);
+		return;
+	}
 	list_del_init(&defrag_ctrl->list);
+	spin_unlock_bh(&defrag_ctrl->rwnx_hw->defrag_lock);
 	dev_kfree_skb(defrag_ctrl->skb);
 	kfree(defrag_ctrl);
-	spin_unlock_bh(&defrag_ctrl->rwnx_hw->defrag_lock);
+}
+
+/* The record is off the list: end its timer and take its frame. Not under defrag_lock, which the timer takes. */
+static struct sk_buff *defrag_take(struct defrag_ctrl_info *defrag_ctrl)
+{
+	struct sk_buff *skb = defrag_ctrl->skb;
+
+	timer_shutdown_sync(&defrag_ctrl->defrag_timer);
+	kfree(defrag_ctrl);
+	return skb;
+}
+
+/* The sender sets the size of its fragments: one that does not fit is not added, and the timer drops the rest. */
+static bool defrag_add(struct defrag_ctrl_info *defrag_ctrl, const u8 *data, int len)
+{
+	if (len < 0 || len > skb_tailroom(defrag_ctrl->skb)) {
+		printk_ratelimited("defrag: %d bytes do not fit\n", len);
+		return false;
+	}
+	skb_put_data(defrag_ctrl->skb, data, len);
+	defrag_ctrl->frm_len += len;
+	defrag_ctrl->next_fn++;
+	return true;
+}
+
+void rwnx_defrag_flush(struct rwnx_hw *rwnx_hw)
+{
+	struct defrag_ctrl_info *defrag_ctrl;
+
+	spin_lock_bh(&rwnx_hw->defrag_lock);
+	while (!list_empty(&rwnx_hw->defrag_list)) {
+		defrag_ctrl = list_first_entry(&rwnx_hw->defrag_list, struct defrag_ctrl_info, list);
+		list_del_init(&defrag_ctrl->list);
+		spin_unlock_bh(&rwnx_hw->defrag_lock);
+		dev_kfree_skb(defrag_take(defrag_ctrl));
+		spin_lock_bh(&rwnx_hw->defrag_lock);
+	}
+	spin_unlock_bh(&rwnx_hw->defrag_lock);
 }
 
 void rwnx_rxdata_process_amsdu(struct rwnx_hw *rwnx_hw, struct sk_buff *skb, u8 vif_idx,
                                         struct sk_buff_head *list)
 {
-	u16 len_alligned = 0;
+	u32 len_alligned = 0;
 	u16 sublen = 0;
 	struct sk_buff *sub_skb = NULL;
-    struct rwnx_vif *rwnx_vif;
+
+	if (!rwnx_rx_get_vif(rwnx_hw, vif_idx)) {
+		printk("Frame received but no active vif (%d)", vif_idx);
+		dev_kfree_skb(skb);
+		return;
+	}
 
     //if (is_amsdu) 
     {
@@ -1929,6 +2000,9 @@ void rwnx_rxdata_process_amsdu(struct rwnx_hw *rwnx_hw, struct sk_buff *skb, u8 
                 printk("accroding to amsdu: this will not happen\n");
                 break;
             }
+            /* The sender sets the length: a part without LLC/SNAP and type has nothing to copy. */
+            if (sublen < 8)
+                break;
             //printk("sublen = %d, %x, %x, %x, %x\r\n", sublen,skb->data[0], skb->data[1], skb->data[12], skb->data[13]);
 #if 1
             sub_skb = __dev_alloc_skb(sublen - 6 + 12, GFP_ATOMIC);
@@ -1941,26 +2015,65 @@ void rwnx_rxdata_process_amsdu(struct rwnx_hw *rwnx_hw, struct sk_buff *skb, u8 
             memcpy(&sub_skb->data[6], &skb->data[6], MAC_ADDR_LEN);
             memcpy(&sub_skb->data[12], &skb->data[14 + 6], sublen - 6);
 
-            rwnx_vif = rwnx_rx_get_vif(rwnx_hw, vif_idx);
-            if (!rwnx_vif) {
-                printk("Frame received but no active vif (%d)", vif_idx);
-                //dev_kfree_skb(sub_skb);
-                break;
-            }
-
             __skb_queue_tail(list, sub_skb);
 
             //printk("a:%p\n", sub_skb);
             //if (!rwnx_rx_data_skb(rwnx_hw, rwnx_vif, sub_skb, hw_rxhdr))
             //    dev_kfree_skb(sub_skb);
 #endif
-            skb_pull(skb, len_alligned);
+            /* With less than the padding left this was the last part; skb_pull() would leave the frame as it is. */
+            if (!skb_pull(skb, len_alligned))
+                break;
         }
         //printk("af:%p\n", skb);
 
         dev_kfree_skb(skb);
         //return 0;
     }
+}
+
+/*
+ * Count a data frame for the peer that sent it, here where its address is still
+ * known: also one that goes on to another client only. In the size that it has as
+ * Ethernet frames, as the interface counts it. @body: the offset behind the headers.
+ */
+static void rwnx_sta_rx_account(struct rwnx_hw *rwnx_hw, const struct hw_rxhdr *hw_rxhdr,
+				const struct sk_buff *skb, unsigned int body)
+{
+	const struct ieee80211_hdr *hdr = (const struct ieee80211_hdr *)skb->data;
+	unsigned int bytes = 0, packets = 0;
+	struct rwnx_sta *sta;
+
+	if (hw_rxhdr->flags_sta_idx >= ARRAY_SIZE(rwnx_hw->sta_table) || hw_rxhdr->flags_is_80211_mpdu ||
+	    !ieee80211_is_data_present(hdr->frame_control))
+		return;
+
+	if (hw_rxhdr->flags_is_amsdu) {
+		/* the same steps as rwnx_rxdata_process_amsdu() */
+		while (body + ETH_HLEN < skb->len) {
+			unsigned int len = (skb->data[body + 12] << 8) | skb->data[body + 13];
+
+			if (len < 8 || len + ETH_HLEN > skb->len - body)
+				break;
+			bytes += ETH_HLEN + len - 8;
+			packets++;
+			body += ALIGN(ETH_HLEN + len, 4);
+		}
+	} else if (skb->len > body) {
+		bytes = skb->len - body;
+		if (!(le16_to_cpu(hdr->seq_ctrl) & IEEE80211_SCTL_FRAG))
+			bytes += ETH_HLEN - 8;	/* the first or only part has the header */
+		packets = !ieee80211_has_morefrags(hdr->frame_control);
+	}
+
+	sta = &rwnx_hw->sta_table[hw_rxhdr->flags_sta_idx];
+	spin_lock_bh(&rwnx_hw->cb_lock);
+	if (sta->valid && sta->vif_idx == hw_rxhdr->flags_vif_idx &&
+	    ether_addr_equal(sta->mac_addr, hdr->addr2)) {
+		sta->stats.rx_bytes += bytes;
+		sta->stats.rx_packets += packets;
+	}
+	spin_unlock_bh(&rwnx_hw->cb_lock);
 }
 
 u8 rwnx_rxdataind_aicwf(struct rwnx_hw *rwnx_hw, void *hostid, void *rx_priv)
@@ -1985,7 +2098,6 @@ u8 rwnx_rxdataind_aicwf(struct rwnx_hw *rwnx_hw, void *hostid, void *rx_priv)
 	struct defrag_ctrl_info *defrag_info = NULL;
 	struct defrag_ctrl_info *defrag_info_tmp = NULL;
 	struct sk_buff *skb_tmp = NULL;
-	int ret;
 	u8 sta_idx = 0;
 	u16_l frame_ctrl;
 	u8 is_amsdu = 0;
@@ -2191,6 +2303,14 @@ check_len_update:
             else
                hw_rxhdr->flags_is_amsdu = 0;
 
+			/* A fragment has no A-MSDU in it that could be split; only a broken or hostile sender says so. */
+			if (is_amsdu && ((frame_ctrl & MAC_FCTRL_MOREFRAG) || frag_num)) {
+				dev_kfree_skb(skb);
+				goto end;
+			}
+
+			rwnx_sta_rx_account(rwnx_hw, hw_rxhdr, skb, pull_len - 8);
+
 			if((ether_type[0] == 0x88 && ether_type[1] == 0x8e) || (ether_type[0] == 0x8e && ether_type[1] == 0x88)) {
 				printk("rx eapol\n");
 			}
@@ -2268,24 +2388,20 @@ check_len_update:
 							return 0;
 						}
 
-						skb_put(defrag_info->skb, skb->len-(pull_len-8));
-						memcpy(&defrag_info->skb->data[defrag_info->frm_len], \
-								&skb->data[pull_len-8], skb->len - (pull_len-8));
+						defrag_add(defrag_info, &skb->data[pull_len-8], (int)skb->len - (pull_len-8));
 						//printk("middle:%d,%d\n", skb->len-(pull_len-8), skb->len);
-						defrag_info->frm_len += (skb->len - (pull_len - 8));
-						defrag_info->next_fn++;
 						dev_kfree_skb(skb);
 						spin_unlock_bh(&rwnx_hw->defrag_lock);
 						return 0;
 					} else {
-						defrag_info = kzalloc(sizeof(struct defrag_ctrl_info), GFP_KERNEL);
+						defrag_info = kzalloc(sizeof(struct defrag_ctrl_info), GFP_ATOMIC);
 						if (defrag_info == NULL) {
 							printk("no defrag_ctrl_info\r\n");
 							dev_kfree_skb(skb);
 							spin_unlock_bh(&rwnx_hw->defrag_lock);
 							return 0;
 						}
-						defrag_info->skb = __dev_alloc_skb(2000, GFP_KERNEL);
+						defrag_info->skb = __dev_alloc_skb(2000, GFP_ATOMIC);
 						if (defrag_info->skb == NULL) {
 							printk("no fragment skb\r\n");
 							dev_kfree_skb(skb);
@@ -2299,18 +2415,19 @@ check_len_update:
 						memcpy(skb->data, ra, MAC_ADDR_LEN);
 						memcpy(&skb->data[6], ta, MAC_ADDR_LEN);
 						memcpy(&skb->data[12], ether_type, 2);
+						if (!defrag_add(defrag_info, skb->data, skb->len)) {
+							dev_kfree_skb(skb);
+							dev_kfree_skb(defrag_info->skb);
+							kfree(defrag_info);
+							spin_unlock_bh(&rwnx_hw->defrag_lock);
+							return 0;
+						}
 						defrag_info->sn = seq_num;
-						defrag_info->next_fn = 1;
 						defrag_info->tid = tid;
 						defrag_info->sta_idx = sta_idx;
-
-						skb_put(defrag_info->skb, skb->len);
-						memcpy(defrag_info->skb->data, skb->data, skb->len);
-						defrag_info->frm_len = skb->len;
 						defrag_info->rwnx_hw = rwnx_hw;
 						//printk("first:%p,%p,%p,%p,%p, %d,%d\r\n", defrag_info, defrag_info->skb, defrag_info->skb->head, defrag_info->skb->tail, defrag_info->skb->end, defrag_info->frm_len, skb->len);
 						list_add_tail(&defrag_info->list, &rwnx_hw->defrag_list);
-						spin_unlock_bh(&rwnx_hw->defrag_lock);
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 15, 0)
 						init_timer(&defrag_info->defrag_timer);
 						defrag_info->defrag_timer.data = (unsigned long)defrag_info;
@@ -2318,7 +2435,8 @@ check_len_update:
 #else
 						timer_setup(&defrag_info->defrag_timer, defrag_timeout_cb, 0);
 #endif
-						ret = mod_timer(&defrag_info->defrag_timer, jiffies + msecs_to_jiffies(DEFRAG_MAX_WAIT));
+						mod_timer(&defrag_info->defrag_timer, jiffies + msecs_to_jiffies(DEFRAG_MAX_WAIT));
+						spin_unlock_bh(&rwnx_hw->defrag_lock);
 						dev_kfree_skb(skb);
 						return 0;
 					}
@@ -2344,10 +2462,11 @@ check_len_update:
 								return 0;
 							}
 
-							skb_put(defrag_info->skb, skb->len - (pull_len-8));
-							memcpy(&defrag_info->skb->data[defrag_info->frm_len], \
-										&skb->data[pull_len-8], skb->len - (pull_len-8));
-							defrag_info->frm_len += (skb->len - (pull_len-8));
+							if (!defrag_add(defrag_info, &skb->data[pull_len-8], (int)skb->len - (pull_len-8))) {
+								dev_kfree_skb(skb);
+								spin_unlock_bh(&rwnx_hw->defrag_lock);
+								return 0;
+							}
 							is_frag = 1;
 							//printk("last: sn=%d, fn=%d, %d, %d\r\n", seq_num, frag_num, defrag_info->frm_len, skb->len);
 
@@ -2358,18 +2477,13 @@ check_len_update:
 								spin_unlock_bh(&rwnx_hw->defrag_lock);
 								return 0;
 							}
-							dev_kfree_skb(skb);
-
-							skb_tmp = defrag_info->skb;
 							list_del_init(&defrag_info->list);
-							if (timer_pending(&defrag_info->defrag_timer)) {
-								ret = timer_delete(&defrag_info->defrag_timer);
-							}
-							kfree(defrag_info);
 							spin_unlock_bh(&rwnx_hw->defrag_lock);
+							skb_tmp = defrag_take(defrag_info);
 
 							if (!rwnx_rx_data_skb(rwnx_hw, rwnx_vif, skb_tmp, hw_rxhdr))
 								dev_kfree_skb(skb_tmp);
+							dev_kfree_skb(skb);	/* hw_rxhdr is in it */
 
 							return 0;
 						}
@@ -2399,7 +2513,7 @@ check_len_update:
 				goto end;
 			}
 
-			if (hw_rxhdr->flags_sta_idx != RWNX_INVALID_STA) {
+			if (hw_rxhdr->flags_sta_idx < ARRAY_SIZE(rwnx_hw->sta_table)) {
 				struct rwnx_sta *sta;
 
 				sta = &rwnx_hw->sta_table[hw_rxhdr->flags_sta_idx];
@@ -2454,7 +2568,7 @@ check_len_update:
 				} else {
 					/* unicast pkt for STA inside the BSS, no need to forward to upper
 					   layer simply resend on wireless interface */
-					if (hw_rxhdr->flags_dst_idx != RWNX_INVALID_STA) {
+					if (hw_rxhdr->flags_dst_idx < ARRAY_SIZE(rwnx_hw->sta_table)) {
 						struct rwnx_sta *sta = &rwnx_hw->sta_table[hw_rxhdr->flags_dst_idx];
 						if (sta->valid && (sta->vlan_idx == rwnx_vif->vif_index)) {
 							resend = true;
@@ -2470,8 +2584,16 @@ check_len_update:
 					if (is_qos && hw_rxhdr->flags_need_reord)
 						reord_process_unit((struct aicwf_rx_priv *)rx_priv, skb, seq_num, tid, 1, hw_rxhdr->flags_is_amsdu);
 					else if (is_qos  && !hw_rxhdr->flags_need_reord) {
+						struct sk_buff_head list;
+
 						reord_flush_tid((struct aicwf_rx_priv *)rx_priv, skb, tid);
-						rwnx_rx_data_skb_forward(rwnx_hw, rwnx_vif, skb, hw_rxhdr);
+						__skb_queue_head_init(&list);
+						if (hw_rxhdr->flags_is_amsdu)	/* outside of a block ack session it comes here whole */
+							rwnx_rxdata_process_amsdu(rwnx_hw, skb, rwnx_vif->vif_index, &list);
+						else
+							__skb_queue_head(&list, skb);
+						while ((skb = __skb_dequeue(&list)))
+							rwnx_rx_data_skb_forward(rwnx_hw, rwnx_vif, skb, NULL);
 					} else
 						rwnx_rx_data_skb_forward(rwnx_hw, rwnx_vif, skb, hw_rxhdr);
 				} else if(resend) {
@@ -2480,7 +2602,8 @@ check_len_update:
 					else if (is_qos  && !hw_rxhdr->flags_need_reord) {
 						reord_flush_tid((struct aicwf_rx_priv *)rx_priv, skb, tid);
 						dev_kfree_skb(skb);
-					} 
+					} else
+						dev_kfree_skb(skb);
 				}else
 					dev_kfree_skb(skb);
 #else

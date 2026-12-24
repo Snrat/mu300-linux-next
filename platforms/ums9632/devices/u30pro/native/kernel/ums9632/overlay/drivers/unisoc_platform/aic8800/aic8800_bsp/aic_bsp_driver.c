@@ -218,8 +218,10 @@ static int cmd_mgr_queue(struct rwnx_cmd_mgr *cmd_mgr, struct rwnx_cmd *cmd)
 #endif
 	if (!(cmd->flags & RWNX_CMD_FLAG_NONBLOCK)) {
 		unsigned long tout = msecs_to_jiffies(RWNX_80211_CMD_TIMEOUT_MS * cmd_mgr->queue_sz);
-		if (!wait_for_completion_killable_timeout(&cmd->complete, tout)) {
-			printk(KERN_CRIT"cmd timed-out\n");
+		long left = wait_for_completion_killable_timeout(&cmd->complete, tout);
+
+		if (left <= 0) {	/* also when the process that waits is killed: the command has no answer then */
+			printk(KERN_CRIT"cmd %s\n", left ? "interrupted" : "timed-out");
 			cmd_dump(cmd);
 			if (aicbsp_sdiodev->func->irq_handler) {
 				sdio_claim_host(aicbsp_sdiodev->func);
@@ -227,17 +229,13 @@ static int cmd_mgr_queue(struct rwnx_cmd_mgr *cmd_mgr, struct rwnx_cmd *cmd)
 				sdio_release_host(aicbsp_sdiodev->func);
 			}
 			spin_lock_bh(&cmd_mgr->lock);
-		//	cmd_mgr->state = RWNX_CMD_MGR_STATE_CRASHED;
-			if (!(cmd->flags & RWNX_CMD_FLAG_DONE)) {
-				cmd->result = -ETIMEDOUT;
-				cmd_complete(cmd_mgr, cmd);
-				list_del(&cmd->list);
-				cmd_mgr->queue_sz--;
-				kfree(cmd);
-			}
+			list_del(&cmd->list);
+			cmd_mgr->queue_sz--;
 			spin_unlock_bh(&cmd_mgr->lock);
-			bsp_exception_event(cmd_mgr);
-			err = -ETIMEDOUT;
+			kfree(cmd);
+			if (!left)
+				bsp_exception_event(cmd_mgr);
+			err = left ? -EINTR : -ETIMEDOUT;
 		} else {
 			spin_lock_bh(&cmd_mgr->lock);
 			list_del(&cmd->list);

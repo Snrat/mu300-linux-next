@@ -384,7 +384,9 @@ static int rwnx_send_msg(struct rwnx_hw *rwnx_hw, const void *msg_params,
 	cmd = rwnx_cmd_malloc();//kzalloc(sizeof(struct rwnx_cmd), nonblock ? GFP_ATOMIC : GFP_KERNEL);
 	if (cmd == NULL) {
 		 AICWFDBG(LOGERROR, "%s rwnx_cmd_malloc fail, return it!\r\n",  __func__);
-		 return -1;
+		 rwnx_msg_free(rwnx_hw, msg_params);
+		 rwnx_wakeup_unlock(rwnx_hw->ws_tx);
+		 return -ENOMEM;
 	}
 	cmd->result  = -EINTR;
 	cmd->id      = msg->id;
@@ -428,8 +430,11 @@ static int rwnx_send_msg(struct rwnx_hw *rwnx_hw, const void *msg_params,
 #endif
 	}
 
-	if (!reqcfm || ret)
+	if (!reqcfm || ret) {
+		/* sent without an answer to wait for, or refused: the queue has not freed the message */
+		kfree(cmd->a2e_msg);
 		rwnx_cmd_free(cmd);//kfree(cmd);
+	}
 
 	rwnx_wakeup_unlock(rwnx_hw->ws_tx);
 	return 0;
@@ -454,6 +459,11 @@ static int rwnx_send_msg1(struct rwnx_hw *rwnx_hw, const void *msg_params,
 	//nonblock = is_non_blocking_msg(msg->id);
 	nonblock = 0;
 	cmd = rwnx_cmd_malloc();//kzalloc(sizeof(struct rwnx_cmd), nonblock ? GFP_ATOMIC : GFP_KERNEL);
+	if (cmd == NULL) {
+		rwnx_msg_free(rwnx_hw, msg_params);
+		rwnx_wakeup_unlock(rwnx_hw->ws_tx);
+		return -ENOMEM;
+	}
 	cmd->result  = -EINTR;
 	cmd->id      = msg->id;
 	cmd->reqid   = reqid;
@@ -472,11 +482,10 @@ static int rwnx_send_msg1(struct rwnx_hw *rwnx_hw, const void *msg_params,
 			ret = cmd_mgr_queue_force_defer(rwnx_hw->cmd_mgr, cmd);
 	}
 
-	if (!reqcfm || ret)
+	if (!reqcfm || ret) {
+		kfree(cmd->a2e_msg);
 		rwnx_cmd_free(cmd);//kfree(cmd);
-
-	if (!ret)
-		ret = cmd->result;
+	}
 
 	rwnx_wakeup_unlock(rwnx_hw->ws_tx);
 	//return ret;
@@ -1385,6 +1394,7 @@ int rwnx_send_rf_calib_req(struct rwnx_hw *rwnx_hw, struct mm_set_rf_calib_cfm *
 #ifdef RF_WRITE_FILE_GKI
 		if(is_file_exist_rf(rwnx_hw, FW_RF_CALIB_FILE) != 1)
 		{	
+			vfree(rwnx_hw->rf_calib_buffer);	/* the previous start's, if nobody fetched it */
 			rwnx_hw->rf_calib_buffer_len = sizeof(cfm2.cal_res.res_data);
 			
 			AICWFDBG(LOGINFO, "%s: file not exist in2,buf_len=%d\n", __func__, rwnx_hw->rf_calib_buffer_len);
@@ -3648,8 +3658,10 @@ int rwnx_send_scanu_req(struct rwnx_hw *rwnx_hw, struct rwnx_vif *rwnx_vif,
 		req->add_ies = 0;
 
 		err = rwnx_send_msg(rwnx_hw, ie_req, 1, SCANU_VENDOR_IE_CFM, NULL);
-		if (err)
+		if (err) {
+			ie_req = NULL;	/* rwnx_send_msg() has freed it */
 			goto error;
+		}
 		#endif
 		}
 	else {

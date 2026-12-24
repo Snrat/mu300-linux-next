@@ -562,6 +562,19 @@ static int rwnx_prep_tx(struct rwnx_hw *rwnx_hw, struct rwnx_txhdr *txhdr)
 	return 0;
 }
 
+/* Count a data frame for the peer that it goes to; the entry for all peers of an AP has no counters. */
+static void rwnx_sta_tx_account(struct rwnx_sw_txhdr *sw_txhdr)
+{
+	struct rwnx_sta *sta = sw_txhdr->rwnx_sta;
+
+	if (!sta || !sta->valid || is_multicast_sta(sta->sta_idx) ||
+	    (sw_txhdr->desc.host.flags & TXU_CNTRL_MGMT))
+		return;
+
+	sta->stats.tx_packets++;
+	sta->stats.tx_bytes += sw_txhdr->frame_len;
+}
+
 /**
  *  rwnx_tx_push - Push one packet to fw
  *
@@ -670,6 +683,7 @@ void rwnx_tx_push(struct rwnx_hw *rwnx_hw, struct rwnx_txhdr *txhdr, int flags)
 
 		sw_txhdr->rwnx_vif->net_stats.tx_packets++;
 		sw_txhdr->rwnx_vif->net_stats.tx_bytes += sw_txhdr->frame_len;
+		rwnx_sta_tx_account(sw_txhdr);
 		rwnx_hw->stats.last_tx = jiffies;
 	}
 	aicwf_frame_tx((void *)(rwnx_hw->sdiodev), skb);

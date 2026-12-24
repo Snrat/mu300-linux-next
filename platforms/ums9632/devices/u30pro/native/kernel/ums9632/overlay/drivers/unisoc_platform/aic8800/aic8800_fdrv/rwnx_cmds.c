@@ -154,10 +154,42 @@ static int rwnx_exception_event(struct rwnx_cmd_mgr *cmd_mgr)
 }
 #endif
 
+/*
+ * Whoever waited for a sent command takes it off the queue: answered, given up
+ * by cmd_mgr_drain(), or neither. An answer that came just after the wait ended
+ * still counts; without one the firmware is taken for dead.
+ */
+static void cmd_mgr_waited(struct rwnx_cmd_mgr *cmd_mgr, struct rwnx_cmd *cmd, unsigned long left)
+{
+	struct aic_sdio_dev *sdiodev = container_of(cmd_mgr, struct aic_sdio_dev, cmd_mgr);
+	bool crashed = false;
+
+	if (!left) {
+		printk(KERN_CRIT"cmd timed-out\n");
+		if (aicwf_sdio_writeb(sdiodev, sdiodev->sdio_reg.wakeup_reg, 2) < 0)
+			sdio_err("reg:%d write failed!\n", sdiodev->sdio_reg.wakeup_reg);
+		cmd_dump(cmd);
+	}
+
+	spin_lock_bh(&cmd_mgr->lock);
+	if (!(cmd->flags & RWNX_CMD_FLAG_DONE)) {
+		crashed = true;
+		cmd->result = -ETIMEDOUT;
+		cmd_mgr->state = RWNX_CMD_MGR_STATE_CRASHED;
+		sdiodev->bus_if->state = BUS_HOLD_ST;
+	}
+	list_del(&cmd->list);
+	cmd_mgr->queue_sz--;
+	spin_unlock_bh(&cmd_mgr->lock);
+	rwnx_cmd_free(cmd);
+
+	if (crashed)
+		rwnx_exception_event(cmd_mgr);
+}
+
 static int cmd_mgr_queue(struct rwnx_cmd_mgr *cmd_mgr, struct rwnx_cmd *cmd)
 {
 #ifdef AICWF_SDIO_SUPPORT
-	int ret;
 	struct aic_sdio_dev *sdiodev = container_of(cmd_mgr, struct aic_sdio_dev, cmd_mgr);
 #endif
 #ifdef AICWF_USB_SUPPORT
@@ -286,40 +318,9 @@ static int cmd_mgr_queue(struct rwnx_cmd_mgr *cmd_mgr, struct rwnx_cmd *cmd)
 		}
 		#else
 		unsigned long tout = msecs_to_jiffies(RWNX_80211_CMD_TIMEOUT_MS * cmd_mgr->queue_sz);
-		if (!wait_for_completion_timeout(&cmd->complete, tout)) {
-			printk(KERN_CRIT"cmd timed-out\n");
-			#ifdef AICWF_SDIO_SUPPORT
-			ret = aicwf_sdio_writeb(sdiodev, sdiodev->sdio_reg.wakeup_reg, 2);
-			if (ret < 0) {
-				sdio_err("reg:%d write failed!\n", sdiodev->sdio_reg.wakeup_reg);
-			}
-		#endif
-			cmd_dump(cmd);
-			spin_lock_bh(&cmd_mgr->lock);
-			cmd_mgr->state = RWNX_CMD_MGR_STATE_CRASHED;
-			sdiodev->bus_if->state = BUS_HOLD_ST;
-			if (!(cmd->flags & RWNX_CMD_FLAG_DONE)) {
-				cmd->result = -ETIMEDOUT;
-				cmd_complete(cmd_mgr, cmd);
-				list_del(&cmd->list);
-				cmd_mgr->queue_sz--;
-				rwnx_cmd_free(cmd);//kfree(cmd);
-			}
-			spin_unlock_bh(&cmd_mgr->lock);
-			#if 0
-			aic8800_start_system_reset_flow(sdiodev);
-			#else
-			rwnx_exception_event(cmd_mgr);
-			#endif
-		} else {
-			spin_lock_bh(&cmd_mgr->lock);
-			list_del(&cmd->list);
-			cmd_mgr->queue_sz--;
-			spin_unlock_bh(&cmd_mgr->lock);
-			rwnx_cmd_free(cmd);//kfree(cmd);
-			if (!list_empty(&cmd_mgr->cmds))
-				WAKE_CMD_WORK(cmd_mgr);
-		}
+		cmd_mgr_waited(cmd_mgr, cmd, wait_for_completion_timeout(&cmd->complete, tout));
+		if (!list_empty(&cmd_mgr->cmds))
+			WAKE_CMD_WORK(cmd_mgr);
 		#endif
 	} else {
 		cmd->result = 0;
@@ -386,11 +387,13 @@ void cmd_mgr_task_process(struct work_struct *work)
 		next = NULL;
 		spin_lock_bh(&cmd_mgr->lock);
 
-		list_for_each_entry(cur, &cmd_mgr->cmds, list) {
-			if (cur->flags & RWNX_CMD_FLAG_WAIT_PUSH) { //just judge the first
-					next = cur;
+		/* A dead firmware gets no more commands: those that wait here are left to cmd_mgr_drain(). */
+		if (cmd_mgr->state != RWNX_CMD_MGR_STATE_CRASHED && !list_empty(&cmd_mgr->cmds)) {
+			cur = list_first_entry(&cmd_mgr->cmds, struct rwnx_cmd, list); //just judge the first
+			if (cur->flags & RWNX_CMD_FLAG_WAIT_PUSH) {
+				next = cur;
+				next->flags &= ~RWNX_CMD_FLAG_WAIT_PUSH;
 			}
-			break;
 		}
 		spin_unlock_bh(&cmd_mgr->lock);
 
@@ -404,8 +407,6 @@ void cmd_mgr_task_process(struct work_struct *work)
 #ifdef AICWF_USB_SUPPORT
 			struct aic_usb_dev *usbdev = container_of(cmd_mgr, struct aic_usb_dev, cmd_mgr);
 #endif
-			next->flags &= ~RWNX_CMD_FLAG_WAIT_PUSH;
-
 			//printk("cmd_process, cmd->id=%d, tkn=%d\r\n",next->reqid, next->tkn);
 			//rwnx_ipc_msg_push(rwnx_hw, next, RWNX_CMD_A2EMSG_LEN(next->a2e_msg));
 #ifdef CONFIG_AIC_POWER_RESET
@@ -429,37 +430,7 @@ void cmd_mgr_task_process(struct work_struct *work)
 			kfree(next->a2e_msg);
 
 			tout = msecs_to_jiffies(RWNX_80211_CMD_TIMEOUT_MS * cmd_mgr->queue_sz);
-			if (!wait_for_completion_timeout(&next->complete, tout)) {
-				printk(KERN_CRIT"cmd timed-out\n");
-#ifdef AICWF_SDIO_SUPPORT
-				if (aicwf_sdio_writeb(sdiodev, sdiodev->sdio_reg.wakeup_reg, 2) < 0) {
-					sdio_err("reg:%d write failed!\n", sdiodev->sdio_reg.wakeup_reg);
-				}
-#endif
-				cmd_dump(next);
-				spin_lock_bh(&cmd_mgr->lock);
-				cmd_mgr->state = RWNX_CMD_MGR_STATE_CRASHED;
-				sdiodev->bus_if->state = BUS_HOLD_ST;
-				if (!(next->flags & RWNX_CMD_FLAG_DONE)) {
-					next->result = -ETIMEDOUT;
-					cmd_complete(cmd_mgr, next);
-					list_del(&next->list);
-					cmd_mgr->queue_sz--;
-					rwnx_cmd_free(next);//kfree(next);
-				}
-				spin_unlock_bh(&cmd_mgr->lock);
-				#if 0
-				aic8800_start_system_reset_flow(sdiodev);
-				#else
-				rwnx_exception_event(cmd_mgr);
-				#endif
-			} else {
-				spin_lock_bh(&cmd_mgr->lock);
-				list_del(&next->list);
-				cmd_mgr->queue_sz--;
-				spin_unlock_bh(&cmd_mgr->lock);
-				rwnx_cmd_free(next);//kfree(next);
-			}
+			cmd_mgr_waited(cmd_mgr, next, wait_for_completion_timeout(&next->complete, tout));
 		}
 	}
 
@@ -563,11 +534,18 @@ static void cmd_mgr_drain(struct rwnx_cmd_mgr *cmd_mgr)
 
 	spin_lock_bh(&cmd_mgr->lock);
 	list_for_each_entry_safe(cur, nxt, &cmd_mgr->cmds, list) {
-		list_del(&cur->list);
-		cmd_mgr->queue_sz--;
-		rwnx_cmd_free(cur);//kfree(cmd);
-		if (!(cur->flags & RWNX_CMD_FLAG_NONBLOCK))
+		if (cur->flags & RWNX_CMD_FLAG_WAIT_PUSH) {
+			/* never sent, and nobody waits for it */
+			list_del(&cur->list);
+			cmd_mgr->queue_sz--;
+			kfree(cur->a2e_msg);
+			rwnx_cmd_free(cur);
+		} else if (!(cur->flags & RWNX_CMD_FLAG_DONE)) {
+			/* sent: end the wait, and the one who waits takes it off the queue */
+			cur->flags &= ~RWNX_CMD_FLAG_WAIT_CFM;
 			cmd_complete(cmd_mgr, cur);
+			cur->result = -EPIPE;
+		}
 	}
 	spin_unlock_bh(&cmd_mgr->lock);
 }

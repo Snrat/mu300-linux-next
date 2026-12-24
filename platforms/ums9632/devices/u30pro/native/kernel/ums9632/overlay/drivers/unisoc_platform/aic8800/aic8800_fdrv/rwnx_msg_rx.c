@@ -832,7 +832,7 @@ static inline int rwnx_rx_sm_connect_ind(struct rwnx_hw *rwnx_hw,
 		u8 txq_status;
 		struct cfg80211_chan_def chandef;
 
-		sta->valid = true;
+		spin_lock_bh(&rwnx_hw->cb_lock);
 		sta->sta_idx = ind->ap_idx;
 		sta->ch_idx = ind->ch_idx;
 		sta->vif_idx = ind->vif_idx;
@@ -846,7 +846,10 @@ static inline int rwnx_rx_sm_connect_ind(struct rwnx_hw *rwnx_hw,
 		sta->center_freq = ind->center_freq;//ind->chan.prim20_freq;
 		sta->center_freq1 = ind->center_freq1;//ind->chan.center1_freq;
 		sta->center_freq2 = ind->center_freq2;//ind->chan.center2_freq;
+		memcpy(sta->mac_addr, ind->bssid.array, ETH_ALEN);
+		rwnx_sta_join(rwnx_hw, sta);
 		rwnx_vif->sta.ap = sta;
+		spin_unlock_bh(&rwnx_hw->cb_lock);
 		chan = ieee80211_get_channel(rwnx_hw->wiphy, ind->center_freq);//ind->chan.prim20_freq);
 		cfg80211_chandef_create(&chandef, chan, NL80211_CHAN_NO_HT);
 		if (!rwnx_hw->mod_params->ht_on)
@@ -856,7 +859,6 @@ static inline int rwnx_rx_sm_connect_ind(struct rwnx_hw *rwnx_hw,
 		chandef.center_freq1 = ind->center_freq1;//ind->chan.center1_freq;
 		chandef.center_freq2 = ind->center_freq2;//ind->chan.center2_freq;
 		rwnx_chanctx_link(rwnx_vif, ind->ch_idx, &chandef);
-		memcpy(sta->mac_addr, ind->bssid.array, ETH_ALEN);
 		if (ind->ch_idx == rwnx_hw->cur_chanctx) {
 			txq_status = 0;
 		} else {
@@ -1052,8 +1054,6 @@ static inline int rwnx_rx_sm_disconnect_ind(struct rwnx_hw *rwnx_hw,
 	struct rwnx_vif *rwnx_vif = rwnx_hw->vif_table[ind->vif_idx];
 	struct net_device *dev;
 #ifdef AICWF_RX_REORDER
-	struct reord_ctrl_info *reord_info, *tmp;
-	u8 *macaddr;
 	struct aicwf_rx_priv *rx_priv;
 #endif
 
@@ -1114,21 +1114,7 @@ static inline int rwnx_rx_sm_disconnect_ind(struct rwnx_hw *rwnx_hw,
 	rx_priv = rwnx_hw->usbdev->rx_priv;
 #endif
 	if ((rwnx_vif->wdev.iftype == NL80211_IFTYPE_STATION) || (rwnx_vif->wdev.iftype == NL80211_IFTYPE_P2P_CLIENT)) {
-		macaddr = (u8*)rwnx_vif->ndev->dev_addr;
-		printk("deinit:macaddr:%x,%x,%x,%x,%x,%x\r\n", macaddr[0], macaddr[1], macaddr[2], \
-							   macaddr[3], macaddr[4], macaddr[5]);
-
-		//spin_lock_bh(&rx_priv->stas_reord_lock);
-		list_for_each_entry_safe(reord_info, tmp, &rx_priv->stas_reord_list, list) {
-			macaddr = (u8*)rwnx_vif->ndev->dev_addr;
-			printk("reord_mac:%x,%x,%x,%x,%x,%x\r\n", reord_info->mac_addr[0], reord_info->mac_addr[1], reord_info->mac_addr[2], \
-								   reord_info->mac_addr[3], reord_info->mac_addr[4], reord_info->mac_addr[5]);
-			if (!memcmp(reord_info->mac_addr, macaddr, 6)) {
-				reord_deinit_sta(rx_priv, reord_info);
-				break;
-			}
-		}
-		//spin_unlock_bh(&rx_priv->stas_reord_lock);
+		reord_remove_sta(rx_priv, rwnx_vif->ndev->dev_addr);
 	} else if ((rwnx_vif->wdev.iftype == NL80211_IFTYPE_AP) || (rwnx_vif->wdev.iftype == NL80211_IFTYPE_P2P_GO)) {
 		BUG();//should be not here: del_sta function
 	}
@@ -1139,8 +1125,10 @@ static inline int rwnx_rx_sm_disconnect_ind(struct rwnx_hw *rwnx_hw,
 	#if 0
 	rwnx_dbgfs_unregister_rc_stat(rwnx_hw, rwnx_vif->sta.ap);
 	#endif
+	spin_lock_bh(&rwnx_hw->cb_lock);
 	rwnx_vif->sta.ap->valid = false;
 	rwnx_vif->sta.ap = NULL;
+	spin_unlock_bh(&rwnx_hw->cb_lock);
 	rwnx_external_auth_disable(rwnx_vif);
 	rwnx_chanctx_unlink(rwnx_vif);
 	
@@ -1243,7 +1231,6 @@ static inline int rwnx_rx_mesh_peer_update_ind(struct rwnx_hw *rwnx_hw,
 			if (!rwnx_sta->valid) {
 				u8 txq_status;
 
-				rwnx_sta->valid = true;
 				rwnx_sta->sta_idx = ind->sta_idx;
 				rwnx_sta->ch_idx = rwnx_vif->ch_index;
 				rwnx_sta->vif_idx = ind->vif_idx;
@@ -1253,6 +1240,9 @@ static inline int rwnx_rx_mesh_peer_update_ind(struct rwnx_hw *rwnx_hw,
 				rwnx_sta->aid = ind->sta_idx + 1;
 				//rwnx_sta->acm = ind->acm;
 				memcpy(rwnx_sta->mac_addr, ind->peer_addr.array, ETH_ALEN);
+				spin_lock_bh(&rwnx_hw->cb_lock);
+				rwnx_sta_join(rwnx_hw, rwnx_sta);
+				spin_unlock_bh(&rwnx_hw->cb_lock);
 
 				rwnx_chanctx_link(rwnx_vif, rwnx_sta->ch_idx, NULL);
 

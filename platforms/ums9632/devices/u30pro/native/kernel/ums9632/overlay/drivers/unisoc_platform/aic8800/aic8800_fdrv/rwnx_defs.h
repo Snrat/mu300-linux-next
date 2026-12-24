@@ -417,10 +417,21 @@ struct rwnx_rx_rate_stats {
  *
  * @last_rx: Hardware vector of the last received frame
  * @rx_rate: Statistics of the received rates
+ * @rx_bytes: Data received from the STA since it joined, as Ethernet frames
+ *            like the interface's counters (under cb_lock)
+ * @rx_packets: Number of these frames
+ * @tx_bytes: Data sent to the STA since it joined (under tx_lock)
+ * @tx_packets: Number of these frames
+ * @joined: Changes with every STA that gets this entry
  */
 struct rwnx_sta_stats {
 	struct hw_vect last_rx;
 	struct rwnx_rx_rate_stats rx_rate;
+	u64 rx_bytes;
+	u64 rx_packets;
+	u64 tx_bytes;
+	u64 tx_packets;
+	u32 joined;
 };
 
 #if (defined CONFIG_HE_FOR_OLD_KERNEL) || (defined CONFIG_VHT_FOR_OLD_KERNEL)
@@ -735,6 +746,20 @@ void rwnx_chanctx_link(struct rwnx_vif *vif, u8 idx,
 						struct cfg80211_chan_def *chandef);
 void rwnx_chanctx_unlink(struct rwnx_vif *vif);
 int  rwnx_chanctx_valid(struct rwnx_hw *rwnx_hw, u8 idx);
+
+/* A STA got this entry: everything counted from here on is its own. */
+static inline void rwnx_sta_join(struct rwnx_hw *rwnx_hw, struct rwnx_sta *sta)
+{
+	lockdep_assert_held(&rwnx_hw->cb_lock);
+	spin_lock_bh(&rwnx_hw->tx_lock);
+	sta->stats.rx_bytes = 0;
+	sta->stats.rx_packets = 0;
+	sta->stats.tx_bytes = 0;
+	sta->stats.tx_packets = 0;
+	sta->stats.joined++;
+	sta->valid = true;
+	spin_unlock_bh(&rwnx_hw->tx_lock);
+}
 
 extern u8 chip_id;
 

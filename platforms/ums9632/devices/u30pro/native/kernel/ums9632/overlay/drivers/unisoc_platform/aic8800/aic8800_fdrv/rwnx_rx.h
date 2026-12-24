@@ -357,6 +357,8 @@ struct recv_msdu *reord_rxframe_alloc(spinlock_t *lock, struct list_head *q);
 void reord_rxframe_free(spinlock_t *lock, struct list_head *q, struct list_head *list);
 struct reord_ctrl_info *reord_init_sta(struct aicwf_rx_priv *rx_priv, const u8 *mac_addr);
 void reord_deinit_sta(struct aicwf_rx_priv *rx_priv, struct reord_ctrl_info *reord_info);
+void reord_remove_sta(struct aicwf_rx_priv *rx_priv, const u8 *mac_addr);
+void reord_remove_vif(struct aicwf_rx_priv *rx_priv, struct rwnx_vif *rwnx_vif);
 int reord_need_check(struct reord_ctrl *preorder_ctrl, u16 seq_num);
 int reord_rxframe_enqueue(struct reord_ctrl *preorder_ctrl, struct recv_msdu *prframe);
 void reord_timeout_worker(struct work_struct *work);
@@ -368,6 +370,7 @@ void reord_timeout_handler (struct timer_list *t);
 #endif
 
 #endif
+void rwnx_defrag_flush(struct rwnx_hw *rwnx_hw);
 void rwnx_rxdata_process_amsdu(struct rwnx_hw *rwnx_hw, struct sk_buff *skb, u8 vif_idx,
                                         struct sk_buff_head *list);
 

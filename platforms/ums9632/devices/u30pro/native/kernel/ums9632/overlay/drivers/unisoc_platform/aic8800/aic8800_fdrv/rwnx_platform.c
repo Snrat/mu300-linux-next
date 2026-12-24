@@ -666,7 +666,6 @@ static int rwnx_load_firmware(u32 **fw_buf, const char *name, struct device *dev
 
     /* get the firmware path */
     path = __getname();
-	custom_fw_path = __getname();
     if (!path) {
         *fw_buf = NULL;
         return -1;
@@ -685,12 +684,21 @@ static int rwnx_load_firmware(u32 **fw_buf, const char *name, struct device *dev
 	//printk("start check name");
 		if(!strcmp(name,custom_fw)){
 			printk("name is %s",name);
+			custom_fw_path = __getname();
+			if (!custom_fw_path) {
+				*fw_buf = NULL;
+				__putname(path);
+				return -1;
+			}
 			snprintf(custom_fw_path, FW_PATH_MAX_LEN, "%s/%s", custom_path, name);
 			fp = filp_open(custom_fw_path,O_RDONLY, 0);
 			if (IS_ERR_OR_NULL(fp)) {
 				printk("path failed to open %s",custom_fw_path);
+				__putname(custom_fw_path);
 			} else {
 				printk("custom_path find file");
+				filp_close(fp, NULL);
+				__putname(path);
 				path = custom_fw_path;
 			}			
 		}		

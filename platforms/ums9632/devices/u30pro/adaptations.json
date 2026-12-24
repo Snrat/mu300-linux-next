@@ -241,8 +241,8 @@
   },
   "kernel/ums9632/overlay/drivers/unisoc_platform/aic8800/aic8800_fdrv/aicwf_txrxif.h": {
     "source_sha256": "6db30fd80a036e435975869fe6de2ed0fdfbdc9e11111aebed34eef830a2a52c",
-    "sha256": "4980a167bd221d146c4ceb7c601a5d19d40ba8d0a02de2150c673777d2939996",
-    "reason": "Adapt the AIC aggregate-writer idea from 33333s/U30pro-openwrt ff4f4906e755b7e9286c2963d9f27e11b2dadccb to per-device bounded queues, byte-accurate pool protection, ordered command/credit barriers and cancellable lifecycle. Reuse the reserved pool with two extra buffers, block sleep while writes are pending and join owners before freeing. Add atomic SDIO timing/error counters. Preserve existing 204.8 MHz clocks, CPU policy, thermal control, firmware and modem ownership; no QoS boost, affinity pinning or new recovery resets."
+    "sha256": "449a92868bcf9ccc4521a14085c783295033d90d70ad6883b543034825312dab",
+    "reason": "Adapt the AIC aggregate-writer idea from 33333s/U30pro-openwrt ff4f4906e755b7e9286c2963d9f27e11b2dadccb to per-device bounded queues, byte-accurate pool protection, ordered command/credit barriers and cancellable lifecycle. Reuse the reserved pool with two extra buffers, block sleep while writes are pending and join owners before freeing. Add atomic SDIO timing/error counters. Preserve existing 204.8 MHz clocks, CPU policy, thermal control, firmware and modem ownership; no QoS boost, affinity pinning or new recovery resets. 2026-12-25: Reference count and interface of a reorder record, interface of a held frame."
   },
   "kernel/ums9632/overlay/drivers/unisoc_platform/aic8800/aic8800_fdrv/aicwf_txrxif.c": {
     "source_sha256": "ad7f7ef34daa5ecfeca4cc438a362976b165660df75a3ccdc0b5e34ecf0db1e5",
@@ -251,8 +251,8 @@
   },
   "kernel/ums9632/overlay/drivers/unisoc_platform/aic8800/aic8800_bsp/aicsdio.c": {
     "source_sha256": "656a5b34ca03de7826836ff1a4e69f3bd7bd65b4cbd84f5dea88d5196adee6d7",
-    "sha256": "350c338f74f3725c4cf9bf93c212d3050e114a9021bc90e22a4c0dc4bb4c0190",
-    "reason": " Backport 08bda84b05889068490655f8e93d6aa649aba95e with per-host activity-triggered tuning, no idle timer, synchronized suspend/remove, bounded scan and complete DLL/DMA rollback. Retune after successful card timing setup; retry only non-destructive credit reads with restored core CRC policy, abort CRC-failed FIFO transfers without replaying partial data. Keep 204.8 MHz, local TX pipeline and dynamic storage/boot contracts. Use the Linux 6.18 timer APIs with the existing synchronization."
+    "sha256": "5f3dc04f68a3527215047422388586ec691504baa7930bf8df31271731b87cbf",
+    "reason": "Backport 08bda84b05889068490655f8e93d6aa649aba95e with per-host activity-triggered tuning, no idle timer, synchronized suspend/remove, bounded scan and complete DLL/DMA rollback. Retune after successful card timing setup; retry only non-destructive credit reads with restored core CRC policy, abort CRC-failed FIFO transfers without replaying partial data. Keep 204.8 MHz, local TX pipeline and dynamic storage/boot contracts. Use the Linux 6.18 timer APIs with the existing synchronization. 2026-12-25: After a failed upload the bus thread leaves the powered off chip alone."
   },
   "kernel/ums9632/overlay/drivers/unisoc_platform/net/sipa_v3/sipa_priv.h": {
     "source_sha256": "170e0e051abc46288fd2825d334e3c75f7872576f469675d46677d1276f6c48b",
@@ -306,8 +306,8 @@
   },
   "kernel/ums9632/overlay/drivers/unisoc_platform/aic8800/aic8800_fdrv/rwnx_msg_tx.c": {
     "source_sha256": "030b20b74960e5b38fa8ddb9e0ba16c65e4b820b9a4278d8ad7b669404155e0b",
-    "sha256": "b8c64b2a43eecef1612dcc626699a094bb90a1556427a32a98137d54629dff4e",
-    "reason": "Preserve the peer VHT Operating Mode Notification byte in ME_STA_ADD_REQ. The old code passed opmode_notif_used (boolean), coercing any supplied mode to 0x01 (40 MHz, one RX spatial stream). Keep the existing presence flag and all actual peer limits. Shared by U30 Pro and F50 Pro; no device or firmware-version gates."
+    "sha256": "fc881f5ef29497fb1626dff95e0ba497371cf3c6e69908700a1f84ecf469e37e",
+    "reason": "Preserve the peer VHT Operating Mode Notification byte in ME_STA_ADD_REQ. The old code passed opmode_notif_used (boolean), coercing any supplied mode to 0x01 (40 MHz, one RX spatial stream). Keep the existing presence flag and all actual peer limits. Shared by U30 Pro and F50 Pro; no device or firmware-version gates. 2026-12-25: rwnx_send_msg() owns the message on every path (refused, no slot, sent without an answer to wait for); the calibration buffer of the previous start is freed."
   },
   "kernel/ums9632/overlay/drivers/unisoc_platform/net/sipa_v3/sipa_dummy.c": {
     "source_sha256": "83c80370117d33dd3340bfbdaa7f5aaf5aa1ce8442b09aebf772f69651b6e6f2",
@@ -396,13 +396,13 @@
   },
   "kernel/ums9632/overlay/drivers/unisoc_platform/aic8800/aic8800_fdrv/rwnx_main.c": {
     "source_sha256": "d1627dded9bad9ac35a69489c628d1c978aaad1d8151ac2d7d213cc6f0780b24",
-    "sha256": "f27b6ee3a7f7db94abea5aa5826f694617422c0235e1d0ea7a8e47e9cb933078",
-    "reason": "Use Linux 6.18 cfg80211 callbacks while preserving the single-radio driver and timer behavior."
+    "sha256": "9598e7cae421f3729c06dc710bf2b250a2d3631573d3ba99ebc1c9f5064e8539",
+    "reason": "Use Linux 6.18 cfg80211 callbacks while preserving the single-radio driver and timer behavior. 2026-12-25: A command that the firmware never answers no longer passes for a start: open, the hotspot's start and a joining client fail, and with no interface up the chip is powered off so that the next start is clean. Each client has its own byte and packet counters in the station list, also when it leaves; the list is read under its lock and works in client mode. Per-client counters after kanoqwq/u30pro_openwrt#25 (HLenu), rewritten."
   },
   "kernel/ums9632/overlay/drivers/unisoc_platform/aic8800/aic8800_fdrv/rwnx_rx.c": {
     "source_sha256": "d94b43e1a5ab14cbe1f8728857ba99184e1b71d75c3ae51e7dc9bdafb5be0139",
-    "sha256": "46775155fd1aec144a05629563137d742fcf9c6812218300fa8d3a7a8316cc2a",
-    "reason": "Report frames without an MLO link using the Linux 6.18 notifications and migrate the timer APIs."
+    "sha256": "f636e1a7ba4f51664d31604e29c221639943c722406fb23c45adaa77974719bd",
+    "reason": "Report frames without an MLO link using the Linux 6.18 notifications and migrate the timer APIs. 2026-12-25: The reorder record of a client that leaves has a reference count, is off the list before its timers are shut down, and holds no frame for an interface that is gone. Fragments and aggregates from a client are checked for their lengths, the fragment timer has one owner, numbers from the firmware are checked against the table, received data is counted per client."
   },
   "kernel/ums9632/overlay/drivers/unisoc_platform/net/sipa_v3/sipa_core.c": {
     "source_sha256": "1fc0c09d19a799344d8ed6aaab49640ceab72185c5f3fd2a4531671bba9b832a",
@@ -426,13 +426,13 @@
   },
   "kernel/ums9632/overlay/drivers/unisoc_platform/aic8800/aic8800_fdrv/rwnx_platform.c": {
     "source_sha256": "377ba55c92c1394733a05ef20dcc7252df3e9c8a62b44d63d539f4efcf46ede7",
-    "sha256": "b7f1167d4e44b71b393bdb506cb9fdf5dd806151cc397d12915a89dfbd7e924e",
-    "reason": "Use the Linux 6.18 driver API."
+    "sha256": "575983c5829dce65a73df83be76028bd5bb295919b9f6ca5bee362ffba3409c6",
+    "reason": "Use the Linux 6.18 driver API. 2026-12-25: Free the second path buffer and close the probe's file when a firmware file is loaded."
   },
   "kernel/ums9632/overlay/drivers/unisoc_platform/aic8800/aic8800_bsp/aic_bsp_driver.c": {
     "source_sha256": "429d0c6455887632a9ff709354c97cb61a0e9819cbea8b9d383631ad9d066a49",
-    "sha256": "8f3d6769253f29f3a226d0ed9dedd2323d786589ddb663e58993488db8b774c3",
-    "reason": "Use the Linux 6.18 driver API."
+    "sha256": "34d966b97e83d7d6995a8ea56896cbb8b0c1c16af761966ab472f3a25e050545",
+    "reason": "Use the Linux 6.18 driver API. 2026-12-25: A firmware upload whose process is killed counts as failed, not as answered."
   },
   "kernel/ums9632/native-kmods.config": {
     "sha256": "731d3b419ca45f63cc4eb49360a5a14362a9f018de46d9718f46d56750ddb992",
@@ -473,6 +473,36 @@
     "source_sha256": "06e3ecf1ea9c020a6f54e09a3f136f0031efa703eb9d37d6070709bcce567137",
     "sha256": "c7e763d7d94de993dd6800e7c69b3b637d4f04f8df71248728af8c37b29a5c1b",
     "reason": "Validate with whole(): an anchored pattern must match the entire value. libucode 2026.07.09 compiles patterns without the s flag as multi-line, so ^ and $ alone would accept a value whose first line matches (for example an AT argument followed by a line break). Same result as match() on the shipped libucode 2026.01.16."
+  },
+  "kernel/ums9632/overlay/drivers/unisoc_platform/aic8800/aic8800_fdrv/rwnx_cmds.c": {
+    "source_sha256": "65b763a1784d5da6dd9271fd789912f0937cb6a830467ca45129022c0e517f36",
+    "sha256": "42e457ff71c64c7dca477ff78e4530593abcf56fe45999c8d81f51becd1c7f11",
+    "reason": "2026-12-25: Whoever waits for a sent command takes it off the queue, a late answer still counts, a queue given up frees only what was never sent, and a dead firmware gets no more commands. Before, giving up while the worker waited removed an entry twice."
+  },
+  "kernel/ums9632/overlay/drivers/unisoc_platform/aic8800/aic8800_fdrv/rwnx_defs.h": {
+    "source_sha256": "3d4fde2bb0785897a0e8a154bdacc7c8b4a31b2d2b8edec75ca7c0aaf1a68089",
+    "sha256": "449a82e14ba0b5e8f902e0eb86b0c8f72a8616cefa22962e301ce6ac55e70afd",
+    "reason": "2026-12-25: Per-client counters (after kanoqwq/u30pro_openwrt#25, HLenu), counted as Ethernet frames like the interface's."
+  },
+  "kernel/ums9632/overlay/drivers/unisoc_platform/aic8800/aic8800_fdrv/rwnx_msg_rx.c": {
+    "source_sha256": "fa96000fabede1dbfef7e6d0aff194017563f3352f65ebae608dfb864e94f25e",
+    "sha256": "d5f5ab98cb090c47329eaad9a943a94da54840cababf258c285c4d8e8eaa1cee",
+    "reason": "2026-12-25: One place takes a client's reorder record away; a peer becomes valid under the lock with counters at 0."
+  },
+  "kernel/ums9632/overlay/drivers/unisoc_platform/aic8800/aic8800_fdrv/rwnx_rx.h": {
+    "source_sha256": "6e38efe3709b24f4d92936ed8bfe1bfc414a679ae167c8dc4163a1c9833394e7",
+    "sha256": "7e57d2083a0d950b6da11882ef8fbf209b2d9893d9f5e694011d6545862fdb98",
+    "reason": "2026-12-25: Prototypes for the receive path's clean-up."
+  },
+  "kernel/ums9632/overlay/drivers/unisoc_platform/aic8800/aic8800_fdrv/rwnx_tx.c": {
+    "source_sha256": "1897852a935f8a7adff598746be7775fe18a5059e696ef0409274ffb00741bb7",
+    "sha256": "f0dec4ab09b8853494323a9a4ef8f7956c8952f424ef73440a96f0880f764d6b",
+    "reason": "2026-12-25: Count sent data per client beside the interface's counters."
+  },
+  "kernel/ums9632/overlay/drivers/unisoc_platform/aic8800/aic8800_fdrv/sdio_host.c": {
+    "source_sha256": "7c31708f3ab180a883cceb99952f0471f08de939bd5ba78e577c46bf338f6c64",
+    "sha256": "1f9656a9ddaf3fae4b9fd88b80c51a84b7819649b9b292cc60b1d3e78bf6a3bb",
+    "reason": "2026-12-25: A confirmation without a stored frame ends there instead of using a NULL frame."
   },
   "kernel/ums9632/overlay/drivers/nvmem/sprd-shadow-efuse.c": {
     "source_sha256": "4a3b8aa298f7254a120b83efc2052d59519fb2f886c8b29e9e72f41a39d913d4",

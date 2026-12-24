@@ -11,6 +11,7 @@
 
 #include <linux/skbuff.h>
 #include <linux/sched.h>
+#include <linux/refcount.h>
 #include "ipc_shared.h"
 #include "aicwf_rx_prealloc.h"
 #ifdef AICWF_SDIO_SUPPORT
@@ -178,6 +179,8 @@ struct reord_ctrl {
 };
 
 struct reord_ctrl_info {
+	refcount_t refs;	/* the list's, and the receive thread's while it uses the record */
+	struct rwnx_vif *rwnx_vif;	/* the interface its frames go up on */
 	u8 mac_addr[6];
 	struct reord_ctrl preorder_ctrl[8];
 	struct list_head list;
@@ -185,6 +188,7 @@ struct reord_ctrl_info {
 
 struct recv_msdu {
 	 struct sk_buff  *pkt;
+	 struct rwnx_vif *rwnx_vif;	/* the frame goes up on the interface it came in on */
 	 u8  tid;
 	 u16 seq_num;
 	 u8 forward;

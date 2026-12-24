@@ -241,8 +241,11 @@ int aicbsp_set_subsys(int subsys, int state)
 			if (aicbsp_sdio_init())
 				goto err1;
 #endif
-			if (aicbsp_driver_fw_init(aicbsp_sdiodev))
+			if (aicbsp_driver_fw_init(aicbsp_sdiodev)) {
+				/* the bus thread leaves a chip alone that is on hold; this one gets no power now */
+				aicbsp_sdiodev->bus_if->state = BUS_HOLD_ST;
 				goto err1;
+			}
 #ifndef CONFIG_FDRV_NO_REG_SDIO
 			//aicbsp_sdio_release(aicbsp_sdiodev);
 			aicbsp_sdiodev->bus_if->state = BUS_HOLD_ST;
