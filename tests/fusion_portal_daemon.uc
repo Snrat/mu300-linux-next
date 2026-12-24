@@ -2,6 +2,7 @@
 // case (PORTAL_CASE) plays people, time, hostapd and the kernel. The rules themselves are tried out on the real kernels by
 // openwrt/tests/fusion-portal-emulator.py; here it is who may, until when, and what is remembered.
 import * as fs from 'fs';
+import * as nl80211 from 'nl80211';
 
 const w = global.world, DAY = 86400;
 function text(v) { return type(v) == 'string' ? v : sprintf('%J', v); }
@@ -34,10 +35,14 @@ function last(event) { return filter(w.call('log', {}).entries, e => !event || e
 const cases = {
 	guests: () => {
 		let a = w.device(1), t = w.rules();
-		is(state(a), 'none', 'before'); is(guest(a), { ok: true }, 'guest'); is(state(a), 'guest', 'after'); is(left(a), 7200, 'the default two hours');
+		is(state(a), 'none', 'before'); is(guest(a), { ok: true }, 'guest'); is(state(a), 'guest', 'after'); is(left(a), 7 * DAY, 'the default week');
 		t = w.rules();
-		has(t, /add element bridge fusion_portal by_mac \{ 4e:00:00:00:00:01 timeout 7200s \}/, 'let in, with an end the kernel knows');
+		has(t, /add element bridge fusion_portal by_mac \{ 4e:00:00:00:00:01 timeout 604800s \}/, 'let in, with an end the kernel knows');
 		has(t, /add element inet fusion_portal internet_only \{ 4e:00:00:00:00:01 \}/, 'kept from the device\'s own pages');
+		for (let way in [ 'up', 'down' ]) has(t, regexp(`${way}_4e_3a00_3a00_3a00_3a00_3a01 \\{ rate over 2500000 bytes.second `), `the default 20 Mbit/s, ${way}`);
+		is(w.call('sessions', {}).sessions[0].lane, 'limited', 'which is counted packet by packet');
+		counted({}, { [w.mac(1)]: 1000000 }, { [w.mac(1)]: 9000000 }); let seen = w.call('client', { ip: a }); is([ seen.up, seen.down ], [ 1000000, 9000000 ], 'and its page says so at once'); counted({});
+		main({ guest_time: '120', guest_down: '0', guest_up: '0' }); is(left(a), 7200, 'two hours instead, also for who is online'); is(w.call('sessions', {}).sessions[0].lane, 'fast', 'and no speed limit'); w.rules(); w.cut = [];
 		w.pass(7000); is(left(a), 200, 'later'); w.pass(199); is(state(a), 'guest', 'the last second'); w.pass(3);
 		is(state(a), 'none', 'over'); is(last('end').reason, 'time', 'why'); is(w.call('client', { ip: a }).ended, 'time', 'the page says why');
 		has(w.rules(), /destroy element bridge fusion_portal by_mac \{ 4e:00:00:00:00:01 \}/, 'out of the gate');
@@ -47,6 +52,39 @@ const cases = {
 		has(w.rules(), /destroy element bridge fusion_portal new4 \{ 4e:00:00:00:00:01 \}/, 'its next sign-in may write its address down again'); is(w.kicked, [], 'nobody is sent away for signing out');
 		main({ guest: '0' }); is(guest(a).error, 'guest', 'guests are off');
 		is(w.call('guest', { ip: '192.168.77.99', form: 'x' }).error, 'device', 'an address nobody has');
+	},
+	week: () => {           // twice over the same files: a guest leaves and comes back, then the daemon starts again meanwhile
+		let strict = getenv('PORTAL_STRICT') == '1', a = w.device(1), W = nl80211.const, station = cmd => w.station({ cmd, msg: { mac: w.mac(1), sta_info: {} } });
+		if (getenv('PORTAL_AGAIN') == '1') {
+			is(state(a), strict ? 'none' : 'guest', 'back after the restart'); is(left(a), strict ? null : 3 * DAY, 'with the end it had');
+			if (!strict) { has(w.rules(), /by_mac \{ 4e:00:00:00:00:01 timeout 259200s \}/, 'in the kernel too'); w.pass(3 * DAY - 1); is(state(a), 'guest', 'the last second of the week'); w.pass(2); is(state(a), 'none', 'over'); is(last('end').reason, 'time', 'why'); }
+			return;
+		}
+		is(guest(a), { ok: true }, 'guest'); w.pass(2 * DAY); w.rules(); w.cut = [];
+		w.gone(1); station(W.NL80211_CMD_DEL_STATION); w.pass(DAY); w.device(1); station(W.NL80211_CMD_NEW_STATION); w.pass(1);
+		is(state(a), strict ? 'none' : 'guest', 'back a day later'); is(left(a), strict ? null : 4 * DAY - 1, 'the end stays where it was');
+		if (strict) is(guest(a), { ok: true }, 'the button once more');
+		else is([ w.rules(), w.cut, w.kicked ], [ '', [], [] ], 'nothing was done to it for that');
+		w.gone(1); w.pass(DAY + (strict ? 0 : -1)); w.call('save', {}); is(length(saved().sessions), 1, 'saved, though it is not there');
+	},
+	network: () => {        // what the page is headed with, and what it may promise
+		let a = w.device(1), b = w.device(2, 'wlan1'), name = ip => w.call('client', { ip }).network;
+		const air = list => w.write('config/wireless', join('', map(list, h => `config wifi-iface\n\toption mode '${h.mode || 'ap'}'\n\toption network '${h.lan || 'lan'}'\n\toption ssid '${h.ssid}'\n` + (h.port ? `\toption ifname '${h.port}'\n` : '') + (h.off ? "\toption disabled '1'\n" : ''))));
+		is(name(a), null, 'no hotspot'); air([ { ssid: 'Haus', port: 'wlan0' }, { ssid: 'Garten', port: 'wlan1' } ]);
+		is([ name(a), name(b), name('192.168.77.99') ], [ 'Haus', 'Garten', 'Haus' ], 'each its own; whoever is not known the first one');
+		air([ { ssid: 'elsewhere', mode: 'sta' }, { ssid: 'guests of another network', lan: 'guest' }, { ssid: 'switched off', off: true }, { ssid: 'Café 链接 "x"' } ]);
+		is([ name(a), name(b) ], [ 'Café 链接 "x"', 'Café 链接 "x"' ], 'the one of the LAN that is on, as soon as the file has changed');
+		w.write('delta/wireless', "wireless.@wifi-iface[3].ssid='only staged'\n"); air([ { ssid: 'a' }, { ssid: 'b' }, { ssid: 'c' }, { ssid: 'd' } ]); is(name(a), 'a', 'not what somebody has only staged');
+		for (let bad in [ '', 'tab\there', 'half \xc3', '\xff\xfe name' ]) { air([ { ssid: bad } ]); is(name(a), null, 'nothing that can be shown'); }
+		// what the port really sends out comes first: a second hotspot that LuCI adds has no port in the file
+		air([ { ssid: 'Haus', port: 'wlan0' }, { ssid: 'Gäste' } ]); for (let d in [ '', '/phy80211' ]) fs.mkdir(w.dir + '/sys/net/wlan1' + d); w.air = { wlan0: 'Haus', wlan1: 'Gäste' }; is([ name(a), name(b) ], [ 'Haus', 'Gäste' ], 'by the port, as the kernel has it');
+		w.air = { wlan0: 'half \xc3' }; is([ name(a), name(b) ], [ 'Haus', 'Haus' ], 'or else by the file'); w.air = null;
+		w.write('config/wireless', "config wifi-device 'radio0'\n\toption disabled '1'\nconfig wifi-device 'radio1'\nconfig wifi-iface\n\toption device 'radio0'\n\toption mode 'ap'\n\toption ssid 'Off'\nconfig wifi-iface\n\toption device 'radio1'\n\toption mode 'ap'\n\toption ssid 'On'\n");
+		is(name(a), 'On', 'not the one of a radio that is switched off');
+		const fast = () => w.call('client', { ip: a }).full_speed;
+		is(fast(), true, 'no accounts'); account('anna'); account('carl', { data: 5, time: 60 }); is(fast(), true, 'other limits are none of the speed');
+		account('dora', { up: 5000 }); is(fast(), false, 'one that is slower'); w.call('account_set', { name: 'dora', enabled: false }); is(fast(), true, 'but nobody can sign in with it');
+		w.call('account_set', { name: 'anna', down: 64 }); is(fast(), false, 'the other way');
 	},
 	pause: () => {
 		let a = w.device(1);
@@ -75,7 +113,7 @@ const cases = {
 	},
 	clock: () => {
 		let a = w.device(1), b = w.device(2);
-		guest(a); w.wall += 400 * DAY; is(left(a), 7200, 'a jump of the wall clock'); w.wall -= 700 * DAY; is(left(a), 7200, 'and back');
+		guest(a); w.wall += 400 * DAY; is(left(a), 7 * DAY, 'a jump of the wall clock'); w.wall -= 700 * DAY; is(left(a), 7 * DAY, 'and back');
 		w.wall = timelocal({ year: 2027, mon: 1, mday: 30, hour: 12, min: 0, sec: 0 });
 		account('anna', { valid_until: '2027-01-31' }); login(b, 'anna'); is(left(b), 36 * 3600, 'until the end of the last day');
 		w.wall += 20 * 3600; w.call('clock', {}); is(left(b), 16 * 3600, 'the day follows the wall clock');
@@ -154,10 +192,10 @@ const cases = {
 	},
 	restarted: () => {      // the daemon has started with the state that Python wrote: another boot, the monotonic clock near 0
 		is(state('192.168.77.141'), 'user', 'the account is still in'); is(left('192.168.77.141'), 30 * DAY - 1000, 'its time went on from there');
-		is(left('192.168.77.142'), 7200 + 60 - 1000, 'the guest\'s too');
+		is(left('192.168.77.142'), 7 * DAY + 60 - 1000, 'the guest\'s too');
 		is(state('192.168.77.143'), 'none', 'whose time was over'); is(state('192.168.77.144'), 'none', 'whose account is gone');
 		is(state('192.168.77.145'), 'blocked', 'who is blocked');
-		let t = w.rules(); has(t, /by_mac \{ 4e:00:00:00:00:02 timeout 6260s \}/, 'the kernel has the ends'); has(t, /used 3000000 bytes/, 'and the use');
+		let t = w.rules(); has(t, /by_mac \{ 4e:00:00:00:00:02 timeout 603860s \}/, 'the kernel has the ends'); has(t, /used 3000000 bytes/, 'and the use');
 		hasnt(t, /by_mac \{ 4e:00:00:00:00:0[345]/, 'nobody else');
 	},
 	saving: () => {
@@ -365,7 +403,7 @@ const cases = {
 	bad_numbers: () => {    // written by hand: a limit that cannot be read is not "no limit"
 		let a = w.device(1), of = () => w.call('accounts', {}).accounts[0];
 		for (let k, v in { guest_data: '500MB', guest_down: '32', guest_up: 'fast', guest_again: '-1' }) { main({ [k]: v }); is(guest(a).error, 'guest', `${k} ${v}: no guests`); main({ [k]: '0' }); }
-		is(guest(a), { ok: true }, 'repaired'); logout(a); main({ guest_time: '30m' }); guest(a); is(left(a), 7200, 'a time has a usual value'); logout(a);
+		is(guest(a), { ok: true }, 'repaired'); logout(a); main({ guest_time: '30m' }); guest(a); is(left(a), 7 * DAY, 'a time has a usual value'); logout(a);
 		account('carl', { data: 5 });
 		for (let k, v in { data: '1.5', devices: 'one', down: '63', up: '1 Mbit' }) {
 			let old; settings(c => { c.foreach('fusion_portal', 'account', s => { old = s[k]; c.set('fusion_portal', s['.name'], k, v); }); });

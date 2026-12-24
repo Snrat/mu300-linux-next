@@ -5,7 +5,7 @@ import { stat } from 'fs';
 const FILE = 'fusion_portal';
 // loaded by its path the file is taken as it is. By its name uci would add what somebody has staged with `uci set`, and
 // committing an account here would store that too
-const PATH = '/etc/config/fusion_portal';
+const PATH = '/etc/config/fusion_portal', WIRELESS = '/etc/config/wireless';
 export const MAX = { time: 525600, data: 10000000, rate: 10000000, devices: 250, remember_days: 365, accounts: 1000 };
 const MIN_RATE = 64;
 
@@ -72,7 +72,7 @@ function names(v) {
 function flag(v, usual) { return v == null ? usual : v in ['1', 'on', 'true', 'yes', 'enabled']; }
 
 // changes with every commit, which puts a new file in the place of the old one
-export function stamp() { let s = stat(PATH); return s ? `${s.inode}.${s.mtime}.${s.size}` : null; };
+export function stamp(path) { let s = stat(path || PATH); return s ? `${s.inode}.${s.mtime}.${s.size}` : null; };
 
 export function load(note) {
 	let u = cursor(), read_as = stamp();
@@ -91,7 +91,7 @@ export function load(note) {
 	// remembering a browser is what makes strict verification bearable; without it a sign-in already survives
 	c.remember = c.strict && flag(m.remember, false);
 	c.remember_days = max(1, number(m.remember_days, 'remember_days', 30, note));
-	c.guest = flag(m.guest, false) ? { time: number(m.guest_time, 'time', 120, note), data: limit(m.guest_data, 'data', note),
+	c.guest = flag(m.guest, false) ? { time: number(m.guest_time, 'time', 10080, note), data: limit(m.guest_data, 'data', note),
 		down: limit(m.guest_down, 'down', note), up: limit(m.guest_up, 'up', note), again: limit(m.guest_again, 'time', note) } : null;
 	if (c.guest && unreadable(c.guest)) { note?.('guests: unreadable limit, switched off'); c.guest = null; }
 	u.foreach(FILE, 'account', s => {
@@ -156,14 +156,29 @@ function port_in(list, port) {
 	}
 	return false;
 }
-export function surroundings(page, catcher) {
-	let u = cursor(), out = { hotspots: [], lan_input: true, offload: false }, zone = null, input = null, rules = {};
+// the ones on the LAN that are switched on
+function hotspots(u) {
+	let out = [];
 	u.foreach('wireless', 'wifi-iface', s => {
-		if (s.mode != 'ap' || flag(s.disabled, false) || !has(s.network || 'lan', 'lan')) return;
+		if (s.mode != 'ap' || flag(s.disabled, false) || flag(u.get('wireless', s.device || '', 'disabled'), false) || !has(s.network || 'lan', 'lan')) return;
 		let e = s.encryption || 'none';
-		push(out.hotspots, { section: s['.name'], ifname: s.ifname || null, ssid: s.ssid || '', encryption: e, open: !!match(e, /^(none|open|wep)/),
+		push(out, { section: s['.name'], ifname: s.ifname || null, ssid: s.ssid || '', encryption: e, open: !!match(e, /^(none|open|wep)/),
 			isolate: flag(s.isolate, false), wpa3: !!match(e, /sae|wpa3/) });
 	});
+	return out;
+}
+export function readable(name) { return type(name) == 'string' && length(name) && clean(name) && characters(name) > 0 ? name : null; };
+// the name that people have picked in their list of networks: of the hotspot on this port, or else of the first one; null when
+// there is none that can be shown. Every look at the sign-in page asks, so the file is read again only when it has changed
+let aired = {};
+export function network_name(port) {
+	let mark = stamp(WIRELESS);
+	if (!mark) return null;
+	if (aired.mark !== mark) { let u = cursor(); aired = { mark, list: u.load(WIRELESS) ? hotspots(u) : [] }; u.unload(); }
+	return readable((filter(aired.list, h => port && h.ifname == port)[0] || aired.list[0])?.ssid);
+};
+export function surroundings(page, catcher) {
+	let u = cursor(), out = { hotspots: hotspots(u), lan_input: true, offload: false }, zone = null, input = null, rules = {};
 	u.foreach('firewall', 'defaults', s => { input = s.input; out.offload = flag(s.flow_offloading, false); });
 	u.foreach('firewall', 'zone', s => { if (zone == null && has(s.network, 'lan')) { zone = s.name; input = s.input || input; } });
 	if (zone != null && uc(input || 'REJECT') != 'ACCEPT') {

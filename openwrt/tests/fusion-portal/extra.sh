@@ -33,10 +33,14 @@ conf <<U
 add_list fusion_portal.main.exempt_port='usb0'
 set fusion_portal.main.enabled='1'
 set fusion_portal.main.guest_time='99999999'
+set fusion_portal.main.guest_down='0'
+set fusion_portal.main.guest_up='0'
 set fusion_portal.main.page_port='80; reboot'
 U
 apply; sleep 1
-ck "a setting out of range: the usual one, and a line in the log" "120.*out of range" "$(fp client '{"ip":"192.168.77.145"}' | jf '@.guest_limits.time') $(logread | grep 'out of range' | tail -1)"
+ck "a setting out of range: the usual one, and a line in the log" "10080.*out of range" "$(fp client '{"ip":"192.168.77.145"}' | jf '@.guest_limits.time') $(logread | grep 'out of range' | tail -1)"
+ck "without a title the page has the name of the hotspot" '<h1[^>]*>Test &quot;x&quot;</h1>' "$(see c3 >/dev/null; cat /tmp/p.c3)"
+uci set wireless.ap0.ssid='Another. One'; uci commit wireless; ck "and the new one when it changes" "^Another. One.*Sign in to use the internet" "$(see c3 | sed 's/^ *//')"
 ck "and a port that is none" "^302 http://192.168.77.1:8880/" "$(probe c3)"
 set_main() { uci set fusion_portal.main.$1; uci commit fusion_portal; apply; sleep 2; }
 set_main guest_data=500MB

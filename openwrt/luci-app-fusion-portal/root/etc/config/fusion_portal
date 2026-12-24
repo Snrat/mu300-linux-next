@@ -10,11 +10,11 @@ config portal 'main'
 	option notice ''
 	option lang 'auto'
 	option guest '1'
-	# minutes, MB, kbit/s; 0: no limit
-	option guest_time '120'
+	# minutes, MB, kbit/s; 0: no limit. A guest has a week and 20 Mbit/s each way, an account no speed limit of its own
+	option guest_time '10080'
 	option guest_data '0'
-	option guest_down '0'
-	option guest_up '0'
+	option guest_down '20000'
+	option guest_up '20000'
 	# minutes before a guest whose time or data is used up may start again
 	option guest_again '0'
 	option bridge 'br-lan'

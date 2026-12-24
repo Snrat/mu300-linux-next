@@ -72,7 +72,7 @@ function ports(withClient) {
 }
 
 /* ---- settings ---- */
-var FLAGS = ['enabled', 'strict', 'remember', 'count_use', 'guest'], NUMBERS = {remember_days: 30, guest_time: 120, guest_data: 0, guest_down: 0, guest_up: 0, guest_again: 0};
+var FLAGS = ['enabled', 'strict', 'remember', 'count_use', 'guest'], NUMBERS = {remember_days: 30, guest_time: 10080, guest_data: 0, guest_down: 0, guest_up: 0, guest_again: 0};
 function list(value) { return value == null ? [] : Array.isArray(value) ? value : String(value).split(/\s+/).filter(Boolean); }
 function settings() {
 	return Promise.all([calls.uciGet(CONFIG, 'main'), calls.uciGet(CONFIG, undefined, 'trusted')]).then(function(got) {

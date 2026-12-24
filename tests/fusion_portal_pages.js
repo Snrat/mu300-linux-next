@@ -45,7 +45,7 @@ class Node {
 	}
 	querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
 }
-const document = {body: new Node('body'), head: new Node('head'), documentElement: new Node('html'), activeElement: null, hidden: false, createElement: tag => new Node(tag), createTextNode: text => new Node(null, text),
+const document = {body: new Node('body'), head: new Node('head'), documentElement: new Node('html'), activeElement: null, hidden: false, createElement: tag => new Node(tag), createElementNS: (space, tag) => { assert.equal(space, 'http://www.w3.org/2000/svg'); return new Node(tag); }, createTextNode: text => new Node(null, text),
 	getElementById: id => document.body.all(n => n.id === id)[0] || document.head.all(n => n.id === id)[0] || null, querySelector: s => document.body.querySelector(s), addEventListener() {}, removeEventListener() {}};
 const L = {env: {lang: 'zh-cn'}, url: (...parts) => '/cgi-bin/luci/' + parts.join('/')}, toasts = [], downloads = [];
 const window = {location: {hostname: '192.168.77.1', hash: ''}, history: {replaceState() {}}, addEventListener() {}, removeEventListener() {}, crypto: globalThis.crypto, isSecureContext: false};
@@ -136,7 +136,7 @@ function rules() {
 async function api() {
 	mock = Mock.create('default', 1);
 	const s = await A.settings();
-	assert.deepEqual([s.guest, s.enabled, s.guest_time, s.exempt_ports, s.trusted], [true, true, 120, ['eth9'], [{section: 'cfg0a', mac: '4e:00:00:00:00:0a', name: 'TV'}]]);
+	assert.deepEqual([s.guest, s.enabled, s.guest_time, s.exempt_ports, s.trusted], [true, true, 10080, ['eth9'], [{section: 'cfg0a', mac: '4e:00:00:00:00:0a', name: 'TV'}]]);
 	// the settings file is never read as a whole: it holds the password hashes
 	assert.ok(sent('uci', 'get').every(c => c[2].section === 'main' || c[2].type === 'trusted'));
 	await A.save({guest: false, guest_time: 30, title: 'x', exempt_ports: []});
@@ -189,7 +189,7 @@ function wording() {
 	assert.match(Overview.warnings({warnings: ['rules'], gate: 'on', error: 'x'})[0].text, /still have to sign in[^]*\nx$/); assert.match(Overview.warnings({warnings: ['rules'], gate: 'error'})[0].text, /the hotspot is open/);
 	assert.deepEqual([{offline: true}, {}, {enabled: true, gate: 'error'}, {enabled: true, gate: 'on'}, {enabled: true, gate: 'on', strict: true}].map(s => Overview.stateText(s)[0]), ['state_offline', 'state_off', 'state_failed', 'state_on', 'state_on']);
 	assert.equal(P.duration(null), '-'); assert.equal(P.duration(59), '59 s'); assert.equal(P.duration(3600), '1 h'); assert.equal(P.duration(7170), '2 h'); assert.equal(P.duration(90061), '1 day 1 h'); assert.equal(P.duration(2592000), '30 days');
-	assert.equal(P.rate(0), 'No limit'); assert.equal(P.rate(64), '64 kbit/s'); assert.equal(P.rate(2500), '2.5 Mbit/s'); assert.equal(P.rate(20000), '20 Mbit/s');
+	assert.equal(P.rate(0), 'No limit'); assert.equal(P.rate(64), '64 kbps'); assert.equal(P.rate(2500), '2.5 Mbps'); assert.equal(P.rate(20000), '20 Mbps');
 	assert.equal(P.bytes(null), '-'); assert.equal(P.bytes(0), '0 B');
 }
 // every tab in every language, with people whose names are HTML
@@ -213,9 +213,9 @@ async function pages() {
 	}
 }
 /* The administrator's own device: what would cut it off is asked first, and nothing is said that is not so. */
-async function open(scenario, name) {
+async function open(scenario, name, prepare) {
 	const View = load('view.fusion-portal.main');
-	L.env.lang = 'en'; mock = Mock.create(scenario); document.body.replaceChildren(); window.location.hash = name === 'page' ? '#guests' : '#page';
+	L.env.lang = 'en'; mock = Mock.create(scenario); if (prepare) prepare(mock); document.body.replaceChildren(); window.location.hash = name === 'page' ? '#guests' : '#page';
 	const view = {...View}, root = await view.render(await view.load());
 	document.body.append(root); root.all(n => n.id === 'fp-tab-' + name)[0].click(); await wait(5);
 	const panel = () => root.all(n => n.id === 'fp-panel-' + name)[0], dialog = () => document.body.querySelector('.fp-dialog');
@@ -285,4 +285,40 @@ async function own() {
 	mock = Mock.create('default'); const real = mock.call; mock.call = (o, m, a) => { const r = real.call(mock, o, m, a); if (m === 'status') r.guest = false; return r; };
 	document.body.replaceChildren(); const v = {...View}; window.location.hash = '#guests'; assert.match((await v.render(await v.load())).textContent, /limits for guests cannot be read/);
 }
-(async () => { texts(); csv(); imports(); rules(); await api(); wording(); await pages(); await own(); console.log('ok'); })().catch(e => { console.error(e); process.exit(1); });
+/* The drawing of the sign-in page shows what the page itself will: which rows, whose name, which limits. */
+async function preview() {
+	const seen = async (scenario, prepare, change) => {
+		const p = await open(scenario, 'page', prepare), inputs = p.panel().querySelectorAll('input'), draw = p.panel().querySelector('.fp-preview');
+		if (change) await change(p, inputs[0], p.panel().querySelector('textarea'), p.panel().querySelectorAll('select'));
+		const read = selector => draw.querySelectorAll(selector).map(n => n.textContent);
+		const got = {title: read('strong')[0], line: read('p')[0] || null, rows: draw.querySelectorAll('.fp-pv-row').map(r => [r.querySelector('b').textContent, r.querySelector('span').textContent]), first: read('.first b')[0] || null,
+			form: read('em').concat(read('.fp-pv-go')), foot: read('small')[0], marks: draw.querySelectorAll('.fp-pv-mark').length, dots: read('i').length, node: draw};
+		p.view.unload();
+		return got;
+	};
+	const main = values => m => Object.assign(m.main, values), limited = m => m.call('fusion.portal', 'account_set', {name: '前台小王', down: 0, up: 0});
+	const form = ['User name', 'Password', 'Sign in'], guest = ['Continue as a guest', 'No password · 20 Mbps up and down · 7 days'], sign = 'Sign in to use the internet';
+	// both; no name set: the hotspot's, and the usual words below it. One enabled account has a speed limit
+	let r = await seen('default');
+	assert.deepEqual([r.title, r.line, r.rows, r.first, r.form, r.foot, r.marks, r.dots], ['Cafe.Mitte', sign, [['Sign in with an account', 'User name and password'], guest], 'Sign in with an account', [], 'Manage this device', 1, 1]);
+	r = await seen('default', limited); assert.equal(r.rows[0][1], 'User name and password · no speed limit');
+	// the limit of an account that is switched off counts for nothing, as on the page
+	r = await seen('default', m => m.call('fusion.portal', 'account_set', {name: '前台小王', enabled: false})); assert.equal(r.rows[0][1], 'User name and password · no speed limit');
+	r = await seen('default', m => { const real = m.call; m.call = (o, name, a) => { if (name === 'accounts') throw {code: 'missing'}; return real.call(m, o, name, a); }; }); assert.deepEqual(r.rows, [['Sign in with an account', 'User name and password'], guest], 'unknown: not promised');
+	// guests alone get the row that stands out
+	r = await seen('empty', main({guest: '1'})); assert.deepEqual([r.rows, r.first, r.form], [[guest], guest[0], []]);
+	r = await seen('default', m => { for (const a of m.call('fusion.portal', 'accounts', {}).accounts) m.call('fusion.portal', 'account_set', {name: a.name, enabled: false}); }); assert.deepEqual(r.rows, [guest], 'no account that may sign in');
+	// accounts alone, and nobody: the form at once
+	r = await seen('default', main({guest: '0'})); assert.deepEqual([r.rows, r.form, r.title], [[], form, 'Cafe.Mitte']);
+	r = await seen('empty'); assert.deepEqual([r.rows, r.form, r.line], [[], [], 'Signing in is not possible at the moment. Ask the person who runs this hotspot.'], 'nobody can sign in');
+	for (const [values, line] of [[{guest_time: '0', guest_down: '0', guest_up: '0'}, 'No password'], [{guest_time: '90', guest_down: '2500', guest_up: '512'}, 'No password · ↓ 2.5 Mbps · ↑ 512 kbps · 1 h 30 min'],
+		[{guest_time: '1440', guest_data: '1500', guest_up: '0'}, 'No password · ↓ 20 Mbps · 1.5 GB · 1 day'], [{guest_time: '0', guest_data: '500'}, 'No password · 20 Mbps up and down · 500 MB']])
+		assert.equal((await seen('default', main(values))).rows[1][1], line);
+	// what is typed shows at once, as text; the language of the preview is its own
+	r = await seen('default', null, async (p, title, text) => { title.value = ' A.B.C '; await title.fire('input'); text.value = 'one\ntwo'; await text.fire('input'); }); assert.deepEqual([r.title, r.line, r.dots], ['A.B.C', 'one\ntwo', 2]);
+	r = await seen('default', m => { const real = m.call; m.call = (o, name, a) => { const s = real.call(m, o, name, a); if (name === 'status') s.hotspots = []; return s; }; }); assert.deepEqual([r.title, r.line], [sign, null], 'no name to show');
+	r = await seen('default', null, async (p, title, text, selects) => { selects[1].value = 'zh'; await selects[1].fire('change'); }); assert.deepEqual([r.line, r.rows[1], r.node.getAttribute('lang')], ['登录后即可上网', ['访客上网', '免密码 · 上下行 20 Mbps · 7 天'], 'zh-CN']);
+	r = await seen('hostile'); assert.deepEqual([r.title, r.line], [Mock.HOSTILE, Mock.HOSTILE + '\n<script>window.pwned=1</script>']); assert.equal(r.node.all(n => ['IMG', 'SCRIPT'].includes(n.tagName)).length, 0);
+	r = await seen('hostile', main({title: '', notice: ''})); assert.equal(r.title, Mock.HOSTILE, 'the name of the hotspot'); assert.equal(r.node.all(n => ['IMG', 'SCRIPT'].includes(n.tagName)).length, 0);
+}
+(async () => { texts(); csv(); imports(); rules(); await api(); wording(); await pages(); await own(); await preview(); console.log('ok'); })().catch(e => { console.error(e); process.exit(1); });

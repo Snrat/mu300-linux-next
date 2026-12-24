@@ -19,6 +19,8 @@ fp account_set '{"name":"anna","password":"secret one"}' >/dev/null
 conf <<U
 add_list fusion_portal.main.exempt_port='usb0'
 set fusion_portal.main.enabled='1'
+set fusion_portal.main.guest_down='0'
+set fusion_portal.main.guest_up='0'
 U
 apply; sleep 1
 total() { curl -s -m 5 -H "Authorization: Bearer $(uci -q get nikki.mixin.api_secret)" http://127.0.0.1:9090/connections | jf '@.downloadTotal'; }

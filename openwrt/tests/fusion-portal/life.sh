@@ -6,6 +6,8 @@ for a in '"anna"' '"carl","data":900' '"chef","manage":true'; do fp account_set 
 conf <<U
 add_list fusion_portal.main.exempt_port='usb0'
 set fusion_portal.main.enabled='1'
+set fusion_portal.main.guest_down='0'
+set fusion_portal.main.guest_up='0'
 U
 apply; sleep 1
 ALL="bridge.*inet.*netdev|netdev.*bridge"

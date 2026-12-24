@@ -226,7 +226,7 @@ function duration(seconds, as) {
 }
 function rate(kbit) {
 	if (!kbit) return t('unlimited');
-	return kbit >= 1000 ? Number((kbit / 1000).toFixed(kbit % 1000 ? 1 : 0)) + ' Mbit/s' : kbit + ' kbit/s';
+	return kbit >= 1000 ? Number((kbit / 1000).toFixed(kbit % 1000 ? 1 : 0)) + ' Mbps' : kbit + ' kbps';
 }
 function two(n) { return (n < 10 ? '0' : '') + n; }
 // the browser's own time zone, always in the same order
@@ -305,12 +305,19 @@ var CSS = `
 .fp-chips{display:flex;gap:6px;flex-wrap:wrap}
 .fp-chips button{padding:4px 12px;min-height:30px;border-radius:99px;border:1px solid var(--hairline,var(--border,#ccc));background:transparent;color:var(--text,#222);font:inherit;font-size:.76rem;cursor:pointer;margin:0;box-shadow:none;line-height:1.4}
 .fp-chips button[aria-pressed=true]{background:var(--brand,var(--primary,#2f7bf6));border-color:var(--brand,var(--primary,#2f7bf6));color:var(--on-brand,#fff)}
-.fp-preview{--pv-bg:#f2f4f7;--pv-card:#fff;--pv-text:#1c1f24;--pv-muted:#667;--pv-line:#d9dde3;display:flex;justify-content:center;padding:22px 14px;border-radius:var(--radius-base,.5rem);background:var(--pv-bg);color:var(--pv-text);border:1px solid var(--hairline,var(--border,#ddd))}
-.fp-preview.dark{--pv-bg:#14171b;--pv-card:#1f242a;--pv-text:#e9ecef;--pv-muted:#9aa3ad;--pv-line:#363d46}
-.fp-preview>div{width:100%;max-width:320px;background:var(--pv-card);border-radius:14px;padding:20px;display:grid;gap:10px;min-width:0}
-.fp-preview strong{font-size:1.1rem;overflow-wrap:anywhere}.fp-preview p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--pv-muted);font-size:.82rem;line-height:1.55}
-.fp-preview small{text-align:center;color:var(--pv-muted);font-size:.76rem}.fp-preview em{font-style:normal;border:1px solid var(--pv-line);border-radius:9px;padding:9px 11px;font-size:.82rem;color:var(--pv-muted)}
-.fp-preview b{text-align:center;border-radius:9px;padding:9px;font-size:.85rem;background:#1f6feb;color:#fff}.fp-preview b.second{background:transparent;color:var(--pv-text);border:1px solid var(--pv-line)}
+.fp-preview{position:relative;overflow:hidden;display:flex;justify-content:center;max-width:390px;margin:0 auto;padding:96px 22px 18px;border-radius:var(--radius-base,.5rem);background:#0b3b36;color:#f3fbf6}
+.fp-preview>div{position:relative;width:100%;max-width:340px;display:grid;gap:10px;min-width:0}
+.fp-pv-mark{position:absolute;top:0;right:0;width:204px;height:204px;color:#c6f452}
+.fp-preview strong{font-size:1.9rem;line-height:1.1;font-weight:700;letter-spacing:-.025em;color:#f3fbf6;overflow-wrap:anywhere;text-wrap:balance}.fp-preview strong.long{font-size:1.35rem;line-height:1.2;letter-spacing:-.015em}
+.fp-preview strong i{font-style:normal;color:#c6f452}
+.fp-preview p{margin:0 0 12px;white-space:pre-wrap;overflow-wrap:anywhere;color:#a9cbc0;font-size:.88rem;line-height:1.5}
+.fp-preview .fp-pv-nobody{color:#f3fbf6}
+.fp-pv-row{display:flex;align-items:center;gap:12px;padding:12px 16px;border-radius:18px;border:1px solid rgba(214,246,229,.22);background:rgba(214,246,229,.08)}
+.fp-pv-row div{flex:1;min-width:0}.fp-pv-row b{display:block;font-size:.95rem;font-weight:650;line-height:1.35;overflow-wrap:anywhere}.fp-pv-row span{display:block;font-size:.78rem;line-height:1.45;color:#a9cbc0;overflow-wrap:anywhere}
+.fp-pv-row svg{flex:none;width:18px;height:18px}.fp-pv-row.first{background:#c6f452;border-color:#c6f452;color:#06211e}.fp-pv-row.first span{color:#2f4a17}
+.fp-preview em{font-style:normal;border:1px solid rgba(214,246,229,.22);border-radius:14px;padding:12px 14px;font-size:.85rem;color:#a9cbc0;background:rgba(214,246,229,.08)}
+.fp-pv-go{text-align:center;border-radius:18px;padding:13px;font-size:.92rem;font-weight:650;background:#c6f452;color:#06211e}
+.fp-preview small{text-align:center;color:#a9cbc0;font-size:.76rem;padding-top:6px}
 .fp-offscreen{position:fixed!important;left:-9999px;top:0;width:10px!important;height:10px!important}
 @media(max-width:760px){.fp-item,.fp-accounts .fp-item{grid-template-columns:minmax(0,1fr)}.fp-item .fp-actions{justify-content:flex-start}.fp-event{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:520px){.fp-form{grid-template-columns:minmax(0,1fr)}.fp-hero{padding:14px 16px}.fp-dialog .mud-dlg-btns .mud-btn{flex:1 1 auto}.fp-tabs button{padding:6px 12px}}

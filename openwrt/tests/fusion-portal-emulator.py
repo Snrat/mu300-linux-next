@@ -14,7 +14,8 @@ radio, a modem and a USB cable (fusion-portal/lib.sh). Scenarios:
   more     what strangers and other sites may try, passwords, managing from a phone, a stand-in for another extension
   extra    other settings, IPv6 only, a crowd, frames the gate sees        time  weeks and months, wake-ups, memory
   wifi     hostapd on simulated radios, strict verification with a copied address (--modules; --env WPA=sae for WPA3)
-  package  install, update (--update: a later build), remove, install again: what stays and what goes
+  package  install, what a guest gets at first, update (--update: a later build), remove, install again: what stays and
+           what goes
   beside   together with a published extension (--other: the Nikki package), running, with its rules
   disk     a file system that lasts: reboot, power cuts, update of the extension and of the system
   cost     instructions per forwarded packet (one processor, a clock that counts them)

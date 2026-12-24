@@ -29,6 +29,8 @@ case $P in
 	conf <<-U
 	add_list fusion_portal.main.exempt_port='usb0'
 	set fusion_portal.main.enabled='1'
+	set fusion_portal.main.guest_down='0'
+	set fusion_portal.main.guest_up='0'
 	U
 	apply; sleep 1
 	ck "guest c1" 303 "$(guest c1)"

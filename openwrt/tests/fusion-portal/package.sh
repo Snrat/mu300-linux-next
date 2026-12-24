@@ -36,6 +36,23 @@ apply; sleep 1
 ck "anna c1" 303 "$(signin c1 anna)"
 three() { echo "$(probe c1) $(probe c2) $(probe c3)"; }
 ck "guest c2" 303 "$(guest c2)"
+left() { fp sessions | jf '@.sessions[@.kind="guest"].left'; }
+arrived() { x inet cat /sys/class/net/inet0/statistics/rx_bytes; }
+# what a guest has after an installation, with settings that nobody has touched
+if [ "$(uci get fusion_portal.main.guest_down)" = 0 ]; then
+	echo "SKIP a build of before 1.0.0-4, which gave a guest two hours and no speed limit"
+else
+	ck "a week for the guest" "^604[678][0-9]{2}$" "$(left)"
+	ck "and 20 Mbit/s each way, counted" 'limit_up": *20000.*limit_down": *20000.*lane": *"limited"' "$(fp sessions | jf '@.sessions[@.kind="guest"]')"
+	ck "its page says so" "You are online.*Guest.*Time left 7 d.*20 Mbps" "$(see c2)"
+	ck "the choice too, and that an account has no limit" "User name and password.*no speed limit.*Continue as a guest.*No password.*20 Mbps up and down.*7 d" "$(see c3)"
+	ck "its download" "^(1[4-9]|2[0-3])\." "$(mbit c2 down 6)"
+	x c2 python3 /t/rate.py up $IN4 5201 9 >/dev/null & U=$!; sleep 3; a=$(arrived); sleep 4; a=$(($(arrived)-a)); wait $U
+	ck "its upload, as it arrives, in Mbit/s" "^(1[4-9]|2[0-3])$" "$((a/500000))"
+	load c2; ck "the account beside it is not slowed down" "^[0-9]{3}" "$(mbit c1 down 3)"; unload
+	l=$(left); x c2 ip link set wl0 down; sleep 5; x c2 ip link set wl0 up; dhcp c2 wl0 >/dev/null
+	ck "it leaves and comes back: online without signing in, and its time went on" "^204 yes" "$(probe c2 | cut -c1-3) $(went_on $l $(left))"
+fi
 if [ -e /t/update.fusion-ext.zip ]; then
 	x c3 python3 /t/leak.py /tmp/st > /tmp/lk 2>&1 & p=$(pgrep -f fusion-portald | head -1)
 	install_portal /t/update.fusion-ext.zip; : > /tmp/st; sleep 1

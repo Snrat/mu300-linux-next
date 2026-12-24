@@ -448,7 +448,8 @@ arm = function() {
 function current(mac) {
 	let s = sessions[mac];
 	if (!s) return null;
-	if (s.lane && limits(s)?.data) read_lane();
+	// also without an allowance: who asks wants the use as it is, not as it was at the last save
+	if (s.lane) read_lane();
 	if (over(s)) end_one(s, s.why); else if (s.over) end_one(s, 'data');
 	return sessions[mac] || null;
 }
@@ -829,6 +830,11 @@ function url() { return `http://${net.ip4 || surroundings().ip4 || '192.168.77.1
 // A browser keeps the cookie of "keep me signed in" for one address, and which one a phone is led to depends on the
 // protocol of its probe: a visitor over IPv6 who has an IPv4 address too belongs at the IPv4 page, which people also type
 function url4(d) { return cfg.remember && net.ip4 && index(d.ip, ':') >= 0 && index(about(d.mac).ip || ':', ':') < 0 ? url() : null; }
+// what the visitor has picked in the list of networks: what the port sends out, or for a cable what the settings say
+function hotspot_name(port) {
+	let ssid = port && wireless(port) ? nl80211.request(W.NL80211_CMD_GET_INTERFACE, 0, { dev: port })?.ssid : null;
+	return conf.readable(ssid) || conf.network_name(port);
+}
 function limits_view(l) { return { time: l.time, data: l.data, down: l.down, up: l.up }; }
 function form(mac, back) { return substr(sha256(`${secret}|${mac}|${int(now() / 3600) - (back || 0)}`), 0, 32); }
 function client(d) {
@@ -837,6 +843,8 @@ function client(d) {
 		name: s?.user || null, since: s ? t - s.start : null, left: s ? left(s) : null, up: u.up ?? null, down: u.down ?? null, data_left: s ? data_left(s) : null,
 		limits: l ? limits_view(l) : null, manage: max(0, (managers[mac] || 0) - t), ended: ended[mac] || null, strict: cfg.strict, remember: cfg.remember, remember_days: cfg.remember_days,
 		guest: !!cfg.guest, guest_limits: cfg.guest ? limits_view(cfg.guest) : null, guest_wait: mac ? pause(mac) : 0, accounts: length(filter(values(cfg.accounts), a => a.enabled)) > 0,
+		// no account that is slower than the network: the page may say so before anybody signs in
+		full_speed: !length(filter(values(cfg.accounts), a => a.enabled && (a.down || a.up))), network: hotspot_name(d?.port),
 		manage_open: root_password.state == 'own', title: cfg.title, notice: cfg.notice, lang: cfg.lang, form: mac ? form(mac) : null, url: url(), url4: d ? url4(d) : null,
 		// exempt, or signed in with an account that may manage: the settings pages are open for it anyway
 		pages: !!s?.own_pages || (mac && !cfg.strict && !cfg.blocked[mac] && cfg.trusted[mac] != null) };

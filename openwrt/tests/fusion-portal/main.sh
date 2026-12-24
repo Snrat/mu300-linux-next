@@ -25,6 +25,8 @@ conf <<U
 add_list fusion_portal.main.exempt_port='usb0'
 set fusion_portal.main.enabled='1'
 set fusion_portal.main.guest_time='0'
+set fusion_portal.main.guest_down='0'
+set fusion_portal.main.guest_up='0'
 U
 apply; sleep 2
 ck "tables" "bridge.*inet" "$(tables)"
@@ -64,8 +66,11 @@ ck "USB computer: internet" "^204" "$(probe pc)"
 ck "USB computer: LuCI" "^200" "$(web pc -4 http://192.168.77.1/)"
 ck "renewing the lease" "^lease" "$(dhcp c3 wl0)"
 ck "it has connections to the router, and none in the fast lane" "^[1-9][0-9]* entries, 0 offloaded" "$(ucode /t/ctdump.uc $(address c3))"
-ck "the page, in English" "Sign in to use the internet.*User name.*Continue as a guest.*Manage this device" "$(see c3)"
-x c3 curl -s -m 9 -H 'Accept-Language: zh-CN,zh;q=0.9' $G/ > /tmp/p.c3; ck "in Chinese" "登录后即可上网.*用户名.*以访客身份上网" "$(text c3)"
+ck "the page, in English: an account or a guest" "Sign in to use the internet.*Sign in with an account.*User name and password.*Continue as a guest.*No password.*Manage this device" "$(see c3)"
+ck "no promise of speed while an account has a limit" "^0$" "$(grep -c 'no speed limit' /tmp/p.c3)"
+ck "the form for accounts at its own address" "Back.*Sign in with an account.*User name *Password *Sign in.*Manage this device" "$(see c3 login)"
+ck "with a field for the password, and no other way in" "^1 0$" "$(grep -c 'name="password"' /tmp/p.c3) $(grep -c 'action="/guest"' /tmp/p.c3)"
+x c3 curl -s -m 9 -H 'Accept-Language: zh-CN,zh;q=0.9' $G/ > /tmp/p.c3; ck "in Chinese" "登录后即可上网.*账号登录.*用户名和密码.*访客上网" "$(text c3)"
 x c3 curl -s -m 9 -H 'Accept-Language: tr-TR' $G/manage > /tmp/p.c3; ck "in Turkish" "Yönetici parolası" "$(text c3)"
 ck "what phones may ask (RFC 8908)" 'application/captive.json.*"captive": true' "$(x c3 curl -s -i -m 9 $G/api | tr -d '\r' | tr '\n' ' ')"
 
@@ -85,6 +90,7 @@ x c1 ip route add 192.168.77.200/32 via 192.168.77.1
 ck "nor through the router" "^000" "$(web c1 -4 http://192.168.77.200:5201/)"; x c1 ip route del 192.168.77.200/32
 ck "guest page" "online.*Guest" "$(see c1)"
 ck "wrong password" "Wrong user name" "$(signin c2 anna nope; text c2)"
+ck "the form again, with the name that was typed and not the password" "^1 0 0$" "$(grep -c 'value="anna"' /tmp/p.c2) $(grep -c nope /tmp/p.c2) $(grep -c 'action="/guest"' /tmp/p.c2)"
 ck "unknown name" "Wrong user name" "$(signin c2 nobody nope; text c2)"
 ck "account c2" 303 "$(signin c2 anna)"
 ck "c2 online" "^204.*204" "$(probe c2) $(probe6 c2)"

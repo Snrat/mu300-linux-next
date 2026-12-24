@@ -45,7 +45,7 @@ function create(scenario, lag) {
 	if (name === 'own') d.sessions[0].manage = 0;
 	let broken = false;
 	const main = {'.name': 'main', '.type': 'portal', enabled: ['off', 'lockout', 'weak', 'locked'].includes(name) ? '0' : '1', strict: name === 'strict' || name === 'locked' ? '1' : '0', remember: name === 'strict' ? '1' : '0', remember_days: '30', count_use: '0', title: '', notice: '', lang: 'auto',
-		guest: name === 'empty' ? '0' : '1', guest_time: '120', guest_data: '0', guest_down: '0', guest_up: '0', guest_again: '0', exempt_port: ['eth9']};
+		guest: name === 'empty' ? '0' : '1', guest_time: '10080', guest_data: '0', guest_down: '20000', guest_up: '20000', guest_again: '0', exempt_port: ['eth9']};
 	if (name === 'hostile') Object.assign(main, {title: HOSTILE, notice: HOSTILE + '\n<script>window.pwned=1</script>'});
 	let trusted = name === 'empty' ? [] : [{'.name': 'cfg0a', '.type': 'trusted', '.index': 1, mac: '4e:00:00:00:00:0a', name: name === 'hostile' ? HOSTILE : 'TV'}];
 	if (name === 'exempted') trusted.push({'.name': 'cfg0b', '.type': 'trusted', '.index': 2, mac: ME, name: 'phone'});
@@ -85,7 +85,7 @@ function create(scenario, lag) {
 				page_port: 8880, catch_port: 8881, url: 'http://192.168.77.1:8880/', ports: ['wlan0'], online: {total: d.sessions.length, user: kind('user'), guest: kind('guest'), manage: 0},
 				lanes: {fast: d.sessions.filter(s => s.lane === 'fast').length, limited: d.sessions.filter(s => s.lane === 'limited').length}, used: {up: 18200000, down: 512000000, partial: true},
 				accounts: d.accounts.length, enabled_accounts: usable, managers, trusted: trusted.length, blocked: d.blocked.length, lan_input: name !== 'closed', default_password: weak, offload: name !== 'error', clock: true,
-				hotspots: [{section: 'default_radio0', ifname: 'wlan0', ssid: 'ZTE_1234', encryption: wifi.open ? 'none' : 'psk2', open: wifi.open, isolate: wifi.isolate, wpa3: false}], warnings};
+				hotspots: [{section: 'default_radio0', ifname: 'wlan0', ssid: name === 'hostile' ? HOSTILE : 'Cafe.Mitte', encryption: wifi.open ? 'none' : 'psk2', open: wifi.open, isolate: wifi.isolate, wpa3: false}], warnings};
 		},
 		sessions: () => ({ok: true, sessions: on('enabled') ? d.sessions : [], waiting: d.waiting, trusted: trusted.map(x => ({mac: x.mac, name: x.name, active: !on('strict'), present: false})), blocked: d.blocked}),
 		accounts: () => ({ok: true, accounts: d.accounts}),

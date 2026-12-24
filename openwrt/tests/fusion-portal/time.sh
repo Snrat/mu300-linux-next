@@ -9,6 +9,8 @@ ck "both changes are in" "^2$" "$(grep -c 'tmp/shift\|timer: next' $D)"
 conf <<U
 add_list fusion_portal.main.exempt_port='usb0'
 set fusion_portal.main.enabled='1'
+set fusion_portal.main.guest_down='0'
+set fusion_portal.main.guest_up='0'
 U
 /etc/init.d/fusion-portal restart; ubus -t 20 wait_for fusion.portal; sleep 1
 shift_clock() { echo $1 > /tmp/shift; }; clock_back() { rm -f /tmp/shift; }

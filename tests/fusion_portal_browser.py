@@ -157,7 +157,7 @@ class Page:
           if (document.documentElement.scrollWidth > width) wide.push('page ' + document.documentElement.scrollWidth + ' > ' + width);
           for (const n of document.querySelectorAll('.fp *')) {
             const r = n.getBoundingClientRect();
-            if (!r.width || !r.height || n.closest('.fp-tabs,.fp-scroll,.fp-toggle')) continue;
+            if (!r.width || !r.height || n.closest('.fp-tabs,.fp-scroll,.fp-toggle') || n.ownerSVGElement) continue;
             if (r.right > width + 1 || r.left < -1) wide.push(n.tagName + '.' + n.className + ' ' + Math.round(r.left) + '..' + Math.round(r.right));
             if (/^(BUTTON|SELECT|INPUT)$/.test(n.tagName) && r.height < 28) wide.push('low ' + n.tagName + ' ' + n.textContent + ' ' + r.height);
           }
@@ -254,7 +254,7 @@ def switching(browser, www, shots):
         p.dialog().locator('button[type=submit]').click()
         p.page.wait_for_selector('.fp-dialog', state='detached')
         assert p.page.evaluate('mock.trusted').pop()['mac'] == '4e:00:00:00:00:20'
-        assert p.page.is_checked('#fp-panel-overview [role=switch]')
+        p.page.wait_for_selector('#fp-panel-overview [role=switch]:checked', state='attached')
         # and off again, after a question
         p.page.locator('#fp-panel-overview .fp-toggle').click()
         p.page.keyboard.press('Escape')
@@ -263,13 +263,15 @@ def switching(browser, www, shots):
         p.page.locator('#fp-panel-overview .fp-toggle').click()
         p.dialog().locator('button[type=submit]').click()
         p.page.wait_for_selector('.fp-dialog', state='detached')
-        assert p.page.evaluate('mock.main.enabled') == '0' and not p.page.is_checked('#fp-panel-overview [role=switch]')
+        p.page.wait_for_selector('#fp-panel-overview [role=switch]:not(:checked)', state='attached')
+        assert p.page.evaluate('mock.main.enabled') == '0'
         # the second time this device is exempt already: nothing to warn about, not on the list twice, not sent away
         p.page.locator('#fp-panel-overview .fp-toggle').click()
         assert 'over the hotspot' not in p.dialog().inner_text() and 'Exempt this device' not in p.dialog().inner_text()
         p.dialog().locator('button[type=submit]').click()
         p.page.wait_for_selector('.fp-dialog', state='detached')
-        assert p.page.is_checked('#fp-panel-overview [role=switch]') and len(p.page.evaluate('mock.trusted')) == 2
+        p.page.wait_for_selector('#fp-panel-overview [role=switch]:checked', state='attached')
+        assert len(p.page.evaluate('mock.trusted')) == 2
     # the LAN zone refuses the page's ports: named, and nothing to switch on
     with Page(browser, www, 'closed', lang='en') as p:
         p.page.evaluate("mock.main.enabled = '0'")
@@ -445,7 +447,11 @@ def forms(browser, www, shots):
         save = p.page.locator('#fp-panel-guests button[type=submit]')
         assert save.is_disabled()
         time = p.page.locator('#fp-panel-guests label', has_text='Time per sign-in').locator('xpath=..').locator('input')
-        assert time.input_value() == '2' and p.page.locator('#fp-panel-guests select').first.input_value() == '60'
+        assert time.input_value() == '7' and p.page.locator('#fp-panel-guests select').first.input_value() == '1440'
+        # shown in the largest unit without a fraction
+        speed = p.page.locator('#fp-panel-guests label', has_text='Download speed').locator('xpath=..')
+        assert speed.locator('input').input_value() == '20' and speed.locator('select option:checked').inner_text() == 'Mbps'
+        p.page.locator('#fp-panel-guests select').first.select_option('60')
         time.fill('abc')
         save.click()
         assert 'number' in p.page.locator('#fp-panel-guests .fp-problem').inner_text() and time.get_attribute('aria-invalid') == 'true'
@@ -458,13 +464,14 @@ def forms(browser, www, shots):
         assert p.page.locator('#fp-panel-guests').is_visible() and time.input_value() == '1.5'
         save.click()
         p.page.wait_for_selector('.mud-toast.success')
-        assert p.calls('set')[-1][2]['values'] == {'guest': '1', 'guest_time': '90', 'guest_data': '0', 'guest_down': '0', 'guest_up': '0', 'guest_again': '0'}
+        assert p.calls('set')[-1][2]['values'] == {'guest': '1', 'guest_time': '90', 'guest_data': '0', 'guest_down': '20000', 'guest_up': '20000', 'guest_again': '0'}
         p.page.wait_for_timeout(700)
         assert save.is_disabled() and p.page.locator('#fp-panel-guests label', has_text='Time per sign-in').locator('xpath=..').locator('input').input_value() == '90'
         p.tab('page')
         p.page.fill('#fp-panel-page input[type=text]', 'Café <b>')
         p.page.fill('#fp-panel-page textarea', 'line 1\nline 2')
-        assert 'Café <b>' in p.page.inner_text('.fp-preview') and 'Sign in' in p.page.inner_text('.fp-preview')
+        said = p.page.inner_text('.fp-preview')
+        assert 'Café <b>' in said and 'line 1\nline 2' in said and 'Sign in with an account' in said and '20 Mbps up and down' in said, said
         p.page.click('#fp-panel-page button[type=submit]')
         p.page.wait_for_timeout(700)
         assert p.page.evaluate('mock.main.notice') == 'line 1\nline 2'

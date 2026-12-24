@@ -61,9 +61,10 @@ def main():
             # neither "unsaved" nor "applying" beside the button: the daemon has it
             expect(form.locator('.fp-save')).to_have_text('Save and apply', timeout=60000)
 
-        # as after an installation, whatever an earlier run has left; only in English instead of Chinese
+        # as after an installation, whatever an earlier run has left; only in English instead of Chinese, and with guests who
+        # have two hours and no speed limit, so that a day more and a new limit show
         machine('''/etc/init.d/fusion-portal forget; while uci -q delete fusion_portal.@account[0]; do :; done
-            for o in exempt_port title strict guest_down; do uci -q delete fusion_portal.main.$o; done; while uci -q delete fusion_portal.@trusted[0]; do :; done; uci commit fusion_portal
+            for o in exempt_port title strict; do uci -q delete fusion_portal.main.$o; done; for o in time=120 down=0 up=0; do uci set fusion_portal.main.guest_$o; done; while uci -q delete fusion_portal.@trusted[0]; do :; done; uci commit fusion_portal
             [ ! -e /tmp/daemon.good ] || cat /tmp/daemon.good > /usr/libexec/fusion-portald; echo 'root
 root' | passwd root
             /etc/init.d/fusion-portal start; ubus -t 20 wait_for fusion.portal; uci set luci.main.lang=en; uci commit luci''')
@@ -133,7 +134,7 @@ root' | passwd root
         tab('page')
         page.locator('#fp-panel-page input[type=text]').first.fill('Café <b>"Mitte"</b>')
         save(page.locator('#fp-panel-page form').first)
-        check('the title is on the sign-in page, as text', machine('x c2 curl -s $G/'), re.escape('<h1>Café &lt;b&gt;&quot;Mitte&quot;&lt;/b&gt;</h1>'))
+        check('the title is on the sign-in page, as text', machine('x c2 curl -s $G/'), '<h1[^>]*>' + re.escape('Café &lt;b&gt;&quot;Mitte&quot;&lt;/b&gt;</h1>'))
         tab('guests')
         page.locator('#fp-panel-guests input[type=text]').nth(2).fill('20')
         save(page.locator('#fp-panel-guests form').first)
@@ -164,7 +165,7 @@ def phone(p):
     """An administrator with nothing but a phone on the hotspot and the password that every device has at first."""
     router, own = 'http://192.168.77.1', '4e:00:00:00:00:01'
     # the ports are veth pairs: for the daemon wlan0 is a radio and usb0 the USB port now, with nobody on the cable
-    machine(r'''/etc/init.d/fusion-portal forget; for o in exempt_port title strict guest_down; do uci -q delete fusion_portal.main.$o; done; uci commit fusion_portal
+    machine(r'''/etc/init.d/fusion-portal forget; for o in exempt_port title strict; do uci -q delete fusion_portal.main.$o; done; uci commit fusion_portal
         cat /usr/libexec/fusion-portald > /tmp/daemon.good; sed -i 's/^function wireless(p) { return /&p == "wlan0" || /; s/^function gadget(p) { return /&p == "usb0" || /' /usr/libexec/fusion-portald
         while uci -q delete fusion_portal.@account[0]; do :; done; uci commit fusion_portal
         printf 'root\nroot\n' | passwd root; /etc/init.d/fusion-portal start; ubus -t 20 wait_for fusion.portal''')
@@ -215,7 +216,7 @@ def phone(p):
         page.fill('#password', 'better one')
         page.click('main button')
         page.wait_for_selector('text=Open the settings pages')
-        page.click('main a.b')
+        page.click('text=Open the settings pages')
         page.goto(router + '/cgi-bin/luci/admin/network/fusion-portal')
         expect(page.locator('.fp > h2')).to_be_visible()
 

@@ -38,39 +38,75 @@ if (c.error == 'internal') c = { ok: false, error: 'internal', state: 'none' };
 	for (let want in split(lc(env.HTTP_ACCEPT_LANGUAGE || ''), ',')) lang ??= { zh: 'zh', en: 'en', tr: 'tr' }[substr(trim(want), 0, 2)];
 	t = TEXTS[lang ??= 'en']; t.lang = { zh: 'zh-CN', en: 'en', tr: 'tr' }[lang];
 }
+// the page has the name its owner gave it, else the one people have just chosen in their list of networks
+const NAME = c.title || c.network || t.title;
 function duration(n) {
 	n = int(n);
 	if (n < 60) return sprintf(t.s, max(1, n));
 	let m = int((n + 59) / 60), d = int(m / 1440), h = int(m % 1440 / 60), out = [];
-	if (d) push(out, sprintf(t.d, d));
+	if (d) push(out, d == 1 ? t.day : sprintf(t.d, d));
 	if (h) push(out, sprintf(t.h, h));
 	if (m % 60 && !d) push(out, sprintf(t.m, m % 60));
 	return join(' ', out);
 }
 function size(n) { return n >= 1000000000 ? sprintf('%.2f GB', n / 1000000000.0) : sprintf('%.1f MB', n / 1000000.0); }
 function limit(mb) { return mb >= 1000 ? sprintf(mb % 1000 ? '%.1f GB' : '%.0f GB', mb / 1000.0) : mb + ' MB'; }
-function rate(k) { return k >= 1000 ? sprintf(k % 1000 ? '%.1f Mbit/s' : '%.0f Mbit/s', k / 1000.0) : sprintf('%d kbit/s', k); }
+function rate(k) { return k >= 1000 ? sprintf(k % 1000 ? '%.1f Mbps' : '%.0f Mbps', k / 1000.0) : sprintf('%d kbps', k); }
 
-const STYLE = `:root{color-scheme:light dark;--bg:#f2f4f7;--card:#fff;--text:#1c1f24;--muted:#5b6470;--line:#c9ced6;--brand:#1f6feb;--bad:#b3261e;--badbg:#fdecea}
-@media(prefers-color-scheme:dark){:root{--bg:#14171b;--card:#1f242a;--text:#e9ecef;--muted:#a3acb6;--line:#46505b;--brand:#3b82f6;--bad:#ffb4ab;--badbg:#4a1f1c}}
-*{box-sizing:border-box}body{margin:0;padding:24px 16px;background:var(--bg);color:var(--text);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans",sans-serif;-webkit-text-size-adjust:100%}
-main{max-width:380px;margin:4vh auto 0;padding:24px;background:var(--card);border-radius:14px;box-shadow:0 1px 3px rgba(0,0,0,.12)}
-h1{margin:0 0 12px;font-size:1.3rem;line-height:1.35;overflow-wrap:anywhere}p{margin:0 0 14px;overflow-wrap:anywhere}.n{white-space:pre-line;color:var(--muted)}
-label{display:block;margin:0 0 4px;font-size:.9rem;color:var(--muted)}input:not([type=checkbox]){display:block;width:100%;min-height:46px;margin:0 0 14px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:transparent;color:inherit;font:inherit}
-input:focus-visible,button:focus-visible,a:focus-visible{outline:3px solid var(--brand);outline-offset:2px}
-.c{display:flex;gap:10px;align-items:center;margin:0 0 14px;color:var(--text)}.c input{width:20px;height:20px;margin:0;flex:none}.r{margin-bottom:0}
-button,.b{display:block;width:100%;min-height:46px;padding:11px 16px;border:1px solid var(--brand);border-radius:10px;background:#1f6feb;color:#fff;font:inherit;font-weight:600;text-align:center;text-decoration:none;cursor:pointer}
-.g button,.s{background:transparent;color:var(--text);border-color:var(--line)}.o{margin:14px 0;text-align:center;color:var(--muted)}.h{margin:8px 0 0;font-size:.85rem;color:var(--muted);text-align:center}.l{margin:2px 0 14px 30px;text-align:left}
-.e{padding:10px 12px;border-radius:10px;background:var(--badbg);color:var(--bad)}dl{display:grid;grid-template-columns:auto 1fr;gap:6px 16px;margin:0 0 18px}dt{color:var(--muted)}dd{margin:0;text-align:right;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
-footer{max-width:380px;margin:14px auto 0;text-align:center;font-size:.85rem}footer a{color:var(--muted);display:inline-block;padding:10px}`;
+// one look for light and dark phones: a deep field, a dot with its rings (a hotspot and its reach), and the same bright
+// colour for that dot, for the full stops of the name above the page and for the one thing to press
+const STYLE = `:root{color-scheme:dark;--f:#0b3b36;--t:#f3fbf6;--s:#a9cbc0;--b:#c6f452;--i:#06211e;--l:rgba(214,246,229,.24);--p:rgba(214,246,229,.08)}
+*{box-sizing:border-box}html{background:var(--f);-webkit-text-size-adjust:100%}::selection{background:var(--b);color:var(--i)}
+body{margin:0;min-height:100vh;min-height:100svh;display:flex;position:relative;background:var(--f);color:var(--t);font:1rem/1.5 system-ui,-apple-system,"Segoe UI",Roboto,"PingFang SC","MiSans","Noto Sans SC","Microsoft YaHei",sans-serif;caret-color:var(--b);accent-color:var(--b)}
+main{position:relative;width:100%;max-width:460px;margin:0 auto;padding:160px 24px 16px;padding-top:clamp(120px,30vh,300px);display:flex;flex-direction:column;justify-content:flex-end}main.f{justify-content:flex-start;padding-top:20px}
+.w{position:absolute;top:0;right:0;bottom:0;left:0;overflow:hidden;pointer-events:none}.m{position:absolute;top:-150px;right:-130px;width:480px;height:480px}.m circle{fill:none;stroke:var(--s);stroke-width:1.2;transform-origin:center}.m .d{fill:var(--b);stroke:none}.on .m circle{stroke:var(--b)}.f .m{top:-310px;right:-310px;width:560px;height:560px;opacity:.6}
+h1{margin:0;font-size:2.25rem;line-height:1.08;font-weight:750;letter-spacing:-.03em;overflow-wrap:break-word;overflow-wrap:anywhere;text-wrap:balance}h1:lang(zh){letter-spacing:0}h1.x{font-size:2.75rem;font-size:clamp(2.4rem,12.5vw,3.5rem);line-height:1}h1.y{font-size:1.75rem;line-height:1.2}.f h1:first-child{margin-top:32px}h1 i,.n i{font-style:normal;color:var(--b)}
+p{margin:0;overflow-wrap:break-word;overflow-wrap:anywhere}.n{margin-top:10px;font-size:1.125rem;white-space:pre-line;color:var(--s)}.n.x{font-size:1.375rem;letter-spacing:.06em;color:var(--t)}main>p:last-child{margin-bottom:32px}.g{display:grid;gap:12px;margin-top:32px}form{margin:0}.f .g{gap:18px;margin-top:28px}
+button,.k{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:56px;margin:0;padding:14px 20px;border:1px solid transparent;border-radius:18px;background:var(--b);color:var(--i);font:inherit;font-weight:650;text-align:left;text-decoration:none;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.k{min-height:76px}.k span{min-width:0}.k b{display:block;font-size:1.1875rem;line-height:1.3;font-weight:650}.k small{display:block;margin-top:2px;font-size:.9375rem;line-height:1.4;font-weight:450;opacity:.8;overflow-wrap:break-word;overflow-wrap:anywhere}.k svg{flex:none;width:22px;height:22px;margin-left:16px}
+.k.q,.q button{background:var(--p);border-color:var(--l);color:var(--t)}.k.q small{opacity:1;color:var(--s)}p.k{cursor:default}button.c{justify-content:center;text-align:center}
+svg.a{fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+@media(hover:hover){button:hover,a.k:hover{filter:brightness(1.07)}.q button:hover,.k.q:hover{filter:none;background:rgba(214,246,229,.14)}}button:active,a.k:active{transform:scale(.985)}
+input:focus-visible,button:focus-visible,a:focus-visible{outline:3px solid var(--b);outline-offset:3px}
+label{display:block;margin:0 0 6px;font-size:.9375rem;color:var(--s)}input:not([type=checkbox]){display:block;width:100%;min-height:56px;padding:12px 18px;border:1px solid rgba(214,246,229,.46);border-radius:16px;background:var(--p);color:inherit;font:inherit;font-size:1.0625rem}input:not([type=checkbox]):focus{border-color:var(--b);outline-offset:0;outline-width:1px}
+input:-webkit-autofill{-webkit-text-fill-color:var(--t);box-shadow:inset 0 0 0 99px #1b4a44}
+.r{display:flex;align-items:center;margin:0;color:var(--t);font-size:1rem}.r input{appearance:none;-webkit-appearance:none;position:relative;width:24px;height:24px;margin:0 12px 0 0;flex:none;border:1.5px solid var(--s);border-radius:8px;background:var(--p)}.r input:checked{background:var(--b);border-color:var(--b)}.r input:checked:after{content:"";position:absolute;left:7px;top:2px;width:6px;height:11px;border:solid var(--i);border-width:0 2.5px 2.5px 0;transform:rotate(45deg)}#r{margin-top:8px}
+.h{font-size:.875rem;line-height:1.5;color:var(--s)}.v{margin-top:18px}.stay{padding-top:14px;border-top:1px solid var(--l)}.e{margin-top:20px;padding:12px 16px;border-radius:14px;background:#ffdcd2;color:#5a1509;font-weight:550}
+dl{margin:26px 0 0}dl div{display:flex;justify-content:space-between;padding:13px 0;border-top:1px solid var(--l)}dt{flex:none;max-width:60%;color:var(--s)}dd{margin:0 0 0 20px;min-width:0;text-align:right;font-weight:600;overflow-wrap:break-word;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.z{display:inline-flex;align-items:center;min-height:44px;margin:0 0 20px -4px;padding:0 8px 0 0;color:var(--s);text-decoration:none;align-self:flex-start}.z svg{width:22px;height:22px;margin-right:6px}
+footer{margin-top:20px;text-align:center;font-size:.875rem}footer a{display:inline-block;padding:12px;color:var(--s);text-underline-offset:3px;text-decoration-color:var(--l)}
+@media(max-height:600px){.m{top:-150px;right:-110px;width:360px;height:360px}main{padding-top:104px}}
+@media(min-width:600px){body{align-items:center}main,main.f{padding:48px 24px}}
+@media(min-width:760px){.m,.f .m{top:-190px;right:-210px;width:640px;height:640px}}
+@media(prefers-reduced-motion:no-preference){.m .o{animation:o 1.1s cubic-bezier(.16,1,.3,1) backwards}.m .o2{animation-delay:.07s}.m .o3{animation-delay:.14s}.m .o4{animation-delay:.21s}@keyframes o{from{transform:scale(.55);stroke-opacity:0}}}`;
+const MARK = `<div class="w"><svg class="m" viewBox="0 0 400 400" aria-hidden="true"><circle class="d" cx="200" cy="200" r="15"/>${join('', map([ 48, 88, 134, 186 ], (r, i) => `<circle class="o o${i + 1}" cx="200" cy="200" r="${r}" stroke-opacity="${[ '.9', '.6', '.38', '.2' ][i]}"/>`))}</svg></div>`;
+const ARROW = '<svg class="a" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>', BACK = '<svg class="a" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>';
 
 function button(action, label, cls, fields) {
-	return `<form method="post" action="/${action}"${cls ? ` class="${cls}"` : ''}><input type="hidden" name="form" value="${esc(c.form)}">${fields || ''}<button>${esc(label)}</button></form>`;
+	return `<form method="post" action="/${action}"${cls ? ` class="${cls}"` : ''}><input type="hidden" name="form" value="${esc(c.form)}">${fields || ''}<button class="c">${esc(label)}</button></form>`;
 }
-function field(id, label, more, value) { return `<label for="${id}">${esc(label)}</label><input id="${id}" name="${id}" maxlength="128" required ${more}${value ? ` value="${esc(value)}"` : ''}>`; }
+function field(id, label, more, value) { return `<div><label for="${id}">${esc(label)}</label><input id="${id}" name="${id}" maxlength="128" required ${more}${value ? ` value="${esc(value)}"` : ''}></div>`; }
 function alert(text) { return text ? `<p class="e" role="alert">${esc(text)}</p>` : ''; }
-function show(body, more, foot, head) {
-	send('200 OK', 'text/html; charset=utf-8', `<!doctype html><html lang="${t.lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">${head || ''}<title>${esc(c.title || t.title)}</title><style>${STYLE}</style></head><body><main>${body}</main>${foot || ''}</body></html>`, more);
+function back() { return `<a class="z" href="/">${BACK}${esc(t.back)}</a>`; }
+// one of the two ways in: what it is and, below, what one gets
+// (a number stays on the line of its unit)
+function option(label, gets) { return `<span><b>${esc(label)}</b><small>${replace(esc(join(' \u00b7 ', gets)), /([0-9]) /g, '$1\u00a0')}</small></span>`; }
+// how much room a text takes: characters, the wide ones of Chinese twice, capitals a little more
+function width(text) {
+	let n = 0;
+	for (let i = 0; i < length(text); i++) { let b = ord(text, i); n += b >= 0xe0 ? 2 : b >= 0xc0 ? 1 : b >= 0x80 ? 0 : b >= 0x41 && b <= 0x5a ? 1.4 : 1; }
+	return n;
+}
+// full stops in a name or a slogan have the colour of the mark
+// (and a name that does not fit, or is shown in large type, breaks after them and not within a word)
+function dotted(text) { return replace(replace(esc(text), /_/g, '_<wbr>'), /\./g, '<i>.</i><wbr>'); }
+// a short name is set large, a long one so that it still leaves room for the rest
+function heading(text) { let n = width(text); return `<h1${n <= 11 ? ' class="x"' : n > 26 ? ' class="y"' : ''}>${dotted(text)}</h1>`; }
+// the owner's line: a few words are a slogan, anything longer is something to read
+function line(text) { return !text ? '' : width(text) <= 24 && index(text, '\n') < 0 ? `<p class="n x">${dotted(text)}</p>` : `<p class="n">${esc(text)}</p>`; }
+// kind: "f" for a page with a form, which stays at the top where the keyboard leaves it in sight; "on" for being online
+function show(body, more, foot, head, kind) {
+	send('200 OK', 'text/html; charset=utf-8', `<!doctype html><html lang="${t.lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0b3b36"><meta name="robots" content="noindex">${head || ''}<title>${esc(NAME)}</title><style>${STYLE}</style></head><body${kind ? ` class="${kind}"` : ''}>${MARK}<main${kind == 'f' ? ' class="f"' : ''}>${body}${foot || ''}</main></body></html>`, more);
 }
 function error_text(r, root) {
 	if (!r || r.ok) return null;
@@ -78,48 +114,57 @@ function error_text(r, root) {
 	if (r.wait && code in ['password', 'root']) text += ' ' + sprintf(t.error.wait, duration(r.wait));
 	return text && match(text, /%s/) && code in ['wait', 'again'] ? sprintf(text, duration(r.wait || 60)) : text;
 }
-const NOTICE = c.notice ? `<p class="n">${esc(c.notice)}</p>` : '';
+const LINE = c.notice ? line(c.notice) : NAME == t.title || !(c.accounts || c.guest) ? '' : `<p class="n">${esc(t.title)}</p>`;
 
 // the settings pages at the address this one was opened with
 const SETTINGS = `http://${esc(replace(env.HTTP_HOST || '', /:[0-9]+$/, ''))}/`;
 function manage_page(problem) {
 	if (c.manage > 0)
-		show(`<h1>${esc(t.manage)}</h1><p>${esc(sprintf(t.managing, duration(c.manage)))}</p><p><a class="b" href="${SETTINGS}">${esc(t.go)}</a></p>` +
-			button('logout', t.stop, 'g', '<input type="hidden" name="only" value="manage">'), null, `<footer><a href="/">${esc(t.back)}</a></footer>`);
-	show(`<h1>${esc(t.manage)}</h1>${alert(problem)}<p class="n">${esc(t.manage_text)}</p>` +
-		button('manage', t.open, null, field('password', t.root_password, 'type="password" autocomplete="off"')), null, `<footer><a href="/">${esc(t.back)}</a></footer>`);
+		show(`${back()}${heading(t.manage)}<p class="n">${esc(sprintf(t.managing, duration(c.manage)))}</p><div class="g"><a class="k" href="${SETTINGS}"><b>${esc(t.go)}</b>${ARROW}</a>` +
+			button('logout', t.stop, 'q', '<input type="hidden" name="only" value="manage">') + '</div>', null, null, null, 'f');
+	show(`${back()}${heading(t.manage)}${alert(problem)}<p class="n">${esc(t.manage_text)}</p>` +
+		button('manage', t.open, 'g', field('password', t.root_password, 'type="password" autocomplete="off"')), null, null, null, 'f');
 }
 function page(problem, more) {
 	// no password for what is open already
 	let foot = `<footer>${c.pages ? `<a href="${SETTINGS}">${esc(t.go)}</a>` : `<a href="/manage">${esc(t.manage)}</a>`}</footer>`;
-	if (c.state in ['trusted', 'open']) show(`<h1>${esc(t.free)}</h1><p>${esc(t.free_text)}</p>`, more, c.state == 'open' ? '' : foot);
-	if (c.state == 'blocked') show(`<h1>${esc(t.blocked)}</h1><p>${esc(t.blocked_text)}</p>`, more);
+	if (c.state in ['trusted', 'open']) show(`${heading(t.free)}<p class="n">${esc(t.free_text)}</p>`, more, c.state == 'open' ? '' : foot, null, 'on');
+	if (c.state == 'blocked') show(`${heading(t.blocked)}<p class="n">${esc(t.blocked_text)}</p>`, more);
 	if (c.state in ['user', 'guest']) {
-		let rows = [ [ t.user, c.state == 'user' ? c.name : t.as_guest ], [ t.left, c.left == null ? t.no_limit : duration(c.left) ] ], l = c.limits || {};
+		let rows = [ [ t.who, c.state == 'user' ? c.name : t.as_guest ], [ t.left, c.left == null ? t.no_limit : duration(c.left) ] ], l = c.limits || {};
 		if (c.data_left != null) push(rows, [ t.data, size(c.data_left) ]);
 		if (c.up != null) push(rows, [ t.used, size(c.up + c.down) ]);
-		if (l.down || l.up) push(rows, [ t.speed, `\u2193 ${l.down ? rate(l.down) : t.no_limit} \u2191 ${l.up ? rate(l.up) : t.no_limit}` ]);
-		show(`<h1>${esc(t.online)}</h1>${alert(problem)}${NOTICE}<dl>${join('', map(rows, r => `<dt>${esc(r[0])}</dt><dd>${esc(r[1])}</dd>`))}</dl>${button('logout', t.sign_out, 'g')}`, more, foot);
+		push(rows, [ t.speed, !l.down && !l.up ? t.no_limit : l.down == l.up ? rate(l.down) : `\u2193 ${l.down ? rate(l.down) : t.no_limit} \u2191 ${l.up ? rate(l.up) : t.no_limit}` ]);
+		show(`${heading(t.online)}${line(c.notice)}${alert(problem)}<dl>${join('', map(rows, r => `<div><dt>${esc(r[0])}</dt><dd>${esc(r[1])}</dd></div>`))}</dl>` +
+			`${c.strict ? '' : `<p class="h stay">${esc(t.stays)}</p>`}<div class="g">${button('logout', t.sign_out, 'q')}</div>`, more, foot, null, 'on');
 	}
 	problem ??= c.ended ? t.ended[c.ended] : null;
-	let body = `<h1>${esc(c.title || t.title)}</h1>${alert(problem)}${NOTICE}`;
-	if (c.accounts) body += button('login', t.sign_in, null, field('user', t.user, 'autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false"', typed) + field('password', t.password, 'type="password" autocomplete="current-password"') +
-		(c.remember ? `<label class="c r"><input type="checkbox" name="remember" value="1" aria-describedby="r">${esc(t.remember)}</label><p class="h l" id="r">${esc(sprintf(t.remember_where, c.url))}</p>` : ''));
-	if (c.guest) {
-		let l = c.guest_limits || {}, what = [];
-		if (l.time) push(what, duration(l.time * 60));
-		if (l.data) push(what, limit(l.data));
-		if (l.down) push(what, '\u2193 ' + rate(l.down));
-		if (l.up) push(what, '\u2191 ' + rate(l.up));
-		body += (c.accounts ? `<p class="o">${esc(t.or)}</p>` : '');
-		// while a guest has to wait, the button would only say so
-		if (c.guest_wait > 0) body += `<p class="h">${esc(sprintf(t.error.again, duration(c.guest_wait)))}</p>`;
-		else body += button('guest', t.guest, c.accounts ? 'g' : null) + (length(what) ? `<p class="h">${esc(sprintf(t.guest_gets, join(' \u00b7 ', what)))}</p>` : '');
+	// who has a choice sees the choice first; the form has an address of its own, which also takes what was typed there
+	let form = c.accounts && (!c.guest || path == '/login'), chosen = form && c.guest;
+	let body = (chosen ? back() + heading(t.account) : heading(NAME) + LINE) + alert(problem);
+	// (with accounts that can be remembered the hint under their box says when that is not so)
+	let again = c.strict && !(c.remember && c.accounts) ? `<p class="h v">${esc(t.strict)}</p>` : '';
+	if (form) {
+		body += button('login', t.sign_in, 'g', field('user', t.user, 'autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false"', typed) + field('password', t.password, 'type="password" autocomplete="current-password"') +
+			(c.remember ? `<div><label class="r"><input type="checkbox" name="remember" value="1" aria-describedby="r">${esc(t.remember)}</label><p class="h" id="r">${esc(sprintf(t.remember_where, c.url))}</p></div>` : ''));
+		show(body + again, more, foot, null, 'f');
 	}
-	if (!c.accounts && !c.guest && c.ok) body += `<p>${esc(t.nobody)}</p>`;
-	// (the hint under the box says when that is not so)
-	if (c.strict && !(c.remember && c.accounts)) body += `<p class="h">${esc(t.strict)}</p>`;
-	show(body, more, foot);
+	body += '<div class="g">';
+	if (c.accounts) body += `<a class="k" href="/login">${option(t.account, [ t.name_password, ...(c.full_speed ? [ t.full_speed ] : []) ])}${ARROW}</a>`;
+	if (c.guest) {
+		let l = c.guest_limits || {}, gets = [ t.no_password ];
+		if (l.down && l.down == l.up) push(gets, sprintf(t.both, rate(l.down)));
+		else { if (l.down) push(gets, '\u2193 ' + rate(l.down)); if (l.up) push(gets, '\u2191 ' + rate(l.up)); }
+		if (l.data) push(gets, limit(l.data));
+		if (l.time) push(gets, duration(l.time * 60));
+		let kind = c.accounts ? 'k q' : 'k';
+		// while a guest has to wait, the button would only say so
+		if (c.guest_wait > 0) body += `<p class="k q">${option(t.guest, [ sprintf(t.error.again, duration(c.guest_wait)) ])}</p>`;
+		else body += `<form method="post" action="/guest"><input type="hidden" name="form" value="${esc(c.form)}"><button class="${kind}">${option(t.guest, gets)}${ARROW}</button></form>`;
+	}
+	if (!c.accounts && !c.guest) body += c.ok ? `<p>${esc(t.nobody)}</p>` : `<a class="k" href="/"><b>${esc(t.retry)}</b>${ARROW}</a>`;
+	// windows without a reload button: the guest button comes by itself when the wait is over
+	show(body + '</div>' + again, more, foot, c.guest && c.guest_wait > 0 && c.guest_wait < 86400 ? `<meta http-equiv="refresh" content="${int(c.guest_wait) + 2};url=/">` : null);
 }
 
 // by address only: a name that somebody points at this router (DNS rebinding) gets no page and no answer to a form
@@ -160,6 +205,6 @@ if (c.remember && c.state in ['none', 'manage'] && path != '/manage') {
 		page(r.error == 'token' ? null : error_text(r), r.error == 'token' ? [ set_cookie('', 0) ] : null);
 	}
 	// a browser that was sent here by another site keeps a strict cookie back: ask once more from this page
-	if (query != 'again') show(`<p><a href="/?again">${esc(t.sign_in)}</a></p>`, null, null, '<meta http-equiv="refresh" content="0;url=/?again">');
+	if (query != 'again' && path != '/login') show(`<p><a class="z" href="/?again">${esc(t.sign_in)}</a></p>`, null, null, '<meta http-equiv="refresh" content="0;url=/?again">');
 }
 page(c.ok ? null : error_text(c));

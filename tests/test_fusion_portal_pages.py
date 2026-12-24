@@ -134,9 +134,10 @@ class Pages(unittest.TestCase):
         words, texts = page.read_text(encoding='utf-8'), sources()['fusion-portal/i18n.js']
         for column, lang in enumerate(('zh', 'en', 'tr')):
             block = words[words.index(f'\n\t{lang}: {{'):]
-            for ours, theirs in {'pv_title': 'title', 'pv_user': 'user', 'pv_password': 'password', 'pv_sign_in': 'sign_in', 'pv_or': 'or', 'pv_guest': 'guest', 'pv_manage': 'manage'}.items():
+            for ours, theirs in {'pv_title': 'title', 'pv_user': 'user', 'pv_nobody': 'nobody', 'pv_password': 'password', 'pv_sign_in': 'sign_in', 'pv_guest': 'guest', 'pv_manage': 'manage', 'pv_account': 'account',
+                                 'pv_name_password': 'name_password', 'pv_full_speed': 'full_speed', 'pv_no_password': 'no_password', 'pv_both': 'both'}.items():
                 row = re.search(rf"\b{ours}: \['([^']*)', '([^']*)', '([^']*)'\]", texts)
-                self.assertEqual(row[column + 1], re.search(rf"\b{theirs}: '([^']*)'", block)[1], (lang, ours))
+                self.assertEqual(row[column + 1].replace('{what}', '%s'), re.search(rf"\b{theirs}: '([^']*)'", block)[1], (lang, ours))
             # the button the other texts send people to
             manage = re.search(r"\bpv_manage: \['([^']*)', '([^']*)', '([^']*)'\]", texts)[column + 1]
             self.assertGreaterEqual(texts.count('“' + manage + '”'), 5, lang)

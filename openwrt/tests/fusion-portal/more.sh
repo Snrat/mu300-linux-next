@@ -6,6 +6,8 @@ for a in '"anna"' '"chef","manage":true' "\"<b>x</b> & Co\""; do fp account_set 
 conf <<U
 add_list fusion_portal.main.exempt_port='usb0'
 set fusion_portal.main.enabled='1'
+set fusion_portal.main.guest_down='0'
+set fusion_portal.main.guest_up='0'
 set fusion_portal.main.title='<script>alert(1)</script> Cafe "Zur Post" & Söhne'
 set fusion_portal.main.notice='Line one <img src=x>
 line two'
@@ -117,7 +119,7 @@ ck "account c2 once more" 303 "$(signin c2 anna)"; set_main strict=0
 ck "strict off: goes on" "^204" "$(probe c2)"; logout c2 >/dev/null
 
 echo "== 8 many accounts"
-t0=$(cut -d. -f1 /proc/uptime); fp accounts_create '{"count":200,"prefix":"gast-","digits":3,"time":60,"devices":1}' > /tmp/many
+t0=$(cut -d. -f1 /proc/uptime); ubus -t 90 call fusion.portal accounts_create '{"count":200,"prefix":"gast-","digits":3,"time":60,"devices":1}' > /tmp/many
 ck "200 accounts" "^200 200$" "$(jf '@.accounts[*].password' < /tmp/many | sort -u | wc -l) $(grep -c "option name 'gast-" /etc/config/fusion_portal)"; echo "in $(($(cut -d. -f1 /proc/uptime)-t0)) s"
 u=$(jf '@.accounts[7].name' < /tmp/many) w=$(jf '@.accounts[7].password' < /tmp/many)
 ck "one of them signs in" 303 "$(signin c2 "$u" "$w")"

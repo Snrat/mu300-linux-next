@@ -5,7 +5,7 @@
 /* The limits an account, a batch of accounts and the guests have in common. An empty field or 0 means no limit; what is
  * read back is in the units of the settings: minutes, MB and kbit/s. */
 var t = P.t, el = P.el;
-var TIME = [[1, 'minutes'], [60, 'hours'], [1440, 'days']], DATA = [[1, 'MB'], [1000, 'GB']], RATE = [[1, 'kbit/s'], [1000, 'Mbit/s']];
+var TIME = [[1, 'minutes'], [60, 'hours'], [1440, 'days']], DATA = [[1, 'MB'], [1000, 'GB']], RATE = [[1, 'kbps'], [1000, 'Mbps']];
 var MAX = {time: 525600, data: 10000000, rate: 10000000, devices: 250}, RATE_MIN = 64;
 
 // a number with its unit; shown in the largest unit that needs no fraction

@@ -93,6 +93,10 @@ ck "hotspot on again: at the page, not open" "^302" "$(T=15 probe s1)"
 ck "control: anna on s1" 303 "$(signin s1 anna)"; I1=$(address s1); part s1
 x s2 ip addr add $I1/24 dev wl0; join s2; joined s2; x s2 ip route replace default via 192.168.77.1
 ck "control: the copy is online without a password" "^204" "$(T=15 probe s2)"; part s2
+joined s3; left() { fp sessions | jf '@.sessions[@.kind="guest"].left'; }
+ck "a guest on s3" 303 "$(guest s3)"; l=$(left); cli s3 disconnect >/dev/null; sleep 5
+ck "gone, and still known" "^false$" "$(fp sessions | jf '@.sessions[@.kind="guest"].present')"; cli s3 reconnect >/dev/null; joined s3
+ck "back: online without signing in, and its time went on" "^204 yes" "$(T=15 probe s3 | cut -c1-3) $(went_on $l $(left))"; logout s3 >/dev/null
 
 echo "== 2 strict"
 join s1; joined s1; x s1 ip route replace default via 192.168.77.1
@@ -100,6 +104,8 @@ ck "s1 online before" "^204" "$(T=15 probe s1)"
 conf <<U
 set fusion_portal.main.strict='1'
 set fusion_portal.main.remember='1'
+set fusion_portal.main.guest_down='0'
+set fusion_portal.main.guest_up='0'
 U
 apply; sleep 1
 ck "everybody signs in again when it is switched on" "^302" "$(probe s1)"
@@ -126,7 +132,8 @@ ck "the browser signs in by itself" "303" "$(head -1 /tmp/h.s1)"
 ck "with a new token" "yes" "$([ "$(cat /tmp/token)" != "$K1" ] && echo yes)"
 ck "online" "^204" "$(probe s1)"
 join_again; r=$(x s1 curl -s $G/ | grep -o refresh | head -1); x s1 curl -s "$G/?again" > /tmp/p.s1
-ck "a browser without the cookie is asked once more, then sees the form" "refresh.*User name" "$r $(text s1)"; open_page
+ck "a browser without the cookie is asked once more, then sees the ways to sign in" "refresh.*User name and password.*Continue as a guest" "$r $(text s1)"
+ck "the form's own address shows it at once" "^0 1$" "$(x s1 curl -s $G/login > /tmp/p.s1; grep -c refresh /tmp/p.s1) $(grep -c 'name="remember"' /tmp/p.s1)"; open_page
 ck "online again" "^204" "$(probe s1)"
 
 echo "== 3 a copied address, 4 times, while the first station downloads"

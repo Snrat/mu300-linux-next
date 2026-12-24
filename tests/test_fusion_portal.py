@@ -58,7 +58,7 @@ def world(test):
     for name in ('etc', 'run', 'nft', 'bin', 'config', 'delta', 'lib', 'sys/net/br-lan/brif', 'sys/bus/gadget', 'sys/bus/usb'):
         (top / name).mkdir(parents=True)
     paths = {'/var/run/fusion-portal/private': top / 'run', '/etc/fusion-portal': top / 'etc', '/sys/class/net': top / 'sys/net',
-             '/etc/config/fusion_portal': top / 'config/fusion_portal', '/etc/shadow': top / 'shadow', '/tmp/dhcp.leases': top / 'leases', '/var/state/dnsmasqsec': top / 'clock'}
+             '/etc/config/fusion_portal': top / 'config/fusion_portal', '/etc/config/wireless': top / 'config/wireless', '/etc/shadow': top / 'shadow', '/tmp/dhcp.leases': top / 'leases', '/var/state/dnsmasqsec': top / 'clock'}
     for source in [*MODULES.glob('*.uc'), DAEMON, PAGE]:
         text = source.read_text(encoding='utf-8')
         for old, new in paths.items():
@@ -112,6 +112,20 @@ class Daemon(unittest.TestCase):
     def test_guests(self):
         self.play('guests')
 
+    def test_a_guest_who_comes_back_within_the_week(self):
+        # without strict verification it goes on where it was, whoever was away or started again meanwhile
+        for strict in '01':
+            top = world(self)
+            settings = top / 'config/fusion_portal'
+            # without the speed limit, whose counters are read with a program every ten minutes of the week
+            settings.write_text(settings.read_text(encoding='utf-8').replace("strict '0'", f"strict '{strict}'").replace("'20000'", "'0'"), encoding='utf-8')
+            for again in '01':
+                r = run(top, 'fusion-portald', PORTAL_CASE='week', PORTAL_CASES=str(TOP / 'tests/fusion_portal_daemon.uc'), PORTAL_STRICT=strict, PORTAL_AGAIN=again)
+                self.assertEqual((r.returncode, r.stdout.strip()), (0, 'ok'), (strict, again, r.stdout[-2000:], r.stderr[-2000:]))
+
+    def test_the_name_of_the_network_and_the_speed_of_accounts(self):
+        self.play('network')
+
     def test_pause_between_two_guest_sessions(self):
         self.play('pause')
 
@@ -139,7 +153,7 @@ class Daemon(unittest.TestCase):
 
     def test_after_a_restart(self):
         def state(top):
-            sessions = [('user', 'anna', 1000, 0), ('guest', None, 1000, 60), ('guest', None, 9000, 0), ('user', 'gone', 10, 0), ('guest', None, 10, 0), ('user', 'carl', 10, 0)]
+            sessions = [('user', 'anna', 1000, 0), ('guest', None, 1000, 60), ('guest', None, 8 * 86400, 0), ('user', 'gone', 10, 0), ('guest', None, 10, 0), ('user', 'carl', 10, 0)]
             (top / 'etc/state.json').write_text(json.dumps({
                 'format': 1, 'ports': ['wlan0'], 'use': {'carl': 3000000, 'gone': 5}, 'again': {}, 'rest': {}, 'tokens': [],
                 'sessions': [{'mac': f'4e:00:00:00:00:0{n}', 'kind': kind, 'user': user, 'port': 'wlan0', 'wired': False, 'age': age, 'extra': extra, 'up': 0, 'down': 0}
@@ -349,7 +363,7 @@ class SignInPage(unittest.TestCase):
     EVIL = '''"><img src=x onerror=alert(1)>'&<script>alert(2)</script>'''
     CLIENT = {'ok': True, 'mac': '4e:00:00:00:00:01', 'state': 'none', 'name': None, 'left': None, 'up': None, 'down': None, 'data_left': None, 'limits': None, 'manage': 0, 'ended': None,
               'strict': False, 'remember': False, 'guest': True, 'guest_limits': {'time': 120, 'data': 0, 'down': 0, 'up': 0}, 'guest_wait': 0, 'accounts': True, 'manage_open': True,
-              'title': '', 'notice': '', 'lang': 'auto', 'form': 'f' * 32, 'url': 'http://192.168.77.1:8880/', 'url4': None, 'pages': False}
+              'title': '', 'notice': '', 'network': None, 'full_speed': True, 'lang': 'auto', 'form': 'f' * 32, 'url': 'http://192.168.77.1:8880/', 'url4': None, 'pages': False}
 
     def ask(self, replies=None, body=None, client=None, **env):
         top = world(self)
@@ -372,15 +386,19 @@ class SignInPage(unittest.TestCase):
                   {'state': 'blocked'}, {'state': 'trusted'}, {'state': 'open'}, {'state': 'manage', 'manage': 900}, {'accounts': False, 'guest': False}, {'ended': 'time'}, {'strict': True, 'remember': True}, {'guest_wait': 90},
                   {'state': 'trusted', 'pages': True}, {'guest_limits': {'time': 90, 'data': 1500, 'down': 2000, 'up': 500}}]
         for state in states:
-            for path in ('/', '/manage'):
+            for path in ('/', '/login', '/manage'):
                 for language in ('zh-CN', 'en', 'tr'):
-                    _, text, _ = self.ask(client={'title': self.EVIL, 'notice': self.EVIL + '\n' + self.EVIL, 'form': self.EVIL, **state}, PATH_INFO=path, HTTP_ACCEPT_LANGUAGE=language,
+                    _, text, _ = self.ask(client={'title': self.EVIL, 'notice': self.EVIL + '\n' + self.EVIL, 'form': self.EVIL, 'network': self.EVIL, **state}, PATH_INFO=path, HTTP_ACCEPT_LANGUAGE=language,
                                           QUERY_STRING='again', HTTP_COOKIE='a="><script>')
                     self.assertNotRegex(text, r'<img|<script|onerror=alert\(1\)>', (state, path))
                     self.assertNotRegex(re.sub(r'<style>.*?</style>', '', text, flags=re.S), r'%[sd]|undefined|null|NaN', (state, path, language))
                     self.assertIn(f'lang="{language}"', text)
         _, text, _ = self.ask(client={'title': 'Café & "Bar"', 'notice': 'a\nb'})
-        self.assertIn('<h1>Café &amp; &quot;Bar&quot;</h1>', text)
+        self.assertIn('>Café &amp; &quot;Bar&quot;</h1>', text)
+        # the full stops of a name are set in colour, which must not touch what was escaped
+        for name, shown in (('A.b & <i>.', 'A<i>.</i><wbr>b &amp; &lt;i&gt;<i>.</i><wbr>'), ('&#46;', '&amp;#46;'), ('Haus_5G', 'Haus_<wbr>5G')):
+            self.assertIn(f'>{shown}</h1>', self.ask(client={'title': name})[1])
+            self.assertIn(f'>{shown}</p>', self.ask(client={'notice': name})[1])
         # the name that was typed comes back with a refusal, as text
         _, text, _ = self.ask({'login': {'ok': False, 'error': 'password'}}, body='form=x&password=geheim&user=' + quote(self.EVIL), PATH_INFO='/login')
         self.assertNotRegex(text, r'<img|<script|geheim')
@@ -421,7 +439,7 @@ class SignInPage(unittest.TestCase):
         self.assertEqual((asked[1]['args']['token'], fields['Status']), (token, '303 See Other'))
         fields, text, _ = self.ask({'resume': {'ok': False, 'error': 'token'}}, client=strict, HTTP_COOKIE=f'fusion_portal={token}')
         self.assertIn('Max-Age=0', fields['Set-Cookie'])
-        self.assertIn('name="user"', text)
+        self.assertIn('href="/login"', text)
         for cookie in ('fusion_portal=short', 'fusion_portal=' + 'g' * 64, ''):
             _, text, asked = self.ask(client=strict, HTTP_COOKIE=cookie, QUERY_STRING='again')
             self.assertEqual([a['method'] for a in asked], ['client'])
@@ -442,6 +460,7 @@ class SignInPage(unittest.TestCase):
         fields, text, _ = self.ask({'client': None})
         self.assertEqual(fields['Status'], '200 OK')
         self.assertIn('did not work', text)
+        self.assertIn('<a class="k" href="/"><b>Try again</b>', text)       # some of these windows have no button for it
 
     def test_one_address_for_one_browser(self):
         # a cookie counts for one address: who comes by IPv6 and has IPv4 too is sent to the page that people also type
@@ -463,8 +482,11 @@ class SignInPage(unittest.TestCase):
 
     def test_the_box_says_where_it_works(self):
         for strict, remember, accounts, where, again in ((False, False, True, 0, 0), (True, False, True, 0, 1), (True, True, True, 1, 1), (True, True, False, 0, 1)):
-            _, text, _ = self.ask(client={'strict': strict, 'remember': remember, 'accounts': accounts}, QUERY_STRING='again')
+            _, text, _ = self.ask(client={'strict': strict, 'remember': remember, 'accounts': accounts}, QUERY_STRING='again', PATH_INFO='/login')
             self.assertEqual((text.count('open http://192.168.77.1:8880/ in your browser'), text.count('again each time')), (where, again), (strict, remember, accounts))
+        # where one chooses, nobody is told what the box one step further avoids
+        for remember, said in ((True, False), (False, True)):
+            self.assertEqual('again each time' in self.ask(client={'strict': True, 'remember': remember}, QUERY_STRING='again')[1], said, remember)
 
     def test_ways_to_the_settings(self):
         link, form = '<footer><a href="http://192.168.77.1/">Open the settings pages</a></footer>', 'name="password"'
@@ -478,22 +500,65 @@ class SignInPage(unittest.TestCase):
             self.assertIn('<footer><a href="/manage">', self.ask(client=state)[1], state)
         # locking the pages again is not signing out
         _, text, _ = self.ask(client={'state': 'user', 'name': 'anna', 'manage': 900}, PATH_INFO='/manage')
-        self.assertIn('<input type="hidden" name="only" value="manage"><button>Lock them again', text)
+        self.assertIn('<input type="hidden" name="only" value="manage"><button class="c">Lock them again', text)
         fields, _, asked = self.ask({'logout': {'ok': True}}, body='form=x&only=manage', PATH_INFO='/logout', HTTP_COOKIE='fusion_portal=' + 'a' * 64)
         self.assertEqual((asked[1]['args'], fields['Location'], 'Set-Cookie' in fields), ({'ip': '192.168.77.141', 'form': 'x', 'only': 'manage'}, '/manage', False))
         fields, _, asked = self.ask({'logout': {'ok': True}}, body='form=x', PATH_INFO='/logout', HTTP_COOKIE='fusion_portal=' + 'a' * 64)
         self.assertEqual((asked[1]['args'].get('forget'), fields['Location'], 'Max-Age=0' in fields['Set-Cookie']), ('a' * 64, '/', True))
 
+    def test_two_ways_in(self):
+        link, name, guest = 'href="/login"', 'name="user"', 'action="/guest"'
+        shown = lambda text: [x in text for x in (link, name, guest)]
+        self.assertEqual(shown(self.ask()[1]), [True, False, True])
+        self.assertEqual(shown(self.ask(PATH_INFO='/login')[1]), [False, True, False])
+        # with one way there is nothing to choose, and nothing to go back to
+        for path in ('/', '/login'):
+            text = self.ask(client={'guest': False}, PATH_INFO=path)[1]
+            self.assertEqual((shown(text), 'href="/"' in text), ([False, True, False], False), path)
+            self.assertEqual(shown(self.ask(client={'accounts': False}, PATH_INFO=path)[1]), [False, False, True], path)
+            self.assertIn('not possible at the moment', self.ask(client={'accounts': False, 'guest': False}, PATH_INFO=path)[1])
+            # who is online is told so, wherever they come back to
+            self.assertIn('You are online', self.ask(client={'state': 'guest', 'left': 60}, PATH_INFO=path)[1])
+        # refused: where it was typed, or where the choice is
+        self.assertEqual(shown(self.ask({'login': {'ok': False, 'error': 'password'}}, body='form=x&user=a&password=b', PATH_INFO='/login')[1]), [False, True, False])
+        self.assertEqual(shown(self.ask({'guest': {'ok': False, 'error': 'busy'}}, body='form=x', PATH_INFO='/guest')[1]), [True, False, True])
+        # the form comes from this page, so its cookie has been asked for already
+        strict = {'strict': True, 'remember': True}
+        self.assertIn('http-equiv="refresh"', self.ask(client=strict)[1])
+        self.assertIn(name, self.ask(client=strict, PATH_INFO='/login')[1])
+        self.assertEqual('no speed limit' in self.ask()[1].replace('\xa0', ' '), True)
+        self.assertEqual('no speed limit' in self.ask(client={'full_speed': False})[1].replace('\xa0', ' '), False)
+
+    def test_whose_page_it_is(self):
+        head = lambda **client: re.search(r'<h1[^>]*>(.*?)</h1>(?:<p class="n[^"]*">(.*?)</p>)?', self.ask(client=client)[1], re.S).groups()
+        usual = 'Sign in to use the internet'
+        self.assertEqual(head(), (usual, None))
+        self.assertEqual(head(network='Cafe Mitte'), ('Cafe Mitte', usual))
+        self.assertEqual(head(network='Cafe Mitte', title='Bar'), ('Bar', usual))
+        self.assertEqual(head(network='Cafe Mitte', notice='Be nice'), ('Cafe Mitte', 'Be nice'))
+        self.assertEqual(head(notice='a\nb'), (usual, 'a\nb'))
+        self.assertIn('<title>Cafe Mitte</title>', self.ask(client={'network': 'Cafe Mitte'})[1])
+
     def test_what_a_guest_gets(self):
         limits = lambda **values: {'guest_limits': {'time': 0, 'data': 0, 'down': 0, 'up': 0, **values}}
-        for client, said in ((limits(time=120), 'As a guest you have: 2 h'), (limits(time=90, data=500, down=2000, up=512), 'As a guest you have: 1 h 30 min · 500 MB · ↓ 2 Mbit/s · ↑ 512 kbit/s'),
-                             (limits(data=1500), 'As a guest you have: 1.5 GB'), (limits(data=2000), 'As a guest you have: 2 GB'), (limits(), None)):
-            text = self.ask(client=client)[1]
-            self.assertIn('Continue as a guest', text)
-            self.assertEqual(re.findall(r'As a guest[^<]*', text), [said] if said else [])
-        text = self.ask(client={'guest_wait': 1700})[1]
+        for client, said in ((limits(time=10080, down=20000, up=20000), 'No password · 20 Mbps up and down · 7 days'), (limits(time=90, data=500, down=2000, up=512), 'No password · ↓ 2 Mbps · ↑ 512 kbps · 500 MB · 1 h 30 min'),
+                             (limits(data=1500), 'No password · 1.5 GB'), (limits(data=2000, up=2500), 'No password · ↑ 2.5 Mbps · 2 GB'), (limits(), 'No password')):
+            text = self.ask(client=client)[1].replace('\xa0', ' ')
+            self.assertEqual(re.findall(r'<b>Continue as a guest</b><small>([^<]*)', text), [said])
+        text = self.ask(client={'guest_wait': 1700})[1].replace('\xa0', ' ')
         self.assertNotIn('action="/guest"', text)
         self.assertIn('Guests can continue in 29 min.', text)
+        self.assertIn('<meta http-equiv="refresh" content="1702;url=/">', text)
+        self.assertIn('<small>No password · 1 day</small>', self.ask(client=limits(time=1440))[1].replace('\xa0', ' '))
+
+    def test_what_somebody_online_sees(self):
+        rows = lambda **client: dict(re.findall(r'<dt>(.*?)</dt><dd>(.*?)</dd>', self.ask(client=client)[1]))
+        self.assertEqual(rows(state='guest', left=604799, limits={'down': 20000, 'up': 20000}), {'Signed in as': 'Guest', 'Time left': '7 days', 'Speed limit': '20 Mbps'})
+        self.assertEqual(rows(state='user', name='anna', left=None, limits={'down': 0, 'up': 0}), {'Signed in as': 'anna', 'Time left': 'no limit', 'Speed limit': 'no limit'})
+        self.assertEqual(rows(state='user', name='anna', left=60, limits={'down': 0, 'up': 500})['Speed limit'], '↓ no limit ↑ 500 kbps')
+        # coming back without a new sign-in: only while the address is what counts
+        for strict in (False, True):
+            self.assertEqual('come back without signing in again' in self.ask(client={'state': 'guest', 'left': 60, 'strict': strict})[1], not strict)
 
     def test_what_phones_ask(self):
         for state, captive in (('none', True), ('manage', True), ('blocked', True), ('user', False), ('guest', False), ('trusted', False), ('open', False)):
@@ -559,6 +624,12 @@ class Package(unittest.TestCase):
         self.assertLess(start, 19)      # the firewall; the network is 20
         self.assertTrue(21 < stop < 90, 'after wpad, which ends the hotspot, and before umount')
         self.assertIn('restart() { KEEP_GATE=1;', init)
+
+    def test_what_guests_get_at_first(self):
+        shipped = dict(re.findall(r"^\toption (guest\w*) '(.*)'$", (ROOT / 'etc/config/fusion_portal').read_text(), re.M))
+        self.assertEqual(shipped, {'guest': '1', 'guest_time': str(7 * 24 * 60), 'guest_data': '0', 'guest_down': '20000', 'guest_up': '20000', 'guest_again': '0'})
+        # a time that is missing or cannot be read falls back to the same one
+        self.assertIn(f"number(m.guest_time, 'time', {shipped['guest_time']}, note)", (MODULES / 'settings.uc').read_text(encoding='utf-8'))
 
     def test_makefile(self):
         self.assertRegex(self.MAKEFILE, r'define Package/luci-app-fusion-portal/conffiles\n/etc/config/fusion_portal\nendef')

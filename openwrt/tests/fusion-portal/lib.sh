@@ -87,7 +87,14 @@ tables() { nft list tables | grep fusion_portal | sed 's/table //;s/ fusion_port
 web() { x $1 curl -s -m ${T:-6} -o /tmp/body.$1 -w '%{http_code} %{redirect_url} %{time_total}s exit=%{exitcode}' $2 "$3" 2>&1; }
 probe() { web $1 -4 http://connectivitycheck.gstatic.com/generate_204; }
 probe6() { web $1 -6 http://connectivitycheck.gstatic.com/generate_204; }
-tok() { x $1 curl -s -m 9 -b "${CK:-a=b}" ${2:-$G}/ | sed -n 's/.*name="form" value="\([0-9a-f]*\)".*/\1/p' | head -1; }
+# the token of a form: of the guest's at / and, while a guest has to wait and there is none, of the one at /login
+tok() {
+	local p f
+	for p in / /login; do
+		f=$(x $1 curl -s -m 9 -b "${CK:-a=b}" ${2:-$G}$p | sed -n 's/.*name="form" value="\([0-9a-f]*\)".*/\1/p' | head -1)
+		[ -z "$f" ] || { echo $f; return; }
+	done
+}
 post() { # post NAME PATH DATA...: the status of a form sent as a browser does
 	local n=$1 p=$2 f; shift 2; f=$(tok $n)
 	x $n curl -s -m 20 -D /tmp/h.$n -o /tmp/p.$n -w '%{http_code}' -H "Origin: $G" --data-urlencode "form=$f" "$@" $G/$p
@@ -95,8 +102,11 @@ post() { # post NAME PATH DATA...: the status of a form sent as a browser does
 signin() { post $1 login --data-urlencode "user=$2" --data-urlencode "password=${3:-secret one}" $4 $5; }
 guest() { post $1 guest; }
 logout() { post $1 logout; }
-text() { tr '\n' ' ' < /tmp/p.$1 | sed 's/<style>.*<\/style>//;s/<[^>]*>/ /g' | tr -s ' '; }
-see() { x $1 curl -s -m 9 $G/ > /tmp/p.$1; text $1; }
+NBSP=$(printf '\302\240')       # what a guest gets is not broken in the middle
+text() { tr '\n' ' ' < /tmp/p.$1 | sed "s/<style>.*<\/style>//;s/<[^>]*>/ /g;s/$NBSP/ /g" | tr -s ' '; }
+see() { x $1 curl -s -m 9 $G/$2 > /tmp/p.$1; text $1; }       # see NAME [PATH]
+# went_on BEFORE AFTER: the seconds left of a session that was away for five of them
+went_on() { [ "$2" -le $(($1-5)) ] && [ "$2" -gt $(($1-120)) ] && echo "yes $1 $2" || echo "no $1 $2"; }
 address() { x $1 ip -4 -o addr show dev wl0 | sed 's/.*inet \([0-9.]*\).*/\1/'; }
 
 # ---- traffic
