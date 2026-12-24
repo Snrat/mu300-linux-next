@@ -79,6 +79,13 @@ drop_old_prefix() {
     done
 }
 
+# Whether the LAN has the on-link route of a prefix as learn_once adds it, in the main table and without an expiry.
+lan_prefix_route() {
+    case $(ip -6 route show "$1" dev br-lan metric "$LAN_PREFIX_METRIC" 2>/dev/null) in
+        ''|*" via "*|*" expires "*) return 1 ;;
+    esac
+}
+
 has_prefix() {
     local p
     for p in $2; do [ "$p" != "$1" ] || return 0; done
@@ -260,8 +267,10 @@ learn_once() {
     for prefix in $prefixes; do
         has_prefix "$prefix" "$last_prefixes" ||
             logger -t ndp-learn "LAN prefix route: $prefix dev br-lan"
-        # Idempotent replace repairs removed routes without a show/grep per /64.
-        ip -6 route replace "$prefix" dev br-lan metric "$LAN_PREFIX_METRIC" 2>/dev/null
+        # Only a missing or different route is written: the kernel announces every replace, also one that changes
+        # nothing, and each announcement wakes whatever follows the routes (uplink-share, a VPN daemon), every 10 s.
+        lan_prefix_route "$prefix" ||
+            ip -6 route replace "$prefix" dev br-lan metric "$LAN_PREFIX_METRIC" 2>/dev/null
     done
     last_prefixes=$prefixes
     # odhcpd can learn a downstream client's /128 on the WAN side. That

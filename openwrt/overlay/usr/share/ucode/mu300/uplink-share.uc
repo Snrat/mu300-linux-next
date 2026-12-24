@@ -30,6 +30,10 @@
 // IPv6 prefix), a burst coalesced into one decision; deadlines are uloop timers, cancelled and set anew. The daemon
 // (watch) runs as a procd instance while the uplink is there; it takes the profile's lock without waiting and tries
 // again shortly, so whoever waits for the lock (a lease for wifi-client) never loses to it.
+// What no such event tells is compared every CHECK while the uplink is there, without a command (watch's check): uci's
+// files (a uci commit from a shell sends nothing, and fw4 loads what LuCI committed only afterwards), and where the
+// IPv4 lookup leads (a rule or another table can move it); a decision that could not be carried out is tried again then.
+// Until 2026-12-25 ndp-learn happened to do this: it rewrote the LAN's prefix route, an event, every 10 s.
 import * as fs from 'fs';
 
 export const PRIVATE4 = ['0.0.0.0/8', '10.0.0.0/8', '100.64.0.0/10', '169.254.0.0/16', '172.16.0.0/12', '192.0.0.0/24',
@@ -48,6 +52,8 @@ export const RECORD = '/etc/mu300/lan6-pause';
 export const MARK = 'mu300_lan6_pause';
 // milliseconds: the time an uplink has to show IPv6; a burst of kernel events; the lock busy
 export const GRACE = 10000, SETTLE = 250, RETRY = 500;
+// milliseconds: how soon what no event tells counts (above)
+export const CHECK = 15000;
 // the uplink's IPv6 default route behind mobile data's: above the bearer's RA route (1024) and mu300cell-v6's (4096)
 export const BEHIND6 = 8192;
 // the widest route taken for the joined network's own (its RIOs name its sites, however large: a home's /56, a campus's
@@ -469,7 +475,7 @@ function lan_route(r, dev, own) {
 // server/NAT6 mode: odhcpd hands out the LAN's own prefixes, fw4 NATs them, and their routes on the LAN take the answers
 // back): any of its own, a ULA too. The mode is lan_mode's, as ndp-learn reads it: while paused (a server staged)
 // dhcp.lan's own - a server the user committed meanwhile counts at the daemon's next decision, not only after a resume
-// (a decision follows a kernel event, a timer or a signal: a uci commit is none of them)
+// (within CHECK: a uci commit is no event)
 export function lan_prefix(env) {
     let dev = env.bus.call('network.interface.lan', 'status', {})?.l3_device;
     if (!dev) return false;
@@ -550,7 +556,7 @@ function station_route(env, p, dev, ahead, s, st) {
 // solicits an RA when the daemon starts - it has just joined - and on USR1, the link back, each once it has IPv4, and
 // drops its IPv6 on USR2).
 export function watch(env, p, dev) {
-    let st = { settle: null, grace: null, up4: null, want_resolicit: !!p.station, want_drop: false, last: null };
+    let st = { settle: null, grace: null, check: null, up4: null, want_resolicit: !!p.station, want_drop: false, last: null };
     let step;
     function schedule(ms) {
         if (st.settle) { let t = st.settle; st.settle = null; t.cancel(); }
@@ -572,6 +578,21 @@ export function watch(env, p, dev) {
             st.grace = null;
             fired?.cancel();
             schedule(0);
+        });
+    }
+    // what no event tells (CHECK): uci's files other than they were before the last decision - and once more at the next
+    // check, as fw4 may load what was committed only after this one -, the IPv4 lookup elsewhere, or something of the
+    // last decision not done. A decision sets the next check; so does a check that found nothing.
+    function check() {
+        if (st.check) { let t = st.check; st.check = null; t.cancel(); }
+        st.check = env.timer(CHECK, function() {
+            let fired = st.check;
+            st.check = null;
+            fired?.cancel();
+            let changed = env.stamp() != st.stamp, moved = st.up4 && (env.route4() == dev) != st.wins4;
+            if (!changed && !moved && !st.undone && !st.again) return check();
+            st.again = changed;
+            schedule(SETTLE);
         });
     }
     // the LAN's device, once netifd has it (the daemon can start before netifd, at the boot's join)
@@ -612,6 +633,9 @@ export function watch(env, p, dev) {
         let lock = env.lock(p.lock);
         if (!lock) return schedule(RETRY);
         let d = null;
+        // (before anything is read: a change someone makes meanwhile, or the decision's own, shows at the next check)
+        st.stamp = env.stamp();
+        st.undone = false;
         try {
             if (st.want_drop) { st.want_drop = false; end_grace(); resolicit(env, dev); }
             let s = observe(env.kernel(), dev);
@@ -626,6 +650,7 @@ export function watch(env, p, dev) {
             st.up4 = s.up4;
             if (p.lease) s.lease4 = filter(split(env.read(p.lease) || '', '\n'), n => length(n));
             s.wins4 = s.up4 && env.route4() == dev;
+            st.wins4 = s.wins4;
             s.masq6 = masq6(env);
             s.grace = st.grace != null;
             let lan6 = lan_prefix(env);
@@ -643,17 +668,21 @@ export function watch(env, p, dev) {
                 if (register(env, p, dev, d.nets, d.share6)) remember(env, p, dev, d.nets, d.share6, s.nets6);
                 else {
                     env.log(sprintf('fw4 would not take the rules for %s (%s)', dev, join(' ', d.nets)));
+                    st.undone = true;
                     if (d.share6) { d.share6 = false; d.lan = 'pause'; }
                 }
             }
             if (d.lan != 'pause') resume(env);
             else if (pause(env, p.name)) env.log(sprintf('%s %s', p.name, lacking(s)));
+            if (d.lan == 'pause' ? !held(env) && lan_mode(env) in ['relay', 'server', 'hybrid'] : env.exists(RECORD))
+                st.undone = true;
         } catch (e) {
             env.log(sprintf('%s: %s', dev, e));
             schedule(RETRY);
         }
         lock.close();
         st.last = d;
+        check();
     };
     st.listener = env.listen(function(e) { if (relevant(e.msg || {}, e.cmd)) schedule(SETTLE); });
     if (p.station) {
@@ -722,6 +751,9 @@ export function environment(bus) {
             if (value == null) { let v = fs.readfile(path); return v == null ? null : trim(v); }
             return fs.writefile(path, value + '\n') != null && trim(fs.readfile(path) ?? '') == '' + value;
         },
+        // uci's files the decision depends on, committed and staged: another file, size or time after every change
+        stamp: () => join(' ', map([CONFDIR + '/dhcp', CONFDIR + '/firewall', '/tmp/.uci/dhcp', '/tmp/.uci/firewall'],
+                                   function(f) { let s = fs.stat(f); return s ? sprintf('%d:%d:%d', s.inode, s.size, s.mtime) : '-'; })),
         read: path => fs.readfile(path),
         exists: path => fs.access(path),
         unlink: path => fs.unlink(path),

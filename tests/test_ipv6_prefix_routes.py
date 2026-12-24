@@ -30,6 +30,7 @@ case "$*" in
     "-6 route show default dev sipa_eth0") echo 'default via fe80::1 expires 1234sec' ;;
     "-6 route show dev sipa_eth0") cat "$STUBLOG/wan" ;;
     "-6 route show dev br-lan") cat "$STUBLOG/lan" ;;
+    "-6 route show "*"/64 dev br-lan metric 128") [ ! -f "$STUBLOG/on-link" ] || sed -n "s|^$4 ||p" "$STUBLOG/on-link" ;;
     "-6 neigh show dev br-lan") cat "$STUBLOG/neigh" ;;
 esac
 exit 0''')
@@ -67,6 +68,21 @@ exit 0''')
                     f'ip -6 route replace {A} dev br-lan metric 128',
                     f'ip -6 route replace {B} dev br-lan metric 128'])
                 self.assertFalse([c for c in calls if ' route del ' in c or c.startswith('ra ')])
+
+    def test_a_route_that_is_there_is_not_written_again(self):
+        # the kernel announces a replace that changes nothing too, and every 10 s that woke all who follow the routes
+        def replaced(shell, *lines):
+            (self.tmp / 'on-link').write_text(''.join(f'{line}\n' for line in lines))
+            rounds = self.sequence(shell, 'ab', 'ab')
+            self.assertFalse([c for c in rounds[1] if ' route del ' in c or ' route add ' in c])
+            return [[c.split()[4] for c in calls if ' route replace ' in c] for calls in rounds]
+        for shell in self.each_shell():
+            there = 'metric 128 pref medium'
+            self.assertEqual(replaced(shell, f'{A} {A} {there}', f'{B} {B} {there}'), [[], []])
+            self.assertEqual(replaced(shell, f'{B} {B} {there}'), [[A], [A]])
+            # not as it is added here: through a gateway, or about to expire
+            self.assertEqual(replaced(shell, f'{A} {A} via fe80::1 {there}', f'{B} {B} metric 128 expires 60sec pref medium'),
+                             [[A, B], [A, B]])
 
     def test_remove_only_departed_prefix_and_do_not_repin_stale_neighbour(self):
         (self.tmp / 'lan').write_text('2001:db8::99 proto static\n2408:1:2:4::99 proto static\n')

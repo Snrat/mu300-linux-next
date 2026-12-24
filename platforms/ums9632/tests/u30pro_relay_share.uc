@@ -98,6 +98,7 @@ let env = { bus,
     lock: function(path, wait) { push(cmds, 'lock ' + path + (wait ? ' (wait)' : '')); return { close: () => push(cmds, 'unlock') }; },
     log: msg => null,
     timer,
+    stamp: () => '',
     listen: function(cb) { push(listeners, cb); return {}; },
     signal: (name, cb) => ({})
 };
@@ -108,7 +109,7 @@ let pending = () => filter(timers, t => t.active);
 let graces = () => length(filter(pending(), t => t.ms == share.GRACE));
 function settle() {
     for (let n = 0; n < 50; n++) {
-        let due = filter(pending(), t => t.ms != share.GRACE);
+        let due = filter(pending(), t => !(t.ms in [share.GRACE, share.CHECK]));
         if (!length(due)) return;
         due[0].active = false;
         due[0].cb();

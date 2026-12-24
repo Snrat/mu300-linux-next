@@ -40,14 +40,21 @@ function timer(ms, cb) {
 }
 function pending() { return filter(timers, t => t.active); }
 function fire(t) { check(t?.active, 'the timer is set'); t.cb(); check(!t.active, 'a timer that fired was cancelled (it would stay in memory)'); }
-// the decisions due now (and RETRY: the ones waiting for the lock), until none is left
+// the decisions due now (and RETRY: the ones waiting for the lock), until none is left (the next check, CHECK, is not one)
 function settle(retry) {
     for (let n = 0; n < 20; n++) {
-        let due = filter(pending(), t => t.ms != share.GRACE && (retry || t.ms != share.RETRY));
+        let due = filter(pending(), t => !(t.ms in [share.GRACE, share.CHECK]) && (retry || t.ms != share.RETRY));
         if (!length(due)) return;
         fire(due[0]);
     }
     check(false, 'decisions keep coming');
+}
+// the check for what no event tells: one is set at any time after a decision
+function tick() {
+    let t = filter(pending(), t => t.ms == share.CHECK);
+    eq(length(t), 1, 'one check set');
+    fire(t[0]);
+    settle();
 }
 function grace_timers() { return filter(pending(), t => t.ms == share.GRACE); }
 function zone_devices() {
@@ -108,6 +115,8 @@ let env = {
     },
     kernel: () => K,
     route4: () => route4,
+    stamp: () => join(' ', map([dir + '/config/dhcp', dir + '/config/firewall', UCI + '/dhcp', UCI + '/firewall'],
+                               function(f) { let s = fs.stat(f); return s ? `${s.inode}:${s.size}:${s.mtime}` : '-'; })),
     sysctl: function(dev, key, value) {
         let k = dev + '/' + key;
         if (value == null) return sysctls[k];
@@ -890,7 +899,7 @@ busy = true; calls = [];
 event(24, { family: 10, oif: 'wlan0', table: 254, dst: '2a0e:6::/64' });
 v6(true, '2a0e:6::', 30);
 settle();
-eq(map(pending(), t => t.ms), [share.RETRY], 'the lock busy: tried again');
+eq(map(filter(pending(), t => t.ms != share.CHECK), t => t.ms), [share.RETRY], 'the lock busy: tried again');
 check(index(calls, 'service set') < 0, 'nothing done without the lock');
 busy = false;
 settle(true);
@@ -1165,9 +1174,10 @@ for (let revert in [false, true]) {
     eq([st.last.share6, st.last.lan, record()?.ra], [false, 'pause', 'relay'], 'relayed, a ULA alone: paused');
     if (revert) fs.writefile(UCI + '/dhcp', '');
     c = committed(); c.set('dhcp', 'lan', 'ra', 'server'); c.set('dhcp', 'lan', 'ra_default', '1'); c.commit('dhcp');
-    // (the mode is the user's at once, but a commit is no event of the daemon's: the decision stands until the next one)
+    // (the mode is the user's at once, but a commit is no event of the daemon's: the decision stands until the next one
+    // or the check)
     settle(true);
-    eq([share.lan_mode(env), share.lan_prefix(env), st.last.lan, length(filter(pending(), t => t.ms != share.GRACE))],
+    eq([share.lan_mode(env), share.lan_prefix(env), st.last.lan, length(filter(pending(), t => !(t.ms in [share.GRACE, share.CHECK])))],
        ['server', true, 'pause', 0], 'LuCI\'s server during the pause: the user\'s mode, no decision before the next event');
     event(20, { family: 10, dev: 'wlan0', scope: 0, address: '2a0e:5::61/64' });
     settle();
@@ -1204,6 +1214,81 @@ for (let revert in [false, true]) {
     settle();
     eq([st.last.share6, st.last.lan, !!fs.access(dir + share.RECORD), ...map(['ra', 'ra_lifetime', share.MARK], k => committed().get('dhcp', 'lan', k)),
         length(staged() || [])], [true, 'resume', false, 'relay', null, null, 0], 'the Wi-Fi\'s IPv6: shared, the user\'s relay back');
+}
+
+// what no kernel event tells, found at the daemon's own check (until ndp-learn stopped rewriting the LAN's prefix route
+// every 10 s, those events hid that nothing else did)
+{
+    let Q = { ...P, station: null, lease: null, ipv6: (e, d, ahead) => false };
+    let set = (pkg, section, option, value) => { let c = committed(); c.set(pkg, section, option, value); c.commit(pkg); };
+    let lan = () => [st.last.lan, st.last.share6, share.held(env), shared().get('dhcp', 'lan', 'ra')];
+    function begin(ipv6) {
+        configure(); route4 = 'wlan0'; masq6 = true; refuse = false; timers = []; listeners = []; data = null;
+        fs.unlink(dir + P.state); fs.unlink(dir + share.RECORD);
+        K = { addrs: [], routes: [LAN6] }; v4(true); v6(ipv6, '2a0e:5::', 50);
+        st = share.watch(env, Q, 'wlan0');
+        settle();
+        // its own changes (a pause staged) are seen once, and once more; then a check runs nothing
+        tick(); tick(); cmds = []; calls = [];
+        tick();
+        eq([length(cmds), length(calls)], [0, 0], 'nothing changed: the check runs no command');
+    }
+    // the pause's staging replaced and committed from a shell: the clients would be back on the SIM's IPv6
+    begin(false);
+    eq(lan(), ['pause', false, true, 'server'], 'paused');
+    c = shared(); c.set('dhcp', 'lan', 'ra', 'relay'); c.commit('dhcp');
+    eq([share.held(env), shared().get('dhcp', 'lan', 'ra')], [false, 'relay'], 'uci commit dhcp with a relay of the user\'s: no pause');
+    tick();
+    eq([...lan(), share.lan_mode(env)], ['pause', false, true, 'server', 'relay'], 'paused again at the check, the user\'s relay kept');
+    // masq6 switched off: fw4 loads it only after the check that saw the commit
+    begin(true);
+    eq(lan(), ['resume', true, false, 'relay'], 'shared');
+    set('firewall', 'wan', 'masq6', '0');
+    tick();
+    eq(lan(), ['resume', true, false, 'relay'], 'committed, not loaded yet');
+    masq6 = false;
+    tick();
+    eq(lan(), ['pause', false, true, 'server'], 'fw4 without IPv6 NAT: paused at the next check');
+    // fw4 refuses the rules (a rule of the user's it cannot load), then takes them
+    begin(true);
+    refuse = true; v6(true, '2a0e:7::', 50);
+    event(24, { family: 10, oif: 'wlan0', table: 254, dst: '2a0e:7::/64' }); settle();
+    eq(lan(), ['pause', false, true, 'server'], 'the rules refused: paused');
+    // (more checks than its own pause causes: only the refused rules bring the later ones)
+    tick(); tick(); tick();
+    eq(lan(), ['pause', false, true, 'server'], 'tried again, still refused');
+    refuse = false;
+    tick();
+    eq([...lan(), index(set_of(P.set6), '2a0e:7::/64') >= 0], ['resume', true, false, 'relay', true], 'taken: shared again');
+    // the IPv4 lookup leads elsewhere without a route of the main table (a VPN's rule and table), and back
+    begin(false);
+    route4 = 'tun0';
+    tick();
+    eq(lan(), ['resume', false, false, 'relay'], 'another uplink has the IPv4: not paused');
+    route4 = 'wlan0';
+    tick();
+    eq(st.last.lan == 'pause' || length(grace_timers()) == 1, true, 'back: its time for IPv6, or paused');
+    for (let t in grace_timers()) fire(t);
+    settle();
+    eq(lan(), ['pause', false, true, 'server'], 'paused as before');
+    // a resume that could not commit the undo of a committed pause: tried again
+    c = shared(); c.load('dhcp'); c.commit('dhcp');
+    eq(committed().get('dhcp', 'lan', share.MARK) != null, true, 'the pause committed (uci commit dhcp)');
+    v6(true, '2a0e:5::', 50); refuse_commit = true;
+    event(20, { family: 10, dev: 'wlan0', scope: 0, address: '2a0e:5::61/64' }); settle();
+    tick(); tick(); tick();
+    check(st.last.lan == 'resume' && fs.access(dir + share.RECORD), 'the undo not committed: the record kept');
+    refuse_commit = false;
+    tick();
+    eq([...lan(), !!fs.access(dir + share.RECORD)], ['resume', true, false, 'relay', false], 'given back at the check');
+    // a LAN without RA has nothing to pause: no decision after decision
+    begin(true);
+    set('dhcp', 'lan', 'ra', 'disabled'); v6(false);
+    event(20, { family: 10, dev: 'wlan0', scope: 0, address: '2a0e:5::61/64' }); settle();
+    tick(); tick(); cmds = [];
+    tick();
+    eq([st.last.lan, length(cmds)], ['pause', 0], 'no RA on the LAN: nothing left undone');
+    configure(); fs.unlink(dir + share.RECORD); fs.unlink(dir + P.state);
 }
 
 // ---------------------------------------------------------------------------- a profile with its own IPv6 route

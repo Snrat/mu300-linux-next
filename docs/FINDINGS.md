@@ -803,7 +803,7 @@ rules, the IPv6 and the LAN's pause are one ucode module for MU300 and the U30 P
 (`openwrt/overlay/usr/share/ucode/mu300/uplink-share.uc`; `wifi-client` calls it through `mu300-uplink-share` at the
 steps of the join), with a daemon that runs as a procd instance of `mu300-wifi-client` while joined: it follows
 `wlan0`'s addresses and routes, and every IPv4 default route, from rtnetlink's events (a burst coalesced into one
-decision, no polling), with uloop timers as deadlines. It replaced the first version's `ip -6 monitor | while read`
+decision; what no event tells it compares itself, below), with uloop timers as deadlines. It replaced the first version's `ip -6 monitor | while read`
 shell watcher, which ran a full locked `wifi-client` per line (6 for one RA, 2 for each refresh) and whose
 `sleep`-and-deadline could end a later link's time for IPv6 early.
 
@@ -940,6 +940,14 @@ shell watcher, which ran a full locked `wifi-client` per line (6 for one RA, 2 f
   prefix route, which deleting the address left behind (a SLAAC address is not permanent): it kept the joined
   network's /64 routed to the dead `wlan0` for its valid lifetime, also after a disconnect, and in the next network's
   deny set.
+* **What no event tells.** The daemon decides on the kernel's address and route events. Three things change without one:
+  uci's files (`uci commit` from a shell says nothing to anybody, and `fw4` loads what LuCI committed only afterwards),
+  the uplink the IPv4 lookup reaches when a rule or another table moves it (a VPN), and a firewall that refused the
+  rules and would take them now. Until 2026-12-25 `ndp-learn` hid this: it rewrote the LAN's /64 every 10 s, each time an
+  event. Now it writes the route only when it is missing, and the daemon compares those three itself every 15 s while a
+  Wi-Fi uplink is joined (the files' inode, size and time and one route lookup, no command), and decides when something
+  differs. Found by the review of the `ndp-learn` change: a pause undone by `uci set dhcp.lan.ra=relay; uci commit dhcp`
+  was staged again after 8 s before it, never after it, with the clients' IPv6 on the SIM meanwhile.
 * **The LAN's prefix.** Relayed (`dhcp.lan.ra` relay, the default; hybrid resolves to it), the LAN's IPv6 addresses
   are the carrier's /64: with mobile data off, down or IPv4-only the LAN has no IPv6 to send through the Wi-Fi either.
   `wifi-client status` says so ("the LAN has no IPv6 prefix") rather than that the clients share it, and while the

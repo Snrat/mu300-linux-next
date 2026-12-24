@@ -33,6 +33,26 @@ ip -6 route get 2408:1:2:4::123 | grep -q 'dev br-lan'
 ip -6 route get 2001:db8::99 | grep -q 'dev br-lan'
 ip -6 route get 2408:1:2:4::99 | grep -q 'dev br-lan'
 
+# Rounds that find their routes announce nothing: no event from the kernel, and the same routes afterwards.
+before=$(ip -6 route show table all)
+ip -6 monitor route > /tmp/ndp-route-events & monitor=$!
+sleep 1
+learn_once; learn_once; learn_once
+sleep 1
+[ "$(ip -6 route show table all)" = "$before" ]
+[ ! -s /tmp/ndp-route-events ] || { cat /tmp/ndp-route-events >&2; exit 1; }
+# A copy of the /64 in another table does not stand in for the one the LAN needs.
+ip -6 route add 2408:1:2:4::/64 dev br-lan metric 128 table 354
+ip -6 route del 2408:1:2:4::/64 dev br-lan metric 128
+learn_once
+ip -6 route show 2408:1:2:4::/64 dev br-lan table main | grep -q 'metric 128'
+ip -6 route flush table 354
+# One about to expire is made permanent.
+ip -6 route replace 2408:1:2:4::/64 dev br-lan metric 128 expires 60
+learn_once
+if ip -6 route show 2408:1:2:4::/64 dev br-lan | grep -q expires; then exit 1; fi
+kill "$monitor"
+
 # Missing route is repaired next round, without reannouncing or losing the other.
 ip -6 route del 2408:1:2:4::/64 dev br-lan metric 128
 learn_once
@@ -43,7 +63,7 @@ ip -6 route get 2408:1:2:4::123 | grep -q 'dev br-lan'
 ip -6 addr del 2001:db8::1/64 dev sipa_eth0
 learn_once
 [ "$ra_calls" = 1 ]
-! ip -6 route show dev br-lan | grep -q '2001:db8:'
+if ip -6 route show dev br-lan | grep -q '2001:db8:'; then exit 1; fi
 ip -6 route get 2408:1:2:4::99 | grep -q 'dev br-lan'
 learn_once
 learn_once
@@ -53,7 +73,7 @@ learn_once
 # Transient loss and return of the same /64 never sends a withdrawal.
 ip -6 addr del 2408:1:2:4::1/64 dev sipa_eth0
 learn_once
-! ip -6 route show dev br-lan | grep -q '2408:1:2:4:'
+if ip -6 route show dev br-lan | grep -q '2408:1:2:4:'; then exit 1; fi
 ip -6 addr add 2408:1:2:4::1/64 dev sipa_eth0 nodad noprefixroute
 learn_once
 [ "$ra_calls" = 3 ]
