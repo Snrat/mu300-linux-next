@@ -6,12 +6,16 @@ mkdir -p "$base/root/sys/class/power_supply/battery" "$base/root/proc/sys/kernel
 printf Battery > "$base/root/sys/class/power_supply/battery/type"
 printf timer-test > "$base/root/proc/sys/kernel/random/boot_id"
 ln -s /proc/uptime "$base/root/proc/uptime"
-cp /policy/wifi-sleep /policy/wifi-sleep.uc /policy/wifi-sleep-input.uc "$base/policy/"
+sed 's/^const LEAVE=60000;/const LEAVE=5000;/' /policy/wifi-sleep > "$base/policy/wifi-sleep"
+grep -q '^const LEAVE=5000;' "$base/policy/wifi-sleep"
+cp /policy/wifi-sleep.uc /policy/wifi-sleep-input.uc "$base/policy/"
 # Speed up only this private test copy. Production keeps the full minute.
-sed -i 's/now+delay\*60/now+delay*0.2/' "$base/policy/wifi-sleep.uc"
+sed -i 's/now+delay\*60/now+delay*0.2/; s/since+delay\*60/since+delay*0.1/' "$base/policy/wifi-sleep.uc"
+printf '#!/bin/sh\necho off >> %s/off\n' "$base" > "$base/poweroff"; chmod +x "$base/poweroff"
 cat > "$base/config/unisoc_modem" <<'EOF'
 config core main
  option wifi_sleep_minutes 5
+ option standby_poweroff_minutes 0
 EOF
 cat > "$base/config/wireless" <<'EOF'
 config wifi-device radio0
@@ -20,7 +24,7 @@ config wifi-iface ap
  option device radio0
  option mode ap
 EOF
-export WIFI_SLEEP_ROOT="$base/root" WIFI_SLEEP_CONFIG="$base/config" WIFI_SLEEP_RUN="$base/run"
+export WIFI_SLEEP_ROOT="$base/root" WIFI_SLEEP_CONFIG="$base/config" WIFI_SLEEP_RUN="$base/run" WIFI_SLEEP_POWEROFF="$base/poweroff"
 ubusd > "$base/bus.log" 2>&1 & bus=$!
 trap 'kill ${daemon:-} ${fixture:-} "$bus" 2>/dev/null || true' EXIT
 sleep 1
@@ -70,5 +74,29 @@ printf 0 > "$base/root/sys/class/power_supply/usb/online"
 ubus send unisoc.wifi-power '{}'
 sleep 3
 check sleeping true
+# The power-off's own timer: cancelled by a wake, fresh for the next standby, and nothing but the clock fires it.
+[ ! -e "$base/off" ]
+ubus call unisoc.wifi-sleep set '{"poweroff":30}' >/dev/null
+wake
+sleep 2
+check sleeping true
+check off_reason standby
+[ ! -e "$base/off" ]
+wake
+sleep 2
+check sleeping true
+[ ! -e "$base/off" ]
+sleep 4
+[ "$(cat "$base/off")" = off ]
+# The command was taken, but no shutdown came: told, and keys and the next wait work again.
+wake
+check sleeping true
+sleep 5
+check error poweroff_failed
+check sleeping true
+wake
+check sleeping false
+sleep 6
+[ "$(wc -l < "$base/off")" = 2 ]
 cat "$base/daemon.log"
 echo 'PASS real uloop expiry after startup, wake, clients, settings and power cancellation; no deadline refresh'

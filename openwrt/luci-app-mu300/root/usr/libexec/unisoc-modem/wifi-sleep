@@ -2,6 +2,7 @@
 // Hostapd/netifd notifications and one idle deadline; no periodic sampler.
 import * as fs from 'fs';
 import * as uloop from 'uloop';
+import * as socket from 'socket';
 import { cursor } from 'uci';
 import { connect, error as bus_error } from 'ubus';
 import * as policy from './wifi-sleep.uc';
@@ -31,9 +32,13 @@ if (ARGV[0]!='daemon') {
     if (!supported()) {print('{"ok":true,"supported":false}\n');exit(0);}
     let action=ARGV[0] || 'get', args={};
     if (action=='set') {
-        let n=policy.minutes(ARGV[1]);
-        if (ARGV[1]==null || n==null) {print('{"ok":false,"error":"invalid_timeout"}\n');exit(1);}
-        args.minutes=n;
+        // set MINUTES [POWER-OFF MINUTES [LOW BATTERY 0|1]]; an empty one stays as it is
+        if (length(ARGV[1])) args.minutes=policy.minutes(ARGV[1]);
+        if (length(ARGV[2])) args.poweroff=policy.off_minutes(ARGV[2]);
+        if (length(ARGV[3])) args.low=ARGV[3] in ['0','1'] ? ARGV[3]=='1' : null;
+        if (!length(args) || length(filter(values(args),v=>v==null))) {
+            print('{"ok":false,"error":"invalid_timeout"}\n');exit(1);
+        }
     }
     let result=bus?.call(OBJECT,action,args);
     if (result==null) result={ok:false,supported:true,error:'service_unavailable'};
@@ -49,6 +54,9 @@ const boot=read('/proc/sys/kernel/random/boot_id');
 let owner=null, due=null, state={reason:'unknown',radios:[],clients:0}, delay=10, error=null;
 let object, idle_timer, refresh_timer, wake_timer;
 let powered=null;
+// Standby: the hotspot sleeps and nobody has come back. off: when the device switches itself off, and why.
+const LAST='/etc/unisoc-standby.json', POWEROFF=getenv('WIFI_SLEEP_POWEROFF') || '/sbin/poweroff';
+let off_delay=120, off_low=true, off=null, off_timer, leaving=null;
 function now() { return +split(read('/proc/uptime'),' ')[0]; }
 function external_power() {
     let supplies=[], source=false;
@@ -62,15 +70,64 @@ function external_power() {
     }
     return policy.external_power(supplies,source);
 }
+function capacity() {
+    for (let path in fs.glob(ROOT+'/sys/class/power_supply/*/type') || []) {
+        let base=substr(fs.dirname(path),length(ROOT));
+        if (read(base+'/type')!='Battery' || read(base+'/scope')=='Device') continue;   // Device: a keyboard's own
+        let percent=policy.percent(read(base+'/capacity'));
+        if (percent!=null) return percent;
+    }
+    return null;
+}
+function setting(path) {try {return json(fs.readfile(ROOT+path) || 'null');} catch(e) {return null;}}
+// hci0 stays when Bluetooth is switched off: only the Bluetooth service knows. One that does not answer may be at work.
+function bluetooth_on() {
+    if (!fs.glob(ROOT+'/sys/class/bluetooth/hci*')?.[0]) return false;
+    let service=socket.connect({path:ROOT+'/run/unisoc-bluetooth/control.sock'},null,null,1000), text='';
+    if (!service) return false;
+    service.send('{"action":"status"}\n',socket.MSG_NOSIGNAL);
+    while (index(text,'\n')<0) {
+        if (!filter(socket.poll(1000,[service,socket.POLLIN]) || [],p=>p[1])[0]) break;
+        let part=service.recv(16384,socket.MSG_DONTWAIT);
+        if (!length(part)) break;
+        text+=part;
+    }
+    service.close();
+    try {return !(json(text).power_state in ['off','failed','unavailable']);} catch(e) {return true;}
+}
+// What the user has set up to work with nobody on the hotspot: it keeps the device on.
+function wanted_on() {
+    let base='/etc/unisoc-modem/forward/', sims=read(base+'mode')=='per_sim';
+    for (let name in sims ? ['config.sim0.json','config.sim1.json'] : ['config.json']) {
+        let on=setting(base+name)?.enabled;
+        if (on===true || on==1) return 'forward';
+    }
+    if (setting('/etc/unisoc-bluetooth/config.json')?.gateway?.enabled===true && bluetooth_on()) return 'bluetooth';
+    return null;
+}
+// Asked when the device is about to switch itself off, never sampled.
+function in_use() {
+    if (external_power()) return 'power';
+    if (fs.glob(ROOT+'/sys/bus/usb/devices/[0-9]*-[1-9]*')?.[0]) return 'usb';      // 1-0:1.0 is the root hub itself
+    if (fs.glob(ROOT+'/sys/class/bluetooth/hci*:*')?.[0]) return 'bluetooth';       // hci0:11: a connected device
+    for (let path in fs.glob(ROOT+'/proc/[0-9]*/cmdline') || []) {
+        let line=fs.readfile(path) || '';
+        for (let name in ['fusion-update','fusion_update','mu300-update','mu300-ext','mu300-user-packages']) if (index(line,name)>=0) return 'update';
+        if (length(line) && fs.basename(split(line,'\x00')[0])=='apk') return 'update';
+    }
+    return wanted_on();
+}
 function configuration() {
     let c=cursor(CONFIG), radios=[],ifaces=[];
     c.foreach('wireless','wifi-device',r=>push(radios,{name:r['.name'],disabled:r.disabled}));
     c.foreach('wireless','wifi-iface',r=>push(ifaces,{name:r['.name'],device:r.device,mode:r.mode,disabled:r.disabled}));
     return {c,radios,ifaces,signature:sprintf('%J',[radios,ifaces])};
 }
+function disarm() {off=null;off_timer?.cancel();off_timer=null;}
 // sleep.json exists exactly while owner is set. mu300-sysd's wifi_asleep() reads it (path, boot and radios) on a key
 // line, before that key's wake: keep them in step.
 function persist() {
+    if (!owner) disarm();
     if (owner) {
         if (!fs.writefile(RUN+'/sleep.json.tmp',sprintf('%J',owner)) || !fs.rename(RUN+'/sleep.json.tmp',RUN+'/sleep.json'))
             return false;
@@ -81,16 +138,54 @@ function call(method,radio) {
     bus.call('network.wireless',method,{device:radio});
     return !bus_error(true);
 }
+let last=setting(LAST);
 function status() {
     return {ok:true,supported:true,minutes:delay,sleeping:owner!=null,
         state:owner?'sleeping':state.reason,clients:state.clients,
-        remaining:due==null?null:max(0,int(due-now())),error};
+        remaining:due==null?null:max(0,int(due-now())),
+        poweroff:off_delay,low:off_low,off_in:off?max(0,int(off.at-now())):null,off_reason:off?.reason,
+        kept:wanted_on(),last,error};
 }
 function changed() {
     let data=status(); object?.notify('update',data);bus.event(OBJECT,data);
 }
 function cancel() {due=null;idle_timer?.cancel();idle_timer=null;}
+// (Re)starts the wait from what is known now: the settings, how long the hotspot has slept, the battery.
+let switch_off, schedule;
+const LEAVE=60000;
+function arm() {
+    disarm();
+    if (leaving) return;
+    off=policy.power_off(owner.since,off_delay,off_low,capacity());
+    if (off) off_timer=uloop.timer(max(1000,int((off.at-now())*1000)),()=>switch_off());
+}
+function stay(reason) { // a whole wait more
+    warn(sprintf('wifi-sleep: standby, but the device stays on: %s\n',reason));   // unbuffered
+    owner.since=now();persist();arm();changed();
+}
+function still_here() {
+    leaving.cancel();leaving=null;
+    last=null;fs.unlink(ROOT+LAST);error='poweroff_failed';
+    if (owner) stay(error);else {schedule();changed();}
+}
+switch_off=function() {
+    arm();
+    if (!off || off.at>now()) return;
+    let use=in_use();
+    if (use) return stay(use);
+    let slept=int((now()-owner.since)/60);
+    last={time:time(),reason:off.reason,capacity:capacity()};
+    // From here on nothing brings the hotspot back. The shutdown ends this service first, within seconds; should it not
+    // come, the device is in use again.
+    leaving=uloop.timer(LEAVE,()=>still_here());disarm();
+    fs.writefile(ROOT+LAST,sprintf('%J\n',last));
+    warn(sprintf('wifi-sleep: switching off (%s) after %d minutes of standby, battery %s %%\n',last.reason,slept,last.capacity ?? '?'));
+    changed();
+    // procd stops the services and unmounts, as for the battery guard
+    if (system(POWEROFF)!=0) still_here();
+};
 function wake() {
+    if (leaving) return false;
     cancel();
     if (!owner) {error=null;return true;}
     let cfg=configuration(), failed=[];
@@ -99,7 +194,7 @@ function wake() {
         let r=filter(cfg.radios,r=>r.name==radio && r.disabled!='1')[0];
         if (r && filter(cfg.ifaces,i=>i.device==radio && i.mode=='ap' && i.disabled!='1')[0] && !call('up',radio)) push(failed,radio);
     }
-    if (length(failed)) {owner.radios=failed;persist();error='wake_failed';changed();return false;}
+    if (length(failed)) {owner.radios=failed;owner.since=now();persist();arm();error='wake_failed';changed();return false;}
     owner=null;persist();error=null;return true;
 }
 function counts(runtime) {
@@ -116,6 +211,8 @@ function refresh() {
     let cfg=configuration(), n=policy.minutes(cfg.c.get('unisoc_modem','main','wifi_sleep_minutes'));
     delay=n ?? 10;
     if(delay!=old_delay)cancel();
+    off_delay=policy.off_minutes(cfg.c.get('unisoc_modem','main','standby_poweroff_minutes')) ?? 120;
+    off_low=cfg.c.get('unisoc_modem','main','standby_low_battery')!=='0';
     let runtime=bus.call('network.wireless','status',{});
     let next=policy.inspect(cfg.radios,cfg.ifaces,runtime,counts(runtime));
     if (fs.stat('/run/unisoc-modem-hotspot.lock')) next.reason='pending';
@@ -129,7 +226,7 @@ function refresh() {
         // An external wifi reload/up has superseded our transient down.
         if (filter(owner.radios,r=>runtime?.[r]?.up===true && !runtime[r].pending)[0]) {
             owner=null;persist();
-        } else {cancel();return;}
+        } else {cancel();arm();return;}
     }
     due=policy.deadline(due,state,now(),delay);
     // cancel() releases the ucode timer's callback; reschedule a fresh timer.
@@ -137,7 +234,7 @@ function refresh() {
     if (due!=null && due>now()) idle_timer=uloop.timer(max(1,int((due-now())*1000)),refresh);
     else if (due!=null) {
         // Re-read all BSS client lists at the deadline, never trust a cached zero.
-        owner={boot,radios:state.radios,signature:cfg.signature};
+        owner={boot,radios:state.radios,signature:cfg.signature,since:now()};
         if (!persist()) {owner=null;error='state_write_failed';cancel();changed();return;}
         let down=[];
         for (let radio in owner.radios) {
@@ -146,16 +243,16 @@ function refresh() {
             }
             push(down,radio);
         }
-        cancel();error=null;
+        cancel();error=null;arm();
     }
     if (previous!=sprintf('%J',[state,delay,owner,error])) changed();
 }
-function schedule() {refresh_timer.set(40);}
+schedule=function() {refresh_timer.set(40);};
 function request_wake() {
     // Screen-on, unlock and key events may describe the same interaction.
     // One queued wake owns netifd; notifications after recovery are no-ops.
-    if (wake_timer) return;
-    cancel(); // A wake arriving at the idle deadline must win before dispatch.
+    if (wake_timer || leaving) return;
+    cancel();disarm(); // A wake arriving at either deadline must win before dispatch.
     wake_timer=uloop.timer(40,()=>{
         wake_timer.cancel();wake_timer=null; // ucode keeps a fired timer until cancel().
         wake();schedule();changed();
@@ -164,14 +261,19 @@ function request_wake() {
 refresh_timer=uloop.timer(-1,refresh);
 object=bus.publish(OBJECT,{
     get:{call:()=>status()},
-    set:{args:{minutes:0},call:req=>{
-        let msg=req.args || {};
-        let n=policy.minutes(msg.minutes);
-        if (msg.minutes==null || n==null) return {ok:false,error:'invalid_timeout'};
+    set:{args:{minutes:0,poweroff:0,low:false},call:req=>{
+        // what is not named stays: the U30 Pro's screen sets the minutes only
+        let msg=req.args || {}, n=policy.minutes(msg.minutes), o=policy.off_minutes(msg.poweroff), wanted={};
+        if (n==null || o==null) return {ok:false,error:'invalid_timeout'};
+        if (msg.minutes!=null) wanted.wifi_sleep_minutes=''+n;
+        if (msg.poweroff!=null) wanted.standby_poweroff_minutes=''+o;
+        if (msg.low!=null) wanted.standby_low_battery=msg.low ? '1' : '0';
+        if (!length(wanted)) return {ok:false,error:'invalid_timeout'};
         let c=cursor(CONFIG);
-        if (!c.set('unisoc_modem','main','wifi_sleep_minutes',''+n) || !c.commit('unisoc_modem')) return {ok:false,error:'save_failed'};
-        cancel();delay=n;error=null;
-        if (!n && !wake()) return status();
+        for (let option,value in wanted) if (!c.set('unisoc_modem','main',option,value)) return {ok:false,error:'save_failed'};
+        if (!c.commit('unisoc_modem')) return {ok:false,error:'save_failed'};
+        error=null;
+        if (msg.minutes!=null) {cancel();delay=n;if (!n && !wake()) return status();}
         refresh();changed();return status();
     }},
     wake:{call:()=>{let ok=wake();schedule();changed();return {ok};}},
@@ -185,6 +287,7 @@ const topology=bus.listener('ubus.object.*',(event,msg)=>{if(msg?.path=='network
 const network=bus.listener('network.*',schedule);
 const power=bus.listener('unisoc.wifi-power',()=>{
     let next=external_power();
+    if (owner && !leaving) arm(); // the battery may be low by now
     if (next===powered) return; // Fuel-gauge updates must not query hostapd.
     powered=next;cancel();schedule();
 });

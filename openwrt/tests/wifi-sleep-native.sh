@@ -18,7 +18,8 @@ config wifi-iface ap
  option ssid preserved-name
  option key preserved-password
 EOF
-export WIFI_SLEEP_ROOT="$base/root" WIFI_SLEEP_CONFIG="$base/config" WIFI_SLEEP_RUN="$base/run"
+# the service switches this container's stand-in off, never the machine
+export WIFI_SLEEP_ROOT="$base/root" WIFI_SLEEP_CONFIG="$base/config" WIFI_SLEEP_RUN="$base/run" WIFI_SLEEP_POWEROFF="$base/poweroff"
 ubusd > "$base/bus.log" 2>&1 & bus=$!
 trap 'kill ${daemon:-} ${fixture:-} "$bus" 2>/dev/null || true' EXIT
 sleep 1
@@ -35,6 +36,7 @@ start
 if [ "${WIFI_SLEEP_TEST_CASE:-}" = wake-events ]; then . /tests/wifi-sleep-wake-events.sh; exit 0; fi
 if [ "${WIFI_SLEEP_TEST_CASE:-}" = faults ]; then . /tests/wifi-sleep-faults.sh; exit 0; fi
 if [ "${WIFI_SLEEP_TEST_CASE:-}" = stress ]; then . /tests/wifi-sleep-stress.sh; exit 0; fi
+if [ "${WIFI_SLEEP_TEST_CASE:-}" = standby ]; then . /tests/wifi-sleep-standby.sh; exit 0; fi
 if [ "${WIFI_SLEEP_TEST_CASE:-}" = power ]; then . /tests/wifi-sleep-power.sh; exit 0; fi
 check state idle
 check remaining 300

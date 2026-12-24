@@ -9,6 +9,26 @@ export function minutes(value) {
     return int(value);
 };
 
+// How long the hotspot has slept when the device switches itself off; 0: never.
+export const off_choices = [30, 60, 120, 240, 480, 0];
+export function off_minutes(value) {
+    if (value == null || value === '') return 120;
+    if (!whole(''+value, /^(0|30|60|120|240|480)$/)) return null;
+    return int(value);
+};
+
+// In standby a battery below this many percent is reason enough, but not within the first minutes: whoever comes back
+// then still wakes the hotspot with a key.
+export const low_battery = 15;
+export function percent(value) { return whole(value, /^(0|[1-9][0-9]?|100)$/) ? int(value) : null; };
+const LOW_WAIT = 600;
+export function power_off(since, delay, low, capacity) {
+    let off = delay ? { at: since+delay*60, reason: 'standby' } : null;
+    if (low && capacity != null && capacity < low_battery && (!off || since+LOW_WAIT < off.at))
+        off = { at: since+LOW_WAIT, reason: 'low_battery' };
+    return off;
+};
+
 // Sleep whole radios only after every enabled BSS has a known client count.
 // An enabled station is an uplink even while reconnecting: never interrupt it.
 export function inspect(radios, ifaces, runtime, counts) {

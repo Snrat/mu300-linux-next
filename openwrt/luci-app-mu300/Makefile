@@ -14,7 +14,7 @@ define Package/luci-app-mu300
   CATEGORY:=LuCI
   SUBMENU:=3. Applications
   TITLE:=Unisoc modem control center
-  DEPENDS:=+python3 +python3-openssl +lpac +luci-base +firewall4 +nftables-json +flock +rpcd +rpcd-mod-ucode +jsonfilter +curl +ca-bundle +openssl-util +msmtp +ucode +ucode-mod-fs +ucode-mod-ubus +ucode-mod-uci +ucode-mod-uloop +ucode-mod-nl80211 +ucode-mod-rtnl
+  DEPENDS:=+python3 +python3-openssl +lpac +luci-base +firewall4 +nftables-json +flock +rpcd +rpcd-mod-ucode +jsonfilter +curl +ca-bundle +openssl-util +msmtp +ucode +ucode-mod-fs +ucode-mod-ubus +ucode-mod-uci +ucode-mod-uloop +ucode-mod-socket +ucode-mod-nl80211 +ucode-mod-rtnl
 endef
 
 define Package/luci-app-mu300/description

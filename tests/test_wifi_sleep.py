@@ -66,6 +66,9 @@ class Service(unittest.TestCase):
     def test_input_power_keeps_the_hotspot_awake(self):
         self.run_in(script='wifi-sleep-native.sh', case='power')
 
+    def test_the_device_switches_itself_off_in_standby(self):
+        self.assertIn('PASS standby', self.run_in(script='wifi-sleep-native.sh', case='standby'))
+
     def test_faults_concurrency_and_rpc(self):
         self.run_in(script='wifi-sleep-native.sh', case='faults')
 
@@ -150,11 +153,29 @@ class Delivery(unittest.TestCase):
         page = (APP / 'htdocs/luci-static/resources/mu300/wifi-sleep.js').read_text(encoding='utf-8')
         self.assertIn("[10,'10 分钟（默认）']", page)
 
+    def test_standby_defaults_are_the_same_everywhere(self):
+        # the user's choice of 2026-12-25: off after two hours of standby, early below 15 %, both can be switched off
+        config = self.text('openwrt/luci-app-mu300/root/etc/config/unisoc_modem')
+        self.assertIn("option standby_poweroff_minutes '120'", config)
+        self.assertIn("option standby_low_battery '1'", config)
+        policy = (LIBEXEC / 'unisoc-modem/wifi-sleep.uc').read_text(encoding='utf-8')
+        self.assertIn('export const low_battery = 15;', policy)
+        times = [int(n) for n in re.search(r'off_choices = \[(.*?)\]', policy)[1].split(',')]
+        page = (APP / 'htdocs/luci-static/resources/mu300/wifi-sleep.js').read_text(encoding='utf-8')
+        offered = re.search(r"\[\[30,.*?\]\]", page)[0]
+        self.assertEqual([int(n) for n in re.findall(r'\[(\d+),', offered)], [n for n in times if n], 'the page offers what the service takes')
+        self.assertIn("[120,'2 小时（默认）']", offered)
+        self.assertIn('低于 15%', page)
+        # the test containers and hosts are never switched off: only the service's default names the real command
+        self.assertIn("getenv('WIFI_SLEEP_POWEROFF') || '/sbin/poweroff'", SERVICE.read_text(encoding='utf-8'))
+        for script in ('native', 'timers'):
+            self.assertIn('WIFI_SLEEP_POWEROFF="$base/poweroff"', self.text(f'openwrt/tests/wifi-sleep-{script}.sh'))
+
     def test_rpc_page_and_acl(self):
         dash = self.text('openwrt/luci-app-mu300/root/usr/libexec/rpcd/mu300dash')
         self.assertIn('"wifi_sleep_get": { },', dash)
-        self.assertIn('"wifi_sleep_set": { "minutes": "String" },', dash)
-        self.assertIn('wifi_sleep_set) ucode "$DASH/wifi-sleep" set "$(inp \'@.minutes\')" ;;', dash)
+        self.assertIn('"wifi_sleep_set": { "minutes": "String", "poweroff": "String", "low": "String" },', dash)
+        self.assertIn('wifi_sleep_set) ucode "$DASH/wifi-sleep" set "$(inp \'@.minutes\')" "$(inp \'@.poweroff\')" "$(inp \'@.low\')" ;;', dash)
         acl = self.text('openwrt/luci-app-mu300/root/usr/share/rpcd/acl.d/luci-app-mu300.json')
         self.assertIn('"wifi_sleep_get"', acl)
         device = self.text('openwrt/luci-app-mu300/htdocs/luci-static/resources/view/mu300/device.js')
