@@ -127,12 +127,12 @@ echo "== 6 the limited lane"
 ck "dora c2" 303 "$(signin c2 dora)"
 ck "lanes" "1 1" "$(fp status | jf '@.lanes.fast') $(fp status | jf '@.lanes.limited')"
 ck "its download has a queue at the pace of 40 Mbit/s" "^1 5000000 fq_codel" "$(queues)"
-again() { x inet awk '/^Tcp: [0-9]/ {print $12, $13}' /proc/net/snmp; }
-a=$(again); m=$(mbit c2 down 6); a=$(echo "$a $(again)" | awk '{print int(($4-$2)*1000/($3-$1+1))}')
+out() { x inet cat /sys/class/net/inet0/statistics/tx_bytes; }
+a=$(out) b=$(rx c2); m=$(mbit c2 down 6); sleep 1; a=$(( $(out)-a )); b=$(( $(rx c2)-b ))
 ck "down limited to 40" "^(3[4-9]|4[01])\." "$m"
 ck "by the queue, not by the backstop above it" "^1 5000000 fq_codel [0-9]{4,}" "$(queues)"
 # what is thrown away here has crossed the mobile network already
-ck "and next to nothing of it is sent twice (per mille)" "^1?[0-9]$" "$a"
+ck "and it takes next to nothing more than arrives (per mille)" "^(-?[0-9]|1[0-9]) of [0-9]{8}" "$(( (a-b)*1000/a )) of $a"
 ck "up not limited" "^[0-9]{3}" "$(mbit c2 up 3)"; echo "c1 beside it: $(mbit c1 down 3)"
 fp sessions | jf '@.sessions[@.name="dora"]'
 ck "disconnected from LuCI" '"ok": true' "$(fp disconnect '{"mac":"4e:00:00:00:00:02"}')"
