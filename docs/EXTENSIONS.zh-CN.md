@@ -339,7 +339,7 @@ python3 tools/build-extension.py openclash --workspace WS --output release/exten
 
 ## 上网认证（2026-12-23）
 
-扩展 `fusion-portal`（页面上叫“上网认证”，1.0.0-5 于 2026-12-24 发布）让热点上的设备先登录再上网，功能、接口、限制和测试见[上网认证扩展](PORTAL-EXTENSION.zh-CN.md)。
+扩展 `fusion-portal`（页面上叫“上网认证”，1.0.0-5 于 2026-12-24 发布，1.0.0-6 于 2026-12-26 发布）让热点上的设备先登录再上网，功能、接口、限制和测试见[上网认证扩展](PORTAL-EXTENSION.zh-CN.md)。
 它和前四个扩展不同的地方：
 
 - **没有互斥组**：清单里不写 `group`，设备网页、`mu300-ext` 和电脑安装器都把它当作可以和任何扩展同时安装。它的规则在 `bridge` 表里，
