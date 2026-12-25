@@ -9,9 +9,9 @@
 
 | 仓库 | 提交 | 复查日期 | Release | PR 到 | Issue 到 | 报告 |
 | --- | --- | --- | --- | --- | --- | --- |
-| [dikeckaan/mu300-linux](https://github.com/dikeckaan/mu300-linux) | [02d24d7111](https://github.com/dikeckaan/mu300-linux/commit/02d24d7111ad3f410e63e409b8fe5386b22cb215) | 2026-12-25 | v2026.12.21.1 | #618 | #617 | `work/upstream-review-1224/REPORT.zh-CN.md` |
+| [dikeckaan/mu300-linux](https://github.com/dikeckaan/mu300-linux) | [02d24d7111](https://github.com/dikeckaan/mu300-linux/commit/02d24d7111ad3f410e63e409b8fe5386b22cb215) | 2026-12-25 | v2026.12.21.1 | #619 | #619 | `work/upstream-review-1224/REPORT.zh-CN.md` |
 | [dikeckaan/mu5358-linux](https://github.com/dikeckaan/mu5358-linux) | [1820c8bc32](https://github.com/dikeckaan/mu5358-linux/commit/1820c8bc32afd9814302cc34d5ffb2a0da1db6ab) | 2026-12-25 | v2026.11.03.2 | #2 | #4 | `work/upstream-review-1224/REPORT.zh-CN.md` |
-| [kanoqwq/mu300-linux](https://github.com/kanoqwq/mu300-linux) | [b9c7c6cdca](https://github.com/kanoqwq/mu300-linux/commit/b9c7c6cdca6a8d4ad9eab7c88e02e51d0b416a4c) | 2026-12-25 | — | #30 | — | `work/upstream-review-1224/REPORT.zh-CN.md` |
+| [kanoqwq/mu300-linux](https://github.com/kanoqwq/mu300-linux) | [b9c7c6cdca](https://github.com/kanoqwq/mu300-linux/commit/b9c7c6cdca6a8d4ad9eab7c88e02e51d0b416a4c) | 2026-12-25 | — | #33 | — | `work/upstream-review-1224/REPORT.zh-CN.md` |
 | [kanoqwq/u30pro_openwrt](https://github.com/kanoqwq/u30pro_openwrt) | [8e41ebce47](https://github.com/kanoqwq/u30pro_openwrt/commit/8e41ebce47a01c228efbe6c4c3700e92633f3166) | 2026-12-25 | build-tools-78cfdd3 | #27 | #27 | `work/upstream-review-1224/REPORT.zh-CN.md` |
 | [kanoqwq/openwrt-tools](https://github.com/kanoqwq/openwrt-tools) | [117e6b716c](https://github.com/kanoqwq/openwrt-tools/commit/117e6b716c015f7a910f44e09885d2c30627b4f8) | 2026-12-25 | build-tools-e59c3f3 | #8 | #8 | `work/upstream-review-1224/REPORT.zh-CN.md` |
 
@@ -192,7 +192,7 @@
 
 按结论分组，待决定和观察排在前面。
 
-共 350 条：待决定 30, 观察 61, 改写后采用 68, 直接采用 14, 不采用 177。
+共 355 条：待决定 30, 观察 66, 改写后采用 68, 直接采用 14, 不采用 177。
 
 ### 待决定（`pending`）
 
@@ -253,6 +253,7 @@
 | dikeckaan/mu300-linux | PR | [#601](https://github.com/dikeckaan/mu300-linux/pull/601) | Every release publishes a module build kit per kernel, checked against its bundle | — | — | 2026-12-22：给外部模块用的编译包。目前没有人要，扩展包也不带树外模块 |
 | dikeckaan/mu300-linux | PR | [#614](https://github.com/dikeckaan/mu300-linux/pull/614) | OpenWrt: the LAN keeps its DHCP after a power cut on the first boot, and beside a static lease at the USB host's address | `c05ee3aaf`、`14a4723cf`、`openwrt/overlay/lib/preinit/81_mu300_board_json`、`openwrt/overlay/etc/uci-defaults/90-mu300`、`rootfs/overlay/opt/mu300/bin/openwrt-board-check` | — | 我们提交的 PR（2026-12-22）：首次开机断电后 board.json 为空、用户的静态租约占了 .200，两种都会让局域网没有 DHCP；另在首次安装时显式打开 DHCPv4、DHCPv6 和 RA，对 #613 的新装和复位也有用。他的测试 154 项全过，6 项新测试在旧脚本上失败；断电是用我们的镜像在模拟器里测的，没有上机 |
 | dikeckaan/mu300-linux | PR | [#615](https://github.com/dikeckaan/mu300-linux/pull/615) | U30 Air: a cold battery charges with less current, as in ZTE's firmware | `1d4f078df` | — | 我们提交的 PR（2026-12-23）：他的 mu300-power 已经在 0 °C 以下和 45 °C 以上停充，这里只补 0–11 °C 降流（400、1200 mA）和偏冷时的截止电流，写在用户态，不和 #584 冲突。13 项新测试；没有上机 |
+| dikeckaan/mu300-linux | PR | [#619](https://github.com/dikeckaan/mu300-linux/pull/619) | Mainline: a connected Windows PC gets its network back after usb0 goes down and up | `551a081d7` | — | 我们提交的 PR（2026-12-26）：usb0 关闭再打开时内核不再停用电脑还在用的端点。按 6.18.54 到 7.4 重写成一个补丁文件；同一改动在我们的固件上实测通过（Windows 11，NCM、RNDIS），这个文件没有上机。他的 LAN 钩子已挡住大部分情况；5.4 内核没有改 |
 | dikeckaan/mu300-linux | Issue | [#134](https://github.com/dikeckaan/mu300-linux/issues/134) | [F50 B13] v2026.10.18 / 7.2.9 trial returns to Android; LK boot verification returns 0x3 | — | — | 上游未修就关闭（not planned）。F50 B13 上 LK 校验启动镜像失败回 Android；我们的安装器运行 android-bootchain.sh check，锁定的 bootloader 提前拒绝；没有 F50 B13 实机 |
 | dikeckaan/mu300-linux | Issue | [#351](https://github.com/dikeckaan/mu300-linux/issues/351) | 刷openwrt的WiFi功率、信号信息不显示 | — | — | 上游未修就关闭（not planned）。复核：我们的驱动在热点模式同样拿不到发射功率和单个客户端的信号（get_station 对 AP 只回空），固件没有对应数据；找到固件命令再做 |
 | dikeckaan/mu300-linux | Issue | [#461](https://github.com/dikeckaan/mu300-linux/issues/461) | USB charging is slow | — | — | 只有分析文档（U30AIR-CHARGE-AUDIT-20261108 等）；以原厂充电行为为准。2026-12-09：已有 BC1.2 检测（kano b4748534、e4d80b5b），普通充电头不再卡 500 mA；下一轮用 5 V 普通充电头实测一次。2026-12-10：上游按 BC1.2 已修关闭（普通充电头应显示 DCP、2000000）；下一轮仍用 5 V 普通充电头实测一次 |
@@ -286,6 +287,9 @@
 | kanoqwq/mu300-linux | PR | [#28](https://github.com/kanoqwq/mu300-linux/pull/28) | A network scan with the hotspot on no longer cuts off the connected devices | `8ba114260`、`dc67c52cd`、`0f24cc34c` | — | 我们提交的 PR（2026-12-23）：把他的临时 STA 扫描换成 P2P 扫描，`iwinfo` 命令改经 rpcd，驱动加保护。实测来自我们的固件；P2P 扫描没有在 F50、V50 上试过，正文请他先在 F50 上扫一次。2026-12-25：没有回复；他的 docs/SELECTED-PR-FIXES-20261223 只写本轮没有带入，没有给理由 |
 | kanoqwq/mu300-linux | PR | [#29](https://github.com/kanoqwq/mu300-linux/pull/29) | UFS driver: build on 6.18.68 and later 6.18.y, and switch vdd-mphy off when init fails | `c121895ff` | — | 我们提交的 PR（2026-12-23）：他现在的 6.18.54、7.2.8 不受影响，6.18.68 起编译不过。在 6.18.54、6.18.68、6.18.70、7.3.8 上编译过目标文件；没有 UFS 设备运行过。2026-12-25：他在 ac67c01e 采用（12-23 回复致谢，离线验证，进他的下一个固件） |
 | kanoqwq/mu300-linux | PR | [#30](https://github.com/kanoqwq/mu300-linux/pull/30) | U30 Air: charge by the battery's temperature, as the stock firmware does | `1d4f078df`、`1546ff8a3`、`c4bfe02c7` | — | 我们提交的 PR（2026-12-23）：原厂的温度算法（LittleNineTails 的 #584）、按温度停充和降流、网页和转发消息写明原因；11–41 °C 保留他的 3 A。实测来自我们的固件。2026-12-25：没有回复；他的 docs/SELECTED-PR-FIXES-20261223 只写本轮没有带入，没有给理由 |
+| kanoqwq/mu300-linux | PR | [#31](https://github.com/kanoqwq/mu300-linux/pull/31) | USB: a connected Windows PC gets its network back after usb0 goes down and up | `551a081d7` | — | 我们提交的 PR（2026-12-26）：与 dikeckaan#619 同一个补丁，编号 0033（#30 用了 0030–0032）。6.18.54、7.2.8 上编译过目标文件，没有上机 |
+| kanoqwq/mu300-linux | PR | [#32](https://github.com/kanoqwq/mu300-linux/pull/32) | Mobile data: a failed lamp update no longer takes a live connection down | `019a62103` | — | 我们提交的 PR（2026-12-26）：F50、V50 拨号成功后为指示灯读 AT+CEREG? 失败，up() 以失败结束，netifd 拆掉连接重拨；down() 关灯失败也会中断清理。u30pro_openwrt 有同样的代码，正文里写明能直接打上。读代码发现，没有人报告过；只有离线测试 |
+| kanoqwq/mu300-linux | PR | [#33](https://github.com/kanoqwq/mu300-linux/pull/33) | Early recorder: do not leave a regular file in the boot partition's place | `0472d152c` | — | 我们提交的 PR（2026-12-26）：启动日志只在开头打开一次分区。比我们的多两处：只读打开，用 command exec 让失败时安静退出。同一问题 HLenu 在 u30pro_openwrt#27、dikeckaan 在 a0d06fbc 各有修法。没有上机 |
 | kanoqwq/u30pro_openwrt | 提交 | [8e816a7696](https://github.com/kanoqwq/u30pro_openwrt/commit/8e816a769622784670f812c1aa6b188d954ad725) | fix: preserve hotspot wake intent and repair network startup | `platforms/ums9632/devices/u30pro/native/tools/u30pro_ui.c`、`openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/wifi-sleep`、`a4966a87d` | Pro 实机 | 2026-12-25：同 ac67c01e 的 Pro 部分。按键唤醒前的休眠状态没有传给 U30 Pro 的屏幕程序，但我们的 Pro 不启用 Wi-Fi 自动休眠，用户碰不到；要启用时须一起移植（另有服务启用、无电池机型排除）。自己的缺陷：U30 Pro 屏幕的 Wi-Fi 页有一行“自动休眠”，点了只提示不可用，已改为后台支持时才显示 |
 | kanoqwq/u30pro_openwrt | 提交 | [f4f8957a49](https://github.com/kanoqwq/u30pro_openwrt/commit/f4f8957a49e239dc5d37863ad063062e100f1067) | fix(uhttpd): bound stalled bodies and correct listener accounting | `openwrt/package-upgrades.json` | — | 2026-12-22：与 kanoqwq/mu300-linux fb9c6eddb 相同，见那一条 |
 | kanoqwq/u30pro_openwrt | PR | [#18](https://github.com/kanoqwq/u30pro_openwrt/pull/18) | A full update no longer resets the user's settings | `9636d665` | — | 我们提交的 PR（2026-12-17）：和 kanoqwq/mu300-linux#21 同一问题，Pro 上 99-u30pro 另用 platform_defaults 作标记，/etc/config/system 被替换时还原机型名和时区。用 Pro 镜像的真实 uci 重现；只有离线测试，没有在对方的系统上做过真机测试。2026-12-18 他在 7a971dc60 里自己实现并留言感谢，2026-12-22 已留言关闭 |
@@ -294,6 +298,7 @@
 | kanoqwq/u30pro_openwrt | Issue | [#20](https://github.com/kanoqwq/u30pro_openwrt/issues/20) | Traffic page: after the data SIM changes, Save writes one card's plan into the other | `b35932ab`、`openwrt/luci-app-mu300/htdocs/luci-static/resources/view/mu300/traffic.js`、`openwrt/luci-app-mu300/htdocs/luci-static/resources/mu300/common.js` | — | 我们提交的 Issue（2026-12-17）：Pro 仓库缺 kano 自己在 mu300-linux 的 b35932ab。只读代码，没有运行。2026-12-17 复查：我们的共享页面（Pro 同用）已有 b35932ab。2026-12-18 他在 7a971dc60 里修好，2026-12-22 已留言关闭 |
 | kanoqwq/u30pro_openwrt | Issue | [#21](https://github.com/kanoqwq/u30pro_openwrt/issues/21) | The imported hotspot name and password are never used on the Pro models | `7d44e0da`、`7f87b428` | — | 我们提交的 Issue（2026-12-17）：Pro 镜像自带的无线配置让导入的热点名和密码从来用不上；附解法，并提醒不要像我们一样直接删掉那个文件（会导致重启丢热点）。用 25.12.6 的 uci 和检测脚本模拟三次开机，没有 Pro 实机。2026-12-18 他在 7a971dc60 里修好，2026-12-22 已留言关闭 |
 | kanoqwq/u30pro_openwrt | Issue | [#24](https://github.com/kanoqwq/u30pro_openwrt/issues/24) | Jailed hostapd/wpa_supplicant never register on ubus, so radio0 loops "Starting"/"Tearing down" and the AP never comes up | — | Pro 实机 | 2026-12-22：我们的 Pro 镜像也用 jail。离线容器里按同样的命令起 hostapd 能注册到 ubus；ACL 后装、权限或属主不对时能复现报告的现象。没有 procd、netifd 和 AIC 无线卡，不能当作热点正常的证据。下次 Pro 实机检查加 `ubus list \| grep hostapd` 和 `wifi status` |
+| kanoqwq/u30pro_openwrt | Issue | [#29](https://github.com/kanoqwq/u30pro_openwrt/issues/29) | AIC8800 Wi-Fi driver: memory errors when receiving from clients, and a failed start blocks Wi-Fi | `f469ab57b` | — | 我们提交的 Issue（2026-12-26）：fac29204 上还在的 8 处问题，附行号和修法；后 3 处是他的 cca66edce 带来的（返回错误后有的调用处没有处理）。每处都用他的函数在电脑上重现；没有 Pro 设备 |
 
 ### 改写后采用（`adapted`）
 

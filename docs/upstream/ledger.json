@@ -7,8 +7,8 @@
     "commit": "02d24d7111ad3f410e63e409b8fe5386b22cb215",
     "date": "2026-12-25",
     "release": "v2026.12.21.1",
-    "prs_through": 618,
-    "issues_through": 617
+    "prs_through": 619,
+    "issues_through": 619
    },
    "report": "work/upstream-review-1224/REPORT.zh-CN.md"
   },
@@ -29,7 +29,7 @@
     "commit": "b9c7c6cdca6a8d4ad9eab7c88e02e51d0b416a4c",
     "date": "2026-12-25",
     "release": null,
-    "prs_through": 30,
+    "prs_through": 33,
     "issues_through": null
    },
    "report": "work/upstream-review-1224/REPORT.zh-CN.md"
@@ -546,6 +546,11 @@
   {"repo": "kanoqwq/u30pro_openwrt", "kind": "pr", "ref": "27", "url": "https://github.com/kanoqwq/u30pro_openwrt/pull/27", "title": "early-recorder: re-verify block device before dd to avoid fake /dev node", "decision": "adapted", "ours": ["rootfs/overlay/opt/mu300/bin/early-recorder", "rootfs/overlay/opt/mu300/lib/fusion-update/fusion_update.py", "0472d152c"], "phase": null, "reason": "2026-12-25：我们也有，所有机型、从 1.0.0 起：procd 重建 /dev 的空档里 dd 会把启动分区的节点建成普通文件，之后在线更新和回退都拒绝执行，重启恢复，不会写坏。他的检查能缩小空档，我们改成开头只打开一次设备。相关的自己缺陷（只有 Pro）：启动日志写在启动分区 48 MiB 处，而 Pro 的校验算整个分区，新系统记过日志后回退被拒，开机头 7 分钟内更新也可能被拒；用真实程序在测试设备上复现。两处都已修。桌面安装器对 Pro 也有同样的整分区比较（installer/engine/internal/service/device_native.go NativeFlash）：卸载中途断开、期间又启动过 OpenWrt 时，重试会被拒绝；只是拒绝，没有写坏，留作单独处理", "report": "work/upstream-review-1224/REPORT.zh-CN.md"},
   {"repo": "dikeckaan/mu300-linux", "kind": "commit", "ref": "02d24d7111ad3f410e63e409b8fe5386b22cb215", "url": "https://github.com/dikeckaan/mu300-linux/commit/02d24d7111ad3f410e63e409b8fe5386b22cb215", "title": "Merge pull request #618 from dikeckaan/feat/main-dashboard-credit", "decision": "ignored", "ours": [], "phase": null, "reason": "2026-12-25：见 #618", "report": "work/upstream-review-1224/REPORT.zh-CN.md"},
   {"repo": "dikeckaan/mu300-linux", "kind": "pr", "ref": "618", "url": "https://github.com/dikeckaan/mu300-linux/pull/618", "title": "luci: add dashboard design credit and repository links", "decision": "adapted", "ours": ["openwrt/luci-app-mu300/htdocs/luci-static/resources/view/mu300/home.js", "CONTRIBUTORS.md", "6abfafef8"], "phase": null, "reason": "2026-12-25：看板页脚写明设计者 minikano（kanoqwq）和仓库链接。我们的看板来自同一套文件，署名只在 README 和 CONTRIBUTORS，网页上原来没有；用户同意后加上设计者署名，仓库链接指向本项目（来源和贡献者都列在那里）", "report": "work/upstream-review-1224/REPORT.zh-CN.md"},
-  {"repo": "dikeckaan/mu300-linux", "kind": "issue", "ref": "617", "url": "https://github.com/dikeckaan/mu300-linux/issues/617", "title": "[Feature / PoC] ZTE F50 (MU300 / UMS9620) VDSP + CAMSys PD + VDSP DVFS on Linux 6.18.67", "decision": "ignored", "ours": [], "phase": null, "reason": "2026-12-25：视觉处理器的实验驱动，路由器用不到，还要原厂专有固件；和我们关闭闲置电源域的做法相反", "report": "work/upstream-review-1224/REPORT.zh-CN.md"}
+  {"repo": "dikeckaan/mu300-linux", "kind": "issue", "ref": "617", "url": "https://github.com/dikeckaan/mu300-linux/issues/617", "title": "[Feature / PoC] ZTE F50 (MU300 / UMS9620) VDSP + CAMSys PD + VDSP DVFS on Linux 6.18.67", "decision": "ignored", "ours": [], "phase": null, "reason": "2026-12-25：视觉处理器的实验驱动，路由器用不到，还要原厂专有固件；和我们关闭闲置电源域的做法相反", "report": "work/upstream-review-1224/REPORT.zh-CN.md"},
+  {"repo": "dikeckaan/mu300-linux", "kind": "pr", "ref": "619", "url": "https://github.com/dikeckaan/mu300-linux/pull/619", "title": "Mainline: a connected Windows PC gets its network back after usb0 goes down and up", "decision": "watch", "ours": ["551a081d7"], "phase": null, "reason": "我们提交的 PR（2026-12-26）：usb0 关闭再打开时内核不再停用电脑还在用的端点。按 6.18.54 到 7.4 重写成一个补丁文件；同一改动在我们的固件上实测通过（Windows 11，NCM、RNDIS），这个文件没有上机。他的 LAN 钩子已挡住大部分情况；5.4 内核没有改", "report": "docs/G5-REGRESSION.zh-CN.md"},
+  {"repo": "kanoqwq/mu300-linux", "kind": "pr", "ref": "31", "url": "https://github.com/kanoqwq/mu300-linux/pull/31", "title": "USB: a connected Windows PC gets its network back after usb0 goes down and up", "decision": "watch", "ours": ["551a081d7"], "phase": null, "reason": "我们提交的 PR（2026-12-26）：与 dikeckaan#619 同一个补丁，编号 0033（#30 用了 0030–0032）。6.18.54、7.2.8 上编译过目标文件，没有上机", "report": "docs/G5-REGRESSION.zh-CN.md"},
+  {"repo": "kanoqwq/mu300-linux", "kind": "pr", "ref": "32", "url": "https://github.com/kanoqwq/mu300-linux/pull/32", "title": "Mobile data: a failed lamp update no longer takes a live connection down", "decision": "watch", "ours": ["019a62103"], "phase": null, "reason": "我们提交的 PR（2026-12-26）：F50、V50 拨号成功后为指示灯读 AT+CEREG? 失败，up() 以失败结束，netifd 拆掉连接重拨；down() 关灯失败也会中断清理。u30pro_openwrt 有同样的代码，正文里写明能直接打上。读代码发现，没有人报告过；只有离线测试", "report": "docs/G5-REGRESSION.zh-CN.md"},
+  {"repo": "kanoqwq/mu300-linux", "kind": "pr", "ref": "33", "url": "https://github.com/kanoqwq/mu300-linux/pull/33", "title": "Early recorder: do not leave a regular file in the boot partition's place", "decision": "watch", "ours": ["0472d152c"], "phase": null, "reason": "我们提交的 PR（2026-12-26）：启动日志只在开头打开一次分区。比我们的多两处：只读打开，用 command exec 让失败时安静退出。同一问题 HLenu 在 u30pro_openwrt#27、dikeckaan 在 a0d06fbc 各有修法。没有上机", "report": "docs/G5-REGRESSION.zh-CN.md"},
+  {"repo": "kanoqwq/u30pro_openwrt", "kind": "issue", "ref": "29", "url": "https://github.com/kanoqwq/u30pro_openwrt/issues/29", "title": "AIC8800 Wi-Fi driver: memory errors when receiving from clients, and a failed start blocks Wi-Fi", "decision": "watch", "ours": ["f469ab57b"], "phase": null, "reason": "我们提交的 Issue（2026-12-26）：fac29204 上还在的 8 处问题，附行号和修法；后 3 处是他的 cca66edce 带来的（返回错误后有的调用处没有处理）。每处都用他的函数在电脑上重现；没有 Pro 设备", "report": "docs/G5-REGRESSION.zh-CN.md"}
  ]
 }
