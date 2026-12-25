@@ -27,10 +27,11 @@ class Commands(unittest.TestCase):
                              *(aic.function(send, n) for n in ('rwnx_cmd_malloc', 'rwnx_cmd_free', 'rwnx_check_cmd_array_empty', 'rwnx_msg_zalloc', 'rwnx_msg_free', 'rwnx_send_msg', 'rwnx_send_msg1',
                                                                'rwnx_send_reset', 'rwnx_send_start', 'rwnx_send_add_if ', 'rwnx_send_remove_if ', 'get_chan_flags', 'chan_to_fw_pwr', 'rwnx_send_scanu_req'))])
         counters = 'rx_bytes' in aic.struct(defs, 'rwnx_sta_stats')
-        names = ['rwnx_fw_alive', 'rwnx_wifi_power_off', 'rwnx_open', 'rwnx_close', 'rwnx_cfg80211_scan', 'rwnx_station_counters', 'rwnx_cfg80211_add_station', 'rwnx_station_left', 'rwnx_cfg80211_del_station_compat',
+        names = ['rwnx_fw_alive', 'rwnx_scan_give_up', 'rwnx_wifi_power_off', 'rwnx_open', 'rwnx_close', 'rwnx_cfg80211_scan', 'rwnx_cfgp2p_stop_p2p_device', 'rwnx_set_mac_address', 'rwnx_cfg80211_change_iface', 'rwnx_station_counters', 'rwnx_cfg80211_add_station', 'rwnx_station_left', 'rwnx_cfg80211_del_station_compat',
                  'apm_staloss_work_process', 'rwnx_cfg80211_start_ap', 'rwnx_station_find', 'rwnx_station_read', 'rwnx_fill_station_info', 'rwnx_cfg80211_get_station', 'rwnx_cfg80211_dump_station']
-        production = aic.function(defs, 'rwnx_sta_join', True) + aic.function(receive, 'rwnx_rx_scanu_start_cfm') + '\n'.join(aic.function(main, n, optional=n in ('rwnx_fw_alive', 'rwnx_wifi_power_off') or n.startswith('rwnx_station_'))
+        production = aic.function(defs, 'rwnx_sta_join', True) + aic.function(receive, 'rwnx_rx_scanu_start_cfm') + '\n'.join(aic.function(main, n, optional=n in ('rwnx_fw_alive', 'rwnx_scan_give_up', 'rwnx_wifi_power_off') or n.startswith('rwnx_station_'))
                                                                            for n in names if counters or 'staloss' not in n)
+        production += aic.body(main, main.index('static int\nrwnx_cfg80211_remain_on_channel_(')) + '\n'
         if 'reord_find_sta' not in aic.read('aic8800_fdrv/rwnx_rx.c'):  # the old driver looked for the record itself
             production = re.sub(r'struct reord_ctrl_info \*[^;]*;', '', re.sub(r'list_for_each_entry_safe\(reord_info.*?break;\s*\}\s*\}', '', production, flags=re.S))
         code = (aic.FIXTURES / 'aic_commands.c').read_text()
@@ -40,7 +41,7 @@ class Commands(unittest.TestCase):
         cls.names = re.findall(r'ONE\((\w+)\)', code.split('} cases[] = {')[1])
 
     def test_every_case(self):
-        self.assertEqual(len(self.names), 26)
+        self.assertEqual(len(self.names), 32)
         for name in self.names:
             with self.subTest(name):
                 self.assertEqual(aic.run(self.program, name), '')

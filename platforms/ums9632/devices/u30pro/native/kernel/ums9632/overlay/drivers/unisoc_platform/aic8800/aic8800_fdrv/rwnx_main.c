@@ -975,8 +975,30 @@ static bool rwnx_fw_alive(struct rwnx_hw *rwnx_hw)
 		rwnx_hw->sdiodev->bus_if->state == BUS_UP_ST;
 }
 
+/*
+ * Ends the scan that this interface has running; false if there is none. A scan that
+ * nobody will end any more must keep neither the next one out nor the chip awake.
+ */
+static bool rwnx_scan_give_up(struct rwnx_hw *rwnx_hw, struct rwnx_vif *rwnx_vif)
+{
+	struct cfg80211_scan_info info = { .aborted = true };
+	bool own;
+
+	spin_lock_bh(&rwnx_hw->cb_lock);
+	own = rwnx_hw->scan_request && rwnx_hw->scan_request->wdev == &rwnx_vif->wdev;
+	if (own) {
+		cfg80211_scan_done(rwnx_hw->scan_request, &info);
+		rwnx_hw->scan_request = NULL;
+	}
+	if (!rwnx_hw->scan_request)
+		scanning = 0;
+	spin_unlock_bh(&rwnx_hw->cb_lock);
+
+	return own;
+}
+
 #ifdef CONFIG_AIC_POWER_RESET
-/* With no interface up any more: forget what the firmware did not answer and power the chip off. */
+/* With no interface up any more: forget what the firmware did not answer and what was not sent, and power the chip off. */
 static void rwnx_wifi_power_off(struct rwnx_hw *rwnx_hw)
 {
 	AICWFDBG(LOGINFO, "%s waiting for cmd process.\r\n", __func__);
@@ -992,6 +1014,7 @@ static void rwnx_wifi_power_off(struct rwnx_hw *rwnx_hw)
 	}
 	rwnx_unregister_hostwake_irq(rwnx_hw->sdiodev->dev);
 	rwnx_hw->sdiodev->bus_if->state = BUS_HOLD_ST; //BUS_HOLD_ST
+	aicwf_sdio_drop_tx(rwnx_hw->sdiodev, NULL);
 	aicbsp_set_subsys(AIC_WIFI, AIC_PWR_OFF);
 }
 #endif
@@ -1225,7 +1248,6 @@ static int rwnx_close(struct net_device *dev)
 {
 	struct rwnx_vif *rwnx_vif = netdev_priv(dev);
 	struct rwnx_hw *rwnx_hw = rwnx_vif->rwnx_hw;
-	int ret;
 #if defined(AICWF_USB_SUPPORT)
 	struct aicwf_bus *bus_if = NULL;
 	struct aic_usb_dev *usbdev = NULL;
@@ -1254,36 +1276,16 @@ static int rwnx_close(struct net_device *dev)
 		}
 	}
 
-#if defined(AICWF_USB_SUPPORT) || defined(AICWF_SDIO_SUPPORT)
-	if (scanning) {
-		scanning = false;
-	}
-#endif
-
 	netdev_info(dev, "CLOSE");
 
 	rwnx_radar_cancel_cac(&rwnx_hw->radar);
 
 	/* Abort scan request on the vif */
-	if (rwnx_hw->scan_request &&
-		rwnx_hw->scan_request->wdev == &rwnx_vif->wdev) {
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 8, 0)
-		struct cfg80211_scan_info info = {
-			.aborted = true,
-		};
-
-		cfg80211_scan_done(rwnx_hw->scan_request, &info);
-#else
-		cfg80211_scan_done(rwnx_hw->scan_request, true);
-#endif
-		rwnx_hw->scan_request = NULL;
-
-		ret = rwnx_send_scanu_cancel_req(rwnx_hw, NULL);
-		mdelay(35);//make sure firmware take affect
-		if (ret) {
+	if (rwnx_scan_give_up(rwnx_hw, rwnx_vif)) {
+		/* the kernel takes the interface for closed whatever comes back: go on */
+		if (rwnx_send_scanu_cancel_req(rwnx_hw, NULL))
 			printk("scanu_cancel fail\n");
-			return ret;
-		}
+		mdelay(35);//make sure firmware take affect
 	}
 
 	if (rwnx_hw->roc_elem && (rwnx_hw->roc_elem->wdev == &rwnx_vif->wdev)) {
@@ -1376,6 +1378,9 @@ static int rwnx_close(struct net_device *dev)
 #if defined(AICWF_RX_REORDER) && defined(AICWF_SDIO_SUPPORT)
 	/* The interface may be deleted next. A client can have left a record, a dead firmware even all of them. */
 	reord_remove_vif(rwnx_hw->sdiodev->rx_priv, rwnx_vif);
+#endif
+#if defined(AICWF_SDIO_SUPPORT)
+	aicwf_sdio_drop_tx(rwnx_hw->sdiodev, rwnx_vif);
 #endif
 
 	if (rwnx_hw->vif_started == 0) {
@@ -1500,7 +1505,7 @@ static int rwnx_set_mac_address(struct net_device *dev, void *addr)
 
 	struct sockaddr *sa = (struct sockaddr *)addr;
 	int ret = 0;
-	struct mm_add_if_cfm add_if_cfm;
+	struct mm_add_if_cfm add_if_cfm = { .status = CO_FAIL };	/* until the firmware answers */
 	struct rwnx_vif *rwnx_vif = netdev_priv(dev);
 	struct rwnx_hw * rwnx_hw = rwnx_vif->rwnx_hw;
 	int if_type = RWNX_VIF_TYPE(rwnx_vif);
@@ -1511,10 +1516,10 @@ static int rwnx_set_mac_address(struct net_device *dev, void *addr)
 
 	if ((dev->flags & IFF_UP) == true) {
 		AICWFDBG(LOGERROR, "The net_device's is not in down state \r\n");
+		/* It stays counted in vif_started, also if it cannot be added again: it is up until it is closed. */
 		rwnx_send_remove_if (rwnx_hw, rwnx_vif->vif_index, false);
-		rwnx_hw->vif_started--;
 
-		memcpy((void *)dev->dev_addr, sa->sa_data, 6);
+		eth_hw_addr_set(dev, sa->sa_data);
 		memcpy(rwnx_vif->wdev.address, sa->sa_data, 6);
 
 		ret = rwnx_send_add_if (rwnx_hw, rwnx_vif->wdev.address,
@@ -1526,14 +1531,13 @@ static int rwnx_set_mac_address(struct net_device *dev, void *addr)
 		}
 		if (add_if_cfm.status != 0) {
 			printk("%s, add_if_cfm fail\n", __func__);
-			return ret;
+			return -EIO;
 		}
 
 		/* Save the index retrieved from LMAC */
 		spin_lock_bh(&rwnx_hw->cb_lock);
 		rwnx_vif->vif_index = add_if_cfm.inst_nbr;
 		rwnx_vif->up = true;
-		rwnx_hw->vif_started++;
 		rwnx_hw->vif_table[add_if_cfm.inst_nbr] = rwnx_vif;
 		AICWFDBG(LOGDEBUG, "%s wlan create vif in rwnx_hw->vif_table[%d] \r\n",
 				__func__, rwnx_vif->vif_index);
@@ -2082,7 +2086,7 @@ static int rwnx_cfg80211_change_iface(struct wiphy *wiphy,
 	struct rwnx_hw *rwnx_hw = wiphy_priv(wiphy);
 #endif
 	struct rwnx_vif *vif = netdev_priv(dev);
-	struct mm_add_if_cfm add_if_cfm;
+	struct mm_add_if_cfm add_if_cfm = { .status = CO_FAIL };	/* until the firmware answers */
 	bool_l p2p = false;
 	int ret;
 
@@ -2222,24 +2226,11 @@ static int rwnx_cfgp2p_start_p2p_device(struct wiphy *wiphy, struct wireless_dev
 
 static void rwnx_cfgp2p_stop_p2p_device(struct wiphy *wiphy, struct wireless_dev *wdev)
 {
-	int ret = 0;
 	struct rwnx_hw *rwnx_hw = wiphy_priv(wiphy);
 	struct rwnx_vif *rwnx_vif = container_of(wdev, struct rwnx_vif, wdev);
 	/* Abort scan request on the vif */
-	if (rwnx_hw->scan_request &&
-		rwnx_hw->scan_request->wdev == &rwnx_vif->wdev) {
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 8, 0)
-		struct cfg80211_scan_info info = {
-						.aborted = true,
-				};
-
-		cfg80211_scan_done(rwnx_hw->scan_request, &info);
-#else
-		cfg80211_scan_done(rwnx_hw->scan_request, true);
-#endif
-		rwnx_hw->scan_request = NULL;
-		ret = rwnx_send_scanu_cancel_req(rwnx_hw, NULL);
-		if (ret)
+	if (rwnx_scan_give_up(rwnx_hw, rwnx_vif)) {
+		if (rwnx_send_scanu_cancel_req(rwnx_hw, NULL))
 			printk("scanu_cancel fail\n");
 	}
 
@@ -2261,6 +2252,8 @@ static void rwnx_cfgp2p_stop_p2p_device(struct wiphy *wiphy, struct wireless_dev
 		}
 
 	}
+	/* It may be deleted next. */
+	aicwf_sdio_drop_tx(rwnx_hw->sdiodev, rwnx_vif);
 
 	printk("Exit. P2P interface stopped\n");
 
@@ -2312,17 +2305,22 @@ static int rwnx_cfg80211_scan(struct wiphy *wiphy,
 
 	rwnx_hw->scan_request = request;
 	error = rwnx_send_scanu_req(rwnx_hw, rwnx_vif, request);
-	/* A command without an answer is no error there, but a dead firmware ends no scan. One that has ended meanwhile is done. */
-	if (!error && rwnx_hw->scan_request && !rwnx_fw_alive(rwnx_hw))
+	/* A command without an answer is no error there, but a dead firmware ends no scan. */
+	if (!error && !rwnx_fw_alive(rwnx_hw))
 		error = -EIO;
 	if (error) {
-		/* cfg80211 frees the request now, and nothing will end this scan */
-		rwnx_hw->scan_request = NULL;
-		scanning = 0;
-		return error;
+		/* cfg80211 frees the request now, and nothing will end this scan. One that has ended meanwhile is done. */
+		spin_lock_bh(&rwnx_hw->cb_lock);
+		if (rwnx_hw->scan_request == request) {
+			rwnx_hw->scan_request = NULL;
+			scanning = 0;
+		} else {
+			error = 0;
+		}
+		spin_unlock_bh(&rwnx_hw->cb_lock);
 	}
 
-	return 0;
+	return error;
 }
 
 bool key_flag = false;
@@ -3841,7 +3839,7 @@ rwnx_cfg80211_remain_on_channel_(struct wiphy *wiphy, struct wireless_dev *wdev,
 	//struct rwnx_vif *rwnx_vif = netdev_priv(wdev->netdev);
 	struct rwnx_vif *rwnx_vif = container_of(wdev, struct rwnx_vif, wdev);
 	struct rwnx_roc_elem *roc_elem;
-	struct mm_add_if_cfm add_if_cfm;
+	struct mm_add_if_cfm add_if_cfm = { .status = CO_FAIL };	/* until the firmware answers */
 	struct mm_remain_on_channel_cfm roc_cfm;
 	int error;
 

@@ -137,6 +137,7 @@ struct aicwf_tx_priv {
 	struct frame_queue txq;
 	spinlock_t txqlock;
 	struct semaphore txctl_sema;
+	atomic_t txctl_wanted;	/* the send thread gives it up between two frames */
 #endif
 #ifdef AICWF_USB_SUPPORT
 	struct aic_usb_dev *usbdev;

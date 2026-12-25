@@ -159,17 +159,10 @@ static int rwnx_exception_event(struct rwnx_cmd_mgr *cmd_mgr)
  * by cmd_mgr_drain(), or neither. An answer that came just after the wait ended
  * still counts; without one the firmware is taken for dead.
  */
-static void cmd_mgr_waited(struct rwnx_cmd_mgr *cmd_mgr, struct rwnx_cmd *cmd, unsigned long left)
+static void cmd_mgr_waited(struct rwnx_cmd_mgr *cmd_mgr, struct rwnx_cmd *cmd)
 {
 	struct aic_sdio_dev *sdiodev = container_of(cmd_mgr, struct aic_sdio_dev, cmd_mgr);
 	bool crashed = false;
-
-	if (!left) {
-		printk(KERN_CRIT"cmd timed-out\n");
-		if (aicwf_sdio_writeb(sdiodev, sdiodev->sdio_reg.wakeup_reg, 2) < 0)
-			sdio_err("reg:%d write failed!\n", sdiodev->sdio_reg.wakeup_reg);
-		cmd_dump(cmd);
-	}
 
 	spin_lock_bh(&cmd_mgr->lock);
 	if (!(cmd->flags & RWNX_CMD_FLAG_DONE)) {
@@ -181,6 +174,17 @@ static void cmd_mgr_waited(struct rwnx_cmd_mgr *cmd_mgr, struct rwnx_cmd *cmd, u
 	list_del(&cmd->list);
 	cmd_mgr->queue_sz--;
 	spin_unlock_bh(&cmd_mgr->lock);
+
+	/*
+	 * Only now: a chip that has just answered must not be put to sleep behind the
+	 * driver's back. And before the command is freed: the power stays on until then.
+	 */
+	if (crashed) {
+		printk(KERN_CRIT"cmd timed-out\n");
+		if (aicwf_sdio_writeb(sdiodev, sdiodev->sdio_reg.wakeup_reg, 2) < 0)
+			sdio_err("reg:%d write failed!\n", sdiodev->sdio_reg.wakeup_reg);
+		cmd_dump(cmd);
+	}
 	rwnx_cmd_free(cmd);
 
 	if (crashed)
@@ -318,7 +322,8 @@ static int cmd_mgr_queue(struct rwnx_cmd_mgr *cmd_mgr, struct rwnx_cmd *cmd)
 		}
 		#else
 		unsigned long tout = msecs_to_jiffies(RWNX_80211_CMD_TIMEOUT_MS * cmd_mgr->queue_sz);
-		cmd_mgr_waited(cmd_mgr, cmd, wait_for_completion_timeout(&cmd->complete, tout));
+		wait_for_completion_timeout(&cmd->complete, tout);
+		cmd_mgr_waited(cmd_mgr, cmd);
 		if (!list_empty(&cmd_mgr->cmds))
 			WAKE_CMD_WORK(cmd_mgr);
 		#endif
@@ -430,7 +435,8 @@ void cmd_mgr_task_process(struct work_struct *work)
 			kfree(next->a2e_msg);
 
 			tout = msecs_to_jiffies(RWNX_80211_CMD_TIMEOUT_MS * cmd_mgr->queue_sz);
-			cmd_mgr_waited(cmd_mgr, next, wait_for_completion_timeout(&next->complete, tout));
+			wait_for_completion_timeout(&next->complete, tout);
+			cmd_mgr_waited(cmd_mgr, next);
 		}
 	}
 

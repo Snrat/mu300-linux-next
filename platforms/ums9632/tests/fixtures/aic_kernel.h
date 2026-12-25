@@ -93,6 +93,8 @@ static inline bool refcount_dec_and_test(refcount_t *r) { if (r->n <= 0) DIE("on
 typedef struct { int counter; } atomic_t;
 #define atomic_read(a) ((a)->counter)
 #define atomic_set(a, v) ((a)->counter = (v))
+#define atomic_inc(a) ((void)(a)->counter++)
+#define atomic_dec(a) ((void)(a)->counter--)
 
 /* ---- timers and work: they run when the test says so. `running`: the callback has begun on the other CPU, so the timer
  * is no longer pending, and has not done anything yet. ---- */
@@ -120,7 +122,7 @@ static inline bool cancel_work_sync(struct work_struct *w) { bool was = w->pendi
 
 /* ---- packets ---- */
 struct sk_buff { struct sk_buff *next, *prev; u8 *head, *data, *tail, *end; unsigned len; void *dev; u16 protocol; u32 priority; char cb[48]; };
-struct sk_buff_head { struct sk_buff *next, *prev; };
+struct sk_buff_head { struct sk_buff *next, *prev; u32 qlen; };
 static long skbs;		/* also the end of a loop that never ends by itself, before the memory does */
 static inline struct sk_buff *__dev_alloc_skb(unsigned n, gfp_t f)
 {
@@ -139,11 +141,14 @@ static inline void *skb_push(struct sk_buff *s, unsigned n) { if (n > (unsigned)
 #define skb_reset_mac_header(s) ((void)(s))
 #define skb_reset_network_header(s) ((void)(s))
 #define skb_reset_tail_pointer(s) ((s)->tail = (s)->data)
-static inline void __skb_queue_head_init(struct sk_buff_head *q) { q->next = q->prev = (struct sk_buff *)q; }
+static inline void __skb_queue_head_init(struct sk_buff_head *q) { q->next = q->prev = (struct sk_buff *)q; q->qlen = 0; }
+#define skb_queue_head_init __skb_queue_head_init
 static inline int skb_queue_empty(struct sk_buff_head *q) { return q->next == (struct sk_buff *)q; }
-static inline void __skb_queue_tail(struct sk_buff_head *q, struct sk_buff *s) { s->prev = q->prev; s->next = (struct sk_buff *)q; ((struct sk_buff_head *)q->prev)->next = s; q->prev = s; }
+static inline void __skb_queue_tail(struct sk_buff_head *q, struct sk_buff *s) { s->prev = q->prev; s->next = (struct sk_buff *)q; ((struct sk_buff_head *)q->prev)->next = s; q->prev = s; q->qlen++; }
 #define __skb_queue_head __skb_queue_tail	/* only on empty queues here */
-static inline struct sk_buff *__skb_dequeue(struct sk_buff_head *q) { struct sk_buff *s = q->next; if (skb_queue_empty(q)) return NULL; q->next = s->next; ((struct sk_buff_head *)s->next)->prev = (struct sk_buff *)q; s->next = s->prev = NULL; return s; }
+static inline struct sk_buff *__skb_dequeue(struct sk_buff_head *q) { struct sk_buff *s = q->next; if (skb_queue_empty(q)) return NULL; q->next = s->next; ((struct sk_buff_head *)s->next)->prev = (struct sk_buff *)q; s->next = s->prev = NULL; q->qlen--; return s; }
+static inline void __skb_unlink(struct sk_buff *s, struct sk_buff_head *q) { if (!s->next || !s->prev) DIE("a packet is removed a second time"); ((struct sk_buff_head *)s->prev)->next = s->next; ((struct sk_buff_head *)s->next)->prev = s->prev; s->next = s->prev = NULL; q->qlen--; }
+#define skb_queue_walk_safe(q, s, n) for (s = (q)->next, n = s->next; s != (struct sk_buff *)(q); s = n, n = s->next)
 static inline struct sk_buff *skb_peek(struct sk_buff_head *q) { return skb_queue_empty(q) ? NULL : q->next; }
 struct ethhdr { u8 h_dest[6], h_source[6]; __be16 h_proto; } __attribute__((packed));
 #define eth_hdr(s) ((struct ethhdr *)(s)->data)

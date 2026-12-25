@@ -673,6 +673,9 @@ static inline int rwnx_rx_scanu_start_cfm(struct rwnx_hw *rwnx_hw,
 {
 	RWNX_DBG(RWNX_FN_ENTRY_STR);
 
+	/* Either this ends the scan or the one who gives it up, never both: see rwnx_scan_give_up(). */
+	spin_lock_bh(&rwnx_hw->cb_lock);
+
 	if (rwnx_hw->scan_request
 #ifdef CONFIG_SCHED_SCAN
         && !rwnx_hw->is_sched_scan
@@ -706,6 +709,7 @@ static inline int rwnx_rx_scanu_start_cfm(struct rwnx_hw *rwnx_hw,
 
 	rwnx_hw->scan_request = NULL;
 	scanning = 0;
+	spin_unlock_bh(&rwnx_hw->cb_lock);
 
 	return 0;
 }

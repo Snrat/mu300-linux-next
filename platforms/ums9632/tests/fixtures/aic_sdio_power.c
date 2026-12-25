@@ -15,9 +15,10 @@ enum { PRODUCT_ID_AIC8801, PRODUCT_ID_AIC8800DC, PRODUCT_ID_AIC8800DW, PRODUCT_I
 #define dev_err_ratelimited(d, ...) quiet(__VA_ARGS__)
 struct semaphore { int held; }; struct frame_queue { int n; };
 static void down(struct semaphore *s) { if (s->held) DIE("waits for itself"); s->held = 1; } static int down_interruptible(struct semaphore *s) { down(s); return 0; } static void up(struct semaphore *s) { if (!s->held) DIE("given back twice"); s->held = 0; }
-struct aicwf_bus { int state; };
+struct completion { int done; }; static void complete(struct completion *c) { c->done++; }
+struct aicwf_bus { int state; struct completion bustx_trgg; };
 struct rwnx_hw { int is_p2p_alive, is_p2p_connected; };
-struct aicwf_tx_priv { atomic_t tx_pktcnt, aggr_count; bool cmd_txstate; int fw_avail_bufcnt; struct semaphore txctl_sema; int cmd_txdone_wait; struct frame_queue txq; void *tx_pipe; };
+struct aicwf_tx_priv { atomic_t tx_pktcnt, aggr_count, txctl_wanted; bool cmd_txstate; int fw_avail_bufcnt; struct semaphore txctl_sema; int cmd_txdone_wait; struct frame_queue txq; void *tx_pipe; };
 struct aicwf_rx_priv { atomic_t rx_cnt; };
 struct aic_sdio_dev { struct aicwf_bus *bus_if; struct rwnx_hw *rwnx_hw; void *dev; int chipid; u32 state; uint active_duration; struct { int wakeup_reg, sleep_reg; } sdio_reg; struct { u32 queue_sz; } cmd_mgr;
 	struct aicwf_tx_priv *tx_priv; struct aicwf_rx_priv *rx_priv; struct semaphore pwrctl_wakeup_sema; spinlock_t pwrctl_lock; struct timer_list timer; };
@@ -32,7 +33,7 @@ static uint8_t scanning;
 /* ---- the chip ---- */
 enum { WAKEUP = 9, SLEEP = 8 };
 static struct { bool awake; int missed, slow, no_write, no_read; int asked, commands, frames; } chip = { .awake = false };	/* missed, no_...: that many times; slow: reads until it confirms */
-static struct aicwf_bus bus = { BUS_UP_ST }; static struct rwnx_hw hw; static struct aicwf_tx_priv tx; static struct aicwf_rx_priv rx; static struct aic_sdio_dev dev;
+static struct aicwf_bus bus = { .state = BUS_UP_ST }; static struct rwnx_hw hw; static struct aicwf_tx_priv tx; static struct aicwf_rx_priv rx; static struct aic_sdio_dev dev;
 static long passed;	/* microseconds */
 static bool pending; static int left; static void (*while_asleep)(void);
 static int aicwf_sdio_writeb(struct aic_sdio_dev *s, uint r, u8 v)
@@ -85,6 +86,12 @@ CASE(nothing_for_a_chip_that_does_not_wake)
 	chip.missed = 1000; command(); frames(3); aicwf_sdio_tx_process(&dev); IS(passed <= 500000, 1, "given up in time"); IS(chip.asked > 1 && chip.asked < 10, 1, "after a few requests"); asleep(); IS(tx.cmd_txstate, 1, "the command stays"); IS(tx.txq.n, 3, "the frames, too");
 	chip.missed = 0; aicwf_sdio_tx_process(&dev); IS(chip.commands, 1, "sent at the next occasion"); IS(chip.frames, 3, "all"); awake();
 }
+CASE(sent_when_the_chip_wakes_late)	/* for the interrupt thread, which asks every 100 ms; nothing else starts the send thread for a lone command */
+{
+	chip.missed = 5; command(); aicwf_sdio_tx_process(&dev); IS(chip.commands, 0, "given up"); asleep(); IS(bus.bustx_trgg.done, 0, "nothing to do for it yet");
+	IS(aicwf_sdio_pwr_stctl(&dev, SDIO_ACTIVE_ST), 0, "awake at last"); IS(bus.bustx_trgg.done, 1, "it is started again"); bus.bustx_trgg.done = 0; aicwf_sdio_tx_process(&dev); IS(chip.commands, 1, "sent"); awake(); dev.cmd_mgr.queue_sz = 0; aicwf_sdio_pwr_stctl(&dev, SDIO_SLEEP_ST);
+	frames(2); aicwf_sdio_pwr_stctl(&dev, SDIO_ACTIVE_ST); IS(bus.bustx_trgg.done, 1, "for frames, too"); aicwf_sdio_tx_process(&dev); bus.bustx_trgg.done = 0; aicwf_sdio_pwr_stctl(&dev, SDIO_SLEEP_ST); asleep(); aicwf_sdio_pwr_stctl(&dev, SDIO_ACTIVE_ST); IS(bus.bustx_trgg.done, 0, "but not for nothing"); awake();
+}
 static void bus_rests(void) { bus.state = BUS_HOLD_ST; }
 CASE(the_bus_goes_meanwhile) { chip.missed = 1000; while_asleep = bus_rests; command(); aicwf_sdio_tx_process(&dev); IS(chip.asked, 1, "not asked again"); asleep(); IS(tx.cmd_txstate, 1, "nothing was sent"); }
 CASE(awake_while_a_command_waits)
@@ -92,7 +99,7 @@ CASE(awake_while_a_command_waits)
 	for (int c = 0; c < CHIPS; c++) { dev.chipid = c; command(); aicwf_sdio_tx_process(&dev); timer_delete(&dev.timer); IS(aicwf_sdio_pwr_stctl(&dev, SDIO_SLEEP_ST), 0, "not yet"); awake(); dev.cmd_mgr.queue_sz = 0; aicwf_sdio_pwr_stctl(&dev, SDIO_SLEEP_ST); IS(chip.awake, 0, "answered: now it sleeps"); asleep(); }
 }
 #define ONE(n) { #n, n }
-static const struct { const char *name; void (*run)(void); } cases[] = { ONE(wakes_and_sleeps), ONE(a_request_that_cannot_be_written), ONE(a_request_that_is_not_confirmed), ONE(a_confirmation_that_cannot_be_read), ONE(sent_after_a_missed_request), ONE(nothing_for_a_chip_that_does_not_wake),
+static const struct { const char *name; void (*run)(void); } cases[] = { ONE(wakes_and_sleeps), ONE(a_request_that_cannot_be_written), ONE(a_request_that_is_not_confirmed), ONE(a_confirmation_that_cannot_be_read), ONE(sent_after_a_missed_request), ONE(nothing_for_a_chip_that_does_not_wake), ONE(sent_when_the_chip_wakes_late),
 	ONE(the_bus_goes_meanwhile), ONE(awake_while_a_command_waits) };
 int main(int c, char **v)
 {

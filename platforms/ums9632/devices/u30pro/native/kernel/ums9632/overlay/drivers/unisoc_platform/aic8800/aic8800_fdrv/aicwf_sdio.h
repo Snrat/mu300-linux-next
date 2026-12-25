@@ -214,6 +214,8 @@ int sdio_busrx_thread(void *data);
 int sdio_busirq_thread(void *data);
 #endif //CONFIG_OOB
 int aicwf_sdio_aggr(struct aicwf_tx_priv *tx_priv, struct sk_buff *pkt);
+struct rwnx_vif;
+void aicwf_sdio_drop_tx(struct aic_sdio_dev *sdiodev, struct rwnx_vif *rwnx_vif);
 int aicwf_sdio_send(struct aicwf_tx_priv *tx_priv, u8 txnow);
 int aicwf_sdio_aggr_send(struct aicwf_tx_priv *tx_priv);
 void aicwf_sdio_aggrbuf_reset(struct aicwf_tx_priv *tx_priv);

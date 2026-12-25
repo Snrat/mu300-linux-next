@@ -126,7 +126,17 @@ module_param_cb(sdio_stats, &sdio_stats_ops, NULL, 0444);
 
 static int aicwf_txpipe_send(void *context, struct skb_buff_pool *pool)
 {
-	return aicwf_sdio_txpkt(context, pool);
+	struct aic_sdio_dev *sdiodev = context;
+	int ret = aicwf_sdio_txpkt(sdiodev, pool);
+
+	/*
+	 * On hold: the firmware has been given up or the chip is off, and what was on its
+	 * way goes with it. An error would end the pipeline and the bus threads for good,
+	 * and the next firmware needs them.
+	 */
+	if (ret && READ_ONCE(sdiodev->bus_if->state) == BUS_HOLD_ST)
+		return 0;
+	return ret;
 }
 
 #ifdef CONFIG_PLATFORM_ZTE
@@ -1452,6 +1462,9 @@ int aicwf_sdio_wakeup(struct aic_sdio_dev *sdiodev)
 		if (!ret && !(val & BIT(0))) {
 			sdiodev->state = SDIO_ACTIVE_ST;
 			aicwf_sdio_pwrctl_timer(sdiodev, sdiodev->active_duration);
+			/* The send thread may have given up before: nobody else tells it that the chip is awake now. */
+			if (sdiodev->tx_priv->cmd_txstate || atomic_read(&sdiodev->tx_priv->tx_pktcnt) > 0)
+				complete(&sdiodev->bus_if->bustx_trgg);
 			return 0;
 		}
 		udelay(200);
@@ -1973,7 +1986,8 @@ static int aicwf_sdio_tx_msg(struct aic_sdio_dev *sdiodev)
 	if(sdiodev->chipid == PRODUCT_ID_AIC8801 || sdiodev->chipid == PRODUCT_ID_AIC8800D80 ||
 		sdiodev->chipid == PRODUCT_ID_AIC8800D80X2){
 		buffer_cnt = aicwf_sdio_flow_ctrl_msg(sdiodev);
-		while ((buffer_cnt <= 0 || (buffer_cnt > 0 && len > (buffer_cnt * BUFFER_SIZE))) && retry < 10) {
+		while ((buffer_cnt <= 0 || (buffer_cnt > 0 && len > (buffer_cnt * BUFFER_SIZE))) && retry < 10 &&
+		       sdiodev->bus_if->state == BUS_UP_ST) {
 			retry++;
 			buffer_cnt = aicwf_sdio_flow_ctrl_msg(sdiodev);
 			printk("buffer_cnt = %d\n", buffer_cnt);
@@ -2033,9 +2047,10 @@ static void aicwf_sdio_tx_process(struct aic_sdio_dev *sdiodev)
 
     #if defined(CONFIG_SDIO_PWRCTRL)
 	/*
-	 * Nothing goes to a chip that sleeps: it stays queued. Nobody comes back
-	 * for a command, and one without an answer counts as a dead firmware, so
-	 * a request that the chip missed is repeated here.
+	 * Nothing goes to a chip that sleeps: it stays queued. A command without
+	 * an answer counts as a dead firmware, so a request that the chip missed is
+	 * repeated here. A chip that wakes later still, for the interrupt thread,
+	 * starts this one again.
 	 */
 	while ((err = aicwf_sdio_pwr_stctl(sdiodev, SDIO_ACTIVE_ST)) && --tries &&
 	       sdiodev->bus_if->state == BUS_UP_ST)
@@ -2069,6 +2084,11 @@ static void aicwf_sdio_tx_process(struct aic_sdio_dev *sdiodev)
 				dev_err(sdiodev->dev, "SDIO command blocked by failed TX pipeline: %d\n", err);
 			return;
 		}
+		/* The chip had no buffer free for it, and nobody else comes back for a lone command. */
+		if (err && sdiodev->tx_priv->cmd_txstate && sdiodev->bus_if->state == BUS_UP_ST) {
+			msleep(20);
+			complete(&sdiodev->bus_if->bustx_trgg);
+		}
 	}
 
 	//data
@@ -2095,6 +2115,8 @@ static void aicwf_sdio_tx_process(struct aic_sdio_dev *sdiodev)
 		if(sdiodev->bus_if->state != BUS_UP_ST) {
 			break;
 		}
+		if (atomic_read(&sdiodev->tx_priv->txctl_wanted))
+			break;
 #ifdef CONFIG_TEMP_CONTROL
 		if (sdiodev->on_off)
 			aicwf_temp_ctrl(sdiodev);
@@ -2147,6 +2169,63 @@ tx_done:
 #endif
 
 	up(&sdiodev->tx_priv->txctl_sema);
+}
+
+/*
+ * Frees the frames that still wait to be sent for RWNX_VIF; NULL: all of them, and
+ * the command. They stay behind when the firmware stops answering or the chip does
+ * not wake. Every frame points to its interface, which can be deleted once it is
+ * closed, and the next firmware knows neither the interface nor the client.
+ */
+void aicwf_sdio_drop_tx(struct aic_sdio_dev *sdiodev, struct rwnx_vif *rwnx_vif)
+{
+	struct aicwf_tx_priv *tx_priv = sdiodev->tx_priv;
+	struct rwnx_hw *rwnx_hw = sdiodev->rwnx_hw;
+	struct sk_buff *pkt, *next;
+	int prio;
+
+	/*
+	 * Held by the send thread while it works on a frame that it has taken off the
+	 * queue, and otherwise as long as any interface has something to send.
+	 */
+	atomic_inc(&tx_priv->txctl_wanted);
+	down(&tx_priv->txctl_sema);
+	atomic_dec(&tx_priv->txctl_wanted);
+	spin_lock_bh(&tx_priv->txqlock);
+	for (prio = 0; prio < tx_priv->txq.num_prio; prio++) {
+		struct sk_buff_head *queue = &tx_priv->txq.queuelist[prio];
+
+		skb_queue_walk_safe(queue, pkt, next) {
+			struct rwnx_sw_txhdr *sw_txhdr = ((struct rwnx_txhdr *)pkt->data)->sw_hdr;
+
+			if (rwnx_vif && sw_txhdr->rwnx_vif != rwnx_vif)
+				continue;
+			__skb_unlink(pkt, queue);
+			tx_priv->txq.qcnt--;
+			atomic_dec(&tx_priv->tx_pktcnt);
+			if (sw_txhdr->need_cfm) {
+				u32 slot = (sw_txhdr->desc.host.hostid & ~BIT(31)) % SDIO_TXDESC_CNT;
+
+				if (rwnx_hw->sdio_env.tx_host_id[0][slot] == (unsigned long)pkt)
+					rwnx_hw->sdio_env.tx_host_id[0][slot] = 0;
+			}
+			/* not by way of its interface: that one can be gone */
+			kmem_cache_free(rwnx_hw->sw_txhdr_cache, sw_txhdr);
+			consume_skb(pkt);
+		}
+	}
+	spin_unlock_bh(&tx_priv->txqlock);
+	if (!rwnx_vif) {
+		if (atomic_read(&tx_priv->aggr_count))
+			aicwf_sdio_aggrbuf_reset(tx_priv);
+		down(&tx_priv->cmd_txsema);
+		tx_priv->cmd_txstate = false;
+		up(&tx_priv->cmd_txsema);
+	}
+	up(&tx_priv->txctl_sema);
+	/* the others go on */
+	if (atomic_read(&tx_priv->tx_pktcnt) > 0)
+		complete(&sdiodev->bus_if->bustx_trgg);
 }
 
 static int aicwf_sdio_bus_txdata(struct device *dev, struct sk_buff *pkt)
