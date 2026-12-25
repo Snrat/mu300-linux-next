@@ -137,6 +137,10 @@ function nothing_known(f, name) {
 		const f = await open('good'); f.plans[0].status.clock_ok = false; await f.poll(); assert.equal(f.state(), NO_CLOCK); assert(f.text('warning').includes(NO_CLOCK));
 		Object.assign(f.plans[0].status, {clock_ok: true, cycle_used: 290e9}); f.runtime = {active_slot: 0, blocked: true}; await f.poll(); assert.equal(f.state(), 'WAN 已停用');
 		await f.poll('reject'); assert.equal(f.state(), 'WAN 已停用');
+		// the cut came after the last figures, or the page never got any; the other card is not cut
+		const g = await open('good'); g.runtime = {active_slot: 0, blocked: true}; await g.poll('reject'); assert.equal(g.state(), 'WAN 已停用');
+		const h = await open('reject'); h.runtime = {active_slot: 0, blocked: true}; await h.poll(); assert.equal(h.state(), 'WAN 已停用');
+		h.view(1); await h.poll(); assert.equal(h.state(), DOWN);
 		f.quota.enabled = false; await f.poll(); assert.equal(f.state(), '未启用');
 	}
 	{	// Save and Clear are back with the restored CSV, not with the next poll

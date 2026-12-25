@@ -92,7 +92,7 @@ printf('%%d %%d\\n', looks, off);
 
 # `ucode -g N`: every N new values a collection frees what the program does not refer to. It does not see what only a C
 # function holds while it calls back.
-COLLECTED = re.compile(r'^(?!\s*#(?!!)).*\bucode\b[^\n|;&]*?\s-g\s*\d', re.M)
+COLLECTED = re.compile(r'''^(?!\s*#(?!!)).*\bucode\b[^\n|;&]*?[\s'"]-g[\s'",]*\d''', re.M)
 # wake() of the Wi-Fi sleep service, at every distance from the next collection
 FILTER = '''
 const radios = [{ name: 'radio0', disabled: '0' }, { name: 'radio1' }];
@@ -199,12 +199,16 @@ class PeriodicCollection(unittest.TestCase):
     same, so that nothing depends on how they are started."""
 
     def test_nothing_is_started_with_it(self):
-        for text in ('    procd_set_param command /usr/bin/ucode -g 1000 /usr/libexec/unisoc-modem/traffic', '#!/usr/bin/ucode -g 50', 'exec ucode -S -g1000 /x.uc'):
+        for text in ('    procd_set_param command /usr/bin/ucode -g 1000 /usr/libexec/unisoc-modem/traffic', '#!/usr/bin/ucode -g 50', 'exec ucode -S -g1000 /x.uc',
+                     "uloop.process('/usr/bin/ucode', ['-g', '1000', '/x'], {}, done);"):
             self.assertTrue(COLLECTED.search(text), text)
         for text in ('# not ucode -g 1000 here', 'ucode /usr/libexec/x; stty -g 2>/dev/null', '/usr/bin/ucode /usr/libexec/unisoc-modem/traffic'):
             self.assertFalse(COLLECTED.search(text), text)
+        def script(p):
+            with p.open('rb') as f:
+                return re.match(rb'#!.*\b(sh|ash|bash|rc\.common)\b', f.readline(80))
         starts = {p for base in ('openwrt', 'platforms', 'rootfs') for p in (TOP / base).rglob('*')
-                  if p.is_file() and p.parent.name == 'init.d'} | {path for _, path in ucode_sources()}
+                  if p.is_file() and (p.parent.name == 'init.d' or script(p))} | {path for _, path in ucode_sources()}
         self.assertGreater(len(starts), 50)
         self.assertEqual([p.relative_to(TOP).as_posix() for p in sorted(starts) if COLLECTED.search(p.read_text(encoding='utf-8', errors='replace'))], [])
 
@@ -213,9 +217,11 @@ class PeriodicCollection(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             script = Path(folder) / 'filter.uc'
             script.write_text(FILTER)
-            for options, right in (([], True), (['-g', '1000'], False)):
-                r = subprocess.run(ucode() + [*options, str(script)], capture_output=True, text=True, timeout=120)
-                self.assertEqual((r.returncode, r.stdout) == (0, '2000\n'), right, (options, r.returncode, r.stdout, r.stderr))
+            plain, collected = (subprocess.run(ucode() + [*options, str(script)], capture_output=True, text=True, timeout=120)
+                                for options in ([], ['-g', '1000']))
+        self.assertEqual((plain.returncode, plain.stdout), (0, '2000\n'), plain.stderr)
+        if (collected.returncode, collected.stdout) == (0, '2000\n'):
+            self.skipTest('this ucode no longer loses the list; -g could be looked at again')
 
     def test_the_check_sees_a_nameless_request(self):
         for text in ("bus.publish('a', {get:{call:()=>status()}});", "bus.publish('a', {get:{args:{x:''},call: function() { return 1; }}});",
