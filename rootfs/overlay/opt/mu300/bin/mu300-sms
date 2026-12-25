@@ -885,10 +885,14 @@ cmd_import_pdu() {
 # original PDU to persistent storage, import it into the local pool and read it
 # back before deleting *that exact slot*. A failed step keeps the SIM original.
 # Never issue CMGD=1,4 (wipe all): indices can move as messages arrive/delete.
+# A part of a long message that cannot be assigned safely (import-pdu exits 3) keeps its slot and is
+# tried again next time. That is no failure of this run: the other messages are archived, and
+# mu300-smsd, which sets the receiver up again every few seconds after a failure, goes on receiving.
 cmd_archive_sim() {
     sms_op_lock
     pool_init
     local reply tmp sorted idx stat pdu check hash archive part count=0 planned used
+    local kept=0 news= seen said rc
     local receive_source=${MU300_SMS_IMPORT_SOURCE:-sim}
     case $receive_source in sim|stored-live) ;; *) die "invalid archive receive source" ;; esac
     take_over_groups
@@ -924,13 +928,29 @@ cmd_archive_sim() {
         [ "$check" = "$pdu" ] || break
         hash=$(printf '%s' "$pdu" | md5sum | cut -d' ' -f1)
         archive=$POOL/archive/$hash.pdu
+        seen=1
         if [ ! -f "$archive" ]; then
+            seen=
             part=$archive.part.$$
             printf '%s\n' "$pdu" > "$part" && mv "$part" "$archive" || break
         fi
         [ "$(cat "$archive" 2>/dev/null)" = "$pdu" ] || break
         sync "$archive" "$POOL/archive" 2>/dev/null || sync
-        case $stat in 0|1) "$0" import-pdu "$archive" "$receive_source" || break ;; esac
+        case $stat in 0|1)
+            said=$("$0" import-pdu "$archive" "$receive_source" 2>&1); rc=$?
+            case $rc in
+                0) [ -z "$said" ] || printf '%s\n' "$said" ;;
+                3)
+                    kept=$((kept + 1))
+                    # the periodic run of mu300-smsd says so once, not every few minutes
+                    if [ -z "$seen" ] || [ "$receive_source" = sim ]; then
+                        news=1
+                        printf '%s\n' "$said; it stays in SIM slot $idx" >&2
+                    fi
+                    continue ;;
+                *) printf '%s\n' "$said" >&2; break ;;
+            esac ;;
+        esac
         reply=$(at "AT+CMGD=$idx" 6) || break
         printf '%s\n' "$reply" | grep -q '^OK' || break
         count=$((count + 1))
@@ -938,9 +958,11 @@ cmd_archive_sim() {
     rm -f "$tmp" "$sorted"
     reply=$(at 'AT+CPMS="SM"' 6 2>/dev/null || true)
     record_storage SM "$reply"
-    echo "SIM archive: $count slot(s) freed; original PDUs retained in $POOL/archive"
+    if [ "$count" -gt 0 ] || [ -n "$news" ] || [ $((count + kept)) -ne "$planned" ]; then
+        echo "SIM archive: $count slot(s) freed; original PDUs retained in $POOL/archive"
+    fi
     sms_op_unlock
-    [ "$count" -eq "$planned" ] || return 1
+    [ $((count + kept)) -eq "$planned" ] || return 1
 }
 
 cmd_list() {
