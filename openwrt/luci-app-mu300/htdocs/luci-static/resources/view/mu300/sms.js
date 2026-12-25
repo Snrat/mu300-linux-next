@@ -11,6 +11,7 @@
  * 发送与 SIM 同步走 AT（后者后台执行）。删除单条：气泡上右键或长按。 */
 
 var MAX_PAGES = 5;   /* 一次聚合的池子页数（每页 10 条），纯文件读，很便宜 */
+var HINT = '<div class="mud-note" style="margin:8px 2px">选择左侧会话，或直接在下方输入号码发送。</div>';
 
 return view.extend({
 	load: function() { return Promise.resolve(); },
@@ -24,6 +25,7 @@ return view.extend({
 <div class="mud-sec" style="margin-top:0">
   <div class="mud-sms-heading"><h2>短信</h2><span id="mud-sms-stat"></span></div>
   <div class="mud-note" id="mud-sms-capacity" style="display:none;margin-bottom:10px"></div>
+  <div class="mud-note" id="mud-sms-fault" role="status" style="display:none;margin-bottom:10px;color:var(--danger,#c93636)"></div>
   <div class="mud-sms-toolbar">
     <button class="mud-btn" id="mud-sms-refresh">刷新</button>
     <button class="mud-btn" id="mud-sms-sync">从 SIM 同步</button>
@@ -35,7 +37,7 @@ return view.extend({
       <div class="mud-convs" id="mud-sms-convs"><div class="mud-note">加载中…</div></div>
     </div>
     <div class="mud-thread">
-      <div class="mud-msgs" id="mud-sms-msgs"><div class="mud-note" style="margin:8px 2px">选择左侧会话，或直接在下方输入号码发送。</div></div>
+      <div class="mud-msgs" id="mud-sms-msgs">${HINT}</div>
       <div class="mud-sms-compose">
         <div class="mud-sms-address"><label><span>收件人</span>
           <input id="mud-sms-num" placeholder="收件人：号码，如 10086 或 +86..." spellcheck="false" inputmode="tel"/>
@@ -83,7 +85,8 @@ return view.extend({
 					if (!go) return;
 					L.resolveDefault(M.callSmsDel('all'), null).then(function(r) {
 						if (!r || !r.ok) self.note(M.translate('删除失败') + (r && r.error ? ': ' + r.error : ''), 'error');
-						self.sel = null; self.reload();
+						else self.sel = null;
+						self.reload();
 					});
 				});
 		};
@@ -175,25 +178,35 @@ return view.extend({
 		}, function() { self._sending = false; M.busy(btn, false); self.note('调用失败', 'error'); });
 	},
 
-	/* 聚合池子里的几页，按联系人分组 */
+	/* 聚合池子里的几页，按联系人分组。
+	 * 两次读取重叠时只采用后开始的那次：晚到的旧列表会让刚删除的短信重新出现。
+	 * 没读到（超时、空回复、出错）不等于池子是空的：保留已显示的内容，并说明没读到 */
 	reload: function() {
-		var self = this;
+		var self = this, seq = this._seq = (this._seq || 0) + 1;
 		var all = [], page = 1;
 		var step = function() {
-			return L.resolveDefault(M.callSmsList(page)).then(function(r) {
-				r = r || {};
-				if (r.error) {
-					self.Q('sms-convs').innerHTML = '<div class="mud-note">' + M.esc(r.error) + '</div>';
-					return;
-				}
-				all = all.concat(r.msgs || []);
+			return L.resolveDefault(M.callSmsList(page), null).then(function(r) {
+				if (seq !== self._seq) return;
+				if (!r || r.error || !Array.isArray(r.msgs)) { self.fault(r && r.error || ''); return; }
+				all = all.concat(r.msgs);
 				var pages = r.pages || 1;
 				if (page < pages && page < MAX_PAGES) { page++; return step(); }
+				self.fault(null);
 				self.stat = r;
-					self.build(all);
+				self.build(all);
 			});
 		};
 		return step();
+	},
+
+	/* 列表没读到时的说明（why 为 null 表示读到了，收起） */
+	fault: function(why) {
+		var el = this.Q('sms-fault');
+		el.style.display = why === null ? 'none' : '';
+		if (why === null) return;
+		el.textContent = [ '短信列表读取失败，稍后自动重试。', this.stat ? '下面显示的是之前读到的内容。' : '', why ]
+			.filter(Boolean).map(M.translate).join(' ');
+		if (!this.stat) this.Q('sms-convs').textContent = '';
 	},
 
 	build: function(all) {
@@ -230,6 +243,7 @@ return view.extend({
 		}
 		var box = this.Q('sms-convs');
 		if (!peers.length) {
+			this.close();
 			box.innerHTML = '<div class="mud-note" style="margin:6px">' + M.esc(M.translate('池子是空的：收到/发出的短信会出现在这里，或点「从 SIM 同步」。')) + '</div>';
 			return;
 		}
@@ -245,16 +259,29 @@ return view.extend({
 		box.querySelectorAll('.mud-conv').forEach(function(el) {
 			el.onclick = function() { self.open(el.getAttribute('data-peer')); };
 		});
-		if (this.sel && this.convs[this.sel]) this.open(this.sel);
+		if (this.sel && this.convs[this.sel]) this.show(this.sel);
+		else this.close();
 	},
 
-	/* 打开会话：渲染气泡，全文按 id 缓存（首取后不再重拉，重绘不再闪预览） */
+	/* 用户点了会话：收件人跟着换。刷新只重绘（show），不碰收件人——用户可能已经改成别的号码 */
 	open: function(peer) {
+		this.Q('sms-num').value = peer.replace(/[^+0-9]/g, '');
+		this.show(peer);
+	},
+
+	/* 没有打开的会话，或它已不在列表里（删完、清空）：右侧清掉，回到最初的提示 */
+	close: function() {
+		this.sel = null;
+		this.Q('sms-msgs').innerHTML = HINT;
+		M.localize(this.Q('sms-msgs'));
+	},
+
+	/* 渲染会话的气泡，全文按 id 缓存（首取后不再重拉，重绘不再闪预览） */
+	show: function(peer) {
 		var self = this;
 		var keepScroll = this.Q('sms-msgs') ? this.Q('sms-msgs').scrollTop : 0;
 		this.sel = peer;
 		this.cache = this.cache || {};
-		this.Q('sms-num').value = peer.replace(/[^+0-9]/g, '');
 		this.Q('sms-convs').querySelectorAll('.mud-conv').forEach(function(el) {
 			el.className = (el.getAttribute('data-peer') === peer ? 'mud-conv sel' : 'mud-conv');
 		});
