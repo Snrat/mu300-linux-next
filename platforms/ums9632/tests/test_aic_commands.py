@@ -14,7 +14,7 @@ class Commands(unittest.TestCase):
     def setUpClass(cls):
         folder = tempfile.TemporaryDirectory(prefix='aic-commands-')
         cls.addClassCleanup(folder.cleanup)
-        cmds, header, send, main, defs = (aic.read('aic8800_fdrv/' + n) for n in ('rwnx_cmds.c', 'rwnx_cmds.h', 'rwnx_msg_tx.c', 'rwnx_main.c', 'rwnx_defs.h'))
+        cmds, header, send, receive, main, defs = (aic.read('aic8800_fdrv/' + n) for n in ('rwnx_cmds.c', 'rwnx_cmds.h', 'rwnx_msg_tx.c', 'rwnx_msg_rx.c', 'rwnx_main.c', 'rwnx_defs.h'))
         types = '\n'.join([aic.between(header, '#define RWNX_CMD_FLAG_NONBLOCK', '#define RWNX_CMD_MAX_QUEUED'), '#define RWNX_80211_CMD_TIMEOUT_MS 6000',
                            'struct rwnx_hw; struct rwnx_cmd;\n' + aic.between(header, 'typedef int (*msg_cb_fct)', 'static inline void put_u16'),
                            aic.between(header, 'enum rwnx_cmd_mgr_state {', 'void rwnx_cmd_mgr_init('),
@@ -29,7 +29,7 @@ class Commands(unittest.TestCase):
         counters = 'rx_bytes' in aic.struct(defs, 'rwnx_sta_stats')
         names = ['rwnx_fw_alive', 'rwnx_wifi_power_off', 'rwnx_open', 'rwnx_close', 'rwnx_cfg80211_scan', 'rwnx_station_counters', 'rwnx_cfg80211_add_station', 'rwnx_station_left', 'rwnx_cfg80211_del_station_compat',
                  'apm_staloss_work_process', 'rwnx_cfg80211_start_ap', 'rwnx_station_find', 'rwnx_station_read', 'rwnx_fill_station_info', 'rwnx_cfg80211_get_station', 'rwnx_cfg80211_dump_station']
-        production = aic.function(defs, 'rwnx_sta_join', True) + '\n'.join(aic.function(main, n, optional=n in ('rwnx_fw_alive', 'rwnx_wifi_power_off') or n.startswith('rwnx_station_'))
+        production = aic.function(defs, 'rwnx_sta_join', True) + aic.function(receive, 'rwnx_rx_scanu_start_cfm') + '\n'.join(aic.function(main, n, optional=n in ('rwnx_fw_alive', 'rwnx_wifi_power_off') or n.startswith('rwnx_station_'))
                                                                            for n in names if counters or 'staloss' not in n)
         if 'reord_find_sta' not in aic.read('aic8800_fdrv/rwnx_rx.c'):  # the old driver looked for the record itself
             production = re.sub(r'struct reord_ctrl_info \*[^;]*;', '', re.sub(r'list_for_each_entry_safe\(reord_info.*?break;\s*\}\s*\}', '', production, flags=re.S))
@@ -40,7 +40,7 @@ class Commands(unittest.TestCase):
         cls.names = re.findall(r'ONE\((\w+)\)', code.split('} cases[] = {')[1])
 
     def test_every_case(self):
-        self.assertEqual(len(self.names), 22)
+        self.assertEqual(len(self.names), 26)
         for name in self.names:
             with self.subTest(name):
                 self.assertEqual(aic.run(self.program, name), '')

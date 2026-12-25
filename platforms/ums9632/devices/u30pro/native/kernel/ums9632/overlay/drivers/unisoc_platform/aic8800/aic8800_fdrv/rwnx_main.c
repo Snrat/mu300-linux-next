@@ -2312,6 +2312,9 @@ static int rwnx_cfg80211_scan(struct wiphy *wiphy,
 
 	rwnx_hw->scan_request = request;
 	error = rwnx_send_scanu_req(rwnx_hw, rwnx_vif, request);
+	/* A command without an answer is no error there, but a dead firmware ends no scan. One that has ended meanwhile is done. */
+	if (!error && rwnx_hw->scan_request && !rwnx_fw_alive(rwnx_hw))
+		error = -EIO;
 	if (error) {
 		/* cfg80211 frees the request now, and nothing will end this scan */
 		rwnx_hw->scan_request = NULL;

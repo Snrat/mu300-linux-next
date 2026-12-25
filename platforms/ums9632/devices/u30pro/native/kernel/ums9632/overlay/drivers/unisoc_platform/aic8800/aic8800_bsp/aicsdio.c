@@ -1243,6 +1243,14 @@ int aicwf_sdio_recv_pkt(struct aic_sdio_dev *sdiodev, struct sk_buff *skbbuf,
 
 
 #if defined(CONFIG_SDIO_PWRCTRL)
+/*
+ * Goes on without a confirmation, unlike aicwf_sdio_wakeup() of aic8800_fdrv, and
+ * has to: only the first firmware after the boot is preceded by this request, every
+ * later one is loaded without it, into a chip that has just been powered on. The
+ * chip does not sleep while this module uses it, and whether it confirms anything
+ * before its firmware runs is not known. A chip that is not there fails at the
+ * command itself.
+ */
 int aicwf_sdio_wakeup(struct aic_sdio_dev *sdiodev)
 {
 	int ret = 0;
