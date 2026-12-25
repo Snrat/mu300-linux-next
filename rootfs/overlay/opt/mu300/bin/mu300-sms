@@ -6,6 +6,8 @@
 #   mu300-sms show ID            whole message (marks a received one read)
 #   mu300-sms send NUM TEXT...   UCS-2 PDU submit, so non-ASCII travels correctly
 #   mu300-sms delete ID|all      pool entry only; --sim also deletes its SIM copy (every part)
+#   mu300-sms thread ID          every message from/to exactly the address of message ID
+#   mu300-sms delete-many ID...  several messages in one operation, one result line per message
 #   mu300-sms mark ID read|unread
 #   mu300-sms sync               pull everything AT+CMGL lists into the pool
 # All AT traffic goes through mu300-atd (via mu300-at); the AT channel is never opened here.
@@ -139,7 +141,7 @@ sms_op_lock() {
         if [ -n "$owner" ] && [ -d "/proc/$owner" ] &&
            tr '\0' ' ' < "/proc/$owner/cmdline" 2>/dev/null | grep -q mu300-sms; then
             n=$((n + 1))
-            [ "$n" -ge 30 ] && die "SMS operation is busy"
+            [ "$n" -ge "${MU300_SMS_OP_WAIT:-30}" ] && die "SMS operation is busy"
             sleep 1
         else
             rm -f "$OPLOCK/pid"
@@ -1048,6 +1050,40 @@ cmd_show() {
     return 0
 }
 
+msg_id() { printf '%06d' "$(printf '%s' "$1" | sed 's/^0*\(.\)/\1/')"; }  # an id as the pool's file name
+
+# The conversation of a message: "address: ADDRESS", then the ids of every message with exactly this
+# address, newest first. The list cuts an address to 18 characters, so two long numbers can look the
+# same there; whoever deletes a conversation asks here. Several ids may be given: the first that
+# still exists names the conversation. The pool lock keeps the files in place during the one pass.
+cmd_thread() {
+    local id f= peer
+    [ $# -gt 0 ] || die "thread needs a numeric id (see: mu300-sms list)"
+    for id in "$@"; do
+        case $id in ''|*[!0-9]*) die "thread needs a numeric id (see: mu300-sms list)" ;; esac
+    done
+    pool_init
+    pool_lock
+    for id in "$@"; do
+        f=$MSGDIR/$(msg_id "$id")
+        [ ! -f "$f" ] || break
+        f=
+    done
+    [ -n "$f" ] || { pool_unlock; die "no message $*"; }
+    peer=$(hdr "$f" from); [ -n "$peer" ] || peer=$(hdr "$f" to)
+    echo "address: $peer"
+    # (compared as text: awk would take two 20-digit numbers for the same number)
+    ids_newest_first | ( cd "$MSGDIR" && WANT=$peer LC_ALL=C xargs awk '
+        BEGIN { want = ENVIRON["WANT"] "" }
+        FNR == 1 { head = 1; from = to = "" }
+        !head { next }
+        /^from: ./ && from == "" { from = substr($0, 7) }
+        /^to: ./ && to == "" { to = substr($0, 5) }
+        $0 == "" { head = 0; if ((from == "" ? to : from) "" == want) print FILENAME }' ) ||
+        { pool_unlock; die "could not read the messages in $MSGDIR"; }
+    pool_unlock
+}
+
 cmd_mark() {
     local id=${1:-} what=${2:-} f n
     case $id in ''|*[!0-9]*) die "mark needs a numeric id" ;; esac
@@ -1117,25 +1153,26 @@ cmd_send() {
     echo "sent ($(printf '%s\n' "$r2" | sed -n 's/^+CMGS: //p' | head -1))"
 }
 
+# tombstone every removed message so a later sync does not re-import it
+# from the SIM (a local-only delete must actually delete something)
+tombstone() {
+    local deleted_hash
+    [ -n "$(hdr "$1" fingerprint)" ] && printf '%s\n' "$(hdr "$1" fingerprint)" >> "$POOL/deleted" 2>/dev/null
+    for deleted_hash in $(hdr "$1" multipart_hashes); do
+        printf '%s\n' "$deleted_hash" >> "$POOL/deleted" || return 1
+    done
+}
+
 # Lock order, everywhere: the AT *client* lock ($ATDIR/lock) is only ever taken by a path
 # that holds no pool lock, and the pool lock is only ever taken by a path that makes no AT
-# calls while holding it. The two AT-talking commands (sync, delete --sim) finish their AT
-# conversation before touching the pool; send takes the client lock first and the pool lock
+# calls while holding it. The AT-talking commands (sync, delete --sim, delete-many --sim) finish
+# their AT conversation before touching the pool; send takes the client lock first and the pool lock
 # only around the pool append. Getting this backwards deadlocks send against sync.
 cmd_delete() {
     local what=${1:-} wantsim=false id n f
     for a in "$@"; do [ "$a" = --sim ] && wantsim=true; done
     [ "$what" = --sim ] && { shift; what=${1:-}; }
     pool_init
-    # tombstone every removed message so a later sync does not re-import it
-    # from the SIM (a local-only delete must actually delete something)
-    tombstone() {
-        local deleted_hash
-        [ -n "$(hdr "$1" fingerprint)" ] && printf '%s\n' "$(hdr "$1" fingerprint)" >> "$POOL/deleted" 2>/dev/null
-        for deleted_hash in $(hdr "$1" multipart_hashes); do
-            printf '%s\n' "$deleted_hash" >> "$POOL/deleted" || return 1
-        done
-    }
     if [ "$what" = all ]; then
         for id in $(ids_newest_first); do
             if [ "$wantsim" = true ]; then
@@ -1191,10 +1228,12 @@ sim_fail() { SIM_DELETE_ERROR="SIM deletion failed: $*"; return 1; }
 #   refused - the modem answered ERROR/+CMS ERROR/+CME ERROR (SIM_AT_LAST): nothing was done
 #   unsent  - "mu300-at: busy" (its client lock or the SIM radio gate): the command was never sent
 #   unknown - no final answer (timeout, no answer from the daemon): it may have been carried out
+# SIM_AT_FAIL is empty again after a command that succeeded.
 # mu300-at exits 0 only after a final result code, and 1 without a reply otherwise.
 SIM_AT_REPLY= SIM_AT_FAIL= SIM_AT_LAST= SIM_AT_WHY=
 sim_at() {  # sim_at CMD TIMEOUT
     local rc
+    SIM_AT_FAIL=
     SIM_AT_REPLY=$(at "$1" "$2" 2>&1 </dev/null); rc=$?
     if [ "$rc" = 0 ]; then
         SIM_AT_LAST=$(printf '%s\n' "$SIM_AT_REPLY" | tr -d '\r' | grep . | tail -n 1)
@@ -1224,24 +1263,36 @@ sim_delete_restore() {
     sim_at 'AT+CMGF=0' 6 && sim_at 'AT+CNMI=2,1,0,0,0' 6
 }
 
+sim_delete_pause() {
+    [ -n "${MU300_SIM_SLOT:-}" ] || [ -f "$DIRECT_FLAG" ] || return 0
+    sim_at 'AT+CNMI=2,1,0,0,0' 6 || return 1
+    SMS_DELETE_PAUSED=1
+}
+
+# How a pool record is found on the SIM: pdu, text, or sent (never there).
+sim_kind() {  # sim_kind FILE
+    case $(hdr "$1" dir):$(hdr "$1" coding) in
+        mo:*) echo sent ;;
+        *:pdu|*:raw-pdu) echo pdu ;;
+        *) echo text ;;
+    esac
+}
+
 sim_delete() {
     local id=$1 f=$MSGDIR/$1 kind rc
     SIM_DELETE_ERROR=
     SIM_DELETE_DONE=
     [ -f "$f" ] || return 0
-    case $(hdr "$f" dir):$(hdr "$f" coding) in
-        mo:*) echo "SIM: message $id is not on the SIM (sent messages are kept only in the pool)"; return 0 ;;
-        *:pdu|*:raw-pdu) kind=pdu ;;
-        *) kind=text ;;
-    esac
+    kind=$(sim_kind "$f")
+    if [ "$kind" = sent ]; then
+        echo "SIM: message $id is not on the SIM (sent messages are kept only in the pool)"
+        return 0
+    fi
     sms_op_lock
-    if [ -n "${MU300_SIM_SLOT:-}" ] || [ -f "$DIRECT_FLAG" ]; then
-        if ! sim_at 'AT+CNMI=2,1,0,0,0' 6; then
-            sms_op_unlock
-            sim_fail "$SIM_AT_WHY; nothing deleted"
-            return 1
-        fi
-        SMS_DELETE_PAUSED=1
+    if ! sim_delete_pause; then
+        sms_op_unlock
+        sim_fail "$SIM_AT_WHY; nothing deleted"
+        return 1
     fi
     if [ "$kind" = pdu ]; then sim_delete_pdu "$id" "$f"; else sim_delete_text "$id" "$f"; fi
     rc=$?
@@ -1279,41 +1330,38 @@ sim_cmgd_failed() {  # sim_cmgd_failed IDX
     esac
 }
 
-sim_delete_pdu() {
-    local id=$1 f=$2 want reply used listing listed matches idx stat pdu hash check deleted=
-    want=$(hdr "$f" multipart_hashes)
-    [ -n "$want" ] || want=$(hdr "$f" fingerprint)
-    [ -n "$want" ] || { sim_fail "message $id has no PDU fingerprint"; return 1; }
-    want=" $want "
+# Read the SIM once in PDU mode: SIM_PDUS gets "HASH<TAB>INDEX<TAB>PDU" per stored message, highest index
+# first, as archive-sim deletes. It fails unless the listing is shown to be complete.
+SIM_PDUS=
+sim_pdu_listing() {
+    local used listing listed idx stat pdu
+    SIM_PDUS=
     # The same storage, commands and order archive-sim uses on this AT owner, plus one more count
     # after the listing (see sim_list_complete).
     sim_at 'AT+CPMS="SM"' 6 || { sim_fail "$SIM_AT_WHY; nothing deleted"; return 1; }
     used=$(printf '%s\n' "$SIM_AT_REPLY" | awk -F'[,:]' '/^\+CPMS:/ { gsub(/[ \r]/,"",$2); print $2; exit }')
     case $used in ''|*[!0-9]*) sim_fail "the SIM capacity response was invalid; nothing deleted"; return 1 ;; esac
     record_storage SM "$SIM_AT_REPLY"
-    matches=
-    if [ "$used" -gt 0 ]; then
-        sim_at 'AT+CMGF=0' 6 || { sim_fail "$SIM_AT_WHY; nothing deleted"; return 1; }
-        sim_at 'AT+CMGL=4' 20 || { sim_fail "the SIM PDU listing failed: $SIM_AT_WHY; nothing deleted"; return 1; }
-        # highest index first, as archive-sim deletes
-        listing=$(printf '%s\n' "$SIM_AT_REPLY" | parse_cmgl_pdu | sort -rn)
-        listed=$(printf '%s\n' "$listing" | grep -c .)
-        # every part must be found, and "not on the SIM" proven: the listing showed every stored message
-        sim_list_complete "$listed" "$used" SM listing || { sim_fail "$SIM_LIST_WHY; nothing deleted"; return 1; }
-        matches=$(printf '%s\n' "$listing" | while IFS="$(printf '\t')" read -r idx stat pdu; do
-            [ -n "$idx" ] || continue
-            hash=$(printf '%s' "$pdu" | md5sum | cut -d' ' -f1)
-            # (the leading parenthesis: bash 3.2, macOS's sh, ends the $( ) at a bare pattern's own)
-            case $want in (*" $hash "*) printf '%s\t%s\n' "$idx" "$pdu" ;; esac
-        done)
-    fi
-    if [ -z "$matches" ]; then
-        SIM_DELETE_DONE="message $id is not on the SIM"
-        echo "SIM: $SIM_DELETE_DONE"
-        return 0
-    fi
-    while IFS="$(printf '\t')" read -r idx pdu; do
+    [ "$used" -gt 0 ] || return 0
+    sim_at 'AT+CMGF=0' 6 || { sim_fail "$SIM_AT_WHY; nothing deleted"; return 1; }
+    sim_at 'AT+CMGL=4' 20 || { sim_fail "the SIM PDU listing failed: $SIM_AT_WHY; nothing deleted"; return 1; }
+    listing=$(printf '%s\n' "$SIM_AT_REPLY" | parse_cmgl_pdu | sort -rn)
+    listed=$(printf '%s\n' "$listing" | grep -c .)
+    # every part must be found, and "not on the SIM" proven: the listing showed every stored message
+    sim_list_complete "$listed" "$used" SM listing || { sim_fail "$SIM_LIST_WHY; nothing deleted"; return 1; }
+    SIM_PDUS=$(printf '%s\n' "$listing" | while IFS="$(printf '\t')" read -r idx stat pdu; do
         [ -n "$idx" ] || continue
+        printf '%s\t%s\t%s\n' "$(printf '%s' "$pdu" | md5sum | cut -d' ' -f1)" "$idx" "$pdu"
+    done)
+}
+
+# Delete the copies of one message that SIM_PDUS lists, each re-read just before its CMGD.
+SIM_CMGD_DONE=
+sim_delete_pdu_copies() {  # sim_delete_pdu_copies ID WANTED-HASHES
+    local id=$1 want=" $2 " hash idx pdu check deleted=
+    while IFS="$(printf '\t')" read -r hash idx pdu; do
+        [ -n "$idx" ] || continue
+        case $want in *" $hash "*) ;; *) continue ;; esac
         sim_at "AT+CMGR=$idx" 6 ||
             { sim_fail "$(sim_reread_failed "$idx")${deleted:+ (already deleted:$deleted)}"; return 1; }
         check=$(printf '%s\n' "$SIM_AT_REPLY" | pdu_of_cmgr)
@@ -1324,13 +1372,35 @@ sim_delete_pdu() {
         sim_at "AT+CMGD=$idx" 6 ||
             { sim_fail "$(sim_cmgd_failed "$idx")${deleted:+ (already deleted:$deleted)}"; return 1; }
         deleted="$deleted $idx"
+        SIM_CMGD_DONE=1
     done <<EOF
-$matches
+$SIM_PDUS
 EOF
-    reply=$(at 'AT+CPMS="SM"' 6 </dev/null 2>/dev/null || true)
-    record_storage SM "$reply"
-    SIM_DELETE_DONE="deleted storage index$deleted for message $id"
+    if [ -n "$deleted" ]; then SIM_DELETE_DONE="deleted storage index$deleted for message $id"
+    else SIM_DELETE_DONE="message $id is not on the SIM"; fi
+}
+
+sim_pdu_hashes() {  # sim_pdu_hashes FILE -> the md5 of each PDU the message came from
+    local want
+    want=$(hdr "$1" multipart_hashes)
+    [ -n "$want" ] || want=$(hdr "$1" fingerprint)
+    printf '%s' "$want"
+}
+
+sim_delete_pdu() {
+    local id=$1 want
+    want=$(sim_pdu_hashes "$2")
+    [ -n "$want" ] || { sim_fail "message $id has no PDU fingerprint"; return 1; }
+    SIM_CMGD_DONE=
+    sim_pdu_listing && sim_delete_pdu_copies "$id" "$want" || return 1
+    sim_count_again
     echo "SIM: $SIM_DELETE_DONE"
+}
+
+# The SIM's count for the page, after something was deleted from it.
+sim_count_again() {
+    [ -n "$SIM_CMGD_DONE" ] || return 0
+    record_storage SM "$(at 'AT+CPMS="SM"' 6 </dev/null 2>/dev/null || true)"
 }
 
 # The identity cmd_sync gives a text-mode listing record (body newlines as \001).
@@ -1345,10 +1415,13 @@ sim_text_fingerprint() {  # sim_text_fingerprint OA SCTS BODY
     fingerprint "$oa" "$2" "$body"
 }
 
-sim_delete_text() {
-    local id=$1 f=$2 want tmp simidx= rec idx stat oa scts body
-    want=$(hdr "$f" fingerprint)
-    [ -n "$want" ] || { sim_fail "message $id has no fingerprint"; return 1; }
+# Read the SIM once in text mode: SIM_TEXTS gets "FINGERPRINT<TAB>INDEX" per stored message, up to the first with
+# the fingerprint UNTIL if that is given. SIM_TEXTS_WHY says why a message missing from it may still be on the SIM
+# (empty: the listing was complete).
+SIM_TEXTS= SIM_TEXTS_WHY=
+sim_text_listing() {  # sim_text_listing [UNTIL]
+    local tmp idx stat oa scts body hash
+    SIM_TEXTS= SIM_TEXTS_WHY=
     tmp=$(mktemp "${TMPDIR:-/tmp}/mu300-sms.XXXXXX") || { sim_fail "no temporary file; nothing deleted"; return 1; }
     # listed in this shell, so SIM_LIST_WHY says whether the listing can prove an absence
     if ! sim_list complete > "$tmp"; then
@@ -1356,19 +1429,33 @@ sim_delete_text() {
         sim_fail "cannot list the SIM storage ($SIM_LIST_WHY); nothing deleted"
         return 1
     fi
+    SIM_TEXTS_WHY=$SIM_LIST_WHY
     while IFS="$(printf '\t')" read -r idx stat oa scts body; do
         [ -n "$idx" ] || continue
-        [ "$(sim_text_fingerprint "$oa" "$scts" "$body")" = "$want" ] && { simidx=$idx; break; }
+        hash=$(sim_text_fingerprint "$oa" "$scts" "$body")
+        SIM_TEXTS="$SIM_TEXTS$hash $idx
+"
+        [ "$hash" != "${1:-}" ] || break
     done <<EOF
 $(tr -d '\r' < "$tmp")
 EOF
     rm -f "$tmp"
+}
+
+# Delete the copy of one message that SIM_TEXTS lists, re-read just before its CMGD. Returns 2 when the listing
+# does not show it and may be short.
+sim_delete_text_copy() {  # sim_delete_text_copy ID FINGERPRINT
+    local id=$1 want=$2 simidx= rec idx stat oa scts body hash
+    while read -r hash idx; do
+        [ "$hash" != "$want" ] || { simidx=$idx; break; }
+    done <<EOF
+$SIM_TEXTS
+EOF
     if [ -z "$simidx" ]; then
         # missing from a listing that failed or may be short proves nothing
-        [ -z "$SIM_LIST_WHY" ] ||
-            { sim_fail "$SIM_LIST_WHY, so whether message $id is still on the SIM is unknown; nothing deleted"; return 1; }
+        [ -z "$SIM_TEXTS_WHY" ] ||
+            { sim_fail "$SIM_TEXTS_WHY, so whether message $id is still on the SIM is unknown; nothing deleted"; return 2; }
         SIM_DELETE_DONE="message $id is not on the SIM"
-        echo "SIM: $SIM_DELETE_DONE"
         return 0
     fi
     sim_at "AT+CMGR=$simidx" 6 || { sim_fail "$(sim_reread_failed "$simidx")"; return 1; }
@@ -1382,7 +1469,132 @@ EOF
         { sim_fail "SIM storage index $simidx changed before it could be deleted and was kept"; return 1; }
     sim_at "AT+CMGD=$simidx" 6 || { sim_fail "$(sim_cmgd_failed "$simidx")"; return 1; }
     SIM_DELETE_DONE="deleted storage index $simidx for message $id"
+}
+
+sim_delete_text() {
+    local id=$1 want
+    want=$(hdr "$2" fingerprint)
+    [ -n "$want" ] || { sim_fail "message $id has no fingerprint"; return 1; }
+    sim_text_listing "$want" && sim_delete_text_copy "$id" "$want" || return 1
     echo "SIM: $SIM_DELETE_DONE"
+}
+
+# delete-many [--sim] ID...: a conversation, one batch at a time. The receive mode is paused and restored once and the
+# SIM is listed once for all of them; each message is then treated as by "delete ID [--sim]": SIM copy first, every
+# entry re-read before its CMGD, local copy last. One line per message, then exit status 0 if none was kept:
+#   ID deleted     gone from the pool and, with --sim, from the SIM
+#   ID absent      gone from the pool; it was not on the SIM (--sim only)
+#   ID gone        the pool had no such message (any more)
+#   ID later       not tried, the batch had used up its MU300_SMS_BATCH_S seconds (10): ask again
+#   ID WHY REASON  kept in the pool. The batch goes on after the first two:
+#     refused  the SIM refused to read or delete it
+#     changed  its SIM entry was emptied or replaced after the listing
+#     unsure   the SIM could not be listed completely, so it may or may not be there
+#     busy     an AT command was never sent; this and the rest were not tried
+#     silent   an AT command got no answer and may have been carried out; the rest were not tried
+#     mode     the receive mode was not paused (nothing was tried), or not restored (the SIM side finished)
+#     local    the pool's own copy could not be removed
+BATCH_KEPT= BATCH_LATER= BATCH_SIM_DONE= BATCH_STOP= BATCH_WHY= BATCH_TRIED= BATCH_END=0
+batch_keep() {  # batch_keep ID WHY REASON
+    BATCH_KEPT="$BATCH_KEPT$1 $2 $3
+"
+}
+
+batch_stop() {  # batch_stop WHY-UNLESS-BUSY-OR-SILENT: SIM_DELETE_ERROR holds for every message from here on
+    case $SIM_AT_FAIL in unsent) BATCH_STOP=busy ;; unknown) BATCH_STOP=silent ;; *) BATCH_STOP=$1 ;; esac
+    BATCH_WHY=$SIM_DELETE_ERROR
+}
+
+batch_sim() {  # batch_sim pdu|text ID...
+    local kind=$1 id f want rc
+    shift
+    [ $# -gt 0 ] || return 0
+    if [ -z "$BATCH_STOP" ]; then
+        if [ "$kind" = pdu ]; then sim_pdu_listing; else sim_text_listing; fi || batch_stop unsure
+    fi
+    for id in "$@"; do
+        [ -z "$BATCH_STOP" ] || { batch_keep "$id" "$BATCH_STOP" "$BATCH_WHY"; continue; }
+        # a browser waits 20 s for an answer: end the batch in time, but never without having tried one
+        sms_clock_cs
+        [ -z "$BATCH_TRIED" ] || [ "$sms_now" -lt "$BATCH_END" ] || { BATCH_LATER="$BATCH_LATER$id later
+"; continue; }
+        BATCH_TRIED=1
+        f=$MSGDIR/$id
+        if [ "$kind" = pdu ]; then want=$(sim_pdu_hashes "$f"); else want=$(hdr "$f" fingerprint); fi
+        [ -n "$want" ] || { batch_keep "$id" unsure "message $id has no fingerprint"; continue; }
+        SIM_AT_FAIL=
+        if [ "$kind" = pdu ]; then sim_delete_pdu_copies "$id" "$want"; else sim_delete_text_copy "$id" "$want"; fi
+        rc=$?
+        case $rc:$SIM_AT_FAIL:$SIM_AT_LAST in
+            0:*) case $SIM_DELETE_DONE in
+                     deleted*) BATCH_SIM_DONE="$BATCH_SIM_DONE $id:deleted" ;;
+                     *) BATCH_SIM_DONE="$BATCH_SIM_DONE $id:absent" ;;
+                 esac ;;
+            2:*) batch_keep "$id" unsure "$SIM_DELETE_ERROR" ;;
+            1:unsent:*|1:unknown:*)
+                batch_stop ''
+                batch_keep "$id" "$BATCH_STOP" "$BATCH_WHY"
+                BATCH_WHY="not tried after message $id: $BATCH_WHY" ;;
+            1::*|'1:refused:+CMS ERROR: 321') batch_keep "$id" changed "$SIM_DELETE_ERROR" ;;
+            *) batch_keep "$id" refused "$SIM_DELETE_ERROR" ;;
+        esac
+    done
+}
+
+cmd_delete_many() {
+    local wantsim=false id f x seen=' ' out= ready= pdus= texts=
+    [ "${1:-}" != --sim ] || { wantsim=true; shift; }
+    [ $# -gt 0 ] || die "delete-many needs ids (after --sim, if that is wanted)"
+    for id in "$@"; do
+        case $id in ''|*[!0-9]*) die "delete-many needs ids (after --sim, if that is wanted)" ;; esac
+    done
+    pool_init
+    sms_clock_cs
+    BATCH_END=$((sms_now + ${MU300_SMS_BATCH_S:-10} * 100))
+    for id in "$@"; do
+        id=$(msg_id "$id")
+        case $seen in *" $id "*) continue ;; esac
+        seen="$seen$id "
+        f=$MSGDIR/$id
+        [ -f "$f" ] || { out="$out$id gone
+"; continue; }
+        [ "$wantsim" = true ] || { ready="$ready $id:deleted"; continue; }
+        case $(sim_kind "$f") in
+            sent) ready="$ready $id:absent" ;;
+            pdu) pdus="$pdus $id" ;;
+            *) texts="$texts $id" ;;
+        esac
+    done
+    if [ -n "$pdus$texts" ]; then
+        sms_op_lock
+        SIM_CMGD_DONE=
+        sim_delete_pause || { sim_fail "$SIM_AT_WHY; nothing deleted"; batch_stop mode; }
+        batch_sim pdu $pdus
+        batch_sim text $texts
+        [ -n "$BATCH_STOP" ] || sim_count_again
+        if sim_delete_restore; then
+            ready="$ready$BATCH_SIM_DONE"
+        else
+            for x in $BATCH_SIM_DONE; do
+                batch_keep "${x%:*}" mode "the SIM side finished (message ${x%:*}: ${x#*:}), but the receive mode was not restored: $SIM_AT_WHY"
+            done
+        fi
+        sms_op_unlock
+    fi
+    if [ -n "$ready" ]; then
+        pool_lock
+        for x in $ready; do
+            f=$MSGDIR/${x%:*}
+            tombstone "$f"
+            rm -f "$f"
+            if [ -f "$f" ]; then batch_keep "${x%:*}" local "the local copy could not be removed"
+            else out="$out${x%:*} ${x#*:}
+"; fi
+        done
+        pool_unlock
+    fi
+    printf '%s' "$out$BATCH_LATER$BATCH_KEPT"
+    [ -z "$BATCH_LATER$BATCH_KEPT" ]
 }
 
 usage() {
@@ -1391,6 +1603,8 @@ usage: mu300-sms list [PAGE]     paged inbox, newest first (MU300_SMS_PAGE per p
        mu300-sms show ID         the whole message; marks a received one read
        mu300-sms send NUM TEXT   UCS-2 submit (non-ASCII travels correctly)
        mu300-sms delete ID|all   pool only; --sim also deletes its SIM copy (every part)
+       mu300-sms thread ID       the address of a message and the ids of its whole conversation
+       mu300-sms delete-many [--sim] ID...  several messages at once, one result line each
        mu300-sms mark ID read|unread
        mu300-sms sync            pull everything AT+CMGL lists into the pool
        mu300-sms import-pdu FILE  save a persisted +CMT PDU before acknowledging it
@@ -1405,6 +1619,8 @@ case ${1:-list} in
     send)   shift; cmd_send "$@" ;;
     delete) shift; cmd_delete "$@" ;;
     del)    shift; cmd_delete "$@" ;;
+    thread) shift; cmd_thread "$@" ;;
+    delete-many) shift; cmd_delete_many "$@" ;;
     mark)   shift; cmd_mark "$@" ;;
     sync)   cmd_sync ;;
     import-pdu) shift; cmd_import_pdu "$@" ;;

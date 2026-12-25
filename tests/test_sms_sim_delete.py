@@ -153,8 +153,9 @@ LONG = multipart('5678', ['第一段😀，', '第二段👍，', '第三段完�
 OTHER_LONG = multipart('1234', ['还有一条 ', '长短信'], 0x2B, 50)
 
 
-@requires('linux', 'python3', why='mu300-sms reads /proc/uptime; the stand-in modem and jsonfilter run in python3')
-class SimDelete(ShellTest):
+class SimPool(ShellTest):
+    """The scripts' pools and the stand-in modem's SIMs."""
+
     def setUp(self):
         super().setUp()
         (self.tmp / 'fake_modem.py').write_text(FAKE_MODEM)
@@ -234,15 +235,17 @@ class SimDelete(ShellTest):
         wrapper.chmod(0o755)
         return wrapper
 
-    def rpc(self, shell, slot='0', **args):
+    def rpc(self, shell, slot='0', method='sms_delete', env=(), **args):
         payload = dict(args, slot=str(slot))
-        r = self.script(shell, RPC, 'call', 'sms_delete', stdin=json.dumps(payload, ensure_ascii=False),
-                        MU300_SMS_BIN=self.sms_under(shell), MU300_DASH_BIN=DASH, MU300_DASH_DIR=self.tmp / 'dash',
-                        MU300_SMS_POOL=self.pool, **self.base)
+        r = self.script(shell, RPC, 'call', method, stdin=json.dumps(payload, ensure_ascii=False),
+                        **{**dict(MU300_SMS_BIN=self.sms_under(shell), MU300_DASH_BIN=DASH,
+                                  MU300_DASH_DIR=self.tmp / 'dash', MU300_SMS_POOL=self.pool), **self.base, **dict(env)})
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         return json.loads(r.stdout)
 
-    # ---------------------------------------------------------------- tests
+
+@requires('linux', 'python3', why='mu300-sms reads /proc/uptime; the stand-in modem and jsonfilter run in python3')
+class SimDelete(SimPool):
     def test_every_form_of_the_sim_argument_reaches_the_script(self):
         texts = [f'第{n}条 message' for n in range(1, 12)]
         stored = {n + 1: entry('1234', t, n) for n, t in enumerate(texts)}
@@ -767,6 +770,334 @@ class SimDelete(ShellTest):
             self.assertIn('is not on the SIM', r.stdout)
             self.assertEqual(self.deletes(self.at_log()), [])
             self.assertEqual(self.on_sim('n'), {3: HELLO['pdu']})
+
+
+PAUSE, CPMS, PDU_MODE, LIST = 'AT+CNMI=2,1,0,0,0', 'AT+CPMS="SM"', 'AT+CMGF=0', 'AT+CMGL=4'
+
+
+@requires('linux', 'python3', why='mu300-sms reads /proc/uptime; the stand-in modem and jsonfilter run in python3')
+class DeleteConversation(SimPool):
+    """The page's "delete conversation": sms_thread names the messages, sms_delete_many takes them a batch at a time
+    (`mu300-sms thread` and `mu300-sms delete-many`)."""
+
+    def many(self, shell, ids, sim=True, **more):
+        return self.rpc(shell, method='sms_delete_many', ids=','.join(ids), sim=sim, **more)
+
+    def said(self, reply, deleted=0, absent=0, gone=0, later=(), kept=(), stopped=0):
+        """REPLY has these counts, and KEPT ({id: why}) in its list; returns {id: the reason in words}."""
+        self.assertEqual({k: v for k, v in reply.items() if k != 'kept'},
+                         dict(ok=1, deleted=deleted, absent=absent, gone=gone, later=list(later), stopped=stopped))
+        self.assertEqual({k['id']: k['why'] for k in reply['kept']}, dict(kept))
+        self.assertEqual(len(reply['kept']), len(dict(kept)))
+        return {k['id']: k['error'] for k in reply['kept']}
+
+    def commands(self):
+        return [cmd for _, _, cmd in self.at_log()]
+
+    def write(self, mid, peer, body='text', field='from', slot=0):
+        """A pool record written by hand: sent (field "to") or, like an undecoded one, with any address."""
+        folder = self.pool_of(slot) / 'msg'
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / mid).write_text(
+            f'id: {mid}\ndir: {"mo" if field == "to" else "mt"}\nstatus: read\n{field}: {peer}\n'
+            f'scts: 26/12/26,10:00:00\nsource: sim\nsim_index: \ncoding: ucs2\nfingerprint: '
+            f'{hashlib.md5(mid.encode()).hexdigest()}\nlength: 4\n\n{body}\n', encoding='utf-8')
+
+    def test_a_conversation_is_every_message_with_exactly_the_same_address(self):
+        a, b = '10690123456789012345', '10690123456789012399'       # the page's list shows 18 characters of them
+        self.assertEqual(a[:18], b[:18])
+        self.assertEqual(float(a), float(b), 'awk would call these two the same number')
+        for shell in self.each_shell():
+            self.fresh({})
+            for n, (peer, field) in enumerate(((a, 'from'), (b, 'from'), (a, 'to'), ('+8613900000000', 'from'),
+                                               ('8613900000000', 'from'), ('My "Bank" \\1', 'from'), (a, 'from')), 1):
+                # a body may look like a header; only the header counts
+                self.write(f'{n:06d}', peer, body=f'from: {b}\n\nto: {a}', field=field)
+            self.write('000007', b, slot=1)
+            for mid, address, ids in (('000007', a, ['000007', '000003', '000001']), ('3', a, ['000007', '000003', '000001']),
+                                      ('000002', b, ['000002']), ('000004', '+8613900000000', ['000004']),
+                                      ('000005', '8613900000000', ['000005']), ('000006', 'My "Bank" \\1', ['000006'])):
+                with self.subTest(id=mid):
+                    self.assertEqual(self.rpc(shell, method='sms_thread', id=mid), {'ok': 1, 'address': address, 'ids': ids})
+            # the other card has its own pool, with ids of its own
+            self.assertEqual(self.rpc(shell, slot=1, method='sms_thread', id='7'), {'ok': 1, 'address': b, 'ids': ['000007']})
+            # several ids: the first that still exists; none: the conversation is gone
+            self.assertEqual(self.rpc(shell, method='sms_thread', id='000099,000002,000001')['ids'], ['000002'])
+            reply = self.rpc(shell, method='sms_thread', id='000099,000098')
+            self.assertEqual((reply['ok'], reply['gone']), (0, 1))
+            self.assertEqual(self.at_log(), [])
+            # deleting one of the two leaves the other
+            self.said(self.many(shell, ['000007', '000003', '000001'], sim=False), deleted=3)
+            self.assertEqual(sorted(f.name for f in (self.pool / 'msg').iterdir()), ['000002', '000004', '000005', '000006'])
+            self.assertTrue((self.pool_of(1) / 'msg/000007').exists())
+
+    def test_the_arguments_are_checked_before_anything_is_deleted(self):
+        for shell in self.each_shell():
+            self.fresh({0: {1: HELLO}})
+            self.import_pdus(shell, 0, [HELLO])
+            for ids in ('', 'all', '1,', ',1', '1,,2', '1 2', '1;2', '../1', '1\n2', '-1', '1234567890',
+                        ','.join(str(n) for n in range(1, 22))):
+                with self.subTest(ids=ids):
+                    self.assertEqual(self.rpc(shell, method='sms_delete_many', ids=ids, sim=True)['ok'], 0)
+                    self.assertEqual(self.rpc(shell, method='sms_thread', id=ids)['ok'], 0)
+            for sim in ('yes', 2, '--sim'):
+                self.assertEqual(self.rpc(shell, method='sms_delete_many', ids='1', sim=sim)['ok'], 0)
+            r = self.script(shell, SMS, 'delete-many', '1', 'all', MU300_SMS_POOL=self.pool, **self.base)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertEqual(self.at_log(), [])
+            self.assertEqual(set(self.ids()), {'hello'})
+            # twenty are accepted, the zero padding is optional, and an id named twice is one message
+            self.said(self.many(shell, [str(n) for n in range(1, 21)], sim=False), deleted=1, gone=19)
+            self.write('000001', '1234')
+            self.said(self.many(shell, ['1', '000001'], sim=False), deleted=1)
+
+    def test_twenty_messages_cost_one_listing(self):
+        texts = [f'第{n}条' for n in range(1, 21)]
+        stored = {n: entry('1234', t, n) for n, t in enumerate(texts, 1)}
+        for shell in self.each_shell():
+            # the usual state: mu300-smsd imported them and freed the SIM, so there is nothing to list
+            self.fresh({0: {}})
+            self.import_pdus(shell, 0, list(stored.values()))
+            ids = sorted(self.ids().values(), reverse=True)
+            self.said(self.many(shell, ids), absent=20)
+            self.assertEqual(self.commands(), [PAUSE, CPMS, PDU_MODE, PAUSE])
+            self.assertEqual(self.ids(), {})
+            # all of them still on the SIM, among others: 2 commands for each and 8 around them (one by one: 220)
+            self.fresh({0: {**stored, 30: CHINESE, 31: EMOJI}})
+            self.import_pdus(shell, 0, list(stored.values()) + [EMOJI])
+            ids = [i for t, i in self.ids().items() if t in texts]
+            self.said(self.many(shell, ids), deleted=20)
+            cmds = self.commands()
+            self.assertEqual((cmds[:5], cmds[-3:]), ([PAUSE, CPMS, PDU_MODE, LIST, CPMS], [CPMS, PDU_MODE, PAUSE]))
+            self.assertEqual(sorted(cmds[5:-3]), sorted([f'AT+CMG{x}={n}' for n in stored for x in 'RD']))
+            for read, delete in zip(cmds[5:-3:2], cmds[6:-3:2]):
+                self.assertEqual(delete, read.replace('CMGR', 'CMGD'), 're-read right before its own deletion')
+            self.assertEqual(self.on_sim(0), {30: CHINESE['pdu'], 31: EMOJI['pdu']})
+            self.assertEqual(set(self.ids()), {'你好😀👍 emoji'})
+            self.assertEqual(self.tombstones(), {hashlib.md5(e['pdu'].encode()).hexdigest() for e in stored.values()})
+            self.assertEqual((self.pool / 'storage').read_text().split()[:3], ['SM', '2', '50'])
+            # "local only" asks the modem nothing
+            self.fresh({0: stored})
+            self.import_pdus(shell, 0, list(stored.values()))
+            self.said(self.many(shell, list(self.ids().values()), sim=False), deleted=20)
+            self.assertEqual(self.commands(), [])
+            self.assertEqual((self.ids(), len(self.on_sim(0)), len(self.tombstones())), ({}, 20, 20))
+
+    def test_a_refused_a_changed_and_a_missing_message_do_not_stop_the_others(self):
+        texts = ['一', '二', '三', '四', '五', '六']
+        stored = {n: entry('1234', t, n) for n, t in enumerate(texts, 1)}
+        for shell in self.each_shell():
+            self.fresh({0: stored})
+            self.import_pdus(shell, 0, list(stored.values()))
+            ids = self.ids()
+            order = [ids[t] for t in reversed(texts)]
+            # deleted in another window meanwhile
+            self.assertEqual(self.rpc(shell, id=ids['二'], sim=True), {'ok': 1, 'sim': 'deleted'})
+            self.at_log()
+            # the newest is refused; three changes and four is emptied between the listing and their turn
+            self.switch(0, refuse=['6'], after_list={'3': EMOJI}, gone_after_list=['4'])
+            why = self.said(self.many(shell, order), deleted=2, gone=1,
+                            kept={ids['六']: 'refused', ids['三']: 'changed', ids['四']: 'changed'})
+            self.assertIn('the modem refused to delete SIM storage index 6 (+CMS ERROR: 500)', why[ids['六']])
+            self.assertIn('index 3 changed before it could be deleted', why[ids['三']])
+            self.assertIn('index 4 is empty now', why[ids['四']])
+            self.assertEqual(self.deletes(self.at_log()), ['AT+CMGD=6', 'AT+CMGD=5', 'AT+CMGD=1'])
+            self.assertEqual(self.on_sim(0), {3: EMOJI['pdu'], 6: stored[6]['pdu']})
+            self.assertEqual(set(self.ids()), {'三', '四', '六'})
+            # asked again: what is kept is found as it is now
+            self.switch(0, refuse=[])
+            self.said(self.many(shell, order), deleted=1, absent=2, gone=3)
+            self.assertEqual((self.on_sim(0), self.ids()), ({3: EMOJI['pdu']}, {}))
+
+    def test_a_busy_or_silent_channel_ends_the_batch_and_keeps_the_rest(self):
+        texts = ['一', '二', '三', '四']
+        stored = {n: entry('1234', t, n) for n, t in enumerate(texts, 1)}
+        cases = (  # name, plan, deleted, why, the SIM afterwards, commands that must not follow
+            ('busy at a deletion', {'AT+CMGD=3': ['busy']}, ['四'], 'busy', [1, 2, 3]),
+            ('silent at a deletion', {'AT+CMGD=3': ['timeout']}, ['四'], 'silent', [1, 2]),
+            ('busy at a re-read', {'AT+CMGR=3': ['busy']}, ['四'], 'busy', [1, 2, 3]),
+            ('busy at the pause', {PAUSE: ['busy']}, [], 'busy', [1, 2, 3, 4]),
+            ('refused pause', {PAUSE: ['error']}, [], 'mode', [1, 2, 3, 4]),
+            ('silent at the count', {CPMS: ['timeout']}, [], 'silent', [1, 2, 3, 4]),
+            ('silent listing', {LIST: ['timeout']}, [], 'silent', [1, 2, 3, 4]),
+            ('refused listing', {LIST: ['cms']}, [], 'unsure', [1, 2, 3, 4]),
+            ('busy after the listing', {CPMS: ['answer', 'busy']}, [], 'busy', [1, 2, 3, 4]))
+        for shell in self.each_shell():
+            for name, plan, gone, why, on_sim in cases:
+                with self.subTest(case=name):
+                    self.fresh({0: stored})
+                    self.import_pdus(shell, 0, list(stored.values()))
+                    ids = self.ids()
+                    self.switch(0, plan=plan)
+                    left = [t for t in reversed(texts) if t not in gone]
+                    said = self.said(self.many(shell, [ids[t] for t in reversed(texts)]), deleted=len(gone),
+                                     kept={ids[t]: why for t in left}, stopped=1)
+                    if gone:
+                        self.assertTrue(said[ids['一']].startswith(f'not tried after message {ids["三"]}: '), said)
+                    cmds = self.commands()
+                    self.assertFalse([c for c in cmds if c.endswith(('=1', '=2')) and 'CMG' in c and 'CMGF' not in c], cmds)
+                    if 'pause' not in name:
+                        self.assertEqual(cmds[-2:], [PDU_MODE, PAUSE], 'the receive mode is restored')
+                    self.assertEqual(cmds.count(LIST) + cmds.count('(busy) ' + LIST), int('listing' in name or bool(gone)))
+                    self.assertEqual(sorted(self.on_sim(0)), on_sim)
+                    self.assertEqual(set(self.ids()), set(left))
+                    self.assertEqual(len(self.tombstones()), len(gone))
+
+    def test_an_incomplete_listing_deletes_nothing(self):
+        for shell in self.each_shell():
+            self.fresh({0: {1: HELLO, 2: CHINESE, 3: EMOJI}})
+            self.import_pdus(shell, 0, [HELLO, CHINESE, EMOJI])
+            self.switch(0, omit=['2'])
+            ids = list(self.ids().values())
+            self.said(self.many(shell, ids), kept={i: 'unsure' for i in ids}, stopped=1)
+            self.assertEqual(self.deletes(self.at_log()), [])
+            self.assertEqual((len(self.on_sim(0)), len(self.ids())), (3, 3))
+
+    def test_a_long_message_goes_with_all_its_parts_or_stays(self):
+        long_text, other_text = ''.join(['第一段😀，', '第二段👍，', '第三段完。']), '还有一条 长短信'
+        for shell in self.each_shell():
+            stored = {1: CHINESE, 2: LONG[0], 3: OTHER_LONG[0], 5: LONG[1], 6: OTHER_LONG[1], 7: LONG[2]}
+            self.fresh({0: stored})
+            self.import_pdus(shell, 0, [CHINESE, *LONG, *OTHER_LONG])
+            ids = self.ids()
+            # a part changes: this message stays, the single one goes on; the other sender's is never touched
+            self.switch(0, after_list={'5': HELLO})
+            why = self.said(self.many(shell, [ids[long_text], ids['中文短信测试']]), deleted=1,
+                            kept={ids[long_text]: 'changed'})
+            self.assertIn('index 5 changed', why[ids[long_text]])
+            self.assertIn('already deleted: 7', why[ids[long_text]])
+            self.assertEqual(sorted(self.on_sim(0)), [2, 3, 5, 6])
+            self.at_log()
+            self.said(self.many(shell, [ids[long_text]]), deleted=1)
+            self.assertEqual(self.deletes(self.at_log()), ['AT+CMGD=2'])
+            self.assertEqual(self.on_sim(0), {3: OTHER_LONG[0]['pdu'], 5: HELLO['pdu'], 6: OTHER_LONG[1]['pdu']})
+            self.assertEqual(set(self.ids()), {other_text})
+
+    def test_the_other_card_is_not_touched(self):
+        for shell in self.each_shell():
+            # both cards hold the same messages and their pools the same ids
+            self.fresh({0: {1: CHINESE, 2: HELLO}, 1: {1: CHINESE, 2: HELLO}})
+            self.import_pdus(shell, 0, [CHINESE, HELLO])
+            self.import_pdus(shell, 1, [CHINESE, HELLO])
+            self.assertEqual(self.ids(0), self.ids(1))
+            self.said(self.many(shell, list(self.ids(1).values()), slot=1), deleted=2)
+            self.assertEqual({(slot, atdir) for slot, atdir, _ in self.at_log()}, {('1', '/run/mu300-at4')})
+            self.assertEqual((self.on_sim(1), self.ids(1)), ({}, {}))
+            self.assertEqual((len(self.on_sim(0)), len(self.ids(0))), (2, 2))
+            self.said(self.many(shell, list(self.ids(0).values()), slot=0), deleted=2)
+            self.assertEqual({(slot, atdir) for slot, atdir, _ in self.at_log()}, {('0', '')})
+            self.assertEqual((self.on_sim(0), self.ids(0)), ({}, {}))
+
+    def test_a_receive_mode_that_is_not_restored_keeps_what_the_sim_was_asked_about(self):
+        for shell in self.each_shell():
+            self.fresh({0: {3: CHINESE, 4: HELLO}})
+            self.import_pdus(shell, 0, [CHINESE, EMOJI])
+            self.write('000099', '5678', field='to')
+            ids = self.ids()
+            self.switch(0, plan={PAUSE: ['answer', 'timeout']})
+            mine = [ids['中文短信测试'], ids['你好😀👍 emoji']]
+            why = self.said(self.many(shell, mine + ['000099']), absent=1, kept={i: 'mode' for i in mine}, stopped=1)
+            self.assertIn(f'the SIM side finished (message {mine[0]}: deleted), but the receive mode was not restored',
+                          why[mine[0]])
+            self.assertIn(f'(message {mine[1]}: absent)', why[mine[1]])
+            self.assertEqual((sorted(self.on_sim(0)), sorted(self.ids().values())), ([4], mine))
+            self.said(self.many(shell, mine), absent=2)
+            self.assertEqual(self.ids(), {})
+
+    def test_sent_and_missing_messages_need_no_modem(self):
+        for shell in self.each_shell():
+            self.fresh({0: {1: HELLO}})
+            self.write('000001', '1234', field='to')
+            self.write('000002', '1234', field='to')
+            self.said(self.many(shell, ['000003', '000002', '000001']), absent=2, gone=1)
+            self.assertEqual(self.commands(), [])
+            self.assertEqual(self.ids(), {})
+
+    def test_a_batch_ends_in_time_and_says_what_is_left(self):
+        for shell in self.each_shell():
+            stored = {1: HELLO, 2: CHINESE, 3: EMOJI}
+            self.fresh({0: stored})
+            self.import_pdus(shell, 0, list(stored.values()))
+            ids = sorted(self.ids().values(), reverse=True)
+            for n, mid in enumerate(ids):
+                # no time at all: still one message each call, the rest is named
+                self.said(self.many(shell, ids[n:], env={'MU300_SMS_BATCH_S': '0'}), deleted=1, later=ids[n + 1:])
+                self.assertNotIn(mid, self.ids().values())
+            self.assertEqual((self.on_sim(0), self.ids()), ({}, {}))
+
+    def test_another_sms_operation_is_reported_as_busy(self):
+        for shell in self.each_shell():
+            self.fresh({0: {1: HELLO}})
+            self.import_pdus(shell, 0, [HELLO])
+            owner = subprocess.Popen(['python3', '-c', 'import sys; sys.stdin.read()', 'mu300-sms'], stdin=subprocess.PIPE)
+            try:
+                (self.tmp / 'op.lock').mkdir()
+                (self.tmp / 'op.lock/pid').write_text(f'{owner.pid}\n')
+                reply = self.many(shell, ['000001'])
+                self.assertEqual((reply['ok'], reply.get('busy')), (0, 1), reply)
+                self.assertEqual((self.at_log(), set(self.ids())), ([], {'hello'}))
+                # the local copies are free meanwhile
+                self.said(self.many(shell, ['000001'], sim=False), deleted=1)
+            finally:
+                owner.communicate()
+                shutil.rmtree(self.tmp / 'op.lock', ignore_errors=True)
+
+    def test_text_mode_records_share_one_text_listing(self):
+        # `mu300-sms sync` without a card slot (the CLI) imports text-mode records; no slot, so no pause either
+        def many(shell, *ids):
+            return self.script(shell, SMS, 'delete-many', '--sim', *ids, MU300_SMS_POOL=self.pool, **self.base)
+        for shell in self.each_shell():
+            texts = {3: CHINESE, 4: EMOJI, 5: entry('1234', '第五条', 5)}
+            self.fresh({'n': texts})
+            r = self.script(shell, SMS, 'sync', MU300_SMS_POOL=self.pool, **self.base)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.import_pdus(shell, 0, [HELLO])
+            ids = self.ids()
+            five, chinese, emoji, hello = (ids[t] for t in ('第五条', '中文短信测试', '你好😀👍 emoji', 'hello'))
+            # a listing that leaves one out: the ones it shows go, that one may still be there and stays
+            self.set_sim('n', {**texts, 6: HELLO}, omit=['4'])
+            r = many(shell, five, chinese, emoji)
+            self.assertEqual(r.returncode, 1, r.stderr)
+            lines = dict(line.split(' ', 1) for line in r.stdout.splitlines())
+            self.assertEqual((lines.pop(five), lines.pop(chinese)), ('deleted', 'deleted'))
+            self.assertRegex(lines.pop(emoji), r'^unsure .*showed 3 of 4 stored messages, so whether message .* is unknown')
+            self.assertEqual(lines, {})
+            cmds = self.commands()
+            self.assertEqual((cmds.count('AT+CMGL="ALL"'), cmds.count(PAUSE)), (1, 0))
+            self.assertEqual(self.deletes([('', '', c) for c in cmds]), ['AT+CMGD=5', 'AT+CMGD=3'])
+            # both kinds together: one listing each
+            self.switch('n', omit=[])
+            r = many(shell, emoji, hello)
+            self.assertEqual((r.returncode, sorted(r.stdout.splitlines())),
+                             (0, sorted([f'{emoji} deleted', f'{hello} deleted'])), r.stderr)
+            cmds = self.commands()
+            self.assertEqual((cmds.count('AT+CMGL="ALL"'), cmds.count(LIST)), (1, 1))
+            self.assertEqual((self.on_sim('n'), self.ids()), ({}, {}))
+
+    def test_an_adapter_without_the_commands_is_reported(self):
+        for name, body in (('old mu300-sms', 'echo "usage: mu300-sms list [PAGE]"; exit 2'),
+                           ('one that ignores what it does not know', 'exit 0')):
+            self.stub('other-sms', f'echo "$@" >> "$STUBLOG/adapter.log"; {body}')
+            for shell in self.each_shell():
+                for method, args in (('sms_thread', {'id': '1'}), ('sms_delete_many', {'ids': '1,2', 'sim': True})):
+                    with self.subTest(adapter=name, method=method):
+                        reply = self.rpc(shell, method=method, env={'MU300_SMS_BIN': self.stubs / 'other-sms'}, **args)
+                        self.assertEqual(reply, {'ok': 0, 'error': '当前短信适配器不支持删除会话'})
+            log = (self.tmp / 'adapter.log').read_text().splitlines()
+            self.assertEqual(set(log), {'thread 1', 'delete-many --sim 1 2'}, 'and nothing else was tried instead')
+            (self.tmp / 'adapter.log').unlink()
+
+    def test_the_page_may_call_them(self):
+        acl = json.loads((DASH.parents[1] / 'share/rpcd/acl.d/luci-app-mu300.json').read_text(encoding='utf-8'))
+        access = acl['luci-app-mu300']
+        self.assertIn('sms_thread', access['read']['ubus']['mu300dash'])
+        self.assertNotIn('sms_delete_many', access['read']['ubus']['mu300dash'])
+        self.assertEqual(access['write']['ubus']['mu300dash'], ['*'])
+        for shell in self.each_shell():
+            r = self.script(shell, RPC, 'list', MU300_SMS_POOL=self.pool, **self.base)
+            methods = json.loads(r.stdout)
+            self.assertEqual(list(methods['sms_thread']), ['id', 'slot'])
+            self.assertEqual(list(methods['sms_delete_many']), ['ids', 'sim', 'slot'])
 
 
 @unittest.skipUnless(shutil.which('node'), 'Node.js runs the LuCI view')

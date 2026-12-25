@@ -19,6 +19,7 @@
           "lock_status",
           "sms_list",
           "sms_show",
+          "sms_thread",
           "forward_get",
           "forward_status",
           "traffic_get",

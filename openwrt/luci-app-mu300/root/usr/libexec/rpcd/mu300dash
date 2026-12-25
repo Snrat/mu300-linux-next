@@ -403,18 +403,21 @@ m_sms_send() {
     rm -f "$claim/pid"; rmdir "$claim"
 }
 
+# The SMS page sends a JSON boolean (jsonfilter prints true/false); 1/0 and "1"/"0" mean the
+# same. Anything else is refused rather than quietly treated as a local-only delete.
+sms_sim_arg() {  # -> 1, 0 or failure
+    case $(inp '@.sim') in
+        true|1) echo 1 ;;
+        ''|false|0) echo 0 ;;
+        *) return 1 ;;
+    esac
+}
+
 m_sms_delete() {
     local id sim out rc err state
     id=$(inp '@.id')
-    sim=$(inp '@.sim')
     case "$id" in all) ;; ''|*[!0-9]*) printf '{"ok":0,"error":"bad id"}\n'; return ;; esac
-    # The SMS page sends a JSON boolean (jsonfilter prints true/false); 1/0 and "1"/"0" mean the
-    # same. Anything else is refused rather than quietly treated as a local-only delete.
-    case "$sim" in
-        true|1) sim=1 ;;
-        ''|false|0) sim=0 ;;
-        *) printf '{"ok":0,"error":"bad sim"}\n'; return ;;
-    esac
+    sim=$(sms_sim_arg) || { printf '{"ok":0,"error":"bad sim"}\n'; return; }
     # sim=1 also removes the message from the SIM storage (mu300-sms delete --sim). A failed SIM
     # deletion keeps the local copy and is reported, never downgraded to a local-only delete.
     if [ "$sim" = 1 ]; then
@@ -436,6 +439,82 @@ m_sms_delete() {
         esac
         printf '{"ok":1,"sim":"%s"}\n' "$state"
     fi
+}
+
+# A whole conversation (the page's "delete conversation"): sms_thread names its messages, then
+# sms_delete_many takes them SMS_MANY at a time, so that one call stays below the browser's 20 s.
+SMS_MANY=20
+sms_ids() {  # "000060,000059" -> "000060 000059"; 1 to SMS_MANY ids, digits and single commas only
+    local IFS=, id n=0
+    case $1 in ''|*[!0-9,]*|,*|*,|*,,*) return 1 ;; esac
+    for id in $1; do
+        n=$((n + 1))
+        [ "$n" -le "$SMS_MANY" ] && [ ${#id} -le 9 ] || return 1
+    done
+    printf '%s' "$1" | tr , ' '
+}
+
+JSON_STRING='
+    BEGIN { for (b = 1; b < 32; b++) control[sprintf("%c", b)] = sprintf("\\u%04x", b) }
+    function q(s, out, i, c) {
+        out = "\""
+        for (i = 1; i <= length(s); i++) {
+            c = substr(s, i, 1)
+            if (c == "\\") out = out "\\\\"
+            else if (c == "\"") out = out "\\\""
+            else if (c in control) out = out control[c]
+            else out = out c
+        }
+        return out "\""
+    }'
+
+# The adapter's own words, or that it has no such command (mu300-sms: usage and exit 2). A missing
+# command is reported; it is never replaced by deleting one message after another.
+sms_no_answer() {  # sms_no_answer OUTPUT EXIT-STATUS
+    case $2 in
+        0|2) printf '{"ok":0,"error":"当前短信适配器不支持删除会话"}\n' ;;
+        *) sms_verdict "$(printf '%s\n' "$1" | tail -n1)" "$2" ;;
+    esac
+}
+
+# id: one id, or several of one conversation of which the first that still exists counts
+m_sms_thread() {
+    local ids out rc
+    ids=$(sms_ids "$(inp '@.id')") || { printf '{"ok":0,"error":"bad id"}\n'; return; }
+    out=$("$SMS" thread $ids 2>&1); rc=$?
+    case $rc:$out in
+        '0:address: '*) printf '%s\n' "$out" | tr -d '\r' | awk "$JSON_STRING"'
+            NR == 1 { printf "{\"ok\":1,\"address\":%s,\"ids\":[", q(substr($0, 10)); next }
+            /^[0-9]+$/ { printf "%s\"%s\"", (n++ ? "," : ""), $0 }
+            END { print "]}" }' ;;
+        *'no message '*) printf '{"ok":0,"gone":1,"error":"这条短信已不在本地"}\n' ;;
+        *) sms_no_answer "$out" "$rc" ;;
+    esac
+}
+
+# The result lines of "mu300-sms delete-many" as counts; everything kept is listed with its reason.
+# "stopped": the next batch would meet the same trouble, so there is no use in sending it now.
+m_sms_delete_many() {
+    local ids sim out rc
+    ids=$(sms_ids "$(inp '@.ids')") || { printf '{"ok":0,"error":"bad ids"}\n'; return; }
+    sim=$(sms_sim_arg) || { printf '{"ok":0,"error":"bad sim"}\n'; return; }
+    [ "$sim" = 1 ] && sim=--sim || sim=
+    # shorter waits than for one message: a busy channel has to be reported before the browser gives up
+    out=$(MU300_SMS_OP_WAIT=8 MU300_AT_LOCK_WAIT=5 "$SMS" delete-many $sim $ids 2>&1); rc=$?
+    printf '%s\n' "$out" | grep -qE '^[0-9]+ [a-z]+( |$)' || { sms_no_answer "$out" "$rc"; return; }
+    printf '%s\n' "$out" | tr -d '\r' | awk "$JSON_STRING"'
+        !/^[0-9]+ [a-z]+( |$)/ { next }
+        $2 == "deleted" || $2 == "absent" || $2 == "gone" { count[$2]++; next }
+        $2 == "later" { later = later (later == "" ? "" : ",") "\"" $1 "\""; next }
+        {
+            why = $0; sub(/^[0-9]+ [a-z]+ ?/, "", why)
+            kept = kept (kept == "" ? "" : ",") "{\"id\":\"" $1 "\",\"why\":" q($2) ",\"error\":" q(why) "}"
+            if ($2 != "refused" && $2 != "changed" && $2 != "local") stopped = 1
+        }
+        END {
+            printf "{\"ok\":1,\"deleted\":%d,\"absent\":%d,\"gone\":%d,\"later\":[%s],\"kept\":[%s],\"stopped\":%d}\n",
+                count["deleted"], count["absent"], count["gone"], later, kept, stopped
+        }'
 }
 
 m_sms_sync() {
@@ -482,6 +561,8 @@ do_list() {
 	"sms_send": { "num": "String", "text": "String", "slot": "String" },
 	"sms_job": { "slot": "String" },
 	"sms_delete": { "id": "String", "sim": "String", "slot": "String" },
+	"sms_thread": { "id": "String", "slot": "String" },
+	"sms_delete_many": { "ids": "String", "sim": "String", "slot": "String" },
 	"sms_sync": { "slot": "String" },
 	"forward_get": { "profile": "String" },
 	"cpu_get": { },
@@ -615,6 +696,8 @@ call)
         sms_send)   run_m sms_send   'm_sms_send' ;;
         sms_job)    m_sms_job ;;
         sms_delete) run_m sms_delete 'm_sms_delete' ;;
+        sms_thread) run_m sms_thread 'm_sms_thread' ;;
+        sms_delete_many) run_m sms_delete_many 'm_sms_delete_many' ;;
         sms_sync)   run_m sms_sync   'm_sms_sync' ;;
         forward_get) "$DASH/sms-forward" get "$(inp '@.profile' shared)" ;;
         cpu_get) "$DASH/cpu" get ;;
