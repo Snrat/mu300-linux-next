@@ -15,6 +15,8 @@
 
 事件 `f50pro.sim-switch` 交给现有 `f50pro-leds` owner。`mu300.f50pro-feedback` 只管理一次提示的定时状态，仍通过原灯控的物理颜色、亮度和 break-before-make 实现写灯，未更改驱动。
 
+一次提示结束时先 `cancel()` 再丢掉定时器：ucode 会一直留着触发过、没有取消的定时器和它的回调（2026-12-26 改；每次提示约 3 个对象，不影响使用）。`tests/test_fired_timers.py` 用真实的 ucode 数 300 次提示前后的对象。
+
 新增 CLI、反馈模块和原 LED owner 都在 `devices/f50pro/overlay/`，由已登记的 `sources` 路径复制；选择器仍在共享 rootfs 源目录。沿用已启用的 LED 服务，无新增 rc.d 链接。普通更新和差分更新均携带镜像拥有的 `/usr` 文件；用户配置继续独立保存。发布根检查会逐文件核对机型 overlay。
 
 网页下拉框下面的说明为「切卡按列表序号闪灯：内置绿、外置白，失败红。保存不切卡。」；中文、英文、土耳其文及 PO/LMO 一并更新。其他机型隐藏此项。

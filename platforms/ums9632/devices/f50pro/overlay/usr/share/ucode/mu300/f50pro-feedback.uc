@@ -7,7 +7,8 @@ export function feedback(timer,paint,restore) {
     function tick() {
         if(!burst)return;
         if(!burst.remaining) {
-            burst=null;clock=null;restore();return;
+            // ucode keeps a timer that has fired, with its callback, until cancel().
+            clock.cancel();burst=null;clock=null;restore();return;
         }
         burst.on=!burst.on;
         paint(burst.on?burst.colour:'off');
