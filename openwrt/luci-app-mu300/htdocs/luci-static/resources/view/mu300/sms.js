@@ -8,9 +8,23 @@
  *   右侧对话区：气泡（收到的左侧灰底 / 发出的右侧品牌底）+ 时间戳
  *   底部输入栏：号码 + 内容，Enter 发送、Shift+Enter 换行
  * 打开会话时逐条取全文（sms_show 顺带把未读标记已读）。列表/取文都是纯文件读，
- * 发送与 SIM 同步走 AT（后者后台执行）。删除单条：气泡上右键或长按。 */
+ * 发送与 SIM 同步走 AT（后者后台执行）。删除单条：气泡右上角；删除会话：会话标题右侧。 */
 
 var MAX_PAGES = 5;   /* 一次聚合的池子页数（每页 10 条），纯文件读，很便宜 */
+var BATCH = 20;      /* 删除会话时一次交给设备的条数，不超过 mu300dash sms_delete_many 的上限 */
+/* 一条短信为什么保留：设备回的代码，和页面自己停下的原因 */
+var KEPT = {
+	refused: 'SIM 拒绝删除',
+	changed: 'SIM 上的内容刚刚有变化，再删一次即可',
+	unsure: '没能读全 SIM 上的短信，可以改选“仅删本地”',
+	busy: '短信通道正忙，请稍后再试',
+	silent: '模组没有回应，请稍后再试',
+	mode: '收短信的设置没有切换成功，请再试一次',
+	local: '本地记录无法删除',
+	moved: '查看的卡已改变',
+	slow: '设备没有及时回应，删除可能还在进行，列表会自动更新',
+	lost: '设备没有回应，不知道已经删了多少，请等列表更新后核对'
+};
 var HINT = '<div class="mud-note" style="margin:8px 2px">选择左侧会话，或直接在下方输入号码发送。</div>';
 
 return view.extend({
@@ -37,6 +51,7 @@ return view.extend({
       <div class="mud-convs" id="mud-sms-convs"><div class="mud-note">加载中…</div></div>
     </div>
     <div class="mud-thread">
+      <div class="mud-sms-pane-title mud-sms-thread-title"><span id="mud-sms-peer">未选择会话</span><button type="button" class="mud-btn warn" id="mud-sms-delconv" disabled>删除会话</button></div>
       <div class="mud-msgs" id="mud-sms-msgs">${HINT}</div>
       <div class="mud-sms-compose">
         <div class="mud-sms-address"><label><span>收件人</span>
@@ -56,6 +71,7 @@ return view.extend({
 		this.Q = function(id) { return root.querySelector('#mud-' + id); };
 		this.sel = null;          /* 当前会话的 peer */
 		this.convs = {};          /* peer -> {msgs:[], unread:n} */
+		this.slot = null;         /* 显示的列表属于哪张卡 */
 		this.wire(root);
 		this.reload();
 		M.simSelector(root);
@@ -79,7 +95,9 @@ return view.extend({
 				setTimeout(function() { self.reload(); }, 8000);
 			});
 		};
+		this.Q('sms-delconv').onclick = function() { return self.delConversation(); };
 		this.Q('sms-clear').onclick = function() {
+			if (self.deleting()) return;
 			M.confirmBox('清空本地短信池', '只删本地文件，SIM 上的不动。', { danger: true, okText: '清空' })
 				.then(function(go) {
 					if (!go) return;
@@ -104,7 +122,8 @@ return view.extend({
 	/* 删除走气泡右上角的垃圾桶图标，多选对话框区分「仅本地 / 本地+SIM」。
 	 * rpcd 失败时回 ok:0（数字），RPC 本身被拒绝也是失败：两种都提示，不显示成已删除 */
 	delMsg: function(id) {
-			var self = this;
+			if (this.deleting()) return;
+			var self = this, slot = this.slot;
 			var failed = function(why) { self.note(M.translate('删除失败') + (why ? ': ' + why : ''), 'error'); };
 			M.choiceBox('删除这条短信', '删除后不可恢复。',
 				[ { label: '取消', value: null },
@@ -112,6 +131,7 @@ return view.extend({
 				  { label: '本地 + SIM', value: 'sim', danger: true } ])
 				.then(function(choice) {
 					if (!choice) return;
+					if (M.selectedSlot() !== slot) { failed(M.translate('查看卡槽已改变，请重新确认操作')); return; }
 					var sim = choice === 'sim';
 					return Promise.resolve().then(function() { return M.callSmsDel(id, sim); }).then(function(r) {
 						if (!r || !r.ok) { failed(r && r.error); return; }
@@ -122,6 +142,105 @@ return view.extend({
 					}, function(e) { failed(e && e.message); });
 				});
 		},
+
+	/* 正在删除会话时，别的删除先不做，并说明原因 */
+	deleting: function() {
+		if (this._deleting) this.note('正在删除会话，请保持页面打开', 'busy');
+		return !!this._deleting;
+	},
+
+	/* 会话标题和“删除会话”按钮：没有打开的会话，或正在删除时按不了 */
+	head: function() {
+		this.Q('sms-peer').textContent = this.sel || M.translate('未选择会话');
+		this.Q('sms-delconv').disabled = !this.sel || !!this._deleting;
+	},
+
+	/* 删除整个会话。删哪些由设备按完整号码列出（列表里的号码最多 18 位，两个长号码可能看起来一样），
+	 * 提问之前就定下来，之后新到的短信不会被删 */
+	delConversation: function() {
+		var self = this, cv = this.convs[this.sel], slot = this.slot, btn = this.Q('sms-delconv');
+		if (this._deleting || !cv) return Promise.resolve();
+		this._deleting = true;
+		this.head();
+		M.busy(btn, true);
+		return Promise.resolve().then(function() {
+			if (M.selectedSlot() !== slot) throw new Error(M.translate('查看卡槽已改变，请重新确认操作'));
+			return M.callSmsThread(cv.msgs[0].id, slot);
+		}).then(function(t) {
+			M.busy(btn, false);
+			if (!t || !t.ok || !Array.isArray(t.ids) || !t.ids.length)
+				throw new Error(M.translate(t && t.error || '调用失败'));
+			/* 列表把两个长号码显示成了同一个会话：只删这一个，说清楚 */
+			var other = t.address.length > 18 && cv.msgs.some(function(m) { return t.ids.indexOf(m.id) < 0; });
+			return M.choiceBox('删除整个会话',
+				[ M.translate('完整号码') + ': ' + (t.address || '?'), M.slotName(slot),
+				  M.translate('共 %d 条短信，删除后不可恢复。').replace('%d', t.ids.length),
+				  other ? M.translate('这里还显示着另一个号码的短信（前 18 位相同），它们不会被删除。') : '' ].filter(Boolean).join('\n'),
+				[ { label: '取消', value: null },
+				  { label: '仅删本地', value: 'local' },
+				  { label: '本地 + SIM', value: 'sim', danger: true } ])
+				.then(function(choice) { if (choice) return self.delBatches(t.ids, slot, choice === 'sim'); });
+		}).catch(function(e) {
+			self.note(M.translate('删除失败') + (e && e.message ? ': ' + e.message : ''), 'error');
+		}).then(function() {
+			self._deleting = false;
+			M.busy(btn, false);
+			self.head();
+			return self.reload();
+		});
+	},
+
+	/* 一批一批交给设备，直到删完、设备说不用再试，或查看的卡变了、页面关了（手上这一批仍会做完）。
+	 * 一次调用没有回应不等于没删：重新读这个会话，说现在还剩多少 */
+	delBatches: function(ids, slot, sim) {
+		var self = this, btn = this.Q('sms-delconv'), todo = ids, done = 0, absent = 0, gone = 0, kept = {};
+		var keep = function(why, n) { if (n) kept[why] = (kept[why] || 0) + n; };
+		var stop = function(why, n) { keep(why, n); todo = []; };
+		var progress = function() {
+			return M.translate('正在删除会话，请保持页面打开') + ' · ' + (ids.length - todo.length) + '/' + ids.length;
+		};
+		var bar = M.toast(progress(), { type: 'busy', timeout: 0 });
+		var step = function() {
+			if (!todo.length || !btn.isConnected) return;
+			if (M.selectedSlot() !== slot) return stop('moved', todo.length);
+			var batch = todo.slice(0, BATCH), rest = todo.slice(BATCH);
+			return L.resolveDefault(M.callSmsDelMany(batch.join(','), sim ? '1' : '0', slot), null).then(function(r) {
+				if (r && r.ok === 0) return stop(r.busy ? 'busy' : M.translate(r.error || '未知错误'), todo.length);
+				if (!r || !r.ok || r.later.length >= batch.length ||
+				    r.deleted + r.absent + r.gone + r.later.length + r.kept.length !== batch.length)
+					return recount(batch, rest);
+				done += r.deleted + r.absent; absent += r.absent; gone += r.gone;
+				r.kept.forEach(function(k) { keep(k.why, 1); });
+				todo = r.later.concat(rest);
+				bar.update(progress());
+				if (r.stopped) return stop(r.kept[r.kept.length - 1].why, todo.length);
+				return step();
+			});
+		};
+		var recount = function(batch, rest) {
+			return L.resolveDefault(M.callSmsThread(batch.join(','), slot), null).then(function(t) {
+				if (!t || !(t.ok || t.gone)) return stop('lost', todo.length);
+				var left = t.ok ? batch.filter(function(id) { return t.ids.indexOf(id) >= 0; }).length : 0;
+				done += batch.length - left;
+				stop('slow', left + rest.length);
+			});
+		};
+		var say = function(text, n) { return n ? M.translate(text).replace('%d', n) : ''; };
+		return Promise.resolve(step()).then(function() {
+			bar.close();
+			if (!btn.isConnected) return;
+			var reasons = Object.keys(kept);
+			var text = [ say(sim ? '已删除 %d 条短信。' : '已删除 %d 条短信（仅本地）。', done),
+				say('其中 %d 条 SIM 上没有，只删除了本地副本。', sim ? absent : 0),
+				say('有 %d 条之前就已经不在了。', gone) ]
+				.concat(reasons.map(function(why) {
+					return say('保留 %d 条：%s。', kept[why]).replace('%s', function() { return M.translate(KEPT[why] || why); });
+				})).filter(Boolean);
+			/* 有没删掉的就用对话框，读完再关；都删了只提示一下 */
+			if (reasons.length) M.alertBox('会话没有全部删除', text.join('\n'));
+			else M.toast(text.join(' '), { type: 'success', timeout: 8000 });
+		}, function(e) { bar.close(); throw e; });
+	},
 
 	/* 动态提示统一走顶部 toast；页面底部那行只保留静态帮助文案 */
 	note: function(t, type) { M.toast(t, { type: type || 'info' }); },
@@ -180,23 +299,27 @@ return view.extend({
 
 	/* 聚合池子里的几页，按联系人分组。
 	 * 两次读取重叠时只采用后开始的那次：晚到的旧列表会让刚删除的短信重新出现。
-	 * 没读到（超时、空回复、出错）不等于池子是空的：保留已显示的内容，并说明没读到 */
+	 * 没读到（超时、空回复、出错）不等于池子是空的：保留已显示的内容，并说明没读到。
+	 * 先定下卡槽再读，几页都来自同一张卡，全文和删除也按这张卡：两张卡的编号会重复 */
 	reload: function() {
 		var self = this, seq = this._seq = (this._seq || 0) + 1;
-		var all = [], page = 1;
-		var step = function() {
-			return L.resolveDefault(M.callSmsList(page), null).then(function(r) {
-				if (seq !== self._seq) return;
-				if (!r || r.error || !Array.isArray(r.msgs)) { self.fault(r && r.error || ''); return; }
-				all = all.concat(r.msgs);
-				var pages = r.pages || 1;
-				if (page < pages && page < MAX_PAGES) { page++; return step(); }
-				self.fault(null);
-				self.stat = r;
-				self.build(all);
-			});
+		var all = [], page = 1, slot;
+		var read = function(r) {
+			if (seq !== self._seq) return;
+			if (!r || r.error || !Array.isArray(r.msgs)) { self.fault(r && r.error || ''); return; }
+			all = all.concat(r.msgs);
+			var pages = r.pages || 1;
+			if (page < pages && page < MAX_PAGES) { page++; return step(); }
+			self.fault(null);
+			if (slot !== self.slot) { self.slot = slot; self.cache = {}; }
+			self.stat = r;
+			self.build(all);
 		};
-		return step();
+		var step = function() { return L.resolveDefault(M.callSmsList(page, slot), null).then(read); };
+		return L.resolveDefault(M.resolveSelectedSlot(), null).then(function(s) {
+			slot = s;
+			return s === null ? read(null) : step();
+		});
 	},
 
 	/* 列表没读到时的说明（why 为 null 表示读到了，收起） */
@@ -213,7 +336,7 @@ return view.extend({
 		var self = this;
 		/* 5 秒轮询的防闪烁：数据签名没变（无新消息、无未读状态翻转）就完全
 		 * 不重绘——整块 innerHTML 重建 + 全文异步回填会产生肉眼可见的闪烁 */
-		var sig = (this.stat && this.stat.total) + '|' +
+		var sig = this.slot + '|' + (this.stat && this.stat.total) + '|' +
 			(this.stat && this.stat.sim_used) + '/' + (this.stat && this.stat.sim_total) + '|' + all.map(function(m) {
 			return m.id + ':' + m.status;
 		}).join(',');
@@ -274,6 +397,7 @@ return view.extend({
 		this.sel = null;
 		this.Q('sms-msgs').innerHTML = HINT;
 		M.localize(this.Q('sms-msgs'));
+		this.head();
 	},
 
 	/* 渲染会话的气泡，全文按 id 缓存（首取后不再重拉，重绘不再闪预览） */
@@ -281,7 +405,8 @@ return view.extend({
 		var self = this;
 		var keepScroll = this.Q('sms-msgs') ? this.Q('sms-msgs').scrollTop : 0;
 		this.sel = peer;
-		this.cache = this.cache || {};
+		this.head();
+		var cache = this.cache = this.cache || {};
 		this.Q('sms-convs').querySelectorAll('.mud-conv').forEach(function(el) {
 			el.className = (el.getAttribute('data-peer') === peer ? 'mud-conv sel' : 'mud-conv');
 		});
@@ -292,7 +417,7 @@ return view.extend({
 			var div = document.createElement('div');
 			div.className = 'mud-bub' + (m.dir === 'mo' ? ' out' : '');
 			div.setAttribute('data-id', m.id);
-			var full = self.cache[m.id];
+			var full = cache[m.id];
 			div.innerHTML = '<span class="bd">' + M.esc(full || m.preview || '') +
 				(!full && m.preview && m.preview.length >= 44 ? '…' : '') + '</span>' +
 				'<span class="tm">' + M.esc((m.time || '').split(' ').pop() || '') + '</span>';
@@ -301,14 +426,14 @@ return view.extend({
 			msgsEl.scrollTop = keepScroll;
 			/* 没缓存的才拉全文（本地池读）：拉到后缓存，重绘直接用 */
 			if (!full) {
-				L.resolveDefault(M.callSmsShow(m.id)).then(function(r) {
+				L.resolveDefault(M.callSmsShow(m.id, self.slot)).then(function(r) {
 					r = r || {};
 					if (!r.ok) return;
 					/* show 的输出是头部 + "---" + 正文（单换行，无空行）：
 					 * 按 \n\n 切分会取到空串——气泡被清空的根源 */
 					var body = (r.text || '').split('\n---\n').slice(1).join('\n---\n').trim();
 					if (!body) return;
-					self.cache[m.id] = body;
+					cache[m.id] = body;
 					var bd = div.querySelector('.bd');
 					if (bd && document.contains(div)) {
 						bd.textContent = body;

@@ -1105,19 +1105,19 @@ class SmsViewDelete(unittest.TestCase):
     def test_the_choice_is_sent_and_every_outcome_is_shown(self):
         code = r'''
 const fs = require('fs'), vm = require('vm'), assert = require('assert');
-let calls = [], replies = [], notes = [], choice = 'sim', reloads = 0, confirm = true;
+let calls = [], replies = [], notes = [], choice = 'sim', reloads = 0, confirm = true, slot = '0';
 const M = {
     choiceBox: () => Promise.resolve(choice),
     confirmBox: () => Promise.resolve(confirm),
     callSmsDel: (...a) => { calls.push(a); const r = replies.shift();
                             return r instanceof Error ? Promise.reject(r) : Promise.resolve(r); },
-    translate: x => x
+    translate: x => x, selectedSlot: () => slot
 };
 const view = vm.runInNewContext('(function(){' + fs.readFileSync(process.argv[1], 'utf8') + '})()', {
     view: { extend: o => o }, M, Promise, poll: { add: () => {} },
     L: { resolveDefault: (p, d) => p.catch(() => d), bind: (f, o) => f.bind(o) }
 });
-view.cache = {};
+view.cache = {}; view.slot = '0';
 view.note = (text, kind) => { notes.push([text, kind]); };
 view.reload = () => { reloads++; };
 // the page's own buttons, wired by the real wire()
@@ -1164,8 +1164,13 @@ const clear = async reply => { replies = [reply]; notes = []; view.sel = 'x'; bu
     assert.deepStrictEqual(await del('000006', { ok: 1 }), [['已删除（仅本地）', 'success']]);
     assert.deepStrictEqual(calls.pop(), ['000006', false]);
     assert.strictEqual(reloads, before + 1);
+    // the list on the page belongs to the other card by now: its ids would name other messages there
+    choice = 'sim'; const n = calls.length;
+    slot = '1';
+    assert.deepStrictEqual(await del('000008', { ok: 1 }), [['删除失败: 查看卡槽已改变，请重新确认操作', 'error']]);
+    slot = '0';
     // cancel sends nothing
-    choice = null; const n = calls.length;
+    choice = null;
     assert.deepStrictEqual(await del('000007', { ok: 1 }), []);
     assert.strictEqual(calls.length, n);
     console.log('SMS view delete: clear pool, choice, deleted, absent, failures and cancel OK');

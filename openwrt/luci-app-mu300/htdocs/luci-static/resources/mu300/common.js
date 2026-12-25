@@ -186,8 +186,16 @@ function waitLockJob(started, active) {
 	});
 }
 var callSmsHead = scopedRpc({ object: 'mu300status', method: 'sms_head', nobatch: true, expect: { '': {} } });
-var callSmsList = scopedRpc({ object: 'mu300dash', method: 'sms_list', params: [ 'page' ], expect: { '': {} } });
-var callSmsShow = scopedRpc({ object: 'mu300dash', method: 'sms_show', params: [ 'id' ], expect: { '': {} } });
+/* 两张卡的短信编号各自从 1 开始。短信页说明要读哪张卡，列表、全文和删除才是同一张；不说就是正在查看的卡 */
+var smsListViewed = scopedRpc({ object: 'mu300dash', method: 'sms_list', params: [ 'page' ], expect: { '': {} } });
+var smsListRpc = rpc.declare({ object: 'mu300dash', method: 'sms_list', params: [ 'page', 'slot' ], expect: { '': {} } });
+var smsShowViewed = scopedRpc({ object: 'mu300dash', method: 'sms_show', params: [ 'id' ], expect: { '': {} } });
+var smsShowRpc = rpc.declare({ object: 'mu300dash', method: 'sms_show', params: [ 'id', 'slot' ], expect: { '': {} } });
+function callSmsList(page, slot) { return slot == null ? smsListViewed(page) : smsListRpc(page, String(slot)); }
+function callSmsShow(id, slot) { return slot == null ? smsShowViewed(id) : smsShowRpc(id, String(slot)); }
+/* 删除会话：id 所在会话的完整号码和全部编号；ids 是逗号分隔的编号，一次最多 20 条 */
+var callSmsThread = rpc.declare({ object: 'mu300dash', method: 'sms_thread', params: [ 'id', 'slot' ], nobatch: true, expect: { '': {} } });
+var callSmsDelMany = rpc.declare({ object: 'mu300dash', method: 'sms_delete_many', params: [ 'ids', 'sim', 'slot' ], nobatch: true, expect: { '': {} } });
 var callSmsSend = scopedRpc({ object: 'mu300dash', method: 'sms_send', params: [ 'num', 'text' ], expect: { '': {} } }, true);
 var smsJobRpc = rpc.declare({ object: 'mu300dash', method: 'sms_job', params: [ 'slot' ], nobatch: true, expect: { '': {} } });
 function callSmsJob(slot) { return smsJobRpc(slot == null ? selectedSlot() : String(slot)); }
@@ -1315,6 +1323,7 @@ var DASH_I18N = {
 	'会话历史（点击复用）': ['Session history (click to reuse)', 'Oturum geçmişi (yeniden kullanmak için tıklayın)'],
 	'无输出': ['No output', 'Çıktı yok'],
 	'错误': ['Error', 'Hata'],
+	'AT 通道正忙，命令未发出，请重试': ['AT channel busy; the command was not sent. Try again', 'AT kanalı meşgul; komut gönderilmedi. Yeniden deneyin'],
 	'AT 通道正忙，命令未发出': ['AT channel busy; command not sent', 'AT kanalı meşgul; komut gönderilmedi'],
 	'空': ['Empty', 'Boş'],
 	'收件人：号码，如 10086 或 +86...': ['Recipient: number, e.g. 10086 or +86...', 'Alıcı: numara, ör. 10086 veya +86...'],
@@ -1341,6 +1350,31 @@ var DASH_I18N = {
 	'已删除（仅本地）': ['Deleted (local only)', 'Silindi (yalnızca yerel)'],
 	'已删除（本地 + SIM）': ['Deleted (local + SIM)', 'Silindi (yerel + SIM)'],
 	'SIM 上没有这条短信，已删除本地副本': ['The message is not on the SIM; the local copy was deleted', 'Mesaj SIM’de yok; yerel kopya silindi'],
+	'删除会话': ['Delete conversation', 'Görüşmeyi sil'],
+	'未选择会话': ['No conversation selected', 'Görüşme seçilmedi'],
+	'删除整个会话': ['Delete the whole conversation', 'Görüşmenin tamamını sil'],
+	'完整号码': ['Full number', 'Tam numara'],
+	'共 %d 条短信，删除后不可恢复。': ['Messages: %d. This cannot be undone.', 'Mesaj sayısı: %d. Bu işlem geri alınamaz.'],
+	'这里还显示着另一个号码的短信（前 18 位相同），它们不会被删除。': ['Messages of another number with the same first 18 digits are shown here too; they will not be deleted.', 'Burada ilk 18 hanesi aynı olan başka bir numaranın mesajları da görünüyor; onlar silinmeyecek.'],
+	'正在删除会话，请保持页面打开': ['Deleting the conversation; keep this page open', 'Görüşme siliniyor; bu sayfayı açık tutun'],
+	'会话没有全部删除': ['The conversation was not deleted completely', 'Görüşmenin tamamı silinmedi'],
+	'已删除 %d 条短信。': ['Messages deleted: %d.', 'Silinen mesaj: %d.'],
+	'已删除 %d 条短信（仅本地）。': ['Messages deleted (local only): %d.', 'Silinen mesaj (yalnızca yerel): %d.'],
+	'其中 %d 条 SIM 上没有，只删除了本地副本。': ['Not on the SIM, only the local copy deleted: %d.', 'SIM’de olmayan, yalnızca yerel kopyası silinen: %d.'],
+	'有 %d 条之前就已经不在了。': ['Already gone before: %d.', 'Önceden silinmiş olan: %d.'],
+	'保留 %d 条：%s。': ['Kept: %d. Reason: %s.', 'Korunan: %d. Neden: %s.'],
+	'SIM 拒绝删除': ['the SIM refused to delete', 'SIM silmeyi reddetti'],
+	'SIM 上的内容刚刚有变化，再删一次即可': ['the SIM contents just changed; delete once more', 'SIM içeriği az önce değişti; bir kez daha silin'],
+	'没能读全 SIM 上的短信，可以改选“仅删本地”': ['the messages on the SIM could not be read completely; “Local only” is still possible', 'SIM’deki mesajların tamamı okunamadı; “Yalnızca yerel” seçilebilir'],
+	'短信通道正忙，请稍后再试': ['the SMS channel is busy; try again later', 'SMS kanalı meşgul; daha sonra yeniden deneyin'],
+	'模组没有回应，请稍后再试': ['the modem did not answer; try again later', 'modem yanıt vermedi; daha sonra yeniden deneyin'],
+	'收短信的设置没有切换成功，请再试一次': ['the setting for receiving messages could not be switched; try again', 'mesaj alma ayarı değiştirilemedi; yeniden deneyin'],
+	'本地记录无法删除': ['the local copy could not be deleted', 'yerel kopya silinemedi'],
+	'查看的卡已改变': ['the viewed SIM changed', 'görüntülenen SIM değişti'],
+	'设备没有及时回应，删除可能还在进行，列表会自动更新': ['the device did not answer in time; it may still be deleting, and the list updates by itself', 'cihaz zamanında yanıt vermedi; silme sürüyor olabilir, liste kendiliğinden güncellenir'],
+	'设备没有回应，不知道已经删了多少，请等列表更新后核对': ['the device did not answer, so it is not known how many were deleted; check when the list has updated', 'cihaz yanıt vermedi, kaç mesajın silindiği bilinmiyor; liste güncellenince denetleyin'],
+	'这条短信已不在本地': ['This message is no longer stored on the device', 'Bu mesaj artık cihazda kayıtlı değil'],
+	'当前短信适配器不支持删除会话': ['The SMS adapter in use cannot delete conversations', 'Kullanılan SMS bağdaştırıcısı görüşme silmeyi desteklemiyor'],
 	'删除': ['Delete', 'Sil'],
 	'号码和内容都要填': ['Enter both a number and a message', 'Numara ve mesaj girin'],
 	'发送中': ['Sending', 'Gönderiliyor'],
@@ -1362,7 +1396,7 @@ var DASH_I18N = {
 	'自定义 AT 适配器': ['Custom AT adapter', 'Özel AT bağdaştırıcısı'],
 	'可执行文件依次接收超时秒数和完整 AT 命令。它必须与平台拨号程序共享串口锁。': ['The executable receives a timeout in seconds and the complete AT command, in that order. It must share the serial lock with the platform dialer.', 'Yürütülebilir dosya sırayla saniye cinsinden zaman aşımını ve tam AT komutunu alır. Seri port kilidini platform arama programıyla paylaşmalıdır.'],
 	'短信适配器': ['SMS adapter', 'SMS bağdaştırıcısı'],
-	'实现 list、show、send、delete、sync 子命令；留空时自动查找 mu300-sms。': ['Implement the list, show, send, delete and sync subcommands; leave blank to find mu300-sms automatically.', 'list, show, send, delete ve sync alt komutlarını uygulayın; mu300-sms otomatik bulunsun diye boş bırakın.'],
+	'实现 list、show、send、delete、sync 子命令，删除会话还需要 thread 和 delete-many；留空时自动查找 mu300-sms。': ['Implement the list, show, send, delete and sync subcommands, and thread and delete-many for deleting conversations; leave blank to find mu300-sms automatically.', 'list, show, send, delete ve sync alt komutlarını, görüşme silmek için de thread ve delete-many komutlarını uygulayın; mu300-sms otomatik bulunsun diye boş bırakın.'],
 	'短信池目录': ['SMS pool directory', 'SMS havuzu dizini'],
 	'原生收件、面板和转发共用；更改后重启生效，已有短信不自动搬移。': ['Shared by native reception, the dashboard and forwarding. Restart after changing it; existing messages are not moved automatically.', 'Yerel alım, gösterge paneli ve yönlendirme aynı dizini kullanır. Değişiklikten sonra yeniden başlatın; mevcut iletiler otomatik taşınmaz.'],
 	'蜂窝逻辑接口': ['Cellular logical interface', 'Hücresel mantıksal arabirim'],
@@ -2466,7 +2500,7 @@ return baseclass.extend({
 	callLockGet: callLockGet, callLockFresh: callLockFresh, callLockSet: callLockSet,
 	callLockStatus: callLockStatus, waitLockJob: waitLockJob, lteTableSource: lteTableSource,
 	callSmsList: callSmsList, callSmsShow: callSmsShow, callSmsSend: callSmsSend, callSmsJob: callSmsJob,
-	callSmsDel: callSmsDel, callSmsSync: callSmsSync,
+	callSmsDel: callSmsDel, callSmsThread: callSmsThread, callSmsDelMany: callSmsDelMany, callSmsSync: callSmsSync,
 	callForwardGet: callForwardGet, callForwardStatus: callForwardStatus,
 	callSimGet: callSimGet, simSelector: simSelector, slotName: slotName, slotSupported: slotSupported, selectedSlot: selectedSlot, resolveSelectedSlot: resolveSelectedSlot, selectViewedSlot: selectViewedSlot, viewChoice: viewChoice,
 	callForwardSet: callForwardSet, callForwardTest: callForwardTest, callForwardClear: callForwardClear,

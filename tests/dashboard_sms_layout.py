@@ -70,13 +70,14 @@ def main():
                             view.wire = () => {}; view.reload = () => {};
                             document.querySelector('#app').appendChild(view.render());
                             document.querySelector('#mud-sms-num').value = '+90555123456789012345678901234567890';
+                            document.querySelector('#mud-sms-peer').textContent = '+90555123456789012345678901234567890';
                             document.querySelector('#mud-sms-convs').innerHTML = '<div class="mud-conv"><div class="n">+90555123456789012345678901234567890</div><div class="p">long-message-preview</div></div>';
                             document.querySelector('#mud-sms-msgs').innerHTML = '<div class="mud-bub">' + 'LongMessage'.repeat(100) + '</div>';
                         }''', [common, sms, lang])
                         page.add_style_tag(content=css)
                         result = page.evaluate('''() => {
                             const root=document.querySelector('.mud-sms'), box=root.getBoundingClientRect();
-                            const overflow=[...root.querySelectorAll('input,textarea,button,.mud-bub,.mud-chat,.mud-thread')]
+                            const overflow=[...root.querySelectorAll('input,textarea,button,.mud-bub,.mud-chat,.mud-thread,.mud-sms-thread-title *')]
                                 .filter(e=>{const r=e.getBoundingClientRect();return r.right>box.right+1||r.left<box.left-1;})
                                 .map(e=>e.id||e.className);
                             return {overflow, width:document.documentElement.scrollWidth,

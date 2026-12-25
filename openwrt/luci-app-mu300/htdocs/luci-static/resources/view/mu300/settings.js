@@ -51,7 +51,7 @@ return view.extend({
 
 		o = s.option(form.Value, 'sms_command', t('短信适配器'));
 		o.placeholder = '/usr/bin/mu300-sms';
-		o.description = t('实现 list、show、send、delete、sync 子命令；留空时自动查找 mu300-sms。');
+		o.description = t('实现 list、show、send、delete、sync 子命令，删除会话还需要 thread 和 delete-many；留空时自动查找 mu300-sms。');
 
 		o = s.option(form.Value, 'sms_pool', t('短信池目录'));
 		o.placeholder = '/etc/mu300/sms';

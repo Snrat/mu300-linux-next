@@ -16,6 +16,9 @@
 .mud-sms .mud-chat{display:grid;grid-template-columns:minmax(180px,28%) minmax(0,1fr);gap:0;min-height:440px;height:clamp(440px,65vh,660px);border:1px solid var(--hairline,var(--border,#ddd));border-radius:12px;overflow:hidden;background:var(--surface,var(--background,#fff))}
 .mud-sms-sidebar{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(--surface-sunken,rgba(127,127,127,.04))}
 .mud-sms .mud-sms-pane-title{display:flex;align-items:center;flex:0 0 auto;min-height:50px;padding:14px 18px;border-bottom:1px solid var(--hairline,var(--border,#ddd));font-size:.85rem;font-weight:600;overflow-wrap:anywhere}
+.mud-sms .mud-sms-thread-title{justify-content:space-between;gap:10px;padding-top:8px;padding-bottom:8px}
+.mud-sms .mud-sms-thread-title span{min-width:0}
+.mud-sms #mud-sms-delconv{flex-shrink:0;min-height:34px;padding:6px 12px}
 .mud-sms .mud-convs{flex:1;min-height:0;max-height:none;padding:8px;overflow:auto}
 .mud-sms .mud-conv{padding:12px;margin-bottom:4px}
 .mud-sms .mud-conv .n{font-size:.9rem}

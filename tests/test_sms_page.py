@@ -1,4 +1,5 @@
-"""The SMS page's own logic, run under Node.js: what a refresh may change on the page and what it may not."""
+"""The SMS page's own logic, run under Node.js: what a refresh may change on the page and what it may not, and the
+deletion of a whole conversation. The same in a browser, with the real dialogs: tests/sms_conversation_browser.py."""
 import shutil
 import subprocess
 import unittest
