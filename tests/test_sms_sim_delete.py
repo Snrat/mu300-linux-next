@@ -310,7 +310,7 @@ class SimDelete(ShellTest):
             self.assertEqual(self.on_sim(0), {4: OTHER_LONG[0]['pdu'], 6: OTHER_LONG[1]['pdu']})
             self.assertEqual(set(self.ids()), {other_text})
             hashes = record.split('multipart_hashes:', 1)[1].split('\n', 1)[0].split()
-            self.assertEqual(len(hashes), 3)
+            self.assertEqual(len(hashes), 6)   # of every part: with and without its service centre
             self.assertTrue(set(hashes) <= self.tombstones())
 
     def test_a_message_no_longer_on_the_sim_is_reported_and_deleted_locally(self):

@@ -196,8 +196,11 @@ function decode_pdu(idx, h,    i, smsc, first, oal, toa, oabytes, sender, pid, d
         skipsept = udhl ? int(((udhl + 1) * 8 + 6) / 7) : 0
         text = gsm7_decode(h, i, udl, skipsept, lang, langx)
     }
-    extra = metadata ? "\t" width ":" dcs ":" pid ":" lang ":" langx ":" substr(h, 1, (smsc + 1) * 2) : ""
-    return esc_field(idx) "\t" esc_field(sender) "\t" ts "\t" ref "\t" total "\t" part "\t" esc_field(text) extra
+    # metadata=1 adds two fields in front of the text: what the parts of one message have in common besides sender,
+    # reference and total, and the service centre field, which may differ from part to part (3GPP TS 23.040, 9.2.3.24.1).
+    # The text stays last, where no character of it can be taken for the end of a field.
+    extra = metadata ? "\t" width ":" dcs ":" pid "\t" substr(h, 1, (smsc + 1) * 2) : ""
+    return esc_field(idx) "\t" esc_field(sender) "\t" ts "\t" ref "\t" total "\t" part extra "\t" esc_field(text)
 }
 
 # ---- encoding --------------------------------------------------------------

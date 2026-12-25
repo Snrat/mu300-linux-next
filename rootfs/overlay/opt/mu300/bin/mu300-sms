@@ -623,46 +623,112 @@ sms_timestamp() {
     }'
 }
 
-# Called with the pool lock held, using the importer's decoded variables.
-# Pending parts are durable but NOT visible messages and do not consume IDs;
-# the forwarding cursor therefore never sees half a message. No polling loop.
-import_multipart() {
-    local key epoch group= candidate count=0 delta oldepoch saved= p joined= hashes= finalhash id= finalsource=direct
-    case "$ref:$total:$part" in *[!0-9:]*|:*|*:) return 1 ;; esac
-    [ "$total" -le 255 ] && [ "$part" -ge 1 ] && [ "$part" -le "$total" ] || return 1
-    epoch=$(sms_timestamp "$scts") || return 1
-    key=$(printf '%s|%s|%s|%s' "$peer" "$ref" "$total" "$scheme" | md5sum | cut -d' ' -f1)
-    mkdir -p "$POOL/multipart" || return 1
+# Decode $pdu (hex) into the caller's idx peer scts ref total part scheme smsc body. hash names this
+# exact PDU, as the SIM holds it; tpdu_hash leaves its service centre out, because the same part can
+# come again through another one. Fails on a PDU the decoder does not know.
+decode_pdu() {
+    local decoded
+    idx= peer= scts= ref= total= part= scheme= smsc= body=
+    hash=$(printf '%s' "$pdu" | md5sum | cut -d' ' -f1)
+    tpdu_hash=$hash
+    # The decoder emits UTF-8 bytes with %c; force byte-oriented awk even on
+    # systems whose default locale treats %c values as Unicode code points.
+    decoded=$(printf '0\t%s\n' "$pdu" | LC_ALL=C awk -F '\t' -v mode=decode -v metadata=1 -f "$PDU_AWK") || decoded=
+    [ -n "$decoded" ] || return 1
+    # Tabs are IFS whitespace: read collapses an empty reference field
+    # on single-part messages and shifts the body into multipart_part.
+    # A non-whitespace separator preserves every optional field. (US, not SOH:
+    # bash 3.2 cannot split a here-document on SOH.) The text is the last field
+    # and ends in a dot of ours, so a separator in it, even as its last
+    # character, stays part of it.
+    IFS="$(printf '\037')" read -r idx peer scts ref total part scheme smsc body <<EOF
+$(printf '%s.' "$decoded" | tr '\t' '\037')
+EOF
+    body=${body%.}
+    [ -n "$peer" ] && [ -n "$scts" ] || return 1
+    tpdu_hash=$(printf '%s' "${pdu#"$smsc"}" | md5sum | cut -d' ' -f1)
+}
+
+# Whether the pool holds the decoded PDU already (known: the message) or the user deleted it (known
+# is empty).
+pool_has() {
+    local f text_hash
+    known=
+    grep -qxF -e "$hash" -e "$tpdu_hash" "$POOL/deleted" 2>/dev/null && return 0
+    text_hash=$(fingerprint "$peer" "$scts" "$body")
+    for f in "$MSGDIR"/[0-9]*; do
+        [ -f "$f" ] || continue
+        case " $(hdr "$f" multipart_hashes) " in *" $hash "*|*" $tpdu_hash "*) known=$f; return 0 ;; esac
+        case $(hdr "$f" fingerprint) in
+            "$hash") known=$f; return 0 ;;
+            "$text_hash") [ "${total:-1}" -le 1 ] && { known=$f; return 0; } ;;
+        esac
+    done
+    return 1
+}
+
+# The parts of a long message wait under multipart/ until all of them are there, one directory per
+# message: 2-<key>.<hash of the part that opened it>, with that part's network time in "epoch" and one
+# file per part. Parts are durable there but NOT visible messages and do not consume IDs; the
+# forwarding cursor therefore never sees half a message. No polling loop.
+# The key is what every part of a message has in common (3GPP TS 23.040, 9.2.3.24.1 and .8): sender,
+# reference and its width, number of parts, coding and protocol. Parts may travel through different
+# service centres, and each one names its own language tables, so neither is in it.
+# Everything below runs with the pool lock held, on the variables of decode_pdu.
+multipart_key() {
+    key=2-$(printf '%s|%s|%s|%s' "$peer" "$ref" "$total" "$scheme" | md5sum | cut -d' ' -f1)
+}
+
+# The group for $parts ("number:tpdu_hash ...", parts that belong together): one that has one of them
+# already, or else the only one with room for them; empty if there is none. If there are several, two
+# messages of one sender share a reference, and the service centre decides: it is the only one that has
+# a part from the same centre. Fails if that does not settle it either; nothing here guesses.
+choose_group() {
+    local candidate oldepoch delta p file count=0 same= samecount=0 has
+    group=
     for candidate in "$POOL/multipart/$key".*; do
         [ -d "$candidate" ] || continue
         oldepoch=$(cat "$candidate/epoch" 2>/dev/null) || continue
         case $oldepoch in ''|*[!0-9]*) continue ;; esac
         delta=$((epoch - oldepoch)); [ "$delta" -lt 0 ] && delta=$((-delta))
         [ "$delta" -le 600 ] || continue
-        if [ -f "$candidate/$part" ]; then
-            [ "$(hdr "$candidate/$part" fingerprint)" = "$hash" ] || continue
-            group=$candidate; saved=1; break
-        fi
+        has=
+        for p in $parts; do
+            [ -f "$candidate/${p%%:*}" ] || continue
+            [ "$(hdr "$candidate/${p%%:*}" tpdu)" = "${p#*:}" ] || continue 2
+            has=1
+        done
+        [ -z "$has" ] || { group=$candidate; return 0; }
         count=$((count + 1)); group=$candidate
+        for file in "$candidate"/*[0-9]; do
+            [ "$(hdr "$file" smsc)" = "$smsc" ] || continue
+            same=$candidate; samecount=$((samecount + 1)); break
+        done
     done
-    # Reused references with indistinguishable competing groups cannot be
-    # guessed safely. Keep the original spool/SIM PDU and do not acknowledge it.
-    [ -n "$saved" ] || [ "$count" -le 1 ] || return 1
-    if [ -z "$group" ]; then
-        group=$POOL/multipart/$key.$hash
-        mkdir -p "$group" || return 1
-        printf '%s\n' "$epoch" > "$group/epoch" || return 1
-    fi
-    if [ -z "$saved" ]; then
-        {
-            printf 'fingerprint: %s\nscts: %s\nsource: %s\npdu: %s\n\n%s\n' "$hash" "$scts" "$source" "$pdu" "$body"
-        } > "$group/$part.part" && mv "$group/$part.part" "$group/$part" || return 1
-    fi
-    sync "$group/$part" "$group" "$POOL/multipart" 2>/dev/null || sync
-    p=1
+    [ "$count" -gt 1 ] || return 0
+    group=$same
+    [ "$samecount" = 1 ]
+}
+
+open_group() {  # open_group HASH: a new group for $key, opened by the part with this hash
+    group=$POOL/multipart/$key.$1
+    mkdir -p "$group" && printf '%s\n' "$epoch" > "$group/epoch"
+}
+
+save_part() {  # save_part FILE
+    printf 'fingerprint: %s\ntpdu: %s\nsmsc: %s\nscts: %s\nsource: %s\npdu: %s\n\n%s\n' \
+        "$hash" "$tpdu_hash" "$smsc" "$scts" "$source" "$pdu" "$body" > "$1.part" && mv "$1.part" "$1"
+}
+
+# Once every part of $group is there, make one message of them (id) and drop the group. Until then id
+# is empty.
+finish_group() {
+    local p=1 candidate joined= hashes= tpdus= finalhash finalsource=direct
+    id=
     while [ "$p" -le "$total" ]; do
-        [ -f "$group/$p" ] || { echo "multipart SMS: saved part $part/$total"; return 0; }
+        [ -f "$group/$p" ] || return 0
         hashes="$hashes $(hdr "$group/$p" fingerprint)"
+        tpdus="$tpdus $(hdr "$group/$p" tpdu)"
         joined="$joined$(body_of "$group/$p")"
         case $(hdr "$group/$p" source) in
             direct) ;;
@@ -671,13 +737,16 @@ import_multipart() {
         esac
         p=$((p + 1))
     done
+    # nothing arrived now: every part had been lying there since before the update
+    [ -z "$recovered" ] || finalsource=recovered
     finalhash=$(printf '%s' "$hashes" | md5sum | cut -d' ' -f1)
     for candidate in "$MSGDIR"/[0-9]*; do
         [ -f "$candidate" ] || continue
         [ "$(hdr "$candidate" fingerprint)" = "$finalhash" ] && { id=${candidate##*/}; break; }
     done
     if [ -z "$id" ]; then
-        id=$(store_msg mt unread "$peer" "$(hdr "$group/1" scts)" "" pdu "$joined" "$finalhash" "$ref" "$total" 1 "$finalsource" "$hashes") || return 1
+        # both hashes of every part: a repeat of one is known whichever service centre brings it
+        id=$(store_msg mt unread "$peer" "$(hdr "$group/1" scts)" "" pdu "$joined" "$finalhash" "$ref" "$total" 1 "$finalsource" "$hashes$tpdus") || return 1
     fi
     sync "$MSGDIR/$id" "$MSGDIR" "$POOL/next_id" "$POOL" 2>/dev/null || sync
     # Clean only this validated group; complete-message hashes retain dedupe.
@@ -685,33 +754,101 @@ import_multipart() {
         [ ! -f "$candidate" ] || rm -f "$candidate" || return 1
     done
     rmdir "$group" || return 1
-    echo "new multipart SMS: $id from $peer ($total parts)"
+}
+
+# Returns 3 for a part that cannot be assigned safely, 1 if it could not be saved.
+import_multipart() {
+    local key epoch group parts=$part:$tpdu_hash id recovered=
+    case "$ref:$total:$part" in *[!0-9:]*|:*|*:) return 3 ;; esac
+    [ "$total" -le 255 ] && [ "$part" -ge 1 ] && [ "$part" -le "$total" ] || return 3
+    epoch=$(sms_timestamp "$scts") || return 3
+    multipart_key
+    # Reused references with indistinguishable competing groups cannot be
+    # guessed safely. Keep the original spool/SIM PDU and do not acknowledge it.
+    choose_group || return 3
+    [ -n "$group" ] || open_group "$hash" || return 1
+    [ -f "$group/$part" ] || save_part "$group/$part" || return 1
+    sync "$group/$part" "$group/epoch" "$group" "$POOL/multipart" 2>/dev/null || sync
+    finish_group || return 1
+    if [ -n "$id" ]; then echo "new multipart SMS: $id from $peer ($total parts)"
+    else echo "multipart SMS: saved part $part/$total"; fi
+}
+
+# Up to fusion-1.3.6 the key also held the service centre and the language tables, and the groups were
+# named <key>.<hash>: a message whose parts differed in one of them stayed in several groups for ever.
+# Such groups are sorted into those above once, the oldest first and each as a whole, because its parts do
+# belong together. If one still lacks a part, that part completes it when it arrives, and the message is as
+# new as any other. If it is complete by now, the message gets the source "recovered": it is shown,
+# but sms-forward never forwards it.
+old_groups() {
+    local old epoch
+    for old in "$POOL"/multipart/*.*; do
+        case ${old##*/} in 2-*) continue ;; esac
+        [ -d "$old" ] || continue
+        epoch=$(cat "$old/epoch" 2>/dev/null)
+        case $epoch in ''|*[!0-9]*) epoch=0 ;; esac
+        printf '%s %s\n' "$epoch" "${old##*/}"
+    done | sort -n | cut -d' ' -f2
+}
+
+# Called without the pool lock, which it takes for one group at a time: there may be many. Stopped at
+# any point it starts that group again, and knows the parts it has already sorted in.
+take_over_groups() {
+    local old stage=$POOL/multipart/.taken
+    for old in $(old_groups); do
+        pool_lock
+        take_over_group "$POOL/multipart/$old" ||
+            echo "mu300-sms: the saved parts in multipart/$old could not be sorted in" >&2
+        rm -rf "$stage"
+        pool_unlock
+    done
+}
+
+take_over_group() {  # take_over_group DIR, by way of $stage
+    local file pdu source idx peer scts ref total part scheme smsc body hash tpdu_hash known
+    local key epoch= group parts= first= id recovered=1
+    rm -rf "$stage"
+    mkdir "$stage" || return 1
+    for file in "$1"/*[0-9]; do
+        [ -f "$file" ] || continue
+        pdu=$(hdr "$file" pdu); source=$(hdr "$file" source)
+        # A damaged file, no part any more: leave this group as it is, without a word every few minutes.
+        case $pdu in ''|*[!0123456789abcdefABCDEF]*) return 0 ;; esac
+        decode_pdu && [ "$total" -gt 1 ] || return 0
+        ! pool_has || continue
+        [ -n "$first" ] || { first=$hash; epoch=$(sms_timestamp "$scts") || return 0; }
+        save_part "$stage/$part" || return 1
+        parts="$parts $part:$tpdu_hash"
+    done
+    if [ -n "$parts" ]; then
+        multipart_key
+        # one that fits several messages stays a group of its own, as it was
+        choose_group || group=
+        [ -n "$group" ] || open_group "$first" || return 1
+        for file in "$stage"/*[0-9]; do
+            [ -f "$group/${file##*/}" ] || mv "$file" "$group/" || return 1
+        done
+        sync "$group"/*[0-9] "$group/epoch" "$group" "$POOL/multipart" 2>/dev/null || sync
+        finish_group || return 1
+        [ -z "$id" ] || echo "recovered multipart SMS: $id from $peer ($total parts)"
+    fi
+    rm -rf "$1"
 }
 
 # Called by mu300-smsd for a PDU that atd has already persisted from +CMT.
 # Idempotent: a network retry with the same PDU must not duplicate the inbox.
 # The modem is acknowledged only *after* this command returns successfully.
+# Exits 3 for a part of a long message that cannot be assigned safely, 1 for every other failure.
 cmd_import_pdu() {
-    local file=${1:-} pdu decoded idx peer scts ref total part body hash text_hash f known= newid= coding=pdu
-    local source=${2:-direct} scheme=
+    local file=${1:-} pdu idx peer scts ref total part scheme smsc body hash tpdu_hash known newid coding=pdu
+    local source=${2:-direct} rc
     case $source in direct|sim|stored-live) ;; *) die "invalid SMS source" ;; esac
     [ -f "$file" ] || die "direct SMS spool file is missing"
     IFS= read -r pdu < "$file" || die "direct SMS spool file is empty"
     case $pdu in ''|*[!0123456789abcdefABCDEF]*) die "invalid direct SMS PDU" ;; esac
     [ $(( ${#pdu} % 2 )) = 0 ] || die "odd-length direct SMS PDU"
     [ -r "$PDU_AWK" ] || die "SMS PDU decoder is missing"
-    # The decoder emits UTF-8 bytes with %c; force byte-oriented awk even on
-    # systems whose default locale treats %c values as Unicode code points.
-    decoded=$(printf '0\t%s\n' "$pdu" | LC_ALL=C awk -F '\t' -v mode=decode -v metadata=1 -f "$PDU_AWK") || decoded=
-    if [ -n "$decoded" ]; then
-        # Tabs are IFS whitespace: read collapses an empty reference field
-        # on single-part messages and shifts the body into multipart_part.
-        # A non-whitespace separator preserves every optional field.
-        IFS="$(printf '\001')" read -r idx peer scts ref total part body scheme <<EOF
-$(printf '%s' "$decoded" | tr '\t' '\001')
-EOF
-    fi
-    if [ -z "${peer:-}" ] || [ -z "${scts:-}" ]; then
+    if ! decode_pdu; then
         # An unsupported SMS class/encoding must not pin the SIM forever.
         # Keep the complete PDU in a visible local record for later decoding.
         peer=unknown
@@ -720,34 +857,27 @@ EOF
         ref= total= part=
         coding=raw-pdu
     fi
-    hash=$(printf '%s' "$pdu" | md5sum | cut -d' ' -f1)
-    text_hash=$(fingerprint "$peer" "$scts" "$body")
     pool_init
+    take_over_groups
     pool_lock
-    grep -qxF "$hash" "$POOL/deleted" 2>/dev/null && { pool_unlock; return 0; }
-    for f in "$MSGDIR"/[0-9]*; do
-        [ -f "$f" ] || continue
-        case " $(hdr "$f" multipart_hashes) " in *" $hash "*) known=$f; break ;; esac
-        case $(hdr "$f" fingerprint) in
-            "$hash") known=$f; break ;;
-            "$text_hash") [ "${total:-1}" -le 1 ] && { known=$f; break; } ;;
-        esac
-    done
-    if [ -z "$known" ] && [ "${total:-1}" -gt 1 ]; then
-        import_multipart || { pool_unlock; die "could not safely assemble multipart SMS"; }
+    if pool_has; then
         pool_unlock
+        [ -z "$known" ] || echo "direct SMS already saved: ${known##*/}"
         return 0
     fi
-    if [ -z "$known" ]; then
-        newid=$(store_msg mt unread "$peer" "$scts" "" "$coding" "$body" "$hash" "$ref" "$total" "$part" "$source") ||
-            die "could not save direct SMS"
-        echo "new direct SMS: $newid from $peer"
-    else
-        echo "direct SMS already saved: ${known##*/}"
+    if [ "${total:-1}" -gt 1 ]; then
+        import_multipart; rc=$?
+        pool_unlock
+        case $rc in
+            0) return 0 ;;
+            3) echo "mu300-sms: could not safely assemble multipart SMS (part $part/$total)" >&2; exit 3 ;;
+            *) die "could not save multipart SMS" ;;
+        esac
     fi
-    if [ -n "$newid" ]; then
-        sync "$MSGDIR/$newid" "$MSGDIR" "$POOL/next_id" "$POOL" 2>/dev/null || sync
-    fi
+    newid=$(store_msg mt unread "$peer" "$scts" "" "$coding" "$body" "$hash" "$ref" "$total" "$part" "$source") ||
+        die "could not save direct SMS"
+    echo "new direct SMS: $newid from $peer"
+    sync "$MSGDIR/$newid" "$MSGDIR" "$POOL/next_id" "$POOL" 2>/dev/null || sync
     pool_unlock
 }
 
@@ -761,6 +891,7 @@ cmd_archive_sim() {
     local reply tmp sorted idx stat pdu check hash archive part count=0 planned used
     local receive_source=${MU300_SMS_IMPORT_SOURCE:-sim}
     case $receive_source in sim|stored-live) ;; *) die "invalid archive receive source" ;; esac
+    take_over_groups
     reply=$(at 'AT+CPMS="SM"' 6) || die "cannot select SIM storage"
     printf '%s\n' "$reply" | grep -q '^OK' || die "SIM storage was refused"
     used=$(printf '%s\n' "$reply" | awk -F'[,:]' '/^\+CPMS:/ { gsub(/ /,"",$2); print $2; exit }')

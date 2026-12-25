@@ -5,6 +5,7 @@ import subprocess
 import unittest
 
 from helpers import ShellTest, TOP, requires
+from test_sms_multipart import old_group, pdu
 
 
 FORWARD = TOP / 'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/sms-forward'
@@ -101,6 +102,34 @@ class ForwardHistory(ShellTest):
                 result = self.sh(shell, self.code + '\nsms_is_new "$LIVE" old "$RECEIVED"',
                                  LIVE=live_source, RECEIVED=self.barrier - 1, since=self.barrier)
                 self.assertNotEqual(result.returncode, 0)
+            # put together by an update from parts received long ago: never new, even if sent after the switch
+            result = self.sh(shell, self.code + '\nsms_is_new recovered "2026-10-07 12:34:56+08:00" "$RECEIVED"',
+                             RECEIVED=self.barrier + 5000, since=self.barrier)
+            self.assertNotEqual(result.returncode, 0)
+
+    @requires('linux', why='mu300-sms reads /proc/uptime and decodes PDUs with BusyBox or GNU awk')
+    def test_recovered_long_message_stays_local_and_one_completed_now_is_forwarded(self):
+        for index, shell in enumerate(self.each_shell()):
+            base = self.tmp / f'recovered-{index}'
+            pool = base / 'pool'
+            # an older version saved these: one message split over two service centres, and the start of another
+            old_group(pool, (1, 'old 1 ', pdu('old 1 ', smsc='03911111')))
+            old_group(pool, (2, 'old 2', pdu('old 2', part=2, smsc='03912222')))
+            old_group(pool, (1, 'new 1 ', pdu('new 1 ', ref=7, smsc='03911111')), ref=7)
+            raw = base / 'raw'
+            raw.write_text(pdu('new 2', ref=7, part=2, smsc='03912222') + '\n')
+            result = self.script(shell, SMS, 'import-pdu', raw, 'stored-live', MU300_SMS_POOL=pool,
+                                 MU300_SMS_PDU_AWK=PDU)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((pool / 'next_id').read_text().strip(), '2')
+            state = base / 'state'
+            state.write_text(f'0|{self.barrier}|-1|none\n')
+            result = self.sh(shell, self.code + '\nload_state\nprocess_sms\nprocess_sms\nprocess_sms', BASE=base,
+                             POOL=pool, STATE=state, RESULT=base / 'result', DELIVERIES=base / 'sent', enabled=1,
+                             power_last_result='idle', number_filter_mode='off', text_filter_mode='off')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((base / 'sent').read_text(), 'new 1 new 2\n')
+            self.assertEqual(state.read_text().split('|')[0], '2')
 
     @unittest.skipUnless(shutil.which('ucode'), 'real SMS filter requires ucode')
     def test_mixed_batch_downtime_restart_blacklist_and_no_replay(self):

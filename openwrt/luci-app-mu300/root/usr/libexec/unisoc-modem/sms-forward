@@ -856,7 +856,9 @@ sms_is_new() { # source, original timestamp, local import time
     # A direct event or a scoped storage scan after successful initial archive
     # is live even if the SMSC timestamp is old (delayed delivery). Initial
     # archive/manual/legacy imports must still prove their original age.
-    case $1 in direct|stored-live) return 0 ;; esac
+    # "recovered" is a long message whose parts had all been received long ago and
+    # were only put together by an update: old, whatever its timestamp says.
+    case $1 in direct|stored-live) return 0 ;; recovered) return 1 ;; esac
     _sent=$(scts_epoch "$2") || return 1
     number "$_sent" && [ "$_sent" -ge "$since" ]
 }
