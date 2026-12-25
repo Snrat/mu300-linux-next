@@ -21,18 +21,22 @@ class RecorderCPU(ShellTest):
 
 @requires('linux', why='the recorder writes through /proc/self/fd')
 class RecorderTarget(ShellTest):
-    def test_a_replaced_dev_gets_no_regular_file_in_the_partitions_place(self):
-        # procd mounts an empty /dev after preinit and fills it device by device: here the "partition" leaves the
-        # directory during the first round. Every later round still reaches it, and nothing takes its name.
-        lib, dev, run = self.tmp/'storage.sh', self.tmp/'dev', self.tmp/'run'
+    def recorder(self, check):
+        """The script on this test's own /dev and /run, with CHECK in the place of its test for a block device."""
+        lib, dev, run, script = self.tmp/'storage.sh', self.tmp/'dev', self.tmp/'run', self.tmp/'early-recorder'
         lib.write_text('mu300_storage_disk() { echo mmcblk0; }\nmu300_storage_part() { echo "p-$1"; }\n')
-        script = self.tmp/'early-recorder'
         text = (BIN/'early-recorder').read_text()
         for old, new in (('. /opt/mu300/lib/storage.sh', f'. "{lib}"'), ('BOOTDEV=/dev/$node', f'BOOTDEV={dev}/$node'),
-                         ('[ -b "$BOOTDEV" ]', '[ -f "$BOOTDEV" ]')):
+                         ('[ -b "$BOOTDEV" ]', check)):
             self.assertEqual(text.count(old), 1, old)
             text = text.replace(old, new)
         script.write_text(text.replace('/run/', f'{run}/'))
+        return script, dev, run
+
+    def test_a_replaced_dev_gets_no_regular_file_in_the_partitions_place(self):
+        # procd mounts an empty /dev after preinit and fills it device by device: here the "partition" leaves the
+        # directory during the first round. Every later round still reaches it, and nothing takes its name.
+        script, dev, run = self.recorder('[ -f "$BOOTDEV" ]')
         self.stub('sleep', 'echo round >> "$STUBLOG/rounds"; [ ! -e "$STUBLOG/dev/p-boot_b" ] || '
                            'mv "$STUBLOG/dev/p-boot_b" "$STUBLOG/partition"; exec "$REAL_SLEEP" 1')
         self.stub('dmesg', 'echo "kernel log, round $(($(cat "$STUBLOG/rounds" 2>/dev/null | wc -l) + 1))"')
@@ -57,3 +61,16 @@ class RecorderTarget(ShellTest):
             log = partition[48 << 20:]
             self.assertTrue(log.startswith(b'MU300-PERSIST-BEGIN uptime='), log[:60])
             self.assertIn(b'kernel log, round %d\n' % rounds, log[:log.index(b'MU300-PERSIST-END')])
+
+    def test_a_node_that_goes_before_it_is_opened_is_not_replaced(self):
+        # /dev changes right after the check for a block device: no file in its place, no round, and a clean end
+        script, dev, run = self.recorder('[ -f "$BOOTDEV" ] && rm "$BOOTDEV"')
+        dev.mkdir(); (run/'mu300').mkdir(parents=True); (run/'mu300/linux-slot').write_text('b\n')
+        for name in ('dmesg', 'sync', 'taskset', 'logread', 'ps', 'ip', 'systemctl'):
+            self.stub(name, ':')
+        for shell in self.each_shell():
+            (dev/'p-boot_b').write_bytes(b'ANDROID!')
+            result = self.script(shell, script, '1')
+            self.assertEqual(list(dev.iterdir()), [])
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertFalse((run/'mu300-early.txt').exists())

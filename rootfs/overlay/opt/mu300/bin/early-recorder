@@ -14,8 +14,10 @@ BOOTDEV=/dev/$node
 [ -b "$BOOTDEV" ] || exit 0
 # Opened once, here: procd mounts an empty /dev over this one after preinit and refills it device by device. A dd to the
 # path in between created a regular file there, which hid the partition until the next reboot (updates and rollbacks
-# then refuse, and this log is lost). The descriptor stays on the partition whatever happens to /dev.
-exec 5<>"$BOOTDEV" || exit 0
+# then refuse, and this log is lost). The descriptor stays on the partition whatever happens to /dev. Read-only, so that
+# this line cannot create the file either when the node goes right now: dd opens the partition through it for writing.
+# "command": a plain exec that fails ends a POSIX shell with an error, before the ||.
+command exec 5<"$BOOTDEV" || exit 0
 # --- cpus begin
 # The little cluster (FINDINGS 208): a round reads the kernel's whole log, which is work that woke an A76 every few
 # seconds of the boot's first minutes. This runs from preinit, before mu300-cpu puts procd's services on the little
