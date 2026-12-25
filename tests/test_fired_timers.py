@@ -4,8 +4,8 @@ The daemons run for months, so a one-shot timer cancels itself when it fires. Th
 alert have their own tests with the real programs (test_bluetooth_events_bridge.py, test_traffic_alert.py). All of them
 count the objects ucode keeps, gc('count'): the memory of the process also grows with the emulator they run in.
 
-Two more rules of ucode's uloop and ubus are kept here, for every shipped program: set(-1) is no pause (it runs the callback
-at once), and a service that ucode collects periodically (`ucode -g N`) names the request in its handlers.
+Two more rules for every shipped program are kept here: set(-1) is no pause (it runs the callback at once), and nothing is
+started with ucode's periodic collection (`ucode -g N`), which frees values that are in use.
 """
 import re
 import subprocess
@@ -90,25 +90,36 @@ printf('%%d %%d\\n', looks, off);
 '''
 
 
-def collected_services(sources):
-    """The programs started with `ucode -g N` in init scripts or their own first line, each with the modules it loads."""
-    found = {}
-    for script in sorted(p for base in ('openwrt', 'platforms', 'rootfs') for p in (TOP / base).rglob('etc/init.d/*') if p.is_file()):
-        for path in re.findall(r'\bucode\b[^\n]*?\s-g\s*\d+\s+(?:-\S+\s+)*(/\S+)', script.read_text(encoding='utf-8')):
-            found[path] = [name for name in sources if name.endswith(path)]
-    for name, path in sources.items():
-        if re.match(r'#!\S*ucode\b.*\s-g', path.read_text(encoding='utf-8')):
-            found[name] = [name]
-    for names in found.values():
-        for name in names:      # grows while it is walked: the modules of the modules
-            text = sources[name].read_text(encoding='utf-8')
-            for module in re.findall(r"^import\b[^;]*?\bfrom\s+'([^']+)'", text, re.M):
-                if module.startswith('./'):
-                    more = [(Path(name).parent / module).as_posix()]
-                else:
-                    more = [n for n in sources if n.endswith('/usr/share/ucode/' + module.replace('.', '/') + '.uc')]
-                names += [n for n in more if n in sources and n not in names]
-    return found
+# `ucode -g N`: every N new values a collection frees what the program does not refer to. It does not see what only a C
+# function holds while it calls back.
+COLLECTED = re.compile(r'^(?!\s*#(?!!)).*\bucode\b[^\n|;&]*?\s-g\s*\d', re.M)
+# wake() of the Wi-Fi sleep service, at every distance from the next collection
+FILTER = '''
+const radios = [{ name: 'radio0', disabled: '0' }, { name: 'radio1' }];
+let right = 0;
+for (let n = 0; n < 2000; n++) {
+	let radio = 'radio0', garbage = [];
+	for (let i = 0; i < n % 37; i++)
+		push(garbage, { i });
+	if (filter(radios, r => r.name == radio && r.disabled != '1')?.[0]?.name == 'radio0')
+		right++;
+}
+printf('%d\\n', right);
+'''
+
+
+def with_modules(sources, program):
+    """PROGRAM (its path on the device) and the modules it loads, by their names in SOURCES."""
+    names = [name for name in sources if name.endswith(program)]
+    for name in names:      # grows while it is walked: the modules of the modules
+        text = sources[name].read_text(encoding='utf-8')
+        for module in re.findall(r"^import\b[^;]*?\bfrom\s+'([^']+)'", text, re.M):
+            if module.startswith('./'):
+                more = [(Path(name).parent / module).as_posix()]
+            else:
+                more = [n for n in sources if n.endswith('/usr/share/ucode/' + module.replace('.', '/') + '.uc')]
+            names += [n for n in more if n in sources and n not in names]
+    return names
 
 
 def nameless_handlers(text):
@@ -180,11 +191,31 @@ class FiredTimers(unittest.TestCase):
             self.assertEqual(self.run_ucode(GUARD % (folder.as_posix(), cancel)), [looks, 0], cancel)
 
 
-class NamedRequests(unittest.TestCase):
-    """A request that its handler does not name belongs to nobody while the handler runs, and the collection of `ucode -g N`
-    frees it: the caller gets no answer. With ucode 2026.07.09 (b885dd0f), which the images hold back but the package page
-    offers, the traffic alerts lost 192 of 3836 calls that way, and a small service whose subscriber ignored its
-    notifications ended with SIGSEGV within 300 of them."""
+class PeriodicCollection(unittest.TestCase):
+    """The accounting and the Wi-Fi sleep service were started with `ucode -g 1000` until 2026-12-26. The collection frees
+    the list that filter() is building (with the images' ucode 2026.01.16 and with 2026.07.09; the Wi-Fi sleep service ended
+    in wake() that way), and a request that its handler does not name: the traffic alerts lost 192 of 3836 answers with
+    2026.07.09. In all scenarios of both services there was nothing to collect. Their handlers name the request all the
+    same, so that nothing depends on how they are started."""
+
+    def test_nothing_is_started_with_it(self):
+        for text in ('    procd_set_param command /usr/bin/ucode -g 1000 /usr/libexec/unisoc-modem/traffic', '#!/usr/bin/ucode -g 50', 'exec ucode -S -g1000 /x.uc'):
+            self.assertTrue(COLLECTED.search(text), text)
+        for text in ('# not ucode -g 1000 here', 'ucode /usr/libexec/x; stty -g 2>/dev/null', '/usr/bin/ucode /usr/libexec/unisoc-modem/traffic'):
+            self.assertFalse(COLLECTED.search(text), text)
+        starts = {p for base in ('openwrt', 'platforms', 'rootfs') for p in (TOP / base).rglob('*')
+                  if p.is_file() and p.parent.name == 'init.d'} | {path for _, path in ucode_sources()}
+        self.assertGreater(len(starts), 50)
+        self.assertEqual([p.relative_to(TOP).as_posix() for p in sorted(starts) if COLLECTED.search(p.read_text(encoding='utf-8', errors='replace'))], [])
+
+    @requires('ucode', why='filter() with and without the collection')
+    def test_filter_loses_the_list_it_is_building(self):
+        with tempfile.TemporaryDirectory() as folder:
+            script = Path(folder) / 'filter.uc'
+            script.write_text(FILTER)
+            for options, right in (([], True), (['-g', '1000'], False)):
+                r = subprocess.run(ucode() + [*options, str(script)], capture_output=True, text=True, timeout=120)
+                self.assertEqual((r.returncode, r.stdout) == (0, '2000\n'), right, (options, r.returncode, r.stdout, r.stderr))
 
     def test_the_check_sees_a_nameless_request(self):
         for text in ("bus.publish('a', {get:{call:()=>status()}});", "bus.publish('a', {get:{args:{x:''},call: function() { return 1; }}});",
@@ -196,14 +227,13 @@ class NamedRequests(unittest.TestCase):
                      "bus.subscriber(req=>schedule(),()=>schedule(),['hostapd.*']); bus.call('a', 'b', {}); handler.call(req);"):
             self.assertEqual(nameless_handlers(text), [], text)
 
-    def test_every_handler_of_a_collected_service_names_its_request(self):
+    def test_every_handler_of_the_two_services_names_its_request(self):
         sources = dict(ucode_sources())
-        services = collected_services(sources)
-        self.assertEqual(sorted(services), ['/usr/libexec/unisoc-modem/traffic', '/usr/libexec/unisoc-modem/wifi-sleep'])
         folder = 'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/'
-        self.assertIn(folder + 'traffic-alert.uc', services['/usr/libexec/unisoc-modem/traffic'])
-        self.assertIn(folder + 'wifi-sleep-input.uc', services['/usr/libexec/unisoc-modem/wifi-sleep'])
-        found = {name: nameless_handlers(sources[name].read_text(encoding='utf-8')) for names in services.values() for name in names}
+        names = with_modules(sources, '/unisoc-modem/traffic') + with_modules(sources, '/unisoc-modem/wifi-sleep')
+        for name in ('traffic', 'traffic-alert.uc', 'wifi-sleep', 'wifi-sleep-input.uc'):
+            self.assertIn(folder + name, names)
+        found = {name: nameless_handlers(sources[name].read_text(encoding='utf-8')) for name in names}
         self.assertEqual({name: handlers for name, handlers in found.items() if handlers}, {})
 
 

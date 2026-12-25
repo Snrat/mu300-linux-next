@@ -15,8 +15,7 @@ export MU300_TRAFFIC_DIR="$root/disk" MU300_TRAFFIC_RUN="$root/ram" MU300_TRAFFI
 ubusd > "$root/bus.log" 2>&1 & bus=$!
 trap 'kill ${daemon:-} ${sub:-} ${rpc:-} ${http:-} "$bus" 2>/dev/null || true' EXIT
 for i in 1 2 3 4 5; do [ ! -S /var/run/ubus/ubus.sock ] || break; sleep 1; done
-# with the periodic collection, as /etc/init.d/unisoc-traffic starts it
-ucode -g 1000 /policy/traffic > "$root/account.log" 2>&1 & daemon=$!
+ucode /policy/traffic > "$root/account.log" 2>&1 & daemon=$!
 for i in 1 2 3 4 5; do ubus -t 1 call unisoc.traffic-alerts get '{}' > "$root/initial" 2>/dev/null && break; sleep 1; done
 test -s "$root/initial" || { cat "$root/account.log"; exit 1; }
 jsonfilter -i "$root/initial" -e '@.slot' | grep -qx 0
@@ -109,7 +108,7 @@ kill "$sub" 2>/dev/null || true
 sleep 1
 expect_push after-lease
 kill "$daemon"; wait "$daemon"
-ucode -g 1000 /policy/traffic > "$root/restart.log" 2>&1 & daemon=$!
+ucode /policy/traffic > "$root/restart.log" 2>&1 & daemon=$!
 sleep 1
 ubus call unisoc.traffic-alerts get '{}' > "$root/again"
 jsonfilter -i "$root/again" -e '@.notice.kind' | grep -qx notice || { cat "$root/again" "$root/restart.log"; exit 1; }
