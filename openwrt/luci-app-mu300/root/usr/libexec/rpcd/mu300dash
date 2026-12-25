@@ -493,7 +493,7 @@ m_sms_thread() {
 }
 
 # The result lines of "mu300-sms delete-many" as counts; everything kept is listed with its reason.
-# "stopped": the next batch would meet the same trouble, so there is no use in sending it now.
+# "stopped": why the next batch would meet the same trouble, so that there is no use in sending it now.
 m_sms_delete_many() {
     local ids sim out rc
     ids=$(sms_ids "$(inp '@.ids')") || { printf '{"ok":0,"error":"bad ids"}\n'; return; }
@@ -509,10 +509,10 @@ m_sms_delete_many() {
         {
             why = $0; sub(/^[0-9]+ [a-z]+ ?/, "", why)
             kept = kept (kept == "" ? "" : ",") "{\"id\":\"" $1 "\",\"why\":" q($2) ",\"error\":" q(why) "}"
-            if ($2 != "refused" && $2 != "changed" && $2 != "local") stopped = 1
+            if (stopped == "" && $2 !~ /^(refused|changed|record|local)$/) stopped = $2
         }
         END {
-            printf "{\"ok\":1,\"deleted\":%d,\"absent\":%d,\"gone\":%d,\"later\":[%s],\"kept\":[%s],\"stopped\":%d}\n",
+            printf "{\"ok\":1,\"deleted\":%d,\"absent\":%d,\"gone\":%d,\"later\":[%s],\"kept\":[%s],\"stopped\":\"%s\"}\n",
                 count["deleted"], count["absent"], count["gone"], later, kept, stopped
         }'
 }

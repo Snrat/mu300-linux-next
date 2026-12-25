@@ -61,8 +61,8 @@ exits non-zero with `no message ...` when none does. `delete-many [--sim] ID...`
 takes up to 20 ids and prints one line per message: `ID deleted`, `ID absent`
 (not on the SIM), `ID gone` (there was none), `ID later` (not tried yet, ask
 again), or `ID WHY REASON` for a message it kept, where `WHY` is `refused`,
-`changed`, `unsure`, `busy`, `silent`, `mode` or `local`. It should answer within
-20 seconds. An adapter without them (exit status 2, or none of these lines) is
+`changed`, `record`, `unsure`, `busy`, `silent`, `mode` or `local`. It should
+answer within 20 seconds. An adapter without them (exit status 2, or none of these lines) is
 reported as unable to delete conversations; nothing is deleted another way.
 
 ## SMS forwarding

@@ -109,7 +109,7 @@ function device(pool) {
     f.start = async peer => { await f.view.reload(); f.view.open(peer); await settle(); };
     return f;
 }
-const done = more => Object.assign({ ok: 1, deleted: 0, absent: 0, gone: 0, later: [], kept: [], stopped: 0 }, more);
+const done = more => Object.assign({ ok: 1, deleted: 0, absent: 0, gone: 0, later: [], kept: [], stopped: '' }, more);
 const keep = (ids, why) => ids.map(id => ({ id, why, error: 'in words' }));
 const many = (n, peer, first = 1) => Array.from({ length: n }, (_, i) => msg(first + n - 1 - i, peer));
 const HINT = '选择左侧会话，或直接在下方输入号码发送。';
@@ -131,6 +131,56 @@ const tests = {
         // choosing a conversation sets it again
         f.view.open('10086');
         assert.strictEqual(f.el('sms-num').value, '10086');
+    },
+
+    async 'a reply goes to the whole number, or to none'() {
+        const long = '10690123456789012345', cut = long.slice(0, 18), num = f => f.el('sms-num').value;
+        const f = device({ 0: [msg(9, cut, { full: long }), msg(8, 'INFO12345'), msg(7, '+8613900000000'),
+                               msg(6, '12345678901234567'), msg(5, '106901111111111111')] });
+        await f.view.reload();
+        // the list has 18 characters of it: nothing until the device has said the rest
+        f.el('sms-num').value = '10086';
+        f.view.open(cut);
+        assert.strictEqual(num(f), '');
+        await settle();
+        assert.strictEqual(num(f), long);
+        // exactly 18 digits are a whole number too
+        f.view.open('106901111111111111');
+        await settle();
+        assert.strictEqual(num(f), '106901111111111111');
+        f.calls = [];
+        for (const [peer, want] of [['INFO12345', ''], ['+8613900000000', '+8613900000000'],
+                                    ['12345678901234567', '12345678901234567']]) {
+            f.view.open(peer);
+            await settle();
+            assert.strictEqual(num(f), want, peer);
+        }
+        assert.deepStrictEqual(f.calls, [], 'a number shown whole is not asked for');
+        // typed while the answer is on its way
+        f.view.open(cut);
+        f.el('sms-num').value = '95588';
+        await settle();
+        assert.strictEqual(num(f), '95588');
+        // another conversation was opened meanwhile, one without a number
+        f.view.open(cut);
+        f.view.open('INFO12345');
+        await settle();
+        assert.strictEqual(num(f), '');
+        // a refresh with news while the answer is on its way changes nothing about it
+        f.view.open(cut);
+        f.pool[0].unshift(msg(10, '10086'));
+        await f.view.reload();
+        await settle();
+        assert.strictEqual(num(f), long);
+        // no answer
+        f.noThread = true;
+        f.view.open(cut);
+        await settle();
+        assert.strictEqual(num(f), '');
+        // two numbers behind one title: the page does not choose
+        const g = device({ 0: [msg(2, cut, { full: long }), msg(1, cut, { full: cut + '99' })] });
+        await g.start(cut);
+        assert.strictEqual(num(g), '');
     },
 
     async 'a list answer that arrives late is dropped'() {
@@ -333,7 +383,7 @@ const tests = {
             const g = device({ 0: many(45, '10086') });
             await g.start('10086');
             g.many = (ids, drop, n) => {
-                if (n === 2) { drop(ids.slice(0, 3)); return done({ deleted: 3, kept: keep(ids.slice(3), why), stopped: 1 }); }
+                if (n === 2) { drop(ids.slice(0, 3)); return done({ deleted: 3, kept: keep(ids.slice(3), why), stopped: why }); }
             };
             await g.el('sms-delconv').onclick();
             assert.deepStrictEqual(g.batches(), [20, 20]);
@@ -345,6 +395,13 @@ const tests = {
             await g.el('sms-delconv').onclick();
             assert.strictEqual(g.pool[0].length, 0);
         }
+        // the untouched ones get the reason that ended it, not the last one in the list
+        const h = device({ 0: many(25, '10086') });
+        await h.start('10086');
+        h.many = ids => done({ kept: [...keep(ids.slice(0, 19), 'unsure'), ...keep(ids.slice(19), 'refused')], stopped: 'unsure' });
+        await h.el('sms-delconv').onclick();
+        assert.deepStrictEqual(h.alerts, [['会话没有全部删除',
+            '保留 24 条：没能读全 SIM 上的短信，可以改选“仅删本地”。\n保留 1 条：SIM 拒绝删除。']]);
         // the device says no before it begins
         for (const [answer, text] of [[{ ok: 0, busy: 1, error: 'AT 通道正忙，命令未发出，请重试' }, '短信通道正忙，请稍后再试'],
                                       [{ ok: 0, error: '当前短信适配器不支持删除会话' }, '当前短信适配器不支持删除会话']]) {

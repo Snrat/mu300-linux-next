@@ -1486,15 +1486,16 @@ sim_delete_text() {
 #   ID absent      gone from the pool; it was not on the SIM (--sim only)
 #   ID gone        the pool had no such message (any more)
 #   ID later       not tried, the batch had used up its MU300_SMS_BATCH_S seconds (10): ask again
-#   ID WHY REASON  kept in the pool. The batch goes on after the first two:
+#   ID WHY REASON  kept in the pool. The batch goes on after the first three:
 #     refused  the SIM refused to read or delete it
 #     changed  its SIM entry was emptied or replaced after the listing
+#     record   its own record has no fingerprint to look for on the SIM
 #     unsure   the SIM could not be listed completely, so it may or may not be there
 #     busy     an AT command was never sent; this and the rest were not tried
 #     silent   an AT command got no answer and may have been carried out; the rest were not tried
 #     mode     the receive mode was not paused (nothing was tried), or not restored (the SIM side finished)
 #     local    the pool's own copy could not be removed
-BATCH_KEPT= BATCH_LATER= BATCH_SIM_DONE= BATCH_STOP= BATCH_WHY= BATCH_TRIED= BATCH_END=0
+BATCH_KEPT= BATCH_LATER= BATCH_GONE= BATCH_SIM_DONE= BATCH_STOP= BATCH_WHY= BATCH_TRIED= BATCH_END=0
 batch_keep() {  # batch_keep ID WHY REASON
     BATCH_KEPT="$BATCH_KEPT$1 $2 $3
 "
@@ -1513,15 +1514,18 @@ batch_sim() {  # batch_sim pdu|text ID...
         if [ "$kind" = pdu ]; then sim_pdu_listing; else sim_text_listing; fi || batch_stop unsure
     fi
     for id in "$@"; do
+        f=$MSGDIR/$id
+        # deleted by another call while this one waited for the operation lock
+        [ -f "$f" ] || { BATCH_GONE="$BATCH_GONE$id gone
+"; continue; }
         [ -z "$BATCH_STOP" ] || { batch_keep "$id" "$BATCH_STOP" "$BATCH_WHY"; continue; }
         # a browser waits 20 s for an answer: end the batch in time, but never without having tried one
         sms_clock_cs
         [ -z "$BATCH_TRIED" ] || [ "$sms_now" -lt "$BATCH_END" ] || { BATCH_LATER="$BATCH_LATER$id later
 "; continue; }
         BATCH_TRIED=1
-        f=$MSGDIR/$id
         if [ "$kind" = pdu ]; then want=$(sim_pdu_hashes "$f"); else want=$(hdr "$f" fingerprint); fi
-        [ -n "$want" ] || { batch_keep "$id" unsure "message $id has no fingerprint"; continue; }
+        [ -n "$want" ] || { batch_keep "$id" record "message $id has no fingerprint"; continue; }
         SIM_AT_FAIL=
         if [ "$kind" = pdu ]; then sim_delete_pdu_copies "$id" "$want"; else sim_delete_text_copy "$id" "$want"; fi
         rc=$?
@@ -1593,7 +1597,7 @@ cmd_delete_many() {
         done
         pool_unlock
     fi
-    printf '%s' "$out$BATCH_LATER$BATCH_KEPT"
+    printf '%s' "$out$BATCH_GONE$BATCH_LATER$BATCH_KEPT"
     [ -z "$BATCH_LATER$BATCH_KEPT" ]
 }
 

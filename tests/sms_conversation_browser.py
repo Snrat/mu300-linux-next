@@ -55,7 +55,7 @@ SETUP = '''([common, sms, params, lang]) => {
             many.push([ids, sim, slot]);
             const list = ids.split(',');
             return behave(list, some => drop(slot, some), many.length) ||
-                {ok: 1, deleted: drop(slot, list), absent: 0, gone: 0, later: [], kept: [], stopped: 0};
+                {ok: 1, deleted: drop(slot, list), absent: 0, gone: 0, later: [], kept: [], stopped: ''};
         }
     };
     const rpc = {declare: spec => (...args) => {
@@ -80,7 +80,7 @@ SETUP = '''([common, sms, params, lang]) => {
 CHINESE = re.compile('[㐀-鿿]')
 BUTTON, DIALOG, TOAST = '#mud-sms-delconv', '.mud-dlg', '#mud-toasts .mud-toast'
 HOLD = '''() => { behave = (ids, drop, n) => new Promise(resolve => {
-    window.go = () => { delete window.go; resolve({ok: 1, deleted: drop(ids), absent: 0, gone: 0, later: [], kept: [], stopped: 0}); };
+    window.go = () => { delete window.go; resolve({ok: 1, deleted: drop(ids), absent: 0, gone: 0, later: [], kept: [], stopped: ''}); };
 }); }'''
 
 
@@ -177,10 +177,17 @@ def cancel_double_click_and_arrival(browser):
 def two_numbers_that_look_alike(browser):
     p = Page(browser, peer='106901234567890123')
     assert p.page.locator('#mud-sms-msgs .mud-bub').count() == 3
+    p.page.wait_for_timeout(400)
+    assert p.page.input_value('#mud-sms-num') == '', 'which of the two is not for the page to choose'
     text = p.choose('本地 + SIM')
     assert '10690123456789012345' in text and '共 2 条' in text and '它们不会被删除' in text
     p.ended()
     assert p.page.evaluate('pool[0].filter(m => m.peer.length === 18).map(m => m.full)') == ['10690123456789012399']
+    # one is left, and a reply to it goes to the whole number
+    if p.page.locator(DIALOG).count():
+        p.page.locator(DIALOG).get_by_role('button').click()
+    p.page.locator('.mud-conv[data-peer="106901234567890123"]').click()
+    p.page.wait_for_function('document.querySelector("#mud-sms-num").value === "10690123456789012399"')
     p.close()
 
 
@@ -188,8 +195,8 @@ def kept_messages_and_a_retry(browser):
     p = Page(browser)
     p.page.evaluate('''() => { behave = (ids, drop, n) => {
         const no = (some, why) => some.map(id => ({id, why, error: 'in words'}));
-        if (n === 1) { drop(ids.slice(1)); return {ok: 1, deleted: 9, absent: 10, gone: 0, later: [], kept: no(ids.slice(0, 1), 'refused'), stopped: 0}; }
-        if (n === 2) return {ok: 1, deleted: 0, absent: 0, gone: 0, later: [], kept: no(ids, 'busy'), stopped: 1};
+        if (n === 1) { drop(ids.slice(1)); return {ok: 1, deleted: 9, absent: 10, gone: 0, later: [], kept: no(ids.slice(0, 1), 'refused'), stopped: ''}; }
+        if (n === 2) return {ok: 1, deleted: 0, absent: 0, gone: 0, later: [], kept: no(ids, 'busy'), stopped: 'busy'};
     }; }''')
     p.choose('本地 + SIM')
     assert p.ended() == ('已删除 19 条短信。\n其中 10 条 SIM 上没有，只删除了本地副本。\n保留 1 条：SIM 拒绝删除。\n'
@@ -219,7 +226,7 @@ def an_answer_that_never_came(browser):
 def the_data_card_changes(browser):
     p = Page(browser)
     p.page.evaluate('''() => { behave = (ids, drop, n) => n > 1 ? null :
-        Promise.resolve().then(() => { card = 1; return M.callSimGet(); }).then(() => ({ok: 1, deleted: drop(ids), absent: 0, gone: 0, later: [], kept: [], stopped: 0})); }''')
+        Promise.resolve().then(() => { card = 1; return M.callSimGet(); }).then(() => ({ok: 1, deleted: drop(ids), absent: 0, gone: 0, later: [], kept: [], stopped: ''})); }''')
     p.choose('本地 + SIM')
     assert p.ended() == '已删除 20 条短信。\n保留 41 条：查看的卡已改变。'
     assert (p.batches(), len(p.left()), len(p.left(1))) == ([20], 44, 30)
@@ -273,7 +280,7 @@ def texts_and_widths(browser, shots):
             seen.append(p.page.locator(DIALOG).inner_text())
             assert p.page.evaluate(FITS, '.mud-dlg, .mud-dlg-msg, .mud-dlg .mud-btn')
             p.page.evaluate('''() => { behave = ids => new Promise(resolve => { window.go = () => resolve({ok: 1, deleted: 0, absent: 1,
-                gone: 0, later: [], kept: [{id: ids[0], why: 'unsure', error: 'in words'}], stopped: 1}); }); }''')
+                gone: 0, later: [], kept: [{id: ids[0], why: 'unsure', error: 'in words'}], stopped: 'unsure'}); }); }''')
             p.page.get_by_role('button', name=both, exact=True).click()
             p.page.wait_for_function('!!window.go')
             shot('3-progress')
@@ -288,7 +295,7 @@ def texts_and_widths(browser, shots):
             p.page.locator(DIALOG).get_by_role('button').click()
             # every reason the page can give, translated
             reasons = re.findall(r"^\t[a-z]+: '([^']+)',?$", SMS[SMS.index('var KEPT'):SMS.index('var HINT')], re.M)
-            assert len(reasons) == 10
+            assert len(reasons) == 11
             seen += [p.page.evaluate('x => M.translate(x)', r) for r in
                      reasons + ['当前短信适配器不支持删除会话', '这条短信已不在本地', '已删除 %d 条短信。', '有 %d 条之前就已经不在了。']]
             if lang != 'zh':

@@ -11,11 +11,13 @@
  * 发送与 SIM 同步走 AT（后者后台执行）。删除单条：气泡右上角；删除会话：会话标题右侧。 */
 
 var MAX_PAGES = 5;   /* 一次聚合的池子页数（每页 10 条），纯文件读，很便宜 */
+var CUT = 18;        /* 列表里的号码最多这么长，再长就截断 */
 var BATCH = 20;      /* 删除会话时一次交给设备的条数，不超过 mu300dash sms_delete_many 的上限 */
 /* 一条短信为什么保留：设备回的代码，和页面自己停下的原因 */
 var KEPT = {
 	refused: 'SIM 拒绝删除',
 	changed: 'SIM 上的内容刚刚有变化，再删一次即可',
+	record: '本地记录不完整，无法在 SIM 上找到它，可以改选“仅删本地”',
 	unsure: '没能读全 SIM 上的短信，可以改选“仅删本地”',
 	busy: '短信通道正忙，请稍后再试',
 	silent: '模组没有回应，请稍后再试',
@@ -64,7 +66,7 @@ return view.extend({
       </div>
     </div>
   </div>
-  <div class="mud-note" id="mud-sms-note">发送走 AT+CMGS（PDU 模式）；通道忙会提示重试。删除单条：在气泡上右键（手机长按）。</div>
+  <div class="mud-note" id="mud-sms-note">发送走 AT+CMGS（PDU 模式）；通道忙会提示重试。删除单条：点气泡右上角的垃圾桶。</div>
 </div>`;
 		root.prepend(E('link', { rel: 'stylesheet', href: L.resource('view/mu300/sms.css') }));
 		M.localize(root);
@@ -171,7 +173,7 @@ return view.extend({
 			if (!t || !t.ok || !Array.isArray(t.ids) || !t.ids.length)
 				throw new Error(M.translate(t && t.error || '调用失败'));
 			/* 列表把两个长号码显示成了同一个会话：只删这一个，说清楚 */
-			var other = t.address.length > 18 && cv.msgs.some(function(m) { return t.ids.indexOf(m.id) < 0; });
+			var other = t.address.length > CUT && cv.msgs.some(function(m) { return t.ids.indexOf(m.id) < 0; });
 			return M.choiceBox('删除整个会话',
 				[ M.translate('完整号码') + ': ' + (t.address || '?'), M.slotName(slot),
 				  M.translate('共 %d 条短信，删除后不可恢复。').replace('%d', t.ids.length),
@@ -213,7 +215,7 @@ return view.extend({
 				r.kept.forEach(function(k) { keep(k.why, 1); });
 				todo = r.later.concat(rest);
 				bar.update(progress());
-				if (r.stopped) return stop(r.kept[r.kept.length - 1].why, todo.length);
+				if (r.stopped) return stop(r.stopped, todo.length);
 				return step();
 			});
 		};
@@ -388,8 +390,17 @@ return view.extend({
 
 	/* 用户点了会话：收件人跟着换。刷新只重绘（show），不碰收件人——用户可能已经改成别的号码 */
 	open: function(peer) {
-		this.Q('sms-num').value = peer.replace(/[^+0-9]/g, '');
+		var self = this, num = this.Q('sms-num'), cv = this.convs[peer], slot = this.slot;
+		var fill = function(n) { num.value = /^\+?[0-9]{3,}$/.test(n) ? n : ''; };   /* 名字不是号码，回不了 */
+		fill(peer.length < CUT ? peer : '');
 		this.show(peer);
+		if (peer.length < CUT) return;
+		/* 列表只给前 18 位，后面可能还有：向设备要完整号码，要到之前留空。
+		 * 期间用户自己填了，或换了会话，就不动；这个会话里混着两个号码，也不替用户选 */
+		L.resolveDefault(M.callSmsThread(cv.msgs[0].id, slot), null).then(function(t) {
+			if (!t || !t.ok || self.sel !== peer || self.slot !== slot || num.value) return;
+			if (cv.msgs.every(function(m) { return t.ids.indexOf(m.id) >= 0; })) fill(t.address);
+		});
 	},
 
 	/* 没有打开的会话，或它已不在列表里（删完、清空）：右侧清掉，回到最初的提示 */

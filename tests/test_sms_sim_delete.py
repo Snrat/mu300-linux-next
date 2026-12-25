@@ -14,8 +14,11 @@ number.
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
+import threading
+import time
 import unittest
 
 from helpers import BIN, TOP, ShellTest, requires
@@ -783,7 +786,7 @@ class DeleteConversation(SimPool):
     def many(self, shell, ids, sim=True, **more):
         return self.rpc(shell, method='sms_delete_many', ids=','.join(ids), sim=sim, **more)
 
-    def said(self, reply, deleted=0, absent=0, gone=0, later=(), kept=(), stopped=0):
+    def said(self, reply, deleted=0, absent=0, gone=0, later=(), kept=(), stopped=''):
         """REPLY has these counts, and KEPT ({id: why}) in its list; returns {id: the reason in words}."""
         self.assertEqual({k: v for k, v in reply.items() if k != 'kept'},
                          dict(ok=1, deleted=deleted, absent=absent, gone=gone, later=list(later), stopped=stopped))
@@ -931,7 +934,7 @@ class DeleteConversation(SimPool):
                     self.switch(0, plan=plan)
                     left = [t for t in reversed(texts) if t not in gone]
                     said = self.said(self.many(shell, [ids[t] for t in reversed(texts)]), deleted=len(gone),
-                                     kept={ids[t]: why for t in left}, stopped=1)
+                                     kept={ids[t]: why for t in left}, stopped=why)
                     if gone:
                         self.assertTrue(said[ids['一']].startswith(f'not tried after message {ids["三"]}: '), said)
                     cmds = self.commands()
@@ -949,7 +952,7 @@ class DeleteConversation(SimPool):
             self.import_pdus(shell, 0, [HELLO, CHINESE, EMOJI])
             self.switch(0, omit=['2'])
             ids = list(self.ids().values())
-            self.said(self.many(shell, ids), kept={i: 'unsure' for i in ids}, stopped=1)
+            self.said(self.many(shell, ids), kept={i: 'unsure' for i in ids}, stopped='unsure')
             self.assertEqual(self.deletes(self.at_log()), [])
             self.assertEqual((len(self.on_sim(0)), len(self.ids())), (3, 3))
 
@@ -996,7 +999,7 @@ class DeleteConversation(SimPool):
             ids = self.ids()
             self.switch(0, plan={PAUSE: ['answer', 'timeout']})
             mine = [ids['中文短信测试'], ids['你好😀👍 emoji']]
-            why = self.said(self.many(shell, mine + ['000099']), absent=1, kept={i: 'mode' for i in mine}, stopped=1)
+            why = self.said(self.many(shell, mine + ['000099']), absent=1, kept={i: 'mode' for i in mine}, stopped='mode')
             self.assertIn(f'the SIM side finished (message {mine[0]}: deleted), but the receive mode was not restored',
                           why[mine[0]])
             self.assertIn(f'(message {mine[1]}: absent)', why[mine[1]])
@@ -1041,6 +1044,41 @@ class DeleteConversation(SimPool):
             finally:
                 owner.communicate()
                 shutil.rmtree(self.tmp / 'op.lock', ignore_errors=True)
+
+    def test_deleted_by_another_call_while_waiting_is_gone(self):
+        # the page got no answer, says the device may still be at it, and the user asks again
+        for shell in self.each_shell():
+            for gone in (['hello'], ['hello', '中文短信测试']):
+                with self.subTest(gone=gone):
+                    self.fresh({0: {1: HELLO, 2: CHINESE}})
+                    self.import_pdus(shell, 0, [HELLO, CHINESE])
+                    ids = self.ids()
+                    replies = []
+                    waiting = threading.Thread(target=lambda: replies.append(self.many(shell, sorted(ids.values()))))
+                    owner = subprocess.Popen(['python3', '-c', 'import sys; sys.stdin.read()', 'mu300-sms'], stdin=subprocess.PIPE)
+                    try:
+                        (self.tmp / 'op.lock').mkdir()
+                        (self.tmp / 'op.lock/pid').write_text(f'{owner.pid}\n')
+                        waiting.start()
+                        time.sleep(2)
+                        for text in gone:
+                            (self.pool / 'msg' / ids[text]).unlink()
+                    finally:
+                        shutil.rmtree(self.tmp / 'op.lock', ignore_errors=True)
+                        owner.communicate()
+                        waiting.join()
+                    self.said(replies[0], deleted=2 - len(gone), gone=len(gone))
+                    self.assertEqual(self.ids(), {})
+
+    def test_a_record_without_a_fingerprint_stops_nothing(self):
+        for shell in self.each_shell():
+            self.fresh({0: {1: HELLO, 2: CHINESE, 3: EMOJI}})
+            self.import_pdus(shell, 0, [HELLO, CHINESE, EMOJI])
+            ids = self.ids()
+            record = self.pool / 'msg' / ids['中文短信测试']
+            record.write_text(re.sub('(?m)^fingerprint: .*\n', '', record.read_text(encoding='utf-8')), encoding='utf-8')
+            self.said(self.many(shell, sorted(ids.values())), deleted=2, kept={record.name: 'record'})
+            self.assertEqual((sorted(self.on_sim(0)), set(self.ids())), ([2], {'中文短信测试'}))
 
     def test_text_mode_records_share_one_text_listing(self):
         # `mu300-sms sync` without a card slot (the CLI) imports text-mode records; no slot, so no pause either
