@@ -90,6 +90,7 @@ GitHub 的 Contributors 侧栏只统计默认分支上的提交作者，而且�
 | [@h2ch](https://github.com/h2ch) | Longfella | kanoqwq/mu300-linux#25：基带重启节点的属主、短信命令的库路径、模块列表 |
 | [@LittleNineTails](https://github.com/LittleNineTails) | 棕榈树 | dikeckaan/mu300-linux#584：U30 Air 电池温度补偿和平均 |
 | [@HLenu](https://github.com/HLenu) | Sihang Zhou | kanoqwq/u30pro_openwrt#25、#26、#27：Pro 的每台设备流量计数、F50 Pro 温度日志、启动记录程序和 `/dev` 重建的问题 |
+| [@raywang5800](https://github.com/raywang5800) | RayWang | kanoqwq/u30pro_openwrt#28：长短信各段经不同短信中心送达时的合并 |
 
 未合入或改写后合入的 PR，以及从其他项目采用的代码，原始提交都以合并父提交的方式记在 `main` 历史中，文件内容不变。各 PR 的处理结果见 [Fusion PR 集成结果](docs/FUSION-PR-STATUS.md)。
 
@@ -145,6 +146,9 @@ GitHub 的 Contributors 侧栏只统计默认分支上的提交作者，而且�
 | `6abfafef8` 看板页脚的设计者署名 | dikeckaan/mu300-linux#618，仓库链接改为本项目 | @kanoqwq（提交内 Co-authored-by） |
 | `f469ab57b` Pro 机型 Wi-Fi 的每台设备流量计数 | kanoqwq/u30pro_openwrt#25（未合并 PR）的计数位置和加锁方式，改写；同一提交里的其他修复是本仓库的 | @HLenu（提交内 Co-authored-by） |
 | `395523b7b` F50 Pro 温度日志只报一次，SIPA 队列指针的边界检查 | kanoqwq/u30pro_openwrt#26（未合并 PR），日志部分改写 | @HLenu（提交内 Co-authored-by） |
+| `29d1bf86c` 长短信各段经不同短信中心送达时也能合并 | kanoqwq/u30pro_openwrt#28（未合并 PR）的问题和测试，分组和旧分段的处理是改写 | @raywang5800（提交内 Co-authored-by） |
+| `2bd0b1778`、`a796464c9`、`1f02cf274` 短信页删除整个会话，刷新不改动用户正在做的事 | kanoqwq/u30pro_openwrt `ab4e2358`，改为设备成批删除 | @kanoqwq（提交内 Co-authored-by） |
+| `6d49bd60b` 流量页一次读取失败后保留上次的数据 | kanoqwq/u30pro_openwrt `fac29204` 的页面部分，改写 | @kanoqwq（提交内 Co-authored-by） |
 
 `5f9a199a`（WiFi 驱动不打印密码）取自上游 `9dbe5893`、`5a21c666`，这两个提交本来就是 Snrat 的。
 
