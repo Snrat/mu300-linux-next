@@ -28,7 +28,7 @@ import unittest
 import zlib
 from zipfile import ZipFile
 
-from helpers import BIN, TOP, ShellTest
+from helpers import BIN, requires, ShellTest, TOP
 
 CODEC = runpy.run_path(str(TOP / 'installer/runtime/boot-codec/boot.py'))
 COMPONENTS = runpy.run_path(str(TOP / 'installer/backend/fusion_components.py'))
@@ -825,6 +825,7 @@ class NativeBoot(Device):
         return {name: (self.root / 'dev/block/by-name' / (name + '_b')).read_bytes()
                 for name in ('boot', 'vendor_boot', 'init_boot', 'dtbo')}
 
+    @requires('linux', why='posix_fadvise, with which the boot is read back')
     def test_three_containers_from_the_android_slot_carry_the_installation(self):
         state = self.tmp / 'state'
         result = self.helper('boot-prepare', '--release', str(self.new_release), '--state', str(state))
@@ -859,6 +860,7 @@ class NativeBoot(Device):
         for name, data in self.templates.items():
             self.assertEqual((self.root / 'dev/block/by-name' / (name + '_a')).read_bytes(), data)
 
+    @requires('linux', why='posix_fadvise, with which the boot is read back')
     def test_the_boot_log_is_no_change_of_the_boot(self):
         # early-recorder writes the kernel's log at 48 MiB of the Linux slot's boot in the first minutes of every boot,
         # on these models too: the new system could not go back ("boot_b changed since the boot was prepared"), nor
@@ -916,6 +918,7 @@ class NativeBoot(Device):
                 self.assertEqual(owned(), boots['previous'])
             kept.write_bytes(data)
 
+    @requires('linux', why='posix_fadvise, with which the boot is read back')
     def test_a_log_round_during_the_write_is_no_failed_readback(self):
         update = runpy.run_path(str(LIB_SOURCE / 'fusion_update.py'))
         write_full, device = update['write_full'], self.tmp / 'device'
