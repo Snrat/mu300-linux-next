@@ -1,4 +1,7 @@
-"""Run the real common RPC wrappers and traffic form; no device connections."""
+"""Run the real common RPC wrappers, traffic form and protection card; no device connections. By hand (needs Chrome).
+
+What the page shows and allows while the service does not answer follows kanoqwq/u30pro_openwrt fac292048; the suite runs
+the same page without a browser in traffic_page.js."""
 import argparse
 from pathlib import Path
 from playwright.sync_api import sync_playwright
@@ -20,29 +23,32 @@ def main():
             errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
             page.route('http://fixture/**',lambda r:r.fulfill(body='<html><body></body></html>',content_type='text/html'))
             page.goto('http://fixture/')
-            page.evaluate('''async ([common,source,e5,csv])=>{
+            page.evaluate('''async ([common,source,e5,csv,controls])=>{
                 window.e5=e5;window.calls=[];window.pending=[];window.slow=false;window.fail=false;
                 window.setSlot=s=>{sessionStorage.setItem('mu300-view-choice',s);sessionStorage.setItem('modem-view-slot',s);};
                 setSlot('0');
                 window.plans=[0,1].map(slot=>({slot,config:{plan_name:'Plan '+slot,monthly_gb:slot?22:11,daily_gb:1,reset_day:slot+1,count_mode:slot?'rx':'total',device:slot?'sipa_eth8':'sipa_eth0'},
-                    status:{slot,available:true,clock_ok:true,today_used:(slot+1)*100,month_used:(slot+1)*1000,cycle_used:(slot+1)*1000,remaining:(slot+1)*10000},days:[],months:[]}));
+                    status:{slot,available:true,clock_ok:true,today_used:(slot+1)*100,month_used:(slot+1)*1000,cycle_used:(slot+1)*1000,remaining:(slot+1)*10000,
+                        monthly_limit:(slot+1)*11000,yearly_limit:5e6,yearly_used:3000,yearly_remaining:4997000},days:[],months:[]}));
                 const clone=x=>JSON.parse(JSON.stringify(x)),rpc={declare:o=>(...args)=>{
                     calls.push({method:o.method,args:clone(args)});
                     const slot=String(args[o.params?.indexOf('slot')]);
                     if(o.method==='traffic_get')return fail?Promise.reject(new Error('offline')):slow?new Promise(resolve=>pending.push({slot,resolve})):Promise.resolve(clone(plans[+slot]));
                     if(o.method==='traffic_set'){plans[+slot].config=JSON.parse(args[0]);return Promise.resolve({ok:1,data:clone(plans[+slot])});}
                     if(o.method==='traffic_clear'){plans[+slot].status.today_used=0;return Promise.resolve({ok:1,data:clone(plans[+slot])});}
+                    if(o.method==='traffic_policy_get')return Promise.resolve({ok:1,slot:+slot,quota:{enabled:true,limit_gb:5,yearly_cut:false},schedule:{enabled:false,time:'07:00'},runtime:{}});
+                    if(o.method==='traffic_import')return Promise.resolve(args[3]?{ok:1}:{ok:1,preview:{source_slot:+slot,days:1,months:1,conflicts:0}});
                     if(o.method==='sim_get')return Promise.resolve({slots:2,data_sim:0});
                     return Promise.resolve({});
                 }},base={extend:v=>v},L={env:{lang:'zh'},resolveDefault:(p,d)=>p.catch(()=>d)};
                 window.M=new Function('rpc','baseclass','L',common)(rpc,base,L);
                 for(const name of ['injectCss','localizeMenu','localize','simSelector'])M[name]=()=>{};
                 M.toast=()=>({update(){},close(){}});M.busy=(b,on)=>b.disabled=on;
-                M.confirmBox=()=>new Promise(resolve=>window.answer=resolve);
+                M.confirmBox=()=>window.agree?Promise.resolve(true):new Promise(resolve=>window.answer=resolve);
                 const poll={add:f=>window.poller=f,remove(){}};
-                window.v=new Function('TrafficControls','view','M','L','poll','TrafficCsv',source)({attach(){return {update(){},dispose(){}}}},base,M,L,poll,new Function('baseclass',csv)(base));
+                window.v=new Function('TrafficControls','view','M','L','poll','TrafficCsv',source)(new Function('baseclass','rpc',controls)(base,rpc),base,M,L,poll,new Function('baseclass',csv)(base));
                 document.body.append(v.render(await v.load()));
-            }''',[(res/'mu300/common.js').read_text(encoding='utf-8'),(res/'view/mu300/traffic.js').read_text(encoding='utf-8'),app=='luci-app-t551m',(res/'mu300/traffic-csv.js').read_text(encoding='utf-8')])
+            }''',[(res/'mu300/common.js').read_text(encoding='utf-8'),(res/'view/mu300/traffic.js').read_text(encoding='utf-8'),app=='luci-app-t551m',(res/'mu300/traffic-csv.js').read_text(encoding='utf-8'),(res/'mu300/traffic-controls.js').read_text(encoding='utf-8')])
             assert page.locator('#mud-tr-plan_name').input_value()=='Plan 0'
             page.evaluate("setSlot('1');v.refresh()")
             assert page.locator('#mud-tr-plan_name').input_value()=='Plan 1'
@@ -87,18 +93,57 @@ def main():
             # Failure on the same card preserves known settings, while failure
             # after switching must not show/save the previous card's form.
             page.evaluate('fail=true;v.refresh()')
+            text=lambda k:page.locator(k).inner_text()
+            unlimited=lambda:[k for k in ('remaining','quota','daily') if '不限量' in text('#mud-tr-'+k)]
             assert page.locator('#mud-tr-plan_name').input_value()=='Plan 0'
+            assert page.evaluate('v.data.status.today_used')==100
+            assert '暂不可用' in text('#mud-tr-warning') and page.locator('#mud-tr-warning').is_visible()
+            assert '不限量' not in text('#mud-tr-remaining')+text('#mud-tr-quota'),unlimited()
+            assert text('#mud-tr-plan-name')=='Plan 0'
+            page.wait_for_function("document.querySelector('#mud-quota-state').textContent==='流量统计服务暂不可用'")
+            page.locator('#mud-tr-period-year').click()
+            assert text('#mud-tr-quota')=='年度额度：5 MB',text('#mud-tr-quota')
+            page.locator('#mud-tr-period-cycle').click()
+            assert not page.locator('#mud-tr-save').is_disabled()
             page.evaluate("setSlot('1');v.refresh()")
             assert page.locator('#mud-tr-plan_name').input_value()==''
             count=page.evaluate("calls.filter(c=>c.method==='traffic_set').length")
-            page.locator('#mud-tr-save').click()
+            assert page.locator('#mud-tr-save').is_disabled()
+            page.evaluate("v.q('save').onclick()")
             assert page.evaluate("calls.filter(c=>c.method==='traffic_set').length")==count
+            assert not unlimited(),unlimited()
             page.evaluate('fail=false;v.refresh()')
             assert page.locator('#mud-tr-plan_name').input_value()=='SIM1 edited'
+            assert not page.locator('#mud-tr-save').is_disabled()
+            # Error objects must preserve the current card's accepted counters
+            # and unsaved edits just like rejected RPC calls.
+            page.locator('#mud-tr-plan_name').fill('keep edit')
+            page.evaluate("v.accept({error:'traffic_unavailable'},'1')")
+            assert page.locator('#mud-tr-plan_name').input_value()=='keep edit'
+            assert page.evaluate('v.data.status.today_used')==0
+            page.evaluate("v.accept({},'1')")
+            assert page.locator('#mud-tr-plan_name').input_value()=='keep edit'
+            # Save and Clear are back with a restored CSV, before the next poll (10 s).
+            page.locator('#mud-tr-csv-file').set_input_files({'name':'t.csv','mimeType':'text/csv','buffer':b'x'})
+            page.evaluate('agree=true')
+            page.get_by_role('button',name='预览并恢复 CSV').click()
+            page.wait_for_function("calls.filter(c=>c.method==='traffic_import').length===2&&!v._csv.busy")
+            assert not page.locator('#mud-tr-save').is_disabled() and not page.locator('#mud-tr-clear').is_disabled()
+            # No initial response: no editable defaults can be saved.
+            page.evaluate("v.unload();document.body.replaceChildren(v.render({error:'traffic_unavailable'}))")
+            assert page.locator('#mud-tr-save').is_disabled()
+            assert page.locator('#mud-tr-clear').is_disabled()
+            assert text('#mud-tr-remaining')=='--' and text('#mud-tr-plan-name')=='--'
+            assert not unlimited() and '暂无' not in text('#mud-tr-days'),unlimited()
+            page.wait_for_function("document.querySelector('#mud-quota-state').textContent==='流量统计服务暂不可用'")
+            page.evaluate("fail=true;v.refresh();v.q('save').onclick()")
+            assert page.evaluate("calls.filter(c=>c.method==='traffic_set').length")==count
+            page.evaluate('fail=false;v.refresh()')
+            assert not page.locator('#mud-tr-save').is_disabled()
             assert not errors,errors
             page.close()
         browser.close()
-    print(f'PASS {app}: per-slot plans/counters, edit preservation, delayed replies, confirmed save/clear scope; mobile + desktop')
+    print(f'PASS {app}: per-slot plans/counters, edit preservation, delayed replies, confirmed save/clear scope, failed reads; mobile + desktop')
 
 
 if __name__=='__main__':main()

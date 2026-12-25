@@ -7,6 +7,8 @@
 
 function formatUsage(n) { return M.fmtTrafficBytes(n); }
 function trafficSlot() { return String(M.selectedSlot()); }
+// the settings and the counters of a card; a timeout gives {}, a service that is down {error:'traffic_unavailable'}
+function answered(d) { return !!(d && !d.error && d.config && d.status); }
 var ERRORS = { invalid_config: '配置无效', traffic_unavailable: '流量统计服务暂不可用',
 	storage_failed: '统计数据保存失败', clock_unsynced: '系统时间尚未同步', confirmation_required: '请先确认操作',
 	invalid_backup: '备份文件无效或已损坏', backup_too_large: '备份文件过大', invalid_sim: 'SIM 卡槽不可用' };
@@ -14,9 +16,11 @@ var ERRORS = { invalid_config: '配置无效', traffic_unavailable: '流量统�
 return view.extend({
 	load: function() { return L.resolveDefault(M.resolveSelectedSlot().then(function(slot) { return M.callTrafficGet(slot); }), {}); },
 	render: function(data) {
+		if (!answered(data)) data = {};
 		M.injectCss(); M.localizeMenu();
 		this._disposed = false; this._epoch = 0; this._mutating = false; this._confirming = false;
-		this._slot = data && data.config ? String(data.status && data.status.slot != null ? data.status.slot : trafficSlot()) : null; this._dirty = false;
+		this._slot = data.config ? String(data.status.slot != null ? data.status.slot : trafficSlot()) : null; this._dirty = false;
+		this._failed = data.config ? null : trafficSlot();   // the card whose last read got no answer
 		var root = document.createElement('div'); root.className = 'mud';
 		root.innerHTML = `
 <style>
@@ -96,7 +100,7 @@ return view.extend({
 </section>
 <section class="mud-card" style="margin-top:14px" id="mud-tr-csv"></section>
 <div id="mud-tr-controls"></div>`;
-		M.localize(root); this.root = root; this.data = data || {};
+		M.localize(root); this.root = root; this.data = data;
 		this.fill(this.data.config || {}); this._csv = TrafficCsv.attach(this, M, trafficSlot, function(slot) { return M.slotName(slot); }); this._controls = TrafficControls.attach(this, M, trafficSlot); this.paint(); this.wire();
 		var self = this; this._poll = function() { return self.refresh(); }; poll.add(this._poll, 10);
 		M.simSelector(root);
@@ -122,19 +126,22 @@ return view.extend({
 	},
 	accept: function(d, slot) {
 		if (slot !== trafficSlot()) return;
-		var actual = d && (d.slot != null ? d.slot : d.status && d.status.slot);
+		// No answer does not mean "no plan": what this card last showed stays, with the warning that it is old.
+		if (!answered(d)) { this._failed = slot; this.paint(); return; }
+		var actual = d.slot != null ? d.slot : d.status.slot;
 		if (actual != null && String(actual) !== slot) return;
 		var changed = this._slot !== slot;
-		this.data = d || {};
-		if (this.data.config) {
-			this._slot = slot;
-			if (changed || !this._dirty) { this.fill(this.data.config); this._dirty = false; }
-		}
+		this.data = d; this._slot = slot; this._failed = null;
+		if (changed || !this._dirty) { this.fill(d.config); this._dirty = false; }
 		this.paint();
 	},
+	// Save and Clear act on the card whose settings the form shows; without them there is nothing to save or clear.
+	gate: function() {
+		this.q('save').disabled = this.q('clear').disabled = this._mutating || this._slot !== trafficSlot();
+	},
 	paint: function() {
-		var d = this.data, s = d.status || {}, c = d.config || {}, self = this;
-		this._csv.update(d); this._controls.update(d);
+		var d = this.data, s = d.status || {}, c = d.config || {}, known = !!d.status, failed = this._failed === trafficSlot(), self = this;
+		this._csv.update(d); this._controls.update(d, failed); this.gate();
 		this.q('today').textContent = formatUsage(s.today_used); this.q('month').textContent = formatUsage(s.month_used);
 		// The period shown first (#519): the one picked with the switch while this page is open, else the one closer to
 		// its cap. Only with both caps set is there a switch; the other period keeps a line of its own.
@@ -143,17 +150,17 @@ return view.extend({
 		var limit = year ? s.yearly_limit : s.monthly_limit, used = year ? s.yearly_used : s.cycle_used;
 		var left = year ? s.yearly_remaining : s.remaining;
 		this.q('remaining-label').textContent = M.translate(year ? '年度剩余' : '套餐剩余');
-		this.q('remaining').textContent = left == null ? M.translate('不限量') : formatUsage(left);
+		this.q('remaining').textContent = !known ? '--' : left == null ? M.translate('不限量') : formatUsage(left);
 		this.q('cycle-label').textContent = M.translate(year ? '本计费年已用' : '套餐周期已用');
 		this.q('cycle').textContent = formatUsage(used);
 		this.q('period').hidden = !both;
 		this.q('period-cycle').classList.toggle('on', !year); this.q('period-year').classList.toggle('on', year);
 		this.q('today-detail').textContent = M.translate('下行') + ' ' + formatUsage(s.today && s.today.rx) + ' / ' + M.translate('上行') + ' ' + formatUsage(s.today && s.today.tx);
 		this.q('cycle-date').textContent = year ? (s.year_start || '--') + ' – ' + (s.year_end || '--') : s.cycle_start || '--';
-		this.q('plan-name').textContent = c.plan_name || M.translate('未设置套餐名称');
-		this.q('quota').textContent = M.translate(year ? '年度额度：' : '每周期额度：') + (limit ? formatUsage(limit) : M.translate('不限量'));
+		this.q('plan-name').textContent = !known ? '--' : c.plan_name || M.translate('未设置套餐名称');
+		this.q('quota').textContent = M.translate(year ? '年度额度：' : '每周期额度：') + (!known ? '--' : limit ? formatUsage(limit) : M.translate('不限量'));
 		this.q('reset').textContent = M.translate('下次重置：') + ((year ? s.year_end : s.cycle_end) || '--');
-		this.q('daily').textContent = M.translate('每日参考额度：') + (s.daily_limit ? formatUsage(s.daily_limit) : M.translate('不限量'));
+		this.q('daily').textContent = M.translate('每日参考额度：') + (!known ? '--' : s.daily_limit ? formatUsage(s.daily_limit) : M.translate('不限量'));
 		this.q('updated').textContent = (s.device || '--') + ' · ' + M.translate('更新于：') + (s.updated_at ? new Date(s.updated_at * 1000).toLocaleTimeString() : '--');
 		this.q('meter').style.width = (limit ? Math.min(100, 100 * used / limit) : 0) + '%';
 		this.q('meter').style.background = (year ? s.yearly_over_limit : s.over_limit) ? 'var(--danger,#d45)' : 'var(--brand,#2f7bf6)';
@@ -165,8 +172,8 @@ return view.extend({
 		this.q('since').hidden = !since;
 		this.q('since').textContent = since ? M.translate('本计费年的用量从 %s 起统计，可以在下方按运营商的数据校准。').replace('%s', s.year_since) : '';
 		var warnings = [];
-		if (!d.status) warnings.push('流量统计服务暂不可用');
-		else {
+		if (failed) warnings.push(known ? '流量统计服务暂不可用，显示的是上次读到的数据' : '流量统计服务暂不可用');
+		if (known) {
 			if (!s.available) warnings.push('统计网卡暂不可用');
 			if (!s.clock_ok) warnings.push('系统时间尚未同步');
 			if (s.storage_error) warnings.push('统计数据保存失败');
@@ -179,7 +186,7 @@ return view.extend({
 		['days','months'].forEach(function(k) {
 			self.q(k).innerHTML = (d[k] || []).map(function(row) {
 				return '<tr><td>' + M.esc(row.date) + '</td><td>' + formatUsage(row.rx) + '</td><td>' + formatUsage(row.tx) + '</td><td>' + formatUsage(row.rx + row.tx) + '</td></tr>';
-			}).join('') || '<tr><td colspan="4">' + M.esc(M.translate('暂无统计记录')) + '</td></tr>';
+			}).join('') || '<tr><td colspan="4">' + (known ? M.esc(M.translate('暂无统计记录')) : '--') + '</td></tr>';
 		});
 	},
 	refresh: function() {
@@ -230,8 +237,8 @@ return view.extend({
 		}).finally(function() {
 			self._mutating = false; M.busy(button, false);
 			if (!self._disposed) {
-				['save','clear','export','import','refresh'].forEach(function(key) { self.q(key).disabled = false; });
-				self.refresh();
+				['export','import','refresh'].forEach(function(key) { self.q(key).disabled = false; });
+				self.gate(); self.refresh();
 				setTimeout(function() { toast.close(); }, 3000);
 			}
 		});

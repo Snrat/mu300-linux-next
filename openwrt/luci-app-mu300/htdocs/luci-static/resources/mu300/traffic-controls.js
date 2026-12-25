@@ -10,6 +10,7 @@ return baseclass.extend({
  attach: function(view, M, selected) {
     var host = view.root.querySelector('#mud-tr-controls'), epoch = 0, disposed = false;
     var slot = null, data = {}, usage = {}, dirty = {quota:false, schedule:false}, busy = false, pending = false;
+    var known = false, silent = false;   // whether there is any usage of this card, and whether the last read got no answer
     host.innerHTML = `
 <div class="mud-tr-grid">
  <section class="mud-card">
@@ -53,9 +54,11 @@ return baseclass.extend({
       q('quota-remaining').textContent = c.enabled && Number.isFinite(usage.cycle_used) ? M.fmtTrafficBytes(Math.max(0, c.limit_gb * 1e9 - usage.cycle_used)) :
         yearly && Number.isFinite(usage.yearly_used) ? M.fmtTrafficBytes(Math.max(0, usage.yearly_limit - usage.yearly_used)) : '--';
       q('quota-reset').textContent = cycleOver || c.enabled && !yearOver ? usage.cycle_end || '--' : yearly ? usage.year_end || '--' : '--';
-      var state = !data.ok ? '管理服务暂不可用' : !c.enabled && !c.yearly_cut ? '未启用' : data.runtime && data.runtime.error ? '保护检查失败' : !usage.clock_ok ? '系统时间尚未同步' :
+      var state = !data.ok ? '管理服务暂不可用' : !c.enabled && !c.yearly_cut ? '未启用' : data.runtime && data.runtime.error ? '保护检查失败' :
+        // without any usage nothing is known about the clock either
+        !known ? (silent ? '流量统计服务暂不可用' : '--') : !usage.clock_ok ? '系统时间尚未同步' :
         c.yearly_cut && !c.enabled && !yearly ? '未设置年度额度' :
-        over ? (data.runtime && data.runtime.blocked && String(data.runtime.active_slot) === slot ? 'WAN 已停用' : cycleOver ? '已达到断网线' : '已达到年度额度') : '正常';
+        over ? (data.runtime && data.runtime.blocked && String(data.runtime.active_slot) === slot ? 'WAN 已停用' : cycleOver ? '已达到断网线' : '已达到年度额度') : silent ? '流量统计服务暂不可用' : '正常';
       q('quota-state').textContent = M.translate(state);
       q('quota-state').title = data.runtime && data.runtime.error || '';
       q('schedule-now').textContent = data.local_time || '--';
@@ -124,7 +127,7 @@ return baseclass.extend({
         else busy = false;
       }).catch(function() { busy = false; });
     };
-    return { update: function(d) { usage = d.status || {}; paint(); refresh(); },
+    return { update: function(d, failed) { usage = d.status || {}; known = !!d.status; silent = !!failed; paint(); refresh(); },
       dispose: function() { disposed = true; epoch++; } };
  }
 });

@@ -622,6 +622,7 @@ var DASH_I18N = {
 	'每日参考额度：': ['Daily reference allowance: ', 'Günlük referans kotası: '],
 	'更新于：': ['Updated: ', 'Güncelleme: '],
 	'流量统计服务暂不可用': ['Data accounting service is unavailable', 'Veri istatistik hizmeti kullanılamıyor'],
+	'流量统计服务暂不可用，显示的是上次读到的数据': ['Data accounting service is unavailable; these are the last figures read', 'Veri istatistik hizmeti kullanılamıyor; en son okunan veriler gösteriliyor'],
 	'统计网卡暂不可用': ['Accounting interface is unavailable', 'İstatistik arayüzü kullanılamıyor'],
 	'系统时间尚未同步': ['System clock is not synchronized yet', 'Sistem saati henüz eşitlenmedi'],
 	'统计数据保存失败': ['Failed to save usage data', 'Kullanım verileri kaydedilemedi'],
