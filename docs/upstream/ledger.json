@@ -37,13 +37,13 @@
   {
    "repo": "kanoqwq/u30pro_openwrt",
    "watermark": {
-    "commit": "8e41ebce47a01c228efbe6c4c3700e92633f3166",
-    "date": "2026-12-25",
+    "commit": "fac292048c547e1338e58d35e5885ee94eb52ee4",
+    "date": "2026-12-26",
     "release": "build-tools-78cfdd3",
-    "prs_through": 27,
-    "issues_through": 27
+    "prs_through": 29,
+    "issues_through": 29
    },
-   "report": "work/upstream-review-1224/REPORT.zh-CN.md"
+   "report": "work/upstream-review-1226/REPORT.zh-CN.md"
   },
   {
    "repo": "kanoqwq/openwrt-tools",
@@ -551,6 +551,11 @@
   {"repo": "kanoqwq/mu300-linux", "kind": "pr", "ref": "31", "url": "https://github.com/kanoqwq/mu300-linux/pull/31", "title": "USB: a connected Windows PC gets its network back after usb0 goes down and up", "decision": "watch", "ours": ["551a081d7"], "phase": null, "reason": "我们提交的 PR（2026-12-26）：与 dikeckaan#619 同一个补丁，编号 0033（#30 用了 0030–0032）。6.18.54、7.2.8 上编译过目标文件，没有上机", "report": "docs/G5-REGRESSION.zh-CN.md"},
   {"repo": "kanoqwq/mu300-linux", "kind": "pr", "ref": "32", "url": "https://github.com/kanoqwq/mu300-linux/pull/32", "title": "Mobile data: a failed lamp update no longer takes a live connection down", "decision": "watch", "ours": ["019a62103"], "phase": null, "reason": "我们提交的 PR（2026-12-26）：F50、V50 拨号成功后为指示灯读 AT+CEREG? 失败，up() 以失败结束，netifd 拆掉连接重拨；down() 关灯失败也会中断清理。u30pro_openwrt 有同样的代码，正文里写明能直接打上。读代码发现，没有人报告过；只有离线测试", "report": "docs/G5-REGRESSION.zh-CN.md"},
   {"repo": "kanoqwq/mu300-linux", "kind": "pr", "ref": "33", "url": "https://github.com/kanoqwq/mu300-linux/pull/33", "title": "Early recorder: do not leave a regular file in the boot partition's place", "decision": "watch", "ours": ["0472d152c"], "phase": null, "reason": "我们提交的 PR（2026-12-26）：启动日志只在开头打开一次分区。比我们的多两处：只读打开，用 command exec 让失败时安静退出。同一问题 HLenu 在 u30pro_openwrt#27、dikeckaan 在 a0d06fbc 各有修法。没有上机", "report": "docs/G5-REGRESSION.zh-CN.md"},
-  {"repo": "kanoqwq/u30pro_openwrt", "kind": "issue", "ref": "29", "url": "https://github.com/kanoqwq/u30pro_openwrt/issues/29", "title": "AIC8800 Wi-Fi driver: memory errors when receiving from clients, and a failed start blocks Wi-Fi", "decision": "watch", "ours": ["f469ab57b"], "phase": null, "reason": "我们提交的 Issue（2026-12-26）：fac29204 上还在的 8 处问题，附行号和修法；后 3 处是他的 cca66edce 带来的（返回错误后有的调用处没有处理）。每处都用他的函数在电脑上重现；没有 Pro 设备", "report": "docs/G5-REGRESSION.zh-CN.md"}
+  {"repo": "kanoqwq/u30pro_openwrt", "kind": "issue", "ref": "29", "url": "https://github.com/kanoqwq/u30pro_openwrt/issues/29", "title": "AIC8800 Wi-Fi driver: memory errors when receiving from clients, and a failed start blocks Wi-Fi", "decision": "watch", "ours": ["f469ab57b"], "phase": null, "reason": "我们提交的 Issue（2026-12-26）：fac29204 上还在的 8 处问题，附行号和修法；后 3 处是他的 cca66edce 带来的（返回错误后有的调用处没有处理）。每处都用他的函数在电脑上重现；没有 Pro 设备", "report": "docs/G5-REGRESSION.zh-CN.md"},
+  {"repo": "kanoqwq/u30pro_openwrt", "kind": "pr", "ref": "28", "url": "https://github.com/kanoqwq/u30pro_openwrt/pull/28", "title": "fix(sms): 修复长短信各段经不同短信中心送达时无法合并和转发的问题", "decision": "pending", "ours": ["rootfs/overlay/opt/mu300/lib/sms-pdu.awk", "rootfs/overlay/opt/mu300/bin/mu300-sms", "tests/test_sms_multipart.py"], "phase": null, "reason": "2026-12-26：未合并（raywang5800）。我们有同样的问题，要改写：他的改法会让更新前收到一半的短信永远合不上，同一分段经两个中心送达时导入失败并挡住别的短信。短信中心只用来区分多个候选，旧分组重新合并。测试用的 SIM 没有短信服务", "report": "work/upstream-review-1226/REPORT.zh-CN.md"},
+  {"repo": "kanoqwq/u30pro_openwrt", "kind": "commit", "ref": "ab4e235860fd7471142f8ba20554b3ffa1f879dc", "url": "https://github.com/kanoqwq/u30pro_openwrt/commit/ab4e235860fd7471142f8ba20554b3ffa1f879dc", "title": "feat: delete complete SMS conversations with SIM scope", "decision": "pending", "ours": ["openwrt/luci-app-mu300/htdocs/luci-static/resources/view/mu300/sms.js", "rootfs/overlay/opt/mu300/bin/mu300-sms"], "phase": null, "reason": "2026-12-26：我们没有这个功能，值得做，但要改成后端一次处理一批：他逐条删，60 条约半分钟到一分钟，一条删不掉就停；在他自己的代码里“本地 + SIM”删不掉（我们在 293a97fb 修过）。同时要修我们短信页的四处问题，最要紧的是刷新会改掉手动输入的收件人", "report": "work/upstream-review-1226/REPORT.zh-CN.md"},
+  {"repo": "kanoqwq/u30pro_openwrt", "kind": "commit", "ref": "cca66edce00e858fbc473281b306d5d00669b1c7", "url": "https://github.com/kanoqwq/u30pro_openwrt/commit/cca66edce00e858fbc473281b306d5d00669b1c7", "title": "fix(pro): preserve SDIO command wake and report firmware failures", "decision": "pending", "ours": ["platforms/ums9632/devices/u30pro/native/kernel/ums9632/overlay/drivers/unisoc_platform/aic8800/aic8800_fdrv/aicwf_sdio.c"], "phase": "Pro 实机", "reason": "2026-12-26：唤醒失败仍标记为已唤醒、命令等回应时可能睡下，我们也有，正在另一个分支移植。新的返回值不照搬：有的调用处没有处理，已提 #29", "report": "work/upstream-review-1226/REPORT.zh-CN.md"},
+  {"repo": "kanoqwq/u30pro_openwrt", "kind": "commit", "ref": "ee0ea01fcf2ef70641558e60d41f16afc3cbfe1f", "url": "https://github.com/kanoqwq/u30pro_openwrt/commit/ee0ea01fcf2ef70641558e60d41f16afc3cbfe1f", "title": "feat(pro): credit dashboard feature design and project repository", "decision": "ignored", "ours": ["6abfafef8"], "phase": null, "reason": "2026-12-26：首页的功能设计署名我们已经有（6abfafef）；仓库链接各用各的", "report": "work/upstream-review-1226/REPORT.zh-CN.md"},
+  {"repo": "kanoqwq/u30pro_openwrt", "kind": "commit", "ref": "fac292048c547e1338e58d35e5885ee94eb52ee4", "url": "https://github.com/kanoqwq/u30pro_openwrt/commit/fac292048c547e1338e58d35e5885ee94eb52ee4", "title": "fix(pro): recover traffic alerts after unsubscribe and preserve SIM data", "decision": "pending", "ours": ["openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/traffic-alert.uc", "openwrt/luci-app-mu300/htdocs/luci-static/resources/view/mu300/traffic.js"], "phase": null, "reason": "2026-12-26：提醒服务不采用：我们每次新建定时器，没有那个崩溃；他的 .set(-1) 会立刻执行一次，最后一个页面关闭时提醒对象被重建（真实 ucode 上测过）。页面部分要改写：一次读取失败后我们也显示“不限量”和空数据，最长 10 秒，不会误存误清", "report": "work/upstream-review-1226/REPORT.zh-CN.md"}
  ]
 }
