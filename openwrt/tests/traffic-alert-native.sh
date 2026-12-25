@@ -15,7 +15,8 @@ export MU300_TRAFFIC_DIR="$root/disk" MU300_TRAFFIC_RUN="$root/ram" MU300_TRAFFI
 ubusd > "$root/bus.log" 2>&1 & bus=$!
 trap 'kill ${daemon:-} ${sub:-} ${rpc:-} ${http:-} "$bus" 2>/dev/null || true' EXIT
 for i in 1 2 3 4 5; do [ ! -S /var/run/ubus/ubus.sock ] || break; sleep 1; done
-ucode /policy/traffic > "$root/account.log" 2>&1 & daemon=$!
+# with the periodic collection, as /etc/init.d/unisoc-traffic starts it
+ucode -g 1000 /policy/traffic > "$root/account.log" 2>&1 & daemon=$!
 for i in 1 2 3 4 5; do ubus -t 1 call unisoc.traffic-alerts get '{}' > "$root/initial" 2>/dev/null && break; sleep 1; done
 test -s "$root/initial" || { cat "$root/account.log"; exit 1; }
 jsonfilter -i "$root/initial" -e '@.slot' | grep -qx 0
@@ -89,6 +90,16 @@ expect_push() {
  kill "$w" 2>/dev/null || true; sleep 1
 }
 expect_push resubscribed
+# Only the 30 s lease publishes the object anew. The last subscriber's leave does not: set(-1) in place of cancel()
+# would, because it runs the lease's callback at once, and a page opening at that moment would hear nothing.
+alert_id() { ubus -v list unisoc.traffic-alerts | sed -n '1s/.*@//p'; }
+id=$(alert_id); test -n "$id"
+for n in 1 2 3; do
+ ubus subscribe unisoc.traffic-alerts > "$root/left$n.cli" 2>&1 & s=$!
+ wait_for "$root/left$n.cli" '"update"' || { echo "no update for subscriber $n"; exit 1; }
+ kill "$s" 2>/dev/null || true; sleep 1
+ [ "$(alert_id)" = "$id" ] || { echo "the last subscriber's leave published the alert object anew: $id -> $(alert_id)"; exit 1; }
+done
 # Dedicated SSE object lease expires without replacing or blocking accounting; a stream opened after it gets data.
 ubus subscribe unisoc.traffic-alerts > "$root/lease.cli" 2>&1 & sub=$!
 sleep 32
@@ -98,8 +109,8 @@ kill "$sub" 2>/dev/null || true
 sleep 1
 expect_push after-lease
 kill "$daemon"; wait "$daemon"
-ucode /policy/traffic > "$root/restart.log" 2>&1 & daemon=$!
+ucode -g 1000 /policy/traffic > "$root/restart.log" 2>&1 & daemon=$!
 sleep 1
 ubus call unisoc.traffic-alerts get '{}' > "$root/again"
 jsonfilter -i "$root/again" -e '@.notice.kind' | grep -qx notice || { cat "$root/again" "$root/restart.log"; exit 1; }
-echo 'PASS real accounting RPC, authorized HTTP SSE, six streams with one CGI slot, denied anonymous, slot events, JSON-RPC get with a session, a new subscriber after every one left and after the auth lease, persisted restart'
+echo 'PASS real accounting RPC, authorized HTTP SSE, six streams with one CGI slot, denied anonymous, slot events, JSON-RPC get with a session, a new subscriber after every one left and after the auth lease, the same object after a leave, persisted restart'

@@ -345,8 +345,10 @@ function request_wake() {
     });
 }
 refresh_timer=uloop.timer(-1,refresh);
+// Every handler names its request, also one that does not use it: the periodic collection of `ucode -g` frees a request
+// nobody holds, and the answer is lost. The same goes for the notifications of the subscriber below.
 object=bus.publish(OBJECT,{
-    get:{call:()=>status()},
+    get:{call:req=>status()},
     set:{args:{minutes:0,poweroff:0,low:false},call:req=>{
         // what is not named stays: the U30 Pro's screen sets the minutes only
         let msg=req.args || {}, n=policy.minutes(msg.minutes), o=policy.off_minutes(msg.poweroff), wanted={};
@@ -362,13 +364,13 @@ object=bus.publish(OBJECT,{
         if (msg.minutes!=null) {cancel();delay=n;if (!n && !wake()) return status();}
         refresh();changed();return status();
     }},
-    wake:{call:()=>{let ok=wake();schedule();changed();return {ok};}},
+    wake:{call:req=>{let ok=wake();schedule();changed();return {ok};}},
     // A manual on/off is about to reload netifd; ownership must not revive it.
-    manual:{call:()=>{owner=null;persist();cancel();schedule();changed();return {ok:true};}},
-    refresh:{call:()=>{schedule();return {ok:true};}}
+    manual:{call:req=>{owner=null;persist();cancel();schedule();changed();return {ok:true};}},
+    refresh:{call:req=>{schedule();return {ok:true};}}
 });
 if (!object) die('wifi-sleep: publish failed\n');
-const clients=bus.subscriber(()=>schedule(),()=>schedule(),['hostapd.*']);
+const clients=bus.subscriber(req=>schedule(),()=>schedule(),['hostapd.*']);
 const topology=bus.listener('ubus.object.*',(event,msg)=>{if(msg?.path=='network.wireless' || index(msg?.path || '','hostapd.')==0)schedule();});
 const network=bus.listener('network.*',schedule);
 const power=bus.listener('unisoc.wifi-power',()=>{

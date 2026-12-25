@@ -97,8 +97,10 @@ export function attach(bus,name,status,active) {
         } else {notify?.cancel();notify=null;lease?.cancel();lease=null;}
     }
     // uhttpd's JSON-RPC adds ubus_rpc_session to every call; a method that declares no arguments rejects it
-    // (UBUS_STATUS_INVALID_ARGUMENT), and the pages could never read the current alert.
-    publish=function() { object=bus.publish(name+'-alerts',{get:{args:{ubus_rpc_session:''},call:snapshot}},subscriptions); };
+    // (UBUS_STATUS_INVALID_ARGUMENT), and the pages could never read the current alert. The handler names its request
+    // although it does not use it: the periodic collection of `ucode -g` frees a request nobody holds, and the answer
+    // is lost.
+    publish=function() { object=bus.publish(name+'-alerts',{get:{args:{ubus_rpc_session:''},call:req=>snapshot()}},subscriptions); };
     publish();
     const events=bus.listener(name,changed);
     const network=bus.listener('network.interface',changed);

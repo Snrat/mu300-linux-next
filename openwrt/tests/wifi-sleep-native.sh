@@ -27,7 +27,8 @@ trap 'kill ${daemon:-} ${fixture:-} "$bus" 2>/dev/null || true' EXIT
 sleep 1
 ucode /tests/wifi-sleep-fixture.uc > "$base/fixture.log" 2>&1 & fixture=$!
 sleep 1
-start() { ucode /policy/wifi-sleep daemon > "$base/daemon.log" 2>&1 & daemon=$!; sleep 1; }
+# with the periodic collection, as /etc/init.d/unisoc-wifi-sleep starts it
+start() { ucode -g 1000 /policy/wifi-sleep daemon > "$base/daemon.log" 2>&1 & daemon=$!; sleep 1; }
 check() {
  ubus -t 2 call unisoc.wifi-sleep get '{}' > "$base/status" || { cat "$base/daemon.log" "$base/fixture.log";exit 1; }
  value=$(jsonfilter -i "$base/status" -e "@.$1")
