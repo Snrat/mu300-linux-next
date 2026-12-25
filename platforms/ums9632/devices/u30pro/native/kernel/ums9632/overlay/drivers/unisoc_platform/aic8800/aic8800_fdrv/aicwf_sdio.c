@@ -1427,56 +1427,37 @@ void aicwf_sdio_exit(void)
 }
 
 #if defined(CONFIG_SDIO_PWRCTRL)
+/* 0: the chip has confirmed that it is awake. Anything else leaves it asleep for the driver, so that the next use asks again. */
 int aicwf_sdio_wakeup(struct aic_sdio_dev *sdiodev)
 {
-	int ret = 0;
-	int read_retry;
-	int write_retry = 1;
-    int wakeup_reg_val = 0;
+	int ret, retry;
+	u8 val;
+	u8 request = 1;
 
-    if (sdiodev->chipid == PRODUCT_ID_AIC8801 ||
-        sdiodev->chipid == PRODUCT_ID_AIC8800DC ||
-        sdiodev->chipid == PRODUCT_ID_AIC8800DW) {
-        wakeup_reg_val = 1;
-    } else if (sdiodev->chipid == PRODUCT_ID_AIC8800D80 || sdiodev->chipid == PRODUCT_ID_AIC8800D80X2) {
-        wakeup_reg_val = 0x11;
-    }
+	if (sdiodev->state != SDIO_SLEEP_ST)
+		return 0;
 
-	if (sdiodev->state == SDIO_SLEEP_ST) {
-		AICWFDBG(LOGSDPWRC, "%s w\n", __func__);
+	if (sdiodev->chipid == PRODUCT_ID_AIC8800D80 ||
+	    sdiodev->chipid == PRODUCT_ID_AIC8800D80X2)
+		request = 0x11;
 
-		//rwnx_pm_stay_awake(sdiodev);
+	AICWFDBG(LOGSDPWRC, "%s w\n", __func__);
 
-		while (write_retry) {
-			ret = aicwf_sdio_writeb(sdiodev, sdiodev->sdio_reg.wakeup_reg, wakeup_reg_val);
-			if (ret) {
-				txrx_err("sdio wakeup fail\n");
-				ret = -1;
-			} else {
-				read_retry = 50;
-				while (read_retry) {
-					u8 val;
-					ret = aicwf_sdio_readb(sdiodev, sdiodev->sdio_reg.wakeup_reg, &val);
-					if (ret < 0)
-						txrx_err("sdio wakeup read fail\n");
-					else if ((val & 0x1) == 0) {
-						break;
-					}
-					read_retry--;
-					udelay(200);
-				}
-				if (read_retry != 0)
-					break;
-			}
-			sdio_dbg("write retry:  %d \n", write_retry);
-			write_retry--;
-			udelay(100);
+	ret = aicwf_sdio_writeb(sdiodev, sdiodev->sdio_reg.wakeup_reg, request);
+	if (ret)
+		return ret;
+
+	for (retry = 0; retry < 50; retry++) {
+		ret = aicwf_sdio_readb(sdiodev, sdiodev->sdio_reg.wakeup_reg, &val);
+		if (!ret && !(val & BIT(0))) {
+			sdiodev->state = SDIO_ACTIVE_ST;
+			aicwf_sdio_pwrctl_timer(sdiodev, sdiodev->active_duration);
+			return 0;
 		}
-
-		sdiodev->state = SDIO_ACTIVE_ST;
-		aicwf_sdio_pwrctl_timer(sdiodev, sdiodev->active_duration);
+		udelay(200);
 	}
-	return ret;
+
+	return ret ?: -ETIMEDOUT;
 }
 
 int aicwf_sdio_sleep_allow(struct aic_sdio_dev *sdiodev)
@@ -1500,6 +1481,7 @@ int aicwf_sdio_sleep_allow(struct aic_sdio_dev *sdiodev)
 	if (sdiodev->state == SDIO_ACTIVE_ST  && !scanning && !rwnx_hw->is_p2p_alive \
 		&& !rwnx_hw->is_p2p_connected && (int)(atomic_read(&sdiodev->tx_priv->tx_pktcnt) <= 0) \
 		&& (sdiodev->tx_priv->cmd_txstate == false) && (int)(atomic_read(&sdiodev->rx_priv->rx_cnt) == 0)
+		&& !READ_ONCE(sdiodev->cmd_mgr.queue_sz) /* a command waits for its answer */
 		&& !aicwf_txpipe_busy(sdiodev->tx_priv->tx_pipe)
 		&& !atomic_read(&sdiodev->tx_priv->aggr_count)) {
 		AICWFDBG(LOGSDPWRC, "%s s\n", __func__);
@@ -1558,10 +1540,10 @@ int aicwf_sdio_pwr_stctl(struct aic_sdio_dev *sdiodev, uint target)
 
 	switch (target) {
 	case SDIO_ACTIVE_ST:
-		aicwf_sdio_wakeup(sdiodev);
+		ret = aicwf_sdio_wakeup(sdiodev);
 		break;
 	case SDIO_SLEEP_ST:
-		aicwf_sdio_sleep_allow(sdiodev);
+		ret = aicwf_sdio_sleep_allow(sdiodev);
 		break;
 	}
 
@@ -2037,6 +2019,9 @@ static int aicwf_sdio_tx_msg(struct aic_sdio_dev *sdiodev)
 static void aicwf_sdio_tx_process(struct aic_sdio_dev *sdiodev)
 {
 	int err = 0;
+    #if defined(CONFIG_SDIO_PWRCTRL)
+	int tries = 5;
+    #endif
 #ifdef CONFIG_TX_NETIF_FLOWCTRL
 	unsigned long flags;
 #endif
@@ -2047,7 +2032,18 @@ static void aicwf_sdio_tx_process(struct aic_sdio_dev *sdiodev)
 	}
 
     #if defined(CONFIG_SDIO_PWRCTRL)
-	aicwf_sdio_pwr_stctl(sdiodev, SDIO_ACTIVE_ST);
+	/*
+	 * Nothing goes to a chip that sleeps: it stays queued. Nobody comes back
+	 * for a command, and one without an answer counts as a dead firmware, so
+	 * a request that the chip missed is repeated here.
+	 */
+	while ((err = aicwf_sdio_pwr_stctl(sdiodev, SDIO_ACTIVE_ST)) && --tries &&
+	       sdiodev->bus_if->state == BUS_UP_ST)
+		msleep(20);
+	if (err) {
+		dev_err_ratelimited(sdiodev->dev, "SDIO TX wake failed: %d\n", err);
+		return;
+	}
     #endif
 
 	//config
@@ -2757,6 +2753,7 @@ int sdio_busirq_thread(void *data){
                 AICWFDBG(LOGDEBUG, "%s waiting for sdio bus resume \r\n", __func__);
                 msleep(100);
             }
+            /* unconfirmed or not, the interrupt is read: the next round asks again */
             aicwf_sdio_pwr_stctl(bus_if->bus_priv.sdio, SDIO_ACTIVE_ST);
 #endif//CONFIG_SDIO_PWRCTRL
 #endif

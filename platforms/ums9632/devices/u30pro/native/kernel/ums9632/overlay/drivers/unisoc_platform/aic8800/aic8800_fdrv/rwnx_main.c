@@ -2312,8 +2312,12 @@ static int rwnx_cfg80211_scan(struct wiphy *wiphy,
 
 	rwnx_hw->scan_request = request;
 	error = rwnx_send_scanu_req(rwnx_hw, rwnx_vif, request);
-	if (error)
+	if (error) {
+		/* cfg80211 frees the request now, and nothing will end this scan */
+		rwnx_hw->scan_request = NULL;
+		scanning = 0;
 		return error;
+	}
 
 	return 0;
 }

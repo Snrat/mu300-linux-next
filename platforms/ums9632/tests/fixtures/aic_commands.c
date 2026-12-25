@@ -16,8 +16,8 @@
 #define rwnx_cmd_a2emsg lmac_msg
 typedef u16 lmac_msg_id_t; typedef u16 lmac_task_id_t;
 enum nl80211_iftype { NL80211_IFTYPE_ADHOC = 1, NL80211_IFTYPE_STATION, NL80211_IFTYPE_AP, NL80211_IFTYPE_AP_VLAN, NL80211_IFTYPE_MONITOR = 6, NL80211_IFTYPE_MESH_POINT, NL80211_IFTYPE_P2P_CLIENT, NL80211_IFTYPE_P2P_GO };
-enum { BUS_DOWN_ST, BUS_UP_ST, BUS_HOLD_ST }; enum { TASK_MM, TASK_APM, DRV_TASK_ID = 100 }; enum { AIC_BLUETOOTH, AIC_WIFI, AIC_PWR_OFF = 0, AIC_PWR_ON = 1 };
-enum { MM_RESET_REQ = 1, MM_RESET_CFM, MM_START_REQ, MM_START_CFM, MM_ADD_IF_REQ, MM_ADD_IF_CFM, MM_REMOVE_IF_REQ, MM_REMOVE_IF_CFM, APM_START_REQ, APM_START_CFM, ME_STA_ADD_REQ, ME_STA_ADD_CFM, ME_STA_DEL_REQ, ME_STA_DEL_CFM, MM_GET_STA_INFO_REQ, MM_GET_STA_INFO_CFM, COEX_REQ,
+enum { BUS_DOWN_ST, BUS_UP_ST, BUS_HOLD_ST }; enum { TASK_MM, TASK_APM, TASK_SCANU, DRV_TASK_ID = 100 }; enum { AIC_BLUETOOTH, AIC_WIFI, AIC_PWR_OFF = 0, AIC_PWR_ON = 1 };
+enum { MM_RESET_REQ = 1, MM_RESET_CFM, MM_START_REQ, MM_START_CFM, MM_ADD_IF_REQ, MM_ADD_IF_CFM, MM_REMOVE_IF_REQ, MM_REMOVE_IF_CFM, APM_START_REQ, APM_START_CFM, ME_STA_ADD_REQ, ME_STA_ADD_CFM, ME_STA_DEL_REQ, ME_STA_DEL_CFM, MM_GET_STA_INFO_REQ, MM_GET_STA_INFO_CFM, COEX_REQ, COEX_CFM, SCANU_START_REQ, SCANU_START_CFM_ADDTIONAL, SCANU_VENDOR_IE_REQ, SCANU_VENDOR_IE_CFM,
 	ME_TRAFFIC_IND_REQ = 900, MM_SET_ARPOFFLOAD_REQ };
 enum { MM_STA, MM_IBSS, MM_AP, MM_MESH_POINT, MM_MONITOR }; enum { CO_OK, CO_BUSY = 9, CO_OP_IN_PROGRESS };
 enum { RWNX_DRV_STATUS_DISCONNECTED, RWNX_DRV_STATUS_DISCONNECTING, RWNX_DRV_STATUS_CONNECTING, RWNX_DRV_STATUS_CONNECTED }; enum { RWNX_DEV_STARTED };
@@ -28,6 +28,14 @@ struct ipc_e2a_msg { u16 id, param_len; u32 param[IPC_E2A_MSG_PARAM_SIZE]; };
 struct mm_start_req { u8 phy_cfg[8]; u32 uapsd_timeout; u16 lp_clk_accuracy; }; struct mm_add_if_req { u8 type; struct mac_addr addr; bool p2p; }; struct mm_add_if_cfm { u8 status, inst_nbr; }; struct mm_remove_if_req { u8 inst_nbr; };
 struct apm_start_cfm { u8 status, vif_idx, ch_idx, bcmc_idx; }; struct me_sta_add_cfm { u8 sta_idx, status, pm_state; };
 struct mm_get_sta_info_cfm { u32 rate_info, txfailed; u8 rssi; };
+struct mac_ssid { u8 length, array[32]; };
+#define SCAN_SSID_MAX 3
+#define SCAN_CHANNEL_MAX 42
+#define P2P_WILDCARD_SSID "DIRECT-"
+#define P2P_WILDCARD_SSID_LEN (sizeof(P2P_WILDCARD_SSID) - 1)
+#define min_t(t, a, b) ((t)(a) < (t)(b) ? (t)(a) : (t)(b))
+#define ieee80211_frequency_to_channel(f) (f)
+static const struct mac_addr mac_addr_bcst = { { 255, 255, 255, 255, 255, 255 } };
 struct completion { int done; }; static void init_completion(struct completion *c) { c->done = 0; } static void complete(struct completion *c) { c->done++; }
 struct workqueue_struct { int x; };
 #define queue_work(q, w) schedule_work(w)
@@ -40,17 +48,17 @@ struct rx_vector_1 { u8 format_mod, ch_bw, leg_rate; struct { u8 mcs, short_gi, 
 struct rwnx_rx_rate_stats { int size; };
 /* PRODUCTION: rwnx_sta_stats */
 struct rwnx_txq; struct rwnx_sta { struct list_head list; u16 aid; u8 sta_idx, vif_idx, vlan_idx, ch_idx, mac_addr[6], uapsd_tids, acm; bool valid, qos, ht, vht; int mesh_pm; struct { bool active; } ps; struct { int hw_idx; } key; struct { bool active; } tdls; struct rwnx_sta_stats stats; };
-struct cfg80211_scan_request { struct wireless_dev *wdev; }; struct rwnx_roc_elem { struct wireless_dev *wdev; };
+struct ieee80211_channel; struct cfg80211_scan_request { struct wireless_dev *wdev; int n_channels, n_ssids, duration_mandatory; bool no_cck; struct { u8 ssid[32], ssid_len; } ssids[1]; const u8 *ie; size_t ie_len; struct ieee80211_channel *channels[1]; }; struct rwnx_roc_elem { struct wireless_dev *wdev; };
 struct rwnx_vif { struct list_head list; struct net_device *ndev; struct wireless_dev wdev; struct rwnx_hw *rwnx_hw; u8 vif_index, drv_vif_index, ch_index; bool up, use_4addr, is_p2p_vif; unsigned long drv_flags; atomic_t drv_conn_state;
 	struct { unsigned long rx_bytes, tx_bytes, rx_packets, tx_packets; } net_stats; struct { struct work_struct apmprobestaWork; struct workqueue_struct *apmprobesta_wq; } sta_probe;
-	union { struct { struct rwnx_sta *ap, *tdls_sta; } sta; struct { struct list_head sta_list; u8 bcmc_index; u32 flags; void *csa; int next_mesh_pm; } ap; struct { struct rwnx_sta *sta_4a; } ap_vlan; }; };
+	union { struct { struct rwnx_sta *ap, *tdls_sta; bool external_auth; } sta; struct { struct list_head sta_list; u8 bcmc_index; u32 flags; void *csa; int next_mesh_pm; } ap; struct { struct rwnx_sta *sta_4a; } ap_vlan; }; };
 #define RWNX_VIF_TYPE(v) ((v)->wdev.iftype)
 struct rwnx_hw { void *dev; struct aic_sdio_dev *sdiodev; struct rwnx_cmd_mgr *cmd_mgr; struct wakeup_source *ws_tx; struct { struct { int x[2]; } cfg; } phy; struct { int uapsd_timeout, lp_clk_ppm; } *mod_params; struct list_head vifs; struct rwnx_vif *vif_table[NX_VIRT_DEV_MAX + NX_REMOTE_STA_MAX]; struct rwnx_sta sta_table[NX_REMOTE_STA_MAX + NX_VIRT_DEV_MAX];
 	int vif_started; u8 monitor_vif, cur_chanctx, apm_vif_idx, sta_mac_addr[6]; bool adding_sta; int is_p2p_alive, is_p2p_connected; struct rwnx_vif *p2p_dev_vif; struct timer_list p2p_alive_timer; atomic_t p2p_alive_timer_count; struct { struct cfg80211_chan_def *chan_def; } chanctx_table[3]; struct { int x; } radar;
 	struct cfg80211_scan_request *scan_request; struct rwnx_roc_elem *roc_elem; spinlock_t cb_lock, tx_lock; struct { unsigned long last_tx; } stats; struct work_struct apmStalossWork; };
 #define rwnx_ipc_elem_var ipc_elem
 struct ipc_elem { int x; }; struct wiphy { struct rwnx_hw *hw; }; struct cfg80211_scan_info { bool aborted; };
-struct ieee80211_channel { int center_freq; }; struct cfg80211_chan_def { struct ieee80211_channel *chan; int width; }; struct cfg80211_ap_settings { struct cfg80211_chan_def chandef; };
+struct ieee80211_channel { int center_freq, band, flags, max_reg_power; }; struct cfg80211_chan_def { struct ieee80211_channel *chan; int width; }; struct cfg80211_ap_settings { struct cfg80211_chan_def chandef; };
 struct station_del_parameters { const u8 *mac; }; struct station_parameters { u32 sta_flags_set; u16 aid; int local_pm; u8 uapsd_queues; struct { void *ht_capa, *vht_capa; } link_sta_params; };
 struct rate_info { u32 flags; u16 legacy; u8 mcs, nss, bw, he_gi, he_dcm, he_ru_alloc; };
 struct station_info { u64 filled, rx_bytes, tx_bytes; u32 rx_packets, tx_packets, tx_failed, inactive_time; s8 signal; struct rate_info txrate, rxrate; const u8 *assoc_req_ies; size_t assoc_req_ies_len; };
@@ -117,7 +125,8 @@ static struct workqueue_struct *create_singlethread_workqueue(const char *n) { (
 
 #define NOTHING(name, args) static void name args { }
 NOTHING(rwnx_txq_vif_init, (struct rwnx_hw *h, struct rwnx_vif *v, u8 s)) NOTHING(rwnx_radar_detection_enable_on_cur_channel, (struct rwnx_hw *h)) NOTHING(rwnx_txq_sta_init, (struct rwnx_hw *h, struct rwnx_sta *s, u8 t)) NOTHING(rwnx_ps_bh_enable, (struct rwnx_hw *h, struct rwnx_sta *s, bool b)) NOTHING(rwnx_update_mesh_power_mode, (struct rwnx_vif *v)) NOTHING(rwnx_chanctx_unlink, (struct rwnx_vif *v)) NOTHING(rwnx_txq_unk_vif_init, (struct rwnx_vif *v))
-NOTHING(cfg80211_scan_done, (void *r, struct cfg80211_scan_info *i)) NOTHING(cfg80211_disconnected, (struct net_device *d, u16 r, const u8 *i, size_t l, bool b, gfp_t g)) NOTHING(rwnx_set_conn_state, (atomic_t *a, int s)) NOTHING(rwnx_send_filter, (void))
+static int scans_ended; static void cfg80211_scan_done(struct cfg80211_scan_request *r, struct cfg80211_scan_info *i) { IS(i->aborted, true, "given up"); scans_ended++; kfree(r); }
+NOTHING(cfg80211_disconnected, (struct net_device *d, u16 r, const u8 *i, size_t l, bool b, gfp_t g)) NOTHING(rwnx_set_conn_state, (atomic_t *a, int s)) NOTHING(rwnx_send_filter, (void))
 #define rwnx_radar_cancel_cac(r) do { } while (0)
 #define rwnx_mu_group_sta_init(...) do { } while (0)
 static int rwnx_txq_vif_get_status(struct rwnx_vif *v) { (void)v; return 0; } static void rwnx_chanctx_link(struct rwnx_vif *v, u8 i, struct cfg80211_chan_def *c) { (void)c; v->ch_index = i; }
@@ -183,6 +192,21 @@ CASE(hotspot_fails)
 	rwnx_open(&wlan0); mails = 0; apm_cfm.status = CO_BUSY; IS(rwnx_cfg80211_start_ap(&wiphy, &wlan0, &settings), -EINPROGRESS, "refused"); IS(wqs, 0, "its queue is gone"); apm_cfm.status = 0;
 	sent = 0; silent_after = 0; IS(rwnx_cfg80211_start_ap(&wiphy, &wlan0, &settings) < 0, 1, "a dead firmware sends nothing"); IS(wlan0.carrier, 0, "not on the air"); IS(wqs, 0, "its queue is gone"); idle();
 }
+/* as cfg80211 does it: a request that is refused is freed at once, any other one when the driver says that it has ended */
+static int scan(struct rwnx_vif *v, const u8 *ie)
+{
+	struct cfg80211_scan_request *r = kzalloc(sizeof(*r), 0); int e; r->wdev = &v->wdev; r->n_channels = 1; r->channels[0] = &channel; r->ie = ie; r->ie_len = ie ? 4 : 0; e = rwnx_cfg80211_scan(&wiphy, r); if (e) kfree(r); return e;
+}
+enum { NO_MEMORY, NO_SLOT, NO_SLOT_FOR_THE_SCAN, REFUSALS };
+static void refused_scan(int why)
+{
+	struct rwnx_cmd *c[RWNX_CMD_ARRAY_SIZE]; int n; bool full = why == NO_SLOT || why == NO_SLOT_FOR_THE_SCAN; rwnx_open(&wlan0); mails = 0;
+	if (why == NO_MEMORY) fail_alloc = 2;
+	for (n = 0; full && n < RWNX_CMD_ARRAY_SIZE; n++) c[n] = rwnx_cmd_malloc();
+	IS(scan(&v0, why == NO_SLOT_FOR_THE_SCAN ? NULL : A) < 0, 1, "refused"); for (n = 0; full && n < RWNX_CMD_ARRAY_SIZE; n++) rwnx_cmd_free(c[n]); idle();
+}
+CASE(scan_refused_and_closed) { for (int why = 0; why < REFUSALS; why++) { refused_scan(why); rwnx_close(&wlan0); IS(scans_ended, 0, "cfg80211 has ended it itself"); mails = 0; idle(); } }
+CASE(scan_refused_and_asked_again) { for (int why = 0; why < REFUSALS; why++) { refused_scan(why); IS(scanning, 0, "none runs"); IS(scan(&v0, A), 0, "the next one"); IS(scanning, 1, "runs"); IS(scan(&v0, A), -EBUSY, "one at a time"); rwnx_close(&wlan0); IS(scans_ended, why + 1, "ended with the interface"); IS(scanning, 0, "none runs"); mails = 0; idle(); } }
 static struct station_parameters how = { .aid = 1 };
 static int join(struct rwnx_vif *v, const u8 *mac, u8 idx) { add_cfm.sta_idx = idx; return rwnx_cfg80211_add_station(&wiphy, v->ndev, mac, &how); }
 static void go(struct rwnx_vif *v, const u8 *mac) { struct station_del_parameters p = { mac }; rwnx_cfg80211_del_station_compat(&wiphy, v->ndev, &p); }
@@ -215,7 +239,7 @@ CASE(joins_and_leaves)
 CASE(lost_by_the_firmware) { three(); hw.apm_vif_idx = v0.vif_index; v0.wdev.iftype = NL80211_IFTYPE_AP; list_add(&v0.list, &hw.vifs); memcpy(hw.sta_mac_addr, A, 6); apm_staloss_work_process(&hw.apmStalossWork); IS(left.n, 1, "announced"); IS(left.mac[5], 0xa, "the right one"); says(&left.i, 1000, "with what it had"); IS(dropped >= 2, 1, "no frame of it waits"); IS(hw.sta_table[1].valid, 0, "gone"); idle(); }
 #endif
 #define ONE(n) { #n, n }
-static const struct { const char *name; void (*run)(void); } cases[] = { ONE(answered), ONE(never_answered), ONE(answered_at_the_last_moment), ONE(given_up_while_somebody_waits), ONE(no_more_commands_for_a_dead_firmware), ONE(queued_ones_are_sent), ONE(refused), ONE(starts), ONE(start_fails), ONE(second_interface_fails), ONE(ends_with_a_dead_firmware), ONE(hotspot), ONE(hotspot_fails), ONE(client_of_a_dead_firmware),
+static const struct { const char *name; void (*run)(void); } cases[] = { ONE(answered), ONE(never_answered), ONE(answered_at_the_last_moment), ONE(given_up_while_somebody_waits), ONE(no_more_commands_for_a_dead_firmware), ONE(queued_ones_are_sent), ONE(refused), ONE(starts), ONE(start_fails), ONE(second_interface_fails), ONE(ends_with_a_dead_firmware), ONE(hotspot), ONE(hotspot_fails), ONE(scan_refused_and_closed), ONE(scan_refused_and_asked_again), ONE(client_of_a_dead_firmware),
 #ifdef COUNTERS
 	ONE(each_client_its_own), ONE(a_rate_that_nobody_knows), ONE(client_mode), ONE(another_client_got_its_place_meanwhile), ONE(joins_and_leaves), ONE(lost_by_the_firmware),
 #endif

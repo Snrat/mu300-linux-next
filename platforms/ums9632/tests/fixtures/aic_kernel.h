@@ -121,12 +121,12 @@ static inline bool cancel_work_sync(struct work_struct *w) { bool was = w->pendi
 /* ---- packets ---- */
 struct sk_buff { struct sk_buff *next, *prev; u8 *head, *data, *tail, *end; unsigned len; void *dev; u16 protocol; u32 priority; char cb[48]; };
 struct sk_buff_head { struct sk_buff *next, *prev; };
-static long skbs;
+static long skbs;		/* also the end of a loop that never ends by itself, before the memory does */
 static inline struct sk_buff *__dev_alloc_skb(unsigned n, gfp_t f)
 {
 	struct sk_buff *s; (void)f;
 	if (fail_alloc && !--fail_alloc) return NULL;
-	s = calloc(1, sizeof(*s)); s->head = malloc(n + 64); s->data = s->tail = s->head + 64; s->end = s->head + n + 64; skbs++;
+	s = calloc(1, sizeof(*s)); s->head = malloc(n + 64); s->data = s->tail = s->head + 64; s->end = s->head + n + 64; if (++skbs > 100000) DIE("packets without end");
 	return s;
 }
 static inline void dev_kfree_skb(struct sk_buff *s) { skbs--; free(s->head); free(s); }
