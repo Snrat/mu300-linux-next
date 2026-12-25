@@ -431,7 +431,7 @@ def main(include_modem=True):
         run('chroot /target /bin/sh -n '+script)
     run('chroot /target /bin/sh -n /opt/mu300/bin/cpu-voltage-platform')
     run('chroot /target /bin/sh -n /opt/mu300/bin/f50pro-card-pair')
-    run('chroot /target /usr/bin/ucode -c /usr/share/ucode/mu300/u30pro-card-pair.uc -o /dev/null')
+    run('chroot /target /usr/bin/ucode -c -o /dev/null /usr/share/ucode/mu300/u30pro-card-pair.uc')
     assert os.access(ROOT/'usr/libexec/unisoc-modem/product-form', os.X_OK)
     assert os.access(ROOT/'usr/libexec/rpcd/unisoc-product-form', os.X_OK)
     run('chroot /target /bin/sh -n /usr/libexec/rpcd/unisoc-product-form')
@@ -443,7 +443,7 @@ def main(include_modem=True):
     for name in ('usr/libexec/u30pro-charge-mode','usr/share/ucode/mu300/charger-boot.uc',
                  'etc/init.d/u30pro-charge-mode'):
         assert (ROOT/name).read_bytes()==(TOP/'devices/u30pro/overlay'/name).read_bytes()
-    run('chroot /target /usr/bin/ucode -c /usr/libexec/u30pro-charge-mode -o /dev/null')
+    run('chroot /target /usr/bin/ucode -c -o /dev/null /usr/libexec/u30pro-charge-mode')
     assert (ROOT/'etc/rc.d/S11f50pro-leds').is_symlink()==(MODEL['id']=='f50pro')
     assert (ROOT/'etc/rc.d/S99f50pro-led-ready').is_symlink()==(MODEL['id']=='f50pro')
     assert (ROOT/'etc/rc.d/S95f50pro-buttons').is_symlink()==(MODEL['id']=='f50pro')
@@ -458,7 +458,7 @@ def main(include_modem=True):
         active=any((ROOT/'etc/rc.d').glob('S[0-9][0-9]'+name))
         assert active==MODEL['battery'], 'Wrong battery service policy: '+name
     # The low-battery power off: the guard, and the battery history whose readings wake it.
-    run('chroot /target /usr/bin/ucode -c /usr/libexec/unisoc-battery/watch.uc -o /dev/null')
+    run('chroot /target /usr/bin/ucode -c -o /dev/null /usr/libexec/unisoc-battery/watch.uc')
     run('chroot /target /bin/sh -n /etc/init.d/unisoc-battery')
     run('chroot /target /bin/sh -n /etc/hotplug.d/power_supply/80-unisoc-battery')
     assert not (ROOT/'etc/rc.d/S95u30pro-panel').is_symlink()
@@ -588,6 +588,7 @@ def main(include_modem=True):
         assert not json.loads(fake)['supported'],'A no-battery product must not offer charging controls'
     finally:
         shutil.rmtree(test)
+    (ROOT/'uc.out').unlink(missing_ok=True)     # what earlier versions of the three compile checks left in a prepared root
     print('Target ucode compile, panel libraries, services, logical NV map and native charge hysteresis: PASS; no hardware access')
 
 
