@@ -195,6 +195,9 @@ SIM 内 emoji 短信，修正后下一次文本模式同步会按正确正文再
   …)` 或 `(message ID is not on the SIM)`），再说哪条命令没有恢复；SIM 一侧本身也
   失败时两件事都写出。本地副本同样保留。
 
+删除整个会话用同一套查找和核对，SIM 只列一次，见
+[SMS-CONVERSATION-DELETE](SMS-CONVERSATION-DELETE.zh-CN.md)。
+
 AT 命令仍经 `mu300-at`/`mu300-atd`，和 `archive-sim` 用同一组命令与顺序，只在
 列表之后多一次 `AT+CPMS` 查询（同一通道、同一个 AT 所有者）。卡槽范围内每条命令
 前缀 `AT+SPACTCARD=槽位`，SIM2 用 sim1 短信池和 `/run/mu300-at4`。

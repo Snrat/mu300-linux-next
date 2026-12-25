@@ -862,7 +862,7 @@ class DeleteConversation(SimPool):
             self.said(self.many(shell, ids), absent=20)
             self.assertEqual(self.commands(), [PAUSE, CPMS, PDU_MODE, PAUSE])
             self.assertEqual(self.ids(), {})
-            # all of them still on the SIM, among others: 2 commands for each and 8 around them (one by one: 220)
+            # all of them still on the SIM, among others: 2 commands for each and 8 around them (one by one: 200)
             self.fresh({0: {**stored, 30: CHINESE, 31: EMOJI}})
             self.import_pdus(shell, 0, list(stored.values()) + [EMOJI])
             ids = [i for t, i in self.ids().items() if t in texts]

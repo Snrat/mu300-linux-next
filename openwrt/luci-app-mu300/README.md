@@ -54,6 +54,17 @@ the page shows the last output line as the reason. On success the page tells
 `SIM: deleted ...` (the SIM copy was removed) from `... is not on the SIM`
 (nothing was left there); an adapter that prints neither is shown as deleted.
 
+"Delete conversation" needs two more commands. `thread ID...` prints
+`address: FULL-ADDRESS` and then one id per line, newest first, for every
+message with exactly the address of the first given id that still exists; it
+exits non-zero with `no message ...` when none does. `delete-many [--sim] ID...`
+takes up to 20 ids and prints one line per message: `ID deleted`, `ID absent`
+(not on the SIM), `ID gone` (there was none), `ID later` (not tried yet, ask
+again), or `ID WHY REASON` for a message it kept, where `WHY` is `refused`,
+`changed`, `unsure`, `busy`, `silent`, `mode` or `local`. It should answer within
+20 seconds. An adapter without them (exit status 2, or none of these lines) is
+reported as unable to delete conversations; nothing is deleted another way.
+
 ## SMS forwarding
 
 The separate SMS forwarding page offers HTTPS webhook, DingTalk, TLS-verified
