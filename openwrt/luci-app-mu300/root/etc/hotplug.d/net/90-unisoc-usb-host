@@ -7,5 +7,7 @@
 case $(readlink -f "/sys/class/net/$INTERFACE/device/subsystem" 2>/dev/null) in
     */bus/usb)
         (/usr/libexec/unisoc-modem/device-usb probe-lanes "$INTERFACE" </dev/null >/dev/null 2>&1) &
+        # somebody may be here now, without the hotspot: unisoc-wifi-sleep looks again
+        ubus send unisoc.wifi-power '{}' >/dev/null 2>&1
         ;;
 esac

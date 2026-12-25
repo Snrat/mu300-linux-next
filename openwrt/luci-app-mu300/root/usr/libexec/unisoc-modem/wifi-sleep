@@ -7,6 +7,7 @@ import { cursor } from 'uci';
 import { connect, error as bus_error } from 'ubus';
 import * as policy from './wifi-sleep.uc';
 import * as input from './wifi-sleep-input.uc';
+import * as left_behind from './left-behind.uc';
 
 const ROOT=getenv('WIFI_SLEEP_ROOT') || '';
 const CONFIG=getenv('WIFI_SLEEP_CONFIG') || '/etc/config';
@@ -57,6 +58,11 @@ let powered=null;
 // Standby: the hotspot sleeps and nobody has come back. off: when the device switches itself off, and why.
 const LAST='/etc/unisoc-standby.json', POWEROFF=getenv('WIFI_SLEEP_POWEROFF') || '/sbin/poweroff';
 let off_delay=120, off_low=true, off=null, off_timer, leaving=null;
+// Nobody has been on the hotspot since: when the connections the clients left behind are closed (left-behind.uc).
+const NFT=getenv('WIFI_SLEEP_NFT') || 'nft', ROUTES=getenv('WIFI_SLEEP_ROUTES'), LEFT_RULES=RUN+'/left-behind.nft';
+// Seconds, the second one longer than the SMS forwarder tries; and the bytes a second that somebody still wants.
+const LEFT_WAIT=600, LEFT_WATCH=15, LEFT_BUSY=8192;
+let left=null, left_timer;
 function now() { return +split(read('/proc/uptime'),' ')[0]; }
 function external_power() {
     let supplies=[], source=false;
@@ -105,18 +111,24 @@ function wanted_on() {
     if (setting('/etc/unisoc-bluetooth/config.json')?.gateway?.enabled===true && bluetooth_on()) return 'bluetooth';
     return null;
 }
-// Asked when the device is about to switch itself off, never sampled.
-function in_use() {
-    if (external_power()) return 'power';
+// Somebody may be here without the hotspot: a USB network adapter, or whatever else is plugged in or connected.
+function plugged() {
     if (fs.glob(ROOT+'/sys/bus/usb/devices/[0-9]*-[1-9]*')?.[0]) return 'usb';      // 1-0:1.0 is the root hub itself
     if (fs.glob(ROOT+'/sys/class/bluetooth/hci*:*')?.[0]) return 'bluetooth';       // hci0:11: a connected device
+    return null;
+}
+// Something other than the hotspot has the device at work. Asked at a deadline, never sampled.
+function attached() {
+    let use=external_power() ? 'power' : plugged();
+    if (use) return use;
     for (let path in fs.glob(ROOT+'/proc/[0-9]*/cmdline') || []) {
         let line=fs.readfile(path) || '';
         for (let name in ['fusion-update','fusion_update','mu300-update','mu300-ext','mu300-user-packages']) if (index(line,name)>=0) return 'update';
         if (length(line) && fs.basename(split(line,'\x00')[0])=='apk') return 'update';
     }
-    return wanted_on();
+    return null;
 }
+function in_use() {return attached() ?? wanted_on();}
 function configuration() {
     let c=cursor(CONFIG), radios=[],ifaces=[];
     c.foreach('wireless','wifi-device',r=>push(radios,{name:r['.name'],disabled:r.disabled}));
@@ -151,7 +163,7 @@ function changed() {
 }
 function cancel() {due=null;idle_timer?.cancel();idle_timer=null;}
 // (Re)starts the wait from what is known now: the settings, how long the hotspot has slept, the battery.
-let switch_off, schedule;
+let switch_off, schedule, refresh;
 const LEAVE=60000;
 function arm() {
     disarm();
@@ -166,7 +178,8 @@ function stay(reason) { // a whole wait more
 function still_here() {
     leaving.cancel();leaving=null;
     last=null;fs.unlink(ROOT+LAST);error='poweroff_failed';
-    if (owner) stay(error);else {schedule();changed();}
+    if (owner) stay(error);else changed();
+    schedule();   // what was asked meanwhile
 }
 switch_off=function() {
     arm();
@@ -184,9 +197,65 @@ switch_off=function() {
     // procd stops the services and unmounts, as for the battery guard
     if (system(POWEROFF)!=0) still_here();
 };
+function nft(text) {return fs.writefile(LEFT_RULES,text) && system([NFT,'-f',LEFT_RULES],10000)===0;}
+// The rules file is there exactly while the rules may be, also after this service died with them in place.
+function left_unload() {
+    if (fs.stat(LEFT_RULES) && nft(left_behind.remove)) fs.unlink(LEFT_RULES);
+}
+function left_drop() {left_timer?.cancel();left_timer=null;left=null;left_unload();}
+function uplinks() {
+    if (ROUTES) return left_behind.uplinks(json(fs.readfile(ROUTES) || '[]'));
+    let rtnl=require('rtnl'), routes=[];
+    for (let family in [2,10]) push(routes,...(rtnl.request(rtnl['const'].RTM_GETROUTE,rtnl['const'].NLM_F_DUMP,{family}) || []));
+    return left_behind.uplinks(routes);
+}
+function moved(devices) {
+    let sum=0;
+    for (let d in devices) for (let way in ['rx','tx']) sum+=+read('/sys/class/net/'+d+'/statistics/'+way+'_bytes');
+    return sum;
+}
+function left_close(devices) {
+    let networks=[];
+    cursor(CONFIG).foreach('wireless','wifi-iface',i=>{
+        if (i.mode=='ap') push(networks,...(type(i.network)=='array' ? i.network : split(i.network || '',/[ \t]+/)));
+    });
+    let behind=left_behind.clients(networks,bus.call('network.interface','dump',{}));
+    // A second way out may be a tunnel over the first, and a message being forwarded may need UDP as well.
+    return nft(left_behind.close(devices,behind,length(devices)==1 && wanted_on()!='forward'));
+}
+// One look at a deadline. True: there is nothing more to do.
+function left_step() {
+    let devices=attached() ? [] : uplinks(), seen=left.seen, done;
+    left.seen=null;
+    if (seen && sprintf('%J',devices)==sprintf('%J',seen.devices) && moved(devices)-seen.bytes<=LEFT_BUSY*(now()-seen.since)) {
+        done=left_close(devices);
+        if (done) warn('wifi-sleep: nobody is here: connections left behind on '+join(', ',devices)+' are closed\n');
+    } else if (!seen && length(devices)) {
+        done=nft(left_behind.watch) ? null : false;
+        left.seen={devices,bytes:moved(devices),since:now()};left.at=now()+LEFT_WATCH;
+    } else {left_unload();left.at=now()+LEFT_WAIT;}
+    if (done===false) {warn('wifi-sleep: nft did not take the rules for connections left behind\n');left_unload();}
+    return done!=null;
+}
+// Runs with every refresh. Closes them once: when the hotspot falls asleep, at the latest after ten minutes without
+// anybody. Not while a USB network adapter, Bluetooth or an update is at work, nor while something still moves data:
+// then after another ten minutes.
+function left_check() {
+    left_timer?.cancel();left_timer=null;
+    if (leaving) return;
+    if (powered || !(owner || state.reason in ['idle','off'])) return left_drop();
+    if (left?.closed) {
+        if (!plugged()) return;
+        left_drop();             // closed again, for whoever this is, once that is gone
+    }
+    left ??= {at:now()+LEFT_WAIT};
+    if (owner && !left.asleep) {left.asleep=true;if (!left.seen) left.at=now();}
+    if (left.at<=now() && left_step()) {left.closed=true;return;}
+    left_timer=uloop.timer(max(1000,int((left.at-now())*1000)),schedule);
+}
 function wake() {
     if (leaving) return false;
-    cancel();
+    cancel();left_drop();
     if (!owner) {error=null;return true;}
     let cfg=configuration(), failed=[];
     for (let radio in owner.radios) {
@@ -206,7 +275,7 @@ function counts(runtime) {
     }
     return out;
 }
-function refresh() {
+function look() {
     let old_delay=delay;
     let cfg=configuration(), n=policy.minutes(cfg.c.get('unisoc_modem','main','wifi_sleep_minutes'));
     delay=n ?? 10;
@@ -247,6 +316,7 @@ function refresh() {
     }
     if (previous!=sprintf('%J',[state,delay,owner,error])) changed();
 }
+refresh=function() {look();left_check();};
 schedule=function() {refresh_timer.set(40);};
 function request_wake() {
     // Screen-on, unlock and key events may describe the same interaction.
@@ -288,6 +358,7 @@ const network=bus.listener('network.*',schedule);
 const power=bus.listener('unisoc.wifi-power',()=>{
     let next=external_power();
     if (owner && !leaving) arm(); // the battery may be low by now
+    if (left?.closed && plugged()) schedule();
     if (next===powered) return; // Fuel-gauge updates must not query hostapd.
     powered=next;cancel();schedule();
 });

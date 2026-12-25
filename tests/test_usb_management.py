@@ -537,6 +537,8 @@ class USBIntegration(unittest.TestCase):
         iface = (pkg / 'iface/90-unisoc-usb-host').read_text()
         self.assertIn('device-usb net-sync', net)
         self.assertIn('device-usb net-sync', iface)
+        # a client may be behind it: the sleep service looks again (openwrt/tests/wifi-sleep-left.sh)
+        self.assertIn("ubus send unisoc.wifi-power '{}'", net[net.index('*/bus/usb)'):net.index(';;')])
         for script in ('openwrt/build-rootfs.sh', 'tools/build-openwrt-tf-magisk.sh', 'tools/make-release.sh'):
             content = (TOP / script).read_text()
             self.assertIn('90-unisoc-usb-host', content)

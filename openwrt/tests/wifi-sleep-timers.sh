@@ -6,12 +6,13 @@ mkdir -p "$base/root/sys/class/power_supply/battery" "$base/root/proc/sys/kernel
 printf Battery > "$base/root/sys/class/power_supply/battery/type"
 printf timer-test > "$base/root/proc/sys/kernel/random/boot_id"
 ln -s /proc/uptime "$base/root/proc/uptime"
-sed 's/^const LEAVE=60000;/const LEAVE=5000;/' /policy/wifi-sleep > "$base/policy/wifi-sleep"
-grep -q '^const LEAVE=5000;' "$base/policy/wifi-sleep"
-cp /policy/wifi-sleep.uc /policy/wifi-sleep-input.uc "$base/policy/"
+sed 's/^const LEAVE=60000;/const LEAVE=5000;/; s/^const LEFT_WAIT=600, LEFT_WATCH=15,/const LEFT_WAIT=4, LEFT_WATCH=2,/' /policy/wifi-sleep > "$base/policy/wifi-sleep"
+grep -q '^const LEAVE=5000;' "$base/policy/wifi-sleep"; grep -q '^const LEFT_WAIT=4, LEFT_WATCH=2,' "$base/policy/wifi-sleep"
+cp /policy/wifi-sleep.uc /policy/wifi-sleep-input.uc /policy/left-behind.uc "$base/policy/"
 # Speed up only this private test copy. Production keeps the full minute.
 sed -i 's/now+delay\*60/now+delay*0.2/; s/since+delay\*60/since+delay*0.1/' "$base/policy/wifi-sleep.uc"
-printf '#!/bin/sh\necho off >> %s/off\n' "$base" > "$base/poweroff"; chmod +x "$base/poweroff"
+printf '#!/bin/sh\necho off >> %s/off\n' "$base" > "$base/poweroff"
+printf '#!/bin/sh\ngrep -q "tcp reset" "$2" && echo closed >> %s/nfts\ngrep -q opened "$2" || grep -q "tcp reset" "$2" || echo removed >> %s/nfts\n' "$base" "$base" > "$base/nft"; chmod +x "$base/poweroff" "$base/nft"
 cat > "$base/config/unisoc_modem" <<'EOF'
 config core main
  option wifi_sleep_minutes 5
@@ -24,7 +25,7 @@ config wifi-iface ap
  option device radio0
  option mode ap
 EOF
-export WIFI_SLEEP_ROOT="$base/root" WIFI_SLEEP_CONFIG="$base/config" WIFI_SLEEP_RUN="$base/run" WIFI_SLEEP_POWEROFF="$base/poweroff"
+export WIFI_SLEEP_ROOT="$base/root" WIFI_SLEEP_CONFIG="$base/config" WIFI_SLEEP_RUN="$base/run" WIFI_SLEEP_POWEROFF="$base/poweroff" WIFI_SLEEP_NFT="$base/nft" WIFI_SLEEP_ROUTES="$base/routes"
 ubusd > "$base/bus.log" 2>&1 & bus=$!
 trap 'kill ${daemon:-} ${fixture:-} "$bus" 2>/dev/null || true' EXIT
 sleep 1
@@ -98,5 +99,26 @@ wake
 check sleeping false
 sleep 6
 [ "$(wc -l < "$base/off")" = 2 ]
+# Connections left behind: with a way to the Internet from now on. Nothing but the clock closes them, asleep or not.
+[ ! -e "$base/nfts" ]
+ubus call unisoc.wifi-sleep set '{"minutes":0,"poweroff":0}' >/dev/null
+sleep 5
+check sleeping false   # asked for while the device was switching off
+ubus call fixture set '{"clients":1}' >/dev/null
+printf '[{"table":254,"type":1,"oif":"sipa_eth8"}]' > "$base/routes"
+sleep 1
+ubus call fixture set '{"clients":0}' >/dev/null
+sleep 5
+[ ! -e "$base/nfts" ]
+sleep 4
+[ "$(cat "$base/nfts")" = closed ]
+ubus call fixture set '{"clients":1}' >/dev/null
+ubus call unisoc.wifi-sleep set '{"minutes":5}' >/dev/null
+sleep 1
+[ "$(tail -n 1 "$base/nfts")" = removed ]
+ubus call fixture set '{"clients":0}' >/dev/null
+sleep 5
+check sleeping true
+[ "$(tail -n 1 "$base/nfts")" = closed ]
 cat "$base/daemon.log"
-echo 'PASS real uloop expiry after startup, wake, clients, settings and power cancellation; no deadline refresh'
+echo 'PASS real uloop expiry after startup, wake, clients, settings and power cancellation, and for connections left behind; no deadline refresh'

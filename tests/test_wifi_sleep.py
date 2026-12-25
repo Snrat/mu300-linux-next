@@ -69,6 +69,9 @@ class Service(unittest.TestCase):
     def test_the_device_switches_itself_off_in_standby(self):
         self.assertIn('PASS standby', self.run_in(script='wifi-sleep-native.sh', case='standby'))
 
+    def test_connections_of_departed_clients_are_closed(self):
+        self.assertIn('PASS left behind', self.run_in(script='wifi-sleep-native.sh', case='left'))
+
     def test_faults_concurrency_and_rpc(self):
         self.run_in(script='wifi-sleep-native.sh', case='faults')
 

@@ -1,5 +1,6 @@
 import * as p from '/policy/wifi-sleep.uc';
 import * as input from '/policy/wifi-sleep-input.uc';
+import * as left from '/policy/left-behind.uc';
 function check(ok,message){if(!ok)die(message+'\n');}
 check(p.minutes(null)==10 && p.minutes('')==10,'upgrade default');
 for(let n in [0,5,10,30,60,120])check(p.minutes(''+n)==n,'supported choice');
@@ -53,4 +54,17 @@ check(input.key_press(header+'\x01\x00\x74\x00\x01\x00\x00\x00'),'power press');
 check(!input.key_press(header+'\x01\x00\x72\x00\x01\x00\x00\x00'),'volume does not wake E5');
 check(!input.key_press(header+'\x01\x00\x74\x00\x00\x00\x00\x00'),'release');
 check(!input.key_press(header+'\x01\x00\x74\x00\x02\x00\x00\x00'),'repeat');
+// Connections left behind: which ways lead to the Internet, and rules that name nothing but those and the clients' side.
+function ways(...list){return join(' ',left.uplinks(map(list,r=>({table:254,type:1,...r}))));}
+check(ways({oif:'sipa_eth8'},{oif:'sipa_eth8',dst:'::/0',src:'2001:db8::/64'},{oif:'br-lan',dst:'192.168.77.0/24'})=='sipa_eth8','one device, both families');
+check(ways({oif:'wg0'},{oif:'wlan0',dst:'0.0.0.0/0'},{oif:'nikki',table:81})=='wg0 wlan0','a VPN and Wi-Fi as an uplink, not a proxy\'s own table');
+check(ways({oif:'lo',type:7},{oif:'tun0',dst:'0.0.0.0/1'},{oif:'x"; drop'},{oif:'a\nb'},{})=='','unreachable, no default route, not a device name');
+check(!length(left.uplinks(null)) && !length(left.clients(['lan'],null)),'nothing is known');
+let dump={interface:[{interface:'lan',l3_device:'br-lan'},{interface:'guest',l3_device:'br-guest'},{interface:'wan',l3_device:'sipa_eth8'},{interface:'off'}]};
+check(join(' ',left.clients(['guest','lan','lan','off'],dump))=='br-guest br-lan','the networks of the access points');
+let text=left.close(['sipa_eth8','wg0'],['br-lan'],true);
+check(index(text,'elements = { "sipa_eth8", "wg0" }')>0 && index(text,'elements = { "sipa_eth8" timeout 60s, "wg0" timeout 60s }')>0 && index(text,'iifname != { "br-lan" }')>0,'all of them named');
+check(index(left.close(['a'],['b'],false),'timeout 60s')<0 && index(left.close(['a'],[],true),'hook forward')<0,'UDP left alone; no clients\' side');
+check(index(left.watch,left.remove)==0 && index(left.watch,'reject')<0 && index(text,'delete')<0,'watching replaces what is there and closes nothing; closing keeps what was noted');
+check(!match(left.watch+text,/mihomo|nikki|sing-box|xray|clash|passwall|mark/),'no program is known by name, no mark is used');
 print('PASS pure Wi-Fi sleep choices, all BSS / relay / manual-off rules, 50000 transitions and power-only decoding\n');
