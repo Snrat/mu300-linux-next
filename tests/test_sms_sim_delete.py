@@ -1047,6 +1047,7 @@ class DeleteConversation(SimPool):
 
     def test_deleted_by_another_call_while_waiting_is_gone(self):
         # the page got no answer, says the device may still be at it, and the user asks again
+        self.stub('sleep', f'exec {shutil.which("sleep")} "$@"')     # the wait for the lock counts its sleeps
         for shell in self.each_shell():
             for gone in (['hello'], ['hello', '中文短信测试']):
                 with self.subTest(gone=gone):
