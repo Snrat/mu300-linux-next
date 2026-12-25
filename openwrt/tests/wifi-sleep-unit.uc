@@ -66,5 +66,7 @@ let text=left.close(['sipa_eth8','wg0'],['br-lan'],true);
 check(index(text,'elements = { "sipa_eth8", "wg0" }')>0 && index(text,'elements = { "sipa_eth8" timeout 60s, "wg0" timeout 60s }')>0 && index(text,'iifname != { "br-lan" }')>0,'all of them named');
 check(index(left.close(['a'],['b'],false),'timeout 60s')<0 && index(left.close(['a'],[],true),'hook forward')<0,'UDP left alone; no clients\' side');
 check(index(left.watch,left.remove)==0 && index(left.watch,'reject')<0 && index(text,'delete')<0,'watching replaces what is there and closes nothing; closing keeps what was noted');
+check(index(text,'ct direction reply accept\n\t\ttcp sport < 32768 accept\n\t\tmeta l4proto tcp reject')>0,'services that answer outside are left alone');
+check(index(left.watch,'timeout 5m')>0 && index(left.watch,'ip length . tcp doff { 40 . 5,')>0 && index(left.watch,'ip6 length . tcp doff { 20 . 5,')>0 && index(left.watch,'80 . 15 }')>0,'bare keep-alives do not count as use');
 check(!match(left.watch+text,/mihomo|nikki|sing-box|xray|clash|passwall|mark/),'no program is known by name, no mark is used');
 print('PASS pure Wi-Fi sleep choices, all BSS / relay / manual-off rules, 50000 transitions and power-only decoding\n');

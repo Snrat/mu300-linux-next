@@ -25,7 +25,7 @@ config wifi-iface ap
  option device radio0
  option mode ap
 EOF
-export WIFI_SLEEP_ROOT="$base/root" WIFI_SLEEP_CONFIG="$base/config" WIFI_SLEEP_RUN="$base/run" WIFI_SLEEP_POWEROFF="$base/poweroff" WIFI_SLEEP_NFT="$base/nft" WIFI_SLEEP_ROUTES="$base/routes"
+export WIFI_SLEEP_ROOT="$base/root" WIFI_SLEEP_CONFIG="$base/config" WIFI_SLEEP_RUN="$base/run" WIFI_SLEEP_POWEROFF="$base/poweroff" WIFI_SLEEP_NFT="$base/nft" WIFI_SLEEP_ROUTES="$base/routes" WIFI_SLEEP_NTPD=/bin/false
 ubusd > "$base/bus.log" 2>&1 & bus=$!
 trap 'kill ${daemon:-} ${fixture:-} "$bus" 2>/dev/null || true' EXIT
 sleep 1

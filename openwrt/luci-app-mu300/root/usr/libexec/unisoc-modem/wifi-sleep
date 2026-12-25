@@ -63,6 +63,9 @@ const NFT=getenv('WIFI_SLEEP_NFT') || 'nft', ROUTES=getenv('WIFI_SLEEP_ROUTES'),
 // Seconds, the second one longer than the SMS forwarder tries; and the bytes a second that somebody still wants.
 const LEFT_WAIT=600, LEFT_WATCH=15, LEFT_BUSY=8192;
 let left=null, left_timer;
+// The time service asks each of its eight servers by itself and wakes the modem for every one. The clock runs on
+// without it. The file says that it was running and was stopped here.
+const NTPD=getenv('WIFI_SLEEP_NTPD') || '/etc/init.d/sysntpd', NTPD_STOPPED=RUN+'/sysntpd-stopped';
 function now() { return +split(read('/proc/uptime'),' ')[0]; }
 function external_power() {
     let supplies=[], source=false;
@@ -202,7 +205,17 @@ function nft(text) {return fs.writefile(LEFT_RULES,text) && system([NFT,'-f',LEF
 function left_unload() {
     if (fs.stat(LEFT_RULES) && nft(left_behind.remove)) fs.unlink(LEFT_RULES);
 }
-function left_drop() {left_timer?.cancel();left_timer=null;left=null;left_unload();}
+let clock_starting, ending=false;
+function clock_stop() {
+    if (!clock_starting && system([NTPD,'running'],10000)===0 && fs.writefile(NTPD_STOPPED,'1\n')) system([NTPD,'stop'],10000);
+}
+function clock_start() { // not waited for, the hotspot comes first; but by a service that ends
+    if (clock_starting || !fs.stat(NTPD_STOPPED)) return;
+    let started=code=>{clock_starting=null;if (code===0) fs.unlink(NTPD_STOPPED);};
+    if (ending) return started(system([NTPD,'start'],8000));
+    clock_starting=uloop.process(NTPD,['start'],{PATH:'/usr/sbin:/usr/bin:/sbin:/bin'},started);
+}
+function left_drop() {left_timer?.cancel();left_timer=null;left=null;left_unload();clock_start();}
 function uplinks() {
     if (ROUTES) return left_behind.uplinks(json(fs.readfile(ROUTES) || '[]'));
     let rtnl=require('rtnl'), routes=[];
@@ -229,7 +242,10 @@ function left_step() {
     left.seen=null;
     if (seen && sprintf('%J',devices)==sprintf('%J',seen.devices) && moved(devices)-seen.bytes<=LEFT_BUSY*(now()-seen.since)) {
         done=left_close(devices);
-        if (done) warn('wifi-sleep: nobody is here: connections left behind on '+join(', ',devices)+' are closed\n');
+        if (done) {
+            clock_stop();
+            warn('wifi-sleep: nobody is here: connections left behind on '+join(', ',devices)+' are closed\n');
+        }
     } else if (!seen && length(devices)) {
         done=nft(left_behind.watch) ? null : false;
         left.seen={devices,bytes:moved(devices),since:now()};left.at=now()+LEFT_WATCH;
@@ -237,8 +253,8 @@ function left_step() {
     if (done===false) {warn('wifi-sleep: nft did not take the rules for connections left behind\n');left_unload();}
     return done!=null;
 }
-// Runs with every refresh. Closes them once: when the hotspot falls asleep, at the latest after ten minutes without
-// anybody. Not while a USB network adapter, Bluetooth or an update is at work, nor while something still moves data:
+// Runs with every refresh. Closes them and stops the time service when the hotspot falls asleep, at the latest after ten
+// minutes without anybody. Not while a USB network adapter, Bluetooth or an update is at work, nor while something still moves data:
 // then after another ten minutes.
 function left_check() {
     left_timer?.cancel();left_timer=null;
@@ -367,8 +383,8 @@ const key=bus.listener('unisoc.wifi-wake',request_wake);
 const panel=bus.listener('u30pro.panel.request',(event,msg)=>{if(msg?.request=='wifi_wake')request_wake();});
 const input_keys=input.attach(bus,request_wake,ROOT);
 const hup=uloop.signal(1,schedule);
-const term=uloop.signal(15,()=>{wake();uloop.end();});
-const intr=uloop.signal(2,()=>{wake();uloop.end();});
+const end=()=>{ending=true;wake();uloop.end();};
+const term=uloop.signal(15,end), intr=uloop.signal(2,end);
 try {owner=json(fs.readfile(RUN+'/sleep.json') || 'null');} catch(e) {owner=null;}
 if (owner?.boot!=boot || type(owner?.radios)!='array') owner=null;
 // Recover only this boot's owned transient down after a daemon crash/update.

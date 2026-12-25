@@ -15,6 +15,8 @@ printf '[%s]' "$cellular" > "$base/routes"; bytes 5000
 printf '{"interface":[{"interface":"lan","up":true,"l3_device":"br-lan"},{"interface":"wan","up":true,"l3_device":"sipa_eth8"}]}' > "$base/dump"
 ucode /tests/wifi-sleep-interfaces.uc "$base/dump" > "$base/interfaces.log" 2>&1 & interfaces=$!; sleep 1
 printf ' option network lan\n' >> "$base/config/wireless"
+clock() { [ ! -e "$base/ntpd-log" ] || tr '\n' ' ' < "$base/ntpd-log"; rm -f "$base/ntpd-log"; }
+touch "$base/ntpd-runs"
 rules="$base/run/left-behind.nft"; usb="$root/sys/bus/usb/devices/1-1"
 ubus call unisoc.wifi-sleep set '{"poweroff":0,"low":false}' >/dev/null
 
@@ -24,12 +26,12 @@ bytes 9000; at 1315; same '14 seconds' "$(given)" w
 at 1317; same '16 seconds' "$(given)" wc; test -s "$rules"
 grep -q 'elements = { "sipa_eth8" }' "$base/rules.1"; grep -q '"sipa_eth8" timeout 60s' "$base/rules.1"; grep -q 'iifname != { "br-lan" } oifname != { "br-lan" } accept' "$base/rules.1"
 same 'the log' "$(tail -n 1 "$base/daemon.log")" 'wifi-sleep: nobody is here: connections left behind on sipa_eth8 are closed'
-at 9000; same 'once' "$(given)" wc
+at 9000; same 'once' "$(given)" wc; same 'the time service' "$(clock)" 'stop '
 # A key: the rules are gone before the hotspot is back.
-key; check sleeping false; same 'a key' "$(given)" wcr; [ ! -e "$rules" ]
+key; check sleeping false; same 'a key' "$(given)" wcr; [ ! -e "$rules" ]; refresh; sleep 1; same 'and the time, once' "$(clock)" 'start '; [ ! -e "$base/run/sysntpd-stopped" ]
 
 # Somebody's data is still moving: not now, and again after ten minutes.
-anew; at 9302; check sleeping true; bytes 200000; at 9318; same 'a transfer' "$(given)" wr; [ ! -e "$rules" ]
+anew; at 9302; check sleeping true; bytes 200000; at 9318; same 'a transfer' "$(given)" wr; [ ! -e "$rules" ]; same 'needs the time' "$(clock)" ''
 at 9917; same 'still waiting' "$(given)" wr; at 9919; bytes 210000; at 9935; same 'the transfer is over' "$(given)" wrwc
 # Input power ends it, whoever wakes the hotspot.
 mkdir -p "$root/sys/class/power_supply/usb"; printf USB > "$root/sys/class/power_supply/usb/type"; printf 1 > "$root/sys/class/power_supply/usb/online"
@@ -54,8 +56,8 @@ printf '[%s]' "$cellular" > "$base/routes"
 # A hotspot that never sleeps, one that sleeps later than that, and one switched off by hand: ten minutes.
 key; ubus call unisoc.wifi-sleep set '{"minutes":0}' >/dev/null; sleep 1; clients 1; anew
 at 30000; same 'a client' "$(given)" ''; clients 0; at 30599; same 'almost' "$(given)" ''
-at 30601; at 30617; check sleeping false; check state idle; same 'never sleeps' "$(given)" wc
-clients 1; same 'a client is back' "$(given)" wcr; clients 0; at 30900; clients 1; clients 0; at 31300; at 31320; same 'the wait starts anew' "$(given)" wcr
+at 30601; at 30617; check sleeping false; check state idle; same 'never sleeps' "$(given)" wc; clock >/dev/null
+clients 1; same 'a client is back' "$(given)" wcr; same 'with the time' "$(clock)" 'start '; clients 0; at 30900; clients 1; clients 0; at 31300; at 31320; same 'the wait starts anew' "$(given)" wcr
 clients 1; anew; ubus call unisoc.wifi-sleep set '{"minutes":60}' >/dev/null; sleep 1; clients 0
 at 31921; at 31937; check sleeping false; same 'before it sleeps' "$(given)" wc; at 34921; check sleeping true; same 'and not again' "$(given)" wc
 key; clients 1; anew; printf " option disabled 1\n" >> "$base/config/wireless"
@@ -63,10 +65,12 @@ ubus call network.wireless down '{"device":"radio0"}' >/dev/null; ubus call unis
 at 35522; at 35538; same 'switched off by hand' "$(given)" wc
 sed -i '/option disabled/d' "$base/config/wireless"; ubus call network.wireless up '{"device":"radio0"}' >/dev/null; ubus call unisoc.wifi-sleep manual '{}' >/dev/null; sleep 1
 same 'switched on again' "$(given)" wcr; clients 0
+# A time service that does not run (the user switched it off) is left alone.
+sleep 2; rm "$base/ntpd-runs"; clock >/dev/null
 # A device that forwards messages keeps its UDP, too.
 ubus call unisoc.wifi-sleep set '{"minutes":5}' >/dev/null; sleep 1; anew
 mkdir -p "$root/etc/unisoc-modem/forward"; printf '{"enabled":1}' > "$root/etc/unisoc-modem/forward/config.json"
-at 35839; check sleeping true; at 35855; same 'forwarding' "$(given)" wc; ! grep -q 'timeout 60s' "$base/rules.1"; rm -r "$root/etc/unisoc-modem"
+at 35839; check sleeping true; at 35855; same 'forwarding' "$(given)" wc; same 'no time service' "$(clock)" ''; ! grep -q 'timeout 60s' "$base/rules.1"; rm -r "$root/etc/unisoc-modem"
 
 # nft refuses: said once, nothing else changes, and what may be left of it is removed later on.
 key; anew; touch "$base/nft-fails"
@@ -74,9 +78,9 @@ at 36156; check sleeping true; at 36172; at 37000; same 'nft fails' "$(given)" w
 same 'and is told' "$(tail -n 1 "$base/daemon.log")" 'wifi-sleep: nft did not take the rules for connections left behind'
 rm "$base/nft-fails"; key; same 'removed after all' "$(given)" wrr; [ ! -e "$rules" ]
 # A service that died leaves them to the next one; stopping removes them.
-anew; at 37301; at 37317; same 'before the crash' "$(given)" wc
-kill -9 "$daemon"; wait "$daemon" 2>/dev/null || true; start; same 'after the crash' "$(given)" wcr; [ ! -e "$rules" ]
+touch "$base/ntpd-runs"; anew; at 37301; at 37317; same 'before the crash' "$(given)" wc; same 'stopped before it' "$(clock)" 'stop '
+kill -9 "$daemon"; wait "$daemon" 2>/dev/null || true; start; same 'after the crash' "$(given)" wcr; [ ! -e "$rules" ]; same 'and started after it' "$(clock)" 'start '
 at 37618; at 37634; same 'again' "$(given)" wcrwc
-kill "$daemon"; wait "$daemon"; daemon=; same 'stopped' "$(given)" wcrwcr
+clock >/dev/null; kill "$daemon"; wait "$daemon"; daemon=; same 'stopped' "$(given)" wcrwcr; same 'the time goes on' "$(clock)" 'start '; [ ! -e "$base/run/sysntpd-stopped" ]
 kill "$interfaces"
-echo 'PASS left behind: asleep, never asleep, off by hand, transfers, adapters, two uplinks, offline, forwarding, failures and restarts'
+echo 'PASS left behind: asleep, never asleep, off by hand, transfers, adapters, two uplinks, offline, forwarding, the time service, failures and restarts'

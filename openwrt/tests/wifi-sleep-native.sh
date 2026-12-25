@@ -19,7 +19,9 @@ config wifi-iface ap
  option key preserved-password
 EOF
 # the service switches this container's stand-in off, never the machine, and leaves its firewall alone
-export WIFI_SLEEP_ROOT="$base/root" WIFI_SLEEP_CONFIG="$base/config" WIFI_SLEEP_RUN="$base/run" WIFI_SLEEP_POWEROFF="$base/poweroff" WIFI_SLEEP_NFT="$base/nft" WIFI_SLEEP_ROUTES="$base/routes"
+export WIFI_SLEEP_ROOT="$base/root" WIFI_SLEEP_CONFIG="$base/config" WIFI_SLEEP_RUN="$base/run" WIFI_SLEEP_POWEROFF="$base/poweroff" WIFI_SLEEP_NFT="$base/nft" WIFI_SLEEP_ROUTES="$base/routes" WIFI_SLEEP_NTPD="$base/ntpd"
+# a time service that says what it was told and whether it runs; its start takes a while
+printf '#!/bin/sh\n[ "$1" != running ] || exec test -e %s/ntpd-runs\necho "$1" >> %s/ntpd-log\n[ "$1" = start ] && sleep 1 && touch %s/ntpd-runs || rm -f %s/ntpd-runs\n' "$base" "$base" "$base" "$base" > "$base/ntpd"; chmod +x "$base/ntpd"
 ubusd > "$base/bus.log" 2>&1 & bus=$!
 trap 'kill ${daemon:-} ${fixture:-} "$bus" 2>/dev/null || true' EXIT
 sleep 1

@@ -3,7 +3,8 @@
 // With nobody on the hotspot a proxy, a VPN or a server far away still goes on with the connections the clients had.
 // They carry nothing, but their keep-alives come more often than the modem falls asleep. No program is known by name
 // here: once these rules are in place, whoever speaks on an older connection over an uplink is told that it is closed.
-// Newer connections, and those somebody opened to the device from outside, are left alone.
+// Newer connections are left alone for as long as they carry something, and those somebody opened to the device from
+// outside always.
 export const table = 'mu300_left_behind';
 export const remove = `table inet ${table} {\n}\ndelete table inet ${table}\n`;
 
@@ -22,17 +23,27 @@ export function clients(networks, dump) {
     return names(map(filter(dump?.interface || [], i => i.interface in networks), i => i.l3_device));
 };
 
+// A packet that only says that its sender is still there: the headers and nothing after them.
+function bare(field, header) {
+    let sizes = [];
+    for (let words = 5; words <= 15; words++) push(sizes, `${header + 4 * words} . ${words}`);
+    return `${field} length . tcp doff { ${join(', ', sizes)} }`;
+}
+const BARE = [bare('ip', 20), bare('ip6', 0)];
+
 // First only the connections opened from now on are noted, so that none of them is in the middle of something when the
-// older ones are closed. An entry stays for longer than conntrack keeps a silent connection (two hours, for UDP three
-// minutes), but not for ever: neither days of standby nor a program that asks a thousand peers may fill the set.
-const noted = `ct state new meta l4proto udp add @newer { ct id timeout 5m } accept
-		ct state new add @newer { ct id }`;
+// older ones are closed. An entry lasts for five minutes after the last data in either direction, bare keep-alives do
+// not count: a proxy that looks up one name with nobody here would otherwise keep that connection, and the modem, awake
+// for good. A TCP connection is new with its first packet only: one that conntrack forgot when the uplink came back with
+// another address is an old one.
+const opens = 'tcp flags & (fin | syn | rst | ack) == syn', noted = `ct state new meta l4proto udp add @newer { ct id }
+		${opens} add @newer { ct id }`;
 export const watch = `${remove}table inet ${table} {
 	set newer {
 		typeof ct id
 		size 65535
 		flags dynamic,timeout
-		timeout 3h
+		timeout 5m
 	}
 	chain opened {
 		type filter hook output priority filter + 9; policy accept;
@@ -42,6 +53,12 @@ export const watch = `${remove}table inet ${table} {
 		type filter hook forward priority filter + 9; policy accept;
 		${noted}
 	}
+	chain heard {
+		type filter hook input priority filter - 10; policy accept;
+		meta l4proto != tcp accept
+		${join('\n\t\t', map(BARE, b => b + ' accept'))}
+		ct id @newer update @newer { ct id }
+	}
 }
 `;
 
@@ -49,13 +66,16 @@ export const watch = `${remove}table inet ${table} {
 //   sent     the device's own programs: a reset for TCP, also for one that only listens, when it acknowledges what
 //            arrives. The server's next packet then finds no connection and is reset as well. UDP has no reset, so with
 //            HOLD it stays here for a minute: a QUIC tunnel gives up after half of that, WireGuard goes on afterwards.
+//            A service that answers somebody outside has a low port, also when conntrack has forgotten who began.
 //   through  a client's own connection, without a proxy: the server is told, the client is gone
 export function close(uplinks, clients, hold) {
-    let known = `ct state != established accept
+    let known = `ct state != { new, established } accept
+		ct state new meta l4proto != tcp accept
+		${opens} accept
+		tcp flags & rst == rst accept
 		ct status expected accept
-		ct id @newer meta l4proto udp update @newer { ct id timeout 5m } accept
-		ct id @newer update @newer { ct id } accept
-		tcp flags & rst == rst accept`;
+		${join('\n\t\t', map(BARE, b => `ct id @newer ${b} accept`))}
+		ct id @newer update @newer { ct id } accept`;
     return `table inet ${table} {
 	set uplink {
 		type ifname
@@ -70,6 +90,7 @@ export function close(uplinks, clients, hold) {
 		oifname != @uplink accept
 		${known}
 		ct direction reply accept
+		tcp sport < 32768 accept
 		meta l4proto tcp reject with tcp reset
 		oifname @hold meta l4proto udp drop
 	}
