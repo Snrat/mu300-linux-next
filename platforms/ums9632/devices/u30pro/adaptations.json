@@ -231,8 +231,8 @@
   },
   "kernel/ums9632/overlay/drivers/unisoc_platform/aic8800/aic8800_fdrv/aicwf_sdio.c": {
     "source_sha256": "e8fdab7cc2c01bf61ec5ebd81780503758b6c95c74087f38f259a2b8b49dfb25",
-    "sha256": "0a1051d36f4caf75ff6350b85d58256af7d859da9ae3be65c693e171f32ba7bf",
-    "reason": "Adapt the AIC aggregate-writer idea from 33333s/U30pro-openwrt ff4f4906e755b7e9286c2963d9f27e11b2dadccb to per-device bounded queues, byte-accurate pool protection, ordered command/credit barriers and cancellable lifecycle. Reuse the reserved pool with two extra buffers, block sleep while writes are pending and join owners before freeing. Add atomic SDIO timing/error counters. Preserve existing 204.8 MHz clocks, CPU policy, thermal control, firmware and modem ownership; no QoS boost, affinity pinning or new recovery resets. Backport 08bda84b05889068490655f8e93d6aa649aba95e with per-host activity-triggered tuning, no idle timer, synchronized suspend/remove, bounded scan and complete DLL/DMA rollback. Retune after successful card timing setup; retry only non-destructive credit reads with restored core CRC policy, abort CRC-failed FIFO transfers without replaying partial data. Keep 204.8 MHz, local TX pipeline and dynamic storage/boot contracts. Use the Linux 6.18 timer APIs with the existing synchronization."
+    "sha256": "7064358188e90e25093540a93bbb2890910b180bf8e29d83a9523838f328f2c9",
+    "reason": "Adapt the AIC aggregate-writer idea from 33333s/U30pro-openwrt ff4f4906e755b7e9286c2963d9f27e11b2dadccb to per-device bounded queues, byte-accurate pool protection, ordered command/credit barriers and cancellable lifecycle. Reuse the reserved pool with two extra buffers, block sleep while writes are pending and join owners before freeing. Add atomic SDIO timing/error counters. Preserve existing 204.8 MHz clocks, CPU policy, thermal control, firmware and modem ownership; no QoS boost, affinity pinning or new recovery resets. Backport 08bda84b05889068490655f8e93d6aa649aba95e with per-host activity-triggered tuning, no idle timer, synchronized suspend/remove, bounded scan and complete DLL/DMA rollback. Retune after successful card timing setup; retry only non-destructive credit reads with restored core CRC policy, abort CRC-failed FIFO transfers without replaying partial data. Keep 204.8 MHz, local TX pipeline and dynamic storage/boot contracts. Use the Linux 6.18 timer APIs with the existing synchronization. 2026-12-26: After kanoqwq/u30pro_openwrt cca66edce: the chip counts as awake only once it has confirmed it, nothing is sent before that, and it stays awake while a command waits for its answer. Added here: the send thread repeats a missed request a few times before it leaves the queue for the next occasion."
   },
   "kernel/ums9632/overlay/drivers/unisoc_platform/aic8800/aic8800_fdrv/aicwf_sdio.h": {
     "source_sha256": "da33be0244d3accb9868a13c3c3f07e0ed4767587f1d087e73db77f4fde8bc3b",
@@ -251,8 +251,8 @@
   },
   "kernel/ums9632/overlay/drivers/unisoc_platform/aic8800/aic8800_bsp/aicsdio.c": {
     "source_sha256": "656a5b34ca03de7826836ff1a4e69f3bd7bd65b4cbd84f5dea88d5196adee6d7",
-    "sha256": "5f3dc04f68a3527215047422388586ec691504baa7930bf8df31271731b87cbf",
-    "reason": "Backport 08bda84b05889068490655f8e93d6aa649aba95e with per-host activity-triggered tuning, no idle timer, synchronized suspend/remove, bounded scan and complete DLL/DMA rollback. Retune after successful card timing setup; retry only non-destructive credit reads with restored core CRC policy, abort CRC-failed FIFO transfers without replaying partial data. Keep 204.8 MHz, local TX pipeline and dynamic storage/boot contracts. Use the Linux 6.18 timer APIs with the existing synchronization. 2026-12-25: After a failed upload the bus thread leaves the powered off chip alone."
+    "sha256": "231a461346356362f7112f1ed61fef416646752a3045cc452e3be9932c044ebf",
+    "reason": "Backport 08bda84b05889068490655f8e93d6aa649aba95e with per-host activity-triggered tuning, no idle timer, synchronized suspend/remove, bounded scan and complete DLL/DMA rollback. Retune after successful card timing setup; retry only non-destructive credit reads with restored core CRC policy, abort CRC-failed FIFO transfers without replaying partial data. Keep 204.8 MHz, local TX pipeline and dynamic storage/boot contracts. Use the Linux 6.18 timer APIs with the existing synchronization. 2026-12-25: After a failed upload the bus thread leaves the powered off chip alone. 2026-12-26: A comment says why the loader goes on without a confirmed wake."
   },
   "kernel/ums9632/overlay/drivers/unisoc_platform/net/sipa_v3/sipa_priv.h": {
     "source_sha256": "170e0e051abc46288fd2825d334e3c75f7872576f469675d46677d1276f6c48b",
@@ -306,8 +306,8 @@
   },
   "kernel/ums9632/overlay/drivers/unisoc_platform/aic8800/aic8800_fdrv/rwnx_msg_tx.c": {
     "source_sha256": "030b20b74960e5b38fa8ddb9e0ba16c65e4b820b9a4278d8ad7b669404155e0b",
-    "sha256": "fc881f5ef29497fb1626dff95e0ba497371cf3c6e69908700a1f84ecf469e37e",
-    "reason": "Preserve the peer VHT Operating Mode Notification byte in ME_STA_ADD_REQ. The old code passed opmode_notif_used (boolean), coercing any supplied mode to 0x01 (40 MHz, one RX spatial stream). Keep the existing presence flag and all actual peer limits. Shared by U30 Pro and F50 Pro; no device or firmware-version gates. 2026-12-25: rwnx_send_msg() owns the message on every path (refused, no slot, sent without an answer to wait for); the calibration buffer of the previous start is freed."
+    "sha256": "ebbd95abd54483506688dcfb010bba5b07f646abd127fcee1bb8e6f967113dc3",
+    "reason": "Preserve the peer VHT Operating Mode Notification byte in ME_STA_ADD_REQ. The old code passed opmode_notif_used (boolean), coercing any supplied mode to 0x01 (40 MHz, one RX spatial stream). Keep the existing presence flag and all actual peer limits. Shared by U30 Pro and F50 Pro; no device or firmware-version gates. 2026-12-25: rwnx_send_msg() owns the message on every path (refused, no slot, sent without an answer to wait for); the calibration buffer of the previous start is freed. 2026-12-26: A scan that fails before it is sent frees its messages, and an interface that the firmware never confirmed is not taken for one."
   },
   "kernel/ums9632/overlay/drivers/unisoc_platform/net/sipa_v3/sipa_dummy.c": {
     "source_sha256": "83c80370117d33dd3340bfbdaa7f5aaf5aa1ce8442b09aebf772f69651b6e6f2",
@@ -396,8 +396,8 @@
   },
   "kernel/ums9632/overlay/drivers/unisoc_platform/aic8800/aic8800_fdrv/rwnx_main.c": {
     "source_sha256": "d1627dded9bad9ac35a69489c628d1c978aaad1d8151ac2d7d213cc6f0780b24",
-    "sha256": "9598e7cae421f3729c06dc710bf2b250a2d3631573d3ba99ebc1c9f5064e8539",
-    "reason": "Use Linux 6.18 cfg80211 callbacks while preserving the single-radio driver and timer behavior. 2026-12-25: A command that the firmware never answers no longer passes for a start: open, the hotspot's start and a joining client fail, and with no interface up the chip is powered off so that the next start is clean. Each client has its own byte and packet counters in the station list, also when it leaves; the list is read under its lock and works in client mode. Per-client counters after kanoqwq/u30pro_openwrt#25 (HLenu), rewritten."
+    "sha256": "29a00d977ff96fba985dda4519f24740a85072f3fb2e6a1b43f0c11ae35b8221",
+    "reason": "Use Linux 6.18 cfg80211 callbacks while preserving the single-radio driver and timer behavior. 2026-12-25: A command that the firmware never answers no longer passes for a start: open, the hotspot's start and a joining client fail, and with no interface up the chip is powered off so that the next start is clean. Each client has its own byte and packet counters in the station list, also when it leaves; the list is read under its lock and works in client mode. Per-client counters after kanoqwq/u30pro_openwrt#25 (HLenu), rewritten. 2026-12-26: A refused scan, and one that a dead firmware will never end, fails and leaves neither its request, which cfg80211 frees, nor the scanning state behind."
   },
   "kernel/ums9632/overlay/drivers/unisoc_platform/aic8800/aic8800_fdrv/rwnx_rx.c": {
     "source_sha256": "d94b43e1a5ab14cbe1f8728857ba99184e1b71d75c3ae51e7dc9bdafb5be0139",

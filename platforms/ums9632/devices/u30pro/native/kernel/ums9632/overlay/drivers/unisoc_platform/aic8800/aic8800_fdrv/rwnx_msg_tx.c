@@ -3562,7 +3562,7 @@ int rwnx_send_scanu_req(struct rwnx_hw *rwnx_hw, struct rwnx_vif *rwnx_vif,
 {
 	struct scanu_start_req *req = NULL;
 	struct scanu_vendor_ie_req *ie_req = NULL;
-	struct mm_add_if_cfm add_if_cfm;
+	struct mm_add_if_cfm add_if_cfm = { .status = CO_FAIL };	/* until the firmware answers */
 	int i;
 	uint8_t chan_flags = 0;
 	int err;
@@ -3612,7 +3612,8 @@ int rwnx_send_scanu_req(struct rwnx_hw *rwnx_hw, struct rwnx_vif *rwnx_vif,
 				   goto error;
 
 				if (add_if_cfm.status != 0) {
-					return -EIO;
+					err = -EIO;
+					goto error;
 				}
 
 				/* Save the index retrieved from LMAC */
@@ -3645,8 +3646,10 @@ int rwnx_send_scanu_req(struct rwnx_hw *rwnx_hw, struct rwnx_vif *rwnx_vif,
 		#else
 		ie_req = rwnx_msg_zalloc(SCANU_VENDOR_IE_REQ, TASK_SCANU, DRV_TASK_ID,
 							  sizeof(struct scanu_vendor_ie_req));
-		if (!ie_req)
-			return -ENOMEM;
+		if (!ie_req) {
+			err = -ENOMEM;
+			goto error;
+		}
 
 		ie_req->add_ie_len = param->ie_len;
 		ie_req->vif_idx = rwnx_vif->vif_index;
@@ -3689,7 +3692,7 @@ error:
 		rwnx_msg_free(rwnx_hw, req);
 	if (ie_req != NULL)
 		rwnx_msg_free(rwnx_hw, ie_req);
-	return -ENOMEM;
+	return err;
 }
 
 int rwnx_send_scanu_cancel_req(struct rwnx_hw *rwnx_hw, struct scan_cancel_cfm *cfm)

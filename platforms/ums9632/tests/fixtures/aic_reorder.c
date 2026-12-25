@@ -200,10 +200,11 @@ CASE(aggregated)
 {
 	u8 b[2048]; unsigned n;
 	n = sub(b, 0, 101, 101, 1, 1); n = sub(b, n, 60, 60, 2, 0); rx_in(frame(A, FAR, 1, QOS | REORD | AMSDU, b, n)); IS(ngot, 2, "two in one"); IS(got[0].len, 107, "the first"); IS(got[1].len, 66, "the second"); IS(got[1].mark, 2, "its content");
-	n = sub(b, 0, 101, 101, 3, 0) + 2; memset(b + n - 2, 0, 2); rx_in(frame(A, FAR, 2, QOS | REORD | AMSDU, b, n)); IS(ngot, 3, "the last part with half of its padding: once");
-	n = sub(b, 0, 40, 0, 4, 1); rx_in(frame(A, FAR, 3, QOS | REORD | AMSDU, b, n)); IS(ngot, 3, "a part that says it is empty");
-	n = sub(b, 0, 40, 5, 4, 1); rx_in(frame(A, FAR, 4, QOS | REORD | AMSDU, b, n)); IS(ngot, 3, "or shorter than its own header");
-	n = sub(b, 0, 40, 4000, 4, 1); rx_in(frame(A, FAR, 5, QOS | REORD | AMSDU, b, n)); IS(ngot, 3, "or longer than the frame"); end();
+	n = sub(b, 0, 101, 101, 3, 0) + 2; memset(b + n - 2, 0, 2); rx_in(frame(A, FAR, 2, QOS | REORD | AMSDU, b, n)); IS(ngot, 3, "the last part with more than its padding: once");
+	for (int pad = 1; pad < 3; pad++) { n = sub(b, 0, 99, 99, 3, 0) + pad; memset(b + n - pad, 0, pad); rx_in(frame(A, FAR, 2 + pad, QOS | REORD | AMSDU, b, n)); IS(ngot, 3 + pad, "the last part with less than its padding: once"); IS(got[2 + pad].len, 105, "all of it"); }
+	n = sub(b, 0, 40, 0, 4, 1); rx_in(frame(A, FAR, 5, QOS | REORD | AMSDU, b, n)); IS(ngot, 5, "a part that says it is empty");
+	n = sub(b, 0, 40, 5, 4, 1); rx_in(frame(A, FAR, 6, QOS | REORD | AMSDU, b, n)); IS(ngot, 5, "or shorter than its own header");
+	n = sub(b, 0, 40, 4000, 4, 1); rx_in(frame(A, FAR, 7, QOS | REORD | AMSDU, b, n)); IS(ngot, 5, "or longer than the frame"); end();
 }
 CASE(aggregated_fragments)	/* which cannot be: from a client that wants to break something */
 {

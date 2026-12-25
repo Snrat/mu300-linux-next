@@ -149,6 +149,7 @@ GitHub 的 Contributors 侧栏只统计默认分支上的提交作者，而且�
 | `29d1bf86c` 长短信各段经不同短信中心送达时也能合并 | kanoqwq/u30pro_openwrt#28（未合并 PR）的问题和测试，分组和旧分段的处理是改写 | @raywang5800（提交内 Co-authored-by） |
 | `2bd0b1778`、`a796464c9`、`1f02cf274` 短信页删除整个会话，刷新不改动用户正在做的事 | kanoqwq/u30pro_openwrt `ab4e2358`，改为设备成批删除 | @kanoqwq（提交内 Co-authored-by） |
 | `6d49bd60b` 流量页一次读取失败后保留上次的数据 | kanoqwq/u30pro_openwrt `fac29204` 的页面部分，改写 | @kanoqwq（提交内 Co-authored-by） |
+| `aaebae80d` Pro 机型 Wi-Fi：芯片确认唤醒后才发送，命令等回应时不休眠 | kanoqwq/u30pro_openwrt `cca66edce` 的这一部分，重复唤醒请求是本仓库加的；同一提交里的扫描修复是本仓库的 | @kanoqwq（提交内 Co-authored-by） |
 
 `5f9a199a`（WiFi 驱动不打印密码）取自上游 `9dbe5893`、`5a21c666`，这两个提交本来就是 Snrat 的。
 
