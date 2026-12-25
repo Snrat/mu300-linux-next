@@ -145,6 +145,7 @@ GitHub 的 Contributors 侧栏只统计默认分支上的提交作者，而且�
 | `6abfafef8` 看板页脚的设计者署名 | dikeckaan/mu300-linux#618，仓库链接改为本项目 | @kanoqwq（提交内 Co-authored-by） |
 | `f469ab57b` Pro 机型 Wi-Fi 的每台设备流量计数 | kanoqwq/u30pro_openwrt#25（未合并 PR）的计数位置和加锁方式，改写；同一提交里的其他修复是本仓库的 | @HLenu（提交内 Co-authored-by） |
 | `395523b7b` F50 Pro 温度日志只报一次，SIPA 队列指针的边界检查 | kanoqwq/u30pro_openwrt#26（未合并 PR），日志部分改写 | @HLenu（提交内 Co-authored-by） |
+| `aaebae80d` Pro 机型 Wi-Fi：芯片确认唤醒后才发送，命令等回应时不休眠 | kanoqwq/u30pro_openwrt `cca66edce` 的这一部分，重复唤醒请求是本仓库加的；同一提交里的扫描修复是本仓库的 | @kanoqwq（提交内 Co-authored-by） |
 
 `5f9a199a`（WiFi 驱动不打印密码）取自上游 `9dbe5893`、`5a21c666`，这两个提交本来就是 Snrat 的。
 
