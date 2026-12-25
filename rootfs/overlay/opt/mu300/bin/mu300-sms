@@ -656,8 +656,8 @@ pool_has() {
     known=
     grep -qxF -e "$hash" -e "$tpdu_hash" "$POOL/deleted" 2>/dev/null && return 0
     text_hash=$(fingerprint "$peer" "$scts" "$body")
-    for f in "$MSGDIR"/[0-9]*; do
-        [ -f "$f" ] || continue
+    # one grep picks the few files worth reading: a full inbox and many saved parts make this slow else
+    for f in $(grep -lF -e "$hash" -e "$tpdu_hash" -e "$text_hash" "$MSGDIR"/[0-9]* 2>/dev/null); do
         case " $(hdr "$f" multipart_hashes) " in *" $hash "*|*" $tpdu_hash "*) known=$f; return 0 ;; esac
         case $(hdr "$f" fingerprint) in
             "$hash") known=$f; return 0 ;;
@@ -671,6 +671,8 @@ pool_has() {
 # message: 2-<key>.<hash of the part that opened it>, with that part's network time in "epoch" and one
 # file per part. Parts are durable there but NOT visible messages and do not consume IDs; the
 # forwarding cursor therefore never sees half a message. No polling loop.
+# A power cut can leave the file of a part empty. Such a file is no part: the SIM still has it, and it
+# is saved again.
 # The key is what every part of a message has in common (3GPP TS 23.040, 9.2.3.24.1 and .8): sender,
 # reference and its width, number of parts, coding and protocol. Parts may travel through different
 # service centres, and each one names its own language tables, so neither is in it.
@@ -684,7 +686,7 @@ multipart_key() {
 # messages of one sender share a reference, and the service centre decides: it is the only one that has
 # a part from the same centre. Fails if that does not settle it either; nothing here guesses.
 choose_group() {
-    local candidate oldepoch delta p file count=0 same= samecount=0 has
+    local candidate oldepoch delta p file saved count=0 same= samecount=0 has
     group=
     for candidate in "$POOL/multipart/$key".*; do
         [ -d "$candidate" ] || continue
@@ -694,8 +696,9 @@ choose_group() {
         [ "$delta" -le 600 ] || continue
         has=
         for p in $parts; do
-            [ -f "$candidate/${p%%:*}" ] || continue
-            [ "$(hdr "$candidate/${p%%:*}" tpdu)" = "${p#*:}" ] || continue 2
+            saved=$(hdr "$candidate/${p%%:*}" tpdu)
+            [ -n "$saved" ] || continue
+            [ "$saved" = "${p#*:}" ] || continue 2
             has=1
         done
         [ -z "$has" ] || { group=$candidate; return 0; }
@@ -726,7 +729,7 @@ finish_group() {
     local p=1 candidate joined= hashes= tpdus= finalhash finalsource=direct
     id=
     while [ "$p" -le "$total" ]; do
-        [ -f "$group/$p" ] || return 0
+        [ -n "$(hdr "$group/$p" tpdu)" ] || return 0
         hashes="$hashes $(hdr "$group/$p" fingerprint)"
         tpdus="$tpdus $(hdr "$group/$p" tpdu)"
         joined="$joined$(body_of "$group/$p")"
@@ -740,8 +743,7 @@ finish_group() {
     # nothing arrived now: every part had been lying there since before the update
     [ -z "$recovered" ] || finalsource=recovered
     finalhash=$(printf '%s' "$hashes" | md5sum | cut -d' ' -f1)
-    for candidate in "$MSGDIR"/[0-9]*; do
-        [ -f "$candidate" ] || continue
+    for candidate in $(grep -lF -e "$finalhash" "$MSGDIR"/[0-9]* 2>/dev/null); do
         [ "$(hdr "$candidate" fingerprint)" = "$finalhash" ] && { id=${candidate##*/}; break; }
     done
     if [ -z "$id" ]; then
@@ -767,7 +769,7 @@ import_multipart() {
     # guessed safely. Keep the original spool/SIM PDU and do not acknowledge it.
     choose_group || return 3
     [ -n "$group" ] || open_group "$hash" || return 1
-    [ -f "$group/$part" ] || save_part "$group/$part" || return 1
+    [ -n "$(hdr "$group/$part" tpdu)" ] || save_part "$group/$part" || return 1
     sync "$group/$part" "$group/epoch" "$group" "$POOL/multipart" 2>/dev/null || sync
     finish_group || return 1
     if [ -n "$id" ]; then echo "new multipart SMS: $id from $peer ($total parts)"
@@ -792,9 +794,10 @@ old_groups() {
 }
 
 # Called without the pool lock, which it takes for one group at a time: there may be many. Stopped at
-# any point it starts that group again, and knows the parts it has already sorted in.
+# any point it starts that group again, and knows the parts it has already sorted in. The directory it
+# works in is its own: should the lock ever let two processes in, their parts still cannot mix.
 take_over_groups() {
-    local old stage=$POOL/multipart/.taken
+    local old stage=$POOL/multipart/.taken.$$
     for old in $(old_groups); do
         pool_lock
         take_over_group "$POOL/multipart/$old" ||
@@ -807,10 +810,13 @@ take_over_groups() {
 take_over_group() {  # take_over_group DIR, by way of $stage
     local file pdu source idx peer scts ref total part scheme smsc body hash tpdu_hash known
     local key epoch= group parts= first= id recovered=1
-    rm -rf "$stage"
+    # with those that a stopped run left behind
+    for file in "$stage" "$POOL"/multipart/.taken.*; do
+        [ "$file" != "$stage" ] && kill -0 "${file##*.}" 2>/dev/null || rm -rf "$file"
+    done
     mkdir "$stage" || return 1
     for file in "$1"/*[0-9]; do
-        [ -f "$file" ] || continue
+        [ -s "$file" ] || continue
         pdu=$(hdr "$file" pdu); source=$(hdr "$file" source)
         # A damaged file, no part any more: leave this group as it is, without a word every few minutes.
         case $pdu in ''|*[!0123456789abcdefABCDEF]*) return 0 ;; esac
@@ -826,7 +832,7 @@ take_over_group() {  # take_over_group DIR, by way of $stage
         choose_group || group=
         [ -n "$group" ] || open_group "$first" || return 1
         for file in "$stage"/*[0-9]; do
-            [ -f "$group/${file##*/}" ] || mv "$file" "$group/" || return 1
+            [ -n "$(hdr "$group/${file##*/}" tpdu)" ] || mv -f "$file" "$group/" || return 1
         done
         sync "$group"/*[0-9] "$group/epoch" "$group" "$POOL/multipart" 2>/dev/null || sync
         finish_group || return 1

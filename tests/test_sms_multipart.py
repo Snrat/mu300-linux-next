@@ -225,7 +225,7 @@ class Multipart(unittest.TestCase):
 
     def test_damaged_older_group_is_left_alone(self):
         group=old_group(self.pool, (1, 'A1', pdu('A1')))
-        (group/'1').write_text('')
+        (group/'1').write_text('fingerprint: x\npdu: 00zz\n')
         old_group(self.pool, (1, 'B1', pdu('B1', ref=3)), ref=3)
         for n in range(2):
             result=self.receive_raw(pdu('B2', ref=3, part=2), 'stored-live')
@@ -233,6 +233,63 @@ class Multipart(unittest.TestCase):
         self.assertEqual(self.bodies(), ['B1B2'])
         self.assertTrue((group/'1').exists())
         self.assertEqual(sorted(f.name for f in (self.pool/'multipart').iterdir()), [group.name])
+
+    def test_part_file_emptied_by_a_power_cut_is_saved_again(self):
+        # the SIM still has the part, whichever of the two had opened the group and whichever comes first now
+        for ref, opener, again in ((1, 1, (1, 2)), (2, 1, (2, 1)), (3, 2, (1, 2)), (4, 2, (2, 1))):
+            texts={1:f'{ref}A', 2:f'{ref}B'}
+            self.receive(texts[opener], ref=ref, part=opener, source='stored-live')
+            next((self.pool/'multipart').glob(f'*/{opener}')).write_text('')
+            for part in again:
+                self.receive(texts[part], ref=ref, part=part, source='stored-live')
+            self.assertEqual(self.bodies()[-1], f'{ref}A{ref}B')
+            self.assertIn('source: stored-live\n', self.messages()[-1].read_text())
+            self.assertEqual((len(self.messages()), self.pending()), (ref, []))
+
+    def test_power_cut_while_an_older_group_is_sorted_in(self):
+        # the old group is still there, the file moved out of the working directory is empty
+        old_group(self.pool, (1, 'A1', pdu('A1')))
+        self.receive('other', ref=99)
+        moved=next(g for g in (self.pool/'multipart').glob('2-*/1') if self.body(g) == 'A1')
+        moved.write_text('')
+        old_group(self.pool, (1, 'A1', pdu('A1')))
+        self.receive('A2', part=2)
+        self.assertEqual(self.bodies(), ['A1A2'])
+        # an older version left the empty file itself: its other part is kept, the SIM brings this one again
+        group=old_group(self.pool, (1, 'B1', pdu('B1', ref=3)), (2, 'B2', pdu('B2', ref=3, part=2)), ref=3)
+        (group/'1').write_text('')
+        self.receive('B1', ref=3)
+        self.assertEqual(self.bodies(), ['A1A2', 'B1B2'])
+        self.assertEqual(self.pending(), [{1:'other'}])
+
+    def test_working_directory_of_another_process_is_not_touched(self):
+        dead=subprocess.Popen(['true']);dead.wait()
+        for pid in (os.getpid(), dead.pid):
+            (self.pool/f'multipart/.taken.{pid}').mkdir(parents=True)
+        old_group(self.pool, (1, 'A1', pdu('A1')))
+        self.receive('A2', part=2)
+        self.assertEqual(self.bodies(), ['A1A2'])
+        self.assertEqual([g.name for g in (self.pool/'multipart').iterdir()], [f'.taken.{os.getpid()}'])
+
+    def test_many_older_groups_and_a_full_inbox_take_seconds(self):
+        # every saved part is looked up in the inbox: one search each, not one per message
+        message=(self.pool/'msg');message.mkdir(parents=True)
+        for n in range(1, 301):
+            (message/f'{n:06d}').write_text(f'id: {n:06d}\nfingerprint: {md5(str(n))}\n\ntext {n}\n')
+        (self.pool/'next_id').write_text('300\n')
+        for ref in range(1, 6):
+            for part, smsc in ((1, '03911111'), (2, '03912222')):
+                old_group(self.pool, (part, f'{ref}.{part} ', pdu(f'{ref}.{part} ', ref=ref, part=part, smsc=smsc)), ref=ref)
+        calls=self.root/'calls'
+        script='sync() { :; }; hdr() { echo x >> "$CALLS"; sed -n "1,/^$/s/^$2: //p" "$1" 2>/dev/null | head -1; }; '
+        source=SMS.read_text(encoding='utf-8').replace('\nhdr() {', '\nold_hdr() {', 1)
+        copy=self.root/'mu300-sms';copy.write_text(source, encoding='utf-8', newline='\n')
+        raw=self.root/'input.pdu';raw.write_text(pdu('other', ref=99)+'\n', newline='\n')
+        result=subprocess.run([*self.SHELL, '-c', script+'script="$1"; shift; . "$script"', 'counted', copy.as_posix(), 'import-pdu', raw.as_posix()],
+                              env=dict(self.env, CALLS=calls.as_posix()), capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(self.messages()), 305)
+        self.assertLess(len(calls.read_text().split()), 600)   # 6000 and more when every message is read
 
     def test_interleaved_three_messages_same_sender_same_second(self):
         for text,ref,part in [('B2',2,2),('A3',1,3),('C1',3,1),('A1',1,1),('B1',2,1),('C3',3,3),('A2',1,2),('B3',2,3),('C2',3,2)]:
