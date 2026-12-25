@@ -66,4 +66,27 @@ if '\nconfig CMDLINE_EXTEND\n' not in s:
  assert s.count(anchor)==1
  extra='config CMDLINE_EXTEND\n\tbool "Append built-in arguments to the bootloader command line"\n\thelp\n\t  Retain bootloader arguments and append CONFIG_CMDLINE using the\n\t  existing generic OF command-line extension implementation.\n\n'
  p.write_text(s.replace(anchor,extra+anchor))
+# The USB network port's endpoints outlive its interface: the same edit, with its reason, as the MU300's
+# upstream/patches/6.18/0046.
+n='drivers/usb/gadget/function/u_ether.c'
+edit_once(n,'static void eth_start(struct eth_dev *dev, gfp_t gfp_flags)\n{\n','static void eth_start(struct eth_dev *dev, gfp_t gfp_flags)\n{\n\tunsigned long\tflags;\n\n')
+edit_once(n,'\t/* and open the tx floodgates */\n\tatomic_set(&dev->tx_qlen, 0);\n\tnetif_wake_queue(dev->net);\n',"""\t/* and open the tx floodgates, unless what was sent before the interface
+\t * went down holds every request still: its completion opens them then
+\t */
+\tspin_lock_irqsave(&dev->req_lock, flags);
+\tif (!list_empty(&dev->tx_reqs))
+\t\tnetif_wake_queue(dev->net);
+\tspin_unlock_irqrestore(&dev->req_lock, flags);
+""")
+s=(TREE/n).read_text();old='\t/* ensure there are no more active requests */\n'
+if old in s:old=s[s.index(old):s.index('\tspin_unlock_irqrestore(&dev->lock, flags);\n\n\treturn 0;\n}',s.index(old))];assert old.count('usb_ep_enable(')==2 and len(old)<1400
+edit_once(n,old,"""\t/* The endpoints stay as they are: the host enabled them, reads and
+\t * writes them until gether_disconnect(), and takes a gap for a broken
+\t * endpoint.  What it still sends is dropped, and the requests wait on
+\t * rx_reqs for eth_start().
+\t */
+\tspin_lock_irqsave(&dev->lock, flags);
+\tif (dev->port_usb && dev->port_usb->close)
+\t\tdev->port_usb->close(dev->port_usb);
+""")
 print('PORT_OVERLAY_APPLIED',TREE)
