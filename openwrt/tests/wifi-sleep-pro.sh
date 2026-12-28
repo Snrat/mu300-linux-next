@@ -16,6 +16,7 @@ wake() { ubus send u30pro.panel.request '{"request":"wifi_wake"}'; sleep 1; }
 sleeps() { wake; at $((time+301)); check sleeping true; }
 saved() { sed -n "s/.*option $1 '\{0,1\}\([^']*\)'\{0,1\}$/\1/p" "$base/config/unisoc_modem"; }
 again() { rm -f "$base/off"; kill -9 "$daemon"; wait "$daemon" 2>/dev/null || true; start; sleep 1; }
+printf " option standby_test 1\n" >> "$base/config/unisoc_modem"
 again
 
 # No program that reads the keys, or one that cannot: the hotspot would not come back, so it does not go.

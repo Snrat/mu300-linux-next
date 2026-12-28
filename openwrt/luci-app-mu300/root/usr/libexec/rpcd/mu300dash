@@ -577,6 +577,9 @@ do_list() {
 	"traffic_import": { "slot": "String", "csv": "String", "mode": "String", "confirm": false },
 	"wifi_sleep_get": { },
 	"wifi_sleep_set": { "minutes": "String", "poweroff": "String", "low": "String" },
+	"wifi_sleep_test": { "enabled": "String" },
+	"wifi_sleep_report": { },
+	"wifi_sleep_clear": { },
 	"traffic_policy_get": { "slot": "String" },
 	"traffic_policy_set": { "payload": "String" },
 	"traffic_policy_run": { "confirm": false },
@@ -726,6 +729,9 @@ call)
             ;;
         wifi_sleep_get) ucode "$DASH/wifi-sleep" get ;;
         wifi_sleep_set) ucode "$DASH/wifi-sleep" set "$(inp '@.minutes')" "$(inp '@.poweroff')" "$(inp '@.low')" ;;
+        wifi_sleep_test) ucode "$DASH/wifi-sleep" test "$(inp '@.enabled')" ;;
+        wifi_sleep_report) ucode "$DASH/wifi-sleep" report ;;
+        wifi_sleep_clear) ucode "$DASH/wifi-sleep" clear ;;
         traffic_policy_get)
             printf '%s' "$INPUT" | ucode "$DASH/traffic-policy" get || : ;;
         traffic_policy_set)

@@ -9,6 +9,7 @@ power events and the hotspot itself are a hardware check of their own.
 Then what is Fusion's own: how the images and the package deliver it, the default of 10 minutes (the user's choice,
 2026-12-10), and which boards it serves. The U30 Pro's screen side is platforms/ums9632/tests/test_u30pro_wifi_wake.py.
 """
+import json
 import os
 from pathlib import Path
 import re
@@ -75,6 +76,17 @@ class Service(unittest.TestCase):
     def test_the_u30_pro_and_its_screen_program(self):
         self.assertIn('PASS U30 Pro', self.run_in(script='wifi-sleep-native.sh', case='pro'))
 
+    def test_the_pro_models_test_and_its_report(self):
+        self.assertIn('PASS trial', self.run_in(script='wifi-sleep-native.sh', case='trial'))
+
+    def test_what_may_go_wrong_in_the_pro_models_test(self):
+        self.assertIn('PASS trial faults', self.run_in(script='wifi-sleep-native.sh', case='trial-faults'))
+
+    def test_the_numbers_of_the_pro_models_report(self):
+        self.assertIn('PASS report', self.run_in(command=(
+            'mkdir /tmp/r && TZ=UTC WIFI_SLEEP_ROOT=/tmp/r WIFI_SLEEP_DMESG="cat /tmp/r/dmesg" '
+            'exec ucode /tests/standby-test-report.uc')))
+
     def test_faults_concurrency_and_rpc(self):
         self.run_in(script='wifi-sleep-native.sh', case='faults')
 
@@ -88,10 +100,10 @@ class Service(unittest.TestCase):
 
 
 class Boards(unittest.TestCase):
-    """Boards with a battery whose keys reach the service: the U30 Air's and M3's through mu300-sysd, the U30 Pro's
-    through its screen program. The M3 Pro waits for somebody to check its key codes on a device."""
+    """Boards with a battery whose keys reach the service: the U30 Air's and M3's through mu300-sysd. The U30 Pro's reach
+    it through its screen program and the M3 Pro's through mu300-sysd, but there it is a test the user switches on."""
 
-    def supported(self, model='', platform='', device_model='', keys='events', dt=True, battery=True):
+    def supported(self, model='', platform='', device_model='', keys='events', dt=True, battery=True, test=None):
         cmd = ucode()
         if not cmd:
             self.skipTest('ucode required')
@@ -112,19 +124,24 @@ class Boards(unittest.TestCase):
             supply = root / 'sys/class/power_supply' / ('battery' if battery else 'usb')
             supply.mkdir(parents=True)
             (supply / 'type').write_text(('Battery' if battery else 'USB') + '\n')
+            (root / 'config').mkdir()
+            (root / 'config/unisoc_modem').write_text(
+                "config core 'main'\n" + ("\toption standby_test '%s'\n" % test if test else ''))
             r = subprocess.run(cmd + [str(SERVICE), 'supported'], capture_output=True, text=True, timeout=60,
-                               env=dict(os.environ, WIFI_SLEEP_ROOT=str(root)))
+                               env=dict(os.environ, WIFI_SLEEP_ROOT=str(root), WIFI_SLEEP_CONFIG=str(root / 'config')))
             return r.returncode == 0
 
     def test_boards_with_a_battery_and_a_key_that_wakes(self):
         self.assertTrue(self.supported())
         self.assertTrue(self.supported(device_model='m3'))
-        for marker in ('', 'u30pro'):
-            for dt in (False, True):    # whether a U30 Pro has the U30 Air's node is not known, and does not matter
-                self.assertTrue(self.supported(platform='u30pro', model='u30pro', device_model=marker, dt=dt))
-        self.assertFalse(self.supported(platform='u30pro', model='u30pro', device_model='m3pro'), 'keys not checked')
-        self.assertFalse(self.supported(platform='u30pro', model='u30pro', battery=False))
-        self.assertFalse(self.supported(platform='u30pro', model='f50pro'))
+        for marker in ('', 'u30pro', 'm3pro'):
+            pro = dict(platform='u30pro', model='u30pro', device_model=marker)
+            for dt in (False, True):    # whether a Pro has the U30 Air's node is not known, and does not matter
+                self.assertTrue(self.supported(**pro, dt=dt, test='1'))
+                for off in (None, '0', 'yes'):
+                    self.assertFalse(self.supported(**pro, dt=dt, test=off), 'a test, off until it is switched on')
+            self.assertFalse(self.supported(**pro, battery=False, test='1'))
+        self.assertFalse(self.supported(platform='u30pro', model='f50pro', test='1'))
         for model in ('f50', 'v50'):
             self.assertFalse(self.supported(model=model, dt=False))
         self.assertFalse(self.supported(dt=False), 'not the U30 Air device tree')
@@ -172,7 +189,8 @@ class Delivery(unittest.TestCase):
         config = self.text('openwrt/luci-app-mu300/root/etc/config/unisoc_modem')
         self.assertIn("option standby_poweroff_minutes '120'", config)
         self.assertIn("option standby_low_battery '1'", config)
-        self.assertNotIn('standby_chosen', config, "the U30 Pro's: only the user's own choice sets it")
+        for option in ('standby_chosen', 'standby_test', 'standby_key'):
+            self.assertNotIn(option, config, "the Pro models': only the user's own choice sets it")
         policy = (LIBEXEC / 'unisoc-modem/wifi-sleep.uc').read_text(encoding='utf-8')
         self.assertIn('export const low_battery = 15;', policy)
         times = [int(n) for n in re.search(r'off_choices = \[(.*?)\]', policy)[1].split(',')]
@@ -191,8 +209,14 @@ class Delivery(unittest.TestCase):
         self.assertIn('"wifi_sleep_get": { },', dash)
         self.assertIn('"wifi_sleep_set": { "minutes": "String", "poweroff": "String", "low": "String" },', dash)
         self.assertIn('wifi_sleep_set) ucode "$DASH/wifi-sleep" set "$(inp \'@.minutes\')" "$(inp \'@.poweroff\')" "$(inp \'@.low\')" ;;', dash)
-        acl = self.text('openwrt/luci-app-mu300/root/usr/share/rpcd/acl.d/luci-app-mu300.json')
-        self.assertIn('"wifi_sleep_get"', acl)
+        for line in ('"wifi_sleep_test": { "enabled": "String" },', '"wifi_sleep_report": { },', '"wifi_sleep_clear": { },',
+                     'wifi_sleep_test) ucode "$DASH/wifi-sleep" test "$(inp \'@.enabled\')" ;;',
+                     'wifi_sleep_report) ucode "$DASH/wifi-sleep" report ;;', 'wifi_sleep_clear) ucode "$DASH/wifi-sleep" clear ;;'):
+            self.assertIn(line, dash)
+        acl = json.loads(self.text('openwrt/luci-app-mu300/root/usr/share/rpcd/acl.d/luci-app-mu300.json'))['luci-app-mu300']
+        reads = acl['read']['ubus']['mu300dash']
+        self.assertEqual([m for m in reads if m.startswith('wifi_sleep')], ['wifi_sleep_get', 'wifi_sleep_report'])
+        self.assertEqual(acl['write']['ubus']['mu300dash'], ['*'])
         device = self.text('openwrt/luci-app-mu300/htdocs/luci-static/resources/view/mu300/device.js')
         self.assertIn("'require mu300.wifi-sleep as WifiSleep';", device)
         self.assertIn('this._wifiSleep.dispose()', device)

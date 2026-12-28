@@ -8,7 +8,7 @@ printf timer-test > "$base/root/proc/sys/kernel/random/boot_id"
 ln -s /proc/uptime "$base/root/proc/uptime"
 sed 's/^const LEAVE=60000;/const LEAVE=5000;/; s/^const LEFT_WAIT=600, LEFT_WATCH=15,/const LEFT_WAIT=4, LEFT_WATCH=2,/' /policy/wifi-sleep > "$base/policy/wifi-sleep"
 grep -q '^const LEAVE=5000;' "$base/policy/wifi-sleep"; grep -q '^const LEFT_WAIT=4, LEFT_WATCH=2,' "$base/policy/wifi-sleep"
-cp /policy/wifi-sleep.uc /policy/wifi-sleep-input.uc /policy/left-behind.uc "$base/policy/"
+cp /policy/wifi-sleep.uc /policy/wifi-sleep-input.uc /policy/left-behind.uc /policy/standby-test.uc "$base/policy/"
 # Speed up only this private test copy. Production keeps the full minute.
 sed -i 's/now+delay\*60/now+delay*0.2/; s/since+delay\*60/since+delay*0.1/' "$base/policy/wifi-sleep.uc"
 printf '#!/bin/sh\necho off >> %s/off\n' "$base" > "$base/poweroff"
