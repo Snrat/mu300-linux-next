@@ -14,11 +14,12 @@ charge_action() {
     [ "$ok" = true ]
 }
 case ${1:-} in
-    key-power-short|key-power-double) exec /usr/libexec/unisoc-modem/buttons run power "${1#key-power-}" ;;
+    # a second argument "asleep": the hotspot slept before this key woke it, so the action takes it for off
+    key-power-short|key-power-double) exec /usr/libexec/unisoc-modem/buttons run power "${1#key-power-}" ${2:+"$2"} ;;
     key-refresh) exec ubus send u30pro.panel.request '{"request":"kick"}' ;;
     key-short|key-long|key-double)
         press=${1#key-}
-        exec /usr/libexec/unisoc-modem/buttons run function "$press" ;;
+        exec /usr/libexec/unisoc-modem/buttons run function "$press" ${2:+"$2"} ;;
     wifi-sleep)
         case ${2:-} in 0|5|10|30|60|120) ;; *) exit 2;; esac
         if /usr/bin/ucode /usr/libexec/unisoc-modem/wifi-sleep set "$2"; then
@@ -31,7 +32,9 @@ case ${1:-} in
     wifi-on|wifi-off)
         # Apply the user's requested state, rather than toggling a second time
         # from a different snapshot while STA/AP interfaces are being reloaded.
-        exec /usr/libexec/unisoc-modem/hotspot "${1#wifi-}" ;;
+        /usr/libexec/unisoc-modem/hotspot "${1#wifi-}" || exit $?
+        # A radio that auto-sleep holds down stays so for netifd's reload: its service looks at the new setting.
+        ubus -t 3 call unisoc.wifi-sleep refresh >/dev/null 2>&1 || true ;;
     wifi-toggle)
         # The installer creates ap0; users may rename the AP section. Resolve
         # exactly the same selected AP as the dashboard, never a fixed section.

@@ -296,6 +296,27 @@ class HistoryWakesTheGuard(unittest.TestCase):
         self.assertIsNone(guard.poll())
         self.assertIsNone(history.poll())
 
+    def test_a_changed_percentage_is_announced_once(self):
+        # what standby reads the battery on (wifi-sleep): the U30 Air's gauge sends a kernel event for each percent
+        self.sys.battery(capacity=16)
+        events = self.start([UBUS, '-s', str(self.socket), '-t', '0', 'listen', 'unisoc.wifi-power', 'unisoc.battery'])
+        os.set_blocking(events.stdout.fileno(), False)
+        seen = []
+
+        def count(name):
+            for line in iter(events.stdout.readline, ''):
+                seen.append(line)
+            return sum(name in line for line in seen)
+        time.sleep(1)
+        self.start([*ucode(), str(self.history)], U30PRO_BATTLOG_ROOT=str(self.root))
+        self.assertTrue(wait_for(lambda: count('unisoc.battery') >= 3), ''.join(seen))
+        self.assertEqual(count('unisoc.wifi-power'), 1, 'the first reading, then none for the same percentage')
+        self.sys.battery(capacity=14)
+        self.assertTrue(wait_for(lambda: count('unisoc.wifi-power') == 2), ''.join(seen))
+        before = count('unisoc.battery')
+        self.assertTrue(wait_for(lambda: count('unisoc.battery') >= before+3))
+        self.assertEqual(count('unisoc.wifi-power'), 2)
+
     def test_a_history_that_cannot_be_written_still_wakes_the_guard(self):
         broken = self.tmp/'broken-log.uc'
         broken.write_text(self.library.read_text().replace('function tick() {', "function tick() {\n\tdie('full');"))
@@ -317,10 +338,14 @@ class Packaging(unittest.TestCase):
             root = Path(folder)
             (root/'etc/init.d').mkdir(parents=True)
             shutil.copyfile(OVERLAY/'etc/init.d/unisoc-battery', root/'etc/init.d/unisoc-battery')
-            package.enable_service(root, 'unisoc-battery')
+            shutil.copyfile(REPO/'openwrt/luci-app-mu300/root/etc/init.d/unisoc-wifi-sleep', root/'etc/init.d/unisoc-wifi-sleep')
+            for name in ('unisoc-battery', 'unisoc-wifi-sleep'):
+                package.enable_service(root, name)
             self.assertEqual({p.name: os.readlink(p) for p in (root/'etc/rc.d').iterdir()},
                              {'S86unisoc-battery': '../init.d/unisoc-battery',
-                              'K08unisoc-battery': '../init.d/unisoc-battery'})
+                              'K08unisoc-battery': '../init.d/unisoc-battery',
+                              'S97unisoc-wifi-sleep': '../init.d/unisoc-wifi-sleep',
+                              'K01unisoc-wifi-sleep': '../init.d/unisoc-wifi-sleep'})
 
 
 if __name__ == '__main__':

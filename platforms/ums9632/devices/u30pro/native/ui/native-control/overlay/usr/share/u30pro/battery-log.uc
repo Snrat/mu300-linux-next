@@ -150,11 +150,13 @@ function series(t0, now, points) {
 			avg_mw: onbat ? int(energy * 3600 / onbat) : null, per_hour: onbat >= 600 ? used * 3600.0 / onbat : null } };
 }
 
+function percent() { let pct = int_of(BAT + '/capacity'); return pct != null && pct >= 0 && pct <= 100 ? pct : null; }
+
 /* Live sysfs readings are independent of the one-minute history bucket. No AT,
  * charger write or UI request can change the fuel gauge or charge policy. */
 function snapshot() {
-	let pct = int_of(BAT + '/capacity'), ua = int_of(BAT + '/current_now'), uv = int_of(BAT + '/voltage_now');
-	return { t: time(), pct: pct != null && pct >= 0 && pct <= 100 ? pct : null,
+	let pct = percent(), ua = int_of(BAT + '/current_now'), uv = int_of(BAT + '/voltage_now');
+	return { t: time(), pct,
 		ma: ua != null ? ua / 1000.0 : null, mv: uv != null ? uv / 1000.0 : null,
 		mw: ua != null && uv != null ? ua * uv / 1000000000.0 : null,
 		st: state(pct), online: int_of(CHG + '/online') == 1, temp: int_of(BAT + '/temp') };
@@ -224,4 +226,4 @@ function init() {
 	screen_file(time());
 }
 
-export { init, tick, history, range_start, series, load, store, screen_file, present, snapshot, estimate, RANGES };
+export { init, tick, history, range_start, series, load, store, screen_file, present, percent, snapshot, estimate, RANGES };

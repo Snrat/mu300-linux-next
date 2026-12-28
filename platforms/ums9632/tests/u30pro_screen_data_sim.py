@@ -49,8 +49,8 @@ int main(void) {
    self.assertEqual(r.returncode,0,r.stderr+r.stdout)
    self.assertEqual(r.stdout.count('panel-control data-sim'),4)
  def test_wifi_page_offers_the_sleep_time_only_where_its_service_answers(self):
-  # Fusion does not start the service on these models (openwrt/.../wifi-sleep supported()): the row could only say
-  # that the setting is unavailable
+  # The service does not run everywhere (openwrt/.../wifi-sleep supported()): without it the row could only say that
+  # the setting is unavailable
   with tempfile.TemporaryDirectory() as folder:
    base=Path(folder)
    source=r'''#define UI_HOST

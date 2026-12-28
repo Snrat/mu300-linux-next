@@ -250,13 +250,30 @@ static void lock_engage(void)
 	locked = 1;
 	lock_soft = !(lock_on && pin_hash[0]);
 	pin_after_lock = 0;
+	memset(pin_first, 0, sizeof pin_first);
 	pin_open(PIN_LOCKSCR);
 }
 
 static void state_write(void);
 
+/* Somebody is at the device: a hotspot that has gone to sleep comes back (unisoc.wifi-sleep, which takes a burst of these for one). For keys,
+ * a touch that lights the screen and an unlock; not for a call, a notice or the charger lighting it, when nobody need be here. */
+#define WIFI_ASLEEP (!access("/run/unisoc-wifi-sleep/sleep.json", F_OK))	/* the service's record, there exactly while it sleeps */
+static long wifi_woken;
+static void wifi_wake(void)
+{
+	if (charger_only) return;
+	if (WIFI_ASLEEP) wifi_woken = now_ms();
+#ifdef UI_HOST
+	printf("WIFI_WAKE\n");
+#else
+	bus_request("wifi_wake");
+#endif
+}
+
 static void soft_unlock(void)
 {
+	if (locked) wifi_wake();
 	locked = lock_soft = 0;
 	pin_mode = PIN_NONE;
 	dirty = 1;
@@ -289,7 +306,7 @@ static void pin_press(int k)
 	}
 	if (pin_len < 4) { pin_note("至少 4 位数字"); return; }
 	if (pin_mode == PIN_UNLOCK) {
-		if (pin_matches(pin_buf)) { locked = 0; pin_fails = 0; pin_mode = PIN_NONE; state_write(); }
+		if (pin_matches(pin_buf)) { wifi_wake(); locked = 0; pin_fails = 0; pin_mode = PIN_NONE; state_write(); }
 		else {
 			/* a wrong PIN flashes the ring red; after 5 of them each further try waits 30 s, doubling up to 4 min */
 			pin_err_until = now_ms() + 700;
@@ -553,7 +570,7 @@ static void apply_idle(long now)
 	if (pin_mode == PIN_UNLOCK && !tc.down && now - last_act >= 10000 && now >= pin_wait_until) pin_open(PIN_LOCKSCR);
 	if (asleep || notice[0] || tc.down) return;
 	if (secs > 0) { if (now - last_act >= secs * 1000L) go_sleep(); }
-	else if (!locked && !pin_mode && now - last_act >= RELOCK_MS) lock_engage();     /* always on: lock again after a minute alone */
+	else if (!locked && now - last_act >= RELOCK_MS) lock_engage();     /* always on: lock again after a minute alone, also from the pad for a new PIN */
 }
 
 /* ------------------------------------------------------------------ navigation */
@@ -953,10 +970,13 @@ static void do_action(int id)
 	case H_WIFI_TOGGLE:
 		if (g_ms < wifi_busy_until) break;
 		wifi_busy_until = g_ms + 9000;
-		wifi_want = !(D.wifi_active || D.wifi_sleeping);
+		wifi_want = !D.wifi_active;
 		/* the log says which changes came from the screen (the web interface and the apps go through u30pro-native-control alone) */
 		printf("TOUCH hotspot %s\n", wifi_want ? "on" : "off"); fflush(stdout);
 		toast_show(D.wifi_active ? "正在关闭 Wi-Fi…" : "正在开启 Wi-Fi…", C_WARN, 2500);
+		/* a hotspot that sleeps is shown as off, but its setting is on (unless only another one on its radio is): switching it
+		   on is waking it */
+		if (wifi_want && D.wifi_sleeping && D.wifi_enabled) { wifi_wake(); break; }
 		run_async(wifi_want ? "/usr/sbin/u30pro-panel-control wifi-on"
 				    : "/usr/sbin/u30pro-panel-control wifi-off");
 		break;
@@ -1147,7 +1167,7 @@ static void ui_touch(int type, int x, int y, long ms)
 			static long first_tap;
 
 			tc.swallow = 1;
-			if (wake_idx == WAKE_TAP || (wake_idx == WAKE_DOUBLE && first_tap && now - first_tap <= 450)) { first_tap = 0; wake(); }
+			if (wake_idx == WAKE_TAP || (wake_idx == WAKE_DOUBLE && first_tap && now - first_tap <= 450)) { first_tap = 0; wifi_wake(); wake(); }
 			else if (wake_idx == WAKE_DOUBLE) first_tap = now;
 			return;
 		}
@@ -1334,17 +1354,22 @@ static void touch_tick(long now)
 	}
 }
 
+static int key_wifi_asleep;		/* the hotspot slept before this key woke it: the action takes it for off (hotspot.uc) */
+
 /* runs a Wi-Fi key action of the web settings (native-control.uc key-action reads the setting again) */
 static void key_run(int action, int press_long)
 {
-	run_async(press_long == 2 ? "/usr/sbin/u30pro-panel-control key-double" :
-		  press_long ? "/usr/sbin/u30pro-panel-control key-long" : "/usr/sbin/u30pro-panel-control key-short");
+	char command[80];
+
+	snprintf(command, sizeof command, "/usr/sbin/u30pro-panel-control %s%s",
+		 press_long == 2 ? "key-double" : press_long ? "key-long" : "key-short", key_wifi_asleep ? " asleep" : "");
+	run_async(command);
 	toast_show(KEY_ACTION_NAMES[action], TH()->a, 1500);
 }
 
 /* Fixed singles are immediate. Only configured doubles consume a second click. */
 static void ui_key(int code, long duration_ms);
-static struct { long due; } key_clicks[2];
+static struct { long due; int wifi_asleep; } key_clicks[2];
 static void key_click_cancel(void) { memset(key_clicks, 0, sizeof key_clicks); }
 static void key_click_tick(long now)
 {
@@ -1359,12 +1384,15 @@ static void ui_key_event(int code, long duration_ms)
 		}
 		return;
 	}
-#ifndef UI_HOST
-    bus_request("wifi_wake");
-#endif
-	if (code != 116 && code != 102) { ui_key(code, duration_ms); return; }
 	int i = code == 102;
 	long now = now_ms(), hold = i ? key_long_ms : POWER_HOLD_MS;
+	/* read before the wake below removes the record; the second click of a double keeps what the first one read. A hotspot that something
+	   woke just before and that is not up yet is still off for whoever presses the key. */
+	if ((i || code == 116) && (duration_ms >= hold || now >= key_clicks[i].due))
+		key_clicks[i].wifi_asleep = WIFI_ASLEEP || (wifi_woken && now - wifi_woken < 15000 && !D.wifi_active);
+	key_wifi_asleep = key_clicks[i].wifi_asleep;
+	wifi_wake();
+	if (code != 116 && !i) { ui_key(code, duration_ms); return; }
 	int action = i ? key_double : key_power_double;
 	if (duration_ms >= hold) {
 		key_clicks[i].due = 0;
@@ -1418,7 +1446,8 @@ static void ui_key(int code, long duration_ms)
 			dirty = 1;
 		} else if (duration_ms < 0) {
 			if (!(pin_mode && !lock_soft) && key_power_double != KA_NONE && key_power_double != KA_DEFAULT)
-				run_async("/usr/sbin/u30pro-panel-control key-power-double");
+				run_async(key_wifi_asleep ? "/usr/sbin/u30pro-panel-control key-power-double asleep"
+							  : "/usr/sbin/u30pro-panel-control key-power-double");
 		} else if (asleep) wake(); else go_sleep();
 		return;
 	}

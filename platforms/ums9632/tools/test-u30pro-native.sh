@@ -77,4 +77,5 @@ native-celld	"$cc" -std=gnu11 -O2 -Wall -Wextra -Werror -DCELL_TEST "$native/too
 u30pro_bus_lifetime	python3 "$top/tests/u30pro_bus_lifetime.py"
 u30pro_display_handoff	python3 "$top/tests/u30pro_display_handoff.py"
 u30pro_power_menu	python3 "$top/tests/u30pro_power_menu.py"
+test_u30pro_wifi_wake	python3 -m unittest discover -s "$top/tests" -p test_u30pro_wifi_wake.py
 CHECKS

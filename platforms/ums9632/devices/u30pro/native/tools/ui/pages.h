@@ -965,7 +965,7 @@ static void page_wifi(Cv *c)
 		TXTC(c, FN14, 120, y + 50, D.wifi_sleeping ? "热点已休眠" : D.wifi_active ? "点按显示二维码" : "热点未开启", C_DIM);
 	} else TXTC(c, FN16, 120, y + 36, "尚无热点配置", C_DIM);
 	y += 72;
-	setting_toggle(c, y, H_WIFI_TOGGLE, "热点", g_ms < wifi_busy_until ? wifi_want : (D.wifi_active || D.wifi_sleeping), g_ms < wifi_busy_until);
+	setting_toggle(c, y, H_WIFI_TOGGLE, "热点", g_ms < wifi_busy_until ? wifi_want : D.wifi_active, g_ms < wifi_busy_until);
     /* only where the service runs: without it the choices could not be saved */
     if (D.wifi_sleep_ready) {
         y += 50;
