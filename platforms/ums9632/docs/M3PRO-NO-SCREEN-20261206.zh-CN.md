@@ -46,4 +46,4 @@ M3 Pro 开机后长按电源不能关机，网页上的按键设置也不起作�
 - `platforms/ums9632/tests/test_m3pro_buttons.py`：服务只在 M3 Pro 上启动、只开按键，长按电源调用关机；
 - `platforms/ums9632/tests/test_u30pro_charge_boot.py` 的 `test_m3pro_has_no_charging_display_but_keeps_the_power_key`。
 
-实机上要核对：键码与实体键是否一致（运行 `/opt/mu300/bin/mu300-keys`，逐个按键看输出）、有没有指示灯、NFC 是否存在。
+实机上要核对：键码与实体键是否一致（运行 `mu300-keys`，逐个按键看输出）、有没有指示灯、NFC 是否存在。
