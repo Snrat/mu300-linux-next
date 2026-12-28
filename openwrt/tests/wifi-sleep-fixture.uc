@@ -13,13 +13,22 @@ const radio=bus.publish('network.wireless',{
     down:{args:{device:''},call:req=>{push(calls,'down:'+req.args.device);if(fail=='down')req.error(1);else{up=false;bss.remove();bss=null;}return {};}},
     up:{args:{device:''},call:req=>{push(calls,'up:'+req.args.device);if(fail=='up')req.error(1);else{up=true;if(!bss)add_bss();}return {};}}
 });
+// the U30 Pro's screen program: none, deaf (reads no keys), dark, locked, lit
+let screen='none', panel;
+function show(name) {
+    screen=name;
+    if (panel && name=='none') {panel.remove();panel=null;}
+    if (!panel && name!='none') panel=bus.publish('u30pro.panel',{status:{call:req=>(
+        {input_ready:screen!='deaf',screen_on:screen in ['lit','locked'],locked:screen!='lit'})}});
+}
 const control=bus.publish('fixture',{
     get:{call:()=>({clients,up,pending,calls,status_calls,client_reads})},
-    set:{args:{clients:0,pending:false,fail:'',bss:true},call:req=>{
+    set:{args:{clients:0,pending:false,fail:'',bss:true,panel:''},call:req=>{
         let args=req.args;
         if(args.clients!=null){clients={};for(let n=0;n<args.clients;n++)clients['02:00:00:00:00:'+n]={};}
         if(args.pending!=null)pending=args.pending;
         if(args.fail!=null)fail=args.fail;
+        if(args.panel!=null)show(args.panel);
         if(args.bss===false && bss){bss.remove();bss=null;}
         if(args.bss===true && !bss)add_bss();
         bss?.notify(length(clients)?'assoc':'disassoc',{});

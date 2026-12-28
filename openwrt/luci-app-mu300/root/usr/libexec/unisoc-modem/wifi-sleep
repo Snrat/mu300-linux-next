@@ -14,14 +14,17 @@ const CONFIG=getenv('WIFI_SLEEP_CONFIG') || '/etc/config';
 const RUN=getenv('WIFI_SLEEP_RUN') || '/run/unisoc-wifi-sleep';
 const OBJECT='unisoc.wifi-sleep';
 function read(p) { return trim(fs.readfile(ROOT+p) || ''); }
+const PRO=read('/etc/mu300/platform')=='u30pro';
 function supported() {
     let model=read('/etc/mu300/model');
     if (model in ['f50','v50','f50pro']) return false;
-    // Fusion: the U30 Air only, whose keys reach this service through mu300-sysd (unisoc.wifi-wake). The U30 Pro
-    // wakes through its screen (u30pro.panel.request): Fusion's sends that for a key, but not yet when it lights up or
-    // is unlocked, nor does it tell the key's action that the hotspot slept, which could then be saved as off.
-    if (read('/etc/mu300/platform')=='u30pro') return false;
-    if (read('/usr/share/unisoc-wifi-sleep/keys')=='events' &&
+    // Without a key that reaches this service only a charger would bring the hotspot back. The U30 Air's keys come through
+    // mu300-sysd (unisoc.wifi-wake), the U30 Pro's through its screen program (u30pro.panel.request, see screen_status()).
+    // The M3 Pro has no screen; mu300-sysd reads its keys, but with codes nobody has checked on a device yet: not
+    // before somebody has.
+    if (PRO) {
+        if (read('/etc/mu300/device-model')=='m3pro') return false;
+    } else if (read('/usr/share/unisoc-wifi-sleep/keys')=='events' &&
         !fs.stat(ROOT+'/proc/device-tree/charger_policy_service')) return false;
     for (let path in fs.glob(ROOT+'/sys/class/power_supply/*/type') || [])
         if (trim(fs.readfile(path) || '')=='Battery') return true;
@@ -131,7 +134,11 @@ function attached() {
     }
     return null;
 }
-function in_use() {return attached() ?? wanted_on();}
+// The U30 Pro's screen program: whether it reads the keys, and whether somebody stands before the screen (it locks
+// itself when nobody touches it).
+function screen_status() {return (PRO ? bus.call('u30pro.panel','status',{}) : null) || {};}
+function at_screen(p) {return p?.screen_on===true && p.locked===false;}
+function in_use() {return attached() ?? wanted_on() ?? (at_screen(screen_status()) ? 'screen' : null);}
 function configuration() {
     let c=cursor(CONFIG), radios=[],ifaces=[];
     c.foreach('wireless','wifi-device',r=>push(radios,{name:r['.name'],disabled:r.disabled}));
@@ -140,7 +147,7 @@ function configuration() {
 }
 function disarm() {off=null;off_timer?.cancel();off_timer=null;}
 // sleep.json exists exactly while owner is set. mu300-sysd's wifi_asleep() reads it (path, boot and radios) on a key
-// line, before that key's wake: keep them in step.
+// line, before that key's wake, and the U30 Pro's screen program looks whether it is there: keep them in step.
 function persist() {
     if (!owner) disarm();
     if (owner) {
@@ -291,22 +298,32 @@ function counts(runtime) {
     }
     return out;
 }
+// The power-off's settings. Nobody has seen a U30 Pro switch itself off in standby and start again by its key: there it
+// is off until the user has set it. The values alone do not say so, they are in every image's configuration.
+function standby(c) {
+    if (PRO && c.get('unisoc_modem','main','standby_chosen')!=='1') return {minutes:0,low:false};
+    return {minutes:policy.off_minutes(c.get('unisoc_modem','main','standby_poweroff_minutes')) ?? 120,
+        low:c.get('unisoc_modem','main','standby_low_battery')!=='0'};
+}
 function look() {
     let old_delay=delay;
     let cfg=configuration(), n=policy.minutes(cfg.c.get('unisoc_modem','main','wifi_sleep_minutes'));
     delay=n ?? 10;
     if(delay!=old_delay)cancel();
-    off_delay=policy.off_minutes(cfg.c.get('unisoc_modem','main','standby_poweroff_minutes')) ?? 120;
-    off_low=cfg.c.get('unisoc_modem','main','standby_low_battery')!=='0';
+    let wanted=standby(cfg.c);
+    off_delay=wanted.minutes;off_low=wanted.low;
     let runtime=bus.call('network.wireless','status',{});
     let next=policy.inspect(cfg.radios,cfg.ifaces,runtime,counts(runtime));
     if (fs.stat('/run/unisoc-modem-hotspot.lock')) next.reason='pending';
     if (input_keys && !input_keys.ready())next.reason='unknown';
+    // No key would wake it: it does not fall asleep, or wakes now.
+    let screen=PRO && (owner || next.reason=='idle') ? screen_status() : null, deaf=screen && screen.input_ready!==true;
+    if (deaf && next.reason=='idle')next.reason='unknown';
     powered=external_power(); // Check after the client/status RPCs, before sleeping.
     if (powered && next.reason!='off')next.reason='power';
     let previous=sprintf('%J',[state,delay,owner,error]);
     state=next;
-    if (owner && (owner.signature!=cfg.signature || !delay || state.reason in ['relay','off','power'])) wake();
+    if (owner && (owner.signature!=cfg.signature || !delay || deaf || state.reason in ['relay','off','power'])) wake();
     if (owner) {
         // An external wifi reload/up has superseded our transient down.
         if (filter(owner.radios,r=>runtime?.[r]?.up===true && !runtime[r].pending)[0]) {
@@ -314,6 +331,7 @@ function look() {
         } else {cancel();arm();return;}
     }
     due=policy.deadline(due,state,now(),delay);
+    if (due!=null && due<=now() && at_screen(screen)) due=now()+delay*60; // not under somebody's hands: a whole wait more
     // cancel() releases the ucode timer's callback; reschedule a fresh timer.
     idle_timer?.cancel();idle_timer=null;
     if (due!=null && due>now()) idle_timer=uloop.timer(max(1,int((due-now())*1000)),refresh);
@@ -358,6 +376,10 @@ object=bus.publish(OBJECT,{
         if (msg.low!=null) wanted.standby_low_battery=msg.low ? '1' : '0';
         if (!length(wanted)) return {ok:false,error:'invalid_timeout'};
         let c=cursor(CONFIG);
+        if (PRO && (msg.poweroff!=null || msg.low!=null)) {
+            let before=standby(c);
+            wanted={standby_chosen:'1',standby_poweroff_minutes:''+before.minutes,standby_low_battery:before.low?'1':'0',...wanted};
+        }
         for (let option,value in wanted) if (!c.set('unisoc_modem','main',option,value)) return {ok:false,error:'save_failed'};
         if (!c.commit('unisoc_modem')) return {ok:false,error:'save_failed'};
         error=null;
@@ -371,7 +393,7 @@ object=bus.publish(OBJECT,{
 });
 if (!object) die('wifi-sleep: publish failed\n');
 const clients=bus.subscriber(req=>schedule(),()=>schedule(),['hostapd.*']);
-const topology=bus.listener('ubus.object.*',(event,msg)=>{if(msg?.path=='network.wireless' || index(msg?.path || '','hostapd.')==0)schedule();});
+const topology=bus.listener('ubus.object.*',(event,msg)=>{if(msg?.path in ['network.wireless','u30pro.panel'] || index(msg?.path || '','hostapd.')==0)schedule();});
 const network=bus.listener('network.*',schedule);
 const power=bus.listener('unisoc.wifi-power',()=>{
     let next=external_power();

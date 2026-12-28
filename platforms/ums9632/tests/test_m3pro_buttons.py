@@ -38,6 +38,8 @@ class Service(ShellTest):
             started = self.start(shell, 'u30pro', 'm3pro')
             self.assertIn('env MU300_SYSD_PARTS=keys', started)
             self.assertIn('command /usr/bin/ucode /opt/mu300/bin/mu300-sysd', started)
+            # nothing else reads this model's keys: started again however often it ended
+            self.assertIn('respawn 3600 5 0', started)
 
 
 @unittest.skipUnless(ucode() and has_modules(ucode()), 'real ucode required')

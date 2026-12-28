@@ -252,7 +252,7 @@ class SleepCapture(unittest.TestCase):
 
     def test_key_line_reads_the_record_before_sending_the_wake(self):
         block = source('function on_line(line) {', '\nfunction helper_close()')
-        program = """const R='',F50PRO_KEYS=false,KEY_POWER=116,KEY_WIFI=138;let parts={keys:true,led:true};
+        program = """const R='',F50PRO_KEYS=false,M3PRO_KEYS=false,KEY_POWER=116,KEY_WIFI=138;let parts={keys:true,led:true};
 let order=[],asleep_now=true,wifi_bus=null;
 function exists(p){return p=='/proc/device-tree/charger_policy_service';}
 function function_key(code){return code==KEY_WIFI;}
@@ -267,6 +267,23 @@ print(sprintf('%J',order));
         order = json.loads(self.run_program(program))
         self.assertEqual(order, ['read', 'wake unisoc.wifi-wake', [138, 'long', True],
                                  'read', 'wake unisoc.wifi-wake', [116, 'short', False], 'tick', 'uevent'])
+
+    def test_which_keys_wake_which_board(self):
+        block = source('function on_line(line) {', '\nfunction helper_close()')
+        for board, node, m3pro, woken in (('U30 Air, M3', True, False, [116, 138]), ('F50 and others', False, False, []),
+                                          ('M3 Pro', False, True, [102, 116, 138, 464]), ('M3 Pro with the node', True, True, [102, 116, 138, 464])):
+            keys = woken or [102, 116, 138]
+            program = f"""const R='',F50PRO_KEYS=false,M3PRO_KEYS={str(m3pro).lower()},KEY_POWER=116,KEY_WIFI=138;let parts={{keys:true,led:false}};
+let woken=[],code,wifi_bus=null;
+function exists(p){{return {str(node).lower()};}}function function_key(code){{return false;}}function wifi_asleep(){{return false;}}
+function ubus_connect(){{return {{event:(name,msg)=>push(woken,code)}};}}function press(){{}}
+{block}
+for(code in {json.dumps(sorted(set(keys + [464])))})on_line(code+' short');
+code=0;on_line('0 short');code=-1;on_line('0 tick');on_line('uevent change power_supply battery');
+print(sprintf('%J',woken));
+"""
+            with self.subTest(board=board):
+                self.assertEqual(json.loads(self.run_program(program)), woken)
 
     def test_double_press_keeps_the_state_from_before_its_first_wake(self):
         block = source('let button_click_asleep = {};', '\n// The existing LED helper owns')

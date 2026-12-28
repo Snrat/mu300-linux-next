@@ -39,6 +39,7 @@ if [ "${WIFI_SLEEP_TEST_CASE:-}" = wake-events ]; then . /tests/wifi-sleep-wake-
 if [ "${WIFI_SLEEP_TEST_CASE:-}" = faults ]; then . /tests/wifi-sleep-faults.sh; exit 0; fi
 if [ "${WIFI_SLEEP_TEST_CASE:-}" = stress ]; then . /tests/wifi-sleep-stress.sh; exit 0; fi
 if [ "${WIFI_SLEEP_TEST_CASE:-}" = standby ]; then . /tests/wifi-sleep-standby.sh; exit 0; fi
+if [ "${WIFI_SLEEP_TEST_CASE:-}" = pro ]; then . /tests/wifi-sleep-pro.sh; exit 0; fi
 if [ "${WIFI_SLEEP_TEST_CASE:-}" = left ]; then . /tests/wifi-sleep-left.sh; exit 0; fi
 if [ "${WIFI_SLEEP_TEST_CASE:-}" = power ]; then . /tests/wifi-sleep-power.sh; exit 0; fi
 check state idle

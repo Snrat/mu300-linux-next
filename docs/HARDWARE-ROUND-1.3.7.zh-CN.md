@@ -2,7 +2,7 @@
 
 测试包：`fusion-1.3.7-batch1`，从 52b4008b 构建，只供上机，不发布。以下各项目前只做过离线检查。
 
-测试机是 M3 或 U30 Air。Pro 的 Wi-Fi 驱动改动要另找 Pro 机型，清单见 [PRO-WIFI-FIXES-20261225](../platforms/ums9632/docs/PRO-WIFI-FIXES-20261225.zh-CN.md)。测试用的 SIM 没有短信服务，短信的收、发、从 SIM 删除都测不了。
+测试机是 M3 或 U30 Air。Pro 的 Wi-Fi 驱动改动要另找 Pro 机型，清单见 [PRO-WIFI-FIXES-20261225](../platforms/ums9632/docs/PRO-WIFI-FIXES-20261225.zh-CN.md)；U30 Pro 的自动休眠是这个测试包之后加的，清单见 [Wi-Fi 自动休眠](WIFI-AUTO-SLEEP.zh-CN.md)。测试用的 SIM 没有短信服务，短信的收、发、从 SIM 删除都测不了。
 
 内核没有变（6.18.71），所以不重复内核、USB、电池和蓝牙的检查。更新前先记录 `/etc/config` 各文件的校验值、已装的扩展和软件包。热点没有加密、靠“上网认证”拦人的设备，更新前先关热点，确认认证恢复后再打开；回退过的话，`openwrt.old` 里的热点开关也要恢复。
 

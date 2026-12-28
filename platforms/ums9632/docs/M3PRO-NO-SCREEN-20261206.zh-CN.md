@@ -34,6 +34,9 @@ M3 Pro 没有屏幕程序，改由 `mu300-sysd` 按 U30 Pro 的键码处理（�
 （`MU300_SYSD_PARTS=keys`），做法与 `f50pro-buttons` 相同。在此之前（到 fusion-1.3.3 为止）U30 Pro 镜像（M3 Pro 也用它）里没有任何服务启动 `mu300-sysd`，
 M3 Pro 开机后长按电源不能关机，网页上的按键设置也不起作用；装了这些版本的 M3 Pro 更新后才生效。
 
+按键也会发 `unisoc.wifi-wake`（2026-12-28），供 Wi-Fi 自动休眠唤醒热点；键码核对之前，M3 Pro 上不启用自动休眠，
+见 [Wi-Fi 自动休眠](../../../docs/WIFI-AUTO-SLEEP.zh-CN.md)。
+
 ## 验证
 
 只有离线测试，没有 M3 Pro 实机：
@@ -43,4 +46,4 @@ M3 Pro 开机后长按电源不能关机，网页上的按键设置也不起作�
 - `platforms/ums9632/tests/test_m3pro_buttons.py`：服务只在 M3 Pro 上启动、只开按键，长按电源调用关机；
 - `platforms/ums9632/tests/test_u30pro_charge_boot.py` 的 `test_m3pro_has_no_charging_display_but_keeps_the_power_key`。
 
-实机上要核对：键码与实体键是否一致、有没有指示灯、NFC 是否存在。
+实机上要核对：键码与实体键是否一致（运行 `/opt/mu300/bin/mu300-keys`，逐个按键看输出）、有没有指示灯、NFC 是否存在。

@@ -7,7 +7,7 @@ a locally built OpenWrt image; the extended runner does. No device, network or r
 power events and the hotspot itself are a hardware check of their own.
 
 Then what is Fusion's own: how the images and the package deliver it, the default of 10 minutes (the user's choice,
-2026-12-10), and which boards it serves.
+2026-12-10), and which boards it serves. The U30 Pro's screen side is platforms/ums9632/tests/test_u30pro_wifi_wake.py.
 """
 import os
 from pathlib import Path
@@ -72,6 +72,9 @@ class Service(unittest.TestCase):
     def test_connections_of_departed_clients_are_closed(self):
         self.assertIn('PASS left behind', self.run_in(script='wifi-sleep-native.sh', case='left'))
 
+    def test_the_u30_pro_and_its_screen_program(self):
+        self.assertIn('PASS U30 Pro', self.run_in(script='wifi-sleep-native.sh', case='pro'))
+
     def test_faults_concurrency_and_rpc(self):
         self.run_in(script='wifi-sleep-native.sh', case='faults')
 
@@ -85,10 +88,10 @@ class Service(unittest.TestCase):
 
 
 class Boards(unittest.TestCase):
-    """Fusion serves the U30 Air only: its keys reach the service through mu300-sysd. The U30 Pro wakes through its
-    screen, which Fusion's screen does not do yet, and boards without a battery never sleep."""
+    """Boards with a battery whose keys reach the service: the U30 Air's and M3's through mu300-sysd, the U30 Pro's
+    through its screen program. The M3 Pro waits for somebody to check its key codes on a device."""
 
-    def supported(self, model='', platform='', keys='events', dt=True, battery=True):
+    def supported(self, model='', platform='', device_model='', keys='events', dt=True, battery=True):
         cmd = ucode()
         if not cmd:
             self.skipTest('ucode required')
@@ -99,6 +102,8 @@ class Boards(unittest.TestCase):
                 (root / 'etc/mu300/model').write_text(model + '\n')
             if platform:
                 (root / 'etc/mu300/platform').write_text(platform + '\n')
+            if device_model:
+                (root / 'etc/mu300/device-model').write_text(device_model + '\n')
             (root / 'usr/share/unisoc-wifi-sleep').mkdir(parents=True)
             (root / 'usr/share/unisoc-wifi-sleep/keys').write_text(keys + '\n')
             if dt:
@@ -111,18 +116,25 @@ class Boards(unittest.TestCase):
                                env=dict(os.environ, WIFI_SLEEP_ROOT=str(root)))
             return r.returncode == 0
 
-    def test_only_the_u30_air_with_a_battery(self):
+    def test_boards_with_a_battery_and_a_key_that_wakes(self):
         self.assertTrue(self.supported())
-        self.assertFalse(self.supported(platform='u30pro'), 'U30 Pro: no screen wake yet')
+        self.assertTrue(self.supported(device_model='m3'))
+        for marker in ('', 'u30pro'):
+            for dt in (False, True):    # whether a U30 Pro has the U30 Air's node is not known, and does not matter
+                self.assertTrue(self.supported(platform='u30pro', model='u30pro', device_model=marker, dt=dt))
+        self.assertFalse(self.supported(platform='u30pro', model='u30pro', device_model='m3pro'), 'keys not checked')
+        self.assertFalse(self.supported(platform='u30pro', model='u30pro', battery=False))
         self.assertFalse(self.supported(platform='u30pro', model='f50pro'))
         for model in ('f50', 'v50'):
             self.assertFalse(self.supported(model=model, dt=False))
         self.assertFalse(self.supported(dt=False), 'not the U30 Air device tree')
         self.assertFalse(self.supported(battery=False))
 
-    def test_the_pro_images_never_start_it(self):
+    def test_the_pro_images_start_it_where_there_is_a_battery(self):
         package = (TOP / 'platforms/ums9632/tools/u30pro-package.py').read_text(encoding='utf-8')
-        self.assertNotIn('unisoc-wifi-sleep', package)
+        selected = package[package.index('    selected = ('):package.index("    rc = ROOT/'etc/rc.d'")]
+        self.assertIn("'unisoc-wifi-sleep'", selected)
+        self.assertRegex(package, r"if not MODEL\['battery'\]: disabled\.update\(\([^)]*'unisoc-wifi-sleep'")
 
 
 class Delivery(unittest.TestCase):
@@ -139,8 +151,7 @@ class Delivery(unittest.TestCase):
                      'chmod 0755 $(1)/etc/hotplug.d/power_supply/90-unisoc-wifi-sleep $(1)/etc/hotplug.d/extcon/90-unisoc-wifi-sleep',
                      '/etc/init.d/unisoc-wifi-sleep enable', '/etc/init.d/unisoc-wifi-sleep stop'):
             self.assertIn(line, makefile)
-        # A Fusion image carries its rc.d links and a system update brings the new image's: no uci-defaults script,
-        # which would also enable the service on the Pro images that share the package.
+        # A Fusion image carries its rc.d links and a system update brings the new image's: no uci-defaults script.
         self.assertFalse(list((APP / 'root/etc/uci-defaults').glob('*wifi-sleep*')))
         for tool in ('tools/build-openwrt-tf-magisk.sh', 'tools/make-release.sh'):
             listed = self.text(tool)
@@ -161,6 +172,7 @@ class Delivery(unittest.TestCase):
         config = self.text('openwrt/luci-app-mu300/root/etc/config/unisoc_modem')
         self.assertIn("option standby_poweroff_minutes '120'", config)
         self.assertIn("option standby_low_battery '1'", config)
+        self.assertNotIn('standby_chosen', config, "the U30 Pro's: only the user's own choice sets it")
         policy = (LIBEXEC / 'unisoc-modem/wifi-sleep.uc').read_text(encoding='utf-8')
         self.assertIn('export const low_battery = 15;', policy)
         times = [int(n) for n in re.search(r'off_choices = \[(.*?)\]', policy)[1].split(',')]
@@ -185,11 +197,12 @@ class Delivery(unittest.TestCase):
         self.assertIn("'require mu300.wifi-sleep as WifiSleep';", device)
         self.assertIn('this._wifiSleep.dispose()', device)
 
-    def test_the_u30_air_keys_send_the_wake(self):
+    def test_the_u30_air_and_m3_pro_keys_send_the_wake(self):
+        # what they send for which key: test_hotspot_key_toggle
         sysd = self.text('rootfs/overlay/opt/mu300/bin/mu300-sysd')
-        hook = re.search(r"if \(parts\.keys && exists\(R\+'/proc/device-tree/charger_policy_service'\)[^\n]*\n"
+        hook = re.search(r"if \(parts\.keys && [^\n]*M3PRO_KEYS \|\| exists\(R\+'/proc/device-tree/charger_policy_service'\)[^\n]*\n"
                          r"[^\n]*ubus_connect\(null,1\);\n[^\n]*event\('unisoc\.wifi-wake',\{\}\);", sysd)
-        self.assertTrue(hook, 'the key line must publish unisoc.wifi-wake on the U30 Air only')
+        self.assertTrue(hook, 'the key line must publish unisoc.wifi-wake')
         self.assertLess(sysd.index("event('unisoc.wifi-wake'"), sysd.index("if (f[0] == 'uevent')"))
 
 

@@ -306,6 +306,12 @@ def main(include_modem=True):
         'usr/libexec/unisoc-modem/traffic-core.uc':'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/traffic-core.uc',
         'usr/libexec/unisoc-modem/traffic-csv.uc':'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/traffic-csv.uc',
         'www/luci-static/resources/mu300/traffic-csv.js':'openwrt/luci-app-mu300/htdocs/luci-static/resources/mu300/traffic-csv.js',
+        **{name:'openwrt/luci-app-mu300/root/'+name for name in (
+            'etc/init.d/unisoc-wifi-sleep','etc/hotplug.d/power_supply/90-unisoc-wifi-sleep',
+            'etc/hotplug.d/extcon/90-unisoc-wifi-sleep','usr/share/unisoc-wifi-sleep/keys',
+            'usr/libexec/unisoc-modem/wifi-sleep','usr/libexec/unisoc-modem/wifi-sleep.uc',
+            'usr/libexec/unisoc-modem/wifi-sleep-input.uc','usr/libexec/unisoc-modem/left-behind.uc')},
+        'www/luci-static/resources/mu300/wifi-sleep.js':'openwrt/luci-app-mu300/htdocs/luci-static/resources/mu300/wifi-sleep.js',
         'usr/libexec/unisoc-modem/cell':'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/cell',
         'usr/libexec/rpcd/mu300dash':'openwrt/luci-app-mu300/root/usr/libexec/rpcd/mu300dash',
         'www/luci-static/resources/view/mu300/sim.js':'openwrt/luci-app-mu300/htdocs/luci-static/resources/view/mu300/sim.js',
@@ -407,9 +413,9 @@ def main(include_modem=True):
     key_fixture=ROOT/'tmp/f50pro-key-dispatch.uc'
     try:
         for f50 in (True,False):
-            key_fixture.write_text('const F50PRO_KEYS='+('true' if f50 else 'false')+';const KEY_POWER=116;const KEY_WIFI='+('102' if f50 else '138')+';let parts={keys:true,led:false};let seen=[];function press(code,kind){push(seen,[code,kind]);}\n'
+            key_fixture.write_text('const F50PRO_KEYS='+('true' if f50 else 'false')+';const M3PRO_KEYS=false;const KEY_POWER=116;const KEY_WIFI='+('102' if f50 else '138')+';let parts={keys:true,led:false};let seen=[];function press(code,kind){push(seen,[code,kind]);}\n'
                 # The shared on_line asks function_key(); off the V50 it is the model's KEY_WIFI. It reads Wi-Fi
-                # auto-sleep's record on a key line (wifi_asleep()); Pro has no auto-sleep.
+                # auto-sleep's record on a key line (wifi_asleep()).
                 'function function_key(code){return code==KEY_WIFI;}\nfunction wifi_asleep(){return false;}\n'+dispatch+'\nfor(let line in ["102 short","102 long","116 long","138 short","115 short"])on_line(line);printf("%J",seen);')
             actual=json.loads(run('chroot /target /usr/bin/ucode /tmp/f50pro-key-dispatch.uc'))
             expected=[[102,'short'],[102,'long']] if f50 else [[116,'long'],[138,'short']]
@@ -454,12 +460,14 @@ def main(include_modem=True):
     run('chroot /target /bin/sh -n /etc/init.d/m3pro-buttons')
     assert not (ROOT/'etc/hotplug.d/net/96-f50pro-leds').exists(), 'Retired early Wi-Fi hotplug refresh remains'
     assert not (ROOT/'etc/rc.d/S96f50pro-leds').exists()
-    for name in ('mu300-charge','u30pro-battlog','unisoc-battery'):
+    for name in ('mu300-charge','u30pro-battlog','unisoc-battery','unisoc-wifi-sleep'):
         active=any((ROOT/'etc/rc.d').glob('S[0-9][0-9]'+name))
         assert active==MODEL['battery'], 'Wrong battery service policy: '+name
     # The low-battery power off: the guard, and the battery history whose readings wake it.
     run('chroot /target /usr/bin/ucode -c -o /dev/null /usr/libexec/unisoc-battery/watch.uc')
     run('chroot /target /bin/sh -n /etc/init.d/unisoc-battery')
+    run('chroot /target /bin/sh -n /etc/init.d/unisoc-wifi-sleep')
+    run('chroot /target /usr/bin/ucode -c -o /dev/null /usr/libexec/unisoc-modem/wifi-sleep')
     run('chroot /target /bin/sh -n /etc/hotplug.d/power_supply/80-unisoc-battery')
     assert not (ROOT/'etc/rc.d/S95u30pro-panel').is_symlink()
     assert (ROOT/'etc/rc.d/S08mu300-cpu-driver').is_symlink()

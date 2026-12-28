@@ -466,7 +466,8 @@ function on_line(line) {
 	let f = split(line, ' ');
     // Read before this key's wake below ends an auto-sleep (see wifi_asleep).
     let asleep = parts.keys && (f[1]=='short' || f[1]=='long') && wifi_asleep();
-    if (parts.keys && exists(R+'/proc/device-tree/charger_policy_service') && (f[1]=='short' || f[1]=='long') && +f[0]>0 && +f[0]<256) {
+    // The M3 Pro has no other owner that could send it, and its key codes are not confirmed: any key.
+    if (parts.keys && (f[1]=='short' || f[1]=='long') && +f[0]>0 && (M3PRO_KEYS || exists(R+'/proc/device-tree/charger_policy_service') && +f[0]<256)) {
         wifi_bus ??= ubus_connect(null,1);
         wifi_bus?.event('unisoc.wifi-wake',{});
     }
