@@ -280,7 +280,8 @@ function owner(dir) {
     return whole(pid,/^[1-9][0-9]*$/) && exists('/proc/'+pid) &&
         !!match(join(' ',split(rd('/proc/'+pid+'/cmdline'),'\x00')),/unisoc-modem\/cell|mu300-modemd/);
 };
-export function status(slot,cells,bus,settings) {
+// unseen: nobody looks at it (a dark screen). What is there is enough then, the modem is not asked.
+export function status(slot,cells,bus,settings,unseen) {
     let c=settings || cursor(CONFIG);
     if(!(slot in ['0','1']) || (slot=='1' && c.get('unisoc_modem','main','sim_slots')!='2'))return {error:'SIM 卡槽不可用'};
     let dir='/tmp/unisoc-modem'+(slot=='1'?'/sim1':''), cage=age(dir+'/cell.json'), sage=age(dir+'/sig.json');
@@ -292,7 +293,7 @@ export function status(slot,cells,bus,settings) {
     let busy=exists('/run/unisoc-modem-lock-apply') || exists('/run/unisoc-data-sim-switch') || owner(dir+'/collect.lck');
     let fast=busy || owner(dir+'/fast.lck'), failed=false;
     let mode=cage<0 || cage>=5?'full':sage<0 || sage>=1?'fast':null;
-    if(mode && !(mode=='full'?busy:fast)) {
+    if(mode && !unseen && !(mode=='full'?busy:fast)) {
         let r=with_bus(bus,b=>b?.call('mu300.modem','collect',{slot,mode}));
         failed=!r?.started && !r?.busy;
         if(mode=='full' && (r?.started || r?.busy))busy=true;

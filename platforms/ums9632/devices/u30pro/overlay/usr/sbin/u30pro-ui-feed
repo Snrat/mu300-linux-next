@@ -18,6 +18,7 @@ if(!bus)die('Screen feed: ubus is unavailable\n');
 let requested={}, timer, sms_reads={}, sms_open=null, sms_text=null;
 let rail_revision=0, rail_active=false;
 let traffic_timer, traffic_revision=0, traffic_check=0;
+let lit=0; // rounds since the screen was dark
 function high_rail_active(state) {
     return state?.supported===true && state.known===true && state.active===true;
 }
@@ -122,12 +123,14 @@ function traffic_changed(invalidate) {
 }
 function run() {
     let rail_start=rail_revision;
-    let screen=bus.call('u30pro.panel','status',{}) || {}, req=requested;
+    let screen=bus.call('u30pro.panel','status',{}) || {}, req=requested, dark=screen.screen_on===false;
     requested={};
+    lit=dark?0:lit+1;
     for(let name in ['wireless','unisoc_modem','network']) {config.unload(name);config.load(name);}
     let view=info(null,bus,config);
     let slot=screen_data_slot(view,config.get('unisoc_modem','main','data_sim'));
-    let cached=status(slot,true,bus,config), cell=cached.cell || {}, sig=cached.sig || {};
+    // With the display dark the modem stays asleep; the round that its waking starts asks at once.
+    let cached=status(slot,true,bus,config,dark), cell=cached.cell || {}, sig=cached.sig || {};
     let sim={};
     try {sim=bus.call('mu300dash','sim_get',{}) || {};} catch(e) {}
     let relay=client.status(config,bus);
@@ -192,7 +195,8 @@ function run() {
     // An exit event received during the other RPCs must win over the earlier snapshot.
     data.high_rail=(rail_revision!=rail_start?rail_active:high_rail_active(view.modem?.high_rail))?'1':'0';
     bus.call('u30pro.panel','feed',{data});
-    timer.set(screen.screen_on===false?15000:3000);
+    // The readings from before the dark are replaced as soon as the modem has answered.
+    timer.set(dark?15000:lit<6 && cached.refreshing && cached.cell_age>15?1000:3000);
 }
 // Initial fetch and policy events, never another periodic status query.
 function sleep_feed(state) {
