@@ -46,9 +46,11 @@ class ParseChecks(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(commands.count(name + '.py'), 1)
                 self.assertNotIn(name + '.py', ROOT_CHECK)
-        # The feeder bandwidth test reads the prepared root, so it stays per product.
-        self.assertIn('u30pro_screen_bandwidth.py', ROOT_CHECK)
-        self.assertNotIn('u30pro_screen_bandwidth.py', commands)
+        # The feeder bandwidth and the hotspot tests read the prepared root, so they stay per product.
+        for name in ('u30pro_screen_bandwidth.py', 'u30pro_apsta_channels.py', 'u30pro_fullmac_interface_owner.py'):
+            with self.subTest(name=name):
+                self.assertEqual(ROOT_CHECK.count(name), 1)
+                self.assertNotIn(name, commands)
         self.assertIn('export top repo native testdir test_busybox cc', NATIVE)
         self.assertRegex(NATIVE, r'set -eu\n')
 

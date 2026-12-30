@@ -544,9 +544,12 @@ def main(include_modem=True):
     if include_modem:modem_checks()
     # The screen, panel and NFC source tests (bus lifetime, display handoff, power
     # menu, charging, SIM status, wallpaper, colour, refresh, NFC) read no prepared
-    # root; test-u30pro-native.sh runs them once per build. This one runs the
-    # feeder in the prepared root.
+    # root; test-u30pro-native.sh runs them once per build. These run the
+    # feeder and the hotspot and relay policy (channels, owned interfaces) in the
+    # prepared root.
     subprocess.run([sys.executable,str(TOP/'tests/u30pro_screen_bandwidth.py')],check=True)
+    subprocess.run([sys.executable,str(TOP/'tests/u30pro_apsta_channels.py')],check=True)
+    subprocess.run([sys.executable,str(TOP/'tests/u30pro_fullmac_interface_owner.py')],check=True)
     # Execute the real target ucode/UCI module with an isolated configuration
     # and mocked ubus, never attach a physical wireless interface.
     for test in (TOP/'tests/u30pro_wifi_native.uc',TOP/'tests/u30pro_channels.uc',TOP/'tests/u30pro_carrier.uc',

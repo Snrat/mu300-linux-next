@@ -1,5 +1,9 @@
-"""Run the patched real interface chooser with carrier-down, owned APs."""
-import os
+"""Run the packaged interface chooser with carrier-down, owned APs.
+
+Reads common.uc of the prepared root, as patched by openwrt/patch-hostapd-sae.py and packed by the build, so
+test-u30pro-root.py runs it for each product. tests/test_wifi_sae_policy.py checks both platforms' edit without a
+root, but not a hotspot and a relay that both own an interface.
+"""
 from pathlib import Path
 import runpy
 import subprocess
@@ -7,27 +11,17 @@ import tempfile
 import unittest
 
 TOP = Path(__file__).resolve().parents[1]
-FILES = os.environ.get('UNISOC_WIFI_FILES')
-ROOT = Path('/home/kano/openwrt-build/package-work/u30pro-release/root')
+_, _, LAYOUT = runpy.run_path(str(TOP/'tools/build-settings.py'))['settings']()
+ROOT = Path(LAYOUT['maintenance'])
 
 
-@unittest.skipUnless(FILES and ROOT.is_dir(), 'explicit hostapd files and prepared target required')
+@unittest.skipUnless(ROOT.exists(), 'prepared target root')
 class InterfaceOwner(unittest.TestCase):
     def test_paused_ap_and_disconnected_sta_are_not_reused(self):
         with tempfile.TemporaryDirectory(dir=ROOT/'tmp', prefix='fullmac-owner-') as folder:
             folder = Path(folder)
-            for name in ('common.uc',):
-                raw = subprocess.check_output([
-                    'docker', 'run', '--rm', '--network', 'none', '--pull', 'never',
-                    '-v', 'e5-openwrt-src:/build:ro', '--entrypoint', 'cat',
-                    'unisoc-hostapd-build', FILES+'/'+name])
-                (folder/name).write_bytes(raw)
-            patch = runpy.run_path(str(TOP/'openwrt/patch-hostapd-sae.py'))['patch_fullmac']
-            patch(folder/'common.uc')
-            once = (folder/'common.uc').read_text()
-            patch(folder/'common.uc')
-            self.assertEqual((folder/'common.uc').read_text(), once)
-            chooser = once.split('function find_reusable_wdev', 1)[1].split('function wdev_set_radio_mask', 1)[0]
+            common = (ROOT/'usr/share/hostap/common.uc').read_text()
+            chooser = common.split('function find_reusable_wdev', 1)[1].split('function wdev_set_radio_mask', 1)[0]
             test = '''
 let fullmac = true, devices = [], files = {};
 function __phy_is_fullmac(phy) { return fullmac; }
@@ -60,10 +54,11 @@ print('PASS real fullmac chooser: paused AP, disconnected STA, idle VIF, vanishe
             result = subprocess.run(['docker', 'run', '--rm', '--pull', 'never',
                 '--network', 'none', '--platform', 'linux/arm64',
                 '-v', str(ROOT)+':/target', '--entrypoint', '/bin/sh',
-                'mu300-openwrt-base:25.12.5', '-ec',
+                LAYOUT['rootfs_image'], '-ec',
                 'chroot /target /usr/bin/ucode /tmp/'+folder.name+'/test.uc'],
                 text=True, capture_output=True, timeout=40)
             self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
+            self.assertIn('PASS real fullmac chooser', result.stdout)
             print(result.stdout, end='')
 
 

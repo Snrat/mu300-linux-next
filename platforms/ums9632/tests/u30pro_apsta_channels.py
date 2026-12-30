@@ -1,5 +1,8 @@
-"""Execute the real hostapd policy: MCC keeps AP alive; SCC follows STA."""
-import os
+"""Execute the packaged hostapd policy: MCC keeps AP alive; SCC follows STA.
+
+Reads the Wi-Fi scripts of the prepared root, as patched by openwrt/patch-hostapd-sae.py and packed by the build,
+so test-u30pro-root.py runs it for each product.
+"""
 from pathlib import Path
 import runpy
 import subprocess
@@ -7,39 +10,23 @@ import tempfile
 import unittest
 
 TOP = Path(__file__).resolve().parents[1]
-ROOT = Path('/home/kano/openwrt-build/package-work/u30pro-release/root')
-CACHE = os.environ.get('UNISOC_APSTA_CACHE')
+_, _, LAYOUT = runpy.run_path(str(TOP/'tools/build-settings.py'))['settings']()
+ROOT = Path(LAYOUT['maintenance'])
 
 
-@unittest.skipUnless(CACHE and ROOT.is_dir(), 'explicit OpenWrt source cache required')
+@unittest.skipUnless(ROOT.exists(), 'prepared target root')
 class Channels(unittest.TestCase):
     def test_real_apsta_events_and_creation_respect_driver_concurrency(self):
         with tempfile.TemporaryDirectory(dir=ROOT/'tmp', prefix='apsta-channels-') as temp:
             folder = Path(temp)
-            for name, source in {
-                'common.uc':'package/network/config/wifi-scripts/files/usr/share/hostap/common.uc',
-                'hostapd.uc':'package/network/services/hostapd/files/hostapd.uc',
-                'ap.uc':'package/network/config/wifi-scripts/files-ucode/usr/share/ucode/wifi/ap.uc',
-                'supplicant.uc':'package/network/config/wifi-scripts/files-ucode/usr/share/ucode/wifi/supplicant.uc',
-            }.items():
-                raw = subprocess.check_output(['docker','run','--rm','--pull','never',
-                    '--network','none','-v','e5-openwrt-src:/build:ro','--entrypoint','cat',
-                    'unisoc-hostapd-build',CACHE+'/'+source])
-                (folder/name).write_bytes(raw)
-            patch = runpy.run_path(str(TOP/'openwrt/patch-hostapd-sae.py'))
-            for _ in range(2):
-                patch['patch_fullmac'](folder/'common.uc')
-                patch['patch_reload'](folder)
-                patch['patch_apsta_ap'](folder/'ap.uc')
-                patch['patch_apsta_supplicant'](folder/'supplicant.uc')
-            common = (folder/'common.uc').read_text()
+            common = (ROOT/'usr/share/hostap/common.uc').read_text()
             helper = 'function phy_supports_ap_sta_mcc'+common.split('function phy_supports_ap_sta_mcc',1)[1].split('function wdev_set_radio_mask',1)[0]
-            host = (folder/'hostapd.uc').read_text()
+            host = (ROOT/'usr/share/hostap/hostapd.uc').read_text()
             start = host.index('function iface_add(')
             create = host[start:host.index('\nfunction iface_config_macaddr_list',start)]
             handler = host.split('\tapsta_state: {',1)[1].split('\n\tconfig_get_macaddr_list:',1)[0]
-            ap_flag = (folder/'ap.uc').read_text().split('config.start_disabled = ',1)[1].split(';',1)[0]
-            supplicant = (folder/'supplicant.uc').read_text()
+            ap_flag = (ROOT/'usr/share/ucode/wifi/ap.uc').read_text().split('config.start_disabled = ',1)[1].split(';',1)[0]
+            supplicant = (ROOT/'usr/share/ucode/wifi/supplicant.uc').read_text()
             frequency = supplicant[supplicant.index('function freq_in_range('):supplicant.index('export function generate(')]
             scan_start = supplicant.index('\tif (!data.config.scan_list)')
             scan = supplicant[scan_start:supplicant.index('\n\tif (data.config.scan_list)',scan_start)]
@@ -105,9 +92,10 @@ print('PASS real APSTA policy: same/other/band channels, missing uplink, MCC cre
             (folder/'test.uc').write_text(code)
             result = subprocess.run(['docker','run','--rm','--pull','never','--network','none',
                 '--platform','linux/arm64','-v',str(ROOT)+':/target','--entrypoint','/bin/sh',
-                'mu300-openwrt-base:25.12.5','-ec','chroot /target /usr/bin/ucode /tmp/'+folder.name+'/test.uc'],
+                LAYOUT['rootfs_image'],'-ec','chroot /target /usr/bin/ucode /tmp/'+folder.name+'/test.uc'],
                 capture_output=True,text=True,timeout=40)
             self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+            self.assertIn('PASS real APSTA policy',result.stdout)
             print(result.stdout,end='')
 
 

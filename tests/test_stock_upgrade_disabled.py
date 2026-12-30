@@ -8,12 +8,14 @@ import subprocess
 import tempfile
 import unittest
 
+from helpers import ucode
+
 TOP = next(p for p in Path(__file__).resolve().parents if (p/'openwrt').is_dir() and (p/'rootfs').is_dir())
 E5 = (TOP/'openwrt/luci-app-t551m').exists()
 PLUGIN = TOP/'openwrt'/('luci-app-t551m' if E5 else 'luci-app-mu300')
 POLICY = PLUGIN/'root/usr/libexec/unisoc-modem/disable-stock-upgrade'
 GUARD = TOP/'openwrt/overlay/usr/libexec'/('e5-sysupgrade' if E5 else 'mu300-sysupgrade')
-IMAGE = 'mu300-openwrt-base:25.12.5'
+IMAGE = os.environ.get('MU300_TEST_RUNTIME_IMAGE')
 CHECKER = 'www/luci-static/resources/view/status/include/11_upgrades.js'
 CONFIG = 'etc/config/attendedsysupgrade'
 
@@ -43,12 +45,8 @@ class Guard(unittest.TestCase):
                     self.assertNotEqual(r.returncode,0); self.assertFalse(receipt.exists())
 
 
+@unittest.skipUnless(ucode(), 'native ucode with fs/uci modules required')
 class Policy(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        if not shutil.which('docker') or subprocess.run(['docker','image','inspect',IMAGE],capture_output=True).returncode:
-            raise unittest.SkipTest('existing OpenWrt ucode image required; never download/build during tests')
-
     def fixture(self, root):
         files = {
             CHECKER: "throw new Error('stock release check must never run');",
@@ -78,8 +76,7 @@ s=m.section(form.NamedSection,'config','config',_('Configuration'));return m.ren
             p=root/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_text(text)
 
     def run_policy(self, root):
-        return subprocess.run(['docker','run','--rm','--pull=never','--network','none','--platform','linux/arm64',
-             '-v',str(POLICY)+':/policy:ro','-v',str(root)+':/target',IMAGE,'ucode','/policy','/target'],capture_output=True,text=True)
+        return subprocess.run(ucode()+[str(POLICY),str(root)],capture_output=True,text=True,timeout=60)
 
     def test_backup_controls_and_custom_ota_survive_and_second_run_is_unchanged(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -137,11 +134,16 @@ s=m.section(form.NamedSection,'config','config',_('Configuration'));return m.ren
             r=self.run_policy(root);self.assertNotEqual(r.returncode,0)
             self.assertEqual(before,{str(p):p.read_bytes() for p in root.rglob('*') if p.is_file()})
 
+
+@unittest.skipUnless(IMAGE, 'select a local OpenWrt image with LuCI via MU300_TEST_RUNTIME_IMAGE; never downloaded here')
+class RealRoot(unittest.TestCase):
     def test_installed_luci_status_checker_is_removed_in_real_root(self):
-        # Exercise the actual packaged/minified LuCI, not just fixture syntax.
+        # Exercise the actual packaged/minified LuCI, not just fixture syntax. A stock image must still have the
+        # checker, or this proves nothing; an image this project built has lost it already.
         command = (
-            f'test -f /{CHECKER} && ucode /policy / && '
+            f'{{ test -f /{CHECKER} || test -s /etc/mu300/image-version; }} && ucode /policy / && '
             f'test ! -e /{CHECKER} && '
+            '! grep -q "Flash new firmware image" /www/luci-static/resources/view/system/flash.js && '
             'test "$(uci -q get attendedsysupgrade.client.login_check_for_upgrades)" = 0 && '
             'test -f /www/luci-static/resources/view/status/index.js && '
             'test -f /www/luci-static/resources/view/status/include/10_system.js && '
