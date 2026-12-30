@@ -154,16 +154,28 @@ voice_read() {
     case $raw in 0|1) printf '%s\n' "$raw" ;; *) return 1 ;; esac
 }
 
+# vonr_param: the number that sets VoNR, the state "get nr synch_param",42 reports. It depends on the modem firmware
+# generation in the version text, and the other number answers OK and changes nothing:
+#   22C  34   an F50 (W25.15.3); on another (W25.39.4) 45 changed nothing
+#   23A  45   a U30 Air (W25.24.1), where 34 changed nothing; the V50 has this generation too
+# Not measured on the Pro models (24A), which keep 45 as they always had. The version decides, never a second try after
+# a mismatch.
+vonr_param() {
+    case $(modem_version) in
+        *_22C_W[0-9]*) echo 34 ;;
+        *_W[0-9]*) echo 45 ;;
+        *) return 1 ;;
+    esac
+}
+
 voice_set() {
-    local kind=$1 val=$2 timeout=${3:-6} bit cmd reply status=0 got source
+    local kind=$1 val=$2 timeout=${3:-6} bit cmd param reply status=0 got source
     case $val in on) bit=1 ;; off) bit=0 ;; *) return 1 ;; esac
     case $kind in
         volte) cmd="AT+CAVIMS=$bit" ;;
-        # Measured on F50s (22C modem firmware): 34 changes the state that
-        # "get nr synch_param",42 reports; 45 answers OK and leaves it as it was.
-        # Not measured on the other models. Do not try a second number after a
-        # mismatch: OK does not say what it set.
-        vonr) cmd="AT+SP5GCMDS=\"set nr param\",34,$bit" ;;
+        vonr)
+            param=$(vonr_param) || { fail_apply '读不到基带版本，未发送设置'; return 1; }
+            cmd="AT+SP5GCMDS=\"set nr param\",$param,$bit" ;;
         *) return 1 ;;
     esac
     reply=$(lock_at "$cmd" "$timeout") || status=$?
