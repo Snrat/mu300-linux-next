@@ -199,7 +199,7 @@ static struct notifier_block iface_host_reset_cb = {
  * - still stuck 70 s after it began (the reset hung, or Wi-Fi was not reopened), or card dump again after the one
  *   reset of this boot: stop automatic recovery and report it. Whole-device reboot is opt-in: a Wi-Fi fault
  *   must not take working USB management and cellular service down with it.
- * It runs outside every Wi-Fi lock and only reads two flags.
+ * It runs outside every Wi-Fi lock and only reads two flags and the TX counters (iface_wd_tx_note).
  */
 static bool recovery_reboot;
 module_param(recovery_reboot, bool, 0644);
@@ -208,6 +208,8 @@ MODULE_PARM_DESC(recovery_reboot, "MU300: reboot when Wi-Fi stays stuck after th
 #define IFACE_WD_PERIOD		HZ
 #define IFACE_WD_RESET_AFTER	(10 * HZ)
 #define IFACE_WD_REBOOT_AFTER	(70 * HZ)
+#define IFACE_WD_TX_QUIET	(10 * HZ)
+#define IFACE_WD_TX_AGAIN	(600 * HZ)
 
 static struct {
 	struct delayed_work tick;
@@ -219,6 +221,9 @@ static struct {
 	bool reset_this_time;	/* ... and it was for the current stuck spell */
 	bool gave_up;
 	bool stopping;
+	/* iface_wd_tx_note */
+	unsigned long tx_since, tx_next, tx_sent, tx_returned;
+	bool tx_told, tx_shown;
 } iface_wd;
 
 static void iface_wd_reset(struct work_struct *work)
@@ -241,6 +246,56 @@ static void iface_wd_give_up(const char *why)
 	}
 }
 
+/*
+ * MU300: say that data TX stands still (dikeckaan/mu300-linux issue #623), and do nothing else about it. Frames wait
+ * in the driver while for 10 s the bus accepts none and the chip returns none, and no fault flag is set. A slow or
+ * sleeping station's frames are with the chip, not waiting here. Once a boot wcn_bsp's record of its last transfers
+ * goes with the line; not during hang recovery or a stop for heat, where it would say nothing. On channel 10:
+ * - the last TX push has no later TX pop: the transfer stopped, in the chip or for want of its interrupt;
+ * - it has one, and push_failures (mu300_tx_fc_stats) still grows: the driver lost a list that was queued;
+ * - it has one, and only zero_credit_checks grows: the chip took the frames and gives none back.
+ * No reset: nothing shows yet that the firmware is what stops, and a reset ends every connection and uses up this
+ * boot's one recovery.
+ */
+static void iface_wd_tx_note(struct sprd_hif *hif, unsigned long now)
+{
+	struct sprd_tx_state s = { 0 };
+	bool on = atomic_read(&hif->power_cnt) > 0 && !READ_ONCE(hif->exit) &&
+		  READ_ONCE(hif->suspend_mode) == SPRD_PS_RESUMED &&
+		  hif->ops->tx_state && hif->ops->tx_state(hif, &s);
+
+	if (!on || s.waiting <= 0 || s.sent != iface_wd.tx_sent || s.returned != iface_wd.tx_returned) {
+		if (iface_wd.tx_told)
+			pr_err("MU300 recovery: Wi-Fi TX %s after %u s\n", on ? "goes on" : "was switched off",
+			       jiffies_to_msecs(now - iface_wd.tx_since) / 1000);
+		iface_wd.tx_told = false;
+		iface_wd.tx_since = now;
+		iface_wd.tx_sent = s.sent;
+		iface_wd.tx_returned = s.returned;
+		return;
+	}
+	/* the stop that the firmware asked for is over and still nothing moves: a standstill of its own */
+	if (iface_wd.tx_told && !iface_wd.tx_shown && !s.barred) {
+		iface_wd.tx_told = false;
+		iface_wd.tx_since = now;
+	}
+	/*
+	 * One line for each standstill, and not one every few seconds should a frame stay behind on an idle link. A
+	 * standstill that still owes the record does not wait: it covers 30 transfers, soon used up by other channels.
+	 */
+	if (iface_wd.tx_told || !time_after_eq(now, iface_wd.tx_since + IFACE_WD_TX_QUIET) ||
+	    ((iface_wd.tx_shown || s.barred) && !time_after_eq(now, iface_wd.tx_next)))
+		return;
+	iface_wd.tx_told = true;
+	iface_wd.tx_next = now + IFACE_WD_TX_AGAIN;
+	pr_err("MU300 recovery: Wi-Fi TX stands still, %d frames wait: sent=%lu returned=%lu held=%d hang=%d thermal=%d awake=%d down=%d\n",
+	       s.waiting, s.sent, s.returned, s.held, s.hang, s.thermal, hif->fw_awake, hif->fw_power_down);
+	if (!iface_wd.tx_shown && !s.barred) {
+		iface_wd.tx_shown = true;
+		sprdwcn_bus_debug_point_show();
+	}
+}
+
 static void iface_wd_tick(struct work_struct *work)
 {
 	struct sprd_hif *hif = iface_wd.hif;
@@ -255,11 +310,15 @@ static void iface_wd_tick(struct work_struct *work)
 		return;
 
 	if (!dump && !asserted) {
-		if (iface_wd.stuck)
+		if (iface_wd.stuck) {
 			pr_err("MU300 recovery: Wi-Fi is back after %u s\n",
 			       jiffies_to_msecs(now - iface_wd.stuck_since) / 1000);
+			if (!iface_wd.tx_told)
+				iface_wd.tx_since = now;
+		}
 		iface_wd.stuck = false;
 		iface_wd.reset_this_time = false;
+		iface_wd_tx_note(hif, now);
 		goto again;
 	}
 	if (!iface_wd.stuck) {
@@ -293,6 +352,7 @@ static void iface_wd_start(struct sprd_priv *priv)
 {
 	memset(&iface_wd, 0, sizeof(iface_wd));
 	iface_wd.hif = &priv->hif;
+	iface_wd.tx_since = iface_wd.tx_next = jiffies;
 	INIT_DELAYED_WORK(&iface_wd.tick, iface_wd_tick);
 	INIT_WORK(&iface_wd.reset, iface_wd_reset);
 	queue_delayed_work(system_wq, &iface_wd.tick, IFACE_WD_PERIOD);

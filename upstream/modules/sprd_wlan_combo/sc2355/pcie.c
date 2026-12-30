@@ -34,25 +34,47 @@
 /* Count pressure without printk on every TX scheduling pass. These are
  * checks/failed submissions, not unique packets or packet-drop counters.
  * Static storage survives a WCN power cycle; reads never touch the device.
+ * MU300: while Wi-Fi is on, the line goes on with where the data TX stands
+ * (struct sprd_tx_state): two readings some seconds apart tell a slow link
+ * from one that stands still.
  */
 static atomic64_t tx_credit_limited = ATOMIC64_INIT(0);
 static atomic64_t tx_zero_credit = ATOMIC64_INIT(0);
 static atomic64_t tx_push_failures = ATOMIC64_INIT(0);
 
+static bool pcie_tx_state(struct sprd_hif *hif, struct sprd_tx_state *s);
+
 static int mu300_tx_fc_stats_get(char *buffer, const struct kernel_param *kp)
 {
-	return scnprintf(buffer, PAGE_SIZE,
-		"credit_limited_checks=%lld zero_credit_checks=%lld push_failures=%lld\n",
+	struct sprd_tx_state s = { 0 };
+	struct sprd_hif *hif;
+	bool on;
+	int n;
+
+	n = scnprintf(buffer, PAGE_SIZE,
+		"credit_limited_checks=%lld zero_credit_checks=%lld push_failures=%lld",
 		(long long)atomic64_read(&tx_credit_limited),
 		(long long)atomic64_read(&tx_zero_credit),
 		(long long)atomic64_read(&tx_push_failures));
+
+	/* hif is cleared when Wi-Fi goes off, and freed only after sc2355_tx_deinit() has waited for readers */
+	rcu_read_lock();
+	hif = sc2355_pcie_get_hif();
+	on = hif && pcie_tx_state(hif, &s);
+	rcu_read_unlock();
+	if (on)
+		n += scnprintf(buffer + n, PAGE_SIZE - n,
+			" sent=%lu returned=%lu held=%d waiting=%d hang=%d thermal=%d",
+			s.sent, s.returned, s.held, s.waiting, s.hang, s.thermal);
+
+	return n + scnprintf(buffer + n, PAGE_SIZE - n, "\n");
 }
 
 static const struct kernel_param_ops mu300_tx_fc_stats_ops = {
 	.get = mu300_tx_fc_stats_get,
 };
 module_param_cb(mu300_tx_fc_stats, &mu300_tx_fc_stats_ops, NULL, 0444);
-MODULE_PARM_DESC(mu300_tx_fc_stats, "TX credit checks and failed submissions (not packet drops)");
+MODULE_PARM_DESC(mu300_tx_fc_stats, "TX credit checks, failed submissions (not packet drops) and, with Wi-Fi on, frames sent/returned/held/waiting");
 
 static void sc2355_pcie_note_credit_limit(int remaining)
 {
@@ -1444,6 +1466,81 @@ int sc2355_pcie_tx_data_pop_list(int channel, struct mbuf_t *head,
 	return 0;
 }
 
+/* a frame that the chip no longer holds: unmap it and give its buffers back */
+static void pcie_free_held_msg(struct sprd_hif *hif, struct sprd_msg *msg)
+{
+	sc2355_mm_phys_to_virt(&hif->pdev->dev, msg->pcie_addr, msg->len,
+			     DMA_TO_DEVICE, false);
+	if (msg->node)
+		pcie_free_tx_buf(msg->node);
+	if (msg->skb)
+		dev_kfree_skb(msg->skb);
+
+	msg->node = NULL;
+	msg->skb = NULL;
+	msg->data = NULL;
+	msg->tran_data = NULL;
+	msg->len = 0;
+	msg->pcie_addr = 0;
+
+	sprd_free_msg(msg, msg->msglist);
+}
+
+/*
+ * MU300: take back every frame the chip held, with its credit. Only for a chip that is off: it can neither read
+ * these buffers nor return them. They are freed after free_lock is let go. Two callers at once (the TX thread's
+ * flush and a power-on) each free what they took off the list, and a late receipt no longer finds its frame.
+ */
+void sc2355_pcie_release_held(struct tx_mgmt *tx_mgmt)
+{
+	struct sprd_msg *msg, *next;
+	unsigned long flags;
+	LIST_HEAD(held);
+	int n = 0;
+
+	spin_lock_irqsave(&tx_mgmt->xmit_msg_list.free_lock, flags);
+	list_splice_init(&tx_mgmt->xmit_msg_list.to_free_list, &held);
+	spin_unlock_irqrestore(&tx_mgmt->xmit_msg_list.free_lock, flags);
+
+	list_for_each_entry_safe(msg, next, &held, list) {
+		list_del(&msg->list);
+		pcie_free_held_msg(tx_mgmt->hif, msg);
+		n++;
+	}
+	if (!n)
+		return;
+	atomic_sub(n, &tx_mgmt->xmit_msg_list.free_num);
+	pr_info("%s: %d frames of the chip that was switched off, %d still held\n",
+		__func__, n, atomic_read(&tx_mgmt->xmit_msg_list.free_num));
+}
+
+static void pcie_tx_release(struct sprd_hif *hif)
+{
+	if (hif->tx_mgmt)
+		sc2355_pcie_release_held(hif->tx_mgmt);
+}
+
+/* counters only, no hardware access */
+static bool pcie_tx_state(struct sprd_hif *hif, struct sprd_tx_state *s)
+{
+	struct tx_mgmt *tx_mgmt;
+
+	rcu_read_lock();	/* sc2355_tx_deinit() waits before it frees tx_mgmt */
+	tx_mgmt = smp_load_acquire(&hif->tx_mgmt);
+	if (tx_mgmt) {
+		s->sent = READ_ONCE(tx_mgmt->tx_num);
+		s->returned = READ_ONCE(tx_mgmt->txc_num);
+		s->held = atomic_read(&tx_mgmt->xmit_msg_list.free_num);
+		/* every frame the driver took, less those it handed over (mode_list_num can drift) */
+		s->waiting = atomic_read(&tx_mgmt->tx_list_qos_pool.ref) - s->held;
+		s->hang = READ_ONCE(tx_mgmt->hang_recovery_status);
+		s->thermal = READ_ONCE(tx_mgmt->thermal_status);
+		s->barred = s->hang != HANG_RECOVERY_END || s->thermal != THERMAL_TX_RESUME;
+	}
+	rcu_read_unlock();
+	return tx_mgmt != NULL;
+}
+
 static inline int sprd_tx_free_txc_msg(struct tx_mgmt *tx_msg,
 				     unsigned long pcie_addr,
 				     unsigned long *tx_start_time)
@@ -1481,21 +1578,7 @@ static inline int sprd_tx_free_txc_msg(struct tx_mgmt *tx_msg,
 	/* Validate ownership before unmapping. Unknown/duplicate completions must
 	 * not unmap another DMA allocation or dereference a firmware backpointer.
 	 */
-	sc2355_mm_phys_to_virt(&hif->pdev->dev, msg_buf->pcie_addr, msg_buf->len,
-			     DMA_TO_DEVICE, false);
-	if (msg_buf->node)
-		pcie_free_tx_buf(msg_buf->node);
-	if (msg_buf->skb)
-		dev_kfree_skb(msg_buf->skb);
-
-	msg_buf->node = NULL;
-	msg_buf->skb = NULL;
-	msg_buf->data = NULL;
-	msg_buf->tran_data = NULL;
-	msg_buf->len = 0;
-	msg_buf->pcie_addr = 0;
-
-	sprd_free_msg(msg_buf, msg_buf->msglist);
+	pcie_free_held_msg(hif, msg_buf);
 	return 0;
 }
 
@@ -2160,6 +2243,8 @@ err:
 	 * 1; a failed channel can be registered with half its EDMA state, and deinit skips one never registered) */
 	for (; chn >= 0; chn--)
 		sprdwcn_bus_chn_deinit(&sc2355_hif.mchn_ops[chn]);
+	/* as in post_deinit: a probe that fails here frees hif, and mu300_tx_fc_stats would still read it */
+	WRITE_ONCE(sc2355_hif.hif, NULL);
 	sc2355_hif.mchn_ops = NULL;
 	sc2355_hif.max_num = 0;
 
@@ -2197,6 +2282,8 @@ static struct sprd_hif_ops sc2355_pcie_ops = {
 	.free_msg_content = pcie_free_msg_content,
 	.tx_addr_trans = sc2355_tx_addr_trans_pcie,
 	.tx_flush = sc2355_tx_flush,
+	.tx_release = pcie_tx_release,
+	.tx_state = pcie_tx_state,
 };
 
 extern struct sprd_chip_ops sc2355_chip_ops;

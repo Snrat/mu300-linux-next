@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 from helpers import TOP, ShellTest
-from test_wifi_tx_logging import function
+from test_wifi_tx_logging import function, tx_state
 
 MOD = TOP / 'upstream/modules'
 WLAN = MOD / 'sprd_wlan_combo'
@@ -173,19 +173,23 @@ int main(void) {
 #define pr_emerg(...) ((void)0)
 struct work_struct { int unused; };
 struct sprd_hif { bool cp_asserted; int power_cnt; };
-static struct { int tick; struct work_struct reset; struct sprd_hif *hif; unsigned long stuck_since; bool stuck,reset_used,reset_this_time,gave_up,stopping; } iface_wd;
+static struct { int tick; struct work_struct reset; struct sprd_hif *hif; unsigned long stuck_since; bool stuck,reset_used,reset_this_time,gave_up,stopping,tx_told; unsigned long tx_since; } iface_wd;
 static unsigned long jiffies;
 static bool dump;
-static int resets,reboots,ticks;
+static int resets,reboots,ticks,notes;
 static void *system_wq,*system_unbound_wq;
 static int sprdwcn_bus_get_carddump_status(void) { return dump; }
 static void queue_work(void *w, struct work_struct *x) { ++resets; }
 static void queue_delayed_work(void *w, int *x, int d) { ++ticks; }
 static void orderly_reboot(void) { ++reboots; }
+/* TX is looked at only while neither fault is there, and a fault's end starts its time anew */
+static void iface_wd_tx_note(struct sprd_hif *hif, unsigned long now) {
+    assert(hif==iface_wd.hif && now==jiffies && !dump && !hif->cp_asserted && !iface_wd.stuck); ++notes;
+}
 ''' + constants + '\n' + default + '\n' + funcs + r'''
 int main(void) {
     struct sprd_hif h={false,1}; iface_wd.hif=&h;
-    iface_wd_tick(NULL); assert(!resets && !reboots);
+    iface_wd_tick(NULL); assert(!resets && !reboots && notes==1);
     dump=true; iface_wd_tick(NULL);
     jiffies=9*HZ; iface_wd_tick(NULL); assert(!resets);
     jiffies=10*HZ; iface_wd_tick(NULL); assert(resets==1);
@@ -196,10 +200,104 @@ int main(void) {
     iface_wd.gave_up=false; iface_wd.stuck=false; iface_wd.reset_used=false; iface_wd.reset_this_time=false;
     jiffies=100*HZ; dump=true; iface_wd_tick(NULL);
     jiffies=110*HZ; iface_wd_tick(NULL); assert(resets==2);
-    dump=false; h.cp_asserted=false; iface_wd_tick(NULL); assert(!iface_wd.stuck);
+    assert(notes==1);
+    dump=false; h.cp_asserted=false; iface_wd_tick(NULL); assert(!iface_wd.stuck && notes==2 && iface_wd.tx_since==jiffies);
     jiffies=200*HZ; dump=true; iface_wd_tick(NULL);
     jiffies=210*HZ; iface_wd_tick(NULL); assert(iface_wd.gave_up && resets==2 && !reboots);
     iface_wd.stopping=true; before=ticks; iface_wd_tick(NULL); assert(ticks==before);
+    return 0;
+}
+''')
+
+    def test_a_standstill_of_tx_is_noted_and_nothing_else_happens(self):
+        text = (WLAN / 'common/iface.c').read_text()
+        note = function(text, 'iface_wd_tx_note')
+        for action in ('queue_work', 'wcn_mu300_recover', 'mdbg_assert_interface', 'orderly_reboot', 'give_up', 'cp_asserted'):
+            self.assertNotIn(action, note)
+        constants = '\n'.join(l for l in text.splitlines() if l.startswith('#define IFACE_WD_'))
+        struct = text[text.index('static struct {\n\tstruct delayed_work tick;'):]
+        struct = struct[:struct.index('} iface_wd;') + len('} iface_wd;')]
+        self.run_c(r'''
+#include <assert.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdio.h>
+#include <string.h>
+#define HZ 250
+#define SPRD_PS_SUSPENDED 2
+#define SPRD_PS_RESUMED 0
+#define time_after_eq(a,b) ((long)((a)-(b))>=0)
+#define jiffies_to_msecs(x) ((unsigned int)((x)*(1000/HZ)))
+''' + tx_state() + r'''
+struct work_struct { int unused; };
+struct delayed_work { int unused; };
+struct sprd_hif;
+struct sprd_hif_ops { bool (*tx_state)(struct sprd_hif *, struct sprd_tx_state *); };
+struct sprd_hif { const struct sprd_hif_ops *ops; void *tx_mgmt; atomic_t power_cnt; int exit,suspend_mode,fw_awake,fw_power_down; unsigned char cp_asserted; };
+static char last[512];
+static int lines,records,resets,reboots;
+#define pr_err(...) ((void)(++lines,snprintf(last,sizeof(last),__VA_ARGS__)))
+static unsigned long jiffies;
+static bool dump;
+static void *system_wq,*system_unbound_wq;
+static int sprdwcn_bus_get_carddump_status(void) { return dump; }
+static void sprdwcn_bus_debug_point_show(void) { ++records; }
+static void queue_work(void *w, struct work_struct *x) { ++resets; }
+static void queue_delayed_work(void *w, struct delayed_work *x, int d) { assert(d==HZ); }
+static void iface_wd_give_up(const char *why) { ++reboots; }
+''' + constants + '\n' + struct + '\n' + function((WLAN / 'sc2355/pcie.c').read_text(), 'pcie_tx_state') + '\n' + note
+                   + '\n' + function(text, 'iface_wd_tick') + r'''
+static struct tx_mgmt tx;
+static const struct sprd_hif_ops ops={pcie_tx_state}, no_op={NULL};
+static struct sprd_hif h;
+static void boot(void) {                  /* as iface_wd_start() */
+    memset(&iface_wd,0,sizeof(iface_wd)); memset(&tx,0,sizeof(tx));
+    h=(struct sprd_hif){.ops=&ops,.tx_mgmt=&tx,.power_cnt={1},.fw_awake=1};
+    tx.hang_recovery_status=HANG_RECOVERY_END; tx.thermal_status=THERMAL_TX_RESUME;
+    iface_wd.hif=&h; iface_wd.tx_since=iface_wd.tx_next=jiffies; lines=records=0; dump=false; last[0]=0;
+}
+static void run(int s) { while (s--) { jiffies+=HZ; iface_wd_tick(NULL); assert(!rcu); } }
+static void frames(int held, int waiting) { tx.xmit_msg_list.free_num.v=held; tx.tx_list_qos_pool.ref.v=held+waiting; }
+static bool said(const char *s) { return strstr(last,s)!=NULL; }
+int main(void) {
+    jiffies=-300*HZ;                      /* the kernel's own start: they wrap five minutes in */
+    boot(); run(400); assert(!lines);                                  /* idle */
+    frames(1024,0); run(60); assert(!lines);                           /* a sleeping station: the chip has them all */
+    frames(1000,50);
+    for (int i=0;i<30;i++) { run(8); tx.tx_num++; }                    /* slow, but it moves */
+    for (int i=0;i<30;i++) { run(8); tx.txc_num++; }
+    assert(!lines);
+    h.suspend_mode=SPRD_PS_SUSPENDED; run(60); h.suspend_mode=SPRD_PS_RESUMED; assert(!lines);
+    h.exit=1; run(60); h.exit=0; h.power_cnt.v=0; run(60); h.power_cnt.v=1; assert(!lines);
+    h.tx_mgmt=NULL; run(60); h.tx_mgmt=&tx; h.ops=&no_op; run(60); h.ops=&ops; assert(!lines);   /* not set up; another bus */
+
+    tx.tx_num=70; tx.txc_num=60; run(10); assert(!lines);
+    run(1); assert(lines==1 && records==1 && said("stands still, 50 frames wait: sent=70 returned=60 held=1000 hang=1 thermal=0 awake=1 down=0"));
+    run(60); assert(lines==1 && records==1);                           /* once, however long it lasts */
+    tx.tx_num++; run(1); assert(lines==2 && said("goes on after 71 s"));
+    run(500); assert(lines==2);                                        /* the next one not before ten minutes are over */
+    run(200); assert(lines==3 && said("stands still") && records==1);  /* and the record once a boot */
+    h.power_cnt.v=0; run(1); assert(lines==4 && said("was switched off after "));
+    run(60); assert(lines==4);
+
+    /* a stop the firmware asked for gives the line, and leaves the record for a real one */
+    boot(); frames(10,5); tx.tx_num=1; tx.thermal_status=THERMAL_TX_STOP;
+    run(11); assert(lines==1 && !records && said("thermal=1"));
+    tx.thermal_status=THERMAL_TX_RESUME; tx.tx_num++; run(1); assert(lines==2);
+    tx.hang_recovery_status=HANG_RECOVERY_BEGIN; run(500); assert(lines==2);            /* another such stop waits for its turn */
+    run(200); assert(lines==3 && !records && said("hang=0"));
+    tx.hang_recovery_status=HANG_RECOVERY_END; tx.tx_num++; run(1); assert(lines==4);
+    run(9); assert(lines==4); run(1); assert(lines==5 && records==1 && said("hang=1"));  /* the record does not: others would push it out */
+
+    /* the firmware's stop ends and nothing moves: the record is still written, ten seconds later, and only once */
+    boot(); frames(1024,5); tx.tx_num=1; tx.thermal_status=THERMAL_TX_STOP; run(11); assert(lines==1 && !records);
+    tx.thermal_status=THERMAL_TX_RESUME; run(10); assert(lines==1); run(1); assert(lines==2 && records==1 && said("thermal=0"));
+    run(2000); assert(lines==2 && records==1);
+
+    /* a fault is the watchdog's: no note while it lasts, and ten seconds anew after it */
+    boot(); frames(10,5); tx.tx_num=1; run(5); dump=true; run(8); assert(lines==1 && said("watching"));
+    dump=false; run(10); assert(lines==2 && said("is back after ")); run(1); assert(lines==3 && said("stands still"));
+    assert(!resets && !reboots);
     return 0;
 }
 ''')

@@ -13,8 +13,30 @@ WCN = TOP / 'upstream/modules/wcn_bsp/pcie/edma_engine.c'
 
 
 def function(text, name):
-    start = re.search(r'(?m)^(?:static )?(?:inline )?(?:int|void) ' + re.escape(name) + r'\(', text).start()
+    # the definition: a declaration ahead of it ends in ';'
+    start = re.search(r'(?m)^(?:static )?(?:inline )?(?:int|void|bool) ' + re.escape(name) + r'\([^;{]*\)\s*\{', text).start()
     return text[start:text.index('\n}', start) + 2]
+
+
+def structure(text, name):
+    start = text.index(f'\nstruct {name} {{')
+    return text[start:text.index('\n};', start) + 3] + '\n'
+
+
+def tx_state():
+    """What pcie_tx_state() needs of the driver and the kernel."""
+    states = [line for line in (WLAN / 'cmdevt.h').read_text().splitlines() if re.match(r'#define (HANG_RECOVERY|THERMAL)_', line)]
+    return structure((WLAN.parent / 'common/hif.h').read_text(), 'sprd_tx_state') + '\n'.join(states) + r'''
+typedef struct { int v; } atomic_t;
+#define atomic_read(p) ((p)->v)
+#define READ_ONCE(x) (x)
+#define smp_load_acquire(p) (*(p))
+static int rcu;
+static void rcu_read_lock(void) { ++rcu; }
+static void rcu_read_unlock(void) { assert(rcu-->0); }
+struct tx_mgmt { unsigned long tx_num,txc_num; int hang_recovery_status,thermal_status;
+    struct { atomic_t ref; } tx_list_qos_pool; struct { atomic_t free_num; } xmit_msg_list; };
+'''
 
 
 class TxPressureLogging(unittest.TestCase):
@@ -121,6 +143,61 @@ int main(void) {
         }
     }
     assert(tx_credit_limited == limited && tx_zero_credit == zero);
+    return 0;
+}
+''')
+
+    def test_counters_say_where_tx_stands_while_wifi_is_on(self):
+        text = (WLAN / 'pcie.c').read_text()
+        self.run_c(r'''
+#include <assert.h>
+#include <errno.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdio.h>
+#include <string.h>
+#define PAGE_SIZE 4096
+#define scnprintf snprintf
+#define pr_info(...) ((void)0)
+#define pr_err(...) ((void)0)
+#define WRITE_ONCE(x,v) ((x)=(v))
+#define smp_store_release(p,v) (*(p)=(v))
+#define atomic64_read(p) (*(p))
+#define MAX_CHN_NUM 32
+''' + tx_state() + r'''
+struct kernel_param { int unused; };
+struct mchn_ops_t { int channel; };
+struct sprd_hif { struct tx_mgmt *tx_mgmt; int fw_awake,fw_power_down; };
+static long long tx_credit_limited=5,tx_zero_credit=3,tx_push_failures=7;
+static struct { unsigned int max_num; void *hif; struct mchn_ops_t *mchn_ops; } sc2355_hif;
+static struct mchn_ops_t sc2355_pcie_hif_ops[5];
+static int fail_at=-1,channels;
+static int sprdwcn_bus_chn_init(struct mchn_ops_t *ops) { ++channels; return ops-sc2355_pcie_hif_ops==fail_at?-1:0; }
+static void sprdwcn_bus_chn_deinit(struct mchn_ops_t *ops) { assert(sc2355_hif.hif); --channels; }
+static struct sprd_hif *sc2355_pcie_get_hif(void) { assert(rcu); return sc2355_hif.hif; }
+''' + '\n'.join(function(text, n) for n in ('pcie_tx_state', 'mu300_tx_fc_stats_get', 'pcie_post_init', 'pcie_post_deinit')) + r'''
+static const char old[]="credit_limited_checks=5 zero_credit_checks=3 push_failures=7";
+static char line[PAGE_SIZE];
+static bool reads(const char *rest) {
+    char want[PAGE_SIZE];
+    int n=mu300_tx_fc_stats_get(line,NULL);
+    assert(n==(int)strlen(line) && !rcu);
+    snprintf(want,sizeof(want),"%s%s\n",old,rest);
+    return !strcmp(line,want);
+}
+int main(void) {
+    struct tx_mgmt tx={.tx_num=900,.txc_num=700,.hang_recovery_status=HANG_RECOVERY_END,.thermal_status=THERMAL_TX_RESUME,
+                       .tx_list_qos_pool={{230}},.xmit_msg_list={{200}}};
+    struct sprd_hif hif={0};
+    assert(reads(""));                                       /* Wi-Fi never came up */
+    assert(!pcie_post_init(&hif) && channels==5 && reads("")); /* no TX side yet */
+    hif.tx_mgmt=&tx;
+    assert(reads(" sent=900 returned=700 held=200 waiting=30 hang=1 thermal=0"));
+    tx.hang_recovery_status=HANG_RECOVERY_BEGIN; tx.thermal_status=THERMAL_WIFI_DOWN;
+    assert(reads(" sent=900 returned=700 held=200 waiting=30 hang=0 thermal=2"));
+    pcie_post_deinit(&hif); assert(!channels && reads(""));    /* switched off */
+    fail_at=2; assert(pcie_post_init(&hif)<0 && !channels);  /* a probe that fails here frees hif */
+    assert(!sc2355_hif.hif && reads(""));
     return 0;
 }
 ''')
