@@ -236,6 +236,18 @@ def base_database():
     raise ValueError('The registered official OpenWrt base has no package database')
 
 
+def apk_retry(arguments):
+    """Run an apk command that downloads, at most three times, as openwrt/build-rootfs.sh does. A package whose download
+    breaks off is not recorded as installed (or stays at its old version), so the same command again takes only what is
+    missing. More than a hundred packages come over one slow connection here, and one of them stopped the whole build."""
+    for attempt in (2, 3):
+        try:
+            return subprocess.run(arguments, check=True)
+        except subprocess.CalledProcessError:
+            print(f'Retrying apk download (attempt {attempt}/3)', file=sys.stderr, flush=True)
+    return subprocess.run(arguments, check=True)
+
+
 def dependencies():
     owned()
     state = json.loads((STAGE / 'state.json').read_text())
@@ -258,10 +270,10 @@ def dependencies():
     # Build base dependencies from this image's distribution feeds. A retained
     # app feed can publish same-named kmods for another native ABI; it must not
     # replace dependencies selected here. Preserve all runtime feed settings.
-    subprocess.run(command + ['update'], check=True)
+    apk_retry(command + ['update'])
     # `apk update` only fetched the indexes. From here on the installed packages change: a failure leaves the mark.
     (STAGE / 'state.json').write_text(json.dumps({'base': BASE_SHA, 'step': CHANGING}))
-    subprocess.run(command + ['add', '--scripts=no', '--commit-hooks=no', *PACKAGES], check=True)
+    apk_retry(command + ['add', '--scripts=no', '--commit-hooks=no', *PACKAGES])
     packages = (ROOT/'lib/apk/db/installed').read_text()
     if not re.search(r'^P:dnsmasq-full$', packages, re.M) or re.search(r'^P:dnsmasq$', packages, re.M):
         raise ValueError('Expected dnsmasq-full without a second reduced provider')
@@ -322,7 +334,7 @@ def upgrade_packages(command):
     plan = simulated.stdout + simulated.stderr
     try:
         upgrades['check_plan'](ROOT, lock, plan)
-        subprocess.run(command + ['upgrade', '--scripts=no', '--commit-hooks=no', '--ignore', *keep], check=True)
+        apk_retry(command + ['upgrade', '--scripts=no', '--commit-hooks=no', '--ignore', *keep])
         receipt = upgrades['record'](ROOT, lock, plan, before, upgrades['lock_digest'](PACKAGE_UPGRADES))
     except upgrades['Stop'] as e:
         (STAGE/'package-upgrades.plan').write_text(plan)

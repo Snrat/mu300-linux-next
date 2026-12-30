@@ -141,13 +141,13 @@ class RetainedRoot(unittest.TestCase):
         upgrade = mock.patch.object(package, 'upgrade_packages')
         # `apk update` only fetches the indexes: after its failure the next build installs on the same root
         offline = package.subprocess.CalledProcessError(1, ['apk', 'update'])
-        with mock.patch.object(package.subprocess, 'run', side_effect=[offline]), upgrade as upgraded:
+        with mock.patch.object(package.subprocess, 'run', side_effect=[offline]*3), upgrade as upgraded:
             with self.assertRaises(package.subprocess.CalledProcessError):
                 package.dependencies()
         self.assertEqual(self.step(), 'base-extracted')
         # `apk add` changes the root: its failure leaves the mark and no record, and the next run stops before apk
         failed = package.subprocess.CalledProcessError(1, ['apk', 'add'])
-        with mock.patch.object(package.subprocess, 'run', side_effect=[mock.Mock(), failed]), upgrade as upgraded:
+        with mock.patch.object(package.subprocess, 'run', side_effect=[mock.Mock()] + [failed]*3), upgrade as upgraded:
             with self.assertRaises(package.subprocess.CalledProcessError):
                 package.dependencies()
         upgraded.assert_not_called()
@@ -173,6 +173,29 @@ class RetainedRoot(unittest.TestCase):
                 self.assertRaisesRegex(ValueError, 'once, on the freshly extracted base.*dependencies-installed'):
             package.dependencies()
         run.assert_not_called()
+
+    def test_a_download_that_breaks_off_is_tried_again(self):
+        command, calls = ['docker', 'apk', 'add', 'alpha'], []
+
+        def flaky(failures):
+            def run(argv, **kwargs):
+                calls.append((argv, kwargs))
+                if len(calls) <= failures:
+                    raise package.subprocess.CalledProcessError(2, argv)
+                return 'installed'
+            return mock.patch.object(package.subprocess, 'run', side_effect=run)
+
+        for failures in (0, 1, 2):
+            calls.clear()
+            with self.subTest(failures=failures), flaky(failures), mock.patch.object(package.sys, 'stderr', io.StringIO()) as said:
+                self.assertEqual(package.apk_retry(command), 'installed')
+                self.assertEqual(calls, [(command, {'check': True})]*(failures + 1))
+                self.assertEqual(said.getvalue().count('Retrying apk download'), failures)
+        calls.clear()
+        with flaky(9), mock.patch.object(package.sys, 'stderr', io.StringIO()), \
+                self.assertRaises(package.subprocess.CalledProcessError):
+            package.apk_retry(command)
+        self.assertEqual(len(calls), 3)
 
     def test_a_failed_upgrade_record_cannot_lead_to_a_partial_receipt(self):
         """fusion-1.3.2: `record` stopped after `apk upgrade` had upgraded the root (packages added at a newer LuCI than
